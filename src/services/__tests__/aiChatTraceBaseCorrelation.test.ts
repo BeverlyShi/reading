@@ -13,6 +13,8 @@ import {
   setTraceCorrelation,
   setTraceObserver,
   sinkExit,
+  sinkUsage,
+  withSummaryTraceCorrelation,
   type TraceRecord,
 } from '../aiChatTraceSink';
 
@@ -62,5 +64,29 @@ describe('setTraceBaseCorrelation', () => {
 
     expect(records[0].conversationId).toBeUndefined();
     expect(records[0].taskId).toBeUndefined();
+  });
+
+  it('跨 task 竞态：摘要 LLM trace 使用启动时冻结关联，普通 trace 使用后来 task', async () => {
+    const records: TraceRecord[] = [];
+    setTraceObserver(record => records.push(record));
+    setTraceBaseCorrelation({ conversationId: 'conv-1', taskId: 'task-1', runId: 'run-1' });
+
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const summary = withSummaryTraceCorrelation(
+      { conversationId: 'conv-1', taskId: 'task-1', runId: 'run-1' },
+      async () => {
+        await gate;
+        await sinkUsage(null, '滚动摘要', { promptTokens: 10, completionTokens: 5, totalTokens: 15 });
+      },
+    );
+
+    setTraceBaseCorrelation({ conversationId: 'conv-1', taskId: 'task-2', runId: 'run-2' });
+    release();
+    await summary;
+    await sinkUsage('probe', '探测轮', { promptTokens: 2, completionTokens: 1, totalTokens: 3 });
+
+    expect(records[0]).toMatchObject({ label: '滚动摘要', taskId: 'task-1', runId: 'run-1' });
+    expect(records[1]).toMatchObject({ label: '探测轮', taskId: 'task-2', runId: 'run-2' });
   });
 });

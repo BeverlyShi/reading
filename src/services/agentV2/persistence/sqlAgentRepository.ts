@@ -72,6 +72,12 @@ export class SqlAgentRepository implements AgentRepository {
   loadTurnsByIds(ids: string[]): Promise<ConversationTurn[]> {
     return conversationStore.loadTurnsByIds(ids);
   }
+  loadTurnsByIdsForConversation(
+    conversationId: string,
+    ids: string[],
+  ): Promise<ConversationTurn[]> {
+    return conversationStore.loadTurnsByIdsForConversation(conversationId, ids);
+  }
   /** BEV-380：直查 books.language——回填后可信；未回填/判不准的书不入结果 */
   async loadBookLanguages(bookIds: string[]): Promise<Record<string, 'zh' | 'en'>> {
     if (bookIds.length === 0) return {};

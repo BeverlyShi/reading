@@ -315,7 +315,7 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
         { ...base, type: 'research_turn_started', turnIndex: 1 },
         { ...base, type: 'research_tool_started', tool: 'search_books', summary: 'q' },
         { ...base, type: 'research_tool_finished', tool: 'search_books', status: 'ok', summary: 'q' },
-        { ...base, type: 'research_forced_closure' },
+        { ...base, type: 'research_forced_closure', reason: 'max_turns', turnIndex: 3 },
         { ...base, type: 'research_answer_pending', coverage: 'complete' },
         { ...base, type: 'research_turn_violation', violation: 'unknown_tool', dropped: 1 },
       ];
@@ -325,6 +325,7 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('search_books 开始'));
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('search_books ok'));
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('强制收口'));
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('reason=max_turns'));
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('coverage=complete'));
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('丢弃 1 个调用'));
     });

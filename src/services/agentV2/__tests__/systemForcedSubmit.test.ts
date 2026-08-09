@@ -28,6 +28,7 @@ import { InMemoryAgentRepository, frozenTask } from '../testing';
 import {
   AGENT_V2_SCHEMA_VERSION,
   type AgentRuntimeEvent,
+  type EvidenceAssessment,
   type NormalizedBookResult,
   type NormalizedSearchResult,
   type ProbeDecision,
@@ -77,7 +78,7 @@ const SEED_ASSESSMENT = {
     { id: SEED_GAP_ID, label: '回答所需的核心证据', necessity: 'required', status: 'missing', supportingAliases: [] },
   ],
   verdict: 'insufficient',
-};
+} satisfies EvidenceAssessment;
 
 function withSeedAssessment(
   calls: Array<{ toolUseId: string; tool: 'search_books' | 'search_web'; input: Record<string, unknown> }>,
@@ -101,6 +102,7 @@ function investigateDecision(opts: {
       targets: [{ type: 'named_book', ref: 'book:b1', label: '《活着》' }],
     },
     sourceConstraint: { mode: 'none' },
+    initialAssessment: SEED_ASSESSMENT,
     ...(opts.initialSearchCalls ? { initialSearchCalls: withSeedAssessment(opts.initialSearchCalls) } : {}),
   };
 }

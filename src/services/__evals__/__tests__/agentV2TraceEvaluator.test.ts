@@ -1,0 +1,288 @@
+import { describe, expect, it } from 'vitest';
+import type { TraceRecord } from '../../aiChatTraceSink';
+import {
+  evaluateAgentV2TraceRecords,
+  evaluateFinalAnswer,
+  evaluateResearchTerminal,
+} from '../agentV2TraceEvaluator';
+
+const IDS = { conversationId: 'conv-1', taskId: 'task-1', runId: 'run-1' };
+let ordinal = 0;
+
+function trace(kind: TraceRecord['kind'], fields: Partial<TraceRecord> = {}): TraceRecord {
+  ordinal += 1;
+  return {
+    ts: `2026-08-09T00:00:${String(ordinal).padStart(2, '0')}.000Z`,
+    turn: 1,
+    phase: null,
+    kind,
+    ...IDS,
+    ...fields,
+  };
+}
+
+function runtime(type: string, fields: Record<string, unknown> = {}): TraceRecord {
+  return trace('agent_runtime', {
+    runtimeEvent: {
+      schemaVersion: 1,
+      type,
+      ...IDS,
+      timestamp: '2026-08-09T00:00:00.000Z',
+      ...fields,
+    } as TraceRecord['runtimeEvent'],
+  });
+}
+
+function assessment(statuses: Array<'supported' | 'missing'>, verdict: string) {
+  return {
+    answerDimensions: statuses.map((status, index) => ({
+      id: `d${index + 1}`,
+      label: `维度 ${index + 1}`,
+      necessity: 'required',
+      status,
+      supportingAliases: status === 'supported' ? [`src_${index + 1}`] : [],
+    })),
+    verdict,
+  };
+}
+
+function submitTranscript(value: ReturnType<typeof assessment>): TraceRecord {
+  return trace('research_transcript', {
+    phase: 'research',
+    transcriptTurnIndex: 1,
+    transcriptOrdinal: 0,
+    transcriptEntry: {
+      kind: 'assistant',
+      turnIndex: 1,
+      ordinal: 0,
+      toolCalls: [{
+        toolUseId: 'submit-1',
+        tool: 'submit_answer',
+        input: { assessment: value },
+      }],
+    },
+  });
+}
+
+function reviewed(checks: unknown[]): TraceRecord {
+  return trace('answer_review_io', {
+    phase: 'review',
+    answerReviewResult: { schemaVersion: 1, checks },
+  });
+}
+
+function gate(issues: Array<{ code: string }> = []): TraceRecord {
+  return trace('answer_gate_io', {
+    phase: 'answer',
+    answerGateOutcome: issues.length > 0
+      ? { verdict: 'mechanical_fail', issues }
+      : { verdict: 'needs_review', promotion: { ok: true, citations: [], issues: [] } },
+  });
+}
+
+function finalized(destination: string, coverage?: string): TraceRecord {
+  return trace('answer_finalize', {
+    phase: 'answer',
+    answerFinalizeInfo: { destination, ...(coverage ? { coverage } : {}) },
+  });
+}
+
+describe('agentV2TraceEvaluator — ResearchTerminalEvaluation', () => {
+  it('完整模型提交：归约轮次/检索/required coverage，process verdict=pass', () => {
+    const records = [
+      runtime('research_loop_started', { scopeSummary: 'scope' }),
+      runtime('research_turn_started', { turnIndex: 0 }),
+      runtime('research_tool_started', { tool: 'search_books', summary: 'q1' }),
+      runtime('research_turn_started', { turnIndex: 1 }),
+      runtime('research_tool_started', { tool: 'search_web', summary: 'q2' }),
+      submitTranscript(assessment(['supported', 'supported'], 'sufficient_complete')),
+      runtime('research_answer_pending', { coverage: 'complete' }),
+    ];
+    expect(evaluateResearchTerminal(records)).toMatchObject({
+      terminal: 'model_submit',
+      closureReason: 'semantic_sufficient',
+      coverage: 'complete',
+      turnCount: 2,
+      searchCount: 2,
+      requiredDimensionCoverage: { supported: 2, missing: 0, total: 2, ratio: 1 },
+      processVerdict: 'pass',
+    });
+  });
+
+  it('部分模型提交：研究结论保持 partial', () => {
+    const records = [
+      runtime('research_loop_started', { scopeSummary: 'scope' }),
+      runtime('research_turn_started', { turnIndex: 0 }),
+      submitTranscript(assessment(['supported', 'missing'], 'sufficient_partial')),
+      runtime('research_answer_pending', { coverage: 'partial' }),
+    ];
+    expect(evaluateResearchTerminal(records)).toMatchObject({
+      terminal: 'model_submit',
+      closureReason: 'semantic_sufficient',
+      coverage: 'partial',
+      requiredDimensionCoverage: { supported: 1, missing: 1, total: 2, ratio: 0.5 },
+      processVerdict: 'partial',
+    });
+  });
+
+  it('forced：机械 reason 映射为持久化 closureReason，不凭空补 required coverage', () => {
+    const records = [
+      runtime('research_loop_started', { scopeSummary: 'scope' }),
+      runtime('research_forced_closure', { reason: 'max_turns', turnIndex: 2 }),
+      runtime('research_turn_started', { turnIndex: 2 }),
+      runtime('research_answer_pending', { coverage: 'partial' }),
+    ];
+    expect(evaluateResearchTerminal(records)).toMatchObject({
+      terminal: 'forced',
+      closureReason: 'turn_limit',
+      coverage: 'partial',
+      requiredDimensionCoverage: 'unknown',
+      processVerdict: 'partial',
+    });
+  });
+
+  it('研究阶段 blocked：没有 answer_pending 时才判 research fail', () => {
+    const records = [
+      runtime('research_loop_started', { scopeSummary: 'scope' }),
+      runtime('research_turn_started', { turnIndex: 0 }),
+      runtime('task_blocked', {
+        terminalKind: 'blocked',
+        blocked: { schemaVersion: 1, code: 'research_blocked', message: 'blocked' },
+      }),
+    ];
+    expect(evaluateResearchTerminal(records)).toMatchObject({
+      terminal: 'blocked',
+      processVerdict: 'fail',
+      closureReason: 'unknown',
+      coverage: 'unknown',
+    });
+  });
+});
+
+describe('agentV2TraceEvaluator — FinalAnswerEvaluation', () => {
+  it('complete finalize：review/gate 均无问题时各类计数为 0', () => {
+    const result = evaluateFinalAnswer([
+      gate(),
+      reviewed([]),
+      finalized('finalize', 'complete'),
+    ]);
+    expect(result).toMatchObject({
+      destination: 'finalize',
+      coverage: 'complete',
+      answerVerdict: 'pass',
+      reviewAttemptCount: 1,
+      reviewIssueCount: 0,
+      citationIssueCount: 0,
+      fabricationIssueCount: 0,
+      unsupportedSynthesisIssueCount: 0,
+      absenceHandlingIssueCount: 0,
+      repairAttemptCount: 0,
+      repairOutcome: 'not_run',
+    });
+  });
+
+  it('absence：只按结构化 review code 计数，不扫描答案文本', () => {
+    const result = evaluateFinalAnswer([
+      gate(),
+      reviewed([{
+        code: 'absence_handling',
+        severity: 'material',
+        analysis: '局部缺席被扩大',
+      }]),
+      finalized('fallback', 'partial'),
+    ]);
+    expect(result).toMatchObject({
+      destination: 'fallback',
+      coverage: 'partial',
+      answerVerdict: 'partial',
+      reviewIssueCategories: { absence_handling: 1 },
+      blockingReviewIssueCount: 1,
+      absenceHandlingIssueCount: 1,
+      unsupportedSynthesisIssueCount: 0,
+    });
+  });
+
+  it('repair failure：有 repair 触发但最终 salvage/fallback 时独立标记 failed', () => {
+    const result = evaluateFinalAnswer([
+      gate(),
+      reviewed([{ code: 'fabricated_fact', severity: 'material', analysis: '无依据' }]),
+      trace('answer_repair_io', {
+        answerRepairInfo: { trigger: 'review_blocking', repairCount: 0, issueCount: 1 },
+      }),
+      finalized('salvage', 'partial'),
+    ]);
+    expect(result).toMatchObject({
+      destination: 'salvage',
+      answerVerdict: 'partial',
+      repairAttemptCount: 1,
+      repairOutcome: 'failed',
+      fabricationIssueCount: 1,
+    });
+  });
+});
+
+describe('agentV2TraceEvaluator — 两份结论独立与旧 trace 降级', () => {
+  it('research pass + answer fail：答案失败不覆盖 research terminal 结论', () => {
+    const records = [
+      runtime('research_loop_started', { scopeSummary: 'scope' }),
+      runtime('research_turn_started', { turnIndex: 0 }),
+      submitTranscript(assessment(['supported'], 'sufficient_complete')),
+      runtime('research_answer_pending', { coverage: 'complete' }),
+      gate(),
+      reviewed([{
+        code: 'unsupported_synthesis',
+        severity: 'material',
+        analysis: '组合结论无支持',
+      }]),
+      trace('answer_repair_io', {
+        answerRepairInfo: { trigger: 'review_blocking', repairCount: 0, issueCount: 1 },
+      }),
+      runtime('task_failed', {
+        failure: { schemaVersion: 1, code: 'validation_failed', message: 'repair failed', retryable: true },
+      }),
+    ];
+    const [result] = evaluateAgentV2TraceRecords(records);
+    expect(result.research).toMatchObject({ terminal: 'model_submit', processVerdict: 'pass' });
+    expect(result.finalAnswer).toMatchObject({
+      destination: 'failed',
+      answerVerdict: 'fail',
+      repairOutcome: 'failed',
+      unsupportedSynthesisIssueCount: 1,
+    });
+  });
+
+  it('旧 trace 缺少结构化字段：安全输出 unknown，不把 final 正文当评测依据', () => {
+    const old = trace('final', { content: '旧版最终文本', conversationId: undefined, taskId: undefined, runId: undefined });
+    const [result] = evaluateAgentV2TraceRecords([old]);
+    expect(result.identity).toEqual({ conversationId: 'unknown', taskId: 'unknown', runId: 'unknown' });
+    expect(result.research).toMatchObject({
+      terminal: 'unknown',
+      closureReason: 'unknown',
+      turnCount: 'unknown',
+      searchCount: 'unknown',
+      requiredDimensionCoverage: 'unknown',
+      processVerdict: 'unknown',
+    });
+    expect(result.finalAnswer).toMatchObject({
+      destination: 'unknown',
+      coverage: 'unknown',
+      reviewIssueCount: 'unknown',
+      citationIssueCount: 'unknown',
+      fabricationIssueCount: 'unknown',
+    });
+  });
+
+  it('按 conversation/task/run 精确分组，不串联不同 run 的结果', () => {
+    const first = finalized('finalize', 'complete');
+    const second = {
+      ...finalized('fallback', 'partial'),
+      runId: 'run-2',
+    };
+    const results = evaluateAgentV2TraceRecords([first, second]);
+    expect(results).toHaveLength(2);
+    expect(results.map(result => [result.identity.runId, result.finalAnswer.destination])).toEqual([
+      ['run-1', 'finalize'],
+      ['run-2', 'fallback'],
+    ]);
+  });
+});

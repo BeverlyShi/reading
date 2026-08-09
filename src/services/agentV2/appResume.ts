@@ -31,6 +31,7 @@ import {
 } from './protocol';
 import { SqlAgentRepository } from './persistence';
 import { saveMessage as saveAgentTurn } from './persistence/conversationStore';
+import { saveRollingSummary } from './persistence/summaryStore';
 import { publishResumeDelivery } from './resumeDelivery';
 import { resumeAgentTask, type AgentController } from './controller';
 import { AgentV2TraceEventSink } from './traceAdapter';
@@ -45,6 +46,7 @@ import {
 } from './appEntry';
 import type { AgentEventSink, AgentRepository, AgentWorkflowServices } from './services';
 import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
+import { recordTrustedPriorAnswer } from './summary';
 
 /** 陈年任务不复活消耗模型预算：超过此阈值直接落 cancelled 终态，不再组装 services 续跑 */
 const RESUME_MAX_AGE_MS = 72 * 60 * 60 * 1000;
@@ -216,7 +218,26 @@ async function resumeOneTask(
           return null;
         });
         if (messageId) {
-          triggerSummaryMaintenance(conversationId);
+          const finalizedTask = await repository.loadTask(task.taskId);
+          if (finalizedTask && terminal && operation) {
+            await recordTrustedPriorAnswer({
+              store: {
+                loadRollingSummary: id => repository.loadRollingSummary(id),
+                saveRollingSummary,
+              },
+              task: finalizedTask,
+              terminal,
+              operation,
+              assistantMessageId: messageId,
+            }).catch(error => {
+              console.warn('[agentV2] 恢复任务可信 prior answer 写入失败，降级为不复用:', error);
+            });
+          }
+          triggerSummaryMaintenance(conversationId, {
+            conversationId,
+            taskId: task.taskId,
+            runId: task.runId,
+          });
           publishResumeDelivery({ conversationId, messageId, content: final.body, kind: 'answer' });
         }
       } else {

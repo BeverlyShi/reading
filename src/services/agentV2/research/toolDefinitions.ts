@@ -116,7 +116,7 @@ const QUERY_LANGUAGE_PARAM_DESCRIPTION =
 // missing、aliases 为空、verdict=insufficient），Researcher 此后只更新状态。coverage 的结构
 // bootstrap 不携带 assessment，但同轮 begin_research 已在 transcript 保存入口清单。
 const EVIDENCE_ASSESSMENT_PARAM_DESCRIPTION = [
-  '结构化自评（从研究环第 1 轮起必填，且必须是本次调用能推导出充分性判断所依据的',
+  '提交答案时的完整结构化自评（可选；若提交则必须是本次充分性判断所依据的',
   '完整状态——覆盖式提交，不是相对上一轮的增量 diff）：answerDimensions 是回答用户原问题',
   '所需的证据维度列表，每项含 id（跨轮稳定，供 gapId 引用）/label/',
   'necessity=required|optional/status=supported|missing/supportingAliases（已支持该维度的',
@@ -127,80 +127,16 @@ const EVIDENCE_ASSESSMENT_PARAM_DESCRIPTION = [
 ].join('');
 
 const SEARCH_BOOKS_GAP_ID_DESCRIPTION = [
-  '本次检索针对的证据缺口，必须等于本次 assessment.answerDimensions 中某个 necessity=required',
-  '且 status=missing 的维度 id。同轮多条不同 query 可以指向同一维度；完全相同的 query 仍会被拒绝。',
+  '本次检索针对的证据缺口，必须等于 canonical ResearchProgress 中某个仍开放的 required 维度 id。',
+  '同轮多条不同 query 可以指向同一维度；完全相同的 query 仍会被拒绝。',
   '全部 required 维度均 supported 时不要再检索，应调用 submit_answer。',
 ].join('');
 
 const SEARCH_WEB_GAP_ID_DESCRIPTION = [
-  '本次检索针对的证据缺口，必须等于本次 assessment.answerDimensions 中某个 necessity=required',
-  '且 status=missing 的维度 id。同轮多条不同 query 可以指向同一维度；完全相同的 query 仍会被拒绝。',
+  '本次检索针对的证据缺口，必须等于 canonical ResearchProgress 中某个仍开放的 required 维度 id。',
+  '同轮多条不同 query 可以指向同一维度；完全相同的 query 仍会被拒绝。',
   '全部 required 维度均 supported 时不得继续检索，应调用 submit_answer。',
 ].join('');
-
-const SEARCH_BOOKS_ASSESSMENT_DESCRIPTION = [
-  '结构化自评，每次调用必填，表示本次调用时点的完整证据状态，不是增量 diff。必须沿用 Probe',
-  '建立的维度集合，只更新 status 与 supportingAliases，不得改写维度结构或 necessity。',
-  '调用本工具表示研究继续，verdict=insufficient。',
-  '同轮并发调用必须携带完全相同的 assessment。',
-].join('');
-
-const SEARCH_WEB_ASSESSMENT_DESCRIPTION = [
-  '本次调用时点的完整证据状态，不是相对上一轮的增量 diff。必须沿用 Probe 建立的维度集合，',
-  '只更新 status 与 supportingAliases，不得改写维度结构或 necessity。调用本工具表示研究继续，',
-  'verdict=insufficient。',
-  '同轮并发的所有 search_books / search_web 调用必须携带完全相同的 assessment。',
-].join('');
-
-const SEARCH_BOOKS_VERDICT_DESCRIPTION = [
-  '搜索调用表示仍在继续研究，必须为 insufficient。sufficient_complete/sufficient_partial ',
-  '只允许在 submit_answer 的最终 assessment 出现。',
-].join('');
-
-const SEARCH_WEB_VERDICT_DESCRIPTION = [
-  '搜索调用表示仍在继续研究，必须为 insufficient。sufficient_complete/sufficient_partial ',
-  '只允许在 submit_answer 的最终 assessment 出现。',
-].join('');
-
-/**
- * 检索工具专用的 assessment schema：与 submit_answer 共用的宽松版（EVIDENCE_ASSESSMENT_SCHEMA）
- * 相比多了 additionalProperties:false 与 src_N 的 pattern 约束——收口调用要留出系统代提交的余地，
- * 检索调用则必须严格。两个检索工具的措辞各自独立（书内/联网的语境不同），结构完全一致。
- */
-function searchAssessmentSchema(description: string, verdictDescription: string): object {
-  return {
-    type: 'object',
-    additionalProperties: false,
-    description,
-    properties: {
-      answerDimensions: {
-        type: 'array',
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            id: { type: 'string', description: '跨轮保持稳定、供 gapId 引用的维度标识。' },
-            label: { type: 'string', description: '维度的人类可读说明。' },
-            necessity: { type: 'string', enum: ['required', 'optional'] },
-            status: { type: 'string', enum: ['supported', 'missing'] },
-            supportingAliases: {
-              type: 'array',
-              items: { type: 'string', pattern: '^src_\\d+$' },
-              description: '已支持该维度的 src_N 别名；Turn 0 必须为空数组。',
-            },
-          },
-          required: ['id', 'label', 'necessity', 'status', 'supportingAliases'],
-        },
-      },
-      verdict: {
-        type: 'string',
-        enum: ['insufficient'],
-        description: verdictDescription,
-      },
-    },
-    required: ['answerDimensions', 'verdict'],
-  };
-}
 
 const INITIAL_EVIDENCE_ASSESSMENT_SCHEMA: object = {
   type: 'object',
@@ -281,12 +217,10 @@ const SEARCH_BOOKS_TOOL: object = {
         },
         queryLanguage: { type: 'string', description: QUERY_LANGUAGE_PARAM_DESCRIPTION },
         gapId: { type: 'string', description: SEARCH_BOOKS_GAP_ID_DESCRIPTION },
-        assessment: searchAssessmentSchema(SEARCH_BOOKS_ASSESSMENT_DESCRIPTION, SEARCH_BOOKS_VERDICT_DESCRIPTION),
       },
-      // 历史 operation 恢复出的 Turn 0 种子检索也走这份 schema，assessment/gapId 一并必填；
-      // 新 Probe 不注册本工具。只有 coverage 的结构 bootstrap 由代码构造、不经这里。
-      // 闸门硬校验在 research/tools/toolGate.ts（第 9/10 道闸），schema required 只是模型侧提示。
-      required: ['query', 'targetRefs', 'gapId', 'assessment'],
+      // 新调用只携带动作参数；旧 transcript 中的 assessment 由 reducer 兼容读取。
+      // coverage 的结构 bootstrap 由代码构造，因此允许空 query 且不带 gapId。
+      required: ['query', 'targetRefs', 'gapId'],
     },
   },
 };
@@ -313,11 +247,10 @@ const SEARCH_WEB_TOOL: object = {
         },
         queryLanguage: { type: 'string', description: QUERY_LANGUAGE_PARAM_DESCRIPTION },
         gapId: { type: 'string', description: SEARCH_WEB_GAP_ID_DESCRIPTION },
-        assessment: searchAssessmentSchema(SEARCH_WEB_ASSESSMENT_DESCRIPTION, SEARCH_WEB_VERDICT_DESCRIPTION),
       },
       // #10：同 SEARCH_BOOKS_TOOL 头注释；search_web 没有书籍范围概念，不设 targetRefs，
       // 其 gap 指纹天然等价于 gapId + search_web + []。
-      required: ['query', 'gapId', 'assessment'],
+      required: ['query', 'gapId'],
     },
   },
 };
@@ -336,6 +269,38 @@ const READ_PAGE_TOOL: object = {
         },
       },
       required: ['alias'],
+    },
+  },
+};
+
+const UPDATE_RESEARCH_PROGRESS_TOOL: object = {
+  type: 'function',
+  function: {
+    name: 'update_research_progress',
+    description: '把本轮新确认的证据增量写入研究进展。每轮最多调用一次；只提交获得新增支持的维度。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        patches: {
+          type: 'array',
+          minItems: 1,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              dimensionId: { type: 'string', description: 'begin_research 定义的维度 id。' },
+              supportingAliases: {
+                type: 'array', minItems: 1, uniqueItems: true,
+                items: { type: 'string', pattern: '^src_\\d+$' },
+                description: '本轮用于支持该维度的已登记证据别名。',
+              },
+            },
+            required: ['dimensionId', 'supportingAliases'],
+          },
+        },
+      },
+      required: ['patches'],
     },
   },
 };
@@ -379,7 +344,7 @@ const SUBMIT_ANSWER_TOOL: object = {
         },
         assessment: {
           ...EVIDENCE_ASSESSMENT_SCHEMA,
-          description: '最终 Evidence Assessment（结构同 search_books/search_web）：verdict 反映提交这份答案时的整体充分性判断，应与 coverage 取值逻辑一致（sufficient_complete 对应 complete；sufficient_partial/insufficient 对应 partial）。',
+          description: '最终 Evidence Assessment（结构沿用 begin_research）：verdict 反映提交这份答案时的整体充分性判断，应与 coverage 取值逻辑一致（sufficient_complete 对应 complete；sufficient_partial/insufficient 对应 partial）。',
         },
       },
       required: ['coverage', 'answerDraft', 'citationQuotes'],
@@ -564,7 +529,7 @@ export const FIRST_TURN_TOOLS: object[] = [
 ];
 
 /**
- * 研究中工具集：search_books/search_web/read_page/submit_answer（BEV-372 起 + BEV-373 加
+ * 研究中工具集：update_research_progress/search_books/search_web/read_page/submit_answer（BEV-372 起 + BEV-373 加
  * read_page）。每次调用返回新数组，调用方不会意外修改到共享的工具对象引用。
  *
  * BEV-368 P1-2：mode='book_only' 时不注册 search_web/read_page——事故 A 里模型在纯书内研究
@@ -572,8 +537,8 @@ export const FIRST_TURN_TOOLS: object[] = [
  * 其余 mode 全集不变。
  */
 export function researchPhaseTools(mode: SourceConstraint['mode']): object[] {
-  if (mode === 'book_only') return [SEARCH_BOOKS_TOOL, SUBMIT_ANSWER_TOOL];
-  return [SEARCH_BOOKS_TOOL, SEARCH_WEB_TOOL, READ_PAGE_TOOL, SUBMIT_ANSWER_TOOL];
+  if (mode === 'book_only') return [UPDATE_RESEARCH_PROGRESS_TOOL, SEARCH_BOOKS_TOOL, SUBMIT_ANSWER_TOOL];
+  return [UPDATE_RESEARCH_PROGRESS_TOOL, SEARCH_BOOKS_TOOL, SEARCH_WEB_TOOL, READ_PAGE_TOOL, SUBMIT_ANSWER_TOOL];
 }
 
 /**

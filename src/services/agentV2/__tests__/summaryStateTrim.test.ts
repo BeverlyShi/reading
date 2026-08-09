@@ -208,20 +208,29 @@ describe('trimState 硬兜底：绝不超限落库（A3-c）', () => {
     expect(estimateStateTokens(apply(prev).state)).toBeLessThanOrEqual(TOKEN_BUDGET.summaryMax);
   });
 
-  it('裁剪顺序：历史回答先被裁光，约束最后才动', () => {
+  it('裁剪顺序：先丢 referents/openThreads，保护 validated priorAnswer 与显式会话约束', () => {
     const prev = summaryWith({
-      priorAnswers: Array.from({ length: 10 }, (_, i) => ({
-        messageRef: `m${i}`, summary: bulk(150), evidenceIds: [], limitations: [],
+      referents: Array.from({ length: 6 }, (_, i) => ({
+        expression: `第${i}点`, targetRef: `m${i}`, label: bulk(160), lastMentionMessageId: `m${i}`,
       })),
+      openThreads: Array.from({ length: 6 }, (_, i) => ({
+        text: bulk(160), sourceMessageId: `t${i}`, status: 'open' as const,
+      })),
+      priorAnswers: [
+        { messageRef: 'm-answer', summary: bulk(80), evidenceIds: [], limitations: [],
+          provenance: 'assistant_message', validation: 'validated' },
+        { messageRef: 'm-unvalidated', summary: bulk(80), evidenceIds: [], limitations: [] },
+      ],
       constraints: [{
         type: 'language', value: '以后都用中文', scope: 'conversation',
-        sourceMessageId: 'm0', status: 'active',
+        sourceMessageId: 'm0', status: 'active', provenance: 'explicit_user', validation: 'validated',
       }],
     });
     const state = apply(prev).state;
     expect(estimateStateTokens(state)).toBeLessThanOrEqual(TOKEN_BUDGET.summaryMax);
-    expect(state.priorAnswers.length).toBeLessThan(10);
-    expect(state.constraints).toHaveLength(1); // 约束毫发无损
+    expect(state.referents.length + state.openThreads.length).toBeLessThan(12);
+    expect(state.priorAnswers.map(answer => answer.messageRef)).toContain('m-answer');
+    expect(state.constraints).toHaveLength(1);
   });
 
   it('未超限时不做任何裁剪（常态零影响）', () => {

@@ -1,7 +1,7 @@
 /**
  * reviewSystemPromptV2.test.ts — 审查 System Prompt 文本断言（BEV-368 R1）
  *
- * 不跑模型，只断言 prompt 文本包含四类实质性错误定义、coverage 连锁项、以及"合理转述/
+ * 不跑模型，只断言 prompt 文本包含六类实质性错误定义、coverage 连锁项、以及"合理转述/
  * 程度词差异不属于 violation"的豁免条款——这是本次重设计能防止"太快→极快"这类事故
  * 重演的唯一硬约束，值得直接锁定文本关键句。
  */
@@ -10,7 +10,7 @@ import { REVIEW_SYSTEM_PROMPT_V2 } from '../reviewSystemPromptV2';
 import { buildReviewPayloadV2 } from '../reviewPayloadV2';
 
 describe('REVIEW_SYSTEM_PROMPT_V2', () => {
-  it('包含四类实质性错误定义', () => {
+  it('包含既有四类实质性错误定义', () => {
     expect(REVIEW_SYSTEM_PROMPT_V2).toContain('fabricated_fact');
     expect(REVIEW_SYSTEM_PROMPT_V2).toContain('citation_mismatch');
     expect(REVIEW_SYSTEM_PROMPT_V2).toContain('reversed_conclusion');
@@ -19,7 +19,16 @@ describe('REVIEW_SYSTEM_PROMPT_V2', () => {
 
   it('coverage 连锁项（misleading_completeness）声明只在已有 material violation 时才允许判定', () => {
     expect(REVIEW_SYSTEM_PROMPT_V2).toContain('misleading_completeness');
-    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('这一项只有在你已经命中上面 1-4 项中至少一条');
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('这一项只有在你已经命中上面 1-6 项中至少一条');
+  });
+
+  it('分别识别无支持的综合结论与缺席证据越界，且两者明确 blocking', () => {
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('unsupported_synthesis');
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('各项事实分别都能在各自材料中找到');
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('组合结论获得支持');
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('absence_handling');
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('局部未发现扩大成');
+    expect(REVIEW_SYSTEM_PROMPT_V2).toContain('此项一旦命中，severity 必须是 "material"');
   });
 
   it('明确豁免合理转述/程度词差异/文风取舍，附带"太快→极快"示例', () => {

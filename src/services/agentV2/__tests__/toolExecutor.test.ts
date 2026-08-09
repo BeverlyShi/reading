@@ -526,88 +526,21 @@ describe('executeSearchTurn · Evidence Assessment 门禁（P0-3）', () => {
   });
 });
 
-describe('executeSearchTurn · assessment 结构必填 + 防死锁一次性豁免（#16）', () => {
-  it('①turn ≥ 1 首次缺 assessment → assessment_required 拒绝，不消耗预算', async () => {
+describe('executeSearchTurn · 阶段4 搜索动作参数', () => {
+  it('搜索不携带 assessment，只有动作参数也可执行', async () => {
     const session = await seedSession('rs-req-1', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')] } });
-    const before = await registryStore.deriveBudgetState('rs-req-1');
     const results = await executeSearchTurn(
-      { session, turnIndex: 1, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1, { raw: true })] },
+      { session, turnIndex: 1, calls: [call('tu-1', 'search_books', {
+        query: 'q1', targetRefs: [], gapId: 'd1',
+      }, 1)] },
       deps,
     );
-    expect(results[0]).toMatchObject({ status: 'rejected', rejection: { code: 'assessment_required' } });
-    if (results[0].status !== 'rejected') throw new Error('unexpected status');
-    expect(results[0].rejection?.message).toContain('gapId');
-    const after = await registryStore.deriveBudgetState('rs-req-1');
-    expect(after.spentSearchCalls).toBe(before.spentSearchCalls);
-    expect(deps.searchBooksMock).not.toHaveBeenCalled();
+    expect(results[0]).toMatchObject({ status: 'ok' });
+    expect(results[0].candidates).toHaveLength(1);
   });
 
-  it('②同会话此前已因别的调用被拒过，本次带齐 assessment/gapId → 正常放行并执行（不影响正常校验）', async () => {
-    const session = await seedSession('rs-req-2', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
-    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] } });
-    // 先制造一次真实违规（落库 assessment_required），验证下一次带齐参数的调用仍走正常语义校验
-    await executeSearchTurn(
-      { session, turnIndex: 1, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1, { raw: true })] },
-      deps,
-    );
-    const results = await executeSearchTurn(
-      {
-        session, turnIndex: 2,
-        calls: [call('tu-2', 'search_books', { query: 'q2', gapId: 'd1', assessment: assessmentFor('d1') }, 1)],
-      },
-      deps,
-    );
-    expect(results[0].status).toBe('ok');
-  });
-
-  it('③同一批内首个调用违规后，同批第二个调用仍不带 → 放行执行 + trace 打 assessmentViolation 标记', async () => {
-    const session = await seedSession('rs-req-3', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
-    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] } });
-    const results = await executeSearchTurn(
-      {
-        session, turnIndex: 1,
-        calls: [
-          call('tu-1', 'search_books', { query: 'q1' }, 1, { raw: true }),
-          call('tu-2', 'search_books', { query: 'q2' }, 2, { raw: true }),
-        ],
-      },
-      deps,
-    );
-    expect(results[0]).toMatchObject({ status: 'rejected', rejection: { code: 'assessment_required' } });
-    // 第二个调用仍不带 assessment/gapId，但本批内已发生过一次违规——放行执行，真的搜到了候选
-    expect(results[1].status).toBe('ok');
-    expect(results[1].candidates).toHaveLength(1);
-  });
-
-  it('③跨轮重试：turn 1 违规落库后，turn 2 仍不带 assessment → 放行执行', async () => {
-    const session = await seedSession('rs-req-4', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
-    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] } });
-    const first = await executeSearchTurn(
-      { session, turnIndex: 1, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1, { raw: true })] },
-      deps,
-    );
-    expect(first[0].status).toBe('rejected');
-    const second = await executeSearchTurn(
-      { session, turnIndex: 2, calls: [call('tu-2', 'search_books', { query: 'q2' }, 1, { raw: true })] },
-      deps,
-    );
-    expect(second[0].status).toBe('ok');
-    expect(second[0].candidates).toHaveLength(1);
-  });
-
-  it('④#10：turn 0 种子检索不再豁免——缺 assessment/gapId 同样 assessment_required', async () => {
-    const session = await seedSession('rs-req-5', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
-    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')] } });
-    const seedResult = await executeSearchTurn(
-      { session, turnIndex: 0, calls: [call('tu-seed', 'search_books', { query: 'q1' }, 1, { raw: true })] },
-      deps,
-    );
-    expect(seedResult[0]).toMatchObject({ status: 'rejected', rejection: { code: 'assessment_required' } });
-    expect(deps.searchBooksMock).not.toHaveBeenCalled();
-  });
-
-  it('④coverage 结构 bootstrap 仍豁免：空 query、不带 assessment 也照旧执行', async () => {
+  it('coverage 结构 bootstrap 仍允许空 query', async () => {
     const session = await seedSession('rs-req-5b', {
       budgetLimits: { searchCalls: 10, pageReads: 5 },
       evidenceGoal: 'coverage',
@@ -620,30 +553,20 @@ describe('executeSearchTurn · assessment 结构必填 + 防死锁一次性豁�
     expect(results[0].status).toBe('ok');
   });
 
-  it('⑥崩溃重放：同一被拒调用重放命中幂等，不重新过闸、不重复计入违规判定', async () => {
+  it('崩溃重放：同一已完成调用不重复执行或扣预算', async () => {
     const session = await seedSession('rs-req-6', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
-    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] } });
-    const calls = [call('tu-1', 'search_books', { query: 'q1' }, 1, { raw: true })];
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1')] } });
+    const calls = [call('tu-1', 'search_books', { query: 'q1', targetRefs: [], gapId: 'd1' }, 1)];
 
     const first = await executeSearchTurn({ session, turnIndex: 1, calls }, deps);
-    expect(first[0]).toMatchObject({ status: 'rejected', rejection: { code: 'assessment_required' } });
+    expect(first[0]).toMatchObject({ status: 'ok' });
 
     // 模拟崩溃重放：同一 turnIndex/同一 calls 重跑，命中幂等 attemptById，直接从登记簿重放
     // 已终态的 rejected attempt——不会重新调用 gateSearchCall，也就不会重复写入违规历史。
     const replayed = await executeSearchTurn({ session, turnIndex: 1, calls }, deps);
-    expect(replayed[0]).toMatchObject({ status: 'rejected', rejection: { code: 'assessment_required' } });
-    expect(deps.searchBooksMock).not.toHaveBeenCalled();
-
-    // 持久化基线只应记一次违规（存在性判断，不是计数），与「首次判定 vs 防死锁豁免」的判据一致：
-    // 一次真实违规足以让下一条全新调用命中豁免——用一个真的能搜到结果的 query 验证豁免确实
-    // 放行到了执行阶段，不只是「没被拒绝」。
-    expect(await registryStore.assessmentViolationOccurred('rs-req-6')).toBe(true);
-    const nextCall = await executeSearchTurn(
-      { session, turnIndex: 2, calls: [call('tu-2', 'search_books', { query: 'q2' }, 1, { raw: true })] },
-      deps,
-    );
-    expect(nextCall[0].status).toBe('ok');
-    expect(nextCall[0].candidates).toHaveLength(1);
+    expect(replayed[0]).toMatchObject({ status: 'ok' });
+    expect(deps.searchBooksMock).toHaveBeenCalledTimes(1);
+    expect((await registryStore.deriveBudgetState('rs-req-6')).spentSearchCalls).toBe(1);
   });
 });
 

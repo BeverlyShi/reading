@@ -108,10 +108,11 @@ function chatResult(toolCalls: ChatResult['toolCalls']): ChatResult {
 }
 
 describe('researchPromptLab', () => {
-  it('生产工具集随轮次类型切换：普通轮按来源约束收窄，收口轮只剩 submit_answer', () => {
+  it('生产工具集随轮次类型切换：普通轮含进度更新并按来源约束收窄，收口轮只剩 submit_answer', () => {
     const normal = productionToolsFor(input());
     expect(normal).toEqual(researchPhaseTools('book_only'));
-    expect(normal.map(t => (t as { function: { name: string } }).function.name)).toEqual(['search_books', 'submit_answer']);
+    expect(normal.map(t => (t as { function: { name: string } }).function.name))
+      .toEqual(['update_research_progress', 'search_books', 'submit_answer']);
 
     const closure = productionToolsFor(input({ turnKind: 'closure', closureReason: 'sources_exhausted' }));
     expect(closure).toEqual(forcedClosureTools('sources_exhausted'));
@@ -148,7 +149,10 @@ describe('researchPromptLab', () => {
 
   it('用同一段输入跑基线与候选，两臂消息前缀只差 system prompt', async () => {
     const candidateTools = JSON.parse(JSON.stringify(researchPhaseTools('book_only'))) as object[];
-    (candidateTools[0] as { function: { description: string } }).function.description = '候选工具说明';
+    const candidateSearch = candidateTools.find(
+      tool => (tool as { function: { name: string } }).function.name === 'search_books',
+    ) as { function: { description: string } };
+    candidateSearch.function.description = '候选工具说明';
     const complete = vi.fn(async (_m: LlmMessage[], _t: object[], _f: boolean) =>
       chatResult(searchCall('c1', '新的检索', 'core')));
 

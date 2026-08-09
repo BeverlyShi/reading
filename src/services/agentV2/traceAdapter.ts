@@ -19,6 +19,7 @@ import {
   sinkProbeIO, sinkResearcherDelivery, sinkResearchPromptBudget, sinkResearchToolGate, sinkResearchTranscript,
   sinkSummaryMaintenance, sinkTurnStart,
   traceRecordingEnabled,
+  withSummaryTraceCorrelation,
 } from '../aiChatTraceSink';
 
 function consoleEnabled(): boolean {
@@ -46,6 +47,14 @@ export function traceV2TurnStart(userMessage: string, correlation: TurnCorrelati
     console.log(`[提问] ${userMessage.length > 200 ? `${userMessage.slice(0, 200)}…` : userMessage}`);
   }
   void sinkTurnStart(userMessage);
+}
+
+/** 为 fire-and-forget 摘要冻结启动时关联；模型级 trace 与维护结果共用该作用域。 */
+export function withV2SummaryTraceCorrelation<T>(
+  correlation: TurnCorrelation,
+  run: () => Promise<T>,
+): Promise<T> {
+  return withSummaryTraceCorrelation(correlation, run);
 }
 
 const SELECTION_PREVIEW_MAX = 300;
@@ -397,7 +406,7 @@ function describe(event: AgentRuntimeEvent): string | null {
     case 'research_tool_finished':
       return `[工具] ${event.tool} ${event.status} · ${event.summary}`;
     case 'research_forced_closure':
-      return '[研究环] 强制收口（换收口工具集）';
+      return `[研究环] 强制收口（换收口工具集）${event.reason ? ` · reason=${event.reason}` : ''}`;
     case 'research_answer_pending':
       return `[研究环] submit_answer 已受理 · coverage=${event.coverage}`;
     case 'research_turn_violation':

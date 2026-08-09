@@ -6,6 +6,7 @@ import type {
   AgentTerminalKind,
 } from './shared';
 import type { ResearchRoundMetrics } from './researchProcess';
+import type { ResearchBudgetState } from './registry';
 
 interface RuntimeEventBase {
   schemaVersion: AgentSchemaVersion;
@@ -68,7 +69,17 @@ export type AgentRuntimeEvent =
        * 仅 search_books/search_web/read_page 的成功结果携带，failed/rejected 不带。 */
       hits?: number;
     })
-  | (RuntimeEventBase & { type: 'research_forced_closure' })
+  | (RuntimeEventBase & {
+      type: 'research_forced_closure';
+      /** Guard / session 持久化的机械收口维度；历史事件缺省。 */
+      reason?: string;
+      /** 触发收口后即将执行的研究轮（0-based）；历史事件缺省。 */
+      turnIndex?: number;
+      /** 最近一版持久化 assessment 中仍为 required+missing 的缺口。 */
+      openGapIds?: string[];
+      /** guard.check 使用的同一份权威预算快照。 */
+      budgetSnapshot?: ResearchBudgetState;
+    })
   | (RuntimeEventBase & { type: 'research_answer_pending'; coverage: string })
   | (RuntimeEventBase & {
       type: 'research_turn_violation';

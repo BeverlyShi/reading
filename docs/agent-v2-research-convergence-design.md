@@ -579,6 +579,27 @@ ResearchProgress 的更新可以在每轮决策结果中单独表达，不能再
 
 验收：同一任务可以明确判断是研究终态错误、证据映射错误，还是答案生成/引用修复错误。
 
+### 阶段 1.5～5 实施结果（2026-08-09）
+
+- 阶段 1.5：完成结构化 forced-closure trace、异步 correlation 冻结，以及语义 no-progress / 可修复
+  协议错误双预算；`duplicate_query_loop` 与 `protocol_repair_exhausted` 可独立归因。
+- 阶段 2：relevance / coverage 都以单一 `begin_research` 建立 Turn 0 Checklist；Probe 不再发搜索，
+  crash→resume 可重建同一入口清单。
+- 阶段 2B：当前消息独占 active goal；只有可信代码验证的 complete finalize 可以进入 validated
+  prior answers。exact duplicate 以 frozen TaskContract identity 命中并复用已物化 FinalAnswer，
+  不跨 research session 伪造 `src_N` alias。命中前仍需一次 Probe 生成冻结契约。
+- 阶段 3：`ResearchProgress` 改为 transcript + Registry facts 的 canonical reducer；禁止结构漂移、
+  required 降级、alias 删除和 supported 回退，无新增数据库表。
+- 阶段 4：搜索 schema 删除全量 assessment，新增每轮最多一次的
+  `update_research_progress` 增量协议；forced closure 按 canonical progress 约束
+  complete/partial/blocked 与 limitations。
+- 阶段 5：Review 增加 `unsupported_synthesis` / `absence_handling`，compose/repair 建立完整、部分、
+  内容不存在三类边界；离线 evaluator 按 conversation/task/run 独立输出研究终态和最终答案质量，
+  不从自然语言正文猜测旧 trace 缺失字段。
+
+本轮代码与离线自动化验收完成后，下一步回到 App 使用同一组题目重复运行并比较新旧 trace。
+在重复评测证明仍存在稳定的语义性误判前，阶段 6 继续保持“不引入在线 Verifier”。
+
 ### 阶段 6：数据驱动决定是否需要 Verifier
 
 本阶段只是决策点，不默认实施。
@@ -658,11 +679,11 @@ alias 存在只能证明材料真实存在，不能机械证明材料语义上�
 ## 十二、当前决策
 
 1. 先不引入在线 Verifier。
-2. **阶段 1 已实施并完成首轮诊断**：Prompt、Tool Contract 与 runtime 停止语义已经统一；Checklist 稳定，但 Researcher 自主收口仍未达标。
-3. 下一步先实施阶段 1.5；没有可信路由、检索语言和停止原因时，不继续调 Researcher Prompt。
-4. 阶段 2 把 `begin_research` 改成可独立完成的唯一入口：Probe 建任务，Researcher 才搜索，并正式接线 coverage checklist。
-5. 阶段 2B 在下一次同会话复测前处理约束误提升、referent 误召回、错误答案固化和重复任务证据复用。
-6. 阶段 3、4 再把稳定语义固化成 canonical progress 并删除搜索工具中的全量 assessment。
-7. Answer Review/Repair 作为独立质量链处理，不通过增加研究轮次掩盖答案问题。
-8. 在阶段 3 证明 transcript reducer 不足前，不新增 Research Checklist 数据表。
-9. 只有完成至少 3 次重复评测后，才进入阶段 6 的 Verifier 决策。
+2. 阶段 1～5 已按依赖完成代码实施与离线自动化验收；ResearchProgress 继续从 transcript 归约，
+   不新增 Research Checklist 数据表。
+3. 搜索调用不再携带全量 assessment；Researcher 通过独立增量工具表达维度—证据支持关系，代码
+   保证结构、alias、预算和收口不变量。
+4. Answer Review/Repair 与研究停止保持独立；答案链失败不得改写研究终态评价。
+5. 下一步在 App 对既有 Busy Brain Cure 任务集做至少 3 次重复评测，比较停止原因、覆盖、引用、
+   调用数与成本。
+6. 只有重复评测仍显示稳定的语义误判，才进入阶段 6 的 Verifier A/B 决策。

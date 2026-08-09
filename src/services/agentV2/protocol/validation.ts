@@ -234,6 +234,13 @@ export function assertProbeDecision(value: unknown): asserts value is ProbeDecis
     objectArray(decision.answerRequirements, protocol, 'answerRequirements', value =>
       answerRequirement(value, protocol));
   }
+  if (decision.kind === 'investigate' && decision.reusedPriorAnswer !== undefined) {
+    const reuse = record(decision.reusedPriorAnswer, protocol);
+    string(reuse.taskIdentityKey, protocol, 'reusedPriorAnswer.taskIdentityKey');
+    string(reuse.sourceTaskId, protocol, 'reusedPriorAnswer.sourceTaskId');
+    string(reuse.messageRef, protocol, 'reusedPriorAnswer.messageRef');
+    string(reuse.outputRef, protocol, 'reusedPriorAnswer.outputRef');
+  }
 }
 
 // P2-9：v1 研究环冻结产出的 assertResearchPhaseResult（连同其私有的 researchOutput/
@@ -582,10 +589,17 @@ const SEMANTIC_REVIEW_V2_CODES: SemanticReviewCheckCode[] = [
   'citation_mismatch',
   'reversed_conclusion',
   'number_unit_error',
+  'unsupported_synthesis',
+  'absence_handling',
   'misleading_completeness',
 ];
 
-/** answer/reviewServiceV2.ts 的输出校验（BEV-368 R1/R2：四类实质性错误 + coverage 连锁项，severity 门控） */
+const ALWAYS_BLOCKING_SEMANTIC_REVIEW_CODES = new Set<SemanticReviewCheckCode>([
+  'unsupported_synthesis',
+  'absence_handling',
+]);
+
+/** answer/reviewServiceV2.ts 的输出校验（六类实质性错误 + coverage 连锁项，severity 门控） */
 export function assertSemanticReviewResult(value: unknown): asserts value is SemanticReviewResult {
   const protocol = 'SemanticReviewResult';
   const result = record(value, protocol);
@@ -603,6 +617,12 @@ export function assertSemanticReviewResult(value: unknown): asserts value is Sem
     }
     if (!['material', 'minor'].includes(String(check.severity))) {
       throw new ProtocolValidationError(protocol, 'invalid check severity');
+    }
+    if (
+      ALWAYS_BLOCKING_SEMANTIC_REVIEW_CODES.has(check.code as SemanticReviewCheckCode)
+      && check.severity !== 'material'
+    ) {
+      throw new ProtocolValidationError(protocol, `${String(check.code)} must be material`);
     }
     string(check.analysis, protocol, 'check.analysis');
     optionalString(check.claimExcerpt, protocol, 'check.claimExcerpt');
@@ -635,5 +655,17 @@ export function assertResearcherAssistantTurn(
   const seen = new Set(toolCalls.map(callItem => callItem.toolUseId));
   if (seen.size !== toolCalls.length) {
     throw new ProtocolValidationError(protocol, 'toolCalls must have unique toolUseId');
+  }
+  const progressUpdates = (turn.toolCalls as Array<{ tool: string }>).filter(
+    callItem => callItem.tool === 'update_research_progress',
+  );
+  if (progressUpdates.length > 1) {
+    throw new ProtocolValidationError(protocol, '每轮最多调用一次 update_research_progress');
+  }
+  const actualCalls = (turn.toolCalls as Array<{ tool: string }>).filter(
+    callItem => callItem.tool !== 'update_research_progress' && callItem.tool !== 'begin_research',
+  );
+  if (actualCalls.length > 3) {
+    throw new ProtocolValidationError(protocol, '每轮最多调用三个实际工具');
   }
 }

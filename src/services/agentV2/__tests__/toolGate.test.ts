@@ -6,6 +6,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { allSourcesExhausted, gateSearchCall, type GateContext } from '../research/tools/toolGate';
+import { progressFromEntrance } from '../research/researchProgress';
 import { isTerminalRejection, type EvidenceAssessment, type RejectionCode, type ResourceDescriptor, type ResolvedScope, type TaskContract } from '../protocol';
 
 const RESOURCES: ResourceDescriptor[] = [
@@ -720,6 +721,49 @@ describe('gateSearchCall · Probe 清单结构冻结', () => {
         verdict: 'insufficient',
       } },
       ctx({ requireAssessment: true, entranceAssessment: entrance }),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'assessment_structure_changed' });
+  });
+});
+
+describe('gateSearchCall · canonical ResearchProgress transition', () => {
+  const definition: EvidenceAssessment = {
+    answerDimensions: [
+      { id: 'd1', label: '定义', necessity: 'required', status: 'missing', supportingAliases: [] },
+      { id: 'd2', label: '机制', necessity: 'required', status: 'missing', supportingAliases: [] },
+    ],
+    verdict: 'insufficient',
+  };
+
+  it('生产严格模式下 canonical prior 缺失 → assessment_required，不接受 proposal 自报状态', () => {
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'd1', assessment: definition },
+      ctx({ requireAssessment: true, requireCanonicalProgress: true }),
+    );
+    expect(verdict).toMatchObject({ ok: false, code: 'assessment_required' });
+  });
+
+  it('prior 已 supported，proposal 回退或删除 alias → assessment_structure_changed', () => {
+    const supported: EvidenceAssessment = {
+      answerDimensions: [
+        { ...definition.answerDimensions[0], status: 'supported', supportingAliases: ['src_1'] },
+        definition.answerDimensions[1],
+      ],
+      verdict: 'insufficient',
+    };
+    const progress = progressFromEntrance(supported, 1);
+    const verdict = gateSearchCall(
+      'search_books',
+      { query: 'q', gapId: 'd1', assessment: definition },
+      ctx({
+        requireAssessment: true,
+        requireCanonicalProgress: true,
+        entranceAssessment: definition,
+        researchProgress: progress,
+        knownAliasOrdinals: new Set([1]),
+        turnIndex: 2,
+      }),
     );
     expect(verdict).toMatchObject({ ok: false, code: 'assessment_structure_changed' });
   });

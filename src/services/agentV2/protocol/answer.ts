@@ -42,12 +42,14 @@ export interface AnswerRepairOutput {
 
 /**
  * Reviewer v2 的审查码（BEV-368 R1 职权收窄）：从原六项"忠实性 + 质量"混合检查收窄为
- * 四类实质性错误 + 一项连锁 coverage 检查，把"合理转述/程度词差异/文风取舍"这类非
+ * 六类实质性错误 + 一项连锁 coverage 检查，把"合理转述/程度词差异/文风取舍"这类非
  * 实质性差异逐出审查职权（见 reviewSystemPromptV2.ts 的豁免条款）：
  *  - fabricated_fact：编造事实——论断在所有被引证据中都不存在；
  *  - citation_mismatch：引用错配——[[cite:src_N]] 所指片段不包含对应论断的内容；
  *  - reversed_conclusion：结论反向——答案结论与证据表述相反或实质矛盾；
  *  - number_unit_error：数字/单位错误——数字、单位、比例与证据不一致；
+ *  - unsupported_synthesis：各个被引事实分别成立，但答案把它们组合成证据未支持的结论；
+ *  - absence_handling：把局部"未提供/未发现"补写成缺失内容，或扩大为全局不存在；
  *  - misleading_completeness：coverage 高估（沿用自旧六项），但只在存在其它 material
  *    violation 时才允许连锁判定，不得单独因转述风格判定（reviewParse.ts 兜底强制降级）。
  */
@@ -56,6 +58,8 @@ export type SemanticReviewCheckCode =
   | 'citation_mismatch'
   | 'reversed_conclusion'
   | 'number_unit_error'
+  | 'unsupported_synthesis'
+  | 'absence_handling'
   | 'misleading_completeness';
 
 export interface SemanticReviewCheck {

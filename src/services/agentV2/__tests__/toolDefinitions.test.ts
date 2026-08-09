@@ -40,8 +40,9 @@ const CONSUMED_TOP_LEVEL_FIELDS: Record<string, string[]> = {
   request_clarification: ['question', 'candidateRefs'],
   report_restricted: [],
   begin_research: ['evidenceGoal', 'complexity', 'resolvedQuestion', 'refs', 'sourceMode', 'answerRequirements', 'assessment'],
-  search_books: ['query', 'targetRefs', 'queryLanguage', 'gapId', 'assessment'],
-  search_web: ['query', 'freshness', 'topic', 'queryLanguage', 'gapId', 'assessment'],
+  update_research_progress: ['patches'],
+  search_books: ['query', 'targetRefs', 'queryLanguage', 'gapId'],
+  search_web: ['query', 'freshness', 'topic', 'queryLanguage', 'gapId'],
   read_page: ['alias'],
   submit_answer: ['coverage', 'answerDraft', 'limitations', 'citationQuotes', 'assessment'],
 };
@@ -125,13 +126,13 @@ describe('FIRST_TURN_TOOLS', () => {
   it('#10：search_books 的 targetRefs 必填（空数组=不收窄）；search_web 不暴露 targetRefs', () => {
     const tools = researchPhaseTools('none') as ToolSchema[];
     const books = tools.find(tool => tool.function.name === 'search_books')!;
-    expect(books.function.parameters.required).toEqual(['query', 'targetRefs', 'gapId', 'assessment']);
+    expect(books.function.parameters.required).toEqual(['query', 'targetRefs', 'gapId']);
     const targetRefs = books.function.parameters.properties.targetRefs as { description: string };
     expect(targetRefs.description).toContain('不需要进一步限定时传空数组');
 
     const web = tools.find(tool => tool.function.name === 'search_web')!;
     expect(web.function.parameters.properties).not.toHaveProperty('targetRefs');
-    expect(web.function.parameters.required).toEqual(['query', 'gapId', 'assessment']);
+    expect(web.function.parameters.required).toEqual(['query', 'gapId']);
     expect(web.function.parameters.properties).toHaveProperty('freshness');
     expect(web.function.parameters.properties).toHaveProperty('topic');
   });
@@ -152,26 +153,26 @@ describe('FIRST_TURN_TOOLS', () => {
     expect(assessment.properties.verdict.enum).toEqual(['insufficient']);
   });
 
-  it('两个检索工具都要求沿用 Probe 清单且同轮 assessment 一致', () => {
+  it('两个检索工具都不再暴露 assessment，只保留 gapId 动作参数', () => {
     const tools = researchPhaseTools('none') as ToolSchema[];
     for (const name of ['search_books', 'search_web']) {
       const tool = tools.find(t => t.function.name === name)!;
-      const assessment = tool.function.parameters.properties.assessment as { description: string };
-      expect(assessment.description).toContain('沿用 Probe');
-      expect(assessment.description).toContain('只更新 status 与 supportingAliases');
-      expect(assessment.description).toContain('verdict=insufficient');
-      expect(assessment.description).toContain('相同的 assessment');
+      expect(tool.function.parameters.properties).not.toHaveProperty('assessment');
+      expect(tool.function.parameters.required).toContain('gapId');
     }
   });
 
-  it('coverage 与 relevance 都不允许 Researcher 重建入口清单', () => {
+  it('update_research_progress 只暴露增量 dimensionId + supportingAliases patch', () => {
     const tools = researchPhaseTools('none') as ToolSchema[];
-    for (const name of ['search_books', 'search_web']) {
-      const tool = tools.find(t => t.function.name === name)!;
-      const assessment = tool.function.parameters.properties.assessment as { description: string };
-      expect(assessment.description).not.toContain('过渡例外');
-      expect(assessment.description).toContain('不得改写维度结构或 necessity');
-    }
+    const update = tools.find(t => t.function.name === 'update_research_progress')!;
+    const patches = update.function.parameters.properties.patches as {
+      minItems: number;
+      items: { properties: Record<string, unknown>; required: string[] };
+    };
+    expect(update.function.parameters.required).toEqual(['patches']);
+    expect(patches.minItems).toBe(1);
+    expect(Object.keys(patches.items.properties).sort()).toEqual(['dimensionId', 'supportingAliases']);
+    expect(patches.items.required).toEqual(['dimensionId', 'supportingAliases']);
   });
 });
 
@@ -204,45 +205,25 @@ describe('search_books query 参数描述 · 自然语义 query 契约（P0-2 �
   });
 });
 
-describe('search_books/search_web/submit_answer · Evidence Assessment 参数（P0-3 → #16 结构必填）', () => {
-  it('三个工具均新增 assessment 参数，结构含 answerDimensions/verdict', () => {
-    const tools = [...FIRST_TURN_TOOLS, ...researchPhaseTools('none')] as ToolSchema[];
-    for (const name of ['search_books', 'search_web', 'submit_answer']) {
-      const tool = tools.find(t => t.function.name === name)!;
-      const assessment = tool.function.parameters.properties.assessment as {
-        properties: Record<string, unknown>;
-        required: string[];
-      };
-      expect(assessment).toBeDefined();
-      expect(assessment.properties).toHaveProperty('answerDimensions');
-      expect(assessment.properties).toHaveProperty('verdict');
-      expect(assessment.required).toEqual(['answerDimensions', 'verdict']);
-    }
-  });
-
-  it('#16：search_books/search_web 的 assessment 结构必填；submit_answer 保持可选（收口轮/系统代提交必须畅通）', () => {
+describe('submit_answer · 最终 Evidence Assessment 参数', () => {
+  it('只有 submit_answer 保留完整 assessment 参数', () => {
     const tools = [...FIRST_TURN_TOOLS, ...researchPhaseTools('none')] as ToolSchema[];
     for (const name of ['search_books', 'search_web']) {
-      const tool = tools.find(t => t.function.name === name)!;
-      expect(tool.function.parameters.required ?? []).toContain('assessment');
+      expect(tools.find(t => t.function.name === name)!.function.parameters.properties)
+        .not.toHaveProperty('assessment');
     }
     const submitAnswer = tools.find(t => t.function.name === 'submit_answer')!;
+    const assessment = submitAnswer.function.parameters.properties.assessment as {
+      properties: Record<string, unknown>; required: string[];
+    };
+    expect(assessment.properties).toHaveProperty('answerDimensions');
+    expect(assessment.properties).toHaveProperty('verdict');
+    expect(assessment.required).toEqual(['answerDimensions', 'verdict']);
     expect(submitAnswer.function.parameters.required ?? []).not.toContain('assessment');
   });
 
-  it('搜索 verdict schema 仅允许 insufficient；最终 verdict 仅由 submit_answer 接受完整枚举', () => {
+  it('最终 verdict 接受完整枚举', () => {
     const tools = [...FIRST_TURN_TOOLS, ...researchPhaseTools('none')] as ToolSchema[];
-    for (const name of ['search_books', 'search_web']) {
-      const tool = tools.find(t => t.function.name === name)!;
-      const assessment = tool.function.parameters.properties.assessment as {
-        description: string;
-        properties: { verdict: { enum: string[]; description: string } };
-      };
-      expect(assessment.properties.verdict.enum).toEqual(['insufficient']);
-      expect(assessment.description).toContain('调用本工具表示研究继续');
-      expect(assessment.properties.verdict.description).toContain('只允许在 submit_answer');
-    }
-
     const submit = tools.find(t => t.function.name === 'submit_answer')!;
     const finalAssessment = submit.function.parameters.properties.assessment as {
       properties: { verdict: { enum: string[] } };
@@ -314,12 +295,14 @@ describe('buildBeginResearchToolResult', () => {
 
 describe('researchPhaseTools · 按来源约束过滤（BEV-368 P1-2）', () => {
   it("mode='book_only' → 不含 search_web/read_page，只剩 search_books/submit_answer", () => {
-    expect(toolNames(researchPhaseTools('book_only'))).toEqual(['search_books', 'submit_answer']);
+    expect(toolNames(researchPhaseTools('book_only'))).toEqual([
+      'search_books', 'submit_answer', 'update_research_progress',
+    ]);
   });
 
   it.each(['none', 'web_required', 'no_retrieval'] as const)("mode=%s → 全集不变", mode => {
     expect(toolNames(researchPhaseTools(mode))).toEqual([
-      'read_page', 'search_books', 'search_web', 'submit_answer',
+      'read_page', 'search_books', 'search_web', 'submit_answer', 'update_research_progress',
     ]);
   });
 });

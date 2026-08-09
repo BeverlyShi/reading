@@ -1,6 +1,6 @@
 # Agent V2（探测 / 研究环）
 
-> 最后核实：2026-08-09（Probe / Researcher Prompt V2：Probe 单路由建清单，Researcher 只更新进度） · 本文是 `src/services/agentV2/` 的地图。**改 agentV2 的会话先读这份，再按「阅读指引」精准读源码，不要整目录通读。**
+> 最后核实：2026-08-09（研究收敛阶段 1.5～5：canonical progress、增量更新、可信 trace 与双评估） · 本文是 `src/services/agentV2/` 的地图。**改 agentV2 的会话先读这份，再按「阅读指引」精准读源码，不要整目录通读。**
 
 ## 定位与接线状态
 
@@ -128,6 +128,9 @@ CANCEL 事件在上图所有执行态（probing…summarizing_evidence_v2）均�
   `DEFAULT_LOOP_LIMITS`：8 轮 / 12 次检索 / 6 次翻页 / 180s 墙钟 / 连续 2 轮零新增候选），每轮
   结果落地后检查一次——命中任一维度：已有 citable 候选放行进强制收口轮（拿现有证据交差），
   一条都没有则直接 `blocked: no_usable_evidence`（继续检索也不会有更好结果，如实终止）。
+  `turnProgress.ts` 从已落 transcript 的结构化结果区分真实语义零进展与可修复协议错误；后者不消耗
+  普通 no-progress 预算，而由独立的连续协议修复上限收口。重复查询循环和协议修复耗尽分别落为
+  `duplicate_query_loop` / `protocol_repair_exhausted`，不再统称 `no_progress`。
 - **引用即晋升（BEV-373）+ 逐字验真（BEV-378）**：模型只在 `submit_answer` 正文用
   `[[cite:alias]]` 标记引用了哪些候选材料，只有被引用的候选才晋升为正式 Evidence
   （`citationPromotion.ts`，晋升幂等靠 `evidenceId = ev2_ + fnv1a(candidateRef)`）；BEV-378 起
@@ -149,18 +152,30 @@ CANCEL 事件在上图所有执行态（probing…summarizing_evidence_v2）均�
   Turn 0 只有 `begin_research`，第一条实际搜索由 Researcher 在 Turn 1 发起；coverage 同一 Turn 0
   仍由代码执行结构 bootstrap，但 bootstrap 不携带也不改写 assessment。旧 operation 中已经
   持久化的 `initialSearchCalls` 仍按原语义恢复执行，只是不再由新 Probe 产生。
-- **清单定义权唯一归 Probe**：Researcher 的搜索与最终提交可更新 `status`、
-  `supportingAliases` 和整体 verdict，不得新增、删除、重排、重命名维度或改变 necessity；搜索
-  Gate 以入口 transcript 重建出的清单做结构校验，违规以 `assessment_structure_changed` 拒绝。
-  coverage 不再存在「Researcher 看完 bootstrap 后自建清单」的过渡例外。
-- **研究收口阶段 1（2026-08-09）**：`search_books` / `search_web` 的 assessment schema 将
-  `verdict` 收紧为仅 `insufficient`——调用搜索本身就表示研究仍在继续；
-  `sufficient_complete` / `sufficient_partial` 只允许在 `submit_answer` 的最终 assessment 表达。
-  `loopLand.ts` / `loopDriver.ts` 不再从搜索调用的 `sufficient_complete` 推导
-  `forced_closure:self_assessed_sufficient`；预算、no-progress、来源耗尽等机械 guard 保持不变，
-  `all_required_supported` 仍只按 required dimensions 的 status 判定。Probe 通过 `begin_research`
-  为 relevance 与 coverage 建立入口 assessment；coverage 的结构 bootstrap 只补充来源结构，不
-  改写入口清单。Researcher 不建立或重建 answer dimensions，只更新 status 与 aliases。
+- **同一对话的记忆边界与复用**：当前用户消息是唯一 active goal；摘要中的历史 goal 只作背景。
+  会话约束只有 `explicit_user + conversation + validated` 才能进入新任务，普通实体也不会再被当成
+  待消解指代触发远程 recall。可信 prior answer 只能由代码在 `completed` + `finalize` +
+  `complete` + 已物化 Evidence 且 assistant message 成功落地后写入，摘要模型提交的 provenance、validation
+  与 task identity 会被剥离。`summary/taskIdentity.ts` 以冻结 TaskContract 的问题、scope targets、
+  sourceConstraint、evidenceGoal 和 answerRequirements 生成确定性 identity；同一 conversation
+  的 exact duplicate 会重新验证 summary → source task → terminal → finalize operation → assistant
+  message 同源链，并直接复用已物化 FinalAnswer，跳过 research/review/repair。session-local `src_N`
+  不跨会话复用，旧摘要缺可信字段时安全降级为不命中。
+- **清单定义权唯一归 Probe，进度由代码归约**：`researchProgress.ts` 从 Turn 0
+  `begin_research.assessment` 建立 canonical definition，再按已完成的 transcript tool result 和
+  Registry alias 归约 `missing | supported | blocked`、attempts 与 lastUpdatedTurn。Researcher
+  不得新增、删除、重排、重命名维度、降低 required 或删除既有 alias；普通提交也不能通过改写
+  清单制造 complete。进度仍可从 transcript 重建，无新增数据库表，崩溃恢复与连续运行同口径。
+- **研究进度增量协议（阶段 4）**：新 `search_books` / `search_web` schema 不再携带完整
+  assessment，只保留 query、范围/时效参数和 gapId。Researcher 每轮可额外调用一次
+  `update_research_progress({ patches: [{ dimensionId, supportingAliases }] })`；代码先验证 alias 和
+  单调跃迁、落下更新结果，再执行同轮最多 3 个实际工具。旧 transcript 中搜索携带的 assessment
+  仅用于恢复兼容，不再是新运行时真值。
+- **canonical 强制收口交接**：guard 触发后，模型只能提交一次答案；required 全 supported 时只
+  接受 complete，仍有开放 required gap 且已有证据时只接受 partial，并要求 limitations 覆盖这些
+  gap；无可引用证据直接 blocked。模型在协议修复后仍不服从才进入 system fallback。
+  `research_forced_closure` 同时记录 reason、turnIndex、canonical openGapIds 与 budgetSnapshot，
+  summary trace 在异步任务启动时冻结 conversation/task/run correlation，避免跨任务串线。
 - **gap 判重按研究轮（#10）**：`gapFingerprint(gapId + tool + targetRefs)` 成分不变，计数单位
   从「调用数」改为「占用过的不同 `turn_index` 数」（`registryAttemptStore.consumedGapFingerprints`
   返回轮次集合，执行器剔除当前轮后传给闸门，恢复重放因此与未中断执行判定一致）。同一 gap
@@ -208,7 +223,8 @@ Researcher 用单一 service + systemPrompt + payload builder（`researcherCall.
   `ANSWER_GATE_LOW_RISK_*` 常量）判定是否需要送语义复核。任一机械校验失败 → 直接
   `mechanical_fail`。
 - **Review v2（`answer/reviewServiceV2.ts`，BEV-368 R2/R4 重设计）**：只跑代码判不了的语义
-  五项（`protocol/answer.ts` `SemanticReviewCheckCode`），沿用 verdict-first 输出（模型对
+  七项（`protocol/answer.ts` `SemanticReviewCheckCode`，含 `unsupported_synthesis` 与
+  `absence_handling`），沿用 verdict-first 输出（模型对
   每项输出 `{code, verdict: ok|violation, analysis}`，`reviewParse.ts` 只收 violation 项）。
   输出被截断（`finishReason='length'`）先重试一次；仍截断或解析/协议校验失败 → 不再向上
   抛错，返回 `{checks: [], degraded: true}`，路由到 fallback（BEV-368 事故复盘：旧版同错误
@@ -219,6 +235,11 @@ Researcher 用单一 service + systemPrompt + payload builder（`researcherCall.
   降级 partial，不得引用 allowlist 外别名。BEV-360 起 repair 总额度 1→2（`recovery.ts`/
   `workflowMachine.ts` 同步）。`answer/salvageDraftV2.ts` 提供按 claimExcerpt 删句抢救整份
   草稿的兜底手法（避免一句有争议论断毁掉整份成形答案）。
+- **答案语义边界与离线双评估**：compose/repair 对完整、部分与“检查范围内不存在目标内容”分别
+  约束表达；absence 只能陈述已检查范围和证据边界，repair 只能单调删除/收窄，不得引入原草稿
+  没有的新 alias。`src/services/__evals__/agentV2TraceEvaluator.ts` 只归约结构化 trace，按
+  conversation/task/run 分别输出 ResearchTerminalEvaluation 与 FinalAnswerEvaluation；答案修复
+  失败不会覆盖研究终态，旧 trace 缺字段统一为 `unknown`。
 - **兜底摘要不调模型**：`answer/fallbackSummaryV2.ts` 把会话里已晋升的 `EvidenceV2Record`
   直接渲染成 `FinalAnswer`，恒 `coverage: 'partial'`（沿用 v1 决策三口径：降级摘要不代表
   研究完整）。完全没有已晋升 Evidence 时返回 `null`，`answerActorsV2.ts` 据此抛同文件的

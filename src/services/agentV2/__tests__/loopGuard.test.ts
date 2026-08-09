@@ -24,10 +24,10 @@ vi.mock('../persistence/agentDb', async (orig) => {
   };
 });
 
-import { registryStore } from '../persistence';
+import { registryStore, transcriptStore } from '../persistence';
 import { createLoopGuard, DEFAULT_LOOP_LIMITS, type ResearchLoopLimits } from '../research/loopGuard';
 import { COVERAGE_SEARCH_CALLS_BUDGET, SINGLE_POINT_SEARCH_CALLS_BUDGET } from '../research/limits';
-import type { ResearchBudgetState, SearchCandidateRecord } from '../protocol';
+import type { ResearchBudgetState, SearchCandidateRecord, TranscriptEntry } from '../protocol';
 
 function makeDb() {
   const sqlite = new DatabaseSync(':memory:');
@@ -77,6 +77,32 @@ function candidate(citable: boolean): SearchCandidateRecord {
     sourceFacts: {},
     aliasOrdinal: 1,
   };
+}
+
+function protocolTranscript(codes: string[]): TranscriptEntry[] {
+  const entries: TranscriptEntry[] = [{
+    kind: 'assistant', turnIndex: 0, ordinal: 0,
+    toolCalls: [{ toolUseId: 'begin', tool: 'begin_research', input: {} }],
+  }, {
+    kind: 'tool_result', turnIndex: 0, ordinal: 1, toolUseId: 'begin', content: 'research started',
+  }];
+  codes.forEach((code, index) => {
+    const turnIndex = index + 1;
+    const toolUseId = `repair-${turnIndex}`;
+    entries.push(
+      {
+        kind: 'assistant', turnIndex, ordinal: 0,
+        toolCalls: [{ toolUseId, tool: 'search_books', input: { query: 'q' } }],
+      },
+      {
+        kind: 'tool_result', turnIndex, ordinal: 1, toolUseId,
+        content: `status: rejected\nrejection: ${code}`,
+        isError: true,
+        errorCode: code,
+      },
+    );
+  });
+  return entries;
 }
 
 describe('createLoopGuard · 纯逻辑（内存桩）', () => {
@@ -143,7 +169,7 @@ describe('createLoopGuard · 纯逻辑（内存桩）', () => {
     expect(verdict).toMatchObject({ forceClosure: { dimension: 'max_elapsed_ms' } });
   });
 
-  it('连续 N 轮零新增候选（含整轮全被拒）→ force_closure，dimension=no_progress', async () => {
+  it('连续 N 轮语义零新增候选 → force_closure，dimension=no_progress', async () => {
     const limits: ResearchLoopLimits = { ...DEFAULT_LOOP_LIMITS, maxConsecutiveNoNewCandidateTurns: 2 };
     const guard = createLoopGuard(limits, {
       // turnCount=3：检查 turn 2、turn 1；turn 2 干脆不在 map 里（整轮全被拒，无任何候选关联）
@@ -152,6 +178,85 @@ describe('createLoopGuard · 纯逻辑（内存桩）', () => {
     });
     const verdict = await guard.check({
       researchSessionId: SESSION_ID, turnCount: 3, budget: budget({ turnCount: 3 }),
+    });
+    expect(verdict).toMatchObject({ forceClosure: { dimension: 'no_progress' } });
+  });
+
+  it('连续重复查询拒绝以 duplicate_query_loop 可观测收口', async () => {
+    const limits: ResearchLoopLimits = { ...DEFAULT_LOOP_LIMITS, maxConsecutiveNoNewCandidateTurns: 2 };
+    const guard = createLoopGuard(limits, {
+      newCandidateCountsByTurn: async () => new Map(),
+      loadTranscript: async () => protocolTranscript(['duplicate_query', 'duplicate_query']),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID, turnCount: 3, budget: budget({ turnCount: 3 }),
+    });
+    expect(verdict).toMatchObject({ forceClosure: { dimension: 'duplicate_query_loop' } });
+  });
+
+  it('只有 begin_research 的入口轮 + query_language_mismatch 修复轮不消耗语义 no-progress', async () => {
+    const limits = { ...DEFAULT_LOOP_LIMITS, maxConsecutiveNoNewCandidateTurns: 1 };
+    const guard = createLoopGuard(limits, {
+      newCandidateCountsByTurn: async () => new Map(),
+      loadTranscript: async () => protocolTranscript(['query_language_mismatch']),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID, turnCount: 2, budget: budget({ turnCount: 2 }),
+    });
+    expect(verdict).toBe('continue');
+  });
+
+  it('成功的 update_research_progress 视为进展，不触发 no-progress', async () => {
+    const transcript = protocolTranscript([]);
+    transcript.push(
+      {
+        kind: 'assistant', turnIndex: 1, ordinal: 0,
+        toolCalls: [{ toolUseId: 'u1', tool: 'update_research_progress', input: {
+          patches: [{ dimensionId: 'd1', supportingAliases: ['src_1'] }],
+        } }],
+      },
+      { kind: 'tool_result', turnIndex: 1, ordinal: 1, toolUseId: 'u1', content: 'status: ok' },
+    );
+    const guard = createLoopGuard({ ...DEFAULT_LOOP_LIMITS, maxConsecutiveNoNewCandidateTurns: 1 }, {
+      newCandidateCountsByTurn: async () => new Map(),
+      loadTranscript: async () => transcript,
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    expect(await guard.check({
+      researchSessionId: SESSION_ID, turnCount: 2, budget: budget({ turnCount: 2 }),
+    })).toBe('continue');
+  });
+
+  it('连续协议修复达到独立上限 → protocol_repair_exhausted，不会无限绕过 no-progress', async () => {
+    const guard = createLoopGuard(DEFAULT_LOOP_LIMITS, {
+      newCandidateCountsByTurn: async () => new Map(),
+      loadTranscript: async () => protocolTranscript(['assessment_mismatch', 'assessment_structure_changed']),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID, turnCount: 3, budget: budget({ turnCount: 3 }),
+    });
+    expect(verdict).toMatchObject({ forceClosure: { dimension: 'protocol_repair_exhausted' } });
+  });
+
+  it('真实 empty 与协议拒绝混在同轮时仍算语义 no-progress', async () => {
+    const transcript = protocolTranscript(['query_language_mismatch']);
+    const assistant = transcript.find(entry => entry.kind === 'assistant' && entry.turnIndex === 1);
+    if (!assistant || assistant.kind !== 'assistant') throw new Error('fixture assistant missing');
+    assistant.toolCalls.push({ toolUseId: 'empty-1', tool: 'search_books', input: { query: 'q2' } });
+    transcript.push({
+      kind: 'tool_result', turnIndex: 1, ordinal: 2, toolUseId: 'empty-1', content: 'status: empty',
+    });
+    const limits = { ...DEFAULT_LOOP_LIMITS, maxConsecutiveNoNewCandidateTurns: 1 };
+    const guard = createLoopGuard(limits, {
+      newCandidateCountsByTurn: async () => new Map(),
+      loadTranscript: async () => transcript,
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    const verdict = await guard.check({
+      researchSessionId: SESSION_ID, turnCount: 2, budget: budget({ turnCount: 2 }),
     });
     expect(verdict).toMatchObject({ forceClosure: { dimension: 'no_progress' } });
   });
@@ -289,6 +394,36 @@ describe('createLoopGuard · 单点题复杂度分级预算（延迟优化第三
 // ── 跨"进程"不归零：真实 SQLite 后端（同一份持久化数据，两个独立 guard 实例）─────
 
 describe('createLoopGuard · 连续无进展跨"进程"不归零（真实 SQLite）', () => {
+  it('协议修复预算从持久化 transcript 重建，两个 guard 实例得到同一裁决', async () => {
+    const now = Date.now();
+    const db = holder.db as { execute: (sql: string, params?: unknown[]) => Promise<unknown> };
+    await db.execute(
+      'INSERT INTO agent_conversations (id, created_at, updated_at) VALUES (?, ?, ?)',
+      ['conv-protocol', now, now],
+    );
+    await db.execute(
+      `INSERT INTO agent_research_sessions
+         (research_session_id, task_id, conversation_id, status, created_at, updated_at, contract, budget_limits, elapsed_ms)
+       VALUES (?, ?, ?, 'active', ?, ?, ?, ?, 0)`,
+      [SESSION_ID, 't1', 'conv-protocol', now, now, '{}', '{"searchCalls":12,"pageReads":6}'],
+    );
+    for (const entry of protocolTranscript(['query_language_mismatch', 'assessment_mismatch'])) {
+      await transcriptStore.upsertTranscriptEntry(SESSION_ID, entry);
+    }
+    const deps = {
+      newCandidateCountsByTurn: registryStore.newCandidateCountsByTurn,
+      loadTranscript: transcriptStore.loadTranscript,
+      citableCandidatesForSession: async () => [candidate(true)],
+    };
+    const stats = {
+      researchSessionId: SESSION_ID, turnCount: 3, budget: budget({ turnCount: 3 }),
+    };
+    const verdictA = await createLoopGuard(DEFAULT_LOOP_LIMITS, deps).check(stats);
+    const verdictB = await createLoopGuard(DEFAULT_LOOP_LIMITS, deps).check(stats);
+    expect(verdictA).toEqual(verdictB);
+    expect(verdictA).toMatchObject({ forceClosure: { dimension: 'protocol_repair_exhausted' } });
+  });
+
   it('两个各自独立构造的 guard 实例读同一份库数据，裁决完全一致', async () => {
     const now = Date.now();
     const db = holder.db as { execute: (sql: string, params?: unknown[]) => Promise<unknown> };
@@ -328,6 +463,7 @@ describe('createLoopGuard · 连续无进展跨"进程"不归零（真实 SQLite
     const limits: ResearchLoopLimits = { ...DEFAULT_LOOP_LIMITS, maxConsecutiveNoNewCandidateTurns: 2 };
     const deps = {
       newCandidateCountsByTurn: registryStore.newCandidateCountsByTurn,
+      loadTranscript: transcriptStore.loadTranscript,
       citableCandidatesForSession: registryStore.citableCandidatesForSession,
     };
     const guardA = createLoopGuard(limits, deps);

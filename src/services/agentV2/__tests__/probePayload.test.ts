@@ -74,6 +74,43 @@ describe('buildProbePayload', () => {
     expect(payload).toContain('你好');
   });
 
+  it('当前 user message 是唯一 activeGoal；摘要旧目标只以 historicalGoal 出现', () => {
+    const payload = buildProbePayload(probeContext({
+      task: { userMessage: '分析当前问题' },
+      memory: { recentTurns: [], rollingSummary: summary },
+    }));
+    const task = payload.slice(payload.indexOf('<task>'), payload.indexOf('</task>'));
+    const memory = payload.slice(payload.indexOf('<memory>'), payload.indexOf('</memory>'));
+    expect(task).toContain('"activeGoal": "分析当前问题"');
+    expect(task).not.toContain('"userMessage"');
+    expect(memory).toContain('"historicalGoal"');
+    expect(memory).not.toContain('"activeGoal"');
+  });
+
+  it('memory 只注入 validated constraint/priorAnswer，旧行与未验证模型摘要不进入 Probe payload', () => {
+    const safeSummary: RollingSummary = {
+      ...summary,
+      state: {
+        ...summary.state,
+        constraints: [
+          { type: 'language', value: '可信中文约束', scope: 'conversation', sourceMessageId: 'm1', status: 'active',
+            provenance: 'explicit_user', validation: 'validated' },
+          { type: 'language', value: '旧行约束', scope: 'conversation', sourceMessageId: 'm2', status: 'active' },
+        ],
+        priorAnswers: [
+          { messageRef: 'm3', summary: '可信旧回答', evidenceIds: [], limitations: [],
+            provenance: 'assistant_message', validation: 'validated' },
+          { messageRef: 'm4', summary: '未验证旧回答', evidenceIds: [], limitations: [] },
+        ],
+      },
+    };
+    const payload = buildProbePayload(probeContext({ memory: { recentTurns: [], rollingSummary: safeSummary } }));
+    expect(payload).toContain('可信中文约束');
+    expect(payload).toContain('可信旧回答');
+    expect(payload).not.toContain('旧行约束');
+    expect(payload).not.toContain('未验证旧回答');
+  });
+
   it('召回片段带真实 ref（模型要用它填 target.ref）', () => {
     const payload = buildProbePayload(probeContext({
       memory: {

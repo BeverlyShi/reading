@@ -172,6 +172,11 @@ export interface AgentRepository {
   loadRollingSummary(conversationId: string): Promise<RollingSummary | null>;
   /** BEV-361：远距离指代召回按 message id 取原始片段 */
   loadTurnsByIds(ids: string[]): Promise<ConversationTurn[]>;
+  /** exact-answer reuse 的同会话落地验真；旧/自定义仓库缺实现时安全降级为不复用。 */
+  loadTurnsByIdsForConversation?(
+    conversationId: string,
+    ids: string[],
+  ): Promise<ConversationTurn[]>;
   /**
    * BEV-380：取书籍正文语言（bookId 为键），供探测 payload 的可引用资源清单加语言标注。
    * 只回传 books.language 已是可信值（'zh'/'en'）的书；未回填/判不准的书不入结果

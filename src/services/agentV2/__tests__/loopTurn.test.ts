@@ -132,6 +132,45 @@ describe('callResearcherTurn · 同轮 toolUseId 唯一（B1-a）', () => {
   });
 });
 
+describe('callResearcherTurn · progress update 与实际工具上限', () => {
+  const update = { patches: [{ dimensionId: 'd1', supportingAliases: ['src_1'] }] };
+
+  it('允许一次 progress update 加三个实际工具', async () => {
+    const { service, callCount } = scriptedCallService([{ toolCalls: [
+      { id: 'u1', name: 'update_research_progress', args: update },
+      { id: 's1', name: 'search_books', args: { query: 'q1', targetRefs: [], gapId: 'd2' } },
+      { id: 's2', name: 'search_web', args: { query: 'q2', gapId: 'd2' } },
+      { id: 'r1', name: 'read_page', args: { alias: 'src_2' } },
+    ] }]);
+    const turn = await callResearcherTurn(service, [], [], undefined, new AbortController().signal);
+    expect(callCount()).toBe(1);
+    expect(turn.toolCalls).toHaveLength(4);
+  });
+
+  it('多个 progress update 触发协议修复重试', async () => {
+    const { service, callCount } = scriptedCallService([
+      { toolCalls: [
+        { id: 'u1', name: 'update_research_progress', args: update },
+        { id: 'u2', name: 'update_research_progress', args: update },
+      ] },
+      { toolCalls: [{ id: 's1', name: 'search_books', args: { query: 'q', targetRefs: [], gapId: 'd1' } }] },
+    ]);
+    await callResearcherTurn(service, [], [], undefined, new AbortController().signal);
+    expect(callCount()).toBe(2);
+  });
+
+  it('四个实际工具触发协议修复重试', async () => {
+    const { service, callCount } = scriptedCallService([
+      { toolCalls: [1, 2, 3, 4].map(index => ({
+        id: `s${index}`, name: 'search_books', args: { query: `q${index}`, targetRefs: [], gapId: 'd1' },
+      })) },
+      { toolCalls: [{ id: 's5', name: 'search_books', args: { query: 'q5', targetRefs: [], gapId: 'd1' } }] },
+    ]);
+    await callResearcherTurn(service, [], [], undefined, new AbortController().signal);
+    expect(callCount()).toBe(2);
+  });
+});
+
 describe('callResearcherTurn · 修复重试回喂文案（BEV-368 事故 B）', () => {
   it('coverage 非法触发修复重试时，回喂消息包含合法取值说明', async () => {
     const { service, capturedCalls } = scriptedCallService([

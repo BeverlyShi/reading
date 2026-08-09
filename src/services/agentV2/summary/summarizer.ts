@@ -97,13 +97,15 @@ export type SummaryPatchGenerator = (input: {
 const SUMMARY_PATCH_SCHEMA = `SummaryPatch 字段（全部可选，除 summarizerVersion / coveredThroughMessageId 外没有的就不要给）：
 - summarizerVersion: string（固定值，见下）
 - coveredThroughMessageId: string（本次移出消息中最后一条的 id）
-- setActiveGoal: { text: string, sourceMessageId: string } | null（null 表示清空当前目标）
+- setActiveGoal: { text: string, sourceMessageId: string } | null（历史目标索引；null 表示清空。它不是下一轮当前目标）
 - addUserProvidedContext: [{ text: string, sourceMessageId: string }]
 - addConstraints: [{ type: "source"|"scope"|"time"|"format"|"language"|"depth", value: string,
     scope: "turn"|"conversation", sourceMessageId: string, status: "active"|"superseded" }]
 - supersedeConstraintSourceIds: [string]（按 sourceMessageId 作废既有约束）
 - addDecisions: [{ text: string, sourceMessageId: string, relatedRefs: [string] }]
 - upsertReferents: [{ expression: string, targetRef: string, label: string, lastMentionMessageId: string }]
+    （expression 只能是仍需消解的代词/指示词/序数指代，如“它”“上述”“第二个观点”；
+    人名、书名、领域概念等普通实体不是 referent，不得写入）
 - addPriorAnswers: [{ messageRef: string, summary: string, evidenceIds: [string], limitations: [string] }]
 - upsertOpenThreads: [{ text: string, sourceMessageId: string, status: "open"|"resolved"|"abandoned" }]
     （只用来**新增**未完成问题；要关闭已有线程请用下面的 resolveThreadSourceIds）
@@ -156,7 +158,10 @@ export function buildPrompt(
     : [];
   return [
     '你是对话状态摘要器。基于「旧摘要状态」与「移出的已完成对话轮」，输出严格 JSON 的 SummaryPatch。',
-    '只记录：当前目标、用户约束/确认决定/纠正、长距离指代、未完成问题、旧回答摘要及其来源消息 id。',
+    '只记录：历史目标、用户约束/确认决定/纠正、长距离指代、未完成问题、旧回答摘要及其来源消息 id。',
+    '当前任务目标永远由最新 user message 决定；旧摘要里的 goal 只是 historicalGoal，不得延续为当前目标。',
+    'provenance/validation 是代码可信度字段，不得输出或猜测；摘要模型产出的约束与旧回答默认未验证，不能自行声明 validated。',
+    'referents 只记录仍需回看历史才能消解的指代表达；普通领域实体即使反复出现也不得登记为 referent。',
     '不要输出证据原文、工具结果、思考过程。所有 ref 必须来自给定消息的真实 messageId，禁止编造 ID；',
     '直接写消息 id 本身即可（如 upsertReferents[].targetRef 填给定消息前 [] 里的那串 id）。',
     `summarizerVersion 固定为 "${SUMMARIZER_VERSION}"，coveredThroughMessageId 取移出消息中最后一条的 id。`,

@@ -70,6 +70,13 @@ export type ProbeDecision =
        * 供研究环契约摘要与净室 compose 逐项核对（见 answer/composeServiceV2.ts）。
        */
       answerRequirements?: AnswerRequirement[];
+      /** 仅可信代码在 exact TaskContract 命中后写入；模型输出会在 normalize 层被丢弃。 */
+      reusedPriorAnswer?: {
+        taskIdentityKey: string;
+        sourceTaskId: string;
+        messageRef: string;
+        outputRef: string;
+      };
     }
   | {
       schemaVersion: AgentSchemaVersion;

@@ -15,6 +15,7 @@ import {
   type FinalAnswer,
 } from './protocol';
 import { operationId, runIdempotentOperation } from './operation';
+import { loadReusableFinalAnswer } from './probe/priorAnswerReuse';
 import type { AgentWorkflowServices } from './services';
 import { call, completed, taskFor, withPhaseEvents, type WorkflowActorInput } from './workflowActorShared';
 
@@ -29,7 +30,10 @@ export function createAnswerActors(services: AgentWorkflowServices) {
         operationId(task.taskId, 'probe', input.probeAttempt),
         assertProbeDecision,
       );
-      if (probe.kind !== 'direct') throw new Error('Direct answer requires direct decision');
+      const reused = probe.kind === 'investigate' ? probe.reusedPriorAnswer : undefined;
+      if (probe.kind !== 'direct' && !reused) {
+        throw new Error('Direct answer requires direct decision or validated prior answer');
+      }
       const id = operationId(task.taskId, 'direct', input.probeAttempt);
       return withPhaseEvents(services, task, 'answer', now, () => runIdempotentOperation({
         repository: services.repository,
@@ -40,7 +44,15 @@ export function createAnswerActors(services: AgentWorkflowServices) {
         recover: input.recover,
         now,
         validate: assertFinalAnswer,
-        execute: () => services.answer.answerDirect({ ...call(id, signal), task, decision: probe }),
+        execute: async () => {
+          if (reused) {
+            const final = await loadReusableFinalAnswer(services.repository, task, reused);
+            if (!final) throw new Error('Validated prior answer source chain is no longer valid');
+            return final;
+          }
+          if (probe.kind !== 'direct') throw new Error('Direct decision is missing');
+          return services.answer.answerDirect({ ...call(id, signal), task, decision: probe });
+        },
       }));
     },
   };

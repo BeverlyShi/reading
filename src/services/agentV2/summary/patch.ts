@@ -15,6 +15,8 @@ import {
   type SummaryOpenThread,
   type SummaryPatch,
   type SummaryReferent,
+  isValidatedExplicitConversationConstraint,
+  isValidatedPriorAnswer,
 } from '../protocol';
 import { TOKEN_BUDGET, estimateStateTokens, estimateTokens } from '../tokens';
 
@@ -45,13 +47,13 @@ type TrimmableField =
   | 'userProvidedContext' | 'referents' | 'openThreads' | 'constraints';
 
 /**
- * 硬兜底裁剪顺序（A3-c）：从「最可再生」到「最不可再生」。
- * priorAnswers 原文还在库里、corrections/decisions 次之，constraints 最后动——
- * 用户明说的约束被裁掉是真正的行为回归，只在其余全裁光仍超限时才发生。
+ * 硬兜底裁剪顺序（阶段 2B）：先丢易重建的 referents/openThreads，再处理其它派生记忆。
+ * validated priorAnswers 与 validated explicit conversation constraints 在 dropOldestTrimmable
+ * 内受保护，仅当所有非可信记忆都裁光后才进入最后兜底。
  */
 const HARD_TRIM_ORDER: TrimmableField[] = [
-  'priorAnswers', 'corrections', 'decisions',
-  'userProvidedContext', 'referents', 'openThreads', 'constraints',
+  'referents', 'openThreads', 'userProvidedContext',
+  'decisions', 'corrections', 'priorAnswers', 'constraints',
 ];
 
 export class SummaryPatchError extends Error {
@@ -305,6 +307,20 @@ function applyCountLimits(state: RollingSummaryState): number {
 function dropOldestTrimmable(state: RollingSummaryState): number | null {
   for (const field of HARD_TRIM_ORDER) {
     const items: unknown[] = state[field];
+    const removableIndex = items.findIndex((item) => {
+      if (field === 'priorAnswers') return !isValidatedPriorAnswer(item as RollingSummaryState['priorAnswers'][number]);
+      if (field === 'constraints') {
+        return !isValidatedExplicitConversationConstraint(item as RollingSummaryState['constraints'][number]);
+      }
+      return true;
+    });
+    if (removableIndex < 0) continue;
+    const [oldest] = items.splice(removableIndex, 1);
+    return Math.max(0, estimateTokens(JSON.stringify(oldest)) - 1);
+  }
+  // 极端超限才动可信记忆；它们仍必须服从“落库 state 不得撑爆预算”的最终不变式。
+  for (const field of ['priorAnswers', 'constraints'] as const) {
+    const items = state[field];
     if (items.length === 0) continue;
     const [oldest] = items.splice(0, 1);
     return Math.max(0, estimateTokens(JSON.stringify(oldest)) - 1);
@@ -328,8 +344,9 @@ export interface TrimStateResult {
  *  1. **条数上界**：四类只增不减的集合各按 STATE_LIMITS 保留最近若干条（A3-e 之前这档
  *     是无条件的，见 STATE_LIMITS 注释）。
  *  2. **软上限裁剪**（既有口径保留）：移除已解决/放弃线程、被覆盖约束。
- *  3. **硬兜底**：按 HARD_TRIM_ORDER 从最旧裁（历史回答先裁光，约束最后动），直到
- *     ≤ summaryMax。增量记账，见 dropOldestTrimmable。
+ *  3. **硬兜底**：按 HARD_TRIM_ORDER 从最旧裁（referents/openThreads 先动，validated
+ *     prior answers / explicit constraints 最后动），直到 ≤ summaryMax。增量记账，见
+ *     dropOldestTrimmable。
  *
  * 与旧注释「当前目标、有效约束、纠正、挂起决定绝不静默丢弃」的冲突是**有意取舍**：
  * 旧口径在极端 state 下会把超预算的摘要原样落库，注入后挤掉逐字上下文——那是确定会

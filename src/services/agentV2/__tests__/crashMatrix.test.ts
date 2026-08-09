@@ -224,7 +224,9 @@ function searchInput(query: string): Record<string, unknown> {
 describe('崩溃矩阵 1 · begin_research 后、首个工具执行前', () => {
   it('恢复后只补执行未落地的检索，不重复调用模型/不重复扣预算', async () => {
     const { deps, callCount } = await setupLoop({
-      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }]],
+      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: {
+        coverage: 'partial', answerDraft: '答案 [[cite:src_1]]', limitations: ['恢复测试不声明完整覆盖'],
+      } }]],
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
     await createSession();
@@ -236,7 +238,7 @@ describe('崩溃矩阵 1 · begin_research 后、首个工具执行前', () => {
     // 的 tool_result 已写，检索调用完全没碰（无 attempt、无 tool_result）——模拟进程在
     // 「landTurn 处理完 begin_research、还没跑到检索的 executeSearchTurn」这一刻死掉。
     const calls = [
-      { toolUseId: 'seed-begin', tool: 'begin_research', input: {} },
+      { toolUseId: 'seed-begin', tool: 'begin_research', input: { assessment: SEED_ASSESSMENT } },
       { toolUseId: 'seed-1', tool: 'search_books', input: searchInput('q1') },
     ];
     await landTurn({ ctx, session, turnIndex: 0, fullToolCalls: calls, workToolUseIds: new Set(['seed-begin']) });
@@ -262,12 +264,23 @@ describe('崩溃矩阵 1 · begin_research 后、首个工具执行前', () => {
 describe('崩溃矩阵 2 · 工具执行中（一个 settled 一个未 settle）', () => {
   it('恢复后只重试未 settle 的那条，已 settle 的不重复执行/不重复登记候选', async () => {
     const { deps, callCount } = await setupLoop({
-      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1,src_2]]' } }]],
+      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: {
+        coverage: 'partial', answerDraft: '答案 [[cite:src_1,src_2]]', limitations: ['恢复测试不声明完整覆盖'],
+      } }]],
       bookResultsByQuery: { qa: [bookHit('ca')], qb: [bookHit('cb')] },
     });
     await createSession();
 
-    const turnIndex = 0;
+    const seededSession = await registryStore.loadResearchSessionV2(SESSION_ID);
+    if (!seededSession) throw new Error('会话创建失败');
+    const seededCtx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
+    await landTurn({
+      ctx: seededCtx, session: seededSession, turnIndex: 0,
+      fullToolCalls: [{ toolUseId: 'seed-begin', tool: 'begin_research', input: { assessment: SEED_ASSESSMENT } }],
+      workToolUseIds: new Set(['seed-begin']),
+    });
+
+    const turnIndex = 1;
     const callA = { toolUseId: 'c-a', tool: 'search_books', input: searchInput('qa') };
     const callB = { toolUseId: 'c-b', tool: 'search_books', input: searchInput('qb') };
     await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
@@ -313,12 +326,23 @@ describe('崩溃矩阵 2 · 工具执行中（一个 settled 一个未 settle）
 describe('崩溃矩阵 2 变体 · attempt 已 settle、tool_result 未落库（同轮两条同 resultRef）', () => {
   it('终态重放按 raw 顺序逐条重建候选：条数=2、别名一致、不新增登记行（B1-b）', async () => {
     const { deps, callCount } = await setupLoop({
-      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }]],
+      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: {
+        coverage: 'partial', answerDraft: '答案 [[cite:src_1]]', limitations: ['恢复测试不声明完整覆盖'],
+      } }]],
       bookResultsByQuery: {},
     });
     await createSession();
 
-    const turnIndex = 0;
+    const seededSession = await registryStore.loadResearchSessionV2(SESSION_ID);
+    if (!seededSession) throw new Error('会话创建失败');
+    const seededCtx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
+    await landTurn({
+      ctx: seededCtx, session: seededSession, turnIndex: 0,
+      fullToolCalls: [{ toolUseId: 'seed-begin', tool: 'begin_research', input: { assessment: SEED_ASSESSMENT } }],
+      workToolUseIds: new Set(['seed-begin']),
+    });
+
+    const turnIndex = 1;
     const callDup = { toolUseId: 'c-dup', tool: 'search_books', input: searchInput('qdup') };
     await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
       kind: 'assistant', turnIndex, ordinal: 0, toolCalls: [callDup],
@@ -357,7 +381,9 @@ describe('崩溃矩阵 2 变体 · attempt 已 settle、tool_result 未落库（
 describe('崩溃矩阵 3 · 整轮 settled、下一轮模型调用前', () => {
   it('恢复后直接进入下一轮模型调用，已完成轮次的事件/attempt 不重发不重复', async () => {
     const { deps, callCount, events } = await setupLoop({
-      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }]],
+      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: {
+        coverage: 'partial', answerDraft: 'x', limitations: ['未找到可支持完整回答的证据'],
+      } }]],
     });
     await createSession();
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
@@ -365,7 +391,7 @@ describe('崩溃矩阵 3 · 整轮 settled、下一轮模型调用前', () => {
     const ctx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
     await landTurn({
       ctx, session, turnIndex: 0,
-      fullToolCalls: [{ toolUseId: 'seed-begin', tool: 'begin_research', input: {} }],
+      fullToolCalls: [{ toolUseId: 'seed-begin', tool: 'begin_research', input: { assessment: SEED_ASSESSMENT } }],
       workToolUseIds: new Set(['seed-begin']),
     });
     await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
@@ -397,7 +423,7 @@ describe('崩溃矩阵 4 · 模型调用 operation completed、assistant transcr
     const ctx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
     await landTurn({
       ctx, session, turnIndex: 0,
-      fullToolCalls: [{ toolUseId: 'seed-begin', tool: 'begin_research', input: {} }],
+      fullToolCalls: [{ toolUseId: 'seed-begin', tool: 'begin_research', input: { assessment: SEED_ASSESSMENT } }],
       workToolUseIds: new Set(['seed-begin']),
     });
 
@@ -410,7 +436,9 @@ describe('崩溃矩阵 4 · 模型调用 operation completed、assistant transcr
       runId: `run-${TASK_ID}`, phase: 'research', status: 'running', attempt: 0, updatedAt: now,
     }, true);
     await repository.completeOperation(opId, {
-      toolCalls: [{ toolUseId: 'tu-submit', tool: 'submit_answer', input: { coverage: 'complete', answerDraft: 'cached' } }],
+      toolCalls: [{ toolUseId: 'tu-submit', tool: 'submit_answer', input: {
+        coverage: 'partial', answerDraft: 'cached', limitations: ['未找到可支持完整回答的证据'],
+      } }],
     }, now);
 
     const svc = createResearcherLoopService(deps);
@@ -470,10 +498,12 @@ describe('崩溃矩阵 · 模型正常 submit_answer 后崩溃，恢复读到 su
     const land = await landTurn({
       ctx, session, turnIndex: 0,
       fullToolCalls: [{
+        toolUseId: 'seed-begin', tool: 'begin_research', input: { assessment: SEED_ASSESSMENT },
+      }, {
         toolUseId: 'tu-model-submit', tool: 'submit_answer',
-        input: { coverage: 'complete', answerDraft: '模型正常提交答案' },
+        input: { coverage: 'partial', answerDraft: '模型正常提交答案', limitations: ['测试正常模型提交来源'] },
       }],
-      workToolUseIds: new Set(['tu-model-submit']),
+      workToolUseIds: new Set(['seed-begin', 'tu-model-submit']),
     });
     expect(land.kind).toBe('answer_submitted');
 
@@ -498,6 +528,18 @@ describe('崩溃矩阵 · forced closure 触发后崩溃，closure_reason 已落
     expect(recovered?.status).toBe('active'); // forced 轮 session 仍 active，语义不变
     expect(recovered?.terminationReason).toBe('forced_closure:max_turns'); // 既有前缀读取方不受影响
     expect(recovered?.closureReason).toBe('turn_limit'); // 新增正交事实
+  });
+
+  it.each([
+    ['protocol_repair_exhausted', 'protocol_repair_exhausted'],
+    ['duplicate_query_loop', 'duplicate_query_loop'],
+  ] as const)('%s 映射可持久化并恢复', async (dimension, expected) => {
+    await setupLoop();
+    await createSession();
+    await registryStore.markForcedClosure(SESSION_ID, dimension);
+    const recovered = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(recovered?.closureReason).toBe(expected);
+    expect(recovered?.terminationReason).toBe(`forced_closure:${dimension}`);
   });
 });
 
@@ -542,7 +584,7 @@ describe('崩溃矩阵 8 · 取消处理中崩溃（abort 已发、session 未�
     const ctx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
     await landTurn({
       ctx, session, turnIndex: 0,
-      fullToolCalls: [{ toolUseId: 'seed-begin', tool: 'begin_research', input: {} }],
+      fullToolCalls: [{ toolUseId: 'seed-begin', tool: 'begin_research', input: { assessment: SEED_ASSESSMENT } }],
       workToolUseIds: new Set(['seed-begin']),
     });
 

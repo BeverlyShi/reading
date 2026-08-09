@@ -8,7 +8,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { chatComplete } from '../../../llm/llmClient';
 import { createReviewServiceV2 } from '../reviewServiceV2';
-import { AGENT_V2_SCHEMA_VERSION } from '../../protocol';
+import { blockingChecksV2 } from '../issueSeverity';
+import { AGENT_V2_SCHEMA_VERSION, assertSemanticReviewResult } from '../../protocol';
 import type { ChatResult } from '../../../llm/types';
 import type { ReviewV2Input } from '../reviewPayloadV2';
 
@@ -54,13 +55,37 @@ describe('createReviewServiceV2 — R2 输出瘦身', () => {
     expect(result.degraded).toBeUndefined();
   });
 
-  it('只采纳合法五类码中的 violation 条目', async () => {
+  it('只采纳合法七类码中的 violation 条目', async () => {
     const complete = vi.fn().mockResolvedValue(chatResult(JSON.stringify({
       checks: [{ code: 'fabricated_fact', severity: 'material', analysis: '证据里查不到这个数字' }],
     })));
     const result = await createReviewServiceV2({ complete }).review(baseInput(), new AbortController().signal);
     expect(result.checks).toEqual([{ code: 'fabricated_fact', severity: 'material', analysis: '证据里查不到这个数字' }]);
   });
+
+  it.each(['unsupported_synthesis', 'absence_handling'] as const)(
+    '%s 即使模型误标 minor，也确定性归一为 material blocking',
+    async code => {
+      const complete = vi.fn().mockResolvedValue(chatResult(JSON.stringify({
+        checks: [{ code, severity: 'minor', analysis: '命中语义边界' }],
+      })));
+      const result = await createReviewServiceV2({ complete })
+        .review(baseInput(), new AbortController().signal);
+      expect(result.checks).toEqual([{ code, severity: 'material', analysis: '命中语义边界' }]);
+      expect(blockingChecksV2(result.checks)).toHaveLength(1);
+      expect(() => assertSemanticReviewResult(result)).not.toThrow();
+    },
+  );
+
+  it.each(['unsupported_synthesis', 'absence_handling'] as const)(
+    '协议校验拒绝被标为 minor 的 %s，避免持久化结果绕过 blocking',
+    code => {
+      expect(() => assertSemanticReviewResult({
+        schemaVersion: AGENT_V2_SCHEMA_VERSION,
+        checks: [{ code, severity: 'minor', analysis: '错误严重度' }],
+      })).toThrow(`${code} must be material`);
+    },
+  );
 });
 
 describe('createReviewServiceV2 — R4 截断重试与降级', () => {

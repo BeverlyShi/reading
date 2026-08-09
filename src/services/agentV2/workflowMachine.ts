@@ -127,6 +127,11 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
           input: ({ context }) => actorInput(context),
           onDone: [
             { guard: ({ event }) => event.output.kind === 'direct', target: 'answering_direct' },
+            {
+              guard: ({ event }) => event.output.kind === 'investigate'
+                && event.output.reusedPriorAnswer !== undefined,
+              target: 'answering_direct',
+            },
             { guard: ({ event }) => event.output.kind === 'investigate', target: 'researching' },
             // BEV-361：还要再问一次，但已问到上限 → 收在 blocked，不无声转圈
             {

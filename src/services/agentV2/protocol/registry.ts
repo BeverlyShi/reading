@@ -46,6 +46,8 @@ export type ClosureReason =
   | 'read_budget'
   | 'turn_limit'
   | 'no_progress'
+  | 'protocol_repair_exhausted'
+  | 'duplicate_query_loop'
   | 'elapsed_time'
   /**
    * 模型自己的语义判断触发的收口：submit_answer 随附的 Evidence Assessment 判 sufficient_*
@@ -78,6 +80,8 @@ export function closureReasonForGuardDimension(dimension: string): ClosureReason
     case 'max_turns': return 'turn_limit';
     case 'max_elapsed_ms': return 'elapsed_time';
     case 'no_progress': return 'no_progress';
+    case 'protocol_repair_exhausted': return 'protocol_repair_exhausted';
+    case 'duplicate_query_loop': return 'duplicate_query_loop';
     case 'sources_exhausted': return 'sources_exhausted';
     default: return undefined;
   }
@@ -273,7 +277,7 @@ export function parseAlias(alias: string): number | null {
  * rejected/failed），只在调用携带非空 gapId 时才可能触发，与 duplicate_query（query 原文
  * 判重）是正交的两道闸，见 research/tools/toolGate.ts 第 7 道闸。
  *
- * #16 追加一个：assessment_required——search_books/search_web 缺 assessment 或缺 gapId，见
+ * 历史兼容拒绝码：assessment_required——旧调用方显式启用 presence 闸且缺 assessment/gapId 时产生，见
  * research/tools/toolGate.ts 第 9 道闸（历史 operation 恢复出的 Turn 0 种子检索同样必填，只有
  * coverage 结构 bootstrap 因由代码构造而豁免）。防死锁：本会话内已发生过一次该拒绝后，同批/后续调用
  * 即便仍不带也会被放行执行，只在 trace 打 assessmentViolation 标记，不再无限期拒绝
@@ -316,7 +320,9 @@ export type RejectionCode =
   | 'assessment_required'
   | 'invalid_initial_assessment'
   | 'assessment_mismatch'
-  | 'assessment_structure_changed';
+  | 'assessment_structure_changed'
+  | 'invalid_progress_update'
+  | 'multiple_progress_updates';
 
 /**
  * 终结性拒绝码（BEV-386「动作空间坍缩」）：该动作类的任何变体在当前状态下都不可能成功——
@@ -412,8 +418,8 @@ export interface SubmitAnswerArgs {
    * P0-3：最终 Evidence Assessment（见 protocol/researchAssessment.ts）。刻意不在这里精确
    * 类型化——协议层（assertSubmitAnswerArgs）只做外形放行，不深校验，交给
    * research/evidenceAssessment.ts 的 parseEvidenceAssessment 按「解析宽松、拒绝保守」原则
-   * 惰性解析：形状不对时按未提交处理，不阻断整次 submit_answer（同 search_books/search_web
-   * 的 assessment 参数一个取舍）。
+   * 惰性解析：形状不对时按未提交处理，不阻断整次 submit_answer。旧 search transcript 的
+   * assessment 仅由 reducer 兼容读取，新搜索 schema 不再暴露该字段。
    */
   assessment?: unknown;
 }

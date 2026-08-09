@@ -6,3 +6,5 @@ export * from './patch';
 export * from './summarizer';
 export * from './maintenance';
 export * from './summaryHealth';
+export * from './taskIdentity';
+export * from './trustedPriorAnswer';

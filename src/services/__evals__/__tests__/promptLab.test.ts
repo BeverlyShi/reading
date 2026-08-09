@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ChatResult, LlmMessage } from '../../llm/types';
 import type { ProbeContext } from '../../agentV2/protocol';
 import { FIRST_TURN_TOOLS } from '../../agentV2/research/toolDefinitions';
+import { PROBE_SYSTEM_PROMPT } from '../../agentV2/probe/systemPrompt';
 import { promptLabConfig, runPromptLabTest, validateCandidateTools } from '../promptLab';
 
 function context(): ProbeContext {
@@ -34,7 +35,7 @@ describe('promptLab', () => {
   it('返回生产 Prompt 与工具的深拷贝且不会污染生产定义', () => {
     const result = promptLabConfig('config-1', context());
     expect(result.id).toBe('config-1');
-    expect(result.productionPrompt).toContain('Reading');
+    expect(result.productionPrompt).toBe(PROBE_SYSTEM_PROMPT);
     expect(result.userMessage).toContain('<available_refs>');
     expect(result.productionTools).toEqual(FIRST_TURN_TOOLS);
     expect(result.productionTools).not.toBe(FIRST_TURN_TOOLS);

@@ -17,7 +17,14 @@ const SEMANTIC_REVIEW_V2_CODES = new Set<SemanticReviewCheckCode>([
   'citation_mismatch',
   'reversed_conclusion',
   'number_unit_error',
+  'unsupported_synthesis',
+  'absence_handling',
   'misleading_completeness',
+]);
+
+const ALWAYS_BLOCKING_CODES = new Set<SemanticReviewCheckCode>([
+  'unsupported_synthesis',
+  'absence_handling',
 ]);
 
 const parserV2 = parserFor('SemanticReviewResult');
@@ -30,8 +37,12 @@ function parseCheckV2(value: unknown): SemanticReviewCheck {
   if (!SEMANTIC_REVIEW_V2_CODES.has(code as SemanticReviewCheckCode)) {
     failV2(`invalid check code: ${code}`);
   }
-  const severity = strV2(check.severity, 'check.severity');
-  if (severity !== 'material' && severity !== 'minor') failV2(`invalid severity: ${severity}`);
+  const rawSeverity = strV2(check.severity, 'check.severity');
+  if (rawSeverity !== 'material' && rawSeverity !== 'minor') failV2(`invalid severity: ${rawSeverity}`);
+  // 这两类命中即意味着正文不可发布；即使模型误标 minor，也必须确定性归一为 blocking。
+  const severity = ALWAYS_BLOCKING_CODES.has(code as SemanticReviewCheckCode)
+    ? 'material' as const
+    : rawSeverity;
   const analysis = strV2(check.analysis, 'check.analysis');
   const claimExcerpt = optionalStrV2(check.claimExcerpt, 'check.claimExcerpt');
   const materialAliases = check.materialAliases !== undefined

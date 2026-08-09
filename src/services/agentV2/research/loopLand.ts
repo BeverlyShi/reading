@@ -19,7 +19,7 @@
  * 它按会话上持久化的 `forced_closure:` 标记还原 forced（见 loopDriver.ts 的 forcedClosureMarked）。
  *
  * 非 forced 的搜索调用只负责追加研究结果；即使旧 transcript 或绕过 tool schema 的模型输出在
- * 搜索 assessment 里携带 sufficient_*，也不会由落地层推导强制收口。最终充分性只由
+ * 旧 transcript 的搜索 assessment 里携带 sufficient_*，也不会由落地层推导强制收口。最终充分性只由
  * submit_answer 表达；预算、no-progress 等机械 guard 的强制收口语义不变。
  */
 
@@ -34,10 +34,16 @@ import {
   type TranscriptToolCall,
 } from '../protocol';
 import {
-  assessmentStructureMatches,
   deriveEntranceAssessment,
   parseEvidenceAssessment,
 } from './evidenceAssessment';
+import {
+  allRequiredProgressSupported,
+  applyResearchProgressUpdate,
+  applyProgressProposal,
+  deriveResearchProgress,
+  parseResearchProgressUpdate,
+} from './researchProgress';
 import { emitRuntimeEvent } from '../runtimeEvents';
 import { traceV2Transcript } from '../traceAdapter';
 import { renderSearchToolResult, renderStructuredRejection } from './loopMessages';
@@ -60,7 +66,9 @@ async function upsertAndTrace(
   traceV2Transcript(sessionId, entry);
 }
 
-const KNOWN_RESEARCH_TOOLS = new Set(['search_books', 'search_web', 'read_page', 'submit_answer', 'begin_research']);
+const KNOWN_RESEARCH_TOOLS = new Set([
+  'search_books', 'search_web', 'read_page', 'submit_answer', 'begin_research', 'update_research_progress',
+]);
 
 export interface LandTurnInput {
   ctx: LoopCtx;
@@ -112,7 +120,7 @@ async function writeRejection(
   sessionId: string,
   turnIndex: number,
   call: OrdinalCall,
-  code: 'unknown_tool' | 'research_ended' | 'research_closure_only',
+  code: 'unknown_tool' | 'research_ended' | 'research_closure_only' | 'invalid_progress_update' | 'multiple_progress_updates',
 ): Promise<void> {
   await upsertAndTrace(deps, sessionId, {
     kind: 'tool_result',
@@ -125,6 +133,44 @@ async function writeRejection(
   });
 }
 
+async function landProgressUpdates(
+  ctx: LoopCtx,
+  session: ResearchSessionV2,
+  turnIndex: number,
+  calls: OrdinalCall[],
+  workToolUseIds: Set<string>,
+): Promise<void> {
+  const pending = calls.filter(call => call.tool === 'update_research_progress'
+    && workToolUseIds.has(call.toolUseId));
+  if (pending.length === 0) return;
+  if (calls.filter(call => call.tool === 'update_research_progress').length > 1) {
+    for (const call of pending) {
+      await writeRejection(ctx.deps, session.researchSessionId, turnIndex, call, 'multiple_progress_updates');
+    }
+    return;
+  }
+
+  const call = pending[0];
+  const transcript = await ctx.deps.transcript.loadTranscript(session.researchSessionId);
+  const knownAliases = await ctx.deps.registry.knownAliasOrdinals?.(session.researchSessionId) ?? new Set<number>();
+  const prior = deriveResearchProgress(transcript, knownAliases);
+  const update = parseResearchProgressUpdate(call.input);
+  const transition = prior && update
+    ? applyResearchProgressUpdate(prior, update, knownAliases, turnIndex)
+    : undefined;
+  if (!transition?.ok) {
+    await writeRejection(ctx.deps, session.researchSessionId, turnIndex, call, 'invalid_progress_update');
+    return;
+  }
+  await upsertAndTrace(ctx.deps, session.researchSessionId, {
+    kind: 'tool_result',
+    turnIndex,
+    ordinal: call.ordinal,
+    toolUseId: call.toolUseId,
+    content: 'status: ok\nresearch progress updated',
+  });
+}
+
 /** submit_answer 同轮出现：其余调用全部 research_ended，随后收口研究（answer_pending） */
 async function landSubmitAnswer(
   ctx: LoopCtx,
@@ -133,6 +179,7 @@ async function landSubmitAnswer(
   submitCall: OrdinalCall,
   siblings: OrdinalCall[],
   workToolUseIds: Set<string>,
+  forced: boolean,
 ): Promise<ResearcherLoopOutcome> {
   const { deps, task } = ctx;
   const sessionId = session.researchSessionId;
@@ -164,12 +211,55 @@ async function landSubmitAnswer(
   // 从不携带 assessment，args.assessment 恒解析失败，closureReason 恒 undefined，不受影响。
   const assessment = parseEvidenceAssessment(args.assessment);
   const transcript = await deps.transcript.loadTranscript(sessionId);
-  const entranceAssessment = deriveEntranceAssessment(transcript);
-  if (assessment && entranceAssessment && !assessmentStructureMatches(entranceAssessment, assessment)) {
-    throw new ProtocolValidationError(
-      'SubmitAnswerArgs',
-      'assessment 改写了 Probe 建立的研究清单；只能更新 status 与 supportingAliases',
-    );
+  if (submissionOrigin !== 'system_fallback') {
+    const knownAliases = await deps.registry.knownAliasOrdinals?.(sessionId) ?? new Set<number>();
+    let progress = deriveResearchProgress(transcript, knownAliases);
+    if (!progress) {
+      throw new ProtocolValidationError('SubmitAnswerArgs', '无法从 begin_research 重建 canonical ResearchProgress');
+    }
+    if (assessment) {
+      const transition = applyProgressProposal(progress, assessment, knownAliases, turnIndex);
+      if (!transition.ok) {
+        throw new ProtocolValidationError(
+          'SubmitAnswerArgs',
+          `assessment transition 违反 canonical ResearchProgress：${transition.issue.kind}`,
+        );
+      }
+      progress = transition.progress;
+    }
+    if (forced) {
+      const allSupported = allRequiredProgressSupported(progress);
+      if (allSupported && args.coverage !== 'complete') {
+        throw new ProtocolValidationError(
+          'SubmitAnswerArgs',
+          '强制收口时 canonical ResearchProgress 已完整支持，coverage 必须为 complete',
+        );
+      }
+      if (!allSupported && args.coverage !== 'partial') {
+        throw new ProtocolValidationError(
+          'SubmitAnswerArgs',
+          '强制收口时仍有开放缺口，coverage 必须为 partial',
+        );
+      }
+      if (!allSupported) {
+        const limitations = args.limitations ?? [];
+        const uncovered = progress.answerDimensions.filter(dimension => dimension.necessity === 'required'
+          && dimension.status !== 'supported'
+          && !limitations.some(item => item.includes(dimension.id) || item.includes(dimension.label)));
+        if (uncovered.length > 0) {
+          throw new ProtocolValidationError(
+            'SubmitAnswerArgs',
+            `强制收口的 limitations 必须覆盖开放缺口：${uncovered.map(item => item.id).join(', ')}`,
+          );
+        }
+      }
+    }
+    if (args.coverage === 'complete' && !allRequiredProgressSupported(progress)) {
+      throw new ProtocolValidationError(
+        'SubmitAnswerArgs',
+        'coverage=complete 需要 canonical ResearchProgress 的全部 required 维度均为 supported',
+      );
+    }
   }
   const closureReason = assessment && isSufficientVerdict(assessment.verdict)
     ? 'semantic_sufficient' as const
@@ -277,6 +367,8 @@ async function landResearchCalls(
           ordinal: c.ordinal,
         })),
         ...(entranceAssessment ? { entranceAssessment } : {}),
+        transcript,
+        requireCanonicalProgress: true,
         signal,
       },
       deps.toolExecutor,
@@ -334,11 +426,13 @@ export async function landTurn(input: LandTurnInput): Promise<LandResult> {
   });
 
   const withOrdinal = withOrdinals(fullToolCalls);
+  await landProgressUpdates(ctx, session, turnIndex, withOrdinal, workToolUseIds);
   const submitCall = withOrdinal.find(c => c.tool === 'submit_answer');
 
   if (submitCall) {
-    const siblings = withOrdinal.filter(c => c.toolUseId !== submitCall.toolUseId);
-    const outcome = await landSubmitAnswer(ctx, session, turnIndex, submitCall, siblings, workToolUseIds);
+    const siblings = withOrdinal.filter(c => c.toolUseId !== submitCall.toolUseId
+      && c.tool !== 'update_research_progress');
+    const outcome = await landSubmitAnswer(ctx, session, turnIndex, submitCall, siblings, workToolUseIds, forced);
     return outcome;
   }
 

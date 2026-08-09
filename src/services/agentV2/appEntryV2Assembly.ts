@@ -91,6 +91,7 @@ export function createProductionResearcherLoop(
     eventSink: input.eventSink,
     guard: createLoopGuard(DEFAULT_LOOP_LIMITS, {
       newCandidateCountsByTurn: registryStore.newCandidateCountsByTurn,
+      loadTranscript: transcriptStore.loadTranscript,
       citableCandidatesForSession: registryStore.citableCandidatesForSession,
     }),
     now: input.now ?? (() => new Date().toISOString()),

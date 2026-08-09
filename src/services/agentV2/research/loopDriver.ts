@@ -48,6 +48,7 @@ import { FORCED_CLOSURE_MAX_TOKENS } from './researcherCall';
 import { assembleMessages } from './loopMessages';
 import { callResearcherTurn } from './loopTurn';
 import { landTurn, scopeLabelsOf } from './loopLand';
+import { deriveResearchProgress } from './researchProgress';
 import { locateResumePoint } from './registryRecovery';
 import { groupCoverageRefs, resolveCoverageScope } from './tools/coverageBooks';
 import { allSourcesExhausted } from './tools/toolGate';
@@ -147,6 +148,11 @@ function reconstructBeginResearchInput(decision: RunLoopInput['decision']): Reco
     ...(decision.initialAssessment ? { assessment: decision.initialAssessment } : {}),
     ...(decision.complexity ? { complexity: decision.complexity } : {}),
   };
+}
+
+function researchActionInput(input: Record<string, unknown>): Record<string, unknown> {
+  const { assessment: _legacyAssessment, ...action } = input;
+  return action;
 }
 
 function summarizeScope(contract: TaskContract): string {
@@ -368,6 +374,18 @@ function researchPromptBudgetOf(messages: LlmMessage[]): ResearchPromptBudgetTra
   };
 }
 
+/** 从已落库 transcript 的最近 assessment 取仍开放缺口；没有合法外形时保持缺省。 */
+function openGapIdsFromProgress(
+  transcript: TranscriptEntry[],
+  knownAliases: Set<number>,
+): string[] | undefined {
+  const progress = deriveResearchProgress(transcript, knownAliases);
+  if (!progress) return undefined;
+  return progress.answerDimensions
+    .filter(dimension => dimension.necessity === 'required' && dimension.status !== 'supported')
+    .map(dimension => dimension.id);
+}
+
 // ── 主循环：guard → 组装 messages → 幂等模型调用 → landTurn ─────────────────
 
 async function mainLoop(
@@ -434,8 +452,26 @@ async function mainLoop(
     }
 
     if (newlyForced) {
+      const citable = await deps.registry.citableCandidatesForSession(researchSessionId);
+      if (citable.length === 0) {
+        const message = '本次研究未能取回任何可引用的材料，无法提交答案。';
+        await deps.registry.setSessionTermination(
+          researchSessionId, 'blocked', encodeBlockedReason('no_usable_evidence', message),
+        );
+        return {
+          kind: 'blocked', reasonCode: 'no_usable_evidence', message, retryable: false, researchSessionId,
+        };
+      }
       await deps.registry.markForcedClosure(researchSessionId, closureDimension as string);
-      emitRuntimeEvent(deps.eventSink, task, { type: 'research_forced_closure' }, deps.now);
+      const transcript = await deps.transcript.loadTranscript(researchSessionId);
+      const knownAliases = await deps.registry.knownAliasOrdinals?.(researchSessionId) ?? new Set<number>();
+      emitRuntimeEvent(deps.eventSink, task, {
+        type: 'research_forced_closure',
+        reason: closureDimension,
+        turnIndex: budget.turnCount,
+        openGapIds: openGapIdsFromProgress(transcript, knownAliases),
+        budgetSnapshot: { ...budget, limits: { ...budget.limits } },
+      }, deps.now);
     }
     const forced = newlyForced || alreadyForced;
 
@@ -508,15 +544,24 @@ async function mainLoop(
       throw error;
     }
 
-    const land = await landTurn({
-      ctx,
-      session,
-      turnIndex,
-      text: assistantTurn.text,
-      fullToolCalls: assistantTurn.toolCalls,
-      workToolUseIds: new Set(assistantTurn.toolCalls.map(c => c.toolUseId)),
-      forced,
-    });
+    let land;
+    try {
+      land = await landTurn({
+        ctx,
+        session,
+        turnIndex,
+        text: assistantTurn.text,
+        fullToolCalls: assistantTurn.toolCalls,
+        workToolUseIds: new Set(assistantTurn.toolCalls.map(c => c.toolUseId)),
+        forced,
+      });
+    } catch (error) {
+      if (forced && error instanceof ProtocolValidationError) {
+        land = await systemForcedSubmit(ctx, session, turnIndex);
+      } else {
+        throw error;
+      }
+    }
     await deps.registry.addElapsedMs(researchSessionId, Date.now() - turnStartedAt);
     if (land.kind !== 'continue') return land;
 
@@ -602,7 +647,7 @@ async function run(input: RunLoopInput, deps: ResearcherLoopDeps): Promise<Resea
       : (input.decision.initialSearchCalls ?? []).map(c => ({
           toolUseId: c.toolUseId,
           tool: c.tool,
-          input: c.input,
+          input: researchActionInput(c.input),
         }));
   const fullToolCalls = [beginCall, ...initialSearchCalls];
 

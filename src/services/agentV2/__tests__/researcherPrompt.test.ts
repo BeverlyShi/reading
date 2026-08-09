@@ -27,11 +27,12 @@ describe('RESEARCHER_SYSTEM_PROMPT · 候选版 V2', () => {
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('一次空结果不足以结束研究');
   });
 
-  it('保留 assessment、搜索 verdict 和并行调用约束', () => {
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('必须携带当前完整 assessment');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('gapId 必须指向一个 required+missing 项');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('搜索时 verdict 只能是 insufficient');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('每轮最多调用 3 个工具');
+  it('使用增量 progress update，并保留 gap 与并行调用约束', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('先调用一次 update_research_progress');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('dimensionId 和真实 supportingAliases');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('gapId 必须指向更新后仍开放');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('每轮最多调用 3 个实际工具');
+    expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('必须携带当前完整 assessment');
   });
 
   it('保留可引用内容与逐字引文边界', () => {

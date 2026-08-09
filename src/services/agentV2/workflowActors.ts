@@ -14,6 +14,7 @@ import { operationId, runIdempotentOperation } from './operation';
 import { emitRuntimeEvent } from './runtimeEvents';
 import type { AgentWorkflowServices } from './services';
 import { loadProbeContext, resolvedDecisionFor } from './context';
+import { findPriorAnswerReuse } from './probe/priorAnswerReuse';
 import { persistTerminalState } from './terminalActor';
 import { createAnswerActors } from './answerActors';
 import { createAnswerActorsV2 } from './answerActorsV2';
@@ -79,18 +80,23 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
         // 原文已归档至 BEV-362 评论区（BEV-366 清理）。
         // BEV-362：上下文在 execute 内部组装 —— 幂等重放命中已完成结果时 execute 不会被调用，
         // 提前预取等于白跑两次查询，且读失败会在认领前抛错、让本可恢复的任务硬失败。
-        execute: async () => services.probe.probe({
-          ...call(id, signal),
-          context: await loadProbeContext(services.repository, task, resolved),
-          // 事件需要 taskId/runId，而 ProbeService 不该依赖 FrozenTask 与 eventSink，
-          // 故由本 actor 传闭包（见 services.ts ProbeInput.onRefRejected）
-          onRefRejected: ({ ref, reason }) => emitRuntimeEvent(
-            services.eventSink,
-            task,
-            { type: 'probe_ref_rejected', ref, reason },
-            now,
-          ),
-        }),
+        execute: async () => {
+          const decision = await services.probe.probe({
+            ...call(id, signal),
+            context: await loadProbeContext(services.repository, task, resolved),
+            // 事件需要 taskId/runId，而 ProbeService 不该依赖 FrozenTask 与 eventSink，
+            // 故由本 actor 传闭包（见 services.ts ProbeInput.onRefRejected）
+            onRefRejected: ({ ref, reason }) => emitRuntimeEvent(
+              services.eventSink,
+              task,
+              { type: 'probe_ref_rejected', ref, reason },
+              now,
+            ),
+          });
+          if (decision.kind !== 'investigate') return decision;
+          const reusedPriorAnswer = await findPriorAnswerReuse(services.repository, task, decision);
+          return reusedPriorAnswer ? { ...decision, reusedPriorAnswer } : decision;
+        },
       });
       await freezeContract(services, task, result);
       emitRuntimeEvent(services.eventSink, task, { type: 'phase_completed', phase: 'probe' }, now);

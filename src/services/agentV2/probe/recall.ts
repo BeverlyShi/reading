@@ -19,6 +19,16 @@ export const MAX_RECALLED_TURNS = 3;
 const EXCERPT_MAX_TOKENS = Math.floor(TOKEN_BUDGET.recentMax / 8);
 
 /**
+ * 只有指代/省略表达可触发远距召回。摘要里出现的普通领域实体（书名、概念、人名）即使被
+ * userMessage 包含也不是“未解析指代”，不能靠 includes 误触发历史回灌。
+ */
+const REFERENTIAL_EXPRESSION = /^(?:它|他|她|他们|她们|它们|这|那|这个|那个|这些|那些|上述|前者|后者|上(?:一|个|条|点|项|部分|段|轮|次)|前面(?:的)?|刚才(?:的)?|第(?:[一二三四五六七八九十百]+|\d+)(?:个(?:观点|问题|回答|结论)?|点|项|条|种|部分|段|章|观点|问题|回答|结论)|it|they|them|this|that|these|those|the\s+former|the\s+latter|the\s+above|the\s+previous(?:\s+one)?)$/i;
+
+export function isReferentialExpression(expression: string): boolean {
+  return REFERENTIAL_EXPRESSION.test(expression.trim());
+}
+
+/**
  * 本轮问题命中了哪些远距离指代 → 待召回的 message id（按最后提及倒序，最多 3 条）。
  * 只认 message 类 targetRef：书籍/主题类目标已经在 focus 或摘要里可见，不需要回灌原文。
  */
@@ -28,7 +38,7 @@ export function selectRecallMessageIds(
 ): string[] {
   if (!summary) return [];
   const hits = summary.state.referents.filter(referent =>
-    referent.expression.trim() !== '' && userMessage.includes(referent.expression));
+    isReferentialExpression(referent.expression) && userMessage.includes(referent.expression.trim()));
   const ids: string[] = [];
   for (const referent of [...hits].reverse()) {
     const parsed = parseRef(referent.targetRef);

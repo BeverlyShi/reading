@@ -7,7 +7,7 @@
  * Researcher 沿用同一批维度 id，只把有证据的维度改成 supported 并登记 aliases，不重建维度集合。
  * 冻结契约本身仍不含内容型证据维度（TaskContract 不变）。协议载体是静态工具参数，
  * 不新增独立 assess_evidence 工具、不逐轮动态改写 system prompt 或冻结契约摘要——本文件只定义
- * 随 begin_research/search_books/search_web/submit_answer 一起提交的 assessment 结构本身
+ * 随 begin_research/submit_answer 提交的 assessment 结构本身；旧搜索 transcript 继续兼容读取
  * （见 research/toolDefinitions.ts 头注释「协议载体」）。
  *
  * 首版裁剪：不做 §8.3 建议结构里的 provisionalClaims / unsupportedEssentialClaims——
@@ -33,6 +33,36 @@ export type EvidenceAssessmentVerdict = 'sufficient_complete' | 'sufficient_part
 export interface EvidenceAssessment {
   answerDimensions: AnswerDimension[];
   verdict: EvidenceAssessmentVerdict;
+}
+
+/**
+ * 由入口 definition + transcript/attempt 事实确定性归约出的研究进展。它不是模型协议：
+ * assessment 只能提议跃迁，不能直接覆盖这里的状态。
+ */
+export type ResearchProgressStatus = AnswerDimensionStatus | 'blocked';
+
+export interface ResearchProgressDimension {
+  id: string;
+  label: string;
+  necessity: AnswerDimensionNecessity;
+  status: ResearchProgressStatus;
+  supportingAliases: string[];
+  attempts: number;
+  lastUpdatedTurn: number;
+}
+
+export interface ResearchProgress {
+  answerDimensions: ResearchProgressDimension[];
+}
+
+/** Researcher 对 canonical progress 的增量更新；维度定义仍只属于 begin_research。 */
+export interface ResearchProgressPatch {
+  dimensionId: string;
+  supportingAliases: string[];
+}
+
+export interface ResearchProgressUpdate {
+  patches: ResearchProgressPatch[];
 }
 
 /** sufficient_complete/sufficient_partial 都表示「可以收口」，只有 insufficient 才需要继续检索 */

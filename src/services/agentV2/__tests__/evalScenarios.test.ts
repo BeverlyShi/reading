@@ -36,6 +36,8 @@ vi.mock('../persistence/agentDb', async (orig) => {
 import { registryStore, transcriptStore, conversationStore } from '../persistence';
 import { InMemoryAgentRepository, frozenTask } from '../testing';
 import { createResearcherLoopService, type ResearcherLoopDeps } from '../research/loopDriver';
+import { landTurn } from '../research/loopLand';
+import type { LoopCtx } from '../research/loopTypes';
 import { createLoopGuard, DEFAULT_LOOP_LIMITS, type ResearchLoopLimits } from '../research/loopGuard';
 import { createAgentWorkflowMachine } from '../workflowMachine';
 import type { ToolExecutorDeps } from '../research/toolExecutor';
@@ -43,6 +45,7 @@ import {
   AGENT_V2_SCHEMA_VERSION,
   type AgentRuntimeEvent,
   type AnswerRepairOutput,
+  type EvidenceAssessment,
   type NormalizedBookResult,
   type NormalizedSearchResult,
   type ProbeDecision,
@@ -138,11 +141,21 @@ interface ScriptTurn {
  * 补一份满足闸门的最小默认值，显式带了的原样透传。
  */
 const DEFAULT_TEST_ASSESSMENT = {
-  answerDimensions: [{ id: 'd1', label: '证据', necessity: 'required', status: 'missing', supportingAliases: [] }],
+  answerDimensions: [{ id: 'd1', label: '回答所需的核心证据', necessity: 'required', status: 'missing', supportingAliases: [] }],
   verdict: 'insufficient',
 };
 
+const DEFAULT_COMPLETE_ASSESSMENT = {
+  answerDimensions: [{
+    id: 'd1', label: '回答所需的核心证据', necessity: 'required', status: 'supported', supportingAliases: ['src_1'],
+  }],
+  verdict: 'sufficient_complete',
+};
+
 function withDefaultAssessment(name: string, args: Record<string, unknown>): Record<string, unknown> {
+  if (name === 'submit_answer' && args.coverage === 'complete' && args.assessment === undefined) {
+    return { ...args, assessment: DEFAULT_COMPLETE_ASSESSMENT };
+  }
   if ((name !== 'search_books' && name !== 'search_web') || args.assessment !== undefined) return args;
   return { ...args, assessment: DEFAULT_TEST_ASSESSMENT, gapId: args.gapId ?? 'd1' };
 }
@@ -202,6 +215,7 @@ async function setupLoop(opts: LoopSetupOptions) {
       deriveBudgetState: registryStore.deriveBudgetState,
       candidateByAlias: registryStore.candidateByAlias,
       completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
+      knownAliasOrdinals: registryStore.knownAliasOrdinals,
     },
     resolveResources: async () => resources,
     webAvailable: async () => opts.webAvailable ?? true,
@@ -212,6 +226,7 @@ async function setupLoop(opts: LoopSetupOptions) {
   const limits: ResearchLoopLimits = { ...DEFAULT_LOOP_LIMITS, ...opts.guardLimits };
   const guard = createLoopGuard(limits, {
     newCandidateCountsByTurn: registryStore.newCandidateCountsByTurn,
+    loadTranscript: transcriptStore.loadTranscript,
     citableCandidatesForSession: registryStore.citableCandidatesForSession,
   });
   const deps: ResearcherLoopDeps = {
@@ -253,7 +268,7 @@ const SEED_ASSESSMENT = {
     { id: SEED_GAP_ID, label: '回答所需的核心证据', necessity: 'required', status: 'missing', supportingAliases: [] },
   ],
   verdict: 'insufficient',
-};
+} satisfies EvidenceAssessment;
 
 function withSeedAssessment(
   calls: Array<{ toolUseId: string; tool: 'search_books' | 'search_web'; input: Record<string, unknown> }>,
@@ -278,6 +293,7 @@ function investigateDecision(opts: {
       status: 'resolved', confidence: 'high', targets: [{ type: 'named_book', ref: 'book:b1', label: '《活着》' }],
     },
     sourceConstraint: opts.sourceConstraint ?? { mode: 'none' },
+    initialAssessment: SEED_ASSESSMENT,
     ...(opts.initialSearchCalls ? { initialSearchCalls: withSeedAssessment(opts.initialSearchCalls) } : {}),
   };
 }
@@ -453,7 +469,9 @@ describe('评测场景 5 · 重复 query 被拒且不成循环', () => {
       scripts: [
         { toolCalls: [{ id: 'tu-dup-1', name: 'search_books', args: { query: 'q1' } }] },
         { toolCalls: [{ id: 'tu-dup-2', name: 'search_books', args: { query: 'q1' } }] },
-        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'partial', answerDraft: 'ok [[cite:src_1]]', limitations: ['未找到更多材料'] } }] },
+        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: {
+          coverage: 'partial', answerDraft: 'ok [[cite:src_1]]', limitations: ['d1 未找到更多材料'],
+        } }] },
       ],
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
@@ -538,7 +556,9 @@ describe('评测场景 9 · 虚构 alias 引用 → Gate 拦截 → Repair 仍�
     const { snapshot, repository } = await runPipeline({
       taskId, conversationId: `conv-${taskId}`,
       decision: investigateDecision({ initialSearchCalls: [] }),
-      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '编造引用 [[cite:src_1]]' } }] }],
+      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: {
+        coverage: 'partial', answerDraft: '编造引用 [[cite:src_1]]', limitations: ['没有可验证来源'],
+      } }] }],
       // BEV-360：repair 额度 1→2，第二次修复仍编造 → 才落 no_evidence_blocked
       repairs: [
         {
@@ -568,14 +588,24 @@ describe('评测场景 10 · 崩溃恢复零重复副作用（挂名引用 crash
       researchSessionId: `research:${taskId}`, taskId, conversationId,
       contract: MIN_CONTRACT, budgetLimits: { searchCalls: 10, pageReads: 5 },
     });
+    const session = await registryStore.loadResearchSessionV2(`research:${taskId}`);
+    if (!session) throw new Error('会话创建失败');
+    const ctx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(taskId) };
+    await landTurn({
+      ctx, session, turnIndex: 0,
+      fullToolCalls: [{ toolUseId: 'seed-begin', tool: 'begin_research', input: { assessment: SEED_ASSESSMENT } }],
+      workToolUseIds: new Set(['seed-begin']),
+    });
     const now = new Date().toISOString();
-    const opId = `researcher:research:${taskId}:0`;
+    const opId = `researcher:research:${taskId}:1`;
     await repository.claimOperation({
       schemaVersion: 1, operationId: opId, idempotencyKey: opId, taskId, runId: `run-${taskId}`,
       phase: 'research', status: 'running', attempt: 0, updatedAt: now,
     }, true);
     await repository.completeOperation(opId, {
-      toolCalls: [{ toolUseId: 'tu-submit', tool: 'submit_answer', input: { coverage: 'complete', answerDraft: 'cached' } }],
+      toolCalls: [{ toolUseId: 'tu-submit', tool: 'submit_answer', input: {
+        coverage: 'partial', answerDraft: 'cached', limitations: ['恢复 smoke 不声明完整覆盖'],
+      } }],
     }, now);
     const svc = createResearcherLoopService(deps);
     const outcome = await svc.resume({ researchSessionId: `research:${taskId}`, signal: new AbortController().signal });

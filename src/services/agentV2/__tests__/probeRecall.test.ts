@@ -43,6 +43,14 @@ describe('selectRecallMessageIds', () => {
     expect(selectRecallMessageIds('这本书讲了什么', summary)).toEqual([]);
   });
 
+  it('普通领域实体即使被 includes 命中也不触发召回', () => {
+    const summary = summaryWith([
+      referent('经验主义', 'm-entity'),
+      referent('专项债', 'm-bond'),
+    ]);
+    expect(selectRecallMessageIds('经验主义与专项债有什么关系', summary)).toEqual([]);
+  });
+
   it('无摘要时不召回（不猜远距离指代）', () => {
     expect(selectRecallMessageIds('第二个观点', null)).toEqual([]);
   });

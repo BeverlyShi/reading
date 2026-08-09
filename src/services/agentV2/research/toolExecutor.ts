@@ -36,6 +36,7 @@ import {
   type NormalizedSearchResult,
   type RejectionCode,
   type ResearchBudgetState,
+  type ResearchProgress,
   type ResearchSessionV2,
   type ResourceDescriptor,
   type SearchAction,
@@ -43,10 +44,12 @@ import {
   type SearchAttemptStatus,
   type SearchCandidateRecord,
   type SearchToolResult,
+  type TranscriptEntry,
   summarizeAssessment,
 } from '../protocol';
 import { actionIdFor, fnv1a } from './actionId';
 import { assessmentSignature, parseEvidenceAssessment } from './evidenceAssessment';
+import { deriveResearchProgress } from './researchProgress';
 import {
   ACTION_TIMEOUT_MS,
   MAX_BATCH_CONCURRENCY,
@@ -193,6 +196,12 @@ export interface ExecuteTurnInput {
   calls: ExecuteTurnCall[];
   /** Probe 在 begin_research 中建立的入口清单；旧会话缺失时不做结构冻结校验。 */
   entranceAssessment?: EvidenceAssessment;
+  /** 当前 assistant 已落库的完整 transcript；归约器只消费已有 tool_result 的历史调用。 */
+  transcript?: TranscriptEntry[];
+  /** 测试可直接注入；生产路径从 transcript 归约。 */
+  researchProgress?: ResearchProgress;
+  /** 生产恒 true：canonical prior 缺失时拒绝 proposal，不走兼容 last-write-wins。 */
+  requireCanonicalProgress?: boolean;
   /** 整轮研究的取消信号。可选——纯函数式测试无需构造一个恒不触发的 AbortController */
   signal?: AbortSignal;
 }
@@ -889,6 +898,8 @@ export async function executeSearchTurn(
   const sourcesExhausted = allSourcesExhausted(session.contract, exhaustedSourceRefs);
   const pageReadPermanentlyUnavailable = session.contract.sourceConstraint.mode === 'book_only';
   const knownAliasOrdinalsLocal = await deps.registry.knownAliasOrdinals?.(researchSessionId) ?? new Set<number>();
+  const researchProgress = input.researchProgress
+    ?? (input.transcript ? deriveResearchProgress(input.transcript, knownAliasOrdinalsLocal) : undefined);
   // #16：防死锁一次性豁免开关的批内本地拷贝——同 seenFingerprintsLocal 的取舍：先查持久化
   // 基线，批内命中一次 assessment_required 拒绝后立即本地置位，保证同批后续调用也能看到。
   let assessmentViolatedLocal = await deps.registry.assessmentViolationOccurred?.(researchSessionId) ?? false;
@@ -914,9 +925,8 @@ export async function executeSearchTurn(
   const toExecuteReadPage: ReadPageEntry[] = [];
   // BEV-380：本轮共享的短书全文去重 + 候选认领协调状态，见 TurnExecutionState 头注释。
   const turnState = createTurnExecutionState();
-  // #10：同轮并发调用必须携带完全相同的 assessment——批级事实，逐调用的纯函数闸门看不到它，
-  // 所以放在这里、在执行任何检索之前算一次：不一致则整批检索调用以 assessment_mismatch 拒绝
-  // （read_page 不携带 assessment，不受影响）。
+  // 旧 operation 兼容：历史检索调用若仍携带 assessment，同轮不一致时维持原拒绝语义。
+  // 新 schema 不再暴露 assessment，正常新调用不会进入这个分支。
   const assessmentMismatch = hasAssessmentMismatch(calls);
 
   // ── 阶段 1：串行门禁 + claim ──
@@ -1061,8 +1071,8 @@ export async function executeSearchTurn(
       continue;
     }
 
-    // coverage 的结构 bootstrap 由代码构造（空 query、无 gapId），不受 assessment 必填约束；
-    // 其余全部轮次（含旧 operation 恢复出的 Turn 0 种子检索）都要带齐 assessment/gapId。
+    // coverage 的结构 bootstrap 由代码构造（空 query、无 gapId）；其余新调用由 canonical
+    // ResearchProgress 校验 gapId。requireAssessment 恒 false，仅保留 GateContext 的旧调用兼容位。
     const coverageBootstrapTurn = turnIndex === 0 && (session.contract.evidenceGoal ?? 'relevance') === 'coverage';
     const ctx: GateContext = {
       contract: session.contract,
@@ -1076,11 +1086,14 @@ export async function executeSearchTurn(
       knownAliasOrdinals: knownAliasOrdinalsLocal,
       ...(call.argumentError ? { argumentError: call.argumentError } : {}),
       allowEmptyCoverageQuery: coverageBootstrapTurn,
-      requireAssessment: !coverageBootstrapTurn,
+      requireAssessment: false,
       // #10：Turn 0 的 assessment 必须是全 missing 的初始清单（coverage bootstrap 不带
       // assessment，这个标记对它无效）。
       initialAssessmentTurn: turnIndex === 0,
       ...(entranceAssessment ? { entranceAssessment } : {}),
+      ...(researchProgress ? { researchProgress } : {}),
+      requireCanonicalProgress: input.requireCanonicalProgress ?? false,
+      turnIndex,
       priorAssessmentViolation: assessmentViolatedLocal,
     };
     const verdict = gateSearchCall(call.tool, call.input, ctx);
@@ -1103,8 +1116,7 @@ export async function executeSearchTurn(
       if (verdict.code === 'all_required_supported') {
         await deps.registry.markSemanticSufficientClosure?.(researchSessionId);
       }
-      // #16：命中一次 assessment_required 后本地立即置位——同批内后续调用与本次调用一样
-      // 缺 assessment/gapId 时改走防死锁豁免放行，不会在同一批内被连续拒绝。
+      // 旧调用兼容：显式启用 presence 闸时仍保留原防死锁状态；新搜索路径不会命中。
       if (verdict.code === 'assessment_required') {
         assessmentViolatedLocal = true;
       }

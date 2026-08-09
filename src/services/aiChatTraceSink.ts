@@ -50,12 +50,46 @@ let traceCorrelation: TraceCorrelation | null = null;
 let traceBaseCorrelation: TraceBaseCorrelation | null = null;
 let traceObserver: ((record: TraceRecord) => void) | null = null;
 
+interface SummaryTraceScope {
+  base: TraceBaseCorrelation;
+  evaluation: TraceCorrelation | null;
+}
+
+let activeSummaryTraceScope: SummaryTraceScope | null = null;
+let summaryTraceQueue: Promise<void> = Promise.resolve();
+
 export function setTraceCorrelation(correlation: TraceCorrelation | null): void {
   traceCorrelation = correlation;
 }
 
 export function setTraceBaseCorrelation(correlation: TraceBaseCorrelation | null): void {
   traceBaseCorrelation = correlation;
+}
+
+/**
+ * 摘要维护是 fire-and-forget：调用时冻结基础/评测关联，并串行执行同标签的摘要调用。
+ * appendLine 只对 summary_maintenance 与 label='滚动摘要' 使用该作用域，因此期间开始的
+ * 正常任务仍读取最新全局关联，不会反向继承旧摘要的 task。
+ */
+export async function withSummaryTraceCorrelation<T>(
+  correlation: TraceBaseCorrelation,
+  run: () => Promise<T>,
+): Promise<T> {
+  const scope: SummaryTraceScope = {
+    base: { ...correlation },
+    evaluation: traceCorrelation ? { ...traceCorrelation } : null,
+  };
+  const previous = summaryTraceQueue;
+  let release!: () => void;
+  summaryTraceQueue = new Promise<void>(resolve => { release = resolve; });
+  await previous;
+  activeSummaryTraceScope = scope;
+  try {
+    return await run();
+  } finally {
+    activeSummaryTraceScope = null;
+    release();
+  }
 }
 
 export function setTraceObserver(observer: ((record: TraceRecord) => void) | null): void {
@@ -328,10 +362,13 @@ async function ensureSessionFile(): Promise<string> {
  * 的过滤逻辑（见 __evals__/investmentCoverageTrace.ts）不受影响。
  */
 async function appendLine(record: TraceRecord): Promise<void> {
+  const summaryScope = record.kind === 'summary_maintenance' || record.label === '滚动摘要'
+    ? activeSummaryTraceScope
+    : null;
   const enriched: TraceRecord = {
-    ...(traceBaseCorrelation ?? {}),
+    ...(summaryScope?.base ?? traceBaseCorrelation ?? {}),
     ...record,
-    ...(traceCorrelation ?? {}),
+    ...((summaryScope ? summaryScope.evaluation : traceCorrelation) ?? {}),
   };
   traceObserver?.(enriched);
   if (!sinkEnabled()) return;
@@ -1207,4 +1244,6 @@ export function resetSink(): void {
   appendQueue = Promise.resolve();
   contextStreamStates.clear();
   traceBaseCorrelation = null;
+  activeSummaryTraceScope = null;
+  summaryTraceQueue = Promise.resolve();
 }

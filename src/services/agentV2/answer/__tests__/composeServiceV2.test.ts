@@ -194,4 +194,25 @@ describe('createComposeServiceV2', () => {
     expect(systemPrompt).toContain('原文语种');
     expect(systemPrompt).toContain('一字不差');
   });
+
+  it('系统提示词禁止把分别真实的材料拼成无支持结论，也禁止用缺席证据生成缺失内容', async () => {
+    let systemPrompt = '';
+    const service = createComposeServiceV2({
+      complete: async messages => {
+        systemPrompt = messages.find(m => m.role === 'system')?.content ?? '';
+        return chatResult(JSON.stringify({
+          answerDraft: '限定范围内的回答 [[cite:src_1]]',
+          coverage: 'partial',
+          limitations: ['材料未覆盖目标内容'],
+          citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+        }));
+      },
+    });
+    await service.compose(input(), new AbortController().signal);
+    expect(systemPrompt).toContain('组合结论自动成立');
+    expect(systemPrompt).toContain('不得自行补出它们之间的关系');
+    expect(systemPrompt).toContain('未提供/未提及/未发现');
+    expect(systemPrompt).toContain('不得据此生成、猜测或还原缺失的列表/内容');
+    expect(systemPrompt).toContain('局部未发现扩大成全局不存在');
+  });
 });

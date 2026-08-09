@@ -4,8 +4,8 @@
  * 输入原 answerDraft + 一组结构化 blocking issue（Gate 的机械 issue 或 Reviewer v2 的
  * violation check）+ 允许引用的 alias→来源摘要 allowlist（session 内 citable Candidate，
  * 见 persistence/registryAttemptStore.ts citableCandidatesForSession）+ 冻结任务边界 +
- * 当前 coverage/limitations。硬约束：不新增事实性主张；只能删除/收窄/补引用 allowlist
- * 内别名/降级 partial；不得引用 allowlist 之外的别名。状态机只给一次 Repair 额度
+ * 当前 coverage/limitations。硬约束：不新增事实性主张或引用别名；只能删除/收窄/保留
+ * 原稿已有且仍在 allowlist 内的别名/降级 partial。状态机只给一次 Repair 额度
  * （repairCount 保证），本服务本身不做重试次数限制。
  */
 
@@ -26,15 +26,15 @@ import { block } from './composerPayload';
 import { parseCitationQuotes } from './citations';
 
 export interface RepairAllowlistEntry {
-  /** src_N，模型可引用的唯一合法引用形式 */
+  /** src_N；只有原稿已出现的别名才允许在修复稿中继续保留 */
   alias: string;
   sourceType: 'book' | 'web';
   /** 简短来源摘要（书名/章节 或 标题/域名），供模型判断这条材料是否切题——不含引文原文 */
   summary: string;
   /**
    * BEV-377 P1-3：该候选 snippet 的节选（长度见 REPAIR_ALLOWLIST_EXCERPT_MAX_CHARS）。旧版
-   * allowlist 只有来源摘要不含内容节选，模型判断不出某条 citable 材料是否支持某个论断，只能
-   * 删除带非法引用的论断——加上这段节选后，模型能把非法引用改挂到确实支持该论断的合法别名。
+   * allowlist 只有来源摘要不含内容节选，模型判断不出某条 citable 材料是否支持某个论断；
+   * 加上这段节选后，模型能判断原稿已有引用能否保留，不能保留时就删除或收窄对应论断。
    *
    * BEV-378 P0 起它还承担第二个职责：修复稿的 citationQuotes 必须从这里逐字复制，所以节选
    * 太短会让模型无处可引、只能删论断。
@@ -93,15 +93,15 @@ export interface RepairV2Input {
 const REPAIR_SYSTEM_PROMPT_V2 = `你是 Reading 应用的作答修复模型。你收到一份没能通过审查的回答草稿和审查意见，你的唯一任务是把它改到能通过审查，而不是重新组织一份新回答。
 
 硬约束（不得违反）：
-1. 不得新增任何原草稿没有的事实性主张——你没有做新的研究，凭空补充等于编造。
+1. 不得新增任何原草稿没有的事实性主张——你没有做新的研究，凭空补充等于编造。issues 与 allowlist 只是修复边界，不是可以写进正文的新研究结果。
 2. 按以下优先级处理每个问题：
-   a. 论断引用了非法别名、但 allowlist 中存在依据 excerpt 判断确实支持它的别名 → 优先把引用改挂到该别名，而不是直接删除这个论断；
-   b. 无法改挂时：删除无材料支持的句子/段落；收窄过于绝对的措辞；给未标注引用的论断补上 allowlist 中确实支持它的别名；把 coverage 从 "complete" 降级为 "partial"（并补充 limitations 说明缺口）。反方向同理：若依据 allowlist 证据判断问题确实已被完整覆盖，也可以把 coverage 从 "partial" 升级为 "complete"（同时清空 limitations）；证据仍不足则维持或降级为 partial。
-3. 引用别名只能取自 allowlist 中列出的 src_N，不得引用 allowlist 之外的别名，不得自创别名。
-4. 如果一个问题在 allowlist 范围内确实无法修复（没有材料支持、也无法通过改挂/删除/收窄解决），就删除相关论断，而不是勉强保留。
-5. 修复后的正文必须保留至少一条 [[cite:src_N]] 合法引用——零引用的答案无法发布。若删改后引用归零，保留 allowlist 中最有材料支持的核心论断并为其挂上引用。
+   a. 删除无材料支持的句子/段落，或收窄过于绝对的措辞；
+   b. 保留原稿中已经出现、且 allowlist excerpt 确实支持对应论断的引用；证据不足时把 coverage 从 "complete" 降级为 "partial" 并补充 limitations。不得依据 allowlist 另写一份新答案，也不得把 partial 升级为 complete。
+3. 不得新增引用别名：修复稿与 citationQuotes 只能使用原 answerDraft 中已经出现且同时位于 allowlist 的 src_N。不得把非法别名改挂成原稿未出现的新别名，不得给原本无引用的论断补入新别名，不得自创别名。
+4. 如果一个问题在 allowlist 范围内确实无法通过删除或收窄解决，就删除相关论断，而不是勉强保留。
+5. 原稿已有合法引用时，修复后尽量保留至少一条仍能支持剩余论断的原有引用。若原稿没有可保留的合法引用，或删改后引用归零，不得为满足发布条件而新增事实或别名；如实输出 partial 与证据缺口，交由系统兜底。
 5a. 引文依据（citationQuotes）：修复稿正文里每用到一个别名，就必须在 citationQuotes 里为它给出一条 quote——从该别名 allowlist 条目的 excerpt 中**逐字复制**的一小段（1~3 句）。硬性要求：与 excerpt 一字不差（含大小写与标点）、保持原文语种（英文材料就复制英文，绝不翻译或改写）、只取自该别名自己的 excerpt、必须是完整的一到三句话（去掉空白后不少于 16 个字符，只给一个词或短语会被判不合格）、正文用到的别名与 citationQuotes 一一对应。若某条 issue 指出的正是「引文依据无法在原文中定位」（quote_unverified），说明上一版的 quote 是转述或来自别处，请重新从 excerpt 里逐字挑一段真实存在的原文；实在挑不出能支持该论断的原文，就按第 2、4 条删除该论断。
-6. 当审查意见指出问题前提与材料不符时，可以在正文开头加入一段前提纠偏说明（说明原文实际表述与问题预设的差异，并挂上 allowlist 中支持该判断的别名）——这不算新增事实性主张。
+6. 当 issues 指出 unsupported_synthesis 时，只能删除或收窄材料没有支持的组合结论，不能用分别真实的事实重新拼出另一条综合结论。issues 指出 absence_handling 时，缺席证据只能支持报告原稿已涉及的检查来源、范围与证据边界；不得生成缺失内容，也不得把局部未发现扩大成全局不存在。
 
 ### 输入内容
 
@@ -145,7 +145,11 @@ function buildRepairPayloadV2(input: RepairV2Input): string {
 const parser = parserFor('AnswerRepairOutput');
 const fail: (detail: string) => never = parser.fail;
 
-function parseRepairOutput(raw: unknown): AnswerRepairOutput {
+function aliasesIn(text: string): Set<string> {
+  return new Set(text.match(/\bsrc_\d+\b/g) ?? []);
+}
+
+function parseRepairOutput(raw: unknown, originalAliases: ReadonlySet<string>): AnswerRepairOutput {
   const root = parser.record(raw, 'root');
   const answerDraft = parser.str(root.answerDraft, 'answerDraft');
   const coverage = parser.str(root.coverage, 'coverage');
@@ -157,6 +161,12 @@ function parseRepairOutput(raw: unknown): AnswerRepairOutput {
     fail('coverage=partial requires non-empty limitations');
   }
   const citationQuotes = parseCitationQuotes(parser, root.citationQuotes, 'citationQuotes');
+  const outputAliases = aliasesIn(answerDraft);
+  citationQuotes?.forEach(quote => outputAliases.add(quote.alias));
+  const addedAliases = [...outputAliases].filter(alias => !originalAliases.has(alias));
+  if (addedAliases.length > 0) {
+    fail(`repair must not add citation aliases: ${addedAliases.join(', ')}`);
+  }
   return {
     schemaVersion: AGENT_V2_SCHEMA_VERSION,
     answerDraft,
@@ -210,6 +220,7 @@ export function createRepairServiceV2(opts: CreateRepairServiceV2Options = {}): 
 
   return {
     async repair(input, signal) {
+      const originalAliases = aliasesIn(input.answerDraft);
       const messages: LlmMessage[] = [
         { role: 'system', content: REPAIR_SYSTEM_PROMPT_V2 },
         { role: 'user', content: buildRepairPayloadV2(input) },
@@ -217,7 +228,7 @@ export function createRepairServiceV2(opts: CreateRepairServiceV2Options = {}): 
 
       const attempt = async () => {
         const result = await complete(messages, signal);
-        return parseRepairOutput(parseJsonLoose<unknown>(result.content));
+        return parseRepairOutput(parseJsonLoose<unknown>(result.content), originalAliases);
       };
 
       try {
