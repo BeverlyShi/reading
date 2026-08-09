@@ -19,20 +19,29 @@ describe('RESEARCHER_SYSTEM_PROMPT · 候选版 V2', () => {
     expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('建立 answerDimensions');
   });
 
-  it('清楚区分完整提交、部分提交、继续研究和无证据收口', () => {
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('COMPLETE：所有 required 项均为 supported');
+  it('先判断用户问题是否已回答，并清楚区分提交、继续研究和无证据收口', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('判断用户问题是否已被充分回答');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('所有 required 项均为 supported 时，立即调用 submit_answer');
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('PARTIAL：至少一个 required 项已有支持');
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('CONTINUE：仍有 required+missing');
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('BLOCKED：没有任何合法可引用证据');
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('一次空结果不足以结束研究');
   });
 
-  it('使用增量 progress update，并保留 gap 与并行调用约束', () => {
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('先调用一次 update_research_progress');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('dimensionId 和真实 supportingAliases');
+  it('终态直接提交；继续研究时 update 与查询同轮且不得独立出现', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('不要先单独调用 update_research_progress');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('只用于继续研究时记录新增支持，不是独立动作');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('必须与针对剩余缺口的查询出现在同一响应中');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('最终提交由 submit_answer 的 assessment 原子记录完整进度');
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('gapId 必须指向更新后仍开放');
     expect(RESEARCHER_SYSTEM_PROMPT).toContain('每轮最多调用 3 个实际工具');
     expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('必须携带当前完整 assessment');
+  });
+
+  it('优化查询时保持用户问题边界，不扩大到相邻主题', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('根据最新结果调整 query 的关键词、具体程度');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('不得新增用户未询问的主题、背景问题或相邻问题');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('已经得到直接支持的 required 项不得继续搜索');
   });
 
   it('保留可引用内容与逐字引文边界', () => {
