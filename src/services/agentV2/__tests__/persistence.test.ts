@@ -185,7 +185,7 @@ describe('SqlAgentRepository round-trip', () => {
       status: 'current', coveredThroughMessageId: 'm1', sourceHash: 'h',
       state: { userProvidedContext: [], constraints: [], decisions: [], referents: [],
         priorAnswers: [], openThreads: [], corrections: [] },
-    });
+    }, null);
     expect((await repo.loadRollingSummary('conv-1'))?.status).toBe('current');
 
     await conversationStore.saveMessage('conv-1', 'user', '改过的内容', 'm1', ISO);
@@ -221,7 +221,7 @@ describe('SqlAgentRepository round-trip', () => {
           sourceMessageId: 'm1', status: 'active',
         }],
       },
-    });
+    }, null);
 
     await summaryStore.markSummaryFailed('conv-1');
     const row = await repo.loadRollingSummary('conv-1');
@@ -242,7 +242,7 @@ describe('SqlAgentRepository round-trip', () => {
       status: 'current', coveredThroughMessageId: 'm1', sourceHash: 'h',
       state: { userProvidedContext: [], constraints: [], decisions: [], referents: [],
         priorAnswers: [], openThreads: [], corrections: [] },
-    });
+    }, null);
 
     // 同 id 同内容重写：空操作，不应标 stale
     await conversationStore.saveMessage('conv-1', 'user', '原文', 'm1', ISO);
@@ -277,7 +277,7 @@ describe('SqlAgentRepository round-trip', () => {
       status: 'current', coveredThroughMessageId: 'm1', sourceHash: 'h',
       state: { userProvidedContext: [], constraints: [], decisions: [], referents: [],
         priorAnswers: [], openThreads: [], corrections: [] },
-    });
+    }, null);
     expect((await repo.loadRollingSummary('conv-1'))?.status).toBe('stale');
   });
 
@@ -315,7 +315,7 @@ describe('SqlAgentRepository round-trip', () => {
       state: { userProvidedContext: [], constraints: [], decisions: [],
         referents: [{ expression: '它', targetRef: 'm1', label: 'x', lastMentionMessageId: 'm1' }],
         priorAnswers: [], openThreads: [], corrections: [] },
-    });
+    }, null);
     const loaded = await repo.loadRollingSummary('conv-1');
     expect(loaded?.version).toBe(2);
     expect(loaded?.state.referents[0].expression).toBe('它');

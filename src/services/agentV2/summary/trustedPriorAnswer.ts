@@ -9,14 +9,12 @@ import {
   type SummaryPriorAnswer,
 } from '../protocol';
 import { clampText } from '../tokens';
+import { saveRollingSummaryWithRetry, type RollingSummaryCasStore } from './casSave';
 import { emptyState } from './patch';
 import { SUMMARIZER_VERSION } from './summarizer';
 import { taskIdentityKey } from './taskIdentity';
 
-export interface TrustedPriorAnswerStore {
-  loadRollingSummary(conversationId: string): Promise<RollingSummary | null>;
-  saveRollingSummary(summary: RollingSummary): Promise<void>;
-}
+export type TrustedPriorAnswerStore = RollingSummaryCasStore;
 
 function verifiedFinal(
   task: FrozenTask,
@@ -72,21 +70,33 @@ export async function recordTrustedPriorAnswer(input: {
     sourceTaskId: input.task.taskId,
     outputRef: input.operation.operationId,
   };
-  const state = structuredClone(previous?.state ?? emptyState());
-  const index = state.priorAnswers.findIndex(answer => answer.sourceTaskId === input.task.taskId);
-  if (index >= 0) state.priorAnswers[index] = trusted;
-  else state.priorAnswers.push(trusted);
-  await input.store.saveRollingSummary(previous
-    ? { ...previous, version: previous.version + 1, state }
-    : {
-        conversationId,
-        version: 1,
-        schemaVersion: SUMMARY_SCHEMA_VERSION,
-        summarizerVersion: SUMMARIZER_VERSION,
-        status: 'current',
-        coveredThroughMessageId: '',
-        sourceHash: '',
-        state,
-      });
-  return true;
+  // 冲突重放必须基于重新读到的最新一版重做「找到/替换本 task 的 priorAnswer」——拿旧
+  // 快照重写等于把中间那次摘要维护整行抹掉，正是 CAS 要挡的事。
+  const withTrusted = (latest: RollingSummary | null): RollingSummary => {
+    const state = structuredClone(latest?.state ?? emptyState());
+    const index = state.priorAnswers.findIndex(answer => answer.sourceTaskId === input.task.taskId);
+    if (index >= 0) state.priorAnswers[index] = trusted;
+    else state.priorAnswers.push(trusted);
+    return latest
+      ? { ...latest, version: latest.version + 1, state }
+      : {
+          conversationId,
+          version: 1,
+          schemaVersion: SUMMARY_SCHEMA_VERSION,
+          summarizerVersion: SUMMARIZER_VERSION,
+          status: 'current',
+          coveredThroughMessageId: '',
+          sourceHash: '',
+          state,
+        };
+  };
+  // 重试耗尽按「没记下」收口（返回 false）：可信答案记不下只是这一轮不能复用，
+  // 调用方本就把 false 当作降级为不复用处理，绝不能把交付流程炸掉。
+  const outcome = await saveRollingSummaryWithRetry({
+    store: input.store,
+    conversationId,
+    base: previous,
+    replay: withTrusted,
+  });
+  return outcome === 'saved';
 }

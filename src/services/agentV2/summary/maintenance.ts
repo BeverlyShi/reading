@@ -11,9 +11,14 @@
  */
 
 import { trimRecentTurns } from '../context/probeContext';
-import type { ConversationTurn, RollingSummary } from '../protocol';
+import type { ConversationTurn, RollingSummary, SummaryPriorAnswer } from '../protocol';
 import { TOKEN_BUDGET, clampText, estimateStateTokens, estimateTurnTokens } from '../tokens';
 import { traceV2SummaryMaintenance, type SummaryMaintenanceTraceInfo } from '../traceAdapter';
+import {
+  saveRollingSummaryWithRetry,
+  type SummarySaveOutcome,
+  type SummaryVersionExpectation,
+} from './casSave';
 import type { ApplyPatchResult, SummaryPatchStats } from './patch';
 import {
   computeChainedSourceHash,
@@ -28,7 +33,11 @@ export type MaintenanceResult = 'updated' | 'rebuilt' | 'skipped' | 'failed';
 export interface SummaryMaintenanceDeps {
   loadRecentTurns(conversationId: string, limit?: number): Promise<ConversationTurn[]>;
   loadRollingSummary(conversationId: string): Promise<RollingSummary | null>;
-  saveRollingSummary(summary: RollingSummary): Promise<void>;
+  /** CAS 写回：expected 是本次修改所基于的那一版（null = 当时无行），不命中返回 'conflict' */
+  saveRollingSummary(
+    summary: RollingSummary,
+    expected: SummaryVersionExpectation | null,
+  ): Promise<SummarySaveOutcome>;
   /** 生成/校验失败时尽力标记 failed；summaryStore 若无对应行应为空操作，不抛错 */
   markSummaryFailed?(conversationId: string): Promise<void>;
   generate: SummaryPatchGenerator;
@@ -215,6 +224,61 @@ async function applyBatches(params: {
   return summary;
 }
 
+/** 可信答案的身份键：trusted 写入方按 sourceTaskId 定位，老数据/模型补丁只有 messageRef */
+function priorAnswerKey(answer: SummaryPriorAnswer): string {
+  return answer.sourceTaskId ?? answer.messageRef;
+}
+
+/**
+ * 冲突改挂（CAS 重放）：本轮的模型调用不可能重来，故「重放」不是重算，而是把已算好的这一版
+ * 改挂到最新快照上。只处理两件事，其余字段（覆盖游标、链式 hash、state 其余集合）本就是本次
+ * 归纳的产物，以本次为准：
+ *  · priorAnswers 取并集——并发的整行写入方只有 trustedPriorAnswer，它只往这个集合里追加/
+ *    替换可信答案；不并回来就等于用旧快照把刚落库的可信答案抹掉，正是 CAS 要挡的事。
+ *  · stale 粘滞——期间有人把行标 stale（用户编辑了已被覆盖的消息），说明本次归纳的输入已经
+ *    过时；写回 current 等于把失效信号吞掉，下一轮就不再走重建了。
+ *
+ * 并回来的可信答案不再过 trimState（那是 patch.ts 的内部环节）：至多多出并发那几条，下一轮
+ * 维护会重新裁剪，比丢失可信记忆划算。
+ */
+function rebaseOnto(computed: RollingSummary, latest: RollingSummary | null): RollingSummary {
+  if (!latest) return computed;
+  const known = new Set(computed.state.priorAnswers.map(priorAnswerKey));
+  const missing = latest.state.priorAnswers.filter(a => !known.has(priorAnswerKey(a)));
+  return {
+    ...computed,
+    version: latest.version + 1,
+    status: latest.status === 'stale' ? 'stale' : computed.status,
+    state: missing.length === 0
+      ? computed.state
+      : { ...computed.state, priorAnswers: [...computed.state.priorAnswers, ...missing] },
+  };
+}
+
+/**
+ * 落库本轮结果：首轮按维护开始时读到的 existing 做 CAS，冲突则重载 + 改挂重试（rebaseOnto）。
+ * 重试耗尽就放弃本轮——摘要允许滞后，且覆盖游标没推进，下一轮会把同一段历史重新捡起来；
+ * 强行写回去才是真损失（把并发写入方的整行冲掉）。
+ */
+async function persistSummary(
+  conversationId: string,
+  deps: SummaryMaintenanceDeps,
+  base: RollingSummary | null,
+  toSave: RollingSummary,
+): Promise<SummarySaveOutcome> {
+  const outcome = await saveRollingSummaryWithRetry({
+    store: deps,
+    conversationId,
+    base,
+    // attempt=0 时 latest 恒为 base，本次归纳本来就基于它，无需改挂
+    replay: (latest, attempt) => (attempt === 0 ? toSave : rebaseOnto(toSave, latest)),
+  });
+  if (outcome === 'conflict') {
+    console.warn('[agentV2] 滚动摘要写回持续冲突，放弃本轮维护:', conversationId);
+  }
+  return outcome;
+}
+
 /** onFailure 自身绝不能把失败路径炸出去——空吞，不影响 'failed' 的返回 */
 function notifyFailureBestEffort(deps: SummaryMaintenanceDeps, error: unknown): void {
   try {
@@ -246,9 +310,9 @@ function notifyFailureBestEffort(deps: SummaryMaintenanceDeps, error: unknown): 
  * 输入规模治理（A3-b）：两条路径喂给模型前都先逐条 clampTurn、再按 summaryInputMax
  * 切成连续批（splitBatches），每轮最多 MAX_BATCHES_PER_RUN 批串行叠加，余料留下一轮。
  *
- * 已记账的既有竞态（本波不修）：维护进行中用户编辑消息 → 写侧把行置 stale → 本次维护
- * 完成后整行覆盖写回 status='current'，那次编辑的失效信号就丢了，要等下一次编辑或
- * 下一轮才可能被重新发现。修法（写回时带版本/时间戳做 CAS）留给后续波次。
+ * 并发写回（阶段 0-9）：落库走 expected version/status 的 CAS（persistSummary）。维护进行中
+ * 用户编辑消息（写侧置 stale）或可信答案落库（trustedPriorAnswer 整行写）都会让本次写回
+ * 冲突，重载改挂后重试；改挂规则见 rebaseOnto。
  */
 async function runMaintenance(
   conversationId: string,
@@ -314,7 +378,11 @@ async function runMaintenance(
       // 有余料就保持 stale（A3-e）：MAX_BATCHES_PER_RUN 截断掉的尾段还没按 rebuild 口径
       // 重新对齐过，此时写回 current 等于宣称「已全部重建完」——下一轮就只走增量，那段
       // 永远拿不到重建。保持 stale 让下一轮继续从 rebuild 路径捡起来。
-      await deps.saveRollingSummary(hasLeftover ? { ...summary, status: 'stale' } : summary);
+      const saved = await persistSummary(
+        conversationId, deps, existing,
+        hasLeftover ? { ...summary, status: 'stale' } : summary,
+      );
+      if (saved === 'conflict') return done('skipped', { batches: batches.length });
       return done('rebuilt', {
         batches: batches.length,
         ...statsInfo(acc.stats),
@@ -347,7 +415,9 @@ async function runMaintenance(
       generate: deps.generate,
       acc,
     });
-    await deps.saveRollingSummary(summary);
+    if (await persistSummary(conversationId, deps, existing, summary) === 'conflict') {
+      return done('skipped', { batches: batches.length });
+    }
     return done('updated', {
       batches: batches.length,
       ...statsInfo(acc.stats),

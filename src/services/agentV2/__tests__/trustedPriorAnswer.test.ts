@@ -101,7 +101,7 @@ describe('trusted prior answer producer', () => {
     let stored: RollingSummary | null = null;
     const store = {
       loadRollingSummary: async () => stored,
-      saveRollingSummary: async (summary: RollingSummary) => { stored = summary; },
+      saveRollingSummary: async (summary: RollingSummary) => { stored = summary; return 'saved' as const; },
     };
     const operation = completedFinalize(task, finalAnswer());
     await expect(recordTrustedPriorAnswer({
@@ -123,7 +123,7 @@ describe('trusted prior answer producer', () => {
   ] as const)('%s cannot become validated memory', async (_label, final, terminalKind, outputRef) => {
     const task = resolvedTask('source');
     const operation = { ...completedFinalize(task, final), operationId: outputRef, idempotencyKey: outputRef };
-    const saveRollingSummary = vi.fn(async () => {});
+    const saveRollingSummary = vi.fn(async () => 'saved' as const);
     await expect(recordTrustedPriorAnswer({
       store: { loadRollingSummary: async () => null, saveRollingSummary },
       task,
@@ -186,7 +186,7 @@ async function seedTrustedSource(repo: InMemoryAgentRepository): Promise<{ sourc
   await recordTrustedPriorAnswer({
     store: {
       loadRollingSummary: async () => summary,
-      saveRollingSummary: async value => { summary = value; },
+      saveRollingSummary: async value => { summary = value; return 'saved' as const; },
     },
     task: source,
     terminal: terminal(source, op),
