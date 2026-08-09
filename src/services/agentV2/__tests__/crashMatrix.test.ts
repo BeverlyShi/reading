@@ -34,7 +34,8 @@ vi.mock('../persistence/agentDb', async (orig) => {
 import { registryStore, transcriptStore, conversationStore } from '../persistence';
 import { InMemoryAgentRepository, frozenTask } from '../testing';
 import { createResearcherLoopService, neverStopGuard } from '../research/loopDriver';
-import type { ResearcherLoopDeps } from '../research/loopDriver';
+import type { LoopGuard, ResearcherLoopDeps } from '../research/loopDriver';
+import type { SufficiencyGateResult, SufficiencyGateService } from '../research/sufficiencyGate';
 import { landTurn } from '../research/loopLand';
 import { SYSTEM_FORCED_SUBMIT_TOOL_USE_ID, type LoopCtx } from '../research/loopTypes';
 import { actionIdFor } from '../research/actionId';
@@ -136,6 +137,9 @@ interface LoopSetupOptions {
   scripts?: Array<{ id: string; name: string; args: Record<string, unknown> }[]>;
   bookResultsByQuery?: Record<string, NormalizedSearchResult[]>;
   resources?: ResourceDescriptor[];
+  /** 阶段 2 矩阵第 9 行：需要一个会请求收口的 guard，验证它不能抢在 Gate 之前收口 */
+  guard?: LoopGuard;
+  sufficiencyGate?: SufficiencyGateService;
 }
 
 async function setupLoop(opts: LoopSetupOptions = {}) {
@@ -181,6 +185,7 @@ async function setupLoop(opts: LoopSetupOptions = {}) {
       markForcedClosure: registryStore.markForcedClosure,
       markAnswerPending: registryStore.markAnswerPending,
       citableCandidatesForSession: registryStore.citableCandidatesForSession,
+      candidateAcquisitionTurns: registryStore.candidateAcquisitionTurns,
     },
     transcript: {
       upsertTranscriptEntry: transcriptStore.upsertTranscriptEntry,
@@ -188,8 +193,9 @@ async function setupLoop(opts: LoopSetupOptions = {}) {
     },
     toolExecutor,
     call,
+    ...(opts.sufficiencyGate ? { sufficiencyGate: opts.sufficiencyGate } : {}),
     eventSink,
-    guard: neverStopGuard,
+    guard: opts.guard ?? neverStopGuard,
     now: () => new Date().toISOString(),
   };
   return { deps, events, callCount, repository };
@@ -448,6 +454,106 @@ describe('崩溃矩阵 4 · 模型调用 operation completed、assistant transcr
     expect(callCount()).toBe(0); // 幂等重放：不调模型
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
     expect(transcript.filter(e => e.kind === 'assistant' && e.turnIndex === 1)).toHaveLength(1);
+  });
+});
+
+describe('崩溃矩阵 5 · 证据已并入 revision、Gate 尚未执行（方案 §3.12 故障矩阵第 9 行）', () => {
+  /**
+   * Gate 前置条件：问题 + 唯一可判的目标资料语言（deriveSufficiencyCheckpoint 缺一即跳过）。
+   * 这里直接把 resourceLanguages 冻进契约——生产路径由 run() 创建会话时回填，恢复路径只读它。
+   */
+  const GATE_CONTRACT: TaskContract = {
+    ...MIN_CONTRACT,
+    resolvedQuestion: 'How does cortisol affect body weight?',
+    resolvedScope: {
+      status: 'resolved',
+      confidence: 'high',
+      targets: [{ type: 'named_book', ref: 'book:b1', label: '《活着》' }],
+    },
+    resourceLanguages: { b1: 'en' },
+  };
+  const SUFFICIENT: SufficiencyGateResult = {
+    verdict: 'sufficient',
+    decisionReason: '候选已完整回答问题。',
+    dimensions: [{
+      id: SEED_GAP_ID, status: 'supported', supportingAliases: ['src_1'], analysis: '完整。',
+    }],
+    nextQueries: [],
+  };
+
+  it('恢复后该 Gate operation 只执行/读取一次，且不被 guard 抢先收口', async () => {
+    const judge = vi.fn(async () => SUFFICIENT);
+    // guard 从第一次检索之后就要求强制收口：未评估的 revision 必须让它让位（§3.1 优先级 3）。
+    const guard: LoopGuard = {
+      check: ({ budget }) => (budget.spentSearchCalls >= 1
+        ? { forceClosure: { dimension: 'max_search_calls' } }
+        : 'continue'),
+    };
+    const { deps, events, repository } = await setupLoop({
+      guard,
+      sufficiencyGate: { judge },
+      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: {
+        coverage: 'complete',
+        answerDraft: '答案 [[cite:src_1]]',
+        assessment: {
+          answerDimensions: [{
+            ...SEED_ASSESSMENT.answerDimensions[0], status: 'supported', supportingAliases: ['src_1'],
+          }],
+          verdict: 'sufficient_complete',
+        },
+      } }]],
+      bookResultsByQuery: { q1: [bookHit('c1')] },
+    });
+    await conversationStore.createConversation({ id: CONVERSATION_ID }).catch(() => undefined);
+    await registryStore.createResearchSessionV2({
+      researchSessionId: SESSION_ID,
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      contract: GATE_CONTRACT,
+      budgetLimits: { searchCalls: 10, pageReads: 5 },
+    });
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    if (!session) throw new Error('会话创建失败');
+    // 本文件的公共夹具不接 knownAliasOrdinals（其余用例不提交 assessment，用不上）；判足收口
+    // 要求 submit_answer 的 assessment 引用真实别名，这里按生产装配补上。
+    deps.registry.knownAliasOrdinals = registryStore.knownAliasOrdinals;
+    const ctx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
+
+    // 崩溃点：Turn 0 完整落地（候选已并入登记簿 = revision 已形成），但 Gate operation
+    // 还没有任何一行——进程死在「证据并入」与「评估」之间。
+    await landTurn({
+      ctx, session, turnIndex: 0,
+      fullToolCalls: [
+        { toolUseId: 'seed-begin', tool: 'begin_research', input: { assessment: SEED_ASSESSMENT } },
+        { toolUseId: 'seed-1', tool: 'search_books', input: searchInput('q1') },
+      ],
+      workToolUseIds: new Set(['seed-begin', 'seed-1']),
+    });
+    expect(await registryStore.citableCandidatesForSession(SESSION_ID)).toHaveLength(1);
+
+    // 第一次恢复：Gate 真跑一次，随后在 Researcher 轮再次崩溃（claimOperation 直接爆）。
+    const claimOperation = repository.claimOperation.bind(repository);
+    repository.claimOperation = async (operation, recover) => {
+      if (operation.operationId.startsWith('researcher:')) {
+        throw new Error('simulated crash after sufficiency gate operation completed');
+      }
+      return claimOperation(operation, recover);
+    };
+    const svc = createResearcherLoopService(deps);
+    await expect(svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal }))
+      .rejects.toThrow('simulated crash');
+    expect(judge).toHaveBeenCalledTimes(1);
+
+    // 第二次恢复：同一 revision 命中已完成 operation，判官不再被调用（§3.9 优先读已完成 operation）。
+    repository.claimOperation = claimOperation;
+    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+
+    expect(judge).toHaveBeenCalledTimes(1);
+    // guard 一直在要求收口，但未评估的 revision 让它让位：判足后走正常提交路径，不是强制收口
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
+    expect(events.some(e => e.type === 'research_forced_closure')).toBe(false);
+    const persisted = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(persisted?.terminationReason ?? '').not.toContain('forced_closure:');
   });
 });
 

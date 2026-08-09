@@ -257,6 +257,29 @@ describe('stale assessment 禁止路由与收口（§3.6 末段）', () => {
     expect(decidePrecheck(state)).toMatchObject({ type: 'assess_first' });
   });
 
+  /**
+   * 阶段 2：Gate 本轮不可用（未装配/降级）不再伪装成「没有 revision」——revision 仍是登记簿
+   * 事实，因此绑定 R0 的旧 assessment 依然 stale，不得拿去 complete，只能按收口请求走 partial。
+   */
+  it('Gate 不可用时不再要求评估，但绑定旧 revision 的 assessment 仍不得用于 complete', () => {
+    const stale = assessment({ evidenceRevisionId: 'rev-0', verdict: 'sufficient', nextAcquisitions: [] });
+    const state = snapshot({
+      latestRevisionId: 'rev-1',
+      latestAssessment: stale,
+      evidenceAssessmentUnavailable: true,
+      guard: {
+        kind: 'force_closure',
+        dimension: 'max_turns',
+        stopReason: { kind: 'budget_exhausted', dimension: 'turns' },
+      },
+    });
+    expect(hasUnassessedRevision(state)).toBe(false);
+    expect(decidePrecheck(state)).toMatchObject({
+      type: 'close',
+      exit: { state: 'PACKAGE_PARTIAL', trigger: 'guard_limit' },
+    });
+  });
+
   it('revision 未变化时同一 assessment 仍可用', () => {
     const current = assessment();
     expect(isAssessmentStale(current, 'rev-1')).toBe(false);

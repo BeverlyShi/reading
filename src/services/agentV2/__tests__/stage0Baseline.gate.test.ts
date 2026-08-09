@@ -14,6 +14,19 @@ import {
   parseSufficiencyGateResult,
   type SufficiencyGateInput,
 } from '../research/sufficiencyGate';
+import type { EvidenceCandidate } from '../research/evidenceRevision';
+
+/**
+ * 阶段 2 起 Gate 输入的候选是结构化 EvidenceCandidate（方案 §3.3 末条：不再从展示文本反解
+ * alias），本文件冻结的判定语义一个字没改，只是夹具从渲染文本换成它的真值来源。
+ */
+function candidates(...items: Array<[alias: string, excerpt: string]>): EvidenceCandidate[] {
+  return items.map(([alias, excerpt]) => ({
+    alias, sourceType: 'book', excerpt, sourceRef: 'book:b1', contentKind: 'body',
+  }));
+}
+
+const REVISION = { evidenceRevisionId: 'rev_stage0', taskContractHash: 'hash_stage0' };
 
 /** 枚举题：brainSHIFT 五个组成项各自成为一条 required checklist 项 */
 const enumerationInput: SufficiencyGateInput = {
@@ -27,7 +40,8 @@ const enumerationInput: SufficiencyGateInput = {
     { id: 'food', label: 'food', necessity: 'required' },
     { id: 'technology', label: 'technology', necessity: 'required' },
   ],
-  candidates: '- src_1 [book] The brainSHIFT plan covers sleep, hormones, inflammation, food, and technology.',
+  candidates: candidates(['src_1', 'The brainSHIFT plan covers sleep, hormones, inflammation, food, and technology.']),
+  ...REVISION,
 };
 
 function enumerationDimension(id: string, supported: boolean) {
@@ -53,7 +67,7 @@ describe('阶段0 基线 · 枚举题（方案 §五-阶段0 第 2 项 / §2.5�
   it('缺一项（technology）→ insufficient，且 gap 精确指向缺的那一项', () => {
     const partialInput: SufficiencyGateInput = {
       ...enumerationInput,
-      candidates: '- src_1 [book] The brainSHIFT plan covers sleep, hormones, inflammation and food.',
+      candidates: candidates(['src_1', 'The brainSHIFT plan covers sleep, hormones, inflammation and food.']),
     };
     const result = parseSufficiencyGateResult({
       verdict: 'insufficient',
@@ -75,7 +89,7 @@ describe('阶段0 基线 · 枚举题（方案 §五-阶段0 第 2 项 / §2.5�
   it('缺项却把 gap 指向已 supported 的枚举项 → 拒绝（不允许重搜已满足项）', () => {
     const partialInput: SufficiencyGateInput = {
       ...enumerationInput,
-      candidates: '- src_1 [book] The brainSHIFT plan covers sleep, hormones, inflammation and food.',
+      candidates: candidates(['src_1', 'The brainSHIFT plan covers sleep, hormones, inflammation and food.']),
     };
     expect(() => parseSufficiencyGateResult({
       verdict: 'insufficient',
@@ -98,7 +112,8 @@ const causalInput: SufficiencyGateInput = {
   currentQuery: 'cortisol mechanism weight gain',
   resourceLanguage: 'en',
   checklist: [{ id: 'mechanism', label: '皮质醇 → 体重的完整方向链', necessity: 'required' }],
-  candidates: '- src_1 [book] Cortisol may make your brain less receptive to leptin and cause you to overeat, blunting your ability to lose weight.',
+  candidates: candidates(['src_1', 'Cortisol may make your brain less receptive to leptin and cause you to overeat, blunting your ability to lose weight.']),
+  ...REVISION,
 };
 
 describe('阶段0 基线 · 因果题（方案 §五-阶段0 第 2 项 / §2.5「因果题必须确认问题所要求的方向链完整」）', () => {
@@ -122,7 +137,7 @@ describe('阶段0 基线 · 因果题（方案 §五-阶段0 第 2 项 / §2.5�
   it('只有反向链（体重 → 皮质醇）→ insufficient，并针对该 gap 给出新 query', () => {
     const reversedInput: SufficiencyGateInput = {
       ...causalInput,
-      candidates: '- src_1 [book] Carrying extra weight can itself raise baseline cortisol levels.',
+      candidates: candidates(['src_1', 'Carrying extra weight can itself raise baseline cortisol levels.']),
     };
     const result = parseSufficiencyGateResult({
       verdict: 'insufficient',
@@ -148,7 +163,7 @@ describe('阶段0 基线 · 因果题（方案 §五-阶段0 第 2 项 / §2.5�
   it('部分链（只到食欲、未接到体重）判 missing 时，不得同时声明 sufficient', () => {
     const partialChainInput: SufficiencyGateInput = {
       ...causalInput,
-      candidates: '- src_1 [book] Cortisol makes the brain less receptive to leptin.',
+      candidates: candidates(['src_1', 'Cortisol makes the brain less receptive to leptin.']),
     };
     expect(() => parseSufficiencyGateResult({
       verdict: 'sufficient',
@@ -173,7 +188,8 @@ describe('阶段0 基线 · 术语定义题（方案 §五-阶段0 第 2 项 / �
       currentQuery: 'busy brain definition',
       resourceLanguage: 'en',
       checklist: [{ id: 'definition', label: '术语的核心定义', necessity: 'required' }],
-      candidates: '- src_1 [book] A busy brain is a state of chronic mental overstimulation in which you feel wired and tired at the same time.',
+      candidates: candidates(['src_1', 'A busy brain is a state of chronic mental overstimulation in which you feel wired and tired at the same time.']),
+      ...REVISION,
     };
     const result = parseSufficiencyGateResult({
       verdict: 'sufficient',
@@ -197,7 +213,8 @@ describe('阶段0 基线 · 术语定义题（方案 §五-阶段0 第 2 项 / �
       currentQuery: 'busy brain definition',
       resourceLanguage: 'en',
       checklist: [{ id: 'definition', label: '术语的核心定义', necessity: 'required' }],
-      candidates: '- src_1 [book] The busy brain chapter opens with a patient story.',
+      candidates: candidates(['src_1', 'The busy brain chapter opens with a patient story.']),
+      ...REVISION,
     };
     expect(() => parseSufficiencyGateResult({
       verdict: 'sufficient',
@@ -225,7 +242,8 @@ describe('阶段0 基线 · 跨语言取证（方案 §五-阶段0 第 2 项 / �
       { id: 'pattern', label: '模式名称', necessity: 'required' },
       { id: 'problem', label: '问题根源', necessity: 'required' },
     ],
-    candidates: '- src_1 [book] We end up on a stimulant-sedative cycle.',
+    candidates: candidates(['src_1', 'We end up on a stimulant-sedative cycle.']),
+    ...REVISION,
   };
   const dimensions = [
     { id: 'pattern', status: 'supported', supportingAliases: ['src_1'], analysis: '名称已出现。' },

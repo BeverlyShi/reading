@@ -164,8 +164,8 @@ export type PolicyAcquisitionIntent =
 
 /**
  * 一次已完成的 Gate 评估。现状事实来源：
- * - `evidenceRevisionId`：阶段 2 前由 WP-6 用 sufficiencyCheckpoint 的 sourceTurn 派生稳定串
- *   （如 `turn:<sourceTurn>`，与现有 Gate operationId 同源）；阶段 2 换成 EvidenceRevision.id；
+ * - `evidenceRevisionId`：阶段 2 起就是 research/evidenceRevision.ts 派生的 EvidenceRevision.id
+ *   （与 Gate operation 幂等键同源）；
  * - `verdict` / `nextAcquisitions`：SufficiencyGateResult.verdict / nextQueries；
  * - `openRequiredGapIds`：SufficiencyCheckpoint.openRequiredGapIds（阶段 3 改由 canonical progress 出）。
  */
@@ -196,12 +196,19 @@ export interface ResearchLoopSnapshot {
   /** 来自 registry.citableCandidatesForSession(...).length > 0 */
   hasCitableEvidence: boolean;
   /**
-   * registry 当前最新 revision。阶段 2 前由 WP-6 用 sufficiencyCheckpoint.latestCompletedSearchTurn
-   * 派生的同一个稳定串代入；没有任何可引用证据时缺省。
+   * registry 当前最新 revision（research/evidenceRevision.ts latestEvidenceRevision 的 id）；
+   * 没有任何可引用证据时缺省。
    */
   latestRevisionId?: string;
   /** 最近一次已完成的 Gate 评估（含从 operation 恢复的缓存结果）；从未评估时缺省 */
   latestAssessment?: PolicyAssessment;
+  /**
+   * 阶段 2：本轮已经尝试过评估、但 Gate 不可用（未装配 / checkpoint 不成立 / 判定降级）。
+   * 阶段 1 是把这种情形伪装成「没有 revision」来避免 PRECHECK 反复要求评估同一批证据；接通真
+   * revision 之后不能再那样——latestRevisionId 是登记簿的客观事实，抹掉它会让 assessment 的
+   * stale 判定和 Trace 一起失真。改成独立事实：revision 照常存在，只是本轮不再要求评估它。
+   */
+  evidenceAssessmentUnavailable?: boolean;
   /** 连续失败计数，由 accumulateStreaks 逐轮推进；WP-6 从持久化事实重建（同 loopGuard 的幂等哲学） */
   streaks: NoRevisionStreaks;
   /** 已用掉的换向次数（§3.6 默认只允许一次） */
@@ -303,9 +310,13 @@ export function isAssessmentStale(
   return latestRevisionId !== undefined && assessment.evidenceRevisionId !== latestRevisionId;
 }
 
-/** 是否存在「已产生但尚未评估」的 revision——它是所有收口路径的前置否决条件。 */
+/**
+ * 是否存在「已产生但尚未评估」的 revision——它是所有收口路径的前置否决条件。
+ * Gate 本轮已判定不可用时恒 false：那批证据这一轮评估不了，再要求评估只会原地打转
+ * （latestRevisionId 仍是真值，stale 判定不受影响）。
+ */
 export function hasUnassessedRevision(state: ResearchLoopSnapshot): boolean {
-  if (!state.latestRevisionId) return false;
+  if (!state.latestRevisionId || state.evidenceAssessmentUnavailable) return false;
   return !state.latestAssessment || isAssessmentStale(state.latestAssessment, state.latestRevisionId);
 }
 

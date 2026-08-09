@@ -6,6 +6,7 @@ import type { ChatResult, LlmMessage } from '../../llm/types';
 import { parseJsonLoose } from '../../jsonParse';
 import { ProtocolValidationError } from '../protocol';
 import { withLlmTrace } from '../traceLlm';
+import type { EvidenceCandidate } from './evidenceRevision';
 import { fingerprintQuery } from './queryFingerprint';
 import { isQueryLanguageMismatch } from './tools/queryLanguage';
 
@@ -52,7 +53,15 @@ export interface SufficiencyGateInput {
   currentQuery: string;
   resourceLanguage: 'zh' | 'en';
   checklist: SufficiencyGateChecklistItem[];
-  candidates: string;
+  /**
+   * 阶段 2（方案 §3.3 末条）：结构化候选，来源是登记簿里的 EvidenceCandidate。Gate 与
+   * Checkpoint 一律直接消费它，不再从展示文本、tool result 前缀或正则反解 alias；模型看到的
+   * 候选文本由 renderCandidates 单向渲染出来（见 createSufficiencyGateService）。
+   */
+  candidates: EvidenceCandidate[];
+  /** 该输入绑定的 Evidence Revision 与冻结契约（§3.9 幂等键，Gate 自身不解释这两个值） */
+  evidenceRevisionId: string;
+  taskContractHash: string;
 }
 
 export interface SufficiencyGateDimension {
@@ -88,6 +97,16 @@ export type SufficiencyGateCompletion = (
 const PROTOCOL = 'SufficiencyGateResult';
 const ALIAS_PATTERN = /^src_\d+$/;
 
+/**
+ * 结构化候选 → 模型可见的候选文本（唯一的渲染方向）。行格式与阶段 1 逐字相同
+ * （`- src_N [book|web] 摘录`），换成结构化输入后模型看到的 prompt 不变。
+ */
+export function renderCandidates(candidates: EvidenceCandidate[]): string {
+  return candidates
+    .map(candidate => `- ${candidate.alias} [${candidate.sourceType}] ${candidate.excerpt}`)
+    .join('\n\n');
+}
+
 function fail(detail: string): never {
   throw new ProtocolValidationError(PROTOCOL, detail);
 }
@@ -102,8 +121,8 @@ function text(value: unknown, field: string): string {
   return value.trim();
 }
 
-function aliasesIn(candidates: string): Set<string> {
-  return new Set([...candidates.matchAll(/^- (src_\d+) \[(?:book|web)\]/gm)].map(match => match[1]));
+function aliasesIn(candidates: EvidenceCandidate[]): Set<string> {
+  return new Set(candidates.map(candidate => candidate.alias));
 }
 
 export function assertSufficiencyGateResultShape(value: unknown): asserts value is SufficiencyGateResult {
@@ -204,9 +223,14 @@ export function createSufficiencyGateService(
 ): SufficiencyGateService {
   return {
     async judge(input, signal) {
+      // 候选在这里、也只在这里被渲染成文本：模型看到的仍是阶段 1 的候选行，判定协议不变；
+      // 幂等键（evidenceRevisionId/taskContractHash）不进 prompt——那是 Runtime 的记账，
+      // 喂给判官只会稀释上下文。
+      const { evidenceRevisionId: _revision, taskContractHash: _contract, ...judged } = input;
+      const payload = { ...judged, candidates: renderCandidates(input.candidates) };
       const messages: LlmMessage[] = [
         { role: 'system', content: EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT },
-        { role: 'user', content: JSON.stringify(input, null, 2) },
+        { role: 'user', content: JSON.stringify(payload, null, 2) },
       ];
       const result = await complete(messages, signal);
       return parseSufficiencyGateResult(parseJsonLoose<unknown>(result.content), input);

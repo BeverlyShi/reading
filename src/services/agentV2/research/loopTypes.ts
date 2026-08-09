@@ -133,6 +133,13 @@ export interface ResearcherLoopRegistryDeps extends ToolExecutorRegistryDeps {
    * 查询，避免两处各写一份"何为可用证据"。
    */
   citableCandidatesForSession(researchSessionId: string): Promise<SearchCandidateRecord[]>;
+  /**
+   * 阶段 2（方案 §3.3）：别名序号 → 产出它的取证轮次，供 Evidence Revision 把可引用别名切成
+   * 「同一轮产出的一批」（persistence/registryAttemptStore.ts candidateAcquisitionTurns）。
+   * 可选——未接线时全部候选退化成单个 revision，**当前 revision 的 id 不变**（id 不含轮次），
+   * 触发与幂等语义因此不受影响，只有中间链路与 sourceTurnIds 降级，见 research/evidenceRevision.ts。
+   */
+  candidateAcquisitionTurns?(researchSessionId: string): Promise<Map<number, number>>;
 }
 
 export interface ResearcherLoopDeps {

@@ -223,6 +223,7 @@ async function setup(opts: SetupOptions = {}) {
       markForcedClosure: registryStore.markForcedClosure,
       markAnswerPending: registryStore.markAnswerPending,
       citableCandidatesForSession: registryStore.citableCandidatesForSession,
+      candidateAcquisitionTurns: registryStore.candidateAcquisitionTurns,
     },
     transcript: {
       upsertTranscriptEntry: async (sessionId, entry) => {
@@ -287,7 +288,7 @@ describe('Trace v2 · 正常循环的相位序列', () => {
       .toEqual([0, 1]);
   });
 
-  it('上一轮取证零新证据时补一条 no_revision（阶段 2 前 revisionId 为 turn:<n> 形态）', async () => {
+  it('上一轮取证零新证据时补一条 no_revision（revisionId 是登记簿派生的 rev_<hash>）', async () => {
     const { deps, events } = await setup({
       scripts: [
         { toolCalls: [{ id: 'tu-search-1', name: 'search_books', args: { query: 'empty' } }] },
@@ -311,7 +312,7 @@ describe('Trace v2 · 正常循环的相位序列', () => {
     const revisionIds = phaseEvents(events)
       .map(e => e.evidenceRevisionId)
       .filter((id): id is string => Boolean(id));
-    expect(revisionIds.every(id => /^turn:\d+$/.test(id))).toBe(true);
+    expect(revisionIds.every(id => /^rev_[0-9a-f]+$/.test(id))).toBe(true);
   });
 
   it('历史 research_turn_started 语义零变化：仍逐轮一条、只带 turnIndex', async () => {
@@ -362,7 +363,8 @@ describe('Trace v2 · 评估与收口相位', () => {
 
     expect(judge).toHaveBeenCalledTimes(1);
     expect(phases(events)).toEqual(['precheck', 'assessing', 'packaging']);
-    expect(phaseEvents(events).find(e => e.phase === 'assessing')?.evidenceRevisionId).toBe('turn:0');
+    expect(phaseEvents(events).find(e => e.phase === 'assessing')?.evidenceRevisionId)
+      .toMatch(/^rev_[0-9a-f]+$/);
   });
 
   it('guard 强制收口：precheck → packaging，且仍发既有 research_forced_closure', async () => {

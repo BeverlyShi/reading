@@ -3,6 +3,7 @@ import {
   EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT,
   createSufficiencyGateService,
   parseSufficiencyGateResult,
+  renderCandidates,
   type SufficiencyGateCompletion,
   type SufficiencyGateInput,
 } from '../research/sufficiencyGate';
@@ -12,13 +13,24 @@ import {
   searchCallsFromNextQueries,
   type SufficiencyCheckpoint,
 } from '../research/sufficiencyCheckpoint';
+import type { EvidenceCandidate } from '../research/evidenceRevision';
+
+/** 阶段 2：Gate 输入的候选是结构化记录，展示文本由 renderCandidates 单向渲染 */
+function candidate(alias: string, excerpt: string): EvidenceCandidate {
+  return { alias, sourceType: 'book', excerpt, sourceRef: 'book:b1', contentKind: 'body' };
+}
+
+const REVISION_ID = 'rev_test1';
+const CONTRACT_HASH = 'hash_test1';
 
 const s03: SufficiencyGateInput = {
   question: '皮质醇如何影响体重？',
   currentQuery: 'cortisol mechanism weight gain',
   resourceLanguage: 'en',
   checklist: [{ id: 'mechanism', label: '皮质醇影响体重的因果链', necessity: 'required' }],
-  candidates: '- src_1 [book] Cortisol may make your brain less receptive to leptin and cause you to overeat, blunting your ability to lose weight.',
+  candidates: [candidate('src_1', 'Cortisol may make your brain less receptive to leptin and cause you to overeat, blunting your ability to lose weight.')],
+  evidenceRevisionId: REVISION_ID,
+  taskContractHash: CONTRACT_HASH,
 };
 
 const sufficient = {
@@ -37,7 +49,7 @@ describe('Evidence Sufficiency Gate', () => {
       ...s03,
       question: 'SHIFT 是哪些词？',
       checklist: [{ id: 'shift', label: '五个单词', necessity: 'required' as const }],
-      candidates: '- src_2 [book] sleep, hormones, inflammation, food, and technology',
+      candidates: [candidate('src_2', 'sleep, hormones, inflammation, food, and technology')],
     };
     expect(parseSufficiencyGateResult({
       ...sufficient,
@@ -53,7 +65,7 @@ describe('Evidence Sufficiency Gate', () => {
         { id: 'pattern', label: '模式名称', necessity: 'required' },
         { id: 'problem', label: '问题根源', necessity: 'required' },
       ],
-      candidates: '- src_3 [book] We end up on a stimulant-sedative cycle.',
+      candidates: [candidate('src_3', 'We end up on a stimulant-sedative cycle.')],
     };
     const result = parseSufficiencyGateResult({
       verdict: 'insufficient',
@@ -104,12 +116,23 @@ describe('Evidence Sufficiency Gate', () => {
     await expect(service.judge(s03, new AbortController().signal)).resolves.toEqual(sufficient);
     const messages = complete.mock.calls[0][0];
     expect(messages[0].content).toBe(EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT);
-    expect(JSON.parse(messages[1].content ?? '{}')).toEqual(s03);
+    // 单向渲染：模型只看到候选文本，不看到 Runtime 的幂等记账字段
+    expect(JSON.parse(messages[1].content ?? '{}')).toEqual({
+      question: s03.question,
+      currentQuery: s03.currentQuery,
+      resourceLanguage: s03.resourceLanguage,
+      checklist: s03.checklist,
+      candidates: renderCandidates(s03.candidates),
+    });
+    expect(renderCandidates(s03.candidates)).toBe(
+      '- src_1 [book] Cortisol may make your brain less receptive to leptin and cause you to overeat,'
+      + ' blunting your ability to lose weight.',
+    );
   });
 
   it('insufficient 的 next query 指向 canonical 已 supported gap 时不生成自动搜索', () => {
     const checkpoint: SufficiencyCheckpoint = {
-      sourceTurn: 1,
+      evidenceRevisionId: REVISION_ID,
       input: {
         ...s03,
         checklist: [
@@ -145,14 +168,16 @@ describe('Evidence Sufficiency Gate', () => {
 
   it('sufficient handoff 固定 complete/sufficient_complete，并合并 canonical 与 Gate aliases', () => {
     const checkpoint: SufficiencyCheckpoint = {
-      sourceTurn: 2,
+      evidenceRevisionId: REVISION_ID,
       input: {
         ...s03,
         checklist: [
           { id: 'd1', label: '维度一', necessity: 'required' },
           { id: 'd2', label: '维度二', necessity: 'required' },
         ],
-        candidates: '- src_1 [book] a\n- src_2 [book] b\n- src_3 [book] c\n- src_4 [book] d',
+        candidates: [
+          candidate('src_1', 'a'), candidate('src_2', 'b'), candidate('src_3', 'c'), candidate('src_4', 'd'),
+        ],
       },
       openRequiredGapIds: ['d2'],
       canonicalProgress: {

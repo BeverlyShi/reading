@@ -48,7 +48,12 @@ export interface TraceBaseCorrelation {
 
 export interface SufficiencyGateTraceInfo {
   operationId: string;
-  sourceTurn: number;
+  /**
+   * 阶段 2（方案 §3.10「目标态补充 evidenceRevisionId」）：判定绑定的 Evidence Revision。
+   * 取代原先的 sourceTurn——触发单位已经不是 source turn，留着那个字段只会让评测按轮次
+   * 错配 revision。
+   */
+  evidenceRevisionId: string;
   verdict: 'sufficient' | 'insufficient';
   decisionReason: string;
   dimensions: Array<{
@@ -307,7 +312,7 @@ export interface TraceRecord {
   toolGateTurnIndex?: number;
   toolGateInfo?: unknown;
   // kind=sufficiency_gate_io 的字段（严格协议校验后的 Evidence Sufficiency Gate 判定）
-  sufficiencyGateSourceTurn?: number;
+  sufficiencyGateRevisionId?: string;
   sufficiencyGateInfo?: SufficiencyGateTraceInfo;
   // kind=answer_gate_io 的字段（answerActorsV2.ts validateAnswer 的 Gate 裁决全量）
   answerGateOutcome?: unknown;
@@ -554,7 +559,7 @@ export async function sinkSufficiencyGateIO(
     phase: 'research',
     kind: 'sufficiency_gate_io',
     researchSessionId,
-    sufficiencyGateSourceTurn: info.sourceTurn,
+    sufficiencyGateRevisionId: info.evidenceRevisionId,
     sufficiencyGateInfo: info,
   });
 }

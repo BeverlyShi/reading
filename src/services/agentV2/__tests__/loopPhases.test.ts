@@ -14,7 +14,6 @@ import {
   forcedClosureDimensionOf,
   guardDecisionOf,
   policyAssessmentOf,
-  revisionIdForSourceTurn,
 } from '../research/loopPhases';
 import { decidePrecheck } from '../research/researchAgentPolicy';
 import type { SufficiencyCheckpoint } from '../research/sufficiencyCheckpoint';
@@ -78,20 +77,20 @@ describe('forcedClosureDimensionOf', () => {
 // ── Gate checkpoint → Policy assessment ────────────────────────────────────
 
 const CHECKPOINT = {
-  sourceTurn: 2,
+  evidenceRevisionId: 'rev_a',
   openRequiredGapIds: ['d1', 'd2'],
 } as unknown as SufficiencyCheckpoint;
 
 describe('policyAssessmentOf', () => {
-  it('nextQueries 逐条映射成 search 意图，开放缺口原样透传，revision 绑定 source turn', () => {
+  it('nextQueries 逐条映射成 search 意图，开放缺口原样透传，revision 绑定 checkpoint 的 revision', () => {
     const result: SufficiencyGateResult = {
       verdict: 'insufficient',
       decisionReason: '缺少根源。',
       dimensions: [{ id: 'd2', status: 'missing', supportingAliases: [], analysis: '未出现。' }],
       nextQueries: [{ gapId: 'd2', query: 'root cause', queryLanguage: 'en', rationale: '补查根源。' }],
     };
-    expect(policyAssessmentOf(revisionIdForSourceTurn(2), CHECKPOINT, result)).toEqual({
-      evidenceRevisionId: 'turn:2',
+    expect(policyAssessmentOf(CHECKPOINT, result)).toEqual({
+      evidenceRevisionId: 'rev_a',
       verdict: 'insufficient',
       nextAcquisitions: [{
         kind: 'search', gapId: 'd2', query: 'root cause', queryLanguage: 'en', rationale: '补查根源。',
@@ -107,7 +106,7 @@ describe('policyAssessmentOf', () => {
       dimensions: [{ id: 'd1', status: 'supported', supportingAliases: ['src_1'], analysis: '完整。' }],
       nextQueries: [],
     };
-    const assessment = policyAssessmentOf(revisionIdForSourceTurn(0), CHECKPOINT, result);
+    const assessment = policyAssessmentOf(CHECKPOINT, result);
     expect(assessment.verdict).toBe('sufficient');
     expect(assessment.nextAcquisitions).toEqual([]);
   });
@@ -265,18 +264,18 @@ describe('buildLoopSnapshot', () => {
       },
       allSourcesExhausted: false,
       hasCitableEvidence: true,
-      latestRevisionId: revisionIdForSourceTurn(1),
+      latestRevisionId: 'rev_a',
       transcript: BASE_TRANSCRIPT,
       turnCount: 4,
     });
     expect(snapshot.streaks).toEqual({ evidence: 2, duplicate: 0, protocol: 0, source: 0 });
     expect(snapshot.resolverRedirectsUsed).toBe(0);
     expect(decidePrecheck(snapshot)).toEqual({
-      type: 'assess_first', next: 'ASSESS_EVIDENCE', evidenceRevisionId: 'turn:1',
+      type: 'assess_first', next: 'ASSESS_EVIDENCE', evidenceRevisionId: 'rev_a',
     });
   });
 
-  it('拿不到 revision 事实（Gate 不可用）时回到原判定：guard 判死即收口', () => {
+  it('一条可引用证据都没有（没有 revision）时回到原判定：guard 判死即收口', () => {
     const snapshot = buildLoopSnapshot({
       guard: {
         kind: 'force_closure',
@@ -288,6 +287,29 @@ describe('buildLoopSnapshot', () => {
       transcript: BASE_TRANSCRIPT,
       turnCount: 4,
     });
+    expect(decidePrecheck(snapshot)).toMatchObject({
+      type: 'close',
+      exit: { state: 'PACKAGE_PARTIAL', trigger: 'guard_limit' },
+    });
+  });
+
+  // 阶段 2：Gate 不可用不再伪装成「没有 revision」——revision 照常是登记簿事实，只是本轮
+  // 不再要求评估它（见 researchAgentPolicy.evidenceAssessmentUnavailable）。
+  it('Gate 本轮不可用时 revision 事实保留，但不再要求评估，回到 guard 的原判定', () => {
+    const snapshot = buildLoopSnapshot({
+      guard: {
+        kind: 'force_closure',
+        dimension: 'max_search_calls',
+        stopReason: { kind: 'budget_exhausted', dimension: 'search_calls' },
+      },
+      allSourcesExhausted: false,
+      hasCitableEvidence: true,
+      latestRevisionId: 'rev_a',
+      evidenceAssessmentUnavailable: true,
+      transcript: BASE_TRANSCRIPT,
+      turnCount: 4,
+    });
+    expect(snapshot.latestRevisionId).toBe('rev_a');
     expect(decidePrecheck(snapshot)).toMatchObject({
       type: 'close',
       exit: { state: 'PACKAGE_PARTIAL', trigger: 'guard_limit' },

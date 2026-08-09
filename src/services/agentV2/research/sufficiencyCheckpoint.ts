@@ -1,22 +1,30 @@
-/** 从持久化研究事实组装 Gate 输入，并把不足判定映射回既有搜索工具。 */
+/**
+ * 从持久化研究事实组装 Gate 输入，并把不足判定映射回既有搜索工具。
+ *
+ * 阶段 2（方案 §五-阶段2 第 4-5 项）：触发单位从 source turn 换成 Evidence Revision——
+ * checkpoint 绑定 `{evidenceRevisionId, taskContractHash}`，候选一律取 revision 里的结构化
+ * EvidenceCandidate，不再从工具结果展示文本里正则反解 src_N。
+ *
+ * 本包不动 Gate 的输出契约：仍是 `nextQueries` + searchCallsFromNextQueries 的确定性映射
+ * （WP-9 才升级成 §3.4 的 search | expand_page intent，届时 searchTemplatesByGap 这套
+ * 「按 gap 复用上一次检索模板」的映射会被 Action Resolver 接管）。
+ */
 import {
-  aliasFor,
   parseRef,
   type EvidenceAssessment,
   type ResearchProgress,
   type ResearchSessionV2,
-  type SearchCandidateRecord,
   type TranscriptEntry,
   type TranscriptToolCall,
 } from '../protocol';
 import { fnv1a } from './actionId';
+import type { EvidenceCandidate, EvidenceRevision } from './evidenceRevision';
 import { deriveResearchProgress } from './researchProgress';
 import type { ResearcherLoopRegistryDeps } from './loopTypes';
 import type { SufficiencyGateInput, SufficiencyGateResult } from './sufficiencyGate';
 
 const MAX_CANDIDATES = 18;
 const SEARCH_TOOLS = new Set(['search_books', 'search_web']);
-const ALIAS_PATTERN = /\bsrc_(\d+)\b/g;
 
 interface SearchTemplate {
   tool: 'search_books' | 'search_web';
@@ -24,7 +32,8 @@ interface SearchTemplate {
 }
 
 export interface SufficiencyCheckpoint {
-  sourceTurn: number;
+  /** 本次判定绑定的 Evidence Revision（= Gate operation 幂等键的一半，另一半是契约哈希） */
+  evidenceRevisionId: string;
   input: SufficiencyGateInput;
   /** Gate 自动搜索只能指向这些 canonical 仍开放的 required gap。 */
   openRequiredGapIds: string[];
@@ -35,31 +44,6 @@ export interface SufficiencyCheckpoint {
 }
 
 type AssistantEntry = Extract<TranscriptEntry, { kind: 'assistant' }>;
-type ToolResultEntry = Extract<TranscriptEntry, { kind: 'tool_result' }>;
-
-function aliasesFrom(content: string): string[] {
-  const aliases: string[] = [];
-  for (const match of content.matchAll(ALIAS_PATTERN)) aliases.push(`src_${match[1]}`);
-  return [...new Set(aliases)];
-}
-
-export function latestCompletedSearchTurn(transcript: TranscriptEntry[]): number | undefined {
-  const results = new Map<string, ToolResultEntry>();
-  for (const entry of transcript) {
-    if (entry.kind === 'tool_result') results.set(`${entry.turnIndex}:${entry.toolUseId}`, entry);
-  }
-  const assistants = transcript.filter((entry): entry is AssistantEntry => entry.kind === 'assistant')
-    .sort((a, b) => b.turnIndex - a.turnIndex);
-  for (const assistant of assistants) {
-    const calls = assistant.toolCalls.filter(call => SEARCH_TOOLS.has(call.tool));
-    if (calls.length === 0) continue;
-    const completed = calls.map(call => results.get(`${assistant.turnIndex}:${call.toolUseId}`));
-    if (completed.some(result => result && !result.isError && aliasesFrom(result.content).length > 0)) {
-      return assistant.turnIndex;
-    }
-  }
-  return undefined;
-}
 
 function uniqueResourceLanguage(session: ResearchSessionV2): 'zh' | 'en' | undefined {
   if (session.contract.resolvedScope.status !== 'resolved' || !session.contract.resourceLanguages) return undefined;
@@ -95,26 +79,32 @@ function searchHistory(transcript: TranscriptEntry[]): {
   return { currentQueriesByGap, searchTemplatesByGap };
 }
 
-function candidateLine(candidate: SearchCandidateRecord): string {
-  return `- ${aliasFor(candidate.aliasOrdinal)} [${candidate.sourceType}] ${candidate.snippet}`;
-}
-
-function orderedAliases(progress: ResearchProgress, recentAliases: string[], citable: SearchCandidateRecord[]): string[] {
+/**
+ * 送进 Gate 的候选与顺序：canonical 已认定支持的别名 → 本 revision 新增的别名 → 其余按别名
+ * 升序，去重后截断到 MAX_CANDIDATES。新证据必须排在截断线之前——否则长会话里最新一批候选会被
+ * 早期候选挤掉，Gate 永远看不到刚取回来的东西。
+ */
+function orderedCandidates(progress: ResearchProgress, revision: EvidenceRevision): EvidenceCandidate[] {
+  const byAlias = new Map(revision.candidates.map(candidate => [candidate.alias, candidate]));
   const aliases = [
     ...progress.answerDimensions.flatMap(item => item.supportingAliases),
-    ...recentAliases,
-    ...citable.map(candidate => aliasFor(candidate.aliasOrdinal)),
+    ...revision.newAliases,
+    ...revision.candidates.map(candidate => candidate.alias),
   ];
-  return [...new Set(aliases)].slice(0, MAX_CANDIDATES);
+  return [...new Set(aliases)]
+    .slice(0, MAX_CANDIDATES)
+    .map(alias => byAlias.get(alias))
+    .filter((candidate): candidate is EvidenceCandidate => Boolean(candidate));
 }
 
 export async function deriveSufficiencyCheckpoint(input: {
   session: ResearchSessionV2;
   transcript: TranscriptEntry[];
-  sourceTurn: number;
+  revision: EvidenceRevision;
+  taskContractHash: string;
   registry: ResearcherLoopRegistryDeps;
 }): Promise<SufficiencyCheckpoint | undefined> {
-  const { session, transcript, sourceTurn, registry } = input;
+  const { session, transcript, revision, taskContractHash, registry } = input;
   if ((session.contract.evidenceGoal ?? 'relevance') !== 'relevance') return undefined;
   const question = session.contract.resolvedQuestion?.trim();
   const resourceLanguage = uniqueResourceLanguage(session);
@@ -123,26 +113,9 @@ export async function deriveSufficiencyCheckpoint(input: {
   const progress = deriveResearchProgress(transcript, knownAliases);
   if (!progress) return undefined;
 
-  const assistant = transcript.find(
-    (entry): entry is AssistantEntry => entry.kind === 'assistant' && entry.turnIndex === sourceTurn,
-  );
-  if (!assistant) return undefined;
-  const resultByUseId = new Map(transcript.filter(
-    (entry): entry is ToolResultEntry => entry.kind === 'tool_result' && entry.turnIndex === sourceTurn,
-  ).map(entry => [entry.toolUseId, entry]));
-  const recentAliases = assistant.toolCalls.filter(call => SEARCH_TOOLS.has(call.tool))
-    .flatMap(call => {
-      const result = resultByUseId.get(call.toolUseId);
-      return result && !result.isError ? aliasesFrom(result.content) : [];
-    });
-  if (recentAliases.length === 0) return undefined;
-
-  const citable = await registry.citableCandidatesForSession(session.researchSessionId);
-  const citableByAlias = new Map(citable.map(candidate => [aliasFor(candidate.aliasOrdinal), candidate]));
-  const selected = orderedAliases(progress, recentAliases, citable)
-    .map(alias => citableByAlias.get(alias))
-    .filter((candidate): candidate is SearchCandidateRecord => Boolean(candidate));
-  if (!recentAliases.some(alias => citableByAlias.has(alias)) || selected.length === 0) return undefined;
+  // revision 的候选恒非空（没有可引用别名就不会有 revision），这里只兜住截断/映射的意外空集。
+  const selected = orderedCandidates(progress, revision);
+  if (selected.length === 0) return undefined;
 
   const history = searchHistory(transcript);
   const openRequired = progress.answerDimensions.find(item => item.necessity === 'required' && item.status !== 'supported');
@@ -152,7 +125,7 @@ export async function deriveSufficiencyCheckpoint(input: {
   if (!currentQuery) return undefined;
 
   return {
-    sourceTurn,
+    evidenceRevisionId: revision.id,
     input: {
       question,
       currentQuery,
@@ -162,7 +135,9 @@ export async function deriveSufficiencyCheckpoint(input: {
         label: item.label,
         necessity: item.necessity,
       })),
-      candidates: selected.map(candidateLine).join('\n\n'),
+      candidates: selected,
+      evidenceRevisionId: revision.id,
+      taskContractHash,
     },
     openRequiredGapIds: progress.answerDimensions
       .filter(item => item.necessity === 'required' && item.status !== 'supported')
@@ -195,7 +170,9 @@ export function searchCallsFromNextQueries(
       if (typeof template.input.topic === 'string') input.topic = template.input.topic;
     }
     calls.push({
-      toolUseId: `sufficiency-${checkpoint.sourceTurn}-${index + 1}-${fnv1a(JSON.stringify(input))}`,
+      // toolUseId 随 revision 而不是随轮次确定：同一批证据无论在哪一轮被映射成检索，重放都
+      // 得到同一个 id（actionId 另按 (session, turn, tool, args, ordinal) 派生，不受影响）。
+      toolUseId: `sufficiency-${checkpoint.evidenceRevisionId}-${index + 1}-${fnv1a(JSON.stringify(input))}`,
       tool: template.tool,
       input,
     });

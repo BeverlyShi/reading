@@ -224,6 +224,7 @@ async function setup(opts: SetupOptions = {}) {
       markForcedClosure: registryStore.markForcedClosure,
       markAnswerPending: registryStore.markAnswerPending,
       citableCandidatesForSession: registryStore.citableCandidatesForSession,
+      candidateAcquisitionTurns: registryStore.candidateAcquisitionTurns,
     },
     transcript: {
       upsertTranscriptEntry: transcriptStore.upsertTranscriptEntry,
@@ -304,7 +305,9 @@ describe('阶段0 基线 · 首次搜索已完整回答（方案 §五-阶段0 �
       .toEqual(['submit_answer']);
     expect(capturedCalls[0].toolChoice).toEqual({ type: 'function', function: { name: 'submit_answer' } });
     expect(traceSpies.traceV2SufficiencyGate).toHaveBeenCalledWith(SESSION_ID, expect.objectContaining({
-      sourceTurn: 0, verdict: 'sufficient', action: 'submit_answer_only',
+      evidenceRevisionId: expect.stringMatching(/^rev_[0-9a-f]+$/),
+      verdict: 'sufficient',
+      action: 'submit_answer_only',
     }));
   });
 });
@@ -364,7 +367,9 @@ describe('阶段0 基线 · 最后一批新证据与强制收口的先后（方�
     // 最后一批新候选（src_1）先经 Gate 评估：判足 → complete，而不是被 guard 直接收成 partial。
     expect(judge).toHaveBeenCalledTimes(1);
     expect(traceSpies.traceV2SufficiencyGate).toHaveBeenCalledWith(SESSION_ID, expect.objectContaining({
-      sourceTurn: 0, verdict: 'sufficient', action: 'submit_answer_only',
+      evidenceRevisionId: expect.stringMatching(/^rev_[0-9a-f]+$/),
+      verdict: 'sufficient',
+      action: 'submit_answer_only',
     }));
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
     // 判足即正常提交，不是强制收口：不发 research_forced_closure，会话也不落 forced 标记。
@@ -446,7 +451,7 @@ describe('阶段0 基线 · 恢复不重复调用 Gate（方案 §五-阶段0 �
     });
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
-    // 幂等键 sufficiency_gate:<sessionId>:<sourceTurn> 命中已完成 operation：判官不再被调用，
+    // 幂等键 sufficiency_gate:<sessionId>:<revisionId>:<contractHash> 命中已完成 operation：判官不再被调用，
     // 也不伪造第二条 Trace（方案 §3.9「cached replay 不伪造新的模型调用 Trace」）。
     expect(judge).toHaveBeenCalledTimes(1);
     expect(traceSpies.traceV2SufficiencyGate).toHaveBeenCalledTimes(1);

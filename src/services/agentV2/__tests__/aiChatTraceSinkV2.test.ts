@@ -96,8 +96,8 @@ describe('sinkSufficiencyGateIO：结构化判定与关联键', () => {
     setTraceCorrelation({ runId: 'eval-run', questionId: 'Q1', agentVersion: 'v2' });
     setTraceObserver(observer);
     const info = {
-      operationId: 'sufficiency_gate:research:task-1:2',
-      sourceTurn: 2,
+      operationId: 'sufficiency_gate:research:task-1:rev_a:hash_a',
+      evidenceRevisionId: 'rev_a',
       verdict: 'insufficient' as const,
       decisionReason: '缺少机制证据。',
       dimensions: [{
@@ -115,7 +115,7 @@ describe('sinkSufficiencyGateIO：结构化判定与关联键', () => {
       kind: 'sufficiency_gate_io',
       phase: 'research',
       researchSessionId: 'research:task-1',
-      sufficiencyGateSourceTurn: 2,
+      sufficiencyGateRevisionId: 'rev_a',
       sufficiencyGateInfo: info,
       conversationId: 'conv-1',
       taskId: 'task-1',
@@ -145,7 +145,7 @@ describe('sinkAgentRuntimeEvent：Trace v2 相位事件的顶层 phase 列', () 
       traceSchemaVersion: 2 as const,
       phase: 'acquiring' as const,
       acquisitionIndex: 1,
-      evidenceRevisionId: 'turn:0',
+      evidenceRevisionId: 'rev_a',
     };
 
     await sinkAgentRuntimeEvent(event);

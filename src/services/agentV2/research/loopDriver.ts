@@ -64,10 +64,14 @@ import { allSourcesExhausted } from './tools/toolGate';
 import {
   buildSufficientGateMessage,
   deriveSufficiencyCheckpoint,
-  latestCompletedSearchTurn,
   searchCallsFromNextQueries,
   type SufficiencyCheckpoint,
 } from './sufficiencyCheckpoint';
+import {
+  latestEvidenceRevision,
+  taskContractHashOf,
+  type EvidenceRevision,
+} from './evidenceRevision';
 import {
   assertSufficiencyGateResultShape,
   parseSufficiencyGateResult,
@@ -101,7 +105,6 @@ import {
   guardDecisionOf,
   noRevisionOutcomeOf,
   policyAssessmentOf,
-  revisionIdForSourceTurn,
   type GuardDecision,
 } from './loopPhases';
 
@@ -423,8 +426,8 @@ function assertSufficiencyGateOperationOutput(value: unknown): asserts value is 
   if (output.kind !== 'judged' || !output.checkpoint || !output.result) {
     throw new ProtocolValidationError('SufficiencyGateOperation', 'invalid operation output');
   }
-  if (!Number.isInteger(output.checkpoint.sourceTurn)) {
-    throw new ProtocolValidationError('SufficiencyGateOperation', 'sourceTurn must be an integer');
+  if (typeof output.checkpoint.evidenceRevisionId !== 'string' || !output.checkpoint.evidenceRevisionId) {
+    throw new ProtocolValidationError('SufficiencyGateOperation', 'evidenceRevisionId must be a non-empty string');
   }
   if (!Array.isArray(output.checkpoint.openRequiredGapIds)
     || !output.checkpoint.canonicalProgress
@@ -466,8 +469,10 @@ interface TurnFacts {
   allSourcesExhausted: boolean;
   citableCount: number;
   transcript: TranscriptEntry[];
-  /** 阶段 2 替换点：最近一批新证据的身份（latestCompletedSearchTurn → EvidenceRevision） */
-  sourceTurn?: number;
+  /** 当前 Evidence Revision（登记簿里一条可引用候选都没有时缺省），见 evidenceRevision.ts */
+  revision?: EvidenceRevision;
+  /** 冻结契约的确定性哈希，与 revision 一起构成 Gate operation 的幂等键（§3.9） */
+  taskContractHash: string;
   /** 本轮是否发 Trace v2 相位事件（恢复后的第一轮不发，见下方「Trace v2」分节的判重策略） */
   emitPhaseTrace: boolean;
 }
@@ -505,11 +510,9 @@ function emitPhaseStarted(
   }, ctx.deps.now);
 }
 
-/** 本轮已知的最近一批证据身份；阶段 2 换成真 revision 时只改 revisionIdForSourceTurn。 */
+/** 本轮已知的证据身份（真 Evidence Revision，§3.10 目标态字段）。 */
 function revisionDetailOf(facts: TurnFacts): { evidenceRevisionId?: string } {
-  return facts.sourceTurn !== undefined
-    ? { evidenceRevisionId: revisionIdForSourceTurn(facts.sourceTurn) }
-    : {};
+  return facts.revision ? { evidenceRevisionId: facts.revision.id } : {};
 }
 
 /**
@@ -580,7 +583,16 @@ async function readTurnFacts(
 
   const citable = await deps.registry.citableCandidatesForSession(researchSessionId);
   const transcript = await deps.transcript.loadTranscript(researchSessionId);
-  const sourceTurn = latestCompletedSearchTurn(transcript);
+  // 阶段 2（§3.3）：证据身份改由登记簿的结构化候选派生——search_books/search_web/read_page
+  // 任何一个新增可引用别名都会形成新 revision，空结果/被拒/重复命中则沿用上一个。
+  const taskContractHash = taskContractHashOf(session.contract);
+  const revision = latestEvidenceRevision({
+    researchSessionId,
+    taskContractHash,
+    candidates: citable,
+    turnByAlias: await deps.registry.candidateAcquisitionTurns?.(researchSessionId),
+    now: deps.now(),
+  });
 
   return {
     turnIndex: budget.turnCount,
@@ -590,29 +602,30 @@ async function readTurnFacts(
     allSourcesExhausted: collapsed,
     citableCount: citable.length,
     transcript,
-    ...(sourceTurn !== undefined ? { sourceTurn } : {}),
+    ...(revision ? { revision } : {}),
+    taskContractHash,
     emitPhaseTrace,
   };
 }
 
 /**
- * 事实 → Policy 输入快照。`revision` 为 false 表示「本阶段拿不到可路由的 revision 事实」：
- * Gate 未装配 / checkpoint 跳过 / 判定降级时按无 revision 处理（等价于阶段 0 的 fail-open），
- * 否则 PRECHECK 会反复要求评估一批永远评估不了的证据。
+ * 事实 → Policy 输入快照。revision 恒是登记簿的客观事实（有可引用证据就有 revision）；
+ * `assessmentUnavailable` 是独立的一条事实——Gate 未装配 / checkpoint 不成立 / 判定降级时
+ * 本轮不再要求评估这批证据（否则 PRECHECK 原地打转），但不伪装成「没有 revision」：抹掉
+ * revision 会让 assessment 的 stale 判定与 Trace 一起失真（§3.6 末段）。
  */
 function snapshotOf(
   facts: TurnFacts,
-  options: { revision: boolean; assessment?: PolicyAssessment },
+  options: { assessment?: PolicyAssessment; assessmentUnavailable?: boolean } = {},
 ): ResearchLoopSnapshot {
   return buildLoopSnapshot({
     guard: facts.guard.policy,
     ...(facts.forcedClosure ? { forcedClosure: facts.forcedClosure } : {}),
     allSourcesExhausted: facts.allSourcesExhausted,
     hasCitableEvidence: facts.citableCount > 0,
-    ...(options.revision && facts.sourceTurn !== undefined
-      ? { latestRevisionId: revisionIdForSourceTurn(facts.sourceTurn) }
-      : {}),
+    ...(facts.revision ? { latestRevisionId: facts.revision.id } : {}),
     ...(options.assessment ? { latestAssessment: options.assessment } : {}),
+    ...(options.assessmentUnavailable ? { evidenceAssessmentUnavailable: true } : {}),
     transcript: facts.transcript,
     turnCount: facts.budget.turnCount,
   });
@@ -632,9 +645,11 @@ type AssessOutcome =
   | { kind: 'cancelled' };
 
 /**
- * 对最近一批新证据执行（或从 operation 恢复）一次 Gate 评估。幂等键仍是
- * `sufficiency_gate:<会话>:<sourceTurn>`：同一批证据跨轮、跨进程只问一次判官，恢复时命中缓存
- * 直接返回，不伪造第二条 Trace（§3.9）。
+ * 对当前 Evidence Revision 执行（或从 operation 恢复）一次 Gate 评估。幂等键换成
+ * `{evidenceRevisionId, taskContractHash}`（§3.9）：同一批证据跨轮、跨进程只问一次判官——
+ * revision id 本身就是从登记簿确定性派生的，崩溃恢复后重算必得同值，命中缓存直接返回，
+ * 不伪造第二条 Trace。契约哈希虽已参与 revision id 派生，仍显式写进键里：幂等键的绑定关系
+ * 不该依赖另一个函数的内部构成。
  */
 async function assessEvidence(
   ctx: LoopCtx,
@@ -643,11 +658,11 @@ async function assessEvidence(
 ): Promise<AssessOutcome> {
   const { deps, signal, task } = ctx;
   const researchSessionId = session.researchSessionId;
-  const sourceTurn = facts.sourceTurn;
-  if (!deps.sufficiencyGate || sourceTurn === undefined) return { kind: 'unavailable' };
+  const revision = facts.revision;
+  if (!deps.sufficiencyGate || !revision) return { kind: 'unavailable' };
 
   try {
-    const gateOperationId = `sufficiency_gate:${researchSessionId}:${sourceTurn}`;
+    const gateOperationId = `sufficiency_gate:${researchSessionId}:${revision.id}:${facts.taskContractHash}`;
     const gateOutput = await runIdempotentOperation({
       repository: deps.repository,
       task,
@@ -659,12 +674,13 @@ async function assessEvidence(
       execute: async (): Promise<SufficiencyGateOperationOutput> => {
         // ASSESS_EVIDENCE 相位：只在真的要问判官时发，命中 operation 缓存的恢复路径走不到
         // 这里，天然不会重复发（见「Trace v2」分节的判重策略）。
-        emitPhaseStarted(ctx, facts, 'assessing', { evidenceRevisionId: revisionIdForSourceTurn(sourceTurn) });
+        emitPhaseStarted(ctx, facts, 'assessing', { evidenceRevisionId: revision.id });
         const currentTranscript = await deps.transcript.loadTranscript(researchSessionId);
         const checkpoint = await deriveSufficiencyCheckpoint({
           session,
           transcript: currentTranscript,
-          sourceTurn,
+          revision,
+          taskContractHash: facts.taskContractHash,
           registry: deps.registry,
         });
         if (!checkpoint) return { kind: 'skipped' };
@@ -681,7 +697,7 @@ async function assessEvidence(
             : 'continue_researcher';
         traceV2SufficiencyGate(researchSessionId, {
           operationId: gateOperationId,
-          sourceTurn,
+          evidenceRevisionId: revision.id,
           ...result,
           action,
         });
@@ -692,11 +708,7 @@ async function assessEvidence(
     if (gateOutput.kind !== 'judged') return { kind: 'unavailable' };
     return {
       kind: 'assessed',
-      assessment: policyAssessmentOf(
-        revisionIdForSourceTurn(sourceTurn),
-        gateOutput.checkpoint,
-        gateOutput.result,
-      ),
+      assessment: policyAssessmentOf(gateOutput.checkpoint, gateOutput.result),
       checkpoint: gateOutput.checkpoint,
       result: gateOutput.result,
     };
@@ -810,7 +822,7 @@ async function planAfterAssessment(
 ): Promise<TurnPlan> {
   const route = routeAfterAssessment(
     assessed.assessment,
-    snapshotOf(facts, { revision: true, assessment: assessed.assessment }),
+    snapshotOf(facts, { assessment: assessed.assessment }),
   );
   if (route.type === 'package') {
     return exitPlan(ctx, session, facts, route.exit, assessed);
@@ -843,7 +855,7 @@ async function planTurn(
 
   // 第一次判定故意不带 assessment：Gate 结果一律由 ASSESS 相位现取现用（含 operation 缓存
   // 命中），「有未评估 revision 就先评估」这条优先级因此只有一处实现。
-  let decision = decidePrecheck(snapshotOf(facts, { revision: true }));
+  let decision = decidePrecheck(snapshotOf(facts));
 
   if (decision.type === 'assess_first') {
     const assessed = await assessEvidence(ctx, session, facts);
@@ -851,7 +863,7 @@ async function planTurn(
       return { kind: 'exit', outcome: await cancelDueToAbort(ctx.deps, session.researchSessionId) };
     }
     if (assessed.kind === 'assessed') return planAfterAssessment(ctx, session, facts, assessed);
-    decision = decidePrecheck(snapshotOf(facts, { revision: false }));
+    decision = decidePrecheck(snapshotOf(facts, { assessmentUnavailable: true }));
   }
 
   if (decision.type === 'close') return exitPlan(ctx, session, facts, decision.exit);

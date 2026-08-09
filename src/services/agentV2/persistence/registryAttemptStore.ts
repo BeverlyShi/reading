@@ -304,6 +304,31 @@ export async function knownAliasOrdinals(researchSessionId: string): Promise<Set
   }
 }
 
+/**
+ * 阶段 2（方案 §3.3）：别名序号 → 产出它的取证轮次（candidates ⋈ attempts）。Evidence
+ * Revision 靠它把可引用别名切成「同一轮产出的一批」，一批构成一个 revision。
+ *
+ * 只读、不落表（同 deriveBudgetState 的取舍）；join 不上 attempt 行的候选不出现在结果里，
+ * 调用方按「轮次未知」处理（见 research/evidenceRevision.ts 的降级说明）。
+ */
+export async function candidateAcquisitionTurns(researchSessionId: string): Promise<Map<number, number>> {
+  const db = await agentDb();
+  if (!db) return new Map();
+  try {
+    const rows = await db.select<Array<{ alias_ordinal: number; turn_index: number }>>(
+      `SELECT c.alias_ordinal AS alias_ordinal, a.turn_index AS turn_index
+         FROM agent_search_candidates c
+         JOIN agent_search_attempts a ON a.action_id = c.action_id
+        WHERE c.research_session_id = ?`,
+      [researchSessionId],
+    );
+    return new Map(rows.map(r => [r.alias_ordinal, r.turn_index]));
+  } catch (e) {
+    console.warn('[agentV2] candidateAcquisitionTurns 失败:', e);
+    return new Map();
+  }
+}
+
 /** 同会话已登记候选覆盖过的 result_id 集合，供工具实现判重 */
 export async function seenResultIds(researchSessionId: string): Promise<Set<string>> {
   const db = await agentDb();

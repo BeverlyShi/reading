@@ -288,7 +288,7 @@ export function traceV2SufficiencyGate(
 ): void {
   if (consoleEnabled()) {
     console.log(
-      `[证据充分性判定] sourceTurn=${info.sourceTurn} · ${info.verdict} → ${info.action}`
+      `[证据充分性判定] revision=${info.evidenceRevisionId} · ${info.verdict} → ${info.action}`
       + ` · supported=${info.dimensions.filter(item => item.status === 'supported').length}`
       + ` / missing=${info.dimensions.filter(item => item.status === 'missing').length}`
       + ` · nextQueries=${info.nextQueries.length}`,

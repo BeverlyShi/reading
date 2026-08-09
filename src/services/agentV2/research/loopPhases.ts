@@ -13,8 +13,9 @@
  * 跨进程重建同一份 transcript 必须得到同一份 streak / 已消费动作集合，否则重启一次就等于
  * 放过了本该在上一进程收口的空转。
  *
- * 阶段 2 的替换点集中在两处，都标了 TODO 级注释：revisionIdForSourceTurn（真正的 Evidence
- * Revision 派生）与 newAliasCountsByTurn（改用 registry 的逐轮新增候选事实）。
+ * 阶段 2（WP-8）已经把 revision 身份换成 research/evidenceRevision.ts 的真派生，本文件不再
+ * 生产代用 id。剩下的一处替换点是 newAliasCountsByTurn（streak 派生仍从结果展示文本扫别名，
+ * 见该函数注释）。
  */
 
 import type { ResearchSessionV2, TranscriptEntry } from '../protocol';
@@ -41,23 +42,12 @@ import { reduceResearchTurnProgress, type ResearchTurnProgress } from './turnPro
 import type { SufficiencyCheckpoint } from './sufficiencyCheckpoint';
 import type { SufficiencyGateResult } from './sufficiencyGate';
 
-// ── Evidence Revision 的阶段 1 代用品 ───────────────────────────────────────
-
-const REVISION_ID_PREFIX = 'turn:';
-
 /**
- * 阶段 2 替换点（§五-阶段2 第 1 项）：真正的 EvidenceRevision 派生落地前，用「最近一个产出了
- * 新别名的搜索轮」当作 revision 身份。它与 Gate operation 的幂等键（sufficiency_gate:<会话>:
- * <sourceTurn>）同源，所以「同一批证据只评估一次」的语义与现状逐字一致——换成真 revision id
- * 时只需要改这一个函数和它的调用点。
+ * Gate 的 checkpoint + 判定 → Policy 的 assessment 快照（字段来源见 PolicyAssessment 注释）。
+ * revision 身份直接取 checkpoint 绑定的那一个（§3.9：assessment 必须绑定
+ * `{evidenceRevisionId, taskContractHash}`），不在这里另算一遍。
  */
-export function revisionIdForSourceTurn(sourceTurn: number): string {
-  return `${REVISION_ID_PREFIX}${sourceTurn}`;
-}
-
-/** Gate 的 checkpoint + 判定 → Policy 的 assessment 快照（字段来源见 PolicyAssessment 注释）。 */
 export function policyAssessmentOf(
-  evidenceRevisionId: string,
   checkpoint: SufficiencyCheckpoint,
   result: SufficiencyGateResult,
 ): PolicyAssessment {
@@ -69,7 +59,7 @@ export function policyAssessmentOf(
     ...(next.rationale ? { rationale: next.rationale } : {}),
   }));
   return {
-    evidenceRevisionId,
+    evidenceRevisionId: checkpoint.evidenceRevisionId,
     verdict: result.verdict,
     nextAcquisitions,
     openRequiredGapIds: checkpoint.openRequiredGapIds,
@@ -143,7 +133,13 @@ const ALIAS_PATTERN = /\bsrc_(\d+)\b/g;
 type ToolResultEntry = Extract<TranscriptEntry, { kind: 'tool_result' }>;
 type AssistantEntry = Extract<TranscriptEntry, { kind: 'assistant' }>;
 
-/** 只有产生**新**别名的轮次才算 new_revision——同一轮内重复出现的别名与旧别名都不计。 */
+/**
+ * 只有产生**新**别名的轮次才算 new_revision——同一轮内重复出现的别名与旧别名都不计。
+ *
+ * 阶段 2（WP-8）**没有**动这里：它喂的是 streak / loopGuard 的「连续零新增候选」，与 Gate 的
+ * 触发单位是两件事。换成登记簿事实要先决定「非 citable 候选算不算进展」（文本扫描算，
+ * citable 口径不算），那是 guard 语义的改动，不该混在 revision 迁移里做。
+ */
 function newAliasCountsByTurn(transcript: TranscriptEntry[]): Map<number, number> {
   const seen = new Set<string>();
   const counts = new Map<number, number>();
@@ -209,8 +205,8 @@ export function deriveNoRevisionStreaks(
   transcript: TranscriptEntry[],
   turnCount: number,
 ): NoRevisionStreaks {
-  // 阶段 2 替换点：新增候选事实改由 registry 的逐轮候选登记给出（registryAttemptStore 的
-  // newCandidateCountsByTurn），不再从结果展示文本扫别名。
+  // 后续替换点：新增候选事实可改由 registry 的逐轮候选登记给出（registryAttemptStore 的
+  // newCandidateCountsByTurn），不再从结果展示文本扫别名——见 newAliasCountsByTurn 头注释。
   const progress = reduceResearchTurnProgress(transcript, newAliasCountsByTurn(transcript));
   const byTurn = resultsByTurn(transcript);
   let streaks = { ...EMPTY_NO_REVISION_STREAKS };
@@ -295,6 +291,8 @@ export interface LoopSnapshotFacts {
   hasCitableEvidence: boolean;
   latestRevisionId?: string;
   latestAssessment?: PolicyAssessment;
+  /** 本轮已经尝试过评估但 Gate 不可用（未装配 / checkpoint 不成立 / 判定降级） */
+  evidenceAssessmentUnavailable?: boolean;
   transcript: TranscriptEntry[];
   /** deriveBudgetState().turnCount：已经跑完的轮数，同时是下一轮的 turnIndex */
   turnCount: number;
@@ -308,6 +306,7 @@ export function buildLoopSnapshot(facts: LoopSnapshotFacts): ResearchLoopSnapsho
     hasCitableEvidence: facts.hasCitableEvidence,
     ...(facts.latestRevisionId ? { latestRevisionId: facts.latestRevisionId } : {}),
     ...(facts.latestAssessment ? { latestAssessment: facts.latestAssessment } : {}),
+    ...(facts.evidenceAssessmentUnavailable ? { evidenceAssessmentUnavailable: true } : {}),
     streaks: deriveNoRevisionStreaks(facts.transcript, facts.turnCount),
     // 阶段 1 没有 Action Resolver（§五-阶段4 第 2 项才引入），换向次数恒 0。
     resolverRedirectsUsed: 0,

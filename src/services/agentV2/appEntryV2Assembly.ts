@@ -54,6 +54,8 @@ function productionRegistry(): ResearcherLoopRegistryDeps {
     candidateByAlias: registryStore.candidateByAlias,
     completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
     citableCandidatesForSession: registryStore.citableCandidatesForSession,
+    // 阶段 2：Evidence Revision 的批次切分事实，见 research/evidenceRevision.ts。
+    candidateAcquisitionTurns: registryStore.candidateAcquisitionTurns,
     // P0-3：Evidence Assessment supportingAliases 合法性校验 + all_required_supported 落库。
     knownAliasOrdinals: registryStore.knownAliasOrdinals,
     markSemanticSufficientClosure: registryStore.markSemanticSufficientClosure,

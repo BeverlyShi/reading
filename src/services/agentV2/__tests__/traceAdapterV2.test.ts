@@ -146,8 +146,8 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
   describe('traceV2SufficiencyGate', () => {
     it('console 摘要包含 verdict/action，sink 原样接收结构化结果', () => {
       const info = {
-        operationId: 'sufficiency_gate:research:task-1:2',
-        sourceTurn: 2,
+        operationId: 'sufficiency_gate:research:task-1:rev_a:hash_a',
+        evidenceRevisionId: 'rev_a',
         verdict: 'insufficient' as const,
         decisionReason: '缺少机制证据。',
         dimensions: [
@@ -365,11 +365,11 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
         traceSchemaVersion: 2,
         phase: 'assessing',
         acquisitionIndex: 2,
-        evidenceRevisionId: 'turn:1',
+        evidenceRevisionId: 'rev_a',
       });
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('[研究相位] assessing'));
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('取证#2'));
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('revision=turn:1'));
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('revision=rev_a'));
     });
   });
 });

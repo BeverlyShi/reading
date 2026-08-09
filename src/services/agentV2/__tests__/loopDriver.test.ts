@@ -247,6 +247,8 @@ interface SetupOptions {
   resources?: ResourceDescriptor[];
   sufficiencyGate?: SufficiencyGateService;
   resourceLanguage?: 'zh' | 'en';
+  /** read_page 的抓取桩：canonical URL → 正文（阶段 2 的 read_page → revision 用例） */
+  pageByUrl?: Record<string, { content: string; title?: string }>;
 }
 
 async function setup(opts: SetupOptions = {}) {
@@ -295,7 +297,10 @@ async function setup(opts: SetupOptions = {}) {
       results: opts.webResultsByQuery?.[action.query] ?? [],
       unavailable: false,
     }),
-    readWebpage: async () => null,
+    readWebpage: async (url: string) => {
+      const page = opts.pageByUrl?.[url];
+      return page ? { content: page.content, ...(page.title ? { title: page.title } : {}), truncated: false } : null;
+    },
   };
 
   const deps: ResearcherLoopDeps = {
@@ -310,6 +315,7 @@ async function setup(opts: SetupOptions = {}) {
       markForcedClosure: registryStore.markForcedClosure,
       markAnswerPending: registryStore.markAnswerPending,
       citableCandidatesForSession: registryStore.citableCandidatesForSession,
+      candidateAcquisitionTurns: registryStore.candidateAcquisitionTurns,
     },
     transcript: {
       upsertTranscriptEntry: transcriptStore.upsertTranscriptEntry,
@@ -931,9 +937,10 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
     expect(capturedCalls[0].toolChoice).toEqual({ type: 'function', function: { name: 'submit_answer' } });
     expect(capturedCalls[0].messages[capturedCalls[0].messages.length - 1]?.content)
       .toContain('Evidence Sufficiency Gate 已判定现有证据充分');
+    // 阶段 2：Gate operation 的幂等键是 {evidenceRevisionId, taskContractHash}，不再是 source turn。
     expect(traceSpies.traceV2SufficiencyGate).toHaveBeenCalledWith(SESSION_ID, expect.objectContaining({
-      operationId: `sufficiency_gate:${SESSION_ID}:0`,
-      sourceTurn: 0,
+      operationId: expect.stringMatching(new RegExp(`^sufficiency_gate:${SESSION_ID}:rev_[0-9a-f]+:[0-9a-f]+$`)),
+      evidenceRevisionId: expect.stringMatching(/^rev_[0-9a-f]+$/),
       verdict: 'sufficient',
       action: 'submit_answer_only',
     }));
@@ -1019,6 +1026,11 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
     expect(traceSpies.traceV2SufficiencyGate).toHaveBeenNthCalledWith(2, SESSION_ID, expect.objectContaining({
       verdict: 'sufficient', action: 'submit_answer_only',
     }));
+    // 阶段 2（§3.12 故障矩阵第 11 行）：第二批证据形成新 revision，R0 的判定不被复用——
+    // 两次 Gate 各绑一个 revision，收口用的是最新那一份。
+    const revisions = traceSpies.traceV2SufficiencyGate.mock.calls
+      .map(call => (call[1] as { evidenceRevisionId: string }).evidenceRevisionId);
+    expect(new Set(revisions).size).toBe(2);
   });
 
   it('不足判定无法安全映射时记录 continue_researcher，并 fail-open 回原 Researcher', async () => {
@@ -1087,7 +1099,7 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
       .toEqual(['read_page', 'search_books', 'search_web', 'submit_answer', 'update_research_progress']);
   });
 
-  it('同一 source turn 重放复用已完成 Gate operation，不二次调用判官', async () => {
+  it('同一 revision 重放复用已完成 Gate operation，不二次调用判官', async () => {
     const judge = vi.fn(async () => ({
       verdict: 'sufficient' as const,
       decisionReason: '充分。',
@@ -1141,6 +1153,148 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
     expect(judge).not.toHaveBeenCalled();
     expect((capturedCalls[0].tools as Array<{ function: { name: string } }>).map(tool => tool.function.name))
       .toContain('search_books');
+  });
+});
+
+// ── 3.5 Evidence Revision：Gate 的触发单位（方案 §3.3 / §五-阶段2 / §3.12 故障矩阵）──
+
+describe('run · Evidence Revision 触发 Gate', () => {
+  /** 判定永远不足，且 gap 没有可用检索模板 → 恒 continue_researcher，把控制权交回脚本 */
+  const insufficientUnmappable = {
+    verdict: 'insufficient' as const,
+    decisionReason: '仍缺少核心证据。',
+    dimensions: [{
+      id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '仍未覆盖。',
+    }],
+    nextQueries: [{
+      gapId: SEED_GAP_ID,
+      query: 'author critique of empiricism evidence',
+      queryLanguage: 'en' as const,
+      rationale: '补查直接论证。',
+    }],
+  };
+  const sufficient = {
+    verdict: 'sufficient' as const,
+    decisionReason: '已覆盖。',
+    dimensions: [{
+      id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '完整。',
+    }],
+    nextQueries: [],
+  };
+  const SUBMIT = {
+    id: 'tu-submit', name: 'submit_answer',
+    args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' },
+  };
+  const webHit = (id: string, url: string): NormalizedSearchResult => ({
+    resultRef: `res:web:${id}`,
+    actionId: 'n/a',
+    questionId: 'loop',
+    source: 'web',
+    title: '经验主义批评',
+    snippet: `web-snippet-${id}`,
+    citable: true,
+    web: { url },
+  });
+  const revisionIdsOf = (): string[] => traceSpies.traceV2SufficiencyGate.mock.calls
+    .map(call => (call[1] as { evidenceRevisionId: string }).evidenceRevisionId);
+
+  it('search_web 的新别名同样产生 revision → Gate 恰好一次', async () => {
+    const judge = vi.fn(async () => sufficient);
+    const { deps } = await setup({
+      resourceLanguage: 'en',
+      sufficiencyGate: { judge },
+      scripts: [{ toolCalls: [SUBMIT] }],
+      webResultsByQuery: { w1: [webHit('a', 'https://example.com/a')] },
+    });
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_web', input: { query: 'w1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome.kind).toBe('answer_submitted');
+    expect(judge).toHaveBeenCalledTimes(1);
+    expect(new Set(revisionIdsOf()).size).toBe(1);
+  });
+
+  it('故障矩阵第 8 行：read_page 产出新别名 → 新 revision → Gate 恰好 1 次（合计 2 次 = revision 数）', async () => {
+    const judge = vi.fn()
+      .mockResolvedValueOnce(insufficientUnmappable)
+      .mockResolvedValueOnce(sufficient);
+    const { deps } = await setup({
+      resourceLanguage: 'en',
+      sufficiencyGate: { judge },
+      scripts: [
+        { toolCalls: [{ id: 'tu-read', name: 'read_page', args: { alias: 'src_2' } }] },
+        { toolCalls: [SUBMIT] },
+      ],
+      // 种子检索同时带回一条 web 命中：让登记簿里有可展开的 web 别名，同时**不产生**
+      // search_web 的 gap 模板——否则 Gate 的下一条 query 会被确定性映射成自动检索轮，
+      // 模型永远拿不回控制权，也就走不到 read_page（search_books 模板缺 targetRefs，恒不可映射）。
+      bookResultsByQuery: { q1: [bookHit('c1'), webHit('a', 'https://example.com/a')] },
+      pageByUrl: {
+        'https://example.com/a': {
+          title: '经验主义批评',
+          content: [
+            '作者反对经验主义的核心理由在于，经验主义把可观察经验当作全部知识的来源，'
+            + '因而无法解释理论概念的形成过程。',
+            '本站还提供其他与本主题无关的读书笔记与生活随笔，内容涉及旅行、烹饪与摄影等日常话题。',
+          ].join('\n\n'),
+        },
+      },
+    });
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome.kind).toBe('answer_submitted');
+    // 读页登记了新的可引用别名 → 新 revision → 第二次（也是最后一次）Gate
+    const candidates = await registryStore.citableCandidatesForSession(SESSION_ID);
+    expect(candidates.some(candidate => candidate.origin === 'read_page')).toBe(true);
+    expect(judge).toHaveBeenCalledTimes(2);
+    // relevance 模式：Gate 调用次数 === revision 数，且每个 revision 只被评估一次
+    const revisionIds = revisionIdsOf();
+    expect(revisionIds).toHaveLength(2);
+    expect(new Set(revisionIds).size).toBe(2);
+  });
+
+  it('故障矩阵第 4 行：新 query 只返回登记簿已有候选 → 消耗调用预算、无新 revision、Gate 不重复', async () => {
+    const judge = vi.fn(async () => insufficientUnmappable);
+    const { deps, searchBooksCalls } = await setup({
+      resourceLanguage: 'en',
+      sufficiencyGate: { judge },
+      scripts: [
+        { toolCalls: [{ id: 'tu-again', name: 'search_books', args: { query: 'q2' } }] },
+        { toolCalls: [{ ...SUBMIT, args: { coverage: 'partial', answerDraft: '答案 [[cite:src_1]]', limitations: ['证据不足'] } }] },
+      ],
+      // 两条不同 query 命中同一段材料（同 resultRef）：第二次只会复用既有别名，不新增候选
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c1')] },
+    });
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome.kind).toBe('answer_submitted');
+    expect(searchBooksCalls.map(call => call.query)).toEqual(['q1', 'q2']);
+    const budget = await registryStore.deriveBudgetState(SESSION_ID);
+    expect(budget.spentSearchCalls).toBe(2); // 真实工具预算照常消耗
+    const candidates = await registryStore.citableCandidatesForSession(SESSION_ID);
+    expect(candidates).toHaveLength(1); // 没有新别名 → 没有新 revision
+    expect(judge).toHaveBeenCalledTimes(1); // 判官不因同一批证据被问第二次
+    expect(new Set(revisionIdsOf()).size).toBe(1);
   });
 });
 
