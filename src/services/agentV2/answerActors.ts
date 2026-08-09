@@ -15,7 +15,7 @@ import {
   type FinalAnswer,
 } from './protocol';
 import { operationId, runIdempotentOperation } from './operation';
-import { loadReusableFinalAnswer } from './probe/priorAnswerReuse';
+import { loadReusableFinalAnswer, PriorAnswerReuseInvalidError } from './probe/priorAnswerReuse';
 import type { AgentWorkflowServices } from './services';
 import { call, completed, taskFor, withPhaseEvents, type WorkflowActorInput } from './workflowActorShared';
 
@@ -47,7 +47,10 @@ export function createAnswerActors(services: AgentWorkflowServices) {
         execute: async () => {
           if (reused) {
             const final = await loadReusableFinalAnswer(services.repository, task, reused);
-            if (!final) throw new Error('Validated prior answer source chain is no longer valid');
+            // 抛可识别信号而非普通 Error：workflowMachine 的 answering_direct 据此降级回
+            // researching（方案 §3.9）。此时 direct operation 只是 claimed/running，没有
+            // completed 结果落库；降级后走的 research operation 是另一个 id，不冲突。
+            if (!final) throw new PriorAnswerReuseInvalidError(reused.taskIdentityKey);
             return final;
           }
           if (probe.kind !== 'direct') throw new Error('Direct decision is missing');

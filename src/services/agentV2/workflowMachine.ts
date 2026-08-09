@@ -2,6 +2,7 @@ import { assign, fromPromise, setup } from 'xstate';
 import { type DecisionResolution } from './protocol';
 import { operationId } from './operation';
 import { EXHAUSTED_PROBE, MAX_PROBE_ATTEMPTS } from './probeAttempts';
+import { isPriorAnswerReuseInvalid } from './probe/priorAnswerReuse';
 import { normalizeBlockedReasonCode, type WorkflowRecoveryPlan } from './recovery';
 import type { AgentWorkflowServices } from './services';
 import {
@@ -254,7 +255,16 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
                 operationId(context.taskId, 'direct', context.probeAttempt),
             }),
           },
-          onError: { target: 'failing', actions: 'captureFailure' },
+          onError: [
+            // 复用旧答案的链路二次验真失败（旧 operation/落地消息已不可信）→ 降级回正常研究，
+            // 不硬失败：这道题本来就是 investigate，只是省不掉研究这一步（方案 §3.9）。
+            // 只有带 reusedPriorAnswer 的路径会抛该错，direct 决策的失败仍走 failing。
+            {
+              guard: ({ event }) => isPriorAnswerReuseInvalid(event.error),
+              target: 'researching',
+            },
+            { target: 'failing', actions: 'captureFailure' },
+          ],
         },
         on: cancel,
       },

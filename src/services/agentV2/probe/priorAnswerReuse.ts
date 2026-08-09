@@ -13,6 +13,36 @@ import { taskIdentityKey } from '../summary/taskIdentity';
 type InvestigateDecision = Extract<ProbeDecision, { kind: 'investigate' }>;
 export type PriorAnswerReuse = NonNullable<InvestigateDecision['reusedPriorAnswer']>;
 
+/**
+ * 复用链二次验真失败的可识别信号（方案 §3.9）：answering_direct 据此降级回 researching
+ * 重新研究，而不是把任务硬失败——旧答案没了不等于这道题答不出来。
+ * 只有「probe 判 investigate 且带 reusedPriorAnswer」的路径会抛它，direct 决策的失败不受影响。
+ */
+export class PriorAnswerReuseInvalidError extends Error {
+  constructor(public readonly taskIdentityKey: string) {
+    super(`Validated prior answer source chain is no longer valid: ${taskIdentityKey}`);
+    this.name = 'PriorAnswerReuseInvalidError';
+  }
+}
+
+/** name 兜底：错误穿过 xstate/Promise 传递后仍可识别，不依赖 instanceof 的模块实例同一性 */
+export function isPriorAnswerReuseInvalid(error: unknown): boolean {
+  return error instanceof PriorAnswerReuseInvalidError
+    || (error instanceof Error && error.name === 'PriorAnswerReuseInvalidError');
+}
+
+/**
+ * 阶段 0 最保守政策（方案 §3.9）：web 答案有时效性，一次验真过的旧答案不足以证明它今天仍成立，
+ * 故 web_required 一律不复用。TTL / freshness 校验留待后续，不在首版引入第二套判活规则。
+ *
+ * findPriorAnswerReuse 在 probe actor 的 execute 内运行，先于 assertProbeDecision 校验——
+ * 这里拿到的可能是缺字段的模型原始输出，必须容忍畸形结构，否则 TypeError 会把本该判成
+ * invalid_phase_output 的畸形决策吞成通用 phase_failed。
+ */
+function forbidsReuse(contract: TaskContract): boolean {
+  return contract.sourceConstraint?.mode === 'web_required';
+}
+
 export function contractForInvestigate(
   base: TaskContract,
   decision: InvestigateDecision,
@@ -46,6 +76,9 @@ export async function loadReusableFinalAnswer(
   currentTask: FrozenTask,
   reuse: PriorAnswerReuse,
 ): Promise<FinalAnswer | null> {
+  // 纵深防御：阶段 0 之前落库的 summary 里可能已存有 web_required 的复用记录，恢复/重放路径
+  // 会绕过 findPriorAnswerReuse 直接调本函数，故这里也要拒。
+  if (forbidsReuse(currentTask.contract)) return null;
   const identity = taskIdentityKey(currentTask.contract);
   if (!identity || identity !== reuse.taskIdentityKey || !repository.loadTurnsByIdsForConversation) {
     return null;
@@ -85,6 +118,7 @@ export async function findPriorAnswerReuse(
   decision: InvestigateDecision,
 ): Promise<PriorAnswerReuse | null> {
   const contract = contractForInvestigate(task.contract, decision);
+  if (forbidsReuse(contract)) return null;
   const identity = taskIdentityKey(contract);
   if (!identity) return null;
   const summary = await repository.loadRollingSummary(task.request.conversationId);
