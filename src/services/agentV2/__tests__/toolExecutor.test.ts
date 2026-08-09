@@ -1705,14 +1705,20 @@ describe('executeSearchTurn · 单调用预算（B1-c）', () => {
     );
 
     expect(results[0].candidates[0].snippet).toHaveLength(TRANSCRIPT_RESULT_MAX_CHARS);
-    expect(results[0].contextText).toHaveLength(TRANSCRIPT_CALL_MAX_CHARS - TRANSCRIPT_RESULT_MAX_CHARS);
+    // 剩余额度与交付层自身上限取小者——单调用上限调大后，卡住 contextText 的是交付层预算。
+    expect(results[0].contextText).toHaveLength(
+      Math.min(TOTAL_DELIVERY_BUDGET_CHARS, TRANSCRIPT_CALL_MAX_CHARS - TRANSCRIPT_RESULT_MAX_CHARS),
+    );
   });
 
   it('snippet 吃满额度也挤不掉 contextText：保底席位保留，超限从末位候选清 snippet', async () => {
     const session = await seedSession('rs-budget-2', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     contentRawMock.getContentRawText.mockResolvedValue('<p>' + '文'.repeat(5000) + '</p>');
+    // 5 × 2000 = 10000，稳超单调用上限（上限调大后 3 条已经不够吃穿）
     const deps = makeDeps({
-      bookResultsByQuery: { q1: [longSnippetHit('c1'), longSnippetHit('c2'), longSnippetHit('c3')] },
+      bookResultsByQuery: {
+        q1: ['c1', 'c2', 'c3', 'c4', 'c5'].map(longSnippetHit),
+      },
     });
 
     const results = await executeSearchTurn(
@@ -1720,8 +1726,8 @@ describe('executeSearchTurn · 单调用预算（B1-c）', () => {
       deps,
     );
 
-    // 3 条候选的 snippet 就已经吃穿单调用上限。旧行为把 contextText 整条删掉（交付层在
-    // 常见命中密度下等于不存在）；现在装配时点就给它留下保底席位，snippet 反过来让位。
+    // 候选的 snippet 吃穿单调用上限。旧行为把 contextText 整条删掉（交付层在常见命中密度下
+    // 等于不存在）；现在装配时点就给它留下保底席位，snippet 反过来让位。
     const contextText = results[0].contextText;
     expect(contextText).toBeDefined();
     expect(contextText!.length).toBeGreaterThanOrEqual(200);
@@ -1729,18 +1735,19 @@ describe('executeSearchTurn · 单调用预算（B1-c）', () => {
     // 装不下整本 → 节选表头，且不能宣称「全文」
     expect(contextText).toContain('正文节选');
     expect(contextText).not.toContain('全文，供组织答案时理解上下文');
-    // 仍超限则从末位候选往前清 snippet
+    // 仍超限则从末位候选往前清 snippet：前排保住，末尾先清
     expect(results[0].candidates[0].snippet).toHaveLength(TRANSCRIPT_RESULT_MAX_CHARS);
-    expect(results[0].candidates[1].snippet).toBe('');
-    expect(results[0].candidates[2].snippet).toBe(''); // 末位先清
+    expect(results[0].candidates[4].snippet).toBe(''); // 末位先清
+    expect(results[0].candidates[3].snippet).toBe('');
   });
 
   it('逐调用独立记账：两个调用互不挤占，各自按同一上限裁剪', async () => {
     const session = await seedSession('rs-budget-3', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     const deps = makeDeps({
       bookResultsByQuery: {
-        q1: [longSnippetHit('a1'), longSnippetHit('a2'), longSnippetHit('a3')],
-        q2: [longSnippetHit('b1'), longSnippetHit('b2'), longSnippetHit('b3')],
+        // 4 × 2000 = 8000 > 单调用上限，两个调用各自都要裁掉末位
+        q1: ['a1', 'a2', 'a3', 'a4'].map(longSnippetHit),
+        q2: ['b1', 'b2', 'b3', 'b4'].map(longSnippetHit),
       },
     });
 
@@ -1758,7 +1765,7 @@ describe('executeSearchTurn · 单调用预算（B1-c）', () => {
     // 按整轮总量裁剪时，第二个调用会被第一个挤到几乎全空；逐调用记账下两边形状完全一致
     for (const result of results) {
       expect(result.candidates.map(c => c.snippet.length))
-        .toEqual([TRANSCRIPT_RESULT_MAX_CHARS, TRANSCRIPT_RESULT_MAX_CHARS, 0]);
+        .toEqual([TRANSCRIPT_RESULT_MAX_CHARS, TRANSCRIPT_RESULT_MAX_CHARS, TRANSCRIPT_RESULT_MAX_CHARS, 0]);
     }
   });
 
@@ -1773,9 +1780,9 @@ describe('executeSearchTurn · contextNote 交付预算（P0-3B，BEV-368 §8.4�
     // 长书分支（content_raw 默认空串）+ 非 Tauri 环境 → 不产出 contextText，
     // 隔离出 note 与 snippet 的记账关系，不受交付层增强干扰。
     const note = 'N'.repeat(NOTE_MAX_CHARS_PER_CANDIDATE); // 6 × 200 = 1200，撞满 NOTE_TOTAL_BUDGET_CHARS
-    const snippet = 'S'.repeat(500); // 6 × 500 = 3000，加满额度 note 后总量 4200 > 4000
+    const rankBudgets = [1400, 1000, 1000, 900, 900, 900]; // 正文合计 6100
     const hits = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map(
-      id => ({ ...bookHit(id, { contextNote: note }), snippet }),
+      (id, rank) => ({ ...bookHit(id, { contextNote: note }), snippet: 'S'.repeat(rankBudgets[rank]) }),
     );
     const deps = makeDeps({ bookResultsByQuery: { q1: hits } });
 
@@ -1787,13 +1794,16 @@ describe('executeSearchTurn · contextNote 交付预算（P0-3B，BEV-368 §8.4�
     expect(results[0].status).toBe('ok');
     expect(results[0].contextText).toBeUndefined();
     // 正文（snippet）在 note 让位后完整保留，一个字符都没被挤掉
-    for (const candidate of results[0].candidates) {
-      expect(candidate.snippet).toHaveLength(500);
-    }
+    expect(results[0].candidates.map(candidate => candidate.snippet.length)).toEqual(rankBudgets);
     // note 总量被裁到独立上限以内（部分/全部候选的 note 被清空让位）
     const noteTotal = results[0].candidates.reduce((sum, c) => sum + (c.contextNote?.length ?? 0), 0);
     expect(noteTotal).toBeLessThanOrEqual(NOTE_TOTAL_BUDGET_CHARS);
     expect(noteTotal).toBeLessThan(6 * NOTE_MAX_CHARS_PER_CANDIDATE);
+    const deliveredTotal = results[0].candidates.reduce(
+      (sum, candidate) => sum + candidate.snippet.length + (candidate.contextNote?.length ?? 0),
+      results[0].contextText?.length ?? 0,
+    );
+    expect(deliveredTotal).toBeLessThanOrEqual(TRANSCRIPT_CALL_MAX_CHARS);
   });
 
   it('note 总量独立封顶 NOTE_TOTAL_BUDGET_CHARS，即便整体仍在单调用上限之内', async () => {
@@ -1880,6 +1890,34 @@ describe('executeSearchTurn · researcher_delivery 打点（P1-3a）', () => {
     });
   });
 
+  it('摘录已在 searchBooks 层截断时，trace 保留 source/excerpt 两层长度', async () => {
+    const session = await seedSession('rs-delivery-source', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const sourceAware: NormalizedSearchResult = {
+      ...bookHit('c1', { contextNote: 'N'.repeat(200) }),
+      snippet: 'S'.repeat(1400),
+      snippetSourceChars: 1600,
+      contextNoteSourceChars: 350,
+    };
+    const deps = makeDeps({ bookResultsByQuery: { q1: [sourceAware] } });
+
+    await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+
+    const [, , info] = traceSpies.traceV2ResearcherDelivery.mock.calls[0];
+    expect(info.candidates[0]).toMatchObject({
+      snippetOriginalChars: 1600,
+      snippetExcerptChars: 1400,
+      snippetDeliveredChars: 1400,
+      snippetTruncated: true,
+      noteOriginalChars: 350,
+      noteExcerptChars: 200,
+      noteDeliveredChars: 200,
+      noteTruncated: true,
+    });
+  });
+
   it('contextText 被单调用预算截断：交付长度 < 原始长度，truncated=true', async () => {
     // coverageContext（TOC/结构说明）不受 assembleDeliveryContexts 自身预算约束——长得
     // 离谱时只能靠 enforceCallBudget 兜底截断，这是它唯一真正生效的场景（见 toolExecutor.ts
@@ -1908,8 +1946,9 @@ describe('executeSearchTurn · researcher_delivery 打点（P1-3a）', () => {
   it('snippet 被末位候选清空：该候选 snippetTruncated=true，交付长度归零', async () => {
     const session = await seedSession('rs-delivery-3', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     contentRawMock.getContentRawText.mockResolvedValue('<p>' + '文'.repeat(5000) + '</p>');
+    // 4 × 2000 = 8000 > 单调用上限，末位候选被清空
     const deps = makeDeps({
-      bookResultsByQuery: { q1: [longSnippetHit('c1'), longSnippetHit('c2'), longSnippetHit('c3')] },
+      bookResultsByQuery: { q1: ['c1', 'c2', 'c3', 'c4'].map(longSnippetHit) },
     });
 
     await executeSearchTurn(
@@ -1918,9 +1957,9 @@ describe('executeSearchTurn · researcher_delivery 打点（P1-3a）', () => {
     );
 
     const [, , info] = traceSpies.traceV2ResearcherDelivery.mock.calls[0];
-    expect(info.candidates[2].snippetTruncated).toBe(true);
-    expect(info.candidates[2].snippetDeliveredChars).toBe(0);
-    expect(info.candidates[2].snippetOriginalChars).toBe(TRANSCRIPT_RESULT_MAX_CHARS);
+    expect(info.candidates[3].snippetTruncated).toBe(true);
+    expect(info.candidates[3].snippetDeliveredChars).toBe(0);
+    expect(info.candidates[3].snippetOriginalChars).toBe(TRANSCRIPT_RESULT_MAX_CHARS);
     expect(info.candidates[0].snippetTruncated).toBe(false);
   });
 });

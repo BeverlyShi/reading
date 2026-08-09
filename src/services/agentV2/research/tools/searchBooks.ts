@@ -63,12 +63,49 @@ export interface BookSearchInput {
 }
 
 /**
- * 摘要用的片段长度。督导不止判相关性，还要判问题是否已解决——200 字曾把关键句切在
- * chunk 中段截掉，导致督导永远看不到能回答问题的那句话、逐轮换措辞重搜也无济于事
- * （见「研究环督导空转与证据边界直出」方案）。800 覆盖绝大多数段落 chunk（chunk 上限
- * 1500 字），且单轮 payload 上界可控：6 命中 × 800 字 ≈ 5k token/动作。
+ * 逐名次的摘录预算（下标即交付名次，超出长度按末位值兜底）。
+ *
+ * 改动前是全名次统一 `slice(0, 800)` 的盲切。真实事故：命中 chunk 全长 989 字，定义句在
+ * 第 599 字、症状句在第 718 字，800 那一刀正好把症状句切成半句（`difficulty fal`），
+ * 模型据此认定证据不完整，又空转了三轮。为省 189 字丢掉答案是纯亏——书的行文习惯是
+ * 先铺垫后给结论，结论天然落在段尾，正是被切的位置。
+ *
+ * 名次靠前给得更多（更可能是答案所在），但靠后的**不低于改动前的 800**：真实 trace 里
+ * 标准答案出现在交付第 4 名的候选里（锚点落在第 539/739 字），把尾部候选压缩成短摘要会
+ * 直接切掉它。只有在模型能按需展开候选全文（尚未实现）之后，才谈得上压缩尾部。
  */
-const SNIPPET_CHARS = 800;
+const SNIPPET_BUDGET_BY_RANK = [1400, 1000, 1000, 900, 900, 900];
+
+/**
+ * 回退到句子边界的最低保留比例。刻意设得很高（宁可切在句中，也不要为了「切得好看」
+ * 丢掉整句内容）——引文验真读的是 sourceFacts.text 全文（见 quoteVerification.ts），
+ * 摘录切在句中不影响引用合法性；而回退过头会丢掉真正的答案句：上面那个 989 字的
+ * chunk，若回退到 800 以内的上一个句号，会把第 739 字的症状句整句切掉，比硬切更糟。
+ */
+const SENTENCE_BACKOFF_MIN_RATIO = 0.9;
+
+function snippetBudgetForRank(rank: number): number {
+  return SNIPPET_BUDGET_BY_RANK[Math.min(rank, SNIPPET_BUDGET_BY_RANK.length - 1)];
+}
+
+/**
+ * 按名次生成候选摘录：短 chunk 整段给；超预算时硬切到预算，再仅在代价很小时回退到最近的
+ * 句子边界。纯函数，导出供单测直接驱动。
+ */
+export function excerptForRank(text: string, rank: number): string {
+  const budget = snippetBudgetForRank(rank);
+  if (text.length <= budget) return text;
+  const hard = sliceByCodePoints(text, budget);
+  const floor = Math.floor(budget * SENTENCE_BACKOFF_MIN_RATIO);
+  // 每次新建正则，避免模块级 /g 正则的 lastIndex 在调用间残留。
+  const sentenceEnd = /[.!?。！？…]["'”’)\]]*/g;
+  let cut = -1;
+  for (let m = sentenceEnd.exec(hard); m; m = sentenceEnd.exec(hard)) {
+    const end = m.index + m[0].length;
+    if (end >= floor) cut = end;
+  }
+  return cut > 0 ? hard.slice(0, cut) : hard;
+}
 
 /**
  * action.targetRefs 把检索收窄到指定资源。章节 ref 归到所属书——语义检索的粒度是书，
@@ -97,16 +134,22 @@ function toResult(
   hit: SemanticSearchHit,
   action: SearchAction,
   bookTitles: Map<string, string>,
+  rank: number,
 ): NormalizedSearchResult {
   const { chunk } = hit;
   const bookTitle = bookTitles.get(chunk.bookId) ?? chunk.bookId;
+  const snippet = excerptForRank(chunk.text, rank);
+  const contextNote = chunk.contextText
+    ? sliceByCodePoints(chunk.contextText, NOTE_MAX_CHARS_PER_CANDIDATE)
+    : undefined;
   return {
     resultRef: bookResultRef(chunk.bookId, chunk.id),
     actionId: action.actionId,
     questionId: action.questionId,
     source: 'book',
     title: hit.chapterTitle ? `${bookTitle} · ${hit.chapterTitle}` : bookTitle,
-    snippet: chunk.text.slice(0, SNIPPET_CHARS),
+    snippet,
+    snippetSourceChars: chunk.text.length,
     // 缺 cfiStart 的 chunk 拼不出合法 BookEvidence.locator，只能供判断不能当证据
     citable: Boolean(chunk.cfiStart),
     book: {
@@ -119,10 +162,9 @@ function toResult(
       ...(chunk.cfiEnd ? { cfiEnd: chunk.cfiEnd } : {}),
       // P0-3B：Contextual Retrieval 注释（BEV-368 §8.4）。截断在协议边界完成，不把裁剪
       // 责任留给下游各消费点各判一次。
-      ...(chunk.contextText
-        ? { contextNote: sliceByCodePoints(chunk.contextText, NOTE_MAX_CHARS_PER_CANDIDATE) }
-        : {}),
+      ...(contextNote ? { contextNote } : {}),
     },
+    ...(chunk.contextText ? { contextNoteSourceChars: chunk.contextText.length } : {}),
     ...(hit.directRead ? { directRead: true } : {}),
     sourceCoverage: {
       sourceRef: action.targetRefs?.find(ref => {
@@ -184,7 +226,9 @@ export async function searchBooks(
   const seen = new Set<string>();
   const results: NormalizedSearchResult[] = [];
   for (const hit of hits) {
-    const result = toResult(hit, input.action, input.bookTitles);
+    // 名次取「去重后的交付序号」而不是 hits 下标：模型看到的是 results 的顺序，摘录预算
+    // 必须按同一把尺子分配，否则跨书重复命中会让后面的候选凭空少拿额度。
+    const result = toResult(hit, input.action, input.bookTitles, results.length);
     if (seen.has(result.resultRef)) continue;
     seen.add(result.resultRef);
     results.push(result);

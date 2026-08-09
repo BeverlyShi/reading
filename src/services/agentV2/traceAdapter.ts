@@ -209,10 +209,13 @@ export interface ResearcherDeliveryTraceInfo {
   candidates: Array<{
     alias: string;
     snippetOriginalChars: number;
+    /** 检索工具从来源正文截出的摘录长度，可与 original/delivered 分层对比。 */
+    snippetExcerptChars?: number;
     snippetDeliveredChars: number;
     snippetTruncated: boolean;
     /** P0-3B（BEV-368 §8.4）：只在该候选原本带 contextNote 时才出现，口径同 contextText 三件套 */
     noteOriginalChars?: number;
+    noteExcerptChars?: number;
     noteDeliveredChars?: number;
     noteTruncated?: boolean;
   }>;

@@ -99,5 +99,21 @@ export const NOTE_TOTAL_BUDGET_CHARS = 1200;
  *
  * 必须 > TOTAL_DELIVERY_BUDGET_CHARS（deliveryContext.ts）：交付层预算先于本上限生效，
  * 两者相等或倒挂会让 contextText 一进来就被这里截一刀。
+ *
+ * 4000 → 7000（候选交付修复）：4000 这个数与「6 命中 × (snippet + note)」的账**从来就
+ * 对不上**，enforceCallBudget 每次都要从末位清起，实测 102 次书内检索里 99 次的结果完全
+ * 一致——6 条 note 全清、末 2 条候选 snippet 全清。也就是说 BOOK_SEARCH_TOP_K=6 在交付层
+ * 实际恒等于 4，而 contextNote 生成了、查库了、100% 没到过模型眼前。
+ *
+ * 新账（逐名次预算见 tools/searchBooks.ts SNIPPET_BUDGET_BY_RANK）：
+ *   snippet 上界 1400+1000+1000+900+900+900 = 6100
+ *   note      6 × 200                        = 1200
+ *   contextText 保底席位                      =  800
+ * 合计上界 8100，仍超 7000，故有 contextText 保底时 note 依旧会先让位——
+ * 但 6 条候选的正文一条都不会再被清掉。
+ * 想让 note 也活下来需要约 7400，那属于「note 到底要不要留」的单独决策，不在本次范围内。
+ *
+ * 代价：单条 tool_result 的模型可见文本上界从 4000 涨到 7000 字符（约 1300 → 2300 token）。
+ * 这是本次修复唯一的成本项，要调小就动这里和 SNIPPET_BUDGET_BY_RANK 两处。
  */
-export const TRANSCRIPT_CALL_MAX_CHARS = 4000;
+export const TRANSCRIPT_CALL_MAX_CHARS = 7000;

@@ -179,6 +179,11 @@ export interface NormalizedSearchResult {
   title: string;
   snippet: string;
   /**
+   * 工具摘录前的来源正文长度；缺省兼容旧 raw_result。只用于交付 trace
+   * 区分「来源 → 摘录」和「摘录 → 模型交付」两层截断，不进模型可见结果。
+   */
+  snippetSourceChars?: number;
+  /**
    * 能否作为证据登记。BookEvidence.locator.cfiStart 是必填项，而 ParagraphChunk.cfiStart
    * 允许为 null——这类命中标 false，仍进模型视野供判断，但不得被引用为出处
    * （引用晋升时按候选的 citable 资格拦下，见 research/citationPromotion.ts）。
@@ -186,6 +191,8 @@ export interface NormalizedSearchResult {
   citable: boolean;
   book?: NormalizedBookResult;
   web?: NormalizedWebResult;
+  /** contextNote 被摘录前的来源长度；用途与 snippetSourceChars 相同。 */
+  contextNoteSourceChars?: number;
   /**
    * BEV-377 短文档直读命中：整书全部 chunk 已一次性返回，非按相关性排序的检索结果。
    * 供 toolExecutor 判断"本次命中是否全部来自直读"，据此决定要不要提示模型

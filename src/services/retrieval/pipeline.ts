@@ -92,6 +92,60 @@ function emitPipelineTrace(opts: SearchOpts | undefined, trace: RetrievalPipelin
   opts?.onPipelineTrace?.(trace);
 }
 
+/** 降级兜底里留给 BM25 最优命中的末位席位数。 */
+const BM25_SEATS = 1;
+
+type DegradedFallbackMode = 'single' | 'cross';
+
+/**
+ * 精排不可用时的兜底排序。
+ *
+ * 改动前这里直接返回 RRF 融合序（`hits.slice(0, topK)`），与日志里那句「降级回纯 cosine」
+ * 名实不符：`hits` 自始至终是按 fusedRank 组装的，从没按 cosine 排过。这不只是措辞问题——
+ * 双路结构下 RRF 对单路高置信候选有系统性压制（`1/(k+rank+1)` 累加，k=60、每路取 20 时，
+ * 任何双路命中恒排在任何单路命中之前，见 rrf.ts），所以精排一旦降级，向量第一名可能根本
+ * 进不了前 topK。真实 trace 里出现过：标准答案所在 chunk 是向量第 1，融合序第 13，topK=6
+ * 时整条丢失，而返回的 6 条恰好是精排判定第 14~23 名的那批。
+ *
+ * 兜底规则：向量优先，topK > 1 时给 BM25 最优命中留一席。BM25 最优项即使同时
+ * 是 vector hit 也必须参与；去重后从向量序、BM25 序和融合序依次补齐。跨书模式
+ * 不比较每本书内部的 vectorRank，而用全局可比的 cosine score。
+ */
+export function orderForDegradedFallback(
+  hits: RetrievalHit[],
+  topK: number,
+  mode: DegradedFallbackMode = 'single',
+): RetrievalHit[] {
+  if (hits.length <= 1 || topK <= 0) return hits;
+  const vectorSeats = topK > BM25_SEATS ? topK - BM25_SEATS : topK;
+  const byVector = hits
+    .filter((h) => h.vectorRank !== undefined)
+    .sort((a, b) => mode === 'cross'
+      ? b.score - a.score || (a.vectorRank as number) - (b.vectorRank as number)
+      : (a.vectorRank as number) - (b.vectorRank as number));
+  const byBm25 = hits
+    .filter((h) => h.bm25Rank !== undefined)
+    .sort((a, b) => mode === 'cross'
+      ? (b.bm25Score ?? -Infinity) - (a.bm25Score ?? -Infinity)
+        || (a.bm25Rank as number) - (b.bm25Rank as number)
+      : (a.bm25Rank as number) - (b.bm25Rank as number));
+
+  const picked: RetrievalHit[] = [];
+  const taken = new Set<RetrievalHit>();
+  const take = (h: RetrievalHit): void => {
+    if (taken.has(h)) return;
+    taken.add(h);
+    picked.push(h);
+  };
+  byVector.slice(0, vectorSeats).forEach(take);
+  if (topK > 1) byBm25.slice(0, BM25_SEATS).forEach(take);
+  byVector.forEach(take);
+  byBm25.forEach(take);
+  // 两路候选都不足时再按融合序补齐；同一个循环顺带把剩余候选接在后面。
+  hits.forEach(take);
+  return picked;
+}
+
 /**
  * 单书检索：短文档直读分流 + 向量/BM25 混合召回（RRF）+ 可选精排。
  * 无 query / 检索链路任一环节失败（无凭证、网络错、书未向量化）时返回空数组，
@@ -223,7 +277,7 @@ export async function searchSimilarChunksCore(
           hits.sort((a, b) => (b.rerankScore ?? 0) - (a.rerankScore ?? 0));
           return hits.slice(0, topK);
         }
-        // 精排返回但长度不匹配/全零分：视为降级，走下方统一的降级 trace + 融合序兜底。
+        // 精排返回但长度不匹配/全零分：视为降级，走下方统一的降级 trace + 向量优先兜底。
         emitPipelineTrace(opts, {
           naturalQuery: text,
           lexicalQueries,
@@ -235,9 +289,9 @@ export async function searchSimilarChunksCore(
           pool: buildPoolTrace(hits),
           poolTotal: fused.length,
         });
-        return hits.slice(0, topK);
+        return orderForDegradedFallback(hits, topK).slice(0, topK);
       } catch (e) {
-        console.warn('[retrieval] 精排失败，降级回纯 cosine:', e);
+        console.warn('[retrieval] 精排失败，降级回向量名次优先:', e);
         emitPipelineTrace(opts, {
           naturalQuery: text,
           lexicalQueries,
@@ -249,7 +303,7 @@ export async function searchSimilarChunksCore(
           pool: buildPoolTrace(hits),
           poolTotal: fused.length,
         });
-        return hits.slice(0, topK);
+        return orderForDegradedFallback(hits, topK).slice(0, topK);
       }
     }
 
@@ -502,9 +556,9 @@ export async function searchAcrossBooksCore(
           pool: [...buildPoolTrace(hits), ...directHits.map((h) => toPoolTraceHit(h))].slice(0, POOL_TRACE_LIMIT),
           poolTotal: flat.length + directHits.length,
         });
-        return [...hits, ...directHits];
+        return [...orderForDegradedFallback(hits, kPerBook, 'cross'), ...directHits];
       } catch (e) {
-        console.warn('[retrieval] 跨书精排失败，降级回纯 cosine:', e);
+        console.warn('[retrieval] 跨书精排失败，降级回向量名次优先:', e);
         emitPipelineTrace(opts, {
           naturalQuery: text,
           lexicalQueries,
@@ -516,9 +570,8 @@ export async function searchAcrossBooksCore(
           pool: [...buildPoolTrace(hits), ...directHits.map((h) => toPoolTraceHit(h))].slice(0, POOL_TRACE_LIMIT),
           poolTotal: flat.length + directHits.length,
         });
-        return [...hits, ...directHits];
+        return [...orderForDegradedFallback(hits, kPerBook, 'cross'), ...directHits];
       }
-      // 精排失败/降级：直接返回 cosine 排序的结果（已在上面排序）
     }
 
     emitPipelineTrace(opts, {

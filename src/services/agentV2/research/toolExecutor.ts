@@ -800,35 +800,48 @@ function enforceCallBudget(result: SearchToolResult): void {
 }
 
 /**
- * P1-3a：enforceCallBudget 会原地截断 candidates[].snippet / contextText，截断前先拍一张
- * 长度快照，截断后与之比对即可得出「原始/交付长度、是否被截断」，不需要额外记正文。
+ * P1-3a：同时记住 raw result 的来源长度与 enforceCallBudget 前的摘录长度，
+ * 区分「来源 → 摘录」和「摘录 → 模型交付」两层截断，只记长度而不复制正文。
  */
-function snapshotDeliverySizes(result: SearchToolResult): {
-  snippetChars: number[];
-  noteChars: Array<number | undefined>;
+function snapshotDeliverySizes(result: SearchToolResult, raw?: NormalizedSearchResult[]): {
+  snippetSourceChars: number[];
+  snippetExcerptChars: number[];
+  noteSourceChars: Array<number | undefined>;
+  noteExcerptChars: Array<number | undefined>;
   contextTextChars?: number;
 } {
   return {
-    snippetChars: result.candidates.map(c => c.snippet.length),
-    // P0-3B：note 原始长度快照，undefined=该候选本就没有 note（区别于「有 note 但被清空」）
-    noteChars: result.candidates.map(c => c.contextNote?.length),
+    snippetSourceChars: result.candidates.map((c, i) => raw?.[i]?.snippetSourceChars ?? c.snippet.length),
+    snippetExcerptChars: result.candidates.map(c => c.snippet.length),
+    // undefined=该候选本就没有 note（区别于「有 note 但被清空」）。
+    noteSourceChars: result.candidates.map((c, i) => raw?.[i]?.contextNoteSourceChars ?? c.contextNote?.length),
+    noteExcerptChars: result.candidates.map(c => c.contextNote?.length),
     contextTextChars: result.contextText?.length,
   };
 }
 
 function deliveryTraceInfoFor(
   result: SearchToolResult,
-  before: { snippetChars: number[]; noteChars: Array<number | undefined>; contextTextChars?: number },
+  before: {
+    snippetSourceChars: number[];
+    snippetExcerptChars: number[];
+    noteSourceChars: Array<number | undefined>;
+    noteExcerptChars: Array<number | undefined>;
+    contextTextChars?: number;
+  },
 ) {
   const contextTextDeliveredChars = result.contextText?.length ?? 0;
   return {
     toolUseId: result.toolUseId,
     candidates: result.candidates.map((c, i) => {
-      const originalChars = before.snippetChars[i] ?? c.snippet.length;
-      const noteOriginalChars = before.noteChars[i];
+      const originalChars = before.snippetSourceChars[i] ?? c.snippet.length;
+      const excerptChars = before.snippetExcerptChars[i] ?? c.snippet.length;
+      const noteOriginalChars = before.noteSourceChars[i];
+      const noteExcerptChars = before.noteExcerptChars[i];
       return {
         alias: c.alias,
         snippetOriginalChars: originalChars,
+        snippetExcerptChars: excerptChars,
         snippetDeliveredChars: c.snippet.length,
         snippetTruncated: c.snippet.length < originalChars,
         // P0-3B：trace 记录 note 原始/交付长度与截断标志——只在该候选原本就带 note 时才写，
@@ -836,6 +849,7 @@ function deliveryTraceInfoFor(
         ...(noteOriginalChars !== undefined
           ? {
               noteOriginalChars,
+              noteExcerptChars: noteExcerptChars ?? 0,
               noteDeliveredChars: c.contextNote?.length ?? 0,
               noteTruncated: (c.contextNote?.length ?? 0) < noteOriginalChars,
             }
@@ -1209,14 +1223,14 @@ export async function executeSearchTurn(
   // ── 阶段 2.5：交付层上下文按 call 序顺序装配（见 assembleDeliveryContexts 头注释）──
   await assembleDeliveryContexts(results, turnState);
 
-  for (const result of results) {
+  for (const [index, result] of results.entries()) {
     if (!result) continue;
     // BEV-386 层 2：会话级事实，本轮全部结果（含拒绝/失败）一视同仁附带，供 loopMessages.ts
     // 渲染 searchAvailability/pageReadAvailability 时叠加进「是否 closure_required」的判定，
     // 不再只看预算余量——拒绝消息与 availability 不得自相矛盾。
     if (sourcesExhausted) result.sourcesExhausted = true;
     if (pageReadPermanentlyUnavailable) result.pageReadPermanentlyUnavailable = true;
-    const before = snapshotDeliverySizes(result);
+    const before = snapshotDeliverySizes(result, turnState.deliveryPending.get(index)?.raw);
     enforceCallBudget(result);
     if (result.status === 'ok' && (result.candidates.length > 0 || result.contextText !== undefined)) {
       traceV2ResearcherDelivery(researchSessionId, turnIndex, deliveryTraceInfoFor(result, before));
