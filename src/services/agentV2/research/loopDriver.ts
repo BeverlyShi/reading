@@ -5,6 +5,11 @@
  * 模型调用+归一在 loopTurn.ts（callResearcherTurn），消息组装/结果渲染在 loopMessages.ts，
  * 依赖形状在 loopTypes.ts——本文件只剩 run()/resume()/cancel() 与主循环编排本身。
  *
+ * 阶段 1（方案 §五-阶段1 第 5-6 项）起，本文件是 Research Agent Runtime 的 facade：状态迁移
+ * 决策全部来自 research/researchAgentPolicy.ts 的纯函数，Policy 的输入由 research/loopPhases.ts
+ * 从持久化事实构造，本文件只负责 IO 与执行。主循环的相位划分见下方「Research Agent Runtime」
+ * 分节注释。
+ *
  * 幂等锚点：每轮模型调用套 runIdempotentOperation，operationId 用 `researcher:<sessionId>:
  * <turnIndex>` 前缀区分（自身已保证跨轮唯一，不依赖 phase 字段做区分），phase 复用既有的
  * 'research'（AgentPhase 是关闭的四元 union，新增字面量会牵连 protocol/shared.ts 等清单外
@@ -26,7 +31,9 @@ import {
   assertResearcherAssistantTurn,
   assertSubmitAnswerArgs,
   type CitationQuote,
+  type ResearchBudgetState,
   type ResearchSessionV2,
+  type ResearcherAssistantTurn,
   type ResearcherLoopOutcome,
   type SearchCandidateRecord,
   type TaskContract,
@@ -72,6 +79,27 @@ import {
   type ResumeLoopInput,
   type RunLoopInput,
 } from './loopTypes';
+import {
+  decidePrecheck,
+  routeAfterAssessment,
+  type PolicyAssessment,
+  type ResearchExit,
+  type ResearchLoopSnapshot,
+} from './researchAgentPolicy';
+import {
+  blockedReasonCodeForStopReason,
+  guardDimensionForStopReason,
+  type GuardClosureDimension,
+  type ResearchStopReason,
+} from './researchStopReason';
+import {
+  buildLoopSnapshot,
+  forcedClosureDimensionOf,
+  guardDecisionOf,
+  policyAssessmentOf,
+  revisionIdForSourceTurn,
+  type GuardDecision,
+} from './loopPhases';
 
 export type {
   LoopGuard,
@@ -286,26 +314,6 @@ function eligibleForcedSubmitCandidates(candidates: SearchCandidateRecord[]): Se
   );
 }
 
-/**
- * 这一轮是否处于强制收口状态——从持久化事实判定，不重算 guard。
- *
- * markForcedClosure（persistence/registrySessionStore.ts）在 forced 轮的模型调用**之前**就把
- * `forced_closure:<dimension>` 写进 termination_reason（会话仍 active），所以这个标记是「这一轮
- * 是否 forced」的第一手事实；且预算维度单调、no_progress 在全拒轮下也不会解除，一旦触发后续轮
- * 恒 forced。
- *
- * 两处调用方：resume() 的补执行分支据此判定——重算 guard 会失真，补执行时 assistant 行已
- * 落库、turnCount 已 +1，与原判定时点的口径对不上；mainLoop 主循环每轮顶部也据此读出
- * alreadyForced，作为 guard 判定之外的第二个 forced 来源（见 mainLoop 内注释）。
- *
- * 与 answerActorsV2.ts 的 forcedClosureOf 同口径（同一前缀约定的两个读取方）。不强行共享代码：
- * 那边是作答闸门读「研究期间是否发生过强制收口」，这边是研究环读「当前轮是否 forced」，两者
- * 语义与依赖方向都不同，各自就地判定比引入跨模块依赖更清晰。
- */
-function forcedClosureMarked(session: ResearchSessionV2): boolean {
-  return (session.terminationReason ?? '').startsWith('forced_closure:');
-}
-
 function buildSystemForcedAnswerDraft(candidates: SearchCandidateRecord[]): string {
   const lines = [SYSTEM_FORCED_SUBMIT_PREAMBLE];
   for (const candidate of candidates) {
@@ -427,7 +435,448 @@ function assertSufficiencyGateOperationOutput(value: unknown): asserts value is 
   );
 }
 
-// ── 主循环：guard → 组装 messages → 幂等模型调用 → landTurn ─────────────────
+// ── Research Agent Runtime：precheck / acquire / assess / recover / exit ────
+//
+// 方案 §3.2 的 Runtime 分层在阶段 1 的落地形态：本文件只做 IO（读持久化事实、执行动作、
+// 落库），「下一步去哪」全部来自 research/researchAgentPolicy.ts 的纯函数——mainLoop 不再
+// 自带「是否继续 / 是否收口」的条件推理，Policy 的输入由 research/loopPhases.ts 构造。
+//
+// 每轮的固定顺序（§3.1 状态迁移优先级）：
+//   readTurnFacts   取齐本轮全部持久化事实（含 guard 裁决）
+//   planTurn        PRECHECK →（必要时）ASSESS → 按 Policy 路由得出本轮计划
+//   mainLoop        执行计划：ACQUIRE（代码合成的检索轮 / 交回 Researcher）或 EXIT；
+//                   RECOVER 覆盖协议失败与收口失败两条降级边
+//
+// 与阶段 0 的唯一行为差异（§五-阶段1 第 5 项、§3.12 故障矩阵第一行）：最后一批新证据产生
+// 之后，即使 guard 判定预算/来源耗尽，也必须先执行（或从 operation 恢复）一次 Gate 评估，
+// 再按评估结果收口——充分则走正常提交路径（complete），不足才是强制收口的 partial。
+
+/** 每轮开始时一次性读齐的持久化事实。Policy 只吃它派生出的快照，不自己查库。 */
+interface TurnFacts {
+  /** = budget.turnCount：已跑完的轮数，同时是本轮的 turnIndex */
+  turnIndex: number;
+  budget: ResearchBudgetState;
+  guard: GuardDecision;
+  /** 会话上已落的 `forced_closure:<dimension>` 标记（见 loopPhases.forcedClosureDimensionOf） */
+  forcedClosure?: GuardClosureDimension;
+  allSourcesExhausted: boolean;
+  citableCount: number;
+  transcript: TranscriptEntry[];
+  /** 阶段 2 替换点：最近一批新证据的身份（latestCompletedSearchTurn → EvidenceRevision） */
+  sourceTurn?: number;
+}
+
+/**
+ * 本轮要问 Researcher 的形态，与 Policy 的目标状态一一对应：
+ * - ACQUIRE_EVIDENCE：常规研究轮，全工具面自主取证；
+ * - PACKAGE_COMPLETE：Gate 判足，收窄到 submit_answer 并附 handoff（阶段 4 由 Compose 接管）；
+ * - PACKAGE_PARTIAL：强制收口轮，收窄到带收口措辞的 submit_answer。
+ *
+ * `closure` 为真表示本轮已被判定必须收口：工具调用一律被 landTurn 拒为 research_closure_only，
+ * 并接通 P0-1 的系统代提交升级链。Gate 判足时同样保留这条链路（closure 可与 PACKAGE_COMPLETE
+ * 并存）——预算已经耗尽，模型若不服从，循环必须有终点。
+ */
+type ResearcherTurnPlan =
+  | { state: 'ACQUIRE_EVIDENCE' }
+  | { state: 'PACKAGE_COMPLETE'; handoff: string; closure?: GuardClosureDimension }
+  | { state: 'PACKAGE_PARTIAL'; closure: GuardClosureDimension };
+
+type TurnPlan =
+  | { kind: 'exit'; outcome: ResearcherLoopOutcome }
+  /** Gate 的下一批取证意图已被确定性映射成工具调用：本轮由代码直接落地，不问模型 */
+  | { kind: 'acquire'; calls: TranscriptToolCall[] }
+  | { kind: 'ask_researcher'; researcher: ResearcherTurnPlan };
+
+function closureOf(plan: ResearcherTurnPlan): GuardClosureDimension | undefined {
+  return plan.state === 'ACQUIRE_EVIDENCE' ? undefined : plan.closure;
+}
+
+/** 「一条 citable 候选都没有」的 blocked 文案，与 loopGuard 的同类判定分工见该文件头注释。 */
+const NO_USABLE_EVIDENCE_MESSAGE = '本次研究未能取回任何可引用的材料，无法提交答案。';
+
+async function readTurnFacts(ctx: LoopCtx, session: ResearchSessionV2): Promise<TurnFacts> {
+  const { deps } = ctx;
+  const researchSessionId = session.researchSessionId;
+
+  const budget = await deps.registry.deriveBudgetState(researchSessionId);
+  const guard = guardDecisionOf(await deps.guard.check({
+    researchSessionId,
+    turnCount: budget.turnCount,
+    budget,
+    evidenceGoal: session.contract.evidenceGoal,
+    complexity: session.contract.complexity,
+  }));
+  // forced_closure 标记在模型调用前落库；同一进程靠局部 session，崩溃恢复时由 resume()
+  // 重新读取该持久化事实，口径一致。
+  const forcedClosure = forcedClosureDimensionOf(session);
+
+  // BEV-386「动作空间坍缩」：guard 未判死时，代码另行判定「继续检索是否必然只换来
+  // source_exhausted 拒绝」——书内 scope 全部来源已耗尽 + book_only（search_web 恒被
+  // source_forbidden 挡死）时，动作空间已经坍缩到只剩 submit_answer，不必再问模型该不该
+  // 继续搜。判定与检索七道闸第 4 道闸同源（见 tools/toolGate.ts allSourcesExhausted 头
+  // 注释），只做这一种可完全确定的保守情形；拿不准（非 book_only / 混合 scope）一律不
+  // 触发，交给 guard 兜底。每轮重新判定（不缓存），这也是为什么不需要给 turn 0 seed 轮
+  // 单独写代码：run() 落完种子轮后调用 mainLoop，第一次迭代天然就会走到这里。
+  // 会话已标记 forced 时跳过：再判坍缩只会用 sources_exhausted 覆盖掉原始收口归因
+  // （markForcedClosure 是无条件 SET）。
+  const collapsed = guard.policy.kind === 'continue' && !forcedClosure
+    ? allSourcesExhausted(
+        session.contract,
+        session.contract.sourceConstraint.mode === 'book_only'
+          ? await deps.registry.completedSourceRefs?.(researchSessionId) ?? new Set<string>()
+          : new Set<string>(),
+      )
+    : false;
+
+  const citable = await deps.registry.citableCandidatesForSession(researchSessionId);
+  const transcript = await deps.transcript.loadTranscript(researchSessionId);
+  const sourceTurn = latestCompletedSearchTurn(transcript);
+
+  return {
+    turnIndex: budget.turnCount,
+    budget,
+    guard,
+    ...(forcedClosure ? { forcedClosure } : {}),
+    allSourcesExhausted: collapsed,
+    citableCount: citable.length,
+    transcript,
+    ...(sourceTurn !== undefined ? { sourceTurn } : {}),
+  };
+}
+
+/**
+ * 事实 → Policy 输入快照。`revision` 为 false 表示「本阶段拿不到可路由的 revision 事实」：
+ * Gate 未装配 / checkpoint 跳过 / 判定降级时按无 revision 处理（等价于阶段 0 的 fail-open），
+ * 否则 PRECHECK 会反复要求评估一批永远评估不了的证据。
+ */
+function snapshotOf(
+  facts: TurnFacts,
+  options: { revision: boolean; assessment?: PolicyAssessment },
+): ResearchLoopSnapshot {
+  return buildLoopSnapshot({
+    guard: facts.guard.policy,
+    ...(facts.forcedClosure ? { forcedClosure: facts.forcedClosure } : {}),
+    allSourcesExhausted: facts.allSourcesExhausted,
+    hasCitableEvidence: facts.citableCount > 0,
+    ...(options.revision && facts.sourceTurn !== undefined
+      ? { latestRevisionId: revisionIdForSourceTurn(facts.sourceTurn) }
+      : {}),
+    ...(options.assessment ? { latestAssessment: options.assessment } : {}),
+    transcript: facts.transcript,
+    turnCount: facts.budget.turnCount,
+  });
+}
+
+// ── ASSESS_EVIDENCE ────────────────────────────────────────────────────────
+
+type AssessOutcome =
+  | {
+      kind: 'assessed';
+      assessment: PolicyAssessment;
+      checkpoint: SufficiencyCheckpoint;
+      result: SufficiencyGateResult;
+    }
+  /** Gate 未装配 / checkpoint 不成立 / 判定失败降级——研究不阻断，回到无 revision 的原判定 */
+  | { kind: 'unavailable' }
+  | { kind: 'cancelled' };
+
+/**
+ * 对最近一批新证据执行（或从 operation 恢复）一次 Gate 评估。幂等键仍是
+ * `sufficiency_gate:<会话>:<sourceTurn>`：同一批证据跨轮、跨进程只问一次判官，恢复时命中缓存
+ * 直接返回，不伪造第二条 Trace（§3.9）。
+ */
+async function assessEvidence(
+  ctx: LoopCtx,
+  session: ResearchSessionV2,
+  facts: TurnFacts,
+): Promise<AssessOutcome> {
+  const { deps, signal, task } = ctx;
+  const researchSessionId = session.researchSessionId;
+  const sourceTurn = facts.sourceTurn;
+  if (!deps.sufficiencyGate || sourceTurn === undefined) return { kind: 'unavailable' };
+
+  try {
+    const gateOperationId = `sufficiency_gate:${researchSessionId}:${sourceTurn}`;
+    const gateOutput = await runIdempotentOperation({
+      repository: deps.repository,
+      task,
+      phase: 'research',
+      operationId: gateOperationId,
+      attempt: 0,
+      recover: true,
+      now: deps.now,
+      execute: async (): Promise<SufficiencyGateOperationOutput> => {
+        const currentTranscript = await deps.transcript.loadTranscript(researchSessionId);
+        const checkpoint = await deriveSufficiencyCheckpoint({
+          session,
+          transcript: currentTranscript,
+          sourceTurn,
+          registry: deps.registry,
+        });
+        if (!checkpoint) return { kind: 'skipped' };
+        const judged = await deps.sufficiencyGate!.judge(checkpoint.input, signal);
+        const result = parseSufficiencyGateResult(
+          judged,
+          checkpoint.input,
+          checkpoint.currentQueriesByGap,
+        );
+        const action = result.verdict === 'sufficient'
+          ? 'submit_answer_only'
+          : searchCallsFromNextQueries(checkpoint, result)
+            ? 'auto_search'
+            : 'continue_researcher';
+        traceV2SufficiencyGate(researchSessionId, {
+          operationId: gateOperationId,
+          sourceTurn,
+          ...result,
+          action,
+        });
+        return { kind: 'judged', checkpoint, result };
+      },
+      validate: assertSufficiencyGateOperationOutput,
+    });
+    if (gateOutput.kind !== 'judged') return { kind: 'unavailable' };
+    return {
+      kind: 'assessed',
+      assessment: policyAssessmentOf(
+        revisionIdForSourceTurn(sourceTurn),
+        gateOutput.checkpoint,
+        gateOutput.result,
+      ),
+      checkpoint: gateOutput.checkpoint,
+      result: gateOutput.result,
+    };
+  } catch (error) {
+    if (signal.aborted || isAbortError(error)) return { kind: 'cancelled' };
+    // Gate 是优化层：模型、协议、映射或幂等读取失败时均回到原 Researcher，不阻断研究。
+    console.warn('[agentV2] Evidence Sufficiency Gate 降级：', error);
+    return { kind: 'unavailable' };
+  }
+}
+
+// ── PRECHECK / 路由 ────────────────────────────────────────────────────────
+
+/**
+ * 本轮的收口请求维度，与 Policy 的 closureRequest 同一优先级（guard → 当轮坍缩 → 会话标记）。
+ * PACKAGE_PARTIAL 走 typed stop reason 的反向换算，这里只服务于「Gate 判足但预算已耗尽」的
+ * PACKAGE_COMPLETE——那条出口按定义不携带 stop reason。
+ */
+function closureDimensionOf(facts: TurnFacts): GuardClosureDimension | undefined {
+  if (facts.guard.policy.kind === 'force_closure') return facts.guard.policy.dimension;
+  if (facts.allSourcesExhausted) return 'sources_exhausted';
+  return facts.forcedClosure;
+}
+
+/**
+ * BLOCKED 出口：typed stop reason → 现状的落库/出口二元组。guard 自带 (reasonCode, message)
+ * 时原样透传——那对值是既有口径，本阶段不改 schema，也不该在 typed reason 往返里被抹平。
+ */
+async function exitBlocked(
+  ctx: LoopCtx,
+  session: ResearchSessionV2,
+  stopReason: ResearchStopReason,
+  origin?: { reasonCode: string; message: string },
+): Promise<ResearcherLoopOutcome> {
+  const researchSessionId = session.researchSessionId;
+  const reasonCode = origin?.reasonCode ?? blockedReasonCodeForStopReason(stopReason);
+  const message = origin?.message ?? NO_USABLE_EVIDENCE_MESSAGE;
+  await ctx.deps.registry.setSessionTermination(
+    researchSessionId,
+    'blocked',
+    encodeBlockedReason(reasonCode, message),
+  );
+  return { kind: 'blocked', reasonCode, message, retryable: false, researchSessionId };
+}
+
+/**
+ * EXIT：把 Policy 的退出矩阵落成本轮计划。BLOCKED 直接终止；PACKAGE_* 在阶段 1 仍要问一次
+ * Researcher 才能拿到 submit_answer（阶段 4 由 Compose/Packager 接管后才是真正的出口）。
+ */
+async function exitPlan(
+  ctx: LoopCtx,
+  session: ResearchSessionV2,
+  facts: TurnFacts,
+  exit: ResearchExit,
+  assessed?: Extract<AssessOutcome, { kind: 'assessed' }>,
+): Promise<TurnPlan> {
+  const { deps, task } = ctx;
+  const researchSessionId = session.researchSessionId;
+
+  if (exit.state === 'BLOCKED') {
+    return { kind: 'exit', outcome: await exitBlocked(ctx, session, exit.stopReason, facts.guard.blocked) };
+  }
+
+  if (exit.state === 'PACKAGE_COMPLETE') {
+    if (!assessed) throw new Error('loopDriver: PACKAGE_COMPLETE 缺少 Gate 评估（不应发生）');
+    const dimension = closureDimensionOf(facts);
+    return {
+      kind: 'ask_researcher',
+      researcher: {
+        state: 'PACKAGE_COMPLETE',
+        handoff: buildSufficientGateMessage(assessed.checkpoint, assessed.result),
+        // 判足即走正常提交路径：不落 forced_closure 标记、不发强制收口事件（§3.12 故障矩阵
+        // 第一行）；但预算确实已耗尽时仍保留收口约束，模型不服从时才有终点。
+        ...(dimension ? { closure: dimension } : {}),
+      },
+    };
+  }
+
+  const dimension = guardDimensionForStopReason(exit.stopReason);
+  if (!dimension) {
+    throw new Error(`loopDriver: PARTIAL 出口的终止原因没有对应 guard 维度：${exit.stopReason.kind}`);
+  }
+  // 只有 guard 当轮判定 / 当轮新检出的坍缩才重新落标记与事件。会话上已有的标记说明上一轮
+  // 已经标过：markForcedClosure 是无条件 SET，重标会用新维度覆盖掉原始收口归因。
+  if (facts.guard.policy.kind === 'force_closure' || facts.allSourcesExhausted) {
+    await deps.registry.markForcedClosure(researchSessionId, dimension);
+    const knownAliases = await deps.registry.knownAliasOrdinals?.(researchSessionId) ?? new Set<number>();
+    emitRuntimeEvent(deps.eventSink, task, {
+      type: 'research_forced_closure',
+      reason: dimension,
+      turnIndex: facts.turnIndex,
+      openGapIds: openGapIdsFromProgress(facts.transcript, knownAliases),
+      budgetSnapshot: { ...facts.budget, limits: { ...facts.budget.limits } },
+    }, deps.now);
+  }
+  return { kind: 'ask_researcher', researcher: { state: 'PACKAGE_PARTIAL', closure: dimension } };
+}
+
+/** ASSESS 之后的路由（§3.1 优先级 3-5）：Policy 给结论，这里只负责把意图变成可执行的动作。 */
+async function planAfterAssessment(
+  ctx: LoopCtx,
+  session: ResearchSessionV2,
+  facts: TurnFacts,
+  assessed: Extract<AssessOutcome, { kind: 'assessed' }>,
+): Promise<TurnPlan> {
+  const route = routeAfterAssessment(
+    assessed.assessment,
+    snapshotOf(facts, { revision: true, assessment: assessed.assessment }),
+  );
+  if (route.type === 'package') {
+    return exitPlan(ctx, session, facts, route.exit, assessed);
+  }
+  if (route.type === 'next_acquisition') {
+    // Policy 只给取证意图，能否安全变成工具调用由 Runtime 判定（gap 是否仍开放、同 gap 有无
+    // 检索模板）；映射不安全时 fail-open 回 Researcher，与阶段 0 的 continue_researcher 一致。
+    const calls = searchCallsFromNextQueries(assessed.checkpoint, assessed.result);
+    if (calls) return { kind: 'acquire', calls };
+  }
+  // resolve_action（不足但无可映射意图）与 stale（阶段 2 接通真 revision 后才可能出现）在
+  // 阶段 1 都没有 Action Resolver 可调，一律回到 Researcher 自主取证。
+  return { kind: 'ask_researcher', researcher: { state: 'ACQUIRE_EVIDENCE' } };
+}
+
+/** PRECHECK：本轮做什么，全部由 Policy 的纯函数决定；这里只按决定去取数据、执行副作用。 */
+async function planTurn(
+  ctx: LoopCtx,
+  session: ResearchSessionV2,
+  facts: TurnFacts,
+): Promise<TurnPlan> {
+  // 第一次判定故意不带 assessment：Gate 结果一律由 ASSESS 相位现取现用（含 operation 缓存
+  // 命中），「有未评估 revision 就先评估」这条优先级因此只有一处实现。
+  let decision = decidePrecheck(snapshotOf(facts, { revision: true }));
+
+  if (decision.type === 'assess_first') {
+    const assessed = await assessEvidence(ctx, session, facts);
+    if (assessed.kind === 'cancelled') {
+      return { kind: 'exit', outcome: await cancelDueToAbort(ctx.deps, session.researchSessionId) };
+    }
+    if (assessed.kind === 'assessed') return planAfterAssessment(ctx, session, facts, assessed);
+    decision = decidePrecheck(snapshotOf(facts, { revision: false }));
+  }
+
+  if (decision.type === 'close') return exitPlan(ctx, session, facts, decision.exit);
+  // 'continue'（以及降级后理论上不会再出现的 assess_first）→ 交回 Researcher 自主取证
+  return { kind: 'ask_researcher', researcher: { state: 'ACQUIRE_EVIDENCE' } };
+}
+
+// ── ACQUIRE_EVIDENCE：问 Researcher ────────────────────────────────────────
+
+function toolsFor(session: ResearchSessionV2, plan: ResearcherTurnPlan): ReturnType<typeof researchPhaseTools> {
+  switch (plan.state) {
+    case 'PACKAGE_COMPLETE':
+      return submitAnswerOnlyTools();
+    // BEV-386：forced 轮的 submit_answer 措辞按触发维度分支（sources_exhausted 专属措辞见
+    // toolDefinitions.ts 头注释），closureReasonForGuardDimension 未收录的维度（typed 化后
+    // 已不可能）回退 undefined，forcedClosureTools 据此走通用「预算耗尽」措辞。
+    case 'PACKAGE_PARTIAL':
+      return forcedClosureTools(closureReasonForGuardDimension(plan.closure));
+    case 'ACQUIRE_EVIDENCE':
+      return researchPhaseTools(session.contract.sourceConstraint.mode);
+  }
+}
+
+type ResearcherTurnResult =
+  | { kind: 'turn'; turn: ResearcherAssistantTurn }
+  /** RECOVER：协议失败已降级成系统代提交或 blocked，本轮不再有模型产出 */
+  | { kind: 'outcome'; outcome: ResearcherLoopOutcome };
+
+async function askResearcher(
+  ctx: LoopCtx,
+  session: ResearchSessionV2,
+  facts: TurnFacts,
+  plan: ResearcherTurnPlan,
+): Promise<ResearcherTurnResult> {
+  const { deps, signal, task } = ctx;
+  const researchSessionId = session.researchSessionId;
+  const turnIndex = facts.turnIndex;
+
+  try {
+    const turn = await runIdempotentOperation({
+      repository: deps.repository,
+      task,
+      phase: 'research',
+      operationId: `researcher:${researchSessionId}:${turnIndex}`,
+      attempt: 0,
+      recover: true,
+      now: deps.now,
+      execute: async () => {
+        const transcript = await deps.transcript.loadTranscript(researchSessionId);
+        const messages = assembleMessages(session, transcript);
+        if (plan.state === 'PACKAGE_COMPLETE') {
+          messages.push({ role: 'user', content: plan.handoff });
+        }
+        // F12：估算本身要扫全量 messages，先问开关再算（生产环境两个消费方都关，白扫）。
+        if (researchPromptBudgetTraceEnabled()) {
+          traceV2ResearchPromptBudget(researchSessionId, turnIndex, researchPromptBudgetOf(messages));
+        }
+        const toolChoice = plan.state === 'ACQUIRE_EVIDENCE' ? 'required' : SUBMIT_ANSWER_TOOL_CHOICE;
+        // 延迟优化第三轮：仅强制收口轮收紧 maxTokens（见 research/researcherCall.ts
+        // FORCED_CLOSURE_MAX_TOKENS 注释）；正常研究轮与判足收口轮不传，沿用默认的 4000
+        // （判足轮要写完整答案，收紧余量会截断）。
+        const maxTokens = plan.state === 'PACKAGE_PARTIAL' ? FORCED_CLOSURE_MAX_TOKENS : undefined;
+        return callResearcherTurn(
+          deps.call, messages, toolsFor(session, plan), toolChoice, signal, researchSessionId, maxTokens,
+        );
+      },
+      validate: assertResearcherAssistantTurn,
+    });
+    return { kind: 'turn', turn };
+  } catch (error) {
+    if (signal.aborted || isAbortError(error)) {
+      return { kind: 'outcome', outcome: await cancelDueToAbort(deps, researchSessionId) };
+    }
+    if (error instanceof ProtocolValidationError) {
+      // P0-1：ProtocolValidationError 带证据降级——已有 citable 候选时不白白 blocked，
+      // 系统代提交把已检索到的材料交给正常收口链路；仍为空时维持原有 blocked 行为
+      // （本轮开始后没有任何工具执行过，citableCount 与此刻的登记簿一致）。
+      if (facts.citableCount > 0) {
+        return { kind: 'outcome', outcome: await systemForcedSubmit(ctx, session, turnIndex) };
+      }
+      const stopReason: ResearchStopReason = { kind: 'protocol_repair_exhausted' };
+      return {
+        kind: 'outcome',
+        outcome: await exitBlocked(ctx, session, stopReason, {
+          reasonCode: blockedReasonCodeForStopReason(stopReason),
+          message: error.message,
+        }),
+      };
+    }
+    throw error;
+  }
+}
+
+// ── 主循环 ─────────────────────────────────────────────────────────────────
 
 async function mainLoop(
   ctx: LoopCtx,
@@ -439,232 +888,43 @@ async function mainLoop(
   for (;;) {
     if (signal.aborted) return cancelDueToAbort(deps, researchSessionId);
 
-    // forced_closure 标记在模型调用前落库；同一进程靠局部 session，崩溃恢复时由 resume()
-    // 重新读取该持久化事实，口径一致。
-    const alreadyForced = forcedClosureMarked(session);
-
-    const budget = await deps.registry.deriveBudgetState(researchSessionId);
-    const verdict = await deps.guard.check({
-      researchSessionId,
-      turnCount: budget.turnCount,
-      budget,
-      evidenceGoal: session.contract.evidenceGoal,
-      complexity: session.contract.complexity,
-    });
-    if (typeof verdict === 'object' && 'blocked' in verdict) {
-      await deps.registry.setSessionTermination(
-        researchSessionId,
-        'blocked',
-        encodeBlockedReason(verdict.blocked.reasonCode, verdict.blocked.message),
-      );
-      return {
-        kind: 'blocked',
-        reasonCode: verdict.blocked.reasonCode,
-        message: verdict.blocked.message,
-        retryable: false,
-        researchSessionId,
-      };
-    }
-    let newlyForced = false;
-    let closureDimension: string | undefined;
-    if (typeof verdict === 'object' && 'forceClosure' in verdict) {
-      newlyForced = true;
-      closureDimension = verdict.forceClosure.dimension;
-    }
-
-    // BEV-386「动作空间坍缩」：guard 未判死时，代码另行判定「继续检索是否必然只换来
-    // source_exhausted 拒绝」——书内 scope 全部来源已耗尽 + book_only（search_web 恒被
-    // source_forbidden 挡死）时，动作空间已经坍缩到只剩 submit_answer，不必再问模型该不该
-    // 继续搜。判定与检索七道闸第 4 道闸同源（见 tools/toolGate.ts allSourcesExhausted 头
-    // 注释），只做这一种可完全确定的保守情形；拿不准（非 book_only / 混合 scope）一律不
-    // 触发，交给上面的 guard 兜底。mainLoop 每轮迭代都重新判定（不缓存），这也是为什么
-    // 本次修复不需要给 turn 0 seed 轮单独写代码：run() 落完种子轮后调用 mainLoop，第一次
-    // 迭代天然就会走到这里，"turn 0 全文直读即收口"是这条通用检测的自然结果，不是另一条
-    // 独立路径。alreadyForced 时跳过：会话已经在收口状态，
-    // 再判坍缩只会用 sources_exhausted 覆盖掉原始收口归因（markForcedClosure 是无条件 SET）。
-    if (!newlyForced && !alreadyForced) {
-      const exhaustedSourceRefs = session.contract.sourceConstraint.mode === 'book_only'
-        ? await deps.registry.completedSourceRefs?.(researchSessionId) ?? new Set<string>()
-        : new Set<string>();
-      if (allSourcesExhausted(session.contract, exhaustedSourceRefs)) {
-        newlyForced = true;
-        closureDimension = 'sources_exhausted';
-      }
-    }
-
-    if (newlyForced) {
-      const citable = await deps.registry.citableCandidatesForSession(researchSessionId);
-      if (citable.length === 0) {
-        const message = '本次研究未能取回任何可引用的材料，无法提交答案。';
-        await deps.registry.setSessionTermination(
-          researchSessionId, 'blocked', encodeBlockedReason('no_usable_evidence', message),
-        );
-        return {
-          kind: 'blocked', reasonCode: 'no_usable_evidence', message, retryable: false, researchSessionId,
-        };
-      }
-      await deps.registry.markForcedClosure(researchSessionId, closureDimension as string);
-      const transcript = await deps.transcript.loadTranscript(researchSessionId);
-      const knownAliases = await deps.registry.knownAliasOrdinals?.(researchSessionId) ?? new Set<number>();
-      emitRuntimeEvent(deps.eventSink, task, {
-        type: 'research_forced_closure',
-        reason: closureDimension,
-        turnIndex: budget.turnCount,
-        openGapIds: openGapIdsFromProgress(transcript, knownAliases),
-        budgetSnapshot: { ...budget, limits: { ...budget.limits } },
-      }, deps.now);
-    }
-    const forced = newlyForced || alreadyForced;
-
-    const turnIndex = budget.turnCount;
+    const facts = await readTurnFacts(ctx, session);
+    // 墙钟从 guard 判定之后开始计：Gate 与模型调用都算进本轮耗时（同阶段 0 口径）。
     const turnStartedAt = Date.now();
+    const turnIndex = facts.turnIndex;
 
-    let sufficientGate: Extract<SufficiencyGateOperationOutput, { kind: 'judged' }> | undefined;
-    if (!forced && deps.sufficiencyGate) {
-      const transcript = await deps.transcript.loadTranscript(researchSessionId);
-      const sourceTurn = latestCompletedSearchTurn(transcript);
-      if (sourceTurn !== undefined) {
-        try {
-          const gateOperationId = `sufficiency_gate:${researchSessionId}:${sourceTurn}`;
-          const gateOutput = await runIdempotentOperation({
-            repository: deps.repository,
-            task,
-            phase: 'research',
-            operationId: gateOperationId,
-            attempt: 0,
-            recover: true,
-            now: deps.now,
-            execute: async (): Promise<SufficiencyGateOperationOutput> => {
-              const currentTranscript = await deps.transcript.loadTranscript(researchSessionId);
-              const checkpoint = await deriveSufficiencyCheckpoint({
-                session,
-                transcript: currentTranscript,
-                sourceTurn,
-                registry: deps.registry,
-              });
-              if (!checkpoint) return { kind: 'skipped' };
-              const judged = await deps.sufficiencyGate!.judge(checkpoint.input, signal);
-              const result = parseSufficiencyGateResult(
-                judged,
-                checkpoint.input,
-                checkpoint.currentQueriesByGap,
-              );
-              const action = result.verdict === 'sufficient'
-                ? 'submit_answer_only'
-                : searchCallsFromNextQueries(checkpoint, result)
-                  ? 'auto_search'
-                  : 'continue_researcher';
-              traceV2SufficiencyGate(researchSessionId, {
-                operationId: gateOperationId,
-                sourceTurn,
-                ...result,
-                action,
-              });
-              return { kind: 'judged', checkpoint, result };
-            },
-            validate: assertSufficiencyGateOperationOutput,
-          });
-          if (gateOutput.kind === 'judged') {
-            if (gateOutput.result.verdict === 'insufficient') {
-              const searchCalls = searchCallsFromNextQueries(gateOutput.checkpoint, gateOutput.result);
-              if (searchCalls) {
-                emitRuntimeEvent(deps.eventSink, task, { type: 'research_turn_started', turnIndex }, deps.now);
-                const land = await landTurn({
-                  ctx,
-                  session,
-                  turnIndex,
-                  fullToolCalls: searchCalls,
-                  workToolUseIds: new Set(searchCalls.map(call => call.toolUseId)),
-                });
-                await deps.registry.addElapsedMs(researchSessionId, Date.now() - turnStartedAt);
-                if (land.kind !== 'continue') return land;
-                continue;
-              }
-            } else {
-              sufficientGate = gateOutput;
-            }
-          }
-        } catch (error) {
-          if (signal.aborted || isAbortError(error)) return cancelDueToAbort(deps, researchSessionId);
-          // Gate 是优化层：模型、协议、映射或幂等读取失败时均回到原 Researcher，不阻断研究。
-          console.warn('[agentV2] Evidence Sufficiency Gate 降级：', error);
-        }
-      }
+    // RECOVER（收口失败边，P0-1）：会话已被判定收口、且上一轮收口轮被全拒——再问模型只会
+    // 重复支付大上下文成本，直接系统代提交，把已检索到的材料交给正常收口链路。这条短路排在
+    // PRECHECK 之前：走到「已经失败过一次收口」时，还能不能评估、还剩多少预算都不再改变结论
+    // （见上方常量/函数注释）。
+    if (closureDimensionOf(facts)
+      && consecutiveClosureFailures(facts.transcript, turnIndex) >= CONSECUTIVE_CLOSURE_FAILURE_ESCALATION_THRESHOLD) {
+      return systemForcedSubmit(ctx, session, turnIndex);
     }
 
-    // P0-1：forced 且已连续收口失败达到阈值——不再问模型，系统代提交（见上方常量/函数注释）。
-    if (forced) {
-      const priorTranscript = await deps.transcript.loadTranscript(researchSessionId);
-      if (consecutiveClosureFailures(priorTranscript, turnIndex) >= CONSECUTIVE_CLOSURE_FAILURE_ESCALATION_THRESHOLD) {
-        return systemForcedSubmit(ctx, session, turnIndex);
-      }
+    const plan = await planTurn(ctx, session, facts);
+    if (plan.kind === 'exit') return plan.outcome;
+
+    if (plan.kind === 'acquire') {
+      emitRuntimeEvent(deps.eventSink, task, { type: 'research_turn_started', turnIndex }, deps.now);
+      const land = await landTurn({
+        ctx,
+        session,
+        turnIndex,
+        fullToolCalls: plan.calls,
+        workToolUseIds: new Set(plan.calls.map(call => call.toolUseId)),
+      });
+      await deps.registry.addElapsedMs(researchSessionId, Date.now() - turnStartedAt);
+      if (land.kind !== 'continue') return land;
+      continue;
     }
 
+    const closure = closureOf(plan.researcher);
     emitRuntimeEvent(deps.eventSink, task, { type: 'research_turn_started', turnIndex }, deps.now);
 
-    let assistantTurn;
-    try {
-      assistantTurn = await runIdempotentOperation({
-        repository: deps.repository,
-        task,
-        phase: 'research',
-        operationId: `researcher:${researchSessionId}:${turnIndex}`,
-        attempt: 0,
-        recover: true,
-        now: deps.now,
-        execute: async () => {
-          const transcript = await deps.transcript.loadTranscript(researchSessionId);
-          const messages = assembleMessages(session, transcript);
-          if (sufficientGate) {
-            messages.push({
-              role: 'user',
-              content: buildSufficientGateMessage(sufficientGate.checkpoint, sufficientGate.result),
-            });
-          }
-          // F12：估算本身要扫全量 messages，先问开关再算（生产环境两个消费方都关，白扫）。
-          if (researchPromptBudgetTraceEnabled()) {
-            traceV2ResearchPromptBudget(researchSessionId, turnIndex, researchPromptBudgetOf(messages));
-          }
-          // BEV-386：forced 轮的 submit_answer 措辞按触发维度分支（sources_exhausted 专属
-          // 措辞见 toolDefinitions.ts 头注释），closureReasonForGuardDimension 未收录的维度
-          // （理论上不该发生）回退 undefined，forcedClosureTools 据此走通用「预算耗尽」措辞。
-          const tools = sufficientGate
-            ? submitAnswerOnlyTools()
-            : forced
-            ? forcedClosureTools(closureReasonForGuardDimension(closureDimension as string))
-            : researchPhaseTools(session.contract.sourceConstraint.mode);
-          const toolChoice = forced || sufficientGate ? SUBMIT_ANSWER_TOOL_CHOICE : 'required';
-          // 延迟优化第三轮：仅强制收口轮收紧 maxTokens（见 research/researcherCall.ts
-          // FORCED_CLOSURE_MAX_TOKENS 注释），正常研究轮不传，沿用默认实现的 4000。
-          const maxTokens = forced ? FORCED_CLOSURE_MAX_TOKENS : undefined;
-          return callResearcherTurn(deps.call, messages, tools, toolChoice, signal, researchSessionId, maxTokens);
-        },
-        validate: assertResearcherAssistantTurn,
-      });
-    } catch (error) {
-      if (signal.aborted || isAbortError(error)) return cancelDueToAbort(deps, researchSessionId);
-      if (error instanceof ProtocolValidationError) {
-        // P0-1：ProtocolValidationError 带证据降级——已有 citable 候选时不白白 blocked，
-        // 系统代提交把已检索到的材料交给正常收口链路；仍为空时维持原有 blocked 行为。
-        const citable = await deps.registry.citableCandidatesForSession(researchSessionId);
-        if (citable.length > 0) {
-          return systemForcedSubmit(ctx, session, turnIndex);
-        }
-        await deps.registry.setSessionTermination(
-          researchSessionId,
-          'blocked',
-          encodeBlockedReason('invalid_researcher_output', error.message),
-        );
-        return {
-          kind: 'blocked',
-          reasonCode: 'invalid_researcher_output',
-          message: error.message,
-          retryable: false,
-          researchSessionId,
-        };
-      }
-      throw error;
-    }
+    const researcherTurn = await askResearcher(ctx, session, facts, plan.researcher);
+    if (researcherTurn.kind === 'outcome') return researcherTurn.outcome;
+    const assistantTurn = researcherTurn.turn;
 
     let land;
     try {
@@ -675,10 +935,11 @@ async function mainLoop(
         text: assistantTurn.text,
         fullToolCalls: assistantTurn.toolCalls,
         workToolUseIds: new Set(assistantTurn.toolCalls.map(c => c.toolUseId)),
-        forced,
+        forced: Boolean(closure),
       });
     } catch (error) {
-      if (forced && error instanceof ProtocolValidationError) {
+      // RECOVER：收口轮的落地协议失败（coverage 与 canonical progress 冲突等）→ 系统代提交
+      if (closure && error instanceof ProtocolValidationError) {
         land = await systemForcedSubmit(ctx, session, turnIndex);
       } else {
         throw error;
@@ -907,7 +1168,7 @@ async function resume(input: ResumeLoopInput, deps: ResearcherLoopDeps): Promise
         // 不传 forced 会让它们被真正执行——guard 判死后预算继续被消耗，且这一轮在 transcript
         // 里落成「正常执行轮」，把 consecutiveClosureFailures 的派生计数重置、打断 P0-1 的
         // 系统代提交升级链路。
-        forced: forcedClosureMarked(session),
+        forced: forcedClosureDimensionOf(session) !== undefined,
       });
       if (land.kind !== 'continue') return land;
       return mainLoop(ctx, session);

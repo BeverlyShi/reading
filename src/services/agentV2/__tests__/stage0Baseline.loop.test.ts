@@ -1,9 +1,10 @@
 /**
  * stage0Baseline.loop.test.ts — 研究环 × Sufficiency Gate 的行为基线（方案 §五-阶段0 第 1/3/4 项）
  *
- * 目的不是证明当前实现"对"，而是把阶段 1-6 重构前的实际行为钉死：目标行为已满足的用例正常
- * 断言；尚未满足的（guard 先于 Gate 收口）冻结现状并标注 TODO(阶段1)，改行为时按用例名定位
- * 该松哪条断言。桩/夹具手法完全沿用 loopDriver.test.ts（真实 SQLite 登记簿 + Transcript +
+ * 目的不是证明当前实现"对"，而是把阶段 1-6 重构前的实际行为钉死，改行为时按用例名定位该松
+ * 哪条断言。其中「最后一批新证据与强制收口的先后」一例原本冻结的是待修现状（guard 先于 Gate
+ * 收口），阶段 1 的 WP-6 调整顺序后已改为断言目标行为（先 Gate、判足则 complete）。
+ * 桩/夹具手法完全沿用 loopDriver.test.ts（真实 SQLite 登记簿 + Transcript +
  * InMemoryAgentRepository + scripted 模型桩），模型调用（Researcher、Gate）一律打桩，不打网络。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -311,12 +312,12 @@ describe('阶段0 基线 · 首次搜索已完整回答（方案 §五-阶段0 �
 // ── 方案 §五-阶段0 第 3 项：最后一批新证据必须先 Gate 再 guard ─────────────
 
 describe('阶段0 基线 · 最后一批新证据与强制收口的先后（方案 §五-阶段0 第 3 项）', () => {
-  it('TODO(阶段1): 目标为先 Gate 后 guard（见方案 §3.1 状态迁移优先级）；'
-    + '现状冻结——本轮检索产生新候选且恰好耗尽检索预算时，guard 先强制收口，最后一批证据不经 Gate',
+  it('本轮检索产生新候选且恰好耗尽检索预算时，先执行 Gate 再收口；判足则走正常提交路径（complete）',
   async () => {
-    // guard 只看 spentSearchCalls：种子轮那一次检索正好把预算用尽，于是 mainLoop 的第一次
-    // 迭代在 Gate 之前就判了 forceClosure。这正是方案 §2.3「达到预算上限时必须先评估最后一批
-    // 证据，再决定 partial 或 blocked」要修的顺序问题。
+    // guard 只看 spentSearchCalls：种子轮那一次检索正好把预算用尽，mainLoop 第一次迭代的
+    // guard 就判 forceClosure。阶段 1 调整顺序后（方案 §3.1 状态迁移优先级第 3 条、§3.12
+    // 故障矩阵第一行），PRECHECK 让位于「最后一批证据先评估」：Gate 恰好跑一次，判足即按
+    // 正常提交路径收 complete，不落强制收口标记、不发 research_forced_closure。
     const guard: LoopGuard = {
       check: ({ budget }) => (budget.spentSearchCalls >= 1
         ? { forceClosure: { dimension: 'max_search_calls' } }
@@ -331,9 +332,16 @@ describe('阶段0 基线 · 最后一批新证据与强制收口的先后（方�
           id: 'tu-submit',
           name: 'submit_answer',
           args: {
-            coverage: 'partial',
-            answerDraft: '部分结论 [[cite:src_1]]',
-            limitations: ['检索预算耗尽，未能继续取证'],
+            coverage: 'complete',
+            answerDraft: 'Cortisol blunts leptin signalling [[cite:src_1]]',
+            assessment: {
+              answerDimensions: [{
+                ...SEED_ASSESSMENT.answerDimensions[0],
+                status: 'supported',
+                supportingAliases: ['src_1'],
+              }],
+              verdict: 'sufficient_complete',
+            },
           },
         }],
       }],
@@ -353,15 +361,21 @@ describe('阶段0 基线 · 最后一批新证据与强制收口的先后（方�
       signal: new AbortController().signal,
     });
 
-    // 现状：最后一批新候选（src_1）从未被 Gate 评估，直接被 guard 收成 partial。
-    // 阶段 1 调整顺序后，这里应改为 judge 被调用一次、且 sufficient 时收成 complete。
-    expect(judge).not.toHaveBeenCalled();
-    expect(traceSpies.traceV2SufficiencyGate).not.toHaveBeenCalled();
-    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
-    expect(events.some(e => e.type === 'research_forced_closure' && e.reason === 'max_search_calls')).toBe(true);
-    // forced 轮的工具面只剩 submit_answer——收口发生在 Gate 之前，Researcher 已无取证余地
+    // 最后一批新候选（src_1）先经 Gate 评估：判足 → complete，而不是被 guard 直接收成 partial。
+    expect(judge).toHaveBeenCalledTimes(1);
+    expect(traceSpies.traceV2SufficiencyGate).toHaveBeenCalledWith(SESSION_ID, expect.objectContaining({
+      sourceTurn: 0, verdict: 'sufficient', action: 'submit_answer_only',
+    }));
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
+    // 判足即正常提交，不是强制收口：不发 research_forced_closure，会话也不落 forced 标记。
+    expect(events.some(e => e.type === 'research_forced_closure')).toBe(false);
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    expect(session?.terminationReason ?? '').not.toContain('forced_closure:');
+    // 工具面仍只剩 submit_answer（Gate 判足的 handoff），且带上判足交接消息
     expect((capturedCalls[0].tools as Array<{ function: { name: string } }>).map(tool => tool.function.name))
       .toEqual(['submit_answer']);
+    expect(capturedCalls[0].messages[capturedCalls[0].messages.length - 1]?.content)
+      .toContain('Evidence Sufficiency Gate 已判定现有证据充分');
   });
 });
 

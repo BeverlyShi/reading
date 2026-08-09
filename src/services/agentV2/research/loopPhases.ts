@@ -1,0 +1,280 @@
+/**
+ * research/loopPhases.ts — Research Agent Runtime 的纯派生层（方案 §3.1 / §五-阶段1 第 5-6 项）
+ *
+ * loopDriver.ts 的 mainLoop 拆成 precheck / acquire / assess / recover / exit 五个相位之后，
+ * 「下一步去哪」一律由 research/researchAgentPolicy.ts 的纯函数决定，loopDriver 只做 IO
+ * （取数据、执行动作、落库）。本文件是两者之间的适配层：把持久化事实（guard 裁决、会话上的
+ * forced_closure 标记、transcript、Gate checkpoint）翻译成 Policy 的输入快照。
+ *
+ * 纯函数约束：不 import loopDriver（否则与它形成循环 import），不碰数据库与模型，输入全部
+ * 来自参数——因此可以完全离线单测（见 __tests__/loopPhases.test.ts）。
+ *
+ * 幂等哲学（同 loopGuard.ts 头注释）：所有派生量都从持久化 transcript 重算，不用内存计数器。
+ * 跨进程重建同一份 transcript 必须得到同一份 streak / 已消费动作集合，否则重启一次就等于
+ * 放过了本该在上一进程收口的空转。
+ *
+ * 阶段 2 的替换点集中在两处，都标了 TODO 级注释：revisionIdForSourceTurn（真正的 Evidence
+ * Revision 派生）与 newAliasCountsByTurn（改用 registry 的逐轮新增候选事实）。
+ */
+
+import type { ResearchSessionV2, TranscriptEntry } from '../protocol';
+import { argsFingerprint } from './actionId';
+import type { LoopGuardVerdict } from './loopTypes';
+import {
+  isBlockedReasonCode,
+  isGuardClosureDimension,
+  stopReasonForBlockedReasonCode,
+  type GuardClosureDimension,
+} from './researchStopReason';
+import {
+  EMPTY_NO_REVISION_STREAKS,
+  accumulateStreaks,
+  policyGuardVerdictOf,
+  type AcquisitionOutcomeKind,
+  type NoRevisionStreaks,
+  type PolicyAcquisitionIntent,
+  type PolicyAssessment,
+  type PolicyGuardVerdict,
+  type ResearchLoopSnapshot,
+} from './researchAgentPolicy';
+import { reduceResearchTurnProgress, type ResearchTurnProgress } from './turnProgress';
+import type { SufficiencyCheckpoint } from './sufficiencyCheckpoint';
+import type { SufficiencyGateResult } from './sufficiencyGate';
+
+// ── Evidence Revision 的阶段 1 代用品 ───────────────────────────────────────
+
+const REVISION_ID_PREFIX = 'turn:';
+
+/**
+ * 阶段 2 替换点（§五-阶段2 第 1 项）：真正的 EvidenceRevision 派生落地前，用「最近一个产出了
+ * 新别名的搜索轮」当作 revision 身份。它与 Gate operation 的幂等键（sufficiency_gate:<会话>:
+ * <sourceTurn>）同源，所以「同一批证据只评估一次」的语义与现状逐字一致——换成真 revision id
+ * 时只需要改这一个函数和它的调用点。
+ */
+export function revisionIdForSourceTurn(sourceTurn: number): string {
+  return `${REVISION_ID_PREFIX}${sourceTurn}`;
+}
+
+/** Gate 的 checkpoint + 判定 → Policy 的 assessment 快照（字段来源见 PolicyAssessment 注释）。 */
+export function policyAssessmentOf(
+  evidenceRevisionId: string,
+  checkpoint: SufficiencyCheckpoint,
+  result: SufficiencyGateResult,
+): PolicyAssessment {
+  const nextAcquisitions: PolicyAcquisitionIntent[] = result.nextQueries.map(next => ({
+    kind: 'search',
+    gapId: next.gapId,
+    query: next.query,
+    queryLanguage: next.queryLanguage,
+    ...(next.rationale ? { rationale: next.rationale } : {}),
+  }));
+  return {
+    evidenceRevisionId,
+    verdict: result.verdict,
+    nextAcquisitions,
+    openRequiredGapIds: checkpoint.openRequiredGapIds,
+  };
+}
+
+// ── guard 裁决的边界归一 ────────────────────────────────────────────────────
+
+/**
+ * guard 裁决在 IO 边界上的归一结果。Policy 只吃 typed 形状（policy 字段）；blocked 分支额外
+ * 保留 guard 给的原始 reasonCode/message：那对 (码, 文案) 是既有的落库与出口口径，本阶段不改
+ * schema，也不能在 typed reason 往返里被抹平（stop reason 里没有位置放自由文案）。
+ */
+export interface GuardDecision {
+  policy: PolicyGuardVerdict;
+  /** 仅 blocked：guard 原样给出的落库/出口值 */
+  blocked?: { reasonCode: string; message: string };
+}
+
+export function guardDecisionOf(verdict: LoopGuardVerdict): GuardDecision {
+  if (verdict === 'continue' || 'forceClosure' in verdict) {
+    // 未收录的 forceClosure 维度由 policyGuardVerdictOf 直接抛错（§3.10：不静默降级）——
+    // 该维度要写进 termination_reason 与 ClosureReason，猜错比炸掉更糟。
+    return { policy: policyGuardVerdictOf(verdict) };
+  }
+  const { reasonCode, message } = verdict.blocked;
+  // blocked 是「没有可引用材料，如实终止」的单一语义，Policy 侧不按 reasonCode 分流；未收录的
+  // 码不抛错也不丢信息：路由用 no_usable_evidence，落库与出口仍用 guard 的原始码与文案。
+  const stopReason = (isBlockedReasonCode(reasonCode) ? stopReasonForBlockedReasonCode(reasonCode) : null)
+    ?? { kind: 'no_usable_evidence' as const };
+  return { policy: { kind: 'blocked', stopReason }, blocked: { reasonCode, message } };
+}
+
+// ── 会话上的强制收口标记 ────────────────────────────────────────────────────
+
+const FORCED_CLOSURE_PREFIX = 'forced_closure:';
+
+/**
+ * 这一轮是否处于强制收口状态、因哪个维度——从持久化事实判定，不重算 guard。
+ *
+ * markForcedClosure（persistence/registrySessionStore.ts）在 forced 轮的模型调用**之前**就把
+ * `forced_closure:<dimension>` 写进 termination_reason（会话仍 active），所以这个标记是「这一轮
+ * 是否 forced」的第一手事实；且预算维度单调、no_progress 在全拒轮下也不会解除，一旦触发后续轮
+ * 恒 forced。
+ *
+ * 两处调用方：resume() 的补执行分支据此判定——重算 guard 会失真，补执行时 assistant 行已落库、
+ * turnCount 已 +1，与原判定时点的口径对不上；mainLoop 每轮读取它作为 guard 裁决之外的第二个
+ * 收口事实来源（Policy 的 snapshot.forcedClosure）。
+ *
+ * 与 answerActorsV2.ts 的 forcedClosureOf 同口径（同一前缀约定的两个读取方）。不强行共享代码：
+ * 那边是作答闸门读「研究期间是否发生过强制收口」，这边是研究环读「当前轮是否 forced」。
+ *
+ * 未收录的维度后缀一律抛错（§3.10）：这一列只由 loopDriver 用 typed stop reason 换算后写入，
+ * 出现别的值说明有人绕过了换算，静默当成「未标记」会把已判死的会话放回研究状态。
+ */
+export function forcedClosureDimensionOf(session: ResearchSessionV2): GuardClosureDimension | undefined {
+  const reason = session.terminationReason ?? '';
+  if (!reason.startsWith(FORCED_CLOSURE_PREFIX)) return undefined;
+  const dimension = reason.slice(FORCED_CLOSURE_PREFIX.length);
+  if (!isGuardClosureDimension(dimension)) {
+    throw new Error(`loopPhases: 未收录的 forced_closure 维度 ${dimension}`);
+  }
+  return dimension;
+}
+
+// ── transcript 派生：streak 与已消费动作 ────────────────────────────────────
+
+/** 与 sufficiencyCheckpoint.ts 同一口径的别名扫描（工具结果展示文本里的 src_N）。 */
+const ALIAS_PATTERN = /\bsrc_(\d+)\b/g;
+
+type ToolResultEntry = Extract<TranscriptEntry, { kind: 'tool_result' }>;
+type AssistantEntry = Extract<TranscriptEntry, { kind: 'assistant' }>;
+
+/** 只有产生**新**别名的轮次才算 new_revision——同一轮内重复出现的别名与旧别名都不计。 */
+function newAliasCountsByTurn(transcript: TranscriptEntry[]): Map<number, number> {
+  const seen = new Set<string>();
+  const counts = new Map<number, number>();
+  // 排序不依赖存储层的 ORDER BY：跨进程重建必须逐字得到同一结论，别名「首次出现在哪一轮」
+  // 只有在稳定顺序下才是确定的。
+  const results = transcript
+    .filter((entry): entry is ToolResultEntry => entry.kind === 'tool_result' && !entry.isError)
+    .sort((a, b) => (a.turnIndex - b.turnIndex) || (a.ordinal - b.ordinal));
+  for (const result of results) {
+    let fresh = 0;
+    for (const match of result.content.matchAll(ALIAS_PATTERN)) {
+      const alias = `src_${match[1]}`;
+      if (seen.has(alias)) continue;
+      seen.add(alias);
+      fresh += 1;
+    }
+    counts.set(result.turnIndex, (counts.get(result.turnIndex) ?? 0) + fresh);
+  }
+  return counts;
+}
+
+function resultsByTurn(transcript: TranscriptEntry[]): Map<number, ToolResultEntry[]> {
+  const byTurn = new Map<number, ToolResultEntry[]>();
+  for (const entry of transcript) {
+    if (entry.kind !== 'tool_result') continue;
+    const entries = byTurn.get(entry.turnIndex) ?? [];
+    entries.push(entry);
+    byTurn.set(entry.turnIndex, entries);
+  }
+  return byTurn;
+}
+
+/**
+ * 一轮的取证结果归类（§3.6 预算语义表）。归约器（turnProgress.ts）已经把「有新证据 / 只是
+ * 协议修复 / 交接轮 / 语义零进展」分好，这里只补一条 transcript 独有的细分：整轮都被
+ * duplicate_query 拒绝时归 duplicate（不消耗真实工具预算，有独立预算桶）。
+ *
+ * `source_exhausted` 不在这里产出：来源耗尽是快照事实（allSourcesExhausted 由 toolGate 当场
+ * 判定），不是 transcript 上的历史轮次。
+ */
+function acquisitionOutcomeKindOf(
+  turnIndex: number,
+  progress: Map<number, ResearchTurnProgress>,
+  byTurn: Map<number, ToolResultEntry[]>,
+): AcquisitionOutcomeKind | undefined {
+  const state = progress.get(turnIndex);
+  // 没有 assistant 记录的轮次与交接轮（只有 begin_research）都不是一次取证尝试。结果没落全的
+  // 崩溃缝由归约器缺省判为语义零进展——这里沿用 loopGuard 的既有口径，不另立第二套判定。
+  if (state === undefined || state === 'neutral') return undefined;
+  if (state === 'progress') return 'new_revision';
+  if (state === 'protocol_repair') return 'protocol';
+  const results = byTurn.get(turnIndex) ?? [];
+  if (results.length > 0 && results.every(result => result.errorCode === 'duplicate_query')) return 'duplicate';
+  // empty / failure / known_alias_only 共用 evidence 桶，这里不再细分（三者阈值相同）。
+  return 'empty';
+}
+
+/**
+ * 从持久化 transcript 重建各 streak 桶的当前值：从 turn 0 正序重放 accumulateStreaks——
+ * 新 revision 清零全部计数，其余按所属桶 +1，与 Policy 在线推进时的语义逐字相同。
+ */
+export function deriveNoRevisionStreaks(
+  transcript: TranscriptEntry[],
+  turnCount: number,
+): NoRevisionStreaks {
+  // 阶段 2 替换点：新增候选事实改由 registry 的逐轮候选登记给出（registryAttemptStore 的
+  // newCandidateCountsByTurn），不再从结果展示文本扫别名。
+  const progress = reduceResearchTurnProgress(transcript, newAliasCountsByTurn(transcript));
+  const byTurn = resultsByTurn(transcript);
+  let streaks = { ...EMPTY_NO_REVISION_STREAKS };
+  for (let turnIndex = 0; turnIndex < turnCount; turnIndex += 1) {
+    const kind = acquisitionOutcomeKindOf(turnIndex, progress, byTurn);
+    if (!kind) continue;
+    streaks = accumulateStreaks(streaks, { kind });
+  }
+  return streaks;
+}
+
+const ACQUISITION_TOOLS = new Set(['search_books', 'search_web', 'read_page']);
+
+/**
+ * 已经落地过（有 tool_result）的取证动作键，恢复/换向时禁止重放（§3.1 迁移优先级 6）。
+ *
+ * 键 = 工具名 + 参数指纹，与 actionId.ts 同一套哈希，但**不含 turnIndex/ordinal**：同一条
+ * query 换一轮再发一次仍是同一个动作。参数里的 assessment 是逐轮变化的自评，不参与动作身份。
+ * 阶段 2 把 revision 幂等接通后，这里换成 AcquisitionAction.actionKey 的正式派生。
+ */
+export function consumedActionKeysOf(transcript: TranscriptEntry[]): string[] {
+  const settled = new Set<string>();
+  for (const entry of transcript) {
+    if (entry.kind === 'tool_result') settled.add(`${entry.turnIndex}:${entry.toolUseId}`);
+  }
+  const keys = new Set<string>();
+  for (const entry of transcript) {
+    if (entry.kind !== 'assistant') continue;
+    for (const call of (entry as AssistantEntry).toolCalls) {
+      if (!ACQUISITION_TOOLS.has(call.tool)) continue;
+      if (!settled.has(`${entry.turnIndex}:${call.toolUseId}`)) continue;
+      const { assessment: _selfAssessment, ...action } = call.input;
+      keys.add(`${call.tool}:${argsFingerprint(action)}`);
+    }
+  }
+  return [...keys];
+}
+
+// ── Policy 输入快照 ─────────────────────────────────────────────────────────
+
+/** buildLoopSnapshot 的输入：每一项都是 mainLoop 当轮已经读到手的持久化事实。 */
+export interface LoopSnapshotFacts {
+  guard: PolicyGuardVerdict;
+  forcedClosure?: GuardClosureDimension;
+  allSourcesExhausted: boolean;
+  hasCitableEvidence: boolean;
+  latestRevisionId?: string;
+  latestAssessment?: PolicyAssessment;
+  transcript: TranscriptEntry[];
+  /** deriveBudgetState().turnCount：已经跑完的轮数，同时是下一轮的 turnIndex */
+  turnCount: number;
+}
+
+export function buildLoopSnapshot(facts: LoopSnapshotFacts): ResearchLoopSnapshot {
+  return {
+    guard: facts.guard,
+    ...(facts.forcedClosure ? { forcedClosure: facts.forcedClosure } : {}),
+    allSourcesExhausted: facts.allSourcesExhausted,
+    hasCitableEvidence: facts.hasCitableEvidence,
+    ...(facts.latestRevisionId ? { latestRevisionId: facts.latestRevisionId } : {}),
+    ...(facts.latestAssessment ? { latestAssessment: facts.latestAssessment } : {}),
+    streaks: deriveNoRevisionStreaks(facts.transcript, facts.turnCount),
+    // 阶段 1 没有 Action Resolver（§五-阶段4 第 2 项才引入），换向次数恒 0。
+    resolverRedirectsUsed: 0,
+    consumedActionKeys: consumedActionKeysOf(facts.transcript),
+  };
+}
