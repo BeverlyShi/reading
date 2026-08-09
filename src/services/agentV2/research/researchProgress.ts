@@ -14,7 +14,8 @@ import {
 } from '../protocol';
 import { assessmentStructureMatches, deriveEntranceAssessment, parseEvidenceAssessment } from './evidenceAssessment';
 
-const TRANSITION_REJECTION_CODES = new Set([
+/** 被这些拒绝码挡下的 assessment 提案不进入归约；重放归约的一方（research/loopGuard.ts）必须用同一份判据 */
+export const TRANSITION_REJECTION_CODES: ReadonlySet<string> = new Set([
   'invalid_assessment_alias',
   'assessment_required',
   'invalid_initial_assessment',

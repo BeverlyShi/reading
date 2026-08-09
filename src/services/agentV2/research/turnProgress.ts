@@ -32,6 +32,10 @@ const REPAIRABLE_PROTOCOL_REJECTION_CODES: ReadonlySet<RejectionCode> = new Set(
   'assessment_structure_changed',
   'progress_search_required',
   'progress_submit_required',
+  // 下一轮把 update_research_progress 收敛成一次、或改正 patch 形状即可恢复，与上面两个
+  // progress_* 同性质：工具没真正执行，不构成「这个检索方向没有新材料」的证据。
+  'multiple_progress_updates',
+  'invalid_progress_update',
 ]);
 
 export function isRepairableProtocolRejection(code: string | undefined): boolean {

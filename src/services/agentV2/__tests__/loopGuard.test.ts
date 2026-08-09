@@ -27,7 +27,12 @@ vi.mock('../persistence/agentDb', async (orig) => {
 import { registryStore, transcriptStore } from '../persistence';
 import { createLoopGuard, DEFAULT_LOOP_LIMITS, type ResearchLoopLimits } from '../research/loopGuard';
 import { COVERAGE_SEARCH_CALLS_BUDGET, SINGLE_POINT_SEARCH_CALLS_BUDGET } from '../research/limits';
-import type { ResearchBudgetState, SearchCandidateRecord, TranscriptEntry } from '../protocol';
+import type {
+  ResearchBudgetState,
+  SearchCandidateRecord,
+  TranscriptEntry,
+  TranscriptToolCall,
+} from '../protocol';
 
 function makeDb() {
   const sqlite = new DatabaseSync(':memory:');
@@ -101,6 +106,75 @@ function protocolTranscript(codes: string[]): TranscriptEntry[] {
         errorCode: code,
       },
     );
+  });
+  return entries;
+}
+
+const ENTRANCE_ASSESSMENT = {
+  answerDimensions: [
+    { id: 'd1', label: '定义', necessity: 'required', status: 'missing', supportingAliases: [] },
+    { id: 'd2', label: '例证', necessity: 'required', status: 'missing', supportingAliases: [] },
+  ],
+  verdict: 'insufficient',
+};
+
+/** 把 d1 从 missing 推到 supported——同一份 patch 第二次提交起就是 no-op */
+const D1_PATCHES = [{ dimensionId: 'd1', supportingAliases: ['src_1'] }];
+
+type ProgressTurnSpec =
+  | { kind: 'search' }
+  | { kind: 'search_rejected'; code: string }
+  | { kind: 'update_rejected'; code: string }
+  | { kind: 'update'; patches: Array<{ dimensionId: string; supportingAliases: string[] }> };
+
+/**
+ * 带入口清单的 transcript：turn 0 的 begin_research 建立两个 required 维度，turn 1..n 按 spec
+ * 生成。update 轮同时带一次 open-gap 检索（生产里 landProgressUpdates 要求如此），检索结果
+ * 恒为零命中，从而把「该轮算不算进展」完全交给 update 的实质性判定。
+ */
+function progressTranscript(specs: ProgressTurnSpec[]): TranscriptEntry[] {
+  const entries: TranscriptEntry[] = [{
+    kind: 'assistant', turnIndex: 0, ordinal: 0,
+    toolCalls: [{ toolUseId: 'begin', tool: 'begin_research', input: { assessment: ENTRANCE_ASSESSMENT } }],
+  }, {
+    kind: 'tool_result', turnIndex: 0, ordinal: 1, toolUseId: 'begin', content: 'research started',
+  }];
+  specs.forEach((spec, index) => {
+    const turnIndex = index + 1;
+    const updateId = `u-${turnIndex}`;
+    if (spec.kind === 'update_rejected') {
+      entries.push(
+        {
+          kind: 'assistant', turnIndex, ordinal: 0,
+          toolCalls: [{ toolUseId: updateId, tool: 'update_research_progress', input: { patches: D1_PATCHES } }],
+        },
+        {
+          kind: 'tool_result', turnIndex, ordinal: 1, toolUseId: updateId,
+          content: `status: rejected\nrejection: ${spec.code}`, isError: true, errorCode: spec.code,
+        },
+      );
+      return;
+    }
+    const searchId = `s-${turnIndex}`;
+    const toolCalls: TranscriptToolCall[] = [
+      { toolUseId: searchId, tool: 'search_books', input: { query: `q${turnIndex}`, gapId: 'd1' } },
+    ];
+    if (spec.kind === 'update') {
+      toolCalls.push({ toolUseId: updateId, tool: 'update_research_progress', input: { patches: spec.patches } });
+    }
+    entries.push({ kind: 'assistant', turnIndex, ordinal: 0, toolCalls });
+    entries.push(spec.kind === 'search_rejected'
+      ? {
+          kind: 'tool_result', turnIndex, ordinal: 1, toolUseId: searchId,
+          content: `status: rejected\nrejection: ${spec.code}`, isError: true, errorCode: spec.code,
+        }
+      : { kind: 'tool_result', turnIndex, ordinal: 1, toolUseId: searchId, content: 'status: empty' });
+    if (spec.kind === 'update') {
+      entries.push({
+        kind: 'tool_result', turnIndex, ordinal: 2, toolUseId: updateId,
+        content: 'status: ok\nresearch progress updated',
+      });
+    }
   });
   return entries;
 }
@@ -208,25 +282,103 @@ describe('createLoopGuard · 纯逻辑（内存桩）', () => {
     expect(verdict).toBe('continue');
   });
 
-  it('成功的 update_research_progress 视为进展，不触发 no-progress', async () => {
-    const transcript = protocolTranscript([]);
-    transcript.push(
-      {
-        kind: 'assistant', turnIndex: 1, ordinal: 0,
-        toolCalls: [{ toolUseId: 'u1', tool: 'update_research_progress', input: {
-          patches: [{ dimensionId: 'd1', supportingAliases: ['src_1'] }],
-        } }],
-      },
-      { kind: 'tool_result', turnIndex: 1, ordinal: 1, toolUseId: 'u1', content: 'status: ok' },
-    );
+  // 行为变化（阶段 0 第 6 项）：判据从「成功落地的 update」收紧为「实质推进了 ResearchProgress
+  // 的 update」——原来任何成功 update 都算进展，模型每轮补一发空 patch 就能绕开空转闸。
+  it('实质推进的 update_research_progress 视为进展，不触发 no-progress', async () => {
     const guard = createLoopGuard({ ...DEFAULT_LOOP_LIMITS, maxConsecutiveNoNewCandidateTurns: 1 }, {
       newCandidateCountsByTurn: async () => new Map(),
-      loadTranscript: async () => transcript,
+      loadTranscript: async () => progressTranscript([{ kind: 'update', patches: D1_PATCHES }]),
       citableCandidatesForSession: async () => [candidate(true)],
     });
     expect(await guard.check({
       researchSessionId: SESSION_ID, turnCount: 2, budget: budget({ turnCount: 2 }),
     })).toBe('continue');
+  });
+
+  it('no-op 的 update_research_progress 连续 N 轮 → 仍判 no_progress（不能靠空 patch 续命）', async () => {
+    // turn 1 实质落位 d1；turn 2、3 重复提交同一份 patch，状态不再变化
+    const transcript = progressTranscript([
+      { kind: 'update', patches: D1_PATCHES },
+      { kind: 'update', patches: D1_PATCHES },
+      { kind: 'update', patches: D1_PATCHES },
+    ]);
+    const guard = createLoopGuard({ ...DEFAULT_LOOP_LIMITS, maxConsecutiveNoNewCandidateTurns: 2 }, {
+      newCandidateCountsByTurn: async () => new Map(),
+      loadTranscript: async () => transcript,
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    expect(await guard.check({
+      researchSessionId: SESSION_ID, turnCount: 4, budget: budget({ turnCount: 4 }),
+    })).toMatchObject({ forceClosure: { dimension: 'no_progress' } });
+  });
+
+  it('no-op update 轮触发收口但会话无 citable 候选 → blocked no_usable_evidence', async () => {
+    const transcript = progressTranscript([
+      { kind: 'update', patches: D1_PATCHES },
+      { kind: 'update', patches: D1_PATCHES },
+      { kind: 'update', patches: D1_PATCHES },
+    ]);
+    const guard = createLoopGuard({ ...DEFAULT_LOOP_LIMITS, maxConsecutiveNoNewCandidateTurns: 2 }, {
+      newCandidateCountsByTurn: async () => new Map(),
+      loadTranscript: async () => transcript,
+      citableCandidatesForSession: async () => [],
+    });
+    expect(await guard.check({
+      researchSessionId: SESSION_ID, turnCount: 4, budget: budget({ turnCount: 4 }),
+    })).toMatchObject({ blocked: { reasonCode: 'no_usable_evidence' } });
+  });
+
+  it('同轮登记了新候选 → 无论 update 是否 no-op 都算进展', async () => {
+    const transcript = progressTranscript([
+      { kind: 'update', patches: D1_PATCHES },
+      { kind: 'update', patches: D1_PATCHES },
+      { kind: 'update', patches: D1_PATCHES },
+    ]);
+    const guard = createLoopGuard({ ...DEFAULT_LOOP_LIMITS, maxConsecutiveNoNewCandidateTurns: 2 }, {
+      newCandidateCountsByTurn: async () => new Map([[3, 2]]),
+      loadTranscript: async () => transcript,
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    expect(await guard.check({
+      researchSessionId: SESSION_ID, turnCount: 4, budget: budget({ turnCount: 4 }),
+    })).toBe('continue');
+  });
+
+  it('multiple_progress_updates / invalid_progress_update 连续两轮 → protocol_repair_exhausted', async () => {
+    // 行为变化（阶段 0 第 7 项）：这两个 code 原本不在可修复协议拒绝集合里，被当成语义无进展
+    const guard = createLoopGuard(DEFAULT_LOOP_LIMITS, {
+      newCandidateCountsByTurn: async () => new Map(),
+      loadTranscript: async () => progressTranscript([
+        { kind: 'update_rejected', code: 'multiple_progress_updates' },
+        { kind: 'update_rejected', code: 'invalid_progress_update' },
+      ]),
+      citableCandidatesForSession: async () => [candidate(true)],
+    });
+    expect(await guard.check({
+      researchSessionId: SESSION_ID, turnCount: 3, budget: budget({ turnCount: 3 }),
+    })).toMatchObject({ forceClosure: { dimension: 'protocol_repair_exhausted' } });
+  });
+
+  it('progress 协议拒绝轮夹在两轮语义无进展中间：不消耗语义预算（但也不打断连续性）', async () => {
+    const transcript = progressTranscript([
+      { kind: 'search' },
+      { kind: 'update_rejected', code: 'invalid_progress_update' },
+      { kind: 'search' },
+    ]);
+    const deps = {
+      newCandidateCountsByTurn: async () => new Map<number, number>(),
+      loadTranscript: async () => transcript,
+      citableCandidatesForSession: async () => [candidate(true)],
+    };
+    const stats = { researchSessionId: SESSION_ID, turnCount: 4, budget: budget({ turnCount: 4 }) };
+    // 语义无进展只累计 2 轮：预算给 3 时不该收口（修复前协议轮也算一轮，凑够 3 会误判）
+    expect(await createLoopGuard(
+      { ...DEFAULT_LOOP_LIMITS, maxConsecutiveNoNewCandidateTurns: 3 }, deps,
+    ).check(stats)).toBe('continue');
+    // 协议轮不重置计数：预算给 2 时前后两轮语义无进展仍然连得上
+    expect(await createLoopGuard(
+      { ...DEFAULT_LOOP_LIMITS, maxConsecutiveNoNewCandidateTurns: 2 }, deps,
+    ).check(stats)).toMatchObject({ forceClosure: { dimension: 'no_progress' } });
   });
 
   it('连续协议修复达到独立上限 → protocol_repair_exhausted，不会无限绕过 no-progress', async () => {
@@ -436,6 +588,42 @@ describe('createLoopGuard · 连续无进展跨"进程"不归零（真实 SQLite
     const verdictB = await createLoopGuard(DEFAULT_LOOP_LIMITS, deps).check(stats);
     expect(verdictA).toEqual(verdictB);
     expect(verdictA).toMatchObject({ forceClosure: { dimension: 'protocol_repair_exhausted' } });
+  });
+
+  it('no-op update 的实质性判定从持久化 transcript 重建，两个 guard 实例得到同一裁决', async () => {
+    const now = Date.now();
+    const db = holder.db as { execute: (sql: string, params?: unknown[]) => Promise<unknown> };
+    await db.execute(
+      'INSERT INTO agent_conversations (id, created_at, updated_at) VALUES (?, ?, ?)',
+      ['conv-noop', now, now],
+    );
+    await db.execute(
+      `INSERT INTO agent_research_sessions
+         (research_session_id, task_id, conversation_id, status, created_at, updated_at, contract, budget_limits, elapsed_ms)
+       VALUES (?, ?, ?, 'active', ?, ?, ?, ?, 0)`,
+      [SESSION_ID, 't1', 'conv-noop', now, now, '{}', '{"searchCalls":12,"pageReads":6}'],
+    );
+    const transcript = progressTranscript([
+      { kind: 'update', patches: D1_PATCHES },
+      { kind: 'update', patches: D1_PATCHES },
+      { kind: 'update', patches: D1_PATCHES },
+    ]);
+    for (const entry of transcript) {
+      await transcriptStore.upsertTranscriptEntry(SESSION_ID, entry);
+    }
+    const deps = {
+      newCandidateCountsByTurn: registryStore.newCandidateCountsByTurn,
+      loadTranscript: transcriptStore.loadTranscript,
+      citableCandidatesForSession: async () => [candidate(true)],
+    };
+    const limits: ResearchLoopLimits = { ...DEFAULT_LOOP_LIMITS, maxConsecutiveNoNewCandidateTurns: 2 };
+    const stats = {
+      researchSessionId: SESSION_ID, turnCount: 4, budget: budget({ turnCount: 4 }),
+    };
+    const verdictA = await createLoopGuard(limits, deps).check(stats);
+    const verdictB = await createLoopGuard(limits, deps).check(stats);
+    expect(verdictA).toEqual(verdictB);
+    expect(verdictA).toMatchObject({ forceClosure: { dimension: 'no_progress' } });
   });
 
   it('两个各自独立构造的 guard 实例读同一份库数据，裁决完全一致', async () => {
