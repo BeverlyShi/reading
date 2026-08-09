@@ -27,6 +27,12 @@ import type { ToolExecutorDeps, ToolExecutorRegistryDeps } from './toolExecutor'
 import type { SufficiencyGateService } from './sufficiencyGate';
 
 /**
+ * 阶段 1（方案 §3.5/§3.10）：研究终止原因的封闭领域值定义在 research/researchStopReason.ts
+ * （无依赖的叶子模块，避免与本文件互相 import），这里只做转出，供驱动器侧统一从 loopTypes 取。
+ */
+export type { ResearchStopReason } from './researchStopReason';
+
+/**
  * guard.check 的裁决：'continue' 正常；{ forceClosure } 换收口工具集（dimension 是触发维度，
  * 供持久化标记 termination_reason 用，见 research/loopGuard.ts）；{ blocked } 直接终止研究。
  *
@@ -147,6 +153,30 @@ export interface LoopCtx {
   deps: ResearcherLoopDeps;
   signal: AbortSignal;
   task: FrozenTask;
+}
+
+/**
+ * 阶段 1（方案 §3.6）：实际工具动作的结构化来源。现状靠 toolUseId 前缀猜测动作出身
+ * （`sufficiency-*` 是 Gate 合成、`tu-coverage-bootstrap-*` 是种子轮），这条契约把它显式化。
+ * Transcript、Trace、恢复与评测共用同一份 origin。
+ *
+ * 阶段 1 只定义不接线：现有 loopDriver/loopLand 仍按 toolUseId 走，WP-6 之后的阶段再切。
+ */
+export type AcquisitionOrigin = 'initial_bootstrap' | 'gate_policy' | 'action_resolver';
+
+/**
+ * 一次待执行的取证动作。Policy 只产出取证**意图**（research/researchAgentPolicy.ts 的
+ * PolicyAcquisitionIntent），Runtime 经工具门禁、来源约束与预算校验后才落成本结构。
+ *
+ * actionKey 是「已消费/已失败动作禁止重放」（§3.1 迁移优先级 6）的键，取 research/actionId.ts
+ * 的确定性派生值；阶段 2 接通 revision 幂等时才真正落库，本阶段仅在类型上占位。
+ */
+export interface AcquisitionAction {
+  origin: AcquisitionOrigin;
+  gapId: string;
+  tool: 'search_books' | 'search_web' | 'read_page';
+  input: Record<string, unknown>;
+  actionKey?: string;
 }
 
 /**
