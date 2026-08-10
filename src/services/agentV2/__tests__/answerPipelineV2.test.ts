@@ -30,6 +30,30 @@ vi.mock('../persistence/agentDb', async (orig) => {
   };
 });
 
+/**
+ * P0-6 item 8/9：默认（未注入 services.answerV2.compose 的 complete 覆盖）净室成文走的是
+ * createComposeServiceV2() 默认实现，即真实调用 chatComplete('answerComposer', …)——mock 掉
+ * llmClient 而不是整个 composeServiceV2，才能同时验证「Compose 自身重试确实按生产路径跑」与
+ * 「全程只有 answerComposer 这一个 flash 档任务名被调用」（P0-6 item 9）。
+ */
+const llmHolder = vi.hoisted(() => ({
+  calls: [] as string[],
+  responses: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock('../../llm/llmClient', async (orig) => {
+  const actual = await orig<typeof import('../../llm/llmClient')>();
+  return {
+    ...actual,
+    chatComplete: async (task: string) => {
+      llmHolder.calls.push(task);
+      const next = llmHolder.responses.shift();
+      if (!next) throw new Error(`llmHolder: 第 ${llmHolder.calls.length} 次 chatComplete 调用（task=${task}）没有预置响应`);
+      return { content: JSON.stringify(next), finishReason: 'stop' as const };
+    },
+  };
+});
+
 import { createAgentWorkflowMachine } from '../workflowMachine';
 import { operationId } from '../operation';
 import { registryStore, conversationStore } from '../persistence';
@@ -70,6 +94,8 @@ beforeEach(async () => {
   const db = makeDb();
   await migrate(db as unknown as Parameters<typeof migrate>[0]);
   holder.db = db;
+  llmHolder.calls = [];
+  llmHolder.responses = [];
 });
 
 const TASK_ID = 'task-1';
@@ -1105,5 +1131,134 @@ describe('answerPipelineV2 — WP-12 ResearchOutcome 驱动的降级链', () => 
     expect((gateOp?.result as { verdict?: string } | undefined)?.verdict).toBe('fallback');
     const terminal = await repo.loadTerminalState(TASK_ID);
     expect(terminal?.outputRef).toBe(operationId(TASK_ID, 'fallback', 0));
+  });
+});
+
+// ── P0-6 item 8：复现 BEV-378 十题验收第 7/9/10 题的事故形状 ────────────────────────────
+//
+// 事故形状：Compose 输出「正文零引用 + citationQuotes 非空」。旧行为：Gate 判 quote_orphan →
+// 过滤后退化为 no_citations → Repair 因“不得新增 alias”被死锁拒绝 → 原样退回 → 再次
+// no_citations → fallback（证据罗列）。P0-2（Compose 自身一致性重试）与 P0-4（Repair 允许
+// alias 集合并入原 citationQuotes）分别在两个不同入口切断了这条死锁链路。
+describe('answerPipelineV2 — P0-6 item 8：复现 Compose 零引用+citationQuotes 事故形状', () => {
+  it('默认 AnswerServiceV2（真实 chatComplete）：Compose 首次输出复现事故形状，自身重试后修复，直通 finalize；全程仅 answerComposer 档位被调用（P0-6 item 9）', async () => {
+    const { TASK_MODELS } = await import('../../llm/models');
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1)],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        answerDraft: '研究环笔记草稿。',
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+    });
+    // 未装配 services.answerV2 → validateAnswer 落回默认 createComposeServiceV2()/
+    // createRepairServiceV2()，两者都经 chatComplete('answerComposer', …)（llmHolder mock）。
+    const services: AgentWorkflowServices = {
+      probe: { probe: () => { throw new Error('unexpected call: probe'); } },
+      answer: {
+        answerDirect: () => { throw new Error('unexpected call: answerDirect'); },
+        finalize: () => { throw new Error('unexpected call: finalize(v1)'); },
+      },
+      repository: repo,
+      eventSink: noopAgentEventSink,
+      now: () => 'now',
+      researcherLoop: loop,
+    };
+
+    // 第一次 Compose 输出：事故形状本身（正文 0 引用，citationQuotes 非空）
+    llmHolder.responses.push({
+      answerDraft: '这是没有任何引用标记的正文，但引文清单不为空。',
+      citationQuotes: [{ alias: 'src_1', quote: snippetOf(1) }],
+    });
+    // Compose 自身一致性校验拒绝后，带反馈重试一次：模型这次正确内联了引用标记
+    llmHolder.responses.push({
+      answerDraft: '修复后的正文 [[cite:src_1]]。',
+      citationQuotes: [{ alias: 'src_1', quote: snippetOf(1) }],
+    });
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('completed');
+
+    // Compose 自身两次调用即修复完成，Repair 全程未被触达——不再重演“退化为 no_citations
+    // 后被 Repair 死锁拒绝”的旧链路。
+    expect(llmHolder.calls).toEqual(['answerComposer', 'answerComposer']);
+    expect(await repo.loadOperation(operationId(TASK_ID, 'answer_repair', 0))).toBeNull();
+    expect(await repo.loadOperation(operationId(TASK_ID, 'fallback', 0))).toBeNull();
+    const composeOp = await repo.loadOperation(operationId(TASK_ID, 'answer_compose', 0));
+    expect(composeOp?.status).toBe('completed');
+    const finalOp = await repo.loadOperation(operationId(TASK_ID, 'finalize', 0));
+    expect((finalOp?.result as { body: string } | undefined)?.body).toContain('修复后的正文');
+
+    // P0-6 item 9：作答环全程无 pro 档调用——answerComposer 是本环唯一任务名，且档位非 pro。
+    expect(TASK_MODELS.answerComposer.model).toBe('deepseek-v4-flash');
+  });
+
+  it('Compose 缺席时，Gate 直接看到事故形状（正文零引用 + 4 条 citationQuotes）：退化为 no_citations 后，Repair 借助 alias 并集规则一次修复成功，直通 finalize，不再落 fallback', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const candidates = [1, 2, 3, 4].map(n => bookCandidate(n));
+    const loop = makeLoopStub({
+      candidates,
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        // 与第 7/9/10 题一致：正文完全没有 [[cite:src_N]] 标记，但 citationQuotes 给了多条
+        answerDraft: '研究阶段收集到相关材料，但本段笔记没有内联标注引用。',
+        citationQuotes: quotes(1, 2, 3, 4),
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+    });
+    // 不提供 composes → composeFn 为 undefined，Gate 直接对着上面的原始事故形状判定。
+    const answerV2 = scriptedAnswerV2({
+      repairs: [{
+        schemaVersion: AGENT_V2_SCHEMA_VERSION,
+        // P0-4：allowlist 并集允许 Repair 使用原 citationQuotes 中已有的 src_1，即使原正文
+        // 一条引用都没有——这正是打破“Gate 要求补引用，Repair 却禁止补任何引用”死锁的规则。
+        answerDraft: '补回一条引用后的回答 [[cite:src_1]]。',
+        citationQuotes: quotes(1),
+        coverage: 'complete',
+      }],
+    });
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('completed');
+
+    // 首次 Gate：4 条 citationQuotes 全部因正文零引用被判 quote_orphan，代码过滤后退化为
+    // no_citations（不是本层自动修正、不是语义复核）——正是旧事故链路的起点。
+    const firstGate = await repo.loadOperation(operationId(TASK_ID, 'answer_gate', 0));
+    const firstGateResult = firstGate?.result as { verdict: string; issues?: Array<{ code: string }> };
+    expect(firstGateResult.verdict).toBe('mechanical_fail');
+    expect(firstGateResult.issues).toEqual([expect.objectContaining({ code: 'no_citations' })]);
+
+    // 一次 Repair 即修复成功——不再需要旧链路里的第二次 Repair（额度已收窄为 1），
+    // 也没有落入证据罗列 fallback。
+    expect(await repo.loadOperation(operationId(TASK_ID, 'answer_repair', 0))).not.toBeNull();
+    expect(await repo.loadOperation(operationId(TASK_ID, 'fallback', 0))).toBeNull();
+    const secondGate = await repo.loadOperation(operationId(TASK_ID, 'answer_gate', 1));
+    expect((secondGate?.result as { verdict?: string } | undefined)?.verdict).toBe('pass');
+    const terminal = await repo.loadTerminalState(TASK_ID);
+    expect(terminal?.kind).toBe('completed');
+    expect(terminal?.outputRef).toBe(operationId(TASK_ID, 'finalize', 0));
+  });
+});
+
+// ── P0-6 item 9：状态机不存在 reviewing_answer 路径 ────────────────────────────────────
+describe('answerPipelineV2 — P0-6 item 9：状态机结构', () => {
+  it('机械层通过（pass）直接路由到 finalizing_answer；状态机定义里不存在 reviewing_answer 状态', () => {
+    const services = buildServices(
+      new InMemoryAgentRepository(),
+      makeLoopStub({ outcome: { kind: 'cancelled', researchSessionId: RESEARCH_SESSION_ID } }),
+      notImplementedAnswerV2(),
+    );
+    const machine = createAgentWorkflowMachine(services);
+    const stateKeys = Object.keys((machine as unknown as { config: { states: Record<string, unknown> } }).config.states);
+    expect(stateKeys).not.toContain('reviewing_answer');
+    expect(stateKeys).toEqual(expect.arrayContaining([
+      'validating_answer', 'repairing_answer', 'finalizing_answer', 'summarizing_evidence_v2',
+    ]));
   });
 });
