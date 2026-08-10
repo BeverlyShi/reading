@@ -1,5 +1,7 @@
 /**
- * recoveryV2.test.ts — v2 终端作答闸门链路的断点恢复（BEV-376）
+ * recoveryV2.test.ts — v2 终端作答闸门链路的断点恢复（BEV-376；P0-1 裁剪：语义 Review
+ * 一环与 Risk Gate 已删除，Gate verdict 收敛为三分 pass/mechanical_fail/fallback，另有
+ * no_evidence_blocked 短路，恢复计划不再产出 reviewing_answer / reviewBlockingCodes）
  *
  * 覆盖 research operation 落的是 ResearcherLoopOutcome 形状（services.researcherLoop
  * 恒装配）时的恢复路由——BEV-375 起这是唯一形状，recovery.ts 不再有第二条 v1
@@ -21,7 +23,7 @@ const RESEARCH_SESSION_ID = `research:${TASK_ID}`;
 async function seed(
   repo: InMemoryAgentRepository,
   taskId: string,
-  phase: 'probe' | 'research' | 'answer' | 'review',
+  phase: 'probe' | 'research' | 'answer',
   id: string,
   result: unknown,
 ) {
@@ -49,13 +51,8 @@ const answerSubmitted = {
   researchSessionId: RESEARCH_SESSION_ID,
 };
 
-const lowRiskGate: AnswerGateOutcome = {
-  verdict: 'low_risk',
-  promotion: { ok: true, citations: [{ alias: 'src_1', candidateRef: 'cand_1', evidenceId: 'ev2_1' }], issues: [] },
-};
-
-const needsReviewGate: AnswerGateOutcome = {
-  verdict: 'needs_review',
+const passGate: AnswerGateOutcome = {
+  verdict: 'pass',
   promotion: { ok: true, citations: [{ alias: 'src_1', candidateRef: 'cand_1', evidenceId: 'ev2_1' }], issues: [] },
 };
 
@@ -64,27 +61,14 @@ const mechanicalFailGate: AnswerGateOutcome = {
   issues: [{ code: 'no_citations', message: '零引用' }],
 };
 
+const fallbackGate: AnswerGateOutcome = {
+  verdict: 'fallback',
+  reason: '零引用',
+};
+
 const noEvidenceBlockedGate: AnswerGateOutcome = {
   verdict: 'no_evidence_blocked',
   message: '没有可用于降级摘要的证据',
-};
-
-// BEV-368 R2：空数组=通过（不再逐项输出 ok）
-const okReview = {
-  schemaVersion: AGENT_V2_SCHEMA_VERSION,
-  checks: [] as const,
-};
-
-const blockingReview = {
-  schemaVersion: AGENT_V2_SCHEMA_VERSION,
-  checks: [{ code: 'citation_mismatch' as const, severity: 'material' as const, analysis: '论断没有证据支持' }],
-};
-
-// BEV-368 R4：审查两次尝试仍不可用时落库的降级标记结果
-const degradedReview = {
-  schemaVersion: AGENT_V2_SCHEMA_VERSION,
-  checks: [] as const,
-  degraded: true,
 };
 
 const repairedDraft = {
@@ -120,21 +104,21 @@ describe('deriveRecoveryPlan — v2 链路（BEV-376）', () => {
     expect(plan.repairCount).toBe(0);
   });
 
-  it('gate=low_risk，finalize 未完成 → finalizing_answer', async () => {
+  it('gate=pass，finalize 未完成 → finalizing_answer', async () => {
     const repo = new InMemoryAgentRepository();
     await seedBase(repo, TASK_ID);
     await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), lowRiskGate);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), passGate);
     const plan = await deriveRecoveryPlan(repo, TASK_ID);
     expect(plan.state).toBe('finalizing_answer');
     expect(plan.repairCount).toBe(0);
   });
 
-  it('gate=low_risk，finalize 已完成 → completing，outputRef 指向 finalize 操作', async () => {
+  it('gate=pass，finalize 已完成 → completing，outputRef 指向 finalize 操作', async () => {
     const repo = new InMemoryAgentRepository();
     await seedBase(repo, TASK_ID);
     await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), lowRiskGate);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), passGate);
     const finalizeId = operationId(TASK_ID, 'finalize', 0);
     await seed(repo, TASK_ID, 'answer', finalizeId, finalAnswerV2('complete'));
     const plan = await deriveRecoveryPlan(repo, TASK_ID);
@@ -147,117 +131,74 @@ describe('deriveRecoveryPlan — v2 链路（BEV-376）', () => {
     });
   });
 
-  it('gate=needs_review，review 未完成 → reviewing_answer', async () => {
+  it('gate=mechanical_fail，repairCount<2 → repairing_answer', async () => {
     const repo = new InMemoryAgentRepository();
     await seedBase(repo, TASK_ID);
     await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), needsReviewGate);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), mechanicalFailGate);
     const plan = await deriveRecoveryPlan(repo, TASK_ID);
-    expect(plan.state).toBe('reviewing_answer');
+    expect(plan.state).toBe('repairing_answer');
     expect(plan.repairCount).toBe(0);
   });
 
-  it('review 无 blocking → finalizing_answer（同 gate=low_risk 收敛到同一断点）', async () => {
+  it('repair 完成，二次 gate 未完成 → validating_answer（repairCount=1）', async () => {
     const repo = new InMemoryAgentRepository();
     await seedBase(repo, TASK_ID);
     await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), needsReviewGate);
-    await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 0), okReview);
-    const plan = await deriveRecoveryPlan(repo, TASK_ID);
-    expect(plan.state).toBe('finalizing_answer');
-  });
-
-  it('review blocking，repair 未完成 → repairing_answer，携带 reviewBlockingCodes', async () => {
-    const repo = new InMemoryAgentRepository();
-    await seedBase(repo, TASK_ID);
-    await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), needsReviewGate);
-    await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 0), blockingReview);
-    const plan = await deriveRecoveryPlan(repo, TASK_ID);
-    expect(plan.state).toBe('repairing_answer');
-    expect(plan.reviewBlockingCodes).toEqual(['citation_mismatch']);
-  });
-
-  it('repair 完成，二次 gate 未完成 → validating_answer（repairCount=1，携带 reviewBlockingCodes）', async () => {
-    const repo = new InMemoryAgentRepository();
-    await seedBase(repo, TASK_ID);
-    await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), needsReviewGate);
-    await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 0), blockingReview);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), mechanicalFailGate);
     await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_repair', 0), repairedDraft);
     const plan = await deriveRecoveryPlan(repo, TASK_ID);
     expect(plan.state).toBe('validating_answer');
     expect(plan.repairCount).toBe(1);
-    expect(plan.reviewBlockingCodes).toEqual(['citation_mismatch']);
   });
 
-  it('修复后二次 gate=low_risk，但此前存在语义 blocking → 强制 targeted re-review（reviewing_answer）', async () => {
+  it('修复后二次 gate=pass → finalizing_answer（P0-1：不再有强制 targeted re-review 分支）', async () => {
     const repo = new InMemoryAgentRepository();
     await seedBase(repo, TASK_ID);
     await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), needsReviewGate);
-    await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 0), blockingReview);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), mechanicalFailGate);
     await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_repair', 0), repairedDraft);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 1), lowRiskGate);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 1), passGate);
     const plan = await deriveRecoveryPlan(repo, TASK_ID);
-    expect(plan.state).toBe('reviewing_answer');
+    expect(plan.state).toBe('finalizing_answer');
     expect(plan.repairCount).toBe(1);
   });
 
-  it('targeted re-review 仍 blocking 且额度未满 → 第二次 repairing_answer（BEV-360：额度 2 次）', async () => {
+  it('二次 gate 仍 mechanical_fail 且额度未满 → 第二次 repairing_answer（BEV-360：额度 2 次）', async () => {
     const repo = new InMemoryAgentRepository();
     await seedBase(repo, TASK_ID);
     await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), needsReviewGate);
-    await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 0), blockingReview);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), mechanicalFailGate);
     await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_repair', 0), repairedDraft);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 1), needsReviewGate);
-    await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 1), blockingReview);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 1), mechanicalFailGate);
     const plan = await deriveRecoveryPlan(repo, TASK_ID);
     expect(plan.state).toBe('repairing_answer');
     expect(plan.repairCount).toBe(1);
   });
 
-  it('两次 repair 后复审仍 blocking → summarizing_evidence_v2', async () => {
+  it('两次 repair 后 gate=fallback → summarizing_evidence_v2', async () => {
     const repo = new InMemoryAgentRepository();
     await seedBase(repo, TASK_ID);
     await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), needsReviewGate);
-    await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 0), blockingReview);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), mechanicalFailGate);
     await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_repair', 0), repairedDraft);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 1), needsReviewGate);
-    await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 1), blockingReview);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 1), mechanicalFailGate);
     await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_repair', 1), repairedDraft);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 2), needsReviewGate);
-    await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 2), blockingReview);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 2), fallbackGate);
     const plan = await deriveRecoveryPlan(repo, TASK_ID);
     expect(plan.state).toBe('summarizing_evidence_v2');
     expect(plan.repairCount).toBe(2);
-  });
-
-  it('BEV-368 R4：review 落库 degraded:true → 直接 summarizing_evidence_v2（不判 blocking/不进 repair）', async () => {
-    const repo = new InMemoryAgentRepository();
-    await seedBase(repo, TASK_ID);
-    await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), needsReviewGate);
-    await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 0), degradedReview);
-    const plan = await deriveRecoveryPlan(repo, TASK_ID);
-    expect(plan.state).toBe('summarizing_evidence_v2');
-    expect(plan.repairCount).toBe(0);
   });
 
   it('fallback 完成 → completing，coverage 恒 partial', async () => {
     const repo = new InMemoryAgentRepository();
     await seedBase(repo, TASK_ID);
     await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), needsReviewGate);
-    await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 0), blockingReview);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), mechanicalFailGate);
     await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_repair', 0), repairedDraft);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 1), needsReviewGate);
-    await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 1), blockingReview);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 1), mechanicalFailGate);
     await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_repair', 1), repairedDraft);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 2), needsReviewGate);
-    await seed(repo, TASK_ID, 'review', operationId(TASK_ID, 'answer_review', 2), blockingReview);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 2), fallbackGate);
     const fallbackId = operationId(TASK_ID, 'fallback', 0);
     await seed(repo, TASK_ID, 'answer', fallbackId, finalAnswerV2('partial'));
     const plan = await deriveRecoveryPlan(repo, TASK_ID);
@@ -268,16 +209,6 @@ describe('deriveRecoveryPlan — v2 链路（BEV-376）', () => {
       coverage: 'partial',
       outputRef: fallbackId,
     });
-  });
-
-  it('gate=mechanical_fail，repairCount<1 → repairing_answer', async () => {
-    const repo = new InMemoryAgentRepository();
-    await seedBase(repo, TASK_ID);
-    await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), mechanicalFailGate);
-    const plan = await deriveRecoveryPlan(repo, TASK_ID);
-    expect(plan.state).toBe('repairing_answer');
-    expect(plan.repairCount).toBe(0);
   });
 
   it('gate=no_evidence_blocked（修过仍机械失败且无证据）→ blocking', async () => {

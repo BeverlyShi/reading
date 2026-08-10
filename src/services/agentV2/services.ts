@@ -21,12 +21,10 @@ import type {
   SearchAttemptRecord,
   SearchAttemptStatus,
   SearchCandidateRecord,
-  SemanticReviewResult,
   TaskContract,
   TranscriptEntry,
 } from './protocol';
 import type { ResearcherLoopService } from './research/loopDriver';
-import type { ReviewV2Input } from './answer/reviewPayloadV2';
 import type { RepairV2Input } from './answer/repairServiceV2';
 import type { ComposeV2Input } from './answer/composeServiceV2';
 
@@ -101,13 +99,14 @@ export interface AnswerService {
 }
 
 /**
- * BEV-376：v2 终端作答闸门的模型调用面——只有 Reviewer v2 / Repair v2 两步真的调模型
+ * BEV-376：v2 终端作答闸门的模型调用面——只有 Repair v2 / Compose v2 两步真的调模型
  * （Gate/Finalize/Fallback 全纯代码，不需要注入点）。同 AnswerService 之于 v1 的取舍：
  * 生产默认走各自文件的 chatComplete(...) 实现（answerActorsV2.ts 未装配时的兜底），
  * 测试可整体替换掉，不必落到每个 chatComplete 调用点分别打桩。
+ *
+ * P0-1：语义 Review 一环（review 方法）已删除——Gate 全过即放行，不再有语义复核这道关口。
  */
 export interface AnswerServiceV2 {
-  review(input: ReviewV2Input, signal: AbortSignal): Promise<SemanticReviewResult>;
   repair(input: RepairV2Input, signal: AbortSignal): Promise<AnswerRepairOutput>;
   /**
    * BEV-360：净室终稿撰写（answer/composeServiceV2.ts）。可选——注入了 answerV2 但未提供

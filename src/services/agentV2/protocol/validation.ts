@@ -668,7 +668,11 @@ const ALWAYS_BLOCKING_SEMANTIC_REVIEW_CODES = new Set<SemanticReviewCheckCode>([
   'absence_handling',
 ]);
 
-/** answer/reviewServiceV2.ts 的输出校验（六类实质性错误 + coverage 连锁项，severity 门控） */
+/**
+ * 语义 Review 输出的校验（六类实质性错误 + coverage 连锁项，severity 门控）。P0-1：
+ * 语义 Review 一环已整体删除，本函数不再被生产代码调用，仅为存量 operation JSON
+ * （历史 answer_review operation 结果）保留可解析性，不随本次裁剪一并移除。
+ */
 export function assertSemanticReviewResult(value: unknown): asserts value is SemanticReviewResult {
   const protocol = 'SemanticReviewResult';
   const result = record(value, protocol);

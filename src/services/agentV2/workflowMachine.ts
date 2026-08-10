@@ -11,7 +11,6 @@ import {
   type WorkflowActorInput,
 } from './workflowActors';
 import { actorInput, fallbackFailure, type AgentWorkflowContext } from './workflowMachineHelpers';
-import { blockingChecksV2 } from './answer/issueSeverity';
 
 export interface AgentWorkflowInput {
   taskId: string;
@@ -59,8 +58,6 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
       // validating_answer 等新状态时才被触达。
       validateAnswer: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
         actors.validateAnswer(input, signal)),
-      reviewAnswer: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
-        actors.reviewAnswer(input, signal)),
       repairAnswer: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
         actors.repairAnswer(input, signal)),
       finalizeAnswer: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
@@ -103,9 +100,9 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
           // BEV-375：v1 answering（compose）/reviewing/repairing 三个状态已删除；finalizing
           // （BEV-368 review）与 summarizing_evidence（P2-9 第二批）同因 recovery.ts 永不再
           // 产出对应 state 而删除。
-          // BEV-376：v2 终端作答闸门链路的五个新状态
+          // BEV-376：v2 终端作答闸门链路；P0-1 起裁剪掉语义 Review 一环（reviewing_answer 状态
+          // 已删除），只剩四个新状态。
           { guard: ({ context }) => context.recoveryState === 'validating_answer', target: 'validating_answer' },
-          { guard: ({ context }) => context.recoveryState === 'reviewing_answer', target: 'reviewing_answer' },
           { guard: ({ context }) => context.recoveryState === 'repairing_answer', target: 'repairing_answer' },
           { guard: ({ context }) => context.recoveryState === 'finalizing_answer', target: 'finalizing_answer' },
           {
@@ -291,40 +288,8 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
             },
             { guard: ({ event }) => event.output.verdict === 'fallback', target: 'summarizing_evidence_v2' },
             { guard: ({ event }) => event.output.verdict === 'mechanical_fail', target: 'repairing_answer' },
-            // 修复后再验通过（low_risk / needs_review 均可能）但此前存在语义 blocking——
-            // Risk Gate 的代码信号不足以证明"语义问题真的修好了"，强制 targeted re-review。
-            {
-              guard: ({ context }) => context.repairCount >= 1
-                && !!context.reviewBlockingCodes && context.reviewBlockingCodes.length > 0,
-              target: 'reviewing_answer',
-            },
-            { guard: ({ event }) => event.output.verdict === 'low_risk', target: 'finalizing_answer' },
-            { target: 'reviewing_answer' }, // needs_review（首次）
-          ],
-          onError: { target: 'failing', actions: 'captureFailure' },
-        },
-        on: cancel,
-      },
-      reviewing_answer: {
-        invoke: {
-          src: 'reviewAnswer',
-          input: ({ context }) => actorInput(context),
-          onDone: [
-            // BEV-368 R4：审查（含复审）两次尝试后仍不可用（截断/解析失败）→ 不再 task_failed，
-            // 直接走既有 fallback 证据摘要兜底（与 R3 未修复归宿相同的目标状态）。
-            { guard: ({ event }) => event.output.degraded === true, target: 'summarizing_evidence_v2' },
-            { guard: ({ event }) => blockingChecksV2(event.output.checks).length === 0, target: 'finalizing_answer' },
-            {
-              // BEV-360：repair 总额度 1→2——机械失败（引用格式类，复杂联网题几乎必然
-              // 先吃一次）与语义 blocking 不再争抢同一次额度，一条审查意见不再一击致命。
-              guard: ({ context }) => context.repairCount < 2,
-              target: 'repairing_answer',
-              actions: assign({
-                reviewBlockingCodes: ({ event }) => blockingChecksV2(event.output.checks).map(c => c.code),
-              }),
-            },
-            // blocking 撑过全部 repair 额度（含 targeted re-review 仍不过）→ 草稿抢救/证据摘要兜底
-            { target: 'summarizing_evidence_v2' },
+            // P0-1：语义 Review 一环已删除，机械层全过（verdict === 'pass'）直接 finalize。
+            { target: 'finalizing_answer' },
           ],
           onError: { target: 'failing', actions: 'captureFailure' },
         },

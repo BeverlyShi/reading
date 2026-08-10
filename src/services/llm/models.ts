@@ -38,14 +38,11 @@ export type LlmTaskName =
                        // 只在 Gate 意图无法映射或首次 no-revision 换向时被问一次，输出是单个
                        // 取证动作的短 JSON，不判充分性、不提交答案——任务形态与
                        // evidenceSufficiencyJudge 同类，故同档 flash）
-  | 'answerComposer'  // Agent V2 作答环定向修复（agentV2/answer/repairServiceV2，BEV-364/376：长文生成，
-                       // v1 Compose/Repair 已随固定阶段链下线，现仅 repairServiceV2 在用；
-                       // BEV-380：pro 降 flash，省时延/成本，material 检出率待后续 trace 验证）
-  | 'answerReviewer'  // Agent V2 作答环语义审查（BEV-364/376：判"证据是否真正支持主张"；
-                       // BEV-380：pro 降 flash，省时延/成本，material 检出率待后续 trace 验证；
-                       // 2026-08-03 实测审查空转，单独提档回 pro）
-  | 'answerReviewFix' // Agent V2 作答环审查输出 JSON 修正（answer/reviewServiceV2.ts：解析/协议
-                       // 校验失败但有原始文本时的轻量修正调用，不重跑完整审查，flash 足够）
+  | 'answerComposer'  // Agent V2 作答环定向修复/净室成文（agentV2/answer/repairServiceV2、
+                       // composeServiceV2，BEV-364/376：长文生成，v1 Compose/Repair 已随固定
+                       // 阶段链下线；BEV-380：pro 降 flash，省时延/成本，material 检出率待
+                       // 后续 trace 验证；P0-1：语义 Review 一环（answerReviewer/answerReviewFix
+                       // 两档）已随其整体删除，作答环现仅剩本档模型调用）
   | 'answerDirect'    // Agent V2 作答环 direct 路径（BEV-364：探测已判定无需查证的简单转述/对话，flash 足够）
 
   | 'cardExtract'     // 回复→树形结论卡（cardExtractService）
@@ -84,8 +81,6 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   evidenceSufficiencyJudge: { provider: 'deepseek', model: FLASH },
   actionResolver:  { provider: 'deepseek', model: FLASH },
   answerComposer:  { provider: 'deepseek', model: FLASH },
-  answerReviewer:  { provider: 'deepseek', model: PRO },
-  answerReviewFix: { provider: 'deepseek', model: FLASH },
   answerDirect:    { provider: 'deepseek', model: FLASH },
   // 提炼三段整体降档 FLASH（验收期实验）：两段式的收益主要来自结构（不等 blocks），
   // 降档是叠加在结构收益上的第二个变量。若验收发现结论质量下滑（conclusion 变成主题词

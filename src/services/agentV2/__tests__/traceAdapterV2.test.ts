@@ -13,7 +13,6 @@ const sinkSpies = vi.hoisted(() => ({
   sinkResearchTranscript: vi.fn(async () => {}),
   sinkResearchToolGate: vi.fn(async () => {}),
   sinkAnswerGateIO: vi.fn(async () => {}),
-  sinkAnswerReviewIO: vi.fn(async () => {}),
   sinkAnswerRepairIO: vi.fn(async () => {}),
   sinkAnswerFinalize: vi.fn(async () => {}),
   sinkSufficiencyGateIO: vi.fn(async () => {}),
@@ -30,7 +29,6 @@ import {
   traceV2AnswerFinalize,
   traceV2AnswerGate,
   traceV2AnswerRepair,
-  traceV2AnswerReview,
   traceV2SufficiencyGate,
   traceV2SummaryMaintenance,
   traceV2ToolGate,
@@ -38,7 +36,6 @@ import {
 } from '../traceAdapter';
 import type { AgentRuntimeEvent, TranscriptEntry } from '../protocol';
 import type { AnswerGateOutcome } from '../answer/answerGate';
-import type { SemanticReviewResult } from '../protocol';
 
 function resetSpies(): void {
   Object.values(sinkSpies).forEach(fn => fn.mockClear());
@@ -184,9 +181,9 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
       expect(logSpy).not.toHaveBeenCalled();
     });
 
-    it('low_risk：console 含引用数，sink payload 全量转发', () => {
+    it('pass：console 含引用数，sink payload 全量转发', () => {
       const outcome: AnswerGateOutcome = {
-        verdict: 'low_risk',
+        verdict: 'pass',
         promotion: { ok: true, citations: [{ alias: 'src_1', candidateRef: 'cand-1', evidenceId: 'ev-1' }], issues: [] },
       };
       traceV2AnswerGate('sess-1', outcome);
@@ -201,35 +198,6 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
       };
       traceV2AnswerGate('sess-1', outcome);
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('机械问题 1 个'));
-    });
-  });
-
-  describe('traceV2AnswerReview', () => {
-    it('guard 关闭时不打印 console', () => {
-      window.__chatTrace = false;
-      const result: SemanticReviewResult = { schemaVersion: 1, checks: [] };
-      traceV2AnswerReview('sess-1', result);
-      expect(logSpy).not.toHaveBeenCalled();
-    });
-
-    it('含违规项：console 列出违规码，sink payload 全量转发', () => {
-      const result: SemanticReviewResult = {
-        schemaVersion: 1,
-        checks: [
-          { code: 'citation_mismatch', severity: 'material', analysis: '无支撑' },
-        ],
-      };
-      traceV2AnswerReview('sess-1', result);
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('违规 1 项'));
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('citation_mismatch'));
-      expect(sinkSpies.sinkAnswerReviewIO).toHaveBeenCalledWith('sess-1', result);
-    });
-
-    it('degraded:true：console 提示审查器降级，不列违规码', () => {
-      const result: SemanticReviewResult = { schemaVersion: 1, checks: [], degraded: true };
-      traceV2AnswerReview('sess-1', result);
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('降级'));
-      expect(sinkSpies.sinkAnswerReviewIO).toHaveBeenCalledWith('sess-1', result);
     });
   });
 

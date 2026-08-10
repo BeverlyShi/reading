@@ -887,9 +887,7 @@ function makeLoopStub(outcome: ResearcherLoopOutcome): ResearcherLoopService {
     if (outcome.kind === 'answer_submitted') {
       // P0-4b（BEV-368 §8.5）：真实 landSubmitAnswer 原子写入 submission_origin——本文件全部
       // outcome 都在模拟模型正常 submit_answer（非系统代提交），落 legacy_researcher（列字面量仍是 'researcher'）与生产语义
-      // 一致；否则 submissionOrigin 缺省会被 answerActorsV2.ts 保守兜底为 system_fallback，
-      // 让 Risk Gate 的 noRejectedNoForced 误判为 forced，把本该 low_risk 的用例错路由到
-      // needs_review。
+      // 一致。
       await registryStore.markAnswerPending(RESEARCH_SESSION2_ID, 'legacy_researcher');
     }
   }
@@ -903,7 +901,6 @@ function makeLoopStub(outcome: ResearcherLoopOutcome): ResearcherLoopService {
 
 function notImplementedAnswerV2(): AnswerServiceV2 {
   return {
-    review: () => { throw new Error('unexpected call: review'); },
     repair: () => { throw new Error('unexpected call: repair'); },
   };
 }
@@ -1007,14 +1004,14 @@ describe('崩溃矩阵 6 · Evidence 已晋升、finalize 未完成', () => {
       ...buildServices(repo, loop, notImplementedAnswerV2()),
       eventSink: { emit: e => { if (e.type === 'task_completed') completedEvents += 1; } },
     };
-    // gate 已完成（low_risk）→ finalize 未完成：直接从 finalizing_answer 起
+    // gate 已完成（pass）→ finalize 未完成：直接从 finalizing_answer 起
     await repo.claimOperation({
       schemaVersion: AGENT_V2_SCHEMA_VERSION, operationId: operationId(TASK2_ID, 'answer_gate', 0),
       idempotencyKey: operationId(TASK2_ID, 'answer_gate', 0), taskId: TASK2_ID, runId: `run-${TASK2_ID}`,
       phase: 'answer', status: 'running', attempt: 0, updatedAt: 'now',
     }, false);
     await repo.completeOperation(operationId(TASK2_ID, 'answer_gate', 0), {
-      verdict: 'low_risk',
+      verdict: 'pass',
       promotion: { ok: true, citations: [{ alias: 'src_1', candidateRef: 'cand_book_1', evidenceId: 'ev2_1' }], issues: [] },
     }, 'now');
 
@@ -1048,7 +1045,7 @@ describe('崩溃矩阵 7 · finalize operation completed、terminal 未提交', 
       phase: 'answer', status: 'running', attempt: 0, updatedAt: 'now',
     }, false);
     await repo.completeOperation(operationId(TASK2_ID, 'answer_gate', 0), {
-      verdict: 'low_risk',
+      verdict: 'pass',
       promotion: { ok: true, citations: [{ alias: 'src_1', candidateRef: 'cand_book_1', evidenceId: 'ev2_1' }], issues: [] },
     }, 'now');
     const finalizeId = operationId(TASK2_ID, 'finalize', 0);

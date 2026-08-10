@@ -21,7 +21,6 @@ export type AgentWorkflowState =
   | 'researching'
   | 'answering_direct'
   | 'validating_answer'
-  | 'reviewing_answer'
   | 'repairing_answer'
   | 'finalizing_answer'
   | 'summarizing_evidence_v2'

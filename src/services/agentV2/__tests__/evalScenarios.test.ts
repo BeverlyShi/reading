@@ -47,7 +47,6 @@ import {
   type NormalizedBookResult,
   type NormalizedSearchResult,
   type ProbeDecision,
-  type SemanticReviewResult,
   type SourceConstraint,
 } from '../protocol';
 import type { AgentEventSink, AgentWorkflowServices, AnswerServiceV2, ProbeService } from '../services';
@@ -283,20 +282,18 @@ function investigateDecision(opts: {
 
 interface PipelineOptions extends LoopSetupOptions {
   decision: Extract<ProbeDecision, { kind: 'investigate' }>;
-  reviews?: SemanticReviewResult[];
   repairs?: AnswerRepairOutput[];
   /** 净室成文桩要写出的终稿正文（缺省=引用全部可引用证据的最小合法终稿） */
   composeDraft?: string;
 }
 
 function scriptedAnswerV2(
-  opts: { reviews?: SemanticReviewResult[]; repairs?: AnswerRepairOutput[]; composeDraft?: string },
+  opts: { repairs?: AnswerRepairOutput[]; composeDraft?: string },
 ): AnswerServiceV2 {
-  let reviewIndex = 0;
   let repairIndex = 0;
   return {
     // 阶段 6：研究环出口只带结构化 outcome（answerDraft 是占位），终稿一律由 Compose 成文——
-    // 桩按「引用全部可引用证据」写一份最小合法终稿，让闸门/复核链路照常可测。
+    // 桩按「引用全部可引用证据」写一份最小合法终稿，让闸门/修复链路照常可测。
     async compose(input) {
       return {
         schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -306,12 +303,6 @@ function scriptedAnswerV2(
         ...(input.outcome.limitations.length > 0 ? { limitations: input.outcome.limitations } : {}),
         citationQuotes: input.evidence.map(e => ({ alias: e.alias, quote: e.quote })),
       };
-    },
-    async review() {
-      const result = opts.reviews?.[reviewIndex];
-      reviewIndex += 1;
-      if (!result) throw new Error(`scriptedAnswerV2: 第 ${reviewIndex} 次 review 没有预置脚本`);
-      return result;
     },
     async repair() {
       const result = opts.repairs?.[repairIndex];
@@ -328,7 +319,6 @@ async function runPipeline(opts: PipelineOptions) {
   let probeCalls = 0;
   const probe: ProbeService = { probe: async () => { probeCalls += 1; return opts.decision; } };
   const answerV2 = scriptedAnswerV2({
-    reviews: opts.reviews,
     repairs: opts.repairs,
     ...(opts.composeDraft ? { composeDraft: opts.composeDraft } : {}),
   });
@@ -449,11 +439,8 @@ describe('评测场景 4 · web 摘要 → read_page → passage → 引用 → 
       ]).gate,
       webResultsByQuery: { photosynthesis: [webHit('w1', 'http://bio.example.com/photo')] },
       readWebpage: async () => ({ content: RELEVANT, truncated: false }),
-      // BEV-380：单一 web 来源本身已不再一票否决 low_risk（见 answerGate.ts riskGateVerdict），
-      // 但本场景 search_web + read_page + submit_answer 共 3 轮，超过 Risk Gate 的
-      // turnCount ≤ ANSWER_GATE_LOW_RISK_MAX_TURNS(2) 上限，仍判 needs_review，
-      // 需要一次真实的（脚本化）语义复核才能走到 finalize。
-      reviews: [{ schemaVersion: AGENT_V2_SCHEMA_VERSION, checks: [] }], // BEV-368 R2：空数组=通过
+      // P0-1：Risk Gate 已删除，search_web + read_page + submit_answer 共 3 轮不再触发任何
+      // 语义复核——机械层全过（合法引用齐全）即直通 finalize，无需 review 脚本。
     });
     expect(snapshot.value).toBe('completed');
     // 精读产物（src_2）与原摘要（src_1）都是 web 候选，终稿引用后都晋升为 Evidence：
@@ -535,7 +522,7 @@ describe('评测场景 8 · 全部检索失败 → guard blocked no_usable_evide
 });
 
 describe('评测场景 9 · 虚构 alias 引用 → Gate 拦截 → Repair 仍非法 → 降级到证据摘要', () => {
-  it('答案引用不存在的别名，机械校验三次（含两次修复）都不过 → 走 salvage 降级为 partial', async () => {
+  it('答案引用不存在的别名，机械校验三次（含两次修复）都不过 → 走兜底摘要降级为 partial', async () => {
     const taskId = nextTaskId();
     const { snapshot, repository } = await runPipeline({
       taskId, conversationId: `conv-${taskId}`,
@@ -560,7 +547,7 @@ describe('评测场景 9 · 虚构 alias 引用 → Gate 拦截 → Repair 仍�
       ],
     });
     // 阶段 6：研究段有合法候选（src_1）才谈得上「答案编造别名」——三次都不过后不再是
-    // no_evidence_blocked，而是既有的 Evidence Summary 降级链（salvage → partial）。
+    // no_evidence_blocked，而是既有的 Evidence Summary 降级链（fallback → partial）。
     // 「无任何 citable 候选 → blocked」由评测场景 8 覆盖。
     expect(snapshot.value).toBe('partial');
     const terminal = await repository.loadTerminalState(taskId);
@@ -603,7 +590,7 @@ describe('评测场景 11 · book_only 全程不被突破', () => {
 });
 
 describe('评测场景 12 · 零引用答案被 Gate 拦截，机械 Repair 补上引用后通过', () => {
-  it('首次零引用 mechanical_fail → repair 补上合法引用 → low_risk → completed', async () => {
+  it('首次零引用 mechanical_fail → repair 补上合法引用 → pass → completed', async () => {
     const taskId = nextTaskId();
     const { snapshot } = await runPipeline({
       taskId, conversationId: `conv-${taskId}`,

@@ -24,7 +24,6 @@ import { createLoopGuard, DEFAULT_LOOP_LIMITS } from './research/loopGuard';
 import { createResearcherLoopService, type ResearcherLoopService } from './research/loopDriver';
 import type { ResearcherLoopRegistryDeps } from './research/loopTypes';
 import type { ToolExecutorDeps } from './research/toolExecutor';
-import { createReviewServiceV2 } from './answer/reviewServiceV2';
 import { createRepairServiceV2 } from './answer/repairServiceV2';
 import { createComposeServiceV2 } from './answer/composeServiceV2';
 import type { AgentEventSink, AgentRepository, AnswerServiceV2 } from './services';
@@ -106,13 +105,11 @@ export function createProductionResearcherLoop(
   });
 }
 
-/** review/repair/compose 各自走 answer/ 下同名文件的默认 chatComplete 实现 */
+/** repair/compose 各自走 answer/ 下同名文件的默认 chatComplete 实现（P0-1：review 已删除） */
 export function createProductionAnswerV2(): AnswerServiceV2 {
-  const reviewer = createReviewServiceV2();
   const repairer = createRepairServiceV2();
   const composer = createComposeServiceV2();
   return {
-    review: (params, signal) => reviewer.review(params, signal),
     repair: (params, signal) => repairer.repair(params, signal),
     compose: (params, signal) => composer.compose(params, signal),
   };

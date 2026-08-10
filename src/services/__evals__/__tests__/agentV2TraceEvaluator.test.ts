@@ -77,7 +77,7 @@ function gate(issues: Array<{ code: string }> = []): TraceRecord {
     phase: 'answer',
     answerGateOutcome: issues.length > 0
       ? { verdict: 'mechanical_fail', issues }
-      : { verdict: 'needs_review', promotion: { ok: true, citations: [], issues: [] } },
+      : { verdict: 'pass', promotion: { ok: true, citations: [], issues: [] } },
   });
 }
 

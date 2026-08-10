@@ -9,14 +9,14 @@
 
 import type {
   AgentRuntimeEvent, EvidenceAssessmentSummary, ProbeContext, ProbeDecision, RefLabel,
-  RejectionCode, SemanticReviewResult, TranscriptEntry,
+  RejectionCode, TranscriptEntry,
 } from './protocol';
 import type { AnswerGateOutcome } from './answer/answerGate';
 import type { SufficiencyGateSkipReason } from './research/sufficiencyCheckpoint';
 import type { AgentEventSink } from './services';
 import {
   setTraceBaseCorrelation,
-  sinkAgentRuntimeEvent, sinkAnswerFinalize, sinkAnswerGateIO, sinkAnswerRepairIO, sinkAnswerReviewIO,
+  sinkAgentRuntimeEvent, sinkAnswerFinalize, sinkAnswerGateIO, sinkAnswerRepairIO,
   sinkProbeIO, sinkResearcherDelivery, sinkResearchToolGate, sinkResearchTranscript,
   sinkSufficiencyGateIO, sinkSufficiencyGateSkipped,
   sinkSummaryMaintenance, sinkTurnStart,
@@ -281,10 +281,14 @@ export function traceV2SufficiencyGateSkipped(
   void sinkSufficiencyGateSkipped(researchSessionId, info);
 }
 
-/** answerActorsV2.ts validateAnswer 的 Answer Gate 裁决打点（BEV-368）。 */
+/**
+ * answerActorsV2.ts validateAnswer 的 Answer Gate 裁决打点（BEV-368；P0-1：verdict 三分
+ * pass/mechanical_fail/fallback，另有 no_evidence_blocked 短路——语义 Review 一环与
+ * Risk Gate 的 low_risk/needs_review 二分已删除）。
+ */
 export function traceV2AnswerGate(researchSessionId: string, outcome: AnswerGateOutcome): void {
   if (consoleEnabled()) {
-    const detail = outcome.verdict === 'low_risk' || outcome.verdict === 'needs_review'
+    const detail = outcome.verdict === 'pass'
       ? `引用 ${outcome.promotion.citations.length} 条 · 引用校验问题 ${outcome.promotion.issues.length} 个`
       : outcome.verdict === 'mechanical_fail'
       ? `机械问题 ${outcome.issues.length} 个`
@@ -297,26 +301,10 @@ export function traceV2AnswerGate(researchSessionId: string, outcome: AnswerGate
 }
 
 /**
- * answerActorsV2.ts reviewAnswer 的语义审查结果打点（BEV-368 R1/R2/R4）。checks 只含
- * violation 条目（空数组=通过），degraded=true 表示审查器本身不可用（走既有 fallback）。
+ * answerActorsV2.ts repairAnswer 的编排决策打点：触发原因 + repairCount（模型 I/O 见 llm_output，BEV-368）。
+ * P0-1：语义 Review 一环已删除，trigger 恒为 'gate_mechanical_fail'；'review_blocking' 仅为
+ * 历史 trace（P0-1 之前落库的 answer_repair_io 记录）保留可解析性，不再有新写入路径。
  */
-export function traceV2AnswerReview(researchSessionId: string, result: SemanticReviewResult): void {
-  if (consoleEnabled()) {
-    if (result.degraded) {
-      console.log('[作答审查] 审查器降级（截断/解析失败两次尝试均未成功）→ 走 fallback 证据摘要');
-    } else {
-      const material = result.checks.filter(c => c.severity === 'material');
-      const minor = result.checks.filter(c => c.severity === 'minor');
-      console.log(
-        `[作答审查] 违规 ${result.checks.length} 项 · material ${material.length} · minor ${minor.length}`
-        + (result.checks.length > 0 ? `（${result.checks.map(v => v.code).join('、')}）` : ''),
-      );
-    }
-  }
-  void sinkAnswerReviewIO(researchSessionId, result);
-}
-
-/** answerActorsV2.ts repairAnswer 的编排决策打点：触发原因 + repairCount（模型 I/O 见 llm_output，BEV-368）。 */
 export interface AnswerRepairTraceInfo {
   trigger: 'gate_mechanical_fail' | 'review_blocking';
   repairCount: number;
@@ -330,7 +318,11 @@ export function traceV2AnswerRepair(researchSessionId: string, info: AnswerRepai
   void sinkAnswerRepairIO(researchSessionId, info);
 }
 
-/** answerActorsV2.ts finalizeAnswer/fallbackAnswerV2 的最终归宿打点（BEV-368；BEV-360 增 salvage）。 */
+/**
+ * answerActorsV2.ts finalizeAnswer/fallbackAnswerV2 的最终归宿打点（BEV-368；BEV-360 增 salvage）。
+ * P0-1：草稿抢救（salvage）已删除，'salvage' 仅为历史 trace（P0-1 之前落库的 answer_finalize
+ * 记录）保留可解析性，不再有新写入路径。
+ */
 export interface AnswerFinalizeTraceInfo {
   destination: 'finalize' | 'fallback' | 'salvage' | 'no_evidence_blocked';
   coverage?: 'complete' | 'partial';

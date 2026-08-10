@@ -207,12 +207,12 @@ describe('validateAndPromoteCitations · 逐字引文验真（BEV-378 P0）', ()
       answerDraft: `结论如此。[[cite:${alias}]]`,
     };
 
-    // 第一轮：needs_review 前的晋升，落引文 A
+    // 第一轮：首次过闸前的晋升，落引文 A
     const quoteA = '候选正文-a-1：这是用于逐字引文验真的材料原文片段';
     const first = await validateAndPromoteCitations({ ...base, citationQuotes: [{ alias, quote: quoteA }] }, deps);
     expect(first.ok).toBe(true);
 
-    // Reviewer blocking → repair 为同一候选换成引文 B，再次过闸
+    // 机械失败 → repair 为同一候选换成引文 B，再次过闸
     const quoteB = '这是用于逐字引文验真的材料原文片段';
     const second = await validateAndPromoteCitations(
       { ...base, answerDraft: `修复后的结论。[[cite:${alias}]]`, citationQuotes: [{ alias, quote: quoteB }] },

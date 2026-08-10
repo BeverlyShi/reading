@@ -1,10 +1,12 @@
 /**
- * answerPipelineV2.test.ts — 状态机层：v2 终端作答闸门链路（BEV-376）
+ * answerPipelineV2.test.ts — 状态机层：v2 终端作答闸门链路（BEV-376；P0-1 裁剪：语义 Review
+ * 一环与 Risk Gate 已删除，Gate verdict 收敛为三分 pass/mechanical_fail/fallback，另有
+ * no_evidence_blocked 短路）
  *
  * mock 手法同 loopDriver.test.ts：agentDb() 换 node:sqlite 内存后端跑真实迁移，
  * registry 走真实持久层（answerActorsV2.ts 直接调 persistence/registryStore.ts）；
  * AgentRepository（task/operation）用 InMemoryAgentRepository；researcherLoop 与
- * answerV2（Reviewer/Repair 模型调用）都用按调用顺序出牌的桩，不打网络。
+ * answerV2（Compose/Repair 模型调用）都用按调用顺序出牌的桩，不打网络。
  *
  * v1 链路（services.researcherLoop 不装配）不在本文件覆盖——回归由既有
  * workflowMachine.test.ts / recovery.test.ts 等全量测试保证不受影响。
@@ -36,14 +38,12 @@ import { frozenTask } from '../testing/fixtures';
 import { noopAgentEventSink, type AgentWorkflowServices, type AnswerServiceV2 } from '../services';
 import type { ResearcherLoopService } from '../research/loopDriver';
 import type { ComposeV2Input } from '../answer/composeServiceV2';
-import type { ReviewV2Citation } from '../answer/reviewPayloadV2';
 import {
   AGENT_V2_SCHEMA_VERSION,
   type AnswerRepairOutput,
   type ResearcherLoopOutcome,
   type CitationQuote,
   type SearchCandidateRecord,
-  type SemanticReviewResult,
   type SubmissionOrigin,
   type TaskContract,
 } from '../protocol';
@@ -176,21 +176,13 @@ function makeLoopStub(opts: {
 }
 
 function scriptedAnswerV2(opts: {
-  reviews?: SemanticReviewResult[];
   repairs?: AnswerRepairOutput[];
   /** BEV-360：可选净室 compose 脚本——未提供时该桩不含 compose，validateAnswer 跳过净室成文（旧行为） */
   composes?: AnswerRepairOutput[];
 }): AnswerServiceV2 {
-  let reviewIndex = 0;
   let repairIndex = 0;
   let composeIndex = 0;
   const service: AnswerServiceV2 = {
-    async review() {
-      const result = opts.reviews?.[reviewIndex];
-      reviewIndex += 1;
-      if (!result) throw new Error(`scriptedAnswerV2: 第 ${reviewIndex} 次 review 没有预置脚本`);
-      return result;
-    },
     async repair() {
       const result = opts.repairs?.[repairIndex];
       repairIndex += 1;
@@ -211,13 +203,8 @@ function scriptedAnswerV2(opts: {
 
 function notImplementedAnswerV2(): AnswerServiceV2 {
   return {
-    review: () => { throw new Error('unexpected call: review'); },
     repair: () => { throw new Error('unexpected call: repair'); },
   };
-}
-
-function reviewResult(checks: SemanticReviewResult['checks']): SemanticReviewResult {
-  return { schemaVersion: AGENT_V2_SCHEMA_VERSION, checks };
 }
 
 async function seedTaskAndProbe(repo: InMemoryAgentRepository) {
@@ -274,7 +261,7 @@ async function runFromRouting(services: AgentWorkflowServices, targetValues: str
   return snapshot;
 }
 
-describe('answerPipelineV2 — 快速路径（low_risk 直通 finalize）', () => {
+describe('answerPipelineV2 — 机械层全过，直通 finalize', () => {
   it('单一书籍来源、1 条合法引用、complete → validating_answer 直通 finalizing_answer → completed', async () => {
     const repo = new InMemoryAgentRepository();
     await seedTaskAndProbe(repo);
@@ -300,8 +287,8 @@ describe('answerPipelineV2 — 快速路径（low_risk 直通 finalize）', () =
   });
 });
 
-describe('answerPipelineV2 — needs_review 无 blocking 直接 finalize', () => {
-  it('多来源触发 needs_review，Reviewer 无 blocking → finalize → completed', async () => {
+describe('answerPipelineV2 — 多来源引用同样直通 finalize（Risk Gate 已删除，不加码复核）', () => {
+  it('混合来源（书+网）机械层照常全过 → finalize → completed', async () => {
     const repo = new InMemoryAgentRepository();
     await seedTaskAndProbe(repo);
     const loop = makeLoopStub({
@@ -314,61 +301,16 @@ describe('answerPipelineV2 — needs_review 无 blocking 直接 finalize', () =>
         researchSessionId: RESEARCH_SESSION_ID,
       },
     });
-    const answerV2 = scriptedAnswerV2({
-      // BEV-368 R2：空数组=通过（不再逐项输出 ok）
-      reviews: [reviewResult([])],
-    });
-    const services = buildServices(repo, loop, answerV2);
+    // notImplementedAnswerV2：一旦触达 repair 即抛错——这正是"机械层全过、不需要修复"要钉住的事实。
+    const services = buildServices(repo, loop, notImplementedAnswerV2());
 
     const snapshot = await runFromRouting(services, ['completed', 'failed', 'blocked']);
     expect(snapshot.value).toBe('completed');
   });
 });
 
-describe('answerPipelineV2 — needs_review blocking → repair → targeted re-review 通过', () => {
-  it('第一次 review blocking，Repair 后 targeted re-review 通过 → completed（partial）', async () => {
-    const repo = new InMemoryAgentRepository();
-    await seedTaskAndProbe(repo);
-    const loop = makeLoopStub({
-      candidates: [bookCandidate(1), { ...bookCandidate(2), sourceType: 'web', sourceFacts: { url: 'https://x.com', title: 'X' } }],
-      outcome: {
-        kind: 'answer_submitted',
-        coverage: 'complete',
-        answerDraft: '这是回答 [[cite:src_1,src_2]]。',
-        citationQuotes: quotes(1, 2),
-        researchSessionId: RESEARCH_SESSION_ID,
-      },
-    });
-    const answerV2 = scriptedAnswerV2({
-      reviews: [
-        reviewResult([{ code: 'citation_mismatch', severity: 'material', analysis: '论断没有证据支持' }]),
-        reviewResult([]), // BEV-368 R3：封闭复审全部 resolved → 空数组
-      ],
-      repairs: [{
-        schemaVersion: AGENT_V2_SCHEMA_VERSION,
-        answerDraft: '收窄后的回答 [[cite:src_1]]。',
-        citationQuotes: quotes(1),
-        coverage: 'partial',
-        limitations: ['未能确认网页来源的部分'],
-      }],
-    });
-    const services = buildServices(repo, loop, answerV2);
-
-    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
-    expect(snapshot.value).toBe('partial');
-
-    const terminal = await repo.loadTerminalState(TASK_ID);
-    expect(terminal?.kind).toBe('partial');
-    // 两次 review 都被触达（首审 + targeted re-review），repair 只触达一次
-    const firstReview = await repo.loadOperation(operationId(TASK_ID, 'answer_review', 0));
-    const secondReview = await repo.loadOperation(operationId(TASK_ID, 'answer_review', 1));
-    expect(firstReview?.status).toBe('completed');
-    expect(secondReview?.status).toBe('completed');
-  });
-});
-
-describe('answerPipelineV2 — 机械失败 → repair → 机械通过 → 直接 finalize（无语义 blocking 时不强制复核）', () => {
-  it('零引用 → repair 补上合法引用 → low_risk → finalize（不强制 targeted review）', async () => {
+describe('answerPipelineV2 — 机械失败 → repair → 机械通过 → 直接 finalize', () => {
+  it('零引用 → repair 补上合法引用 → pass → finalize', async () => {
     const repo = new InMemoryAgentRepository();
     await seedTaskAndProbe(repo);
     const loop = makeLoopStub({
@@ -392,14 +334,13 @@ describe('answerPipelineV2 — 机械失败 → repair → 机械通过 → 直�
 
     const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
     expect(snapshot.value).toBe('completed');
-    // Reviewer 全程未被触达
-    const reviewOp = await repo.loadOperation(operationId(TASK_ID, 'answer_review', 0));
-    expect(reviewOp).toBeNull();
+    const gateAfterRepair = await repo.loadOperation(operationId(TASK_ID, 'answer_gate', 1));
+    expect((gateAfterRepair?.result as { verdict?: string } | undefined)?.verdict).toBe('pass');
   });
 });
 
-describe('answerPipelineV2 — repair 后仍 blocking → summarizing_evidence_v2 → partial', () => {
-  it('两次 repair 与复审全部未通过，会话有可摘证据 → 兜底摘要，恒 partial（BEV-360：额度 2 次）', async () => {
+describe('answerPipelineV2 — repair 后仍机械失败 → summarizing_evidence_v2 → partial', () => {
+  it('两次 repair 仍引用未知别名，会话有可摘候选 → 兜底摘要，恒 partial（BEV-360：额度 2 次）', async () => {
     const repo = new InMemoryAgentRepository();
     await seedTaskAndProbe(repo);
     const loop = makeLoopStub({
@@ -407,31 +348,24 @@ describe('answerPipelineV2 — repair 后仍 blocking → summarizing_evidence_v
       outcome: {
         kind: 'answer_submitted',
         coverage: 'complete',
-        answerDraft: '这是回答 [[cite:src_1,src_2]]。',
-        citationQuotes: quotes(1, 2),
+        answerDraft: '编造引用 [[cite:src_9]]。',
+        citationQuotes: [{ alias: 'src_9', quote: '编造的引文，指向不存在的别名' }],
         researchSessionId: RESEARCH_SESSION_ID,
       },
     });
     const answerV2 = scriptedAnswerV2({
-      reviews: [
-        reviewResult([{ code: 'citation_mismatch', severity: 'material', analysis: '仍不支持' }]),
-        reviewResult([{ code: 'citation_mismatch', severity: 'material', analysis: '还是不支持' }]), // 第一次封闭复审仍未 resolved
-        reviewResult([{ code: 'citation_mismatch', severity: 'material', analysis: '第二次修复仍未解决' }]), // 第二次封闭复审仍未 resolved
-      ],
       repairs: [
         {
           schemaVersion: AGENT_V2_SCHEMA_VERSION,
-          answerDraft: '修了一版但还是不行 [[cite:src_1]]。',
-          citationQuotes: quotes(1),
-          coverage: 'partial',
-          limitations: ['未能确认'],
+          answerDraft: '仍然编造引用 [[cite:src_9]]。',
+          citationQuotes: [{ alias: 'src_9', quote: '编造的引文，指向不存在的别名' }],
+          coverage: 'complete',
         },
         {
           schemaVersion: AGENT_V2_SCHEMA_VERSION,
-          answerDraft: '又修了一版仍然不行 [[cite:src_1]]。',
-          citationQuotes: quotes(1),
-          coverage: 'partial',
-          limitations: ['未能确认'],
+          answerDraft: '第二次修复还是编造引用 [[cite:src_9]]。',
+          citationQuotes: [{ alias: 'src_9', quote: '编造的引文，指向不存在的别名' }],
+          coverage: 'complete',
         },
       ],
     });
@@ -441,36 +375,6 @@ describe('answerPipelineV2 — repair 后仍 blocking → summarizing_evidence_v
     expect(snapshot.value).toBe('partial');
     const terminal = await repo.loadTerminalState(TASK_ID);
     expect(terminal?.outputRef).toBe(operationId(TASK_ID, 'fallback', 0));
-  });
-});
-
-describe('answerPipelineV2 — R4 审查器降级 → fallback partial（不再 task_failed）', () => {
-  it('reviewAnswer 返回 degraded:true（截断/解析两次尝试均失败）→ 直接兜底摘要，恒 partial', async () => {
-    const repo = new InMemoryAgentRepository();
-    await seedTaskAndProbe(repo);
-    const loop = makeLoopStub({
-      candidates: [bookCandidate(1), { ...bookCandidate(2), sourceType: 'web', sourceFacts: { url: 'https://x.com', title: 'X' } }],
-      outcome: {
-        kind: 'answer_submitted',
-        coverage: 'complete',
-        answerDraft: '这是回答 [[cite:src_1,src_2]]。',
-        citationQuotes: quotes(1, 2),
-        researchSessionId: RESEARCH_SESSION_ID,
-      },
-    });
-    const answerV2 = scriptedAnswerV2({
-      reviews: [{ schemaVersion: AGENT_V2_SCHEMA_VERSION, checks: [], degraded: true }],
-    });
-    const services = buildServices(repo, loop, answerV2);
-
-    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
-    expect(snapshot.value).toBe('partial');
-    const terminal = await repo.loadTerminalState(TASK_ID);
-    expect(terminal?.kind).toBe('partial');
-    expect(terminal?.outputRef).toBe(operationId(TASK_ID, 'fallback', 0));
-    // repair 从未被触达——审查器不可用不是"答案有问题"，不消耗 repair 额度
-    const repairOp = await repo.loadOperation(operationId(TASK_ID, 'answer_repair', 0));
-    expect(repairOp).toBeNull();
   });
 });
 
@@ -536,7 +440,7 @@ describe('answerPipelineV2 — BEV-360 净室 compose', () => {
         citationQuotes: quotes(1),
         coverage: 'complete',
       }],
-      // compose 产物单一书源 1 条引用 → low_risk 直通 finalize，review 无需脚本
+      // compose 产物单一书源 1 条引用，机械层全过 → pass 直通 finalize
     });
     const services = buildServices(repo, loop, answerV2);
 
@@ -557,7 +461,7 @@ describe('answerPipelineV2 — BEV-360 净室 compose', () => {
       candidates: [bookCandidate(1), bookCandidate(2)],
       outcome: {
         kind: 'answer_submitted',
-        // partial 有 limitations → 机械层全过但 Risk Gate 判 needs_review，进 compose
+        // 首次过闸（repairCount=0）无条件先 compose 成文，再对成文结果跑 Gate
         coverage: 'partial',
         answerDraft: '研究环草稿，引 [[cite:src_1]]。',
         limitations: ['未覆盖第三部分'],
@@ -574,7 +478,6 @@ describe('answerPipelineV2 — BEV-360 净室 compose', () => {
         citationQuotes: quotes(2),
         coverage: 'partial',
       }],
-      reviews: [reviewResult([])],
     });
     const services = buildServices(repo, loop, answerV2);
 
@@ -587,7 +490,7 @@ describe('answerPipelineV2 — BEV-360 净室 compose', () => {
     expect(evidence.map(e => e.candidateRef)).toEqual(['cand_book_2']);
   });
 
-  it('compose 可用时首验无条件先成文，low_risk 判定作用于 composed 产物而非研究环原始草稿', async () => {
+  it('compose 可用时首验无条件先成文，Gate 判定作用于 composed 产物而非研究环原始草稿', async () => {
     const repo = new InMemoryAgentRepository();
     await seedTaskAndProbe(repo);
     const loop = makeLoopStub({
@@ -608,16 +511,15 @@ describe('answerPipelineV2 — BEV-360 净室 compose', () => {
         citationQuotes: quotes(1),
         coverage: 'complete',
       }],
-      // compose 产物单一书源 1 条引用 → low_risk 直通 finalize，review 无需脚本
+      // compose 产物单一书源 1 条引用，机械层全过 → pass 直通 finalize
     });
     const services = buildServices(repo, loop, answerV2);
 
     const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
     expect(snapshot.value).toBe('completed');
-    // low_risk 快速通道仍然生效（跳过 review），但必须先经过 compose 成文
+    // 直通 finalize，但必须先经过 compose 成文
     const composeOp = await repo.loadOperation(operationId(TASK_ID, 'answer_compose', 0));
     expect(composeOp?.status).toBe('completed');
-    expect(await repo.loadOperation(operationId(TASK_ID, 'answer_review', 0))).toBeNull();
 
     // gate 一次到位（非 dry），引用照常晋升落库
     const evidence = await registryStore.evidenceForSession(RESEARCH_SESSION_ID);
@@ -647,10 +549,9 @@ describe('answerPipelineV2 — BEV-360 净室 compose', () => {
       submissionOrigin: 'system_fallback',
     });
     let capturedLimitations: string[] | undefined;
-    // submissionOrigin=system_fallback → Risk Gate 的 noRejectedNoForced 判假 → needs_review，
-    // 需要一次零阻断 review 才能过闸（与本文件其它 system_fallback 用例同口径）。
+    // P0-1：Risk Gate 已删除，submissionOrigin 不再影响 Gate 判定——compose 产物机械层
+    // 全过即 pass 直通 finalize，无需任何 review 脚本。
     const answerV2: AnswerServiceV2 = {
-      review: async () => reviewResult([]),
       repair: () => { throw new Error('unexpected call: repair'); },
       compose: async input => {
         // WP-12：样板 limitation 现在是从 outcome.limitations 里滤掉（compose 的输入契约
@@ -705,7 +606,6 @@ describe('answerPipelineV2 — BEV-360 净室 compose', () => {
     });
     const composeInputs: ComposeV2Input[] = [];
     const answerV2: AnswerServiceV2 = {
-      review: () => { throw new Error('unexpected call: review'); },
       repair: () => { throw new Error('unexpected call: repair'); },
       compose: async input => {
         composeInputs.push(input);
@@ -773,67 +673,8 @@ describe('answerPipelineV2 — compose 失败视同不可用，不得沿用研�
   });
 });
 
-describe('answerPipelineV2 — BEV-360 草稿抢救', () => {
-  it('review blocking（带 claimExcerpt）撑过两次 repair → 兜底交付删句后的草稿而非证据罗列', async () => {
-    const repo = new InMemoryAgentRepository();
-    await seedTaskAndProbe(repo);
-    const loop = makeLoopStub({
-      candidates: [bookCandidate(1), { ...bookCandidate(2), sourceType: 'web', sourceFacts: { url: 'https://x.com', title: 'X' } }],
-      outcome: {
-        kind: 'answer_submitted',
-        coverage: 'complete',
-        answerDraft: '好论断成立 [[cite:src_1]]。坏论断有争议 [[cite:src_2]]。',
-        citationQuotes: quotes(1, 2),
-        researchSessionId: RESEARCH_SESSION_ID,
-      },
-    });
-    const blockingWithExcerpt = reviewResult([{
-      code: 'fabricated_fact',
-      severity: 'material',
-      analysis: '证据不支持',
-      claimExcerpt: '坏论断有争议',
-    }]);
-    const answerV2 = scriptedAnswerV2({
-      reviews: [blockingWithExcerpt, blockingWithExcerpt, blockingWithExcerpt],
-      // 两次修复都原样保留争议句（模拟 repair 失效）
-      repairs: [
-        {
-          schemaVersion: AGENT_V2_SCHEMA_VERSION,
-          answerDraft: '好论断成立 [[cite:src_1]]。坏论断有争议 [[cite:src_2]]。',
-          citationQuotes: quotes(1, 2),
-          coverage: 'partial',
-          limitations: ['未能确认'],
-        },
-        {
-          schemaVersion: AGENT_V2_SCHEMA_VERSION,
-          answerDraft: '好论断成立 [[cite:src_1]]。坏论断有争议 [[cite:src_2]]。',
-          citationQuotes: quotes(1, 2),
-          coverage: 'partial',
-          limitations: ['未能确认'],
-        },
-      ],
-    });
-    const services = buildServices(repo, loop, answerV2);
-
-    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
-    expect(snapshot.value).toBe('partial');
-    const terminal = await repo.loadTerminalState(TASK_ID);
-    expect(terminal?.outputRef).toBe(operationId(TASK_ID, 'fallback', 0));
-    const fallbackOp = await repo.loadOperation(operationId(TASK_ID, 'fallback', 0));
-    const final = fallbackOp?.result as { body: string; coverage: string };
-    // 抢救成功：正文保留好论断（角标已替换）、删除争议句，而不是"未能生成…"的证据罗列；
-    // 争议句原文只允许出现在证据边界的"已移除"说明里
-    const mainBody = final.body.split('**证据边界**')[0];
-    expect(mainBody).toContain('好论断成立');
-    expect(mainBody).not.toContain('坏论断有争议');
-    expect(final.body).not.toContain('未能生成通过审查的完整回答');
-    expect(final.body).toContain('已从回答中移除');
-    expect(final.coverage).toBe('partial');
-  });
-});
-
 describe('answerPipelineV2 — BEV-360 修复模型输出非法 → 降级不杀任务', () => {
-  it('repair 两次都抛 ProtocolValidationError（截断/坏 JSON）→ 视同未修复走兜底，不 task_failed', async () => {
+  it('repair 两次都抛 ProtocolValidationError（截断/坏 JSON）→ 视同未修复原样返回，机械失败持续 → 兜底交付，不 task_failed', async () => {
     const { ProtocolValidationError } = await import('../protocol');
     const repo = new InMemoryAgentRepository();
     await seedTaskAndProbe(repo);
@@ -842,26 +683,19 @@ describe('answerPipelineV2 — BEV-360 修复模型输出非法 → 降级不杀
       outcome: {
         kind: 'answer_submitted',
         coverage: 'complete',
-        answerDraft: '这是回答 [[cite:src_1,src_2]]。',
-        citationQuotes: quotes(1, 2),
+        // 未知别名 → 机械失败；repair 模型彻底不可用，原稿原样返回，机械失败持续到额度耗尽。
+        answerDraft: '编造引用 [[cite:src_9]]。',
+        citationQuotes: [{ alias: 'src_9', quote: '编造的引文，指向不存在的别名' }],
         researchSessionId: RESEARCH_SESSION_ID,
       },
     });
-    const blocking = reviewResult([{ code: 'citation_mismatch', severity: 'material', analysis: '不支持' }]);
     const answerV2: AnswerServiceV2 = {
-      review: (() => {
-        let n = 0;
-        return async () => {
-          n += 1;
-          return blocking; // 首审与每次复审都 blocking（原稿未变，复审如实维持原判）
-        };
-      })(),
       repair: async () => { throw new ProtocolValidationError('AnswerRepairOutput', 'JSON 解析失败'); },
     };
     const services = buildServices(repo, loop, answerV2);
 
     const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
-    // 修复模型彻底不可用 → 原稿两轮复审仍 blocking → 兜底交付 partial，绝不 task_failed
+    // 修复模型彻底不可用 → 原稿两轮机械校验仍失败 → 兜底交付 partial，绝不 task_failed
     expect(snapshot.value).toBe('partial');
     const terminal = await repo.loadTerminalState(TASK_ID);
     expect(terminal?.kind).toBe('partial');
@@ -916,7 +750,7 @@ describe('answerPipelineV2 — BEV-378 P0 引用验真', () => {
     expect(evidence[0].payload.quote).toBe(snippetOf(1));
   });
 
-  it('研究环草稿完全没给引文依据 → fail closed，不走 low_risk 快速路径直接发布', async () => {
+  it('研究环草稿完全没给引文依据 → fail closed，不直接发布', async () => {
     const repo = new InMemoryAgentRepository();
     await seedTaskAndProbe(repo);
     const loop = makeLoopStub({
@@ -941,7 +775,7 @@ describe('answerPipelineV2 — BEV-378 P0 引用验真', () => {
     const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
     expect(snapshot.value).toBe('completed');
 
-    // 关键断言：无引文依据的草稿不得走 low_risk 直通发布。它被判机械失败后触发了净室 compose，
+    // 关键断言：无引文依据的草稿不得直通发布。它被判机械失败后触发了净室 compose，
     // 由 compose 补出逐字引文再过闸——所以 compose 操作必然存在（验真缺席时这条草稿会直接发布）。
     const composeOp = await repo.loadOperation(operationId(TASK_ID, 'answer_compose', 0));
     expect(composeOp?.status).toBe('completed');
@@ -949,50 +783,6 @@ describe('answerPipelineV2 — BEV-378 P0 引用验真', () => {
     const evidence = await registryStore.evidenceForSession(RESEARCH_SESSION_ID);
     expect(evidence).toHaveLength(1);
     expect(evidence[0].payload.quote).toBe(snippetOf(1));
-  });
-});
-
-describe('answerPipelineV2 — BEV-378 P0 审查载荷', () => {
-  it('Reviewer 同时收到验真引文与整段材料（只给引文会误判同材料其它句支撑的论断）', async () => {
-    const repo = new InMemoryAgentRepository();
-    await seedTaskAndProbe(repo);
-    const loop = makeLoopStub({
-      candidates: [bookCandidate(1), { ...bookCandidate(2), sourceType: 'web', sourceFacts: { url: 'https://x.com', title: 'X' } }],
-      outcome: {
-        kind: 'answer_submitted',
-        coverage: 'complete',
-        answerDraft: '这是回答 [[cite:src_1,src_2]]。',
-        // 只引材料中的一小段，模拟「模型只挑了支撑第一个论断的那几句」
-        citationQuotes: [
-          { alias: 'src_1', quote: '这是第 1 条候选材料的正文片段，用于逐字引文验真' },
-          { alias: 'src_2', quote: '这是第 2 条候选材料的正文片段，用于逐字引文验真' },
-        ],
-        researchSessionId: RESEARCH_SESSION_ID,
-      },
-    });
-    let seen: ReviewV2Citation[] = [];
-    const answerV2: AnswerServiceV2 = {
-      review: async (input) => {
-        seen = input.citations;
-        return reviewResult([]);
-      },
-      repair: () => { throw new Error('unexpected call: repair'); },
-    };
-    const services = buildServices(repo, loop, answerV2);
-
-    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
-    expect(snapshot.value).toBe('completed');
-
-    expect(seen).toHaveLength(2);
-    for (const citation of seen) {
-      const ordinal = Number(citation.alias.replace('src_', ''));
-      // quote = 模型自称依据的那几句（验真过的真子串）
-      expect(citation.quote.length).toBeGreaterThan(0);
-      expect(snippetOf(ordinal)).toContain(citation.quote);
-      // material = 整段材料，必须比 quote 宽——否则由其它句子支撑的论断会被判 fabricated_fact
-      expect(citation.material).toBe(snippetOf(ordinal));
-      expect(citation.material!.length).toBeGreaterThan(citation.quote.length);
-    }
   });
 });
 
@@ -1055,7 +845,7 @@ describe('answerPipelineV2 — P0-4b 中性收口语义（BEV-368 §8.5）', () 
     expect(finalResult.coverage).toBe('complete');
   });
 
-  it('证据边界收口修复：submissionOrigin=system_fallback 提交 complete → 机械层不再否决，Risk Gate 因 forced 走 needs_review 后按 complete 通过', async () => {
+  it('证据边界收口修复：submissionOrigin=system_fallback 提交 complete → 机械层不再否决，直接 finalize complete', async () => {
     const repo = new InMemoryAgentRepository();
     await seedTaskAndProbe(repo);
     const loop = makeLoopStub({
@@ -1071,12 +861,9 @@ describe('answerPipelineV2 — P0-4b 中性收口语义（BEV-368 §8.5）', () 
     });
     // compose 未注入（answerV2 无 compose）→ gate 直接对研究环草稿判定：机械层不再因
     // submissionOrigin=system_fallback 否决 complete（证据边界收口修复删除了
-    // system_fallback_complete 规则）；Risk Gate 的 noRejectedNoForced 因 system_fallback
-    // 仍判假 → needs_review，一次零阻断 review 后直接按 complete 终审通过，不需要 repair。
-    const answerV2 = scriptedAnswerV2({
-      reviews: [reviewResult([])],
-    });
-    const services = buildServices(repo, loop, answerV2);
+    // system_fallback_complete 规则）。P0-1：Risk Gate 已删除，submissionOrigin 不再驱动
+    // 任何 Gate 判定，机械层全过直接 pass 终审通过，不需要 repair 或 review。
+    const services = buildServices(repo, loop, notImplementedAnswerV2());
 
     const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
     expect(snapshot.value).toBe('completed');
@@ -1087,7 +874,7 @@ describe('answerPipelineV2 — P0-4b 中性收口语义（BEV-368 §8.5）', () 
     expect(finalResult.coverage).toBe('complete');
   });
 
-  it('老会话 submission_origin=NULL + transcript 含 system_forced_submit → 保守判 system_fallback，机械层不再否决，仍需 needs_review 通过', async () => {
+  it('老会话 submission_origin=NULL + transcript 含 system_forced_submit → 保守判 system_fallback，机械层不再否决，直接 finalize', async () => {
     const { SYSTEM_FORCED_SUBMIT_TOOL_USE_ID } = await import('../research/loopTypes');
     const { transcriptStore } = await import('../persistence');
     const repo = new InMemoryAgentRepository();
@@ -1104,12 +891,9 @@ describe('answerPipelineV2 — P0-4b 中性收口语义（BEV-368 §8.5）', () 
       // 显式传 undefined：模拟 P0-4a 迁移前创建的老会话，submission_origin 列恒 NULL。
       submissionOrigin: undefined,
     });
-    // 保守推断出的 system_fallback 不再机械否决 complete，只影响 Risk Gate 的
-    // noRejectedNoForced（→ needs_review），一次零阻断 review 即可通过，无需 repair。
-    const answerV2 = scriptedAnswerV2({
-      reviews: [reviewResult([])],
-    });
-    const services = buildServices(repo, loop, answerV2);
+    // 保守推断出的 system_fallback 不再机械否决 complete；P0-1 起 Risk Gate 已删除，
+    // 提交来源不再驱动任何 Gate 判定，机械层全过直接 pass，无需 repair 或 review。
+    const services = buildServices(repo, loop, notImplementedAnswerV2());
 
     // makeLoopStub 的 seed() 只建会话/候选、不落 transcript——这里先手动把会话行建好
     // （agent_research_transcript 的 research_session_id 有 FK，必须先于 transcript 行存在；
@@ -1142,10 +926,11 @@ describe('answerPipelineV2 — P0-4b 中性收口语义（BEV-368 §8.5）', () 
 
 // ── WP-12：ResearchOutcome 驱动的答案链入口（方案 §3.8 退出矩阵 + §五-阶段4 第 5 项）──
 //
-// 新运行的 research operation 里带结构化 outcome，答案链据它附加 coverage/limitations、
-// 路由 Risk Gate。逐行覆盖退出矩阵在下游的落点：complete / partial / Compose 失败兜底。
+// 新运行的 research operation 里带结构化 outcome，答案链据它附加 coverage/limitations。
+// P0-1：Risk Gate 已删除，退出矩阵不再路由到语义复核。逐行覆盖退出矩阵在下游的落点：
+// complete / partial / Compose 失败兜底。
 describe('answerPipelineV2 — WP-12 ResearchOutcome 驱动的降级链', () => {
-  it('evidence_agent + gate_sufficient + complete → 常规路径 low_risk 直通 finalize（不加码 Review）', async () => {
+  it('evidence_agent + gate_sufficient + complete → 常规路径直通 finalize（不触达 repair）', async () => {
     const repo = new InMemoryAgentRepository();
     await seedTaskAndProbe(repo);
     const loop = makeLoopStub({
@@ -1166,7 +951,7 @@ describe('answerPipelineV2 — WP-12 ResearchOutcome 驱动的降级链', () => 
       },
       submissionOrigin: 'evidence_agent',
     });
-    // review 无脚本：一旦被调用即抛错——这正是"不加码 Review"要钉住的事实。
+    // repair 无脚本：一旦被调用即抛错——这正是"机械层全过、不需要修复"要钉住的事实。
     const answerV2 = scriptedAnswerV2({
       composes: [{
         schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -1179,7 +964,6 @@ describe('answerPipelineV2 — WP-12 ResearchOutcome 驱动的降级链', () => 
 
     const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
     expect(snapshot.value).toBe('completed');
-    expect(await repo.loadOperation(operationId(TASK_ID, 'answer_review', 0))).toBeNull();
   });
 
   it('evidence_agent + guard_limit + partial → Runtime 附加 outcome 的 coverage/limitations，compose 无权改判', async () => {
@@ -1212,7 +996,6 @@ describe('answerPipelineV2 — WP-12 ResearchOutcome 驱动的降级链', () => 
         // compose 自作主张判 complete：应当被 outcome 的既定事实覆盖
         coverage: 'complete',
       }],
-      reviews: [reviewResult([])],
     });
     const services = buildServices(repo, loop, answerV2);
 

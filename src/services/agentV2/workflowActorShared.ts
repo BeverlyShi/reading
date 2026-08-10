@@ -30,12 +30,6 @@ export interface WorkflowActorInput {
   outputRef?: string;
   coverage?: 'complete' | 'partial';
   blocked?: AgentBlocked;
-  /**
-   * BEV-376：v2 终端作答闸门专用——Reviewer v2 命中 blocking 后 Repair 前记下的问题码，
-   * Repair 后再次进 validating_answer 时供状态机判定"要不要强制 targeted re-review"，
-   * 也供 answerActorsV2.ts 的 repair/review actor 取用（无需回查已完成的 review operation）。
-   */
-  reviewBlockingCodes?: string[];
 }
 
 export async function taskFor(services: AgentWorkflowServices, taskId: string): Promise<FrozenTask> {

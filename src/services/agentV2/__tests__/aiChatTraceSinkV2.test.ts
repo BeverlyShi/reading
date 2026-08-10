@@ -64,7 +64,7 @@ describe('新增 sink 函数：非 Tauri 环境下零落盘', () => {
   it('sinkAnswerGateIO/sinkAnswerReviewIO/sinkAnswerRepairIO/sinkAnswerFinalize 均不触发 traceObserver', async () => {
     const observer = vi.fn();
     setTraceObserver(observer);
-    await sinkAnswerGateIO('sess-1', { verdict: 'low_risk' });
+    await sinkAnswerGateIO('sess-1', { verdict: 'pass' });
     await sinkAnswerReviewIO('sess-1', { checks: [] });
     await sinkAnswerRepairIO('sess-1', { trigger: 'gate_mechanical_fail' });
     await sinkAnswerFinalize('sess-1', { destination: 'finalize' });

@@ -18,23 +18,6 @@ import type { Parser } from '../research/parse';
 import { CITATION_ALIAS_PREFIX } from './limits';
 
 /**
- * BEV-378 P0：把引文依据裁到只剩正文里仍然出现的别名。
- *
- * 用途是 salvage（answer/salvageDraftV2.ts）：它按 claimExcerpt 删掉争议句，被删句子上的
- * 引用标记随之消失，但引文清单还留着那些别名——不裁就会被验真判 quote_orphan，整条抢救路径
- * 直接失效（一句有争议的论断毁掉整份成形答案，正是 BEV-360 草稿抢救要解决的问题）。
- */
-export function filterCitationQuotesToDraft(
-  quotes: CitationQuote[] | undefined,
-  answerDraft: string,
-): CitationQuote[] | undefined {
-  if (!quotes || quotes.length === 0) return undefined;
-  const present = new Set(parseCitationMarkers(answerDraft).flatMap(marker => marker.aliases));
-  const kept = quotes.filter(q => present.has(q.alias));
-  return kept.length > 0 ? kept : undefined;
-}
-
-/**
  * BEV-378 P0：解析 compose / repair 输出里的 citationQuotes（两处形状完全相同，收成一份）。
  *
  * 缺省与空数组都返回 undefined 而非报错——「没给引文依据」不是格式错误，是内容问题，
