@@ -982,8 +982,10 @@ function traceSummary(ev) {
     case 'llm_output': return `${ev.finishReason || ''} ${String(ev.llmOutputContent || '').slice(0, 100)}`;
     case 'research_tool_gate': return `turn ${ev.toolGateTurnIndex ?? '?'} ${JSON.stringify(ev.toolGateInfo || {}).slice(0, 100)}`;
     case 'sufficiency_gate_io': {
+      // action 阶段 6 改名（package_complete / resolve_action），历史 trace 里的旧字面量
+      // （submit_answer_only / continue_researcher）原样展示，不做映射。
       const gate = ev.sufficiencyGateInfo || {};
-      return `${gate.verdict || ''} → ${gate.action || ''} · source turn ${ev.sufficiencyGateSourceTurn ?? '?'}`;
+      return `${gate.verdict || ''} → ${gate.action || ''} · revision ${gate.evidenceRevisionId || '?'}`;
     }
     default: {
       const { runId, questionId, agentVersion, ts, turn, phase, kind, ...rest } = ev;
@@ -1094,7 +1096,6 @@ function attachResearchRounds(events) {
     if (ev._section !== 'research') return;
     if (ev.kind === 'research_transcript') currentRound = ev.transcriptTurnIndex;
     else if (ev.kind === 'research_tool_gate') currentRound = ev.toolGateTurnIndex;
-    else if (ev.kind === 'sufficiency_gate_io' && Number.isInteger(ev.sufficiencyGateSourceTurn)) currentRound = ev.sufficiencyGateSourceTurn;
     else if (ev.kind === 'agent_runtime' && ev.runtimeEvent?.type === 'research_turn_started') currentRound = ev.runtimeEvent.turnIndex;
     ev._round = currentRound;
   });

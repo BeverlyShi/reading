@@ -100,7 +100,7 @@ export interface LandTurnInput {
   /**
    * 阶段 3（§3.5）：本轮 Gate 对当前 Evidence Revision 的受校验判定，随 assistant 记录一起落库，
    * 之后 canonical progress 只从这批记录重算。三个写入场景（见 loopDriver.mainLoop）：代码
-   * 合成的取证轮、Gate 判足后的提交轮、以及意图无法映射时交回 Researcher 的那一轮——都是
+   * 合成的取证轮、Gate 判足后的提交轮、以及意图无法映射时的换向轮——都是
    * 「本轮判过一次」的同一件事，不按轮型分叉。resume 补执行时由调用方从已落库的 assistant
    * 记录原样带回，避免 upsert 覆盖时把它抹掉。
    */
@@ -245,9 +245,10 @@ async function landSubmitAnswer(
   // markAnswerPending 同一 UPDATE 里写 status + submission_origin，取代原先的
   // setSessionStatusV2(sessionId, 'answer_pending')。
   // WP-13：三条出口按 toolUseId 的确定性常量区分（submissionOriginForToolUseId）——系统代提交
-  // 是 system_fallback，Runtime 判足/收口直出是 evidence_agent，模型自己调 submit_answer
-  // （只剩旧 Researcher 通道）是 legacy_researcher（落库字面量仍是 'researcher'，映射在
-  // persistence/registrySessionStore.ts）。
+  // 是 system_fallback，Runtime 判足/收口直出是 evidence_agent，模型自己调 submit_answer 是
+  // legacy_researcher（落库字面量仍是 'researcher'，映射在 persistence/registrySessionStore.ts）。
+  // 阶段 6 之后 legacy_researcher 只可能来自**历史 transcript 的恢复重放**：新运行不产生，
+  // 落地层必须继续认得（§3.12 第 5 条）。
   const submissionOrigin = submissionOriginForToolUseId(submitCall.toolUseId);
   // P0-3（BEV-368 §8.5 落库路径之一）：模型随 submit_answer 提交的 Evidence Assessment 若判
   // sufficient_*，随本次 answer_pending 落 closureReason=semantic_sufficient——系统代提交

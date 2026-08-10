@@ -57,7 +57,6 @@ import {
 } from '../protocol';
 import type { AgentEventSink, AgentWorkflowServices, AnswerServiceV2 } from '../services';
 import type { ResearcherLoopService } from '../research/loopDriver';
-import type { ResearcherCallInput, ResearcherCallService } from '../services';
 
 function makeDb() {
   const sqlite = new DatabaseSync(':memory:');
@@ -118,25 +117,7 @@ function bookHit(id: string, overrides: Partial<NormalizedBookResult> = {}): Nor
   };
 }
 
-function scriptedCallService(scripts: Array<{ id: string; name: string; args: Record<string, unknown> }[]>) {
-  let index = 0;
-  const service: ResearcherCallService = {
-    async call(_input: ResearcherCallInput) {
-      const script = scripts[index];
-      if (!script) throw new Error(`scriptedCallService: 第 ${index} 次调用没有预置脚本`);
-      index += 1;
-      return {
-        content: '',
-        finishReason: 'tool_calls',
-        toolCalls: script.map(t => ({ id: t.id, type: 'function' as const, function: { name: t.name, arguments: JSON.stringify(t.args) } })),
-      };
-    },
-  };
-  return { service, callCount: () => index };
-}
-
 interface LoopSetupOptions {
-  scripts?: Array<{ id: string; name: string; args: Record<string, unknown> }[]>;
   bookResultsByQuery?: Record<string, NormalizedSearchResult[]>;
   resources?: ResourceDescriptor[];
   /** 阶段 2 矩阵第 9 行：需要一个会请求收口的 guard，验证它不能抢在 Gate 之前收口 */
@@ -149,7 +130,6 @@ async function setupLoop(opts: LoopSetupOptions = {}) {
   const repository = new InMemoryAgentRepository();
   await repository.saveTask(frozenTask(TASK_ID));
 
-  const { service: call, callCount } = scriptedCallService(opts.scripts ?? []);
   const events: AgentRuntimeEvent[] = [];
   const eventSink: AgentEventSink = { emit: e => { events.push(e); } };
   const resources = opts.resources ?? [
@@ -194,13 +174,12 @@ async function setupLoop(opts: LoopSetupOptions = {}) {
       loadTranscript: transcriptStore.loadTranscript,
     },
     toolExecutor,
-    call,
     ...(opts.sufficiencyGate ? { sufficiencyGate: opts.sufficiencyGate } : {}),
     eventSink,
     guard: opts.guard ?? neverStopGuard,
     now: () => new Date().toISOString(),
   };
-  return { deps, events, callCount, repository };
+  return { deps, events, repository };
 }
 
 async function createSession(): Promise<void> {
@@ -231,10 +210,7 @@ function searchInput(query: string): Record<string, unknown> {
 
 describe('崩溃矩阵 1 · begin_research 后、首个工具执行前', () => {
   it('恢复后只补执行未落地的检索，不重复调用模型/不重复扣预算', async () => {
-    const { deps, callCount } = await setupLoop({
-      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: {
-        coverage: 'partial', answerDraft: '答案 [[cite:src_1]]', limitations: ['恢复测试不声明完整覆盖'],
-      } }]],
+    const { deps } = await setupLoop({
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
     await createSession();
@@ -258,7 +234,6 @@ describe('崩溃矩阵 1 · begin_research 后、首个工具执行前', () => {
     const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted' });
-    expect(callCount()).toBe(1); // 只有 submit_answer 那一次真正的模型调用
     const budget = await registryStore.deriveBudgetState(SESSION_ID);
     expect(budget.spentSearchCalls).toBe(1); // 检索只真正执行了一次，没有重复扣预算
     const candidates = await registryStore.candidatesByAction(
@@ -271,10 +246,7 @@ describe('崩溃矩阵 1 · begin_research 后、首个工具执行前', () => {
 
 describe('崩溃矩阵 2 · 工具执行中（一个 settled 一个未 settle）', () => {
   it('恢复后只重试未 settle 的那条，已 settle 的不重复执行/不重复登记候选', async () => {
-    const { deps, callCount } = await setupLoop({
-      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: {
-        coverage: 'partial', answerDraft: '答案 [[cite:src_1,src_2]]', limitations: ['恢复测试不声明完整覆盖'],
-      } }]],
+    const { deps } = await setupLoop({
       bookResultsByQuery: { qa: [bookHit('ca')], qb: [bookHit('cb')] },
     });
     await createSession();
@@ -319,7 +291,6 @@ describe('崩溃矩阵 2 · 工具执行中（一个 settled 一个未 settle）
     const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted' });
-    expect(callCount()).toBe(1);
     const candidatesA = await registryStore.candidatesByAction(SESSION_ID, actionIdA);
     expect(candidatesA).toHaveLength(1); // A 未被重新执行，候选数不变
     const candidatesB = await registryStore.candidatesByAction(SESSION_ID, actionIdB);
@@ -333,10 +304,7 @@ describe('崩溃矩阵 2 · 工具执行中（一个 settled 一个未 settle）
 
 describe('崩溃矩阵 2 变体 · attempt 已 settle、tool_result 未落库（同轮两条同 resultRef）', () => {
   it('终态重放按 raw 顺序逐条重建候选：条数=2、别名一致、不新增登记行（B1-b）', async () => {
-    const { deps, callCount } = await setupLoop({
-      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: {
-        coverage: 'partial', answerDraft: '答案 [[cite:src_1]]', limitations: ['恢复测试不声明完整覆盖'],
-      } }]],
+    const { deps } = await setupLoop({
       bookResultsByQuery: {},
     });
     await createSession();
@@ -375,7 +343,6 @@ describe('崩溃矩阵 2 变体 · attempt 已 settle、tool_result 未落库（
     const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted' });
-    expect(callCount()).toBe(1);
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
     const replayed = transcript.find(e => e.kind === 'tool_result' && e.toolUseId === 'c-dup');
     if (!replayed || replayed.kind !== 'tool_result') throw new Error('重放的 tool_result 未落库');
@@ -386,12 +353,9 @@ describe('崩溃矩阵 2 变体 · attempt 已 settle、tool_result 未落库（
   });
 });
 
-describe('崩溃矩阵 3 · 整轮 settled、下一轮模型调用前', () => {
-  it('恢复后直接进入下一轮模型调用，已完成轮次的事件/attempt 不重发不重复', async () => {
-    const { deps, callCount, events } = await setupLoop({
-      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: {
-        coverage: 'partial', answerDraft: 'x', limitations: ['未找到可支持完整回答的证据'],
-      } }]],
+describe('崩溃矩阵 3 · 整轮 settled、下一轮开始前', () => {
+  it('恢复后直接进入下一轮，已完成轮次的事件/attempt 不重发不重复', async () => {
+    const { deps, events } = await setupLoop({
     });
     await createSession();
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
@@ -414,50 +378,19 @@ describe('崩溃矩阵 3 · 整轮 settled、下一轮模型调用前', () => {
     const svc = createResearcherLoopService(deps);
     const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
 
-    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
-    expect(callCount()).toBe(1); // 只补第 2 轮那一次模型调用，不重放第 1 轮
+    // 已完成的那一轮只有空结果、登记簿里一条可引用候选都没有：恢复后按确定性收口收敛到
+    // blocked（阶段 6 之前这里是「再问一次模型拿 submit_answer」）。
+    expect(outcome).toMatchObject({ kind: 'blocked' });
     expect(events.some(e => e.type === 'research_tool_started')).toBe(false); // 已完成轮次不重发事件
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
     expect(transcript.filter(e => e.turnIndex === 1)).toHaveLength(2); // assistant+tool_result 各一条，没有重复
   });
 });
 
-describe('崩溃矩阵 4 · 模型调用 operation completed、assistant transcript 落库前', () => {
-  it('重放命中已完成 operation，不再调模型；transcript 只落一次', async () => {
-    const { deps, repository, callCount } = await setupLoop({ scripts: [] });
-    await createSession();
-    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
-    if (!session) throw new Error('会话创建失败');
-    const ctx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
-    await landTurn({
-      ctx, session, turnIndex: 0,
-      fullToolCalls: [{ toolUseId: 'seed-begin', tool: 'begin_research', input: { assessment: SEED_ASSESSMENT } }],
-      workToolUseIds: new Set(['seed-begin']),
-    });
-
-    // operation 已 claim+complete（模型真的返回了 submit_answer），但崩溃发生在
-    // runIdempotentOperation 返回之后、landTurn 落 transcript 之前。
-    const now = new Date().toISOString();
-    const opId = `researcher:${SESSION_ID}:1`;
-    await repository.claimOperation({
-      schemaVersion: 1, operationId: opId, idempotencyKey: opId, taskId: TASK_ID,
-      runId: `run-${TASK_ID}`, phase: 'research', status: 'running', attempt: 0, updatedAt: now,
-    }, true);
-    await repository.completeOperation(opId, {
-      toolCalls: [{ toolUseId: 'tu-submit', tool: 'submit_answer', input: {
-        coverage: 'partial', answerDraft: 'cached', limitations: ['未找到可支持完整回答的证据'],
-      } }],
-    }, now);
-
-    const svc = createResearcherLoopService(deps);
-    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
-
-    expect(outcome).toMatchObject({ kind: 'answer_submitted', answerDraft: 'cached' });
-    expect(callCount()).toBe(0); // 幂等重放：不调模型
-    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
-    expect(transcript.filter(e => e.kind === 'assistant' && e.turnIndex === 1)).toHaveLength(1);
-  });
-});
+// [阶段 6 删除]「崩溃矩阵 4 · 模型调用 operation completed、assistant transcript 落库前」：
+//   该用例钉的是 `researcher:<session>:<turn>` 这个**旧 Researcher 模型 operation** 的幂等
+//   重放，而旧决策面删除后研究环不再产生这个 operation（取证/收口都由 Runtime 合成，没有模型
+//   调用可缓存）。同类「已完成 operation 命中缓存不重跑」的语义由矩阵 5（Gate operation）覆盖。
 
 describe('崩溃矩阵 5 · 证据已并入 revision、Gate 尚未执行（方案 §3.12 故障矩阵第 9 行）', () => {
   /**
@@ -562,9 +495,6 @@ describe('崩溃矩阵 5 · 证据已并入 revision、Gate 尚未执行（方�
     const judge = vi.fn(async () => SUFFICIENT);
     const { deps, repository } = await setupLoop({
       sufficiencyGate: { judge },
-      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: {
-        coverage: 'partial', answerDraft: '答案 [[cite:src_1]]', limitations: ['旧契约 operation 恢复用例'],
-      } }]],
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
     await conversationStore.createConversation({ id: CONVERSATION_ID }).catch(() => undefined);
@@ -671,9 +601,6 @@ describe('崩溃矩阵 10 · Gate 已判定、合成 action 尚未执行（方�
       sufficiencyGate: { judge },
       // 合成动作 q2 零命中 → 不形成新 revision → 下一轮仍复用同一份 assessment，
       // 「已消费动作不得重放」就在这一轮被检验。
-      scripts: [[{ id: 'tu-submit', name: 'submit_answer', args: {
-        coverage: 'partial', answerDraft: '答案 [[cite:src_1]]', limitations: ['补查未取得新证据'],
-      } }]],
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
     await conversationStore.createConversation({ id: CONVERSATION_ID }).catch(() => undefined);
@@ -871,8 +798,7 @@ describe('崩溃矩阵 · 老会话（closure_reason/submission_origin 两列 NU
 
 describe('崩溃矩阵 8 · 取消处理中崩溃（abort 已发、session 未置 cancelled）', () => {
   it('恢复后走 cancel() 收敛 cancelled，不触发任何模型调用（不重启研究）', async () => {
-    const { deps, callCount } = await setupLoop({
-      scripts: [[{ id: 'tu-2', name: 'search_books', args: { query: 'q1' } }]],
+    const { deps } = await setupLoop({
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
     await createSession();
@@ -912,7 +838,6 @@ describe('崩溃矩阵 8 · 取消处理中崩溃（abort 已发、session 未�
     await freshSvc.cancel(SESSION_ID);
     const after = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(after?.status).toBe('cancelled');
-    expect(callCount()).toBe(0);
   });
 });
 

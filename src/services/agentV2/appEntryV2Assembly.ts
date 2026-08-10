@@ -18,7 +18,6 @@ import { registryStore, transcriptStore } from './persistence';
 import { resolveResources } from './research/resourceResolver';
 import { searchBooks } from './research/tools/searchBooks';
 import { searchWeb } from './research/tools/searchWeb';
-import { createResearcherCallService } from './research/researcherCall';
 import { createActionResolverService } from './research/actionResolver';
 import { createSufficiencyGateService } from './research/sufficiencyGate';
 import { createLoopGuard, DEFAULT_LOOP_LIMITS } from './research/loopGuard';
@@ -91,12 +90,8 @@ export function createProductionResearcherLoop(
       loadTranscript: transcriptStore.loadTranscript,
     },
     toolExecutor,
-    // WP-13（§五-阶段4 第 6 项的**批准偏离**）起旧 Researcher 模型服务仍被装配，但可达面在
-    // 阶段 5（§3.7 复合 Gate + 宽松语言模式）之后只剩「契约没有已消解问题」的历史会话恢复
-    // ——生产装配恒装配 Gate（下面的 sufficiencyGate），coverage 与「语言判不出」的会话都已
-    // 改走 Policy 通道，全程零 Researcher 调用。**阶段 6 确认该可达面有确定性收口后，这一行与
-    // research/researcherCall.ts、researcherPrompt.ts、研究/收口工具面一并删除。**
-    call: createResearcherCallService(),
+    // 阶段 6（§五-阶段6 第 1 项）：旧 Researcher 模型服务已删除，研究环全程零 Researcher 调用。
+    // Evidence Decision Policy 是研究状态机的正式环节，生产装配恒注入。
     sufficiencyGate: createSufficiencyGateService(),
     // WP-13（§3.6 第 3 条路径）：可选 Action Resolver——常规轮不触发，只在 Gate 意图无法确定性
     // 映射或首次 no-revision 换向时被问一次（全会话至多一次换向）。

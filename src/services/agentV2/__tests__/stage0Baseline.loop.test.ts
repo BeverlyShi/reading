@@ -47,7 +47,7 @@ import {
   type ProbeDecision,
   type ResourceDescriptor,
 } from '../protocol';
-import type { AgentEventSink, ResearcherCallInput, ResearcherCallService } from '../services';
+import type { AgentEventSink } from '../services';
 import type { ToolExecutorDeps } from '../research/toolExecutor';
 import { createResearcherLoopService, neverStopGuard } from '../research/loopDriver';
 import type { LoopGuard, ResearcherLoopDeps } from '../research/loopDriver';
@@ -137,35 +137,7 @@ function bookHit(id: string): NormalizedSearchResult {
   };
 }
 
-interface ScriptTurn {
-  toolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }>;
-}
-
-function scriptedCallService(scripts: ScriptTurn[]) {
-  const capturedCalls: ResearcherCallInput[] = [];
-  let index = 0;
-  const service: ResearcherCallService = {
-    async call(input) {
-      capturedCalls.push(input);
-      const script = scripts[index];
-      if (!script) throw new Error(`scriptedCallService: 第 ${index} 次调用没有预置脚本`);
-      index += 1;
-      return {
-        content: '',
-        finishReason: 'tool_calls',
-        toolCalls: script.toolCalls.map(t => ({
-          id: t.id,
-          type: 'function',
-          function: { name: t.name, arguments: JSON.stringify(t.args) },
-        })),
-      };
-    },
-  };
-  return { service, capturedCalls, callCount: () => index };
-}
-
 interface SetupOptions {
-  scripts?: ScriptTurn[];
   guard?: LoopGuard;
   bookResultsByQuery?: Record<string, NormalizedSearchResult[]>;
   sufficiencyGate?: SufficiencyGateService;
@@ -178,7 +150,6 @@ async function setup(opts: SetupOptions = {}) {
   // Gate 前置条件：目标书语言唯一可判（uniqueResourceLanguage），否则 deriveSufficiencyCheckpoint 直接跳过
   repository.seedBookLanguage('b1', 'en');
 
-  const { service: call, capturedCalls, callCount } = scriptedCallService(opts.scripts ?? []);
   const events: AgentRuntimeEvent[] = [];
   const eventSink: AgentEventSink = { emit: e => { events.push(e); } };
 
@@ -231,14 +202,13 @@ async function setup(opts: SetupOptions = {}) {
       loadTranscript: transcriptStore.loadTranscript,
     },
     toolExecutor,
-    call,
     ...(opts.sufficiencyGate ? { sufficiencyGate: opts.sufficiencyGate } : {}),
     eventSink,
     guard: opts.guard ?? neverStopGuard,
     now: () => new Date().toISOString(),
   };
 
-  return { deps, events, capturedCalls, callCount, repository, searchBooksCalls };
+  return { deps, events, repository, searchBooksCalls };
 }
 
 /** 首轮候选已完整覆盖 SEED_GAP_ID 的 Gate 判定（模型打桩，语义由夹具直接给定） */
@@ -259,7 +229,7 @@ const SUFFICIENT_RESULT: SufficiencyGateResult = {
 describe('阶段0 基线 · 首次搜索已完整回答（方案 §五-阶段0 第 1 项）', () => {
   it('第一轮候选覆盖全部 required 项 → Gate 判 sufficient、不再发起第二轮检索、直接进入提交路径', async () => {
     const judge = vi.fn(async () => SUFFICIENT_RESULT);
-    const { deps, callCount, searchBooksCalls } = await setup({
+    const { deps, searchBooksCalls } = await setup({
       sufficiencyGate: { judge },
       bookResultsByQuery: { 'cortisol weight gain mechanism': [bookHit('c1')] },
     });
@@ -288,13 +258,10 @@ describe('阶段0 基线 · 首次搜索已完整回答（方案 §五-阶段0 �
     // Gate 恰好一次；第一轮之后没有第二轮检索（只剩 Turn 0 的种子检索）
     expect(judge).toHaveBeenCalledTimes(1);
     expect(searchBooksCalls.map(call => call.query)).toEqual(['cortisol weight gain mechanism']);
-    // WP-13：判足即收口，收口轮不再问 Researcher（原断言：1 次调用 + 收窄到 submit_answer 的
-    // 工具面 + named toolChoice）——整条路径的 Researcher 调用数为 0。
-    expect(callCount()).toBe(0);
     expect(traceSpies.traceV2SufficiencyGate).toHaveBeenCalledWith(SESSION_ID, expect.objectContaining({
       evidenceRevisionId: expect.stringMatching(/^rev_[0-9a-f]+$/),
       verdict: 'sufficient',
-      action: 'submit_answer_only',
+      action: 'package_complete',
     }));
   });
 });
@@ -314,7 +281,7 @@ describe('阶段0 基线 · 最后一批新证据与强制收口的先后（方�
         : 'continue'),
     };
     const judge = vi.fn(async () => SUFFICIENT_RESULT);
-    const { deps, events, callCount } = await setup({
+    const { deps, events } = await setup({
       guard,
       sufficiencyGate: { judge },
       bookResultsByQuery: { 'cortisol weight gain mechanism': [bookHit('c1')] },
@@ -338,16 +305,13 @@ describe('阶段0 基线 · 最后一批新证据与强制收口的先后（方�
     expect(traceSpies.traceV2SufficiencyGate).toHaveBeenCalledWith(SESSION_ID, expect.objectContaining({
       evidenceRevisionId: expect.stringMatching(/^rev_[0-9a-f]+$/),
       verdict: 'sufficient',
-      action: 'submit_answer_only',
+      action: 'package_complete',
     }));
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
     // 判足即正常提交，不是强制收口：不发 research_forced_closure，会话也不落 forced 标记。
     expect(events.some(e => e.type === 'research_forced_closure')).toBe(false);
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.terminationReason ?? '').not.toContain('forced_closure:');
-    // WP-13：判足收口由 Runtime 直出（原断言：收窄到 submit_answer 的工具面 + handoff 消息）——
-    // 预算已耗尽也不改变这一点，且不需要模型配合。
-    expect(callCount()).toBe(0);
     expect(session?.submissionOrigin).toBe('evidence_agent');
   });
 });
@@ -357,7 +321,7 @@ describe('阶段0 基线 · 最后一批新证据与强制收口的先后（方�
 describe('阶段0 基线 · 恢复不重复调用 Gate（方案 §五-阶段0 第 4 项）', () => {
   it('fresh 执行后崩溃再 resume：同一会话同一批证据的 Gate 模型调用只发生一次，第二次走 operation 缓存', async () => {
     const judge = vi.fn(async () => SUFFICIENT_RESULT);
-    const { deps, callCount, searchBooksCalls } = await setup({
+    const { deps, searchBooksCalls } = await setup({
       sufficiencyGate: { judge },
       bookResultsByQuery: { 'cortisol weight gain mechanism': [bookHit('c1')] },
     });
@@ -410,8 +374,5 @@ describe('阶段0 基线 · 恢复不重复调用 Gate（方案 §五-阶段0 �
     expect(traceSpies.traceV2SufficiencyGate).toHaveBeenCalledTimes(1);
     // 恢复不重放已消费的检索
     expect(searchBooksCalls.map(c => c.query)).toEqual(['cortisol weight gain mechanism']);
-    // WP-13：fresh 与 resume 两个进程加起来，Researcher 模型调用数恒为 0
-    // （原断言：恢复后仍要问一次模型拿 submit_answer，且工具面收窄到 submit_answer）
-    expect(callCount()).toBe(0);
   });
 });

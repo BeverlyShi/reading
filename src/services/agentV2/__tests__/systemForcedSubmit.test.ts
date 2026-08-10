@@ -1,9 +1,13 @@
 /**
  * systemForcedSubmit.test.ts — research/loopDriver.ts 系统代提交（BEV-368 P0-1）
  *
- * 覆盖事故 A 的升级路径：forced 轮连续收口失败达到阈值后，代码代模型提交一个基于已检索
- * citable 证据的 partial 答案；以及 ProtocolValidationError 的带证据降级。mock 手法同
- * loopDriver.test.ts：真实 SQLite 后端 + InMemoryAgentRepository + 按脚本出牌的模型桩。
+ * 覆盖两条仍然可达的兜底路径：
+ *  1. 连续收口失败升级——阶段 6 删除旧 Researcher 决策面后，新运行不再产生「收口轮被全拒」
+ *     的轮次，但**历史 transcript 里有**，恢复时必须照旧升级为系统代提交（§3.12 第 5 条）。
+ *     夹具因此直接铺一条历史收口失败轮，再走 resume()。
+ *  2. 打包落地抛 ProtocolValidationError 时的带证据降级（packageDirect 的 catch 分支）。
+ *
+ * mock 手法同 loopDriver.test.ts：真实 SQLite 后端 + InMemoryAgentRepository。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
@@ -36,8 +40,10 @@ import {
 import type { AgentEventSink } from '../services';
 import type { ToolExecutorDeps } from '../research/toolExecutor';
 import { createResearcherLoopService } from '../research/loopDriver';
-import type { LoopGuard, ResearcherLoopDeps } from '../research/loopDriver';
-import type { ResearcherCallInput, ResearcherCallService } from '../services';
+import type { ResearcherLoopDeps } from '../research/loopDriver';
+import { landTurn } from '../research/loopLand';
+import type { LoopCtx } from '../research/loopTypes';
+import { ProtocolValidationError } from '../protocol';
 
 function makeDb() {
   const sqlite = new DatabaseSync(':memory:');
@@ -132,36 +138,7 @@ function bookHit(
   };
 }
 
-interface ScriptTurn {
-  toolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }>;
-}
-
-function scriptedCallService(scripts: ScriptTurn[]) {
-  const capturedCalls: ResearcherCallInput[] = [];
-  let index = 0;
-  const service: ResearcherCallService = {
-    async call(input) {
-      capturedCalls.push(input);
-      const script = scripts[index];
-      if (!script) throw new Error(`scriptedCallService: 第 ${index} 次调用没有预置脚本`);
-      index += 1;
-      return {
-        content: '',
-        finishReason: 'tool_calls',
-        toolCalls: script.toolCalls.map(t => ({
-          id: t.id,
-          type: 'function',
-          function: { name: t.name, arguments: JSON.stringify(t.args) },
-        })),
-      };
-    },
-  };
-  return { service, capturedCalls, callCount: () => index };
-}
-
 async function setup(opts: {
-  scripts?: ScriptTurn[];
-  guard?: LoopGuard;
   bookResultsByQuery?: Record<string, NormalizedSearchResult[]>;
   webResultsByQuery?: Record<string, NormalizedSearchResult[]>;
 } = {}) {
@@ -169,7 +146,6 @@ async function setup(opts: {
   const repository = new InMemoryAgentRepository();
   await repository.saveTask(frozenTask(TASK_ID));
 
-  const { service: call, callCount, capturedCalls } = scriptedCallService(opts.scripts ?? []);
   const events: AgentRuntimeEvent[] = [];
   const eventSink: AgentEventSink = { emit: e => { events.push(e); } };
 
@@ -216,40 +192,93 @@ async function setup(opts: {
       loadTranscript: transcriptStore.loadTranscript,
     },
     toolExecutor,
-    call,
     eventSink,
-    guard: opts.guard ?? { check: () => 'continue' },
+    guard: { check: () => 'continue' },
     now: () => new Date().toISOString(),
   };
 
-  return { deps, events, callCount, capturedCalls, repository };
+  return { deps, events, repository };
+}
+
+/**
+ * 铺一条**历史**收口失败轮：turn 0 正常取证（登记 citable 候选）→ 会话标记 forced_closure →
+ * turn 1 是旧 Researcher 时代那种「收口轮仍调检索工具、被 landTurn 全拒」的轮次。
+ *
+ * 阶段 6 之后新运行不会再产生这种轮次（收口由 Runtime 直接打包），但旧会话恢复时必须仍能
+ * 认出它并升级为系统代提交——这正是本文件要守的那条兜底。
+ */
+async function seedClosureFailureTurn(deps: ResearcherLoopDeps, seedQuery = 'q1'): Promise<void> {
+  await registryStore.createResearchSessionV2({
+    researchSessionId: SESSION_ID,
+    taskId: TASK_ID,
+    conversationId: CONVERSATION_ID,
+    contract: {
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      resolvedQuestion: '作者为什么反对经验主义？',
+      resolvedScope: {
+        status: 'resolved',
+        confidence: 'high',
+        targets: [{ type: 'named_book', ref: 'book:b1', label: '《活着》' }],
+      },
+      sourceConstraint: { mode: 'none' },
+      answerRequirements: [],
+      evidenceGoal: 'relevance',
+    },
+    budgetLimits: { searchCalls: 10, pageReads: 5 },
+  });
+  const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+  if (!session) throw new Error('seedClosureFailureTurn: 会话创建失败');
+  const ctx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
+  const seedCalls = [
+    { toolUseId: 'seed-begin', tool: 'begin_research', input: { assessment: SEED_ASSESSMENT } },
+    {
+      toolUseId: 'seed-1',
+      tool: 'search_books',
+      input: { gapId: SEED_GAP_ID, assessment: SEED_ASSESSMENT, query: seedQuery, targetRefs: ['book:b1'] },
+    },
+  ];
+  await landTurn({
+    ctx,
+    session,
+    turnIndex: 0,
+    fullToolCalls: seedCalls,
+    workToolUseIds: new Set(seedCalls.map(c => c.toolUseId)),
+  });
+
+  await registryStore.markForcedClosure(SESSION_ID, 'max_turns');
+  await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
+    kind: 'assistant',
+    turnIndex: 1,
+    ordinal: 0,
+    toolCalls: [{ toolUseId: 'tu-bad-1', tool: 'search_books', input: { query: 'q2' } }],
+  });
+  await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
+    kind: 'tool_result',
+    turnIndex: 1,
+    ordinal: 1,
+    toolUseId: 'tu-bad-1',
+    content: 'status: rejected\nrejection: research_closure_only — 本轮只能提交答案',
+    isError: true,
+    errorCode: 'research_closure_only',
+  });
 }
 
 // ── 1. 收口失败升级为系统代提交 ────────────────────────────────────────────
 
 describe('mainLoop · 收口失败升级为系统代提交（BEV-368 P0-1）', () => {
-  it('首次收口失败后，下一循环不再调模型，产出基于 citable 证据的系统 partial 答案', async () => {
-    const guard: LoopGuard = { check: () => ({ forceClosure: { dimension: 'max_turns' } }) };
-    const { deps, callCount } = await setup({
-      guard,
-      scripts: [
-        { toolCalls: [{ id: 'tu-bad-1', name: 'search_books', args: { query: 'q2' } }] },
-      ],
+  it('历史收口失败轮恢复后不再问模型，产出基于 citable 证据的系统 partial 答案', async () => {
+    const { deps } = await setup({
       bookResultsByQuery: { q1: [bookHit('c1')] },
       webResultsByQuery: { q3: [{
         resultRef: 'res:web:1', actionId: 'n/a', questionId: 'loop', source: 'web',
         title: 'T', snippet: '未读网页摘要，尚不可引用', citable: false, web: { url: 'http://a.com' },
       }] },
     });
-    const svc = createResearcherLoopService(deps);
-    const outcome = await svc.run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
-      signal: new AbortController().signal,
-    });
+    await seedClosureFailureTurn(deps);
 
-    expect(callCount()).toBe(1);
+    const outcome = await createResearcherLoopService(deps)
+      .resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
     if (outcome.kind !== 'answer_submitted') throw new Error('unreachable');
     expect(outcome.limitations?.[0]).toContain('系统基于已检索证据自动汇总');
@@ -275,23 +304,11 @@ describe('mainLoop · 收口失败升级为系统代提交（BEV-368 P0-1）', (
 // ── 1b. 引文可验真性：过短过滤 + 码点截断（C1-a）────────────────────────────
 
 describe('systemForcedSubmit · 引文可验真性（C1-a）', () => {
-  const forcedGuard: LoopGuard = { check: () => ({ forceClosure: { dimension: 'max_turns' } }) };
-
   async function runForcedSubmit(hits: NormalizedSearchResult[]) {
-    const { deps } = await setup({
-      guard: forcedGuard,
-      scripts: [{ toolCalls: [{ id: 'tu-bad-1', name: 'search_books', args: { query: 'q2' } }] }],
-      bookResultsByQuery: { q1: hits },
-    });
-    const svc = createResearcherLoopService(deps);
-    const outcome = await svc.run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({
-        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
-      }),
-      signal: new AbortController().signal,
-    });
+    const { deps } = await setup({ bookResultsByQuery: { q1: hits } });
+    await seedClosureFailureTurn(deps);
+    const outcome = await createResearcherLoopService(deps)
+      .resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
     if (outcome.kind !== 'answer_submitted') throw new Error(`预期 answer_submitted，实得 ${outcome.kind}`);
     return outcome;
   }
@@ -345,15 +362,11 @@ describe('systemForcedSubmit · 引文可验真性（C1-a）', () => {
   });
 
   it('降级分支真实正文候选（sourceCoverage.reason=structural_sample）不被代提交过滤（P0-1 过滤粒度收窄）', async () => {
-    const degraded = bookHit(
-      'c1',
-      {},
-      '这是低信息量目录降级分支读到的真实章节正文，应当仍可作为系统兜底证据',
-    );
-    degraded.sourceCoverage = {
+    const structural = bookHit('c1', {}, '这一段是真实章节正文的截断读取，足以支撑一次事实性引用');
+    structural.sourceCoverage = {
       sourceRef: 'book:b1', coverage: 'partial', reason: 'structural_sample',
     };
-    const outcome = await runForcedSubmit([degraded]);
+    const outcome = await runForcedSubmit([structural]);
 
     expect(outcome.answerDraft).toContain('真实章节正文');
     const quotes = outcome.citationQuotes ?? [];
@@ -364,21 +377,39 @@ describe('systemForcedSubmit · 引文可验真性（C1-a）', () => {
 
 // ── 2. ProtocolValidationError 带证据降级 ─────────────────────────────────
 
-describe('mainLoop · ProtocolValidationError 降级（BEV-368 P0-1）', () => {
-  it('模型输出违反协议、但会话已有 citable 证据 → 系统代提交而非 blocked', async () => {
-    const { deps, callCount } = await setup({
-      scripts: [{ toolCalls: [] }, { toolCalls: [] }], // 零工具调用：修复重试仍败 → ProtocolValidationError
-      bookResultsByQuery: { q1: [bookHit('c1')] },
-    });
-    const svc = createResearcherLoopService(deps);
-    const outcome = await svc.run({
+describe('packageDirect · ProtocolValidationError 降级（BEV-368 P0-1）', () => {
+  it('打包出口落地被协议校验拒、但会话已有 citable 证据 → 系统代提交而非 blocked', async () => {
+    const judge = vi.fn(async () => ({
+      verdict: 'sufficient' as const,
+      decisionReason: '证据已足。',
+      dimensions: [{
+        id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '直接命中。',
+      }],
+      nextAcquisitions: [],
+    }));
+    const { deps } = await setup({ bookResultsByQuery: { q1: [bookHit('c1')] } });
+    deps.sufficiencyGate = { judge };
+    // 只让 evidence_agent 出口那一行落库失败：packageDirect 的 catch 分支据此降级为系统代提交，
+    // 系统代提交自己那一行照常写入（否则测的就不是降级，而是持久层整体挂掉）。
+    const upsert = deps.transcript.upsertTranscriptEntry;
+    let rejectedOnce = false;
+    deps.transcript.upsertTranscriptEntry = async (sessionId, entry) => {
+      if (!rejectedOnce && entry.kind === 'assistant'
+        && entry.toolCalls.some(c => c.toolUseId === 'evidence_agent_submit')) {
+        rejectedOnce = true;
+        throw new ProtocolValidationError('SubmitAnswerArgs', '模拟落地层协议校验拒绝');
+      }
+      return upsert(sessionId, entry);
+    };
+
+    const outcome = await createResearcherLoopService(deps).run({
       taskId: TASK_ID,
       conversationId: CONVERSATION_ID,
       decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
       signal: new AbortController().signal,
     });
 
-    expect(callCount()).toBe(2);
+    expect(rejectedOnce).toBe(true);
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
     // WP-12：协议失败兜底是退出矩阵里独立的一行（deterministic partial outcome），
     // 与 guard 收口区分开——Risk Gate 据此才知道这份产物值得多一次复核。
@@ -391,35 +422,14 @@ describe('mainLoop · ProtocolValidationError 降级（BEV-368 P0-1）', () => {
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.status).toBe('answer_pending');
   });
-
-  it('模型输出违反协议、且会话无 citable 证据 → 维持现状 blocked(invalid_researcher_output)', async () => {
-    const { deps } = await setup({
-      scripts: [{ toolCalls: [] }, { toolCalls: [] }],
-    });
-    const svc = createResearcherLoopService(deps);
-    const outcome = await svc.run({
-      taskId: TASK_ID, conversationId: CONVERSATION_ID,
-      decision: investigateDecision(), signal: new AbortController().signal,
-    });
-
-    expect(outcome).toMatchObject({ kind: 'blocked', reasonCode: 'invalid_researcher_output' });
-    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
-    expect(session?.status).toBe('blocked');
-  });
 });
 
 // ── 3. 幂等重放 ──────────────────────────────────────────────────────────
 
 describe('mainLoop · 系统代提交幂等重放（BEV-368 P0-1）', () => {
-  it('系统代提交落地 assistant 行后、置 answer_pending 前崩溃 → resume 不重调模型、不重复写入', async () => {
-    const guard: LoopGuard = { check: () => ({ forceClosure: { dimension: 'max_turns' } }) };
-    const { deps, callCount } = await setup({
-      guard,
-      scripts: [
-        { toolCalls: [{ id: 'tu-bad-1', name: 'search_books', args: { query: 'q2' } }] },
-      ],
-      bookResultsByQuery: { q1: [bookHit('c1')] },
-    });
+  it('系统代提交落地 assistant 行后、置 answer_pending 前崩溃 → resume 不重复写入', async () => {
+    const { deps } = await setup({ bookResultsByQuery: { q1: [bookHit('c1')] } });
+    await seedClosureFailureTurn(deps);
 
     let crashed = false;
     const crashingDeps: ResearcherLoopDeps = {
@@ -438,13 +448,9 @@ describe('mainLoop · 系统代提交幂等重放（BEV-368 P0-1）', () => {
       },
     };
 
-    const crashingSvc = createResearcherLoopService(crashingDeps);
-    await expect(crashingSvc.run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
-      signal: new AbortController().signal,
-    })).rejects.toThrow('模拟崩溃');
+    await expect(createResearcherLoopService(crashingDeps)
+      .resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal }))
+      .rejects.toThrow('模拟崩溃');
 
     const midCrash = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(midCrash?.status).toBe('active'); // 崩溃点确认：assistant 行已写，状态未落库
@@ -456,11 +462,10 @@ describe('mainLoop · 系统代提交幂等重放（BEV-368 P0-1）', () => {
     expect(systemAssistant).toHaveLength(1);
 
     // 恢复：用正常（不崩溃）的 deps 续跑
-    const freshSvc = createResearcherLoopService(deps);
-    const outcome = await freshSvc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
+    const outcome = await createResearcherLoopService(deps)
+      .resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
-    expect(callCount()).toBe(1); // resume 没有再调模型
 
     const transcriptAfter = await transcriptStore.loadTranscript(SESSION_ID);
     const assistantRows = transcriptAfter.filter(

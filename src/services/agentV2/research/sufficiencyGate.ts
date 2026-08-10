@@ -1,5 +1,7 @@
 /**
- * 条件式 Evidence Sufficiency Gate：只做语义充分性判断，不读库、不执行检索。
+ * Evidence Decision Policy（Trace/UI 沿用用户已熟悉的 Sufficiency Gate 名称）：研究状态机的
+ * 正式环节，也是 checklist 语义充分性的唯一判官。只做语义判断——不读库、不执行检索、不写
+ * canonical 进度，输出的 nextAcquisitions 只是**意图**，能否变成工具调用由 Runtime 决定。
  */
 import { chatComplete } from '../../llm/llmClient';
 import type { ChatResult, LlmMessage } from '../../llm/types';
@@ -155,7 +157,8 @@ export function assertSufficiencyGateResultShape(value: unknown): asserts value 
   text(root.decisionReason, 'decisionReason');
   if (!Array.isArray(root.dimensions)) fail('dimensions 必须是数组');
   // 旧契约（nextQueries）的持久化 operation 输出在这里就会被拒——恢复路径按既有 fail-open
-  // 纪律降级回 Researcher，不会拿着读不懂的形状去路由（见 loopDriver.ts assessEvidence）。
+  // 纪律当作「这批证据评不了」处理（换向或确定性收口），不会拿着读不懂的形状去路由
+  // （见 loopDriver.ts assessEvidence）。
   if (!Array.isArray(root.nextAcquisitions)) fail('nextAcquisitions 必须是数组');
 }
 

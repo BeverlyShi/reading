@@ -45,7 +45,6 @@ import {
   type ResearchAgentTracePhase,
 } from '../protocol';
 import type { AgentEventSink } from '../services';
-import type { ResearcherCallService } from '../services';
 import type { ToolExecutorDeps } from '../research/toolExecutor';
 import type { LoopGuard, ResearcherLoopDeps } from '../research/loopDriver';
 import { createResearcherLoopService, neverStopGuard } from '../research/loopDriver';
@@ -132,40 +131,7 @@ function bookHit(id: string): NormalizedSearchResult {
   };
 }
 
-interface ScriptTurn {
-  toolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }>;
-}
-
-function scriptedCallService(scripts: ScriptTurn[]) {
-  let index = 0;
-  const service: ResearcherCallService = {
-    async call() {
-      const script = scripts[index];
-      if (!script) throw new Error(`scriptedCallService: 第 ${index} 次调用没有预置脚本`);
-      index += 1;
-      return {
-        content: '',
-        finishReason: 'tool_calls',
-        toolCalls: script.toolCalls.map(t => ({
-          id: t.id,
-          type: 'function' as const,
-          function: {
-            name: t.name,
-            arguments: JSON.stringify(
-              t.name === 'search_books' || t.name === 'search_web'
-                ? { gapId: GAP_ID, assessment: SEED_ASSESSMENT, ...t.args }
-                : t.args,
-            ),
-          },
-        })),
-      };
-    },
-  };
-  return { service, callCount: () => index };
-}
-
 interface SetupOptions {
-  scripts?: ScriptTurn[];
   guard?: LoopGuard;
   bookResultsByQuery?: Record<string, NormalizedSearchResult[]>;
   sufficiencyGate?: SufficiencyGateService;
@@ -181,7 +147,6 @@ async function setup(opts: SetupOptions = {}) {
   await repository.saveTask(frozenTask(TASK_ID));
   if (opts.resourceLanguage) repository.seedBookLanguage('b1', opts.resourceLanguage);
 
-  const { service: call, callCount } = scriptedCallService(opts.scripts ?? []);
   const events: AgentRuntimeEvent[] = [];
   const eventSink: AgentEventSink = { emit: e => { events.push(e); } };
   const crash: { onAssistantTurn?: number } = { onAssistantTurn: opts.crashOnAssistantTurn };
@@ -235,14 +200,13 @@ async function setup(opts: SetupOptions = {}) {
       loadTranscript: transcriptStore.loadTranscript,
     },
     toolExecutor,
-    call,
     ...(opts.sufficiencyGate ? { sufficiencyGate: opts.sufficiencyGate } : {}),
     eventSink,
     guard: opts.guard ?? neverStopGuard,
     now: () => new Date().toISOString(),
   };
 
-  return { deps, events, callCount, crash };
+  return { deps, events, crash };
 }
 
 type PhaseEvent = Extract<AgentRuntimeEvent, { type: 'research_agent_phase_started' }>;
@@ -255,51 +219,49 @@ function phases(events: AgentRuntimeEvent[]): ResearchAgentTracePhase[] {
   return phaseEvents(events).map(e => e.phase);
 }
 
-const SUBMIT_COMPLETE = {
-  id: 'tu-submit', name: 'submit_answer',
-  args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]', assessment: {
-    answerDimensions: [{ ...SEED_ASSESSMENT.answerDimensions[0], status: 'supported', supportingAliases: ['src_1'] }],
-    verdict: 'sufficient_complete',
-  } },
+/** 冻结契约的已消解问题——Runtime 合成首搜时直接拿它当 query（见 loopDriver.bootstrapSearchCalls） */
+const BOOTSTRAP_QUERY = '作者为什么反对经验主义？';
+
+const SUFFICIENT = {
+  verdict: 'sufficient' as const,
+  decisionReason: '现有证据已完整覆盖。',
+  dimensions: [{
+    id: GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '核心事实完整。',
+  }],
+  nextAcquisitions: [],
 };
+
+function insufficient(nextQuery: string) {
+  return {
+    verdict: 'insufficient' as const,
+    decisionReason: '还缺直接支持的正文。',
+    dimensions: [{
+      id: GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '候选只是背景。',
+    }],
+    nextAcquisitions: [{
+      kind: 'search' as const,
+      gapId: GAP_ID,
+      query: nextQuery,
+      queryLanguage: 'zh' as const,
+      rationale: '换一个更具体的说法。',
+    }],
+  };
+}
+
+/** 判官桩：按调用顺序出牌，最后一份结果重复使用 */
+function scriptedJudge(results: Array<typeof SUFFICIENT | ReturnType<typeof insufficient>>) {
+  let index = 0;
+  return vi.fn(async () => results[Math.min(index++, results.length - 1)]);
+}
 
 // ── 正常循环 ────────────────────────────────────────────────────────────────
 
 describe('Trace v2 · 正常循环的相位序列', () => {
-  it('逐轮发 precheck → acquiring，且 traceSchemaVersion=2', async () => {
+  it('逐轮发 precheck → assessing →（不足）acquiring，且 traceSchemaVersion=2', async () => {
+    const judge = scriptedJudge([insufficient('经验主义 批判'), SUFFICIENT]);
     const { deps, events } = await setup({
-      scripts: [
-        { toolCalls: [{ id: 'tu-search', name: 'search_books', args: { query: 'q1' } }] },
-        { toolCalls: [SUBMIT_COMPLETE] },
-      ],
-      bookResultsByQuery: { q1: [bookHit('c1')] },
-    });
-    await createResearcherLoopService(deps).run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision(),
-      signal: new AbortController().signal,
-    });
-
-    expect(phases(events)).toEqual(['precheck', 'acquiring', 'precheck', 'acquiring']);
-    expect(phaseEvents(events).every(e => e.traceSchemaVersion === TRACE_SCHEMA_VERSION_V2)).toBe(true);
-    // acquisitionIndex 按取证轮计数：第 1 轮是本会话第 0 次取证，第 2 轮问模型时已发生过 1 次。
-    expect(phaseEvents(events).filter(e => e.phase === 'acquiring').map(e => e.acquisitionIndex))
-      .toEqual([0, 1]);
-    // WP-10：这两轮都是 Researcher 自主取证（模型自由行动不是 AcquisitionAction），
-    // acquisitionOrigin 恒缺省——「合成 vs 自主」读这个字段，不猜 toolUseId 前缀。
-    expect(phaseEvents(events).filter(e => e.phase === 'acquiring').map(e => e.acquisitionOrigin))
-      .toEqual([undefined, undefined]);
-  });
-
-  it('上一轮取证零新证据时补一条 no_revision（revisionId 是登记簿派生的 rev_<hash>）', async () => {
-    const { deps, events } = await setup({
-      scripts: [
-        { toolCalls: [{ id: 'tu-search-1', name: 'search_books', args: { query: 'empty' } }] },
-        { toolCalls: [{ id: 'tu-search-2', name: 'search_books', args: { query: 'q1' } }] },
-        { toolCalls: [SUBMIT_COMPLETE] },
-      ],
-      bookResultsByQuery: { empty: [], q1: [bookHit('c1')] },
+      sufficiencyGate: { judge },
+      bookResultsByQuery: { [BOOTSTRAP_QUERY]: [bookHit('c1')], '经验主义 批判': [bookHit('c2')] },
     });
     await createResearcherLoopService(deps).run({
       taskId: TASK_ID,
@@ -309,23 +271,24 @@ describe('Trace v2 · 正常循环的相位序列', () => {
     });
 
     expect(phases(events)).toEqual([
-      'precheck', 'acquiring',
-      'no_revision', 'precheck', 'acquiring',
-      'precheck', 'acquiring',
+      'precheck', 'assessing', 'acquiring',
+      'precheck', 'assessing', 'packaging',
     ]);
-    const revisionIds = phaseEvents(events)
-      .map(e => e.evidenceRevisionId)
-      .filter((id): id is string => Boolean(id));
-    expect(revisionIds.every(id => /^rev_[0-9a-f]+$/.test(id))).toBe(true);
+    expect(phaseEvents(events).every(e => e.traceSchemaVersion === TRACE_SCHEMA_VERSION_V2)).toBe(true);
+    // acquisitionIndex 按取证轮计数：turn 0 的合成首搜已经是本会话第 0 次取证。
+    expect(phaseEvents(events).filter(e => e.phase === 'acquiring').map(e => e.acquisitionIndex))
+      .toEqual([1]);
+    // 阶段 6：所有取证动作都由 Runtime 合成，origin 恒有值——「合成 vs 自主」读这个字段，
+    // 不猜 toolUseId 前缀；Gate intent 映射出的动作记 gate_policy。
+    expect(phaseEvents(events).filter(e => e.phase === 'acquiring').map(e => e.acquisitionOrigin))
+      .toEqual(['gate_policy']);
   });
 
-  it('历史 research_turn_started 语义零变化：仍逐轮一条、只带 turnIndex', async () => {
+  it('上一轮取证零新证据时补一条 no_revision（revisionId 是登记簿派生的 rev_<hash>）', async () => {
+    const judge = scriptedJudge([insufficient('查不到的说法')]);
     const { deps, events } = await setup({
-      scripts: [
-        { toolCalls: [{ id: 'tu-search', name: 'search_books', args: { query: 'q1' } }] },
-        { toolCalls: [SUBMIT_COMPLETE] },
-      ],
-      bookResultsByQuery: { q1: [bookHit('c1')] },
+      sufficiencyGate: { judge },
+      bookResultsByQuery: { [BOOTSTRAP_QUERY]: [bookHit('c1')], '查不到的说法': [] },
     });
     await createResearcherLoopService(deps).run({
       taskId: TASK_ID,
@@ -334,8 +297,32 @@ describe('Trace v2 · 正常循环的相位序列', () => {
       signal: new AbortController().signal,
     });
 
+    expect(phases(events)).toEqual([
+      'precheck', 'assessing', 'acquiring',
+      'no_revision', 'precheck', 'packaging',
+    ]);
+    const revisionIds = phaseEvents(events)
+      .map(e => e.evidenceRevisionId)
+      .filter((id): id is string => Boolean(id));
+    expect(revisionIds.every(id => /^rev_[0-9a-f]+$/.test(id))).toBe(true);
+  });
+
+  it('历史 research_turn_started 语义零变化：仍逐轮一条、只带 turnIndex', async () => {
+    const judge = scriptedJudge([insufficient('经验主义 批判'), SUFFICIENT]);
+    const { deps, events } = await setup({
+      sufficiencyGate: { judge },
+      bookResultsByQuery: { [BOOTSTRAP_QUERY]: [bookHit('c1')], '经验主义 批判': [bookHit('c2')] },
+    });
+    await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision(),
+      signal: new AbortController().signal,
+    });
+
+    // 阶段 6：只有真正执行取证的轮次才发 research_turn_started，收口轮不再问模型、也不发。
     const turnStarted = events.filter(e => e.type === 'research_turn_started');
-    expect(turnStarted.map(e => (e as { turnIndex: number }).turnIndex)).toEqual([1, 2]);
+    expect(turnStarted.map(e => (e as { turnIndex: number }).turnIndex)).toEqual([1]);
     expect(turnStarted.every(e => !('traceSchemaVersion' in e) && !('phase' in e))).toBe(true);
   });
 });
@@ -344,18 +331,10 @@ describe('Trace v2 · 正常循环的相位序列', () => {
 
 describe('Trace v2 · 评估与收口相位', () => {
   it('Gate 判足：precheck → assessing → packaging，assessing 带 revision', async () => {
-    const judge = vi.fn(async () => ({
-      verdict: 'sufficient' as const,
-      decisionReason: '现有证据已完整覆盖。',
-      dimensions: [{
-        id: GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '核心事实完整。',
-      }],
-      nextAcquisitions: [],
-    }));
+    const judge = scriptedJudge([SUFFICIENT]);
     const { deps, events } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge },
-      scripts: [{ toolCalls: [SUBMIT_COMPLETE] }],
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
     await createResearcherLoopService(deps).run({
@@ -375,12 +354,6 @@ describe('Trace v2 · 评估与收口相位', () => {
     const guard: LoopGuard = { check: () => ({ forceClosure: { dimension: 'max_turns' } }) };
     const { deps, events } = await setup({
       guard,
-      scripts: [{
-        toolCalls: [{
-          id: 'tu-submit', name: 'submit_answer',
-          args: { coverage: 'partial', answerDraft: 'x [[cite:src_1]]', limitations: ['证据不完整'] },
-        }],
-      }],
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
     await createResearcherLoopService(deps).run({
@@ -398,7 +371,7 @@ describe('Trace v2 · 评估与收口相位', () => {
     const guard: LoopGuard = {
       check: () => ({ blocked: { reasonCode: 'budget_exhausted', message: '预算耗尽' } }),
     };
-    const { deps, events } = await setup({ guard, scripts: [] });
+    const { deps, events } = await setup({ guard });
     await createResearcherLoopService(deps).run({
       taskId: TASK_ID,
       conversationId: CONVERSATION_ID,
@@ -406,7 +379,8 @@ describe('Trace v2 · 评估与收口相位', () => {
       signal: new AbortController().signal,
     });
 
-    expect(phases(events)).toEqual(['precheck', 'blocked']);
+    // 合成首搜零结果 → 本轮开头先补一条 no_revision 观测，再按 guard 裁决收口。
+    expect(phases(events)).toEqual(['no_revision', 'precheck', 'blocked']);
   });
 });
 
@@ -414,14 +388,16 @@ describe('Trace v2 · 评估与收口相位', () => {
 
 describe('Trace v2 · 恢复路径不重复发射', () => {
   it('resume 进入主循环的第一轮不发相位事件（宁可少发不可多发）', async () => {
-    const scripts: ScriptTurn[] = [
-      { toolCalls: [{ id: 'tu-search', name: 'search_books', args: { query: 'q1' } }] },
-      { toolCalls: [SUBMIT_COMPLETE] },
-    ];
-    const bookResultsByQuery = { q1: [bookHit('c1')] };
+    const bookResultsByQuery = {
+      [BOOTSTRAP_QUERY]: [bookHit('c1')],
+      '经验主义 批判': [bookHit('c2')],
+    };
 
-    // 基线：同一份脚本全新跑一遍，两轮各发一组相位事件。
-    const fresh = await setup({ scripts: [...scripts], bookResultsByQuery });
+    // 基线：同一份判定序列全新跑一遍，两轮各发一组相位事件。
+    const fresh = await setup({
+      sufficiencyGate: { judge: scriptedJudge([insufficient('经验主义 批判'), SUFFICIENT]) },
+      bookResultsByQuery,
+    });
     await createResearcherLoopService(fresh.deps).run({
       taskId: TASK_ID,
       conversationId: CONVERSATION_ID,
@@ -434,7 +410,7 @@ describe('Trace v2 · 恢复路径不重复发射', () => {
     holder.db = makeDb();
     await migrate(holder.db as unknown as Parameters<typeof migrate>[0]);
     const crashing = await setup({
-      scripts: [...scripts],
+      sufficiencyGate: { judge: scriptedJudge([insufficient('经验主义 批判'), SUFFICIENT]) },
       bookResultsByQuery,
       guard: { check() { throw new Error('simulated process crash after turn 0 persistence'); } },
     });
@@ -453,25 +429,16 @@ describe('Trace v2 · 恢复路径不重复发射', () => {
     });
 
     // 续跑的第一轮（崩溃前可能已经发过相位）整轮静默，第二轮恢复正常发射。
-    expect(phases(crashing.events)).toEqual(['precheck', 'acquiring']);
-    expect(phaseEvents(crashing.events)[1]?.acquisitionIndex).toBe(1);
+    expect(phases(crashing.events)).toEqual(['precheck', 'assessing', 'packaging']);
   });
 
   it('Gate operation 命中缓存时不重复发 assessing（同 sufficiency_gate_io 纪律）', async () => {
-    const judge = vi.fn(async () => ({
-      verdict: 'sufficient' as const,
-      decisionReason: '现有证据已完整覆盖。',
-      dimensions: [{
-        id: GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '核心事实完整。',
-      }],
-      nextAcquisitions: [],
-    }));
-    // Gate 判完、模型也答完，落 assistant 记录时进程死掉：Gate operation 与 Researcher
-    // operation 都已完成落库，assessing/packaging 也都已发过一次。
+    const judge = scriptedJudge([SUFFICIENT]);
+    // Gate 判完、Runtime 也组装好出口，落 assistant 记录时进程死掉：Gate operation 已完成
+    // 落库，assessing/packaging 也都已发过一次。
     const { deps, events, crash } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge },
-      scripts: [{ toolCalls: [SUBMIT_COMPLETE] }],
       bookResultsByQuery: { q1: [bookHit('c1')] },
       crashOnAssistantTurn: 1,
     });

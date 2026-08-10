@@ -1,7 +1,7 @@
 # Agent V2 Research Agent 闭环重构方案
 
-> 状态：Proposal（待确认后实施）
-> 日期：2026-08-09
+> 状态：Implemented（六个阶段全部落地，实施期决策见文末「十、实施决策记录」）
+> 日期：2026-08-09（方案） / 2026-08-10（实施完成）
 > 范围：Agent V2 研究环、Evidence Sufficiency Gate、研究进度与提交边界
 > 相关文档：`docs/agent-v2-research-convergence-design.md`、`docs/agent-v2-sufficiency-gate-implementation.md`、`docs/architecture/agent-v2.md`
 
@@ -856,3 +856,63 @@ Policy 可以建议 `search` 或 `expand_page` 意图，但实际工具权限、
 10. 明确不采纳“Gate 只提供建议、Researcher 保留最终停止权”，以避免双重决策中心；
 11. Trace 使用 v2 phase 事件与 metricVersion，不能改变历史 turn 指标语义；
 12. 实施采用六个可验证阶段，先修正确性问题和冻结基线，再建立完整 Agent Policy、迁移职责，最后删除双轨逻辑。
+
+## 十、实施决策记录
+
+实施期发生的、与本文正文不完全一致或正文未覆盖的决策。每条：决策 / 理由 / 影响面。
+
+### 10.1 `ResearchStopReason` 补第七元 `no_new_evidence`（WP-5，§3.5）
+
+- **决策**：§3.5 的六元 tagged union 增加 `{ kind: 'no_new_evidence'; streak: ... }`。
+- **理由**：`CLASSIFY_NO_REVISION` 收口时，六元里没有一个能如实表达「取证在跑、就是不出新
+  证据」——硬塞 `source_exhausted` 会谎报来源耗尽，塞 `no_usable_evidence` 与「有证据但不足」
+  的事实矛盾。缺这一元会让 partial 的归因失真，评测也分不出「查不动了」和「没得查」。
+- **影响面**：`research/researchStopReason.ts` 的 union、guard 维度映射、blocked reasonCode
+  映射、Policy 的 `classifyNoRevision` 出口；存储侧走既有 exhaustive switch，无 schema 变更。
+
+### 10.2 首搜由 Runtime 从冻结契约合成（WP-13，§五-阶段4 补充）
+
+- **决策**：切断旧 Researcher 后，Turn 0 之后的第一条检索由 `bootstrapSearchCalls` 确定性合成
+  （query = `resolvedQuestion`，gapId = 入口清单第一个 required+missing 维度，工具/范围取
+  `contractSearchTemplate`）；query 与目标资料语言明显不符时**不合成**，改由 Action Resolver
+  起步。
+- **理由**：Gate 只能评估已经取回的证据，checkpoint 还要求 transcript 里已有一条带 gapId 的
+  检索作为 currentQuery 基线。旧通道靠模型发起第一条；不补这一步，新通道会在 turn 1 无证据可
+  评、无意图可映射，直接空转收口。语言不符时硬合成只会撞上检索第 5 道闸的硬拒绝，白烧一轮。
+- **影响面**：`loopDriver.bootstrapSearchCalls` 与 run() 的种子轮；origin 记
+  `initial_bootstrap`，与 coverage bootstrap 同族。
+
+### 10.3 无 Gate 会话不再回退旧通道，改为确定性收口（WP-13/WP-15）
+
+- **决策**：判官不可用（未装配、checkpoint 不成立、模型/协议失败）时不再把控制权交回
+  Researcher；本轮按「这批证据评不了」处理，走换向或 Policy 同一口径的确定性收口（有证据
+  partial、无证据 blocked）。阶段 6 连同旧通道彻底删除。
+- **理由**：fail-open 回旧通道等于保留第二个决策中心，与 §2.7 的单一决策中心冲突；而且旧通道
+  一旦保留，它守护的 Prompt、工具面、模型调用面就永远删不掉。
+- **影响面**：`loopDriver.assessEvidence` 的降级分支、`planResolveAction`、
+  `appEntryV2Assembly` 不再装配 Researcher 模型服务；**史前会话**（冻结契约没有
+  `resolvedQuestion`，只可能来自协议早于该约束的历史数据）也收敛到这条确定性收口，不丢已取回
+  的证据、不空转。
+
+### 10.4 Coverage 遍历政策：不留未触达单元（WP-14，§3.7 补充）
+
+- **决策**：Coverage Policy Gate 通过的判据是「required unit 全部不为 `unread`」——只要还有
+  未触达单元，即便 Semantic Gate 判足也继续遍历；`partial` 单元不再要求升到 `complete`。
+- **理由**：coverage 任务的产品承诺是"要求的来源都被看过"，留下从未触达的章节等于承诺没兑现；
+  但要求每个单元都 `complete` 会与既有的分层候选选择、检索预算硬闸互相打架，在长书上必然烧空
+  预算。「不留未触达单元」是两者之间唯一自洽的确定性线。
+- **影响面**：`research/coveragePolicy.ts` 的 `coveragePolicyPassed` / `nextCoverageUnits`，
+  以及 Runtime 在「语义已足、覆盖未完」象限的取证驱动（`origin='coverage_policy'`）。
+
+### 10.5 阶段 6 的两处保留（WP-15）
+
+- **决策**：① 领域命名统一只改注释、Trace 标签与文案，**不做标识符改名**（`ResearcherLoop*`
+  等历史名保留，在 `loopDriver.ts` / `loopTypes.ts` 头注释建立映射说明）；② 旧 Researcher
+  Prompt、`researchPhaseTools` / `forcedClosureTools` 与两个 maxTokens 常量**不删**，标注为
+  dev-only 冻结快照。
+- **理由**：① 改名要动数十个文件的 import 与测试，风险收益不成比例，且落库字面量
+  （`submission_origin='legacy_researcher'`）本就不能改。② 它们唯一的消费方是 Prompt 实验台
+  （`services/__evals__/researchPromptLab.ts`，2026-08-09 刚上线的 dev 工具）——生产链路已零
+  引用，删掉等于顺手拆掉一个刚建成的实验台，超出本次战场。
+- **影响面**：`research/researcherPrompt.ts`、`researcherCall.ts`、`toolDefinitions.ts` 的三处
+  头注释已显式标注 dev-only 与「不得被生产模块引用」；实验台若下线，这三处可直接删除。

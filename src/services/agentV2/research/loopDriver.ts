@@ -1,23 +1,30 @@
 /**
- * research/loopDriver.ts — Researcher Loop 驱动器（BEV-372）
+ * research/loopDriver.ts — Research Agent Runtime 驱动器（BEV-372）
+ *
+ * 命名映射（阶段 6，§五-阶段6 第 2 项）：领域名是 **Research Agent**，运行时是 **Research Agent
+ * Runtime**。本文件与 loopTypes.ts 里的 `Researcher*` 标识符（ResearcherLoopService /
+ * ResearcherLoopDeps / researcherLoop…）是同一事物的**历史名**，只因改名要牵动数十个文件的
+ * import 与落库字面量而保留；读代码时一律按 Research Agent Runtime 理解。
  *
  * 工具协议、轮次幂等、终止语义的编排层。真正的单轮落地在 loopLand.ts（landTurn），
- * 模型调用+归一在 loopTurn.ts（callResearcherTurn），消息组装/结果渲染在 loopMessages.ts，
- * 依赖形状在 loopTypes.ts——本文件只剩 run()/resume()/cancel() 与主循环编排本身。
+ * 消息组装/结果渲染在 loopMessages.ts，依赖形状在 loopTypes.ts——本文件只剩
+ * run()/resume()/cancel() 与主循环编排本身。
  *
  * 阶段 1（方案 §五-阶段1 第 5-6 项）起，本文件是 Research Agent Runtime 的 facade：状态迁移
  * 决策全部来自 research/researchAgentPolicy.ts 的纯函数，Policy 的输入由 research/loopPhases.ts
  * 从持久化事实构造，本文件只负责 IO 与执行。主循环的相位划分见下方「Research Agent Runtime」
  * 分节注释。
  *
- * WP-13（§五-阶段4 第 1/2/6/7 项）起有**两条通道**，由会话级判据 legacyResearcherChannel 决定：
- *  - Policy 驱动通道（Gate 可用，即 relevance + 目标资源语言唯一可判）：一轮 = 取证 → Gate →
- *    直接映射下一批动作，判足/收口由 Runtime 自己组装 submit_answer 出口（submissionOrigin=
- *    'evidence_agent'），全程零 Researcher 模型调用；映射不出动作或首次 no-revision 时才问一次
- *    可选 Action Resolver（至多一次换向）。
- *  - 旧 Researcher 通道（Gate 未装配 / 契约没有已消解问题）：行为与阶段 3 逐字相同。
- *    阶段 5 起 coverage 与「语言判不出」的会话都已改走 Policy 通道（复合 Gate + 宽松语言模式），
- *    这条通道只剩上述两个可达面，等阶段 6 一并删除。
+ * 阶段 6（§五-阶段6 第 1 项）起**只有一条通道**：一轮 = 取证 → Gate → 直接映射下一批动作，
+ * 判足/收口由 Runtime 自己组装 submit_answer 出口（submissionOrigin='evidence_agent'），
+ * 全程零 Researcher 模型调用；映射不出动作或首次 no-revision 时才问一次可选 Action Resolver
+ * （至多一次换向）。旧 Researcher 决策面（自主取证轮、强制收口轮、submit/progress 工具面）
+ * 已连同 loopTurn.ts、researcherCall.ts 的模型服务一并删除。
+ *
+ * 唯一残留的「Gate 判不了」的会话是**史前会话恢复**：冻结契约里没有 resolvedQuestion（Probe 的
+ * begin_research 早已必填该字段，见 probe/normalize.ts），checkpoint 恒 skipped
+ * （contract_not_supported）。这类会话不再有模型可问，按 Policy 同一口径确定性收口——有证据
+ * partial、无证据 blocked（见 planTurn 末段与 planResolveAction）。
  *
  * 阶段 5（§3.7）在 Policy 通道内增加一条正交的判定：coverage 会话的完成 = Semantic Gate 通过
  * AND Coverage Policy Gate 通过（后者纯代码，见 research/coveragePolicy.ts）；语义已足但遍历
@@ -40,9 +47,7 @@ import {
   ProtocolValidationError,
   TRACE_SCHEMA_VERSION_V2,
   aliasFor,
-  closureReasonForGuardDimension,
   parseRef,
-  assertResearcherAssistantTurn,
   assertSubmitAnswerArgs,
   type CitationQuote,
   type EvidenceAssessment,
@@ -52,7 +57,6 @@ import {
   type ResearchBudgetState,
   type ResearchProgress,
   type ResearchSessionV2,
-  type ResearcherAssistantTurn,
   type ResearcherLoopOutcome,
   type SearchCandidateRecord,
   type SubmissionOrigin,
@@ -60,21 +64,13 @@ import {
   type TranscriptEntry,
   type TranscriptToolCall,
 } from '../protocol';
-import { isAbortError, type LlmMessage } from '../../llm/types';
+import { isAbortError } from '../../llm/types';
 import { emitRuntimeEvent } from '../runtimeEvents';
 import { runIdempotentOperation } from '../operation';
-import {
-  researchPromptBudgetTraceEnabled, traceV2ResearchPromptBudget, traceV2SufficiencyGate,
-  traceV2SufficiencyGateSkipped,
-  type ResearchPromptBudgetTraceInfo,
-} from '../traceAdapter';
-import { estimateMessagesTokens, sliceByCodePoints } from '../tokens';
+import { traceV2SufficiencyGate, traceV2SufficiencyGateSkipped } from '../traceAdapter';
+import { sliceByCodePoints } from '../tokens';
 import { MIN_VERIFIABLE_QUOTE_CHARS, normalizedLengthOf } from './quoteVerification';
 import { COVERAGE_SEARCH_CALLS_BUDGET, DEFAULT_RESEARCH_BUDGET, SINGLE_POINT_SEARCH_CALLS_BUDGET } from './limits';
-import { forcedClosureTools, researchPhaseTools } from './toolDefinitions';
-import { FORCED_CLOSURE_MAX_TOKENS } from './researcherCall';
-import { assembleMessages, buildCanonicalProgressMessage } from './loopMessages';
-import { callResearcherTurn } from './loopTurn';
 import { landTurn, scopeLabelsOf } from './loopLand';
 import { researchOutcomeFromSession } from './researchOutcome';
 import {
@@ -105,7 +101,6 @@ import {
   deriveSufficiencyCheckpoint,
   gateAssessmentRecordOf,
   resourceLanguageOf,
-  sufficiencyGateApplicable,
   type SufficiencyCheckpoint,
   type SufficiencyCheckpointOutcome,
 } from './sufficiencyCheckpoint';
@@ -216,7 +211,6 @@ function decodeBlockedReason(reason: string | undefined): { reasonCode: string; 
 }
 
 const BEGIN_RESEARCH_TOOL_USE_ID = 'tu-begin-research';
-const SUBMIT_ANSWER_TOOL_CHOICE = { type: 'function' as const, function: { name: 'submit_answer' } };
 /** Runtime 合成首搜的确定性 toolUseId（同一会话重放恒同值，见 bootstrapSearchCall） */
 const RUNTIME_BOOTSTRAP_SEARCH_TOOL_USE_ID = 'tu-bootstrap-search';
 /**
@@ -225,24 +219,6 @@ const RUNTIME_BOOTSTRAP_SEARCH_TOOL_USE_ID = 'tu-bootstrap-search';
  * 且拿不到「补完一批再看语义」的中间判定；2 个是「有推进、不失控」的确定性折中。
  */
 const COVERAGE_TRAVERSAL_UNITS_PER_TURN = 2;
-
-/**
- * 本会话是否只能走旧 Researcher 通道。判据复用 sufficiencyCheckpoint 的
- * sufficiencyGateApplicable（不写第二份）。
- *
- * 阶段 5 之后它只剩两个可达面：
- *  1. `deps.sufficiencyGate` 未装配——只发生在没有接 Gate 的测试装配上（生产装配恒装配，
- *     见 appEntryV2Assembly.ts）；
- *  2. 冻结契约里没有 resolvedQuestion——Probe 的 begin_research 必填该字段（normalize.ts
- *     缺失即协议错误），因此只可能来自协议早于该约束的历史会话恢复。
- *
- * coverage 会话与「目标资源语言判不出」的会话都已切到 Policy 通道（前者由复合 Gate 驱动，
- * 后者按宽松模式判语言）。**阶段 6 删除本函数与它守护的全部旧通道分支时，只需先确认这两个
- * 可达面：给测试装配补 Gate、给历史会话恢复留一条确定性收口。**
- */
-function legacyResearcherChannel(deps: ResearcherLoopDeps, session: ResearchSessionV2): boolean {
-  return !deps.sufficiencyGate || !sufficiencyGateApplicable(session);
-}
 
 /** BEV-376：导出供 workflowActors.ts 的 research actor 在没有会话时按同一规则拼出会话 id */
 export function researchSessionIdFor(taskId: string): string {
@@ -477,24 +453,6 @@ async function systemForcedSubmit(
 }
 
 /**
- * C1-c：研究环单轮 prompt 的分区估算。分区**只按消息位置**切——assembleMessages
- * （loopMessages.ts）恒定产出 [0]=system 提示词、[1]=契约摘要、[2:]=transcript 重放，
- * 这里纯读不写，一个字都不碰那份组装逻辑（前缀稳定性是研究环幂等的地基）。
- */
-function researchPromptBudgetOf(messages: LlmMessage[]): ResearchPromptBudgetTraceInfo {
-  const systemTokens = estimateMessagesTokens(messages.slice(0, 1));
-  const contractTokens = estimateMessagesTokens(messages.slice(1, 2));
-  const transcriptTokens = estimateMessagesTokens(messages.slice(2));
-  return {
-    totalTokens: systemTokens + contractTokens + transcriptTokens,
-    systemTokens,
-    contractTokens,
-    transcriptTokens,
-    messageCount: messages.length,
-  };
-}
-
-/**
  * 阶段 3（§3.5）：canonical progress 的重算。写入者只有受校验的 Gate 判定（transcript 上的
  * GateAssessmentRecord），blocked 只来自结构化执行事实——会话级的目标来源耗尽由 facts 传入，
  * 逐 gap 的尝试上限按已结算的取证轮数判。没有入口清单（begin_research 尚未落地/旧数据不完整）
@@ -557,7 +515,7 @@ function assertSufficiencyGateOperationOutput(value: unknown): asserts value is 
 // 每轮的固定顺序（§3.1 状态迁移优先级）：
 //   readTurnFacts   取齐本轮全部持久化事实（含 guard 裁决）
 //   planTurn        PRECHECK →（必要时）ASSESS → 按 Policy 路由得出本轮计划
-//   mainLoop        执行计划：ACQUIRE（代码合成的检索轮 / 交回 Researcher）或 EXIT；
+//   mainLoop        执行计划：ACQUIRE（动作全部由代码合成）或 EXIT；
 //                   RECOVER 覆盖协议失败与收口失败两条降级边
 //
 // 与阶段 0 的唯一行为差异（§五-阶段1 第 5 项、§3.12 故障矩阵第一行）：最后一批新证据产生
@@ -654,42 +612,16 @@ function revisionDetailOf(facts: TurnFacts): { evidenceRevisionId?: string } {
 }
 
 /**
- * 本轮要问 Researcher 的形态（**只有旧通道会用**，见文件头注释）：
- * - ACQUIRE_EVIDENCE：常规研究轮，全工具面自主取证；
- * - PACKAGE_PARTIAL：强制收口轮，收窄到带收口措辞的 submit_answer。
- *
- * WP-13 删去了 PACKAGE_COMPLETE 形态：判足出口不再问模型，由 Runtime 直接组装
- * （packageDirect），旧的 handoff 消息与 submitAnswerOnlyTools 工具面随之删除。
- *
- * `closure` 表示本轮已被判定必须收口：工具调用一律被 landTurn 拒为 research_closure_only，
- * 并接通 P0-1 的系统代提交升级链——模型若不服从，循环必须有终点。
- */
-type ResearcherTurnPlan =
-  | { state: 'ACQUIRE_EVIDENCE' }
-  | { state: 'PACKAGE_PARTIAL'; closure: GuardClosureDimension };
-
-/**
  * 阶段 3（§3.5）：本轮若真的问过一次 Gate，它的受校验判定随本轮 assistant 记录一起落库
  * （canonical progress 的唯一写入者）。exit 分支不带——那条路径本轮不再写 transcript。
+ *
+ * 阶段 6：旧 Researcher 通道删除后只剩这两种形态——本轮要么继续取证（动作全部由代码合成），
+ * 要么退出，不再有「把这一轮交给模型自己决定」的第三种。
  */
 type TurnPlan =
   | { kind: 'exit'; outcome: ResearcherLoopOutcome }
   /** Gate 的下一批取证意图已被确定性映射成工具调用：本轮由代码直接落地，不问模型 */
-  | { kind: 'acquire'; calls: TranscriptToolCall[]; gateAssessment?: GateAssessmentRecord }
-  | { kind: 'ask_researcher'; researcher: ResearcherTurnPlan; gateAssessment?: GateAssessmentRecord };
-
-function closureOf(plan: ResearcherTurnPlan): GuardClosureDimension | undefined {
-  return plan.state === 'ACQUIRE_EVIDENCE' ? undefined : plan.closure;
-}
-
-/**
- * WP-12（§3.8 退出矩阵）：本轮计划 → 若以 submit_answer 收场时的 packageTrigger。旧通道的
- * Researcher 在常规轮自主判足提交时是 gate_sufficient，强制收口轮是 guard_limit——这正是
- * 「submissionOrigin 与 packageTrigger 不能混成一个风险信号」要区分开的那一格。
- */
-function packageTriggerForPlan(plan: ResearcherTurnPlan): PackageTrigger {
-  return plan.state === 'PACKAGE_PARTIAL' ? 'guard_limit' : 'gate_sufficient';
-}
+  | { kind: 'acquire'; calls: TranscriptToolCall[]; gateAssessment?: GateAssessmentRecord };
 
 /** 「一条 citable 候选都没有」的 blocked 文案，与 loopGuard 的同类判定分工见该文件头注释。 */
 const NO_USABLE_EVIDENCE_MESSAGE = '本次研究未能取回任何可引用的材料，无法提交答案。';
@@ -971,10 +903,15 @@ async function assessEvidence(
           ? undefined
           : acquisitionCallsFromGate(checkpoint, result, acquisitionConstraintsOf(facts));
         // 合成动作全是读页时记 auto_read_page（§3.6 精读快速路径），只要含检索就记 auto_search。
+        //
+        // 阶段 6（§五-阶段6 第 3 项）：两个字面量随语义改名——判足出口不再是「只给
+        // submit_answer 工具面」而是 Runtime 直接打包（package_complete）；映射不出动作也不再
+        // 「交回 Researcher」而是进 RESOLVE_NEXT_ACTION（resolve_action）。历史 Trace 里的旧
+        // 字面量仍被 aiChatTraceSink 的联合类型认得，评测平台原样展示。
         const action = result.verdict === 'sufficient'
-          ? 'submit_answer_only'
+          ? 'package_complete'
           : !calls
-            ? 'continue_researcher'
+            ? 'resolve_action'
             : calls.every(call => call.tool === 'read_page')
               ? 'auto_read_page'
               : 'auto_search';
@@ -998,7 +935,8 @@ async function assessEvidence(
     };
   } catch (error) {
     if (signal.aborted || isAbortError(error)) return { kind: 'cancelled' };
-    // Gate 是优化层：模型、协议、映射或幂等读取失败时均回到原 Researcher，不阻断研究。
+    // 判官不可用（模型、协议、映射或幂等读取失败）不阻断研究：本轮按「这批证据评不了」处理，
+    // 由 Policy 走换向或确定性收口——阶段 6 起没有可回退的旧 Researcher 决策面。
     console.warn('[agentV2] Evidence Sufficiency Gate 降级：', error);
     return { kind: 'unavailable' };
   }
@@ -1098,9 +1036,11 @@ async function resolveNextAction(
 }
 
 /**
- * 「本轮没有可执行的取证动作」的统一处置（Policy 驱动通道专用）：还有换向额度就问一次
- * Resolver，否则/失败后按 Policy 的同一口径确定性收口（有证据 partial、无证据 blocked），
- * 不回退到旧 Researcher 决策面。
+ * 「本轮没有可执行的取证动作」的统一处置：还有换向额度就问一次 Resolver，否则/失败后按
+ * Policy 的同一口径确定性收口（有证据 partial、无证据 blocked）。
+ *
+ * 史前会话（冻结契约无 resolvedQuestion）也收敛在这里：actionResolverInputOf 拿不到问题即
+ * 返回 undefined，Resolver 不被调用，直接走同一条确定性收口——不丢已取回的证据，也不空转。
  */
 async function planResolveAction(
   ctx: LoopCtx,
@@ -1263,8 +1203,8 @@ async function exitBlocked(
 }
 
 /**
- * EXIT：把 Policy 的退出矩阵落成本轮计划。BLOCKED 直接终止；PACKAGE_* 在阶段 1 仍要问一次
- * Researcher 才能拿到 submit_answer（阶段 4 由 Compose/Packager 接管后才是真正的出口）。
+ * EXIT：把 Policy 的退出矩阵落成本轮计划。BLOCKED 直接终止；PACKAGE_* 由 Runtime 自己组装
+ * submit_answer 出口（packageDirect），成文交给唯一的 Compose/Packager。
  */
 async function exitPlan(
   ctx: LoopCtx,
@@ -1286,10 +1226,10 @@ async function exitPlan(
   emitPhaseStarted(ctx, facts, 'packaging', revisionDetailOf(facts));
 
   if (exit.state === 'PACKAGE_COMPLETE') {
-    // PACKAGE_COMPLETE 按定义只能来自一次真正的 Gate 判定，故恒是 Policy 驱动通道。
+    // PACKAGE_COMPLETE 按定义只能来自一次真正的 Gate 判定。
     if (!assessed) throw new Error('loopDriver: PACKAGE_COMPLETE 缺少 Gate 评估（不应发生）');
     // WP-13：判足即收口——直接组装 evidence_agent 出口进入答案链，不再为拿一份 submit_answer
-    // 多问一次 Researcher。判足是正常提交路径：即便预算同时耗尽也不落 forced_closure 标记、
+    // 多问一次模型。判足是正常提交路径：即便预算同时耗尽也不落 forced_closure 标记、
     // 不发强制收口事件（§3.12 故障矩阵第一行）。
     return {
       kind: 'exit',
@@ -1324,15 +1264,7 @@ async function exitPlan(
       budgetSnapshot: { ...facts.budget, limits: { ...facts.budget.limits } },
     }, deps.now);
   }
-  // 旧通道（Gate 不可用会话）保持阶段 3 语义：收口轮仍交给 Researcher 写 partial 提交。
-  if (legacyResearcherChannel(deps, session)) {
-    return {
-      kind: 'ask_researcher',
-      researcher: { state: 'PACKAGE_PARTIAL', closure: dimension },
-      ...(gateAssessment ? { gateAssessment } : {}),
-    };
-  }
-  // WP-13：Policy 驱动通道的 partial 同样免问——limitations 按 canonical 仍开放的 required
+  // WP-13：partial 同样免问模型——limitations 按 canonical 仍开放的 required
   // 缺口生成（内容性说明，不写过程叙事），成文交给唯一的 Compose/Packager。
   return {
     kind: 'exit',
@@ -1369,8 +1301,8 @@ async function planAfterAssessment(
   }
   if (route.type === 'next_acquisition') {
     // Policy 只给取证意图，能否安全变成工具调用由 Runtime 判定（gap 是否仍开放、同 gap 有无
-    // 检索模板、精读目标是否可读且预算够、动作是否已消费）；映射不安全时 fail-open 回
-    // Researcher，与阶段 0 的 continue_researcher 一致——阶段 4 才由 Action Resolver 接手这条边。
+    // 检索模板、精读目标是否可读且预算够、动作是否已消费）；映射不安全时交给 Action Resolver
+    // 换向（RESOLVE_NEXT_ACTION），再不行按确定性收口。
     //
     // 「已消费不重放」这条在这里格外要紧：无新 revision 时下一轮会幂等命中同一份 assessment，
     // 若不剔除已落结果的动作，Gate 的同一条建议会被一轮一轮重发；反过来，动作尚未落结果时
@@ -1427,12 +1359,8 @@ async function planTurn(
   if (decision.type === 'close') return exitPlan(ctx, session, facts, decision.exit);
 
   // 'continue'（以及降级后理论上不会再出现的 assess_first）：本轮没有待评估的新证据。
-  // 旧通道交回 Researcher 自主取证（阶段 3 语义原样）。
-  if (legacyResearcherChannel(ctx.deps, session)) {
-    return { kind: 'ask_researcher', researcher: { state: 'ACQUIRE_EVIDENCE' } };
-  }
-
-  // Policy 驱动通道走到这里，只可能是「上一次取证没有产出可评估的新证据」（空结果、失败、
+  //
+  // 走到这里，只可能是「上一次取证没有产出可评估的新证据」（空结果、失败、
   // 被拒、或首搜压根没能合成）——即 §3.1 的 CLASSIFY_NO_REVISION 失败边。先按 Policy 分类
   // （streak 归桶、预算是否耗尽），再决定换向还是收口；裸 continue 是被显式禁止的。
   // 阶段 5：coverage 会话的常态入口——bootstrap 只交出骨架（不算语义证据）时 Gate 无候选可判，
@@ -1460,104 +1388,6 @@ async function planTurn(
   );
 }
 
-// ── ACQUIRE_EVIDENCE：问 Researcher ────────────────────────────────────────
-
-function toolsFor(session: ResearchSessionV2, plan: ResearcherTurnPlan): ReturnType<typeof researchPhaseTools> {
-  switch (plan.state) {
-    // BEV-386：forced 轮的 submit_answer 措辞按触发维度分支（sources_exhausted 专属措辞见
-    // toolDefinitions.ts 头注释），closureReasonForGuardDimension 未收录的维度（typed 化后
-    // 已不可能）回退 undefined，forcedClosureTools 据此走通用「预算耗尽」措辞。
-    case 'PACKAGE_PARTIAL':
-      return forcedClosureTools(closureReasonForGuardDimension(plan.closure));
-    case 'ACQUIRE_EVIDENCE':
-      return researchPhaseTools(session.contract.sourceConstraint.mode);
-  }
-}
-
-type ResearcherTurnResult =
-  | { kind: 'turn'; turn: ResearcherAssistantTurn }
-  /** RECOVER：协议失败已降级成系统代提交或 blocked，本轮不再有模型产出 */
-  | { kind: 'outcome'; outcome: ResearcherLoopOutcome };
-
-async function askResearcher(
-  ctx: LoopCtx,
-  session: ResearchSessionV2,
-  facts: TurnFacts,
-  plan: ResearcherTurnPlan,
-  /** 本轮刚判出、尚未落 transcript 的 Gate 判定：进度消息必须带上它（见 canonicalSnapshotOf） */
-  gateAssessment?: GateAssessmentRecord,
-): Promise<ResearcherTurnResult> {
-  const { deps, signal, task } = ctx;
-  const researchSessionId = session.researchSessionId;
-  const turnIndex = facts.turnIndex;
-
-  try {
-    const turn = await runIdempotentOperation({
-      repository: deps.repository,
-      task,
-      phase: 'research',
-      operationId: `researcher:${researchSessionId}:${turnIndex}`,
-      attempt: 0,
-      recover: true,
-      now: deps.now,
-      execute: async () => {
-        // ACQUIRE_EVIDENCE 相位（问模型这条路径）：同 assessing，落在 operation 的 execute
-        // 闭包内——恢复时命中缓存的模型调用不会重复发。收口轮（PACKAGE_*）的相位事件已由
-        // exitPlan 发过，这里不再发第二条。
-        if (plan.state === 'ACQUIRE_EVIDENCE') {
-          emitPhaseStarted(ctx, facts, 'acquiring', {
-            acquisitionIndex: acquisitionTurnCountOf(facts.transcript),
-            ...revisionDetailOf(facts),
-          });
-        }
-        const transcript = await deps.transcript.loadTranscript(researchSessionId);
-        const messages = assembleMessages(session, transcript);
-        // 阶段 3（§3.5 末段）：canonical 状态由代码维护，模型看不到 Gate 判定，必须显式喂给它
-        // 同一份快照，否则「代码按 canonical 拒绝动作、模型按 transcript 自己重建状态」就会分裂。
-        const snapshot = canonicalSnapshotOf(facts, gateAssessment);
-        if (snapshot) {
-          messages.push({ role: 'user', content: buildCanonicalProgressMessage(snapshot) });
-        }
-        // F12：估算本身要扫全量 messages，先问开关再算（生产环境两个消费方都关，白扫）。
-        if (researchPromptBudgetTraceEnabled()) {
-          traceV2ResearchPromptBudget(researchSessionId, turnIndex, researchPromptBudgetOf(messages));
-        }
-        const toolChoice = plan.state === 'ACQUIRE_EVIDENCE' ? 'required' : SUBMIT_ANSWER_TOOL_CHOICE;
-        // 延迟优化第三轮：仅强制收口轮收紧 maxTokens（见 research/researcherCall.ts
-        // FORCED_CLOSURE_MAX_TOKENS 注释）；正常研究轮不传，沿用默认的 4000。
-        const maxTokens = plan.state === 'PACKAGE_PARTIAL' ? FORCED_CLOSURE_MAX_TOKENS : undefined;
-        return callResearcherTurn(
-          deps.call, messages, toolsFor(session, plan), toolChoice, signal, researchSessionId, maxTokens,
-        );
-      },
-      validate: assertResearcherAssistantTurn,
-    });
-    return { kind: 'turn', turn };
-  } catch (error) {
-    if (signal.aborted || isAbortError(error)) {
-      return { kind: 'outcome', outcome: await cancelDueToAbort(deps, researchSessionId) };
-    }
-    if (error instanceof ProtocolValidationError) {
-      // P0-1：ProtocolValidationError 带证据降级——已有 citable 候选时不白白 blocked，
-      // 系统代提交把已检索到的材料交给正常收口链路；仍为空时维持原有 blocked 行为
-      // （本轮开始后没有任何工具执行过，citableCount 与此刻的登记簿一致）。
-      if (facts.citableCount > 0) {
-        // 协议失败但有证据 → 退出矩阵「Policy/Resolver 协议或基础设施失败且有证据」这一行
-        return { kind: 'outcome', outcome: await systemForcedSubmit(ctx, session, turnIndex, 'protocol_fallback') };
-      }
-      const stopReason: ResearchStopReason = { kind: 'protocol_repair_exhausted' };
-      return {
-        kind: 'outcome',
-        outcome: await exitBlocked(ctx, session, facts, stopReason, {
-          reasonCode: blockedReasonCodeForStopReason(stopReason),
-          message: error.message,
-        }),
-      };
-    }
-    throw error;
-  }
-}
-
 // ── 主循环 ─────────────────────────────────────────────────────────────────
 
 /**
@@ -1583,10 +1413,10 @@ async function mainLoop(
     const turnStartedAt = Date.now();
     const turnIndex = facts.turnIndex;
 
-    // RECOVER（收口失败边，P0-1）：会话已被判定收口、且上一轮收口轮被全拒——再问模型只会
-    // 重复支付大上下文成本，直接系统代提交，把已检索到的材料交给正常收口链路。这条短路排在
-    // PRECHECK 之前：走到「已经失败过一次收口」时，还能不能评估、还剩多少预算都不再改变结论
-    // （见上方常量/函数注释）。
+    // RECOVER（收口失败边，P0-1）：会话已被判定收口、且上一轮收口轮被全拒——直接系统代提交，
+    // 把已检索到的材料交给正常收口链路。这条短路排在 PRECHECK 之前：走到「已经失败过一次
+    // 收口」时，还能不能评估、还剩多少预算都不再改变结论（见上方常量/函数注释）。
+    // 阶段 6 起收口轮不再有模型产出，这条边只可能来自崩溃恢复时重放的历史收口轮。
     if (closureDimensionOf(facts)
       && consecutiveClosureFailures(facts.transcript, turnIndex) >= CONSECUTIVE_CLOSURE_FAILURE_ESCALATION_THRESHOLD) {
       // 这条短路绕开了 planTurn/exitPlan，本轮的 packaging 相位只能在这里发。
@@ -1598,75 +1428,37 @@ async function mainLoop(
     const plan = await planTurn(ctx, session, facts);
     if (plan.kind === 'exit') return plan.outcome;
 
-    if (plan.kind === 'acquire') {
-      // ACQUIRE_EVIDENCE 相位（代码合成的检索轮）：这条路径不经模型、没有 operation 包裹，
-      // 判重只能靠 emitPhaseTrace（恢复首轮不发）。origin 直接取动作自己携带的结构化出身
-      // （WP-10），不从 toolUseId 前缀猜——Trace、恢复与评测读的是同一份事实。
-      emitPhaseStarted(ctx, facts, 'acquiring', {
-        acquisitionIndex: acquisitionTurnCountOf(facts.transcript),
-        ...revisionDetailOf(facts),
-        ...(plan.calls[0].acquisition ? { acquisitionOrigin: plan.calls[0].acquisition.origin } : {}),
-      });
-      emitRuntimeEvent(deps.eventSink, task, { type: 'research_turn_started', turnIndex }, deps.now);
-      const land = await landTurn({
-        ctx,
-        session,
-        turnIndex,
-        fullToolCalls: plan.calls,
-        workToolUseIds: new Set(plan.calls.map(call => call.toolUseId)),
-        ...(plan.gateAssessment ? { gateAssessment: plan.gateAssessment } : {}),
-      });
-      await deps.registry.addElapsedMs(researchSessionId, Date.now() - turnStartedAt);
-      if (land.kind !== 'continue') return land;
-      continue;
-    }
-
-    const closure = closureOf(plan.researcher);
+    // ACQUIRE_EVIDENCE 相位（全部动作都是代码合成的）：这条路径不经模型、没有 operation 包裹，
+    // 判重只能靠 emitPhaseTrace（恢复首轮不发）。origin 直接取动作自己携带的结构化出身
+    // （WP-10），不从 toolUseId 前缀猜——Trace、恢复与评测读的是同一份事实。
+    emitPhaseStarted(ctx, facts, 'acquiring', {
+      acquisitionIndex: acquisitionTurnCountOf(facts.transcript),
+      ...revisionDetailOf(facts),
+      ...(plan.calls[0].acquisition ? { acquisitionOrigin: plan.calls[0].acquisition.origin } : {}),
+    });
     emitRuntimeEvent(deps.eventSink, task, { type: 'research_turn_started', turnIndex }, deps.now);
-
-    const researcherTurn = await askResearcher(ctx, session, facts, plan.researcher, plan.gateAssessment);
-    if (researcherTurn.kind === 'outcome') return researcherTurn.outcome;
-    const assistantTurn = researcherTurn.turn;
-
-    let land;
-    try {
-      land = await landTurn({
-        ctx,
-        session,
-        turnIndex,
-        text: assistantTurn.text,
-        fullToolCalls: assistantTurn.toolCalls,
-        workToolUseIds: new Set(assistantTurn.toolCalls.map(c => c.toolUseId)),
-        forced: Boolean(closure),
-        ...(plan.gateAssessment ? { gateAssessment: plan.gateAssessment } : {}),
-        // WP-12：本轮若以 submit_answer 收场，退出矩阵行号由本轮计划给出——PACKAGE_PARTIAL
-        // 是 guard/来源耗尽收口，PACKAGE_COMPLETE（Gate 判足，即便预算同时耗尽）与模型自主
-        // 判足提交都是 gate_sufficient。
-        packageTrigger: packageTriggerForPlan(plan.researcher),
-      });
-    } catch (error) {
-      // RECOVER：收口轮的落地协议失败（coverage 与 canonical progress 冲突等）→ 系统代提交
-      if (closure && error instanceof ProtocolValidationError) {
-        land = await systemForcedSubmit(ctx, session, turnIndex, 'protocol_fallback');
-      } else {
-        throw error;
-      }
-    }
+    const land = await landTurn({
+      ctx,
+      session,
+      turnIndex,
+      fullToolCalls: plan.calls,
+      workToolUseIds: new Set(plan.calls.map(call => call.toolUseId)),
+      ...(plan.gateAssessment ? { gateAssessment: plan.gateAssessment } : {}),
+    });
     await deps.registry.addElapsedMs(researchSessionId, Date.now() - turnStartedAt);
     if (land.kind !== 'continue') return land;
-
   }
 }
 
 // ── run：种子化 turn 0 ───────────────────────────────────────────────────
 
 /**
- * WP-13：Policy 驱动通道的首条检索由 Runtime 从冻结契约确定性合成——零模型调用。
+ * WP-13：首条检索由 Runtime 从冻结契约确定性合成——零模型调用。
  *
  * 为什么必须有它：Gate 只能评估**已经取回的证据**，它的 checkpoint 还要求 transcript 里已有
- * 一条带 gapId 的检索作为 currentQuery 基线。Probe 不再自带首搜（见调用点注释），旧通道靠
- * Researcher 发起第一条；切断之后若不合成首搜，Policy 驱动通道会在 turn 1 无证据可评、无意图
- * 可映射，直接空转收口。
+ * 一条带 gapId 的检索作为 currentQuery 基线。Probe 不再自带首搜（见调用点注释），旧 Researcher
+ * 通道曾靠模型发起第一条；切断之后若不合成首搜，研究环会在 turn 1 无证据可评、无意图可映射，
+ * 直接空转收口。
  *
  * 合成规则（全部来自冻结契约，无语义推理）：query = resolvedQuestion；gapId = 入口清单第一个
  * required+missing 维度；工具与范围 = contractSearchTemplate（有书内目标即 search_books + 冻结
@@ -1679,14 +1471,13 @@ async function mainLoop(
  * 判据（isQueryLanguageMismatch）提前放弃：不合成时 turn 1 走 CLASSIFY_NO_REVISION 的首次换向，
  * 由 Action Resolver 按 resourceLanguage 给出第一条 query。
  *
- * 旧通道不合成（返回空数组）：Gate 未装配 / 契约无已消解问题的会话保持既有语义。
+ * 史前会话（冻结契约无 resolvedQuestion）合成不出 query，返回空数组：这类会话没有可判的语义
+ * 目标，turn 1 直接走 CLASSIFY_NO_REVISION → 确定性收口（见文件头注释）。
  */
 function bootstrapSearchCalls(
-  deps: ResearcherLoopDeps,
   session: ResearchSessionV2,
   decision: RunLoopInput['decision'],
 ): TranscriptToolCall[] {
-  if (legacyResearcherChannel(deps, session)) return [];
   const template = contractSearchTemplate(session);
   const query = session.contract.resolvedQuestion?.trim() ?? '';
   const resourceLanguage = resourceLanguageOf(session);
@@ -1795,7 +1586,7 @@ async function run(input: RunLoopInput, deps: ResearcherLoopDeps): Promise<Resea
             }),
             c.toolUseId,
           ))
-        : bootstrapSearchCalls(deps, session, input.decision);
+        : bootstrapSearchCalls(session, input.decision);
   const fullToolCalls = [beginCall, ...initialSearchCalls];
 
   const seedLand = await landTurn({

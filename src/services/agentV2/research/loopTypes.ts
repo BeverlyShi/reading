@@ -1,8 +1,12 @@
 /**
- * research/loopTypes.ts — Researcher Loop 驱动器依赖类型（BEV-372）
+ * research/loopTypes.ts — Research Agent Runtime 依赖类型（BEV-372）
  *
  * 从 loopDriver.ts 拆出：loopDriver.ts（编排）与 loopLand.ts（单轮落地）互相需要对方的
  * 依赖形状，共用类型放这里可避免两个实现文件产生循环 import。
+ *
+ * 命名映射（阶段 6）：本文件的 `Researcher*` 标识符（ResearcherLoopDeps /
+ * ResearcherLoopRegistryDeps…）是 Research Agent Runtime 的**历史名**——阶段 6 只统一注释、
+ * Trace 标签与文案，不做跨数十个文件的标识符改名（见 loopDriver.ts 头注释）。
  */
 import type {
   ClosureReason,
@@ -26,7 +30,6 @@ import type {
   AgentEventSink,
   AgentRepository,
   ResearchTranscriptPort,
-  ResearcherCallService,
 } from '../services';
 import type { BookStructure } from './tools/coverageBooks';
 import type { ToolExecutorDeps, ToolExecutorRegistryDeps } from './toolExecutor';
@@ -155,16 +158,14 @@ export interface ResearcherLoopDeps {
   transcript: ResearchTranscriptPort;
   toolExecutor: ToolExecutorDeps;
   /**
-   * 旧 Researcher 模型调用面。阶段 5 之后只有两个可达面（Gate 未装配的测试装配、契约没有
-   * 已消解问题的历史会话恢复）——coverage 与「语言判不出」的会话都已改走 Policy 通道，
-   * **阶段 6 连同旧通道一起删除**（见 loopDriver.legacyResearcherChannel）。
+   * Evidence Decision Policy（Trace/UI 沿用 Sufficiency Gate 名称）：研究状态机的正式环节，
+   * 生产装配恒注入（见 appEntryV2Assembly.ts）。类型上仍是可选——未注入时每一轮都判不了证据，
+   * Policy 按「这批证据评不了」走换向/确定性收口，不会有第二条决策通道。
    */
-  call: ResearcherCallService;
-  /** 条件式 Gate；缺省时完整保留既有 Researcher Loop 行为。 */
   sufficiencyGate?: SufficiencyGateService;
   /**
    * WP-13（§3.6 第 3 条路径）：可选 Action Resolver。只在意图无法确定性映射或首次 no-revision
-   * 换向时被问一次；未装配时研究环按既有降级收口，不回退到旧 Researcher 决策面。
+   * 换向时被问一次；未装配时研究环按既有降级收口。
    */
   actionResolver?: ActionResolverService;
   /**

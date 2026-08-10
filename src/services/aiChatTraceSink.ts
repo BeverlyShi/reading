@@ -72,7 +72,20 @@ export interface SufficiencyGateTraceInfo {
     | { kind: 'search'; gapId: string; query: string; queryLanguage: 'zh' | 'en'; rationale: string }
     | { kind: 'expand_page'; gapId: string; targetAlias: string; rationale: string }
   >;
-  action: 'submit_answer_only' | 'auto_search' | 'auto_read_page' | 'continue_researcher';
+  /**
+   * 判官判定之后 Runtime 实际做了什么。阶段 6（§五-阶段6 第 3 项）随语义改名：
+   * `package_complete`（判足 → Runtime 直接打包出口）、`resolve_action`（不足但意图映射不出
+   * 动作 → 进 RESOLVE_NEXT_ACTION）。**旧字面量 `submit_answer_only` / `continue_researcher`
+   * 保留在联合类型里**：历史 NDJSON 已经落了这两个值，评测平台读的是同一份数据，收窄类型
+   * 会让旧 Trace 变成非法值。生产只再产出新名。
+   */
+  action:
+    | 'package_complete'
+    | 'auto_search'
+    | 'auto_read_page'
+    | 'resolve_action'
+    | 'submit_answer_only'
+    | 'continue_researcher';
 }
 
 let traceCorrelation: TraceCorrelation | null = null;
@@ -678,27 +691,9 @@ export async function sinkPromptEstimate(label: string, estimate: unknown): Prom
   });
 }
 
-/**
- * C1-c：研究环单轮 prompt 的分区估算落盘（research/loopDriver.ts execute 闭包内）。
- * 分区（system / contract / transcript）回答的是「涨的是哪一段」——研究环重放全量
- * transcript，总量涨得快，但只有分区能区分「系统提示词写胖了」和「历史攒太多了」。
- */
-export async function sinkResearchPromptBudget(
-  researchSessionId: string,
-  turnIndex: number,
-  info: unknown,
-): Promise<void> {
-  if (!sinkEnabled()) return;
-  await appendLine({
-    ts: new Date().toISOString(),
-    turn: turnCounter,
-    phase: 'research',
-    kind: 'research_prompt_budget',
-    researchSessionId,
-    promptBudgetTurnIndex: turnIndex,
-    promptBudgetInfo: info,
-  });
-}
+// [阶段 6 删除] sinkResearchPromptBudget（C1-c 研究环单轮 prompt 分区估算落盘）：唯一调用方
+//   traceAdapter.traceV2ResearchPromptBudget 已随旧 Researcher 决策面删除。TraceRecord 的
+//   kind 联合仍保留 'research_prompt_budget'——历史 NDJSON 里有这些行，评测平台照常读。
 
 /**
  * 滚动摘要维护结果落盘（A3-d）：patch 命中/拒收计数、批数、裁剪后 state 体积与维护结论。

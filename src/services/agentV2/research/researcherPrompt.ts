@@ -1,21 +1,18 @@
 /**
- * research/researcherPrompt.ts — 研究阶段 system prompt + 冻结契约摘要（BEV-372）
+ * research/researcherPrompt.ts — 旧 Researcher 决策 Prompt 的冻结快照（**dev-only**）
  *
- * WP-13（§五-阶段4 第 7 项）：RESEARCHER_SYSTEM_PROMPT 是旧的**决策 Prompt**（充分性判断 +
- * CONTINUE/PARTIAL/BLOCKED + 提交决策），只剩「Gate 不可用会话」的旧通道一个消费方。
- * 阶段 5 把判据收窄到两条（Gate 未装配 / 契约没有已消解问题，见
- * loopDriver.legacyResearcherChannel）——coverage 与「语言判不出」的会话都已改走 Policy 通道，
- * 生产装配恒装配 Gate，因此实际生产流量已经不经过它。**阶段 6 旧通道下线后，本 Prompt 与
- * research/researcherCall.ts、loopTurn.ts 的模型调用面一并删除**；buildContractSummary 若届时
- * 仍有消费方（Trace/评测）再单独保留。
+ * 阶段 6（§五-阶段6 第 1 项）：旧 Researcher 决策面（自主取证轮、强制收口轮、submit/progress
+ * 工具面、loopTurn.ts 的模型调用）已删除，**生产链路零引用本文件**。研究环的语义判断只剩
+ * Evidence Decision Policy（research/sufficiencyGate.ts），取证意图到工具动作由 Runtime 映射。
+ *
+ * 仍留在仓库里的唯一原因：Prompt 实验台（services/__evals__/researchPromptLab.ts）按「单轮
+ * 定格」重放历史研究轮时，要拿这份 Prompt 与工具面组装当时那次调用。它是历史值的冻结快照，
+ * 不再随生产演进，**不得被任何生产模块引用**；实验台若一并下线，本文件与
+ * research/researcherCall.ts、toolDefinitions.ts 的 researchPhaseTools/forcedClosureTools
+ * 可以直接删除。
  *
  * 工具清单与调用约束一律写在 research/toolDefinitions.ts 的工具 description 里，本文件
  * 只讲不属于任何单个工具的全局规则（同 probe/systemPrompt.ts 头注释的分工）。
- *
- * buildContractSummary 是每轮消息的固定首条 user 消息：内容纯由 session.contract 派生，
- * session.contract 创建后冻结不变，故这条消息在同一研究会话的每一轮里逐字节相同——
- * 这正是「消息前缀严格稳定」（DeepSeek 服务端自动前缀缓存的命中前提）的一部分，
- * 详见 research/loopMessages.ts 头注释与 __tests__/loopDriver.test.ts 的前缀稳定性用例。
  */
 
 import { sourceConstraintLabel } from './toolDefinitions';

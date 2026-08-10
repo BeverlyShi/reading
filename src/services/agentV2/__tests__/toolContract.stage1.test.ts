@@ -48,7 +48,6 @@ import {
   type AgentRuntimeEvent,
   type EvidenceAssessment,
   type NormalizedSearchResult,
-  type ProbeDecision,
   type ResearchSessionV2,
   type ResourceDescriptor,
   type SearchAttemptRecord,
@@ -56,7 +55,7 @@ import {
   type TaskContract,
   type TranscriptEntry,
 } from '../protocol';
-import type { AgentEventSink, ResearcherCallInput, ResearcherCallService } from '../services';
+import type { AgentEventSink } from '../services';
 import {
   FIRST_TURN_TOOLS,
   forcedClosureTools,
@@ -205,42 +204,13 @@ function makeToolExecutorDeps(opts: StubOptions = {}): ToolExecutorDeps {
   };
 }
 
-interface ScriptTurn {
-  toolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }>;
-}
-
-function scriptedCallService(scripts: ScriptTurn[]) {
-  const capturedCalls: ResearcherCallInput[] = [];
-  let index = 0;
-  const service: ResearcherCallService = {
-    async call(input) {
-      capturedCalls.push(input);
-      const script = scripts[index];
-      if (!script) throw new Error(`scriptedCallService: 第 ${index} 次调用没有预置脚本`);
-      index += 1;
-      return {
-        content: '',
-        finishReason: 'tool_calls',
-        toolCalls: script.toolCalls.map(t => ({
-          id: t.id,
-          type: 'function',
-          function: { name: t.name, arguments: JSON.stringify(t.args) },
-        })),
-      };
-    },
-  };
-  return { service, capturedCalls, callCount: () => index };
-}
-
-async function makeLoopDeps(opts: StubOptions & { scripts?: ScriptTurn[]; guard?: LoopGuard } = {}) {
+async function makeLoopDeps(opts: StubOptions & { guard?: LoopGuard } = {}) {
   await conversationStore.createConversation({ id: CONVERSATION_ID });
   const repository = new InMemoryAgentRepository();
   await repository.saveTask(frozenTask(TASK_ID));
   const toolExecutor = makeToolExecutorDeps(opts);
   const events: AgentRuntimeEvent[] = [];
   const eventSink: AgentEventSink = { emit: e => { events.push(e); } };
-  const { service: call, capturedCalls, callCount } = scriptedCallService(opts.scripts ?? []);
-
   const deps: ResearcherLoopDeps = {
     repository,
     registry: {
@@ -260,12 +230,11 @@ async function makeLoopDeps(opts: StubOptions & { scripts?: ScriptTurn[]; guard?
       loadTranscript: transcriptStore.loadTranscript,
     },
     toolExecutor,
-    call,
     eventSink,
     guard: opts.guard ?? neverStopGuard,
     now: () => new Date().toISOString(),
   };
-  return { deps, events, capturedCalls, callCount, repository };
+  return { deps, events, repository };
 }
 
 function ctxFor(deps: ResearcherLoopDeps): LoopCtx {
@@ -360,39 +329,9 @@ describe('§3.12 第 1 条 · 工具面精确性（显式白名单快照）', ()
     expect(researchPhaseTools.length).toBe(1);
   });
 
-  it('模型实际收到的工具面按会话来源约束收窄（wire 级：book_only 会话）', async () => {
-    const { deps, capturedCalls } = await makeLoopDeps({
-      scripts: [{
-        toolCalls: [{
-          id: 'tu-submit',
-          name: 'submit_answer',
-          args: { coverage: 'partial', answerDraft: '要点', limitations: ['夹具无证据'] },
-        }],
-      }],
-    });
-    const decision: Extract<ProbeDecision, { kind: 'investigate' }> = {
-      schemaVersion: AGENT_V2_SCHEMA_VERSION,
-      kind: 'investigate',
-      resolvedQuestion: '作者为什么反对经验主义？',
-      resolvedScope: {
-        status: 'resolved',
-        confidence: 'high',
-        targets: [{ type: 'named_book', ref: 'book:b1', label: '《活着》' }],
-      },
-      sourceConstraint: { mode: 'book_only' },
-      evidenceGoal: 'relevance',
-      initialAssessment: SEED_ASSESSMENT,
-    };
-    await createResearcherLoopService(deps).run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision,
-      signal: new AbortController().signal,
-    });
-
-    expect(toolNames(capturedCalls[0].tools as object[]))
-      .toEqual(['search_books', 'submit_answer']);
-  });
+  // [阶段 6 删除]「模型实际收到的工具面按会话来源约束收窄（wire 级）」：研究环不再向模型
+  //   发送工具面（取证/收口都由 Runtime 合成），wire 级断言已无观测对象。静态工具面的收窄
+  //   规则仍由上面两条用例（none / book_only）冻结。
 });
 
 // ── §3.12 第 2 条：注册—解析—dispatch 完备性 ──────────────────────────────
@@ -725,60 +664,63 @@ describe('§3.12 第 5 条 · 旧 transcript 可恢复（阶段 4 删除旧工�
       .toEqual({ kind: 'answer_pending' });
   });
 
-  it('端到端：含 update_research_progress 的会话崩溃后 resume——不报未知工具、进展语义不变、正常收口', async () => {
-    const guard: LoopGuard = {
-      check: ({ turnCount }) => {
-        if (turnCount >= 3) throw new Error('simulated process crash before turn 3');
-        return 'continue';
-      },
-    };
+  it('端到端：含 update_research_progress 的旧会话 resume——不报未知工具、进展语义不变、正常收口', async () => {
+    // 阶段 6：新运行不会再产生 update_research_progress 轮（工具面早已下架、模型也不再决策），
+    // 所以这里**直接按旧会话的形状铺 transcript**：turn 0 取证 + turn 1「进度更新 + 再取证」，
+    // 全部走真实 landTurn 落地（landProgressUpdates 与 toolExecutor 是保护网本体）。
     const { deps } = await makeLoopDeps({
-      guard,
       bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
-      scripts: [
-        {
-          toolCalls: [{
-            id: 'tu-search-1',
-            name: 'search_books',
-            args: { query: 'q1', targetRefs: [], gapId: GAP_A, assessment: TWO_GAP_ASSESSMENT },
-          }],
-        },
-        {
-          toolCalls: [
-            {
-              id: 'tu-progress',
-              name: 'update_research_progress',
-              args: { patches: [{ dimensionId: GAP_A, supportingAliases: ['src_1'] }] },
-            },
-            {
-              id: 'tu-search-2',
-              name: 'search_books',
-              args: { query: 'q2', targetRefs: [], gapId: GAP_B, assessment: TWO_GAP_ASSESSMENT },
-            },
-          ],
-        },
-      ],
     });
-
-    const decision: Extract<ProbeDecision, { kind: 'investigate' }> = {
-      schemaVersion: AGENT_V2_SCHEMA_VERSION,
-      kind: 'investigate',
-      resolvedQuestion: '作者为什么反对经验主义？',
-      resolvedScope: {
-        status: 'resolved',
-        confidence: 'high',
-        targets: [{ type: 'named_book', ref: 'book:b1', label: '《活着》' }],
-      },
-      sourceConstraint: { mode: 'none' },
-      evidenceGoal: 'relevance',
-      initialAssessment: TWO_GAP_ASSESSMENT,
-    };
-    await expect(createResearcherLoopService(deps).run({
+    await registryStore.createResearchSessionV2({
+      researchSessionId: SESSION_ID,
       taskId: TASK_ID,
       conversationId: CONVERSATION_ID,
-      decision,
-      signal: new AbortController().signal,
-    })).rejects.toThrow('simulated process crash');
+      contract: {
+        schemaVersion: AGENT_V2_SCHEMA_VERSION,
+        resolvedQuestion: '作者为什么反对经验主义？',
+        resolvedScope: {
+          status: 'resolved',
+          confidence: 'high',
+          targets: [{ type: 'named_book', ref: 'book:b1', label: '《活着》' }],
+        },
+        sourceConstraint: { mode: 'none' },
+        answerRequirements: [],
+        evidenceGoal: 'relevance',
+      },
+      budgetLimits: { searchCalls: 10, pageReads: 5 },
+    });
+    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
+    if (!session) throw new Error('会话创建失败');
+    const ctx: LoopCtx = { deps, signal: new AbortController().signal, task: frozenTask(TASK_ID) };
+
+    const turn0 = [
+      { toolUseId: 'seed-begin', tool: 'begin_research', input: { assessment: TWO_GAP_ASSESSMENT } },
+      {
+        toolUseId: 'tu-search-1',
+        tool: 'search_books',
+        input: { query: 'q1', targetRefs: [], gapId: GAP_A, assessment: TWO_GAP_ASSESSMENT },
+      },
+    ];
+    await landTurn({
+      ctx, session, turnIndex: 0, fullToolCalls: turn0,
+      workToolUseIds: new Set(turn0.map(c => c.toolUseId)),
+    });
+    const turn1 = [
+      {
+        toolUseId: 'tu-progress',
+        tool: 'update_research_progress',
+        input: { patches: [{ dimensionId: GAP_A, supportingAliases: ['src_1'] }] },
+      },
+      {
+        toolUseId: 'tu-search-2',
+        tool: 'search_books',
+        input: { query: 'q2', targetRefs: [], gapId: GAP_B, assessment: TWO_GAP_ASSESSMENT },
+      },
+    ];
+    await landTurn({
+      ctx, session, turnIndex: 1, fullToolCalls: turn1,
+      workToolUseIds: new Set(turn1.map(c => c.toolUseId)),
+    });
 
     // 崩溃前：update_research_progress 被接受（非 isError），旧工具面没有任何 unknown_tool
     const crashed = await transcriptStore.loadTranscript(SESSION_ID);
@@ -786,25 +728,11 @@ describe('§3.12 第 5 条 · 旧 transcript 可恢复（阶段 4 删除旧工�
     expect(progressResult).toMatchObject({ content: 'status: ok\nresearch progress updated' });
     expect(crashed.some(e => e.kind === 'tool_result' && e.errorCode === 'unknown_tool')).toBe(false);
 
-    // 恢复点定位：整轮结果都已落库 → 下一次模型调用，不重放工具（无 pending 时与 attempts 无关）
+    // 恢复点定位：整轮结果都已落库 → 续到下一轮，不重放工具（无 pending 时与 attempts 无关）
     expect(locateResumePoint({ researchSessionId: SESSION_ID, status: 'active' }, crashed, []))
-      .toEqual({ kind: 'next_model_call', turnIndex: 3 });
+      .toEqual({ kind: 'next_model_call', turnIndex: 2 });
 
-    // 第二个进程：guard 恢复正常，模型收口
-    const { service: resumedCall } = scriptedCallService([{
-      toolCalls: [{
-        id: 'tu-submit-after-resume',
-        name: 'submit_answer',
-        args: {
-          coverage: 'partial',
-          answerDraft: '要点 [[cite:src_1]]',
-          limitations: [`${GAP_B} 尚未取证`],
-        },
-      }],
-    }]);
-    deps.call = resumedCall;
-    deps.guard = neverStopGuard;
-
+    // 第二个进程：没有可问的模型，Runtime 按确定性收口（有证据 → partial）
     const outcome = await createResearcherLoopService(deps).resume({
       researchSessionId: SESSION_ID,
       signal: new AbortController().signal,

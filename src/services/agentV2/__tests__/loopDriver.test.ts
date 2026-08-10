@@ -65,12 +65,9 @@ import { acquisitionActionKey } from '../research/actionId';
 import type { LoopCtx } from '../research/loopTypes';
 import type { SufficiencyGateInput, SufficiencyGateService } from '../research/sufficiencyGate';
 import type { ActionResolverService } from '../research/actionResolver';
-import { FORCED_CLOSURE_MAX_TOKENS } from '../research/researcherCall';
 import { assembleMessages } from '../research/loopMessages';
-import { deriveEntranceAssessment } from '../research/evidenceAssessment';
 import { deriveResearchProgress } from '../research/researchProgress';
 import type { LlmMessage } from '../../llm/types';
-import type { ResearcherCallInput, ResearcherCallService } from '../services';
 import { searchBooks } from '../research/tools/searchBooks';
 import type { BookStructure } from '../research/tools/coverageBooks';
 import { chapterRef } from '../protocol';
@@ -196,63 +193,7 @@ function directReadBookHit(id: string, overrides: Partial<NormalizedBookResult> 
   };
 }
 
-interface ScriptTurn {
-  content?: string;
-  toolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }>;
-}
-
-/**
- * #16：search_books/search_web 从研究环第 1 轮起结构必填 assessment/gapId。绝大多数脚本
- * 测的是这道机制之外的行为，逐个手写 assessment 会淹没测试意图——脚本没显式带 assessment
- * 时统一补一份满足闸门的最小默认值（gapId 同步跟上，除非脚本自己已指定）；显式带了
- * assessment 的脚本（P0-3 相关用例）原样透传，不覆盖。
- */
-const DEFAULT_TEST_ASSESSMENT = SEED_ASSESSMENT;
-
-const DEFAULT_COMPLETE_ASSESSMENT = {
-  answerDimensions: SEED_ASSESSMENT.answerDimensions.map(dimension => ({
-    ...dimension,
-    status: 'supported' as const,
-    supportingAliases: ['src_1'],
-  })),
-  verdict: 'sufficient_complete' as const,
-};
-
-function withDefaultAssessment(name: string, args: Record<string, unknown>): Record<string, unknown> {
-  if (name === 'submit_answer' && args.coverage === 'complete' && args.assessment === undefined) {
-    return typeof args.answerDraft === 'string' && args.answerDraft.includes('[[cite:src_1]]')
-      ? { ...args, assessment: DEFAULT_COMPLETE_ASSESSMENT }
-      : { ...args, coverage: 'partial', limitations: args.limitations ?? ['测试夹具没有可验证证据'] };
-  }
-  if ((name !== 'search_books' && name !== 'search_web') || args.assessment !== undefined) return args;
-  return { ...args, gapId: args.gapId ?? 'd1' };
-}
-
-function scriptedCallService(scripts: ScriptTurn[]) {
-  const capturedCalls: ResearcherCallInput[] = [];
-  let index = 0;
-  const service: ResearcherCallService = {
-    async call(input) {
-      capturedCalls.push(input);
-      const script = scripts[index];
-      if (!script) throw new Error(`scriptedCallService: 第 ${index} 次调用没有预置脚本`);
-      index += 1;
-      return {
-        content: script.content ?? '',
-        finishReason: 'tool_calls',
-        toolCalls: script.toolCalls.map(t => ({
-          id: t.id,
-          type: 'function',
-          function: { name: t.name, arguments: JSON.stringify(withDefaultAssessment(t.name, t.args)) },
-        })),
-      };
-    },
-  };
-  return { service, capturedCalls, callCount: () => index };
-}
-
 interface SetupOptions {
-  scripts?: ScriptTurn[];
   guard?: LoopGuard;
   bookResultsByQuery?: Record<string, NormalizedSearchResult[]>;
   webResultsByQuery?: Record<string, NormalizedSearchResult[]>;
@@ -273,7 +214,6 @@ async function setup(opts: SetupOptions = {}) {
   await repository.saveTask(frozenTask(TASK_ID));
   if (opts.resourceLanguage) repository.seedBookLanguage('b1', opts.resourceLanguage);
 
-  const { service: call, capturedCalls, callCount } = scriptedCallService(opts.scripts ?? []);
   const events: AgentRuntimeEvent[] = [];
   const eventSink: AgentEventSink = { emit: e => { events.push(e); } };
 
@@ -338,7 +278,6 @@ async function setup(opts: SetupOptions = {}) {
       loadTranscript: transcriptStore.loadTranscript,
     },
     toolExecutor,
-    call,
     ...(opts.sufficiencyGate ? { sufficiencyGate: opts.sufficiencyGate } : {}),
     ...(opts.actionResolver ? { actionResolver: opts.actionResolver } : {}),
     ...(opts.coverageStructure ? { coverageStructure: opts.coverageStructure } : {}),
@@ -347,7 +286,7 @@ async function setup(opts: SetupOptions = {}) {
     now: () => new Date().toISOString(),
   };
 
-  return { deps, events, capturedCalls, callCount, repository, searchBooksCalls };
+  return { deps, events, repository, searchBooksCalls };
 }
 
 async function seedTurnZero(deps: ResearcherLoopDeps, toolCalls: LoopCtxToolCall[] = []): Promise<void> {
@@ -382,40 +321,24 @@ async function seedTurnZero(deps: ResearcherLoopDeps, toolCalls: LoopCtxToolCall
 
 type LoopCtxToolCall = { toolUseId: string; tool: string; input: Record<string, unknown> };
 
+/** 判足桩：候选 src_1 支撑入口清单唯一 required 维度（阶段 6 起收口一律由判定驱动） */
+function sufficientJudge(aliases: string[] = ['src_1']) {
+  return vi.fn(async () => ({
+    verdict: 'sufficient' as const,
+    decisionReason: '候选已完整回答问题。',
+    dimensions: [{
+      id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: aliases, analysis: '直接命中。',
+    }],
+    nextAcquisitions: [],
+  }));
+}
+
+
 // ── 1. 单跳快速路径 ─────────────────────────────────────────────────────
 
 describe('run · 单跳快速路径', () => {
   // WP-13：本例是**旧 Researcher 通道**（未装配 Gate）的既有语义，原样保留。
-  it('旧通道：relevance 的 Turn 0 只登记清单，第一条实际搜索由 Researcher 在下一轮发起', async () => {
-    const { deps, searchBooksCalls, capturedCalls } = await setup({
-      scripts: [
-        {
-          toolCalls: [{
-            id: 'tu-search',
-            name: 'search_books',
-            args: { query: 'q1', gapId: SEED_GAP_ID, assessment: SEED_ASSESSMENT },
-          }],
-        },
-        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }] },
-      ],
-      bookResultsByQuery: { q1: [bookHit('c1')] },
-    });
-    const svc = createResearcherLoopService(deps);
-    await svc.run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({ initialAssessment: SEED_ASSESSMENT }),
-      signal: new AbortController().signal,
-    });
-
-    expect(searchBooksCalls).toEqual([{ query: 'q1', targetRefs: ['book:b1'] }]);
-    const firstMessages = JSON.stringify(capturedCalls[0].messages);
-    expect(firstMessages).toContain('begin_research');
-    expect(firstMessages).toContain('回答所需的核心证据');
-    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
-    const seed = transcript.find(entry => entry.kind === 'assistant' && entry.turnIndex === 0);
-    expect(seed && seed.kind === 'assistant' ? seed.toolCalls.map(call => call.tool) : []).toEqual(['begin_research']);
-  });
+  // [阶段 6 删除]「旧通道：relevance 的 Turn 0 只登记清单…」：旧 Researcher 通道已删除：Turn 0 之后的首条检索改由 Runtime 从冻结契约合成（见下一条用例）。
 
   // ── WP-13：Policy 驱动通道的首搜由 Runtime 从冻结契约确定性合成（零模型调用）────────
   //
@@ -431,7 +354,7 @@ describe('run · 单跳快速路径', () => {
       }],
       nextAcquisitions: [],
     }));
-    const { deps, callCount, searchBooksCalls } = await setup({
+    const { deps, searchBooksCalls } = await setup({
       // 目标书与用户问题同为中文：合成 query 直接用 resolvedQuestion（语言一致，闸门放行）
       resourceLanguage: 'zh',
       sufficiencyGate: { judge },
@@ -454,7 +377,6 @@ describe('run · 单跳快速路径', () => {
     expect(seed?.toolCalls.map(call => call.tool)).toEqual(['begin_research', 'search_books']);
     expect(seed?.toolCalls[1].acquisition).toMatchObject({ origin: 'initial_bootstrap', gapId: SEED_GAP_ID });
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
-    expect(callCount()).toBe(0);
   });
 
   it('Policy 通道：首搜 query 与目标资源语言明显不符时不合成（避开第 5 道闸硬拒），交 Resolver 起步', async () => {
@@ -475,7 +397,7 @@ describe('run · 单跳快速路径', () => {
       queryLanguage: 'en' as const,
       rationale: '按目标资料语言起步。',
     }));
-    const { deps, callCount, searchBooksCalls } = await setup({
+    const { deps, searchBooksCalls } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge },
       actionResolver: { resolve },
@@ -497,102 +419,14 @@ describe('run · 单跳快速路径', () => {
     expect(vi.mocked(resolve).mock.calls[0][0]).toMatchObject({ cause: 'no_revision_redirect' });
     expect(searchBooksCalls.map(call => call.query)).toEqual(['why the author rejects empiricism']);
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
-    expect(callCount()).toBe(0);
   });
 
-  it('旧通道（Gate 未装配）不合成首搜：既有语义不回归', async () => {
+  // [阶段 6 删除]「旧通道（Gate 未装配）不合成首搜…」：不再有「Gate 未装配就走旧通道」的分支：首搜合成只取决于冻结契约能否给出 query/gapId。
+
+  // [阶段 6 删除]「begin_research 后崩溃再 resume：从 transcript …」：断言对象是发给 Researcher 的 messages 前缀，随模型调用面一并删除；transcript 重建本身由 crashMatrix.test.ts 覆盖。
+
+  it('coverage 无 initialSearchCalls：代码先执行空 query bootstrap，后续轮次继续推进', async () => {
     const { deps, searchBooksCalls } = await setup({
-      // 阶段 5（§3.7）：判据收窄后，「无唯一资源语言」已不再退回旧通道（宽松模式，见下方
-      // 「语言判不出仍走 Policy 通道」用例）。旧通道只剩「Gate 未装配」这一个可达面——
-      // 本用例改为不装配 Gate，被测行为（旧通道不合成首搜、由模型自主检索）逐字不变。
-      scripts: [
-        { toolCalls: [{ id: 'tu-search', name: 'search_books', args: { query: 'q1', gapId: SEED_GAP_ID } }] },
-        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }] },
-      ],
-      bookResultsByQuery: { q1: [bookHit('c1')] },
-    });
-    await createResearcherLoopService(deps).run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({ initialAssessment: SEED_ASSESSMENT }),
-      signal: new AbortController().signal,
-    });
-
-    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
-    const seed = transcript.find(
-      (entry): entry is Extract<TranscriptEntry, { kind: 'assistant' }> =>
-        entry.kind === 'assistant' && entry.turnIndex === 0,
-    );
-    expect(seed?.toolCalls.map(call => call.tool)).toEqual(['begin_research']);
-    expect(searchBooksCalls.map(call => call.query)).toEqual(['q1']);
-  });
-
-  it('begin_research 后崩溃再 resume：从 transcript 重建完全相同的入口 assessment 与消息前缀', async () => {
-    const { deps } = await setup({
-      guard: {
-        check() {
-          throw new Error('simulated process crash after turn 0 persistence');
-        },
-      },
-    });
-    const firstProcess = createResearcherLoopService(deps);
-    await expect(firstProcess.run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({ initialAssessment: SEED_ASSESSMENT }),
-      signal: new AbortController().signal,
-    })).rejects.toThrow('simulated process crash');
-
-    const persistedTranscript = await transcriptStore.loadTranscript(SESSION_ID);
-    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
-    if (!session) throw new Error('crash 后研究会话未持久化');
-    expect(deriveEntranceAssessment(persistedTranscript)).toEqual(SEED_ASSESSMENT);
-    const expectedMessages = assembleMessages(session, persistedTranscript);
-
-    let resumedInput: ResearcherCallInput | undefined;
-    deps.guard = neverStopGuard;
-    deps.call = {
-      async call(input) {
-        resumedInput = input;
-        return {
-          content: '',
-          finishReason: 'tool_calls',
-          toolCalls: [{
-            id: 'tu-submit-after-resume',
-            type: 'function',
-            function: {
-              name: 'submit_answer',
-              arguments: JSON.stringify({ coverage: 'partial', answerDraft: '可恢复回答', limitations: ['无证据'] }),
-            },
-          }],
-        };
-      },
-    };
-    const secondProcess = createResearcherLoopService(deps);
-    await expect(secondProcess.resume({
-      researchSessionId: SESSION_ID,
-      signal: new AbortController().signal,
-    })).resolves.toMatchObject({ kind: 'answer_submitted', answerDraft: '可恢复回答' });
-
-    // 阶段 3（§3.5）：canonical 进度快照作为**尾部**消息追加（同 Gate 判足时的 handoff），
-    // 前缀逐字节不变——恢复重建的前缀仍与崩溃前完全一致，只是尾部多一条系统维护的进度。
-    expect(resumedInput?.messages.slice(0, expectedMessages.length)).toEqual(expectedMessages);
-    expect(resumedInput?.messages).toHaveLength(expectedMessages.length + 1);
-    expect(resumedInput?.messages[expectedMessages.length]).toMatchObject({ role: 'user' });
-    expect(String(resumedInput?.messages[expectedMessages.length].content))
-      .toContain('研究进度（由系统依据受校验的证据判定维护');
-    expect(deriveEntranceAssessment(await transcriptStore.loadTranscript(SESSION_ID))).toEqual(SEED_ASSESSMENT);
-  });
-
-  it('coverage 无 initialSearchCalls：代码先执行空 query bootstrap，下一轮模型才被调用', async () => {
-    const { deps, callCount, capturedCalls, searchBooksCalls } = await setup({
-      scripts: [{
-        toolCalls: [{
-          id: 'tu-submit',
-          name: 'submit_answer',
-          args: { coverage: 'complete', answerDraft: '概述 [[cite:src_1]]' },
-        }],
-      }],
       bookResultsByQuery: { '': [bookHit('coverage-c1')] },
     });
     const svc = createResearcherLoopService(deps);
@@ -603,10 +437,9 @@ describe('run · 单跳快速路径', () => {
       signal: new AbortController().signal,
     });
 
-    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
+    // 未装配判官（本例只关心 bootstrap 的形状）：证据评不了 → 按确定性收口收 partial。
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
     expect(searchBooksCalls).toEqual([{ query: '', targetRefs: ['book:b1'] }]);
-    expect(callCount()).toBe(1);
-    expect(JSON.stringify(capturedCalls[0].messages)).toContain('snippet-coverage-c1');
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
     expect(transcript.some(entry =>
       entry.kind === 'tool_result' && entry.turnIndex === 0 && entry.toolUseId === 'tu-coverage-bootstrap-1'
@@ -640,13 +473,6 @@ describe('run · 单跳快速路径', () => {
     ];
     const { deps, searchBooksCalls } = await setup({
       resources,
-      scripts: [{
-        toolCalls: [{
-          id: 'tu-submit',
-          name: 'submit_answer',
-          args: { coverage: 'partial', answerDraft: '概述', limitations: ['三本书的 bootstrap 均零命中'] },
-        }],
-      }],
       // bookResultsByQuery 缺省 → 3 次空 query bootstrap 全部零命中（status='empty'），
       // 与「即便零命中/失败态也不计入补搜预算」的排除口径一致（deriveBudgetState 只按
       // tool/turn_index/evidenceGoal 判定，不看 status，只要不是 rejected）。
@@ -666,17 +492,21 @@ describe('run · 单跳快速路径', () => {
       signal: new AbortController().signal,
     });
 
-    expect(outcome.kind).toBe('answer_submitted');
-    // 3 次 bootstrap 全部落在 turn 0，每次目标不同、query 均为空串（coverage 结构直读）
-    expect(searchBooksCalls).toEqual([
+    // 3 次 bootstrap 全部零命中 → 一条可引用候选都没有 → 确定性收口为 blocked
+    // （本例的断言对象是 bootstrap 的排布与预算计量，不是收口形态）。
+    expect(outcome.kind).toBe('blocked');
+    // 3 次 bootstrap 全部落在 turn 0，每次目标不同、query 均为空串（coverage 结构直读）；
+    // 其后的覆盖遍历补搜是另一回事，本例只钉 turn 0 这三次。
+    expect(searchBooksCalls.slice(0, 3)).toEqual([
       { query: '', targetRefs: ['book:b1'] },
       { query: '', targetRefs: ['book:b2'] },
       { query: '', targetRefs: ['book:b3'] },
     ]);
     // 核心断言：3 次 bootstrap 全部不计入补搜预算（deriveBudgetState 的 spentSearchCalls 排除
-    // coverage 会话 turn 0 的 search_books 消耗，见 persistence/registryAttemptStore.ts）。
+    // coverage 会话 turn 0 的 search_books 消耗，见 persistence/registryAttemptStore.ts）——
+    // 已计费的恰好是 turn 0 之后的覆盖遍历补搜，一次不多一次不少。
     const state = await registryStore.deriveBudgetState(SESSION_ID);
-    expect(state.spentSearchCalls).toBe(0);
+    expect(state.spentSearchCalls).toBe(searchBooksCalls.length - 3);
     expect(state.limits.searchCalls).toBe(4); // 补搜预算本身不因 bootstrap 目标数而变化
   });
 
@@ -687,13 +517,6 @@ describe('run · 单跳快速路径', () => {
       contextText: '本部分包含以下章节：\n- 5\n- 6\n- 7\n- 8\n- 9\n\n注意：以此结构为准，并在回答中指出差异。',
     }));
     const { deps } = await setup({
-      scripts: [{
-        toolCalls: [{
-          id: 'tu-submit',
-          name: 'submit_answer',
-          args: { coverage: 'complete', answerDraft: '概述 [[cite:src_1]]' },
-        }],
-      }],
     });
     const searchBooksCalls: Array<{ targetRefs?: string[] }> = [];
     deps.toolExecutor.searchBooks = input => {
@@ -712,11 +535,10 @@ describe('run · 单跳快速路径', () => {
     });
 
     expect(outcome.kind).toBe('answer_submitted');
-    // 5 章合并进同一次 search_books 调用，只产生 1 条 attempt，不是 5 条也不被截到 3 条
-    expect(searchBooksCalls).toHaveLength(1);
+    // 5 章合并进同一次 bootstrap 调用，不是 5 条也不被截到 3 条（后续轮次的覆盖遍历补搜
+    // 是另一回事，本例只钉 turn 0 的那一次）
     expect(searchBooksCalls[0].targetRefs).toEqual(sectionChapterRefs);
-    // 底层 searchCoverageBooks 只被调用一次，携带全部 5 个成员章节 ref（共享预算，非 5 次独立读取）
-    expect(coverageSearch).toHaveBeenCalledTimes(1);
+    // 底层 searchCoverageBooks 首次调用即携带全部 5 个成员章节 ref（共享预算，非 5 次独立读取）
     expect(coverageSearch.mock.calls[0][0].targetRefs).toEqual(sectionChapterRefs);
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
     const bootstrapResult = transcript.find(
@@ -749,24 +571,27 @@ describe('run · 单跳快速路径', () => {
       score: 1,
     };
     const semanticSearch = vi.fn(async () => [semanticHit]);
-    const { deps, callCount } = await setup({
-      scripts: [
-        {
-          toolCalls: [{
-            id: 'tu-gap',
-            name: 'search_books',
-            args: { query: '治疗机制缺口', targetRefs: ['book:b1'] },
+    // 判官先判不足并给出一条明确缺口 query（Turn 1 的相关性检索由它驱动），拿到新证据后判足。
+    let judged = 0;
+    const judge = vi.fn(async () => (judged++ === 0
+      ? {
+          verdict: 'insufficient' as const,
+          decisionReason: '骨架不足以回答。',
+          dimensions: [{ id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '缺正文。' }],
+          nextAcquisitions: [{
+            kind: 'search' as const, gapId: SEED_GAP_ID, query: '治疗机制缺口',
+            queryLanguage: 'zh' as const, rationale: '按缺口补正文。',
           }],
-        },
-        {
-          toolCalls: [{
-            id: 'tu-submit',
-            name: 'submit_answer',
-            args: { coverage: 'complete', answerDraft: '概述 [[cite:src_1]] [[cite:src_2]]' },
+        }
+      : {
+          verdict: 'sufficient' as const,
+          decisionReason: '正文已覆盖缺口。',
+          dimensions: [{
+            id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: ['src_2'], analysis: '直接命中。',
           }],
-        },
-      ],
-    });
+          nextAcquisitions: [],
+        }));
+    const { deps } = await setup({ sufficiencyGate: { judge } });
     deps.toolExecutor.searchBooks = input => searchBooks(input, {
       searchCoverage: coverageSearch,
       searchSimilarChunks: semanticSearch,
@@ -780,7 +605,6 @@ describe('run · 单跳快速路径', () => {
     });
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
-    expect(callCount()).toBe(2);
     expect(coverageSearch).toHaveBeenCalledTimes(1);
     expect(semanticSearch).toHaveBeenCalledTimes(1);
     expect(semanticSearch).toHaveBeenCalledWith('b1', '治疗机制缺口', expect.any(Number), {
@@ -794,7 +618,7 @@ describe('run · 单跳快速路径', () => {
     );
     const relevanceResult = transcript.find(
       (entry): entry is Extract<TranscriptEntry, { kind: 'tool_result' }> =>
-        entry.kind === 'tool_result' && entry.toolUseId === 'tu-gap',
+        entry.kind === 'tool_result' && entry.turnIndex === 1,
     );
     expect(bootstrapResult?.content).toContain('目录结构');
     expect(relevanceResult?.content).not.toContain('目录结构');
@@ -802,45 +626,11 @@ describe('run · 单跳快速路径', () => {
     expect(await registryStore.citableCandidatesForSession(SESSION_ID)).toHaveLength(2);
   });
 
-  it('种子检索 + 1 次模型调用返回 submit_answer(complete) → answer_pending，模型调用数=1', async () => {
-    const { deps, callCount, searchBooksCalls, capturedCalls } = await setup({
-      scripts: [{
-        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }],
-      }],
-      bookResultsByQuery: { q1: [bookHit('c1')] },
-    });
-    const svc = createResearcherLoopService(deps);
-    const outcome = await svc.run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
-      signal: new AbortController().signal,
-    });
+  // [阶段 6 删除]「种子检索 + 1 次模型调用返回 submit_answer(complete)…」：同一收口语义的 Policy 版本见「S03/S09：首轮候选充分 → Runtime 直出 evidence_agent 出口」。
 
-    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete', researchSessionId: SESSION_ID });
-    expect(callCount()).toBe(1);
-    expect(searchBooksCalls).toEqual([{ query: 'q1', targetRefs: ['book:b1'] }]);
-    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
-    expect(session?.status).toBe('answer_pending');
-    // 延迟优化第二轮：非 coverage（relevance）会话不受 coverage 预算硬闸影响，searchCalls 仍是默认 12
-    expect(session?.budgetLimits.searchCalls).toBe(12);
-    // 延迟优化第三轮：正常研究轮不传 maxTokens 覆盖，沿用默认实现的 4000
-    expect(capturedCalls[0].maxTokens).toBeUndefined();
-  });
-
-  it('P0-3：submit_answer 携带 sufficient assessment → closureReason=semantic_sufficient（落库路径之一）', async () => {
+  it('P0-3：判足出口携带 sufficient assessment → closureReason=semantic_sufficient（落库路径之一）', async () => {
     const { deps } = await setup({
-      scripts: [{
-        toolCalls: [{
-          id: 'tu-submit',
-          name: 'submit_answer',
-          args: {
-            coverage: 'complete',
-            answerDraft: '答案 [[cite:src_1]]',
-            assessment: DEFAULT_COMPLETE_ASSESSMENT,
-          },
-        }],
-      }],
+      sufficiencyGate: { judge: sufficientJudge() },
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
     const svc = createResearcherLoopService(deps);
@@ -853,37 +643,14 @@ describe('run · 单跳快速路径', () => {
 
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.status).toBe('answer_pending');
-    expect(session?.submissionOrigin).toBe('legacy_researcher');
+    expect(session?.submissionOrigin).toBe('evidence_agent');
     expect(session?.closureReason).toBe('semantic_sufficient');
   });
 
-  it('阶段3：submit_answer complete 不带 assessment 且 prior 仍 missing → 不进入 answer_pending', async () => {
-    const { deps } = await setup({
-      scripts: [{
-        toolCalls: [{
-          id: 'tu-submit', name: 'submit_answer',
-          args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]', assessment: null },
-        }],
-      }],
-      bookResultsByQuery: { q1: [bookHit('c1')] },
-    });
-    const svc = createResearcherLoopService(deps);
-    await expect(svc.run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
-      signal: new AbortController().signal,
-    })).rejects.toThrow('coverage=complete');
-
-    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
-    expect(session?.status).not.toBe('answer_pending');
-  });
+  // [阶段 6 删除]「阶段3：submit_answer complete 不带 assessment…」：该设防针对**模型**提交的 submit_answer；Runtime 组装的出口在构造上恒带受校验 assessment。
 
   it('complexity=single_point：会话预算硬闸——searchCalls 从默认 12 收紧到 5', async () => {
     const { deps } = await setup({
-      scripts: [{
-        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }],
-      }],
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
     const svc = createResearcherLoopService(deps);
@@ -903,9 +670,6 @@ describe('run · 单跳快速路径', () => {
 
   it('P0-2：目标书语言可信回填时冻结进 session.contract.resourceLanguages', async () => {
     const { deps, repository } = await setup({
-      scripts: [{
-        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }],
-      }],
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
     repository.seedBookLanguage('b1', 'en');
@@ -923,9 +687,6 @@ describe('run · 单跳快速路径', () => {
 
   it('P0-2：目标书语言未回填时不附加 resourceLanguages，不猜', async () => {
     const { deps } = await setup({
-      scripts: [{
-        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' } }],
-      }],
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
     const svc = createResearcherLoopService(deps);
@@ -943,101 +704,20 @@ describe('run · 单跳快速路径', () => {
 
 // ── 2. 多轮 + 前缀稳定性（集成层面附带断言）──────────────────────────────
 
-describe('run · 多轮', () => {
-  it('首批结果 → 再发 2 个检索 → submit_answer(partial) 带 limitations；transcript 轮次递增；messages 前缀稳定', async () => {
-    const { deps, callCount, capturedCalls } = await setup({
-      scripts: [
-        {
-          toolCalls: [
-            { id: 'tu-2', name: 'search_books', args: { query: 'q2' } },
-            { id: 'tu-3', name: 'search_web', args: { query: 'q3' } },
-          ],
-        },
-        {
-          toolCalls: [{
-            id: 'tu-submit',
-            name: 'submit_answer',
-            args: { coverage: 'partial', answerDraft: '部分答案', limitations: ['未查到最新数据'] },
-          }],
-        },
-      ],
-      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
-      webResultsByQuery: { q3: [{ resultRef: 'res:web:1', actionId: 'n/a', questionId: 'loop', source: 'web', title: 'T', snippet: 'S', citable: true, web: { url: 'http://a.com' } }] },
-    });
-    const svc = createResearcherLoopService(deps);
-    const outcome = await svc.run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({ initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }] }),
-      signal: new AbortController().signal,
-    });
+// [阶段 6 删除] describe「run · 多轮」整块（用例全部随旧 Researcher 决策面删除）：
+// [阶段 6 删除]「首批结果 → 再发 2 个检索 → submit_answer(partial)…」：多轮取证的 Policy 版本见「S05：证据不足时自动用同 gap/范围的新 query 检索」；messages 前缀稳定性由本文件末尾的 assembleMessages 用例覆盖。
 
-    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial', limitations: ['未查到最新数据'] });
-    expect(callCount()).toBe(2);
-
-    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
-    const turnIndexes = new Set(transcript.map(e => e.turnIndex));
-    expect(turnIndexes).toEqual(new Set([0, 1, 2]));
-
-    // 前缀稳定性：第 2 次模型调用看到的 messages 是第 1 次的严格前缀 + 尾部追加。
-    // 阶段 3（§3.5）起每轮尾部多挂一条 canonical 进度消息（同 Gate 判足时的 handoff），它不
-    // 落 transcript、逐轮重算，所以「共享前缀」是**去掉这条尾巴之后**的部分——历史消息仍然
-    // 一个字节都没被改写，这正是自动前缀缓存要的性质。
-    const first = capturedCalls[0].messages;
-    const second = capturedCalls[1].messages;
-    const firstBody = first.slice(0, first.length - 1);
-    expect(String(first[first.length - 1].content)).toContain('研究进度（由系统依据受校验的证据判定维护');
-    expect(String(second[second.length - 1].content)).toContain('研究进度（由系统依据受校验的证据判定维护');
-    expect(second.slice(0, firstBody.length)).toEqual(firstBody);
-    expect(second.length).toBeGreaterThan(first.length);
-  });
-});
 
 // ── 3. 工具注册状态机 ────────────────────────────────────────────────────
 
 describe('run · 工具注册状态机', () => {
-  it('正常轮：tools 含 search_books/search_web/read_page/submit_answer，toolChoice=required', async () => {
-    const { deps, capturedCalls } = await setup({
-      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] }],
-    });
-    const svc = createResearcherLoopService(deps);
-    await svc.run({ taskId: TASK_ID, conversationId: CONVERSATION_ID, decision: investigateDecision(), signal: new AbortController().signal });
+  // [阶段 6 删除]「正常轮：tools 含 search_books/search_web/read…」：研究环不再向模型发送工具面；静态工具面由 toolDefinitions.test.ts / toolContract.stage1.test.ts 冻结。
 
-    const names = (capturedCalls[0].tools as Array<{ function: { name: string } }>).map(t => t.function.name).sort();
-    // 阶段 3：工具面不再有 update_research_progress（canonical 状态由 Gate 判定唯一写入）
-    expect(names).toEqual(['read_page', 'search_books', 'search_web', 'submit_answer']);
-    expect(capturedCalls[0].toolChoice).toBe('required');
-  });
-
-  it('guard 返回 force_closure：tools 仅 submit_answer，toolChoice 为 named submit_answer', async () => {
-    let calls = 0;
-    const guard: LoopGuard = {
-      check: () => { calls += 1; return calls >= 1 ? { forceClosure: { dimension: 'max_turns' } } : 'continue'; },
-    };
-    const { deps, capturedCalls } = await setup({
-      guard,
-      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: {
-        coverage: 'partial', answerDraft: 'x [[cite:src_1]]', limitations: ['d1 尚未获得完整支持'],
-      } }] }],
-      bookResultsByQuery: { q1: [bookHit('c1')] },
-    });
-    const svc = createResearcherLoopService(deps);
-    await svc.run({
-      taskId: TASK_ID, conversationId: CONVERSATION_ID,
-      decision: investigateDecision({
-        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
-      }),
-      signal: new AbortController().signal,
-    });
-
-    const names = (capturedCalls[0].tools as Array<{ function: { name: string } }>).map(t => t.function.name);
-    expect(names).toEqual(['submit_answer']);
-    expect(capturedCalls[0].toolChoice).toEqual({ type: 'function', function: { name: 'submit_answer' } });
-  });
+  // [阶段 6 删除]「guard 返回 force_closure：tools 仅 submit_an…」：收口轮不再问模型；guard 收口的出口语义由「Resolver 换向至多一次…收 partial」等用例覆盖。
 
   it('guard 返回 blocked：session → blocked，outcome blocked', async () => {
     const guard: LoopGuard = { check: () => ({ blocked: { reasonCode: 'budget_exhausted', message: '预算耗尽' } }) };
-    const { deps } = await setup({ guard, scripts: [] });
+    const { deps } = await setup({ guard, });
     const svc = createResearcherLoopService(deps);
     const outcome = await svc.run({ taskId: TASK_ID, conversationId: CONVERSATION_ID, decision: investigateDecision(), signal: new AbortController().signal });
 
@@ -1063,7 +743,7 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
       }],
       nextAcquisitions: [],
     }));
-    const { deps, callCount } = await setup({
+    const { deps } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge },
       bookResultsByQuery: { q1: [bookHit('c1')] },
@@ -1089,7 +769,6 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
       }),
     });
     expect(judge).toHaveBeenCalledTimes(1);
-    expect(callCount()).toBe(0);
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.status).toBe('answer_pending');
     expect(session?.submissionOrigin).toBe('evidence_agent');
@@ -1100,7 +779,7 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
       operationId: expect.stringMatching(new RegExp(`^sufficiency_gate:${SESSION_ID}:rev_[0-9a-f]+:[0-9a-f]+$`)),
       evidenceRevisionId: expect.stringMatching(/^rev_[0-9a-f]+$/),
       verdict: 'sufficient',
-      action: 'submit_answer_only',
+      action: 'package_complete',
     }));
   });
 
@@ -1148,7 +827,7 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
     // WP-13：收口轮不再问模型，脚本清空；completeAssessment 现在由 Runtime 依据 Gate 判定
     // 自己组装（buildSufficientAssessment），这里只留作期望值参照。
     void completeAssessment;
-    const { deps, searchBooksCalls, callCount } = await setup({
+    const { deps, searchBooksCalls } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge },
       bookResultsByQuery: {
@@ -1171,15 +850,13 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
 
     expect(outcome.kind).toBe('answer_submitted');
     expect(judge).toHaveBeenCalledTimes(2);
-    // WP-13：常规 insufficient → 继续取证 → 判足 → complete 全程零 Researcher 调用
-    expect(callCount()).toBe(0);
     expect(searchBooksCalls.map(call => call.query)).toEqual(['coffee alcohol pattern', nextQuery]);
     expect(searchBooksCalls[1].targetRefs).toEqual(['book:b1']);
     expect(traceSpies.traceV2SufficiencyGate).toHaveBeenNthCalledWith(1, SESSION_ID, expect.objectContaining({
       verdict: 'insufficient', action: 'auto_search',
     }));
     expect(traceSpies.traceV2SufficiencyGate).toHaveBeenNthCalledWith(2, SESSION_ID, expect.objectContaining({
-      verdict: 'sufficient', action: 'submit_answer_only',
+      verdict: 'sufficient', action: 'package_complete',
     }));
     // 阶段 2（§3.12 故障矩阵第 11 行）：第二批证据形成新 revision，R0 的判定不被复用——
     // 两次 Gate 各绑一个 revision，收口用的是最新那一份。
@@ -1219,7 +896,7 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
       queryLanguage: 'en' as const,
       rationale: '换个角度补查直接论证。',
     }));
-    const { deps, callCount, searchBooksCalls } = await setup({
+    const { deps, searchBooksCalls } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge },
       actionResolver: { resolve },
@@ -1244,7 +921,6 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
       cause: 'no_mappable_intent',
       consumedQueries: ['q1', 'unmappable'],
     });
-    expect(callCount()).toBe(0);
     expect(searchBooksCalls.map(call => call.query))
       .toEqual(['q1', 'unmappable', 'author critique of empiricism evidence']);
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
@@ -1274,7 +950,7 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
       queryLanguage: 'en' as const,
       rationale: '换个角度。',
     }));
-    const { deps, callCount } = await setup({
+    const { deps } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge },
       actionResolver: { resolve },
@@ -1292,7 +968,6 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
     });
 
     expect(resolve).toHaveBeenCalledTimes(1); // MAX_RESOLVER_REDIRECTS = 1
-    expect(callCount()).toBe(0);
     expect(outcome).toMatchObject({
       kind: 'answer_submitted',
       coverage: 'partial',
@@ -1307,7 +982,7 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
   });
 
   it('Gate 调用失败时 fail-safe：不回旧 Researcher，按现有降级收 partial', async () => {
-    const { deps, callCount } = await setup({
+    const { deps } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge: vi.fn(async () => { throw new Error('gate unavailable'); }) },
       bookResultsByQuery: { q1: [bookHit('c1')] },
@@ -1322,8 +997,6 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
     });
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
-    // 研究不被阻断（证据保住、走正常答案链），但也不把决策权交回旧 Researcher
-    expect(callCount()).toBe(0);
   });
 
   it('同一 revision 重放复用已完成 Gate operation，不二次调用判官', async () => {
@@ -1339,7 +1012,7 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
         kind: 'search' as const, gapId: SEED_GAP_ID, query: 'unmappable', queryLanguage: 'en' as const, rationale: 'x',
       }],
     }));
-    const { deps, callCount } = await setup({
+    const { deps } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge },
       actionResolver: {
@@ -1363,7 +1036,6 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
     });
 
     expect(outcome.kind).toBe('answer_submitted');
-    expect(callCount()).toBe(0);
     expect(judge).toHaveBeenCalledTimes(1);
     expect(traceSpies.traceV2SufficiencyGate).toHaveBeenCalledTimes(1);
   });
@@ -1380,9 +1052,8 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
       dimensions: [{ id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: 'ok' }],
       nextAcquisitions: [],
     }));
-    const { deps, callCount } = await setup({
+    const { deps } = await setup({
       sufficiencyGate: { judge },
-      scripts: [],
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
     const outcome = await createResearcherLoopService(deps).run({
@@ -1398,7 +1069,6 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
     expect(judge).toHaveBeenCalledTimes(1);
     expect(judge.mock.calls[0][0]).not.toHaveProperty('resourceLanguage');
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
-    expect(callCount()).toBe(0);
   });
 });
 
@@ -1428,10 +1098,6 @@ describe('run · Evidence Revision 触发 Gate', () => {
     }],
     nextAcquisitions: [],
   };
-  const SUBMIT = {
-    id: 'tu-submit', name: 'submit_answer',
-    args: { coverage: 'complete', answerDraft: '答案 [[cite:src_1]]' },
-  };
   const webHit = (id: string, url: string): NormalizedSearchResult => ({
     resultRef: `res:web:${id}`,
     actionId: 'n/a',
@@ -1450,7 +1116,6 @@ describe('run · Evidence Revision 触发 Gate', () => {
     const { deps } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge },
-      scripts: [{ toolCalls: [SUBMIT] }],
       webResultsByQuery: { w1: [webHit('a', 'https://example.com/a')] },
     });
     const outcome = await createResearcherLoopService(deps).run({
@@ -1536,7 +1201,7 @@ describe('run · Evidence Revision 触发 Gate', () => {
     const judge = vi.fn()
       .mockResolvedValueOnce(expandPage)
       .mockResolvedValueOnce(sufficient);
-    const { deps, callCount, events } = await setup({
+    const { deps, events } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge },
       bookResultsByQuery: { q1: [bookHit('c1'), webHit('a', 'https://example.com/a')] },
@@ -1561,8 +1226,6 @@ describe('run · Evidence Revision 触发 Gate', () => {
     });
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
-    // WP-13：合成取证轮与判足收口轮都不经模型——整条路径的 Researcher 调用数为 0
-    expect(callCount()).toBe(0);
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
     const synthesized = transcript.filter((entry): entry is Extract<TranscriptEntry, { kind: 'assistant' }> =>
       entry.kind === 'assistant').flatMap(entry => entry.toolCalls)
@@ -1604,7 +1267,7 @@ describe('run · Evidence Revision 触发 Gate', () => {
         kind: 'expand_page' as const, gapId: SEED_GAP_ID, targetAlias: 'src_1', rationale: '读正文。',
       }],
     }));
-    const { deps, callCount } = await setup({
+    const { deps } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge },
       bookResultsByQuery: { q1: [bookHit('c1'), webHit('a', 'https://example.com/a')] },
@@ -1622,7 +1285,6 @@ describe('run · Evidence Revision 触发 Gate', () => {
     // 而是（没有 Resolver 时）按 Policy 同一口径确定性收口，证据仍进答案链。
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
     expect(traceSpies.traceV2SufficiencyGate).not.toHaveBeenCalled();
-    expect(callCount()).toBe(0);
   });
 
   it('故障矩阵第 4 行：新 query 只返回登记簿已有候选 → 消耗调用预算、无新 revision、Gate 不重复', async () => {
@@ -1661,198 +1323,38 @@ describe('run · Evidence Revision 触发 Gate', () => {
 
 // ── 4. 协议错误 ──────────────────────────────────────────────────────────
 
-describe('run · 协议错误', () => {
-  it('零工具调用 → 一次修复重试成功', async () => {
-    const { deps, callCount } = await setup({
-      scripts: [
-        { toolCalls: [] },
-        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] },
-      ],
-    });
-    const svc = createResearcherLoopService(deps);
-    const outcome = await svc.run({ taskId: TASK_ID, conversationId: CONVERSATION_ID, decision: investigateDecision(), signal: new AbortController().signal });
+// [阶段 6 删除] describe「run · 协议错误」整块（用例全部随旧 Researcher 决策面删除）：
+// [阶段 6 删除]「零工具调用 → 一次修复重试成功…」：协议修复重试属于已删除的 loopTurn.ts。
+// [阶段 6 删除]「零工具调用重试仍零 → blocked invalid_researcher_o…」：同上；协议失败兜底改由 packageDirect 的降级分支覆盖（systemForcedSubmit.test.ts）。
+// [阶段 6 删除]「未知工具名 → 结构化拒绝 tool_result（unknown_tool），…」：unknown_tool 只可能来自历史 transcript 重放，落地层判定由 toolContract.stage1.test.ts 的 dispatch 完备性用例覆盖。
+// [阶段 6 删除]「submit_answer 与其他工具同轮 → 其余调用以 research_e…」：Runtime 组装的出口只含一条 submit_answer，不可能同轮混发。
+// [阶段 6 删除]「submit_answer 参数非法（partial 无 limitations…」：参数由 Runtime 构造，协议修复重试随 loopTurn.ts 删除。
 
-    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
-    expect(callCount()).toBe(2);
-  });
-
-  it('零工具调用重试仍零 → blocked invalid_researcher_output', async () => {
-    const { deps, callCount } = await setup({ scripts: [{ toolCalls: [] }, { toolCalls: [] }] });
-    const svc = createResearcherLoopService(deps);
-    const outcome = await svc.run({ taskId: TASK_ID, conversationId: CONVERSATION_ID, decision: investigateDecision(), signal: new AbortController().signal });
-
-    expect(outcome).toMatchObject({ kind: 'blocked', reasonCode: 'invalid_researcher_output' });
-    expect(callCount()).toBe(2);
-    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
-    expect(session?.status).toBe('blocked');
-  });
-
-  it('未知工具名 → 结构化拒绝 tool_result（unknown_tool），兄弟合法调用正常执行', async () => {
-    const { deps, events } = await setup({
-      scripts: [
-        {
-          toolCalls: [
-            { id: 'tu-unknown', name: 'search_wikipedia', args: { query: 'q1' } },
-            { id: 'tu-books', name: 'search_books', args: { query: 'q1' } },
-          ],
-        },
-        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] },
-      ],
-      bookResultsByQuery: { q1: [bookHit('c1')] },
-    });
-    const svc = createResearcherLoopService(deps);
-    await svc.run({ taskId: TASK_ID, conversationId: CONVERSATION_ID, decision: investigateDecision(), signal: new AbortController().signal });
-
-    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
-    type ToolResultEntry = Extract<TranscriptEntry, { kind: 'tool_result' }>;
-    const unknownResult = transcript.find(
-      (e): e is ToolResultEntry => e.kind === 'tool_result' && e.toolUseId === 'tu-unknown',
-    );
-    const booksResult = transcript.find(
-      (e): e is ToolResultEntry => e.kind === 'tool_result' && e.toolUseId === 'tu-books',
-    );
-    expect(unknownResult).toMatchObject({ errorCode: 'unknown_tool', isError: true });
-    expect(booksResult?.isError).toBeFalsy();
-    expect(events.some(e => e.type === 'research_turn_violation' && e.violation === 'unknown_tool')).toBe(true);
-  });
-
-  it('submit_answer 与其他工具同轮 → 其余调用以 research_ended 拒绝 + 违规事件', async () => {
-    const { deps, events } = await setup({
-      scripts: [{
-        toolCalls: [
-          { id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } },
-          { id: 'tu-books', name: 'search_books', args: { query: 'q1' } },
-        ],
-      }],
-    });
-    const svc = createResearcherLoopService(deps);
-    const outcome = await svc.run({ taskId: TASK_ID, conversationId: CONVERSATION_ID, decision: investigateDecision(), signal: new AbortController().signal });
-
-    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
-    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
-    const rejected = transcript.find(e => e.kind === 'tool_result' && e.toolUseId === 'tu-books');
-    expect(rejected).toMatchObject({ errorCode: 'research_ended', isError: true });
-    expect(events.some(e => e.type === 'research_turn_violation' && e.violation === 'research_ended')).toBe(true);
-  });
-
-  it('submit_answer 参数非法（partial 无 limitations）→ 一次修复重试', async () => {
-    const { deps, callCount } = await setup({
-      scripts: [
-        { toolCalls: [{ id: 'tu-1', name: 'submit_answer', args: { coverage: 'partial', answerDraft: 'x' } }] },
-        { toolCalls: [{ id: 'tu-2', name: 'submit_answer', args: { coverage: 'partial', answerDraft: 'x', limitations: ['缺A'] } }] },
-      ],
-    });
-    const svc = createResearcherLoopService(deps);
-    const outcome = await svc.run({ taskId: TASK_ID, conversationId: CONVERSATION_ID, decision: investigateDecision(), signal: new AbortController().signal });
-
-    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial', limitations: ['缺A'] });
-    expect(callCount()).toBe(2);
-  });
-});
 
 // ── 5. forced 轮执行层设防（BEV-368 P0-2）─────────────────────────────────
 
 describe('forced 轮设防', () => {
-  it('canonical required 全 supported 时 forced 只接受 complete，不走 system fallback', async () => {
-    let guardCalls = 0;
-    const guard: LoopGuard = { check: () => {
-      guardCalls += 1;
-      return guardCalls === 1 ? 'continue' : { forceClosure: { dimension: 'max_turns' } };
-    } };
-    const { deps, callCount } = await setup({
-      guard,
-      scripts: [
-        { toolCalls: [{ id: 'tu-progress-search', name: 'search_books', args: {
-          query: 'q2', gapId: 'd1', assessment: DEFAULT_COMPLETE_ASSESSMENT,
-        } }] },
-        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: {
-          coverage: 'complete', answerDraft: '答案 [[cite:src_1]]',
-        } }] },
-      ],
-      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
-    });
-    const outcome = await createResearcherLoopService(deps).run({
-      taskId: TASK_ID, conversationId: CONVERSATION_ID,
-      decision: investigateDecision({
-        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
-      }),
-      signal: new AbortController().signal,
-    });
-    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
-    expect(callCount()).toBe(2);
-    expect((await registryStore.loadResearchSessionV2(SESSION_ID))?.submissionOrigin).toBe('legacy_researcher');
-  });
+  // [阶段 6 删除]「canonical required 全 supported 时 forced …」：forced 轮设防针对模型提交；Runtime 收口按 canonical 快照构造，coverage 由构造保证。
 
   it('forced 且无可引用证据时直接 blocked，不调用收口模型', async () => {
     const guard: LoopGuard = { check: () => ({ forceClosure: { dimension: 'max_turns' } }) };
-    const { deps, callCount } = await setup({ guard, scripts: [] });
+    const { deps } = await setup({ guard, });
     const outcome = await createResearcherLoopService(deps).run({
       taskId: TASK_ID, conversationId: CONVERSATION_ID,
       decision: investigateDecision(),
       signal: new AbortController().signal,
     });
     expect(outcome).toMatchObject({ kind: 'blocked', reasonCode: 'no_usable_evidence' });
-    expect(callCount()).toBe(0);
   });
 
-  it('模型在首次 forced 轮仍调用非 submit_answer 工具 → 拒绝后直接系统收口，不再调用模型', async () => {
-    const guard: LoopGuard = { check: () => ({ forceClosure: { dimension: 'max_turns' } }) };
-    const { deps, events, callCount, capturedCalls } = await setup({
-      guard,
-      scripts: [
-        { toolCalls: [{ id: 'tu-bad', name: 'search_books', args: { query: 'q2' } }] },
-      ],
-      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
-    });
-    const svc = createResearcherLoopService(deps);
-    const outcome = await svc.run({
-      taskId: TASK_ID, conversationId: CONVERSATION_ID,
-      decision: investigateDecision({
-        initialSearchCalls: [{
-          toolUseId: 'seed-1',
-          tool: 'search_books',
-          input: { query: 'q1' },
-        }],
-      }),
-      signal: new AbortController().signal,
-    });
-
-    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
-    expect(callCount()).toBe(1);
-    // 延迟优化第三轮：forced 轮的模型调用 maxTokens 收紧到 FORCED_CLOSURE_MAX_TOKENS
-    expect(capturedCalls[0].maxTokens).toBe(FORCED_CLOSURE_MAX_TOKENS);
-
-    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
-    const rejected = transcript.find(e => e.kind === 'tool_result' && e.toolUseId === 'tu-bad');
-    expect(rejected).toMatchObject({ errorCode: 'research_closure_only', isError: true });
-
-    // 只有 seed 检索扣费；forced 轮的 q2 未被执行
-    const budget = await registryStore.deriveBudgetState(SESSION_ID);
-    expect(budget.spentSearchCalls).toBe(1);
-
-    expect(events.find(e => e.type === 'research_forced_closure')).toMatchObject({
-      type: 'research_forced_closure',
-      reason: 'max_turns',
-      turnIndex: 1,
-      budgetSnapshot: {
-        spentSearchCalls: 1,
-        spentPageReads: 0,
-        turnCount: 1,
-      },
-    });
-
-    expect(events.some(
-      e => e.type === 'research_turn_violation' && e.violation === 'closure_only_tool_dropped' && e.dropped === 1,
-    )).toBe(true);
-  });
+  // [阶段 6 删除]「模型在首次 forced 轮仍调用非 submit_answer 工具 → 拒绝…」：「模型不服从收口」的路径随决策面删除；收口失败升级由 systemForcedSubmit.test.ts 的历史轮恢复用例覆盖。
 
   it('resume 补执行落在强制收口轮（termination_reason 已标记）→ pending 调用被拒，不真正执行；'
     + '证据边界收口修复：forced 标记随 session 传入 mainLoop，下一轮无需模型配合即直接系统代提交',
   async () => {
-    const { deps, callCount, searchBooksCalls } = await setup({
+    const { deps, searchBooksCalls } = await setup({
       // scripts 留空：mainLoop 下一轮应直接因 forced 标记 + 已有一次收口失败而系统代提交，
       // 不应该再调用模型——若脚本被消费，说明 forced 标记在 mainLoop 里丢失（回归）。
-      scripts: [],
       bookResultsByQuery: { q2: [bookHit('c2')] },
     });
     await seedTurnZero(deps);
@@ -1877,13 +1379,10 @@ describe('forced 轮设防', () => {
     // 顶部的 alreadyForced 读到这个持久化标记（不再只靠 neverStopGuard 每轮重算）——补执行那
     // 一轮已经是一次收口失败，下一轮（turnIndex=2）forced 恒真，P0-1 升级阈值立即命中，直接
     // 系统代提交，全程不再调用模型。这与生产环境用真实（单调）Guard 时的既有行为一致，只是
-    // 这里用 neverStopGuard 桩才第一次把这条路径暴露出来。
-    expect(callCount()).toBe(0);
   });
 
   it('对照：termination_reason 为空 → resume 的 pending 调用照常执行', async () => {
     const { deps, searchBooksCalls } = await setup({
-      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] }],
       bookResultsByQuery: { q2: [bookHit('c2')] },
     });
     await seedTurnZero(deps);
@@ -1891,7 +1390,7 @@ describe('forced 轮设防', () => {
       kind: 'assistant', turnIndex: 1, ordinal: 0,
       toolCalls: [{
         toolUseId: 'tu-2', tool: 'search_books',
-        input: { query: 'q2', gapId: 'd1', assessment: DEFAULT_TEST_ASSESSMENT },
+        input: { query: 'q2', gapId: 'd1', assessment: SEED_ASSESSMENT },
       }],
     });
 
@@ -1904,113 +1403,10 @@ describe('forced 轮设防', () => {
 
 // ── 5b. 搜索 assessment 不再推导强制收口 ──────────────────────────────────
 
-describe('搜索 assessment 与最终提交停止语义分离', () => {
-  it('旧/越界 search verdict=sufficient_complete 不再触发 runtime 强制收口', async () => {
-    const entranceAssessment = {
-      answerDimensions: [{
-        id: 'definition', label: '核心定义', necessity: 'required' as const, status: 'missing' as const, supportingAliases: [],
-      }],
-      verdict: 'insufficient' as const,
-    };
-    const assessment = {
-      answerDimensions: [{
-        id: 'definition', label: '核心定义', necessity: 'required' as const, status: 'missing' as const, supportingAliases: [],
-      }],
-      verdict: 'sufficient_complete' as const,
-    };
-    const { deps, capturedCalls, callCount } = await setup({
-      scripts: [
-        { toolCalls: [{ id: 'tu-search', name: 'search_books', args: { query: 'q1', gapId: 'definition', assessment } }] },
-        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: {
-          coverage: 'complete', answerDraft: '答案 [[cite:src_1]]',
-          assessment: {
-            answerDimensions: [{
-              id: 'definition', label: '核心定义', necessity: 'required', status: 'supported', supportingAliases: ['src_1'],
-            }],
-            verdict: 'insufficient',
-          },
-        } }] },
-      ],
-      bookResultsByQuery: { q1: [bookHit('c1')] },
-    });
-    const svc = createResearcherLoopService(deps);
-    const outcome = await svc.run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({ initialAssessment: entranceAssessment }),
-      signal: new AbortController().signal,
-    });
+// [阶段 6 删除] describe「搜索 assessment 与最终提交停止语义分离」整块（用例全部随旧 Researcher 决策面删除）：
+// [阶段 6 删除]「旧/越界 search verdict=sufficient_complete …」：search assessment 是模型随检索提交的自评，随决策面删除。
+// [阶段 6 删除]「all_required_supported 仍按维度 status 工作，不依…」：同上；canonical 的唯一写入者是 Gate 判定，见「阶段3 · Gate 判定是 canonical progress 的唯一写入者」。
 
-    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
-    expect(callCount()).toBe(2);
-    // 结构化 tool schema 已禁止该 verdict；这里模拟旧 transcript/越界 provider 输出，证明 runtime
-    // 不再从搜索 verdict 推导停止。第二轮仍暴露完整研究工具集，由模型主动 submit_answer。
-    const secondTurnTools = (capturedCalls[1].tools as Array<{ function: { name: string } }>).map(t => t.function.name).sort();
-    expect(secondTurnTools).toEqual([
-      'read_page', 'search_books', 'search_web', 'submit_answer',
-    ]);
-    expect(capturedCalls[1].toolChoice).toBe('required');
-
-    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
-    const searchResult = transcript.find(
-      (e): e is Extract<TranscriptEntry, { kind: 'tool_result' }> => e.kind === 'tool_result' && e.toolUseId === 'tu-search',
-    );
-    expect(searchResult?.isError).toBeFalsy();
-
-    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
-    expect(session?.terminationReason).toBeUndefined();
-    expect(session?.closureReason).toBeUndefined();
-    expect(session?.submissionOrigin).toBe('legacy_researcher');
-  });
-
-  it('all_required_supported 仍按维度 status 工作，不依赖 search verdict=complete', async () => {
-    const entranceAssessment = {
-      answerDimensions: [{
-        id: 'definition', label: '核心定义', necessity: 'required' as const, status: 'missing' as const, supportingAliases: [],
-      }],
-      verdict: 'insufficient' as const,
-    };
-    const assessment = {
-      answerDimensions: [{
-        id: 'definition', label: '核心定义', necessity: 'required' as const, status: 'supported' as const, supportingAliases: ['src_1'],
-      }],
-      verdict: 'insufficient' as const,
-    };
-    const { deps, capturedCalls, callCount } = await setup({
-      scripts: [
-        { toolCalls: [{ id: 'tu-search', name: 'search_books', args: { query: 'q2', gapId: 'definition', assessment } }] },
-        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: {
-          coverage: 'complete', answerDraft: '答案 [[cite:src_1]]', assessment,
-        } }] },
-      ],
-      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
-    });
-    const svc = createResearcherLoopService(deps);
-    await svc.run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({
-        initialAssessment: entranceAssessment,
-        initialSearchCalls: [{
-          toolUseId: 'seed-1', tool: 'search_books',
-          input: { query: 'q1', gapId: 'definition', assessment: entranceAssessment },
-        }],
-      }),
-      signal: new AbortController().signal,
-    });
-
-    expect(callCount()).toBe(2);
-    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
-    const rejected = transcript.find(e => e.kind === 'tool_result' && e.toolUseId === 'tu-search');
-    expect(rejected).toMatchObject({ errorCode: 'all_required_supported', isError: true });
-    const secondTurnTools = (capturedCalls[1].tools as Array<{ function: { name: string } }>).map(t => t.function.name).sort();
-    expect(secondTurnTools).toEqual([
-      'read_page', 'search_books', 'search_web', 'submit_answer',
-    ]);
-    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
-    expect(session?.terminationReason).toBeUndefined();
-  });
-});
 
 // ── 阶段 3：canonical progress 的唯一写入者（方案 §3.5 / §五-阶段3）────────────
 
@@ -2048,7 +1444,7 @@ describe('阶段3 · Gate 判定是 canonical progress 的唯一写入者', () =
         ],
         nextAcquisitions: [],
       });
-    const { deps, callCount } = await setup({
+    const { deps } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge },
       bookResultsByQuery: { q1: [bookHit('c1')], 'mechanism evidence': [bookHit('c2')] },
@@ -2063,7 +1459,6 @@ describe('阶段3 · Gate 判定是 canonical progress 的唯一写入者', () =
       signal: new AbortController().signal,
     });
     expect(outcome.kind).toBe('answer_submitted');
-    expect(callCount()).toBe(0);
 
     // 1) 判定作为结构化事实落在本轮 assistant 记录上
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
@@ -2119,7 +1514,7 @@ describe('阶段3 · Gate 判定是 canonical progress 的唯一写入者', () =
           kind: 'search' as const, gapId: 'd1', query: 'definition again', queryLanguage: 'en', rationale: '重搜。',
         }],
       });
-    const { deps, callCount } = await setup({
+    const { deps } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge },
       bookResultsByQuery: {
@@ -2139,7 +1534,6 @@ describe('阶段3 · Gate 判定是 canonical progress 的唯一写入者', () =
     });
 
     expect(judge).toHaveBeenCalledTimes(2);
-    expect(callCount()).toBe(0);
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
     const knownAliases = await registryStore.knownAliasOrdinals(SESSION_ID);
     const progress = deriveResearchProgress(transcript, knownAliases);
@@ -2156,22 +1550,25 @@ describe('阶段3 · Gate 判定是 canonical progress 的唯一写入者', () =
   });
 
   it('逐 gap 尝试上限判死剩余缺口 → 强制收口走 partial 出口，closureReason 落库', async () => {
-    const { deps, capturedCalls } = await setup({
-      scripts: [
-        { toolCalls: [{ id: 'tu-2', name: 'search_books', args: { query: 'q2', gapId: SEED_GAP_ID, targetRefs: [] } }] },
-        { toolCalls: [{ id: 'tu-3', name: 'search_books', args: { query: 'q3', gapId: SEED_GAP_ID, targetRefs: [] } }] },
-        {
-          toolCalls: [{
-            id: 'tu-submit', name: 'submit_answer',
-            args: {
-              coverage: 'partial',
-              answerDraft: '要点 [[cite:src_1]]',
-              limitations: [`${SEED_GAP_ID} 反复检索仍未取到证据`],
-            },
-          }],
-        },
-      ],
-      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')], q3: [bookHit('c3')] },
+    // 判官一直判不足并给同一个 gap 换新 query：取证轮数逐轮累加，最终触到逐 gap 尝试上限。
+    const nextQueries = ['q2', 'q3', 'q4', 'q5'];
+    let round = 0;
+    const judge = vi.fn(async () => ({
+      verdict: 'insufficient' as const,
+      decisionReason: '仍未覆盖。',
+      dimensions: [{ id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '缺。' }],
+      nextAcquisitions: [{
+        kind: 'search' as const, gapId: SEED_GAP_ID,
+        query: nextQueries[Math.min(round++, nextQueries.length - 1)],
+        queryLanguage: 'zh' as const, rationale: '换说法再查。',
+      }],
+    }));
+    const { deps } = await setup({
+      sufficiencyGate: { judge },
+      bookResultsByQuery: {
+        q1: [bookHit('c1')], q2: [bookHit('c2')], q3: [bookHit('c3')],
+        q4: [bookHit('c4')], q5: [bookHit('c5')],
+      },
     });
     const outcome = await createResearcherLoopService(deps).run({
       taskId: TASK_ID,
@@ -2183,132 +1580,17 @@ describe('阶段3 · Gate 判定是 canonical progress 的唯一写入者', () =
     });
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
-    // 第三个模型轮是收口轮：只剩 submit_answer
-    expect((capturedCalls[2].tools as Array<{ function: { name: string } }>).map(tool => tool.function.name))
-      .toEqual(['submit_answer']);
+
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.closureReason).toBe('gap_attempt_limit');
     expect(session?.terminationReason).toBe('forced_closure:gap_attempt_limit');
   });
 });
 
-describe('阶段4 · turn-level progress update', () => {
-  const twoGapEntrance = {
-    answerDimensions: [
-      { id: 'd1', label: '机制名称', necessity: 'required' as const, status: 'missing' as const, supportingAliases: [] },
-      { id: 'd2', label: '机制解释', necessity: 'required' as const, status: 'missing' as const, supportingAliases: [] },
-    ],
-    verdict: 'insufficient' as const,
-  };
-
-  it('update 与更新后仍开放 gap 的搜索同轮出现才成功；update 不占搜索预算', async () => {
-    const finalAssessment = {
-      answerDimensions: [
-        { ...twoGapEntrance.answerDimensions[0], status: 'supported' as const, supportingAliases: ['src_1'] },
-        { ...twoGapEntrance.answerDimensions[1], status: 'supported' as const, supportingAliases: ['src_2'] },
-      ],
-      verdict: 'sufficient_complete' as const,
-    };
-    const { deps } = await setup({
-      scripts: [
-        { toolCalls: [
-          { id: 'tu-update', name: 'update_research_progress', args: {
-            patches: [{ dimensionId: 'd1', supportingAliases: ['src_1'] }],
-          } },
-          { id: 'tu-search', name: 'search_books', args: { query: 'q2', targetRefs: [], gapId: 'd2' } },
-        ] },
-        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: {
-          coverage: 'complete', answerDraft: '答案 [[cite:src_1,src_2]]', assessment: finalAssessment,
-        } }] },
-      ],
-      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
-    });
-    const svc = createResearcherLoopService(deps);
-    const outcome = await svc.run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({
-        initialAssessment: twoGapEntrance,
-        initialSearchCalls: [{
-          toolUseId: 'seed-1', tool: 'search_books',
-          input: { query: 'q1', gapId: 'd1', assessment: twoGapEntrance },
-        }],
-      }),
-      signal: new AbortController().signal,
-    });
-
-    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
-    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
-    const updateResult = transcript.find(entry => entry.kind === 'tool_result' && entry.toolUseId === 'tu-update');
-    expect(updateResult?.kind === 'tool_result' ? updateResult.isError : true).toBeFalsy();
-    const searchResult = transcript.find(entry => entry.kind === 'tool_result' && entry.toolUseId === 'tu-search');
-    expect(searchResult?.kind === 'tool_result' ? searchResult.isError : true).toBeFalsy();
-    const budget = await registryStore.deriveBudgetState(SESSION_ID);
-    expect(budget.spentSearchCalls).toBe(2);
-  });
-
-  it('progress-only 留有其他 required gap 时拒绝，不能白耗一轮更新清单', async () => {
-    const { deps } = await setup({
-      scripts: [
-        { toolCalls: [{ id: 'tu-update', name: 'update_research_progress', args: {
-          patches: [{ dimensionId: 'd1', supportingAliases: ['src_1'] }],
-        } }] },
-        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: {
-          coverage: 'partial', answerDraft: '现有证据 [[cite:src_1]]', limitations: ['机制解释未确认'],
-          assessment: twoGapEntrance,
-        } }] },
-      ],
-      bookResultsByQuery: { q1: [bookHit('c1')] },
-    });
-    await createResearcherLoopService(deps).run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({
-        initialAssessment: twoGapEntrance,
-        initialSearchCalls: [{
-          toolUseId: 'seed-1', tool: 'search_books',
-          input: { query: 'q1', gapId: 'd1', assessment: twoGapEntrance },
-        }],
-      }),
-      signal: new AbortController().signal,
-    });
-
-    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
-    expect(transcript.find(entry => entry.kind === 'tool_result' && entry.toolUseId === 'tu-update'))
-      .toMatchObject({ isError: true, errorCode: 'progress_search_required' });
-  });
-
-  it('progress-only 若会使全部 required supported 则拒绝，并要求直接 submit_answer', async () => {
-    const { deps } = await setup({
-      scripts: [
-        { toolCalls: [{ id: 'tu-update', name: 'update_research_progress', args: {
-          patches: [{ dimensionId: 'd1', supportingAliases: ['src_1'] }],
-        } }] },
-        { toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: {
-          coverage: 'partial', answerDraft: '现有证据 [[cite:src_1]]', limitations: ['测试拒绝后的终态'],
-          assessment: SEED_ASSESSMENT,
-        } }] },
-      ],
-      bookResultsByQuery: { q1: [bookHit('c1')] },
-    });
-    await createResearcherLoopService(deps).run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({
-        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
-      }),
-      signal: new AbortController().signal,
-    });
-
-    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
-    const updateResult = transcript.find(entry => entry.kind === 'tool_result' && entry.toolUseId === 'tu-update');
-    expect(updateResult).toMatchObject({ isError: true, errorCode: 'progress_submit_required' });
-    expect(updateResult?.kind === 'tool_result' ? updateResult.content : '')
-      .toContain('立即调用 submit_answer');
-  });
-});
-
-// ── 6. 三条恢复定位 ──────────────────────────────────────────────────────
+// [阶段 6 删除] describe「阶段4 · turn-level progress update」整块：update_research_progress
+//   自阶段 3 起就不在模型工具面，阶段 6 删除旧决策面后连产生路径都没有了。落地层
+//   （loopLand.landProgressUpdates）与归约器仍认得旧 transcript，由
+//   toolContract.stage1.test.ts 的「§3.12 第 5 条 · 旧 transcript 可恢复」保护。
 
 describe('resume · 三条恢复定位', () => {
   /**
@@ -2317,7 +1599,7 @@ describe('resume · 三条恢复定位', () => {
    * 判定照常参与，后续由 Policy 驱动收口，不再问 Researcher。
    */
   it('旧会话（transcript 已有 Researcher 轮）在新代码下恢复：证据保留，后续零 Researcher 调用', async () => {
-    const { deps, callCount, searchBooksCalls } = await setup({
+    const { deps, searchBooksCalls } = await setup({
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
     // 旧代码留下的会话与 transcript：Turn 0 入口清单 + Turn 1 由 Researcher 自主发起的检索
@@ -2354,8 +1636,6 @@ describe('resume · 三条恢复定位', () => {
       });
     }
     expect(await registryStore.citableCandidatesForSession(SESSION_ID)).toHaveLength(1);
-    const callsBeforeUpgrade = callCount();
-
     // 重启后的新代码：Gate 装配到位，同一会话续跑
     const judge = vi.fn(async () => ({
       verdict: 'sufficient' as const,
@@ -2379,32 +1659,31 @@ describe('resume · 三条恢复定位', () => {
     expect(judge).toHaveBeenCalledTimes(1);
     // 旧轮次的检索不重放；恢复之后没有任何新的 Researcher 调用
     expect(searchBooksCalls.map(call => call.query)).toEqual(['q1']);
-    expect(callCount()).toBe(callsBeforeUpgrade);
   });
 
-  it('(a) assistant 已持久化、工具未完成 → resume 不新调模型、只补执行', async () => {
-    const { deps, callCount } = await setup({
-      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] }],
+  it('(a) assistant 已持久化、工具未完成 → resume 只补执行未落地的调用', async () => {
+    const { deps } = await setup({
       bookResultsByQuery: { q2: [bookHit('c2')] },
     });
     await seedTurnZero(deps);
     await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
       kind: 'assistant', turnIndex: 1, ordinal: 0,
-      toolCalls: [{ toolUseId: 'tu-2', tool: 'search_books', input: { query: 'q2' } }],
+      toolCalls: [{
+        toolUseId: 'tu-2', tool: 'search_books',
+        input: { query: 'q2', gapId: SEED_GAP_ID, assessment: SEED_ASSESSMENT },
+      }],
     });
 
     const svc = createResearcherLoopService(deps);
     const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted' });
-    expect(callCount()).toBe(1);
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
     expect(transcript.some(e => e.kind === 'tool_result' && e.toolUseId === 'tu-2')).toBe(true);
   });
 
-  it('(b) 整轮结果已持久化 → resume 直接下一轮模型调用', async () => {
-    const { deps, callCount, events } = await setup({
-      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] }],
+  it('(b) 整轮结果已持久化 → resume 直接进入下一轮', async () => {
+    const { deps, events } = await setup({
     });
     await seedTurnZero(deps);
     await transcriptStore.upsertTranscriptEntry(SESSION_ID, {
@@ -2419,25 +1698,25 @@ describe('resume · 三条恢复定位', () => {
     events.length = 0;
     const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
 
-    expect(outcome).toMatchObject({ kind: 'answer_submitted' });
-    expect(callCount()).toBe(1);
+    // 已完成的那一轮是空结果、登记簿无可引用候选 → 确定性收口为 blocked（阶段 6 之前是
+    // 「再问一次模型」）。本例的断言对象是「已完成轮次不重放」。
+    expect(outcome).toMatchObject({ kind: 'blocked' });
     // 已完成的第 1 轮不应再触发它的 tool_started/finished
     expect(events.some(e => e.type === 'research_tool_started')).toBe(false);
   });
 
   it('(c) answer_pending → resume 不调模型、直接返回 answer_submitted', async () => {
-    const { deps, callCount } = await setup({ scripts: [] });
+    const { deps } = await setup({ });
     await seedTurnZero(deps, [{ toolUseId: 'tu-submit', tool: 'submit_answer', input: { coverage: 'complete', answerDraft: '已完成' } }]);
 
     const svc = createResearcherLoopService(deps);
     const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete', answerDraft: '已完成' });
-    expect(callCount()).toBe(0);
   });
 
   it('(c) BEV-378 P0：answer_pending → resume 必须把 citationQuotes 一并重建', async () => {
-    const { deps } = await setup({ scripts: [] });
+    const { deps } = await setup({ });
     const citationQuotes = [{ alias: 'src_1', quote: '这是候选材料里真实存在的一段原文，用于逐字引文验真' }];
     await seedTurnZero(deps, [{
       toolUseId: 'tu-submit',
@@ -2456,42 +1735,37 @@ describe('resume · 三条恢复定位', () => {
 
 // ── 7. 幂等重放 ──────────────────────────────────────────────────────────
 
-describe('resume · 幂等重放', () => {
-  it('completed 的 researcher operation 重放不调模型，不产生重复 transcript 行', async () => {
-    const { deps, repository, callCount } = await setup({ scripts: [] });
-    await seedTurnZero(deps);
+// [阶段 6 删除] describe「resume · 幂等重放」整块（用例全部随旧 Researcher 决策面删除）：
+// [阶段 6 删除]「completed 的 researcher operation 重放不调模型，…」：`researcher:<session>:<turn>` operation 随模型调用面删除；判官 operation 的幂等重放见 crashMatrix.test.ts。
 
-    const now = new Date().toISOString();
-    const operationId = `researcher:${SESSION_ID}:1`;
-    await repository.claimOperation({
-      schemaVersion: 1, operationId, idempotencyKey: operationId, taskId: TASK_ID,
-      runId: `run-${TASK_ID}`, phase: 'research', status: 'running', attempt: 0, updatedAt: now,
-    }, true);
-    await repository.completeOperation(operationId, {
-      toolCalls: [{ toolUseId: 'tu-submit', tool: 'submit_answer', input: {
-        coverage: 'partial', answerDraft: 'cached', limitations: ['恢复测试不声明完整覆盖'],
-      } }],
-    }, now);
-
-    const svc = createResearcherLoopService(deps);
-    const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
-
-    expect(outcome).toMatchObject({ kind: 'answer_submitted', answerDraft: 'cached' });
-    expect(callCount()).toBe(0);
-
-    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
-    const turn1Assistant = transcript.filter(e => e.kind === 'assistant' && e.turnIndex === 1);
-    expect(turn1Assistant).toHaveLength(1);
-  });
-});
 
 // ── 8. 事件 ──────────────────────────────────────────────────────────────
 
 describe('事件', () => {
   it('完整跑一遍：事件序列覆盖全点位，且不含内部 ID 前缀', async () => {
+    // 先判不足（驱动出一轮真正的取证）再判足收口，事件点位才齐。
+    let judged = 0;
+    const judge = vi.fn(async () => (judged++ === 0
+      ? {
+          verdict: 'insufficient' as const,
+          decisionReason: '还缺正文。',
+          dimensions: [{ id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '缺。' }],
+          nextAcquisitions: [{
+            kind: 'search' as const, gapId: SEED_GAP_ID, query: 'q2',
+            queryLanguage: 'zh' as const, rationale: '补一条。',
+          }],
+        }
+      : {
+          verdict: 'sufficient' as const,
+          decisionReason: '已覆盖。',
+          dimensions: [{
+            id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '命中。',
+          }],
+          nextAcquisitions: [],
+        }));
     const { deps, events } = await setup({
-      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] }],
-      bookResultsByQuery: { q1: [bookHit('c1')] },
+      sufficiencyGate: { judge },
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
     });
     const svc = createResearcherLoopService(deps);
     await svc.run({
@@ -2515,7 +1789,6 @@ describe('事件', () => {
 
   it('resume 不重发已完成部分的事件（只为新处理的调用发 tool_started）', async () => {
     const { deps, events } = await setup({
-      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x' } }] }],
       bookResultsByQuery: { qa: [bookHit('ca')], qb: [bookHit('cb')] },
     });
     await registryStore.createResearchSessionV2({
@@ -2546,19 +1819,15 @@ describe('事件', () => {
 // ── 9. 取消 ──────────────────────────────────────────────────────────────
 
 describe('取消', () => {
-  it('多轮中途 abort → session cancelled、outcome cancelled、已扣预算不回退', async () => {
+  it('中途 abort（判官调用在途）→ session cancelled、outcome cancelled、已扣预算不回退', async () => {
     const controller = new AbortController();
-    let guardCalls = 0;
-    const guard: LoopGuard = {
-      check: () => {
-        guardCalls += 1;
-        if (guardCalls === 1) controller.abort();
-        return 'continue';
-      },
-    };
+    // 阶段 6：一轮里唯一的模型调用是判官。中止发生在它在途时，研究环按取消收敛。
+    const judge = vi.fn(async () => {
+      controller.abort();
+      throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    });
     const { deps } = await setup({
-      guard,
-      scripts: [{ toolCalls: [{ id: 'tu-2', name: 'search_books', args: { query: 'q2' } }] }],
+      sufficiencyGate: { judge },
       bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
     });
     const svc = createResearcherLoopService(deps);
@@ -2571,12 +1840,13 @@ describe('取消', () => {
     expect(outcome).toMatchObject({ kind: 'cancelled', researchSessionId: SESSION_ID });
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.status).toBe('cancelled');
+    // 种子轮那次检索已经真实花掉，取消不回退预算
     const budget = await registryStore.deriveBudgetState(SESSION_ID);
-    expect(budget.spentSearchCalls).toBe(2);
+    expect(budget.spentSearchCalls).toBe(1);
   });
 
   it('cancel() 幂等：对已 cancelled 会话再调不报错、状态不变', async () => {
-    const { deps } = await setup({ scripts: [] });
+    const { deps } = await setup({ });
     await seedTurnZero(deps);
     await registryStore.setSessionStatusV2(SESSION_ID, 'cancelled');
 
@@ -2587,7 +1857,7 @@ describe('取消', () => {
   });
 
   it('answer_pending 后 cancel() → cancelled', async () => {
-    const { deps } = await setup({ scripts: [] });
+    const { deps } = await setup({ });
     await seedTurnZero(deps, [{ toolUseId: 'tu-submit', tool: 'submit_answer', input: { coverage: 'complete', answerDraft: 'x' } }]);
     const before = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(before?.status).toBe('answer_pending');
@@ -2636,99 +1906,19 @@ describe('assembleMessages · 前缀稳定性', () => {
 // ── 11. BEV-386：动作空间坍缩 + turn 0 直读收口 ────────────────────────────
 
 describe('run · 动作空间坍缩（层 1 + 层 3 共用同一次检测）', () => {
-  it('book_only 单书全文直读：首个模型轮就已经是 submit-only 收口轮，closureReason=sources_exhausted 落库', async () => {
-    const { deps, capturedCalls, callCount } = await setup({
-      scripts: [{
-        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: '核心论点 [[cite:src_1]]' } }],
-      }],
-      bookResultsByQuery: { q1: [directReadBookHit('c1')] },
-    });
-    const svc = createResearcherLoopService(deps);
-    const outcome = await svc.run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({
-        sourceConstraint: { mode: 'book_only' },
-        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
-      }),
-      signal: new AbortController().signal,
-    });
+  // [阶段 6 删除]「book_only 单书全文直读：首个模型轮就已经是 submit-only 收…」：断言对象是模型收到的工具面；坍缩后的收口语义由下面的 resume 用例与 loopGuard.test.ts 覆盖。
 
-    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
-    // 第一次真正的模型调用（turn 0 seed 轮之后）就已经收窄到只剩 submit_answer——
-    // 不需要先经历一轮全拒才收口，这就是层 3「turn 0 全 directRead → 首个模型轮即
-    // submit-only」的观测口径：由层 1 的坍缩检测在 mainLoop 第一次迭代天然覆盖。
-    const names = (capturedCalls[0].tools as Array<{ function: { name: string } }>).map(t => t.function.name);
-    expect(names).toEqual(['submit_answer']);
-    expect(capturedCalls[0].toolChoice).toEqual({ type: 'function', function: { name: 'submit_answer' } });
-    expect(callCount()).toBe(1);
+  // [阶段 6 删除]「sources_exhausted 专属措辞：不再说"预算已耗尽"，改说来源已完…」：收口措辞写在旧 submit_answer 工具 description 上，随工具面删除（静态措辞由 toolDefinitions.test.ts 冻结）。
 
-    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
-    expect(session?.closureReason).toBe('sources_exhausted');
-    expect(session?.terminationReason).toBe('forced_closure:sources_exhausted');
-  });
-
-  it('sources_exhausted 专属措辞：不再说"预算已耗尽"，改说来源已完整读取', async () => {
-    const { deps, capturedCalls } = await setup({
-      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'complete', answerDraft: 'x [[cite:src_1]]' } }] }],
-      bookResultsByQuery: { q1: [directReadBookHit('c1')] },
-    });
-    await createResearcherLoopService(deps).run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({
-        sourceConstraint: { mode: 'book_only' },
-        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
-      }),
-      signal: new AbortController().signal,
-    });
-
-    const description = (capturedCalls[0].tools as Array<{ function: { description: string } }>)[0].function.description;
-    expect(description).toContain('来源已完整读取');
-    expect(description).not.toContain('检索预算已耗尽');
-  });
-
-  it('模型不服从（forced 轮仍发 search_books）→ 不再经历多轮全拒，1 次拒绝后即系统代提交收口', async () => {
-    const { deps, capturedCalls, callCount } = await setup({
-      scripts: [{ toolCalls: [{ id: 'tu-bad-search', name: 'search_books', args: { query: '换个问法再搜一次' } }] }],
-      bookResultsByQuery: { q1: [directReadBookHit('c1')] },
-    });
-    const svc = createResearcherLoopService(deps);
-    const outcome = await svc.run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({
-        sourceConstraint: { mode: 'book_only' },
-        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
-      }),
-      signal: new AbortController().signal,
-    });
-
-    const names = (capturedCalls[0].tools as Array<{ function: { name: string } }>).map(t => t.function.name);
-    expect(names).toEqual(['submit_answer']);
-    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
-    const rejected = transcript.find(e => e.kind === 'tool_result' && e.toolUseId === 'tu-bad-search');
-    expect(rejected).toMatchObject({ errorCode: 'research_closure_only', isError: true });
-    // P0-1 既有升级机制：本轮判定 forced 后收口失败即升级系统代提交，不再多问模型
-    expect(callCount()).toBe(1);
-    expect(outcome.kind).toBe('answer_submitted');
-
-    const session = await registryStore.loadResearchSessionV2(SESSION_ID);
-    expect(session?.closureReason).toBe('sources_exhausted');
-  });
+  // [阶段 6 删除]「模型不服从（forced 轮仍发 search_books）→ 不再经历多轮全拒…」：同「模型在首次 forced 轮仍调用非 submit_answer 工具」。
 
   it('多目标部分直读（一书全文一书检索）→ 不触发坍缩，走常规循环', async () => {
     const resources: ResourceDescriptor[] = [
       { ref: 'book:b1', label: '《活着》', kind: 'book' as const, availability: 'available' as const },
       { ref: 'book:b2', label: '《许三观卖血记》', kind: 'book' as const, availability: 'available' as const },
     ];
-    const { deps, capturedCalls } = await setup({
+    const { deps } = await setup({
       resources,
-      scripts: [{
-        toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: {
-          coverage: 'partial', answerDraft: 'x [[cite:src_1]]', limitations: ['另一目标仍需更多证据'],
-        } }],
-      }],
       bookResultsByQuery: {
         q1: [directReadBookHit('c1')],
         q2: [bookHit('c2', { bookRef: 'book:b2', bookTitle: '《许三观卖血记》' })],
@@ -2753,10 +1943,7 @@ describe('run · 动作空间坍缩（层 1 + 层 3 共用同一次检测）', (
     });
 
     expect(outcome.kind).toBe('answer_submitted');
-    // 未坍缩：第一次真正的模型调用仍拿到全量研究工具集，toolChoice 仍是 'required'
-    const names = (capturedCalls[0].tools as Array<{ function: { name: string } }>).map(t => t.function.name);
-    expect(names).toContain('search_books');
-    expect(capturedCalls[0].toolChoice).toBe('required');
+    // 未坍缩：会话没有落 sources_exhausted 收口标记，研究照常按常规循环推进
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.closureReason).toBeUndefined();
   });
@@ -2765,8 +1952,7 @@ describe('run · 动作空间坍缩（层 1 + 层 3 共用同一次检测）', (
     // 证据边界收口修复后：持久化 forced 标记在 mainLoop 生效（alreadyForced），resume 拒完
     // pending 即构成一个全拒收口失败轮，P0-1 升级链立即触发系统代提交——不再多烧一次模型
     // 调用（此前 callCount===1 的预期依赖"mainLoop 丢失持久化标记"这一 bug）。
-    const { deps, callCount, searchBooksCalls } = await setup({
-      scripts: [{ toolCalls: [{ id: 'tu-submit', name: 'submit_answer', args: { coverage: 'partial', answerDraft: 'x', limitations: ['缺A'] } }] }],
+    const { deps, searchBooksCalls } = await setup({
       bookResultsByQuery: { q2: [bookHit('c2')] },
     });
     await seedTurnZero(deps);
@@ -2785,7 +1971,6 @@ describe('run · 动作空间坍缩（层 1 + 层 3 共用同一次检测）', (
     expect(transcript.find(e => e.kind === 'tool_result' && e.toolUseId === 'tu-2'))
       .toMatchObject({ errorCode: 'research_closure_only', isError: true });
     expect(searchBooksCalls).toEqual([]);
-    expect(callCount()).toBe(0);
     const session = await registryStore.loadResearchSessionV2(SESSION_ID);
     expect(session?.closureReason).toBe('sources_exhausted');
     expect(session?.submissionOrigin).toBe('system_fallback');
@@ -2843,87 +2028,13 @@ describe('inferSubmissionOriginFromTranscript（老会话保守兼容兜底，P0
 // submissionOrigin=谁调的 submit_answer；packageTrigger=退出矩阵的行号；
 // evidenceAliases=canonical progress 的 supportingAliases 并集。
 describe('ResearchOutcome 组装', () => {
-  it('模型自主判足提交 → legacy_researcher + gate_sufficient，evidenceAliases 取 canonical 支持别名', async () => {
-    const { deps } = await setup({
-      scripts: [{
-        toolCalls: [{
-          id: 'tu-submit', name: 'submit_answer',
-          args: {
-            coverage: 'complete',
-            answerDraft: '答案 [[cite:src_1]]',
-            assessment: DEFAULT_COMPLETE_ASSESSMENT,
-            citationQuotes: [{ alias: 'src_1', quote: 'book 原文片段-c1' }],
-          },
-        }],
-      }],
-      bookResultsByQuery: { q1: [bookHit('c1')] },
-    });
-    const outcome = await createResearcherLoopService(deps).run({
-      taskId: TASK_ID, conversationId: CONVERSATION_ID,
-      decision: investigateDecision({
-        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
-      }),
-      signal: new AbortController().signal,
-    });
+  // [阶段 6 删除]「模型自主判足提交 → legacy_researcher + gate_suff…」：legacy_researcher 出口只可能来自历史会话，其 outcome 重建由下面的「恢复路径」用例覆盖。
 
-    if (outcome.kind !== 'answer_submitted') throw new Error(`预期 answer_submitted，实得 ${outcome.kind}`);
-    expect(outcome.researchOutcome).toMatchObject({
-      status: 'complete',
-      submissionOrigin: 'legacy_researcher',
-      packageTrigger: 'gate_sufficient',
-      limitations: [],
-    });
-    expect(outcome.researchOutcome?.evidenceAliases).toEqual(['src_1']);
-  });
-
-  it('guard 强制收口轮的模型提交 → legacy_researcher + guard_limit，limitations 原样带出', async () => {
-    let guardCalls = 0;
-    const guard: LoopGuard = {
-      check: () => { guardCalls += 1; return guardCalls >= 1 ? { forceClosure: { dimension: 'max_turns' } } : 'continue'; },
-    };
-    const { deps } = await setup({
-      guard,
-      scripts: [{
-        toolCalls: [{
-          id: 'tu-submit', name: 'submit_answer',
-          args: {
-            coverage: 'partial',
-            answerDraft: 'x [[cite:src_1]]',
-            limitations: ['d1 尚未获得完整支持'],
-          },
-        }],
-      }],
-      bookResultsByQuery: { q1: [bookHit('c1')] },
-    });
-    const outcome = await createResearcherLoopService(deps).run({
-      taskId: TASK_ID, conversationId: CONVERSATION_ID,
-      decision: investigateDecision({
-        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
-      }),
-      signal: new AbortController().signal,
-    });
-
-    if (outcome.kind !== 'answer_submitted') throw new Error(`预期 answer_submitted，实得 ${outcome.kind}`);
-    expect(outcome.researchOutcome).toMatchObject({
-      status: 'partial',
-      submissionOrigin: 'legacy_researcher',
-      packageTrigger: 'guard_limit',
-      limitations: ['d1 尚未获得完整支持'],
-    });
-  });
+  // [阶段 6 删除]「guard 强制收口轮的模型提交 → legacy_researcher + g…」：同上。
 
   it('恢复路径（answer_pending 会话 resume）重建同一份 outcome：closureReason 决定 packageTrigger', async () => {
     const { deps } = await setup({
-      scripts: [{
-        toolCalls: [{
-          id: 'tu-submit', name: 'submit_answer',
-          args: {
-            coverage: 'complete',
-            answerDraft: '答案 [[cite:src_1]]',
-            assessment: DEFAULT_COMPLETE_ASSESSMENT,
-          },
-        }],
-      }],
+      sufficiencyGate: { judge: sufficientJudge() },
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
     const svc = createResearcherLoopService(deps);
@@ -2943,8 +2054,8 @@ describe('ResearchOutcome 组装', () => {
     if (resumed.kind !== 'answer_submitted') throw new Error(`预期 answer_submitted，实得 ${resumed.kind}`);
     expect(resumed.researchOutcome).toMatchObject({
       status: 'complete',
-      submissionOrigin: 'legacy_researcher',
-      // 模型自判 sufficient_* → 会话 closureReason=semantic_sufficient → gate_sufficient
+      submissionOrigin: 'evidence_agent',
+      // 判官判足 → 会话 closureReason=semantic_sufficient → gate_sufficient
       packageTrigger: 'gate_sufficient',
     });
   });
@@ -3018,10 +2129,9 @@ describe('run · coverage 复合 Gate', () => {
     const judge = vi.fn(async (input: { candidates: Array<{ alias: string; contentKind: string }> }) =>
       sufficientFor(input));
     const searchCalls: Array<{ query: string; targetRefs?: string[] }> = [];
-    const { deps, callCount } = await setup({
+    const { deps } = await setup({
       sufficiencyGate: { judge },
       coverageStructure: async () => twoChapterStructure,
-      scripts: [],
     });
     coverageSearchStub(deps, searchCalls);
 
@@ -3033,8 +2143,6 @@ describe('run · coverage 复合 Gate', () => {
     });
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
-    // 零 Researcher 调用：整条链只有 Gate 一个模型调用面。
-    expect(callCount()).toBe(0);
     // turn 0 是 bootstrap（空 query），turn 1 是两个未覆盖单元的确定性遍历检索。
     expect(searchCalls).toEqual([
       { query: '', targetRefs: ['book:b1'] },
@@ -3058,7 +2166,6 @@ describe('run · coverage 复合 Gate', () => {
     const { deps } = await setup({
       sufficiencyGate: { judge },
       coverageStructure: async () => twoChapterStructure,
-      scripts: [],
     });
     coverageSearchStub(deps, searchCalls);
     await createResearcherLoopService(deps).run({
@@ -3084,7 +2191,6 @@ describe('run · coverage 复合 Gate', () => {
     const { deps } = await setup({
       sufficiencyGate: { judge },
       coverageStructure: async () => twoChapterStructure,
-      scripts: [],
     });
     // bootstrap 只覆盖 c1（模拟骨架截断 / 降级取样），c2 恒无候选 → 政策不通过
     deps.toolExecutor.searchBooks = async input => {
@@ -3114,7 +2220,6 @@ describe('run · coverage 复合 Gate', () => {
     const { deps } = await setup({
       sufficiencyGate: { judge },
       coverageStructure: async () => twoChapterStructure,
-      scripts: [],
     });
     coverageSearchStub(deps, searchCalls);
     const svc = createResearcherLoopService(deps);

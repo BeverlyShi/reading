@@ -25,7 +25,6 @@ import type {
   TaskContract,
   TranscriptEntry,
 } from './protocol';
-import type { ChatOptions, ChatResult, LlmMessage } from '../llm/types';
 import type { ResearcherLoopService } from './research/loopDriver';
 import type { ReviewV2Input } from './answer/reviewPayloadV2';
 import type { RepairV2Input } from './answer/repairServiceV2';
@@ -82,29 +81,9 @@ export interface ProbeService {
   probe(input: ProbeInput): Promise<ProbeDecision>;
 }
 
-/**
- * BEV-372：Researcher Loop 驱动器的模型调用端口。与 ProbeCompletion/PlannerCompletion
- * 同款取舍（research/probeService.ts、research/plannerService.ts）——业务只声明
- * messages/tools/toolChoice，服务商/任务名映射由 research/researcherCall.ts 的默认实现处理。
- */
-export interface ResearcherCallInput {
-  messages: LlmMessage[];
-  tools: object[];
-  toolChoice?: ChatOptions['toolChoice'];
-  signal: AbortSignal;
-  /** BEV-368：研究会话 id，供 withLlmTrace 的 context 全文增量落盘按流去重（无则退化为全量落盘） */
-  researchSessionId?: string;
-  /**
-   * 延迟优化第三轮：调用方（loopDriver.ts）覆盖默认 maxTokens——强制收口轮传更小的值
-   * （见 research/researcherCall.ts FORCED_CLOSURE_MAX_TOKENS）。缺省时默认实现走
-   * RESEARCHER_CALL_MAX_TOKENS。
-   */
-  maxTokens?: number;
-}
-
-export interface ResearcherCallService {
-  call(input: ResearcherCallInput): Promise<ChatResult>;
-}
+// [阶段 6 删除] ResearcherCallInput / ResearcherCallService（BEV-372 的旧 Researcher 模型调用
+//   端口）随旧决策面一并删除——研究环由 Evidence Decision Policy + Runtime 直驱，不再有
+//   「把整轮交给模型自己决定」的调用面（见 research/loopDriver.ts 头注释）。
 
 // [BEV-375 停用] PlannerService.plan(input: PlannerInput): Promise<ResearchPlan> 与
 //   SupervisorService（BEV-363 停用记录见上一版本）随研究环 v1 固定阶段链一并删除——

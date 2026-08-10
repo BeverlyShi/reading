@@ -17,10 +17,9 @@ import type { AgentEventSink } from './services';
 import {
   setTraceBaseCorrelation,
   sinkAgentRuntimeEvent, sinkAnswerFinalize, sinkAnswerGateIO, sinkAnswerRepairIO, sinkAnswerReviewIO,
-  sinkProbeIO, sinkResearcherDelivery, sinkResearchPromptBudget, sinkResearchToolGate, sinkResearchTranscript,
+  sinkProbeIO, sinkResearcherDelivery, sinkResearchToolGate, sinkResearchTranscript,
   sinkSufficiencyGateIO, sinkSufficiencyGateSkipped,
   sinkSummaryMaintenance, sinkTurnStart,
-  traceRecordingEnabled,
   type SufficiencyGateTraceInfo,
   withSummaryTraceCorrelation,
 } from '../aiChatTraceSink';
@@ -244,43 +243,10 @@ export function traceV2ResearcherDelivery(
   void sinkResearcherDelivery(researchSessionId, turnIndex, info);
 }
 
-/**
- * C1-c：研究环单轮 prompt 的分区估算打点。总量由 withLlmTrace 的 prompt_estimate 覆盖，
- * 这里补「涨的是哪一段」——研究环每轮重放全量 transcript，总量涨得快是必然，只有
- * system / contract / transcript 三分区能区分「系统提示词写胖了」和「历史攒太多了」。
- * 分区按消息位置切（assembleMessages 恒定产出 [system, contract, ...transcript]）。
- */
-export interface ResearchPromptBudgetTraceInfo {
-  totalTokens: number;
-  systemTokens: number;
-  contractTokens: number;
-  transcriptTokens: number;
-  messageCount: number;
-}
-
-/**
- * F12：分区估算的**前置**开关——算 info 要扫全量 messages（研究环每轮重放 ⇒ O(transcript²)），
- * 生产环境 console 与 sink 都关，这份扫描纯属白做。调用方（loopDriver）先问这里再算 info。
- * 口径 = traceV2ResearchPromptBudget 内部两个消费方的并集，两者任一开着都照常出数。
- */
-export function researchPromptBudgetTraceEnabled(): boolean {
-  return consoleEnabled() || traceRecordingEnabled();
-}
-
-export function traceV2ResearchPromptBudget(
-  researchSessionId: string,
-  turnIndex: number,
-  info: ResearchPromptBudgetTraceInfo,
-): void {
-  if (consoleEnabled()) {
-    console.log(
-      `[提示词预算] 第${turnIndex}轮 · 合计约 ${info.totalTokens} token`
-      + ` · system=${info.systemTokens} / contract=${info.contractTokens} / transcript=${info.transcriptTokens}`
-      + ` · 消息 ${info.messageCount} 条`,
-    );
-  }
-  void sinkResearchPromptBudget(researchSessionId, turnIndex, info);
-}
+// [阶段 6 删除] C1-c 的研究环单轮 prompt 分区估算打点（ResearchPromptBudgetTraceInfo /
+//   researchPromptBudgetTraceEnabled / traceV2ResearchPromptBudget）随旧 Researcher 决策面
+//   一并删除：分区口径建立在「每轮把全量 transcript 重放给 Researcher」之上，那条链路已经
+//   不存在。历史 NDJSON 里的 kind='research_prompt_budget' 仍可被评测平台读取。
 
 /** 严格协议校验后的 Evidence Sufficiency Gate 判定；不解析或推导模型原文。 */
 export function traceV2SufficiencyGate(

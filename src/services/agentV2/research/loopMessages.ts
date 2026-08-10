@@ -1,25 +1,23 @@
 /**
- * research/loopMessages.ts — Researcher Loop 消息组装 + 结果渲染（BEV-372）
+ * research/loopMessages.ts — 工具结果渲染（BEV-372）
  *
- * 纯函数，不查库：assembleMessages 只把「已冻结的 session.contract」与「已加载的 transcript」
- * 映射成 LlmMessage[]。这一点是硬性实现约束——DeepSeek 的 prompt cache 是服务端自动前缀缓存，
- * 没有显式断点 API，「cache 随轮次推进」只能靠「消息前缀逐字节稳定」达成：system prompt 固定、
- * 契约摘要固定、transcript 序列化确定、每轮只在尾部追加，绝不改写/重排已生成的历史消息。
- * __tests__/loopDriver.test.ts 的前缀稳定性用例直接断言这一点。
+ * renderSearchToolResult / renderStructuredRejection 是**生产**路径：tool_result 文本由它们
+ * 确定性渲染后落 transcript（loopLand.ts），Evidence Revision 与展示都以此为准。
+ *
+ * assembleMessages 则只剩 **dev-only** 消费方：阶段 6 删除旧 Researcher 决策面后，生产链路不
+ * 再把 transcript 组装成模型消息，只有 Prompt 实验台（services/__evals__/researchPromptLab.ts）
+ * 仍用它重放历史研究轮。保留原因与取舍见 research/researcherPrompt.ts 头注释。
  */
 
 import type { LlmMessage } from '../../llm/types';
 import type { ResearchSessionV2, SearchToolResult, TranscriptEntry } from '../protocol';
-import type { CanonicalProgressSnapshot } from './researchProgress';
 import { RESEARCHER_SYSTEM_PROMPT, buildContractSummary } from './researcherPrompt';
 
 /**
- * transcript → 模型可见消息序列。system + 冻结契约摘要 + 逐轮 assistant/tool 消息
+ * transcript → 模型可见消息序列。system + 冻结契约摘要 + 逐轮 assistant/tool 消息。
  *
- * systemPrompt 只为 Prompt 实验台（services/__evals__/researchPromptLab.ts）而开：生产链路
- * 一律走默认值 RESEARCHER_SYSTEM_PROMPT，不传参时行为与加这个参数之前逐字节一致——前缀稳定性
- * （见文件头注释）依赖的正是「同一会话每轮首条消息不变」，实验台是一次性单轮调用、不落库、
- * 不参与任何真实会话的缓存前缀，故不受影响。
+ * **dev-only**（见文件头注释）：唯一消费方是 Prompt 实验台。消息前缀逐字节稳定的老约束因此
+ * 只剩历史意义——实验台是一次性单轮调用、不落库、不参与任何真实会话的缓存前缀。
  */
 export function assembleMessages(
   session: ResearchSessionV2,
@@ -48,37 +46,9 @@ export function assembleMessages(
   return messages;
 }
 
-const PROGRESS_STATUS_LABELS: Record<CanonicalProgressSnapshot['dimensions'][number]['status'], string> = {
-  supported: '已支持',
-  missing: '仍缺',
-  blocked: '已判定取不到（不要再为它检索）',
-};
-
-/**
- * 阶段 3（方案 §3.5）：canonical progress 快照 → 模型可见的研究进度消息。
- *
- * 为什么必须有这条消息：canonical 状态的唯一写入者已经换成受校验的 Gate 判定，而那份判定
- * **不在**模型可见的 transcript 里（GateAssessmentRecord 是 Runtime 元信息，assembleMessages
- * 只渲染 text/toolCalls）。不给这条消息，代码会按 canonical 拒绝动作，模型却只能靠历史工具结果
- * 自己重建状态——方案原文点名禁止的那种分裂（§3.5 倒数第二段）。
- *
- * 位置：由调用方 push 在整段 transcript **之后**（同 Gate 判足时的 handoff 消息），前缀逐字节
- * 稳定性因此不受影响——每轮只在尾部追加，已生成的历史消息一个字不改。
- */
-export function buildCanonicalProgressMessage(snapshot: CanonicalProgressSnapshot): string {
-  const lines = ['研究进度（由系统依据受校验的证据判定维护，你不能修改它，只能据此决定下一步）：'];
-  for (const dimension of snapshot.dimensions) {
-    const aliases = dimension.supportingAliases.length > 0
-      ? `，支撑证据 ${dimension.supportingAliases.join('、')}`
-      : '';
-    lines.push(`- [${dimension.necessity}] ${dimension.id} ${dimension.label}：`
-      + `${PROGRESS_STATUS_LABELS[dimension.status]}${aliases}`);
-  }
-  lines.push(snapshot.openRequiredGapIds.length > 0
-    ? `仍开放的 required 缺口：${snapshot.openRequiredGapIds.join('、')}。检索的 gapId 只能取这些值。`
-    : '没有仍开放的 required 缺口：不要再检索，直接提交答案。');
-  return lines.join('\n');
-}
+// [阶段 6 删除] buildCanonicalProgressMessage（阶段 3 给 Researcher 喂 canonical 快照的那条
+//   user 消息）：唯一消费方是旧 Researcher 轮的消息组装，随旧决策面一并删除。Gate 与 Action
+//   Resolver 拿的是结构化 checkpoint / ActionResolverInput，不读这段文本。
 
 /**
  * SearchToolResult → tool_result 的模型可见文本。状态 + 候选列表（alias/source/origin/snippet）

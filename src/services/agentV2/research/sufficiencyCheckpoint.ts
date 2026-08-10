@@ -13,8 +13,8 @@
  *
  * WP-13（§五-阶段4 第 1-2 项）：映射实现下沉为 acquisitionCallsFor——Gate intent 与 Action
  * Resolver 建议共用同一套 gap/来源/预算/已消费校验，只有 origin 与 toolUseId 前缀不同。
- * 会话级的「Gate 是否适用」判据（sufficiencyGateApplicable）也从这里出，供 loopDriver 决定
- * 走 Policy 驱动的新通道还是旧 Researcher 通道。
+ * 会话级的「Gate 是否适用」判据（sufficiencyGateApplicable）也从这里出：阶段 6 起它只用于
+ * 决定本轮能不能问判官（史前会话没有已消解问题，判不了），不再有第二条通道可切。
  *
  * WP-10（方案 §3.6 / §五-阶段2 第 7-8 项）：合成动作一律带结构化 origin=gate_policy 与确定性
  * actionKey 落库（loopTypes.acquisitionToolCall），已消费的动作不再重放。
@@ -99,7 +99,7 @@ export interface SufficiencyCheckpoint {
   searchTemplatesByGap: Record<string, SearchTemplate>;
   /**
    * WP-13：契约派生的兜底检索模板（contractSearchTemplate）。Gate 常把意图指向一个**从未检索
-   * 过**的缺口，那个缺口没有历史模板——阶段 3 之前这类意图一律 fail-open 回 Researcher，切断
+   * 过**的缺口，那个缺口没有历史模板——阶段 3 之前这类意图一律 fail-open 交回模型，切断
    * 之后若仍判为不可映射，Resolver 就会变成常规轮的必经调用（与 §2.4「不参与常规轮次」相悖）。
    * 工具与范围本就由冻结契约唯一确定（与 loopDriver 合成首搜同一份派生），据此兜底仍是
    * 「唯一且安全」的确定性映射，不是模型判断。可选：WP-13 之前落库的 checkpoint 没有它。
@@ -347,7 +347,7 @@ export async function deriveSufficiencyCheckpoint(input: {
 
 /**
  * Gate 的取证意图 → 本轮由代码直接落地的工具调用（§3.6 的两条快速路径）。任何一条意图不能被
- * 唯一且安全地映射时，整批放弃（返回 undefined），由调用方 fail-open 回 Researcher 自主取证：
+ * 唯一且安全地映射时，整批放弃（返回 undefined），由调用方 fail-open 到 RESOLVE_NEXT_ACTION：
  * 半批执行会让「这一轮到底取了什么证」变得不可预测，也会把 Gate 的判断权和 Runtime 的执行权
  * 搅在一起。
  *
@@ -360,7 +360,7 @@ export async function deriveSufficiencyCheckpoint(input: {
  * WP-10 增补的第 4 条（§3.1 迁移优先级 6）：actionKey 已经出现在 consumedActionKeys 里的动作
  * 直接**剔除**（不是整批放弃）——同一 revision 的 assessment 会被反复复用（无新 revision 时
  * 幂等命中同一份 Gate 结论），不剔除就会把同一条 query 一轮一轮地重发。剔除后整批为空即返回
- * undefined，回 Researcher 自主取证。剔除而非整批放弃，是为了不误伤同批里尚未消费的动作
+ * undefined，交给 RESOLVE_NEXT_ACTION。剔除而非整批放弃，是为了不误伤同批里尚未消费的动作
  * （§五-阶段2 第 8 项：恢复同一个未消费 action，不重新生成也不跳过）。
  */
 export function acquisitionCallsFromGate(

@@ -425,6 +425,8 @@ export function deriveResearchProgress(
         progress = { answerDimensions: dimensions };
       }
 
+      // 阶段 6：Runtime 合成的检索动作不带 assessment（见 sufficiencyCheckpoint 的动作构造），
+      // 这条分支自此**只服务历史 transcript**——旧数据的读取兼容永久保留，不随决策面一起删。
       const proposal = parseEvidenceAssessment(call.input.assessment);
       if (proposal && !TRANSITION_REJECTION_CODES.has(result.errorCode ?? '')) {
         const transition = applyProgressProposal(progress, proposal, knownAliasOrdinals, entry.turnIndex);
