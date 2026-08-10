@@ -1,10 +1,15 @@
 /**
  * contextAnnotationService.ts — 上下文注释（Contextual Retrieval，BEV-377 第三步）
  *
- * 职责：为 paragraph_chunks 逐条生成 50~100 字的「定位上下文」（context_text）：
- * 说明该片段在本章的位置与讨论内容，并消解片段内的关键指代（"他""这个方案"具体指什么）。
- * 落库后三路索引（embedding/FTS/rerank，见 semanticSearchService / embeddingService）
- * 统一以 `context_text + text` 参与检索，展示/引用仍只用原 text（不动 UI 消费点）。
+ * 职责：为 paragraph_chunks 逐条生成约 50 词/字的「检索上下文」（context_text）：
+ * 用读者提问时会用到的词写出本章主题与该片段的具体主张，并消解片段内的每处指代
+ * （"这个方案""该协议"具体指什么）。落库后三路索引（embedding/FTS/rerank，见
+ * semanticSearchService / embeddingService）统一以 `context_text + text` 参与检索，
+ * 展示/引用仍只用原 text（不动 UI 消费点）。
+ *
+ * 定位：这段文本**纯为检索索引服务**，不再承担运行时导航职责——搜索工具侧
+ * context_note 的交付预算已清零（NOTE_TOTAL_BUDGET_CHARS = 0，见 agentV2/research/limits.ts），
+ * 它不会出现在模型眼前，因此 prompt 只按「能不能被问题的措辞召回」来写，不写给人读。
  *
  * 门控：由 ensureBookIndexed（导入/阅读器单书入口，分块完成后立即触发）与
  * ensureBooksIndexed（主题工作台批量入口，作补漏）共同触发；两处均不 await，
@@ -99,20 +104,25 @@ interface ChunkContextItem {
 /**
  * 组装某章的 system 消息：书名 + 章题 + 全文（>30000 字截断）+ 任务说明。同章逐字节一致。
  *
- * 开头格式为什么要钉死：原先只要求「开头以『本段出自《书名》…』定位」，章节怎么写全靠
- * 模型发挥。实测同一章内混用「第5章」与「第五章」（中段几章接近 50/50），引号样式也不
- * 统一。向量侧无所谓（bge-m3 认得二者等价），但 **FTS/BM25 是字面匹配**：用户问「第五章
- * 讲了什么」只能命中写中文数字的那一半，问「第5章」只命中另一半——章节定位这条检索通路
- * 的召回直接被砍半，正是本次改动要建立的能力。
+ * 任务说明按「为检索索引写一段约 50 词的上下文」来写：要求模型用读者提问会用到的措辞
+ * 点出本章主题与本片段的具体主张、消解片段内的每一处指代、保留原文的术语/人名/数字；
+ * 并明令禁止描述相邻片段、禁止叙述片段在章内的位置、禁止固定开场句式——固定开场（旧模板
+ * 钉死的「本段出自「X」，」）在同一本书内对每个 chunk 恒定重复，对检索没有区分度，只会
+ * 稀释真正有信息量的词。
  *
- * 现在 chapter_title 已从 TOC 补齐，是确定的字符串，故要求原样照抄：既消除歧义，又把
- * 真实章名文本（用户实际会搜的词，如 "Hormones"）确定性地写进三路索引。
- * 无章题时（PDF/文章无结构、EPUB 无 TOC）退回原来的宽松措辞，不强行编造章节标签。
+ * 章名为什么要求原样照抄：chapter_title 已从 TOC 补齐，是确定的字符串，而模型自由发挥时
+ * 同一章内会混用「第5章」与「第五章」（实测中段几章接近 50/50），引号样式也不统一。向量侧
+ * 无所谓（bge-m3 认得二者等价），但 **FTS/BM25 是字面匹配**：用户问「第五章讲了什么」只能
+ * 命中写中文数字的那一半，问「第5章」只命中另一半，章节定位这条检索通路的召回直接被砍半。
+ * 照抄既消除歧义，又把真实章名文本（用户实际会搜的词，如 "Hormones"）确定性地写进三路索引。
+ * 无章题时（PDF/文章无结构、EPUB 无 TOC）退回宽松措辞，让模型用自己的话概括本章主题，
+ * 不强行编造章节标签。
+ * 注意 opening 末句仍留着「其后接位置与内容说明」，与 task 里的「禁止叙述位置」字面矛盾，
+ * 但这是人工测评定稿的原文、实测输出行为正确，不要自作主张"修复"。
  *
- * C4：开头的「输出应该以什么开头」这条约束不再写书名——书名在同一本书内对每个 chunk
- * 恒定重复，检索侧没有区分度，纯粹是稀释章题/位置信息的底噪。system 消息本身的
- * 「以下是《书名》章节…」抬头仍保留书名（这是喂给模型的背景信息，不是要求模型复述的
- * 输出内容），只有 opening 约束（进 context_text、进三路索引的那部分）去掉书名。
+ * C4：要求模型写进输出的约束里一律不出现书名——书名在同一本书内对每个 chunk 恒定重复，
+ * 检索侧没有区分度，纯粹是稀释章题/内容信息的底噪。system 消息本身的「以下是《书名》章节…」
+ * 抬头仍保留书名（这是喂给模型的背景信息，不是要求模型复述的输出内容）。
  *
  * C3：language 跟 books.language 走——中文书维持原措辞，英文书整段改用英文（任务说明 +
  * 输出要求），避免"中文注释桥"成为跨语检索的隐性依赖（见文件头注释）。
@@ -130,18 +140,18 @@ function buildChapterSystemMessage(
 
   if (language === 'en') {
     const titleForDisplay = chapterTitle || 'Untitled chapter';
-    const task = `Your task: the user will give you a passage from the chapter above. In 50-100 English words, describe where this passage falls in the chapter and what it discusses, and resolve key references within the passage (e.g. what "he" or "this approach" refers to).`;
+    const task = `Write a retrieval context of about 50 words for the passage. It will be prepended to the passage in a search index, so write the words a reader's question would contain: (1) in one clause, name what this chapter of the book is about; (2) state what this specific passage claims or covers, resolving every pronoun or vague reference (e.g. "this pattern", "the protocol") to its explicit name; (3) keep the passage's own key terms, names, and numbers. Do not describe neighboring passages, do not mention the passage's position in the chapter, and do not use a fixed opening phrase. Answer only with the context.`;
     const opening = chapterTitle
-      ? `The response must begin exactly with: This passage is from "${chapterTitle}", \nThe chapter title must be copied verbatim - do not rewrite it (e.g. as "Chapter 5"), and do not translate, abbreviate, or omit it.\nFollow with a description of its position and content.`
-      : `Begin with "This passage..." to locate it.`;
+      ? `The chapter title must be copied verbatim - do not rewrite it (e.g. as "Chapter 5"), and do not translate, abbreviate, or omit it. Follow with a description of its position and content.`
+      : `No chapter title is available - name what the chapter is about in your own words instead of quoting a title.`;
     return `Below is the full text of the chapter "${titleForDisplay}" from "${bookTitle}":\n\n${text}\n\n${task}\n\n${opening}\nRespond in English. Output only the description text, with no prefix or suffix.`;
   }
 
   const titleForDisplay = chapterTitle || '未命名章节';
-  const task = `你的任务：用户会给出上述章节中的一个片段，请用 50-100 字说明该片段在本章中的位置与讨论内容，并消解片段内的关键指代（如"他""这个方案"具体指什么）。`;
+  const task = `你的任务：为用户给出的片段写一段约 50 字的检索上下文。它会被拼在片段前面进入检索索引，所以要写成读者提问时会用到的词：（1）用一个短句说明本书这一章讲的是什么；（2）说明这个片段具体主张或涉及什么，并把其中每一处代词或含糊指代（如"这个模式""该协议"）还原成明确的名称；（3）保留片段自身的关键术语、人名与数字。不要描述相邻片段，不要提片段在本章中的位置，不要使用固定的开场句式。只输出这段上下文。`;
   const opening = chapterTitle
-    ? `开头必须逐字写成：本段出自「${chapterTitle}」，\n章节名原样照抄，不得改写成「第五章」「第5章」「Chapter 5」等任何其他形式，不得翻译、缩写或省略。\n其后接位置与内容说明。`
-    : `开头以「本段…」定位。`;
+    ? `章节标题必须原样照抄，不得改写成「第五章」「第5章」「Chapter 5」等任何其他形式，不得翻译、缩写或省略。其后接位置与内容说明。`
+    : `本章没有标题，用自己的话说明本章讲的是什么，不要引用或编造章节名。`;
   return `以下是《${bookTitle}》章节「${titleForDisplay}」的全文：\n\n${text}\n\n${task}\n\n${opening}只输出说明文字，不要任何前后缀。`;
 }
 

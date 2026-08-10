@@ -45,6 +45,7 @@ import {
   type ToolExecutorDeps,
 } from '../research/toolExecutor';
 import { actionIdFor } from '../research/actionId';
+import { searchBooks } from '../research/tools/searchBooks';
 import { renderSearchToolResult } from '../research/loopMessages';
 import {
   MAX_BATCH_CONCURRENCY,
@@ -66,6 +67,7 @@ import {
   type SourceConstraint,
   type TaskContract,
 } from '../protocol';
+import type { ParagraphChunk } from '../../../types/mindmap';
 
 function makeDb() {
   const sqlite = new DatabaseSync(':memory:');
@@ -1711,10 +1713,11 @@ describe('executeSearchTurn · 单调用预算（B1-c）', () => {
     );
   });
 
-  it('snippet 吃满额度也挤不掉 contextText：保底席位保留，超限从末位候选清 snippet', async () => {
+  it('snippet 吃穿上限：contextText 先让干净，仍超限才从末位候选清 snippet', async () => {
     const session = await seedSession('rs-budget-2', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     contentRawMock.getContentRawText.mockResolvedValue('<p>' + '文'.repeat(5000) + '</p>');
-    // 5 × 2000 = 10000，稳超单调用上限（上限调大后 3 条已经不够吃穿）
+    // 5 × 2000 = 10000，光候选正文就吃穿单调用上限（真实检索给不出这种输入：
+    // SNIPPET_BUDGET_BY_RANK 的上界只有 6100，见 limits.ts 账本）
     const deps = makeDeps({
       bookResultsByQuery: {
         q1: ['c1', 'c2', 'c3', 'c4', 'c5'].map(longSnippetHit),
@@ -1726,16 +1729,10 @@ describe('executeSearchTurn · 单调用预算（B1-c）', () => {
       deps,
     );
 
-    // 候选的 snippet 吃穿单调用上限。旧行为把 contextText 整条删掉（交付层在常见命中密度下
-    // 等于不存在）；现在装配时点就给它留下保底席位，snippet 反过来让位。
-    const contextText = results[0].contextText;
-    expect(contextText).toBeDefined();
-    expect(contextText!.length).toBeGreaterThanOrEqual(200);
-    expect(contextText!.length).toBeLessThanOrEqual(800);
-    // 装不下整本 → 节选表头，且不能宣称「全文」
-    expect(contextText).toContain('正文节选');
-    expect(contextText).not.toContain('全文，供组织答案时理解上下文');
-    // 仍超限则从末位候选往前清 snippet：前排保住，末尾先清
+    // 让位优先级：候选正文 > contextText。正文已经超支，contextText 一个字符都拿不到——
+    // 装配阶段额度算出来就是 0，短书全文根本不成型（不白做一遍全书 IO）。
+    expect(results[0].contextText).toBeUndefined();
+    // 正文自身仍然超限，这才轮到从末位候选往前清 snippet：前排保住，末尾先清
     expect(results[0].candidates[0].snippet).toHaveLength(TRANSCRIPT_RESULT_MAX_CHARS);
     expect(results[0].candidates[4].snippet).toBe(''); // 末位先清
     expect(results[0].candidates[3].snippet).toBe('');
@@ -1779,7 +1776,7 @@ describe('executeSearchTurn · contextNote 交付预算（P0-3B，BEV-368 §8.4�
     const session = await seedSession('rs-note-budget-1', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     // 长书分支（content_raw 默认空串）+ 非 Tauri 环境 → 不产出 contextText，
     // 隔离出 note 与 snippet 的记账关系，不受交付层增强干扰。
-    const note = 'N'.repeat(NOTE_MAX_CHARS_PER_CANDIDATE); // 6 × 200 = 1200，撞满 NOTE_TOTAL_BUDGET_CHARS
+    const note = 'N'.repeat(NOTE_MAX_CHARS_PER_CANDIDATE); // 6 × 200 = 1200，全部让位给正文
     const rankBudgets = [1400, 1000, 1000, 900, 900, 900]; // 正文合计 6100
     const hits = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map(
       (id, rank) => ({ ...bookHit(id, { contextNote: note }), snippet: 'S'.repeat(rankBudgets[rank]) }),
@@ -1809,7 +1806,7 @@ describe('executeSearchTurn · contextNote 交付预算（P0-3B，BEV-368 §8.4�
   it('note 总量独立封顶 NOTE_TOTAL_BUDGET_CHARS，即便整体仍在单调用上限之内', async () => {
     const session = await seedSession('rs-note-budget-2', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
     const note = 'N'.repeat(NOTE_MAX_CHARS_PER_CANDIDATE);
-    // 7 条候选 × 200 = 1400 > NOTE_TOTAL_BUDGET_CHARS(1200)，但 snippet 很短，
+    // 7 条候选 × 200 = 1400 > NOTE_TOTAL_BUDGET_CHARS，但 snippet 很短，
     // snippetTotal + noteTotal + contextText 远低于 TRANSCRIPT_CALL_MAX_CHARS——
     // 验证 note 的独立上限不依赖"整体是否超支"才生效。
     const hits = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7'].map(
@@ -1841,13 +1838,15 @@ describe('executeSearchTurn · contextNote 交付预算（P0-3B，BEV-368 §8.4�
 
   it('崩溃恢复：重放结果的 contextNote 与首次交付逐字节一致', async () => {
     const session = await seedSession('rs-note-replay', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
-    const deps = makeDeps({
-      bookResultsByQuery: { q1: [bookHit('c1', { contextNote: 'This passage defines the core concept.' })] },
-    });
+    const note = 'This passage defines the core concept.';
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1', { contextNote: note })] } });
     const calls = [call('tu-1', 'search_books', { query: 'q1' }, 1)];
 
     const first = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
-    expect(first[0].candidates[0].contextNote).toBe('This passage defines the core concept.');
+    // NOTE_TOTAL_BUDGET_CHARS = 0：note 不再交付给模型，但登记簿原样保留（诊断/trace 用）。
+    expect(first[0].candidates[0].contextNote).toBeUndefined();
+    const record = await registryStore.candidateByResultId('rs-note-replay', 'res:book:b1:c1');
+    expect(record?.contextNote).toBe(note);
 
     // 模拟崩溃窗口重放：同一 session/turnIndex/calls 重跑，命中 buildTerminalReplayResult，
     // 不重新检索（见 deps.searchBooksMock 调用次数）。
@@ -1856,6 +1855,171 @@ describe('executeSearchTurn · contextNote 交付预算（P0-3B，BEV-368 §8.4�
     expect(replayed[0].candidates[0].contextNote).toBe(first[0].candidates[0].contextNote);
     expect(renderSearchToolResult(replayed[0])).toBe(renderSearchToolResult(first[0]));
     assertSearchToolResult(replayed[0]);
+  });
+});
+
+describe('executeSearchTurn · 结构邻接候选（RAG 可引用邻接扩展 P0/P1）', () => {
+  /** 锚点 6 条（名次预算 6100）+ 邻接 2 条（2 × 400）= 6900，账本上界见 limits.ts */
+  const ANCHOR_BUDGETS = [1400, 1000, 1000, 900, 900, 900];
+
+  function anchorHit(id: string, rank: number): NormalizedSearchResult {
+    return {
+      ...bookHit(id, { origin: 'search_anchor', contextNote: 'N'.repeat(NOTE_MAX_CHARS_PER_CANDIDATE) }),
+      snippet: 'S'.repeat(ANCHOR_BUDGETS[rank]),
+    };
+  }
+
+  function neighborHit(id: string): NormalizedSearchResult {
+    return {
+      ...bookHit(id, { origin: 'structural_neighbor', contextNote: 'N'.repeat(NOTE_MAX_CHARS_PER_CANDIDATE) }),
+      snippet: 'A'.repeat(400),
+    };
+  }
+
+  /** 6 锚点 + 2 邻接：searchBooks 层已经装配好的 8 候选 */
+  function eightCandidates(): NormalizedSearchResult[] {
+    return [
+      ...['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map(anchorHit),
+      ...['n1', 'n2'].map(neighborHit),
+    ];
+  }
+
+  it('8 候选：邻接块各拿到独立 alias，总可见字符不超上限，且没有空壳候选', async () => {
+    const session = await seedSession('rs-neighbor-1', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: eightCandidates() } });
+
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+
+    const candidates = results[0].candidates;
+    expect(candidates).toHaveLength(8);
+    expect(new Set(candidates.map(c => c.alias)).size).toBe(8);
+    expect(candidates.every(c => c.citable)).toBe(true);
+    // 硬性约束：已登记 alias 的候选一律带得出正文——没有"有别名没内容"的空壳
+    expect(candidates.every(c => c.snippet.length > 0)).toBe(true);
+    expect(candidates.map(c => c.snippet.length)).toEqual([...ANCHOR_BUDGETS, 400, 400]);
+    // NOTE_TOTAL_BUDGET_CHARS = 0：note 全清，这 1200 字符正是让给邻接正文的那一份
+    expect(candidates.every(c => c.contextNote === undefined)).toBe(true);
+    const visible = candidates.reduce(
+      (sum, c) => sum + c.snippet.length + (c.contextNote?.length ?? 0),
+      results[0].contextText?.length ?? 0,
+    );
+    expect(visible).toBeLessThanOrEqual(TRANSCRIPT_CALL_MAX_CHARS);
+  });
+
+  it('最坏情形：8 候选吃满 6900 + contextText 已成型 → 压 contextText，绝不清候选正文', async () => {
+    const session = await seedSession('rs-neighbor-budget-1', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    // 6900（锚点 6100 + 邻接 800）+ contextText 800 = 7700 > 7000。旧实现的
+    // CONTEXT_TEXT_FLOOR_CHARS=800 保底让 contextText 切不下去，于是转头清末位候选的
+    // snippet——被清的恰好是刚拿到 alias 的两条邻接候选（空壳）。
+    // contextText 用 coverageContext 制造：它不受装配阶段预算约束，是唯一能带着满额正文
+    // 一起走到 enforceCallBudget 的 contextText 来源（长书邻接正文在装配时点就被额度挡掉）。
+    const hits = eightCandidates();
+    hits[0] = { ...hits[0], coverageContext: '构'.repeat(800) };
+    const deps = makeDeps({ bookResultsByQuery: { q1: hits } });
+
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+
+    const candidates = results[0].candidates;
+    expect(candidates).toHaveLength(8);
+    // 候选正文一条不缺、一字不少——没有「有 alias 没内容」的空壳
+    expect(candidates.every(c => c.snippet.length > 0)).toBe(true);
+    expect(candidates.map(c => c.snippet.length)).toEqual([...ANCHOR_BUDGETS, 400, 400]);
+    // 让位的是 contextText：被压到候选正文之外的剩余额度（7000 - 6900 = 100）
+    expect(results[0].contextText).toHaveLength(TRANSCRIPT_CALL_MAX_CHARS - 6900);
+    const visible = candidates.reduce(
+      (sum, c) => sum + c.snippet.length + (c.contextNote?.length ?? 0),
+      results[0].contextText?.length ?? 0,
+    );
+    expect(visible).toBe(TRANSCRIPT_CALL_MAX_CHARS);
+  });
+
+  it('最坏情形：额度只剩零头时交付层上下文压根不装配（不白做一遍全书 IO）', async () => {
+    const session = await seedSession('rs-neighbor-budget-2', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    // 短书全文本可交付，但 8 条候选正文已占 6900，装配额度只剩 100（< 最小区块阈值）
+    contentRawMock.getContentRawText.mockResolvedValue('<p>' + '短书正文。'.repeat(100) + '</p>');
+    const deps = makeDeps({ bookResultsByQuery: { q1: eightCandidates() } });
+
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: 'q1' }, 1)] },
+      deps,
+    );
+
+    expect(results[0].contextText).toBeUndefined();
+    expect(results[0].candidates.every(c => c.snippet.length > 0)).toBe(true);
+    expect(results[0].candidates.map(c => c.snippet.length)).toEqual([...ANCHOR_BUDGETS, 400, 400]);
+  });
+
+  it('8 候选的终态重放与首跑渲染逐字节一致', async () => {
+    const session = await seedSession('rs-neighbor-2', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const deps = makeDeps({ bookResultsByQuery: { q1: eightCandidates() } });
+    const calls = [call('tu-1', 'search_books', { query: 'q1' }, 1)];
+
+    const first = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+    const replayed = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+
+    expect(deps.searchBooksMock).toHaveBeenCalledTimes(1); // 重放不重新检索
+    expect(replayed[0].candidates.map(c => c.alias)).toEqual(first[0].candidates.map(c => c.alias));
+    expect(renderSearchToolResult(replayed[0])).toBe(renderSearchToolResult(first[0]));
+    assertSearchToolResult(replayed[0]);
+  });
+
+  it('老 raw_result（book 无 origin 字段）重放不炸，行为与带 origin 时一致', async () => {
+    const session = await seedSession('rs-neighbor-3', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    // bookHit 默认不带 origin——正是 P0 之前落库的 raw_result 形状
+    const deps = makeDeps({ bookResultsByQuery: { q1: [bookHit('c1'), bookHit('c2')] } });
+    const calls = [call('tu-1', 'search_books', { query: 'q1' }, 1)];
+
+    const first = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+    const replayed = await executeSearchTurn({ session, turnIndex: 0, calls }, deps);
+
+    expect(first[0].candidates.map(c => c.alias)).toEqual(['src_1', 'src_2']);
+    expect(renderSearchToolResult(replayed[0])).toBe(renderSearchToolResult(first[0]));
+  });
+
+  it('分块边界（方案 §10.2）：命中 chunk11 → chunk10/chunk12 成为拥有各自 alias 的独立候选', async () => {
+    const session = await seedSession('rs-neighbor-4', { budgetLimits: { searchCalls: 10, pageReads: 5 } });
+    const texts: Record<string, string> = {
+      chunk10: 'Busy Brain 指前额叶持续过度激活的神经学状态。',
+      chunk11: '这种模式表现为一组彼此关联的日常症状。',
+      chunk12: '注意力涣散、焦虑升高、入睡困难，是最常见的三类表现。',
+    };
+    const chunkOf = (id: string): ParagraphChunk => ({
+      id, bookId: 'b1', chapterChunkId: 'cc1', text: texts[id], charCount: texts[id].length,
+      cfiStart: `epubcfi(/6/4!/${id})`, cfiEnd: null, seq: Number(id.slice(5)),
+      contextText: null, structGroupId: null,
+    });
+    const deps = makeDeps();
+    // 这条用例走**真实** searchBooks（含邻接扩展装配），只桩掉底层检索与邻接查库。
+    deps.searchBooks = input => searchBooks(input, {
+      searchSimilarChunks: async () => [{ chunk: chunkOf('chunk11'), score: 0.9, chapterTitle: '第一章' }],
+      fetchNeighborChunks: async anchorIds => new Map(anchorIds.map(id => [id, [
+        { chunk: chunkOf('chunk10'), score: 0, chapterTitle: '第一章' },
+        { chunk: chunkOf('chunk12'), score: 0, chapterTitle: '第一章' },
+      ]])),
+    });
+
+    const results = await executeSearchTurn(
+      { session, turnIndex: 0, calls: [call('tu-1', 'search_books', { query: '三类症状' }, 1)] },
+      deps,
+    );
+
+    const candidates = results[0].candidates;
+    expect(candidates.map(c => c.alias)).toEqual(['src_1', 'src_2', 'src_3']);
+    expect(candidates.map(c => c.snippet)).toEqual([texts.chunk11, texts.chunk10, texts.chunk12]);
+    expect(candidates.every(c => c.citable)).toBe(true);
+    // 三个 chunk 各自一条登记行，引文验真只能在自己的 chunk 原文里做
+    const stored = await Promise.all(['chunk11', 'chunk10', 'chunk12'].map(
+      id => registryStore.candidateByResultId('rs-neighbor-4', `res:book:b1:${id}`),
+    ));
+    expect(stored.map(record => (record?.sourceFacts as { chunkId?: string }).chunkId))
+      .toEqual(['chunk11', 'chunk10', 'chunk12']);
+    expect(new Set(stored.map(record => record?.candidateRef)).size).toBe(3);
   });
 });
 
@@ -1913,7 +2077,9 @@ describe('executeSearchTurn · researcher_delivery 打点（P1-3a）', () => {
       snippetTruncated: true,
       noteOriginalChars: 350,
       noteExcerptChars: 200,
-      noteDeliveredChars: 200,
+      // NOTE_TOTAL_BUDGET_CHARS = 0（RAG 邻接扩展 P0 预算重排）：登记的注释仍是 200，
+      // 但一个字符都不交付给模型——trace 保留两层长度差，正是为了让这件事看得见。
+      noteDeliveredChars: 0,
       noteTruncated: true,
     });
   });

@@ -124,12 +124,13 @@ describe('annotateBookChunks', () => {
     expect(systemMsg1).toBe(systemMsg2);
     expect(systemMsg1).toContain('测试书');
     expect(systemMsg1).toContain('第一章');
-    // 开头格式必须钉死为「原样照抄章名」：否则模型会在同一章内混用「第5章」/「第五章」，
+    // 章名必须要求「原样照抄」：否则模型会在同一章内混用「第5章」/「第五章」，
     // 而 BM25 是字面匹配，章节定位型提问的召回会被砍半（实测中段几章接近 50/50）。
-    // C4：开头约束不再写书名（书名在同书内恒定重复，对检索无区分度，是纯底噪）。
-    expect(systemMsg1).toContain('开头必须逐字写成：本段出自「第一章」，');
-    expect(systemMsg1).not.toContain('本段出自《测试书》「第一章」');
-    expect(systemMsg1).toContain('原样照抄');
+    // C4：写进输出的约束里不出现书名（书名在同书内恒定重复，对检索无区分度，是纯底噪）。
+    expect(systemMsg1).toContain('章节标题必须原样照抄');
+    expect(systemMsg1).not.toContain('本段出自');
+    // 固定开场句式已废除（同书恒定重复，稀释有信息量的词）
+    expect(systemMsg1).toContain('不要使用固定的开场句式');
 
     // user 消息各自为对应 chunk 原文
     expect(chatCompleteMock.mock.calls[0][1][1].content).toBe('第一段正文');
@@ -402,10 +403,10 @@ describe('annotateBookChunks', () => {
     await annotateBookChunks(BOOK_ID);
 
     const systemMsg = chatCompleteMock.mock.calls[0][1][0].content;
-    expect(systemMsg).toContain('开头以「本段…」定位。');
+    expect(systemMsg).toContain('本章没有标题，用自己的话说明本章讲的是什么');
     expect(systemMsg).not.toContain('原样照抄');
-    // 未命名章节只出现在"章节全文"抬头里，不进开头格式要求
-    expect(systemMsg).not.toContain('「未命名章节」，\n章节名原样照抄');
+    // 未命名章节只出现在"章节全文"抬头里，不进章名约束
+    expect(systemMsg).not.toContain('「未命名章节」必须原样照抄');
   });
 
   // ── C3/C4：语言跟书走 + 去掉书名 ─────────────────────────────────────────
@@ -423,11 +424,11 @@ describe('annotateBookChunks', () => {
 
     expect(result).toEqual({ ok: 1, fail: 0 });
     const systemMsg = chatCompleteMock.mock.calls[0][1][0].content;
-    expect(systemMsg).toContain('The response must begin exactly with: This passage is from "Chapter One", ');
+    expect(systemMsg).toContain('The chapter title must be copied verbatim');
     expect(systemMsg).not.toContain('本段出自');
-    // C4：开头约束（进 context_text 的那部分）不写书名——书名只出现在背景框架句
-    // 「from "书名"」里，不出现在要求模型逐字复述的 opening 约束里
-    expect(systemMsg).not.toContain('begin exactly with: This passage is from "Chapter One", 测试书');
+    // C4：写进输出的约束里不写书名——书名只出现在背景框架句「from "书名"」里
+    expect(systemMsg).not.toContain('Write a retrieval context of about 50 words for the passage from "测试书"');
+    expect(systemMsg).toContain('do not use a fixed opening phrase');
     expect(systemMsg).toContain('Respond in English');
     // 全英文：不应残留中文任务说明措辞
     expect(systemMsg).not.toContain('你的任务');
@@ -445,7 +446,7 @@ describe('annotateBookChunks', () => {
     await annotateBookChunks(BOOK_ID);
 
     const systemMsg = chatCompleteMock.mock.calls[0][1][0].content;
-    expect(systemMsg).toContain('Begin with "This passage..." to locate it.');
+    expect(systemMsg).toContain('No chapter title is available');
     expect(systemMsg).not.toContain('do not rewrite it');
   });
 
@@ -462,7 +463,7 @@ describe('annotateBookChunks', () => {
 
     expect(result).toEqual({ ok: 1, fail: 0 });
     const systemMsg = chatCompleteMock.mock.calls[0][1][0].content;
-    expect(systemMsg).toContain('开头必须逐字写成：本段出自「第一章」，');
+    expect(systemMsg).toContain('你的任务：为用户给出的片段写一段约 50 字的检索上下文');
   });
 
   it('英文书 MAX_CONTEXT_LEN 放宽到 800：中文阈值下会失败的长度在英文书视为成功', async () => {

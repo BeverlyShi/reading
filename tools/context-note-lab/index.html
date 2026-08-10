@@ -1,0 +1,671 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>分块注释 Prompt 实验台 · context-note-lab</title>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --panel: #ffffff;
+    --border: #e2e5ea;
+    --border-strong: #cbd1d9;
+    --text: #1d2129;
+    --muted: #6b7280;
+    --accent: #2563eb;
+    --accent-weak: #eff4ff;
+    --danger: #d92d20;
+    --ok: #087443;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+  header {
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 20px;
+    position: sticky; top: 0; z-index: 10;
+  }
+  header h1 { margin: 0; font-size: 16px; font-weight: 600; }
+  header p { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+  section {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+  }
+  section > h2 {
+    margin: 0 0 12px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: .04em;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  input[type=text], input[type=password], input[type=number], textarea, select {
+    width: 100%;
+    padding: 7px 9px;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    background: #fff;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 13px;
+  }
+  textarea { font-family: var(--mono); font-size: 12.5px; line-height: 1.55; resize: vertical; }
+  input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent-weak); border-color: var(--accent); }
+  .grid { display: grid; gap: 12px; }
+  .g2 { grid-template-columns: 1fr 1fr; }
+  .g3 { grid-template-columns: 2fr 1fr 1fr; }
+  .g4 { grid-template-columns: repeat(4, 1fr); }
+  @media (max-width: 780px) { .g2, .g3, .g4 { grid-template-columns: 1fr; } }
+  .field { min-width: 0; }
+  button {
+    font: inherit;
+    border: 1px solid var(--border-strong);
+    background: #fff;
+    color: var(--text);
+    border-radius: 5px;
+    padding: 6px 12px;
+    cursor: pointer;
+  }
+  button:hover { background: #f2f4f7; }
+  button.primary {
+    background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; padding: 9px 20px;
+  }
+  button.primary:hover { background: #1d4ed8; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 12px; align-items: center; flex-wrap: wrap; }
+  .tab {
+    padding: 5px 14px; border-radius: 999px; border: 1px solid var(--border-strong);
+    background: #fff; cursor: pointer; font-size: 13px;
+  }
+  .tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .spacer { flex: 1; }
+  .hint { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+  .hint code { background: #eef1f5; padding: 1px 4px; border-radius: 3px; font-family: var(--mono); }
+  .subhead { font-size: 12px; font-weight: 600; margin: 14px 0 4px; color: var(--text); }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  pre.preview {
+    margin: 0; padding: 10px 12px; background: #fbfcfd; border: 1px solid var(--border);
+    border-radius: 5px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap;
+    word-break: break-word; max-height: 320px; overflow: auto;
+  }
+  .badge {
+    display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11.5px;
+    background: #eef1f5; color: var(--muted); font-family: var(--mono);
+  }
+  .badge.ok { background: #e6f5ee; color: var(--ok); }
+  .badge.bad { background: #fdecea; color: var(--danger); }
+  .result-body {
+    margin-top: 10px; padding: 12px 14px; background: #fbfcfd; border: 1px solid var(--border);
+    border-radius: 6px; white-space: pre-wrap; word-break: break-word; font-size: 14px; line-height: 1.7;
+  }
+  .error {
+    margin-top: 10px; padding: 12px 14px; background: #fdf3f2; border: 1px solid #f3c6c1;
+    border-radius: 6px; color: #7a1c14; white-space: pre-wrap; word-break: break-word;
+    font-family: var(--mono); font-size: 12px; max-height: 340px; overflow: auto;
+  }
+  .hist-item { border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; background: #fff; }
+  .hist-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .hist-text { margin-top: 8px; white-space: pre-wrap; word-break: break-word; font-size: 13.5px; line-height: 1.65; color: var(--text); }
+  details.raw { margin-top: 8px; }
+  details.raw summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+  .empty { color: var(--muted); font-size: 13px; }
+  .checkline { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+  .checkline input { width: auto; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>分块注释 Prompt 实验台 <span class="badge">context-note-lab</span></h1>
+  <p>复刻 <code>src/services/contextAnnotationService.ts</code> 的 message 组装与调用参数（maxTokens 300 / temperature 0.3 / thinking disabled），用于测评 context_text 生成 prompt。</p>
+</header>
+
+<main>
+
+  <!-- ========== 配置 ========== -->
+  <section>
+    <h2>配置</h2>
+    <div class="grid g2">
+      <div class="field">
+        <label for="apiKey">DeepSeek API Key</label>
+        <input id="apiKey" type="password" placeholder="sk-..." autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="endpoint">API 端点</label>
+        <input id="endpoint" type="text" value="https://api.deepseek.com/chat/completions">
+      </div>
+    </div>
+    <div class="grid g3" style="margin-top:12px">
+      <div class="field">
+        <label for="model">模型</label>
+        <input id="model" type="text" value="deepseek-v4-flash">
+      </div>
+      <div class="field">
+        <label for="temperature">temperature</label>
+        <input id="temperature" type="number" step="0.1" min="0" max="2" value="0.3">
+      </div>
+      <div class="field">
+        <label for="maxTokens">max_tokens</label>
+        <input id="maxTokens" type="number" step="10" min="1" value="300">
+      </div>
+    </div>
+    <p class="hint">API Key 存在本机 <code>localStorage['deepseek_api_key_context_note_lab']</code>，只发往上面填的端点。</p>
+  </section>
+
+  <!-- ========== Prompt ========== -->
+  <section>
+    <h2>Prompt 模板</h2>
+    <div class="tabs">
+      <button class="tab active" data-lang="en" id="tabEn">英文模板（books.language = en）</button>
+      <button class="tab" data-lang="zh" id="tabZh">中文模板（默认）</button>
+      <div class="spacer"></div>
+      <button id="btnReset">恢复默认</button>
+    </div>
+
+    <div id="paneEn">
+      <div class="subhead">system 消息骨架 · 占位符 <code>${titleForDisplay}</code> <code>${bookTitle}</code> <code>${text}</code> <code>${task}</code> <code>${opening}</code></div>
+      <textarea id="tplEn_main" rows="6"></textarea>
+      <div class="subhead">${task}（任务说明）</div>
+      <textarea id="tplEn_task" rows="4"></textarea>
+      <div class="subhead">${opening} · 有章节标题时（可用 <code>${chapterTitle}</code>）</div>
+      <textarea id="tplEn_openTitled" rows="4"></textarea>
+      <div class="subhead">${opening} · 无章节标题时（退化措辞）</div>
+      <textarea id="tplEn_openBare" rows="2"></textarea>
+      <div class="subhead">${titleForDisplay} 的无章题退化值</div>
+      <input id="tplEn_fallbackTitle" type="text">
+    </div>
+
+    <div id="paneZh" hidden>
+      <div class="subhead">system 消息骨架 · 占位符 <code>${bookTitle}</code> <code>${titleForDisplay}</code> <code>${text}</code> <code>${task}</code> <code>${opening}</code></div>
+      <textarea id="tplZh_main" rows="6"></textarea>
+      <div class="subhead">${task}（任务说明）</div>
+      <textarea id="tplZh_task" rows="4"></textarea>
+      <div class="subhead">${opening} · 有章节标题时（可用 <code>${chapterTitle}</code>）</div>
+      <textarea id="tplZh_openTitled" rows="4"></textarea>
+      <div class="subhead">${opening} · 无章节标题时（退化措辞）</div>
+      <textarea id="tplZh_openBare" rows="2"></textarea>
+      <div class="subhead">${titleForDisplay} 的无章题退化值</div>
+      <input id="tplZh_fallbackTitle" type="text">
+    </div>
+
+    <p class="hint">
+      生产侧 <code>buildChapterSystemMessage()</code> 先按语言选分支，再把 task / opening 拼进骨架；
+      本页原样复刻该拼接顺序，占位符字面量保留，改哪块就直接改哪块。
+    </p>
+  </section>
+
+  <!-- ========== 素材 ========== -->
+  <section>
+    <h2>素材</h2>
+    <div class="grid g2">
+      <div class="field">
+        <label for="bookTitle">书名 ${bookTitle}</label>
+        <input id="bookTitle" type="text" value="The Busy Brain Cure">
+      </div>
+      <div class="field">
+        <label for="chapterTitle">章节标题 ${chapterTitle}（留空 → 走无章题退化措辞）</label>
+        <input id="chapterTitle" type="text" placeholder="留空测试退化分支">
+      </div>
+    </div>
+
+    <div class="subhead">章节全文 ${text} — 进 system 消息（生产侧喂整章，>30000 字截断）</div>
+    <textarea id="chapterText" rows="10" placeholder="粘贴整章原文。留空时自动用下面的片段正文顶替（见下方勾选项）。"></textarea>
+    <div class="row" style="margin-top:6px">
+      <label class="checkline"><input id="fallbackChapter" type="checkbox" checked> 章节全文留空时，用片段正文顶替（只想快测措辞时方便）</label>
+      <span class="spacer"></span>
+      <span class="badge" id="chapterStat">0 字</span>
+    </div>
+
+    <div class="subhead">片段正文（chunk）— 进 user 消息，就是待生成注释的那一块</div>
+    <textarea id="chunkText" rows="8" placeholder="从原文粘贴一个 chunk 的内容"></textarea>
+    <div class="row" style="margin-top:6px">
+      <span class="spacer"></span>
+      <span class="badge" id="chunkStat">0 字</span>
+    </div>
+  </section>
+
+  <!-- ========== 运行 ========== -->
+  <section>
+    <h2>运行</h2>
+    <div class="row">
+      <button class="primary" id="btnRun">生成注释</button>
+      <button id="btnPreview">预览组装后的 messages</button>
+      <span id="runStatus" class="hint" style="margin:0"></span>
+    </div>
+    <div id="previewBox" hidden style="margin-top:12px">
+      <div class="subhead">system 消息</div>
+      <pre class="preview" id="previewSystem"></pre>
+      <div class="subhead">user 消息</div>
+      <pre class="preview" id="previewUser"></pre>
+      <div class="subhead">请求 body</div>
+      <pre class="preview" id="previewBody"></pre>
+    </div>
+    <div id="errorBox"></div>
+  </section>
+
+  <!-- ========== 结果 ========== -->
+  <section>
+    <h2>最新结果</h2>
+    <div id="latest"><p class="empty">还没有跑过。</p></div>
+  </section>
+
+  <!-- ========== 历史 ========== -->
+  <section>
+    <h2>运行历史 <span class="badge" id="histCount">0</span></h2>
+    <div class="row" style="margin-bottom:10px">
+      <button id="btnClearHist">清空历史</button>
+      <span class="hint" style="margin:0">只存在内存里，刷新页面即清空。</span>
+    </div>
+    <div id="history"><p class="empty">暂无记录。</p></div>
+  </section>
+
+</main>
+
+<!-- 默认模板：原样取自 buildChapterSystemMessage（contextAnnotationService.ts:143-147 / 151-155） -->
+<script type="text/plain" id="def_en_main">Below is the full text of the chapter "${titleForDisplay}" from "${bookTitle}":
+
+${text}
+
+${task}
+
+${opening}
+Respond in English. Output only the description text, with no prefix or suffix.</script>
+
+<script type="text/plain" id="def_en_task">Write a retrieval context of about 50 words for the passage. It will be prepended to the passage in a search index, so write the words a reader's question would contain: (1) in one clause, name what this chapter of the book is about; (2) state what this specific passage claims or covers, resolving every pronoun or vague reference (e.g. "this pattern", "the protocol") to its explicit name; (3) keep the passage's own key terms, names, and numbers. Do not describe neighboring passages, do not mention the passage's position in the chapter, and do not use a fixed opening phrase. Answer only with the context.</script>
+
+<script type="text/plain" id="def_en_openTitled">The chapter title must be copied verbatim - do not rewrite it (e.g. as "Chapter 5"), and do not translate, abbreviate, or omit it. Follow with a description of its position and content.</script>
+
+<script type="text/plain" id="def_en_openBare">No chapter title is available - name what the chapter is about in your own words instead of quoting a title.</script>
+
+<script type="text/plain" id="def_en_fallbackTitle">Untitled chapter</script>
+
+<script type="text/plain" id="def_zh_main">以下是《${bookTitle}》章节「${titleForDisplay}」的全文：
+
+${text}
+
+${task}
+
+${opening}只输出说明文字，不要任何前后缀。</script>
+
+<script type="text/plain" id="def_zh_task">你的任务：为用户给出的片段写一段约 50 字的检索上下文。它会被拼在片段前面进入检索索引，所以要写成读者提问时会用到的词：（1）用一个短句说明本书这一章讲的是什么；（2）说明这个片段具体主张或涉及什么，并把其中每一处代词或含糊指代（如"这个模式""该协议"）还原成明确的名称；（3）保留片段自身的关键术语、人名与数字。不要描述相邻片段，不要提片段在本章中的位置，不要使用固定的开场句式。只输出这段上下文。</script>
+
+<script type="text/plain" id="def_zh_openTitled">章节标题必须原样照抄，不得改写成「第五章」「第5章」「Chapter 5」等任何其他形式，不得翻译、缩写或省略。其后接位置与内容说明。</script>
+
+<script type="text/plain" id="def_zh_openBare">本章没有标题，用自己的话说明本章讲的是什么，不要引用或编造章节名。</script>
+
+<script type="text/plain" id="def_zh_fallbackTitle">未命名章节</script>
+
+<script>
+(function () {
+  'use strict';
+
+  // 与生产侧对齐的常量（contextAnnotationService.ts）
+  var CHAPTER_TEXT_MAX_CHARS = 30000;
+  var TRUNCATE_SUFFIX = '（章节过长已截断）';
+  var MAX_CONTEXT_LEN = { en: 800, zh: 500 };   // MAX_CONTEXT_LEN_EN / _ZH
+  var LS_KEY = 'deepseek_api_key_context_note_lab';
+  var LS_CFG = 'deepseek_context_note_lab_config';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var raw = function (id) { return $(id).textContent; };
+
+  var TPL_FIELDS = ['main', 'task', 'openTitled', 'openBare', 'fallbackTitle'];
+  var LANGS = ['en', 'zh'];
+
+  function tplEl(lang, field) {
+    return $('tpl' + (lang === 'en' ? 'En' : 'Zh') + '_' + field);
+  }
+  function defText(lang, field) {
+    return raw('def_' + lang + '_' + field);
+  }
+
+  function resetTemplates() {
+    LANGS.forEach(function (lang) {
+      TPL_FIELDS.forEach(function (f) { tplEl(lang, f).value = defText(lang, f); });
+    });
+  }
+
+  // ---------- 语言 tab ----------
+  var currentLang = 'en';
+  function setLang(lang) {
+    currentLang = lang;
+    $('tabEn').classList.toggle('active', lang === 'en');
+    $('tabZh').classList.toggle('active', lang === 'zh');
+    $('paneEn').hidden = lang !== 'en';
+    $('paneZh').hidden = lang !== 'zh';
+  }
+  $('tabEn').addEventListener('click', function () { setLang('en'); });
+  $('tabZh').addEventListener('click', function () { setLang('zh'); });
+  $('btnReset').addEventListener('click', function () {
+    if (confirm('把两个语言的模板全部恢复成代码里的默认值？')) resetTemplates();
+  });
+
+  // ---------- message 组装：复刻 buildChapterSystemMessage ----------
+  function buildSystemMessage(lang, bookTitle, chapterTitle, chapterFullText) {
+    var text = chapterFullText;
+    if (text.length > CHAPTER_TEXT_MAX_CHARS) {
+      text = text.slice(0, CHAPTER_TEXT_MAX_CHARS) + TRUNCATE_SUFFIX;
+    }
+    var fallbackTitle = tplEl(lang, 'fallbackTitle').value;
+    var titleForDisplay = chapterTitle || fallbackTitle;
+
+    var task = tplEl(lang, 'task').value;
+    var opening = chapterTitle
+      ? tplEl(lang, 'openTitled').value
+      : tplEl(lang, 'openBare').value;
+
+    // opening 分支里可引用 ${chapterTitle}
+    opening = opening.split('${chapterTitle}').join(chapterTitle || '');
+
+    var out = tplEl(lang, 'main').value;
+    // 先替换 task/opening，再替换正文变量（顺序无关，但 text 最后以免其内容里的
+    // ${...} 字面量被误当作占位符继续展开）
+    out = out.split('${task}').join(task);
+    out = out.split('${opening}').join(opening);
+    out = out.split('${titleForDisplay}').join(titleForDisplay);
+    out = out.split('${bookTitle}').join(bookTitle);
+    out = out.split('${chapterTitle}').join(chapterTitle || '');
+    out = out.split('${text}').join(text);
+    return out;
+  }
+
+  function currentChapterText() {
+    var ch = $('chapterText').value;
+    if (!ch.trim() && $('fallbackChapter').checked) return $('chunkText').value;
+    return ch;
+  }
+
+  function buildMessages() {
+    var sys = buildSystemMessage(
+      currentLang,
+      $('bookTitle').value,
+      $('chapterTitle').value.trim(),
+      currentChapterText()
+    );
+    return [
+      { role: 'system', content: sys },
+      { role: 'user', content: $('chunkText').value },
+    ];
+  }
+
+  // 复刻 deepseekAdapter.buildRequest + annotateOneChunk 的 opts
+  function buildBody(messages) {
+    return {
+      model: $('model').value.trim(),
+      messages: messages,
+      thinking: { type: 'disabled' },        // opts.thinking === false
+      temperature: parseFloat($('temperature').value),
+      max_tokens: parseInt($('maxTokens').value, 10),
+    };
+  }
+
+  // ---------- 统计 ----------
+  function countEnWords(s) {
+    var m = s.trim().match(/[A-Za-z0-9][A-Za-z0-9'’\-]*/g);
+    return m ? m.length : 0;
+  }
+  function countChars(s) { return s.trim().length; }
+
+  function updateStats() {
+    $('chapterStat').textContent = $('chapterText').value.length.toLocaleString() + ' 字'
+      + ($('chapterText').value.length > CHAPTER_TEXT_MAX_CHARS ? '（超 30000，会被截断）' : '');
+    $('chunkStat').textContent = $('chunkText').value.length.toLocaleString() + ' 字';
+  }
+  $('chapterText').addEventListener('input', updateStats);
+  $('chunkText').addEventListener('input', updateStats);
+
+  // ---------- 预览 ----------
+  $('btnPreview').addEventListener('click', function () {
+    var box = $('previewBox');
+    if (!box.hidden) { box.hidden = true; return; }
+    var msgs = buildMessages();
+    $('previewSystem').textContent = msgs[0].content;
+    $('previewUser').textContent = msgs[1].content;
+    var body = buildBody(msgs);
+    $('previewBody').textContent = JSON.stringify(
+      { model: body.model, thinking: body.thinking, temperature: body.temperature, max_tokens: body.max_tokens,
+        messages: [{ role: 'system', content: '…（' + msgs[0].content.length + ' 字，见上）' },
+                   { role: 'user', content: '…（' + msgs[1].content.length + ' 字，见上）' }] },
+      null, 2
+    );
+    box.hidden = false;
+  });
+
+  // ---------- 配置持久化 ----------
+  function loadConfig() {
+    try {
+      var k = localStorage.getItem(LS_KEY);
+      if (k) $('apiKey').value = k;
+      var cfg = JSON.parse(localStorage.getItem(LS_CFG) || '{}');
+      if (cfg.endpoint) $('endpoint').value = cfg.endpoint;
+      if (cfg.model) $('model').value = cfg.model;
+      if (cfg.temperature !== undefined) $('temperature').value = cfg.temperature;
+      if (cfg.maxTokens !== undefined) $('maxTokens').value = cfg.maxTokens;
+    } catch (e) { /* localStorage 不可用则忽略 */ }
+  }
+  function saveConfig() {
+    try {
+      localStorage.setItem(LS_KEY, $('apiKey').value.trim());
+      localStorage.setItem(LS_CFG, JSON.stringify({
+        endpoint: $('endpoint').value.trim(),
+        model: $('model').value.trim(),
+        temperature: $('temperature').value,
+        maxTokens: $('maxTokens').value,
+      }));
+    } catch (e) { /* 忽略 */ }
+  }
+  ['apiKey', 'endpoint', 'model', 'temperature', 'maxTokens'].forEach(function (id) {
+    $(id).addEventListener('change', saveConfig);
+    $(id).addEventListener('blur', saveConfig);
+  });
+
+  // ---------- 错误展示 ----------
+  function showError(title, detail) {
+    var div = document.createElement('div');
+    div.className = 'error';
+    div.textContent = title + '\n\n' + detail;
+    $('errorBox').innerHTML = '';
+    $('errorBox').appendChild(div);
+  }
+  function clearError() { $('errorBox').innerHTML = ''; }
+
+  // ---------- 结果渲染 ----------
+  function statsBadges(lang, content) {
+    var words = countEnWords(content);
+    var chars = countChars(content);
+    var frag = document.createDocumentFragment();
+
+    var wb = document.createElement('span');
+    var overWords = words < 30 || words > 80;
+    wb.className = 'badge ' + (lang === 'en' ? (overWords ? 'bad' : 'ok') : '');
+    wb.textContent = '英文词数 ' + words + (lang === 'en' ? ' / 目标 ~50' : '');
+    frag.appendChild(wb);
+
+    var cb = document.createElement('span');
+    var overChars = chars > MAX_CONTEXT_LEN[lang];
+    var zhOutOfRange = lang === 'zh' && (chars < 30 || chars > 80);
+    cb.className = 'badge ' + (overChars || zhOutOfRange ? 'bad' : (lang === 'zh' ? 'ok' : ''));
+    cb.textContent = '字符数 ' + chars + (lang === 'zh' ? ' / 目标 ~50' : '')
+      + (overChars ? '（超生产阈值 ' + MAX_CONTEXT_LEN[lang] + '，生产会判失败丢弃）' : '');
+    frag.appendChild(cb);
+
+    return frag;
+  }
+
+  function renderLatest(rec) {
+    var box = $('latest');
+    box.innerHTML = '';
+    var head = document.createElement('div');
+    head.className = 'hist-head';
+    var lb = document.createElement('span');
+    lb.className = 'badge';
+    lb.textContent = rec.lang === 'en' ? '英文模板' : '中文模板';
+    head.appendChild(lb);
+    head.appendChild(statsBadges(rec.lang, rec.content));
+    if (rec.usage) {
+      var ub = document.createElement('span');
+      ub.className = 'badge';
+      ub.textContent = 'prompt ' + rec.usage.prompt_tokens + ' / completion ' + rec.usage.completion_tokens;
+      head.appendChild(ub);
+    }
+    var tb = document.createElement('span');
+    tb.className = 'badge';
+    tb.textContent = rec.elapsed + 's';
+    head.appendChild(tb);
+    box.appendChild(head);
+
+    var body = document.createElement('div');
+    body.className = 'result-body';
+    body.textContent = rec.content;
+    box.appendChild(body);
+  }
+
+  var history = [];
+  function renderHistory() {
+    $('histCount').textContent = String(history.length);
+    var box = $('history');
+    box.innerHTML = '';
+    if (!history.length) {
+      box.innerHTML = '<p class="empty">暂无记录。</p>';
+      return;
+    }
+    history.forEach(function (rec, idx) {
+      var item = document.createElement('div');
+      item.className = 'hist-item';
+
+      var head = document.createElement('div');
+      head.className = 'hist-head';
+      var n = document.createElement('strong');
+      n.textContent = '#' + (history.length - idx);
+      head.appendChild(n);
+      var t = document.createElement('span');
+      t.textContent = rec.time;
+      head.appendChild(t);
+      var lb = document.createElement('span');
+      lb.className = 'badge';
+      lb.textContent = rec.lang === 'en' ? '英文模板' : '中文模板';
+      head.appendChild(lb);
+      head.appendChild(statsBadges(rec.lang, rec.content));
+      var tb = document.createElement('span');
+      tb.className = 'badge';
+      tb.textContent = rec.elapsed + 's · ' + rec.model;
+      head.appendChild(tb);
+      item.appendChild(head);
+
+      var text = document.createElement('div');
+      text.className = 'hist-text';
+      text.textContent = rec.content;
+      item.appendChild(text);
+
+      var det = document.createElement('details');
+      det.className = 'raw';
+      var sum = document.createElement('summary');
+      sum.textContent = '本次用的 system 消息 / user 消息';
+      det.appendChild(sum);
+      var pre = document.createElement('pre');
+      pre.className = 'preview';
+      pre.textContent = '--- system ---\n' + rec.system + '\n\n--- user ---\n' + rec.user;
+      det.appendChild(pre);
+      item.appendChild(det);
+
+      box.appendChild(item);
+    });
+  }
+
+  $('btnClearHist').addEventListener('click', function () { history = []; renderHistory(); });
+
+  // ---------- 调用 ----------
+  $('btnRun').addEventListener('click', async function () {
+    clearError();
+    var key = $('apiKey').value.trim();
+    if (!key) { showError('缺少 API Key', '请在配置区填入 DeepSeek API Key。'); return; }
+    if (!$('chunkText').value.trim()) { showError('缺少片段正文', '请在素材区粘贴要生成注释的 chunk 正文。'); return; }
+    saveConfig();
+
+    var lang = currentLang;
+    var messages = buildMessages();
+    var body = buildBody(messages);
+    var url = $('endpoint').value.trim();
+
+    $('btnRun').disabled = true;
+    $('runStatus').textContent = '请求中…';
+    var t0 = Date.now();
+
+    var resp, rawText;
+    try {
+      resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    } catch (err) {
+      $('btnRun').disabled = false;
+      $('runStatus').textContent = '';
+      var msg = String(err && err.name ? err.name + ': ' + err.message : err);
+      var extra = '';
+      if (err instanceof TypeError && /fetch/i.test(String(err.message))) {
+        extra = '\n\n这多半是浏览器跨域（CORS）或网络层失败：\n'
+          + '· DeepSeek API 本身是支持 CORS 的，正常情况下不该遇到；\n'
+          + '· 若换了自建/代理端点，请确认它返回 Access-Control-Allow-Origin，并能正确响应 OPTIONS 预检；\n'
+          + '· 也可能是断网、被代理/防火墙拦截，或页面以 https 打开却请求了 http 端点（混合内容被拦）；\n'
+          + '· 用 file:// 打开本页时 Origin 是 "null"，个别网关会拒；可改用 `python3 -m http.server` 起个本地服务再打开。';
+      }
+      showError('网络错误（请求未发出或未拿到响应）', msg + extra);
+      return;
+    }
+
+    try { rawText = await resp.text(); } catch (e) { rawText = '(响应体读取失败: ' + e + ')'; }
+    $('btnRun').disabled = false;
+    $('runStatus').textContent = '';
+
+    if (!resp.ok) {
+      showError('HTTP ' + resp.status + ' ' + resp.statusText + ' — 响应体原样如下', rawText);
+      return;
+    }
+
+    var json;
+    try { json = JSON.parse(rawText); }
+    catch (e) { showError('响应不是合法 JSON — 原样如下', rawText); return; }
+
+    // 复刻 deepseekAdapter.parseResponse
+    var choice = json && json.choices && json.choices[0];
+    var content = (choice && choice.message && choice.message.content) || '';
+    content = content.trim();
+    if (!content) { showError('模型返回空内容（生产侧会判失败、不落库）', rawText); return; }
+
+    var rec = {
+      time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+      lang: lang,
+      model: body.model,
+      content: content,
+      system: messages[0].content,
+      user: messages[1].content,
+      usage: json.usage || null,
+      elapsed: ((Date.now() - t0) / 1000).toFixed(1),
+    };
+    renderLatest(rec);
+    history.unshift(rec);
+    renderHistory();
+  });
+
+  // ---------- init ----------
+  resetTemplates();
+  loadConfig();
+  setLang('en');
+  updateStats();
+  renderHistory();
+})();
+</script>
+
+</body>
+</html>

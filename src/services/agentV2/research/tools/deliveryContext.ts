@@ -27,6 +27,10 @@
  *     文本的 chunk id（含每个候选自身的命中 chunk——它已经通过候选 snippet 展示过一次，
  *     若后面某个候选把它当邻接/结构组兄弟块取出会是重复内容）。邻接/组查询结果按此过滤，
  *     命中过的直接跳过，不重复拼进上下文——同一本书相邻两个命中共享的中间块只出现一次。
+ *     候选自身的登记在遍历**之前**一次性完成，去重结果因而与候选顺序无关。
+ *   - **已晋升的结构邻接候选**（book.origin='structural_neighbor'，见 tools/searchBooks.ts）
+ *     不再走本模块的邻接查询：它的正文已经是拥有独立 alias 的正式候选，这里既不重复输出它
+ *     自己，也不为它再扩一层「邻居的邻居」。未晋升的邻居仍走这条 non-citable 兜底。
  *   - **C2 全局预算**：`TOTAL_DELIVERY_BUDGET_CHARS` 是单次 buildBookDeliveryContext 调用
  *     产出总量的上限，按 `results`（检索排名）顺序累计。B1-c 起是**加时判**：剩余额度不足
  *     最小阈值就跳过该候选，够则把本区块按剩余额度截断后再追加——旧的「加之前判」允许最后
@@ -205,6 +209,12 @@ export async function buildBookDeliveryContext(
   const budget = Math.min(TOTAL_DELIVERY_BUDGET_CHARS, budgetChars);
   let budgetUsed = 0;
 
+  // RAG 可引用邻接扩展：本次调用的**全部**候选（含晋升成独立 alias 的结构邻接块）在遍历
+  // 之前一次性登记为「已交付」。它们的正文已经通过候选 snippet 露过面，再作为 non-citable
+  // 邻接正文输出就是重复占预算。预置而不是边遍历边 add：后者让去重结果依赖候选顺序——
+  // 排在前面的候选会把排在后面的候选自身正文当成"新邻接块"取出来。
+  for (const result of bookResults) turnState.deliveredChunkIds.add(result.book!.chunkId);
+
   for (const result of bookResults) {
     // 预算门提前到任何重活之前：loadBookMeta 是「取全书 content_raw + 正则剥 HTML」，
     // 额度耗尽时它的结果无论如何都用不上。budgetUsed 单调递增——这一条不够起一段有意义
@@ -275,10 +285,12 @@ export async function buildBookDeliveryContext(
       continue;
     }
 
-    // 长书（或 content_raw 缺失）：按候选附邻接/结构组上下文（C1）。
-    // C2：命中块自身也算"已交付"（它已经通过候选 snippet 展示过），避免后续候选把它当
-    // 新邻接内容重复取出；这一步与预算门无关，无论本候选是否还有余量都要登记。
-    turnState.deliveredChunkIds.add(book.chunkId);
+    // 长书（或 content_raw 缺失）：按候选附邻接/结构组上下文（C1）。命中块自身"已交付"
+    // 的登记（C2）已在循环前统一完成，见上方预置。
+
+    // 结构邻接候选不再做二次扩展：它自己就是某个锚点的邻居，再往外扩只会把「邻居的邻居」
+    // 拉进来稀释预算，而它的正文已经作为正式候选 snippet 交付过。
+    if (book.origin === 'structural_neighbor') continue;
 
     // C2 + B1-c 全局预算：剩余额度不够起一段有意义的区块就跳过（跳过在查库之前，省一次
     // DB 往返，也不把这些 chunk 标记成「已交付」）；够就查回来、按剩余额度截断后再追加。
