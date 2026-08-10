@@ -230,6 +230,12 @@ export function assertProbeDecision(value: unknown): asserts value is ProbeDecis
   if (decision.kind === 'investigate' && decision.initialAssessment !== undefined) {
     initialEvidenceAssessment(decision.initialAssessment, protocol);
   }
+  // P2-2：外形校验只保证「非空字符串」，语言一致性/格式细节是 normalize 时的业务判断
+  // （已在落库前完成，见 probe/normalize.ts），恢复重放不重复判断。
+  if (decision.kind === 'investigate') {
+    optionalString(decision.initialQuery, protocol, 'initialQuery');
+    optionalString(decision.queryLanguage, protocol, 'queryLanguage');
+  }
   if (decision.kind === 'investigate' && decision.answerRequirements !== undefined) {
     objectArray(decision.answerRequirements, protocol, 'answerRequirements', value =>
       answerRequirement(value, protocol));

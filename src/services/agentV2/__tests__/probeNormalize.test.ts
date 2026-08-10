@@ -573,6 +573,26 @@ describe('assertProbeDecision：新字段可选，恢复重放兼容旧落库数
       initialSearchCalls: [{ toolUseId: 't1', tool: 'not_a_tool', input: {} }],
     })).toThrow(ProtocolValidationError);
   });
+
+  it('P2-2：带 initialQuery/queryLanguage 的新数据通过；不带时（旧落库数据）同样通过', () => {
+    expect(() => assertProbeDecision({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      kind: 'investigate',
+      resolvedQuestion: 'q',
+      resolvedScope: { status: 'none' },
+      sourceConstraint: { mode: 'none' },
+      initialQuery: 'why the author rejects empiricism',
+      queryLanguage: 'en',
+    })).not.toThrow();
+
+    expect(() => assertProbeDecision({
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      kind: 'investigate',
+      resolvedQuestion: 'q',
+      resolvedScope: { status: 'none' },
+      sourceConstraint: { mode: 'none' },
+    })).not.toThrow();
+  });
 });
 
 /**
@@ -634,5 +654,97 @@ describe('入口一致性校验（§3.7 末段）', () => {
         evidenceGoal: 'coverage',
       }),
     ])).toThrow(/evidenceGoal=coverage 必须给出可解析的 refs/);
+  });
+});
+
+describe('P2-2：begin_research 的 initialQuery/queryLanguage 契约', () => {
+  function ctxWithBook(language?: 'zh' | 'en'): ProbeContext {
+    return probeContext({
+      focus: { currentBook: { ref: book, label: '《The Window Has Closed》' } },
+      ...(language ? { bookLanguages: { 'b-1': language } } : {}),
+    });
+  }
+
+  it('目标资源语言唯一且 queryLanguage 一致 → 决策带出 initialQuery/queryLanguage', () => {
+    const decision = normalize([
+      call('begin_research', {
+        resolvedQuestion: '作者为什么反对经验主义？',
+        refs: [book],
+        sourceMode: 'book_only',
+        initialQuery: 'why does the author reject empiricism',
+        queryLanguage: 'en',
+      }),
+    ], ctxWithBook('en'));
+    expect(decision).toMatchObject({
+      kind: 'investigate',
+      initialQuery: 'why does the author reject empiricism',
+      queryLanguage: 'en',
+    });
+  });
+
+  it('queryLanguage 与唯一目标资源语言不一致 → 协议错误，打回重试', () => {
+    expect(() => normalize([
+      call('begin_research', {
+        resolvedQuestion: '作者为什么反对经验主义？',
+        refs: [book],
+        sourceMode: 'book_only',
+        initialQuery: '作者为什么反对经验主义',
+        queryLanguage: 'zh',
+      }),
+    ], ctxWithBook('en'))).toThrow(/queryLanguage.*与范围内目标资源语言.*不一致/);
+  });
+
+  it('initialQuery 与 queryLanguage 必须成对提供：只给一个 → 协议错误', () => {
+    expect(() => normalize([
+      call('begin_research', {
+        resolvedQuestion: '作者为什么反对经验主义？',
+        refs: [book],
+        sourceMode: 'book_only',
+        initialQuery: 'why does the author reject empiricism',
+      }),
+    ], ctxWithBook('en'))).toThrow(/initialQuery 与 queryLanguage 必须成对提供/);
+  });
+
+  it('queryLanguage 格式不合法（非两位小写字母）→ 协议错误', () => {
+    expect(() => normalize([
+      call('begin_research', {
+        resolvedQuestion: '作者为什么反对经验主义？',
+        refs: [book],
+        sourceMode: 'book_only',
+        initialQuery: 'why does the author reject empiricism',
+        queryLanguage: 'ENG',
+      }),
+    ], ctxWithBook('en'))).toThrow(/initialQuery 与 queryLanguage 必须成对提供/);
+  });
+
+  it('目标资源语言不唯一（多本书混合语言）→ 不因单一语言校验被拒', () => {
+    const decision = normalize([
+      call('begin_research', {
+        resolvedQuestion: '比较这两本书的观点', refs: [book, other], sourceMode: 'book_only',
+        initialQuery: 'compare the viewpoints of these two books', queryLanguage: 'en',
+      }),
+    ], probeContext({
+      focus: {
+        currentBook: { ref: book, label: '《The Window Has Closed》' },
+        mentionedResources: [{ ref: other, label: '《活着》' }],
+      },
+      bookLanguages: { 'b-1': 'en', 'b-2': 'zh' },
+    }));
+    expect(decision).toMatchObject({ kind: 'investigate', initialQuery: 'compare the viewpoints of these two books' });
+  });
+
+  it('不给 initialQuery/queryLanguage（legacy 形状）→ 决策不带这两个字段，不强制要求', () => {
+    const decision = normalize([
+      call('begin_research', {
+        resolvedQuestion: '作者为什么反对经验主义？',
+        refs: [book],
+        sourceMode: 'book_only',
+      }),
+    ], ctxWithBook('en'));
+    expect(decision.kind).toBe('investigate');
+    if (decision.kind === 'investigate') {
+      expect(decision.initialQuery).toBeUndefined();
+      expect(decision.queryLanguage).toBeUndefined();
+    }
   });
 });

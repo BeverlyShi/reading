@@ -15,6 +15,10 @@
  * #10「Probe 入口契约」：begin_research 对模型暴露的参数扁平化为 refs / sourceMode，内部协议
  * 仍是 resolvedScope / sourceConstraint——翻译发生在本文件（见 beginResearchInput），
  * TaskContract、研究会话、持久化与恢复协议一概不动。
+ *
+ * P2-2：范围内目标资源语言唯一可确定时，begin_research 可另外携带 initialQuery/queryLanguage
+ * ——Runtime 首搜合成（loopDriver.bootstrapSearchCalls）优先复用它，跳过语言闸判定（见
+ * initialQueryOf/uniqueResourceLanguageOf）。语言不唯一时不做该项校验，回退到既有合成规则。
  */
 
 import {
@@ -132,6 +136,49 @@ function beginResearchInput(raw: Raw): { refs: string[]; mode: SourceConstraint[
 
 function stringsOf(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+const QUERY_LANGUAGE_PATTERN = /^[a-z]{2}$/;
+
+/**
+ * P2-2：范围内目标资源（书/章节类 ScopeTarget）的语言是否唯一——与 research/sufficiencyCheckpoint.
+ * resourceLanguageOf 同一口径（任一目标语言未知就判不出，不猜），数据源换成 Probe 阶段已有的
+ * RefIndexEntry.language（章节从不作为 ScopeTarget 出现，见 refIndex.ts typeFromRef 注释，
+ * 故这里只需处理 current_book/named_book）。范围为空或存在未知语言书目时返回 undefined。
+ */
+function uniqueResourceLanguageOf(
+  targets: ScopeTarget[],
+  index: Map<string, RefIndexEntry>,
+): 'zh' | 'en' | undefined {
+  const languages = new Set<'zh' | 'en'>();
+  for (const target of targets) {
+    if (target.type !== 'current_book' && target.type !== 'named_book') continue;
+    const language = index.get(target.ref)?.language;
+    if (!language) return undefined;
+    languages.add(language);
+  }
+  return languages.size === 1 ? [...languages][0] : undefined;
+}
+
+/**
+ * P2-2：begin_research 的 initialQuery/queryLanguage 是一对可选字段——成对提供或都不提供，
+ * 只给一个或语言代码格式不对一律协议错误，打回一次修复重试（不静默丢弃半成品）：
+ * 静默丢弃会让「模型以为已提交目标语言首搜」与「Runtime 实际按旧规则重新合成」两边认知
+ * 不一致，而这里的错误完全可观测、修复成本低（同 evidenceGoalOf 的取舍）。
+ */
+function initialQueryOf(raw: Raw): { initialQuery?: string; queryLanguage?: string } {
+  const initialQuery = text(raw.initialQuery);
+  if (initialQuery === null && raw.queryLanguage === undefined) return {};
+  const queryLanguage = typeof raw.queryLanguage === 'string' ? raw.queryLanguage : null;
+  if (!initialQuery || !queryLanguage || !QUERY_LANGUAGE_PATTERN.test(queryLanguage)) {
+    throw new ProtocolValidationError(
+      PROTOCOL,
+      'begin_research 的 initialQuery 与 queryLanguage 必须成对提供：initialQuery 为目标资源语言的'
+        + '首搜检索句，queryLanguage 为其 ISO 639-1 两位小写语言代码（如 en、zh）；'
+        + '目标资源语言不唯一或无法确定时两项都不要给出',
+    );
+  }
+  return { initialQuery, queryLanguage };
 }
 
 /** begin_research 的清单是新任务入口契约，不能按可选增强字段宽容丢弃。 */
@@ -461,6 +508,21 @@ function buildInvestigate(
   const answerRequirements = requirementsOf(raw.answerRequirements);
   assertEntryConsistency(evidenceGoal, scope, answerRequirements);
 
+  // P2-2：queryLanguage 与范围内唯一可确定的目标资源语言不一致时打回重试——不静默改写成
+  // 目标语言（那会让落库的 initialQuery 与模型实际给出的文本对不上）、也不静默丢弃（见
+  // initialQueryOf 头注释）。语言不唯一/无法确定时不做该项校验，交给 Runtime 的既有回退。
+  const { initialQuery, queryLanguage } = initialQueryOf(raw);
+  if (queryLanguage) {
+    const uniqueLanguage = uniqueResourceLanguageOf(scope.status === 'resolved' ? scope.targets : [], index);
+    if (uniqueLanguage && queryLanguage !== uniqueLanguage) {
+      throw new ProtocolValidationError(
+        PROTOCOL,
+        `begin_research 的 queryLanguage（${queryLanguage}）与范围内目标资源语言（${uniqueLanguage}）不一致——`
+          + 'initialQuery 必须使用该资源的正文语言',
+      );
+    }
+  }
+
   return {
     schemaVersion: AGENT_V2_SCHEMA_VERSION,
     kind: 'investigate',
@@ -471,6 +533,7 @@ function buildInvestigate(
     initialAssessment,
     ...(complexity ? { complexity } : {}),
     ...(answerRequirements.length > 0 ? { answerRequirements } : {}),
+    ...(initialQuery && queryLanguage ? { initialQuery, queryLanguage } : {}),
   };
 }
 

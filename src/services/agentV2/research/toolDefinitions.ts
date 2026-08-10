@@ -32,7 +32,9 @@ const REPORT_RESTRICTED_DESCRIPTION = [
 const BEGIN_RESEARCH_DESCRIPTION = [
   '当回答需要新证据、且用户未禁止检索时调用，登记并启动研究。必须同时建立回答问题所需的',
   '最小完整证据清单；此时尚未取得证据，所有维度必须为 missing、supportingAliases 为空，',
-  'verdict 为 insufficient。不得同轮调用 search_books 或 search_web，也不得生成 query。',
+  'verdict 为 insufficient。不得同轮调用 search_books 或 search_web。',
+  '范围内目标资源语言唯一可确定时，必须同时给出 initialQuery 与 queryLanguage 作为首条',
+  '检索 query；范围为空、目标资源语言不唯一或无法确定时，两项都不要给出，不得臆造语言。',
 ].join('');
 
 const SEARCH_BOOKS_DESCRIPTION = [
@@ -111,6 +113,18 @@ const SUBMIT_ANSWER_DESCRIPTION = [
 const QUERY_LANGUAGE_PARAM_DESCRIPTION =
   '本条 query 实际使用的语言代码（ISO 639-1，例如 en、zh），用于 trace 与评测观测；'
   + '必须与 query 文本一致，但不替代代码对 query 文本和目标资源语言的校验。';
+
+// P2-2：begin_research 的首搜 query 契约——只在范围内目标资源语言唯一可确定时才提供，
+// 供 Runtime 首搜合成直接复用（loopDriver.bootstrapSearchCalls），避免用户问题语言与
+// 目标资源正文语言不一致时首搜被判定 mismatch 而白耗一次 Action Resolver 换向。
+const INITIAL_QUERY_PARAM_DESCRIPTION = [
+  '范围内目标资源语言唯一可确定时，把 resolvedQuestion 压缩翻译成该语言的一句自然检索请求',
+  '（风格同 search_books/search_web 的 query），保留书名、专名、术语，不逐字直译整句问题。',
+  '必须与 queryLanguage 成对提供；语言不唯一、范围为空或无法确定目标资源时省略本字段，不得臆造语言。',
+].join('');
+
+const INITIAL_QUERY_LANGUAGE_PARAM_DESCRIPTION =
+  'initialQuery 使用的语言代码（ISO 639-1，例如 en、zh），必须与范围内目标资源的正文语言一致。';
 
 // P0-3（BEV-368 §8.3）→ #16 收口为结构必填 → #10「Probe 入口契约」把必填扩到 Turn 0：
 // Evidence Assessment 的规则写进这里与静态 system prompt（research/researcherPrompt.ts），
@@ -491,6 +505,8 @@ export const FIRST_TURN_TOOLS: object[] = [
             },
           },
           assessment: INITIAL_EVIDENCE_ASSESSMENT_SCHEMA,
+          initialQuery: { type: 'string', description: INITIAL_QUERY_PARAM_DESCRIPTION },
+          queryLanguage: { type: 'string', description: INITIAL_QUERY_LANGUAGE_PARAM_DESCRIPTION },
         },
         required: ['resolvedQuestion', 'refs', 'sourceMode', 'evidenceGoal', 'assessment'],
       },

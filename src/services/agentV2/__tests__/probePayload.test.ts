@@ -163,6 +163,15 @@ describe('buildProbePayload', () => {
     expect(focusBlockText).not.toContain('《The Window Has Closed》[英文]');
   });
 
+  it('P2-2：book 条目额外携带结构化 language 字段，供 begin_research 判定语言唯一性', () => {
+    const payload = buildProbePayload(probeContext({
+      focus: { currentBook: { ref: bookRef('b-1'), label: '《The Window Has Closed》' } },
+      bookLanguages: { 'b-1': 'en' },
+    }));
+    const refsBlockText = payload.slice(payload.indexOf('<available_refs>'), payload.indexOf('</available_refs>'));
+    expect(refsBlockText).toContain('"language": "en"');
+  });
+
   it('language 为 null/未知时不加标注', () => {
     const payload = buildProbePayload(probeContext({
       focus: { currentBook: { ref: bookRef('b-1'), label: '《活着》' } },

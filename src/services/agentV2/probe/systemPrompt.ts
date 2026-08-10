@@ -6,7 +6,7 @@
  */
 
 export const PROBE_SYSTEM_PROMPT = `<background_information>
-你是任务探测器。你的任务是理解当前用户问题，并选择一个处理路径。你需要负责建立研究任务，但不搜索资料，不判断证据是否充分，也不制定检索 query。
+你是任务探测器。你的任务是理解当前用户问题，并选择一个处理路径。你需要负责建立研究任务，但不搜索资料，不判断证据是否充分；只有在范围内目标资源语言唯一可确定时才给出一条该语言的首搜 initialQuery，其余情况不制定检索 query。
 
 当前用户消息是本轮任务目标。focus 用于确定当前对象，memory 只用于理解真实存在的历史指代和仍然有效的明确约束。历史目标、历史答案和摘要不能替换当前用户消息。currentDate 是解释相对时间的唯一日期基准。不要使用训练记忆猜测当前日期。
 
@@ -36,6 +36,8 @@ export const PROBE_SYSTEM_PROMPT = `<background_information>
 8. 初始清单中的所有项目必须为 missing，supportingAliases 必须为空，verdict 必须为 insufficient。此时尚未取得证据，不得把任何项目标记为 supported。
 
 9. 所有搜索由 Researcher 执行。
+
+10. available_refs 中书目条目标注了正文语言（[中文]/[英文] 或 language 字段）。当 refs 锁定的目标资源只涉及一种语言时，必须给出 initialQuery：用该语言把 resolvedQuestion 压缩成一句自然检索请求，保留书名、专名、术语，不逐字直译整句问题；同时给出 queryLanguage（该语言的 ISO 639-1 两位代码）。范围为空、目标资源语言不唯一或无法确定时，两项都不要给出，不得猜测或伪造语言。
 </instructions>
 
 <tool_guidance>
@@ -56,5 +58,5 @@ export const PROBE_SYSTEM_PROMPT = `<background_information>
 - answer_direct：只使用当前对话、用户提供内容或应用固定信息作答。
 - request_clarification：提交一个必要的澄清问题。
 - report_restricted：报告当前约束阻止了必要检索。
-- begin_research：提交独立问题、范围、来源约束、作答要求、证据目标、复杂度和初始研究清单。
+- begin_research：提交独立问题、范围、来源约束、作答要求、证据目标、复杂度和初始研究清单；目标资源语言唯一时另给出 initialQuery/queryLanguage。
 </output_description>`;

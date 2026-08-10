@@ -256,6 +256,8 @@ function reconstructBeginResearchInput(decision: RunLoopInput['decision']): Reco
     evidenceGoal: decision.evidenceGoal ?? 'relevance',
     ...(decision.initialAssessment ? { assessment: decision.initialAssessment } : {}),
     ...(decision.complexity ? { complexity: decision.complexity } : {}),
+    ...(decision.initialQuery ? { initialQuery: decision.initialQuery } : {}),
+    ...(decision.queryLanguage ? { queryLanguage: decision.queryLanguage } : {}),
   };
 }
 
@@ -1464,32 +1466,40 @@ async function mainLoop(
  * required+missing 维度；工具与范围 = contractSearchTemplate（有书内目标即 search_books + 冻结
  * targetRefs，否则 search_web）。
  *
- * 语言的取舍：首搜 query 直接用用户问题原文，可能与目标书正文语言（resourceLanguage）不一致——
- * 首搜只求把「取证 → revision → Gate」这条链启动，后续 query 一律由 Gate 按 resourceLanguage
- * 生成，不为翻译首搜额外加一次模型调用。但检索第 5 道闸（tools/toolGate.ts checkQueryLanguage）
- * 对明显不符的 query 是**硬拒绝**，合成一条注定被拒的调用只会白烧一轮，故这里复用同一个机械
- * 判据（isQueryLanguageMismatch）提前放弃：不合成时 turn 1 走 CLASSIFY_NO_REVISION 的首次换向，
+ * 语言的取舍：P2-2 起，若 Probe 已按范围内唯一可确定的目标资源语言给出 decision.initialQuery
+ * （见 probe/normalize.ts initialQueryOf），首搜直接采用它——它本就是目标语言，天然通过检索
+ * 第 5 道闸，不会被 query_language_mismatch 拒死，也不必再问一次 Action Resolver 换向。
+ * 没有该字段时（旧会话、多语言 scope、Probe 未给出）回退到既有规则：query 直接用用户问题
+ * 原文，可能与目标书正文语言（resourceLanguage）不一致——首搜只求把「取证 → revision →
+ * Gate」这条链启动，后续 query 一律由 Gate 按 resourceLanguage 生成，不为翻译首搜额外加一次
+ * 模型调用。但检索第 5 道闸（tools/toolGate.ts checkQueryLanguage）对明显不符的 query 是
+ * **硬拒绝**，合成一条注定被拒的调用只会白烧一轮，故这里复用同一个机械判据
+ * （isQueryLanguageMismatch）提前放弃：不合成时 turn 1 走 CLASSIFY_NO_REVISION 的首次换向，
  * 由 Action Resolver 按 resourceLanguage 给出第一条 query。
  *
- * 史前会话（冻结契约无 resolvedQuestion）合成不出 query，返回空数组：这类会话没有可判的语义
- * 目标，turn 1 直接走 CLASSIFY_NO_REVISION → 确定性收口（见文件头注释）。
+ * 史前会话（冻结契约无 resolvedQuestion 且无 Probe initialQuery）合成不出 query，返回空数组：
+ * 这类会话没有可判的语义目标，turn 1 直接走 CLASSIFY_NO_REVISION → 确定性收口（见文件头注释）。
  */
 function bootstrapSearchCalls(
   session: ResearchSessionV2,
   decision: RunLoopInput['decision'],
 ): TranscriptToolCall[] {
   const template = contractSearchTemplate(session);
-  const query = session.contract.resolvedQuestion?.trim() ?? '';
   const resourceLanguage = resourceLanguageOf(session);
   const gapId = decision.initialAssessment?.answerDimensions
     .find(dimension => dimension.necessity === 'required' && dimension.status === 'missing')?.id;
-  if (!template || !query || !gapId) return [];
-  if (resourceLanguage && isQueryLanguageMismatch(query, resourceLanguage)) return [];
+  if (!template || !gapId) return [];
+  const probeQuery = decision.initialQuery?.trim();
+  const query = probeQuery || (session.contract.resolvedQuestion?.trim() ?? '');
+  if (!query) return [];
+  // Probe 给出的 initialQuery 已经是目标语言，跳过语言闸；没有它时沿用既有的提前放弃判定。
+  if (!probeQuery && resourceLanguage && isQueryLanguageMismatch(query, resourceLanguage)) return [];
   const input: Record<string, unknown> = { gapId, query };
   if (template.tool === 'search_books') {
     input.targetRefs = [...(template.input.targetRefs as string[] ?? [])];
   }
-  if (resourceLanguage) input.queryLanguage = resourceLanguage;
+  const queryLanguage = probeQuery ? decision.queryLanguage : resourceLanguage;
+  if (queryLanguage) input.queryLanguage = queryLanguage;
   return [acquisitionToolCall(
     acquisitionActionOf({ origin: 'initial_bootstrap', gapId, tool: template.tool, input }),
     RUNTIME_BOOTSTRAP_SEARCH_TOOL_USE_ID,

@@ -39,7 +39,10 @@ const CONSUMED_TOP_LEVEL_FIELDS: Record<string, string[]> = {
   answer_direct: ['answerDraft', 'basis'],
   request_clarification: ['question', 'candidateRefs'],
   report_restricted: [],
-  begin_research: ['evidenceGoal', 'complexity', 'resolvedQuestion', 'refs', 'sourceMode', 'answerRequirements', 'assessment'],
+  begin_research: [
+    'evidenceGoal', 'complexity', 'resolvedQuestion', 'refs', 'sourceMode', 'answerRequirements', 'assessment',
+    'initialQuery', 'queryLanguage',
+  ],
   search_books: ['query', 'targetRefs', 'queryLanguage', 'gapId'],
   search_web: ['query', 'freshness', 'topic', 'queryLanguage', 'gapId'],
   read_page: ['alias'],
@@ -113,6 +116,15 @@ describe('FIRST_TURN_TOOLS', () => {
     expect(properties).not.toHaveProperty('sourceConstraint');
     expect(begin.function.parameters.required)
       .toEqual(['resolvedQuestion', 'refs', 'sourceMode', 'evidenceGoal', 'assessment']);
+  });
+
+  it('P2-2：begin_research 新增可选 initialQuery/queryLanguage（不在 required 里）', () => {
+    const tools = FIRST_TURN_TOOLS as ToolSchema[];
+    const begin = tools.find(tool => tool.function.name === 'begin_research')!;
+    expect(begin.function.parameters.properties).toHaveProperty('initialQuery');
+    expect(begin.function.parameters.properties).toHaveProperty('queryLanguage');
+    expect(begin.function.parameters.required).not.toContain('initialQuery');
+    expect(begin.function.parameters.required).not.toContain('queryLanguage');
   });
 
   it('#10：sourceMode 枚举不含 no_retrieval（禁止检索时应改用 report_restricted）', () => {

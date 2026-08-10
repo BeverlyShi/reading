@@ -144,6 +144,9 @@ function investigateDecision(opts: {
   targets?: Array<{ type: 'named_book' | 'chapter'; ref: string; label: string }>;
   /** BEV-386：坍缩检测/层 3 场景需要 book_only，缺省仍是既有用例依赖的 'none' */
   sourceConstraint?: { mode: 'none' | 'book_only' | 'web_required' | 'no_retrieval' };
+  /** P2-2：Probe 已给出的首搜 query（与目标资源语言一致），Runtime 首搜合成应优先复用 */
+  initialQuery?: string;
+  queryLanguage?: string;
 } = {}): Extract<ProbeDecision, { kind: 'investigate' }> {
   return {
     schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -159,6 +162,8 @@ function investigateDecision(opts: {
     initialAssessment: opts.initialAssessment ?? SEED_ASSESSMENT,
     ...(opts.complexity ? { complexity: opts.complexity } : {}),
     ...(opts.initialSearchCalls ? { initialSearchCalls: withSeedAssessment(opts.initialSearchCalls) } : {}),
+    ...(opts.initialQuery ? { initialQuery: opts.initialQuery } : {}),
+    ...(opts.queryLanguage ? { queryLanguage: opts.queryLanguage } : {}),
   };
 }
 
@@ -418,6 +423,57 @@ describe('run · 单跳快速路径', () => {
     expect(seed?.toolCalls.map(call => call.tool)).toEqual(['begin_research']);
     expect(vi.mocked(resolve).mock.calls[0][0]).toMatchObject({ cause: 'no_revision_redirect' });
     expect(searchBooksCalls.map(call => call.query)).toEqual(['why the author rejects empiricism']);
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
+  });
+
+  it('P2-2：英文书 + 中文问题，Probe 已给出英文 initialQuery 时首搜直接采用，不消耗 Action Resolver', async () => {
+    // resolvedQuestion 是中文、目标书是英文：若不带 initialQuery 会被语言闸拒死（同上一条用例）；
+    // Probe 已按目标资源语言给出英文首搜 query，Runtime 应直接采用它合成首搜，不再换向 Resolver。
+    const judge = vi.fn(async () => ({
+      verdict: 'sufficient' as const,
+      decisionReason: '首轮候选已完整覆盖。',
+      dimensions: [{
+        id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '完整。',
+      }],
+      nextQueries: [],
+    }));
+    const resolve: ActionResolverService['resolve'] = vi.fn(async () => ({
+      kind: 'search' as const,
+      gapId: SEED_GAP_ID,
+      query: '不应被采用的换向 query',
+      queryLanguage: 'en' as const,
+      rationale: '不应被调用。',
+    }));
+    const { deps, searchBooksCalls } = await setup({
+      resourceLanguage: 'en',
+      sufficiencyGate: { judge },
+      actionResolver: { resolve },
+      bookResultsByQuery: { 'why the author rejects empiricism': [bookHit('c1')] },
+    });
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialAssessment: SEED_ASSESSMENT,
+        initialQuery: 'why the author rejects empiricism',
+        queryLanguage: 'en',
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(searchBooksCalls).toEqual([{ query: 'why the author rejects empiricism', targetRefs: ['book:b1'] }]);
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const seed = transcript.find(
+      (entry): entry is Extract<TranscriptEntry, { kind: 'assistant' }> =>
+        entry.kind === 'assistant' && entry.turnIndex === 0,
+    );
+    expect(seed?.toolCalls.map(call => call.tool)).toEqual(['begin_research', 'search_books']);
+    expect(seed?.toolCalls[1].acquisition).toMatchObject({ origin: 'initial_bootstrap', gapId: SEED_GAP_ID });
+    expect(seed?.toolCalls[1].input).toMatchObject({
+      query: 'why the author rejects empiricism',
+      queryLanguage: 'en',
+    });
+    expect(resolve).not.toHaveBeenCalled();
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
   });
 
