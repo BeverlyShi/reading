@@ -64,7 +64,6 @@ import { landTurn } from '../research/loopLand';
 import { acquisitionActionKey } from '../research/actionId';
 import type { LoopCtx } from '../research/loopTypes';
 import type { SufficiencyGateInput, SufficiencyGateService } from '../research/sufficiencyGate';
-import type { ActionResolverService } from '../research/actionResolver';
 import { assembleMessages } from '../research/loopMessages';
 import { deriveResearchProgress } from '../research/researchProgress';
 import type { LlmMessage } from '../../llm/types';
@@ -204,8 +203,6 @@ interface SetupOptions {
   webResultsByQuery?: Record<string, NormalizedSearchResult[]>;
   resources?: ResourceDescriptor[];
   sufficiencyGate?: SufficiencyGateService;
-  /** WP-13：可选 Action Resolver（只在意图不可映射 / 首次 no-revision 换向时被问） */
-  actionResolver?: ActionResolverService;
   resourceLanguage?: 'zh' | 'en';
   /** read_page 的抓取桩：canonical URL → 正文（阶段 2 的 read_page → revision 用例） */
   pageByUrl?: Record<string, { content: string; title?: string }>;
@@ -284,7 +281,6 @@ async function setup(opts: SetupOptions = {}) {
     },
     toolExecutor,
     ...(opts.sufficiencyGate ? { sufficiencyGate: opts.sufficiencyGate } : {}),
-    ...(opts.actionResolver ? { actionResolver: opts.actionResolver } : {}),
     ...(opts.coverageStructure ? { coverageStructure: opts.coverageStructure } : {}),
     eventSink,
     guard: opts.guard ?? neverStopGuard,
@@ -384,9 +380,12 @@ describe('run · 单跳快速路径', () => {
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
   });
 
-  it('Policy 通道：首搜 query 与目标资源语言明显不符时不合成（避开第 5 道闸硬拒），交 Resolver 起步', async () => {
-    // 用户问题是中文、目标书是英文：合成 query 必被 query_language_mismatch 拒死，白烧一轮。
-    // 复用同一个机械判据提前放弃，改由 Resolver 按 resourceLanguage 给出第一条 query。
+  it('P2-3：legacy 首搜语言不符未能合成时，补发一次原文检索（绕开语言闸预判），失败后按既有 streak 收口为 blocked', async () => {
+    // 用户问题是中文、目标书是英文：turn 0 合成 query 必被 query_language_mismatch 拒死，白烧
+    // 一轮，故提前放弃（bootstrapSearchCalls 头注释）。Action Resolver 删除后没有第二个模型
+    // 角色可以换个方向，也没有任何证据可以喂给 Gate——Runtime 改为在 CLASSIFY_NO_REVISION
+    // 补发一次冻结问题原文的检索，接受它大概率仍被硬闸拒绝（归入既有 protocol streak），
+    // 该动作只会尝试一次（actionKey 已消费不重放），随后按 no_usable_evidence 确定性收口。
     const judge = vi.fn(async () => ({
       verdict: 'sufficient' as const,
       decisionReason: '已覆盖。',
@@ -395,17 +394,9 @@ describe('run · 单跳快速路径', () => {
       }],
       nextQueries: [],
     }));
-    const resolve: ActionResolverService['resolve'] = vi.fn(async () => ({
-      kind: 'search' as const,
-      gapId: SEED_GAP_ID,
-      query: 'why the author rejects empiricism',
-      queryLanguage: 'en' as const,
-      rationale: '按目标资料语言起步。',
-    }));
     const { deps, searchBooksCalls } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge },
-      actionResolver: { resolve },
       bookResultsByQuery: { 'why the author rejects empiricism': [bookHit('c1')] },
     });
     const outcome = await createResearcherLoopService(deps).run({
@@ -421,14 +412,19 @@ describe('run · 单跳快速路径', () => {
         entry.kind === 'assistant' && entry.turnIndex === 0,
     );
     expect(seed?.toolCalls.map(call => call.tool)).toEqual(['begin_research']);
-    expect(vi.mocked(resolve).mock.calls[0][0]).toMatchObject({ cause: 'no_revision_redirect' });
-    expect(searchBooksCalls.map(call => call.query)).toEqual(['why the author rejects empiricism']);
-    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
+    const fallback = transcript.find(
+      (entry): entry is Extract<TranscriptEntry, { kind: 'assistant' }> =>
+        entry.kind === 'assistant' && entry.turnIndex === 1,
+    );
+    expect(fallback?.toolCalls.map(call => call.tool)).toEqual(['search_books']);
+    expect(fallback?.toolCalls[0].input).toMatchObject({ query: '作者为什么反对经验主义？' });
+    // 真实检索第 5 道闸拒绝了这条 query，从未到达 searchBooks 桩。
+    expect(searchBooksCalls).toEqual([]);
+    expect(judge).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({ kind: 'blocked', reasonCode: 'no_usable_evidence' });
   });
 
-  it('P2-2：英文书 + 中文问题，Probe 已给出英文 initialQuery 时首搜直接采用，不消耗 Action Resolver', async () => {
-    // resolvedQuestion 是中文、目标书是英文：若不带 initialQuery 会被语言闸拒死（同上一条用例）；
-    // Probe 已按目标资源语言给出英文首搜 query，Runtime 应直接采用它合成首搜，不再换向 Resolver。
+  it('P2-2：英文书 + 中文问题，Probe 已给出英文 initialQuery 时首搜直接采用', async () => {
     const judge = vi.fn(async () => ({
       verdict: 'sufficient' as const,
       decisionReason: '首轮候选已完整覆盖。',
@@ -437,17 +433,9 @@ describe('run · 单跳快速路径', () => {
       }],
       nextQueries: [],
     }));
-    const resolve: ActionResolverService['resolve'] = vi.fn(async () => ({
-      kind: 'search' as const,
-      gapId: SEED_GAP_ID,
-      query: '不应被采用的换向 query',
-      queryLanguage: 'en' as const,
-      rationale: '不应被调用。',
-    }));
     const { deps, searchBooksCalls } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge },
-      actionResolver: { resolve },
       bookResultsByQuery: { 'why the author rejects empiricism': [bookHit('c1')] },
     });
     const outcome = await createResearcherLoopService(deps).run({
@@ -473,7 +461,6 @@ describe('run · 单跳快速路径', () => {
       query: 'why the author rejects empiricism',
       queryLanguage: 'en',
     });
-    expect(resolve).not.toHaveBeenCalled();
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
   });
 
@@ -920,9 +907,10 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
     expect(new Set(revisions).size).toBe(2);
   });
 
-  // WP-13：意图无法安全映射（这里：该 gap 的检索模板缺 targetRefs 以外的信息 / 意图指向的
-  // 动作已消费）不再 fail-open 回 Researcher，而是交给可选 Action Resolver 换一次方向。
-  it('不足判定无法安全映射 → 交 Action Resolver 换向，动作 origin=action_resolver', async () => {
+  // P2-3：意图无法安全映射（这里：意图指向的动作已消费）不再 fail-open 回 Researcher，也不再
+  // 问 Action Resolver（已删除）——Runtime 原地再问一次判官（repairAssessment），带全新
+  // operationId，不会读到刚才那份判不出安全动作的缓存结果。
+  it('不足判定映射后无新证据 → 原地再问一次判官给出可映射的新 query，不回旧 Researcher', async () => {
     const judge = vi.fn()
       .mockResolvedValueOnce({
         verdict: 'insufficient',
@@ -936,6 +924,18 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
           gapId: SEED_GAP_ID, query: 'unmappable', queryLanguage: 'en', rationale: 'x',
         }],
       })
+      // 原地修正：带全新 operationId 再问一次，这次给出一条真正不同、尚未消费的 query。
+      .mockResolvedValueOnce({
+        verdict: 'insufficient',
+        decisionReason: '仍缺少核心证据。',
+        dimensions: [{
+          id: SEED_GAP_ID, status: 'missing', supportingAliases: [], analysis: '仍未覆盖。',
+        }],
+        nextQueries: [{
+          gapId: SEED_GAP_ID, query: 'author critique of empiricism evidence', queryLanguage: 'en',
+          rationale: '换个角度补查直接论证。',
+        }],
+      })
       .mockResolvedValueOnce({
         verdict: 'sufficient',
         decisionReason: '已覆盖。',
@@ -944,17 +944,9 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
         }],
         nextQueries: [],
       });
-    const resolve: ActionResolverService['resolve'] = vi.fn(async () => ({
-      kind: 'search' as const,
-      gapId: SEED_GAP_ID,
-      query: 'author critique of empiricism evidence',
-      queryLanguage: 'en' as const,
-      rationale: '换个角度补查直接论证。',
-    }));
     const { deps, searchBooksCalls } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge },
-      actionResolver: { resolve },
       bookResultsByQuery: {
         q1: [bookHit('c1')],
         'author critique of empiricism evidence': [bookHit('c2')],
@@ -971,23 +963,20 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
     });
 
     expect(outcome.kind).toBe('answer_submitted');
-    expect(resolve).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(resolve).mock.calls[0][0]).toMatchObject({
-      cause: 'no_mappable_intent',
-      consumedQueries: ['q1', 'unmappable'],
-    });
+    // 1 次初判 + 1 次原地修正 + 1 次新 revision 上的正常复判 = 3 次，全程只有 Gate 一个模型角色。
+    expect(judge).toHaveBeenCalledTimes(3);
     expect(searchBooksCalls.map(call => call.query))
       .toEqual(['q1', 'unmappable', 'author critique of empiricism evidence']);
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
-    const resolved = transcript
+    const searches = transcript
       .filter((entry): entry is Extract<TranscriptEntry, { kind: 'assistant' }> => entry.kind === 'assistant')
       .flatMap(entry => entry.toolCalls)
-      .filter(call => call.acquisition?.origin === 'action_resolver');
-    expect(resolved).toHaveLength(1);
-    expect(resolved[0].input).toMatchObject({ gapId: SEED_GAP_ID, query: 'author critique of empiricism evidence' });
+      .filter(call => call.tool === 'search_books' && call.acquisition?.gapId === SEED_GAP_ID);
+    // 原地修正映射出的动作走与常规轮同一条通道（gate_policy），不再有第二个 origin。
+    expect(searches.every(call => call.acquisition?.origin === 'gate_policy')).toBe(true);
   });
 
-  it('Resolver 换向至多一次：第二次仍不可映射时按现有降级收 partial，不回旧 Researcher', async () => {
+  it('原地修正额度耗尽仍不可映射时按协议修复预算收 partial，不回旧 Researcher', async () => {
     const judge = vi.fn(async () => ({
       verdict: 'insufficient' as const,
       decisionReason: '仍缺少核心证据。',
@@ -998,19 +987,10 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
         gapId: SEED_GAP_ID, query: 'unmappable', queryLanguage: 'en' as const, rationale: 'x',
       }],
     }));
-    const resolve = vi.fn(async () => ({
-      kind: 'search' as const,
-      gapId: SEED_GAP_ID,
-      query: 'author critique of empiricism evidence',
-      queryLanguage: 'en' as const,
-      rationale: '换个角度。',
-    }));
     const { deps } = await setup({
       resourceLanguage: 'en',
       sufficiencyGate: { judge },
-      actionResolver: { resolve },
-      // 换向后的 query 命中同一段材料 → 无新 revision、无新 assessment，换向额度已用尽
-      bookResultsByQuery: { q1: [bookHit('c1')], 'author critique of empiricism evidence': [bookHit('c1')] },
+      bookResultsByQuery: { q1: [bookHit('c1')] },
     });
 
     const outcome = await createResearcherLoopService(deps).run({
@@ -1022,13 +1002,14 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
       signal: new AbortController().signal,
     });
 
-    expect(resolve).toHaveBeenCalledTimes(1); // MAX_RESOLVER_REDIRECTS = 1
+    // 判官恒给出同一条已消费的 query：1 次初判 + 2 次原地修正（协议修复预算耗尽）= 3 次。
+    expect(judge).toHaveBeenCalledTimes(3);
     expect(outcome).toMatchObject({
       kind: 'answer_submitted',
       coverage: 'partial',
       researchOutcome: expect.objectContaining({
         submissionOrigin: 'evidence_agent',
-        packageTrigger: 'guard_limit',
+        packageTrigger: 'protocol_fallback',
       }),
     });
     // partial 的 limitations 由开放 required 缺口生成（内容性说明，不写过程叙事）
@@ -1052,47 +1033,6 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
     });
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
-  });
-
-  it('同一 revision 重放复用已完成 Gate operation，不二次调用判官', async () => {
-    // WP-13：驱动第二轮的不再是模型的不服从轮，而是 Resolver 换向——换向后的 query 只命中
-    // 已有别名（无新 revision），第三轮因此复用同一份 Gate operation，判官仍只被问一次。
-    const judge = vi.fn(async () => ({
-      verdict: 'insufficient' as const,
-      decisionReason: '仍缺少核心证据。',
-      dimensions: [{
-        id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '仍未覆盖。',
-      }],
-      nextQueries: [{
-        gapId: SEED_GAP_ID, query: 'unmappable', queryLanguage: 'en' as const, rationale: 'x',
-      }],
-    }));
-    const { deps } = await setup({
-      resourceLanguage: 'en',
-      sufficiencyGate: { judge },
-      actionResolver: {
-        resolve: vi.fn(async () => ({
-          kind: 'search' as const,
-          gapId: SEED_GAP_ID,
-          query: 'q2',
-          queryLanguage: 'en' as const,
-          rationale: '换向。',
-        })),
-      },
-      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c1')] },
-    });
-    const outcome = await createResearcherLoopService(deps).run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({
-        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
-      }),
-      signal: new AbortController().signal,
-    });
-
-    expect(outcome.kind).toBe('answer_submitted');
-    expect(judge).toHaveBeenCalledTimes(1);
-    expect(traceSpies.traceV2SufficiencyGate).toHaveBeenCalledTimes(1);
   });
 
   /**
@@ -1186,64 +1126,26 @@ describe('run · Evidence Revision 触发 Gate', () => {
     expect(new Set(revisionIdsOf()).size).toBe(1);
   });
 
-  // WP-13：驱动 read_page 的不再是模型自主调用，而是 Action Resolver 的换向建议（模型自主
-  // 取证面已在 Policy 驱动通道里切断）。断言的核心不变：读页产出新别名 → 新 revision →
-  // Gate 恰好再判一次，Gate 次数 === revision 数。
-  it('故障矩阵第 8 行：read_page 产出新别名 → 新 revision → Gate 恰好 1 次（合计 2 次 = revision 数）', async () => {
-    const judge = vi.fn()
-      .mockResolvedValueOnce(insufficientUnmappable)
-      .mockResolvedValueOnce(sufficient);
-    const { deps } = await setup({
-      resourceLanguage: 'en',
-      sufficiencyGate: { judge },
-      actionResolver: {
-        resolve: vi.fn(async () => ({
-          kind: 'expand_page' as const, gapId: SEED_GAP_ID, targetAlias: 'src_2', rationale: '读正文。',
-        })),
-      },
-      // 种子检索同时带回一条 web 命中：让登记簿里有可展开的 web 别名，同时**不产生**
-      // search_web 的 gap 模板——否则 Gate 的下一条 query 会被确定性映射成自动检索轮，
-      // 走不到换向路径（search_books 模板缺 targetRefs，Gate 侧恒不可映射）。
-      bookResultsByQuery: { q1: [bookHit('c1'), webHit('a', 'https://example.com/a')] },
-      pageByUrl: {
-        'https://example.com/a': {
-          title: '经验主义批评',
-          content: [
-            '作者反对经验主义的核心理由在于，经验主义把可观察经验当作全部知识的来源，'
-            + '因而无法解释理论概念的形成过程。',
-            '本站还提供其他与本主题无关的读书笔记与生活随笔，内容涉及旅行、烹饪与摄影等日常话题。',
-          ].join('\n\n'),
-        },
-      },
-    });
-    const outcome = await createResearcherLoopService(deps).run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({
-        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
-      }),
-      signal: new AbortController().signal,
-    });
-
-    expect(outcome.kind).toBe('answer_submitted');
-    // 读页登记了新的可引用别名 → 新 revision → 第二次（也是最后一次）Gate
-    const candidates = await registryStore.citableCandidatesForSession(SESSION_ID);
-    expect(candidates.some(candidate => candidate.origin === 'read_page')).toBe(true);
-    expect(judge).toHaveBeenCalledTimes(2);
-    // relevance 模式：Gate 调用次数 === revision 数，且每个 revision 只被评估一次
-    const revisionIds = revisionIdsOf();
-    expect(revisionIds).toHaveLength(2);
-    expect(new Set(revisionIds).size).toBe(2);
-  });
-
+  // [P2-3 删除]「故障矩阵第 8 行：read_page 产出新别名…」：这条用例钉的是 Action Resolver 用
+  //   expand_page 建议驱动 read_page 产出新 revision——P2-3 删除 Action Resolver 后，研究环
+  //   不再有任何机制会自动合成 read_page（Gate 自 P2-1 起也不产出 expand_page 意图）。
+  //   read_page 的执行能力与 acquisitionCallsFor 的映射代码仍保留（供历史会话/Trace 回放），
+  //   但生产路径已没有触发源可钉；search_web 新别名触发 Gate 的等价场景见上一条用例。
+  //
   // [P2-1 删除]「故障矩阵第 8 行（intent 驱动版）：Gate 的 expand_page 直接合成 read_page…」与
   //   「expand_page 指向书内别名（非法 intent）…」：两条用例钉的都是 Gate 直接产出 expand_page
   //   意图的精读快速路径。Gate 契约收窄回纯 search 的 nextQueries 之后，这条触发源已经不存在——
   //   expand_page 只能来自 Action Resolver（见上面「read_page 产出新别名」用例），不会再有 Gate
   //   直接触发的场景可钉。
 
-  it('故障矩阵第 4 行：新 query 只返回登记簿已有候选 → 消耗调用预算、无新 revision、Gate 不重复', async () => {
-    // WP-13：第二条 query 由 Gate intent 直接映射（模型自主检索面已切断），其余断言不变。
+  it('故障矩阵第 4 行：新 query 只返回登记簿已有候选 → 消耗调用预算、无新 revision，原地修正到预算耗尽', async () => {
+    // WP-13：第二条 query 由 Gate intent 直接映射（模型自主检索面已切断）。
+    //
+    // P2-3：q2 执行后无新 revision，下一轮 q2 已被消费——一个"总是给同一个已消费 query"的
+    // 判官桩，在真实 Evidence Sufficiency Gate 的协议校验下（新 query 必须与 currentQuery
+    // 不同）会持续判协议失败，触发原地修正直到预算耗尽再收口；生产环境的真判官不会重复给出
+    // 已经用过的 query，这里刻意用一个"钉死输出"的桩来证明：没有它，Runtime 也不会空转或
+    // 回退到第二个模型角色，只会确定性收口。
     const judge = vi.fn(async () => ({
       ...insufficientUnmappable,
       nextQueries: [{
@@ -1265,13 +1167,14 @@ describe('run · Evidence Revision 触发 Gate', () => {
       signal: new AbortController().signal,
     });
 
-    expect(outcome.kind).toBe('answer_submitted');
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
     expect(searchBooksCalls.map(call => call.query)).toEqual(['q1', 'q2']);
     const budget = await registryStore.deriveBudgetState(SESSION_ID);
-    expect(budget.spentSearchCalls).toBe(2); // 真实工具预算照常消耗
+    expect(budget.spentSearchCalls).toBe(2); // 真实工具预算照常消耗，原地修正本身不再检索
     const candidates = await registryStore.citableCandidatesForSession(SESSION_ID);
     expect(candidates).toHaveLength(1); // 没有新别名 → 没有新 revision
-    expect(judge).toHaveBeenCalledTimes(1); // 判官不因同一批证据被问第二次
+    // 1 次初判（成立）+ 2 次原地修正（每次都因 query 未变而协议校验失败）= 3 次
+    expect(judge).toHaveBeenCalledTimes(3);
     expect(new Set(revisionIdsOf()).size).toBe(1);
   });
 });
@@ -1488,13 +1391,14 @@ describe('阶段3 · Gate 判定是 canonical progress 的唯一写入者', () =
       signal: new AbortController().signal,
     });
 
-    expect(judge).toHaveBeenCalledTimes(2);
+    // P2-3：第二次判定想回头重搜已 supported 的 d1，该意图不在 canonical 开放缺口里，
+    // Runtime 拒绝合成动作，原地再问两次判官（mock 没有第三份剧本，返回 undefined，
+    // 恒判协议失败）后按协议修复预算耗尽收口，不回旧 Researcher：1 + 1 + 2 次原地修正 = 4 次。
+    expect(judge).toHaveBeenCalledTimes(4);
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
     const knownAliases = await registryStore.knownAliasOrdinals(SESSION_ID);
     const progress = deriveResearchProgress(transcript, knownAliases);
     expect(progress?.answerDimensions[0]).toMatchObject({ status: 'supported', supportingAliases: ['src_1'] });
-    // WP-13：canonical 不回退的第二处可观测——第二次判定想回头重搜已 supported 的 d1，
-    // 该意图不在 canonical 开放缺口里，Runtime 拒绝合成动作，本轮按现有降级收口而不是重搜。
     const queries = transcript
       .filter((entry): entry is Extract<TranscriptEntry, { kind: 'assistant' }> => entry.kind === 'assistant')
       .flatMap(entry => entry.toolCalls)

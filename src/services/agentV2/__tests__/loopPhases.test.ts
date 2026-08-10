@@ -287,7 +287,6 @@ describe('buildLoopSnapshot', () => {
       newCitableCountsByTurn: BASE_CITABLE_COUNTS,
     });
     expect(snapshot.streaks).toEqual({ evidence: 2, duplicate: 0, protocol: 0, source: 0 });
-    expect(snapshot.resolverRedirectsUsed).toBe(0);
     expect(decidePrecheck(snapshot)).toEqual({
       type: 'assess_first', next: 'ASSESS_EVIDENCE', evidenceRevisionId: 'rev_a',
     });

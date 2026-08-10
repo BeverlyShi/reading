@@ -169,6 +169,50 @@ describe('Evidence Sufficiency Gate', () => {
     );
   });
 
+  // ── P2-3：judge() 原地修正一次（模式同 answer/composeServiceV2.compose）──────
+  describe('createSufficiencyGateService 的原地修正重试', () => {
+    it('首次输出重复 query（协议校验失败）→ 原地修正一次成功，不丢本轮 dimensions', async () => {
+      const insufficientSame = {
+        verdict: 'insufficient',
+        decisionReason: '仍缺证据。',
+        dimensions: [{ id: 'mechanism', status: 'missing', supportingAliases: [], analysis: '缺失。' }],
+        nextQueries: [{
+          gapId: 'mechanism', query: s03.currentQuery, queryLanguage: 'en', rationale: '（错误）与旧 query 相同。',
+        }],
+      };
+      const repaired = {
+        verdict: 'insufficient',
+        decisionReason: '仍缺证据。',
+        dimensions: [{ id: 'mechanism', status: 'missing', supportingAliases: [], analysis: '缺失。' }],
+        nextQueries: [{
+          gapId: 'mechanism', query: 'cortisol leptin appetite regulation', queryLanguage: 'en', rationale: '换个角度。',
+        }],
+      };
+      const complete = vi.fn<SufficiencyGateCompletion>()
+        .mockResolvedValueOnce({ content: JSON.stringify(insufficientSame), finishReason: 'stop' })
+        .mockResolvedValueOnce({ content: JSON.stringify(repaired), finishReason: 'stop' });
+      const service = createSufficiencyGateService(complete);
+      const result = await service.judge(s03, new AbortController().signal);
+      expect(complete).toHaveBeenCalledTimes(2);
+      expect(result.nextQueries[0]).toMatchObject({ query: 'cortisol leptin appetite regulation' });
+      expect(result.dimensions).toEqual(repaired.dimensions);
+      // 重试提示把上一次失败的具体原因回灌，而不是笼统的"重试"
+      const retryMessages = complete.mock.calls[1][0];
+      const retryMessage = retryMessages[retryMessages.length - 1];
+      expect(retryMessage?.content).toContain('新 query 与旧 query 相同');
+    });
+
+    it('原地修正仍失败 → 抛出 ProtocolValidationError（不静默吞掉，也不第三次重试）', async () => {
+      const invalid = { verdict: 'insufficient', decisionReason: 'x', dimensions: [], nextQueries: [] };
+      const complete = vi.fn<SufficiencyGateCompletion>(async () => ({
+        content: JSON.stringify(invalid), finishReason: 'stop',
+      }));
+      const service = createSufficiencyGateService(complete);
+      await expect(service.judge(s03, new AbortController().signal)).rejects.toThrow();
+      expect(complete).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it('insufficient 的取证意图指向 canonical 已 supported gap 时不生成自动动作', () => {
     const checkpoint: SufficiencyCheckpoint = {
       evidenceRevisionId: REVISION_ID,
@@ -243,10 +287,11 @@ describe('Evidence Sufficiency Gate', () => {
 
   // ── expand_page → read_page 合成动作（方案 §3.6 第 2 条路径）──────────────
   //
-  // P2-1：Gate 契约收窄回纯 search 之后，expand_page 不再由 Gate 触发，只由 Action Resolver
-  // 产出（actionResolver.ts）。这里直接测试两者共用的映射引擎 acquisitionCallsFor，
-  // origin 用 'action_resolver' 以贴合真实触发源（loopDriver.resolveNextAction 的调用方式）。
-  describe('expand_page → read_page 合成动作（Action Resolver 触发）', () => {
+  // P2-1：Gate 契约收窄回纯 search 之后，expand_page 不再由 Gate 触发。P2-3 又删除了
+  // 唯一曾经产出它的 Action Resolver——生产路径不再有任何写入点会合成 expand_page 意图，
+  // 但共用的映射引擎 acquisitionCallsFor 仍保留（供历史会话/Trace 回放执行 read_page），
+  // 这里直接测试该引擎本身，origin 用历史值 'action_resolver' 只是取一个仍在类型里的字面量。
+  describe('expand_page → read_page 合成动作（映射引擎本身，历史触发源已删除）', () => {
     const context = {
       openRequiredGapIds: ['mechanism'],
       searchTemplatesByGap: {},

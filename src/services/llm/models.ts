@@ -33,11 +33,9 @@ export type LlmTaskName =
   | 'researcher'      // Agent V2 Researcher Loop（agentV2/research/loopDriver，BEV-372：研究决策+
                        // 最终综合作答草稿同轮产出，曾用 pro；BEV-375 起是 investigate 分支唯一路径；
                        // 2026-07-31 起随全量降档改用 flash；2026-08-03 实测收口失败，单独提档回 pro）
-  | 'evidenceSufficiencyJudge' // Agent V2 条件式证据充分性判官（纯 JSON 分类，flash 足够）
-  | 'actionResolver'  // Agent V2 可选取证动作解析器（agentV2/research/actionResolver，WP-13：
-                       // 只在 Gate 意图无法映射或首次 no-revision 换向时被问一次，输出是单个
-                       // 取证动作的短 JSON，不判充分性、不提交答案——任务形态与
-                       // evidenceSufficiencyJudge 同类，故同档 flash）
+  | 'evidenceSufficiencyJudge' // Agent V2 条件式证据充分性判官（纯 JSON 分类，flash 足够；
+                       // P2-3：Action Resolver 已删除，判定不了/映射不出安全动作时改为原地
+                       // 再问它一次，不再有第二个模型环节）
   | 'answerComposer'  // Agent V2 作答环定向修复/净室成文（agentV2/answer/repairServiceV2、
                        // composeServiceV2，BEV-364/376：长文生成，v1 Compose/Repair 已随固定
                        // 阶段链下线；BEV-380：pro 降 flash，省时延/成本，material 检出率待
@@ -79,7 +77,6 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   probe:           { provider: 'deepseek', model: FLASH },
   researcher:      { provider: 'deepseek', model: PRO },
   evidenceSufficiencyJudge: { provider: 'deepseek', model: FLASH },
-  actionResolver:  { provider: 'deepseek', model: FLASH },
   answerComposer:  { provider: 'deepseek', model: FLASH },
   answerDirect:    { provider: 'deepseek', model: FLASH },
   // 提炼三段整体降档 FLASH（验收期实验）：两段式的收益主要来自结构（不等 blocks），

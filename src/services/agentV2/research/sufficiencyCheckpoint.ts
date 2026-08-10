@@ -445,9 +445,10 @@ export interface CoverageUnitIntent {
 
 /**
  * P2-1：Gate 契约收窄到纯 search 之后，判别 union 的两个分支不再由 Gate 的公共类型提供——
- * search 分支是 Gate 的 nextQueries 补上 kind 标签之后的形状（见 acquisitionCallsFromGate），
- * expand_page 分支只由 Action Resolver 产出（actionResolver.ts 的本地类型，结构相同）。两者
- * 在这里独立声明，避免让这条共用的映射通道继续依赖 Gate 已经删除的 expand_page 契约。
+ * search 分支是 Gate 的 nextQueries 补上 kind 标签之后的形状（见 acquisitionCallsFromGate）。
+ * expand_page 分支曾只由 Action Resolver 产出，P2-3 已把该服务整体删除——生产路径不再有任何
+ * 写入点会合成这个分支，类型与映射代码仅为历史会话/Trace 回放保留。两者在这里独立声明，
+ * 避免让这条共用的映射通道继续依赖 Gate 已经删除的 expand_page 契约。
  */
 export interface SearchAcquisitionIntent {
   kind: 'search';

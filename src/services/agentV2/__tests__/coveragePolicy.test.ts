@@ -281,7 +281,6 @@ describe('复合判定的四象限（§3.7）', () => {
       hasCitableEvidence: true,
       latestRevisionId: 'rev_1',
       streaks: { ...EMPTY_NO_REVISION_STREAKS },
-      resolverRedirectsUsed: 0,
       consumedActionKeys: [],
       ...(coverage ? { coverage } : {}),
     };

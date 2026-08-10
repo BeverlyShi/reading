@@ -3,14 +3,17 @@
  *
  * 全部用例只调纯函数：不打库、不调模型、不 import loopDriver（工程验收 6.2 第 1 条
  * 「路由 policy 可纯单元测试」）。覆盖正常闭环、四类 no-revision 失败边与各自预算、
- * 首次换向恰一次、最后一批证据先评估再收口、stale assessment 拒绝路由、§3.8 退出矩阵
- * 每一行，以及 stop reason 映射的穷尽性与往返。
+ * 最后一批证据先评估再收口、stale assessment 拒绝路由、§3.8 退出矩阵每一行，以及 stop
+ * reason 映射的穷尽性与往返。
+ *
+ * P2-3：Action Resolver 已整体删除——不足预算耗尽前统一按同一种 `retry_acquisition` 意图恢复
+ * （不再有「首次换向 vs 之后重试」的分支），Runtime 侧原地再问一次 Gate（loopDriver.ts
+ * repairAssessment），不再由 Policy 区分「换不换向」。
  */
 import { describe, it, expect } from 'vitest';
 import {
   DEFAULT_NO_REVISION_STREAK_LIMITS,
   EMPTY_NO_REVISION_STREAKS,
-  MAX_RESOLVER_REDIRECTS,
   NO_REVISION_BUDGET_SEMANTICS,
   RESEARCH_AGENT_STATES,
   accumulateStreaks,
@@ -71,7 +74,6 @@ function snapshot(overrides: Partial<ResearchLoopSnapshot> = {}): ResearchLoopSn
     latestRevisionId: 'rev-1',
     latestAssessment: assessment(),
     streaks: { ...EMPTY_NO_REVISION_STREAKS },
-    resolverRedirectsUsed: 0,
     consumedActionKeys: [],
     ...overrides,
   };
@@ -140,7 +142,7 @@ describe('正常闭环 Acquire → Assess → insufficient → Acquire', () => {
     });
   });
 
-  it('insufficient 但没有可映射意图时才走 Action Resolver', () => {
+  it('insufficient 但没有可映射意图时交给 Runtime 原地修正（P2-3：不再是 Action Resolver）', () => {
     const current = assessment({ nextAcquisitions: [] });
     expect(routeAfterAssessment(current, snapshot({ latestAssessment: current }))).toEqual({
       type: 'resolve_action',
@@ -330,8 +332,7 @@ describe('CLASSIFY_NO_REVISION：四类失败边的 streak 累计与收口', () 
 
   for (const testCase of cases) {
     it(`${testCase.kind}：未达阈值先恢复，达到阈值后收口为 partial`, () => {
-      // 换向机会已用掉，才能观察纯 streak 行为
-      let state = snapshot({ resolverRedirectsUsed: MAX_RESOLVER_REDIRECTS });
+      let state = snapshot();
       for (let attempt = 1; attempt < testCase.limit; attempt += 1) {
         const decision = classifyNoRevision({ kind: testCase.kind }, state);
         expect(decision.type).toBe('recover');
@@ -348,14 +349,14 @@ describe('CLASSIFY_NO_REVISION：四类失败边的 streak 累计与收口', () 
   }
 
   it('empty 只累加 evidence 桶，不动 duplicate/protocol 预算', () => {
-    const decision = classifyNoRevision({ kind: 'empty' }, snapshot({ resolverRedirectsUsed: 1 }));
+    const decision = classifyNoRevision({ kind: 'empty' }, snapshot());
     expect(decision.streaks).toEqual({ evidence: 1, duplicate: 0, protocol: 0, source: 0 });
   });
 
   it('source_exhausted 第一次就收口，且带上 gapId', () => {
     const decision = classifyNoRevision(
       { kind: 'source_exhausted', gapId: 'gap-1' },
-      snapshot({ resolverRedirectsUsed: 1 }),
+      snapshot(),
     );
     expect(decision).toMatchObject({
       type: 'close',
@@ -372,7 +373,6 @@ describe('CLASSIFY_NO_REVISION：四类失败边的 streak 累计与收口', () 
       hasCitableEvidence: false,
       latestRevisionId: undefined,
       latestAssessment: undefined,
-      resolverRedirectsUsed: MAX_RESOLVER_REDIRECTS,
     });
     const first = classifyNoRevision({ kind: 'empty' }, state);
     expect(first.type).toBe('recover');
@@ -385,7 +385,6 @@ describe('CLASSIFY_NO_REVISION：四类失败边的 streak 累计与收口', () 
 
   it('streak 耗尽也不能越过未评估 revision——必须先补评估', () => {
     const state = snapshot({
-      resolverRedirectsUsed: MAX_RESOLVER_REDIRECTS,
       streaks: { ...EMPTY_NO_REVISION_STREAKS, evidence: DEFAULT_NO_REVISION_STREAK_LIMITS.evidence - 1 },
       latestRevisionId: 'rev-2',
       latestAssessment: assessment({ evidenceRevisionId: 'rev-1' }),
@@ -399,7 +398,6 @@ describe('CLASSIFY_NO_REVISION：四类失败边的 streak 累计与收口', () 
   it('收口时复用同 revision 的 assessment（有证据 + open gap → partial 带 assessment）', () => {
     const current = assessment();
     const state = snapshot({
-      resolverRedirectsUsed: MAX_RESOLVER_REDIRECTS,
       streaks: { ...EMPTY_NO_REVISION_STREAKS, evidence: DEFAULT_NO_REVISION_STREAK_LIMITS.evidence - 1 },
       latestAssessment: current,
     });
@@ -414,49 +412,29 @@ describe('CLASSIFY_NO_REVISION：四类失败边的 streak 累计与收口', () 
   });
 });
 
-describe('首次 no-revision 至多一次换向（§3.6）', () => {
-  it('第一次给 resolver 换向机会', () => {
-    const decision = classifyNoRevision({ kind: 'empty' }, snapshot({ resolverRedirectsUsed: 0 }));
-    expect(decision).toMatchObject({
-      type: 'recover',
-      next: 'PRECHECK',
-      intent: { kind: 'resolver_redirect', cause: 'empty' },
-    });
-  });
-
-  it('换向用过之后只允许沿用同 revision assessment 重试，并排除已消费动作', () => {
-    const current = assessment();
+describe('no-revision 恢复意图（P2-3：不再有 Resolver 换向，统一按 retry_acquisition 恢复）', () => {
+  it('未耗尽预算时恢复意图恒是 retry_acquisition，并带上排除的已消费动作', () => {
     const decision = classifyNoRevision(
       { kind: 'empty' },
-      snapshot({ resolverRedirectsUsed: 1, consumedActionKeys: ['a1'], latestAssessment: current }),
+      snapshot({ consumedActionKeys: ['a1'] }),
     );
     expect(decision).toMatchObject({
       type: 'recover',
-      intent: {
-        kind: 'retry_acquisition',
-        cause: 'empty',
-        reuseAssessment: current,
-        excludeActionKeys: ['a1'],
-      },
+      next: 'PRECHECK',
+      intent: { kind: 'retry_acquisition', cause: 'empty', excludeActionKeys: ['a1'] },
     });
   });
 
-  it('stale assessment 不会被当成可复用的重试依据', () => {
+  it('stale assessment 不影响恢复意图（未评估 revision 的否决只在收口时生效）', () => {
     const decision = classifyNoRevision(
       { kind: 'duplicate' },
       snapshot({
-        resolverRedirectsUsed: 1,
         latestRevisionId: 'rev-2',
         latestAssessment: assessment({ evidenceRevisionId: 'rev-1' }),
         // 未评估 revision 的否决只在收口时生效，这里 streak 未满，仍走 recover
       }),
     );
-    expect(decision).toMatchObject({ type: 'recover', intent: { kind: 'retry_acquisition' } });
-    expect((decision as { intent: { reuseAssessment?: unknown } }).intent.reuseAssessment).toBeUndefined();
-  });
-
-  it('换向次数上限恒为 1（方案默认）', () => {
-    expect(MAX_RESOLVER_REDIRECTS).toBe(1);
+    expect(decision).toMatchObject({ type: 'recover', intent: { kind: 'retry_acquisition', cause: 'duplicate' } });
   });
 });
 
@@ -523,7 +501,6 @@ describe('退出矩阵（§3.8）逐行', () => {
 
   it('第 4 行 协议失败且有证据 → 确定性 partial（trigger=protocol_fallback）', () => {
     const state = snapshot({
-      resolverRedirectsUsed: MAX_RESOLVER_REDIRECTS,
       streaks: { ...EMPTY_NO_REVISION_STREAKS, protocol: DEFAULT_NO_REVISION_STREAK_LIMITS.protocol - 1 },
     });
     expect(classifyNoRevision({ kind: 'protocol' }, state)).toMatchObject({

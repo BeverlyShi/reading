@@ -17,14 +17,18 @@
  *
  * 阶段 6（§五-阶段6 第 1 项）起**只有一条通道**：一轮 = 取证 → Gate → 直接映射下一批动作，
  * 判足/收口由 Runtime 自己组装 submit_answer 出口（submissionOrigin='evidence_agent'），
- * 全程零 Researcher 模型调用；映射不出动作或首次 no-revision 时才问一次可选 Action Resolver
- * （至多一次换向）。旧 Researcher 决策面（自主取证轮、强制收口轮、submit/progress 工具面）
- * 已连同 loopTurn.ts、researcherCall.ts 的模型服务一并删除。
+ * 全程零 Researcher 模型调用。旧 Researcher 决策面（自主取证轮、强制收口轮、submit/progress
+ * 工具面）已连同 loopTurn.ts、researcherCall.ts 的模型服务一并删除。
+ *
+ * P2-3：曾经的可选 Action Resolver（映射不出动作或首次 no-revision 时问一次、至多一次换向）
+ * 已整体删除——判不出安全动作时改为原地再问一次 Evidence Sufficiency Gate（repairAssessment，
+ * 带 attempt 后缀的全新 operationId，不会读到已判定但判不出安全动作的缓存结果），有限次数内
+ * 仍拿不到才按协议修复预算耗尽收口。研究环因此只剩 Gate 这一个可选模型环节。
  *
  * 唯一残留的「Gate 判不了」的会话是**史前会话恢复**：冻结契约里没有 resolvedQuestion（Probe 的
  * begin_research 早已必填该字段，见 probe/normalize.ts），checkpoint 恒 skipped
  * （contract_not_supported）。这类会话不再有模型可问，按 Policy 同一口径确定性收口——有证据
- * partial、无证据 blocked（见 planTurn 末段与 planResolveAction）。
+ * partial、无证据 blocked（见 planTurn 末段）。
  *
  * 阶段 5（§3.7）在 Policy 通道内增加一条正交的判定：coverage 会话的完成 = Semantic Gate 通过
  * AND Coverage Policy Gate 通过（后者纯代码，见 research/coveragePolicy.ts）；语义已足但遍历
@@ -105,11 +109,6 @@ import {
   type SufficiencyCheckpointOutcome,
 } from './sufficiencyCheckpoint';
 import {
-  parseActionResolverAction,
-  type ActionResolverCause,
-  type ActionResolverInput,
-} from './actionResolver';
-import {
   latestEvidenceRevision,
   taskContractHashOf,
   type EvidenceRevision,
@@ -134,7 +133,7 @@ import {
   type RunLoopInput,
 } from './loopTypes';
 import {
-  MAX_RESOLVER_REDIRECTS,
+  DEFAULT_NO_REVISION_STREAK_LIMITS,
   classifyNoRevision,
   closeFromLatestAssessment,
   decidePrecheck,
@@ -154,7 +153,6 @@ import {
   buildLoopSnapshot,
   citableCountsByTurn,
   consumedActionKeysOf,
-  consumedQueriesOf,
   forcedClosureDimensionOf,
   guardDecisionOf,
   noRevisionAcquisitionOutcomeOf,
@@ -837,8 +835,13 @@ type AssessOutcome =
       checkpoint: SufficiencyCheckpoint;
       result: SufficiencyGateResult;
     }
-  /** Gate 未装配 / checkpoint 不成立 / 判定失败降级——研究不阻断，回到无 revision 的原判定 */
+  /** Gate 未装配 / checkpoint 不成立——结构性不可用，研究不阻断，回到无 revision 的原判定 */
   | { kind: 'unavailable' }
+  /**
+   * P2-3：Gate 输出协议校验失败（judge() 内部已重试一次仍不合法）。与结构性 unavailable 分开
+   * 判——它值得原地再问一次判官（repairAssessment），而不是立刻退回「这批证据评不了」。
+   */
+  | { kind: 'protocol_failed' }
   | { kind: 'cancelled' };
 
 /**
@@ -847,11 +850,17 @@ type AssessOutcome =
  * revision id 本身就是从登记簿确定性派生的，崩溃恢复后重算必得同值，命中缓存直接返回，
  * 不伪造第二条 Trace。契约哈希虽已参与 revision id 派生，仍显式写进键里：幂等键的绑定关系
  * 不该依赖另一个函数的内部构成。
+ *
+ * P2-3：`attempt` 供 repairAssessment 在同一 revision 上原地修正时使用——0（缺省）与既有
+ * operationId 逐字相同，不改变任何现状用例；非 0 时追加 `:repair<attempt>` 后缀，保证每次
+ * 修正尝试都是一个全新的 operation（不会读到上一次已判定但判不出安全动作的缓存结果），
+ * 崩溃在某次修正尝试中途重放时，同一个 (turn, attempt) 组合仍确定性得到同一个 operationId。
  */
 async function assessEvidence(
   ctx: LoopCtx,
   session: ResearchSessionV2,
   facts: TurnFacts,
+  attempt = 0,
 ): Promise<AssessOutcome> {
   const { deps, signal, task } = ctx;
   const researchSessionId = session.researchSessionId;
@@ -880,8 +889,9 @@ async function assessEvidence(
     }
     const derivedCheckpoint = checkpointOutcome.checkpoint;
     const batchSuffix = derivedCheckpoint.batchId ? `:${derivedCheckpoint.batchId}` : '';
+    const repairSuffix = attempt > 0 ? `:repair${attempt}` : '';
     const gateOperationId =
-      `sufficiency_gate:${researchSessionId}:${revision.id}:${facts.taskContractHash}${batchSuffix}`;
+      `sufficiency_gate:${researchSessionId}:${revision.id}:${facts.taskContractHash}${batchSuffix}${repairSuffix}`;
     const gateOutput = await runIdempotentOperation({
       repository: deps.repository,
       task,
@@ -937,132 +947,138 @@ async function assessEvidence(
     };
   } catch (error) {
     if (signal.aborted || isAbortError(error)) return { kind: 'cancelled' };
-    // 判官不可用（模型、协议、映射或幂等读取失败）不阻断研究：本轮按「这批证据评不了」处理，
+    // P2-3：Gate 自身的协议校验失败（judge() 已重试一次仍不合法，或恢复读到的旧 operation
+    // 输出形状不再兼容）值得原地再问一次判官，与结构性不可用分开判——由 repairAssessment
+    // 决定是否继续修正。
+    if (error instanceof ProtocolValidationError) {
+      console.warn('[agentV2] Evidence Sufficiency Gate 协议校验失败（已重试一次）：', error);
+      return { kind: 'protocol_failed' };
+    }
+    // 其余失败（模型基础设施错误等）不阻断研究：本轮按「这批证据评不了」处理，
     // 由 Policy 走换向或确定性收口——阶段 6 起没有可回退的旧 Researcher 决策面。
     console.warn('[agentV2] Evidence Sufficiency Gate 降级：', error);
     return { kind: 'unavailable' };
   }
 }
 
-// ── RESOLVE_NEXT_ACTION：可选 Action Resolver（§3.6 第 3 条路径）────────────
+// ── ASSESS_EVIDENCE 修正：Gate 判定后仍拿不到安全动作时原地再问一次（P2-3）───
 //
-// 常规轮不经过它：Gate intent 能被确定性映射时，一轮里只有 Gate 一次模型调用。两个触发点
-// （§3.11）：意图无法映射（planAfterAssessment 的 fail-open 边）与首次 no-revision 换向
-// （planTurn 的 continue 边）。换向预算全会话一次（MAX_RESOLVER_REDIRECTS），已用次数由
-// loopPhases.resolverRedirectsOf 从 transcript 重建。
+// 删除 Action Resolver 之后，两个原本交给它的触发点收敛成同一条边：Gate 判定成立但 Runtime
+// 判不出安全动作（协议校验失败、映射不出工具调用、意图为空）都在这里原地重试——用带 attempt
+// 后缀的全新 operationId 强制 Gate 重新看一遍当前证据（currentQueriesByGap 已经因为刚刚失败
+// 的动作而更新，判官能给出真正不同的下一条 query），而不是把「换个方向」交给第二个模型角色。
+// 有限次数内仍拿不到安全动作，按协议修复预算耗尽收口（§3.8 trigger=protocol_fallback）。
 
-/** Resolver 的输入：全部取自本轮已读到的持久化事实，不额外查库。 */
-function actionResolverInputOf(
-  session: ResearchSessionV2,
-  facts: TurnFacts,
-  cause: ActionResolverCause,
-  checkpoint?: SufficiencyCheckpoint,
-  gateAssessment?: GateAssessmentRecord,
-): ActionResolverInput | undefined {
-  // 阶段 5：语言判不出时按宽松模式照常问 Resolver（与 Gate 同一口径，见
-  // sufficiencyCheckpoint.sufficiencyGateApplicable）——此前这里的硬要求会让「无唯一语言」的
-  // 会话连换向都没有，只能确定性收口。
-  const resourceLanguage = resourceLanguageOf(session);
-  const question = session.contract.resolvedQuestion?.trim();
-  const snapshot = canonicalSnapshotOf(facts, gateAssessment);
-  if (!question || !snapshot) return undefined;
-  const openGaps = snapshot.dimensions
-    .filter(dimension => snapshot.openRequiredGapIds.includes(dimension.id))
-    .map(dimension => ({ id: dimension.id, label: dimension.label }));
-  if (openGaps.length === 0) return undefined;
-  return {
-    question,
-    ...(resourceLanguage ? { resourceLanguage } : {}),
-    openGaps,
-    consumedQueries: consumedQueriesOf(facts.transcript),
-    // 精读目标只有 Gate checkpoint 才知道（可精读集合是登记簿事实）；没有 checkpoint 的换向
-    // 轮一律不开放 expand_page，宁可少给一个选项也不让模型指向未经校验的别名。
-    expandablePageAliases: [...(checkpoint?.expandablePageAliases ?? [])],
-    cause,
-  };
-}
+/** 原地修正的尝试上限。复用既有协议修复轮预算口径，不发明新数字（DEFAULT_LOOP_LIMITS 同源）。 */
+const ASSESSMENT_REPAIR_ATTEMPTS = DEFAULT_NO_REVISION_STREAK_LIMITS.protocol;
 
 /**
- * 问一次 Resolver 并把建议映射成工具调用。映射走与 Gate intent **同一套**校验与门禁
- * （acquisitionCallsFor：gap 仍开放、来源/预算许可、已消费动作剔除），origin='action_resolver'。
- * 模型不可用、输出非法、映射不安全时一律返回 undefined，由调用方 fail-safe。
- *
- * 幂等：按 `action_resolver:<session>:<turn>` 落 operation——崩溃重放不会重复问模型，也不会
- * 在同一轮换两个方向。
+ * 把一次已完成的 Gate 评估路由到本轮计划。与旧 planAfterAssessment 的唯一区别：判不出安全
+ * 动作时不再向下走到 Action Resolver，而是把「拿不到安全动作」原样交回调用方（undefined），
+ * 由 repairAssessment 决定是否原地再问一次判官。
  */
-async function resolveNextAction(
+async function mapAssessmentToPlan(
   ctx: LoopCtx,
   session: ResearchSessionV2,
   facts: TurnFacts,
-  cause: ActionResolverCause,
-  checkpoint?: SufficiencyCheckpoint,
-  gateAssessment?: GateAssessmentRecord,
-): Promise<TranscriptToolCall[] | undefined> {
-  const { deps, signal, task } = ctx;
-  const resolver = deps.actionResolver;
-  const input = resolver ? actionResolverInputOf(session, facts, cause, checkpoint, gateAssessment) : undefined;
-  if (!resolver || !input) return undefined;
-  try {
-    const action = await runIdempotentOperation({
-      repository: deps.repository,
-      task,
-      phase: 'research',
-      operationId: `action_resolver:${session.researchSessionId}:${facts.turnIndex}`,
-      attempt: 0,
-      recover: true,
-      now: deps.now,
-      execute: () => resolver.resolve(input, signal),
-      // 恢复路径读回的旧输出同样要过完整校验：缺口可能早已 supported/blocked，那份建议就不能再用。
-      validate: (value): asserts value is Awaited<ReturnType<typeof resolver.resolve>> => {
-        parseActionResolverAction(value, input);
-      },
-    });
-    return acquisitionCallsFor(
-      {
-        openRequiredGapIds: input.openGaps.map(gap => gap.id),
-        searchTemplatesByGap: checkpoint?.searchTemplatesByGap ?? {},
-        expandablePageAliases: input.expandablePageAliases,
-        ...(contractSearchTemplate(session) ? { defaultSearchTemplate: contractSearchTemplate(session)! } : {}),
-        toolUseIdPrefix: `resolver-${facts.turnIndex}`,
-      },
-      [action],
-      acquisitionConstraintsOf(facts),
-      'action_resolver',
-    );
-  } catch (error) {
-    if (signal.aborted || isAbortError(error)) throw error;
-    // Resolver 是可选层：模型、协议或幂等读取失败一律不阻断研究，调用方按既有降级收口。
-    console.warn('[agentV2] Action Resolver 降级：', error);
-    return undefined;
+  assessed: Extract<AssessOutcome, { kind: 'assessed' }>,
+): Promise<TurnPlan | undefined> {
+  const route = routeAfterAssessment(
+    assessed.assessment,
+    snapshotOf(facts, { assessment: assessed.assessment }),
+  );
+  // 本轮判定的结构化落库形态：无论随后走哪条路径，都是同一份受校验事实（§3.5）。
+  const gateAssessment = gateAssessmentRecordOf(assessed.checkpoint, assessed.result);
+  if (route.type === 'package') {
+    return exitPlan(ctx, session, facts, route.exit, assessed, gateAssessment);
   }
+  if (route.type === 'coverage_traversal') {
+    // 语义已足、覆盖未完（§3.7 复合判定的第二象限）：按未覆盖单元继续遍历。合成不出动作时
+    // 交回调用方，不会原地打转。
+    const calls = coverageTraversalCalls(session, facts);
+    return calls ? { kind: 'acquire', calls, gateAssessment } : undefined;
+  }
+  if (route.type === 'next_acquisition') {
+    // Policy 只给取证意图，能否安全变成工具调用由 Runtime 判定（gap 是否仍开放、同 gap 有无
+    // 检索模板、精读目标是否可读且预算够、动作是否已消费）。
+    //
+    // 「已消费不重放」这条在这里格外要紧：无新 revision 时下一轮会幂等命中同一份 assessment，
+    // 若不剔除已落结果的动作，Gate 的同一条建议会被一轮一轮重发；反过来，动作尚未落结果时
+    // （Gate 后、执行前崩溃）它必须原样保留下来，恢复后执行的就是同一个 actionKey。
+    const calls = acquisitionCallsFromGate(assessed.checkpoint, assessed.result, acquisitionConstraintsOf(facts));
+    if (calls) return { kind: 'acquire', calls, gateAssessment };
+    // 语义不足 × 覆盖也未完：gap 意图映射不出来时，改由未覆盖单元驱动（§3.7 第四象限）。
+    // 顺序不能反——gap 驱动更贴近「还缺什么」，覆盖驱动只是遍历，先试前者。
+    const coverageCalls = coverageTraversalCalls(session, facts);
+    if (coverageCalls) return { kind: 'acquire', calls: coverageCalls, gateAssessment };
+  }
+  // 走到这里 = 「不足，但 Runtime 判不出安全动作」：resolve_action（Gate 没给意图，协议上不该
+  // 出现）、stale（本函数调用点恒是刚计算出的 assessment，理论上不可达，防御性穷尽）、
+  // 以及 next_acquisition/coverage_traversal 映射失败。canonical 状态照样按本轮判定更新，
+  // 交回调用方决定是否原地修正。
+  return undefined;
 }
 
 /**
- * 「本轮没有可执行的取证动作」的统一处置：还有换向额度就问一次 Resolver，否则/失败后按
- * Policy 的同一口径确定性收口（有证据 partial、无证据 blocked）。
+ * P2-3：Gate 判定后仍拿不到可执行动作时的原地修正——用带 attempt 后缀的全新 operationId
+ * 连续再问几次判官，成功映射出计划就立即返回；全部尝试都失败后按协议修复预算耗尽收口
+ * （partial/blocked），不再问 Action Resolver（已随本次改动整体删除）。
  *
- * 史前会话（冻结契约无 resolvedQuestion）也收敛在这里：actionResolverInputOf 拿不到问题即
- * 返回 undefined，Resolver 不被调用，直接走同一条确定性收口——不丢已取回的证据，也不空转。
+ * 只在 Gate 本身值得再问一次时继续循环：assessed（映射失败）与 protocol_failed（judge() 输出
+ * 非法）都值得重试；unavailable（未装配/checkpoint 不成立）是结构性问题，重试只会得到同一个
+ * 结论，直接收口。
  */
-async function planResolveAction(
+async function repairAssessment(
   ctx: LoopCtx,
   session: ResearchSessionV2,
   facts: TurnFacts,
-  cause: ActionResolverCause,
-  stopReason: ResearchStopReason,
-  assessed?: Extract<AssessOutcome, { kind: 'assessed' }>,
-  gateAssessment?: GateAssessmentRecord,
 ): Promise<TurnPlan> {
-  const snapshot = snapshotOf(facts, assessed ? { assessment: assessed.assessment } : {});
-  if (snapshot.resolverRedirectsUsed < MAX_RESOLVER_REDIRECTS) {
-    const calls = await resolveNextAction(ctx, session, facts, cause, assessed?.checkpoint, gateAssessment);
-    if (calls) return { kind: 'acquire', calls, ...(gateAssessment ? { gateAssessment } : {}) };
+  for (let attempt = 1; attempt <= ASSESSMENT_REPAIR_ATTEMPTS; attempt += 1) {
+    const assessed = await assessEvidence(ctx, session, facts, attempt);
+    if (assessed.kind === 'cancelled') {
+      return { kind: 'exit', outcome: await cancelDueToAbort(ctx.deps, session.researchSessionId) };
+    }
+    if (assessed.kind === 'assessed') {
+      const plan = await mapAssessmentToPlan(ctx, session, facts, assessed);
+      if (plan) return plan;
+      continue;
+    }
+    if (assessed.kind === 'protocol_failed') continue;
+    break;
   }
   return exitPlan(
     ctx, session, facts,
-    closeFromLatestAssessment(snapshot, stopReason, 'guard_limit'),
-    assessed, gateAssessment,
+    closeFromLatestAssessment(snapshotOf(facts), { kind: 'protocol_repair_exhausted' }, 'protocol_fallback'),
   );
+}
+
+/**
+ * §3.6 末段兜底（原 Resolver 首触发点）：会话从未产生过任何证据、且冻结契约给不出可判的
+ * 已消解问题/首搜模板/入口清单第一个缺口——没有 Evidence Revision，Gate 无从判定，也没有
+ * 「再问一次判官」可言。返回 undefined，调用方按既有降级确定性收口（有证据 partial /
+ * 无证据 blocked），不会空转。
+ *
+ * P2-3：legacy 会话没有 Probe initialQuery、且首搜因语言不符未能合成（bootstrapSearchCalls
+ * 提前放弃，见该函数头注释）——这里补发一次冻结问题原文的检索，接受它可能被检索第 5 道闸
+ * 拒绝（query_language_mismatch，归入既有 protocol streak），让研究环至少有一次真实尝试记录
+ * 在案，再按既有预算收口；不会无限重试同一个必然重复的动作（actionKey 已消费即不再补发）。
+ */
+function fallbackBootstrapSearchCalls(
+  session: ResearchSessionV2,
+  facts: TurnFacts,
+  consumedActionKeys: ReadonlySet<string>,
+): TranscriptToolCall[] | undefined {
+  const template = contractSearchTemplate(session);
+  const query = session.contract.resolvedQuestion?.trim();
+  const gapId = facts.canonicalSnapshot?.openRequiredGapIds[0];
+  if (!template || !query || !gapId) return undefined;
+  const input: Record<string, unknown> = { gapId, query };
+  if (template.tool === 'search_books') {
+    input.targetRefs = [...(template.input.targetRefs as string[] ?? [])];
+  }
+  const action = acquisitionActionOf({ origin: 'initial_bootstrap', gapId, tool: template.tool, input });
+  if (consumedActionKeys.has(action.actionKey)) return undefined;
+  return [acquisitionToolCall(action, `tu-fallback-bootstrap-${facts.turnIndex}`)];
 }
 
 // ── PACKAGE_*：Runtime 直接组装出口（WP-13，§3.8）───────────────────────────
@@ -1279,55 +1295,19 @@ async function exitPlan(
   };
 }
 
-/** ASSESS 之后的路由（§3.1 优先级 3-5）：Policy 给结论，这里只负责把意图变成可执行的动作。 */
+/**
+ * ASSESS 之后的路由（§3.1 优先级 3-5）：Policy 给结论，mapAssessmentToPlan 负责把意图变成
+ * 可执行的动作；判不出安全动作时（P2-3）原地修正，不再问 Action Resolver。
+ */
 async function planAfterAssessment(
   ctx: LoopCtx,
   session: ResearchSessionV2,
   facts: TurnFacts,
   assessed: Extract<AssessOutcome, { kind: 'assessed' }>,
 ): Promise<TurnPlan> {
-  const route = routeAfterAssessment(
-    assessed.assessment,
-    snapshotOf(facts, { assessment: assessed.assessment }),
-  );
-  // 本轮判定的结构化落库形态：无论随后走哪条路径，都是同一份受校验事实（§3.5）。
-  const gateAssessment = gateAssessmentRecordOf(assessed.checkpoint, assessed.result);
-  if (route.type === 'package') {
-    return exitPlan(ctx, session, facts, route.exit, assessed, gateAssessment);
-  }
-  if (route.type === 'coverage_traversal') {
-    // 语义已足、覆盖未完（§3.7 复合判定的第二象限）：按未覆盖单元继续遍历。合成不出动作时
-    // 落到下面的统一处置（Resolver → 确定性收口），不会原地打转。
-    const calls = coverageTraversalCalls(session, facts);
-    if (calls) return { kind: 'acquire', calls, gateAssessment };
-  }
-  if (route.type === 'next_acquisition') {
-    // Policy 只给取证意图，能否安全变成工具调用由 Runtime 判定（gap 是否仍开放、同 gap 有无
-    // 检索模板、精读目标是否可读且预算够、动作是否已消费）；映射不安全时交给 Action Resolver
-    // 换向（RESOLVE_NEXT_ACTION），再不行按确定性收口。
-    //
-    // 「已消费不重放」这条在这里格外要紧：无新 revision 时下一轮会幂等命中同一份 assessment，
-    // 若不剔除已落结果的动作，Gate 的同一条建议会被一轮一轮重发；反过来，动作尚未落结果时
-    // （Gate 后、执行前崩溃）它必须原样保留下来，恢复后执行的就是同一个 actionKey。
-    const calls = acquisitionCallsFromGate(assessed.checkpoint, assessed.result, acquisitionConstraintsOf(facts));
-    if (calls) return { kind: 'acquire', calls, gateAssessment };
-    // 语义不足 × 覆盖也未完：gap 意图映射不出来时，改由未覆盖单元驱动（§3.7 第四象限）。
-    // 顺序不能反——gap 驱动更贴近「还缺什么」，覆盖驱动只是遍历，先试前者。
-    const coverageCalls = coverageTraversalCalls(session, facts);
-    if (coverageCalls) return { kind: 'acquire', calls: coverageCalls, gateAssessment };
-  }
-  // 走到这里 = 「不足，但 Runtime 判不出安全动作」：resolve_action（Gate 没给意图）、stale，
-  // 以及 §五-阶段3 第 6 项的 intent fail-safe（意图指向已 supported / 已 blocked / 不存在的
-  // gap，或该 gap 的动作已全部消费）。canonical 状态照样按本轮判定更新，降级的只是「谁来决定
-  // 下一次取证」。
-  //
-  // WP-13：这条边正是 Action Resolver 的第一个触发点（§3.11）。Resolver 不可用或给不出合法
-  // 建议时，按 Policy 同一口径确定性收口，不再回到旧 Researcher。
-  return planResolveAction(
-    ctx, session, facts, 'no_mappable_intent',
-    { kind: 'no_new_evidence', streak: 'evidence_no_progress' },
-    assessed, gateAssessment,
-  );
+  const plan = await mapAssessmentToPlan(ctx, session, facts, assessed);
+  if (plan) return plan;
+  return repairAssessment(ctx, session, facts);
 }
 
 /** PRECHECK：本轮做什么，全部由 Policy 的纯函数决定；这里只按决定去取数据、执行副作用。 */
@@ -1355,6 +1335,9 @@ async function planTurn(
       return { kind: 'exit', outcome: await cancelDueToAbort(ctx.deps, session.researchSessionId) };
     }
     if (assessed.kind === 'assessed') return planAfterAssessment(ctx, session, facts, assessed);
+    // P2-3：Gate 自身协议校验失败值得原地再问一次，不是结构性不可用——不落到下面
+    // 「按无 revision 处理」的降级判定（那条路径没有 Gate 可再问）。
+    if (assessed.kind === 'protocol_failed') return repairAssessment(ctx, session, facts);
     decision = decidePrecheck(snapshotOf(facts, { assessmentUnavailable: true }));
   }
 
@@ -1364,15 +1347,15 @@ async function planTurn(
   //
   // 走到这里，只可能是「上一次取证没有产出可评估的新证据」（空结果、失败、
   // 被拒、或首搜压根没能合成）——即 §3.1 的 CLASSIFY_NO_REVISION 失败边。先按 Policy 分类
-  // （streak 归桶、预算是否耗尽），再决定换向还是收口；裸 continue 是被显式禁止的。
+  // （streak 归桶、预算是否耗尽），再决定恢复还是收口；裸 continue 是被显式禁止的。
   // 阶段 5：coverage 会话的常态入口——bootstrap 只交出骨架（不算语义证据）时 Gate 无候选可判，
-  // 此时下一步不是"换向问模型"，而是按未覆盖单元确定性补正文证据。放在 no-revision 分类之前：
-  // 这一轮并不是"取证失败"，而是"语义判定还缺正文材料"，归到 streak 里会误判成空转。
+  // 此时下一步不是"换个方向问模型"，而是按未覆盖单元确定性补正文证据。放在 no-revision 分类
+  // 之前：这一轮并不是"取证失败"，而是"语义判定还缺正文材料"，归到 streak 里会误判成空转。
   const coverageCalls = coverageTraversalCalls(session, facts);
   if (coverageCalls) return { kind: 'acquire', calls: coverageCalls };
 
   const outcome = noRevisionAcquisitionOutcomeOf(facts.transcript, facts.turnIndex - 1, facts.newCitableCountsByTurn)
-    // 连一轮取证都还没发生过（首搜未能合成）：按空结果归类，走同一条换向边。
+    // 连一轮取证都还没发生过（首搜未能合成）：按空结果归类，走同一条恢复边。
     ?? { kind: 'empty' as const };
   const classified = classifyNoRevision(outcome, snapshotOf(facts));
   if (classified.type === 'close') return exitPlan(ctx, session, facts, classified.exit);
@@ -1383,10 +1366,20 @@ async function planTurn(
       return { kind: 'exit', outcome: await cancelDueToAbort(ctx.deps, session.researchSessionId) };
     }
     if (assessed.kind === 'assessed') return planAfterAssessment(ctx, session, facts, assessed);
+    if (assessed.kind === 'protocol_failed') return repairAssessment(ctx, session, facts);
   }
-  return planResolveAction(
-    ctx, session, facts, 'no_revision_redirect',
-    { kind: 'no_new_evidence', streak: 'evidence_no_progress' },
+  // classified.type === 'recover'：没有可评估的 revision（会话至今一条证据都没取到），
+  // Gate 无从判定，也没有「再问一次判官」可言（P2-3 §3.6 末段兜底）。只在 legacy 首搜从未
+  // 真正发起过时补发一次（fallbackBootstrapSearchCalls 自带幂等，不会无限重放同一动作）；
+  // 已经试过仍无证据时直接按既有 evidence streak 口径收口（无证据必是 BLOCKED，stopReason
+  // 因此在这里如何取值不影响最终出口，见 researchAgentPolicy.closeFromLatestAssessment）。
+  const fallbackCalls = !facts.revision
+    ? fallbackBootstrapSearchCalls(session, facts, new Set(consumedActionKeysOf(facts.transcript)))
+    : undefined;
+  if (fallbackCalls) return { kind: 'acquire', calls: fallbackCalls };
+  return exitPlan(
+    ctx, session, facts,
+    closeFromLatestAssessment(snapshotOf(facts), { kind: 'no_new_evidence', streak: 'evidence_no_progress' }, 'guard_limit'),
   );
 }
 

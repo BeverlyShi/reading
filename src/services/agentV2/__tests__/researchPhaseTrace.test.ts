@@ -296,9 +296,12 @@ describe('Trace v2 · 正常循环的相位序列', () => {
       signal: new AbortController().signal,
     });
 
+    // P2-3：判官桩只有一份剧本、恒给出同一条已消费的 query——真实协议校验下这会连续两次判
+    // 协议失败，Runtime 原地修正两次（各发一条 assessing）后按协议修复预算耗尽收口，
+    // 不再问 Action Resolver（已删除）。
     expect(phases(events)).toEqual([
       'precheck', 'assessing', 'acquiring',
-      'no_revision', 'precheck', 'packaging',
+      'no_revision', 'precheck', 'assessing', 'assessing', 'packaging',
     ]);
     const revisionIds = phaseEvents(events)
       .map(e => e.evidenceRevisionId)

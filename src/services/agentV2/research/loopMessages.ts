@@ -47,8 +47,8 @@ export function assembleMessages(
 }
 
 // [阶段 6 删除] buildCanonicalProgressMessage（阶段 3 给 Researcher 喂 canonical 快照的那条
-//   user 消息）：唯一消费方是旧 Researcher 轮的消息组装，随旧决策面一并删除。Gate 与 Action
-//   Resolver 拿的是结构化 checkpoint / ActionResolverInput，不读这段文本。
+//   user 消息）：唯一消费方是旧 Researcher 轮的消息组装，随旧决策面一并删除。Gate 拿的是
+//   结构化 checkpoint，不读这段文本（P2-3：Action Resolver 已整体删除）。
 
 /**
  * SearchToolResult → tool_result 的模型可见文本。状态 + 候选列表（alias/source/origin/snippet）

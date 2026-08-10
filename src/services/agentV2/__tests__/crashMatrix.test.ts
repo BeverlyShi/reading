@@ -488,16 +488,21 @@ describe('崩溃矩阵 5 · 证据已并入 revision、Gate 尚未执行（方�
   /**
    * P2-1 契约收窄回纯 search 的恢复兼容：WP-9 时期落库的 Gate operation 输出带的是判别 union
    * 字段 `nextAcquisitions`（search | expand_page）。恢复时 validate
-   * （assertSufficiencyGateOperationOutput → 新契约的形状校验）会拒绝它，异常被 assessEvidence
-   * 的既有 fail-open 兜住：研究不阻断、不重问判官，本轮回到 Researcher 自主取证。这条边不需要
-   * 写兼容读取代码，但必须被钉住——静默读进新路由才是危险的。
+   * （assertSufficiencyGateOperationOutput → 新契约的形状校验）会拒绝它，assessEvidence 把这
+   * 归类为协议校验失败（P2-3：不是「未装配」那类结构性不可用）。
+   *
+   * P2-3：Action Resolver 删除后，这条边不再 fail-open 回旧 Researcher（那条决策面已随阶段 6
+   * 一并删除）——Runtime 原地用一个全新 operationId 再问一次判官（repairAssessment），不会
+   * 读到这份读不懂的旧输出；判官这次给出的是新契约形状的合法判定，研究照常收口。
    */
-  it('旧契约（nextAcquisitions）的已完成 Gate operation：恢复时不炸、不重问判官，fail-open 回 Researcher', async () => {
+  it('旧契约（nextAcquisitions）的已完成 Gate operation：恢复时不炸，原地再问一次判官正常收口', async () => {
     const judge = vi.fn(async () => SUFFICIENT);
     const { deps, repository } = await setupLoop({
       sufficiencyGate: { judge },
       bookResultsByQuery: { q1: [bookHit('c1')] },
     });
+    // 判足收口要求 submit_answer 的 assessment 引用真实别名（同上一条用例的取舍）。
+    deps.registry.knownAliasOrdinals = registryStore.knownAliasOrdinals;
     await conversationStore.createConversation({ id: CONVERSATION_ID }).catch(() => undefined);
     await registryStore.createResearchSessionV2({
       researchSessionId: SESSION_ID,
@@ -565,11 +570,12 @@ describe('崩溃矩阵 5 · 证据已并入 revision、Gate 尚未执行（方�
     const outcome = await createResearcherLoopService(deps)
       .resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
 
-    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
-    // 命中的是已完成 operation，判官不会被重问；旧形状被形状校验拒掉，走既有降级分支。
-    expect(judge).not.toHaveBeenCalled();
+    // 旧形状被形状校验拒掉后，Runtime 原地再问一次判官（全新 operationId）——命中的是
+    // 那份读不懂的已完成 operation，不是重复问同一个问题；判官只被问了这一次新的。
+    expect(judge).toHaveBeenCalledTimes(1);
+    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
     expect(warn).toHaveBeenCalledWith(
-      '[agentV2] Evidence Sufficiency Gate 降级：',
+      '[agentV2] Evidence Sufficiency Gate 协议校验失败（已重试一次）：',
       expect.objectContaining({ message: expect.stringContaining('nextQueries 必须是数组') }),
     );
     warn.mockRestore();
@@ -596,7 +602,7 @@ describe('崩溃矩阵 10 · Gate 已判定、合成 action 尚未执行（方�
     nextQueries: [{ gapId: SEED_GAP_ID, query: 'q2', queryLanguage: 'en', rationale: '补查机制。' }],
   };
 
-  it('恢复后不重问判官，且执行的是同一个未消费 action；该 action 有结果后不再重放', async () => {
+  it('恢复后不重复执行同一个 action；无新证据时原地修正到协议修复预算耗尽再收口', async () => {
     const judge = vi.fn(async () => INSUFFICIENT);
     const { deps } = await setupLoop({
       sufficiencyGate: { judge },
@@ -647,8 +653,11 @@ describe('崩溃矩阵 10 · Gate 已判定、合成 action 尚未执行（方�
     const outcome = await svc.resume({ researchSessionId: SESSION_ID, signal: new AbortController().signal });
 
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
-    // 同一 revision 命中已完成 operation：判官全程只被问过一次
-    expect(judge).toHaveBeenCalledTimes(1);
+    // P2-3：q2 落地后仍无新证据——同一 revision 命中已完成 operation 不会重复问同一个问题，
+    // 但 Runtime 会原地再问几次判官试图换一条 query（这里的判官桩恒给出同一条已执行的 q2，
+    // 每次都被 Gate 自身的协议校验拒绝：1 次初判 + 2 次原地修正 = 3 次，随后按协议修复预算
+    // 耗尽收口，不回旧 Researcher，也不会重放 q2 本身）。
+    expect(judge).toHaveBeenCalledTimes(3);
 
     const transcript = await transcriptStore.loadTranscript(SESSION_ID);
     const synthesized = transcript

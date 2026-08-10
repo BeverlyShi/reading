@@ -6,10 +6,15 @@
  * P2-1：system prompt 恢复为用户确认版本（允许合理推断/常识补全，取消「候选必须直接回答」的
  * 收紧口径，找回「新 query 不能扩大化用户问题」约束），输出契约相应从判别 union
  * `nextAcquisitions`（search | expand_page）收窄回纯 search 意图的 `nextQueries`——expand_page
- * 不再是 Gate 的输出形状，精读能力留给 Action Resolver（P2-3 处理 Runtime 侧的去留）。
+ * 不再是 Gate 的输出形状，精读能力已随 P2-3 删除的 Action Resolver 一并下线。
+ *
+ * P2-3：judge() 增加一次原地修正重试（模式同 answer/composeServiceV2.compose）——首次输出
+ * 校验失败时，把具体错误信息回灌给模型，只重新生成一次；两次都失败才把 ProtocolValidationError
+ * 抛给调用方（research/loopDriver.ts assessEvidence），由它决定是否再问一次（repairAssessment）
+ * 或按协议修复预算收口。
  */
 import { chatComplete } from '../../llm/llmClient';
-import type { ChatResult, LlmMessage } from '../../llm/types';
+import { rethrowIfAborted, type ChatResult, type LlmMessage } from '../../llm/types';
 import { parseJsonLoose } from '../../jsonParse';
 import { ProtocolValidationError } from '../protocol';
 import { withLlmTrace } from '../traceLlm';
@@ -245,6 +250,24 @@ function defaultCompletion(messages: LlmMessage[], signal: AbortSignal): Promise
   }));
 }
 
+/**
+ * P2-3：原地修正的重试提示——把校验失败的具体原因（多半是「新 query 与 currentQuery/已消费
+ * query 相同」）回灌给模型，明确要求只改写 nextQueries、其余判断保持不变，避免模型把
+ * verdict/dimensions 这些已经正确的部分也一起推翻重写。
+ */
+function gateRetryMessage(error: unknown): LlmMessage {
+  const detail = error instanceof Error ? error.message : String(error);
+  return {
+    role: 'user',
+    content: [
+      `上一次输出不符合约定：${detail}`,
+      '请重新输出一个完整、合法的 JSON 对象：保留你判断的 verdict、decisionReason、dimensions 不变，',
+      '只修正 nextQueries——每条新 query 必须与 currentQuery 及此前用过的 query 都实质不同。',
+      '不要输出 Markdown 代码块，不要解释。',
+    ].join('\n'),
+  };
+}
+
 export function createSufficiencyGateService(
   complete: SufficiencyGateCompletion = defaultCompletion,
 ): SufficiencyGateService {
@@ -259,8 +282,29 @@ export function createSufficiencyGateService(
         { role: 'system', content: EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT },
         { role: 'user', content: JSON.stringify(payload, null, 2) },
       ];
-      const result = await complete(messages, signal);
-      return parseSufficiencyGateResult(parseJsonLoose<unknown>(result.content), input);
+
+      const attempt = async () => {
+        const result = await complete(messages, signal);
+        return parseSufficiencyGateResult(parseJsonLoose<unknown>(result.content), input);
+      };
+
+      try {
+        return await attempt();
+      } catch (error) {
+        rethrowIfAborted(error, signal);
+        console.warn('[agentV2] Evidence Sufficiency Gate 输出非法，触发一次原地修正：', error);
+        messages.push(gateRetryMessage(error));
+        try {
+          return await attempt();
+        } catch (retryError) {
+          rethrowIfAborted(retryError, signal);
+          if (retryError instanceof ProtocolValidationError) throw retryError;
+          throw new ProtocolValidationError(
+            'SufficiencyGateResult',
+            retryError instanceof Error ? retryError.message : String(retryError),
+          );
+        }
+      }
     },
   };
 }

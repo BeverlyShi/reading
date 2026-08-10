@@ -18,7 +18,6 @@ import { registryStore, transcriptStore } from './persistence';
 import { resolveResources } from './research/resourceResolver';
 import { searchBooks } from './research/tools/searchBooks';
 import { searchWeb } from './research/tools/searchWeb';
-import { createActionResolverService } from './research/actionResolver';
 import { createSufficiencyGateService } from './research/sufficiencyGate';
 import { createLoopGuard, DEFAULT_LOOP_LIMITS } from './research/loopGuard';
 import { createResearcherLoopService, type ResearcherLoopService } from './research/loopDriver';
@@ -91,10 +90,9 @@ export function createProductionResearcherLoop(
     toolExecutor,
     // 阶段 6（§五-阶段6 第 1 项）：旧 Researcher 模型服务已删除，研究环全程零 Researcher 调用。
     // Evidence Decision Policy 是研究状态机的正式环节，生产装配恒注入。
+    // P2-3：Action Resolver 已删除——判不出安全动作时改为原地再问 Gate 一次
+    // （research/loopDriver.ts repairAssessment），不再有第二个可选模型环节。
     sufficiencyGate: createSufficiencyGateService(),
-    // WP-13（§3.6 第 3 条路径）：可选 Action Resolver——常规轮不触发，只在 Gate 意图无法确定性
-    // 映射或首次 no-revision 换向时被问一次（全会话至多一次换向）。
-    actionResolver: createActionResolverService(),
     eventSink: input.eventSink,
     guard: createLoopGuard(DEFAULT_LOOP_LIMITS, {
       newCandidateCountsByTurn: registryStore.newCandidateCountsByTurn,

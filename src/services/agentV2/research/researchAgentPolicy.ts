@@ -12,11 +12,13 @@
  * 三条必须显式建模的规则（§3.1 迁移优先级 3/6/7、§3.6 末段）：
  * 1. 最后一批证据先评估再收口——存在未评估 revision 时，guard 的收口请求让位于 ASSESS_EVIDENCE；
  * 2. assessment 绑定 revision——绑定的不是最新 revision 即 stale，禁止用于路由与 packaging；
- * 3. 首次 no-revision 至多一次 Resolver 换向，之后按 empty/duplicate/protocol 各自预算收口。
+ * 3. no-revision 未耗尽各自 streak 预算前按同一种意图恢复（P2-3：曾经的「首次至多一次 Resolver
+ *    换向」已删除，Runtime 改为原地再问一次 Gate），耗尽后按 empty/duplicate/protocol 各自预算收口。
  *
- * 不做的事（留给后续阶段，涉及处只留类型占位）：Action Resolver 与 Gate intent → 工具动作在
- * 意图无法直接映射时的补全（阶段 4）。canonical progress 合并与逐 gap blocked 事实已由阶段 3
- * 接通（research/researchProgress.ts），本文件只消费它给出的 remainingGapsBlocked 结论。
+ * canonical progress 合并与逐 gap blocked 事实已由阶段 3 接通（research/researchProgress.ts），
+ * 本文件只消费它给出的 remainingGapsBlocked 结论。「意图无法直接映射时的补全」曾交给阶段 4 的
+ * Action Resolver，P2-3 已删除该服务——这部分职责现在完全在 Runtime 侧（loopDriver.ts
+ * repairAssessment），本文件不建模具体怎么补，只给出「还没到收口预算」这一个结论。
  */
 
 import { DEFAULT_LOOP_LIMITS } from './loopGuard';
@@ -123,9 +125,6 @@ export const NO_REVISION_BUDGET_SEMANTICS: Record<
   source_exhausted: { consumesToolBudget: false, streak: 'source' },
 };
 
-/** §3.6：一次 no-revision 换向机会，用完之后只能按各自 streak 预算收口 */
-export const MAX_RESOLVER_REDIRECTS = 1;
-
 /**
  * 一次取证动作的结构化结果。事实来源（WP-6 接线）：kind 由 loopLand 落地后的
  * tool_result（isError/errorCode/新登记候选数）归类；gapId 取本次工具调用 input.gapId；
@@ -228,8 +227,6 @@ export interface ResearchLoopSnapshot {
   evidenceAssessmentUnavailable?: boolean;
   /** 连续失败计数，由 accumulateStreaks 逐轮推进；WP-6 从持久化事实重建（同 loopGuard 的幂等哲学） */
   streaks: NoRevisionStreaks;
-  /** 已用掉的换向次数（§3.6 默认只允许一次） */
-  resolverRedirectsUsed: number;
   /** 已消费或已失败的动作键，恢复/换向时禁止重放（§3.1 优先级 6） */
   consumedActionKeys: readonly string[];
   /**
@@ -297,18 +294,17 @@ export type PrecheckDecision =
   | { type: 'close'; exit: ResearchExit };
 
 /**
- * no-revision 的恢复意图。`resolver_redirect` 至多一次（§3.6）；其余情况沿用同 revision 的
- * assessment 继续取证，但必须排除已消费/已失败动作（§3.1 优先级 6）。真正把意图变成工具调用
- * 是 Runtime 的事，Policy 不做映射。
+ * P2-3：no-revision 的恢复意图。曾经的「首次 no-revision 至多一次 Resolver 换向」已随 Action
+ * Resolver 删除——不足预算耗尽前统一按同一种意图恢复：Runtime 原地再问一次 Evidence
+ * Sufficiency Gate（同一 revision，但检索历史已经更新，Gate 能给出真正不同的下一条 query），
+ * 拿不到判官时才退回契约兜底首搜。真正把意图变成工具调用/模型调用是 Runtime 的事，Policy 只
+ * 给出「还没到收口预算」这一个结论，必须排除已消费/已失败动作（§3.1 优先级 6）。
  */
-export type RecoveryIntent =
-  | { kind: 'resolver_redirect'; cause: AcquisitionOutcomeKind }
-  | {
-      kind: 'retry_acquisition';
-      cause: AcquisitionOutcomeKind;
-      reuseAssessment?: PolicyAssessment;
-      excludeActionKeys: readonly string[];
-    };
+export type RecoveryIntent = {
+  kind: 'retry_acquisition';
+  cause: AcquisitionOutcomeKind;
+  excludeActionKeys: readonly string[];
+};
 
 export type NoRevisionDecision =
   | { type: 'recover'; next: 'PRECHECK'; intent: RecoveryIntent; streaks: NoRevisionStreaks }
@@ -326,7 +322,12 @@ export type AssessmentRoute =
    * 它排在 package 之前，是「复合判定」里 Coverage Policy 唯一能改变路由的地方。
    */
   | { type: 'coverage_traversal'; next: 'ACQUIRE_EVIDENCE'; unitRefs: readonly string[] }
-  /** 不足但没有可直接映射的意图：交给可选 Action Resolver（§3.6 第 3 条路径） */
+  /**
+   * 不足但 Gate 没给出任何可映射意图（协议上不该发生——insufficient 时 nextQueries 必须非空，
+   * 见 sufficiencyGate.parseSufficiencyGateResult；这里仅作类型上的穷尽兜底）。P2-3 起
+   * Runtime 按协议失败路径处理（research/loopDriver.ts repairAssessment）：原地再问一次判官，
+   * 预算耗尽才收口，不再问 Action Resolver。
+   */
   | { type: 'resolve_action'; next: 'ACQUIRE_EVIDENCE'; cause: 'no_mappable_intent' };
 
 // ── 共用判定 ────────────────────────────────────────────────────────────────
@@ -449,15 +450,11 @@ export function classifyNoRevision(
   const exhausted = streaks[bucket] >= limits[bucket];
 
   if (!exhausted) {
-    const reusable = usableAssessment(state);
-    const intent: RecoveryIntent = state.resolverRedirectsUsed < MAX_RESOLVER_REDIRECTS
-      ? { kind: 'resolver_redirect', cause: outcome.kind }
-      : {
-          kind: 'retry_acquisition',
-          cause: outcome.kind,
-          excludeActionKeys: state.consumedActionKeys,
-          ...(reusable ? { reuseAssessment: reusable } : {}),
-        };
+    const intent: RecoveryIntent = {
+      kind: 'retry_acquisition',
+      cause: outcome.kind,
+      excludeActionKeys: state.consumedActionKeys,
+    };
     return { type: 'recover', next: 'PRECHECK', intent, streaks };
   }
 

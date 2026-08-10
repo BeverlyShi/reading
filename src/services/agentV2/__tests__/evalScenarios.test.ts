@@ -51,7 +51,6 @@ import {
 } from '../protocol';
 import type { AgentEventSink, AgentWorkflowServices, AnswerServiceV2, ProbeService } from '../services';
 import type { SufficiencyGateResult, SufficiencyGateService } from '../research/sufficiencyGate';
-import type { ActionResolverService } from '../research/actionResolver';
 
 function makeDb() {
   const sqlite = new DatabaseSync(':memory:');
@@ -162,7 +161,6 @@ interface LoopSetupOptions {
   taskId: string;
   conversationId: string;
   sufficiencyGate?: SufficiencyGateService;
-  actionResolver?: ActionResolverService;
   bookResultsByQuery?: Record<string, NormalizedSearchResult[]>;
   webResultsByQuery?: Record<string, NormalizedSearchResult[]>;
   readWebpage?: (url: string) => Promise<{ content: string; title?: string; truncated: boolean } | null>;
@@ -230,7 +228,6 @@ async function setupLoop(opts: LoopSetupOptions) {
     },
     toolExecutor,
     ...(opts.sufficiencyGate ? { sufficiencyGate: opts.sufficiencyGate } : {}),
-    ...(opts.actionResolver ? { actionResolver: opts.actionResolver } : {}),
     eventSink,
     guard,
     now: () => new Date().toISOString(),
@@ -424,18 +421,13 @@ describe('评测场景 3 · 第一批不足 → 第二轮继续 → 回答', () 
   });
 });
 
-describe('评测场景 4 · web 摘要 → read_page → passage → 引用 → Evidence → 回答', () => {
-  const RELEVANT = '光合作用是植物利用光能将二氧化碳和水转化为有机物并释放氧气的过程，'
-    + '这一过程主要发生在叶绿体中，光合作用效率受光照强度和温度影响很大。';
-
-  it('read_page 把 citable=false 的网页摘要提升为 citable=true 候选，随后被引用并晋升为 Evidence', async () => {
-    // P2-1：Gate 契约收窄回纯 search 之后，精读整页不再由 Gate 直接触发——这里改走 Action
-    // Resolver 的 expand_page 建议：Gate 给的第二条 query 命中 0 结果（无新 revision）→
-    // Runtime 按 §3.6 第 3 条路径首次 no-revision 换向问 Resolver → Resolver 建议精读原摘要。
+describe('评测场景 4 · 零结果 → 判官原地修正给出不同 query → 第二次检索命中 → 回答', () => {
+  it('P2-3：Action Resolver 已删除，映射不出安全动作时 Runtime 原地再问一次判官（不引入第二个模型角色）', async () => {
+    // Gate 给的第二条 query（q2）命中 0 结果 → 无新 revision → 下一轮复用同一份 assessment 时
+    // q2 已在 consumedActionKeys 里被剔除，Runtime 判不出安全动作 → repairAssessment 原地再问
+    // 一次判官（带全新 operationId，不会读到刚才那份判不出动作的缓存结果）→ 判官这次给出真正
+    // 不同的 q3，命中新结果 → 新 revision → 再评一次 → 充分。全程只有 Gate 一个模型角色。
     const taskId = nextTaskId();
-    const resolve: ActionResolverService['resolve'] = vi.fn(async () => ({
-      kind: 'expand_page' as const, gapId: SEED_GAP_ID, targetAlias: 'src_1', rationale: '正文里应有完整过程。',
-    }));
     const { snapshot, repository } = await runPipeline({
       taskId, conversationId: `conv-${taskId}`,
       decision: investigateDecision({
@@ -444,17 +436,16 @@ describe('评测场景 4 · web 摘要 → read_page → passage → 引用 → 
       }),
       sufficiencyGate: scriptedJudge([
         insufficientWith({ gapId: SEED_GAP_ID, query: 'q2', queryLanguage: 'zh', rationale: '换一个更具体的说法。' }),
-        sufficientOn(['src_2']),
+        insufficientWith({ gapId: SEED_GAP_ID, query: 'q3', queryLanguage: 'zh', rationale: '再换一个切入角度。' }),
+        sufficientOn(['src_1', 'src_2']),
       ]).gate,
-      actionResolver: { resolve },
-      webResultsByQuery: { photosynthesis: [webHit('w1', 'http://bio.example.com/photo')] },
-      readWebpage: async () => ({ content: RELEVANT, truncated: false }),
-      // P0-1：Risk Gate 已删除，search_web + read_page + submit_answer 共 3 轮不再触发任何
-      // 语义复核——机械层全过（合法引用齐全）即直通 finalize，无需 review 脚本。
+      webResultsByQuery: {
+        photosynthesis: [webHit('w1', 'http://bio.example.com/photo')],
+        // q2 命中 0 结果（无新 revision，触发原地修正）；q3 才真正命中。
+        q3: [webHit('w2', 'http://bio.example.com/photo-detail')],
+      },
     });
     expect(snapshot.value).toBe('completed');
-    // 精读产物（src_2）与原摘要（src_1）都是 web 候选，终稿引用后都晋升为 Evidence：
-    // 本场景要钉的是「read_page 的正文能进证据链」，不是引用条数。
     const evidence = await registryStore.evidenceForSession(`research:${taskId}`);
     expect(evidence.length).toBeGreaterThanOrEqual(1);
     expect(evidence.every(e => e.sourceType === 'web')).toBe(true);

@@ -9,9 +9,10 @@
  * 桩/夹具手法沿用 loopDriver.test.ts / toolExecutor.test.ts：agentDb() 换 node:sqlite 跑真实
  * 迁移，registry/transcript 走真实持久层，模型调用与检索深度全部打桩，不依赖 .env、不打网络。
  *
- * WP-13 起：Action Resolver 已落地（research/actionResolver.ts），§3.12 第 1/4 条的
- * 「不暴露 submit_answer / update_research_progress」「伪造 verdict/submit 必须被忽略」改由
- * actionResolver.test.ts 覆盖（Resolver 是 JSON 协议，没有工具面，无从暴露工具）。本文件继续
+ * WP-13 起：Action Resolver 曾经落地过（研究环判不出安全动作时的可选第二模型环节），§3.12
+ * 第 1/4 条的「不暴露 submit_answer / update_research_progress」「伪造 verdict/submit 必须被
+ * 忽略」曾由它自己的单测覆盖（Resolver 是 JSON 协议，没有工具面，无从暴露工具）；P2-3 已把
+ * 该服务整体删除（判不出安全动作时改为原地再问 Gate 一次），相关单测随之删除。本文件继续
  * 守研究环工具面本身：判足专用的 submitAnswerOnlyTools 已随「判足免问 Researcher」删除，
  * 收口工具面只剩 guard 强制收口一条路径（且只有旧 Researcher 通道可达）。
  */

@@ -34,7 +34,6 @@ import type {
 import type { BookStructure } from './tools/coverageBooks';
 import type { ToolExecutorDeps, ToolExecutorRegistryDeps } from './toolExecutor';
 import type { SufficiencyGateService } from './sufficiencyGate';
-import type { ActionResolverService } from './actionResolver';
 
 /**
  * 阶段 1（方案 §3.5/§3.10）：研究终止原因的封闭领域值定义在 research/researchStopReason.ts
@@ -163,11 +162,6 @@ export interface ResearcherLoopDeps {
    * Policy 按「这批证据评不了」走换向/确定性收口，不会有第二条决策通道。
    */
   sufficiencyGate?: SufficiencyGateService;
-  /**
-   * WP-13（§3.6 第 3 条路径）：可选 Action Resolver。只在意图无法确定性映射或首次 no-revision
-   * 换向时被问一次；未装配时研究环按既有降级收口。
-   */
-  actionResolver?: ActionResolverService;
   /**
    * 阶段 5（§3.7）：Coverage Policy 展开 required unit 时的书结构取数口。缺省走
    * tools/coverageBooks.ts 的真实 loadStructure（与 bootstrap 同源），测试注入内存桩。
