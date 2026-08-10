@@ -84,6 +84,13 @@ export interface SufficiencyGateTraceInfo {
     | 'resolve_action'
     | 'submit_answer_only'
     | 'continue_researcher';
+  /**
+   * P2-4：本次判定是第几次原地修正尝试——0/缺省是首判，非 0 是 loopDriver.ts repairAssessment
+   * 的第几次重问（同一 revision 的第几个 `:repairN` operationId）。配合
+   * sufficiency_gate_skipped 的同名字段，验收能从 trace 直接看出一次收口是"预算耗尽"还是
+   * "协议修复耗尽"，不必再去反查 operation 表数 attempt。
+   */
+  attempt?: number;
 }
 
 let traceCorrelation: TraceCorrelation | null = null;
@@ -583,10 +590,22 @@ export async function sinkSufficiencyGateIO(
   });
 }
 
-/** Gate 被跳过（模式/前置条件不满足）的结构化原因；不是一次模型调用，故独立 kind。 */
+/**
+ * Gate 被跳过（模式/前置条件不满足）的结构化原因；不是一次模型调用，故独立 kind。
+ *
+ * P2-4：`reason='protocol_validation_failed'` 时额外携带 attempt/validationError/
+ * remainingBudget——那不是「结构性跳过」，是「真的问了但输出协议校验失败」，字段供验收区分
+ * 「预算耗尽」与「协议修复耗尽」两类收口（见 sufficiencyCheckpoint.SufficiencyGateSkipReason）。
+ */
 export async function sinkSufficiencyGateSkipped(
   researchSessionId: string,
-  info: { evidenceRevisionId?: string; reason: string },
+  info: {
+    evidenceRevisionId?: string;
+    reason: string;
+    attempt?: number;
+    validationError?: string;
+    remainingBudget?: { searchCalls: number; pageReads: number };
+  },
 ): Promise<void> {
   if (!traceRecordingEnabled()) return;
   await appendLine({

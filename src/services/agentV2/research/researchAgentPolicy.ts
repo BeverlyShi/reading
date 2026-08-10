@@ -55,6 +55,12 @@ export type ResearchAgentState = (typeof RESEARCH_AGENT_STATES)[number];
 /**
  * 一次取证动作的结果分类。与 §3.6 表格逐行对应：
  * - `new_revision`：新 alias 进入 registry，创建 revision，重置全部 streak；
+ * - `no_acquisition`（P2-4）：本轮根本没有发起过取证（neutral/交接轮、崩溃缝、或
+ *   turnIndex 之前压根没有轮次）——与 `empty`（确实发起了取证但零结果）是两个不同的事实，
+ *   不共享 evidence streak 桶，也不消耗任何真实工具预算；不耗尽、不重置，是否继续完全交给
+ *   上层 guard 的轮次/耗时预算兜底（同 loopPhases.deriveNoRevisionStreaks 对无归类轮次的
+ *   跳过口径）。事故背景见 docs/agent-v2-十题验收回答校验失败分析-20260810.md §P2-4：
+ *   曾经用 `undefined ?? {kind:'empty'}` 把它和 `new_revision`/`empty` 三个不同事实压成一处；
  * - `empty` / `failure`：空结果 / timeout / search failure，消耗真实工具预算；
  * - `known_alias_only`：新 query 只返回 registry 已有 alias，消耗工具预算但不创建 revision；
  * - `duplicate`：exact duplicate query 或政策拒绝（现状 errorCode='duplicate_query'），不消耗真实工具预算；
@@ -64,6 +70,7 @@ export type ResearchAgentState = (typeof RESEARCH_AGENT_STATES)[number];
  */
 export type AcquisitionOutcomeKind =
   | 'new_revision'
+  | 'no_acquisition'
   | 'empty'
   | 'failure'
   | 'known_alias_only'
@@ -117,6 +124,8 @@ export const NO_REVISION_BUDGET_SEMANTICS: Record<
   { consumesToolBudget: boolean; streak: NoRevisionStreakBucket | null }
 > = {
   new_revision: { consumesToolBudget: true, streak: null },
+  // 没有发起取证 → 没有可消耗的工具预算，也没有对应的失败 streak 可累计（见上方 kind 注释）。
+  no_acquisition: { consumesToolBudget: false, streak: null },
   empty: { consumesToolBudget: true, streak: 'evidence' },
   failure: { consumesToolBudget: true, streak: 'evidence' },
   known_alias_only: { consumesToolBudget: true, streak: 'evidence' },
@@ -136,13 +145,19 @@ export interface AcquisitionOutcome {
   actionKey?: string;
 }
 
-/** 累计 streak：新 revision 重置全部计数，其余按所属桶 +1（不消耗别的桶）。 */
+/**
+ * 累计 streak：`new_revision` 重置全部计数（成功，抹掉此前的失败历史）；`no_acquisition`
+ * 没有归属桶，原样透传不动（P2-4：它既不是"成功重置"也不是某个失败桶的+1，两者不能共用
+ * "bucket 为空"这一个判据，否则会把"没发起取证"误判成"取得新证据"而错误清零其它 streak）；
+ * 其余结果按所属桶 +1（不消耗别的桶）。
+ */
 export function accumulateStreaks(
   streaks: NoRevisionStreaks,
   outcome: AcquisitionOutcome,
 ): NoRevisionStreaks {
+  if (outcome.kind === 'new_revision') return { ...EMPTY_NO_REVISION_STREAKS };
   const bucket = NO_REVISION_BUDGET_SEMANTICS[outcome.kind].streak;
-  if (!bucket) return { ...EMPTY_NO_REVISION_STREAKS };
+  if (!bucket) return { ...streaks };
   return { ...streaks, [bucket]: streaks[bucket] + 1 };
 }
 
@@ -446,8 +461,10 @@ export function classifyNoRevision(
   }
   const streaks = accumulateStreaks(state.streaks, outcome);
   const limits = state.streakLimits ?? DEFAULT_NO_REVISION_STREAK_LIMITS;
-  const bucket = NO_REVISION_BUDGET_SEMANTICS[outcome.kind].streak!;
-  const exhausted = streaks[bucket] >= limits[bucket];
+  const bucket = NO_REVISION_BUDGET_SEMANTICS[outcome.kind].streak;
+  // P2-4：`no_acquisition` 没有归属桶（bucket === null），永不因为它自身耗尽——是否继续完全
+  // 交给上层 guard 的轮次/耗时预算兜底，不伪造一个不存在的失败计次。
+  const exhausted = bucket !== null && streaks[bucket] >= limits[bucket];
 
   if (!exhausted) {
     const intent: RecoveryIntent = {
@@ -467,7 +484,8 @@ export function classifyNoRevision(
       streaks,
     };
   }
-  const stopReason = stopReasonForExhaustedStreak(bucket, outcome);
+  // exhausted===true 时 bucket 一定非空（上面已用 `bucket !== null` 短路），可安全非空断言。
+  const stopReason = stopReasonForExhaustedStreak(bucket!, outcome);
   const trigger = bucket === 'protocol' ? 'protocol_fallback' : 'guard_limit';
   return { type: 'close', exit: closeFromLatestAssessment(state, stopReason, trigger), streaks };
 }

@@ -1017,6 +1017,69 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
       .toEqual(['未能取得支撑「回答所需的核心证据」的证据']);
   });
 
+  // P2-4 回归：事故链复现——第二轮检索确实产生了新 Evidence Revision，随后 Gate 对这批新证据
+  // 持续协议失败（重复 query，路由层错误）。修复前的缺陷会把「刚刚成功产出的 new_revision」
+  // 误当成 empty 并入无证据判定，或在唯一一次 Resolver 额度用完后立即 PACKAGE_PARTIAL——
+  // 即使搜索预算/协议修复额度都还没耗尽。
+  it('第二轮检索产生新 revision 后 Gate 持续协议失败：不误判为 empty，也不因预算充足而提前 partial', async () => {
+    let callCount = 0;
+    const judge = vi.fn(async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        return {
+          verdict: 'insufficient' as const,
+          decisionReason: '缺少症状分类。',
+          dimensions: [{ id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '仍未覆盖。' }],
+          nextQueries: [{ gapId: SEED_GAP_ID, query: 'q2', queryLanguage: 'en' as const, rationale: '补查症状。' }],
+        };
+      }
+      // 第二批证据（新 revision）之后，判官持续误判出与 currentQuery 相同的 query——
+      // 这是 Gate 自身的协议失败（重复 query），不是「无可映射意图」。
+      return {
+        verdict: 'insufficient' as const,
+        decisionReason: '仍缺少核心证据。',
+        dimensions: [{ id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '仍未覆盖。' }],
+        nextQueries: [{ gapId: SEED_GAP_ID, query: 'q2', queryLanguage: 'en' as const, rationale: '重复。' }],
+      };
+    });
+    const { deps } = await setup({
+      resourceLanguage: 'en',
+      sufficiencyGate: { judge },
+      bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
+    });
+
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
+      }),
+      signal: new AbortController().signal,
+    });
+
+    // 1 次初判（r1，成功产出 q2）+ 1 次对 r2 的初判（协议失败）+ repairAssessment 2 次原地
+    // 修正（协议修复预算耗尽）= 4 次。这里直接桩 SufficiencyGateService（不经 judge() 自身
+    // 那一次内置重试），所以每次 assessEvidence 调用对应恰好一次 judge。
+    expect(judge).toHaveBeenCalledTimes(4);
+    // 收口是因为协议修复预算耗尽，不是搜索/轮次/来源预算——不得把这次收口误记成预算收口。
+    expect(outcome).toMatchObject({
+      kind: 'answer_submitted',
+      coverage: 'partial',
+      researchOutcome: expect.objectContaining({
+        submissionOrigin: 'evidence_agent',
+        packageTrigger: 'protocol_fallback',
+      }),
+    });
+    // 第二次检索确实产生了新 revision（src_2 已登记），没有被无声丢弃或误判为 empty。
+    const candidates = await registryStore.citableCandidatesForSession(SESSION_ID);
+    expect(candidates.map(c => c.aliasOrdinal)).toEqual([1, 2]);
+    // 只真正执行了两次检索（q1、q2）；协议失败/原地修正都不消耗真实检索预算——12 次预算里
+    // 还剩 10 次，与事故报告「当时仍剩 10/12 次搜索」完全对应，验证收口不是预算耗尽触发的。
+    const budget = await registryStore.deriveBudgetState(SESSION_ID);
+    expect(budget.spentSearchCalls).toBe(2);
+    expect(budget.limits.searchCalls - budget.spentSearchCalls).toBe(10);
+  });
+
   it('Gate 调用失败时 fail-safe：不回旧 Researcher，按现有降级收 partial', async () => {
     const { deps } = await setup({
       resourceLanguage: 'en',

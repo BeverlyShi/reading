@@ -14,6 +14,8 @@ import {
   deriveNoRevisionStreaks,
   forcedClosureDimensionOf,
   guardDecisionOf,
+  noRevisionAcquisitionOutcomeOf,
+  noRevisionOutcomeOf,
   policyAssessmentOf,
 } from '../research/loopPhases';
 import { decidePrecheck } from '../research/researchAgentPolicy';
@@ -231,6 +233,44 @@ describe('deriveNoRevisionStreaks', () => {
     const upToTurnTwo = BASE_TRANSCRIPT.filter(entry => entry.turnIndex <= 2);
     expect(deriveNoRevisionStreaks(upToTurnTwo, 3, BASE_CITABLE_COUNTS).evidence).toBe(1);
     expect(deriveNoRevisionStreaks(BASE_TRANSCRIPT, 4, BASE_CITABLE_COUNTS).evidence).toBe(2);
+  });
+});
+
+// ── transcript 派生：no_acquisition / empty / new_revision 判别联合（P2-4）─────
+
+describe('noRevisionAcquisitionOutcomeOf：no_acquisition / empty / new_revision 判别联合', () => {
+  it('turnIndex < 0（会话尚无任何轮次）→ 显式 no_acquisition，不是 undefined', () => {
+    expect(noRevisionAcquisitionOutcomeOf(BASE_TRANSCRIPT, -1)).toEqual({ kind: 'no_acquisition' });
+  });
+
+  it('交接轮（只有 begin_research，无取证工具调用）→ no_acquisition', () => {
+    const transcript: TranscriptEntry[] = [
+      assistant(0, [{ toolUseId: 'seed-begin', tool: 'begin_research' }]),
+      toolResult(0, 1, 'seed-begin', '研究已开始。'),
+    ];
+    expect(noRevisionAcquisitionOutcomeOf(transcript, 0)).toEqual({ kind: 'no_acquisition' });
+  });
+
+  it('确实发起了取证但零结果 → empty，与 no_acquisition 是两个不同的判别分支', () => {
+    expect(noRevisionAcquisitionOutcomeOf(BASE_TRANSCRIPT, 2)).toMatchObject({ kind: 'empty' });
+  });
+
+  it('产出新 revision 的轮次 → undefined（成功，不是失败边，不会被误当成 empty）', () => {
+    const transcript: TranscriptEntry[] = [
+      assistant(1, [{ toolUseId: 'c-1', tool: 'search_books', input: { query: 'q1' } }]),
+      toolResult(1, 1, 'c-1', 'status: ok\n- src_1 [book] 命中正文'),
+    ];
+    expect(noRevisionAcquisitionOutcomeOf(transcript, 1, new Map([[1, 1]]))).toBeUndefined();
+  });
+
+  it('noRevisionOutcomeOf（纯 Trace 用）把 no_acquisition 与 new_revision 都收敛成 undefined', () => {
+    expect(noRevisionOutcomeOf(BASE_TRANSCRIPT, -1)).toBeUndefined();
+    const transcript: TranscriptEntry[] = [
+      assistant(1, [{ toolUseId: 'c-1', tool: 'search_books', input: { query: 'q1' } }]),
+      toolResult(1, 1, 'c-1', 'status: ok\n- src_1 [book] 命中正文'),
+    ];
+    expect(noRevisionOutcomeOf(transcript, 1, new Map([[1, 1]]))).toBeUndefined();
+    expect(noRevisionOutcomeOf(BASE_TRANSCRIPT, 2)).toBe('empty');
   });
 });
 

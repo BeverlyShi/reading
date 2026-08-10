@@ -93,9 +93,22 @@ describe('Evidence Sufficiency Gate', () => {
   it.each([
     ['未知 alias', { ...sufficient, dimensions: [{ ...sufficient.dimensions[0], supportingAliases: ['src_9'] }] }],
     ['遗漏 checklist id', { ...sufficient, dimensions: [] }],
-    ['sufficient 却给下一条 query', { ...sufficient, nextQueries: [{ gapId: 'mechanism', query: 'other', queryLanguage: 'en', rationale: 'x' }] }],
   ])('拒绝%s', (_label, output) => {
     expect(() => parseSufficiencyGateResult(output, s03)).toThrow();
+  });
+
+  // P2-4：sufficient 本要求 nextQueries 为空，但杂质 nextQueries 是可机械修复的格式瑕疵——
+  // 裁剪并放行，不再把整份合法的语义判断（verdict/dimensions）一起拒绝掉。
+  it('sufficient 却带杂质 nextQueries：裁剪放行，不拒绝整份输出', () => {
+    const dirty = {
+      ...sufficient,
+      nextQueries: [{ gapId: 'mechanism', query: 'other', queryLanguage: 'en', rationale: 'x' }],
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const result = parseSufficiencyGateResult(dirty, s03);
+    expect(result).toEqual(sufficient);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('拒绝与该 gap 旧 query 相同或语言错误的 next query', () => {
@@ -130,12 +143,25 @@ describe('Evidence Sufficiency Gate', () => {
   });
 
   it('拒绝指向已 supported 项的 next query', () => {
+    // 两个 checklist 项：一个 missing（满足 verdict=insufficient 的语义自洽），一个 supported——
+    // next query 误指向已 supported 的那项时单独触发路由层校验，不与语义层的
+    // "insufficient 需要至少一个 missing" 检查混在一起。
+    const input: SufficiencyGateInput = {
+      ...s03,
+      checklist: [
+        { id: 'mechanism', label: '机制', necessity: 'required' },
+        { id: 'other', label: '其它', necessity: 'required' },
+      ],
+    };
     expect(() => parseSufficiencyGateResult({
       verdict: 'insufficient',
       decisionReason: '判官错误地重搜已支持项。',
-      dimensions: [{ id: 'mechanism', status: 'supported', supportingAliases: ['src_1'], analysis: '已覆盖。' }],
+      dimensions: [
+        { id: 'mechanism', status: 'supported', supportingAliases: ['src_1'], analysis: '已覆盖。' },
+        { id: 'other', status: 'missing', supportingAliases: [], analysis: '仍缺。' },
+      ],
       nextQueries: [{ gapId: 'mechanism', query: 'new query', queryLanguage: 'en', rationale: 'x' }],
-    }, s03)).toThrow(/next query 指向的不是 missing required/);
+    }, input)).toThrow(/next query 指向的不是 missing required/);
   });
 
   it('模型服务使用用户确认的 system prompt 与 JSON 输入', async () => {
@@ -200,6 +226,11 @@ describe('Evidence Sufficiency Gate', () => {
       const retryMessages = complete.mock.calls[1][0];
       const retryMessage = retryMessages[retryMessages.length - 1];
       expect(retryMessage?.content).toContain('新 query 与旧 query 相同');
+      // P2-4：路由层错误——重试提示逐字回灌语义层结论（verdict/decisionReason/dimensions），
+      // 而不是空口让模型"保留不变"（模型看不到自己上一次的输出）。
+      expect(retryMessage?.content).toContain('语义判断本身是合法的');
+      expect(retryMessage?.content).toContain(insufficientSame.decisionReason);
+      expect(retryMessage?.content).toContain(insufficientSame.dimensions[0].analysis);
     });
 
     it('原地修正仍失败 → 抛出 ProtocolValidationError（不静默吞掉，也不第三次重试）', async () => {
@@ -210,6 +241,20 @@ describe('Evidence Sufficiency Gate', () => {
       const service = createSufficiencyGateService(complete);
       await expect(service.judge(s03, new AbortController().signal)).rejects.toThrow();
       expect(complete).toHaveBeenCalledTimes(2);
+    });
+
+    it('语义层本身不合法（非路由层问题）→ 重试提示要求整份重新输出，不引用 .semantic', async () => {
+      const semanticInvalid = { verdict: 'sufficient', decisionReason: 'x', dimensions: [], nextQueries: [] };
+      const complete = vi.fn<SufficiencyGateCompletion>()
+        .mockResolvedValueOnce({ content: JSON.stringify(semanticInvalid), finishReason: 'stop' })
+        .mockResolvedValueOnce({ content: JSON.stringify(sufficient), finishReason: 'stop' });
+      const service = createSufficiencyGateService(complete);
+      const result = await service.judge(s03, new AbortController().signal);
+      expect(result).toEqual(sufficient);
+      const retryMessages = complete.mock.calls[1][0];
+      const retryMessage = retryMessages[retryMessages.length - 1];
+      expect(retryMessage?.content).toContain('请重新输出一个完整、合法的 JSON 对象');
+      expect(retryMessage?.content).not.toContain('语义判断本身是合法的');
     });
   });
 

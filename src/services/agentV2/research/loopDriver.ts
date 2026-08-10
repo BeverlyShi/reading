@@ -933,6 +933,7 @@ async function assessEvidence(
           ...(checkpoint.batchId ? { batchId: checkpoint.batchId } : {}),
           ...result,
           action,
+          attempt,
         });
         return { kind: 'judged', checkpoint, result };
       },
@@ -952,6 +953,19 @@ async function assessEvidence(
     // 决定是否继续修正。
     if (error instanceof ProtocolValidationError) {
       console.warn('[agentV2] Evidence Sufficiency Gate 协议校验失败（已重试一次）：', error);
+      // P2-4：复用既有 sufficiency_gate_skipped 通道记录这次失败的 attempt/原因/剩余预算——
+      // 验收据此能从 trace 直接分辨一次收口是"预算耗尽"还是"协议修复耗尽"，不必反查
+      // operation 表数 attempt。
+      traceV2SufficiencyGateSkipped(researchSessionId, {
+        evidenceRevisionId: revision.id,
+        reason: 'protocol_validation_failed',
+        attempt,
+        validationError: error.detail,
+        remainingBudget: {
+          searchCalls: facts.budget.limits.searchCalls - facts.budget.spentSearchCalls,
+          pageReads: facts.budget.limits.pageReads - facts.budget.spentPageReads,
+        },
+      });
       return { kind: 'protocol_failed' };
     }
     // 其余失败（模型基础设施错误等）不阻断研究：本轮按「这批证据评不了」处理，
@@ -1354,13 +1368,36 @@ async function planTurn(
   const coverageCalls = coverageTraversalCalls(session, facts);
   if (coverageCalls) return { kind: 'acquire', calls: coverageCalls };
 
+  // P2-4：无 revision（会话至今一条证据都没取到）与「有 revision 但这批证据结构性评不了」
+  // 是两个不同的收口路径，不再用 `noRevisionAcquisitionOutcomeOf(...) ?? { kind: 'empty' }`
+  // 把它们混在一处判定——那条合并此前会把「上一轮其实产出了 new_revision，只是 Gate 判不了」
+  // 的 undefined 结果误当成 empty 喂给 classifyNoRevision（事故背景见
+  // docs/agent-v2-十题验收回答校验失败分析-20260810.md §P2-4）。facts.revision 是本轮已经读到
+  // 手的客观事实，先按它分流：
+  if (facts.revision) {
+    // revision 客观存在（citable 候选已登记），但走到这里说明上面的 decidePrecheck 已经判定
+    // 这批证据结构性评不了（evidenceAssessmentUnavailable：Gate 未装配 / checkpoint 恒
+    // skipped，例如冻结契约没有 resolvedQuestion 的史前会话）——没有「再问一次判官」的意义
+    // （§3.6 末段兜底），直接按既有证据确定性收口。不再经过 classifyNoRevision 的失败分类：
+    // 那条分类的设计目标是「发起过取证但没成功」，这里的客观事实是「已经成功」，不该被喂一个
+    // 伪造的失败 kind。
+    return exitPlan(
+      ctx, session, facts,
+      closeFromLatestAssessment(snapshotOf(facts), { kind: 'no_new_evidence', streak: 'evidence_no_progress' }, 'guard_limit'),
+    );
+  }
+
+  // 走到这里，只可能是「会话至今一条证据都没取到」——真正的 §3.1 CLASSIFY_NO_REVISION 失败边
+  // （空结果、失败、被拒、或首搜压根没能合成即 no_acquisition）。先按 Policy 分类
+  // （streak 归桶、预算是否耗尽），再决定恢复还是收口；裸 continue 是被显式禁止的。
   const outcome = noRevisionAcquisitionOutcomeOf(facts.transcript, facts.turnIndex - 1, facts.newCitableCountsByTurn)
-    // 连一轮取证都还没发生过（首搜未能合成）：按空结果归类，走同一条恢复边。
-    ?? { kind: 'empty' as const };
+    // undefined 现在唯一表示 new_revision——facts.revision 已在上面判为空，不可能到达这里；
+    // 保留 no_acquisition 兜底只是类型层面的防御，不代表这是两个事实的合并点。
+    ?? { kind: 'no_acquisition' as const };
   const classified = classifyNoRevision(outcome, snapshotOf(facts));
   if (classified.type === 'close') return exitPlan(ctx, session, facts, classified.exit);
   if (classified.type === 'assess_first') {
-    // 理论上已被上面的 decidePrecheck 拦下；真出现时仍按同一优先级先补评估，不越过未评估 revision。
+    // 无 revision 时理论上不会出现（hasUnassessedRevision 需要 latestRevisionId），防御性保留。
     const assessed = await assessEvidence(ctx, session, facts);
     if (assessed.kind === 'cancelled') {
       return { kind: 'exit', outcome: await cancelDueToAbort(ctx.deps, session.researchSessionId) };
@@ -1368,14 +1405,14 @@ async function planTurn(
     if (assessed.kind === 'assessed') return planAfterAssessment(ctx, session, facts, assessed);
     if (assessed.kind === 'protocol_failed') return repairAssessment(ctx, session, facts);
   }
-  // classified.type === 'recover'：没有可评估的 revision（会话至今一条证据都没取到），
-  // Gate 无从判定，也没有「再问一次判官」可言（P2-3 §3.6 末段兜底）。只在 legacy 首搜从未
-  // 真正发起过时补发一次（fallbackBootstrapSearchCalls 自带幂等，不会无限重放同一动作）；
-  // 已经试过仍无证据时直接按既有 evidence streak 口径收口（无证据必是 BLOCKED，stopReason
-  // 因此在这里如何取值不影响最终出口，见 researchAgentPolicy.closeFromLatestAssessment）。
-  const fallbackCalls = !facts.revision
-    ? fallbackBootstrapSearchCalls(session, facts, new Set(consumedActionKeysOf(facts.transcript)))
-    : undefined;
+  // classified.type === 'recover'：没有可评估的 revision，Gate 无从判定，也没有「再问一次
+  // 判官」可言（P2-3 §3.6 末段兜底）。只在 legacy 首搜从未真正发起过时补发一次
+  // （fallbackBootstrapSearchCalls 自带幂等，不会无限重放同一动作）；已经试过仍无证据时直接
+  // 按既有 evidence streak 口径收口（无证据必是 BLOCKED，stopReason 因此在这里如何取值不影响
+  // 最终出口，见 researchAgentPolicy.closeFromLatestAssessment）。
+  const fallbackCalls = fallbackBootstrapSearchCalls(
+    session, facts, new Set(consumedActionKeysOf(facts.transcript)),
+  );
   if (fallbackCalls) return { kind: 'acquire', calls: fallbackCalls };
   return exitPlan(
     ctx, session, facts,

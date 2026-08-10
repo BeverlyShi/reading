@@ -270,12 +270,21 @@ export function traceV2SufficiencyGate(
  */
 export function traceV2SufficiencyGateSkipped(
   researchSessionId: string,
-  info: { evidenceRevisionId?: string; reason: SufficiencyGateSkipReason },
+  info: {
+    evidenceRevisionId?: string;
+    reason: SufficiencyGateSkipReason;
+    /** P2-4：`protocol_validation_failed` 专属——第几次原地修正、失败原因与当时的剩余预算 */
+    attempt?: number;
+    validationError?: string;
+    remainingBudget?: { searchCalls: number; pageReads: number };
+  },
 ): void {
   if (consoleEnabled()) {
     console.log(
       `[证据充分性判定] 跳过（${info.reason}）`
-      + (info.evidenceRevisionId ? ` · revision=${info.evidenceRevisionId}` : ''),
+      + (info.evidenceRevisionId ? ` · revision=${info.evidenceRevisionId}` : '')
+      + (info.attempt !== undefined ? ` · attempt=${info.attempt}` : '')
+      + (info.validationError ? ` · ${info.validationError}` : ''),
     );
   }
   void sinkSufficiencyGateSkipped(researchSessionId, info);

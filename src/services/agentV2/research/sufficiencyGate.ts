@@ -12,6 +12,16 @@
  * 校验失败时，把具体错误信息回灌给模型，只重新生成一次；两次都失败才把 ProtocolValidationError
  * 抛给调用方（research/loopDriver.ts assessEvidence），由它决定是否再问一次（repairAssessment）
  * 或按协议修复预算收口。
+ *
+ * P2-4：parseSufficiencyGateResult 内部分两层校验——语义层（verdict/decisionReason/dimensions，
+ * 含 supportingAliases）与路由层（nextQueries：重复 query、语言、gapId、rationale）。路由层的
+ * 错误不再抹除已经合法的语义判断：语义层通过而路由层失败时，抛出携带 `.semantic` 的
+ * SufficiencyGateRoutingError，judge() 据此把重试提示收窄成「只重写 nextQueries」（并把已经
+ * 合法的 verdict/decisionReason/dimensions 逐字回灌，供模型照抄），而不是让模型连已经判对的
+ * dimensions 一起重新猜一遍。verdict='sufficient' 时若仍带杂质 nextQueries，按“裁剪并记录”
+ * 处理而不是拒绝整份输出——sufficient 本就要求 nextQueries 为空，这是一个可以由代码直接修复的
+ * 格式瑕疵，不值得因此丢弃整批语义判断（事故链回顾见本文件同目录
+ * docs/agent-v2-十题验收回答校验失败分析-20260810.md §P2-4）。
  */
 import { chatComplete } from '../../llm/llmClient';
 import { rethrowIfAborted, type ChatResult, type LlmMessage } from '../../llm/types';
@@ -109,6 +119,24 @@ export interface SufficiencyGateResult {
   nextQueries: SufficiencyGateNextQuery[];
 }
 
+/** P2-4：分层校验的语义层——verdict 与 dimensions 内部自洽，与 nextQueries 无关。 */
+export interface SufficiencyGateSemantic {
+  verdict: 'sufficient' | 'insufficient';
+  decisionReason: string;
+  dimensions: SufficiencyGateDimension[];
+}
+
+/**
+ * P2-4：路由层（nextQueries）校验失败、但语义层已经合法时抛出——携带语义层结论，
+ * 供 judge() 的原地修正把重试范围收窄到「只重写 nextQueries」，不连带丢弃 verdict/dimensions。
+ */
+export class SufficiencyGateRoutingError extends ProtocolValidationError {
+  constructor(public readonly semantic: SufficiencyGateSemantic, detail: string) {
+    super('SufficiencyGateResult', detail);
+    this.name = 'SufficiencyGateRoutingError';
+  }
+}
+
 export interface SufficiencyGateService {
   judge(input: SufficiencyGateInput, signal: AbortSignal): Promise<SufficiencyGateResult>;
 }
@@ -163,13 +191,18 @@ export function assertSufficiencyGateResultShape(value: unknown): asserts value 
   if (!Array.isArray(root.nextQueries)) fail('nextQueries 必须是数组');
 }
 
-export function parseSufficiencyGateResult(
-  value: unknown,
-  input: SufficiencyGateInput,
-  currentQueriesByGap: Record<string, string> = {},
-): SufficiencyGateResult {
-  assertSufficiencyGateResultShape(value);
-  const root = value as unknown as Record<string, unknown>;
+/** 语义层内部结论：checklist 逐项状态 + 仍开放的 required 缺口（供路由层复用，不重算）。 */
+interface SemanticParseResult {
+  semantic: SufficiencyGateSemantic;
+  missingRequired: SufficiencyGateChecklistItem[];
+}
+
+/**
+ * P2-4 分层校验·语义层：verdict + decisionReason + dimensions（含 supportingAliases），以及
+ * verdict 与「是否还有 required missing」的内部自洽。不看 nextQueries——路由层的任何错误都不该
+ * 让这一层已经成立的结论被抹掉。
+ */
+function parseSemanticLayer(root: Record<string, unknown>, input: SufficiencyGateInput): SemanticParseResult {
   const checklistById = new Map(input.checklist.map(item => [item.id, item]));
   if (checklistById.size !== input.checklist.length || checklistById.size === 0) fail('checklist id 必须非空且唯一');
   const knownAliases = aliasesIn(input.candidates);
@@ -202,12 +235,42 @@ export function parseSufficiencyGateResult(
   const dimensionById = new Map(dimensions.map(item => [item.id, item]));
   const missingRequired = input.checklist.filter(item => item.necessity === 'required'
     && dimensionById.get(item.id)?.status !== 'supported');
-  const nextQueries = (root.nextQueries as unknown[]).map((raw, index): SufficiencyGateNextQuery => {
+  const verdict = root.verdict === 'sufficient' ? 'sufficient' as const : 'insufficient' as const;
+  if (verdict === 'sufficient') {
+    if (missingRequired.length > 0) fail('sufficient 时仍有 required missing');
+  } else if (missingRequired.length === 0) {
+    fail('insufficient 时必须有 required missing');
+  }
+  return {
+    semantic: { verdict, decisionReason: text(root.decisionReason, 'decisionReason'), dimensions },
+    missingRequired,
+  };
+}
+
+/**
+ * P2-4 分层校验·路由层：nextQueries（重复 query、语言、gapId、rationale）。verdict='sufficient'
+ * 时不再对杂质 nextQueries 报错——直接裁剪并在 judge() 侧记一条 console.warn，不把「模型多输出了
+ * 一个空数组之外的东西」这种可机械修复的格式瑕疵升级成整份输出作废。
+ */
+function parseRoutingLayer(
+  root: Record<string, unknown>,
+  input: SufficiencyGateInput,
+  semantic: SemanticParseResult,
+  currentQueriesByGap: Record<string, string>,
+): { nextQueries: SufficiencyGateNextQuery[]; trimmedNextQueries: number } {
+  const rawNextQueries = root.nextQueries as unknown[];
+  if (semantic.semantic.verdict === 'sufficient') {
+    return { nextQueries: [], trimmedNextQueries: rawNextQueries.length };
+  }
+  if (rawNextQueries.length === 0) fail('insufficient 时必须提供下一条 query');
+  const nextQueries = rawNextQueries.map((raw, index): SufficiencyGateNextQuery => {
     const field = `nextQueries[${index}]`;
     const item = record(raw, field);
     const gapId = text(item.gapId, `${field}.gapId`);
     // 每条下一条 query 都必须对应一个仍开放的 required gap。
-    if (!missingRequired.some(gap => gap.id === gapId)) fail(`next query 指向的不是 missing required：${gapId}`);
+    if (!semantic.missingRequired.some(gap => gap.id === gapId)) {
+      fail(`next query 指向的不是 missing required：${gapId}`);
+    }
     const rationale = text(item.rationale, `${field}.rationale`);
     const query = text(item.query, `${field}.query`);
     const priorQuery = currentQueriesByGap[gapId] ?? input.currentQuery;
@@ -222,22 +285,36 @@ export function parseSufficiencyGateResult(
     }
     return { gapId, query, queryLanguage, rationale };
   });
+  return { nextQueries, trimmedNextQueries: 0 };
+}
 
-  if (root.verdict === 'sufficient') {
-    if (missingRequired.length > 0) fail('sufficient 时仍有 required missing');
-    if (nextQueries.length > 0) fail('sufficient 时 nextQueries 必须为空');
-  } else {
-    if (missingRequired.length === 0) fail('insufficient 时必须有 required missing');
-    if (nextQueries.length === 0) fail('insufficient 时必须提供下一条 query');
+export function parseSufficiencyGateResult(
+  value: unknown,
+  input: SufficiencyGateInput,
+  currentQueriesByGap: Record<string, string> = {},
+): SufficiencyGateResult {
+  assertSufficiencyGateResultShape(value);
+  const root = value as unknown as Record<string, unknown>;
+  // 语义层错误（verdict/dimensions 自身不自洽）没有可保留的结论，原样抛出普通协议错误。
+  const semantic = parseSemanticLayer(root, input);
+  let routing: { nextQueries: SufficiencyGateNextQuery[]; trimmedNextQueries: number };
+  try {
+    routing = parseRoutingLayer(root, input, semantic, currentQueriesByGap);
+  } catch (error) {
+    // 路由层错误不能抹除已经合法的语义判断：包装成携带 `.semantic` 的专用错误，
+    // judge() 的原地修正据此只要求模型重写 nextQueries。
+    if (error instanceof ProtocolValidationError) {
+      throw new SufficiencyGateRoutingError(semantic.semantic, error.detail);
+    }
+    throw error;
   }
-
-  const verdict = root.verdict === 'sufficient' ? 'sufficient' : 'insufficient';
-  return {
-    verdict,
-    decisionReason: text(root.decisionReason, 'decisionReason'),
-    dimensions,
-    nextQueries,
-  };
+  if (routing.trimmedNextQueries > 0) {
+    console.warn(
+      `[agentV2] Evidence Sufficiency Gate: sufficient 判定携带 ${routing.trimmedNextQueries} 条杂质 `
+      + 'nextQueries，已裁剪（不视为协议错误）。',
+    );
+  }
+  return { ...semantic.semantic, nextQueries: routing.nextQueries };
 }
 
 function defaultCompletion(messages: LlmMessage[], signal: AbortSignal): Promise<ChatResult> {
@@ -251,18 +328,32 @@ function defaultCompletion(messages: LlmMessage[], signal: AbortSignal): Promise
 }
 
 /**
- * P2-3：原地修正的重试提示——把校验失败的具体原因（多半是「新 query 与 currentQuery/已消费
- * query 相同」）回灌给模型，明确要求只改写 nextQueries、其余判断保持不变，避免模型把
- * verdict/dimensions 这些已经正确的部分也一起推翻重写。
+ * P2-3/P2-4：原地修正的重试提示。分两种：
+ * - 路由层错误（SufficiencyGateRoutingError）：语义层本身合法，把 verdict/decisionReason/
+ *   dimensions 逐字回灌给模型（不是空口让它「保留不变」——上一次输出不会自动出现在下一轮上下文
+ *   里，见 judge() 头注释同款重试模式），只要求重写 nextQueries；
+ * - 其余（语义层本身不合法，或 JSON 解析失败）：语义层没有可保留的结论，要求整份重新输出。
  */
 function gateRetryMessage(error: unknown): LlmMessage {
   const detail = error instanceof Error ? error.message : String(error);
+  if (error instanceof SufficiencyGateRoutingError) {
+    return {
+      role: 'user',
+      content: [
+        `上一次输出的 nextQueries 不符合约定：${detail}`,
+        '你上一次的语义判断本身是合法的，请原样保留（逐字复制）下面这部分 verdict、decisionReason、dimensions：',
+        JSON.stringify(error.semantic, null, 2),
+        '只重新生成 nextQueries——每条新 query 必须与 currentQuery 及此前用过的 query 都实质不同。',
+        '输出仍是一个完整、合法的 JSON 对象（含 verdict/decisionReason/dimensions/nextQueries），',
+        '不要输出 Markdown 代码块，不要解释。',
+      ].join('\n'),
+    };
+  }
   return {
     role: 'user',
     content: [
       `上一次输出不符合约定：${detail}`,
-      '请重新输出一个完整、合法的 JSON 对象：保留你判断的 verdict、decisionReason、dimensions 不变，',
-      '只修正 nextQueries——每条新 query 必须与 currentQuery 及此前用过的 query 都实质不同。',
+      '请重新输出一个完整、合法的 JSON 对象。',
       '不要输出 Markdown 代码块，不要解释。',
     ].join('\n'),
   };

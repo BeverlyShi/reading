@@ -111,7 +111,8 @@ describe('状态与预算常量', () => {
 
   it('每个取证结果分类都声明了预算语义（新增分类必须同步这张表）', () => {
     const kinds: AcquisitionOutcomeKind[] = [
-      'new_revision', 'empty', 'failure', 'known_alias_only', 'duplicate', 'protocol', 'source_exhausted',
+      'new_revision', 'no_acquisition', 'empty', 'failure', 'known_alias_only', 'duplicate', 'protocol',
+      'source_exhausted',
     ];
     expect(Object.keys(NO_REVISION_BUDGET_SEMANTICS).sort()).toEqual([...kinds].sort());
   });
@@ -124,6 +125,24 @@ describe('状态与预算常量', () => {
     const afterDuplicate = accumulateStreaks(afterFailure, { kind: 'duplicate' });
     expect(afterDuplicate).toEqual({ evidence: 2, duplicate: 1, protocol: 0, source: 0 });
     expect(accumulateStreaks(afterDuplicate, { kind: 'new_revision' })).toEqual(EMPTY_NO_REVISION_STREAKS);
+  });
+
+  // P2-4：no_acquisition（本轮根本没有发起过取证）既不是"成功"也不属于任何失败桶，
+  // 不能再用 `undefined ?? empty` 把它和 empty/new_revision 三个不同事实压成一处。
+  it('no_acquisition 不计入任何 streak 桶，也不重置已经累积的其它桶', () => {
+    const afterDuplicate = accumulateStreaks(EMPTY_NO_REVISION_STREAKS, { kind: 'duplicate' });
+    const afterNoAcquisition = accumulateStreaks(afterDuplicate, { kind: 'no_acquisition' });
+    expect(afterNoAcquisition).toEqual(afterDuplicate);
+  });
+
+  it('no_acquisition 没有归属桶，classifyNoRevision 永远判 recover，不会自行耗尽收口', () => {
+    let state = snapshot();
+    for (let i = 0; i < 20; i += 1) {
+      const decision = classifyNoRevision({ kind: 'no_acquisition' }, state);
+      expect(decision.type).toBe('recover');
+      expect(decision.streaks).toEqual(EMPTY_NO_REVISION_STREAKS);
+      state = { ...state, streaks: decision.streaks };
+    }
   });
 });
 

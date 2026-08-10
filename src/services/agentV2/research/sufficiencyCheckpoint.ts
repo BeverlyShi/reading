@@ -74,7 +74,14 @@ export type SufficiencyGateSkipReason =
   /** 有 revision，但按分层规则选不出任何语义候选（coverage 只有骨架时的常态） */
   | 'no_semantic_candidates'
   /** 本 revision 的全部确定性批次都已判过（幂等命中，不重复问） */
-  | 'all_batches_assessed';
+  | 'all_batches_assessed'
+  /**
+   * P2-4：judge() 本身已经重试过一次仍协议校验失败（区别于以上结构性/前置条件不满足的
+   * 跳过原因，这条是「真的问了但输出不合法」）。复用 sufficiency_gate_skipped 这条既有
+   * Trace 通道记录，不新开一个 kind——验收据 attempt/validationError 区分「预算耗尽」与
+   * 「协议修复耗尽」（见 loopDriver.ts assessEvidence 的 ProtocolValidationError 分支）。
+   */
+  | 'protocol_validation_failed';
 
 export interface SufficiencyCheckpoint {
   /** 本次判定绑定的 Evidence Revision（= Gate operation 幂等键的一半，另一半是契约哈希） */

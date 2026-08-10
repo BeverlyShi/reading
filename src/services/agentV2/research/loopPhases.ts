@@ -244,14 +244,17 @@ export function acquisitionTurnCountOf(transcript: TranscriptEntry[]): number {
 /**
  * 某一轮取证是否落在「无新 revision」的失败边上，是哪一种（§3.10 的 no_revision 相位）。
  * 只服务 Trace：路由用的 streak 由 deriveNoRevisionStreaks 给出，两者共用同一个归类函数，
- * 不另立第二套判定。非取证轮（种子/收口/无记录）与产出了新 revision 的轮次都返回 undefined。
+ * 不另立第二套判定。产出了新 revision 的轮次、以及本轮根本没有发起过取证（`no_acquisition`，
+ * P2-4）都不是「失败」意义上的事件，一律返回 undefined，不让这条纯观测的 Trace 边被噪声轮次
+ * 触发。
  */
 export function noRevisionOutcomeOf(
   transcript: TranscriptEntry[],
   turnIndex: number,
   newCitableCountsByTurn: ReadonlyMap<number, number> = new Map(),
 ): AcquisitionOutcomeKind | undefined {
-  return noRevisionAcquisitionOutcomeOf(transcript, turnIndex, newCitableCountsByTurn)?.kind;
+  const outcome = noRevisionAcquisitionOutcomeOf(transcript, turnIndex, newCitableCountsByTurn);
+  return outcome && outcome.kind !== 'no_acquisition' ? outcome.kind : undefined;
 }
 
 /**
@@ -261,16 +264,24 @@ export function noRevisionOutcomeOf(
  * 调用的旧 transcript）时按同一函数从 (tool, input) 现算 actionKey、gapId 取 input.gapId。
  *
  * 这是 Policy 侧 AcquisitionOutcome.gapId/actionKey 的唯一写入方（此前只有形状、无来源）。
+ *
+ * P2-4：返回值现在是**唯二**语义清晰的判别联合——`undefined` 只表示「该轮产出了
+ * new_revision」（一次成功，不是失败边，调用方理应已经在更早的 assess_first 分支处理过它）；
+ * 「该轮根本没有发起过取证」（turnIndex 越界、交接轮、崩溃缝）显式返回 `{kind:'no_acquisition'}`
+ * ——不再和「发起了但零结果」的 `empty` 共用同一个 undefined，调用方也不必再用
+ * `?? {kind:'empty'}` 去猜到底是哪一种（事故背景见
+ * docs/agent-v2-十题验收回答校验失败分析-20260810.md §P2-4）。
  */
 export function noRevisionAcquisitionOutcomeOf(
   transcript: TranscriptEntry[],
   turnIndex: number,
   newCitableCountsByTurn: ReadonlyMap<number, number> = new Map(),
 ): AcquisitionOutcome | undefined {
-  if (turnIndex < 0) return undefined;
+  if (turnIndex < 0) return { kind: 'no_acquisition' };
   const progress = reduceResearchTurnProgress(transcript, new Map(newCitableCountsByTurn));
   const kind = acquisitionOutcomeKindOf(turnIndex, progress, resultsByTurn(transcript));
-  if (!kind || kind === 'new_revision') return undefined;
+  if (kind === 'new_revision') return undefined;
+  if (!kind) return { kind: 'no_acquisition' };
   const call = transcript
     .filter((entry): entry is AssistantEntry => entry.kind === 'assistant' && entry.turnIndex === turnIndex)
     .flatMap(entry => entry.toolCalls)
