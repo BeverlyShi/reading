@@ -7,8 +7,8 @@ import {
   createComposeServiceV2,
   type ComposeV2Input,
 } from '../composeServiceV2';
-import type { ResearchOutcome } from '../../protocol';
-import type { ChatResult } from '../../../llm/types';
+import { ProtocolValidationError, type ResearchOutcome } from '../../protocol';
+import type { ChatResult, LlmMessage } from '../../../llm/types';
 
 function chatResult(content: string): ChatResult {
   return { content, finishReason: 'stop', usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 } };
@@ -102,7 +102,10 @@ describe('buildComposePayloadV2', () => {
 describe('createComposeServiceV2', () => {
   it('合法输出解析为 AnswerRepairOutput 形状，coverage/limitations 取自 outcome', async () => {
     const service = createComposeServiceV2({
-      complete: async () => chatResult(JSON.stringify({ answerDraft: '终稿 [[cite:src_1]]' })),
+      complete: async () => chatResult(JSON.stringify({
+        answerDraft: '终稿 [[cite:src_1]]',
+        citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+      })),
     });
     const result = await service.compose(input(), new AbortController().signal);
     expect(result.answerDraft).toBe('终稿 [[cite:src_1]]');
@@ -132,6 +135,7 @@ describe('createComposeServiceV2', () => {
         answerDraft: '终稿 [[cite:src_1]]',
         coverage: 'partial',
         limitations: ['模型自己编的缺口'],
+        citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
       })),
     });
     const result = await service.compose(
@@ -148,7 +152,10 @@ describe('createComposeServiceV2', () => {
       complete: async (messages) => {
         calls.push(messages.length);
         if (calls.length === 1) return chatResult(JSON.stringify({ citationQuotes: [] }));
-        return chatResult(JSON.stringify({ answerDraft: 'a [[cite:src_1]]' }));
+        return chatResult(JSON.stringify({
+          answerDraft: 'a [[cite:src_1]]',
+          citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+        }));
       },
     });
     const result = await service.compose(input(), new AbortController().signal);
@@ -177,17 +184,36 @@ describe('createComposeServiceV2', () => {
     expect(result.citationQuotes).toEqual([{ alias: 'src_1', quote: '引文原文一' }]);
   });
 
-  it('citationQuotes 缺省不算格式错误，不触发重试（缺失由作答闸门判 quote_missing）', async () => {
-    let calls = 0;
+  // 收窄决策：citationQuotes 整体缺省视为空集参与一致性比对——正文有引用时不再放行给 Gate 判
+  // quote_missing（那会消耗后续方案里仅剩一次的修复额度），改为在 Compose 自身重试内拦下。
+  it('citationQuotes 整体缺省但正文有引用 → 视为空集触发一致性重试，第二次补全后成功', async () => {
+    const calls: LlmMessage[][] = [];
     const service = createComposeServiceV2({
-      complete: async () => {
-        calls += 1;
-        return chatResult(JSON.stringify({ answerDraft: '终稿 [[cite:src_1]]', coverage: 'complete' }));
+      complete: async messages => {
+        calls.push(messages);
+        if (calls.length === 1) {
+          return chatResult(JSON.stringify({ answerDraft: '终稿 [[cite:src_1]]', coverage: 'complete' }));
+        }
+        return chatResult(JSON.stringify({
+          answerDraft: '终稿 [[cite:src_1]]',
+          coverage: 'complete',
+          citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+        }));
       },
     });
     const result = await service.compose(input(), new AbortController().signal);
-    expect(calls).toBe(1);
-    expect(result.citationQuotes).toBeUndefined();
+    expect(calls).toHaveLength(2);
+    const retryMessage = calls[1][calls[1].length - 1];
+    expect(retryMessage.content).toContain('正文引用了 src_1 但 citationQuotes 缺少该条');
+    expect(result.citationQuotes).toEqual([{ alias: 'src_1', quote: '引文原文一' }]);
+  });
+
+  it('citationQuotes 两次均缺省而正文有引用 → 抛 ProtocolValidationError', async () => {
+    const service = createComposeServiceV2({
+      complete: async () => chatResult(JSON.stringify({ answerDraft: '终稿 [[cite:src_1]]' })),
+    });
+    await expect(service.compose(input(), new AbortController().signal))
+      .rejects.toBeInstanceOf(ProtocolValidationError);
   });
 
   it('citationQuotes 形状非法（条目缺 quote）→ 走格式重试', async () => {
@@ -233,45 +259,131 @@ describe('createComposeServiceV2', () => {
     expect(systemPrompt).toContain('一字不差');
   });
 
-  it('系统提示词禁止把分别真实的材料拼成无支持结论，也禁止用缺席证据生成缺失内容', async () => {
+  // P0-2：整体替换为经测评确认的新提示词——禁止虚构引用、逐字核对、不引用大纲是新版三条核心约束。
+  it('系统提示词包含新版核心约束：禁止虚构引用、逐字核对、不要引用大纲', async () => {
     let systemPrompt = '';
     const service = createComposeServiceV2({
       complete: async messages => {
         systemPrompt = messages.find(m => m.role === 'system')?.content ?? '';
         return chatResult(JSON.stringify({
           answerDraft: '限定范围内的回答 [[cite:src_1]]',
-          coverage: 'partial',
-          limitations: ['材料未覆盖目标内容'],
           citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
         }));
       },
     });
     await service.compose(input(), new AbortController().signal);
-    expect(systemPrompt).toContain('组合结论自动成立');
-    expect(systemPrompt).toContain('不得自行补出它们之间的关系');
-    expect(systemPrompt).toContain('未提供/未提及/未发现');
-    expect(systemPrompt).toContain('不得据此生成、猜测或还原缺失的列表/内容');
-    expect(systemPrompt).toContain('局部未发现扩大成全局不存在');
+    expect(systemPrompt).toContain('禁止虚构引用');
+    expect(systemPrompt).toContain('不得编造引文');
+    expect(systemPrompt).toContain('不要引用大纲');
+    expect(systemPrompt).toContain('系统会逐字核对');
+    expect(systemPrompt).toContain('一字不差');
   });
 
-  // WP-12（§3.11）：Compose Prompt 必须删掉「是否继续搜索」「checklist 状态更新」
-  // 「verdict/coverage 决策」三类措辞，输出契约收窄为 answerDraft + citationQuotes。
-  it('系统提示词不再要求模型判定 coverage，输出契约只剩 answerDraft + citationQuotes', async () => {
+  // WP-12（§3.11）：输出契约收窄为 answerDraft + citationQuotes，不再要求模型判定 coverage。
+  it('系统提示词输出契约只剩 answerDraft + citationQuotes，不含 coverage 判定要求', async () => {
     let systemPrompt = '';
     const service = createComposeServiceV2({
       complete: async messages => {
         systemPrompt = messages.find(m => m.role === 'system')?.content ?? '';
-        return chatResult(JSON.stringify({ answerDraft: '终稿 [[cite:src_1]]' }));
+        return chatResult(JSON.stringify({
+          answerDraft: '终稿 [[cite:src_1]]',
+          citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+        }));
       },
     });
     await service.compose(input(), new AbortController().signal);
-    expect(systemPrompt).toContain('你不负责判定');
-    expect(systemPrompt).toContain('由系统附加');
-    expect(systemPrompt).not.toContain('coverage 判定');
-    expect(systemPrompt).not.toContain('由你独立判断');
+    expect(systemPrompt).toContain('"answerDraft"');
+    expect(systemPrompt).toContain('"citationQuotes"');
+    expect(systemPrompt).not.toContain('"coverage"');
     expect(systemPrompt).not.toContain('继续搜索');
     expect(systemPrompt).not.toContain('checklist');
-    expect(systemPrompt).not.toContain('"coverage": "complete" | "partial"');
+  });
+
+  // ── P0-2：返回前跨字段一致性校验（正文 alias 集合 vs citationQuotes alias 集合） ──────
+  it('正文零引用但 citationQuotes 非空 → 首次被拒，retry message 说明原因，第二次合法输出成功', async () => {
+    const calls: LlmMessage[][] = [];
+    const service = createComposeServiceV2({
+      complete: async messages => {
+        calls.push(messages);
+        if (calls.length === 1) {
+          return chatResult(JSON.stringify({
+            answerDraft: '终稿正文，完全没有引用标记',
+            citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+          }));
+        }
+        return chatResult(JSON.stringify({
+          answerDraft: '终稿 [[cite:src_1]]',
+          citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+        }));
+      },
+    });
+    const result = await service.compose(input(), new AbortController().signal);
+    expect(calls).toHaveLength(2);
+    const retryMessage = calls[1][calls[1].length - 1];
+    expect(retryMessage.content).toContain('没有任何引用标记');
+    expect(result.answerDraft).toBe('终稿 [[cite:src_1]]');
+  });
+
+  it('正文引用的 alias 多于 citationQuotes（正文多）→ retry message 指出具体 alias，第二次成功', async () => {
+    const calls: LlmMessage[][] = [];
+    const service = createComposeServiceV2({
+      complete: async messages => {
+        calls.push(messages);
+        if (calls.length === 1) {
+          return chatResult(JSON.stringify({
+            answerDraft: '终稿 [[cite:src_1]] 另一句 [[cite:src_2]]',
+            citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+          }));
+        }
+        return chatResult(JSON.stringify({
+          answerDraft: '终稿 [[cite:src_1]]',
+          citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+        }));
+      },
+    });
+    const result = await service.compose(input(), new AbortController().signal);
+    expect(calls).toHaveLength(2);
+    const retryMessage = calls[1][calls[1].length - 1];
+    expect(retryMessage.content).toContain('正文引用了 src_2 但 citationQuotes 缺少该条');
+    expect(result.answerDraft).toBe('终稿 [[cite:src_1]]');
+  });
+
+  it('citationQuotes 的 alias 多于正文引用（清单多）→ retry message 指出具体 alias，第二次成功', async () => {
+    const calls: LlmMessage[][] = [];
+    const service = createComposeServiceV2({
+      complete: async messages => {
+        calls.push(messages);
+        if (calls.length === 1) {
+          return chatResult(JSON.stringify({
+            answerDraft: '终稿 [[cite:src_1]]',
+            citationQuotes: [
+              { alias: 'src_1', quote: '引文原文一' },
+              { alias: 'src_2', quote: 'quote two' },
+            ],
+          }));
+        }
+        return chatResult(JSON.stringify({
+          answerDraft: '终稿 [[cite:src_1]]',
+          citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+        }));
+      },
+    });
+    const result = await service.compose(input(), new AbortController().signal);
+    expect(calls).toHaveLength(2);
+    const retryMessage = calls[1][calls[1].length - 1];
+    expect(retryMessage.content).toContain('citationQuotes 有 src_2 但正文没有任何 [[cite:src_2]]');
+    expect(result.answerDraft).toBe('终稿 [[cite:src_1]]');
+  });
+
+  it('两次输出都存在 alias 不一致 → 抛 ProtocolValidationError', async () => {
+    const service = createComposeServiceV2({
+      complete: async () => chatResult(JSON.stringify({
+        answerDraft: '终稿 [[cite:src_1]]',
+        citationQuotes: [{ alias: 'src_2', quote: 'quote two' }],
+      })),
+    });
+    await expect(service.compose(input(), new AbortController().signal))
+      .rejects.toBeInstanceOf(ProtocolValidationError);
   });
 });
 

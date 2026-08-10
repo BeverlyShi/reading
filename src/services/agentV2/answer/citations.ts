@@ -20,9 +20,13 @@ import { CITATION_ALIAS_PREFIX } from './limits';
 /**
  * BEV-378 P0：解析 compose / repair 输出里的 citationQuotes（两处形状完全相同，收成一份）。
  *
- * 缺省与空数组都返回 undefined 而非报错——「没给引文依据」不是格式错误，是内容问题，
- * 交给作答闸门判 quote_missing 并连同其它 issue 一起回喂 repair；在解析层抛错只会触发
- * 一次无意义的 JSON 格式重试（模型 JSON 本身是合法的，重试大概率原样再来一遍）。
+ * 缺省与空数组都返回 undefined 而非报错——「没给引文依据」本身不是 JSON 形状错误，在这层
+ * 解析器里抛错只会触发一次无意义的格式重试（模型 JSON 本身是合法的，重试大概率原样再来一遍）。
+ * 调用方是否把「缺省」当作可放行还留给各自决定：repairServiceV2 仍原样交给作答闸门判
+ * quote_missing；composeServiceV2 在 parseComposeOutput 里另加了一层跨字段一致性校验
+ * （assertCitationConsistency）——正文有引用标记时 citationQuotes 缺省会被视为空集直接判
+ * 不一致触发重试，不再放行到 Gate（quote_missing 会消耗后续方案里仅剩一次的修复额度，在
+ * Compose 自身重试内拦下更便宜）。
  */
 export function parseCitationQuotes(parser: Parser, raw: unknown, field: string): CitationQuote[] | undefined {
   if (raw === undefined || raw === null) return undefined;
