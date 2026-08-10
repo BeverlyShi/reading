@@ -1,4 +1,30 @@
 import { describe, expect, it, vi } from 'vitest';
+
+// P2-5：defaultCompletion（createSufficiencyGateService 未注入 complete 时的生产路径）经
+// chatComplete('evidenceSufficiencyJudge', …) 调用——mock 掉 llmClient 而不是整个 Gate 服务，
+// 才能验证「Gate 的生产配置确实开了 thinking」而不是只验证 judge() 自身的解析逻辑
+// （手法同 answerPipelineV2.test.ts 对 answerComposer 的验证）。
+const llmHolder = vi.hoisted(() => ({
+  calls: [] as Array<{ task: string; opts: Record<string, unknown> }>,
+  nextContent: '' as string,
+  nextReasoningContent: undefined as string | undefined,
+}));
+
+vi.mock('../../llm/llmClient', async (orig) => {
+  const actual = await orig<typeof import('../../llm/llmClient')>();
+  return {
+    ...actual,
+    chatComplete: async (task: string, _messages: unknown, opts: Record<string, unknown>) => {
+      llmHolder.calls.push({ task, opts });
+      return {
+        content: llmHolder.nextContent,
+        reasoningContent: llmHolder.nextReasoningContent,
+        finishReason: 'stop' as const,
+      };
+    },
+  };
+});
+
 import {
   EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT,
   createSufficiencyGateService,
@@ -471,6 +497,54 @@ describe('Evidence Sufficiency Gate', () => {
         { id: 'd1', label: '维度一', necessity: 'required', status: 'supported', supportingAliases: ['src_1', 'src_3'] },
         { id: 'd2', label: '维度二', necessity: 'required', status: 'supported', supportingAliases: ['src_2', 'src_4'] },
       ],
+    });
+  });
+
+  // ── P2-6 item 8：deepseek-v4-flash Gate 调用确认 thinking=true，最终输出仍为纯 JSON ──
+  describe('P2-5：defaultCompletion（生产路径）开启 thinking', () => {
+    it('createSufficiencyGateService() 未注入 complete 时，调用 evidenceSufficiencyJudge 且 thinking=true/maxTokens 提到 4000', async () => {
+      llmHolder.calls.length = 0;
+      llmHolder.nextContent = JSON.stringify(sufficient);
+      llmHolder.nextReasoningContent = undefined;
+      const service = createSufficiencyGateService();
+      const result = await service.judge(s03, new AbortController().signal);
+      expect(result).toEqual(sufficient);
+      expect(llmHolder.calls).toHaveLength(1);
+      expect(llmHolder.calls[0].task).toBe('evidenceSufficiencyJudge');
+      expect(llmHolder.calls[0].opts).toMatchObject({
+        thinking: true,
+        responseFormat: 'json',
+        temperature: 0,
+        maxTokens: 4000,
+      });
+    });
+  });
+
+  // ── P2-6 item 9：thinking 输出较长时不得污染 Gate JSON、transcript 或最终答案 ──
+  describe('P2-5：thinking 的 reasoning 内容不进入业务结果', () => {
+    it('ChatResult 携带较长 reasoningContent 时，解析结果只取 content 里的 JSON，不含任何思考文本', async () => {
+      const longReasoning = '思考过程：'.repeat(500) + '（这段文本绝不能出现在 verdict/decisionReason/analysis 里）';
+      const complete = vi.fn<SufficiencyGateCompletion>(async () => ({
+        content: JSON.stringify(sufficient),
+        reasoningContent: longReasoning,
+        finishReason: 'stop',
+      }));
+      const service = createSufficiencyGateService(complete);
+      const result = await service.judge(s03, new AbortController().signal);
+      expect(result).toEqual(sufficient);
+      const serialized = JSON.stringify(result);
+      expect(serialized).not.toContain('思考过程');
+      expect(serialized).not.toContain(longReasoning);
+    });
+
+    it('生产 defaultCompletion 路径同样只读 content：reasoningContent 不影响、不污染解析结果', async () => {
+      llmHolder.calls.length = 0;
+      llmHolder.nextContent = JSON.stringify(sufficient);
+      llmHolder.nextReasoningContent = '思考过程：'.repeat(500);
+      const service = createSufficiencyGateService();
+      const result = await service.judge(s03, new AbortController().signal);
+      expect(result).toEqual(sufficient);
+      expect(JSON.stringify(result)).not.toContain('思考过程');
     });
   });
 });

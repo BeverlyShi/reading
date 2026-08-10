@@ -462,6 +462,11 @@ describe('run · 单跳快速路径', () => {
       queryLanguage: 'en',
     });
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
+    // P2-6 item 2：initial_bootstrap 首搜命中即判足——判官只被问了一次，没有走
+    // repairAssessment 的原地修正通道，证明这条首搜没有消耗协议修复额度
+    // （旧 Action Resolver 曾经消费的"全会话唯一换向额度"随该模块一并删除）。
+    expect(judge).toHaveBeenCalledTimes(1);
+    expect(traceSpies.traceV2SufficiencyGateSkipped).not.toHaveBeenCalled();
   });
 
   // [阶段 6 删除]「旧通道（Gate 未装配）不合成首搜…」：不再有「Gate 未装配就走旧通道」的分支：首搜合成只取决于冻结契约能否给出 query/gapId。
@@ -1078,6 +1083,15 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
     const budget = await registryStore.deriveBudgetState(SESSION_ID);
     expect(budget.spentSearchCalls).toBe(2);
     expect(budget.limits.searchCalls - budget.spentSearchCalls).toBe(10);
+    // P2-6 item 5：每次协议校验失败都必须留痕（reason='protocol_validation_failed'），而不是
+    // 悄悄吞掉直接收口；第一次协议失败发生时预算和协议修复额度都还没耗尽（attempt=0），
+    // 之后仍原地修正了 2 次才真正收口，不是"一次失败就 partial"。
+    expect(traceSpies.traceV2SufficiencyGateSkipped).toHaveBeenCalledTimes(3);
+    expect(traceSpies.traceV2SufficiencyGateSkipped).toHaveBeenNthCalledWith(1, SESSION_ID, expect.objectContaining({
+      reason: 'protocol_validation_failed',
+      attempt: 0,
+      remainingBudget: expect.objectContaining({ searchCalls: 10 }),
+    }));
   });
 
   it('Gate 调用失败时 fail-safe：不回旧 Researcher，按现有降级收 partial', async () => {

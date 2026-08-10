@@ -317,12 +317,27 @@ export function parseSufficiencyGateResult(
   return { ...semantic.semantic, nextQueries: routing.nextQueries };
 }
 
+/**
+ * P2-5：Gate 承担多摘录综合、合理推断、checklist 对齐、缺口识别与下一条 query 改写，是
+ * Agent V2 语义密度最高的判断环节，开 thinking 有利于稳定遵守 query 约束（方案见
+ * docs/agent-v2-十题验收回答校验失败分析-20260810.md §P2-5）。DeepSeek 适配器把 thinking
+ * 的推理内容放在响应的独立字段 `message.reasoning_content`（providers/deepseek.ts
+ * parseResponse），业务只读 `message.content`——正文与思考文本走不同通道，不会混进
+ * 交给 parseJsonLoose 的 JSON 正文，也不会污染 decisionReason/analysis/transcript/最终答案。
+ *
+ * maxTokens 从 2000 提到 4000：deepseek-v4-flash 这里的 `thinking:{type:'enabled'}` 是统一
+ * 模型的思考开关（非独立的 deepseek-reasoner 模型），本仓库拿不到该档位「推理 token 是否单独
+ * 计费、是否计入 max_tokens」的服务商文档确认；`ChatOptions.maxTokens` 只有一个旋钮，没有
+ * 区分「推理预算」与「正文预算」的参数。按最坏假设——推理 token 计入同一个 max_tokens 预算，
+ * 2000 tokens 在思考文本较长时会把 JSON 正文挤到被截断（finishReason='length'）——保守上调
+ * 到 4000，宁可多留余量也不放宽 JSON 校验或关闭 thinking。
+ */
 function defaultCompletion(messages: LlmMessage[], signal: AbortSignal): Promise<ChatResult> {
   return withLlmTrace('证据充分性判定', messages, () => chatComplete('evidenceSufficiencyJudge', messages, {
-    thinking: false,
+    thinking: true,
     responseFormat: 'json',
     temperature: 0,
-    maxTokens: 2000,
+    maxTokens: 4000,
     signal,
   }));
 }

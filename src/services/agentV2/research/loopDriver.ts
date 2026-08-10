@@ -934,6 +934,11 @@ async function assessEvidence(
           ...result,
           action,
           attempt,
+          // P2-5：Gate 的 evidenceSufficiencyJudge 调用固定开启 thinking（见
+          // sufficiencyGate.ts defaultCompletion）；直接标注配置值，而不是从
+          // deps.sufficiencyGate.judge() 的返回值（只有解析后的 SufficiencyGateResult，
+          // 不带 ChatResult 元信息）反推。
+          thinking: true,
         });
         return { kind: 'judged', checkpoint, result };
       },

@@ -91,6 +91,13 @@ export interface SufficiencyGateTraceInfo {
    * "协议修复耗尽"，不必再去反查 operation 表数 attempt。
    */
   attempt?: number;
+  /**
+   * P2-5：本次判定调用 evidenceSufficiencyJudge 时是否开启了 thinking。生产路径固定为
+   * `true`（见 sufficiencyGate.ts defaultCompletion），由调用点直接标注配置值（不是从
+   * ChatResult 反推），供离线比较开启前后的假阴性率、重复 query 率与延迟；不影响未传
+   * 该字段的历史 NDJSON（可选字段）。
+   */
+  thinking?: boolean;
 }
 
 let traceCorrelation: TraceCorrelation | null = null;
