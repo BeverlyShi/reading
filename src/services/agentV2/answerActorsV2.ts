@@ -440,7 +440,6 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
       const outcome = await loadOutcome(task, input.probeAttempt);
       const composed = await loadComposedIfAny(task, input.probeAttempt);
       const repaired = await loadRepairedIfAny(task, input.repairCount);
-      const submission = submissionFrom(outcome, composed, repaired);
       const gate = await completed(
         services,
         operationId(task.taskId, 'answer_gate', input.repairCount),
@@ -449,6 +448,10 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
       if (gate.verdict !== 'pass') {
         throw new Error(`answerActorsV2: finalize requires a passing gate verdict, got ${gate.verdict}`);
       }
+      // P0-3：Gate 判 pass 时若发生过代码自动修正（quote_orphan 过滤/coverage 归一化），
+      // pass 判定实际依据的是 gate.fixedSubmission，不是这里重新拼出来的原始 submission——
+      // 用回原始 submission 会让落库/终稿又带上已被过滤掉的引文（如多余的 quote_orphan 条目）。
+      const submission = gate.fixedSubmission ?? submissionFrom(outcome, composed, repaired);
 
       const evidenceByCandidateRef = new Map<string, EvidenceV2Record>();
       for (const citation of gate.promotion.citations) {

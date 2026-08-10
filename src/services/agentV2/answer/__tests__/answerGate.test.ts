@@ -408,6 +408,145 @@ describe('answerGate — repairCount ≥ 2 的特殊出口', () => {
   });
 });
 
+describe('answerGate — P0-3 Gate 内代码自动修正（零 LLM）', () => {
+  it('正文只引用 src_1，citationQuotes 多给了 src_2 → 过滤后 pass，晋升只剩 src_1', async () => {
+    const candidates = [bookCandidate(1), bookCandidate(2)];
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate({
+      session: makeSession(),
+      submission: {
+        coverage: 'complete',
+        answerDraft: '这是回答 [[cite:src_1]]。',
+        citationQuotes: [
+          { alias: 'src_1', quote: candidates[0].snippet },
+          { alias: 'src_2', quote: candidates[1].snippet },
+        ],
+      },
+      repairCount: 0,
+    }, deps);
+
+    expect(outcome.verdict).toBe('pass');
+    if (outcome.verdict !== 'pass') return;
+    expect(outcome.promotion.citations).toHaveLength(1);
+    expect(outcome.promotion.citations[0].alias).toBe('src_1');
+    expect(outcome.autoFixes).toEqual(['quote_orphan_filtered']);
+    expect(outcome.fixedSubmission?.citationQuotes).toEqual([
+      { alias: 'src_1', quote: candidates[0].snippet },
+    ]);
+  });
+
+  it('正文零引用但 citationQuotes 非空 → 过滤后仍是 no_citations，不被本层吞掉', async () => {
+    const candidates = [bookCandidate(1)];
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate({
+      session: makeSession(),
+      submission: {
+        coverage: 'complete',
+        answerDraft: '这是回答，没有引用。',
+        citationQuotes: [{ alias: 'src_1', quote: candidates[0].snippet }],
+      },
+      repairCount: 0,
+    }, deps);
+
+    expect(outcome.verdict).toBe('mechanical_fail');
+    if (outcome.verdict !== 'mechanical_fail') return;
+    expect(outcome.issues.some(i => i.code === 'no_citations')).toBe(true);
+    expect(outcome.issues.some(i => i.code === 'quote_orphan')).toBe(false);
+  });
+
+  it('quote_orphan 与其他 quote 问题码混在一起 → 不自动修正，仍整体 mechanical_fail', async () => {
+    const candidates = [bookCandidate(1), bookCandidate(2)];
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate({
+      session: makeSession(),
+      submission: {
+        coverage: 'complete',
+        // 正文只引用 src_1，但 src_1 的引文太短（quote_too_short），src_2 的引文是多余的（quote_orphan）
+        answerDraft: '这是回答 [[cite:src_1]]。',
+        citationQuotes: [
+          { alias: 'src_1', quote: '太短' },
+          { alias: 'src_2', quote: candidates[1].snippet },
+        ],
+      },
+      repairCount: 0,
+    }, deps);
+
+    expect(outcome.verdict).toBe('mechanical_fail');
+    if (outcome.verdict !== 'mechanical_fail') return;
+    expect(outcome.issues.some(i => i.code === 'quote_too_short')).toBe(true);
+  });
+
+  it('complete 且 limitations 非空 → 归一化为 partial，Gate 通过，不触发修复', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1]]。', limitations: ['不该有'] },
+    }), deps);
+
+    expect(outcome.verdict).toBe('pass');
+    if (outcome.verdict !== 'pass') return;
+    expect(outcome.fixedSubmission?.coverage).toBe('partial');
+    expect(outcome.fixedSubmission?.limitations).toEqual(['不该有']);
+    expect(outcome.autoFixes).toEqual(['coverage_downgraded_to_partial']);
+  });
+
+  it('过滤/归一化叠加发生时仍能正确通过：complete+limitations 且 citationQuotes 带多余条目', async () => {
+    const candidates = [bookCandidate(1), bookCandidate(2)];
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate({
+      session: makeSession(),
+      submission: {
+        coverage: 'complete',
+        answerDraft: '这是回答 [[cite:src_1]]。',
+        limitations: ['有个缺口'],
+        citationQuotes: [
+          { alias: 'src_1', quote: candidates[0].snippet },
+          { alias: 'src_2', quote: candidates[1].snippet },
+        ],
+      },
+      repairCount: 0,
+    }, deps);
+
+    expect(outcome.verdict).toBe('pass');
+    if (outcome.verdict !== 'pass') return;
+    expect(outcome.autoFixes).toEqual(
+      expect.arrayContaining(['coverage_downgraded_to_partial', 'quote_orphan_filtered']),
+    );
+    expect(outcome.fixedSubmission?.coverage).toBe('partial');
+    expect(outcome.fixedSubmission?.citationQuotes).toEqual([
+      { alias: 'src_1', quote: candidates[0].snippet },
+    ]);
+  });
+
+  it('未发生任何自动修正时不带 fixedSubmission/autoFixes', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput(), deps);
+    expect(outcome.verdict).toBe('pass');
+    if (outcome.verdict !== 'pass') return;
+    expect(outcome.fixedSubmission).toBeUndefined();
+    expect(outcome.autoFixes).toBeUndefined();
+  });
+
+  it('过滤/归一化后其余机械校验（逐字验真、web_required）仍正常执行', async () => {
+    const candidates = [webCandidate(1), bookCandidate(2)];
+    const deps = makeDeps(candidates);
+    // 正文只引用网页别名 src_1，citationQuotes 多给了未被引用的 src_2（orphan）；
+    // web_required 约束仍需靠过滤后真实晋升出的 citations 判断，不能被短路掉。
+    const outcome = await runAnswerGate({
+      session: makeSession({ sourceConstraint: { mode: 'web_required' } }),
+      submission: {
+        coverage: 'complete',
+        answerDraft: '这是回答 [[cite:src_1]]。',
+        citationQuotes: [
+          { alias: 'src_1', quote: candidates[0].snippet },
+          { alias: 'src_2', quote: candidates[1].snippet },
+        ],
+      },
+      repairCount: 0,
+    }, deps);
+    expect(outcome.verdict).toBe('pass');
+  });
+});
+
 describe('BEV-368 端到端事故 fixture：单括号 [cite:src_1] 两处，归一化后一轮过闸', () => {
   it('normalizeCitationMarkers（submissionFrom 的实际归一步骤）处理后，runAnswerGate 一轮通过，不再判 mechanical_fail', async () => {
     const deps = makeDeps([bookCandidate(1)]);

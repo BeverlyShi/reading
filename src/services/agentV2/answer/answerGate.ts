@@ -23,6 +23,7 @@ import {
   type CitationValidationIssue,
   type PromotionOutcome,
 } from '../research/citationPromotion';
+import { filterCitationQuotesToDraft } from './citations';
 
 export type MechanicalIssueCode =
   | 'invalid_session_state'
@@ -35,20 +36,46 @@ export interface MechanicalIssue {
   message: string;
 }
 
+export interface AnswerGateSubmission {
+  coverage: 'complete' | 'partial';
+  answerDraft: string;
+  limitations?: string[];
+  /** BEV-378 P0：随草稿一并提交的逐字引文依据，交给晋升链验真 */
+  citationQuotes?: CitationQuote[];
+}
+
 export interface AnswerGateInput {
   session: ResearchSessionV2;
-  submission: {
-    coverage: 'complete' | 'partial';
-    answerDraft: string;
-    limitations?: string[];
-    /** BEV-378 P0：随草稿一并提交的逐字引文依据，交给晋升链验真 */
-    citationQuotes?: CitationQuote[];
-  };
+  submission: AnswerGateSubmission;
   repairCount: number;
 }
 
+/**
+ * P0-3：Gate 内代码自动修正（零 LLM）留下的最小痕迹——不新增 trace schema，只在既有
+ * AnswerGateOutcome.pass 分支挂两个可选字段，traceV2AnswerGate 原样把整个 outcome
+ * 落 trace，autoFixes 因此自动可见，不需要另开一条 sink。
+ */
+export type AnswerGateAutoFix =
+  /** citationQuotes 里多出的未引条目（quote_orphan）被直接过滤，未触发 LLM Repair */
+  | 'quote_orphan_filtered'
+  /** coverage='complete' 但 limitations 非空 → 代码降为 partial（limitations 原样保留） */
+  | 'coverage_downgraded_to_partial'
+  /** coverage='partial' 却缺 limitations（理论上不应出现，见 normalizeCoverageLimitations 头注释）→ 代码兜底补一条 */
+  | 'partial_limitations_backfilled';
+
 export type AnswerGateOutcome =
-  | { verdict: 'pass'; promotion: PromotionOutcome }
+  | {
+    verdict: 'pass';
+    promotion: PromotionOutcome;
+    /**
+     * 仅当发生过至少一次代码自动修正时才带上：pass 判定实际依据的是这份修正后的
+     * submission，而非调用方传入的原始 submission。answerActorsV2.ts finalizeAnswer
+     * 落库/渲染终稿必须改用它，否则会用回未过滤的引文清单（见本文件头注释与
+     * validateAnswer 落点）。
+     */
+    fixedSubmission?: AnswerGateSubmission;
+    autoFixes?: AnswerGateAutoFix[];
+  }
   | { verdict: 'mechanical_fail'; issues: MechanicalIssue[] }
   /** repairCount ≥ 1 再次机械失败，但会话里已有可摘 Evidence（含本次晋升的） → 转兜底摘要 */
   | { verdict: 'fallback'; reason: string }
@@ -102,9 +129,10 @@ async function sourceTypesOf(
  * 机械层：只剩 session 状态这一条结构性规则。不含引用相关规则（见 runAnswerGate）。
  *
  * P0-1：coverage=partial 必须非空 limitations / coverage=complete 不得带 limitations 这两条
- * 互斥规则已删除——coverage/limitations 是否自洽完全交给 compose 依据终稿与证据自判
- * （composeServiceV2.ts 规则 5），不再由 Gate 机械否决。invalid_session_state（会话已是
- * 终态，如恢复重放场景）仍是唯一必须短路的结构性问题。
+ * 互斥规则已删除——不再由 Gate 机械否决（不再判 mechanical_fail、不再消耗 repair 额度）。
+ * P0-3：但两者仍需自洽，改为 Gate 内代码静默归一化（见 normalizeCoverageLimitations），
+ * 而不是放任不一致的组合原样发布给用户。invalid_session_state（会话已是终态，如恢复重放
+ * 场景）仍是唯一必须短路的结构性问题。
  */
 function structuralIssues(input: AnswerGateInput): MechanicalIssue[] {
   const issues: MechanicalIssue[] = [];
@@ -120,6 +148,38 @@ function structuralIssues(input: AnswerGateInput): MechanicalIssue[] {
   return issues;
 }
 
+/**
+ * P0-3：coverage='partial' 却拿不到任何内容性缺口时的兜底说明。理论上不应触达——
+ * compose 侧 applyOutcomeDecision（composeServiceV2.ts）与 repair 侧 parseRepairOutput
+ * （repairServiceV2.ts，parse 时即 fail closed）两条进 Gate 的路径都已保证 partial 必带
+ * 非空 limitations——这里只是防御性兜底，防止未来新增的第三条路径悄悄破了这条不变量。
+ */
+const PARTIAL_LIMITATIONS_FALLBACK = '研究阶段收集到的证据只覆盖了问题的一部分，未覆盖的方面无法据现有材料回答';
+
+/**
+ * P0-3：coverage/limitations 互斥归一化（零 LLM，纯代码）。
+ * - complete 且 limitations 非空 → 降为 partial（limitations 保留，语义仍自洽）；
+ * - partial 却缺 limitations → 补一条通用说明（见 PARTIAL_LIMITATIONS_FALLBACK 头注释）。
+ * 不修改 answerDraft/citationQuotes，返回值与入参不同引用时才真的发生过归一化。
+ */
+function normalizeCoverageLimitations(
+  submission: AnswerGateSubmission,
+): { submission: AnswerGateSubmission; autoFix?: AnswerGateAutoFix } {
+  if (submission.coverage === 'complete' && submission.limitations && submission.limitations.length > 0) {
+    return {
+      submission: { ...submission, coverage: 'partial' },
+      autoFix: 'coverage_downgraded_to_partial',
+    };
+  }
+  if (submission.coverage === 'partial' && (!submission.limitations || submission.limitations.length === 0)) {
+    return {
+      submission: { ...submission, limitations: [PARTIAL_LIMITATIONS_FALLBACK] },
+      autoFix: 'partial_limitations_backfilled',
+    };
+  }
+  return { submission };
+}
+
 export interface RunAnswerGateOptions {
   /**
    * 强制以 dryRun 跑引用晋升：判定逻辑与 verdict 完全不变，只跳过 Evidence 落库。
@@ -131,13 +191,36 @@ export interface RunAnswerGateOptions {
   forceDryRun?: boolean;
 }
 
+/**
+ * P0-3：晋升失败但全部 issue 都是 quote_orphan（citationQuotes 里给了正文没引用的别名）——
+ * 「正文已有合法引用、只是引文清单多出未引条目」的形状，不必为此消耗一次 LLM Repair 额度，
+ * 直接把多余条目过滤掉，交调用方原样重跑一次晋升。
+ *
+ * 混有其他 quote 问题码（quote_missing/quote_too_short/quote_unverified）时不算这个形状——
+ * 那意味着某个正文真正引用的别名本身有问题，过滤 orphan 条目解决不了它，仍走 mechanical_fail。
+ *
+ * 正文本身零引用时，citationQuotes 里的每条都会被判 quote_orphan（citedAliases 为空集），
+ * 过滤后 citationQuotes 变空、resolved 也为空——调用方重跑晋升会得到 citations.length===0，
+ * 落回下面「最少引用」分支判 no_citations，不会被本层悄悄吞掉。
+ */
+function isPureQuoteOrphanFailure(issues: CitationValidationIssue[]): boolean {
+  return issues.length > 0 && issues.every(issue => issue.code === 'quote_orphan');
+}
+
 export async function runAnswerGate(
   input: AnswerGateInput,
   deps: AnswerGateRegistryDeps,
   options: RunAnswerGateOptions = {},
 ): Promise<AnswerGateOutcome> {
-  const { session, submission, repairCount } = input;
+  const { session, repairCount } = input;
   const issues: MechanicalIssue[] = structuralIssues(input);
+  const autoFixes: AnswerGateAutoFix[] = [];
+
+  // P0-3：coverage/limitations 互斥归一化先于引用校验做——它不影响 answerDraft/citationQuotes，
+  // 谁先谁后对引用判定没有影响，放在最前面读起来更顺（先处理"表层字段自洽"，再处理正文）。
+  const coverageNormalization = normalizeCoverageLimitations(input.submission);
+  let submission = coverageNormalization.submission;
+  if (coverageNormalization.autoFix) autoFixes.push(coverageNormalization.autoFix);
 
   // invalid_session_state 是唯一必须完全短路的结构性问题：会话已是终态（如恢复重放场景），
   // 绝不能带着它继续往下跑 validateAndPromoteCitations 真实写库。
@@ -147,7 +230,7 @@ export async function runAnswerGate(
     // 已在上面短路）——dryRun 只由调用方显式请求决定，不再有"结构性问题存在时退化为
     // dryRun"这层逻辑。
     const dryRun = options.forceDryRun === true;
-    const promotion = await validateAndPromoteCitations(
+    let promotion = await validateAndPromoteCitations(
       {
         sessionId: session.researchSessionId,
         conversationId: session.conversationId,
@@ -158,6 +241,26 @@ export async function runAnswerGate(
       deps,
       { dryRun },
     );
+
+    if (!promotion.ok && isPureQuoteOrphanFailure(promotion.issues)) {
+      const filteredQuotes = filterCitationQuotesToDraft(submission.answerDraft, submission.citationQuotes);
+      const { citationQuotes: _droppedQuotes, ...submissionWithoutQuotes } = submission;
+      submission = { ...submissionWithoutQuotes, ...(filteredQuotes ? { citationQuotes: filteredQuotes } : {}) };
+      autoFixes.push('quote_orphan_filtered');
+      // 过滤后以修正后的 submission 续跑一次完整校验（全有全无：不能只信任"orphan 已清干净"，
+      // 仍要让 validateAndPromoteCitations 把别名/验真链路重新走一遍，保证结论仍正确）。
+      promotion = await validateAndPromoteCitations(
+        {
+          sessionId: session.researchSessionId,
+          conversationId: session.conversationId,
+          contract: session.contract,
+          answerDraft: submission.answerDraft,
+          ...(submission.citationQuotes ? { citationQuotes: submission.citationQuotes } : {}),
+        },
+        deps,
+        { dryRun },
+      );
+    }
 
     if (!promotion.ok) {
       promotion.issues.forEach(issue => issues.push({ code: issue.code, message: issue.message }));
@@ -180,7 +283,13 @@ export async function runAnswerGate(
 
     if (issues.length === 0) {
       // P0-1：机械层全过即放行，不再有语义复核这道关口。
-      return { verdict: 'pass', promotion };
+      // P0-3：只在真的发生过代码自动修正时才带 fixedSubmission/autoFixes——
+      // finalizeAnswer 据此判断是否需要改用修正后的 submission（见 answerActorsV2.ts）。
+      return {
+        verdict: 'pass',
+        promotion,
+        ...(autoFixes.length > 0 ? { fixedSubmission: submission, autoFixes } : {}),
+      };
     }
   }
 
@@ -218,6 +327,22 @@ export function assertAnswerGateOutcome(value: unknown): asserts value is Answer
     const promotion = outcome.promotion as Record<string, unknown> | undefined;
     if (!promotion || typeof promotion.ok !== 'boolean' || !Array.isArray(promotion.citations)) {
       throw new Error('AnswerGateOutcome.promotion is malformed');
+    }
+    // P0-3：fixedSubmission/autoFixes 均可选，只在真的发生过代码自动修正时才存在——
+    // 存在时做最小形状校验，防御 JSON 往返导致的漂移，不深究 citationQuotes 条目结构
+    // （与 promotion.citations 的浅校验同规矩）。
+    if (outcome.fixedSubmission !== undefined) {
+      const fixed = outcome.fixedSubmission as Record<string, unknown>;
+      if (
+        typeof fixed !== 'object' || fixed === null
+        || (fixed.coverage !== 'complete' && fixed.coverage !== 'partial')
+        || typeof fixed.answerDraft !== 'string'
+      ) {
+        throw new Error('AnswerGateOutcome.fixedSubmission is malformed');
+      }
+    }
+    if (outcome.autoFixes !== undefined && !Array.isArray(outcome.autoFixes)) {
+      throw new Error('AnswerGateOutcome.autoFixes must be an array');
     }
     return;
   }

@@ -88,6 +88,24 @@ export function parseCitationMarkers(body: string): CitationMarker[] {
   return markers;
 }
 
+/**
+ * P0-3：把 citationQuotes 过滤到正文实际引用过的别名——多出来的条目（quoteVerification.ts
+ * 的 quote_orphan）直接丢弃。供 answer/answerGate.ts 在「正文已有合法引用、只是引文清单
+ * 多出未引条目」的形状下代码自动修正，不必为此消耗一次 LLM Repair 额度。
+ *
+ * 不区分"别名是否合法"——调用方只在 validateAndPromoteCitations 判定 quote_orphan 是
+ * 唯一问题（别名校验早已全过）时才会用到本函数，此时正文里出现的别名与"合法别名"重合。
+ */
+export function filterCitationQuotesToDraft(
+  answerDraft: string,
+  citationQuotes: CitationQuote[] | undefined,
+): CitationQuote[] | undefined {
+  if (!citationQuotes || citationQuotes.length === 0) return citationQuotes;
+  const cited = new Set(parseCitationMarkers(answerDraft).flatMap(marker => marker.aliases));
+  const filtered = citationQuotes.filter(entry => cited.has(entry.alias));
+  return filtered.length > 0 ? filtered : undefined;
+}
+
 /** "[[cite:" 起手但没能被 parseCitationMarkers 识别为合法标记的位置（嵌套/缺右括号等） */
 export function findMalformedMarkerPositions(body: string, markers: CitationMarker[]): number[] {
   const positions: number[] = [];
