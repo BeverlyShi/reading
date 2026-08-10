@@ -339,8 +339,8 @@ describe('answerPipelineV2 — 机械失败 → repair → 机械通过 → 直�
   });
 });
 
-describe('answerPipelineV2 — repair 后仍机械失败 → summarizing_evidence_v2 → partial', () => {
-  it('两次 repair 仍引用未知别名，会话有可摘候选 → 兜底摘要，恒 partial（BEV-360：额度 2 次）', async () => {
+describe('answerPipelineV2 — P0-4 四类码准入：不可修复码直接 fallback，不烧 repair 额度', () => {
+  it('引用未知别名（unknown_alias 不在四类可修复码内）→ 跳过 repair，直接兜底摘要，恒 partial', async () => {
     const repo = new InMemoryAgentRepository();
     await seedTaskAndProbe(repo);
     const loop = makeLoopStub({
@@ -353,18 +353,37 @@ describe('answerPipelineV2 — repair 后仍机械失败 → summarizing_evidenc
         researchSessionId: RESEARCH_SESSION_ID,
       },
     });
+    // repair 一旦被调用即抛错——这正是"unknown_alias 不值得进 LLM Repair"要钉住的事实。
+    const services = buildServices(repo, loop, notImplementedAnswerV2());
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('partial');
+    const terminal = await repo.loadTerminalState(TASK_ID);
+    expect(terminal?.outputRef).toBe(operationId(TASK_ID, 'fallback', 0));
+    const gateOp = await repo.loadOperation(operationId(TASK_ID, 'answer_gate', 0));
+    expect((gateOp?.result as { verdict?: string } | undefined)?.verdict).toBe('fallback');
+    expect(await repo.loadOperation(operationId(TASK_ID, 'answer_repair', 0))).toBeNull();
+  });
+});
+
+describe('answerPipelineV2 — repair 后仍机械失败 → summarizing_evidence_v2 → partial', () => {
+  it('一次 repair 仍零引用（no_citations 在四类可修复码内），会话有可摘候选 → 兜底摘要，恒 partial（P0-4：额度 2 → 1）', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1), { ...bookCandidate(2), sourceType: 'web', sourceFacts: { url: 'https://x.com', title: 'X' } }],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        answerDraft: '没有引用。',
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+    });
     const answerV2 = scriptedAnswerV2({
       repairs: [
         {
           schemaVersion: AGENT_V2_SCHEMA_VERSION,
-          answerDraft: '仍然编造引用 [[cite:src_9]]。',
-          citationQuotes: [{ alias: 'src_9', quote: '编造的引文，指向不存在的别名' }],
-          coverage: 'complete',
-        },
-        {
-          schemaVersion: AGENT_V2_SCHEMA_VERSION,
-          answerDraft: '第二次修复还是编造引用 [[cite:src_9]]。',
-          citationQuotes: [{ alias: 'src_9', quote: '编造的引文，指向不存在的别名' }],
+          answerDraft: '还是没有引用。',
           coverage: 'complete',
         },
       ],
@@ -375,11 +394,13 @@ describe('answerPipelineV2 — repair 后仍机械失败 → summarizing_evidenc
     expect(snapshot.value).toBe('partial');
     const terminal = await repo.loadTerminalState(TASK_ID);
     expect(terminal?.outputRef).toBe(operationId(TASK_ID, 'fallback', 0));
+    // 额度已在 1 次 repair 后耗尽——不存在第二次 answer_repair 操作。
+    expect(await repo.loadOperation(operationId(TASK_ID, 'answer_repair', 1))).toBeNull();
   });
 });
 
 describe('answerPipelineV2 — 修过仍无引用且无证据 → blocked', () => {
-  it('两次 repair 均未能补上合法引用，会话无可摘证据 → blocking → blocked（BEV-360：额度 2 次）', async () => {
+  it('一次 repair 仍未能补上合法引用，会话无可摘证据 → blocking → blocked（P0-4：额度 2 → 1）', async () => {
     const repo = new InMemoryAgentRepository();
     await seedTaskAndProbe(repo);
     const loop = makeLoopStub({
@@ -396,11 +417,6 @@ describe('answerPipelineV2 — 修过仍无引用且无证据 → blocked', () =
         {
           schemaVersion: AGENT_V2_SCHEMA_VERSION,
           answerDraft: '还是没有引用。',
-          coverage: 'complete',
-        },
-        {
-          schemaVersion: AGENT_V2_SCHEMA_VERSION,
-          answerDraft: '第二次修复仍没有引用。',
           coverage: 'complete',
         },
       ],
@@ -674,7 +690,7 @@ describe('answerPipelineV2 — compose 失败视同不可用，不得沿用研�
 });
 
 describe('answerPipelineV2 — BEV-360 修复模型输出非法 → 降级不杀任务', () => {
-  it('repair 两次都抛 ProtocolValidationError（截断/坏 JSON）→ 视同未修复原样返回，机械失败持续 → 兜底交付，不 task_failed', async () => {
+  it('repair 抛 ProtocolValidationError（截断/坏 JSON）→ 视同未修复原样返回，机械失败持续到额度耗尽 → 兜底交付，不 task_failed（P0-4：额度 2 → 1，用 no_citations 这一四类可修复码真正触达 repair）', async () => {
     const { ProtocolValidationError } = await import('../protocol');
     const repo = new InMemoryAgentRepository();
     await seedTaskAndProbe(repo);
@@ -683,9 +699,9 @@ describe('answerPipelineV2 — BEV-360 修复模型输出非法 → 降级不杀
       outcome: {
         kind: 'answer_submitted',
         coverage: 'complete',
-        // 未知别名 → 机械失败；repair 模型彻底不可用，原稿原样返回，机械失败持续到额度耗尽。
-        answerDraft: '编造引用 [[cite:src_9]]。',
-        citationQuotes: [{ alias: 'src_9', quote: '编造的引文，指向不存在的别名' }],
+        // 零引用 → no_citations（四类可修复码之一）→ 机械失败；repair 模型彻底不可用，
+        // 原稿原样返回，机械失败持续到额度（MAX_ANSWER_REPAIRS=1）耗尽。
+        answerDraft: '没有引用。',
         researchSessionId: RESEARCH_SESSION_ID,
       },
     });
@@ -695,11 +711,14 @@ describe('answerPipelineV2 — BEV-360 修复模型输出非法 → 降级不杀
     const services = buildServices(repo, loop, answerV2);
 
     const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
-    // 修复模型彻底不可用 → 原稿两轮机械校验仍失败 → 兜底交付 partial，绝不 task_failed
+    // 修复模型彻底不可用 → 原稿一轮机械校验仍失败 → 兜底交付 partial，绝不 task_failed
     expect(snapshot.value).toBe('partial');
     const terminal = await repo.loadTerminalState(TASK_ID);
     expect(terminal?.kind).toBe('partial');
     expect(terminal?.outputRef).toBe(operationId(TASK_ID, 'fallback', 0));
+    // repair 确实被调用过一次（额度耗尽前唯一一次），落库结果是"原样返回"的原稿。
+    const repairOp = await repo.loadOperation(operationId(TASK_ID, 'answer_repair', 0));
+    expect((repairOp?.result as { answerDraft?: string } | undefined)?.answerDraft).toBe('没有引用。');
   });
 });
 

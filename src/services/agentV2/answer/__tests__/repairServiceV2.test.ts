@@ -68,7 +68,7 @@ describe('createRepairServiceV2 — system prompt 关键词（BEV-377 P1-3）', 
     expect(systemMessage?.content).toContain('excerpt');
   });
 
-  it('要求 unsupported_synthesis 与 absence_handling 只能删除/收窄', async () => {
+  it('P0-4：修复动作收窄为「换一句 excerpt 逐字原文，换不出就删句删引用」，不再提及已裁剪的 unsupported_synthesis/absence_handling', async () => {
     const complete = vi.fn().mockResolvedValue(
       chatResult('{"answerDraft":"修复后正文 [[cite:src_1]]。","coverage":"partial","limitations":["缺材料"]}'),
     );
@@ -76,10 +76,9 @@ describe('createRepairServiceV2 — system prompt 关键词（BEV-377 P1-3）', 
 
     const messages = complete.mock.calls[0][0] as Array<{ role: string; content: string | null }>;
     const systemMessage = messages.find(m => m.role === 'system');
-    expect(systemMessage?.content).toContain('unsupported_synthesis');
-    expect(systemMessage?.content).toContain('absence_handling');
-    expect(systemMessage?.content).toContain('不得生成缺失内容');
-    expect(systemMessage?.content).toContain('局部未发现扩大成全局不存在');
+    expect(systemMessage?.content).toContain('删除该句及其引用');
+    expect(systemMessage?.content).not.toContain('unsupported_synthesis');
+    expect(systemMessage?.content).not.toContain('absence_handling');
   });
 });
 
@@ -135,7 +134,7 @@ describe('createRepairServiceV2 — 单调收窄边界', () => {
     expect(userMessage?.content).not.toContain('本次提交由研究员');
   });
 
-  it('输出新增原稿没有的 alias → 两次尝试都被拒绝', async () => {
+  it('输出新增原稿没有的 alias → 两次尝试都被拒绝（P0-4：input 未给 citationQuotes 时并集退化为原有的单一 answerDraft 口径，不放宽）', async () => {
     const complete = vi.fn().mockResolvedValue(chatResult(JSON.stringify({
       answerDraft: '改写稿 [[cite:src_2]]。',
       coverage: 'partial',
@@ -151,6 +150,34 @@ describe('createRepairServiceV2 — 单调收窄边界', () => {
       }), new AbortController().signal))
       .rejects.toThrow('repair must not add citation aliases: src_2');
     expect(complete).toHaveBeenCalledTimes(2);
+  });
+
+  it('P0-4：允许集合是 aliasesIn(answerDraft) ∪ 原 citationQuotes 的 alias——原正文无引用，citationQuotes 含 src_1 → 修复稿使用 src_1 被允许', async () => {
+    const complete = vi.fn().mockResolvedValue(chatResult(JSON.stringify({
+      answerDraft: '补上引用后的回答 [[cite:src_1]]。',
+      coverage: 'partial',
+      limitations: ['缺材料'],
+      citationQuotes: [{ alias: 'src_1', quote: '原文节选……' }],
+    })));
+    const result = await createRepairServiceV2({ complete }).repair(baseInput({
+      answerDraft: '这是回答草稿，没有引用。',
+      citationQuotes: [{ alias: 'src_1', quote: '原文节选……' }],
+    }), new AbortController().signal);
+    expect(result.answerDraft).toContain('[[cite:src_1]]');
+  });
+
+  it('P0-4：使用并集外（既不在 answerDraft 也不在原 citationQuotes 里）的 src_2 仍被拒绝', async () => {
+    const complete = vi.fn().mockResolvedValue(chatResult(JSON.stringify({
+      answerDraft: '补上引用后的回答 [[cite:src_2]]。',
+      coverage: 'partial',
+      limitations: ['缺材料'],
+      citationQuotes: [{ alias: 'src_2', quote: '另一条材料的原文节选' }],
+    })));
+    await expect(createRepairServiceV2({ complete }).repair(baseInput({
+      answerDraft: '这是回答草稿，没有引用。',
+      citationQuotes: [{ alias: 'src_1', quote: '原文节选……' }],
+    }), new AbortController().signal))
+      .rejects.toThrow('repair must not add citation aliases: src_2');
   });
 
   it('修复只保留原 alias，且不修改输入 research output 边界对象', async () => {

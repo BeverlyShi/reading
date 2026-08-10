@@ -5,8 +5,10 @@
  * violation check）+ 允许引用的 alias→来源摘要 allowlist（session 内 citable Candidate，
  * 见 persistence/registryAttemptStore.ts citableCandidatesForSession）+ 冻结任务边界 +
  * 当前 coverage/limitations。硬约束：不新增事实性主张或引用别名；只能删除/收窄/保留
- * 原稿已有且仍在 allowlist 内的别名/降级 partial。状态机只给一次 Repair 额度
- * （repairCount 保证），本服务本身不做重试次数限制。
+ * 原稿已有（或原 citationQuotes 已有，见 RepairV2Input.citationQuotes、P0-4）且仍在
+ * allowlist 内的别名/降级 partial。状态机只给一次 Repair 额度（answer/limits.ts
+ * MAX_ANSWER_REPAIRS 保证，且只有 answerGate.ts LLM_REPAIRABLE_ISSUE_CODES 准入的问题
+ * 形状才会触达这里），本服务本身不做重试次数限制。
  */
 
 import { chatComplete } from '../../llm/llmClient';
@@ -17,6 +19,7 @@ import {
   AGENT_V2_SCHEMA_VERSION,
   ProtocolValidationError,
   type AnswerRepairOutput,
+  type CitationQuote,
   type SourceConstraint,
   type TaskContract,
 } from '../protocol';
@@ -88,20 +91,31 @@ export interface RepairV2Input {
   contract: Pick<TaskContract, 'resolvedQuestion' | 'resolvedScope' | 'sourceConstraint'>;
   issues: RepairV2Issue[];
   allowlist: RepairAllowlistEntry[];
+  /**
+   * P0-4：原 submission 的逐字引文清单。允许集合据此扩为 aliasesIn(answerDraft) ∪
+   * 这里的 alias——正文没引用但 citationQuotes 里已经给出合法引文依据的别名（如上一轮被
+   * quote_orphan 过滤掉、或模型引文与正文标记本就不同步的边界情形）不该被当成"新增别名"
+   * 一律拒绝，repair 应该能把它们重新挂回正文。parseRepairOutput 仍然拒绝并集之外的别名，
+   * 代码层强制保留这条不变量。
+   */
+  citationQuotes?: CitationQuote[];
 }
 
-const REPAIR_SYSTEM_PROMPT_V2 = `你是 Reading 应用的作答修复模型。你收到一份没能通过审查的回答草稿和审查意见，你的唯一任务是把它改到能通过审查，而不是重新组织一份新回答。
+/**
+ * P0-4：四类码准入（answerGate.ts LLM_REPAIRABLE_ISSUE_CODES）收窄了会走到这里的问题
+ * 形状——只剩「引文依据出问题」这一件事（quote_unverified/quote_missing/not_citable）或
+ * 「零引用」（no_citations），不再有旧版覆盖的语义复核类问题（unsupported_synthesis/
+ * absence_handling 随 P0-1 删除语义 Review 一环已不会出现在 issues 里）。系统提示词随之
+ * 收窄为文档口径：换一句 excerpt 里逐字存在的原文，换不出就删句删引用，不重写其余内容。
+ */
+const REPAIR_SYSTEM_PROMPT_V2 = `你是 Reading 应用的作答修复模型。你收到一份没能通过引用审查的回答草稿和审查意见，你的唯一任务是把它改到能通过审查，而不是重新组织一份新回答。
 
 硬约束（不得违反）：
 1. 不得新增任何原草稿没有的事实性主张——你没有做新的研究，凭空补充等于编造。issues 与 allowlist 只是修复边界，不是可以写进正文的新研究结果。
-2. 按以下优先级处理每个问题：
-   a. 删除无材料支持的句子/段落，或收窄过于绝对的措辞；
-   b. 保留原稿中已经出现、且 allowlist excerpt 确实支持对应论断的引用；证据不足时把 coverage 从 "complete" 降级为 "partial" 并补充 limitations。不得依据 allowlist 另写一份新答案，也不得把 partial 升级为 complete。
-3. 不得新增引用别名：修复稿与 citationQuotes 只能使用原 answerDraft 中已经出现且同时位于 allowlist 的 src_N。不得把非法别名改挂成原稿未出现的新别名，不得给原本无引用的论断补入新别名，不得自创别名。
-4. 如果一个问题在 allowlist 范围内确实无法通过删除或收窄解决，就删除相关论断，而不是勉强保留。
-5. 原稿已有合法引用时，修复后尽量保留至少一条仍能支持剩余论断的原有引用。若原稿没有可保留的合法引用，或删改后引用归零，不得为满足发布条件而新增事实或别名；如实输出 partial 与证据缺口，交由系统兜底。
-5a. 引文依据（citationQuotes）：修复稿正文里每用到一个别名，就必须在 citationQuotes 里为它给出一条 quote——从该别名 allowlist 条目的 excerpt 中**逐字复制**的一小段（1~3 句）。硬性要求：与 excerpt 一字不差（含大小写与标点）、保持原文语种（英文材料就复制英文，绝不翻译或改写）、只取自该别名自己的 excerpt、必须是完整的一到三句话（去掉空白后不少于 16 个字符，只给一个词或短语会被判不合格）、正文用到的别名与 citationQuotes 一一对应。若某条 issue 指出的正是「引文依据无法在原文中定位」（quote_unverified），说明上一版的 quote 是转述或来自别处，请重新从 excerpt 里逐字挑一段真实存在的原文；实在挑不出能支持该论断的原文，就按第 2、4 条删除该论断。
-6. 当 issues 指出 unsupported_synthesis 时，只能删除或收窄材料没有支持的组合结论，不能用分别真实的事实重新拼出另一条综合结论。issues 指出 absence_handling 时，缺席证据只能支持报告原稿已涉及的检查来源、范围与证据边界；不得生成缺失内容，也不得把局部未发现扩大成全局不存在。
+2. 修复动作收窄为一件事：把 issues 指出有问题的引文，换成该别名 allowlist excerpt 中逐字存在、确实支持对应论断的一句话；excerpt 里找不到能支持该论断的原文时，删除该句及其引用，而不是勉强保留或编造。除此之外不得重写、扩写、删改或重新组织草稿的其余任何内容。
+3. 不得新增引用别名：修复稿与 citationQuotes 只能使用原 answerDraft 或原 citationQuotes 中已经出现、且同时位于 allowlist 的 src_N。不得把非法别名改挂成原稿未出现的新别名，不得给原本无引用的论断补入新别名，不得自创别名。
+4. 原稿已有合法引用时，修复后尽量保留至少一条仍能支持剩余论断的原有引用；证据不足以支持某个论断时把 coverage 从 "complete" 降级为 "partial" 并补充 limitations，不得把 partial 升级为 complete。若原稿没有可保留的合法引用，或删改后引用归零，不得为满足发布条件而新增事实或别名；如实输出 partial 与证据缺口，交由系统兜底。
+5. 引文依据（citationQuotes）：修复稿正文里每用到一个别名，就必须在 citationQuotes 里为它给出一条 quote——从该别名 allowlist 条目的 excerpt 中**逐字复制**的一小段（1~3 句）。硬性要求：与 excerpt 一字不差（含大小写与标点）、保持原文语种（英文材料就复制英文，绝不翻译或改写）、只取自该别名自己的 excerpt、必须是完整的一到三句话（去掉空白后不少于 16 个字符，只给一个词或短语会被判不合格）、正文用到的别名与 citationQuotes 一一对应。若某条 issue 指出的正是「引文依据无法在原文中定位」（quote_unverified），说明上一版的 quote 是转述或来自别处，请重新从 excerpt 里逐字挑一段真实存在的原文；实在挑不出能支持该论断的原文，就按第 2 条删除该论断。
 
 ### 输入内容
 
@@ -220,7 +234,10 @@ export function createRepairServiceV2(opts: CreateRepairServiceV2Options = {}): 
 
   return {
     async repair(input, signal) {
+      // P0-4：允许集合 = aliasesIn(answerDraft) ∪ 原 citationQuotes 的 alias（见 RepairV2Input
+      // 头注释）。
       const originalAliases = aliasesIn(input.answerDraft);
+      input.citationQuotes?.forEach(quote => originalAliases.add(quote.alias));
       const messages: LlmMessage[] = [
         { role: 'system', content: REPAIR_SYSTEM_PROMPT_V2 },
         { role: 'user', content: buildRepairPayloadV2(input) },

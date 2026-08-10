@@ -301,7 +301,8 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
           input: ({ context }) => actorInput(context),
           onDone: {
             target: 'validating_answer',
-            // BEV-360：额度 2 次后按次递增（此前硬编码 1）
+            // 按次递增，具体额度上限由 answerGate.ts 的 MAX_ANSWER_REPAIRS 决定
+            // （P0-4：2 → 1），状态机本身不关心额度，只负责计数。
             actions: assign({ repairCount: ({ context }) => context.repairCount + 1 }),
           },
           onError: { target: 'failing', actions: 'captureFailure' },

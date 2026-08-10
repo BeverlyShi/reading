@@ -412,6 +412,10 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
               contract: session.contract,
               issues,
               allowlist,
+              // P0-4：原 submission 的引文清单一并透传——允许集合据此扩为
+              // aliasesIn(answerDraft) ∪ citationQuotes 的 alias（见 repairServiceV2.ts
+              // RepairV2Input 头注释）。
+              citationQuotes: submission.citationQuotes,
             }, signal);
           } catch (error) {
             if (signal.aborted || !(error instanceof ProtocolValidationError)) throw error;

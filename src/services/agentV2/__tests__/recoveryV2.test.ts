@@ -131,7 +131,7 @@ describe('deriveRecoveryPlan — v2 链路（BEV-376）', () => {
     });
   });
 
-  it('gate=mechanical_fail，repairCount<2 → repairing_answer', async () => {
+  it('gate=mechanical_fail，repairCount 未达额度上限 → repairing_answer', async () => {
     const repo = new InMemoryAgentRepository();
     await seedBase(repo, TASK_ID);
     await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
@@ -164,48 +164,39 @@ describe('deriveRecoveryPlan — v2 链路（BEV-376）', () => {
     expect(plan.repairCount).toBe(1);
   });
 
-  it('二次 gate 仍 mechanical_fail 且额度未满 → 第二次 repairing_answer（BEV-360：额度 2 次）', async () => {
+  // P0-4：额度 2 → 1（MAX_ANSWER_REPAIRS），repairCount=1 时已耗尽——真实 answerGate.ts
+  // 不会再对 repairCount=1 判 mechanical_fail（见 answerGate.test.ts 的额度用例），只会
+  // 判 fallback/no_evidence_blocked。deriveRecoveryPlan 本身不重新校验额度是否合规，只
+  // 忠实回放 operations 表已记录的结果——"repairCount=1 却仍是 mechanical_fail" 这种
+  // 不该在真实运行中出现的记录，此前用来验证 recovery 的"第二轮"路由，现随额度收紧一并
+  // 移除，直接看一轮 repair 后 gate=fallback/no_evidence_blocked 的真实路径。
+
+  it('一次 repair 后 gate=fallback → summarizing_evidence_v2（P0-4：额度 2 → 1，repairCount=1 已耗尽）', async () => {
     const repo = new InMemoryAgentRepository();
     await seedBase(repo, TASK_ID);
     await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
     await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), mechanicalFailGate);
     await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_repair', 0), repairedDraft);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 1), mechanicalFailGate);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 1), fallbackGate);
     const plan = await deriveRecoveryPlan(repo, TASK_ID);
-    expect(plan.state).toBe('repairing_answer');
+    expect(plan.state).toBe('summarizing_evidence_v2');
     expect(plan.repairCount).toBe(1);
   });
 
-  it('两次 repair 后 gate=fallback → summarizing_evidence_v2', async () => {
+  it('fallback 完成 → completing，coverage 恒 partial（P0-4：额度 2 → 1）', async () => {
     const repo = new InMemoryAgentRepository();
     await seedBase(repo, TASK_ID);
     await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
     await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), mechanicalFailGate);
     await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_repair', 0), repairedDraft);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 1), mechanicalFailGate);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_repair', 1), repairedDraft);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 2), fallbackGate);
-    const plan = await deriveRecoveryPlan(repo, TASK_ID);
-    expect(plan.state).toBe('summarizing_evidence_v2');
-    expect(plan.repairCount).toBe(2);
-  });
-
-  it('fallback 完成 → completing，coverage 恒 partial', async () => {
-    const repo = new InMemoryAgentRepository();
-    await seedBase(repo, TASK_ID);
-    await seed(repo, TASK_ID, 'research', operationId(TASK_ID, 'research', 0), answerSubmitted);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 0), mechanicalFailGate);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_repair', 0), repairedDraft);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 1), mechanicalFailGate);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_repair', 1), repairedDraft);
-    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 2), fallbackGate);
+    await seed(repo, TASK_ID, 'answer', operationId(TASK_ID, 'answer_gate', 1), fallbackGate);
     const fallbackId = operationId(TASK_ID, 'fallback', 0);
     await seed(repo, TASK_ID, 'answer', fallbackId, finalAnswerV2('partial'));
     const plan = await deriveRecoveryPlan(repo, TASK_ID);
     expect(plan).toEqual({
       state: 'completing',
       probeAttempt: 0,
-      repairCount: 2,
+      repairCount: 1,
       coverage: 'partial',
       outputRef: fallbackId,
     });

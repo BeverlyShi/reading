@@ -9,9 +9,14 @@
  * 不重复这套逻辑，只在其基础上叠加"零引用""web_required"两条它管不到的规则，并把结果
  * 转成 Repair v2 能消费的结构化 issue。
  *
- * repairCount ≥ 1 时的特殊出口：修过一次仍机械失败，不再判 mechanical_fail（状态机没有
- * 第二次 repair 额度），而是看会话里有没有可用于降级摘要的 Evidence，转 fallback 或
+ * repairCount ≥ MAX_ANSWER_REPAIRS 时的特殊出口：修过一次仍机械失败，不再判 mechanical_fail
+ * （状态机没有更多 repair 额度），而是看会话里有没有可用于降级摘要的 Evidence，转 fallback 或
  * no_evidence_blocked——这个判断需要额外查一次登记簿，故独立于"全部机械检查"之外。
+ *
+ * P0-4：额度耗尽之外还有第二道准入门槛——只有 issues 里含至少一个 LLM 能修的码
+ * （LLM_REPAIRABLE_ISSUE_CODES）才进 mechanical_fail/repair；issues 全由其余码组成时视同
+ * "repair 用不上"，同样走 fallback/no_evidence_blocked 出口（reason 前缀 repair_not_applicable，
+ * 与额度耗尽的出口共用同一段代码，只是原因不同）。
  */
 
 import type {
@@ -24,6 +29,7 @@ import {
   type PromotionOutcome,
 } from '../research/citationPromotion';
 import { filterCitationQuotesToDraft } from './citations';
+import { LLM_REPAIRABLE_ISSUE_CODES, MAX_ANSWER_REPAIRS } from './limits';
 
 export type MechanicalIssueCode =
   | 'invalid_session_state'
@@ -293,18 +299,31 @@ export async function runAnswerGate(
     }
   }
 
-  // BEV-360：repair 总额度 1→2（与 answerActorsV2.ts repairAnswer 的额度守卫同步）
-  if (repairCount < 2) {
+  // P0-4：invalid_session_state 短路逻辑不受四类码准入门槛约束——它是唯一必须完全短路的
+  // 结构性问题（见 structuralIssues 头注释），命中时 issues 里只会有它自己一条，仍照原口径
+  // 只看 repairCount，不因为它不在 LLM_REPAIRABLE_ISSUE_CODES 里就被误判成 repair_not_applicable。
+  const isLlmRepairable = hasInvalidSessionState
+    || issues.some(issue => (LLM_REPAIRABLE_ISSUE_CODES as readonly string[]).includes(issue.code));
+
+  // P0-4：修复额度 2 → 1（MAX_ANSWER_REPAIRS，见 limits.ts 头注释）叠加四类码准入——
+  // 只有额度未耗尽且 issues 里确实含 LLM 能修的码时才再进一次 repair；混合形状（四类 +
+  // 其他码并存）仍整体进 repair，修复输入携带全部 issues，不做筛选。
+  if (repairCount < MAX_ANSWER_REPAIRS && isLlmRepairable) {
     return { verdict: 'mechanical_fail', issues };
   }
+  const fallbackReason = isLlmRepairable
+    ? issues.map(i => i.message).join('；')
+    // 额度未耗尽也会走到这里：issues 全由 LLM 修不了/不值得修的码组成（unknown_alias 等），
+    // 前缀标记原因，与"额度耗尽"的 fallback 区分开，供 trace 排查。
+    : `repair_not_applicable：${issues.map(i => i.message).join('；')}`;
   const evidence = await deps.evidenceForSession(session.researchSessionId);
   if (evidence.length > 0) {
-    return { verdict: 'fallback', reason: issues.map(i => i.message).join('；') };
+    return { verdict: 'fallback', reason: fallbackReason };
   }
   // Evidence 表空不代表无可摘材料，退查一次 citable 候选（见本文件类型定义头注释）
   const citableCandidates = await deps.citableCandidatesForSession(session.researchSessionId);
   if (citableCandidates.length > 0) {
-    return { verdict: 'fallback', reason: issues.map(i => i.message).join('；') };
+    return { verdict: 'fallback', reason: fallbackReason };
   }
   return {
     verdict: 'no_evidence_blocked',

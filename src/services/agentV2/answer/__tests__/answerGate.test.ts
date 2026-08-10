@@ -258,14 +258,16 @@ describe('answerGate — 机械层', () => {
     expect(insertCallCount()).toBe(0);
   });
 
-  it('未知别名 → mechanical_fail: unknown_alias（引用合法性校验，不晋升证据）', async () => {
+  it('P0-4：纯 unknown_alias（不在四类可修复码内）→ fallback，不进 LLM Repair', async () => {
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_9]]。' },
     }), deps);
-    expect(outcome.verdict).toBe('mechanical_fail');
-    if (outcome.verdict === 'mechanical_fail') {
-      expect(outcome.issues.some(i => i.code === 'unknown_alias')).toBe(true);
+    // unknown_alias 不在 LLM_REPAIRABLE_ISSUE_CODES 里——repair 在 allowlist 约束下本就
+    // 没有对应材料可换，即使 repairCount 尚未耗尽也直接判 fallback，不烧一次修复额度。
+    expect(outcome.verdict).toBe('fallback');
+    if (outcome.verdict === 'fallback') {
+      expect(outcome.reason).toContain('repair_not_applicable');
     }
   });
 });
@@ -312,15 +314,14 @@ describe('answerGate — 最少引用 + 机械层全过', () => {
 });
 
 describe('answerGate — web_required 约束', () => {
-  it('web_required 且无 web 引用 → mechanical_fail: web_required_missing', async () => {
+  it('P0-4：web_required 且无 web 引用（web_required_missing 不在四类可修复码内）→ fallback', async () => {
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
       session: makeSession({ sourceConstraint: { mode: 'web_required' } }),
     }), deps);
-    expect(outcome.verdict).toBe('mechanical_fail');
-    if (outcome.verdict === 'mechanical_fail') {
-      expect(outcome.issues.some(i => i.code === 'web_required_missing')).toBe(true);
-    }
+    // web_required_missing 不在 LLM_REPAIRABLE_ISSUE_CODES 里——研究没检索到网页来源，
+    // repair 在 allowlist 约束下变不出网页引用，直接判 fallback。
+    expect(outcome.verdict).toBe('fallback');
   });
 
   it('BEV-380：web_required 且有单一 web 引用、其余条件满足 → pass', async () => {
@@ -362,9 +363,9 @@ describe('answerGate — forceDryRun', () => {
   });
 });
 
-// BEV-360：repair 总额度 1→2，特殊出口在 repairCount ≥ 2 时才触发
-describe('answerGate — repairCount ≥ 2 的特殊出口', () => {
-  it('修满两次仍机械失败，但会话已有可摘 Evidence → fallback', async () => {
+// P0-4：repair 总额度 2→1（MAX_ANSWER_REPAIRS），特殊出口在 repairCount ≥ 1 时才触发
+describe('answerGate — repairCount ≥ 1 的特殊出口', () => {
+  it('修满一次仍机械失败，但会话已有可摘 Evidence → fallback', async () => {
     const deps = makeDeps([bookCandidate(1), bookCandidate(2)]);
     // 先用一次合法提交把 candidate 1 的 Evidence 晋升好（模拟"此前已有证据"）
     await runAnswerGate(baseInput({
@@ -373,16 +374,16 @@ describe('answerGate — repairCount ≥ 2 的特殊出口', () => {
 
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '没有引用了。' },
-      repairCount: 2,
+      repairCount: 1,
     }), deps);
     expect(outcome.verdict).toBe('fallback');
   });
 
-  it('修满两次仍机械失败，且完全没有 Evidence、也没有 citable 候选 → no_evidence_blocked', async () => {
+  it('修满一次仍机械失败，且完全没有 Evidence、也没有 citable 候选 → no_evidence_blocked', async () => {
     const deps = makeDeps([]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '没有引用。' },
-      repairCount: 2,
+      repairCount: 1,
     }), deps);
     expect(outcome.verdict).toBe('no_evidence_blocked');
   });
@@ -391,20 +392,60 @@ describe('answerGate — repairCount ≥ 2 的特殊出口', () => {
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '没有合法引用。' },
-      repairCount: 2,
+      repairCount: 1,
     }), deps);
     expect(outcome.verdict).toBe('fallback');
   });
 
-  it('未知别名叠加 repairCount=2 → fallback（citable 候选仍在），且不写 Evidence', async () => {
+  it('未知别名叠加 repairCount=1 → fallback（citable 候选仍在），且不写 Evidence', async () => {
     const { deps, insertCallCount, lookupCallCount } = makeDepsWithEvidenceSpy([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_9]]。' },
-      repairCount: 2,
+      repairCount: 1,
     }), deps);
     expect(outcome.verdict).toBe('fallback');
     expect(insertCallCount()).toBe(0);
     expect(lookupCallCount()).toBe(0);
+  });
+});
+
+describe('answerGate — P0-4 四类码准入（LLM_REPAIRABLE_ISSUE_CODES）', () => {
+  it('含 quote_unverified 的混合形状（四类码 + 其他码并存）→ 仍 mechanical_fail，issues 携带全部', async () => {
+    const candidates = [bookCandidate(1), bookCandidate(2)];
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate({
+      session: makeSession(),
+      submission: {
+        coverage: 'complete',
+        // 正文引用 src_1（引文太短，quote_too_short，不在四类码内）与 src_2（引文验真失败，
+        // quote_unverified，在四类码内）——unknown_alias 等别名类问题码会在校验更早的阶段
+        // 短路，无法与逐字验真类问题码同框，故用「同为验真阶段产出」的两个码构造混合形状。
+        answerDraft: '这是回答 [[cite:src_1,src_2]]。',
+        citationQuotes: [
+          { alias: 'src_1', quote: '太短' },
+          { alias: 'src_2', quote: '这段引文与候选原文完全不匹配，纯属编造用于验真失败测试' },
+        ],
+      },
+      repairCount: 0,
+    }, deps);
+
+    expect(outcome.verdict).toBe('mechanical_fail');
+    if (outcome.verdict !== 'mechanical_fail') return;
+    expect(outcome.issues.some(i => i.code === 'quote_too_short')).toBe(true);
+    expect(outcome.issues.some(i => i.code === 'quote_unverified')).toBe(true);
+  });
+
+  it('repairCount 已达额度上限时，即使 issues 含可修复码也不再 mechanical_fail', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '没有引用。' },
+      repairCount: 1,
+    }), deps);
+    // no_citations 在四类可修复码内，但额度（MAX_ANSWER_REPAIRS=1）已耗尽，仍判 fallback。
+    expect(outcome.verdict).toBe('fallback');
+    if (outcome.verdict === 'fallback') {
+      expect(outcome.reason).not.toContain('repair_not_applicable');
+    }
   });
 });
 
@@ -454,17 +495,16 @@ describe('answerGate — P0-3 Gate 内代码自动修正（零 LLM）', () => {
     expect(outcome.issues.some(i => i.code === 'quote_orphan')).toBe(false);
   });
 
-  it('quote_orphan 与其他 quote 问题码混在一起 → 不自动修正，仍整体 mechanical_fail', async () => {
+  it('quote_orphan 与其他 quote 问题码混在一起 → 不自动修正，仍整体 mechanical_fail（P0-4：另一码须在四类可修复码内才落 mechanical_fail，否则会被准入门槛转 fallback）', async () => {
     const candidates = [bookCandidate(1), bookCandidate(2)];
     const deps = makeDeps(candidates);
     const outcome = await runAnswerGate({
       session: makeSession(),
       submission: {
         coverage: 'complete',
-        // 正文只引用 src_1，但 src_1 的引文太短（quote_too_short），src_2 的引文是多余的（quote_orphan）
+        // 正文只引用 src_1，但没给它的引文依据（quote_missing），src_2 的引文是多余的（quote_orphan）
         answerDraft: '这是回答 [[cite:src_1]]。',
         citationQuotes: [
-          { alias: 'src_1', quote: '太短' },
           { alias: 'src_2', quote: candidates[1].snippet },
         ],
       },
@@ -473,7 +513,7 @@ describe('answerGate — P0-3 Gate 内代码自动修正（零 LLM）', () => {
 
     expect(outcome.verdict).toBe('mechanical_fail');
     if (outcome.verdict !== 'mechanical_fail') return;
-    expect(outcome.issues.some(i => i.code === 'quote_too_short')).toBe(true);
+    expect(outcome.issues.some(i => i.code === 'quote_missing')).toBe(true);
   });
 
   it('complete 且 limitations 非空 → 归一化为 partial，Gate 通过，不触发修复', async () => {
