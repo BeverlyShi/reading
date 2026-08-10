@@ -17,6 +17,16 @@
  * （LLM_REPAIRABLE_ISSUE_CODES）才进 mechanical_fail/repair；issues 全由其余码组成时视同
  * "repair 用不上"，同样走 fallback/no_evidence_blocked 出口（reason 前缀 repair_not_applicable，
  * 与额度耗尽的出口共用同一段代码，只是原因不同）。
+ *
+ * P0-5：上述两个出口（额度耗尽的定向修复后再次失败 / repair_not_applicable）在真正回落
+ * 证据罗列（fallback）之前，先插入第三层失败处理——纯代码、零模型调用的降级发布
+ * （degradeDraftV2.ts）：把验证失败引用（带 alias 的失败码）所在整句删掉，其余正文原样
+ * 保留、coverage 降 partial，对降级稿重新跑一次完整机械校验，通过就按 pass 交付一份少
+ * 几句话但仍成形的答案；删不动（没有 alias 可删，如 no_citations/web_required_missing）
+ * 或删完一条引用都不剩（或重验仍失败，防御兜底）才继续落原有的 fallback/no_evidence_blocked
+ * 出口。三层收口顺序：①代码自动修正（quote_orphan 过滤/coverage 归一化，本文件最上面）
+ * →②LLM 定向修复（mechanical_fail，额度内且四类码准入）→③代码级降级发布（本节）
+ * →④证据罗列 fallback。
  */
 
 import type {
@@ -29,6 +39,7 @@ import {
   type PromotionOutcome,
 } from '../research/citationPromotion';
 import { filterCitationQuotesToDraft } from './citations';
+import { degradeDraftByAliases } from './degradeDraftV2';
 import { LLM_REPAIRABLE_ISSUE_CODES, MAX_ANSWER_REPAIRS } from './limits';
 
 export type MechanicalIssueCode =
@@ -40,6 +51,12 @@ export type MechanicalIssueCode =
 export interface MechanicalIssue {
   code: MechanicalIssueCode;
   message: string;
+  /**
+   * P0-5：citation 校验类 issue 原样带过来的 alias（CitationValidationIssue.alias，
+   * 'malformed' 码是空字符串）——供本文件末尾的代码级降级发布定位要删的句子。
+   * no_citations/web_required_missing/invalid_session_state 没有对应的具体别名，不带此字段。
+   */
+  alias?: string;
 }
 
 export interface AnswerGateSubmission {
@@ -67,7 +84,9 @@ export type AnswerGateAutoFix =
   /** coverage='complete' 但 limitations 非空 → 代码降为 partial（limitations 原样保留） */
   | 'coverage_downgraded_to_partial'
   /** coverage='partial' 却缺 limitations（理论上不应出现，见 normalizeCoverageLimitations 头注释）→ 代码兜底补一条 */
-  | 'partial_limitations_backfilled';
+  | 'partial_limitations_backfilled'
+  /** P0-5：验证失败的引用所在整句被代码删除后，降级稿重验通过——按 pass 交付而非落 fallback */
+  | 'degraded_publish';
 
 export type AnswerGateOutcome =
   | {
@@ -163,6 +182,13 @@ function structuralIssues(input: AnswerGateInput): MechanicalIssue[] {
 const PARTIAL_LIMITATIONS_FALLBACK = '研究阶段收集到的证据只覆盖了问题的一部分，未覆盖的方面无法据现有材料回答';
 
 /**
+ * P0-5：代码级降级发布（degradeDraftV2.ts）删句后追加的固定说明。与 PARTIAL_LIMITATIONS_FALLBACK
+ * 同风格——中文、说明"少了什么"，不复述具体被删的论断（那些论断本就未通过验证，没必要在终稿
+ * 里留痕引导用户去找）。
+ */
+const DEGRADE_LIMITATION_NOTE = '部分论断因引文无法逐字核对已被移除';
+
+/**
  * P0-3：coverage/limitations 互斥归一化（零 LLM，纯代码）。
  * - complete 且 limitations 非空 → 降为 partial（limitations 保留，语义仍自洽）；
  * - partial 却缺 limitations → 补一条通用说明（见 PARTIAL_LIMITATIONS_FALLBACK 头注释）。
@@ -213,6 +239,91 @@ function isPureQuoteOrphanFailure(issues: CitationValidationIssue[]): boolean {
   return issues.length > 0 && issues.every(issue => issue.code === 'quote_orphan');
 }
 
+/**
+ * P0-5：把「引用晋升 + quote_orphan 自动过滤重跑 + 最少引用 + web_required」这一整套完整
+ * 机械校验收成一个可复用函数——runAnswerGate 主流程用它跑一次，末尾代码级降级发布对降级稿
+ * 重验时也用它跑一次，两处必须是同一套判定逻辑，不能各写一份、悄悄漂移。
+ */
+interface CitationCheckOutcome {
+  submission: AnswerGateSubmission;
+  autoFix?: AnswerGateAutoFix;
+  issues: MechanicalIssue[];
+  /** issues 为空时必存在——校验全过时的晋升结果 */
+  promotion?: PromotionOutcome;
+}
+
+async function evaluateCitations(
+  deps: AnswerGateRegistryDeps,
+  session: ResearchSessionV2,
+  initialSubmission: AnswerGateSubmission,
+  dryRun: boolean,
+): Promise<CitationCheckOutcome> {
+  let submission = initialSubmission;
+  const issues: MechanicalIssue[] = [];
+  let autoFix: AnswerGateAutoFix | undefined;
+
+  let promotion = await validateAndPromoteCitations(
+    {
+      sessionId: session.researchSessionId,
+      conversationId: session.conversationId,
+      contract: session.contract,
+      answerDraft: submission.answerDraft,
+      ...(submission.citationQuotes ? { citationQuotes: submission.citationQuotes } : {}),
+    },
+    deps,
+    { dryRun },
+  );
+
+  if (!promotion.ok && isPureQuoteOrphanFailure(promotion.issues)) {
+    const filteredQuotes = filterCitationQuotesToDraft(submission.answerDraft, submission.citationQuotes);
+    const { citationQuotes: _droppedQuotes, ...submissionWithoutQuotes } = submission;
+    submission = { ...submissionWithoutQuotes, ...(filteredQuotes ? { citationQuotes: filteredQuotes } : {}) };
+    autoFix = 'quote_orphan_filtered';
+    // 过滤后以修正后的 submission 续跑一次完整校验（全有全无：不能只信任"orphan 已清干净"，
+    // 仍要让 validateAndPromoteCitations 把别名/验真链路重新走一遍，保证结论仍正确）。
+    promotion = await validateAndPromoteCitations(
+      {
+        sessionId: session.researchSessionId,
+        conversationId: session.conversationId,
+        contract: session.contract,
+        answerDraft: submission.answerDraft,
+        ...(submission.citationQuotes ? { citationQuotes: submission.citationQuotes } : {}),
+      },
+      deps,
+      { dryRun },
+    );
+  }
+
+  if (!promotion.ok) {
+    promotion.issues.forEach(issue => issues.push({
+      code: issue.code,
+      message: issue.message,
+      ...(issue.alias ? { alias: issue.alias } : {}),
+    }));
+    return { submission, autoFix, issues };
+  }
+  if (promotion.citations.length === 0) {
+    // 最少引用规则：语法上一条合法标记都没有（否则会落进上面 promotion.ok=false 的分支）
+    issues.push({
+      code: 'no_citations',
+      message: '答案正文至少需要一条合法引用（[[cite:src_N]]），不得零引用发布',
+    });
+    return { submission, autoFix, issues };
+  }
+  if (session.contract.sourceConstraint.mode === 'web_required') {
+    // sourceTypesOf 改读候选真值后不再依赖本次晋升写库，dryRun 下同样成立。
+    const sourceTypes = await sourceTypesOf(deps, session.researchSessionId, promotion.citations);
+    if (!sourceTypes.includes('web')) {
+      issues.push({
+        code: 'web_required_missing',
+        message: '本次研究要求至少引用一条网页来源证据，当前答案没有引用任何网页证据',
+      });
+      return { submission, autoFix, issues };
+    }
+  }
+  return { submission, autoFix, issues, promotion };
+}
+
 export async function runAnswerGate(
   input: AnswerGateInput,
   deps: AnswerGateRegistryDeps,
@@ -236,56 +347,10 @@ export async function runAnswerGate(
     // 已在上面短路）——dryRun 只由调用方显式请求决定，不再有"结构性问题存在时退化为
     // dryRun"这层逻辑。
     const dryRun = options.forceDryRun === true;
-    let promotion = await validateAndPromoteCitations(
-      {
-        sessionId: session.researchSessionId,
-        conversationId: session.conversationId,
-        contract: session.contract,
-        answerDraft: submission.answerDraft,
-        ...(submission.citationQuotes ? { citationQuotes: submission.citationQuotes } : {}),
-      },
-      deps,
-      { dryRun },
-    );
-
-    if (!promotion.ok && isPureQuoteOrphanFailure(promotion.issues)) {
-      const filteredQuotes = filterCitationQuotesToDraft(submission.answerDraft, submission.citationQuotes);
-      const { citationQuotes: _droppedQuotes, ...submissionWithoutQuotes } = submission;
-      submission = { ...submissionWithoutQuotes, ...(filteredQuotes ? { citationQuotes: filteredQuotes } : {}) };
-      autoFixes.push('quote_orphan_filtered');
-      // 过滤后以修正后的 submission 续跑一次完整校验（全有全无：不能只信任"orphan 已清干净"，
-      // 仍要让 validateAndPromoteCitations 把别名/验真链路重新走一遍，保证结论仍正确）。
-      promotion = await validateAndPromoteCitations(
-        {
-          sessionId: session.researchSessionId,
-          conversationId: session.conversationId,
-          contract: session.contract,
-          answerDraft: submission.answerDraft,
-          ...(submission.citationQuotes ? { citationQuotes: submission.citationQuotes } : {}),
-        },
-        deps,
-        { dryRun },
-      );
-    }
-
-    if (!promotion.ok) {
-      promotion.issues.forEach(issue => issues.push({ code: issue.code, message: issue.message }));
-    } else if (promotion.citations.length === 0) {
-      // 最少引用规则：语法上一条合法标记都没有（否则会落进上面 promotion.ok=false 的分支）
-      issues.push({
-        code: 'no_citations',
-        message: '答案正文至少需要一条合法引用（[[cite:src_N]]），不得零引用发布',
-      });
-    } else if (session.contract.sourceConstraint.mode === 'web_required') {
-      // sourceTypesOf 改读候选真值后不再依赖本次晋升写库，dryRun 下同样成立。
-      const sourceTypes = await sourceTypesOf(deps, session.researchSessionId, promotion.citations);
-      if (!sourceTypes.includes('web')) {
-        issues.push({
-          code: 'web_required_missing',
-          message: '本次研究要求至少引用一条网页来源证据，当前答案没有引用任何网页证据',
-        });
-      }
-    }
+    const checked = await evaluateCitations(deps, session, submission, dryRun);
+    submission = checked.submission;
+    if (checked.autoFix) autoFixes.push(checked.autoFix);
+    issues.push(...checked.issues);
 
     if (issues.length === 0) {
       // P0-1：机械层全过即放行，不再有语义复核这道关口。
@@ -293,7 +358,7 @@ export async function runAnswerGate(
       // finalizeAnswer 据此判断是否需要改用修正后的 submission（见 answerActorsV2.ts）。
       return {
         verdict: 'pass',
-        promotion,
+        promotion: checked.promotion!,
         ...(autoFixes.length > 0 ? { fixedSubmission: submission, autoFixes } : {}),
       };
     }
@@ -316,6 +381,52 @@ export async function runAnswerGate(
     // 额度未耗尽也会走到这里：issues 全由 LLM 修不了/不值得修的码组成（unknown_alias 等），
     // 前缀标记原因，与"额度耗尽"的 fallback 区分开，供 trace 排查。
     : `repair_not_applicable：${issues.map(i => i.message).join('；')}`;
+
+  // P0-5：第三层——代码级降级发布。走到这里说明定向修复额度已耗尽，或本轮 issues 里根本
+  // 没有值得烧一次 LLM Repair 的码；在回落证据罗列之前，先试一次零模型调用的删句降级。
+  // badAliases 只会来自带 alias 的失败码（见 MechanicalIssue.alias 头注释）——no_citations/
+  // web_required_missing/invalid_session_state 都没有 alias，badAliases 恒空，天然跳过本层，
+  // 直接照旧走到下面的 fallback/no_evidence_blocked 判定（P0-5 规则 5、6）。
+  const badAliases = [...new Set(
+    issues
+      .map(issue => issue.alias)
+      .filter((alias): alias is string => typeof alias === 'string' && alias.length > 0),
+  )];
+  if (badAliases.length > 0) {
+    const degraded = degradeDraftByAliases({
+      answerDraft: submission.answerDraft,
+      citationQuotes: submission.citationQuotes,
+      badAliases,
+    });
+    if (degraded) {
+      if (degraded.remainingAliases.length === 0) {
+        // 删完后一条合法引用都不剩——没有材料可发布，落证据罗列 fallback（reason 前缀区分）。
+        return { verdict: 'fallback', reason: `degrade_no_citation_left：${fallbackReason}` };
+      }
+      const degradedSubmission: AnswerGateSubmission = {
+        coverage: 'partial',
+        answerDraft: degraded.answerDraft,
+        limitations: [...(submission.limitations ?? []), DEGRADE_LIMITATION_NOTE],
+        ...(degraded.citationQuotes ? { citationQuotes: degraded.citationQuotes } : {}),
+      };
+      // 降级稿是终稿候选（走到这一层已无后续 compose 改写它的机会），必须真实晋升写库，
+      // 不能沿用外层 dryRun——否则 pass 判定与实际落库结果不一致。同一套完整机械校验
+      // （evaluateCitations）重跑一遍：no_citations/web_required 等规则也要一并复核，
+      // 不能只看引用晋升本身是否合法。
+      const revalidated = await evaluateCitations(deps, session, degradedSubmission, false);
+      if (revalidated.issues.length === 0) {
+        return {
+          verdict: 'pass',
+          promotion: revalidated.promotion!,
+          fixedSubmission: revalidated.submission,
+          autoFixes: [...autoFixes, ...(revalidated.autoFix ? [revalidated.autoFix] : []), 'degraded_publish'],
+        };
+      }
+      // 理论上删干净后不应再失败——防御性兜底，仍回落证据罗列（reason 前缀区分）。
+      return { verdict: 'fallback', reason: `degrade_revalidate_failed：${fallbackReason}` };
+    }
+  }
+
   const evidence = await deps.evidenceForSession(session.researchSessionId);
   if (evidence.length > 0) {
     return { verdict: 'fallback', reason: fallbackReason };

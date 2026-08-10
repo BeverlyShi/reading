@@ -587,6 +587,107 @@ describe('answerGate — P0-3 Gate 内代码自动修正（零 LLM）', () => {
   });
 });
 
+describe('answerGate — P0-5 代码级降级发布（第三层，先于证据罗列 fallback）', () => {
+  it('两条引用，一条验真失败（额度耗尽）→ 删句降级 + partial + limitation，其余引用照常 pass', async () => {
+    const candidates = [bookCandidate(1), bookCandidate(2)];
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate({
+      session: makeSession(),
+      submission: {
+        coverage: 'complete',
+        answerDraft: '第一句可信 [[cite:src_1]]。第二句引文核对不了 [[cite:src_2]]。',
+        citationQuotes: [
+          { alias: 'src_1', quote: candidates[0].snippet },
+          { alias: 'src_2', quote: '这段引文与候选原文完全不匹配，纯属编造用于验真失败测试' },
+        ],
+      },
+      repairCount: 1, // 额度（MAX_ANSWER_REPAIRS=1）已耗尽，再次机械失败直接走第三层
+    }, deps);
+
+    expect(outcome.verdict).toBe('pass');
+    if (outcome.verdict !== 'pass') return;
+    expect(outcome.autoFixes).toContain('degraded_publish');
+    expect(outcome.fixedSubmission?.coverage).toBe('partial');
+    expect(outcome.fixedSubmission?.answerDraft).toContain('第一句可信');
+    expect(outcome.fixedSubmission?.answerDraft).not.toContain('第二句引文核对不了');
+    expect(outcome.fixedSubmission?.limitations).toEqual(
+      expect.arrayContaining(['部分论断因引文无法逐字核对已被移除']),
+    );
+    expect(outcome.promotion.citations).toHaveLength(1);
+    expect(outcome.promotion.citations[0].alias).toBe('src_1');
+  });
+
+  it('唯一一条引用验真失败（额度耗尽）→ 删句后一条引用都不剩，回落证据罗列 fallback', async () => {
+    const candidates = [bookCandidate(1)];
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate({
+      session: makeSession(),
+      submission: {
+        coverage: 'complete',
+        answerDraft: '唯一一句结论 [[cite:src_1]]。',
+        citationQuotes: [{ alias: 'src_1', quote: '这段引文与候选原文完全不匹配，纯属编造用于验真失败测试' }],
+      },
+      repairCount: 1,
+    }, deps);
+
+    expect(outcome.verdict).toBe('fallback');
+    if (outcome.verdict !== 'fallback') return;
+    expect(outcome.reason).toContain('degrade_no_citation_left');
+  });
+
+  it('repair_not_applicable 入口（unknown_alias）也能删句降级发布，而不是直接证据罗列', async () => {
+    const candidates = [bookCandidate(1)];
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate({
+      session: makeSession(),
+      submission: {
+        coverage: 'complete',
+        answerDraft: '这句引用了不存在的别名 [[cite:src_9]]。这句引用真实存在的材料 [[cite:src_1]]。',
+        citationQuotes: [
+          { alias: 'src_9', quote: '编造的引文，指向不存在的别名，且需要足够长度以越过最小长度闸' },
+          { alias: 'src_1', quote: candidates[0].snippet },
+        ],
+      },
+      repairCount: 0, // 额度未耗尽，但 unknown_alias 不在四类可修复码内，走 repair_not_applicable
+    }, deps);
+
+    expect(outcome.verdict).toBe('pass');
+    if (outcome.verdict !== 'pass') return;
+    expect(outcome.autoFixes).toContain('degraded_publish');
+    expect(outcome.promotion.citations.map(c => c.alias)).toEqual(['src_1']);
+  });
+
+  it('no_citations（正文零引用）没有可删的句子 → 直接 fallback，不进入降级层', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '这是回答，没有引用。' },
+      repairCount: 1,
+    }), deps);
+    expect(outcome.verdict).toBe('fallback');
+    if (outcome.verdict !== 'fallback') return;
+    expect(outcome.reason).not.toContain('degrade_');
+  });
+
+  it('降级稿重新晋升真实写库（非 dryRun），保证 pass 判定与落库结果一致', async () => {
+    const candidates = [bookCandidate(1), bookCandidate(2)];
+    const { deps, insertCallCount } = makeDepsWithInsertSpy(candidates);
+    const outcome = await runAnswerGate({
+      session: makeSession(),
+      submission: {
+        coverage: 'complete',
+        answerDraft: '可信的一句 [[cite:src_1]]。验真失败的一句 [[cite:src_2]]。',
+        citationQuotes: [
+          { alias: 'src_1', quote: candidates[0].snippet },
+          { alias: 'src_2', quote: '这段引文与候选原文完全不匹配，纯属编造用于验真失败测试' },
+        ],
+      },
+      repairCount: 1,
+    }, deps);
+    expect(outcome.verdict).toBe('pass');
+    expect(insertCallCount()).toBe(1);
+  });
+});
+
 describe('BEV-368 端到端事故 fixture：单括号 [cite:src_1] 两处，归一化后一轮过闸', () => {
   it('normalizeCitationMarkers（submissionFrom 的实际归一步骤）处理后，runAnswerGate 一轮通过，不再判 mechanical_fail', async () => {
     const deps = makeDeps([bookCandidate(1)]);

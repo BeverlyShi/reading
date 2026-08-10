@@ -339,6 +339,53 @@ describe('answerPipelineV2 — 机械失败 → repair → 机械通过 → 直�
   });
 });
 
+describe('answerPipelineV2 — P0-5 代码级降级发布：repair 后仍失败 → 降级 pass 而非证据罗列', () => {
+  it('repair 未能真正解决 not_citable，额度耗尽 → 删句降级 pass → finalize，不落 fallback', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      // src_2：citable=false —— 引用它必吃 not_citable（LLM_REPAIRABLE_ISSUE_CODES 内，先进 repair）
+      candidates: [bookCandidate(1), { ...bookCandidate(2), citable: false }],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        answerDraft: '第一句合法引用 [[cite:src_1]]。第二句引用了不可引用的材料 [[cite:src_2]]。',
+        citationQuotes: quotes(1, 2),
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+    });
+    const answerV2 = scriptedAnswerV2({
+      repairs: [{
+        schemaVersion: AGENT_V2_SCHEMA_VERSION,
+        // 修复模型未能真正解决问题，原样保留了 not_citable 引用
+        answerDraft: '第一句合法引用 [[cite:src_1]]。第二句引用了不可引用的材料 [[cite:src_2]]。',
+        citationQuotes: quotes(1, 2),
+        coverage: 'complete',
+      }],
+    });
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('partial');
+
+    const gateAfterRepair = await repo.loadOperation(operationId(TASK_ID, 'answer_gate', 1));
+    const gateResult = gateAfterRepair?.result as { verdict?: string; autoFixes?: string[] } | undefined;
+    expect(gateResult?.verdict).toBe('pass');
+    expect(gateResult?.autoFixes).toContain('degraded_publish');
+
+    const finalOp = await repo.loadOperation(operationId(TASK_ID, 'finalize', 0));
+    const finalResult = finalOp?.result as { body: string; coverage: string };
+    expect(finalResult.coverage).toBe('partial');
+    expect(finalResult.body).toContain('第一句合法引用');
+    expect(finalResult.body).not.toContain('不可引用的材料');
+
+    // 走的是 finalize（降级发布），不是 summarizing_evidence_v2 证据罗列
+    expect(await repo.loadOperation(operationId(TASK_ID, 'fallback', 0))).toBeNull();
+    const terminal = await repo.loadTerminalState(TASK_ID);
+    expect(terminal?.outputRef).toBe(operationId(TASK_ID, 'finalize', 0));
+  });
+});
+
 describe('answerPipelineV2 — P0-4 四类码准入：不可修复码直接 fallback，不烧 repair 额度', () => {
   it('引用未知别名（unknown_alias 不在四类可修复码内）→ 跳过 repair，直接兜底摘要，恒 partial', async () => {
     const repo = new InMemoryAgentRepository();
