@@ -353,7 +353,8 @@ export interface TraceRecord {
   answerReviewResult?: unknown;
   // kind=answer_repair_io 的字段（answerActorsV2.ts repairAnswer 的编排决策，不含模型 I/O）
   answerRepairInfo?: unknown;
-  // kind=answer_finalize 的字段（answerActorsV2.ts finalizeAnswer/fallbackAnswerV2 的最终归宿）
+  // kind=answer_finalize 的字段（answerActorsV2.ts finalizeAnswer/fallbackAnswerV2 的最终归宿；
+  // 含 answerBody=实际交付给用户的答案全文，见 traceAdapter.ts AnswerFinalizeTraceInfo）
   answerFinalizeInfo?: unknown;
   // kind=prompt_estimate 的字段（C1-c：traceLlm.ts 在模型调用前算出的 prompt 总量估算）
   promptEstimate?: unknown;

@@ -15,7 +15,7 @@ description: 需求验收通过后的收尾流程：commit → 开 PR → CI 绿
 旧流程是「先合先推、再看 CI」，红了 main 已经脏了——不要退回那个顺序。
 
 **执行位置**：/ship 可能跑在开发分支自己的 worktree 里。所有动主仓库的 git 命令一律带
-`-C /Users/shiboyang/reading`（下称 `$ROOT`），不要靠 cd，也不要在 worktree 里 checkout main。
+`-C /Users/shiboyang/Documents/reading`（下称 `$ROOT`），不要靠 cd，也不要在 worktree 里 checkout main。
 
 ---
 

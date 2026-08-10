@@ -504,7 +504,11 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
             citations: gate.promotion.citations,
             evidenceByCandidateRef,
           });
-          traceV2AnswerFinalize(outcome.researchSessionId, { destination: 'finalize', coverage: finalAnswer.coverage });
+          traceV2AnswerFinalize(outcome.researchSessionId, {
+            destination: 'finalize',
+            coverage: finalAnswer.coverage,
+            answerBody: finalAnswer.body,
+          });
           return finalAnswer;
         },
       }));
@@ -533,7 +537,11 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
           const { limitations } = submission;
           const summary = buildFallbackSummaryV2({ evidence, limitations });
           if (summary) {
-            traceV2AnswerFinalize(outcome.researchSessionId, { destination: 'fallback', coverage: summary.coverage });
+            traceV2AnswerFinalize(outcome.researchSessionId, {
+              destination: 'fallback',
+              coverage: summary.coverage,
+              answerBody: summary.body,
+            });
             return summary;
           }
           // BEV-368 E3：Evidence 表为空不代表没有可摘材料——退查登记簿 citable 候选
@@ -543,7 +551,7 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
           if (candidateSummary) {
             traceV2AnswerFinalize(
               outcome.researchSessionId,
-              { destination: 'fallback', coverage: candidateSummary.coverage },
+              { destination: 'fallback', coverage: candidateSummary.coverage, answerBody: candidateSummary.body },
             );
             return candidateSummary;
           }

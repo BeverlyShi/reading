@@ -335,6 +335,12 @@ export function traceV2AnswerRepair(researchSessionId: string, info: AnswerRepai
 export interface AnswerFinalizeTraceInfo {
   destination: 'finalize' | 'fallback' | 'salvage' | 'no_evidence_blocked';
   coverage?: 'complete' | 'partial';
+  /**
+   * 实际交付给用户的答案全文（FinalAnswer.body，渲染后的最终形态）。取渲染产物而非
+   * answerDraft：修复输出非法时上游已降级回原稿，finalize 时点的 body 就是真交付的那份。
+   * no_evidence_blocked 无交付物，缺省。
+   */
+  answerBody?: string;
 }
 
 export function traceV2AnswerFinalize(researchSessionId: string, info: AnswerFinalizeTraceInfo): void {
