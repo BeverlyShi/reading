@@ -171,6 +171,14 @@ export interface NormalizedBookResult {
    * 时缺省。
    */
   contextNote?: string;
+  /**
+   * 候选来历（RAG 可引用邻接扩展）：`search_anchor` 是检索直接命中的锚点，
+   * `structural_neighbor` 是锚点的同章前后块/同结构组兄弟块被晋升成的正式候选。
+   *
+   * 只用于交付层诊断与去重（deliveryContext 据此不给邻接候选再做二次邻接扩展），
+   * **不改变引用资格**——citable 仍只看 cfiStart。老 raw_result 无此字段，缺省按锚点对待。
+   */
+  origin?: 'search_anchor' | 'structural_neighbor';
 }
 
 export interface NormalizedWebResult {

@@ -37,6 +37,8 @@ function makeBookResult(opts: {
   bookTitle: string;
   chunkId: string;
   chapterTitle?: string;
+  /** RAG 邻接扩展：'structural_neighbor' 表示该候选本身就是某个锚点晋升出来的邻接块 */
+  origin?: 'search_anchor' | 'structural_neighbor';
 }): NormalizedSearchResult {
   return {
     resultRef: opts.resultRef,
@@ -53,6 +55,7 @@ function makeBookResult(opts: {
       chunkId: opts.chunkId,
       text: '命中 chunk 原文',
       cfiStart: 'epubcfi(/fake)',
+      ...(opts.origin ? { origin: opts.origin } : {}),
     },
   };
 }
@@ -458,5 +461,47 @@ describe('buildBookDeliveryContext：C2 跨命中去重 + 全局预算', () => {
     const results = [makeBookResult({ resultRef: 'r1', bookId: 'bookSingle', bookTitle: '单命中书', chunkId: 'cM' })];
     const contextText = await buildBookDeliveryContext(results);
     expect(contextText).toContain('中间段');
+  });
+});
+
+describe('buildBookDeliveryContext：已晋升的结构邻接候选（RAG 可引用邻接扩展 P0/P1）', () => {
+  /** 长书 + 前后各一段的常规邻接查询桩 */
+  function stubAdjacent(rows: Array<{ id: string; text: string; seq: number }>) {
+    contentRawMock.getContentRawText.mockResolvedValue('');
+    dbMock.select.mockImplementation(async (sql: string) => {
+      if (sql.includes('WHERE id = ?')) return [{ chapter_chunk_id: 'cc1', seq: 5, struct_group_id: null }];
+      return rows;
+    });
+  }
+
+  it('邻接块已晋升为正式候选 → 不再作为 non-citable 邻接正文重复输出（且与候选顺序无关）', async () => {
+    stubAdjacent([{ id: 'p4', text: '未晋升的前一段', seq: 4 }, { id: 'p6', text: '已晋升的后一段', seq: 6 }]);
+
+    // 候选顺序：锚点 c5 在前、它的邻接候选 p6 在后——旧的「边遍历边登记」在这个顺序下
+    // 会先查 c5 的邻接、把 p6 正文当新内容拼进来，正是预置去重要消灭的顺序依赖。
+    const results = [
+      makeBookResult({ resultRef: 'r1', bookId: 'bookLong', bookTitle: '长书', chunkId: 'c5' }),
+      makeBookResult({
+        resultRef: 'r2', bookId: 'bookLong', bookTitle: '长书', chunkId: 'p6',
+        origin: 'structural_neighbor',
+      }),
+    ];
+    const contextText = await buildBookDeliveryContext(results);
+
+    expect(contextText).toContain('未晋升的前一段'); // 未晋升的邻居仍走 contextText 兜底
+    expect(contextText).not.toContain('已晋升的后一段');
+  });
+
+  it('structural_neighbor 候选自身不再触发邻接查询（不扩「邻居的邻居」）', async () => {
+    stubAdjacent([{ id: 'p4', text: '邻居的邻居', seq: 4 }]);
+
+    const results = [makeBookResult({
+      resultRef: 'r1', bookId: 'bookLong', bookTitle: '长书', chunkId: 'n1',
+      origin: 'structural_neighbor',
+    })];
+    const contextText = await buildBookDeliveryContext(results);
+
+    expect(contextText).toBeUndefined();
+    expect(dbMock.select).not.toHaveBeenCalled();
   });
 });

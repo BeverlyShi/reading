@@ -22,6 +22,7 @@ import { rerankDocuments } from './rerankService';
 import type { ParagraphChunk } from '../types/mindmap';
 import { normalizeHref } from '../utils/hrefUtils';
 import { rrfMerge } from './retrieval/rrf';
+import { adjacentSeqs } from './retrieval/neighbors';
 import { searchAcrossBooksCore, searchSimilarChunksCore, type SearchOpts } from './retrieval/pipeline';
 import type { ChunkRow, MatchedBySource, RetrievalCandidate, RetrievalHit, RetrievalPorts } from './retrieval/ports';
 
@@ -358,4 +359,79 @@ export async function fetchChunksById(
     }
   }
   return { chunks, chapterTitles, chapterHrefs, bookLangs };
+}
+
+/** 单个锚点在结构组分支下最多取回的兄弟块数——组扩展的目的是拼回被切碎的清单，不是整章外扩。 */
+const NEIGHBOR_STRUCT_GROUP_LIMIT = 4;
+
+/**
+ * 取检索锚点的结构邻接块（RAG 可引用邻接扩展 P0）：按锚点 chunkId 查回它同章的前后块
+ * （无 struct_group_id）或同结构组兄弟块（有 struct_group_id，最多 4 块）。
+ *
+ * 与 deliveryContext.ts 的 loadAdjacentRows 的关键区别：那边只取 id/text，产物是 non-citable
+ * 的邻接上下文；这里走 fetchChunksById 取回完整行（含 cfi_start/cfi_end 与章节标题/href），
+ * 调用方（research/tools/searchBooks.ts）据此把邻接块登记成拥有独立 alias 的正式候选——
+ * 引用资格判据是 chunk.cfiStart，不带 CFI 的邻接块登记进去全是 non-citable，扩展即落空。
+ *
+ * 不跨 chapter_chunk_id 由 SQL 天然保证。返回 Map：锚点 chunkId → 该锚点的邻接命中（seq 升序）；
+ * 邻接块没有检索分数，score 恒为 0（调用方不读它，排序由锚点顺序 + 追加顺序决定）。
+ */
+export async function fetchNeighborChunks(
+  anchorChunkIds: string[],
+): Promise<Map<string, SemanticSearchHit[]>> {
+  const byAnchor = new Map<string, SemanticSearchHit[]>();
+  // 空 ids 不能进 SQL：`IN ()` 是语法错误。
+  if (anchorChunkIds.length === 0) return byAnchor;
+
+  const db = await getDb();
+  const placeholders = anchorChunkIds.map((_, i) => `$${i + 1}`).join(', ');
+  const anchorRows = await db.select<
+    Array<{ id: string; chapter_chunk_id: string; seq: number; struct_group_id: string | null }>
+  >(
+    `SELECT id, chapter_chunk_id, seq, struct_group_id FROM paragraph_chunks WHERE id IN (${placeholders})`,
+    anchorChunkIds,
+  );
+
+  const neighborIdsByAnchor = new Map<string, string[]>();
+  const wanted = new Set<string>();
+  for (const anchor of anchorRows) {
+    const rows = anchor.struct_group_id
+      ? await db.select<Array<{ id: string }>>(
+          `SELECT id FROM paragraph_chunks
+             WHERE chapter_chunk_id = $1 AND struct_group_id = $2 AND id != $3
+             ORDER BY seq ASC LIMIT $4`,
+          [anchor.chapter_chunk_id, anchor.struct_group_id, anchor.id, NEIGHBOR_STRUCT_GROUP_LIMIT],
+        )
+      : await db.select<Array<{ id: string }>>(
+          `SELECT id FROM paragraph_chunks
+             WHERE chapter_chunk_id = $1 AND seq IN ($2, $3)
+             ORDER BY seq ASC`,
+          [anchor.chapter_chunk_id, ...adjacentSeqs(anchor.seq)],
+        );
+    const ids = rows.map(row => row.id);
+    neighborIdsByAnchor.set(anchor.id, ids);
+    for (const id of ids) wanted.add(id);
+  }
+  if (wanted.size === 0) return byAnchor;
+
+  const { chunks, chapterTitles, chapterHrefs, bookLangs } = await fetchChunksById([...wanted]);
+  for (const [anchorId, ids] of neighborIdsByAnchor) {
+    const hits: SemanticSearchHit[] = [];
+    for (const id of ids) {
+      const chunk = chunks.get(id);
+      if (!chunk) continue;
+      const chapterTitle = chapterTitles.get(id);
+      const chapterHref = chapterHrefs.get(id);
+      const bookLang = bookLangs.get(id);
+      hits.push({
+        chunk,
+        score: 0,
+        ...(bookLang ? { bookLang } : {}),
+        ...(chapterTitle ? { chapterTitle } : {}),
+        ...(chapterHref ? { chapterHref } : {}),
+      });
+    }
+    if (hits.length > 0) byAnchor.set(anchorId, hits);
+  }
+  return byAnchor;
 }

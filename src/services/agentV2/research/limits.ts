@@ -74,19 +74,27 @@ export const TRANSCRIPT_RESULT_MAX_CHARS = 2000;
  * 上限，不是常态长度：宁短勿长，防止个别异常长注释单条吃穿交付预算。截断按码点（不保证
  * 完整句，见 sliceByCodePoints），真实分布统计与更精细的语义截断留给产品侧后续任务。
  *
- * 6（BOOK_SEARCH_TOP_K）× 200 = 1200，与 NOTE_TOTAL_BUDGET_CHARS 的量级呼应：单调用正常
- * 情况下不需要额外裁剪，NOTE_TOTAL_BUDGET_CHARS 只是防御 coverage 分支等跨批合并场景。
+ * 这道上限只管「登记进簿子的那一份」（含 raw_result / search_candidates.context_note 列，
+ * 供 trace 与诊断）：运行时交付预算已由 NOTE_TOTAL_BUDGET_CHARS = 0 全额清零，模型看不到
+ * note。两者是两件事，改这里不会让 note 重新出现在 tool_result 里。
  */
 export const NOTE_MAX_CHARS_PER_CANDIDATE = 200;
 
 /**
  * P0-3B：单条 tool_result 内 Σ candidates[].contextNote 的总预算，与
  * Σ candidates[].snippet / contextText 共享同一份 TRANSCRIPT_CALL_MAX_CHARS（见其头注释），
- * 但额外设一道独立上限——note 是辅助信息，不应该无节制地挤占单调用总预算。
- * enforceCallBudget（toolExecutor.ts）先把 note 总量裁到这个上限以内，再参与整体记账；
- * 超限时从末位候选往前清 note（正文 snippet 优先保留，见其头注释）。
+ * 但额外设一道独立上限——enforceCallBudget（toolExecutor.ts）先把 note 总量裁到这个上限
+ * 以内，再参与整体记账；超限时从末位候选往前清 note（正文 snippet 优先保留）。
+ *
+ * 1200 → 0（RAG 可引用邻接扩展 P0）：这 1200 字符让给结构邻接候选的可引用正文。note 是
+ * LLM 生成的 non-citable 导航说明，Gate 输入里本来就没有它（EvidenceCandidate 无此字段），
+ * 拿它换「答案所在的前后块能不能拥有独立 alias」是明确划算的交换。上限为 0 意味着
+ * enforceCallBudget 第一段循环会把全部模型可见 note 清空——这是**运行时交付**预算，
+ * 不影响：登记簿 search_candidates.context_note 列（原值保留，供 trace/诊断）、
+ * 索引侧 paragraph_chunks.context_text（embedding/FTS/rerank 照旧使用）。
+ * 想恢复展示只需把这个数字调回非 0，链路本身不变。
  */
-export const NOTE_TOTAL_BUDGET_CHARS = 1200;
+export const NOTE_TOTAL_BUDGET_CHARS = 0;
 
 /**
  * B1-c：单条 tool_result 的模型可见文本上限（Σ candidates[].snippet + Σ candidates[].
@@ -105,13 +113,17 @@ export const NOTE_TOTAL_BUDGET_CHARS = 1200;
  * 一致——6 条 note 全清、末 2 条候选 snippet 全清。也就是说 BOOK_SEARCH_TOP_K=6 在交付层
  * 实际恒等于 4，而 contextNote 生成了、查库了、100% 没到过模型眼前。
  *
- * 新账（逐名次预算见 tools/searchBooks.ts SNIPPET_BUDGET_BY_RANK）：
- *   snippet 上界 1400+1000+1000+900+900+900 = 6100
- *   note      6 × 200                        = 1200
- *   contextText 保底席位                      =  800
- * 合计上界 8100，仍超 7000，故有 contextText 保底时 note 依旧会先让位——
- * 但 6 条候选的正文一条都不会再被清掉。
- * 想让 note 也活下来需要约 7400，那属于「note 到底要不要留」的单独决策，不在本次范围内。
+ * 新账（RAG 可引用邻接扩展 P0 重排；逐名次预算见 tools/searchBooks.ts SNIPPET_BUDGET_BY_RANK
+ * 与 ADJACENT_CANDIDATE_SNIPPET_CHARS）：
+ *   锚点 snippet 上界 1400+1000+1000+900+900+900 = 6100
+ *   邻接候选 snippet  2 × 400                    =  800
+ *   note             NOTE_TOTAL_BUDGET_CHARS = 0 =    0
+ *   合计 6900 ≤ 7000
+ * contextText 不再有保底席位（原 CONTEXT_TEXT_FLOOR_CHARS = 800 已删）：让位优先级是
+ * **候选正文 > contextText > note**，contextText 在候选正文之外有多少空间用多少，可以被
+ * 压到 0。保底若留着，6900 + 800 会冲破 7000，而 enforceCallBudget 兜底时清的是末位候选的
+ * snippet——恰好是刚晋升的邻接候选。**任何已登记 alias 的候选都必须带得出正文**，
+ * 「有别名没内容」的空壳候选是这条账本要杜绝的头号事故。
  *
  * 代价：单条 tool_result 的模型可见文本上界从 4000 涨到 7000 字符（约 1300 → 2300 token）。
  * 这是本次修复唯一的成本项，要调小就动这里和 SNIPPET_BUDGET_BY_RANK 两处。

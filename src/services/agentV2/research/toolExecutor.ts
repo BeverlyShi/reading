@@ -716,19 +716,20 @@ async function assembleDeliveryContexts(
         .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
     );
     // B1-c 修正：预算决策前移到装配时点。旧实现让交付上下文先按 3500 成型、再在
-    // enforceCallBudget 里被 snippet 挤掉（snippet 无条件优先吃满额度，6 条 800 字的
-    // 命中就能把 contextText 整条删光）——既白做一遍重 IO，又让交付层常态失效。
+    // enforceCallBudget 里被 snippet 挤掉——既白做一遍重 IO，又让交付层常态失效。
     // 这里先算出 contextText 能用多少：单调用额度减去 snippet 与 contextNote 已占的部分
     // （P0-3B：note 计入同一份预算，否则装配阶段算出的额度会偏乐观，note 一进来就把
-    // contextText 挤爆），但不低于 CONTEXT_TEXT_FLOOR_CHARS 的保底席位；coverageContext
-    // 与其分隔符一并从中扣除。无注释旧候选 noteTotal 恒为 0，这条改动对它们零影响。
+    // contextText 挤爆），coverageContext 与其分隔符一并从中扣除。
+    //
+    // RAG 邻接扩展 P0：这里曾有 CONTEXT_TEXT_FLOOR_CHARS 的 800 字保底席位，现已取消——
+    // 保底会让「候选正文吃满 6900 + contextText 拿走 800」冲破 7000，而 enforceCallBudget
+    // 的最后一段是从末位候选清 snippet，被清的恰好是刚晋升的邻接候选（有 alias 没内容的
+    // 空壳）。新优先级：候选正文 > contextText > note，contextText 有多少空间用多少，
+    // 可以被压到 0（额度不足时装配阶段直接跳过，不白做一遍重 IO）。
     const coverageContext = coverageContextOf(pending.raw);
     const snippetTotal = result.candidates.reduce((sum, c) => sum + c.snippet.length, 0);
     const noteTotal = result.candidates.reduce((sum, c) => sum + (c.contextNote?.length ?? 0), 0);
-    const contextBudget = Math.max(
-      CONTEXT_TEXT_FLOOR_CHARS,
-      TRANSCRIPT_CALL_MAX_CHARS - snippetTotal - noteTotal,
-    );
+    const contextBudget = Math.max(0, TRANSCRIPT_CALL_MAX_CHARS - snippetTotal - noteTotal);
     const deliveryBudget = contextBudget - (coverageContext ? coverageContext.length + 2 : 0);
     const deliveryContext = isWholeBookStructuralBootstrap(pending.raw) || deliveryBudget <= 0
       ? undefined
@@ -744,15 +745,6 @@ async function assembleDeliveryContexts(
 }
 
 /**
- * contextText 在单调用预算里的保底席位：snippet 再多也挤不掉这部分交付上下文。
- *
- * 没有保底时，snippet 无条件优先吃满 TRANSCRIPT_CALL_MAX_CHARS——6 个 800 字的命中就把
- * contextText 整条删光，相对「8000/轮、从不动 contextText」的旧行为是纯回归：交付层
- * （短书全文 / 邻接块 / 结构组）在常见命中密度下等于不存在。
- */
-const CONTEXT_TEXT_FLOOR_CHARS = 800;
-
-/**
  * B1-c：单条 tool_result 的模型可见文本守 TRANSCRIPT_CALL_MAX_CHARS，
  * total = Σ candidates[].snippet.length + contextText.length。
  *
@@ -762,11 +754,15 @@ const CONTEXT_TEXT_FLOOR_CHARS = 800;
  *  - 记账口径从「整轮聚合」改为「逐调用」，纯按字符长度、零跨调用状态。部分重放时批次
  *    变小不会改变任何一条已算过的结果，transcript 前缀因而稳定。
  *
+ * 让位优先级（RAG 邻接扩展 P0 重排）：**候选正文 > contextText > note**。
  * contextText 的额度已经在阶段 2.5 装配时按同一口径分配好（见 assembleDeliveryContexts），
- * 这里只是兜底：coverageContext 本身长得离谱时按保底席位截一刀，随后先从末位候选往前清
- * contextNote（P0-3B：note 是辅助信息，正文优先保留），仍超限再清 snippet（保留 alias 与
- * source——模型仍知道「这里有一条候选」，需要细节时换个更聚焦的 query 重搜即可）。
- * contextText 不再被整体丢弃。
+ * 这里只是兜底——coverageContext 不受装配预算约束，长得离谱时在这里按「候选正文之外的
+ * 剩余额度」截一刀，可以截到 0；随后清 note，仍超限才轮到从末位候选清 snippet（保留 alias
+ * 与 source，模型仍知道「这里有一条候选」）。
+ *
+ * 最后一段是纯兜底，正常账本下永远走不到：Σ snippet 上界 6900（见 limits.ts 账本）恒 < 7000，
+ * 只有 snippet 自身吃穿上限才会触发。**清 snippet = 制造「有 alias 没内容」的空壳候选**，
+ * 是这条链路最忌讳的事故形态，故 contextText 必须先让干净。
  */
 function enforceCallBudget(result: SearchToolResult): void {
   // P0-3B：note 先过自己独立的总量上限（NOTE_TOTAL_BUDGET_CHARS），与下方整体记账无关——
@@ -784,7 +780,10 @@ function enforceCallBudget(result: SearchToolResult): void {
   if (total <= TRANSCRIPT_CALL_MAX_CHARS) return;
 
   if (result.contextText !== undefined) {
-    const room = Math.max(CONTEXT_TEXT_FLOOR_CHARS, TRANSCRIPT_CALL_MAX_CHARS - snippetTotal - noteTotal);
+    // 候选正文绝对优先：room 只取「上限减去正文与 note」，没有下限保底（旧的 800 保底
+    // 原本是为了不让 note 把 contextText 挤光，note 预算清零后它只剩下反效果——顶着
+    // 保底不切 contextText，就只能去清候选 snippet）。
+    const room = Math.max(0, TRANSCRIPT_CALL_MAX_CHARS - snippetTotal - noteTotal);
     if (result.contextText.length > room) {
       result.contextText = sliceByCodePoints(result.contextText, room);
     }
