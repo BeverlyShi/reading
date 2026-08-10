@@ -24,14 +24,28 @@ export const FALLBACK_SUMMARY_MAX_EVIDENCE = 8;
  */
 export const FALLBACK_SUMMARY_CANDIDATE_SNIPPET_MAX_CHARS = 200;
 
-// ── v2 作答闸门（BEV-376）───────────────────────────────────────────────────
+/**
+ * P0-4：单次作答流程内，LLM Repair（repairServiceV2）总共允许触发的次数上限。此前
+ * （BEV-360）是 2，trace 复盘发现第二次修复基本不产生增量——第一次已经把 allowlist 范围内
+ * 能修的都修了，第二次要么原样返回、要么继续踩同样的坑，多花一次模型往返时间，却换不来
+ * 更高的过闸率。answerGate.ts 用它判断 mechanical_fail 是否还能再进一次 Repair；recovery.ts
+ * 不读它——恢复计划只回放 operations 表里已记录的结果，不重新校验是否合规。
+ */
+export const MAX_ANSWER_REPAIRS = 1;
 
-/** Risk Gate 判 low_risk 允许的最少/最多引用条数（含端点） */
-export const ANSWER_GATE_LOW_RISK_MIN_CITATIONS = 1;
-export const ANSWER_GATE_LOW_RISK_MAX_CITATIONS = 3;
+/**
+ * P0-4：四类「代码修不了、必须靠 LLM 改写」的机械失败码——answerGate.ts 的准入判断用它筛：
+ * 只有当本轮 issues 里至少含其中一个码时，mechanical_fail 才值得再耗一次 LLM Repair 额度；
+ * issues 全部由这四类之外的码组成（如 unknown_alias/source_forbidden/quote_too_short/
+ * web_required_missing/malformed 系）时，Repair 在 allowlist 约束下要么改不动、要么不该动
+ * （比如 unknown_alias 本就没有对应材料可换），直接判 fallback 更省一次无意义的模型调用。
+ * 混合形状（四类 + 其他码并存）仍进 Repair——修复输入携带全部 issues，不做筛选。
+ */
+export const LLM_REPAIRABLE_ISSUE_CODES = [
+  'quote_unverified',
+  'not_citable',
+  'quote_missing',
+  'no_citations',
+] as const;
 
-/** Risk Gate 判 low_risk 允许的最大轮次（研究环 turnCount，含端点） */
-export const ANSWER_GATE_LOW_RISK_MAX_TURNS = 2;
-
-/** Risk Gate 判 low_risk 允许的正文最大字符数——超过则转语义复核，不假设"越短越对" */
-export const ANSWER_GATE_LOW_RISK_MAX_ANSWER_LENGTH = 2400;
+export type LlmRepairableIssueCode = typeof LLM_REPAIRABLE_ISSUE_CODES[number];

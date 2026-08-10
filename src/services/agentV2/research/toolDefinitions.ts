@@ -3,9 +3,8 @@
  *
  * 唯一真值：模型经原生 function-calling 注册这些工具，路由规则与使用约束一律写在
  * description 里，system prompt 不得重复罗列（见 probe/systemPrompt.ts / research/researcherPrompt.ts
- * 顶部注释）。search_books/search_web 的工具对象在首轮与研究阶段两处复用同一份定义
- * （同一个对象引用，不重复声明），read_page（BEV-373）只在研究阶段出现，submit_answer
- * 是研究环收口的唯一出口。
+ * 顶部注释）。Probe 首轮只注册四个路由工具；search_books/search_web/read_page 只在研究阶段
+ * 出现，submit_answer 是研究环收口的唯一出口。
  */
 
 import type { ClosureReason, SourceConstraint } from '../protocol';
@@ -31,62 +30,49 @@ const REPORT_RESTRICTED_DESCRIPTION = [
 ].join('');
 
 const BEGIN_RESEARCH_DESCRIPTION = [
-  '当问题需要获得新证据、且检索未被用户禁止时调用，启动研究。',
-  '先判断证据目标：coverage 仅限指向**全书/全章结构**的问题，用 evidenceGoal=coverage——',
-  '触发词例如"讲了什么/讲了啥/概括/概述/主要内容/目录/结构"；',
-  '查找最相关的事实、原因、观点或数据用 evidenceGoal=relevance——',
-  '"核心观点/主要主张是什么"属于此类：问的是作者的主张而非书的结构脉络，',
-  '不得仅因问题提到"这本书"就误判为 coverage。',
-  '"书里关于 X 是怎么讲/怎么说的""作者对 X 的看法"这类**主题/内容指向**问题同样判 relevance——',
-  '问的是某个具体主题在书中怎么讲，不是全书结构脉络，即使措辞里带"这本书"也不改判。',
-  '概览之外还带具体诉求时（如"这本书讲了什么，重点说下方法论"）仍判 coverage，',
-  '并把该具体诉求原样保留进 resolvedQuestion，供研究环在骨架之上补做定向检索，不得只判 relevance 丢掉概览诉求。',
-  'coverage 的首批目录/引言/精确章节/全文读取由代码执行，本轮不得附带检索调用，也不得提前猜后续语义 query。',
-  '再判断问题复杂度：complexity=single_point 仅限单一概念定义、单一事实查询（如"什么是X"',
-  '"Y的作者是谁"）；枚举/比较/综合/概览类诉求，或拿不准的情况，一律用 complexity=multi_part，',
-  '不确定时优先选 multi_part——误判为 single_point 会让研究环预算过早收紧。',
-  'relevance 必须在同一轮附带 1～3 个最关键的检索调用（search_books / search_web）：',
-  '按"当前缺什么独立证据"组织检索，不要把问题句子里的每个名词都机械拆成一次检索；',
-  '简单的单跳问题默认只发起 1 个检索调用。',
-  '只要首个证据缺口的检索方向已经明确——无论是书内还是联网——就应当在本轮同时附带首批',
-  '检索调用，不要留给研究环下一轮再发起。',
-  '首轮只发起首批最关键的证据缺口，不要预测总共需要几轮、也不要穷举所有可能的子问题——',
-  '后续缺口留给研究环在下一轮再发起。',
+  '当回答需要新证据、且用户未禁止检索时调用，登记并启动研究。必须同时建立回答问题所需的',
+  '最小完整证据清单；此时尚未取得证据，所有维度必须为 missing、supportingAliases 为空，',
+  'verdict 为 insufficient。不得同轮调用 search_books 或 search_web。',
+  '范围内目标资源语言唯一可确定时，必须同时给出 initialQuery 与 queryLanguage 作为首条',
+  '检索 query；范围为空、目标资源语言不唯一或无法确定时，两项都不要给出，不得臆造语言。',
 ].join('');
 
 const SEARCH_BOOKS_DESCRIPTION = [
   '在书籍正文中做语义检索，取回与查询相关的原文片段。',
-  '只能与 begin_research 同轮调用，或在研究已经开始后使用。',
+  '只能在研究已经开始后由 Researcher 使用。',
   '部分结果附带 context_note [non-citable]：AI 生成的导航说明，只用于判断命中是否相关、',
-  '覆盖了哪个语义角色（定义/原因/方案等），不是书籍原文——禁止从 context_note 生成',
+  '覆盖了什么内容（定义/原因/方案等），不是书籍原文——禁止从 context_note 生成',
   'citationQuotes 或事实性主张，citation quote 与事实主张只能取自候选正文本身。',
 ].join('');
 
 const SEARCH_BOOKS_QUERY_DESCRIPTION = [
-  '定义、原因、论证、观点、比较类问题：用一个完整自然短句并保留疑问词（为什么/如何/是什么），',
-  '不要把疑问句和关键词标签硬拼在一起——反例："What is Busy Brain definition"、',
-  '"X meaning explained"、"开源模型毫无价值 理由"；正例：How does the book define ',
-  '"Busy Brain"?、"作者为什么认为开源模型毫无价值"。只有查专名、数字、逐字出处定位这类',
-  '不需要语义理解的检索才允许用带主体的紧凑关键词串（如"检视阅读 类型 做法"）。',
-  'query 要描述当前尚缺的哪一份证据，不要机械复述用户问题原句、也不要把问题里的名词堆叠罗列——',
-  '先想清楚"我现在还不知道什么"，再把这个缺口写成一句自然的检索请求。',
-  '同一证据缺口的多个侧面合并在一条 query 里，不要拆成多条检索；',
-  '但互不重叠的独立证据缺口应拆成多条 query，除非只剩最后一个缺口，否则应在同一轮并发提交',
-  '2-3 条（每轮最多 3 个工具调用，与 search_web/read_page 共享同一上限）——逐轮串行地',
-  '一次只试探一个方向、连续多轮各发一条近义改写，是浪费预算的反模式。',
-  '多部分枚举类问题（按周/按章/分要素逐项列举）：一轮并发 3 条 query 分别覆盖不同部分，',
-  '至多两轮取齐后收口。',
-  'query 语言必须与目标书籍的正文语言一致（见冻结研究上下文里的"目标资源语言"）——',
-  '英文书用英文 query，中文书用中文 query；未标注语言时依用户问题语言。',
+  '用一个完整自然短句描述当前尚缺的那份证据。先想清楚『我现在还不知道什么』，再把缺口写成',
+  '一句检索请求，不要机械复述用户问题或堆叠名词。定义、原因、论证、观点、比较类问题保留疑问词；',
+  '只有查专名、数字、逐字出处定位时才使用紧凑关键词串。',
+  '同一证据缺口的多个侧面可在同一轮用多条互不重复的 query 并发覆盖并共用 gapId；',
+  '互不重叠的独立缺口使用不同 gapId。多部分枚举题一轮并发覆盖不同部分，至多两轮取齐后收口。',
+  'query 语言必须与目标书籍正文语言一致；未标注时使用用户问题语言。',
 ].join('');
 
 const SEARCH_WEB_DESCRIPTION = [
-  '联网检索，取回与查询相关的网页结果。',
-  '只能与 begin_research 同轮调用，或在研究已经开始后使用。',
-  '行情/股价/财务数据类查询必须带 topic=finance，以获得权威行情源；query 使用英文并包含股票代码（ticker）。',
-  'query 中禁止使用"昨天/昨日/今天/最新/近期/yesterday/today/latest"等相对时间词——',
-  '搜索引擎无法解析它们；需要时效约束时，把相对时间换算成绝对日期写进 query，',
-  '或改用 freshness/topic 参数表达。',
+  '联网检索，取回与当前证据缺口相关的网页结果。',
+  '只能在研究已经开始后由 Researcher 使用。',
+  '检索结果摘要可以用于判断来源是否相关；当摘要被截断、语义不完整，或需要核对复杂论断的上下文时，',
+  '再对相应结果调用 read_page。\n',
+  'query 中不得使用『昨天/昨日/今天/最新/近期/yesterday/today/latest』等相对时间词。涉及时间时，',
+  '必须根据 task.currentDate 或已解析的 resolvedQuestion 换算成明确日期或时间范围；',
+  '需要宽泛的近期过滤时可同时使用 freshness。\n',
+  '行情、股价和财务数据查询必须设置 topic=finance，并在 query 中使用英文公司名或股票代码；',
+  '时事新闻设置 topic=news；其他问题使用 general 或省略 topic。',
+].join('');
+
+const SEARCH_WEB_QUERY_DESCRIPTION = [
+  '用一个完整、自然的检索语句描述当前仍缺少的证据，不要机械复述用户原问题或堆叠关键词。',
+  'query 应包含必要的主体、关系和已解析的绝对时间范围，使其脱离聊天记录仍可理解。\n',
+  '同一证据缺口需要从多个不同角度取证时，可以在同一轮提交多条互不重复的 query，并共用同一个 gapId；',
+  '互不重叠的独立缺口使用不同 gapId。完全相同或只有无意义措辞变化的 query 不得重复提交。\n',
+  'query 语言应根据目标网页来源选择：中文来源优先使用中文，英文或国际来源优先使用英文；',
+  '不要因为当前书籍是英文，就强制所有网页检索使用英文。',
 ].join('');
 
 const READ_PAGE_DESCRIPTION = [
@@ -100,6 +86,8 @@ const READ_PAGE_DESCRIPTION = [
 
 const SUBMIT_ANSWER_DESCRIPTION = [
   '研究到此结束的唯一出口：不再检索，直接提交要点大纲并终止研究环。',
+  '必须同时提交最终 assessment，原子地记录本次充分性判断依据的完整研究进度：',
+  '直接照抄系统给出的研究进度，不得把仍缺的维度写成 supported。',
   '**answerDraft 不是面向用户的成文回答，最终成文由后续净室撰写环节完成**——你只需要把',
   '回答所需的核心事实/结论分条列出，每条一句话，紧跟支持它的 [[cite:src_N]] 引用；',
   '不要写导语、过渡句、总结段或任何修辞性铺陈，不要把要点连缀成完整段落。',
@@ -123,34 +111,79 @@ const SUBMIT_ANSWER_DESCRIPTION = [
 // P0-2：可观测的意图信息——queryLanguage 供人工核对/后续分析用，机械语言一致性校验
 // （research/tools/toolGate.ts 第 5 道闸）只看 query 内容本身的 script，不依赖这个字段。
 const QUERY_LANGUAGE_PARAM_DESCRIPTION =
-  '本条 query 使用的语言（ISO 639-1，如 "en"/"zh"），可选，仅供追踪与人工核对。';
+  '本条 query 实际使用的语言代码（ISO 639-1，例如 en、zh），用于 trace 与评测观测；'
+  + '必须与 query 文本一致，但不替代代码对 query 文本和目标资源语言的校验。';
 
-// P0-3（BEV-368 §8.3）→ #16 收口为结构必填：Evidence Assessment 的规则写进这里与静态
-// system prompt（research/researcherPrompt.ts），不逐轮动态注入——协议载体只能是工具参数
-// 本身。turn 0（begin_research 同轮的种子检索、coverage 结构 bootstrap）不受本要求约束，
-// 从研究环第 1 轮起 assessment 与 gapId 均为必填，缺一即被拒绝——见 research/tools/
-// toolGate.ts 第 9 道闸 assessment_required。single_point 题（单一定义/事实）维度数量应与
-// 问题复杂度匹配，1～2 个维度即够，不必凑够多个。
+// P2-2：begin_research 的首搜 query 契约——只在范围内目标资源语言唯一可确定时才提供，
+// 供 Runtime 首搜合成直接复用（loopDriver.bootstrapSearchCalls），避免用户问题语言与
+// 目标资源正文语言不一致时首搜被判定 mismatch 而白耗一次 Action Resolver 换向。
+const INITIAL_QUERY_PARAM_DESCRIPTION = [
+  '范围内目标资源语言唯一可确定时，把 resolvedQuestion 压缩翻译成该语言的一句自然检索请求',
+  '（风格同 search_books/search_web 的 query），保留书名、专名、术语，不逐字直译整句问题。',
+  '必须与 queryLanguage 成对提供；语言不唯一、范围为空或无法确定目标资源时省略本字段，不得臆造语言。',
+].join('');
+
+const INITIAL_QUERY_LANGUAGE_PARAM_DESCRIPTION =
+  'initialQuery 使用的语言代码（ISO 639-1，例如 en、zh），必须与范围内目标资源的正文语言一致。';
+
+// P0-3（BEV-368 §8.3）→ #16 收口为结构必填 → #10「Probe 入口契约」把必填扩到 Turn 0：
+// Evidence Assessment 的规则写进这里与静态 system prompt（research/researcherPrompt.ts），
+// 不逐轮动态注入——协议载体只能是工具参数本身。Probe 在 begin_research 建立维度集合（全部
+// missing、aliases 为空、verdict=insufficient），Researcher 此后只更新状态。coverage 的结构
+// bootstrap 不携带 assessment，但同轮 begin_research 已在 transcript 保存入口清单。
 const EVIDENCE_ASSESSMENT_PARAM_DESCRIPTION = [
-  '结构化自评（从研究环第 1 轮起必填，且必须是本次调用能推导出充分性判断所依据的',
-  '完整状态——覆盖式提交，不是相对上一轮的增量 diff）：answerDimensions 是回答用户原问题',
+  '提交答案时必填的完整结构化自评：必须是本次充分性判断所依据的',
+  '完整状态——覆盖式提交，不是相对上一轮的增量 diff。answerDimensions 是回答用户原问题',
   '所需的证据维度列表，每项含 id（跨轮稳定，供 gapId 引用）/label/',
   'necessity=required|optional/status=supported|missing/supportingAliases（已支持该维度的',
-  'src_N 列表）。首次给出材料后据"回答问题需要什么、材料已覆盖什么"建立这份清单，不要把',
-  '材料里偶然出现的内容都升级为 required；维度数量应与问题复杂度匹配——单一定义/事实类',
-  '问题（single_point）1～2 个维度即够，不必为了"看起来完整"凑数。此后各轮维度集合本身',
-  '保持稳定，只更新 status，新增/删除/降级 required 维度前必须确认原拆解确有错误。',
+  'src_N 列表）。入口/Probe 清单拥有维度定义权；Researcher 只更新 status 与',
+  'supportingAliases，不得新增、删除、重命名维度或改变 necessity。',
   'verdict 是整体充分性判断：sufficient_complete=必需主张均有证据；',
   'sufficient_partial=可给出有用回答但存在真实边界；insufficient=仍有不可缺少且未被支持的主张。',
-  '最小示例：{"answerDimensions":[{"id":"d1","label":"核心定义","necessity":"required",',
-  '"status":"missing","supportingAliases":[]}],"verdict":"insufficient"}。',
 ].join('');
 
-const GAP_ID_PARAM_DESCRIPTION = [
-  '本次检索针对的证据缺口（从研究环第 1 轮起必填），必须等于本次 assessment.answerDimensions',
-  '中某个 necessity=required 且 status=missing 的维度 id，否则本次调用会被拒绝。全部 required',
-  '维度均已 supported 时不要再发起检索，应直接调用 submit_answer。',
+const SEARCH_BOOKS_GAP_ID_DESCRIPTION = [
+  '本次检索针对的证据缺口，必须等于 canonical ResearchProgress 中某个仍开放的 required 维度 id。',
+  '同轮多条不同 query 可以指向同一维度；完全相同的 query 仍会被拒绝。',
+  '全部 required 维度均 supported 时不要再检索，应调用 submit_answer。',
 ].join('');
+
+const SEARCH_WEB_GAP_ID_DESCRIPTION = [
+  '本次检索针对的证据缺口，必须等于 canonical ResearchProgress 中某个仍开放的 required 维度 id。',
+  '同轮多条不同 query 可以指向同一维度；完全相同的 query 仍会被拒绝。',
+  '全部 required 维度均 supported 时不得继续检索，应调用 submit_answer。',
+].join('');
+
+const INITIAL_EVIDENCE_ASSESSMENT_SCHEMA: object = {
+  type: 'object',
+  additionalProperties: false,
+  description: 'Probe 建立的最小完整研究清单。每项是最终答案不可缺少的一类证据，不是搜索步骤。',
+  properties: {
+    answerDimensions: {
+      type: 'array',
+      minItems: 1,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          id: { type: 'string', description: '唯一且稳定的维度标识。' },
+          label: { type: 'string', description: '最终答案需要覆盖的证据维度。' },
+          necessity: { type: 'string', enum: ['required', 'optional'] },
+          status: { type: 'string', enum: ['missing'] },
+          supportingAliases: {
+            type: 'array',
+            maxItems: 0,
+            items: { type: 'string' },
+            description: '初始必须为空数组。',
+          },
+        },
+        required: ['id', 'label', 'necessity', 'status', 'supportingAliases'],
+      },
+    },
+    verdict: { type: 'string', enum: ['insufficient'] },
+  },
+  required: ['answerDimensions', 'verdict'],
+};
 
 const EVIDENCE_ASSESSMENT_SCHEMA: object = {
   type: 'object',
@@ -190,21 +223,20 @@ const SEARCH_BOOKS_TOOL: object = {
     description: SEARCH_BOOKS_DESCRIPTION,
     parameters: {
       type: 'object',
+      additionalProperties: false,
       properties: {
         query: { type: 'string', description: SEARCH_BOOKS_QUERY_DESCRIPTION },
         targetRefs: {
           type: 'array',
           items: { type: 'string' },
-          description: '限定检索范围的书籍 ref（可选，取自 available_refs）',
+          description: '限定检索范围的书籍或章节 ref，只能取自冻结研究上下文允许的 refs；不需要进一步限定时传空数组。',
         },
         queryLanguage: { type: 'string', description: QUERY_LANGUAGE_PARAM_DESCRIPTION },
-        gapId: { type: 'string', description: GAP_ID_PARAM_DESCRIPTION },
-        assessment: EVIDENCE_ASSESSMENT_SCHEMA,
+        gapId: { type: 'string', description: SEARCH_BOOKS_GAP_ID_DESCRIPTION },
       },
-      // #16：turn 0（begin_research 同轮种子检索、coverage 结构 bootstrap）由代码构造/系统
-      // 代提交，不经这份 schema；研究环第 1 轮起模型发起的调用才受 required 约束——闸门硬
-      // 校验在 research/tools/toolGate.ts（第 9 道闸），schema required 只是模型侧的显式提示。
-      required: ['query', 'assessment', 'gapId'],
+      // 新调用只携带动作参数；旧 transcript 中的 assessment 由 reducer 兼容读取。
+      // coverage 的结构 bootstrap 由代码构造，因此允许空 query 且不带 gapId。
+      required: ['query', 'targetRefs', 'gapId'],
     },
   },
 };
@@ -216,24 +248,25 @@ const SEARCH_WEB_TOOL: object = {
     description: SEARCH_WEB_DESCRIPTION,
     parameters: {
       type: 'object',
+      additionalProperties: false,
       properties: {
-        query: { type: 'string', description: '检索用的查询语句' },
+        query: { type: 'string', description: SEARCH_WEB_QUERY_DESCRIPTION },
         freshness: {
           type: 'string',
           enum: ['day', 'week', 'month', 'year'],
-          description: '时效性过滤（可选）',
+          description: '可选的结果时效过滤。仅在问题确实要求近期信息时使用。freshness 是宽泛过滤条件，不能替代 query 中已经明确要求的具体日期或时间范围。',
         },
         topic: {
           type: 'string',
           enum: ['general', 'news', 'finance'],
-          description: '结果领域（可选）。股价/行情/财务数据类问题必须用 finance；时事新闻用 news；其余省略或 general',
+          description: '可选的结果领域。finance=行情、股价和财务数据；news=新闻事件及近期报道；general=其他网页资料。没有明确领域时省略或使用 general。',
         },
         queryLanguage: { type: 'string', description: QUERY_LANGUAGE_PARAM_DESCRIPTION },
-        gapId: { type: 'string', description: GAP_ID_PARAM_DESCRIPTION },
-        assessment: EVIDENCE_ASSESSMENT_SCHEMA,
+        gapId: { type: 'string', description: SEARCH_WEB_GAP_ID_DESCRIPTION },
       },
-      // #16：同 SEARCH_BOOKS_TOOL 头注释——turn 0 不经这份 schema，天然不受影响。
-      required: ['query', 'assessment', 'gapId'],
+      // #10：同 SEARCH_BOOKS_TOOL 头注释；search_web 没有书籍范围概念，不设 targetRefs，
+      // 其 gap 指纹天然等价于 gapId + search_web + []。
+      required: ['query', 'gapId'],
     },
   },
 };
@@ -295,10 +328,10 @@ const SUBMIT_ANSWER_TOOL: object = {
         },
         assessment: {
           ...EVIDENCE_ASSESSMENT_SCHEMA,
-          description: '最终 Evidence Assessment（结构同 search_books/search_web）：verdict 反映提交这份答案时的整体充分性判断，应与 coverage 取值逻辑一致（sufficient_complete 对应 complete；sufficient_partial/insufficient 对应 partial）。',
+          description: '最终 Evidence Assessment（结构沿用 begin_research）：verdict 反映提交这份答案时的整体充分性判断，应与 coverage 取值逻辑一致（sufficient_complete 对应 complete；sufficient_partial/insufficient 对应 partial）。',
         },
       },
-      required: ['coverage', 'answerDraft', 'citationQuotes'],
+      required: ['coverage', 'answerDraft', 'citationQuotes', 'assessment'],
     },
   },
 };
@@ -417,58 +450,44 @@ export const FIRST_TURN_TOOLS: object[] = [
             type: 'string',
             enum: ['coverage', 'relevance'],
             description: [
-              'coverage=覆盖目标书籍/章节/文章的**结构脉络**（触发词如"讲了什么/概括/主要内容/',
-              '目录/结构"），仅限指向全书结构的问题；',
-              'relevance=寻找与问题最相关的事实证据（触发词如"核心观点/主要主张"——',
-              '问的是作者主张而非书的结构，不要仅因提到"这本书"就判成 coverage）。',
-              '"书里关于 X 是怎么讲/怎么说的""作者对 X 的看法"这类主题/内容指向问题也判 relevance，',
-              '不要因为措辞带"这本书"就误判为 coverage。',
+              '取证方式：必须检查完整来源范围才能回答时使用 coverage；',
+              '只需找到与问题直接相关的证据时使用 relevance。',
             ].join(''),
           },
           complexity: {
             type: 'string',
             enum: ['single_point', 'multi_part'],
             description: [
-              '可选，缺省 multi_part。single_point=单一概念定义、单一事实查询（如"什么是X"',
-              '"Y的作者是谁"）；枚举/比较/综合/概览诉求或拿不准时用 multi_part，不确定时优先选',
-              'multi_part。coverage 任务忽略本字段，不受影响。',
+              '可省略，缺省 multi_part；coverage 任务忽略本字段。',
+              'single_point 表示只需回答一个独立要点；需要覆盖多个相互独立要点时使用 multi_part。',
             ].join(''),
           },
           resolvedQuestion: {
             type: 'string',
             description: [
-              '完成指代消解后的独立问题：把"它/这本书/上面提到的"等指代替换为明确对象，',
-              '写清用户明确提出的来源限制，使问题脱离聊天记录也能独立理解；',
-              '不得补充用户未提出的分析维度、前提或子问题。',
+              '指代消解后的独立问题：用明确对象替换未解析指代，保留用户明确提出的来源限制，',
+              '使问题脱离聊天记录仍可理解；不得补充用户未提出的分析维度、前提或子问题。',
             ].join(''),
           },
-          resolvedScope: {
-            type: 'object',
-            properties: {
-              refs: {
-                type: 'array',
-                items: { type: 'string' },
-                description: '问题涉及的资源 ref，只能取自 available_refs；不限定范围时给空数组',
-              },
-            },
-            required: ['refs'],
+          refs: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '限定研究范围的资源 ref，只能取自 available_refs；不限定范围时给空数组。',
           },
-          sourceConstraint: {
-            type: 'object',
-            properties: {
-              mode: {
-                type: 'string',
-                enum: ['none', 'book_only', 'web_required', 'no_retrieval'],
-                description: [
-                  'none=无限制；book_only=只根据书内内容；web_required=必须联网；',
-                  'no_retrieval=不得检索（本工具下应极少出现——需要证据却被禁止检索时应调用 report_restricted）',
-                ].join(''),
-              },
-            },
-            required: ['mode'],
+          sourceMode: {
+            type: 'string',
+            // no_retrieval 不属于本工具的合法来源模式：需要证据却被禁止检索时只能
+            // report_restricted（probe/normalize.ts 对非法值一律打回，不静默回落）。
+            enum: ['none', 'book_only', 'web_required'],
+            description: [
+              '用户明确提出且仍有效的来源限制：none=未提出；book_only=只根据书内；web_required=必须联网。',
+            ].join(''),
           },
           answerRequirements: {
             type: 'array',
+            description: [
+              '题面明确写出的作答要求（可选，没有则省略）：只做结构化转录，不得发明题面没有的要求。',
+            ].join(''),
             items: {
               type: 'object',
               properties: {
@@ -476,29 +495,23 @@ export const FIRST_TURN_TOOLS: object[] = [
                   type: 'string',
                   enum: ['language', 'format', 'length', 'depth', 'structure', 'source', 'time'],
                   description: [
-                    'structure=题面明确要求的结构（比较维度/分项判断/框架/时间线，如"至少比较需求触发、锁定机制、供给反应和主要风险"）；',
-                    'source=来源等级限制（如"只使用公司公告、招股书和财报"）；',
-                    'time=时间口径/截止时间（如"以2026年7月23日为截止时间"）；',
-                    'language/format/length/depth=语言/格式/篇幅/深度要求',
+                    'structure=明确要求的结构（比较维度/分项/框架/时间线）；source=来源等级限制；',
+                    'time=时间口径或截止时间；language/format/length/depth=语言/格式/篇幅/深度。',
                   ].join(''),
                 },
-                value: { type: 'string', description: '该要求的原文表述，保留题面措辞' },
+                value: { type: 'string', description: '保留题面原文措辞。' },
               },
               required: ['type', 'value'],
             },
-            description: [
-              '题面明确提出的作答要求清单（可选）。只提取题面里明确写出的要求——比较维度、',
-              '分项判断、来源等级、截止时间等；不得发明题面没有的要求。这不是补充分析维度，',
-              '是把用户已经写明的要求结构化，供后续环节逐项核对。没有则省略。',
-            ].join(''),
           },
+          assessment: INITIAL_EVIDENCE_ASSESSMENT_SCHEMA,
+          initialQuery: { type: 'string', description: INITIAL_QUERY_PARAM_DESCRIPTION },
+          queryLanguage: { type: 'string', description: INITIAL_QUERY_LANGUAGE_PARAM_DESCRIPTION },
         },
-        required: ['resolvedQuestion', 'resolvedScope', 'sourceConstraint', 'evidenceGoal'],
+        required: ['resolvedQuestion', 'refs', 'sourceMode', 'evidenceGoal', 'assessment'],
       },
     },
   },
-  SEARCH_BOOKS_TOOL,
-  SEARCH_WEB_TOOL,
 ];
 
 /**
@@ -508,6 +521,17 @@ export const FIRST_TURN_TOOLS: object[] = [
  * BEV-368 P1-2：mode='book_only' 时不注册 search_web/read_page——事故 A 里模型在纯书内研究
  * 中反复误调 read_page（网页专属工具），根源之一是工具集本就不该按来源约束收窄却没收窄；
  * 其余 mode 全集不变。
+ *
+ * 阶段 6（§五-阶段6 第 1 项）：**本函数与 forcedClosureTools、SUBMIT_ANSWER_TOOL 已无生产
+ * 消费方**——研究环既不问模型取证也不问模型提交，判足与收口都由 Runtime 直接组装
+ * submit_answer 参数落地。二者与 researcherPrompt.ts 一样，只为 Prompt 实验台
+ * （services/__evals__/researchPromptLab.ts）重放历史轮而保留，是冻结快照，不得被生产模块
+ * 引用（取舍见 research/researcherPrompt.ts 头注释）。
+ *
+ * 阶段 3（方案 §五-阶段3 第 3 项）：`update_research_progress` 已从工具面**删除**——checklist
+ * 状态的唯一写入者是受校验的 Gate 判定（§3.5）。落地层（loopLand.landProgressUpdates）与
+ * 归约器（researchProgress.deriveResearchProgress）仍认得这个工具：旧 transcript 里必然有它，
+ * 恢复路径必须继续能重放（§3.12 第 5 条）。
  */
 export function researchPhaseTools(mode: SourceConstraint['mode']): object[] {
   if (mode === 'book_only') return [SEARCH_BOOKS_TOOL, SUBMIT_ANSWER_TOOL];

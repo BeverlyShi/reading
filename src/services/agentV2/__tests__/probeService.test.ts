@@ -22,6 +22,12 @@ function call(signal = new AbortController().signal) {
 }
 
 const DIRECT_CALL = toolCall('answer_direct', { answerDraft: '你好', basis: 'conversation' });
+const INITIAL_ASSESSMENT = {
+  answerDimensions: [{
+    id: 'd1', label: '核心证据', necessity: 'required', status: 'missing', supportingAliases: [],
+  }],
+  verdict: 'insufficient',
+};
 
 describe('createProbeService', () => {
   it('解析 toolCalls 并归一为 ProbeDecision', async () => {
@@ -47,7 +53,7 @@ describe('createProbeService', () => {
     const messages = complete.mock.calls[0][0];
     expect(messages).toHaveLength(2);
     expect(messages[0].role).toBe('system');
-    expect(messages[0].content).toContain('探测模型');
+    expect(messages[0].content).toContain('任务探测器');
     expect(messages[1].content).toContain('<task>');
   });
 
@@ -84,28 +90,27 @@ describe('createProbeService', () => {
     const complete = vi.fn().mockResolvedValue(reply([
       toolCall('begin_research', {
         resolvedQuestion: 'q',
-        resolvedScope: { refs: [bookRef('nope')] },
-        sourceConstraint: { mode: 'none' },
+        refs: [bookRef('nope')],
+        sourceMode: 'none',
+        // 阶段 5（§3.7 末段第 1 条）：evidenceGoal 是 begin_research 的入口必填项，缺失即协议错误。
+        evidenceGoal: 'relevance',
+        assessment: INITIAL_ASSESSMENT,
       }, 'r1'),
-      toolCall('search_books', { query: '占位查询' }, 's1'),
     ]));
     await createProbeService({ complete }).probe({ ...call(), onRefRejected });
     expect(onRefRejected).toHaveBeenCalledWith({ ref: bookRef('nope'), reason: 'unknown_ref' });
   });
 
-  it('§2.2 违规经 onViolation 上报（begin_research 附带超额检索被截断）', async () => {
-    const onViolation = vi.fn();
-    const complete = vi.fn().mockResolvedValue(reply([
-      toolCall('begin_research', {
-        resolvedQuestion: 'q', resolvedScope: { refs: [] }, sourceConstraint: { mode: 'none' },
-      }, 'r1'),
-      toolCall('search_books', { query: 'a' }, 's1'),
-      toolCall('search_books', { query: 'b' }, 's2'),
-      toolCall('search_web', { query: 'c' }, 's3'),
-      toolCall('search_web', { query: 'd' }, 's4'),
-    ]));
-    const decision = await createProbeService({ complete }).probe({ ...call(), onViolation });
+  it('begin_research 同轮附带搜索会触发修复，重试为单路由后成功', async () => {
+    const begin = toolCall('begin_research', {
+      resolvedQuestion: 'q', refs: [], sourceMode: 'none',
+      evidenceGoal: 'relevance', assessment: INITIAL_ASSESSMENT,
+    }, 'r1');
+    const complete = vi.fn()
+      .mockResolvedValueOnce(reply([begin, toolCall('search_books', { query: 'a' }, 's1')]))
+      .mockResolvedValueOnce(reply([begin]));
+    const decision = await createProbeService({ complete }).probe(call());
     expect(decision.kind).toBe('investigate');
-    expect(onViolation).toHaveBeenCalledWith({ kind: 'search_calls_truncated', dropped: 1 });
+    expect(complete).toHaveBeenCalledTimes(2);
   });
 });

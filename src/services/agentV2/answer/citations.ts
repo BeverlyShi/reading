@@ -18,28 +18,15 @@ import type { Parser } from '../research/parse';
 import { CITATION_ALIAS_PREFIX } from './limits';
 
 /**
- * BEV-378 P0：把引文依据裁到只剩正文里仍然出现的别名。
- *
- * 用途是 salvage（answer/salvageDraftV2.ts）：它按 claimExcerpt 删掉争议句，被删句子上的
- * 引用标记随之消失，但引文清单还留着那些别名——不裁就会被验真判 quote_orphan，整条抢救路径
- * 直接失效（一句有争议的论断毁掉整份成形答案，正是 BEV-360 草稿抢救要解决的问题）。
- */
-export function filterCitationQuotesToDraft(
-  quotes: CitationQuote[] | undefined,
-  answerDraft: string,
-): CitationQuote[] | undefined {
-  if (!quotes || quotes.length === 0) return undefined;
-  const present = new Set(parseCitationMarkers(answerDraft).flatMap(marker => marker.aliases));
-  const kept = quotes.filter(q => present.has(q.alias));
-  return kept.length > 0 ? kept : undefined;
-}
-
-/**
  * BEV-378 P0：解析 compose / repair 输出里的 citationQuotes（两处形状完全相同，收成一份）。
  *
- * 缺省与空数组都返回 undefined 而非报错——「没给引文依据」不是格式错误，是内容问题，
- * 交给作答闸门判 quote_missing 并连同其它 issue 一起回喂 repair；在解析层抛错只会触发
- * 一次无意义的 JSON 格式重试（模型 JSON 本身是合法的，重试大概率原样再来一遍）。
+ * 缺省与空数组都返回 undefined 而非报错——「没给引文依据」本身不是 JSON 形状错误，在这层
+ * 解析器里抛错只会触发一次无意义的格式重试（模型 JSON 本身是合法的，重试大概率原样再来一遍）。
+ * 调用方是否把「缺省」当作可放行还留给各自决定：repairServiceV2 仍原样交给作答闸门判
+ * quote_missing；composeServiceV2 在 parseComposeOutput 里另加了一层跨字段一致性校验
+ * （assertCitationConsistency）——正文有引用标记时 citationQuotes 缺省会被视为空集直接判
+ * 不一致触发重试，不再放行到 Gate（quote_missing 会消耗后续方案里仅剩一次的修复额度，在
+ * Compose 自身重试内拦下更便宜）。
  */
 export function parseCitationQuotes(parser: Parser, raw: unknown, field: string): CitationQuote[] | undefined {
   if (raw === undefined || raw === null) return undefined;
@@ -99,6 +86,24 @@ export function parseCitationMarkers(body: string): CitationMarker[] {
     markers.push({ raw: match[0], aliases, start: match.index, end: match.index + match[0].length });
   }
   return markers;
+}
+
+/**
+ * P0-3：把 citationQuotes 过滤到正文实际引用过的别名——多出来的条目（quoteVerification.ts
+ * 的 quote_orphan）直接丢弃。供 answer/answerGate.ts 在「正文已有合法引用、只是引文清单
+ * 多出未引条目」的形状下代码自动修正，不必为此消耗一次 LLM Repair 额度。
+ *
+ * 不区分"别名是否合法"——调用方只在 validateAndPromoteCitations 判定 quote_orphan 是
+ * 唯一问题（别名校验早已全过）时才会用到本函数，此时正文里出现的别名与"合法别名"重合。
+ */
+export function filterCitationQuotesToDraft(
+  answerDraft: string,
+  citationQuotes: CitationQuote[] | undefined,
+): CitationQuote[] | undefined {
+  if (!citationQuotes || citationQuotes.length === 0) return citationQuotes;
+  const cited = new Set(parseCitationMarkers(answerDraft).flatMap(marker => marker.aliases));
+  const filtered = citationQuotes.filter(entry => cited.has(entry.alias));
+  return filtered.length > 0 ? filtered : undefined;
 }
 
 /** "[[cite:" 起手但没能被 parseCitationMarkers 识别为合法标记的位置（嵌套/缺右括号等） */

@@ -149,6 +149,16 @@ export interface NormalizedBookResult {
   bookRef: string;
   bookTitle: string;
   chapterTitle?: string;
+  /**
+   * 阶段 5（§3.7）：这条命中所属的 coverage 遍历单元——恒是 `chapter:<bookId>:<spine href>`
+   * （protocol/refs.ts chapterRef），与 resolvedScope 的章节 ref、目录解析出的成员章节
+   * **同一把钥匙**。事实来源是章节结构本身（语义检索命中的 chapter_chunks.chapter_href、
+   * coverage bootstrap 的目录章节 href），不是人类可读的 chapterTitle。
+   *
+   * 缺省的两种情形：web 命中（没有章节概念）、以及章节 href 未随命中带出的旧链路/桩数据。
+   * 缺省即「该候选不归属任何遍历单元」，Coverage Policy 按未覆盖处理，不猜。
+   */
+  coverageUnitRef?: string;
   chunkId: string;
   /** 整段 chunk 原文，将原样成为 BookEvidence.quote（BEV-363 决策二） */
   text: string;
@@ -161,6 +171,14 @@ export interface NormalizedBookResult {
    * 时缺省。
    */
   contextNote?: string;
+  /**
+   * 候选来历（RAG 可引用邻接扩展）：`search_anchor` 是检索直接命中的锚点，
+   * `structural_neighbor` 是锚点的同章前后块/同结构组兄弟块被晋升成的正式候选。
+   *
+   * 只用于交付层诊断与去重（deliveryContext 据此不给邻接候选再做二次邻接扩展），
+   * **不改变引用资格**——citable 仍只看 cfiStart。老 raw_result 无此字段，缺省按锚点对待。
+   */
+  origin?: 'search_anchor' | 'structural_neighbor';
 }
 
 export interface NormalizedWebResult {
@@ -179,6 +197,11 @@ export interface NormalizedSearchResult {
   title: string;
   snippet: string;
   /**
+   * 工具摘录前的来源正文长度；缺省兼容旧 raw_result。只用于交付 trace
+   * 区分「来源 → 摘录」和「摘录 → 模型交付」两层截断，不进模型可见结果。
+   */
+  snippetSourceChars?: number;
+  /**
    * 能否作为证据登记。BookEvidence.locator.cfiStart 是必填项，而 ParagraphChunk.cfiStart
    * 允许为 null——这类命中标 false，仍进模型视野供判断，但不得被引用为出处
    * （引用晋升时按候选的 citable 资格拦下，见 research/citationPromotion.ts）。
@@ -186,6 +209,8 @@ export interface NormalizedSearchResult {
   citable: boolean;
   book?: NormalizedBookResult;
   web?: NormalizedWebResult;
+  /** contextNote 被摘录前的来源长度；用途与 snippetSourceChars 相同。 */
+  contextNoteSourceChars?: number;
   /**
    * BEV-377 短文档直读命中：整书全部 chunk 已一次性返回，非按相关性排序的检索结果。
    * 供 toolExecutor 判断"本次命中是否全部来自直读"，据此决定要不要提示模型

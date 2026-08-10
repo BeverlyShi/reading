@@ -6,6 +6,7 @@ import type {
   ResolvedScope,
   SourceConstraint,
 } from './shared';
+import type { EvidenceAssessment } from './researchAssessment';
 
 type UnambiguousScope = Exclude<ResolvedScope, { status: 'ambiguous' }>;
 type AmbiguousScope = Extract<ResolvedScope, { status: 'ambiguous' }>;
@@ -50,8 +51,13 @@ export type ProbeDecision =
        */
       complexity?: QuestionComplexity;
       /**
-       * BEV-369：begin_research 同轮可携带的首批检索调用（经 §2.2 裁决后最多 3 个）。
-       * 本 issue 只登记进 operation result，真正执行归 BEV-371/372。
+       * Probe 建立的初始研究清单。新决策恒写入；可选仅用于兼容本变更前已落库的 operation。
+       * Researcher 只能更新 status 与 supportingAliases，不得改写维度结构。
+       */
+      initialAssessment?: EvidenceAssessment;
+      /**
+       * BEV-369 旧入口曾允许 begin_research 同轮携带首批检索。新 Probe 不再产生本字段；
+       * 保留只为恢复本变更前已落库的 operation。
        */
       initialSearchCalls?: {
         toolUseId: string;
@@ -59,11 +65,28 @@ export type ProbeDecision =
         input: Record<string, unknown>;
       }[];
       /**
+       * P2-2：范围内目标资源语言唯一可确定时，Probe 直接给出该语言的首搜 query——
+       * Runtime 首搜合成（loopDriver.bootstrapSearchCalls）优先采用，跳过语言闸判定，
+       * 避免「resolvedQuestion 语言 ≠ 目标资源语言」时首搜被判 mismatch 而误路由到
+       * Action Resolver。必须与 queryLanguage 成对提供；语言不唯一/无法确定/旧落库数据
+       * 一律缺省，消费方回退到既有 bootstrapSearchCalls 合成规则。
+       */
+      initialQuery?: string;
+      /** initialQuery 使用的语言（ISO 639-1 两位小写代码），与唯一 resourceLanguage 一致时才合法。 */
+      queryLanguage?: string;
+      /**
        * BEV-360：题面明确提出的结构化作答要求（比较维度/来源等级/时间口径等），由 probe
        * 从题面提取——只提取明确写出的要求，不发明。冻结进 TaskContract.answerRequirements，
        * 供研究环契约摘要与净室 compose 逐项核对（见 answer/composeServiceV2.ts）。
        */
       answerRequirements?: AnswerRequirement[];
+      /** 仅可信代码在 exact TaskContract 命中后写入；模型输出会在 normalize 层被丢弃。 */
+      reusedPriorAnswer?: {
+        taskIdentityKey: string;
+        sourceTaskId: string;
+        messageRef: string;
+        outputRef: string;
+      };
     }
   | {
       schemaVersion: AgentSchemaVersion;

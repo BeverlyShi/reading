@@ -239,6 +239,16 @@ describe('buildPrompt（A3-a：内联 schema + few-shot）', () => {
     expect(prompt).toContain('"upsertReferents"');
   });
 
+  it('明确历史 goal 与可信度边界：当前目标只来自最新 user message，模型不得自认证', () => {
+    const prompt = buildPrompt(null, evicted);
+    expect(prompt).toContain('historicalGoal');
+    expect(prompt).toContain('最新 user message');
+    expect(prompt).toContain('不得输出或猜测');
+    expect(prompt).toContain('不能自行声明 validated');
+    expect(prompt).toContain('普通领域实体');
+    expect(prompt).toContain('不得登记为 referent');
+  });
+
   it('不含已废弃的「E/W ID」术语（那是作答层证据编号，摘要层要的是来源消息 id）', () => {
     expect(buildPrompt(null, evicted)).not.toContain('E/W');
     expect(buildPrompt(null, evicted, 'rebuild')).not.toContain('E/W');

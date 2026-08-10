@@ -1,70 +1,68 @@
-/**
- * researcherPrompt.test.ts — 研究阶段 system prompt 关键词断言（BEV-377 P1-4：前提陷阱开口）
- *
- * 只做文本关键词断言（与 reviewSystemPromptV2.test.ts 同款风格）：不跑模型，只锁定
- * "前提与工具结果不符时应指出差异而非顺着前提作答"这条规则确实进了 prompt。
- */
+/** researcherPrompt.test.ts — 研究阶段 system prompt 契约断言 */
 import { describe, expect, it } from 'vitest';
 import { RESEARCHER_SYSTEM_PROMPT, buildContractSummary } from '../research/researcherPrompt';
 import { AGENT_V2_SCHEMA_VERSION, type ResearchSessionV2, type TaskContract } from '../protocol';
 
-describe('RESEARCHER_SYSTEM_PROMPT · 前提陷阱开口（BEV-377 P1-4）', () => {
-  it('含"前提与工具结果不符"规则，指示先指出差异再回答，且允许 coverage=complete', () => {
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('前提与工具结果不符');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('不要顺着前提作答');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('coverage="complete"');
+describe('RESEARCHER_SYSTEM_PROMPT · 候选版 V2', () => {
+  it('使用四段职责格式', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('<background_information>');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('<instructions>');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('<tool_guidance>');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('<output_description>');
   });
 
-  it('按职责分节，并把局部参数规则留给工具 description', () => {
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('### 目标与事实边界');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('### 工具使用原则');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('### 引用规则');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('### Evidence Assessment（结构化自评）');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('### 结束研究');
-    expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('每轮 search_books/search_web/read_page');
-    expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('系统已提示本轮为强制收口');
+  // 阶段 3（§五-阶段3 第 3 项）：清单状态的写入权从 Researcher 收回——它只读系统给出的进度。
+  it('明确清单由 Probe 建立、状态由系统维护，Researcher 没有写入权', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('研究清单已经由 Probe 确定');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('不要建立或重建清单');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('不要新增、删除、重命名其中的项目，或改变必要性');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('状态由系统依据受校验的证据判定维护');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('你不能修改它，只能据此决定下一步');
+    expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('建立 answerDimensions');
   });
 
-  it('无合法证据时不提交，由 guard blocked 收口', () => {
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('完全没有合法可引用证据时不得调用 submit_answer');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('blocked/no_usable_evidence');
-    expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('不要零引用提交，如实用 coverage="partial"');
-  });
-});
-
-describe('RESEARCHER_SYSTEM_PROMPT · contextNote 防误引（P0-3B，BEV-368 §8.4）', () => {
-  it('明确 context_note 是 non-citable 导航说明，禁止据此生成引文/事实主张', () => {
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('context_note [non-citable]');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('不得从 context_note');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('citationQuotes');
-  });
-});
-
-describe('RESEARCHER_SYSTEM_PROMPT · Evidence Assessment 结构化自评（P0-3）', () => {
-  it('要求围绕"需要什么/已覆盖什么"建立维度，禁止把材料偶然出现的内容都升级为 required', () => {
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('回答用户原问题需要哪些证据维度、这些材料已经覆盖了哪些');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('不要因为');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('材料里偶然出现某个话题就把它升级为 required');
+  it('先判断用户问题是否已回答，并清楚区分提交、继续研究和无证据收口', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('判断用户问题是否已被充分回答');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('所有 required 项均为 supported 时，立即调用 submit_answer');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('PARTIAL：至少一个 required 项已有支持');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('CONTINUE：仍有 required+missing');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('BLOCKED：没有任何合法可引用证据');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('一次空结果不足以结束研究');
   });
 
-  it('要求维度集合跨轮稳定，且全部 required 已 supported 时应直接提交而非继续检索', () => {
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('维度集合本身保持');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('确实有错误');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('全部 required 维度已');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('supported 时不要再检索，应直接调用');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('submit_answer');
-  });
-});
-
-describe('RESEARCHER_SYSTEM_PROMPT · 并发检索默认要求（阅读 agent 延迟优化专项）', () => {
-  it('把"每轮 2-3 个并发检索"表述为默认要求，而非仅"可以"', () => {
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('除非本轮只剩最后一个明确缺口，每轮应当并发提交 2-3 个互补检索');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('是浪费预算的反模式');
+  // 阶段 3：progress 更新职责整段删除（工具面已无 update_research_progress），
+  // 提交时只照抄系统给出的进度；提交判断本身留到阶段 4 再动。
+  it('不再有任何 progress 更新职责，gapId 只能取自系统给出的开放缺口', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('update_research_progress');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('照抄系统给出的 supported 状态和 supportingAliases');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('搜索的 gapId 必须取自研究进度消息里仍开放的 required 缺口');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('每轮最多调用 3 个实际工具');
+    expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('必须携带当前完整 assessment');
   });
 
-  it('对多部分枚举类问题给出并发覆盖 + 至多两轮取齐的指引', () => {
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('多部分枚举类问题（按周/按章/分要素逐项列举）');
-    expect(RESEARCHER_SYSTEM_PROMPT).toContain('至多两轮取齐后收口');
+  it('优化查询时保持用户问题边界，不扩大到相邻主题', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('根据最新结果调整 query 的关键词、具体程度');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('不得新增用户未询问的主题、背景问题或相邻问题');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('已经得到直接支持的 required 项不得继续搜索');
+  });
+
+  it('保留可引用内容与逐字引文边界', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('事实只能来自工具返回的可引用内容');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('context_note [non-citable] 只用于理解，不是证据');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('citationQuotes 必须逐字取自对应 alias 的原文');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('没有合法可引用证据时不得调用 submit_answer');
+  });
+
+  it('提交规则与前提纠正保持明确', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('coverage=complete 和 verdict=sufficient_complete');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('coverage=partial 和 verdict=sufficient_partial');
+    expect(RESEARCHER_SYSTEM_PROMPT).toContain('问题前提与证据不符时，应依据证据纠正前提');
+  });
+
+  it('不再包含具体题型、轮数或清单创建示例', () => {
+    expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('定义、单一事实类问题');
+    expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('多部分枚举类问题');
+    expect(RESEARCHER_SYSTEM_PROMPT).not.toContain('至多两轮');
   });
 });
 

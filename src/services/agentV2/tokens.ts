@@ -194,8 +194,11 @@ export const TOKEN_BUDGET = {
    * BEV-363：研究 payload 中单条检索命中的 snippet 上限。Supervisor 不止判相关性，
    * 还要判问题是否已解决，snippet 太短会把回答问题的那句话切掉、导致误判 in_progress
    * 逐轮空转（见「研究环督导空转与证据边界直出」方案）。书内命中的 snippet 需要能承载
-   * 整段原文才够支撑 resolved 判断，故与 searchBooks.ts 的 SNIPPET_CHARS 同步提到 800；
+   * 整段原文才够支撑 resolved 判断，故当年与 searchBooks.ts 的摘录上限同步提到 800；
    * web 命中的 snippet 由供应商生成，本来就短，不受此值影响。
+   *
+   * 注：本值当前无任何消费方（v1 固定阶段链删除后的遗留）；searchBooks.ts 的摘录上限已改为
+   * 逐名次预算 SNIPPET_BUDGET_BY_RANK，两者不再有同步关系。
    */
   researchSnippetMax: 800,
   /**

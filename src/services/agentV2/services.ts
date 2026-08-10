@@ -21,13 +21,10 @@ import type {
   SearchAttemptRecord,
   SearchAttemptStatus,
   SearchCandidateRecord,
-  SemanticReviewResult,
   TaskContract,
   TranscriptEntry,
 } from './protocol';
-import type { ChatOptions, ChatResult, LlmMessage } from '../llm/types';
 import type { ResearcherLoopService } from './research/loopDriver';
-import type { ReviewV2Input } from './answer/reviewPayloadV2';
 import type { RepairV2Input } from './answer/repairServiceV2';
 import type { ComposeV2Input } from './answer/composeServiceV2';
 
@@ -57,14 +54,6 @@ export interface ProbeInput extends PhaseCall {
     ref: string;
     reason: 'unknown_ref' | 'type_mismatch';
   }) => void;
-  /**
-   * BEV-369：首轮工具调用违反 §2.2 裁决规则（取交集/截断）时回调，供 actor 转成
-   * first_turn_violation 运行时事件。同 onRefRejected 的理由，不在此处依赖 probe 实现层类型。
-   */
-  onViolation?: (violation: {
-    kind: 'routing_with_search_dropped' | 'search_calls_truncated';
-    dropped: number;
-  }) => void;
 }
 
 export interface DirectAnswerInput extends PhaseCall {
@@ -90,29 +79,9 @@ export interface ProbeService {
   probe(input: ProbeInput): Promise<ProbeDecision>;
 }
 
-/**
- * BEV-372：Researcher Loop 驱动器的模型调用端口。与 ProbeCompletion/PlannerCompletion
- * 同款取舍（research/probeService.ts、research/plannerService.ts）——业务只声明
- * messages/tools/toolChoice，服务商/任务名映射由 research/researcherCall.ts 的默认实现处理。
- */
-export interface ResearcherCallInput {
-  messages: LlmMessage[];
-  tools: object[];
-  toolChoice?: ChatOptions['toolChoice'];
-  signal: AbortSignal;
-  /** BEV-368：研究会话 id，供 withLlmTrace 的 context 全文增量落盘按流去重（无则退化为全量落盘） */
-  researchSessionId?: string;
-  /**
-   * 延迟优化第三轮：调用方（loopDriver.ts）覆盖默认 maxTokens——强制收口轮传更小的值
-   * （见 research/researcherCall.ts FORCED_CLOSURE_MAX_TOKENS）。缺省时默认实现走
-   * RESEARCHER_CALL_MAX_TOKENS。
-   */
-  maxTokens?: number;
-}
-
-export interface ResearcherCallService {
-  call(input: ResearcherCallInput): Promise<ChatResult>;
-}
+// [阶段 6 删除] ResearcherCallInput / ResearcherCallService（BEV-372 的旧 Researcher 模型调用
+//   端口）随旧决策面一并删除——研究环由 Evidence Decision Policy + Runtime 直驱，不再有
+//   「把整轮交给模型自己决定」的调用面（见 research/loopDriver.ts 头注释）。
 
 // [BEV-375 停用] PlannerService.plan(input: PlannerInput): Promise<ResearchPlan> 与
 //   SupervisorService（BEV-363 停用记录见上一版本）随研究环 v1 固定阶段链一并删除——
@@ -130,13 +99,14 @@ export interface AnswerService {
 }
 
 /**
- * BEV-376：v2 终端作答闸门的模型调用面——只有 Reviewer v2 / Repair v2 两步真的调模型
+ * BEV-376：v2 终端作答闸门的模型调用面——只有 Repair v2 / Compose v2 两步真的调模型
  * （Gate/Finalize/Fallback 全纯代码，不需要注入点）。同 AnswerService 之于 v1 的取舍：
  * 生产默认走各自文件的 chatComplete(...) 实现（answerActorsV2.ts 未装配时的兜底），
  * 测试可整体替换掉，不必落到每个 chatComplete 调用点分别打桩。
+ *
+ * P0-1：语义 Review 一环（review 方法）已删除——Gate 全过即放行，不再有语义复核这道关口。
  */
 export interface AnswerServiceV2 {
-  review(input: ReviewV2Input, signal: AbortSignal): Promise<SemanticReviewResult>;
   repair(input: RepairV2Input, signal: AbortSignal): Promise<AnswerRepairOutput>;
   /**
    * BEV-360：净室终稿撰写（answer/composeServiceV2.ts）。可选——注入了 answerV2 但未提供
@@ -180,6 +150,11 @@ export interface AgentRepository {
   loadRollingSummary(conversationId: string): Promise<RollingSummary | null>;
   /** BEV-361：远距离指代召回按 message id 取原始片段 */
   loadTurnsByIds(ids: string[]): Promise<ConversationTurn[]>;
+  /** exact-answer reuse 的同会话落地验真；旧/自定义仓库缺实现时安全降级为不复用。 */
+  loadTurnsByIdsForConversation?(
+    conversationId: string,
+    ids: string[],
+  ): Promise<ConversationTurn[]>;
   /**
    * BEV-380：取书籍正文语言（bookId 为键），供探测 payload 的可引用资源清单加语言标注。
    * 只回传 books.language 已是可信值（'zh'/'en'）的书；未回填/判不准的书不入结果

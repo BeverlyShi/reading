@@ -124,23 +124,58 @@ describe('registryStore · 会话生命周期', () => {
 describe('registryStore · closureReason（P0-3 semantic_sufficient 落库路径）', () => {
   it('markAnswerPending 携带 closureReason=semantic_sufficient → 落库', async () => {
     await seedSession();
-    await registryStore.markAnswerPending('rs-1', 'researcher', 'semantic_sufficient');
+    await registryStore.markAnswerPending('rs-1', 'legacy_researcher', 'semantic_sufficient');
     const loaded = await registryStore.loadResearchSessionV2('rs-1');
     expect(loaded?.status).toBe('answer_pending');
-    expect(loaded?.submissionOrigin).toBe('researcher');
+    // WP-12：值域重命名（researcher → legacy_researcher），落库字面量不变，见下一条用例。
+    expect(loaded?.submissionOrigin).toBe('legacy_researcher');
     expect(loaded?.closureReason).toBe('semantic_sufficient');
+  });
+
+  // WP-12 向后兼容：submission_origin 列取值刻意不迁移——写入落 'researcher'，读出映射成
+  // legacy_researcher。旧代码读这一列仍拿到它认识的值，新会话不会让旧读路径炸掉。
+  it('markAnswerPending(legacy_researcher) 落库字面量仍是 researcher，读出映射回 legacy_researcher', async () => {
+    await seedSession();
+    await registryStore.markAnswerPending('rs-1', 'legacy_researcher');
+    const rows = await (holder.db as {
+      select: (sql: string, params: unknown[]) => Promise<Array<{ submission_origin: string }>>;
+    }).select(
+      'SELECT submission_origin FROM agent_research_sessions WHERE research_session_id = ?',
+      ['rs-1'],
+    );
+    expect(rows[0].submission_origin).toBe('researcher');
+    expect((await registryStore.loadResearchSessionV2('rs-1'))?.submissionOrigin).toBe('legacy_researcher');
+  });
+
+  it('老会话的 researcher 列值读出映射为 legacy_researcher；system_fallback 原样', async () => {
+    await seedSession();
+    await registryStore.markAnswerPending('rs-1', 'system_fallback');
+    expect((await registryStore.loadResearchSessionV2('rs-1'))?.submissionOrigin).toBe('system_fallback');
   });
 
   it('markAnswerPending 不传 closureReason → 保持 undefined（与 P0-4a 既有行为一致）', async () => {
     await seedSession();
-    await registryStore.markAnswerPending('rs-1', 'researcher');
+    await registryStore.markAnswerPending('rs-1', 'legacy_researcher');
     expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBeUndefined();
   });
+
+  // 回归：closureReason 校验白名单曾漏 protocol_repair_exhausted / duplicate_query_loop，
+  // markForcedClosure 落库这两个维度后会话 load（内部 assert）直接抛「invalid closureReason」。
+  // 白名单必须覆盖 closureReasonForGuardDimension 的全部映射结果。
+  it.each(['protocol_repair_exhausted', 'duplicate_query_loop'] as const)(
+    'markForcedClosure(%s) 落库后会话可正常 load，不被校验误杀',
+    async (dimension) => {
+      await seedSession();
+      await registryStore.markForcedClosure('rs-1', dimension);
+      const loaded = await registryStore.loadResearchSessionV2('rs-1');
+      expect(loaded?.closureReason).toBe(dimension);
+    },
+  );
 
   it('markAnswerPending 不覆盖 Guard 已落的 closureReason（COALESCE）', async () => {
     await seedSession();
     await registryStore.markForcedClosure('rs-1', 'max_search_calls');
-    await registryStore.markAnswerPending('rs-1', 'researcher', 'semantic_sufficient');
+    await registryStore.markAnswerPending('rs-1', 'legacy_researcher', 'semantic_sufficient');
     expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBe('search_budget');
   });
 
@@ -159,7 +194,7 @@ describe('registryStore · closureReason（P0-3 semantic_sufficient 落库路径
 
   it('markSemanticSufficientClosure：session 非 active（已 answer_pending）时不生效', async () => {
     await seedSession();
-    await registryStore.markAnswerPending('rs-1', 'researcher');
+    await registryStore.markAnswerPending('rs-1', 'legacy_researcher');
     await registryStore.markSemanticSufficientClosure('rs-1');
     expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBeUndefined();
   });
@@ -197,6 +232,28 @@ describe('registryStore · 检索认领（预算 claim）', () => {
     await registryStore.insertAttempt(attempt('act-1', { status: 'rejected' }));
     const state = await registryStore.deriveBudgetState('rs-1');
     expect(state.spentSearchCalls).toBe(0);
+  });
+
+  it('#10：consumedGapFingerprints 按 turn_index 聚合——同轮多条只算一轮', async () => {
+    await seedSession();
+    // 同一 gap 指纹：turn 0 两条 + turn 2 一条 → 两个不同研究轮
+    await registryStore.insertAttempt(attempt('act-1', { turnIndex: 0, gapFingerprint: 'gap-a' }));
+    await registryStore.insertAttempt(attempt('act-2', { turnIndex: 0, gapFingerprint: 'gap-a', queryFingerprint: 'q2' }));
+    await registryStore.insertAttempt(attempt('act-3', { turnIndex: 2, gapFingerprint: 'gap-a', queryFingerprint: 'q3' }));
+    await registryStore.insertAttempt(attempt('act-4', { turnIndex: 1, gapFingerprint: 'gap-b', queryFingerprint: 'q4' }));
+
+    const turns = await registryStore.consumedGapFingerprints('rs-1');
+    expect(turns.get('gap-a')).toEqual(new Set([0, 2]));
+    expect(turns.get('gap-b')).toEqual(new Set([1]));
+  });
+
+  it('#10：rejected/failed 的尝试不占用 gap 轮次；无 gapFingerprint 的调用完全不进统计', async () => {
+    await seedSession();
+    await registryStore.insertAttempt(attempt('act-1', { turnIndex: 0, gapFingerprint: 'gap-a', status: 'rejected' }));
+    await registryStore.insertAttempt(attempt('act-2', { turnIndex: 1, gapFingerprint: 'gap-a', queryFingerprint: 'q2', status: 'failed' }));
+    await registryStore.insertAttempt(attempt('act-3', { turnIndex: 2, queryFingerprint: 'q3' }));
+
+    expect(await registryStore.consumedGapFingerprints('rs-1')).toEqual(new Map());
   });
 
   it('read_page 计入 spentPageReads，与 spentSearchCalls 分账', async () => {

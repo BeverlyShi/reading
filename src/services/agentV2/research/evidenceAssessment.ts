@@ -117,7 +117,19 @@ export function checkAssessmentForSearchCall(
   return { kind: 'ok' };
 }
 
-const ASSESSMENT_CARRYING_TOOLS = new Set(['search_books', 'search_web', 'submit_answer']);
+/**
+ * #10：同轮并发调用必须携带完全相同的 assessment——批级比较用的规范化签名。维度按 id 排序、
+ * 别名按字典序排序后再序列化：并发调用之间维度顺序或别名顺序不同不算「各说各话」，真正要挡的
+ * 是同一轮里对同一份证据状态给出互相矛盾的描述（research/toolExecutor.ts 的批级校验）。
+ */
+export function assessmentSignature(assessment: EvidenceAssessment): string {
+  const dimensions = [...assessment.answerDimensions]
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map(d => [d.id, d.label, d.necessity, d.status, [...d.supportingAliases].sort().join(',')].join('|'));
+  return JSON.stringify([dimensions, assessment.verdict]);
+}
+
+const ASSESSMENT_CARRYING_TOOLS = new Set(['begin_research', 'search_books', 'search_web', 'submit_answer']);
 
 /**
  * transcript → 最近一次模型提交的 assessment（覆盖式，不做增量 diff——见 §8.3「维度稳定性」）。
@@ -135,4 +147,29 @@ export function deriveLatestAssessment(transcript: TranscriptEntry[]): EvidenceA
     }
   }
   return latest;
+}
+
+/** Probe 在 begin_research 中建立的入口清单；恢复时从既有 transcript 确定性重建。 */
+export function deriveEntranceAssessment(transcript: TranscriptEntry[]): EvidenceAssessment | undefined {
+  for (const entry of transcript) {
+    if (entry.kind !== 'assistant') continue;
+    const beginCall = entry.toolCalls.find(call => call.tool === 'begin_research');
+    if (!beginCall) continue;
+    return parseEvidenceAssessment(beginCall.input.assessment);
+  }
+  return undefined;
+}
+
+/** Researcher 只能改变 status 与 supportingAliases；其余字段及顺序必须保持入口定义。 */
+export function assessmentStructureMatches(
+  entrance: EvidenceAssessment,
+  current: EvidenceAssessment,
+): boolean {
+  if (entrance.answerDimensions.length !== current.answerDimensions.length) return false;
+  return entrance.answerDimensions.every((dimension, index) => {
+    const candidate = current.answerDimensions[index];
+    return candidate?.id === dimension.id
+      && candidate.label === dimension.label
+      && candidate.necessity === dimension.necessity;
+  });
 }

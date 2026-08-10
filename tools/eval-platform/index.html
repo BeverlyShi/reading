@@ -142,6 +142,11 @@
   .transcript-entry { margin: 6px 0; padding: 6px 8px; background: #fff; border: 1px solid var(--border); border-radius: 6px; }
   .transcript-entry .te-head { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
   .tool-call { margin-top: 4px; padding-left: 8px; border-left: 2px solid var(--panel2); }
+  .gate-card { margin: 6px 0; padding: 8px 10px; background: #fff; border: 1px solid var(--border); border-radius: 6px; }
+  .gate-card-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-weight: 600; }
+  .gate-card-section { margin-top: 8px; }
+  .gate-dimension, .gate-query { margin-top: 4px; padding: 5px 7px; background: var(--panel); border-radius: 4px; }
+  .gate-aliases { font-family: ui-monospace, monospace; color: var(--accent); }
   .ltext { white-space: pre-wrap; }
   .ltext-details summary { cursor: pointer; }
   .ltext-details summary .ltext-toggle { color: var(--accent); margin-left: 4px; }
@@ -1045,6 +1050,12 @@ function traceSummary(ev) {
     case 'usage': return `tokens ${ev.totalTokens ?? 0}（p ${ev.promptTokens ?? 0} / c ${ev.completionTokens ?? 0}）`;
     case 'llm_output': return `${ev.finishReason || ''} ${String(ev.llmOutputContent || '').slice(0, 100)}`;
     case 'research_tool_gate': return `turn ${ev.toolGateTurnIndex ?? '?'} ${JSON.stringify(ev.toolGateInfo || {}).slice(0, 100)}`;
+    case 'sufficiency_gate_io': {
+      // action 阶段 6 改名（package_complete / resolve_action），历史 trace 里的旧字面量
+      // （submit_answer_only / continue_researcher）原样展示，不做映射。
+      const gate = ev.sufficiencyGateInfo || {};
+      return `${gate.verdict || ''} → ${gate.action || ''} · revision ${gate.evidenceRevisionId || '?'}`;
+    }
     default: {
       // _call 复合体互相引用（环节视图预处理挂的），直接 stringify 会循环，必须先摘除。
       const { runId, questionId, agentVersion, ts, turn, phase, kind,
@@ -1066,6 +1077,7 @@ const SECTION_LABEL = { probe: '探测', research: '研究', answer: '作答', r
 const LABEL_SECTION = {
   '探测轮': 'probe',
   '研究循环': 'research',
+  // Action Resolver 已删（P2-3），标签仅为历史 trace 回放保留。
   '取证动作解析': 'research',
   '证据充分性判定': 'research',
   '直接作答': 'answer',
@@ -1079,6 +1091,8 @@ const RUNTIME_TERMINAL_TYPES = new Set(['task_completed', 'task_partial', 'task_
 const RUNTIME_RESEARCH_TYPES = new Set([
   'research_loop_started', 'research_turn_started', 'research_tool_started', 'research_tool_finished',
   'research_forced_closure', 'research_turn_violation', 'research_answer_pending', 'research_progress', 'research_round',
+  // Trace v2（方案 §3.10）：Research Agent 相位事件，与 research_turn_started 同属研究环节。
+  // 它不带 turnIndex（transcript 轮次口径不与相位混用），按到达顺序归到最近一次轮次。
   'research_agent_phase_started',
 ]);
 const RUNTIME_PROBE_TYPES = new Set(['task_started', 'decision_required', 'decision_resolved', 'probe_ref_rejected', 'first_turn_violation']);
@@ -1686,6 +1700,39 @@ function transcriptEntryHtml(entry) {
   return `<div class="transcript-entry"><div class="te-head">${esc(entry.kind || '')}</div>${longTextHtml(JSON.stringify(entry))}</div>`;
 }
 
+function sufficiencyGateHtml(info) {
+  const gate = info || {};
+  const dimensions = Array.isArray(gate.dimensions) ? gate.dimensions : [];
+  // WP-9：契约字段从 nextQueries 换成 nextAcquisitions（search | expand_page）。旧 NDJSON
+  // 仍带 nextQueries，两者都读，渲染成同一张卡片。
+  const acquisitions = Array.isArray(gate.nextAcquisitions) ? gate.nextAcquisitions
+    : Array.isArray(gate.nextQueries) ? gate.nextQueries : [];
+  const dimensionHtml = dimensions.map(dimension => {
+    const supported = dimension?.status === 'supported';
+    const aliases = Array.isArray(dimension?.supportingAliases) ? dimension.supportingAliases : [];
+    return `<div class="gate-dimension">
+      <div><span class="${supported ? 'ok' : 'warn'}">${supported ? 'supported' : 'missing'}</span> · <span class="mono">${esc(dimension?.id || '')}</span>${aliases.length ? ` · <span class="gate-aliases">${aliases.map(esc).join('、')}</span>` : ''}</div>
+      <div class="mut">${esc(dimension?.analysis || '')}</div>
+    </div>`;
+  }).join('');
+  const acquisitionHtml = acquisitions.map(next => {
+    const detail = next?.kind === 'expand_page'
+      ? `read_page · ${esc(next?.targetAlias || '')}`
+      : `${esc(next?.queryLanguage || '')} · ${esc(next?.query || '')}`;
+    return `<div class="gate-query">
+      <div><span class="mono">${esc(next?.gapId || '')}</span> · ${detail}</div>
+      <div class="mut">${esc(next?.rationale || '')}</div>
+    </div>`;
+  }).join('');
+  return `<div class="gate-card">
+    <div class="gate-card-head"><span>${esc(gate.verdict || 'unknown')}</span><span>→</span><span class="mono">${esc(gate.action || 'unknown')}</span></div>
+    <div class="mut">${esc(gate.decisionReason || '')}</div>
+    <div class="mono mut" style="font-size:11px">${esc(gate.operationId || '')}</div>
+    <div class="gate-card-section"><div class="io-label">证据维度（${esc(dimensions.length)}）</div>${dimensionHtml || '<div class="mut">无</div>'}</div>
+    <div class="gate-card-section"><div class="io-label">下一取证意图（${esc(acquisitions.length)}）</div>${acquisitionHtml || '<div class="mut">无</div>'}</div>
+  </div>`;
+}
+
 /** 每种 kind 的「输出」渲染——结构化字段全文展示，不再把长文本唯一入口丢给原始 JSON。 */
 function eventDetailHtml(ev) {
   switch (ev.kind) {
@@ -1710,6 +1757,8 @@ function eventDetailHtml(ev) {
       return transcriptEntryHtml(ev.transcriptEntry);
     case 'research_tool_gate':
       return `<div class="io-block mut">工具闸：${esc(ev.toolGateInfo?.tool || '')} · ${esc(ev.toolGateInfo?.verdict || '')} · 剩余预算 ${esc(JSON.stringify(ev.toolGateInfo?.remainingBudget || {}))}</div>`;
+    case 'sufficiency_gate_io':
+      return sufficiencyGateHtml(ev.sufficiencyGateInfo);
     case 'retrieval':
       return `<div class="io-block mut">query「${esc(ev.query || '')}」· 命中 ${(ev.hits || []).length} 段</div>`;
     case 'retrieval_pipeline':
@@ -1736,7 +1785,13 @@ function eventDetailHtml(ev) {
       return `<div class="io-block mut">${esc(ev.label || '')} tokens ${ev.totalTokens ?? 0}（p ${ev.promptTokens ?? 0} / c ${ev.completionTokens ?? 0}）</div>`;
     case 'agent_runtime': {
       const e = ev.runtimeEvent || {};
-      return `<div class="io-block mut">${esc(e.type || '')}${e.tool ? ' · ' + esc(e.tool) : ''}${e.summary ? ' · ' + esc(e.summary) : ''}${e.terminalKind ? ' · ' + esc(e.terminalKind) : ''}</div>`;
+      // Trace v2 相位事件的四个字段（phase/acquisitionIndex/evidenceRevisionId/acquisitionOrigin）
+      // 同样只做转义后的结构化渲染，与其余字段一视同仁——trace 里任何值都不当 HTML 用。
+      // acquisitionOrigin 只在 Runtime 合成的取证轮出现，缺省即 Researcher 自主取证（WP-10）。
+      const phase = e.type === 'research_agent_phase_started'
+        ? `${e.phase ? ' · ' + esc(e.phase) : ''}${Number.isInteger(e.acquisitionIndex) ? ' · 取证#' + e.acquisitionIndex : ''}${e.evidenceRevisionId ? ' · ' + esc(e.evidenceRevisionId) : ''}${e.acquisitionOrigin ? ' · origin=' + esc(e.acquisitionOrigin) : ''}`
+        : '';
+      return `<div class="io-block mut">${esc(e.type || '')}${phase}${e.tool ? ' · ' + esc(e.tool) : ''}${e.summary ? ' · ' + esc(e.summary) : ''}${e.terminalKind ? ' · ' + esc(e.terminalKind) : ''}</div>`;
     }
     default:
       return `<div class="io-block mut">${esc(JSON.stringify(ev).slice(0, 200))}</div>`;

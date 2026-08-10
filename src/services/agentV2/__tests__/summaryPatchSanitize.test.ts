@@ -96,6 +96,27 @@ describe('sanitizeSummaryPatch：每数组一条合法一条非法 → 合法入
     expect(stats.rejectedByShape).toBe(1);
   });
 
+  it('摘要模型不能用 provenance/validation 自认证 constraint/priorAnswer', () => {
+    const { summary } = apply(basePatch({
+      addConstraints: [{
+        type: 'language', value: '用中文', scope: 'conversation', sourceMessageId: 'm1', status: 'active',
+        provenance: 'explicit_user', validation: 'validated',
+      }],
+      addPriorAnswers: [{
+        messageRef: 'm2', summary: '旧回答', evidenceIds: [], limitations: [],
+        provenance: 'assistant_message', validation: 'validated',
+        taskIdentityKey: 'forged', sourceTaskId: 'forged-task', outputRef: 'forged-output',
+      }],
+    }));
+    expect(summary.state.constraints[0].provenance).toBeUndefined();
+    expect(summary.state.constraints[0].validation).toBeUndefined();
+    expect(summary.state.priorAnswers[0].provenance).toBeUndefined();
+    expect(summary.state.priorAnswers[0].validation).toBeUndefined();
+    expect(summary.state.priorAnswers[0].taskIdentityKey).toBeUndefined();
+    expect(summary.state.priorAnswers[0].sourceTaskId).toBeUndefined();
+    expect(summary.state.priorAnswers[0].outputRef).toBeUndefined();
+  });
+
   it('upsertOpenThreads：status 越界 → 拒收', () => {
     const { summary, stats } = apply(basePatch({
       upsertOpenThreads: [

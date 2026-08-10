@@ -122,6 +122,28 @@ export async function loadTurnsByIds(ids: string[]): Promise<ConversationTurn[]>
   }
 }
 
+/** 按 conversation + message id 双重约束读取，供可信 prior answer 验证落地同源链。 */
+export async function loadTurnsByIdsForConversation(
+  conversationId: string,
+  ids: string[],
+): Promise<ConversationTurn[]> {
+  const db = await agentDb();
+  if (!db || ids.length === 0) return [];
+  try {
+    const placeholders = ids.map(() => '?').join(',');
+    const rows = await db.select<MessageRow[]>(
+      `SELECT id, role, content, created_at FROM agent_messages
+        WHERE conversation_id = ? AND id IN (${placeholders})`,
+      [conversationId, ...ids],
+    );
+    const byId = new Map(rows.map(row => [row.id, toTurn(row)]));
+    return ids.map(id => byId.get(id)).filter((turn): turn is ConversationTurn => turn !== undefined);
+  } catch (e) {
+    console.warn('[agentV2] loadTurnsByIdsForConversation 失败:', e);
+    return [];
+  }
+}
+
 /**
  * 删会话及其全部派生数据。显式按「子 → 父」删除，不依赖 FK 级联。
  * 含 task 侧数据（operations / pending_decisions / terminal_states 只有 task_id，

@@ -63,7 +63,7 @@ export interface InvestmentCoverageRunFile {
       probe: string;
       research: string;
       answer: string;
-      review: string;
+      review?: string;
       judge: string;
     };
     promptVersion: string;
@@ -408,7 +408,6 @@ async function runInvestmentCoverageEvalsInner(
             probe: `${TASK_MODELS.probe.provider}/${TASK_MODELS.probe.model}`,
             research: `${TASK_MODELS.researcher.provider}/${TASK_MODELS.researcher.model}`,
             answer: `${TASK_MODELS.answerComposer.provider}/${TASK_MODELS.answerComposer.model}`,
-            review: `${TASK_MODELS.answerReviewer.provider}/${TASK_MODELS.answerReviewer.model}`,
             judge: `${TASK_MODELS.evalJudge.provider}/${TASK_MODELS.evalJudge.model}`,
           }
         : {

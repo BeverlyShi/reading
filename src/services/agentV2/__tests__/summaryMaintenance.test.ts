@@ -58,7 +58,7 @@ function stubDeps(over: Partial<SummaryMaintenanceDeps> & Pick<SummaryMaintenanc
   return {
     loadRecentTurns: over.loadRecentTurns ?? (async () => []),
     loadRollingSummary: over.loadRollingSummary ?? (async () => null),
-    saveRollingSummary: over.saveRollingSummary ?? (async () => {}),
+    saveRollingSummary: over.saveRollingSummary ?? (async () => 'saved' as const),
     markSummaryFailed: over.markSummaryFailed,
     generate: over.generate,
     onFailure: over.onFailure,
@@ -69,7 +69,7 @@ describe('maintainRollingSummary', () => {
   it('未超阈值 → skipped，不调 generator、不落库', async () => {
     const turns = [turn('m1', 'user', 'hi'), turn('m2', 'assistant', '短回答')];
     const generate = vi.fn();
-    const saveRollingSummary = vi.fn(async () => {});
+    const saveRollingSummary = vi.fn(async () => 'saved' as const);
     const result = await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(turns),
       generate,
@@ -95,7 +95,7 @@ describe('maintainRollingSummary', () => {
         coveredThroughMessageId: evictedTurns[evictedTurns.length - 1].messageId,
       } satisfies SummaryPatch;
     });
-    const saveRollingSummary = vi.fn(async (_summary: RollingSummary) => {});
+    const saveRollingSummary = vi.fn(async (_summary: RollingSummary) => 'saved' as const);
     const result = await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(turns),
       generate,
@@ -150,7 +150,7 @@ describe('maintainRollingSummary', () => {
         coveredThroughMessageId: evictedTurns[evictedTurns.length - 1].messageId,
       } satisfies SummaryPatch;
     });
-    const saveRollingSummary = vi.fn(async (_summary: RollingSummary) => {});
+    const saveRollingSummary = vi.fn(async (_summary: RollingSummary) => 'saved' as const);
     const result = await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(grown),
       loadRollingSummary: async () => existing,
@@ -194,7 +194,7 @@ describe('maintainRollingSummary', () => {
       summarizerVersion: SUMMARIZER_VERSION,
       coveredThroughMessageId: input.evictedTurns[input.evictedTurns.length - 1].messageId,
     } satisfies SummaryPatch));
-    const saveRollingSummary = vi.fn(async (_summary: RollingSummary) => {});
+    const saveRollingSummary = vi.fn(async (_summary: RollingSummary) => 'saved' as const);
     const result = await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(edited),
       loadRollingSummary: async () => existing,
@@ -214,7 +214,7 @@ describe('maintainRollingSummary', () => {
 
   it('generator 抛错 → 返回 failed，不抛出、不落坏摘要', async () => {
     const turns = fillerTurns(40);
-    const saveRollingSummary = vi.fn(async () => {});
+    const saveRollingSummary = vi.fn(async () => 'saved' as const);
     const markSummaryFailed = vi.fn(async () => {});
     const result = await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(turns),
@@ -288,7 +288,7 @@ describe('maintainRollingSummary', () => {
     let resolveGenerate!: (patch: SummaryPatch) => void;
     const deferred = new Promise<SummaryPatch>((resolve) => { resolveGenerate = resolve; });
     const generate = vi.fn(() => deferred);
-    const saveRollingSummary = vi.fn(async () => {});
+    const saveRollingSummary = vi.fn(async () => 'saved' as const);
     const deps = stubDeps({ loadRecentTurns: recentTurnsStub(turns), generate, saveRollingSummary });
 
     const p1 = maintainRollingSummary('c-concurrent', deps);
@@ -344,7 +344,7 @@ describe('链式 hash 与长会话', () => {
       const result = await maintainRollingSummary('c1', stubDeps({
         loadRecentTurns: recentTurnsStub(visible),
         loadRollingSummary: async () => stored,
-        saveRollingSummary: async (s) => { stored = s; },
+        saveRollingSummary: async (s) => { stored = s; return 'saved'; },
         generate,
       }));
       expect(result).toBe('updated');
@@ -387,7 +387,7 @@ describe('链式 hash 与长会话', () => {
       results.push(await maintainRollingSummary('c1', stubDeps({
         loadRecentTurns: recentTurnsStub(visible),
         loadRollingSummary: async () => stored,
-        saveRollingSummary: async (s) => { stored = s; },
+        saveRollingSummary: async (s) => { stored = s; return 'saved'; },
         generate,
       })));
     }
@@ -417,7 +417,7 @@ describe('链式 hash 与长会话', () => {
       summarizerVersion: SUMMARIZER_VERSION,
       coveredThroughMessageId: evictedTurns[evictedTurns.length - 1].messageId,
     } satisfies SummaryPatch));
-    const saveRollingSummary = vi.fn(async (_s: RollingSummary) => {});
+    const saveRollingSummary = vi.fn(async (_s: RollingSummary) => 'saved' as const);
     const result = await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(turns),
       loadRollingSummary: async () => existing,
@@ -447,7 +447,7 @@ describe('链式 hash 与长会话', () => {
     });
 
     // 重建 patch 完全不提这条约束（模型压根看不到它的原文）——它必须靠 prev 基线活下来
-    const saveRollingSummary = vi.fn(async (_s: RollingSummary) => {});
+    const saveRollingSummary = vi.fn(async (_s: RollingSummary) => 'saved' as const);
     const result = await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(turns),
       loadRollingSummary: async () => existing,
@@ -467,7 +467,7 @@ describe('链式 hash 与长会话', () => {
     expect(trimRecentTurns(turns, TOKEN_BUDGET.recentMax)).toHaveLength(turns.length);
 
     const generate = vi.fn();
-    const saveRollingSummary = vi.fn(async () => {});
+    const saveRollingSummary = vi.fn(async () => 'saved' as const);
     const result = await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(turns),
       loadRollingSummary: async () => summaryOf({ status: 'stale', coveredThroughMessageId: 'm0' }),
@@ -537,7 +537,7 @@ describe('挤出段截断与分批（A3-b）', () => {
     expect(older.length).toBeGreaterThan(3); // 前提：确实需要切多批
 
     const batches: ConversationTurn[][] = [];
-    const saveRollingSummary = vi.fn(async (_s: RollingSummary) => {});
+    const saveRollingSummary = vi.fn(async (_s: RollingSummary) => 'saved' as const);
     const generate = recordingGenerate(batches);
     const result = await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(turns),
@@ -581,7 +581,7 @@ describe('挤出段截断与分批（A3-b）', () => {
     expect(await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(turns),
       loadRollingSummary: async () => stored,
-      saveRollingSummary: async (s) => { stored = s; },
+      saveRollingSummary: async (s) => { stored = s; return 'saved'; },
       generate: recordingGenerate(round1),
     }))).toBe('updated');
     expect(round1).toHaveLength(3); // 硬上限 MAX_BATCHES_PER_RUN
@@ -593,7 +593,7 @@ describe('挤出段截断与分批（A3-b）', () => {
     expect(await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(turns),
       loadRollingSummary: async () => stored,
-      saveRollingSummary: async (s) => { stored = s; },
+      saveRollingSummary: async (s) => { stored = s; return 'saved'; },
       generate: recordingGenerate(round2),
     }))).toBe('updated');
 
@@ -618,7 +618,7 @@ describe('挤出段截断与分批（A3-b）', () => {
     let stored: RollingSummary = before;
 
     let calls = 0;
-    const saveRollingSummary = vi.fn(async (s: RollingSummary) => { stored = s; });
+    const saveRollingSummary = vi.fn(async (s: RollingSummary) => { stored = s; return 'saved' as const; });
     const result = await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(turns),
       loadRollingSummary: async () => stored,
@@ -660,7 +660,7 @@ describe('挤出段截断与分批（A3-b）', () => {
         coveredThroughMessageId: evictedTurns[evictedTurns.length - 1].messageId,
       } satisfies SummaryPatch;
     });
-    const saveRollingSummary = vi.fn(async (_s: RollingSummary) => {});
+    const saveRollingSummary = vi.fn(async (_s: RollingSummary) => 'saved' as const);
     const result = await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(turns),
       loadRollingSummary: async () => existing,
@@ -693,7 +693,7 @@ describe('挤出段截断与分批（A3-b）', () => {
     expect(await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(turns),
       loadRollingSummary: async () => stored,
-      saveRollingSummary: async (s) => { stored = s; },
+      saveRollingSummary: async (s) => { stored = s; return 'saved'; },
       generate: recordingGenerate(round1),
     }))).toBe('rebuilt');
     expect(round1).toHaveLength(3); // 被 MAX_BATCHES_PER_RUN 截断
@@ -709,7 +709,7 @@ describe('挤出段截断与分批（A3-b）', () => {
     expect(await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(turns),
       loadRollingSummary: async () => stored,
-      saveRollingSummary: async (s) => { stored = s; },
+      saveRollingSummary: async (s) => { stored = s; return 'saved'; },
       generate: async ({ evictedTurns, mode }: { evictedTurns: ConversationTurn[]; mode?: string }) => {
         modes.push(mode);
         round2.push(evictedTurns);
@@ -744,7 +744,7 @@ describe('挤出段截断与分批（A3-b）', () => {
     await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(turns),
       loadRollingSummary: async () => stored,
-      saveRollingSummary: async (s) => { stored = s; },
+      saveRollingSummary: async (s) => { stored = s; return 'saved'; },
       generate: recordingGenerate(round1),
     }));
     expect(stored.status).toBe('stale');
@@ -756,7 +756,7 @@ describe('挤出段截断与分批（A3-b）', () => {
     await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(edited),
       loadRollingSummary: async () => stored,
-      saveRollingSummary: async (s) => { stored = s; },
+      saveRollingSummary: async (s) => { stored = s; return 'saved'; },
       generate: recordingGenerate(round2),
     }));
     expect(round2[0][0].messageId).toBe(firstId); // 从头重建，不是接着往下跑
@@ -777,7 +777,7 @@ describe('挤出段截断与分批（A3-b）', () => {
     // 首批只看得到 older 的前几条，但模型引用的是 older 里靠后的一条消息——
     // 校验域若跟着批走，这条合法引用会被当成编造拒收。
     const lateId = older[older.length - 1].messageId;
-    const saveRollingSummary = vi.fn(async (_s: RollingSummary) => {});
+    const saveRollingSummary = vi.fn(async (_s: RollingSummary) => 'saved' as const);
     let firstBatch: ConversationTurn[] = [];
     let call = 0;
     const result = await maintainRollingSummary('c1', stubDeps({
@@ -925,7 +925,7 @@ describe('集成：摘要维护产出被探测上下文消费（真实 buildProb
     const result = await maintainRollingSummary('conversation-1', {
       loadRecentTurns: (id, limit) => repo.loadRecentTurns(id, limit),
       loadRollingSummary: id => repo.loadRollingSummary(id),
-      saveRollingSummary: async (summary) => repo.seedRollingSummary(summary),
+      saveRollingSummary: async (summary) => { repo.seedRollingSummary(summary); return 'saved'; },
       generate,
     });
     expect(result).toBe('updated');

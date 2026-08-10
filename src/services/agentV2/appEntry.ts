@@ -52,10 +52,16 @@ import { startAgentTask, type AgentController } from './controller';
 import {
   createDefaultGenerator,
   maintainRollingSummary,
+  recordTrustedPriorAnswer,
   recordSummaryFailureDetail,
   recordSummaryMaintenanceResult,
 } from './summary';
-import { AgentV2TraceEventSink, traceV2TurnStart } from './traceAdapter';
+import {
+  AgentV2TraceEventSink,
+  traceV2TurnStart,
+  withV2SummaryTraceCorrelation,
+  type TurnCorrelation,
+} from './traceAdapter';
 import { attachTerminalFallback } from './terminalFallback';
 import type { AgentEventSink, AgentRepository, AgentWorkflowServices } from './services';
 import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
@@ -256,8 +262,8 @@ export const TERMINAL_FALLBACK_FAILED_MESSAGE = '任务已失败（终态事件�
  * 供 appResume.ts 复用——恢复路径同样在 completed/partial 落库后触发摘要维护。
  * 维护结果上报 summaryHealth（P1-4 降级信号）。
  */
-export function triggerSummaryMaintenance(conversationId: string): void {
-  void maintainRollingSummary(conversationId, {
+export function triggerSummaryMaintenance(conversationId: string, correlation: TurnCorrelation): void {
+  void withV2SummaryTraceCorrelation(correlation, () => maintainRollingSummary(conversationId, {
     loadRecentTurns,
     loadRollingSummary,
     saveRollingSummary,
@@ -265,7 +271,7 @@ export function triggerSummaryMaintenance(conversationId: string): void {
     markSummaryFailed,
     generate: createDefaultGenerator(),
     onFailure: (e) => recordSummaryFailureDetail(conversationId, e),
-  }).then(result => recordSummaryMaintenanceResult(conversationId, result));
+  })).then(result => recordSummaryMaintenanceResult(conversationId, result));
 }
 
 /**
@@ -383,9 +389,27 @@ export async function sendMessageV2(
             // 记忆落库失败不阻断交付；探测环把「无记忆」当合法状态
             assistantSaved = false;
           });
+          if (assistantSaved && terminal && operation) {
+            const finalizedTask = await repository.loadTask(task.taskId);
+            if (finalizedTask) {
+              await recordTrustedPriorAnswer({
+                store: { loadRollingSummary, saveRollingSummary },
+                task: finalizedTask,
+                terminal,
+                operation,
+                assistantMessageId: turnIds.assistant,
+              }).catch(error => {
+                console.warn('[agentV2] 可信 prior answer 写入失败，降级为不复用:', error);
+              });
+            }
+          }
           // assistant turn 真正落库成功后才触发摘要维护（P1-6）；落库失败时近期原文
           // 未含本轮回答，此时维护没有意义。blocked/failed/cancelled 终态不触发——见下方 persistThenSettle。
-          if (assistantSaved) triggerSummaryMaintenance(task.request.conversationId);
+          if (assistantSaved) triggerSummaryMaintenance(task.request.conversationId, {
+            conversationId: task.request.conversationId,
+            taskId: task.taskId,
+            runId: task.runId,
+          });
         }
         const { citations, webCitations } = buildV1Citations(final.evidence ?? []);
         settle(() => {

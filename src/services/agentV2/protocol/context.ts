@@ -47,12 +47,21 @@ export type { RefLabel, RefPreview, ProbeContextFocus } from './shared';
 
 export type RollingSummaryStatus = 'current' | 'stale' | 'rebuilding' | 'failed';
 
+/**
+ * 摘要记忆的可信来源与校验状态。字段均可选以兼容旧 JSON；缺失时必须按
+ * provenance='model_summary'、validation='unvalidated' 安全降级，绝不能乐观补成可信。
+ */
+export type SummaryMemoryProvenance = 'explicit_user' | 'assistant_message' | 'model_summary';
+export type SummaryMemoryValidation = 'validated' | 'unvalidated';
+
 export interface SummaryConstraint {
   type: 'source' | 'scope' | 'time' | 'format' | 'language' | 'depth';
   value: string;
   scope: 'turn' | 'conversation';
   sourceMessageId: string;
   status: 'active' | 'superseded';
+  provenance?: SummaryMemoryProvenance;
+  validation?: SummaryMemoryValidation;
 }
 
 export interface SummaryDecision {
@@ -74,6 +83,26 @@ export interface SummaryPriorAnswer {
   summary: string;
   evidenceIds: string[];
   limitations: string[];
+  provenance?: SummaryMemoryProvenance;
+  validation?: SummaryMemoryValidation;
+  /** 仅可信代码写入；旧摘要缺省时不可参与 exact-duplicate 复用。 */
+  taskIdentityKey?: string;
+  sourceTaskId?: string;
+  outputRef?: string;
+}
+
+/** 只有经可信代码确认的用户显式会话约束才能跨任务生效。旧行缺字段时恒为 false。 */
+export function isValidatedExplicitConversationConstraint(constraint: SummaryConstraint): boolean {
+  return constraint.scope === 'conversation'
+    && constraint.status === 'active'
+    && constraint.provenance === 'explicit_user'
+    && constraint.validation === 'validated';
+}
+
+/** 旧回答只有经过校验才可作为可信历史结论注入/优先保留。旧行缺字段时恒为 false。 */
+export function isValidatedPriorAnswer(answer: SummaryPriorAnswer): boolean {
+  return answer.provenance === 'assistant_message'
+    && answer.validation === 'validated';
 }
 
 export interface SummaryOpenThread {
@@ -89,6 +118,7 @@ export interface SummaryCorrection {
 }
 
 export interface RollingSummaryState {
+  /** 持久化兼容名；Probe payload 中只能投影为 historicalGoal，绝不是当前任务目标。 */
   activeGoal?: { text: string; sourceMessageId: string };
   userProvidedContext: Array<{ text: string; sourceMessageId: string }>;
   constraints: SummaryConstraint[];

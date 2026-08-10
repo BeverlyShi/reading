@@ -92,7 +92,7 @@ async function seedConversation(): Promise<void> {
       referents: [{ expression: '它', targetRef: 'message:m2', label: '边界', lastMentionMessageId: 'm2' }],
       priorAnswers: [], openThreads: [], corrections: [],
     },
-  });
+  }, null);
   await registryStore.createResearchSessionV2({
     researchSessionId: 'rs-1',
     taskId: 't-1',

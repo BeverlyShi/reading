@@ -25,8 +25,6 @@ export interface AgentWorkflowContext {
   failure?: AgentFailure;
   outputRef?: string;
   blocked?: AgentBlocked;
-  /** BEV-376：v2 终端作答闸门——见 workflowActorShared.ts WorkflowActorInput 同名字段注释 */
-  reviewBlockingCodes?: string[];
 }
 
 export function actorInput(context: AgentWorkflowContext): WorkflowActorInput {
@@ -42,7 +40,6 @@ export function actorInput(context: AgentWorkflowContext): WorkflowActorInput {
     outputRef: context.outputRef,
     coverage: context.coverage,
     blocked: context.blocked,
-    reviewBlockingCodes: context.reviewBlockingCodes,
   };
 }
 
@@ -52,7 +49,7 @@ export function fallbackFailure(error: unknown): AgentFailure {
     return {
       schemaVersion: AGENT_V2_SCHEMA_VERSION,
       code: 'validation_failed',
-      message: '回答两轮审查未通过，且研究结果里没有可用于降级摘要的证据',
+      message: '回答未能通过作答闸门校验，且研究结果里没有可用于降级摘要的证据',
       phase: 'answer',
       retryable: true,
     };

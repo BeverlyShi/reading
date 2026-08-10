@@ -39,4 +39,10 @@ describe('traceUsage · model 透传', () => {
     traceUsage('研究循环', usage);
     expect(sinkUsage).toHaveBeenCalledWith(expect.anything(), '研究循环', usage, undefined);
   });
+
+  it('证据充分性判定精确映射到 research phase', () => {
+    const usage = { promptTokens: 100, completionTokens: 20, totalTokens: 120 };
+    traceUsage('证据充分性判定', usage);
+    expect(sinkUsage).toHaveBeenCalledWith('research', '证据充分性判定', usage, undefined);
+  });
 });

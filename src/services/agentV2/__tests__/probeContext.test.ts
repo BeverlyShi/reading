@@ -125,8 +125,10 @@ describe('buildProbeContext：焦点与会话级约束（BEV-361）', () => {
       task: frozenTask(),
       recentTurns: [],
       rollingSummary: summaryWithConstraints([
-        { type: 'source', value: 'book_only', scope: 'conversation', status: 'active', sourceMessageId: 'm-1' },
-        { type: 'language', value: '中文', scope: 'conversation', status: 'active', sourceMessageId: 'm-2' },
+        { type: 'source', value: 'book_only', scope: 'conversation', status: 'active', sourceMessageId: 'm-1',
+          provenance: 'explicit_user', validation: 'validated' },
+        { type: 'language', value: '中文', scope: 'conversation', status: 'active', sourceMessageId: 'm-2',
+          provenance: 'explicit_user', validation: 'validated' },
       ]),
     });
     expect(ctx.task.sessionSourceConstraint).toEqual({ mode: 'book_only' });
@@ -141,6 +143,19 @@ describe('buildProbeContext：焦点与会话级约束（BEV-361）', () => {
         { type: 'source', value: 'no_retrieval', scope: 'turn', status: 'active', sourceMessageId: 'm-1' },
         { type: 'source', value: 'web_required', scope: 'conversation', status: 'superseded', sourceMessageId: 'm-2' },
         { type: 'format', value: '列表', scope: 'turn', status: 'active', sourceMessageId: 'm-3' },
+      ]),
+    });
+    expect(ctx.task.sessionSourceConstraint).toBeUndefined();
+    expect(ctx.task.activeConstraints).toBeUndefined();
+  });
+
+  it('旧行缺 provenance/validation 与模型摘要自述的约束都安全降级，不影响新任务', () => {
+    const ctx = buildProbeContext({
+      task: frozenTask(), recentTurns: [],
+      rollingSummary: summaryWithConstraints([
+        { type: 'source', value: 'book_only', scope: 'conversation', status: 'active', sourceMessageId: 'm-old' },
+        { type: 'language', value: '中文', scope: 'conversation', status: 'active', sourceMessageId: 'm-model',
+          provenance: 'model_summary', validation: 'validated' },
       ]),
     });
     expect(ctx.task.sessionSourceConstraint).toBeUndefined();
@@ -173,8 +188,10 @@ describe('buildProbeContext：焦点与会话级约束（BEV-361）', () => {
       task,
       recentTurns: [],
       rollingSummary: summaryWithConstraints([
-        { type: 'language', value: '中文', scope: 'conversation', status: 'active', sourceMessageId: 'm-1' },
-        { type: 'depth', value: '详细', scope: 'conversation', status: 'active', sourceMessageId: 'm-2' },
+        { type: 'language', value: '中文', scope: 'conversation', status: 'active', sourceMessageId: 'm-1',
+          provenance: 'explicit_user', validation: 'validated' },
+        { type: 'depth', value: '详细', scope: 'conversation', status: 'active', sourceMessageId: 'm-2',
+          provenance: 'explicit_user', validation: 'validated' },
       ]),
     });
     expect(ctx.task.activeConstraints).toEqual([

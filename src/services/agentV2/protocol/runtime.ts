@@ -6,6 +6,7 @@ import type {
   AgentTerminalKind,
 } from './shared';
 import type { ResearchRoundMetrics } from './researchProcess';
+import type { AcquisitionOrigin, ResearchBudgetState } from './registry';
 
 interface RuntimeEventBase {
   schemaVersion: AgentSchemaVersion;
@@ -13,6 +14,31 @@ interface RuntimeEventBase {
   taskId: string;
   timestamp: string;
 }
+
+/**
+ * 方案 §3.10：Trace v2 呈现的 Research Agent 相位与失败边。
+ *
+ * 与 research/researchAgentPolicy.ts 的 RESEARCH_AGENT_STATES 故意不共用字面量——那边是
+ * 状态机的目标状态（决策面），这里是观测口径（旁路）：Trace 想多呈现一条失败边
+ * （no_revision）或改个名字，都不该牵动决策类型。
+ */
+export const RESEARCH_AGENT_TRACE_PHASES = [
+  'precheck',
+  'acquiring',
+  'assessing',
+  'no_revision',
+  'packaging',
+  'blocked',
+] as const;
+
+export type ResearchAgentTracePhase = (typeof RESEARCH_AGENT_TRACE_PHASES)[number];
+
+/**
+ * Trace 自身的 schema 版本，与 AGENT_V2_SCHEMA_VERSION（协议版本）互不相干：历史事件
+ * （research_turn_started 等）没有这个字段即 v1，测评侧据此分版本归约（见
+ * __evals__/agentV2TraceEvaluator.ts 的 metricVersion）。
+ */
+export const TRACE_SCHEMA_VERSION_V2 = 2;
 
 export type AgentRuntimeEvent =
   | (RuntimeEventBase & { type: 'task_started' })
@@ -58,6 +84,30 @@ export type AgentRuntimeEvent =
    */
   | (RuntimeEventBase & { type: 'research_loop_started'; scopeSummary: string })
   | (RuntimeEventBase & { type: 'research_turn_started'; turnIndex: number })
+  /**
+   * Trace v2（方案 §3.10）：Research Agent 的相位事件。
+   *
+   * 与上一条的关系：`research_turn_started` 的语义**冻结不变**（一轮 Researcher 模型调用
+   * 开始），历史数据与既有消费者原样可用；相位事件是并行的新增视角，不重新解释它。
+   * transcript 的 turnIndex 继续只服务恢复与 action id，故意不出现在这里。
+   *
+   * 纯旁路观测：不参与任何研究决策，消费者按未知类型忽略即可。发射点与恢复/缓存判重策略
+   * 见 research/loopDriver.ts 的「Trace v2」分节注释。
+   */
+  | (RuntimeEventBase & {
+      type: 'research_agent_phase_started';
+      traceSchemaVersion: typeof TRACE_SCHEMA_VERSION_V2;
+      phase: ResearchAgentTracePhase;
+      /** 本会话第几次取证（0 起，按取证轮计数）；只有 acquiring / no_revision 携带 */
+      acquisitionIndex?: number;
+      /** 阶段 2 起是 research/evidenceRevision.ts 派生的 EvidenceRevision.id。 */
+      evidenceRevisionId?: string;
+      /**
+       * WP-10（§3.6）：本轮取证动作的结构化出身，只有 acquiring 且动作由 Runtime 合成时携带。
+       * 缺省即「Researcher 自主取证」——判定读这个字段，不猜 toolUseId 前缀。
+       */
+      acquisitionOrigin?: AcquisitionOrigin;
+    })
   | (RuntimeEventBase & { type: 'research_tool_started'; tool: string; summary: string })
   | (RuntimeEventBase & {
       type: 'research_tool_finished';
@@ -68,7 +118,17 @@ export type AgentRuntimeEvent =
        * 仅 search_books/search_web/read_page 的成功结果携带，failed/rejected 不带。 */
       hits?: number;
     })
-  | (RuntimeEventBase & { type: 'research_forced_closure' })
+  | (RuntimeEventBase & {
+      type: 'research_forced_closure';
+      /** Guard / session 持久化的机械收口维度；历史事件缺省。 */
+      reason?: string;
+      /** 触发收口后即将执行的研究轮（0-based）；历史事件缺省。 */
+      turnIndex?: number;
+      /** 最近一版持久化 assessment 中仍为 required+missing 的缺口。 */
+      openGapIds?: string[];
+      /** guard.check 使用的同一份权威预算快照。 */
+      budgetSnapshot?: ResearchBudgetState;
+    })
   | (RuntimeEventBase & { type: 'research_answer_pending'; coverage: string })
   | (RuntimeEventBase & {
       type: 'research_turn_violation';

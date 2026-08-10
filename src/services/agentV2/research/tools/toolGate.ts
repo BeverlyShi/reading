@@ -2,25 +2,40 @@
  * research/tools/toolGate.ts — 检索工具边界硬闸（BEV-371）
  *
  * 纯函数，不查库：GateContext 的每一个字段都由调用方（research/toolExecutor.ts）显式
- * 组装好再传入，本文件只负责按序判定。十道闸依次是 arguments → scope → source constraint →
- * capability → query language（P0-2）→ dedupe query → dedupe evidence gap（P1-1）→ budget →
- * evidence assessment presence（#16，结构必填）→ evidence assessment 语义校验（P0-3），
- * 第一道失败即短路返回，不再往下判——即便预算已耗尽，scope 违规也只报 scope_violation，
- * 不会把两种拒因混在一起让模型误判该往哪个方向改。
+ * 组装好再传入，本文件只负责按序判定。十一道闸依次是 arguments → scope → source constraint →
+ * capability → query language（P0-2）→ dedupe query → dedupe evidence gap（P1-1，#10 起按
+ * 研究轮计数）→ budget → canonical ResearchProgress gap 校验。旧 operation 若仍携带完整
+ * assessment，则额外执行原有结构与单调性兼容校验。第一道失败即短路返回，不再往下判——
+ * 即便预算已耗尽，scope 违规也只报 scope_violation，不会把两种拒因混在一起让模型误判该往哪个
+ * 方向改。
  *
- * #16（BEV-368 Evidence Assessment 收口）：assessment 从「带了才校验」升级为「turn ≥ 1 起
- * 结构必填」——turn 0（begin_research 同轮种子检索、coverage 结构 bootstrap）豁免，与
- * allowEmptyCoverageQuery 同款豁免模式。防死锁：本会话内已发生过一次 assessment_required
- * 拒绝后，同批/后续调用即便仍不带也放行执行（priorAssessmentViolation），只在 GateVerdict
- * 打 assessmentViolation 标记供 trace 观测，不再无限期拒绝——避免模型持续不配合时研究环
- * 卡死在拒绝循环里。
+ * 阶段4起新 search schema 不再携带 assessment；requireAssessment 仅是历史调用方的显式兼容位，
+ * 生产 Researcher 路径恒 false。旧 transcript 的 assessment 仍可被校验和 reducer 归约。
  *
  * 拒绝码的中文措辞面向模型：说明拒因，并尽量给出可调整的出路（换范围/换工具/换问法）。
  */
 
-import { parseRef, type ResourceDescriptor, type SourceConstraint, type TaskContract } from '../../protocol';
+import {
+  checkInitialAssessment,
+  parseRef,
+  type EvidenceAssessment,
+  type InitialAssessmentIssue,
+  type ResearchProgress,
+  type ResourceDescriptor,
+  type SourceConstraint,
+  type TaskContract,
+} from '../../protocol';
 import type { RejectionCode } from '../../protocol';
-import { checkAssessmentForSearchCall, parseEvidenceAssessment } from '../evidenceAssessment';
+import {
+  assessmentStructureMatches,
+  checkAssessmentForSearchCall,
+  parseEvidenceAssessment,
+} from '../evidenceAssessment';
+import {
+  applyProgressProposal,
+  checkProgressGap,
+  progressFromEntrance,
+} from '../researchProgress';
 import { attemptFingerprint, gapFingerprint } from '../queryFingerprint';
 import { isQueryLanguageMismatch, type QueryTargetLanguage } from './queryLanguage';
 
@@ -35,9 +50,11 @@ export interface GateContext {
   /** 排除 rejected/failed 后的有效指纹集合（registryStore.seenEffectiveFingerprints） */
   seenFingerprints: Set<string>;
   /**
-   * P1-1（BEV-368 §8.7）：排除 rejected/failed 后，本会话已有效消耗过的 evidence-gap 组合
-   * 指纹 → 命中次数（registryStore.consumedGapFingerprints）。只在调用携带非空 gapId 时才
-   * 参与判定；缺省按空集处理，等价于「本会话尚无任何 gap 被消耗过」。
+   * P1-1（BEV-368 §8.7）→ #10 改为轮级：排除 rejected/failed 后，本会话已有效消耗过的
+   * evidence-gap 组合指纹 → **当前轮之外**占用过它的不同研究轮数。调用方
+   * （research/toolExecutor.ts）从 registryStore.consumedGapFingerprints 的 turn_index 集合
+   * 里剔除本轮后传入——同一轮的多条不同 query 因此天然共用一次配额，崩溃重放也不会把同一轮
+   * 误算成多轮。只在调用携带非空 gapId 时才参与判定；缺省按空集处理。
    */
   consumedGapFingerprints?: Map<string, number>;
   /** 本批已扣除前序 claim 后的剩余预算 */
@@ -49,6 +66,14 @@ export interface GateContext {
   /** 仅 coverage bootstrap 的 turn 0 允许 search_books 用空 query 触发结构/全文读取。 */
   allowEmptyCoverageQuery?: boolean;
   /**
+   * 阶段 5（§3.7）：本次调用是 Coverage Policy 按未覆盖遍历单元合成的检索
+   * （TranscriptToolCall.acquisition.origin === 'coverage_policy'）。它服务整个 scope、不带
+   * canonical gap，因此与 turn 0 的 bootstrap 一样豁免第 11 道闸的 gap 校验——否则「语义已足
+   * 但覆盖未完」这一格会被 all_required_supported 直接拒死，复合判定的第二象限根本走不通。
+   * 其余各闸（scope / 来源约束 / 能力 / 语言 / 去重 / 预算）一条不少。
+   */
+  coverageTraversal?: boolean;
+  /**
    * P0-3：本会话已登记候选覆盖的全部别名序号（persistence/registryAttemptStore.ts
    * knownAliasOrdinals），供 Evidence Assessment 的 supportingAliases 合法性校验。缺省按
    * 空集处理——本次调用若携带了 assessment 且引用了任何别名，会被判非法（保守：宁可拒绝
@@ -56,11 +81,23 @@ export interface GateContext {
    */
   knownAliasOrdinals?: Set<number>;
   /**
-   * #16：turn ≥ 1 起 search_books/search_web 结构必填 assessment/gapId，turn 0（种子检索/
-   * coverage bootstrap）豁免——调用方（research/toolExecutor.ts）按 turnIndex >= 1 计算传入，
-   * 缺省 false/undefined 视为不强制（保留旧调用点/测试的向后兼容行为）。
+   * 历史 presence 闸兼容开关。新 Researcher 搜索路径恒 false，gapId 由 canonical progress 校验。
    */
   requireAssessment?: boolean;
+  /**
+   * 本次调用属于旧 operation 恢复出的 Turn 0 种子检索——此时一条材料都还没返回，assessment 必须是纯粹的
+   * 初始检查表（全 missing / aliases 为空 / verdict=insufficient），见
+   * protocol/researchAssessment.ts checkInitialAssessment。缺省 false/undefined 不做这层校验。
+   */
+  initialAssessmentTurn?: boolean;
+  /** Probe 建立的入口清单；存在时 Researcher 只能更新状态与别名。 */
+  entranceAssessment?: EvidenceAssessment;
+  /** 从入口 definition + 已落 transcript/attempt 事实归约出的权威进展。 */
+  researchProgress?: ResearchProgress;
+  /** 生产研究环恒 true；显式要求时 canonical prior 缺失必须拒绝。 */
+  requireCanonicalProgress?: boolean;
+  /** transition proposal 所属轮次，写入 lastUpdatedTurn。 */
+  turnIndex?: number;
   /**
    * #16：本会话内是否已发生过至少一次 assessment_required 拒绝（防死锁的一次性豁免开关）。
    * 由调用方在批内本地维护——同 seenFingerprintsLocal 的取舍：先查持久化基线，批内命中
@@ -77,7 +114,7 @@ export type GateVerdict =
       fingerprint: string;
       /** P1-1：本次调用若携带非空 gapId 才有值，供调用方落库/更新 consumedGapFingerprints */
       gapFingerprint?: string;
-      /** #16：本次调用因缺 assessment/gapId 本应拒绝，但防死锁豁免放行——供调用方打 trace 标记 */
+      /** 历史 presence 闸因防死锁而放行；新搜索路径不会产生。 */
       assessmentViolation?: boolean;
     }
   | { ok: false; code: RejectionCode; message: string };
@@ -96,6 +133,25 @@ const ASSESSMENT_REQUIRED_MESSAGE =
   + 'id。最小示例（可照抄后按需修改）：{"assessment":{"answerDimensions":[{"id":"d1","label":'
   + '"待补的证据维度","necessity":"required","status":"missing","supportingAliases":[]}],'
   + '"verdict":"insufficient"},"gapId":"d1"}';
+
+/**
+ * #10：同一 gap 组合（gapId + 工具 + 目标范围）最多占用两个不同研究轮——同轮多条不同 query
+ * 共用一次，第三个研究轮再检索同一 gap 才拒。这是对 P1-1「每个指纹只许一次」的有意放宽
+ * （多部分枚举题需要同轮多角度取证），跨轮重试预算翻倍由既有总搜索预算兜底，不另设新预算。
+ */
+const MAX_GAP_TURNS = 2;
+
+/** #10：Turn 0 初始 assessment 违规的面向模型措辞——指出违规点并给出唯一合法形态 */
+function initialAssessmentMessage(issue: InitialAssessmentIssue): string {
+  const detail = issue.kind === 'status_not_missing'
+    ? `维度 "${issue.dimensionId}" 的 status 不是 missing`
+    : issue.kind === 'aliases_not_empty'
+      ? `维度 "${issue.dimensionId}" 的 supportingAliases 不为空`
+      : `verdict 是 ${issue.verdict}`;
+  return `本轮是研究的第一轮，还没有任何材料返回，assessment 只能是「回答需要哪些证据」的初始`
+    + `清单：全部维度 status=missing、supportingAliases=[]、verdict=insufficient。`
+    + `当前${detail}——请改成初始状态后重新发起检索。`;
+}
 
 /** resources 展开出的合法 book id 集合（章节归到所属书）——scope 判定的唯一依据 */
 function legalBookIds(resources: ResourceDescriptor[]): Set<string> {
@@ -270,7 +326,7 @@ function checkQueryLanguage(
 }
 
 /**
- * 按序执行九道闸。tool/input 是模型的原始调用；只在 search_books 分支读 targetRefs，
+ * 按序执行十一道闸。tool/input 是模型的原始调用；只在 search_books 分支读 targetRefs，
  * search_web 分支读 freshness 之外的字段一律忽略（freshness 不参与判定，执行时才用）。
  */
 export function gateSearchCall(
@@ -322,18 +378,20 @@ export function gateSearchCall(
     return reject('duplicate_query', '这个方向已经搜索过，换一个角度或缩小/扩大范围再试。');
   }
 
-  // 7) dedupe — evidence gap 组合指纹（P1-1，BEV-368 §8.7）：只在调用携带非空 gapId 时
-  // 才判定，不带 gapId 的调用（老会话/降级）完全不受影响，继续只走上面的 query 指纹。
-  // 换 tool 或换 targetRefs 属实质变化，指纹天然区分，不会被这道闸拦下。
+  // 7) dedupe — evidence gap 组合指纹（P1-1，BEV-368 §8.7；#10 改为轮级计数）：只在调用携带
+  // 非空 gapId 时才判定，不带 gapId 的调用（老会话/降级）完全不受影响，继续只走上面的 query
+  // 指纹。同一 gap 组合最多占用 MAX_GAP_TURNS 个不同研究轮——同轮多条不同 query 共用一次
+  // （调用方已把本轮从计数里剔除），第三个研究轮再检索同一 gap 才拒。换 tool 或换 targetRefs
+  // 属实质变化，指纹天然区分，不会被这道闸拦下（跨工具/跨范围的逃逸面由总搜索预算兜底）。
   const gapIdRaw = typeof input.gapId === 'string' ? input.gapId.trim() : '';
   let gapFp: string | undefined;
   if (gapIdRaw) {
     gapFp = gapFingerprint(gapIdRaw, tool, activeTargetRefs);
-    const priorCount = ctx.consumedGapFingerprints?.get(gapFp) ?? 0;
-    if (priorCount > 0) {
+    const priorTurns = ctx.consumedGapFingerprints?.get(gapFp) ?? 0;
+    if (priorTurns >= MAX_GAP_TURNS) {
       return reject(
         'duplicate_evidence_gap',
-        `证据缺口 "${gapIdRaw}" 已用相同工具和范围检索过 ${priorCount} 次，仍未见新证据。`
+        `证据缺口 "${gapIdRaw}" 已在 ${priorTurns} 个研究轮用相同工具和范围检索过，仍未见新证据。`
         + '请直接使用已有材料作答；或明确说明理由后换范围/换工具再搜；否则应直接提交答案。',
       );
     }
@@ -346,7 +404,7 @@ export function gateSearchCall(
 
   const assessment = parseEvidenceAssessment(input.assessment);
 
-  // 9) evidence assessment presence（#16）：turn ≥ 1 起结构必填。assessment 未解析成功，或
+  // 历史兼容分支：只有旧调用方显式 requireAssessment 时才执行 presence 闸。assessment 未解析成功，或
   // gapId 缺失/空白，二者任一即视为未满足——首次判定直接拒绝；本会话已因此拒绝过一次
   // （priorAssessmentViolation）则防死锁放行，跳过第 10 道语义校验（无 assessment 可校验），
   // 打 assessmentViolation 标记供 trace 观测。
@@ -367,24 +425,81 @@ export function gateSearchCall(
     }
   }
 
-  // 10) evidence assessment 语义校验（P0-3）：未携带 assessment 的调用直接放行（向后兼容，
-  // 见 research/evidenceAssessment.ts 头注释；turn 0 豁免路径与老会话/降级场景都会走到这里
-  // 且 assessment 可能为 undefined）。携带了才判定 gapId 合法性与 supportingAliases
+  // 10) Turn 0 初始状态校验：旧 operation 的种子检索 assessment 只能是「回答需要哪些证据」的初始
+  // 清单。违规按普通协议错误拒绝——Turn 0 的调用来自 Probe、任务已冻结，走不了 Probe 协议
+  // 修复，拒绝结果进研究 transcript 由 Researcher 在 Turn 1 补救；刻意不套用 assessment_required
+  // 的一次性防死锁豁免（方案 10.5-3）。Turn 0 全被拒也不死锁：guard 的连续无进展判定至少要
+  // 两轮才触发，Turn 1 模型能正常重发检索。
+  if (ctx.initialAssessmentTurn && assessment) {
+    const issue = checkInitialAssessment(assessment);
+    if (issue) return reject('invalid_initial_assessment', initialAssessmentMessage(issue));
+  }
+
+  if (assessment && ctx.entranceAssessment && !assessmentStructureMatches(ctx.entranceAssessment, assessment)) {
+    return reject(
+      'assessment_structure_changed',
+      'assessment 改写了 Probe 建立的研究清单。只能更新 status 与 supportingAliases，'
+      + '不得新增、删除、重排、重命名维度或改变 necessity。',
+    );
+  }
+
+  const priorProgress = ctx.researchProgress
+    ?? (ctx.entranceAssessment ? progressFromEntrance(ctx.entranceAssessment) : undefined);
+  if (ctx.requireCanonicalProgress && !priorProgress && !ctx.allowEmptyCoverageQuery) {
+    return reject(
+      'assessment_required',
+      '无法从 begin_research transcript 重建 canonical ResearchProgress；本次 transition proposal 未执行。',
+    );
+  }
+
+  let proposedProgress = priorProgress;
+  if (assessment && priorProgress) {
+    const transition = applyProgressProposal(
+      priorProgress,
+      assessment,
+      ctx.knownAliasOrdinals ?? new Set(),
+      ctx.turnIndex ?? 0,
+    );
+    if (!transition.ok) {
+      if (transition.issue.kind === 'invalid_alias' || transition.issue.kind === 'supported_without_alias') {
+        const alias = transition.issue.kind === 'invalid_alias' ? ` "${transition.issue.alias}"` : '';
+        return reject(
+          'invalid_assessment_alias',
+          `assessment transition 含无效证据别名${alias}；supported 状态必须由已登记 alias 支撑。`,
+        );
+      }
+      return reject(
+        'assessment_structure_changed',
+        'assessment transition 违反 canonical ResearchProgress 单调性：不得改变入口结构、'
+        + '删除既有 alias，或把 supported 回退为 missing。',
+      );
+    }
+    proposedProgress = transition.progress;
+  }
+
+  // 11) evidence assessment 语义校验（P0-3）：未携带 assessment 的调用直接放行（向后兼容，
+  // 见 research/evidenceAssessment.ts 头注释；coverage bootstrap 豁免路径与老会话/降级场景
+  // 都会走到这里且 assessment 可能为 undefined）。携带了才判定 gapId 合法性与 supportingAliases
   // 真实性——三种拒因互斥，判定顺序见 checkAssessmentForSearchCall。
-  const gapCheck = checkAssessmentForSearchCall(assessment, input.gapId, ctx.knownAliasOrdinals ?? new Set());
-  if (gapCheck.kind === 'all_required_supported') {
+  const progressGap = proposedProgress && !ctx.allowEmptyCoverageQuery && !ctx.coverageTraversal
+    ? checkProgressGap(proposedProgress, input.gapId)
+    : null;
+  const gapCheck = progressGap
+    ? null
+    : checkAssessmentForSearchCall(assessment, input.gapId, ctx.knownAliasOrdinals ?? new Set());
+  if (progressGap === 'all_required_supported' || gapCheck?.kind === 'all_required_supported') {
     return reject(
       'all_required_supported',
       '当前 Evidence Assessment 显示全部 required 维度均已 supported，应直接调用 submit_answer 提交答案，不应再发起检索。',
     );
   }
-  if (gapCheck.kind === 'gap_not_open') {
+  if (progressGap === 'gap_not_open' || gapCheck?.kind === 'gap_not_open') {
     return reject(
       'gap_not_open',
       'gapId 未指向本次 assessment 中一个仍是 necessity=required 且 status=missing 的维度，请先更新 answerDimensions 或直接提交答案。',
     );
   }
-  if (gapCheck.kind === 'invalid_alias') {
+  if (gapCheck?.kind === 'invalid_alias') {
     return reject(
       'invalid_assessment_alias',
       `supportingAliases 中的 "${gapCheck.alias}" 不是本次研究已登记的合法别名。`,
@@ -437,13 +552,26 @@ export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
   research_closure_only: '研究已结束，本轮只能调用 submit_answer 提交答案。本轮为强制收口：检索预算已耗尽，请如实自判 coverage——证据已完整覆盖问题选 complete，仍有真实缺口选 partial 并填写 limitations，不得为了图省事虚报覆盖度。',
   // BEV-378：read_page 抓到的正文未通过质量闸（疑似导航/壳页），不产出候选。
   extraction_junk: '页面正文抽取失败（疑似导航/壳页），该来源只能引用其检索摘要。',
-  // P0-3：Evidence Assessment 机械校验（research/tools/toolGate.ts 第 8 道闸）。
+  // P0-3：Evidence Assessment 机械校验（research/tools/toolGate.ts 第 11 道闸）。
   gap_not_open: 'gapId 未指向一个仍是 required 且 missing 的证据维度。',
   all_required_supported: '全部 required 维度均已 supported，应直接提交答案，不应再检索。',
   invalid_assessment_alias: 'supportingAliases 引用了不存在的别名。',
   // P1-1：evidence-gap 组合指纹判重（research/tools/toolGate.ts 第 7 道闸）。
-  duplicate_evidence_gap: '这个证据缺口已用相同工具和范围检索过，仍未见新证据。'
+  duplicate_evidence_gap: '这个证据缺口已在两个研究轮用相同工具和范围检索过，仍未见新证据。'
     + '请直接使用已有材料作答，或明确说明理由后换范围/换工具再搜，否则应直接提交答案。',
-  // #16：assessment/gapId 结构必填（research/tools/toolGate.ts 第 9 道闸）。
+  // 历史 presence 闸重放文案；新 search schema 不再要求 assessment。
   assessment_required: ASSESSMENT_REQUIRED_MESSAGE,
+  // #10：Turn 0 初始 assessment 必须是全 missing 的证据清单（第 10 道闸）。
+  invalid_initial_assessment: '研究第一轮的 assessment 必须全部维度 status=missing、'
+    + 'supportingAliases=[]、verdict=insufficient。',
+  // 旧 transcript/operation 同轮 assessment 必须一致；新 search schema 不携带该字段
+  // （批级校验在 research/toolExecutor.ts，不在本文件的逐调用纯函数里）。
+  assessment_mismatch: '同一轮并发的检索调用携带了互不相同的 assessment，本轮全部调用未执行。'
+    + '请让本轮所有 search_books/search_web 携带完全相同的 assessment 后重试。',
+  assessment_structure_changed: 'assessment 改写了 Probe 建立的研究清单。只能更新 status 与 '
+    + 'supportingAliases，不得改变维度结构或 necessity。',
+  invalid_progress_update: '研究进展更新无效：只能更新入口定义的维度，并使用已登记证据别名。',
+  multiple_progress_updates: '每轮最多调用一次 update_research_progress。',
+  progress_search_required: 'update_research_progress 只能在继续研究时使用，并且同轮必须检索至少一个更新后仍开放的 required gap。',
+  progress_submit_required: '这次进度更新会使全部 required 维度均已 supported；不要单独更新进度，应立即调用 submit_answer，并在 assessment 中提交终态清单。',
 };

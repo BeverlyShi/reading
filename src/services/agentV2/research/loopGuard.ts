@@ -4,32 +4,48 @@
  * loopDriver.ts 的 mainLoop 每轮工具结果落地后、下一轮模型调用前都会 `await guard.check(...)`
  * （见 loopTypes.ts LoopGuard 头注释）。BEV-372 只留了默认永续实现（neverStopGuard，见
  * loopDriver.ts），本文件补上真正会触发的实现：轮次/检索/翻页/墙钟任一耗尽 → 强制收口；
- * 连续多轮零新增候选（含整轮全被拒）→ 同样强制收口，防止模型在无效方向上空转到预算见底。
+ * 连续多轮语义零进展 → 同样强制收口。整轮仅因可修复协议错误被拒时不消耗这份预算，改走
+ * 独立且有限的 protocol-repair 预算，避免把调用格式错误误判为检索方向无效，也避免无限修复。
  *
  * 触发即 blocked 的例外：force_closure 条件已命中，但会话内一条 citable 候选都没有——
  * 没有任何可引用材料时，再花一次模型调用去争取 partial 答案没有意义（作答闸门的
  * no_citations 机械检查最终也会拒它），不如直接如实阻塞。
  *
- * 连续无进展判定从持久化事实派生（newCandidateCountsByTurn 现算，不在内存记状态）：
+ * 阶段 3（方案 §五-阶段0 第 6 项与 §五-阶段3 的原子切换）：**任何 update_research_progress
+ * 都不再算 evidence progress**。新运行的工具面已经没有这个工具（toolDefinitions.ts），
+ * canonical 状态的唯一写入者是受校验的 Gate 判定；旧会话恢复时同样按新语义判——两套判据并存
+ * 会让同一份持久化事实在「有没有 update 轮」上给出两种空转结论，而 update 本来就不是证据进展。
+ * 影响仅限于「transcript 里带 update 轮的旧会话恢复后可能早一轮收口」，这正是要修的行为。
+ *
+ * 连续无进展判定从持久化事实派生（候选登记 + transcript，不在内存记状态）：
  * loopDriver 每次调用都是新的 LoopGuard 实例读同一个 deps，跨进程重建后这个判定天然不归零，
  * 与「已完成的工作不重做」同一套幂等哲学（BEV-367 边界）——如果改成内存计数器，重启一次
  * 计数器就清零，等于放过了本该在上一进程里就该收口的一次空转。
  */
 
-import type { EvidenceGoal, QuestionComplexity, ResearchBudgetState, SearchCandidateRecord } from '../protocol';
+import type {
+  EvidenceGoal,
+  QuestionComplexity,
+  ResearchBudgetState,
+  SearchCandidateRecord,
+  TranscriptEntry,
+} from '../protocol';
 import type { LoopGuard, LoopGuardVerdict } from './loopTypes';
 import { COVERAGE_SEARCH_CALLS_BUDGET, SINGLE_POINT_SEARCH_CALLS_BUDGET } from './limits';
+import { reduceResearchTurnProgress, type ResearchTurnProgress } from './turnProgress';
 
 export interface ResearchLoopLimits {
-  /** 轮次上限（含种子轮 turn 0） */
+  /** Researcher 决策轮上限（不含 Probe 建立清单的 Turn 0） */
   maxTurns: number;
   /** = 会话 budgetLimits.searchCalls，guard 侧独立配置一份，不反查 session（deriveBudgetState 已带 limits，但 guard 只信自己的固定上限，不受任务级配置漂移影响） */
   maxSearchCalls: number;
   maxPageReads: number;
   /** 跨进程累计墙钟（ms），对应 session.elapsedMs */
   maxElapsedMs: number;
-  /** 连续多少轮零新增候选（含全被拒）即判定空转 */
+  /** 连续多少个语义研究轮零新增候选即判定空转（协议修复轮不计入） */
   maxConsecutiveNoNewCandidateTurns: number;
+  /** 连续多少轮只有可修复协议拒绝后，独立判定协议修复耗尽 */
+  maxConsecutiveProtocolRepairTurns: number;
 }
 
 /**
@@ -48,6 +64,7 @@ export const DEFAULT_LOOP_LIMITS: ResearchLoopLimits = {
   maxPageReads: 6,
   maxElapsedMs: 180_000,
   maxConsecutiveNoNewCandidateTurns: 2,
+  maxConsecutiveProtocolRepairTurns: 2,
 };
 
 /**
@@ -90,12 +107,18 @@ function effectiveLimits(
 export interface LoopGuardDeps {
   /** 按 turn_index 聚合的新增候选数（persistence/registryAttemptStore.ts） */
   newCandidateCountsByTurn: (researchSessionId: string) => Promise<Map<number, number>>;
+  /** 已持久化 transcript；协议修复轮只能从结构化 errorCode 判定，不解析自然语言结果 */
+  loadTranscript?: (researchSessionId: string) => Promise<TranscriptEntry[]>;
   /** citable 候选是否为空，决定 force_closure 命中时是直接 blocked 还是放行收口轮 */
   citableCandidatesForSession: (researchSessionId: string) => Promise<SearchCandidateRecord[]>;
 }
 
 function budgetExceeded(limits: ResearchLoopLimits, turnCount: number, budget: ResearchBudgetState): string | null {
-  if (turnCount >= limits.maxTurns) return 'max_turns';
+  // turnCount 同时是下一个 transcript turnIndex，因此仍保留 MAX(turn_index)+1
+  // 的持久化语义。预算只扣除 Probe 建立研究清单的 Turn 0，避免把
+  // begin_research 误当成 Researcher 已消耗的一轮。
+  const completedResearcherTurns = Math.max(0, turnCount - 1);
+  if (completedResearcherTurns >= limits.maxTurns) return 'max_turns';
   if (budget.spentSearchCalls >= limits.maxSearchCalls) return 'max_search_calls';
   if (budget.spentPageReads >= limits.maxPageReads) return 'max_page_reads';
   if (budget.elapsedMs >= limits.maxElapsedMs) return 'max_elapsed_ms';
@@ -107,19 +130,58 @@ function budgetExceeded(limits: ResearchLoopLimits, turnCount: number, budget: R
  * （见 loopTypes.ts LoopGuardStats 注释），故最近一轮的 turnIndex = turnCount-1。
  * 历史轮数不足 N 时（研究刚起步）一律判 false——不能拿「还没攒够 N 轮」当「连续 N 轮无进展」。
  */
-async function noProgressExceeded(
-  researchSessionId: string,
+function noProgressExceeded(
   turnCount: number,
   limits: ResearchLoopLimits,
-  deps: LoopGuardDeps,
-): Promise<boolean> {
-  if (turnCount < limits.maxConsecutiveNoNewCandidateTurns) return false;
-  const counts = await deps.newCandidateCountsByTurn(researchSessionId);
-  for (let i = 1; i <= limits.maxConsecutiveNoNewCandidateTurns; i += 1) {
-    const turnIndex = turnCount - i;
-    if ((counts.get(turnIndex) ?? 0) > 0) return false;
+  progress: Map<number, ResearchTurnProgress>,
+): boolean {
+  let semanticNoProgressTurns = 0;
+  for (let turnIndex = turnCount - 1; turnIndex >= 0; turnIndex -= 1) {
+    const state = progress.get(turnIndex) ?? 'semantic_no_progress';
+    if (state === 'progress') return false;
+    if (state === 'protocol_repair' || state === 'neutral') continue;
+    semanticNoProgressTurns += 1;
+    if (semanticNoProgressTurns >= limits.maxConsecutiveNoNewCandidateTurns) return true;
   }
-  return true;
+  return false;
+}
+
+function protocolRepairExceeded(
+  turnCount: number,
+  limits: ResearchLoopLimits,
+  progress: Map<number, ResearchTurnProgress>,
+): boolean {
+  let repairTurns = 0;
+  for (let turnIndex = turnCount - 1; turnIndex >= 0; turnIndex -= 1) {
+    const state = progress.get(turnIndex) ?? 'semantic_no_progress';
+    if (state === 'neutral') continue;
+    if (state !== 'protocol_repair') return false;
+    repairTurns += 1;
+    if (repairTurns >= limits.maxConsecutiveProtocolRepairTurns) return true;
+  }
+  return false;
+}
+
+function duplicateQueryLoopExceeded(
+  turnCount: number,
+  limits: ResearchLoopLimits,
+  transcript: TranscriptEntry[],
+): boolean {
+  const byTurn = new Map<number, Array<Extract<TranscriptEntry, { kind: 'tool_result' }>>>();
+  for (const entry of transcript) {
+    if (entry.kind !== 'tool_result') continue;
+    const entries = byTurn.get(entry.turnIndex) ?? [];
+    entries.push(entry);
+    byTurn.set(entry.turnIndex, entries);
+  }
+  let duplicateTurns = 0;
+  for (let turnIndex = turnCount - 1; turnIndex >= 0; turnIndex -= 1) {
+    const results = byTurn.get(turnIndex) ?? [];
+    if (results.length === 0 || results.some(result => result.errorCode !== 'duplicate_query')) return false;
+    duplicateTurns += 1;
+    if (duplicateTurns >= limits.maxConsecutiveNoNewCandidateTurns) return true;
+  }
+  return false;
 }
 
 export function createLoopGuard(limits: ResearchLoopLimits, deps: LoopGuardDeps): LoopGuard {
@@ -128,8 +190,19 @@ export function createLoopGuard(limits: ResearchLoopLimits, deps: LoopGuardDeps)
       const { researchSessionId, turnCount, budget, evidenceGoal, complexity } = stats;
       const activeLimits = effectiveLimits(limits, evidenceGoal, complexity);
       const exceededDimension = budgetExceeded(activeLimits, turnCount, budget);
-      const dimension = exceededDimension
-        ?? (await noProgressExceeded(researchSessionId, turnCount, activeLimits, deps) ? 'no_progress' : null);
+      let dimension = exceededDimension;
+      if (!dimension) {
+        const counts = await deps.newCandidateCountsByTurn(researchSessionId);
+        const transcript = deps.loadTranscript ? await deps.loadTranscript(researchSessionId) : [];
+        const progress = reduceResearchTurnProgress(transcript, counts);
+        dimension = protocolRepairExceeded(turnCount, activeLimits, progress)
+          ? 'protocol_repair_exhausted'
+          : noProgressExceeded(turnCount, activeLimits, progress)
+            ? duplicateQueryLoopExceeded(turnCount, activeLimits, transcript)
+              ? 'duplicate_query_loop'
+              : 'no_progress'
+            : null;
+      }
       if (!dimension) return 'continue';
 
       const citable = await deps.citableCandidatesForSession(researchSessionId);

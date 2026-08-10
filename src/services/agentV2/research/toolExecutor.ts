@@ -31,10 +31,13 @@ import {
   aliasFor,
   bookRef,
   parseRef,
+  type AcquisitionOrigin,
   type EvidenceAssessmentSummary,
+  type EvidenceAssessment,
   type NormalizedSearchResult,
   type RejectionCode,
   type ResearchBudgetState,
+  type ResearchProgress,
   type ResearchSessionV2,
   type ResourceDescriptor,
   type SearchAction,
@@ -42,10 +45,12 @@ import {
   type SearchAttemptStatus,
   type SearchCandidateRecord,
   type SearchToolResult,
+  type TranscriptEntry,
   summarizeAssessment,
 } from '../protocol';
 import { actionIdFor, fnv1a } from './actionId';
-import { parseEvidenceAssessment } from './evidenceAssessment';
+import { assessmentSignature, parseEvidenceAssessment } from './evidenceAssessment';
+import { deriveResearchProgress } from './researchProgress';
 import {
   ACTION_TIMEOUT_MS,
   MAX_BATCH_CONCURRENCY,
@@ -140,12 +145,12 @@ export interface ToolExecutorRegistryDeps extends ReadPageRegistryDeps {
   ) => Promise<SearchCandidateRecord[]>;
   seenEffectiveFingerprints: (researchSessionId: string) => Promise<Set<string>>;
   /**
-   * P1-1（BEV-368 §8.7）：本会话已有效消耗（非 rejected/failed）过的 evidence-gap 组合
-   * 指纹 → 命中次数，供 research/tools/toolGate.ts 第 7 道闸判定与拒绝文案的「已尝试 N
-   * 次」。可选——未接线时按空 Map 处理，等价于「本会话尚无 gap 被消耗过」，只影响携带了
-   * 非空 gapId 的调用，不影响向后兼容路径。
+   * P1-1（BEV-368 §8.7）→ #10 改为轮级：本会话已有效消耗（非 rejected/failed）过的
+   * evidence-gap 组合指纹 → 占用过它的 turn_index 集合，供 research/tools/toolGate.ts
+   * 第 7 道闸判定（本文件先剔除当前轮再换算成轮数）。可选——未接线时按空 Map 处理，等价于
+   * 「本会话尚无 gap 被消耗过」，只影响携带了非空 gapId 的调用，不影响向后兼容路径。
    */
-  consumedGapFingerprints?: (researchSessionId: string) => Promise<Map<string, number>>;
+  consumedGapFingerprints?: (researchSessionId: string) => Promise<Map<string, Set<number>>>;
   deriveBudgetState: (researchSessionId: string) => Promise<ResearchBudgetState>;
   completedSourceRefs?: (researchSessionId: string) => Promise<Set<string>>;
   /**
@@ -182,6 +187,13 @@ export interface ExecuteTurnCall {
   tool: 'search_books' | 'search_web' | 'read_page';
   input: Record<string, unknown>;
   argumentError?: 'invalid_json';
+  /**
+   * 阶段 5（§3.7）：Runtime 合成动作的出身（TranscriptToolCall.acquisition.origin 原样透传）。
+   * 只有 'coverage_policy' 会改变门禁行为：覆盖遍历动作服务整个 scope、不带 canonical gap，
+   * 因此豁免「全部 required 已 supported 即禁止再检索」那道闸（与 turn 0 的 coverage
+   * bootstrap 同一条豁免语义）。缺省=模型自主调用或与门禁无关的出身。
+   */
+  acquisitionOrigin?: AcquisitionOrigin;
   /** 该轮 assistant 消息内 1-based 位置，与 registryRecovery/actionId 的约定一致 */
   ordinal: number;
 }
@@ -190,6 +202,14 @@ export interface ExecuteTurnInput {
   session: ResearchSessionV2;
   turnIndex: number;
   calls: ExecuteTurnCall[];
+  /** Probe 在 begin_research 中建立的入口清单；旧会话缺失时不做结构冻结校验。 */
+  entranceAssessment?: EvidenceAssessment;
+  /** 当前 assistant 已落库的完整 transcript；归约器只消费已有 tool_result 的历史调用。 */
+  transcript?: TranscriptEntry[];
+  /** 测试可直接注入；生产路径从 transcript 归约。 */
+  researchProgress?: ResearchProgress;
+  /** 生产恒 true：canonical prior 缺失时拒绝 proposal，不走兼容 last-write-wins。 */
+  requireCanonicalProgress?: boolean;
   /** 整轮研究的取消信号。可选——纯函数式测试无需构造一个恒不触发的 AbortController */
   signal?: AbortSignal;
 }
@@ -696,19 +716,20 @@ async function assembleDeliveryContexts(
         .map((c) => [c.resultId, aliasFor(c.aliasOrdinal)]),
     );
     // B1-c 修正：预算决策前移到装配时点。旧实现让交付上下文先按 3500 成型、再在
-    // enforceCallBudget 里被 snippet 挤掉（snippet 无条件优先吃满额度，6 条 800 字的
-    // 命中就能把 contextText 整条删光）——既白做一遍重 IO，又让交付层常态失效。
+    // enforceCallBudget 里被 snippet 挤掉——既白做一遍重 IO，又让交付层常态失效。
     // 这里先算出 contextText 能用多少：单调用额度减去 snippet 与 contextNote 已占的部分
     // （P0-3B：note 计入同一份预算，否则装配阶段算出的额度会偏乐观，note 一进来就把
-    // contextText 挤爆），但不低于 CONTEXT_TEXT_FLOOR_CHARS 的保底席位；coverageContext
-    // 与其分隔符一并从中扣除。无注释旧候选 noteTotal 恒为 0，这条改动对它们零影响。
+    // contextText 挤爆），coverageContext 与其分隔符一并从中扣除。
+    //
+    // RAG 邻接扩展 P0：这里曾有 CONTEXT_TEXT_FLOOR_CHARS 的 800 字保底席位，现已取消——
+    // 保底会让「候选正文吃满 6900 + contextText 拿走 800」冲破 7000，而 enforceCallBudget
+    // 的最后一段是从末位候选清 snippet，被清的恰好是刚晋升的邻接候选（有 alias 没内容的
+    // 空壳）。新优先级：候选正文 > contextText > note，contextText 有多少空间用多少，
+    // 可以被压到 0（额度不足时装配阶段直接跳过，不白做一遍重 IO）。
     const coverageContext = coverageContextOf(pending.raw);
     const snippetTotal = result.candidates.reduce((sum, c) => sum + c.snippet.length, 0);
     const noteTotal = result.candidates.reduce((sum, c) => sum + (c.contextNote?.length ?? 0), 0);
-    const contextBudget = Math.max(
-      CONTEXT_TEXT_FLOOR_CHARS,
-      TRANSCRIPT_CALL_MAX_CHARS - snippetTotal - noteTotal,
-    );
+    const contextBudget = Math.max(0, TRANSCRIPT_CALL_MAX_CHARS - snippetTotal - noteTotal);
     const deliveryBudget = contextBudget - (coverageContext ? coverageContext.length + 2 : 0);
     const deliveryContext = isWholeBookStructuralBootstrap(pending.raw) || deliveryBudget <= 0
       ? undefined
@@ -724,15 +745,6 @@ async function assembleDeliveryContexts(
 }
 
 /**
- * contextText 在单调用预算里的保底席位：snippet 再多也挤不掉这部分交付上下文。
- *
- * 没有保底时，snippet 无条件优先吃满 TRANSCRIPT_CALL_MAX_CHARS——6 个 800 字的命中就把
- * contextText 整条删光，相对「8000/轮、从不动 contextText」的旧行为是纯回归：交付层
- * （短书全文 / 邻接块 / 结构组）在常见命中密度下等于不存在。
- */
-const CONTEXT_TEXT_FLOOR_CHARS = 800;
-
-/**
  * B1-c：单条 tool_result 的模型可见文本守 TRANSCRIPT_CALL_MAX_CHARS，
  * total = Σ candidates[].snippet.length + contextText.length。
  *
@@ -742,11 +754,15 @@ const CONTEXT_TEXT_FLOOR_CHARS = 800;
  *  - 记账口径从「整轮聚合」改为「逐调用」，纯按字符长度、零跨调用状态。部分重放时批次
  *    变小不会改变任何一条已算过的结果，transcript 前缀因而稳定。
  *
+ * 让位优先级（RAG 邻接扩展 P0 重排）：**候选正文 > contextText > note**。
  * contextText 的额度已经在阶段 2.5 装配时按同一口径分配好（见 assembleDeliveryContexts），
- * 这里只是兜底：coverageContext 本身长得离谱时按保底席位截一刀，随后先从末位候选往前清
- * contextNote（P0-3B：note 是辅助信息，正文优先保留），仍超限再清 snippet（保留 alias 与
- * source——模型仍知道「这里有一条候选」，需要细节时换个更聚焦的 query 重搜即可）。
- * contextText 不再被整体丢弃。
+ * 这里只是兜底——coverageContext 不受装配预算约束，长得离谱时在这里按「候选正文之外的
+ * 剩余额度」截一刀，可以截到 0；随后清 note，仍超限才轮到从末位候选清 snippet（保留 alias
+ * 与 source，模型仍知道「这里有一条候选」）。
+ *
+ * 最后一段是纯兜底，正常账本下永远走不到：Σ snippet 上界 6900（见 limits.ts 账本）恒 < 7000，
+ * 只有 snippet 自身吃穿上限才会触发。**清 snippet = 制造「有 alias 没内容」的空壳候选**，
+ * 是这条链路最忌讳的事故形态，故 contextText 必须先让干净。
  */
 function enforceCallBudget(result: SearchToolResult): void {
   // P0-3B：note 先过自己独立的总量上限（NOTE_TOTAL_BUDGET_CHARS），与下方整体记账无关——
@@ -764,7 +780,10 @@ function enforceCallBudget(result: SearchToolResult): void {
   if (total <= TRANSCRIPT_CALL_MAX_CHARS) return;
 
   if (result.contextText !== undefined) {
-    const room = Math.max(CONTEXT_TEXT_FLOOR_CHARS, TRANSCRIPT_CALL_MAX_CHARS - snippetTotal - noteTotal);
+    // 候选正文绝对优先：room 只取「上限减去正文与 note」，没有下限保底（旧的 800 保底
+    // 原本是为了不让 note 把 contextText 挤光，note 预算清零后它只剩下反效果——顶着
+    // 保底不切 contextText，就只能去清候选 snippet）。
+    const room = Math.max(0, TRANSCRIPT_CALL_MAX_CHARS - snippetTotal - noteTotal);
     if (result.contextText.length > room) {
       result.contextText = sliceByCodePoints(result.contextText, room);
     }
@@ -788,35 +807,48 @@ function enforceCallBudget(result: SearchToolResult): void {
 }
 
 /**
- * P1-3a：enforceCallBudget 会原地截断 candidates[].snippet / contextText，截断前先拍一张
- * 长度快照，截断后与之比对即可得出「原始/交付长度、是否被截断」，不需要额外记正文。
+ * P1-3a：同时记住 raw result 的来源长度与 enforceCallBudget 前的摘录长度，
+ * 区分「来源 → 摘录」和「摘录 → 模型交付」两层截断，只记长度而不复制正文。
  */
-function snapshotDeliverySizes(result: SearchToolResult): {
-  snippetChars: number[];
-  noteChars: Array<number | undefined>;
+function snapshotDeliverySizes(result: SearchToolResult, raw?: NormalizedSearchResult[]): {
+  snippetSourceChars: number[];
+  snippetExcerptChars: number[];
+  noteSourceChars: Array<number | undefined>;
+  noteExcerptChars: Array<number | undefined>;
   contextTextChars?: number;
 } {
   return {
-    snippetChars: result.candidates.map(c => c.snippet.length),
-    // P0-3B：note 原始长度快照，undefined=该候选本就没有 note（区别于「有 note 但被清空」）
-    noteChars: result.candidates.map(c => c.contextNote?.length),
+    snippetSourceChars: result.candidates.map((c, i) => raw?.[i]?.snippetSourceChars ?? c.snippet.length),
+    snippetExcerptChars: result.candidates.map(c => c.snippet.length),
+    // undefined=该候选本就没有 note（区别于「有 note 但被清空」）。
+    noteSourceChars: result.candidates.map((c, i) => raw?.[i]?.contextNoteSourceChars ?? c.contextNote?.length),
+    noteExcerptChars: result.candidates.map(c => c.contextNote?.length),
     contextTextChars: result.contextText?.length,
   };
 }
 
 function deliveryTraceInfoFor(
   result: SearchToolResult,
-  before: { snippetChars: number[]; noteChars: Array<number | undefined>; contextTextChars?: number },
+  before: {
+    snippetSourceChars: number[];
+    snippetExcerptChars: number[];
+    noteSourceChars: Array<number | undefined>;
+    noteExcerptChars: Array<number | undefined>;
+    contextTextChars?: number;
+  },
 ) {
   const contextTextDeliveredChars = result.contextText?.length ?? 0;
   return {
     toolUseId: result.toolUseId,
     candidates: result.candidates.map((c, i) => {
-      const originalChars = before.snippetChars[i] ?? c.snippet.length;
-      const noteOriginalChars = before.noteChars[i];
+      const originalChars = before.snippetSourceChars[i] ?? c.snippet.length;
+      const excerptChars = before.snippetExcerptChars[i] ?? c.snippet.length;
+      const noteOriginalChars = before.noteSourceChars[i];
+      const noteExcerptChars = before.noteExcerptChars[i];
       return {
         alias: c.alias,
         snippetOriginalChars: originalChars,
+        snippetExcerptChars: excerptChars,
         snippetDeliveredChars: c.snippet.length,
         snippetTruncated: c.snippet.length < originalChars,
         // P0-3B：trace 记录 note 原始/交付长度与截断标志——只在该候选原本就带 note 时才写，
@@ -824,6 +856,7 @@ function deliveryTraceInfoFor(
         ...(noteOriginalChars !== undefined
           ? {
               noteOriginalChars,
+              noteExcerptChars: noteExcerptChars ?? 0,
               noteDeliveredChars: c.contextNote?.length ?? 0,
               noteTruncated: (c.contextNote?.length ?? 0) < noteOriginalChars,
             }
@@ -837,13 +870,28 @@ function deliveryTraceInfoFor(
   };
 }
 
+/**
+ * #10：同一批检索调用是否对同一份证据状态「各说各话」。只比较能解析出 assessment 的调用
+ * （缺 assessment 由闸门的 assessment_required 单独负责），比较用规范化签名——维度/别名顺序
+ * 不同不算冲突，见 research/evidenceAssessment.ts assessmentSignature。
+ */
+function hasAssessmentMismatch(calls: ExecuteTurnCall[]): boolean {
+  const signatures = new Set<string>();
+  for (const call of calls) {
+    if (call.tool !== 'search_books' && call.tool !== 'search_web') continue;
+    const assessment = parseEvidenceAssessment(call.input.assessment);
+    if (assessment) signatures.add(assessmentSignature(assessment));
+  }
+  return signatures.size > 1;
+}
+
 // ── 主入口 ───────────────────────────────────────────────────────────────
 
 export async function executeSearchTurn(
   input: ExecuteTurnInput,
   deps: ToolExecutorDeps,
 ): Promise<SearchToolResult[]> {
-  const { session, turnIndex, calls, signal } = input;
+  const { session, turnIndex, calls, signal, entranceAssessment } = input;
   const researchSessionId = session.researchSessionId;
 
   // GateContext 每轮组装一次，轮内共享：resolveResources → searchableBookIds → webAvailable
@@ -855,15 +903,24 @@ export async function executeSearchTurn(
   const searchableIds = searchableBookIds(resources);
   const webAvailable = await deps.webAvailable();
   const seenFingerprintsLocal = new Set(await deps.registry.seenEffectiveFingerprints(researchSessionId));
-  // P1-1：与 seenFingerprintsLocal 同一模式——批内本地拷贝，闸门放行后立即累加，保证同批
-  // 内多个调用命中同一 gap 组合时后到者也能被拦下（不依赖两次落库之间的时间差）。
-  const consumedGapFingerprintsLocal = new Map(await deps.registry.consumedGapFingerprints?.(researchSessionId) ?? new Map());
+  // P1-1 → #10：gap 判重单位是「不同研究轮」，不是调用数——本轮多条不同 query 共用一次配额，
+  // 所以这里把持久化的 turn_index 集合剔除当前轮后换算成轮数，批内**不再逐条递增**（递增会
+  // 让同批的第二条 query 被自己刚登记的一次拦下）。剔除当前轮也是恢复一致性的关键：崩溃重放
+  // 时本轮兄弟调用的 attempt 行已经落库，不剔除就会把同一轮误算成「此前已占用过一轮」。
+  const gapTurnsByFingerprint = await deps.registry.consumedGapFingerprints?.(researchSessionId) ?? new Map<string, Set<number>>();
+  const priorGapTurnCounts = new Map<string, number>();
+  for (const [fingerprint, turns] of gapTurnsByFingerprint) {
+    const priorTurns = [...turns].filter(turn => turn !== turnIndex).length;
+    if (priorTurns > 0) priorGapTurnCounts.set(fingerprint, priorTurns);
+  }
   const exhaustedSourceRefs = await deps.registry.completedSourceRefs?.(researchSessionId) ?? new Set<string>();
   // BEV-386 层 2：会话级事实，与本轮具体调用无关，算一次供本轮全部结果共享——同源判定见
   // tools/toolGate.ts allSourcesExhausted 头注释。
   const sourcesExhausted = allSourcesExhausted(session.contract, exhaustedSourceRefs);
   const pageReadPermanentlyUnavailable = session.contract.sourceConstraint.mode === 'book_only';
   const knownAliasOrdinalsLocal = await deps.registry.knownAliasOrdinals?.(researchSessionId) ?? new Set<number>();
+  const researchProgress = input.researchProgress
+    ?? (input.transcript ? deriveResearchProgress(input.transcript, knownAliasOrdinalsLocal) : undefined);
   // #16：防死锁一次性豁免开关的批内本地拷贝——同 seenFingerprintsLocal 的取舍：先查持久化
   // 基线，批内命中一次 assessment_required 拒绝后立即本地置位，保证同批后续调用也能看到。
   let assessmentViolatedLocal = await deps.registry.assessmentViolationOccurred?.(researchSessionId) ?? false;
@@ -889,6 +946,9 @@ export async function executeSearchTurn(
   const toExecuteReadPage: ReadPageEntry[] = [];
   // BEV-380：本轮共享的短书全文去重 + 候选认领协调状态，见 TurnExecutionState 头注释。
   const turnState = createTurnExecutionState();
+  // 旧 operation 兼容：历史检索调用若仍携带 assessment，同轮不一致时维持原拒绝语义。
+  // 新 schema 不再暴露 assessment，正常新调用不会进入这个分支。
+  const assessmentMismatch = hasAssessmentMismatch(calls);
 
   // ── 阶段 1：串行门禁 + claim ──
   //
@@ -999,20 +1059,67 @@ export async function executeSearchTurn(
       continue;
     }
 
+    // #10：整批 assessment 不一致——在执行任何检索前拒掉本批全部检索调用，不进闸门、不占预算。
+    if (assessmentMismatch) {
+      const rawIds = idsFromRawTargetRefs(call.input);
+      await deps.registry.insertAttempt({
+        actionId,
+        researchSessionId,
+        turnIndex,
+        tool: call.tool,
+        query,
+        queryFingerprint: attemptFingerprint(call.tool, query, rawIds),
+        targetRefs: rawIds.map(bookRef),
+        status: 'rejected',
+        errorCode: 'assessment_mismatch',
+      });
+      results[i] = {
+        toolUseId: call.toolUseId,
+        status: 'rejected',
+        rejection: { code: 'assessment_mismatch', message: GENERIC_REJECTION_MESSAGES.assessment_mismatch },
+        candidates: [],
+        budgetRemaining: await currentBudgetRemaining(deps, researchSessionId),
+      };
+      traceV2ToolGate(researchSessionId, turnIndex, {
+        tool: call.tool,
+        query,
+        verdict: 'assessment_mismatch',
+        budgetConsumed: false,
+        remainingBudget: results[i].budgetRemaining,
+        actionId,
+        ...traceIntentFields(call.input),
+      });
+      continue;
+    }
+
+    // coverage 的结构 bootstrap 由代码构造（空 query、无 gapId）；其余新调用由 canonical
+    // ResearchProgress 校验 gapId。requireAssessment 恒 false，仅保留 GateContext 的旧调用兼容位。
+    const coverageBootstrapTurn = turnIndex === 0 && (session.contract.evidenceGoal ?? 'relevance') === 'coverage';
+    // 阶段 5：Coverage Policy 合成的遍历检索（origin='coverage_policy'）与 bootstrap 同类——
+    // 服务整个 scope、无 gapId，故同样豁免 canonical gap 闸；其余闸（scope/来源/语言/去重/
+    // 预算）一条不少。
+    const coverageTraversal = call.acquisitionOrigin === 'coverage_policy';
     const ctx: GateContext = {
       contract: session.contract,
       resources,
       searchableIds,
       webAvailable,
       seenFingerprints: seenFingerprintsLocal,
-      consumedGapFingerprints: consumedGapFingerprintsLocal,
+      consumedGapFingerprints: priorGapTurnCounts,
       budgetRemaining: { searchCalls: remainingSearchCalls, pageReads: remainingPageReads },
       exhaustedSourceRefs,
       knownAliasOrdinals: knownAliasOrdinalsLocal,
       ...(call.argumentError ? { argumentError: call.argumentError } : {}),
-      allowEmptyCoverageQuery: turnIndex === 0 && session.contract.evidenceGoal === 'coverage',
-      // #16：turn 0（种子检索/coverage bootstrap）豁免，从研究环第 1 轮起结构必填。
-      requireAssessment: turnIndex >= 1,
+      allowEmptyCoverageQuery: coverageBootstrapTurn,
+      coverageTraversal,
+      requireAssessment: false,
+      // #10：Turn 0 的 assessment 必须是全 missing 的初始清单（coverage bootstrap 不带
+      // assessment，这个标记对它无效）。
+      initialAssessmentTurn: turnIndex === 0,
+      ...(entranceAssessment ? { entranceAssessment } : {}),
+      ...(researchProgress ? { researchProgress } : {}),
+      requireCanonicalProgress: input.requireCanonicalProgress ?? false,
+      turnIndex,
       priorAssessmentViolation: assessmentViolatedLocal,
     };
     const verdict = gateSearchCall(call.tool, call.input, ctx);
@@ -1035,8 +1142,7 @@ export async function executeSearchTurn(
       if (verdict.code === 'all_required_supported') {
         await deps.registry.markSemanticSufficientClosure?.(researchSessionId);
       }
-      // #16：命中一次 assessment_required 后本地立即置位——同批内后续调用与本次调用一样
-      // 缺 assessment/gapId 时改走防死锁豁免放行，不会在同一批内被连续拒绝。
+      // 旧调用兼容：显式启用 presence 闸时仍保留原防死锁状态；新搜索路径不会命中。
       if (verdict.code === 'assessment_required') {
         assessmentViolatedLocal = true;
       }
@@ -1060,14 +1166,9 @@ export async function executeSearchTurn(
     }
 
     seenFingerprintsLocal.add(verdict.fingerprint);
-    // P1-1：本次调用若携带非空 gapId，登记进本批已消耗集合——同批内后到的同 gap 组合调用
-    // 即可被拦下，不依赖两次落库之间的时间差（同 seenFingerprintsLocal.add 的取舍）。
-    if (verdict.gapFingerprint) {
-      consumedGapFingerprintsLocal.set(
-        verdict.gapFingerprint,
-        (consumedGapFingerprintsLocal.get(verdict.gapFingerprint) ?? 0) + 1,
-      );
-    }
+    // #10：这里刻意**不**累加 gap 轮次——同一轮的多条不同 query 共用一次配额，本轮的占用由
+    // attempt 行的 (turn_index, gap_fingerprint) 如实记录，下一轮重新聚合时自然只算一轮。
+    // 完全相同的 query 仍由上面的 seenFingerprintsLocal 拦下，放宽的只是同 gap 的多角度取证。
     // P0-4b（BEV-368 §8.5「批次预算」）：coverage 会话 turn 0 的结构 bootstrap 不占模型自主
     // 补搜的预算——与 persistence/registryAttemptStore.ts deriveBudgetState 的 spentSearchCalls
     // 排除口径同一判据（tool==='search_books' && turnIndex===0 && evidenceGoal==='coverage'）。
@@ -1134,14 +1235,14 @@ export async function executeSearchTurn(
   // ── 阶段 2.5：交付层上下文按 call 序顺序装配（见 assembleDeliveryContexts 头注释）──
   await assembleDeliveryContexts(results, turnState);
 
-  for (const result of results) {
+  for (const [index, result] of results.entries()) {
     if (!result) continue;
     // BEV-386 层 2：会话级事实，本轮全部结果（含拒绝/失败）一视同仁附带，供 loopMessages.ts
     // 渲染 searchAvailability/pageReadAvailability 时叠加进「是否 closure_required」的判定，
     // 不再只看预算余量——拒绝消息与 availability 不得自相矛盾。
     if (sourcesExhausted) result.sourcesExhausted = true;
     if (pageReadPermanentlyUnavailable) result.pageReadPermanentlyUnavailable = true;
-    const before = snapshotDeliverySizes(result);
+    const before = snapshotDeliverySizes(result, turnState.deliveryPending.get(index)?.raw);
     enforceCallBudget(result);
     if (result.status === 'ok' && (result.candidates.length > 0 || result.contextText !== undefined)) {
       traceV2ResearcherDelivery(researchSessionId, turnIndex, deliveryTraceInfoFor(result, before));

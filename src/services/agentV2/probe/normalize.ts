@@ -7,10 +7,18 @@
  *
  * BEV-369：首轮从「模型输出自定义 JSON」改为「原生 function-calling」——模型必须恰好调用
  * 一个路由工具（answer_direct / request_clarification / report_restricted / begin_research），
- * begin_research 必须同轮附带 1~3 个检索调用（search_books / search_web）——0 个直接打回（BEV-380）。
+ * begin_research 独立完成任务登记并承载初始 Evidence Assessment；首条搜索由 Researcher 下一轮执行。
  *
- * 顺序：路由工具数量裁决（§2.2-1）→ 前置钉死 → 检索同轮裁决（§2.2-2/3/4，含 begin_research
- * 零检索打回）→ 来源约束合并 → scope 真值校验 → 组装 → assertProbeDecision。
+ * 顺序：单路由工具裁决 → 前置钉死 → 初始清单校验 → 来源约束合并 → scope 真值校验
+ * → 组装 → assertProbeDecision。
+ *
+ * #10「Probe 入口契约」：begin_research 对模型暴露的参数扁平化为 refs / sourceMode，内部协议
+ * 仍是 resolvedScope / sourceConstraint——翻译发生在本文件（见 beginResearchInput），
+ * TaskContract、研究会话、持久化与恢复协议一概不动。
+ *
+ * P2-2：范围内目标资源语言唯一可确定时，begin_research 可另外携带 initialQuery/queryLanguage
+ * ——Runtime 首搜合成（loopDriver.bootstrapSearchCalls）优先复用它，跳过语言闸判定（见
+ * initialQueryOf/uniqueResourceLanguageOf）。语言不唯一时不做该项校验，回退到既有合成规则。
  */
 
 import {
@@ -19,6 +27,7 @@ import {
   assertProbeDecision,
   type AnswerRequirement,
   type EvidenceGoal,
+  type EvidenceAssessment,
   type ProbeContext,
   type ProbeDecision,
   type QuestionComplexity,
@@ -36,11 +45,11 @@ import {
 
 const PROTOCOL = 'ProbeDecision';
 const MAX_CANDIDATES = 4;
-const MAX_INITIAL_SEARCH_CALLS = 3;
 const SOURCE_MODES = ['none', 'book_only', 'web_required', 'no_retrieval'] as const;
+/** #10：begin_research 对模型暴露的合法来源模式——no_retrieval 只能由 report_restricted 表达 */
+const BEGIN_RESEARCH_SOURCE_MODES = ['none', 'book_only', 'web_required'] as const;
 const REQUIREMENT_TYPES = ['language', 'format', 'length', 'depth', 'structure', 'source', 'time'] as const;
 const ROUTING_TOOLS = ['answer_direct', 'request_clarification', 'report_restricted', 'begin_research'] as const;
-const SEARCH_TOOLS = ['search_books', 'search_web'] as const;
 /** 模型可自报的 direct basis：evidence_boundary 只由代码在 keep_restricted 钉死时设置 */
 const MODEL_DIRECT_BASIS = ['conversation', 'transformation', 'provided_text', 'creative', 'system_context'] as const;
 const EVIDENCE_GOALS = ['coverage', 'relevance'] as const;
@@ -49,7 +58,6 @@ const QUESTION_COMPLEXITIES = ['single_point', 'multi_part'] as const;
 type Raw = Record<string, unknown>;
 type DirectBasis = Extract<ProbeDecision, { kind: 'direct' }>['basis'];
 type RoutingTool = typeof ROUTING_TOOLS[number];
-type SearchTool = typeof SEARCH_TOOLS[number];
 
 export type RefRejectionListener = (rejection: RefRejection) => void;
 
@@ -64,20 +72,10 @@ interface RoutingCall extends ParsedToolCall {
   name: RoutingTool;
 }
 
-interface SearchCall extends ParsedToolCall {
-  name: SearchTool;
-}
-
-/** §2.2 裁决 3/4：需要外发计量的两种「取交集/截断」违规 */
-export type FirstTurnViolation =
-  | { kind: 'routing_with_search_dropped'; dropped: number }
-  | { kind: 'search_calls_truncated'; dropped: number };
-
 export interface NormalizeFirstTurnInput {
   toolCalls: ParsedToolCall[];
   context: ProbeContext;
   onRefRejected?: RefRejectionListener;
-  onViolation?: (violation: FirstTurnViolation) => void;
 }
 
 function record(value: unknown, field: string): Raw {
@@ -100,6 +98,137 @@ function sourceMode(value: unknown): SourceConstraint['mode'] | null {
 }
 
 /**
+ * #10「Probe 入口契约」的边界适配：模型侧的 begin_research 已扁平化为 `refs` / `sourceMode`，
+ * 内部协议（TaskContract / ResolvedScope / SourceConstraint）一概不变——这里把模型给的扁平
+ * 字段翻译成内部形状，翻译失败就打回让模型重来，绝不静默回落。
+ *
+ * 迁移期同时接受旧候选工具的 `resolvedScope.refs` / `sourceConstraint.mode`（Prompt Lab 要拿
+ * 新旧两版 Tool Definition 对同一输入做 A/B），判据是「新字段一个都没出现、旧字段出现了至少
+ * 一个」；旧外形沿用此前的宽容语义（非法值降 none、缺省当空 refs），新外形一律严格。
+ */
+function beginResearchInput(raw: Raw): { refs: string[]; mode: SourceConstraint['mode'] } {
+  const hasNew = raw.refs !== undefined || raw.sourceMode !== undefined;
+  const hasLegacy = raw.resolvedScope !== undefined || raw.sourceConstraint !== undefined;
+  if (!hasNew && hasLegacy) {
+    const scopeRaw = record(raw.resolvedScope ?? { refs: [] }, 'resolvedScope');
+    return {
+      refs: stringsOf(scopeRaw.refs),
+      mode: sourceMode(raw.sourceConstraint) ?? 'none',
+    };
+  }
+  if (!Array.isArray(raw.refs)) {
+    throw new ProtocolValidationError(
+      PROTOCOL,
+      'begin_research 缺少 refs：限定研究范围的资源 ref 数组，不限定范围时给空数组 []',
+    );
+  }
+  const mode = BEGIN_RESEARCH_SOURCE_MODES.find(m => m === raw.sourceMode);
+  if (!mode) {
+    throw new ProtocolValidationError(
+      PROTOCOL,
+      `begin_research 的 sourceMode 不合法：${String(raw.sourceMode)}——`
+        + '只能是 none（用户未提出来源限制）/ book_only（只根据书内）/ web_required（必须联网）；'
+        + '用户禁止检索时不要调用 begin_research，改用 report_restricted',
+    );
+  }
+  return { refs: stringsOf(raw.refs), mode };
+}
+
+function stringsOf(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+const QUERY_LANGUAGE_PATTERN = /^[a-z]{2}$/;
+
+/**
+ * P2-2：范围内目标资源（书/章节类 ScopeTarget）的语言是否唯一——与 research/sufficiencyCheckpoint.
+ * resourceLanguageOf 同一口径（任一目标语言未知就判不出，不猜），数据源换成 Probe 阶段已有的
+ * RefIndexEntry.language（章节从不作为 ScopeTarget 出现，见 refIndex.ts typeFromRef 注释，
+ * 故这里只需处理 current_book/named_book）。范围为空或存在未知语言书目时返回 undefined。
+ */
+function uniqueResourceLanguageOf(
+  targets: ScopeTarget[],
+  index: Map<string, RefIndexEntry>,
+): 'zh' | 'en' | undefined {
+  const languages = new Set<'zh' | 'en'>();
+  for (const target of targets) {
+    if (target.type !== 'current_book' && target.type !== 'named_book') continue;
+    const language = index.get(target.ref)?.language;
+    if (!language) return undefined;
+    languages.add(language);
+  }
+  return languages.size === 1 ? [...languages][0] : undefined;
+}
+
+/**
+ * P2-2：begin_research 的 initialQuery/queryLanguage 是一对可选字段——成对提供或都不提供，
+ * 只给一个或语言代码格式不对一律协议错误，打回一次修复重试（不静默丢弃半成品）：
+ * 静默丢弃会让「模型以为已提交目标语言首搜」与「Runtime 实际按旧规则重新合成」两边认知
+ * 不一致，而这里的错误完全可观测、修复成本低（同 evidenceGoalOf 的取舍）。
+ */
+function initialQueryOf(raw: Raw): { initialQuery?: string; queryLanguage?: string } {
+  const initialQuery = text(raw.initialQuery);
+  if (initialQuery === null && raw.queryLanguage === undefined) return {};
+  const queryLanguage = typeof raw.queryLanguage === 'string' ? raw.queryLanguage : null;
+  if (!initialQuery || !queryLanguage || !QUERY_LANGUAGE_PATTERN.test(queryLanguage)) {
+    throw new ProtocolValidationError(
+      PROTOCOL,
+      'begin_research 的 initialQuery 与 queryLanguage 必须成对提供：initialQuery 为目标资源语言的'
+        + '首搜检索句，queryLanguage 为其 ISO 639-1 两位小写语言代码（如 en、zh）；'
+        + '目标资源语言不唯一或无法确定时两项都不要给出',
+    );
+  }
+  return { initialQuery, queryLanguage };
+}
+
+/** begin_research 的清单是新任务入口契约，不能按可选增强字段宽容丢弃。 */
+function initialAssessmentOf(value: unknown): EvidenceAssessment {
+  const raw = record(value, 'assessment');
+  if (!Array.isArray(raw.answerDimensions) || raw.answerDimensions.length === 0) {
+    throw new ProtocolValidationError(PROTOCOL, 'begin_research 的 assessment.answerDimensions 必须是非空数组');
+  }
+  const seenIds = new Set<string>();
+  let requiredCount = 0;
+  const answerDimensions: EvidenceAssessment['answerDimensions'] = raw.answerDimensions.map((value, index) => {
+    const dimension = record(value, `assessment.answerDimensions[${index}]`);
+    const id = text(dimension.id);
+    const label = text(dimension.label);
+    if (!id || !label) {
+      throw new ProtocolValidationError(PROTOCOL, '初始清单每个维度都必须有非空 id 和 label');
+    }
+    if (seenIds.has(id)) {
+      throw new ProtocolValidationError(PROTOCOL, `初始清单的维度 id 重复：${id}`);
+    }
+    seenIds.add(id);
+    const necessity = dimension.necessity;
+    if (necessity !== 'required' && necessity !== 'optional') {
+      throw new ProtocolValidationError(PROTOCOL, `初始清单维度 ${id} 的 necessity 不合法`);
+    }
+    if (necessity === 'required') requiredCount += 1;
+    if (dimension.status !== 'missing') {
+      throw new ProtocolValidationError(PROTOCOL, `初始清单维度 ${id} 的 status 必须为 missing`);
+    }
+    if (!Array.isArray(dimension.supportingAliases) || dimension.supportingAliases.length !== 0) {
+      throw new ProtocolValidationError(PROTOCOL, `初始清单维度 ${id} 的 supportingAliases 必须为空数组`);
+    }
+    return {
+      id,
+      label,
+      necessity: necessity as 'required' | 'optional',
+      status: 'missing' as const,
+      supportingAliases: [],
+    };
+  });
+  if (requiredCount === 0) {
+    throw new ProtocolValidationError(PROTOCOL, '初始清单至少需要一个 required 维度');
+  }
+  if (raw.verdict !== 'insufficient') {
+    throw new ProtocolValidationError(PROTOCOL, '初始清单 verdict 必须为 insufficient');
+  }
+  return { answerDimensions, verdict: 'insufficient' };
+}
+
+/**
  * 用户在决策卡上的选择是**事实**，不是给模型的提示：kind 在调模型前就由代码钉死。
  * 「Prompt 建议 + 兜底改判」是两次都可能错；前置钉死是结构上不可能错。
  */
@@ -112,8 +241,8 @@ function pinnedBy(context: ProbeContext): 'allow_once' | 'keep_restricted' | und
 
 /**
  * 来源约束优先级（需求 §3）：本轮明确要求 > 有效会话级约束 > none。
- * 只有 begin_research 工具携带 sourceConstraint 参数；其余路由工具没有该参数，
- * turnMode 恒为 null，直接落到会话级/none。
+ * 只有 begin_research 工具携带来源限制参数（#10 起是扁平的 sourceMode）；其余路由工具没有
+ * 该参数，turnMode 恒为 null，直接落到会话级/none。
  */
 function mergeSourceConstraint(turnMode: SourceConstraint['mode'] | null, context: ProbeContext): SourceConstraint {
   if (turnMode && turnMode !== 'none') return { mode: turnMode };
@@ -156,16 +285,12 @@ function fallbackScope(
   // 有来源约束、又没有任何合法范围可回落：不自造范围，交给一次修复重试
   throw new ProtocolValidationError(
     PROTOCOL,
-    `resolvedScope 中没有一个合法 ref；可引用的资源只有：${describeRefIndex(index)}`,
+    `refs 中没有一个合法 ref；可引用的资源只有：${describeRefIndex(index)}`,
   );
 }
 
 function isRoutingCall(call: ParsedToolCall): call is RoutingCall {
   return (ROUTING_TOOLS as readonly string[]).includes(call.name);
-}
-
-function isSearchCall(call: ParsedToolCall): call is SearchCall {
-  return (SEARCH_TOOLS as readonly string[]).includes(call.name);
 }
 
 function describeCombination(toolCalls: ParsedToolCall[]): string {
@@ -179,15 +304,13 @@ function describeCombination(toolCalls: ParsedToolCall[]): string {
 }
 
 export function normalizeFirstTurn(input: NormalizeFirstTurnInput): ProbeDecision {
-  const { context, toolCalls, onRefRejected, onViolation } = input;
+  const { context, toolCalls, onRefRejected } = input;
   const index = buildRefIndex(context);
   const pinned = pinnedBy(context);
 
   const routingCalls = toolCalls.filter(isRoutingCall);
-  const searchCalls = toolCalls.filter(isSearchCall);
-
-  // §2.2-1：零个或 ≥2 个路由工具同轮 → 打回，错误消息列出实际调用组合
-  if (routingCalls.length !== 1) {
+  // V2：Probe 每轮只能产生一个调用，且它必须是四个路由工具之一。
+  if (routingCalls.length !== 1 || toolCalls.length !== 1) {
     throw new ProtocolValidationError(PROTOCOL, describeCombination(toolCalls));
   }
   const routing = routingCalls[0];
@@ -210,25 +333,6 @@ export function normalizeFirstTurn(input: NormalizeFirstTurnInput): ProbeDecisio
     );
   }
 
-  // §2.2-2/3/4：检索同轮裁决
-  let effectiveSearchCalls: SearchCall[] = searchCalls;
-  if (routing.name === 'answer_direct' && searchCalls.length > 0) {
-    throw new ProtocolValidationError(
-      PROTOCOL,
-      `answer_direct 不得与检索工具同轮调用，实际同轮调用：${searchCalls.map(c => c.name).join('、')}`,
-    );
-  }
-  if (
-    (routing.name === 'request_clarification' || routing.name === 'report_restricted')
-    && searchCalls.length > 0
-  ) {
-    onViolation?.({ kind: 'routing_with_search_dropped', dropped: searchCalls.length });
-    effectiveSearchCalls = [];
-  }
-  if (routing.name === 'begin_research' && searchCalls.length > MAX_INITIAL_SEARCH_CALLS) {
-    onViolation?.({ kind: 'search_calls_truncated', dropped: searchCalls.length - MAX_INITIAL_SEARCH_CALLS });
-    effectiveSearchCalls = searchCalls.slice(0, MAX_INITIAL_SEARCH_CALLS);
-  }
   const evidenceGoal = routing.name === 'begin_research'
     ? evidenceGoalOf(raw.evidenceGoal)
     : 'relevance';
@@ -237,25 +341,17 @@ export function normalizeFirstTurn(input: NormalizeFirstTurnInput): ProbeDecisio
   const complexity = routing.name === 'begin_research' && evidenceGoal !== 'coverage'
     ? complexityOf(raw.complexity)
     : undefined;
-  if (routing.name === 'begin_research' && evidenceGoal === 'relevance' && searchCalls.length === 0) {
-    throw new ProtocolValidationError(
-      PROTOCOL,
-      'begin_research 必须同轮附带 1~3 个检索调用（search_books / search_web）：'
-        + '判定需要研究就必然存在首个证据缺口，请把该缺口写成检索调用与 begin_research 一并发出',
-    );
-  }
-  if (routing.name === 'begin_research' && evidenceGoal === 'coverage' && searchCalls.length > 0) {
-    throw new ProtocolValidationError(
-      PROTOCOL,
-      'coverage 任务的首批结构读取由代码执行；本轮不得提前生成 search_books/search_web query',
-    );
-  }
+  const initialAssessment = routing.name === 'begin_research'
+    ? initialAssessmentOf(raw.assessment)
+    : undefined;
 
-  // 只有 begin_research 携带显式 sourceConstraint 参数；report_restricted 没有参数，
-  // 但调用它这个动作本身就是「本轮判定为 no_retrieval」——不需要（也无处）再让模型自报一遍。
-  // answer_direct / request_clarification 不表达本轮来源限制，落到会话级/none。
-  const turnMode: SourceConstraint['mode'] | null = routing.name === 'begin_research'
-    ? sourceMode(raw.sourceConstraint)
+  // 只有 begin_research 携带显式来源限制参数（新外形 sourceMode / 旧外形 sourceConstraint.mode）；
+  // report_restricted 没有参数，但调用它这个动作本身就是「本轮判定为 no_retrieval」——不需要
+  // （也无处）再让模型自报一遍。answer_direct / request_clarification 不表达本轮来源限制，
+  // 落到会话级/none。
+  const beginInput = routing.name === 'begin_research' ? beginResearchInput(raw) : null;
+  const turnMode: SourceConstraint['mode'] | null = beginInput
+    ? beginInput.mode
     : routing.name === 'report_restricted'
       ? 'no_retrieval'
       : null;
@@ -277,10 +373,11 @@ export function normalizeFirstTurn(input: NormalizeFirstTurnInput): ProbeDecisio
       case 'begin_research':
         return buildInvestigate(
           raw,
+          beginInput?.refs ?? [],
           context,
           constraint,
           index,
-          effectiveSearchCalls,
+          initialAssessment!,
           evidenceGoal,
           complexity,
           onRefRejected,
@@ -385,10 +482,11 @@ function buildRestricted(
 
 function buildInvestigate(
   raw: Raw,
+  refs: string[],
   context: ProbeContext,
   constraint: SourceConstraint,
   index: Map<string, RefIndexEntry>,
-  searchCalls: SearchCall[],
+  initialAssessment: EvidenceAssessment,
   evidenceGoal: EvidenceGoal,
   complexity: QuestionComplexity | undefined,
   onRefRejected?: RefRejectionListener,
@@ -396,10 +494,6 @@ function buildInvestigate(
   const resolvedQuestion = text(raw.resolvedQuestion);
   if (!resolvedQuestion) throw new ProtocolValidationError(PROTOCOL, 'begin_research 缺少 resolvedQuestion');
 
-  const scopeRaw = record(raw.resolvedScope ?? { refs: [] }, 'resolvedScope');
-  const refs = Array.isArray(scopeRaw.refs)
-    ? scopeRaw.refs.filter((r): r is string => typeof r === 'string')
-    : [];
   const { kept, rejections } = validateTargets(targetsFromRefs(refs, index), index);
   rejections.forEach(rejection => onRefRejected?.(rejection));
 
@@ -411,11 +505,23 @@ function buildInvestigate(
       ? { status: 'none' }
       : fallbackScope(context, constraint, index);
 
-  const initialSearchCalls = searchCalls.length > 0
-    ? searchCalls.map(call => ({ toolUseId: call.toolUseId, tool: call.name, input: call.input }))
-    : undefined;
-
   const answerRequirements = requirementsOf(raw.answerRequirements);
+  assertEntryConsistency(evidenceGoal, scope, answerRequirements);
+
+  // P2-2：queryLanguage 与范围内唯一可确定的目标资源语言不一致时打回重试——不静默改写成
+  // 目标语言（那会让落库的 initialQuery 与模型实际给出的文本对不上）、也不静默丢弃（见
+  // initialQueryOf 头注释）。语言不唯一/无法确定时不做该项校验，交给 Runtime 的既有回退。
+  const { initialQuery, queryLanguage } = initialQueryOf(raw);
+  if (queryLanguage) {
+    const uniqueLanguage = uniqueResourceLanguageOf(scope.status === 'resolved' ? scope.targets : [], index);
+    if (uniqueLanguage && queryLanguage !== uniqueLanguage) {
+      throw new ProtocolValidationError(
+        PROTOCOL,
+        `begin_research 的 queryLanguage（${queryLanguage}）与范围内目标资源语言（${uniqueLanguage}）不一致——`
+          + 'initialQuery 必须使用该资源的正文语言',
+      );
+    }
+  }
 
   return {
     schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -424,14 +530,73 @@ function buildInvestigate(
     resolvedScope: scope,
     sourceConstraint: constraint,
     evidenceGoal,
+    initialAssessment,
     ...(complexity ? { complexity } : {}),
-    ...(initialSearchCalls ? { initialSearchCalls } : {}),
     ...(answerRequirements.length > 0 ? { answerRequirements } : {}),
+    ...(initialQuery && queryLanguage ? { initialQuery, queryLanguage } : {}),
   };
 }
 
+/**
+ * 阶段 5（方案 §3.7 末段第 1 条）：evidenceGoal 缺失或非法一律**协议错误**，不再静默降级成
+ * relevance。它不是可选增强字段——研究环的整条判定链（Coverage Policy Gate、预算硬闸、
+ * bootstrap 形态）都按它分叉，猜错的代价是「该遍历全书的问题只搜了一次」，而这种错误在
+ * 下游完全不可观测。begin_research 的 Tool Definition 早已把它列进 required
+ * （research/toolDefinitions.ts），这里只是把契约真正执行起来：打回一次修复重试
+ * （probe/probeService.ts 的既有链路），模型补齐即可。
+ */
 function evidenceGoalOf(value: unknown): EvidenceGoal {
-  return EVIDENCE_GOALS.find(goal => goal === value) ?? 'relevance';
+  const goal = EVIDENCE_GOALS.find(item => item === value);
+  if (!goal) {
+    throw new ProtocolValidationError(
+      PROTOCOL,
+      `begin_research 的 evidenceGoal 不合法：${String(value)}——`
+        + '必须显式给出 coverage（要检查完整来源范围才能回答，如整本书/整个部分的概述、逐章遍历）'
+        + '或 relevance（只需找到与问题直接相关的证据）',
+    );
+  }
+  return goal;
+}
+
+/**
+ * 「完整遍历」类作答要求的词面判据（§3.7 末段第 2 条）。刻意保持机械与保守：只认明确表达
+ * 「逐一/全部/完整覆盖」的措辞，不做语义猜测——宁可漏拦一个该 coverage 的任务（后果是现状），
+ * 也不误拦一个正常的 relevance 任务（后果是白白多打回一次探测）。
+ */
+const EXHAUSTIVE_REQUIREMENT_PATTERN =
+  /(逐章|逐一|逐个|每一?章|每个章节|全部章节|所有章节|整本书|全书|通篇|完整(?:遍历|覆盖|梳理)|无遗漏)|\b(exhaustive|every chapter|all chapters|entire book|whole book|chapter by chapter)\b/i;
+
+/**
+ * 入口一致性校验（§3.7 末段第 2-3 条）：evidenceGoal 与 answerRequirements / resolvedScope
+ * 必须自洽，不自洽即打回重试（probeService 的既有一次修复链路），不静默继续。
+ *
+ * 两条方向相反的规则：
+ *  - 作答要求明确要「完整遍历」且范围已解析到具体书/章节，却报 relevance —— 拒绝；
+ *  - 报 coverage 却没有任何可解析范围 —— 拒绝（coverage 的遍历单元由范围展开而来，
+ *    没有范围就没有可判定的遍历政策，见 research/coveragePolicy.ts）。
+ */
+function assertEntryConsistency(
+  evidenceGoal: EvidenceGoal,
+  scope: UnambiguousScope,
+  answerRequirements: AnswerRequirement[],
+): void {
+  const resolvedTargets = scope.status === 'resolved' ? scope.targets : [];
+  if (evidenceGoal === 'relevance'
+    && resolvedTargets.length > 0
+    && answerRequirements.some(requirement => EXHAUSTIVE_REQUIREMENT_PATTERN.test(requirement.value))) {
+    throw new ProtocolValidationError(
+      PROTOCOL,
+      'answerRequirements 要求完整遍历给定范围，evidenceGoal 不能是 relevance——'
+        + '需要检查完整来源范围才能回答时必须使用 coverage',
+    );
+  }
+  if (evidenceGoal === 'coverage' && resolvedTargets.length === 0) {
+    throw new ProtocolValidationError(
+      PROTOCOL,
+      'evidenceGoal=coverage 必须给出可解析的 refs（要遍历哪本书/哪些章节）——'
+        + '确实没有明确范围时改用 evidenceGoal=relevance，不要用 coverage 表达"尽量全面"',
+    );
+  }
 }
 
 /** 宽容解析：非法/缺省值一律 undefined，消费方按 multi_part 解释（同 evidenceGoalOf 的容错哲学，但不强行落一个默认字符串——undefined 更如实反映"模型未表态"）。 */

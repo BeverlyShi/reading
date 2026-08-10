@@ -6,11 +6,14 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  assessmentSignature,
+  assessmentStructureMatches,
   checkAssessmentForSearchCall,
+  deriveEntranceAssessment,
   deriveLatestAssessment,
   parseEvidenceAssessment,
 } from '../research/evidenceAssessment';
-import type { EvidenceAssessment, TranscriptEntry } from '../protocol';
+import { checkInitialAssessment, type EvidenceAssessment, type TranscriptEntry } from '../protocol';
 
 function dim(overrides: Partial<EvidenceAssessment['answerDimensions'][number]> = {}) {
   return {
@@ -162,6 +165,13 @@ describe('deriveLatestAssessment', () => {
     expect(deriveLatestAssessment([])).toBeUndefined();
   });
 
+  it('begin_research 的 assessment 参与重建，并可单独还原入口清单', () => {
+    const entrance: EvidenceAssessment = { answerDimensions: [dim()], verdict: 'insufficient' };
+    const transcript = [assistant(0, 'begin_research', entrance)];
+    expect(deriveLatestAssessment(transcript)).toEqual(entrance);
+    expect(deriveEntranceAssessment(transcript)).toEqual(entrance);
+  });
+
   it('多轮各带一份 assessment → 取最近一次（按 turnIndex 升序覆盖）', () => {
     const first: EvidenceAssessment = { answerDimensions: [dim({ status: 'missing' })], verdict: 'insufficient' };
     const second: EvidenceAssessment = {
@@ -191,5 +201,100 @@ describe('deriveLatestAssessment', () => {
       assistant(1, 'read_page', readPageOnly),
     ];
     expect(deriveLatestAssessment(transcript)).toEqual(valid);
+  });
+});
+
+describe('assessmentStructureMatches', () => {
+  const entrance: EvidenceAssessment = { answerDimensions: [dim()], verdict: 'insufficient' };
+
+  it('只更新 status 与 supportingAliases → 允许', () => {
+    const current: EvidenceAssessment = {
+      answerDimensions: [dim({ status: 'supported', supportingAliases: ['src_1'] })],
+      verdict: 'sufficient_complete',
+    };
+    expect(assessmentStructureMatches(entrance, current)).toBe(true);
+  });
+
+  it('重命名、增删或改变 necessity → 拒绝', () => {
+    expect(assessmentStructureMatches(entrance, {
+      answerDimensions: [dim({ label: '被改写' })], verdict: 'insufficient',
+    })).toBe(false);
+    expect(assessmentStructureMatches(entrance, {
+      answerDimensions: [dim({ necessity: 'optional' })], verdict: 'insufficient',
+    })).toBe(false);
+  });
+});
+
+// ── #10：同轮一致性签名 + Turn 0 初始状态校验 ──────────────────────────────
+
+describe('assessmentSignature（#10 同轮并发一致性比较）', () => {
+  it('维度顺序与别名顺序不同但内容相同 → 同一签名', () => {
+    const a: EvidenceAssessment = {
+      answerDimensions: [
+        dim({ id: 'd1', status: 'supported', supportingAliases: ['src_2', 'src_1'] }),
+        dim({ id: 'd2' }),
+      ],
+      verdict: 'insufficient',
+    };
+    const b: EvidenceAssessment = {
+      answerDimensions: [
+        dim({ id: 'd2' }),
+        dim({ id: 'd1', status: 'supported', supportingAliases: ['src_1', 'src_2'] }),
+      ],
+      verdict: 'insufficient',
+    };
+    expect(assessmentSignature(a)).toBe(assessmentSignature(b));
+  });
+
+  it('维度状态或 verdict 不同 → 签名不同', () => {
+    const base: EvidenceAssessment = { answerDimensions: [dim()], verdict: 'insufficient' };
+    const statusChanged: EvidenceAssessment = {
+      answerDimensions: [dim({ status: 'supported', supportingAliases: ['src_1'] })],
+      verdict: 'insufficient',
+    };
+    const verdictChanged: EvidenceAssessment = { answerDimensions: [dim()], verdict: 'sufficient_partial' };
+    expect(assessmentSignature(base)).not.toBe(assessmentSignature(statusChanged));
+    expect(assessmentSignature(base)).not.toBe(assessmentSignature(verdictChanged));
+  });
+
+  it('多出一个维度 → 签名不同（同轮各说各话必须被识别出来）', () => {
+    const one: EvidenceAssessment = { answerDimensions: [dim({ id: 'd1' })], verdict: 'insufficient' };
+    const two: EvidenceAssessment = {
+      answerDimensions: [dim({ id: 'd1' }), dim({ id: 'd2' })],
+      verdict: 'insufficient',
+    };
+    expect(assessmentSignature(one)).not.toBe(assessmentSignature(two));
+  });
+});
+
+describe('checkInitialAssessment（#10 Turn 0 初始状态）', () => {
+  it('全 missing / aliases 为空 / insufficient → 合法', () => {
+    const assessment: EvidenceAssessment = {
+      answerDimensions: [dim({ id: 'd1' }), dim({ id: 'd2', necessity: 'optional' })],
+      verdict: 'insufficient',
+    };
+    expect(checkInitialAssessment(assessment)).toBeNull();
+  });
+
+  it('出现 supported → status_not_missing，并指出是哪个维度', () => {
+    const assessment: EvidenceAssessment = {
+      answerDimensions: [dim({ id: 'd1' }), dim({ id: 'd2', status: 'supported' })],
+      verdict: 'insufficient',
+    };
+    expect(checkInitialAssessment(assessment)).toEqual({ kind: 'status_not_missing', dimensionId: 'd2' });
+  });
+
+  it('supportingAliases 非空 → aliases_not_empty', () => {
+    const assessment: EvidenceAssessment = {
+      answerDimensions: [dim({ id: 'd1', supportingAliases: ['src_1'] })],
+      verdict: 'insufficient',
+    };
+    expect(checkInitialAssessment(assessment)).toEqual({ kind: 'aliases_not_empty', dimensionId: 'd1' });
+  });
+
+  it('verdict 非 insufficient → verdict_not_insufficient', () => {
+    const assessment: EvidenceAssessment = { answerDimensions: [dim()], verdict: 'sufficient_partial' };
+    expect(checkInitialAssessment(assessment))
+      .toEqual({ kind: 'verdict_not_insufficient', verdict: 'sufficient_partial' });
   });
 });

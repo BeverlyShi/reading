@@ -46,9 +46,71 @@ export interface TraceBaseCorrelation {
   runId: string;
 }
 
+export interface SufficiencyGateTraceInfo {
+  operationId: string;
+  /** 阶段 5：coverage 分批判定的批次号（relevance 恒缺省），与幂等键的第三段同值。 */
+  batchId?: string;
+  /**
+   * 阶段 2（方案 §3.10「目标态补充 evidenceRevisionId」）：判定绑定的 Evidence Revision。
+   * 取代原先的 sourceTurn——触发单位已经不是 source turn，留着那个字段只会让评测按轮次
+   * 错配 revision。
+   */
+  evidenceRevisionId: string;
+  verdict: 'sufficient' | 'insufficient';
+  decisionReason: string;
+  dimensions: Array<{
+    id: string;
+    status: 'supported' | 'missing';
+    supportingAliases: string[];
+    analysis: string;
+  }>;
+  /**
+   * P2-1：Gate 的输出契约从判别 union `nextAcquisitions`（search | expand_page，WP-9）收窄回
+   * 纯 search 的 `nextQueries`。字段与 SufficiencyGateResult.nextQueries 逐字同形，Trace 只做
+   * 旁路转发。
+   */
+  nextQueries: Array<{ gapId: string; query: string; queryLanguage: string; rationale: string }>;
+  /**
+   * 判官判定之后 Runtime 实际做了什么。阶段 6（§五-阶段6 第 3 项）随语义改名：
+   * `package_complete`（判足 → Runtime 直接打包出口）、`resolve_action`（不足但意图映射不出
+   * 动作 → 进 RESOLVE_NEXT_ACTION）。**旧字面量 `submit_answer_only` / `continue_researcher`
+   * 保留在联合类型里**：历史 NDJSON 已经落了这两个值，评测平台读的是同一份数据，收窄类型
+   * 会让旧 Trace 变成非法值。生产只再产出新名。
+   */
+  action:
+    | 'package_complete'
+    | 'auto_search'
+    | 'auto_read_page'
+    | 'resolve_action'
+    | 'submit_answer_only'
+    | 'continue_researcher';
+  /**
+   * P2-4：本次判定是第几次原地修正尝试——0/缺省是首判，非 0 是 loopDriver.ts repairAssessment
+   * 的第几次重问（同一 revision 的第几个 `:repairN` operationId）。配合
+   * sufficiency_gate_skipped 的同名字段，验收能从 trace 直接看出一次收口是"预算耗尽"还是
+   * "协议修复耗尽"，不必再去反查 operation 表数 attempt。
+   */
+  attempt?: number;
+  /**
+   * P2-5：本次判定调用 evidenceSufficiencyJudge 时是否开启了 thinking。生产路径固定为
+   * `true`（见 sufficiencyGate.ts defaultCompletion），由调用点直接标注配置值（不是从
+   * ChatResult 反推），供离线比较开启前后的假阴性率、重复 query 率与延迟；不影响未传
+   * 该字段的历史 NDJSON（可选字段）。
+   */
+  thinking?: boolean;
+}
+
 let traceCorrelation: TraceCorrelation | null = null;
 let traceBaseCorrelation: TraceBaseCorrelation | null = null;
 let traceObserver: ((record: TraceRecord) => void) | null = null;
+
+interface SummaryTraceScope {
+  base: TraceBaseCorrelation;
+  evaluation: TraceCorrelation | null;
+}
+
+let activeSummaryTraceScope: SummaryTraceScope | null = null;
+let summaryTraceQueue: Promise<void> = Promise.resolve();
 
 export function setTraceCorrelation(correlation: TraceCorrelation | null): void {
   traceCorrelation = correlation;
@@ -56,6 +118,32 @@ export function setTraceCorrelation(correlation: TraceCorrelation | null): void 
 
 export function setTraceBaseCorrelation(correlation: TraceBaseCorrelation | null): void {
   traceBaseCorrelation = correlation;
+}
+
+/**
+ * 摘要维护是 fire-and-forget：调用时冻结基础/评测关联，并串行执行同标签的摘要调用。
+ * appendLine 只对 summary_maintenance 与 label='滚动摘要' 使用该作用域，因此期间开始的
+ * 正常任务仍读取最新全局关联，不会反向继承旧摘要的 task。
+ */
+export async function withSummaryTraceCorrelation<T>(
+  correlation: TraceBaseCorrelation,
+  run: () => Promise<T>,
+): Promise<T> {
+  const scope: SummaryTraceScope = {
+    base: { ...correlation },
+    evaluation: traceCorrelation ? { ...traceCorrelation } : null,
+  };
+  const previous = summaryTraceQueue;
+  let release!: () => void;
+  summaryTraceQueue = new Promise<void>(resolve => { release = resolve; });
+  await previous;
+  activeSummaryTraceScope = scope;
+  try {
+    return await run();
+  } finally {
+    activeSummaryTraceScope = null;
+    release();
+  }
 }
 
 export function setTraceObserver(observer: ((record: TraceRecord) => void) | null): void {
@@ -127,7 +215,7 @@ export interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: TracePhase;
-  kind: 'turn_start' | 'route' | 'retrieval' | 'retrieval_pipeline' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'answer_gate_io' | 'answer_review_io' | 'answer_repair_io' | 'answer_finalize' | 'prompt_estimate' | 'research_prompt_budget' | 'summary_maintenance' | 'researcher_delivery';
+  kind: 'turn_start' | 'route' | 'retrieval' | 'retrieval_pipeline' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'sufficiency_gate_io' | 'sufficiency_gate_skipped' | 'answer_gate_io' | 'answer_review_io' | 'answer_repair_io' | 'answer_finalize' | 'prompt_estimate' | 'research_prompt_budget' | 'summary_maintenance' | 'researcher_delivery';
   runId?: string;
   questionId?: string;
   agentVersion?: string;
@@ -241,8 +329,8 @@ export interface TraceRecord {
   // kind=llm_output 的字段（BEV-368：模型调用输出侧，与 context/usage/timing 同源同调用）
   llmOutputContent?: string; // 正文全量
   llmOutputToolCalls?: Array<{ name: string; arguments: string }>; // toolCalls 全量
-  // kind=research_transcript / research_tool_gate / answer_gate_io / answer_review_io /
-  // answer_repair_io / answer_finalize 共用（BEV-368：researcher loop 逐轮 trace 补盲）
+  // kind=research_transcript / research_tool_gate / sufficiency_gate_io / answer_gate_io /
+  // answer_review_io / answer_repair_io / answer_finalize 共用（BEV-368：researcher loop 逐轮 trace 补盲）
   researchSessionId?: string;
   // kind=research_transcript 的字段（loopLand.ts 新写入的每条 transcript entry）
   transcriptTurnIndex?: number;
@@ -252,6 +340,13 @@ export interface TraceRecord {
   // kind=research_tool_gate 的字段（toolExecutor.ts/readPage.ts 的闸门裁决）
   toolGateTurnIndex?: number;
   toolGateInfo?: unknown;
+  // kind=sufficiency_gate_skipped 的字段（Gate 因模式/前置条件跳过，阶段 5 §3.7 末段第 4 条）。
+  // 刻意与 sufficiency_gate_io 分成两个 kind：评测按 sufficiency_gate_io 的条数统计"问了几次
+  // 判官"（见 __evals__/agentV2TraceEvaluator.ts），跳过记录混进去会把这个口径污染成假调用。
+  sufficiencyGateSkip?: { evidenceRevisionId?: string; reason: string };
+  // kind=sufficiency_gate_io 的字段（严格协议校验后的 Evidence Sufficiency Gate 判定）
+  sufficiencyGateRevisionId?: string;
+  sufficiencyGateInfo?: SufficiencyGateTraceInfo;
   // kind=answer_gate_io 的字段（answerActorsV2.ts validateAnswer 的 Gate 裁决全量）
   answerGateOutcome?: unknown;
   // kind=answer_review_io 的字段（answerActorsV2.ts reviewAnswer 的语义审查结果全量）
@@ -329,10 +424,13 @@ async function ensureSessionFile(): Promise<string> {
  * 的过滤逻辑（见 __evals__/investmentCoverageTrace.ts）不受影响。
  */
 async function appendLine(record: TraceRecord): Promise<void> {
+  const summaryScope = record.kind === 'summary_maintenance' || record.label === '滚动摘要'
+    ? activeSummaryTraceScope
+    : null;
   const enriched: TraceRecord = {
-    ...(traceBaseCorrelation ?? {}),
+    ...(summaryScope?.base ?? traceBaseCorrelation ?? {}),
     ...record,
-    ...(traceCorrelation ?? {}),
+    ...((summaryScope ? summaryScope.evaluation : traceCorrelation) ?? {}),
   };
   traceObserver?.(enriched);
   if (!sinkEnabled()) return;
@@ -483,6 +581,52 @@ export async function sinkResearchToolGate(
   });
 }
 
+/** 严格校验后的 Evidence Sufficiency Gate 判定；模型原文仍由 llm_output 单独保留。 */
+export async function sinkSufficiencyGateIO(
+  researchSessionId: string,
+  info: SufficiencyGateTraceInfo,
+): Promise<void> {
+  if (!traceRecordingEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'research',
+    kind: 'sufficiency_gate_io',
+    researchSessionId,
+    sufficiencyGateRevisionId: info.evidenceRevisionId,
+    sufficiencyGateInfo: info,
+  });
+}
+
+/**
+ * Gate 被跳过（模式/前置条件不满足）的结构化原因；不是一次模型调用，故独立 kind。
+ *
+ * P2-4：`reason='protocol_validation_failed'` 时额外携带 attempt/validationError/
+ * remainingBudget——那不是「结构性跳过」，是「真的问了但输出协议校验失败」，字段供验收区分
+ * 「预算耗尽」与「协议修复耗尽」两类收口（见 sufficiencyCheckpoint.SufficiencyGateSkipReason）。
+ */
+export async function sinkSufficiencyGateSkipped(
+  researchSessionId: string,
+  info: {
+    evidenceRevisionId?: string;
+    reason: string;
+    attempt?: number;
+    validationError?: string;
+    remainingBudget?: { searchCalls: number; pageReads: number };
+  },
+): Promise<void> {
+  if (!traceRecordingEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'research',
+    kind: 'sufficiency_gate_skipped',
+    researchSessionId,
+    ...(info.evidenceRevisionId ? { sufficiencyGateRevisionId: info.evidenceRevisionId } : {}),
+    sufficiencyGateSkip: info,
+  });
+}
+
 /** research/toolExecutor.ts 交付给模型的候选长度/截断打点（P1-3a，见 traceAdapter.ts ResearcherDeliveryTraceInfo）。 */
 export async function sinkResearcherDelivery(
   researchSessionId: string,
@@ -572,27 +716,9 @@ export async function sinkPromptEstimate(label: string, estimate: unknown): Prom
   });
 }
 
-/**
- * C1-c：研究环单轮 prompt 的分区估算落盘（research/loopDriver.ts execute 闭包内）。
- * 分区（system / contract / transcript）回答的是「涨的是哪一段」——研究环重放全量
- * transcript，总量涨得快，但只有分区能区分「系统提示词写胖了」和「历史攒太多了」。
- */
-export async function sinkResearchPromptBudget(
-  researchSessionId: string,
-  turnIndex: number,
-  info: unknown,
-): Promise<void> {
-  if (!sinkEnabled()) return;
-  await appendLine({
-    ts: new Date().toISOString(),
-    turn: turnCounter,
-    phase: 'research',
-    kind: 'research_prompt_budget',
-    researchSessionId,
-    promptBudgetTurnIndex: turnIndex,
-    promptBudgetInfo: info,
-  });
-}
+// [阶段 6 删除] sinkResearchPromptBudget（C1-c 研究环单轮 prompt 分区估算落盘）：唯一调用方
+//   traceAdapter.traceV2ResearchPromptBudget 已随旧 Researcher 决策面删除。TraceRecord 的
+//   kind 联合仍保留 'research_prompt_budget'——历史 NDJSON 里有这些行，评测平台照常读。
 
 /**
  * 滚动摘要维护结果落盘（A3-d）：patch 命中/拒收计数、批数、裁剪后 state 体积与维护结论。
@@ -625,10 +751,18 @@ export async function sinkAgentRuntimeEvent(event: AgentRuntimeEvent): Promise<v
   // correlation 的 runId/questionId/agentVersion 生效，不被这里覆盖；生产环境（无评测采集）
   // 仍保留 event 自身的 runId/taskId，行为不变。
   const correlated = isTraceCaptureActive();
+  // Trace v2 的 research_agent_phase_started 也带 phase 字段，但那是 Research Agent 的相位
+  // （precheck/acquiring/…），不是顶层 TracePhase 的四值枚举——只有 phase_started/
+  // phase_completed 的 phase 能直接落这一列，相位事件按它所属的阶段落 'research'。
+  const phase: TracePhase = isResearchRound || event.type === 'research_agent_phase_started'
+    ? 'research'
+    : event.type === 'phase_started' || event.type === 'phase_completed'
+      ? event.phase
+      : null;
   await appendLine({
     ts: event.timestamp,
     turn: turnCounter,
-    phase: isResearchRound ? 'research' : ('phase' in event ? event.phase : null),
+    phase,
     kind: isResearchRound ? 'research_round' : 'agent_runtime',
     ...(isResearchRound ? { round: event.round } : {}),
     ...(correlated ? {} : { runId: event.runId, questionId: event.taskId, agentVersion: 'v2' }),
@@ -1208,4 +1342,6 @@ export function resetSink(): void {
   appendQueue = Promise.resolve();
   contextStreamStates.clear();
   traceBaseCorrelation = null;
+  activeSummaryTraceScope = null;
+  summaryTraceQueue = Promise.resolve();
 }

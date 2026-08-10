@@ -7,6 +7,7 @@
  * （persistence/registryStore.ts、persistence/transcriptStore.ts）不暴露给任何 prompt/模型模块。
  */
 
+import type { AnswerDimensionStatus } from './researchAssessment';
 import type { AgentSchemaVersion, CitationQuote, TaskContract } from './shared';
 
 // ── 研究会话（v2）──────────────────────────────────────────────────────────
@@ -46,13 +47,13 @@ export type ClosureReason =
   | 'read_budget'
   | 'turn_limit'
   | 'no_progress'
+  | 'protocol_repair_exhausted'
+  | 'duplicate_query_loop'
   | 'elapsed_time'
   /**
-   * 模型自己的语义判断触发的收口——落库路径有二：submit_answer 随附的 Evidence Assessment
-   * 判 sufficient_*（P0-3，见 research/loopLand.ts landSubmitAnswer）；证据边界收口修复新增
-   * 的「work 轮里某次检索调用自评 sufficient_complete，落地后立即标记强制收口」（见
-   * research/loopDriver.ts SELF_ASSESSED_SUFFICIENT_DIMENSION，closureReasonForGuardDimension
-   * 把该 dimension 也映射到这里，两条路径共用同一个 ClosureReason 值）。
+   * 模型自己的语义判断触发的收口：submit_answer 随附的 Evidence Assessment 判 sufficient_*
+   * 时落库（P0-3，见 research/loopLand.ts landSubmitAnswer）。全部 required 已 supported 却仍
+   * 搜索时，工具闸门也会记录同一事实，但不会把会话切成强制收口轮。
    */
   | 'semantic_sufficient'
   /**
@@ -63,15 +64,75 @@ export type ClosureReason =
    * 也可能是 turn 0 seed 轮全部命中直读（NormalizedSearchResult.directRead）后 mainLoop
    * 第一次迭代就撞上——两者共用同一判定函数，不是两条独立路径。
    */
-  | 'sources_exhausted';
-
-/** researcher=模型正常 submit_answer；system_fallback=系统代提交（loopDriver.ts systemForcedSubmit） */
-export type SubmissionOrigin = 'researcher' | 'system_fallback';
+  | 'sources_exhausted'
+  /**
+   * 阶段 3（方案 §3.5）：剩余 required 缺口全部被逐 gap 尝试上限判死（canonical 快照的
+   * blocked 事实，见 research/researchProgress.ts canonicalProgressSnapshotOf）。与
+   * sources_exhausted 的区别：来源没读完，是这些缺口反复取证都没能被支持。
+   */
+  | 'gap_attempt_limit';
 
 /**
- * research/loopGuard.ts 触发维度字符串（含 research/loopDriver.ts 的
- * SELF_ASSESSED_SUFFICIENT_DIMENSION，虽然它不是 guard 产出而是研究员自评触发，但走的是
- * 同一套 markForcedClosure 落库通道，映射放在这里维护更集中）→ ClosureReason 的显式映射，
+ * 阶段 4 WP-12（方案 §3.8）：产物由哪条路径产生。
+ * - `legacy_researcher`：旧 Researcher 模型自己调 submit_answer（落库字面量仍是 'researcher'，
+ *   见 submissionOriginFromColumn/ToColumn——值域重命名不迁移数据）；
+ * - `evidence_agent`：Policy + Runtime 驱动的研究环出口（WP-13 接线，本包只留落点）；
+ * - `system_fallback`：系统代提交（research/loopDriver.ts systemForcedSubmit）。
+ *
+ * 它只回答「谁提交的」，不回答「为什么退出研究」——后者是正交的 PackageTrigger。
+ */
+export type SubmissionOrigin = 'legacy_researcher' | 'evidence_agent' | 'system_fallback';
+
+/**
+ * 阶段 4 WP-12（方案 §3.8 退出矩阵）：为何退出研究环。
+ * - `gate_sufficient`：最新 revision 已评估且充分（含旧 Researcher 自主判足提交）；
+ * - `guard_limit`：guard 判定 / 来源耗尽 / 缺口全部判死的强制收口；
+ * - `protocol_fallback`：Policy/Researcher 协议或基础设施失败后的确定性兜底提交。
+ */
+export type PackageTrigger = 'gate_sufficient' | 'guard_limit' | 'protocol_fallback';
+
+/**
+ * agent_research_sessions.submission_origin 的落库字面量（'researcher'）与领域值
+ * （'legacy_researcher'）的唯一映射点。列取值刻意保持不变：老会话读出安全，旧代码读到的
+ * 仍是它认识的 'researcher'（'evidence_agent' 要到 WP-13 接线后才可能出现在这一列）。
+ */
+export function submissionOriginFromColumn(value: string | null | undefined): SubmissionOrigin | undefined {
+  if (!value) return undefined;
+  if (value === 'researcher' || value === 'legacy_researcher') return 'legacy_researcher';
+  if (value === 'evidence_agent') return 'evidence_agent';
+  if (value === 'system_fallback') return 'system_fallback';
+  return undefined;
+}
+
+export function submissionOriginToColumn(origin: SubmissionOrigin): string {
+  return origin === 'legacy_researcher' ? 'researcher' : origin;
+}
+
+/**
+ * 阶段 4 WP-12（方案 §3.8）：研究环退出时由代码形成的结构化结果——Compose/Packager 的唯一
+ * 输入契约。coverage（status）、assessment、supporting aliases 与 limitations 都是**既定事实**，
+ * Compose 只据此成文，不得重新判定（见 answer/composeServiceV2.ts）。
+ *
+ * 不新增数据库表：它随 ResearcherLoopOutcome 一起作为 research operation 的结果落
+ * agent_operations；老 operation 没有这一段，由 research/researchOutcome.ts 的兼容派生补齐。
+ */
+export interface ResearchOutcome {
+  status: 'complete' | 'partial';
+  /**
+   * 收口那一轮的受校验 Gate 判定。Gate 未装配 / 旧 Researcher 自主提交 / 系统代提交时缺省——
+   * 方案里这一项是必填，但本仓不存在「一定有 Gate 判定」的现实前提，缺失时不得伪造一份。
+   */
+  assessment?: GateAssessmentRecord;
+  /** 支撑本次结果的证据别名（canonical progress 的 supportingAliases 并集，退化时取引文依据别名） */
+  evidenceAliases: string[];
+  /** 内容性缺口（partial 必须非空；complete 恒为空数组） */
+  limitations: string[];
+  submissionOrigin: SubmissionOrigin;
+  packageTrigger: PackageTrigger;
+}
+
+/**
+ * research/loopGuard.ts 触发维度字符串 → ClosureReason 的显式映射，
  * 供 persistence/registrySessionStore.ts markForcedClosure 落库时调用。dimension 未收录
  * （理论上不该发生，防御性兜底）时返回 undefined，不落 closure_reason 列。
  */
@@ -82,8 +143,10 @@ export function closureReasonForGuardDimension(dimension: string): ClosureReason
     case 'max_turns': return 'turn_limit';
     case 'max_elapsed_ms': return 'elapsed_time';
     case 'no_progress': return 'no_progress';
-    case 'self_assessed_sufficient': return 'semantic_sufficient';
+    case 'protocol_repair_exhausted': return 'protocol_repair_exhausted';
+    case 'duplicate_query_loop': return 'duplicate_query_loop';
     case 'sources_exhausted': return 'sources_exhausted';
+    case 'gap_attempt_limit': return 'gap_attempt_limit';
     default: return undefined;
   }
 }
@@ -126,12 +189,79 @@ export interface ResearchSessionV2Init {
 
 // ── Transcript（逐轮持久化）───────────────────────────────────────────────
 
+/**
+ * 阶段 2 WP-10（方案 §3.6）：Runtime 合成的取证动作的结构化来源。
+ * - `initial_bootstrap`：Probe 种子轮 / coverage bootstrap 由 run() 直接排出的首批检索；
+ * - `gate_policy`：Evidence Decision Policy 的 nextQueries 被 Runtime 映射成的动作；
+ * - `action_resolver`：P2-3 已删除 Action Resolver 环节，此值仅为历史会话/Trace 回放保留
+ *   （旧 transcript 上可能仍有这个 origin），不再有任何写入点产出它。
+ * - `coverage_policy`（阶段 5 / §3.7）：Coverage Policy Gate 按「未覆盖遍历单元」确定性合成的
+ *   动作。它与 gate_policy 的区别不是记账口径而是**门禁语义**：覆盖动作服务整个 scope、不带
+ *   canonical gap，因此不受「全部 required 已 supported 即禁止再检索」那道闸约束（见
+ *   research/tools/toolGate.ts 的 coverageTraversal），gate_policy 动作照旧受约束。
+ */
+export type AcquisitionOrigin = 'initial_bootstrap' | 'gate_policy' | 'action_resolver' | 'coverage_policy';
+
+/**
+ * 随工具调用一起落 transcript 的取证动作元信息（方案 §3.6 AcquisitionAction 去掉 tool/input
+ * 之后的部分——那两项就是 TranscriptToolCall 自身）。
+ *
+ * 只有 Runtime **合成**的动作带它；Researcher 自主发起的调用恒不带（模型自由行动不是
+ * AcquisitionAction，方案目标态才取消这条自主面）。因此「合成 vs 自主」的判定是读这个字段
+ * 有没有，而不是猜 toolUseId 前缀。
+ */
+export interface AcquisitionActionMeta {
+  origin: AcquisitionOrigin;
+  /**
+   * 本动作服务的 canonical required gap。种子/bootstrap 轮没有 gap 归属（它服务整个 scope），
+   * 故为可选——不用空串占位，那会让「有 gap」与「无 gap」在下游无法区分。
+   */
+  gapId?: string;
+  /** 稳定动作键（research/actionId.ts acquisitionActionKey），已消费者禁止重放（§3.1 优先级 6）。 */
+  actionKey: string;
+}
+
 export interface TranscriptToolCall {
   toolUseId: string;
   tool: string;
   input: Record<string, unknown>;
   /** LLM function arguments 无法解析时保留；下游以 invalid_arguments 可恢复拒绝。 */
   argumentError?: 'invalid_json';
+  /**
+   * WP-10：Runtime 合成动作的结构化出身。旧 transcript 行、以及模型自主发起的调用一律缺省——
+   * 读出 undefined 即「不是 Runtime 合成的取证动作」，恢复与 Trace 都按这条口径判定。
+   */
+  acquisition?: AcquisitionActionMeta;
+}
+
+/**
+ * 阶段 3（方案 §3.5）：Gate 对某个 Evidence Revision 的**受校验**判定，随本轮 assistant 记录
+ * 一起落 transcript。它是 canonical ResearchProgress 的唯一写入事实来源——Runtime 写入，
+ * 不是模型输出的一部分（模型可见消息只由 text/toolCalls 渲染，见 research/loopMessages.ts），
+ * 也不参与恢复点定位。
+ *
+ * 为什么落在 transcript 而不是只留在 Gate operation 输出里：canonical progress 必须能从持久化
+ * 事实**按轮次顺序重算**（同 loopGuard.ts / loopPhases.ts 的幂等哲学），而 operation 只能按
+ * 幂等键点查当前 revision 的那一份，历史 revision 的判定无法枚举——没有历史就做不到「已确认
+ * 的 supported 不因后续模型波动回退」。`evidenceRevisionId` 让重放天然幂等（同一 revision 的
+ * 判定被复用写进多轮时只归约一次）。
+ */
+export interface GateAssessmentRecord {
+  evidenceRevisionId: string;
+  /**
+   * 阶段 5（§3.7 第 4-5 条）：coverage 模式下同一 revision 的候选按 `gap × coverageUnitRef`
+   * 分层后可能超过 Gate 输入上限，此时按确定性批次逐批判定——batchId 是幂等键的第三段
+   * （`{revisionId, taskContractHash, batchId}`），也是 canonical 合并的去重键的一半：
+   * 同一 revision 的多批判定必须各自并入一次（单调合并），只按 revision 去重会把后面几批
+   * 的 supported 结论整个丢掉。relevance 模式恒缺省，幂等键与合并口径逐字保持阶段 4 原样。
+   */
+  batchId?: string;
+  verdict: 'sufficient' | 'insufficient';
+  dimensions: Array<{
+    id: string;
+    status: AnswerDimensionStatus;
+    supportingAliases: string[];
+  }>;
 }
 
 /**
@@ -145,6 +275,8 @@ export type TranscriptEntry =
       ordinal: 0;
       text?: string;
       toolCalls: TranscriptToolCall[];
+      /** 阶段 3：本轮 Gate 的受校验判定（Runtime 写入，旧 transcript 恒缺省），见 GateAssessmentRecord */
+      gateAssessment?: GateAssessmentRecord;
     }
   | {
       kind: 'tool_result';
@@ -278,10 +410,19 @@ export function parseAlias(alias: string): number | null {
  * rejected/failed），只在调用携带非空 gapId 时才可能触发，与 duplicate_query（query 原文
  * 判重）是正交的两道闸，见 research/tools/toolGate.ts 第 7 道闸。
  *
- * #16 追加一个：assessment_required——研究环第 1 轮起（turn 0 种子检索/coverage bootstrap
- * 豁免）search_books/search_web 缺 assessment 或缺 gapId，见 research/tools/toolGate.ts
- * 第 9 道闸。防死锁：本会话内已发生过一次该拒绝后，同批/后续调用即便仍不带也会被放行执行，
- * 只在 trace 打 assessmentViolation 标记，不再无限期拒绝（见 research/toolExecutor.ts）。
+ * 历史兼容拒绝码：assessment_required——旧调用方显式启用 presence 闸且缺 assessment/gapId 时产生，见
+ * research/tools/toolGate.ts 第 9 道闸（历史 operation 恢复出的 Turn 0 种子检索同样必填，只有
+ * coverage 结构 bootstrap 因由代码构造而豁免）。防死锁：本会话内已发生过一次该拒绝后，同批/后续调用
+ * 即便仍不带也会被放行执行，只在 trace 打 assessmentViolation 标记，不再无限期拒绝
+ * （见 research/toolExecutor.ts）。
+ *
+ * #10（Probe 入口契约）追加两个：
+ *  - invalid_initial_assessment——Turn 0 的初始 assessment 出现 supported 维度、非空
+ *    supportingAliases 或非 insufficient 的 verdict（protocol/researchAssessment.ts
+ *    checkInitialAssessment），按普通协议错误拒绝，不走 assessment_required 的一次性豁免；
+ *  - assessment_mismatch——同一批并发检索调用携带了互不相同的 assessment，整批在执行任何检索
+ *    前被拒（批级校验在 research/toolExecutor.ts，toolGate 保持逐调用纯函数）。
+ *  - assessment_structure_changed——Researcher 改写了 Probe 建立的维度结构。
  */
 export type RejectionCode =
   | 'invalid_arguments'
@@ -309,7 +450,14 @@ export type RejectionCode =
   | 'all_required_supported'
   | 'invalid_assessment_alias'
   | 'duplicate_evidence_gap'
-  | 'assessment_required';
+  | 'assessment_required'
+  | 'invalid_initial_assessment'
+  | 'assessment_mismatch'
+  | 'assessment_structure_changed'
+  | 'invalid_progress_update'
+  | 'multiple_progress_updates'
+  | 'progress_search_required'
+  | 'progress_submit_required';
 
 /**
  * 终结性拒绝码（BEV-386「动作空间坍缩」）：该动作类的任何变体在当前状态下都不可能成功——
@@ -402,11 +550,10 @@ export interface SubmitAnswerArgs {
   /** BEV-378 P0：正文里每个别名对应的逐字引文依据；可选仅为兼容旧 transcript 重放 */
   citationQuotes?: CitationQuote[];
   /**
-   * P0-3：最终 Evidence Assessment（见 protocol/researchAssessment.ts）。刻意不在这里精确
-   * 类型化——协议层（assertSubmitAnswerArgs）只做外形放行，不深校验，交给
-   * research/evidenceAssessment.ts 的 parseEvidenceAssessment 按「解析宽松、拒绝保守」原则
-   * 惰性解析：形状不对时按未提交处理，不阻断整次 submit_answer（同 search_books/search_web
-   * 的 assessment 参数一个取舍）。
+   * P0-3：最终 Evidence Assessment（见 protocol/researchAssessment.ts）。新的
+   * submit_answer 工具 schema 已将它设为必填；此处仍保留可选外形，仅用于恢复
+   * 旧 transcript 与系统代提交。协议层不深校验，交给 research/evidenceAssessment.ts
+   * 按「解析宽松、拒绝保守」原则惰性解析。
    */
   assessment?: unknown;
 }
@@ -430,6 +577,12 @@ export type ResearcherLoopOutcome =
       limitations?: string[];
       /** BEV-378 P0：随 submit_answer 一并提交的逐字引文依据，透传给作答闸门验真 */
       citationQuotes?: CitationQuote[];
+      /**
+       * 阶段 4 WP-12：研究环收口时组装的结构化结果，答案链据此附加 coverage/limitations 并
+       * 路由 Risk Gate。老 operation（本阶段之前落库）恒缺省，由
+       * research/researchOutcome.ts researchOutcomeFromSession 从会话事实兼容派生。
+       */
+      researchOutcome?: ResearchOutcome;
       researchSessionId: string;
     }
   | {

@@ -116,6 +116,40 @@ function answerRequirement(value: unknown, protocol: string): void {
   string(requirement.value, protocol, 'answerRequirement.value');
 }
 
+function initialEvidenceAssessment(value: unknown, protocol: string): void {
+  const assessment = record(value, protocol);
+  if (assessment.verdict !== 'insufficient') {
+    throw new ProtocolValidationError(protocol, 'initialAssessment.verdict must be insufficient');
+  }
+  if (!Array.isArray(assessment.answerDimensions) || assessment.answerDimensions.length === 0) {
+    throw new ProtocolValidationError(protocol, 'initialAssessment.answerDimensions must be a non-empty array');
+  }
+  const ids = new Set<string>();
+  let requiredCount = 0;
+  assessment.answerDimensions.forEach((value, index) => {
+    const dimension = record(value, protocol);
+    string(dimension.id, protocol, `initialAssessment.answerDimensions[${index}].id`);
+    string(dimension.label, protocol, `initialAssessment.answerDimensions[${index}].label`);
+    if (ids.has(dimension.id)) {
+      throw new ProtocolValidationError(protocol, `duplicate initialAssessment dimension id: ${dimension.id}`);
+    }
+    ids.add(dimension.id);
+    if (dimension.necessity !== 'required' && dimension.necessity !== 'optional') {
+      throw new ProtocolValidationError(protocol, 'invalid initialAssessment necessity');
+    }
+    if (dimension.necessity === 'required') requiredCount += 1;
+    if (dimension.status !== 'missing') {
+      throw new ProtocolValidationError(protocol, 'initialAssessment status must be missing');
+    }
+    if (!Array.isArray(dimension.supportingAliases) || dimension.supportingAliases.length !== 0) {
+      throw new ProtocolValidationError(protocol, 'initialAssessment supportingAliases must be empty');
+    }
+  });
+  if (requiredCount === 0) {
+    throw new ProtocolValidationError(protocol, 'initialAssessment requires at least one required dimension');
+  }
+}
+
 function resolvedScope(value: unknown, protocol: string, ambiguousAllowed: boolean): void {
   const scope = record(value, protocol);
   if (!['none', 'resolved', 'ambiguous'].includes(String(scope.status))) {
@@ -193,9 +227,25 @@ export function assertProbeDecision(value: unknown): asserts value is ProbeDecis
       record(call.input, protocol);
     });
   }
+  if (decision.kind === 'investigate' && decision.initialAssessment !== undefined) {
+    initialEvidenceAssessment(decision.initialAssessment, protocol);
+  }
+  // P2-2：外形校验只保证「非空字符串」，语言一致性/格式细节是 normalize 时的业务判断
+  // （已在落库前完成，见 probe/normalize.ts），恢复重放不重复判断。
+  if (decision.kind === 'investigate') {
+    optionalString(decision.initialQuery, protocol, 'initialQuery');
+    optionalString(decision.queryLanguage, protocol, 'queryLanguage');
+  }
   if (decision.kind === 'investigate' && decision.answerRequirements !== undefined) {
     objectArray(decision.answerRequirements, protocol, 'answerRequirements', value =>
       answerRequirement(value, protocol));
+  }
+  if (decision.kind === 'investigate' && decision.reusedPriorAnswer !== undefined) {
+    const reuse = record(decision.reusedPriorAnswer, protocol);
+    string(reuse.taskIdentityKey, protocol, 'reusedPriorAnswer.taskIdentityKey');
+    string(reuse.sourceTaskId, protocol, 'reusedPriorAnswer.sourceTaskId');
+    string(reuse.messageRef, protocol, 'reusedPriorAnswer.messageRef');
+    string(reuse.outputRef, protocol, 'reusedPriorAnswer.outputRef');
   }
 }
 
@@ -286,16 +336,61 @@ export function assertResearchSessionV2(value: unknown): asserts value is Resear
   }
   optionalString(session.terminationReason, protocol, 'terminationReason');
   // P0-4a：两个正交收口字段（BEV-368 §8.5），nullable——老会话恒 undefined。
+  // 白名单必须覆盖 closureReasonForGuardDimension（protocol/registry.ts）的全部映射结果：
+  // 曾漏掉 protocol_repair_exhausted / duplicate_query_loop，markForcedClosure 落库后
+  // 会话恢复时在这里被误判非法直接抛错。
   if (session.closureReason !== undefined && ![
     'search_budget', 'read_budget', 'turn_limit', 'no_progress', 'elapsed_time', 'semantic_sufficient',
-    'sources_exhausted',
+    'sources_exhausted', 'gap_attempt_limit', 'protocol_repair_exhausted', 'duplicate_query_loop',
   ].includes(String(session.closureReason))) {
     throw new ProtocolValidationError(protocol, 'invalid closureReason');
   }
-  if (session.submissionOrigin !== undefined && !['researcher', 'system_fallback'].includes(String(session.submissionOrigin))) {
+  // WP-12：值域改名后仍容忍落库字面量 'researcher'——列取值刻意不迁移（见 registry.ts
+  // submissionOriginFromColumn），未经映射直接送进来的旧对象不该在这里被判非法。
+  if (session.submissionOrigin !== undefined && ![
+    'legacy_researcher', 'evidence_agent', 'system_fallback', 'researcher',
+  ].includes(String(session.submissionOrigin))) {
     throw new ProtocolValidationError(protocol, 'invalid submissionOrigin');
   }
   optionalString(session.pendingDecisionRef, protocol, 'pendingDecisionRef');
+}
+
+const ACQUISITION_ORIGINS = ['initial_bootstrap', 'gate_policy', 'action_resolver', 'coverage_policy'];
+
+/**
+ * WP-10：合成取证动作的结构化出身。旧 transcript 行没有这个字段，读出 undefined 直接放行——
+ * 「不是 Runtime 合成的动作」是合法且常见的状态（模型自主调用同样不带）。存在时才严格校验：
+ * 未收录的 origin 说明写入方绕过了枚举，静默接受会让恢复与对账拿到假事实。
+ */
+function acquisitionActionMeta(value: unknown, protocol: string): void {
+  const meta = record(value, protocol);
+  if (!ACQUISITION_ORIGINS.includes(String(meta.origin))) {
+    throw new ProtocolValidationError(protocol, 'invalid toolCall.acquisition.origin');
+  }
+  string(meta.actionKey, protocol, 'toolCall.acquisition.actionKey');
+  optionalString(meta.gapId, protocol, 'toolCall.acquisition.gapId');
+}
+
+/**
+ * 阶段 3（§3.5）：随 assistant 记录落库的 Gate 判定。旧 transcript 恒缺省，读出 undefined 放行；
+ * 存在时严格校验——canonical progress 是按它重算的，形状坏掉等于进度事实坏掉，不能静默吞。
+ */
+function gateAssessmentRecord(value: unknown, protocol: string): void {
+  const gate = record(value, protocol);
+  string(gate.evidenceRevisionId, protocol, 'gateAssessment.evidenceRevisionId');
+  // 阶段 5：coverage 分批判定的批次号（relevance 恒缺省，旧记录读出 undefined 放行）。
+  optionalString(gate.batchId, protocol, 'gateAssessment.batchId');
+  if (!['sufficient', 'insufficient'].includes(String(gate.verdict))) {
+    throw new ProtocolValidationError(protocol, 'invalid gateAssessment.verdict');
+  }
+  objectArray(gate.dimensions, protocol, 'gateAssessment.dimensions', raw => {
+    const dimension = record(raw, protocol);
+    string(dimension.id, protocol, 'gateAssessment.dimensions[].id');
+    if (!['supported', 'missing'].includes(String(dimension.status))) {
+      throw new ProtocolValidationError(protocol, 'invalid gateAssessment.dimensions[].status');
+    }
+    stringArray(dimension.supportingAliases, protocol, 'gateAssessment.dimensions[].supportingAliases');
+  });
 }
 
 function transcriptToolCall(value: unknown, protocol: string): void {
@@ -306,6 +401,7 @@ function transcriptToolCall(value: unknown, protocol: string): void {
   if (call.argumentError !== undefined && call.argumentError !== 'invalid_json') {
     throw new ProtocolValidationError(protocol, 'invalid toolCall.argumentError');
   }
+  if (call.acquisition !== undefined) acquisitionActionMeta(call.acquisition, protocol);
 }
 
 export function assertTranscriptEntry(value: unknown): asserts value is TranscriptEntry {
@@ -326,6 +422,7 @@ export function assertTranscriptEntry(value: unknown): asserts value is Transcri
     }
     optionalString(entry.text, protocol, 'text');
     objectArray(entry.toolCalls, protocol, 'toolCalls', v => transcriptToolCall(v, protocol));
+    if (entry.gateAssessment !== undefined) gateAssessmentRecord(entry.gateAssessment, protocol);
     return;
   }
   string(entry.toolUseId, protocol, 'toolUseId');
@@ -401,6 +498,9 @@ const REJECTION_CODES: RejectionCode[] = [
   'duplicate_evidence_gap',
   // #16：assessment/gapId 结构必填校验，见 research/tools/toolGate.ts 第 9 道闸。
   'assessment_required',
+  'invalid_initial_assessment',
+  'assessment_mismatch',
+  'assessment_structure_changed',
 ];
 
 export function assertSearchToolResult(value: unknown): asserts value is SearchToolResult {
@@ -487,6 +587,27 @@ export function assertSubmitAnswerArgs(value: unknown): asserts value is SubmitA
 }
 
 /**
+ * 阶段 4 WP-12（§3.8）：随 answer_submitted 一起落 operation 的结构化研究结果。老 operation
+ * 恒缺省（调用方先判 undefined）；存在时严格校验——答案链的 coverage/limitations 与 Risk Gate
+ * 路由都读它，形状坏掉等于交付事实坏掉。
+ */
+function researchOutcome(value: unknown, protocol: string): void {
+  const outcome = record(value, protocol);
+  if (!['complete', 'partial'].includes(String(outcome.status))) {
+    throw new ProtocolValidationError(protocol, 'invalid researchOutcome.status');
+  }
+  if (outcome.assessment !== undefined) gateAssessmentRecord(outcome.assessment, protocol);
+  stringArray(outcome.evidenceAliases, protocol, 'researchOutcome.evidenceAliases');
+  stringArray(outcome.limitations, protocol, 'researchOutcome.limitations');
+  if (!['legacy_researcher', 'evidence_agent', 'system_fallback'].includes(String(outcome.submissionOrigin))) {
+    throw new ProtocolValidationError(protocol, 'invalid researchOutcome.submissionOrigin');
+  }
+  if (!['gate_sufficient', 'guard_limit', 'protocol_fallback'].includes(String(outcome.packageTrigger))) {
+    throw new ProtocolValidationError(protocol, 'invalid researchOutcome.packageTrigger');
+  }
+}
+
+/**
  * research/loopDriver.ts 的 run()/resume() 终态返回值校验。无 schemaVersion 字段
  * （ResearcherLoopOutcome 类型本身没有）。BEV-375 起 research operation
  * （operationId(taskId,'research',attempt)）落库结果恒为此形状，workflowActors.ts 的
@@ -511,6 +632,7 @@ export function assertResearcherLoopOutcome(
       stringArray(outcome.limitations, protocol, 'limitations');
     }
     optionalCitationQuotes(outcome.citationQuotes, protocol, 'citationQuotes');
+    if (outcome.researchOutcome !== undefined) researchOutcome(outcome.researchOutcome, protocol);
     return;
   }
   if (outcome.kind === 'blocked') {
@@ -542,10 +664,21 @@ const SEMANTIC_REVIEW_V2_CODES: SemanticReviewCheckCode[] = [
   'citation_mismatch',
   'reversed_conclusion',
   'number_unit_error',
+  'unsupported_synthesis',
+  'absence_handling',
   'misleading_completeness',
 ];
 
-/** answer/reviewServiceV2.ts 的输出校验（BEV-368 R1/R2：四类实质性错误 + coverage 连锁项，severity 门控） */
+const ALWAYS_BLOCKING_SEMANTIC_REVIEW_CODES = new Set<SemanticReviewCheckCode>([
+  'unsupported_synthesis',
+  'absence_handling',
+]);
+
+/**
+ * 语义 Review 输出的校验（六类实质性错误 + coverage 连锁项，severity 门控）。P0-1：
+ * 语义 Review 一环已整体删除，本函数不再被生产代码调用，仅为存量 operation JSON
+ * （历史 answer_review operation 结果）保留可解析性，不随本次裁剪一并移除。
+ */
 export function assertSemanticReviewResult(value: unknown): asserts value is SemanticReviewResult {
   const protocol = 'SemanticReviewResult';
   const result = record(value, protocol);
@@ -563,6 +696,12 @@ export function assertSemanticReviewResult(value: unknown): asserts value is Sem
     }
     if (!['material', 'minor'].includes(String(check.severity))) {
       throw new ProtocolValidationError(protocol, 'invalid check severity');
+    }
+    if (
+      ALWAYS_BLOCKING_SEMANTIC_REVIEW_CODES.has(check.code as SemanticReviewCheckCode)
+      && check.severity !== 'material'
+    ) {
+      throw new ProtocolValidationError(protocol, `${String(check.code)} must be material`);
     }
     string(check.analysis, protocol, 'check.analysis');
     optionalString(check.claimExcerpt, protocol, 'check.claimExcerpt');
@@ -595,5 +734,17 @@ export function assertResearcherAssistantTurn(
   const seen = new Set(toolCalls.map(callItem => callItem.toolUseId));
   if (seen.size !== toolCalls.length) {
     throw new ProtocolValidationError(protocol, 'toolCalls must have unique toolUseId');
+  }
+  const progressUpdates = (turn.toolCalls as Array<{ tool: string }>).filter(
+    callItem => callItem.tool === 'update_research_progress',
+  );
+  if (progressUpdates.length > 1) {
+    throw new ProtocolValidationError(protocol, '每轮最多调用一次 update_research_progress');
+  }
+  const actualCalls = (turn.toolCalls as Array<{ tool: string }>).filter(
+    callItem => callItem.tool !== 'update_research_progress' && callItem.tool !== 'begin_research',
+  );
+  if (actualCalls.length > 3) {
+    throw new ProtocolValidationError(protocol, '每轮最多调用三个实际工具');
   }
 }

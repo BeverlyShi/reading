@@ -21,6 +21,12 @@ export interface ChunkRow {
   structGroupId: string | null;
   /** JOIN chapter_chunks 得到，缺失時不设置 */
   chapterTitle?: string;
+  /**
+   * JOIN chapter_chunks 得到的 spine href，缺失時不设置。与 chapterTitle 同一次 JOIN 带出，
+   * 但用途不同：标题是给人看的，href 是章节的稳定身份（chapterRef 的组成部分），
+   * Agent V2 的 coverage 遍历单元归属只能用它（见 protocol/researchProcess.ts coverageUnitRef）。
+   */
+  chapterHref?: string;
   /** JOIN books 得到，缺失時不设置 */
   bookLang?: string;
 }

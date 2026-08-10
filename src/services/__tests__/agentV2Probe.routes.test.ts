@@ -50,18 +50,26 @@ const CLARIFY = toolCall('request_clarification', {
 
 const RESTRICTED = toolCall('report_restricted', {});
 
+const INITIAL_ASSESSMENT = {
+  answerDimensions: [{
+    id: 'core',
+    label: '回答问题所需的核心证据',
+    necessity: 'required',
+    status: 'missing',
+    supportingAliases: [],
+  }],
+  verdict: 'insufficient',
+};
+
 function investigate(resolvedQuestion: string, sourceMode: string, refs: string[] = [BOOK]): LlmToolCall[] {
   return [
     toolCall('begin_research', {
       resolvedQuestion,
-      resolvedScope: { refs },
-      sourceConstraint: { mode: sourceMode },
+      refs,
+      sourceMode,
       evidenceGoal: 'relevance',
+      assessment: INITIAL_ASSESSMENT,
     }),
-    toolCall('search_books', {
-      query: resolvedQuestion,
-      ...(refs.length > 0 ? { targetRefs: refs } : {}),
-    }, 'call-search-books'),
   ];
 }
 
@@ -128,6 +136,12 @@ describe('真实探测环 · 四条路由', () => {
       status: 'resolved', confidence: 'high',
       targets: [{ type: 'current_book', ref: BOOK, label: '《活着》' }],
     });
+    const decision = (await setup.repository.loadOperation('investigate:probe:0'))?.result as {
+      initialAssessment?: unknown;
+      initialSearchCalls?: unknown;
+    };
+    expect(decision.initialAssessment).toEqual(INITIAL_ASSESSMENT);
+    expect(decision.initialSearchCalls).toBeUndefined();
   });
 
   it('clarify：候选带真实 ref 落进决策卡，选择后重探进入研究', async () => {

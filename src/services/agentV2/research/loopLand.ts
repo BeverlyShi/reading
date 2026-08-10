@@ -18,34 +18,49 @@
  * research_closure_only，不消耗预算、不触发检索。resume() 的补执行分支同样受这条设防保护——
  * 它按会话上持久化的 `forced_closure:` 标记还原 forced（见 loopDriver.ts 的 forcedClosureMarked）。
  *
- * 证据边界收口修复——研究员自评证据已充分提前收口：landResearchCalls 落地一个非 forced 的
- * work 轮后，若这一轮里被实际执行（非 rejected）的检索调用中有任意一条携带
- * assessment.verdict === 'sufficient_complete'，landTurn 会在 LandResult 里报告
- * selfAssessedSufficient=true。loopDriver.ts mainLoop 据此立即 markForcedClosure（dimension
- * 用 'self_assessed_sufficient'），让下一轮直接进收口轮——不必等预算耗尽被迫收口。这与「强制
- * 收口只负责停止检索，不预设答案充分性」的原则一致：提前进收口轮后模型仍是正常
- * submit_answer（submissionOrigin='researcher'），coverage 照旧由 compose 依据终稿与证据
- * 自判，不会被当成系统代提交。
+ * 非 forced 的搜索调用只负责追加研究结果；即使旧 transcript 或绕过 tool schema 的模型输出在
+ * 旧 transcript 的搜索 assessment 里携带 sufficient_*，也不会由落地层推导强制收口。最终充分性只由
+ * submit_answer 表达；预算、no-progress 等机械 guard 的强制收口语义不变。
+ *
+ * 阶段 3（方案 §3.5）：canonical progress 的唯一写入者是受校验的 Gate 判定——它由 loopDriver
+ * 交给 landTurn，随本轮 assistant 记录一起落库（LandTurnInput.gateAssessment）。
+ * landProgressUpdates 保留原样但**新运行不再有调用方**（工具面已删 update_research_progress，
+ * 见 toolDefinitions.ts）：旧 transcript 的恢复重放仍要走它，删掉就等于让老会话恢复时报
+ * unknown_tool（§3.12 第 5 条）。
  */
 
 import {
   assertSubmitAnswerArgs,
   isSufficientVerdict,
+  ProtocolValidationError,
+  type GateAssessmentRecord,
+  type PackageTrigger,
+  type ResearchProgress,
   type ResearchSessionV2,
   type ResearcherLoopOutcome,
   type ResolvedScope,
-  type SearchToolResult,
   type TranscriptEntry,
   type TranscriptToolCall,
 } from '../protocol';
-import { parseEvidenceAssessment } from './evidenceAssessment';
+import { buildResearchOutcome } from './researchOutcome';
+import {
+  deriveEntranceAssessment,
+  parseEvidenceAssessment,
+} from './evidenceAssessment';
+import {
+  allRequiredProgressSupported,
+  applyResearchProgressUpdate,
+  applyProgressProposal,
+  deriveResearchProgress,
+  parseResearchProgressUpdate,
+} from './researchProgress';
 import { emitRuntimeEvent } from '../runtimeEvents';
 import { traceV2Transcript } from '../traceAdapter';
 import { renderSearchToolResult, renderStructuredRejection } from './loopMessages';
 import { buildBeginResearchToolResult } from './toolDefinitions';
 import { executeSearchTurn } from './toolExecutor';
 import { GENERIC_REJECTION_MESSAGES } from './tools/toolGate';
-import { SYSTEM_FORCED_SUBMIT_TOOL_USE_ID, type LoopCtx, type ResearcherLoopDeps } from './loopTypes';
+import { submissionOriginForToolUseId, type LoopCtx, type ResearcherLoopDeps } from './loopTypes';
 
 /**
  * upsertTranscriptEntry + 同缝打点（BEV-368）：landTurn 写入的每条 transcript entry 都是
@@ -61,7 +76,9 @@ async function upsertAndTrace(
   traceV2Transcript(sessionId, entry);
 }
 
-const KNOWN_RESEARCH_TOOLS = new Set(['search_books', 'search_web', 'read_page', 'submit_answer', 'begin_research']);
+const KNOWN_RESEARCH_TOOLS = new Set([
+  'search_books', 'search_web', 'read_page', 'submit_answer', 'begin_research', 'update_research_progress',
+]);
 
 export interface LandTurnInput {
   ctx: LoopCtx;
@@ -80,18 +97,27 @@ export interface LandTurnInput {
    * turnCount 已 +1，与原判定时点的口径不一致。
    */
   forced?: boolean;
+  /**
+   * 阶段 3（§3.5）：本轮 Gate 对当前 Evidence Revision 的受校验判定，随 assistant 记录一起落库，
+   * 之后 canonical progress 只从这批记录重算。三个写入场景（见 loopDriver.mainLoop）：代码
+   * 合成的取证轮、Gate 判足后的提交轮、以及意图无法映射时的换向轮——都是
+   * 「本轮判过一次」的同一件事，不按轮型分叉。resume 补执行时由调用方从已落库的 assistant
+   * 记录原样带回，避免 upsert 覆盖时把它抹掉。
+   */
+  gateAssessment?: GateAssessmentRecord;
+  /**
+   * 阶段 4 WP-12（§3.8 退出矩阵）：本次收口属于矩阵的哪一行。由调用方按它自己掌握的事实给出
+   * （loopDriver：PACKAGE_COMPLETE→gate_sufficient、PACKAGE_PARTIAL→guard_limit、
+   * systemForcedSubmit→协议失败 protocol_fallback / 收口失败升级 guard_limit）；缺省时
+   * landSubmitAnswer 按本轮 forced 推断（resume 补执行只剩这一条事实）。
+   */
+  packageTrigger?: PackageTrigger;
 }
 
 export type LandResult =
   | {
       kind: 'continue';
       newCandidates: number;
-      /**
-       * 这一轮被实际执行（非 rejected）的检索调用里是否有 assessment.verdict ===
-       * 'sufficient_complete'——forced 轮（landForcedClosureOnly）恒 false（本就已经 forced，
-       * 不需要再判一次）；见本文件头注释「研究员自评证据已充分提前收口」。
-       */
-      selfAssessedSufficient: boolean;
     }
   | ResearcherLoopOutcome;
 
@@ -99,19 +125,6 @@ type OrdinalCall = TranscriptToolCall & { ordinal: number };
 
 function withOrdinals(calls: TranscriptToolCall[]): OrdinalCall[] {
   return calls.map((call, i) => ({ ...call, ordinal: i + 1 }));
-}
-
-/**
- * 研究员自评证据已充分：只信「非 rejected」调用自带的断言——gate 拒绝的调用（预算耗尽/
- * 重复查询/维度已全部 supported 等）即便携带 sufficient_complete 也未真正执行，不构成
- * 「证据确已充分」的可信信号。sufficient_partial/insufficient 不触发：只有「完整」这一档
- * 才值得提前收口，「部分充分」仍应留给模型自己继续检索或权衡是否提交。
- */
-function selfAssessedSufficientAmong(calls: OrdinalCall[], results: SearchToolResult[]): boolean {
-  return calls.some((call, i) => {
-    if (results[i]?.status === 'rejected') return false;
-    return parseEvidenceAssessment(call.input.assessment)?.verdict === 'sufficient_complete';
-  });
 }
 
 export function scopeLabelsOf(scope: ResolvedScope): string[] {
@@ -132,7 +145,8 @@ async function writeRejection(
   sessionId: string,
   turnIndex: number,
   call: OrdinalCall,
-  code: 'unknown_tool' | 'research_ended' | 'research_closure_only',
+  code: 'unknown_tool' | 'research_ended' | 'research_closure_only' | 'invalid_progress_update'
+    | 'multiple_progress_updates' | 'progress_search_required' | 'progress_submit_required',
 ): Promise<void> {
   await upsertAndTrace(deps, sessionId, {
     kind: 'tool_result',
@@ -145,6 +159,59 @@ async function writeRejection(
   });
 }
 
+async function landProgressUpdates(
+  ctx: LoopCtx,
+  session: ResearchSessionV2,
+  turnIndex: number,
+  calls: OrdinalCall[],
+  workToolUseIds: Set<string>,
+): Promise<void> {
+  const pending = calls.filter(call => call.tool === 'update_research_progress'
+    && workToolUseIds.has(call.toolUseId));
+  if (pending.length === 0) return;
+  if (calls.filter(call => call.tool === 'update_research_progress').length > 1) {
+    for (const call of pending) {
+      await writeRejection(ctx.deps, session.researchSessionId, turnIndex, call, 'multiple_progress_updates');
+    }
+    return;
+  }
+
+  const call = pending[0];
+  const transcript = await ctx.deps.transcript.loadTranscript(session.researchSessionId);
+  const knownAliases = await ctx.deps.registry.knownAliasOrdinals?.(session.researchSessionId) ?? new Set<number>();
+  const prior = deriveResearchProgress(transcript, knownAliases);
+  const update = parseResearchProgressUpdate(call.input);
+  const transition = prior && update
+    ? applyResearchProgressUpdate(prior, update, knownAliases, turnIndex)
+    : undefined;
+  if (!transition?.ok) {
+    await writeRejection(ctx.deps, session.researchSessionId, turnIndex, call, 'invalid_progress_update');
+    return;
+  }
+  if (calls.some(item => item.tool === 'submit_answer') || allRequiredProgressSupported(transition.progress)) {
+    await writeRejection(ctx.deps, session.researchSessionId, turnIndex, call, 'progress_submit_required');
+    return;
+  }
+  const openGapIds = new Set(transition.progress.answerDimensions
+    .filter(dimension => dimension.necessity === 'required' && dimension.status === 'missing')
+    .map(dimension => dimension.id));
+  const hasOpenGapSearch = calls.some(item => (item.tool === 'search_books' || item.tool === 'search_web')
+    && workToolUseIds.has(item.toolUseId)
+    && typeof item.input.gapId === 'string'
+    && openGapIds.has(item.input.gapId.trim()));
+  if (!hasOpenGapSearch) {
+    await writeRejection(ctx.deps, session.researchSessionId, turnIndex, call, 'progress_search_required');
+    return;
+  }
+  await upsertAndTrace(ctx.deps, session.researchSessionId, {
+    kind: 'tool_result',
+    turnIndex,
+    ordinal: call.ordinal,
+    toolUseId: call.toolUseId,
+    content: 'status: ok\nresearch progress updated',
+  });
+}
+
 /** submit_answer 同轮出现：其余调用全部 research_ended，随后收口研究（answer_pending） */
 async function landSubmitAnswer(
   ctx: LoopCtx,
@@ -153,6 +220,9 @@ async function landSubmitAnswer(
   submitCall: OrdinalCall,
   siblings: OrdinalCall[],
   workToolUseIds: Set<string>,
+  forced: boolean,
+  gateAssessment?: GateAssessmentRecord,
+  packageTrigger?: PackageTrigger,
 ): Promise<ResearcherLoopOutcome> {
   const { deps, task } = ctx;
   const sessionId = session.researchSessionId;
@@ -173,16 +243,71 @@ async function landSubmitAnswer(
   const args = submitCall.input;
   // P0-4a（BEV-368 §8.5）：submissionOrigin 必须在进入 answer_pending 前原子落库——
   // markAnswerPending 同一 UPDATE 里写 status + submission_origin，取代原先的
-  // setSessionStatusV2(sessionId, 'answer_pending')。toolUseId 命中系统代提交的确定性常量
-  // （loopDriver.ts systemForcedSubmit）即 system_fallback，其余（模型正常 submit_answer）
-  // 一律 researcher。
-  const submissionOrigin = submitCall.toolUseId === SYSTEM_FORCED_SUBMIT_TOOL_USE_ID
-    ? 'system_fallback' as const
-    : 'researcher' as const;
+  // setSessionStatusV2(sessionId, 'answer_pending')。
+  // WP-13：三条出口按 toolUseId 的确定性常量区分（submissionOriginForToolUseId）——系统代提交
+  // 是 system_fallback，Runtime 判足/收口直出是 evidence_agent，模型自己调 submit_answer 是
+  // legacy_researcher（落库字面量仍是 'researcher'，映射在 persistence/registrySessionStore.ts）。
+  // 阶段 6 之后 legacy_researcher 只可能来自**历史 transcript 的恢复重放**：新运行不产生，
+  // 落地层必须继续认得（§3.12 第 5 条）。
+  const submissionOrigin = submissionOriginForToolUseId(submitCall.toolUseId);
   // P0-3（BEV-368 §8.5 落库路径之一）：模型随 submit_answer 提交的 Evidence Assessment 若判
   // sufficient_*，随本次 answer_pending 落 closureReason=semantic_sufficient——系统代提交
   // 从不携带 assessment，args.assessment 恒解析失败，closureReason 恒 undefined，不受影响。
   const assessment = parseEvidenceAssessment(args.assessment);
+  const transcript = await deps.transcript.loadTranscript(sessionId);
+  // WP-12：canonical progress 同时是 ResearchOutcome 的 supporting aliases 来源，故在分支外声明；
+  // 系统代提交不重建它（那条路径本就不受 canonical 校验约束），outcome 退化用引文依据别名。
+  let progress: ResearchProgress | undefined;
+  if (submissionOrigin !== 'system_fallback') {
+    const knownAliases = await deps.registry.knownAliasOrdinals?.(sessionId) ?? new Set<number>();
+    progress = deriveResearchProgress(transcript, knownAliases);
+    if (!progress) {
+      throw new ProtocolValidationError('SubmitAnswerArgs', '无法从 begin_research 重建 canonical ResearchProgress');
+    }
+    if (assessment) {
+      const transition = applyProgressProposal(progress, assessment, knownAliases, turnIndex);
+      if (!transition.ok) {
+        throw new ProtocolValidationError(
+          'SubmitAnswerArgs',
+          `assessment transition 违反 canonical ResearchProgress：${transition.issue.kind}`,
+        );
+      }
+      progress = transition.progress;
+    }
+    if (forced) {
+      const allSupported = allRequiredProgressSupported(progress);
+      if (allSupported && args.coverage !== 'complete') {
+        throw new ProtocolValidationError(
+          'SubmitAnswerArgs',
+          '强制收口时 canonical ResearchProgress 已完整支持，coverage 必须为 complete',
+        );
+      }
+      if (!allSupported && args.coverage !== 'partial') {
+        throw new ProtocolValidationError(
+          'SubmitAnswerArgs',
+          '强制收口时仍有开放缺口，coverage 必须为 partial',
+        );
+      }
+      if (!allSupported) {
+        const limitations = args.limitations ?? [];
+        const uncovered = progress.answerDimensions.filter(dimension => dimension.necessity === 'required'
+          && dimension.status !== 'supported'
+          && !limitations.some(item => item.includes(dimension.id) || item.includes(dimension.label)));
+        if (uncovered.length > 0) {
+          throw new ProtocolValidationError(
+            'SubmitAnswerArgs',
+            `强制收口的 limitations 必须覆盖开放缺口：${uncovered.map(item => item.id).join(', ')}`,
+          );
+        }
+      }
+    }
+    if (args.coverage === 'complete' && !allRequiredProgressSupported(progress)) {
+      throw new ProtocolValidationError(
+        'SubmitAnswerArgs',
+        'coverage=complete 需要 canonical ResearchProgress 的全部 required 维度均为 supported',
+      );
+    }
+  }
   const closureReason = assessment && isSufficientVerdict(assessment.verdict)
     ? 'semantic_sufficient' as const
     : undefined;
@@ -200,6 +325,16 @@ async function landSubmitAnswer(
     // BEV-378 P0：引文依据随草稿透传给作答闸门验真。缺省（旧 transcript 重放/模型漏给）
     // 时不在这里报错——闸门会判 quote_missing 并走 repair，收口路径保持单一。
     ...(args.citationQuotes ? { citationQuotes: args.citationQuotes } : {}),
+    // WP-12（§3.8）：结构化研究结果随 outcome 落 research operation，答案链据此附加
+    // coverage/limitations 并路由 Risk Gate——Compose 不再自己判定这些事实。
+    researchOutcome: buildResearchOutcome({
+      args,
+      submissionOrigin,
+      ...(packageTrigger ? { packageTrigger } : {}),
+      forced,
+      ...(gateAssessment ? { assessment: gateAssessment } : {}),
+      ...(progress ? { progress } : {}),
+    }),
     researchSessionId: sessionId,
   };
 }
@@ -239,11 +374,10 @@ async function landResearchCalls(
   turnIndex: number,
   withOrdinal: OrdinalCall[],
   workToolUseIds: Set<string>,
-): Promise<{ newCandidates: number; selfAssessedSufficient: boolean }> {
+): Promise<{ newCandidates: number }> {
   const { deps, task, signal } = ctx;
   const sessionId = session.researchSessionId;
   let newCandidates = 0;
-  let selfAssessedSufficient = false;
 
   const beginResearchCall = withOrdinal.find(c => c.tool === 'begin_research');
   if (beginResearchCall && workToolUseIds.has(beginResearchCall.toolUseId)) {
@@ -269,6 +403,8 @@ async function landResearchCalls(
       && workToolUseIds.has(c.toolUseId),
   );
   if (pendingSearchCalls.length > 0) {
+    const transcript = await deps.transcript.loadTranscript(sessionId);
+    const entranceAssessment = deriveEntranceAssessment(transcript);
     for (const call of pendingSearchCalls) {
       emitRuntimeEvent(deps.eventSink, task, {
         type: 'research_tool_started',
@@ -285,13 +421,18 @@ async function landResearchCalls(
           tool: c.tool as 'search_books' | 'search_web' | 'read_page',
           input: c.input,
           ...(c.argumentError ? { argumentError: c.argumentError } : {}),
+          // 阶段 5：动作出身随调用一起进执行层——门禁要按它区分「模型/Gate 发起的 gap 检索」
+          // 与「Coverage Policy 合成的遍历检索」（后者不带 gap，不受 gap 闸约束）。
+          ...(c.acquisition ? { acquisitionOrigin: c.acquisition.origin } : {}),
           ordinal: c.ordinal,
         })),
+        ...(entranceAssessment ? { entranceAssessment } : {}),
+        transcript,
+        requireCanonicalProgress: true,
         signal,
       },
       deps.toolExecutor,
     );
-    selfAssessedSufficient = selfAssessedSufficientAmong(pendingSearchCalls, results);
     for (let i = 0; i < pendingSearchCalls.length; i += 1) {
       const call = pendingSearchCalls[i];
       const result = results[i];
@@ -329,7 +470,7 @@ async function landResearchCalls(
     }, deps.now);
   }
 
-  return { newCandidates, selfAssessedSufficient };
+  return { newCandidates };
 }
 
 export async function landTurn(input: LandTurnInput): Promise<LandResult> {
@@ -342,20 +483,26 @@ export async function landTurn(input: LandTurnInput): Promise<LandResult> {
     ordinal: 0,
     ...(text ? { text } : {}),
     toolCalls: fullToolCalls,
+    ...(input.gateAssessment ? { gateAssessment: input.gateAssessment } : {}),
   });
 
   const withOrdinal = withOrdinals(fullToolCalls);
+  await landProgressUpdates(ctx, session, turnIndex, withOrdinal, workToolUseIds);
   const submitCall = withOrdinal.find(c => c.tool === 'submit_answer');
 
   if (submitCall) {
-    const siblings = withOrdinal.filter(c => c.toolUseId !== submitCall.toolUseId);
-    const outcome = await landSubmitAnswer(ctx, session, turnIndex, submitCall, siblings, workToolUseIds);
+    const siblings = withOrdinal.filter(c => c.toolUseId !== submitCall.toolUseId
+      && c.tool !== 'update_research_progress');
+    const outcome = await landSubmitAnswer(
+      ctx, session, turnIndex, submitCall, siblings, workToolUseIds, forced,
+      input.gateAssessment, input.packageTrigger,
+    );
     return outcome;
   }
 
   if (forced) {
     const newCandidates = await landForcedClosureOnly(ctx, session, turnIndex, withOrdinal, workToolUseIds);
-    return { kind: 'continue', newCandidates, selfAssessedSufficient: false };
+    return { kind: 'continue', newCandidates };
   }
 
   const result = await landResearchCalls(ctx, session, turnIndex, withOrdinal, workToolUseIds);

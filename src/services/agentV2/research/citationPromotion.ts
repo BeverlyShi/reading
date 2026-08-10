@@ -195,9 +195,9 @@ export async function validateAndPromoteCitations(
     }
     const existing = await deps.evidenceByCandidateRef(input.sessionId, candidate.candidateRef);
     // BEV-378 P0：无条件写入（insertEvidenceV2 已改为 id 冲突时覆盖 payload）。此前只在
-    // 「Evidence 不存在」时写，会把首轮晋升的引文永久钉死：needs_review → Reviewer blocking
-    // → repair 为同一候选换了另一段引文 → 再次过闸时 existing 命中、不写库 → 终稿按新引文
-    // 重写，用户点开却跳到旧那几句。payload 各字段全部现算、不含跨轮累积状态，覆盖是安全的。
+    // 「Evidence 不存在」时写，会把首轮晋升的引文永久钉死：机械失败 → repair 为同一候选换了
+    // 另一段引文 → 再次过闸时 existing 命中、不写库 → 终稿按新引文重写，用户点开却跳到旧那几句。
+    // payload 各字段全部现算、不含跨轮累积状态，覆盖是安全的。
     await deps.insertEvidenceV2({
       id: evidenceId,
       researchSessionId: input.sessionId,

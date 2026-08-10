@@ -21,6 +21,7 @@ import {
   type RecalledTurn,
   type RollingSummary,
   type SourceConstraint,
+  isValidatedExplicitConversationConstraint,
 } from '../protocol';
 import { TOKEN_BUDGET, estimateTurnTokens } from '../tokens';
 
@@ -56,7 +57,8 @@ const REQUIREMENT_TYPES: AnswerRequirement['type'][] = ['language', 'format', 'l
 
 /**
  * BEV-361：从滚动摘要派生「有效会话级约束」。
- * 只取 scope='conversation' 且 status='active' 的——历史**单轮**约束不得延续（需求 §3）。
+ * 只取 validated + explicit_user + conversation + active 的——历史**单轮**约束、摘要模型
+ * 自行归纳的约束与缺 provenance/validation 的旧行都不得延续（需求 §3）。
  * 摘要不可用时返回空：这是已文档化的降级，不猜。
  */
 export function deriveSessionConstraints(
@@ -65,7 +67,7 @@ export function deriveSessionConstraints(
   const result: SessionConstraints = { answerRequirements: [] };
   if (!summary) return result;
   for (const constraint of summary.state.constraints) {
-    if (constraint.scope !== 'conversation' || constraint.status !== 'active') continue;
+    if (!isValidatedExplicitConversationConstraint(constraint)) continue;
     if (constraint.type === 'source') {
       const mode = SOURCE_MODES.find(m => m === constraint.value);
       // 摘要里的来源约束是模型写的自由文本，只认写成合法 mode 的；

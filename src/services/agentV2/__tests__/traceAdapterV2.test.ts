@@ -13,10 +13,9 @@ const sinkSpies = vi.hoisted(() => ({
   sinkResearchTranscript: vi.fn(async () => {}),
   sinkResearchToolGate: vi.fn(async () => {}),
   sinkAnswerGateIO: vi.fn(async () => {}),
-  sinkAnswerReviewIO: vi.fn(async () => {}),
   sinkAnswerRepairIO: vi.fn(async () => {}),
   sinkAnswerFinalize: vi.fn(async () => {}),
-  sinkResearchPromptBudget: vi.fn(async () => {}),
+  sinkSufficiencyGateIO: vi.fn(async () => {}),
   sinkSummaryMaintenance: vi.fn(async () => {}),
 }));
 
@@ -30,15 +29,13 @@ import {
   traceV2AnswerFinalize,
   traceV2AnswerGate,
   traceV2AnswerRepair,
-  traceV2AnswerReview,
-  traceV2ResearchPromptBudget,
+  traceV2SufficiencyGate,
   traceV2SummaryMaintenance,
   traceV2ToolGate,
   traceV2Transcript,
 } from '../traceAdapter';
 import type { AgentRuntimeEvent, TranscriptEntry } from '../protocol';
 import type { AnswerGateOutcome } from '../answer/answerGate';
-import type { SemanticReviewResult } from '../protocol';
 
 function resetSpies(): void {
   Object.values(sinkSpies).forEach(fn => fn.mockClear());
@@ -116,28 +113,28 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
     });
   });
 
-  describe('traceV2ResearchPromptBudget（C1-c）', () => {
-    const info = {
-      totalTokens: 1200,
-      systemTokens: 400,
-      contractTokens: 100,
-      transcriptTokens: 700,
-      messageCount: 9,
-    };
+  describe('traceV2SufficiencyGate', () => {
+    it('console 摘要包含 verdict/action，sink 原样接收结构化结果', () => {
+      const info = {
+        operationId: 'sufficiency_gate:research:task-1:rev_a:hash_a',
+        evidenceRevisionId: 'rev_a',
+        verdict: 'insufficient' as const,
+        decisionReason: '缺少机制证据。',
+        dimensions: [
+          { id: 'pattern', status: 'supported' as const, supportingAliases: ['src_1'], analysis: '已覆盖。' },
+          { id: 'mechanism', status: 'missing' as const, supportingAliases: [], analysis: '未覆盖。' },
+        ],
+        nextQueries: [{
+          gapId: 'mechanism', query: 'physiological mechanism', queryLanguage: 'en', rationale: '补查。',
+        }],
+        action: 'auto_search' as const,
+      };
 
-    it('guard 关闭时不打印 console', () => {
-      window.__chatTrace = false;
-      traceV2ResearchPromptBudget('sess-1', 3, info);
-      expect(logSpy).not.toHaveBeenCalled();
-      expect(sinkSpies.sinkResearchPromptBudget).toHaveBeenCalledWith('sess-1', 3, info);
-    });
+      traceV2SufficiencyGate('research:task-1', info);
 
-    it('console 含三分区摘要，sink payload 形状原样透传', () => {
-      traceV2ResearchPromptBudget('sess-1', 3, info);
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('第3轮'));
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('system=400'));
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('transcript=700'));
-      expect(sinkSpies.sinkResearchPromptBudget).toHaveBeenCalledWith('sess-1', 3, info);
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('insufficient → auto_search'));
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('supported=1 / missing=1'));
+      expect(sinkSpies.sinkSufficiencyGateIO).toHaveBeenCalledWith('research:task-1', info);
     });
   });
 
@@ -183,9 +180,9 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
       expect(logSpy).not.toHaveBeenCalled();
     });
 
-    it('low_risk：console 含引用数，sink payload 全量转发', () => {
+    it('pass：console 含引用数，sink payload 全量转发', () => {
       const outcome: AnswerGateOutcome = {
-        verdict: 'low_risk',
+        verdict: 'pass',
         promotion: { ok: true, citations: [{ alias: 'src_1', candidateRef: 'cand-1', evidenceId: 'ev-1' }], issues: [] },
       };
       traceV2AnswerGate('sess-1', outcome);
@@ -200,35 +197,6 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
       };
       traceV2AnswerGate('sess-1', outcome);
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('机械问题 1 个'));
-    });
-  });
-
-  describe('traceV2AnswerReview', () => {
-    it('guard 关闭时不打印 console', () => {
-      window.__chatTrace = false;
-      const result: SemanticReviewResult = { schemaVersion: 1, checks: [] };
-      traceV2AnswerReview('sess-1', result);
-      expect(logSpy).not.toHaveBeenCalled();
-    });
-
-    it('含违规项：console 列出违规码，sink payload 全量转发', () => {
-      const result: SemanticReviewResult = {
-        schemaVersion: 1,
-        checks: [
-          { code: 'citation_mismatch', severity: 'material', analysis: '无支撑' },
-        ],
-      };
-      traceV2AnswerReview('sess-1', result);
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('违规 1 项'));
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('citation_mismatch'));
-      expect(sinkSpies.sinkAnswerReviewIO).toHaveBeenCalledWith('sess-1', result);
-    });
-
-    it('degraded:true：console 提示审查器降级，不列违规码', () => {
-      const result: SemanticReviewResult = { schemaVersion: 1, checks: [], degraded: true };
-      traceV2AnswerReview('sess-1', result);
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('降级'));
-      expect(sinkSpies.sinkAnswerReviewIO).toHaveBeenCalledWith('sess-1', result);
     });
   });
 
@@ -327,7 +295,7 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
         { ...base, type: 'research_turn_started', turnIndex: 1 },
         { ...base, type: 'research_tool_started', tool: 'search_books', summary: 'q' },
         { ...base, type: 'research_tool_finished', tool: 'search_books', status: 'ok', summary: 'q' },
-        { ...base, type: 'research_forced_closure' },
+        { ...base, type: 'research_forced_closure', reason: 'max_turns', turnIndex: 3 },
         { ...base, type: 'research_answer_pending', coverage: 'complete' },
         { ...base, type: 'research_turn_violation', violation: 'unknown_tool', dropped: 1 },
       ];
@@ -337,8 +305,24 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('search_books 开始'));
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('search_books ok'));
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('强制收口'));
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('reason=max_turns'));
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('coverage=complete'));
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('丢弃 1 个调用'));
+    });
+
+    it('Trace v2 相位事件有 console 翻译（结构化字段，不含模型文本）', () => {
+      const sink = new AgentV2TraceEventSink();
+      sink.emit({
+        ...base,
+        type: 'research_agent_phase_started',
+        traceSchemaVersion: 2,
+        phase: 'assessing',
+        acquisitionIndex: 2,
+        evidenceRevisionId: 'rev_a',
+      });
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('[研究相位] assessing'));
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('取证#2'));
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('revision=rev_a'));
     });
   });
 });

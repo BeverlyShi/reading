@@ -4,7 +4,6 @@ import {
   assertPendingDecision,
   assertProbeDecision,
   assertResearcherLoopOutcome,
-  assertSemanticReviewResult,
   type AgentBlocked,
   type AgentTerminalKind,
   type PendingDecision,
@@ -13,7 +12,6 @@ import {
 import { operationId } from './operation';
 import type { AgentRepository } from './services';
 import { assertAnswerGateOutcome } from './answer/answerGate';
-import { blockingChecksV2 } from './answer/issueSeverity';
 
 export type RecoverableWorkflowState =
   | 'probing'
@@ -37,8 +35,8 @@ export type RecoverableWorkflowState =
   // summarizeEvidence actor，及仅服务它们的 ResearchPhaseResult 协议与校验。
   // BEV-376：v2 终端作答闸门链路——research operation result 落的是 ResearcherLoopOutcome
   // 形状（services.researcherLoop 恒装配）才会恢复到这几个状态。
+  // P0-1：语义 Review 一环（原 'reviewing_answer'）已删除，恢复计划不再产出该字面量。
   | 'validating_answer'
-  | 'reviewing_answer'
   | 'repairing_answer'
   | 'finalizing_answer'
   | 'summarizing_evidence_v2'
@@ -56,8 +54,6 @@ export interface WorkflowRecoveryPlan {
   sourceOperationId?: string;
   outputRef?: string;
   blocked?: AgentBlocked;
-  /** BEV-376：v2 链路——见 workflowActorShared.ts WorkflowActorInput 同名字段注释 */
-  reviewBlockingCodes?: string[];
 }
 
 const KNOWN_BLOCKED_REASON_CODES: ReadonlyArray<AgentBlocked['reasonCode']> = [
@@ -186,11 +182,11 @@ async function recoverAfterResearch(
 //
 // 断点顺序照 workflowMachine.ts 的实际路由镜像：
 // research(answer_submitted) → answer_gate(repairCount) →
-//   [needs_review/(low_risk 但强制 targeted)] → answer_review(repairCount) →
-//   [blocking 且未修过] → answer_repair(probeAttempt) → 回到 answer_gate(1) →
+//   [mechanical_fail 且未修完] → answer_repair(repairCount) → 回到 answer_gate(repairCount+1) →
 //   … → finalize(probeAttempt) / fallback(probeAttempt) → completing。
-// 每一步都先查该 operation 是否已完成，未完成就直接把 state 定在对应的进行中状态，
-// 不重复调用模型（回放只读 operations 表，不触达 execute()）。
+// P0-1：语义 Review 一环已删除，gate verdict='pass' 直接进 finalize，不再有中间的
+// targeted re-review 分支。每一步都先查该 operation 是否已完成，未完成就直接把 state
+// 定在对应的进行中状态，不重复调用模型（回放只读 operations 表，不触达 execute()）。
 
 async function recoverAfterResearchV2(
   repository: AgentRepository,
@@ -214,7 +210,7 @@ async function recoverAfterResearchV2(
       },
     };
   }
-  return recoverAnswerV2(repository, taskId, probeAttempt, 0, undefined);
+  return recoverAnswerV2(repository, taskId, probeAttempt, 0);
 }
 
 async function recoverAnswerV2(
@@ -222,12 +218,11 @@ async function recoverAnswerV2(
   taskId: string,
   probeAttempt: number,
   repairCount: number,
-  reviewBlockingCodes: string[] | undefined,
 ): Promise<WorkflowRecoveryPlan> {
   const gateId = operationId(taskId, 'answer_gate', repairCount);
   const gate = await completedResult(repository, gateId);
   if (gate === undefined) {
-    return { state: 'validating_answer', probeAttempt, repairCount, reviewBlockingCodes };
+    return { state: 'validating_answer', probeAttempt, repairCount };
   }
   assertAnswerGateOutcome(gate);
 
@@ -243,45 +238,11 @@ async function recoverAnswerV2(
     return recoverFallbackV2(repository, taskId, probeAttempt, repairCount);
   }
   if (gate.verdict === 'mechanical_fail') {
-    return recoverRepairV2(repository, taskId, probeAttempt, repairCount, reviewBlockingCodes);
+    return recoverRepairV2(repository, taskId, probeAttempt, repairCount);
   }
-  // low_risk / needs_review：修复后（repairCount ≥ 1）若此前存在语义 blocking，
-  // 强制 targeted re-review，Risk Gate 的代码信号不作数（同 workflowMachine.ts validating_answer 的路由）
-  const forceTargetedReview = repairCount >= 1 && !!reviewBlockingCodes && reviewBlockingCodes.length > 0;
-  if (!forceTargetedReview && gate.verdict === 'low_risk') {
-    return recoverFinalV2(repository, taskId, probeAttempt, repairCount);
-  }
-  return recoverReviewV2(repository, taskId, probeAttempt, repairCount, reviewBlockingCodes);
-}
-
-async function recoverReviewV2(
-  repository: AgentRepository,
-  taskId: string,
-  probeAttempt: number,
-  repairCount: number,
-  reviewBlockingCodes: string[] | undefined,
-): Promise<WorkflowRecoveryPlan> {
-  const reviewId = operationId(taskId, 'answer_review', repairCount);
-  const review = await completedResult(repository, reviewId);
-  if (review === undefined) {
-    return { state: 'reviewing_answer', probeAttempt, repairCount, reviewBlockingCodes };
-  }
-  assertSemanticReviewResult(review);
-  // BEV-368 R4：审查两次尝试后仍不可用时落库的是 degraded 标记结果，重放时同状态机
-  // reviewing_answer.onDone 一样直接走 fallback，不走 blocking/repair 判定。
-  if (review.degraded === true) {
-    return recoverFallbackV2(repository, taskId, probeAttempt, repairCount);
-  }
-  const blocking = blockingChecksV2(review.checks);
-  if (blocking.length === 0) {
-    return recoverFinalV2(repository, taskId, probeAttempt, repairCount);
-  }
-  // BEV-360：repair 总额度 1→2（与 workflowMachine.ts reviewing_answer 守卫同步）
-  if (repairCount < 2) {
-    return recoverRepairV2(repository, taskId, probeAttempt, repairCount, blocking.map(check => check.code));
-  }
-  // blocking 撑过全部 repair 额度（含 targeted re-review 仍不过）→ 草稿抢救/证据摘要兜底
-  return recoverFallbackV2(repository, taskId, probeAttempt, repairCount);
+  // pass：机械层全过，语义 Review 一环已删除，直接进 finalize（同 workflowMachine.ts
+  // validating_answer 的路由）。
+  return recoverFinalV2(repository, taskId, probeAttempt, repairCount);
 }
 
 async function recoverRepairV2(
@@ -289,7 +250,6 @@ async function recoverRepairV2(
   taskId: string,
   probeAttempt: number,
   repairCount: number,
-  reviewBlockingCodes: string[] | undefined,
 ): Promise<WorkflowRecoveryPlan> {
   // BEV-360：repair operation 按 repairCount 分 key（第 N 次修复落 'answer_repair':N，
   // 与 answerActorsV2.ts repairAnswer 的写入口径一致；probeAttempt=0 的常规任务上首次
@@ -297,10 +257,10 @@ async function recoverRepairV2(
   const repairId = operationId(taskId, 'answer_repair', repairCount);
   const repaired = await completedResult(repository, repairId);
   if (repaired === undefined) {
-    return { state: 'repairing_answer', probeAttempt, repairCount, reviewBlockingCodes };
+    return { state: 'repairing_answer', probeAttempt, repairCount };
   }
   assertAnswerRepairOutput(repaired);
-  return recoverAnswerV2(repository, taskId, probeAttempt, repairCount + 1, reviewBlockingCodes);
+  return recoverAnswerV2(repository, taskId, probeAttempt, repairCount + 1);
 }
 
 async function recoverFinalV2(

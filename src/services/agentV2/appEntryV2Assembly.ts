@@ -18,12 +18,11 @@ import { registryStore, transcriptStore } from './persistence';
 import { resolveResources } from './research/resourceResolver';
 import { searchBooks } from './research/tools/searchBooks';
 import { searchWeb } from './research/tools/searchWeb';
-import { createResearcherCallService } from './research/researcherCall';
+import { createSufficiencyGateService } from './research/sufficiencyGate';
 import { createLoopGuard, DEFAULT_LOOP_LIMITS } from './research/loopGuard';
 import { createResearcherLoopService, type ResearcherLoopService } from './research/loopDriver';
 import type { ResearcherLoopRegistryDeps } from './research/loopTypes';
 import type { ToolExecutorDeps } from './research/toolExecutor';
-import { createReviewServiceV2 } from './answer/reviewServiceV2';
 import { createRepairServiceV2 } from './answer/repairServiceV2';
 import { createComposeServiceV2 } from './answer/composeServiceV2';
 import type { AgentEventSink, AgentRepository, AnswerServiceV2 } from './services';
@@ -53,6 +52,8 @@ function productionRegistry(): ResearcherLoopRegistryDeps {
     candidateByAlias: registryStore.candidateByAlias,
     completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
     citableCandidatesForSession: registryStore.citableCandidatesForSession,
+    // 阶段 2：Evidence Revision 的批次切分事实，见 research/evidenceRevision.ts。
+    candidateAcquisitionTurns: registryStore.candidateAcquisitionTurns,
     // P0-3：Evidence Assessment supportingAliases 合法性校验 + all_required_supported 落库。
     knownAliasOrdinals: registryStore.knownAliasOrdinals,
     markSemanticSufficientClosure: registryStore.markSemanticSufficientClosure,
@@ -87,23 +88,26 @@ export function createProductionResearcherLoop(
       loadTranscript: transcriptStore.loadTranscript,
     },
     toolExecutor,
-    call: createResearcherCallService(),
+    // 阶段 6（§五-阶段6 第 1 项）：旧 Researcher 模型服务已删除，研究环全程零 Researcher 调用。
+    // Evidence Decision Policy 是研究状态机的正式环节，生产装配恒注入。
+    // P2-3：Action Resolver 已删除——判不出安全动作时改为原地再问 Gate 一次
+    // （research/loopDriver.ts repairAssessment），不再有第二个可选模型环节。
+    sufficiencyGate: createSufficiencyGateService(),
     eventSink: input.eventSink,
     guard: createLoopGuard(DEFAULT_LOOP_LIMITS, {
       newCandidateCountsByTurn: registryStore.newCandidateCountsByTurn,
+      loadTranscript: transcriptStore.loadTranscript,
       citableCandidatesForSession: registryStore.citableCandidatesForSession,
     }),
     now: input.now ?? (() => new Date().toISOString()),
   });
 }
 
-/** review/repair/compose 各自走 answer/ 下同名文件的默认 chatComplete 实现 */
+/** repair/compose 各自走 answer/ 下同名文件的默认 chatComplete 实现（P0-1：review 已删除） */
 export function createProductionAnswerV2(): AnswerServiceV2 {
-  const reviewer = createReviewServiceV2();
   const repairer = createRepairServiceV2();
   const composer = createComposeServiceV2();
   return {
-    review: (params, signal) => reviewer.review(params, signal),
     repair: (params, signal) => repairer.repair(params, signal),
     compose: (params, signal) => composer.compose(params, signal),
   };

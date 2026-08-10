@@ -139,6 +139,15 @@ export class InMemoryAgentRepository implements AgentRepository {
     return ids.map(id => all.get(id)).filter((t): t is ConversationTurn => t !== undefined);
   }
 
+  async loadTurnsByIdsForConversation(
+    conversationId: string,
+    ids: string[],
+  ): Promise<ConversationTurn[]> {
+    const turns = this.turnsByConversation.get(conversationId) ?? [];
+    const byId = new Map(turns.map(turn => [turn.messageId, turn]));
+    return ids.map(id => byId.get(id)).filter((turn): turn is ConversationTurn => turn !== undefined);
+  }
+
   // BEV-380：书籍正文语言，测试注入
   private readonly languageByBook = new Map<string, 'zh' | 'en'>();
 

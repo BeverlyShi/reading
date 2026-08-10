@@ -6,6 +6,8 @@
  *   - 直读分流：短书（已索引字数 < 阈值）不调用 invoke('search_similar_chunks')，
  *     直接返回全书 paragraph_chunks；长书正常走向量 + BM25 混合召回。
  *   - 降级：search_chunks_fts 失败时降级为纯向量结果，不抛错。
+ *   - fetchNeighborChunks（RAG 可引用邻接扩展 P0）：章内前后块 / 同结构组兄弟块的选取口径，
+ *     以及邻接行必须带回 CFI（否则晋升出来的候选全是 non-citable）。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -25,7 +27,12 @@ vi.mock('../embeddingService', () => ({
 
 vi.mock('../rerankService', () => ({ rerankDocuments: vi.fn().mockResolvedValue([]) }));
 
-import { rrfMerge, searchSimilarChunks, searchAcrossBooks } from '../semanticSearchService';
+import {
+  fetchNeighborChunks,
+  rrfMerge,
+  searchAcrossBooks,
+  searchSimilarChunks,
+} from '../semanticSearchService';
 
 function paragraphRow(id: string, bookId: string, seq = 0) {
   return {
@@ -347,5 +354,128 @@ describe('searchAcrossBooks · 跨书 fusedRank 排序与容错', () => {
 
     expect(hits.map(h => h.chunk.id)).toEqual(['vA']);
     warn.mockRestore();
+  });
+});
+
+describe('fetchNeighborChunks · 结构邻接扩展（RAG 可引用邻接扩展 P0）', () => {
+  beforeEach(() => {
+    selectMock.mockReset();
+  });
+
+  /** 章内 chunk 行（含 CFI——邻接候选的引用资格全靠它） */
+  function neighborRow(id: string, seq: number, overrides: Record<string, unknown> = {}) {
+    return {
+      id, book_id: 'b1', chapter_chunk_id: 'cc1', text: `text-${id}`, char_count: 100,
+      cfi_start: `epubcfi(/6/4!/${id}s)`, cfi_end: `epubcfi(/6/4!/${id}e)`, seq,
+      context_text: null, chapter_title: '第一章', chapter_href: 'text/ch01.xhtml', language: 'zh',
+      ...overrides,
+    };
+  }
+
+  /**
+   * 锚点自身行查询（WHERE id IN）/ 邻接 id 查询（WHERE chapter_chunk_id）/ 批量取回
+   * （FROM paragraph_chunks p）三类 SQL 按文本特征分流。
+   */
+  function routeSelect(opts: {
+    anchors: Array<{ id: string; chapter_chunk_id: string; seq: number; struct_group_id: string | null }>;
+    neighborIds: (sql: string, params: unknown[]) => Array<{ id: string }>;
+    rows: Record<string, ReturnType<typeof neighborRow>>;
+  }) {
+    return async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('FROM paragraph_chunks p')) {
+        return (params as string[]).map(id => opts.rows[id]).filter(Boolean);
+      }
+      if (sql.includes('WHERE id IN')) return opts.anchors;
+      return opts.neighborIds(sql, params);
+    };
+  }
+
+  it('空输入不发 SQL，直接返回空 Map', async () => {
+    const byAnchor = await fetchNeighborChunks([]);
+    expect(byAnchor.size).toBe(0);
+    expect(selectMock).not.toHaveBeenCalled();
+  });
+
+  it('章内中间块：返回前一块与后一块（seq 升序），并带回 CFI/章节标题', async () => {
+    selectMock.mockImplementation(routeSelect({
+      anchors: [{ id: 'p2', chapter_chunk_id: 'cc1', seq: 2, struct_group_id: null }],
+      neighborIds: (sql, params) => {
+        expect(sql).toContain('seq IN');
+        expect(params).toEqual(['cc1', 1, 3]);
+        return [{ id: 'p1' }, { id: 'p3' }];
+      },
+      rows: { p1: neighborRow('p1', 1), p3: neighborRow('p3', 3) },
+    }));
+
+    const byAnchor = await fetchNeighborChunks(['p2']);
+    const hits = byAnchor.get('p2') ?? [];
+    expect(hits.map(h => h.chunk.id)).toEqual(['p1', 'p3']);
+    expect(hits[0].chunk.cfiStart).toBe('epubcfi(/6/4!/p1s)');
+    expect(hits[0].chunk.cfiEnd).toBe('epubcfi(/6/4!/p1e)');
+    expect(hits[0].chapterTitle).toBe('第一章');
+    expect(hits[0].chapterHref).toBe('text/ch01.xhtml');
+    expect(hits[0].score).toBe(0);
+  });
+
+  it('章首块：前一块不存在时只返回后一块；章末块只返回前一块', async () => {
+    selectMock.mockImplementation(routeSelect({
+      anchors: [{ id: 'p0', chapter_chunk_id: 'cc1', seq: 0, struct_group_id: null }],
+      neighborIds: () => [{ id: 'p1' }], // seq -1 在库里不存在
+      rows: { p1: neighborRow('p1', 1) },
+    }));
+    expect((await fetchNeighborChunks(['p0'])).get('p0')?.map(h => h.chunk.id)).toEqual(['p1']);
+
+    selectMock.mockImplementation(routeSelect({
+      anchors: [{ id: 'p9', chapter_chunk_id: 'cc1', seq: 9, struct_group_id: null }],
+      neighborIds: () => [{ id: 'p8' }],
+      rows: { p8: neighborRow('p8', 8) },
+    }));
+    expect((await fetchNeighborChunks(['p9'])).get('p9')?.map(h => h.chunk.id)).toEqual(['p8']);
+  });
+
+  it('带 struct_group_id：取同章同组兄弟块（排除自身、最多 4 块），不混其他组', async () => {
+    selectMock.mockImplementation(routeSelect({
+      anchors: [{ id: 'g2', chapter_chunk_id: 'cc1', seq: 2, struct_group_id: 'cc1_g0' }],
+      neighborIds: (sql, params) => {
+        expect(sql).toContain('struct_group_id = $2');
+        expect(sql).toContain('id != $3');
+        expect(params).toEqual(['cc1', 'cc1_g0', 'g2', 4]);
+        return [{ id: 'g1' }, { id: 'g3' }];
+      },
+      rows: { g1: neighborRow('g1', 1), g3: neighborRow('g3', 3) },
+    }));
+
+    const hits = (await fetchNeighborChunks(['g2'])).get('g2') ?? [];
+    expect(hits.map(h => h.chunk.id)).toEqual(['g1', 'g3']);
+  });
+
+  it('不跨 chapter_chunk_id：邻接查询恒以锚点自己的 chapter_chunk_id 为条件', async () => {
+    const seenParams: unknown[][] = [];
+    selectMock.mockImplementation(routeSelect({
+      anchors: [
+        { id: 'a1', chapter_chunk_id: 'ccA', seq: 5, struct_group_id: null },
+        { id: 'b1', chapter_chunk_id: 'ccB', seq: 1, struct_group_id: null },
+      ],
+      neighborIds: (_sql, params) => {
+        seenParams.push(params);
+        return [];
+      },
+      rows: {},
+    }));
+
+    await fetchNeighborChunks(['a1', 'b1']);
+    expect(seenParams).toEqual([['ccA', 4, 6], ['ccB', 0, 2]]);
+  });
+
+  it('邻接 id 一个都没查到时不发批量取回查询，返回空 Map', async () => {
+    selectMock.mockImplementation(routeSelect({
+      anchors: [{ id: 'p2', chapter_chunk_id: 'cc1', seq: 2, struct_group_id: null }],
+      neighborIds: () => [],
+      rows: {},
+    }));
+
+    const byAnchor = await fetchNeighborChunks(['p2']);
+    expect(byAnchor.size).toBe(0);
+    expect(selectMock.mock.calls.every(([sql]) => !String(sql).includes('FROM paragraph_chunks p'))).toBe(true);
   });
 });

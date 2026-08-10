@@ -1,8 +1,10 @@
 /**
- * answer/__tests__/answerGate.test.ts — Code Answer Gate + Risk Gate（BEV-376）
+ * answer/__tests__/answerGate.test.ts — Code Answer Gate（BEV-376；P0-1 裁剪：语义 Review
+ * 一环与 Risk Gate 已删除，verdict 收敛为三分 pass/mechanical_fail/fallback，另有
+ * no_evidence_blocked 短路）
  *
  * 纯代码单测：registry 依赖用内存 Map 桩替身（AnswerGateRegistryDeps 本身就是一份
- * 窄接口，不需要真实 SQLite 就能覆盖机械校验 + Risk Gate 的全部分支）。
+ * 窄接口，不需要真实 SQLite 就能覆盖机械校验的全部分支）。
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -11,7 +13,6 @@ import {
   type AnswerGateRegistryDeps,
 } from '../answerGate';
 import { normalizeCitationMarkers, parseCitationMarkers } from '../citations';
-import { ANSWER_GATE_LOW_RISK_MAX_ANSWER_LENGTH } from '../limits';
 import {
   AGENT_V2_SCHEMA_VERSION,
   type CitationQuote,
@@ -183,7 +184,6 @@ function baseInput(
   const merged: AnswerGateInput = {
     session: makeSession(),
     submission: { coverage: 'complete', answerDraft: '这是回答 [[cite:src_1]]。' },
-    stats: { turnCount: 1, rejectedCallCount: 0, submissionOrigin: 'researcher' },
     repairCount: 0,
     ...overrides,
   };
@@ -220,51 +220,29 @@ describe('answerGate — 机械层', () => {
     }
   });
 
-  it('partial 无 limitations → mechanical_fail: missing_limitations', async () => {
+  it('P0-1：partial 无 limitations 不再机械否决，机械层全过 → pass', async () => {
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'partial', answerDraft: '回答 [[cite:src_1]]。' },
     }), deps);
-    expect(outcome.verdict).toBe('mechanical_fail');
-    if (outcome.verdict === 'mechanical_fail') {
-      expect(outcome.issues.some(i => i.code === 'missing_limitations')).toBe(true);
-    }
+    expect(outcome.verdict).toBe('pass');
   });
 
-  it('complete 带 limitations → mechanical_fail: unexpected_limitations', async () => {
+  it('P0-1：complete 带 limitations 不再机械否决，机械层全过 → pass', async () => {
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1]]。', limitations: ['不该有'] },
     }), deps);
-    expect(outcome.verdict).toBe('mechanical_fail');
-    if (outcome.verdict === 'mechanical_fail') {
-      expect(outcome.issues.some(i => i.code === 'unexpected_limitations')).toBe(true);
-    }
+    expect(outcome.verdict).toBe('pass');
   });
 
-  it('证据边界收口修复：complete + submissionOrigin=system_fallback + 无 limitations → 机械校验通过（不再机械否决）', async () => {
+  it('证据边界收口修复：complete + submissionOrigin=system_fallback 场景（旧字段已随 Risk Gate 删除）+ 无 limitations → 机械校验通过', async () => {
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1]]。' },
-      stats: { turnCount: 1, rejectedCallCount: 0, submissionOrigin: 'system_fallback' },
     }), deps);
-    // 机械层不再因 submissionOrigin=system_fallback 否决 complete；Risk Gate 的
-    // noRejectedNoForced 仍会因 system_fallback 判假，故落 needs_review 而非 low_risk，
-    // 但两者都不是 mechanical_fail。
-    expect(outcome.verdict).not.toBe('mechanical_fail');
-    expect(['low_risk', 'needs_review']).toContain(outcome.verdict);
-  });
-
-  it('P0-4b：complete + submissionOrigin=researcher（预算耗尽收口但由模型正常提交）→ 不机械否决', async () => {
-    // budget_closure（Guard 已判定预算耗尽）不等于必须 partial——只要最后是 researcher
-    // 正常提交，complete 走既有证据校验（本用例证据齐全），不再一律否决。
-    const deps = makeDeps([bookCandidate(1)]);
-    const outcome = await runAnswerGate(baseInput({
-      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1]]。' },
-      stats: { turnCount: 5, rejectedCallCount: 0, submissionOrigin: 'researcher' },
-    }), deps);
-    expect(outcome.verdict).not.toBe('mechanical_fail');
-    expect(['low_risk', 'needs_review']).toContain(outcome.verdict);
+    // 机械层不再因提交来源否决 complete；Gate 三分收敛后机械层全过统一判 pass。
+    expect(outcome.verdict).toBe('pass');
   });
 
   it('session 非 answer_pending → mechanical_fail: invalid_session_state，且绝不写入 Evidence', async () => {
@@ -280,116 +258,79 @@ describe('answerGate — 机械层', () => {
     expect(insertCallCount()).toBe(0);
   });
 
-  it('其他结构性失败（partial 无 limitations）同样短路，不触发 Evidence 晋升', async () => {
-    const { deps, insertCallCount } = makeDepsWithInsertSpy([bookCandidate(1)]);
-    const outcome = await runAnswerGate(baseInput({
-      submission: { coverage: 'partial', answerDraft: '回答 [[cite:src_1]]。' },
-    }), deps);
-    expect(outcome.verdict).toBe('mechanical_fail');
-    if (outcome.verdict === 'mechanical_fail') {
-      expect(outcome.issues.some(i => i.code === 'missing_limitations')).toBe(true);
-    }
-    expect(insertCallCount()).toBe(0);
-  });
-
-  it('未知别名 → mechanical_fail: unknown_alias（引用合法性校验，不晋升证据）', async () => {
+  it('P0-4：纯 unknown_alias（不在四类可修复码内）→ fallback，不进 LLM Repair', async () => {
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_9]]。' },
     }), deps);
-    expect(outcome.verdict).toBe('mechanical_fail');
-    if (outcome.verdict === 'mechanical_fail') {
-      expect(outcome.issues.some(i => i.code === 'unknown_alias')).toBe(true);
+    // unknown_alias 不在 LLM_REPAIRABLE_ISSUE_CODES 里——repair 在 allowlist 约束下本就
+    // 没有对应材料可换，即使 repairCount 尚未耗尽也直接判 fallback，不烧一次修复额度。
+    expect(outcome.verdict).toBe('fallback');
+    if (outcome.verdict === 'fallback') {
+      expect(outcome.reason).toContain('repair_not_applicable');
     }
-  });
-
-  it('BEV-377 P1-3：missing_limitations + 未知别名同时存在 → 一次 mechanical_fail 合并两类 code，且不写 Evidence（dryRun）', async () => {
-    const { deps, insertCallCount } = makeDepsWithInsertSpy([bookCandidate(1)]);
-    const outcome = await runAnswerGate(baseInput({
-      submission: { coverage: 'partial', answerDraft: '回答 [[cite:src_9]]。' },
-    }), deps);
-    expect(outcome.verdict).toBe('mechanical_fail');
-    if (outcome.verdict === 'mechanical_fail') {
-      expect(outcome.issues.some(i => i.code === 'missing_limitations')).toBe(true);
-      expect(outcome.issues.some(i => i.code === 'unknown_alias')).toBe(true);
-    }
-    // dryRun：引用校验跑了但没有真实写库
-    expect(insertCallCount()).toBe(0);
-  });
-
-  it('BEV-377 P1-3：missing_limitations + 合法引用零条 → 合并出 no_citations，且不写 Evidence（dryRun）', async () => {
-    const { deps, insertCallCount } = makeDepsWithInsertSpy([bookCandidate(1)]);
-    const outcome = await runAnswerGate(baseInput({
-      submission: { coverage: 'partial', answerDraft: '回答，没有引用。' },
-    }), deps);
-    expect(outcome.verdict).toBe('mechanical_fail');
-    if (outcome.verdict === 'mechanical_fail') {
-      expect(outcome.issues.some(i => i.code === 'missing_limitations')).toBe(true);
-      expect(outcome.issues.some(i => i.code === 'no_citations')).toBe(true);
-    }
-    expect(insertCallCount()).toBe(0);
   });
 });
 
-describe('answerGate — 最少引用 + low_risk 快速通道', () => {
-  it('1 条合法引用、单一书籍来源、complete、≤2 轮 → low_risk', async () => {
+describe('answerGate — 最少引用 + 机械层全过', () => {
+  it('1 条合法引用、单一书籍来源、complete → pass', async () => {
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput(), deps);
-    expect(outcome.verdict).toBe('low_risk');
-    if (outcome.verdict === 'low_risk') {
+    expect(outcome.verdict).toBe('pass');
+    if (outcome.verdict === 'pass') {
       expect(outcome.promotion.citations).toHaveLength(1);
     }
   });
 
-  it('BEV-380：1 条合法引用、单一网页来源、complete、≤2 轮 → low_risk（web 摘要逐字落库+机械校验兜底后不再一票否决）', async () => {
+  it('BEV-380：1 条合法引用、单一网页来源、complete → pass（web 摘要逐字落库+机械校验兜底后不再一票否决）', async () => {
     const candidates = [webCandidate(1)];
     const deps = makeDeps(candidates);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '这是回答 [[cite:src_1]]。' },
     }, candidates), deps);
-    expect(outcome.verdict).toBe('low_risk');
-    if (outcome.verdict === 'low_risk') {
+    expect(outcome.verdict).toBe('pass');
+    if (outcome.verdict === 'pass') {
       expect(outcome.promotion.citations).toHaveLength(1);
     }
+  });
+
+  it('P0-1：混合来源（书+网）不再触发语义复核，机械层全过 → pass', async () => {
+    const candidates = [bookCandidate(1), webCandidate(2)];
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1,src_2]]。' },
+    }, candidates), deps);
+    expect(outcome.verdict).toBe('pass');
+  });
+
+  it('P0-1：引用数超过 3 条不再触发语义复核，机械层全过 → pass', async () => {
+    const candidates = [1, 2, 3, 4].map(n => bookCandidate(n));
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1,src_2,src_3,src_4]]。' },
+    }, candidates), deps);
+    expect(outcome.verdict).toBe('pass');
   });
 });
 
 describe('answerGate — web_required 约束', () => {
-  it('web_required 且无 web 引用 → mechanical_fail: web_required_missing', async () => {
+  it('P0-4：web_required 且无 web 引用（web_required_missing 不在四类可修复码内）→ fallback', async () => {
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
       session: makeSession({ sourceConstraint: { mode: 'web_required' } }),
     }), deps);
-    expect(outcome.verdict).toBe('mechanical_fail');
-    if (outcome.verdict === 'mechanical_fail') {
-      expect(outcome.issues.some(i => i.code === 'web_required_missing')).toBe(true);
-    }
+    // web_required_missing 不在 LLM_REPAIRABLE_ISSUE_CODES 里——研究没检索到网页来源，
+    // repair 在 allowlist 约束下变不出网页引用，直接判 fallback。
+    expect(outcome.verdict).toBe('fallback');
   });
 
-  it('BEV-380：web_required 且有单一 web 引用、其余条件满足 → low_risk（单一来源类型即可，不再要求必须是 book）', async () => {
+  it('BEV-380：web_required 且有单一 web 引用、其余条件满足 → pass', async () => {
     const candidates = [webCandidate(1)];
     const deps = makeDeps(candidates);
     const outcome = await runAnswerGate(baseInput({
       session: makeSession({ sourceConstraint: { mode: 'web_required' } }),
     }, candidates), deps);
-    expect(outcome.verdict).toBe('low_risk');
-  });
-
-  it('BEV-377 P1-3 残留：结构性 issue + 缺网页引用 → 同一次 mechanical_fail 同时含两类 code', async () => {
-    // sourceTypesOf 改读候选真值后，web_required 检查不再依赖"本轮真实晋升过 Evidence"，
-    // dryRun 下同样成立——repair 一次就能看到「limitations 缺失」和「缺网页引用」两个问题，
-    // 不必先修完一个、下一轮才暴露另一个（那时 repairCount 往往已耗尽）。
-    const { deps, insertCallCount } = makeDepsWithInsertSpy([bookCandidate(1)]);
-    const outcome = await runAnswerGate(baseInput({
-      session: makeSession({ sourceConstraint: { mode: 'web_required' } }),
-      submission: { coverage: 'partial', answerDraft: '回答 [[cite:src_1]]。' },
-    }), deps);
-    expect(outcome.verdict).toBe('mechanical_fail');
-    if (outcome.verdict === 'mechanical_fail') {
-      expect(outcome.issues.some(i => i.code === 'missing_limitations')).toBe(true);
-      expect(outcome.issues.some(i => i.code === 'web_required_missing')).toBe(true);
-    }
-    expect(insertCallCount()).toBe(0);
+    expect(outcome.verdict).toBe('pass');
   });
 });
 
@@ -411,73 +352,20 @@ describe('answerGate — forceDryRun', () => {
     expect(wet.insertCallCount()).toBe(1);
   });
 
-  it('forceDryRun 下 needs_review 判定不变，同样零写库', async () => {
+  it('forceDryRun 下 pass 判定不变，同样零写库', async () => {
     const candidates = [bookCandidate(1)];
     const { deps, insertCallCount } = makeDepsWithEvidenceSpy(candidates);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'partial', answerDraft: '回答 [[cite:src_1]]。', limitations: ['缺材料'] },
     }, candidates), deps, { forceDryRun: true });
-    expect(outcome.verdict).toBe('needs_review');
+    expect(outcome.verdict).toBe('pass');
     expect(insertCallCount()).toBe(0);
   });
 });
 
-describe('answerGate — Risk Gate 触发条件', () => {
-  it('BEV-380：混合来源（书+网）→ needs_review（来源类型不单一，仍走复核）', async () => {
-    const candidates = [bookCandidate(1), webCandidate(2)];
-    const deps = makeDeps(candidates);
-    const outcome = await runAnswerGate(baseInput({
-      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1,src_2]]。' },
-    }, candidates), deps);
-    expect(outcome.verdict).toBe('needs_review');
-  });
-
-  it('partial coverage → needs_review', async () => {
-    const deps = makeDeps([bookCandidate(1)]);
-    const outcome = await runAnswerGate(baseInput({
-      submission: { coverage: 'partial', answerDraft: '回答 [[cite:src_1]]。', limitations: ['缺材料'] },
-    }), deps);
-    expect(outcome.verdict).toBe('needs_review');
-  });
-
-  it('引用数超过 3 → needs_review', async () => {
-    const candidates = [1, 2, 3, 4].map(n => bookCandidate(n));
-    const deps = makeDeps(candidates);
-    const outcome = await runAnswerGate(baseInput({
-      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1,src_2,src_3,src_4]]。' },
-    }, candidates), deps);
-    expect(outcome.verdict).toBe('needs_review');
-  });
-
-  it('正文过长 → needs_review', async () => {
-    const deps = makeDeps([bookCandidate(1)]);
-    const longDraft = `${'长'.repeat(ANSWER_GATE_LOW_RISK_MAX_ANSWER_LENGTH + 1)} [[cite:src_1]]`;
-    const outcome = await runAnswerGate(baseInput({
-      submission: { coverage: 'complete', answerDraft: longDraft },
-    }), deps);
-    expect(outcome.verdict).toBe('needs_review');
-  });
-
-  it('rejectedCallCount > 0 → needs_review', async () => {
-    const deps = makeDeps([bookCandidate(1)]);
-    const outcome = await runAnswerGate(baseInput({
-      stats: { turnCount: 1, rejectedCallCount: 1, submissionOrigin: 'researcher' },
-    }), deps);
-    expect(outcome.verdict).toBe('needs_review');
-  });
-
-  it('turnCount > 2 → needs_review', async () => {
-    const deps = makeDeps([bookCandidate(1)]);
-    const outcome = await runAnswerGate(baseInput({
-      stats: { turnCount: 3, rejectedCallCount: 0, submissionOrigin: 'researcher' },
-    }), deps);
-    expect(outcome.verdict).toBe('needs_review');
-  });
-});
-
-// BEV-360：repair 总额度 1→2，特殊出口在 repairCount ≥ 2 时才触发
-describe('answerGate — repairCount ≥ 2 的特殊出口', () => {
-  it('修满两次仍机械失败，但会话已有可摘 Evidence → fallback', async () => {
+// P0-4：repair 总额度 2→1（MAX_ANSWER_REPAIRS），特殊出口在 repairCount ≥ 1 时才触发
+describe('answerGate — repairCount ≥ 1 的特殊出口', () => {
+  it('修满一次仍机械失败，但会话已有可摘 Evidence → fallback', async () => {
     const deps = makeDeps([bookCandidate(1), bookCandidate(2)]);
     // 先用一次合法提交把 candidate 1 的 Evidence 晋升好（模拟"此前已有证据"）
     await runAnswerGate(baseInput({
@@ -486,16 +374,16 @@ describe('answerGate — repairCount ≥ 2 的特殊出口', () => {
 
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '没有引用了。' },
-      repairCount: 2,
+      repairCount: 1,
     }), deps);
     expect(outcome.verdict).toBe('fallback');
   });
 
-  it('修满两次仍机械失败，且完全没有 Evidence、也没有 citable 候选 → no_evidence_blocked', async () => {
+  it('修满一次仍机械失败，且完全没有 Evidence、也没有 citable 候选 → no_evidence_blocked', async () => {
     const deps = makeDeps([]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '没有引用。' },
-      repairCount: 2,
+      repairCount: 1,
     }), deps);
     expect(outcome.verdict).toBe('no_evidence_blocked');
   });
@@ -504,21 +392,299 @@ describe('answerGate — repairCount ≥ 2 的特殊出口', () => {
     const deps = makeDeps([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
       submission: { coverage: 'complete', answerDraft: '没有合法引用。' },
-      repairCount: 2,
+      repairCount: 1,
     }), deps);
     expect(outcome.verdict).toBe('fallback');
   });
 
-  it('code review 修复 3：partial 缺 limitations（structuralIssues 非空）叠加 repairCount=2 → dryRun 路径不写 Evidence', async () => {
+  it('未知别名叠加 repairCount=1 → fallback（citable 候选仍在），且不写 Evidence', async () => {
     const { deps, insertCallCount, lookupCallCount } = makeDepsWithEvidenceSpy([bookCandidate(1)]);
     const outcome = await runAnswerGate(baseInput({
-      submission: { coverage: 'partial', answerDraft: '回答 [[cite:src_1]]。' },
-      repairCount: 2,
+      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_9]]。' },
+      repairCount: 1,
     }), deps);
-    // 会话里已有 citable 候选（bookCandidate(1)），故走 fallback 而非 no_evidence_blocked
-    expect(['fallback', 'no_evidence_blocked']).toContain(outcome.verdict);
+    expect(outcome.verdict).toBe('fallback');
     expect(insertCallCount()).toBe(0);
     expect(lookupCallCount()).toBe(0);
+  });
+});
+
+describe('answerGate — P0-4 四类码准入（LLM_REPAIRABLE_ISSUE_CODES）', () => {
+  it('含 quote_unverified 的混合形状（四类码 + 其他码并存）→ 仍 mechanical_fail，issues 携带全部', async () => {
+    const candidates = [bookCandidate(1), bookCandidate(2)];
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate({
+      session: makeSession(),
+      submission: {
+        coverage: 'complete',
+        // 正文引用 src_1（引文太短，quote_too_short，不在四类码内）与 src_2（引文验真失败，
+        // quote_unverified，在四类码内）——unknown_alias 等别名类问题码会在校验更早的阶段
+        // 短路，无法与逐字验真类问题码同框，故用「同为验真阶段产出」的两个码构造混合形状。
+        answerDraft: '这是回答 [[cite:src_1,src_2]]。',
+        citationQuotes: [
+          { alias: 'src_1', quote: '太短' },
+          { alias: 'src_2', quote: '这段引文与候选原文完全不匹配，纯属编造用于验真失败测试' },
+        ],
+      },
+      repairCount: 0,
+    }, deps);
+
+    expect(outcome.verdict).toBe('mechanical_fail');
+    if (outcome.verdict !== 'mechanical_fail') return;
+    expect(outcome.issues.some(i => i.code === 'quote_too_short')).toBe(true);
+    expect(outcome.issues.some(i => i.code === 'quote_unverified')).toBe(true);
+  });
+
+  it('repairCount 已达额度上限时，即使 issues 含可修复码也不再 mechanical_fail', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '没有引用。' },
+      repairCount: 1,
+    }), deps);
+    // no_citations 在四类可修复码内，但额度（MAX_ANSWER_REPAIRS=1）已耗尽，仍判 fallback。
+    expect(outcome.verdict).toBe('fallback');
+    if (outcome.verdict === 'fallback') {
+      expect(outcome.reason).not.toContain('repair_not_applicable');
+    }
+  });
+});
+
+describe('answerGate — P0-3 Gate 内代码自动修正（零 LLM）', () => {
+  it('正文只引用 src_1，citationQuotes 多给了 src_2 → 过滤后 pass，晋升只剩 src_1', async () => {
+    const candidates = [bookCandidate(1), bookCandidate(2)];
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate({
+      session: makeSession(),
+      submission: {
+        coverage: 'complete',
+        answerDraft: '这是回答 [[cite:src_1]]。',
+        citationQuotes: [
+          { alias: 'src_1', quote: candidates[0].snippet },
+          { alias: 'src_2', quote: candidates[1].snippet },
+        ],
+      },
+      repairCount: 0,
+    }, deps);
+
+    expect(outcome.verdict).toBe('pass');
+    if (outcome.verdict !== 'pass') return;
+    expect(outcome.promotion.citations).toHaveLength(1);
+    expect(outcome.promotion.citations[0].alias).toBe('src_1');
+    expect(outcome.autoFixes).toEqual(['quote_orphan_filtered']);
+    expect(outcome.fixedSubmission?.citationQuotes).toEqual([
+      { alias: 'src_1', quote: candidates[0].snippet },
+    ]);
+  });
+
+  it('正文零引用但 citationQuotes 非空 → 过滤后仍是 no_citations，不被本层吞掉', async () => {
+    const candidates = [bookCandidate(1)];
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate({
+      session: makeSession(),
+      submission: {
+        coverage: 'complete',
+        answerDraft: '这是回答，没有引用。',
+        citationQuotes: [{ alias: 'src_1', quote: candidates[0].snippet }],
+      },
+      repairCount: 0,
+    }, deps);
+
+    expect(outcome.verdict).toBe('mechanical_fail');
+    if (outcome.verdict !== 'mechanical_fail') return;
+    expect(outcome.issues.some(i => i.code === 'no_citations')).toBe(true);
+    expect(outcome.issues.some(i => i.code === 'quote_orphan')).toBe(false);
+  });
+
+  it('quote_orphan 与其他 quote 问题码混在一起 → 不自动修正，仍整体 mechanical_fail（P0-4：另一码须在四类可修复码内才落 mechanical_fail，否则会被准入门槛转 fallback）', async () => {
+    const candidates = [bookCandidate(1), bookCandidate(2)];
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate({
+      session: makeSession(),
+      submission: {
+        coverage: 'complete',
+        // 正文只引用 src_1，但没给它的引文依据（quote_missing），src_2 的引文是多余的（quote_orphan）
+        answerDraft: '这是回答 [[cite:src_1]]。',
+        citationQuotes: [
+          { alias: 'src_2', quote: candidates[1].snippet },
+        ],
+      },
+      repairCount: 0,
+    }, deps);
+
+    expect(outcome.verdict).toBe('mechanical_fail');
+    if (outcome.verdict !== 'mechanical_fail') return;
+    expect(outcome.issues.some(i => i.code === 'quote_missing')).toBe(true);
+  });
+
+  it('complete 且 limitations 非空 → 归一化为 partial，Gate 通过，不触发修复', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '回答 [[cite:src_1]]。', limitations: ['不该有'] },
+    }), deps);
+
+    expect(outcome.verdict).toBe('pass');
+    if (outcome.verdict !== 'pass') return;
+    expect(outcome.fixedSubmission?.coverage).toBe('partial');
+    expect(outcome.fixedSubmission?.limitations).toEqual(['不该有']);
+    expect(outcome.autoFixes).toEqual(['coverage_downgraded_to_partial']);
+  });
+
+  it('过滤/归一化叠加发生时仍能正确通过：complete+limitations 且 citationQuotes 带多余条目', async () => {
+    const candidates = [bookCandidate(1), bookCandidate(2)];
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate({
+      session: makeSession(),
+      submission: {
+        coverage: 'complete',
+        answerDraft: '这是回答 [[cite:src_1]]。',
+        limitations: ['有个缺口'],
+        citationQuotes: [
+          { alias: 'src_1', quote: candidates[0].snippet },
+          { alias: 'src_2', quote: candidates[1].snippet },
+        ],
+      },
+      repairCount: 0,
+    }, deps);
+
+    expect(outcome.verdict).toBe('pass');
+    if (outcome.verdict !== 'pass') return;
+    expect(outcome.autoFixes).toEqual(
+      expect.arrayContaining(['coverage_downgraded_to_partial', 'quote_orphan_filtered']),
+    );
+    expect(outcome.fixedSubmission?.coverage).toBe('partial');
+    expect(outcome.fixedSubmission?.citationQuotes).toEqual([
+      { alias: 'src_1', quote: candidates[0].snippet },
+    ]);
+  });
+
+  it('未发生任何自动修正时不带 fixedSubmission/autoFixes', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput(), deps);
+    expect(outcome.verdict).toBe('pass');
+    if (outcome.verdict !== 'pass') return;
+    expect(outcome.fixedSubmission).toBeUndefined();
+    expect(outcome.autoFixes).toBeUndefined();
+  });
+
+  it('过滤/归一化后其余机械校验（逐字验真、web_required）仍正常执行', async () => {
+    const candidates = [webCandidate(1), bookCandidate(2)];
+    const deps = makeDeps(candidates);
+    // 正文只引用网页别名 src_1，citationQuotes 多给了未被引用的 src_2（orphan）；
+    // web_required 约束仍需靠过滤后真实晋升出的 citations 判断，不能被短路掉。
+    const outcome = await runAnswerGate({
+      session: makeSession({ sourceConstraint: { mode: 'web_required' } }),
+      submission: {
+        coverage: 'complete',
+        answerDraft: '这是回答 [[cite:src_1]]。',
+        citationQuotes: [
+          { alias: 'src_1', quote: candidates[0].snippet },
+          { alias: 'src_2', quote: candidates[1].snippet },
+        ],
+      },
+      repairCount: 0,
+    }, deps);
+    expect(outcome.verdict).toBe('pass');
+  });
+});
+
+describe('answerGate — P0-5 代码级降级发布（第三层，先于证据罗列 fallback）', () => {
+  it('两条引用，一条验真失败（额度耗尽）→ 删句降级 + partial + limitation，其余引用照常 pass', async () => {
+    const candidates = [bookCandidate(1), bookCandidate(2)];
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate({
+      session: makeSession(),
+      submission: {
+        coverage: 'complete',
+        answerDraft: '第一句可信 [[cite:src_1]]。第二句引文核对不了 [[cite:src_2]]。',
+        citationQuotes: [
+          { alias: 'src_1', quote: candidates[0].snippet },
+          { alias: 'src_2', quote: '这段引文与候选原文完全不匹配，纯属编造用于验真失败测试' },
+        ],
+      },
+      repairCount: 1, // 额度（MAX_ANSWER_REPAIRS=1）已耗尽，再次机械失败直接走第三层
+    }, deps);
+
+    expect(outcome.verdict).toBe('pass');
+    if (outcome.verdict !== 'pass') return;
+    expect(outcome.autoFixes).toContain('degraded_publish');
+    expect(outcome.fixedSubmission?.coverage).toBe('partial');
+    expect(outcome.fixedSubmission?.answerDraft).toContain('第一句可信');
+    expect(outcome.fixedSubmission?.answerDraft).not.toContain('第二句引文核对不了');
+    expect(outcome.fixedSubmission?.limitations).toEqual(
+      expect.arrayContaining(['部分论断因引文无法逐字核对已被移除']),
+    );
+    expect(outcome.promotion.citations).toHaveLength(1);
+    expect(outcome.promotion.citations[0].alias).toBe('src_1');
+  });
+
+  it('唯一一条引用验真失败（额度耗尽）→ 删句后一条引用都不剩，回落证据罗列 fallback', async () => {
+    const candidates = [bookCandidate(1)];
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate({
+      session: makeSession(),
+      submission: {
+        coverage: 'complete',
+        answerDraft: '唯一一句结论 [[cite:src_1]]。',
+        citationQuotes: [{ alias: 'src_1', quote: '这段引文与候选原文完全不匹配，纯属编造用于验真失败测试' }],
+      },
+      repairCount: 1,
+    }, deps);
+
+    expect(outcome.verdict).toBe('fallback');
+    if (outcome.verdict !== 'fallback') return;
+    expect(outcome.reason).toContain('degrade_no_citation_left');
+  });
+
+  it('repair_not_applicable 入口（unknown_alias）也能删句降级发布，而不是直接证据罗列', async () => {
+    const candidates = [bookCandidate(1)];
+    const deps = makeDeps(candidates);
+    const outcome = await runAnswerGate({
+      session: makeSession(),
+      submission: {
+        coverage: 'complete',
+        answerDraft: '这句引用了不存在的别名 [[cite:src_9]]。这句引用真实存在的材料 [[cite:src_1]]。',
+        citationQuotes: [
+          { alias: 'src_9', quote: '编造的引文，指向不存在的别名，且需要足够长度以越过最小长度闸' },
+          { alias: 'src_1', quote: candidates[0].snippet },
+        ],
+      },
+      repairCount: 0, // 额度未耗尽，但 unknown_alias 不在四类可修复码内，走 repair_not_applicable
+    }, deps);
+
+    expect(outcome.verdict).toBe('pass');
+    if (outcome.verdict !== 'pass') return;
+    expect(outcome.autoFixes).toContain('degraded_publish');
+    expect(outcome.promotion.citations.map(c => c.alias)).toEqual(['src_1']);
+  });
+
+  it('no_citations（正文零引用）没有可删的句子 → 直接 fallback，不进入降级层', async () => {
+    const deps = makeDeps([bookCandidate(1)]);
+    const outcome = await runAnswerGate(baseInput({
+      submission: { coverage: 'complete', answerDraft: '这是回答，没有引用。' },
+      repairCount: 1,
+    }), deps);
+    expect(outcome.verdict).toBe('fallback');
+    if (outcome.verdict !== 'fallback') return;
+    expect(outcome.reason).not.toContain('degrade_');
+  });
+
+  it('降级稿重新晋升真实写库（非 dryRun），保证 pass 判定与落库结果一致', async () => {
+    const candidates = [bookCandidate(1), bookCandidate(2)];
+    const { deps, insertCallCount } = makeDepsWithInsertSpy(candidates);
+    const outcome = await runAnswerGate({
+      session: makeSession(),
+      submission: {
+        coverage: 'complete',
+        answerDraft: '可信的一句 [[cite:src_1]]。验真失败的一句 [[cite:src_2]]。',
+        citationQuotes: [
+          { alias: 'src_1', quote: candidates[0].snippet },
+          { alias: 'src_2', quote: '这段引文与候选原文完全不匹配，纯属编造用于验真失败测试' },
+        ],
+      },
+      repairCount: 1,
+    }, deps);
+    expect(outcome.verdict).toBe('pass');
+    expect(insertCallCount()).toBe(1);
   });
 });
 
@@ -533,9 +699,8 @@ describe('BEV-368 端到端事故 fixture：单括号 [cite:src_1] 两处，归�
     );
 
     const outcome = await runAnswerGate(baseInput({ submission: { coverage: 'complete', answerDraft: normalizedDraft } }), deps);
-    expect(outcome.verdict).not.toBe('mechanical_fail');
-    expect(['low_risk', 'needs_review']).toContain(outcome.verdict);
-    if (outcome.verdict === 'low_risk' || outcome.verdict === 'needs_review') {
+    expect(outcome.verdict).toBe('pass');
+    if (outcome.verdict === 'pass') {
       expect(outcome.promotion.citations).toHaveLength(1);
       expect(outcome.promotion.citations[0].alias).toBe('src_1');
     }
