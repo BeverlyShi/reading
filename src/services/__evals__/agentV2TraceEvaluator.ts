@@ -51,6 +51,11 @@ export interface ResearchTerminalEvaluation extends TraceEvaluationIdentity {
 }
 
 export interface FinalAnswerEvaluation extends TraceEvaluationIdentity {
+  /**
+   * P0-1：'salvage'（草稿抢救终局）已随语义 Review 链一并删除，新链路不再产生——同
+   * traceAdapter.ts AnswerFinalizeTraceInfo.destination 的处置，字面量保留在类型里只为
+   * 历史 trace（P0-1 之前落库）回放时仍能被正确归类，不当成 unknown 摊薄统计。
+   */
   destination:
     | 'finalize'
     | 'salvage'
@@ -60,6 +65,14 @@ export interface FinalAnswerEvaluation extends TraceEvaluationIdentity {
     | EvaluationUnknown;
   coverage: 'complete' | 'partial' | EvaluationUnknown;
   answerVerdict: 'pass' | 'partial' | 'fail' | EvaluationUnknown;
+  /**
+   * P0-1：语义 Review 一环（answerActorsV2.ts reviewAnswer 及其 answer_review_io trace）
+   * 已整体删除，运行时不再产生该记录。以下六个 review 系字段（连同 reviewSummary 的解析
+   * 逻辑）保留，只为历史 trace（P0-1 之前落库）回放时仍能算出真实值——**新 trace 恒为
+   * 'unknown'**（reviewSummary 找不到 answer_review_io 记录自然返回 null），不代表新链路
+   * 里"审查通过/无问题"，只是这道关口已经不存在。没有面板/报表消费这几个字段（仅本文件
+   * 自产自消 + 自身单测），故不必再新增消费方兼容负担。
+   */
   reviewAttemptCount: number | EvaluationUnknown;
   reviewIssueCount: number | EvaluationUnknown;
   blockingReviewIssueCount: number | EvaluationUnknown;
@@ -67,11 +80,27 @@ export interface FinalAnswerEvaluation extends TraceEvaluationIdentity {
   reviewIssueCategories: Record<string, number> | EvaluationUnknown;
   reviewDegraded: boolean | EvaluationUnknown;
   repairAttemptCount: number | EvaluationUnknown;
-  repairOutcome: 'succeeded' | 'failed' | 'not_run' | EvaluationUnknown;
+  /**
+   * P0-1 新增 'degraded'：destination='finalize' 且发生过 repair，但最终是 Gate 第三层
+   * 代码级降级发布（autoFixes 含 'degraded_publish'，见 answer/answerGate.ts 头注释三层
+   * 收口顺序）兜住的——不是 LLM 定向修复本身把答案改对了，与真正 'succeeded' 区分开。
+   */
+  repairOutcome: 'succeeded' | 'failed' | 'degraded' | 'not_run' | EvaluationUnknown;
+  /** P0-1：收窄为仅 Gate 口径（answer_gate_io 的 issues + promotion.issues），不再混入已删除的语义 Review 分类。 */
   citationIssueCount: number | EvaluationUnknown;
+  /** 数据源（语义 Review checks 分类）已随 Review 链删除，同 review 系字段：新 trace 恒为 unknown，仅供历史 trace 回放。 */
   fabricationIssueCount: number | EvaluationUnknown;
   unsupportedSynthesisIssueCount: number | EvaluationUnknown;
   absenceHandlingIssueCount: number | EvaluationUnknown;
+  /**
+   * P0-1 新增：Gate 内代码自动修正（AnswerGateAutoFix，见 answer/answerGate.ts）各类型在
+   * verdict='pass' 记录里出现的次数——quote_orphan_filtered / coverage_downgraded_to_partial /
+   * partial_limitations_backfilled / degraded_publish。供"引文为真但不支持论断"离线抽检
+   * 前的基础观测：哪类自动修正在高频发生。没有 answer_gate_io 记录时为 unknown。
+   */
+  autoFixCounts: Record<string, number> | EvaluationUnknown;
+  /** P0-1 新增：= autoFixCounts['degraded_publish'] ?? 0，单列一份方便直接读，不必每次都从 map 里取键。 */
+  degradedPublishCount: number | EvaluationUnknown;
 }
 
 export interface AgentV2TraceEvaluation {
@@ -89,6 +118,9 @@ const FINAL_DESTINATIONS = new Set([
   'fallback',
   'no_evidence_blocked',
 ]);
+// P0-1：citationIssueCount 现在只读 Gate 口径（MechanicalIssueCode / CitationValidationIssue），
+// 'citation_mismatch' 是已删除的语义 Review 专属码，Gate 从不产出——留在集合里不影响判定
+// （gate.codes 里永远不会出现它），只是不必单独摘掉。
 const CITATION_ISSUE_CODES = new Set([
   'citation_mismatch',
   'no_citations',
@@ -318,17 +350,38 @@ function issueCodes(value: unknown): string[] {
   return value.map(item => text(object(item)?.code)).filter((code): code is string => Boolean(code));
 }
 
-function gateIssueCodes(records: TraceRecord[]): { known: boolean; codes: string[] } {
-  const outcomes = records
+function gateOutcomes(records: TraceRecord[]): JsonRecord[] {
+  return records
     .filter(record => record.kind === 'answer_gate_io')
     .map(record => object(record.answerGateOutcome))
     .filter((outcome): outcome is JsonRecord => outcome !== null);
+}
+
+function gateIssueCodes(outcomes: JsonRecord[]): { known: boolean; codes: string[] } {
   const codes: string[] = [];
   for (const outcome of outcomes) {
     codes.push(...issueCodes(outcome.issues));
     codes.push(...issueCodes(object(outcome.promotion)?.issues));
   }
   return { known: outcomes.length > 0, codes };
+}
+
+/**
+ * P0-1：Gate 内代码自动修正（AnswerGateAutoFix）出现次数——autoFixes 只挂在 verdict='pass'
+ * 分支（见 answer/answerGate.ts），mechanical_fail/fallback/no_evidence_blocked 记录没有这个
+ * 字段，天然被跳过。counts 为空对象仍是"已知"（真的没发生过自动修正），与没有 answer_gate_io
+ * 记录时的 unknown 区分开。
+ */
+function gateAutoFixSummary(outcomes: JsonRecord[]): { known: boolean; counts: Record<string, number> } {
+  const counts: Record<string, number> = {};
+  for (const outcome of outcomes) {
+    if (outcome.verdict !== 'pass' || !Array.isArray(outcome.autoFixes)) continue;
+    for (const fix of outcome.autoFixes) {
+      const code = text(fix);
+      if (code) counts[code] = (counts[code] ?? 0) + 1;
+    }
+  }
+  return { known: outcomes.length > 0, counts };
 }
 
 function reviewSummary(records: TraceRecord[]) {
@@ -386,7 +439,9 @@ export function evaluateFinalAnswer(
   const rawCoverage = text(finalizeInfo?.coverage);
   const coverage = rawCoverage === 'complete' || rawCoverage === 'partial' ? rawCoverage : UNKNOWN;
   const review = reviewSummary(records);
-  const gate = gateIssueCodes(records);
+  const outcomes = gateOutcomes(records);
+  const gate = gateIssueCodes(outcomes);
+  const autoFix = gateAutoFixSummary(outcomes);
   const repairRecords = records.filter(record =>
     record.kind === 'answer_repair_io' && object(record.answerRepairInfo));
   const repairAttemptCount = hasAnswerActivity ? repairRecords.length : UNKNOWN;
@@ -394,8 +449,9 @@ export function evaluateFinalAnswer(
   let repairOutcome: FinalAnswerEvaluation['repairOutcome'] = UNKNOWN;
   if (repairAttemptCount !== UNKNOWN) {
     if (repairAttemptCount === 0) repairOutcome = 'not_run';
-    else if (destination === 'finalize') repairOutcome = 'succeeded';
-    else if (
+    else if (destination === 'finalize') {
+      repairOutcome = (autoFix.counts.degraded_publish ?? 0) > 0 ? 'degraded' : 'succeeded';
+    } else if (
       destination === 'fallback'
       || destination === 'salvage'
       || destination === 'no_evidence_blocked'
@@ -413,9 +469,11 @@ export function evaluateFinalAnswer(
   else if (destination === 'no_evidence_blocked' || destination === 'failed') answerVerdict = 'fail';
 
   const categories = review?.categories;
-  const citationIssueCount = review && gate.known
-    ? countCategory(categories!, 'citation_mismatch')
-      + gate.codes.filter(code => CITATION_ISSUE_CODES.has(code)).length
+  // P0-1：只读 Gate 口径（answer_gate_io 的 issues + promotion.issues），不再要求 review
+  // 存在——语义 Review 链已删除，新 trace 永远没有 answer_review_io，若仍要求 review 非空
+  // 才计算，citationIssueCount 会对全部新 trace 永久 unknown（回归），故与 review 解耦。
+  const citationIssueCount = gate.known
+    ? gate.codes.filter(code => CITATION_ISSUE_CODES.has(code)).length
     : UNKNOWN;
 
   return {
@@ -437,6 +495,8 @@ export function evaluateFinalAnswer(
       ? countCategory(categories, 'unsupported_synthesis')
       : UNKNOWN,
     absenceHandlingIssueCount: categories ? countCategory(categories, 'absence_handling') : UNKNOWN,
+    autoFixCounts: autoFix.known ? autoFix.counts : UNKNOWN,
+    degradedPublishCount: autoFix.known ? (autoFix.counts.degraded_publish ?? 0) : UNKNOWN,
   };
 }
 

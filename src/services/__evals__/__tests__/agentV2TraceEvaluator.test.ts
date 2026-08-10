@@ -72,12 +72,16 @@ function reviewed(checks: unknown[]): TraceRecord {
   });
 }
 
-function gate(issues: Array<{ code: string }> = []): TraceRecord {
+function gate(issues: Array<{ code: string }> = [], autoFixes?: string[]): TraceRecord {
   return trace('answer_gate_io', {
     phase: 'answer',
     answerGateOutcome: issues.length > 0
       ? { verdict: 'mechanical_fail', issues }
-      : { verdict: 'pass', promotion: { ok: true, citations: [], issues: [] } },
+      : {
+        verdict: 'pass',
+        promotion: { ok: true, citations: [], issues: [] },
+        ...(autoFixes ? { autoFixes } : {}),
+      },
   });
 }
 
@@ -218,6 +222,116 @@ describe('agentV2TraceEvaluator — FinalAnswerEvaluation', () => {
       repairAttemptCount: 1,
       repairOutcome: 'failed',
       fabricationIssueCount: 1,
+    });
+  });
+});
+
+describe('agentV2TraceEvaluator — P0-1 语义 Review 链删除后的新口径', () => {
+  it('新链路 finalize：没有 answer_review_io 记录时 review 系字段恒 unknown，citationIssueCount 只读 Gate', () => {
+    const result = evaluateFinalAnswer([
+      gate([], ['quote_orphan_filtered']),
+      finalized('finalize', 'complete'),
+    ]);
+    expect(result).toMatchObject({
+      destination: 'finalize',
+      answerVerdict: 'pass',
+      reviewAttemptCount: 'unknown',
+      reviewIssueCount: 'unknown',
+      blockingReviewIssueCount: 'unknown',
+      advisoryReviewIssueCount: 'unknown',
+      reviewIssueCategories: 'unknown',
+      reviewDegraded: 'unknown',
+      fabricationIssueCount: 'unknown',
+      unsupportedSynthesisIssueCount: 'unknown',
+      absenceHandlingIssueCount: 'unknown',
+      citationIssueCount: 0,
+      autoFixCounts: { quote_orphan_filtered: 1 },
+      degradedPublishCount: 0,
+    });
+  });
+
+  it('mechanical_fail 的 Gate issue 直接计入 citationIssueCount，不再依赖 review 是否存在', () => {
+    const result = evaluateFinalAnswer([
+      gate([{ code: 'quote_unverified' }, { code: 'no_citations' }]),
+      trace('answer_repair_io', {
+        answerRepairInfo: { trigger: 'gate_mechanical_fail', repairCount: 0, issueCount: 2 },
+      }),
+      gate([], ['degraded_publish']),
+      finalized('finalize', 'partial'),
+    ]);
+    expect(result).toMatchObject({
+      destination: 'finalize',
+      repairAttemptCount: 1,
+      repairOutcome: 'degraded',
+      citationIssueCount: 2, // quote_unverified、no_citations 均在 CITATION_ISSUE_CODES 内
+      autoFixCounts: { degraded_publish: 1 },
+      degradedPublishCount: 1,
+    });
+  });
+
+  it('repair 成功修好（未走代码降级）：destination=finalize 且无 degraded_publish 时判 succeeded', () => {
+    const result = evaluateFinalAnswer([
+      gate([{ code: 'quote_missing' }]),
+      trace('answer_repair_io', {
+        answerRepairInfo: { trigger: 'gate_mechanical_fail', repairCount: 0, issueCount: 1 },
+      }),
+      gate(),
+      finalized('finalize', 'complete'),
+    ]);
+    expect(result).toMatchObject({
+      repairAttemptCount: 1,
+      repairOutcome: 'succeeded',
+      degradedPublishCount: 0,
+    });
+  });
+
+  it('destination=fallback，reason 前缀 degrade_no_citation_left：repairOutcome 仍判 failed（降级也没救回来）', () => {
+    const result = evaluateFinalAnswer([
+      gate([{ code: 'quote_unverified' }]),
+      trace('answer_repair_io', {
+        answerRepairInfo: { trigger: 'gate_mechanical_fail', repairCount: 0, issueCount: 1 },
+      }),
+      finalized('fallback', 'partial'),
+    ]);
+    expect(result).toMatchObject({
+      destination: 'fallback',
+      repairAttemptCount: 1,
+      repairOutcome: 'failed',
+    });
+  });
+
+  it('没有 answer_gate_io 记录：citationIssueCount / autoFixCounts / degradedPublishCount 均 unknown（不当 0 计）', () => {
+    const result = evaluateFinalAnswer([
+      trace('answer_repair_io', {
+        answerRepairInfo: { trigger: 'gate_mechanical_fail', repairCount: 0, issueCount: 1 },
+      }),
+      finalized('no_evidence_blocked'),
+    ]);
+    expect(result).toMatchObject({
+      citationIssueCount: 'unknown',
+      autoFixCounts: 'unknown',
+      degradedPublishCount: 'unknown',
+    });
+  });
+
+  it('旧 trace 回放（含 answer_review_io / salvage）：优雅按历史口径计算，不因新字段崩溃', () => {
+    const result = evaluateFinalAnswer([
+      gate([{ code: 'citation_mismatch' }]),
+      reviewed([{ code: 'citation_mismatch', severity: 'material', analysis: '引用错配' }]),
+      trace('answer_repair_io', {
+        answerRepairInfo: { trigger: 'review_blocking', repairCount: 0, issueCount: 1 },
+      }),
+      finalized('salvage', 'partial'),
+    ]);
+    expect(result).toMatchObject({
+      destination: 'salvage',
+      reviewAttemptCount: 1,
+      reviewIssueCategories: { citation_mismatch: 1 },
+      // P0-1：citationIssueCount 现在只读 Gate 口径——citation_mismatch 是历史专属 review 码，
+      // Gate 从不产出，故 Gate issues 里那条 citation_mismatch（历史脏数据形状）仍会被计入。
+      citationIssueCount: 1,
+      repairAttemptCount: 1,
+      repairOutcome: 'failed',
     });
   });
 });
