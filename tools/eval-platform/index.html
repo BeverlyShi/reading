@@ -1140,8 +1140,11 @@ function eventDetailHtml(ev) {
       return `<div class="io-block"><div class="io-label">语义审查</div>${longTextHtml(JSON.stringify(ev.answerReviewResult, null, 1))}</div>`;
     case 'answer_repair_io':
       return `<div class="io-block"><div class="io-label">修复决策</div>${longTextHtml(JSON.stringify(ev.answerRepairInfo, null, 1))}</div>`;
-    case 'answer_finalize':
-      return `<div class="io-block"><div class="io-label">终局归宿</div>${longTextHtml(JSON.stringify(ev.answerFinalizeInfo, null, 1))}</div>`;
+    case 'answer_finalize': {
+      const info = (ev.answerFinalizeInfo && typeof ev.answerFinalizeInfo === 'object') ? ev.answerFinalizeInfo : {};
+      const { answerBody, ...rest } = info;
+      return `<div class="io-block"><div class="io-label">终局归宿</div>${longTextHtml(JSON.stringify(rest, null, 1))}${answerBody ? `<div class="io-label" style="margin-top:6px">交付正文</div>${longTextHtml(answerBody)}` : ''}</div>`;
+    }
     case 'research_transcript':
       return transcriptEntryHtml(ev.transcriptEntry);
     case 'research_tool_gate':
@@ -1193,13 +1196,42 @@ function sectionBlockHtml(section, evs) {
   return `<div class="section-block"><div class="section-head">${SECTION_LABEL[section]}（${evs.length}）</div><div class="section-body">${body}</div></div>`;
 }
 
+/**
+ * 该题实际交付给用户的最终答案正文。
+ * 新数据：answer_finalize 事件带 answerBody（渲染后的实际交付物——修复输出非法时上游已
+ * 降级回原稿，finalize 时点落的就是真交付的那份），直接读它。
+ * 旧数据（无 answerBody）回退：按交付优先级 repaired > composed > 研究环草稿，取作答链
+ * 各 label 下最后一次 llm_output 正文近似（修复/成文的模型原始输出，非渲染终稿，仅供参考）。
+ */
+function extractFinalAnswer(events) {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const ev = events[i];
+    if (ev.kind === 'answer_finalize' && ev.answerFinalizeInfo?.answerBody) {
+      return { text: ev.answerFinalizeInfo.answerBody, source: `answer_finalize · ${ev.answerFinalizeInfo.destination || ''}` };
+    }
+  }
+  for (const label of ['作答定向修复', '净室终稿撰写', '直接作答']) {
+    for (let i = events.length - 1; i >= 0; i -= 1) {
+      const ev = events[i];
+      if (ev.kind === 'llm_output' && ev.label === label && ev.llmOutputContent) {
+        return { text: ev.llmOutputContent, source: `llm_output 推导（${label}，旧数据近似）` };
+      }
+    }
+  }
+  return null;
+}
+
 function renderSectionsView(events) {
   const bySection = {};
   events.forEach(ev => { if (ev._section) (bySection[ev._section] ||= []).push(ev); });
   const turnStart = events.find(e => e.kind === 'turn_start');
   const intro = turnStart ? bannerHtml('info', `提问：${turnStart.userMsg || ''}`) : '';
+  const fin = extractFinalAnswer(events);
+  const finalBlock = fin
+    ? `<div class="section-block"><div class="section-head">最终答案（${esc(fin.source)}）</div><div class="section-body">${longTextHtml(fin.text)}</div></div>`
+    : '';
   const blocks = SECTION_ORDER.filter(s => bySection[s]?.length).map(s => sectionBlockHtml(s, bySection[s])).join('');
-  return intro + (blocks || '<div class="empty">无可归组事件</div>');
+  return intro + finalBlock + (blocks || '<div class="empty">无可归组事件</div>');
 }
 
 /**

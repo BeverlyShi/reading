@@ -262,6 +262,18 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
       expect(sinkSpies.sinkAnswerFinalize).toHaveBeenCalledWith('sess-1', info);
     });
 
+    it('answerBody 全文进 sink payload，但不刷进 console', () => {
+      const info = {
+        destination: 'finalize' as const,
+        coverage: 'complete' as const,
+        answerBody: '最终交付正文全文 [C1]\n\n第二段。',
+      };
+      traceV2AnswerFinalize('sess-1', info);
+      expect(sinkSpies.sinkAnswerFinalize).toHaveBeenCalledWith('sess-1', info);
+      const calls = logSpy.mock.calls.map((c: unknown[]) => c[0] as string);
+      expect(calls.some((line: string) => line.includes('最终交付正文全文'))).toBe(false);
+    });
+
     it('no_evidence_blocked 无 coverage 字段时不打印 coverage 段', () => {
       traceV2AnswerFinalize('sess-1', { destination: 'no_evidence_blocked' });
       const calls = logSpy.mock.calls.map((c: unknown[]) => c[0] as string);
