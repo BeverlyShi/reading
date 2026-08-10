@@ -5,11 +5,11 @@
  * checkpoint 绑定 `{evidenceRevisionId, taskContractHash}`，候选一律取 revision 里的结构化
  * EvidenceCandidate，不再从工具结果展示文本里正则反解 src_N。
  *
- * WP-9（方案 §3.4 / §3.6）：输出契约升级成 `nextAcquisitions`（search | expand_page），映射
- * 函数相应变成 acquisitionCallsFromGate——search 走既有「按 gap 复用上一次检索模板」的搜索快速
- * 路径，expand_page 走精读快速路径（来源/已读状态/预算校验后合成 read_page）。两条路径都只在
- * 能**唯一且安全**地确定动作时才映射，拿不准一律返回 undefined，由调用方交给可选 Action
- * Resolver（WP-13）。
+ * WP-9（方案 §3.4 / §3.6）曾把输出契约升级成判别 union `nextAcquisitions`（search |
+ * expand_page）；P2-1 收窄回纯 search 的 `nextQueries`——expand_page 精读快速路径仍在
+ * acquisitionCallsFor 里保留（Action Resolver 换向时还会用到），只是不再由 Gate 触发。映射
+ * 函数是 acquisitionCallsFromGate：只在能**唯一且安全**地确定动作时才映射，拿不准一律返回
+ * undefined，由调用方交给可选 Action Resolver（WP-13）。
  *
  * WP-13（§五-阶段4 第 1-2 项）：映射实现下沉为 acquisitionCallsFor——Gate intent 与 Action
  * Resolver 建议共用同一套 gap/来源/预算/已消费校验，只有 origin 与 toolUseId 前缀不同。
@@ -85,6 +85,12 @@ export interface SufficiencyCheckpoint {
    */
   batchId?: string;
   input: SufficiencyGateInput;
+  /**
+   * P2-1：Gate 契约收窄到纯 search 之后，可精读别名不再进 Gate 输入（模型看不到、也判不出
+   * expand_page），但 Action Resolver 仍需要它（换向轮可能建议精读）——挪到 checkpoint 顶层，
+   * 与 Gate 输入解耦。真值来源不变（expandablePageAliasesOf，登记簿派生）。
+   */
+  expandablePageAliases: string[];
   /** Gate 自动搜索只能指向这些 canonical 仍开放的 required gap（= snapshot.openRequiredGapIds）。 */
   openRequiredGapIds: string[];
   /** 生成 submit handoff 时保留既有 supported 状态与 aliases，满足单调跃迁。 */
@@ -332,10 +338,10 @@ export async function deriveSufficiencyCheckpoint(input: {
           necessity: item.necessity,
         })),
         candidates: selected,
-        expandablePageAliases: expandablePageAliasesOf(session, revision, selected),
         evidenceRevisionId: revision.id,
         taskContractHash,
       },
+      expandablePageAliases: expandablePageAliasesOf(session, revision, selected),
       openRequiredGapIds: snapshot.openRequiredGapIds,
       canonicalProgress: progress,
       canonicalSnapshot: snapshot,
@@ -354,8 +360,9 @@ export async function deriveSufficiencyCheckpoint(input: {
  * 校验链（两条路径共用第一条）：
  *  1. gapId 必须仍在 canonical 开放 required 缺口里（Gate 判定与 canonical progress 不一致时不执行）；
  *  2. search：该 gap 有过检索模板 → 复用其 tool/targetRefs/freshness/topic，只换 query；
- *  3. expand_page：targetAlias 必须在 Gate 输入声明的可精读集合里（来源=web、非读页产物、
- *     页面未读、非 book_only，见 expandablePageAliasesOf），且 pageReads 预算够本批的读页条数。
+ *  3. expand_page（P2-1 起只由 Action Resolver 产出，Gate 不再触发）：targetAlias 必须在
+ *     checkpoint 声明的可精读集合里（来源=web、非读页产物、页面未读、非 book_only，见
+ *     expandablePageAliasesOf），且 pageReads 预算够本批的读页条数。
  *
  * WP-10 增补的第 4 条（§3.1 迁移优先级 6）：actionKey 已经出现在 consumedActionKeys 里的动作
  * 直接**剔除**（不是整批放弃）——同一 revision 的 assessment 会被反复复用（无新 revision 时
@@ -368,15 +375,18 @@ export function acquisitionCallsFromGate(
   result: SufficiencyGateResult,
   runtime: { pageReadsRemaining: number; consumedActionKeys?: readonly string[] },
 ): TranscriptToolCall[] | undefined {
+  // P2-1：Gate 只再产出 search 意图（nextQueries，无 kind 字段），这里补上判别标签，交给与
+  // Action Resolver 共用的映射实现。
+  const intents: SearchAcquisitionIntent[] = result.nextQueries.map(next => ({ kind: 'search', ...next }));
   return acquisitionCallsFor(
     {
       openRequiredGapIds: checkpoint.openRequiredGapIds,
       searchTemplatesByGap: checkpoint.searchTemplatesByGap,
-      expandablePageAliases: checkpoint.input.expandablePageAliases ?? [],
+      expandablePageAliases: checkpoint.expandablePageAliases,
       ...(checkpoint.defaultSearchTemplate ? { defaultSearchTemplate: checkpoint.defaultSearchTemplate } : {}),
       toolUseIdPrefix: `sufficiency-${checkpoint.evidenceRevisionId}`,
     },
-    result.nextAcquisitions,
+    intents,
     runtime,
     'gate_policy',
   );
@@ -433,7 +443,28 @@ export interface CoverageUnitIntent {
   queryLanguage?: 'zh' | 'en';
 }
 
-export type AcquisitionIntent = SufficiencyGateResult['nextAcquisitions'][number] | CoverageUnitIntent;
+/**
+ * P2-1：Gate 契约收窄到纯 search 之后，判别 union 的两个分支不再由 Gate 的公共类型提供——
+ * search 分支是 Gate 的 nextQueries 补上 kind 标签之后的形状（见 acquisitionCallsFromGate），
+ * expand_page 分支只由 Action Resolver 产出（actionResolver.ts 的本地类型，结构相同）。两者
+ * 在这里独立声明，避免让这条共用的映射通道继续依赖 Gate 已经删除的 expand_page 契约。
+ */
+export interface SearchAcquisitionIntent {
+  kind: 'search';
+  gapId: string;
+  query: string;
+  queryLanguage: string;
+  rationale: string;
+}
+
+export interface ExpandPageAcquisitionIntent {
+  kind: 'expand_page';
+  gapId: string;
+  targetAlias: string;
+  rationale: string;
+}
+
+export type AcquisitionIntent = SearchAcquisitionIntent | ExpandPageAcquisitionIntent | CoverageUnitIntent;
 
 export function acquisitionCallsFor(
   context: AcquisitionMappingContext,

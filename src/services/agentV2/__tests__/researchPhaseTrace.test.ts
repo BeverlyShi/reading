@@ -228,7 +228,7 @@ const SUFFICIENT = {
   dimensions: [{
     id: GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '核心事实完整。',
   }],
-  nextAcquisitions: [],
+  nextQueries: [],
 };
 
 function insufficient(nextQuery: string) {
@@ -238,8 +238,7 @@ function insufficient(nextQuery: string) {
     dimensions: [{
       id: GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '候选只是背景。',
     }],
-    nextAcquisitions: [{
-      kind: 'search' as const,
+    nextQueries: [{
       gapId: GAP_ID,
       query: nextQuery,
       queryLanguage: 'zh' as const,

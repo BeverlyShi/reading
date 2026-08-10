@@ -329,7 +329,7 @@ function sufficientJudge(aliases: string[] = ['src_1']) {
     dimensions: [{
       id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: aliases, analysis: '直接命中。',
     }],
-    nextAcquisitions: [],
+    nextQueries: [],
   }));
 }
 
@@ -352,7 +352,7 @@ describe('run · 单跳快速路径', () => {
       dimensions: [{
         id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '完整。',
       }],
-      nextAcquisitions: [],
+      nextQueries: [],
     }));
     const { deps, searchBooksCalls } = await setup({
       // 目标书与用户问题同为中文：合成 query 直接用 resolvedQuestion（语言一致，闸门放行）
@@ -388,7 +388,7 @@ describe('run · 单跳快速路径', () => {
       dimensions: [{
         id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '完整。',
       }],
-      nextAcquisitions: [],
+      nextQueries: [],
     }));
     const resolve: ActionResolverService['resolve'] = vi.fn(async () => ({
       kind: 'search' as const,
@@ -578,8 +578,8 @@ describe('run · 单跳快速路径', () => {
           verdict: 'insufficient' as const,
           decisionReason: '骨架不足以回答。',
           dimensions: [{ id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '缺正文。' }],
-          nextAcquisitions: [{
-            kind: 'search' as const, gapId: SEED_GAP_ID, query: '治疗机制缺口',
+          nextQueries: [{
+            gapId: SEED_GAP_ID, query: '治疗机制缺口',
             queryLanguage: 'zh' as const, rationale: '按缺口补正文。',
           }],
         }
@@ -589,7 +589,7 @@ describe('run · 单跳快速路径', () => {
           dimensions: [{
             id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: ['src_2'], analysis: '直接命中。',
           }],
-          nextAcquisitions: [],
+          nextQueries: [],
         }));
     const { deps } = await setup({ sufficiencyGate: { judge } });
     deps.toolExecutor.searchBooks = input => searchBooks(input, {
@@ -741,7 +741,7 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
         supportingAliases: ['src_1'],
         analysis: '核心事实完整。',
       }],
-      nextAcquisitions: [],
+      nextQueries: [],
     }));
     const { deps } = await setup({
       resourceLanguage: 'en',
@@ -799,8 +799,7 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
           { id: 'pattern', status: 'supported', supportingAliases: ['src_1'], analysis: '名称已出现。' },
           { id: 'problem', status: 'missing', supportingAliases: [], analysis: '根源未出现。' },
         ],
-        nextAcquisitions: [{
-          kind: 'search' as const,
+        nextQueries: [{
           gapId: 'problem',
           query: 'stimulant-sedative cycle physiological root cause caffeine alcohol',
           queryLanguage: 'en',
@@ -814,7 +813,7 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
           { id: 'pattern', status: 'supported', supportingAliases: ['src_1'], analysis: '名称已出现。' },
           { id: 'problem', status: 'supported', supportingAliases: ['src_2'], analysis: '根源已出现。' },
         ],
-        nextAcquisitions: [],
+        nextQueries: [],
       });
     const completeAssessment = {
       answerDimensions: [
@@ -877,8 +876,8 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
         }],
         // 这条意图会被映射并执行，但检索返回空 → 无新 revision；下一轮复用同一份 assessment 时
         // 它已在 consumedActionKeys 里被剔除，Runtime 因此再也判不出安全动作（§3.1 优先级 6）。
-        nextAcquisitions: [{
-          kind: 'search', gapId: SEED_GAP_ID, query: 'unmappable', queryLanguage: 'en', rationale: 'x',
+        nextQueries: [{
+          gapId: SEED_GAP_ID, query: 'unmappable', queryLanguage: 'en', rationale: 'x',
         }],
       })
       .mockResolvedValueOnce({
@@ -887,7 +886,7 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
         dimensions: [{
           id: SEED_GAP_ID, status: 'supported', supportingAliases: ['src_2'], analysis: '完整。',
         }],
-        nextAcquisitions: [],
+        nextQueries: [],
       });
     const resolve: ActionResolverService['resolve'] = vi.fn(async () => ({
       kind: 'search' as const,
@@ -939,8 +938,8 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
       dimensions: [{
         id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '仍未覆盖。',
       }],
-      nextAcquisitions: [{
-        kind: 'search' as const, gapId: SEED_GAP_ID, query: 'unmappable', queryLanguage: 'en' as const, rationale: 'x',
+      nextQueries: [{
+        gapId: SEED_GAP_ID, query: 'unmappable', queryLanguage: 'en' as const, rationale: 'x',
       }],
     }));
     const resolve = vi.fn(async () => ({
@@ -1008,8 +1007,8 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
       dimensions: [{
         id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '仍未覆盖。',
       }],
-      nextAcquisitions: [{
-        kind: 'search' as const, gapId: SEED_GAP_ID, query: 'unmappable', queryLanguage: 'en' as const, rationale: 'x',
+      nextQueries: [{
+        gapId: SEED_GAP_ID, query: 'unmappable', queryLanguage: 'en' as const, rationale: 'x',
       }],
     }));
     const { deps } = await setup({
@@ -1050,7 +1049,7 @@ describe('run · 条件式 Evidence Sufficiency Gate', () => {
       verdict: 'sufficient' as const,
       decisionReason: '证据充分。',
       dimensions: [{ id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: 'ok' }],
-      nextAcquisitions: [],
+      nextQueries: [],
     }));
     const { deps } = await setup({
       sufficiencyGate: { judge },
@@ -1082,8 +1081,7 @@ describe('run · Evidence Revision 触发 Gate', () => {
     dimensions: [{
       id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '仍未覆盖。',
     }],
-    nextAcquisitions: [{
-      kind: 'search' as const,
+    nextQueries: [{
       gapId: SEED_GAP_ID,
       query: 'author critique of empiricism evidence',
       queryLanguage: 'en' as const,
@@ -1096,7 +1094,7 @@ describe('run · Evidence Revision 触发 Gate', () => {
     dimensions: [{
       id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '完整。',
     }],
-    nextAcquisitions: [],
+    nextQueries: [],
   };
   const webHit = (id: string, url: string): NormalizedSearchResult => ({
     resultRef: `res:web:${id}`,
@@ -1182,117 +1180,18 @@ describe('run · Evidence Revision 触发 Gate', () => {
     expect(new Set(revisionIds).size).toBe(2);
   });
 
-  it('故障矩阵第 8 行（intent 驱动版）：Gate 的 expand_page 直接合成 read_page，新证据再判足收口', async () => {
-    // WP-9 §3.6 精读快速路径：Gate 说「这条 web 摘要的正文可能补上缺口」，Runtime 校验来源、
-    // 已读状态与 pageReads 预算后自己合成 read_page——这一轮不问模型（callCount 只记提交轮）。
-    const expandPage = {
-      verdict: 'insufficient' as const,
-      decisionReason: '摘要不足，正文可能有机制。',
-      dimensions: [{
-        id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '仍未覆盖。',
-      }],
-      nextAcquisitions: [{
-        kind: 'expand_page' as const,
-        gapId: SEED_GAP_ID,
-        targetAlias: 'src_2',
-        rationale: '摘要只有结论，正文应有论证。',
-      }],
-    };
-    const judge = vi.fn()
-      .mockResolvedValueOnce(expandPage)
-      .mockResolvedValueOnce(sufficient);
-    const { deps, events } = await setup({
-      resourceLanguage: 'en',
-      sufficiencyGate: { judge },
-      bookResultsByQuery: { q1: [bookHit('c1'), webHit('a', 'https://example.com/a')] },
-      pageByUrl: {
-        'https://example.com/a': {
-          title: '经验主义批评',
-          content: [
-            '作者反对经验主义的核心理由在于，经验主义把可观察经验当作全部知识的来源，'
-            + '因而无法解释理论概念的形成过程。',
-            '本站还提供其他与本主题无关的读书笔记与生活随笔，内容涉及旅行、烹饪与摄影等日常话题。',
-          ].join('\n\n'),
-        },
-      },
-    });
-    const outcome = await createResearcherLoopService(deps).run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({
-        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
-      }),
-      signal: new AbortController().signal,
-    });
-
-    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
-    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
-    const synthesized = transcript.filter((entry): entry is Extract<TranscriptEntry, { kind: 'assistant' }> =>
-      entry.kind === 'assistant').flatMap(entry => entry.toolCalls)
-      .filter(call => call.tool === 'read_page');
-    expect(synthesized).toHaveLength(1);
-    expect(synthesized[0].input).toEqual({ alias: 'src_2' });
-    // WP-10：动作出身读结构化 origin，不再靠 toolUseId 前缀（`sufficiency-*`）反推；
-    // gapId 在 acquisition 元信息上承载，不进 input（input 必须与模型自己调用时逐字相同）。
-    expect(synthesized[0].acquisition).toEqual({
-      origin: 'gate_policy',
-      gapId: SEED_GAP_ID,
-      actionKey: acquisitionActionKey('read_page', { alias: 'src_2' }),
-    });
-    // 读页登记新别名 → 新 revision → 第二次 Gate 判足
-    const candidates = await registryStore.citableCandidatesForSession(SESSION_ID);
-    expect(candidates.some(candidate => candidate.origin === 'read_page')).toBe(true);
-    expect(judge).toHaveBeenCalledTimes(2);
-    expect(new Set(revisionIdsOf()).size).toBe(2);
-    expect(traceSpies.traceV2SufficiencyGate).toHaveBeenNthCalledWith(1, SESSION_ID, expect.objectContaining({
-      verdict: 'insufficient', action: 'auto_read_page',
-    }));
-    // Trace 对账（§3.10）：Gate 记的 auto_read_page 与相位事件的 origin、transcript 里落库的
-    // acquisition.origin 必须是同一件事的三处呈现，任何一处靠猜都会让评测口径分叉。
-    const acquiring = events.filter(event => event.type === 'research_agent_phase_started'
-      && event.phase === 'acquiring');
-    expect(acquiring.filter(event => 'acquisitionOrigin' in event
-      && event.acquisitionOrigin === 'gate_policy')).toHaveLength(1);
-  });
-
-  it('expand_page 指向书内别名（非法 intent）→ 判定不进入路由，fail-safe 到确定性收口', async () => {
-    const judge = vi.fn(async () => ({
-      verdict: 'insufficient' as const,
-      decisionReason: '摘要不足。',
-      dimensions: [{
-        id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '仍未覆盖。',
-      }],
-      nextAcquisitions: [{
-        // src_1 是书内候选：§3.4 只允许精读 web 来源，解析当场拒绝
-        kind: 'expand_page' as const, gapId: SEED_GAP_ID, targetAlias: 'src_1', rationale: '读正文。',
-      }],
-    }));
-    const { deps } = await setup({
-      resourceLanguage: 'en',
-      sufficiencyGate: { judge },
-      bookResultsByQuery: { q1: [bookHit('c1'), webHit('a', 'https://example.com/a')] },
-    });
-    const outcome = await createResearcherLoopService(deps).run({
-      taskId: TASK_ID,
-      conversationId: CONVERSATION_ID,
-      decision: investigateDecision({
-        initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_books', input: { query: 'q1' } }],
-      }),
-      signal: new AbortController().signal,
-    });
-
-    // 校验不过的输出既不落 Trace，也不生成任何动作。WP-13：不再回到 Researcher 自主取证，
-    // 而是（没有 Resolver 时）按 Policy 同一口径确定性收口，证据仍进答案链。
-    expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'partial' });
-    expect(traceSpies.traceV2SufficiencyGate).not.toHaveBeenCalled();
-  });
+  // [P2-1 删除]「故障矩阵第 8 行（intent 驱动版）：Gate 的 expand_page 直接合成 read_page…」与
+  //   「expand_page 指向书内别名（非法 intent）…」：两条用例钉的都是 Gate 直接产出 expand_page
+  //   意图的精读快速路径。Gate 契约收窄回纯 search 的 nextQueries 之后，这条触发源已经不存在——
+  //   expand_page 只能来自 Action Resolver（见上面「read_page 产出新别名」用例），不会再有 Gate
+  //   直接触发的场景可钉。
 
   it('故障矩阵第 4 行：新 query 只返回登记簿已有候选 → 消耗调用预算、无新 revision、Gate 不重复', async () => {
     // WP-13：第二条 query 由 Gate intent 直接映射（模型自主检索面已切断），其余断言不变。
     const judge = vi.fn(async () => ({
       ...insufficientUnmappable,
-      nextAcquisitions: [{
-        kind: 'search' as const, gapId: SEED_GAP_ID, query: 'q2', queryLanguage: 'en' as const, rationale: '换个说法。',
+      nextQueries: [{
+        gapId: SEED_GAP_ID, query: 'q2', queryLanguage: 'en' as const, rationale: '换个说法。',
       }],
     }));
     const { deps, searchBooksCalls } = await setup({
@@ -1430,8 +1329,8 @@ describe('阶段3 · Gate 判定是 canonical progress 的唯一写入者', () =
           { id: 'd1', status: 'supported', supportingAliases: ['src_1'], analysis: '定义已出现。' },
           { id: 'd2', status: 'missing', supportingAliases: [], analysis: '机制未出现。' },
         ],
-        nextAcquisitions: [{
-          kind: 'search' as const, gapId: 'd2', query: 'mechanism evidence', queryLanguage: 'en',
+        nextQueries: [{
+          gapId: 'd2', query: 'mechanism evidence', queryLanguage: 'en',
           rationale: '补查机制。',
         }],
       })
@@ -1442,7 +1341,7 @@ describe('阶段3 · Gate 判定是 canonical progress 的唯一写入者', () =
           { id: 'd1', status: 'supported', supportingAliases: ['src_1'], analysis: '定义已出现。' },
           { id: 'd2', status: 'supported', supportingAliases: ['src_2'], analysis: '机制已出现。' },
         ],
-        nextAcquisitions: [],
+        nextQueries: [],
       });
     const { deps } = await setup({
       resourceLanguage: 'en',
@@ -1497,8 +1396,8 @@ describe('阶段3 · Gate 判定是 canonical progress 的唯一写入者', () =
           { id: 'd1', status: 'supported', supportingAliases: ['src_1'], analysis: '定义已出现。' },
           { id: 'd2', status: 'missing', supportingAliases: [], analysis: '机制未出现。' },
         ],
-        nextAcquisitions: [{
-          kind: 'search' as const, gapId: 'd2', query: 'mechanism explanation evidence',
+        nextQueries: [{
+          gapId: 'd2', query: 'mechanism explanation evidence',
           queryLanguage: 'en', rationale: '补查机制。',
         }],
       })
@@ -1510,8 +1409,8 @@ describe('阶段3 · Gate 判定是 canonical progress 的唯一写入者', () =
           { id: 'd1', status: 'missing', supportingAliases: [], analysis: '又看不出来了。' },
           { id: 'd2', status: 'missing', supportingAliases: [], analysis: '仍未出现。' },
         ],
-        nextAcquisitions: [{
-          kind: 'search' as const, gapId: 'd1', query: 'definition again', queryLanguage: 'en', rationale: '重搜。',
+        nextQueries: [{
+          gapId: 'd1', query: 'definition again', queryLanguage: 'en', rationale: '重搜。',
         }],
       });
     const { deps } = await setup({
@@ -1557,8 +1456,8 @@ describe('阶段3 · Gate 判定是 canonical progress 的唯一写入者', () =
       verdict: 'insufficient' as const,
       decisionReason: '仍未覆盖。',
       dimensions: [{ id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '缺。' }],
-      nextAcquisitions: [{
-        kind: 'search' as const, gapId: SEED_GAP_ID,
+      nextQueries: [{
+        gapId: SEED_GAP_ID,
         query: nextQueries[Math.min(round++, nextQueries.length - 1)],
         queryLanguage: 'zh' as const, rationale: '换说法再查。',
       }],
@@ -1643,7 +1542,7 @@ describe('resume · 三条恢复定位', () => {
       dimensions: [{
         id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '完整。',
       }],
-      nextAcquisitions: [],
+      nextQueries: [],
     }));
     deps.sufficiencyGate = { judge };
     const outcome = await createResearcherLoopService(deps).resume({
@@ -1750,8 +1649,8 @@ describe('事件', () => {
           verdict: 'insufficient' as const,
           decisionReason: '还缺正文。',
           dimensions: [{ id: SEED_GAP_ID, status: 'missing' as const, supportingAliases: [], analysis: '缺。' }],
-          nextAcquisitions: [{
-            kind: 'search' as const, gapId: SEED_GAP_ID, query: 'q2',
+          nextQueries: [{
+            gapId: SEED_GAP_ID, query: 'q2',
             queryLanguage: 'zh' as const, rationale: '补一条。',
           }],
         }
@@ -1761,7 +1660,7 @@ describe('事件', () => {
           dimensions: [{
             id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '命中。',
           }],
-          nextAcquisitions: [],
+          nextQueries: [],
         }));
     const { deps, events } = await setup({
       sufficiencyGate: { judge },
@@ -2109,7 +2008,7 @@ describe('run · coverage 复合 Gate', () => {
       supportingAliases: [input.candidates[0].alias],
       analysis: 'ok',
     }],
-    nextAcquisitions: [],
+    nextQueries: [],
   });
 
   /** bootstrap（空 query）交出骨架；覆盖遍历（问题原文 + 单元 targetRefs）交出该章正文 */

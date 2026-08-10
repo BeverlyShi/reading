@@ -124,9 +124,8 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
           { id: 'pattern', status: 'supported' as const, supportingAliases: ['src_1'], analysis: '已覆盖。' },
           { id: 'mechanism', status: 'missing' as const, supportingAliases: [], analysis: '未覆盖。' },
         ],
-        nextAcquisitions: [{
-          kind: 'search' as const,
-          gapId: 'mechanism', query: 'physiological mechanism', queryLanguage: 'en' as const, rationale: '补查。',
+        nextQueries: [{
+          gapId: 'mechanism', query: 'physiological mechanism', queryLanguage: 'en', rationale: '补查。',
         }],
         action: 'auto_search' as const,
       };

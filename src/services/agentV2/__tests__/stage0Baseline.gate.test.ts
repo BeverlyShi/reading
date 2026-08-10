@@ -6,9 +6,9 @@
  * 枚举题必须逐项齐全、因果题必须方向链完整、术语题首轮命中即可 sufficient、跨语言时下一条
  * query 必须落在 resourceLanguage。阶段 1-6 若要放宽某条判定，按用例名定位对应断言。
  *
- * WP-9 起契约字段是 §3.4 的 `nextAcquisitions`（search | expand_page 判别 union），语言字段
- * 为 search 意图的 queryLanguage + 顶层 input.resourceLanguage。本文件冻结的判定语义一条没改，
- * 只是把 `nextQueries` 的外形换成新契约。
+ * P2-1 起契约字段恢复为用户确认版本的 `nextQueries`（纯 search 意图），语言字段为 query 自身
+ * 的 queryLanguage + 顶层 input.resourceLanguage。本文件冻结的判定语义一条没改，只是把外形
+ * 换回这个契约（不再有 expand_page 分支）。
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -57,11 +57,11 @@ describe('阶段0 基线 · 枚举题（方案 §五-阶段0 第 2 项 / §2.5�
       verdict: 'sufficient',
       decisionReason: '五项组成全部出现在同一条候选中。',
       dimensions: enumerationInput.checklist.map(item => enumerationDimension(item.id, true)),
-      nextAcquisitions: [],
+      nextQueries: [],
     }, enumerationInput);
 
     expect(result.verdict).toBe('sufficient');
-    expect(result.nextAcquisitions).toEqual([]);
+    expect(result.nextQueries).toEqual([]);
     expect(result.dimensions.every(dimension => dimension.status === 'supported')).toBe(true);
   });
 
@@ -74,8 +74,7 @@ describe('阶段0 基线 · 枚举题（方案 §五-阶段0 第 2 项 / §2.5�
       verdict: 'insufficient',
       decisionReason: '第五项 technology 未出现。',
       dimensions: partialInput.checklist.map(item => enumerationDimension(item.id, item.id !== 'technology')),
-      nextAcquisitions: [{
-        kind: 'search',
+      nextQueries: [{
         gapId: 'technology',
         query: 'brainSHIFT technology component screen time',
         queryLanguage: 'en',
@@ -84,7 +83,7 @@ describe('阶段0 基线 · 枚举题（方案 §五-阶段0 第 2 项 / §2.5�
     }, partialInput);
 
     expect(result.verdict).toBe('insufficient');
-    expect(result.nextAcquisitions.map(next => next.gapId)).toEqual(['technology']);
+    expect(result.nextQueries.map(next => next.gapId)).toEqual(['technology']);
     expect(result.dimensions.find(dimension => dimension.id === 'technology')?.status).toBe('missing');
   });
 
@@ -97,14 +96,13 @@ describe('阶段0 基线 · 枚举题（方案 §五-阶段0 第 2 项 / §2.5�
       verdict: 'insufficient',
       decisionReason: '第五项 technology 未出现。',
       dimensions: partialInput.checklist.map(item => enumerationDimension(item.id, item.id !== 'technology')),
-      nextAcquisitions: [{
-        kind: 'search',
+      nextQueries: [{
         gapId: 'sleep',
         query: 'brainSHIFT sleep component',
         queryLanguage: 'en',
         rationale: '重搜已满足项。',
       }],
-    }, partialInput)).toThrow(/next acquisition 指向的不是 missing required/);
+    }, partialInput)).toThrow(/next query 指向的不是 missing required/);
   });
 });
 
@@ -130,7 +128,7 @@ describe('阶段0 基线 · 因果题（方案 §五-阶段0 第 2 项 / §2.5�
         supportingAliases: ['src_1'],
         analysis: '覆盖瘦素敏感性、过度进食与减重受阻。',
       }],
-      nextAcquisitions: [],
+      nextQueries: [],
     }, causalInput);
 
     expect(result.verdict).toBe('sufficient');
@@ -151,8 +149,7 @@ describe('阶段0 基线 · 因果题（方案 §五-阶段0 第 2 项 / §2.5�
         supportingAliases: [],
         analysis: '方向相反，未说明皮质醇如何导致体重变化。',
       }],
-      nextAcquisitions: [{
-        kind: 'search',
+      nextQueries: [{
         gapId: 'mechanism',
         query: 'how cortisol causes weight gain appetite leptin',
         queryLanguage: 'en',
@@ -161,7 +158,7 @@ describe('阶段0 基线 · 因果题（方案 §五-阶段0 第 2 项 / §2.5�
     }, reversedInput);
 
     expect(result.verdict).toBe('insufficient');
-    expect(result.nextAcquisitions[0].gapId).toBe('mechanism');
+    expect(result.nextQueries[0].gapId).toBe('mechanism');
   });
 
   it('部分链（只到食欲、未接到体重）判 missing 时，不得同时声明 sufficient', () => {
@@ -178,7 +175,7 @@ describe('阶段0 基线 · 因果题（方案 §五-阶段0 第 2 项 / §2.5�
         supportingAliases: [],
         analysis: '链条断在食欲，未接到体重。',
       }],
-      nextAcquisitions: [],
+      nextQueries: [],
     }, partialChainInput)).toThrow(/sufficient 时仍有 required missing/);
   });
 });
@@ -204,11 +201,11 @@ describe('阶段0 基线 · 术语定义题（方案 §五-阶段0 第 2 项 / �
         supportingAliases: ['src_1'],
         analysis: '候选逐字给出定义句。',
       }],
-      nextAcquisitions: [],
+      nextQueries: [],
     }, definitionInput);
 
     expect(result.verdict).toBe('sufficient');
-    expect(result.nextAcquisitions).toHaveLength(0);
+    expect(result.nextQueries).toHaveLength(0);
   });
 
   it('supported 必须挂上真实候选 alias，不能凭常识声称已定义', () => {
@@ -229,7 +226,7 @@ describe('阶段0 基线 · 术语定义题（方案 §五-阶段0 第 2 项 / �
         supportingAliases: [],
         analysis: '按常识补出定义。',
       }],
-      nextAcquisitions: [],
+      nextQueries: [],
     }, definitionInput)).toThrow(/supported 但没有真实 alias/);
   });
 });
@@ -259,8 +256,7 @@ describe('阶段0 基线 · 跨语言取证（方案 §五-阶段0 第 2 项 / �
       verdict: 'insufficient',
       decisionReason: '缺少问题根源。',
       dimensions,
-      nextAcquisitions: [{
-        kind: 'search',
+      nextQueries: [{
         gapId: 'problem',
         query: 'stimulant-sedative cycle physiological root cause caffeine alcohol',
         queryLanguage: 'en',
@@ -268,8 +264,7 @@ describe('阶段0 基线 · 跨语言取证（方案 §五-阶段0 第 2 项 / �
       }],
     }, crossLanguageInput);
 
-    const next = result.nextAcquisitions[0];
-    if (next.kind !== 'search') throw new Error('期望 search 意图');
+    const next = result.nextQueries[0];
     expect(next.queryLanguage).toBe(crossLanguageInput.resourceLanguage);
     expect(next.query).not.toMatch(/\p{Script=Han}/u);
   });
@@ -279,8 +274,7 @@ describe('阶段0 基线 · 跨语言取证（方案 §五-阶段0 第 2 项 / �
       verdict: 'insufficient',
       decisionReason: '缺少问题根源。',
       dimensions,
-      nextAcquisitions: [{
-        kind: 'search',
+      nextQueries: [{
         gapId: 'problem',
         query: '兴奋剂镇静剂循环的生理根源',
         queryLanguage: 'zh',
@@ -294,8 +288,7 @@ describe('阶段0 基线 · 跨语言取证（方案 §五-阶段0 第 2 项 / �
       verdict: 'insufficient',
       decisionReason: '缺少问题根源。',
       dimensions,
-      nextAcquisitions: [{
-        kind: 'search',
+      nextQueries: [{
         gapId: 'problem',
         query: '兴奋剂镇静剂循环的生理根源',
         queryLanguage: 'en',

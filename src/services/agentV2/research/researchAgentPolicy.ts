@@ -154,9 +154,10 @@ export function consumesToolBudget(kind: AcquisitionOutcomeKind): boolean {
 // ── Policy 的输入快照 ───────────────────────────────────────────────────────
 
 /**
- * 一次取证意图。事实来源：SufficiencyGateResult.nextAcquisitions 逐条映射（§3.4 起 Gate 直接
- * 产出 search | expand_page 判别 union，字段同名）。意图不是工具调用授权：能否变成动作由
- * Runtime 按门禁/来源/预算判定（sufficiencyCheckpoint.ts acquisitionCallsFromGate）。
+ * 一次取证意图。事实来源：SufficiencyGateResult.nextQueries 逐条映射（P2-1 起 Gate 只产出纯
+ * search 意图，loopPhases.policyAssessmentOf 补上 kind='search'；expand_page 分支保留在这个
+ * 联合类型里只是为了不动 Policy 既有面，Gate 契约本身不再产出它）。意图不是工具调用授权：
+ * 能否变成动作由 Runtime 按门禁/来源/预算判定（sufficiencyCheckpoint.ts acquisitionCallsFromGate）。
  */
 export type PolicyAcquisitionIntent =
   | { kind: 'search'; gapId: string; query: string; queryLanguage: string; rationale?: string }
@@ -166,7 +167,7 @@ export type PolicyAcquisitionIntent =
  * 一次已完成的 Gate 评估。现状事实来源：
  * - `evidenceRevisionId`：阶段 2 起就是 research/evidenceRevision.ts 派生的 EvidenceRevision.id
  *   （与 Gate operation 幂等键同源）；
- * - `verdict` / `nextAcquisitions`：SufficiencyGateResult.verdict / nextAcquisitions；
+ * - `verdict` / `nextAcquisitions`：SufficiencyGateResult.verdict / nextQueries；
  * - `openRequiredGapIds`：SufficiencyCheckpoint.openRequiredGapIds（阶段 3 改由 canonical progress 出）。
  */
 export interface PolicyAssessment {

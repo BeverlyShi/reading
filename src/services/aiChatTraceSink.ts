@@ -65,13 +65,11 @@ export interface SufficiencyGateTraceInfo {
     analysis: string;
   }>;
   /**
-   * WP-9（方案 §3.4）：下一取证意图从「纯 search 建议」升级成 search | expand_page 判别
-   * union。字段与 SufficiencyGateResult.nextAcquisitions 逐字同形，Trace 只做旁路转发。
+   * P2-1：Gate 的输出契约从判别 union `nextAcquisitions`（search | expand_page，WP-9）收窄回
+   * 纯 search 的 `nextQueries`。字段与 SufficiencyGateResult.nextQueries 逐字同形，Trace 只做
+   * 旁路转发。
    */
-  nextAcquisitions: Array<
-    | { kind: 'search'; gapId: string; query: string; queryLanguage: 'zh' | 'en'; rationale: string }
-    | { kind: 'expand_page'; gapId: string; targetAlias: string; rationale: string }
-  >;
+  nextQueries: Array<{ gapId: string; query: string; queryLanguage: string; rationale: string }>;
   /**
    * 判官判定之后 Runtime 实际做了什么。阶段 6（§五-阶段6 第 3 项）随语义改名：
    * `package_complete`（判足 → Runtime 直接打包出口）、`resolve_action`（不足但意图映射不出

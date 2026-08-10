@@ -975,7 +975,7 @@ function actionResolverInputOf(
     consumedQueries: consumedQueriesOf(facts.transcript),
     // 精读目标只有 Gate checkpoint 才知道（可精读集合是登记簿事实）；没有 checkpoint 的换向
     // 轮一律不开放 expand_page，宁可少给一个选项也不让模型指向未经校验的别名。
-    expandablePageAliases: [...(checkpoint?.input.expandablePageAliases ?? [])],
+    expandablePageAliases: [...(checkpoint?.expandablePageAliases ?? [])],
     cause,
   };
 }

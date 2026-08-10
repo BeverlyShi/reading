@@ -385,7 +385,7 @@ describe('packageDirect · ProtocolValidationError 降级（BEV-368 P0-1）', ()
       dimensions: [{
         id: SEED_GAP_ID, status: 'supported' as const, supportingAliases: ['src_1'], analysis: '直接命中。',
       }],
-      nextAcquisitions: [],
+      nextQueries: [],
     }));
     const { deps } = await setup({ bookResultsByQuery: { q1: [bookHit('c1')] } });
     deps.sufficiencyGate = { judge };

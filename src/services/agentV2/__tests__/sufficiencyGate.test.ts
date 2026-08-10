@@ -6,9 +6,9 @@ import {
   renderCandidates,
   type SufficiencyGateCompletion,
   type SufficiencyGateInput,
-  type SufficiencyGateResult,
 } from '../research/sufficiencyGate';
 import {
+  acquisitionCallsFor,
   acquisitionCallsFromGate,
   buildSufficientAssessment,
   type SufficiencyCheckpoint,
@@ -21,16 +21,6 @@ function candidate(alias: string, excerpt: string): EvidenceCandidate {
   return {
     alias, sourceType: 'book', excerpt, sourceRef: 'book:b1', producer: 'search_books', contentKind: 'body',
   };
-}
-
-/** WP-9：expand_page 的合法目标——web 检索摘要（producer='search_web'），页面尚未读过 */
-function webCandidate(alias: string, url: string, excerpt = 'web snippet'): EvidenceCandidate {
-  return { alias, sourceType: 'web', excerpt, sourceRef: url, producer: 'search_web', contentKind: 'body' };
-}
-
-/** WP-9：已经是读页产物的候选——不可再精读 */
-function pageCandidate(alias: string, url: string): EvidenceCandidate {
-  return { alias, sourceType: 'web', excerpt: 'page passage', sourceRef: url, producer: 'read_page', contentKind: 'body' };
 }
 
 const NO_PAGE_BUDGET = { pageReadsRemaining: 0 };
@@ -55,7 +45,7 @@ const sufficient = {
   dimensions: [{
     id: 'mechanism', status: 'supported', supportingAliases: ['src_1'], analysis: '覆盖瘦素、进食与减重。',
   }],
-  nextAcquisitions: [],
+  nextQueries: [],
 };
 
 describe('Evidence Sufficiency Gate', () => {
@@ -90,21 +80,20 @@ describe('Evidence Sufficiency Gate', () => {
         { id: 'pattern', status: 'supported', supportingAliases: ['src_3'], analysis: '给出名称。' },
         { id: 'problem', status: 'missing', supportingAliases: [], analysis: '缺少生理根源。' },
       ],
-      nextAcquisitions: [{
-        kind: 'search',
+      nextQueries: [{
         gapId: 'problem',
         query: 'stimulant-sedative cycle physiological root cause caffeine alcohol',
         queryLanguage: 'en',
         rationale: '补查根源。',
       }],
     }, input, { problem: 'coffee alcohol pattern name' });
-    expect(result.nextAcquisitions[0]).toMatchObject({ kind: 'search', gapId: 'problem' });
+    expect(result.nextQueries[0]).toMatchObject({ gapId: 'problem' });
   });
 
   it.each([
     ['未知 alias', { ...sufficient, dimensions: [{ ...sufficient.dimensions[0], supportingAliases: ['src_9'] }] }],
     ['遗漏 checklist id', { ...sufficient, dimensions: [] }],
-    ['sufficient 却给取证意图', { ...sufficient, nextAcquisitions: [{ kind: 'search', gapId: 'mechanism', query: 'other', queryLanguage: 'en', rationale: 'x' }] }],
+    ['sufficient 却给下一条 query', { ...sufficient, nextQueries: [{ gapId: 'mechanism', query: 'other', queryLanguage: 'en', rationale: 'x' }] }],
   ])('拒绝%s', (_label, output) => {
     expect(() => parseSufficiencyGateResult(output, s03)).toThrow();
   });
@@ -114,83 +103,39 @@ describe('Evidence Sufficiency Gate', () => {
       verdict: 'insufficient',
       decisionReason: '缺失。',
       dimensions: [{ id: 'mechanism', status: 'missing', supportingAliases: [], analysis: '缺失。' }],
-      nextAcquisitions: [{
-        kind: 'search', gapId: 'mechanism', query: s03.currentQuery, queryLanguage: 'en', rationale: '重试。',
+      nextQueries: [{
+        gapId: 'mechanism', query: s03.currentQuery, queryLanguage: 'en', rationale: '重试。',
       }],
     };
     expect(() => parseSufficiencyGateResult(missing, s03)).toThrow(/新 query 与旧 query 相同/);
     expect(() => parseSufficiencyGateResult({
       ...missing,
-      nextAcquisitions: [{ kind: 'search', gapId: 'mechanism', query: '皮质醇如何影响体重', queryLanguage: 'en', rationale: '重试。' }],
+      nextQueries: [{ gapId: 'mechanism', query: '皮质醇如何影响体重', queryLanguage: 'en', rationale: '重试。' }],
     }, s03)).toThrow(/query 文本语言不符/);
   });
 
-  // ── WP-9：expand_page 意图的契约校验（方案 §3.4）────────────────────────
-  describe('expand_page 取证意图', () => {
-    /** 一条书内候选（不可精读）+ 两条 web 候选：src_2 未读、src_3 是 src_2 同页的读页产物 */
-    const withWeb: SufficiencyGateInput = {
-      ...s03,
-      candidates: [
-        candidate('src_1', 'book excerpt'),
-        webCandidate('src_2', 'https://example.com/a'),
-        webCandidate('src_4', 'https://example.com/b'),
-        pageCandidate('src_3', 'https://example.com/b'),
-      ],
-      expandablePageAliases: ['src_2'],
-    };
-    const insufficientExpand = (targetAlias: string) => ({
+  it('拒绝伪造的 queryLanguage 格式，以及 insufficient 却不给下一条 query', () => {
+    expect(() => parseSufficiencyGateResult({
       verdict: 'insufficient',
-      decisionReason: '摘要不足，需读正文。',
-      dimensions: [{ id: 'mechanism', status: 'missing', supportingAliases: [], analysis: '缺机制。' }],
-      nextAcquisitions: [{ kind: 'expand_page', gapId: 'mechanism', targetAlias, rationale: '正文可能给出机制。' }],
-    });
+      decisionReason: '缺失。',
+      dimensions: [{ id: 'mechanism', status: 'missing', supportingAliases: [], analysis: '缺失。' }],
+      nextQueries: [{ gapId: 'mechanism', query: 'new query', queryLanguage: 'english', rationale: 'x' }],
+    }, s03)).toThrow(/queryLanguage 不合法/);
+    expect(() => parseSufficiencyGateResult({
+      verdict: 'insufficient',
+      decisionReason: '缺失。',
+      dimensions: [{ id: 'mechanism', status: 'missing', supportingAliases: [], analysis: '缺失。' }],
+      nextQueries: [],
+    }, s03)).toThrow(/insufficient 时必须提供下一条 query/);
+  });
 
-    it('接受指向可精读 web 摘要的 expand_page', () => {
-      const result = parseSufficiencyGateResult(insufficientExpand('src_2'), withWeb);
-      expect(result.nextAcquisitions).toEqual([{
-        kind: 'expand_page', gapId: 'mechanism', targetAlias: 'src_2', rationale: '正文可能给出机制。',
-      }]);
-    });
-
-    it.each([
-      ['伪造 alias', 'src_99', /expand_page 指向未知 alias/],
-      ['非 web 来源', 'src_1', /expand_page 只能指向 web 来源/],
-      ['已是读页产物', 'src_3', /已是读页产物/],
-      ['同页已成功读取', 'src_4', /不可精读/],
-    ])('拒绝%s的 expand_page', (_label, alias, pattern) => {
-      expect(() => parseSufficiencyGateResult(insufficientExpand(alias), withWeb)).toThrow(pattern);
-    });
-
-    it('拒绝指向已 supported 项的 expand_page，以及 sufficient 时的非空 nextAcquisitions', () => {
-      expect(() => parseSufficiencyGateResult({
-        ...insufficientExpand('src_2'),
-        dimensions: [{ id: 'mechanism', status: 'supported', supportingAliases: ['src_1'], analysis: '已覆盖。' }],
-      }, withWeb)).toThrow(/next acquisition 指向的不是 missing required/);
-      // sufficient 时任何取证意图都被拒：判足意味着没有开放 required gap，意图先撞上更早的
-      // 「必须指向 missing required」那道闸（与 §3.4「sufficient 时必须为空」同向）。
-      expect(() => parseSufficiencyGateResult({
-        ...sufficient,
-        nextAcquisitions: [{ kind: 'expand_page', gapId: 'mechanism', targetAlias: 'src_2', rationale: 'x' }],
-      }, withWeb)).toThrow(/next acquisition 指向的不是 missing required/);
-    });
-
-    it('拒绝未收录的 kind，以及 insufficient 却不给取证意图', () => {
-      expect(() => parseSufficiencyGateResult({
-        ...insufficientExpand('src_2'),
-        nextAcquisitions: [{ kind: 'crawl_site', gapId: 'mechanism', rationale: 'x' }],
-      }, withWeb)).toThrow(/kind 不合法/);
-      expect(() => parseSufficiencyGateResult({
-        ...insufficientExpand('src_2'),
-        nextAcquisitions: [],
-      }, withWeb)).toThrow(/insufficient 时必须提供下一步取证动作/);
-    });
-
-    it('候选没有可精读别名时（未声明 expandablePageAliases）一律拒绝', () => {
-      expect(() => parseSufficiencyGateResult(
-        insufficientExpand('src_2'),
-        { ...withWeb, expandablePageAliases: undefined },
-      )).toThrow(/不可精读/);
-    });
+  it('拒绝指向已 supported 项的 next query', () => {
+    expect(() => parseSufficiencyGateResult({
+      verdict: 'insufficient',
+      decisionReason: '判官错误地重搜已支持项。',
+      dimensions: [{ id: 'mechanism', status: 'supported', supportingAliases: ['src_1'], analysis: '已覆盖。' }],
+      nextQueries: [{ gapId: 'mechanism', query: 'new query', queryLanguage: 'en', rationale: 'x' }],
+    }, s03)).toThrow(/next query 指向的不是 missing required/);
   });
 
   it('模型服务使用用户确认的 system prompt 与 JSON 输入', async () => {
@@ -201,7 +146,16 @@ describe('Evidence Sufficiency Gate', () => {
     await expect(service.judge(s03, new AbortController().signal)).resolves.toEqual(sufficient);
     const messages = complete.mock.calls[0][0];
     expect(messages[0].content).toBe(EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT);
-    // 单向渲染：模型只看到候选文本，不看到 Runtime 的幂等记账字段
+    // P2-1：system prompt 逐字恢复为用户确认版本——允许合理推断/常识补全，且找回「新 query
+    // 不能扩大化用户问题」的约束（对照方案给出的原文关键句）。
+    expect(EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT).toContain('可以对摘录内容进行合理推断');
+    expect(EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT).toContain('你可以靠常识进行补全');
+    expect(EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT).toContain('query不能扩大化用户的问题');
+    expect(EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT).toContain('nextQueries');
+    expect(EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT).not.toContain('nextAcquisitions');
+    expect(EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT).not.toContain('expand_page');
+    // 单向渲染：模型只看到候选文本，不看到 Runtime 的幂等记账字段，也看不到
+    // expandablePageAliases（P2-1 起从 Gate 契约移除，只有 Action Resolver 还用得到）。
     expect(JSON.parse(messages[1].content ?? '{}')).toEqual({
       question: s03.question,
       currentQuery: s03.currentQuery,
@@ -209,11 +163,6 @@ describe('Evidence Sufficiency Gate', () => {
       checklist: s03.checklist,
       candidates: renderCandidates(s03.candidates),
     });
-    // WP-9：可精读别名是判官的输入之一（它只能在这个集合里挑 expand_page 目标）
-    const withExpandable = { ...s03, expandablePageAliases: ['src_2'] };
-    await service.judge(withExpandable, new AbortController().signal);
-    expect(JSON.parse(complete.mock.calls[1][0][1].content ?? '{}'))
-      .toMatchObject({ expandablePageAliases: ['src_2'] });
     expect(renderCandidates(s03.candidates)).toBe(
       '- src_1 [book] Cortisol may make your brain less receptive to leptin and cause you to overeat,'
       + ' blunting your ability to lose weight.',
@@ -230,6 +179,7 @@ describe('Evidence Sufficiency Gate', () => {
           { id: 'open', label: '仍开放', necessity: 'required' },
         ],
       },
+      expandablePageAliases: [],
       openRequiredGapIds: ['open'],
       canonicalProgress: {
         answerDimensions: [
@@ -250,9 +200,7 @@ describe('Evidence Sufficiency Gate', () => {
         { id: 'done', status: 'missing', supportingAliases: [], analysis: '误判。' },
         { id: 'open', status: 'supported', supportingAliases: ['src_1'], analysis: '已找到。' },
       ],
-      nextAcquisitions: [{
-        kind: 'search', gapId: 'done', query: 'new done query', queryLanguage: 'en', rationale: '重搜。',
-      }],
+      nextQueries: [{ gapId: 'done', query: 'new done query', queryLanguage: 'en', rationale: '重搜。' }],
     }, NO_PAGE_BUDGET)).toBeUndefined();
   });
 
@@ -266,6 +214,7 @@ describe('Evidence Sufficiency Gate', () => {
         ...s03,
         checklist: [{ id: 'blocked', label: '取不到', necessity: 'required' }],
       },
+      expandablePageAliases: [],
       // canonical 判定该缺口已 blocked（来源耗尽/尝试上限），因此不在开放集合里
       openRequiredGapIds: [],
       canonicalProgress: {
@@ -282,82 +231,68 @@ describe('Evidence Sufficiency Gate', () => {
       verdict: 'insufficient' as const,
       decisionReason: '仍缺证据。',
       dimensions: [{ id: 'blocked', status: 'missing' as const, supportingAliases: [], analysis: '仍缺。' }],
-      nextAcquisitions: [{
-        kind: 'search' as const, gapId: 'blocked', query: 'new query', queryLanguage: 'en' as const, rationale: '再搜。',
-      }],
+      nextQueries: [{ gapId: 'blocked', query: 'new query', queryLanguage: 'en', rationale: '再搜。' }],
     };
     expect(acquisitionCallsFromGate(base, insufficient, NO_PAGE_BUDGET)).toBeUndefined();
     // 指向 canonical 里根本不存在的维度：同样整批放弃
     expect(acquisitionCallsFromGate(base, {
       ...insufficient,
-      nextAcquisitions: [{ ...insufficient.nextAcquisitions[0], gapId: 'ghost' }],
+      nextQueries: [{ ...insufficient.nextQueries[0], gapId: 'ghost' }],
     }, NO_PAGE_BUDGET)).toBeUndefined();
   });
 
-  // ── WP-9：精读快速路径的映射（方案 §3.6 第 2 条路径）──────────────────────
-  describe('expand_page → read_page 合成动作', () => {
-    const checkpoint: SufficiencyCheckpoint = {
-      evidenceRevisionId: REVISION_ID,
-      input: {
-        ...s03,
-        candidates: [webCandidate('src_2', 'https://example.com/a')],
-        expandablePageAliases: ['src_2'],
-      },
+  // ── expand_page → read_page 合成动作（方案 §3.6 第 2 条路径）──────────────
+  //
+  // P2-1：Gate 契约收窄回纯 search 之后，expand_page 不再由 Gate 触发，只由 Action Resolver
+  // 产出（actionResolver.ts）。这里直接测试两者共用的映射引擎 acquisitionCallsFor，
+  // origin 用 'action_resolver' 以贴合真实触发源（loopDriver.resolveNextAction 的调用方式）。
+  describe('expand_page → read_page 合成动作（Action Resolver 触发）', () => {
+    const context = {
       openRequiredGapIds: ['mechanism'],
-      canonicalProgress: {
-        answerDimensions: [{
-          id: 'mechanism', label: '机制', necessity: 'required', status: 'missing',
-          supportingAliases: [], attempts: 1, lastUpdatedTurn: 1,
-        }],
-      },
-      currentQueriesByGap: { mechanism: 'old query' },
       searchTemplatesByGap: {},
+      expandablePageAliases: ['src_2'],
+      toolUseIdPrefix: `resolver-1`,
     };
-    const expandResult = (targetAlias: string): SufficiencyGateResult => ({
-      verdict: 'insufficient',
-      decisionReason: '摘要不足。',
-      dimensions: [{ id: 'mechanism', status: 'missing', supportingAliases: [], analysis: '缺机制。' }],
-      nextAcquisitions: [{ kind: 'expand_page', gapId: 'mechanism', targetAlias, rationale: '读正文。' }],
-    });
+    const expandIntent = (targetAlias: string) => ([{
+      kind: 'expand_page' as const, gapId: 'mechanism', targetAlias, rationale: '读正文。',
+    }]);
 
-    it('可精读别名 + 预算充足 → 合成 read_page，toolUseId 仍随 revision 确定', () => {
-      const calls = acquisitionCallsFromGate(checkpoint, expandResult('src_2'), PAGE_BUDGET);
+    it('可精读别名 + 预算充足 → 合成 read_page', () => {
+      const calls = acquisitionCallsFor(context, expandIntent('src_2'), PAGE_BUDGET, 'action_resolver');
       expect(calls).toHaveLength(1);
       expect(calls?.[0]).toMatchObject({ tool: 'read_page', input: { alias: 'src_2' } });
       expect(calls?.[0].input).toEqual({ alias: 'src_2' });
-      expect(calls?.[0].toolUseId).toMatch(new RegExp(`^sufficiency-${REVISION_ID}-1-`));
+      expect(calls?.[0].toolUseId).toMatch(/^resolver-1-1-/);
       // WP-10：动作出身与稳定键随调用一起落库，下游（Trace/恢复/评测）不再猜 toolUseId 前缀
       expect(calls?.[0].acquisition).toEqual({
-        origin: 'gate_policy',
+        origin: 'action_resolver',
         gapId: 'mechanism',
         actionKey: acquisitionActionKey('read_page', { alias: 'src_2' }),
       });
     });
 
-    it('pageReads 预算耗尽 → 不合成动作（整批放弃，回 Researcher）', () => {
-      expect(acquisitionCallsFromGate(checkpoint, expandResult('src_2'), NO_PAGE_BUDGET)).toBeUndefined();
+    it('pageReads 预算耗尽 → 不合成动作（整批放弃，回解析路径）', () => {
+      expect(acquisitionCallsFor(context, expandIntent('src_2'), NO_PAGE_BUDGET, 'action_resolver')).toBeUndefined();
     });
 
-    it('checkpoint 未把该别名列为可精读（含 book_only 场景）→ 不合成动作', () => {
-      const bookOnly: SufficiencyCheckpoint = {
-        ...checkpoint,
-        input: { ...checkpoint.input, expandablePageAliases: [] },
-      };
-      expect(acquisitionCallsFromGate(bookOnly, expandResult('src_2'), PAGE_BUDGET)).toBeUndefined();
+    it('未把该别名列为可精读（含 book_only 场景）→ 不合成动作', () => {
+      const bookOnly = { ...context, expandablePageAliases: [] };
+      expect(acquisitionCallsFor(bookOnly, expandIntent('src_2'), PAGE_BUDGET, 'action_resolver')).toBeUndefined();
     });
 
-    it('该动作已消费 → 不重放（同 revision 的判定被复用时不会一轮一轮重发同一条）', () => {
-      expect(acquisitionCallsFromGate(checkpoint, expandResult('src_2'), {
+    it('该动作已消费 → 不重放（同一份建议被复用时不会一轮一轮重发同一条）', () => {
+      expect(acquisitionCallsFor(context, expandIntent('src_2'), {
         ...PAGE_BUDGET,
         consumedActionKeys: [acquisitionActionKey('read_page', { alias: 'src_2' })],
-      })).toBeUndefined();
+      }, 'action_resolver')).toBeUndefined();
     });
   });
 
   it('一批里只剔除已消费的那条，未消费的照常执行（恢复时不跳过未消费 action）', () => {
     const checkpoint: SufficiencyCheckpoint = {
       evidenceRevisionId: REVISION_ID,
-      input: { ...s03, candidates: [webCandidate('src_2', 'https://example.com/a')], expandablePageAliases: ['src_2'] },
+      input: { ...s03 },
+      expandablePageAliases: ['src_2'],
       openRequiredGapIds: ['mechanism', 'source'],
       canonicalProgress: {
         answerDimensions: [
@@ -365,12 +300,16 @@ describe('Evidence Sufficiency Gate', () => {
           { id: 'source', label: '出处', necessity: 'required', status: 'missing', supportingAliases: [], attempts: 1, lastUpdatedTurn: 1 },
         ],
       },
-      currentQueriesByGap: { source: 'old source query' },
+      currentQueriesByGap: { mechanism: 'old mechanism query', source: 'old source query' },
       searchTemplatesByGap: {
+        mechanism: { tool: 'search_books', input: { query: 'old mechanism query', targetRefs: ['book:b1'], gapId: 'mechanism' } },
         source: { tool: 'search_books', input: { query: 'old source query', targetRefs: ['book:b1'], gapId: 'source' } },
       },
     };
-    const searchInput = {
+    const mechanismInput = {
+      gapId: 'mechanism', query: 'new mechanism query', queryLanguage: 'en', targetRefs: ['book:b1'],
+    };
+    const sourceInput = {
       gapId: 'source', query: 'new source query', queryLanguage: 'en', targetRefs: ['book:b1'],
     };
     const calls = acquisitionCallsFromGate(checkpoint, {
@@ -380,19 +319,19 @@ describe('Evidence Sufficiency Gate', () => {
         { id: 'mechanism', status: 'missing', supportingAliases: [], analysis: '缺机制。' },
         { id: 'source', status: 'missing', supportingAliases: [], analysis: '缺出处。' },
       ],
-      nextAcquisitions: [
-        { kind: 'expand_page', gapId: 'mechanism', targetAlias: 'src_2', rationale: '读正文。' },
-        { kind: 'search', gapId: 'source', query: 'new source query', queryLanguage: 'en', rationale: '补查。' },
+      nextQueries: [
+        { gapId: 'mechanism', query: 'new mechanism query', queryLanguage: 'en', rationale: '补查机制。' },
+        { gapId: 'source', query: 'new source query', queryLanguage: 'en', rationale: '补查。' },
       ],
     }, {
       ...PAGE_BUDGET,
-      consumedActionKeys: [acquisitionActionKey('read_page', { alias: 'src_2' })],
+      consumedActionKeys: [acquisitionActionKey('search_books', mechanismInput)],
     });
 
     expect(calls).toHaveLength(1);
     expect(calls?.[0]).toMatchObject({
       tool: 'search_books',
-      input: searchInput,
+      input: sourceInput,
       acquisition: { origin: 'gate_policy', gapId: 'source' },
     });
   });
@@ -413,6 +352,7 @@ describe('Evidence Sufficiency Gate', () => {
           candidate('src_1', 'a'), candidate('src_2', 'b'), candidate('src_3', 'c'), candidate('src_4', 'd'),
         ],
       },
+      expandablePageAliases: [],
       openRequiredGapIds: ['d2'],
       canonicalProgress: {
         answerDimensions: [
@@ -432,7 +372,7 @@ describe('Evidence Sufficiency Gate', () => {
         { id: 'd1', status: 'supported' as const, supportingAliases: ['src_3'], analysis: '支持。' },
         { id: 'd2', status: 'supported' as const, supportingAliases: ['src_4'], analysis: '支持。' },
       ],
-      nextAcquisitions: [],
+      nextQueries: [],
     };
     const assessment = buildSufficientAssessment(checkpoint, result);
     expect(assessment).toEqual({

@@ -221,7 +221,7 @@ const SUFFICIENT_RESULT: SufficiencyGateResult = {
     supportingAliases: ['src_1'],
     analysis: '候选直接给出完整因果链。',
   }],
-  nextAcquisitions: [],
+  nextQueries: [],
 };
 
 // ── 方案 §五-阶段0 第 1 项：首次搜索已完整回答 ────────────────────────────

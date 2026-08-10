@@ -192,7 +192,7 @@ export interface ResearchSessionV2Init {
 /**
  * 阶段 2 WP-10（方案 §3.6）：Runtime 合成的取证动作的结构化来源。
  * - `initial_bootstrap`：Probe 种子轮 / coverage bootstrap 由 run() 直接排出的首批检索；
- * - `gate_policy`：Evidence Decision Policy 的 nextAcquisitions 被 Runtime 映射成的动作；
+ * - `gate_policy`：Evidence Decision Policy 的 nextQueries 被 Runtime 映射成的动作；
  * - `action_resolver`：可选 Action Resolver 补全的动作（阶段 4 才有产出方，本阶段无写入点）。
  * - `coverage_policy`（阶段 5 / §3.7）：Coverage Policy Gate 按「未覆盖遍历单元」确定性合成的
  *   动作。它与 gate_policy 的区别不是记账口径而是**门禁语义**：覆盖动作服务整个 scope、不带

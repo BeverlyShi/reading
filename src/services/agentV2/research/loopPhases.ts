@@ -54,22 +54,16 @@ export function policyAssessmentOf(
   checkpoint: SufficiencyCheckpoint,
   result: SufficiencyGateResult,
 ): PolicyAssessment {
-  const nextAcquisitions: PolicyAcquisitionIntent[] = result.nextAcquisitions.map(next => (
-    next.kind === 'expand_page'
-      ? {
-          kind: 'expand_page',
-          gapId: next.gapId,
-          targetAlias: next.targetAlias,
-          ...(next.rationale ? { rationale: next.rationale } : {}),
-        }
-      : {
-          kind: 'search',
-          gapId: next.gapId,
-          query: next.query,
-          queryLanguage: next.queryLanguage,
-          ...(next.rationale ? { rationale: next.rationale } : {}),
-        }
-  ));
+  // P2-1：Gate 契约收窄回纯 search（nextQueries，无 kind 字段），Policy 意图统一补上
+  // kind='search' 标签——expand_page 分支不再由 Gate 产出，PolicyAcquisitionIntent 的联合类型
+  // 暂时保留是为了不动 researchAgentPolicy.ts 的既有面（它不专属于 Gate 契约）。
+  const nextAcquisitions: PolicyAcquisitionIntent[] = result.nextQueries.map(next => ({
+    kind: 'search',
+    gapId: next.gapId,
+    query: next.query,
+    queryLanguage: next.queryLanguage,
+    ...(next.rationale ? { rationale: next.rationale } : {}),
+  }));
   return {
     evidenceRevisionId: checkpoint.evidenceRevisionId,
     verdict: result.verdict,

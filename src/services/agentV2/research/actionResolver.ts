@@ -1,8 +1,9 @@
 /**
  * research/actionResolver.ts — 可选 Action Resolver（方案 §3.6 第 3 条路径 / §3.11 / §五-阶段4 第 2 项）
  *
- * 常规轮不经过它：Gate 的 `nextAcquisitions` 能被 Runtime 唯一且安全地映射成工具调用时，
- * 研究环一次模型调用都不用多花（search/expand_page 两条快速路径，见 sufficiencyCheckpoint.ts）。
+ * 常规轮不经过它：Gate 的 `nextQueries` 能被 Runtime 唯一且安全地映射成工具调用时，研究环一次
+ * 模型调用都不用多花（search 快速路径，见 sufficiencyCheckpoint.ts）。Resolver 自己仍保留
+ * search/expand_page 两种建议——精读快速路径没有随 Gate 契约收窄一起消失，只是不再由 Gate 触发。
  * 只有两种触发：
  *  1. `no_mappable_intent`：Gate 判定不足，但意图指向已 supported / 已 blocked / 不存在的缺口，
  *     或该缺口没有可复用的检索模板——Runtime 判不出安全动作（loopDriver.planAfterAssessment 的
@@ -29,8 +30,18 @@ import { ProtocolValidationError } from '../protocol';
 import { withLlmTrace } from '../traceLlm';
 import { ACTION_RESOLVER_SYSTEM_PROMPT } from './actionResolverPrompt';
 import { fingerprintQuery } from './queryFingerprint';
-import type { SufficiencyGateNextAcquisition } from './sufficiencyGate';
 import { isQueryLanguageMismatch } from './tools/queryLanguage';
+
+/**
+ * P2-1：Gate 的输出契约收窄回纯 search 之后，Resolver 不再能复用 Gate 侧的公共 union 类型
+ * （sufficiencyGate.ts 已经没有 expand_page 分支）。Resolver 仍保留 search | expand_page 两条
+ * 建议——这是它区别于 Gate 快速路径的价值所在（P2-3 才会决定 Resolver 本身的去留）——因此在
+ * 本地声明一份结构等价的类型，与 sufficiencyCheckpoint.ts 的 SearchAcquisitionIntent /
+ * ExpandPageAcquisitionIntent 是同形但独立的两份（映射通道靠结构类型兼容，不靠共享声明）。
+ */
+export type ActionResolverAction =
+  | { kind: 'search'; gapId: string; query: string; queryLanguage: 'zh' | 'en'; rationale: string }
+  | { kind: 'expand_page'; gapId: string; targetAlias: string; rationale: string };
 
 /** 触发原因（只有这两种，见文件头注释）；随 Trace 一起观测，不参与解析 */
 export type ActionResolverCause = 'no_mappable_intent' | 'no_revision_redirect';
@@ -54,7 +65,7 @@ export interface ActionResolverInput {
 
 export interface ActionResolverService {
   /** 输出单个取证意图；不可用/非法由调用方按 fail-safe 处理（本服务只抛错，不猜） */
-  resolve(input: ActionResolverInput, signal: AbortSignal): Promise<SufficiencyGateNextAcquisition>;
+  resolve(input: ActionResolverInput, signal: AbortSignal): Promise<ActionResolverAction>;
 }
 
 export type ActionResolverCompletion = (
@@ -83,7 +94,7 @@ function text(value: unknown, field: string): string {
 export function parseActionResolverAction(
   value: unknown,
   input: ActionResolverInput,
-): SufficiencyGateNextAcquisition {
+): ActionResolverAction {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail('输出必须是对象');
   const root = value as Record<string, unknown>;
   const gapId = text(root.gapId, 'gapId');

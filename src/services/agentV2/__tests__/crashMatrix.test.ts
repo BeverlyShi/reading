@@ -413,7 +413,7 @@ describe('崩溃矩阵 5 · 证据已并入 revision、Gate 尚未执行（方�
     dimensions: [{
       id: SEED_GAP_ID, status: 'supported', supportingAliases: ['src_1'], analysis: '完整。',
     }],
-    nextAcquisitions: [],
+    nextQueries: [],
   };
 
   it('恢复后该 Gate operation 只执行/读取一次，且不被 guard 抢先收口', async () => {
@@ -486,12 +486,13 @@ describe('崩溃矩阵 5 · 证据已并入 revision、Gate 尚未执行（方�
   });
 
   /**
-   * WP-9 契约升级的恢复兼容：升级前落库的 Gate operation 输出带的是旧字段 `nextQueries`。
-   * 恢复时 validate（assertSufficiencyGateOperationOutput → 新契约的形状校验）会拒绝它，
-   * 异常被 assessEvidence 的既有 fail-open 兜住：研究不阻断、不重问判官，本轮回到 Researcher
-   * 自主取证。这条边不需要写兼容读取代码，但必须被钉住——静默读进新路由才是危险的。
+   * P2-1 契约收窄回纯 search 的恢复兼容：WP-9 时期落库的 Gate operation 输出带的是判别 union
+   * 字段 `nextAcquisitions`（search | expand_page）。恢复时 validate
+   * （assertSufficiencyGateOperationOutput → 新契约的形状校验）会拒绝它，异常被 assessEvidence
+   * 的既有 fail-open 兜住：研究不阻断、不重问判官，本轮回到 Researcher 自主取证。这条边不需要
+   * 写兼容读取代码，但必须被钉住——静默读进新路由才是危险的。
    */
-  it('旧契约（nextQueries）的已完成 Gate operation：恢复时不炸、不重问判官，fail-open 回 Researcher', async () => {
+  it('旧契约（nextAcquisitions）的已完成 Gate operation：恢复时不炸、不重问判官，fail-open 回 Researcher', async () => {
     const judge = vi.fn(async () => SUFFICIENT);
     const { deps, repository } = await setupLoop({
       sufficiencyGate: { judge },
@@ -517,7 +518,7 @@ describe('崩溃矩阵 5 · 证据已并入 revision、Gate 尚未执行（方�
       workToolUseIds: new Set(['seed-begin', 'seed-1']),
     });
 
-    // 升级前那一次判定的落库形态：checkpoint.input 没有 expandablePageAliases，result 带 nextQueries。
+    // 升级前那一次判定的落库形态：result 带判别 union 字段 nextAcquisitions（而不是 nextQueries）。
     const taskContractHash = taskContractHashOf(session.contract);
     const revision = latestEvidenceRevision({
       researchSessionId: SESSION_ID,
@@ -554,7 +555,9 @@ describe('崩溃矩阵 5 · 证据已并入 revision、Gate 尚未执行（方�
         verdict: 'insufficient',
         decisionReason: '仍缺核心证据。',
         dimensions: [{ id: SEED_GAP_ID, status: 'missing', supportingAliases: [], analysis: '未覆盖。' }],
-        nextQueries: [{ gapId: SEED_GAP_ID, query: 'q2', queryLanguage: 'en', rationale: '补查。' }],
+        nextAcquisitions: [{
+          kind: 'search', gapId: SEED_GAP_ID, query: 'q2', queryLanguage: 'en', rationale: '补查。',
+        }],
       },
     }, now);
 
@@ -567,7 +570,7 @@ describe('崩溃矩阵 5 · 证据已并入 revision、Gate 尚未执行（方�
     expect(judge).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(
       '[agentV2] Evidence Sufficiency Gate 降级：',
-      expect.objectContaining({ message: expect.stringContaining('nextAcquisitions 必须是数组') }),
+      expect.objectContaining({ message: expect.stringContaining('nextQueries 必须是数组') }),
     );
     warn.mockRestore();
   });
@@ -590,9 +593,7 @@ describe('崩溃矩阵 10 · Gate 已判定、合成 action 尚未执行（方�
     verdict: 'insufficient',
     decisionReason: '仍缺机制链条。',
     dimensions: [{ id: SEED_GAP_ID, status: 'missing', supportingAliases: [], analysis: '未覆盖。' }],
-    nextAcquisitions: [{
-      kind: 'search', gapId: SEED_GAP_ID, query: 'q2', queryLanguage: 'en', rationale: '补查机制。',
-    }],
+    nextQueries: [{ gapId: SEED_GAP_ID, query: 'q2', queryLanguage: 'en', rationale: '补查机制。' }],
   };
 
   it('恢复后不重问判官，且执行的是同一个未消费 action；该 action 有结果后不再重放', async () => {

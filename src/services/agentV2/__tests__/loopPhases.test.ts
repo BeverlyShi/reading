@@ -83,14 +83,13 @@ const CHECKPOINT = {
 } as unknown as SufficiencyCheckpoint;
 
 describe('policyAssessmentOf', () => {
-  it('nextAcquisitions 逐条映射成 Policy 意图（search 与 expand_page 各一条），开放缺口原样透传', () => {
+  it('nextQueries 逐条映射成 Policy 意图（补上 kind=search），开放缺口原样透传', () => {
     const result: SufficiencyGateResult = {
       verdict: 'insufficient',
       decisionReason: '缺少根源。',
       dimensions: [{ id: 'd2', status: 'missing', supportingAliases: [], analysis: '未出现。' }],
-      nextAcquisitions: [
-        { kind: 'search', gapId: 'd2', query: 'root cause', queryLanguage: 'en', rationale: '补查根源。' },
-        { kind: 'expand_page', gapId: 'd2', targetAlias: 'src_3', rationale: '读正文。' },
+      nextQueries: [
+        { gapId: 'd2', query: 'root cause', queryLanguage: 'en', rationale: '补查根源。' },
       ],
     };
     expect(policyAssessmentOf(CHECKPOINT, result)).toEqual({
@@ -98,7 +97,6 @@ describe('policyAssessmentOf', () => {
       verdict: 'insufficient',
       nextAcquisitions: [
         { kind: 'search', gapId: 'd2', query: 'root cause', queryLanguage: 'en', rationale: '补查根源。' },
-        { kind: 'expand_page', gapId: 'd2', targetAlias: 'src_3', rationale: '读正文。' },
       ],
       openRequiredGapIds: ['d1', 'd2'],
     });
@@ -109,7 +107,7 @@ describe('policyAssessmentOf', () => {
       verdict: 'sufficient',
       decisionReason: '已覆盖。',
       dimensions: [{ id: 'd1', status: 'supported', supportingAliases: ['src_1'], analysis: '完整。' }],
-      nextAcquisitions: [],
+      nextQueries: [],
     };
     const assessment = policyAssessmentOf(CHECKPOINT, result);
     expect(assessment.verdict).toBe('sufficient');

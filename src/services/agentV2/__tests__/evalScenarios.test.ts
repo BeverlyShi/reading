@@ -51,6 +51,7 @@ import {
 } from '../protocol';
 import type { AgentEventSink, AgentWorkflowServices, AnswerServiceV2, ProbeService } from '../services';
 import type { SufficiencyGateResult, SufficiencyGateService } from '../research/sufficiencyGate';
+import type { ActionResolverService } from '../research/actionResolver';
 
 function makeDb() {
   const sqlite = new DatabaseSync(':memory:');
@@ -143,17 +144,17 @@ function sufficientOn(aliases: string[]): SufficiencyGateResult {
     verdict: 'sufficient',
     decisionReason: '候选已完整回答问题。',
     dimensions: [{ id: SEED_GAP_ID, status: 'supported', supportingAliases: aliases, analysis: '直接命中。' }],
-    nextAcquisitions: [],
+    nextQueries: [],
   };
 }
 
-/** 不足 + 一条下一取证意图（search 或 expand_page） */
-function insufficientWith(next: SufficiencyGateResult['nextAcquisitions'][number]): SufficiencyGateResult {
+/** 不足 + 一条下一条 query（P2-1：Gate 只再产出 search 意图） */
+function insufficientWith(next: SufficiencyGateResult['nextQueries'][number]): SufficiencyGateResult {
   return {
     verdict: 'insufficient',
     decisionReason: '仍缺直接支持的正文。',
     dimensions: [{ id: SEED_GAP_ID, status: 'missing', supportingAliases: [], analysis: '尚未覆盖。' }],
-    nextAcquisitions: [next],
+    nextQueries: [next],
   };
 }
 
@@ -161,6 +162,7 @@ interface LoopSetupOptions {
   taskId: string;
   conversationId: string;
   sufficiencyGate?: SufficiencyGateService;
+  actionResolver?: ActionResolverService;
   bookResultsByQuery?: Record<string, NormalizedSearchResult[]>;
   webResultsByQuery?: Record<string, NormalizedSearchResult[]>;
   readWebpage?: (url: string) => Promise<{ content: string; title?: string; truncated: boolean } | null>;
@@ -228,6 +230,7 @@ async function setupLoop(opts: LoopSetupOptions) {
     },
     toolExecutor,
     ...(opts.sufficiencyGate ? { sufficiencyGate: opts.sufficiencyGate } : {}),
+    ...(opts.actionResolver ? { actionResolver: opts.actionResolver } : {}),
     eventSink,
     guard,
     now: () => new Date().toISOString(),
@@ -402,7 +405,7 @@ describe('评测场景 3 · 第一批不足 → 第二轮继续 → 回答', () 
     const taskId = nextTaskId();
     const conversationId = `conv-${taskId}`;
     const { gate, judge } = scriptedJudge([
-      insufficientWith({ kind: 'search', gapId: SEED_GAP_ID, query: 'q2', queryLanguage: 'zh', rationale: '换一个更具体的说法。' }),
+      insufficientWith({ gapId: SEED_GAP_ID, query: 'q2', queryLanguage: 'zh', rationale: '换一个更具体的说法。' }),
       sufficientOn(['src_1', 'src_2']),
     ]);
     const { deps } = await setupLoop({
@@ -426,7 +429,13 @@ describe('评测场景 4 · web 摘要 → read_page → passage → 引用 → 
     + '这一过程主要发生在叶绿体中，光合作用效率受光照强度和温度影响很大。';
 
   it('read_page 把 citable=false 的网页摘要提升为 citable=true 候选，随后被引用并晋升为 Evidence', async () => {
+    // P2-1：Gate 契约收窄回纯 search 之后，精读整页不再由 Gate 直接触发——这里改走 Action
+    // Resolver 的 expand_page 建议：Gate 给的第二条 query 命中 0 结果（无新 revision）→
+    // Runtime 按 §3.6 第 3 条路径首次 no-revision 换向问 Resolver → Resolver 建议精读原摘要。
     const taskId = nextTaskId();
+    const resolve: ActionResolverService['resolve'] = vi.fn(async () => ({
+      kind: 'expand_page' as const, gapId: SEED_GAP_ID, targetAlias: 'src_1', rationale: '正文里应有完整过程。',
+    }));
     const { snapshot, repository } = await runPipeline({
       taskId, conversationId: `conv-${taskId}`,
       decision: investigateDecision({
@@ -434,9 +443,10 @@ describe('评测场景 4 · web 摘要 → read_page → passage → 引用 → 
         initialSearchCalls: [{ toolUseId: 'seed-1', tool: 'search_web', input: { query: 'photosynthesis' } }],
       }),
       sufficiencyGate: scriptedJudge([
-        insufficientWith({ kind: 'expand_page', gapId: SEED_GAP_ID, targetAlias: 'src_1', rationale: '正文里应有完整过程。' }),
+        insufficientWith({ gapId: SEED_GAP_ID, query: 'q2', queryLanguage: 'zh', rationale: '换一个更具体的说法。' }),
         sufficientOn(['src_2']),
       ]).gate,
+      actionResolver: { resolve },
       webResultsByQuery: { photosynthesis: [webHit('w1', 'http://bio.example.com/photo')] },
       readWebpage: async () => ({ content: RELEVANT, truncated: false }),
       // P0-1：Risk Gate 已删除，search_web + read_page + submit_answer 共 3 轮不再触发任何
@@ -613,7 +623,7 @@ describe('评测场景 13 · 研究中用户取消', () => {
     const { deps } = await setupLoop({
       taskId, conversationId,
       sufficiencyGate: scriptedJudge([
-        insufficientWith({ kind: 'search', gapId: SEED_GAP_ID, query: 'q2', queryLanguage: 'zh', rationale: '继续取证。' }),
+        insufficientWith({ gapId: SEED_GAP_ID, query: 'q2', queryLanguage: 'zh', rationale: '继续取证。' }),
       ]).gate,
       bookResultsByQuery: { q1: [bookHit('c1')], q2: [bookHit('c2')] },
     });
