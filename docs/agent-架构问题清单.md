@@ -8,15 +8,15 @@
 
 | 编号 | 标题 | 严重度 | 类别 | 讨论状态 |
 |------|------|--------|------|----------|
-| P0-1 | 全程无流式 + 串行 LLM 调用堆叠，最坏路径用户干等 3-5 分钟 | P0 | 体验/延迟 | 已实施待验收（分支 p0-1-agent-latency） |
-| P0-2 | 全线降档 flash 但没有自动化质量哨兵 | P0 | 质量风险 | 第一层已实施待验收（分支 p0-2-metrics-dashboard）；07-31 全量降档已撤销（2026-08-03，commit 6077f91） |
-| P1-3 | DeepSeek 单供应商无 failover | P1 | 健壮性 | 待讨论 |
-| P1-4 | 滚动摘要静默降级无出口 | P1 | 健壮性/可观测 | 待讨论 |
-| P1-5 | 恢复结果只落库不上屏 | P1 | 体验 | 待讨论 |
+| P0-1 | 全程无流式 + 串行 LLM 调用堆叠，最坏路径用户干等 3-5 分钟 | P0 | 体验/延迟 | 已合入 main（PR #550，2026-08-03） |
+| P0-2 | 全线降档 flash 但没有自动化质量哨兵 | P0 | 质量风险 | 第一层已合入 main（PR #551，2026-08-03）；07-31 全量降档已撤销（commit 6077f91，随 PR #550 合入） |
+| P1-3 | DeepSeek 单供应商无 failover | P1 | 健壮性 | 已定向（兜底供应商），本期不实施 |
+| P1-4 | 滚动摘要静默降级无出口 | P1 | 健壮性/可观测 | 已合入 main（PR #552，2026-08-03） |
+| P1-5 | 恢复结果只落库不上屏 | P1 | 体验 | 已合入 main（PR #552，与 P1-4 同支） |
 | P1-6 | probe 单点承压，错路由无防线 | P1 | 质量风险 | 待讨论 |
 | P2-7 | token 预算全靠字符估算 | P2 | 正确性边缘 | 待讨论 |
-| P2-8 | 文档与代码不一致（5 条） | P2 | 维护性 | 待讨论 |
-| P2-9 | V1 遗留文件仅服务遗留恢复 | P2 | 维护性 | 待讨论 |
+| P2-8 | 文档与代码不一致（5 条） | P2 | 维护性 | 已合入 main（PR #553，2026-08-03） |
+| P2-9 | V1 遗留文件仅服务遗留恢复 | P2 | 维护性 | 已合入 main（PR #553，与 P2-8 同支；'complete' 已随 DB 迁移 v61 归一） |
 
 ---
 
@@ -260,7 +260,7 @@ _待讨论_
 
 ### 讨论结论
 
-_待讨论_
+2026-08-03 已定：以代码为准一次性纠偏前 4 条（researcherLoop 唯一路径、全线 flash、V1 相位链退役、逻辑图路径清理），第 5 条 answer_stream 文档与代码一致仅确认不改。实现见 `docs/P2-8-9-文档纠偏与V1清理-实施方案.md`，分支 `p2-8-9-doc-v1-cleanup`（与 P2-9 同支验收）。
 
 ---
 
@@ -286,4 +286,10 @@ _待讨论_
 
 ### 讨论结论
 
-_待讨论_
+2026-08-03 已定并修正事实：`researchService.ts` 等 V1 文件在 BEV-375/379 时已删，真正残余是「遗留任务恢复读旧数据」的兼容分支（workflowActors/answerActors/recovery/registry 的 `'complete'` 等）。可删除性论证：恢复窗口 72h（`RESUME_MAX_AGE_MS`），V1 退役至今远超窗口，V1 时代未终态任务只会被 expireTask 过期取消、不进恢复执行，故兼容分支不可达。执行口径：逐个论证后删，论证不出的保留；`'complete'` 走 DB 迁移 v61 归一为 `'completed'` 后删兼容。实现见 `docs/P2-8-9-文档纠偏与V1清理-实施方案.md`，已随 PR #553 合入 main（2026-08-03）。
+
+**实施中发现的遗留后续**（超出本次授权范围，未动，留待后续评估）：
+
+- `services-ai.md` 106-158/226-390 行仍有大段引用已删 V1 phase 文件（`researchPhase.ts`/`gatePhase.ts` 等）的描述，属大段重构，建议单独清理；
+- `answerActors.ts` 的 `summarizeEvidence` + `workflowMachine.ts` 的 `summarizing_evidence` 状态：recovery.ts 的 v1 fallback 删除后已论证 100% 无生产触达路径，但彻底清理需动 workflowMachine.ts，本次按「宁可少删」保留（recovery.ts/registry.ts 注释里有记录）；
+- `research/limits.ts` 的 v1 专属常量（`MAX_SUPERVISOR_ROUNDS` 等）与 `testing/fixtures.ts` 的 `completedResearch`/`researchOutput` 已无引用，属死代码。

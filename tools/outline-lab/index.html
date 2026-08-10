@@ -1,0 +1,1492 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>提炼到画布 · 大纲实验台</title>
+<style>
+  :root{
+    --brand:#3a7afe;
+    --brand-tint:#eef3ff;
+    --ink:#1c2024;
+    --body:#3c434b;
+    --sum:#7b848e;
+    --rule:#e6e9ee;
+    --bg:#f5f6f8;
+    --card:#ffffff;
+    --warn:#c8811a;
+    --warn-bg:#fdf5e8;
+    --danger:#e5484d;
+    --danger-bg:#fdeff0;
+    --ok:#1f9254;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;background:var(--bg);color:var(--ink);
+    font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    display:flex;flex-direction:column;overflow:hidden;
+  }
+  button{font:inherit;cursor:pointer}
+  textarea,input,select{font:inherit;color:inherit}
+
+  /* ── 顶栏 ── */
+  header{
+    flex:0 0 auto;display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+    padding:10px 18px;background:#fff;border-bottom:1px solid var(--rule);
+  }
+  header h1{margin:0;font-size:15px;font-weight:600;letter-spacing:.2px}
+  header .sep{width:1px;height:20px;background:var(--rule)}
+  .field{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--sum)}
+  .field input[type=text],.field input[type=password],.field input[type=number],.field select{
+    border:1px solid var(--rule);border-radius:8px;padding:5px 8px;background:#fff;outline:none;
+  }
+  .field input:focus,.field select:focus{border-color:var(--brand)}
+  .field input[type=password]{width:190px}
+  .field input[type=number]{width:78px}
+  .toggle{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
+  .toggle input{width:15px;height:15px;accent-color:var(--brand);cursor:pointer}
+
+  /* ── 主体两栏 ── */
+  main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(340px,42%) 1fr;gap:1px;background:var(--rule)}
+  .col{background:var(--bg);min-height:0;display:flex;flex-direction:column}
+
+  .pane{display:flex;flex-direction:column;min-height:0;background:#fff;border:1px solid var(--rule);border-radius:12px;margin:12px;overflow:hidden}
+  .pane + .pane{margin-top:0}
+  .pane-head{
+    flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px;
+    padding:8px 12px;border-bottom:1px solid var(--rule);background:#fbfcfd;
+  }
+  .pane-head b{font-size:12px;font-weight:600;color:var(--body);letter-spacing:.3px}
+  .pane-head .hint{font-size:11px;color:var(--sum)}
+  .pane-body{flex:1;min-height:0;overflow:auto}
+  textarea{
+    width:100%;height:100%;border:0;outline:none;resize:none;padding:12px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.7;
+    color:var(--body);background:#fff;
+  }
+  #sysPane{flex:1.15}
+  #inputPane{flex:1}
+
+  .runbar{flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:0 12px 12px}
+  .run{
+    flex:0 0 auto;white-space:nowrap;
+    background:var(--brand);color:#fff;border:0;border-radius:10px;padding:9px 18px;font-size:13px;font-weight:600;
+  }
+  .run:disabled{opacity:.5;cursor:not-allowed}
+  .ghost{background:#fff;border:1px solid var(--rule);border-radius:8px;padding:6px 12px;font-size:12px;color:var(--body)}
+  .ghost:hover{border-color:var(--brand);color:var(--brand)}
+  /* 报错可能很长，限两行省略——不许把「提炼大纲」按钮挤变形 */
+  .status{
+    flex:1;min-width:0;font-size:12px;color:var(--sum);
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+  }
+  .status.err{color:var(--danger)}
+
+  /* ── 右栏 tabs ── */
+  .tabs{flex:0 0 auto;display:flex;gap:4px;padding:12px 12px 0}
+  .tab{
+    background:transparent;border:1px solid transparent;border-radius:8px;padding:6px 12px;
+    font-size:12.5px;color:var(--sum);
+  }
+  .tab.on{background:#fff;border-color:var(--rule);color:var(--ink);font-weight:600}
+  .tabpanes{flex:1;min-height:0;display:flex;flex-direction:column}
+  .tabpane{display:none;flex:1;min-height:0}
+  .tabpane.on{display:flex;flex-direction:column}
+  pre.raw{
+    margin:0;padding:14px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:12.5px;line-height:1.65;color:var(--body);white-space:pre-wrap;word-break:break-word;
+  }
+  .think{white-space:pre-wrap;padding:14px;font-size:13px;color:var(--sum);line-height:1.8}
+
+  /* ── 大纲渲染 ── */
+  .outline{padding:16px 18px}
+  .root-head{margin-bottom:14px}
+  .root-title{font-size:19px;font-weight:600;letter-spacing:.2px}
+  .root-sum{margin-top:4px;font-size:13px;color:var(--sum)}
+  .lintbar{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0}
+  .node{position:relative}
+  .kids{margin-left:11px;padding-left:20px;border-left:1px solid #dfe4ec}
+  .row{display:flex;align-items:flex-start;gap:8px;padding:5px 0}
+  .caret{
+    flex:0 0 auto;width:16px;height:22px;border:0;background:none;color:var(--brand);
+    font-size:10px;line-height:22px;padding:0;text-align:center;
+  }
+  .caret.leaf{visibility:hidden}
+  .dot{flex:0 0 auto;width:9px;height:9px;margin-top:7px;border-radius:50%}
+  .dot.dir{background:var(--brand)}
+  .dot.leaf{background:#fff;border:2px solid var(--brand)}
+  .titlewrap{flex:1;min-width:0}
+  .ntitle{font-size:14px;font-weight:500;color:var(--ink)}
+  .ntitle.dir{font-weight:600}
+  .nsum{font-size:12.5px;color:var(--sum);margin-top:1px}
+  .chip{
+    display:inline-block;margin-left:6px;padding:1px 6px;border-radius:6px;
+    font-size:10.5px;font-weight:600;vertical-align:1px;
+  }
+  .chip.count{background:var(--brand-tint);color:var(--brand)}
+  .chip.warn{background:var(--warn-bg);color:var(--warn)}
+  .chip.bad{background:var(--danger-bg);color:var(--danger)}
+  .chip.ok{background:#eaf6ef;color:var(--ok)}
+  .cardbox{
+    margin:2px 0 10px 33px;padding:4px 13px;background:#fbfcfe;
+    border:1px solid var(--rule);border-left:3px solid var(--brand);border-radius:10px;
+  }
+  .point + .point{border-top:1px solid #eef1f5}
+  .ptitle{
+    display:flex;align-items:baseline;gap:6px;padding:9px 0;
+    font-size:12.5px;font-weight:600;color:var(--brand);cursor:pointer;user-select:none;
+  }
+  .point.nobody > .ptitle{cursor:default}
+  .ptitle:hover{color:#2a63d8}
+  .pcaret{flex:0 0 auto;width:9px;font-size:8px;color:var(--brand);opacity:.65}
+  .pcaret::before{content:'▶'}
+  .point.open .pcaret::before{content:'▼'}
+  .point.nobody .pcaret{visibility:hidden}
+  .pbody{
+    display:none;padding:0 0 11px 15px;
+    font-size:13px;color:var(--body);line-height:1.75;white-space:pre-wrap;
+  }
+  .point.open .pbody{display:block}
+  .empty{padding:40px 20px;text-align:center;color:var(--sum);font-size:13px}
+  .collapsed > .kids,.collapsed > .cardbox{display:none}
+
+  /* ── 左栏 prompt 分页 ── */
+  .ptabs{display:flex;gap:2px}
+  .ptab{
+    background:transparent;border:0;border-radius:6px;padding:3px 8px;
+    font-size:11.5px;font-weight:600;letter-spacing:.3px;color:var(--sum);
+  }
+  .ptab.on{background:var(--brand-tint);color:var(--brand)}
+
+  /* ── 增量：落位决策条 + 本轮改动高亮 ── */
+  .decision{
+    margin:14px 18px 0;padding:10px 12px;border-radius:10px;
+    background:var(--brand-tint);border:1px solid color-mix(in srgb,var(--brand) 22%,transparent);
+    font-size:12.5px;color:var(--body);line-height:1.7;
+  }
+  .decision b{color:var(--brand)}
+  .decision.noop{background:#f4f6f8;border-color:var(--rule)}
+  .decision.noop b{color:var(--sum)}
+  .decision .why{color:var(--sum)}
+
+  .decision.err{background:var(--danger-bg);border-color:#f3c9cb}
+  .dhead{font-size:11px;font-weight:700;letter-spacing:.4px;color:var(--brand);margin-bottom:6px}
+  .decision.noop .dhead{color:var(--sum)}
+  .decision.err .dhead{color:var(--danger)}
+  .dtable{border-collapse:collapse;font-size:12.5px}
+  .dtable td{padding:1px 0;vertical-align:top}
+  .dtable td:first-child{width:44px;color:var(--sum)}
+  .dtable code{
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;
+    background:#fff;border:1px solid var(--rule);border-radius:5px;padding:0 5px;
+  }
+  .dresult{margin-top:7px;padding-top:7px;border-top:1px solid rgba(0,0,0,.07);font-weight:600}
+  .ptab[data-state]:not([data-state=""])::after{
+    content:attr(data-state);margin-left:5px;font-size:9.5px;font-weight:600;
+    color:var(--warn);background:var(--warn-bg);border-radius:4px;padding:0 4px;
+  }
+
+  .island + .island{margin-top:26px;padding-top:22px;border-top:1px dashed #d5dbe4}
+  .island.is-renamed > .root-head{
+    background:#eaf1fd;border-radius:10px;padding:8px 10px;margin:-4px -10px 14px;
+    box-shadow:0 0 0 1px #c2d6f8 inset;
+  }
+  .renamed{margin-top:4px;font-size:12.5px;color:var(--brand)}
+  .renamed s{color:var(--sum)}
+  .island.is-new-island > .root-head{
+    background:#eaf6ef;border-radius:10px;padding:8px 10px;margin:-4px -10px 14px;
+    box-shadow:0 0 0 1px #bfe0cd inset;
+  }
+  .islandTag{
+    display:inline-block;margin-right:8px;padding:1px 7px;border-radius:6px;vertical-align:3px;
+    background:var(--brand-tint);color:var(--brand);font-size:11px;font-weight:700;letter-spacing:.3px;
+  }
+
+  /* 本轮新增 / 升格：只描边不换底，避免盖掉原有配色 */
+  .row.is-new .ntitle,.ptitle.is-new{position:relative}
+  .is-new > .row,.point.is-new > .ptitle{
+    background:#eaf6ef;border-radius:8px;box-shadow:0 0 0 1px #bfe0cd inset;
+  }
+  .is-promoted > .row{
+    background:#eaf1fd;border-radius:8px;box-shadow:0 0 0 1px #c2d6f8 inset;
+  }
+  .tagline{
+    display:inline-block;margin-left:6px;padding:1px 6px;border-radius:6px;
+    font-size:10.5px;font-weight:600;
+  }
+  .tagline.new{background:#d8efe1;color:#1f7a48}
+  .tagline.promoted{background:#d6e4fb;color:#2a5fc0}
+  .tagline.pending{background:var(--warn-bg);color:var(--warn)}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>提炼到画布 · 大纲实验台</h1>
+  <div class="sep"></div>
+  <label class="field">API Key
+    <input id="apiKey" type="password" placeholder="sk-…">
+    <span id="keyState" style="font-size:11px">未填</span>
+  </label>
+  <label class="field">模型
+    <select id="model">
+      <option value="deepseek-v4-flash">deepseek-v4-flash</option>
+      <option value="deepseek-v4-pro">deepseek-v4-pro</option>
+    </select>
+  </label>
+  <label class="field toggle"><input id="thinking" type="checkbox"> 思考</label>
+  <label class="field">max_tokens<input id="maxTokens" type="number" value="8192" min="256" step="256"></label>
+  <label class="field">temperature<input id="temp" type="number" value="0.3" min="0" max="2" step="0.1"></label>
+  <label class="field">上下文
+    <select id="ctxMode">
+      <option value="full">完整正文</option>
+      <option value="skeleton">仅标题</option>
+    </select>
+  </label>
+</header>
+
+<main>
+  <!-- 左：输入 -->
+  <div class="col">
+    <div class="pane" id="sysPane">
+      <div class="pane-head">
+        <span class="ptabs">
+          <button class="ptab on" data-p="sys">SYSTEM</button>
+          <button class="ptab" data-p="tail">增量指令</button>
+        </span>
+        <span><button class="ghost" id="resetPrompt">恢复默认</button></span>
+      </div>
+      <div class="pane-body">
+        <textarea id="sys" spellcheck="false"></textarea>
+        <textarea id="tail" spellcheck="false" style="display:none"></textarea>
+      </div>
+    </div>
+
+    <div class="pane" id="inputPane">
+      <div class="pane-head">
+        <b>输入</b><span class="hint">粘贴一段 AI 回答</span>
+      </div>
+      <div class="pane-body"><textarea id="input" spellcheck="false" placeholder="在这里粘贴要提炼的内容…"></textarea></div>
+    </div>
+
+    <div class="runbar">
+      <button class="run" id="run">提炼大纲</button>
+      <span class="status" id="status">就绪</span>
+    </div>
+  </div>
+
+  <!-- 右：输出 -->
+  <div class="col">
+    <div class="tabs">
+      <button class="tab on" data-t="tree">大纲</button>
+      <button class="tab" data-t="req">请求内容</button>
+      <button class="tab" data-t="raw">原始输出</button>
+      <button class="tab" data-t="think">思考过程</button>
+      <span style="flex:1"></span>
+      <button class="ghost" id="copyRaw" style="margin:0 8px 0 0">复制 JSON</button>
+      <button class="ghost" id="saveCase" style="margin:0 8px 0 0;display:none">存为用例</button>
+      <button class="ghost" id="exportCases" style="margin:0 8px 0 0;display:none">导出用例（0）</button>
+      <button class="ghost" id="clearCases" style="margin:0 12px 0 0;display:none">清空用例</button>
+    </div>
+    <div class="tabpanes">
+      <div class="tabpane on" data-t="tree">
+        <div class="pane" style="margin-top:12px">
+          <div class="pane-head">
+            <span style="display:flex;align-items:center;gap:8px">
+              <b>大纲</b>
+              <span class="chip" id="outlineState" style="margin:0">空</span>
+            </span>
+            <span style="display:flex;align-items:center;gap:8px">
+              <button class="ghost" id="fixOutline" style="padding:3px 9px;display:none">固定到大纲</button>
+              <button class="ghost" id="clearOutline" style="padding:3px 9px;display:none">清空</button>
+              <button class="ghost" id="expandAll" style="padding:3px 9px">展开全部内容块</button>
+              <span class="hint" id="lintSummary"></span>
+            </span>
+          </div>
+          <div class="pane-body">
+            <div id="decision" style="display:none"></div>
+            <div class="outline" id="tree"><div class="empty">还没有结果</div></div>
+          </div>
+        </div>
+      </div>
+      <div class="tabpane" data-t="req">
+        <div class="pane" style="margin-top:12px">
+          <div class="pane-head"><b>实际发给模型的内容</b><span class="hint" id="reqMeta"></span></div>
+          <div class="pane-body"><pre class="raw" id="req"></pre></div>
+        </div>
+      </div>
+      <div class="tabpane" data-t="raw">
+        <div class="pane" style="margin-top:12px;flex:0 0 40%">
+          <div class="pane-head"><b>模型本轮返回</b><span class="hint" id="parseState"></span></div>
+          <div class="pane-body"><pre class="raw" id="raw"></pre></div>
+        </div>
+        <div class="pane" style="margin-top:12px">
+          <div class="pane-head">
+            <b>当前大纲 JSON（全部岛）</b>
+            <span style="display:flex;align-items:center;gap:8px">
+              <button class="ghost" id="copyOutline" style="padding:3px 9px">复制</button>
+              <span class="hint" id="jsonMeta"></span>
+            </span>
+          </div>
+          <div class="pane-body"><pre class="raw" id="outlineJson"></pre></div>
+        </div>
+      </div>
+      <div class="tabpane" data-t="think">
+        <div class="pane" style="margin-top:12px">
+          <div class="pane-head"><b>reasoning_content</b><span class="hint">仅思考开启时有</span></div>
+          <div class="pane-body"><div class="think" id="think"></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- 可选：本地未入库的 Key 文件（key.local.js，已 gitignore）。不存在时静默跳过 -->
+<script src="key.local.js" onerror="void 0"></script>
+<script>
+// ───────────────────────── 默认 system prompt ─────────────────────────
+const DEFAULT_PROMPT = `你是阅读研究助手。用户给你一段内容（通常是一次 AI 回答），你要把它提炼成一棵**大纲树**，目的是降低阅读难度——让人扫一眼标题就抓住这段话在说什么。
+
+大纲三层：
+- **岛** = 这段内容整体在给出什么。岛只是一块地，本身没有正文
+- **节点** = 岛里的公民，可以被单独点开、单独追问、单独挂后续讨论。节点可以嵌套子节点
+- **points** = 节点卡片里的内容块，不是公民，不嵌套
+
+children 和 points 的差别不是深度，是身份：**children 是公民，points 是内容。**
+
+## 输出格式
+只输出 JSON，不要解释文字，不要 markdown 代码块。
+
+{
+  "title": "岛名：≤15 字",
+  "summary": "这段内容的主张：≤40 字。原文有才写，没有留空",
+  "children": [
+    {
+      "title": "节点名：≤25 字，是论点本身",
+      "points": [
+        { "title": "小标题：≤12 字", "body": "正文：≤200 字，一段完整的话" }
+      ],
+      "children": []
+    }
+  ]
+}
+
+每层 children 1~7 个，每个节点 points 0~8 个。
+
+## 一、先定岛，岛决定收什么
+先判断这段内容**主要在给出什么**（成因？做法？证据？反驳？），这就是岛名。
+
+**然后只收与岛直接对应的项，其余一律丢弃。** 比如岛是「成因」，那么推论、例子、题外话都不进大纲——它们不是成因。
+
+整段话的**主张**放岛的 summary，不要让它去和节点做兄弟。主张只能抄原文已经说出来的判断，原文没有就留空。
+
+## 二、节点标题写论点，不是写分类
+节点标题要能**独立看懂**，它就是那个论点本身。
+
+- 对：「主因是慢性压力引发的神经炎症」「不触及根源的表面措施无效」
+- 错：「生理根源」「神经机制」「作用分析」——这些是你自己归纳的类别，不是原文说过的话
+
+判据：**这个标题，能不能在原文里指出对应的那一句？** 指不出来就是你造的，删掉。
+
+允许判断句（论点本身就是判断，名词短语装不下）。禁止「什么是…」「…的分析」「…的意义」「浅谈…」这类没信息量的句式。
+
+## 三、并列列举的每一项，各自成节点
+原文并列列举出来的东西（几种病因、几个维度、几条做法），**一项一个节点**，不要合并成一个 point 列表——埋进正文里，它们就再也出不来了。
+
+如果某一项被原文标为主要／关键，在标题里注明，例如「…（主因）」。
+
+## 四、要不要再往下切一层
+判据：**这个子块能不能脱离父节点被单独追问？** 能，才切成子节点；不能，它就是父节点的一个 point。
+
+- **一次最多产 2 层节点**。更深的通常只是提纲条目，应该做成 points。
+- **一个节点要么给 points，要么给 children，不要两样都给**——否则正文会和子话题重复。
+- 默认往少了切：切粗了无非退回「一段话一个节点」，无损；切碎了画布上多出一堆没人会讨论的空节点，得人工收拾。
+
+## 五、points 按原文着墨量给
+points 不是内容的默认去处，它存在只有一个理由：**标题装不下。**
+
+- 原文一句话带过 → 只出标题，points 给空数组（合法）
+- 原文展开讲了 → 按自然分块切，数量与着墨量成正比
+- **不许重复标题已经说过的话**
+- 一个 point 只讲一件事
+- point 的标题必须概括内容，不能是角色名：「作用链条」「四类病因」对，「说明」「背景」「补充」错
+- 只有一个 point 时，标题可以留空（否则必然是把节点标题换个说法重说一遍）
+- points 不嵌套。一块内部还有结构，用一段话说完
+
+## 六、纪律
+- **顺序照原文**，不要重排。
+- **忠于原文**：输入里没有的不要补；只提了一句的不要扩写成一段。
+- 不评价、不建议、不写「这对读者的启发」。
+- 只切出 1 个节点时，岛名**直接照抄该节点的标题**，不要另起一个更宽的名字。
+- 如果这段输入是闲聊、澄清、纠错、致歉、纯礼貌回复，没有值得进画布的东西，直接给 "children": []。`;
+
+// ─────────────── 增量·判位指令（第二段 user 消息末尾追加）───────────────
+// 两段式：第一段纯提炼，和大纲为空时完全同构（同一个 system + 只给原文），提炼规则只在 SYSTEM 里讲一份；
+// 本指令只管第二段——给第一段已经提炼好的小树找落点，不重复提炼工作。
+// 两段刻意共用同一个 system：DeepSeek 前缀缓存从第 0 个 token 起匹配，system 一变缓存就断，
+// 两次请求的 system 字节必须完全相同才能吃到缓存收益。
+const DEFAULT_TAIL = `━━ 本次任务：给已提炼好的小树找落点 ━━
+
+上面给了**现有全部岛的完整内容**（岛 i#、节点 n#、内容块 p#，都带 id）和一棵**已经提炼好的小树**（本轮新内容，结构与 SYSTEM 里一致）。
+
+提炼已经做完了，你不要重做。只做一件事：给这棵小树**整体**找一个落点，**不要拆散**到不同位置。
+
+落点从岛开始逐层下降（对每个岛都试一遍）：
+- 与某个岛是同一个主题                  → 进这个岛，在它的顶层节点里继续下降
+- 与某个岛**不是同一主题、但同属一个母题** → target = 那个岛的 id（i#），在 islandTitle / islandSummary
+                                          里给出母题名与主张；旧岛名会自动降成节点，与小树做兄弟
+- 与所有岛既非同主题、也无共同母题      → target = "new"，另起一个岛
+- 与当前层某个子节点是同一个主题        → 下降进那个子节点，重复本步
+- 与当前层所有子节点都不同主题          → target = 当前层节点的 id，结束
+                                          （当前层就是岛的顶层时给岛的 id，islandTitle 留空——
+                                            岛名已经装得下，不要改它）
+
+**什么算「同属一个母题」**：能用一个自然的上位名把两者概括，而且这个上位名**比两者都更具体一点点**就够。
+- 正例：「阅读文学书籍的方法」+「阅读历史书的方法」→ 母题「阅读不同类型书籍的方法」
+- 正例：「维生素D与睡眠」+「镁摄入与睡眠」→ 母题「营养素与睡眠」
+- 反例：「忙碌脑的成因」+「阅读方法」→ 只能凑出「个人成长」这种空泛大词，**不算**，各自成岛
+
+母题名不许用「知识」「方法论」「思考」「成长」这类什么都能装的词。凑不出具体的上位名，就是没有母题。
+
+下降到没有子节点的节点时，改判小树与它 points 的关系：
+- 现有大纲已经说过了              → target = null
+- 是它某个 point 的**展开**       → target = 那个 point 的 id（p#），这个块会升格成节点，小树挂进去
+- 都不是                          → target = 这个节点的 id，小树的内容挂在它下面
+
+判归属看**内容**，不要只看标题字面重合：标题里有同一个词，不代表在讲同一件事。
+
+只输出 JSON：
+
+{
+  "target": "n5（挂到这个节点下）| p3（这个块升格成节点，小树挂进去）| i2（并进这个岛：给了 islandTitle 就是母题合并，留空就是加个兄弟顶层节点）| \"new\"（另起一个岛）| null（不落地）",
+  "reason": "≤40 字，为什么落在这里",
+  "islandTitle": "仅 target=i# 且需要母题合并时用：能同时装下旧岛与小树的母题名。岛名已经够用就留空",
+  "islandSummary": "仅 target=i# 时用：母题这一层的主张，≤40 字"
+}
+
+小树本身不用再输出——代码手里已经有了。`;
+
+// ───────────────────────── 状态持久化 ─────────────────────────
+const $ = id => document.getElementById(id);
+const LS = 'outline-lab:v3';
+// API Key 独立存、不带版本号——契约改版时 LS 会升版本，Key 不该跟着被清掉
+const KEY_LS = 'outline-lab:apikey';
+// 固定下来的大纲也独立存：它是用户攒出来的数据，不该被契约升版清掉
+const OUTLINE_LS = 'outline-lab:outline';
+// 出处轮次自增计数：每次成功产出内容取一个号（e1、e2…），标在本轮新建的岛/节点/point 上
+const ROUND_LS = 'outline-lab:round';
+// 用例收集：每轮跑完组装一个 lastRun，用户手动点「存为用例」才落库，不自动攒
+const CASES_LS = 'outline-lab:cases';
+const FIELDS = ['model','maxTokens','temp','ctxMode','sys','tail','input'];
+
+// prompt 是否还是默认值：默认值随版本演进，没动过的应该自动跟上，动过的一律不碰
+const pristine = { sys: true, tail: true };
+
+function save(){
+  const o = {thinking: $('thinking').checked, sysPristine: pristine.sys, tailPristine: pristine.tail};
+  FIELDS.forEach(k => o[k] = $(k).value);
+  localStorage.setItem(LS, JSON.stringify(o));
+}
+function saveKey(){
+  const v = $('apiKey').value.trim();
+  v ? localStorage.setItem(KEY_LS, v) : localStorage.removeItem(KEY_LS);
+  markKey();
+}
+function markKey(){
+  const v = $('apiKey').value.trim();
+  $('keyState').textContent = v ? '已保存' : '未填';
+  $('keyState').style.color = v ? 'var(--ok)' : 'var(--sum)';
+}
+function load(){
+  let o = {};
+  try { o = JSON.parse(localStorage.getItem(LS) || '{}'); } catch {}
+  FIELDS.forEach(k => { if (o[k] != null) $(k).value = o[k]; });
+  $('thinking').checked = !!o.thinking;
+  // 没动过的 prompt 自动吃新默认值；动过的原样保留（改坏用户手写的东西不可接受）
+  if (!$('sys').value  || o.sysPristine  !== false) $('sys').value  = DEFAULT_PROMPT;
+  if (!$('tail').value || o.tailPristine !== false) $('tail').value = DEFAULT_TAIL;
+  pristine.sys  = $('sys').value  === DEFAULT_PROMPT;
+  pristine.tail = $('tail').value === DEFAULT_TAIL;
+
+  // 优先本 origin 的 localStorage；其次 key.local.js（跨 origin 也能带过来）；
+  // 最后兼容早期版本把 Key 混在 LS 大对象里的存法
+  $('apiKey').value = localStorage.getItem(KEY_LS) || window.__DS_KEY || o.apiKey || '';
+  if ($('apiKey').value) saveKey();
+  markKey();
+}
+load();
+FIELDS.forEach(k => $(k).addEventListener('input', save));
+['sys','tail'].forEach(k => $(k).addEventListener('input', () => { pristine[k] = false; markPristine(); }));
+$('apiKey').addEventListener('input', saveKey);
+$('thinking').addEventListener('change', () => { syncThinking(); save(); });
+$('model').addEventListener('change', save);
+$('ctxMode').addEventListener('change', () => { save(); renderRequest(); });
+// 「恢复默认」只恢复当前这一页，不会顺手把另一页也重置掉
+$('resetPrompt').onclick = () => {
+  const cur = document.querySelector('.ptab.on').dataset.p;
+  $(cur).value = cur === 'sys' ? DEFAULT_PROMPT : DEFAULT_TAIL;
+  pristine[cur] = true;
+  markPristine(); save(); renderRequest();
+};
+/** 左栏页签上标一下当前这份是默认值还是你改过的 */
+function markPristine(){
+  document.querySelectorAll('.ptab').forEach(b => {
+    const k = b.dataset.p;
+    b.dataset.state = pristine[k] ? '' : '已改';
+  });
+}
+markPristine();
+document.querySelectorAll('.ptab').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.ptab').forEach(x => x.classList.toggle('on', x === b));
+  ['sys','tail'].forEach(k => $(k).style.display = k === b.dataset.p ? '' : 'none');
+});
+
+// 思考开启时 DeepSeek 不接受 temperature / response_format（与主仓库 adapter 同口径）
+function syncThinking(){
+  const on = $('thinking').checked;
+  $('temp').disabled = on;
+  $('temp').style.opacity = on ? .4 : 1;
+}
+syncThinking();
+
+// ───────────────────────── tabs ─────────────────────────
+document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.tabpane').forEach(p => p.classList.toggle('on', p.dataset.t === b.dataset.t));
+});
+$('copyRaw').onclick = () => navigator.clipboard.writeText($('raw').textContent || '');
+
+// ───────────────────────── 大纲状态（多岛）─────────────────────────
+// islands = 已固定的岛列表（用户点「固定到大纲」攒下来的）
+// preview = 本轮应用之后的岛列表，带 __new / __promoted 标记；固定后即成为 islands
+// 一次提炼判定为「另起一个岛」时是**追加**，绝不覆盖已有的岛。
+let islands = [];
+let preview = null;
+// 最近一次跑完的完整快照，供「存为用例」使用；每次 run() 产出内容都会覆盖
+let lastRun = null;
+
+/** 空壳岛：没标题也没节点。早期解析 bug 的产物，留着会让页面白屏、还会把提炼顶进增量分支 */
+const isShellIsland = isl => !isl || (!(isl.title || '').trim() && !(isl.children || []).length);
+
+function loadOutline(){
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem(OUTLINE_LS) || 'null'); } catch {}
+  // 兼容单岛时期存下来的旧数据
+  const raw = Array.isArray(v) ? v : v ? [v] : [];
+  islands = raw.filter(isl => !isShellIsland(isl));
+  if (islands.length !== raw.length) {
+    console.warn(`[大纲] 清掉 ${raw.length - islands.length} 个空壳岛（历史脏数据）`);
+    persistOutline();
+  }
+  assignIds(islands);
+}
+function persistOutline(){
+  islands.length ? localStorage.setItem(OUTLINE_LS, JSON.stringify(islands))
+                 : localStorage.removeItem(OUTLINE_LS);
+}
+const clone = o => JSON.parse(JSON.stringify(o));
+
+/** 全岛统一编号：岛 i#、节点 n#、内容块 p#。已有 id 不动，只补新的。 */
+function assignIds(list){
+  let i = 0, n = 0, p = 0;
+  const seen = (id, pre) => { const m = new RegExp(`^${pre}(\\d+)$`).exec(id || ''); return m ? +m[1] : 0; };
+  const scan = node => {
+    n = Math.max(n, seen(node.id, 'n'));
+    // 升格节点的 from 字段引用着一个已经从 points 里摘除的 p# id——不扫描它的话，
+    // 那个号就显得「没被占用」，万一它恰好是当前最大号，会被新块复用，届时 from 就指错人了
+    // from 现在也可能是母题合并时旧岛下沉留的 i# 引用（那个岛 id 本来就还在 list 里会被扫到，
+    // 这里不会有实际风险，但「凡是 from 引用过的 id 都要参与占用扫描」这条规则要保持闭合，不留特例）
+    if (node.from) { p = Math.max(p, seen(node.from, 'p')); i = Math.max(i, seen(node.from, 'i')); }
+    (node.points || []).forEach(pt => p = Math.max(p, seen(pt.id, 'p')));
+    (node.children || []).forEach(scan);
+  };
+  list.forEach(isl => { i = Math.max(i, seen(isl.id, 'i')); (isl.children || []).forEach(scan); });
+  const fill = node => {
+    if (!node.id) node.id = 'n' + (++n);
+    (node.points   || []).forEach(pt => { if (!pt.id) pt.id = 'p' + (++p); });
+    (node.children || []).forEach(fill);
+  };
+  list.forEach(isl => { if (!isl.id) isl.id = 'i' + (++i); (isl.children || []).forEach(fill); });
+  return list;
+}
+
+/**
+ * 喂给模型的现有大纲。默认 full（带正文）——判「说过了没有」和「是不是某个块的展开」
+ * 这两件事必须看正文，只给标题等于让模型猜。skeleton 模式留着做对照实验。
+ */
+function contextOf(list, mode){
+  const lines = [];
+  list.forEach((isl, k) => {
+    if (k) lines.push('');
+    lines.push(`【岛 ${isl.id}】${isl.title || '（无名）'}`);
+    lines.push(`总述：${isl.summary || '（无）'}`);
+    const walk = (node, d) => {
+      const pad = '  '.repeat(d);
+      lines.push(`${pad}- [${node.id}] ${node.title || '（无名）'}`);
+      (node.points || []).forEach(pt => {
+        lines.push(`${pad}  · [${pt.id}] ${pt.title || '（无标题）'}`);
+        if (mode !== 'skeleton' && pt.body) lines.push(`${pad}      ${pt.body}`);
+      });
+      (node.children || []).forEach(c => walk(c, d + 1));
+    };
+    (isl.children || []).forEach(c => walk(c, 1));
+  });
+  return lines.join('\n');
+}
+
+/** 组装本轮要发出去的两条消息。run() 与「请求内容」tab 共用，保证你看到的就是发出去的 */
+/** 第二段 user 消息的拼法。run() 和「请求内容」tab 共用——tab 里小树位置放占位文字，运行时换成真数据。 */
+function buildPhase2User(appliedList, treeText){
+  const ctx = contextOf(appliedList, $('ctxMode').value);
+  return `━━ 现有大纲（共 ${appliedList.length} 个岛）━━\n${ctx}\n\n━━ 已提炼的小树 ━━\n${treeText}\n\n${$('tail').value}`;
+}
+
+const approxTokens = s => Math.round([...s].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : 0.3), 0));
+
+/**
+ * 大纲为空：单次请求，和以前一样。
+ * 大纲非空：两段式——第一段（提炼）和空大纲时完全同构，只在这里展示它 + 第二段（判位）的模板，
+ * 小树运行时才产出，这里只能占位。
+ */
+function renderRequest(){
+  const text = $('input').value.trim();
+  const sys = $('sys').value;
+  if (!islands.length) {
+    $('reqMeta').textContent = `空大纲 · system ≈${approxTokens(sys)} tok · user ≈${approxTokens(text)} tok`;
+    $('req').textContent = `╔══ SYSTEM ══╗\n${sys}\n\n╔══ USER ══╗\n${text}`;
+    return;
+  }
+  const p2User = buildPhase2User(islands, '（第一段产出，运行时注入）');
+  $('reqMeta').textContent = `两段式 · 现有 ${islands.length} 个岛 · 第一段 system ≈${approxTokens(sys)} tok · user ≈${approxTokens(text)} tok`;
+  $('req').textContent =
+    `╔══ 第一段·提炼 ══╗\n╔══ SYSTEM ══╗\n${sys}\n\n╔══ USER ══╗\n${text}\n\n` +
+    `╔══ 第二段·判位（模板，system 与第一段相同）══╗\n╔══ USER ══╗\n${p2User}`;
+}
+
+/**
+ * 模型的形状不止一种：[岛]、{岛}、{islands:[…]}、{outline:{…}} 都见过。
+ * 统一收成岛数组；收不出东西就返回空数组，由调用方明确报错——
+ * 绝不能像之前那样静默造出一个 title/children 全空的壳岛。
+ */
+function normalizeIslands(data){
+  const one = o => ({
+    title:   typeof o.title === 'string' ? o.title : '',
+    summary: typeof o.summary === 'string' ? o.summary : '',
+    children: (Array.isArray(o.children) ? o.children
+             : Array.isArray(o.topics)   ? o.topics : []).filter(Boolean),
+  });
+  let list = [];
+  if (Array.isArray(data)) list = data;
+  else if (data && Array.isArray(data.islands)) list = data.islands;
+  else if (data && data.outline && typeof data.outline === 'object') list = [data.outline];
+  else if (data && typeof data === 'object') list = [data];
+  return list.filter(o => o && typeof o === 'object').map(one)
+             .filter(o => o.title || o.children.length);
+}
+
+/** 模型经常把 id 原样回声出来（空串、甚至已被占用的号）。一律剥掉，id 只由本地分配。 */
+function stripIds(x){
+  if (Array.isArray(x)) { x.forEach(stripIds); return x; }
+  if (x && typeof x === 'object') {
+    delete x.id;
+    (x.points || []).forEach(stripIds);
+    (x.children || []).forEach(stripIds);
+  }
+  return x;
+}
+
+/** 跨岛查找 */
+const findNode = (list, id) => {
+  let hit = null;
+  const walk = n => { if (hit) return; if (n.id === id) { hit = n; return; } (n.children || []).forEach(walk); };
+  list.forEach(isl => (isl.children || []).forEach(walk));
+  return hit;
+};
+/** 找块，连它所属的节点一起返回——升格要把它从原节点的 points 里摘掉 */
+const findPoint = (list, id) => {
+  let hit = null;
+  const walk = n => {
+    if (hit) return;
+    const i = (n.points || []).findIndex(pt => pt.id === id);
+    if (i >= 0) { hit = { owner: n, index: i, point: n.points[i] }; return; }
+    (n.children || []).forEach(walk);
+  };
+  list.forEach(isl => (isl.children || []).forEach(walk));
+  return hit;
+};
+const islandOf = (list, nodeId) => list.find(isl => {
+  let found = false;
+  const walk = n => { if (n.id === nodeId) found = true; (n.children || []).forEach(walk); };
+  (isl.children || []).forEach(walk);
+  return found;
+});
+
+const markNew = t => { t.__new = true; (t.points || []).forEach(p => p.__new = true); (t.children || []).forEach(markNew); return t; };
+// 注意：src（出处轮次）、from（升格来源）、titleHistory（岛名沿革）不在清单里——
+// 这三个是持久化的历史痕迹，不是「本轮」标记，固定到大纲之后也要留着。
+function clearMarks(list){
+  const walk = n => { delete n.__new; delete n.__promoted; delete n.__pending; delete n.__demoted; (n.points || []).forEach(p => delete p.__new); (n.children || []).forEach(walk); };
+  list.forEach(isl => { delete isl.__new; delete isl.__pending; delete isl.__renamedFrom; delete isl.__summaryFrom; (isl.children || []).forEach(walk); });
+  return list;
+}
+
+/** 出处轮次自增取号。只在 run() 真正产出内容时调用一次——失败的尝试不消耗轮次号 */
+function nextRound(){
+  const cur = Number(localStorage.getItem(ROUND_LS) || '0') + 1;
+  localStorage.setItem(ROUND_LS, String(cur));
+  return cur;
+}
+
+/**
+ * 给一棵树（岛或节点）本轮新增的部分打出处轮次。只认 __new/__promoted 标记——
+ * 老节点哪怕还没有 src（这个字段是后加的），也不能被回填成当前轮次，那是编造历史。
+ * 已有 src 的不覆盖：src 记的是「第一次被创建」，不随后续轮次改变。
+ */
+function tagSrc(tree, src){
+  if ((tree.__new || tree.__promoted) && !tree.src) tree.src = src;
+  (tree.points || []).forEach(p => { if (p.__new && !p.src) p.src = src; });
+  (tree.children || []).forEach(c => tagSrc(c, src));
+  return tree;
+}
+
+const norm = s => String(s ?? '').trim();
+
+/**
+ * 把小树打包成一个节点——小树的 title 是有语义的父标题，直接摊平就永远丢了。
+ * 只在两种情况下摊平（此时 title 是冗余的）：
+ *   1. 没有子节点（纯 points）——SYSTEM 里「加成 point」的情形，包壳反而多一层空节点
+ *   2. 只有 1 个子节点且岛名就是照抄它的（SYSTEM 的派生名规则）——包壳会造出 A→A 的链
+ * 返回 { node, kids, pts }：node 非 null 时用 node，为 null 时调用方按老路摊平 kids/pts。
+ */
+function packTree(tree){
+  const kids = tree.children || [];
+  const pts  = tree.points   || [];
+  const flatten = !kids.length
+    || (kids.length === 1 && norm(tree.title) === norm(kids[0].title))
+    || !norm(tree.title);
+  if (flatten) return { node: null, kids, pts };
+  return { node: { title: tree.title, summary: tree.summary || '', points: pts, children: kids }, kids, pts };
+}
+
+/**
+ * 把要被母题合并顶掉的旧岛打包成一个节点，好让旧岛名跟着旧内容一起下沉，不被新母题名覆盖后凭空消失。
+ * 派生名规则与 packTree 一致：岛只有 1 个顶层节点且岛名就是照抄它的，直接用那个节点（不包壳）；
+ * 否则新造一个节点扛住岛名，from 指回原岛 id，供渲染层做「由岛 i1 下沉而来」的溯源提示。
+ */
+function packIsland(isl){
+  const kids = isl.children || [];
+  if (kids.length === 1 && norm(isl.title) === norm(kids[0].title)) return kids[0];
+  const node = { title: isl.title, summary: isl.summary || '', points: [], children: kids, from: isl.id, __demoted: true };
+  if (isl.src) node.src = isl.src;
+  return node;
+}
+
+/**
+ * 把一棵小树（第一段的产出）按第二段的判位结果应用到 baseList 的副本上。只增不改：
+ * 任何一条分支都不会删除或改写已有节点/块的内容，另起新岛也是**追加**。
+ * baseList 由调用方管理——两段式判位是逐岛累积的（同一轮里，后一棵小树的判位要看见
+ * 前一棵已经落进去之后的大纲），这里不再自作主张地从全局 islands 起步，也不清标记
+ * （baseList 可能带着本轮前面几棵小树留下的 __new/__pending，提前清掉它们会看不见了）。
+ * 落点只靠一个 target 字段表达，动作由 id 前缀推出来——
+ * 拆成 action + target 两个字段时，模型能给出自相矛盾的组合（action=attach 配一个块 id）。
+ *   n#    → 挂到这个节点下
+ *   p#    → 这个块升格成节点，小树挂进去
+ *   new   → 另起一个岛（追加）
+ *   null  → 不落地
+ * 返回 { list, note }。
+ */
+function applyPlacement(res, tree, baseList){
+  const raw = res.target == null ? null : String(res.target).trim();
+  const t = tree && typeof tree === 'object' ? tree : null;
+  const kids = stripIds(t && Array.isArray(t.children) ? t.children.filter(Boolean) : []);
+  const pts  = stripIds(t && Array.isArray(t.points)   ? t.points.filter(Boolean)   : []);
+  const said = { target: raw ?? 'null', reason: res.reason || '', yield: `${kids.length} 个子节点 · ${pts.length} 个内容块` };
+  const next = clone(baseList);
+
+  const kind = raw == null ? 'noop'
+             : /^n\d+$/.test(raw) ? 'attach'
+             : /^p\d+$/.test(raw) ? 'promote'
+             : /^i\d+$/.test(raw) ? 'islandJoin'
+             : raw === 'new' ? 'island' : 'bad';
+  said.kindCn = { noop: '不落地', attach: '挂到已有节点下', promote: '块升格成节点再挂',
+                  islandJoin: '与该岛同属母题，并入', island: '另起一个岛', bad: '认不出' }[kind];
+
+  if (kind === 'noop') {
+    return { list: next, note: { kind: 'noop', said, targetName: '—', text: '不落地，大纲不变' } };
+  }
+  if (kind === 'island') {
+    // 追加，不覆盖
+    const isl = markNew({ title: t?.title || '（无名）', summary: t?.summary || '', children: kids });
+    next.push(isl);
+    assignIds(next);
+    return { list: next, note: { kind: 'island', said, targetName: '—', text: `另起第 ${next.length} 个岛「${isl.title}」，原有 ${next.length - 1} 个岛不变` } };
+  }
+  if (kind === 'islandJoin') {
+    const isl = next.find(x => x.id === raw);
+    if (!isl) return { list: next, note: { kind: 'err', said, targetName: '找不到', text: `大纲里没有岛 ${raw}，本轮不改动` } };
+    if (!kids.length && !pts.length) return { list: next, note: { kind: 'err', said, targetName: `${raw} · ${isl.title}`, text: '并岛却没给内容（既无子节点也无内容块），本轮不改动' } };
+
+    // 母题合并 ≠ 单纯改名：旧岛名一旦被新母题名覆盖就没地方找回来了，
+    // 所以要先把旧内容连同旧岛名一起打包下沉成一个节点，母题合并才是「结构上移」而不是「改写丢失」
+    const renaming = norm(res.islandTitle) && norm(res.islandTitle) !== norm(isl.title);
+    const packed = packTree(t || {});
+    const addedTitle = t?.title || '（无名）';
+    let discarded = '';
+
+    if (renaming) {
+      const demoted = packIsland(isl); // 必须在 isl.title 改名前调用，读的是旧岛名
+      isl.children = [demoted];
+    } else {
+      isl.children ||= [];
+    }
+    if (packed.node) {
+      isl.children.push(markNew(packed.node));
+    } else {
+      packed.kids.forEach(k => isl.children.push(markNew(k)));
+      // 岛不带 points（既有铁律），小树自己的内容块在岛这一层没有去处，只能丢弃并如实告知
+      if (packed.pts.length) discarded = `，小树的 ${packed.pts.length} 个内容块无处安放，已丢弃`;
+    }
+
+    // 岛名升格到母题。改的是结构与名字、不是内容——节点和 points 一个字不动。
+    // 但必须看得见：把旧名记在 __renamedFrom 上，渲染层显式展示「旧 → 新」。
+    const newTitle = String(res.islandTitle || '').trim();
+    const newSummary = String(res.islandSummary || '').trim();
+    // 旧名进 titleHistory 持久化留痕（clearMarks 不清），__renamedFrom 只管本轮高亮，两者各司其职
+    if (newTitle && newTitle !== (isl.title || '').trim()) {
+      (isl.titleHistory ||= []).push(isl.title || '');
+      isl.__renamedFrom = isl.title; isl.title = newTitle;
+    }
+    if (newSummary && newSummary !== (isl.summary || '').trim()) { isl.__summaryFrom = isl.summary; isl.summary = newSummary; }
+    assignIds(next);
+    said.motherTopic = isl.__renamedFrom ? `${isl.__renamedFrom} → ${isl.title}` : (newTitle || '（未升格）');
+    const text = renaming
+      ? `并入「${isl.__renamedFrom}」岛：旧岛名下沉为节点，与小树「${addedTitle}」做兄弟，岛名升格为「${isl.title}」${discarded}`
+      : `挂到「${isl.title}」岛做新的顶层节点「${addedTitle}」${discarded}`;
+    return { list: next, note: { kind: 'islandJoin', said, targetName: `${raw} · ${isl.__renamedFrom || isl.title}`, text } };
+  }
+  if (kind === 'promote') {
+    const found = findPoint(next, raw);
+    if (!found) return { list: next, note: { kind: 'err', said, targetName: '找不到', text: `大纲里没有块 ${raw}，本轮不改动` } };
+    const { owner, index, point } = found;
+    owner.points.splice(index, 1);
+    // 原正文留成一个无标题的块——标题已经上移当节点名了，再写一遍就是重复
+    // from 记住这个节点是从哪个块升格来的，持久化（clearMarks 不清），渲染时 hover 提示身份
+    const promoted = {
+      title: point.title, id: null, __promoted: true, from: point.id,
+      points: point.body ? [{ title: '', body: point.body, id: null }] : [],
+      children: [],
+    };
+    // 小树打包成一个节点再挂——小树自己的 title 是有语义的父标题，摊平就丢了
+    const packed = packTree(t || {});
+    let what;
+    if (packed.node) {
+      promoted.children = [markNew(packed.node)];
+      what = `，新内容落进节点「${packed.node.title}」`;
+    } else {
+      promoted.children = packed.kids.map(markNew);
+      packed.pts.forEach(p => promoted.points.push(markNew(p)));
+      what = '，新内容挂进这个新节点';
+    }
+    (owner.children ||= []).push(promoted);
+    assignIds(next);
+    return { list: next, note: { kind: 'promote', said, targetName: `${raw} · ${point.title}`,
+      text: `块「${point.title}」升格为节点，挂在「${owner.title}」下${what}` } };
+  }
+  if (kind === 'attach') {
+    const target = findNode(next, raw);
+    if (!target) return { list: next, note: { kind: 'err', said, targetName: '找不到', text: `大纲里没有节点 ${raw}，本轮不改动` } };
+    // 小树打包成一个节点再挂——小树自己的 title 是有语义的父标题，摊平就丢了
+    const packed = packTree(t || {});
+    let what;
+    if (packed.node) {
+      markNew(packed.node);
+      (target.children ||= []).push(packed.node);
+      what = `新增节点「${packed.node.title}」`;
+    } else {
+      packed.kids.forEach(k => (target.children ||= []).push(markNew(k)));
+      packed.pts.forEach(p => (target.points   ||= []).push(markNew(p)));
+      what = [packed.kids.length && `${packed.kids.length} 个子节点`, packed.pts.length && `${packed.pts.length} 个内容块`].filter(Boolean).join(' + ') || '（空）';
+    }
+    assignIds(next);
+    const isl = islandOf(next, target.id);
+    return { list: next, note: { kind: 'attach', said, targetName: `${raw} · ${target.title}`,
+      text: `挂到「${isl?.title || '?'}」岛的「${target.title}」下：${what}` } };
+  }
+  return { list: next, note: { kind: 'err', said, targetName: '—', text: `认不出的 target「${raw}」，本轮不改动大纲` } };
+}
+
+/** 单条决策的 HTML；kind='progress' 是两段式中间态（只有一句话，没有落位表格） */
+function renderDecisionHtml(note){
+  if (note.kind === 'progress') {
+    return `<div class="decision noop"><div class="dhead">进行中</div>
+      <div class="dresult" style="margin-top:0;padding-top:0;border-top:0">${esc(note.text)}</div></div>`;
+  }
+  const s = note.said || {};
+  const cls = 'decision' + (note.kind === 'noop' ? ' noop' : note.kind === 'err' ? ' err' : '');
+  return `
+    <div class="${cls}">
+      <div class="dhead">模型的落位判断</div>
+      <table class="dtable">
+        <tr><td>落点</td><td><code>${esc(s.target)}</code> ${esc(s.kindCn || '')}</td></tr>
+        <tr><td>目标</td><td>${esc(note.targetName || '—')}</td></tr>
+        ${s.motherTopic ? `<tr><td>母题</td><td>${esc(s.motherTopic)}</td></tr>` : ''}
+        <tr><td>理由</td><td>${s.reason ? esc(s.reason) : '<span class="why">（模型没给）</span>'}</td></tr>
+        <tr><td>产出</td><td>${esc(s.yield || '—')}</td></tr>
+      </table>
+      <div class="dresult">→ ${esc(note.text)}</div>
+    </div>`;
+}
+/** 决策条：一岛一条，多岛纵向堆叠。notes 为空/null 时清空隐藏。 */
+function renderDecisions(notes){
+  const box = $('decision');
+  if (!notes || !notes.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+  box.style.display = '';
+  box.innerHTML = notes.map(renderDecisionHtml).join('');
+}
+/** 单条决策的便捷写法（fixOutline/clearOutline/failNote 等只有一条的场景用它） */
+function renderDecision(note){ renderDecisions(note ? [note] : null); }
+
+/** 顶栏的大纲状态 chip + 两个按钮的可见性 */
+function syncOutlineBar(){
+  const chip = $('outlineState');
+  const n = countNodes(islands);
+  chip.textContent = islands.length ? `已固定 ${islands.length} 岛 · ${n} 节点` : '空';
+  chip.className = 'chip ' + (islands.length ? 'ok' : 'count');
+  chip.style.margin = '0';
+  $('clearOutline').style.display = islands.length ? '' : 'none';
+  $('fixOutline').style.display = (preview && preview !== islands) ? '' : 'none';
+}
+function countNodes(list){
+  let c = 0;
+  const walk = n => { c++; (n.children || []).forEach(walk); };
+  list.forEach(isl => (isl.children || []).forEach(walk));
+  return c;
+}
+
+/** 「原始输出」下半区：当前全部岛的 JSON（去掉本轮标记，就是会落库的样子） */
+function renderOutlineJson(){
+  const list = preview || islands;
+  $('outlineJson').textContent = list.length
+    ? JSON.stringify(clearMarks(clone(list)), null, 2)
+    : '（大纲为空）';
+  $('jsonMeta').textContent = list.length ? `${list.length} 个岛` : '';
+}
+
+$('fixOutline').onclick = () => {
+  if (!preview) return;
+  islands = clearMarks(clone(preview)).filter(isl => !isShellIsland(isl));
+  preview = islands;
+  persistOutline();
+  renderAll(islands);
+  renderDecision(null);
+  syncOutlineBar(); renderRequest(); renderOutlineJson();
+  setStatus('已固定到大纲');
+};
+$('clearOutline').onclick = () => {
+  if (!confirm(`清空已固定的 ${islands.length} 个岛？`)) return;
+  islands = []; preview = null;
+  persistOutline();
+  renderEmpty('大纲已清空');
+  renderDecision(null);
+  syncOutlineBar(); renderRequest(); renderOutlineJson();
+};
+// ───────────────────────── 调模型 ─────────────────────────
+const API = 'https://api.deepseek.com/chat/completions';
+
+/** 单次模型调用：两段式的每一次请求都走这里，避免逻辑分叉出两份容易跑偏的拷贝 */
+async function callModel(key, think, system, user){
+  const body = {
+    model: $('model').value,
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ],
+    thinking: { type: think ? 'enabled' : 'disabled' },
+    max_tokens: Number($('maxTokens').value) || 8192,
+  };
+  if (!think) {
+    body.temperature = Number($('temp').value);
+    body.response_format = { type: 'json_object' };
+  }
+  const t0 = performance.now();
+  const res = await fetch(API, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const t = await res.text().catch(() => '');
+    throw new Error(`DeepSeek ${res.status}: ${t.slice(0, 200)}`);
+  }
+  const json = await res.json();
+  const ms = Math.round(performance.now() - t0);
+  const choice = json.choices?.[0] || {};
+  const u = json.usage || {};
+  return {
+    content: choice.message?.content || '',
+    reasoning: choice.message?.reasoning_content || '',
+    ms, usage: u,
+    truncated: choice.finish_reason === 'length',
+  };
+}
+
+async function run(){
+  const key = $('apiKey').value.trim();
+  const text = $('input').value.trim();
+  if (!key) return setStatus('先填 API Key', true);
+  if (!text) return setStatus('输入是空的', true);
+
+  $('run').disabled = true;
+  setStatus('提炼中…');
+  $('think').textContent = '';
+  const think = $('thinking').checked;
+  renderRequest();
+
+  try {
+    if (!islands.length) await runFresh(key, text, think);
+    else await runIncremental(key, text, think);
+  } finally {
+    $('run').disabled = false;
+  }
+}
+$('run').onclick = run;
+
+/** 大纲为空：单次调用，行为与改造前一致，只是新增 src 标记与用例记录 */
+async function runFresh(key, text, think){
+  try {
+    const { content, reasoning, ms, usage, truncated } = await callModel(key, think, $('sys').value, text);
+    $('raw').textContent = content;
+    $('think').textContent = reasoning || '（本次未开思考）';
+    setStatus(`${ms}ms · in ${usage.prompt_tokens ?? '?'} / out ${usage.completion_tokens ?? '?'} · ${$('model').value}${think ? ' · 思考' : ''}${truncated ? ' · ⚠️ 被截断' : ''}`);
+
+    const data = parseLoose(content);
+    if (!data) {
+      $('parseState').textContent = 'JSON 解析失败';
+      failNote('JSON 解析失败，看「原始输出」');
+      return;
+    }
+    $('parseState').textContent = 'JSON 解析成功';
+    const list = normalizeIslands(data);
+    if (!list.length) {
+      failNote('解析不出任何岛：返回里既没有 title 也没有 children，看「模型本轮返回」');
+      return;
+    }
+    const round = nextRound(), src = 'e' + round;
+    preview = assignIds(stripIds(list).map(markNew));
+    preview.forEach(isl => tagSrc(isl, src));
+    renderDecision(null);
+    renderAll(preview);
+    syncOutlineBar(); renderOutlineJson();
+    saveLastRun({
+      mode: 'fresh', round, ctxMode: $('ctxMode').value, input: text,
+      outlineBefore: [], phase1Raw: content, phase2Raw: [], decisions: [],
+      outlineAfter: clearMarks(clone(preview)),
+    });
+  } catch (e) {
+    setStatus(String(e.message || e), true);
+    failNote('请求失败：' + String(e.message || e));
+  }
+}
+
+/**
+ * 大纲非空：两段式。
+ * 第一段（提炼）：和空大纲时完全同构，只看输入不看现有大纲——解析成小树后立刻乐观上屏（带待归位标记）。
+ * 第二段（判位）：小树逐棵各发一次请求，每棵判位应用成功后累积进 applied，下一棵才看得见它。
+ * 判位失败（HTTP 失败 / 解析失败 / 缺 target 键）该棵降级为追加新岛，不中断整轮、也不丢内容。
+ */
+async function runIncremental(key, text, think){
+  const sys = $('sys').value;
+  let phase1;
+  try {
+    phase1 = await callModel(key, think, sys, text);
+  } catch (e) {
+    setStatus(String(e.message || e), true);
+    failNote('第一段请求失败：' + String(e.message || e));
+    return;
+  }
+  $('raw').textContent = phase1.content;
+  $('think').textContent = phase1.reasoning || '（本次未开思考）';
+
+  const data1 = parseLoose(phase1.content);
+  if (!data1) {
+    $('parseState').textContent = '第一段 JSON 解析失败';
+    failNote('第一段 JSON 解析失败，看「原始输出」');
+    return;
+  }
+  const trees = normalizeIslands(data1).map(o => stripIds(clone(o)));
+  if (!trees.length) {
+    $('parseState').textContent = '第一段解析不出任何岛';
+    failNote('第一段解析不出任何岛：返回里既没有 title 也没有 children，看「模型本轮返回」');
+    return;
+  }
+  $('parseState').textContent = '第一段解析成功，判位中…';
+
+  const round = nextRound(), src = 'e' + round;
+  const outlineBefore = clearMarks(clone(islands));
+
+  // 乐观落地：先把提炼出来的小树摆上画布（带「待归位」标记），第二段判完再换成真结果
+  const optimisticExtra = trees.map(o => {
+    const isl = tagSrc(markNew(clone(o)), src);
+    isl.__pending = true;
+    return isl;
+  });
+  preview = clone(islands).concat(optimisticExtra);
+  renderAll(preview);
+  renderDecisions([{ kind: 'progress',
+    text: `第一段完成：提炼出 ${trees.length} 棵小树（共 ${countNodes(trees)} 节点）· 第二段判位中…` }]);
+
+  let applied = clearMarks(clone(islands));
+  const decisions = [];
+  const phase2Raws = [];
+  let ms2 = 0, in2 = 0, out2 = 0, truncated = phase1.truncated;
+
+  for (const tree of trees) {
+    const user = buildPhase2User(applied, JSON.stringify(tree, null, 2));
+    let p2;
+    try {
+      p2 = await callModel(key, think, sys, user);
+    } catch (e) {
+      phase2Raws.push(`（请求失败：${String(e.message || e)}）`);
+      const d = degradeToPending(tree, applied, src);
+      applied = d.list; decisions.push(d.note);
+      continue;
+    }
+    phase2Raws.push(p2.content);
+    ms2 += p2.ms; in2 += p2.usage.prompt_tokens || 0; out2 += p2.usage.completion_tokens || 0;
+    truncated = truncated || p2.truncated;
+
+    const res = parseLoose(p2.content);
+    if (!res || Array.isArray(res) || !('target' in res)) {
+      const d = degradeToPending(tree, applied, src);
+      applied = d.list; decisions.push(d.note);
+      continue;
+    }
+    const { list, note } = applyPlacement(res, tree, applied);
+    list.forEach(isl => tagSrc(isl, src));
+    applied = list;
+    decisions.push(note);
+  }
+
+  preview = applied;
+  renderAll(preview);
+  renderDecisions(decisions);
+  syncOutlineBar(); renderOutlineJson();
+
+  $('raw').textContent = `╔══ 第一段·提炼 ══╗\n${phase1.content}\n\n` +
+    phase2Raws.map((r, i) => `╔══ 第二段·判位（岛${i + 1}）══╗\n${r}`).join('\n\n');
+  $('parseState').textContent = '解析成功';
+
+  const trunc = truncated ? ' · ⚠️ 被截断' : '';
+  setStatus(`第一段 ${(phase1.ms / 1000).toFixed(1)}s · 第二段 ${(ms2 / 1000).toFixed(1)}s · ` +
+    `in 合计 ${(phase1.usage.prompt_tokens || 0) + in2} / out 合计 ${(phase1.usage.completion_tokens || 0) + out2} · ` +
+    `${$('model').value}${think ? ' · 思考' : ''}${trunc}`);
+
+  saveLastRun({
+    mode: 'incremental', round, ctxMode: $('ctxMode').value, input: text,
+    outlineBefore, phase1Raw: phase1.content, phase2Raw: phase2Raws,
+    decisions: decisions.map(n => ({ target: n.said?.target ?? null, kindCn: n.said?.kindCn || '', reason: n.said?.reason || '', text: n.text })),
+    outlineAfter: clearMarks(clone(preview)),
+  });
+}
+
+/** 第二段判位失败的兜底：整棵小树降级为追加新岛，打 __pending 渲染成「待归位」，流程不中断、内容不丢 */
+function degradeToPending(tree, baseList, src){
+  const { list, note } = applyPlacement({ target: 'new', reason: '' }, tree, baseList);
+  list[list.length - 1].__pending = true;
+  list.forEach(isl => tagSrc(isl, src));
+  note.kind = 'err';
+  note.said.kindCn = '判位失败，降级为新岛';
+  note.text = '判位失败，先按新岛放着';
+  return { list, note };
+}
+// ⌘/Ctrl + Enter 跑
+document.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); run(); }
+});
+
+/** 本轮跑砸了：把错误摆在决策条上，页面上的岛一个都不能少 */
+function failNote(msg){
+  renderDecision({ kind: 'err', targetName: '—', text: msg,
+                   said: { target: '—', kindCn: '本轮未产生任何改动', reason: '', yield: '—' } });
+  const cur = preview || islands;
+  cur.length ? renderAll(cur) : renderEmpty('还没有结果');
+  syncOutlineBar(); renderOutlineJson();
+}
+
+// ───────────────────────── 用例收集 ─────────────────────────
+function loadCases(){
+  try { return JSON.parse(localStorage.getItem(CASES_LS) || '[]'); } catch { return []; }
+}
+/** run() 跑完（不论 fresh/incremental）都调用一次，攒下最近一轮的完整快照 */
+function saveLastRun(data){
+  lastRun = { savedAt: new Date().toISOString(), ...data };
+  syncCaseButtons();
+}
+/** 「存为用例」「导出用例」「清空用例」三个按钮的可见性 + 文案，随 lastRun / 已存条数变化 */
+function syncCaseButtons(){
+  const n = loadCases().length;
+  $('saveCase').style.display = lastRun ? '' : 'none';
+  $('exportCases').style.display = n ? '' : 'none';
+  $('exportCases').textContent = `导出用例（${n}）`;
+  $('clearCases').style.display = n ? '' : 'none';
+}
+$('saveCase').onclick = () => {
+  if (!lastRun) return;
+  const cases = loadCases();
+  cases.push(lastRun);
+  localStorage.setItem(CASES_LS, JSON.stringify(cases));
+  syncCaseButtons();
+  setStatus(`已存为用例，当前共 ${cases.length} 条`);
+};
+$('exportCases').onclick = () => {
+  const cases = loadCases();
+  if (!cases.length) return;
+  const blob = new Blob([JSON.stringify(cases, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'outline-lab-cases.json'; a.click();
+  URL.revokeObjectURL(url);
+};
+$('clearCases').onclick = () => {
+  const n = loadCases().length;
+  if (!n || !confirm(`清空 ${n} 条已存用例？`)) return;
+  localStorage.removeItem(CASES_LS);
+  syncCaseButtons();
+  setStatus('用例已清空');
+};
+
+function setStatus(s, err){
+  const el = $('status');
+  el.textContent = s;
+  el.classList.toggle('err', !!err);
+}
+
+/** 宽容解析：剥 markdown 围栏，退而求其次取首尾大括号之间 */
+function parseLoose(s){
+  if (!s) return null;
+  let t = s.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+  try { return JSON.parse(t); } catch {}
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch {} }
+  return null;
+}
+
+// ───────────────────────── 渲染大纲 ─────────────────────────
+function renderEmpty(msg){
+  $('tree').innerHTML = `<div class="empty">${esc(msg)}</div>`;
+  $('lintSummary').textContent = '';
+}
+// 顺带转义引号：hover 的 title 属性也用它拼字符串，双引号不转义会被内容里的引号截断属性
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+/** 节点/point 标题的 hover 提示：出处轮次（src）+ 升格来源（from），两者都有就拼成一句 */
+function hoverTitle(o){
+  const parts = [];
+  const m = /^e(\d+)$/.exec(o.src || '');
+  if (m) parts.push(`第 ${m[1]} 轮提炼`);
+  if (o.from) parts.push(/^i/.test(o.from) ? `由岛 ${o.from} 下沉而来` : `由内容块 ${o.from} 升格而来`);
+  return parts.join(' · ');
+}
+const titleAttr = o => { const h = hoverTitle(o); return h ? ` title="${esc(h)}"` : ''; };
+/** 岛名的 hover 提示：出处轮次 + 曾用名（titleHistory 依次拼接） */
+function islandHoverTitle(isl){
+  const parts = [];
+  const base = hoverTitle(isl);
+  if (base) parts.push(base);
+  if (Array.isArray(isl.titleHistory) && isl.titleHistory.length) {
+    parts.push(`曾用名：${[...isl.titleHistory, isl.title].join(' → ')}`);
+  }
+  return parts.join(' · ');
+}
+const islandTitleAttr = isl => { const h = islandHoverTitle(isl); return h ? ` title="${esc(h)}"` : ''; };
+
+const LIMIT = { rootTitle: 15, rootSum: 40, title: 15, sum: 40, pointTitle: 12, pointBody: 200 };
+const MAX_CHILDREN = 7, MAX_POINTS = 8, GEN_MAX_DEPTH = 2;
+const len = s => (typeof s === 'string' ? s.trim().length : 0);
+const chip = (cls, t) => `<span class="chip ${cls}">${esc(t)}</span>`;
+
+/** 渲染全部岛。每个岛一块，各自可折叠，体检数据合并成一行总计。 */
+function renderAll(list){
+  list = (list || []).filter(Boolean);
+  if (!list.length) { renderEmpty('大纲为空'); return; }
+  const lint = { issues: 0, nodes: 0, points: 0, depth: 0 };
+  const over = (v, max, label) => {
+    if (len(v) > max) { lint.issues++; return chip('warn', `${label} ${len(v)}/${max}`); }
+    return '';
+  };
+  const html = list.map((isl, i) => renderIsland(isl, i, lint, over)).join('');
+  // 最后一道白屏防线：拼出来是空的也要说话
+  if (!html.trim()) { renderEmpty(`${list.length} 个岛都渲染不出内容 —— 看「原始输出」里的当前大纲 JSON`); return; }
+  $('tree').innerHTML = html;
+  $('lintSummary').textContent =
+    `${list.length} 岛 · ${lint.nodes} 节点 · 最深 ${lint.depth} 层 · ${lint.points} 内容块 · ` +
+    (lint.issues ? lint.issues + ' 处不合规' : '全部合规');
+  bindTreeEvents();
+}
+
+function renderIsland(root, idx, lint, over){
+  const kids = (Array.isArray(root.children) ? root.children
+              : Array.isArray(root.topics)   ? root.topics : []).filter(Boolean);
+
+  // 空壳岛必须画出来。之前这里 return ''，唯一的岛是空壳时整页就白了，连提示都没有
+  if (isShellIsland(root)) {
+    lint.issues++;
+    return `<section class="island"><div class="root-head">
+      <div class="root-title"><span class="islandTag">岛 ${idx + 1}${root.id ? ' · ' + esc(root.id) : ''}</span>
+      （空壳岛）${chip('bad', '既无标题也无节点')}</div>
+      <div class="root-sum">解析出问题留下的残骸，点右上「清空」清掉</div></div></section>`;
+  }
+
+  const rootChips = [
+    over(root.title, LIMIT.rootTitle, '岛名'),
+    over(root.summary, LIMIT.rootSum, '总述'),
+  ];
+  if (kids.length > MAX_CHILDREN) { rootChips.push(chip('warn', `第一层 ${kids.length}/${MAX_CHILDREN}`)); lint.issues++; }
+  // 根不该带 points（岛只是一块地）
+  if (Array.isArray(root.points) && root.points.length) { rootChips.push(chip('bad', '根带 points')); lint.issues++; }
+  // 单节点时岛名应照抄该节点名（代码侧会兜底覆盖，这里看模型自己守不守规矩）
+  if (kids.length === 1) {
+    rootChips.push((root.title || '').trim() === (kids[0].title || '').trim()
+      ? chip('ok', '派生名')
+      : (lint.issues++, chip('warn', '单节点但岛名未照抄')));
+  }
+
+  return `
+    <section class="island${root.__new ? ' is-new-island' : root.__renamedFrom ? ' is-renamed' : ''}">
+      <div class="root-head">
+        <div class="root-title">
+          <span class="islandTag">岛 ${idx + 1}${root.id ? ' · ' + esc(root.id) : ''}</span>
+          <span${islandTitleAttr(root)}>${esc(root.title || '（无标题）')}</span>${rootChips.join('')}
+          ${root.__pending ? '<span class="tagline pending">待归位</span>' : ''}
+          ${root.__new ? '<span class="tagline new">本轮新建</span>' : ''}
+          ${root.__renamedFrom ? '<span class="tagline promoted">岛名升格</span>' : ''}
+        </div>
+        ${root.__renamedFrom
+          ? `<div class="renamed">母题合并：<s>${esc(root.__renamedFrom)}</s> → <b>${esc(root.title)}</b></div>` : ''}
+        ${root.summary ? `<div class="root-sum">${esc(root.summary)}</div>` : ''}
+      </div>
+      ${kids.length ? kids.map(n => renderNode(n, 1, lint, over, 0)).join('')
+                    : '<div class="empty" style="padding:14px">这个岛还没有节点</div>'}
+    </section>`;
+}
+
+function bindTreeEvents(){
+  $('tree').querySelectorAll('.caret').forEach(btn => btn.onclick = () => {
+    const on = btn.closest('.node').classList.toggle('collapsed');
+    btn.textContent = on ? '▶' : '▼';
+  });
+  // 内容块默认只露标题，点标题才展开正文
+  $('tree').querySelectorAll('.point:not(.nobody) > .ptitle').forEach(row => row.onclick = () => {
+    row.parentElement.classList.toggle('open');
+    syncExpandAll();
+  });
+  syncExpandAll();
+}
+
+/** 「展开全部内容块」按钮：文案随当前是否已全开切换 */
+function syncExpandAll(){
+  const all = [...document.querySelectorAll('#tree .point:not(.nobody)')];
+  const btn = $('expandAll');
+  btn.style.display = all.length ? '' : 'none';
+  btn.textContent = all.length && all.every(p => p.classList.contains('open')) ? '收起全部内容块' : '展开全部内容块';
+}
+$('expandAll').onclick = () => {
+  const all = [...document.querySelectorAll('#tree .point:not(.nobody)')];
+  const open = all.every(p => p.classList.contains('open'));
+  all.forEach(p => p.classList.toggle('open', !open));
+  syncExpandAll();
+};
+
+/** 递归渲染一个节点。depth 从 1 起（根的直接子节点 = 第 1 层）。 */
+function renderNode(n, depth, lint, over, parentNewDepth){
+  if (!n || typeof n !== 'object') return '';
+  lint.nodes++;
+  lint.depth = Math.max(lint.depth, depth);
+  // 本轮新增子树内部的相对层数：非新增节点归 0，新增节点从落点往下从 1 开始数
+  const newDepth = n.__new ? (parentNewDepth || 0) + 1 : 0;
+
+  const kids   = Array.isArray(n.children) ? n.children.filter(Boolean) : [];
+  const points = Array.isArray(n.points)   ? n.points.filter(Boolean)   : [];
+  lint.points += points.length;
+
+  const chips = [];
+  if (kids.length)   chips.push(`<span class="chip count">${kids.length} 子</span>`);
+  if (points.length) chips.push(`<span class="chip count">${points.length} 块</span>`);
+  if (!kids.length && !points.length) chips.push(chip('ok', '未展开'));   // 合法：原文只点了名字
+  // 下面两条只约束「本轮提炼产出的节点」，攒起来的大纲不受约束：
+  // 正文+子节点并存 = 一部分已展开一部分没有；深度超 2 层 = 多轮累积的结果。都是正常形态。
+  // 升格出来的节点天然两者都有（原正文留着 + 新内容挂上），也不算违规。
+  if (n.__new) {
+    if (kids.length && points.length) { chips.push(chip('warn', '正文+子节点并存')); lint.issues++; }
+    // 量的是「本轮新增的子树有多深」，不是它在整棵大纲里的绝对层数
+    if (newDepth > GEN_MAX_DEPTH)     { chips.push(chip('warn', `本轮第 ${newDepth} 层`)); lint.issues++; }
+  }
+  if (kids.length > MAX_CHILDREN)     { chips.push(chip('warn', `子节点 ${kids.length}/${MAX_CHILDREN}`)); lint.issues++; }
+  if (points.length > MAX_POINTS)     { chips.push(chip('warn', `内容块 ${points.length}/${MAX_POINTS}`)); lint.issues++; }
+  chips.push(over(n.title, LIMIT.title, '标题'));
+  chips.push(over(n.summary, LIMIT.sum, '结论'));
+
+  // 本轮改动的标记（固定到大纲后清掉）。__demoted 复用 is-promoted 的蓝色描边——
+  // 都是「身份变了但内容没变」的同一类改动，没必要另起一套样式
+  const mark = n.__promoted ? 'is-promoted' : n.__demoted ? 'is-promoted' : n.__new ? 'is-new' : '';
+  if (n.__promoted) chips.push('<span class="tagline promoted">升格</span>');
+  else if (n.__demoted) chips.push('<span class="tagline promoted">原岛名下沉</span>');
+  else if (n.__new) chips.push('<span class="tagline new">本轮新增</span>');
+
+  const hasBody = kids.length > 0 || points.length > 0;
+  return `
+  <div class="node ${mark}">
+    <div class="row">
+      <button class="caret ${hasBody ? '' : 'leaf'}">▼</button>
+      <span class="dot ${kids.length ? 'dir' : 'leaf'}"></span>
+      <span class="titlewrap">
+        <span class="ntitle ${kids.length ? 'dir' : ''}"${titleAttr(n)}>${esc(n.title || '（无名）')}</span>${chips.join('')}
+        ${n.summary ? `<div class="nsum">${esc(n.summary)}</div>` : ''}
+      </span>
+    </div>
+    ${points.length ? `<div class="cardbox">${points.map(p => renderPoint(p, lint, over, points.length === 1)).join('')}</div>` : ''}
+    ${kids.length ? `<div class="kids">${kids.map(k => renderNode(k, depth + 1, lint, over, newDepth)).join('')}</div>` : ''}
+  </div>`;
+}
+
+function renderPoint(p, lint, over, sole){
+  // 只有一个块时标题可省（省了就直接渲正文），多个块必须有标题才能区分
+  if (sole && !len(p.title) && len(p.body)) {
+    return `<div class="point soleBody"><div class="pbody" style="display:block;padding:10px 0">${esc(p.body)}</div></div>`;
+  }
+  const bad = [];
+  if (!len(p.title)) { bad.push(chip('bad', '缺标题')); lint.issues++; }
+  if (!len(p.body))  { bad.push(chip('bad', '缺正文')); lint.issues++; }
+  // points 是内容不是公民，不允许再往下嵌套
+  if (Array.isArray(p.children) && p.children.length) { bad.push(chip('bad', 'point 嵌套')); lint.issues++; }
+  bad.push(over(p.title, LIMIT.pointTitle, '标题'));
+  bad.push(over(p.body, LIMIT.pointBody, '正文'));
+
+  if (p.__new) bad.push('<span class="tagline new">本轮新增</span>');
+
+  // 只露标题，正文点开才看——用来检验「光看标题能不能读懂这份大纲」
+  return `
+    <div class="point${len(p.body) ? '' : ' nobody'}${p.__new ? ' is-new' : ''}">
+      <div class="ptitle">
+        <span class="pcaret"></span>
+        <span${titleAttr(p)}>${esc(p.title || '（无标题）')}</span>
+        <span>${bad.join('')}</span>
+      </div>
+      <div class="pbody">${esc(p.body || '')}</div>
+    </div>`;
+}
+
+// ───────────────────────── 启动：把上次固定的大纲读回来 ─────────────────────────
+loadOutline();
+if (islands.length) { preview = islands; renderAll(islands); }
+syncOutlineBar();
+renderOutlineJson();
+syncCaseButtons();
+$('copyOutline').onclick = () => navigator.clipboard.writeText($('outlineJson').textContent || '');
+// 「请求内容」随时反映当前会发出去的东西，不用先跑一次才看得见
+['sys','tail','input'].forEach(k => $(k).addEventListener('input', renderRequest));
+renderRequest();
+</script>
+</body>
+</html>

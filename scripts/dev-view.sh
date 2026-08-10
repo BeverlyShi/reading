@@ -42,6 +42,15 @@ if [ ! -e "$WT_DIR/node_modules" ]; then
   ln -s "$ROOT/node_modules" "$WT_DIR/node_modules"
 fi
 
+# .env 软链主仓库：预览 app 是真的要跑起来的，缺 VITE_* 会让检索管线在入口抛异常降级成
+# 0 命中——症状是 agent 检索全空，看起来像逻辑坏了，实际只是环境缺配置（2026-08-09 迁移
+# 重建 _preview 后实际发生过）。用软链而非复制，主仓库改了 .env 这里跟着变。
+# 注意：只给 _preview 补，开发用的 worktree（dev-branch.sh）刻意不给——那里没 .env 才能
+# 让 pnpm test 约等于跑 CI，见 CLAUDE.md「测试必须自足」。
+if [ -f "$ROOT/.env" ] && [ ! -e "$WT_DIR/.env" ]; then
+  ln -s "$ROOT/.env" "$WT_DIR/.env"
+fi
+
 # 切到目标分支顶端（detach 方式，分支被主仓库/其他 worktree 占用也不冲突）
 if git -C "$ROOT" show-ref --verify -q "refs/heads/$BRANCH"; then
   git -C "$WT_DIR" checkout --detach "$BRANCH"
@@ -59,7 +68,7 @@ fi
 
 # 预览 app 已在跑（1420 被占）→ 代码已切好，HMR 会自动刷新，直接结束
 if lsof -nP -iTCP:1420 -sTCP:LISTEN >/dev/null 2>&1; then
-  echo "✓ 已切到 $BRANCH，预览 app 会自动热更新，无需重启"
+  echo "✓ 已切到 ${BRANCH}，预览 app 会自动热更新，无需重启"
   exit 0
 fi
 
