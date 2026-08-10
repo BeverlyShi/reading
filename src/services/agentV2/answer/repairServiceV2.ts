@@ -53,8 +53,10 @@ export interface RepairAllowlistEntry {
 export const REPAIR_ALLOWLIST_EXCERPT_MAX_CHARS = 600;
 
 /**
- * 单条节选的下限。allowlist 必须列全所有 citable 别名——少列一条，repair 就只能删掉引用它的
- * 论断（allowlist 之外的别名一律不许引用）。所以候选多时压缩的是每条的篇幅，绝不裁条数。
+ * 单条节选的下限。allowlist 必须列全调用方传入的候选（P3 起是研究判官批准的证据子集，不再
+ * 恒等于全部 citable——见 answerActorsV2.ts repairAnswer 的 composeAllowlistOf 过滤）——少列
+ * 一条，repair 就只能删掉引用它的论断（allowlist 之外的别名一律不许引用）。所以候选多时压缩
+ * 的是每条的篇幅，绝不裁条数。
  */
 export const REPAIR_ALLOWLIST_EXCERPT_MIN_CHARS = 200;
 

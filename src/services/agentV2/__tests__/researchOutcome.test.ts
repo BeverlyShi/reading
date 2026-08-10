@@ -4,9 +4,10 @@
  * 纯函数单测：不碰持久层，只钉住三个字段各自的来源事实与退出矩阵的逐行映射。
  * 端到端组装（真实研究环收口）在 loopDriver.test.ts / systemForcedSubmit.test.ts 覆盖。
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   buildResearchOutcome,
+  composeAllowlistOf,
   packageTriggerFromSession,
   researchOutcomeFromSession,
 } from '../research/researchOutcome';
@@ -82,8 +83,57 @@ describe('buildResearchOutcome — 新运行的组装点', () => {
       progress: PROGRESS,
     });
     expect(outcome.evidenceAliases).toEqual(['src_1', 'src_2']);
-    expect(outcome.assessment).toEqual(GATE_ASSESSMENT);
+    // P3 验证：GATE_ASSESSMENT 只是当轮判定（只带 d1、且 d1 只列了 src_1），而 canonical
+    // progress 是跨轮累积状态（d1 累积到 src_1+src_2，d2 也已 supported）——两者不一致时
+    // assessment.dimensions 必须按 canonical progress 归一化，不得原样存一份与 evidenceAliases
+    // 矛盾的当轮原始判定（见 research/researchOutcome.ts normalizeAssessment）。
+    expect(outcome.assessment).toEqual({
+      ...GATE_ASSESSMENT,
+      dimensions: [
+        { id: 'd1', status: 'supported', supportingAliases: ['src_1', 'src_2'] },
+        { id: 'd2', status: 'supported', supportingAliases: ['src_2'] },
+      ],
+    });
     expect(outcome.limitations).toEqual([]);
+  });
+
+  it('当轮原始 Gate 判定与 canonical progress 不一致时记一条 console.warn（观测用）', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    buildResearchOutcome({
+      args: { coverage: 'complete' },
+      submissionOrigin: 'evidence_agent',
+      packageTrigger: 'gate_sufficient',
+      forced: false,
+      assessment: GATE_ASSESSMENT,
+      progress: PROGRESS,
+    });
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('canonical progress 归一化'),
+      expect.objectContaining({ evidenceRevisionId: 'rev-1' }),
+    );
+    warnSpy.mockRestore();
+  });
+
+  it('当轮原始 Gate 判定与 canonical progress 一致时不记 console.warn', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const consistentAssessment: GateAssessmentRecord = {
+      evidenceRevisionId: 'rev-2',
+      verdict: 'sufficient',
+      dimensions: [
+        { id: 'd1', status: 'supported', supportingAliases: ['src_1', 'src_2'] },
+        { id: 'd2', status: 'supported', supportingAliases: ['src_2'] },
+      ],
+    };
+    buildResearchOutcome({
+      args: { coverage: 'complete' },
+      submissionOrigin: 'evidence_agent',
+      packageTrigger: 'gate_sufficient',
+      forced: false,
+      assessment: consistentAssessment,
+      progress: PROGRESS,
+    });
+    expect(warnSpy).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
   });
 
   it('progress 不可用（系统代提交）→ evidenceAliases 退化为引文依据别名', () => {
@@ -202,5 +252,74 @@ describe('researchOutcomeFromSession — 恢复/老 operation 的重建', () => 
     expect(outcome.assessment).toBeUndefined();
     expect(outcome.packageTrigger).toBe('guard_limit');
     expect(outcome.evidenceAliases).toEqual([]);
+  });
+});
+
+// ── P3（BEV-378/380 收敛 Gate → Compose 证据 allowlist）：C ⊆ B ⊆ A 不变量的 B ──────────
+describe('composeAllowlistOf — Compose 证据权限的唯一计算点', () => {
+  it('存在 assessment → 取全部 status=supported 维度 supportingAliases 并集', () => {
+    const allowlist = composeAllowlistOf({
+      assessment: {
+        evidenceRevisionId: 'rev-1',
+        verdict: 'sufficient',
+        dimensions: [
+          { id: 'd1', status: 'supported', supportingAliases: ['src_3'] },
+          { id: 'd2', status: 'missing', supportingAliases: [] },
+        ],
+      },
+      evidenceAliases: ['src_1', 'src_2', 'src_3', 'src_4'],
+    });
+    // registry 另有 src_1/2/4，但 Gate 只支持 src_3 → allowlist 只含 src_3。
+    expect(allowlist).toEqual(['src_3']);
+  });
+
+  it('多个 supported 维度、不同别名 → allowlist 取并集', () => {
+    const allowlist = composeAllowlistOf({
+      assessment: {
+        evidenceRevisionId: 'rev-1',
+        verdict: 'sufficient',
+        dimensions: [
+          { id: 'd1', status: 'supported', supportingAliases: ['src_1', 'src_2'] },
+          { id: 'd2', status: 'supported', supportingAliases: ['src_3'] },
+        ],
+      },
+      evidenceAliases: ['src_1', 'src_2', 'src_3'],
+    });
+    expect(allowlist).toEqual(['src_1', 'src_2', 'src_3']);
+  });
+
+  it('partial：只有 supported 维度的证据进入 allowlist，missing 维度的检索噪声被排除', () => {
+    const allowlist = composeAllowlistOf({
+      assessment: {
+        evidenceRevisionId: 'rev-1',
+        verdict: 'insufficient',
+        dimensions: [
+          { id: 'd1', status: 'supported', supportingAliases: ['src_1'] },
+          { id: 'd2', status: 'missing', supportingAliases: [] },
+        ],
+      },
+      evidenceAliases: ['src_1'],
+    });
+    expect(allowlist).toEqual(['src_1']);
+  });
+
+  it('assessment 存在但并集为空 → 返回空数组，不得静默退回全部 citable（调用方走 blocked/fallback）', () => {
+    const allowlist = composeAllowlistOf({
+      assessment: {
+        evidenceRevisionId: 'rev-1',
+        verdict: 'insufficient',
+        dimensions: [{ id: 'd1', status: 'missing', supportingAliases: [] }],
+      },
+      evidenceAliases: [],
+    });
+    expect(allowlist).toEqual([]);
+  });
+
+  it('无 assessment（旧会话/系统降级出口）但 evidenceAliases 非空 → 按 evidenceAliases 过滤', () => {
+    expect(composeAllowlistOf({ evidenceAliases: ['src_2'] })).toEqual(['src_2']);
+  });
+
+  it('assessment 与 evidenceAliases 都没有 → 返回空数组（没有任何获批证据，不是"不限制"），调用方按此过滤出零证据，走既有 blocked/fallback 兜底', () => {
+    expect(composeAllowlistOf({ evidenceAliases: [] })).toEqual([]);
   });
 });

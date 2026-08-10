@@ -39,6 +39,7 @@ function input(overrides: Partial<ComposeV2Input> = {}): ComposeV2Input {
       { alias: 'src_1', sourceType: 'book', summary: '书A · 章1', quote: '引文原文一' },
       { alias: 'src_2', sourceType: 'web', summary: 'example.com', quote: 'quote two' },
     ],
+    allowedAliases: ['src_1', 'src_2'],
     ...overrides,
   };
 }
@@ -279,6 +280,24 @@ describe('createComposeServiceV2', () => {
     expect(systemPrompt).toContain('一字不差');
   });
 
+  // P3：evidence 的输入说明须明示"已获批"，不再暗示模型可以自由挑选全部可引用材料——
+  // Compose 只能引用研究判官批准的证据子集（allowedAliases），evidence 数组本身也已按此过滤。
+  it('系统提示词把 evidence 描述为「研究判官已经批准」的证据，不再是「全部可引用证据」', async () => {
+    let systemPrompt = '';
+    const service = createComposeServiceV2({
+      complete: async messages => {
+        systemPrompt = messages.find(m => m.role === 'system')?.content ?? '';
+        return chatResult(JSON.stringify({
+          answerDraft: '终稿 [[cite:src_1]]',
+          citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+        }));
+      },
+    });
+    await service.compose(input(), new AbortController().signal);
+    expect(systemPrompt).toContain('研究判官已经批准');
+    expect(systemPrompt).not.toContain('全部可引用证据');
+  });
+
   // WP-12（§3.11）：输出契约收窄为 answerDraft + citationQuotes，不再要求模型判定 coverage。
   it('系统提示词输出契约只剩 answerDraft + citationQuotes，不含 coverage 判定要求', async () => {
     let systemPrompt = '';
@@ -384,6 +403,93 @@ describe('createComposeServiceV2', () => {
     });
     await expect(service.compose(input(), new AbortController().signal))
       .rejects.toBeInstanceOf(ProtocolValidationError);
+  });
+
+  // ── P3（BEV-378/380 收敛 Gate → Compose 证据 allowlist）：正文/citationQuotes 的别名都
+  // 不得越出 allowedAliases，即便该别名真实存在于 evidence 里（在 A 里但不在 B 里）。────────
+  describe('allowedAliases —— Compose 只能引用研究判官批准的证据', () => {
+    it('正文引用了 evidence 里存在但不在 allowedAliases 里的别名 → 首次被拒，retry message 指明越界 alias，第二次改用获批别名后成功', async () => {
+      const calls: LlmMessage[][] = [];
+      const service = createComposeServiceV2({
+        complete: async messages => {
+          calls.push(messages);
+          if (calls.length === 1) {
+            return chatResult(JSON.stringify({
+              answerDraft: '终稿 [[cite:src_2]]',
+              citationQuotes: [{ alias: 'src_2', quote: 'quote two' }],
+            }));
+          }
+          return chatResult(JSON.stringify({
+            answerDraft: '终稿 [[cite:src_1]]',
+            citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+          }));
+        },
+      });
+      const result = await service.compose(
+        input({ allowedAliases: ['src_1'] }),
+        new AbortController().signal,
+      );
+      expect(calls).toHaveLength(2);
+      const retryMessage = calls[1][calls[1].length - 1];
+      expect(retryMessage.content).toContain('src_2');
+      expect(retryMessage.content).toContain('不在本次研究判官批准可引用的证据范围内');
+      expect(result.answerDraft).toBe('终稿 [[cite:src_1]]');
+    });
+
+    it('两次输出都越界 → 抛 ProtocolValidationError，不占用 Answer Repair 额度', async () => {
+      const service = createComposeServiceV2({
+        complete: async () => chatResult(JSON.stringify({
+          answerDraft: '终稿 [[cite:src_2]]',
+          citationQuotes: [{ alias: 'src_2', quote: 'quote two' }],
+        })),
+      });
+      await expect(service.compose(
+        input({ allowedAliases: ['src_1'] }),
+        new AbortController().signal,
+      )).rejects.toBeInstanceOf(ProtocolValidationError);
+    });
+
+    it('citationQuotes 越界（正文未引用但清单带越界别名）→ 同样被拒', async () => {
+      const calls: LlmMessage[][] = [];
+      const service = createComposeServiceV2({
+        complete: async messages => {
+          calls.push(messages);
+          if (calls.length === 1) {
+            return chatResult(JSON.stringify({
+              answerDraft: '终稿 [[cite:src_1]][[cite:src_2]]',
+              citationQuotes: [
+                { alias: 'src_1', quote: '引文原文一' },
+                { alias: 'src_2', quote: 'quote two' },
+              ],
+            }));
+          }
+          return chatResult(JSON.stringify({
+            answerDraft: '终稿 [[cite:src_1]]',
+            citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+          }));
+        },
+      });
+      const result = await service.compose(
+        input({ allowedAliases: ['src_1'] }),
+        new AbortController().signal,
+      );
+      expect(calls).toHaveLength(2);
+      expect(result.answerDraft).toBe('终稿 [[cite:src_1]]');
+    });
+
+    it('allowedAliases 覆盖全部 evidence 别名时不受影响（回归：不误伤合法引用）', async () => {
+      const service = createComposeServiceV2({
+        complete: async () => chatResult(JSON.stringify({
+          answerDraft: '终稿 [[cite:src_1]][[cite:src_2]]',
+          citationQuotes: [
+            { alias: 'src_1', quote: '引文原文一' },
+            { alias: 'src_2', quote: 'quote two' },
+          ],
+        })),
+      });
+      const result = await service.compose(input(), new AbortController().signal);
+      expect(result.answerDraft).toBe('终稿 [[cite:src_1]][[cite:src_2]]');
+    });
   });
 });
 

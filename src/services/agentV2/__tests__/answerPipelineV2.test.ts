@@ -67,6 +67,7 @@ import {
   type AnswerRepairOutput,
   type ResearcherLoopOutcome,
   type CitationQuote,
+  type GateAssessmentRecord,
   type SearchCandidateRecord,
   type SubmissionOrigin,
   type TaskContract,
@@ -1151,6 +1152,17 @@ describe('answerPipelineV2 — P0-6 item 8：复现 Compose 零引用+citationQu
         kind: 'answer_submitted',
         coverage: 'complete',
         answerDraft: '研究环笔记草稿。',
+        // P3：本用例只关心 Compose 自身的一致性重试机制，与证据 allowlist 无关——显式带上
+        // researchOutcome.evidenceAliases（无 assessment 的兼容路径）让 src_1 处于获批范围内，
+        // 避免被 composeAllowlistOf 的「两者都没有 → 零获批证据」新规则误伤（那条规则钉的是
+        // 老会话/系统降级出口真的没有任何依据的场景，不是本用例要测的东西）。
+        researchOutcome: {
+          status: 'complete',
+          evidenceAliases: ['src_1'],
+          limitations: [],
+          submissionOrigin: 'legacy_researcher',
+          packageTrigger: 'gate_sufficient',
+        },
         researchSessionId: RESEARCH_SESSION_ID,
       },
     });
@@ -1243,6 +1255,282 @@ describe('answerPipelineV2 — P0-6 item 8：复现 Compose 零引用+citationQu
     const terminal = await repo.loadTerminalState(TASK_ID);
     expect(terminal?.kind).toBe('completed');
     expect(terminal?.outputRef).toBe(operationId(TASK_ID, 'finalize', 0));
+  });
+});
+
+// ── P3（BEV-378/380 收敛 Gate → Compose 证据 allowlist）：C ⊆ B ⊆ A ────────────────────
+//
+// B = canonical assessment 中 supported 维度 supportingAliases 并集。以下用例钉住
+// answerActorsV2.ts 在调用 Compose 前按 allowlist 过滤 evidence，且把 allowlist 一并传入
+// ComposeV2Input.allowedAliases（供 Compose 自身重试校验，composeServiceV2.test.ts 覆盖）。
+describe('answerPipelineV2 — P3 Compose 证据 allowlist（C ⊆ B ⊆ A）', () => {
+  function assessmentOf(dimensions: GateAssessmentRecord['dimensions']): GateAssessmentRecord {
+    return { evidenceRevisionId: 'rev-1', verdict: 'sufficient', dimensions };
+  }
+
+  it('Gate 只支持 src_3，registry 另有 src_1/2/4 → Compose payload 只出现 src_3', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1), bookCandidate(2), bookCandidate(3), bookCandidate(4)],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        answerDraft: '- 要点 [[cite:src_3]]',
+        researchOutcome: {
+          status: 'complete',
+          assessment: assessmentOf([{ id: 'd1', status: 'supported', supportingAliases: ['src_3'] }]),
+          evidenceAliases: ['src_3'],
+          limitations: [],
+          submissionOrigin: 'evidence_agent',
+          packageTrigger: 'gate_sufficient',
+        },
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+      submissionOrigin: 'evidence_agent',
+    });
+    const composeInputs: ComposeV2Input[] = [];
+    const answerV2: AnswerServiceV2 = {
+      repair: () => { throw new Error('unexpected call: repair'); },
+      compose: async input => {
+        composeInputs.push(input);
+        return {
+          schemaVersion: AGENT_V2_SCHEMA_VERSION,
+          answerDraft: '净室成文后的完整回答 [[cite:src_3]]。',
+          citationQuotes: quotes(3),
+          coverage: 'complete',
+        };
+      },
+    };
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('completed');
+    expect(composeInputs).toHaveLength(1);
+    expect(composeInputs[0].evidence.map(e => e.alias)).toEqual(['src_3']);
+    expect(composeInputs[0].allowedAliases).toEqual(['src_3']);
+  });
+
+  it('多个 supported 维度、不同别名 → allowlist 取并集', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1), bookCandidate(2), bookCandidate(3)],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        answerDraft: '- 要点 [[cite:src_1]][[cite:src_2]]',
+        researchOutcome: {
+          status: 'complete',
+          assessment: assessmentOf([
+            { id: 'd1', status: 'supported', supportingAliases: ['src_1'] },
+            { id: 'd2', status: 'supported', supportingAliases: ['src_2'] },
+          ]),
+          evidenceAliases: ['src_1', 'src_2'],
+          limitations: [],
+          submissionOrigin: 'evidence_agent',
+          packageTrigger: 'gate_sufficient',
+        },
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+      submissionOrigin: 'evidence_agent',
+    });
+    const composeInputs: ComposeV2Input[] = [];
+    const answerV2: AnswerServiceV2 = {
+      repair: () => { throw new Error('unexpected call: repair'); },
+      compose: async input => {
+        composeInputs.push(input);
+        return {
+          schemaVersion: AGENT_V2_SCHEMA_VERSION,
+          answerDraft: '净室成文后的完整回答 [[cite:src_1]][[cite:src_2]]。',
+          citationQuotes: quotes(1, 2),
+          coverage: 'complete',
+        };
+      },
+    };
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('completed');
+    expect(composeInputs[0].evidence.map(e => e.alias).sort()).toEqual(['src_1', 'src_2']);
+  });
+
+  it('partial：missing 维度的检索噪声不进入 Compose，只传 supported 维度的证据', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1), bookCandidate(2)],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'partial',
+        answerDraft: '- 要点 [[cite:src_1]]',
+        limitations: ['未覆盖第二部分'],
+        researchOutcome: {
+          status: 'partial',
+          assessment: assessmentOf([
+            { id: 'd1', status: 'supported', supportingAliases: ['src_1'] },
+            { id: 'd2', status: 'missing', supportingAliases: [] },
+          ]),
+          evidenceAliases: ['src_1'],
+          limitations: ['未覆盖第二部分'],
+          submissionOrigin: 'evidence_agent',
+          packageTrigger: 'guard_limit',
+        },
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+      submissionOrigin: 'evidence_agent',
+    });
+    const composeInputs: ComposeV2Input[] = [];
+    const answerV2: AnswerServiceV2 = {
+      repair: () => { throw new Error('unexpected call: repair'); },
+      compose: async input => {
+        composeInputs.push(input);
+        return {
+          schemaVersion: AGENT_V2_SCHEMA_VERSION,
+          answerDraft: '净室成文后的回答 [[cite:src_1]]。',
+          citationQuotes: quotes(1),
+          coverage: 'partial',
+          limitations: ['未覆盖第二部分'],
+        };
+      },
+    };
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('partial');
+    expect(composeInputs[0].evidence.map(e => e.alias)).toEqual(['src_1']);
+  });
+
+  it('legacy outcome：无 assessment 但有 evidenceAliases → 兼容路径按 evidenceAliases 过滤', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1), bookCandidate(2)],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        answerDraft: '- 要点 [[cite:src_2]]',
+        researchOutcome: {
+          status: 'complete',
+          evidenceAliases: ['src_2'],
+          limitations: [],
+          submissionOrigin: 'evidence_agent',
+          packageTrigger: 'gate_sufficient',
+        },
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+      submissionOrigin: 'evidence_agent',
+    });
+    const composeInputs: ComposeV2Input[] = [];
+    const answerV2: AnswerServiceV2 = {
+      repair: () => { throw new Error('unexpected call: repair'); },
+      compose: async input => {
+        composeInputs.push(input);
+        return {
+          schemaVersion: AGENT_V2_SCHEMA_VERSION,
+          answerDraft: '净室成文后的回答 [[cite:src_2]]。',
+          citationQuotes: quotes(2),
+          coverage: 'complete',
+        };
+      },
+    };
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('completed');
+    expect(composeInputs[0].evidence.map(e => e.alias)).toEqual(['src_2']);
+  });
+
+  it('legacy outcome：assessment 与 evidenceAliases 都没有 → 视为零获批证据（不是不限制），Compose 拿到空 evidence，走既有兜底摘要终态', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [bookCandidate(1), bookCandidate(2)],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        // 无 citationQuotes、无 researchOutcome → 重建出的 outcome 既无 assessment 也无
+        // evidenceAliases（老会话/系统降级出口的极端情形）——按修正后的语义，这是
+        // 「没有任何获批证据」，composeAllowlistOf 恒返回空数组，不是「不限制」。
+        answerDraft: '- 要点大纲',
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+    });
+    const composeInputs: ComposeV2Input[] = [];
+    const answerV2: AnswerServiceV2 = {
+      // 与 evalScenarios.test.ts 的净室成文桩同构：只引用 input.evidence 里实际给到的材料——
+      // evidence 被 allowlist 过滤为空时，忠实反映"零证据"的自然结局是零引用草稿，
+      // 而不是像其它用例那样凭空注入合法引用（那样会掩盖 allowlist 过滤是否真的生效）。
+      compose: async input => {
+        composeInputs.push(input);
+        return {
+          schemaVersion: AGENT_V2_SCHEMA_VERSION,
+          answerDraft: `综合回答 ${input.evidence.map(e => `[[cite:${e.alias}]]`).join(' ')}`.trim(),
+          citationQuotes: input.evidence.map(e => ({ alias: e.alias, quote: e.quote })),
+          coverage: 'complete',
+        };
+      },
+      repair: async () => ({
+        schemaVersion: AGENT_V2_SCHEMA_VERSION,
+        // 无材料可修（allowlist 同样为空）→ 原样返回，仍是零引用。
+        answerDraft: '综合回答',
+        coverage: 'complete',
+      }),
+    };
+    const services = buildServices(repo, loop, answerV2);
+
+    // 零获批证据 → compose 产出零引用草稿 → Gate 判 no_citations（可修复码）→ repair 无材料
+    // 可用仍原样返回 → 机械失败持续到额度耗尽 → 既有 summarizing_evidence_v2 兜底摘要通道收口
+    // （buildFallbackSummaryV2 / buildFallbackSummaryV2FromCandidates 用未经 allowlist 过滤的
+    // 全量 Evidence/citable，这条既有链路本身不在本任务收紧范围内）——链路不死循环、不崩溃，
+    // 终态恒为 partial。
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('partial');
+    expect(composeInputs).toHaveLength(1);
+    expect(composeInputs[0].evidence).toEqual([]);
+    expect(composeInputs[0].allowedAliases).toEqual([]);
+
+    const terminal = await repo.loadTerminalState(TASK_ID);
+    expect(terminal?.kind).toBe('partial');
+    expect(terminal?.outputRef).toBe(operationId(TASK_ID, 'fallback', 0));
+    const fallbackOp = await repo.loadOperation(operationId(TASK_ID, 'fallback', 0));
+    const fallbackResult = fallbackOp?.result as { body: string; coverage: string };
+    expect(fallbackResult.coverage).toBe('partial');
+    // 兜底摘要来自既有的「未获批但仍 citable」候选罗列通道，不是 compose 那份零引用草稿。
+    expect(fallbackResult.body).not.toBe('综合回答');
+  });
+
+  it('候选也为空（无任何 citable 材料）+ 零获批证据 → compose 零引用、repair 无材料、既有兜底也拿不到摘要 → blocked（不死循环、不崩溃）', async () => {
+    const repo = new InMemoryAgentRepository();
+    await seedTaskAndProbe(repo);
+    const loop = makeLoopStub({
+      candidates: [],
+      outcome: {
+        kind: 'answer_submitted',
+        coverage: 'complete',
+        answerDraft: '- 要点大纲',
+        researchSessionId: RESEARCH_SESSION_ID,
+      },
+    });
+    const answerV2: AnswerServiceV2 = {
+      compose: async input => ({
+        schemaVersion: AGENT_V2_SCHEMA_VERSION,
+        answerDraft: `综合回答 ${input.evidence.map(e => `[[cite:${e.alias}]]`).join(' ')}`.trim(),
+        citationQuotes: input.evidence.map(e => ({ alias: e.alias, quote: e.quote })),
+        coverage: 'complete',
+      }),
+      repair: async () => ({
+        schemaVersion: AGENT_V2_SCHEMA_VERSION,
+        answerDraft: '综合回答',
+        coverage: 'complete',
+      }),
+    };
+    const services = buildServices(repo, loop, answerV2);
+
+    const snapshot = await runFromRouting(services, ['completed', 'partial', 'failed', 'blocked']);
+    expect(snapshot.value).toBe('blocked');
+    const terminal = await repo.loadTerminalState(TASK_ID);
+    expect(terminal?.kind).toBe('blocked');
   });
 });
 

@@ -27,18 +27,98 @@ import type {
 
 /**
  * 支撑本次结果的别名：优先取 canonical progress 的 supportingAliases 并集（这是受校验的
- * 「哪条证据支持哪个 required 维度」事实）；progress 不可用（系统代提交、旧 transcript）时
- * 退化为提交草稿自带的引文依据别名——那是这份答案实际依据的材料，不是猜测。
+ * 「哪条证据支持哪个 required 维度」事实），只并入 status=supported 的维度——missing 维度
+ * 理论上应恒为空 supportingAliases（progressFromEntrance/applyGateAssessment/
+ * applyResearchProgressUpdate 的既有约束），但 applyProgressProposal 的校验并不逐字禁止
+ * 「仍是 missing 却带非空 supportingAliases」这一形态（只挡了别名被移除），此处显式按状态过滤，
+ * 不依赖那条隐含不变量，避免未获批的杂散别名混进「支撑证据」；progress 不可用（系统代提交、
+ * 旧 transcript）时退化为提交草稿自带的引文依据别名——那是这份答案实际依据的材料，不是猜测。
  */
 function evidenceAliasesOf(
   progress: ResearchProgress | undefined,
   args: Pick<SubmitAnswerArgs, 'citationQuotes'>,
 ): string[] {
   const fromProgress = progress
-    ? [...new Set(progress.answerDimensions.flatMap(dimension => dimension.supportingAliases))]
+    ? [...new Set(
+      progress.answerDimensions
+        .filter(dimension => dimension.status === 'supported')
+        .flatMap(dimension => dimension.supportingAliases),
+    )]
     : [];
   if (fromProgress.length > 0) return fromProgress;
   return [...new Set((args.citationQuotes ?? []).map(quote => quote.alias))];
+}
+
+/**
+ * P3（BEV-378/380 收敛 Gate → Compose 证据 allowlist）：验证发现的组装缺陷——落 transcript
+ * 的 GateAssessmentRecord 是**当轮**判定（gateAssessmentRecordOf 直接搬 Gate 本轮 result，
+ * 见 research/sufficiencyCheckpoint.ts），而 canonical progress 是跨轮单调合并的累积状态
+ * （research/researchProgress.ts applyGateAssessment：已 supported 的维度不因后续判定回退，
+ * 别名只做并集）。分批判定（阶段 5 coverage 模式）或本轮判定未覆盖到的维度，会让「当轮原始
+ * 判定」的 supported 别名并集是「canonical 累积并集」的严格子集——若不归一化就直接把当轮原始
+ * assessment 存进 ResearchOutcome，会与同时算出的 evidenceAliases（canonical 口径）互相矛盾，
+ * 即“混装”。这里以 canonical progress 为真值重建 assessment.dimensions（verdict/
+ * evidenceRevisionId/batchId 等本轮元信息保留），不一致时打一条 console.warn 记录，供观测。
+ * progress 或 assessment 任一缺席则原样返回，不生造事实。
+ */
+function normalizeAssessment(
+  assessment: GateAssessmentRecord | undefined,
+  progress: ResearchProgress | undefined,
+): GateAssessmentRecord | undefined {
+  if (!assessment || !progress) return assessment;
+  const canonicalDimensions = progress.answerDimensions.map(dimension => ({
+    id: dimension.id,
+    status: dimension.status === 'supported' ? ('supported' as const) : ('missing' as const),
+    supportingAliases: [...new Set(dimension.supportingAliases)],
+  }));
+  const rawSupportedAliases = new Set(
+    assessment.dimensions
+      .filter(dimension => dimension.status === 'supported')
+      .flatMap(dimension => dimension.supportingAliases),
+  );
+  const canonicalSupportedAliases = new Set(
+    canonicalDimensions
+      .filter(dimension => dimension.status === 'supported')
+      .flatMap(dimension => dimension.supportingAliases),
+  );
+  const mismatched = rawSupportedAliases.size !== canonicalSupportedAliases.size
+    || [...rawSupportedAliases].some(alias => !canonicalSupportedAliases.has(alias));
+  if (mismatched) {
+    console.warn(
+      '[agentV2] ResearchOutcome：当轮原始 Gate 判定与 canonical progress 的 supported 别名并集不一致，'
+      + '已按 canonical progress 归一化 assessment.dimensions',
+      {
+        evidenceRevisionId: assessment.evidenceRevisionId,
+        rawSupportedAliases: [...rawSupportedAliases],
+        canonicalSupportedAliases: [...canonicalSupportedAliases],
+      },
+    );
+  }
+  return { ...assessment, dimensions: canonicalDimensions };
+}
+
+/**
+ * P3：Compose 证据权限的唯一计算点（C ⊆ B ⊆ A 不变量的 B）——研究判官批准可引用的别名集合。
+ * 恒返回数组（不用 undefined 表达"不限制"）：调用方一律按返回值过滤，不存在"跳过过滤、
+ * 整体放行全部 citable"的分支——那正是本任务要堵的洞。回退规则（按优先级，空集合语义一律是
+ * 「没有任何获批证据」，不是「没有限制」）：
+ *  1. 存在 canonical assessment（已经过 normalizeAssessment 归一化）→ 取全部
+ *     status=supported 维度 supportingAliases 并集，哪怕并集为空——为空说明没有获批证据，
+ *     调用方据此过滤出的 evidence 会是空集，自然走进既有 no_citations/no_evidence_blocked
+ *     兜底路径，不得另开分支静默退回全部 citable；
+ *  2. 不存在 assessment（旧会话兼容 / 系统降级出口）→ 按 evidenceAliases 过滤（可能为空）；
+ *  3. 两者都没有 → 返回空数组：没有任何可验证的"已获批"事实，按 fail closed 处理为零证据，
+ *     同样交给既有 blocked/fallback 路径收口，不得因为"缺信息"就放宽成不限制。
+ */
+export function composeAllowlistOf(outcome: Pick<ResearchOutcome, 'assessment' | 'evidenceAliases'>): string[] {
+  if (outcome.assessment) {
+    return [...new Set(
+      outcome.assessment.dimensions
+        .filter(dimension => dimension.status === 'supported')
+        .flatMap(dimension => dimension.supportingAliases),
+    )];
+  }
+  return [...new Set(outcome.evidenceAliases)];
 }
 
 export interface BuildResearchOutcomeInput {
@@ -56,9 +136,10 @@ export interface BuildResearchOutcomeInput {
 }
 
 export function buildResearchOutcome(input: BuildResearchOutcomeInput): ResearchOutcome {
+  const assessment = normalizeAssessment(input.assessment, input.progress);
   return {
     status: input.args.coverage,
-    ...(input.assessment ? { assessment: input.assessment } : {}),
+    ...(assessment ? { assessment } : {}),
     evidenceAliases: evidenceAliasesOf(input.progress, input.args),
     limitations: input.args.limitations ?? [],
     submissionOrigin: input.submissionOrigin,
@@ -102,7 +183,7 @@ export interface ResearchOutcomeFromSessionInput {
 }
 
 export function researchOutcomeFromSession(input: ResearchOutcomeFromSessionInput): ResearchOutcome {
-  const assessment = latestGateAssessment(input.transcript);
+  const assessment = normalizeAssessment(latestGateAssessment(input.transcript), input.progress);
   return {
     status: input.args.coverage,
     ...(assessment ? { assessment } : {}),

@@ -49,7 +49,7 @@ import {
   type RepairV2Issue,
 } from './answer/repairServiceV2';
 import { applyOutcomeDecision, createComposeServiceV2, type ComposeV2Input } from './answer/composeServiceV2';
-import { researchOutcomeFromSession } from './research/researchOutcome';
+import { composeAllowlistOf, researchOutcomeFromSession } from './research/researchOutcome';
 import { buildFallbackSummaryV2, buildFallbackSummaryV2FromCandidates, NoFallbackEvidenceError } from './answer/fallbackSummaryV2';
 import { renderFinalAnswerV2 } from './answer/renderAnswerV2';
 import { normalizeCitationMarkers, replaceCitationMarkers } from './answer/citations';
@@ -312,6 +312,15 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
                     ...researchOutcome,
                     limitations: filterSystemForcedLimitation(researchOutcome.limitations) ?? [],
                   };
+                  // P3（BEV-378/380 收敛 Gate → Compose 证据 allowlist）：C ⊆ B ⊆ A——B 是研究
+                  // 判官批准可引用的别名集合（composeAllowlistOf），只把批准范围内的 citable 候选
+                  // 传给 compose，不再整体递交全部 citable（A）。composeAllowlistOf 恒返回数组，
+                  // 没有"缺席即不限制"的分支：连 evidenceAliases 都没有的极端情形（旧会话/系统
+                  // 降级出口且无任何依据）按空集处理——过滤后 evidence 为空，compose 自然走向
+                  // no_citations/no_evidence_blocked 等既有兜底路径，不得静默放行全部 citable。
+                  const allowedAliases = composeAllowlistOf(composeOutcome);
+                  const allowlistSet = new Set(allowedAliases);
+                  const approvedCandidates = citable.filter(candidate => allowlistSet.has(aliasFor(candidate.aliasOrdinal)));
                   const composed = await composeFn({
                     contract: session.contract,
                     outcome: composeOutcome,
@@ -321,7 +330,8 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
                     ...(researchOutcome.submissionOrigin === 'evidence_agent'
                       ? {}
                       : { notes: { answerDraft: sanitizeNotesCitations(notes.answerDraft, legalAliases) } }),
-                    evidence: composeEvidenceOf(citable),
+                    evidence: composeEvidenceOf(approvedCandidates),
+                    allowedAliases,
                   }, signal);
                   // coverage/limitations 的唯一写入点：注入的 compose 替身即使回带自己的判定，
                   // 也一律被 outcome 的既定事实覆盖（§3.11「Compose 不得重新判定」）。
@@ -378,10 +388,20 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
       traceV2AnswerRepair(session.researchSessionId, { trigger, repairCount: input.repairCount, issueCount: issues.length });
 
       const citableCandidates = await registryStore.citableCandidatesForSession(session.researchSessionId);
+      // P3：repair 的可用材料权限须与 compose 一致——都只能是研究判官批准的证据
+      // （composeAllowlistOf 恒返回数组，空集合语义是"没有任何获批证据"，不是"不限制"）。
+      // 不能因为走了 repair 分支就绕回「全部 citable」这条更宽的口径。allowlist 为空时
+      // approvedCandidates 也随之为空，repair 无材料可用，与既有"无 citable 候选"的
+      // 降级路径同构（见下方 repairExcerptCharsFor(0) 与 allowlist=[] 的既有处理）。
+      const researchOutcomeForRepair = await researchOutcomeOf(outcome, session);
+      const composeAllowlistSet = new Set(composeAllowlistOf(researchOutcomeForRepair));
+      const approvedCandidates = citableCandidates.filter(
+        candidate => composeAllowlistSet.has(aliasFor(candidate.aliasOrdinal)),
+      );
       // BEV-378 P0：节选长度按候选条数摊分（条数不裁——少列一个别名，repair 就只能删掉引用它
       // 的论断）。长会话能攒到 40+ 条候选，固定 600 字符会把 repair 上下文顶爆。
-      const excerptChars = repairExcerptCharsFor(citableCandidates.length);
-      const allowlist: RepairAllowlistEntry[] = citableCandidates.map(candidate => ({
+      const excerptChars = repairExcerptCharsFor(approvedCandidates.length);
+      const allowlist: RepairAllowlistEntry[] = approvedCandidates.map(candidate => ({
         alias: aliasFor(candidate.aliasOrdinal),
         sourceType: candidate.sourceType,
         summary: summaryOfCandidate(candidate),
