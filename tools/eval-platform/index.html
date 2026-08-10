@@ -1244,8 +1244,10 @@ function isLowSignalEvent(ev) {
  * {destination, coverage}），但交付正文必然出自最后一次作答系模型调用——
  * 直接作答（纯文本）/ 净室终稿撰写 / 作答定向修复（后两者输出 JSON，正文在 answerDraft）。
  * 取时间上最后一个作答系 llm_output，能解出 answerDraft 就用它，解不出用原文。
- * 边界：修复输出非法时产生端会降级为原稿交付，此时这里显示的是修复原文而非实际交付稿——
- * 摘要行标注了来源 label，可对照「修复」环节核实。
+ * 新数据优先：answer_finalize 带 answerBody 时那才是渲染后真正交付出去的正文（修复输出非法
+ * 时上游已降级回原稿），直接用它，不必再从模型原始输出近似。
+ * 旧数据（无 answerBody）走上面的 llm_output 推导，边界是：修复输出非法时产生端会降级为原稿
+ * 交付，此时这里显示的是修复原文而非实际交付稿——摘要行标注了来源 label，可对照「修复」环节核实。
  */
 const ANSWER_LLM_LABELS = new Set(['直接作答', '净室终稿撰写', '作答定向修复']);
 function extractFinalAnswer(events) {
@@ -1255,7 +1257,10 @@ function extractFinalAnswer(events) {
   }
   const fin = events.filter(e => e.kind === 'answer_finalize').pop();
   const terminal = events.filter(e => e.kind === 'agent_runtime' && RUNTIME_TERMINAL_TYPES.has(e.runtimeEvent?.type)).pop();
+  const body = fin?.answerFinalizeInfo?.answerBody;
+  const delivered = typeof body === 'string' && body.trim() ? body : null;
   if (!last) {
+    if (delivered) return { text: delivered, source: 'answer_finalize（实际交付）', finalize: fin.answerFinalizeInfo, terminal: terminal?.runtimeEvent?.type };
     // V1 legacy：最终答案直接落在 kind=final 的 content 里。
     const legacy = events.filter(e => e.kind === 'final' && typeof e.content === 'string').pop();
     if (legacy) return { text: legacy.content, source: 'final（V1）', finalize: fin?.answerFinalizeInfo, terminal: terminal?.runtimeEvent?.type };
@@ -1273,7 +1278,14 @@ function extractFinalAnswer(events) {
       }
     } catch { /* finishReason=length 等截断 JSON：保留原文展示 */ }
   }
-  return { text, limitations, source: last.label, finalize: fin?.answerFinalizeInfo, terminal: terminal?.runtimeEvent?.type };
+  // limitations 只有模型 JSON 输出里才有，正文则以实际交付的 answerBody 为准（有的话）。
+  return {
+    text: delivered ?? text,
+    limitations,
+    source: delivered ? 'answer_finalize（实际交付）' : last.label,
+    finalize: fin?.answerFinalizeInfo,
+    terminal: terminal?.runtimeEvent?.type,
+  };
 }
 
 function finalAnswerHtml(events) {
@@ -1689,8 +1701,11 @@ function eventDetailHtml(ev) {
       return `<div class="io-block"><div class="io-label">语义审查</div>${longTextHtml(JSON.stringify(ev.answerReviewResult, null, 1))}</div>`;
     case 'answer_repair_io':
       return `<div class="io-block"><div class="io-label">修复决策</div>${longTextHtml(JSON.stringify(ev.answerRepairInfo, null, 1))}</div>`;
-    case 'answer_finalize':
-      return `<div class="io-block"><div class="io-label">终局归宿</div>${longTextHtml(JSON.stringify(ev.answerFinalizeInfo, null, 1))}</div>`;
+    case 'answer_finalize': {
+      const info = (ev.answerFinalizeInfo && typeof ev.answerFinalizeInfo === 'object') ? ev.answerFinalizeInfo : {};
+      const { answerBody, ...rest } = info;
+      return `<div class="io-block"><div class="io-label">终局归宿</div>${longTextHtml(JSON.stringify(rest, null, 1))}${answerBody ? `<div class="io-label" style="margin-top:6px">交付正文</div>${longTextHtml(answerBody)}` : ''}</div>`;
+    }
     case 'research_transcript':
       return transcriptEntryHtml(ev.transcriptEntry);
     case 'research_tool_gate':

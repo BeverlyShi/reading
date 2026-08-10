@@ -16,6 +16,14 @@ import { migrate } from '../../db';
 
 const holder = vi.hoisted(() => ({ db: null as unknown }));
 
+// answer_finalize trace 必须落「实际交付给用户的那份正文」——尤其是修复输出非法降级、
+// 兜底摘要等路径，answerBody 要等于终端 operation 里真返回的 FinalAnswer.body。
+const finalizeTraceSpy = vi.hoisted(() => vi.fn());
+vi.mock('../traceAdapter', async (orig) => {
+  const actual = await orig<typeof import('../traceAdapter')>();
+  return { ...actual, traceV2AnswerFinalize: finalizeTraceSpy };
+});
+
 vi.mock('../persistence/agentDb', async (orig) => {
   const actual = await orig<typeof import('../persistence/agentDb')>();
   return {
@@ -68,6 +76,7 @@ beforeEach(async () => {
   const db = makeDb();
   await migrate(db as unknown as Parameters<typeof migrate>[0]);
   holder.db = db;
+  finalizeTraceSpy.mockClear();
 });
 
 const TASK_ID = 'task-1';
@@ -294,6 +303,13 @@ describe('answerPipelineV2 — 快速路径（low_risk 直通 finalize）', () =
     expect(terminal?.kind).toBe('completed');
     const finalOp = await repo.loadOperation(operationId(TASK_ID, 'finalize', 0));
     expect(finalOp?.status).toBe('completed');
+
+    // answer_finalize trace 落实际交付正文：answerBody 与 finalize operation 返回的 body 逐字一致
+    const finalBody = (finalOp?.result as { body: string }).body;
+    expect(finalizeTraceSpy).toHaveBeenCalledWith(RESEARCH_SESSION_ID, expect.objectContaining({
+      destination: 'finalize',
+      answerBody: finalBody,
+    }));
   });
 });
 
@@ -801,6 +817,15 @@ describe('answerPipelineV2 — BEV-360 修复模型输出非法 → 降级不杀
     const terminal = await repo.loadTerminalState(TASK_ID);
     expect(terminal?.kind).toBe('partial');
     expect(terminal?.outputRef).toBe(operationId(TASK_ID, 'fallback', 0));
+
+    // 修复非法已在上游降级为原稿，最终走兜底摘要交付——trace 的 answerBody 必须是
+    // 兜底 operation 里真返回的那份 body，而不是修复稿或研究环草稿
+    const fallbackOp = await repo.loadOperation(operationId(TASK_ID, 'fallback', 0));
+    const deliveredBody = (fallbackOp?.result as { body: string }).body;
+    expect(finalizeTraceSpy).toHaveBeenCalledWith(RESEARCH_SESSION_ID, expect.objectContaining({
+      destination: 'fallback',
+      answerBody: deliveredBody,
+    }));
   });
 });
 
