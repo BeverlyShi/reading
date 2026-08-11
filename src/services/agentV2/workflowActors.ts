@@ -13,6 +13,7 @@ import { emitRuntimeEvent } from './runtimeEvents';
 import type { AgentWorkflowServices } from './services';
 import { loadProbeContext, resolvedDecisionFor } from './context';
 import { findPriorAnswerReuse } from './probe/priorAnswerReuse';
+import { synthesizeBypassDecision } from './probe/probeBypass';
 import { persistTerminalState } from './terminalActor';
 import { createAnswerActors } from './answerActors';
 import { createAgentAnswerActor } from './agentAnswerActor';
@@ -81,6 +82,9 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
         // BEV-362：上下文在 execute 内部组装 —— 幂等重放命中已完成结果时 execute 不会被调用，
         // 提前预取等于白跑两次查询，且读失败会在认领前抛错、让本可恢复的任务硬失败。
         execute: async () => {
+          // 旁路（probe/probeBypass.ts）：合成决策照常经本 operation 落库，崩溃恢复重放
+          // 命中的仍是同一条已完成结果，幂等口径与真实探测轮一致。
+          if (services.probeBypass) return synthesizeBypassDecision(task);
           const decision = await services.probe.probe({
             ...call(id, signal),
             context: await loadProbeContext(services.repository, task, resolved),

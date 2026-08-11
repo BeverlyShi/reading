@@ -11,9 +11,10 @@ import type {
   AgentRuntimeEvent, ProbeContext, ProbeDecision, RefLabel, TranscriptEntry,
 } from './protocol';
 import type { AgentEventSink } from './services';
+import type { LlmUsage } from '../llm/types';
 import {
   setTraceBaseCorrelation,
-  sinkAgentRuntimeEvent, sinkAnswerFinalize,
+  sinkAgentLoop, sinkAgentRuntimeEvent, sinkAnswerFinalize,
   sinkProbeIO, sinkResearchTranscript,
   sinkSummaryMaintenance, sinkTurnStart,
   withSummaryTraceCorrelation,
@@ -151,6 +152,49 @@ export function traceV2Transcript(researchSessionId: string, entry: TranscriptEn
 //   traceV2SufficiencyGateSkipped）、作答闸门与定向修复（traceV2AnswerGate /
 //   traceV2AnswerRepair）随 Gate/Compose 管线整体拆除——它们的发射点已不存在。
 //   历史 NDJSON 里的对应 kind 仍可被评测平台读取，落盘侧的 kind 联合类型未收窄。
+
+/**
+ * agent 循环的过程打点（护栏 / 出口引用校验 / 终局 / 引用晋升）。
+ *
+ * 存在的理由：这四类信息此前全在接线层被丢弃——「答案没有角标」既可能是模型压根没写
+ * [[cite:src_N]]（exit_check.zeroCitation），也可能是写了但晋升时被剥掉（promotion.issues），
+ * 两者在 trace 里长得一模一样。只落 NDJSON，不发 runtime 事件：runtime 事件语义已冻结，
+ * 且禁止携带内部 id。
+ */
+export type AgentLoopTraceInfo =
+  | { stage: 'exit_check'; citedAliases: string[]; zeroCitation: boolean; invalidIds: string[]; mismatchedAliases: string[] }
+  | { stage: 'final'; status: 'answer' | 'error'; rounds: number; usageTotal: LlmUsage; message?: string }
+  | { stage: 'guard'; kind: string; detail: string; round: number }
+  | {
+      stage: 'citation_promotion';
+      promoted: number;
+      issues: Array<{ alias: string; code: string; message: string }>;
+    };
+
+function describeAgentLoop(info: AgentLoopTraceInfo): string {
+  switch (info.stage) {
+    case 'exit_check':
+      return `[出口校验] 引用=${info.citedAliases.join('、') || '无'}`
+        + (info.zeroCitation ? ' · 零引用' : '')
+        + (info.invalidIds.length > 0 ? ` · 非法别名=${info.invalidIds.join('、')}` : '')
+        + (info.mismatchedAliases.length > 0 ? ` · 对不上原文=${info.mismatchedAliases.join('、')}` : '');
+    case 'final':
+      return `[循环终局] ${info.status} · ${info.rounds} 轮 · ${info.usageTotal.totalTokens} token`
+        + (info.message ? ` · ${info.message}` : '');
+    case 'guard':
+      return `[护栏] 第${info.round}轮 ${info.kind} · ${info.detail}`;
+    case 'citation_promotion':
+      return `[引用晋升] ${info.promoted} 条`
+        + (info.issues.length > 0
+          ? ` · 剥离 ${info.issues.map(issue => `${issue.alias || '?'}(${issue.code})`).join('、')}`
+          : '');
+  }
+}
+
+export function traceV2AgentLoop(researchSessionId: string, info: AgentLoopTraceInfo): void {
+  if (consoleEnabled()) console.log(describeAgentLoop(info));
+  void sinkAgentLoop(researchSessionId, info);
+}
 
 /**
  * agentAnswerActor.ts 的最终归宿打点（BEV-368 起的五锚点之一，schema 不变）。

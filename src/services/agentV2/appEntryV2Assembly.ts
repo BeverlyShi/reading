@@ -21,7 +21,8 @@ import type { AgentDriverService } from './services';
 export const AGENT_LOOP_TRACE_LABEL = 'Agent 循环';
 
 export function createProductionAgentDriver(): AgentDriverService {
-  const callModelStream = createStreamingModelCaller('agentResearch');
+  // 与 Agent Lab 默认档对齐，显式关思考；生产是否开思考待验收数据决定
+  const callModelStream = createStreamingModelCaller('agentResearch', { thinking: false });
   return {
     run: async input => {
       // 轮次由驱动器推进，执行器现取：round_started 是每轮最先发的事件，工具执行必在其后，

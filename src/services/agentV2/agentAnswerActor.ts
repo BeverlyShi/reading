@@ -33,7 +33,7 @@ import { validateAndPromoteCitations } from './research/citationPromotion';
 import { normalizeCitationMarkers } from './answer/citations';
 import { renderFinalAnswerV2 } from './answer/renderAnswerV2';
 import { fetchChunkSentences } from '../citationLocator';
-import { traceV2AnswerFinalize, traceV2Transcript } from './traceAdapter';
+import { traceV2AgentLoop, traceV2AnswerFinalize, traceV2Transcript } from './traceAdapter';
 import { normalizeBlockedReasonCode } from './recovery';
 import type { AgentWorkflowServices } from './services';
 import { taskFor, withPhaseEvents, type WorkflowActorInput } from './workflowActorShared';
@@ -207,6 +207,17 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
             // 引用对不上绝不该让用户拿不到答案。
             { soft: true },
           );
+          // soft 下 issues 不阻断交付，但被剥掉的角标只有这里看得到（正文里那条引用会
+          // 原样留着一个没有出处的标记，晋升侧无声丢弃）
+          traceV2AgentLoop(session.researchSessionId, {
+            stage: 'citation_promotion',
+            promoted: promotion.citations.length,
+            issues: promotion.issues.map(issue => ({
+              alias: issue.alias,
+              code: issue.code,
+              message: issue.message,
+            })),
+          });
           const evidenceByCandidateRef = new Map<string, EvidenceV2Record>();
           for (const citation of promotion.citations) {
             const evidence = await registryStore.evidenceByCandidateRef(
@@ -299,6 +310,26 @@ function adaptDriverEvent(
       if (CLOSURE_GUARD_KINDS.has(event.kind)) {
         emit({ type: 'research_forced_closure', reason: event.kind, turnIndex: event.round - 1 });
       }
+      // dedup 拦截没有对应的 runtime 事件（进度 UI 不该展示「这次调用被去重吞了」），
+      // 但它是「模型原地打转」的唯一证据，落 trace
+      traceV2AgentLoop(researchSessionId, {
+        stage: 'guard',
+        kind: event.kind,
+        detail: event.detail,
+        round: event.round,
+      });
+      break;
+    case 'exit_check':
+      traceV2AgentLoop(researchSessionId, { stage: 'exit_check', ...event.result });
+      break;
+    case 'final':
+      traceV2AgentLoop(researchSessionId, {
+        stage: 'final',
+        status: event.kind,
+        rounds: event.rounds,
+        usageTotal: event.usageTotal,
+        ...(event.message ? { message: event.message } : {}),
+      });
       break;
     default:
       break;

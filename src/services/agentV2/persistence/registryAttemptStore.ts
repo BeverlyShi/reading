@@ -319,23 +319,23 @@ export async function candidateByRef(
   }
 }
 
+/**
+ * 别名 → 候选。查询异常一律上抛，不吞：唯一调用方是引用晋升（research/citationPromotion.ts），
+ * 那里把 null 解释成「模型引用了不存在的别名」并丢弃这条引用——DB 抖一下就会静默交付一份
+ * 无角标答案，还查不出原因。抛出去让 agentRun 落可重试失败，是比无声降级更诚实的收口。
+ */
 export async function candidateByAlias(
   researchSessionId: string,
   aliasOrdinal: number,
 ): Promise<SearchCandidateRecord | null> {
   const db = await agentDb();
   if (!db) return null;
-  try {
-    const rows = await db.select<CandidateRow[]>(
-      `SELECT ${CANDIDATE_COLUMNS} FROM agent_search_candidates
-        WHERE research_session_id = ? AND alias_ordinal = ?`,
-      [researchSessionId, aliasOrdinal],
-    );
-    return rows[0] ? rowToCandidate(rows[0]) : null;
-  } catch (e) {
-    console.warn('[agentV2] candidateByAlias 失败:', e);
-    return null;
-  }
+  const rows = await db.select<CandidateRow[]>(
+    `SELECT ${CANDIDATE_COLUMNS} FROM agent_search_candidates
+      WHERE research_session_id = ? AND alias_ordinal = ?`,
+    [researchSessionId, aliasOrdinal],
+  );
+  return rows[0] ? rowToCandidate(rows[0]) : null;
 }
 
 /**

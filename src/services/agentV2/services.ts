@@ -153,6 +153,12 @@ export interface AgentWorkflowServices {
    * 测试桩显式声明依赖，agentAnswerActor.ts 在其缺失时抛出明确错误。
    */
   agentDriver?: AgentDriverService;
+  /**
+   * 探测轮旁路（probe/probeBypass.ts PROBE_BYPASS）：true 时 probe actor 不装载探测上下文、
+   * 不调 probeService，直接合成 investigate 决策。只由生产装配打开，测试桩缺省不开——
+   * 探测轮的路由/澄清/恢复用例仍要在真实 probe 路径上跑。
+   */
+  probeBypass?: boolean;
 }
 
 export const noopAgentEventSink: AgentEventSink = {

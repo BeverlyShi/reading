@@ -165,7 +165,7 @@ export interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: TracePhase;
-  kind: 'turn_start' | 'route' | 'retrieval' | 'retrieval_pipeline' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'answer_finalize' | 'prompt_estimate' | 'research_prompt_budget' | 'summary_maintenance' | 'researcher_delivery';
+  kind: 'turn_start' | 'route' | 'retrieval' | 'retrieval_pipeline' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'answer_finalize' | 'prompt_estimate' | 'research_prompt_budget' | 'summary_maintenance' | 'researcher_delivery' | 'agent_loop';
   runId?: string;
   questionId?: string;
   agentVersion?: string;
@@ -290,6 +290,9 @@ export interface TraceRecord {
   // kind=research_tool_gate 的字段（toolExecutor.ts/readPage.ts 的闸门裁决）
   toolGateTurnIndex?: number;
   toolGateInfo?: unknown;
+  // kind=agent_loop 的字段（agent 循环的护栏/出口校验/终局/引用晋升，见 traceAdapter.ts
+  // AgentLoopTraceInfo）——答案为什么没有角标，只能从这一条看出是模型没写还是晋升剥掉了
+  agentLoopInfo?: unknown;
   // kind=answer_finalize 的字段（answerActorsV2.ts finalizeAnswer/fallbackAnswerV2 的最终归宿；
   // 含 answerBody=实际交付给用户的答案全文，见 traceAdapter.ts AnswerFinalizeTraceInfo）
   answerFinalizeInfo?: unknown;
@@ -538,6 +541,22 @@ export async function sinkResearcherDelivery(
 
 // [硬切阶段 4 删除] sinkAnswerGateIO / sinkAnswerReviewIO / sinkAnswerRepairIO
 //   （作答闸门 / 语义审查 / 定向修复三个 kind）随 Gate 管线整体拆除，已无写入点。
+
+/**
+ * agent 循环的过程打点落盘：护栏拦截、出口引用校验、终局状态与用量、引用晋升结果。
+ * 与 kind='answer_finalize' 互补——那条只有最终正文，这条是「正文为什么长这样」的判据。
+ */
+export async function sinkAgentLoop(researchSessionId: string, info: unknown): Promise<void> {
+  if (!sinkEnabled()) return;
+  await appendLine({
+    ts: new Date().toISOString(),
+    turn: turnCounter,
+    phase: 'research',
+    kind: 'agent_loop',
+    researchSessionId,
+    agentLoopInfo: info,
+  });
+}
 
 /** agentAnswerActor.ts 的最终归宿落盘（BEV-368 起的五锚点之一，schema 不变）。 */
 export async function sinkAnswerFinalize(researchSessionId: string, info: unknown): Promise<void> {

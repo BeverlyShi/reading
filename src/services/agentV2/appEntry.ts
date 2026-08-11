@@ -45,7 +45,7 @@ import {
   markSummaryFailed,
   saveRollingSummary,
 } from './persistence/summaryStore';
-import { createProbeService } from './probe';
+import { PROBE_BYPASS, createProbeService } from './probe';
 import { createAnswerService } from './answer/answerService';
 import { createProductionAgentDriver } from './appEntryV2Assembly';
 import { startAgentTask, type AgentController } from './controller';
@@ -293,9 +293,12 @@ export async function deleteAgentConversation(conversationId: string): Promise<v
 }
 
 /**
- * 生产 services 装配（硬切阶段 4：probe 仍走原实现；investigate 分支的研究 + 作答收窄为
- * 单个 agentDriver）。抽成独立函数供 appResume.ts（P2-7 断点恢复编排）复用——恢复路径与
- * sendMessageV2 需要同款生产装配，两处各写一份会漂移。
+ * 生产 services 装配（硬切阶段 4：investigate 分支的研究 + 作答收窄为单个 agentDriver）。
+ * 抽成独立函数供 appResume.ts（P2-7 断点恢复编排）复用——恢复路径与 sendMessageV2 需要
+ * 同款生产装配，两处各写一份会漂移。
+ *
+ * probeBypass：生产链路默认跳过探测轮的模型调用（见 probe/probeBypass.ts）。probe 实现
+ * 照常装配——开关切回 false 即恢复原探测轮，不需要改动这里的依赖树。
  */
 export function buildProductionServices(
   repository: AgentRepository,
@@ -307,6 +310,7 @@ export function buildProductionServices(
     repository,
     eventSink,
     agentDriver: createProductionAgentDriver(),
+    probeBypass: PROBE_BYPASS,
   };
 }
 
