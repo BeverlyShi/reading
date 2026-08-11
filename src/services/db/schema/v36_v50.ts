@@ -904,4 +904,78 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
       ALTER TABLE agent_search_attempts ADD COLUMN gap_fingerprint TEXT;
     `,
   },
+  {
+    // v68: 跨主题连续时间线（B 块）——会话键从 project:/book: 分片收敛成全局唯一
+    //  'global:main'（见 conversationKey.ts）。助手已是全局浮层单例，按主题分片的历史让
+    //  「切一下主题就整体换掉一份历史与一份记忆」，与用户眼里的「同一个助手」相悖；改造后
+    //  全部历史与 agent 记忆挂在同一条时间线上，环境切换只在 UI 上留一条分隔线。
+    //
+    //  存量归并（沿用 v54 的组织方式：外键关掉 + 单事务，父键改名瞬间子表旧值必然悬空）：
+    //   a) ai_conversations：新增 env（发问时的浏览环境，此后由应用层写入；存量行为 NULL，
+    //      不回填——旧消息不知道当时在读什么，猜一个反而会冒出假的分隔线）与
+    //      legacy_conversation_id（迁移留证，旧键原样备份，日后要拆分/审计时有据可依），
+    //      再把所有行统一挂到 'global:main'。id 是全局唯一 UUID，归并不撞主键。
+    //   b) agent_conversations：先建 'global:main' 父行（scope 两列可空，全局会话没有 scope
+    //      锚点，给 NULL），再把 agent_messages（同样先备份 legacy_conversation_id）/
+    //      agent_tasks / agent_evidence / agent_research_sessions 统一重挂过去。
+    //   c) agent_rolling_summaries 清空：主键是 conversation_id 一列，N 条旧摘要归并到一个键
+    //      必撞主键；而「把两份长期记忆合并成一份」在语义上没有定义（摘要是模型派生的状态
+    //      索引，不是可拼接的文本）。这是设计决定：交给摘要维护链路（summary/maintenance.ts）
+    //      按新会话的原文自然重建，代价是老会话的远距离指代要重跑一次摘要才恢复。
+    //   d) 旧父行清理：子表已全部重挂，'global:main' 之外的 agent_conversations 行不再有任何
+    //      子行引用（引用它的子表就是 b) 列出的四张 + c) 清空的摘要表），直接删掉。
+    //
+    //  配套代码改动：迁移前留下的未终态任务，其 FrozenTask.request 里冻结的是旧会话键，
+    //  续跑会把回答写回一条读不到的会话——appResume.ts 对非 'global:main' 的旧任务直接跳过。
+    version: 68,
+    sql: `
+      PRAGMA foreign_keys = OFF;
+      BEGIN;
+
+      -- a) ai_conversations：留痕两列 + 统一重挂
+      ALTER TABLE ai_conversations ADD COLUMN env TEXT;
+      ALTER TABLE ai_conversations ADD COLUMN legacy_conversation_id TEXT;
+      UPDATE ai_conversations SET legacy_conversation_id = conversation_id;
+      UPDATE ai_conversations SET conversation_id = 'global:main';
+
+      -- b) agent_* 重挂到唯一父行
+      INSERT OR IGNORE INTO agent_conversations (id, scope_kind, scope_id, created_at, updated_at)
+      SELECT 'global:main', NULL, NULL,
+             CAST(strftime('%s','now') AS INTEGER) * 1000,
+             CAST(strftime('%s','now') AS INTEGER) * 1000;
+
+      ALTER TABLE agent_messages ADD COLUMN legacy_conversation_id TEXT;
+      UPDATE agent_messages SET legacy_conversation_id = conversation_id;
+      UPDATE agent_messages SET conversation_id = 'global:main';
+
+      UPDATE agent_tasks SET conversation_id = 'global:main';
+      UPDATE agent_research_sessions SET conversation_id = 'global:main';
+      -- agent_evidence.conversation_id 可空：NULL 表示「未挂会话」，保持原样不造关系
+      UPDATE agent_evidence SET conversation_id = 'global:main' WHERE conversation_id IS NOT NULL;
+
+      -- c) 滚动摘要清空（见上：归并必撞主键 + 合并语义无定义），由维护链路重建
+      DELETE FROM agent_rolling_summaries;
+
+      -- d) 旧父行清理（子表已全部重挂，无悬空）
+      DELETE FROM agent_conversations WHERE id <> 'global:main';
+
+      UPDATE schema_version SET version = 68;
+
+      COMMIT;
+      PRAGMA foreign_keys = ON;
+    `,
+  },
+  {
+    // v69: 主题切换留痕（agent 记忆侧）——agent_messages 追加可空列 env，与 v68 给
+    // ai_conversations 加的同名列同义：发问时用户所在的浏览环境（`topic:主题名` /
+    // `book:书名` / `shelf`，见 agentV2/conversationEnv.ts）。会话键全局唯一之后，回灌最近
+    // 20 轮时模型看不到任何「换了主题」的信号，只能拿旧主题的书继续作答；这一列是回灌层
+    // 插入切换标注的唯一依据。
+    // 纯 ALTER ADD COLUMN（沿用 v57/v58/v59/v60/v62/v65/v66/v67 口径）：存量行为 NULL，
+    // 读出 undefined 即「不知道当时在哪」，回灌层据此不插标注（宁可不提，不造假分界）。
+    version: 69,
+    sql: `
+      ALTER TABLE agent_messages ADD COLUMN env TEXT;
+    `,
+  },
 ];

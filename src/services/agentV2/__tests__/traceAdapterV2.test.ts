@@ -11,11 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const sinkSpies = vi.hoisted(() => ({
   sinkResearchTranscript: vi.fn(async () => {}),
-  sinkResearchToolGate: vi.fn(async () => {}),
-  sinkAnswerGateIO: vi.fn(async () => {}),
-  sinkAnswerRepairIO: vi.fn(async () => {}),
   sinkAnswerFinalize: vi.fn(async () => {}),
-  sinkSufficiencyGateIO: vi.fn(async () => {}),
   sinkSummaryMaintenance: vi.fn(async () => {}),
 }));
 
@@ -27,15 +23,10 @@ vi.mock('../../aiChatTraceSink', async (orig) => {
 import {
   AgentV2TraceEventSink,
   traceV2AnswerFinalize,
-  traceV2AnswerGate,
-  traceV2AnswerRepair,
-  traceV2SufficiencyGate,
   traceV2SummaryMaintenance,
-  traceV2ToolGate,
   traceV2Transcript,
 } from '../traceAdapter';
 import type { AgentRuntimeEvent, TranscriptEntry } from '../protocol';
-import type { AnswerGateOutcome } from '../answer/answerGate';
 
 function resetSpies(): void {
   Object.values(sinkSpies).forEach(fn => fn.mockClear());
@@ -110,108 +101,6 @@ describe('traceAdapter.ts — BEV-368 新增打点', () => {
       };
       traceV2Transcript('sess-1', entry);
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('errorCode=budget_exhausted'));
-    });
-  });
-
-  describe('traceV2SufficiencyGate', () => {
-    it('console 摘要包含 verdict/action，sink 原样接收结构化结果', () => {
-      const info = {
-        operationId: 'sufficiency_gate:research:task-1:rev_a:hash_a',
-        evidenceRevisionId: 'rev_a',
-        verdict: 'insufficient' as const,
-        decisionReason: '缺少机制证据。',
-        dimensions: [
-          { id: 'pattern', status: 'supported' as const, supportingAliases: ['src_1'], analysis: '已覆盖。' },
-          { id: 'mechanism', status: 'missing' as const, supportingAliases: [], analysis: '未覆盖。' },
-        ],
-        nextQueries: [{
-          gapId: 'mechanism', query: 'physiological mechanism', queryLanguage: 'en', rationale: '补查。',
-        }],
-        action: 'auto_search' as const,
-      };
-
-      traceV2SufficiencyGate('research:task-1', info);
-
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('insufficient → auto_search'));
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('supported=1 / missing=1'));
-      expect(sinkSpies.sinkSufficiencyGateIO).toHaveBeenCalledWith('research:task-1', info);
-    });
-  });
-
-  describe('traceV2ToolGate', () => {
-    it('guard 关闭时不打印 console', () => {
-      window.__chatTrace = false;
-      traceV2ToolGate('sess-1', 1, { tool: 'search_books', query: 'q', verdict: 'pass', budgetConsumed: true });
-      expect(logSpy).not.toHaveBeenCalled();
-    });
-
-    it('放行：console 含"放行"，sink payload 形状正确', () => {
-      const info = {
-        tool: 'search_books',
-        query: '深度工作',
-        verdict: 'pass' as const,
-        budgetConsumed: true,
-        remainingBudget: { searchCalls: 5, pageReads: 3 },
-        actionId: 'act-1',
-      };
-      traceV2ToolGate('sess-1', 2, info);
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('放行'));
-      expect(sinkSpies.sinkResearchToolGate).toHaveBeenCalledWith('sess-1', 2, info);
-    });
-
-    it('拒绝：console 含拒绝码与"不扣预算"', () => {
-      const info = {
-        tool: 'search_books',
-        query: '深度工作',
-        verdict: 'duplicate_query' as const,
-        budgetConsumed: false,
-      };
-      traceV2ToolGate('sess-1', 2, info);
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('拒绝(duplicate_query)'));
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('不扣预算'));
-    });
-  });
-
-  describe('traceV2AnswerGate', () => {
-    it('guard 关闭时不打印 console', () => {
-      window.__chatTrace = false;
-      const outcome: AnswerGateOutcome = { verdict: 'no_evidence_blocked', message: 'no evidence' };
-      traceV2AnswerGate('sess-1', outcome);
-      expect(logSpy).not.toHaveBeenCalled();
-    });
-
-    it('pass：console 含引用数，sink payload 全量转发', () => {
-      const outcome: AnswerGateOutcome = {
-        verdict: 'pass',
-        promotion: { ok: true, citations: [{ alias: 'src_1', candidateRef: 'cand-1', evidenceId: 'ev-1' }], issues: [] },
-      };
-      traceV2AnswerGate('sess-1', outcome);
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('引用 1 条'));
-      expect(sinkSpies.sinkAnswerGateIO).toHaveBeenCalledWith('sess-1', outcome);
-    });
-
-    it('mechanical_fail：console 含问题数', () => {
-      const outcome: AnswerGateOutcome = {
-        verdict: 'mechanical_fail',
-        issues: [{ code: 'no_citations', message: '零引用' }],
-      };
-      traceV2AnswerGate('sess-1', outcome);
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('机械问题 1 个'));
-    });
-  });
-
-  describe('traceV2AnswerRepair', () => {
-    it('guard 关闭时不打印 console', () => {
-      window.__chatTrace = false;
-      traceV2AnswerRepair('sess-1', { trigger: 'gate_mechanical_fail', repairCount: 0, issueCount: 1 });
-      expect(logSpy).not.toHaveBeenCalled();
-    });
-
-    it('console 含触发原因与 repairCount，sink payload 转发', () => {
-      const info = { trigger: 'review_blocking' as const, repairCount: 0, issueCount: 2 };
-      traceV2AnswerRepair('sess-1', info);
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('review_blocking'));
-      expect(sinkSpies.sinkAnswerRepairIO).toHaveBeenCalledWith('sess-1', info);
     });
   });
 

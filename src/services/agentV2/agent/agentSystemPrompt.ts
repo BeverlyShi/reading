@@ -1,0 +1,195 @@
+/**
+ * agent/agentSystemPrompt.ts — 生产版 agent system prompt（硬切阶段 3，方案 §2.4）
+ *
+ * 以 Agent Lab 验收过的模板为基础改写：Lab 早期版本只有单书 + 固定三工具，生产版要按政策裁
+ * 工具列表、按书数写书上下文、注入当前日期与 resolvedQuestion。
+ *
+ * 保持「带占位符的模板常量 + 纯替换函数」结构：本模板就是 Lab 面板加载并编辑测评的那一份
+ * （`AgentLabPage/systemPrompt.ts` 的默认预设直接 re-export 它），替换逻辑可单测；工具的使用
+ * 说明书在 tools.ts 的 schema 里，这里不重复描述参数（措辞漂移比缺失更糟）。
+ */
+
+import type { AgentBookRef, AgentEnvironment, FrozenTaskPacket } from './contextAssembly';
+
+/** 模板占位符：由 resolveAgentPrompt 替换；未知占位符原样保留，不报错 */
+export interface AgentPromptVars {
+  currentDate: string;
+  /** 环境线索段：用户此刻在哪、在读什么（不是检索范围） */
+  environment: string;
+  /** 全库可检索清单：书名（作者）· id，供模型自己挑要搜哪本 */
+  libraryContext: string;
+  /**
+   * 书上下文段（旧占位符）：模板已改用 environment + libraryContext，这里保留只为
+   * 用户在 Lab 存过的自定义预设仍能解析，不留 `{{bookContext}}` 字面量漏进 prompt。
+   */
+  bookContext: string;
+  /** 本次可用工具的清单（政策裁剪后的结果） */
+  toolList: string;
+  /** 来源偏好补充行（软偏好开启时才有内容，否则空串） */
+  sourcePreference: string;
+  resolvedQuestion: string;
+}
+
+export const AGENT_SYSTEM_PROMPT_TEMPLATE = `你是一个可以查阅用户书架与互联网的助理智能体，正在协助用户读书。
+今天的日期是 {{currentDate}}。
+
+{{environment}}
+
+{{libraryContext}}
+
+你可以调用以下工具：
+{{toolList}}
+{{sourcePreference}}
+本次要回答的问题：{{resolvedQuestion}}
+
+工作方式：
+先定范围，再查证据。收到问题后，你的第一步是判断这个问题该在哪里找答案——
+- 用户当前浏览的内容不是检索的边界，问题涉及别的书时就去搜别的书；但它是理解问题的第一线索——问题里的「这个主题」「这些文章」「这本书」一律按上面的环境线索解读，不要用更早对话里的主题或书去解释它。
+- 判断依据是问题本身：问的是某本书的内容，就搜那本书；问的是跨书比较，就把相关的几本都搜；问的是书里不会有的事实（实时信息、书外知识），就直接联网，不必先在书里白搜一轮。
+- 判断完就动手：把你选定的范围直接体现在第一轮的工具调用上（search_book 的 bookId 选谁、要不要同时发 search_web），不要单独写一段说明再等下一轮。
+- 本轮范围一旦开始检索就不再重新协商；用户中途切换页面不影响本轮任务。
+
+行为准则：
+1. 找不到答案就明确说找不到，不要编造事实或引用。
+2. 涉及时效性的问题（如"最新""近期""今天""现在"）要留意检索结果的发布日期，不要用过时信息冒充最新情况；结果没有发布日期时说明这一点。
+3. 不要把检索结果里没有的内容写成事实；推断就写成推断，并说清依据。
+4. 工具调用有次数与轮次限制，收到预算已尽的提示后必须基于已有证据作答，允许如实说明信息不足。
+5. 引用约定：答案中每一句依据检索证据得出的事实性陈述，句尾标注 [[cite:src_N]]（N 为该证据在工具结果中的编号）；没有证据支撑的推断、常识或过渡句不标注。`;
+
+const TOOL_LINES = {
+  searchBook: '- search_book：在本次可检索的书内做语义检索',
+  searchWeb: '- search_web：联网搜索，获取书外或实时信息',
+  fetchUrl: '- fetch_url：抓取指定网页的全文内容',
+} as const;
+
+/**
+ * 「这题大概率书里有」时的软偏好。硬政策 book_only 不走这里——那种情况下联网工具根本不在
+ * 工具列表里，prompt 再说一遍只是噪音。
+ *
+ * 生产侧恒关（见 runPlan.ts）：范围判断已经内化进「工作方式」，再叠一条硬性「优先书内」
+ * 会把模型压回「先在书里白搜一轮」的旧行为。常量保留，Lab 面板仍可开着做对照测评。
+ */
+const SOFT_BOOK_PREFERENCE_LINE = '\n优先在书内检索作答；书内确实没有相关内容，再考虑联网。\n';
+
+/**
+ * 环境线索的收尾。两句话各挡一个方向的错：模型最容易把「用户在读这本」当成「只准搜这本」，
+ * 而一味贬权环境线索又会让「这个主题/这些文章」这类指代无处落地——用户说「这个主题」时，
+ * 指的必然是他此刻所在的这个主题，不是二十轮之前聊过的那个。
+ */
+const ENVIRONMENT_TAIL = '这是环境线索，不是硬性检索边界（范围由你按问题判断）；'
+  + '但当用户说「这个主题」「这些文章」「这本书」时，指的就是上面这个环境及其书目，不是更早对话里出现过的其他主题或书。';
+
+/** 全库清单的截断上限。超出部分只作尾注说明，不逐本列出（40 本书单已经够撑一屏） */
+export const LIBRARY_LIST_LIMIT = 40;
+
+/** 占位符替换：{{key}} → vars 对应值；未知占位符原样保留 */
+export function resolveAgentPrompt(template: string, vars: AgentPromptVars): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (raw, key: string) => {
+    return key in vars ? vars[key as keyof AgentPromptVars] : raw;
+  });
+}
+
+/** 旧「场景」段：生产模板已换成 environment + libraryContext，只留给存过自定义预设的模板用 */
+function bookContextOf(packet: FrozenTaskPacket): string {
+  const books = packet.bookContext.books;
+  if (books.length === 0) {
+    return '场景：本次没有可检索的书，只能依靠联网信息或你自己的知识作答。';
+  }
+  if (books.length === 1) {
+    const book = books[0];
+    const author = book.author ? `，作者 ${book.author}` : '';
+    return `场景：用户正在读《${book.title}》${author}。`;
+  }
+  const lines = books
+    .map(book => `- 《${book.title}》${book.author ? `（${book.author}）` : ''} · bookId：${book.bookId}`)
+    .join('\n');
+  return `场景：本次可检索的书有 ${books.length} 本：\n${lines}`;
+}
+
+/** 环境线索一句话。三种入口各一句，末尾统一挂「这不是检索范围」的提醒 */
+function environmentOf(env: AgentEnvironment): string {
+  if (env.kind === 'reader' && env.bookTitle) {
+    const author = env.author ? `（${env.author}）` : '';
+    const chapter = env.chapter ? `，当前章节：${env.chapter}` : '';
+    return `用户当前正在读《${env.bookTitle}》${author}${chapter}。${ENVIRONMENT_TAIL}`;
+  }
+  if (env.kind === 'workspace' && env.topicName) {
+    const opened = env.openBookTitle ? `，正打开《${env.openBookTitle}》` : '';
+    const titles = env.topicBookTitles ?? [];
+    // 书名逐本列出：「这个主题」的所指必须在 prompt 里有落点，只报书数等于没说
+    const members = titles.length > 0
+      ? `\n主题「${env.topicName}」下的书：${titles.map(title => `《${title}》`).join('')}。`
+      : '';
+    return `用户当前在研究主题「${env.topicName}」的画布上；主题下有 ${env.topicBookCount ?? 0} 本书${opened}。`
+      + members + ENVIRONMENT_TAIL;
+  }
+  return `用户当前在书架页，没有特定的阅读上下文。${ENVIRONMENT_TAIL}`;
+}
+
+function bookLine(book: AgentBookRef): string {
+  return `- 《${book.title}》${book.author ? `（${book.author}）` : ''} · id:${book.bookId}`;
+}
+
+/**
+ * 全库可检索清单：模型挑书用的取值域，bookId 必须是真 id（工具执行器按真 id 校验）。
+ *
+ * 主题情境下按「当前主题的书 / 书架其他书」分两组列：扁平的四十本书单里，新主题的那几本
+ * 与二十轮旧对话里反复出现的旧书完全等权，模型挑书时自然被更熟悉的旧书吸走。
+ * 拿不到主题成员 id（非主题情境、或焦点没冻结成员书）时保持原来的一组清单。
+ */
+function libraryContextOf(packet: FrozenTaskPacket): string {
+  const books = packet.bookContext.books;
+  if (books.length === 0) {
+    return '用户书架上暂时没有可检索的书，只能依靠联网信息或你自己的知识作答。';
+  }
+  const tail = packet.libraryOmitted > 0 ? `\n（书架还有 ${packet.libraryOmitted} 本未列出。）` : '';
+  const header = '用户书架上可检索的书（search_book 的 bookId 取值范围）：';
+  const topicIds = new Set(packet.environment.topicBookIds ?? []);
+  const topicBooks = books.filter(book => topicIds.has(book.bookId));
+  if (topicBooks.length === 0) {
+    return `${header}\n${books.map(bookLine).join('\n')}${tail}`;
+  }
+  const others = books.filter(book => !topicIds.has(book.bookId));
+  const otherBlock = others.length > 0
+    ? `\n书架上的其他书：\n${others.map(bookLine).join('\n')}`
+    : '';
+  return `${header}\n当前主题「${packet.environment.topicName ?? ''}」下的书：\n`
+    + `${topicBooks.map(bookLine).join('\n')}${otherBlock}${tail}`;
+}
+
+function toolListOf(packet: FrozenTaskPacket): string {
+  const lines: string[] = [TOOL_LINES.searchBook];
+  if (packet.policy.webAllowed) lines.push(TOOL_LINES.searchWeb, TOOL_LINES.fetchUrl);
+  return lines.join('\n');
+}
+
+export function buildAgentPromptVars(
+  packet: FrozenTaskPacket,
+  opts: { currentDateLine: string; softBookPreference: boolean },
+): AgentPromptVars {
+  return {
+    currentDate: opts.currentDateLine,
+    environment: environmentOf(packet.environment),
+    libraryContext: libraryContextOf(packet),
+    bookContext: bookContextOf(packet),
+    toolList: toolListOf(packet),
+    // 软偏好只在联网工具真的在场时才有意义
+    sourcePreference: opts.softBookPreference && packet.policy.webAllowed ? SOFT_BOOK_PREFERENCE_LINE : '',
+    resolvedQuestion: packet.resolvedQuestion,
+  };
+}
+
+/**
+ * 组装本次运行的 system prompt。template 可由调用方替换（Lab 面板的预设测评走这条口子），
+ * 缺省用生产模板。占位符替换后收敛连续空行——可选段落缺席时不留下突兀的空隙。
+ */
+export function buildAgentSystemPrompt(
+  packet: FrozenTaskPacket,
+  opts: { currentDateLine: string; softBookPreference: boolean; template?: string },
+): string {
+  const resolved = resolveAgentPrompt(
+    opts.template ?? AGENT_SYSTEM_PROMPT_TEMPLATE,
+    buildAgentPromptVars(packet, opts),
+  );
+  return resolved.replace(/\n{3,}/g, '\n\n');
+}

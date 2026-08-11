@@ -7,7 +7,34 @@
  */
 
 import { createActor, waitFor } from 'xstate';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { migrate } from '../../db';
+
+// agent_running 分支要建研究会话（agent/agentSession.ts），走真实登记簿——
+// 手法同 crashMatrix.test.ts：agentDb() 换 node:sqlite 后端跑真实迁移。
+const holder = vi.hoisted(() => ({ db: null as unknown }));
+
+// 冻结任务包的书目解析走 bookService（静态依赖 pdfjs，jsdom 下取不到 DOMMatrix），
+// 本文件只关心路由不关心书目，直接给空解析。
+vi.mock('../research/resourceResolver', () => ({
+  resolveResources: async () => [],
+  searchableBookIds: () => [],
+  listLibraryResources: async () => ({ resources: [], omitted: 0 }),
+}));
+
+vi.mock('../persistence/agentDb', async (orig) => {
+  const actual = await orig<typeof import('../persistence/agentDb')>();
+  return {
+    ...actual,
+    agentDb: async () => holder.db,
+    requireAgentDb: async (operation: string) => {
+      if (!holder.db) throw new actual.AgentPersistenceUnavailableError(operation);
+      return holder.db;
+    },
+  };
+});
+
 import {
   AGENT_V2_SCHEMA_VERSION,
   type AgentTerminalState,
@@ -28,10 +55,36 @@ import {
   type PriorAnswerReuse,
 } from '../probe/priorAnswerReuse';
 import { createAgentWorkflowMachine } from '../workflowMachine';
+import { conversationStore } from '../persistence';
 import { deriveRecoveryPlan } from '../recovery';
 import type { AgentWorkflowServices } from '../services';
 
 const ISO = '2026-08-09T00:00:00.000Z';
+
+function makeDb() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  return {
+    async execute(sql: string, params?: unknown[]) {
+      if (params && params.length) {
+        const r = sqlite.prepare(sql).run(...(params as never[]));
+        return { rowsAffected: Number(r.changes), lastInsertId: Number(r.lastInsertRowid) };
+      }
+      sqlite.exec(sql);
+      return { rowsAffected: 0, lastInsertId: 0 };
+    },
+    async select<T>(sql: string, params: unknown[] = []): Promise<T> {
+      return sqlite.prepare(sql).all(...(params as never[])) as T;
+    },
+  };
+}
+
+beforeEach(async () => {
+  const db = makeDb();
+  await migrate(db as unknown as Parameters<typeof migrate>[0]);
+  holder.db = db;
+  await conversationStore.createConversation({ id: 'conversation-1', scopeKind: 'book', scopeId: 'b-1' });
+});
 const CONVERSATION = 'conversation-1';
 
 function resolvedTask(taskId: string, mode: SourceConstraint['mode']): FrozenTask {
@@ -176,24 +229,25 @@ function breakChainAfterFirstCheck(repo: InMemoryAgentRepository): void {
   };
 }
 
-function loopStub(researcherLoop: { run: ReturnType<typeof vi.fn> }) {
-  return { findSession: async () => null, ...researcherLoop };
-}
-
 describe('复用链二次验真失败降级回研究', () => {
-  it('probe 命中复用但链已失效 → 走 researching，不落 failed', async () => {
+  it('probe 命中复用但链已失效 → 走 agent_running，不落 failed', async () => {
     const repo = new InMemoryAgentRepository();
     await seedTrustedSource(repo, 'book_only');
     const current = resolvedTask('duplicate', 'book_only');
     await repo.saveTask(current);
     breakChainAfterFirstCheck(repo);
 
+    // 驱动器如实报「检索中断」→ blocking。能走到 blocked 就说明降级后确实进了 agent 循环
     const run = vi.fn(async () => ({
-      kind: 'blocked' as const,
-      reasonCode: 'budget_exhausted',
-      message: '预算耗尽',
-      retryable: false,
-      researchSessionId: 'session-1',
+      kind: 'error' as const,
+      answerText: '',
+      evidence: [],
+      exitCheck: { citedAliases: [], zeroCitation: true, invalidIds: [], mismatchedAliases: [] },
+      rounds: 1,
+      usageTotal: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+      guardEvents: [],
+      messages: [],
+      message: '检索中断：模型调用失败（预算耗尽）。',
     }));
     const answerDirect = vi.fn(async () => { throw new Error('must not call answer model'); });
     const services = {
@@ -201,21 +255,19 @@ describe('复用链二次验真失败降级回研究', () => {
       eventSink: { emit: () => {} },
       now: () => ISO,
       probe: { probe: async () => investigate(current) },
-      answer: { answerDirect, finalize: vi.fn() },
-      researcherLoop: loopStub({ run }),
-      answerV2: { review: vi.fn(), repair: vi.fn() },
+      answer: { answerDirect },
+      agentDriver: { run },
     } as unknown as AgentWorkflowServices;
 
     const actor = createActor(createAgentWorkflowMachine(services), {
       input: {
         taskId: current.taskId,
-        recovery: { state: 'probing', probeAttempt: 0, repairCount: 0 },
+        recovery: { state: 'probing', probeAttempt: 0 },
         recover: false,
       },
     });
     actor.start();
     const snapshot = await waitFor(actor, state => state.status === 'done', { timeout: 2000 });
-    // blocked 是研究桩自己的结论——能到这里就说明降级后确实跑了研究环，而不是 failed
     expect(snapshot.value).toBe('blocked');
     expect(run).toHaveBeenCalledTimes(1);
     expect(answerDirect).not.toHaveBeenCalled();
@@ -224,7 +276,7 @@ describe('复用链二次验真失败降级回研究', () => {
       .not.toBe('completed');
   });
 
-  it('崩溃恢复：带 reusedPriorAnswer 的 investigate 任务恢复到 researching，不重进 answering_direct', async () => {
+  it('崩溃恢复：带 reusedPriorAnswer 的 investigate 任务恢复到 agent_running，不重进 answering_direct', async () => {
     const repo = new InMemoryAgentRepository();
     const { reuse } = await seedTrustedSource(repo, 'book_only');
     const current = resolvedTask('duplicate', 'book_only');
@@ -247,7 +299,7 @@ describe('复用链二次验真失败降级回研究', () => {
     // recovery.ts 只对 kind==='direct' 回溯 direct operation，investigate 一律走研究回溯——
     // 复用链在崩溃期间失效的会话恢复后天然重新研究，无需额外降级接线。
     const plan = await deriveRecoveryPlan(repo, current.taskId);
-    expect(plan.state).toBe('researching');
+    expect(plan.state).toBe('agent_running');
   });
 
   it('direct 决策的作答失败仍走 failing，降级范围不扩大', async () => {
@@ -268,18 +320,14 @@ describe('复用链二次验真失败降级回研究', () => {
       eventSink: { emit: () => {} },
       now: () => ISO,
       probe: { probe: async () => direct },
-      answer: {
-        answerDirect: async () => { throw new Error('answer model exploded'); },
-        finalize: vi.fn(),
-      },
-      researcherLoop: loopStub({ run }),
-      answerV2: { review: vi.fn(), repair: vi.fn() },
+      answer: { answerDirect: async () => { throw new Error('answer model exploded'); } },
+      agentDriver: { run },
     } as unknown as AgentWorkflowServices;
 
     const actor = createActor(createAgentWorkflowMachine(services), {
       input: {
         taskId: current.taskId,
-        recovery: { state: 'probing', probeAttempt: 0, repairCount: 0 },
+        recovery: { state: 'probing', probeAttempt: 0 },
         recover: false,
       },
     });

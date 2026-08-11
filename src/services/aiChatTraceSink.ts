@@ -46,60 +46,9 @@ export interface TraceBaseCorrelation {
   runId: string;
 }
 
-export interface SufficiencyGateTraceInfo {
-  operationId: string;
-  /** 阶段 5：coverage 分批判定的批次号（relevance 恒缺省），与幂等键的第三段同值。 */
-  batchId?: string;
-  /**
-   * 阶段 2（方案 §3.10「目标态补充 evidenceRevisionId」）：判定绑定的 Evidence Revision。
-   * 取代原先的 sourceTurn——触发单位已经不是 source turn，留着那个字段只会让评测按轮次
-   * 错配 revision。
-   */
-  evidenceRevisionId: string;
-  verdict: 'sufficient' | 'insufficient';
-  decisionReason: string;
-  dimensions: Array<{
-    id: string;
-    /** 主线 B 起三态：confirmed_absent = 证据积极表明内容不在可及来源中（终止态，非缺口） */
-    status: 'supported' | 'missing' | 'confirmed_absent';
-    supportingAliases: string[];
-    analysis: string;
-  }>;
-  /**
-   * P2-1：Gate 的输出契约从判别 union `nextAcquisitions`（search | expand_page，WP-9）收窄回
-   * 纯 search 的 `nextQueries`。字段与 SufficiencyGateResult.nextQueries 逐字同形，Trace 只做
-   * 旁路转发。
-   */
-  nextQueries: Array<{ gapId: string; query: string; queryLanguage: string; rationale: string }>;
-  /**
-   * 判官判定之后 Runtime 实际做了什么。阶段 6（§五-阶段6 第 3 项）随语义改名：
-   * `package_complete`（判足 → Runtime 直接打包出口）、`resolve_action`（不足但意图映射不出
-   * 动作 → 进 RESOLVE_NEXT_ACTION）。**旧字面量 `submit_answer_only` / `continue_researcher`
-   * 保留在联合类型里**：历史 NDJSON 已经落了这两个值，评测平台读的是同一份数据，收窄类型
-   * 会让旧 Trace 变成非法值。生产只再产出新名。
-   */
-  action:
-    | 'package_complete'
-    | 'auto_search'
-    | 'auto_read_page'
-    | 'resolve_action'
-    | 'submit_answer_only'
-    | 'continue_researcher';
-  /**
-   * P2-4：本次判定是第几次原地修正尝试——0/缺省是首判，非 0 是 loopDriver.ts repairAssessment
-   * 的第几次重问（同一 revision 的第几个 `:repairN` operationId）。配合
-   * sufficiency_gate_skipped 的同名字段，验收能从 trace 直接看出一次收口是"预算耗尽"还是
-   * "协议修复耗尽"，不必再去反查 operation 表数 attempt。
-   */
-  attempt?: number;
-  /**
-   * P2-5：本次判定调用 evidenceSufficiencyJudge 时是否开启了 thinking。生产路径固定为
-   * `true`（见 sufficiencyGate.ts defaultCompletion），由调用点直接标注配置值（不是从
-   * ChatResult 反推），供离线比较开启前后的假阴性率、重复 query 率与延迟；不影响未传
-   * 该字段的历史 NDJSON（可选字段）。
-   */
-  thinking?: boolean;
-}
+// [硬切阶段 4 删除] SufficiencyGateTraceInfo（Evidence Sufficiency Gate 判定的落盘形状）
+//   随 Gate 管线整体拆除。历史 NDJSON 里 kind='sufficiency_gate_io' 的记录仍在磁盘上，
+//   评测平台按 default 分支原样展示 JSON，不需要本进程再持有它的类型。
 
 let traceCorrelation: TraceCorrelation | null = null;
 let traceBaseCorrelation: TraceBaseCorrelation | null = null;
@@ -216,7 +165,7 @@ export interface TraceRecord {
   ts: string; // ISO 时间戳
   turn: number; // 提问序号（自增）
   phase: TracePhase;
-  kind: 'turn_start' | 'route' | 'retrieval' | 'retrieval_pipeline' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'sufficiency_gate_io' | 'sufficiency_gate_skipped' | 'answer_gate_io' | 'answer_review_io' | 'answer_repair_io' | 'answer_finalize' | 'prompt_estimate' | 'research_prompt_budget' | 'summary_maintenance' | 'researcher_delivery';
+  kind: 'turn_start' | 'route' | 'retrieval' | 'retrieval_pipeline' | 'final' | 'exit' | 'gate' | 'verify' | 'answer_summary' | 'exit_bounce' | 'context' | 'plan' | 'action' | 'web_search' | 'web_read' | 'escalation' | 'decision' | 'timing' | 'usage' | 'research_round' | 'evidence_summary' | 'agent_runtime' | 'probe_io' | 'llm_output' | 'research_transcript' | 'research_tool_gate' | 'answer_finalize' | 'prompt_estimate' | 'research_prompt_budget' | 'summary_maintenance' | 'researcher_delivery' | 'agent_loop';
   runId?: string;
   questionId?: string;
   agentVersion?: string;
@@ -330,8 +279,8 @@ export interface TraceRecord {
   // kind=llm_output 的字段（BEV-368：模型调用输出侧，与 context/usage/timing 同源同调用）
   llmOutputContent?: string; // 正文全量
   llmOutputToolCalls?: Array<{ name: string; arguments: string }>; // toolCalls 全量
-  // kind=research_transcript / research_tool_gate / sufficiency_gate_io / answer_gate_io /
-  // answer_review_io / answer_repair_io / answer_finalize 共用（BEV-368：researcher loop 逐轮 trace 补盲）
+  // kind=research_transcript / research_tool_gate / answer_finalize 共用
+  // （BEV-368：researcher loop 逐轮 trace 补盲）
   researchSessionId?: string;
   // kind=research_transcript 的字段（loopLand.ts 新写入的每条 transcript entry）
   transcriptTurnIndex?: number;
@@ -341,19 +290,9 @@ export interface TraceRecord {
   // kind=research_tool_gate 的字段（toolExecutor.ts/readPage.ts 的闸门裁决）
   toolGateTurnIndex?: number;
   toolGateInfo?: unknown;
-  // kind=sufficiency_gate_skipped 的字段（Gate 因模式/前置条件跳过，阶段 5 §3.7 末段第 4 条）。
-  // 刻意与 sufficiency_gate_io 分成两个 kind：评测按 sufficiency_gate_io 的条数统计"问了几次
-  // 判官"（见 __evals__/agentV2TraceEvaluator.ts），跳过记录混进去会把这个口径污染成假调用。
-  sufficiencyGateSkip?: { evidenceRevisionId?: string; reason: string };
-  // kind=sufficiency_gate_io 的字段（严格协议校验后的 Evidence Sufficiency Gate 判定）
-  sufficiencyGateRevisionId?: string;
-  sufficiencyGateInfo?: SufficiencyGateTraceInfo;
-  // kind=answer_gate_io 的字段（answerActorsV2.ts validateAnswer 的 Gate 裁决全量）
-  answerGateOutcome?: unknown;
-  // kind=answer_review_io 的字段（answerActorsV2.ts reviewAnswer 的语义审查结果全量）
-  answerReviewResult?: unknown;
-  // kind=answer_repair_io 的字段（answerActorsV2.ts repairAnswer 的编排决策，不含模型 I/O）
-  answerRepairInfo?: unknown;
+  // kind=agent_loop 的字段（agent 循环的护栏/出口校验/终局/引用晋升，见 traceAdapter.ts
+  // AgentLoopTraceInfo）——答案为什么没有角标，只能从这一条看出是模型没写还是晋升剥掉了
+  agentLoopInfo?: unknown;
   // kind=answer_finalize 的字段（answerActorsV2.ts finalizeAnswer/fallbackAnswerV2 的最终归宿；
   // 含 answerBody=实际交付给用户的答案全文，见 traceAdapter.ts AnswerFinalizeTraceInfo）
   answerFinalizeInfo?: unknown;
@@ -582,52 +521,6 @@ export async function sinkResearchToolGate(
   });
 }
 
-/** 严格校验后的 Evidence Sufficiency Gate 判定；模型原文仍由 llm_output 单独保留。 */
-export async function sinkSufficiencyGateIO(
-  researchSessionId: string,
-  info: SufficiencyGateTraceInfo,
-): Promise<void> {
-  if (!traceRecordingEnabled()) return;
-  await appendLine({
-    ts: new Date().toISOString(),
-    turn: turnCounter,
-    phase: 'research',
-    kind: 'sufficiency_gate_io',
-    researchSessionId,
-    sufficiencyGateRevisionId: info.evidenceRevisionId,
-    sufficiencyGateInfo: info,
-  });
-}
-
-/**
- * Gate 被跳过（模式/前置条件不满足）的结构化原因；不是一次模型调用，故独立 kind。
- *
- * P2-4：`reason='protocol_validation_failed'` 时额外携带 attempt/validationError/
- * remainingBudget——那不是「结构性跳过」，是「真的问了但输出协议校验失败」，字段供验收区分
- * 「预算耗尽」与「协议修复耗尽」两类收口（见 sufficiencyCheckpoint.SufficiencyGateSkipReason）。
- */
-export async function sinkSufficiencyGateSkipped(
-  researchSessionId: string,
-  info: {
-    evidenceRevisionId?: string;
-    reason: string;
-    attempt?: number;
-    validationError?: string;
-    remainingBudget?: { searchCalls: number; pageReads: number };
-  },
-): Promise<void> {
-  if (!traceRecordingEnabled()) return;
-  await appendLine({
-    ts: new Date().toISOString(),
-    turn: turnCounter,
-    phase: 'research',
-    kind: 'sufficiency_gate_skipped',
-    researchSessionId,
-    ...(info.evidenceRevisionId ? { sufficiencyGateRevisionId: info.evidenceRevisionId } : {}),
-    sufficiencyGateSkip: info,
-  });
-}
-
 /** research/toolExecutor.ts 交付给模型的候选长度/截断打点（P1-3a，见 traceAdapter.ts ResearcherDeliveryTraceInfo）。 */
 export async function sinkResearcherDelivery(
   researchSessionId: string,
@@ -646,46 +539,26 @@ export async function sinkResearcherDelivery(
   });
 }
 
-/** answerActorsV2.ts validateAnswer 的 Answer Gate 裁决全量落盘（BEV-368）。 */
-export async function sinkAnswerGateIO(researchSessionId: string, outcome: unknown): Promise<void> {
+// [硬切阶段 4 删除] sinkAnswerGateIO / sinkAnswerReviewIO / sinkAnswerRepairIO
+//   （作答闸门 / 语义审查 / 定向修复三个 kind）随 Gate 管线整体拆除，已无写入点。
+
+/**
+ * agent 循环的过程打点落盘：护栏拦截、出口引用校验、终局状态与用量、引用晋升结果。
+ * 与 kind='answer_finalize' 互补——那条只有最终正文，这条是「正文为什么长这样」的判据。
+ */
+export async function sinkAgentLoop(researchSessionId: string, info: unknown): Promise<void> {
   if (!sinkEnabled()) return;
   await appendLine({
     ts: new Date().toISOString(),
     turn: turnCounter,
-    phase: 'answer',
-    kind: 'answer_gate_io',
+    phase: 'research',
+    kind: 'agent_loop',
     researchSessionId,
-    answerGateOutcome: outcome,
+    agentLoopInfo: info,
   });
 }
 
-/** answerActorsV2.ts reviewAnswer 的语义审查结果全量落盘（BEV-368）。 */
-export async function sinkAnswerReviewIO(researchSessionId: string, result: unknown): Promise<void> {
-  if (!sinkEnabled()) return;
-  await appendLine({
-    ts: new Date().toISOString(),
-    turn: turnCounter,
-    phase: 'review',
-    kind: 'answer_review_io',
-    researchSessionId,
-    answerReviewResult: result,
-  });
-}
-
-/** answerActorsV2.ts repairAnswer 的编排决策落盘（模型 I/O 已由 llm_output 覆盖，BEV-368）。 */
-export async function sinkAnswerRepairIO(researchSessionId: string, info: unknown): Promise<void> {
-  if (!sinkEnabled()) return;
-  await appendLine({
-    ts: new Date().toISOString(),
-    turn: turnCounter,
-    phase: 'answer',
-    kind: 'answer_repair_io',
-    researchSessionId,
-    answerRepairInfo: info,
-  });
-}
-
-/** answerActorsV2.ts finalizeAnswer/fallbackAnswerV2 的最终归宿落盘（BEV-368）。 */
+/** agentAnswerActor.ts 的最终归宿落盘（BEV-368 起的五锚点之一，schema 不变）。 */
 export async function sinkAnswerFinalize(researchSessionId: string, info: unknown): Promise<void> {
   if (!sinkEnabled()) return;
   await appendLine({

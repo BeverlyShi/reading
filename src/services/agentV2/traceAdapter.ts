@@ -8,19 +8,15 @@
  */
 
 import type {
-  AgentRuntimeEvent, EvidenceAssessmentSummary, ProbeContext, ProbeDecision, RefLabel,
-  RejectionCode, TranscriptEntry,
+  AgentRuntimeEvent, ProbeContext, ProbeDecision, RefLabel, TranscriptEntry,
 } from './protocol';
-import type { AnswerGateOutcome } from './answer/answerGate';
-import type { SufficiencyGateSkipReason } from './research/sufficiencyCheckpoint';
 import type { AgentEventSink } from './services';
+import type { LlmUsage } from '../llm/types';
 import {
   setTraceBaseCorrelation,
-  sinkAgentRuntimeEvent, sinkAnswerFinalize, sinkAnswerGateIO, sinkAnswerRepairIO,
-  sinkProbeIO, sinkResearcherDelivery, sinkResearchToolGate, sinkResearchTranscript,
-  sinkSufficiencyGateIO, sinkSufficiencyGateSkipped,
+  sinkAgentLoop, sinkAgentRuntimeEvent, sinkAnswerFinalize,
+  sinkProbeIO, sinkResearchTranscript,
   sinkSummaryMaintenance, sinkTurnStart,
-  type SufficiencyGateTraceInfo,
   withSummaryTraceCorrelation,
 } from '../aiChatTraceSink';
 
@@ -118,9 +114,9 @@ function toolUseIdTail(toolUseId: string): string {
 }
 
 /**
- * research/loopLand.ts 每条新写入 transcript entry 的打点（BEV-368：researcher loop 逐轮
- * trace 补盲）。只挂在 upsertTranscriptEntry 的写入缝上——loopMessages.assembleMessages
- * 重放整个 transcript 给模型时不会再经过这里，resume 因而不会重复打历史。
+ * 每轮 agent 循环的记录打点（BEV-368 起的五锚点之一，schema 不变）。硬切阶段 4 起发射点
+ * 换成 agentAnswerActor.ts 的驱动器事件适配——旧管线是 transcript 的写库缝，新管线不落
+ * transcript 表，只借同一个壳记录「第几轮 assistant 发了哪些工具调用 / 拿到哪些证据」。
  */
 export function traceV2Transcript(researchSessionId: string, entry: TranscriptEntry): void {
   if (consoleEnabled()) {
@@ -151,195 +147,64 @@ export function traceV2Transcript(researchSessionId: string, entry: TranscriptEn
   );
 }
 
-/** research/toolExecutor.ts / research/tools/readPage.ts 的检索工具边界闸裁决打点（BEV-368）。 */
-export interface ToolGateTraceInfo {
-  tool: string;
-  /** search_books/search_web 的 query，read_page 的 alias 或 canonical URL */
-  query: string;
-  verdict: 'pass' | RejectionCode;
-  budgetConsumed: boolean;
-  /** 该处若已顺带算出剩余预算就带上；不为了打点单独多查一次库（见 toolExecutor.ts 接线） */
-  remainingBudget?: { searchCalls: number; pageReads: number };
-  actionId?: string;
-  /**
-   * P0-2：search_books/search_web 模型透传的可观测意图信息，原样落 trace。read_page 没有
-   * 这两个字段。P0-3 起 gapId 会参与门禁判定（见 research/tools/toolGate.ts 第 8 道闸），
-   * 但判定结果体现在 verdict 字段，这里仍只是原样透传，不重复判定逻辑。
-   */
-  queryLanguage?: string;
-  gapId?: string;
-  /** P0-3：本次调用若携带了可解析的 Evidence Assessment，附带摘要（维度数/required missing 数/verdict）——不整体复制 assessment。 */
-  assessment?: EvidenceAssessmentSummary;
-  /**
-   * #16：本次调用本应因缺 assessment/gapId 被拒绝，但命中防死锁豁免（本会话此前已发生过
-   * 一次 assessment_required 拒绝）而放行执行——供「携带率/违规率」观测，见 research/tools/
-   * toolGate.ts 第 9 道闸。缺省/false 表示未命中豁免（含 verdict 本身就不是 assessment_required
-   * 拒绝的全部情形）。
-   */
-  assessmentViolation?: boolean;
-}
-
-export function traceV2ToolGate(researchSessionId: string, turnIndex: number, info: ToolGateTraceInfo): void {
-  if (consoleEnabled()) {
-    const budgetLabel = info.remainingBudget
-      ? ` · 剩余预算 searchCalls=${info.remainingBudget.searchCalls}/pageReads=${info.remainingBudget.pageReads}`
-      : '';
-    const intentLabel = [
-      info.queryLanguage ? `queryLanguage=${info.queryLanguage}` : '',
-      info.gapId ? `gapId=${info.gapId}` : '',
-      info.assessment
-        ? `assessment(dims=${info.assessment.dimensionCount},missing=${info.assessment.requiredMissingCount},verdict=${info.assessment.verdict})`
-        : '',
-      info.assessmentViolation ? 'assessmentViolation' : '',
-    ].filter(Boolean).join(' ');
-    console.log(
-      info.verdict === 'pass'
-        ? `[闸门] ${info.tool} "${info.query}" 放行${budgetLabel}${intentLabel ? ` · ${intentLabel}` : ''}`
-        : `[闸门] ${info.tool} "${info.query}" 拒绝(${info.verdict}) · ${info.budgetConsumed ? '扣预算' : '不扣预算'}${budgetLabel}${intentLabel ? ` · ${intentLabel}` : ''}`,
-    );
-  }
-  void sinkResearchToolGate(researchSessionId, turnIndex, info);
-}
+// [硬切阶段 4 删除] 检索工具边界闸（traceV2ToolGate / ToolGateTraceInfo）、模型交付层长度
+//   打点（traceV2ResearcherDelivery）、证据充分性判定（traceV2SufficiencyGate /
+//   traceV2SufficiencyGateSkipped）、作答闸门与定向修复（traceV2AnswerGate /
+//   traceV2AnswerRepair）随 Gate/Compose 管线整体拆除——它们的发射点已不存在。
+//   历史 NDJSON 里的对应 kind 仍可被评测平台读取，落盘侧的 kind 联合类型未收窄。
 
 /**
- * P1-3a：模型实际收到的交付层内容打点（research/toolExecutor.ts assembleDeliveryContexts /
- * enforceCallBudget 之后）——只记长度与截断标志，不复制正文本身，用于区分「候选已进入
- * 检索结果」与「候选正文真的交付给了模型」，排查 context_text 参与检索但被预算挤掉的情况。
+ * agent 循环的过程打点（护栏 / 出口引用校验 / 终局 / 引用晋升）。
+ *
+ * 存在的理由：这四类信息此前全在接线层被丢弃——「答案没有角标」既可能是模型压根没写
+ * [[cite:src_N]]（exit_check.zeroCitation），也可能是写了但晋升时被剥掉（promotion.issues），
+ * 两者在 trace 里长得一模一样。只落 NDJSON，不发 runtime 事件：runtime 事件语义已冻结，
+ * 且禁止携带内部 id。
  */
-export interface ResearcherDeliveryTraceInfo {
-  toolUseId: string;
-  candidates: Array<{
-    alias: string;
-    snippetOriginalChars: number;
-    /** 检索工具从来源正文截出的摘录长度，可与 original/delivered 分层对比。 */
-    snippetExcerptChars?: number;
-    snippetDeliveredChars: number;
-    snippetTruncated: boolean;
-    /** P0-3B（BEV-368 §8.4）：只在该候选原本带 contextNote 时才出现，口径同 contextText 三件套 */
-    noteOriginalChars?: number;
-    noteExcerptChars?: number;
-    noteDeliveredChars?: number;
-    noteTruncated?: boolean;
-  }>;
-  contextTextOriginalChars?: number;
-  contextTextDeliveredChars?: number;
-  contextTextTruncated: boolean;
+export type AgentLoopTraceInfo =
+  | { stage: 'exit_check'; citedAliases: string[]; zeroCitation: boolean; invalidIds: string[]; mismatchedAliases: string[] }
+  | { stage: 'final'; status: 'answer' | 'error'; rounds: number; usageTotal: LlmUsage; message?: string }
+  | { stage: 'guard'; kind: string; detail: string; round: number }
+  | {
+      stage: 'citation_promotion';
+      promoted: number;
+      issues: Array<{ alias: string; code: string; message: string }>;
+    };
+
+function describeAgentLoop(info: AgentLoopTraceInfo): string {
+  switch (info.stage) {
+    case 'exit_check':
+      return `[出口校验] 引用=${info.citedAliases.join('、') || '无'}`
+        + (info.zeroCitation ? ' · 零引用' : '')
+        + (info.invalidIds.length > 0 ? ` · 非法别名=${info.invalidIds.join('、')}` : '')
+        + (info.mismatchedAliases.length > 0 ? ` · 对不上原文=${info.mismatchedAliases.join('、')}` : '');
+    case 'final':
+      return `[循环终局] ${info.status} · ${info.rounds} 轮 · ${info.usageTotal.totalTokens} token`
+        + (info.message ? ` · ${info.message}` : '');
+    case 'guard':
+      return `[护栏] 第${info.round}轮 ${info.kind} · ${info.detail}`;
+    case 'citation_promotion':
+      return `[引用晋升] ${info.promoted} 条`
+        + (info.issues.length > 0
+          ? ` · 剥离 ${info.issues.map(issue => `${issue.alias || '?'}(${issue.code})`).join('、')}`
+          : '');
+  }
 }
 
-export function traceV2ResearcherDelivery(
-  researchSessionId: string,
-  turnIndex: number,
-  info: ResearcherDeliveryTraceInfo,
-): void {
-  if (consoleEnabled()) {
-    const truncatedCandidates = info.candidates.filter(c => c.snippetTruncated).length;
-    console.log(
-      `[交付] toolUseId=${info.toolUseId} · 候选 ${info.candidates.length} 条（截断 ${truncatedCandidates} 条）`
-      + (info.contextTextDeliveredChars !== undefined
-        ? ` · contextText ${info.contextTextDeliveredChars}字${info.contextTextTruncated ? '（已截断）' : ''}`
-        : ''),
-    );
-  }
-  void sinkResearcherDelivery(researchSessionId, turnIndex, info);
-}
-
-// [阶段 6 删除] C1-c 的研究环单轮 prompt 分区估算打点（ResearchPromptBudgetTraceInfo /
-//   researchPromptBudgetTraceEnabled / traceV2ResearchPromptBudget）随旧 Researcher 决策面
-//   一并删除：分区口径建立在「每轮把全量 transcript 重放给 Researcher」之上，那条链路已经
-//   不存在。历史 NDJSON 里的 kind='research_prompt_budget' 仍可被评测平台读取。
-
-/** 严格协议校验后的 Evidence Sufficiency Gate 判定；不解析或推导模型原文。 */
-export function traceV2SufficiencyGate(
-  researchSessionId: string,
-  info: SufficiencyGateTraceInfo,
-): void {
-  if (consoleEnabled()) {
-    console.log(
-      `[证据充分性判定] revision=${info.evidenceRevisionId} · ${info.verdict} → ${info.action}`
-      + ` · supported=${info.dimensions.filter(item => item.status === 'supported').length}`
-      + ` / missing=${info.dimensions.filter(item => item.status === 'missing').length}`
-      + ` · nextQueries=${info.nextQueries.length}`,
-    );
-  }
-  void sinkSufficiencyGateIO(researchSessionId, info);
+export function traceV2AgentLoop(researchSessionId: string, info: AgentLoopTraceInfo): void {
+  if (consoleEnabled()) console.log(describeAgentLoop(info));
+  void sinkAgentLoop(researchSessionId, info);
 }
 
 /**
- * 阶段 5（§3.7 末段第 4 条）：Gate 因模式或前置条件被跳过时的结构化原因。与判定打点分开
- * 落盘（kind='sufficiency_gate_skipped'），不污染"问了几次判官"的评测口径。
- */
-export function traceV2SufficiencyGateSkipped(
-  researchSessionId: string,
-  info: {
-    evidenceRevisionId?: string;
-    reason: SufficiencyGateSkipReason;
-    /** P2-4：`protocol_validation_failed` 专属——第几次原地修正、失败原因与当时的剩余预算 */
-    attempt?: number;
-    validationError?: string;
-    remainingBudget?: { searchCalls: number; pageReads: number };
-  },
-): void {
-  if (consoleEnabled()) {
-    console.log(
-      `[证据充分性判定] 跳过（${info.reason}）`
-      + (info.evidenceRevisionId ? ` · revision=${info.evidenceRevisionId}` : '')
-      + (info.attempt !== undefined ? ` · attempt=${info.attempt}` : '')
-      + (info.validationError ? ` · ${info.validationError}` : ''),
-    );
-  }
-  void sinkSufficiencyGateSkipped(researchSessionId, info);
-}
-
-/**
- * answerActorsV2.ts validateAnswer 的 Answer Gate 裁决打点（BEV-368；P0-1：verdict 三分
- * pass/mechanical_fail/fallback，另有 no_evidence_blocked 短路——语义 Review 一环与
- * Risk Gate 的 low_risk/needs_review 二分已删除）。
- */
-export function traceV2AnswerGate(researchSessionId: string, outcome: AnswerGateOutcome): void {
-  if (consoleEnabled()) {
-    const detail = outcome.verdict === 'pass'
-      ? `引用 ${outcome.promotion.citations.length} 条 · 引用校验问题 ${outcome.promotion.issues.length} 个`
-      : outcome.verdict === 'mechanical_fail'
-      ? `机械问题 ${outcome.issues.length} 个`
-      : outcome.verdict === 'fallback'
-      ? `原因：${outcome.reason}`
-      : outcome.message;
-    console.log(`[作答闸门] ${outcome.verdict} · ${detail}`);
-  }
-  void sinkAnswerGateIO(researchSessionId, outcome);
-}
-
-/**
- * answerActorsV2.ts repairAnswer 的编排决策打点：触发原因 + repairCount（模型 I/O 见 llm_output，BEV-368）。
- * P0-1：语义 Review 一环已删除，trigger 恒为 'gate_mechanical_fail'；'review_blocking' 仅为
- * 历史 trace（P0-1 之前落库的 answer_repair_io 记录）保留可解析性，不再有新写入路径。
- */
-export interface AnswerRepairTraceInfo {
-  trigger: 'gate_mechanical_fail' | 'review_blocking';
-  repairCount: number;
-  issueCount: number;
-}
-
-export function traceV2AnswerRepair(researchSessionId: string, info: AnswerRepairTraceInfo): void {
-  if (consoleEnabled()) {
-    console.log(`[作答修复] 触发=${info.trigger} · repairCount=${info.repairCount} · 问题数=${info.issueCount}`);
-  }
-  void sinkAnswerRepairIO(researchSessionId, info);
-}
-
-/**
- * answerActorsV2.ts finalizeAnswer/fallbackAnswerV2 的最终归宿打点（BEV-368；BEV-360 增 salvage）。
- * P0-1：草稿抢救（salvage）已删除，'salvage' 仅为历史 trace（P0-1 之前落库的 answer_finalize
- * 记录）保留可解析性，不再有新写入路径。
+ * agentAnswerActor.ts 的最终归宿打点（BEV-368 起的五锚点之一，schema 不变）。
+ * 'fallback' / 'salvage' / 'no_evidence_blocked' 三个 destination 仅为历史 trace 保留可解析性
+ * ——兜底摘要与草稿抢救随 Gate 管线拆除，新写入恒为 'finalize'。
  */
 export interface AnswerFinalizeTraceInfo {
   destination: 'finalize' | 'fallback' | 'salvage' | 'no_evidence_blocked';
   coverage?: 'complete' | 'partial';
-  /**
-   * 实际交付给用户的答案全文（FinalAnswer.body，渲染后的最终形态）。取渲染产物而非
-   * answerDraft：修复输出非法时上游已降级回原稿，finalize 时点的 body 就是真交付的那份。
-   * no_evidence_blocked 无交付物，缺省。
-   */
+  /** 实际交付给用户的答案全文（FinalAnswer.body，渲染后的最终形态） */
   answerBody?: string;
 }
 
@@ -411,6 +276,8 @@ function describe(event: AgentRuntimeEvent): string | null {
     // 兼容旧数据的口径不受影响（sinkAgentRuntimeEvent 仍按 kind='research_round' 落盘）。
     case 'research_loop_started':
       return `[研究环] 启动 · ${event.scopeSummary}`;
+    case 'research_scope_decided':
+      return `[研究环] 范围已定 · ${event.scopeSummary}`;
     case 'research_turn_started':
       return `[研究轮] 第 ${event.turnIndex} 轮开始`;
     // Trace v2（§3.10）：相位与失败边。字段全是结构化枚举/序号，不含模型文本，

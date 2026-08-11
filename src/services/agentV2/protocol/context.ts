@@ -29,6 +29,11 @@ export interface ConversationTurn {
   role: 'user' | 'assistant';
   content: string;
   createdAt: string;
+  /**
+   * 发问时的浏览环境串（`topic:主题名` / `book:书名` / `shelf`，见 conversationEnv.ts）。
+   * 迁移 v69 之前的旧消息没有留痕，缺省即「不知道当时在哪」。
+   */
+  env?: string;
 }
 
 /** 远距离指代召回：仅在需要时生成，最多 2~3 条，携带真实 message ref */

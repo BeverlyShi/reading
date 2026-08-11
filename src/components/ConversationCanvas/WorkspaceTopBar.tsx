@@ -4,14 +4,11 @@
  * 布局（左到右）：
  * - 返回 + 展开按钮
  * - 中间（绝对居中）：TopicNavigator = 主题标题 + 合并下拉（本主题的书 + 切换其他主题）+ 聚焦药丸
- * - 右侧：Agent 开关
  *
  * 单书镜头：书名纯文本、无下拉。
  */
 
-import {
-  ChevronLeft, PanelLeftOpen, PanelRightClose, PanelRightOpen,
-} from 'lucide-react';
+import { ChevronLeft, PanelLeftOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { TopicNavigator, type NavBook, type OtherTheme } from './TopicNavigator';
 
@@ -34,10 +31,6 @@ interface WorkspaceTopBarProps {
   onOpenReader?: (id: string) => void;
   onToggleFocus?: (id: string) => void;
   onClearFocus?: () => void;
-  /** Agent 栏当前是否展开 */
-  agentOpen: boolean;
-  /** 切换 Agent 栏展开/收起 */
-  onToggleAgent: () => void;
   /** 侧边栏是否已收起 */
   sidebarCollapsed?: boolean;
   /** 展开侧边栏 */
@@ -51,7 +44,7 @@ export function WorkspaceTopBar({
   onOpenReader,
   onToggleFocus,
   onClearFocus,
-  agentOpen, onToggleAgent, sidebarCollapsed, onExpandSidebar,
+  sidebarCollapsed, onExpandSidebar,
 }: WorkspaceTopBarProps) {
   return (
     <div
@@ -93,21 +86,6 @@ export function WorkspaceTopBar({
             <span className="max-w-[46vw] truncate text-[13px] font-semibold text-foreground">{title}</span>
           )}
         </div>
-      </div>
-
-      {/* 右：Agent 开关 */}
-      <div className="ml-auto flex shrink-0 items-center gap-1">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          onClick={onToggleAgent}
-          title="研究助手"
-        >
-          {agentOpen
-            ? <PanelRightClose className="h-[15px] w-[15px]" />
-            : <PanelRightOpen className="h-[15px] w-[15px]" />}
-        </Button>
       </div>
     </div>
   );

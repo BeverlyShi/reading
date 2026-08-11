@@ -76,9 +76,25 @@ export interface ChatResult {
   model?: string;
 }
 
+/**
+ * 流式 tool_call 分片（OpenAI 兼容 `delta.tool_calls[]` 的统一形状）：
+ * 按 index 定位同一个调用，id / name 只在首片出现，arguments 逐片追加拼成完整 JSON 串。
+ * 累积逻辑见 toolCallAssembly.ts。
+ */
+export interface ToolCallDelta {
+  index: number;
+  id?: string;
+  name?: string;
+  argumentsDelta?: string;
+}
+
 /** 一行 SSE data 载荷解析出的增量 */
 export interface StreamDelta {
   contentDelta?: string;
+  /** thinking 模式的思考过程增量（DeepSeek `delta.reasoning_content`）；tool 回路须回传完整值 */
+  reasoningDelta?: string;
+  /** 本帧携带的 tool_call 分片（无工具调用时缺省） */
+  toolCallDeltas?: ToolCallDelta[];
   finishReason?: string;
   /** usage 帧（流式最后一帧，choices 为空、仅顶层 usage；需 stream_options.include_usage） */
   usage?: LlmUsage;
@@ -89,6 +105,11 @@ export interface StreamHandlers {
   onDelta?: (token: string, full: string) => void;
   /** 每处理完一个网络批次调一次（频率低于 onDelta），供增量扫描累积正文报进度 */
   onBatch?: (full: string) => void;
+  /**
+   * 收到 tool_call 分片时调一次（工具帧通常不带 content，走不到 onDelta）。
+   * 供驱动层「边流边探测」：首片一到就能判定本轮是工具轮，及时切换 UI 形态。
+   */
+  onToolCallDelta?: (deltas: ToolCallDelta[]) => void;
 }
 
 export interface BuiltRequest {

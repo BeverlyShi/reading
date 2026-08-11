@@ -95,6 +95,12 @@ export interface ProbeContextFocus {
   currentChapter?: RefLabel;
   currentTopic?: RefLabel;
   mentionedResources?: RefLabel[];
+  /**
+   * 主题工作台入口下用户此刻打开在读的书（scope.focusBookId 派生）。
+   * 只作环境线索用（prompt 的「用户在哪」一句），**不进 resolvedScope**——工作台入口
+   * 故意不把它冻结成 currentBook（见 appEntry.focusFor 的注释），检索范围由模型按问题判断。
+   */
+  openBook?: RefLabel;
 }
 
 export interface AgentRequest {

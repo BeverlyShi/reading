@@ -130,6 +130,8 @@
   --canvas-inset: inset 0 6px 13px -7px rgba(30,41,80,.16);
   /* BEV-226：主题领地（簇）面板底——半透明高光面，与画布点阵底拉开，让「主题区」读作摆在工作台上的一块软面板 */
   --canvas-cluster-bg: rgba(255,255,255,.5);
+  /* 全局 Agent 浮层面板阴影：比画布卡片更远更散，读作「浮在整个应用之上」而非贴在某一栏里 */
+  --agent-panel-shadow: 0 18px 50px rgba(30,41,80,.18);
 }
 
 .dark {
@@ -208,6 +210,8 @@
   --canvas-inset: inset 0 7px 16px -8px rgba(0,0,0,.7);
   /* BEV-226：暗色下主题领地用极淡高光面浮起 */
   --canvas-cluster-bg: rgba(255,255,255,.04);
+  /* 暗色下同一枚浮层阴影要更实才压得住深底 */
+  --agent-panel-shadow: 0 18px 50px rgba(0,0,0,.55);
 }
 
 /* translateX is % of the element's own width, not the container.
@@ -233,22 +237,24 @@
   }
 }
 
-/* BEV-180：AI 提问 Loading「极光胶囊」。
-   flow——胶囊内蓝→紫→青渐变横向流动；只动 background-position，GPU 加速。
-   miniPulse——3 个白点呼吸缩放；只动 transform / opacity。 */
-@keyframes flow {
-  0%   { background-position: 0% 50%; }
-  100% { background-position: 300% 50%; }
+/* 研究过程卡：进行中阶段的圆点缓慢呼吸（不是闪烁）。
+   同 canvasClusterBreath 的取舍——呼吸只落在外发光(box-shadow)与不透明度上，
+   绝不动 width/height，否则同行文字会跟着抖。 */
+.stage-dot-breath {
+  animation: stageDotBreath 1.6s ease-in-out infinite;
 }
-@keyframes miniPulse {
-  0%, 100% { opacity: .4; transform: scale(.7); }
-  50%      { opacity: 1;  transform: scale(1); }
+@keyframes stageDotBreath {
+  0%, 100% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--canvas-accent) 10%, transparent);
+    opacity: 0.75;
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--canvas-accent) 22%, transparent);
+    opacity: 1;
+  }
 }
-
-/* 系统开启「减弱动态效果」时，流光与呼吸静止，降级为静态渐变胶囊。 */
 @media (prefers-reduced-motion: reduce) {
-  .aurora-flow,
-  .aurora-dot { animation: none !important; }
+  .stage-dot-breath { animation: none; }
 }
 
 /* Agent 面板：话题切换提示条入场——300ms 上滑淡入（标准缓动），替代生硬插入。

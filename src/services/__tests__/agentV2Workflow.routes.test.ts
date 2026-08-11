@@ -1,13 +1,33 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { migrate } from '../db';
+
+// agent_running 分支要建研究会话（agent/agentSession.ts），走真实登记簿——
+// 手法同 agentV2/__tests__/crashMatrix.test.ts：agentDb() 换 node:sqlite 后端跑真实迁移。
+const holder = vi.hoisted(() => ({ db: null as unknown }));
+
+vi.mock('../agentV2/persistence/agentDb', async (orig) => {
+  const actual = await orig<typeof import('../agentV2/persistence/agentDb')>();
+  return {
+    ...actual,
+    agentDb: async () => holder.db,
+    requireAgentDb: async (operation: string) => {
+      if (!holder.db) throw new actual.AgentPersistenceUnavailableError(operation);
+      return holder.db;
+    },
+  };
+});
+
 import {
   AGENT_V2_SCHEMA_VERSION,
   startAgentTask,
   type AgentController,
   type AgentWorkflowServices,
   type ProbeDecision,
-  type ResearcherLoopOutcome,
 } from '../agentV2';
-import type { ResearcherLoopService } from '../agentV2/research/loopDriver';
+import { conversationStore } from '../agentV2/persistence';
+import type { AgentDriverInput, AgentDriverService } from '../agentV2/services';
+import type { AgentRunResult } from '../agentV2/agent/agentDriver';
 import {
   InMemoryAgentRepository,
   directDecision,
@@ -35,45 +55,62 @@ async function waitForState(
   });
 }
 
-// BEV-375：investigate 分支唯一走 researcherLoop（v1 ResearchService/compose/review/repair
-// 已随固定阶段链下线）。本文件只覆盖不依赖终端作答闸门（v2 Gate/Review，需要真实 registryStore
-// DB，见 agentV2/__tests__/answerPipelineV2.test.ts）的路由：direct/restricted/无效探测输出/
-// 取消。"投递 partial 答案" 与 "review 两次不过后 repair" 这类完整作答链场景已被更贴近实现的
-// agentV2/__tests__/{answerPipelineV2,crashMatrix,evalScenarios}.test.ts 覆盖，不在此重复。
+// 硬切阶段 4：investigate 分支只有 agentRun 一个 actor。本文件覆盖状态机层的路由：
+// direct / restricted / 无效探测输出 / 取消 / 驱动器受阻；agent 循环内部的接线正确性见
+// agentV2/__tests__/agentAnswerActor.test.ts，恢复不变量见同目录 crashMatrix.test.ts。
 function services(
   overrides: {
     probe?: () => Promise<ProbeDecision>;
-    research?: ResearcherLoopService['run'];
+    research?: (input: AgentDriverInput) => Promise<AgentRunResult>;
   } = {},
 ) {
   const repository = new InMemoryAgentRepository();
   const probe = vi.fn(overrides.probe ?? (async () => directDecision));
   const research = vi.fn(overrides.research ?? (async () => {
     throw new Error('not expected');
-  }) as ResearcherLoopService['run']);
+  }) as (input: AgentDriverInput) => Promise<AgentRunResult>);
   const answerDirect = vi.fn(async () => finalAnswer());
-  const finalize = vi.fn(async () => finalAnswer());
   const eventSink = { emit: vi.fn() };
-  const researcherLoop: ResearcherLoopService = {
-    run: research,
-    resume: research as unknown as ResearcherLoopService['resume'],
-    cancel: async () => {},
-    findSession: async () => null,
-  };
+  const agentDriver: AgentDriverService = { run: research };
   const value: AgentWorkflowServices = {
     repository,
     probe: { probe },
-    answer: { answerDirect, finalize },
+    answer: { answerDirect },
     eventSink,
     now: () => '2026-07-24T00:00:00.000Z',
-    researcherLoop,
+    agentDriver,
   };
   return {
     value,
     repository,
-    mocks: { probe, research, answerDirect, finalize, emit: eventSink.emit },
+    mocks: { probe, research, answerDirect, emit: eventSink.emit },
   };
 }
+
+function makeDb() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  return {
+    async execute(sql: string, params?: unknown[]) {
+      if (params && params.length) {
+        const r = sqlite.prepare(sql).run(...(params as never[]));
+        return { rowsAffected: Number(r.changes), lastInsertId: Number(r.lastInsertRowid) };
+      }
+      sqlite.exec(sql);
+      return { rowsAffected: 0, lastInsertId: 0 };
+    },
+    async select<T>(sql: string, params: unknown[] = []): Promise<T> {
+      return sqlite.prepare(sql).all(...(params as never[])) as T;
+    },
+  };
+}
+
+beforeEach(async () => {
+  const db = makeDb();
+  await migrate(db as unknown as Parameters<typeof migrate>[0]);
+  holder.db = db;
+  await conversationStore.createConversation({ id: 'conversation-1', scopeKind: 'book', scopeId: 'b-1' });
+});
 
 describe('Agent V2 workflow routes', () => {
   it('completes the direct route without entering research', async () => {
@@ -112,16 +149,20 @@ describe('Agent V2 workflow routes', () => {
   });
 
   it('records blocked research as a terminal state', async () => {
-    const blocked: ResearcherLoopOutcome = {
-      kind: 'blocked',
-      reasonCode: 'source_unavailable',
-      message: 'source unavailable',
-      retryable: true,
-      researchSessionId: 'session-blocked',
-    };
+    // 驱动器如实报「检索中断」→ agentAnswerActor 抛 AgentRunBlockedError → blocking
     const setup = services({
       probe: async () => investigateDecision,
-      research: async () => blocked,
+      research: async () => ({
+        kind: 'error',
+        answerText: '',
+        evidence: [],
+        exitCheck: { citedAliases: [], zeroCitation: true, invalidIds: [], mismatchedAliases: [] },
+        rounds: 1,
+        usageTotal: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+        guardEvents: [],
+        messages: [],
+        message: '检索中断：模型调用失败（source unavailable）。',
+      }),
     });
     const controller = await startAgentTask(setup.value, frozenTask('blocked'));
 
@@ -155,7 +196,7 @@ describe('Agent V2 workflow routes', () => {
       }),
     });
     const controller = await startAgentTask(setup.value, frozenTask('cancel'));
-    await waitForState(controller, 'researching');
+    await waitForState(controller, 'agent_running');
     await vi.waitFor(() => expect(setup.mocks.research).toHaveBeenCalledTimes(1));
 
     controller.cancel();

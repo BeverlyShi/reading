@@ -2,8 +2,6 @@ import type {
   AgentPhase,
   AgentRuntimeEvent,
   AgentTerminalState,
-  AnswerDraft,
-  AnswerRepairOutput,
   ConversationTurn,
   DecisionResolution,
   FinalAnswer,
@@ -12,21 +10,11 @@ import type {
   PersistedOperation,
   ProbeContext,
   ProbeDecision,
-  ResearchBudgetState,
-  ResearchOutput,
-  ResearchSessionStatus,
-  ResearchSessionV2,
-  ResearchSessionV2Init,
   RollingSummary,
-  SearchAttemptRecord,
-  SearchAttemptStatus,
-  SearchCandidateRecord,
   TaskContract,
-  TranscriptEntry,
 } from './protocol';
-import type { ResearcherLoopService } from './research/loopDriver';
-import type { RepairV2Input } from './answer/repairServiceV2';
-import type { ComposeV2Input } from './answer/composeServiceV2';
+import type { AgentRunEvent, AgentRunResult } from './agent/agentDriver';
+import type { FrozenTaskPacket } from './agent/contextAssembly';
 
 export interface PhaseCall {
   operationId: string;
@@ -61,20 +49,6 @@ export interface DirectAnswerInput extends PhaseCall {
   decision: Extract<ProbeDecision, { kind: 'direct' }>;
 }
 
-/**
- * BEV-375：compose 阶段的模型生成产物本是 ComposeAnswerInput 的返回值，随 v1 Composer
- * 下线一并移除；ComposeAnswerInput 本身保留——finalize（唯一还在用的渲染步骤）沿用它做
- * 「任务 + 研究产出」的基础入参形状，见下方 FinalizeAnswerInput。
- */
-export interface ComposeAnswerInput extends PhaseCall {
-  task: FrozenTask;
-  researchOutput: ResearchOutput;
-}
-
-export interface FinalizeAnswerInput extends ComposeAnswerInput {
-  draft: AnswerDraft;
-}
-
 export interface ProbeService {
   probe(input: ProbeInput): Promise<ProbeDecision>;
 }
@@ -88,32 +62,33 @@ export interface ProbeService {
 //   research actor 只走 researcherLoop，不再有 Planner/Supervisor 编排路径。
 
 /**
- * BEV-375：作答环 v1 固定阶段链（compose/review/repair）下线，AnswerService 收窄为
- * answerDirect（探测判定 direct 时的直答路径）+ finalize（纯代码渲染，非 v1 专属）。
- * v2 终端作答闸门链路（Gate/Review/Repair/Finalize/Fallback）走独立的 AnswerServiceV2
- * + answerActorsV2.ts，不经过本接口。
+ * 硬切阶段 4：作答环只剩 answerDirect（探测判定 direct 时的直答路径）。investigate 分支
+ * 的研究 + 成文合并进 agent 循环一次完成，不再有独立的 compose/repair/finalize 调用面
+ * （finalize 现在是 agentAnswerActor 内的纯代码渲染，见 answer/renderAnswerV2.ts）。
  */
 export interface AnswerService {
   answerDirect(input: DirectAnswerInput): Promise<FinalAnswer>;
-  finalize(input: FinalizeAnswerInput): Promise<FinalAnswer>;
 }
 
 /**
- * BEV-376：v2 终端作答闸门的模型调用面——只有 Repair v2 / Compose v2 两步真的调模型
- * （Gate/Finalize/Fallback 全纯代码，不需要注入点）。同 AnswerService 之于 v1 的取舍：
- * 生产默认走各自文件的 chatComplete(...) 实现（answerActorsV2.ts 未装配时的兜底），
- * 测试可整体替换掉，不必落到每个 chatComplete 调用点分别打桩。
- *
- * P0-1：语义 Review 一环（review 方法）已删除——Gate 全过即放行，不再有语义复核这道关口。
+ * 硬切阶段 4：agent 循环驱动器的装配面。执行核（agent/agentDriver.ts）本身零 IO，
+ * 「工具执行器 + 流式模型调用 + trace」这棵依赖树由生产装配（appEntryV2Assembly.ts）拼好，
+ * actor 只交冻结任务包与回调——同 ProbeService 之于 probe actor 的取舍。
  */
-export interface AnswerServiceV2 {
-  repair(input: RepairV2Input, signal: AbortSignal): Promise<AnswerRepairOutput>;
-  /**
-   * BEV-360：净室终稿撰写（answer/composeServiceV2.ts）。可选——注入了 answerV2 但未提供
-   * compose 的（既有测试桩），validateAnswer 跳过净室成文、直接用研究环草稿过闸（旧行为）；
-   * 生产装配（createProductionAnswerV2）恒提供。
-   */
-  compose?(input: ComposeV2Input, signal: AbortSignal): Promise<AnswerRepairOutput>;
+export interface AgentDriverInput {
+  packet: FrozenTaskPacket;
+  /** Probe 推断的软偏好「优先书内」，只影响 prompt 措辞，不删工具 */
+  softBookPreference: boolean;
+  onEvent: (event: AgentRunEvent) => void;
+  /** 答案文本增量（已过缓冲探测），供接线层翻成 answer_stream 事件 */
+  onAnswerDelta: (text: string) => void;
+  /** 工具真正执行之前的回调，供接线层发 research_tool_started（驱动器只在执行后发结果事件） */
+  onToolStarted: (tool: string, argsJson: string) => void;
+  signal: AbortSignal;
+}
+
+export interface AgentDriverService {
+  run(input: AgentDriverInput): Promise<AgentRunResult>;
 }
 
 export interface OperationClaim {
@@ -167,74 +142,23 @@ export interface AgentEventSink {
   emit(event: AgentRuntimeEvent): void | Promise<void>;
 }
 
-/**
- * BEV-370：v2 证据登记簿端口——供未来的自由工具循环驱动器（BEV-372）注入。
- * 只是 persistence/registryStore.ts 函数签名的接口化（同 AgentRepository 之于
- * SqlAgentRepository 的关系），让驱动器不必直接依赖持久层实现，也便于测试注入替身。
- * 本 issue 不接线：没有任何生产代码构造实现此接口的对象。
- */
-export interface ResearchRegistryPort {
-  createResearchSessionV2(init: ResearchSessionV2Init): Promise<void>;
-  loadResearchSessionV2(researchSessionId: string): Promise<ResearchSessionV2 | null>;
-  findActiveSessionByTask(taskId: string): Promise<ResearchSessionV2 | null>;
-  setSessionStatusV2(researchSessionId: string, status: ResearchSessionStatus): Promise<boolean>;
-  addElapsedMs(researchSessionId: string, deltaMs: number): Promise<void>;
-  insertAttempt(record: SearchAttemptRecord): Promise<boolean>;
-  settleAttempt(
-    researchSessionId: string,
-    actionId: string,
-    status: Exclude<SearchAttemptStatus, 'running'>,
-    errorCode?: string,
-    rawResult?: unknown,
-  ): Promise<boolean>;
-  attemptById(researchSessionId: string, actionId: string): Promise<SearchAttemptRecord | null>;
-  rawResultOf(researchSessionId: string, actionId: string): Promise<unknown | null>;
-  seenFingerprints(researchSessionId: string): Promise<Set<string>>;
-  seenResultIds(researchSessionId: string): Promise<Set<string>>;
-  registerCandidate(
-    record: Omit<SearchCandidateRecord, 'aliasOrdinal'>,
-  ): Promise<SearchCandidateRecord>;
-  candidateByRef(
-    researchSessionId: string,
-    candidateRef: string,
-  ): Promise<SearchCandidateRecord | null>;
-  candidateByAlias(
-    researchSessionId: string,
-    aliasOrdinal: number,
-  ): Promise<SearchCandidateRecord | null>;
-  candidatesByAction(
-    researchSessionId: string,
-    actionId: string,
-  ): Promise<SearchCandidateRecord[]>;
-  deriveBudgetState(researchSessionId: string): Promise<ResearchBudgetState>;
-}
-
-/** BEV-370：transcript 逐轮持久化端口，同 ResearchRegistryPort 的取舍——本 issue 不接线 */
-export interface ResearchTranscriptPort {
-  upsertTranscriptEntry(researchSessionId: string, entry: TranscriptEntry): Promise<void>;
-  loadTranscript(researchSessionId: string): Promise<TranscriptEntry[]>;
-}
-
 export interface AgentWorkflowServices {
   probe: ProbeService;
   answer: AnswerService;
   repository: AgentRepository;
   eventSink: AgentEventSink;
   now?: () => string;
-  researchRegistry?: ResearchRegistryPort;
-  researchTranscript?: ResearchTranscriptPort;
   /**
-   * BEV-372：Researcher Loop 驱动器装配点。BEV-375 生产翻闸后 investigate 分支唯一的
-   * research 编排路径——appEntry.ts 恒装配；可选类型只是为了让测试桩显式声明依赖，
-   * workflowActors.ts 的 research actor 在其缺失时抛出明确错误（不再退回 v1 ResearchService，
-   * 该服务已随固定阶段链下线）。
+   * 硬切阶段 4：investigate 分支唯一的编排路径——appEntry.ts 恒装配；可选类型只是为了让
+   * 测试桩显式声明依赖，agentAnswerActor.ts 在其缺失时抛出明确错误。
    */
-  researcherLoop?: ResearcherLoopService;
+  agentDriver?: AgentDriverService;
   /**
-   * BEV-376：v2 终端作答闸门的模型调用注入点，可选——answerActorsV2.ts 缺省时用各自文件的
-   * 默认 chatComplete 实现（同 researcherLoop 之于生产装配的取舍）。
+   * 探测轮旁路（probe/probeBypass.ts PROBE_BYPASS）：true 时 probe actor 不装载探测上下文、
+   * 不调 probeService，直接合成 investigate 决策。只由生产装配打开，测试桩缺省不开——
+   * 探测轮的路由/澄清/恢复用例仍要在真实 probe 路径上跑。
    */
-  answerV2?: AnswerServiceV2;
+  probeBypass?: boolean;
 }
 
 export const noopAgentEventSink: AgentEventSink = {

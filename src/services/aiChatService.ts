@@ -15,7 +15,7 @@ import type { WebCitation } from './citationLocator';
 
 // 持久化在 aiChatStore；既有导入面经 re-export 保持不变
 // （loadHistory/saveMessage/clearConversation 仍可从本模块取）。
-export { loadHistory, saveMessage, clearConversation } from './aiChatStore';
+export { loadHistory, loadHistoryBefore, saveMessage, clearConversation } from './aiChatStore';
 
 // 评测基建（dev-only 动态挂载，生产 tree-shake、零开销、零泄漏）。
 if (import.meta.env.DEV) {
@@ -91,6 +91,8 @@ export interface AIChatMessage {
   citations?: Citation[];
   /** BEV-329 PR2：网页引用（不持久化，当轮有效） */
   webCitations?: WebCitation[];
+  /** 发送时的浏览环境（持久化；迁移 v68 之前的旧消息为空，不冒环境分隔线） */
+  env?: string;
 }
 
 /**
@@ -125,7 +127,7 @@ export interface BookContext {
  * （如样式差异化），当前 UI 层未用到。
  */
 export interface AgentProgressEvent {
-  kind: 'loop_started' | 'turn_started' | 'tool_started' | 'tool_finished' | 'forced_closure' | 'answer_pending';
+  kind: 'loop_started' | 'scope_decided' | 'turn_started' | 'tool_started' | 'tool_finished' | 'forced_closure' | 'answer_pending';
   text: string;
 }
 

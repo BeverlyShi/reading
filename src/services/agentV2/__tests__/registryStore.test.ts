@@ -2,8 +2,11 @@
  * registryStore.test.ts — v2 证据登记簿 / transcript 持久化 round-trip + 幂等（BEV-370）
  *
  * mock 手法同 persistence.test.ts：把 agentDb() 换成 node:sqlite 后端跑真实迁移，
- * 覆盖 registryStore（会话生命周期 + 检索认领 + 候选证据别名）与 transcriptStore
- * （逐轮 upsert 幂等）。
+ * 覆盖 registryStore（会话生命周期 + 检索认领 + 候选证据别名）。
+ *
+ * 硬切阶段 4：transcriptStore 访问层与只服务旧 Gate 管线的派生查询（seenFingerprints /
+ * seenResultIds / consumedGap* / mark*Closure / markAnswerPending）随管线一并删除，
+ * 对应用例同步下线；DB 表结构与 migration 未动，migration.v* 系列测试仍覆盖它们。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
@@ -23,13 +26,8 @@ vi.mock('../persistence/agentDb', async (orig) => {
   };
 });
 
-import { registryStore, transcriptStore, conversationStore } from '../persistence';
-import type {
-  SearchAttemptRecord,
-  SearchCandidateRecord,
-  TranscriptEntry,
-  TranscriptToolCall,
-} from '../protocol';
+import { registryStore, conversationStore } from '../persistence';
+import type { SearchAttemptRecord, SearchCandidateRecord } from '../protocol';
 import { frozenTask } from '../testing';
 
 function makeDb() {
@@ -68,10 +66,6 @@ async function seedSession(sessionId = 'rs-1', taskId = 'task-1') {
     budgetLimits: BUDGET_LIMITS,
   });
 }
-
-const assistantEntry = (turnIndex: number, toolCalls: TranscriptToolCall[] = []): TranscriptEntry => ({
-  kind: 'assistant', turnIndex, ordinal: 0, text: 'thinking', toolCalls,
-});
 
 describe('registryStore · 会话生命周期', () => {
   it('创建 round-trip：contract/budgetLimits/elapsedMs 存取一致', async () => {
@@ -121,85 +115,6 @@ describe('registryStore · 会话生命周期', () => {
 
 // P0-3（BEV-368 §8.5 两条 semantic_sufficient 落库路径）：markAnswerPending 的第三个可选
 // closureReason 参数 + markSemanticSufficientClosure，两者共用同一条 COALESCE 不覆盖语义。
-describe('registryStore · closureReason（P0-3 semantic_sufficient 落库路径）', () => {
-  it('markAnswerPending 携带 closureReason=semantic_sufficient → 落库', async () => {
-    await seedSession();
-    await registryStore.markAnswerPending('rs-1', 'legacy_researcher', 'semantic_sufficient');
-    const loaded = await registryStore.loadResearchSessionV2('rs-1');
-    expect(loaded?.status).toBe('answer_pending');
-    // WP-12：值域重命名（researcher → legacy_researcher），落库字面量不变，见下一条用例。
-    expect(loaded?.submissionOrigin).toBe('legacy_researcher');
-    expect(loaded?.closureReason).toBe('semantic_sufficient');
-  });
-
-  // WP-12 向后兼容：submission_origin 列取值刻意不迁移——写入落 'researcher'，读出映射成
-  // legacy_researcher。旧代码读这一列仍拿到它认识的值，新会话不会让旧读路径炸掉。
-  it('markAnswerPending(legacy_researcher) 落库字面量仍是 researcher，读出映射回 legacy_researcher', async () => {
-    await seedSession();
-    await registryStore.markAnswerPending('rs-1', 'legacy_researcher');
-    const rows = await (holder.db as {
-      select: (sql: string, params: unknown[]) => Promise<Array<{ submission_origin: string }>>;
-    }).select(
-      'SELECT submission_origin FROM agent_research_sessions WHERE research_session_id = ?',
-      ['rs-1'],
-    );
-    expect(rows[0].submission_origin).toBe('researcher');
-    expect((await registryStore.loadResearchSessionV2('rs-1'))?.submissionOrigin).toBe('legacy_researcher');
-  });
-
-  it('老会话的 researcher 列值读出映射为 legacy_researcher；system_fallback 原样', async () => {
-    await seedSession();
-    await registryStore.markAnswerPending('rs-1', 'system_fallback');
-    expect((await registryStore.loadResearchSessionV2('rs-1'))?.submissionOrigin).toBe('system_fallback');
-  });
-
-  it('markAnswerPending 不传 closureReason → 保持 undefined（与 P0-4a 既有行为一致）', async () => {
-    await seedSession();
-    await registryStore.markAnswerPending('rs-1', 'legacy_researcher');
-    expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBeUndefined();
-  });
-
-  // 回归：closureReason 校验白名单曾漏 protocol_repair_exhausted / duplicate_query_loop，
-  // markForcedClosure 落库这两个维度后会话 load（内部 assert）直接抛「invalid closureReason」。
-  // 白名单必须覆盖 closureReasonForGuardDimension 的全部映射结果。
-  it.each(['protocol_repair_exhausted', 'duplicate_query_loop'] as const)(
-    'markForcedClosure(%s) 落库后会话可正常 load，不被校验误杀',
-    async (dimension) => {
-      await seedSession();
-      await registryStore.markForcedClosure('rs-1', dimension);
-      const loaded = await registryStore.loadResearchSessionV2('rs-1');
-      expect(loaded?.closureReason).toBe(dimension);
-    },
-  );
-
-  it('markAnswerPending 不覆盖 Guard 已落的 closureReason（COALESCE）', async () => {
-    await seedSession();
-    await registryStore.markForcedClosure('rs-1', 'max_search_calls');
-    await registryStore.markAnswerPending('rs-1', 'legacy_researcher', 'semantic_sufficient');
-    expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBe('search_budget');
-  });
-
-  it('markSemanticSufficientClosure：closure_reason 为空时落 semantic_sufficient', async () => {
-    await seedSession();
-    await registryStore.markSemanticSufficientClosure('rs-1');
-    expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBe('semantic_sufficient');
-  });
-
-  it('markSemanticSufficientClosure：不覆盖 Guard 已落的 closureReason', async () => {
-    await seedSession();
-    await registryStore.markForcedClosure('rs-1', 'max_turns');
-    await registryStore.markSemanticSufficientClosure('rs-1');
-    expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBe('turn_limit');
-  });
-
-  it('markSemanticSufficientClosure：session 非 active（已 answer_pending）时不生效', async () => {
-    await seedSession();
-    await registryStore.markAnswerPending('rs-1', 'legacy_researcher');
-    await registryStore.markSemanticSufficientClosure('rs-1');
-    expect((await registryStore.loadResearchSessionV2('rs-1'))?.closureReason).toBeUndefined();
-  });
-});
-
 describe('registryStore · 检索认领（预算 claim）', () => {
   function attempt(actionId: string, overrides: Partial<SearchAttemptRecord> = {}): SearchAttemptRecord {
     return {
@@ -232,44 +147,6 @@ describe('registryStore · 检索认领（预算 claim）', () => {
     await registryStore.insertAttempt(attempt('act-1', { status: 'rejected' }));
     const state = await registryStore.deriveBudgetState('rs-1');
     expect(state.spentSearchCalls).toBe(0);
-  });
-
-  it('#10：consumedGapFingerprints 按 turn_index 聚合——同轮多条只算一轮', async () => {
-    await seedSession();
-    // 同一 gap 指纹：turn 0 两条 + turn 2 一条 → 两个不同研究轮
-    await registryStore.insertAttempt(attempt('act-1', { turnIndex: 0, gapFingerprint: 'gap-a' }));
-    await registryStore.insertAttempt(attempt('act-2', { turnIndex: 0, gapFingerprint: 'gap-a', queryFingerprint: 'q2' }));
-    await registryStore.insertAttempt(attempt('act-3', { turnIndex: 2, gapFingerprint: 'gap-a', queryFingerprint: 'q3' }));
-    await registryStore.insertAttempt(attempt('act-4', { turnIndex: 1, gapFingerprint: 'gap-b', queryFingerprint: 'q4' }));
-
-    const turns = await registryStore.consumedGapFingerprints('rs-1');
-    expect(turns.get('gap-a')).toEqual(new Set([0, 2]));
-    expect(turns.get('gap-b')).toEqual(new Set([1]));
-  });
-
-  it('#10：rejected/failed 的尝试不占用 gap 轮次；无 gapFingerprint 的调用完全不进统计', async () => {
-    await seedSession();
-    await registryStore.insertAttempt(attempt('act-1', { turnIndex: 0, gapFingerprint: 'gap-a', status: 'rejected' }));
-    await registryStore.insertAttempt(attempt('act-2', { turnIndex: 1, gapFingerprint: 'gap-a', queryFingerprint: 'q2', status: 'failed' }));
-    await registryStore.insertAttempt(attempt('act-3', { turnIndex: 2, queryFingerprint: 'q3' }));
-
-    expect(await registryStore.consumedGapFingerprints('rs-1')).toEqual(new Map());
-  });
-
-  it('方案 4b：consumedGapQueries 按 gap 指纹给出带轮次的 query 原文，口径与 consumedGapFingerprints 一致', async () => {
-    await seedSession();
-    await registryStore.insertAttempt(attempt('act-1', { turnIndex: 0, gapFingerprint: 'gap-a', query: 'tesla close 8/8' }));
-    await registryStore.insertAttempt(attempt('act-2', { turnIndex: 2, gapFingerprint: 'gap-a', queryFingerprint: 'q2', query: 'tsla historical data' }));
-    // rejected/failed 与无 gapFingerprint 的调用不进统计——与 consumedGapFingerprints 同一过滤口径
-    await registryStore.insertAttempt(attempt('act-3', { turnIndex: 1, gapFingerprint: 'gap-a', queryFingerprint: 'q3', query: 'rejected one', status: 'rejected' }));
-    await registryStore.insertAttempt(attempt('act-4', { turnIndex: 1, queryFingerprint: 'q4', query: 'no gap' }));
-
-    const queries = await registryStore.consumedGapQueries('rs-1');
-    expect(queries.get('gap-a')).toEqual([
-      { turnIndex: 0, query: 'tesla close 8/8' },
-      { turnIndex: 2, query: 'tsla historical data' },
-    ]);
-    expect(queries.has('gap-b')).toBe(false);
   });
 
   it('read_page 计入 spentPageReads，与 spentSearchCalls 分账', async () => {
@@ -383,13 +260,6 @@ describe('registryStore · 检索认领（预算 claim）', () => {
     expect((await registryStore.attemptById('rs-1', 'act-1'))?.status).toBe('rejected');
   });
 
-  it('seenFingerprints 派生正确', async () => {
-    await seedSession();
-    await registryStore.insertAttempt(attempt('act-1', { queryFingerprint: 'fp-a' }));
-    await registryStore.insertAttempt(attempt('act-2', { queryFingerprint: 'fp-b' }));
-    const seen = await registryStore.seenFingerprints('rs-1');
-    expect(seen).toEqual(new Set(['fp-a', 'fp-b']));
-  });
 });
 
 describe('registryStore · 候选证据别名登记', () => {
@@ -464,109 +334,43 @@ describe('registryStore · 候选证据别名登记', () => {
     expect(await registryStore.candidateByRef('rs-2', 'cand-1')).toBeNull();
   });
 
-  it('seenResultIds 派生正确', async () => {
+  // P0：读页展开搜索摘要——快照必须换成全文，alias/actionId 不能动
+  it('upgradeCandidateSnapshot 换快照不换别名，actionId 留在首登记那次动作上', async () => {
     await seedSession();
     await seedAttempt();
-    await registryStore.registerCandidate(candidate('cand-1', 'act-1', { resultId: 'r1' }));
-    await registryStore.registerCandidate(candidate('cand-2', 'act-1', { resultId: 'r2' }));
-    expect(await registryStore.seenResultIds('rs-1')).toEqual(new Set(['r1', 'r2']));
-  });
-});
+    const created = await registryStore.registerCandidate(candidate('cand-1', 'act-1', {
+      sourceType: 'web', snippet: '搜索摘要', sourceFacts: { url: 'https://x/a' }, origin: 'search',
+    }));
 
-describe('transcriptStore · 逐轮 upsert 幂等', () => {
-  it('同 (session, turn, ordinal) 重放不产生重复行，payload 以后写为准', async () => {
-    await seedSession();
-    await transcriptStore.upsertTranscriptEntry('rs-1', assistantEntry(0, [
-      { toolUseId: 'tu-1', tool: 'search_books', input: { query: 'a' } },
-    ]));
-    await transcriptStore.upsertTranscriptEntry('rs-1', assistantEntry(0, [
-      { toolUseId: 'tu-1', tool: 'search_books', input: { query: 'b' } },
-    ]));
-    const transcript = await transcriptStore.loadTranscript('rs-1');
-    expect(transcript).toHaveLength(1);
-    const entry = transcript[0];
-    if (entry.kind !== 'assistant') throw new Error('expected assistant entry');
-    expect(entry.toolCalls[0].input.query).toBe('b');
-  });
-
-  it('loadTranscript 按 (turn_index, ordinal) 排序', async () => {
-    await seedSession();
-    await transcriptStore.upsertTranscriptEntry('rs-1', {
-      kind: 'tool_result', turnIndex: 0, ordinal: 1, toolUseId: 'tu-1', content: 'r1',
+    const upgraded = await registryStore.upgradeCandidateSnapshot('rs-1', 'cand-1', {
+      snippet: '整页正文',
+      sourceFacts: { url: 'https://x/a', title: '标题' },
+      origin: 'read_page',
     });
-    await transcriptStore.upsertTranscriptEntry('rs-1', assistantEntry(1, []));
-    await transcriptStore.upsertTranscriptEntry('rs-1', assistantEntry(0, [
-      { toolUseId: 'tu-1', tool: 'search_books', input: {} },
-    ]));
-    const transcript = await transcriptStore.loadTranscript('rs-1');
-    expect(transcript.map(e => [e.turnIndex, e.ordinal])).toEqual([[0, 0], [0, 1], [1, 0]]);
-  });
 
-  it('坏行（JSON 解不开）→ 抛 TranscriptCorruptionError，日志带 session/turn/ordinal 定位', async () => {
-    await seedSession();
-    await transcriptStore.upsertTranscriptEntry('rs-1', assistantEntry(0, [
-      { toolUseId: 'tu-1', tool: 'search_books', input: {} },
-    ]));
-    const db = holder.db as { execute: (sql: string, params?: unknown[]) => Promise<unknown> };
-    await db.execute("UPDATE agent_research_transcript SET payload = '{坏JSON' WHERE ordinal = 0", []);
-
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      await expect(transcriptStore.loadTranscript('rs-1'))
-        .rejects.toBeInstanceOf(transcriptStore.TranscriptCorruptionError);
-      expect(errorSpy).toHaveBeenCalledWith('[agentV2] transcript 行损坏', {
-        researchSessionId: 'rs-1', turnIndex: 0, ordinal: 0,
-      });
-    } finally {
-      errorSpy.mockRestore();
-    }
-  });
-
-  it('坏行（能 parse 但形状不符协议）→ 同样 fail closed，不静默丢行', async () => {
-    await seedSession();
-    await transcriptStore.upsertTranscriptEntry('rs-1', {
-      kind: 'tool_result', turnIndex: 3, ordinal: 2, toolUseId: 'tu-1', content: 'r1',
+    expect(upgraded).toMatchObject({
+      aliasOrdinal: created.aliasOrdinal,
+      actionId: 'act-1',
+      snippet: '整页正文',
+      origin: 'read_page',
     });
-    const db = holder.db as { execute: (sql: string, params?: unknown[]) => Promise<unknown> };
-    // 合法 JSON、kind 也对，但缺 content——旧实现会原样喂进 assembleMessages 拼出畸形消息
-    await db.execute(
-      'UPDATE agent_research_transcript SET payload = ? WHERE ordinal = 2',
-      [JSON.stringify({ kind: 'tool_result', turnIndex: 3, ordinal: 2, toolUseId: 'tu-1' })],
-    );
-
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      await expect(transcriptStore.loadTranscript('rs-1'))
-        .rejects.toBeInstanceOf(transcriptStore.TranscriptCorruptionError);
-      expect(errorSpy).toHaveBeenCalledWith('[agentV2] transcript 行损坏', {
-        researchSessionId: 'rs-1', turnIndex: 3, ordinal: 2,
-      });
-    } finally {
-      errorSpy.mockRestore();
-    }
+    expect(upgraded?.sourceFacts).toEqual({ url: 'https://x/a', title: '标题' });
+    expect(await registryStore.candidatesByAction('rs-1', 'act-1')).toHaveLength(1);
   });
 
-  it('DB 层错误（SELECT 抛错）仍降级返回 []——「读不到」不等于「数据坏了」', async () => {
+  it('upgradeCandidateSnapshot 对不存在 / 他会话的候选返回 null，不误伤', async () => {
     await seedSession();
-    const realDb = holder.db as { select: unknown };
-    holder.db = {
-      ...(realDb as object),
-      select: async () => { throw new Error('database is locked'); },
-    };
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      expect(await transcriptStore.loadTranscript('rs-1')).toEqual([]);
-    } finally {
-      warnSpy.mockRestore();
-      holder.db = realDb;
-    }
+    await seedSession('rs-2', 'task-2');
+    await seedAttempt();
+    await registryStore.registerCandidate(candidate('cand-1', 'act-1'));
+
+    expect(await registryStore.upgradeCandidateSnapshot('rs-1', 'cand-404', {
+      snippet: 'x', sourceFacts: {},
+    })).toBeNull();
+    expect(await registryStore.upgradeCandidateSnapshot('rs-2', 'cand-1', {
+      snippet: 'x', sourceFacts: {},
+    })).toBeNull();
+    expect((await registryStore.candidateByRef('rs-1', 'cand-1'))?.snippet).toBe('snippet');
   });
 
-  it('turnCount 随 transcript 落库正确派生（deriveBudgetState）', async () => {
-    await seedSession();
-    await transcriptStore.upsertTranscriptEntry('rs-1', assistantEntry(0, []));
-    await transcriptStore.upsertTranscriptEntry('rs-1', assistantEntry(2, []));
-    const state = await registryStore.deriveBudgetState('rs-1');
-    expect(state.turnCount).toBe(3);
-  });
 });

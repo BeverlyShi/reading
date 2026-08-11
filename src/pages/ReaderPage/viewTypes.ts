@@ -55,16 +55,10 @@ export interface ReaderViewModel {
   // ── 章节 / 进度 ────────────────────────────────────────────────────────────
   chapterLabel: string;
 
-  // ── 左栏对话面板 ──────────────────────────────────────────────────────────
-  leftPanelOpen: boolean;
-  setLeftPanelOpen: Dispatch<SetStateAction<boolean>>;
-  leftWidth: number;
-  setLeftWidth: (w: number) => void;
-  persistPanelWidths: () => void;
-  resetLeftWidth: () => void;
+  // ── 助手交互（面板本身已是全局浮层，见 agentShellStore）────────────────────
   resizing: boolean;
   setResizing: (v: boolean) => void;
-  inspiredText: string | null;
+  /** 选中文字 →「启发」：把原文送进助手输入框并打开浮层 */
   handleInspire: (text?: string) => void;
   handleCitationJump: (citation: Citation) => Promise<void>;
 

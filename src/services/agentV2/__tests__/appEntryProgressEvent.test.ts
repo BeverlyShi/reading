@@ -24,6 +24,11 @@ describe('progressEventFrom', () => {
     expect(progressEventFrom(event)).toEqual({ kind: 'loop_started', text: '开始研究：《活着》第三章' });
   });
 
+  it('research_scope_decided → scope_decided，文案带模型定下的范围', () => {
+    const event: AgentRuntimeEvent = { ...baseEvent('research_scope_decided'), scopeSummary: '《活着》 + 联网' };
+    expect(progressEventFrom(event)).toEqual({ kind: 'scope_decided', text: '本轮范围：《活着》 + 联网' });
+  });
+
   it('research_turn_started → turn_started，turnIndex 0 展示为「第 1 轮」', () => {
     const event: AgentRuntimeEvent = { ...baseEvent('research_turn_started'), turnIndex: 0 };
     expect(progressEventFrom(event)).toEqual({ kind: 'turn_started', text: '研究第 1 轮' });

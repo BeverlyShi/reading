@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import type { Dispatch, RefObject, SetStateAction } from 'react';
+import type { RefObject } from 'react';
 import type { Book } from '@/types/book';
 import type { Citation } from '@/services/aiChatService';
 import type { ReaderHandle } from '@/types/reader';
@@ -17,9 +17,8 @@ export function useCitationJump(params: {
   addHighlight: (cfiRange: string, id: string) => void;
   removeHighlight: (cfiRange: string) => void;
   nonEpubReaderRef: RefObject<ReaderHandle | null>;
-  setLeftPanelOpen: Dispatch<SetStateAction<boolean>>;
 }) {
-  const { book, ready, displayToCfi, addHighlight, removeHighlight, nonEpubReaderRef, setLeftPanelOpen } = params;
+  const { book, ready, displayToCfi, addHighlight, removeHighlight, nonEpubReaderRef } = params;
 
   // 当前引用高亮的句子 CFI 列表（含 3s 自动淡出计时器）。再次跳转/超时会先清掉上一处。
   const citationHlRef = useRef<{ cfis: string[]; timer: ReturnType<typeof setTimeout> } | null>(null);
@@ -33,7 +32,6 @@ export function useCitationJump(params: {
     const { jumpCfi, highlightCfis } = citation;
     if (!jumpCfi || citationJumpingRef.current) return;
     citationJumpingRef.current = true;
-    setLeftPanelOpen(true); // 保持对话面板可见 ——「返回对话」无需额外操作
     try {
       if (book?.format === 'epub') {
         clearCitationHighlight();
@@ -54,7 +52,7 @@ export function useCitationJump(params: {
     } finally {
       citationJumpingRef.current = false;
     }
-  }, [book?.format, displayToCfi, addHighlight, removeHighlight, clearCitationHighlight, nonEpubReaderRef, setLeftPanelOpen]);
+  }, [book?.format, displayToCfi, addHighlight, removeHighlight, clearCitationHighlight, nonEpubReaderRef]);
 
   // BEV-244：消费工作台/画布发来的「进原书这一处」引用跳转信号。
   // ReaderPage 重挂后再消费 → 切书/召回阅读面板的时序天然对齐（epub 等 rendition ready）；消费即清空，避免重复触发。

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CornerDownRight, Send, X, Sparkles } from 'lucide-react';
+import { BookOpen, CornerDownRight, Send, X, Sparkles } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import type { EnvironmentChip } from './chatUtils';
 
 interface ChatInputProps {
   contextText: string | null;
@@ -19,6 +20,8 @@ interface ChatInputProps {
   correctionHint?: boolean;
   /** 禁用输入（如草图重出 / 落库进行中——单轮护栏） */
   disabled?: boolean;
+  /** 当前环境（主题名 + 在读书名）；只读展示，缺省则整行不渲染 */
+  env?: EnvironmentChip | null;
 }
 
 export function ChatInput({
@@ -32,6 +35,7 @@ export function ChatInput({
   correctionReady = false,
   correctionHint = false,
   disabled = false,
+  env,
 }: ChatInputProps) {
   const [value, setValue] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -130,6 +134,23 @@ export function ChatInput({
           >
             <X size={12} />
           </button>
+        </div>
+      )}
+
+      {/* 环境行：这次提问以什么为背景，发送前一眼可见（只读，不给下拉——范围仍由 Agent 判断）。
+          主题情境下主题与在读的书合成一行「主题 · 在读《书名》」，长书名截断、全名进 title。 */}
+      {env && (env.topic || env.readingBook) && (
+        <div className="mb-2 flex">
+          <span className="inline-flex h-[22px] max-w-full items-center gap-1 rounded-full border border-border/60 px-2 text-[11px] text-muted-foreground">
+            <BookOpen className="h-3 w-3 shrink-0" />
+            {env.topic && (
+              <span className="min-w-0 truncate" title={env.topic}>{env.topic}</span>
+            )}
+            {env.topic && env.readingBook && <span aria-hidden className="shrink-0">·</span>}
+            {env.readingBook && (
+              <span className="min-w-0 truncate" title={env.readingBook}>在读《{env.readingBook}》</span>
+            )}
+          </span>
         </div>
       )}
 

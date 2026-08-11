@@ -1,8 +1,11 @@
 /**
  * citationPromotion.test.ts — research/citationPromotion.ts（BEV-373）
  *
- * mock 手法同 readPage.test.ts：agentDb() 换 node:sqlite 后端跑真实迁移，registry/evidence
- * 依赖走真实 registryStore 函数，验证「解析 → 校验 → 幂等晋升」链路本身。
+ * mock 手法：agentDb() 换 node:sqlite 后端跑真实迁移，registry/evidence 依赖走真实
+ * registryStore 函数，验证「解析 → 校验 → 幂等晋升」链路本身。
+ *
+ * 硬切阶段 4：末尾「摘要 → read_page → passage → 引用晋升」的集成用例随 readPage 工具
+ * （旧 toolExecutor 专属）一并删除；soft 模式的软校验语义见 agentAnswerActor.test.ts。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
@@ -24,7 +27,6 @@ vi.mock('../persistence/agentDb', async (orig) => {
 
 import { registryStore, conversationStore } from '../persistence';
 import { validateAndPromoteCitations, type CitationPromotionRegistryDeps } from '../research/citationPromotion';
-import { executeReadPage, type ReadPageDeps } from '../research/tools/readPage';
 import { AGENT_V2_SCHEMA_VERSION, type ResearchSessionV2, type SearchCandidateRecord } from '../protocol';
 
 function makeDb() {
@@ -527,75 +529,5 @@ describe('validateAndPromoteCitations · dryRun（BEV-377 P1-3）', () => {
     );
 
     expect(insertEvidenceV2).not.toHaveBeenCalled();
-  });
-});
-
-describe('集成：摘要 → read_page → passage → 引用晋升', () => {
-  it('citable=false 摘要经 read_page 产出 citable=true passage，引用后成功晋升', async () => {
-    const session = await seedSession('cp-9', {});
-    session.contract.resolvedQuestion = '光合作用的过程是什么？';
-    await registryStore.insertAttempt({
-      actionId: 'search-1',
-      researchSessionId: session.researchSessionId,
-      turnIndex: 0,
-      tool: 'search_web',
-      query: '光合作用',
-      queryFingerprint: 'fp-search-1',
-      targetRefs: [],
-      status: 'completed',
-    });
-    const summaryCandidate = await registryStore.registerCandidate({
-      candidateRef: 'cand-summary',
-      actionId: 'search-1',
-      researchSessionId: session.researchSessionId,
-      sourceType: 'web',
-      citable: false,
-      resultId: 'res:web:https://example.com/photosynthesis',
-      snippet: '摘要正文',
-      sourceFacts: { url: 'https://example.com/photosynthesis', title: '光合作用简介' },
-    });
-    const summaryAlias = `src_${summaryCandidate.aliasOrdinal}`;
-
-    const readPageDeps: ReadPageDeps = {
-      registry: {
-        candidateByAlias: registryStore.candidateByAlias,
-        attemptById: registryStore.attemptById,
-        insertAttempt: registryStore.insertAttempt,
-        settleAttempt: registryStore.settleAttempt,
-        registerCandidate: registryStore.registerCandidate,
-        candidatesByAction: registryStore.candidatesByAction,
-        completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
-        deriveBudgetState: registryStore.deriveBudgetState,
-      },
-      readWebpage: async () => ({
-        content: [
-          '光合作用是植物利用光能将二氧化碳和水转化为有机物并释放氧气的过程，'
-            + '这一过程主要发生在叶绿体中，光合作用效率受光照强度和温度影响很大。',
-          '这道菜的做法并不复杂，先将食材切块焯水，再下锅翻炒调味即可，关键是掌握好火候。',
-        ].join('\n\n'),
-        truncated: false,
-      }),
-    };
-    const readResult = await executeReadPage(
-      { session, turnIndex: 1, call: { toolUseId: 'tu-1', input: { alias: summaryAlias }, ordinal: 1 } },
-      readPageDeps,
-    );
-    expect(readResult.status).toBe('ok');
-    expect(readResult.candidates[0].citable).toBe(true);
-    const passageAlias = readResult.candidates[0].alias;
-
-    const outcome = await validateAndPromoteCitations(
-      {
-        sessionId: session.researchSessionId,
-        conversationId: CONVERSATION_ID,
-        contract: session.contract,
-        answerDraft: `光合作用发生在叶绿体中。[[cite:${passageAlias}]]`,
-        citationQuotes: [{ alias: passageAlias, quote: readResult.candidates[0].snippet }],
-      },
-      makeDeps(),
-    );
-    expect(outcome.ok).toBe(true);
-    expect(outcome.citations).toHaveLength(1);
-    expect(outcome.citations[0].alias).toBe(passageAlias);
   });
 });

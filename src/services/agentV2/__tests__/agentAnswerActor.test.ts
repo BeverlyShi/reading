@@ -1,0 +1,300 @@
+/**
+ * agentAnswerActor.test.ts — agent 循环接线层（硬切阶段 4）
+ *
+ * 只测接线正确性，不测驱动器本身（agent/__tests__/agentDriver.test.ts 覆盖循环语义）：
+ * answer 路径产出合法 FinalAnswer 且 evidence 顺序 = 正文角标序、error 路径不落 completed
+ * operation 且抛可路由到 blocking 的错误、护栏收口时 coverage=partial 且正文附上限说明。
+ *
+ * mock 手法同 citationPromotion.test.ts：agentDb() 换 node:sqlite 后端跑真实迁移，
+ * 登记簿/晋升链走真实实现——引用晋升是这层最容易出错的一环，打桩就等于没测。
+ */
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { migrate } from '../../db';
+
+const holder = vi.hoisted(() => ({ db: null as unknown }));
+
+vi.mock('../persistence/agentDb', async (orig) => {
+  const actual = await orig<typeof import('../persistence/agentDb')>();
+  return {
+    ...actual,
+    agentDb: async () => holder.db,
+    requireAgentDb: async (operation: string) => {
+      if (!holder.db) throw new actual.AgentPersistenceUnavailableError(operation);
+      return holder.db;
+    },
+  };
+});
+
+import { conversationStore, registryStore } from '../persistence';
+import { createAgentAnswerActor, isAgentRunBlocked } from '../agentAnswerActor';
+import { operationId } from '../operation';
+import { AGENT_V2_SCHEMA_VERSION, type FrozenTask, type SearchCandidateRecord } from '../protocol';
+import type { AgentDriverInput, AgentWorkflowServices } from '../services';
+import type { AgentRunResult } from '../agent/agentDriver';
+import type { AgentEvidence } from '../agent/types';
+import { InMemoryAgentRepository, frozenTask } from '../testing';
+
+function makeDb() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  return {
+    async execute(sql: string, params?: unknown[]) {
+      if (params && params.length) {
+        const r = sqlite.prepare(sql).run(...(params as never[]));
+        return { rowsAffected: Number(r.changes), lastInsertId: Number(r.lastInsertRowid) };
+      }
+      sqlite.exec(sql);
+      return { rowsAffected: 0, lastInsertId: 0 };
+    },
+    async select<T>(sql: string, params: unknown[] = []): Promise<T> {
+      return sqlite.prepare(sql).all(...(params as never[])) as T;
+    },
+  };
+}
+
+const TASK_ID = 'task-agent-actor';
+const SESSION_ID = `research:${TASK_ID}`;
+const CONVERSATION_ID = 'conversation-1';
+
+beforeEach(async () => {
+  const db = makeDb();
+  await migrate(db as unknown as Parameters<typeof migrate>[0]);
+  holder.db = db;
+  await conversationStore.createConversation({ id: CONVERSATION_ID, scopeKind: 'book', scopeId: 'book-1' });
+});
+
+/** 直接往登记簿里放两条候选，模拟驱动器跑完后 toolRuntime 已登记的证据 */
+async function seedCandidates(): Promise<AgentEvidence[]> {
+  await registryStore.createResearchSessionV2({
+    researchSessionId: SESSION_ID,
+    taskId: TASK_ID,
+    conversationId: CONVERSATION_ID,
+    contract: {
+      schemaVersion: AGENT_V2_SCHEMA_VERSION,
+      resolvedQuestion: 'test question',
+      resolvedScope: { status: 'none' },
+      sourceConstraint: { mode: 'none' },
+      answerRequirements: [],
+    },
+    budgetLimits: { searchCalls: 12, pageReads: 6 },
+  });
+  await registryStore.insertAttempt({
+    actionId: 'act-1',
+    researchSessionId: SESSION_ID,
+    turnIndex: 0,
+    tool: 'search_books',
+    query: 'q',
+    queryFingerprint: 'fp-1',
+    targetRefs: [],
+    status: 'completed',
+  });
+  const records: SearchCandidateRecord[] = [];
+  for (const [index, snippet] of ['第一段材料的正文内容。', '第二段材料的正文内容。'].entries()) {
+    records.push(await registryStore.registerCandidate({
+      candidateRef: `cand_${index + 1}`,
+      actionId: 'act-1',
+      researchSessionId: SESSION_ID,
+      sourceType: 'book',
+      citable: true,
+      resultId: `res-${index + 1}`,
+      snippet,
+      sourceFacts: { bookRef: 'book:b1', bookTitle: '书名', cfiStart: 'cfi-1' },
+    }));
+  }
+  return records.map(record => ({
+    alias: `src_${record.aliasOrdinal}`,
+    candidateRef: record.candidateRef,
+    sourceType: record.sourceType,
+    snippet: record.snippet,
+    sourceFacts: record.sourceFacts,
+  }));
+}
+
+function driverResult(overrides: Partial<AgentRunResult> = {}): AgentRunResult {
+  return {
+    kind: 'answer',
+    answerText: '',
+    evidence: [],
+    exitCheck: { citedAliases: [], zeroCitation: true, invalidIds: [], mismatchedAliases: [] },
+    rounds: 1,
+    usageTotal: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+    guardEvents: [],
+    messages: [],
+    ...overrides,
+  };
+}
+
+async function servicesWith(
+  run: (input: AgentDriverInput) => Promise<AgentRunResult>,
+): Promise<{ services: AgentWorkflowServices; repo: InMemoryAgentRepository; events: string[] }> {
+  const repo = new InMemoryAgentRepository();
+  await repo.saveTask(frozenTask(TASK_ID));
+  const probeId = operationId(TASK_ID, 'probe', 0);
+  await repo.claimOperation({
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+    operationId: probeId,
+    idempotencyKey: probeId,
+    taskId: TASK_ID,
+    runId: `run-${TASK_ID}`,
+    phase: 'probe',
+    status: 'running',
+    attempt: 0,
+    updatedAt: 'now',
+  }, false);
+  await repo.completeOperation(probeId, {
+    schemaVersion: AGENT_V2_SCHEMA_VERSION,
+    kind: 'investigate',
+    resolvedQuestion: 'test question',
+    resolvedScope: { status: 'none' },
+    sourceConstraint: { mode: 'none' },
+  }, 'now');
+  const events: string[] = [];
+  return {
+    repo,
+    events,
+    services: {
+      probe: { probe: () => { throw new Error('unexpected'); } },
+      answer: { answerDirect: () => { throw new Error('unexpected'); } },
+      repository: repo,
+      eventSink: { emit: event => { events.push(event.type); } },
+      now: () => 'now',
+      agentDriver: { run },
+    },
+  };
+}
+
+describe('agentAnswerActor · answer 路径', () => {
+  it('晋升正文引用并按角标序返回 evidence', async () => {
+    const evidence = await seedCandidates();
+    const { services, repo } = await servicesWith(async () => driverResult({
+      // 故意先引 src_2 再引 src_1：evidence 必须按正文首次出现顺序，不是登记顺序
+      answerText: `后一段说了这件事 [[cite:${evidence[1].alias}]]。前一段补充了背景 [[cite:${evidence[0].alias}]]。`,
+      evidence,
+    }));
+
+    const final = await createAgentAnswerActor(services)
+      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal);
+
+    expect(final.coverage).toBe('complete');
+    expect(final.body).toContain('[C1]');
+    expect(final.body).toContain('[C2]');
+    expect(final.body).not.toContain('[[cite:');
+    expect(final.evidence?.map(item => (item as { quote: string }).quote)).toEqual([
+      evidence[1].snippet,
+      evidence[0].snippet,
+    ]);
+    // 幂等 operation 落的就是渲染后的终稿
+    expect((await repo.loadOperation(operationId(TASK_ID, 'agent', 0)))?.result).toEqual(final);
+    expect(await registryStore.loadResearchSessionV2(SESSION_ID))
+      .toMatchObject({ status: 'completed' });
+  });
+
+  it('引用了不存在的别名时不拒绝交付：合法的照常晋升，非法的丢弃', async () => {
+    const evidence = await seedCandidates();
+    const { services } = await servicesWith(async () => driverResult({
+      answerText: `真的有出处 [[cite:${evidence[0].alias}]]。编的出处 [[cite:src_99]]。`,
+      evidence,
+    }));
+
+    const final = await createAgentAnswerActor(services)
+      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal);
+
+    expect(final.evidence).toHaveLength(1);
+    expect(final.body).toContain('[C1]');
+    expect(final.body).toContain('编的出处 。');
+  });
+
+  it('护栏收口 → coverage=partial 且正文末尾附一行上限说明', async () => {
+    const evidence = await seedCandidates();
+    const { services, events } = await servicesWith(async () => driverResult({
+      answerText: '基于现有材料的回答。',
+      evidence,
+      guardEvents: [{ kind: 'budget_exhausted', detail: '检索次数已用尽（12/12）。' }],
+    }));
+
+    const final = await createAgentAnswerActor(services)
+      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal);
+
+    expect(final.coverage).toBe('partial');
+    expect(final.body).toContain('本次检索达到上限');
+    expect(events).toContain('research_loop_started');
+    expect(await registryStore.loadResearchSessionV2(SESSION_ID))
+      .toMatchObject({ status: 'partial' });
+  });
+});
+
+describe('agentAnswerActor · error 路径', () => {
+  it('驱动器报检索中断 → 抛 blocked 错误，不落 completed operation', async () => {
+    await seedCandidates();
+    const { services, repo } = await servicesWith(async () => driverResult({
+      kind: 'error',
+      message: '检索中断：模型调用失败（timeout）。',
+    }));
+
+    const error = await createAgentAnswerActor(services)
+      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal)
+      .catch((e: unknown) => e);
+
+    expect(isAgentRunBlocked(error)).toBe(true);
+    expect(isAgentRunBlocked(error) && error.blocked).toMatchObject({
+      reasonCode: 'research_failed',
+      retryable: true,
+    });
+    expect(isAgentRunBlocked(error) && error.message).toContain('检索中断');
+    expect((await repo.loadOperation(operationId(TASK_ID, 'agent', 0)))?.status).toBe('running');
+    expect(await registryStore.loadResearchSessionV2(SESSION_ID))
+      .toMatchObject({ status: 'blocked' });
+  });
+});
+
+describe('agentAnswerActor · 冻结任务包', () => {
+  it('把最近一轮问答对带进任务包，且不把本轮用户消息当成上一轮', async () => {
+    await seedCandidates();
+    const task = frozenTask(TASK_ID);
+    await conversationStore.saveMessage(CONVERSATION_ID, 'user', '上一轮的问题', 'm1', '2026-01-01T00:00:00.000Z');
+    await conversationStore.saveMessage(CONVERSATION_ID, 'assistant', '上一轮的答案', 'm2', '2026-01-01T00:00:01.000Z');
+    await conversationStore.saveMessage(
+      CONVERSATION_ID, 'user', task.request.userMessage, 'm3', '2026-01-01T00:00:02.000Z',
+    );
+
+    let seen: AgentDriverInput | null = null;
+    const { services } = await servicesWith(async input => {
+      seen = input;
+      return driverResult({ answerText: '答案。' });
+    });
+    await createAgentAnswerActor(services)
+      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal);
+
+    expect(seen!.packet.lastQaPair).toEqual({ question: '上一轮的问题', answer: '上一轮的答案' });
+    expect(seen!.packet.resolvedQuestion).toBe('test question');
+    expect(seen!.packet.policy.webAllowed).toBe(true);
+  });
+
+  it('B2：近期轮次进召回记忆槽（Probe 旁路后的唯一注入口），本轮用户消息按 id 剔除', async () => {
+    await seedCandidates();
+    const base = frozenTask(TASK_ID);
+    const task: FrozenTask = { ...base, request: { ...base.request, userMessageId: 'm3' } };
+    await conversationStore.saveMessage(CONVERSATION_ID, 'user', '第一点是什么？', 'm1', '2026-01-01T00:00:00.000Z');
+    await conversationStore.saveMessage(CONVERSATION_ID, 'assistant', '第一点是……', 'm2', '2026-01-01T00:00:01.000Z');
+    await conversationStore.saveMessage(
+      CONVERSATION_ID, 'user', task.request.userMessage, 'm3', '2026-01-01T00:00:02.000Z',
+    );
+
+    let seen: AgentDriverInput | null = null;
+    const { services, repo } = await servicesWith(async input => {
+      seen = input;
+      return driverResult({ answerText: '答案。' });
+    });
+    await repo.saveTask(task); // 覆盖夹具任务，带上 userMessageId
+    await createAgentAnswerActor(services)
+      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal);
+
+    expect(seen!.packet.recalledMemories.recentTurns).toEqual([
+      { role: 'user', content: '第一点是什么？' },
+      { role: 'assistant', content: '第一点是……' },
+    ]);
+    // 没有可用摘要（本会话没写过）时不注入摘要段，不编空壳
+    expect(seen!.packet.recalledMemories.summaryText).toBeUndefined();
+  });
+});

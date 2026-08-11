@@ -1,51 +1,77 @@
-import { Fragment } from 'react';
-import { Sparkles, ChevronDown, Trash2, AlertTriangle, TriangleAlert, Wand2, Loader2 } from 'lucide-react';
+import { Fragment, useEffect } from 'react';
+import { Sparkles, ChevronDown, Trash2, AlertTriangle, TriangleAlert, Wand2, Loader2, Square, X, BookOpen, Pin, PinOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import type { Citation, ResearchScope } from '@/services/aiChatService';
-import type { CanvasScope } from '@/services/canvasService';
-import type { Book } from '@/types/book';
 import { conversationKeyFor } from '@/services/conversationKey';
 import { ChatInput } from './ChatInput';
 import { MessageBubble } from './components/MessageBubble';
-import { GeneratingIndicator } from './components/AuroraPill';
 import { ChatEmptyState } from './components/ChatEmptyState';
 import { DecisionCard } from './components/DecisionCard';
-import { chatPlaceholder } from './chatUtils';
+import { chatPlaceholder, environmentChip, envDividerBefore, panelSubtitle } from './chatUtils';
 import { useChatPanel } from './useChatPanel';
 import { useSummaryHealth } from './hooks/useSummaryHealth';
 import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
+import { useAgentShellStore } from '@/stores/agentShellStore';
 
-interface ChatPanelProps {
-  initialContext: string | null;
-  /** 对话锚点书。空主题工作台下缺席（此时 researchScope 必须在，会话锚项目） */
-  book?: Book;
-  currentChapter: string;
-  /**
-   * 画布范围（BEV-190）：画布主壳/嵌入阅读面板传 project 镜头——载入与提炼落库都锚项目，
-   * 不再把全局画布劫持回 book 镜头。缺省 = book 镜头（现有 ReaderPage 行为不变）。
-   */
-  canvasScope?: CanvasScope;
-  /** 研究范围（多书主题情境）：喂给对话 Agent 做情境感知；缺省 = 单书旧行为 */
-  researchScope?: ResearchScope;
-  /** BEV-155：点击回答里的原文引用角标 / 来源列表项 → 跳转并高亮对应原文片段 */
-  onJumpToCitation?: (citation: Citation) => void;
-  /** 空主题空状态里的「去导入内容」入口；缺省则不渲染该按钮 */
-  onImport?: () => void;
+/** 环境界碑（B 块）：视觉沿用「上次已提炼到画布」那条分隔线，只换图标与文案 */
+function EnvDivider({ label }: { label: string }) {
+  return (
+    <div className="flex items-center gap-2 select-none">
+      <span className="h-px flex-1 bg-border/60" />
+      <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground/60">
+        <BookOpen className="h-3 w-3 text-[var(--canvas-accent)]/50" />
+        {label}
+      </span>
+      <span className="h-px flex-1 bg-border/60" />
+    </div>
+  );
 }
 
-export function ChatPanel({ initialContext, book, currentChapter, canvasScope, researchScope, onJumpToCitation, onImport }: ChatPanelProps) {
+interface ChatPanelProps {
+  /** 标题栏兼作浮层拖动把手（由 GlobalAgentDock 传入；窄屏不给） */
+  onHeaderMouseDown?: (e: React.MouseEvent) => void;
+}
+
+/**
+ * ChatPanel — 助手面板内容（全局浮层的内芯，常驻挂载）。
+ *
+ * 环境不再由调用方穿透 props，一律从 agentShellStore 取：面板只有一处挂载点
+ * （GlobalAgentDock），当前在哪本书/哪个主题由页面自己 publishEnv 发布。
+ */
+export function ChatPanel({ onHeaderMouseDown }: ChatPanelProps = {}) {
+  // 当前环境：书架页三者皆空（无锚点书、无研究范围、无画布镜头）
+  const env = useAgentShellStore(s => s.env);
+  const book = env?.book;
+  const currentChapter = env?.currentChapter ?? '';
+  const canvasScope = env?.canvasScope;
+  const researchScope = env?.researchScope;
+  const onImport = env?.onImport;
+  // 引用跳转由当前页面注册（阅读页跳原文 / 工作台召回阅读面板）；无人注册则引用不可跳
+  const onJumpToCitation = useAgentShellStore(s => s.citationJump) ?? undefined;
+  const closePanel = useAgentShellStore(s => s.closePanel);
+  const pinned = useAgentShellStore(s => s.pinned);
+  const togglePin = useAgentShellStore(s => s.togglePin);
+
+  // 「启发」划线送来的上下文：取值喂给本轮输入框后立刻消费掉——同一段划线再来一次时
+  // 值经历 text → null → text，useChatStream 的同步 effect 才会重新触发。
+  const pendingContext = useAgentShellStore(s => s.pendingContext);
+  const consumePendingContext = useAgentShellStore(s => s.consumePendingContext);
+  useEffect(() => {
+    if (pendingContext !== null) consumePendingContext();
+  }, [pendingContext, consumePendingContext]);
+
   const {
-    messages, hasMessages, awaitingFirstToken, summaryBoundaryId, resumedIds, isLoading, isSearching, progressLines,
+    messages, hasMessages, phase, researchToolCount, summaryBoundaryId, resumedIds, envNotice, isLoading, researchTimelines,
     anchorByMessageRef, followAnchor, setFollowAnchor,
     contextText, handleRemoveContext, handleSend, stopGenerating, regenerateLast,
     scrollRef, showJumpToBottom, showTopFade, handleScroll, jumpToBottom,
+    hasEarlier, loadingEarlier, loadEarlier,
     landingMessageId, extractUndo, extractedIds, extractNotice,
     requestExtract, handleUndoExtract,
     summarizing, handleSummarize, suggestSummary, setSuggestSummary,
     pendingReextract, setPendingReextract, handleConfirmReextract,
     showClearConfirm, setShowClearConfirm, handleClearConversation,
-  } = useChatPanel({ initialContext, book, currentChapter, canvasScope, researchScope });
+  } = useChatPanel({ initialContext: pendingContext, book, currentChapter, canvasScope, researchScope });
 
   // P1-4：滚动摘要降级信号。与 useChatStream/useChatPanel 内部的 convKey 同款口径
   // （conversationKeyFor 只看 bookId/scope，不看 title 等其余字段）——不为此新增 props 穿透。
@@ -69,10 +95,28 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
     <div className="flex flex-col flex-1 min-h-0">
       {/* 标题栏（BEV-226：与左栏阅读头等高同级——h-11 + sparkle 身份 + 同口径图标按钮）。
           重设计：命名与顶栏开关统一为「研究助手」；底部发丝线立面板容器感；px-4 与消息/输入区同一纵向网格 */}
-      <div className="h-11 flex items-center justify-between px-4 shrink-0 gap-2 select-none border-b border-border/40">
+      <div
+        onMouseDown={e => {
+          // 右侧按钮区不当把手：点魔棒/删除/固定/关闭不该顺手挪走面板
+          if ((e.target as HTMLElement).closest?.('button')) return;
+          onHeaderMouseDown?.(e);
+        }}
+        className={cn(
+          'h-11 flex items-center justify-between px-4 shrink-0 gap-2 select-none border-b border-border/40',
+          onHeaderMouseDown && 'cursor-grab',
+        )}
+      >
         <div className="flex items-center gap-1.5 min-w-0">
           <Sparkles className="h-[15px] w-[15px] shrink-0 text-[var(--canvas-accent)]" />
           <span className="text-sm font-semibold text-foreground/80 truncate">研究助手</span>
+          {/* 状态机副标题：闲置「连续对话/随时开始」→ 研究中（带脉冲点 + 检索次数）→ 研究完成 */}
+          <span className="inline-flex items-center gap-1 shrink-0 text-[11px] text-muted-foreground/70">
+            <span aria-hidden>·</span>
+            {phase === 'running' && (
+              <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[var(--canvas-accent)] animate-pulse" />
+            )}
+            {panelSubtitle(phase, hasMessages, researchToolCount)}
+          </span>
           {summaryHealth.degraded && (
             <span
               title={`长对话摘要连续 ${summaryHealth.consecutiveFailures} 次生成失败，早期对话内容暂不注入。最后错误：${summaryHealth.lastError ?? '详见控制台/trace'}`}
@@ -83,45 +127,93 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
             </span>
           )}
         </div>
-        {hasMessages && (
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={handleSummarize}
-              disabled={summarizing}
-              title="总结讨论为结论卡（自上次总结以来）"
-              className="inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md text-muted-foreground/70
-                         hover:text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent)]/10 transition-colors disabled:opacity-50"
-            >
-              {summarizing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowClearConfirm(true)}
-              title="删除本次对话"
-              className="inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md text-muted-foreground/70
-                         hover:text-destructive hover:bg-destructive/10 transition-colors"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
-          </div>
-        )}
+        <div className="flex items-center gap-1 shrink-0">
+          {hasMessages && (
+            <>
+              {/* 提炼类动作只在有画布镜头时给：书架页没有落卡的去处 */}
+              {canvasScope && (
+                <button
+                  type="button"
+                  onClick={handleSummarize}
+                  disabled={summarizing}
+                  title="总结讨论为结论卡（自上次总结以来）"
+                  className="inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md text-muted-foreground/70
+                             hover:text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent)]/10 transition-colors disabled:opacity-50"
+                >
+                  {summarizing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowClearConfirm(true)}
+                title="删除全部对话记录"
+                className="inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md text-muted-foreground/70
+                           hover:text-destructive hover:bg-destructive/10 transition-colors"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </>
+          )}
+          {/* 固定：钉住后点面板外部不再关闭（Esc 与 ✕ 不受影响）。恒常可见——空对话时也要能先钉住再问 */}
+          <button
+            type="button"
+            onClick={togglePin}
+            title={pinned ? '取消固定' : '固定面板（点击外部不关闭）'}
+            aria-pressed={pinned}
+            className={cn(
+              'inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md transition-colors',
+              pinned
+                ? 'text-[var(--canvas-accent)] bg-[var(--canvas-accent)]/10'
+                : 'text-muted-foreground/70 hover:text-foreground hover:bg-foreground/[0.06]',
+            )}
+          >
+            {pinned ? <Pin className="h-4 w-4" /> : <PinOff className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={closePanel}
+            title="关闭（对话保留）"
+            className="inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md text-muted-foreground/70
+                       hover:text-foreground hover:bg-foreground/[0.06] transition-colors"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       </div>
       <div className="relative flex-1 min-h-0 flex flex-col">
       <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto min-h-0 px-4 py-3">
         {!hasMessages && !isLoading ? (
-          <ChatEmptyState scope={researchScope} onAsk={handleSend} onImport={onImport} />
+          <ChatEmptyState scope={researchScope} kind={env?.kind} hasBook={!!book} onImport={onImport} />
         ) : (
           <div className="flex flex-col gap-3">
-            {messages.map(msg => (
+            {/* 全局时间线（B 块）：首屏只取最近一窗，更早的按需往前翻 */}
+            {hasEarlier && (
+              <button
+                type="button"
+                onClick={() => void loadEarlier()}
+                disabled={loadingEarlier}
+                className="self-center inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px]
+                           text-muted-foreground/70 transition-colors hover:text-foreground disabled:opacity-50"
+              >
+                {loadingEarlier && <Loader2 className="h-3 w-3 animate-spin" />}
+                加载更早
+              </button>
+            )}
+            {messages.map((msg, index) => {
+              // 环境分隔线：同一条时间线上换了书/主题时，在那条提问之前立一条界碑
+              const switchedTo = envDividerBefore(messages, index);
+              return (
               <Fragment key={msg.id}>
+                {switchedTo && <EnvDivider label={`切换到 ${switchedTo}`} />}
                 {/* 断点恢复续跑标记（P1-5）：只在「突然出现」那一刻有解释价值，仅本会话期存在 */}
                 {resumedIds.has(msg.id) && (
                   <span className="text-[11px] text-muted-foreground/60 select-none">
                     上次中断，已自动续跑完成
                   </span>
                 )}
-                {!(msg.role === 'assistant' && !msg.content) && (
+                {/* 只藏「历史留下的空回答」这类脏数据；在飞的那一条照常渲染——
+                    它是研究过程卡的宿主，藏掉就会出现「点了发送什么都没有」的空窗 */}
+                {(msg.role === 'user' || msg.content !== '' || (isLoading && msg.id === lastAssistantId)) && (
                   <MessageBubble
                     message={msg}
                     anchor={anchorByMessageRef.current.get(msg.id)}
@@ -133,9 +225,11 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
                     onUndo={handleUndoExtract}
                     notice={extractNotice?.messageId === msg.id ? extractNotice.text : null}
                     onJumpToCitation={onJumpToCitation}
+                    canExtract={!!canvasScope}
                     isLast={msg.id === lastAssistantId}
                     streaming={isLoading && msg.id === lastAssistantId}
                     onRegenerate={regenerateLast}
+                    researchEvents={researchTimelines[msg.id]}
                   />
                 )}
                 {/* 总结边界：分隔线渲在最后一条已提炼来源的 AI 消息之后——
@@ -151,22 +245,22 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
                   </div>
                 )}
               </Fragment>
-            ))}
-            {/* 生成指示器：isLoading 全程可见（查阅→思考→作答递进）+ 可中断 */}
+              );
+            })}
+            {/* 切了主题还没提问：先预告一条同款界碑，发出下一条消息后由落库的 env 接管 */}
+            {envNotice && !isLoading && <EnvDivider label={`当前浏览已切换到 ${envNotice}`} />}
+            {/* 停止：状态文案已经由研究卡与副标题承担，这里只留一个安静的中断入口 */}
             {isLoading && (
-              <GeneratingIndicator
-                label={isSearching ? '查阅书籍中' : awaitingFirstToken ? '思考中' : '正在作答'}
-                onStop={stopGenerating}
-              />
-            )}
-            {/* BEV-P0-1：研究进展时间线——只显示最近 4 行，新行追加时旧行自然滚出；
-                回答上屏（isLoading 结束）后整体消失，不残留 */}
-            {isLoading && progressLines.length > 0 && (
-              <div className="self-start flex flex-col gap-0.5 pl-1 text-[11px] leading-relaxed text-muted-foreground/50">
-                {progressLines.slice(-4).map((line, i) => (
-                  <span key={i}>{line}</span>
-                ))}
-              </div>
+              <button
+                type="button"
+                onClick={stopGenerating}
+                title="停止生成（已输出的部分会保留）"
+                className="self-start inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px]
+                           text-muted-foreground transition-colors hover:text-danger"
+              >
+                <Square className="h-2.5 w-2.5 fill-current" />
+                停止
+              </button>
             )}
           </div>
         )}
@@ -199,7 +293,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
         )}
       </div>
 
-      {suggestSummary && (
+      {suggestSummary && canvasScope && (
         <div className="chat-suggest-in mx-4 mb-2 flex items-center gap-2 rounded-lg border border-[var(--canvas-accent)]/30 bg-[var(--canvas-accent)]/[0.06] px-3 py-2">
           <Wand2 className="h-4 w-4 shrink-0 text-[var(--canvas-accent)]" />
           <span className="flex-1 text-[13px] text-foreground/80">看起来你切换了话题——把刚才的讨论提炼到画布？</span>
@@ -224,6 +318,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
         placeholder={decision.pending ? '补充说明，或点击上方选项' : chatPlaceholder(researchScope)}
         anchor={followAnchor}
         onRemoveAnchor={() => setFollowAnchor(null)}
+        env={environmentChip(researchScope, book)}
       />
 
       {/* BEV-141：删除本次对话二次确认（方案 B 居中版） */}
@@ -235,11 +330,11 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-danger/10">
                 <Trash2 className="h-4 w-4 text-danger" />
               </span>
-              <DialogTitle className="text-base font-semibold tracking-[-0.005em]">删除本次对话？</DialogTitle>
+              <DialogTitle className="text-base font-semibold tracking-[-0.005em]">删除全部对话记录？</DialogTitle>
             </div>
-            {/* 正文（居中） */}
+            {/* 正文（居中）：B 块合成一条全局时间线后，删的是跨全部主题的整条历史 */}
             <DialogDescription className="text-[13px] leading-relaxed text-foreground/70">
-              将永久删除本次对话记录，以及 Agent 为本次对话记住的内容。此操作不可恢复，已提炼到画布的内容不受影响。
+              删除全部对话记录（跨全部主题，不可恢复），以及 Agent 记住的内容。已提炼到画布的内容不受影响。
             </DialogDescription>
             {/* 按钮（居中） */}
             <div className="mt-4 flex justify-center gap-2.5">

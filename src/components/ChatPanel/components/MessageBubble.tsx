@@ -2,21 +2,24 @@ import { useEffect, useMemo, useState } from 'react';
 import { Sparkles, RotateCcw, Undo2, Copy, Check, RefreshCw } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
+import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough/parseOnly';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import { cn } from '@/lib/utils';
-import type { AIChatMessage, Citation } from '@/services/aiChatService';
+import type { AgentProgressEvent, AIChatMessage, Citation } from '@/services/aiChatService';
 import { isMessageExtracted } from '@/services/canvasService';
-import { injectCitationMarkers, CITATION_SANITIZE_SCHEMA } from '../chatUtils';
+import { injectCitationMarkers, formatMessageTime, CITATION_SANITIZE_SCHEMA } from '../chatUtils';
 import type { Anchor } from '../types';
 import { CitationList } from './CitationList';
+import { ResearchStageCard } from './ResearchStageCard';
 import { WebCitationPopover } from './WebCitationPopover';
 
 /* ── Message bubble ── */
 
 export function MessageBubble({
   message, anchor, onExtract, landing, busy, justExtracted, canUndo, onUndo, notice, onJumpToCitation,
-  isLast = false, streaming = false, onRegenerate,
+  canExtract = true, isLast = false, streaming = false, onRegenerate, researchEvents,
 }: {
   message: AIChatMessage;
   /** 该回答绑定的追问锚点（来自画布节点「深入追问」）；带锚点 → 提炼时自动连锚点边 */
@@ -36,12 +39,16 @@ export function MessageBubble({
   notice: string | null;
   /** BEV-155：点击引用角标 / 来源项 → 跳转原文片段 */
   onJumpToCitation?: (citation: Citation) => void;
+  /** 是否可提炼到画布：无画布镜头（书架页）时整组提炼动作不出 */
+  canExtract?: boolean;
   /** 该条是最后一条 AI 回答（只有它能「重新回答」） */
   isLast?: boolean;
   /** 该条正在流式生成中（动作条随之隐藏，交给底部生成指示器） */
   streaming?: boolean;
   /** 重新回答（就地重出最后一条 AI 回答） */
   onRegenerate?: () => void;
+  /** 本轮研究进展事件（transient，仅本会话期存在）；有则在回答上方给一个可展开的「过程」视图 */
+  researchEvents?: AgentProgressEvent[];
 }) {
   const isUser = message.role === 'user';
   const truncate = (t: string, max = 50) => t.length > max ? t.slice(0, max) + '...' : t;
@@ -77,11 +84,11 @@ export function MessageBubble({
   // 历史提炼状态：该消息此前是否已入库（挂载时查一次）
   const [historyExtracted, setHistoryExtracted] = useState(false);
   useEffect(() => {
-    if (isUser) return;
+    if (isUser || !canExtract) return;
     let alive = true;
     isMessageExtracted(message.id).then(done => { if (alive) setHistoryExtracted(done); });
     return () => { alive = false; };
-  }, [isUser, message.id]);
+  }, [isUser, canExtract, message.id]);
 
   const extracted = justExtracted || historyExtracted;
   // 流式生成中不出动作条（半截回答上的 提炼/复制 没有意义，状态交给底部生成指示器）
@@ -127,6 +134,24 @@ export function MessageBubble({
           </span>
         </button>
       )}
+      {/* 用户消息 meta：谁在问、当时浏览什么、什么时候问的。env 仅当轮内存，历史消息只剩时间 */}
+      {isUser && (
+        <div className="mb-1 flex items-center gap-1.5 text-[10px] text-muted-foreground/60 select-none">
+          <span>你{message.env ? ` · 当时浏览 ${message.env}` : ''}</span>
+          <span>{formatMessageTime(message.createdAt)}</span>
+        </div>
+      )}
+      {/* 研究过程卡（三阶段 + 详情折叠）：渲在回答上方。runTurn 一开跑就写空事件数组，
+          所以卡在「理解问题」态立即出现，回答上屏前它就是这条消息的全部可见内容 */}
+      {!isUser && (researchEvents !== undefined || streaming) && (
+        <ResearchStageCard
+          events={researchEvents ?? []}
+          streaming={streaming}
+          hasContent={bodyText.trim().length > 0}
+        />
+      )}
+      {/* 一字未出的在飞回答：只出过程卡，不撑空的 prose 容器（否则留白 + 双倍间距） */}
+      {(isUser || bodyText.trim() !== '') && (
       <div
         className={cn(
           'text-sm leading-relaxed',
@@ -144,7 +169,10 @@ export function MessageBubble({
                           [&>p:first-child]:mt-0 [&>p:last-child]:mb-0
                           [&>h2]:mt-4 [&>h2]:mb-1.5 [&>h3]:mt-4 [&>h3]:mb-1.5 [&>h4]:mt-3 [&>h4]:mb-1">
             <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
+              // cjk-friendly 两枚插件放在 gfm 之后（包文档要求的顺序）：CommonMark 的 flanking
+              // 判定把 「」。 之类当标点，`**「xxx」**` 紧贴汉字时强调不生效，模型写的加粗小标题
+              // 就会裸显成一串星号。strikethrough 那枚是 gfm 的 ~~ 配套（gfm 已开）
+              remarkPlugins={[remarkGfm, remarkCjkFriendly, remarkCjkFriendlyGfmStrikethrough]}
               // rehypeRaw 解析模型输出的原始 HTML（如表格单元格里的 <br>、引用角标 <sup>）；
               // rehypeSanitize 紧随其后做安全白名单消毒（自定义 schema 放行 sup[data-cite]）
               rehypePlugins={[rehypeRaw, [rehypeSanitize, CITATION_SANITIZE_SCHEMA]]}
@@ -243,11 +271,12 @@ export function MessageBubble({
           </div>
         )}
       </div>
+      )}
 
       {/* 动作条 / 状态行（仅 AI 消息）：常显、左对齐——提炼是产品核心闭环，不再藏 hover 后面 */}
       {canShowButton && (
         <div className="flex items-center gap-1.5 mt-1.5 min-h-[24px]">
-          {landing ? (
+          {canExtract && (landing ? (
             // BEV-174：提炼落地中——状态行给固定提示，不再先出缩略草图
             <span className="inline-flex items-center gap-1.5 text-xs text-primary min-w-0 max-w-full">
               <Sparkles className="h-3 w-3 animate-pulse shrink-0" />
@@ -300,7 +329,7 @@ export function MessageBubble({
               <Sparkles className="h-3 w-3" />
               {anchor ? `提炼到画布 · 连到「${anchor.label}」` : '提炼到画布'}
             </button>
-          )}
+          ))}
           {/* 复制 / 重新回答：提炼进行中不出（避免与进度行挤在一起） */}
           {!landing && (
             <>

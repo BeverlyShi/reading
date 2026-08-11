@@ -1,0 +1,393 @@
+/**
+ * agent/toolRuntime.ts — 三件工具的执行器 + 证据登记（硬切阶段 1）
+ *
+ * 与 Agent Lab 早期简化版工具（已随 Lab 改造成观测壳而删除）的三点差异：
+ *  1. 书内检索接生产版 research/tools/searchBooks.ts（多书 / 章节范围 / 结构邻接扩展 / CFI），
+ *     不是 lab 的简化版 searchSimilarChunks；
+ *  2. 证据走登记簿（insertAttempt → registerCandidate），src_N **由登记簿分配的
+ *     alias_ordinal 决定**（UNIQUE(session, alias_ordinal) + MAX+1），执行器不在内存里数数——
+ *     内存计数在崩溃恢复/并发登记时必然与库里错位，而 alias 是模型引用与作答渲染的唯一钥匙；
+ *  3. 出参一律是「给模型看的文本」：非法 JSON、缺参、越界 bookId、抓取失败都返回文案型结果，
+ *     绝不抛错中断循环——工具失败是模型该读到并自行调整的事实，不是运行时故障。
+ *
+ * 不做的事：去重、预算计数、轮次推进——那三件是驱动器的职责，执行器每次调用只管
+ * 「执行 → 登记 → 说清楚」。
+ */
+
+import {
+  aliasFor,
+  bookRef,
+  type NormalizedSearchResult,
+  type SearchAction,
+  type SearchAttemptRecord,
+  type SearchCandidateRecord,
+} from '../protocol';
+import { actionIdFor, fnv1a } from '../research/actionId';
+import { attemptFingerprint } from '../research/queryFingerprint';
+import { TRANSCRIPT_RESULT_MAX_CHARS } from '../research/limits';
+import { searchBooks as productionSearchBooks, type BookSearchInput } from '../research/tools/searchBooks';
+import { canonicalizeUrl } from '../research/tools/canonicalUrl';
+import { registryStore } from '../persistence';
+import type { CandidateSnapshotUpgrade } from '../persistence/registryAttemptStore';
+import { webSearch as productionWebSearch, type WebSearchResult } from '../../webSearchService';
+import { readWebpage as productionReadWebpage, type ReadWebpageResult } from '../../webReadService';
+import { FETCH_URL, SEARCH_BOOK, SEARCH_WEB } from './tools';
+import type { AgentEvidence, AgentToolPolicy, ToolExecOutcome } from './types';
+
+/**
+ * 模型可见的工具名 → 登记簿里的工具名。登记簿的列值有既有读者（deriveBudgetState 按
+ * 'search_books'/'search_web'/'read_page' 计预算，completedReadPageAttemptByUrl 按
+ * 'read_page' 查重），改名会让那些查询静默落空，所以只在模型面换了名字，库里保持原样。
+ */
+/** 越界 bookId 的提示里最多列几本可选书（其余只报总数） */
+const BOOK_OPTIONS_IN_ERROR = 5;
+
+const REGISTRY_TOOL: Record<string, string> = {
+  [SEARCH_BOOK]: 'search_books',
+  [SEARCH_WEB]: 'search_web',
+  [FETCH_URL]: 'read_page',
+};
+
+export interface ToolRuntimeInput {
+  researchSessionId: string;
+  /** 当前轮次的提供方：轮次由驱动器推进，执行器每次调用现取，不缓存 */
+  currentTurnIndex: () => number;
+  /** 本次可检索的书 id 全集（冻结任务包解析结果） */
+  searchableBookIds: string[];
+  bookTitles: Map<string, string>;
+  /**
+   * 工具政策。buildAgentTools 已按它裁过 schema，这里再拦一道执行：模型幻觉出一个没下发的
+   * 联网工具时，schema 裁剪拦不住——不拦执行就等于 book_only 政策形同虚设（真发请求、真登记
+   * web 证据）。缺省（Lab 观测壳等未传政策的装配）按不限制处理，与裁剪前行为一致。
+   */
+  policy?: AgentToolPolicy;
+}
+
+export interface ToolRuntimeDeps {
+  searchBooks: (input: BookSearchInput) => Promise<NormalizedSearchResult[]>;
+  webSearch: (
+    query: string,
+    opts?: { freshness?: SearchAction['freshness']; topic?: SearchAction['topic'] },
+  ) => Promise<{ results: WebSearchResult[]; isWeakHit: boolean; unavailable: boolean }>;
+  readWebpage: (url: string) => Promise<ReadWebpageResult | null>;
+  insertAttempt: (record: SearchAttemptRecord) => Promise<boolean>;
+  registerCandidate: (
+    record: Omit<SearchCandidateRecord, 'aliasOrdinal'>,
+  ) => Promise<SearchCandidateRecord>;
+  /** 已登记候选的快照升级（读页展开搜索摘要），候选不存在返回 null */
+  upgradeCandidateSnapshot: (
+    researchSessionId: string,
+    candidateRef: string,
+    snapshot: CandidateSnapshotUpgrade,
+  ) => Promise<SearchCandidateRecord | null>;
+}
+
+/** 生产装配用的真实依赖，单测一律自己传桩 */
+export const productionToolRuntimeDeps: ToolRuntimeDeps = {
+  searchBooks: input => productionSearchBooks(input),
+  webSearch: (query, opts) => productionWebSearch(query, opts),
+  readWebpage: url => productionReadWebpage(url),
+  insertAttempt: record => registryStore.insertAttempt(record),
+  registerCandidate: record => registryStore.registerCandidate(record),
+  upgradeCandidateSnapshot: (researchSessionId, candidateRef, snapshot) =>
+    registryStore.upgradeCandidateSnapshot(researchSessionId, candidateRef, snapshot),
+};
+
+export interface ToolRuntime {
+  executeTool: (name: string, argsJson: string) => Promise<ToolExecOutcome>;
+  /** 本次运行至今登记过的全部证据，按登记顺序 */
+  evidenceList: () => AgentEvidence[];
+}
+
+function textOutcome(text: string): ToolExecOutcome {
+  return { toolMessageContent: text, evidence: [] };
+}
+
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+/** 受 policy.webAllowed 管辖的工具：政策关掉联网时，这两件在执行器这一层就被拦下 */
+const WEB_TOOLS = new Set<string>([SEARCH_WEB, FETCH_URL]);
+
+const WEB_TOPICS = ['general', 'news', 'finance'] as const;
+const WEB_FRESHNESS = ['day', 'week', 'month', 'year'] as const;
+
+/** 枚举参数只认 schema 里列过的值，其余（模型自造的枚举）当没传——不把垃圾透传给供应商 */
+function pickEnum<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
+  return allowed.find(item => item === value);
+}
+
+export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps): ToolRuntime {
+  const evidence: AgentEvidence[] = [];
+  // actionId 的 ordinal 位：驱动器不告诉执行器「这是本轮第几个调用」，用运行内单调计数占位，
+  // 保证同轮同工具的不同调用各自认领一条 attempt（args 相同的重复调用由驱动器去重拦下）。
+  let callOrdinal = 0;
+
+  /** 认领一次动作：登记簿里落一条 completed 的 attempt，返回它的 actionId（候选行的外键） */
+  async function claimAction(
+    tool: string,
+    args: Record<string, unknown>,
+    query: string,
+    targetRefs: string[],
+    queryFingerprint: string,
+  ): Promise<string> {
+    const turnIndex = input.currentTurnIndex();
+    callOrdinal += 1;
+    const registryTool = REGISTRY_TOOL[tool] ?? tool;
+    const actionId = actionIdFor(input.researchSessionId, turnIndex, registryTool, args, callOrdinal);
+    await deps.insertAttempt({
+      actionId,
+      researchSessionId: input.researchSessionId,
+      turnIndex,
+      tool: registryTool,
+      query,
+      queryFingerprint,
+      targetRefs,
+      // 执行器只在真的跑完之后才登记候选，attempt 没有中间态可观测，直接落终态
+      status: 'completed',
+    });
+    return actionId;
+  }
+
+  /**
+   * 登记一条候选并取回它的别名。candidateRef 按 (会话, resultId) 派生而不是按 actionId——
+   * 同一段材料被不同 query 搜回时，registerCandidate 的 candidate_ref 幂等短路会把它归到
+   * 已有的 src_N 上，模型不会看到同一段材料挂两个编号。
+   *
+   * upgrade=true（读页）时先试快照升级：同一 URL 若已被搜索摘要登记过，幂等短路会把抓到的
+   * 全文原样丢掉，模型看到的还是那条摘要——"搜到摘要 → 抓原文"是最常见的路径，那等于 fetch_url
+   * 白调。升级只换 snippet/sourceFacts/origin，alias 保持不变（模型可能已经引用过这个 src_N）。
+   */
+  async function register(args: {
+    actionId: string;
+    sourceType: 'book' | 'web';
+    resultId: string;
+    snippet: string;
+    sourceFacts: Record<string, unknown>;
+    origin?: 'search' | 'read_page';
+    contextNote?: string;
+    upgrade?: boolean;
+  }): Promise<AgentEvidence> {
+    const candidateRef = `cand_${fnv1a(`${input.researchSessionId}|${args.resultId}`)}`;
+    const upgraded = args.upgrade
+      ? await deps.upgradeCandidateSnapshot(input.researchSessionId, candidateRef, {
+        snippet: args.snippet,
+        sourceFacts: args.sourceFacts,
+        ...(args.origin ? { origin: args.origin } : {}),
+      })
+      : null;
+    const record = upgraded ?? await deps.registerCandidate({
+      candidateRef,
+      actionId: args.actionId,
+      researchSessionId: input.researchSessionId,
+      sourceType: args.sourceType,
+      // 新管线没有「出身闸」：能不能拿来支撑主张交给出口的逐字软校验，不靠登记时的资格位
+      citable: true,
+      resultId: args.resultId,
+      snippet: args.snippet,
+      sourceFacts: args.sourceFacts,
+      ...(args.origin ? { origin: args.origin } : {}),
+      ...(args.contextNote ? { contextNote: args.contextNote } : {}),
+    });
+    const entry: AgentEvidence = {
+      alias: aliasFor(record.aliasOrdinal),
+      candidateRef: record.candidateRef,
+      sourceType: record.sourceType,
+      snippet: record.snippet,
+      sourceFacts: record.sourceFacts,
+    };
+    // 升级后同一 candidateRef 的旧条目一并换掉：exitCheck 按别名取**第一条**当验真语料，
+    // 留着那条搜索摘要等于全文没升级过，答案引的原文会被判成对不上
+    if (upgraded) {
+      for (let i = 0; i < evidence.length; i += 1) {
+        if (evidence[i].candidateRef === entry.candidateRef) evidence[i] = entry;
+      }
+    }
+    evidence.push(entry);
+    return entry;
+  }
+
+  async function searchBook(args: Record<string, unknown>): Promise<ToolExecOutcome> {
+    const query = asString(args.query).trim();
+    if (!query) return textOutcome('缺少 query 参数，无法检索。请给出要在书里查找的问题或关键词。');
+    if (input.searchableBookIds.length === 0) {
+      return textOutcome('本次没有可检索的书，search_book 不可用。');
+    }
+
+    const bookId = asString(args.bookId).trim();
+    if (bookId && !input.searchableBookIds.includes(bookId)) {
+      // 可选书单只列前几本：全库清单进 prompt 之后这里可能有几十本，整份抄进 tool result
+      // 等于每错一次就往上下文里灌一遍书架
+      const shown = input.searchableBookIds.slice(0, BOOK_OPTIONS_IN_ERROR);
+      const rest = input.searchableBookIds.length - shown.length;
+      const options = shown
+        .map(id => `${id}（${input.bookTitles.get(id) ?? id}）`)
+        .join('、') + (rest > 0 ? `等 ${input.searchableBookIds.length} 本` : '');
+      return textOutcome(
+        `bookId「${bookId}」不在本次可检索的范围内，未执行检索。可选：${options}；也可以不传 bookId 在全部书内搜。`,
+      );
+    }
+
+    const bookIds = bookId ? [bookId] : input.searchableBookIds;
+    const targetRefs = bookIds.map(bookRef);
+    const actionId = await claimAction(
+      SEARCH_BOOK,
+      { query, ...(bookId ? { bookId } : {}) },
+      query,
+      targetRefs,
+      attemptFingerprint('search_books', query, bookIds),
+    );
+    const action: SearchAction = {
+      actionId,
+      // 新管线没有 v1 的「问题」概念，questionId 只是满足 SearchAction 形状的占位值
+      questionId: 'agent',
+      source: 'book',
+      query,
+      targetRefs,
+    };
+    const results = await deps.searchBooks({
+      action,
+      searchableBookIds: bookIds,
+      bookTitles: input.bookTitles,
+    });
+    if (results.length === 0) {
+      return textOutcome(`未检索到相关书内片段（query：${query}）。换个说法或换个角度再试。`);
+    }
+
+    const lines: string[] = [];
+    const registered: AgentEvidence[] = [];
+    for (const result of results) {
+      if (!result.book) continue;
+      // contextNote 是 AI 生成的导航注释，不是原文——单独走 registerCandidate 的独立列，
+      // 不混进 sourceFacts（验真语料只读 sourceFacts.text，见 quoteVerification.ts）。
+      const { contextNote, ...bookFacts } = result.book;
+      const entry = await register({
+        actionId,
+        sourceType: 'book',
+        resultId: result.resultRef,
+        snippet: result.snippet.slice(0, TRANSCRIPT_RESULT_MAX_CHARS),
+        sourceFacts: { ...bookFacts },
+        ...(contextNote ? { contextNote } : {}),
+      });
+      registered.push(entry);
+      lines.push(`[${entry.alias}] 《${result.title}》\n${entry.snippet}`);
+    }
+    return { toolMessageContent: lines.join('\n\n'), evidence: registered };
+  }
+
+  async function searchWeb(args: Record<string, unknown>): Promise<ToolExecOutcome> {
+    const query = asString(args.query).trim();
+    if (!query) return textOutcome('缺少 query 参数，无法搜索。');
+    const topic = pickEnum(args.topic, WEB_TOPICS);
+    const freshness = pickEnum(args.freshness, WEB_FRESHNESS);
+
+    const { results, unavailable } = await deps.webSearch(query, {
+      ...(topic ? { topic } : {}),
+      ...(freshness ? { freshness } : {}),
+    });
+    if (unavailable) {
+      return textOutcome('联网搜索不可用（未配置搜索服务 key，或本次搜索无任何结果），本次没有拿到任何网页材料。');
+    }
+    // url 为空的命中拼不出可复算的 resultId，也无法被引用，直接丢弃
+    const hits = results.filter(hit => hit.url.trim());
+    if (hits.length === 0) return textOutcome(`无搜索结果（query：${query}）。`);
+
+    const actionId = await claimAction(
+      SEARCH_WEB,
+      { query, ...(topic ? { topic } : {}), ...(freshness ? { freshness } : {}) },
+      query,
+      [],
+      attemptFingerprint('search_web', query, []),
+    );
+    const fetchedAt = new Date().toISOString();
+    const lines: string[] = [];
+    const registered: AgentEvidence[] = [];
+    for (const hit of hits) {
+      // 与 fetch_url 同一把归一化尺子：candidateRef 按 resultId 派生，搜索登记的 URL 与读页
+      // 归一后的 URL 只要差一个末尾斜杠/跟踪参数，读页就升级不到这条候选，全文照旧被丢
+      const url = canonicalizeUrl(hit.url.trim());
+      const title = hit.title.trim() || url;
+      const entry = await register({
+        actionId,
+        sourceType: 'web',
+        resultId: url,
+        snippet: hit.snippet.slice(0, TRANSCRIPT_RESULT_MAX_CHARS),
+        sourceFacts: {
+          url,
+          title,
+          ...(hit.siteName ? { publisher: hit.siteName } : {}),
+          ...(hit.publishedAt ? { publishedAt: hit.publishedAt } : {}),
+          fetchedAt,
+          origin: 'search',
+        },
+        origin: 'search',
+      });
+      registered.push(entry);
+      // 日期缺省不等于「新」：明说无日期，别让模型把没有时间戳的结果当成最新消息
+      const published = hit.publishedAt ? `发布于 ${hit.publishedAt}` : '无发布日期';
+      lines.push(`[${entry.alias}] ${title}（${url}） · ${published}\n${entry.snippet}`);
+    }
+    return { toolMessageContent: lines.join('\n\n'), evidence: registered };
+  }
+
+  async function fetchUrl(args: Record<string, unknown>): Promise<ToolExecOutcome> {
+    const rawUrl = asString(args.url).trim();
+    if (!rawUrl) return textOutcome('缺少 url 参数，无法抓取。');
+    const url = canonicalizeUrl(rawUrl);
+
+    const page = await deps.readWebpage(url);
+    if (!page) return textOutcome(`抓取失败，没有拿到 ${url} 的正文（可能是反爬或页面不可达），换一个来源。`);
+    const content = page.content.trim();
+    if (!content) return textOutcome(`抓取到的 ${url} 正文为空，没有可用内容，换一个来源。`);
+
+    const actionId = await claimAction(FETCH_URL, { url }, url, [], url);
+    const entry = await register({
+      actionId,
+      sourceType: 'web',
+      resultId: url,
+      // 不再二次截断：模型看到的就是登记下来的那一段，它引用的每一句都能在证据里核到
+      snippet: content,
+      sourceFacts: {
+        url,
+        ...(page.title ? { title: page.title } : {}),
+        fetchedAt: new Date().toISOString(),
+        origin: 'read_page',
+      },
+      origin: 'read_page',
+      upgrade: true,
+    });
+    const truncatedNote = page.truncated ? '（页面过长，正文已截断，后半部分未抓取）' : '';
+    return {
+      toolMessageContent: `[${entry.alias}] ${page.title ?? url}（${url}）${truncatedNote}\n${entry.snippet}`,
+      evidence: [entry],
+    };
+  }
+
+  async function executeTool(name: string, argsJson: string): Promise<ToolExecOutcome> {
+    // 政策拦在解析参数之前：不下发的工具连参数都不用看，直接如实告诉模型它不可用
+    if (WEB_TOOLS.has(name) && input.policy && !input.policy.webAllowed) {
+      return textOutcome(
+        `本次会话仅限书内资料，联网工具不可用（${name} 未执行）。请改用 ${SEARCH_BOOK} 在书里检索。`,
+      );
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(argsJson || '{}');
+    } catch {
+      return textOutcome(`工具参数不是合法 JSON，未执行：${argsJson}。请重新发出这次调用，参数用合法 JSON 对象。`);
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return textOutcome(`工具参数必须是 JSON 对象，未执行：${argsJson}。`);
+    }
+    const args = parsed as Record<string, unknown>;
+    switch (name) {
+      case SEARCH_BOOK: return searchBook(args);
+      case SEARCH_WEB: return searchWeb(args);
+      case FETCH_URL: return fetchUrl(args);
+      default: return textOutcome(`未知工具「${name}」，未执行。只能调用 ${SEARCH_BOOK} / ${SEARCH_WEB} / ${FETCH_URL}。`);
+    }
+  }
+
+  return { executeTool, evidenceList: () => [...evidence] };
+}

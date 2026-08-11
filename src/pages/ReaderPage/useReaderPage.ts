@@ -9,7 +9,7 @@ import { useChapterReadTimer } from '@/hooks/useChapterReadTimer';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useBookImportPipeline } from '@/hooks/useBookImportPipeline';
 import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
-import { usePanelWidthStore, PANEL_DEFAULT } from '@/stores/panelWidthStore';
+import { useAgentShellStore } from '@/stores/agentShellStore';
 import { useNonEpubProgress } from '@/hooks/useNonEpubProgress';
 import { parsePosition } from '@/types/reader';
 import type { ReaderHandle } from '@/types/reader';
@@ -193,32 +193,19 @@ export function useReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, 
   // ── 导入流水线（Phase1 分块 + 向量化，RAG 检索依赖）──────────────────────
   useBookImportPipeline(book ?? null, getBook, book?.format === 'epub' ? ready : !!book);
 
-  // 嵌入模式默认收起左栏对话（320px 起步的面板里先把书页给足；按钮仍在，随时可开）
-  const [leftPanelOpen, setLeftPanelOpen] = useState(!embedded);
-
-  // ── 「启发」：选中文字 → 送入左栏 AI 对话作为上下文 ────────────────────────
-  const [inspiredText, setInspiredText] = useState<string | null>(null);
-
-  // 可调面板宽度（左栏对话）
-  const leftWidth = usePanelWidthStore(s => s.leftWidth);
-  const setLeftWidth = usePanelWidthStore(s => s.setLeftWidth);
-  const persistPanelWidths = usePanelWidthStore(s => s.persist);
-  const loadPanelWidths = usePanelWidthStore(s => s.load);
   const [resizing, setResizing] = useState(false);
 
-  useEffect(() => { loadPanelWidths(); }, [loadPanelWidths]);
-
-  const resetLeftWidth = useCallback(() => { setLeftWidth(PANEL_DEFAULT); persistPanelWidths(); }, [setLeftWidth, persistPanelWidths]);
-
+  // ── 「启发」：选中文字 → 送进全局助手浮层的输入框作为上下文 ────────────────
   const handleInspire = useCallback((text?: string) => {
     setBubble({ showActionBar: false });
-    if (text && text.trim()) setInspiredText(text.trim());
-    setLeftPanelOpen(true);
+    const trimmed = text?.trim();
+    if (trimmed) useAgentShellStore.getState().setPendingContext(trimmed);
+    useAgentShellStore.getState().openPanel();
   }, [setBubble]);
 
   // ── BEV-155 / BEV-244：引用跳转（依赖 useEpub 产出，须在其后）──────────────
   const { handleCitationJump } = useCitationJump({
-    book, ready, displayToCfi, addHighlight, removeHighlight, nonEpubReaderRef, setLeftPanelOpen,
+    book, ready, displayToCfi, addHighlight, removeHighlight, nonEpubReaderRef,
   });
 
   // ── Settings sheet / TOC 开合（先声明，供下方 handleSaveApiKey 引用）────────
@@ -271,6 +258,24 @@ export function useReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, 
   // ── Save progress (debounced) ─────────────────────────────────────────────
   useSaveProgress({ location, bookId, chapterLabel, saveProgress });
 
+  // ── 全局助手环境（独立全屏阅读才发布；嵌入态由画布主壳统一发布）──────────────
+  const publishEnv = useAgentShellStore(s => s.publishEnv);
+  const clearEnv = useAgentShellStore(s => s.clearEnv);
+  const registerCitationJump = useAgentShellStore(s => s.registerCitationJump);
+  useEffect(() => {
+    if (embedded || !book) return;
+    publishEnv({ kind: 'reader', book, currentChapter: chapterLabel, canvasScope: chatCanvasScope });
+  }, [embedded, book, chapterLabel, chatCanvasScope, publishEnv]);
+  useEffect(() => {
+    if (embedded) return;
+    return () => clearEnv();
+  }, [embedded, clearEnv]);
+  // 引用跳转交回本页：跳到原文那一处并临时高亮
+  useEffect(() => {
+    if (embedded) return;
+    return registerCitationJump(handleCitationJump);
+  }, [embedded, registerCitationJump, handleCitationJump]);
+
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
   useKeyboardShortcuts({
     goNext, goPrev, onClose,
@@ -292,8 +297,7 @@ export function useReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, 
     handleSaveApiKey, handleSaveProxyToken,
     tocOpen, setTocOpen, activeHref, displayToAnchor,
     chapterLabel,
-    leftPanelOpen, setLeftPanelOpen, leftWidth, setLeftWidth, persistPanelWidths, resetLeftWidth,
-    resizing, setResizing, inspiredText, handleInspire, handleCitationJump,
+    resizing, setResizing, handleInspire, handleCitationJump,
     containerRef, ready, error, location, goNext, goPrev, themeBg, themeFg, coverPhase, isResizing, immersive,
     navVisible, showNav, scheduleHide,
     leftBtnVisible, rightBtnVisible, showLeftBtn, hideLeftBtn, showRightBtn, hideRightBtn,

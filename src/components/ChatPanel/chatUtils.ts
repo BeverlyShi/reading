@@ -42,6 +42,13 @@ export const CITATION_SANITIZE_SCHEMA = {
 };
 
 /**
+ * 模型把历史里的 [C n] 和工具结果里的 src_N 杂交出的 [C:src_5]（含 [C src_5] / [C5] 变体）。
+ * 归一化关卡漏了它就会一路裸显到界面，这里是最后一道清理。口径故意收窄到「C 后面必须是
+ * (src_)数字」，用 \[C[^\]]*\] 会连 [Chapter 3] 这类正常文本一起吃掉。
+ */
+const HYBRID_C_MARKER_RE = /\[\s*C\s*[:：]?\s*(?:src_)?\d+\s*\]/g;
+
+/**
  * BEV-155/BEV-304/BEV-322/BEV-329 PR2：把回答正文里的引用角标转成可点 <sup>。
  * 支持四种标记形式：
  *   1. [段落 N："片段"] - 传统路径（[段落 N] 的 N 与 quote 组合映射）
@@ -62,7 +69,8 @@ export function injectCitationMarkers(body: string, citations: Citation[] | unde
       .replace(/\[\s*E[^\]]*\]/g, '')
       .replace(webEvidenceMarkerRegExp(), '')
       .replace(/\[\s*W[^\]]*\]/g, '')
-      .replace(v2CitationMarkerRegExp(), '');
+      .replace(v2CitationMarkerRegExp(), '')
+      .replace(HYBRID_C_MARKER_RE, '');
   }
 
   // 仅可信和段落级引用进映射表
@@ -119,10 +127,11 @@ export function injectCitationMarkers(body: string, citations: Citation[] | unde
     return '';
   });
 
-  // 兜底：清除任何遗留的方括号形状（[段落...] / [E...] / [W...]）
+  // 兜底：清除任何遗留的方括号形状（[段落...] / [E...] / [W...] / [C:src_N] 杂交形）
   out = out.replace(/\[段落[^\]]*\]/g, '')
     .replace(/\[\s*E[^\]]*\]/g, '')
-    .replace(/\[\s*W[^\]]*\]/g, '');
+    .replace(/\[\s*W[^\]]*\]/g, '')
+    .replace(HYBRID_C_MARKER_RE, '');
 
   return out;
 }
@@ -142,22 +151,91 @@ export function chatPlaceholder(scope?: ResearchScope): string {
   return '向本书提问...';
 }
 
-/** 空状态建议问题（静态生成，点击即发送）：仅画布工作台（有 scope）提供。 */
-export function buildSuggestedPrompts(scope?: ResearchScope): string[] {
-  if (!scope || scope.books.length === 0) return [];
-  const first = scope.books[0];
-  if (scope.books.length > 1) {
-    return [
-      `这 ${scope.books.length} 本书对「${scope.topicName}」的观点有什么分歧？`,
-      `用一张卡总结「${scope.topicName}」目前最重要的结论`,
-      `《${first.title}》的核心论点是什么？`,
-    ];
+/** 输入框上方「当前浏览」环境 chip 的文案。都没有可展示的环境 → null（整行不渲染）。 */
+export function environmentLabel(scope?: ResearchScope, book?: { title?: string }): string | null {
+  if (scope) {
+    if (scope.focusBookId) {
+      const focus = scope.books.find(b => b.id === scope.focusBookId);
+      if (focus) return `《${focus.title}》`;
+    }
+    return scope.topicName;
   }
-  return [
-    `《${first.title}》的核心论点是什么？`,
-    '作者用什么证据支撑核心结论？',
-    '这本书的方法有什么局限？',
-  ];
+  return book?.title ? `《${book.title}》` : null;
+}
+
+/** 环境 chip 的两段：主题名 + 在读书名（书名不带书名号，由渲染方补） */
+export interface EnvironmentChip {
+  topic?: string;
+  readingBook?: string;
+}
+
+/**
+ * 输入框上方环境 chip 的分段数据：主题情境下主题名与在读书名同时给出（chip 渲成
+ * 「主题名 · 在读《书名》」），不再二选一。
+ *
+ * 与 environmentLabel 分开两个函数：后者的字符串会落库进 message.env，还被 envDividerBefore
+ * 拿来做相等判断，改它的口径会污染历史与分隔条语义。
+ */
+export function environmentChip(scope?: ResearchScope, book?: { title?: string }): EnvironmentChip | null {
+  if (scope) {
+    const focus = scope.focusBookId ? scope.books.find(b => b.id === scope.focusBookId) : undefined;
+    return focus ? { topic: scope.topicName, readingBook: focus.title } : { topic: scope.topicName };
+  }
+  // 非主题情境（阅读页单书）：退化为 environmentLabel 的语义，只有一段书名
+  return book?.title ? { topic: `《${book.title}》` } : null;
+}
+
+/**
+ * 环境分隔线（B 块跨主题连续时间线）：messages[index] 是用户提问、且它的 env 与「它之前
+ * 最近一条带 env 的消息」不同 → 返回新环境名，由消息流在该条之前渲一条分隔线。
+ *
+ * env 为空一律不出线：迁移 v68 之前的旧消息没有环境留痕（列为 NULL），拿空串去比对会在
+ * 新旧交界处冒出一条假分隔线，也会把一整段旧历史切得七零八落。
+ */
+export function envDividerBefore(messages: AIChatMessage[], index: number): string | null {
+  const msg = messages[index];
+  if (!msg || msg.role !== 'user' || !msg.env) return null;
+  for (let i = index - 1; i >= 0; i--) {
+    const prevEnv = messages[i].env;
+    if (!prevEnv) continue;
+    return prevEnv === msg.env ? null : msg.env;
+  }
+  // 之前没有任何带 env 的消息：这是时间线上第一次有环境留痕，不算「切换」
+  return null;
+}
+
+/** 面板副标题的三态：闲置 / 研究中 / 本轮已完成（由 useChatPanel 依 isLoading + 末条回答派生） */
+export type ChatPhase = 'idle' | 'running' | 'done';
+
+/** 标题栏次级文案（`研究助手 · <状态>`）。toolCount 与研究卡同源（countTimelineTools）。 */
+export function panelSubtitle(phase: ChatPhase, hasMessages: boolean, toolCount = 0): string {
+  if (phase === 'running') return toolCount > 0 ? `研究中 · 已检索 ${toolCount} 次` : '研究中';
+  if (phase === 'done') return '研究完成';
+  return hasMessages ? '连续对话' : '随时开始';
+}
+
+/** 用户消息 meta 上的时间：同一天只给时分，跨天补月日。now 可注入，便于测试。 */
+export function formatMessageTime(ts: number, now = Date.now()): string {
+  const d = new Date(ts);
+  const n = new Date(now);
+  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+  return sameDay ? hm : `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+}
+
+/**
+ * 引用 chip 上的「证据范围」：书名去重后拼成 《A》+《B》，网页引用尾随「+ 网页」。
+ * bookTitle 缺省（单书情境）回落「本书」——这里不查库，只用回答自带的归因。
+ */
+export function evidenceScopeLabel(citations?: Citation[], webCitations?: WebCitation[]): string | null {
+  const titles: string[] = [];
+  for (const c of citations ?? []) {
+    const t = c.bookTitle ? `《${c.bookTitle}》` : '本书';
+    if (!titles.includes(t)) titles.push(t);
+  }
+  const hasWeb = (webCitations ?? []).length > 0;
+  if (titles.length === 0) return hasWeb ? '网页' : null;
+  return hasWeb ? `${titles.join('+')} + 网页` : titles.join('+');
 }
 
 /** BEV-329 PR2：安全地提取 URL 的域名，失败时返回原串截断。 */

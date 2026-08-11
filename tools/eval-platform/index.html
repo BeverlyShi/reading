@@ -1050,12 +1050,6 @@ function traceSummary(ev) {
     case 'usage': return `tokens ${ev.totalTokens ?? 0}（p ${ev.promptTokens ?? 0} / c ${ev.completionTokens ?? 0}）`;
     case 'llm_output': return `${ev.finishReason || ''} ${String(ev.llmOutputContent || '').slice(0, 100)}`;
     case 'research_tool_gate': return `turn ${ev.toolGateTurnIndex ?? '?'} ${JSON.stringify(ev.toolGateInfo || {}).slice(0, 100)}`;
-    case 'sufficiency_gate_io': {
-      // action 阶段 6 改名（package_complete / resolve_action），历史 trace 里的旧字面量
-      // （submit_answer_only / continue_researcher）原样展示，不做映射。
-      const gate = ev.sufficiencyGateInfo || {};
-      return `${gate.verdict || ''} → ${gate.action || ''} · revision ${gate.evidenceRevisionId || '?'}`;
-    }
     default: {
       // _call 复合体互相引用（环节视图预处理挂的），直接 stringify 会循环，必须先摘除。
       const { runId, questionId, agentVersion, ts, turn, phase, kind,
@@ -1076,6 +1070,9 @@ const SECTION_ORDER = ['probe', 'research', 'answer', 'review', 'repair', 'final
 const SECTION_LABEL = { probe: '探测', research: '研究', answer: '作答', review: '审查', repair: '修复', finalize: '终局', other: '其它事件' };
 const LABEL_SECTION = {
   '探测轮': 'probe',
+  // 硬切阶段 4 起生产 agent 循环的 label（agentV2/appEntryV2Assembly.ts AGENT_LOOP_TRACE_LABEL）；
+  // 其下三个是历史 trace 的 label，保留以便旧归档仍能归类。
+  'Agent 循环': 'research',
   '研究循环': 'research',
   // Action Resolver 已删（P2-3），标签仅为历史 trace 回放保留。
   '取证动作解析': 'research',
@@ -1099,7 +1096,9 @@ const RUNTIME_PROBE_TYPES = new Set(['task_started', 'decision_required', 'decis
 const RESEARCH_KINDS = new Set([
   'research_transcript', 'research_tool_gate', 'retrieval', 'retrieval_pipeline', 'web_search', 'web_read',
   'action', 'plan', 'research_round', 'escalation',
-  'researcher_delivery', 'sufficiency_gate_io', 'sufficiency_gate_skipped', 'research_prompt_budget',
+  // sufficiency_gate_io / sufficiency_gate_skipped 随 Gate 管线拆除（硬切阶段 4），已无新写入；
+  // 历史 NDJSON 里的这两个 kind 落到 default 分支按原始 JSON 展示。
+  'researcher_delivery', 'research_prompt_budget',
 ]);
 /** kind=timing/usage/llm_output/decision（V1 遗留）的顶层 phase 字段兜底映射——V2 三个
  * answer 系子调用（净室终稿撰写/终端作答审查/作答定向修复）靠 label 已经区分开
@@ -1215,7 +1214,7 @@ function attachLlmCalls(events) {
  * _merged 标记（默认隐藏，调试模式恢复）。种子轮（无前置调用）的 assistant 不合并，照旧单独渲染。
  * 依赖 attachLlmCalls 先跑完（要用 ev._call 锚点）。
  */
-const RESEARCH_CALL_LABELS = new Set(['取证动作解析', '研究循环']);
+const RESEARCH_CALL_LABELS = new Set(['Agent 循环', '取证动作解析', '研究循环']);
 function attachTranscriptMerges(events) {
   let lastCall = null;
   events.forEach(ev => {
@@ -1394,7 +1393,7 @@ function buildFlowModel(events) {
   const stats = {
     probe: flowStats(events, ['探测轮']),
     direct: flowStats(events, ['直接作答']),
-    research: flowStats(events, ['取证动作解析', '证据充分性判定', '研究循环']),
+    research: flowStats(events, ['Agent 循环', '取证动作解析', '证据充分性判定', '研究循环']),
     compose: flowStats(events, ['净室终稿撰写']),
     review: flowStats(events, ['终端作答审查', '终端作答审查·JSON修正']),
     repair: flowStats(events, ['作答定向修复']),
@@ -1446,26 +1445,23 @@ function buildFlowModel(events) {
     });
     const roundList = [...byRound.keys()].sort((a, b) => a - b).map(r => {
       const list = byRound.get(r);
-      const gate = list.filter(e => e.kind === 'sufficiency_gate_io').pop()?.sufficiencyGateInfo;
       return {
         r,
-        verdict: gate?.verdict ?? null,
-        reason: gate?.decisionReason ?? null,
+        // Gate 拆除后没有「本轮裁决」这回事，agent 循环的每轮只有工具调用与收口与否
+        verdict: null,
+        reason: null,
         closure: list.some(e => e.kind === 'agent_runtime' && e.runtimeEvent?.type === 'research_forced_closure'),
         searches: list.filter(e => e.kind === 'retrieval' || e.kind === 'web_search').length,
         reads: list.filter(e => e.kind === 'web_read').length,
         tok: list.filter(e => e.kind === 'usage').reduce((n, e) => n + (e.totalTokens || 0), 0),
       };
     });
-    // 出口标注：强制收口 > 证据充分 > 轮次违规 > 中性「结束」。
-    const lastVerdict = events.filter(e => e.kind === 'sufficiency_gate_io').pop()?.sufficiencyGateInfo?.verdict;
+    // 出口标注：强制收口 > 轮次违规 > 中性「结束」（「证据充分」随 Gate 裁决一并消失）。
     const exit = roundList.some(x => x.closure)
       ? { label: '⚠ 强制收口', cls: 'closure' }
-      : lastVerdict === 'sufficient'
-        ? { label: '证据充分', cls: 'suff' }
-        : events.some(e => e.runtimeEvent?.type === 'research_turn_violation')
-          ? { label: '⚠ 轮次违规', cls: 'closure' }
-          : { label: '结束', cls: '' };
+      : events.some(e => e.runtimeEvent?.type === 'research_turn_violation')
+        ? { label: '⚠ 轮次违规', cls: 'closure' }
+        : { label: '结束', cls: '' };
     // 预算消耗：初始额度只认 begin_research tool_result 的「剩余预算：搜索 N 次，读页 N 次」
     // 原文，解析不到就整个不显示（不猜）；消耗 = 初始 − 最后一次工具闸的 remainingBudget。
     let budget = null;
@@ -1700,38 +1696,8 @@ function transcriptEntryHtml(entry) {
   return `<div class="transcript-entry"><div class="te-head">${esc(entry.kind || '')}</div>${longTextHtml(JSON.stringify(entry))}</div>`;
 }
 
-function sufficiencyGateHtml(info) {
-  const gate = info || {};
-  const dimensions = Array.isArray(gate.dimensions) ? gate.dimensions : [];
-  // WP-9：契约字段从 nextQueries 换成 nextAcquisitions（search | expand_page）。旧 NDJSON
-  // 仍带 nextQueries，两者都读，渲染成同一张卡片。
-  const acquisitions = Array.isArray(gate.nextAcquisitions) ? gate.nextAcquisitions
-    : Array.isArray(gate.nextQueries) ? gate.nextQueries : [];
-  const dimensionHtml = dimensions.map(dimension => {
-    const supported = dimension?.status === 'supported';
-    const aliases = Array.isArray(dimension?.supportingAliases) ? dimension.supportingAliases : [];
-    return `<div class="gate-dimension">
-      <div><span class="${supported ? 'ok' : 'warn'}">${supported ? 'supported' : 'missing'}</span> · <span class="mono">${esc(dimension?.id || '')}</span>${aliases.length ? ` · <span class="gate-aliases">${aliases.map(esc).join('、')}</span>` : ''}</div>
-      <div class="mut">${esc(dimension?.analysis || '')}</div>
-    </div>`;
-  }).join('');
-  const acquisitionHtml = acquisitions.map(next => {
-    const detail = next?.kind === 'expand_page'
-      ? `read_page · ${esc(next?.targetAlias || '')}`
-      : `${esc(next?.queryLanguage || '')} · ${esc(next?.query || '')}`;
-    return `<div class="gate-query">
-      <div><span class="mono">${esc(next?.gapId || '')}</span> · ${detail}</div>
-      <div class="mut">${esc(next?.rationale || '')}</div>
-    </div>`;
-  }).join('');
-  return `<div class="gate-card">
-    <div class="gate-card-head"><span>${esc(gate.verdict || 'unknown')}</span><span>→</span><span class="mono">${esc(gate.action || 'unknown')}</span></div>
-    <div class="mut">${esc(gate.decisionReason || '')}</div>
-    <div class="mono mut" style="font-size:11px">${esc(gate.operationId || '')}</div>
-    <div class="gate-card-section"><div class="io-label">证据维度（${esc(dimensions.length)}）</div>${dimensionHtml || '<div class="mut">无</div>'}</div>
-    <div class="gate-card-section"><div class="io-label">下一取证意图（${esc(acquisitions.length)}）</div>${acquisitionHtml || '<div class="mut">无</div>'}</div>
-  </div>`;
-}
+// [硬切阶段 4 删除] sufficiencyGateHtml（证据充分性裁决卡片）随 Gate 管线拆除——
+// 历史 NDJSON 里的 sufficiency_gate_io 记录落到 default 分支按原始 JSON 展示。
 
 /** 每种 kind 的「输出」渲染——结构化字段全文展示，不再把长文本唯一入口丢给原始 JSON。 */
 function eventDetailHtml(ev) {
@@ -1757,8 +1723,6 @@ function eventDetailHtml(ev) {
       return transcriptEntryHtml(ev.transcriptEntry);
     case 'research_tool_gate':
       return `<div class="io-block mut">工具闸：${esc(ev.toolGateInfo?.tool || '')} · ${esc(ev.toolGateInfo?.verdict || '')} · 剩余预算 ${esc(JSON.stringify(ev.toolGateInfo?.remainingBudget || {}))}</div>`;
-    case 'sufficiency_gate_io':
-      return sufficiencyGateHtml(ev.sufficiencyGateInfo);
     case 'retrieval':
       return `<div class="io-block mut">query「${esc(ev.query || '')}」· 命中 ${(ev.hits || []).length} 段</div>`;
     case 'retrieval_pipeline':
@@ -1767,10 +1731,6 @@ function eventDetailHtml(ev) {
       const aliases = (ev.deliveryInfo?.candidates || []).map(c => c.alias).filter(Boolean);
       return `<div class="io-block mut">证据交付（第 ${ev.deliveryTurnIndex ?? '?'} 轮）：${esc(aliases.join(', ') || '—')}</div>`;
     }
-    case 'sufficiency_gate_io':
-      return `<div class="io-block"><div class="io-label">证据充分性裁决</div>${longTextHtml(JSON.stringify(ev.sufficiencyGateInfo, null, 1))}</div>`;
-    case 'sufficiency_gate_skipped':
-      return '<div class="io-block mut">证据充分性判定被跳过</div>';
     case 'summary_maintenance':
       return `<div class="io-block mut">滚动摘要维护：${esc(JSON.stringify(ev.summaryMaintenanceInfo ?? {}).slice(0, 160))}</div>`;
     case 'prompt_estimate':
@@ -1833,11 +1793,8 @@ function researchSectionBodyHtml(evs, debug) {
       ms ? fmtS(ms) : null,
       tok ? `${tok} tok` : null,
     ].filter(Boolean).join(' · ');
-    // 本轮结果徽章：充分性裁决（sufficient 绿 / insufficient 灰）+ 强制收口警示。
-    const verdict = list.filter(e => e.kind === 'sufficiency_gate_io').pop()?.sufficiencyGateInfo?.verdict;
+    // 本轮结果徽章：Gate 拆除后只剩强制收口警示。
     const badges = [
-      verdict === 'sufficient' ? '<span class="round-badge suff">证据充分</span>' : '',
-      verdict === 'insufficient' ? '<span class="round-badge insuff">证据不足</span>' : '',
       list.some(e => e.kind === 'agent_runtime' && e.runtimeEvent?.type === 'research_forced_closure')
         ? '<span class="round-badge closure">⚠ 强制收口</span>' : '',
     ].join('');
@@ -2762,7 +2719,7 @@ function renderSentinelTables() {
         <tr><td>repair 触发 run 数（占比，分母=investigate 路由）</td><td class="mono">${d.gate.repairCount}（${sentinelPct(d.gate.repairPct)}）</td></tr>
         <tr><td>blocked run 数（reasonCode 明细）</td><td class="mono">${d.gate.blockedCount}（${d.gate.blockedReasons.map(b => `${b.reasonCode}:${b.count}`).join(' · ') || '—'}）</td></tr>
       </tbody></table>
-      <div class="mut" style="margin-top:6px">finalize/fallback/salvage 取自 answerActorsV2 answer_finalize 记录；repair 取自 answer_repair_io 是否出现过</div>
+      <div class="mut" style="margin-top:6px">finalize/fallback/salvage 取自 answer_finalize 记录；repair 取自历史 answer_repair_io（Gate 管线拆除后已无新写入）</div>
     </div>
 
     <div class="panel">

@@ -1,12 +1,11 @@
 import type { CSSProperties } from 'react';
 import { cn } from '@/lib/utils';
 import { TocPanel } from '@/components/TocPanel';
-import { ChatSidebar } from './ChatSidebar';
 import { EpubTopBar } from './EpubTopBar';
 import { EpubReaderArea } from './EpubReaderArea';
 import type { ReaderViewProps } from '../viewTypes';
 
-/** EPUB 外壳：装配顶栏 / 目录浮层 / 左栏对话 / 阅读区。 */
+/** EPUB 外壳：装配顶栏 / 目录浮层 / 阅读区。 */
 export function EpubReaderView({ vm }: ReaderViewProps) {
   const { book, embedded, theme, themeBg, themeFg } = vm;
 
@@ -33,11 +32,8 @@ export function EpubReaderView({ vm }: ReaderViewProps) {
         />
       )}
 
-      {/* ── Content area (chat panel + reader) ─────────────────────────── */}
+      {/* ── Content area（对话已升级为全局浮层，阅读区独占）───────────── */}
       <div ref={vm.contentAreaRef} className="relative flex flex-1 min-h-0 overflow-hidden">
-        {/* ── Left AI Chat panel（嵌入模式不渲染，BEV-190）── */}
-        <ChatSidebar vm={vm} />
-
         {/* ── Reader area ── */}
         <EpubReaderArea vm={vm} />
       </div>

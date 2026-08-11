@@ -9,7 +9,6 @@ export * as operationStore from './operationStore';
 export * as decisionStore from './decisionStore';
 export * as terminalStore from './terminalStore';
 export * as registryStore from './registryStore';
-export * as transcriptStore from './transcriptStore';
 export { SqlAgentRepository } from './sqlAgentRepository';
 export {
   agentDb,

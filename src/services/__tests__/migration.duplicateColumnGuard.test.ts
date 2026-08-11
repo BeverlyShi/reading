@@ -48,6 +48,12 @@ describe('迁移兜底窄验证 · duplicate column name', () => {
 
     // 拨回 56（context_text 列此时物理上仍然存在，模拟"正常迁移后版本号被误拨回"）
     await db.execute('UPDATE schema_version SET version = 56');
+    // v68 不是纯 ALTER 批次（加列与会话键归并同处一个 foreign_keys=OFF 事务，同 v20/v54 口径），
+    // 本兜底按设计不覆盖它；重放前把它加的三列去掉，让 v68 能原样重跑，
+    // 测试焦点仍是 v57 那条纯 ALTER 的幂等放行。
+    await db.execute('ALTER TABLE ai_conversations DROP COLUMN env');
+    await db.execute('ALTER TABLE ai_conversations DROP COLUMN legacy_conversation_id');
+    await db.execute('ALTER TABLE agent_messages DROP COLUMN legacy_conversation_id');
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await expect(mig(db)).resolves.toBeUndefined();

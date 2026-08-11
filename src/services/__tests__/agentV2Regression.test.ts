@@ -43,7 +43,6 @@ function createServices(repository: InMemoryAgentRepository): AgentWorkflowServi
     probe: { probe: vi.fn(async () => directDecision) },
     answer: {
       answerDirect: vi.fn(async () => finalAnswer()),
-      finalize: vi.fn(async () => finalAnswer()),
     },
     eventSink: { emit: vi.fn() },
     now: () => '2026-07-24T00:00:00.000Z',

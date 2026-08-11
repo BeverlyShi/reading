@@ -30,6 +30,7 @@ import {
   type FrozenTask,
 } from './protocol';
 import { SqlAgentRepository } from './persistence';
+import { GLOBAL_CONVERSATION_KEY } from '../conversationKey';
 import { saveMessage as saveAgentTurn } from './persistence/conversationStore';
 import { saveRollingSummary } from './persistence/summaryStore';
 import { publishResumeDelivery } from './resumeDelivery';
@@ -99,6 +100,14 @@ export async function resumeUnfinishedAgentTasks(
     // 保持后台运行、不 bind 不 present（留库，下次应用启动再被扫到时重新尝试弹出）。
     let decisionPresented = false;
     for (const task of tasks) {
+      // 迁移 v68 配套：会话键收敛成全局唯一键之前留下的未终态任务放弃续跑。它的
+      // FrozenTask.request 里冻结的是旧分片键（project:/book:），迁移只重挂了库里的行、
+      // 改不了这份冻结 JSON——续跑的回答会落到一条谁也读不到的会话上。留库不动，
+      // 每次启动扫到就跳过（不落终态：这批任务本就没人在等它的结果）。
+      if (task.request.conversationId !== GLOBAL_CONVERSATION_KEY) {
+        console.warn(`[agentV2] resumeUnfinishedAgentTasks: 迁移前的旧会话任务不续跑（taskId=${task.taskId}）`);
+        continue;
+      }
       if (task.request.origin === 'eval') {
         await cancelEvalTask(repository, task, now);
         result.cancelledEval += 1;

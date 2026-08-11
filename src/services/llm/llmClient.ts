@@ -16,6 +16,7 @@ import { containsDsml, salvageDsmlToolCalls, stripDsml, DsmlStreamFilter } from 
 import { TASK_MODELS, type LlmTaskName } from './models';
 import { deepseekAdapter } from './providers/deepseek';
 import { readSseStream } from './sse';
+import { ToolCallAssembler } from './toolCallAssembly';
 import {
   NoApiKeyError,
   type ChatOptions, type ChatResult, type LlmMessage, type LlmUsage, type ProviderAdapter, type StreamHandlers,
@@ -140,7 +141,11 @@ export async function chatStream(
   // DSML 泄漏兜底（流式）：token 先过滤再吐给 onDelta——暂扣可疑片段、确认标记即截留，
   // 乱码绝不上屏；流结束后从截留区抢救 toolCalls（调用方可据此补执行，见 aiChatService）。
   const dsmlFilter = new DsmlStreamFilter();
+  // 标准 tool_calls 通道（OpenAI 兼容分片）：与下面的 DSML 抢救兜底并存——
+  // 前者是模型走正路时的正常产出，后者只在正路空手时才顶上（见流末分支）。
+  const assembler = new ToolCallAssembler();
   let full = '';
+  let reasoning = '';
   let finishReason = '';
   let usage: LlmUsage | undefined; // P0/T2：流式最后一帧的 usage（需 stream_options.include_usage）
   const emit = (text: string) => {
@@ -155,6 +160,11 @@ export async function chatStream(
       if (!delta) return;
       if (delta.finishReason) finishReason = delta.finishReason;
       if (delta.usage) usage = delta.usage;
+      if (delta.reasoningDelta) reasoning += delta.reasoningDelta;
+      if (delta.toolCallDeltas?.length) {
+        assembler.push(delta.toolCallDeltas);
+        handlers.onToolCallDelta?.(delta.toolCallDeltas);
+      }
       if (delta.contentDelta) emit(dsmlFilter.push(delta.contentDelta));
     },
     { onBatchEnd: handlers.onBatch ? () => handlers.onBatch?.(full) : undefined, signal: opts.signal },
@@ -166,11 +176,17 @@ export async function chatStream(
   }
   const { safeTail, suppressed } = dsmlFilter.finalize();
   emit(safeTail);
-  if (!suppressed) return { content: full, finishReason, usage, model };
+  const reasoningContent = reasoning || undefined;
+  const toolCalls = assembler.finalize();
+  if (toolCalls.length > 0) {
+    // 标准通道有货，DSML 抢救不再介入（模型本轮没走样，无需兜底）
+    return { content: full, finishReason: finishReason || 'tool_calls', toolCalls, reasoningContent, usage, model };
+  }
+  if (!suppressed) return { content: full, finishReason, reasoningContent, usage, model };
 
   console.warn('[llm] 流式响应中检测到 DSML 工具标记泄漏，已截留', suppressed.slice(0, 200));
   const salvaged = salvageDsmlToolCalls(suppressed);
   return salvaged.length > 0
-    ? { content: full, finishReason: 'tool_calls', toolCalls: salvaged, salvaged: true, usage, model }
-    : { content: full, finishReason, usage, model };
+    ? { content: full, finishReason: 'tool_calls', toolCalls: salvaged, salvaged: true, reasoningContent, usage, model }
+    : { content: full, finishReason, reasoningContent, usage, model };
 }

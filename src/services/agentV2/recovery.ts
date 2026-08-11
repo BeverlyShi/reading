@@ -1,45 +1,25 @@
 import {
-  assertAnswerRepairOutput,
   assertFinalAnswer,
   assertPendingDecision,
   assertProbeDecision,
-  assertResearcherLoopOutcome,
   type AgentBlocked,
   type AgentTerminalKind,
   type PendingDecision,
-  type ResearcherLoopOutcome,
 } from './protocol';
 import { operationId } from './operation';
 import type { AgentRepository } from './services';
-import { assertAnswerGateOutcome } from './answer/answerGate';
 
 export type RecoverableWorkflowState =
   | 'probing'
   | 'persisting_decision'
   | 'awaiting_clarification'
   | 'awaiting_restricted'
-  | 'researching'
+  // 硬切阶段 4：investigate 分支的中间态只剩这一个。旧链的 researching / validating_answer /
+  // repairing_answer / finalizing_answer / summarizing_evidence_v2 五个字面量随 Gate/Compose
+  // 管线一并删除——agent 循环没有跨模型环节的中间断点，要么 operation 已完成（直接
+  // completing），要么整轮重跑。
+  | 'agent_running'
   | 'answering_direct'
-  // BEV-375：v1 answering（compose）/reviewing/repairing 三个字面量已删除——
-  // recoverAnswer() 不再回放这三个已下线阶段的中间进度。'finalizing' 同样已删除
-  // （BEV-368 review 确认）：recoverAnswer() 现在直接检查 finalize/fallback 两个终点
-  // operation，永远不会产出 'finalizing' 这个中间态，留着只是不可达的死代码。
-  //
-  // P2-9 清理（分两批）：第一批删除了 deriveRecoveryPlan 产出 'summarizing_evidence'
-  // 的唯一路径——recoverAfterResearch() 对 v1 ResearchPhaseResult 形状的 parse fallback
-  // （连同 recoverAnswer()）。论证：72h 恢复窗口（appResume.ts RESUME_MAX_AGE_MS）+
-  // BEV-375（research 只走 researcherLoop）/BEV-379（V1 整体退役）的时间线组合，使得
-  // 任何真正 v1 形状的 research operation 结果，在其可能被启动扫描到之前必已超龄走
-  // expireTask 直接 cancelled。第二批据此删掉了因而不可达的整条遗留分支：
-  // 'summarizing_evidence' 字面量、workflowMachine.ts 的同名状态块、answerActors.ts 的
-  // summarizeEvidence actor，及仅服务它们的 ResearchPhaseResult 协议与校验。
-  // BEV-376：v2 终端作答闸门链路——research operation result 落的是 ResearcherLoopOutcome
-  // 形状（services.researcherLoop 恒装配）才会恢复到这几个状态。
-  // P0-1：语义 Review 一环（原 'reviewing_answer'）已删除，恢复计划不再产出该字面量。
-  | 'validating_answer'
-  | 'repairing_answer'
-  | 'finalizing_answer'
-  | 'summarizing_evidence_v2'
   | 'completing'
   | 'blocking'
   | 'failing'
@@ -48,7 +28,6 @@ export type RecoverableWorkflowState =
 export interface WorkflowRecoveryPlan {
   state: RecoverableWorkflowState;
   probeAttempt: number;
-  repairCount: number;
   coverage?: 'complete' | 'partial';
   pendingDecisionId?: string;
   sourceOperationId?: string;
@@ -65,10 +44,9 @@ const KNOWN_BLOCKED_REASON_CODES: ReadonlyArray<AgentBlocked['reasonCode']> = [
 ];
 
 /**
- * v2 ResearcherLoopOutcome.blocked.reasonCode 是自由 string（loopDriver.ts 里既有
- * LoopGuard 的自定义 reasonCode，也有 'invalid_researcher_output' 这类实现细节码），
- * 而 AgentBlocked.reasonCode 是封闭五元 union——UI/日志只读 message，不读 reasonCode
- * 做分支（见 traceAdapter.ts），故落不进已知五元就归一到 'research_failed'，不新增字面量。
+ * agent 驱动器给出的 reasonCode 是自由 string，而 AgentBlocked.reasonCode 是封闭五元
+ * union——UI/日志只读 message，不读 reasonCode 做分支（见 traceAdapter.ts），故落不进
+ * 已知五元就归一到 'research_failed'，不新增字面量。
  */
 export function normalizeBlockedReasonCode(code: string): AgentBlocked['reasonCode'] {
   return (KNOWN_BLOCKED_REASON_CODES as readonly string[]).includes(code)
@@ -88,7 +66,6 @@ function pendingPlan(pending: PendingDecision): WorkflowRecoveryPlan {
   return {
     state: pending.kind === 'clarify' ? 'awaiting_clarification' : 'awaiting_restricted',
     probeAttempt: pending.nextProbeAttempt - 1,
-    repairCount: 0,
     pendingDecisionId: pending.id,
     sourceOperationId: pending.sourceOperationId,
   };
@@ -103,7 +80,6 @@ export async function deriveRecoveryPlan(
     return {
       state: terminal.kind,
       probeAttempt: 0,
-      repairCount: 0,
       outputRef: terminal.outputRef,
     };
   }
@@ -125,14 +101,13 @@ async function recoverAfterProbe(
   const probeId = operationId(taskId, 'probe', probeAttempt);
   const probeResult = await completedResult(repository, probeId);
   if (probeResult === undefined) {
-    return { state: 'probing', probeAttempt, repairCount: 0 };
+    return { state: 'probing', probeAttempt };
   }
   assertProbeDecision(probeResult);
   if (probeResult.kind === 'clarify' || probeResult.kind === 'restricted') {
     return {
       state: 'persisting_decision',
       probeAttempt,
-      repairCount: 0,
       sourceOperationId: probeId,
     };
   }
@@ -140,13 +115,12 @@ async function recoverAfterProbe(
     const directId = operationId(taskId, 'direct', probeAttempt);
     const final = await completedResult(repository, directId);
     if (final === undefined) {
-      return { state: 'answering_direct', probeAttempt, repairCount: 0 };
+      return { state: 'answering_direct', probeAttempt };
     }
     assertFinalAnswer(final);
     return {
       state: 'completing',
       probeAttempt,
-      repairCount: 0,
       coverage: final.coverage,
       outputRef: directId,
     };
@@ -154,141 +128,29 @@ async function recoverAfterProbe(
   return recoverAfterResearch(repository, taskId, probeAttempt);
 }
 
+/**
+ * 硬切阶段 4：investigate 分支的整条恢复链塌缩成一次查询——agent operation 要么已完成
+ * （回放它的 FinalAnswer 直投 completing），要么没有（整轮重跑）。中间没有第二个模型环节，
+ * 因此也没有「Gate 过了但 finalize 没落」这类需要逐步回溯的断点。
+ *
+ * 重跑代价是刻意接受的：agent 循环崩在半路时，已登记的候选证据仍在登记簿里（alias 由库
+ * 分配、幂等），重跑只是重新走一遍模型循环，不会产生重复 Evidence。
+ */
 async function recoverAfterResearch(
   repository: AgentRepository,
   taskId: string,
   probeAttempt: number,
 ): Promise<WorkflowRecoveryPlan> {
-  const researchId = operationId(taskId, 'research', probeAttempt);
-  const research = await completedResult(repository, researchId);
-  if (research === undefined) {
-    // BEV-375：research operation 未完成 → 恢复到 'researching'，workflowActors.ts 的
-    // research actor 现在只有 researcherLoop 一条路径（v1 ResearchService 已下线）——
-    // 不管这个任务升级前是打算走 v1 还是已经在跑 v1 研究，重跑都会以 v2 自由工具循环
-    // 从头开始（loop.run，无既有会话）。这是刻意决策：旧研究进度（若有）随 v1 ResearchService
-    // 一起作废，按新链路重新研究，不尝试续接一个已经无法解释的过程态。
-    return { state: 'researching', probeAttempt, repairCount: 0 };
+  const agentId = operationId(taskId, 'agent', probeAttempt);
+  const result = await completedResult(repository, agentId);
+  if (result === undefined) {
+    return { state: 'agent_running', probeAttempt };
   }
-  // P2-9：research operation 落的结果曾经可能是 v2 ResearcherLoopOutcome 或 v1
-  // ResearchPhaseResult 两种形状之一（两链并存期），此处原先先试 v2 assert、不对再退回
-  // v1 assert 解析。v1 分支（含其收口的 recoverAnswer()）已随整条遗留恢复链删除
-  // （论证见上方 RecoverableWorkflowState 注释）。BEV-375 起 research 只走
-  // researcherLoop，落库结果恒为 ResearcherLoopOutcome 形状。
-  assertResearcherLoopOutcome(research);
-  return recoverAfterResearchV2(repository, taskId, probeAttempt, research);
-}
-
-// ── BEV-376：v2 终端作答闸门链路回溯 ─────────────────────────────────────────
-//
-// 断点顺序照 workflowMachine.ts 的实际路由镜像：
-// research(answer_submitted) → answer_gate(repairCount) →
-//   [mechanical_fail 且未修完] → answer_repair(repairCount) → 回到 answer_gate(repairCount+1) →
-//   … → finalize(probeAttempt) / fallback(probeAttempt) → completing。
-// P0-1：语义 Review 一环已删除，gate verdict='pass' 直接进 finalize，不再有中间的
-// targeted re-review 分支。每一步都先查该 operation 是否已完成，未完成就直接把 state
-// 定在对应的进行中状态，不重复调用模型（回放只读 operations 表，不触达 execute()）。
-
-async function recoverAfterResearchV2(
-  repository: AgentRepository,
-  taskId: string,
-  probeAttempt: number,
-  outcome: ResearcherLoopOutcome,
-): Promise<WorkflowRecoveryPlan> {
-  if (outcome.kind === 'cancelled') {
-    return { state: 'cancelled', probeAttempt, repairCount: 0 };
-  }
-  if (outcome.kind === 'blocked') {
-    return {
-      state: 'blocking',
-      probeAttempt,
-      repairCount: 0,
-      outputRef: operationId(taskId, 'research', probeAttempt),
-      blocked: {
-        reasonCode: normalizeBlockedReasonCode(outcome.reasonCode),
-        message: outcome.message,
-        retryable: outcome.retryable,
-      },
-    };
-  }
-  return recoverAnswerV2(repository, taskId, probeAttempt, 0);
-}
-
-async function recoverAnswerV2(
-  repository: AgentRepository,
-  taskId: string,
-  probeAttempt: number,
-  repairCount: number,
-): Promise<WorkflowRecoveryPlan> {
-  const gateId = operationId(taskId, 'answer_gate', repairCount);
-  const gate = await completedResult(repository, gateId);
-  if (gate === undefined) {
-    return { state: 'validating_answer', probeAttempt, repairCount };
-  }
-  assertAnswerGateOutcome(gate);
-
-  if (gate.verdict === 'no_evidence_blocked') {
-    return {
-      state: 'blocking',
-      probeAttempt,
-      repairCount,
-      blocked: { reasonCode: 'required_material_missing', message: gate.message, retryable: false },
-    };
-  }
-  if (gate.verdict === 'fallback') {
-    return recoverFallbackV2(repository, taskId, probeAttempt, repairCount);
-  }
-  if (gate.verdict === 'mechanical_fail') {
-    return recoverRepairV2(repository, taskId, probeAttempt, repairCount);
-  }
-  // pass：机械层全过，语义 Review 一环已删除，直接进 finalize（同 workflowMachine.ts
-  // validating_answer 的路由）。
-  return recoverFinalV2(repository, taskId, probeAttempt, repairCount);
-}
-
-async function recoverRepairV2(
-  repository: AgentRepository,
-  taskId: string,
-  probeAttempt: number,
-  repairCount: number,
-): Promise<WorkflowRecoveryPlan> {
-  // BEV-360：repair operation 按 repairCount 分 key（第 N 次修复落 'answer_repair':N，
-  // 与 answerActorsV2.ts repairAnswer 的写入口径一致；probeAttempt=0 的常规任务上首次
-  // 修复与旧 keying 同 id，旧数据恢复不受影响）。
-  const repairId = operationId(taskId, 'answer_repair', repairCount);
-  const repaired = await completedResult(repository, repairId);
-  if (repaired === undefined) {
-    return { state: 'repairing_answer', probeAttempt, repairCount };
-  }
-  assertAnswerRepairOutput(repaired);
-  return recoverAnswerV2(repository, taskId, probeAttempt, repairCount + 1);
-}
-
-async function recoverFinalV2(
-  repository: AgentRepository,
-  taskId: string,
-  probeAttempt: number,
-  repairCount: number,
-): Promise<WorkflowRecoveryPlan> {
-  const finalId = operationId(taskId, 'finalize', probeAttempt);
-  const final = await completedResult(repository, finalId);
-  if (final === undefined) {
-    return { state: 'finalizing_answer', probeAttempt, repairCount };
-  }
-  assertFinalAnswer(final);
-  return { state: 'completing', probeAttempt, repairCount, coverage: final.coverage, outputRef: finalId };
-}
-
-async function recoverFallbackV2(
-  repository: AgentRepository,
-  taskId: string,
-  probeAttempt: number,
-  repairCount: number,
-): Promise<WorkflowRecoveryPlan> {
-  const fallbackId = operationId(taskId, 'fallback', probeAttempt);
-  const fallback = await completedResult(repository, fallbackId);
-  if (fallback === undefined) {
-    return { state: 'summarizing_evidence_v2', probeAttempt, repairCount };
-  }
-  assertFinalAnswer(fallback);
-  return { state: 'completing', probeAttempt, repairCount, coverage: fallback.coverage, outputRef: fallbackId };
+  assertFinalAnswer(result);
+  return {
+    state: 'completing',
+    probeAttempt,
+    coverage: result.coverage,
+    outputRef: agentId,
+  };
 }

@@ -2,23 +2,22 @@ import {
   AGENT_V2_SCHEMA_VERSION,
   ProtocolValidationError,
   assertProbeDecision,
-  assertResearcherLoopOutcome,
   type AgentFailure,
   type AgentTerminalKind,
   type FrozenTask,
   type PendingDecision,
   type ProbeDecision,
-  type ResearcherLoopOutcome,
 } from './protocol';
 import { operationId, runIdempotentOperation } from './operation';
 import { emitRuntimeEvent } from './runtimeEvents';
 import type { AgentWorkflowServices } from './services';
 import { loadProbeContext, resolvedDecisionFor } from './context';
 import { findPriorAnswerReuse } from './probe/priorAnswerReuse';
+import { synthesizeBypassDecision } from './probe/probeBypass';
 import { persistTerminalState } from './terminalActor';
 import { createAnswerActors } from './answerActors';
-import { createAnswerActorsV2 } from './answerActorsV2';
-import { call, completed, taskFor, type WorkflowActorInput } from './workflowActorShared';
+import { createAgentAnswerActor } from './agentAnswerActor';
+import { call, taskFor, type WorkflowActorInput } from './workflowActorShared';
 
 export type { WorkflowActorInput } from './workflowActorShared';
 
@@ -54,11 +53,13 @@ async function freezeContract(
  * BEV-364：作答环 actor 拆到 answerActors.ts（本文件原已超 400 行约束），此处只装配。
  * 该文件现只剩 answerDirect——compose/review/repair/finalize/summarizeEvidence 已随
  * BEV-375/BEV-368/P2-9 陆续删除。
+ * 硬切阶段 4：investigate 分支的 research + Gate + Compose + Repair + Finalize 五段链塌缩成
+ * agentAnswerActor.ts 的单个 agentRun。
  */
 export function createWorkflowActors(services: AgentWorkflowServices) {
   const now = services.now ?? (() => new Date().toISOString());
   const answerActors = createAnswerActors(services);
-  const answerActorsV2 = createAnswerActorsV2(services);
+  const agentActor = createAgentAnswerActor(services);
 
   return {
     probe: async (input: WorkflowActorInput, signal: AbortSignal): Promise<ProbeDecision> => {
@@ -81,6 +82,9 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
         // BEV-362：上下文在 execute 内部组装 —— 幂等重放命中已完成结果时 execute 不会被调用，
         // 提前预取等于白跑两次查询，且读失败会在认领前抛错、让本可恢复的任务硬失败。
         execute: async () => {
+          // 旁路（probe/probeBypass.ts）：合成决策照常经本 operation 落库，崩溃恢复重放
+          // 命中的仍是同一条已完成结果，幂等口径与真实探测轮一致。
+          if (services.probeBypass) return synthesizeBypassDecision(task);
           const decision = await services.probe.probe({
             ...call(id, signal),
             context: await loadProbeContext(services.repository, task, resolved),
@@ -176,56 +180,8 @@ export function createWorkflowActors(services: AgentWorkflowServices) {
       return result.decision;
     },
 
-    research: async (
-      input: WorkflowActorInput,
-      signal: AbortSignal,
-    ): Promise<ResearcherLoopOutcome> => {
-      const task = await taskFor(services, input.taskId);
-      const probe = await completed(
-        services,
-        operationId(task.taskId, 'probe', input.probeAttempt),
-        assertProbeDecision,
-      );
-      if (probe.kind !== 'investigate') throw new Error('Research requires investigate decision');
-      // BEV-375：v1 ResearchService（Planner/Supervisor 固定阶段链）已下线，research actor
-      // 只走 services.researcherLoop 这一条路径——生产装配（appEntry.ts）恒装配它，缺失
-      // 只可能是测试桩没传，直接报错而不是静默退回已删除的 v1 服务。
-      const loop = services.researcherLoop;
-      if (!loop) {
-        throw new Error('researcherLoop service is not configured for investigate tasks');
-      }
-      const id = operationId(task.taskId, 'research', input.probeAttempt);
-      // run-or-resume：run() 虽"天然可重放"（见 loopDriver.ts 头注释），但它不检查会话
-      // 当前状态就从 turn 0 语义继续，遇到已存在会话（含终态/answer_pending）会误判，
-      // 故存在会话时改走 resume（其 locateResumePoint 正确处理这些分支）。
-      emitRuntimeEvent(services.eventSink, task, { type: 'phase_started', phase: 'research' }, now);
-      const result = await runIdempotentOperation({
-        repository: services.repository,
-        task,
-        phase: 'research',
-        operationId: id,
-        attempt: input.probeAttempt,
-        recover: input.recover,
-        now,
-        validate: assertResearcherLoopOutcome,
-        execute: async () => {
-          const existing = await loop.findSession(task.taskId);
-          return existing
-            ? loop.resume({ researchSessionId: existing.researchSessionId, signal })
-            : loop.run({
-                taskId: task.taskId,
-                conversationId: task.request.conversationId,
-                decision: probe,
-                signal,
-              });
-        },
-      });
-      emitRuntimeEvent(services.eventSink, task, { type: 'phase_completed', phase: 'research' }, now);
-      return result;
-    },
-
     ...answerActors,
-    ...answerActorsV2,
+    ...agentActor,
 
     persistTerminal: (input: WorkflowActorInput): Promise<AgentTerminalKind> =>
       persistTerminalState(services, input, now),

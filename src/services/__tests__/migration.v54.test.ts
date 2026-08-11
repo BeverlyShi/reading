@@ -12,6 +12,9 @@
  *    scope_kind/scope_id 同步；FK 级联关系随新键继续生效。
  *  - AC-agent 不迁移：项目名重名 / 项目已删 的旧 topic: 会话保持原键不动；book: 前缀零迁移。
  *  - AC-幂等：连跑两次 migrate() 版本停在最新、结构与数据不变。
+ *
+ * 注：v68（跨主题连续时间线）之后所有会话键会被再次归并成 'global:main'，凡断言 v54 自身
+ * 回填口径（project:/book:）的用例改用 applyOnly(db, 54) 停在 54 上，不再跑到最新版。
  */
 import { describe, it, expect } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
@@ -48,6 +51,18 @@ async function columns(db: FakeDb, table: string): Promise<string[]> {
   const rows = await db.select<Array<{ name: string }>>(`PRAGMA table_info(${table})`);
   return rows.map(r => r.name);
 }
+/**
+ * 只跑指定版本的那一条迁移。v68（跨主题连续时间线）会把所有会话键再次归并成 'global:main'，
+ * 跑到最新版就看不见 v54 自己的回填口径了——凡是断言「归并到 project:/book:」的用例必须
+ * 停在 54 上；不涉及会话键的用例（列就位 / 账本去重 / 幂等）继续跑全量迁移。
+ */
+async function applyOnly(db: FakeDb, target: number) {
+  const migration = MIGRATIONS.find(m => m.version === target);
+  if (!migration) throw new Error(`缺少迁移 v${target}`);
+  await db.execute(migration.sql);
+  await db.execute('UPDATE schema_version SET version = ?', [target]);
+}
+
 async function applyUpTo(db: FakeDb, target: number) {
   await db.execute('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL DEFAULT 0)');
   await db.execute('INSERT INTO schema_version VALUES (0)');
@@ -210,8 +225,7 @@ describe('迁移 v54 · 统一研究会话会话键（book_id/topic:主题名 �
     await applyUpTo(db, 53);
     await seedV53(db);
 
-    await mig(db);
-    expect(await version(db)).toBe(LATEST);
+    await applyOnly(db, 54);
 
     const rows = await db.select<Array<{ id: string; conversation_id: string }>>(
       'SELECT id, conversation_id FROM ai_conversations ORDER BY id',
@@ -259,7 +273,7 @@ describe('迁移 v54 · 统一研究会话会话键（book_id/topic:主题名 �
     await applyUpTo(db, 53);
     await seedV53(db);
 
-    await mig(db);
+    await applyOnly(db, 54);
 
     const conv = await db.select<Array<{ id: string; scope_kind: string; scope_id: string }>>(
       "SELECT id, scope_kind, scope_id FROM agent_conversations WHERE scope_id = 'proj-1' OR id = 'project:proj-1'",
@@ -293,7 +307,7 @@ describe('迁移 v54 · 统一研究会话会话键（book_id/topic:主题名 �
     await applyUpTo(db, 53);
     await seedV53(db);
 
-    await mig(db);
+    await applyOnly(db, 54);
 
     const ids = (await db.select<Array<{ id: string }>>('SELECT id FROM agent_conversations ORDER BY id')).map(r => r.id);
     expect(ids).toContain('topic:重名主题');

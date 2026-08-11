@@ -237,256 +237,6 @@ export async function rawResultOf(
 }
 
 /**
- * 从 completed search_books 的原始结果派生完整来源集合。状态随 attempt 一起持久化，
- * 无需新增表；旧 raw result 没有 sourceCoverage 时自然视为未完成。
- */
-export async function completedSourceRefs(researchSessionId: string): Promise<Set<string>> {
-  const db = await agentDb();
-  if (!db) return new Set();
-  try {
-    const rows = await db.select<Array<{ raw_result: string | null }>>(
-      `SELECT raw_result FROM agent_search_attempts
-        WHERE research_session_id = ? AND tool = 'search_books' AND status = 'completed'`,
-      [researchSessionId],
-    );
-    const refs = new Set<string>();
-    for (const row of rows) {
-      const results = safeParse<Array<{
-        sourceCoverage?: { sourceRef?: unknown; coverage?: unknown };
-      }>>(row.raw_result, []);
-      for (const result of results) {
-        const state = result.sourceCoverage;
-        if (state?.coverage === 'complete' && typeof state.sourceRef === 'string') {
-          refs.add(state.sourceRef);
-        }
-      }
-    }
-    return refs;
-  } catch (e) {
-    console.warn('[agentV2] completedSourceRefs 失败:', e);
-    return new Set();
-  }
-}
-
-/** 同会话已搜过的 query 指纹集合，供工具实现判重（Set 而非整表加载，只取需要的列） */
-export async function seenFingerprints(researchSessionId: string): Promise<Set<string>> {
-  const db = await agentDb();
-  if (!db) return new Set();
-  try {
-    const rows = await db.select<Array<{ query_fingerprint: string }>>(
-      'SELECT DISTINCT query_fingerprint FROM agent_search_attempts WHERE research_session_id = ?',
-      [researchSessionId],
-    );
-    return new Set(rows.map(r => r.query_fingerprint));
-  } catch (e) {
-    console.warn('[agentV2] seenFingerprints 失败:', e);
-    return new Set();
-  }
-}
-
-/**
- * P0-3：本会话已登记候选覆盖的全部别名序号（alias_ordinal），供 Evidence Assessment 的
- * supportingAliases 合法性校验（research/tools/toolGate.ts 第 8 道闸）——本会话内真实存在
- * 过的别名集合，与「引用资格」（citable）无关，模型自评时引用一条不可引用的候选依然合法。
- */
-export async function knownAliasOrdinals(researchSessionId: string): Promise<Set<number>> {
-  const db = await agentDb();
-  if (!db) return new Set();
-  try {
-    const rows = await db.select<Array<{ alias_ordinal: number }>>(
-      'SELECT alias_ordinal FROM agent_search_candidates WHERE research_session_id = ?',
-      [researchSessionId],
-    );
-    return new Set(rows.map(r => r.alias_ordinal));
-  } catch (e) {
-    console.warn('[agentV2] knownAliasOrdinals 失败:', e);
-    return new Set();
-  }
-}
-
-/**
- * 阶段 2（方案 §3.3）：别名序号 → 产出它的取证轮次（candidates ⋈ attempts）。Evidence
- * Revision 靠它把可引用别名切成「同一轮产出的一批」，一批构成一个 revision。
- *
- * 只读、不落表（同 deriveBudgetState 的取舍）；join 不上 attempt 行的候选不出现在结果里，
- * 调用方按「轮次未知」处理（见 research/evidenceRevision.ts 的降级说明）。
- */
-export async function candidateAcquisitionTurns(researchSessionId: string): Promise<Map<number, number>> {
-  const db = await agentDb();
-  if (!db) return new Map();
-  try {
-    const rows = await db.select<Array<{ alias_ordinal: number; turn_index: number }>>(
-      `SELECT c.alias_ordinal AS alias_ordinal, a.turn_index AS turn_index
-         FROM agent_search_candidates c
-         JOIN agent_search_attempts a ON a.action_id = c.action_id
-        WHERE c.research_session_id = ?`,
-      [researchSessionId],
-    );
-    return new Map(rows.map(r => [r.alias_ordinal, r.turn_index]));
-  } catch (e) {
-    console.warn('[agentV2] candidateAcquisitionTurns 失败:', e);
-    return new Map();
-  }
-}
-
-/** 同会话已登记候选覆盖过的 result_id 集合，供工具实现判重 */
-export async function seenResultIds(researchSessionId: string): Promise<Set<string>> {
-  const db = await agentDb();
-  if (!db) return new Set();
-  try {
-    const rows = await db.select<Array<{ result_id: string | null }>>(
-      `SELECT DISTINCT result_id FROM agent_search_candidates
-        WHERE research_session_id = ? AND result_id IS NOT NULL`,
-      [researchSessionId],
-    );
-    return new Set(rows.map(r => r.result_id).filter((id): id is string => id !== null));
-  } catch (e) {
-    console.warn('[agentV2] seenResultIds 失败:', e);
-    return new Set();
-  }
-}
-
-/**
- * BEV-371：seenFingerprints 的「有效」口径——排除 rejected/failed 的尝试。被拒绝或技术
- * 失败的查询必须允许模型换轮重试，否则一次预算/边界拒绝会把这个方向永久锁死。新增
- * 独立函数而不改 seenFingerprints（全量口径）：后者已有测试与潜在调用点覆盖，
- * 换口径会让「同 query 只要试过就不再算重复」这类既有语义静默改变。
- */
-export async function seenEffectiveFingerprints(researchSessionId: string): Promise<Set<string>> {
-  const db = await agentDb();
-  if (!db) return new Set();
-  try {
-    const rows = await db.select<Array<{ query_fingerprint: string }>>(
-      `SELECT DISTINCT query_fingerprint FROM agent_search_attempts
-        WHERE research_session_id = ? AND status NOT IN ('rejected', 'failed')`,
-      [researchSessionId],
-    );
-    return new Set(rows.map(r => r.query_fingerprint));
-  } catch (e) {
-    console.warn('[agentV2] seenEffectiveFingerprints 失败:', e);
-    return new Set();
-  }
-}
-
-/**
- * P1-1（BEV-368 §8.7）→ #10 改为轮级：本会话内已有效消耗过的 evidence-gap 组合指纹 →
- * 占用过它的 turn_index 集合——排除 rejected/failed，与 seenEffectiveFingerprints 同一口径
- * （被拒绝或技术失败的尝试不该把这个 gap+tool+范围组合永久锁死）。gap_fingerprint 是研究层
- * （research/tools/toolGate.ts）算好落库的完整指纹串，这里只按值分组，不重新计算——避免持久层
- * 反向依赖 research/queryFingerprint.ts。
- *
- * 返回轮次集合而不是次数：判重单位是「不同研究轮」，同轮并发的多条 query 只算一次；调用方
- * （research/toolExecutor.ts）还要从集合里剔除当前轮再计数，崩溃重放时才能得到与未中断执行
- * 完全相同的配额（否则本轮已落库的兄弟调用会把自己这一轮算成「此前占用过」）。不加表、不加
- * migration——turn_index 与 gap_fingerprint 都已经是 agent_search_attempts 的既有列。
- */
-export async function consumedGapFingerprints(researchSessionId: string): Promise<Map<string, Set<number>>> {
-  const db = await agentDb();
-  if (!db) return new Map();
-  try {
-    const rows = await db.select<Array<{ gap_fingerprint: string; turn_index: number }>>(
-      `SELECT DISTINCT gap_fingerprint, turn_index FROM agent_search_attempts
-        WHERE research_session_id = ? AND status NOT IN ('rejected', 'failed')
-          AND gap_fingerprint IS NOT NULL`,
-      [researchSessionId],
-    );
-    const turnsByFingerprint = new Map<string, Set<number>>();
-    for (const row of rows) {
-      const turns = turnsByFingerprint.get(row.gap_fingerprint) ?? new Set<number>();
-      turns.add(row.turn_index);
-      turnsByFingerprint.set(row.gap_fingerprint, turns);
-    }
-    return turnsByFingerprint;
-  } catch (e) {
-    console.warn('[agentV2] consumedGapFingerprints 失败:', e);
-    return new Map();
-  }
-}
-
-/**
- * 特斯拉方案 4b（换措辞重试）：evidence-gap 组合指纹 → 该组合下已经真正试过的 query 原文
- * （带所属轮次）。toolGate 第 7 道闸靠它判「第 3 轮这条 query 是不是真的换了措辞」——光有
- * consumedGapFingerprints 的轮数答不了这个问题，query 原文只在 agent_search_attempts.query
- * 里有。同样不加表、不加 migration：query 与 turn_index 都是既有列。
- *
- * 过滤口径与 consumedGapFingerprints 完全一致（排除 rejected/failed、只取有 gap_fingerprint
- * 的行），两者必须同源——一条 attempt 若算进了「占用轮数」，它的 query 就得能被拿来比对，
- * 否则会出现「按轮数该拦，却因为查不到历史 query 而无从判断」的空档。
- *
- * 带上 turnIndex 而不是直接给 query 数组：调用方（research/toolExecutor.ts）必须剔除当前轮
- * 再比对，否则崩溃重放时本轮兄弟调用（乃至这条调用自己）已落库的 query 会和自己比出「实质
- * 相同」，同一批同一轮跑出与首跑不同的结论。
- */
-export async function consumedGapQueries(
-  researchSessionId: string,
-): Promise<Map<string, Array<{ turnIndex: number; query: string }>>> {
-  const db = await agentDb();
-  if (!db) return new Map();
-  try {
-    const rows = await db.select<Array<{ gap_fingerprint: string; turn_index: number; query: string }>>(
-      `SELECT DISTINCT gap_fingerprint, turn_index, query FROM agent_search_attempts
-        WHERE research_session_id = ? AND status NOT IN ('rejected', 'failed')
-          AND gap_fingerprint IS NOT NULL`,
-      [researchSessionId],
-    );
-    const queriesByFingerprint = new Map<string, Array<{ turnIndex: number; query: string }>>();
-    for (const row of rows) {
-      const entries = queriesByFingerprint.get(row.gap_fingerprint) ?? [];
-      entries.push({ turnIndex: row.turn_index, query: row.query });
-      queriesByFingerprint.set(row.gap_fingerprint, entries);
-    }
-    return queriesByFingerprint;
-  } catch (e) {
-    console.warn('[agentV2] consumedGapQueries 失败:', e);
-    return new Map();
-  }
-}
-
-/**
- * BEV-376：作答闸门 Risk Gate 的信号来源之一——同会话内被结构化闸门/预算/技术失败
- * 拒绝过的检索调用数。rejected 单独统计（不含 failed/empty）：那两种是"搜了但没料"，
- * 不代表模型的检索行为本身有问题，只有 rejected 才是真正"越界/超预算/重复"的信号。
- */
-export async function rejectedAttemptCount(researchSessionId: string): Promise<number> {
-  const db = await agentDb();
-  if (!db) return 0;
-  try {
-    const rows = await db.select<Array<{ n: number }>>(
-      `SELECT COUNT(*) AS n FROM agent_search_attempts
-        WHERE research_session_id = ? AND status = 'rejected'`,
-      [researchSessionId],
-    );
-    return rows[0]?.n ?? 0;
-  } catch (e) {
-    console.warn('[agentV2] rejectedAttemptCount 失败:', e);
-    return 0;
-  }
-}
-
-/**
- * #16：本会话内是否已发生过至少一次 assessment_required 拒绝——防死锁一次性豁免开关的
- * 持久化基线，同 rejectedAttemptCount 的口径（现算不落表）。只看是否存在，不计数：命中
- * 一次即代表模型已经收到过一次结构化拒绝，之后的同类违规改走豁免放行（见 research/tools/
- * toolGate.ts 第 9 道闸）。
- */
-export async function assessmentViolationOccurred(researchSessionId: string): Promise<boolean> {
-  const db = await agentDb();
-  if (!db) return false;
-  try {
-    const rows = await db.select<Array<{ n: number }>>(
-      `SELECT COUNT(*) AS n FROM agent_search_attempts
-        WHERE research_session_id = ? AND status = 'rejected' AND error_code = 'assessment_required'
-        LIMIT 1`,
-      [researchSessionId],
-    );
-    return (rows[0]?.n ?? 0) > 0;
-  } catch (e) {
-    console.warn('[agentV2] assessmentViolationOccurred 失败:', e);
-    return false;
-  }
-}
-
-/**
  * BEV-373：read_page 判重的定点查询——同会话内已成功读取（status='completed'）过同一
  * canonical URL 的 attempt。查不到（含 rejected/failed/empty/running）都算「没读过」，
  * 让模型能对同一 URL 重试——只有真正拿到过段落的一次 attempt 才值得复用。
@@ -510,31 +260,6 @@ export async function completedReadPageAttemptByUrl(
   } catch (e) {
     console.warn('[agentV2] completedReadPageAttemptByUrl 失败:', e);
     return null;
-  }
-}
-
-/**
- * BEV-375：Loop Guard 的「连续无进展」判据来源——按 turn_index 聚合本会话每轮登记出的
- * 候选证据数（含整轮全被拒/技术失败：那些轮次不会在 agent_search_attempts 里留下任何
- * 关联候选，join 后天然不出现在结果里，调用方按 `map.get(turn) ?? 0` 处理即为零）。
- * 现算不落表，同 deriveBudgetState 的取舍——计数表本身又是一份要保持同步的状态。
- */
-export async function newCandidateCountsByTurn(researchSessionId: string): Promise<Map<number, number>> {
-  const db = await agentDb();
-  if (!db) return new Map();
-  try {
-    const rows = await db.select<Array<{ turn_index: number; n: number }>>(
-      `SELECT a.turn_index AS turn_index, COUNT(c.candidate_ref) AS n
-         FROM agent_search_attempts a
-         LEFT JOIN agent_search_candidates c ON c.action_id = a.action_id
-        WHERE a.research_session_id = ?
-        GROUP BY a.turn_index`,
-      [researchSessionId],
-    );
-    return new Map(rows.map(r => [r.turn_index, r.n]));
-  } catch (e) {
-    console.warn('[agentV2] newCandidateCountsByTurn 失败:', e);
-    return new Map();
   }
 }
 
@@ -594,43 +319,23 @@ export async function candidateByRef(
   }
 }
 
+/**
+ * 别名 → 候选。查询异常一律上抛，不吞：唯一调用方是引用晋升（research/citationPromotion.ts），
+ * 那里把 null 解释成「模型引用了不存在的别名」并丢弃这条引用——DB 抖一下就会静默交付一份
+ * 无角标答案，还查不出原因。抛出去让 agentRun 落可重试失败，是比无声降级更诚实的收口。
+ */
 export async function candidateByAlias(
   researchSessionId: string,
   aliasOrdinal: number,
 ): Promise<SearchCandidateRecord | null> {
   const db = await agentDb();
   if (!db) return null;
-  try {
-    const rows = await db.select<CandidateRow[]>(
-      `SELECT ${CANDIDATE_COLUMNS} FROM agent_search_candidates
-        WHERE research_session_id = ? AND alias_ordinal = ?`,
-      [researchSessionId, aliasOrdinal],
-    );
-    return rows[0] ? rowToCandidate(rows[0]) : null;
-  } catch (e) {
-    console.warn('[agentV2] candidateByAlias 失败:', e);
-    return null;
-  }
-}
-
-/** BEV-371：同会话内按 result_id 定点查——检索结果复用判定（同一 chunk/url 被不同 query 搜回） */
-export async function candidateByResultId(
-  researchSessionId: string,
-  resultId: string,
-): Promise<SearchCandidateRecord | null> {
-  const db = await agentDb();
-  if (!db) return null;
-  try {
-    const rows = await db.select<CandidateRow[]>(
-      `SELECT ${CANDIDATE_COLUMNS} FROM agent_search_candidates
-        WHERE research_session_id = ? AND result_id = ? LIMIT 1`,
-      [researchSessionId, resultId],
-    );
-    return rows[0] ? rowToCandidate(rows[0]) : null;
-  } catch (e) {
-    console.warn('[agentV2] candidateByResultId 失败:', e);
-    return null;
-  }
+  const rows = await db.select<CandidateRow[]>(
+    `SELECT ${CANDIDATE_COLUMNS} FROM agent_search_candidates
+      WHERE research_session_id = ? AND alias_ordinal = ?`,
+    [researchSessionId, aliasOrdinal],
+  );
+  return rows[0] ? rowToCandidate(rows[0]) : null;
 }
 
 /**
@@ -755,6 +460,50 @@ export async function registerCandidate(
   throw lastError instanceof Error
     ? lastError
     : new Error(`registerCandidate: alias 分配重试耗尽 (${record.candidateRef})`);
+}
+
+/** upgradeCandidateSnapshot 允许改写的三列：快照本身，不含身份与别名 */
+export interface CandidateSnapshotUpgrade {
+  snippet: string;
+  sourceFacts: Record<string, unknown>;
+  origin?: 'search' | 'read_page';
+}
+
+/**
+ * 快照升级：同一材料先被搜索摘要登记（origin='search'）、随后被读页展开原文时，把候选行的
+ * 快照换成原文。candidate_ref 是 (会话, resultId) 派生的稳定业务键，这种情况下走
+ * registerCandidate 只会命中幂等短路原样返回旧行，抓到的全文被丢弃。
+ *
+ * 只改 snippet / source_facts / origin 三列，alias_ordinal 与 action_id 一律不动：alias 是
+ * 模型引用与作答渲染的唯一钥匙，编号一漂，模型已经写下的 src_N 就指向别的材料了；action_id
+ * 留在首次登记它的那次动作上（预算按 attempt 计，读页那次调用自己已认领过一条 attempt）。
+ *
+ * 不回写 agent_evidence：晋升只发生在出口（引用即晋升），工具阶段这条候选不可能已有晋升
+ * 记录，所以「evidence.payload 还留着旧摘要」的情况在本方法的调用时机下不存在。
+ *
+ * 行不存在返回 null（调用方据此回落到 registerCandidate），不抛错——首次读一个新 URL 本来
+ * 就没有候选行可升级。
+ */
+export async function upgradeCandidateSnapshot(
+  researchSessionId: string,
+  candidateRef: string,
+  snapshot: CandidateSnapshotUpgrade,
+): Promise<SearchCandidateRecord | null> {
+  const db = await requireAgentDb('upgradeCandidateSnapshot');
+  const result = await db.execute(
+    `UPDATE agent_search_candidates
+        SET snippet = ?, source_facts = ?, origin = ?
+      WHERE candidate_ref = ? AND research_session_id = ?`,
+    [
+      snapshot.snippet,
+      JSON.stringify(snapshot.sourceFacts),
+      snapshot.origin ?? null,
+      candidateRef,
+      researchSessionId,
+    ],
+  );
+  if (result.rowsAffected === 0) return null;
+  return candidateByRef(researchSessionId, candidateRef);
 }
 
 // ── 预算派生 ──────────────────────────────────────────────────────────────

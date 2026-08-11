@@ -46,17 +46,20 @@ export async function saveMessage(
   content: string,
   id: string = crypto.randomUUID(),
   createdAt: string = new Date().toISOString(),
+  env?: string,
 ): Promise<string> {
   const db = await requireAgentDb('saveMessage');
   const existing = await db.select<Array<{ id: string; content: string }>>(
     'SELECT id, content FROM agent_messages WHERE id = ?',
     [id],
   );
+  // env 撞 id 时用 COALESCE 保底：「重新回答」等幂等重写不带 env，直接覆盖会把已有留痕抹掉
   await db.execute(
-    `INSERT INTO agent_messages (id, conversation_id, role, content, created_at)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET content = excluded.content`,
-    [id, conversationId, role, content, isoToMs(createdAt)],
+    `INSERT INTO agent_messages (id, conversation_id, role, content, created_at, env)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET content = excluded.content,
+                                   env = COALESCE(excluded.env, agent_messages.env)`,
+    [id, conversationId, role, content, isoToMs(createdAt), env ?? null],
   );
   const contentChanged = existing.length > 0 && existing[0].content !== content;
   if (contentChanged) {
@@ -74,10 +77,17 @@ interface MessageRow {
   role: 'user' | 'assistant';
   content: string;
   created_at: number;
+  env: string | null;
 }
 
 function toTurn(r: MessageRow): ConversationTurn {
-  return { messageId: r.id, role: r.role, content: r.content, createdAt: msToIso(r.created_at) };
+  return {
+    messageId: r.id,
+    role: r.role,
+    content: r.content,
+    createdAt: msToIso(r.created_at),
+    ...(r.env ? { env: r.env } : {}),
+  };
 }
 
 /**
@@ -93,7 +103,7 @@ export async function loadRecentTurns(
   if (!db) return [];
   try {
     const rows = await db.select<MessageRow[]>(
-      `SELECT id, role, content, created_at FROM agent_messages
+      `SELECT id, role, content, created_at, env FROM agent_messages
         WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`,
       [conversationId, limit],
     );
@@ -111,7 +121,7 @@ export async function loadTurnsByIds(ids: string[]): Promise<ConversationTurn[]>
   try {
     const placeholders = ids.map(() => '?').join(',');
     const rows = await db.select<MessageRow[]>(
-      `SELECT id, role, content, created_at FROM agent_messages WHERE id IN (${placeholders})`,
+      `SELECT id, role, content, created_at, env FROM agent_messages WHERE id IN (${placeholders})`,
       ids,
     );
     const byId = new Map(rows.map(r => [r.id, toTurn(r)]));
@@ -132,7 +142,7 @@ export async function loadTurnsByIdsForConversation(
   try {
     const placeholders = ids.map(() => '?').join(',');
     const rows = await db.select<MessageRow[]>(
-      `SELECT id, role, content, created_at FROM agent_messages
+      `SELECT id, role, content, created_at, env FROM agent_messages
         WHERE conversation_id = ? AND id IN (${placeholders})`,
       [conversationId, ...ids],
     );
@@ -141,6 +151,29 @@ export async function loadTurnsByIdsForConversation(
   } catch (e) {
     console.warn('[agentV2] loadTurnsByIdsForConversation 失败:', e);
     return [];
+  }
+}
+
+/**
+ * 取单条消息的环境留痕（迁移 v69 的 env 列）。用于判断滚动摘要是在哪个环境下生成的
+ * （摘要只带 coveredThroughMessageId，环境挂在消息上）。旧数据 / 读不到一律 undefined，
+ * 调用方按「不知道」保守处理。
+ */
+export async function loadMessageEnv(
+  conversationId: string,
+  messageId: string,
+): Promise<string | undefined> {
+  const db = await agentDb();
+  if (!db || !messageId) return undefined;
+  try {
+    const rows = await db.select<Array<{ env: string | null }>>(
+      'SELECT env FROM agent_messages WHERE conversation_id = ? AND id = ?',
+      [conversationId, messageId],
+    );
+    return rows[0]?.env ?? undefined;
+  } catch (e) {
+    console.warn('[agentV2] loadMessageEnv 失败:', e);
+    return undefined;
   }
 }
 
