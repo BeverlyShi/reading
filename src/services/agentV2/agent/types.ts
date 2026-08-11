@@ -1,0 +1,36 @@
+/**
+ * agent/types.ts — agent 循环工具层的共享类型（硬切阶段 1）
+ *
+ * 只放 tools.ts / toolRuntime.ts 都要用的形状，避免两边互相 import 造成环，也避免单文件超限。
+ */
+
+/**
+ * 一条已登记进证据登记簿的候选，模型只看得到 alias（src_N）与 snippet；
+ * candidateRef / sourceFacts 是代码侧的真值，供引用晋升与作答渲染使用。
+ */
+export interface AgentEvidence {
+  /** `src_N`，N 即登记簿分配的 alias_ordinal（不在内存里自增） */
+  alias: string;
+  candidateRef: string;
+  sourceType: 'book' | 'web';
+  snippet: string;
+  /** 与 SearchCandidateRecord.sourceFacts 同一份形状：book/web 各自的定位事实 */
+  sourceFacts: Record<string, unknown>;
+}
+
+/** 单次工具执行的结果：回灌给模型的 tool 消息内容 + 本次新登记的证据 */
+export interface ToolExecOutcome {
+  toolMessageContent: string;
+  evidence: AgentEvidence[];
+}
+
+/**
+ * 工具政策：决定模型这一次运行能看到哪些工具、以及 search_book 要不要暴露 bookId 旋钮。
+ * - `webAllowed=false`：用户显式 book_only，search_web / fetch_url 根本不进工具列表——
+ *   不给模型「调用了再被拒」的机会，省一整轮往返；
+ * - `multiBook=false`：检索范围只有一本书，bookId 参数对模型没有意义，schema 里不出现。
+ */
+export interface AgentToolPolicy {
+  webAllowed: boolean;
+  multiBook: boolean;
+}

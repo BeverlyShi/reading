@@ -1,0 +1,334 @@
+/**
+ * toolRuntime.test.ts — agent 工具层：政策过滤 / 证据登记 / 文案型失败（硬切阶段 1）
+ *
+ * 全部依赖走桩（searchBooks / webSearch / readWebpage / 登记簿写入），不碰 DB、不读 .env：
+ * 这一层的正确性只关乎「执行 → 登记 → 说清楚」，登记簿自身的别名分配另有单测覆盖。
+ */
+import { describe, it, expect, vi } from 'vitest';
+
+import { buildAgentTools } from '../tools';
+import { createToolRuntime, type ToolRuntimeDeps, type ToolRuntimeInput } from '../toolRuntime';
+import type { NormalizedSearchResult, SearchCandidateRecord } from '../../protocol';
+import type { WebSearchResult } from '../../../webSearchService';
+
+function toolNames(tools: object[]): string[] {
+  return tools.map(t => (t as { function: { name: string } }).function.name);
+}
+
+function bookParams(tools: object[]): Record<string, unknown> {
+  const book = tools.find(t => (t as { function: { name: string } }).function.name === 'search_book');
+  return (book as { function: { parameters: { properties: Record<string, unknown> } } })
+    .function.parameters.properties;
+}
+
+function bookHit(over: Partial<NormalizedSearchResult> = {}): NormalizedSearchResult {
+  return {
+    resultRef: 'book:b1#c1',
+    actionId: 'a1',
+    questionId: 'agent',
+    source: 'book',
+    title: '《活着》 · 第三章',
+    snippet: '福贵把牛牵回了家。',
+    citable: true,
+    book: {
+      bookRef: 'book:b1',
+      bookTitle: '活着',
+      chapterTitle: '第三章',
+      chunkId: 'c1',
+      text: '福贵把牛牵回了家。整段原文。',
+      cfiStart: '/6/4!/4/2',
+      cfiEnd: '/6/4!/4/8',
+      contextNote: '本段讲福贵买牛',
+      origin: 'search_anchor',
+    },
+    ...over,
+  };
+}
+
+function webHit(over: Partial<WebSearchResult> = {}): WebSearchResult {
+  return {
+    title: '特斯拉收盘价',
+    url: 'https://example.com/tsla',
+    snippet: '特斯拉周五收于 300 美元。',
+    siteName: 'Example News',
+    publishedAt: '2026-08-08',
+    provider: 'tavily',
+    ...over,
+  };
+}
+
+interface Harness {
+  runtime: ReturnType<typeof createToolRuntime>;
+  deps: ToolRuntimeDeps;
+  attempts: Parameters<ToolRuntimeDeps['insertAttempt']>[0][];
+  registered: Parameters<ToolRuntimeDeps['registerCandidate']>[0][];
+}
+
+function makeHarness(over: {
+  input?: Partial<ToolRuntimeInput>;
+  deps?: Partial<ToolRuntimeDeps>;
+} = {}): Harness {
+  const attempts: Parameters<ToolRuntimeDeps['insertAttempt']>[0][] = [];
+  const registered: Parameters<ToolRuntimeDeps['registerCandidate']>[0][] = [];
+  // 登记簿的别名分配语义：按会话内 MAX(alias_ordinal)+1，同 candidateRef 重放回原别名
+  const byRef = new Map<string, SearchCandidateRecord>();
+  const deps: ToolRuntimeDeps = {
+    searchBooks: vi.fn(async () => [] as NormalizedSearchResult[]),
+    webSearch: vi.fn(async () => ({ results: [] as WebSearchResult[], isWeakHit: false, unavailable: false })),
+    readWebpage: vi.fn(async () => null),
+    insertAttempt: vi.fn(async record => {
+      attempts.push(record);
+      return true;
+    }),
+    registerCandidate: vi.fn(async record => {
+      registered.push(record);
+      const existing = byRef.get(record.candidateRef);
+      if (existing) return existing;
+      const created: SearchCandidateRecord = { ...record, aliasOrdinal: byRef.size + 1 };
+      byRef.set(record.candidateRef, created);
+      return created;
+    }),
+    ...over.deps,
+  };
+  const input: ToolRuntimeInput = {
+    researchSessionId: 'rs-1',
+    currentTurnIndex: () => 0,
+    searchableBookIds: ['b1'],
+    bookTitles: new Map([['b1', '活着']]),
+    ...over.input,
+  };
+  return { runtime: createToolRuntime(input, deps), deps, attempts, registered };
+}
+
+describe('buildAgentTools 政策过滤', () => {
+  it('webAllowed=false 时只留 search_book', () => {
+    expect(toolNames(buildAgentTools({ webAllowed: false, multiBook: true }))).toEqual(['search_book']);
+  });
+
+  it('webAllowed=true 时三件工具齐全', () => {
+    expect(toolNames(buildAgentTools({ webAllowed: true, multiBook: false })))
+      .toEqual(['search_book', 'search_web', 'fetch_url']);
+  });
+
+  it('单书场景 search_book 不暴露 bookId 参数', () => {
+    expect(Object.keys(bookParams(buildAgentTools({ webAllowed: true, multiBook: false })))).toEqual(['query']);
+  });
+
+  it('多书场景 search_book 暴露 bookId 参数', () => {
+    expect(Object.keys(bookParams(buildAgentTools({ webAllowed: true, multiBook: true }))))
+      .toEqual(['query', 'bookId']);
+  });
+});
+
+describe('search_book', () => {
+  it('src_N 取登记簿分配的 alias_ordinal，book sourceFacts 带全定位事实', async () => {
+    const h = makeHarness({
+      deps: { searchBooks: vi.fn(async () => [bookHit(), bookHit({ resultRef: 'book:b1#c2' })]) },
+    });
+    const outcome = await h.runtime.executeTool('search_book', JSON.stringify({ query: '福贵的牛' }));
+
+    expect(outcome.evidence.map(e => e.alias)).toEqual(['src_1', 'src_2']);
+    expect(outcome.toolMessageContent).toContain('[src_1] 《《活着》 · 第三章》');
+    expect(outcome.toolMessageContent).toContain('福贵把牛牵回了家。');
+
+    const first = h.registered[0];
+    expect(first.sourceType).toBe('book');
+    expect(first.citable).toBe(true);
+    expect(first.actionId).toBe(h.attempts[0].actionId);
+    expect(first.sourceFacts).toMatchObject({
+      bookRef: 'book:b1',
+      bookTitle: '活着',
+      chapterTitle: '第三章',
+      cfiStart: '/6/4!/4/2',
+      cfiEnd: '/6/4!/4/8',
+      chunkId: 'c1',
+      text: '福贵把牛牵回了家。整段原文。',
+    });
+    // contextNote 走独立列，不混进可引用来源事实
+    expect(first.sourceFacts).not.toHaveProperty('contextNote');
+    expect(first.contextNote).toBe('本段讲福贵买牛');
+  });
+
+  it('先 insertAttempt 再 registerCandidate，attempt 落 completed 且带目标范围', async () => {
+    const h = makeHarness({ deps: { searchBooks: vi.fn(async () => [bookHit()]) } });
+    await h.runtime.executeTool('search_book', JSON.stringify({ query: '福贵的牛' }));
+
+    expect(h.attempts).toHaveLength(1);
+    expect(h.attempts[0]).toMatchObject({
+      researchSessionId: 'rs-1',
+      turnIndex: 0,
+      tool: 'search_books',
+      query: '福贵的牛',
+      targetRefs: ['book:b1'],
+      status: 'completed',
+    });
+    const order = (h.deps.insertAttempt as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0];
+    const registerOrder = (h.deps.registerCandidate as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0];
+    expect(order).toBeLessThan(registerOrder);
+  });
+
+  it('bookId 收窄检索范围', async () => {
+    const searchBooks = vi.fn<ToolRuntimeDeps['searchBooks']>(async () => [bookHit()]);
+    const h = makeHarness({
+      input: { searchableBookIds: ['b1', 'b2'], bookTitles: new Map([['b1', '活着'], ['b2', '许三观']]) },
+      deps: { searchBooks },
+    });
+    await h.runtime.executeTool('search_book', JSON.stringify({ query: 'x', bookId: 'b2' }));
+
+    expect(searchBooks.mock.calls[0][0].searchableBookIds).toEqual(['b2']);
+    expect(h.attempts[0].targetRefs).toEqual(['book:b2']);
+  });
+
+  it('bookId 越界返回文案提示且不执行检索', async () => {
+    const searchBooks = vi.fn(async () => [bookHit()]);
+    const h = makeHarness({ deps: { searchBooks } });
+    const outcome = await h.runtime.executeTool('search_book', JSON.stringify({ query: 'x', bookId: 'b9' }));
+
+    expect(outcome.evidence).toEqual([]);
+    expect(outcome.toolMessageContent).toContain('bookId「b9」不在本次可检索的范围内');
+    expect(outcome.toolMessageContent).toContain('b1（活着）');
+    expect(searchBooks).not.toHaveBeenCalled();
+    expect(h.attempts).toHaveLength(0);
+  });
+
+  it('缺 query / 无命中都返回文案，不登记证据', async () => {
+    const h = makeHarness();
+    const missing = await h.runtime.executeTool('search_book', '{}');
+    expect(missing.toolMessageContent).toContain('缺少 query 参数');
+    const empty = await h.runtime.executeTool('search_book', JSON.stringify({ query: '不存在' }));
+    expect(empty.toolMessageContent).toContain('未检索到相关书内片段');
+    expect(h.registered).toHaveLength(0);
+  });
+});
+
+describe('search_web', () => {
+  it('web sourceFacts 带 url/title/publisher/publishedAt/fetchedAt/origin', async () => {
+    const h = makeHarness({
+      deps: { webSearch: vi.fn(async () => ({ results: [webHit()], isWeakHit: false, unavailable: false })) },
+    });
+    const outcome = await h.runtime.executeTool('search_web', JSON.stringify({ query: 'tsla', topic: 'finance' }));
+
+    expect(outcome.evidence[0].alias).toBe('src_1');
+    expect(outcome.toolMessageContent).toContain('[src_1] 特斯拉收盘价（https://example.com/tsla） · 发布于 2026-08-08');
+    const facts = h.registered[0].sourceFacts as Record<string, unknown>;
+    expect(facts).toMatchObject({
+      url: 'https://example.com/tsla',
+      title: '特斯拉收盘价',
+      publisher: 'Example News',
+      publishedAt: '2026-08-08',
+      origin: 'search',
+    });
+    expect(typeof facts.fetchedAt).toBe('string');
+    expect(h.registered[0].origin).toBe('search');
+    expect(h.attempts[0]).toMatchObject({ tool: 'search_web', query: 'tsla', status: 'completed' });
+  });
+
+  it('透传 topic/freshness，非法枚举当没传', async () => {
+    const webSearch = vi.fn<ToolRuntimeDeps['webSearch']>(
+      async () => ({ results: [webHit()], isWeakHit: false, unavailable: false }),
+    );
+    const h = makeHarness({ deps: { webSearch } });
+    await h.runtime.executeTool('search_web', JSON.stringify({ query: 'q', topic: 'news', freshness: 'week' }));
+    expect(webSearch.mock.calls[0][1]).toEqual({ topic: 'news', freshness: 'week' });
+
+    await h.runtime.executeTool('search_web', JSON.stringify({ query: 'q2', topic: 'sports' }));
+    expect(webSearch.mock.calls[1][1]).toEqual({});
+  });
+
+  it('无发布日期时明说无日期', async () => {
+    const h = makeHarness({
+      deps: {
+        webSearch: vi.fn(async () => ({
+          results: [webHit({ publishedAt: undefined })], isWeakHit: false, unavailable: false,
+        })),
+      },
+    });
+    const outcome = await h.runtime.executeTool('search_web', JSON.stringify({ query: 'q' }));
+    expect(outcome.toolMessageContent).toContain('· 无发布日期');
+  });
+
+  it('unavailable 时如实告知且不登记', async () => {
+    const h = makeHarness({
+      deps: { webSearch: vi.fn(async () => ({ results: [], isWeakHit: true, unavailable: true })) },
+    });
+    const outcome = await h.runtime.executeTool('search_web', JSON.stringify({ query: 'q' }));
+    expect(outcome.toolMessageContent).toContain('联网搜索不可用');
+    expect(outcome.evidence).toEqual([]);
+    expect(h.attempts).toHaveLength(0);
+  });
+});
+
+describe('fetch_url', () => {
+  it('登记全文并在截断时如实告知', async () => {
+    const h = makeHarness({
+      deps: {
+        readWebpage: vi.fn(async () => ({ content: '页面正文。', title: '标题', truncated: true })),
+      },
+    });
+    const outcome = await h.runtime.executeTool('fetch_url', JSON.stringify({ url: 'https://example.com/a' }));
+
+    expect(outcome.evidence[0].alias).toBe('src_1');
+    expect(outcome.toolMessageContent).toContain('页面过长，正文已截断');
+    expect(outcome.toolMessageContent).toContain('页面正文。');
+    expect(h.registered[0]).toMatchObject({ sourceType: 'web', citable: true, origin: 'read_page' });
+    expect(h.registered[0].sourceFacts).toMatchObject({
+      url: 'https://example.com/a', title: '标题', origin: 'read_page',
+    });
+    expect(h.attempts[0]).toMatchObject({ tool: 'read_page', query: 'https://example.com/a', status: 'completed' });
+  });
+
+  it('未截断时不带截断提示', async () => {
+    const h = makeHarness({
+      deps: { readWebpage: vi.fn(async () => ({ content: '短正文', truncated: false })) },
+    });
+    const outcome = await h.runtime.executeTool('fetch_url', JSON.stringify({ url: 'https://example.com/b' }));
+    expect(outcome.toolMessageContent).not.toContain('已截断');
+  });
+
+  it('抓取失败 / 空正文 / 缺 url 一律文案型结果', async () => {
+    const h = makeHarness();
+    const failed = await h.runtime.executeTool('fetch_url', JSON.stringify({ url: 'https://example.com/c' }));
+    expect(failed.toolMessageContent).toContain('抓取失败');
+    expect(failed.evidence).toEqual([]);
+
+    const empty = makeHarness({
+      deps: { readWebpage: vi.fn(async () => ({ content: '   ', truncated: false })) },
+    });
+    const emptyOutcome = await empty.runtime.executeTool('fetch_url', JSON.stringify({ url: 'https://example.com/d' }));
+    expect(emptyOutcome.toolMessageContent).toContain('正文为空');
+
+    const missing = await h.runtime.executeTool('fetch_url', '{}');
+    expect(missing.toolMessageContent).toContain('缺少 url 参数');
+    expect(h.attempts).toHaveLength(0);
+  });
+});
+
+describe('协议错误与证据表', () => {
+  it('非法 JSON / 非对象参数 / 未知工具都返回纠错文案，不抛错', async () => {
+    const h = makeHarness();
+    const badJson = await h.runtime.executeTool('search_book', '{query:');
+    expect(badJson.toolMessageContent).toContain('不是合法 JSON');
+
+    const notObject = await h.runtime.executeTool('search_book', '"query"');
+    expect(notObject.toolMessageContent).toContain('必须是 JSON 对象');
+
+    const unknown = await h.runtime.executeTool('search_novel', '{}');
+    expect(unknown.toolMessageContent).toContain('未知工具「search_novel」');
+    expect(h.attempts).toHaveLength(0);
+  });
+
+  it('evidenceList 按登记顺序累计，同一材料复搜复用原别名', async () => {
+    const h = makeHarness({
+      deps: {
+        searchBooks: vi.fn(async () => [bookHit()]),
+        webSearch: vi.fn(async () => ({ results: [webHit()], isWeakHit: false, unavailable: false })),
+      },
+    });
+    await h.runtime.executeTool('search_book', JSON.stringify({ query: 'q1' }));
+    await h.runtime.executeTool('search_web', JSON.stringify({ query: 'q2' }));
+    const again = await h.runtime.executeTool('search_book', JSON.stringify({ query: 'q3' }));
+
+    expect(again.evidence[0].alias).toBe('src_1');
+    expect(h.runtime.evidenceList().map(e => e.alias)).toEqual(['src_1', 'src_2', 'src_1']);
+  });
+});
