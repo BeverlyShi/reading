@@ -16,9 +16,11 @@
  * 仍是 resolvedScope / sourceConstraint——翻译发生在本文件（见 beginResearchInput），
  * TaskContract、研究会话、持久化与恢复协议一概不动。
  *
- * P2-2：范围内目标资源语言唯一可确定时，begin_research 可另外携带 initialQuery/queryLanguage
- * ——Runtime 首搜合成（loopDriver.bootstrapSearchCalls）优先复用它，跳过语言闸判定（见
- * initialQueryOf/uniqueResourceLanguageOf）。语言不唯一时不做该项校验，回退到既有合成规则。
+ * 方案 4c：begin_research 的 initialQuery 是 Runtime 首搜的唯一 query 来源
+ * （loopDriver.bootstrapSearchCalls，不再回退 resolvedQuestion 原文），契约上恒必填；
+ * queryLanguage 仍只在目标资源语言唯一可确定时给出（见 initialQueryOf/uniqueResourceLanguageOf）。
+ * 「必填」由 prompt 与工具 schema 约束模型，本层不硬校验——legacy 落库数据没有这两个字段，
+ * 恢复重放要能原样通过。
  */
 
 import {
@@ -161,21 +163,28 @@ function uniqueResourceLanguageOf(
 }
 
 /**
- * P2-2：begin_research 的 initialQuery/queryLanguage 是一对可选字段——成对提供或都不提供，
- * 只给一个或语言代码格式不对一律协议错误，打回一次修复重试（不静默丢弃半成品）：
- * 静默丢弃会让「模型以为已提交目标语言首搜」与「Runtime 实际按旧规则重新合成」两边认知
- * 不一致，而这里的错误完全可观测、修复成本低（同 evidenceGoalOf 的取舍）。
+ * 方案 4c：initialQuery 与 queryLanguage 不再是「成对提供」的一对——initialQuery 恒必填、
+ * queryLanguage 只在目标资源语言唯一可确定时给出，所以「只给 initialQuery」是合法形状
+ * （Runtime 回退到 resourceLanguageOf 补语言）。
+ *
+ * 仍然打回重试的两种半成品：只给 queryLanguage 不给 initialQuery（语言标注没有标注对象），
+ * 以及 queryLanguage 格式不对——静默丢弃会让「模型以为已提交目标语言首搜」与「Runtime 实际
+ * 拿到什么」两边认知不一致，而这里的错误完全可观测、修复成本低（同 evidenceGoalOf 的取舍）。
+ *
+ * initialQuery 缺失本身不在这里报错：契约必填由 prompt 与工具 schema 约束模型，本层收紧会
+ * 连带炸掉 legacy 落库数据的恢复重放（见文件头注释）。
  */
 function initialQueryOf(raw: Raw): { initialQuery?: string; queryLanguage?: string } {
   const initialQuery = text(raw.initialQuery);
   if (initialQuery === null && raw.queryLanguage === undefined) return {};
   const queryLanguage = typeof raw.queryLanguage === 'string' ? raw.queryLanguage : null;
+  if (raw.queryLanguage === undefined && initialQuery) return { initialQuery };
   if (!initialQuery || !queryLanguage || !QUERY_LANGUAGE_PATTERN.test(queryLanguage)) {
     throw new ProtocolValidationError(
       PROTOCOL,
-      'begin_research 的 initialQuery 与 queryLanguage 必须成对提供：initialQuery 为目标资源语言的'
-        + '首搜检索句，queryLanguage 为其 ISO 639-1 两位小写语言代码（如 en、zh）；'
-        + '目标资源语言不唯一或无法确定时两项都不要给出',
+      'begin_research 的 queryLanguage 只能与非空 initialQuery 一起提供，且必须是 ISO 639-1 '
+        + '两位小写语言代码（如 en、zh）；目标资源语言不唯一或无法确定时只给 initialQuery，'
+        + '不要给 queryLanguage',
     );
   }
   return { initialQuery, queryLanguage };
@@ -510,7 +519,8 @@ function buildInvestigate(
 
   // P2-2：queryLanguage 与范围内唯一可确定的目标资源语言不一致时打回重试——不静默改写成
   // 目标语言（那会让落库的 initialQuery 与模型实际给出的文本对不上）、也不静默丢弃（见
-  // initialQueryOf 头注释）。语言不唯一/无法确定时不做该项校验，交给 Runtime 的既有回退。
+  // initialQueryOf 头注释）。queryLanguage 缺省（语言不唯一/无法确定）时不做该项校验，
+  // Runtime 用 resourceLanguageOf 补。
   const { initialQuery, queryLanguage } = initialQueryOf(raw);
   if (queryLanguage) {
     const uniqueLanguage = uniqueResourceLanguageOf(scope.status === 'resolved' ? scope.targets : [], index);
@@ -533,7 +543,7 @@ function buildInvestigate(
     initialAssessment,
     ...(complexity ? { complexity } : {}),
     ...(answerRequirements.length > 0 ? { answerRequirements } : {}),
-    ...(initialQuery && queryLanguage ? { initialQuery, queryLanguage } : {}),
+    ...(initialQuery ? { initialQuery, ...(queryLanguage ? { queryLanguage } : {}) } : {}),
   };
 }
 

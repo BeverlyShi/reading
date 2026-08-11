@@ -404,6 +404,45 @@ export async function consumedGapFingerprints(researchSessionId: string): Promis
 }
 
 /**
+ * 特斯拉方案 4b（换措辞重试）：evidence-gap 组合指纹 → 该组合下已经真正试过的 query 原文
+ * （带所属轮次）。toolGate 第 7 道闸靠它判「第 3 轮这条 query 是不是真的换了措辞」——光有
+ * consumedGapFingerprints 的轮数答不了这个问题，query 原文只在 agent_search_attempts.query
+ * 里有。同样不加表、不加 migration：query 与 turn_index 都是既有列。
+ *
+ * 过滤口径与 consumedGapFingerprints 完全一致（排除 rejected/failed、只取有 gap_fingerprint
+ * 的行），两者必须同源——一条 attempt 若算进了「占用轮数」，它的 query 就得能被拿来比对，
+ * 否则会出现「按轮数该拦，却因为查不到历史 query 而无从判断」的空档。
+ *
+ * 带上 turnIndex 而不是直接给 query 数组：调用方（research/toolExecutor.ts）必须剔除当前轮
+ * 再比对，否则崩溃重放时本轮兄弟调用（乃至这条调用自己）已落库的 query 会和自己比出「实质
+ * 相同」，同一批同一轮跑出与首跑不同的结论。
+ */
+export async function consumedGapQueries(
+  researchSessionId: string,
+): Promise<Map<string, Array<{ turnIndex: number; query: string }>>> {
+  const db = await agentDb();
+  if (!db) return new Map();
+  try {
+    const rows = await db.select<Array<{ gap_fingerprint: string; turn_index: number; query: string }>>(
+      `SELECT DISTINCT gap_fingerprint, turn_index, query FROM agent_search_attempts
+        WHERE research_session_id = ? AND status NOT IN ('rejected', 'failed')
+          AND gap_fingerprint IS NOT NULL`,
+      [researchSessionId],
+    );
+    const queriesByFingerprint = new Map<string, Array<{ turnIndex: number; query: string }>>();
+    for (const row of rows) {
+      const entries = queriesByFingerprint.get(row.gap_fingerprint) ?? [];
+      entries.push({ turnIndex: row.turn_index, query: row.query });
+      queriesByFingerprint.set(row.gap_fingerprint, entries);
+    }
+    return queriesByFingerprint;
+  } catch (e) {
+    console.warn('[agentV2] consumedGapQueries 失败:', e);
+    return new Map();
+  }
+}
+
+/**
  * BEV-376：作答闸门 Risk Gate 的信号来源之一——同会话内被结构化闸门/预算/技术失败
  * 拒绝过的检索调用数。rejected 单独统计（不含 failed/empty）：那两种是"搜了但没料"，
  * 不代表模型的检索行为本身有问题，只有 rejected 才是真正"越界/超预算/重复"的信号。

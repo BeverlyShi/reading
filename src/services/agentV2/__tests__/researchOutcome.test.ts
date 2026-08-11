@@ -323,3 +323,69 @@ describe('composeAllowlistOf — Compose 证据权限的唯一计算点', () => 
     expect(composeAllowlistOf({ evidenceAliases: [] })).toEqual([]);
   });
 });
+
+/**
+ * 主线 B · allowlist 语义修复（docs/agent-v2-检索取证与收口修复主线-20260811.md §主线 B）
+ *
+ * 原口径只放行 status=supported 的 supportingAliases，把「判官确实认定与该维度相关、只是
+ * 没满足维度要求」的证据一并挡在 compose 之外，直接制造了两类事故：
+ *  - Busy Brain：唯一维度判缺席 ⇒ allowlist 空 ⇒ compose 一条证据都看不到 ⇒ 写出「现有资料
+ *    未提及该测试的存在」这种与事实相反的话，且零引用必被 assertCitationConsistency 拒 ⇒
+ *    compose_unavailable ⇒ 兜底倒残渣；
+ *  - 特斯拉：想写「未找到 8/10，最近可确认 8/7 收盘 328.58」，但 8/7 那条挂在 missing 维度上，
+ *    compose 拿不到，「部分作答」在构造上不可能带引用。
+ */
+describe('composeAllowlistOf — 主线 B 三态放行', () => {
+  it('confirmed_absent 的缺席证明进 allowlist（Busy Brain 形状）', () => {
+    expect(composeAllowlistOf({
+      assessment: {
+        evidenceRevisionId: 'rev-1',
+        verdict: 'sufficient',
+        dimensions: [
+          { id: 'questions', status: 'confirmed_absent', supportingAliases: ['src_27'] },
+        ],
+      },
+      evidenceAliases: ['src_27'],
+    })).toEqual(['src_27']);
+  });
+
+  it('missing 维度上挂着的证据也进 allowlist（特斯拉部分作答形状）', () => {
+    expect(composeAllowlistOf({
+      assessment: {
+        evidenceRevisionId: 'rev-1',
+        verdict: 'insufficient',
+        dimensions: [
+          // 问的是 8/10，手上只有 8/7——维度不满足，但这条证据必须能被引用
+          { id: 'close_0810', status: 'missing', supportingAliases: ['src_5'] },
+        ],
+      },
+      evidenceAliases: ['src_5'],
+    })).toEqual(['src_5']);
+  });
+
+  it('三态混合：并集去重，顺序稳定', () => {
+    expect(composeAllowlistOf({
+      assessment: {
+        evidenceRevisionId: 'rev-1',
+        verdict: 'sufficient',
+        dimensions: [
+          { id: 'a', status: 'supported', supportingAliases: ['src_1', 'src_2'] },
+          { id: 'b', status: 'confirmed_absent', supportingAliases: ['src_2', 'src_3'] },
+          { id: 'c', status: 'missing', supportingAliases: ['src_4'] },
+        ],
+      },
+      evidenceAliases: [],
+    })).toEqual(['src_1', 'src_2', 'src_3', 'src_4']);
+  });
+
+  it('维度完全无证据时仍是空集——放行的是「有证据但不达标」，不是「无中生有」', () => {
+    expect(composeAllowlistOf({
+      assessment: {
+        evidenceRevisionId: 'rev-1',
+        verdict: 'insufficient',
+        dimensions: [{ id: 'd1', status: 'missing', supportingAliases: [] }],
+      },
+      evidenceAliases: ['src_9'],
+    })).toEqual([]);
+  });
+});

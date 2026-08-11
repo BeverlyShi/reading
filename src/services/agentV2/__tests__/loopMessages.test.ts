@@ -104,7 +104,7 @@ describe('renderSearchToolResult · 候选来历标记（BEV-378：citable → o
       ],
     });
     const text = renderSearchToolResult(result);
-    expect(text).toContain('- src_1 [snippet] example.com: 摘要正文');
+    expect(text).toContain('- src_1 [snippet] [日期未知] example.com: 摘要正文');
   });
 
   it('read_page 抽取产物（origin=read_page）→ [page] 标记', () => {
@@ -114,7 +114,7 @@ describe('renderSearchToolResult · 候选来历标记（BEV-378：citable → o
       ],
     });
     const text = renderSearchToolResult(result);
-    expect(text).toContain('- src_2 [page] example.com: 正文段落');
+    expect(text).toContain('- src_2 [page] [日期未知] example.com: 正文段落');
   });
 
   it('book 候选（不带 origin）→ [book] 标记', () => {
@@ -172,5 +172,38 @@ describe('renderSearchToolResult · contextNote 分栏渲染（P0-3B，BEV-368 �
     const text = renderSearchToolResult(result);
     expect(text).not.toContain('context_note');
     expect(text).toContain('- src_1 [book] book: 原文片段');
+  });
+});
+
+describe('renderSearchToolResult · web 候选日期标记（特斯拉方案 3）', () => {
+  it('带 publishedAt → 来历标记后渲染 [日期: YYYY-MM-DD]', () => {
+    const result = baseResult({
+      candidates: [
+        {
+          alias: 'src_1',
+          snippet: 'TSLA closed at 328.58.',
+          citable: true,
+          source: 'example.com · 行情快讯',
+          origin: 'search',
+          publishedAt: '2026-08-07',
+        },
+      ],
+    });
+    expect(renderSearchToolResult(result))
+      .toContain('- src_1 [snippet] [日期: 2026-08-07] example.com · 行情快讯: TSLA closed at 328.58.');
+  });
+
+  it('缺 publishedAt → 显式渲染 [日期未知]，不能省略（省略等于默认它是新的）', () => {
+    const result = baseResult({
+      candidates: [
+        { alias: 'src_1', snippet: '正文段落', citable: true, source: 'example.com', origin: 'read_page' },
+      ],
+    });
+    expect(renderSearchToolResult(result)).toContain('[日期未知]');
+  });
+
+  it('book 候选不带日期标记（书没有发布日期语义）', () => {
+    const text = renderSearchToolResult(baseResult());
+    expect(text).not.toContain('日期');
   });
 });

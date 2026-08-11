@@ -64,6 +64,7 @@ import { resolveResources as resolveResourcesReal, searchableBookIds, type Resol
 import { traceV2ResearcherDelivery, traceV2ToolGate } from '../traceAdapter';
 import { allSourcesExhausted, GENERIC_REJECTION_MESSAGES, gateSearchCall, type GateContext } from './tools/toolGate';
 import { executeReadPage, type ReadPageCall, type ReadPageDeps, type ReadPageRegistryDeps } from './tools/readPage';
+import { financeSearchHints } from './tools/financeQuery';
 import {
   currentBudgetRemaining as sharedCurrentBudgetRemaining,
   toModelCandidate,
@@ -151,6 +152,13 @@ export interface ToolExecutorRegistryDeps extends ReadPageRegistryDeps {
    * 「本会话尚无 gap 被消耗过」，只影响携带了非空 gapId 的调用，不影响向后兼容路径。
    */
   consumedGapFingerprints?: (researchSessionId: string) => Promise<Map<string, Set<number>>>;
+  /**
+   * 方案 4b：与 consumedGapFingerprints 同源的另一面——同一批 attempt 行，带上 query 原文，
+   * 供 toolGate 第 7 道闸判「第 3 轮是不是实质换了措辞」。
+   */
+  consumedGapQueries?: (
+    researchSessionId: string,
+  ) => Promise<Map<string, Array<{ turnIndex: number; query: string }>>>;
   deriveBudgetState: (researchSessionId: string) => Promise<ResearchBudgetState>;
   completedSourceRefs?: (researchSessionId: string) => Promise<Set<string>>;
   /**
@@ -259,6 +267,27 @@ function validTopic(value: unknown): SearchAction['topic'] {
   return typeof value === 'string' && TOPIC_VALUES.has(value)
     ? (value as SearchAction['topic'])
     : undefined;
+}
+
+/**
+ * 特斯拉方案 2：SearchAction 的 topic/freshness 在生产路径上一直是死字段——Gate 产 query
+ * 之后，nextQueries 协议里没有这两项，call.input 上恒为 undefined，webSearchService 那条
+ * 「topic=finance 强制 Tavily 主通道」的路由永远走不到。这里是它们**唯一的写入点**：模型
+ * （或未来重新带上字段的 Gate）显式给了就一律尊重，只有 undefined 时才用代码侧的行情分类器
+ * （tools/financeQuery.ts，纯关键词判定、不过模型）兜底。只对 search_web 生效——
+ * search_books 走书内检索，两个参数对它没有意义。
+ */
+export function searchRouteHints(
+  tool: 'search_books' | 'search_web',
+  query: string,
+  input: Record<string, unknown>,
+): { freshness?: SearchAction['freshness']; topic?: SearchAction['topic'] } {
+  const freshness = validFreshness(input.freshness);
+  const topic = validTopic(input.topic);
+  if (tool !== 'search_web') return { freshness, topic };
+
+  const hints = financeSearchHints(query);
+  return { freshness: freshness ?? hints.freshness, topic: topic ?? hints.topic };
 }
 
 /**
@@ -913,6 +942,17 @@ export async function executeSearchTurn(
     const priorTurns = [...turns].filter(turn => turn !== turnIndex).length;
     if (priorTurns > 0) priorGapTurnCounts.set(fingerprint, priorTurns);
   }
+  // 方案 4b：第 7 道闸配额占满后要判「这条 query 是不是实质换了措辞」，需要该 gap 此前
+  // 用过的 query 原文。同 priorGapTurnCounts 一样必须剔除当前轮——崩溃重放时本轮兄弟调用的
+  // attempt 行已落库，不剔除会让一条 query 和它自己比出「实质相同」，把重放判成拒绝，
+  // 破坏重放确定性。
+  const gapQueriesByFingerprint = await deps.registry.consumedGapQueries?.(researchSessionId)
+    ?? new Map<string, Array<{ turnIndex: number; query: string }>>();
+  const priorGapQueries = new Map<string, string[]>();
+  for (const [fingerprint, entries] of gapQueriesByFingerprint) {
+    const queries = entries.filter(entry => entry.turnIndex !== turnIndex).map(entry => entry.query);
+    if (queries.length > 0) priorGapQueries.set(fingerprint, queries);
+  }
   const exhaustedSourceRefs = await deps.registry.completedSourceRefs?.(researchSessionId) ?? new Set<string>();
   // BEV-386 层 2：会话级事实，与本轮具体调用无关，算一次供本轮全部结果共享——同源判定见
   // tools/toolGate.ts allSourcesExhausted 头注释。
@@ -1048,8 +1088,7 @@ export async function executeSearchTurn(
           actionId,
           tool: call.tool,
           query,
-          freshness: validFreshness(call.input.freshness),
-          topic: validTopic(call.input.topic),
+          ...searchRouteHints(call.tool, query, call.input),
           resolvedTargetIds: idsFromStoredRefs(existing.targetRefs),
           resolvedTargetRefs: existing.targetRefs,
         });
@@ -1106,6 +1145,7 @@ export async function executeSearchTurn(
       webAvailable,
       seenFingerprints: seenFingerprintsLocal,
       consumedGapFingerprints: priorGapTurnCounts,
+      consumedGapQueries: priorGapQueries,
       budgetRemaining: { searchCalls: remainingSearchCalls, pageReads: remainingPageReads },
       exhaustedSourceRefs,
       knownAliasOrdinals: knownAliasOrdinalsLocal,
@@ -1205,8 +1245,7 @@ export async function executeSearchTurn(
       actionId,
       tool: call.tool,
       query,
-      freshness: validFreshness(call.input.freshness),
-      topic: validTopic(call.input.topic),
+      ...searchRouteHints(call.tool, query, call.input),
       resolvedTargetIds: verdict.resolvedTargetIds,
       resolvedTargetRefs: verdict.resolvedTargetRefs,
     });

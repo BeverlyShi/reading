@@ -117,6 +117,7 @@ const MIN_CONTRACT: TaskContract = {
  * aliases 为空 / verdict=insufficient），同轮多条还必须共用同一份——夹具在这里统一补齐，
  * 与真实 Probe 的输出形状一致，各用例仍只关心自己那点断言。
  */
+const RESOLVED_QUESTION = '作者为什么反对经验主义？';
 const SEED_GAP_ID = 'd1';
 const SEED_ASSESSMENT = {
   answerDimensions: [
@@ -143,14 +144,20 @@ function investigateDecision(opts: {
   targets?: Array<{ type: 'named_book' | 'chapter'; ref: string; label: string }>;
   /** BEV-386：坍缩检测/层 3 场景需要 book_only，缺省仍是既有用例依赖的 'none' */
   sourceConstraint?: { mode: 'none' | 'book_only' | 'web_required' | 'no_retrieval' };
-  /** P2-2：Probe 已给出的首搜 query（与目标资源语言一致），Runtime 首搜合成应优先复用 */
-  initialQuery?: string;
+  /**
+   * 方案 4c：Probe 给出的首搜 query——Runtime 首搜只用它。缺省沿用 resolvedQuestion 同文，
+   * 保持既有用例的 query 断言不变；传 null 表示本变更前落库的 legacy decision（没有该字段）。
+   */
+  initialQuery?: string | null;
   queryLanguage?: string;
+  /** 需要与 initialQuery 区分时才覆盖（如验证元指令文本不进首搜 query） */
+  resolvedQuestion?: string;
 } = {}): Extract<ProbeDecision, { kind: 'investigate' }> {
+  const initialQuery = opts.initialQuery === undefined ? RESOLVED_QUESTION : opts.initialQuery;
   return {
     schemaVersion: AGENT_V2_SCHEMA_VERSION,
     kind: 'investigate',
-    resolvedQuestion: '作者为什么反对经验主义？',
+    resolvedQuestion: opts.resolvedQuestion ?? RESOLVED_QUESTION,
     resolvedScope: {
       status: 'resolved',
       confidence: 'high',
@@ -161,7 +168,7 @@ function investigateDecision(opts: {
     initialAssessment: opts.initialAssessment ?? SEED_ASSESSMENT,
     ...(opts.complexity ? { complexity: opts.complexity } : {}),
     ...(opts.initialSearchCalls ? { initialSearchCalls: withSeedAssessment(opts.initialSearchCalls) } : {}),
-    ...(opts.initialQuery ? { initialQuery: opts.initialQuery } : {}),
+    ...(initialQuery ? { initialQuery } : {}),
     ...(opts.queryLanguage ? { queryLanguage: opts.queryLanguage } : {}),
   };
 }
@@ -356,11 +363,10 @@ describe('run · 单跳快速路径', () => {
       nextQueries: [],
     }));
     const { deps, searchBooksCalls } = await setup({
-      // 目标书与用户问题同为中文：合成 query 直接用 resolvedQuestion（语言一致，闸门放行）
       resourceLanguage: 'zh',
       sufficiencyGate: { judge },
-      // 合成的 query 就是冻结契约里的 resolvedQuestion
-      bookResultsByQuery: { '作者为什么反对经验主义？': [bookHit('c1')] },
+      // 合成的 query 就是 Probe 给出的 initialQuery（本例与 resolvedQuestion 同文）
+      bookResultsByQuery: { [RESOLVED_QUESTION]: [bookHit('c1')] },
     });
     const outcome = await createResearcherLoopService(deps).run({
       taskId: TASK_ID,
@@ -380,11 +386,11 @@ describe('run · 单跳快速路径', () => {
     expect(outcome).toMatchObject({ kind: 'answer_submitted', coverage: 'complete' });
   });
 
-  it('P2-3：legacy 首搜语言不符未能合成时，补发一次原文检索（绕开语言闸预判），失败后按既有 streak 收口为 blocked', async () => {
-    // 用户问题是中文、目标书是英文：turn 0 合成 query 必被 query_language_mismatch 拒死，白烧
-    // 一轮，故提前放弃（bootstrapSearchCalls 头注释）。Action Resolver 删除后没有第二个模型
-    // 角色可以换个方向，也没有任何证据可以喂给 Gate——Runtime 改为在 CLASSIFY_NO_REVISION
-    // 补发一次冻结问题原文的检索，接受它大概率仍被硬闸拒绝（归入既有 protocol streak），
+  it('P2-3：legacy 会话没有 initialQuery、首搜不合成时，补发一次原文检索，失败后按既有 streak 收口为 blocked', async () => {
+    // 方案 4c 起首搜只用 initialQuery，legacy decision（本变更前落库）没有该字段 → turn 0
+    // 不合成首搜。Action Resolver 删除后没有第二个模型角色可以换个方向，也没有任何证据可以
+    // 喂给 Gate——Runtime 在 CLASSIFY_NO_REVISION 补发一次冻结问题原文的检索；本例用户问题
+    // 是中文、目标书是英文，该 query 仍被检索第 5 道闸拒绝（归入既有 protocol streak），
     // 该动作只会尝试一次（actionKey 已消费不重放），随后按 no_usable_evidence 确定性收口。
     const judge = vi.fn(async () => ({
       verdict: 'sufficient' as const,
@@ -402,7 +408,7 @@ describe('run · 单跳快速路径', () => {
     const outcome = await createResearcherLoopService(deps).run({
       taskId: TASK_ID,
       conversationId: CONVERSATION_ID,
-      decision: investigateDecision({ initialAssessment: SEED_ASSESSMENT }),
+      decision: investigateDecision({ initialAssessment: SEED_ASSESSMENT, initialQuery: null }),
       signal: new AbortController().signal,
     });
 
@@ -467,6 +473,61 @@ describe('run · 单跳快速路径', () => {
     // （旧 Action Resolver 曾经消费的"全会话唯一换向额度"随该模块一并删除）。
     expect(judge).toHaveBeenCalledTimes(1);
     expect(traceSpies.traceV2SufficiencyGateSkipped).not.toHaveBeenCalled();
+  });
+
+  it('方案 4c：resolvedQuestion 带元指令文本时，首搜 query 只取干净的 initialQuery', async () => {
+    // trace 实证的脏 resolvedQuestion：Probe 把日期基准与口径解释都塞了进去，直接拿去检索
+    // 命中率极差。首搜只用 initialQuery 之后，这些元指令文本不可能出现在 query 里。
+    const dirtyQuestion = '当前日期为2026-08-11（周二），"最新"指最近一个交易日的特斯拉收盘价';
+    const cleanQuery = '特斯拉 2026-08-10 收盘价';
+    const { deps, searchBooksCalls } = await setup({
+      resourceLanguage: 'zh',
+      sufficiencyGate: { judge: sufficientJudge() },
+      bookResultsByQuery: { [cleanQuery]: [bookHit('c1')] },
+    });
+    await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({
+        initialAssessment: SEED_ASSESSMENT,
+        resolvedQuestion: dirtyQuestion,
+        initialQuery: cleanQuery,
+      }),
+      signal: new AbortController().signal,
+    });
+
+    expect(searchBooksCalls).toEqual([{ query: cleanQuery, targetRefs: ['book:b1'] }]);
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const seed = transcript.find(
+      (entry): entry is Extract<TranscriptEntry, { kind: 'assistant' }> =>
+        entry.kind === 'assistant' && entry.turnIndex === 0,
+    );
+    expect(seed?.toolCalls[1].input).toMatchObject({ query: cleanQuery, queryLanguage: 'zh' });
+    expect(JSON.stringify(seed?.toolCalls[1].input)).not.toContain('当前日期为');
+  });
+
+  it('方案 4c：legacy decision 没有 initialQuery（语言本身没问题）→ 首搜不合成，不抛错', async () => {
+    const { deps, searchBooksCalls } = await setup({
+      resourceLanguage: 'zh',
+      sufficiencyGate: { judge: sufficientJudge() },
+      bookResultsByQuery: { [RESOLVED_QUESTION]: [bookHit('c1')] },
+    });
+    const outcome = await createResearcherLoopService(deps).run({
+      taskId: TASK_ID,
+      conversationId: CONVERSATION_ID,
+      decision: investigateDecision({ initialAssessment: SEED_ASSESSMENT, initialQuery: null }),
+      signal: new AbortController().signal,
+    });
+
+    const transcript = await transcriptStore.loadTranscript(SESSION_ID);
+    const seed = transcript.find(
+      (entry): entry is Extract<TranscriptEntry, { kind: 'assistant' }> =>
+        entry.kind === 'assistant' && entry.turnIndex === 0,
+    );
+    // turn 0 只登记任务；第一条 query 由 turn 1 的 CLASSIFY_NO_REVISION 换向补发（既有降级路径）。
+    expect(seed?.toolCalls.map(call => call.tool)).toEqual(['begin_research']);
+    expect(searchBooksCalls[0]).toMatchObject({ query: RESOLVED_QUESTION });
+    expect(outcome.kind).not.toBe('failed');
   });
 
   // [阶段 6 删除]「旧通道（Gate 未装配）不合成首搜…」：不再有「Gate 未装配就走旧通道」的分支：首搜合成只取决于冻结契约能否给出 query/gapId。

@@ -38,10 +38,14 @@ function evidenceAliasesOf(
   progress: ResearchProgress | undefined,
   args: Pick<SubmitAnswerArgs, 'citationQuotes'>,
 ): string[] {
+  // 主线 B：confirmed_absent 的 supportingAliases 是缺席证明摘录，同样是「这份答案实际
+  // 依据的材料」（答案里那句「书中不含，去 X 网站」就是靠它成立的），一并计入；missing
+  // 维度按既有口径不计入——它不承载结论，只是 compose 可引用的补充材料（见
+  // composeAllowlistOf 的放行范围，两者刻意不同）。
   const fromProgress = progress
     ? [...new Set(
       progress.answerDimensions
-        .filter(dimension => dimension.status === 'supported')
+        .filter(dimension => dimension.status === 'supported' || dimension.status === 'confirmed_absent')
         .flatMap(dimension => dimension.supportingAliases),
     )]
     : [];
@@ -66,9 +70,16 @@ function normalizeAssessment(
   progress: ResearchProgress | undefined,
 ): GateAssessmentRecord | undefined {
   if (!assessment || !progress) return assessment;
+  // 主线 B：confirmed_absent 必须原样保留，不能跟着 blocked/missing 一起塌缩成 missing——
+  // 它是 compose 据以如实成文（「书中不含，书引导至 X 网站」）并拿到引用的依据，塌缩掉就等于
+  // 把「确认缺席」重新变回「还没搜到」，composeAllowlistOf 也就再分不出这两者。
   const canonicalDimensions = progress.answerDimensions.map(dimension => ({
     id: dimension.id,
-    status: dimension.status === 'supported' ? ('supported' as const) : ('missing' as const),
+    status: dimension.status === 'supported'
+      ? ('supported' as const)
+      : dimension.status === 'confirmed_absent'
+        ? ('confirmed_absent' as const)
+        : ('missing' as const),
     supportingAliases: [...new Set(dimension.supportingAliases)],
   }));
   const rawSupportedAliases = new Set(
@@ -114,7 +125,18 @@ export function composeAllowlistOf(outcome: Pick<ResearchOutcome, 'assessment' |
   if (outcome.assessment) {
     return [...new Set(
       outcome.assessment.dimensions
-        .filter(dimension => dimension.status === 'supported')
+        // 主线 B：三态全部放行，不再只取 supported。原口径把「判官确实认定与该维度相关、
+        // 只是没满足维度要求」的证据一并挡在 compose 之外，直接制造了两类事故：
+        //  - confirmed_absent：Busy Brain 唯一维度判缺席 ⇒ allowlist 空 ⇒ compose 一条证据
+        //    都看不到 ⇒ 只能写出「现有资料未提及该测试的存在」这种与事实相反的话，且零引用
+        //    必然被 assertCitationConsistency 拒 ⇒ compose_unavailable ⇒ 兜底倒残渣；
+        //  - missing：特斯拉想写「未找到 8/10 的数据，最近可确认 8/7 收盘 328.58」，但 8/7
+        //    那条挂在 missing 维度上，compose 同样拿不到，"部分作答"在构造上不可能带引用。
+        // 「有证据但不满足维度要求」与「维度完全无证据」是两回事，前者必须放行——后者本来
+        // 就没有别名可放，空集语义（零获批证据）不受影响。
+        .filter(dimension => dimension.status === 'supported'
+          || dimension.status === 'confirmed_absent'
+          || dimension.status === 'missing')
         .flatMap(dimension => dimension.supportingAliases),
     )];
   }

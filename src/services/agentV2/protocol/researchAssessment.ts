@@ -17,7 +17,26 @@
  */
 
 export type AnswerDimensionNecessity = 'required' | 'optional';
-export type AnswerDimensionStatus = 'supported' | 'missing';
+/**
+ * 主线 B：两态 → 三态。
+ *
+ * - `supported`：候选摘录能支撑这个维度；
+ * - `missing`：还没拿到能支撑它的材料——**这是「继续搜」的状态**；
+ * - `confirmed_absent`：证据**积极表明**所需内容不在当前政策允许的可及来源中（如「书里只说
+ *   有 20 道题并引导去网站，题目本体不在书内」）。它是终止状态，不是缺口。
+ *
+ * 为什么必须有第三态：两态时模型没有任何「停止搜索」的表达通道——它第 1 轮就已经诊断出
+ * 「书里没有」，但那条结论只能写进 analysis 自由文本，没有消费者读它做路由；协议上
+ * required 维度只要不是 supported 就必须继续产 query，于是同一个缺口连发 3 条近似 query
+ * 把预算烧光，最后 forced_closure。见 docs/agent-v2-检索取证与收口修复主线-20260811.md
+ * §2.1「Busy Brain 段 1」。
+ *
+ * 与 ResearchProgressStatus 的 `blocked` 的区别：`blocked` 是 Runtime 从事实归约出来的
+ * （来源穷尽、缺口尝试次数到顶），`confirmed_absent` 是判官看着证据下的语义结论，因此**必须
+ * 带非空 supportingAliases**（那条缺席证明摘录），否则就是无凭据地宣布放弃。这条由
+ * sufficiencyGate 的语义层强制。
+ */
+export type AnswerDimensionStatus = 'supported' | 'missing' | 'confirmed_absent';
 
 export interface AnswerDimension {
   id: string;
@@ -82,6 +101,19 @@ export function requiredDimensions(assessment: EvidenceAssessment): AnswerDimens
 export function allRequiredSupported(assessment: EvidenceAssessment): boolean {
   const required = requiredDimensions(assessment);
   return required.length > 0 && required.every(d => d.status === 'supported');
+}
+
+/**
+ * 主线 B：全部 required 维度都已「了结」——supported 或 confirmed_absent。这是「不必再检索」
+ * 的判据，与 allRequiredSupported（「全部都拿到了」，判 coverage 是否 complete）分开：
+ * 一个 confirmed_absent 的缺口继续搜是纯浪费预算，但它也不代表答案完整。
+ *
+ * 同样刻意不对「零 required 维度」判真，理由见 allRequiredSupported。
+ */
+export function allRequiredSettled(assessment: EvidenceAssessment): boolean {
+  const required = requiredDimensions(assessment);
+  return required.length > 0
+    && required.every(d => d.status === 'supported' || d.status === 'confirmed_absent');
 }
 
 export function dimensionById(assessment: EvidenceAssessment, id: string): AnswerDimension | undefined {

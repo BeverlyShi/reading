@@ -256,6 +256,22 @@ describe('registryStore · 检索认领（预算 claim）', () => {
     expect(await registryStore.consumedGapFingerprints('rs-1')).toEqual(new Map());
   });
 
+  it('方案 4b：consumedGapQueries 按 gap 指纹给出带轮次的 query 原文，口径与 consumedGapFingerprints 一致', async () => {
+    await seedSession();
+    await registryStore.insertAttempt(attempt('act-1', { turnIndex: 0, gapFingerprint: 'gap-a', query: 'tesla close 8/8' }));
+    await registryStore.insertAttempt(attempt('act-2', { turnIndex: 2, gapFingerprint: 'gap-a', queryFingerprint: 'q2', query: 'tsla historical data' }));
+    // rejected/failed 与无 gapFingerprint 的调用不进统计——与 consumedGapFingerprints 同一过滤口径
+    await registryStore.insertAttempt(attempt('act-3', { turnIndex: 1, gapFingerprint: 'gap-a', queryFingerprint: 'q3', query: 'rejected one', status: 'rejected' }));
+    await registryStore.insertAttempt(attempt('act-4', { turnIndex: 1, queryFingerprint: 'q4', query: 'no gap' }));
+
+    const queries = await registryStore.consumedGapQueries('rs-1');
+    expect(queries.get('gap-a')).toEqual([
+      { turnIndex: 0, query: 'tesla close 8/8' },
+      { turnIndex: 2, query: 'tsla historical data' },
+    ]);
+    expect(queries.has('gap-b')).toBe(false);
+  });
+
   it('read_page 计入 spentPageReads，与 spentSearchCalls 分账', async () => {
     await seedSession();
     await registryStore.insertAttempt(attempt('act-1', { tool: 'search_web' }));

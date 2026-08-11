@@ -12,6 +12,7 @@
 import type { LlmMessage } from '../../llm/types';
 import type { ResearchSessionV2, SearchToolResult, TranscriptEntry } from '../protocol';
 import { RESEARCHER_SYSTEM_PROMPT, buildContractSummary } from './researcherPrompt';
+import { publishedDateTag } from './tools/toolResultView';
 
 /**
  * transcript → 模型可见消息序列。system + 冻结契约摘要 + 逐轮 assistant/tool 消息。
@@ -73,6 +74,11 @@ export function assembleMessages(
  * submit_answer 的收口轮。内部精确计数（result.budgetRemaining）原样保留在
  * SearchToolResult 里，供 guard/trace/成本统计使用，只是不再字面渲染进模型可见文本。
  *
+ * 特斯拉方案 3：web 候选（[snippet]/[page]）在来历标记后多一个日期标记——有 publishedAt 时
+ * `[日期: 2026-08-07]`，缺省时 `[日期未知]`。缺省一定要显式写出来：省略会让模型默认候选是新的，
+ * 于是「三个月前的收盘价」被当成「最新收盘价」输出（trace 实证的唯一一条内容错误回答）。
+ * book 候选没有发布日期语义，渲染逐字不变。
+ *
  * BEV-386 层 2：closure_required 不再只看预算余量——result.sourcesExhausted/
  * pageReadPermanentlyUnavailable（toolExecutor.ts 用与坍缩检测同源的 allSourcesExhausted
  * 判定）任一为真也判 closure_required，避免"拒绝消息说来源已耗尽，可用性却仍报 available"
@@ -89,7 +95,9 @@ export function renderSearchToolResult(result: SearchToolResult): string {
       const tag = c.origin === 'read_page' ? 'page' : (c.origin === 'search' ? 'snippet' : 'book');
       const locator = c.locatorHint ? ` · ${c.locatorHint}` : '';
       const snippetSuffix = c.snippet ? `: ${c.snippet}` : '';
-      lines.push(`- ${c.alias} [${tag}] ${c.source}${locator}${snippetSuffix}`);
+      // 方案 3：web 候选恒带日期标记（未知也要显式写出来），book 候选没有发布日期语义不带。
+      const date = tag === 'book' ? '' : ` ${publishedDateTag(c.publishedAt)}`;
+      lines.push(`- ${c.alias} [${tag}]${date} ${c.source}${locator}${snippetSuffix}`);
       // P0-3B：non-citable 导航说明，独立一行、显式标签——不得被误读为可引用正文。
       if (c.contextNote) {
         lines.push(`  context_note [non-citable]: ${c.contextNote}`);

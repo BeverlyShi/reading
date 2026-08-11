@@ -65,14 +65,23 @@ export type ProbeDecision =
         input: Record<string, unknown>;
       }[];
       /**
-       * P2-2：范围内目标资源语言唯一可确定时，Probe 直接给出该语言的首搜 query——
-       * Runtime 首搜合成（loopDriver.bootstrapSearchCalls）优先采用，跳过语言闸判定，
-       * 避免「resolvedQuestion 语言 ≠ 目标资源语言」时首搜被判 mismatch 而误路由到
-       * Action Resolver。必须与 queryLanguage 成对提供；语言不唯一/无法确定/旧落库数据
-       * 一律缺省，消费方回退到既有 bootstrapSearchCalls 合成规则。
+       * 方案 4c：首搜 query 与 resolvedQuestion 严格分离。resolvedQuestion 供内部推理与作答
+       * 核对（允许带日期锚、口径澄清这类元指令文本），initialQuery 是**只供检索**的干净句子
+       * ——Runtime 首搜（loopDriver.bootstrapSearchCalls）按原文直接使用它，不再回退到
+       * resolvedQuestion 整句原文（实证：「当前日期为2026-08-11（周二），"最新"指…」这类句子
+       * 当 query 用，改写质量极差，直接拉低首搜命中率）。
+       *
+       * 契约上 begin_research 恒必填（prompt + 工具 schema required 约束模型），类型与协议校验
+       * 层仍保持可选：恢复重放会从 agent_operations.result 读回本变更前落库的 decision，
+       * 那些数据没有本字段，校验层收紧会让恢复直接炸。运行时缺失按降级处理（首搜不合成，
+       * turn 1 走 CLASSIFY_NO_REVISION 换向），不抛错。
        */
       initialQuery?: string;
-      /** initialQuery 使用的语言（ISO 639-1 两位小写代码），与唯一 resourceLanguage 一致时才合法。 */
+      /**
+       * initialQuery 使用的语言（ISO 639-1 两位小写代码），与唯一 resourceLanguage 一致时才合法。
+       * 与 initialQuery 不同，它始终是可选的：目标资源语言不唯一或无法确定时要求模型给出语言
+       * 只会诱发瞎猜，缺省时消费方回退到 resourceLanguageOf(session)。
+       */
       queryLanguage?: string;
       /**
        * BEV-360：题面明确提出的结构化作答要求（比较维度/来源等级/时间口径等），由 probe

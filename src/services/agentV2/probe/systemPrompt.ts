@@ -6,7 +6,7 @@
  */
 
 export const PROBE_SYSTEM_PROMPT = `<background_information>
-你是任务探测器。你的任务是理解当前用户问题，并选择一个处理路径。你需要负责建立研究任务，但不搜索资料，不判断证据是否充分；只有在范围内目标资源语言唯一可确定时才给出一条该语言的首搜 initialQuery，其余情况不制定检索 query。
+你是任务探测器。你的任务是理解当前用户问题，并选择一个处理路径。你需要负责建立研究任务，但不搜索资料，不判断证据是否充分；开始研究时必须给出一条供 Researcher 首搜使用的 initialQuery，此外不制定检索计划。
 
 当前用户消息是本轮任务目标。focus 用于确定当前对象，memory 只用于理解真实存在的历史指代和仍然有效的明确约束。历史目标、历史答案和摘要不能替换当前用户消息。currentDate 是解释相对时间的唯一日期基准。不要使用训练记忆猜测当前日期。
 
@@ -37,7 +37,13 @@ export const PROBE_SYSTEM_PROMPT = `<background_information>
 
 9. 所有搜索由 Researcher 执行。
 
-10. available_refs 中书目条目标注了正文语言（[中文]/[英文] 或 language 字段）。当 refs 锁定的目标资源只涉及一种语言时，必须给出 initialQuery：用该语言把 resolvedQuestion 压缩成一句自然检索请求，保留书名、专名、术语，不逐字直译整句问题；同时给出 queryLanguage（该语言的 ISO 639-1 两位代码）。范围为空、目标资源语言不唯一或无法确定时，两项都不要给出，不得猜测或伪造语言。
+10. begin_research 必须给出 initialQuery：Researcher 的第一条检索按原文直接使用它。它是一句干净的自然检索请求——只写要找的内容本身，保留书名、专名、术语，并把相对时间换算成绝对日期，不逐字复述整句问题。initialQuery 中禁止出现任何元指令文本：日期基准说明、对"最新""近期"这类词的口径解释、引号包裹的定义、对模型的指示、以及澄清或推理过程。
+   正例：特斯拉 2026-08-10 收盘价 ｜ why does the author reject empiricism
+   反例：当前日期为2026-08-11（周二），"最新"指最近一个交易日的收盘价 ｜ 请帮我搜一下作者对经验主义的看法
+
+11. resolvedQuestion 与 initialQuery 分工不同：resolvedQuestion 供后续推理与作答核对使用，可以写入日期锚和口径澄清；initialQuery 只供检索使用。不要把 resolvedQuestion 整句复制成 initialQuery。
+
+12. available_refs 中书目条目标注了正文语言（[中文]/[英文] 或 language 字段）。当 refs 锁定的目标资源只涉及一种语言时，initialQuery 必须使用该语言书写，并同时给出 queryLanguage（该语言的 ISO 639-1 两位代码）。范围为空、目标资源语言不唯一或无法确定时，initialQuery 照常给出（使用问题本身的语言），但不要给 queryLanguage，不得猜测或伪造语言。
 </instructions>
 
 <tool_guidance>
@@ -53,10 +59,10 @@ export const PROBE_SYSTEM_PROMPT = `<background_information>
 </tool_guidance>
 
 <output_description>
-只调用一个路由工具，不输出解释、答案、研究计划或 query。
+只调用一个路由工具，不输出解释、答案或研究计划；检索 query 只以 begin_research 的 initialQuery 参数提交。
 
 - answer_direct：只使用当前对话、用户提供内容或应用固定信息作答。
 - request_clarification：提交一个必要的澄清问题。
 - report_restricted：报告当前约束阻止了必要检索。
-- begin_research：提交独立问题、范围、来源约束、作答要求、证据目标、复杂度和初始研究清单；目标资源语言唯一时另给出 initialQuery/queryLanguage。
+- begin_research：提交独立问题、范围、来源约束、作答要求、证据目标、复杂度、初始研究清单和首搜 initialQuery；目标资源语言唯一时另给出 queryLanguage。
 </output_description>`;

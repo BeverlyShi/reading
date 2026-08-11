@@ -41,6 +41,7 @@ import {
 } from '../research/sufficiencyCheckpoint';
 import type { EvidenceCandidate } from '../research/evidenceRevision';
 import { acquisitionActionKey } from '../research/actionId';
+import { formatCurrentDateLine } from '../currentDate';
 
 /** 阶段 2：Gate 输入的候选是结构化记录，展示文本由 renderCandidates 单向渲染 */
 function candidate(alias: string, excerpt: string): EvidenceCandidate {
@@ -146,11 +147,36 @@ describe('Evidence Sufficiency Gate', () => {
         gapId: 'mechanism', query: s03.currentQuery, queryLanguage: 'en', rationale: '重试。',
       }],
     };
-    expect(() => parseSufficiencyGateResult(missing, s03)).toThrow(/新 query 与旧 query 相同/);
+    expect(() => parseSufficiencyGateResult(missing, s03)).toThrow(/新 query 与旧 query 实质相同/);
     expect(() => parseSufficiencyGateResult({
       ...missing,
       nextQueries: [{ gapId: 'mechanism', query: '皮质醇如何影响体重', queryLanguage: 'en', rationale: '重试。' }],
     }, s03)).toThrow(/query 文本语言不符/);
+  });
+
+  /**
+   * 方案 4b：这道校验此前是 fingerprintQuery 全等比对，只归一空白与大小写——调换词序、
+   * 补个虚词就能绕过（Busy Brain 案例里模型连发 3 条近似 query 全部溜过）。改用与 toolGate
+   * 第 7 道闸同源的 Dice 相似度后，「实质相同」才真的拦得住；而实质换了检索角度的仍放行，
+   * 否则会把特斯拉那次「加 historical data 就命中」的救命改写也一并拒死。
+   */
+  it('措辞微调/词序调换的 next query 判实质相同被拒，实质换角度的放行', () => {
+    const withQuery = (query: string) => ({
+      verdict: 'insufficient',
+      decisionReason: '缺失。',
+      dimensions: [{ id: 'mechanism', status: 'missing', supportingAliases: [], analysis: '缺失。' }],
+      nextQueries: [{ gapId: 'mechanism', query, queryLanguage: 'en', rationale: '重试。' }],
+    });
+
+    // 词序调换 + 大小写差异：全等比对绕得过，相似度尺子拦得住
+    expect(() => parseSufficiencyGateResult(withQuery('Cortisol Weight Gain Mechanism'), s03))
+      .toThrow(/新 query 与旧 query 实质相同/);
+
+    // 实质换了检索角度（特斯拉那次救命改写的同型）：必须放行
+    const rephrased = parseSufficiencyGateResult(
+      withQuery('cortisol weight gain historical clinical trial data'), s03,
+    );
+    expect(rephrased.nextQueries).toHaveLength(1);
   });
 
   it('拒绝伪造的 queryLanguage 格式，以及 insufficient 却不给下一条 query', () => {
@@ -213,6 +239,8 @@ describe('Evidence Sufficiency Gate', () => {
       currentQuery: s03.currentQuery,
       resourceLanguage: s03.resourceLanguage,
       checklist: s03.checklist,
+      // 特斯拉方案 3：日期锚与 Probe 同源（formatCurrentDateLine），判官据此折算"最新"是哪一天。
+      currentDate: formatCurrentDateLine(),
       candidates: renderCandidates(s03.candidates),
     });
     expect(renderCandidates(s03.candidates)).toBe(
@@ -251,7 +279,7 @@ describe('Evidence Sufficiency Gate', () => {
       // 重试提示把上一次失败的具体原因回灌，而不是笼统的"重试"
       const retryMessages = complete.mock.calls[1][0];
       const retryMessage = retryMessages[retryMessages.length - 1];
-      expect(retryMessage?.content).toContain('新 query 与旧 query 相同');
+      expect(retryMessage?.content).toContain('新 query 与旧 query 实质相同');
       // P2-4：路由层错误——重试提示逐字回灌语义层结论（verdict/decisionReason/dimensions），
       // 而不是空口让模型"保留不变"（模型看不到自己上一次的输出）。
       expect(retryMessage?.content).toContain('语义判断本身是合法的');
@@ -546,5 +574,170 @@ describe('Evidence Sufficiency Gate', () => {
       expect(result).toEqual(sufficient);
       expect(JSON.stringify(result)).not.toContain('思考过程');
     });
+  });
+});
+
+// ── 特斯拉方案 3：证据日期 vs 需求日期的硬对比（复放 trace turn 2 的英文 latest closing price）──
+//
+// 判定本身是模型的活，单测能钉死的是「让它判得了」的那套输入：候选行必须带证据自身的日期
+// （缺省显式 [日期未知]）、payload 必须带 currentDate、system prompt 必须写明二者怎么比。
+// 此前三样一样都没有，同一批 8/7 的收盘价证据在"最新收盘价"提问下被判 sufficient，成文以
+// 「最新」名义输出了三个月前的价格。
+describe('Evidence Sufficiency Gate · 日期锚（特斯拉方案 3）', () => {
+  function webCandidate(alias: string, excerpt: string, publishedAt?: string): EvidenceCandidate {
+    return {
+      alias,
+      sourceType: 'web',
+      excerpt,
+      sourceRef: 'https://example.com/tsla',
+      producer: 'search_web',
+      contentKind: 'body',
+      ...(publishedAt ? { publishedAt } : {}),
+    };
+  }
+
+  const staleClosingPrice: SufficiencyGateInput = {
+    question: 'What is the latest closing price of TSLA?',
+    currentQuery: 'TSLA latest closing price',
+    resourceLanguage: 'en',
+    checklist: [{ id: 'latest_close', label: '最新收盘价及其日期', necessity: 'required' }],
+    candidates: [
+      webCandidate('src_1', 'TSLA closed at $328.58 on Thursday.', '2026-08-07'),
+      webCandidate('src_2', 'Tesla shares ended the session at $328.58.'),
+    ],
+    evidenceRevisionId: REVISION_ID,
+    taskContractHash: CONTRACT_HASH,
+  };
+
+  it('web 候选渲染带发布日期，缺省显式渲染 [日期未知]', () => {
+    expect(renderCandidates(staleClosingPrice.candidates)).toBe(
+      '- src_1 [web] [日期: 2026-08-07] TSLA closed at $328.58 on Thursday.'
+      + '\n\n- src_2 [web] [日期未知] Tesla shares ended the session at $328.58.',
+    );
+  });
+
+  it('book 候选不带日期标记，渲染与改动前逐字一致', () => {
+    expect(renderCandidates(s03.candidates)).not.toContain('日期');
+  });
+
+  it('payload 注入 currentDate，system prompt 写明时效性硬对比规则', async () => {
+    const insufficientStale = {
+      verdict: 'insufficient',
+      decisionReason: '现有证据只到 8/7，未找到当日收盘价。',
+      dimensions: [{
+        id: 'latest_close',
+        status: 'missing',
+        supportingAliases: [],
+        analysis: 'src_1 是 8/7 的收盘价，src_2 日期未知，都不能当作"最新"。',
+      }],
+      nextQueries: [{
+        gapId: 'latest_close',
+        query: 'TSLA closing price historical data table',
+        queryLanguage: 'en',
+        rationale: '换成日表检索，拿到问题要求当天的收盘价。',
+      }],
+    };
+    const complete = vi.fn<SufficiencyGateCompletion>(async () => ({
+      content: JSON.stringify(insufficientStale), finishReason: 'stop',
+    }));
+    const service = createSufficiencyGateService(complete);
+    const result = await service.judge(staleClosingPrice, new AbortController().signal);
+    expect(result.verdict).toBe('insufficient');
+
+    const payload = JSON.parse(complete.mock.calls[0][0][1].content ?? '{}');
+    expect(payload.currentDate).toBe(formatCurrentDateLine());
+    expect(payload.candidates).toContain('[日期: 2026-08-07]');
+    expect(payload.candidates).toContain('[日期未知]');
+    expect(EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT).toContain('currentDate');
+    expect(EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT).toContain('[日期未知]');
+    expect(EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT).toContain('不得单独');
+  });
+
+  it('过时/日期未知的候选支撑 sufficient 的输出形状仍能被解析——拦截靠 prompt 规则，不靠协议层硬判', () => {
+    // 协议层不知道"哪一天算最新"，这条钉住职责边界：日期判断留在判官侧，
+    // 解析层不额外发明一套日期校验（发明了会把合法的非时效性判定一起判死）。
+    const staleSufficient = {
+      verdict: 'sufficient',
+      decisionReason: '（模型误判：拿 8/7 当最新）',
+      dimensions: [{
+        id: 'latest_close', status: 'supported', supportingAliases: ['src_1'], analysis: '收盘价 328.58。',
+      }],
+      nextQueries: [],
+    };
+    expect(parseSufficiencyGateResult(staleSufficient, staleClosingPrice)).toEqual(staleSufficient);
+  });
+});
+
+/**
+ * 主线 B · confirmed_absent 三态（docs/agent-v2-检索取证与收口修复主线-20260811.md §主线 B）
+ *
+ * 回归的是 Busy Brain trace（844bb273）的形状：摘录只说明「测试有 20 道题、去
+ * www.BusyBrainCure.com 免费做」，题目本体不在书内。第 1 轮判官其实已经诊断到位，但两态
+ * schema 下这条结论只能写进 analysis 自由文本——required 维度只要不是 supported 就必须继续
+ * 产 query，于是同一缺口连发 3 条近似 query 烧完预算，forced_closure。
+ */
+describe('Evidence Sufficiency Gate · confirmed_absent（主线 B）', () => {
+  const busyBrain: SufficiencyGateInput = {
+    question: '书中的忙碌脑自测一共 20 道题，请把这 20 道题逐条列出来。',
+    currentQuery: 'Busy Brain Test twenty questions',
+    resourceLanguage: 'en',
+    checklist: [{ id: 'questions', label: '忙碌脑自测的 20 道题内容', necessity: 'required' }],
+    candidates: [
+      candidate('src_27', 'Go to the website www.BusyBrainCure.com and take the Busy Brain test for free. Here you will answer twenty simple questions and obtain your Busy Brain score.'),
+    ],
+    evidenceRevisionId: REVISION_ID,
+    taskContractHash: CONTRACT_HASH,
+  };
+
+  const confirmedAbsent = {
+    verdict: 'sufficient',
+    decisionReason: '题目本体不在书内，书把读者引导到官网自测。',
+    dimensions: [{
+      id: 'questions',
+      status: 'confirmed_absent',
+      supportingAliases: ['src_27'],
+      analysis: '书只说明有二十道题并给出网址，未列出题目文字。',
+    }],
+    nextQueries: [],
+  };
+
+  it('唯一 required 维度判 confirmed_absent + 空 nextQueries → 判足收口，不再产书内 query', () => {
+    const result = parseSufficiencyGateResult(confirmedAbsent, busyBrain);
+    expect(result.verdict).toBe('sufficient');
+    expect(result.dimensions[0].status).toBe('confirmed_absent');
+    // 关键：缺席证明摘录被保留下来，后续 composeAllowlistOf 靠它让答案天然带引用
+    expect(result.dimensions[0].supportingAliases).toEqual(['src_27']);
+    expect(result.nextQueries).toEqual([]);
+  });
+
+  it('confirmed_absent 必须带缺席证明 alias——空 supportingAliases 判非法', () => {
+    expect(() => parseSufficiencyGateResult({
+      ...confirmedAbsent,
+      dimensions: [{ ...confirmedAbsent.dimensions[0], supportingAliases: [] }],
+    }, busyBrain)).toThrow(/confirmed_absent 但没有给出缺席证明的 alias/);
+  });
+
+  it('confirmed_absent 维度不再是开放缺口：nextQueries 不得指向它', () => {
+    expect(() => parseSufficiencyGateResult({
+      ...confirmedAbsent,
+      verdict: 'insufficient',
+      nextQueries: [{
+        gapId: 'questions', query: 'Busy Brain Test question list', queryLanguage: 'en', rationale: '再搜一次。',
+      }],
+    }, busyBrain)).toThrow(/insufficient 时必须有 required missing/);
+  });
+
+  it('仍为 missing 时行为不变：必须继续产 query（confirmed_absent 不是万能逃生口）', () => {
+    const stillMissing = {
+      verdict: 'insufficient',
+      decisionReason: '还没搜到题目。',
+      dimensions: [{
+        id: 'questions', status: 'missing', supportingAliases: [], analysis: '未见题目文字。',
+      }],
+      nextQueries: [{
+        gapId: 'questions', query: 'Busy Brain self assessment item list', queryLanguage: 'en', rationale: '换角度找题目清单。',
+      }],
+    };
+    expect(parseSufficiencyGateResult(stillMissing, busyBrain).nextQueries).toHaveLength(1);
   });
 });

@@ -50,6 +50,7 @@ import {
 } from './answer/repairServiceV2';
 import { applyOutcomeDecision, createComposeServiceV2, type ComposeV2Input } from './answer/composeServiceV2';
 import { composeAllowlistOf, researchOutcomeFromSession } from './research/researchOutcome';
+import { readPublishedAt } from './research/tools/toolResultView';
 import { buildFallbackSummaryV2, buildFallbackSummaryV2FromCandidates, NoFallbackEvidenceError } from './answer/fallbackSummaryV2';
 import { renderFinalAnswerV2 } from './answer/renderAnswerV2';
 import { normalizeCitationMarkers, replaceCitationMarkers } from './answer/citations';
@@ -215,16 +216,24 @@ export function createAnswerActorsV2(services: AgentWorkflowServices) {
     return op.result;
   }
 
-  /** citable 候选 → compose 的证据输入（别名 + 来源摘要 + 引文原文） */
+  /** citable 候选 → compose 的证据输入（别名 + 来源摘要 + 引文原文 + 网页发布日期） */
   function composeEvidenceOf(candidates: SearchCandidateRecord[]): ComposeV2Input['evidence'] {
     return [...candidates]
       .sort((a, b) => a.aliasOrdinal - b.aliasOrdinal)
-      .map(candidate => ({
-        alias: aliasFor(candidate.aliasOrdinal),
-        sourceType: candidate.sourceType,
-        summary: summaryOfCandidate(candidate),
-        quote: candidate.snippet,
-      }));
+      .map(candidate => {
+        // 特斯拉方案 3：日期读取口径与研究环共用 readPublishedAt——两处各写一份会让同一条
+        // 证据在研究环与成文环显示不同日期。书没有发布日期语义，不取。
+        const publishedAt = candidate.sourceType === 'web'
+          ? readPublishedAt(candidate.sourceFacts)
+          : undefined;
+        return {
+          alias: aliasFor(candidate.aliasOrdinal),
+          sourceType: candidate.sourceType,
+          summary: summaryOfCandidate(candidate),
+          quote: candidate.snippet,
+          ...(publishedAt ? { publishedAt } : {}),
+        };
+      });
   }
 
   /**

@@ -93,6 +93,11 @@ function investigateDecision(
     schemaVersion: AGENT_V2_SCHEMA_VERSION,
     kind: 'investigate',
     resolvedQuestion: '作者为什么反对经验主义？',
+    // 方案 4c：首搜只认 initialQuery（不再回退 resolvedQuestion 原文）。缺了它这些用例会
+    // 掉进 §3.6 末段兜底（fallbackBootstrapSearchCalls，toolUseId=tu-fallback-bootstrap-*），
+    // 相位序列随之改变——那是 legacy 会话的降级路径，不是本组用例要测的正常循环。
+    initialQuery: '作者为什么反对经验主义？',
+    queryLanguage: 'zh',
     resolvedScope: {
       status: 'resolved',
       confidence: 'high',

@@ -73,7 +73,7 @@ import { emitRuntimeEvent } from '../runtimeEvents';
 import { runIdempotentOperation } from '../operation';
 import { traceV2SufficiencyGate, traceV2SufficiencyGateSkipped } from '../traceAdapter';
 import { sliceByCodePoints } from '../tokens';
-import { MIN_VERIFIABLE_QUOTE_CHARS, normalizedLengthOf } from './quoteVerification';
+import { isQuotableCandidate } from './quoteVerification';
 import { COVERAGE_SEARCH_CALLS_BUDGET, DEFAULT_RESEARCH_BUDGET, SINGLE_POINT_SEARCH_CALLS_BUDGET } from './limits';
 import { landTurn, scopeLabelsOf } from './loopLand';
 import { researchOutcomeFromSession } from './researchOutcome';
@@ -83,6 +83,7 @@ import {
   canonicalProgressSnapshotOf,
   deriveResearchProgress,
   gapAcquisitionTurnsOf,
+  type CanonicalProgressDimensionSnapshot,
   type CanonicalProgressSnapshot,
 } from './researchProgress';
 import { locateResumePoint } from './registryRecovery';
@@ -365,22 +366,12 @@ function forcedSubmitQuoteOf(candidate: SearchCandidateRecord): string {
 }
 
 /**
- * 只保留「截断后仍够得上验真下限」且「不是结构占位样本」的候选：
- *  - 验真下限：这份草稿的引文依据就是截断后的 snippet，归一化长度 < MIN_VERIFIABLE_QUOTE_CHARS
- *    的候选送进 answerGate 必吃 quote_too_short，白付一次 repair（甚至把整份代提交拖成
- *    fallback）。用与 quoteVerification 同源的尺子在拼装时就滤掉。
- *  - 结构占位样本（P0-1）：coverage 骨架逐章条目（reason='skeleton_first_paragraph'，
- *    claimCandidateForResult 登记时打上 sourceFacts.structuralSample）只是章节标题 + 随机
- *    首段，不是能支撑事实性主张的正文证据，系统兜底不得拿它拼答案。不含 resultsFromRead
- *    产出的 reason='structural_sample' 真实正文截断读取——那类候选的 snippet 是实打实的
- *    章节正文，仍可作为兜底证据（否则低信息量目录降级分支的书籍会因候选全部被滤空而
- *    产出空 draft）。
+ * 只保留「截断后仍够得上验真下限」且「不是结构占位样本」的候选。两条门槛的口径与理由见
+ * quoteVerification.ts isQuotableCandidate——P0-2 把它提取成共享判定，供本处与
+ * answer/fallbackSummaryV2.ts 的候选兜底摘要共用（此前兜底那侧漏了这两条过滤）。
  */
 function eligibleForcedSubmitCandidates(candidates: SearchCandidateRecord[]): SearchCandidateRecord[] {
-  return candidates.filter(
-    c => !c.sourceFacts.structuralSample
-      && normalizedLengthOf(forcedSubmitQuoteOf(c)) >= MIN_VERIFIABLE_QUOTE_CHARS,
-  );
+  return candidates.filter(c => isQuotableCandidate(c, SYSTEM_FORCED_SUBMIT_SNIPPET_MAX_CHARS));
 }
 
 function buildSystemForcedAnswerDraft(candidates: SearchCandidateRecord[]): string {
@@ -1105,12 +1096,24 @@ function fallbackBootstrapSearchCalls(
 /** 开放 required 缺口 → partial 的内容性 limitations（不写过程叙事，见 §3.11 Compose 边界）。 */
 const NO_OPEN_GAP_LIMITATION = '研究阶段收集到的证据只覆盖了问题的一部分，未覆盖的方面无法据现有材料回答';
 
+/**
+ * 主线 B：confirmed_absent 的限制文案必须与 missing/blocked 分开。「未能取得支撑 X 的证据」
+ * 对 confirmed_absent 是错的——那个维度恰恰**取到了**证据，证据说的是「这内容不在这里」。
+ * 两者混用会让答案的边界说明与正文自相矛盾（正文说「书里没有，去 X 网站」，边界却说
+ * 「未能取得证据」）。
+ */
+function limitationOf(dimension: CanonicalProgressDimensionSnapshot): string {
+  return dimension.status === 'confirmed_absent'
+    ? `「${dimension.label}」的内容不在本次可检索的来源中，已在答案中说明可能的获取途径`
+    : `未能取得支撑「${dimension.label}」的证据`;
+}
+
 function partialLimitationsOf(snapshot: CanonicalProgressSnapshot | undefined): string[] {
   const open = (snapshot?.dimensions ?? []).filter(
     dimension => dimension.necessity === 'required' && dimension.status !== 'supported',
   );
   if (open.length === 0) return [NO_OPEN_GAP_LIMITATION];
-  return open.map(dimension => `未能取得支撑「${dimension.label}」的证据`);
+  return open.map(limitationOf);
 }
 
 /**
@@ -1268,11 +1271,26 @@ async function exitPlan(
     // WP-13：判足即收口——直接组装 evidence_agent 出口进入答案链，不再为拿一份 submit_answer
     // 多问一次模型。判足是正常提交路径：即便预算同时耗尽也不落 forced_closure 标记、
     // 不发强制收口事件（§3.12 故障矩阵第一行）。
+    //
+    // 主线 B：判足的 coverage 不再恒为 complete。全部 required 都 supported 才算完整；含
+    // confirmed_absent 时取证到此为止但答案有缺，据实给 partial + 缺席说明（文案见
+    // limitationOf）。这条出口本身仍是**正常提交**，不是强制收口。
+    const sufficientAssessment = buildSufficientAssessment(assessed.checkpoint, assessed.result);
+    const settledSnapshot = canonicalSnapshotOf(facts, gateAssessment);
+    const hasConfirmedAbsent = sufficientAssessment.answerDimensions.some(
+      dimension => dimension.necessity === 'required' && dimension.status === 'confirmed_absent',
+    );
     return {
       kind: 'exit',
       outcome: await packageDirect(
         ctx, session, facts,
-        { coverage: 'complete', assessment: buildSufficientAssessment(assessed.checkpoint, assessed.result) },
+        hasConfirmedAbsent
+          ? {
+              coverage: 'partial',
+              limitations: partialLimitationsOf(settledSnapshot),
+              assessment: sufficientAssessment,
+            }
+          : { coverage: 'complete', assessment: sufficientAssessment },
         'gate_sufficient',
         gateAssessment,
       ),
@@ -1497,43 +1515,39 @@ async function mainLoop(
  * 通道曾靠模型发起第一条；切断之后若不合成首搜，研究环会在 turn 1 无证据可评、无意图可映射，
  * 直接空转收口。
  *
- * 合成规则（全部来自冻结契约，无语义推理）：query = resolvedQuestion；gapId = 入口清单第一个
+ * 合成规则（全部来自冻结契约，无语义推理）：query = decision.initialQuery；gapId = 入口清单第一个
  * required+missing 维度；工具与范围 = contractSearchTemplate（有书内目标即 search_books + 冻结
  * targetRefs，否则 search_web）。
  *
- * 语言的取舍：P2-2 起，若 Probe 已按范围内唯一可确定的目标资源语言给出 decision.initialQuery
- * （见 probe/normalize.ts initialQueryOf），首搜直接采用它——它本就是目标语言，天然通过检索
- * 第 5 道闸，不会被 query_language_mismatch 拒死，也不必再问一次 Action Resolver 换向。
- * 没有该字段时（旧会话、多语言 scope、Probe 未给出）回退到既有规则：query 直接用用户问题
- * 原文，可能与目标书正文语言（resourceLanguage）不一致——首搜只求把「取证 → revision →
- * Gate」这条链启动，后续 query 一律由 Gate 按 resourceLanguage 生成，不为翻译首搜额外加一次
- * 模型调用。但检索第 5 道闸（tools/toolGate.ts checkQueryLanguage）对明显不符的 query 是
- * **硬拒绝**，合成一条注定被拒的调用只会白烧一轮，故这里复用同一个机械判据
- * （isQueryLanguageMismatch）提前放弃：不合成时 turn 1 走 CLASSIFY_NO_REVISION 的首次换向，
- * 由 Action Resolver 按 resourceLanguage 给出第一条 query。
+ * 方案 4c：query **只**取 Probe 的 initialQuery，不再回退 resolvedQuestion 整句原文。
+ * resolvedQuestion 是给内部推理用的，Probe 常往里塞元指令文本（trace 实证：「当前日期为
+ * 2026-08-11（周二），"最新"指…」），这种句子当检索 query 用，改写质量极差、直接拉低首搜命中率。
+ * 干净 query 现在是 begin_research 的必填项（prompt + 工具 schema 约束），首搜照单全收。
  *
- * 史前会话（冻结契约无 resolvedQuestion 且无 Probe initialQuery）合成不出 query，返回空数组：
- * 这类会话没有可判的语义目标，turn 1 直接走 CLASSIFY_NO_REVISION → 确定性收口（见文件头注释）。
+ * 语言：initialQuery 本就按目标资源语言产出，故跳过语言闸的提前放弃判定（检索第 5 道闸
+ * tools/toolGate.ts checkQueryLanguage 仍会真实执行）。queryLanguage 只在目标资源语言唯一
+ * 可确定时由 Probe 给出，缺省时回落 resourceLanguageOf(session)——它只是 trace 观测字段。
+ *
+ * 没有 initialQuery 时返回空数组：只可能是本变更前落库、恢复重放的 legacy 会话（协议校验层
+ * 对该字段仍保持 optional，见 protocol/probe.ts）。这类会话 turn 1 走既有的 CLASSIFY_NO_REVISION
+ * 首次换向，由 Action Resolver 按 resourceLanguage 给出第一条 query；契约给不出首搜模板或入口
+ * 清单缺口的史前会话同理，直接走确定性收口（见文件头注释）。
  */
 function bootstrapSearchCalls(
   session: ResearchSessionV2,
   decision: RunLoopInput['decision'],
 ): TranscriptToolCall[] {
   const template = contractSearchTemplate(session);
-  const resourceLanguage = resourceLanguageOf(session);
   const gapId = decision.initialAssessment?.answerDimensions
     .find(dimension => dimension.necessity === 'required' && dimension.status === 'missing')?.id;
   if (!template || !gapId) return [];
-  const probeQuery = decision.initialQuery?.trim();
-  const query = probeQuery || (session.contract.resolvedQuestion?.trim() ?? '');
+  const query = decision.initialQuery?.trim();
   if (!query) return [];
-  // Probe 给出的 initialQuery 已经是目标语言，跳过语言闸；没有它时沿用既有的提前放弃判定。
-  if (!probeQuery && resourceLanguage && isQueryLanguageMismatch(query, resourceLanguage)) return [];
   const input: Record<string, unknown> = { gapId, query };
   if (template.tool === 'search_books') {
     input.targetRefs = [...(template.input.targetRefs as string[] ?? [])];
   }
-  const queryLanguage = probeQuery ? decision.queryLanguage : resourceLanguage;
+  const queryLanguage = decision.queryLanguage ?? resourceLanguageOf(session);
   if (queryLanguage) input.queryLanguage = queryLanguage;
   return [acquisitionToolCall(
     acquisitionActionOf({ origin: 'initial_bootstrap', gapId, tool: template.tool, input }),

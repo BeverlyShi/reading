@@ -367,3 +367,76 @@ describe('canonical ProgressSnapshot · Gate 单调合并（阶段 3）', () => 
     expect(allRemainingGapsBlocked(canonicalProgressSnapshotOf(supported))).toBeUndefined();
   });
 });
+
+/**
+ * 主线 B：三态在 canonical progress 里的单调合并与快照归约。
+ * 优先级 supported > confirmed_absent > missing。
+ */
+describe('canonical progress · confirmed_absent（主线 B）', () => {
+  function gate(
+    dimensions: GateAssessmentRecord['dimensions'],
+  ): GateAssessmentRecord {
+    return { evidenceRevisionId: 'rev_1', verdict: 'insufficient', dimensions };
+  }
+
+  it('missing → confirmed_absent 需带非空别名（缺席证明），空别名不改状态', () => {
+    const prior = progressFromEntrance(entrance);
+    const withAliases = applyGateAssessment(prior, gate([
+      { id: 'd1', status: 'confirmed_absent', supportingAliases: ['src_1'] },
+      { id: 'd2', status: 'missing', supportingAliases: [] },
+    ]), new Set([1]), 1);
+    expect(withAliases.answerDimensions[0]).toMatchObject({
+      status: 'confirmed_absent', supportingAliases: ['src_1'],
+    });
+
+    // 空别名的 confirmed_absent 是无凭据地宣布放弃，不予采纳——同 supported 的既有口径
+    const withoutAliases = applyGateAssessment(progressFromEntrance(entrance), gate([
+      { id: 'd1', status: 'confirmed_absent', supportingAliases: [] },
+      { id: 'd2', status: 'missing', supportingAliases: [] },
+    ]), new Set([1]), 1);
+    expect(withoutAliases.answerDimensions[0].status).toBe('missing');
+  });
+
+  it('confirmed_absent 可被后续 supported 覆盖（在别处找到了不是回退），反之不行', () => {
+    const absent = applyGateAssessment(progressFromEntrance(entrance), gate([
+      { id: 'd1', status: 'confirmed_absent', supportingAliases: ['src_1'] },
+      { id: 'd2', status: 'missing', supportingAliases: [] },
+    ]), new Set([1]), 1);
+
+    const found = applyGateAssessment(absent, gate([
+      { id: 'd1', status: 'supported', supportingAliases: ['src_2'] },
+      { id: 'd2', status: 'missing', supportingAliases: [] },
+    ]), new Set([1, 2]), 2);
+    expect(found.answerDimensions[0].status).toBe('supported');
+
+    // supported 不会退回 confirmed_absent
+    const backwards = applyGateAssessment(found, gate([
+      { id: 'd1', status: 'confirmed_absent', supportingAliases: ['src_1'] },
+      { id: 'd2', status: 'missing', supportingAliases: [] },
+    ]), new Set([1, 2]), 3);
+    expect(backwards.answerDimensions[0].status).toBe('supported');
+  });
+
+  it('快照里 confirmed_absent 原样带出，且不进 openRequiredGapIds（不再被建议检索）', () => {
+    const progress = applyGateAssessment(progressFromEntrance(entrance), gate([
+      { id: 'd1', status: 'confirmed_absent', supportingAliases: ['src_1'] },
+      { id: 'd2', status: 'missing', supportingAliases: [] },
+    ]), new Set([1]), 1);
+    const snapshot = canonicalProgressSnapshotOf(progress);
+    expect(snapshot.dimensions[0]).toMatchObject({
+      status: 'confirmed_absent', supportingAliases: ['src_1'],
+    });
+    expect(snapshot.openRequiredGapIds).toEqual(['d2']);
+  });
+
+  it('confirmed_absent 不被归约成 blocked：来源穷尽时也保持自己的状态与文案语义', () => {
+    const progress = applyGateAssessment(progressFromEntrance(entrance), gate([
+      { id: 'd1', status: 'confirmed_absent', supportingAliases: ['src_1'] },
+      { id: 'd2', status: 'missing', supportingAliases: [] },
+    ]), new Set([1]), 1);
+    const snapshot = canonicalProgressSnapshotOf(progress, { allSourcesExhausted: true });
+    expect(snapshot.dimensions[0].status).toBe('confirmed_absent');
+    expect(snapshot.dimensions[0]).not.toHaveProperty('blockedReason');
+    expect(snapshot.dimensions[1].status).toBe('blocked');
+  });
+});

@@ -507,6 +507,11 @@ export interface SearchToolResult {
      * 渲染层必须显式标注，不能只靠字段名暗示；仅 book 候选可能带此字段。
      */
     contextNote?: string;
+    /**
+     * 特斯拉方案 3：网页候选的发布日期（登记簿 sourceFacts.publishedAt），仅 web 候选可能带。
+     * 缺省不等于"新"——渲染层落回 [日期未知]，见 loopMessages.ts。
+     */
+    publishedAt?: string;
   }>;
   budgetRemaining: { searchCalls: number; pageReads: number };
   /**
