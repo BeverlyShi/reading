@@ -78,7 +78,7 @@ describe('environment', () => {
 
   it('reader：书名 + 作者 + 当前章节', () => {
     expect(envText({ kind: 'reader', bookTitle: '活着', author: '余华', chapter: '第三章' }))
-      .toBe('用户当前正在读《活着》（余华），当前章节：第三章。这是环境线索，不是检索范围——范围由你按问题判断。');
+      .toContain('用户当前正在读《活着》（余华），当前章节：第三章。');
   });
 
   it('workspace：主题名 + 书数，打开了某本书时追加', () => {
@@ -88,19 +88,57 @@ describe('environment', () => {
       .toContain('主题下有 3 本书，正打开《货币战争》。');
   });
 
-  it('bookshelf：没有特定阅读上下文', () => {
-    expect(envText({ kind: 'bookshelf' }))
-      .toBe('用户当前在书架页，没有特定的阅读上下文。这是环境线索，不是检索范围——范围由你按问题判断。');
+  it('workspace：主题成员书逐本列出（「这个主题」的所指要有落点）', () => {
+    const text = envText({
+      kind: 'workspace',
+      topicName: '货币史',
+      topicBookCount: 2,
+      topicBookTitles: ['货币战争', '债'],
+    });
+    expect(text).toContain('主题「货币史」下的书：《货币战争》《债》。');
   });
 
-  it('环境线索一律带「不是检索范围」的提醒', () => {
+  it('bookshelf：没有特定阅读上下文', () => {
+    expect(envText({ kind: 'bookshelf' }))
+      .toContain('用户当前在书架页，没有特定的阅读上下文。');
+  });
+
+  it('环境线索一律带「不是硬性检索边界 + 指代按当前环境解读」的提醒', () => {
     for (const env of [
       { kind: 'reader', bookTitle: '活着' },
       { kind: 'workspace', topicName: 'T', topicBookCount: 1 },
       { kind: 'bookshelf' },
     ] as AgentEnvironment[]) {
-      expect(envText(env)).toContain('这是环境线索，不是检索范围');
+      expect(envText(env)).toContain('不是硬性检索边界');
+      expect(envText(env)).toContain('指的就是上面这个环境及其书目');
     }
+  });
+});
+
+describe('libraryContext 按主题分组', () => {
+  it('主题成员书单独成组，其余书归「书架上的其他书」', () => {
+    const prompt = promptWith({
+      books: [
+        { bookId: 'b1', title: '货币战争' },
+        { bookId: 'b9', title: '旧书' },
+        { bookId: 'b2', title: '债' },
+      ],
+      environment: {
+        kind: 'workspace',
+        topicName: '货币史',
+        topicBookCount: 2,
+        topicBookTitles: ['货币战争', '债'],
+        topicBookIds: ['b1', 'b2'],
+      },
+    });
+    expect(prompt).toContain('当前主题「货币史」下的书：\n- 《货币战争》 · id:b1\n- 《债》 · id:b2');
+    expect(prompt).toContain('书架上的其他书：\n- 《旧书》 · id:b9');
+  });
+
+  it('没有主题成员 id 时保持单组清单', () => {
+    const prompt = promptWith({ books: books(2) });
+    expect(prompt).not.toContain('当前主题');
+    expect(prompt).not.toContain('书架上的其他书');
   });
 });
 
@@ -132,6 +170,8 @@ describe('environmentFromFocus', () => {
       kind: 'workspace',
       topicName: '货币史',
       topicBookCount: 2,
+      topicBookTitles: ['货币战争', '债'],
+      topicBookIds: ['b1', 'b2'],
       openBookTitle: '债',
     });
   });

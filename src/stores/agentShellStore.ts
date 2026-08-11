@@ -39,6 +39,8 @@ export type AgentRunState = 'idle' | 'running' | 'done';
 
 interface AgentShellStore {
   open: boolean;
+  /** 固定：点击面板外部不再关闭（默认不固定，随手点别处就收起） */
+  pinned: boolean;
   runState: AgentRunState;
   env: AgentEnv | null;
   /** 待注入输入框的上下文（阅读页「启发」划线送来的原文） */
@@ -49,6 +51,7 @@ interface AgentShellStore {
   openPanel: () => void;
   closePanel: () => void;
   togglePanel: () => void;
+  togglePin: () => void;
   setRunState: (state: AgentRunState) => void;
   publishEnv: (env: AgentEnv) => void;
   clearEnv: () => void;
@@ -76,6 +79,7 @@ function sameEnv(a: AgentEnv | null, b: AgentEnv): boolean {
 
 export const useAgentShellStore = create<AgentShellStore>((set, get) => ({
   open: false,
+  pinned: false,
   runState: 'idle',
   env: null,
   pendingContext: null,
@@ -84,6 +88,7 @@ export const useAgentShellStore = create<AgentShellStore>((set, get) => ({
   openPanel: () => set({ open: true }),
   closePanel: () => set({ open: false }),
   togglePanel: () => set(s => ({ open: !s.open })),
+  togglePin: () => set(s => ({ pinned: !s.pinned })),
 
   setRunState: (runState) => set(s => (s.runState === runState ? s : { runState })),
 

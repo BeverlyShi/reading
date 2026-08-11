@@ -54,10 +54,19 @@ export function environmentFromFocus(
 ): AgentEnvironment {
   if (focus?.currentTopic) {
     const openBookTitle = titleOf(focus.openBook?.label);
+    const members = focus.mentionedResources ?? [];
+    const topicBookTitles = members
+      .map(resource => titleOf(resource.label))
+      .filter((title): title is string => Boolean(title));
+    const topicBookIds = members
+      .map(resource => parseRef(resource.ref)?.id)
+      .filter((id): id is string => Boolean(id));
     return {
       kind: 'workspace',
       topicName: focus.currentTopic.label,
-      topicBookCount: focus.mentionedResources?.length ?? 0,
+      topicBookCount: members.length,
+      ...(topicBookTitles.length > 0 ? { topicBookTitles } : {}),
+      ...(topicBookIds.length > 0 ? { topicBookIds } : {}),
       ...(openBookTitle ? { openBookTitle } : {}),
     };
   }

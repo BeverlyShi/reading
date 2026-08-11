@@ -4,11 +4,11 @@ import {
   safeHostname,
   isOpenableUrl,
   environmentLabel,
+  environmentChip,
   envDividerBefore,
   evidenceScopeLabel,
   formatMessageTime,
   panelSubtitle,
-  exampleChipLabel,
 } from '../chatUtils';
 import type { AIChatMessage, Citation, ResearchScope } from '@/services/aiChatService';
 import type { WebCitation } from '@/services/citationLocator';
@@ -91,6 +91,21 @@ describe('injectCitationMarkers (BEV-329 PR2)', () => {
     expect(result).toContain('1. ');
     expect(result).toContain('<sup data-cite-w="1">W1</sup>');
     expect(result).toContain('3. ');
+  });
+
+  // 杂交形态 [C:src_5]：归一化没接住时的最后一道 UI 兜底
+  it('[C:src_N] 杂交标记被清掉，有无引用两条路径都不裸显', () => {
+    const body = '结论如此[C:src_5]，另一条[C src_5]，还有[C5]。';
+
+    expect(injectCitationMarkers(body, [mockCitation], undefined)).not.toContain('[C');
+    expect(injectCitationMarkers(body, undefined, undefined)).not.toContain('[C');
+  });
+
+  it('兜底口径收窄，不误伤 [Chapter 3] 这类正常方括号文本', () => {
+    const body = '见 [Chapter 3] 的论述。';
+
+    expect(injectCitationMarkers(body, [mockCitation], undefined)).toContain('[Chapter 3]');
+    expect(injectCitationMarkers(body, undefined, undefined)).toContain('[Chapter 3]');
   });
 });
 
@@ -175,6 +190,29 @@ describe('environmentLabel', () => {
   });
 });
 
+describe('environmentChip', () => {
+  it('主题里正在读某本书 → 主题名与书名同时给出（chip 两段都渲）', () => {
+    expect(environmentChip(scopeOf({ focusBookId: 'b-2' }))).toEqual({ topic: '行为经济学', readingBook: '助推' });
+  });
+
+  it('主题但没打开书 → 只有主题名', () => {
+    expect(environmentChip(scopeOf())).toEqual({ topic: '行为经济学' });
+  });
+
+  it('focusBookId 不在成员书里 → 只有主题名', () => {
+    expect(environmentChip(scopeOf({ focusBookId: 'b-404' }))).toEqual({ topic: '行为经济学' });
+  });
+
+  it('无 scope 有书（阅读页）→ 退化为单段书名', () => {
+    expect(environmentChip(undefined, { title: '活着' })).toEqual({ topic: '《活着》' });
+  });
+
+  it('都没有 → null（整行不渲染）', () => {
+    expect(environmentChip(undefined, { title: '' })).toBeNull();
+    expect(environmentChip()).toBeNull();
+  });
+});
+
 describe('evidenceScopeLabel', () => {
   it('多本书去重后拼接', () => {
     const label = evidenceScopeLabel([
@@ -228,13 +266,6 @@ describe('panelSubtitle', () => {
 
   it('本轮完成', () => {
     expect(panelSubtitle('done', true, 3)).toBe('研究完成');
-  });
-});
-
-describe('exampleChipLabel', () => {
-  it('超过 12 字截断并补省略号', () => {
-    expect(exampleChipLabel('这本书的方法有什么局限？')).toBe('这本书的方法有什么局限？');
-    expect(exampleChipLabel('这 3 本书对「行为经济学」的观点有什么分歧？')).toBe('这 3 本书对「行为经济…');
   });
 });
 

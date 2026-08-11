@@ -965,4 +965,17 @@ export const SCHEMA_V36_V50: Array<{ version: number; sql: string }> = [
       PRAGMA foreign_keys = ON;
     `,
   },
+  {
+    // v69: 主题切换留痕（agent 记忆侧）——agent_messages 追加可空列 env，与 v68 给
+    // ai_conversations 加的同名列同义：发问时用户所在的浏览环境（`topic:主题名` /
+    // `book:书名` / `shelf`，见 agentV2/conversationEnv.ts）。会话键全局唯一之后，回灌最近
+    // 20 轮时模型看不到任何「换了主题」的信号，只能拿旧主题的书继续作答；这一列是回灌层
+    // 插入切换标注的唯一依据。
+    // 纯 ALTER ADD COLUMN（沿用 v57/v58/v59/v60/v62/v65/v66/v67 口径）：存量行为 NULL，
+    // 读出 undefined 即「不知道当时在哪」，回灌层据此不插标注（宁可不提，不造假分界）。
+    version: 69,
+    sql: `
+      ALTER TABLE agent_messages ADD COLUMN env TEXT;
+    `,
+  },
 ];

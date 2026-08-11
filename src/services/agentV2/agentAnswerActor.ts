@@ -23,6 +23,7 @@ import {
   type RollingSummary,
   type TranscriptEntry,
 } from './protocol';
+import { annotateEnvSwitches, environmentTagOf } from './conversationEnv';
 import { operationId, runIdempotentOperation } from './operation';
 import { emitRuntimeEvent } from './runtimeEvents';
 import { registryStore, conversationStore, summaryStore } from './persistence';
@@ -133,6 +134,9 @@ async function lastQaPairFor(task: FrozenTask): Promise<AgentQaPair | undefined>
  *
  * 本轮的 user 消息在 appEntry 里先于任务启动就已落库，按 id 剔除——它已经作为
  * resolvedQuestion 单独注入，留在记忆里就是双份。
+ *
+ * 回灌前按 env 列插入环境切换标注（conversationEnv.annotateEnvSwitches）：会话键全局唯一
+ * 之后，二十轮旧对话逐字回灌时模型看不出「用户已经换了主题」，「这个主题」只能落回旧书。
  */
 async function recalledMemoriesFor(task: FrozenTask): Promise<AgentRecalledMemories> {
   const conversationId = task.request.conversationId;
@@ -143,11 +147,22 @@ async function recalledMemoriesFor(task: FrozenTask): Promise<AgentRecalledMemor
   const turns = task.request.userMessageId
     ? turnsRaw.filter(turn => turn.messageId !== task.request.userMessageId)
     : turnsRaw;
-  const summaryText = isSummaryUsable(summary) ? summaryDigest(summary) : undefined;
+  const currentEnv = environmentTagOf(task.request.focus);
+  const usableSummary = isSummaryUsable(summary) ? summary : undefined;
+  // 摘要生成时的环境从它覆盖到的那条消息回查：环境挂在消息上，摘要自身没有这一位
+  const summaryEnv = usableSummary
+    ? await conversationStore.loadMessageEnv(conversationId, usableSummary.coveredThroughMessageId)
+    : undefined;
+  const summaryText = usableSummary
+    ? summaryDigest(usableSummary, { envChanged: Boolean(summaryEnv) && summaryEnv !== currentEnv })
+    : undefined;
   return {
     ...(summaryText ? { summaryText } : {}),
-    recentTurns: trimRecentTurns(turns, TOKEN_BUDGET.recentMax)
-      .map(turn => ({ role: turn.role, content: turn.content })),
+    recentTurns: annotateEnvSwitches(
+      trimRecentTurns(turns, TOKEN_BUDGET.recentMax)
+        .map(turn => ({ role: turn.role, content: turn.content, ...(turn.env ? { env: turn.env } : {}) })),
+      currentEnv,
+    ),
   };
 }
 
@@ -155,12 +170,18 @@ async function recalledMemoriesFor(task: FrozenTask): Promise<AgentRecalledMemor
  * 摘要的安全投影文本（口径同 probe/payload.ts summaryBlock）：版本 / 哈希 / 覆盖指针不外泄，
  * activeGoal 明确改名 historicalGoal（不能与本轮问题争夺「当前目标」），约束与旧回答只出
  * 已验证条目。指代索引 referents 一并带上——「第二点」「那本书」正是靠它落到具体对象。
+ *
+ * envChanged（本轮环境与摘要生成时的环境不同）时剥掉 historicalGoal 与 referents：这两项
+ * 是把指代拉向旧对象的力量本身，用户已经换到新主题时它们只会让「这个主题」继续落回旧书；
+ * 事实性的 priorAnswers 保留（换主题不会让「上次答过什么」变成假的）。
  */
-function summaryDigest(summary: RollingSummary): string {
-  const { activeGoal, constraints, priorAnswers, ...rest } = summary.state;
+function summaryDigest(summary: RollingSummary, opts?: { envChanged?: boolean }): string {
+  const { activeGoal, constraints, priorAnswers, referents, ...rest } = summary.state;
+  const envChanged = opts?.envChanged ?? false;
   const projection = {
     ...rest,
-    ...(activeGoal ? { historicalGoal: activeGoal } : {}),
+    ...(envChanged ? {} : { referents }),
+    ...(activeGoal && !envChanged ? { historicalGoal: activeGoal } : {}),
     constraints: constraints.filter(isValidatedExplicitConversationConstraint),
     priorAnswers: priorAnswers.filter(isValidatedPriorAnswer).map(answer => ({
       messageRef: answer.messageRef,

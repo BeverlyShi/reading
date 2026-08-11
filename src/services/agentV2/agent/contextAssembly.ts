@@ -78,6 +78,13 @@ export interface AgentEnvironment {
   /** workspace：主题名与主题下的书数 */
   topicName?: string;
   topicBookCount?: number;
+  /**
+   * workspace：主题成员书的书名与 id（焦点 mentionedResources 派生）。
+   * 只报书数不报书名时，「这个主题」在 prompt 里没有任何可落地的对象，模型只能回退去
+   * 最近对话里找——切主题后必然找回旧书；书名进环境段、id 供全库清单分组（libraryContextOf）。
+   */
+  topicBookTitles?: string[];
+  topicBookIds?: string[];
   /** workspace：画布上正打开的那本书（scope.focusBookId 派生） */
   openBookTitle?: string;
 }

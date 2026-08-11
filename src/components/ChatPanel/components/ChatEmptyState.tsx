@@ -8,7 +8,7 @@ import type { AgentEnvKind } from '@/stores/agentShellStore';
    单书镜头但书还没就位（工作台、无 scope 无 book）：原 AgentPanel 的「去导入」引导态；
    阅读器（无 scope）：保持原「向本书提问 + 灵感按钮」文案，零回归；
    书架（无 scope 无 book）：如实说明「这里可以随便问，进书/进主题才有原文出处」。
-   建议问题已改为输入框上方常驻（ChatInput.examples），空状态不再重复一份。 */
+   不给建议问题：静态模板问不出用户真想问的，反而占掉输入区。 */
 export function ChatEmptyState({ scope, kind, hasBook, onImport }: {
   scope?: ResearchScope;
   /** 当前环境（来自 agentShellStore）：区分同样「无 scope」的书架 / 工作台 / 阅读器 */

@@ -59,7 +59,7 @@ export function ResearchStageCard({
 }
 
 function dotClass(status: ResearchStageStatus): string {
-  if (status === 'active') return 'bg-[var(--canvas-accent)] ring-4 ring-[var(--canvas-accent)]/12';
+  if (status === 'active') return 'bg-[var(--canvas-accent)] stage-dot-breath';
   if (status === 'complete') return 'bg-success';
   return 'bg-border';
 }

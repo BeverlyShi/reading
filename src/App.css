@@ -237,6 +237,26 @@
   }
 }
 
+/* 研究过程卡：进行中阶段的圆点缓慢呼吸（不是闪烁）。
+   同 canvasClusterBreath 的取舍——呼吸只落在外发光(box-shadow)与不透明度上，
+   绝不动 width/height，否则同行文字会跟着抖。 */
+.stage-dot-breath {
+  animation: stageDotBreath 1.6s ease-in-out infinite;
+}
+@keyframes stageDotBreath {
+  0%, 100% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--canvas-accent) 10%, transparent);
+    opacity: 0.75;
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--canvas-accent) 22%, transparent);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stage-dot-breath { animation: none; }
+}
+
 /* Agent 面板：话题切换提示条入场——300ms 上滑淡入（标准缓动），替代生硬插入。
    只动 opacity / transform，GPU 加速。 */
 @keyframes chatSuggestIn {

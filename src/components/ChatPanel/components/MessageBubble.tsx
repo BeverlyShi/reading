@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Sparkles, RotateCcw, Undo2, Copy, Check, RefreshCw } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
+import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough/parseOnly';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import { cn } from '@/lib/utils';
@@ -167,7 +169,10 @@ export function MessageBubble({
                           [&>p:first-child]:mt-0 [&>p:last-child]:mb-0
                           [&>h2]:mt-4 [&>h2]:mb-1.5 [&>h3]:mt-4 [&>h3]:mb-1.5 [&>h4]:mt-3 [&>h4]:mb-1">
             <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
+              // cjk-friendly 两枚插件放在 gfm 之后（包文档要求的顺序）：CommonMark 的 flanking
+              // 判定把 「」。 之类当标点，`**「xxx」**` 紧贴汉字时强调不生效，模型写的加粗小标题
+              // 就会裸显成一串星号。strikethrough 那枚是 gfm 的 ~~ 配套（gfm 已开）
+              remarkPlugins={[remarkGfm, remarkCjkFriendly, remarkCjkFriendlyGfmStrikethrough]}
               // rehypeRaw 解析模型输出的原始 HTML（如表格单元格里的 <br>、引用角标 <sup>）；
               // rehypeSanitize 紧随其后做安全白名单消毒（自定义 schema 放行 sup[data-cite]）
               rehypePlugins={[rehypeRaw, [rehypeSanitize, CITATION_SANITIZE_SCHEMA]]}

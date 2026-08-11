@@ -126,14 +126,20 @@ export function findMalformedMarkerPositions(body: string, markers: CitationMark
 // 再猜；改不动的（如漏写冒号、裸括号不成对）留给 findSuspectedMalformedCitations 给出
 // 带原文片段的具体提示，交 repair 模型自己去修。
 
+// 关键字段：除 cite 外还收 C —— 模型会把历史正文里已晋升的角标形态 [C n] 和工具结果里的
+// src_N 杂交成 [C:src_5]，四道关卡的正则原先只认字面 cite，全部放行导致裸显。C 后的冒号可省
+// （[C src_5] 同样是杂交产物）；cite 保持必须带冒号的原口径，漏冒号仍交疑似检测报给 repair。
+// 后面强制紧跟 src_\d+，所以 [Chapter 3] 这类正常文本不会被误伤。
+const CITE_KEY = String.raw`(?:cite\s*[:：]|C\s*[:：]?)`;
+
 /** 单方括号 [cite:src_N] → 标准形（排除已是 [[cite:src_N]] 内层的同名子串，见下方 lookaround） */
-const SINGLE_BRACKET_CITE_RE = /(?<!\[)\[\s*cite\s*[:：]\s*(src_\d+)\s*\](?!\])/g;
+const SINGLE_BRACKET_CITE_RE = new RegExp(String.raw`(?<!\[)\[\s*${CITE_KEY}\s*(src_\d+)\s*\](?!\])`, 'g');
 /** 双方括号内多余空白 / 全角冒号 → 标准形（已是标准形时原样替换，幂等） */
-const DOUBLE_BRACKET_CITE_RE = /\[\[\s*cite\s*[:：]\s*(src_\d+)\s*\]\]/g;
+const DOUBLE_BRACKET_CITE_RE = new RegExp(String.raw`\[\[\s*${CITE_KEY}\s*(src_\d+)\s*\]\]`, 'g');
 /** 全角双括号 → 标准形 */
-const FULLWIDTH_DOUBLE_BRACKET_CITE_RE = /【【\s*cite\s*[:：]\s*(src_\d+)\s*】】/g;
+const FULLWIDTH_DOUBLE_BRACKET_CITE_RE = new RegExp(String.raw`【【\s*${CITE_KEY}\s*(src_\d+)\s*】】`, 'g');
 /** 全角单括号 → 标准形（排除已是 【【...】】 内层的同名子串） */
-const FULLWIDTH_SINGLE_BRACKET_CITE_RE = /(?<!【)【\s*cite\s*[:：]\s*(src_\d+)\s*】(?!】)/g;
+const FULLWIDTH_SINGLE_BRACKET_CITE_RE = new RegExp(String.raw`(?<!【)【\s*${CITE_KEY}\s*(src_\d+)\s*】(?!】)`, 'g');
 
 /**
  * 把常见的「疑似引用但括号/空格写错」的变体改写为标准 [[cite:src_N]]。已是标准形的
@@ -159,8 +165,8 @@ export interface SuspectedMalformedCitation {
   alias: string;
 }
 
-/** 任意括号（含不匹配）或无括号包裹的 cite(:|：)?src_N，宽口径信号，配合排除规则防误报 */
-const SUSPECTED_CITATION_RE = /([[({【])?\s*cite\s*[:：]?\s*(src_\d+)\s*([\]})】])?/g;
+/** 任意括号（含不匹配）或无括号包裹的 cite|C(:|：)?src_N，宽口径信号，配合排除规则防误报 */
+const SUSPECTED_CITATION_RE = /([[({【])?\s*(?:cite|C)\s*[:：]?\s*(src_\d+)\s*([\]})】])?/g;
 
 /**
  * normalizeCitationMarkers 处理不了的残留"疑似引用"（漏冒号、括号不成对、裸文本等），

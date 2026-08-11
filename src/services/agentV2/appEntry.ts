@@ -68,6 +68,7 @@ import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
 import type { AgentProgressEvent, BookContext, Citation, SendMessageCallbacks } from '../aiChatService';
 import type { WebCitation } from '../citationLocator';
 import { conversationKeyFor } from '../conversationKey';
+import { environmentTagOf } from './conversationEnv';
 
 // ── FrozenTask 组装 ──────────────────────────────────────────────────────────
 
@@ -533,7 +534,16 @@ export async function sendMessageV2(
           scopeId: bookCtx.scope ? bookCtx.scope.projectId : bookCtx.bookId,
         });
         if (persistTurns) {
-          await saveAgentTurn(task.request.conversationId, 'user', userContent, turnIds.user);
+          // env：本轮发问时用户所在的环境（主题 / 单书 / 书架）。会话键全局唯一之后，
+          // 这一列是回灌层唯一能看出「用户换了主题」的信号（见 conversationEnv.ts）
+          await saveAgentTurn(
+            task.request.conversationId,
+            'user',
+            userContent,
+            turnIds.user,
+            undefined,
+            environmentTagOf(task.request.focus),
+          );
         }
         controller = await startAgentTask(services, task);
         decisionStore.bind(controller);

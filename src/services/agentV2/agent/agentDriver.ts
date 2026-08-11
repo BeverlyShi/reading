@@ -17,6 +17,7 @@
  * 驱动器只发结构化事件。
  */
 
+import { v2CitationMarkerRegExp } from '../../aiChatHistory';
 import { chatStream } from '../../llm/llmClient';
 import type { LlmTaskName } from '../../llm/models';
 import { isAbortError, type ChatResult, type LlmMessage, type LlmToolCall, type LlmUsage } from '../../llm/types';
@@ -113,6 +114,22 @@ function addUsage(total: LlmUsage, usage: LlmUsage | undefined): LlmUsage {
 }
 
 /**
+ * 剥掉历史正文里的渲染后角标 [C n]。
+ *
+ * 那是交付给用户之后才有的形态（answer/renderAnswerV2.ts 把 src_N 渲成 [C n]），逐字回灌
+ * 等于把它塞进模型的词汇表——本轮工具结果里的编号是 src_N，两套一混就写出 [C:src_5]
+ * 这类杂交标记，晋升侧只能无声丢弃。剥离只动角标不动句子（同 stripDanglingMarkers 的纪律），
+ * 角标前后的多余空格顺手收一下。
+ */
+export function stripRenderedCitationMarkers(text: string): string {
+  if (!v2CitationMarkerRegExp().test(text)) return text;
+  return text
+    .replace(v2CitationMarkerRegExp(), '')
+    .replace(/[ \t]+([。，、；：！？）.,;:!?)])/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ');
+}
+
+/**
  * 起始消息：system + 会话记忆 + 本轮问题。记忆放在前缀位，吃 prompt cache。
  *
  * 记忆有两个来源，二选一而非叠加：
@@ -134,11 +151,11 @@ function initialMessages(packet: FrozenTaskPacket, systemPrompt: string): LlmMes
   }
   if (memories.recentTurns.length > 0) {
     for (const turn of memories.recentTurns) {
-      messages.push({ role: turn.role, content: turn.content });
+      messages.push({ role: turn.role, content: stripRenderedCitationMarkers(turn.content) });
     }
   } else if (packet.lastQaPair) {
     messages.push({ role: 'user', content: packet.lastQaPair.question });
-    messages.push({ role: 'assistant', content: packet.lastQaPair.answer });
+    messages.push({ role: 'assistant', content: stripRenderedCitationMarkers(packet.lastQaPair.answer) });
   }
   messages.push({ role: 'user', content: packet.resolvedQuestion });
   return messages;

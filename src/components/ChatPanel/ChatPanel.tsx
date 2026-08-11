@@ -1,5 +1,5 @@
 import { Fragment, useEffect } from 'react';
-import { Sparkles, ChevronDown, Trash2, AlertTriangle, TriangleAlert, Wand2, Loader2, Square, X, BookOpen } from 'lucide-react';
+import { Sparkles, ChevronDown, Trash2, AlertTriangle, TriangleAlert, Wand2, Loader2, Square, X, BookOpen, Pin, PinOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { conversationKeyFor } from '@/services/conversationKey';
@@ -7,7 +7,7 @@ import { ChatInput } from './ChatInput';
 import { MessageBubble } from './components/MessageBubble';
 import { ChatEmptyState } from './components/ChatEmptyState';
 import { DecisionCard } from './components/DecisionCard';
-import { buildSuggestedPrompts, chatPlaceholder, environmentLabel, envDividerBefore, panelSubtitle } from './chatUtils';
+import { chatPlaceholder, environmentChip, envDividerBefore, panelSubtitle } from './chatUtils';
 import { useChatPanel } from './useChatPanel';
 import { useSummaryHealth } from './hooks/useSummaryHealth';
 import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
@@ -27,13 +27,18 @@ function EnvDivider({ label }: { label: string }) {
   );
 }
 
+interface ChatPanelProps {
+  /** 标题栏兼作浮层拖动把手（由 GlobalAgentDock 传入；窄屏不给） */
+  onHeaderMouseDown?: (e: React.MouseEvent) => void;
+}
+
 /**
  * ChatPanel — 助手面板内容（全局浮层的内芯，常驻挂载）。
  *
  * 环境不再由调用方穿透 props，一律从 agentShellStore 取：面板只有一处挂载点
  * （GlobalAgentDock），当前在哪本书/哪个主题由页面自己 publishEnv 发布。
  */
-export function ChatPanel() {
+export function ChatPanel({ onHeaderMouseDown }: ChatPanelProps = {}) {
   // 当前环境：书架页三者皆空（无锚点书、无研究范围、无画布镜头）
   const env = useAgentShellStore(s => s.env);
   const book = env?.book;
@@ -44,6 +49,8 @@ export function ChatPanel() {
   // 引用跳转由当前页面注册（阅读页跳原文 / 工作台召回阅读面板）；无人注册则引用不可跳
   const onJumpToCitation = useAgentShellStore(s => s.citationJump) ?? undefined;
   const closePanel = useAgentShellStore(s => s.closePanel);
+  const pinned = useAgentShellStore(s => s.pinned);
+  const togglePin = useAgentShellStore(s => s.togglePin);
 
   // 「启发」划线送来的上下文：取值喂给本轮输入框后立刻消费掉——同一段划线再来一次时
   // 值经历 text → null → text，useChatStream 的同步 effect 才会重新触发。
@@ -88,7 +95,17 @@ export function ChatPanel() {
     <div className="flex flex-col flex-1 min-h-0">
       {/* 标题栏（BEV-226：与左栏阅读头等高同级——h-11 + sparkle 身份 + 同口径图标按钮）。
           重设计：命名与顶栏开关统一为「研究助手」；底部发丝线立面板容器感；px-4 与消息/输入区同一纵向网格 */}
-      <div className="h-11 flex items-center justify-between px-4 shrink-0 gap-2 select-none border-b border-border/40">
+      <div
+        onMouseDown={e => {
+          // 右侧按钮区不当把手：点魔棒/删除/固定/关闭不该顺手挪走面板
+          if ((e.target as HTMLElement).closest?.('button')) return;
+          onHeaderMouseDown?.(e);
+        }}
+        className={cn(
+          'h-11 flex items-center justify-between px-4 shrink-0 gap-2 select-none border-b border-border/40',
+          onHeaderMouseDown && 'cursor-grab',
+        )}
+      >
         <div className="flex items-center gap-1.5 min-w-0">
           <Sparkles className="h-[15px] w-[15px] shrink-0 text-[var(--canvas-accent)]" />
           <span className="text-sm font-semibold text-foreground/80 truncate">研究助手</span>
@@ -137,6 +154,21 @@ export function ChatPanel() {
               </button>
             </>
           )}
+          {/* 固定：钉住后点面板外部不再关闭（Esc 与 ✕ 不受影响）。恒常可见——空对话时也要能先钉住再问 */}
+          <button
+            type="button"
+            onClick={togglePin}
+            title={pinned ? '取消固定' : '固定面板（点击外部不关闭）'}
+            aria-pressed={pinned}
+            className={cn(
+              'inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md transition-colors',
+              pinned
+                ? 'text-[var(--canvas-accent)] bg-[var(--canvas-accent)]/10'
+                : 'text-muted-foreground/70 hover:text-foreground hover:bg-foreground/[0.06]',
+            )}
+          >
+            {pinned ? <Pin className="h-4 w-4" /> : <PinOff className="h-4 w-4" />}
+          </button>
           <button
             type="button"
             onClick={closePanel}
@@ -286,8 +318,7 @@ export function ChatPanel() {
         placeholder={decision.pending ? '补充说明，或点击上方选项' : chatPlaceholder(researchScope)}
         anchor={followAnchor}
         onRemoveAnchor={() => setFollowAnchor(null)}
-        envLabel={environmentLabel(researchScope, book) ?? undefined}
-        examples={buildSuggestedPrompts(researchScope)}
+        env={environmentChip(researchScope, book)}
       />
 
       {/* BEV-141：删除本次对话二次确认（方案 B 居中版） */}

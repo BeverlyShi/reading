@@ -1,7 +1,7 @@
 /**
  * MessageBubble.meta.test.tsx — 用户消息 meta（环境 + 时间）与「空回答只出研究卡」
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MessageBubble } from '../components/MessageBubble';
 import type { AIChatMessage } from '@/services/aiChatService';
@@ -20,6 +20,14 @@ const BASE = {
   onUndo: vi.fn(),
   notice: null,
 };
+
+// 时间格式化按「是否当天」分叉，把 now 钉在 createdAt 同日，避免日期滚动后断言失效
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 7, 11, 12, 0) });
+});
+afterAll(() => {
+  vi.useRealTimers();
+});
 
 const userMsg = (over: Partial<AIChatMessage> = {}): AIChatMessage => ({
   id: 'u-1',

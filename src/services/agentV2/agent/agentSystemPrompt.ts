@@ -9,7 +9,7 @@
  * 说明书在 tools.ts 的 schema 里，这里不重复描述参数（措辞漂移比缺失更糟）。
  */
 
-import type { AgentEnvironment, FrozenTaskPacket } from './contextAssembly';
+import type { AgentBookRef, AgentEnvironment, FrozenTaskPacket } from './contextAssembly';
 
 /** 模板占位符：由 resolveAgentPrompt 替换；未知占位符原样保留，不报错 */
 export interface AgentPromptVars {
@@ -44,7 +44,7 @@ export const AGENT_SYSTEM_PROMPT_TEMPLATE = `你是一个可以查阅用户书�
 
 工作方式：
 先定范围，再查证据。收到问题后，你的第一步是判断这个问题该在哪里找答案——
-- 用户当前浏览的内容只是理解问题的线索，不是检索的边界；问题涉及别的书时就去搜别的书。
+- 用户当前浏览的内容不是检索的边界，问题涉及别的书时就去搜别的书；但它是理解问题的第一线索——问题里的「这个主题」「这些文章」「这本书」一律按上面的环境线索解读，不要用更早对话里的主题或书去解释它。
 - 判断依据是问题本身：问的是某本书的内容，就搜那本书；问的是跨书比较，就把相关的几本都搜；问的是书里不会有的事实（实时信息、书外知识），就直接联网，不必先在书里白搜一轮。
 - 判断完就动手：把你选定的范围直接体现在第一轮的工具调用上（search_book 的 bookId 选谁、要不要同时发 search_web），不要单独写一段说明再等下一轮。
 - 本轮范围一旦开始检索就不再重新协商；用户中途切换页面不影响本轮任务。
@@ -71,8 +71,13 @@ const TOOL_LINES = {
  */
 const SOFT_BOOK_PREFERENCE_LINE = '\n优先在书内检索作答；书内确实没有相关内容，再考虑联网。\n';
 
-/** 环境线索的收尾：模型最容易犯的错就是把「用户在读这本」当成「只准搜这本」 */
-const ENVIRONMENT_TAIL = '这是环境线索，不是检索范围——范围由你按问题判断。';
+/**
+ * 环境线索的收尾。两句话各挡一个方向的错：模型最容易把「用户在读这本」当成「只准搜这本」，
+ * 而一味贬权环境线索又会让「这个主题/这些文章」这类指代无处落地——用户说「这个主题」时，
+ * 指的必然是他此刻所在的这个主题，不是二十轮之前聊过的那个。
+ */
+const ENVIRONMENT_TAIL = '这是环境线索，不是硬性检索边界（范围由你按问题判断）；'
+  + '但当用户说「这个主题」「这些文章」「这本书」时，指的就是上面这个环境及其书目，不是更早对话里出现过的其他主题或书。';
 
 /** 全库清单的截断上限。超出部分只作尾注说明，不逐本列出（40 本书单已经够撑一屏） */
 export const LIBRARY_LIST_LIMIT = 40;
@@ -110,23 +115,46 @@ function environmentOf(env: AgentEnvironment): string {
   }
   if (env.kind === 'workspace' && env.topicName) {
     const opened = env.openBookTitle ? `，正打开《${env.openBookTitle}》` : '';
+    const titles = env.topicBookTitles ?? [];
+    // 书名逐本列出：「这个主题」的所指必须在 prompt 里有落点，只报书数等于没说
+    const members = titles.length > 0
+      ? `\n主题「${env.topicName}」下的书：${titles.map(title => `《${title}》`).join('')}。`
+      : '';
     return `用户当前在研究主题「${env.topicName}」的画布上；主题下有 ${env.topicBookCount ?? 0} 本书${opened}。`
-      + ENVIRONMENT_TAIL;
+      + members + ENVIRONMENT_TAIL;
   }
   return `用户当前在书架页，没有特定的阅读上下文。${ENVIRONMENT_TAIL}`;
 }
 
-/** 全库可检索清单：模型挑书用的取值域，bookId 必须是真 id（工具执行器按真 id 校验） */
+function bookLine(book: AgentBookRef): string {
+  return `- 《${book.title}》${book.author ? `（${book.author}）` : ''} · id:${book.bookId}`;
+}
+
+/**
+ * 全库可检索清单：模型挑书用的取值域，bookId 必须是真 id（工具执行器按真 id 校验）。
+ *
+ * 主题情境下按「当前主题的书 / 书架其他书」分两组列：扁平的四十本书单里，新主题的那几本
+ * 与二十轮旧对话里反复出现的旧书完全等权，模型挑书时自然被更熟悉的旧书吸走。
+ * 拿不到主题成员 id（非主题情境、或焦点没冻结成员书）时保持原来的一组清单。
+ */
 function libraryContextOf(packet: FrozenTaskPacket): string {
   const books = packet.bookContext.books;
   if (books.length === 0) {
     return '用户书架上暂时没有可检索的书，只能依靠联网信息或你自己的知识作答。';
   }
-  const lines = books
-    .map(book => `- 《${book.title}》${book.author ? `（${book.author}）` : ''} · id:${book.bookId}`)
-    .join('\n');
   const tail = packet.libraryOmitted > 0 ? `\n（书架还有 ${packet.libraryOmitted} 本未列出。）` : '';
-  return `用户书架上可检索的书（search_book 的 bookId 取值范围）：\n${lines}${tail}`;
+  const header = '用户书架上可检索的书（search_book 的 bookId 取值范围）：';
+  const topicIds = new Set(packet.environment.topicBookIds ?? []);
+  const topicBooks = books.filter(book => topicIds.has(book.bookId));
+  if (topicBooks.length === 0) {
+    return `${header}\n${books.map(bookLine).join('\n')}${tail}`;
+  }
+  const others = books.filter(book => !topicIds.has(book.bookId));
+  const otherBlock = others.length > 0
+    ? `\n书架上的其他书：\n${others.map(bookLine).join('\n')}`
+    : '';
+  return `${header}\n当前主题「${packet.environment.topicName ?? ''}」下的书：\n`
+    + `${topicBooks.map(bookLine).join('\n')}${otherBlock}${tail}`;
 }
 
 function toolListOf(packet: FrozenTaskPacket): string {

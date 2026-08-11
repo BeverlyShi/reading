@@ -31,7 +31,7 @@ function workspaceEnv(over: Partial<AgentEnv> = {}): AgentEnv {
 
 beforeEach(() => {
   useAgentShellStore.setState({
-    open: false, runState: 'idle', env: null, pendingContext: null, citationJump: null,
+    open: false, pinned: false, runState: 'idle', env: null, pendingContext: null, citationJump: null,
   });
 });
 
@@ -46,6 +46,20 @@ describe('agentShellStore', () => {
     expect(s().open).toBe(true);
     s().togglePanel();
     expect(s().open).toBe(false);
+  });
+
+  it('固定开关：默认不固定，togglePin 来回切，且不影响开合', () => {
+    const s = () => useAgentShellStore.getState();
+    expect(s().pinned).toBe(false);
+    s().openPanel();
+    s().togglePin();
+    expect(s().pinned).toBe(true);
+    expect(s().open).toBe(true);
+    s().closePanel();
+    // 关面板不解除固定：下次打开仍是用户选定的固定态
+    expect(s().pinned).toBe(true);
+    s().togglePin();
+    expect(s().pinned).toBe(false);
   });
 
   it('运行态三态流转；同值不产生新状态', () => {

@@ -125,6 +125,8 @@ describe('计划对拍', () => {
       kind: 'workspace',
       topicName: '苦难叙事',
       topicBookCount: 2,
+      topicBookTitles: ['活着', '许三观卖血记'],
+      topicBookIds: ['b1', 'b2'],
       openBookTitle: '许三观卖血记',
     });
   });

@@ -43,6 +43,7 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
             variant="ghost"
             size="icon"
             className="h-7 w-7 shrink-0"
+            data-agent-trigger
             onClick={toggleAgent}
             title="研究助手"
           >

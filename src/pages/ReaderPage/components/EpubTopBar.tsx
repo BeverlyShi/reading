@@ -57,6 +57,7 @@ export function EpubTopBar({ vm }: ReaderViewProps) {
           size="icon"
           className="h-7 w-7 shrink-0"
           style={glassIconStyle}
+          data-agent-trigger
           onClick={toggleAgent}
           title="研究助手"
         >

@@ -193,6 +193,21 @@ describe('normalizeCitationMarkers', () => {
     const draft = '注释 [见下文] 说明。';
     expect(normalizeCitationMarkers(draft)).toBe(draft);
   });
+
+  // 杂交形态：模型把历史正文里已晋升的 [C n] 和工具结果里的 src_N 拼成 [C:src_5]，
+  // 原来四道关卡都只认字面 cite，一路放行到界面裸显。
+  it('[C:src_N] 杂交形（含空格/双括号/全角变体）→ 标准形', () => {
+    expect(normalizeCitationMarkers('结论。[C:src_5]')).toBe('结论。[[cite:src_5]]');
+    expect(normalizeCitationMarkers('结论。[C src_5]')).toBe('结论。[[cite:src_5]]');
+    expect(normalizeCitationMarkers('结论。[[C:src_5]]')).toBe('结论。[[cite:src_5]]');
+    expect(normalizeCitationMarkers('结论。【C:src_5】')).toBe('结论。[[cite:src_5]]');
+    expect(normalizeCitationMarkers('结论。【【C:src_5】】')).toBe('结论。[[cite:src_5]]');
+  });
+
+  it('放宽到 C 后不误伤 [Chapter 3] 这类正常方括号文本', () => {
+    const draft = '见 [Chapter 3] 与 [C 3] 的对照，以及 [Contents]。';
+    expect(normalizeCitationMarkers(draft)).toBe(draft);
+  });
 });
 
 describe('findSuspectedMalformedCitations', () => {
@@ -226,6 +241,11 @@ describe('findSuspectedMalformedCitations', () => {
     const normalized = normalizeCitationMarkers('结论如此。[cite:src_1]');
     const markers = parseCitationMarkers(normalized);
     expect(findSuspectedMalformedCitations(normalized, markers)).toEqual([]);
+  });
+
+  it('归一化改不动的 C 杂交残留（括号不成对）也被判为疑似标记，不再静默放行', () => {
+    const found = findSuspectedMalformedCitations('结论。(C:src_5 补充。', []);
+    expect(found).toEqual([{ raw: '(C:src_5', alias: 'src_5' }]);
   });
 
   it('未闭合的 [[cite: 残缺标记不被重复判为疑似标记（已由 malformed 覆盖）', () => {
