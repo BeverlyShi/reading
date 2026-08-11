@@ -1,11 +1,12 @@
 /**
  * agent/agentSystemPrompt.ts — 生产版 agent system prompt（硬切阶段 3，方案 §2.4）
  *
- * 以 Agent Lab 验收过的模板（src/pages/AgentLabPage/systemPrompt.ts）为基础改写：Lab 版只有
- * 单书 + 固定三工具，生产版要按政策裁工具列表、按书数写书上下文、注入当前日期与 resolvedQuestion。
+ * 以 Agent Lab 验收过的模板为基础改写：Lab 早期版本只有单书 + 固定三工具，生产版要按政策裁
+ * 工具列表、按书数写书上下文、注入当前日期与 resolvedQuestion。
  *
- * 保持「带占位符的模板常量 + 纯替换函数」结构：模板可被 Lab 面板加载并编辑测评，替换逻辑
- * 可单测；工具的使用说明书在 tools.ts 的 schema 里，这里不重复描述参数（措辞漂移比缺失更糟）。
+ * 保持「带占位符的模板常量 + 纯替换函数」结构：本模板就是 Lab 面板加载并编辑测评的那一份
+ * （`AgentLabPage/systemPrompt.ts` 的默认预设直接 re-export 它），替换逻辑可单测；工具的使用
+ * 说明书在 tools.ts 的 schema 里，这里不重复描述参数（措辞漂移比缺失更糟）。
  */
 
 import type { FrozenTaskPacket } from './contextAssembly';

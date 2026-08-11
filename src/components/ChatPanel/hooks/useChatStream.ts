@@ -47,6 +47,9 @@ export function useChatStream(deps: {
   const [isSearching, setIsSearching] = useState(false);
   // BEV-P0-1：研究进展实时上屏，transient——不落库，仅本轮展示，一轮结束即清空
   const [progressLines, setProgressLines] = useState<string[]>([]);
+  // 研究过程详情（agent 硬切 §2.7）：同一串进展事件按 assistant 消息 id 留存，供「过程」视图
+  // 在回答上屏后仍能展开回看。同样 transient——不落库，刷新即消失，与轻量进度行互补。
+  const [researchTimelines, setResearchTimelines] = useState<Record<string, AgentProgressEvent[]>>({});
   const isSendingRef = useRef(false);
   // BEV-366：Agent V2 结构化引用（onCitations 给来，onDone 直接采用）
   const pendingV2CitationsRef = useRef<{ citations: Citation[]; webCitations: WebCitation[] } | null>(null);
@@ -74,6 +77,8 @@ export function useChatStream(deps: {
     pendingV2CitationsRef.current = null;
     // BEV-P0-1：新一轮开始，清空上一轮遗留的进展行
     setProgressLines([]);
+    // 「重新回答」复用同一条 assistant id：过程视图也要跟着重来，不能叠上一次的轮次
+    setResearchTimelines(prev => ({ ...prev, [assistantId]: [] }));
 
     // BEV-343：创建本轮中止控制器（闭包捕获本轮实例，防旧轮 stop 误杀新轮）
     const controller = new AbortController();
@@ -111,6 +116,7 @@ export function useChatStream(deps: {
       onProgress: (event: AgentProgressEvent) => {
         if (stopped) return;
         setProgressLines(prev => [...prev, event.text]);
+        setResearchTimelines(prev => ({ ...prev, [assistantId]: [...(prev[assistantId] ?? []), event] }));
       },
       onToken: (token) => {
         if (stopped) return;
@@ -235,5 +241,5 @@ export function useChatStream(deps: {
 
   const handleRemoveContext = useCallback(() => setContextText(null), []);
 
-  return { contextText, isLoading, isSearching, progressLines, sendChat, stopGenerating, regenerateLast, handleRemoveContext };
+  return { contextText, isLoading, isSearching, progressLines, researchTimelines, sendChat, stopGenerating, regenerateLast, handleRemoveContext };
 }

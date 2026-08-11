@@ -1,33 +1,30 @@
 /**
- * AgentLabPage/AgentLabPage.tsx — 【dev-only】Agent Lab：模型在环 agent 的可观测 demo
+ * AgentLabPage/AgentLabPage.tsx — 【dev-only】Agent Lab：生产 agent 循环的观测壳
  *
- * 与 agent-v2 的 workflow 形态相反：这里模型自己掌握控制流（自主发 tool_use、看
- * tool_result、自己决定继续还是收口），本页只是壳——真正的循环逻辑在 agentLoop.ts
- * （纯模块，不依赖 React，见其单测）。绝不修改 src/services/agentV2/ 下的生产代码。
+ * 这里没有任何平行实现：循环、护栏、工具执行、出口软校验全是 `src/services/agentV2/agent/`
+ * 下的生产模块（装配见 labRuntime.ts），本页只负责收集面板输入、把驱动器事件渲成时间线、
+ * 导出 trace。与生产的唯一差异是登记簿走内存桩——实验台不往真 DB 写研究会话。
  */
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { getAllBooks } from '@/services/bookService';
 import type { Book } from '@/types/book';
-import { chatComplete, hasDeepseekKey } from '@/services/llm/llmClient';
+import { hasDeepseekKey } from '@/services/llm/llmClient';
 import { isWebSearchAvailable } from '@/services/webSearchService';
 import { formatCurrentDateLine } from '@/services/agentV2/currentDate';
+import type { AgentRunEvent, AgentRunResult } from '@/services/agentV2/agent/agentDriver';
+import { assembleTaskPacket } from '@/services/agentV2/agent/contextAssembly';
+import { buildAgentSystemPrompt } from '@/services/agentV2/agent/agentSystemPrompt';
+import { buildAgentTools } from '@/services/agentV2/agent/tools';
+import { DEFAULT_AGENT_LIMITS } from '@/services/agentV2/agent/limits';
+import type { AgentEvidence } from '@/services/agentV2/agent/types';
 import { cn } from '@/lib/utils';
-import {
-  runAgentLoop,
-  DEFAULT_MAX_ROUNDS,
-  DEFAULT_MAX_SEARCH_CALLS,
-  type AgentLoopResult,
-  type EvidenceEntry,
-  type TimelineEvent,
-} from './agentLoop';
-import { createToolExecutor, AGENT_LAB_TOOLS } from './tools';
+import { runLabAgent } from './labRuntime';
 import {
   DEFAULT_PRESET_NAME,
   DEFAULT_SYSTEM_PROMPT_TEMPLATE,
   deletePreset,
   listPresets,
-  resolvePrompt,
   savePreset,
   type PromptPreset,
 } from './systemPrompt';
@@ -49,10 +46,10 @@ function AnswerView({
   onCiteClick,
 }: {
   answer: string;
-  evidence: EvidenceEntry[];
-  onCiteClick: (id: string) => void;
+  evidence: AgentEvidence[];
+  onCiteClick: (alias: string) => void;
 }) {
-  const validIds = useMemo(() => new Set(evidence.map(e => e.id)), [evidence]);
+  const validAliases = useMemo(() => new Set(evidence.map(e => e.alias)), [evidence]);
   const parts: ReactNode[] = [];
   let lastIndex = 0;
   let key = 0;
@@ -60,19 +57,19 @@ function AnswerView({
   CITE_RE.lastIndex = 0;
   while ((match = CITE_RE.exec(answer)) !== null) {
     if (match.index > lastIndex) parts.push(<span key={key++}>{answer.slice(lastIndex, match.index)}</span>);
-    const id = match[1];
-    const valid = validIds.has(id);
+    const alias = match[1];
+    const valid = validAliases.has(alias);
     parts.push(
       <button
         key={key++}
-        onClick={() => onCiteClick(id)}
-        title={valid ? id : `${id}（引用了不存在的证据）`}
+        onClick={() => onCiteClick(alias)}
+        title={valid ? alias : `${alias}（引用了不存在的证据）`}
         className={cn(
           'mx-0.5 -translate-y-1.5 inline-block rounded px-1 text-[10px] font-medium align-top',
           valid ? 'bg-brand/15 text-brand hover:bg-brand/25' : 'bg-destructive/15 text-destructive hover:bg-destructive/25',
         )}
       >
-        {id.replace('src_', '')}
+        {alias.replace('src_', '')}
       </button>,
     );
     lastIndex = CITE_RE.lastIndex;
@@ -98,8 +95,10 @@ export function AgentLabPage() {
   const [books, setBooks] = useState<Book[]>([]);
   const [bookId, setBookId] = useState('');
   const [thinking, setThinking] = useState(false);
-  const [maxRounds, setMaxRounds] = useState(DEFAULT_MAX_ROUNDS);
-  const [maxSearchCalls, setMaxSearchCalls] = useState(DEFAULT_MAX_SEARCH_CALLS);
+  const [webAllowed, setWebAllowed] = useState(true);
+  const [softBookPreference, setSoftBookPreference] = useState(false);
+  const [maxRounds, setMaxRounds] = useState(DEFAULT_AGENT_LIMITS.maxRounds);
+  const [maxSearchCalls, setMaxSearchCalls] = useState(DEFAULT_AGENT_LIMITS.maxSearchCalls);
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [webAvailable, setWebAvailable] = useState<boolean | null>(null);
 
@@ -110,10 +109,10 @@ export function AgentLabPage() {
   const [question, setQuestion] = useState('');
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
-  const [timeline, setTimeline] = useState<TimelineEvent[]>([]);
-  const [evidence, setEvidence] = useState<EvidenceEntry[]>([]);
+  const [timeline, setTimeline] = useState<AgentRunEvent[]>([]);
+  const [evidence, setEvidence] = useState<AgentEvidence[]>([]);
   const [finalAnswer, setFinalAnswer] = useState('');
-  const [lastResult, setLastResult] = useState<AgentLoopResult | null>(null);
+  const [lastResult, setLastResult] = useState<AgentRunResult | null>(null);
   const [lastPromptSnapshot, setLastPromptSnapshot] = useState<PromptSnapshot | null>(null);
   const [highlightedEvidenceId, setHighlightedEvidenceId] = useState<string | null>(null);
 
@@ -127,6 +126,30 @@ export function AgentLabPage() {
   }, []);
 
   const selectedBook = books.find(b => b.id === bookId);
+  const selectedBooks = useMemo(
+    () => selectedBook
+      ? [{ bookId: selectedBook.id, title: selectedBook.title, ...(selectedBook.author ? { author: selectedBook.author } : {}) }]
+      : [],
+    [selectedBook],
+  );
+
+  // 预览用的任务包：与真正跑的那次同一条组装路径，只是问题可能还没填完
+  const previewPacket = useMemo(() => assembleTaskPacket({
+    resolvedQuestion: question,
+    books: selectedBooks,
+    policy: { webAllowed },
+    researchSessionId: 'agent-lab:preview',
+    conversationId: 'agent-lab',
+  }), [question, selectedBooks, webAllowed]);
+  const resolvedPreview = useMemo(() => buildAgentSystemPrompt(previewPacket, {
+    currentDateLine: formatCurrentDateLine(),
+    softBookPreference,
+    template: promptTemplate,
+  }), [previewPacket, softBookPreference, promptTemplate]);
+  const toolsPreview = useMemo(
+    () => JSON.stringify(buildAgentTools(previewPacket.policy), null, 2),
+    [previewPacket],
+  );
 
   const selectedPresetTemplate = presets.find(p => p.name === presetName)?.template ?? DEFAULT_SYSTEM_PROMPT_TEMPLATE;
   const promptDirty = promptTemplate !== selectedPresetTemplate;
@@ -167,7 +190,7 @@ export function AgentLabPage() {
   }
 
   async function run() {
-    if (!bookId || !question.trim() || running) return;
+    if (!question.trim() || running) return;
     setRunning(true);
     setError('');
     setTimeline([]);
@@ -176,37 +199,30 @@ export function AgentLabPage() {
     setLastResult(null);
     setHighlightedEvidenceId(null);
 
-    const executor = createToolExecutor({ bookId });
-    const systemPrompt = resolvePrompt(promptTemplate, {
-      currentDate: formatCurrentDateLine(),
-      bookTitle: selectedBook?.title ?? '未知书籍',
-    });
-    // 运行开始时快照：用户后续再改编辑框不影响本次已产生的 trace
-    setLastPromptSnapshot({
-      finalText: systemPrompt,
-      template: promptTemplate,
-      presetLabel: promptDirty ? '未保存修改' : presetName,
-    });
-
     try {
-      const result = await runAgentLoop(
-        { systemPrompt, userQuestion: question, maxRounds, maxSearchCalls, thinking },
-        {
-          callModel: (messages, opts) =>
-            chatComplete('agentLab', messages, {
-              tools: AGENT_LAB_TOOLS,
-              toolChoice: opts.toolChoice,
-              thinking: opts.thinking,
-            }),
-          executeTool: (name, args) => executor.executeTool(name, args),
-          onEvent: event => {
-            setTimeline(prev => [...prev, event]);
-            if (event.type === 'tool_result') setEvidence([...executor.evidence]);
-          },
-        },
-      );
-      setFinalAnswer(result.finalAnswer);
+      const { result, systemPrompt } = await runLabAgent({
+        question,
+        books: selectedBooks,
+        webAllowed,
+        softBookPreference,
+        promptTemplate,
+        thinking,
+        limits: { ...DEFAULT_AGENT_LIMITS, maxRounds, maxSearchCalls },
+        onEvent: event => setTimeline(prev => [...prev, event]),
+        // 流式增量边到边上屏；终局以 result.answerText 覆盖，避免探测缓冲的边界差异
+        onAnswerDelta: text => setFinalAnswer(prev => prev + text),
+        onEvidence: setEvidence,
+      });
+      setFinalAnswer(result.answerText);
+      setEvidence(result.evidence);
       setLastResult(result);
+      // 运行结束才快照：跑的是哪份 prompt 以驱动器实际收到的为准
+      setLastPromptSnapshot({
+        finalText: systemPrompt,
+        template: promptTemplate,
+        presetLabel: promptDirty ? '未保存修改' : presetName,
+      });
+      if (result.kind === 'error') setError(result.message ?? '检索中断');
     } catch (e) {
       setError(String(e));
     } finally {
@@ -220,8 +236,8 @@ export function AgentLabPage() {
       exportedAt: new Date().toISOString(),
       book: selectedBook?.title,
       question,
-      maxRounds,
-      maxSearchCalls,
+      limits: { ...DEFAULT_AGENT_LIMITS, maxRounds, maxSearchCalls },
+      policy: { webAllowed, softBookPreference },
       thinking,
       systemPrompt: {
         finalText: lastPromptSnapshot?.finalText ?? '',
@@ -229,10 +245,13 @@ export function AgentLabPage() {
         preset: lastPromptSnapshot?.presetLabel ?? '',
       },
       messages: lastResult.messages,
-      timeline: lastResult.timeline,
+      timeline,
       evidence: lastResult.evidence,
-      finalAnswer: lastResult.finalAnswer,
-      citations: lastResult.citations,
+      finalAnswer: lastResult.answerText,
+      exitCheck: lastResult.exitCheck,
+      guardEvents: lastResult.guardEvents,
+      usageTotal: lastResult.usageTotal,
+      rounds: lastResult.rounds,
     };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -263,6 +282,18 @@ export function AgentLabPage() {
         <label className="text-xs flex items-center gap-1.5">
           <input type="checkbox" checked={thinking} onChange={e => setThinking(e.target.checked)} />
           思考模式
+        </label>
+        <label className="text-xs flex items-center gap-1.5" title="关掉即模拟用户显式 book_only：联网工具不进工具列表">
+          <input type="checkbox" checked={webAllowed} onChange={e => setWebAllowed(e.target.checked)} />
+          允许联网
+        </label>
+        <label className="text-xs flex items-center gap-1.5" title="Probe 推断的软偏好「优先书内」，只改 prompt 措辞，不删工具">
+          <input
+            type="checkbox"
+            checked={softBookPreference}
+            onChange={e => setSoftBookPreference(e.target.checked)}
+          />
+          优先书内
         </label>
         <label className="text-xs flex items-center gap-1.5">
           maxRounds
@@ -299,10 +330,10 @@ export function AgentLabPage() {
         </button>
       </div>
 
-      {/* System Prompt 可编辑面板（默认折叠） */}
+      {/* System Prompt 可编辑面板（默认折叠）：编辑的就是生产模板 */}
       <SystemPromptPanel
-        currentDateLine={formatCurrentDateLine()}
-        bookTitle={selectedBook?.title ?? '未知书籍'}
+        resolvedPreview={resolvedPreview}
+        toolsPreview={toolsPreview}
         template={promptTemplate}
         onTemplateChange={setPromptTemplate}
         presetName={presetName}
@@ -329,7 +360,7 @@ export function AgentLabPage() {
             <div className="flex items-center gap-2">
               <button
                 onClick={run}
-                disabled={running || !bookId || !question.trim()}
+                disabled={running || !question.trim()}
                 className="px-4 py-1.5 rounded bg-primary text-primary-foreground text-sm disabled:opacity-50"
               >
                 {running ? '运行中…' : '发送'}
@@ -343,7 +374,7 @@ export function AgentLabPage() {
               <AnswerView
                 answer={finalAnswer}
                 evidence={evidence}
-                onCiteClick={id => setHighlightedEvidenceId(id)}
+                onCiteClick={alias => setHighlightedEvidenceId(alias)}
               />
             ) : (
               !running && <div className="text-sm text-muted-foreground">最终答案会显示在这里。</div>

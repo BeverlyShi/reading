@@ -5,18 +5,19 @@ import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import { cn } from '@/lib/utils';
-import type { AIChatMessage, Citation } from '@/services/aiChatService';
+import type { AgentProgressEvent, AIChatMessage, Citation } from '@/services/aiChatService';
 import { isMessageExtracted } from '@/services/canvasService';
 import { injectCitationMarkers, CITATION_SANITIZE_SCHEMA } from '../chatUtils';
 import type { Anchor } from '../types';
 import { CitationList } from './CitationList';
+import { ResearchTimeline } from './ResearchTimeline';
 import { WebCitationPopover } from './WebCitationPopover';
 
 /* ── Message bubble ── */
 
 export function MessageBubble({
   message, anchor, onExtract, landing, busy, justExtracted, canUndo, onUndo, notice, onJumpToCitation,
-  isLast = false, streaming = false, onRegenerate,
+  isLast = false, streaming = false, onRegenerate, researchEvents,
 }: {
   message: AIChatMessage;
   /** 该回答绑定的追问锚点（来自画布节点「深入追问」）；带锚点 → 提炼时自动连锚点边 */
@@ -42,6 +43,8 @@ export function MessageBubble({
   streaming?: boolean;
   /** 重新回答（就地重出最后一条 AI 回答） */
   onRegenerate?: () => void;
+  /** 本轮研究进展事件（transient，仅本会话期存在）；有则在回答上方给一个可展开的「过程」视图 */
+  researchEvents?: AgentProgressEvent[];
 }) {
   const isUser = message.role === 'user';
   const truncate = (t: string, max = 50) => t.length > max ? t.slice(0, max) + '...' : t;
@@ -126,6 +129,10 @@ export function MessageBubble({
             {quoteExpanded ? quoteText : truncate(quoteText)}
           </span>
         </button>
+      )}
+      {/* 研究过程（agent 循环的轮次/工具/护栏留痕）：渲在回答上方，默认折叠 */}
+      {!isUser && researchEvents && researchEvents.length > 0 && (
+        <ResearchTimeline events={researchEvents} />
       )}
       <div
         className={cn(

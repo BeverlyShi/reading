@@ -36,7 +36,7 @@ interface ChatPanelProps {
 
 export function ChatPanel({ initialContext, book, currentChapter, canvasScope, researchScope, onJumpToCitation, onImport }: ChatPanelProps) {
   const {
-    messages, hasMessages, awaitingFirstToken, summaryBoundaryId, resumedIds, isLoading, isSearching, progressLines,
+    messages, hasMessages, awaitingFirstToken, summaryBoundaryId, resumedIds, isLoading, isSearching, progressLines, researchTimelines,
     anchorByMessageRef, followAnchor, setFollowAnchor,
     contextText, handleRemoveContext, handleSend, stopGenerating, regenerateLast,
     scrollRef, showJumpToBottom, showTopFade, handleScroll, jumpToBottom,
@@ -136,6 +136,7 @@ export function ChatPanel({ initialContext, book, currentChapter, canvasScope, r
                     isLast={msg.id === lastAssistantId}
                     streaming={isLoading && msg.id === lastAssistantId}
                     onRegenerate={regenerateLast}
+                    researchEvents={researchTimelines[msg.id]}
                   />
                 )}
                 {/* 总结边界：分隔线渲在最后一条已提炼来源的 AI 消息之后——

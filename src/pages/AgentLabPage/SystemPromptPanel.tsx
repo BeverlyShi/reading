@@ -5,14 +5,12 @@
  * 状态），本组件只负责渲染与交互，不自己管数据源的真值。
  */
 
-import { useMemo } from 'react';
 import { cn } from '@/lib/utils';
-import { AGENT_LAB_TOOLS } from './tools';
-import { DEFAULT_PRESET_NAME, resolvePrompt, type PromptPreset } from './systemPrompt';
+import { DEFAULT_PRESET_NAME, type PromptPreset } from './systemPrompt';
 
 export function SystemPromptPanel({
-  currentDateLine,
-  bookTitle,
+  resolvedPreview,
+  toolsPreview,
   template,
   onTemplateChange,
   presetName,
@@ -23,8 +21,10 @@ export function SystemPromptPanel({
   onSaveAs,
   onDelete,
 }: {
-  currentDateLine: string;
-  bookTitle: string;
+  /** 生产解析器（buildAgentSystemPrompt）对当前模板 + 当前任务包的解析结果，由页面算好传入 */
+  resolvedPreview: string;
+  /** 政策裁剪后模型真正看到的工具 schema JSON */
+  toolsPreview: string;
   template: string;
   onTemplateChange: (value: string) => void;
   presetName: string;
@@ -35,12 +35,6 @@ export function SystemPromptPanel({
   onSaveAs: () => void;
   onDelete: () => void;
 }) {
-  const resolvedPreview = useMemo(
-    () => resolvePrompt(template, { currentDate: currentDateLine, bookTitle }),
-    [template, currentDateLine, bookTitle],
-  );
-  const toolsPreview = useMemo(() => JSON.stringify(AGENT_LAB_TOOLS, null, 2), []);
-
   return (
     <details className="shrink-0 border-b border-border">
       <summary className="cursor-pointer select-none px-4 py-2 text-xs font-medium text-muted-foreground hover:bg-accent">
@@ -93,7 +87,7 @@ export function SystemPromptPanel({
 
         <details className="text-xs">
           <summary className="cursor-pointer select-none text-muted-foreground">
-            解析预览（当前日期 + 所选书，实时反映）
+            解析预览（生产解析器：当前日期 + 所选书 + 政策，实时反映）
           </summary>
           <pre className={cn('mt-1.5 whitespace-pre-wrap rounded bg-muted p-2 text-[11px] leading-snug')}>
             {resolvedPreview}
