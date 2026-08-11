@@ -60,7 +60,8 @@ export interface SufficiencyGateTraceInfo {
   decisionReason: string;
   dimensions: Array<{
     id: string;
-    status: 'supported' | 'missing';
+    /** 主线 B 起三态：confirmed_absent = 证据积极表明内容不在可及来源中（终止态，非缺口） */
+    status: 'supported' | 'missing' | 'confirmed_absent';
     supportingAliases: string[];
     analysis: string;
   }>;

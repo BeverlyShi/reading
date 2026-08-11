@@ -667,3 +667,77 @@ describe('Evidence Sufficiency Gate · 日期锚（特斯拉方案 3）', () => 
     expect(parseSufficiencyGateResult(staleSufficient, staleClosingPrice)).toEqual(staleSufficient);
   });
 });
+
+/**
+ * 主线 B · confirmed_absent 三态（docs/agent-v2-检索取证与收口修复主线-20260811.md §主线 B）
+ *
+ * 回归的是 Busy Brain trace（844bb273）的形状：摘录只说明「测试有 20 道题、去
+ * www.BusyBrainCure.com 免费做」，题目本体不在书内。第 1 轮判官其实已经诊断到位，但两态
+ * schema 下这条结论只能写进 analysis 自由文本——required 维度只要不是 supported 就必须继续
+ * 产 query，于是同一缺口连发 3 条近似 query 烧完预算，forced_closure。
+ */
+describe('Evidence Sufficiency Gate · confirmed_absent（主线 B）', () => {
+  const busyBrain: SufficiencyGateInput = {
+    question: '书中的忙碌脑自测一共 20 道题，请把这 20 道题逐条列出来。',
+    currentQuery: 'Busy Brain Test twenty questions',
+    resourceLanguage: 'en',
+    checklist: [{ id: 'questions', label: '忙碌脑自测的 20 道题内容', necessity: 'required' }],
+    candidates: [
+      candidate('src_27', 'Go to the website www.BusyBrainCure.com and take the Busy Brain test for free. Here you will answer twenty simple questions and obtain your Busy Brain score.'),
+    ],
+    evidenceRevisionId: REVISION_ID,
+    taskContractHash: CONTRACT_HASH,
+  };
+
+  const confirmedAbsent = {
+    verdict: 'sufficient',
+    decisionReason: '题目本体不在书内，书把读者引导到官网自测。',
+    dimensions: [{
+      id: 'questions',
+      status: 'confirmed_absent',
+      supportingAliases: ['src_27'],
+      analysis: '书只说明有二十道题并给出网址，未列出题目文字。',
+    }],
+    nextQueries: [],
+  };
+
+  it('唯一 required 维度判 confirmed_absent + 空 nextQueries → 判足收口，不再产书内 query', () => {
+    const result = parseSufficiencyGateResult(confirmedAbsent, busyBrain);
+    expect(result.verdict).toBe('sufficient');
+    expect(result.dimensions[0].status).toBe('confirmed_absent');
+    // 关键：缺席证明摘录被保留下来，后续 composeAllowlistOf 靠它让答案天然带引用
+    expect(result.dimensions[0].supportingAliases).toEqual(['src_27']);
+    expect(result.nextQueries).toEqual([]);
+  });
+
+  it('confirmed_absent 必须带缺席证明 alias——空 supportingAliases 判非法', () => {
+    expect(() => parseSufficiencyGateResult({
+      ...confirmedAbsent,
+      dimensions: [{ ...confirmedAbsent.dimensions[0], supportingAliases: [] }],
+    }, busyBrain)).toThrow(/confirmed_absent 但没有给出缺席证明的 alias/);
+  });
+
+  it('confirmed_absent 维度不再是开放缺口：nextQueries 不得指向它', () => {
+    expect(() => parseSufficiencyGateResult({
+      ...confirmedAbsent,
+      verdict: 'insufficient',
+      nextQueries: [{
+        gapId: 'questions', query: 'Busy Brain Test question list', queryLanguage: 'en', rationale: '再搜一次。',
+      }],
+    }, busyBrain)).toThrow(/insufficient 时必须有 required missing/);
+  });
+
+  it('仍为 missing 时行为不变：必须继续产 query（confirmed_absent 不是万能逃生口）', () => {
+    const stillMissing = {
+      verdict: 'insufficient',
+      decisionReason: '还没搜到题目。',
+      dimensions: [{
+        id: 'questions', status: 'missing', supportingAliases: [], analysis: '未见题目文字。',
+      }],
+      nextQueries: [{
+        gapId: 'questions', query: 'Busy Brain self assessment item list', queryLanguage: 'en', rationale: '换角度找题目清单。',
+      }],
+    };
+    expect(parseSufficiencyGateResult(stillMissing, busyBrain).nextQueries).toHaveLength(1);
+  });
+});

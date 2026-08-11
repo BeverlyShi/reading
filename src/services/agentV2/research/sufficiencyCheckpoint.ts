@@ -27,6 +27,7 @@
  */
 import {
   parseRef,
+  type AnswerDimension,
   type EvidenceAssessment,
   type GateAssessmentRecord,
   type ResearchProgress,
@@ -585,21 +586,28 @@ export function buildSufficientAssessment(
   result: SufficiencyGateResult,
 ): EvidenceAssessment {
   const gateById = new Map(result.dimensions.map(dimension => [dimension.id, dimension]));
+  const dimensions = checkpoint.canonicalProgress.answerDimensions.map((canonical): AnswerDimension => {
+    const gate = gateById.get(canonical.id);
+    const supportingAliases = [...new Set([
+      ...canonical.supportingAliases,
+      ...(gate?.supportingAliases ?? []),
+    ])];
+    return {
+      id: canonical.id,
+      label: canonical.label,
+      necessity: canonical.necessity,
+      status: canonical.status === 'supported' ? 'supported' : (gate?.status ?? 'missing'),
+      supportingAliases,
+    };
+  });
   return {
-    answerDimensions: checkpoint.canonicalProgress.answerDimensions.map(canonical => {
-      const gate = gateById.get(canonical.id);
-      const supportingAliases = [...new Set([
-        ...canonical.supportingAliases,
-        ...(gate?.supportingAliases ?? []),
-      ])];
-      return {
-        id: canonical.id,
-        label: canonical.label,
-        necessity: canonical.necessity,
-        status: canonical.status === 'supported' ? 'supported' : (gate?.status ?? 'missing'),
-        supportingAliases,
-      };
-    }),
-    verdict: 'sufficient_complete',
+    answerDimensions: dimensions,
+    // 主线 B：判足不再恒等于「答案完整」。全部 required 都 supported 才是 sufficient_complete；
+    // 只要有一个 required 是 confirmed_absent（判官确认该内容不在可及来源中），取证虽然到此
+    // 为止，答案本身是有缺的——记 sufficient_partial，让下游据实给 coverage=partial + 限制说明，
+    // 不把「确认拿不到」粉饰成「已完整回答」。
+    verdict: dimensions.some(d => d.necessity === 'required' && d.status === 'confirmed_absent')
+      ? 'sufficient_partial'
+      : 'sufficient_complete',
   };
 }

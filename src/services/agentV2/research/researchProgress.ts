@@ -220,9 +220,18 @@ export function applyGateAssessment(
           return ordinal !== null && knownAliasOrdinals.has(ordinal);
         }),
       ])];
+      // 主线 B：状态优先级 supported > confirmed_absent > missing，单调不回退。
+      //  - supported 一旦成立永不撤销（既有口径：跨轮累积，后续判定不得让已支撑的维度倒退）；
+      //  - confirmed_absent 可以被后续 supported 覆盖——「先确认书里没有、后来在别处找到了」
+      //    是真实的推进，不是回退；反之 supported 不会退回 confirmed_absent。
+      //  - missing → confirmed_absent 是正常晋升，同样要求判官给了非空别名（缺席证明），
+      //    与 supported 要求非空别名同理：没有凭据就不改状态，避免空口终止一个缺口。
       const status = dimension.status === 'supported' || (gate.status === 'supported' && aliases.length > 0)
         ? 'supported' as const
-        : dimension.status;
+        : dimension.status === 'confirmed_absent'
+          || (gate.status === 'confirmed_absent' && aliases.length > 0)
+          ? 'confirmed_absent' as const
+          : dimension.status;
       const changed = status !== dimension.status || aliases.length !== dimension.supportingAliases.length;
       return {
         ...dimension,
@@ -245,7 +254,8 @@ export interface CanonicalProgressDimensionSnapshot {
   id: string;
   label: string;
   necessity: 'required' | 'optional';
-  status: 'missing' | 'supported' | 'blocked';
+  /** 主线 B：confirmed_absent = 判官凭证据确认内容不在可及来源中（终止态，不进 openRequiredGapIds） */
+  status: 'missing' | 'supported' | 'blocked' | 'confirmed_absent';
   supportingAliases: string[];
   attempts: number;
   blockedReason?: ResearchStopReason;
@@ -296,6 +306,19 @@ export function canonicalProgressSnapshotOf(
         label: dimension.label,
         necessity: dimension.necessity,
         status: 'supported',
+        supportingAliases: dimension.supportingAliases,
+        attempts: dimension.attempts,
+      };
+    }
+    // 主线 B：confirmed_absent 与 supported 一样是终止态，直接原样带出——不进
+    // openRequiredGapIds（不再被建议检索）、也不参与 blocked 归约（它不是「Runtime 判定
+    // 走不下去」，而是「判官看着证据确认内容不在这里」，两者的收口文案与记账语义不同）。
+    if (dimension.status === 'confirmed_absent') {
+      return {
+        id: dimension.id,
+        label: dimension.label,
+        necessity: dimension.necessity,
+        status: 'confirmed_absent',
         supportingAliases: dimension.supportingAliases,
         attempts: dimension.attempts,
       };

@@ -90,6 +90,26 @@ describe('buildComposePayloadV2', () => {
     expect(noGoalPayload).not.toContain('大板块');
   });
 
+  // 特斯拉方案 3 日期链路：证据条目不带日期时，提示词里"标注数据所属日期"那条规则没有数据
+  // 可依据，等于空转；缺省一律显式标注日期未知，不能让模型默认这条证据是新的。
+  it('web 证据带 publishedAt → payload 出现该日期；缺失 → 出现日期未知；book 证据不带日期栏', () => {
+    const withDate = buildComposePayloadV2(input({
+      evidence: [{ alias: 'src_2', sourceType: 'web', summary: 'example.com', quote: 'quote two', publishedAt: '2026-08-07' }],
+    }));
+    expect(withDate).toContain('2026-08-07');
+    expect(withDate).not.toContain('日期未知');
+
+    const withoutDate = buildComposePayloadV2(input({
+      evidence: [{ alias: 'src_2', sourceType: 'web', summary: 'example.com', quote: 'quote two' }],
+    }));
+    expect(withoutDate).toContain('日期未知');
+
+    const bookOnly = buildComposePayloadV2(input({
+      evidence: [{ alias: 'src_1', sourceType: 'book', summary: '书A · 章1', quote: '引文原文一' }],
+    }));
+    expect(bookOnly).not.toContain('publishedDate');
+  });
+
   it('超长引文按上限截断', () => {
     const long = 'x'.repeat(COMPOSE_EVIDENCE_QUOTE_MAX_CHARS + 500);
     const payload = buildComposePayloadV2(input({
@@ -314,6 +334,44 @@ describe('createComposeServiceV2', () => {
     await service.compose(input(), new AbortController().signal);
     expect(systemPrompt).toContain('标注数据所属日期与来源');
     expect(systemPrompt).toContain('未找到某日的数据');
+  });
+
+  // 主线 B（诚实收口）：内容确实不在可及来源里、或只有邻近证据时，都要带引用地如实说，
+  // 这样答案天然过 citation 校验，而不是零引用被拒后掉进兜底摘要。
+  it('系统提示词包含诚实收口指引：不在可及来源中要如实说 + 给获取途径 + 引用缺席证明；邻近证据不得冒充', async () => {
+    let systemPrompt = '';
+    const service = createComposeServiceV2({
+      complete: async messages => {
+        systemPrompt = messages.find(m => m.role === 'system')?.content ?? '';
+        return chatResult(JSON.stringify({
+          answerDraft: '终稿 [[cite:src_1]]',
+          citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+        }));
+      },
+    });
+    await service.compose(input(), new AbortController().signal);
+    expect(systemPrompt).toContain('不在当前可及来源中');
+    expect(systemPrompt).toContain('获取途径');
+    expect(systemPrompt).toContain('引用那条说明缺席的原文');
+    expect(systemPrompt).toContain('资料未提及该事物存在');
+    expect(systemPrompt).toContain('最近可确认的是');
+    expect(systemPrompt).toContain('未能确认');
+  });
+
+  it('系统提示词说明 web 证据带 publishedDate、[日期未知] 不得当作最新数据', async () => {
+    let systemPrompt = '';
+    const service = createComposeServiceV2({
+      complete: async messages => {
+        systemPrompt = messages.find(m => m.role === 'system')?.content ?? '';
+        return chatResult(JSON.stringify({
+          answerDraft: '终稿 [[cite:src_1]]',
+          citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+        }));
+      },
+    });
+    await service.compose(input(), new AbortController().signal);
+    expect(systemPrompt).toContain('publishedDate');
+    expect(systemPrompt).toContain('[日期未知]');
   });
 
   // WP-12（§3.11）：输出契约收窄为 answerDraft + citationQuotes，不再要求模型判定 coverage。

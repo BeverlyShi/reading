@@ -83,6 +83,7 @@ import {
   canonicalProgressSnapshotOf,
   deriveResearchProgress,
   gapAcquisitionTurnsOf,
+  type CanonicalProgressDimensionSnapshot,
   type CanonicalProgressSnapshot,
 } from './researchProgress';
 import { locateResumePoint } from './registryRecovery';
@@ -1095,12 +1096,24 @@ function fallbackBootstrapSearchCalls(
 /** 开放 required 缺口 → partial 的内容性 limitations（不写过程叙事，见 §3.11 Compose 边界）。 */
 const NO_OPEN_GAP_LIMITATION = '研究阶段收集到的证据只覆盖了问题的一部分，未覆盖的方面无法据现有材料回答';
 
+/**
+ * 主线 B：confirmed_absent 的限制文案必须与 missing/blocked 分开。「未能取得支撑 X 的证据」
+ * 对 confirmed_absent 是错的——那个维度恰恰**取到了**证据，证据说的是「这内容不在这里」。
+ * 两者混用会让答案的边界说明与正文自相矛盾（正文说「书里没有，去 X 网站」，边界却说
+ * 「未能取得证据」）。
+ */
+function limitationOf(dimension: CanonicalProgressDimensionSnapshot): string {
+  return dimension.status === 'confirmed_absent'
+    ? `「${dimension.label}」的内容不在本次可检索的来源中，已在答案中说明可能的获取途径`
+    : `未能取得支撑「${dimension.label}」的证据`;
+}
+
 function partialLimitationsOf(snapshot: CanonicalProgressSnapshot | undefined): string[] {
   const open = (snapshot?.dimensions ?? []).filter(
     dimension => dimension.necessity === 'required' && dimension.status !== 'supported',
   );
   if (open.length === 0) return [NO_OPEN_GAP_LIMITATION];
-  return open.map(dimension => `未能取得支撑「${dimension.label}」的证据`);
+  return open.map(limitationOf);
 }
 
 /**
@@ -1258,11 +1271,26 @@ async function exitPlan(
     // WP-13：判足即收口——直接组装 evidence_agent 出口进入答案链，不再为拿一份 submit_answer
     // 多问一次模型。判足是正常提交路径：即便预算同时耗尽也不落 forced_closure 标记、
     // 不发强制收口事件（§3.12 故障矩阵第一行）。
+    //
+    // 主线 B：判足的 coverage 不再恒为 complete。全部 required 都 supported 才算完整；含
+    // confirmed_absent 时取证到此为止但答案有缺，据实给 partial + 缺席说明（文案见
+    // limitationOf）。这条出口本身仍是**正常提交**，不是强制收口。
+    const sufficientAssessment = buildSufficientAssessment(assessed.checkpoint, assessed.result);
+    const settledSnapshot = canonicalSnapshotOf(facts, gateAssessment);
+    const hasConfirmedAbsent = sufficientAssessment.answerDimensions.some(
+      dimension => dimension.necessity === 'required' && dimension.status === 'confirmed_absent',
+    );
     return {
       kind: 'exit',
       outcome: await packageDirect(
         ctx, session, facts,
-        { coverage: 'complete', assessment: buildSufficientAssessment(assessed.checkpoint, assessed.result) },
+        hasConfirmedAbsent
+          ? {
+              coverage: 'partial',
+              limitations: partialLimitationsOf(settledSnapshot),
+              assessment: sufficientAssessment,
+            }
+          : { coverage: 'complete', assessment: sufficientAssessment },
         'gate_sufficient',
         gateAssessment,
       ),

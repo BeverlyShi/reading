@@ -33,7 +33,7 @@ import { chatComplete } from '../../llm/llmClient';
 import { rethrowIfAborted, type ChatResult, type LlmMessage } from '../../llm/types';
 import { parseJsonLoose } from '../../jsonParse';
 import { formatCurrentDateLine } from '../currentDate';
-import { ProtocolValidationError } from '../protocol';
+import { ProtocolValidationError, type AnswerDimensionStatus } from '../protocol';
 import { withLlmTrace } from '../traceLlm';
 import type { EvidenceCandidate } from './evidenceRevision';
 import { isQuerySubstantiallySame } from './queryFingerprint';
@@ -46,10 +46,15 @@ export const EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT = `你是一个问题判官
 1. 你需要要非常认真的研读给出的摘录文本的内容！！！。并检查 checklist。只有给出的文本也就是候选摘录可以回答该问题时，对应问题的status 才能是 "supported"，并且要列出真实出现的 src_N alias。在判断候选摘录是否可以回答问题时，可以对摘录内容进行合理推断，综合考虑所有的摘录内容从而进行回答
 2. 如果碰到一个候选摘录只有少数信息缺失，你可以靠常识进行补全。你可以对问题和答案进行合理的推测，并结合你自己的常识进行回答。但是如果遇到你不了解的事情，一定要表达自己的局限性
 3. 如果问题已经被充分回答，所有 necessity="required" 项均 supported 时，verdict="sufficient"，nextQueries 必须为空数组。
-4. 如果判定摘录没有充分回答问题时，需要根据已有的摘录和query生成下一次检索的query。新的query必须和旧的query不同。但是注意query不能扩大化用户的问题，保持研究的规范性
-5. 时效性硬对比：输入里的 currentDate 字段是**今天的日期**（格式 2026-08-11（周二）），候选行里 [日期: YYYY-MM-DD] 是这条证据本身的发布日期，[日期未知] 表示这条证据的日期查不到。当问题要求的是某个具体日期 D 的数据（"最新/今天/当前/昨天/最近一次"等相对说法一律以 currentDate 为基准折算出 D），日期 ≠ D 的候选和 [日期未知] 的候选都**不得单独**把对应 checklist 项判成 supported，也不得单独支撑 verdict="sufficient"——此时判 insufficient，并在 decisionReason / analysis 里写明缺的是哪一天的数据、现有证据分别是哪一天的。日期与时效无关的问题不受本条约束。
-6. query 使用 resourceLanguage 指定的语言；保留书名、术语和专名。
-7. analysis 要短，只说明候选具体支持了什么或还缺什么。不要输出面向最终用户的答案。
+4. 如果判定摘录没有充分回答问题时，需要根据已有的摘录和query生成下一次检索的query。新的query必须和旧的query**实质不同**（不是换几个词或调换语序，要换检索角度或补限定词）。但是注意query不能扩大化用户的问题，保持研究的规范性
+5. **确认缺席（confirmed_absent）**：当摘录**积极表明**所要的内容并不在当前可检索的来源里时，把该维度判成 "confirmed_absent"，**不要再为它产 query**。典型信号：材料明说该内容需要去某个外部网站/机构获取、明说它不在本书范围内、或明确指出它只以另一种形式存在。
+   - confirmed_absent **必须**在 supportingAliases 里给出证明缺席的那条摘录 alias（就是说出"去某网站做测试""本书不含"的那条），不能为空。
+   - 它和 missing 的区别是证据方向：missing 是"还没搜到"（继续搜有希望），confirmed_absent 是"搜到了，而材料告诉我们它不在这里"（再搜只是浪费）。拿不准就用 missing。
+   - 所有 required 项都是 supported 或 confirmed_absent 时，verdict="sufficient"，nextQueries 为空——此时"充分"的含义是"取证到此为止"，不代表问题被完整回答，后续成文会如实说明。
+   - 反例（不要这样做）：材料只是没提到某内容，就判 confirmed_absent。"没提到"是 missing。
+6. 时效性硬对比：输入里的 currentDate 字段是**今天的日期**（格式 2026-08-11（周二）），候选行里 [日期: YYYY-MM-DD] 是这条证据本身的发布日期，[日期未知] 表示这条证据的日期查不到。当问题要求的是某个具体日期 D 的数据（"最新/今天/当前/昨天/最近一次"等相对说法一律以 currentDate 为基准折算出 D），日期 ≠ D 的候选和 [日期未知] 的候选都**不得单独**把对应 checklist 项判成 supported，也不得单独支撑 verdict="sufficient"——此时判 insufficient，并在 decisionReason / analysis 里写明缺的是哪一天的数据、现有证据分别是哪一天的。日期与时效无关的问题不受本条约束。
+7. query 使用 resourceLanguage 指定的语言；保留书名、术语和专名。
+8. analysis 要短，只说明候选具体支持了什么或还缺什么。不要输出面向最终用户的答案。
 
 只输出一个合法 JSON 对象，不要 Markdown 代码块，不要额外文字。结构必须是：
 {
@@ -58,14 +63,14 @@ export const EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT = `你是一个问题判官
   "dimensions": [
     {
       "id": "完全复制 checklist 的 id",
-      "status": "supported" | "missing",
+      "status": "supported" | "missing" | "confirmed_absent",
       "supportingAliases": ["src_N"],
       "analysis": "证据支持点或精确缺口"
     }
   ],
   "nextQueries": [
     {
-      "gapId": "missing required 项的 id",
+      "gapId": "status 仍为 missing 的 required 项的 id（confirmed_absent 项不得出现在这里）",
       "query": "改写后的下一条检索 query",
       "queryLanguage": "ISO 639-1",
       "rationale": "新 query 相比 currentQuery 补什么"
@@ -103,7 +108,8 @@ export interface SufficiencyGateInput {
 
 export interface SufficiencyGateDimension {
   id: string;
-  status: 'supported' | 'missing';
+  /** 三态语义见 protocol/researchAssessment.ts AnswerDimensionStatus */
+  status: AnswerDimensionStatus;
   supportingAliases: string[];
   analysis: string;
 }
@@ -209,7 +215,7 @@ export function assertSufficiencyGateResultShape(value: unknown): asserts value 
 /** 语义层内部结论：checklist 逐项状态 + 仍开放的 required 缺口（供路由层复用，不重算）。 */
 interface SemanticParseResult {
   semantic: SufficiencyGateSemantic;
-  missingRequired: SufficiencyGateChecklistItem[];
+  openRequired: SufficiencyGateChecklistItem[];
 }
 
 /**
@@ -225,7 +231,9 @@ function parseSemanticLayer(root: Record<string, unknown>, input: SufficiencyGat
     const item = record(raw, `dimensions[${index}]`);
     const id = text(item.id, `dimensions[${index}].id`);
     if (!checklistById.has(id)) fail(`dimensions 包含未知 id：${id}`);
-    if (item.status !== 'supported' && item.status !== 'missing') fail(`${id} 的 status 不合法`);
+    if (item.status !== 'supported' && item.status !== 'missing' && item.status !== 'confirmed_absent') {
+      fail(`${id} 的 status 不合法`);
+    }
     if (!Array.isArray(item.supportingAliases)) fail(`${id} 的 supportingAliases 必须是数组`);
     const supportingAliases = item.supportingAliases.map((alias, aliasIndex) => {
       const parsed = text(alias, `${id}.supportingAliases[${aliasIndex}]`);
@@ -234,6 +242,14 @@ function parseSemanticLayer(root: Record<string, unknown>, input: SufficiencyGat
     });
     if (new Set(supportingAliases).size !== supportingAliases.length) fail(`${id} 的 supportingAliases 重复`);
     if (item.status === 'supported' && supportingAliases.length === 0) fail(`${id} supported 但没有真实 alias`);
+    // 主线 B：confirmed_absent 是「证据积极表明内容不在可及来源中」，那条缺席证明摘录就是
+    // 它的凭据——没有凭据的 confirmed_absent 等于无依据地宣布放弃搜索，比 missing 更危险
+    // （missing 至少还会继续搜）。同时它也是 compose 能如实成文并带上引用的唯一材料来源
+    // （researchOutcome.composeAllowlistOf 会放行这批别名），空了就又回到「零引用被
+    // assertCitationConsistency 拒掉」的老路。
+    if (item.status === 'confirmed_absent' && supportingAliases.length === 0) {
+      fail(`${id} 判 confirmed_absent 但没有给出缺席证明的 alias`);
+    }
     return {
       id,
       status: item.status,
@@ -248,17 +264,21 @@ function parseSemanticLayer(root: Record<string, unknown>, input: SufficiencyGat
   }
 
   const dimensionById = new Map(dimensions.map(item => [item.id, item]));
-  const missingRequired = input.checklist.filter(item => item.necessity === 'required'
-    && dimensionById.get(item.id)?.status !== 'supported');
+  // 主线 B：「还开着的缺口」只认 status==='missing'。confirmed_absent 与 supported 一样是
+  // 终止状态——前者是「拿到了」，后者是「确认拿不到」，两者都不该再产 query。此前这里写的是
+  // `!== 'supported'`，等价于把「已确认不在书里」硬编码成「必须再搜一条」，模型在 schema 上
+  // 没有任何停止通道（见 protocol/researchAssessment.ts AnswerDimensionStatus 头注释）。
+  const openRequired = input.checklist.filter(item => item.necessity === 'required'
+    && dimensionById.get(item.id)?.status === 'missing');
   const verdict = root.verdict === 'sufficient' ? 'sufficient' as const : 'insufficient' as const;
   if (verdict === 'sufficient') {
-    if (missingRequired.length > 0) fail('sufficient 时仍有 required missing');
-  } else if (missingRequired.length === 0) {
+    if (openRequired.length > 0) fail('sufficient 时仍有 required missing');
+  } else if (openRequired.length === 0) {
     fail('insufficient 时必须有 required missing');
   }
   return {
     semantic: { verdict, decisionReason: text(root.decisionReason, 'decisionReason'), dimensions },
-    missingRequired,
+    openRequired,
   };
 }
 
@@ -283,7 +303,7 @@ function parseRoutingLayer(
     const item = record(raw, field);
     const gapId = text(item.gapId, `${field}.gapId`);
     // 每条下一条 query 都必须对应一个仍开放的 required gap。
-    if (!semantic.missingRequired.some(gap => gap.id === gapId)) {
+    if (!semantic.openRequired.some(gap => gap.id === gapId)) {
       fail(`next query 指向的不是 missing required：${gapId}`);
     }
     const rationale = text(item.rationale, `${field}.rationale`);
