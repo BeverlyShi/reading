@@ -1,0 +1,322 @@
+/**
+ * agentDriver.test.ts — 生产循环驱动：终止 / 去重 / 两类预算收口 / token 硬顶 / 消息回填 /
+ * 模型失败 / 出口软校验（硬切阶段 3）
+ *
+ * 全部依赖走桩：模型调用按脚本逐轮返回，工具执行返回固定证据——本层的正确性只关乎
+ * 「怎么推进、怎么拦、怎么回填」，工具与登记簿各有自己的单测。
+ */
+import { describe, it, expect, vi } from 'vitest';
+
+import { runAgentLoop, type AgentDriverDeps, type AgentRunEvent } from '../agentDriver';
+import { assembleTaskPacket, type FrozenTaskPacket } from '../contextAssembly';
+import type { AgentEvidence, ToolExecOutcome } from '../types';
+import type { ChatResult, LlmMessage } from '../../../llm/types';
+
+const LIMITS = { maxRounds: 4, maxSearchCalls: 2, maxPageReads: 1, tokenHardCap: 1000 };
+
+function packetOf(over: Partial<Parameters<typeof assembleTaskPacket>[0]> = {}): FrozenTaskPacket {
+  return assembleTaskPacket({
+    resolvedQuestion: '福贵最后剩下了什么？',
+    books: [{ bookId: 'b1', title: '活着', author: '余华' }],
+    researchSessionId: 'rs_1',
+    conversationId: 'conv_1',
+    ...over,
+  });
+}
+
+function toolCallsResult(calls: { name: string; args: string; id?: string }[], over: Partial<ChatResult> = {}): ChatResult {
+  return {
+    content: '',
+    finishReason: 'tool_calls',
+    toolCalls: calls.map((call, i) => ({
+      id: call.id ?? `call_${i + 1}`,
+      type: 'function',
+      function: { name: call.name, arguments: call.args },
+    })),
+    ...over,
+  };
+}
+
+function answerResult(content: string, over: Partial<ChatResult> = {}): ChatResult {
+  return { content, finishReason: 'stop', ...over };
+}
+
+interface Harness {
+  deps: AgentDriverDeps;
+  events: AgentRunEvent[];
+  toolChoices: ('auto' | 'none')[];
+  sentMessages: LlmMessage[][];
+  executed: string[];
+  answerDeltas: string[];
+}
+
+function harness(
+  script: (ChatResult | Error)[],
+  opts: { toolOutcome?: (name: string, args: string, seq: number) => ToolExecOutcome } = {},
+): Harness {
+  const events: AgentRunEvent[] = [];
+  const toolChoices: ('auto' | 'none')[] = [];
+  const sentMessages: LlmMessage[][] = [];
+  const executed: string[] = [];
+  const answerDeltas: string[] = [];
+  const evidence: AgentEvidence[] = [];
+  let round = 0;
+  let seq = 0;
+
+  const deps: AgentDriverDeps = {
+    limits: LIMITS,
+    systemPrompt: 'SYSTEM',
+    callModelStream: async (messages, callOpts) => {
+      toolChoices.push(callOpts.toolChoice);
+      sentMessages.push(messages);
+      const step = script[round];
+      round += 1;
+      if (step === undefined) throw new Error('脚本用尽：驱动器多跑了一轮');
+      if (step instanceof Error) throw step;
+      if (step.toolCalls?.length) callOpts.onToolCallStart?.();
+      else callOpts.onAnswerDelta(step.content);
+      return step;
+    },
+    executeTool: async (name, args) => {
+      executed.push(`${name}:${args}`);
+      seq += 1;
+      const outcome = opts.toolOutcome?.(name, args, seq) ?? {
+        toolMessageContent: `[src_${seq}] 结果`,
+        evidence: [
+          {
+            alias: `src_${seq}`,
+            candidateRef: `cand_${seq}`,
+            sourceType: 'book' as const,
+            snippet: '片段',
+            sourceFacts: { text: '福贵把那头老牛牵回了家里并取名叫福贵' },
+          },
+        ],
+      };
+      evidence.push(...outcome.evidence);
+      return outcome;
+    },
+    evidenceList: () => [...evidence],
+    onEvent: event => events.push(event),
+    onAnswerDelta: text => answerDeltas.push(text),
+    now: (() => {
+      let t = 0;
+      return () => (t += 100);
+    })(),
+  };
+
+  return { deps, events, toolChoices, sentMessages, executed, answerDeltas };
+}
+
+describe('runAgentLoop 终止与消息回填', () => {
+  it('首轮无 tool_calls 即终局，答案外流一次、只跑一轮', async () => {
+    const h = harness([answerResult('书里没提到[[cite:src_1]]。')]);
+    const result = await runAgentLoop(packetOf(), h.deps);
+
+    expect(result.kind).toBe('answer');
+    expect(result.answerText).toBe('书里没提到[[cite:src_1]]。');
+    expect(result.rounds).toBe(1);
+    expect(h.answerDeltas).toEqual(['书里没提到[[cite:src_1]]。']);
+    expect(h.toolChoices).toEqual(['auto']);
+  });
+
+  it('起始消息含 system + 最近一轮问答对 + 本轮问题', async () => {
+    const h = harness([answerResult('答案')]);
+    await runAgentLoop(
+      packetOf({ lastQaPair: { question: '上一个问题', answer: '上一次的答案' } }),
+      h.deps,
+    );
+    expect(h.sentMessages[0]).toEqual([
+      { role: 'system', content: 'SYSTEM' },
+      { role: 'user', content: '上一个问题' },
+      { role: 'assistant', content: '上一次的答案' },
+      { role: 'user', content: '福贵最后剩下了什么？' },
+    ]);
+  });
+
+  it('assistant 带 tool_calls 时 content:null，reasoning_content 原样回填，tool 消息带 tool_call_id', async () => {
+    const h = harness([
+      toolCallsResult([{ name: 'search_book', args: '{"query":"牛"}', id: 'call_x' }], {
+        reasoningContent: '我先查书',
+        content: '先查一下',
+      }),
+      answerResult('答案'),
+    ]);
+    const result = await runAgentLoop(packetOf(), h.deps);
+
+    const assistant = result.messages[2];
+    expect(assistant.role).toBe('assistant');
+    expect(assistant.content).toBeNull();
+    expect(assistant.reasoning_content).toBe('我先查书');
+    expect(assistant.tool_calls?.[0].id).toBe('call_x');
+    expect(result.messages[3]).toEqual({ role: 'tool', tool_call_id: 'call_x', content: '[src_1] 结果' });
+    // 工具轮的前置文本不进答案
+    expect(h.answerDeltas).toEqual(['答案']);
+  });
+
+  it('多个 tool_calls 按给出顺序串行执行', async () => {
+    const h = harness([
+      toolCallsResult([
+        { name: 'search_book', args: '{"query":"a"}' },
+        { name: 'search_web', args: '{"query":"b"}' },
+      ]),
+      answerResult('答案'),
+    ]);
+    await runAgentLoop(packetOf(), h.deps);
+    expect(h.executed).toEqual(['search_book:{"query":"a"}', 'search_web:{"query":"b"}']);
+  });
+});
+
+describe('runAgentLoop 护栏', () => {
+  it('重复调用只真执行一次，第二次回拦截文案且不消耗预算', async () => {
+    const h = harness([
+      toolCallsResult([{ name: 'search_book', args: '{"query":"牛"}', id: 'c1' }]),
+      toolCallsResult([{ name: 'search_book', args: '{"query":"牛"}', id: 'c2' }]),
+      answerResult('答案'),
+    ]);
+    const result = await runAgentLoop(packetOf(), h.deps);
+
+    expect(h.executed).toEqual(['search_book:{"query":"牛"}']);
+    expect(result.guardEvents.map(e => e.kind)).toEqual(['dedup']);
+    const toolMsg = result.messages.find(m => m.role === 'tool' && m.tool_call_id === 'c2');
+    expect(toolMsg?.content).toContain('已执行过');
+    // 去重那次没有计入预算：检索池上限 2，若被计数第三轮就会强制收口
+    expect(h.toolChoices).toEqual(['auto', 'auto', 'auto']);
+  });
+
+  it('检索预算耗尽：注入收口指令 + 本轮 toolChoice 转 none 并终止', async () => {
+    const h = harness([
+      toolCallsResult([{ name: 'search_book', args: '{"query":"a"}' }]),
+      toolCallsResult([{ name: 'search_book', args: '{"query":"b"}' }]),
+      answerResult('只能这样了'),
+    ]);
+    const result = await runAgentLoop(packetOf(), h.deps);
+
+    expect(h.toolChoices).toEqual(['auto', 'auto', 'none']);
+    expect(result.guardEvents.map(e => e.kind)).toEqual(['budget_exhausted']);
+    const injected = result.messages.filter(m => m.role === 'user').pop();
+    expect(injected?.content).toContain('检索次数已用尽');
+    expect(result.answerText).toBe('只能这样了');
+  });
+
+  it('读页预算单独耗尽也收口（检索池还有余额）', async () => {
+    const h = harness([
+      toolCallsResult([{ name: 'fetch_url', args: '{"url":"https://x"}' }]),
+      answerResult('基于已抓到的内容'),
+    ]);
+    const result = await runAgentLoop(packetOf(), h.deps);
+
+    expect(h.toolChoices).toEqual(['auto', 'none']);
+    expect(result.guardEvents.map(e => e.kind)).toEqual(['page_reads_exhausted']);
+  });
+
+  it('token 累计过硬顶触发收口', async () => {
+    const h = harness([
+      toolCallsResult([{ name: 'search_book', args: '{"query":"a"}' }], {
+        usage: { promptTokens: 900, completionTokens: 200, totalTokens: 1100 },
+      }),
+      answerResult('收口作答'),
+    ]);
+    const result = await runAgentLoop(packetOf(), h.deps);
+
+    expect(h.toolChoices).toEqual(['auto', 'none']);
+    expect(result.guardEvents.map(e => e.kind)).toEqual(['token_cap']);
+    expect(result.usageTotal.totalTokens).toBe(1100);
+  });
+
+  it('轮次到顶收口：最后一轮 toolChoice 为 none', async () => {
+    const h = harness([
+      toolCallsResult([{ name: 'search_book', args: '{"query":"a"}' }]),
+      answerResult('轮次到顶后的作答'),
+    ]);
+    // 只压轮次这一个维度：其余上限放宽，避免别的护栏抢先触发
+    h.deps.limits = { maxRounds: 2, maxSearchCalls: 99, maxPageReads: 99, tokenHardCap: 1_000_000 };
+    const result = await runAgentLoop(packetOf(), h.deps);
+
+    expect(h.toolChoices).toEqual(['auto', 'none']);
+    expect(result.guardEvents.map(e => e.kind)).toEqual(['round_exhausted']);
+    expect(result.rounds).toBe(2);
+  });
+});
+
+describe('runAgentLoop 出口与失败', () => {
+  it('终局后跑出口软校验，零引用打标但答案原样返回', async () => {
+    const h = harness([answerResult('我猜是这样。')]);
+    const result = await runAgentLoop(packetOf(), h.deps);
+
+    expect(result.exitCheck.zeroCitation).toBe(true);
+    expect(result.answerText).toBe('我猜是这样。');
+    expect(h.events.some(e => e.type === 'exit_check')).toBe(true);
+  });
+
+  it('引用了书内原文则不打 mismatch', async () => {
+    const h = harness([
+      toolCallsResult([{ name: 'search_book', args: '{"query":"牛"}' }]),
+      answerResult('福贵把那头老牛牵回了家里并取名叫福贵[[cite:src_1]]。'),
+    ]);
+    const result = await runAgentLoop(packetOf(), h.deps);
+    expect(result.exitCheck.citedAliases).toEqual(['src_1']);
+    expect(result.exitCheck.mismatchedAliases).toEqual([]);
+  });
+
+  it('模型调用彻底失败：返回 error 形状，带上已登记的证据，不产残渣摘要', async () => {
+    const h = harness([
+      toolCallsResult([{ name: 'search_book', args: '{"query":"牛"}' }]),
+      new Error('DeepSeek 500: boom'),
+    ]);
+    const result = await runAgentLoop(packetOf(), h.deps);
+
+    expect(result.kind).toBe('error');
+    expect(result.answerText).toBe('');
+    expect(result.message).toContain('检索中断');
+    expect(result.evidence.map(e => e.alias)).toEqual(['src_1']);
+    expect(h.events[h.events.length - 1]).toMatchObject({ type: 'final', kind: 'error' });
+  });
+
+  it('用户中止（AbortError）原样上抛，不当成失败作答', async () => {
+    const abort = Object.assign(new Error('Aborted'), { name: 'AbortError' });
+    const h = harness([abort]);
+    await expect(runAgentLoop(packetOf(), h.deps)).rejects.toBe(abort);
+  });
+
+  it('事件序列覆盖时间线所需的各类节点', async () => {
+    const h = harness([
+      toolCallsResult([{ name: 'search_book', args: '{"query":"牛"}' }]),
+      answerResult('答案[[cite:src_1]]'),
+    ]);
+    await runAgentLoop(packetOf(), h.deps);
+    const types = h.events.map(e => e.type);
+    expect(types).toEqual([
+      'round_started',
+      'tool_call_detected',
+      'model_call',
+      'tool_result',
+      'round_started',
+      'model_call',
+      'exit_check',
+      'final',
+    ]);
+  });
+
+  it('工具执行不产证据时 tool_result 事件如实报 0 条', async () => {
+    const h = harness(
+      [
+        toolCallsResult([{ name: 'search_web', args: '{"query":"x"}' }]),
+        answerResult('没查到'),
+      ],
+      { toolOutcome: () => ({ toolMessageContent: '无搜索结果', evidence: [] }) },
+    );
+    await runAgentLoop(packetOf(), h.deps);
+    const toolEvent = h.events.find(e => e.type === 'tool_result');
+    expect(toolEvent).toMatchObject({ resultCount: 0, evidenceAliases: [] });
+  });
+});
+
+describe('runAgentLoop 政策', () => {
+  it('book_only 政策下工具列表不含联网工具', async () => {
+    const h = harness([answerResult('答案')]);
+    const spy = vi.spyOn(h.deps, 'callModelStream');
+    await runAgentLoop(packetOf({ policy: { webAllowed: false } }), h.deps);
+    const tools = spy.mock.calls[0][1].tools as { function: { name: string } }[];
+    expect(tools.map(t => t.function.name)).toEqual(['search_book']);
+  });
+});

@@ -1,0 +1,298 @@
+/**
+ * agent/agentDriver.ts — 生产版 agent 循环驱动（硬切阶段 3，方案 §2.2/§2.7）
+ *
+ * 与旧 workflow 形态相反：控制流在模型手里——同一段 messages 持续累积
+ * system/user/assistant(tool_calls)/tool，assistant 回复不含 tool_calls 即终局，那段文本
+ * 就是最终答案。驱动器不判断证据够不够、不规划下一步，只负责：推进轮次、问护栏、串行执行
+ * 工具、回填消息、发事件、出口软校验。
+ *
+ * 以 Agent Lab 的 agentLoop.ts 为蓝本重写，生产版的四点差异：
+ *  1. 每轮走流式（终局轮无法预知，见 §2.7），文本增量经缓冲探测后才当答案外流；
+ *  2. 预算分两个池子（检索 / 读页）并计 token 硬顶，护栏逻辑外置到 guards.ts；
+ *  3. 出口校验换成 exitCheck 的逐字软校验（Lab 只解析别名合法性）；
+ *  4. 模型调用彻底失败不产残渣摘要，返回 error 形状 + 已登记证据，由调用方决定怎么呈现。
+ *
+ * IO 全部经 AgentDriverDeps 注入，本模块零副作用、可独立单测；trace sink 的适配在接线层，
+ * 驱动器只发结构化事件。
+ */
+
+import { chatStream } from '../../llm/llmClient';
+import type { LlmTaskName } from '../../llm/models';
+import { isAbortError, type ChatResult, type LlmMessage, type LlmToolCall, type LlmUsage } from '../../llm/types';
+import { formatCurrentDateLine } from '../currentDate';
+import { buildAgentSystemPrompt } from './agentSystemPrompt';
+import { createAnswerStreamProbe } from './answerStreamProbe';
+import type { FrozenTaskPacket } from './contextAssembly';
+import { checkAnswerCitations, type ExitCheckResult } from './exitCheck';
+import { createAgentGuards, type AgentGuardEvent } from './guards';
+import { DEFAULT_AGENT_LIMITS, type AgentLimits } from './limits';
+import { buildAgentTools } from './tools';
+import type { AgentEvidence, ToolExecOutcome } from './types';
+
+export type AgentModelDecision =
+  | { kind: 'tool_calls'; calls: { name: string; args: string }[] }
+  | { kind: 'final_answer' };
+
+export type AgentRunEvent =
+  | { type: 'round_started'; round: number; toolChoice: 'auto' | 'none' }
+  | {
+      type: 'model_call';
+      round: number;
+      durationMs: number;
+      usage?: LlmUsage;
+      reasoningContent?: string;
+      decision: AgentModelDecision;
+      /** 本轮发送前的 messages 快照，供时间线展开查看 */
+      requestMessages: LlmMessage[];
+    }
+  | {
+      type: 'tool_result';
+      round: number;
+      tool: string;
+      args: string;
+      resultCount: number;
+      evidenceAliases: string[];
+    }
+  /** 流式增量里首次出现 tool_call 分片：UI 据此立刻切到「检索中」，不必等本轮拿全结果 */
+  | { type: 'tool_call_detected'; round: number }
+  | { type: 'guard'; round: number; kind: AgentGuardEvent['kind']; detail: string }
+  | { type: 'exit_check'; result: ExitCheckResult }
+  | { type: 'final'; kind: 'answer' | 'error'; rounds: number; usageTotal: LlmUsage; message?: string };
+
+export interface AgentModelStreamOptions {
+  tools: object[];
+  toolChoice: 'auto' | 'none';
+  /** 判定为答案的文本增量（缓冲探测之后） */
+  onAnswerDelta: (text: string) => void;
+  /** 本轮首次探测到 tool_call 分片 */
+  onToolCallStart?: () => void;
+  signal?: AbortSignal;
+}
+
+export interface AgentDriverDeps {
+  callModelStream: (messages: LlmMessage[], opts: AgentModelStreamOptions) => Promise<ChatResult>;
+  executeTool: (name: string, argsJson: string) => Promise<ToolExecOutcome>;
+  /** 至今登记过的全部证据（toolRuntime.evidenceList） */
+  evidenceList: () => AgentEvidence[];
+  onEvent?: (event: AgentRunEvent) => void;
+  /** 答案文本增量（已过缓冲探测），供 UI 边生成边渲染 */
+  onAnswerDelta?: (text: string) => void;
+  now?: () => number;
+  limits?: AgentLimits;
+  /** 覆盖 system prompt（Lab 面板测评自定义模板时传） */
+  systemPrompt?: string;
+  /** Probe 推断的软偏好「优先书内」，只影响 prompt 措辞，不删工具 */
+  softBookPreference?: boolean;
+  currentDateLine?: string;
+  signal?: AbortSignal;
+}
+
+export interface AgentRunResult {
+  kind: 'answer' | 'error';
+  answerText: string;
+  evidence: AgentEvidence[];
+  exitCheck: ExitCheckResult;
+  rounds: number;
+  usageTotal: LlmUsage;
+  guardEvents: AgentGuardEvent[];
+  messages: LlmMessage[];
+  /** kind==='error' 时的如实说明（检索中断） */
+  message?: string;
+}
+
+const EMPTY_USAGE: LlmUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+
+function addUsage(total: LlmUsage, usage: LlmUsage | undefined): LlmUsage {
+  if (!usage) return total;
+  return {
+    promptTokens: total.promptTokens + (usage.promptTokens || 0),
+    completionTokens: total.completionTokens + (usage.completionTokens || 0),
+    totalTokens: total.totalTokens + (usage.totalTokens || 0),
+  };
+}
+
+/** 起始消息：system + 最近一轮问答对（若有）+ 本轮问题。问答对放在前缀位，吃 prompt cache */
+function initialMessages(packet: FrozenTaskPacket, systemPrompt: string): LlmMessage[] {
+  const messages: LlmMessage[] = [{ role: 'system', content: systemPrompt }];
+  if (packet.lastQaPair) {
+    messages.push({ role: 'user', content: packet.lastQaPair.question });
+    messages.push({ role: 'assistant', content: packet.lastQaPair.answer });
+  }
+  messages.push({ role: 'user', content: packet.resolvedQuestion });
+  return messages;
+}
+
+/**
+ * 跑一次完整的 agent 循环。
+ *
+ * 终止条件（三选一）：assistant 回复不含 tool_calls（自然终局）、护栏强制收口轮结束、
+ * 模型调用彻底失败（返回 error 形状，不产残渣摘要）。用户中止（AbortError）原样上抛——
+ * 那不是失败，是取消，由调用方按取消处理。
+ */
+export async function runAgentLoop(
+  packet: FrozenTaskPacket,
+  deps: AgentDriverDeps,
+): Promise<AgentRunResult> {
+  const limits = deps.limits ?? DEFAULT_AGENT_LIMITS;
+  const now = deps.now ?? (() => Date.now());
+  const guards = createAgentGuards(limits);
+  const tools = buildAgentTools(packet.policy);
+  const systemPrompt = deps.systemPrompt
+    ?? buildAgentSystemPrompt(packet, {
+      currentDateLine: deps.currentDateLine ?? formatCurrentDateLine(),
+      softBookPreference: deps.softBookPreference ?? false,
+    });
+
+  const messages = initialMessages(packet, systemPrompt);
+  const guardEvents: AgentGuardEvent[] = [];
+  const emit = (event: AgentRunEvent) => deps.onEvent?.(event);
+  const pushGuard = (round: number, event: AgentGuardEvent) => {
+    guardEvents.push(event);
+    emit({ type: 'guard', round, kind: event.kind, detail: event.detail });
+  };
+
+  let usageTotal = EMPTY_USAGE;
+  let answerText = '';
+  let rounds = 0;
+
+  const finish = (kind: 'answer' | 'error', message?: string): AgentRunResult => {
+    const evidence = deps.evidenceList();
+    const exitCheck = checkAnswerCitations(answerText, evidence);
+    emit({ type: 'exit_check', result: exitCheck });
+    emit({ type: 'final', kind, rounds, usageTotal, ...(message ? { message } : {}) });
+    return {
+      kind,
+      answerText,
+      evidence,
+      exitCheck,
+      rounds,
+      usageTotal,
+      guardEvents,
+      messages,
+      ...(message ? { message } : {}),
+    };
+  };
+
+  for (let round = 1; round <= limits.maxRounds; round++) {
+    rounds = round;
+    // 收口判定在发请求之前：注入的收口指令要和本轮的 toolChoice:'none' 一起生效
+    const closure = guards.checkClosure(round);
+    if (closure) {
+      messages.push({ role: 'user', content: closure.detail });
+      pushGuard(round, closure);
+    }
+    const toolChoice: 'auto' | 'none' = closure ? 'none' : 'auto';
+    emit({ type: 'round_started', round, toolChoice });
+
+    const requestMessages = [...messages];
+    const startedAt = now();
+    let result: ChatResult;
+    try {
+      result = await deps.callModelStream(requestMessages, {
+        tools,
+        toolChoice,
+        onAnswerDelta: text => deps.onAnswerDelta?.(text),
+        onToolCallStart: () => emit({ type: 'tool_call_detected', round }),
+        ...(deps.signal ? { signal: deps.signal } : {}),
+      });
+    } catch (err) {
+      if (isAbortError(err)) throw err;
+      const reason = err instanceof Error ? err.message : String(err);
+      return finish('error', `检索中断：模型调用失败（${reason}）。以下是中断前已经拿到的资料。`);
+    }
+    const durationMs = now() - startedAt;
+    usageTotal = addUsage(usageTotal, result.usage);
+    if (result.usage) guards.addTokens(result.usage.totalTokens);
+
+    const toolCalls: LlmToolCall[] = result.toolCalls ?? [];
+    const hasToolCalls = toolCalls.length > 0;
+    // DeepSeek thinking 回路硬约束：带 tool_calls 的 assistant 必须 content:null，且
+    // reasoning_content 原样回填，否则下一轮 400（见 llm/types.ts LlmMessage 注释）。
+    messages.push({
+      role: 'assistant',
+      content: hasToolCalls ? null : (result.content ?? ''),
+      tool_calls: hasToolCalls ? toolCalls : undefined,
+      reasoning_content: result.reasoningContent,
+    });
+
+    emit({
+      type: 'model_call',
+      round,
+      durationMs,
+      usage: result.usage,
+      reasoningContent: result.reasoningContent,
+      decision: hasToolCalls
+        ? { kind: 'tool_calls', calls: toolCalls.map(tc => ({ name: tc.function.name, args: tc.function.arguments })) }
+        : { kind: 'final_answer' },
+      requestMessages,
+    });
+
+    // 收口轮无论模型这轮吐了什么都终止：再放它调工具就等于护栏没触发过
+    if (!hasToolCalls || closure) {
+      answerText = result.content ?? '';
+      return finish('answer');
+    }
+
+    for (const call of toolCalls) {
+      const { name, arguments: args } = call.function;
+      const dedup = guards.checkCall(name, args);
+      if (dedup) {
+        messages.push({ role: 'tool', tool_call_id: call.id, content: dedup.detail });
+        pushGuard(round, { kind: 'dedup', detail: `${name}(${args}) → ${dedup.detail}` });
+        continue;
+      }
+      const outcome = await deps.executeTool(name, args);
+      const aliases = outcome.evidence.map(entry => entry.alias);
+      guards.recordCall(name, args, aliases);
+      messages.push({ role: 'tool', tool_call_id: call.id, content: outcome.toolMessageContent });
+      emit({
+        type: 'tool_result',
+        round,
+        tool: name,
+        args,
+        resultCount: outcome.evidence.length,
+        evidenceAliases: aliases,
+      });
+    }
+  }
+
+  // 兜到这里说明最后一轮仍在发工具调用而护栏没能收口（理论上不可达：checkClosure 在
+  // round === maxRounds 时必定触发）。按已有答案交付，不静默丢弃。
+  return finish('answer');
+}
+
+/**
+ * 生产装配：把 chatStream 包成驱动器要的 callModelStream，「边流边探测」在这里落地。
+ *
+ * task 由接线层传入（任务名注册在 llm/models.ts），驱动器本身不认识任何任务名——
+ * 换模型档位不需要动执行核。
+ */
+export function createStreamingModelCaller(
+  task: LlmTaskName,
+  config: { thinking?: boolean; bufferChars?: number } = {},
+): AgentDriverDeps['callModelStream'] {
+  return async (messages, opts) => {
+    const probe = createAnswerStreamProbe({
+      onAnswerDelta: opts.onAnswerDelta,
+      ...(opts.onToolCallStart ? { onToolCallStart: opts.onToolCallStart } : {}),
+      ...(config.bufferChars !== undefined ? { bufferChars: config.bufferChars } : {}),
+    });
+    const result = await chatStream(
+      task,
+      messages,
+      {
+        onDelta: token => probe.pushText(token),
+        onToolCallDelta: () => probe.noteToolCall(),
+      },
+      {
+        tools: opts.tools,
+        toolChoice: opts.toolChoice,
+        ...(config.thinking !== undefined ? { thinking: config.thinking } : {}),
+        ...(opts.signal ? { signal: opts.signal } : {}),
+      },
+    );
+    // 流末补吐：没到缓冲阈值就结束的短答案（"书里没有提到这一点。"）也要外流
+    probe.finish();
+    return result;
+  };
+}
