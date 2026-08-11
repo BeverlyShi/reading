@@ -9,8 +9,9 @@ import { useBookStore } from './stores/bookStore';
 import { ensureBookProject } from './services/projectService';
 import { VocabularyPage } from './pages/VocabularyPage';
 import { DevSearchPage } from './pages/__DevSearchPage'; // 临时：BEV-41 验收，验收后删
+import { AgentLabPage } from './pages/AgentLabPage/AgentLabPage'; // dev-only：模型在环 agent 可观测 demo
 import { Toaster } from '@/components/ui/sonner';
-import { Library, BookMarked, Search, Settings } from 'lucide-react';
+import { Library, BookMarked, Search, FlaskConical, Settings } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
@@ -29,9 +30,10 @@ type AppView =
   // 单书镜头（未分类书也进工作台，阅读当主角 + 单书画布）。进出走导航栈，返回回「来时那一屏」（评审决策 B）
   | { page: 'canvasWorkspace'; projectId?: string; bookId?: string }
   | { page: 'vocabulary' }
-  | { page: 'devsearch' };
+  | { page: 'devsearch' }
+  | { page: 'agentLab' };
 
-type TabbedPage = 'bookshelf' | 'vocabulary' | 'devsearch';
+type TabbedPage = 'bookshelf' | 'vocabulary' | 'devsearch' | 'agentLab';
 
 /**
  * 恢复结果 toast 的跳转目标（P1-5）：conversationId 格式见 conversationKey.ts
@@ -120,7 +122,8 @@ function App() {
   const isTabbed =
     view.page === 'bookshelf' ||
     view.page === 'vocabulary' ||
-    view.page === 'devsearch';
+    view.page === 'devsearch' ||
+    view.page === 'agentLab';
 
   const activePage = isTabbed ? (view.page as TabbedPage) : null;
 
@@ -149,6 +152,14 @@ function App() {
                   active={activePage === 'devsearch'}
                   onClick={() => nav.reset({ page: 'devsearch' })}
                   label="检索验收"
+                />
+              )}
+              {import.meta.env.DEV && (
+                <NavItem
+                  icon={<FlaskConical className="h-[18px] w-[18px]" />}
+                  active={activePage === 'agentLab'}
+                  onClick={() => nav.reset({ page: 'agentLab' })}
+                  label="Agent Lab"
                 />
               )}
             </div>
@@ -191,6 +202,9 @@ function App() {
             )}
             {view.page === 'devsearch' && (
               <DevSearchPage />
+            )}
+            {view.page === 'agentLab' && (
+              <AgentLabPage />
             )}
           </div>
         </div>
