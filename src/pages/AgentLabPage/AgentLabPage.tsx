@@ -11,6 +11,7 @@ import { getAllBooks } from '@/services/bookService';
 import type { Book } from '@/types/book';
 import { chatComplete, hasDeepseekKey } from '@/services/llm/llmClient';
 import { isWebSearchAvailable } from '@/services/webSearchService';
+import { formatCurrentDateLine } from '@/services/agentV2/currentDate';
 import { cn } from '@/lib/utils';
 import {
   runAgentLoop,
@@ -21,8 +22,23 @@ import {
   type TimelineEvent,
 } from './agentLoop';
 import { createToolExecutor, AGENT_LAB_TOOLS } from './tools';
-import { buildAgentLabSystemPrompt } from './systemPrompt';
+import {
+  DEFAULT_PRESET_NAME,
+  DEFAULT_SYSTEM_PROMPT_TEMPLATE,
+  deletePreset,
+  listPresets,
+  resolvePrompt,
+  savePreset,
+  type PromptPreset,
+} from './systemPrompt';
+import { SystemPromptPanel } from './SystemPromptPanel';
 import { TimelinePanel } from './TimelinePanel';
+
+interface PromptSnapshot {
+  finalText: string;
+  template: string;
+  presetLabel: string;
+}
 
 const CITE_RE = /\[\[cite:(src_\d+)\]\]/g;
 
@@ -87,6 +103,10 @@ export function AgentLabPage() {
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [webAvailable, setWebAvailable] = useState<boolean | null>(null);
 
+  const [presets, setPresets] = useState<PromptPreset[]>(() => listPresets());
+  const [presetName, setPresetName] = useState(DEFAULT_PRESET_NAME);
+  const [promptTemplate, setPromptTemplate] = useState(DEFAULT_SYSTEM_PROMPT_TEMPLATE);
+
   const [question, setQuestion] = useState('');
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
@@ -94,6 +114,7 @@ export function AgentLabPage() {
   const [evidence, setEvidence] = useState<EvidenceEntry[]>([]);
   const [finalAnswer, setFinalAnswer] = useState('');
   const [lastResult, setLastResult] = useState<AgentLoopResult | null>(null);
+  const [lastPromptSnapshot, setLastPromptSnapshot] = useState<PromptSnapshot | null>(null);
   const [highlightedEvidenceId, setHighlightedEvidenceId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -107,6 +128,44 @@ export function AgentLabPage() {
 
   const selectedBook = books.find(b => b.id === bookId);
 
+  const selectedPresetTemplate = presets.find(p => p.name === presetName)?.template ?? DEFAULT_SYSTEM_PROMPT_TEMPLATE;
+  const promptDirty = promptTemplate !== selectedPresetTemplate;
+
+  function handleSelectPreset(name: string) {
+    setPresetName(name);
+    const preset = presets.find(p => p.name === name);
+    setPromptTemplate(preset?.template ?? DEFAULT_SYSTEM_PROMPT_TEMPLATE);
+  }
+
+  function handleRestorePrompt() {
+    setPromptTemplate(selectedPresetTemplate);
+  }
+
+  function handleSaveAsPreset() {
+    const input = window.prompt('预设名称', presetName === DEFAULT_PRESET_NAME ? '' : presetName);
+    if (!input) return;
+    const name = input.trim();
+    if (!name) return;
+    if (name === DEFAULT_PRESET_NAME) {
+      window.alert('「默认」预设不可覆盖，请换个名字。');
+      return;
+    }
+    const exists = presets.some(p => p.name === name);
+    if (exists && !window.confirm(`预设「${name}」已存在，是否覆盖？`)) return;
+    savePreset(name, promptTemplate);
+    setPresets(listPresets());
+    setPresetName(name);
+  }
+
+  function handleDeletePreset() {
+    if (presetName === DEFAULT_PRESET_NAME) return;
+    if (!window.confirm(`确定删除预设「${presetName}」？`)) return;
+    deletePreset(presetName);
+    setPresets(listPresets());
+    setPresetName(DEFAULT_PRESET_NAME);
+    setPromptTemplate(DEFAULT_SYSTEM_PROMPT_TEMPLATE);
+  }
+
   async function run() {
     if (!bookId || !question.trim() || running) return;
     setRunning(true);
@@ -118,7 +177,16 @@ export function AgentLabPage() {
     setHighlightedEvidenceId(null);
 
     const executor = createToolExecutor({ bookId });
-    const systemPrompt = buildAgentLabSystemPrompt(selectedBook?.title ?? '未知书籍');
+    const systemPrompt = resolvePrompt(promptTemplate, {
+      currentDate: formatCurrentDateLine(),
+      bookTitle: selectedBook?.title ?? '未知书籍',
+    });
+    // 运行开始时快照：用户后续再改编辑框不影响本次已产生的 trace
+    setLastPromptSnapshot({
+      finalText: systemPrompt,
+      template: promptTemplate,
+      presetLabel: promptDirty ? '未保存修改' : presetName,
+    });
 
     try {
       const result = await runAgentLoop(
@@ -155,6 +223,11 @@ export function AgentLabPage() {
       maxRounds,
       maxSearchCalls,
       thinking,
+      systemPrompt: {
+        finalText: lastPromptSnapshot?.finalText ?? '',
+        template: lastPromptSnapshot?.template ?? '',
+        preset: lastPromptSnapshot?.presetLabel ?? '',
+      },
       messages: lastResult.messages,
       timeline: lastResult.timeline,
       evidence: lastResult.evidence,
@@ -225,6 +298,21 @@ export function AgentLabPage() {
           导出 Trace JSON
         </button>
       </div>
+
+      {/* System Prompt 可编辑面板（默认折叠） */}
+      <SystemPromptPanel
+        currentDateLine={formatCurrentDateLine()}
+        bookTitle={selectedBook?.title ?? '未知书籍'}
+        template={promptTemplate}
+        onTemplateChange={setPromptTemplate}
+        presetName={presetName}
+        presets={presets}
+        isDirty={promptDirty}
+        onSelectPreset={handleSelectPreset}
+        onRestore={handleRestorePrompt}
+        onSaveAs={handleSaveAsPreset}
+        onDelete={handleDeletePreset}
+      />
 
       {/* 左右双栏 */}
       <div className="flex-1 min-h-0 flex">
