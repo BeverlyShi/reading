@@ -73,7 +73,7 @@ import { emitRuntimeEvent } from '../runtimeEvents';
 import { runIdempotentOperation } from '../operation';
 import { traceV2SufficiencyGate, traceV2SufficiencyGateSkipped } from '../traceAdapter';
 import { sliceByCodePoints } from '../tokens';
-import { MIN_VERIFIABLE_QUOTE_CHARS, normalizedLengthOf } from './quoteVerification';
+import { isQuotableCandidate } from './quoteVerification';
 import { COVERAGE_SEARCH_CALLS_BUDGET, DEFAULT_RESEARCH_BUDGET, SINGLE_POINT_SEARCH_CALLS_BUDGET } from './limits';
 import { landTurn, scopeLabelsOf } from './loopLand';
 import { researchOutcomeFromSession } from './researchOutcome';
@@ -365,22 +365,12 @@ function forcedSubmitQuoteOf(candidate: SearchCandidateRecord): string {
 }
 
 /**
- * 只保留「截断后仍够得上验真下限」且「不是结构占位样本」的候选：
- *  - 验真下限：这份草稿的引文依据就是截断后的 snippet，归一化长度 < MIN_VERIFIABLE_QUOTE_CHARS
- *    的候选送进 answerGate 必吃 quote_too_short，白付一次 repair（甚至把整份代提交拖成
- *    fallback）。用与 quoteVerification 同源的尺子在拼装时就滤掉。
- *  - 结构占位样本（P0-1）：coverage 骨架逐章条目（reason='skeleton_first_paragraph'，
- *    claimCandidateForResult 登记时打上 sourceFacts.structuralSample）只是章节标题 + 随机
- *    首段，不是能支撑事实性主张的正文证据，系统兜底不得拿它拼答案。不含 resultsFromRead
- *    产出的 reason='structural_sample' 真实正文截断读取——那类候选的 snippet 是实打实的
- *    章节正文，仍可作为兜底证据（否则低信息量目录降级分支的书籍会因候选全部被滤空而
- *    产出空 draft）。
+ * 只保留「截断后仍够得上验真下限」且「不是结构占位样本」的候选。两条门槛的口径与理由见
+ * quoteVerification.ts isQuotableCandidate——P0-2 把它提取成共享判定，供本处与
+ * answer/fallbackSummaryV2.ts 的候选兜底摘要共用（此前兜底那侧漏了这两条过滤）。
  */
 function eligibleForcedSubmitCandidates(candidates: SearchCandidateRecord[]): SearchCandidateRecord[] {
-  return candidates.filter(
-    c => !c.sourceFacts.structuralSample
-      && normalizedLengthOf(forcedSubmitQuoteOf(c)) >= MIN_VERIFIABLE_QUOTE_CHARS,
-  );
+  return candidates.filter(c => isQuotableCandidate(c, SYSTEM_FORCED_SUBMIT_SNIPPET_MAX_CHARS));
 }
 
 function buildSystemForcedAnswerDraft(candidates: SearchCandidateRecord[]): string {

@@ -29,7 +29,21 @@ import type { ParagraphChunk, Sentence } from '../types/mindmap';
 
 // ── 断句正则 ─────────────────────────────────────────────────────────────────
 // 匹配以中英文句末标点结尾的句子，或以两个换行符分隔的段落
-const SENTENCE_PATTERN = /[^。！？.!?\n\r]+[。！？.!?]+/g;
+//
+// 句末标点用 `*` 而非 `+`：终止符是可选的尾巴，不是准入条件。此前用 `+` 时，一段文本里
+// **最后一个不以句末标点收尾的残段会被静默丢弃**——正则匹配不到它，循环直接结束，那段字
+// 再也进不了 paragraph_chunks。这不是理论风险：断句是**逐文本节点**跑的（DOM 路径按
+// TreeWalker 的 Text 节点、纯文本路径按行），行内元素会把一个自然段切成多个文本节点，于是
+// 每个节点尾部的残段都在丢字。The Busy Brain Cure 的
+// `Go to the website <a>www.BusyBrainCure.com</a> and take…` 就是典型：
+//   节点「… Go to the website 」→ 只匹配到「… right now?」，「Go to the website」丢失；
+//   节点「www.BusyBrainCure.com」→ 匹配「www.」「BusyBrainCure.」，「com」丢失。
+// 入库文本因此成了 `…right now?www.BusyBrainCure.and take…`，网址被截成
+// `www.BusyBrainCure.`——书里给的外部指针拿不到完整地址（见
+// docs/agent-v2-检索取证与收口修复主线-20260811.md §2.5）。
+// 改 `*` 后残段照常成句，过短的（如「com」）由 mergeShortMatches 并入相邻句，
+// 网址重新完整（`BusyBrainCure.` + `com`）。
+const SENTENCE_PATTERN = /[^。！？.!?\n\r]+[。！？.!?]*/g;
 const MIN_SENTENCE_LEN = 10;  // 少于此字符数的片段并入相邻句（不再丢弃）
 
 // 小数点保护占位符：Unicode 私有使用区字符，正文中几乎不可能出现，
@@ -59,14 +73,26 @@ function protectDecimalPoints(text: string): string {
  *
  * C1：同样不得跨 structGroupIndex 合并——结构组（ol/ul/table/blockquote/pre）边界
  * 与 sectionIndex 边界同等对待，避免组外短句被吞并进组内句子（或反之），污染结构组归属。
+ *
+ * headingBlock：标题元素自身的文本不与正文合并。断句正则把句末标点改为可选后（见
+ * SENTENCE_PATTERN），不带句号的标题文本才第一次进入句子流——而标题是「进入时递增
+ * currentSection」的，它和其后的正文首句 sectionIndex 相同，光靠 sectionIndex 挡不住：
+ * 「下一节标题」+「是的。」会被并成一句。标题本就是块级边界，单列一维不合并。
  */
 function mergeShortMatches<
-  T extends { text: string; sectionIndex: number; structGroupIndex?: number },
+  T extends {
+    text: string;
+    sectionIndex: number;
+    structGroupIndex?: number;
+    headingBlock?: boolean;
+  },
 >(matches: T[], concat: (prev: T, next: T) => T): T[] {
   if (matches.length === 0) return matches;
 
   const sameGroup = (a: T, b: T) =>
-    a.sectionIndex === b.sectionIndex && a.structGroupIndex === b.structGroupIndex;
+    a.sectionIndex === b.sectionIndex
+    && a.structGroupIndex === b.structGroupIndex
+    && Boolean(a.headingBlock) === Boolean(b.headingBlock);
 
   const result: T[] = [];
   for (const m of matches) {
@@ -105,6 +131,8 @@ interface DomMatch {
   structGroupIndex?: number;
   /** C1：结构组内的条目序号（li/tr 每遇一个自增；blockquote/pre 恒 0） */
   structItemIndex?: number;
+  /** 该句取自标题元素（h1–h4）自身的文本——不与其后正文短句合并，见 mergeShortMatches */
+  headingBlock?: boolean;
 }
 
 // ── 分节边界探测（h1–h4）────────────────────────────────────────────────────
@@ -184,6 +212,8 @@ export function extractSentencesFromItem(
   // C1：结构组状态——groupRootEl 非空时表示当前正处于某个顶层结构组内
   let groupRootEl: Element | null = null;
   let groupContainerTag: string | null = null;
+  // 当前所处的标题元素（h1–h4），供标题文本打 headingBlock 标记
+  let headingEl: Element | null = null;
   let structGroupIndex = -1;    // 章内自增，尚未进组时为 -1（不写入句子）
   let structItemIndex = 0;
 
@@ -196,10 +226,17 @@ export function extractSentencesFromItem(
       groupContainerTag = null;
     }
 
+    // 同 groupRootEl 的判定方式：TreeWalker 没有「离开元素」事件，靠 contains() 判断是否
+    // 已经走出标题元素
+    if (headingEl && !headingEl.contains(node)) headingEl = null;
+
     if (node.nodeType === Node.ELEMENT_NODE) {
       const el = node as Element;
       const tag = el.tagName.toLowerCase();
-      if (boundaryLevels.has(tag)) currentSection++;
+      if (boundaryLevels.has(tag)) {
+        currentSection++;
+        headingEl = el;
+      }
 
       if (STRUCT_GROUP_TAGS.has(tag) && !groupRootEl) {
         // 进入新顶层结构组（嵌套容器因 groupRootEl 已非空而被上面的判定跳过，不新开组）
@@ -239,6 +276,7 @@ export function extractSentencesFromItem(
         sectionIndex: currentSection,
         structGroupIndex: groupRootEl ? structGroupIndex : undefined,
         structItemIndex: groupRootEl ? structItemIndex : undefined,
+        ...(headingEl ? { headingBlock: true } : {}),
       });
     }
   }
@@ -253,6 +291,7 @@ export function extractSentencesFromItem(
     sectionIndex: prev.sectionIndex,
     structGroupIndex: prev.structGroupIndex,
     structItemIndex: prev.structItemIndex,
+    headingBlock: prev.headingBlock,
   }));
 
   const sentences: Sentence[] = [];
@@ -506,6 +545,8 @@ interface TextMatch {
   structGroupIndex?: number;
   /** C1：结构组内的条目序号（组内每行一个，0-based） */
   structItemIndex?: number;
+  /** 该句取自标题行——不与其后正文短句合并，见 mergeShortMatches */
+  headingBlock?: boolean;
 }
 
 /**
@@ -579,7 +620,10 @@ export function extractSentencesFromText(
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      if (isTextHeadingLine(line)) currentSection++;
+      // 标题行同 DOM 路径的 headingBlock：标题文本多半不带句末标点，断句正则放开尾段后
+      // 才第一次成句，不能与其后正文短句并成一句（见 mergeShortMatches）
+      const headingBlock = isTextHeadingLine(line);
+      if (headingBlock) currentSection++;
 
       const protectedLine = protectDecimalPoints(line);
       SENTENCE_PATTERN.lastIndex = 0;
@@ -596,6 +640,7 @@ export function extractSentencesFromText(
           sectionIndex: currentSection,
           structGroupIndex: lineGroups[i],
           structItemIndex: lineItems[i],
+          ...(headingBlock ? { headingBlock: true } : {}),
         });
       }
     }
@@ -607,6 +652,7 @@ export function extractSentencesFromText(
       sectionIndex: prev.sectionIndex,
       structGroupIndex: prev.structGroupIndex,
       structItemIndex: prev.structItemIndex,
+      headingBlock: prev.headingBlock,
     }));
 
     for (const m of merged) {

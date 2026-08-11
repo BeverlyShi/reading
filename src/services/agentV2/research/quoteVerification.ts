@@ -21,6 +21,7 @@
 
 import { locateQuote, verifyQuote, type ChunkSentence } from '../../citationLocator';
 import type { CitationQuote, SearchCandidateRecord } from '../protocol';
+import { sliceByCodePoints } from '../tokens';
 
 /** 引文验真的失败码。与 citationPromotion 既有的 alias 类问题码并列，同样阻断晋升。 */
 export type QuoteVerificationCode =
@@ -51,6 +52,28 @@ export const MIN_VERIFIABLE_QUOTE_CHARS = 16;
  */
 export function normalizedLengthOf(quote: string): number {
   return quote.replace(/\s+/g, '').length;
+}
+
+/**
+ * P0-2：两条「代码直接拿候选 snippet 当引文」路径的共同准入口径——research/loopDriver.ts
+ * systemForcedSubmit（系统代提交草稿）与 answer/fallbackSummaryV2.ts 的候选登记簿兜底摘要。
+ * 两处此前各写各的过滤，兜底那侧干脆漏了：coverage 骨架条目 `snippet: ''`（见
+ * tools/coverageBooks.ts chapterSkeletonEntry）却 citable=true、alias_ordinal 又最小，
+ * 按 ordinal 取前 8 条正好全命中，用户拿到 8 行「（无可展示引文）」占位。
+ *
+ * 两条门槛：
+ *  - 结构占位样本（sourceFacts.structuralSample，reason='skeleton_first_paragraph'）只是章节
+ *    标题 + 随机首段，不是能支撑事实性主张的正文证据。不含 resultsFromRead 的
+ *    reason='structural_sample'——那类 snippet 是实打实的章节正文，仍可用。
+ *  - 截断后仍够得上验真下限：引文依据就是截断后的 snippet，归一化长度不足
+ *    MIN_VERIFIABLE_QUOTE_CHARS 的候选既过不了 answerGate，也不值得展示给用户。
+ *
+ * snippetMaxChars 由调用方传入自己的截断上限（两处取值同为 200，但常量各自归属其所在环节）。
+ */
+export function isQuotableCandidate(candidate: SearchCandidateRecord, snippetMaxChars: number): boolean {
+  if (candidate.sourceFacts.structuralSample) return false;
+  return normalizedLengthOf(sliceByCodePoints(candidate.snippet, snippetMaxChars))
+    >= MIN_VERIFIABLE_QUOTE_CHARS;
 }
 
 export interface QuoteVerificationIssue {

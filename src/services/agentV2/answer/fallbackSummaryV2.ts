@@ -12,6 +12,7 @@
  */
 
 import { AGENT_V2_SCHEMA_VERSION, type EvidenceV2Record, type FinalAnswer, type SearchCandidateRecord } from '../protocol';
+import { isQuotableCandidate } from '../research/quoteVerification';
 import { sliceByCodePoints } from '../tokens';
 import { FALLBACK_SUMMARY_CANDIDATE_SNIPPET_MAX_CHARS, FALLBACK_SUMMARY_MAX_EVIDENCE } from './limits';
 import { evidenceV2ToDisplay, renderLimitationsSection } from './renderAnswerV2';
@@ -98,9 +99,18 @@ function evidenceRecordFromCandidate(candidate: SearchCandidateRecord): Evidence
 export function buildFallbackSummaryV2FromCandidates(
   input: FallbackSummaryV2FromCandidatesInput,
 ): FinalAnswer | null {
-  if (input.candidates.length === 0) return null;
+  // P0-2：过滤与 loopDriver.eligibleForcedSubmitCandidates 同源（quoteVerification
+  // isQuotableCandidate）。此前本分支不过滤，coverage 骨架条目（snippet 恒为空、citable=true、
+  // alias_ordinal 最小）按 ordinal 稳稳占满前 8 条，用户看到的是 8 行「（无可展示引文）」占位。
+  // 滤空即返回 null——调用方（answerActorsV2）据此抛 NoFallbackEvidenceError，由
+  // workflowMachineHelpers.fallbackFailure 给出「没有可用于降级摘要的证据」的诚实收口，
+  // 而不是渲染一张空壳列表。
+  const quotable = input.candidates.filter(
+    c => isQuotableCandidate(c, FALLBACK_SUMMARY_CANDIDATE_SNIPPET_MAX_CHARS),
+  );
+  if (quotable.length === 0) return null;
 
-  const ordered = [...input.candidates]
+  const ordered = [...quotable]
     .sort((a, b) => a.aliasOrdinal - b.aliasOrdinal)
     .slice(0, FALLBACK_SUMMARY_MAX_EVIDENCE);
   const records = ordered.map(evidenceRecordFromCandidate);
