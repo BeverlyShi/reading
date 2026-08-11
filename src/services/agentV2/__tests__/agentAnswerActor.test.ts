@@ -29,7 +29,7 @@ vi.mock('../persistence/agentDb', async (orig) => {
 import { conversationStore, registryStore } from '../persistence';
 import { createAgentAnswerActor, isAgentRunBlocked } from '../agentAnswerActor';
 import { operationId } from '../operation';
-import { AGENT_V2_SCHEMA_VERSION, type SearchCandidateRecord } from '../protocol';
+import { AGENT_V2_SCHEMA_VERSION, type FrozenTask, type SearchCandidateRecord } from '../protocol';
 import type { AgentDriverInput, AgentWorkflowServices } from '../services';
 import type { AgentRunResult } from '../agent/agentDriver';
 import type { AgentEvidence } from '../agent/types';
@@ -269,5 +269,32 @@ describe('agentAnswerActor · 冻结任务包', () => {
     expect(seen!.packet.lastQaPair).toEqual({ question: '上一轮的问题', answer: '上一轮的答案' });
     expect(seen!.packet.resolvedQuestion).toBe('test question');
     expect(seen!.packet.policy.webAllowed).toBe(true);
+  });
+
+  it('B2：近期轮次进召回记忆槽（Probe 旁路后的唯一注入口），本轮用户消息按 id 剔除', async () => {
+    await seedCandidates();
+    const base = frozenTask(TASK_ID);
+    const task: FrozenTask = { ...base, request: { ...base.request, userMessageId: 'm3' } };
+    await conversationStore.saveMessage(CONVERSATION_ID, 'user', '第一点是什么？', 'm1', '2026-01-01T00:00:00.000Z');
+    await conversationStore.saveMessage(CONVERSATION_ID, 'assistant', '第一点是……', 'm2', '2026-01-01T00:00:01.000Z');
+    await conversationStore.saveMessage(
+      CONVERSATION_ID, 'user', task.request.userMessage, 'm3', '2026-01-01T00:00:02.000Z',
+    );
+
+    let seen: AgentDriverInput | null = null;
+    const { services, repo } = await servicesWith(async input => {
+      seen = input;
+      return driverResult({ answerText: '答案。' });
+    });
+    await repo.saveTask(task); // 覆盖夹具任务，带上 userMessageId
+    await createAgentAnswerActor(services)
+      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal);
+
+    expect(seen!.packet.recalledMemories.recentTurns).toEqual([
+      { role: 'user', content: '第一点是什么？' },
+      { role: 'assistant', content: '第一点是……' },
+    ]);
+    // 没有可用摘要（本会话没写过）时不注入摘要段，不编空壳
+    expect(seen!.packet.recalledMemories.summaryText).toBeUndefined();
   });
 });

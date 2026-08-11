@@ -20,6 +20,7 @@ import {
 import { assembleTaskPacket, type AssembleTaskPacketInput } from '../agent/contextAssembly';
 import { DEFAULT_AGENT_LIMITS, type AgentLimits } from '../agent/limits';
 import { createToolRuntime, type ToolRuntimeDeps } from '../agent/toolRuntime';
+import { createInMemoryRegistry } from '../testing/inMemoryRegistry';
 import type { CandidateSnapshotUpgrade } from '../persistence/registryAttemptStore';
 import type { NormalizedSearchResult, SearchAttemptRecord, SearchCandidateRecord } from '../protocol';
 import type { ChatResult, LlmMessage, LlmUsage } from '../../llm/types';
@@ -175,13 +176,11 @@ export function createPipeline(options: PipelineOptions): Pipeline {
   const searchBookCalls: BookSearchInput[] = [];
   const webSearchCalls: { query: string; opts?: WebSearchStubOpts }[] = [];
   const readWebpageCalls: string[] = [];
-  const attempts: SearchAttemptRecord[] = [];
-  const registered: Omit<SearchCandidateRecord, 'aliasOrdinal'>[] = [];
-  const upgrades: { candidateRef: string; snapshot: CandidateSnapshotUpgrade }[] = [];
   const events: AgentRunEvent[] = [];
   const answerDeltas: string[] = [];
-  // 登记簿语义：会话内 MAX(alias_ordinal)+1，同 candidateRef 重放回原记录
-  const byRef = new Map<string, SearchCandidateRecord>();
+  // 登记簿桩与 Lab 共用一份实现（testing/inMemoryRegistry.ts）：别名分配、快照升级语义
+  // 一处定义，两处消费，不会再出现「某一边漏了一件依赖」的失真
+  const registry = createInMemoryRegistry();
 
   const packet = assembleTaskPacket({
     resolvedQuestion: '福贵最后剩下了什么？',
@@ -209,27 +208,7 @@ export function createPipeline(options: PipelineOptions): Pipeline {
       readWebpageCalls.push(url);
       return options.readWebpage?.(url) ?? null;
     },
-    insertAttempt: async record => {
-      attempts.push(record);
-      return true;
-    },
-    registerCandidate: async record => {
-      registered.push(record);
-      const existing = byRef.get(record.candidateRef);
-      if (existing) return existing;
-      const created: SearchCandidateRecord = { ...record, aliasOrdinal: byRef.size + 1 };
-      byRef.set(record.candidateRef, created);
-      return created;
-    },
-    // 快照升级语义：只换 snippet/sourceFacts/origin，alias 与 actionId 原样保留；无此候选返回 null
-    upgradeCandidateSnapshot: async (_sessionId, candidateRef, snapshot) => {
-      const existing = byRef.get(candidateRef);
-      if (!existing) return null;
-      const upgraded: SearchCandidateRecord = { ...existing, ...snapshot };
-      byRef.set(candidateRef, upgraded);
-      upgrades.push({ candidateRef, snapshot });
-      return upgraded;
-    },
+    ...registry.toolDeps,
   };
 
   // 轮次由驱动器推进、执行器现取，同生产装配（appEntryV2Assembly.ts）
@@ -252,9 +231,9 @@ export function createPipeline(options: PipelineOptions): Pipeline {
     searchBookCalls,
     webSearchCalls,
     readWebpageCalls,
-    attempts,
-    registered,
-    upgrades,
+    attempts: registry.attempts,
+    registered: registry.registered,
+    upgrades: registry.upgrades,
     events,
     answerDeltas,
     run: () => runAgentLoop(packet, {

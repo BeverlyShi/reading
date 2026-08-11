@@ -3,8 +3,8 @@
  * 「记忆」= ai_conversations 表：loadHistory 每轮回灌给模型、saveMessage 落库、
  * clearConversation 清空。纯 IO，无 Agent 逻辑。类型从 aiChatService 取（type-only，无运行时环）。
  *
- * BEV-368：键从 book_id 换成会话键 conversationKey（book:xxx 单书 / project:xxx 项目研究会话），
- * 由 conversationKeyFor() 唯一派生，本模块只管按键存取，不关心键的构成。
+ * BEV-368：键从 book_id 换成会话键 conversationKey，由 conversationKeyFor() 唯一派生，
+ * 本模块只管按键存取，不关心键的构成（B 块起该键恒为 'global:main'）。
  */
 
 import { getDb } from './db';
@@ -12,8 +12,12 @@ import { isTauri } from './env';
 import { clearLedger } from './aiChatLedgerStore';
 import type { AIChatMessage, Citation } from './aiChatService';
 
-/** 每次携带最近 N 轮（user+assistant 各算 1 条）；loadHistory 默认取 N*2 条 */
-export const HISTORY_ROUNDS = 10;
+/**
+ * 每次携带最近 N 轮（user+assistant 各算 1 条）；loadHistory 默认取 N*2 条。
+ * B 块：会话合成一条全局时间线后首屏 20 条只够两三个话题，放宽到 30 轮（60 条），
+ * 再往前由 loadHistoryBefore 游标翻页。
+ */
+export const HISTORY_ROUNDS = 30;
 
 /** BEV-155：宽松解析 citations 列（损坏/旧行 NULL → undefined，不影响历史加载） */
 function parseCitationsColumn(raw: string | null): Citation[] | undefined {
@@ -26,29 +30,69 @@ function parseCitationsColumn(raw: string | null): Citation[] | undefined {
   }
 }
 
+interface HistoryRow {
+  id: string;
+  role: string;
+  content: string;
+  citations: string | null;
+  created_at: number;
+  env: string | null;
+}
+
+function toMessage(r: HistoryRow): AIChatMessage {
+  return {
+    id: r.id,
+    role: r.role as 'user' | 'assistant',
+    content: r.content,
+    citations: parseCitationsColumn(r.citations),
+    createdAt: r.created_at,
+    ...(r.env ? { env: r.env } : {}),
+  };
+}
+
 export async function loadHistory(conversationKey: string, limit = HISTORY_ROUNDS * 2): Promise<AIChatMessage[]> {
   if (!isTauri()) return [];
   try {
     const db = await getDb();
-    const rows = await db.select<{ id: string; role: string; content: string; citations: string | null; created_at: number }[]>(
-      `SELECT id, role, content, citations, created_at
+    const rows = await db.select<HistoryRow[]>(
+      `SELECT id, role, content, citations, created_at, env
          FROM ai_conversations
         WHERE conversation_id = ?
         ORDER BY created_at DESC
         LIMIT ?`,
       [conversationKey, limit],
     );
-    return rows
-      .reverse()
-      .map(r => ({
-        id: r.id,
-        role: r.role as 'user' | 'assistant',
-        content: r.content,
-        citations: parseCitationsColumn(r.citations),
-        createdAt: r.created_at,
-      }));
+    return rows.reverse().map(toMessage);
   } catch (e) {
     console.warn('[aiChat] 读取历史失败:', e);
+    return [];
+  }
+}
+
+/**
+ * B 块「加载更早」：以最早一条已上屏消息的 created_at 为游标往前翻一页（升序返回）。
+ * 同毫秒写入的多条消息按 created_at 严格小于筛选会整批漏掉，但那只发生在同一轮问答内部
+ * （user/assistant 相邻两条），首屏窗口不会正好卡在中间，翻页多退一步即可，不为此引入 rowid 游标。
+ */
+export async function loadHistoryBefore(
+  conversationKey: string,
+  beforeCreatedAt: number,
+  limit = HISTORY_ROUNDS * 2,
+): Promise<AIChatMessage[]> {
+  if (!isTauri()) return [];
+  try {
+    const db = await getDb();
+    const rows = await db.select<HistoryRow[]>(
+      `SELECT id, role, content, citations, created_at, env
+         FROM ai_conversations
+        WHERE conversation_id = ? AND created_at < ?
+        ORDER BY created_at DESC
+        LIMIT ?`,
+      [conversationKey, beforeCreatedAt, limit],
+    );
+    return rows.reverse().map(toMessage);
+  } catch (e) {
+    console.warn('[aiChat] 读取更早历史失败:', e);
     return [];
   }
 }
@@ -59,6 +103,7 @@ export async function saveMessage(
   content: string,
   id: string = crypto.randomUUID(),
   citations?: Citation[],
+  env?: string,
 ): Promise<void> {
   if (!isTauri()) return;
   try {
@@ -66,10 +111,12 @@ export async function saveMessage(
     const citationsJson = citations && citations.length > 0 ? JSON.stringify(citations) : null;
     // 按 id upsert：撞 id 时只覆盖内容与引用、保留 created_at（消息顺序不变）——
     // 支撑「重新回答」就地覆盖旧回答与「停止生成」的半截落库；对现有新 id 调用幂等无害。
+    // env 刻意不进 SET 子句：重答复用同一对 user/assistant id，而重答那一路不带 env，
+    // 一旦覆盖就会把用户当初发问的环境抹成空，分隔线随之消失。
     await db.execute(
-      `INSERT INTO ai_conversations (id, conversation_id, role, content, citations, created_at) VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO ai_conversations (id, conversation_id, role, content, citations, created_at, env) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET content = excluded.content, citations = excluded.citations`,
-      [id, conversationKey, role, content, citationsJson, Date.now()],
+      [id, conversationKey, role, content, citationsJson, Date.now(), env ?? null],
     );
   } catch (e) {
     console.warn('[aiChat] 写入消息失败:', e);

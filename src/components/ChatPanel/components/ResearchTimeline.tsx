@@ -5,8 +5,9 @@ import type { AgentProgressEvent } from '@/services/aiChatService';
 import { buildResearchTimeline, countTimelineTools } from '../researchTimeline';
 
 /**
- * 研究过程详情（可展开）。与底部轻量进度行的分工：进度行是「还活着」的即时提示、只留最近几行，
- * 这里是本条回答完整的过程留痕，答案上屏后仍可回看。
+ * 研究过程详情（可展开）：三阶段卡（ResearchStageCard）底部的「详情」折叠区——
+ * 卡面只说到哪一步，这里是本条回答完整的轮次/工具留痕，答案上屏后仍可回看。
+ * 外边距由卡负责，这里不带 mb / 宽度。
  *
  * transient：数据来自本轮进展事件，不落库——刷新后消失是接受的取舍（完整 trace 另有归档）。
  */
@@ -18,16 +19,16 @@ export function ResearchTimeline({ events }: { events: AgentProgressEvent[] }) {
   const toolCount = countTimelineTools(rounds);
 
   return (
-    <div className="mb-1.5 w-full">
+    <div>
       <button
         type="button"
         onClick={() => setOpen(v => !v)}
         title={open ? '收起研究过程' : '展开本次研究过程'}
-        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground/70
+        className="-ml-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground/70
                    hover:text-foreground hover:bg-foreground/[0.04] transition-colors"
       >
         <ChevronRight className={cn('h-3 w-3 transition-transform', open && 'rotate-90')} />
-        研究过程{toolCount > 0 ? ` · ${toolCount} 次检索` : ''}
+        详情{toolCount > 0 ? ` · ${toolCount} 次检索` : ''}
       </button>
       {open && (
         <div className="mt-1 ml-2 flex flex-col gap-1.5 border-l border-border/60 pl-2.5">

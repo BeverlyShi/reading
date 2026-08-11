@@ -17,7 +17,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AGENT_V2_SCHEMA_VERSION, type FrozenTask } from '../protocol';
 import { operationId } from '../operation';
-import { InMemoryAgentRepository, directDecision, finalAnswer, frozenTask } from '../testing';
+import { InMemoryAgentRepository, directDecision, finalAnswer, frozenTask as baseFrozenTask } from '../testing';
+import { GLOBAL_CONVERSATION_KEY } from '@/services/conversationKey';
+
+/**
+ * 迁移 v68 之后 appResume 只续跑挂在全局会话键上的任务（旧分片键 project:/book: 的未终态
+ * 任务一律跳过，见 appResume.ts），本文件的夹具因此统一换成全局键；共享夹具
+ * （testing/fixtures.ts frozenTask）保持原样，它服务的是与会话键无关的其余用例。
+ */
+function frozenTask(taskId?: string): FrozenTask {
+  const task = baseFrozenTask(taskId);
+  return { ...task, request: { ...task.request, conversationId: GLOBAL_CONVERSATION_KEY } };
+}
 import type { AgentEventSink, AgentRepository, AgentWorkflowServices } from '../services';
 import type { ResumableAgentRepository } from '../appResume';
 
@@ -216,6 +227,27 @@ describe('resumeUnfinishedAgentTasks（P2-7）', () => {
     expect(buildServices).not.toHaveBeenCalled();
     const terminal = await repository.loadTerminalState(task.taskId);
     expect(terminal?.kind).toBe('cancelled');
+    expect(assistantMessages()).toHaveLength(0);
+  });
+
+  it('v68 配套：旧分片会话键的未终态任务直接跳过——不组装 services、不落终态、不写 assistant turn', async () => {
+    const { resumeUnfinishedAgentTasks } = await import('../appResume');
+
+    const repository = new InMemoryAgentRepository();
+    const base = baseFrozenTask('t-legacy-key'); // conversationId = 'conversation-1'（非全局键）
+    await repository.saveTask(base);
+
+    const buildServices = vi.fn();
+    const result = await resumeUnfinishedAgentTasks({
+      repository: repository as ResumableAgentRepository,
+      buildServices,
+      now: () => '2026-07-24T01:00:00.000Z',
+    });
+
+    expect(result).toEqual({ resumed: 0, expired: 0, failed: 0, cancelledEval: 0 });
+    expect(buildServices).not.toHaveBeenCalled();
+    // 留库不动：既不续跑也不落终态，下次启动扫到再跳过一次
+    expect(await repository.loadTerminalState(base.taskId)).toBeNull();
     expect(assistantMessages()).toHaveLength(0);
   });
 

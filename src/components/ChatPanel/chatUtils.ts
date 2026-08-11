@@ -142,7 +142,77 @@ export function chatPlaceholder(scope?: ResearchScope): string {
   return '向本书提问...';
 }
 
-/** 空状态建议问题（静态生成，点击即发送）：仅画布工作台（有 scope）提供。 */
+/** 输入框上方「当前浏览」环境 chip 的文案。都没有可展示的环境 → null（整行不渲染）。 */
+export function environmentLabel(scope?: ResearchScope, book?: { title?: string }): string | null {
+  if (scope) {
+    if (scope.focusBookId) {
+      const focus = scope.books.find(b => b.id === scope.focusBookId);
+      if (focus) return `《${focus.title}》`;
+    }
+    return scope.topicName;
+  }
+  return book?.title ? `《${book.title}》` : null;
+}
+
+/**
+ * 环境分隔线（B 块跨主题连续时间线）：messages[index] 是用户提问、且它的 env 与「它之前
+ * 最近一条带 env 的消息」不同 → 返回新环境名，由消息流在该条之前渲一条分隔线。
+ *
+ * env 为空一律不出线：迁移 v68 之前的旧消息没有环境留痕（列为 NULL），拿空串去比对会在
+ * 新旧交界处冒出一条假分隔线，也会把一整段旧历史切得七零八落。
+ */
+export function envDividerBefore(messages: AIChatMessage[], index: number): string | null {
+  const msg = messages[index];
+  if (!msg || msg.role !== 'user' || !msg.env) return null;
+  for (let i = index - 1; i >= 0; i--) {
+    const prevEnv = messages[i].env;
+    if (!prevEnv) continue;
+    return prevEnv === msg.env ? null : msg.env;
+  }
+  // 之前没有任何带 env 的消息：这是时间线上第一次有环境留痕，不算「切换」
+  return null;
+}
+
+/** 面板副标题的三态：闲置 / 研究中 / 本轮已完成（由 useChatPanel 依 isLoading + 末条回答派生） */
+export type ChatPhase = 'idle' | 'running' | 'done';
+
+/** 标题栏次级文案（`研究助手 · <状态>`）。toolCount 与研究卡同源（countTimelineTools）。 */
+export function panelSubtitle(phase: ChatPhase, hasMessages: boolean, toolCount = 0): string {
+  if (phase === 'running') return toolCount > 0 ? `研究中 · 已检索 ${toolCount} 次` : '研究中';
+  if (phase === 'done') return '研究完成';
+  return hasMessages ? '连续对话' : '随时开始';
+}
+
+/** 用户消息 meta 上的时间：同一天只给时分，跨天补月日。now 可注入，便于测试。 */
+export function formatMessageTime(ts: number, now = Date.now()): string {
+  const d = new Date(ts);
+  const n = new Date(now);
+  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+  return sameDay ? hm : `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+}
+
+/**
+ * 引用 chip 上的「证据范围」：书名去重后拼成 《A》+《B》，网页引用尾随「+ 网页」。
+ * bookTitle 缺省（单书情境）回落「本书」——这里不查库，只用回答自带的归因。
+ */
+export function evidenceScopeLabel(citations?: Citation[], webCitations?: WebCitation[]): string | null {
+  const titles: string[] = [];
+  for (const c of citations ?? []) {
+    const t = c.bookTitle ? `《${c.bookTitle}》` : '本书';
+    if (!titles.includes(t)) titles.push(t);
+  }
+  const hasWeb = (webCitations ?? []).length > 0;
+  if (titles.length === 0) return hasWeb ? '网页' : null;
+  return hasWeb ? `${titles.join('+')} + 网页` : titles.join('+');
+}
+
+/** 输入框上方示例问题 chip 的短标签（完整句进 title 与点击后填入的内容）。 */
+export function exampleChipLabel(prompt: string): string {
+  return prompt.length > 12 ? `${prompt.slice(0, 12)}…` : prompt;
+}
+
+/** 示例问题（静态生成，点击填入输入框）：仅画布工作台（有 scope）提供。 */
 export function buildSuggestedPrompts(scope?: ResearchScope): string[] {
   if (!scope || scope.books.length === 0) return [];
   const first = scope.books[0];

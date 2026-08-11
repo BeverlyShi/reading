@@ -11,6 +11,8 @@ import {
 import type { WebCitation } from '@/services/citationLocator';
 import { sendMessageV2 } from '@/services/agentV2/appEntry';
 import { conversationKeyFor } from '@/services/conversationKey';
+import { useAgentShellStore } from '@/stores/agentShellStore';
+import { environmentLabel } from '../chatUtils';
 import type { Anchor } from '../types';
 
 /**
@@ -24,6 +26,11 @@ import type { Anchor } from '../types';
  * - regenerateLast：仅最后一条 assistant 可重出——就地清空内容，复用同一消息 id 重跑一轮，
  *   落库靠 saveMessage 按 id upsert 覆盖旧回答。
  */
+/** 全局运行态（悬浮球状态点 + 面板副标题同源）。不订阅、只写，避免流式期间多余重渲染。 */
+function setRunState(state: 'idle' | 'running' | 'done') {
+  useAgentShellStore.getState().setRunState(state);
+}
+
 export function useChatStream(deps: {
   initialContext: string | null;
   bookCtx: BookContext;
@@ -45,10 +52,8 @@ export function useChatStream(deps: {
   const [contextText, setContextText] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
-  // BEV-P0-1：研究进展实时上屏，transient——不落库，仅本轮展示，一轮结束即清空
-  const [progressLines, setProgressLines] = useState<string[]>([]);
-  // 研究过程详情（agent 硬切 §2.7）：同一串进展事件按 assistant 消息 id 留存，供「过程」视图
-  // 在回答上屏后仍能展开回看。同样 transient——不落库，刷新即消失，与轻量进度行互补。
+  // 研究过程（agent 硬切 §2.7）：进展事件按 assistant 消息 id 留存，喂三阶段研究卡——
+  // 回答上屏前它是空占位的宿主，上屏后仍能展开回看。transient：不落库，刷新即消失。
   const [researchTimelines, setResearchTimelines] = useState<Record<string, AgentProgressEvent[]>>({});
   const isSendingRef = useRef(false);
   // BEV-366：Agent V2 结构化引用（onCitations 给来，onDone 直接采用）
@@ -71,12 +76,11 @@ export function useChatStream(deps: {
   // 避免每次重出都在 agent_messages 里新增一对消息。
   const runTurn = useCallback(async (assistantId: string, history: AIChatMessage[], userContent: string, userMessageId: string) => {
     setIsLoading(true);
+    setRunState('running');
     stickToBottomNow();
 
     // BEV-366：清空上一轮 V2 结构化引用，避免串轮误挂引用
     pendingV2CitationsRef.current = null;
-    // BEV-P0-1：新一轮开始，清空上一轮遗留的进展行
-    setProgressLines([]);
     // 「重新回答」复用同一条 assistant id：过程视图也要跟着重来，不能叠上一次的轮次
     setResearchTimelines(prev => ({ ...prev, [assistantId]: [] }));
 
@@ -93,7 +97,7 @@ export function useChatStream(deps: {
       stopRef.current = null;
       setIsLoading(false);
       setIsSearching(false);
-      setProgressLines([]);
+      setRunState('done');
       isSendingRef.current = false;
       // BEV-343：物理中止 LLM 请求（捕获本轮 controller 实例）
       controller.abort();
@@ -101,8 +105,13 @@ export function useChatStream(deps: {
         // 半截回答保留：用户可基于它继续追问；upsert 按 id 覆盖占位
         void saveMessage(convKey, 'assistant', partial, assistantId);
       } else {
-        // 一字未出就停：移除空占位，不留空气泡
+        // 一字未出就停：移除空占位，连同它的过程事件一起清掉，不留孤儿研究卡
         setMessages(prev => prev.filter(m => m.id !== assistantId));
+        setResearchTimelines(prev => {
+          const next = { ...prev };
+          delete next[assistantId];
+          return next;
+        });
       }
     };
 
@@ -115,7 +124,6 @@ export function useChatStream(deps: {
       },
       onProgress: (event: AgentProgressEvent) => {
         if (stopped) return;
-        setProgressLines(prev => [...prev, event.text]);
         setResearchTimelines(prev => ({ ...prev, [assistantId]: [...(prev[assistantId] ?? []), event] }));
       },
       onToken: (token) => {
@@ -132,7 +140,7 @@ export function useChatStream(deps: {
         stopRef.current = null;
         setIsLoading(false);
         setIsSearching(false);
-        setProgressLines([]);
+        setRunState('done');
         isSendingRef.current = false;
         // BEV-366：V2 结构化引用直取（编号已与正文 [C n] 对齐）。
         // BEV-379：V1 标记解析回退路径（[E N] / [段落 N] / [W n]）已随 V1 链路退役删除。
@@ -152,7 +160,7 @@ export function useChatStream(deps: {
         stopRef.current = null;
         setIsLoading(false);
         setIsSearching(false);
-        setProgressLines([]);
+        setRunState('done');
         isSendingRef.current = false;
         const errMsg = `抱歉，出现了错误：${err.message}`;
         setMessages(prev =>
@@ -193,9 +201,11 @@ export function useChatStream(deps: {
       role: 'user',
       content: ctx ? `[引用] ${ctx}\n\n${text}` : text,
       createdAt: Date.now(),
+      // 发问时的浏览环境：供本轮消息 meta 展示 + 落库（全局时间线据此渲环境分隔线）
+      env: environmentLabel(bookCtx.scope, { title: bookCtx.title }) ?? undefined,
     };
     setMessages(prev => [...prev, userMsg]);
-    await saveMessage(convKey, 'user', userMsg.content, userMsg.id);
+    await saveMessage(convKey, 'user', userMsg.content, userMsg.id, undefined, userMsg.env);
 
     // AI 回复占位（流式逐字填入）
     const assistantId = crypto.randomUUID();
@@ -204,6 +214,8 @@ export function useChatStream(deps: {
     const assistantMsg: AIChatMessage = { id: assistantId, role: 'assistant', content: '', createdAt: Date.now() };
     setMessages(prev => [...prev, assistantMsg]);
     setIsLoading(true);
+    // 悬浮球先亮起来：从点发送到 runTurn 之间还隔着一次历史读库
+    setRunState('running');
     // 发送新消息：强制贴底跟随
     stickToBottomNow();
 
@@ -241,5 +253,5 @@ export function useChatStream(deps: {
 
   const handleRemoveContext = useCallback(() => setContextText(null), []);
 
-  return { contextText, isLoading, isSearching, progressLines, researchTimelines, sendChat, stopGenerating, regenerateLast, handleRemoveContext };
+  return { contextText, isLoading, isSearching, researchTimelines, sendChat, stopGenerating, regenerateLast, handleRemoveContext };
 }

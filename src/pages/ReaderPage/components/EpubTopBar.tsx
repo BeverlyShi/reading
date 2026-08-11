@@ -1,13 +1,16 @@
-import { ChevronLeft, List, Settings2, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
+import { ChevronLeft, List, Settings2, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
 import { SettingsContent } from '@/components/SettingsContent';
+import { useAgentShellStore } from '@/stores/agentShellStore';
 import type { ReaderViewProps } from '../viewTypes';
 
-/** EPUB 顶栏：返回 / 目录 / 面板 / 设置 / 关闭。 */
+/** EPUB 顶栏：返回 / 目录 / 研究助手 / 设置 / 关闭。 */
 export function EpubTopBar({ vm }: ReaderViewProps) {
   const { embedded, theme, themeBg, themeFg, glassIconStyle } = vm;
+  // 研究助手开关：面板已是全局浮层，顶栏这枚按钮只切开合
+  const toggleAgent = useAgentShellStore(s => s.togglePanel);
   const titleCenterNode = (
     <span className="text-sm font-medium text-foreground/80 truncate max-w-[45%]">{vm.book.title}</span>
   );
@@ -54,13 +57,10 @@ export function EpubTopBar({ vm }: ReaderViewProps) {
           size="icon"
           className="h-7 w-7 shrink-0"
           style={glassIconStyle}
-          onClick={() => vm.setLeftPanelOpen(o => !o)}
-          title="AI 对话"
+          onClick={toggleAgent}
+          title="研究助手"
         >
-          {vm.leftPanelOpen
-            ? <PanelLeftClose className="h-[15px] w-[15px]" />
-            : <PanelLeftOpen className="h-[15px] w-[15px]" />
-          }
+          <Sparkles className="h-[15px] w-[15px]" />
         </Button>
       )}
 

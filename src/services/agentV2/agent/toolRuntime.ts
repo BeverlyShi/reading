@@ -39,6 +39,9 @@ import type { AgentEvidence, AgentToolPolicy, ToolExecOutcome } from './types';
  * 'search_books'/'search_web'/'read_page' 计预算，completedReadPageAttemptByUrl 按
  * 'read_page' 查重），改名会让那些查询静默落空，所以只在模型面换了名字，库里保持原样。
  */
+/** 越界 bookId 的提示里最多列几本可选书（其余只报总数） */
+const BOOK_OPTIONS_IN_ERROR = 5;
+
 const REGISTRY_TOOL: Record<string, string> = {
   [SEARCH_BOOK]: 'search_books',
   [SEARCH_WEB]: 'search_web',
@@ -214,9 +217,13 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
 
     const bookId = asString(args.bookId).trim();
     if (bookId && !input.searchableBookIds.includes(bookId)) {
-      const options = input.searchableBookIds
+      // 可选书单只列前几本：全库清单进 prompt 之后这里可能有几十本，整份抄进 tool result
+      // 等于每错一次就往上下文里灌一遍书架
+      const shown = input.searchableBookIds.slice(0, BOOK_OPTIONS_IN_ERROR);
+      const rest = input.searchableBookIds.length - shown.length;
+      const options = shown
         .map(id => `${id}（${input.bookTitles.get(id) ?? id}）`)
-        .join('、');
+        .join('、') + (rest > 0 ? `等 ${input.searchableBookIds.length} 本` : '');
       return textOutcome(
         `bookId「${bookId}」不在本次可检索的范围内，未执行检索。可选：${options}；也可以不传 bookId 在全部书内搜。`,
       );

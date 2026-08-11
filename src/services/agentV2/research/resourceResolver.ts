@@ -9,6 +9,7 @@
  */
 
 import { getBookIndexStates, type BookIndexState } from '../../bookAnalysisService';
+import { isTauri } from '../../env';
 // 只借类型：`import type` 会被完全擦除，不会把 bookService 连同 pdfjs 静态拖进来
 // （真正取值仍走下面的 await import）。书目投影的定义只该有一份。
 import type { BookDigest } from '../../bookService';
@@ -30,6 +31,33 @@ export interface ResourceResolverDeps {
   indexStates: (bookIds: string[]) => Promise<Map<string, BookIndexState>>;
 }
 
+/** 全库清单的最小依赖（同上，测试传桩） */
+export interface LibraryResolverDeps {
+  /** 整个书架，按最近阅读排序前的原始列表 */
+  loadLibrary: () => Promise<LibraryBook[]>;
+  indexStates: (bookIds: string[]) => Promise<Map<string, BookIndexState>>;
+}
+
+/** 全库清单要的书目投影：书名/作者进 prompt 清单，lastReadAt 决定「最近读的排前面」 */
+export interface LibraryBook {
+  id: string;
+  title: string;
+  author?: string;
+  lastReadAt?: number;
+}
+
+/** 全库清单条目：ResourceDescriptor + 作者（prompt 的书架清单要展示作者） */
+export interface LibraryResource extends ResourceDescriptor {
+  author?: string;
+}
+
+export interface LibraryListing {
+  /** 可检索（索引态 available）的书，按最近阅读倒序 */
+  resources: LibraryResource[];
+  /** 因 limit 截断而没有进清单的书数——prompt 尾注如实说明「还有 M 本未列出」 */
+  omitted: number;
+}
+
 /**
  * 动态 import 而非顶层引入：bookService 静态依赖 parsers/pdf → pdfjs-dist，
  * 后者在 jsdom 下取不到 DOMMatrix 会直接把整个测试文件炸掉。同 webSearchService
@@ -43,6 +71,19 @@ async function loadBooksFromLibrary(ids: string[]): Promise<BookDigest[]> {
 async function loadTopicBooksFromLibrary(topicId: string): Promise<BookDigest[]> {
   const { getTopicBookDigests } = await import('../../bookService');
   return getTopicBookDigests(topicId);
+}
+
+async function loadWholeLibrary(): Promise<LibraryBook[]> {
+  // 先看环境再 import：全库清单每轮必查，而 bookService 静态依赖 pdfjs——非 Tauri 环境
+  // （单测 / 浏览器预览）下 getAllBooks 本就返回空，没必要为了拿到空数组把 pdfjs 拖进来
+  if (!isTauri()) return [];
+  const { getAllBooks } = await import('../../bookService');
+  return (await getAllBooks()).map(book => ({
+    id: book.id,
+    title: book.title,
+    ...(book.author ? { author: book.author } : {}),
+    ...(book.progress?.lastReadAt ? { lastReadAt: book.progress.lastReadAt } : {}),
+  }));
 }
 
 /**
@@ -144,6 +185,44 @@ export async function resolveResources(
     });
   }
   return resources;
+}
+
+/**
+ * 全库可检索清单（C.1）：范围判断内化进 agent 之后，模型必须先看得见书架上有什么，
+ * 才谈得上「问的是别的书就去搜别的书」。焦点派生的那几本（resolveResources）只是环境线索，
+ * 不再是检索的边界。
+ *
+ * 口径：按最近阅读倒序取前 limit 本（最近读的最可能被追问），再按索引态过滤——
+ * available 之外的书搜不出东西，列进 prompt 只会诱导模型去搜一本空书。
+ * 截断数 omitted 只数「因 limit 落在窗口外」的书，索引未就绪的不计（那不是列表长度的问题）。
+ */
+export async function listLibraryResources(
+  limit: number,
+  deps: Partial<LibraryResolverDeps> = {},
+): Promise<LibraryListing> {
+  const loadLibrary = deps.loadLibrary ?? loadWholeLibrary;
+  const indexStates = deps.indexStates ?? getBookIndexStates;
+
+  const all = await loadLibrary();
+  if (all.length === 0) return { resources: [], omitted: 0 };
+
+  const window = [...all]
+    .sort((a, b) => (b.lastReadAt ?? 0) - (a.lastReadAt ?? 0))
+    .slice(0, Math.max(0, limit));
+  const states = await indexStates(window.map(book => book.id));
+
+  const resources: LibraryResource[] = [];
+  for (const book of window) {
+    if (AVAILABILITY[states.get(book.id) ?? 'none'] !== 'available') continue;
+    resources.push({
+      ref: bookRef(book.id),
+      label: book.title,
+      kind: 'book',
+      availability: 'available',
+      ...(book.author ? { author: book.author } : {}),
+    });
+  }
+  return { resources, omitted: all.length - window.length };
 }
 
 /** 可实际投入检索的书 id（章节 ref 归到所属书——语义检索的粒度是书） */

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CornerDownRight, Send, X, Sparkles } from 'lucide-react';
+import { BookOpen, CornerDownRight, Send, X, Sparkles } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { exampleChipLabel } from './chatUtils';
 
 interface ChatInputProps {
   contextText: string | null;
@@ -19,6 +20,10 @@ interface ChatInputProps {
   correctionHint?: boolean;
   /** 禁用输入（如草图重出 / 落库进行中——单轮护栏） */
   disabled?: boolean;
+  /** 当前浏览环境（《书名》/ 主题名）；只读展示，缺省则整行不渲染 */
+  envLabel?: string;
+  /** 示例问题（点击填入输入框而非直发）；空数组则整行不渲染 */
+  examples?: string[];
 }
 
 export function ChatInput({
@@ -32,6 +37,8 @@ export function ChatInput({
   correctionReady = false,
   correctionHint = false,
   disabled = false,
+  envLabel,
+  examples = [],
 }: ChatInputProps) {
   const [value, setValue] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -130,6 +137,37 @@ export function ChatInput({
           >
             <X size={12} />
           </button>
+        </div>
+      )}
+
+      {/* 环境行：这次提问以什么为背景，发送前一眼可见（只读，不给下拉——范围仍由 Agent 判断） */}
+      {envLabel && (
+        <div className="mb-2 flex">
+          <span className="inline-flex h-[22px] items-center gap-1 rounded-full border border-border/60 px-2 text-[11px] text-muted-foreground">
+            <BookOpen className="h-3 w-3" />
+            当前浏览：{envLabel}
+          </span>
+        </div>
+      )}
+      {/* 示例问题：常驻输入框上方（不再只在空状态出现），点击填入而非直发，用户可改完再送 */}
+      {examples.length > 0 && (
+        <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5" style={{ scrollbarWidth: 'none' }}>
+          {examples.map(q => (
+            <button
+              key={q}
+              type="button"
+              title={q}
+              onClick={() => {
+                setValue(q);
+                textareaRef.current?.focus();
+              }}
+              className="shrink-0 h-[24px] rounded-full border border-border/60 bg-foreground/[0.02] px-2.5 text-[10px]
+                         text-muted-foreground transition-colors
+                         hover:border-[var(--canvas-accent)]/30 hover:text-[var(--canvas-accent)]"
+            >
+              {exampleChipLabel(q)}
+            </button>
+          ))}
         </div>
       )}
 

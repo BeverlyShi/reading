@@ -1,0 +1,159 @@
+/**
+ * agentSystemPrompt.scope.test.ts — 「agent 自己定位主题/范围」的 prompt 侧（C.2）
+ *
+ * 三件事：环境线索三态怎么措辞、全库清单怎么列（含 0 本 / 截断尾注）、
+ * 以及旧口径的两处退场——软偏好行不再由生产推导，模板里那句「用户原话见下面的对话消息」
+ * 在 Probe 旁路后语义已经反了（resolvedQuestion 就是原话），必须不在模板里。
+ */
+import { describe, it, expect } from 'vitest';
+
+import { assembleTaskPacket, type AgentBookRef, type AgentEnvironment } from '../contextAssembly';
+import { AGENT_SYSTEM_PROMPT_TEMPLATE, buildAgentPromptVars, buildAgentSystemPrompt } from '../agentSystemPrompt';
+import { buildAgentRunPlan, environmentFromFocus } from '../runPlan';
+import { bookRef, chapterRef, topicRef } from '../../protocol';
+
+const BASE = {
+  resolvedQuestion: '福贵最后剩下了什么？',
+  researchSessionId: 'rs_1',
+  conversationId: 'conv_1',
+};
+
+const books = (count: number): AgentBookRef[] =>
+  Array.from({ length: count }, (_, i) => ({ bookId: `b${i + 1}`, title: `书${i + 1}` }));
+
+function promptWith(
+  input: { books: AgentBookRef[]; environment?: AgentEnvironment; libraryOmitted?: number },
+): string {
+  return buildAgentSystemPrompt(
+    assembleTaskPacket({ ...BASE, ...input }),
+    { currentDateLine: 'D', softBookPreference: false },
+  );
+}
+
+describe('模板本身', () => {
+  it('新增两个占位符，且不再声称「用户原话见下面的对话消息」', () => {
+    expect(AGENT_SYSTEM_PROMPT_TEMPLATE).toContain('{{environment}}');
+    expect(AGENT_SYSTEM_PROMPT_TEMPLATE).toContain('{{libraryContext}}');
+    expect(AGENT_SYSTEM_PROMPT_TEMPLATE).not.toContain('用户原话见下面的对话消息');
+  });
+
+  it('「工作方式」段进 prompt，且行为准则原文保留', () => {
+    const prompt = promptWith({ books: books(1) });
+    expect(prompt).toContain('先定范围，再查证据');
+    expect(prompt).toContain('不要单独写一段说明再等下一轮');
+    expect(prompt).toContain('找不到答案就明确说找不到');
+    expect(prompt).not.toContain('{{');
+  });
+});
+
+describe('libraryContext', () => {
+  it('0 本：如实说没有可检索的书', () => {
+    const prompt = promptWith({ books: [] });
+    expect(prompt).toContain('用户书架上暂时没有可检索的书');
+    expect(prompt).not.toContain(' · id:');
+  });
+
+  it('1 本：书名（作者）· 真实 bookId', () => {
+    const prompt = promptWith({ books: [{ bookId: 'b1', title: '活着', author: '余华' }] });
+    expect(prompt).toContain('- 《活着》（余华） · id:b1');
+    expect(prompt).not.toContain('未列出');
+  });
+
+  it('40 本逐行列出；有截断时尾注还有多少本未列出', () => {
+    const full = promptWith({ books: books(40) });
+    expect(full.match(/ · id:b\d+/g)).toHaveLength(40);
+    expect(full).not.toContain('未列出');
+
+    const truncated = promptWith({ books: books(40), libraryOmitted: 7 });
+    expect(truncated).toContain('（书架还有 7 本未列出。）');
+  });
+});
+
+describe('environment', () => {
+  const envText = (environment: AgentEnvironment) =>
+    buildAgentPromptVars(assembleTaskPacket({ ...BASE, books: books(1), environment }), {
+      currentDateLine: 'D',
+      softBookPreference: false,
+    }).environment;
+
+  it('reader：书名 + 作者 + 当前章节', () => {
+    expect(envText({ kind: 'reader', bookTitle: '活着', author: '余华', chapter: '第三章' }))
+      .toBe('用户当前正在读《活着》（余华），当前章节：第三章。这是环境线索，不是检索范围——范围由你按问题判断。');
+  });
+
+  it('workspace：主题名 + 书数，打开了某本书时追加', () => {
+    expect(envText({ kind: 'workspace', topicName: '货币史', topicBookCount: 3 }))
+      .toContain('用户当前在研究主题「货币史」的画布上；主题下有 3 本书。');
+    expect(envText({ kind: 'workspace', topicName: '货币史', topicBookCount: 3, openBookTitle: '货币战争' }))
+      .toContain('主题下有 3 本书，正打开《货币战争》。');
+  });
+
+  it('bookshelf：没有特定阅读上下文', () => {
+    expect(envText({ kind: 'bookshelf' }))
+      .toBe('用户当前在书架页，没有特定的阅读上下文。这是环境线索，不是检索范围——范围由你按问题判断。');
+  });
+
+  it('环境线索一律带「不是检索范围」的提醒', () => {
+    for (const env of [
+      { kind: 'reader', bookTitle: '活着' },
+      { kind: 'workspace', topicName: 'T', topicBookCount: 1 },
+      { kind: 'bookshelf' },
+    ] as AgentEnvironment[]) {
+      expect(envText(env)).toContain('这是环境线索，不是检索范围');
+    }
+  });
+});
+
+describe('environmentFromFocus', () => {
+  it('单书阅读器焦点 → reader，作者从本次书目回查', () => {
+    const env = environmentFromFocus(
+      {
+        currentBook: { ref: bookRef('b1'), label: '《活着》' },
+        currentChapter: { ref: chapterRef('b1', 'ch3.html'), label: '第三章' },
+      },
+      [{ bookId: 'b1', title: '活着', author: '余华' }],
+    );
+    expect(env).toEqual({ kind: 'reader', bookTitle: '活着', author: '余华', chapter: '第三章' });
+  });
+
+  it('主题工作台焦点 → workspace，成员书数取 mentionedResources，openBook 只作环境线索', () => {
+    const env = environmentFromFocus(
+      {
+        currentTopic: { ref: topicRef('货币史'), label: '货币史' },
+        mentionedResources: [
+          { ref: bookRef('b1'), label: '《货币战争》' },
+          { ref: bookRef('b2'), label: '《债》' },
+        ],
+        openBook: { ref: bookRef('b2'), label: '《债》' },
+      },
+      [],
+    );
+    expect(env).toEqual({
+      kind: 'workspace',
+      topicName: '货币史',
+      topicBookCount: 2,
+      openBookTitle: '债',
+    });
+  });
+
+  it('书架页（无焦点）→ bookshelf', () => {
+    expect(environmentFromFocus(undefined, [])).toEqual({ kind: 'bookshelf' });
+    expect(environmentFromFocus({}, [])).toEqual({ kind: 'bookshelf' });
+  });
+});
+
+describe('softBookPreference 生产侧恒关', () => {
+  it('有书可搜也不再推出软偏好，prompt 里没有「优先书内」那一行', () => {
+    const plan = buildAgentRunPlan({
+      ...BASE,
+      books: books(2),
+      sourceConstraintMode: 'none',
+    });
+    expect(plan.softBookPreference).toBe(false);
+    const prompt = buildAgentSystemPrompt(plan.packet, {
+      currentDateLine: 'D',
+      softBookPreference: plan.softBookPreference,
+    });
+    expect(prompt).not.toContain('优先在书内检索');
+  });
+});

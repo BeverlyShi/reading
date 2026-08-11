@@ -81,7 +81,9 @@ function focusFor(bookCtx: BookContext, quotedText: string | null): ProbeContext
   // openBookId ?? memberBooks[0]），不代表用户真的在读这本书——不冻结 currentBook/
   // currentChapter，让模型如实看到「本轮没有当前书」，需要时走 clarify 问用户。
   // 单书阅读器入口（无 scope）下这本书是真信号，照旧冻结。
-  if (!bookCtx.scope) {
+  // 书架页入口（全局助手浮层）：无 scope 也无锚点书，bookId 是空串——此时不得造出
+  // 'book:' 这样的脏 ref 冻结进焦点，否则模型会拿着一个不存在的资源去检索。
+  if (!bookCtx.scope && bookCtx.bookId) {
     focus.currentBook = { ref: bookRef(bookCtx.bookId), label: `《${bookCtx.title}》` };
     if (bookCtx.currentChapter) {
       focus.currentChapter = {
@@ -99,6 +101,14 @@ function focusFor(bookCtx: BookContext, quotedText: string | null): ProbeContext
       ref: bookRef(book.id),
       label: `《${book.title}》`,
     }));
+    // 画布上正打开的那本书：只作环境线索（「用户在哪」），不冻结成 currentBook——
+    // 后者会被 probeBypass 派生成 resolvedScope，等于替模型把范围定死。
+    const openBook = bookCtx.scope.focusBookId
+      ? bookCtx.scope.books.find(book => book.id === bookCtx.scope!.focusBookId)
+      : undefined;
+    if (openBook) {
+      focus.openBook = { ref: bookRef(openBook.id), label: `《${openBook.title}》` };
+    }
   }
   if (quotedText) {
     // 选区焦点：preview 存全量正文，裁剪发生在探测 payload 组装（protocol/shared.ts）。
@@ -163,8 +173,11 @@ function buildFrozenTask(
  * FinalAnswer.evidence → V1 引用对象。编号 = 数组下标 + 1，与正文 [C n] 角标对齐
  * （renderAnswer 按同一顺序编号）。书籍证据的 CFI 直接来自检索命中，恒 trusted；
  * 网页证据进 WebCitation（点击开外链）。
+ *
+ * 导出供 Agent Lab 的三态面板复用：Lab 要展示「UI 层再剥一层之后还剩几个角标」，剥法必须
+ * 是用户那条路上的真转换，另写一份近似的就失去了对拍的意义。纯函数，无 IO。
  */
-function buildV1Citations(evidence: Evidence[]): { citations: Citation[]; webCitations: WebCitation[] } {
+export function buildV1Citations(evidence: Evidence[]): { citations: Citation[]; webCitations: WebCitation[] } {
   const citations: Citation[] = [];
   const webCitations: WebCitation[] = [];
   evidence.forEach((item, index) => {
@@ -224,6 +237,8 @@ export function progressEventFrom(event: AgentRuntimeEvent): AgentProgressEvent 
   switch (event.type) {
     case 'research_loop_started':
       return { kind: 'loop_started', text: `开始研究：${event.scopeSummary}` };
+    case 'research_scope_decided':
+      return { kind: 'scope_decided', text: `本轮范围：${event.scopeSummary}` };
     case 'research_turn_started':
       return { kind: 'turn_started', text: `研究第 ${event.turnIndex + 1} 轮` };
     case 'research_tool_started': {

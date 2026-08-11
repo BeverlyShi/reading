@@ -191,8 +191,9 @@ describe('工具政策', () => {
     expect(pipeline.model.calls.map(call => call.toolNames)).toEqual([['search_book'], ['search_book']]);
     const systemPrompt = result.messages[0].content ?? '';
     expect(systemPrompt).toContain('- search_book');
-    expect(systemPrompt).not.toContain('search_web');
-    expect(systemPrompt).not.toContain('fetch_url');
+    // 工具清单里没有联网工具即可：「工作方式」段是固定文案，会提到 search_web 这个名字
+    expect(systemPrompt).not.toContain('- search_web：');
+    expect(systemPrompt).not.toContain('- fetch_url：');
   });
 
   // P2：schema 裁剪只管模型能看见什么；硬报一个没下发的工具时，执行器必须自己拦住

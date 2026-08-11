@@ -10,6 +10,7 @@
 
 import { withLlmTrace } from './traceLlm';
 import { createStreamingModelCaller, runAgentLoop } from './agent/agentDriver';
+import { AGENT_MODEL_STREAM_CONFIG } from './agent/modelConfig';
 import { createToolRuntime, productionToolRuntimeDeps } from './agent/toolRuntime';
 import type { AgentDriverService } from './services';
 
@@ -21,8 +22,7 @@ import type { AgentDriverService } from './services';
 export const AGENT_LOOP_TRACE_LABEL = 'Agent 循环';
 
 export function createProductionAgentDriver(): AgentDriverService {
-  // 与 Agent Lab 默认档对齐，显式关思考；生产是否开思考待验收数据决定
-  const callModelStream = createStreamingModelCaller('agentResearch', { thinking: false });
+  const callModelStream = createStreamingModelCaller('agentResearch', AGENT_MODEL_STREAM_CONFIG);
   return {
     run: async input => {
       // 轮次由驱动器推进，执行器现取：round_started 是每轮最先发的事件，工具执行必在其后，

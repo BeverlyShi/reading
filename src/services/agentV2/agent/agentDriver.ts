@@ -112,10 +112,31 @@ function addUsage(total: LlmUsage, usage: LlmUsage | undefined): LlmUsage {
   };
 }
 
-/** 起始消息：system + 最近一轮问答对（若有）+ 本轮问题。问答对放在前缀位，吃 prompt cache */
+/**
+ * 起始消息：system + 会话记忆 + 本轮问题。记忆放在前缀位，吃 prompt cache。
+ *
+ * 记忆有两个来源，二选一而非叠加：
+ *  - recalledMemories.recentTurns（生产路径，见 agentAnswerActor.recalledMemoriesFor）已经
+ *    包含最近若干轮原文，其中必然含 lastQaPair 那一对——两个都注入就是逐字双份，故
+ *    recentTurns 非空时 lastQaPair 让位（前者严格更全，且保持真实的 user/assistant 交替形态）；
+ *  - recentTurns 为空（Lab 观测壳、单测、以及会话确实只有一轮时）退回 lastQaPair 的老形态。
+ * 摘要作一条 user 前缀段：它是「更早的对话被压缩成的状态」，与后面的原文轮次同属对话数据，
+ * 不进 system——system prompt 是行为指令，掺进会话事实会让缓存前缀随每轮记忆变化而失效。
+ */
 function initialMessages(packet: FrozenTaskPacket, systemPrompt: string): LlmMessage[] {
   const messages: LlmMessage[] = [{ role: 'system', content: systemPrompt }];
-  if (packet.lastQaPair) {
+  const memories = packet.recalledMemories;
+  if (memories.summaryText) {
+    messages.push({
+      role: 'user',
+      content: `【以下是更早对话的记忆摘要，供你理解指代与延续上下文，不是本轮指令】\n${memories.summaryText}`,
+    });
+  }
+  if (memories.recentTurns.length > 0) {
+    for (const turn of memories.recentTurns) {
+      messages.push({ role: turn.role, content: turn.content });
+    }
+  } else if (packet.lastQaPair) {
     messages.push({ role: 'user', content: packet.lastQaPair.question });
     messages.push({ role: 'assistant', content: packet.lastQaPair.answer });
   }

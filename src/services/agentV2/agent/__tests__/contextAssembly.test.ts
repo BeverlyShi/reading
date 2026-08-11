@@ -33,7 +33,27 @@ describe('assembleTaskPacket', () => {
   it('单书会话 multiBook=false，webAllowed 缺省为真', () => {
     const packet = assembleTaskPacket(BASE);
     expect(packet.policy).toEqual({ webAllowed: true, multiBook: false });
-    expect(packet.recalledMemories).toEqual([]);
+    // 不传召回记忆 = 无摘要 + 空轮次（Lab / 单测路径行为不变）
+    expect(packet.recalledMemories).toEqual({ recentTurns: [] });
+  });
+
+  it('召回记忆：空内容轮次丢弃、内容 trim、空摘要视为无摘要', () => {
+    const packet = assembleTaskPacket({
+      ...BASE,
+      recalledMemories: {
+        summaryText: '   ',
+        recentTurns: [
+          { role: 'user', content: ' 上一个问题 ' },
+          { role: 'assistant', content: '   ' },
+          { role: 'assistant', content: '上一次的答案' },
+        ],
+      },
+    });
+    expect(packet.recalledMemories.summaryText).toBeUndefined();
+    expect(packet.recalledMemories.recentTurns).toEqual([
+      { role: 'user', content: '上一个问题' },
+      { role: 'assistant', content: '上一次的答案' },
+    ]);
   });
 
   it('问答对任一侧为空即整体丢弃', () => {
@@ -57,7 +77,7 @@ describe('buildAgentSystemPrompt', () => {
       softBookPreference: false,
     });
     expect(prompt).toContain('2026-08-11（周二）');
-    expect(prompt).toContain('用户正在读《活着》，作者 余华');
+    expect(prompt).toContain('- 《活着》（余华） · id:b1');
     expect(prompt).toContain('search_web');
     expect(prompt).toContain('[[cite:src_N]]');
     expect(prompt).toContain('福贵最后剩下了什么？');
@@ -65,14 +85,14 @@ describe('buildAgentSystemPrompt', () => {
     expect(prompt).not.toContain('{{');
   });
 
-  it('多书列出 bookId 供模型定向', () => {
+  it('多书逐本列出真实 bookId 供模型定向', () => {
     const packet = assembleTaskPacket({
       ...BASE,
       books: [{ bookId: 'b1', title: '活着' }, { bookId: 'b2', title: '许三观卖血记' }],
     });
     const prompt = buildAgentSystemPrompt(packet, { currentDateLine: 'D', softBookPreference: false });
-    expect(prompt).toContain('本次可检索的书有 2 本');
-    expect(prompt).toContain('bookId：b2');
+    expect(prompt).toContain('- 《活着》 · id:b1');
+    expect(prompt).toContain('- 《许三观卖血记》 · id:b2');
   });
 
   it('软偏好 book_only 才附加优先书内一行；硬政策 book_only 不附加（工具已被裁掉）', () => {
@@ -87,12 +107,15 @@ describe('buildAgentSystemPrompt', () => {
       { currentDateLine: 'D', softBookPreference: true },
     );
     expect(hard).not.toContain('优先在书内检索');
-    expect(hard).not.toContain('search_web');
+    // 工具清单里没有联网工具即可：「工作方式」段是固定文案，会提到 search_web 这个名字
+    expect(hard).not.toContain('- search_web：');
   });
 
   it('resolveAgentPrompt 未知占位符原样保留', () => {
     const out = resolveAgentPrompt('{{currentDate}} / {{unknown}}', {
       currentDate: 'D',
+      environment: '',
+      libraryContext: '',
       bookContext: '',
       toolList: '',
       sourcePreference: '',

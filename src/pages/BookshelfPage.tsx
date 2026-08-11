@@ -13,6 +13,7 @@ import { TopicsView } from "@/components/TopicsView";
 import { NewTopicDialog } from "@/components/NewTopicDialog";
 import { ImportModal } from "@/components/ImportModal";
 import { useBookStore } from "@/stores/bookStore";
+import { useAgentShellStore } from "@/stores/agentShellStore";
 import { getAllTopics, createTopic, moveBookToTopic, deleteTopic, getLibraryGroupMode, saveLibraryGroupMode, type LibraryGroupMode } from "@/services/bookService";
 import { promoteTopicToProject } from "@/services/projectService";
 import { getPlaceholderColor, getReadingStatus } from "@/lib/cover";
@@ -98,6 +99,12 @@ export function BookshelfPage({ onOpenBook, initialLens, onOpenTopicCanvas, onOp
   }, []);
 
   useEffect(() => { loadBooks(); }, [loadBooks]);
+  // 全局 Agent 环境：书架页没有锚点书、没有研究范围、没有画布镜头——助手照常可问，
+  // 只是不带原文出处、提炼类动作整体不出（见 ChatPanel）。
+  useEffect(() => {
+    useAgentShellStore.getState().publishEnv({ kind: 'bookshelf' });
+    return () => useAgentShellStore.getState().clearEnv();
+  }, []);
   // 分组方式持久化（BEV-185）：仅当无外部显式镜头时，用上次保存的偏好覆盖默认
   useEffect(() => {
     if (initialLens !== undefined) return;

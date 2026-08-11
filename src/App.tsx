@@ -16,6 +16,9 @@ import { cn } from '@/lib/utils';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
 import { EvalPanel } from '@/components/dev/EvalPanel';
+import { GlobalAgentDock } from '@/components/ChatPanel/GlobalAgentDock';
+import { GlobalAgentLauncher } from '@/components/ChatPanel/GlobalAgentLauncher';
+import { useAgentShellStore } from '@/stores/agentShellStore';
 import { resumeUnfinishedAgentTasks } from '@/services/agentV2/appResume';
 import { setResumeToastHandler, type ResumeDelivery } from '@/services/agentV2/resumeDelivery';
 import { toast } from 'sonner';
@@ -34,26 +37,6 @@ type AppView =
   | { page: 'agentLab' };
 
 type TabbedPage = 'bookshelf' | 'vocabulary' | 'devsearch' | 'agentLab';
-
-/**
- * 恢复结果 toast 的跳转目标（P1-5）：conversationId 格式见 conversationKey.ts
- * （`book:<bookId>` / `project:<projectId>`），跳转目标统一为 canvasWorkspace——reader 页
- * 内嵌聊天的适配不在本期范围内。查不到书名不阻塞，toast 退化为通用句。
- */
-function parseConversationTarget(conversationId: string): { view: AppView; bookTitle?: string } | null {
-  if (conversationId.startsWith('book:')) {
-    const bookId = conversationId.slice('book:'.length);
-    if (!bookId) return null;
-    const bookTitle = useBookStore.getState().books.find(b => b.id === bookId)?.title;
-    return { view: { page: 'canvasWorkspace', bookId }, bookTitle };
-  }
-  if (conversationId.startsWith('project:')) {
-    const projectId = conversationId.slice('project:'.length);
-    if (!projectId) return null;
-    return { view: { page: 'canvasWorkspace', projectId } };
-  }
-  return null;
-}
 
 function NavItem({
   icon,
@@ -100,24 +83,24 @@ function App() {
   // BEV-360：评测模式跳过——库里陈年未终态任务会在评测 app 启动时被批量复活，与评测题
   // 并发争抢模型调用、拉高单题耗时，其 trace 还会被记到当前评测题名下污染采集。
   //
-  // P1-5：恢复的真实答案（answer）在没有对应会话面板开着时经 toast 上屏——nav 不是全局
-  // store，只在本组件内，故把跳转回调注入 resumeDelivery 服务层（同 summaryHealth 的连线
-  // 方式）。handler 注册与注销要与 effect 生命周期配对；nav.push 是 useCallback 稳定引用，
-  // 直接放依赖数组不会让恢复调用重跑。
+  // P1-5：恢复的真实答案（answer）在没有对应会话面板开着时经 toast 上屏。
+  // 跨主题连续时间线（B 块）后会话只有一条（GLOBAL_CONVERSATION_KEY），conversationId 里
+  // 不再含书/主题信息，「查看」也就无处可跳——只把助手浮层打开，回答就在面板的时间线里。
   useEffect(() => {
     if (import.meta.env.VITE_INVESTMENT_COVERAGE_EVALS !== '1') {
-      setResumeToastHandler((d: ResumeDelivery) => {
-        const target = parseConversationTarget(d.conversationId);
+      setResumeToastHandler((_d: ResumeDelivery) => {
         toast('有一条中断的回答已续跑完成', {
-          description: target?.bookTitle ? `《${target.bookTitle}》` : undefined,
           duration: 10000,
-          action: target ? { label: '查看', onClick: () => nav.push(target.view) } : undefined,
+          action: {
+            label: '查看',
+            onClick: () => useAgentShellStore.getState().openPanel(),
+          },
         });
       });
       void resumeUnfinishedAgentTasks();
     }
     return () => setResumeToastHandler(null);
-  }, [nav.push]);
+  }, []);
 
   const isTabbed =
     view.page === 'bookshelf' ||
@@ -225,6 +208,10 @@ function App() {
           onSwitchProject={pid => nav.replace({ page: 'canvasWorkspace', projectId: pid })}
         />
       )}
+      {/* 全局 Agent：书架 / 画布工作台 / 全屏阅读共用同一枚悬浮球与同一块浮层面板。
+          内容常驻挂载（关闭只是隐藏），跑着的一轮问答不会因为换屏或关面板而丢。 */}
+      <GlobalAgentDock />
+      <GlobalAgentLauncher />
       <Toaster />
       {/* Dev-only 分支角标：多 worktree 并行开发时区分当前窗口属于哪个分支；预览 app 里可点击切分支；生产构建不渲染 */}
       {import.meta.env.DEV && <BranchSwitcher />}

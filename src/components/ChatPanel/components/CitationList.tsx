@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
-import { BookOpen, ChevronRight, Globe } from 'lucide-react';
+import { BookOpen, ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { formatTimecode } from '@/services/transcriptReadService';
 import { isTauri } from '@/services/env';
 import { openUrl as tauriOpenUrl } from '@tauri-apps/plugin-opener';
-import { safeHostname, isOpenableUrl } from '../chatUtils';
+import { safeHostname, isOpenableUrl, evidenceScopeLabel } from '../chatUtils';
 import type { Citation } from '@/services/aiChatService';
 import type { WebCitation } from '@/services/citationLocator';
 
@@ -37,6 +37,13 @@ export function CitationList({
     return [...m.entries()];
   }, [citations]);
 
+  // chip 面上只留书名（+ 网页），逐本 ×N 计数退到 title——一书一枚 chip 会把范围读成清单
+  const scopeLabel = evidenceScopeLabel(citations, webCitations);
+  const countsTitle = [
+    ...byBook.map(([title, n]) => `${title ? `《${title}》` : '本书'}×${n}`),
+    ...(hasWebCitations ? [`网页×${webCitations?.length ?? 0}`] : []),
+  ].join(' · ');
+
   // 打开外链的函数
   const openExternal = (url: string) => {
     if (!isOpenableUrl(url)) {
@@ -53,31 +60,17 @@ export function CitationList({
   return (
     <div className="not-prose mt-2 border-t border-border/40 pt-2">
       <div className="flex flex-wrap items-center gap-1.5">
-        {/* 书内引用 chips */}
-        {byBook.map(([title, n]) => (
+        {/* 证据范围：一个 chip 说清这次回答用了哪些来源；逐本计数退到 title，不再一书一枚 */}
+        {scopeLabel && (
           <button
-            key={title || '__self__'}
             type="button"
             onClick={() => setOpen(o => !o)}
-            title={open ? '收起引文' : '展开引文'}
+            title={countsTitle}
             className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-foreground/[0.03] px-2.5 py-0.5 text-[11px] text-muted-foreground hover:bg-foreground/[0.06] transition-colors"
           >
             <BookOpen className="h-3 w-3" />
-            <span className="font-medium text-foreground/80">{title ? `《${title}》` : '本书原文'}</span>
-            ×{n}
-          </button>
-        ))}
-        {/* 网络引用 chips */}
-        {hasWebCitations && (
-          <button
-            type="button"
-            onClick={() => setOpen(o => !o)}
-            title={open ? '收起引文' : '展开引文'}
-            className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-foreground/[0.03] px-2.5 py-0.5 text-[11px] text-muted-foreground hover:bg-foreground/[0.06] transition-colors"
-          >
-            <Globe className="h-3 w-3" />
-            <span className="font-medium text-foreground/80">网络引用</span>
-            ×{webCitations?.length ?? 0}
+            证据范围 ·
+            <span className="font-medium text-foreground/80">{scopeLabel}</span>
           </button>
         )}
         <button

@@ -13,44 +13,35 @@
 import {
   assertFinalAnswer,
   assertProbeDecision,
+  isValidatedExplicitConversationConstraint,
+  isValidatedPriorAnswer,
   parseRef,
   type AgentBlocked,
-  type EvidenceV2Record,
   type FinalAnswer,
   type FrozenTask,
   type ResourceDescriptor,
+  type RollingSummary,
   type TranscriptEntry,
 } from './protocol';
 import { operationId, runIdempotentOperation } from './operation';
 import { emitRuntimeEvent } from './runtimeEvents';
-import { registryStore, conversationStore } from './persistence';
+import { registryStore, conversationStore, summaryStore } from './persistence';
 import { closeAgentSession, ensureAgentSession } from './agent/agentSession';
-import { assembleTaskPacket, type AgentBookRef, type AgentQaPair } from './agent/contextAssembly';
-import type { AgentGuardEvent } from './agent/guards';
+import type { AgentBookRef, AgentQaPair, AgentRecalledMemories } from './agent/contextAssembly';
+import { buildAgentRunPlan } from './agent/runPlan';
+import { LIBRARY_LIST_LIMIT } from './agent/agentSystemPrompt';
+import { isSummaryUsable, trimRecentTurns } from './context/probeContext';
+import { TOKEN_BUDGET } from './tokens';
+import { SEARCH_BOOK, SEARCH_WEB } from './agent/tools';
 import type { AgentRunEvent } from './agent/agentDriver';
-import { resolveResources, searchableBookIds } from './research/resourceResolver';
-import { validateAndPromoteCitations } from './research/citationPromotion';
-import { normalizeCitationMarkers } from './answer/citations';
-import { renderFinalAnswerV2 } from './answer/renderAnswerV2';
+import type { FrozenTaskPacket } from './agent/contextAssembly';
+import { listLibraryResources, resolveResources, searchableBookIds } from './research/resourceResolver';
+import { CLOSURE_GUARD_KINDS, finalizeAgentAnswer } from './answer/finalizeAgentAnswer';
 import { fetchChunkSentences } from '../citationLocator';
 import { traceV2AgentLoop, traceV2AnswerFinalize, traceV2Transcript } from './traceAdapter';
 import { normalizeBlockedReasonCode } from './recovery';
 import type { AgentWorkflowServices } from './services';
 import { taskFor, withPhaseEvents, type WorkflowActorInput } from './workflowActorShared';
-
-/** 护栏收口（区别于 dedup 拦截）：命中即本次交付按 partial 计，并在正文末尾附一行说明 */
-const CLOSURE_GUARD_KINDS: ReadonlySet<AgentGuardEvent['kind']> = new Set([
-  'budget_exhausted',
-  'round_exhausted',
-  'page_reads_exhausted',
-  'token_cap',
-]);
-
-/**
- * 触顶说明（方案 §2.6）：不区分是轮数、检索次数还是 token 触顶——那是内部实现细节；
- * 用户需要的只是「资料可能不完整」这个信号，所以统一一句轻量说明，不做醒目警告。
- */
-const CLOSURE_NOTE = '（本次检索达到上限，以上基于已获取的资料作答。）';
 
 /** 驱动器返回 error 形状（模型调用彻底失败）时抛它，由状态机路由到 blocking */
 export class AgentRunBlockedError extends Error {
@@ -72,8 +63,15 @@ export function isAgentRunBlocked(error: unknown): error is AgentRunBlockedError
   return error instanceof AgentRunBlockedError;
 }
 
-/** 冻结契约的范围 → 本次可检索的书（已过滤索引态） */
-async function booksFor(task: FrozenTask): Promise<AgentBookRef[]> {
+/**
+ * 本次可检索的书 = 环境相关书 ∪ 全库可检索书（C.1）。
+ *
+ * 两段式的理由：范围判断内化进 agent 之后，焦点派生的那几本只是「用户此刻在看什么」的
+ * 线索，不再是检索的边界——书架上其余的书必须同样在取值域里，模型才可能在读 A 时去搜 B。
+ * 焦点书排在前面（模型看清单时的第一眼），全库清单按最近阅读倒序补在后面，重复的由
+ * assembleTaskPacket 按 bookId 去重。
+ */
+async function booksFor(task: FrozenTask): Promise<{ books: AgentBookRef[]; libraryOmitted: number }> {
   const scope = task.contract.resolvedScope;
   const resources: ResourceDescriptor[] = await resolveResources({
     targets: scope.status === 'resolved' ? scope.targets : [],
@@ -81,14 +79,34 @@ async function booksFor(task: FrozenTask): Promise<AgentBookRef[]> {
   });
   const searchable = new Set(searchableBookIds(resources));
   const books: AgentBookRef[] = [];
+  const push = (book: AgentBookRef) => {
+    const existing = books.find(known => known.bookId === book.bookId);
+    // 焦点书先入列但没有作者（范围 ref 只带书名标签），全库清单补得上就补上
+    if (existing) {
+      if (!existing.author && book.author) existing.author = book.author;
+      return;
+    }
+    books.push(book);
+  };
   for (const resource of resources) {
     const parsed = parseRef(resource.ref);
     // 章节 ref 归到所属书：语义检索的粒度是书，同 searchableBookIds 的口径
     if (!parsed || (parsed.kind !== 'book' && parsed.kind !== 'chapter')) continue;
-    if (!searchable.has(parsed.id) || books.some(book => book.bookId === parsed.id)) continue;
-    books.push({ bookId: parsed.id, title: resource.label });
+    if (!searchable.has(parsed.id)) continue;
+    push({ bookId: parsed.id, title: resource.label });
   }
-  return books;
+
+  const library = await listLibraryResources(LIBRARY_LIST_LIMIT);
+  for (const resource of library.resources) {
+    const parsed = parseRef(resource.ref);
+    if (!parsed || parsed.kind !== 'book') continue;
+    push({
+      bookId: parsed.id,
+      title: resource.label,
+      ...(resource.author ? { author: resource.author } : {}),
+    });
+  }
+  return { books, libraryOmitted: library.omitted };
 }
 
 /**
@@ -103,6 +121,55 @@ async function lastQaPairFor(task: FrozenTask): Promise<AgentQaPair | undefined>
   const question = answerIndex > 0 ? turns[answerIndex - 1] : undefined;
   if (!question || question.role !== 'user') return undefined;
   return { question: question.content, answer: turns[answerIndex].content };
+}
+
+/**
+ * 会话记忆 → 冻结包的召回槽（Probe 旁路后摘要断链的修复）。
+ *
+ * Probe 旁路（probe/probeBypass.ts）之后 loadProbeContext 不再被调用，滚动摘要与近期原文
+ * 就没有了注入点，agent 只看得到 lastQaPairFor 取的那一对问答——「你刚才说的第二点」这类
+ * 隔了几轮的追问必然落空。这里把两者按 probe 时代的同一套判据取回来：摘要只认 isSummaryUsable
+ * （current + schema 匹配 + 结构完整），近期原文按 TOKEN_BUDGET.recentMax 用 trimRecentTurns 截断。
+ *
+ * 本轮的 user 消息在 appEntry 里先于任务启动就已落库，按 id 剔除——它已经作为
+ * resolvedQuestion 单独注入，留在记忆里就是双份。
+ */
+async function recalledMemoriesFor(task: FrozenTask): Promise<AgentRecalledMemories> {
+  const conversationId = task.request.conversationId;
+  const [turnsRaw, summary] = await Promise.all([
+    conversationStore.loadRecentTurns(conversationId, 20),
+    summaryStore.loadRollingSummary(conversationId),
+  ]);
+  const turns = task.request.userMessageId
+    ? turnsRaw.filter(turn => turn.messageId !== task.request.userMessageId)
+    : turnsRaw;
+  const summaryText = isSummaryUsable(summary) ? summaryDigest(summary) : undefined;
+  return {
+    ...(summaryText ? { summaryText } : {}),
+    recentTurns: trimRecentTurns(turns, TOKEN_BUDGET.recentMax)
+      .map(turn => ({ role: turn.role, content: turn.content })),
+  };
+}
+
+/**
+ * 摘要的安全投影文本（口径同 probe/payload.ts summaryBlock）：版本 / 哈希 / 覆盖指针不外泄，
+ * activeGoal 明确改名 historicalGoal（不能与本轮问题争夺「当前目标」），约束与旧回答只出
+ * 已验证条目。指代索引 referents 一并带上——「第二点」「那本书」正是靠它落到具体对象。
+ */
+function summaryDigest(summary: RollingSummary): string {
+  const { activeGoal, constraints, priorAnswers, ...rest } = summary.state;
+  const projection = {
+    ...rest,
+    ...(activeGoal ? { historicalGoal: activeGoal } : {}),
+    constraints: constraints.filter(isValidatedExplicitConversationConstraint),
+    priorAnswers: priorAnswers.filter(isValidatedPriorAnswer).map(answer => ({
+      messageRef: answer.messageRef,
+      summary: answer.summary,
+      evidenceIds: answer.evidenceIds,
+      limitations: answer.limitations,
+    })),
+  };
+  return JSON.stringify(projection);
 }
 
 export function createAgentAnswerActor(services: AgentWorkflowServices) {
@@ -126,20 +193,17 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
         conversationId: task.request.conversationId,
         contract: task.contract,
       });
-      const books = await booksFor(task);
+      const { books, libraryOmitted } = await booksFor(task);
       const lastQaPair = await lastQaPairFor(task);
-      // 显式 book_only 与 Probe 推断的软偏好在 SourceConstraint 里没有区分位（protocol/shared.ts
-      // 只有四个 mode）。从简：约束存在即按硬政策处理（联网工具不进工具列表）；有书可搜、又没被
-      // 要求必须联网时给一条软偏好措辞，让模型先翻书。协议加上显式位之后这里直接读那一位。
-      const webAllowed = task.contract.sourceConstraint.mode !== 'book_only';
-      const softBookPreference = webAllowed
-        && books.length > 0
-        && task.contract.sourceConstraint.mode !== 'web_required';
-      const packet = assembleTaskPacket({
+      const recalledMemories = await recalledMemoriesFor(task);
+      const { packet, softBookPreference } = buildAgentRunPlan({
         resolvedQuestion: task.contract.resolvedQuestion ?? decision.resolvedQuestion,
         books,
+        ...(task.request.focus ? { focus: task.request.focus } : {}),
+        libraryOmitted,
         ...(lastQaPair ? { lastQaPair } : {}),
-        policy: { webAllowed },
+        recalledMemories,
+        sourceConstraintMode: task.contract.sourceConstraint.mode,
         researchSessionId: session.researchSessionId,
         conversationId: task.request.conversationId,
       });
@@ -164,10 +228,11 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
               ? books.map(book => `《${book.title}》`).join('、')
               : '无可检索的书（仅联网）',
           });
+          const onDriverEvent = createDriverEventAdapter(packet, session.researchSessionId, emit);
           const result = await driver.run({
             packet,
             softBookPreference,
-            onEvent: event => adaptDriverEvent(event, session.researchSessionId, emit),
+            onEvent: onDriverEvent,
             onAnswerDelta: chunk => emit({ type: 'answer_stream', chunk }),
             onToolStarted: (tool, argsJson) => emit({
               type: 'research_tool_started',
@@ -186,16 +251,13 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
             );
           }
 
-          const forced = result.guardEvents.some(event => CLOSURE_GUARD_KINDS.has(event.kind));
-          const coverage = forced ? 'partial' : 'complete';
-          const answerDraft = normalizeCitationMarkers(result.answerText)
-            + (forced ? `\n\n${CLOSURE_NOTE}` : '');
-          const promotion = await validateAndPromoteCitations(
+          const { finalAnswer, promotion, coverage } = await finalizeAgentAnswer(
             {
-              sessionId: session.researchSessionId,
+              researchSessionId: session.researchSessionId,
               conversationId: task.request.conversationId,
               contract: session.contract,
-              answerDraft,
+              answerText: result.answerText,
+              guardEvents: result.guardEvents,
             },
             {
               candidateByAlias: registryStore.candidateByAlias,
@@ -203,9 +265,6 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
               insertEvidenceV2: registryStore.insertEvidenceV2,
               chunkSentences: fetchChunkSentences,
             },
-            // 出口软校验（方案 §2.5）：引用问题只打标不拦截，能晋升的照常晋升——
-            // 引用对不上绝不该让用户拿不到答案。
-            { soft: true },
           );
           // soft 下 issues 不阻断交付，但被剥掉的角标只有这里看得到（正文里那条引用会
           // 原样留着一个没有出处的标记，晋升侧无声丢弃）
@@ -218,26 +277,12 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
               message: issue.message,
             })),
           });
-          const evidenceByCandidateRef = new Map<string, EvidenceV2Record>();
-          for (const citation of promotion.citations) {
-            const evidence = await registryStore.evidenceByCandidateRef(
-              session.researchSessionId,
-              citation.candidateRef,
-            );
-            if (evidence) evidenceByCandidateRef.set(citation.candidateRef, evidence);
-          }
-          const finalAnswer = renderFinalAnswerV2({
-            answerDraft,
-            coverage,
-            citations: promotion.citations,
-            evidenceByCandidateRef,
-          });
           traceV2AnswerFinalize(session.researchSessionId, {
             destination: 'finalize',
             coverage: finalAnswer.coverage,
             answerBody: finalAnswer.body,
           });
-          await closeAgentSession(session.researchSessionId, forced ? 'partial' : 'completed');
+          await closeAgentSession(session.researchSessionId, coverage === 'partial' ? 'partial' : 'completed');
           return finalAnswer;
         },
       }));
@@ -256,6 +301,80 @@ function summarizeToolArgs(argsJson: string): string {
   } catch {
     return '';
   }
+}
+
+/**
+ * 第一轮工具调用暴露出来的检索范围（C.3）。
+ *
+ * 范围判断内化进 prompt 之后，「模型到底决定搜哪几本」只有第一轮的 tool_calls 看得出来——
+ * 这里读那一轮的参数拼展示串，零额外模型调用。不传 bookId = 在全部可检索的书内搜，不拼
+ * 四十个书名（书单进不了一行副标题，也不是用户想看的信息）。
+ */
+function scopeSummaryOf(
+  calls: ReadonlyArray<{ name: string; args: string }>,
+  packet: FrozenTaskPacket,
+): string {
+  const titles: string[] = [];
+  let allBooks = false;
+  let web = false;
+  for (const call of calls) {
+    if (call.name === SEARCH_WEB) web = true;
+    if (call.name !== SEARCH_BOOK) continue;
+    const bookId = bookIdOf(call.args);
+    if (!bookId) {
+      allBooks = true;
+      continue;
+    }
+    const title = `《${packet.bookTitles.get(bookId) ?? bookId}》`;
+    if (!titles.includes(title)) titles.push(title);
+  }
+  const parts: string[] = [];
+  if (allBooks) parts.push(`全部可检索的书（${packet.searchableBookIds.length} 本）`);
+  else if (titles.length > 0) parts.push(titles.join('、'));
+  if (web) parts.push('联网');
+  return parts.join(' + ');
+}
+
+function bookIdOf(argsJson: string): string {
+  try {
+    const parsed: unknown = JSON.parse(argsJson || '{}');
+    if (typeof parsed !== 'object' || parsed === null) return '';
+    const bookId = (parsed as Record<string, unknown>).bookId;
+    return typeof bookId === 'string' ? bookId.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 驱动器事件 → runtime 事件的适配器（带一次性的范围外显）。
+ *
+ * 之所以要工厂而不是纯函数：research_scope_decided 每次运行只发一次，去重位得挂在这一次
+ * 运行上。第一轮直接 final_answer（不调工具）时不发——那时没有「范围」这回事，三阶段卡
+ * 靠 hasContent 推进，不会留白。
+ */
+export function createDriverEventAdapter(
+  packet: FrozenTaskPacket,
+  researchSessionId: string,
+  emit: (event: Parameters<typeof emitRuntimeEvent>[2]) => void,
+): (event: AgentRunEvent) => void {
+  let scopeEmitted = false;
+  return event => {
+    if (
+      !scopeEmitted
+      && event.type === 'model_call'
+      && event.round === 1
+      && event.decision.kind === 'tool_calls'
+    ) {
+      const scopeSummary = scopeSummaryOf(event.decision.calls, packet);
+      // 一个工具都认不出来时不发空事件：宁可退回 loop_started 的兜底文案
+      if (scopeSummary) {
+        scopeEmitted = true;
+        emit({ type: 'research_scope_decided', scopeSummary });
+      }
+    }
+    adaptDriverEvent(event, researchSessionId, emit);
+  };
 }
 
 /**

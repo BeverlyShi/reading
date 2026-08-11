@@ -20,6 +20,7 @@ const holder = vi.hoisted(() => ({ db: null as unknown }));
 vi.mock('../research/resourceResolver', () => ({
   resolveResources: async () => [],
   searchableBookIds: () => [],
+  listLibraryResources: async () => ({ resources: [], omitted: 0 }),
 }));
 
 vi.mock('../persistence/agentDb', async (orig) => {

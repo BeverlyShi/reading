@@ -276,6 +276,8 @@ function describe(event: AgentRuntimeEvent): string | null {
     // 兼容旧数据的口径不受影响（sinkAgentRuntimeEvent 仍按 kind='research_round' 落盘）。
     case 'research_loop_started':
       return `[研究环] 启动 · ${event.scopeSummary}`;
+    case 'research_scope_decided':
+      return `[研究环] 范围已定 · ${event.scopeSummary}`;
     case 'research_turn_started':
       return `[研究轮] 第 ${event.turnIndex} 轮开始`;
     // Trace v2（§3.10）：相位与失败边。字段全是结构化枚举/序号，不含模型文本，

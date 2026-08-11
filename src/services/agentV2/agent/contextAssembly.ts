@@ -42,17 +42,58 @@ export interface AgentQaPair {
   answer: string;
 }
 
+/** 记忆里的一轮原文（角色 + 内容），形态与 LlmMessage 的对话轮一致，注入时逐条回灌 */
+export interface AgentMemoryTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/**
+ * 召回记忆：滚动摘要 + 近期轮次原文。
+ *
+ * Probe 旁路（probe/probeBypass.ts）之后 loadProbeContext 不再被调用，滚动摘要与近期原文
+ * 双双失去注入点——agent 只看得到 lastQaPair 那一对问答，长会话的「你刚才说的第二点」
+ * 就此断链。这个槽位是它们回到 prompt 的唯一通道：IO 在 actor，截断与可用性判定在组装层，
+ * 执行核只管把它铺进起始消息。
+ */
+export interface AgentRecalledMemories {
+  /** 滚动摘要的安全投影文本；无可用摘要（stale/旧 schema/结构残缺）时缺省 */
+  summaryText?: string;
+  /** 近期轮次原文，时间升序，已按 token 预算截断 */
+  recentTurns: readonly AgentMemoryTurn[];
+}
+
+/**
+ * 环境线索（C.2）：用户此刻在哪、在读什么。**不是检索范围**——范围由模型按问题自己判断，
+ * 这里只提供「他现在看着什么」的语境，prompt 里会明确写清这层区别。
+ * 结构化而非成句：措辞归 agentSystemPrompt.ts，本模块零文案。
+ */
+export interface AgentEnvironment {
+  /** reader = 单书阅读器；workspace = 主题画布；bookshelf = 书架页（无特定阅读上下文） */
+  kind: 'reader' | 'workspace' | 'bookshelf';
+  /** reader：正在读的书 */
+  bookTitle?: string;
+  author?: string;
+  chapter?: string;
+  /** workspace：主题名与主题下的书数 */
+  topicName?: string;
+  topicBookCount?: number;
+  /** workspace：画布上正打开的那本书（scope.focusBookId 派生） */
+  openBookTitle?: string;
+}
+
 export interface FrozenTaskPacket {
   /** Probe 冻结的归一化问题 */
   resolvedQuestion: string;
   bookContext: AgentBookContext;
+  /** 环境线索；调用方不给时按「书架页」处理（无上下文即无线索，不编一个） */
+  environment: AgentEnvironment;
+  /** 全库清单被 limit 截掉的书数，prompt 尾注如实说明；0 = 没有截断 */
+  libraryOmitted: number;
   /** 最近一轮问答对，首轮提问时缺省 */
   lastQaPair?: AgentQaPair;
-  /**
-   * 召回记忆槽位：阶段 4「分层记忆」的接入点，现在恒为空数组。
-   * 立在这里是为了让接入记忆时只改组装层与 prompt 拼装，不动执行核的入参形状。
-   */
-  recalledMemories: readonly never[];
+  /** 召回记忆（摘要 + 近期轮次）；调用方不给时为「无摘要 + 空轮次」，行为同改造前 */
+  recalledMemories: AgentRecalledMemories;
   policy: AgentToolPolicy;
   searchableBookIds: string[];
   bookTitles: Map<string, string>;
@@ -62,9 +103,15 @@ export interface FrozenTaskPacket {
 
 export interface AssembleTaskPacketInput {
   resolvedQuestion: string;
-  /** 本次可检索的书（已由 resourceResolver 过滤过索引态） */
+  /** 本次可检索的书（已由 resourceResolver 过滤过索引态）：焦点书 + 全库清单的并集 */
   books: AgentBookRef[];
+  /** 环境线索，缺省视为书架页 */
+  environment?: AgentEnvironment;
+  /** 全库清单的截断数，缺省 0 */
+  libraryOmitted?: number;
   lastQaPair?: AgentQaPair;
+  /** 召回记忆（摘要 + 近期轮次）；由接线层从仓库取好并截断后传入，本模块只做归一化 */
+  recalledMemories?: AgentRecalledMemories;
   /** 显式 book_only 等政策决策由接线层给出，本模块不推断 */
   policy?: Pick<AgentToolPolicy, 'webAllowed'>;
   researchSessionId: string;
@@ -82,7 +129,9 @@ function trimmed(value: string | undefined): string {
  * - 书列表按 bookId 去重并丢掉 id 为空的条目（工具参数的取值域必须干净，模型照抄会用它）；
  * - 书名缺失时用 bookId 顶上，宁可难看也不给模型一个空书名；
  * - multiBook 由归一化后的书数派生，不由调用方声明——两处各说各话时模型会看到不存在的旋钮；
- * - 上一轮问答对任一侧为空即整体丢弃（半截的问答对只会让模型误解上下文）。
+ * - 上一轮问答对任一侧为空即整体丢弃（半截的问答对只会让模型误解上下文）；
+ * - 召回记忆里内容为空的轮次丢弃，摘要文本 trim 后为空即视为无摘要；
+ * - 环境线索缺省即「书架页」（没有真信号就不造假信号，同 resourceResolver 的口径）。
  */
 export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPacket {
   const books: AgentBookRef[] = [];
@@ -111,11 +160,21 @@ export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPa
       }
     : undefined;
 
+  const summaryText = trimmed(input.recalledMemories?.summaryText);
+  const recalledMemories: AgentRecalledMemories = {
+    ...(summaryText ? { summaryText } : {}),
+    recentTurns: (input.recalledMemories?.recentTurns ?? [])
+      .filter(turn => trimmed(turn.content))
+      .map(turn => ({ role: turn.role, content: turn.content.trim() })),
+  };
+
   return {
     resolvedQuestion: trimmed(input.resolvedQuestion),
     bookContext: { books },
+    environment: input.environment ?? { kind: 'bookshelf' },
+    libraryOmitted: Math.max(0, input.libraryOmitted ?? 0),
     ...(lastQaPair ? { lastQaPair } : {}),
-    recalledMemories: [],
+    recalledMemories,
     policy: {
       webAllowed: input.policy?.webAllowed ?? true,
       multiBook: books.length > 1,

@@ -83,6 +83,15 @@ export type AgentRuntimeEvent =
    * candidateRef/actionId/toolUseId 等内部 ID 禁止出现在这里——事件面向计量/UI，不是调试内部状态。
    */
   | (RuntimeEventBase & { type: 'research_loop_started'; scopeSummary: string })
+  /**
+   * C.3：agent 自己定下的检索范围（第一轮工具调用暴露出来的那个）。
+   *
+   * 与上一条的分工：research_loop_started 的 scopeSummary 是接线层按「本次可检索的书」拼的
+   * 事前范围，而这条是模型实际动手搜了哪几本——范围判断内化进 prompt 之后，前者只是候选池，
+   * 后者才是本轮真正的范围。research_turn_started 的语义不变，这条不重新解释它。
+   * scopeSummary 是书名拼成的展示串（书名是用户可见标签，不是内部 ID，符合本类型 :82-84 的约束）。
+   */
+  | (RuntimeEventBase & { type: 'research_scope_decided'; scopeSummary: string })
   | (RuntimeEventBase & { type: 'research_turn_started'; turnIndex: number })
   /**
    * Trace v2（方案 §3.10）：Research Agent 的相位事件。

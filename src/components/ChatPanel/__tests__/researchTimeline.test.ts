@@ -2,7 +2,7 @@
  * researchTimeline.test.ts — 进展事件归约成过程时间线（agent 硬切 §2.7）
  */
 import { describe, expect, it } from 'vitest';
-import { buildResearchTimeline, countTimelineTools } from '../researchTimeline';
+import { buildResearchTimeline, countTimelineTools, deriveResearchStage } from '../researchTimeline';
 import type { AgentProgressEvent } from '@/services/aiChatService';
 
 const events = (...list: AgentProgressEvent[]) => list;
@@ -66,5 +66,105 @@ describe('buildResearchTimeline', () => {
 
   it('空事件列表不产生任何轮次', () => {
     expect(buildResearchTimeline([])).toEqual([]);
+  });
+});
+
+describe('deriveResearchStage', () => {
+  const idle = { streaming: true, hasContent: false };
+  const status = (view: ReturnType<typeof deriveResearchStage>) => view.stages.map(s => s.status);
+
+  it('还没有任何事件时停在「理解问题」', () => {
+    const view = deriveResearchStage([], idle);
+    expect(status(view)).toEqual(['active', 'pending', 'pending']);
+    expect(view.toolCount).toBe(0);
+  });
+
+  it('loop_started 推进到检索阶段，文案作为范围摘要', () => {
+    const view = deriveResearchStage(events({ kind: 'loop_started', text: '开始研究：《活着》' }), idle);
+    expect(status(view)).toEqual(['complete', 'active', 'pending']);
+    expect(view.scopeText).toBe('开始研究：《活着》');
+  });
+
+  it('scope_decided 提前推进到检索阶段，文案压过 loop_started 的兜底范围', () => {
+    const view = deriveResearchStage(events(
+      { kind: 'loop_started', text: '开始研究：《活着》、《许三观卖血记》' },
+      { kind: 'scope_decided', text: '本轮范围：《许三观卖血记》 + 联网' },
+    ), idle);
+    expect(status(view)).toEqual(['complete', 'active', 'pending']);
+    expect(view.scopeText).toBe('本轮范围：《许三观卖血记》 + 联网');
+  });
+
+  it('事件乱序：scope_decided 先到也不会被 loop_started 的兜底文案覆盖', () => {
+    const view = deriveResearchStage(events(
+      { kind: 'scope_decided', text: '本轮范围：《许三观卖血记》' },
+      { kind: 'loop_started', text: '开始研究：《活着》、《许三观卖血记》' },
+    ), idle);
+    expect(view.scopeText).toBe('本轮范围：《许三观卖血记》');
+    expect(status(view)).toEqual(['complete', 'active', 'pending']);
+  });
+
+  it('scope_decided 迟到也不把已经完成的阶段拉回去', () => {
+    const view = deriveResearchStage(events(
+      { kind: 'forced_closure', text: '整理已有材料，准备作答' },
+      { kind: 'scope_decided', text: '本轮范围：《活着》' },
+    ), idle);
+    expect(status(view)).toEqual(['complete', 'complete', 'active']);
+    expect(view.scopeText).toBe('本轮范围：《活着》');
+  });
+
+  it('轮次与工具各自计数，当前动作取最后一条', () => {
+    const view = deriveResearchStage(events(
+      { kind: 'turn_started', text: '研究第 1 轮' },
+      { kind: 'tool_started', text: '检索书内 A' },
+      { kind: 'tool_finished', text: 'A 命中 1 条' },
+      { kind: 'turn_started', text: '研究第 2 轮' },
+      { kind: 'tool_started', text: '检索书内 B' },
+      { kind: 'tool_started', text: '联网搜索 C' },
+    ), idle);
+
+    expect(view.round).toBe(2);
+    expect(view.toolCount).toBe(3);
+    expect(view.currentText).toBe('联网搜索 C');
+    expect(status(view)).toEqual(['complete', 'active', 'pending']);
+  });
+
+  it('护栏收口把检索关掉、进入组织回答', () => {
+    const view = deriveResearchStage(events(
+      { kind: 'tool_started', text: '检索书内 A' },
+      { kind: 'forced_closure', text: '整理已有材料，准备作答' },
+    ), idle);
+
+    expect(status(view)).toEqual(['complete', 'complete', 'active']);
+    expect(view.guardText).toBe('整理已有材料，准备作答');
+  });
+
+  it('answer_pending 与护栏同口径', () => {
+    const view = deriveResearchStage(events({ kind: 'answer_pending', text: '撰写回答中' }), idle);
+    expect(status(view)).toEqual(['complete', 'complete', 'active']);
+    expect(view.guardText).toBe('撰写回答中');
+  });
+
+  it('零工具直接作答：首个 token 上屏即认定检索结束', () => {
+    const view = deriveResearchStage([], { streaming: true, hasContent: true });
+    expect(status(view)).toEqual(['complete', 'complete', 'active']);
+    expect(view.toolCount).toBe(0);
+  });
+
+  it('回答落定后三阶段全完成', () => {
+    const view = deriveResearchStage(events(
+      { kind: 'tool_started', text: '检索书内 A' },
+    ), { streaming: false, hasContent: true });
+    expect(status(view)).toEqual(['complete', 'complete', 'complete']);
+    expect(view.toolCount).toBe(1);
+  });
+
+  it('单调不回退：已经吐字后迟到的工具事件不把阶段拉回检索', () => {
+    const view = deriveResearchStage(events(
+      { kind: 'tool_started', text: '检索书内 A' },
+      { kind: 'forced_closure', text: '整理已有材料，准备作答' },
+      { kind: 'tool_started', text: '迟到的检索' },
+    ), { streaming: true, hasContent: true });
+
+    expect(status(view)).toEqual(['complete', 'complete', 'active']);
   });
 });

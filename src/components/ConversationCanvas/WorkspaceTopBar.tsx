@@ -13,6 +13,7 @@ import {
   ChevronLeft, PanelLeftOpen, PanelRightClose, PanelRightOpen,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useAgentShellStore } from '@/stores/agentShellStore';
 import { TopicNavigator, type NavBook, type OtherTheme } from './TopicNavigator';
 
 interface WorkspaceTopBarProps {
@@ -34,10 +35,6 @@ interface WorkspaceTopBarProps {
   onOpenReader?: (id: string) => void;
   onToggleFocus?: (id: string) => void;
   onClearFocus?: () => void;
-  /** Agent 栏当前是否展开 */
-  agentOpen: boolean;
-  /** 切换 Agent 栏展开/收起 */
-  onToggleAgent: () => void;
   /** 侧边栏是否已收起 */
   sidebarCollapsed?: boolean;
   /** 展开侧边栏 */
@@ -51,8 +48,12 @@ export function WorkspaceTopBar({
   onOpenReader,
   onToggleFocus,
   onClearFocus,
-  agentOpen, onToggleAgent, sidebarCollapsed, onExpandSidebar,
+  sidebarCollapsed, onExpandSidebar,
 }: WorkspaceTopBarProps) {
+  // 助手已升级为全局浮层：顶栏入口保留，开合直接读写 agentShellStore
+  const agentOpen = useAgentShellStore(s => s.open);
+  const toggleAgent = useAgentShellStore(s => s.togglePanel);
+
   return (
     <div
       data-tauri-drag-region
@@ -101,7 +102,7 @@ export function WorkspaceTopBar({
           variant="ghost"
           size="icon"
           className="h-7 w-7"
-          onClick={onToggleAgent}
+          onClick={toggleAgent}
           title="研究助手"
         >
           {agentOpen

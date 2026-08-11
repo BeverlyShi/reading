@@ -12,6 +12,7 @@ import {
   deletePreset,
   getPreset,
   listPresets,
+  productionTemplateHash,
   savePreset,
 } from '../systemPrompt';
 import {
@@ -36,6 +37,10 @@ function labPacket() {
 describe('Lab 模板与生产模板打通', () => {
   it('默认模板就是生产模板本身', () => {
     expect(DEFAULT_SYSTEM_PROMPT_TEMPLATE).toBe(AGENT_SYSTEM_PROMPT_TEMPLATE);
+  });
+
+  it('「默认」预设取出来的模板同源于生产常量（生产口径跑的就是它）', () => {
+    expect(getPreset(DEFAULT_PRESET_NAME)!.template).toBe(AGENT_SYSTEM_PROMPT_TEMPLATE);
   });
 
   it('默认预设的模板经生产解析器可解析出完整 system prompt', () => {
@@ -76,14 +81,14 @@ describe('预设存取', () => {
   it('另存为与读取往返一致', () => {
     savePreset('我的预设', '自定义模板 {{bookContext}}');
     const found = getPreset('我的预设');
-    expect(found).toEqual({ name: '我的预设', template: '自定义模板 {{bookContext}}' });
+    expect(found).toMatchObject({ name: '我的预设', template: '自定义模板 {{bookContext}}' });
     expect(listPresets().map(p => p.name)).toEqual([DEFAULT_PRESET_NAME, '我的预设']);
   });
 
   it('同名另存为覆盖旧内容', () => {
     savePreset('A', 'v1');
     savePreset('A', 'v2');
-    expect(listPresets().filter(p => p.name === 'A')).toEqual([{ name: 'A', template: 'v2' }]);
+    expect(listPresets().filter(p => p.name === 'A').map(p => p.template)).toEqual(['v2']);
   });
 
   it('保存名字为「默认」时忽略，不产生新预设也不改默认模板', () => {
@@ -100,5 +105,35 @@ describe('预设存取', () => {
   it('默认预设不可删除', () => {
     deletePreset(DEFAULT_PRESET_NAME);
     expect(getPreset(DEFAULT_PRESET_NAME)).toEqual({ name: DEFAULT_PRESET_NAME, template: AGENT_SYSTEM_PROMPT_TEMPLATE });
+  });
+});
+
+describe('预设的基线模板 stale 判定', () => {
+  it('刚存下的预设记住当前生产模板哈希，不判 stale', () => {
+    savePreset('新预设', '改过的模板');
+    const preset = listPresets().find(p => p.name === '新预设')!;
+    expect(preset.baseTemplateHash).toBe(productionTemplateHash());
+    expect(preset.stale).toBe(false);
+  });
+
+  it('基线哈希对不上（生产模板已变更）即判 stale', () => {
+    localStorage.setItem(
+      'agentLab.systemPromptPresets',
+      JSON.stringify([{ name: '旧预设', template: '老模板', baseTemplateHash: 'deadbeef' }]),
+    );
+    expect(listPresets().find(p => p.name === '旧预设')!.stale).toBe(true);
+  });
+
+  it('没有基线哈希的历史预设不判 stale（判不出来就不吓唬人）', () => {
+    localStorage.setItem(
+      'agentLab.systemPromptPresets',
+      JSON.stringify([{ name: '历史预设', template: '老模板' }]),
+    );
+    expect(listPresets().find(p => p.name === '历史预设')!.stale).toBe(false);
+  });
+
+  it('默认预设永远不带 stale 标记', () => {
+    savePreset('X', 'tpl');
+    expect(listPresets()[0].stale).toBeUndefined();
   });
 });

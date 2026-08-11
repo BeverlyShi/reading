@@ -9,16 +9,23 @@
  * 说明书在 tools.ts 的 schema 里，这里不重复描述参数（措辞漂移比缺失更糟）。
  */
 
-import type { FrozenTaskPacket } from './contextAssembly';
+import type { AgentEnvironment, FrozenTaskPacket } from './contextAssembly';
 
 /** 模板占位符：由 resolveAgentPrompt 替换；未知占位符原样保留，不报错 */
 export interface AgentPromptVars {
   currentDate: string;
-  /** 书上下文段：单书写书名/作者，多书列出可检索的书 */
+  /** 环境线索段：用户此刻在哪、在读什么（不是检索范围） */
+  environment: string;
+  /** 全库可检索清单：书名（作者）· id，供模型自己挑要搜哪本 */
+  libraryContext: string;
+  /**
+   * 书上下文段（旧占位符）：模板已改用 environment + libraryContext，这里保留只为
+   * 用户在 Lab 存过的自定义预设仍能解析，不留 `{{bookContext}}` 字面量漏进 prompt。
+   */
   bookContext: string;
   /** 本次可用工具的清单（政策裁剪后的结果） */
   toolList: string;
-  /** 来源偏好补充行（Probe 软偏好 book_only 时才有内容，否则空串） */
+  /** 来源偏好补充行（软偏好开启时才有内容，否则空串） */
   sourcePreference: string;
   resolvedQuestion: string;
 }
@@ -26,13 +33,21 @@ export interface AgentPromptVars {
 export const AGENT_SYSTEM_PROMPT_TEMPLATE = `你是一个可以查阅用户书架与互联网的助理智能体，正在协助用户读书。
 今天的日期是 {{currentDate}}。
 
-{{bookContext}}
+{{environment}}
+
+{{libraryContext}}
 
 你可以调用以下工具：
 {{toolList}}
 {{sourcePreference}}
 本次要回答的问题：{{resolvedQuestion}}
-（这是系统对用户提问的归一化改写，用户原话见下面的对话消息；两者不一致时以用户原话为准。）
+
+工作方式：
+先定范围，再查证据。收到问题后，你的第一步是判断这个问题该在哪里找答案——
+- 用户当前浏览的内容只是理解问题的线索，不是检索的边界；问题涉及别的书时就去搜别的书。
+- 判断依据是问题本身：问的是某本书的内容，就搜那本书；问的是跨书比较，就把相关的几本都搜；问的是书里不会有的事实（实时信息、书外知识），就直接联网，不必先在书里白搜一轮。
+- 判断完就动手：把你选定的范围直接体现在第一轮的工具调用上（search_book 的 bookId 选谁、要不要同时发 search_web），不要单独写一段说明再等下一轮。
+- 本轮范围一旦开始检索就不再重新协商；用户中途切换页面不影响本轮任务。
 
 行为准则：
 1. 找不到答案就明确说找不到，不要编造事实或引用。
@@ -48,10 +63,19 @@ const TOOL_LINES = {
 } as const;
 
 /**
- * Probe 推断出「这题大概率书里有」时的软偏好。硬政策 book_only 不走这里——那种情况下
- * 联网工具根本不在工具列表里，prompt 再说一遍只是噪音。
+ * 「这题大概率书里有」时的软偏好。硬政策 book_only 不走这里——那种情况下联网工具根本不在
+ * 工具列表里，prompt 再说一遍只是噪音。
+ *
+ * 生产侧恒关（见 runPlan.ts）：范围判断已经内化进「工作方式」，再叠一条硬性「优先书内」
+ * 会把模型压回「先在书里白搜一轮」的旧行为。常量保留，Lab 面板仍可开着做对照测评。
  */
 const SOFT_BOOK_PREFERENCE_LINE = '\n优先在书内检索作答；书内确实没有相关内容，再考虑联网。\n';
+
+/** 环境线索的收尾：模型最容易犯的错就是把「用户在读这本」当成「只准搜这本」 */
+const ENVIRONMENT_TAIL = '这是环境线索，不是检索范围——范围由你按问题判断。';
+
+/** 全库清单的截断上限。超出部分只作尾注说明，不逐本列出（40 本书单已经够撑一屏） */
+export const LIBRARY_LIST_LIMIT = 40;
 
 /** 占位符替换：{{key}} → vars 对应值；未知占位符原样保留 */
 export function resolveAgentPrompt(template: string, vars: AgentPromptVars): string {
@@ -60,6 +84,7 @@ export function resolveAgentPrompt(template: string, vars: AgentPromptVars): str
   });
 }
 
+/** 旧「场景」段：生产模板已换成 environment + libraryContext，只留给存过自定义预设的模板用 */
 function bookContextOf(packet: FrozenTaskPacket): string {
   const books = packet.bookContext.books;
   if (books.length === 0) {
@@ -76,6 +101,34 @@ function bookContextOf(packet: FrozenTaskPacket): string {
   return `场景：本次可检索的书有 ${books.length} 本：\n${lines}`;
 }
 
+/** 环境线索一句话。三种入口各一句，末尾统一挂「这不是检索范围」的提醒 */
+function environmentOf(env: AgentEnvironment): string {
+  if (env.kind === 'reader' && env.bookTitle) {
+    const author = env.author ? `（${env.author}）` : '';
+    const chapter = env.chapter ? `，当前章节：${env.chapter}` : '';
+    return `用户当前正在读《${env.bookTitle}》${author}${chapter}。${ENVIRONMENT_TAIL}`;
+  }
+  if (env.kind === 'workspace' && env.topicName) {
+    const opened = env.openBookTitle ? `，正打开《${env.openBookTitle}》` : '';
+    return `用户当前在研究主题「${env.topicName}」的画布上；主题下有 ${env.topicBookCount ?? 0} 本书${opened}。`
+      + ENVIRONMENT_TAIL;
+  }
+  return `用户当前在书架页，没有特定的阅读上下文。${ENVIRONMENT_TAIL}`;
+}
+
+/** 全库可检索清单：模型挑书用的取值域，bookId 必须是真 id（工具执行器按真 id 校验） */
+function libraryContextOf(packet: FrozenTaskPacket): string {
+  const books = packet.bookContext.books;
+  if (books.length === 0) {
+    return '用户书架上暂时没有可检索的书，只能依靠联网信息或你自己的知识作答。';
+  }
+  const lines = books
+    .map(book => `- 《${book.title}》${book.author ? `（${book.author}）` : ''} · id:${book.bookId}`)
+    .join('\n');
+  const tail = packet.libraryOmitted > 0 ? `\n（书架还有 ${packet.libraryOmitted} 本未列出。）` : '';
+  return `用户书架上可检索的书（search_book 的 bookId 取值范围）：\n${lines}${tail}`;
+}
+
 function toolListOf(packet: FrozenTaskPacket): string {
   const lines: string[] = [TOOL_LINES.searchBook];
   if (packet.policy.webAllowed) lines.push(TOOL_LINES.searchWeb, TOOL_LINES.fetchUrl);
@@ -88,6 +141,8 @@ export function buildAgentPromptVars(
 ): AgentPromptVars {
   return {
     currentDate: opts.currentDateLine,
+    environment: environmentOf(packet.environment),
+    libraryContext: libraryContextOf(packet),
     bookContext: bookContextOf(packet),
     toolList: toolListOf(packet),
     // 软偏好只在联网工具真的在场时才有意义

@@ -2,11 +2,12 @@
  * CanvasWorkspacePage — 画布主壳（BEV-190 / 阶段一）
  *
  * 入口：主题「深入研究」= 主题镜头（多书全景）；未分类书直接打开 = 单书镜头（BEV-212，阅读当主角）。
- * 布局（BEV-210 三栏对调）：顶栏（返回 + 标题 + 助手开关）｜左 阅读面板（嵌入版 ReaderPage，可拖宽）
- *      ｜中 画布（主题镜头=多书概念全景 / 单书镜头=该书概念画布；书卡入口在顶部切换器）｜右 Agent（ChatPanel）。
+ * 布局：顶栏（返回 + 标题 + 助手开关）｜左 阅读面板（嵌入版 ReaderPage，可拖宽）
+ *      ｜右 画布（主题镜头=多书概念全景 / 单书镜头=该书概念画布；书卡入口在顶部切换器）。
+ * 助手不再占一栏——升级为全局浮层（GlobalAgentDock），本页只负责发布环境与接住引用跳转。
  *
- * 挤压规则（评审决策 C）：阅读面板拖宽时优先压缩画布、Agent 栏不动；
- * 画布保底 CANVAS_MIN 宽度，到底后阅读面板不能继续拖宽。
+ * 挤压规则（评审决策 C）：阅读面板拖宽时优先压缩画布；画布保底 CANVAS_MIN 宽度，
+ * 到底后阅读面板不能继续拖宽。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -17,24 +18,19 @@ import { WorkspaceTopBar } from '@/components/ConversationCanvas/WorkspaceTopBar
 import { OutlineFloat } from '@/components/ConversationCanvas/OutlineFloat';
 import { useBookScope } from './CanvasWorkspacePage/useBookScope';
 import { ReaderDrawer } from './CanvasWorkspacePage/ReaderDrawer';
-import { AgentPanel } from './CanvasWorkspacePage/AgentPanel';
 import { useScopeIndexBackfill } from '@/hooks/useScopeIndexBackfill';
 import type { TranscriptReaderHandle } from '@/pages/TranscriptReaderPage';
 import type { Citation, ResearchScope } from '@/services/aiChatService';
 import { useBookStore } from '@/stores/bookStore';
 import { useCanvasStore } from '@/stores/canvasStore';
+import { useAgentShellStore } from '@/stores/agentShellStore';
 import { type CanvasScope } from '@/services/canvasService';
 import { addSourceBook, getProject, listProjects, type ProjectSummary } from '@/services/projectService';
 import { getPanelWidthByKey } from '@/services/bookService';
 
-/** 画布最小可操作宽度：阅读面板 / Agent 栏拖到这条底线后不能再宽 */
+/** 画布最小可操作宽度：阅读面板拖到这条底线后不能再宽 */
 const CANVAS_MIN = 320;
-/** Agent 栏宽度：默认 / 最窄 / 最宽（可拖，松手落库；挤压规则同阅读面板：优先压画布） */
-const AGENT_DEFAULT = 300;
-const AGENT_MIN = 260;
-const AGENT_MAX = 520;
-/** Agent 栏宽度持久化 key（单书/主题镜头共用——助手在两种镜头里是同一角色） */
-const AGENT_WIDTH_KEY = 'ws_agent_width';
+
 export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitchProject }: {
   /** 主题镜头：项目 id。缺省即「单书镜头」（BEV-212：未分类书进工作台）。 */
   projectId?: string;
@@ -57,7 +53,6 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   const requestCitationJump = useCanvasStore(s => s.requestCitationJump);
 
   const [project, setProject] = useState<ProjectSummary | null>(null);
-  const [agentOpen, setAgentOpen] = useState(true);
   // 大纲画布浮层（导航改版·步骤 3）：大纲从「左栏 tab」搬到画布右上浮层，与阅读并存。仅主题镜头有大纲。
   // 详情页打开时由页内 rail 接管大纲导航，画布浮层不再渲（详情页改版：改为停靠 rail）。
   const [outlineFloatOpen, setOutlineFloatOpen] = useState(false);
@@ -69,8 +64,6 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   const transcriptReaderRef = useRef<TranscriptReaderHandle | null>(null);
   // 阅读面板宽度（用户可拖；落库持久化——进入载入、松手保存，按 readerWidthKey 分镜头；落库 ref 由 ReaderDrawer 内部持有）。
   const [readerWidth, setReaderWidth] = useState(defaultReaderWidth);
-  // Agent 栏宽度（用户可拖；落库持久化由 AgentPanel 内部处理）。
-  const [agentWidth, setAgentWidth] = useState(AGENT_DEFAULT);
   const [resizing, setResizing] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   // BEV-236：顶栏面包屑「切换到其他主题」下拉用——其他研究主题（已排除当前）
@@ -133,15 +126,6 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
     return () => { alive = false; };
   }, [readerWidthKey, defaultReaderWidth]);
 
-  // Agent 栏宽度持久化：进入时载入上次拖定的宽度（单一键，跨镜头共用；无记录则用默认）
-  useEffect(() => {
-    let alive = true;
-    getPanelWidthByKey(AGENT_WIDTH_KEY, AGENT_DEFAULT)
-      .then(w => { if (alive) setAgentWidth(w); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, []);
-
   const memberBooks = useMemo(
     () => (project ? project.sourceBookIds
       .map(id => allBooks.find(b => b.id === id))
@@ -191,32 +175,45 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
     requestCitationJump(c);
   }, [chatBook, requestCitationJump, openReader]);
 
-  // 挤压规则 C：阅读抽屉宽度上限 = 容器宽 - Agent 栏（开着才占位） - 画布保底
+  // 挤压规则 C：阅读抽屉宽度上限 = 容器宽 - 画布保底（助手已是浮层，不再参与布局挤压）
   const clampReaderWidth = useCallback((w: number) => {
     const total = bodyRef.current?.offsetWidth ?? window.innerWidth;
-    const agentW = agentOpen ? agentWidth : 0;
-    const max = Math.max(320, total - agentW - CANVAS_MIN);
+    const max = Math.max(320, total - CANVAS_MIN);
     return Math.max(320, Math.min(w, max));
-  }, [agentOpen, agentWidth]);
-
-  // 同一套挤压规则：Agent 栏宽度上限 = 容器宽 - 阅读抽屉（读时才占位） - 画布保底，再夹到 [MIN, MAX]
-  const clampAgentWidth = useCallback((w: number) => {
-    const total = bodyRef.current?.offsetWidth ?? window.innerWidth;
-    const sideW = readerVisible ? readerWidth : 0;
-    const max = Math.min(AGENT_MAX, Math.max(AGENT_MIN, total - sideW - CANVAS_MIN));
-    return Math.max(AGENT_MIN, Math.min(w, max));
-  }, [readerVisible, readerWidth]);
+  }, []);
 
   // 画布范围（BEV-231：可由顶部切换器切换）。初始（BEV-251 统一入口）：
   //  有 projectId（含内容库点单本书——已 ensureBookProject）→ project 全景
   //  仅无 projectId 的纯散书兜底走 book 范围。
   //  导航改版·步骤 5：不再在 openReader/toggleFocus 中改 scope（scope 与读/聚焦正交）。
-  const canvasScope: CanvasScope = projectId
+  // memo：它要进 Agent 环境的 effect 依赖，每渲染换引用会让发布 effect 空跑
+  const canvasScope = useMemo<CanvasScope>(() => (projectId
     ? { kind: 'project', id: projectId }
-    : { kind: 'book', id: initialBookId ?? '' };
+    : { kind: 'book', id: initialBookId ?? '' }), [projectId, initialBookId]);
   // 顶栏标题：主题名或书名
   const sidebarTopicName = project?.name
     ?? (isBookLens ? (allBooks.find(x => x.id === initialBookId)?.title ?? '') : '');
+
+  // 全局 Agent 环境：本页把「对话锚点书 / 研究范围 / 画布镜头 / 导入入口」交给浮层面板。
+  // publishEnv 内部按值短路，故对象字面量每渲染换引用也不会让面板抖动。
+  const publishEnv = useAgentShellStore(s => s.publishEnv);
+  const openAgentPanel = useAgentShellStore(s => s.openPanel);
+  const clearEnv = useAgentShellStore(s => s.clearEnv);
+  const registerCitationJump = useAgentShellStore(s => s.registerCitationJump);
+  useEffect(() => {
+    publishEnv({
+      kind: 'workspace',
+      book: chatBook,
+      currentChapter: '',
+      researchScope,
+      canvasScope,
+      onImport: onBack,
+    });
+  }, [publishEnv, chatBook, researchScope, canvasScope, onBack]);
+  useEffect(() => () => clearEnv(), [clearEnv]);
+
+  // 引用跳转交回本页：转写跳播 / 召回左侧阅读面板（注销与 effect 生命周期配对）
+  useEffect(() => registerCitationJump(handleCitationJump), [registerCitationJump, handleCitationJump]);
 
   return (
     <div className="flex flex-col h-screen bg-background text-foreground">
@@ -233,11 +230,9 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
         onOpenReader={openReader}
         onToggleFocus={toggleFocus}
         onClearFocus={clearFocus}
-        agentOpen={agentOpen}
-        onToggleAgent={() => setAgentOpen(o => !o)}
       />
 
-      {/* ── 三栏主体 ── */}
+      {/* ── 两栏主体（助手是浮层，不占栏）── */}
       <div ref={bodyRef} className="flex flex-1 min-h-0 overflow-hidden">
         {/* 左：阅读抽屉 */}
         <ReaderDrawer
@@ -259,7 +254,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
           clamp={clampReaderWidth}
         />
 
-        {/* 中：画布（project 镜头；保底 CANVAS_MIN）。拖拽期间禁用指针事件，同理让事件回到 window */}
+        {/* 右：画布（project 镜头；保底 CANVAS_MIN）。拖拽期间禁用指针事件，同理让事件回到 window */}
         <div
           className={cn(
             // BEV-226：画布列 = 下沉工作台。冷灰底(--canvas-bg) + 内阴影(--canvas-inset)
@@ -279,9 +274,8 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
               if (seekMs != null && wasOpen) transcriptReaderRef.current?.seekTo(seekMs);
             }}
             focusBookId={focusBookId}
-            // 空状态 CTA 按面板状态切换：Agent 栏开着（默认态）→ 不传，空状态回退「新建节点」；
-            // 用户手动收起后 → 才给「打开研究助手」（避免面板明明开着还让用户「打开」）
-            onOpenAgent={agentOpen ? undefined : () => setAgentOpen(true)}
+            // 空状态 CTA：画布空着时给「打开研究助手」——助手是浮层，默认关着，这里就是它的入口之一
+            onOpenAgent={openAgentPanel}
           />
           {/* 大纲画布浮层（步骤 3）：右上开关 + 浮层，与阅读并存。仅主题镜头有大纲。
               详情页打开时（detailClusterId != null）由页内 rail 接管大纲，不渲浮层。 */}
@@ -289,24 +283,6 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
             <OutlineFloat open={outlineFloatOpen} onToggle={() => setOutlineFloatOpen(o => !o)} />
           )}
         </div>
-
-        {/* 右：Agent 栏（拖宽手柄 + ChatPanel / 导入引导态） */}
-        <AgentPanel
-          agentOpen={agentOpen}
-          agentWidth={agentWidth}
-          agentWidthKey={AGENT_WIDTH_KEY}
-          agentDefault={AGENT_DEFAULT}
-          clampAgentWidth={clampAgentWidth}
-          resizing={resizing}
-          chatBook={chatBook}
-          canvasScope={canvasScope}
-          researchScope={researchScope}
-          onResize={w => setAgentWidth(clampAgentWidth(w))}
-          onReset={setAgentWidth}
-          onActiveChange={setResizing}
-          onJumpToCitation={handleCitationJump}
-          onImport={onBack}
-        />
       </div>
     </div>
   );

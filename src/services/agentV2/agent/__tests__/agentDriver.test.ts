@@ -133,6 +133,51 @@ describe('runAgentLoop 终止与消息回填', () => {
     ]);
   });
 
+  it('B2：召回记忆在起始消息里——摘要作 user 前缀段，近期轮次保持 user/assistant 交替', async () => {
+    const h = harness([answerResult('答案')]);
+    await runAgentLoop(
+      packetOf({
+        recalledMemories: {
+          summaryText: '{"openThreads":["福贵的结局"]}',
+          recentTurns: [
+            { role: 'user', content: '第一点是什么？' },
+            { role: 'assistant', content: '第一点是……' },
+          ],
+        },
+      }),
+      h.deps,
+    );
+    expect(h.sentMessages[0]).toEqual([
+      { role: 'system', content: 'SYSTEM' },
+      { role: 'user', content: '【以下是更早对话的记忆摘要，供你理解指代与延续上下文，不是本轮指令】\n{"openThreads":["福贵的结局"]}' },
+      { role: 'user', content: '第一点是什么？' },
+      { role: 'assistant', content: '第一点是……' },
+      { role: 'user', content: '福贵最后剩下了什么？' },
+    ]);
+  });
+
+  it('B2：recentTurns 非空时 lastQaPair 让位，不逐字双份注入同一轮问答', async () => {
+    const h = harness([answerResult('答案')]);
+    await runAgentLoop(
+      packetOf({
+        lastQaPair: { question: '第一点是什么？', answer: '第一点是……' },
+        recalledMemories: {
+          recentTurns: [
+            { role: 'user', content: '第一点是什么？' },
+            { role: 'assistant', content: '第一点是……' },
+          ],
+        },
+      }),
+      h.deps,
+    );
+    expect(h.sentMessages[0]).toEqual([
+      { role: 'system', content: 'SYSTEM' },
+      { role: 'user', content: '第一点是什么？' },
+      { role: 'assistant', content: '第一点是……' },
+      { role: 'user', content: '福贵最后剩下了什么？' },
+    ]);
+  });
+
   it('assistant 带 tool_calls 时 content:null，reasoning_content 原样回填，tool 消息带 tool_call_id', async () => {
     const h = harness([
       toolCallsResult([{ name: 'search_book', args: '{"query":"牛"}', id: 'call_x' }], {
