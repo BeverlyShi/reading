@@ -334,4 +334,43 @@ describe('registryStore · 候选证据别名登记', () => {
     expect(await registryStore.candidateByRef('rs-2', 'cand-1')).toBeNull();
   });
 
+  // P0：读页展开搜索摘要——快照必须换成全文，alias/actionId 不能动
+  it('upgradeCandidateSnapshot 换快照不换别名，actionId 留在首登记那次动作上', async () => {
+    await seedSession();
+    await seedAttempt();
+    const created = await registryStore.registerCandidate(candidate('cand-1', 'act-1', {
+      sourceType: 'web', snippet: '搜索摘要', sourceFacts: { url: 'https://x/a' }, origin: 'search',
+    }));
+
+    const upgraded = await registryStore.upgradeCandidateSnapshot('rs-1', 'cand-1', {
+      snippet: '整页正文',
+      sourceFacts: { url: 'https://x/a', title: '标题' },
+      origin: 'read_page',
+    });
+
+    expect(upgraded).toMatchObject({
+      aliasOrdinal: created.aliasOrdinal,
+      actionId: 'act-1',
+      snippet: '整页正文',
+      origin: 'read_page',
+    });
+    expect(upgraded?.sourceFacts).toEqual({ url: 'https://x/a', title: '标题' });
+    expect(await registryStore.candidatesByAction('rs-1', 'act-1')).toHaveLength(1);
+  });
+
+  it('upgradeCandidateSnapshot 对不存在 / 他会话的候选返回 null，不误伤', async () => {
+    await seedSession();
+    await seedSession('rs-2', 'task-2');
+    await seedAttempt();
+    await registryStore.registerCandidate(candidate('cand-1', 'act-1'));
+
+    expect(await registryStore.upgradeCandidateSnapshot('rs-1', 'cand-404', {
+      snippet: 'x', sourceFacts: {},
+    })).toBeNull();
+    expect(await registryStore.upgradeCandidateSnapshot('rs-2', 'cand-1', {
+      snippet: 'x', sourceFacts: {},
+    })).toBeNull();
+    expect((await registryStore.candidateByRef('rs-1', 'cand-1'))?.snippet).toBe('snippet');
+  });
+
 });

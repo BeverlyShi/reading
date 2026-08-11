@@ -88,6 +88,14 @@ function makeHarness(over: {
       byRef.set(record.candidateRef, created);
       return created;
     }),
+    // 升级语义同库里：只换 snippet/sourceFacts/origin，alias 与 actionId 不动；无此候选返回 null
+    upgradeCandidateSnapshot: vi.fn(async (_sessionId, candidateRef, snapshot) => {
+      const existing = byRef.get(candidateRef);
+      if (!existing) return null;
+      const upgraded: SearchCandidateRecord = { ...existing, ...snapshot };
+      byRef.set(candidateRef, upgraded);
+      return upgraded;
+    }),
     ...over.deps,
   };
   const input: ToolRuntimeInput = {
@@ -95,6 +103,7 @@ function makeHarness(over: {
     currentTurnIndex: () => 0,
     searchableBookIds: ['b1'],
     bookTitles: new Map([['b1', '活着']]),
+    policy: { webAllowed: true, multiBook: true },
     ...over.input,
   };
   return { runtime: createToolRuntime(input, deps), deps, attempts, registered };
@@ -285,6 +294,47 @@ describe('fetch_url', () => {
     expect(outcome.toolMessageContent).not.toContain('已截断');
   });
 
+  // P0：search_web 先登记了这个 URL（摘要），fetch_url 展开原文时若走幂等短路，全文会被丢掉
+  it('展开已被搜索登记的 URL：alias 不变、快照升级成全文', async () => {
+    const h = makeHarness({
+      deps: {
+        webSearch: vi.fn(async () => ({ results: [webHit()], isWeakHit: false, unavailable: false })),
+        readWebpage: vi.fn(async () => ({
+          content: '特斯拉周五收于 300 美元，全天成交额创年内新高，分析师普遍上调目标价。',
+          title: '特斯拉收盘价',
+          truncated: false,
+        })),
+      },
+    });
+    const searched = await h.runtime.executeTool('search_web', JSON.stringify({ query: 'tsla' }));
+    expect(searched.evidence[0].alias).toBe('src_1');
+
+    const fetched = await h.runtime.executeTool(
+      'fetch_url',
+      JSON.stringify({ url: 'https://example.com/tsla' }),
+    );
+
+    // 模型可能已经引用过 src_1，编号不能漂
+    expect(fetched.evidence[0].alias).toBe('src_1');
+    expect(fetched.evidence[0].snippet).toContain('分析师普遍上调目标价');
+    expect(fetched.evidence[0].sourceFacts).toMatchObject({ origin: 'read_page' });
+    // 回给模型的是全文，不是那条搜索摘要
+    expect(fetched.toolMessageContent).toContain('分析师普遍上调目标价');
+
+    // 旧摘要那条也一并换成全文：exitCheck 按别名取第一条当验真语料
+    expect(h.runtime.evidenceList().map(e => e.snippet)).toEqual([
+      fetched.evidence[0].snippet,
+      fetched.evidence[0].snippet,
+    ]);
+
+    // 走的是升级而不是二次登记：候选只登记过一次
+    const upgrade = h.deps.upgradeCandidateSnapshot as ReturnType<typeof vi.fn>;
+    expect(upgrade.mock.calls[0][2]).toMatchObject({ origin: 'read_page' });
+    expect(h.registered).toHaveLength(1);
+    // 读页自己认领了一条 attempt（预算照扣），只是没有再分配新别名
+    expect(h.attempts.map(a => a.tool)).toEqual(['search_web', 'read_page']);
+  });
+
   it('抓取失败 / 空正文 / 缺 url 一律文案型结果', async () => {
     const h = makeHarness();
     const failed = await h.runtime.executeTool('fetch_url', JSON.stringify({ url: 'https://example.com/c' }));
@@ -300,6 +350,48 @@ describe('fetch_url', () => {
     const missing = await h.runtime.executeTool('fetch_url', '{}');
     expect(missing.toolMessageContent).toContain('缺少 url 参数');
     expect(h.attempts).toHaveLength(0);
+  });
+});
+
+// P2：schema 裁剪只挡住「模型能看见什么」，挡不住模型幻觉硬报一个没下发的工具
+describe('webAllowed=false 的执行拦截', () => {
+  function bookOnlyHarness() {
+    return makeHarness({
+      input: { policy: { webAllowed: false, multiBook: false } },
+      deps: {
+        webSearch: vi.fn(async () => ({ results: [webHit()], isWeakHit: false, unavailable: false })),
+        readWebpage: vi.fn(async () => ({ content: '页面正文。', truncated: false })),
+      },
+    });
+  }
+
+  it('search_web 不发请求、不登记证据，回文案说明', async () => {
+    const h = bookOnlyHarness();
+    const outcome = await h.runtime.executeTool('search_web', JSON.stringify({ query: 'q' }));
+
+    expect(outcome.toolMessageContent).toContain('本次会话仅限书内资料');
+    expect(outcome.evidence).toEqual([]);
+    expect(h.deps.webSearch).not.toHaveBeenCalled();
+    expect(h.attempts).toHaveLength(0);
+    expect(h.registered).toHaveLength(0);
+  });
+
+  it('fetch_url 同样被拦在执行之前', async () => {
+    const h = bookOnlyHarness();
+    const outcome = await h.runtime.executeTool('fetch_url', JSON.stringify({ url: 'https://example.com/a' }));
+
+    expect(outcome.toolMessageContent).toContain('联网工具不可用');
+    expect(h.deps.readWebpage).not.toHaveBeenCalled();
+    expect(h.registered).toHaveLength(0);
+  });
+
+  it('书内检索不受影响', async () => {
+    const h = makeHarness({
+      input: { policy: { webAllowed: false, multiBook: false } },
+      deps: { searchBooks: vi.fn(async () => [bookHit()]) },
+    });
+    const outcome = await h.runtime.executeTool('search_book', JSON.stringify({ query: '福贵' }));
+    expect(outcome.evidence[0].alias).toBe('src_1');
   });
 });
 

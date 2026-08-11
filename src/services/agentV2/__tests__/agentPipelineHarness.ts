@@ -20,6 +20,7 @@ import {
 import { assembleTaskPacket, type AssembleTaskPacketInput } from '../agent/contextAssembly';
 import { DEFAULT_AGENT_LIMITS, type AgentLimits } from '../agent/limits';
 import { createToolRuntime, type ToolRuntimeDeps } from '../agent/toolRuntime';
+import type { CandidateSnapshotUpgrade } from '../persistence/registryAttemptStore';
 import type { NormalizedSearchResult, SearchAttemptRecord, SearchCandidateRecord } from '../protocol';
 import type { ChatResult, LlmMessage, LlmUsage } from '../../llm/types';
 import type { BookSearchInput } from '../research/tools/searchBooks';
@@ -163,6 +164,8 @@ export interface Pipeline {
   readWebpageCalls: string[];
   attempts: SearchAttemptRecord[];
   registered: Omit<SearchCandidateRecord, 'aliasOrdinal'>[];
+  /** 读页对已登记候选做的快照升级（fetch_url 展开搜索摘要） */
+  upgrades: { candidateRef: string; snapshot: CandidateSnapshotUpgrade }[];
   events: AgentRunEvent[];
   answerDeltas: string[];
 }
@@ -174,6 +177,7 @@ export function createPipeline(options: PipelineOptions): Pipeline {
   const readWebpageCalls: string[] = [];
   const attempts: SearchAttemptRecord[] = [];
   const registered: Omit<SearchCandidateRecord, 'aliasOrdinal'>[] = [];
+  const upgrades: { candidateRef: string; snapshot: CandidateSnapshotUpgrade }[] = [];
   const events: AgentRunEvent[] = [];
   const answerDeltas: string[] = [];
   // 登记簿语义：会话内 MAX(alias_ordinal)+1，同 candidateRef 重放回原记录
@@ -217,6 +221,15 @@ export function createPipeline(options: PipelineOptions): Pipeline {
       byRef.set(record.candidateRef, created);
       return created;
     },
+    // 快照升级语义：只换 snippet/sourceFacts/origin，alias 与 actionId 原样保留；无此候选返回 null
+    upgradeCandidateSnapshot: async (_sessionId, candidateRef, snapshot) => {
+      const existing = byRef.get(candidateRef);
+      if (!existing) return null;
+      const upgraded: SearchCandidateRecord = { ...existing, ...snapshot };
+      byRef.set(candidateRef, upgraded);
+      upgrades.push({ candidateRef, snapshot });
+      return upgraded;
+    },
   };
 
   // 轮次由驱动器推进、执行器现取，同生产装配（appEntryV2Assembly.ts）
@@ -227,6 +240,7 @@ export function createPipeline(options: PipelineOptions): Pipeline {
       currentTurnIndex: () => round - 1,
       searchableBookIds: packet.searchableBookIds,
       bookTitles: packet.bookTitles,
+      policy: packet.policy,
     },
     deps,
   );
@@ -240,6 +254,7 @@ export function createPipeline(options: PipelineOptions): Pipeline {
     readWebpageCalls,
     attempts,
     registered,
+    upgrades,
     events,
     answerDeltas,
     run: () => runAgentLoop(packet, {

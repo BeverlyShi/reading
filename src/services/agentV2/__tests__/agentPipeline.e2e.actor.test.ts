@@ -90,6 +90,8 @@ function e2eDriver(options: {
         readWebpage: async () => ({ content: REPORT_TEXT, title: '2026 量子计算年度报告', truncated: false }),
         insertAttempt: record => registryStore.insertAttempt(record),
         registerCandidate: record => registryStore.registerCandidate(record),
+        upgradeCandidateSnapshot: (sessionId, candidateRef, snapshot) =>
+          registryStore.upgradeCandidateSnapshot(sessionId, candidateRef, snapshot),
       };
       const runtime = createToolRuntime(
         {
@@ -97,6 +99,7 @@ function e2eDriver(options: {
           currentTurnIndex: () => round - 1,
           searchableBookIds: input.packet.searchableBookIds,
           bookTitles: input.packet.bookTitles,
+          policy: input.packet.policy,
         },
         deps,
       );

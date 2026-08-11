@@ -33,6 +33,8 @@ export function createProductionAgentDriver(): AgentDriverService {
           currentTurnIndex: () => round - 1,
           searchableBookIds: input.packet.searchableBookIds,
           bookTitles: input.packet.bookTitles,
+          // 政策同时喂给 schema 裁剪与执行拦截：模型幻觉出未下发的联网工具时执行器也拒绝
+          policy: input.packet.policy,
         },
         productionToolRuntimeDeps,
       );

@@ -57,9 +57,9 @@ describe('书内无果转网搜（Busy Brain 病根）', () => {
       script: [
         { toolCalls: [{ name: 'search_book', args: { query: '量子计算 商业化' } }] },
         { toolCalls: [{ name: 'search_web', args: { query: '量子计算 商业化 2026', topic: 'news' } }] },
-        // 搜索摘要给的是聚合页，模型抓的是摘要里提到的详情页（新 URL，故拿到新别名）
-        { toolCalls: [{ name: 'fetch_url', args: { url: 'https://example.com/quantum/2026-report' } }] },
-        { content: '量子计算在 2026 年进入了小规模商业试点[[cite:src_3]]。' },
+        // 最常见的路径：抓的就是刚搜回来的那条 URL（P0——原来会走幂等短路把全文丢掉）
+        { toolCalls: [{ name: 'fetch_url', args: { url: 'https://example.com/quantum' } }] },
+        { content: '量子计算在 2026 年进入了小规模商业试点[[cite:src_1]]。' },
       ],
       searchBooks: () => [],
       webSearch: () => ({
@@ -79,24 +79,29 @@ describe('书内无果转网搜（Busy Brain 病根）', () => {
     // 三种工具都真的执行了（转网搜不是「说要搜」而是搜了）
     expect(pipeline.searchBookCalls).toHaveLength(1);
     expect(pipeline.webSearchCalls).toHaveLength(1);
-    expect(pipeline.readWebpageCalls).toEqual(['https://example.com/quantum/2026-report']);
+    expect(pipeline.readWebpageCalls).toEqual(['https://example.com/quantum']);
     expect(pipeline.webSearchCalls[0].opts).toMatchObject({ topic: 'news' });
 
-    // 别名跨工具连续分配
-    expect(result.evidence.map(entry => entry.alias)).toEqual(['src_1', 'src_2', 'src_3']);
+    // 展开的是已登记那条 URL：alias 不漂（模型可能已经引用过 src_1），快照升级成全文
+    expect(result.evidence.map(entry => entry.alias)).toEqual(['src_1', 'src_2', 'src_1']);
+    expect(result.evidence[2].snippet).toContain('金融与制药是最先落地的两个行业');
     expect(result.evidence[2].sourceFacts).toMatchObject({
-      url: 'https://example.com/quantum/2026-report',
+      url: 'https://example.com/quantum',
       origin: 'read_page',
     });
+    expect(pipeline.upgrades.map(item => item.snapshot.origin)).toEqual(['read_page']);
 
     const toolMessages = toolMessagesOf(result);
     expect(toolMessages[0]).toContain('未检索到相关书内片段');
     expect(toolMessages[1]).toContain('[src_1]');
     expect(toolMessages[1]).toContain('[src_2]');
+    // 抓到的全文回给模型，不是那条搜索摘要
+    expect(toolMessages[2]).toContain('[src_1]');
+    expect(toolMessages[2]).toContain('金融与制药是最先落地的两个行业');
     // 截断标志如实进 tool 消息：模型据此知道后半页没拿到
     expect(toolMessages[2]).toContain('页面过长，正文已截断');
 
-    expect(result.exitCheck.citedAliases).toEqual(['src_3']);
+    expect(result.exitCheck.citedAliases).toEqual(['src_1']);
     expect(result.exitCheck.mismatchedAliases).toEqual([]);
     expect(result.kind).toBe('answer');
   });
@@ -188,6 +193,29 @@ describe('工具政策', () => {
     expect(systemPrompt).toContain('- search_book');
     expect(systemPrompt).not.toContain('search_web');
     expect(systemPrompt).not.toContain('fetch_url');
+  });
+
+  // P2：schema 裁剪只管模型能看见什么；硬报一个没下发的工具时，执行器必须自己拦住
+  it('webAllowed=false 时模型硬报 search_web 被执行器拦下，不真的联网', async () => {
+    const pipeline = createPipeline({
+      script: [
+        { toolCalls: [{ name: 'search_web', args: { query: '量子计算 2026' } }] },
+        { toolCalls: [{ name: 'search_book', args: { query: '福贵 老牛' } }] },
+        { content: '书里说他只剩下那头老牛[[cite:src_1]]。' },
+      ],
+      packet: { policy: { webAllowed: false } },
+      searchBooks: () => [bookHit()],
+      webSearch: () => ({ results: [webHit()] }),
+    });
+    const result = await pipeline.run();
+
+    expect(pipeline.webSearchCalls).toEqual([]);
+    expect(pipeline.attempts.map(item => item.tool)).toEqual(['search_books']);
+    expect(pipeline.registered).toHaveLength(1);
+    expect(toolMessagesOf(result)[0]).toContain('本次会话仅限书内资料');
+    // 模型据此改用书内检索，答案照常引用书内证据
+    expect(result.exitCheck.citedAliases).toEqual(['src_1']);
+    expect(result.evidence.map(entry => entry.sourceType)).toEqual(['book']);
   });
 
   it('模型交出非法 JSON 参数时回纠错文案，改正后照常检索', async () => {

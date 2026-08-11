@@ -13,8 +13,8 @@
  * BEV-379：V1 链路已退役删除，V2 是唯一生产链路；原 localStorage['agent.chain'] /
  * window.__agentChain 开发开关一并移除。
  *
- * 已知差距（记录在 BEV-366，不在本文件内解决）：
- *  - Composer 尚无逐 token 流式（协议已留 answer_stream 事件），最终答案一次性交付。
+ * 流式（agent 硬切后）：终局轮答案由 agent 循环经 answer_stream 事件逐段外流，onToken 边收边渲染；
+ * deliverFinal 交付的是同一份正文的落库版。
  *
  * 引用交付（BEV-366）：FinalAnswer.evidence（按角标顺序的已用证据）在 deliverFinal 里
  * 翻译成 V1 Citation / WebCitation，经 callbacks.onCitations 交给 UI——正文 [C n] 角标、

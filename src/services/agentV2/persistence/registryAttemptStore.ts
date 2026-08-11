@@ -462,6 +462,50 @@ export async function registerCandidate(
     : new Error(`registerCandidate: alias 分配重试耗尽 (${record.candidateRef})`);
 }
 
+/** upgradeCandidateSnapshot 允许改写的三列：快照本身，不含身份与别名 */
+export interface CandidateSnapshotUpgrade {
+  snippet: string;
+  sourceFacts: Record<string, unknown>;
+  origin?: 'search' | 'read_page';
+}
+
+/**
+ * 快照升级：同一材料先被搜索摘要登记（origin='search'）、随后被读页展开原文时，把候选行的
+ * 快照换成原文。candidate_ref 是 (会话, resultId) 派生的稳定业务键，这种情况下走
+ * registerCandidate 只会命中幂等短路原样返回旧行，抓到的全文被丢弃。
+ *
+ * 只改 snippet / source_facts / origin 三列，alias_ordinal 与 action_id 一律不动：alias 是
+ * 模型引用与作答渲染的唯一钥匙，编号一漂，模型已经写下的 src_N 就指向别的材料了；action_id
+ * 留在首次登记它的那次动作上（预算按 attempt 计，读页那次调用自己已认领过一条 attempt）。
+ *
+ * 不回写 agent_evidence：晋升只发生在出口（引用即晋升），工具阶段这条候选不可能已有晋升
+ * 记录，所以「evidence.payload 还留着旧摘要」的情况在本方法的调用时机下不存在。
+ *
+ * 行不存在返回 null（调用方据此回落到 registerCandidate），不抛错——首次读一个新 URL 本来
+ * 就没有候选行可升级。
+ */
+export async function upgradeCandidateSnapshot(
+  researchSessionId: string,
+  candidateRef: string,
+  snapshot: CandidateSnapshotUpgrade,
+): Promise<SearchCandidateRecord | null> {
+  const db = await requireAgentDb('upgradeCandidateSnapshot');
+  const result = await db.execute(
+    `UPDATE agent_search_candidates
+        SET snippet = ?, source_facts = ?, origin = ?
+      WHERE candidate_ref = ? AND research_session_id = ?`,
+    [
+      snapshot.snippet,
+      JSON.stringify(snapshot.sourceFacts),
+      snapshot.origin ?? null,
+      candidateRef,
+      researchSessionId,
+    ],
+  );
+  if (result.rowsAffected === 0) return null;
+  return candidateByRef(researchSessionId, candidateRef);
+}
+
 // ── 预算派生 ──────────────────────────────────────────────────────────────
 
 /**

@@ -1,7 +1,7 @@
 /**
  * agent/toolRuntime.ts — 三件工具的执行器 + 证据登记（硬切阶段 1）
  *
- * 与 Agent Lab 蓝本（src/pages/AgentLabPage/tools.ts）的三点差异：
+ * 与 Agent Lab 早期简化版工具（已随 Lab 改造成观测壳而删除）的三点差异：
  *  1. 书内检索接生产版 research/tools/searchBooks.ts（多书 / 章节范围 / 结构邻接扩展 / CFI），
  *     不是 lab 的简化版 searchSimilarChunks；
  *  2. 证据走登记簿（insertAttempt → registerCandidate），src_N **由登记簿分配的
@@ -28,10 +28,11 @@ import { TRANSCRIPT_RESULT_MAX_CHARS } from '../research/limits';
 import { searchBooks as productionSearchBooks, type BookSearchInput } from '../research/tools/searchBooks';
 import { canonicalizeUrl } from '../research/tools/canonicalUrl';
 import { registryStore } from '../persistence';
+import type { CandidateSnapshotUpgrade } from '../persistence/registryAttemptStore';
 import { webSearch as productionWebSearch, type WebSearchResult } from '../../webSearchService';
 import { readWebpage as productionReadWebpage, type ReadWebpageResult } from '../../webReadService';
 import { FETCH_URL, SEARCH_BOOK, SEARCH_WEB } from './tools';
-import type { AgentEvidence, ToolExecOutcome } from './types';
+import type { AgentEvidence, AgentToolPolicy, ToolExecOutcome } from './types';
 
 /**
  * 模型可见的工具名 → 登记簿里的工具名。登记簿的列值有既有读者（deriveBudgetState 按
@@ -51,6 +52,12 @@ export interface ToolRuntimeInput {
   /** 本次可检索的书 id 全集（冻结任务包解析结果） */
   searchableBookIds: string[];
   bookTitles: Map<string, string>;
+  /**
+   * 工具政策。buildAgentTools 已按它裁过 schema，这里再拦一道执行：模型幻觉出一个没下发的
+   * 联网工具时，schema 裁剪拦不住——不拦执行就等于 book_only 政策形同虚设（真发请求、真登记
+   * web 证据）。缺省（Lab 观测壳等未传政策的装配）按不限制处理，与裁剪前行为一致。
+   */
+  policy?: AgentToolPolicy;
 }
 
 export interface ToolRuntimeDeps {
@@ -64,6 +71,12 @@ export interface ToolRuntimeDeps {
   registerCandidate: (
     record: Omit<SearchCandidateRecord, 'aliasOrdinal'>,
   ) => Promise<SearchCandidateRecord>;
+  /** 已登记候选的快照升级（读页展开搜索摘要），候选不存在返回 null */
+  upgradeCandidateSnapshot: (
+    researchSessionId: string,
+    candidateRef: string,
+    snapshot: CandidateSnapshotUpgrade,
+  ) => Promise<SearchCandidateRecord | null>;
 }
 
 /** 生产装配用的真实依赖，单测一律自己传桩 */
@@ -73,6 +86,8 @@ export const productionToolRuntimeDeps: ToolRuntimeDeps = {
   readWebpage: url => productionReadWebpage(url),
   insertAttempt: record => registryStore.insertAttempt(record),
   registerCandidate: record => registryStore.registerCandidate(record),
+  upgradeCandidateSnapshot: (researchSessionId, candidateRef, snapshot) =>
+    registryStore.upgradeCandidateSnapshot(researchSessionId, candidateRef, snapshot),
 };
 
 export interface ToolRuntime {
@@ -88,6 +103,9 @@ function textOutcome(text: string): ToolExecOutcome {
 function asString(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
+
+/** 受 policy.webAllowed 管辖的工具：政策关掉联网时，这两件在执行器这一层就被拦下 */
+const WEB_TOOLS = new Set<string>([SEARCH_WEB, FETCH_URL]);
 
 const WEB_TOPICS = ['general', 'news', 'finance'] as const;
 const WEB_FRESHNESS = ['day', 'week', 'month', 'year'] as const;
@@ -133,6 +151,10 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
    * 登记一条候选并取回它的别名。candidateRef 按 (会话, resultId) 派生而不是按 actionId——
    * 同一段材料被不同 query 搜回时，registerCandidate 的 candidate_ref 幂等短路会把它归到
    * 已有的 src_N 上，模型不会看到同一段材料挂两个编号。
+   *
+   * upgrade=true（读页）时先试快照升级：同一 URL 若已被搜索摘要登记过，幂等短路会把抓到的
+   * 全文原样丢掉，模型看到的还是那条摘要——"搜到摘要 → 抓原文"是最常见的路径，那等于 fetch_url
+   * 白调。升级只换 snippet/sourceFacts/origin，alias 保持不变（模型可能已经引用过这个 src_N）。
    */
   async function register(args: {
     actionId: string;
@@ -142,9 +164,18 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
     sourceFacts: Record<string, unknown>;
     origin?: 'search' | 'read_page';
     contextNote?: string;
+    upgrade?: boolean;
   }): Promise<AgentEvidence> {
-    const record = await deps.registerCandidate({
-      candidateRef: `cand_${fnv1a(`${input.researchSessionId}|${args.resultId}`)}`,
+    const candidateRef = `cand_${fnv1a(`${input.researchSessionId}|${args.resultId}`)}`;
+    const upgraded = args.upgrade
+      ? await deps.upgradeCandidateSnapshot(input.researchSessionId, candidateRef, {
+        snippet: args.snippet,
+        sourceFacts: args.sourceFacts,
+        ...(args.origin ? { origin: args.origin } : {}),
+      })
+      : null;
+    const record = upgraded ?? await deps.registerCandidate({
+      candidateRef,
       actionId: args.actionId,
       researchSessionId: input.researchSessionId,
       sourceType: args.sourceType,
@@ -163,6 +194,13 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
       snippet: record.snippet,
       sourceFacts: record.sourceFacts,
     };
+    // 升级后同一 candidateRef 的旧条目一并换掉：exitCheck 按别名取**第一条**当验真语料，
+    // 留着那条搜索摘要等于全文没升级过，答案引的原文会被判成对不上
+    if (upgraded) {
+      for (let i = 0; i < evidence.length; i += 1) {
+        if (evidence[i].candidateRef === entry.candidateRef) evidence[i] = entry;
+      }
+    }
     evidence.push(entry);
     return entry;
   }
@@ -259,7 +297,9 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
     const lines: string[] = [];
     const registered: AgentEvidence[] = [];
     for (const hit of hits) {
-      const url = hit.url.trim();
+      // 与 fetch_url 同一把归一化尺子：candidateRef 按 resultId 派生，搜索登记的 URL 与读页
+      // 归一后的 URL 只要差一个末尾斜杠/跟踪参数，读页就升级不到这条候选，全文照旧被丢
+      const url = canonicalizeUrl(hit.url.trim());
       const title = hit.title.trim() || url;
       const entry = await register({
         actionId,
@@ -308,6 +348,7 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
         origin: 'read_page',
       },
       origin: 'read_page',
+      upgrade: true,
     });
     const truncatedNote = page.truncated ? '（页面过长，正文已截断，后半部分未抓取）' : '';
     return {
@@ -317,6 +358,12 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
   }
 
   async function executeTool(name: string, argsJson: string): Promise<ToolExecOutcome> {
+    // 政策拦在解析参数之前：不下发的工具连参数都不用看，直接如实告诉模型它不可用
+    if (WEB_TOOLS.has(name) && input.policy && !input.policy.webAllowed) {
+      return textOutcome(
+        `本次会话仅限书内资料，联网工具不可用（${name} 未执行）。请改用 ${SEARCH_BOOK} 在书里检索。`,
+      );
+    }
     let parsed: unknown;
     try {
       parsed = JSON.parse(argsJson || '{}');
