@@ -182,6 +182,21 @@ describe('deriveEvidenceRevisions · 候选事实来源', () => {
     expect(revision.candidates.map(c => c.producer)).toEqual(['search_books', 'search_web', 'read_page']);
   });
 
+  it('web 候选带上 sourceFacts.publishedAt（特斯拉方案 3：Gate 要拿它跟需求日期硬比）', () => {
+    const revision = last(derive([
+      candidate(1, {
+        sourceType: 'web',
+        origin: 'search',
+        sourceFacts: { url: 'https://example.com/p1', publishedAt: '2026-08-07T13:05:00Z' },
+      }),
+      // 日期缺席不猜：字段不设置，渲染层落回 [日期未知]
+      candidate(2, { sourceType: 'web', origin: 'search', sourceFacts: { url: 'https://example.com/p2' } }),
+      // 书没有发布日期语义，即便 sourceFacts 里混进了日期也不读
+      candidate(3, { sourceFacts: { bookRef: 'book:b1', publishedAt: '2026-08-07' } }),
+    ], new Map([[1, 0], [2, 0], [3, 0]])));
+    expect(revision.candidates.map(c => c.publishedAt)).toEqual(['2026-08-07', undefined, undefined]);
+  });
+
   it('coverage 骨架条目（sourceFacts.structuralSample）判 skeleton，其余判 body', () => {
     const revision = last(derive([
       candidate(1, { sourceFacts: { bookRef: 'book:b1', structuralSample: true } }),

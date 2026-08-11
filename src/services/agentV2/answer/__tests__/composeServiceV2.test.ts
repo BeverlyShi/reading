@@ -298,6 +298,24 @@ describe('createComposeServiceV2', () => {
     expect(systemPrompt).not.toContain('全部可引用证据');
   });
 
+  // 特斯拉方案 3：时效性问题必须标注数据日期与来源——同日收盘价在不同源之间存在口径差异，
+  // 只报数字不报日期与来源，用户没有校验抓手，也掩盖了"这个数字其实是三个月前的"。
+  it('系统提示词要求时效性问题标注数据所属日期与来源', async () => {
+    let systemPrompt = '';
+    const service = createComposeServiceV2({
+      complete: async messages => {
+        systemPrompt = messages.find(m => m.role === 'system')?.content ?? '';
+        return chatResult(JSON.stringify({
+          answerDraft: '终稿 [[cite:src_1]]',
+          citationQuotes: [{ alias: 'src_1', quote: '引文原文一' }],
+        }));
+      },
+    });
+    await service.compose(input(), new AbortController().signal);
+    expect(systemPrompt).toContain('标注数据所属日期与来源');
+    expect(systemPrompt).toContain('未找到某日的数据');
+  });
+
   // WP-12（§3.11）：输出契约收窄为 answerDraft + citationQuotes，不再要求模型判定 coverage。
   it('系统提示词输出契约只剩 answerDraft + citationQuotes，不含 coverage 判定要求', async () => {
     let systemPrompt = '';

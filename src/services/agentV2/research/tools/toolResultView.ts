@@ -30,6 +30,33 @@ export interface ModelCandidate {
    * 渲染层（loopMessages.ts）必须显式标注，不能只靠字段名暗示。
    */
   contextNote?: string;
+  /**
+   * 特斯拉方案 3：网页候选的发布日期（登记簿 sourceFacts.publishedAt），只对 web 候选有意义
+   * （书没有发布日期语义）。缺省不等于"新"——渲染层必须落回 [日期未知]，见 publishedDateTag。
+   */
+  publishedAt?: string;
+}
+
+/** 未知发布日期的显式标记。省略不写会让模型默认候选是新的，这正是方案 3 要堵的洞。 */
+export const UNKNOWN_PUBLISHED_TAG = '[日期未知]';
+
+/**
+ * sourceFacts.publishedAt 的统一读取口径：search_web（tools/searchWeb.ts）与 read_page
+ * （tools/readPage.ts）往登记簿写的是同一个字段，但供应商给的可能是完整 ISO 时间戳、也可能
+ * 只有日期。统一截到 YYYY-MM-DD，是为了让判官能直接做「证据日期 vs 需求日期」的逐字对比，
+ * 不用自己解析时区；认不出的格式原样保留——宁可让模型看到原始文本，也不静默丢掉日期。
+ */
+export function readPublishedAt(sourceFacts: Record<string, unknown>): string | undefined {
+  const raw = sourceFacts.publishedAt;
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  const trimmed = raw.trim();
+  const isoDate = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
+  return isoDate ? isoDate[1] : trimmed;
+}
+
+/** 候选行里的日期标记，各渲染层（loopMessages / sufficiencyGate）共用同一种写法。 */
+export function publishedDateTag(publishedAt?: string): string {
+  return publishedAt ? `[日期: ${publishedAt}]` : UNKNOWN_PUBLISHED_TAG;
 }
 
 /**
@@ -62,6 +89,9 @@ export function toModelCandidate(record: SearchCandidateRecord): ModelCandidate 
   const domain = domainOf(facts.url ?? '');
   const locatorHint = facts.heading
     ?? (typeof facts.paragraphIndex === 'number' ? `第${facts.paragraphIndex + 1}段` : undefined);
+  // publishedAt 此前只落在 sourceFacts 里、不进模型可见候选，判官与成文因此分不出一个价格是
+  // 今天的还是三个月前的（方案 3）。search_web 与 read_page 写的是同一个字段，这里一并覆盖。
+  const publishedAt = readPublishedAt(record.sourceFacts);
   return {
     alias: aliasFor(record.aliasOrdinal),
     snippet: record.snippet,
@@ -69,6 +99,7 @@ export function toModelCandidate(record: SearchCandidateRecord): ModelCandidate 
     source: facts.title ? `${domain} · ${facts.title}` : domain,
     ...(locatorHint ? { locatorHint } : {}),
     origin: record.origin ?? 'search',
+    ...(publishedAt ? { publishedAt } : {}),
   };
 }
 

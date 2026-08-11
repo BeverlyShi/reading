@@ -115,16 +115,24 @@ describe('FIRST_TURN_TOOLS', () => {
     expect(properties).not.toHaveProperty('resolvedScope');
     expect(properties).not.toHaveProperty('sourceConstraint');
     expect(begin.function.parameters.required)
-      .toEqual(['resolvedQuestion', 'refs', 'sourceMode', 'evidenceGoal', 'assessment']);
+      .toEqual(['resolvedQuestion', 'refs', 'sourceMode', 'evidenceGoal', 'assessment', 'initialQuery']);
   });
 
-  it('P2-2：begin_research 新增可选 initialQuery/queryLanguage（不在 required 里）', () => {
+  it('方案 4c：initialQuery 必填且禁元指令文本，queryLanguage 仍可选', () => {
     const tools = FIRST_TURN_TOOLS as ToolSchema[];
     const begin = tools.find(tool => tool.function.name === 'begin_research')!;
-    expect(begin.function.parameters.properties).toHaveProperty('initialQuery');
-    expect(begin.function.parameters.properties).toHaveProperty('queryLanguage');
-    expect(begin.function.parameters.required).not.toContain('initialQuery');
+    expect(begin.function.parameters.required).toContain('initialQuery');
     expect(begin.function.parameters.required).not.toContain('queryLanguage');
+    const initialQuery = begin.function.parameters.properties.initialQuery as { description: string };
+    expect(initialQuery.description).toContain('必填');
+    expect(initialQuery.description).toContain('禁止写入任何元指令文本');
+    expect(initialQuery.description).toContain('不要把 resolvedQuestion 整句复制过来');
+  });
+
+  it('方案 4c：Probe Prompt 要求首搜 query 与 resolvedQuestion 分离', () => {
+    expect(PROBE_SYSTEM_PROMPT).toContain('begin_research 必须给出 initialQuery');
+    expect(PROBE_SYSTEM_PROMPT).toContain('禁止出现任何元指令文本');
+    expect(PROBE_SYSTEM_PROMPT).toContain('不要把 resolvedQuestion 整句复制成 initialQuery');
   });
 
   it('#10：sourceMode 枚举不含 no_retrieval（禁止检索时应改用 report_restricted）', () => {

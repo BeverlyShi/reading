@@ -30,6 +30,7 @@
 
 import { aliasFor, type SearchCandidateRecord, type TaskContract } from '../protocol';
 import { argsFingerprint, fnv1a } from './actionId';
+import { readPublishedAt } from './tools/toolResultView';
 
 export type EvidenceProducer = 'search_books' | 'search_web' | 'read_page';
 
@@ -66,6 +67,12 @@ export interface EvidenceCandidate {
    * 与 loopDriver 系统代提交的过滤口径同源，不另立第二套判定。
    */
   contentKind: 'body' | 'skeleton';
+  /**
+   * 特斯拉方案 3：网页候选的发布日期（登记簿 sourceFacts.publishedAt，读取口径与模型可见候选
+   * 同源，见 tools/toolResultView.readPublishedAt）。只对 web 候选可能存在——Gate 靠它做
+   * 「证据日期 vs 需求日期」的硬对比，缺省时渲染成 [日期未知]，不得被当成"新证据"。
+   */
+  publishedAt?: string;
 }
 
 export interface EvidenceRevision {
@@ -131,12 +138,15 @@ function coverageUnitRefOf(candidate: SearchCandidateRecord): string | undefined
 
 function evidenceCandidateOf(candidate: SearchCandidateRecord): EvidenceCandidate {
   const coverageUnitRef = coverageUnitRefOf(candidate);
+  // book 候选不读日期：书没有发布日期语义，硬塞一个只会让判官拿它跟提问日期比。
+  const publishedAt = candidate.sourceType === 'web' ? readPublishedAt(candidate.sourceFacts) : undefined;
   return {
     alias: aliasFor(candidate.aliasOrdinal),
     sourceType: candidate.sourceType,
     excerpt: candidate.snippet,
     sourceRef: sourceRefOf(candidate),
     ...(coverageUnitRef ? { coverageUnitRef } : {}),
+    ...(publishedAt ? { publishedAt } : {}),
     producer: producerOf(candidate),
     contentKind: candidate.sourceFacts.structuralSample === true ? 'skeleton' : 'body',
   };

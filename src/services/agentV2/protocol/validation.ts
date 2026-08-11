@@ -535,6 +535,7 @@ export function assertSearchToolResult(value: unknown): asserts value is SearchT
       throw new ProtocolValidationError(protocol, 'candidates.origin invalid');
     }
     optionalString(candidate.contextNote, protocol, 'candidates.contextNote');
+    optionalString(candidate.publishedAt, protocol, 'candidates.publishedAt');
   });
   const budgetRemaining = record(result.budgetRemaining, protocol);
   if (

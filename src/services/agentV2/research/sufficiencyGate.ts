@@ -22,15 +22,23 @@
  * 处理而不是拒绝整份输出——sufficient 本就要求 nextQueries 为空，这是一个可以由代码直接修复的
  * 格式瑕疵，不值得因此丢弃整批语义判断（事故链回顾见本文件同目录
  * docs/agent-v2-十题验收回答校验失败分析-20260810.md §P2-4）。
+ *
+ * 特斯拉方案 3（docs/agent-v2-检索取证与收口修复主线-20260811.md §独立并行项）：判官拿到日期
+ * 锚——payload 注入 currentDate（与 Probe 同源的 formatCurrentDateLine），候选行带上证据自身的
+ * 发布日期（缺省显式渲染 [日期未知]），system prompt 相应加一条时效性硬对比规则。此前两侧都没有
+ * 日期，同一批「8/7 收盘价」证据在"最新收盘价"提问下会被判 sufficient，成文以「最新」名义输出
+ * 了三个月前的价格。
  */
 import { chatComplete } from '../../llm/llmClient';
 import { rethrowIfAborted, type ChatResult, type LlmMessage } from '../../llm/types';
 import { parseJsonLoose } from '../../jsonParse';
+import { formatCurrentDateLine } from '../currentDate';
 import { ProtocolValidationError } from '../protocol';
 import { withLlmTrace } from '../traceLlm';
 import type { EvidenceCandidate } from './evidenceRevision';
-import { fingerprintQuery } from './queryFingerprint';
+import { isQuerySubstantiallySame } from './queryFingerprint';
 import { isQueryLanguageMismatch } from './tools/queryLanguage';
+import { publishedDateTag } from './tools/toolResultView';
 
 export const EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT = `你是一个问题判官，你的唯一职责是判断现有给出的文本是否能够回答用户提出的问题，并在证据不足时根据现有文本内容和query提出更精确的下一条检索 query。
 
@@ -39,8 +47,9 @@ export const EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT = `你是一个问题判官
 2. 如果碰到一个候选摘录只有少数信息缺失，你可以靠常识进行补全。你可以对问题和答案进行合理的推测，并结合你自己的常识进行回答。但是如果遇到你不了解的事情，一定要表达自己的局限性
 3. 如果问题已经被充分回答，所有 necessity="required" 项均 supported 时，verdict="sufficient"，nextQueries 必须为空数组。
 4. 如果判定摘录没有充分回答问题时，需要根据已有的摘录和query生成下一次检索的query。新的query必须和旧的query不同。但是注意query不能扩大化用户的问题，保持研究的规范性
-5. query 使用 resourceLanguage 指定的语言；保留书名、术语和专名。
-6. analysis 要短，只说明候选具体支持了什么或还缺什么。不要输出面向最终用户的答案。
+5. 时效性硬对比：输入里的 currentDate 字段是**今天的日期**（格式 2026-08-11（周二）），候选行里 [日期: YYYY-MM-DD] 是这条证据本身的发布日期，[日期未知] 表示这条证据的日期查不到。当问题要求的是某个具体日期 D 的数据（"最新/今天/当前/昨天/最近一次"等相对说法一律以 currentDate 为基准折算出 D），日期 ≠ D 的候选和 [日期未知] 的候选都**不得单独**把对应 checklist 项判成 supported，也不得单独支撑 verdict="sufficient"——此时判 insufficient，并在 decisionReason / analysis 里写明缺的是哪一天的数据、现有证据分别是哪一天的。日期与时效无关的问题不受本条约束。
+6. query 使用 resourceLanguage 指定的语言；保留书名、术语和专名。
+7. analysis 要短，只说明候选具体支持了什么或还缺什么。不要输出面向最终用户的答案。
 
 只输出一个合法 JSON 对象，不要 Markdown 代码块，不要额外文字。结构必须是：
 {
@@ -152,12 +161,18 @@ const ALIAS_PATTERN = /^src_\d+$/;
 const ISO_639_1_PATTERN = /^[a-z]{2}$/;
 
 /**
- * 结构化候选 → 模型可见的候选文本（唯一的渲染方向）。行格式与阶段 1 逐字相同
- * （`- src_N [book|web] 摘录`），换成结构化输入后模型看到的 prompt 不变。
+ * 结构化候选 → 模型可见的候选文本（唯一的渲染方向）。行格式
+ * `- src_N [book|web] 摘录`，web 候选在来源类型后多一个日期标记（`[日期: 2026-08-07]` /
+ * 缺省时 `[日期未知]`）——特斯拉方案 3：判官要能拿证据日期跟 payload.currentDate 硬比，
+ * 缺省绝不能省略不写，否则模型默认候选是新的，把三个月前的收盘价当"最新"放过。
+ * book 候选没有发布日期语义，渲染逐字不变。
  */
 export function renderCandidates(candidates: EvidenceCandidate[]): string {
   return candidates
-    .map(candidate => `- ${candidate.alias} [${candidate.sourceType}] ${candidate.excerpt}`)
+    .map(candidate => {
+      const date = candidate.sourceType === 'web' ? ` ${publishedDateTag(candidate.publishedAt)}` : '';
+      return `- ${candidate.alias} [${candidate.sourceType}]${date} ${candidate.excerpt}`;
+    })
     .join('\n\n');
 }
 
@@ -274,7 +289,12 @@ function parseRoutingLayer(
     const rationale = text(item.rationale, `${field}.rationale`);
     const query = text(item.query, `${field}.query`);
     const priorQuery = currentQueriesByGap[gapId] ?? input.currentQuery;
-    if (fingerprintQuery(query) === fingerprintQuery(priorQuery)) fail(`${gapId} 的新 query 与旧 query 相同`);
+    // 方案 4b：与 toolGate 第 7 道闸「换措辞才放行」用同一把尺子（queryFingerprint 的
+    // Dice 相似度），不再是 fingerprintQuery 全等比对。全等比对只归一空白与大小写，措辞
+    // 微调即可绕过——Busy Brain 案例里模型连发 3 条近似 query 全部溜过这道校验。两处口径
+    // 必须同源：这里判「太像了（拒）」、toolGate 判「够不够不同（放行）」，各写一份尺子会
+    // 出现「Gate 放过、闸门拦下」的自相矛盾。
+    if (isQuerySubstantiallySame(query, priorQuery)) fail(`${gapId} 的新 query 与旧 query 实质相同`);
     const queryLanguage = text(item.queryLanguage, `${field}.queryLanguage`);
     if (!ISO_639_1_PATTERN.test(queryLanguage)) fail(`${gapId} 的 queryLanguage 不合法`);
     // 宽松模式（resourceLanguage 缺省）：只校验 queryLanguage 自身格式合法，不比对目标语言——
@@ -382,8 +402,14 @@ export function createSufficiencyGateService(
       // 候选在这里、也只在这里被渲染成文本：模型看到的仍是阶段 1 的候选行，判定协议不变；
       // 幂等键（evidenceRevisionId/taskContractHash）不进 prompt——那是 Runtime 的记账，
       // 喂给判官只会稀释上下文。
+      // currentDate 与 Probe 侧同源（probe/payload.ts taskBlock）：判官没有日期锚就只能拿
+      // 训练知识猜"最新"是哪一天，于是把三个月前的收盘价当当天数据放过（方案 3 的 trace 实证）。
       const { evidenceRevisionId: _revision, taskContractHash: _contract, ...judged } = input;
-      const payload = { ...judged, candidates: renderCandidates(input.candidates) };
+      const payload = {
+        ...judged,
+        currentDate: formatCurrentDateLine(),
+        candidates: renderCandidates(input.candidates),
+      };
       const messages: LlmMessage[] = [
         { role: 'system', content: EVIDENCE_SUFFICIENCY_GATE_SYSTEM_PROMPT },
         { role: 'user', content: JSON.stringify(payload, null, 2) },

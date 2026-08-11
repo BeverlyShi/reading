@@ -657,7 +657,7 @@ describe('入口一致性校验（§3.7 末段）', () => {
   });
 });
 
-describe('P2-2：begin_research 的 initialQuery/queryLanguage 契约', () => {
+describe('P2-2 / 方案 4c：begin_research 的 initialQuery/queryLanguage 契约', () => {
   function ctxWithBook(language?: 'zh' | 'en'): ProbeContext {
     return probeContext({
       focus: { currentBook: { ref: book, label: '《The Window Has Closed》' } },
@@ -694,15 +694,29 @@ describe('P2-2：begin_research 的 initialQuery/queryLanguage 契约', () => {
     ], ctxWithBook('en'))).toThrow(/queryLanguage.*与范围内目标资源语言.*不一致/);
   });
 
-  it('initialQuery 与 queryLanguage 必须成对提供：只给一个 → 协议错误', () => {
-    expect(() => normalize([
+  // 方案 4c：initialQuery 恒必填、queryLanguage 只在语言唯一时给出，两者不再成对绑定。
+  it('只给 initialQuery、不给 queryLanguage → 合法（语言由 Runtime 回退补齐）', () => {
+    const decision = normalize([
       call('begin_research', {
         resolvedQuestion: '作者为什么反对经验主义？',
         refs: [book],
         sourceMode: 'book_only',
         initialQuery: 'why does the author reject empiricism',
       }),
-    ], ctxWithBook('en'))).toThrow(/initialQuery 与 queryLanguage 必须成对提供/);
+    ], ctxWithBook('en'));
+    expect(decision).toMatchObject({ kind: 'investigate', initialQuery: 'why does the author reject empiricism' });
+    if (decision.kind === 'investigate') expect(decision.queryLanguage).toBeUndefined();
+  });
+
+  it('只给 queryLanguage、不给 initialQuery → 协议错误（语言标注没有标注对象）', () => {
+    expect(() => normalize([
+      call('begin_research', {
+        resolvedQuestion: '作者为什么反对经验主义？',
+        refs: [book],
+        sourceMode: 'book_only',
+        queryLanguage: 'en',
+      }),
+    ], ctxWithBook('en'))).toThrow(/queryLanguage 只能与非空 initialQuery 一起提供/);
   });
 
   it('queryLanguage 格式不合法（非两位小写字母）→ 协议错误', () => {
@@ -714,7 +728,7 @@ describe('P2-2：begin_research 的 initialQuery/queryLanguage 契约', () => {
         initialQuery: 'why does the author reject empiricism',
         queryLanguage: 'ENG',
       }),
-    ], ctxWithBook('en'))).toThrow(/initialQuery 与 queryLanguage 必须成对提供/);
+    ], ctxWithBook('en'))).toThrow(/ISO 639-1/);
   });
 
   it('目标资源语言不唯一（多本书混合语言）→ 不因单一语言校验被拒', () => {
@@ -733,7 +747,9 @@ describe('P2-2：begin_research 的 initialQuery/queryLanguage 契约', () => {
     expect(decision).toMatchObject({ kind: 'investigate', initialQuery: 'compare the viewpoints of these two books' });
   });
 
-  it('不给 initialQuery/queryLanguage（legacy 形状）→ 决策不带这两个字段，不强制要求', () => {
+  // 方案 4c：契约上 initialQuery 必填，但校验层保持宽容——恢复重放会读回本变更前落库的
+  // decision，这里收紧会让恢复直接炸；缺失时由 Runtime 首搜降级处理。
+  it('不给 initialQuery/queryLanguage（legacy 形状）→ 决策不带这两个字段，不抛错', () => {
     const decision = normalize([
       call('begin_research', {
         resolvedQuestion: '作者为什么反对经验主义？',

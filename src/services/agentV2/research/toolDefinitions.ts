@@ -33,8 +33,8 @@ const BEGIN_RESEARCH_DESCRIPTION = [
   '当回答需要新证据、且用户未禁止检索时调用，登记并启动研究。必须同时建立回答问题所需的',
   '最小完整证据清单；此时尚未取得证据，所有维度必须为 missing、supportingAliases 为空，',
   'verdict 为 insufficient。不得同轮调用 search_books 或 search_web。',
-  '范围内目标资源语言唯一可确定时，必须同时给出 initialQuery 与 queryLanguage 作为首条',
-  '检索 query；范围为空、目标资源语言不唯一或无法确定时，两项都不要给出，不得臆造语言。',
+  '必须给出 initialQuery 作为首条检索 query（一句干净的检索请求，不含元指令文本）；',
+  '范围内目标资源语言唯一可确定时另给 queryLanguage，语言不唯一或无法确定时省略，不得臆造语言。',
 ].join('');
 
 const SEARCH_BOOKS_DESCRIPTION = [
@@ -114,17 +114,21 @@ const QUERY_LANGUAGE_PARAM_DESCRIPTION =
   '本条 query 实际使用的语言代码（ISO 639-1，例如 en、zh），用于 trace 与评测观测；'
   + '必须与 query 文本一致，但不替代代码对 query 文本和目标资源语言的校验。';
 
-// P2-2：begin_research 的首搜 query 契约——只在范围内目标资源语言唯一可确定时才提供，
-// 供 Runtime 首搜合成直接复用（loopDriver.bootstrapSearchCalls），避免用户问题语言与
-// 目标资源正文语言不一致时首搜被判定 mismatch 而白耗一次 Action Resolver 换向。
+// 方案 4c：begin_research 的首搜 query 契约——恒必填，且与 resolvedQuestion 严格分离。
+// Runtime 首搜（loopDriver.bootstrapSearchCalls）按原文直接使用本字段，不再回退 resolvedQuestion
+// 整句原文：resolvedQuestion 里常带日期基准、口径解释这类元指令文本，拿去检索命中率极差。
 const INITIAL_QUERY_PARAM_DESCRIPTION = [
-  '范围内目标资源语言唯一可确定时，把 resolvedQuestion 压缩翻译成该语言的一句自然检索请求',
-  '（风格同 search_books/search_web 的 query），保留书名、专名、术语，不逐字直译整句问题。',
-  '必须与 queryLanguage 成对提供；语言不唯一、范围为空或无法确定目标资源时省略本字段，不得臆造语言。',
+  '首条检索使用的 query，必填。一句干净的自然检索请求（风格同 search_books/search_web 的 query）：',
+  '只写要找的内容本身，保留书名、专名、术语，相对时间换算成绝对日期，不逐字复述整句问题。',
+  '禁止写入任何元指令文本——日期基准说明、对"最新""近期"的口径解释、引号包裹的定义、',
+  '对模型的指示、澄清或推理过程一律不得出现。不要把 resolvedQuestion 整句复制过来。',
+  '范围内目标资源语言唯一可确定时必须使用该语言书写。',
 ].join('');
 
-const INITIAL_QUERY_LANGUAGE_PARAM_DESCRIPTION =
-  'initialQuery 使用的语言代码（ISO 639-1，例如 en、zh），必须与范围内目标资源的正文语言一致。';
+const INITIAL_QUERY_LANGUAGE_PARAM_DESCRIPTION = [
+  'initialQuery 使用的语言代码（ISO 639-1，例如 en、zh），必须与范围内目标资源的正文语言一致。',
+  '只在目标资源语言唯一可确定时给出；语言不唯一、范围为空或无法确定时省略本字段，不得臆造语言。',
+].join('');
 
 // P0-3（BEV-368 §8.3）→ #16 收口为结构必填 → #10「Probe 入口契约」把必填扩到 Turn 0：
 // Evidence Assessment 的规则写进这里与静态 system prompt（research/researcherPrompt.ts），
@@ -508,7 +512,9 @@ export const FIRST_TURN_TOOLS: object[] = [
           initialQuery: { type: 'string', description: INITIAL_QUERY_PARAM_DESCRIPTION },
           queryLanguage: { type: 'string', description: INITIAL_QUERY_LANGUAGE_PARAM_DESCRIPTION },
         },
-        required: ['resolvedQuestion', 'refs', 'sourceMode', 'evidenceGoal', 'assessment'],
+        // 方案 4c：initialQuery 进 required——「首搜 query 必填」只在 prompt 与本 schema 上强制；
+        // 协议校验层保持 optional，否则 legacy 落库 decision 的恢复重放会直接炸（见 protocol/probe.ts）。
+        required: ['resolvedQuestion', 'refs', 'sourceMode', 'evidenceGoal', 'assessment', 'initialQuery'],
       },
     },
   },

@@ -4,7 +4,8 @@
  * 纯函数，不查库：GateContext 的每一个字段都由调用方（research/toolExecutor.ts）显式
  * 组装好再传入，本文件只负责按序判定。十一道闸依次是 arguments → scope → source constraint →
  * capability → query language（P0-2）→ dedupe query → dedupe evidence gap（P1-1，#10 起按
- * 研究轮计数）→ budget → canonical ResearchProgress gap 校验。旧 operation 若仍携带完整
+ * 研究轮计数，特斯拉方案 4b 起额度用满后允许换措辞再放一轮）→ budget → canonical
+ * ResearchProgress gap 校验。旧 operation 若仍携带完整
  * assessment，则额外执行原有结构与单调性兼容校验。第一道失败即短路返回，不再往下判——
  * 即便预算已耗尽，scope 违规也只报 scope_violation，不会把两种拒因混在一起让模型误判该往哪个
  * 方向改。
@@ -36,7 +37,7 @@ import {
   checkProgressGap,
   progressFromEntrance,
 } from '../researchProgress';
-import { attemptFingerprint, gapFingerprint } from '../queryFingerprint';
+import { attemptFingerprint, gapFingerprint, isQuerySubstantiallyDifferent } from '../queryFingerprint';
 import { isQueryLanguageMismatch, type QueryTargetLanguage } from './queryLanguage';
 
 export interface GateContext {
@@ -57,6 +58,15 @@ export interface GateContext {
    * 误算成多轮。只在调用携带非空 gapId 时才参与判定；缺省按空集处理。
    */
   consumedGapFingerprints?: Map<string, number>;
+  /**
+   * 特斯拉方案 4b（换措辞重试）：evidence-gap 组合指纹 → **当前轮之外**该组合下已经真正试过的
+   * query 原文。第 7 道闸在配额用满时靠它判「这条 query 是不是真的换了措辞」——换了才放行。
+   * 与 consumedGapFingerprints 同源（同一批 attempt 行、同样排除 rejected/failed、同样由调用方
+   * 剔除本轮，见 persistence/registryAttemptStore.ts consumedGapQueries）。缺省或对应指纹取不到
+   * 历史时按「无从判断」处理，退回原来的无条件拒绝——宁可少放一次改写，也不要因为比不了就把
+   * 硬闸变成摆设。
+   */
+  consumedGapQueries?: Map<string, string[]>;
   /** 本批已扣除前序 claim 后的剩余预算 */
   budgetRemaining: { searchCalls: number; pageReads: number };
   /** 已完整读取的来源；再次搜索应在预算 claim 前拒绝。 */
@@ -140,6 +150,40 @@ const ASSESSMENT_REQUIRED_MESSAGE =
  * （多部分枚举题需要同轮多角度取证），跨轮重试预算翻倍由既有总搜索预算兜底，不另设新预算。
  */
 const MAX_GAP_TURNS = 2;
+
+/**
+ * 特斯拉方案 4b：换措辞重试的**绝对上限**。占满 MAX_GAP_TURNS 后不再无条件拒绝——若这条 query
+ * 相对该 gap 已试过的检索词实质不同（研究侧同一把尺子：queryFingerprint.ts
+ * isQuerySubstantiallyDifferent），再放一轮。依据是 trace 实证：8/10 收盘数据当时确实在库，
+ * 只差一次加 "historical data" 的改写就能命中，预算却在改写发生前被这道闸耗尽。
+ *
+ * 但「换个说法」不能变成无限重试：到第 4 轮一律拒。总检索预算之外还得有这道本地硬顶，否则单个
+ * gap 就能把整轮研究吃掉——放宽的是「一次有理由的改写」，不是这道闸本身。
+ */
+const MAX_GAP_TURNS_WITH_REPHRASE = 3;
+
+/**
+ * 特斯拉方案 4b：duplicate_evidence_gap 的两种面向模型文案。旧文案只给了「用已有材料作答」和
+ * 「换范围/换工具」两条路，唯独没提「换个明显不同的措辞还能再搜一次」——而 trace 里恰恰是这条
+ * 路能救活答案。所以拆成两句：还有改写额度时把改写这条出路写明白，额度用尽了才收敛到直接作答，
+ * 不给模型开一张兑现不了的支票。
+ */
+function duplicateGapMessage(
+  gapId: string,
+  priorTurns: number,
+  reason: 'substantially_same' | 'rephrase_cap',
+): string {
+  const prefix = `证据缺口 "${gapId}" 已在 ${priorTurns} 个研究轮用相同工具和范围检索过。`;
+  if (reason === 'rephrase_cap') {
+    return prefix
+      + '换措辞重试的额度也已用完，这个方向已经试尽。请直接使用已有材料作答；'
+      + '确有必要才明确说明理由后换范围/换工具，否则应直接提交答案。';
+  }
+  return prefix
+    + '你这条 query 与此前试过的检索词实质相同，再搜一次不会有新证据。要么换一个明显不同的检索'
+    + '角度或措辞（补充限定词、换主题词、改用另一种表述都算）再试一次，要么直接使用已有材料作答；'
+    + '也可以明确说明理由后换范围/换工具。';
+}
 
 /** #10：Turn 0 初始 assessment 违规的面向模型措辞——指出违规点并给出唯一合法形态 */
 function initialAssessmentMessage(issue: InitialAssessmentIssue): string {
@@ -381,19 +425,26 @@ export function gateSearchCall(
   // 7) dedupe — evidence gap 组合指纹（P1-1，BEV-368 §8.7；#10 改为轮级计数）：只在调用携带
   // 非空 gapId 时才判定，不带 gapId 的调用（老会话/降级）完全不受影响，继续只走上面的 query
   // 指纹。同一 gap 组合最多占用 MAX_GAP_TURNS 个不同研究轮——同轮多条不同 query 共用一次
-  // （调用方已把本轮从计数里剔除），第三个研究轮再检索同一 gap 才拒。换 tool 或换 targetRefs
-  // 属实质变化，指纹天然区分，不会被这道闸拦下（跨工具/跨范围的逃逸面由总搜索预算兜底）。
+  // （调用方已把本轮从计数里剔除）。换 tool 或换 targetRefs 属实质变化，指纹天然区分，不会被
+  // 这道闸拦下（跨工具/跨范围的逃逸面由总搜索预算兜底）。
+  //
+  // 特斯拉方案 4b：配额占满后不再无条件拒——先问「这条 query 相对该 gap 已试过的检索词是不是
+  // 真的换了措辞」，换了就再放一轮（上限 MAX_GAP_TURNS_WITH_REPHRASE），没换才拒。拿不到历史
+  // query（老会话/未接线）时按无从判断处理，维持原来的无条件拒绝。
   const gapIdRaw = typeof input.gapId === 'string' ? input.gapId.trim() : '';
   let gapFp: string | undefined;
   if (gapIdRaw) {
     gapFp = gapFingerprint(gapIdRaw, tool, activeTargetRefs);
     const priorTurns = ctx.consumedGapFingerprints?.get(gapFp) ?? 0;
     if (priorTurns >= MAX_GAP_TURNS) {
-      return reject(
-        'duplicate_evidence_gap',
-        `证据缺口 "${gapIdRaw}" 已在 ${priorTurns} 个研究轮用相同工具和范围检索过，仍未见新证据。`
-        + '请直接使用已有材料作答；或明确说明理由后换范围/换工具再搜；否则应直接提交答案。',
-      );
+      const priorQueries = ctx.consumedGapQueries?.get(gapFp) ?? [];
+      const rephrased = priorQueries.length > 0 && isQuerySubstantiallyDifferent(query, priorQueries);
+      if (!rephrased) {
+        return reject('duplicate_evidence_gap', duplicateGapMessage(gapIdRaw, priorTurns, 'substantially_same'));
+      }
+      if (priorTurns >= MAX_GAP_TURNS_WITH_REPHRASE) {
+        return reject('duplicate_evidence_gap', duplicateGapMessage(gapIdRaw, priorTurns, 'rephrase_cap'));
+      }
     }
   }
 
@@ -557,8 +608,11 @@ export const GENERIC_REJECTION_MESSAGES: Record<RejectionCode, string> = {
   all_required_supported: '全部 required 维度均已 supported，应直接提交答案，不应再检索。',
   invalid_assessment_alias: 'supportingAliases 引用了不存在的别名。',
   // P1-1：evidence-gap 组合指纹判重（research/tools/toolGate.ts 第 7 道闸）。
-  duplicate_evidence_gap: '这个证据缺口已在两个研究轮用相同工具和范围检索过，仍未见新证据。'
-    + '请直接使用已有材料作答，或明确说明理由后换范围/换工具再搜，否则应直接提交答案。',
+  // 特斯拉方案 4b：配额占满后仍允许换措辞再搜一轮，重放文案同步给出这条出路——具体是「措辞
+  // 实质相同」还是「换措辞额度用尽」只有现场判定时才知道，这里按前者（更常见、且给的出路更多）写。
+  duplicate_evidence_gap: '这个证据缺口已在多个研究轮用相同工具和范围检索过，而这条 query 与'
+    + '此前试过的检索词实质相同。请换一个明显不同的检索角度或措辞再试，或直接使用已有材料作答；'
+    + '也可以明确说明理由后换范围/换工具，否则应直接提交答案。',
   // 历史 presence 闸重放文案；新 search schema 不再要求 assessment。
   assessment_required: ASSESSMENT_REQUIRED_MESSAGE,
   // #10：Turn 0 初始 assessment 必须是全 missing 的证据清单（第 10 道闸）。

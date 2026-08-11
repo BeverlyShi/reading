@@ -307,6 +307,109 @@ describe('gateSearchCall · dedupe evidence gap（第 7 道闸，P1-1；#10 轮�
     expect(verdict.ok).toBe(true);
   });
 
+  it('第 3 轮 + 与已试 query 实质相同 → 仍拒，且文案给出换措辞这条出路', () => {
+    const first = gateSearchCall(
+      'search_books',
+      { query: 'Tesla stock closing price August 8 2025', gapId: 'close', targetRefs: ['book:b1'] },
+      ctx(),
+    );
+    if (!first.ok) throw new Error('unexpected reject');
+    const third = gateSearchCall(
+      'search_books',
+      { query: 'tesla stock closing price on august 8, 2025', gapId: 'close', targetRefs: ['book:b1'] },
+      ctx({
+        consumedGapFingerprints: new Map([[first.gapFingerprint!, 2]]),
+        consumedGapQueries: new Map([[first.gapFingerprint!, ['Tesla stock closing price August 8 2025']]]),
+      }),
+    );
+    expect(third).toMatchObject({ ok: false, code: 'duplicate_evidence_gap' });
+    if (third.ok) throw new Error('unexpected pass');
+    expect(third.message).toContain('实质相同');
+    expect(third.message).toContain('换一个明显不同的检索');
+  });
+
+  it('第 3 轮 + 实质换了措辞（加限定词）→ 放行', () => {
+    const first = gateSearchCall(
+      'search_books',
+      { query: 'Tesla stock closing price August 8 2025', gapId: 'close', targetRefs: ['book:b1'] },
+      ctx(),
+    );
+    if (!first.ok) throw new Error('unexpected reject');
+    const third = gateSearchCall(
+      'search_books',
+      { query: 'Tesla stock closing price August 8 2025 historical data', gapId: 'close', targetRefs: ['book:b1'] },
+      ctx({
+        consumedGapFingerprints: new Map([[first.gapFingerprint!, 2]]),
+        consumedGapQueries: new Map([[first.gapFingerprint!, ['Tesla stock closing price August 8 2025']]]),
+      }),
+    );
+    expect(third.ok).toBe(true);
+  });
+
+  it('换措辞有绝对上限：第 4 轮即便实质不同也拒，文案不再许诺改写', () => {
+    const first = gateSearchCall(
+      'search_books',
+      { query: 'Tesla stock closing price August 8 2025', gapId: 'close', targetRefs: ['book:b1'] },
+      ctx(),
+    );
+    if (!first.ok) throw new Error('unexpected reject');
+    const fourth = gateSearchCall(
+      'search_books',
+      { query: 'TSLA daily OHLC time series August 2025', gapId: 'close', targetRefs: ['book:b1'] },
+      ctx({
+        consumedGapFingerprints: new Map([[first.gapFingerprint!, 3]]),
+        consumedGapQueries: new Map([[first.gapFingerprint!, [
+          'Tesla stock closing price August 8 2025',
+          'Tesla stock closing price August 8 2025 historical data',
+        ]]]),
+      }),
+    );
+    expect(fourth).toMatchObject({ ok: false, code: 'duplicate_evidence_gap' });
+    if (fourth.ok) throw new Error('unexpected pass');
+    expect(fourth.message).toContain('换措辞重试的额度也已用完');
+  });
+
+  it('拿不到该 gap 的历史 query（老会话/未接线）→ 维持原来的无条件拒绝', () => {
+    const first = gateSearchCall(
+      'search_books',
+      { query: 'Tesla stock closing price August 8 2025', gapId: 'close', targetRefs: ['book:b1'] },
+      ctx(),
+    );
+    if (!first.ok) throw new Error('unexpected reject');
+    const third = gateSearchCall(
+      'search_books',
+      { query: 'TSLA daily OHLC time series August 2025', gapId: 'close', targetRefs: ['book:b1'] },
+      ctx({
+        consumedGapFingerprints: new Map([[first.gapFingerprint!, 2]]),
+        consumedGapQueries: new Map(),
+      }),
+    );
+    expect(third).toMatchObject({ ok: false, code: 'duplicate_evidence_gap' });
+  });
+
+  it('中文换措辞同样放行（单字切分口径）', () => {
+    const first = gateSearchCall(
+      'search_books',
+      { query: '忙碌大脑自测题目', gapId: 'test-items', targetRefs: ['book:b1'] },
+      ctx(),
+    );
+    if (!first.ok) throw new Error('unexpected reject');
+    const consumedGapQueries = new Map([[first.gapFingerprint!, ['忙碌大脑自测题目']]]);
+    const consumedGapFingerprints = new Map([[first.gapFingerprint!, 2]]);
+    // 只是把空格挪了个位置 → 实质相同，仍拒
+    expect(gateSearchCall(
+      'search_books',
+      { query: '忙碌大脑 自测题目', gapId: 'test-items', targetRefs: ['book:b1'] },
+      ctx({ consumedGapFingerprints, consumedGapQueries }),
+    )).toMatchObject({ ok: false, code: 'duplicate_evidence_gap' });
+    // 换了检索角度 → 放行
+    expect(gateSearchCall(
+      'search_books',
+      { query: '忙碌大脑自测题目完整二十题清单', gapId: 'test-items', targetRefs: ['book:b1'] },
+      ctx({ consumedGapFingerprints, consumedGapQueries }),
+    ).ok).toBe(true);
+  });
+
   it('coverage bootstrap 三连击（同 tool、无 gapId、各自不同 targetRefs）互不自撞', () => {
     const consumed = new Map<string, number>();
     for (const ref of ['book:b1', 'book:b2', 'chapter:b1:ch1']) {

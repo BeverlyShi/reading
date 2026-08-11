@@ -47,6 +47,7 @@ function productionRegistry(): ResearcherLoopRegistryDeps {
     seenEffectiveFingerprints: registryStore.seenEffectiveFingerprints,
     // P1-1：evidence-gap 组合指纹判重，见 research/tools/toolGate.ts 第 7 道闸。
     consumedGapFingerprints: registryStore.consumedGapFingerprints,
+    consumedGapQueries: registryStore.consumedGapQueries,
     deriveBudgetState: registryStore.deriveBudgetState,
     completedSourceRefs: registryStore.completedSourceRefs,
     candidateByAlias: registryStore.candidateByAlias,
