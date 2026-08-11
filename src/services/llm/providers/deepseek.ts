@@ -4,14 +4,26 @@
 
 import type {
   ChatOptions, ChatResult, LlmMessage, LlmToolCall, LlmUsage, ProviderAdapter, StreamDelta,
+  ToolCallDelta,
 } from '../types';
 
 const API_URL = 'https://api.deepseek.com/chat/completions';
 
+/** 流式 tool_call 分片原始形状（OpenAI 兼容）：id/function.name 只在首片出现 */
+interface DeepSeekToolCallDelta {
+  index?: number;
+  id?: string;
+  type?: string;
+  function?: { name?: string; arguments?: string };
+}
 interface DeepSeekChoice {
   finish_reason?: string;
   message?: { content?: string | null; reasoning_content?: string | null; tool_calls?: LlmToolCall[] };
-  delta?: { content?: string | null };
+  delta?: {
+    content?: string | null;
+    reasoning_content?: string | null;
+    tool_calls?: DeepSeekToolCallDelta[];
+  };
 }
 /** OpenAI 风格 usage；流式最后一帧（choices 为空）携带，需请求带 stream_options.include_usage */
 interface DeepSeekUsage { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
@@ -25,6 +37,20 @@ function mapUsage(u: DeepSeekUsage | undefined): LlmUsage | undefined {
     completionTokens: u.completion_tokens ?? 0,
     totalTokens: u.total_tokens ?? 0,
   };
+}
+
+/**
+ * delta.tool_calls → 统一 ToolCallDelta[]；无分片返回 undefined。
+ * index 缺省按 0 兜底（单调用场景个别实现不发 index），交由累积器按序拼接。
+ */
+function mapToolCallDeltas(raw: DeepSeekToolCallDelta[] | undefined): ToolCallDelta[] | undefined {
+  if (!raw || raw.length === 0) return undefined;
+  return raw.map(tc => ({
+    index: typeof tc.index === 'number' ? tc.index : 0,
+    id: tc.id ?? undefined,
+    name: tc.function?.name ?? undefined,
+    argumentsDelta: tc.function?.arguments ?? undefined,
+  }));
 }
 
 export const deepseekAdapter: ProviderAdapter = {
@@ -87,6 +113,8 @@ export const deepseekAdapter: ProviderAdapter = {
       const choice = res?.choices?.[0];
       return {
         contentDelta: choice?.delta?.content ?? undefined,
+        reasoningDelta: choice?.delta?.reasoning_content ?? undefined,
+        toolCallDeltas: mapToolCallDeltas(choice?.delta?.tool_calls),
         finishReason: choice?.finish_reason ?? undefined,
         usage: mapUsage(res?.usage), // usage 帧 choices 为空、仅顶层 usage
       };
