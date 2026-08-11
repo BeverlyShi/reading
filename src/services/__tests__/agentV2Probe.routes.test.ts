@@ -3,7 +3,26 @@
  *
  * probe 用真实实现（createProbeService），只把 LLM 调用换成桩（返回 toolCalls）；其余阶段仍用假实现。
  */
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { migrate } from '../db';
+
+// agent_running 分支要建研究会话（agent/agentSession.ts），走真实登记簿——
+// 手法同 agentV2/__tests__/crashMatrix.test.ts：agentDb() 换 node:sqlite 后端跑真实迁移。
+const holder = vi.hoisted(() => ({ db: null as unknown }));
+
+vi.mock('../agentV2/persistence/agentDb', async (orig) => {
+  const actual = await orig<typeof import('../agentV2/persistence/agentDb')>();
+  return {
+    ...actual,
+    agentDb: async () => holder.db,
+    requireAgentDb: async (operation: string) => {
+      if (!holder.db) throw new actual.AgentPersistenceUnavailableError(operation);
+      return holder.db;
+    },
+  };
+});
+
 import {
   startAgentTask,
   resumeAgentTask,
@@ -14,13 +33,39 @@ import {
   type FrozenTask,
 } from '../agentV2';
 import { createProbeService } from '../agentV2/probe';
-import type { ResearcherLoopService } from '../agentV2/research/loopDriver';
+import { conversationStore } from '../agentV2/persistence';
+import type { AgentDriverService } from '../agentV2/services';
 import {
   InMemoryAgentRepository,
   finalAnswer,
   frozenTask,
 } from '../agentV2/testing';
 import type { ChatResult, LlmToolCall } from '../llm/types';
+
+function makeDb() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  return {
+    async execute(sql: string, params?: unknown[]) {
+      if (params && params.length) {
+        const r = sqlite.prepare(sql).run(...(params as never[]));
+        return { rowsAffected: Number(r.changes), lastInsertId: Number(r.lastInsertRowid) };
+      }
+      sqlite.exec(sql);
+      return { rowsAffected: 0, lastInsertId: 0 };
+    },
+    async select<T>(sql: string, params: unknown[] = []): Promise<T> {
+      return sqlite.prepare(sql).all(...(params as never[])) as T;
+    },
+  };
+}
+
+beforeEach(async () => {
+  const db = makeDb();
+  await migrate(db as unknown as Parameters<typeof migrate>[0]);
+  holder.db = db;
+  await conversationStore.createConversation({ id: 'conversation-1', scopeKind: 'book', scopeId: 'b-1' });
+});
 
 const BOOK = bookRef('b-1');
 
@@ -76,28 +121,21 @@ function investigate(resolvedQuestion: string, sourceMode: string, refs: string[
 // BEV-375：本文件只测「真实 ProbeService」的路由/契约冻结/重放行为，investigate 决策后
 // 不需要真的跑完研究——research 桩挂起不返回（researcherLoop.run 是 v1 ResearchService 下线后
 // investigate 分支唯一的路径，但终端作答闸门需要真实 registryStore DB，不在本文件覆盖范围，
-// 见 agentV2/__tests__/answerPipelineV2.test.ts）。investigate 相关用例改为等到 'researching'
+// 见 agentV2/__tests__/answerPipelineV2.test.ts）。investigate 相关用例改为等到 'agent_running'
 // 即断言，不再等到 'completed'。
 function services(completions: ChatResult[]) {
   const repository = new InMemoryAgentRepository();
   repository.seedRecentTurns('conversation-1', []);
   const complete = vi.fn(async () => completions.shift() ?? reply(RESTRICTED));
-  const researcherLoop: ResearcherLoopService = {
-    run: () => new Promise(() => {}),
-    resume: () => new Promise(() => {}),
-    cancel: async () => {},
-    findSession: async () => null,
-  };
+  // 挂起的驱动器：本文件只验证探测路由，不关心 agent 循环内部——停在 agent_running 即可
+  const agentDriver: AgentDriverService = { run: () => new Promise(() => {}) };
   const value: AgentWorkflowServices = {
     repository,
     probe: createProbeService({ complete }),
-    answer: {
-      answerDirect: vi.fn(async () => finalAnswer()),
-      finalize: vi.fn(async () => finalAnswer()),
-    },
+    answer: { answerDirect: vi.fn(async () => finalAnswer()) },
     eventSink: { emit: vi.fn() },
     now: () => '2026-07-24T00:00:00.000Z',
-    researcherLoop,
+    agentDriver,
   };
   return { value, repository, complete, emit: value.eventSink.emit as ReturnType<typeof vi.fn> };
 }
@@ -126,8 +164,8 @@ describe('真实探测环 · 四条路由', () => {
     const setup = services([reply(...investigate('《活着》的作者为什么反对经验主义？', 'book_only'))]);
     const controller = await startAgentTask(setup.value, taskWithFocus('investigate'));
 
-    // BEV-375：契约冻结发生在探测环内部，进入 'researching' 时已完成，不需要跑完研究
-    await waitForState(controller, 'researching');
+    // 契约冻结发生在探测环内部，进入 'agent_running' 时已完成，不需要跑完 agent 循环
+    await waitForState(controller, 'agent_running');
 
     const task = await setup.repository.loadTask('investigate');
     expect(task?.contract.resolvedQuestion).toBe('《活着》的作者为什么反对经验主义？');
@@ -156,7 +194,7 @@ describe('真实探测环 · 四条路由', () => {
     expect(pending?.options.map(o => o.id)).toEqual([BOOK, bookRef('b-2')]);
 
     controller.resolveDecision({ optionId: BOOK }, 'key-1');
-    await waitForState(controller, 'researching');
+    await waitForState(controller, 'agent_running');
     expect(setup.complete).toHaveBeenCalledTimes(2);
   });
 
@@ -164,7 +202,7 @@ describe('真实探测环 · 四条路由', () => {
     const setup = services([reply(...investigate('q', 'none', [bookRef('made-up')]))]);
     const controller = await startAgentTask(setup.value, taskWithFocus('bad-ref'));
 
-    await waitForState(controller, 'researching');
+    await waitForState(controller, 'agent_running');
 
     expect(setup.emit).toHaveBeenCalledWith(expect.objectContaining({
       type: 'probe_ref_rejected',
@@ -206,7 +244,7 @@ describe('真实探测环 · restricted 闭环（BEV-361 §5.1）', () => {
     await waitForState(controller, 'awaiting_restricted');
 
     controller.resolveDecision({ optionId: 'allow_once' }, 'key-1');
-    await waitForState(controller, 'researching');
+    await waitForState(controller, 'agent_running');
 
     const decision = (await setup.repository.loadOperation('allow:probe:1'))?.result as {
       kind: string; sourceConstraint: { mode: string };
@@ -236,11 +274,11 @@ describe('真实探测环 · 恢复重放', () => {
   it('已完成的探测结果直接复用，不重跑模型也不重跑归一', async () => {
     const setup = services([reply(...investigate('q', 'none', []))]);
     const first = await startAgentTask(setup.value, taskWithFocus('replay'));
-    await waitForState(first, 'researching');
+    await waitForState(first, 'agent_running');
     expect(setup.complete).toHaveBeenCalledTimes(1);
 
     const resumed = await resumeAgentTask(setup.value, 'replay');
-    await waitForState(resumed, 'researching');
+    await waitForState(resumed, 'agent_running');
     // 重放读的是 agent_operations.result，只过 assertProbeDecision（纯外形）——
     // 这正是「ref 真值校验必须在落库前完成」的原因
     expect(setup.complete).toHaveBeenCalledTimes(1);

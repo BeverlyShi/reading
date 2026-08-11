@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDirectAnswerService } from '../answer/directService';
 import { createAnswerService } from '../answer/answerService';
-import { ProtocolValidationError, type Evidence, type ProbeDecision, type ResearchOutput } from '../protocol';
+import { ProtocolValidationError, type ProbeDecision } from '../protocol';
 import { AGENT_V2_SCHEMA_VERSION } from '../protocol';
 import type { ChatResult } from '../../llm/types';
 import { directDecision, frozenTask } from '../testing/fixtures';
@@ -69,49 +69,14 @@ describe('createDirectAnswerService', () => {
   });
 });
 
-function bookEvidence(id: string): Evidence {
-  return {
-    id,
-    questionId: 'q1',
-    sourceType: 'book',
-    claim: 'claim',
-    relation: 'supports',
-    bookRef: 'book:b-1',
-    bookTitle: '活着',
-    quote: 'quote',
-    locator: { cfiStart: 'epubcfi(/6/4!/4/2)' },
-  };
-}
-
-function baseOutput(): ResearchOutput {
-  return {
-    schemaVersion: AGENT_V2_SCHEMA_VERSION,
-    task: {
-      resolvedQuestion: 'q',
-      resolvedScope: [],
-      sourceConstraint: { mode: 'none' },
-      answerRequirements: [],
-    },
-    findings: [],
-    evidenceLedger: [bookEvidence('ev-1')],
-    coverage: { status: 'complete', unresolvedQuestionIds: [], gaps: [], conflicts: [], limitations: [] },
-  };
-}
-
 describe('createAnswerService', () => {
-  it('装配出的两方法（BEV-375 收窄：compose/review/repair 已随 v1 下线）各自路由；finalize 不调模型、直接渲染', async () => {
+  it('硬切阶段 4 收窄后只剩 answerDirect（finalize 已随 v1 渲染入口一并删除）', async () => {
     const direct = vi.fn().mockResolvedValue(chatResult('直接回答'));
     const service = createAnswerService({ direct });
 
     const task = frozenTask();
-    const researchOutput = baseOutput();
     const signal = new AbortController().signal;
     const call = (operationId: string) => ({ operationId, idempotencyKey: operationId, signal });
-
-    const draft = { schemaVersion: AGENT_V2_SCHEMA_VERSION, body: '正文 [[cite:ev_1]]' };
-    const final = await service.finalize({ ...call('finalize'), task, researchOutput, draft });
-    expect(final.body).toContain('[C1]');
-    expect(final.evidenceIds).toEqual(['ev-1']);
 
     const directAnswer = await service.answerDirect({ ...call('direct'), task, decision: directOnlyDecision });
     expect(directAnswer.body).toBe('直接回答');

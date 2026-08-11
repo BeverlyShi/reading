@@ -19,18 +19,13 @@ const COMMAND_FILE = `${EVALS_DIR}/eval-command.json`;
 const ACK_FILE = `${EVALS_DIR}/eval-command-ack.json`;
 const HEARTBEAT_FILE = `${EVALS_DIR}/app-heartbeat.json`;
 
-/**
- * 研究环实验台的三个指令共用一组参数，与探测环的 prompt-* 并列（见 researchPromptLab.ts）。
- * 会话列表不在其列：那是纯数据，平台直接读库（/api/research-sessions），不占指令通道。
- */
-type ResearchPromptAction =
-  | 'research-prompt-config'
-  | 'research-prompt-test'
-  | 'research-prompt-import';
+// [硬切阶段 4 删除] 研究环 Prompt 实验台（research-prompt-config/test/import 三个指令与
+//   researchPromptLab.ts）随旧研究环整体退役——它的输入是「Gate 协议下定格的一轮」，
+//   agent 循环里没有对应形状可以定格。探测环的 prompt-* 指令不受影响。
 
 interface EvalCommand {
   id: string;
-  action: 'start' | 'stop' | 'export-questions' | 'prompt-config' | 'prompt-test' | ResearchPromptAction;
+  action: 'start' | 'stop' | 'export-questions' | 'prompt-config' | 'prompt-test';
   createdAt: string;
   params?: {
     questionIds?: string[];
@@ -41,11 +36,6 @@ interface EvalCommand {
     candidatePrompt?: string;
     candidateTools?: object[];
     includeBaseline?: boolean;
-    /** 研究环：单轮定格的完整输入（契约 + 已有轮次 + 轮次类型 + 预算余量） */
-    researchInput?: import('./researchPromptLab').ResearchLabInput;
-    /** 研究环导入：从哪个真实会话取底稿，定格在第几轮之前 */
-    researchSessionId?: string;
-    upToTurn?: number;
   };
 }
 
@@ -199,42 +189,6 @@ async function handleCommand(cmd: EvalCommand, ack: EvalCommandAck | null): Prom
             includeBaseline: cmd.params?.includeBaseline !== false,
           });
       await persistPromptLabResult(result);
-      await writeAck(cmd.id, 'done');
-    } catch (error) {
-      await writeAck(cmd.id, 'error', error instanceof Error ? error.message : String(error));
-    }
-    return;
-  }
-
-  if (
-    cmd.action === 'research-prompt-config' || cmd.action === 'research-prompt-test'
-    || cmd.action === 'research-prompt-import'
-  ) {
-    // 与探测环同款两段式切分支：researchPromptLab 直接引用运行时的 RESEARCHER_SYSTEM_PROMPT /
-    // researchPhaseTools，切完读到的自然就是那条分支的定义。
-    const target = cmd.params?.targetBranch || null;
-    if (target && !(await ensureBranch(cmd, ack, target))) return;
-    await writeAck(cmd.id, 'running');
-    try {
-      const lab = await import('./researchPromptLab');
-      let result: import('./researchPromptLab').ResearchPromptLabResult;
-      if (cmd.action === 'research-prompt-import') {
-        result = await lab.researchPromptLabImport(
-          cmd.id,
-          cmd.params?.researchSessionId ?? '',
-          cmd.params?.upToTurn,
-        );
-      } else if (cmd.action === 'research-prompt-config') {
-        result = lab.researchPromptLabConfig(cmd.id, cmd.params?.researchInput);
-      } else {
-        result = await lab.runResearchPromptLabTest(cmd.id, cmd.createdAt, {
-          input: cmd.params?.researchInput as import('./researchPromptLab').ResearchLabInput,
-          candidatePrompt: cmd.params?.candidatePrompt ?? '',
-          candidateTools: cmd.params?.candidateTools ?? [],
-          includeBaseline: cmd.params?.includeBaseline !== false,
-        });
-      }
-      await lab.persistResearchPromptLabResult(result);
       await writeAck(cmd.id, 'done');
     } catch (error) {
       await writeAck(cmd.id, 'error', error instanceof Error ? error.message : String(error));

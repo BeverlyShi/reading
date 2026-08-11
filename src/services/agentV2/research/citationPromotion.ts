@@ -121,6 +121,15 @@ export interface ValidateAndPromoteCitationsOptions {
    * （evidenceByCandidateRef 查询 + insertEvidenceV2 落库），校验逻辑与报错形状不变。
    */
   dryRun?: boolean;
+  /**
+   * 硬切阶段 4（方案 §2.5「出口软校验」）：agent 形态下模型不再交 citationQuotes——它只在
+   * 句尾打 [[cite:src_N]]，逐字验真的对象根本不存在，跑一遍必然全员 quote_missing。soft 下：
+   *  - 跳过 verifyCitationQuotes（逐字核对改由 agent/exitCheck.ts 打标，不阻断交付）；
+   *  - 别名类问题不再全有全无拒绝——合法别名照常晋升，非法的那条直接丢弃，issues 照常回报；
+   *  - Evidence.quote 落 candidate.snippet（没有模型声明的引文可落）。
+   * 「引用有问题就不给用户答案」的代价远大于收益，这正是旧硬闸被拆掉的理由。
+   */
+  soft?: boolean;
 }
 
 export async function validateAndPromoteCitations(
@@ -172,17 +181,21 @@ export async function validateAndPromoteCitations(
     resolved.push({ alias, candidate });
   }
 
-  if (issues.length > 0) {
+  if (issues.length > 0 && !options.soft) {
     return { ok: false, citations: [], issues };
   }
 
   // BEV-378 P0：别名合法之后再做逐字验真。放在这里而不是更早，是因为验真需要先知道每个别名
   // 对应哪条候选；且别名本身就不合法时报「引文对不上」只会误导 repair。
-  const verification = await verifyCitationQuotes(resolved, input.citationQuotes, deps);
-  if (!verification.ok) {
-    return { ok: false, citations: [], issues: verification.issues };
+  // soft（硬切阶段 4）：模型不交 citationQuotes，验真无对象可验，整段跳过。
+  const verifiedByAlias = new Map<string, { quote: string; locators: string[] }>();
+  if (!options.soft) {
+    const verification = await verifyCitationQuotes(resolved, input.citationQuotes, deps);
+    if (!verification.ok) {
+      return { ok: false, citations: [], issues: verification.issues };
+    }
+    for (const entry of verification.verified) verifiedByAlias.set(entry.alias, entry);
   }
-  const verifiedByAlias = new Map(verification.verified.map(v => [v.alias, v]));
 
   const citations: PromotionOutcome['citations'] = [];
   for (const { alias, candidate } of resolved) {
@@ -223,5 +236,7 @@ export async function validateAndPromoteCitations(
     citations.push({ alias, candidateRef: candidate.candidateRef, evidenceId: existing?.id ?? evidenceId });
   }
 
-  return { ok: true, citations, issues: [] };
+  // soft 下 issues 可能非空（有别名被丢弃），ok 仍如实反映「有没有问题」——调用方据此打标，
+  // 不据此拒绝交付。
+  return { ok: issues.length === 0, citations, issues };
 }

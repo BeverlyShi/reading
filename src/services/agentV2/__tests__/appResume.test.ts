@@ -108,7 +108,7 @@ describe('resumeUnfinishedAgentTasks（P2-7）', () => {
 
     const services: AgentWorkflowServices = {
       probe: { probe: vi.fn() },
-      answer: { answerDirect: vi.fn(), finalize: vi.fn() },
+      answer: { answerDirect: vi.fn() },
       repository,
       eventSink: { emit: vi.fn() },
     };
@@ -153,7 +153,7 @@ describe('resumeUnfinishedAgentTasks（P2-7）', () => {
       repository: repository as ResumableAgentRepository,
       buildServices: (repo: AgentRepository, eventSink: AgentEventSink) => ({
         probe: { probe },
-        answer: { answerDirect, finalize: vi.fn() },
+        answer: { answerDirect },
         repository: repo,
         eventSink,
         now: () => '2026-07-24T01:00:00.000Z',
@@ -243,7 +243,7 @@ describe('resumeUnfinishedAgentTasks（P2-7）', () => {
       repository: repository as ResumableAgentRepository,
       buildServices: (repo: AgentRepository, eventSink: AgentEventSink) => ({
         probe: { probe: vi.fn() },
-        answer: { answerDirect: vi.fn(), finalize: vi.fn() },
+        answer: { answerDirect: vi.fn() },
         repository: repo,
         eventSink,
       }),
@@ -299,7 +299,7 @@ describe('resumeUnfinishedAgentTasks（P2-7）', () => {
       repository: repository as ResumableAgentRepository,
       buildServices: (repo: AgentRepository, eventSink: AgentEventSink) => ({
         probe: { probe: vi.fn() },
-        answer: { answerDirect, finalize: vi.fn() },
+        answer: { answerDirect },
         repository: repo,
         eventSink,
         now: () => '2026-07-24T01:00:00.000Z',
@@ -356,7 +356,7 @@ describe('resumeUnfinishedAgentTasks（P2-7）', () => {
 
     const services: AgentWorkflowServices = {
       probe: { probe: vi.fn() },
-      answer: { answerDirect: vi.fn(), finalize: vi.fn() },
+      answer: { answerDirect: vi.fn() },
       repository,
       eventSink: { emit: vi.fn() },
     };
@@ -410,7 +410,7 @@ describe('resumeUnfinishedAgentTasks → resumeDelivery 分流上屏（P1-5）',
       repository: repository as ResumableAgentRepository,
       buildServices: (repo: AgentRepository, eventSink: AgentEventSink) => ({
         probe: { probe: vi.fn() },
-        answer: { answerDirect: vi.fn(async () => finalAnswer('complete')), finalize: vi.fn() },
+        answer: { answerDirect: vi.fn(async () => finalAnswer('complete')) },
         repository: repo,
         eventSink,
       }),
@@ -456,7 +456,7 @@ describe('resumeUnfinishedAgentTasks → resumeDelivery 分流上屏（P1-5）',
       repository: repository as ResumableAgentRepository,
       buildServices: (repo: AgentRepository, eventSink: AgentEventSink) => ({
         probe: { probe: vi.fn() },
-        answer: { answerDirect: vi.fn(async () => { throw new Error('model down'); }), finalize: vi.fn() },
+        answer: { answerDirect: vi.fn(async () => { throw new Error('model down'); }) },
         repository: repo,
         eventSink,
       }),
@@ -501,7 +501,7 @@ describe('resumeUnfinishedAgentTasks → resumeDelivery 分流上屏（P1-5）',
       repository: repository as ResumableAgentRepository,
       buildServices: (repo: AgentRepository, eventSink: AgentEventSink) => ({
         probe: { probe: vi.fn() },
-        answer: { answerDirect: vi.fn(async () => finalAnswer('complete')), finalize: vi.fn() },
+        answer: { answerDirect: vi.fn(async () => finalAnswer('complete')) },
         repository: repo,
         eventSink,
       }),

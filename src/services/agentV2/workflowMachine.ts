@@ -3,14 +3,15 @@ import { type DecisionResolution } from './protocol';
 import { operationId } from './operation';
 import { EXHAUSTED_PROBE, MAX_PROBE_ATTEMPTS } from './probeAttempts';
 import { isPriorAnswerReuseInvalid } from './probe/priorAnswerReuse';
-import { normalizeBlockedReasonCode, type WorkflowRecoveryPlan } from './recovery';
+import { type WorkflowRecoveryPlan } from './recovery';
+import { isAgentRunBlocked } from './agentAnswerActor';
 import type { AgentWorkflowServices } from './services';
 import {
   createWorkflowActors,
   failureFrom,
   type WorkflowActorInput,
 } from './workflowActors';
-import { actorInput, fallbackFailure, type AgentWorkflowContext } from './workflowMachineHelpers';
+import { actorInput, type AgentWorkflowContext } from './workflowMachineHelpers';
 
 export interface AgentWorkflowInput {
   taskId: string;
@@ -45,25 +46,13 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
         actors.persistDecision(input)),
       resolveDecision: fromPromise(({ input }: { input: WorkflowActorInput }) =>
         actors.resolveDecision(input)),
-      research: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
-        actors.research(input, signal)),
       answerDirect: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
         actors.answerDirect(input, signal)),
-      // BEV-375：v1 compose/review/repair 三个 actor（对应 answering/reviewing/repairing
-      // 三个状态）随固定阶段链下线一并删除。finalize/finalizing 状态本身在 BEV-368 review 中
-      // 确认 recovery.ts 永不再产出该 state（不可达 dead code），随本次 review 修复一并删除；
-      // 遗留 v1 数据恢复的 summarizeEvidence/summarizing_evidence 兜底在 P2-9 第二批删除
-      // （recovery.ts 不再产出该 state，论证见其头注释）。
-      // BEV-376：v2 终端作答闸门链路，只在 services.researcherLoop 装配、状态机路由到
-      // validating_answer 等新状态时才被触达。
-      validateAnswer: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
-        actors.validateAnswer(input, signal)),
-      repairAnswer: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
-        actors.repairAnswer(input, signal)),
-      finalizeAnswer: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
-        actors.finalizeAnswer(input, signal)),
-      fallbackAnswerV2: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
-        actors.fallbackAnswerV2(input, signal)),
+      // 硬切阶段 4：research/validateAnswer/repairAnswer/finalizeAnswer/fallbackAnswerV2 五个
+      // actor（及各自的状态块）随旧研究环 + 作答闸门链一并删除，塌缩成下面这一个——检索与
+      // 成文在同一段 agent 循环里完成，中途没有第二个模型环节需要状态机来回调度。
+      agentRun: fromPromise(({ input, signal }: { input: WorkflowActorInput; signal: AbortSignal }) =>
+        actors.agentRun(input, signal)),
       persistTerminal: fromPromise(({ input }: { input: WorkflowActorInput }) =>
         actors.persistTerminal(input)),
     },
@@ -80,7 +69,6 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
       taskId: input.taskId,
       recoveryState: input.recovery.state,
       probeAttempt: input.recovery.probeAttempt,
-      repairCount: input.recovery.repairCount,
       recover: input.recover,
       coverage: input.recovery.coverage,
       sourceOperationId: input.recovery.sourceOperationId,
@@ -95,20 +83,8 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
           { guard: ({ context }) => context.recoveryState === 'persisting_decision', target: 'persisting_decision' },
           { guard: ({ context }) => context.recoveryState === 'awaiting_clarification', target: 'awaiting_clarification' },
           { guard: ({ context }) => context.recoveryState === 'awaiting_restricted', target: 'awaiting_restricted' },
-          { guard: ({ context }) => context.recoveryState === 'researching', target: 'researching' },
+          { guard: ({ context }) => context.recoveryState === 'agent_running', target: 'agent_running' },
           { guard: ({ context }) => context.recoveryState === 'answering_direct', target: 'answering_direct' },
-          // BEV-375：v1 answering（compose）/reviewing/repairing 三个状态已删除；finalizing
-          // （BEV-368 review）与 summarizing_evidence（P2-9 第二批）同因 recovery.ts 永不再
-          // 产出对应 state 而删除。
-          // BEV-376：v2 终端作答闸门链路；P0-1 起裁剪掉语义 Review 一环（reviewing_answer 状态
-          // 已删除），只剩四个新状态。
-          { guard: ({ context }) => context.recoveryState === 'validating_answer', target: 'validating_answer' },
-          { guard: ({ context }) => context.recoveryState === 'repairing_answer', target: 'repairing_answer' },
-          { guard: ({ context }) => context.recoveryState === 'finalizing_answer', target: 'finalizing_answer' },
-          {
-            guard: ({ context }) => context.recoveryState === 'summarizing_evidence_v2',
-            target: 'summarizing_evidence_v2',
-          },
           { guard: ({ context }) => context.recoveryState === 'completing', target: 'completing' },
           { guard: ({ context }) => context.recoveryState === 'blocking', target: 'blocking' },
           { guard: ({ context }) => context.recoveryState === 'failing', target: 'failing' },
@@ -130,7 +106,7 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
                 && event.output.reusedPriorAnswer !== undefined,
               target: 'answering_direct',
             },
-            { guard: ({ event }) => event.output.kind === 'investigate', target: 'researching' },
+            { guard: ({ event }) => event.output.kind === 'investigate', target: 'agent_running' },
             // BEV-361：还要再问一次，但已问到上限 → 收在 blocked，不无声转圈
             {
               guard: ({ context }) => context.probeAttempt + 1 >= MAX_PROBE_ATTEMPTS,
@@ -211,32 +187,30 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
         },
         on: cancel,
       },
-      researching: {
+      // 硬切阶段 4：investigate 分支的唯一执行态。一个 agent 循环跑完检索 + 成文，
+      // 产出直接是 FinalAnswer（渲染已在 actor 内完成），因此 onDone 直通 completing。
+      agent_running: {
         invoke: {
-          src: 'research',
+          src: 'agentRun',
           input: ({ context }) => actorInput(context),
-          onDone: [
-            // BEV-375：research actor 只走 researcherLoop（v1 ResearchService 已下线），
-            // 收口于 submit_answer 时进入终端作答闸门链路，不再有 v1 completed/
-            // needs_clarification 分支——ResearcherLoopOutcome 没有这两种 kind。
-            { guard: ({ event }) => event.output.kind === 'answer_submitted', target: 'validating_answer' },
-            { guard: ({ event }) => event.output.kind === 'cancelled', target: 'cancelling' },
+          onDone: {
+            target: 'completing',
+            actions: assign({
+              coverage: ({ event }) => event.output.coverage,
+              outputRef: ({ context }) => operationId(context.taskId, 'agent', context.probeAttempt),
+            }),
+          },
+          onError: [
+            // 驱动器如实报的「检索中断」→ blocked（有交付文案、可重试），其余是真故障 → failed
             {
+              guard: ({ event }) => isAgentRunBlocked(event.error),
               target: 'blocking',
               actions: assign({
-                outputRef: ({ context }) =>
-                  operationId(context.taskId, 'research', context.probeAttempt),
-                blocked: ({ event }) => event.output.kind === 'blocked'
-                  ? {
-                      reasonCode: normalizeBlockedReasonCode(event.output.reasonCode),
-                      message: event.output.message,
-                      retryable: event.output.retryable,
-                    }
-                  : undefined,
+                blocked: ({ event }) => isAgentRunBlocked(event.error) ? event.error.blocked : undefined,
               }),
             },
+            { target: 'failing', actions: 'captureFailure' },
           ],
-          onError: { target: 'failing', actions: 'captureFailure' },
         },
         on: cancel,
       },
@@ -258,88 +232,13 @@ export function createAgentWorkflowMachine(services: AgentWorkflowServices) {
             // 只有带 reusedPriorAnswer 的路径会抛该错，direct 决策的失败仍走 failing。
             {
               guard: ({ event }) => isPriorAnswerReuseInvalid(event.error),
-              target: 'researching',
+              target: 'agent_running',
             },
             { target: 'failing', actions: 'captureFailure' },
           ],
         },
         on: cancel,
       },
-      // BEV-375：v1 answering（compose）/reviewing/repairing 三个状态随固定阶段链下线一并
-      // 删除——research actor 只走 researcherLoop，不再有第二条经 Composer/Reviewer 编排
-      // 答案草稿的路径。BEV-368 review 删除了同样不可达的 finalizing；P2-9 第二批删除了
-      // 只服务遗留 v1 研究结果恢复的 summarizing_evidence（recovery.ts 已不再产出该 state）。
-
-      // ── BEV-376：v2 终端作答闸门链路（services.researcherLoop 恒装配后，researching 状态
-      // 唯一的收口目标）─────────────────────────────────────────────────────────────
-      validating_answer: {
-        invoke: {
-          src: 'validateAnswer',
-          input: ({ context }) => actorInput(context),
-          onDone: [
-            {
-              guard: ({ event }) => event.output.verdict === 'no_evidence_blocked',
-              target: 'blocking',
-              actions: assign({
-                blocked: ({ event }) => event.output.verdict === 'no_evidence_blocked'
-                  ? { reasonCode: 'required_material_missing', message: event.output.message, retryable: false }
-                  : undefined,
-              }),
-            },
-            { guard: ({ event }) => event.output.verdict === 'fallback', target: 'summarizing_evidence_v2' },
-            { guard: ({ event }) => event.output.verdict === 'mechanical_fail', target: 'repairing_answer' },
-            // P0-1：语义 Review 一环已删除，机械层全过（verdict === 'pass'）直接 finalize。
-            { target: 'finalizing_answer' },
-          ],
-          onError: { target: 'failing', actions: 'captureFailure' },
-        },
-        on: cancel,
-      },
-      repairing_answer: {
-        invoke: {
-          src: 'repairAnswer',
-          input: ({ context }) => actorInput(context),
-          onDone: {
-            target: 'validating_answer',
-            // 按次递增，具体额度上限由 answerGate.ts 的 MAX_ANSWER_REPAIRS 决定
-            // （P0-4：2 → 1），状态机本身不关心额度，只负责计数。
-            actions: assign({ repairCount: ({ context }) => context.repairCount + 1 }),
-          },
-          onError: { target: 'failing', actions: 'captureFailure' },
-        },
-        on: cancel,
-      },
-      finalizing_answer: {
-        invoke: {
-          src: 'finalizeAnswer',
-          input: ({ context }) => actorInput(context),
-          onDone: {
-            target: 'completing',
-            actions: assign({
-              coverage: ({ event }) => event.output.coverage,
-              outputRef: ({ context }) => operationId(context.taskId, 'finalize', context.probeAttempt),
-            }),
-          },
-          onError: { target: 'failing', actions: 'captureFailure' },
-        },
-        on: cancel,
-      },
-      summarizing_evidence_v2: {
-        invoke: {
-          src: 'fallbackAnswerV2',
-          input: ({ context }) => actorInput(context),
-          onDone: {
-            target: 'completing',
-            actions: assign({
-              coverage: ({ event }) => event.output.coverage,
-              outputRef: ({ context }) => operationId(context.taskId, 'fallback', context.probeAttempt),
-            }),
-          },
-          onError: { target: 'failing', actions: assign({ failure: ({ event }) => fallbackFailure('error' in event ? event.error : event) }) },
-        },
-        on: cancel,
-      },
-
       completing: {
         invoke: {
           src: 'persistTerminal',

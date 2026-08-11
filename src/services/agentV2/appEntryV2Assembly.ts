@@ -1,115 +1,62 @@
 /**
- * appEntryV2Assembly.ts — 生产环境 researcherLoop / answerV2 服务装配（BEV-375）
+ * appEntryV2Assembly.ts — 生产环境 agent 驱动器装配（硬切阶段 4）
  *
- * appEntry.ts 只调用本文件导出的工厂，自身不再直接拼装这棵依赖树——registry/transcript
- * 持久层端口 + toolExecutor 的检索四件套（resolveResources/searchBooks/searchWeb/
- * readWebpage）+ Loop Guard，比 v1 probe/research/answer 三件套的装配复杂得多，独立成文件
- * 守 appEntry.ts 的可读性（appEntry.ts 头注释的职责边界只谈「组装生产 services」，具体怎么
- * 拼不该占满整个文件）。
+ * appEntry.ts 只调用本文件导出的工厂，自身不再直接拼装这棵依赖树——工具执行器（书内检索 /
+ * 联网搜索 / 读页 + 证据登记）与流式模型调用各自都有一串真实依赖，写进 appEntry.ts 会把
+ * 「组装生产 services」的职责边界撑破。
  *
- * 生产默认资源绑定：resolveResources/searchBooks/searchWeb 走各自模块的真实实现，
- * readWebpage 走 webReadService，webAvailable 走 webSearchService.isWebSearchAvailable
- *（v1 固定阶段链实现曾有一份同款绑定，已随 BEV-375 该链下线删除；现在这是唯一的一份）。
+ * 执行核（agent/agentDriver.ts）本身零 IO：真实绑定全在这里，单测一律自己传桩。
  */
 
-import { readWebpage } from '../webReadService';
-import { isWebSearchAvailable } from '../webSearchService';
-import { registryStore, transcriptStore } from './persistence';
-import { resolveResources } from './research/resourceResolver';
-import { searchBooks } from './research/tools/searchBooks';
-import { searchWeb } from './research/tools/searchWeb';
-import { createSufficiencyGateService } from './research/sufficiencyGate';
-import { createLoopGuard, DEFAULT_LOOP_LIMITS } from './research/loopGuard';
-import { createResearcherLoopService, type ResearcherLoopService } from './research/loopDriver';
-import type { ResearcherLoopRegistryDeps } from './research/loopTypes';
-import type { ToolExecutorDeps } from './research/toolExecutor';
-import { createRepairServiceV2 } from './answer/repairServiceV2';
-import { createComposeServiceV2 } from './answer/composeServiceV2';
-import type { AgentEventSink, AgentRepository, AnswerServiceV2 } from './services';
+import { withLlmTrace } from './traceLlm';
+import { createStreamingModelCaller, runAgentLoop } from './agent/agentDriver';
+import { createToolRuntime, productionToolRuntimeDeps } from './agent/toolRuntime';
+import type { AgentDriverService } from './services';
 
-/** ResearcherLoopRegistryDeps 全量来自 persistence/registryStore.ts 的桶导出，字段名与函数名一一对应 */
-function productionRegistry(): ResearcherLoopRegistryDeps {
+/**
+ * agent 循环的 LLM trace label。字面量被 eval-platform 前端与 scripts/agent-metrics-core.mjs
+ * 的白名单硬编码识别（agent 循环在 trace 里没有专属事件，只能靠 label 归类），改名必须
+ * 同步改那两处。
+ */
+export const AGENT_LOOP_TRACE_LABEL = 'Agent 循环';
+
+export function createProductionAgentDriver(): AgentDriverService {
+  const callModelStream = createStreamingModelCaller('agentResearch');
   return {
-    createResearchSessionV2: registryStore.createResearchSessionV2,
-    loadResearchSessionV2: registryStore.loadResearchSessionV2,
-    setSessionStatusV2: registryStore.setSessionStatusV2,
-    addElapsedMs: registryStore.addElapsedMs,
-    setSessionTermination: registryStore.setSessionTermination,
-    markForcedClosure: registryStore.markForcedClosure,
-    markAnswerPending: registryStore.markAnswerPending,
-    insertAttempt: registryStore.insertAttempt,
-    attemptById: registryStore.attemptById,
-    rawResultOf: registryStore.rawResultOf,
-    settleAttempt: registryStore.settleAttempt,
-    registerCandidate: registryStore.registerCandidate,
-    candidateByResultId: registryStore.candidateByResultId,
-    candidatesByAction: registryStore.candidatesByAction,
-    seenEffectiveFingerprints: registryStore.seenEffectiveFingerprints,
-    // P1-1：evidence-gap 组合指纹判重，见 research/tools/toolGate.ts 第 7 道闸。
-    consumedGapFingerprints: registryStore.consumedGapFingerprints,
-    consumedGapQueries: registryStore.consumedGapQueries,
-    deriveBudgetState: registryStore.deriveBudgetState,
-    completedSourceRefs: registryStore.completedSourceRefs,
-    candidateByAlias: registryStore.candidateByAlias,
-    completedReadPageAttemptByUrl: registryStore.completedReadPageAttemptByUrl,
-    citableCandidatesForSession: registryStore.citableCandidatesForSession,
-    // 阶段 2：Evidence Revision 的批次切分事实，见 research/evidenceRevision.ts。
-    candidateAcquisitionTurns: registryStore.candidateAcquisitionTurns,
-    // P0-3：Evidence Assessment supportingAliases 合法性校验 + all_required_supported 落库。
-    knownAliasOrdinals: registryStore.knownAliasOrdinals,
-    markSemanticSufficientClosure: registryStore.markSemanticSufficientClosure,
-    // #16：assessment/gapId 结构必填的防死锁一次性豁免开关，见 research/tools/toolGate.ts 第 9 道闸。
-    assessmentViolationOccurred: registryStore.assessmentViolationOccurred,
-  };
-}
-
-export interface CreateProductionResearcherLoopInput {
-  repository: AgentRepository;
-  eventSink: AgentEventSink;
-  now?: () => string;
-}
-
-export function createProductionResearcherLoop(
-  input: CreateProductionResearcherLoopInput,
-): ResearcherLoopService {
-  const registry = productionRegistry();
-  const toolExecutor: ToolExecutorDeps = {
-    registry,
-    resolveResources: params => resolveResources(params),
-    webAvailable: isWebSearchAvailable,
-    searchBooks: params => searchBooks(params),
-    searchWeb: action => searchWeb(action),
-    readWebpage,
-  };
-  return createResearcherLoopService({
-    repository: input.repository,
-    registry,
-    transcript: {
-      upsertTranscriptEntry: transcriptStore.upsertTranscriptEntry,
-      loadTranscript: transcriptStore.loadTranscript,
+    run: async input => {
+      // 轮次由驱动器推进，执行器现取：round_started 是每轮最先发的事件，工具执行必在其后，
+      // 所以这里读到的恒是当前轮。driver 的 round 从 1 起，登记簿的 turn_index 从 0 起。
+      let round = 1;
+      const runtime = createToolRuntime(
+        {
+          researchSessionId: input.packet.researchSessionId,
+          currentTurnIndex: () => round - 1,
+          searchableBookIds: input.packet.searchableBookIds,
+          bookTitles: input.packet.bookTitles,
+        },
+        productionToolRuntimeDeps,
+      );
+      return runAgentLoop(input.packet, {
+        // streamKey 传研究会话 id：agent 循环每轮重放全部历史上下文，落盘只留新增尾部
+        callModelStream: (messages, opts) => withLlmTrace(
+          AGENT_LOOP_TRACE_LABEL,
+          messages,
+          () => callModelStream(messages, opts),
+          input.packet.researchSessionId,
+        ),
+        executeTool: (name, argsJson) => {
+          input.onToolStarted(name, argsJson);
+          return runtime.executeTool(name, argsJson);
+        },
+        evidenceList: runtime.evidenceList,
+        onEvent: event => {
+          if (event.type === 'round_started') round = event.round;
+          input.onEvent(event);
+        },
+        onAnswerDelta: input.onAnswerDelta,
+        softBookPreference: input.softBookPreference,
+        signal: input.signal,
+      });
     },
-    toolExecutor,
-    // 阶段 6（§五-阶段6 第 1 项）：旧 Researcher 模型服务已删除，研究环全程零 Researcher 调用。
-    // Evidence Decision Policy 是研究状态机的正式环节，生产装配恒注入。
-    // P2-3：Action Resolver 已删除——判不出安全动作时改为原地再问 Gate 一次
-    // （research/loopDriver.ts repairAssessment），不再有第二个可选模型环节。
-    sufficiencyGate: createSufficiencyGateService(),
-    eventSink: input.eventSink,
-    guard: createLoopGuard(DEFAULT_LOOP_LIMITS, {
-      newCandidateCountsByTurn: registryStore.newCandidateCountsByTurn,
-      loadTranscript: transcriptStore.loadTranscript,
-      citableCandidatesForSession: registryStore.citableCandidatesForSession,
-    }),
-    now: input.now ?? (() => new Date().toISOString()),
-  });
-}
-
-/** repair/compose 各自走 answer/ 下同名文件的默认 chatComplete 实现（P0-1：review 已删除） */
-export function createProductionAnswerV2(): AnswerServiceV2 {
-  const repairer = createRepairServiceV2();
-  const composer = createComposeServiceV2();
-  return {
-    repair: (params, signal) => repairer.repair(params, signal),
-    compose: (params, signal) => composer.compose(params, signal),
   };
 }

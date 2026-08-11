@@ -20,7 +20,6 @@ import type { AgentWorkflowServices } from './services';
 export interface WorkflowActorInput {
   taskId: string;
   probeAttempt: number;
-  repairCount: number;
   recover: boolean;
   sourceOperationId?: string;
   resolution?: DecisionResolution;

@@ -260,14 +260,14 @@ describe('exact duplicate reuse', () => {
       eventSink: { emit: () => {} },
       now: () => ISO,
       probe: { probe: async () => investigate(target) },
-      answer: { answerDirect, finalize: vi.fn() },
+      answer: { answerDirect },
       researcherLoop,
       answerV2: { review: vi.fn(), repair: vi.fn() },
     } as unknown as AgentWorkflowServices;
     const actor = createActor(createAgentWorkflowMachine(services), {
       input: {
         taskId: current.taskId,
-        recovery: { state: 'probing', probeAttempt: 0, repairCount: 0 },
+        recovery: { state: 'probing', probeAttempt: 0 },
         recover: false,
       },
     });

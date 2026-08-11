@@ -60,7 +60,6 @@ function workflow(repository = new InMemoryAgentRepository()) {
     probe: { probe },
     answer: {
       answerDirect,
-      finalize: vi.fn(async () => finalAnswer()),
     },
     eventSink: { emit: vi.fn() },
     now: () => '2026-07-24T00:00:00.000Z',

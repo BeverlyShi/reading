@@ -64,7 +64,9 @@ function roundPct(n, total) {
 
 const TERMINAL_TYPES = new Set(['task_completed', 'task_partial', 'task_blocked', 'task_failed', 'task_cancelled']);
 const PROBE_LABELS = new Set(['探测轮', '探测轮（失败）', 'Probe']);
-const RESEARCH_LABELS = new Set(['研究循环', 'Research', '研究督导', '研究规划']);
+// 'Agent 循环' 是硬切阶段 4 起生产 agent 循环的 label（见 agentV2/appEntryV2Assembly.ts
+// AGENT_LOOP_TRACE_LABEL）；其余三个是历史 trace 的 label，保留以便旧归档仍能归类。
+const RESEARCH_LABELS = new Set(['Agent 循环', '研究循环', 'Research', '研究督导', '研究规划']);
 
 function isResearchLabel(label) {
   return RESEARCH_LABELS.has(label) || (label ?? '').startsWith('研究第');
@@ -126,7 +128,7 @@ function parseTraceFiles(files, since) {
           if (PROBE_LABELS.has(label)) run.hasProbe = true;
           if (isResearchLabel(label)) {
             run.hasResearch = true;
-            if (label === '研究循环') run.researchLoopLabelCount++;
+            if (label === 'Agent 循环' || label === '研究循环') run.researchLoopLabelCount++;
           }
           if (label === '直接作答') run.directTiming = true;
         }

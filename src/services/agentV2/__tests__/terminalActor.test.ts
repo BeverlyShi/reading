@@ -34,7 +34,6 @@ function servicesWithCapturedEvents(repo: InMemoryAgentRepository) {
     probe: { probe: notImplemented('probe') },
     answer: {
       answerDirect: notImplemented('answerDirect'),
-      finalize: notImplemented('finalize'),
     },
     repository: repo,
     eventSink: { emit: (event) => { events.push(event); } },
@@ -54,7 +53,7 @@ describe('persistTerminalState — 终态落库失败兜底（failed/cancelled �
     const actor = createActor(machine, {
       input: {
         taskId,
-        recovery: { state: 'failing', probeAttempt: 0, repairCount: 0 },
+        recovery: { state: 'failing', probeAttempt: 0 },
         recover: false,
       },
     });
@@ -83,7 +82,7 @@ describe('persistTerminalState — 终态落库失败兜底（failed/cancelled �
     const actor = createActor(machine, {
       input: {
         taskId,
-        recovery: { state: 'awaiting_clarification', probeAttempt: 0, repairCount: 0 },
+        recovery: { state: 'awaiting_clarification', probeAttempt: 0 },
         recover: false,
       },
     });
@@ -109,7 +108,7 @@ describe('persistTerminalState — 终态落库失败兜底（failed/cancelled �
     const actor = createActor(machine, {
       input: {
         taskId,
-        recovery: { state: 'failing', probeAttempt: 0, repairCount: 0 },
+        recovery: { state: 'failing', probeAttempt: 0 },
         recover: false,
       },
     });

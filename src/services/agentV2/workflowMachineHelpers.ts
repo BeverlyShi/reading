@@ -5,17 +5,14 @@
  * 外提，机器定义本体不改行为。
  */
 
-import { AGENT_V2_SCHEMA_VERSION, type AgentBlocked, type AgentFailure, type DecisionResolution } from './protocol';
-import { NoFallbackEvidenceError } from './answer/fallbackSummaryV2';
+import type { AgentBlocked, AgentFailure, DecisionResolution } from './protocol';
 import type { WorkflowRecoveryPlan } from './recovery';
-import { failureFrom } from './workflowActors';
 import type { WorkflowActorInput } from './workflowActorShared';
 
 export interface AgentWorkflowContext {
   taskId: string;
   recoveryState: WorkflowRecoveryPlan['state'];
   probeAttempt: number;
-  repairCount: number;
   recover: boolean;
   coverage?: 'complete' | 'partial';
   sourceOperationId?: string;
@@ -31,7 +28,6 @@ export function actorInput(context: AgentWorkflowContext): WorkflowActorInput {
   return {
     taskId: context.taskId,
     probeAttempt: context.probeAttempt,
-    repairCount: context.repairCount,
     recover: context.recover,
     sourceOperationId: context.sourceOperationId,
     resolution: context.resolution,
@@ -41,18 +37,4 @@ export function actorInput(context: AgentWorkflowContext): WorkflowActorInput {
     coverage: context.coverage,
     blocked: context.blocked,
   };
-}
-
-/** summarizing_evidence_v2 的失败收口：区分"没有可摘证据"与其它错误，message 如实反映真实失败点 */
-export function fallbackFailure(error: unknown): AgentFailure {
-  if (error instanceof NoFallbackEvidenceError) {
-    return {
-      schemaVersion: AGENT_V2_SCHEMA_VERSION,
-      code: 'validation_failed',
-      message: '回答未能通过作答闸门校验，且研究结果里没有可用于降级摘要的证据',
-      phase: 'answer',
-      retryable: true,
-    };
-  }
-  return { ...failureFrom(error), phase: 'answer' };
 }

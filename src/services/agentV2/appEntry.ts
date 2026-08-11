@@ -47,7 +47,7 @@ import {
 } from './persistence/summaryStore';
 import { createProbeService } from './probe';
 import { createAnswerService } from './answer/answerService';
-import { createProductionAnswerV2, createProductionResearcherLoop } from './appEntryV2Assembly';
+import { createProductionAgentDriver } from './appEntryV2Assembly';
 import { startAgentTask, type AgentController } from './controller';
 import {
   createDefaultGenerator,
@@ -293,9 +293,9 @@ export async function deleteAgentConversation(conversationId: string): Promise<v
 }
 
 /**
- * 生产 services 装配（BEV-375：probe 仍走 v1；research/answer 收窄为 researcherLoop + answerV2，
- * v1 研究环/作答固定阶段链已下线）。抽成独立函数供 appResume.ts（P2-7 断点恢复编排）复用——
- * 恢复路径与 sendMessageV2 需要同款生产装配，两处各写一份会漂移。
+ * 生产 services 装配（硬切阶段 4：probe 仍走原实现；investigate 分支的研究 + 作答收窄为
+ * 单个 agentDriver）。抽成独立函数供 appResume.ts（P2-7 断点恢复编排）复用——恢复路径与
+ * sendMessageV2 需要同款生产装配，两处各写一份会漂移。
  */
 export function buildProductionServices(
   repository: AgentRepository,
@@ -306,8 +306,7 @@ export function buildProductionServices(
     answer: createAnswerService(),
     repository,
     eventSink,
-    researcherLoop: createProductionResearcherLoop({ repository, eventSink }),
-    answerV2: createProductionAnswerV2(),
+    agentDriver: createProductionAgentDriver(),
   };
 }
 
@@ -505,11 +504,6 @@ export async function sendMessageV2(
         uiSink.emit(event);
       },
     };
-    // BEV-375：v1 研究环（Planner/Supervisor 固定阶段链实现文件，已随本次下线整体删除）
-    // 与作答环 v1 compose/review 入口已随本次下线一并从生产装配移除——researcherLoop/
-    // answerV2 是 investigate 分支唯一的路径（workflowActors.ts 的 research actor 在其
-    // 缺失时抛出明确错误）。probe 仍走 v1（探测阶段未受影响）；answer 收窄为 direct +
-    // finalize（finalize 是纯代码渲染，非 v1 专属，见 answer/answerService.ts 头注释）。
     const services: AgentWorkflowServices = buildProductionServices(repository, eventSink);
 
     void (async () => {
