@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadHistory, loadHistoryBefore, clearConversation, type AIChatMessage, type BookContext, type ResearchScope } from '@/services/aiChatService';
 import { HISTORY_ROUNDS } from '@/services/aiChatStore';
-import { conversationKeyFor } from '@/services/conversationKey';
+import { useActiveSessionId } from '@/hooks/useActiveSessionId';
 import { deleteAgentConversation } from '@/services/agentV2/appEntry';
 import { loadSummarizedMessageIds } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
@@ -51,8 +51,8 @@ export function useChatPanel(props: {
   const [hasEarlier, setHasEarlier] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
 
-  // 空主题下无锚点书：bookId 留空串，会话键与焦点冻结都改由 scope.projectId 承担
-  //（conversationKeyFor 有 scope 就不看 bookId；focusFor 有 scope 时本就不冻结 currentBook）。
+  // 空主题下无锚点书：bookId 留空串，焦点冻结改由 scope.projectId 承担
+  //（focusFor 有 scope 时本就不冻结 currentBook）。会话键与浏览环境无关，见下方 convKey。
   const bookId = book?.id ?? '';
   const bookCtx = useMemo<BookContext>(() => ({
     bookId,
@@ -62,8 +62,9 @@ export function useChatPanel(props: {
     scope: researchScope,
   }), [bookId, book?.title, book?.author, currentChapter, researchScope]);
 
-  // BEV-368：统一会话键——ChatPanel 历史层与 agentV2 记忆层共用，不再各自按 book.id 拼键
-  const convKey = useMemo(() => conversationKeyFor(bookCtx), [bookCtx]);
+  // BEV-368：统一会话键——ChatPanel 历史层与 agentV2 记忆层共用，不再各自按 book.id 拼键。
+  // 多 Session 后它是「当前选中的 Session id」，切 Session 时下面的历史加载 effect 随之重跑。
+  const convKey = useActiveSessionId();
 
   // 全局运行态（悬浮球状态点同源）：面板可能关着，副标题据此与它保持一致
   const runState = useAgentShellStore(s => s.runState);
@@ -164,7 +165,7 @@ export function useChatPanel(props: {
     try {
       // A2 删除口径统一：V1 的 clearConversation 只清 ai_conversations，agent 侧记忆
       //（agent_messages + 滚动摘要）不清就会继续注入 agent——用户删了对话模型却还记得。
-      // convKey 与 agent 侧 conversationId 同为 conversationKeyFor 产物，同串直传，无需映射。
+      // convKey 与 agent 侧 conversationId 同为当前 Session id，同串直传，无需映射。
       //
       // F9 顺序：agent 记忆**先**删。两步不是一个事务，中途失败必留残缺态，只能挑代价小的那种：
       // agent 先失败 ⇒ V1 对话完好、UI 不清，用户原地重试即可；反过来 V1 先删掉再失败，

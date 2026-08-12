@@ -2,7 +2,7 @@ import { Fragment, useEffect } from 'react';
 import { Sparkles, ChevronDown, Trash2, AlertTriangle, TriangleAlert, Wand2, Loader2, Square, X, BookOpen, Pin, PinOff, PictureInPicture2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { conversationKeyFor } from '@/services/conversationKey';
+import { useActiveSessionId } from '@/hooks/useActiveSessionId';
 import { ChatInput } from './ChatInput';
 import { MessageBubble } from './components/MessageBubble';
 import { ChatEmptyState } from './components/ChatEmptyState';
@@ -73,9 +73,9 @@ export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) 
     showClearConfirm, setShowClearConfirm, handleClearConversation,
   } = useChatPanel({ initialContext: pendingContext, book, currentChapter, canvasScope, researchScope });
 
-  // P1-4：滚动摘要降级信号。与 useChatStream/useChatPanel 内部的 convKey 同款口径
-  // （conversationKeyFor 只看 bookId/scope，不看 title 等其余字段）——不为此新增 props 穿透。
-  const convKey = conversationKeyFor({ bookId: book?.id ?? '', scope: researchScope });
+  // P1-4：滚动摘要降级信号。与 useChatStream/useChatPanel 内部的 convKey 同源
+  // （都取当前选中的 Session id）——不为此新增 props 穿透。
+  const convKey = useActiveSessionId();
   const summaryHealth = useSummaryHealth(convKey);
 
   // 「重新回答」只对「列表末尾恰好是 AI 回答」的那条开放（与 regenerateLast 的守卫同口径——

@@ -30,7 +30,7 @@ import {
   type FrozenTask,
 } from './protocol';
 import { SqlAgentRepository } from './persistence';
-import { GLOBAL_CONVERSATION_KEY } from '../conversationKey';
+import { ensureDefaultSession, sessionExists } from './persistence/sessionStore';
 import { saveMessage as saveAgentTurn } from './persistence/conversationStore';
 import { saveRollingSummary } from './persistence/summaryStore';
 import { publishResumeDelivery } from './resumeDelivery';
@@ -90,6 +90,15 @@ export async function resumeUnfinishedAgentTasks(
   const buildServices = overrides.buildServices ?? buildProductionServices;
   const now = overrides.now ?? (() => new Date().toISOString());
 
+  // 默认 Session 的元数据补齐挂在这里：这是启动时必跑且只跑一次的位置，且提问热路径上
+  // 不能再多一次写库。失败单独吞掉——Session 标题只是展示元数据，不该连累断点恢复
+  //（下面的续跑判据 sessionExists 读的是 v68 就已存在的行，与本次补齐无关）。
+  try {
+    await ensureDefaultSession();
+  } catch (error) {
+    console.warn('[agentV2] ensureDefaultSession 失败，默认会话元数据本次未补齐', error);
+  }
+
   try {
     const tasks = await repository.listUnfinishedTasks();
     const cutoffMs = Date.parse(now()) - RESUME_MAX_AGE_MS;
@@ -100,8 +109,14 @@ export async function resumeUnfinishedAgentTasks(
       // FrozenTask.request 里冻结的是旧分片键（project:/book:），迁移只重挂了库里的行、
       // 改不了这份冻结 JSON——续跑的回答会落到一条谁也读不到的会话上。留库不动，
       // 每次启动扫到就跳过（不落终态：这批任务本就没人在等它的结果）。
-      if (task.request.conversationId !== GLOBAL_CONVERSATION_KEY) {
-        console.warn(`[agentV2] resumeUnfinishedAgentTasks: 迁移前的旧会话任务不续跑（taskId=${task.taskId}）`);
+      // 多 Session（阶段 3）后合法会话键不止一个，判据从「等于全局键」改成「库里有对应的
+      // Session 行」：旧分片键的父行早已被 v68 删掉，同样落不进这张表，语义不变；而新建的
+      // Session 也不会被这条护栏误伤。
+      if (!(await sessionExists(task.request.conversationId))) {
+        console.warn(
+          '[agentV2] resumeUnfinishedAgentTasks: 冻结的会话已不在库里，不续跑'
+          + `（taskId=${task.taskId} conversationId=${task.request.conversationId}）`,
+        );
         continue;
       }
       if (task.request.origin === 'eval') {

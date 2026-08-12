@@ -84,7 +84,7 @@ function App() {
   // 并发争抢模型调用、拉高单题耗时，其 trace 还会被记到当前评测题名下污染采集。
   //
   // P1-5：恢复的真实答案（answer）在没有对应会话面板开着时经 toast 上屏。
-  // 跨主题连续时间线（B 块）后会话只有一条（GLOBAL_CONVERSATION_KEY），conversationId 里
+  // 跨主题连续时间线（B 块）后会话不按书/主题分片（默认 Session 即 DEFAULT_SESSION_ID），conversationId 里
   // 不再含书/主题信息，「查看」也就无处可跳——只把助手浮层打开，回答就在面板的时间线里。
   useEffect(() => {
     if (import.meta.env.VITE_INVESTMENT_COVERAGE_EVALS !== '1') {

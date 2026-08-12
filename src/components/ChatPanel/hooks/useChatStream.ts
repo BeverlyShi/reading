@@ -10,7 +10,7 @@ import {
 } from '@/services/aiChatService';
 import type { WebCitation } from '@/services/citationLocator';
 import { sendMessageV2 } from '@/services/agentV2/appEntry';
-import { conversationKeyFor } from '@/services/conversationKey';
+import { useActiveSessionId } from '@/hooks/useActiveSessionId';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { environmentLabel } from '../chatUtils';
 import type { Anchor } from '../types';
@@ -46,8 +46,9 @@ export function useChatStream(deps: {
 }) {
   const { initialContext, bookCtx, followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, messagesRef, runSummarizeRef, stickToBottomNow } = deps;
 
-  // BEV-368：统一会话键——历史落库/回灌按会话键，不再按 book.id
-  const convKey = conversationKeyFor(bookCtx);
+  // BEV-368：统一会话键——历史落库/回灌按会话键，不再按 book.id；
+  // 多 Session 后这个键就是当前选中的 Session id（与 agent 侧 conversationId 同源）
+  const convKey = useActiveSessionId();
 
   const [contextText, setContextText] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);

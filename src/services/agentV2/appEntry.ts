@@ -63,15 +63,12 @@ import { attachTerminalFallback } from './terminalFallback';
 import type { AgentEventSink, AgentRepository, AgentWorkflowServices } from './services';
 import type { AgentProgressEvent, BookContext, Citation, SendMessageCallbacks } from '../aiChatService';
 import type { WebCitation } from '../citationLocator';
-import { conversationKeyFor } from '../conversationKey';
+import { activeConversationKey } from '../conversationKey';
+import { touchSession } from './persistence/sessionStore';
 import { environmentTagOf } from './conversationEnv';
 import { taskContractFor } from './agent/taskContract';
 
 // ── FrozenTask 组装 ──────────────────────────────────────────────────────────
-
-// BEV-368：会话键改用 conversationKeyFor（project:项目id 取代 topic:主题名）——与 ChatPanel
-// 历史层（ai_conversations）共用同一份键，两入口（深入研究 / 单书卡片）看到同一份会话。
-const conversationIdFor = conversationKeyFor;
 
 function focusFor(bookCtx: BookContext, quotedText: string | null): AgentFocus {
   const focus: AgentFocus = {};
@@ -148,7 +145,9 @@ function buildFrozenTask(
     request: {
       schemaVersion: AGENT_V2_SCHEMA_VERSION,
       requestId: crypto.randomUUID(),
-      conversationId: conversationIdFor(bookCtx),
+      // BEV-368：会话键与 ChatPanel 历史层（ai_conversations）共用同一份，两入口
+      // （深入研究 / 单书卡片）看到同一份会话；多 Session 后它是当前选中的 Session id。
+      conversationId: activeConversationKey(),
       userMessage: question,
       runId,
       createdAt,
@@ -511,6 +510,12 @@ export async function sendMessageV2(
           id: task.request.conversationId,
           scopeKind: bookCtx.scope ? 'project' : 'book',
           scopeId: bookCtx.scope ? bookCtx.scope.projectId : bookCtx.bookId,
+        });
+        // Session 的「最近活跃」跟真实使用走（会话列表据此排序）。纯展示元数据，落库失败
+        // 不该拖累提问——外层 catch 会把异常翻成 onError，等于一次排序时间戳写坏就答不了题。
+        // 但不能无声吞：吞掉之后「会话列表顺序不对」将查无可查。
+        await touchSession(task.request.conversationId).catch((error: unknown) => {
+          console.warn('[agentV2] touchSession 失败，会话「最近活跃」本轮未更新', error);
         });
         if (persistTurns) {
           // env：本轮发问时用户所在的环境（主题 / 单书 / 书架）。会话键全局唯一之后，
