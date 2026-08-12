@@ -132,6 +132,9 @@ export async function runAgentLoop(
   // 起始上下文与工具清单一次编译成型，驱动器自己不拼任何一段（方案 §4.4）
   const compiled = await compileAgentContext({
     packet,
+    // 范围与主题清单都取自冻结包：本轮的解析结果在提问那一刻就定死了，循环内不再变
+    taskScope: packet.taskScope,
+    knownTopicIds: packet.knownTopicIds,
     currentDateLine: deps.currentDateLine ?? formatCurrentDateLine(),
     softBookPreference: deps.softBookPreference ?? false,
     ...(deps.systemPrompt ? { systemPromptOverride: deps.systemPrompt } : {}),

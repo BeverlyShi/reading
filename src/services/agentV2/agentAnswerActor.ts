@@ -12,14 +12,11 @@
 
 import {
   assertFinalAnswer,
-  isValidatedExplicitConversationConstraint,
-  isValidatedPriorAnswer,
   parseRef,
   type AgentBlocked,
   type FinalAnswer,
   type FrozenTask,
   type ResourceDescriptor,
-  type RollingSummary,
   type SummaryReferent,
 } from './protocol';
 import { annotateEnvSwitches, environmentTagOf } from './conversationEnv';
@@ -157,10 +154,10 @@ async function recalledMemoriesFor(
     ? await conversationStore.loadMessageEnv(conversationId, usableSummary.coveredThroughMessageId)
     : undefined;
   const envChanged = Boolean(summaryEnv) && summaryEnv !== currentEnv;
-  const summaryText = usableSummary ? summaryDigest(usableSummary, { envChanged }) : undefined;
   return {
     memories: {
-      ...(summaryText ? { summaryText } : {}),
+      // 只取数不投影：安全字段过滤、scope 投影与 envChanged 剥离都在 SessionSummaryProvider
+      ...(usableSummary ? { summary: { state: usableSummary.state, envChanged } } : {}),
       recentTurns: annotateEnvSwitches(
         trimRecentTurns(turns, TOKEN_BUDGET.recentMax)
           .map(turn => ({
@@ -179,30 +176,23 @@ async function recalledMemoriesFor(
 }
 
 /**
- * 摘要的安全投影文本：版本 / 哈希 / 覆盖指针不外泄，
- * activeGoal 明确改名 historicalGoal（不能与本轮问题争夺「当前目标」），约束与旧回答只出
- * 已验证条目。指代索引 referents 一并带上——「第二点」「那本书」正是靠它落到具体对象。
+ * 本轮范围写回提问消息（§4.2）：摘要更新是任务结束后的异步批处理，一批可能横跨多轮、
+ * 多个范围，只有按 sourceMessageId 回查才能给每个新条目盖对章——所以 scope 挂在消息上。
  *
- * envChanged（本轮环境与摘要生成时的环境不同）时剥掉 historicalGoal 与 referents：这两项
- * 是把指代拉向旧对象的力量本身，用户已经换到新主题时它们只会让「这个主题」继续落回旧书；
- * 事实性的 priorAnswers 保留（换主题不会让「上次答过什么」变成假的）。
+ * 失败只 warn 不上抛：范围留痕丢了，最坏结果是那几条摘要没有 scope、每轮都注入（啰嗦）；
+ * 而让一次 UPDATE 失败把用户的提问打断，是实打实的功能损失。
  */
-function summaryDigest(summary: RollingSummary, opts?: { envChanged?: boolean }): string {
-  const { activeGoal, constraints, priorAnswers, referents, ...rest } = summary.state;
-  const envChanged = opts?.envChanged ?? false;
-  const projection = {
-    ...rest,
-    ...(envChanged ? {} : { referents }),
-    ...(activeGoal && !envChanged ? { historicalGoal: activeGoal } : {}),
-    constraints: constraints.filter(isValidatedExplicitConversationConstraint),
-    priorAnswers: priorAnswers.filter(isValidatedPriorAnswer).map(answer => ({
-      messageRef: answer.messageRef,
-      summary: answer.summary,
-      evidenceIds: answer.evidenceIds,
-      limitations: answer.limitations,
-    })),
-  };
-  return JSON.stringify(projection);
+async function recordMessageScope(task: FrozenTask, scope: { topicIds: string[]; bookIds: string[] }): Promise<void> {
+  if (!task.request.userMessageId) return;
+  try {
+    await conversationStore.setMessageScope(
+      task.request.conversationId,
+      task.request.userMessageId,
+      { topicIds: scope.topicIds, bookIds: scope.bookIds },
+    );
+  } catch (e) {
+    console.warn('[agentV2] 本轮范围写回消息失败（不影响提问）:', e);
+  }
 }
 
 export function createAgentAnswerActor(services: AgentWorkflowServices) {
@@ -239,6 +229,7 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
         rejectedIds: scope.rejectedIds,
         degraded: scope.degraded,
       });
+      await recordMessageScope(task, scope.scope);
       const { packet, softBookPreference } = buildAgentRunPlan({
         question: task.request.userMessage,
         books,
@@ -248,6 +239,7 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
         recalledMemories,
         taskScope: scope.scope,
         retrievalGrant: scope.grant,
+        knownTopicIds: scope.knownTopicIds,
         sourceConstraintMode: task.contract.sourceConstraint.mode,
         researchSessionId: session.researchSessionId,
         conversationId: task.request.conversationId,

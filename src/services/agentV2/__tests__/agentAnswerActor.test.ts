@@ -35,6 +35,7 @@ import {
   type FrozenTask,
   type SearchCandidateRecord,
 } from '../protocol';
+import { sessionSummaryProvider } from '../context/providers';
 import type { AgentDriverInput, AgentWorkflowServices } from '../services';
 import type { AgentRunResult } from '../agent/agentDriver';
 import type { AgentEvidence } from '../agent/types';
@@ -280,7 +281,7 @@ describe('agentAnswerActor · 冻结任务包', () => {
       { role: 'assistant', content: '第一点是……', messageId: 'm2' },
     ]);
     // 没有可用摘要（本会话没写过）时不注入摘要段，不编空壳
-    expect(seen!.packet.recalledMemories.summaryText).toBeUndefined();
+    expect(seen!.packet.recalledMemories.summary).toBeUndefined();
   });
 
   it('跨主题时剥离旧 goal/referents，但保留已验证的 prior answer', async () => {
@@ -340,7 +341,21 @@ describe('agentAnswerActor · 冻结任务包', () => {
     await createAgentAnswerActor(services)
       .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
 
-    const digest = JSON.parse(seen!.packet.recalledMemories.summaryText!) as Record<string, unknown>;
+    // 换主题的判定在 actor（envChanged），剥离在 Provider——这里连起来验，
+    // 免得两边各自「通过」而拼起来不成立
+    expect(seen!.packet.recalledMemories.summary?.envChanged).toBe(true);
+    const compiled = await sessionSummaryProvider.collect({
+      packet: seen!.packet,
+      taskScope: seen!.packet.taskScope,
+      knownTopicIds: seen!.packet.knownTopicIds,
+      currentDateLine: '2026 年 8 月 12 日',
+      softBookPreference: false,
+    });
+    const rendered = compiled.sections[0].render;
+    if (rendered.target !== 'message' || typeof rendered.message.content !== 'string') {
+      throw new Error('摘要段应当是一条 user 消息');
+    }
+    const digest = JSON.parse(rendered.message.content.split('\n')[1]) as Record<string, unknown>;
     expect(digest).not.toHaveProperty('historicalGoal');
     expect(digest).not.toHaveProperty('referents');
     expect(digest.priorAnswers).toEqual([{

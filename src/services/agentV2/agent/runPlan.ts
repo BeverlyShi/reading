@@ -35,6 +35,8 @@ export interface AgentRunPlanInput {
   /** 本轮范围解析结果与检索沙箱（taskScopeResolver 产出）：这里只转交给组装层 */
   taskScope: TaskScope;
   retrievalGrant: RetrievalGrant;
+  /** 现存主题 id 清单（范围解析顺带查到的），摘要投影判「主题是否已删」要用 */
+  knownTopicIds?: string[];
   sourceConstraintMode: SourceConstraint['mode'];
   researchSessionId: string;
   conversationId: string;
@@ -123,6 +125,7 @@ export function buildAgentRunPlan(input: AgentRunPlanInput): AgentRunPlan {
     ...(input.recalledMemories ? { recalledMemories: input.recalledMemories } : {}),
     taskScope: input.taskScope,
     retrievalGrant: input.retrievalGrant,
+    ...(input.knownTopicIds ? { knownTopicIds: input.knownTopicIds } : {}),
     policy: { webAllowed },
     researchSessionId: input.researchSessionId,
     conversationId: input.conversationId,

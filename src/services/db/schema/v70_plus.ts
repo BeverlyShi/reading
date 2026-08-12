@@ -21,4 +21,15 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       ALTER TABLE agent_conversations ADD COLUMN last_active_at INTEGER;
     `,
   },
+  {
+    // v71: 消息上留本轮范围（上下文架构 阶段 4-2）。摘要更新是任务结束后的异步批处理，一批
+    //  可能横跨多轮、多个范围，拿「当前这轮的 scope」去盖所有新条目必然张冠李戴——scope 得能
+    //  按 sourceMessageId 回查，所以挂在消息上。存 TaskScope 的 JSON（{topicIds,bookIds}）。
+    //  可空：v71 之前的消息没有留痕，缺省即「不知道当时什么范围」，摘要条目就不盖章、
+    //  落进会话全局桶每轮必注入（§4.2 兜底规则一）。
+    version: 71,
+    sql: `
+      ALTER TABLE agent_messages ADD COLUMN scope TEXT;
+    `,
+  },
 ];

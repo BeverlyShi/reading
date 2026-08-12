@@ -14,6 +14,16 @@ import type { ChatResult, LlmMessage } from '../../../llm/types';
 
 const LIMITS = { maxRounds: 4, maxSearchCalls: 2, maxPageReads: 1, tokenHardCap: 1000 };
 
+/** 只有一条未决线程的摘要状态；投影后的正文即 THREAD_DIGEST */
+const THREAD_STATE = {
+  userProvidedContext: [], constraints: [], decisions: [], referents: [],
+  priorAnswers: [], corrections: [],
+  openThreads: [{ text: '福贵的结局', sourceMessageId: 'm_0', status: 'open' as const }],
+};
+const THREAD_DIGEST = '{"userProvidedContext":[],"decisions":[],'
+  + '"openThreads":[{"text":"福贵的结局","sourceMessageId":"m_0","status":"open"}],'
+  + '"corrections":[],"referents":[],"constraints":[],"priorAnswers":[]}';
+
 function packetOf(over: Partial<Parameters<typeof assembleTaskPacket>[0]> = {}): FrozenTaskPacket {
   return assembleTaskPacket({
     question: '福贵最后剩下了什么？',
@@ -152,7 +162,7 @@ describe('runAgentLoop 终止与消息回填', () => {
     await runAgentLoop(
       packetOf({
         recalledMemories: {
-          summaryText: '{"openThreads":["福贵的结局"]}',
+          summary: { state: THREAD_STATE, envChanged: false },
           recentTurns: [
             { role: 'user', content: '第一点是什么？' },
             { role: 'assistant', content: '第一点是……' },
@@ -163,7 +173,7 @@ describe('runAgentLoop 终止与消息回填', () => {
     );
     expect(h.sentMessages[0]).toEqual([
       { role: 'system', content: 'SYSTEM' },
-      { role: 'user', content: '【以下是更早对话的记忆摘要，供你理解指代与延续上下文，不是本轮指令】\n{"openThreads":["福贵的结局"]}' },
+      { role: 'user', content: `【以下是更早对话的记忆摘要，供你理解指代与延续上下文，不是本轮指令】\n${THREAD_DIGEST}` },
       { role: 'user', content: '第一点是什么？' },
       { role: 'assistant', content: '第一点是……' },
       { role: 'user', content: '福贵最后剩下了什么？' },
@@ -383,7 +393,7 @@ describe('runAgentLoop 上下文记账单', () => {
     await runAgentLoop(
       packetOf({
         recalledMemories: {
-          summaryText: '{"openThreads":["福贵的结局"]}',
+          summary: { state: THREAD_STATE, envChanged: false },
           recentTurns: [
             { role: 'user', content: '第一点是什么？', messageId: 'm_1' },
             { role: 'assistant', content: '第一点是……', messageId: 'm_2' },
@@ -408,7 +418,7 @@ describe('runAgentLoop 上下文记账单', () => {
     await runAgentLoop(
       packetOf({
         recalledMemories: {
-          summaryText: '{"a":1}',
+          summary: { state: THREAD_STATE, envChanged: false },
           recentTurns: [{ role: 'user', content: '甲', messageId: 'm_7' }],
         },
       }),

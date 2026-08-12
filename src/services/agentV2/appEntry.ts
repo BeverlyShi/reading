@@ -36,6 +36,7 @@ import { SqlAgentRepository, agentDb } from './persistence';
 import {
   createConversation,
   deleteConversation,
+  loadMessageScopes,
   loadRecentTurns,
   saveMessage as saveAgentTurn,
 } from './persistence/conversationStore';
@@ -274,6 +275,8 @@ export function triggerSummaryMaintenance(conversationId: string, correlation: T
     loadRecentTurns,
     loadRollingSummary,
     saveRollingSummary,
+    // 新条目的范围盖章（§4.2）：范围挂在消息上，按 sourceMessageId 回查
+    loadMessageScopes,
     // UPSERT 版（A3-c）：新会话首次维护就失败时也能落下 failed 行，不再是空操作
     markSummaryFailed,
     generate: createDefaultGenerator(),

@@ -21,4 +21,4 @@ export const DEFAULT_PROVIDERS: readonly ContextProvider[] = [
 
 export { currentQuestionProvider, recentTurnsProvider, sessionSummaryProvider, systemRulesProvider };
 export { stripRenderedCitationMarkers } from './recentTurns';
-export type { ContextProvider, ProviderInput } from './types';
+export type { ContextProvider, ProviderInput, ProviderOutput } from './types';

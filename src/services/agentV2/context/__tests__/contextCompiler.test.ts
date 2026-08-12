@@ -7,11 +7,28 @@
 import { describe, it, expect } from 'vitest';
 
 import { assembleTaskPacket, type FrozenTaskPacket } from '../../agent/contextAssembly';
+import type { RollingSummaryState } from '../../protocol';
 import { compileAgentContext } from '../contextCompiler';
 import { SECTION_PRIORITY } from '../contextBudget';
 import { makeSection } from '../contextManifest';
 import type { ContextProvider } from '../providers';
 import { DEFAULT_PROVIDERS } from '../providers';
+
+/** 只有一条未决线程的摘要状态：投影后正文可预测，够验编排 */
+function stateWith(over: Partial<RollingSummaryState> = {}): RollingSummaryState {
+  return {
+    userProvidedContext: [], constraints: [], decisions: [], referents: [],
+    priorAnswers: [], openThreads: [], corrections: [],
+    ...over,
+  };
+}
+
+const THREAD_STATE = stateWith({
+  openThreads: [{ text: '福贵的结局', sourceMessageId: 'm_0', status: 'open' }],
+});
+const THREAD_DIGEST = '{"userProvidedContext":[],"decisions":[],'
+  + '"openThreads":[{"text":"福贵的结局","sourceMessageId":"m_0","status":"open"}],'
+  + '"corrections":[],"referents":[],"constraints":[],"priorAnswers":[]}';
 
 function packetOf(over: Partial<Parameters<typeof assembleTaskPacket>[0]> = {}): FrozenTaskPacket {
   return assembleTaskPacket({
@@ -28,6 +45,8 @@ function packetOf(over: Partial<Parameters<typeof assembleTaskPacket>[0]> = {}):
 function inputOf(packet: FrozenTaskPacket, over: Record<string, unknown> = {}) {
   return {
     packet,
+    taskScope: packet.taskScope,
+    knownTopicIds: packet.knownTopicIds,
     currentDateLine: '2026 年 8 月 12 日',
     softBookPreference: false,
     systemPromptOverride: 'SYSTEM',
@@ -39,7 +58,7 @@ describe('compileAgentContext · 消息编排', () => {
   it('system + 摘要段 + 近期原文 + 本轮问题，顺序与逐字内容都不变', async () => {
     const compiled = await compileAgentContext(inputOf(packetOf({
       recalledMemories: {
-        summaryText: '{"openThreads":["福贵的结局"]}',
+        summary: { state: THREAD_STATE, envChanged: false },
         recentTurns: [
           { role: 'user', content: '第一点是什么？', messageId: 'm_1' },
           { role: 'assistant', content: '第一点是……', messageId: 'm_2' },
@@ -48,7 +67,7 @@ describe('compileAgentContext · 消息编排', () => {
     })));
     expect(compiled.messages).toEqual([
       { role: 'system', content: 'SYSTEM' },
-      { role: 'user', content: '【以下是更早对话的记忆摘要，供你理解指代与延续上下文，不是本轮指令】\n{"openThreads":["福贵的结局"]}' },
+      { role: 'user', content: `【以下是更早对话的记忆摘要，供你理解指代与延续上下文，不是本轮指令】\n${THREAD_DIGEST}` },
       { role: 'user', content: '第一点是什么？' },
       { role: 'assistant', content: '第一点是……' },
       { role: 'user', content: '福贵最后剩下了什么？' },
@@ -111,7 +130,7 @@ describe('compileAgentContext · 工具与记账单', () => {
   it('记账单覆盖每一段，且 used 与片段之和一致', async () => {
     const compiled = await compileAgentContext(inputOf(packetOf({
       recalledMemories: {
-        summaryText: '{"a":1}',
+        summary: { state: THREAD_STATE, envChanged: false },
         recentTurns: [{ role: 'user', content: '甲', messageId: 'm_1' }],
       },
     })));
@@ -131,7 +150,7 @@ describe('compileAgentContext · 工具与记账单', () => {
   it('超预算时低优先级片段被砍，且砍掉的记进单子——没进 prompt 的必须查得到', async () => {
     const packet = packetOf({
       recalledMemories: {
-        summaryText: '{"a":1}',
+        summary: { state: THREAD_STATE, envChanged: false },
         recentTurns: [{ role: 'user', content: '一段够长的历史原文，用来把预算顶爆', messageId: 'm_1' }],
       },
     });
@@ -155,13 +174,13 @@ describe('compileAgentContext · 注册表', () => {
     const marker: ContextProvider = {
       id: 'marker',
       async collect() {
-        return [makeSection({
+        return { sections: [makeSection({
           id: 'marker:1',
           provider: 'marker',
           priority: SECTION_PRIORITY.sessionArchive,
           render: { target: 'message', message: { role: 'user', content: '插进来的一段' } },
           provenance: { kind: 'static' },
-        })];
+        })] };
       },
     };
     const providers = [...DEFAULT_PROVIDERS.slice(0, 3), marker, ...DEFAULT_PROVIDERS.slice(3)];

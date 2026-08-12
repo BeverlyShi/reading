@@ -10,11 +10,15 @@
  */
 
 import type { FrozenTaskPacket } from '../../agent/contextAssembly';
-import type { ContextSection } from '../../protocol/contextCompiler';
+import type { ContextSection, ExcludedSection, TaskScope } from '../../protocol/contextCompiler';
 
 /** Provider 看得到的全部输入：本轮冻结任务包 + 渲染期参数 */
 export interface ProviderInput {
   packet: FrozenTaskPacket;
+  /** 本轮范围（生产路径取自 packet.taskScope；摘要按它投影，见 SessionSummaryProvider） */
+  taskScope: TaskScope;
+  /** 现存主题 id 清单，摘要投影判「主题是否已删」用（生产路径取自 packet.knownTopicIds） */
+  knownTopicIds: readonly string[];
   currentDateLine: string;
   softBookPreference: boolean;
   /** 调用方直接给出的 system prompt（Lab 面板测评时传）；给出即不再套生产模板 */
@@ -23,7 +27,18 @@ export interface ProviderInput {
   systemPromptTemplate?: string;
 }
 
+/**
+ * 一次 collect 的产出。除了要摆上桌的片段，还要交出**自己主动筛掉的那些**——
+ * 「少注入一条相关记忆」是用户察觉不到的静默失忆，只有 100% 记进 Manifest 才能从
+ * 事故变成可排查的日志（方案 §4.2 兜底规则四）。
+ */
+export interface ProviderOutput {
+  sections: ContextSection[];
+  /** 本 Provider 自己筛掉的片段：不进 prompt，但必须进 Manifest */
+  excluded?: ExcludedSection[];
+}
+
 export interface ContextProvider {
   id: string;
-  collect(input: ProviderInput): Promise<ContextSection[]>;
+  collect(input: ProviderInput): Promise<ProviderOutput>;
 }

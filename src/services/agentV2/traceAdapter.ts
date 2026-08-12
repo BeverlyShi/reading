@@ -226,6 +226,8 @@ export interface SummaryMaintenanceTraceInfo {
   fieldCounts?: Record<string, number>;
   /** 元素级外形校验拒收数（跨批累加） */
   rejectedByShape?: number;
+  /** 模型自产 scope 被丢弃的元素数（跨批累加，§4.2：范围只许代码盖章） */
+  rejectedScopes?: number;
   /** ref 真值校验拒收数（跨批累加） */
   rejectedByRef?: number;
   /** 被 trimState 条数上界挤出 state 的元素数（跨批累加，A3-e） */
@@ -242,6 +244,7 @@ export function traceV2SummaryMaintenance(
     const detail = [
       info.batches !== undefined ? `批数=${info.batches}` : null,
       info.rejectedByShape ? `外形拒收=${info.rejectedByShape}` : null,
+      info.rejectedScopes ? `模型自产scope=${info.rejectedScopes}` : null,
       info.rejectedByRef ? `ref拒收=${info.rejectedByRef}` : null,
       info.droppedByLimit ? `上限挤出=${info.droppedByLimit}` : null,
       info.stateTokens !== undefined ? `state≈${info.stateTokens}token` : null,

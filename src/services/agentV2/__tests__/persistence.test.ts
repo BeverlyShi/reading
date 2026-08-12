@@ -137,6 +137,43 @@ describe('SqlAgentRepository round-trip', () => {
     expect(turns.map(t => t.messageId)).toEqual(['m0','m1','m2','m3','m4','m5','m6','m7']);
   });
 
+  // 摘要更新是任务结束后的异步批处理，一批可能横跨多个范围——scope 得能按 sourceMessageId
+  // 回查，所以挂在消息上（迁移 v71）。读不出来一律当「不知道」，绝不能因此把整批摘要搞挂：
+  // 没有 scope 的条目会落进会话全局桶每轮必注入，比抛错安全得多。
+  describe('消息上的范围留痕', () => {
+    const SCOPE = { topicIds: ['t1'], bookIds: ['b1', 'b2'] };
+
+    it('写进去读得回来，按 id 批量取', async () => {
+      await conversationStore.createConversation({ id: 'conv-scope' });
+      await conversationStore.saveMessage('conv-scope', 'user', '问题一', 'u1', ISO);
+      await conversationStore.saveMessage('conv-scope', 'user', '问题二', 'u2', ISO);
+      await conversationStore.setMessageScope('conv-scope', 'u1', SCOPE);
+
+      const scopes = await conversationStore.loadMessageScopes('conv-scope', ['u1', 'u2']);
+      expect(scopes.get('u1')).toEqual(SCOPE);
+      // v71 之前的消息没有留痕，缺省即「不知道当时什么范围」
+      expect(scopes.has('u2')).toBe(false);
+    });
+
+    it('JSON 损坏的行跳过而不是抛，其余照常返回', async () => {
+      await conversationStore.createConversation({ id: 'conv-scope-bad' });
+      await conversationStore.saveMessage('conv-scope-bad', 'user', '问题一', 'u1', ISO);
+      await conversationStore.saveMessage('conv-scope-bad', 'user', '问题二', 'u2', ISO);
+      await conversationStore.setMessageScope('conv-scope-bad', 'u2', SCOPE);
+      await (holder.db as { execute: (sql: string, p: unknown[]) => Promise<unknown> })
+        .execute('UPDATE agent_messages SET scope = ? WHERE id = ?', ['{不是 JSON', 'u1']);
+
+      const scopes = await conversationStore.loadMessageScopes('conv-scope-bad', ['u1', 'u2']);
+      expect(scopes.has('u1')).toBe(false);
+      expect(scopes.get('u2')).toEqual(SCOPE);
+    });
+
+    it('id 清单为空时不查库，直接给空表', async () => {
+      await expect(conversationStore.loadMessageScopes('conv-scope', []))
+        .resolves.toEqual(new Map());
+    });
+  });
+
   describe('loadMessageEnv', () => {
     it('assistant 自身有 env 时直接使用自身留痕', async () => {
       await conversationStore.createConversation({ id: 'conv-env-own' });

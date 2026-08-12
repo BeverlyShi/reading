@@ -6,6 +6,12 @@
  */
 import { describe, it, expect } from 'vitest';
 import { buildAgentRunPlan } from '../runPlan';
+import type { RollingSummaryState } from '../../protocol';
+
+const SUMMARY_STATE: RollingSummaryState = {
+  userProvidedContext: [], constraints: [], decisions: [], referents: [],
+  priorAnswers: [], openThreads: [], corrections: [],
+};
 
 const BASE = {
   question: '福贵最后剩下了什么？',
@@ -49,14 +55,15 @@ describe('buildAgentRunPlan', () => {
     const plan = buildAgentRunPlan({
       ...BASE,
       recalledMemories: {
-        summaryText: '{"openThreads":[]}',
+        summary: { state: SUMMARY_STATE, envChanged: false },
         recentTurns: [
           { role: 'user', content: '第一点是什么？' },
           { role: 'assistant', content: '第一点是……' },
         ],
       },
     });
-    expect(plan.packet.recalledMemories.summaryText).toBe('{"openThreads":[]}');
+    // 摘要状态原样转交（投影归 SessionSummaryProvider，这里不该动它一个字段）
+    expect(plan.packet.recalledMemories.summary).toEqual({ state: SUMMARY_STATE, envChanged: false });
     expect(plan.packet.recalledMemories.recentTurns).toEqual([
       { role: 'user', content: '第一点是什么？' },
       { role: 'assistant', content: '第一点是……' },

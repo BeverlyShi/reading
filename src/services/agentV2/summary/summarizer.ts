@@ -11,7 +11,13 @@ import { chatComplete } from '../../llm/llmClient';
 import type { LlmMessage } from '../../llm/types';
 import { withLlmTrace } from '../traceLlm';
 import { parseJsonLoose } from '../../jsonParse';
-import { parseRef, type ConversationTurn, type RollingSummary, type SummaryPatch } from '../protocol';
+import {
+  parseRef,
+  type ConversationTurn,
+  type MemoryScope,
+  type RollingSummary,
+  type SummaryPatch,
+} from '../protocol';
 import { estimateConversationTokens, TOKEN_BUDGET } from '../tokens';
 import { applySummaryPatch, assertSummaryPatch, type ApplyPatchResult } from './patch';
 
@@ -202,6 +208,8 @@ async function generateAndApply(params: {
   sourceHash: string;
   mode: 'update' | 'rebuild';
   generate: SummaryPatchGenerator;
+  /** 新条目的范围盖章器（§4.2）；本层只透传，回查在接线层（maintenance.ts） */
+  scopeOf?: (sourceMessageId: string) => MemoryScope | undefined;
 }): Promise<ApplyPatchResult> {
   // 空消息段没有任何可派生的覆盖游标——调用方应在此之前就跳过，走到这里说明接线出错。
   // 用下标而非 Array.prototype.at：tsconfig 的 lib 目标尚未到 ES2022
@@ -226,6 +234,7 @@ async function generateAndApply(params: {
     coveredThroughMessageId: last.messageId,
     summarizerVersion: SUMMARIZER_VERSION,
     refValidator: refValidatorFromTurns(params.refScope),
+    ...(params.scopeOf ? { scopeOf: params.scopeOf } : {}),
   });
 }
 
@@ -246,6 +255,7 @@ export function updateRollingSummary(params: {
   evictedTurns: ConversationTurn[];
   coveredTurns: ConversationTurn[];
   generate: SummaryPatchGenerator;
+  scopeOf?: (sourceMessageId: string) => MemoryScope | undefined;
 }): Promise<ApplyPatchResult> {
   return generateAndApply({
     conversationId: params.conversationId,
@@ -255,6 +265,7 @@ export function updateRollingSummary(params: {
     sourceHash: computeChainedSourceHash(params.prev?.sourceHash ?? null, params.evictedTurns),
     mode: 'update',
     generate: params.generate,
+    ...(params.scopeOf ? { scopeOf: params.scopeOf } : {}),
   });
 }
 
@@ -285,6 +296,7 @@ export function rebuildRollingSummary(params: {
   refScope?: ConversationTurn[];
   chainFrom?: string | null;
   generate: SummaryPatchGenerator;
+  scopeOf?: (sourceMessageId: string) => MemoryScope | undefined;
 }): Promise<ApplyPatchResult> {
   return generateAndApply({
     conversationId: params.conversationId,
@@ -294,5 +306,6 @@ export function rebuildRollingSummary(params: {
     sourceHash: computeChainedSourceHash(params.chainFrom ?? null, params.coveredTurns),
     mode: 'rebuild',
     generate: params.generate,
+    ...(params.scopeOf ? { scopeOf: params.scopeOf } : {}),
   });
 }

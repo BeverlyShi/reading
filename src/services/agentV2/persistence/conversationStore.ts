@@ -12,7 +12,7 @@
  *  - 覆盖已有消息（编辑）即让该会话摘要失效：摘要的 sourceHash 由此不再匹配。
  */
 
-import type { ConversationTurn } from '../protocol';
+import type { ConversationTurn, MemoryScope } from '../protocol';
 import { agentDb, requireAgentDb, isoToMs, msToIso } from './agentDb';
 
 export interface AgentConversationRow {
@@ -146,6 +146,58 @@ export async function loadMessageEnv(
     console.warn('[agentV2] loadMessageEnv 失败:', e);
     return undefined;
   }
+}
+
+/**
+ * 记下这条消息发出时解析到的范围（v71，§4.2）。写路径同 saveMessage 的纪律：失败抛错，
+ * 由调用方决定怎么降级——但调用方（agentAnswerActor）必须 catch，范围留痕失败绝不能拖累提问。
+ */
+export async function setMessageScope(
+  conversationId: string,
+  messageId: string,
+  scope: MemoryScope,
+): Promise<void> {
+  const db = await requireAgentDb('setMessageScope');
+  await db.execute(
+    'UPDATE agent_messages SET scope = ? WHERE conversation_id = ? AND id = ?',
+    [JSON.stringify(scope), conversationId, messageId],
+  );
+}
+
+/**
+ * 批量回查消息范围，供摘要合并时按 sourceMessageId 给新条目盖章。
+ *
+ * 查不到 / JSON 损坏的一律**跳过而不抛**：拿不到范围的条目就是不盖章，落进会话全局桶
+ * 每轮必注入（兜底规则一）。为一条坏 JSON 让整轮摘要维护失败，才是真损失。
+ */
+export async function loadMessageScopes(
+  conversationId: string,
+  messageIds: string[],
+): Promise<Map<string, MemoryScope>> {
+  const out = new Map<string, MemoryScope>();
+  const ids = [...new Set(messageIds.filter(Boolean))];
+  const db = await agentDb();
+  if (!db || ids.length === 0) return out;
+  try {
+    const rows = await db.select<Array<{ id: string; scope: string | null }>>(
+      `SELECT id, scope FROM agent_messages
+        WHERE conversation_id = ? AND id IN (${ids.map(() => '?').join(',')})`,
+      [conversationId, ...ids],
+    );
+    for (const row of rows) {
+      if (!row.scope) continue;
+      try {
+        const parsed = JSON.parse(row.scope) as Partial<MemoryScope>;
+        if (!Array.isArray(parsed?.topicIds) || !Array.isArray(parsed?.bookIds)) continue;
+        out.set(row.id, { topicIds: parsed.topicIds, bookIds: parsed.bookIds });
+      } catch {
+        // 单条坏 JSON 只跳过这一条，其余照常返回
+      }
+    }
+  } catch (e) {
+    console.warn('[agentV2] loadMessageScopes 失败:', e);
+  }
+  return out;
 }
 
 /**

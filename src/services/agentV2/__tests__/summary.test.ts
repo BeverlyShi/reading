@@ -384,3 +384,115 @@ describe('rebuildRollingSummary（保状态重建）', () => {
     expect(summary.version).toBe(1);
   });
 });
+
+/**
+ * 范围盖章（§4.2）：模型只写内容，scope 由代码按 sourceMessageId 回查消息留痕后盖上。
+ * 盖不上不是事故——条目落进会话全局桶每轮必注入，宁可啰嗦不可失忆。
+ */
+describe('scope 盖章', () => {
+  const SCOPE = { topicIds: ['topic_a'], bookIds: ['b7'] };
+
+  function applyWithScope(patch: SummaryPatch, scopeOf?: (id: string) => typeof SCOPE | undefined) {
+    return applySummaryPatch({
+      prev: null, patch, conversationId: 'c1', sourceHash: 'h',
+      coveredThroughMessageId: 'm1', summarizerVersion: SUMMARIZER_VERSION,
+      refValidator: alwaysValid,
+      ...(scopeOf ? { scopeOf } : {}),
+    });
+  }
+
+  const richPatch = basePatch({
+    setActiveGoal: { text: '梳理融资渠道', sourceMessageId: 'm1' },
+    addUserProvidedContext: [{ text: '我是法学背景', sourceMessageId: 'm1' }],
+    addConstraints: [{
+      type: 'source', value: '只用书内内容', scope: 'conversation',
+      sourceMessageId: 'm1', status: 'active',
+    }],
+    addDecisions: [{ text: '先看第三章', sourceMessageId: 'm1', relatedRefs: [] }],
+    upsertReferents: [{
+      expression: '这三类', targetRef: 'm1', label: '土地财政等', lastMentionMessageId: 'm1',
+    }],
+    addPriorAnswers: [{ messageRef: messageRef('m1'), summary: '结论', evidenceIds: [], limitations: [] }],
+    upsertOpenThreads: [{ text: '还没讲专项债', sourceMessageId: 'm1', status: 'open' }],
+  });
+
+  it('scopeOf 给得出：本次新增的各类条目都被盖上同一个 scope', () => {
+    const { summary } = applyWithScope(richPatch, () => SCOPE);
+    const state = summary.state;
+    expect(state.activeGoal?.scope).toEqual(SCOPE);
+    expect(state.userProvidedContext[0].scope).toEqual(SCOPE);
+    // 约束的 scope 位被「生效范围」占了，资料归属叫 memoryScope
+    expect(state.constraints[0].memoryScope).toEqual(SCOPE);
+    expect(state.constraints[0].scope).toBe('conversation');
+    expect(state.decisions[0].scope).toEqual(SCOPE);
+    expect(state.referents[0].scope).toEqual(SCOPE);
+    expect(state.priorAnswers[0].scope).toEqual(SCOPE);
+    expect(state.openThreads[0].scope).toEqual(SCOPE);
+  });
+
+  it('scopeOf 给不出（消息上没有留痕）：一律不盖，条目落进会话全局桶', () => {
+    const { summary } = applyWithScope(richPatch, () => undefined);
+    expect(summary.state.activeGoal).not.toHaveProperty('scope');
+    expect(summary.state.decisions[0]).not.toHaveProperty('scope');
+    expect(summary.state.openThreads[0]).not.toHaveProperty('scope');
+  });
+
+  it('压根不传 scopeOf 时行为与今天一致：没有任何条目带 scope', () => {
+    const { summary } = applyWithScope(richPatch);
+    expect(summary.state.priorAnswers[0]).not.toHaveProperty('scope');
+    expect(summary.state.constraints[0]).not.toHaveProperty('memoryScope');
+  });
+
+  it('已存在的条目不回填：第二轮的 scope 盖不到第一轮记下的线程上', () => {
+    const first = applyWithScope(
+      basePatch({ upsertOpenThreads: [{ text: '还没讲专项债', sourceMessageId: 'm1', status: 'open' }] }),
+    );
+    const second = applySummaryPatch({
+      prev: first.summary,
+      patch: basePatch({ upsertOpenThreads: [{ text: '还没讲专项债', sourceMessageId: 'm1', status: 'resolved' }] }),
+      conversationId: 'c1', sourceHash: 'h2', coveredThroughMessageId: 'm2',
+      summarizerVersion: SUMMARIZER_VERSION, refValidator: alwaysValid, scopeOf: () => SCOPE,
+    });
+    expect(second.summary.state.openThreads[0].status).toBe('resolved');
+    expect(second.summary.state.openThreads[0]).not.toHaveProperty('scope');
+  });
+
+  it('模型自己塞的 scope 被丢掉并计数，元素本身照常入库', () => {
+    const { summary, stats } = applyWithScope(basePatch({
+      addDecisions: [{
+        text: '先看第三章', sourceMessageId: 'm1', relatedRefs: [],
+        scope: { topicIds: ['模型编的主题'], bookIds: [] },
+      } as never],
+      upsertOpenThreads: [{
+        text: '还没讲专项债', sourceMessageId: 'm1', status: 'open',
+        scope: { topicIds: ['模型编的主题'], bookIds: [] },
+      } as never],
+      addConstraints: [{
+        type: 'source', value: '只用书内内容', scope: 'conversation',
+        sourceMessageId: 'm1', status: 'active',
+        memoryScope: { topicIds: ['模型编的主题'], bookIds: [] },
+      } as never],
+      setActiveGoal: {
+        text: '梳理融资渠道', sourceMessageId: 'm1',
+        scope: { topicIds: ['模型编的主题'], bookIds: [] },
+      } as never,
+    }));
+    expect(stats.rejectedScopes).toBe(4);
+    // 丢字段不丢元素：内容本身没问题
+    expect(stats.rejectedByShape).toBe(0);
+    expect(summary.state.decisions[0]).toEqual({ text: '先看第三章', sourceMessageId: 'm1', relatedRefs: [] });
+    expect(summary.state.openThreads[0]).not.toHaveProperty('scope');
+    expect(summary.state.constraints[0]).not.toHaveProperty('memoryScope');
+    expect(summary.state.activeGoal).toEqual({ text: '梳理融资渠道', sourceMessageId: 'm1' });
+  });
+
+  it('模型塞的 scope 拦不住代码盖章：最终 scope 恒为代码回查到的那一个', () => {
+    const { summary } = applyWithScope(basePatch({
+      addDecisions: [{
+        text: '先看第三章', sourceMessageId: 'm1', relatedRefs: [],
+        scope: { topicIds: ['模型编的主题'], bookIds: [] },
+      } as never],
+    }), () => SCOPE);
+    expect(summary.state.decisions[0].scope).toEqual(SCOPE);
+  });
+});

@@ -12,7 +12,13 @@
  *  - RollingSummary.referents 内嵌于此（本阶段不单独建指代索引表）。
  */
 
-/** 滚动摘要自身的 schema 版本（独立于协议 AGENT_V2_SCHEMA_VERSION，随摘要结构演进） */
+/**
+ * 滚动摘要自身的 schema 版本（独立于协议 AGENT_V2_SCHEMA_VERSION，随摘要结构演进）。
+ *
+ * 加 scope（§4.2）刻意**不 bump**：bump 会让存量摘要全部被读成 stale，等于一次集体失忆，
+ * 正好违反「错只许朝啰嗦倒，不许朝遗忘倒」。scope 是纯可选字段，旧 state 少这一位时
+ * 就是「会话全局桶、每轮必注入」——向后兼容且零遗忘，不需要版本位来区分。
+ */
 export const SUMMARY_SCHEMA_VERSION = 1 as const;
 
 // ───────────────────────── 会话记忆原语 ─────────────────────────
@@ -52,20 +58,52 @@ export type RollingSummaryStatus = 'current' | 'stale' | 'rebuilding' | 'failed'
 export type SummaryMemoryProvenance = 'explicit_user' | 'assistant_message' | 'model_summary';
 export type SummaryMemoryValidation = 'validated' | 'unvalidated';
 
+/**
+ * 摘要条目的归属范围（上下文架构方案 §4.2）：注入时按本轮 taskScope 投影，
+ * 不再靠展示名猜「这条记忆跟现在聊的是不是一回事」。
+ *
+ * 两个 id 都打，召回时**任一命中即注入**：书被移到别的主题后 topicId 那一侧失配，
+ * bookId 仍能把它捞回来。
+ *
+ * **它是可选项，不是必填项**（兜底规则一）：摘要更新器拿不准归属的条目一律留空，
+ * 留空即「会话全局桶」，每轮必注入。打错标签的代价不对称——多注入一条无关摘要最多啰嗦，
+ * 少注入一条相关摘要是用户察觉不到的静默失忆。
+ */
+export interface MemoryScope {
+  topicIds: string[];
+  bookIds: string[];
+}
+
+/** 用户在对话里补充的背景事实。scope 语义见 MemoryScope（可选，缺省即全局桶） */
+export interface SummaryUserContext {
+  text: string;
+  sourceMessageId: string;
+  scope?: MemoryScope;
+}
+
 export interface SummaryConstraint {
   type: 'source' | 'scope' | 'time' | 'format' | 'language' | 'depth';
   value: string;
+  /** 约束的**生效范围**（一轮 / 整个会话），与下面表示资料归属的 scope 字段无关 */
   scope: 'turn' | 'conversation';
   sourceMessageId: string;
   status: 'active' | 'superseded';
   provenance?: SummaryMemoryProvenance;
   validation?: SummaryMemoryValidation;
+  /**
+   * 资料归属范围（可选，缺省即全局桶，见 MemoryScope）。
+   * 别的条目类型上这个字段都叫 `scope`，只有这里叫 `memoryScope`——上面那个表示生效范围的
+   * `scope` 是既有持久化字段，改名会让存量摘要读不出来，让位的只能是新来的这个。
+   */
+  memoryScope?: MemoryScope;
 }
 
 export interface SummaryDecision {
   text: string;
   sourceMessageId: string;
   relatedRefs: string[];
+  /** 归属范围（可选，缺省即全局桶，见 MemoryScope） */
+  scope?: MemoryScope;
 }
 
 /** 指代索引项：派生数据，非权威。targetRef/lastMentionMessageId 必须真实存在，否则整份摘要标 stale */
@@ -74,6 +112,8 @@ export interface SummaryReferent {
   targetRef: string;
   label: string;
   lastMentionMessageId: string;
+  /** 归属范围（可选，缺省即全局桶，见 MemoryScope） */
+  scope?: MemoryScope;
 }
 
 export interface SummaryPriorAnswer {
@@ -87,6 +127,8 @@ export interface SummaryPriorAnswer {
   taskIdentityKey?: string;
   sourceTaskId?: string;
   outputRef?: string;
+  /** 归属范围（可选，缺省即全局桶，见 MemoryScope） */
+  scope?: MemoryScope;
 }
 
 /** 只有经可信代码确认的用户显式会话约束才能跨任务生效。旧行缺字段时恒为 false。 */
@@ -107,6 +149,8 @@ export interface SummaryOpenThread {
   text: string;
   sourceMessageId: string;
   status: 'open' | 'resolved' | 'abandoned';
+  /** 归属范围（可选，缺省即全局桶，见 MemoryScope） */
+  scope?: MemoryScope;
 }
 
 export interface SummaryCorrection {
@@ -117,8 +161,8 @@ export interface SummaryCorrection {
 
 export interface RollingSummaryState {
   /** 持久化兼容名；注入 agent 时投影为 historicalGoal，绝不是当前任务目标。 */
-  activeGoal?: { text: string; sourceMessageId: string };
-  userProvidedContext: Array<{ text: string; sourceMessageId: string }>;
+  activeGoal?: { text: string; sourceMessageId: string; scope?: MemoryScope };
+  userProvidedContext: SummaryUserContext[];
   constraints: SummaryConstraint[];
   decisions: SummaryDecision[];
   referents: SummaryReferent[];

@@ -47,15 +47,18 @@ async function scopeDomainFor(books: AgentBookRef[]): Promise<{
  * 本轮范围解析（方案 §4.3）：提问后、Agent Loop 之前的独立一步。
  * 模型建议经代码验真后冻进任务包，循环内不再变；解析失败/歧义一律降级放开全书架
  * （规则与降级理由见 taskScopeResolver.ts）。
+ *
+ * 顺带回吐 knownTopicIds：摘要投影要判「条目的主题是不是已经被删了」（§4.2 兜底规则三），
+ * 而现存主题清单在这里刚查过一次（scopeDomainFor 的 getAllTopics）——为它再查一遍库没道理。
  */
 export async function resolveTaskScopeFor(
   input: { question: string; focus?: AgentFocus; webAllowed: boolean },
   books: AgentBookRef[],
   referents: SummaryReferent[],
   recentTurns: AgentRecalledMemories['recentTurns'],
-): Promise<TaskScopeResolution> {
+): Promise<TaskScopeResolution & { knownTopicIds: string[] }> {
   const domain = await scopeDomainFor(books);
-  return resolveTaskScope(
+  const resolution = await resolveTaskScope(
     {
       question: input.question,
       ...(input.focus ? { focus: input.focus } : {}),
@@ -67,5 +70,6 @@ export async function resolveTaskScopeFor(
     },
     { suggest: suggestTaskScope },
   );
+  return { ...resolution, knownTopicIds: domain.library.topics.map(topic => topic.id) };
 }
 

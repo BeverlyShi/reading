@@ -14,7 +14,7 @@
  */
 
 import { sliceByCodePoints } from '../tokens';
-import type { RetrievalGrant, TaskScope } from '../protocol';
+import type { RetrievalGrant, RollingSummaryState, TaskScope } from '../protocol';
 import type { AgentToolPolicy } from './types';
 
 /**
@@ -61,8 +61,17 @@ export interface AgentMemoryTurn {
  * 执行核只管把它铺进起始消息。
  */
 export interface AgentRecalledMemories {
-  /** 滚动摘要的安全投影文本；无可用摘要（stale/旧 schema/结构残缺）时缺省 */
-  summaryText?: string;
+  /**
+   * 可用的滚动摘要**原状态**；无可用摘要（stale/旧 schema/结构残缺）时缺省。
+   *
+   * 这里刻意不是拍好的文本：投影（安全字段过滤 + scope 投影 + envChanged 剥离）要逐条判断，
+   * 还要把被过滤掉的条目记进 Manifest，那是 SessionSummaryProvider 的活；接线层只负责取数。
+   */
+  summary?: {
+    state: RollingSummaryState;
+    /** 本轮环境与摘要生成时的环境不同（切了主题/换了书） */
+    envChanged: boolean;
+  };
   /** 近期轮次原文，时间升序，已按 token 预算截断 */
   recentTurns: readonly AgentMemoryTurn[];
 }
@@ -109,6 +118,12 @@ export interface FrozenTaskPacket {
   taskScope: TaskScope;
   /** 本轮检索沙箱；searchableBookIds 由它派生，工具执行器按它拦 bookId */
   retrievalGrant: RetrievalGrant;
+  /**
+   * 当前仍存在的全部主题 id（范围解析时顺带查到的）。摘要投影拿它判定「条目的主题是不是
+   * 已经被删了」——删掉的主题不该让条目跟着消失，就地降级进全局桶照常注入（兜底规则三）。
+   * 空数组即「不知道有哪些主题」，此时一律按已删除处理，同样偏向多注入。
+   */
+  knownTopicIds: string[];
   policy: AgentToolPolicy;
   /**
    * 本次工具可碰的书 id 全集 = 检索沙箱。**不等于** bookContext.books——后者是给模型看的
@@ -135,6 +150,8 @@ export interface AssembleTaskPacketInput {
   taskScope: TaskScope;
   /** 检索沙箱（同上）；本模块把 allowedBookIds 归一成 searchableBookIds */
   retrievalGrant: RetrievalGrant;
+  /** 现存主题 id 清单，缺省空数组（见 FrozenTaskPacket.knownTopicIds） */
+  knownTopicIds?: string[];
   /** 显式 book_only 等政策决策由接线层给出，本模块不推断 */
   policy?: Pick<AgentToolPolicy, 'webAllowed'>;
   researchSessionId: string;
@@ -155,7 +172,7 @@ function trimmed(value: string | undefined): string {
  * - 上一轮问答对任一侧为空即整体丢弃（半截的问答对只会让模型误解上下文）；
  * - 沙箱书 id 同书列表口径去重去空，但**不与书列表求交**：沙箱是权限，书列表是展示，
  *   两者由接线层保证同源（都出自本轮那份可检索书目），这里不替它做二次判断；
- * - 召回记忆里内容为空的轮次丢弃，摘要文本 trim 后为空即视为无摘要；
+ * - 召回记忆里内容为空的轮次丢弃；摘要状态原样转交（投影归 SessionSummaryProvider）；
  * - 环境线索缺省即「书架页」（没有真信号就不造假信号，同 resourceResolver 的口径）。
  */
 export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPacket {
@@ -191,9 +208,9 @@ export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPa
     if (bookId && !allowedBookIds.includes(bookId)) allowedBookIds.push(bookId);
   }
 
-  const summaryText = trimmed(input.recalledMemories?.summaryText);
+  const summary = input.recalledMemories?.summary;
   const recalledMemories: AgentRecalledMemories = {
-    ...(summaryText ? { summaryText } : {}),
+    ...(summary ? { summary } : {}),
     recentTurns: (input.recalledMemories?.recentTurns ?? [])
       .filter(turn => trimmed(turn.content))
       .map(turn => ({
@@ -212,6 +229,7 @@ export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPa
     recalledMemories,
     taskScope: input.taskScope,
     retrievalGrant: input.retrievalGrant,
+    knownTopicIds: input.knownTopicIds ?? [],
     policy: {
       // multiBook 按**沙箱**大小算，不按书目展示的书数：bookId 参数的取值域就是沙箱，
       // 沙箱只剩一本却还把旋钮亮给模型，它多半会照着书目里的另一本填，先吃一个

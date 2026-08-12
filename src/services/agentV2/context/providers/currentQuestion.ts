@@ -5,21 +5,20 @@
  * 让它也走片段那一套，预算表里就不必为「有一条消息不受表管」开特例。
  */
 
-import type { ContextSection } from '../../protocol/contextCompiler';
 import { SECTION_PRIORITY } from '../contextBudget';
 import { makeSection } from '../contextManifest';
-import type { ContextProvider, ProviderInput } from './types';
+import type { ContextProvider, ProviderInput, ProviderOutput } from './types';
 
 export const currentQuestionProvider: ContextProvider = {
   id: 'currentQuestion',
 
-  async collect(input: ProviderInput): Promise<ContextSection[]> {
-    return [makeSection({
+  async collect(input: ProviderInput): Promise<ProviderOutput> {
+    return { sections: [makeSection({
       id: 'question:current',
       provider: 'currentQuestion',
       priority: SECTION_PRIORITY.currentQuestion,
       render: { target: 'message', message: { role: 'user', content: input.packet.question } },
       provenance: { kind: 'runtime' },
-    })];
+    })] };
   },
 };

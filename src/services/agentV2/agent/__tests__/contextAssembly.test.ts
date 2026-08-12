@@ -40,11 +40,10 @@ describe('assembleTaskPacket', () => {
     expect(packet.recalledMemories).toEqual({ recentTurns: [] });
   });
 
-  it('召回记忆：空内容轮次丢弃、内容 trim、空摘要视为无摘要', () => {
+  it('召回记忆：空内容轮次丢弃、内容 trim、不给摘要即无摘要', () => {
     const packet = assembleTaskPacket({
       ...BASE,
       recalledMemories: {
-        summaryText: '   ',
         recentTurns: [
           { role: 'user', content: ' 上一个问题 ' },
           { role: 'assistant', content: '   ' },
@@ -52,7 +51,7 @@ describe('assembleTaskPacket', () => {
         ],
       },
     });
-    expect(packet.recalledMemories.summaryText).toBeUndefined();
+    expect(packet.recalledMemories.summary).toBeUndefined();
     expect(packet.recalledMemories.recentTurns).toEqual([
       { role: 'user', content: '上一个问题' },
       { role: 'assistant', content: '上一次的答案' },

@@ -7,15 +7,14 @@
  */
 
 import { buildAgentSystemPrompt } from '../../agent/agentSystemPrompt';
-import type { ContextSection } from '../../protocol/contextCompiler';
 import { SECTION_PRIORITY } from '../contextBudget';
 import { makeSection } from '../contextManifest';
-import type { ContextProvider, ProviderInput } from './types';
+import type { ContextProvider, ProviderInput, ProviderOutput } from './types';
 
 export const systemRulesProvider: ContextProvider = {
   id: 'systemRules',
 
-  async collect(input: ProviderInput): Promise<ContextSection[]> {
+  async collect(input: ProviderInput): Promise<ProviderOutput> {
     const text = input.systemPromptOverride
       ?? buildAgentSystemPrompt(input.packet, {
         currentDateLine: input.currentDateLine,
@@ -23,13 +22,13 @@ export const systemRulesProvider: ContextProvider = {
         ...(input.systemPromptTemplate ? { template: input.systemPromptTemplate } : {}),
       });
     // 空 system 不产片段：宁可这轮没有 system 消息，也不发一条空的让 trace 看不出差别
-    if (!text) return [];
-    return [makeSection({
+    if (!text) return { sections: [] };
+    return { sections: [makeSection({
       id: 'system:rules',
       provider: 'systemRules',
       priority: SECTION_PRIORITY.systemRules,
       render: { target: 'system', text },
       provenance: { kind: 'runtime' },
-    })];
+    })] };
   },
 };

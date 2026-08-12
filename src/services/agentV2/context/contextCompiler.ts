@@ -40,7 +40,11 @@ export async function compileAgentContext(
   const providers = options.providers ?? DEFAULT_PROVIDERS;
   const budgetLimit = options.budgetLimit ?? 0;
 
-  const collected = (await Promise.all(providers.map(provider => provider.collect(input)))).flat();
+  const outputs = await Promise.all(providers.map(provider => provider.collect(input)));
+  const collected = outputs.flatMap(output => output.sections);
+  // Provider 自己筛掉的（如摘要按 scope 过滤）与预算砍掉的一并进单子：两种排除原因不同，
+  // 但「没进 prompt 的必须查得到」这条一样（status 已在 ExcludedSection 里分开记）
+  const filtered = outputs.flatMap(output => output.excluded ?? []);
   const { kept, dropped } = applyBudget(collected, budgetLimit);
   const { systemPrompt, messages } = renderSections(kept);
 
@@ -52,7 +56,7 @@ export async function compileAgentContext(
       conversationId: input.packet.conversationId,
       budgetLimit,
       included: kept,
-      excluded: dropped,
+      excluded: [...filtered, ...dropped],
     }),
   };
 }

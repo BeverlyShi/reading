@@ -15,7 +15,7 @@ import { v2CitationMarkerRegExp } from '../../../aiChatHistory';
 import type { ContextSection } from '../../protocol/contextCompiler';
 import { SECTION_PRIORITY } from '../contextBudget';
 import { makeSection } from '../contextManifest';
-import type { ContextProvider, ProviderInput } from './types';
+import type { ContextProvider, ProviderInput, ProviderOutput } from './types';
 
 /**
  * 剥掉历史正文里的渲染后角标 [C n]。
@@ -51,21 +51,25 @@ function turnSection(
 export const recentTurnsProvider: ContextProvider = {
   id: 'recentTurns',
 
-  async collect(input: ProviderInput): Promise<ContextSection[]> {
+  async collect(input: ProviderInput): Promise<ProviderOutput> {
     const { recalledMemories, lastQaPair } = input.packet;
     if (recalledMemories.recentTurns.length > 0) {
-      return recalledMemories.recentTurns.map((turn, index) => turnSection(
-        // 环境切换标注这类合成轮没有库内消息，用序号占位，避免片段 id 互撞
-        `turn:${turn.messageId ?? `synthetic_${index}`}`,
-        turn.role,
-        stripRenderedCitationMarkers(turn.content),
-        turn.messageId,
-      ));
+      return {
+        sections: recalledMemories.recentTurns.map((turn, index) => turnSection(
+          // 环境切换标注这类合成轮没有库内消息，用序号占位，避免片段 id 互撞
+          `turn:${turn.messageId ?? `synthetic_${index}`}`,
+          turn.role,
+          stripRenderedCitationMarkers(turn.content),
+          turn.messageId,
+        )),
+      };
     }
-    if (!lastQaPair) return [];
-    return [
-      turnSection('lastQa:question', 'user', lastQaPair.question),
-      turnSection('lastQa:answer', 'assistant', stripRenderedCitationMarkers(lastQaPair.answer)),
-    ];
+    if (!lastQaPair) return { sections: [] };
+    return {
+      sections: [
+        turnSection('lastQa:question', 'user', lastQaPair.question),
+        turnSection('lastQa:answer', 'assistant', stripRenderedCitationMarkers(lastQaPair.answer)),
+      ],
+    };
   },
 };
