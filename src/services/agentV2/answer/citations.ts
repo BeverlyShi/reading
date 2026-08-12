@@ -140,10 +140,38 @@ const DOUBLE_BRACKET_CITE_RE = new RegExp(String.raw`\[\[\s*${CITE_KEY}\s*(src_\
 const FULLWIDTH_DOUBLE_BRACKET_CITE_RE = new RegExp(String.raw`【【\s*${CITE_KEY}\s*(src_\d+)\s*】】`, 'g');
 /** 全角单括号 → 标准形（排除已是 【【...】】 内层的同名子串） */
 const FULLWIDTH_SINGLE_BRACKET_CITE_RE = new RegExp(String.raw`(?<!【)【\s*${CITE_KEY}\s*(src_\d+)\s*】(?!】)`, 'g');
+/** 裸别名及逗号列表；首项必须带 src_ 前缀，后续项允许模型省略前缀 */
+const BARE_CITATION_ALIAS_LIST_RE = /\bsrc_\d+(?:\s*,\s*(?:src_)?\d+)*\b/g;
+const URL_SCHEME_RE = /[a-z][a-z\d+.-]*:\/\//i;
+
+function normalizeBareCitationAliases(text: string): string {
+  const markers = parseCitationMarkers(text);
+  BARE_CITATION_ALIAS_LIST_RE.lastIndex = 0;
+  return text.replace(BARE_CITATION_ALIAS_LIST_RE, (raw, offset: number) => {
+    const end = offset + raw.length;
+    if (markers.some(marker => offset >= marker.start && end <= marker.end)) return raw;
+
+    // 不抢修复链路已识别的 cite/C 残缺形。
+    const before = text.slice(Math.max(0, offset - 16), offset);
+    if (/(?:cite|C)\s*[:：]?\s*$/i.test(before)) return raw;
+
+    // URL 的 path/query/fragment 都在同一非空白 token 内；只看相邻斜杠会漏掉 ?id=src_9。
+    const tokenStart = text.slice(0, offset).search(/\S*$/);
+    const tokenEndOffset = text.slice(end).search(/\s/);
+    const tokenEnd = tokenEndOffset === -1 ? text.length : end + tokenEndOffset;
+    if (URL_SCHEME_RE.test(text.slice(tokenStart, tokenEnd))) return raw;
+
+    const aliases = raw.split(',').map((part, index) => {
+      const trimmed = part.trim();
+      return index === 0 || trimmed.startsWith('src_') ? trimmed : `src_${trimmed}`;
+    });
+    return `[[cite:${aliases.join(',')}]]`;
+  });
+}
 
 /**
- * 把常见的「疑似引用但括号/空格写错」的变体改写为标准 [[cite:src_N]]。已是标准形的
- * 不动；普通方括号文本（markdown 链接等）不含 "cite" 关键字，不会被误伤。
+ * 把常见的括号/空格变体与裸 src_N 别名改写为标准 [[cite:src_N]]。已是标准形的
+ * 不动；普通方括号文本、数字与 URL 不会被误伤。
  *
  * 这是解析路径最上游的归一化——调用方（answerActorsV2.ts submissionFrom）在 gate/review/
  * repair/finalize 每次重建 submission 时都跑一次，归一化结果即是后续晋升、Evidence 写入、
@@ -155,7 +183,7 @@ export function normalizeCitationMarkers(text: string): string {
   result = result.replace(FULLWIDTH_SINGLE_BRACKET_CITE_RE, '[[cite:$1]]');
   result = result.replace(DOUBLE_BRACKET_CITE_RE, '[[cite:$1]]');
   result = result.replace(SINGLE_BRACKET_CITE_RE, '[[cite:$1]]');
-  return result;
+  return normalizeBareCitationAliases(result);
 }
 
 export interface SuspectedMalformedCitation {

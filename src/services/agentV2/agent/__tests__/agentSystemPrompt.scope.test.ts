@@ -44,6 +44,21 @@ describe('模板本身', () => {
     expect(prompt).toContain('找不到答案就明确说找不到');
     expect(prompt).not.toContain('{{');
   });
+
+  it('引用格式规则位于「输出要求」区块内', () => {
+    const prompt = promptWith({ books: books(1) });
+    const start = prompt.indexOf('<输出要求>');
+    const end = prompt.indexOf('</输出要求>');
+    const outputRequirements = prompt.slice(start, end);
+
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    expect(outputRequirements).toContain('完整标记 [[cite:src_N]]');
+    expect(outputRequirements).toContain('Markdown 表格中的引用');
+    expect(outputRequirements).toContain('禁止裸写 src_N');
+    expect(outputRequirements).toContain('src_48, 49');
+    expect(outputRequirements).toContain('不要创建单独的「来源」或「引用」列');
+  });
 });
 
 describe('libraryContext', () => {

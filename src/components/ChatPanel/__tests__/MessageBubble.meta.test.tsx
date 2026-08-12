@@ -113,4 +113,32 @@ describe('MessageBubble · 引文列表', () => {
     expect(screen.getByText('《示例书》')).toBeTruthy();
     expect(screen.getByText(/「引用正文片段」/)).toBeTruthy();
   });
+
+  it('Markdown 表格单元格内的 [C1] 渲染为引用角标', () => {
+    const { container } = render(
+      <MessageBubble
+        message={{
+          id: 'a-table-cited',
+          role: 'assistant',
+          content: '| 结论 |\n| --- |\n| 核心事实 [C1] |',
+          createdAt: Date.now(),
+          citations: [{
+            no: 1,
+            chunkIndex: 1,
+            quote: '核心事实',
+            text: '核心事实',
+            jumpCfi: '',
+            highlightCfis: [],
+            trust: 'trusted',
+          }],
+        }}
+        {...BASE}
+      />,
+    );
+
+    const cell = container.querySelector('td');
+    expect(cell?.querySelector('sup')?.textContent).toBe('1');
+    expect(cell?.querySelector('sup')?.className).toContain('align-super');
+    expect(cell?.textContent).not.toContain('[C1]');
+  });
 });
