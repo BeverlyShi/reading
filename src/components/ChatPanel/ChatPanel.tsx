@@ -1,15 +1,16 @@
-import { Fragment, useEffect } from 'react';
-import { Sparkles, ChevronDown, Trash2, AlertTriangle, TriangleAlert, Wand2, Loader2, Square, X, BookOpen, Pin, PinOff, PictureInPicture2 } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useMemo } from 'react';
+import { Sparkles, ChevronDown, Trash2, AlertTriangle, TriangleAlert, Wand2, Loader2, Plus, Square, X, BookOpen, Pin, PinOff, PictureInPicture2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { useActiveSessionId } from '@/hooks/useActiveSessionId';
 import { ChatInput } from './ChatInput';
 import { MessageBubble } from './components/MessageBubble';
 import { ChatEmptyState } from './components/ChatEmptyState';
+import { SessionSwitcher } from './SessionSwitcher';
 import { chatPlaceholder, environmentChip, envDividerBefore, panelSubtitle } from './chatUtils';
 import { useChatPanel } from './useChatPanel';
 import { useSummaryHealth } from './hooks/useSummaryHealth';
 import { useAgentShellStore } from '@/stores/agentShellStore';
+import { useAgentSessionUiStore } from '@/stores/agentSessionUiStore';
 
 /** 环境界碑（B 块）：视觉沿用「上次已提炼到画布」那条分隔线，只换图标与文案 */
 function EnvDivider({ label }: { label: string }) {
@@ -70,13 +71,22 @@ export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) 
     requestExtract, handleUndoExtract,
     summarizing, handleSummarize, suggestSummary, setSuggestSummary,
     pendingReextract, setPendingReextract, handleConfirmReextract,
-    showClearConfirm, setShowClearConfirm, handleClearConversation,
+    convKey, runningElsewhere, showRunningPlaceholder, startTempSession, handleDeleteSession,
+    showDeleteConfirm, setShowDeleteConfirm,
   } = useChatPanel({ initialContext: pendingContext, book, currentChapter, canvasScope, researchScope });
 
-  // P1-4：滚动摘要降级信号。与 useChatStream/useChatPanel 内部的 convKey 同源
-  // （都取当前选中的 Session id）——不为此新增 props 穿透。
-  const convKey = useActiveSessionId();
+  // P1-4：滚动摘要降级信号。convKey 由 useChatPanel 给出（即当前选中的 Session id），
+  // 不在这里再订阅一次。
   const summaryHealth = useSummaryHealth(convKey);
+
+  // 草稿按会话保留（§3.3）：写只走 getState，读只在换会话时取一次——
+  // 逐键回写若走订阅，整块消息列表会跟着每次敲键重渲染。
+  const isTempSession = useAgentSessionUiStore(s => s.tempSessionId === convKey);
+  const draft = useMemo(() => useAgentSessionUiStore.getState().drafts[convKey] ?? '', [convKey]);
+  const handleDraftChange = useCallback(
+    (text: string) => useAgentSessionUiStore.getState().setDraft(convKey, text),
+    [convKey],
+  );
 
   // 「重新回答」只对「列表末尾恰好是 AI 回答」的那条开放（与 regenerateLast 的守卫同口径——
   // 软停止移除空占位后末尾是用户提问，此时不亮重答入口）；流式中它就是正在生成的那条（动作条随之隐藏）
@@ -84,13 +94,16 @@ export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) 
   const lastAssistantId = lastMsg?.role === 'assistant' ? lastMsg.id : null;
 
   return (
-    <div className="flex flex-col flex-1 min-h-0">
+    // relative：会话历史 popover 以面板为定位基准（面板 overflow-hidden，浮层不能溢出去）
+    <div className="relative flex flex-col flex-1 min-h-0">
       {/* 标题栏（BEV-226：与左栏阅读头等高同级——h-11 + sparkle 身份 + 同口径图标按钮）。
           重设计：命名与顶栏开关统一为「研究助手」；底部发丝线立面板容器感；px-4 与消息/输入区同一纵向网格 */}
       <div
         onMouseDown={e => {
           // 右侧按钮区不当把手：点魔棒/删除/固定/关闭不该顺手挪走面板
           if ((e.target as HTMLElement).closest?.('button')) return;
+          // 会话历史 popover 在 DOM 上挂在标题栏里：在它上面按下是选会话/搜索，不是拖面板
+          if ((e.target as HTMLElement).closest?.('[data-session-popover]')) return;
           onHeaderMouseDown?.(e);
         }}
         className={cn(
@@ -100,7 +113,12 @@ export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) 
       >
         <div className="flex items-center gap-1.5 min-w-0">
           <Sparkles className="h-[15px] w-[15px] shrink-0 text-[var(--canvas-accent)]" />
-          <span className="text-sm font-semibold text-foreground/80 truncate">研究助手</span>
+          {/* 标题即会话切换入口（多 Session）：助手身份交给上面那颗 sparkle，标题让位给当前会话名 */}
+          <SessionSwitcher
+            activeId={convKey}
+            onNewSession={startTempSession}
+            onDeleteSession={handleDeleteSession}
+          />
           {/* 状态机副标题：闲置「连续对话/随时开始」→ 研究中（带脉冲点 + 检索次数）→ 研究完成 */}
           <span className="inline-flex items-center gap-1 shrink-0 text-[11px] text-muted-foreground/70">
             <span aria-hidden>·</span>
@@ -120,6 +138,16 @@ export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) 
           )}
         </div>
         <div className="flex items-center gap-1 shrink-0">
+          {/* 新对话：只起一个临时会话，首条消息发出去才写进历史 */}
+          <button
+            type="button"
+            onClick={startTempSession}
+            title="新对话"
+            className="inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md text-muted-foreground/70
+                       hover:text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent)]/10 transition-colors"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
           {hasMessages && (
             <>
               {/* 提炼类动作只在有画布镜头时给：书架页没有落卡的去处 */}
@@ -137,8 +165,8 @@ export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) 
               )}
               <button
                 type="button"
-                onClick={() => setShowClearConfirm(true)}
-                title="删除全部对话记录"
+                onClick={() => setShowDeleteConfirm(true)}
+                title="删除当前会话"
                 className="inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md text-muted-foreground/70
                            hover:text-destructive hover:bg-destructive/10 transition-colors"
               >
@@ -253,6 +281,13 @@ export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) 
             })}
             {/* 切了主题还没提问：先预告一条同款界碑，发出下一条消息后由落库的 env 接管 */}
             {envNotice && !isLoading && <EnvDivider label={`当前浏览已切换到 ${envNotice}`} />}
+            {/* 切回运行中的会话：历史重载后没有流式占位可挂，补一个安静的「还在跑」指示 */}
+            {showRunningPlaceholder && (
+              <span className="inline-flex items-center gap-1.5 self-start text-[11px] text-muted-foreground/70">
+                <Loader2 className="h-3 w-3 animate-spin text-[var(--canvas-accent)]" />
+                正在研究…
+              </span>
+            )}
             {/* 停止：状态文案已经由研究卡与副标题承担，这里只留一个安静的中断入口 */}
             {isLoading && (
               <button
@@ -281,6 +316,13 @@ export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) 
           )}
         />
 
+        {/* 临时会话（还没写库）的空状态补一句：让「未保存」徽标有解释 */}
+        {!hasMessages && !isLoading && isTempSession && (
+          <p className="pointer-events-none absolute inset-x-0 bottom-3 text-center text-[11px] text-muted-foreground/60">
+            发送第一条消息后才会保存到历史会话
+          </p>
+        )}
+
         {/* BEV-143：暂停跟随时浮出「回到最新」，点击跳回底部并恢复跟随 */}
         {showJumpToBottom && (
           <button
@@ -306,18 +348,25 @@ export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) 
         </div>
       )}
 
+      {/* key=convKey：换会话就换一份草稿（内部 value 由 initialValue 重新起头）。
+          另一个会话在跑时禁发——现有架构只有一个 controller，不并发两轮（§3.4-6）。 */}
       <ChatInput
+        key={convKey}
         contextText={contextText}
         onRemoveContext={handleRemoveContext}
         onSend={handleSend}
-        placeholder={chatPlaceholder(researchScope)}
+        placeholder={runningElsewhere ? '另一个会话的回答正在进行中...' : chatPlaceholder(researchScope)}
+        disabled={runningElsewhere}
+        focusOnMount={isTempSession}
+        initialValue={draft}
+        onValueChange={handleDraftChange}
         anchor={followAnchor}
         onRemoveAnchor={() => setFollowAnchor(null)}
         env={environmentChip(researchScope, book)}
       />
 
-      {/* BEV-141：删除本次对话二次确认（方案 B 居中版） */}
-      <Dialog open={showClearConfirm} onOpenChange={setShowClearConfirm}>
+      {/* BEV-141：删除当前会话二次确认（方案 B 居中版）——多 Session 后只删这一个会话 */}
+      <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
         <DialogContent showCloseButton={false} className="sm:max-w-[340px] gap-0 p-[18px] rounded-xl">
           <div className="flex flex-col items-center text-center">
             {/* 图标 chip + 标题（居中） */}
@@ -325,24 +374,24 @@ export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) 
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-danger/10">
                 <Trash2 className="h-4 w-4 text-danger" />
               </span>
-              <DialogTitle className="text-base font-semibold tracking-[-0.005em]">删除全部对话记录？</DialogTitle>
+              <DialogTitle className="text-base font-semibold tracking-[-0.005em]">删除当前会话？</DialogTitle>
             </div>
-            {/* 正文（居中）：B 块合成一条全局时间线后，删的是跨全部主题的整条历史 */}
+            {/* 正文（居中）：删的是这一个会话的整条时间线（跨全部主题），别的会话不受影响 */}
             <DialogDescription className="text-[13px] leading-relaxed text-foreground/70">
-              删除全部对话记录（跨全部主题，不可恢复），以及 Agent 记住的内容。已提炼到画布的内容不受影响。
+              删除这个会话的全部对话记录（不可恢复），以及 Agent 在它里面记住的内容。其他会话与已提炼到画布的内容不受影响。
             </DialogDescription>
             {/* 按钮（居中） */}
             <div className="mt-4 flex justify-center gap-2.5">
               <button
                 type="button"
-                onClick={() => setShowClearConfirm(false)}
+                onClick={() => setShowDeleteConfirm(false)}
                 className="rounded-lg border border-border px-4 py-1.5 text-[13px] font-medium text-foreground/80 transition-colors hover:bg-foreground/[0.04]"
               >
                 取消
               </button>
               <button
                 type="button"
-                onClick={handleClearConversation}
+                onClick={() => void handleDeleteSession(convKey)}
                 className="rounded-lg border border-danger/40 px-4 py-1.5 text-[13px] font-semibold text-danger transition-colors hover:bg-danger/10"
               >
                 删除

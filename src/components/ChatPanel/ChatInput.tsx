@@ -20,6 +20,12 @@ interface ChatInputProps {
   correctionHint?: boolean;
   /** 禁用输入（如草图重出 / 落库进行中——单轮护栏） */
   disabled?: boolean;
+  /** 挂载即聚焦（新建临时会话：焦点直接落输入框，用户可以马上打字） */
+  focusOnMount?: boolean;
+  /** 初始文字（多 Session 草稿回填）：只在挂载时取一次，切会话靠外层换 key 重挂 */
+  initialValue?: string;
+  /** 文字变化（含发送后清空）：外层据此把草稿按会话记在内存里 */
+  onValueChange?: (text: string) => void;
   /** 当前环境（主题名 + 在读书名）；只读展示，缺省则整行不渲染 */
   env?: EnvironmentChip | null;
 }
@@ -35,9 +41,12 @@ export function ChatInput({
   correctionReady = false,
   correctionHint = false,
   disabled = false,
+  focusOnMount = false,
+  initialValue = '',
+  onValueChange,
   env,
 }: ChatInputProps) {
-  const [value, setValue] = useState('');
+  const [value, setValue] = useState(initialValue);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -46,10 +55,10 @@ export function ChatInput({
     }
   }, [contextText]);
 
-  // 锚点 / 修正态设入时聚焦输入框，引导用户直接打字
+  // 锚点 / 修正态设入时聚焦输入框，引导用户直接打字（新建的临时会话同理）
   useEffect(() => {
-    if (anchor || correctionMode) textareaRef.current?.focus();
-  }, [anchor, correctionMode]);
+    if (anchor || correctionMode || focusOnMount) textareaRef.current?.focus();
+  }, [anchor, correctionMode, focusOnMount]);
 
   // BEV-134：一次性引导提示——首次出现后 3 秒自动隐去（之后只靠占位提示）
   const [hintVisible, setHintVisible] = useState(false);
@@ -65,16 +74,22 @@ export function ChatInput({
     el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
   }, []);
 
+  // 草稿回填是绕过 onChange 直接进 state 的，高度得补一次，否则多行草稿只露出一行
+  useEffect(() => {
+    if (initialValue && textareaRef.current) autoResize(textareaRef.current);
+  }, [initialValue, autoResize]);
+
   const handleSend = useCallback(() => {
     if (disabled) return;
     const trimmed = value.trim();
     if (!trimmed) return;
     onSend(trimmed);
     setValue('');
+    onValueChange?.('');
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
-  }, [value, onSend, disabled]);
+  }, [value, onSend, disabled, onValueChange]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -171,6 +186,7 @@ export function ChatInput({
           value={value}
           onChange={e => {
             setValue(e.target.value);
+            onValueChange?.(e.target.value);
             autoResize(e.target);
           }}
           onKeyDown={handleKeyDown}

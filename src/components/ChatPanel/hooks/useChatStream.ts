@@ -43,8 +43,16 @@ export function useChatStream(deps: {
   runSummarizeRef: React.MutableRefObject<((m: 'since_last' | 'all') => Promise<{ count: number; titles: string[] }>) | null>;
   /** 发送新消息时强制贴底跟随（来自 useChatScroll） */
   stickToBottomNow: () => void;
+  /**
+   * 多 Session（§3.4）：一轮问答的归属登记。开始时给出「发起这一轮的会话」，
+   * 终态（完成 / 出错 / 停止）在**落库之后**再回调一次——useChatPanel 据此做流式守卫、
+   * 未读点与「中途切走过就重载历史」的落点。放在 runTurn 里是因为它是 sendChat 与
+   * regenerateLast 唯一的公共入口，两条路都不会漏登记、也不会因前置守卫早退而空挂运行态。
+   */
+  onTurnStart?: (sessionId: string) => void;
+  onTurnSettled?: (sessionId: string) => void;
 }) {
-  const { initialContext, bookCtx, followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, messagesRef, runSummarizeRef, stickToBottomNow } = deps;
+  const { initialContext, bookCtx, followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, messagesRef, runSummarizeRef, stickToBottomNow, onTurnStart, onTurnSettled } = deps;
 
   // BEV-368：统一会话键——历史落库/回灌按会话键，不再按 book.id；
   // 多 Session 后这个键就是当前选中的 Session id（与 agent 侧 conversationId 同源）
@@ -78,6 +86,8 @@ export function useChatStream(deps: {
   const runTurn = useCallback(async (assistantId: string, history: AIChatMessage[], userContent: string, userMessageId: string) => {
     setIsLoading(true);
     setRunState('running');
+    // 本轮归属：闭包捕获此刻的 convKey，切走后落库与回调仍指向发起会话
+    onTurnStart?.(convKey);
     stickToBottomNow();
 
     // BEV-366：清空上一轮 V2 结构化引用，避免串轮误挂引用
@@ -114,6 +124,9 @@ export function useChatStream(deps: {
           return next;
         });
       }
+      // 停止只可能发生在「人就在这个会话里」（停止入口只对当前视图给），
+      // 落点不会走重载分支，故不等上面那次 upsert 落完
+      onTurnSettled?.(convKey);
     };
 
     const callbacks: SendMessageCallbacks = {
@@ -155,6 +168,9 @@ export function useChatStream(deps: {
           prev.map(m => m.id === assistantId ? { ...m, content: full, citations: citations.length ? citations : undefined, webCitations: webCitations.length ? webCitations : undefined } : m),
         );
         await saveMessage(convKey, 'assistant', full, assistantId, citations);
+        // 落库之后才报「本轮已了结」：切走过的会话要靠重载历史才能看到这条回答，
+        // 早报一步就会重载到一份还没有答案的历史
+        onTurnSettled?.(convKey);
       },
       onError: (err) => {
         if (stopped) return;
@@ -167,6 +183,7 @@ export function useChatStream(deps: {
         setMessages(prev =>
           prev.map(m => m.id === assistantId ? { ...m, content: errMsg } : m),
         );
+        onTurnSettled?.(convKey);
       },
       // BEV-285 阶段4：模型调用 summarize_to_canvas → 交回这里执行真正的多卡提炼
       // 已截停的轮次不再执行（防止「停止」后模型工具回调仍在后台默默落卡）
@@ -179,7 +196,7 @@ export function useChatStream(deps: {
       signal: controller.signal,
       turnIds: { user: userMessageId, assistant: assistantId },
     });
-  }, [convKey, bookCtx, setMessages, runSummarizeRef, stickToBottomNow]);
+  }, [convKey, bookCtx, setMessages, runSummarizeRef, stickToBottomNow, onTurnStart, onTurnSettled]);
 
   // ── 正常问答发送 ──────────────────────────────────────────────────────────
   const sendChat = useCallback(async (text: string) => {
