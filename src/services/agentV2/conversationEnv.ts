@@ -12,7 +12,7 @@
  * 这句话；代价是改名会多出一条分界，与 ai_conversations.env 的既有取舍一致。
  */
 
-import type { ProbeContextFocus } from './protocol';
+import type { AgentFocus } from './protocol';
 import type { AgentMemoryTurn } from './agent/contextAssembly';
 
 /** 书架页（无主题、无当前书）的环境串 */
@@ -27,7 +27,7 @@ function bareTitle(label: string): string {
  * 冻结焦点 → 环境串。主题工作台优先于当前书：工作台入口下 currentBook 本就不冻结
  * （见 appEntry.focusFor），主题才是用户眼里的「我在哪」。
  */
-export function environmentTagOf(focus: ProbeContextFocus | undefined): string {
+export function environmentTagOf(focus: AgentFocus | undefined): string {
   const topic = focus?.currentTopic?.label?.trim();
   if (topic) return `topic:${topic}`;
   const book = focus?.currentBook?.label ? bareTitle(focus.currentBook.label) : '';

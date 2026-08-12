@@ -40,7 +40,7 @@ import {
   selectionRef,
   type PersistedOperation,
 } from '../protocol';
-import { frozenTask, directDecision, finalAnswer } from '../testing';
+import { frozenTask, finalAnswer } from '../testing';
 
 function makeDb() {
   const sqlite = new DatabaseSync(':memory:');
@@ -97,45 +97,15 @@ describe('SqlAgentRepository round-trip', () => {
     expect((await repo.loadTask('t-focus'))?.request.focus).toEqual(task.request.focus);
   });
 
-  // BEV-361：saveTask 是 DO NOTHING，探测结果只能经 updateTaskContract 回写
-  it('updateTaskContract 冻结探测结果，saveTask 不覆盖既有任务', async () => {
-    const repo = new SqlAgentRepository();
-    const task = frozenTask('t-contract');
-    await repo.saveTask(task);
-    await repo.updateTaskContract('t-contract', {
-      ...task.contract,
-      resolvedQuestion: '《活着》的作者为什么反对经验主义？',
-      sourceConstraint: { mode: 'book_only' },
-    });
-    await repo.saveTask(task);
-    const loaded = await repo.loadTask('t-contract');
-    expect(loaded?.contract.resolvedQuestion).toBe('《活着》的作者为什么反对经验主义？');
-    expect(loaded?.contract.sourceConstraint).toEqual({ mode: 'book_only' });
-  });
-
   it('operation 幂等：claim→complete→再 claim 命中已完成结果', async () => {
     const repo = new SqlAgentRepository();
-    const id = operationId('t1', 'probe', 0);
-    expect((await repo.claimOperation(runningOp('t1', 'probe', id), false)).status).toBe('claimed');
-    expect((await repo.claimOperation(runningOp('t1', 'probe', id), false)).status).toBe('running');
-    await repo.completeOperation(id, directDecision, ISO);
-    const replay = await repo.claimOperation(runningOp('t1', 'probe', id), false);
+    const id = operationId('t1', 'agent');
+    expect((await repo.claimOperation(runningOp('t1', 'research', id), false)).status).toBe('claimed');
+    expect((await repo.claimOperation(runningOp('t1', 'research', id), false)).status).toBe('running');
+    await repo.completeOperation(id, finalAnswer(), ISO);
+    const replay = await repo.claimOperation(runningOp('t1', 'research', id), false);
     expect(replay.status).toBe('completed');
-    expect(replay.result).toEqual(directDecision);
-  });
-
-  it('pendingDecision 解析幂等：二次 resolve 不再应用', async () => {
-    const repo = new SqlAgentRepository();
-    await repo.savePendingDecision({
-      schemaVersion: AGENT_V2_SCHEMA_VERSION, id: 'd1', taskId: 't1', taskRef: 't1',
-      kind: 'clarify', question: 'Which?', options: [], sourceOperationId: 'op', nextProbeAttempt: 1,
-      createdAt: ISO,
-    });
-    const first = await repo.resolvePendingDecision('d1', { optionId: 'x' }, 'key-1', ISO);
-    expect(first.applied).toBe(true);
-    const second = await repo.resolvePendingDecision('d1', { optionId: 'y' }, 'key-2', ISO);
-    expect(second.applied).toBe(false);
-    expect((await repo.loadPendingDecision('t1'))?.resolutionIdempotencyKey).toBe('key-1');
+    expect(replay.result).toEqual(finalAnswer());
   });
 
   it('terminal 首写后不覆盖', async () => {
@@ -148,16 +118,14 @@ describe('SqlAgentRepository round-trip', () => {
   });
 
   it('会话消息 round-trip：createConversation→saveMessage→loadRecentTurns', async () => {
-    const repo = new SqlAgentRepository();
     await conversationStore.createConversation({ id: 'conv-1' });
     await conversationStore.saveMessage('conv-1', 'user', '第一句', 'm1', ISO);
     await conversationStore.saveMessage('conv-1', 'assistant', '第二句', 'm2', ISO);
-    const turns = await repo.loadRecentTurns('conv-1');
+    const turns = await conversationStore.loadRecentTurns('conv-1');
     expect(turns.map(t => t.content)).toEqual(['第一句', '第二句']);
   });
 
   it('同毫秒写入的消息顺序稳定（rowid 兜底），不会出现回答早于提问', async () => {
-    const repo = new SqlAgentRepository();
     await conversationStore.createConversation({ id: 'conv-1' });
     // 全部用同一时间戳：仅按 created_at 排序时 SQLite 顺序未定义
     for (let i = 0; i < 8; i++) {
@@ -165,8 +133,60 @@ describe('SqlAgentRepository round-trip', () => {
         'conv-1', i % 2 === 0 ? 'user' : 'assistant', `第${i}句`, `m${i}`, ISO,
       );
     }
-    const turns = await repo.loadRecentTurns('conv-1');
+    const turns = await conversationStore.loadRecentTurns('conv-1');
     expect(turns.map(t => t.messageId)).toEqual(['m0','m1','m2','m3','m4','m5','m6','m7']);
+  });
+
+  describe('loadMessageEnv', () => {
+    it('assistant 自身有 env 时直接使用自身留痕', async () => {
+      await conversationStore.createConversation({ id: 'conv-env-own' });
+      await conversationStore.saveMessage(
+        'conv-env-own', 'user', '问题', 'u1', ISO, 'topic:旧主题',
+      );
+      await conversationStore.saveMessage(
+        'conv-env-own', 'assistant', '回答', 'a1', ISO, 'topic:新主题',
+      );
+
+      await expect(conversationStore.loadMessageEnv('conv-env-own', 'a1'))
+        .resolves.toBe('topic:新主题');
+    });
+
+    it('旧 assistant.env=NULL 时继承紧邻 user 的 env', async () => {
+      await conversationStore.createConversation({ id: 'conv-env-legacy' });
+      await conversationStore.saveMessage(
+        'conv-env-legacy', 'user', '问题', 'u1', ISO, 'topic:旧主题',
+      );
+      await conversationStore.saveMessage('conv-env-legacy', 'assistant', '回答', 'a1', ISO);
+
+      await expect(conversationStore.loadMessageEnv('conv-env-legacy', 'a1'))
+        .resolves.toBe('topic:旧主题');
+    });
+
+    it('同毫秒按 rowid 选择紧邻在前的 user env', async () => {
+      await conversationStore.createConversation({ id: 'conv-env-rowid' });
+      await conversationStore.saveMessage(
+        'conv-env-rowid', 'user', '更早问题', 'u0', ISO, 'topic:更早',
+      );
+      await conversationStore.saveMessage(
+        'conv-env-rowid', 'user', '紧邻问题', 'u1', ISO, 'topic:紧邻',
+      );
+      await conversationStore.saveMessage('conv-env-rowid', 'assistant', '回答', 'a1', ISO);
+
+      await expect(conversationStore.loadMessageEnv('conv-env-rowid', 'a1'))
+        .resolves.toBe('topic:紧邻');
+    });
+
+    it('紧邻消息没有 env 时不跨未知段回查更早主题', async () => {
+      await conversationStore.createConversation({ id: 'conv-env-unknown' });
+      await conversationStore.saveMessage(
+        'conv-env-unknown', 'user', '旧问题', 'u0', ISO, 'topic:旧主题',
+      );
+      await conversationStore.saveMessage('conv-env-unknown', 'user', '未知新问题', 'u1', ISO);
+      await conversationStore.saveMessage('conv-env-unknown', 'assistant', '回答', 'a1', ISO);
+
+      await expect(conversationStore.loadMessageEnv('conv-env-unknown', 'a1'))
+        .resolves.toBeUndefined();
+    });
   });
 
   it('写入失败必须抛错，不能吞掉后照常返回 id', async () => {
@@ -256,7 +276,6 @@ describe('SqlAgentRepository round-trip', () => {
   // 问题5（重新回答污染记忆）：appEntry「重新回答」复用同一对 user/assistant id 重出，
   // 靠 saveMessage 的按 id upsert 覆盖，不应在 agent_messages 里累积新消息。
   it('同一对 turnIds 落两次 user/assistant 后，会话内仍只有一对消息且内容为最新', async () => {
-    const repo = new SqlAgentRepository();
     await conversationStore.createConversation({ id: 'conv-1' });
     await conversationStore.saveMessage('conv-1', 'user', '问题', 'u1', ISO);
     await conversationStore.saveMessage('conv-1', 'assistant', '第一次回答', 'a1', ISO);
@@ -264,7 +283,7 @@ describe('SqlAgentRepository round-trip', () => {
     await conversationStore.saveMessage('conv-1', 'user', '问题', 'u1', ISO);
     await conversationStore.saveMessage('conv-1', 'assistant', '重新生成的回答', 'a1', ISO);
 
-    const turns = await repo.loadRecentTurns('conv-1');
+    const turns = await conversationStore.loadRecentTurns('conv-1');
     expect(turns.map(t => t.messageId)).toEqual(['u1', 'a1']);
     expect(turns.map(t => t.content)).toEqual(['问题', '重新生成的回答']);
   });
@@ -288,11 +307,8 @@ describe('SqlAgentRepository round-trip', () => {
     task.request.conversationId = 'conv-1';
     await repo.saveTask(task);
     await conversationStore.saveMessage('conv-1', 'user', 'x', 'm1', ISO);
-    await repo.savePendingDecision({
-      schemaVersion: AGENT_V2_SCHEMA_VERSION, id: 'd-del', taskId: 't-del', taskRef: 't-del',
-      kind: 'clarify', question: 'q', options: [], sourceOperationId: 'op',
-      nextProbeAttempt: 1, createdAt: ISO,
-    });
+    const agentId = operationId('t-del', 'agent');
+    await repo.claimOperation(runningOp('t-del', 'research', agentId), false);
     await repo.saveTerminalState({
       schemaVersion: AGENT_V2_SCHEMA_VERSION, taskId: 't-del', runId: 'r',
       kind: 'completed', completedAt: ISO,
@@ -301,8 +317,8 @@ describe('SqlAgentRepository round-trip', () => {
     await conversationStore.deleteConversation('conv-1');
 
     expect(await repo.loadTask('t-del')).toBeNull();
-    expect(await repo.loadRecentTurns('conv-1')).toEqual([]);
-    expect(await repo.loadPendingDecision('t-del')).toBeNull();
+    expect(await conversationStore.loadRecentTurns('conv-1')).toEqual([]);
+    expect(await repo.loadOperation(agentId)).toBeNull();
     expect(await repo.loadTerminalState('t-del')).toBeNull();
   });
 
@@ -326,8 +342,8 @@ describe('持久层不可用时的行为', () => {
   it('认领/写入必须明确失败，绝不返回 claimed 假装成功', async () => {
     holder.db = null; // 模拟非 Tauri 环境
     const repo = new SqlAgentRepository();
-    const id = operationId('t1', 'probe', 0);
-    await expect(repo.claimOperation(runningOp('t1', 'probe', id), false))
+    const id = operationId('t1', 'agent');
+    await expect(repo.claimOperation(runningOp('t1', 'research', id), false))
       .rejects.toThrow(AgentPersistenceUnavailableError);
     await expect(repo.saveTask(frozenTask('t1')))
       .rejects.toThrow(AgentPersistenceUnavailableError);
@@ -341,34 +357,30 @@ describe('持久层不可用时的行为', () => {
     holder.db = null;
     const repo = new SqlAgentRepository();
     expect(await repo.loadTask('t1')).toBeNull();
-    expect(await repo.loadRecentTurns('conv-1')).toEqual([]);
+    expect(await conversationStore.loadRecentTurns('conv-1')).toEqual([]);
     expect(await repo.loadRollingSummary('conv-1')).toBeNull();
   });
 });
 
 describe('恢复平价：deriveRecoveryPlan 对 SqlAgentRepository', () => {
-  it('probe(direct) + direct(finalAnswer) 均完成 → completing', async () => {
+  it('agent(finalAnswer) 完成 → completing', async () => {
     const repo = new SqlAgentRepository();
     const task = frozenTask('t1');
     await repo.saveTask(task);
 
-    const probeId = operationId('t1', 'probe', 0);
-    await repo.claimOperation(runningOp('t1', 'probe', probeId), false);
-    await repo.completeOperation(probeId, directDecision, ISO);
-
-    const directId = operationId('t1', 'direct', 0);
-    await repo.claimOperation(runningOp('t1', 'answer', directId), false);
-    await repo.completeOperation(directId, finalAnswer(), ISO);
+    const agentId = operationId('t1', 'agent');
+    await repo.claimOperation(runningOp('t1', 'research', agentId), false);
+    await repo.completeOperation(agentId, finalAnswer(), ISO);
 
     const plan = await deriveRecoveryPlan(repo, 't1');
     expect(plan.state).toBe('completing');
-    expect(plan.outputRef).toBe(directId);
+    expect(plan.outputRef).toBe(agentId);
   });
 
-  it('无操作记录 → probing', async () => {
+  it('无操作记录 → agent_running', async () => {
     const repo = new SqlAgentRepository();
     await repo.saveTask(frozenTask('t2'));
     const plan = await deriveRecoveryPlan(repo, 't2');
-    expect(plan.state).toBe('probing');
+    expect(plan.state).toBe('agent_running');
   });
 });

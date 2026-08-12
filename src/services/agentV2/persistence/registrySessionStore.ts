@@ -67,7 +67,6 @@ function rowToSession(row: SessionRow): ResearchSessionV2 | null {
     // WP-12：列里存的仍是旧字面量 'researcher'，在这里映射成领域值 legacy_researcher
     // （不迁移数据，见 protocol/registry.ts submissionOriginFromColumn）。
     submissionOrigin: submissionOriginFromColumn(row.submission_origin),
-    pendingDecisionRef: row.pending_decision_ref ?? undefined,
   };
 }
 
@@ -137,4 +136,3 @@ export async function addElapsedMs(researchSessionId: string, deltaMs: number): 
     [deltaMs, Date.now(), researchSessionId],
   );
 }
-

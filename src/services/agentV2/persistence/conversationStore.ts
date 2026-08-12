@@ -114,50 +114,10 @@ export async function loadRecentTurns(
   }
 }
 
-/** 按 message id 取原始片段（远距离指代召回用），保持传入顺序 */
-export async function loadTurnsByIds(ids: string[]): Promise<ConversationTurn[]> {
-  const db = await agentDb();
-  if (!db || ids.length === 0) return [];
-  try {
-    const placeholders = ids.map(() => '?').join(',');
-    const rows = await db.select<MessageRow[]>(
-      `SELECT id, role, content, created_at, env FROM agent_messages WHERE id IN (${placeholders})`,
-      ids,
-    );
-    const byId = new Map(rows.map(r => [r.id, toTurn(r)]));
-    return ids.map(id => byId.get(id)).filter((t): t is ConversationTurn => t !== undefined);
-  } catch (e) {
-    console.warn('[agentV2] loadTurnsByIds 失败:', e);
-    return [];
-  }
-}
-
-/** 按 conversation + message id 双重约束读取，供可信 prior answer 验证落地同源链。 */
-export async function loadTurnsByIdsForConversation(
-  conversationId: string,
-  ids: string[],
-): Promise<ConversationTurn[]> {
-  const db = await agentDb();
-  if (!db || ids.length === 0) return [];
-  try {
-    const placeholders = ids.map(() => '?').join(',');
-    const rows = await db.select<MessageRow[]>(
-      `SELECT id, role, content, created_at, env FROM agent_messages
-        WHERE conversation_id = ? AND id IN (${placeholders})`,
-      [conversationId, ...ids],
-    );
-    const byId = new Map(rows.map(row => [row.id, toTurn(row)]));
-    return ids.map(id => byId.get(id)).filter((turn): turn is ConversationTurn => turn !== undefined);
-  } catch (e) {
-    console.warn('[agentV2] loadTurnsByIdsForConversation 失败:', e);
-    return [];
-  }
-}
-
 /**
- * 取单条消息的环境留痕（迁移 v69 的 env 列）。用于判断滚动摘要是在哪个环境下生成的
- * （摘要只带 coveredThroughMessageId，环境挂在消息上）。旧数据 / 读不到一律 undefined，
- * 调用方按「不知道」保守处理。
+ * 取摘要覆盖边界当时的环境留痕。新消息的 user / assistant 都写 env；旧数据的
+ * assistant.env 为 NULL 时，只继承严格相邻的前一条 user 消息；中间只要夹着任意旧消息、
+ * 或相邻 user 本身没有 env，就返回未知。不能跨过未知旧数据去捞更早主题。
  */
 export async function loadMessageEnv(
   conversationId: string,
@@ -166,11 +126,22 @@ export async function loadMessageEnv(
   const db = await agentDb();
   if (!db || !messageId) return undefined;
   try {
-    const rows = await db.select<Array<{ env: string | null }>>(
-      'SELECT env FROM agent_messages WHERE conversation_id = ? AND id = ?',
+    const rows = await db.select<Array<{ env: string | null; created_at: number; rowid: number }>>(
+      'SELECT env, created_at, rowid FROM agent_messages WHERE conversation_id = ? AND id = ?',
       [conversationId, messageId],
     );
-    return rows[0]?.env ?? undefined;
+    const target = rows[0];
+    if (!target) return undefined;
+    if (target.env) return target.env;
+    const fallback = await db.select<Array<{ role: 'user' | 'assistant'; env: string | null }>>(
+      `SELECT role, env FROM agent_messages
+        WHERE conversation_id = ?
+          AND (created_at < ? OR (created_at = ? AND rowid < ?))
+        ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+      [conversationId, target.created_at, target.created_at, target.rowid],
+    );
+    const previous = fallback[0];
+    return previous?.role === 'user' && previous.env ? previous.env : undefined;
   } catch (e) {
     console.warn('[agentV2] loadMessageEnv 失败:', e);
     return undefined;

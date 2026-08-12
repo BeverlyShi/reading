@@ -2,7 +2,8 @@
  * agent/agentSystemPrompt.ts — 生产版 agent system prompt（硬切阶段 3，方案 §2.4）
  *
  * 以 Agent Lab 验收过的模板为基础改写：Lab 早期版本只有单书 + 固定三工具，生产版要按政策裁
- * 工具列表、按书数写书上下文、注入当前日期与 resolvedQuestion。
+ * 工具列表、按书数写书上下文、注入当前日期。本轮问题作为最后一条 user
+ * message 注入，不混入 system prompt：system 是稳定行为指令，问题是每轮用户数据。
  *
  * 保持「带占位符的模板常量 + 纯替换函数」结构：本模板就是 Lab 面板加载并编辑测评的那一份
  * （`AgentLabPage/systemPrompt.ts` 的默认预设直接 re-export 它），替换逻辑可单测；工具的使用
@@ -27,6 +28,7 @@ export interface AgentPromptVars {
   toolList: string;
   /** 来源偏好补充行（软偏好开启时才有内容，否则空串） */
   sourcePreference: string;
+  /** 旧 Lab 自定义预设兼容；生产模板不再使用 */
   resolvedQuestion: string;
 }
 
@@ -40,8 +42,6 @@ export const AGENT_SYSTEM_PROMPT_TEMPLATE = `你是一个可以查阅用户书�
 你可以调用以下工具：
 {{toolList}}
 {{sourcePreference}}
-本次要回答的问题：{{resolvedQuestion}}
-
 工作方式：
 先定范围，再查证据。收到问题后，你的第一步是判断这个问题该在哪里找答案——
 - 用户当前浏览的内容不是检索的边界，问题涉及别的书时就去搜别的书；但它是理解问题的第一线索——问题里的「这个主题」「这些文章」「这本书」一律按上面的环境线索解读，不要用更早对话里的主题或书去解释它。
@@ -54,7 +54,9 @@ export const AGENT_SYSTEM_PROMPT_TEMPLATE = `你是一个可以查阅用户书�
 2. 涉及时效性的问题（如"最新""近期""今天""现在"）要留意检索结果的发布日期，不要用过时信息冒充最新情况；结果没有发布日期时说明这一点。
 3. 不要把检索结果里没有的内容写成事实；推断就写成推断，并说清依据。
 4. 工具调用有次数与轮次限制，收到预算已尽的提示后必须基于已有证据作答，允许如实说明信息不足。
-5. 引用约定：答案中每一句依据检索证据得出的事实性陈述，句尾标注 [[cite:src_N]]（N 为该证据在工具结果中的编号）；没有证据支撑的推断、常识或过渡句不标注。`;
+5. 不要展示思考过程，直接给最终回答。
+6. 引用约定：答案中每一句依据检索证据得出的事实性陈述，句尾标注 [[cite:src_N]]（N 为该证据在工具结果中的编号）；没有证据支撑的推断、常识或过渡句不标注。`;
+
 
 const TOOL_LINES = {
   searchBook: '- search_book：在本次可检索的书内做语义检索',
@@ -175,7 +177,7 @@ export function buildAgentPromptVars(
     toolList: toolListOf(packet),
     // 软偏好只在联网工具真的在场时才有意义
     sourcePreference: opts.softBookPreference && packet.policy.webAllowed ? SOFT_BOOK_PREFERENCE_LINE : '',
-    resolvedQuestion: packet.resolvedQuestion,
+    resolvedQuestion: packet.question,
   };
 }
 

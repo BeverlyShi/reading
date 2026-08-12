@@ -40,7 +40,7 @@ import {
   bookRef,
   chapterRef,
   topicRef,
-  type ProbeContextFocus,
+  type AgentFocus,
   type SourceConstraint,
 } from '@/services/agentV2/protocol';
 import { formatCurrentDateLine } from '@/services/agentV2/currentDate';
@@ -83,7 +83,7 @@ const bookRefLabel = (book: AgentBookRef) => ({ ref: bookRef(book.bookId), label
  *    openBook——它是环境线索，不是检索范围（见 protocol/shared.ts openBook 注释）；
  *  - 书架页没有任何焦点，返回 undefined（不造 'book:' 这样的脏 ref）。
  */
-export function buildLabFocus(selection: LabFocusSelection): ProbeContextFocus | undefined {
+export function buildLabFocus(selection: LabFocusSelection): AgentFocus | undefined {
   if (selection.kind === 'reader') {
     if (!selection.book) return undefined;
     const chapter = selection.chapter?.trim();
@@ -124,11 +124,11 @@ export interface LabPlanInput {
 export function buildLabProductionPlan(
   input: LabPlanInput & {
     sourceConstraintMode: SourceConstraint['mode'];
-    focus?: ProbeContextFocus;
+    focus?: AgentFocus;
   },
 ): AgentRunPlan {
   return buildAgentRunPlan({
-    resolvedQuestion: input.question,
+    question: input.question,
     books: input.books,
     ...(input.focus ? { focus: input.focus } : {}),
     ...(input.lastQaPair ? { lastQaPair: input.lastQaPair } : {}),
@@ -147,7 +147,7 @@ export function buildLabFreePlan(
   input: LabPlanInput & { webAllowed: boolean; softBookPreference: boolean },
 ): AgentRunPlan {
   const packet = assembleTaskPacket({
-    resolvedQuestion: input.question,
+    question: input.question,
     books: input.books,
     environment: labEnvironment(input.books),
     ...(input.lastQaPair ? { lastQaPair: input.lastQaPair } : {}),

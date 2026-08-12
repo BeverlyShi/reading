@@ -2,52 +2,22 @@
  * topicSwitch.test.ts — 「切换研究主题后仍围绕旧主题作答」的三处纯函数修复
  *
  * 覆盖：
- *  - 指代机械展开（probeBypass.expandTopicReferent）：旁路下「这个主题」直接写死成当前主题；
  *  - 环境切换标注（conversationEnv.annotateEnvSwitches）：回灌历史时在 env 边界插一条中性说明；
  *  - 历史正文剥角标（agentDriver.stripRenderedCitationMarkers）：渲染态 [C n] 不回流模型词汇表。
  */
 import { describe, it, expect } from 'vitest';
 
-import { expandTopicReferent } from '../probe/probeBypass';
 import { annotateEnvSwitches, environmentTagOf, describeEnvironmentTag } from '../conversationEnv';
 import { stripRenderedCitationMarkers } from '../agent/agentDriver';
-import { frozenTask } from '../testing';
-import { bookRef, topicRef, type FrozenTask, type ProbeContextFocus } from '../protocol';
+import { bookRef, topicRef, type AgentFocus } from '../protocol';
 
-const TOPIC_FOCUS: ProbeContextFocus = {
+const TOPIC_FOCUS: AgentFocus = {
   currentTopic: { ref: topicRef('货币史'), label: '货币史' },
   mentionedResources: [
     { ref: bookRef('b1'), label: '《货币战争》' },
     { ref: bookRef('b2'), label: '《债》' },
   ],
 };
-
-function taskWith(userMessage: string, focus?: ProbeContextFocus): FrozenTask {
-  const task = frozenTask();
-  return { ...task, request: { ...task.request, userMessage, ...(focus ? { focus } : {}) } };
-}
-
-describe('expandTopicReferent · 指代机械展开', () => {
-  it('主题情境 + 主题指代 → 原话后附主题名与成员书', () => {
-    const expanded = expandTopicReferent(taskWith('这个主题的核心观点是什么？', TOPIC_FOCUS));
-    expect(expanded).toBe(
-      '这个主题的核心观点是什么？（这里的"这个主题"指用户当前所在的研究主题「货币史」，主题下的书：《货币战争》《债》）',
-    );
-  });
-
-  it('指代词按命中的那一个回填，成员书为空时只写主题名', () => {
-    const expanded = expandTopicReferent(taskWith('这些文章讲了什么？', {
-      currentTopic: { ref: topicRef('货币史'), label: '货币史' },
-    }));
-    expect(expanded).toContain('这里的"这些文章"指用户当前所在的研究主题「货币史」）');
-  });
-
-  it('没有主题焦点、或问题里没有指代 → 原话不动', () => {
-    expect(expandTopicReferent(taskWith('这个主题讲了什么？'))).toBe('这个主题讲了什么？');
-    expect(expandTopicReferent(taskWith('《债》的主线是什么？', TOPIC_FOCUS)))
-      .toBe('《债》的主线是什么？');
-  });
-});
 
 describe('环境串', () => {
   it('主题优先于当前书，都没有即书架', () => {

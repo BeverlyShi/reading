@@ -434,29 +434,6 @@ export async function sinkTurnStart(userMsg: string, turnType?: 'first' | 'follo
   await appendLine(record);
 }
 
-/**
- * Agent V2 探测环输入/输出落盘。输入取「焦点 + 用户消息」这份结构化视角
- * （LLM 原文上下文已有 kind=context 的体积打点，全文进 console）；输出是归一化后的
- * ProbeDecision 全量——resolvedScope 消解到哪本书、confidence 高低，此前只能翻
- * SQLite agent_tasks 才看得到。
- */
-export async function sinkProbeIO(
-  focus: unknown,
-  userMessage: string,
-  decision: unknown,
-): Promise<void> {
-  if (!sinkEnabled()) return;
-  await appendLine({
-    ts: new Date().toISOString(),
-    turn: turnCounter,
-    phase: 'probe',
-    kind: 'probe_io',
-    probeUserMessage: tf(userMessage, 500),
-    probeFocus: focus,
-    probeDecision: decision,
-  });
-}
-
 /** BEV-368：模型调用输出侧落盘。phase/label 与同一次调用的 timing/usage 记录同口径。 */
 export async function sinkLlmOutput(
   phase: TracePhase,

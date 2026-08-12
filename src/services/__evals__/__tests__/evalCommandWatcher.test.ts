@@ -22,8 +22,6 @@ describe('isKnownCommandAction', () => {
   it('认得全部在用的 action', () => {
     for (const action of [
       'start', 'stop', 'export-questions',
-      'prompt-config', 'prompt-test',
-      'research-prompt-config', 'research-prompt-test', 'research-prompt-import',
     ]) {
       expect(isKnownCommandAction(action)).toBe(true);
     }
@@ -32,6 +30,8 @@ describe('isKnownCommandAction', () => {
   it('认不出已下线或拼错的 action——否则会落到跑批分支真去跑一整批评测', () => {
     // 2026-08-09 真实案例：旧平台页面发来这条已下线的指令。
     expect(isKnownCommandAction('research-prompt-sessions')).toBe(false);
+    expect(isKnownCommandAction('prompt-test')).toBe(false);
+    expect(isKnownCommandAction('research-prompt-test')).toBe(false);
     expect(isKnownCommandAction('')).toBe(false);
     expect(isKnownCommandAction('Start')).toBe(false);
   });

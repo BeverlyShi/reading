@@ -6,11 +6,9 @@ import { conversationKeyFor } from '@/services/conversationKey';
 import { ChatInput } from './ChatInput';
 import { MessageBubble } from './components/MessageBubble';
 import { ChatEmptyState } from './components/ChatEmptyState';
-import { DecisionCard } from './components/DecisionCard';
 import { chatPlaceholder, environmentChip, envDividerBefore, panelSubtitle } from './chatUtils';
 import { useChatPanel } from './useChatPanel';
 import { useSummaryHealth } from './hooks/useSummaryHealth';
-import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 
 /** 环境界碑（B 块）：视觉沿用「上次已提炼到画布」那条分隔线，只换图标与文案 */
@@ -84,14 +82,6 @@ export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) 
   // 软停止移除空占位后末尾是用户提问，此时不亮重答入口）；流式中它就是正在生成的那条（动作条随之隐藏）
   const lastMsg = messages[messages.length - 1];
   const lastAssistantId = lastMsg?.role === 'assistant' ? lastMsg.id : null;
-
-  // BEV-361 §6：有未解决的决策卡时，输入框内容默认作为对这张卡片的补充回答，
-  // 而不是新提一个问题——否则用户「就是第二本」会被当成新问题，原任务永远解不开。
-  const decision = useAgentDecisionStore();
-  const handleSubmit = (text: string) => {
-    if (decision.pending) decision.answerWithText(text);
-    else handleSend(text);
-  };
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
@@ -316,20 +306,11 @@ export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) 
         </div>
       )}
 
-      {/* BEV-361 §6：clarify / restricted 的内联决策卡，固定在输入框上方，不遮挡阅读内容 */}
-      <DecisionCard
-        pending={decision.pending}
-        resolved={decision.resolved}
-        resolving={decision.resolving}
-        onChoose={decision.choose}
-        onDismiss={decision.dismiss}
-      />
-
       <ChatInput
         contextText={contextText}
         onRemoveContext={handleRemoveContext}
-        onSend={handleSubmit}
-        placeholder={decision.pending ? '补充说明，或点击上方选项' : chatPlaceholder(researchScope)}
+        onSend={handleSend}
+        placeholder={chatPlaceholder(researchScope)}
         anchor={followAnchor}
         onRemoveAnchor={() => setFollowAnchor(null)}
         env={environmentChip(researchScope, book)}

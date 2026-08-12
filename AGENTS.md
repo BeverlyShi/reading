@@ -93,7 +93,7 @@ This file provides guidance to AI coding agents (Claude Code, Codex, …) when w
 
 A macOS depth-reading application (深度阅读器) combining language acquisition and knowledge internalization. Developed and built on macOS.
 
-**Current status:** Active development, well past MVP. Reading, translation, AI chat and the research canvas (knowledge graph) all ship. Current work is Agent V2 (probe / research loops, BEV-36x). SQLite schema is at migration v50 (`src/services/db.ts`).
+**Current status:** Active development, well past MVP. Reading, translation, AI chat and the research canvas (knowledge graph) all ship. Agent V2 is the sole production chat path and runs each user question through one tool-using agent loop (no Probe / Direct / Decision pre-chain). SQLite schema is at migration v50 (`src/services/db.ts`).
 
 ### Implemented modules
 | Module | Entry point | Status |
@@ -103,8 +103,8 @@ A macOS depth-reading application (深度阅读器) combining language acquisiti
 | Translation bubble (DeepSeek) | `src/components/TranslationBubble.tsx` + `src/services/translationService.ts` | Done |
 | Vocabulary flip cards | `src/pages/VocabularyPage.tsx` | Done |
 | Research canvas + knowledge graph | `src/pages/CanvasWorkspacePage.tsx` + `src/components/ConversationCanvas/` | Done |
-| AI chat (V1 phase chain) | `src/services/aiChatService.ts` + `src/components/ChatPanel/` | Done |
-| Agent V2 (probe / research loops) | `src/services/agentV2/` — 地图见 `docs/architecture/agent-v2.md` | In progress |
+| AI chat UI + shared types (V1 runtime retired) | `src/services/aiChatService.ts` + `src/components/ChatPanel/` | Done |
+| Agent V2 (single tool-using agent loop) | `src/services/agentV2/` — 地图见 `docs/architecture/agent-v2.md` | Done |
 | Chunking + embeddings + retrieval | `src/services/{chunkingService,embeddingService,indexingService}.ts` | Done |
 | Media transcription (百炼 ASR + diarization) | `src/services/transcriptionService.ts` + Rust `transcribe_media` | Done |
 | Projects / topics (multi-book) | `src/services/projectService.ts` + `src/components/TopicsView.tsx` | Done |
@@ -119,7 +119,7 @@ A macOS depth-reading application (深度阅读器) combining language acquisiti
 
 ### Known technical debt
 - Legacy mind-map schema (`mind_map_nodes`, `mind_map_meta`, `mind_map_pending_batches`, `mm_nodes`, `node_sentences`) is still created by `db.ts` migrations but no live code reads it — superseded by the `canvas_*` / `kg_*` tables
-- V1 AI chat chain (`src/services/aiChatPhases/`) coexists with `agentV2`; retirement is tracked as BEV-366
+- Retired V1 chat tables remain in the append-only SQLite schema; the runtime `aiChatPhases/` chain has been deleted and must not be reconnected
 - `src/pages/__DevSearchPage.tsx` and the `devsearch` view are a temporary BEV-41 acceptance entry, to be deleted
 
 ## Tech Stack

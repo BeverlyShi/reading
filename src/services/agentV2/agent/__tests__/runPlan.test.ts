@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { buildAgentRunPlan } from '../runPlan';
 
 const BASE = {
-  resolvedQuestion: '福贵最后剩下了什么？',
+  question: '福贵最后剩下了什么？',
   books: [{ bookId: 'b1', title: '活着' }],
   sourceConstraintMode: 'none' as const,
   researchSessionId: 'rs_1',

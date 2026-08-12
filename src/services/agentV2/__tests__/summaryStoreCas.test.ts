@@ -205,12 +205,12 @@ function landedAnswer(task: FrozenTask): { terminal: AgentTerminalState; operati
       url: 'https://example.com', title: '来源', accessedAt: ISO, excerpt: '逐字材料',
     }],
   };
-  const id = operationId(task.taskId, 'finalize', 0);
+  const id = operationId(task.taskId, 'agent', 0);
   return {
     operation: {
       schemaVersion: AGENT_V2_SCHEMA_VERSION,
       operationId: id, idempotencyKey: id, taskId: task.taskId, runId: task.runId,
-      phase: 'answer', status: 'completed', attempt: 0, result: final, updatedAt: ISO,
+      phase: 'research', status: 'completed', attempt: 0, result: final, updatedAt: ISO,
     },
     terminal: {
       schemaVersion: AGENT_V2_SCHEMA_VERSION,

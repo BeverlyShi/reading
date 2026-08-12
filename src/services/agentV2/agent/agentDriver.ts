@@ -23,7 +23,7 @@ import type { LlmTaskName } from '../../llm/models';
 import { isAbortError, type ChatResult, type LlmMessage, type LlmToolCall, type LlmUsage } from '../../llm/types';
 import { formatCurrentDateLine } from '../currentDate';
 import { buildAgentSystemPrompt } from './agentSystemPrompt';
-import { createAnswerStreamProbe } from './answerStreamProbe';
+import { createAnswerStreamBuffer } from './answerStreamBuffer';
 import type { FrozenTaskPacket } from './contextAssembly';
 import { checkAnswerCitations, type ExitCheckResult } from './exitCheck';
 import { createAgentGuards, type AgentGuardEvent } from './guards';
@@ -83,7 +83,7 @@ export interface AgentDriverDeps {
   limits?: AgentLimits;
   /** 覆盖 system prompt（Lab 面板测评自定义模板时传） */
   systemPrompt?: string;
-  /** Probe 推断的软偏好「优先书内」，只影响 prompt 措辞，不删工具 */
+  /** Lab 对照用的软偏好「优先书内」，只影响 prompt 措辞，不删工具 */
   softBookPreference?: boolean;
   currentDateLine?: string;
   signal?: AbortSignal;
@@ -157,7 +157,7 @@ function initialMessages(packet: FrozenTaskPacket, systemPrompt: string): LlmMes
     messages.push({ role: 'user', content: packet.lastQaPair.question });
     messages.push({ role: 'assistant', content: stripRenderedCitationMarkers(packet.lastQaPair.answer) });
   }
-  messages.push({ role: 'user', content: packet.resolvedQuestion });
+  messages.push({ role: 'user', content: packet.question });
   return messages;
 }
 
@@ -311,7 +311,7 @@ export function createStreamingModelCaller(
   config: { thinking?: boolean; bufferChars?: number } = {},
 ): AgentDriverDeps['callModelStream'] {
   return async (messages, opts) => {
-    const probe = createAnswerStreamProbe({
+    const streamBuffer = createAnswerStreamBuffer({
       onAnswerDelta: opts.onAnswerDelta,
       ...(opts.onToolCallStart ? { onToolCallStart: opts.onToolCallStart } : {}),
       ...(config.bufferChars !== undefined ? { bufferChars: config.bufferChars } : {}),
@@ -320,8 +320,8 @@ export function createStreamingModelCaller(
       task,
       messages,
       {
-        onDelta: token => probe.pushText(token),
-        onToolCallDelta: () => probe.noteToolCall(),
+        onDelta: token => streamBuffer.pushText(token),
+        onToolCallDelta: () => streamBuffer.noteToolCall(),
       },
       {
         tools: opts.tools,
@@ -331,7 +331,7 @@ export function createStreamingModelCaller(
       },
     );
     // 流末补吐：没到缓冲阈值就结束的短答案（"书里没有提到这一点。"）也要外流
-    probe.finish();
+    streamBuffer.finish();
     return result;
   };
 }

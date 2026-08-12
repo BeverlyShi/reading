@@ -83,22 +83,6 @@ export async function listUnfinishedTasks(opts?: { createdAfter?: string }): Pro
   }
 }
 
-/**
- * BEV-361：把探测冻结的问题/范围/来源约束写回契约。
- * saveTask 是 `DO NOTHING`（创建幂等），更新只能走这里。
- * 需求 §6：用户在决策卡上选择后不得依赖模型重新猜测原任务——原任务必须在库里。
- */
-export async function updateTaskContract(
-  taskId: string,
-  contract: FrozenTask['contract'],
-): Promise<void> {
-  const db = await requireAgentDb('updateTaskContract');
-  await db.execute(
-    'UPDATE agent_tasks SET contract = ? WHERE task_id = ?',
-    [JSON.stringify(contract), taskId],
-  );
-}
-
 export async function saveTask(task: FrozenTask): Promise<void> {
   const db = await requireAgentDb('saveTask');
   await db.execute(

@@ -20,7 +20,6 @@ import { ResizeHandle } from '@/components/ResizeHandle';
 import { ChatPanel } from './ChatPanel';
 import { SnapGhost } from './SnapGhost';
 import { useAgentShellStore } from '@/stores/agentShellStore';
-import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
 import { useAgentAnchorDrag } from '@/hooks/useAgentAnchorDrag';
 import { getPanelWidthByKey, savePanelWidthByKey } from '@/services/bookService';
 import { BALL, DOCK_MIN_VW, clampBall, defaultBallPos, floatRect } from './anchorGeometry';
@@ -41,7 +40,6 @@ export function GlobalAgentDock() {
   const anchor = useAgentShellStore(s => s.anchor);
   const closePanel = useAgentShellStore(s => s.closePanel);
   const undock = useAgentShellStore(s => s.undock);
-  const decisionPending = useAgentDecisionStore(s => s.pending);
 
   const asideRef = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(DOCK_DEFAULT);
@@ -124,20 +122,17 @@ export function GlobalAgentDock() {
     };
   }, [dockSide, open, panelWidth]);
 
-  // 全局 Esc 关面板（不清对话）。两处让位：
-  // ① 有未解决的决策卡时 Esc 不该顺手把卡片连同面板一起藏掉；
-  // ② Dialog 开着时 Esc 归它——否则一次 Esc 同时关掉弹窗和面板。
+  // 全局 Esc 关面板（不清对话）。Dialog 开着时 Esc 归它，避免一次 Esc 同时关闭两层。
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (decisionPending) return;
       if (document.querySelector('[data-slot="dialog-content"]')) return;
       closePanel();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [open, decisionPending, closePanel]);
+  }, [open, closePanel]);
 
   // 点击面板外部关闭（仅未固定时）。停靠态整条规则不生效：侧栏是常驻布局的一部分，
   // 点正文不该把它收起。float 态的让位条件在 Esc 那两条之外还有三条：
@@ -147,7 +142,6 @@ export function GlobalAgentDock() {
   useEffect(() => {
     if (!open || pinned || dockSide) return;
     const onMouseDown = (e: MouseEvent) => {
-      if (decisionPending) return;
       if (document.querySelector('[data-slot="dialog-content"]')) return;
       if (interactingRef.current) return;
       const target = e.target as HTMLElement | null;
@@ -158,7 +152,7 @@ export function GlobalAgentDock() {
     };
     document.addEventListener('mousedown', onMouseDown);
     return () => document.removeEventListener('mousedown', onMouseDown);
-  }, [open, pinned, dockSide, decisionPending, closePanel]);
+  }, [open, pinned, dockSide, closePanel]);
 
   return (
     <>

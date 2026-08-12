@@ -14,13 +14,13 @@ import {
   type AgentRecalledMemories,
   type FrozenTaskPacket,
 } from './contextAssembly';
-import { parseRef, type ProbeContextFocus, type SourceConstraint } from '../protocol';
+import { parseRef, type AgentFocus, type SourceConstraint } from '../protocol';
 
 export interface AgentRunPlanInput {
-  resolvedQuestion: string;
+  question: string;
   books: AgentBookRef[];
   /** 发送时冻结的焦点：环境线索一句话从它机械派生 */
-  focus?: ProbeContextFocus;
+  focus?: AgentFocus;
   /** 全库清单被截断的书数，原样转交组装层 */
   libraryOmitted?: number;
   lastQaPair?: AgentQaPair;
@@ -49,7 +49,7 @@ function titleOf(label: string | undefined): string | undefined {
  * 作者从本次书目里回查——焦点只冻结了 ref 与展示标签，没有作者。
  */
 export function environmentFromFocus(
-  focus: ProbeContextFocus | undefined,
+  focus: AgentFocus | undefined,
   books: AgentBookRef[],
 ): AgentEnvironment {
   if (focus?.currentTopic) {
@@ -97,7 +97,7 @@ export function buildAgentRunPlan(input: AgentRunPlanInput): AgentRunPlan {
   const webAllowed = input.sourceConstraintMode !== 'book_only';
   const softBookPreference = false;
   const packet = assembleTaskPacket({
-    resolvedQuestion: input.resolvedQuestion,
+    question: input.question,
     books: input.books,
     environment: environmentFromFocus(input.focus, input.books),
     libraryOmitted: input.libraryOmitted ?? 0,

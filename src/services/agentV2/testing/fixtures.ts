@@ -1,10 +1,7 @@
 import {
   AGENT_V2_SCHEMA_VERSION,
-  bookRef,
   type FinalAnswer,
   type FrozenTask,
-  type ProbeContext,
-  type ProbeDecision,
 } from '../protocol';
 
 export function frozenTask(taskId = 'task-1'): FrozenTask {
@@ -31,43 +28,6 @@ export function frozenTask(taskId = 'task-1'): FrozenTask {
     },
   };
 }
-
-/** BEV-361：探测上下文夹具。默认「当前书 + 无记忆」，各用例按需覆盖三段之一 */
-export function probeContext(overrides: {
-  task?: Partial<ProbeContext['task']>;
-  focus?: ProbeContext['focus'];
-  memory?: Partial<ProbeContext['memory']>;
-  /** BEV-380：书目类 ref 的正文语言（bookId 为键），供 available_refs 语言标注测试 */
-  bookLanguages?: ProbeContext['bookLanguages'];
-} = {}): ProbeContext {
-  return {
-    schemaVersion: AGENT_V2_SCHEMA_VERSION,
-    task: { userMessage: '作者为什么反对经验主义？', ...overrides.task },
-    focus: overrides.focus ?? {
-      currentBook: { ref: bookRef('b-1'), label: '《活着》' },
-    },
-    memory: { recentTurns: [], ...overrides.memory },
-    ...(overrides.bookLanguages ? { bookLanguages: overrides.bookLanguages } : {}),
-  };
-}
-
-export const directDecision: ProbeDecision = {
-  schemaVersion: AGENT_V2_SCHEMA_VERSION,
-  kind: 'direct',
-  resolvedQuestion: 'test question',
-  resolvedScope: { status: 'none' },
-  sourceConstraint: { mode: 'none' },
-  basis: 'conversation',
-};
-
-export const investigateDecision: ProbeDecision = {
-  schemaVersion: AGENT_V2_SCHEMA_VERSION,
-  kind: 'investigate',
-  resolvedQuestion: 'test question',
-  resolvedScope: { status: 'none' },
-  sourceConstraint: { mode: 'none' },
-  evidenceGoal: 'relevance',
-};
 
 export function finalAnswer(coverage: 'complete' | 'partial' = 'complete'): FinalAnswer {
   return {

@@ -1,12 +1,13 @@
 import {
   setTraceCorrelation,
   setTraceObserver,
-  type TracePhase,
   type TraceRecord,
 } from '../aiChatTraceSink';
 
+type InvestmentPhase = 'research' | 'answer' | 'review';
+
 export interface InvestmentTraceMetrics {
-  phaseElapsedMs: Record<Exclude<TracePhase, null>, number>;
+  phaseElapsedMs: Record<InvestmentPhase, number>;
   researchRounds: number;
   toolCalls: number;
   tokenUsage: {
@@ -26,7 +27,7 @@ export function createInvestmentTraceCollector(
   agentVersion: string,
 ) {
   const metrics: InvestmentTraceMetrics = {
-    phaseElapsedMs: { probe: 0, research: 0, answer: 0, review: 0 },
+    phaseElapsedMs: { research: 0, answer: 0, review: 0 },
     researchRounds: 0,
     toolCalls: 0,
     tokenUsage: { prompt: 0, completion: 0, total: 0 },
@@ -43,7 +44,8 @@ export function createInvestmentTraceCollector(
     if (
       record.kind === 'timing'
       && record.phase
-      && ['Probe', 'Research', 'Answer', 'Review'].includes(record.label ?? '')
+      && record.phase !== 'probe'
+      && ['Research', 'Answer', 'Review'].includes(record.label ?? '')
     ) {
       metrics.phaseElapsedMs[record.phase] += record.elapsedMs ?? 0;
     }

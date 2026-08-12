@@ -45,7 +45,6 @@ function parseState(raw: string): RollingSummaryState {
     (Array.isArray(parsed[k]) ? parsed[k] : base[k]) as RollingSummaryState[K];
   return {
     activeGoal: parsed.activeGoal,
-    pendingDecisionRef: parsed.pendingDecisionRef,
     userProvidedContext: arr('userProvidedContext'),
     constraints: arr('constraints'),
     decisions: arr('decisions'),

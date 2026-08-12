@@ -17,7 +17,7 @@ import {
   bookRef,
   chapterRef,
   parseRef,
-  type ProbeContextFocus,
+  type AgentFocus,
   type ResourceDescriptor,
   type ScopeTarget,
 } from '../protocol';
@@ -107,7 +107,7 @@ export interface ResolveResourcesInput {
    * 其次才是单书入口冻结的 currentBook；主题工作台入口下 currentBook 缺席且无选区时，
    * 不再兜底出一本书——没有真信号就不造假信号。
    */
-  focus?: ProbeContextFocus;
+  focus?: AgentFocus;
 }
 
 export async function resolveResources(

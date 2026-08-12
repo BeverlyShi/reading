@@ -28,7 +28,7 @@ vi.mock('../persistence/agentDb', async (orig) => {
 import { conversationStore, registryStore } from '../persistence';
 import { createAgentAnswerActor } from '../agentAnswerActor';
 import { operationId } from '../operation';
-import { AGENT_V2_SCHEMA_VERSION, type Evidence } from '../protocol';
+import { type Evidence } from '../protocol';
 import { runAgentLoop } from '../agent/agentDriver';
 import { DEFAULT_AGENT_LIMITS, type AgentLimits } from '../agent/limits';
 import { createToolRuntime, type ToolRuntimeDeps } from '../agent/toolRuntime';
@@ -129,32 +129,11 @@ async function servicesWith(
 ): Promise<{ services: AgentWorkflowServices; repo: InMemoryAgentRepository; events: string[] }> {
   const repo = new InMemoryAgentRepository();
   await repo.saveTask(frozenTask(TASK_ID));
-  const probeId = operationId(TASK_ID, 'probe', 0);
-  await repo.claimOperation({
-    schemaVersion: AGENT_V2_SCHEMA_VERSION,
-    operationId: probeId,
-    idempotencyKey: probeId,
-    taskId: TASK_ID,
-    runId: `run-${TASK_ID}`,
-    phase: 'probe',
-    status: 'running',
-    attempt: 0,
-    updatedAt: 'now',
-  }, false);
-  await repo.completeOperation(probeId, {
-    schemaVersion: AGENT_V2_SCHEMA_VERSION,
-    kind: 'investigate',
-    resolvedQuestion: '量子计算商业化到什么程度了？',
-    resolvedScope: { status: 'none' },
-    sourceConstraint: { mode: 'none' },
-  }, 'now');
   const events: string[] = [];
   return {
     repo,
     events,
     services: {
-      probe: { probe: () => { throw new Error('unexpected'); } },
-      answer: { answerDirect: () => { throw new Error('unexpected'); } },
       repository: repo,
       eventSink: { emit: event => { events.push(event.type); } },
       now: () => 'now',
@@ -165,7 +144,7 @@ async function servicesWith(
 
 function runActor(services: AgentWorkflowServices) {
   return createAgentAnswerActor(services)
-    .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal);
+    .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
 }
 
 const TWO_HITS = () => [
@@ -216,7 +195,7 @@ describe('actor 级端到端 · 全链交付', () => {
       'research_tool_finished',
       'answer_stream',
     ]));
-    expect((await repo.loadOperation(operationId(TASK_ID, 'agent', 0)))?.result).toEqual(final);
+    expect((await repo.loadOperation(operationId(TASK_ID, 'agent')))?.result).toEqual(final);
     expect(await registryStore.loadResearchSessionV2(SESSION_ID)).toMatchObject({ status: 'completed' });
   });
 

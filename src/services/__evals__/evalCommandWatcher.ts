@@ -19,23 +19,15 @@ const COMMAND_FILE = `${EVALS_DIR}/eval-command.json`;
 const ACK_FILE = `${EVALS_DIR}/eval-command-ack.json`;
 const HEARTBEAT_FILE = `${EVALS_DIR}/app-heartbeat.json`;
 
-// [硬切阶段 4 删除] 研究环 Prompt 实验台（research-prompt-config/test/import 三个指令与
-//   researchPromptLab.ts）随旧研究环整体退役——它的输入是「Gate 协议下定格的一轮」，
-//   agent 循环里没有对应形状可以定格。探测环的 prompt-* 指令不受影响。
-
 interface EvalCommand {
   id: string;
-  action: 'start' | 'stop' | 'export-questions' | 'prompt-config' | 'prompt-test';
+  action: 'start' | 'stop' | 'export-questions';
   createdAt: string;
   params?: {
     questionIds?: string[];
     agent?: 'legacy' | 'v2';
     skipJudge?: boolean;
     targetBranch?: string | null;
-    context?: import('../agentV2/protocol').ProbeContext;
-    candidatePrompt?: string;
-    candidateTools?: object[];
-    includeBaseline?: boolean;
   };
 }
 
@@ -150,8 +142,6 @@ async function ensureBranch(cmd: EvalCommand, ack: EvalCommandAck | null, target
 
 const KNOWN_ACTIONS: readonly string[] = [
   'start', 'stop', 'export-questions',
-  'prompt-config', 'prompt-test',
-  'research-prompt-config', 'research-prompt-test', 'research-prompt-import',
 ];
 
 /**
@@ -169,30 +159,6 @@ export function isKnownCommandAction(action: string): boolean {
 async function handleCommand(cmd: EvalCommand, ack: EvalCommandAck | null): Promise<void> {
   if (!isKnownCommandAction(cmd.action)) {
     await writeAck(cmd.id, 'error', `app 不认识指令“${cmd.action}”：平台页面与 app 版本不一致，刷新平台页面后重试`);
-    return;
-  }
-
-  if (cmd.action === 'prompt-config' || cmd.action === 'prompt-test') {
-    // Prompt 实验台同样能指定代码版本：先把 app 切到目标分支再执行——promptLab 直接引用
-    // 运行时的 PROBE_SYSTEM_PROMPT / FIRST_TURN_TOOLS，切完读到的自然就是那条分支的定义。
-    const promptTarget = cmd.params?.targetBranch || null;
-    if (promptTarget && !(await ensureBranch(cmd, ack, promptTarget))) return;
-    await writeAck(cmd.id, 'running');
-    try {
-      const { persistPromptLabResult, promptLabConfig, runPromptLabTest } = await import('./promptLab');
-      const result = cmd.action === 'prompt-config'
-        ? promptLabConfig(cmd.id, cmd.params?.context)
-        : await runPromptLabTest(cmd.id, cmd.createdAt, {
-            context: cmd.params?.context as import('../agentV2/protocol').ProbeContext,
-            candidatePrompt: cmd.params?.candidatePrompt ?? '',
-            candidateTools: cmd.params?.candidateTools ?? [],
-            includeBaseline: cmd.params?.includeBaseline !== false,
-          });
-      await persistPromptLabResult(result);
-      await writeAck(cmd.id, 'done');
-    } catch (error) {
-      await writeAck(cmd.id, 'error', error instanceof Error ? error.message : String(error));
-    }
     return;
   }
 

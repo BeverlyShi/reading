@@ -31,10 +31,10 @@ function verifiedFinal(
     && terminal.taskId === task.taskId
     && terminal.runId === task.runId
     && terminal.outputRef === operation.operationId
-    && operation.operationId === `${task.taskId}:finalize:${operation.attempt}`
+    && operation.operationId === `${task.taskId}:agent:${operation.attempt}`
     && operation.taskId === task.taskId
     && operation.runId === task.runId
-    && operation.phase === 'answer'
+    && operation.phase === 'research'
     && operation.status === 'completed'
     && final.coverage === 'complete'
     && final.evidenceIds.length > 0

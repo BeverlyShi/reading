@@ -5,10 +5,9 @@
  * UI 的流式回调 / 停止 / 重新回答 / 落库逻辑零改动。
  *
  * 职责边界：
- *  - 组装生产 services（SqlAgentRepository + 三个默认 Service + trace sink）；
+ *  - 组装生产 services（SqlAgentRepository + agent driver + trace sink）；
  *  - 把用户消息冻结成 FrozenTask（焦点在发送时冻结，见 protocol/shared.ts AgentRequest.focus）；
  *  - 把 AgentRuntimeEvent 翻译成 V1 回调（onToolCall/onToken/onDone/onError）；
- *  - clarify / restricted 决策卡：绑定 agentDecisionStore（卡片 UI 已在 ChatPanel 就位）。
  *
  * BEV-379：V1 链路已退役删除，V2 是唯一生产链路；原 localStorage['agent.chain'] /
  * window.__agentChain 开发开关一并移除。
@@ -31,7 +30,7 @@ import {
   type Evidence,
   type FinalAnswer,
   type FrozenTask,
-  type ProbeContextFocus,
+  type AgentFocus,
 } from './protocol';
 import { SqlAgentRepository, agentDb } from './persistence';
 import {
@@ -45,8 +44,6 @@ import {
   markSummaryFailed,
   saveRollingSummary,
 } from './persistence/summaryStore';
-import { PROBE_BYPASS, createProbeService } from './probe';
-import { createAnswerService } from './answer/answerService';
 import { createProductionAgentDriver } from './appEntryV2Assembly';
 import { startAgentTask, type AgentController } from './controller';
 import {
@@ -64,11 +61,11 @@ import {
 } from './traceAdapter';
 import { attachTerminalFallback } from './terminalFallback';
 import type { AgentEventSink, AgentRepository, AgentWorkflowServices } from './services';
-import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
 import type { AgentProgressEvent, BookContext, Citation, SendMessageCallbacks } from '../aiChatService';
 import type { WebCitation } from '../citationLocator';
 import { conversationKeyFor } from '../conversationKey';
 import { environmentTagOf } from './conversationEnv';
+import { taskContractFor } from './agent/taskContract';
 
 // ── FrozenTask 组装 ──────────────────────────────────────────────────────────
 
@@ -76,8 +73,8 @@ import { environmentTagOf } from './conversationEnv';
 // 历史层（ai_conversations）共用同一份键，两入口（深入研究 / 单书卡片）看到同一份会话。
 const conversationIdFor = conversationKeyFor;
 
-function focusFor(bookCtx: BookContext, quotedText: string | null): ProbeContextFocus {
-  const focus: ProbeContextFocus = {};
+function focusFor(bookCtx: BookContext, quotedText: string | null): AgentFocus {
+  const focus: AgentFocus = {};
   // 主题工作台入口（有 scope）下，bookCtx.bookId 是代码兜底选出的锚点书（chatBook =
   // openBookId ?? memberBooks[0]），不代表用户真的在读这本书——不冻结 currentBook/
   // currentChapter，让模型如实看到「本轮没有当前书」，需要时走 clarify 问用户。
@@ -103,7 +100,7 @@ function focusFor(bookCtx: BookContext, quotedText: string | null): ProbeContext
       label: `《${book.title}》`,
     }));
     // 画布上正打开的那本书：只作环境线索（「用户在哪」），不冻结成 currentBook——
-    // 后者会被 probeBypass 派生成 resolvedScope，等于替模型把范围定死。
+    // 后者会被任务契约当作 current_book，等于替模型把范围定死。
     const openBook = bookCtx.scope.focusBookId
       ? bookCtx.scope.books.find(book => book.id === bookCtx.scope!.focusBookId)
       : undefined;
@@ -112,7 +109,7 @@ function focusFor(bookCtx: BookContext, quotedText: string | null): ProbeContext
     }
   }
   if (quotedText) {
-    // 选区焦点：preview 存全量正文，裁剪发生在探测 payload 组装（protocol/shared.ts）。
+    // 选区焦点：preview 存全量正文，供 agent 理解本轮引用对象。
     // sourceBook 用 bookCtx.bookId：选区产生的前提是 readerOpen && openBookId 指向这本书，
     // 当前唯一能产出 quotedText 的入口（单书阅读器）里 bookCtx.bookId 本就是那本书。
     focus.selection = {
@@ -142,6 +139,7 @@ function buildFrozenTask(
   const runId = crypto.randomUUID();
   const createdAt = new Date().toISOString();
   const { question, quoted } = splitQuoted(userContent);
+  const focus = focusFor(bookCtx, quoted);
   return {
     schemaVersion: AGENT_V2_SCHEMA_VERSION,
     taskId,
@@ -154,17 +152,11 @@ function buildFrozenTask(
       userMessage: question,
       runId,
       createdAt,
-      focus: focusFor(bookCtx, quoted),
+      focus,
       userMessageId,
       origin,
     },
-    contract: {
-      schemaVersion: AGENT_V2_SCHEMA_VERSION,
-      resolvedQuestion: null,
-      resolvedScope: { status: 'none' },
-      sourceConstraint: { mode: 'none' },
-      answerRequirements: [],
-    },
+    contract: taskContractFor(question, focus),
   };
 }
 
@@ -265,7 +257,7 @@ export function progressEventFrom(event: AgentRuntimeEvent): AgentProgressEvent 
 
 /**
  * 终态事件缺失兜底（发现1/3/6）专用文案：这条路径触发时事件本身从未到达，拿不到真实
- * 失败原因，但仍要给 UI 与记忆一个明确的终态说明——避免下一轮 probe 看到悬空对话。
+ * 失败原因，但仍要给 UI 与记忆一个明确的终态说明——避免下一轮看到悬空对话。
  * 与 CANCELLED_MESSAGE 同款处理：appResume.ts 复用同一份文案，两条兜底路径措辞一致。
  */
 export const TERMINAL_FALLBACK_FAILED_MESSAGE = '任务已失败（终态事件缺失）';
@@ -295,7 +287,7 @@ export function triggerSummaryMaintenance(conversationId: string, correlation: T
  * （agent_messages + 滚动摘要 + 证据 / 研究会话 / task 侧终态等，见 conversationStore.deleteConversation）。
  *
  * 存在的理由：V1 的 `clearConversation` 只清 `ai_conversations`，agent 侧记忆原样保留并
- * 继续注入 probe——用户「删了对话」，下一轮模型却还记得，这是删除口径不一致。
+ * 继续注入 agent——用户「删了对话」，下一轮模型却还记得，这是删除口径不一致。
  *
  * 守卫口径：agentDb 不可用（非 Tauri 环境）时静默 no-op，与 V1 clearConversation 的
  * isTauri 守卫对齐——此时本就无库可删，不该把浏览器预览环境的正常状态报成删除失败。
@@ -313,20 +305,16 @@ export async function deleteAgentConversation(conversationId: string): Promise<v
  * 抽成独立函数供 appResume.ts（P2-7 断点恢复编排）复用——恢复路径与 sendMessageV2 需要
  * 同款生产装配，两处各写一份会漂移。
  *
- * probeBypass：生产链路默认跳过探测轮的模型调用（见 probe/probeBypass.ts）。probe 实现
- * 照常装配——开关切回 false 即恢复原探测轮，不需要改动这里的依赖树。
+ * 生产链路只装配一段 agent loop；用户问题和发送时焦点由 FrozenTask 直接冻结。
  */
 export function buildProductionServices(
   repository: AgentRepository,
   eventSink: AgentEventSink,
 ): AgentWorkflowServices {
   return {
-    probe: createProbeService(),
-    answer: createAnswerService(),
     repository,
     eventSink,
     agentDriver: createProductionAgentDriver(),
-    probeBypass: PROBE_BYPASS,
   };
 }
 
@@ -334,11 +322,6 @@ export interface SendMessageV2Options {
   signal?: AbortSignal;
   /** 评测隔离：不写入用户会话记忆（agent_messages）。缺省写入。 */
   persistTurns?: boolean;
-  /**
-   * clarify / restricted 决策的处理方式。缺省 'present'（弹 DecisionCard 等用户）；
-   * 评测 Runner 传 'cancel'——无人值守批跑不能挂在等待用户上，取消并按失败计。
-   */
-  decisionMode?: 'present' | 'cancel';
   /**
    * 本轮问答落 `agent_messages` 时使用的 id 对。缺省各自随机生成一次性 id；
    * useChatStream「重新回答」传上一轮的同一对 id——user 内容覆盖为同值（幂等），
@@ -374,7 +357,6 @@ export async function sendMessageV2(
     runId: task.runId,
   });
   const repository = new SqlAgentRepository();
-  const decisionStore = useAgentDecisionStore.getState();
 
   let controller: AgentController | null = null;
   let settled = false;
@@ -384,7 +366,6 @@ export async function sendMessageV2(
       if (settled) return;
       settled = true;
       fn?.();
-      decisionStore.bind(null);
       // stop() 放到微任务：终止事件仍在 actor 回调栈上，同步 stop 会打断 xstate 收尾
       queueMicrotask(() => controller?.stop());
       resolve();
@@ -404,7 +385,14 @@ export async function sendMessageV2(
         }
         if (persistTurns) {
           let assistantSaved = true;
-          await saveAgentTurn(task.request.conversationId, 'assistant', final.body, turnIds.assistant).catch(() => {
+          await saveAgentTurn(
+            task.request.conversationId,
+            'assistant',
+            final.body,
+            turnIds.assistant,
+            undefined,
+            environmentTagOf(task.request.focus),
+          ).catch(() => {
             // 记忆落库失败不阻断交付；探测环把「无记忆」当合法状态
             assistantSaved = false;
           });
@@ -454,7 +442,14 @@ export async function sendMessageV2(
     const persistThenSettle = (assistantContent: string, after: () => void) => {
       void (async () => {
         if (persistTurns) {
-          await saveAgentTurn(task.request.conversationId, 'assistant', assistantContent, turnIds.assistant).catch(() => {
+          await saveAgentTurn(
+            task.request.conversationId,
+            'assistant',
+            assistantContent,
+            turnIds.assistant,
+            undefined,
+            environmentTagOf(task.request.focus),
+          ).catch(() => {
             // 记忆落库失败不阻断交付
           });
         }
@@ -476,22 +471,6 @@ export async function sendMessageV2(
             break;
           case 'answer_stream':
             callbacks.onToken(event.chunk);
-            break;
-          case 'decision_required':
-            if (opts.decisionMode === 'cancel') {
-              // 不走 settle 的 stop：让状态机自己走完 cancelling → cancelled 落库终态
-              // （到达顶层 final 后 actor 自行完成），过早 stop 会打断取消态持久化
-              settled = true;
-              decisionStore.bind(null);
-              controller?.cancel();
-              callbacks.onError(new Error(`任务需要用户决策（${event.decisionKind}），无人值守模式下已取消`));
-              resolve();
-              break;
-            }
-            // 卡片数据从库里读（事件只带 id）：present 需要完整 PendingDecision
-            void repository.loadPendingDecision(task.taskId).then(pending => {
-              if (pending && !settled) decisionStore.present(pending);
-            });
             break;
           case 'task_completed':
           case 'task_partial':
@@ -546,10 +525,9 @@ export async function sendMessageV2(
           );
         }
         controller = await startAgentTask(services, task);
-        decisionStore.bind(controller);
         // 终态事件缺失兜底（发现1/3/6，见 terminalFallback.ts 头注释）：兜底触发时与正常
         // task_failed/task_cancelled 事件路径同口径——先落一条 assistant 说明再 settle，
-        // 避免下一轮 probe 看到「用户问了、无人应答」的悬空对话。
+        // 避免下一轮看到「用户问了、无人应答」的悬空对话。
         attachTerminalFallback(controller, {
           isSettled: () => settled,
           onFailed: () => persistThenSettle(

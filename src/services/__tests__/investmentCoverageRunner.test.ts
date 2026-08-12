@@ -113,7 +113,6 @@ describe('investment coverage runner infrastructure', () => {
   it('aligns trace metrics by runId and questionId', async () => {
     const collector = createInvestmentTraceCollector('run-1', 'Q08', 'legacy');
     collector.start();
-    await sinkTiming('probe', 'Probe', 10);
     await sinkTiming('research', 'Research', 20);
     await sinkTiming('review', 'Review', 5);
     await sinkDecision('research', 'tool_calls', ['search_books', 'read_section']);
@@ -127,7 +126,7 @@ describe('investment coverage runner infrastructure', () => {
     const metrics = collector.stop();
 
     expect(metrics).toMatchObject({
-      phaseElapsedMs: { probe: 10, research: 20, answer: 0, review: 5 },
+      phaseElapsedMs: { research: 20, answer: 0, review: 5 },
       researchRounds: 2,
       toolCalls: 2,
       tokenUsage: { prompt: 100, completion: 20, total: 120 },

@@ -1,7 +1,7 @@
 export const AGENT_V2_SCHEMA_VERSION = 1 as const;
 
 export type AgentSchemaVersion = typeof AGENT_V2_SCHEMA_VERSION;
-export type AgentPhase = 'probe' | 'research' | 'answer' | 'review';
+export type AgentPhase = 'research';
 export type EvidenceGoal = 'coverage' | 'relevance';
 /**
  * 延迟优化：单点题复杂度分级（begin_research 可选参数，coverage 任务忽略此参数——
@@ -89,7 +89,7 @@ export interface SelectionFocus extends RefPreview {
  * 发送时冻结的焦点。ref 一律经 protocol/refs.ts 构造。
  * selection.preview 存全量正文（作答层要用）；裁剪只发生在探测 payload 组装时。
  */
-export interface ProbeContextFocus {
+export interface AgentFocus {
   selection?: SelectionFocus;
   currentBook?: RefLabel;
   currentChapter?: RefLabel;
@@ -116,12 +116,11 @@ export interface AgentRequest {
    * 重跑等价输入；焦点若来自实时 store，用户翻页/改选区/重启后重放就会用不同输入，
    * 而 recovery 又直接复用已完成的 operation result，两条路径将永久不一致且不报错。
    */
-  focus?: ProbeContextFocus;
+  focus?: AgentFocus;
   /**
    * 本轮用户消息落 `agent_messages` 时使用的 id（appEntry 生成，见 SendMessageV2Options.turnIds）。
-   * 用途：loadProbeContext 从 recentTurns 中过滤掉这一条——它由 task.userMessage 单独注入
-   * task 块，若不过滤会在 recentTurns 里重复出现一份。缺省（如任务恢复的旧数据）时不过滤，
-   * 兼容旧任务。
+   * agent 组装近期对话时用它剔除本轮提问，避免与最后一条 user message 重复。
+   * 缺省用于兼容旧任务；接线层会按尾部角色与文本做保守去重。
    */
   userMessageId?: string;
   /**
@@ -139,11 +138,11 @@ export interface TaskContract {
   sourceConstraint: SourceConstraint;
   answerRequirements: AnswerRequirement[];
   /**
-   * 新任务由 Probe 冻结。可选只为兼容旧持久化 JSON；消费方必须把缺省解释为 relevance。
+   * 新任务在发送时冻结。可选只为兼容旧持久化 JSON；消费方必须把缺省解释为 relevance。
    */
   evidenceGoal?: EvidenceGoal;
   /**
-   * 延迟优化：单点题复杂度分级，由 Probe 从 begin_research 参数冻结。可选只为兼容旧持久化
+   * 历史单点题复杂度分级。可选只为兼容旧持久化
    * JSON 及非 investigate 分支；消费方必须把缺省解释为 multi_part（不收紧预算）。
    */
   complexity?: QuestionComplexity;

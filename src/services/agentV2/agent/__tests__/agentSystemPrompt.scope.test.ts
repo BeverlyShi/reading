@@ -3,7 +3,7 @@
  *
  * 三件事：环境线索三态怎么措辞、全库清单怎么列（含 0 本 / 截断尾注）、
  * 以及旧口径的两处退场——软偏好行不再由生产推导，模板里那句「用户原话见下面的对话消息」
- * 在 Probe 旁路后语义已经反了（resolvedQuestion 就是原话），必须不在模板里。
+ * 本轮问题只作为末尾 user message 注入，必须不在 system prompt 模板里。
  */
 import { describe, it, expect } from 'vitest';
 
@@ -13,7 +13,7 @@ import { buildAgentRunPlan, environmentFromFocus } from '../runPlan';
 import { bookRef, chapterRef, topicRef } from '../../protocol';
 
 const BASE = {
-  resolvedQuestion: '福贵最后剩下了什么？',
+  question: '福贵最后剩下了什么？',
   researchSessionId: 'rs_1',
   conversationId: 'conv_1',
 };
@@ -35,6 +35,7 @@ describe('模板本身', () => {
     expect(AGENT_SYSTEM_PROMPT_TEMPLATE).toContain('{{environment}}');
     expect(AGENT_SYSTEM_PROMPT_TEMPLATE).toContain('{{libraryContext}}');
     expect(AGENT_SYSTEM_PROMPT_TEMPLATE).not.toContain('用户原话见下面的对话消息');
+    expect(AGENT_SYSTEM_PROMPT_TEMPLATE).not.toContain('{{resolvedQuestion}}');
   });
 
   it('「工作方式」段进 prompt，且行为准则原文保留', () => {

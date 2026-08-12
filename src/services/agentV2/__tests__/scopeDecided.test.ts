@@ -12,7 +12,7 @@ import { assembleTaskPacket } from '../agent/contextAssembly';
 import type { AgentRunEvent } from '../agent/agentDriver';
 
 const packet = assembleTaskPacket({
-  resolvedQuestion: '两本书对苦难的写法有什么不同？',
+  question: '两本书对苦难的写法有什么不同？',
   books: [
     { bookId: 'b1', title: '活着' },
     { bookId: 'b2', title: '许三观卖血记' },

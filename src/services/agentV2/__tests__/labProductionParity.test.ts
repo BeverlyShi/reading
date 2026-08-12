@@ -23,7 +23,7 @@ import { buildAgentRunPlan, type AgentRunPlanInput } from '../agent/runPlan';
 import { productionToolRuntimeDeps } from '../agent/toolRuntime';
 import { createInMemoryRegistry } from '../testing/inMemoryRegistry';
 import { TASK_MODELS } from '../../llm/models';
-import type { ProbeContextFocus } from '../protocol';
+import type { AgentFocus } from '../protocol';
 import {
   DEFAULT_PRESET_NAME,
   getPreset,
@@ -50,10 +50,10 @@ const QUESTION = '这两本书的结尾有什么共同点？';
 
 function productionPlanInput(
   mode: AgentRunPlanInput['sourceConstraintMode'] = 'none',
-  focus?: ProbeContextFocus,
+  focus?: AgentFocus,
 ): AgentRunPlanInput {
   return {
-    resolvedQuestion: QUESTION,
+    question: QUESTION,
     books: BOOKS,
     lastQaPair: LAST_QA_PAIR,
     ...(focus ? { focus } : {}),
@@ -65,7 +65,7 @@ function productionPlanInput(
 
 function labPlanInput(
   mode: AgentRunPlanInput['sourceConstraintMode'] = 'none',
-  focus?: ProbeContextFocus,
+  focus?: AgentFocus,
 ) {
   return {
     question: QUESTION,

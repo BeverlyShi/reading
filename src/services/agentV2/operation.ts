@@ -16,7 +16,7 @@ export function operationId(taskId: string, phase: string, attempt = 0): string 
 interface RunOperationOptions<T> {
   repository: AgentRepository;
   task: FrozenTask;
-  phase: 'probe' | 'research' | 'answer' | 'review';
+  phase: 'research';
   operationId: string;
   attempt: number;
   recover: boolean;

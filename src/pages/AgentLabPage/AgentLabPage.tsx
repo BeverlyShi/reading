@@ -57,7 +57,7 @@ interface PromptSnapshot {
 
 const PARITY_STORAGE_KEY = 'agentLab.productionParity';
 
-/** 来源约束三档：no_retrieval 不进 agent 分支（Probe 直答），Lab 不列 */
+/** Agent Lab 当前展示的三档来源约束。 */
 const SOURCE_CONSTRAINT_MODES: { value: SourceConstraint['mode']; label: string }[] = [
   { value: 'none', label: 'none（无约束）' },
   { value: 'book_only', label: 'book_only（只读书）' },
