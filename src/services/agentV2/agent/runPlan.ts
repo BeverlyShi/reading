@@ -37,6 +37,8 @@ export interface AgentRunPlanInput {
   retrievalGrant: RetrievalGrant;
   /** 现存主题 id 清单（范围解析顺带查到的），摘要投影判「主题是否已删」要用 */
   knownTopicIds?: string[];
+  /** 主题成员书映射（同上），摘要投影按它把本轮的书展开成主题；Lab 不解析范围，缺省即不展开 */
+  topicMemberBooks?: Record<string, string[]>;
   sourceConstraintMode: SourceConstraint['mode'];
   researchSessionId: string;
   conversationId: string;
@@ -126,6 +128,7 @@ export function buildAgentRunPlan(input: AgentRunPlanInput): AgentRunPlan {
     taskScope: input.taskScope,
     retrievalGrant: input.retrievalGrant,
     ...(input.knownTopicIds ? { knownTopicIds: input.knownTopicIds } : {}),
+    ...(input.topicMemberBooks ? { topicMemberBooks: input.topicMemberBooks } : {}),
     policy: { webAllowed },
     researchSessionId: input.researchSessionId,
     conversationId: input.conversationId,

@@ -77,11 +77,15 @@ export type LabFocusSelection =
 const bookRefLabel = (book: AgentBookRef) => ({ ref: bookRef(book.bookId), label: `《${book.title}》` });
 
 /**
- * 面板选择 → 冻结焦点，形状照抄 appEntry.focusFor：
+ * 面板选择 → 冻结焦点：
  *  - 阅读器入口冻结 currentBook（+ 章节，ref 与 label 都取章节名，同生产用 href 的口径）；
  *  - 工作台入口冻结 currentTopic + mentionedResources（主题下的书），正打开的那本只进
  *    openBook——它是环境线索，不是检索范围（见 protocol/shared.ts openBook 注释）；
  *  - 书架页没有任何焦点，返回 undefined（不造 'book:' 这样的脏 ref）。
+ *
+ * currentTopic.ref 由面板输入的主题名派生，与生产不同形（appEntry.focusFor 用的是
+ * projects.id）：Lab 没有研究主题这张表，也不跑范围解析（见下方 labScopePlan，恒 library
+ * 模式），这个 ref 只是喂给环境文案的展示占位，没有任何消费者拿它回表查值域。
  */
 export function buildLabFocus(selection: LabFocusSelection): AgentFocus | undefined {
   if (selection.kind === 'reader') {

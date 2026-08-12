@@ -2,7 +2,7 @@
  * toolTraceStore.test.ts — Tool Trace 缓存对真实 SQLite 的 round-trip 与清理（上下文架构 阶段 5）
  *
  * mock 手法同 persistence.test.ts / registryStore.test.ts：把 agentDb() 换成 node:sqlite 后端跑
- * 真实迁移（含 v72 建表），覆盖 upsert 往返、按别名回读、清理双保险、DB 不可用时的读降级。
+ * 真实迁移（含 v72 建表），覆盖 upsert 往返、会话隔离回读、清理双保险、DB 不可用时的读降级。
  *
  * 最后一组用例守的是本步最重要的边界：**双档案分离**——缓存清空之后，已晋升进 agent_evidence
  * 的引用照常读得到。缓存是草稿纸，台账是档案，清草稿纸不该动到任何已发布答案的出处。
@@ -95,17 +95,13 @@ describe('toolTraceStore round-trip', () => {
     expect(await toolTraceStore.loadToolTrace('call_missing')).toBeNull();
   });
 
-  it('按别名回读：命中任一别名即返回该条，跨会话不串线', async () => {
-    await toolTraceStore.saveToolTrace(trace({ toolCallId: 'call_1', evidenceAliases: ['src_1', 'src_2'] }));
-    await toolTraceStore.saveToolTrace(trace({
-      toolCallId: 'call_2',
-      researchSessionId: 'rs-2',
-      evidenceAliases: ['src_9'],
-    }));
+  it('给了 researchSessionId 就锁在本会话内：别的会话的同 id 原文回读不到', async () => {
+    await toolTraceStore.saveToolTrace(trace({ toolCallId: 'call_1', researchSessionId: 'rs-1' }));
 
-    expect((await toolTraceStore.loadToolTraceByAlias('rs-1', 'src_2'))?.toolCallId).toBe('call_1');
-    expect(await toolTraceStore.loadToolTraceByAlias('rs-1', 'src_9')).toBeNull();
-    expect((await toolTraceStore.loadToolTraceByAlias('rs-2', 'src_9'))?.toolCallId).toBe('call_2');
+    expect((await toolTraceStore.loadToolTrace('call_1', 'rs-1'))?.researchSessionId).toBe('rs-1');
+    expect(await toolTraceStore.loadToolTrace('call_1', 'rs-2')).toBeNull();
+    // 不传会话 id 是旧口径（只按 toolCallId 查），既有调用方行为不变
+    expect(await toolTraceStore.loadToolTrace('call_1')).not.toBeNull();
   });
 });
 
@@ -139,8 +135,7 @@ describe('toolTraceStore 清理双保险', () => {
 describe('toolTraceStore 持久层不可用', () => {
   it('读降级为 null，不抛；写照旧抛错（由调用方 catch）', async () => {
     holder.db = null;
-    expect(await toolTraceStore.loadToolTrace('call_1')).toBeNull();
-    expect(await toolTraceStore.loadToolTraceByAlias('rs-1', 'src_1')).toBeNull();
+    expect(await toolTraceStore.loadToolTrace('call_1', 'rs-1')).toBeNull();
     await expect(toolTraceStore.saveToolTrace(trace())).rejects.toBeInstanceOf(AgentPersistenceUnavailableError);
   });
 });

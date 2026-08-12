@@ -139,6 +139,39 @@ export async function listProjects(): Promise<ProjectSummary[]> {
   }));
 }
 
+/**
+ * 活项目的 id + 名，一条 SELECT（agentV2 范围解析的取值域用）。
+ * 不走 listProjects：那份每个项目还要跑七条 COUNT 凑统计，而这里只需要认出「有哪些主题、
+ * 它们叫什么」，统计一个字都用不上——那是提问热路径上纯白烧的扇出。
+ */
+export async function listProjectRefs(): Promise<Array<{ id: string; name: string }>> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<Array<{ id: string; name: string }>>(
+    'SELECT id, name FROM projects WHERE is_deleted = 0 ORDER BY updated_at DESC',
+  );
+  return rows.map(row => ({ id: row.id, name: row.name }));
+}
+
+/**
+ * 全部项目的成员书（project_id → book_id[]，各自按 added_at 升序），一条 SELECT 后内存分组。
+ * 「每个项目查一次 getProjectBookIds」在项目多起来之后就是 N+1，而 project_books 整张表
+ * 本就只有几十上百行，一次拉回来比逐项目往返便宜得多。已解散项目的行照样在结果里，
+ * 调用方按活项目清单取用即可。
+ */
+export async function listProjectMemberBooks(): Promise<Record<string, string[]>> {
+  if (!isTauri()) return {};
+  const db = await getDb();
+  const rows = await db.select<Array<{ project_id: string; book_id: string }>>(
+    'SELECT project_id, book_id FROM project_books ORDER BY added_at',
+  );
+  const byProject: Record<string, string[]> = {};
+  for (const row of rows) {
+    (byProject[row.project_id] ??= []).push(row.book_id);
+  }
+  return byProject;
+}
+
 /** 单个活项目的元信息（工作区面包屑/切换器用）。不存在/已解散返回 null。 */
 export async function getProject(projectId: string): Promise<ProjectSummary | null> {
   if (!isTauri()) return null;

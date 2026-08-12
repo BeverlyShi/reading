@@ -144,6 +144,15 @@ export async function resolveTaskScope(
     if (topicIds.length === 0 && bookIds.length === 0) {
       return toLibrary('明确提及的范围全部验真失败，降级放开全书架', true, rejectedIds);
     }
+    // 部分验真失败同样降级：用户点名 A+B、B 没查到真身时，只拿 A 继续跑等于把他要的范围
+    // 悄悄改小了一半，且 degraded=false——沙箱静默变窄没有任何一处看得见。宁可放开全书架
+    if (rejectedIds.length > 0) {
+      return toLibrary(
+        `明确提及的范围部分验真失败（rejected: ${rejectedIds.join('、')}），降级放开全书架`,
+        true,
+        rejectedIds,
+      );
+    }
     const allowed: string[] = [];
     const push = (id: string) => {
       if (knownBooks.has(id) && !allowed.includes(id)) allowed.push(id);

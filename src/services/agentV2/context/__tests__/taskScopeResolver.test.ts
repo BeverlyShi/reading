@@ -73,14 +73,16 @@ describe('明确提及压过当前环境（规则 1、2）', () => {
     expect(resolution.scope.bookIds).toEqual(['a1', 'c1']);
   });
 
-  it('模型编了一个不存在的 bookId：进 rejectedIds，且不进沙箱', async () => {
+  it('部分验真失败（点名 A+B，B 不存在）→ 整体降级放开全书架，不拿剩下的半个范围继续跑', async () => {
     const resolution = await resolveTaskScope(
       inputOf(),
       stub({ mode: 'explicit', bookIds: ['a1', 'ghost'], topicIds: ['tGhost'] }),
     );
     expect(resolution.rejectedIds).toEqual(['tGhost', 'ghost']);
-    expect(resolution.grant.allowedBookIds).toEqual(['a1']);
-    expect(resolution.scope).toEqual({ topicIds: [], bookIds: ['a1'], mode: 'explicit' });
+    expect(resolution.scope).toEqual({ topicIds: [], bookIds: [], mode: 'library' });
+    expect(resolution.grant.allowedBookIds).toEqual(ALL_BOOK_IDS);
+    expect(resolution.degraded).toBe(true);
+    expect(resolution.reason).toContain('tGhost');
   });
 });
 

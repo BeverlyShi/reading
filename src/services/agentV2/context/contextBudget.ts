@@ -30,7 +30,10 @@ export const SECTION_PRIORITY = {
   sessionArchive: 40,
   /** 缓做插槽：相关 User Memory */
   userMemory: 35,
-  /** 旧工具原文：最先被压成回执 */
+  /**
+   * 预留位：Loop 内的工具消息目前不经这张预算表，由 agentDriver 的 compactToolContext 管理
+   * （旧工具原文压成回执，经 tool_context_compacted 事件记账）。接入每轮 Manifest 时启用。
+   */
   toolWorkingSet: 20,
 } as const;
 

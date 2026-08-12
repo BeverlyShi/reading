@@ -124,6 +124,12 @@ export interface FrozenTaskPacket {
    * 空数组即「不知道有哪些主题」，此时一律按已删除处理，同样偏向多注入。
    */
   knownTopicIds: string[];
+  /**
+   * 主题 id → 成员书 id（范围解析时顺带查到的）。摘要投影拿它把本轮的书展开成「包含这些书
+   * 的主题」，好让在主题里记下的记忆，从单书入口再问那本书时也召得回来（见 summaryProjection）。
+   * 空对象即「不知道谁包含谁」，此时行为与展开前完全一致。
+   */
+  topicMemberBooks: Record<string, string[]>;
   policy: AgentToolPolicy;
   /**
    * 本次工具可碰的书 id 全集 = 检索沙箱。**不等于** bookContext.books——后者是给模型看的
@@ -152,6 +158,8 @@ export interface AssembleTaskPacketInput {
   retrievalGrant: RetrievalGrant;
   /** 现存主题 id 清单，缺省空数组（见 FrozenTaskPacket.knownTopicIds） */
   knownTopicIds?: string[];
+  /** 主题成员书映射，缺省空对象（见 FrozenTaskPacket.topicMemberBooks） */
+  topicMemberBooks?: Record<string, string[]>;
   /** 显式 book_only 等政策决策由接线层给出，本模块不推断 */
   policy?: Pick<AgentToolPolicy, 'webAllowed'>;
   researchSessionId: string;
@@ -230,6 +238,7 @@ export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPa
     taskScope: input.taskScope,
     retrievalGrant: input.retrievalGrant,
     knownTopicIds: input.knownTopicIds ?? [],
+    topicMemberBooks: input.topicMemberBooks ?? {},
     policy: {
       // multiBook 按**沙箱**大小算，不按书目展示的书数：bookId 参数的取值域就是沙箱，
       // 沙箱只剩一本却还把旋钮亮给模型，它多半会照着书目里的另一本填，先吃一个

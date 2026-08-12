@@ -39,6 +39,7 @@ vi.mock('@tauri-apps/plugin-sql', async () => {
 import { getDb } from '../db';
 import {
   promoteTopicToProject, listProjects, getProjectStats,
+  listProjectRefs, listProjectMemberBooks,
 } from '../projectService';
 
 type Db = Awaited<ReturnType<typeof getDb>>;
@@ -149,5 +150,27 @@ describe('getProjectStats / listProjects 统计口径', () => {
     expect(stats.userNodeCount).toBe(1);
     expect(stats.crossEdgeCount).toBe(1);
     expect(stats.territoryCount).toBe(1);
+  });
+});
+
+describe('listProjectRefs / listProjectMemberBooks（agentV2 范围解析取值域）', () => {
+  it('只给活项目的 id + 名；成员书一次全量取回后按项目分组', async () => {
+    const db = await getDb();
+    await seedTopic(db, 't1', '主题一');
+    await seedTopic(db, 't2', '主题二');
+    await seedBook(db, 'A', 't1');
+    await seedBook(db, 'B', 't1');
+    await seedBook(db, 'C', 't2');
+    const p1 = await promoteTopicToProject('t1');
+    const p2 = await promoteTopicToProject('t2');
+
+    expect((await listProjectRefs()).map(p => p.name).sort()).toEqual(['主题一', '主题二']);
+    const members = await listProjectMemberBooks();
+    expect(members[p1.id].sort()).toEqual(['A', 'B']);
+    expect(members[p2.id]).toEqual(['C']);
+
+    // 解散的项目不进取值域（成员行还在表里，调用方按活项目清单取用）
+    await db.execute('UPDATE projects SET is_deleted = 1 WHERE id = ?', [p2.id]);
+    expect((await listProjectRefs()).map(p => p.id)).toEqual([p1.id]);
   });
 });

@@ -33,19 +33,22 @@ vi.mock('../persistence/agentDb', async (orig) => {
  */
 const scopeStub = vi.hoisted(() => ({ mode: 'library' as 'explicit' | 'current_environment' | 'library' }));
 
-vi.mock('../context/taskScopeWiring', () => ({
-  resolveTaskScopeFor: async (
-    input: { webAllowed: boolean },
-    books: { bookId: string }[],
-  ) => ({
-    scope: { topicIds: [], bookIds: [], mode: scopeStub.mode },
-    grant: { allowedBookIds: books.map(book => book.bookId), webAllowed: input.webAllowed },
-    reason: '桩',
-    rejectedIds: [],
-    degraded: scopeStub.mode === 'library',
-    knownTopicIds: [],
-  }),
-}));
+const resolveTaskScopeForMock = vi.hoisted(() => vi.fn(async (
+  input: { webAllowed: boolean },
+  books: { bookId: string }[],
+) => ({
+  scope: { topicIds: [], bookIds: [], mode: scopeStub.mode },
+  grant: { allowedBookIds: books.map(book => book.bookId), webAllowed: input.webAllowed },
+  reason: '桩',
+  rejectedIds: [],
+  degraded: scopeStub.mode === 'library',
+  knownTopicIds: [],
+})));
+
+vi.mock('../context/taskScopeWiring', async (orig) => {
+  const actual = await orig<typeof import('../context/taskScopeWiring')>();
+  return { ...actual, resolveTaskScopeFor: resolveTaskScopeForMock };
+});
 
 import { conversationStore, registryStore, summaryStore } from '../persistence';
 import { createAgentAnswerActor, isAgentRunBlocked } from '../agentAnswerActor';
@@ -89,6 +92,7 @@ beforeEach(async () => {
   await migrate(db as unknown as Parameters<typeof migrate>[0]);
   holder.db = db;
   scopeStub.mode = 'library';
+  resolveTaskScopeForMock.mockClear();
   await conversationStore.createConversation({ id: CONVERSATION_ID, scopeKind: 'book', scopeId: 'book-1' });
 });
 
@@ -231,6 +235,29 @@ describe('agentAnswerActor · answer 路径', () => {
   });
 });
 
+describe('agentAnswerActor · 范围解析随 operation 落库', () => {
+  it('第二次进入同一 taskId：范围直接读回落库的那份，不再解析一次', async () => {
+    const evidence = await seedCandidates();
+    const { services, repo } = await servicesWith(async () => driverResult({
+      answerText: `有出处 [[cite:${evidence[0].alias}]]。`,
+      evidence,
+    }));
+    const actor = createAgentAnswerActor(services);
+
+    const first = await actor.agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
+    expect(resolveTaskScopeForMock).toHaveBeenCalledTimes(1);
+    const stored = (await repo.loadOperation(operationId(TASK_ID, 'scope')))?.result;
+    expect(stored).toMatchObject({ scope: { mode: 'library' }, knownTopicIds: [] });
+
+    const replay = await actor.agentRun({ taskId: TASK_ID, recover: true }, new AbortController().signal);
+
+    // 重放不再调解析（连带模型调用与项目表扇出一并省掉），拿到的范围与首跑逐字相同
+    expect(resolveTaskScopeForMock).toHaveBeenCalledTimes(1);
+    expect((await repo.loadOperation(operationId(TASK_ID, 'scope')))?.result).toEqual(stored);
+    expect(replay).toEqual(first);
+  });
+});
+
 describe('agentAnswerActor · error 路径', () => {
   it('驱动器报检索中断 → 抛 blocked 错误，不落 completed operation', async () => {
     await seedCandidates();
@@ -302,6 +329,8 @@ describe('agentAnswerActor · 冻结任务包', () => {
       { role: 'user', content: '第一点是什么？', messageId: 'm1' },
       { role: 'assistant', content: '第一点是……', messageId: 'm2' },
     ]);
+    // 上一轮问答从同一份轮次里派生（不再单独查一次库），本轮 user 消息按 id 剔除后不入对
+    expect(seen!.packet.lastQaPair).toEqual({ question: '第一点是什么？', answer: '第一点是……' });
     // 没有可用摘要（本会话没写过）时不注入摘要段，不编空壳
     expect(seen!.packet.recalledMemories.summary).toBeUndefined();
   });

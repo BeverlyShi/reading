@@ -52,12 +52,17 @@ export interface SummaryProjectionInput {
   /** 本轮环境与摘要生成时的环境不同（切了主题/换了书） */
   envChanged: boolean;
   taskScope: TaskScope;
-  /** 检索沙箱：主题展开后的成员书，投影时并进 taskScope 的书集合一起比（见 matcherFor） */
+  /** 检索沙箱：主题展开后的成员书，投影时并进 taskScope 的书集合一起比（见 queryScopeOf） */
   retrievalGrant: RetrievalGrant;
   /** 现存主题 id；条目的主题不在其中即视为已删除（规则四） */
   knownTopicIds: readonly string[];
   /** 现存书 id，同上。书被删/滑出书目窗口时同样要救，否则规则四只救主题不救书（见 matcherFor） */
   knownBookIds: readonly string[];
+  /**
+   * 主题 id → 成员书 id（范围解析顺带查到的）。查询侧靠它把本轮的书倒查成主题，见
+   * queryScopeOf；缺省即不展开，行为与展开前逐字相同（Lab / 单测 / 老冻结包走这条）。
+   */
+  topicMemberBooks?: Readonly<Record<string, readonly string[]>>;
 }
 
 /** 被拿掉的一条记忆，Provider 据此产 ExcludedSection 记进 Manifest */
@@ -89,20 +94,36 @@ function labelOf(scope: MemoryScope): string {
 }
 
 /**
- * 造本轮的判定器。
+ * 本轮查询侧的两个集合（判定器与 electGoal 共用一份口径：两处各写一遍展开，改一处漏一处时
+ * 「哪些记忆注入」与「谁的目标上场」会各按各的范围算）。
  *
- * 求交时 taskScope 一侧的书集合要**并上 retrievalGrant.allowedBookIds**：用户点了主题 A
- * （taskScope.topicIds=[A]、bookIds 为空），而当初那条记忆是在读 A 里某本书时记下的
- * （scope.bookIds=[b7]、topicIds 为空）——只比 topicIds 两边一个字都对不上，可这条记忆
- * 明明就是 A 的。沙箱正好是「主题展开后的成员书」，拿它当 taskScope 的书面展开即可。
+ * 书集合要**并上 retrievalGrant.allowedBookIds**：用户点了主题 A（taskScope.topicIds=[A]、
+ * bookIds 为空），而当初那条记忆是在读 A 里某本书时记下的（scope.bookIds=[b7]、topicIds 为空）
+ * ——只比 topicIds 两边一个字都对不上，可这条记忆明明就是 A 的。沙箱正好是「主题展开后的
+ * 成员书」，拿它当 taskScope 的书面展开即可。
+ *
+ * 主题集合要**反过来再展开一次**：上面那条只修了「问主题、记忆打的是书」这一个方向，反方向
+ * （在主题 A 里聊某本书时记下 scope={topicIds:[A]}，之后从单书入口问那本书）仍然一个字都对不
+ * 上——用户明明是在接着刚才那本书的话说，记忆却被筛掉了。拿 topicMemberBooks 的倒排把本轮的
+ * 书补成「包含这些书的主题」，两个方向就对称了。代价是单书入口下会捎上同主题的记忆（兄弟主题
+ * 共享成员书时还会更多），那是「啰嗦」方向，本文件开篇的纪律允许。
  */
+function queryScopeOf(input: SummaryProjectionInput): { topics: Set<string>; books: Set<string> } {
+  const topics = new Set(input.taskScope.topicIds);
+  const books = new Set([...input.taskScope.bookIds, ...input.retrievalGrant.allowedBookIds]);
+  for (const [topicId, members] of Object.entries(input.topicMemberBooks ?? {})) {
+    if (members.some(bookId => books.has(bookId))) topics.add(topicId);
+  }
+  return { topics, books };
+}
+
+/** 造本轮的判定器（查询侧集合口径见 queryScopeOf） */
 function matcherFor(input: SummaryProjectionInput): (scope: MemoryScope | undefined) => Verdict {
   const keep: Verdict = { keep: true };
   // 规则三：没有范围指代或解析降级时不筛。绝不因为「匹配不到」注入空集
   if (input.taskScope.mode === 'library') return () => keep;
 
-  const topics = new Set(input.taskScope.topicIds);
-  const books = new Set([...input.taskScope.bookIds, ...input.retrievalGrant.allowedBookIds]);
+  const { topics, books } = queryScopeOf(input);
   const knownTopics = new Set(input.knownTopicIds);
   const knownBooks = new Set(input.knownBookIds);
 
@@ -296,8 +317,7 @@ function electGoal(
     }
     return undefined;
   }
-  const topics = new Set(input.taskScope.topicIds);
-  const books = new Set([...input.taskScope.bookIds, ...input.retrievalGrant.allowedBookIds]);
+  const { topics, books } = queryScopeOf(input);
   const overlap = (scope: MemoryScope) => scope.topicIds.filter(id => topics.has(id)).length
     + scope.bookIds.filter(id => books.has(id)).length;
   const width = (scope: MemoryScope) => scope.topicIds.length + scope.bookIds.length;
@@ -351,12 +371,12 @@ export function projectSummary(input: SummaryProjectionInput): SummaryProjection
       : sift(state.referents, KIND.referent, match, filtered)),
     ...scoped.referents,
   ];
-  // 约束只在全局桶（会话级规矩，写入侧就没分桶，见 RollingSummaryState 注释）
-  const constraints = sift(
-    keepAndRecord(state.constraints, isValidatedExplicitConversationConstraint, KIND.constraint, filtered),
-    KIND.constraint,
-    match,
-    filtered,
+  // 约束只在全局桶（会话级规矩，写入侧就没分桶，见 RollingSummaryState 注释），而且
+  // **不按 scope 过滤**：「以后都用中文回答」不属于某个主题，拿本轮范围去筛它就是朝遗忘倒——
+  // 用户在主题 A 立的规矩，换到主题 B 就悄悄失效，而他完全看不出发生了什么。写入侧照盖的
+  // memoryScope 章只作出处（这条规矩是在哪立的），不参与判定。可信度过滤照旧、照记账。
+  const constraints = keepAndRecord(
+    state.constraints, isValidatedExplicitConversationConstraint, KIND.constraint, filtered,
   );
   const priorAnswers = [
     ...sift(

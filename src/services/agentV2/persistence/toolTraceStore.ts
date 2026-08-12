@@ -96,44 +96,28 @@ export async function saveToolTrace(
   );
 }
 
-/** 按 toolCallId 回读原文；没有（已清理 / 从没落成）就 null，由调用方给模型一句明确说明 */
-export async function loadToolTrace(toolCallId: string): Promise<ToolTraceEntry | null> {
+/**
+ * 按 toolCallId 回读原文；没有（已清理 / 从没落成）就 null，由调用方给模型一句明确说明。
+ *
+ * 给了 researchSessionId 就再加一道会话隔离：toolCallId 由供应商派发、跨会话唯一性只是惯例，
+ * 别的任务的原文串进本轮回读就是凭空多出一段无从追溯的材料。参数缺省时保持旧行为（只按
+ * toolCallId 查），供既有单测与无会话上下文的调用渐进迁移；生产接线必须传。
+ */
+export async function loadToolTrace(
+  toolCallId: string,
+  researchSessionId?: string,
+): Promise<ToolTraceEntry | null> {
   const db = await agentDb();
   if (!db || !toolCallId) return null;
   try {
     const rows = await db.select<ToolTraceRow[]>(
-      `SELECT ${SELECT_COLUMNS} FROM agent_tool_traces WHERE tool_call_id = ?`,
-      [toolCallId],
+      `SELECT ${SELECT_COLUMNS} FROM agent_tool_traces WHERE tool_call_id = ?`
+      + (researchSessionId ? ' AND research_session_id = ?' : ''),
+      researchSessionId ? [toolCallId, researchSessionId] : [toolCallId],
     );
     return rows[0] ? toEntry(rows[0]) : null;
   } catch (e) {
     console.warn('[agentV2] loadToolTrace 失败:', e);
-    return null;
-  }
-}
-
-/**
- * 按证据别名回读：一条工具结果可能产出多个别名（一次检索登记好几段），命中任一即返回该条。
- *
- * 别名列存 JSON 数组，故在内存里比对而不写 SQL LIKE——单个研究会话的缓存至多十几行
- * （硬限 12 次搜索 + 6 次读页），全取回来筛比拼一个会误伤 src_1 / src_11 的 LIKE 模式安全。
- */
-export async function loadToolTraceByAlias(
-  researchSessionId: string,
-  alias: string,
-): Promise<ToolTraceEntry | null> {
-  const db = await agentDb();
-  if (!db || !researchSessionId || !alias) return null;
-  try {
-    const rows = await db.select<ToolTraceRow[]>(
-      `SELECT ${SELECT_COLUMNS} FROM agent_tool_traces
-        WHERE research_session_id = ? ORDER BY created_at DESC, rowid DESC`,
-      [researchSessionId],
-    );
-    const hit = rows.map(toEntry).find(entry => entry.evidenceAliases.includes(alias));
-    return hit ?? null;
-  } catch (e) {
-    console.warn('[agentV2] loadToolTraceByAlias 失败:', e);
     return null;
   }
 }

@@ -205,7 +205,7 @@ describe('SessionSummaryProvider · 兜底规则四：认不出来的资料 → 
 });
 
 describe('SessionSummaryProvider · 各类记忆与正文形态', () => {
-  it('决定 / 旧回答 / 已验证约束 / 历史目标各按自己的 scope 判，片段 id 各带自己的前缀', async () => {
+  it('决定 / 旧回答 / 历史目标各按自己的 scope 判；约束豁免范围过滤，片段 id 各带自己的前缀', async () => {
     const otherScope: MemoryScope = { topicIds: ['topic_c'], bookIds: [] };
     const state = stateWith({
       activeGoal: { text: '研究主题 C', sourceMessageId: 'm_g', scope: otherScope },
@@ -226,14 +226,15 @@ describe('SessionSummaryProvider · 各类记忆与正文形态', () => {
     );
 
     const digest = digestOf(output);
-    // 无 scope 的用户背景仍在场；有 scope 且不命中的四类全被筛走
+    // 无 scope 的用户背景仍在场；有 scope 且不命中的三类被筛走
     expect(digest?.userProvidedContext).toEqual([{ text: '我是法学背景', sourceMessageId: 'm_u' }]);
     expect(digest).not.toHaveProperty('historicalGoal');
     expect(digest?.decisions).toEqual([]);
-    expect(digest?.constraints).toEqual([]);
     expect(digest?.priorAnswers).toEqual([]);
+    // 约束是会话级的规矩，memoryScope 只作出处：主题 C 立的规矩在主题 A 下照样生效（B-1）
+    expect((digest?.constraints as Array<{ value: string }>).map(item => item.value))
+      .toEqual(['只用书内内容']);
     expect((output.excluded ?? []).map(item => item.section.id).sort()).toEqual([
-      'summary:constraint:m_c',
       'summary:decision:m_d',
       'summary:goal:m_g',
       'summary:priorAnswer:m_p',

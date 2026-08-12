@@ -479,6 +479,25 @@ describe('协议错误与证据表', () => {
     expect(bookOnlyText).not.toContain('search_web');
   });
 
+  /**
+   * 生产装配里回读依赖恒注入，而 read_evidence 只在本轮压过之后才下发：光看 loadToolTrace
+   * 会在压缩发生前把它报成可用，模型照着抄一次就白丢一轮。接线层给的 readEvidenceListed
+   * 才是真值。
+   */
+  it('注入 readEvidenceListed 时兜底文案跟着实际下发走', async () => {
+    let compacted = false;
+    const h = makeHarness({
+      deps: { loadToolTrace: vi.fn(async () => null), readEvidenceListed: () => compacted },
+    });
+
+    expect((await h.runtime.executeTool('readEvidence', '{}')).toolMessageContent)
+      .not.toContain('read_evidence');
+
+    compacted = true;
+    expect((await h.runtime.executeTool('readEvidence', '{}')).toolMessageContent)
+      .toContain('read_evidence');
+  });
+
   it('evidenceList 按登记顺序累计，同一材料复搜复用原别名', async () => {
     const h = makeHarness({
       deps: {
@@ -505,7 +524,8 @@ describe('read_evidence 回读', () => {
     const h = makeHarness({ deps: { loadToolTrace } });
     const outcome = await h.runtime.executeTool('read_evidence', JSON.stringify({ toolCallId: 'tc_1' }));
 
-    expect(loadToolTrace).toHaveBeenCalledWith('tc_1');
+    // 回读带上本次研究会话：缓存按 toolCallId 存，跨会话串线全靠这个参数拦
+    expect(loadToolTrace).toHaveBeenCalledWith('tc_1', 'rs-1');
     expect(outcome.toolMessageContent).toContain('[src_1] 福贵把牛牵回了家。');
     expect(outcome.toolMessageContent).toContain('tc_1');
     expect(outcome.evidence).toEqual([]);

@@ -325,7 +325,13 @@ function dedupeKeepLatest<T>(items: T[], keyOf: (item: T) => string): T[] {
   return [...byKey.values()];
 }
 
-/** 条数上界档：四类只增不减的集合各保留最近若干条，返回丢弃条数 */
+/**
+ * 条数上界档：四类只增不减的集合各保留最近若干条，返回丢弃条数。
+ *
+ * 各 scope 桶按同一套上界、同一个触发条件（token 超限才走到这一档）各裁各的：桶内原先只有
+ * token 保底约束，一个桶被大量短条目写爆时条数无上界，保底额度又拦不住它。openThreads /
+ * priorAnswers 两类不设条数上界，与全局桶口径一致（前者能被软上限裁、后者是可信记忆）。
+ */
 function applyCountLimits(state: RollingSummaryState): number {
   let dropped = 0;
   const cap = <T>(items: T[], limit: number): T[] => {
@@ -337,6 +343,11 @@ function applyCountLimits(state: RollingSummaryState): number {
   state.referents = cap(state.referents, STATE_LIMITS.referents);
   state.decisions = cap(state.decisions, STATE_LIMITS.decisions);
   state.userProvidedContext = cap(state.userProvidedContext, STATE_LIMITS.userProvidedContext);
+  for (const bucket of state.scopedMemories ?? []) {
+    bucket.referents = cap(bucket.referents, STATE_LIMITS.referents);
+    bucket.decisions = cap(bucket.decisions, STATE_LIMITS.decisions);
+    bucket.userProvidedContext = cap(bucket.userProvidedContext, STATE_LIMITS.userProvidedContext);
+  }
   return dropped;
 }
 
@@ -387,7 +398,7 @@ export interface TrimStateResult {
  *  0. **无条件去重**：corrections 按「sourceMessageId+supersededRef」保最新（同一处被
  *     反复纠正只留最后一次）。这是语义正确性，不是省预算，故不受 token 门槛约束。
  *  1. **条数上界**：四类只增不减的集合各按 STATE_LIMITS 保留最近若干条（A3-e 之前这档
- *     是无条件的，见 STATE_LIMITS 注释）。
+ *     是无条件的，见 STATE_LIMITS 注释）；各 scope 桶按同一套上界同时裁，见 applyCountLimits。
  *  2. **软上限裁剪**（既有口径保留）：移除已解决/放弃线程、被覆盖约束。
  *  3. **分桶保底**（§4.2）：各 scope 桶先各自裁到保底额度，见 trimScopedMemories。
  *     它必须排在硬兜底之前——否则「越旧越先裁」会把最早那个主题的桶整个裁光，而那正是
@@ -573,7 +584,8 @@ export function applySummaryPatch(params: ApplySummaryPatchParams): ApplyPatchRe
   // 约束一旦入库就是「谁也追不回来源、却一直生效」的幽灵规则，比不记录更糟。
   //
   // 约束**不分桶**（§4.2）：它是会话级的规矩（「以后都用中文回答」不属于某个主题），关进
-  // 某个桶只会让它在别的主题下悄悄失效。仍照盖 memoryScope 章，过滤与否交给投影。
+  // 某个桶只会让它在别的主题下悄悄失效。memoryScope 章仍照盖，但它只作出处（这条规矩是在
+  // 哪立的），投影不按它过滤——同一个理由，读侧也不许拿本轮范围把约束筛掉。
   for (const c of patch.addConstraints ?? []) {
     if (!refValidator(c.sourceMessageId)) {
       rejectedByRef += 1;

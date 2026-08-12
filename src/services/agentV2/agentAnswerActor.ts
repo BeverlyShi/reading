@@ -6,7 +6,8 @@
  * 正文里的 [[cite:src_N]] 晋升成 Evidence 并渲染成 FinalAnswer。
  *
  * 与旧 research + Gate + Compose + Repair + Finalize 五段链的关系：那五段全部塌缩进这里的
- * 一个幂等 operation（`taskId:agent:0`）。中途没有第二个模型环节，因此也没有
+ * 一个幂等 operation（`taskId:agent:0`）；此外只有本轮范围解析单独占一个（`taskId:scope:0`，
+ * 它也调模型、也必须重放同一个结果）。中途没有第二个模型环节，因此也没有
  * 「Gate 判失败 → 修一次 → 再判」这类跨状态往返——护栏在驱动器内，出口校验只打标不拦截。
  */
 
@@ -14,6 +15,7 @@ import {
   assertFinalAnswer,
   parseRef,
   type AgentBlocked,
+  type ConversationTurn,
   type FinalAnswer,
   type FrozenTask,
   type ResourceDescriptor,
@@ -30,7 +32,7 @@ import { buildAgentRunPlan, webAllowedFor } from './agent/runPlan';
 import { LIBRARY_LIST_LIMIT } from './agent/agentSystemPrompt';
 import { isSummaryUsable, trimRecentTurns } from './context/conversationMemory';
 import { allBuckets } from './summary/scopedBuckets';
-import { resolveTaskScopeFor } from './context/taskScopeWiring';
+import { assertResolvedTaskScope, resolveTaskScopeFor } from './context/taskScopeWiring';
 import { createDriverEventAdapter, sandboxScopeSummary, summarizeToolArgs } from './agentRunEventAdapter';
 import { TOKEN_BUDGET } from './tokens';
 import { listLibraryResources, resolveResources, searchableBookIds } from './research/resourceResolver';
@@ -108,13 +110,13 @@ async function booksFor(task: FrozenTask): Promise<{ books: AgentBookRef[]; libr
 }
 
 /**
- * 最近一轮问答对。本轮的 user 消息在 appEntry 里先于任务启动就已落库，按 id 剔除；
- * 老数据/评测路径可能没有 userMessageId，所以还要从尾部倒着找最后一条 assistant——
- * 只按「最后两条」取会把用户刚问的这句话当成「上一轮的问题」，或者干脆取不到对。
+ * 最近一轮问答对。从召回记忆已经取回的那份轮次里派生（剔除本轮 user 消息之后的原始文本），
+ * 不再为它单独查一次库——同一份数据查两遍只是多一次往返。
+ *
+ * 从尾部倒着找最后一条 assistant，而不是取最后两条：用户可能连问两句没等回答，
+ * 只按「最后两条」取会把他刚问的这句话当成「上一轮的问题」，或者干脆取不到对。
  */
-async function lastQaPairFor(task: FrozenTask): Promise<AgentQaPair | undefined> {
-  const turns = (await conversationStore.loadRecentTurns(task.request.conversationId, 6))
-    .filter(turn => turn.messageId !== task.request.userMessageId);
+function lastQaPairOf(turns: readonly ConversationTurn[]): AgentQaPair | undefined {
   const answerIndex = turns.map(turn => turn.role).lastIndexOf('assistant');
   const question = answerIndex > 0 ? turns[answerIndex - 1] : undefined;
   if (!question || question.role !== 'user') return undefined;
@@ -136,10 +138,17 @@ async function lastQaPairFor(task: FrozenTask): Promise<AgentQaPair | undefined>
  *
  * envChanged 一并回吐（先按页面环境算）：它的最终判据要等范围解析出来才定得下（见
  * envChangedFor），而范围解析又要吃这里的 referents / recentTurns，顺序上只能先算后修。
+ *
+ * lastQaPair 同样在这里派生：它要的原文就在这份轮次里（截断与环境标注之前的那一份）。
  */
 async function recalledMemoriesFor(
   task: FrozenTask,
-): Promise<{ memories: AgentRecalledMemories; referents: SummaryReferent[]; envChanged: boolean }> {
+): Promise<{
+  memories: AgentRecalledMemories;
+  referents: SummaryReferent[];
+  envChanged: boolean;
+  lastQaPair: AgentQaPair | undefined;
+}> {
   const conversationId = task.request.conversationId;
   const [turnsRaw, summary] = await Promise.all([
     conversationStore.loadRecentTurns(conversationId, 20),
@@ -183,6 +192,7 @@ async function recalledMemoriesFor(
       ? []
       : (usableSummary ? allBuckets(usableSummary.state).flatMap(bucket => bucket.referents) : []),
     envChanged,
+    lastQaPair: lastQaPairOf(turns),
   };
 }
 
@@ -254,19 +264,34 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
         conversationId: task.request.conversationId,
         contract: task.contract,
       });
-      const { books, libraryOmitted } = await booksFor(task);
-      const lastQaPair = await lastQaPairFor(task);
-      const { memories, referents, envChanged } = await recalledMemoriesFor(task);
-      const scope = await resolveTaskScopeFor(
-        {
-          question: task.request.userMessage,
-          ...(task.request.focus ? { focus: task.request.focus } : {}),
-          webAllowed: webAllowedFor(task.contract.sourceConstraint.mode),
-        },
-        books,
-        referents,
-        memories.recentTurns,
-      );
+      // 取书与取记忆互不相干，并行跑；范围解析仍排在两者之后——它吃的正是这两份产出
+      const [{ books, libraryOmitted }, { memories, referents, envChanged, lastQaPair }] = await Promise.all([
+        booksFor(task),
+        recalledMemoriesFor(task),
+      ]);
+      // 范围解析自己走一个幂等 operation：它要调一次模型、要查一遍项目表，而重放时
+      // referents / 近期原文都已经变了，重算很可能解析出另一个沙箱——同一 operationId
+      // 必须拿到同一个范围，否则幂等重跑会给出另一份答案（见 protocol/contextCompiler.ts）
+      const scope = await runIdempotentOperation({
+        repository: services.repository,
+        task,
+        phase: 'research',
+        operationId: operationId(task.taskId, 'scope'),
+        attempt: 0,
+        recover: input.recover,
+        now,
+        validate: assertResolvedTaskScope,
+        execute: () => resolveTaskScopeFor(
+          {
+            question: task.request.userMessage,
+            ...(task.request.focus ? { focus: task.request.focus } : {}),
+            webAllowed: webAllowedFor(task.contract.sourceConstraint.mode),
+          },
+          books,
+          referents,
+          memories.recentTurns,
+        ),
+      });
       const recalledMemories = withEnvChanged(memories, envChangedFor(envChanged, scope.scope.mode));
       traceV2AgentLoop(session.researchSessionId, {
         stage: 'task_scope',
@@ -287,6 +312,8 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
         taskScope: scope.scope,
         retrievalGrant: scope.grant,
         knownTopicIds: scope.knownTopicIds,
+        // 批次 A 之前落库的解析结果没有这一位，重放读回来即 undefined——照缺省不展开处理
+        ...(scope.topicMemberBooks ? { topicMemberBooks: scope.topicMemberBooks } : {}),
         sourceConstraintMode: task.contract.sourceConstraint.mode,
         researchSessionId: session.researchSessionId,
         conversationId: task.request.conversationId,

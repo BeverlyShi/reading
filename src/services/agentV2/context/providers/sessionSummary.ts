@@ -54,6 +54,8 @@ export const sessionSummaryProvider: ContextProvider = {
       retrievalGrant: input.packet.retrievalGrant,
       knownTopicIds: input.knownTopicIds,
       knownBookIds: input.packet.bookContext.books.map(book => book.bookId),
+      // 主题成员书只在冻结包里（范围解析顺带查到的），Lab / 老包缺省即不做主题展开
+      topicMemberBooks: input.packet.topicMemberBooks ?? {},
     });
     const excluded = projection.filtered.map(excludedOf);
     const sections: ContextSection[] = projection.digest

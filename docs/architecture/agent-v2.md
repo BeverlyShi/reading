@@ -125,12 +125,16 @@ Topic 是**资料作用域**（这些书归在一起），Session 是**讨论线
  50 recentTurns                     近期原文
  40 sessionArchive                  插槽（缓做）
  35 userMemory                      插槽（缓做）
- 20 toolWorkingSet                  旧工具原文：最先被压成回执
+ 20 toolWorkingSet                  插槽（预留）：旧工具原文现由驱动器压缩，不经这张表
 ```
 
 `compileAgentContext` 的 `budgetLimit` 默认 0 = **不设全局上限**：分区预算目前仍由上游各自把关
 （近期原文 `TOKEN_BUDGET.recentMax`、摘要 `summaryMax`、书单 `LIBRARY_LIST_LIMIT`），全局上限等评测
 定出数字再开——先摆一个拍脑袋的数字只会让「为什么这段被砍了」变成两套规则打架。
+
+上游那几道分区预算也不是硬边界：摘要 state 在多桶极端情况下可能略超 `summaryMax`（每个 scope 桶
+各有条目保底，分桶保底优先于预算上限），「state ≤ summaryMax」不再是严格不变式——错朝「啰嗦」倒，
+不朝「某个主题整桶消失」倒。
 
 ### Context Manifest
 
@@ -140,8 +144,10 @@ Manifest 是免费得到的：片段本来就带出处与 token 数，记账单�
 - 每条 entry 记 id / provider / priority / tokens / status / reason / provenance。
 - status 三态：`included`、`dropped_budget`（相关但装不下）、`filtered_scope`（按范围判定不相关）。
   两种排除原因分开记——排查失忆问题时这两件事的处置完全不同。
-- 驱动器每轮编译后发 `context_compiled` 事件，接线层落成 trace stage `context_manifest`；
-  它只记元数据，**不持久化 prompt 正文**：prompt 是现算的派生物，有疑问时拿 Manifest 对着原材料复现。
+- **覆盖范围是任务起始的那一次编译**：驱动器进循环前编译一次、发一次 `context_compiled` 事件，
+  接线层落成 trace stage `context_manifest`；Loop 内工具轮次的增减不重编译，由
+  `tool_context_compacted` 事件单独记账（两份记账拼起来才是全貌）。
+- 它只记元数据，**不持久化 prompt 正文**：prompt 是现算的派生物，有疑问时拿 Manifest 对着原材料复现。
 
 ## Task Scope 解析与检索沙箱
 

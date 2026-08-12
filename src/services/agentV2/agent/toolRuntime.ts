@@ -83,8 +83,19 @@ export interface ToolRuntimeDeps {
   /**
    * 从 Tool Trace 缓存按 toolCallId 回读工具原文（read_evidence 用）。可选：不给即不可回读
    * （Lab 观测壳与部分单测没有缓存），此时 read_evidence 返回一句明确说明，不抛错。
+   * researchSessionId 由执行器带上，把回读锁在本次研究会话内。
    */
-  loadToolTrace?: (toolCallId: string) => Promise<{ toolName: string; result: string } | null>;
+  loadToolTrace?: (
+    toolCallId: string,
+    researchSessionId: string,
+  ) => Promise<{ toolName: string; result: string } | null>;
+  /**
+   * read_evidence 这一刻是否真的在模型的工具清单里。驱动器只在本轮压过东西之后才下发它
+   * （见 tools.ts），而执行器自己看不见 schema——不注入就只能拿「有没有回读依赖」当近似，
+   * 于是压缩发生前的未知工具兜底文案会把一件没下发的工具报成可用。生产接线负责喂真值，
+   * Lab / 单测不注入时回退旧判据。
+   */
+  readEvidenceListed?: () => boolean;
 }
 
 /** 生产装配用的真实依赖，单测一律自己传桩 */
@@ -96,7 +107,8 @@ export const productionToolRuntimeDeps: ToolRuntimeDeps = {
   registerCandidate: record => registryStore.registerCandidate(record),
   upgradeCandidateSnapshot: (researchSessionId, candidateRef, snapshot) =>
     registryStore.upgradeCandidateSnapshot(researchSessionId, candidateRef, snapshot),
-  loadToolTrace: toolCallId => toolTraceStore.loadToolTrace(toolCallId),
+  loadToolTrace: (toolCallId, researchSessionId) =>
+    toolTraceStore.loadToolTrace(toolCallId, researchSessionId),
 };
 
 export interface ToolRuntime {
@@ -381,7 +393,9 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
    */
   async function readEvidence(args: Record<string, unknown>): Promise<ToolExecOutcome> {
     const toolCallId = asString(args.toolCallId).trim();
-    const trace = toolCallId ? await deps.loadToolTrace?.(toolCallId) : null;
+    const trace = toolCallId
+      ? await deps.loadToolTrace?.(toolCallId, input.researchSessionId)
+      : null;
     if (!trace) {
       return textOutcome(
         `evidence_unavailable：toolCallId「${toolCallId || '(缺失)'}」的原文取不回来`
@@ -415,9 +429,11 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
       case FETCH_URL: return fetchUrl(args);
       case READ_EVIDENCE: return readEvidence(args);
       // 兜底文案按本轮真实可用的工具生成，不写死清单（理由见 tools.ts agentToolNames）；
-      // read_evidence 的可用性看 loadToolTrace 有没有注入——执行器这层唯一能看见的回读信号
+      // read_evidence 是否已下发优先问接线层，没注入就退回「有没有回读依赖」这个近似信号
       default: return textOutcome(`未知工具「${name}」，未执行。只能调用 ${agentToolNames(
-        { webAllowed: input.policy?.webAllowed !== false }, { readEvidence: !!deps.loadToolTrace }).join(' / ')}。`);
+        { webAllowed: input.policy?.webAllowed !== false },
+        { readEvidence: deps.readEvidenceListed?.() ?? !!deps.loadToolTrace },
+      ).join(' / ')}。`);
     }
   }
 
