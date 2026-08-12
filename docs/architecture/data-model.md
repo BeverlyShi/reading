@@ -1,12 +1,16 @@
 # 数据库结构与 Rust 命令
 
-> 最后核实：2026-08-12 · Agent V2 当前每个任务只使用一个 `agent` operation；
-> `agent_pending_decisions` 是 append-only 迁移历史保留的 legacy/dead 表，生产链路不再读写。
+> 最后核实：2026-08-12（上下文架构改造 v70–v72 落地后）· Agent V2 当前每个任务只使用一个 `agent`
+> operation；`agent_pending_decisions` 是 append-only 迁移历史保留的 legacy/dead 表，生产链路不再读写。
 > 下方迁移日志仍按当时落地事实记录，不因运行时代码删除而改写历史。
 
 ## 迁移
 
-`src/services/db.ts` 中 `MIGRATIONS` 数组，**当前 v50**。只追加新条目，禁止改已有版本。WAL 模式 + 忙重试。
+`MIGRATIONS` 数组，**当前 v72**。定义已按版本段拆到 `src/services/db/schema/*`，由
+`src/services/db/migrations.ts` 顺序拼接；`src/services/db.ts` 原样 re-export（历史 import 路径不变）。
+只追加新条目，禁止改已有版本。WAL 模式 + 忙重试。
+
+下面只摘录仍在影响当前架构的条目；v51–v69 的逐条说明写在 `db/schema/v36_v50.ts` 的行内注释里。
 
 - **v43**：`cluster_merged_sources` 表（简单消息→簇关联，v35 来源聚类）
 - **v44**：清理孤儿行（canvas_node_sources 悬空书册记录、cluster_merged_sources 悬空簇记录）；同步迁移 runner 事务化（BEGIN IMMEDIATE/COMMIT 包装无事务版本，防半迁移态）
@@ -18,6 +22,12 @@
 
   **删会话纪律（重要）**：`conversationStore.deleteConversation` **显式按「子 → 父」顺序删除，不依赖 FK 级联**——与 `canvasService` 同款理由（tauri-plugin-sql 池化连接下 `PRAGMA foreign_keys` 未必生效）。且 `agent_tasks`/`agent_operations`/`agent_pending_decisions`/`agent_terminal_states` 四表无 conversation 外键，只能靠 `task_id` 子查询定位清理，否则删会话后永久留孤儿。
 
+- **v70**：多 Session 数据层（上下文架构 阶段 3）——`agent_conversations` 追加 `title` / `last_active_at` 两个可空列。Session 就是 conversation（sessionId 直接复用 `agent_conversations.id`，不引入第二个 id），所以按 `conversation_id` 分表的数据天然按 Session 隔离，**一张表也不用动**，这里只补 Session 自己的元数据：标题供将来的会话列表展示，`last_active_at` 供列表倒序（「最近聊过的排前面」）。两列可空的代价由读取侧兜住（title → `'未命名会话'`，last_active_at → `updated_at`）；存量行（v68 收敛出来的 `global:main`）由代码侧 `ensureDefaultSession()` 补齐，**不在迁移里写 UPDATE**——`migrate()` 的重放幂等保护只认「整条迁移全部由 ALTER TABLE ADD COLUMN 组成」的批次，混一条 UPDATE 就失去这层保护。
+- **v71**：消息上留本轮范围（上下文架构 阶段 4-2）——`agent_messages` 追加可空列 `scope`，存 `{topicIds,bookIds}` 的 JSON。挂在消息上而不是摘要上，是因为摘要更新是任务结束后的异步批处理，一批可能横跨多轮、多个范围，拿「当前这轮的 scope」盖所有新条目必然张冠李戴；按 `sourceMessageId` 回查才盖得对章。缺省即「不知道当时什么范围」，摘要条目不盖章、落进会话全局桶每轮必注入（兜底规则一）。
+- **v72**：Tool Trace 缓存（上下文架构 阶段 5）——新表 `agent_tool_traces`（`tool_call_id` 主键 + `research_session_id` / `tool_name` / `args` / `result` / `evidence_aliases` / `created_at`，两条索引：session 供回读、created_at 供清理）。工具原始结果全量落这张表，messages 里的旧工具结果压成回执后模型可经 `read_evidence` 按 `tool_call_id` 把原文捞回来。**不挂 research_session 外键**：缓存是可丢的草稿纸，研究会话被删（或从没建成）时它也该能独立清掉；挂上外键，清理策略反而要绕开级联去对账。
+
+  **两个档案的分工（重要）**：`agent_evidence` 是**引文档案**——只收被答案引用的内容（引用即晋升），承诺永久可追溯、逐字验真、`ev_N` 别名稳定，随会话级联删除，不做定期清理；`agent_tool_traces` 是**短命草稿纸**——收全量工具原文（含最后没被引用的那些），只承诺任务存续期内可回读，之后按「保留期限 24h + 总量上限 2000 行」双保险清掉。两者不合并、不互相兜底：把台账扩成全量缓存，等于让「这条证据支撑了答案」这句话失去意义；反过来，清理草稿纸也永远不会影响任何已发布答案的引用。
+
 ## 现存表（按主题）
 
 | 主题 | 表 |
@@ -25,7 +35,7 @@
 | 书与阅读 | `books`、`reading_progress`（渐被取代）、`chapter_read_status`、`content_raw`、`translations`、`daily_reading_stats` |
 | 语义分块/向量 | `sentences`、`chapter_chunks`、`paragraph_chunks`、`chunk_embeddings`（1024 维 float32 BLOB）、`cluster_embeddings` |
 | 对话/账本（V1） | `ai_conversations`（对话历史，bookId 为会话界）、`chat_evidence`（会话账本证据，v47）、`chat_evidence_conflicts`（会话账本冲突，v47） |
-| Agent V2 上下文层（v50，与 V1 隔离） | `agent_conversations`（全局会话）、`agent_messages`（原始消息，`env` 标识主题/书/书架环境）、`agent_rolling_summaries`（滚动摘要）、`agent_tasks`（FrozenTask）、`agent_operations`（幂等 operation log；当前 recovery 只读取 `<taskId>:agent`）、`agent_research_sessions`、`agent_research_state`、`agent_evidence`（Evidence Ledger）、`agent_terminal_states`；`agent_pending_decisions` 物理保留但为 **legacy/dead**，仅兼容历史 schema/清理，不再有生产读写 |
+| Agent V2 上下文层（v50 起，与 V1 隔离） | `agent_conversations`（**= Session**，v70 起带 `title`/`last_active_at`）、`agent_messages`（原始消息，`env` 标识主题/书/书架环境，v71 起带 `scope` 记本轮范围）、`agent_rolling_summaries`（滚动摘要，一 Session 一行）、`agent_tasks`（FrozenTask）、`agent_operations`（幂等 operation log；当前 recovery 只读取 `<taskId>:agent`）、`agent_research_sessions`、`agent_research_state`、`agent_evidence`（Evidence Ledger，引文档案）、`agent_tool_traces`（Tool Trace 缓存，v72，短命草稿纸）、`agent_terminal_states`；`agent_pending_decisions` 物理保留但为 **legacy/dead**，仅兼容历史 schema/清理，不再有生产读写 |
 | 画布 | `canvas_clusters`、`canvas_nodes`、`canvas_edges`（端点多态 node/cluster）、`canvas_islands`、`canvas_node_sources`、`canvas_layout` |
 | 项目 | `projects`、`project_books`、`project_node_overrides`、`project_included_books`、`project_node_inclusions`、`synthesis_sources` |
 | 其他 | `topics`、`transcript_segments`（转写）、`mm_book_status`（处理状态）、`settings` |
