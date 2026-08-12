@@ -10,7 +10,7 @@
  * 本模块内部任何失败（模型/解析/校验/DB）都被捕获，返回 'failed'，绝不向上抛出。
  */
 
-import { trimRecentTurns } from '../context/probeContext';
+import { trimRecentTurns } from '../context/conversationMemory';
 import type { ConversationTurn, RollingSummary, SummaryPriorAnswer } from '../protocol';
 import { TOKEN_BUDGET, clampText, estimateStateTokens, estimateTurnTokens } from '../tokens';
 import { traceV2SummaryMaintenance, type SummaryMaintenanceTraceInfo } from '../traceAdapter';
@@ -302,7 +302,7 @@ function notifyFailureBestEffort(deps: SummaryMaintenanceDeps, error: unknown): 
  * 后每轮都被误判 stale 退化成重建（且旧实现 prev=null，等于每轮清空长期记忆）。
  * hash 现在只做链式血统打点，不参与判定。
  *
- * 移出轮口径：与 probeContext.trimRecentTurns 的保留逻辑呈镜像——它从最新往回按
+ * 移出轮口径：与 conversationMemory.trimRecentTurns 的保留逻辑呈镜像——它从最新往回按
  * TOKEN_BUDGET.recentMax 保留逐字窗口；本函数把「保不住」的最旧段作为待覆盖历史
  * （olderTurns），已有摘要时再按 coveredThroughMessageId 从中切出「新移出段」
  * （增量路径的 evictedTurns）。

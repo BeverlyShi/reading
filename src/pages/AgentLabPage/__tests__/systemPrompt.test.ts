@@ -27,7 +27,7 @@ beforeEach(() => {
 
 function labPacket() {
   return assembleTaskPacket({
-    resolvedQuestion: '福贵最后剩下什么？',
+    question: '福贵最后剩下什么？',
     books: [{ bookId: 'b1', title: '活着', author: '余华' }],
     researchSessionId: 'agent-lab:test',
     conversationId: 'agent-lab',
@@ -52,7 +52,8 @@ describe('Lab 模板与生产模板打通', () => {
     });
     expect(prompt).toContain('2026-08-11（周二）');
     expect(prompt).toContain('《活着》');
-    expect(prompt).toContain('福贵最后剩下什么？');
+    expect(prompt).not.toContain('福贵最后剩下什么？');
+    expect(prompt).toMatch(/不要.*展示.*思考过程/);
     expect(prompt).not.toContain('{{');
   });
 

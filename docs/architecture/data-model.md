@@ -1,6 +1,8 @@
 # 数据库结构与 Rust 命令
 
-> 最后核实：2026-07-25 · 依据：**v50 Agent V2 上下文与持久化基础**（BEV-362：10 张 `agent_` 前缀表构成上下文层——会话/消息/滚动摘要/任务/幂等操作日志/挂起决策/研究会话/研究状态/证据账本/终态；与 V1 `ai_conversations`+`chat_evidence` 完全隔离并存，不迁移不双写，退役交 BEV-366。**删会话显式按子→父顺序删除、不依赖 FK 级联**，四张无 conversation 外键的 task 侧表靠 task_id 子查询清理）。前序：**v48 画布公民统一迁移**（BEV-333：存量游离概念节点〔cluster_id IS NULL、非 content、未软删〕原位包壳为单卡簇 archetype='card' + 隐形单簇岛；坐标转移到岛行、project 镜头坐标优先取 canvas_layout；节点 position 归零、order_index=0；id 用 lower(hex(randomblob(16)))）+ **v49 岛归属铁律治愈**（island_id 只有顶层簇〔parent_cluster_id IS NULL〕持有——拖拽落子旧实现造成的「既有父又有岛」双重身份行一次洗净 island_id=NULL，空壳岛由 loadScope 的 deleteEmptyIslands 自愈；计划生成侧同步修正见 canvas.md ③）。**数据不变量新增**：canvas_clusters 满足 `island_id IS NOT NULL ⟹ parent_cluster_id IS NULL`（写侧由 canvasDragApplyPlan/formIslandFromNotes/createNoteIsland/createEmptyCluster 共同维护）。前序：空岛回收（deleteCluster 级联清空岛 + deleteEmptyIslands 加载自愈）；证据账本 session 级持久化迁移（v47）+ 树折叠态迁移（v46）
+> 最后核实：2026-08-12 · Agent V2 当前每个任务只使用一个 `agent` operation；
+> `agent_pending_decisions` 是 append-only 迁移历史保留的 legacy/dead 表，生产链路不再读写。
+> 下方迁移日志仍按当时落地事实记录，不因运行时代码删除而改写历史。
 
 ## 迁移
 
@@ -23,7 +25,7 @@
 | 书与阅读 | `books`、`reading_progress`（渐被取代）、`chapter_read_status`、`content_raw`、`translations`、`daily_reading_stats` |
 | 语义分块/向量 | `sentences`、`chapter_chunks`、`paragraph_chunks`、`chunk_embeddings`（1024 维 float32 BLOB）、`cluster_embeddings` |
 | 对话/账本（V1） | `ai_conversations`（对话历史，bookId 为会话界）、`chat_evidence`（会话账本证据，v47）、`chat_evidence_conflicts`（会话账本冲突，v47） |
-| Agent V2 上下文层（v50，与 V1 隔离并存） | `agent_conversations`（会话，独立 conversationId）、`agent_messages`（原始消息）、`agent_rolling_summaries`（滚动摘要，state JSON 内嵌 referents 指代索引）、`agent_tasks`（FrozenTask）、`agent_operations`（幂等 operation log，recovery 依赖）、`agent_pending_decisions`、`agent_research_sessions`（独立 researchSessionId）、`agent_research_state`（per-question 过程态）、`agent_evidence`（Evidence Ledger）、`agent_terminal_states` |
+| Agent V2 上下文层（v50，与 V1 隔离） | `agent_conversations`（全局会话）、`agent_messages`（原始消息，`env` 标识主题/书/书架环境）、`agent_rolling_summaries`（滚动摘要）、`agent_tasks`（FrozenTask）、`agent_operations`（幂等 operation log；当前 recovery 只读取 `<taskId>:agent`）、`agent_research_sessions`、`agent_research_state`、`agent_evidence`（Evidence Ledger）、`agent_terminal_states`；`agent_pending_decisions` 物理保留但为 **legacy/dead**，仅兼容历史 schema/清理，不再有生产读写 |
 | 画布 | `canvas_clusters`、`canvas_nodes`、`canvas_edges`（端点多态 node/cluster）、`canvas_islands`、`canvas_node_sources`、`canvas_layout` |
 | 项目 | `projects`、`project_books`、`project_node_overrides`、`project_included_books`、`project_node_inclusions`、`synthesis_sources` |
 | 其他 | `topics`、`transcript_segments`（转写）、`mm_book_status`（处理状态）、`settings` |

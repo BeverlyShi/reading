@@ -26,10 +26,15 @@ vi.mock('../persistence/agentDb', async (orig) => {
   };
 });
 
-import { conversationStore, registryStore } from '../persistence';
+import { conversationStore, registryStore, summaryStore } from '../persistence';
 import { createAgentAnswerActor, isAgentRunBlocked } from '../agentAnswerActor';
 import { operationId } from '../operation';
-import { AGENT_V2_SCHEMA_VERSION, type FrozenTask, type SearchCandidateRecord } from '../protocol';
+import {
+  AGENT_V2_SCHEMA_VERSION,
+  topicRef,
+  type FrozenTask,
+  type SearchCandidateRecord,
+} from '../protocol';
 import type { AgentDriverInput, AgentWorkflowServices } from '../services';
 import type { AgentRunResult } from '../agent/agentDriver';
 import type { AgentEvidence } from '../agent/types';
@@ -130,32 +135,11 @@ async function servicesWith(
 ): Promise<{ services: AgentWorkflowServices; repo: InMemoryAgentRepository; events: string[] }> {
   const repo = new InMemoryAgentRepository();
   await repo.saveTask(frozenTask(TASK_ID));
-  const probeId = operationId(TASK_ID, 'probe', 0);
-  await repo.claimOperation({
-    schemaVersion: AGENT_V2_SCHEMA_VERSION,
-    operationId: probeId,
-    idempotencyKey: probeId,
-    taskId: TASK_ID,
-    runId: `run-${TASK_ID}`,
-    phase: 'probe',
-    status: 'running',
-    attempt: 0,
-    updatedAt: 'now',
-  }, false);
-  await repo.completeOperation(probeId, {
-    schemaVersion: AGENT_V2_SCHEMA_VERSION,
-    kind: 'investigate',
-    resolvedQuestion: 'test question',
-    resolvedScope: { status: 'none' },
-    sourceConstraint: { mode: 'none' },
-  }, 'now');
   const events: string[] = [];
   return {
     repo,
     events,
     services: {
-      probe: { probe: () => { throw new Error('unexpected'); } },
-      answer: { answerDirect: () => { throw new Error('unexpected'); } },
       repository: repo,
       eventSink: { emit: event => { events.push(event.type); } },
       now: () => 'now',
@@ -174,7 +158,7 @@ describe('agentAnswerActor · answer 路径', () => {
     }));
 
     const final = await createAgentAnswerActor(services)
-      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal);
+      .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
 
     expect(final.coverage).toBe('complete');
     expect(final.body).toContain('[C1]');
@@ -185,7 +169,7 @@ describe('agentAnswerActor · answer 路径', () => {
       evidence[0].snippet,
     ]);
     // 幂等 operation 落的就是渲染后的终稿
-    expect((await repo.loadOperation(operationId(TASK_ID, 'agent', 0)))?.result).toEqual(final);
+    expect((await repo.loadOperation(operationId(TASK_ID, 'agent')))?.result).toEqual(final);
     expect(await registryStore.loadResearchSessionV2(SESSION_ID))
       .toMatchObject({ status: 'completed' });
   });
@@ -198,7 +182,7 @@ describe('agentAnswerActor · answer 路径', () => {
     }));
 
     const final = await createAgentAnswerActor(services)
-      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal);
+      .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
 
     expect(final.evidence).toHaveLength(1);
     expect(final.body).toContain('[C1]');
@@ -214,7 +198,7 @@ describe('agentAnswerActor · answer 路径', () => {
     }));
 
     const final = await createAgentAnswerActor(services)
-      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal);
+      .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
 
     expect(final.coverage).toBe('partial');
     expect(final.body).toContain('本次检索达到上限');
@@ -233,7 +217,7 @@ describe('agentAnswerActor · error 路径', () => {
     }));
 
     const error = await createAgentAnswerActor(services)
-      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal)
+      .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal)
       .catch((e: unknown) => e);
 
     expect(isAgentRunBlocked(error)).toBe(true);
@@ -242,7 +226,7 @@ describe('agentAnswerActor · error 路径', () => {
       retryable: true,
     });
     expect(isAgentRunBlocked(error) && error.message).toContain('检索中断');
-    expect((await repo.loadOperation(operationId(TASK_ID, 'agent', 0)))?.status).toBe('running');
+    expect((await repo.loadOperation(operationId(TASK_ID, 'agent')))?.status).toBe('running');
     expect(await registryStore.loadResearchSessionV2(SESSION_ID))
       .toMatchObject({ status: 'blocked' });
   });
@@ -264,10 +248,10 @@ describe('agentAnswerActor · 冻结任务包', () => {
       return driverResult({ answerText: '答案。' });
     });
     await createAgentAnswerActor(services)
-      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal);
+      .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
 
     expect(seen!.packet.lastQaPair).toEqual({ question: '上一轮的问题', answer: '上一轮的答案' });
-    expect(seen!.packet.resolvedQuestion).toBe('test question');
+    expect(seen!.packet.question).toBe('test question');
     expect(seen!.packet.policy.webAllowed).toBe(true);
   });
 
@@ -288,7 +272,7 @@ describe('agentAnswerActor · 冻结任务包', () => {
     });
     await repo.saveTask(task); // 覆盖夹具任务，带上 userMessageId
     await createAgentAnswerActor(services)
-      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal);
+      .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
 
     expect(seen!.packet.recalledMemories.recentTurns).toEqual([
       { role: 'user', content: '第一点是什么？' },
@@ -296,5 +280,73 @@ describe('agentAnswerActor · 冻结任务包', () => {
     ]);
     // 没有可用摘要（本会话没写过）时不注入摘要段，不编空壳
     expect(seen!.packet.recalledMemories.summaryText).toBeUndefined();
+  });
+
+  it('跨主题时剥离旧 goal/referents，但保留已验证的 prior answer', async () => {
+    await seedCandidates();
+    const oldEnv = JSON.stringify({ topicRef: 'topic:旧主题', topicLabel: '旧主题' });
+    await conversationStore.saveMessage(
+      CONVERSATION_ID, 'user', '旧主题的问题', 'old-user', '2026-01-01T00:00:00.000Z', oldEnv,
+    );
+    // 模拟历史数据：摘要覆盖到 assistant，但旧 assistant 尚未写 env。
+    await conversationStore.saveMessage(
+      CONVERSATION_ID, 'assistant', '可信旧结论', 'old-assistant', '2026-01-01T00:00:01.000Z',
+    );
+    await summaryStore.saveRollingSummary({
+      conversationId: CONVERSATION_ID,
+      version: 1,
+      schemaVersion: 1,
+      summarizerVersion: 'test',
+      status: 'current',
+      coveredThroughMessageId: 'old-assistant',
+      sourceHash: 'hash',
+      state: {
+        activeGoal: { text: '继续研究旧主题', sourceMessageId: 'old-user' },
+        userProvidedContext: [],
+        constraints: [],
+        decisions: [],
+        referents: [{
+          expression: '这个主题', targetRef: 'topic:旧主题', label: '旧主题',
+          lastMentionMessageId: 'old-user',
+        }],
+        priorAnswers: [{
+          messageRef: 'old-assistant',
+          summary: '可信旧结论',
+          evidenceIds: [],
+          limitations: [],
+          provenance: 'assistant_message',
+          validation: 'validated',
+          taskIdentityKey: 'old-task-key',
+          sourceTaskId: 'old-task',
+          outputRef: 'old-assistant',
+        }],
+        openThreads: [],
+        corrections: [],
+      },
+    }, null);
+
+    const task = frozenTask(TASK_ID);
+    task.request.focus = {
+      currentTopic: { ref: topicRef('新主题'), label: '新主题' },
+    };
+    let seen: AgentDriverInput | null = null;
+    const { services, repo } = await servicesWith(async input => {
+      seen = input;
+      return driverResult({ answerText: '新答案。' });
+    });
+    await repo.saveTask(task);
+
+    await createAgentAnswerActor(services)
+      .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
+
+    const digest = JSON.parse(seen!.packet.recalledMemories.summaryText!) as Record<string, unknown>;
+    expect(digest).not.toHaveProperty('historicalGoal');
+    expect(digest).not.toHaveProperty('referents');
+    expect(digest.priorAnswers).toEqual([{
+      messageRef: 'old-assistant',
+      summary: '可信旧结论',
+      evidenceIds: [],
+      limitations: [],
+    }]);
   });
 });

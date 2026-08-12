@@ -18,12 +18,9 @@ import {
   type SummaryMaintenanceDeps,
 } from '../summary/maintenance';
 import { SUMMARIZER_VERSION, computeChainedSourceHash } from '../summary';
-import { isSummaryUsable, trimRecentTurns } from '../context/probeContext';
-import { loadProbeContext } from '../context';
-import { InMemoryAgentRepository, frozenTask } from '../testing';
+import { isSummaryUsable, trimRecentTurns } from '../context/conversationMemory';
 import {
   SUMMARY_SCHEMA_VERSION,
-  messageRef,
   type ConversationTurn,
   type RollingSummary,
   type SummaryPatch,
@@ -893,56 +890,5 @@ describe('维护出口遥测（A3-d）', () => {
     expect(traceSpy.traceV2SummaryMaintenance).toHaveBeenCalledWith(
       'c1', expect.objectContaining({ result: 'rebuilt', batches: expect.any(Number) }),
     );
-  });
-});
-
-describe('集成：摘要维护产出被探测上下文消费（真实 buildProbeContext/loadProbeContext 链路）', () => {
-  it('摘要落库后，含远距离指代的问题命中 recalledTurns（证明摘要→召回链路端到端贯通）', async () => {
-    const repo = new InMemoryAgentRepository();
-    const early = turn('m-early', 'user', '第一句提问');
-    const target = turn('m-target', 'assistant', '规模扩张会降低成本');
-    const turns = [early, target, ...fillerTurns(40, 100)];
-    repo.seedRecentTurns('conversation-1', turns);
-
-    // 确认 m-target 确实会被移出逐字窗口、落入摘要覆盖范围（不然测的就不是摘要注入这条路径）
-    const kept = trimRecentTurns(turns, TOKEN_BUDGET.recentMax);
-    expect(kept.some(t => t.messageId === 'm-target')).toBe(false);
-
-    // generator 按 summarizer.ts buildPrompt 的实际措辞产出裸 messageId（不带 message: 前缀）——
-    // refValidatorFromTurns 现在接受这种形态，applySummaryPatch 落库前会归一化为 message:<id>，
-    // recall.ts 的 parseRef 才能读到稳定的单一格式。
-    const generate = vi.fn(async ({ evictedTurns }: { evictedTurns: ConversationTurn[] }) => ({
-      summarizerVersion: SUMMARIZER_VERSION,
-      coveredThroughMessageId: evictedTurns[evictedTurns.length - 1].messageId,
-      upsertReferents: [{
-        expression: '第二个观点',
-        targetRef: 'm-target',
-        label: '规模扩张会降低成本',
-        lastMentionMessageId: 'm-target',
-      }],
-    } satisfies SummaryPatch));
-
-    const result = await maintainRollingSummary('conversation-1', {
-      loadRecentTurns: (id, limit) => repo.loadRecentTurns(id, limit),
-      loadRollingSummary: id => repo.loadRollingSummary(id),
-      saveRollingSummary: async (summary) => { repo.seedRollingSummary(summary); return 'saved'; },
-      generate,
-    });
-    expect(result).toBe('updated');
-
-    // 落库形态已归一为 message:<id> 前缀（约定见 patch.ts normalizeTargetRef）
-    const saved = await repo.loadRollingSummary('conversation-1');
-    expect(saved?.state.referents).toEqual([
-      { expression: '第二个观点', targetRef: messageRef('m-target'), label: '规模扩张会降低成本', lastMentionMessageId: 'm-target' },
-    ]);
-
-    const task = frozenTask();
-    task.request.userMessage = '展开说说第二个观点';
-    const ctx = await loadProbeContext(repo, task);
-
-    expect(ctx.memory.rollingSummary?.status).toBe('current');
-    expect(ctx.memory.recalledTurns).toEqual([
-      { ref: messageRef('m-target'), role: 'assistant', excerpt: '规模扩张会降低成本' },
-    ]);
   });
 });

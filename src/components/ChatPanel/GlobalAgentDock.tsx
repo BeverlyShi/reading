@@ -15,7 +15,6 @@ import { cn } from '@/lib/utils';
 import { ResizeHandle } from '@/components/ResizeHandle';
 import { ChatPanel } from './ChatPanel';
 import { useAgentShellStore } from '@/stores/agentShellStore';
-import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
 import { useDraggable } from '@/hooks/useDraggable';
 import { getPanelWidthByKey, savePanelWidthByKey } from '@/services/bookService';
 
@@ -33,7 +32,6 @@ export function GlobalAgentDock() {
   const open = useAgentShellStore(s => s.open);
   const pinned = useAgentShellStore(s => s.pinned);
   const closePanel = useAgentShellStore(s => s.closePanel);
-  const decisionPending = useAgentDecisionStore(s => s.pending);
 
   const asideRef = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(DOCK_DEFAULT);
@@ -68,29 +66,25 @@ export function GlobalAgentDock() {
     [],
   );
 
-  // 全局 Esc 关面板（不清对话）。两处让位：
-  // ① 有未解决的决策卡时 Esc 不该顺手把卡片连同面板一起藏掉；
-  // ② Dialog 开着时 Esc 归它——否则一次 Esc 同时关掉弹窗和面板。
+  // 全局 Esc 关面板（不清对话）。Dialog 开着时 Esc 归它，避免一次 Esc 同时关闭两层。
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (decisionPending) return;
       if (document.querySelector('[data-slot="dialog-content"]')) return;
       closePanel();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [open, decisionPending, closePanel]);
+  }, [open, closePanel]);
 
-  // 点击面板外部关闭（仅未固定时）。让位条件在 Esc 那两条之外还有三条：
+  // 点击面板外部关闭（仅未固定时）。让位条件在 Esc 那条之外还有三条：
   // ① 拖宽 / 拖动面板过程中不关（松手落在面板外不算「点了别处」）；
   // ② 点在面板内部不关；③ 点在助手触发器上不关——那里自己 toggle，否则「关了又开」。
   // 用 mousedown 而非 click：拖拽类交互的 mouseup 常落在面板外，click 会被误判成外部点击。
   useEffect(() => {
     if (!open || pinned) return;
     const onMouseDown = (e: MouseEvent) => {
-      if (decisionPending) return;
       if (document.querySelector('[data-slot="dialog-content"]')) return;
       if (interactingRef.current) return;
       const target = e.target as HTMLElement | null;
@@ -101,7 +95,7 @@ export function GlobalAgentDock() {
     };
     document.addEventListener('mousedown', onMouseDown);
     return () => document.removeEventListener('mousedown', onMouseDown);
-  }, [open, pinned, decisionPending, closePanel]);
+  }, [open, pinned, closePanel]);
 
   return (
     <aside

@@ -60,19 +60,13 @@ export interface InvestmentCoverageRunFile {
     codeVersion: string;
     agentVersion: InvestmentAgentVersion;
     models: {
-      probe: string;
-      research: string;
-      answer: string;
-      review?: string;
+      agent: string;
       judge: string;
     };
     promptVersion: string;
     protocolVersion: string;
     thinking: {
-      probe: boolean;
-      research: boolean;
-      answer: boolean;
-      review: boolean;
+      agent: boolean;
     };
     isolation: {
       history: 'empty';
@@ -218,7 +212,7 @@ async function runQuestion(
       status: 'skipped',
       answer: '',
       elapsedMs: 0,
-      phaseElapsedMs: { probe: 0, research: 0, answer: 0, review: 0 },
+      phaseElapsedMs: { research: 0, answer: 0, review: 0 },
       toolCalls: 0,
       researchRounds: 0,
       sourceCount: 0,
@@ -254,7 +248,6 @@ async function runQuestion(
     // 会话记忆——评测不读写用户真实数据。
     await sendMessageV2(contextForQuestion(topic, question), [], question.question, callbacks, {
       persistTurns: false,
-      decisionMode: 'cancel',
       origin: 'eval',
     });
   } catch (runError) {
@@ -405,25 +398,17 @@ async function runInvestmentCoverageEvalsInner(
       agentVersion,
       models: agentVersion === 'v2'
         ? {
-            probe: `${TASK_MODELS.probe.provider}/${TASK_MODELS.probe.model}`,
-            research: `${TASK_MODELS.researcher.provider}/${TASK_MODELS.researcher.model}`,
-            answer: `${TASK_MODELS.answerComposer.provider}/${TASK_MODELS.answerComposer.model}`,
+            agent: `${TASK_MODELS.agentResearch.provider}/${TASK_MODELS.agentResearch.model}`,
             judge: `${TASK_MODELS.evalJudge.provider}/${TASK_MODELS.evalJudge.model}`,
           }
         : {
-            probe: `${TASK_MODELS.chat.provider}/${TASK_MODELS.chat.model}`,
-            research: `${TASK_MODELS.research.provider}/${TASK_MODELS.research.model}`,
-            answer: `${TASK_MODELS.chat.provider}/${TASK_MODELS.chat.model}`,
-            review: `${TASK_MODELS.chat.provider}/${TASK_MODELS.chat.model}`,
+            agent: `${TASK_MODELS.chat.provider}/${TASK_MODELS.chat.model}`,
             judge: `${TASK_MODELS.evalJudge.provider}/${TASK_MODELS.evalJudge.model}`,
           },
       promptVersion: 'legacy-current',
       protocolVersion: 'bev-365-v1',
       thinking: {
-        probe: false,
-        research: true,
-        answer: false,
-        review: false,
+        agent: true,
       },
       isolation: INVESTMENT_EVAL_ISOLATION,
       requestedQuestions: questions.length,
@@ -446,7 +431,7 @@ async function runInvestmentCoverageEvalsInner(
           status: 'skipped',
           answer: '',
           elapsedMs: 0,
-          phaseElapsedMs: { probe: 0, research: 0, answer: 0, review: 0 },
+          phaseElapsedMs: { research: 0, answer: 0, review: 0 },
           toolCalls: 0,
           researchRounds: 0,
           sourceCount: 0,
@@ -478,7 +463,7 @@ async function runInvestmentCoverageEvalsInner(
         status: 'answer_error',
         answer: '',
         elapsedMs: 0,
-        phaseElapsedMs: { probe: 0, research: 0, answer: 0, review: 0 },
+        phaseElapsedMs: { research: 0, answer: 0, review: 0 },
         toolCalls: 0,
         researchRounds: 0,
         sourceCount: 0,

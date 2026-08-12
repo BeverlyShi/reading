@@ -41,7 +41,7 @@ const STATE_LIMITS = {
   userProvidedContext: 20,
 } as const;
 
-/** state 里可被裁剪的数组字段（activeGoal / pendingDecisionRef 是标量，不入裁剪序） */
+/** state 里可被裁剪的数组字段（activeGoal 是标量，不入裁剪序） */
 type TrimmableField =
   | 'priorAnswers' | 'corrections' | 'decisions'
   | 'userProvidedContext' | 'referents' | 'openThreads' | 'constraints';
@@ -325,7 +325,7 @@ function dropOldestTrimmable(state: RollingSummaryState): number | null {
     const [oldest] = items.splice(0, 1);
     return Math.max(0, estimateTokens(JSON.stringify(oldest)) - 1);
   }
-  // 所有可裁集合都空了还超限（activeGoal/pendingDecisionRef 自身巨大，异常数据）——
+  // 所有可裁集合都空了还超限（activeGoal 自身巨大，异常数据）——
   // 无可再裁，返回 null 让调用方跳出而不是死循环；这两项本就不该出现在裁剪序里。
   return null;
 }
@@ -590,10 +590,6 @@ export function applySummaryPatch(params: ApplySummaryPatchParams): ApplyPatchRe
     fieldCounts.corrections += 1;
     state.corrections.push(c);
   }
-  if (patch.setPendingDecisionRef !== undefined) {
-    state.pendingDecisionRef = patch.setPendingDecisionRef ?? undefined;
-  }
-
   const trimmed = trimState(state);
   const summary: RollingSummary = {
     conversationId,
@@ -641,7 +637,6 @@ function collectStateRefs(state: RollingSummaryState): Set<string> {
   const refs = new Set<string>();
   const add = (ref: string | undefined) => { if (ref) refs.add(refKey(ref)); };
   add(state.activeGoal?.sourceMessageId);
-  add(state.pendingDecisionRef);
   for (const x of state.userProvidedContext) add(x.sourceMessageId);
   for (const x of state.constraints) add(x.sourceMessageId);
   for (const x of state.decisions) {

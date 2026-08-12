@@ -31,10 +31,7 @@ function notImplemented(name: string) {
 function servicesWithCapturedEvents(repo: InMemoryAgentRepository) {
   const events: AgentRuntimeEvent[] = [];
   const services: AgentWorkflowServices = {
-    probe: { probe: notImplemented('probe') },
-    answer: {
-      answerDirect: notImplemented('answerDirect'),
-    },
+    agentDriver: { run: notImplemented('agentDriver') },
     repository: repo,
     eventSink: { emit: (event) => { events.push(event); } },
     now: () => 'now',
@@ -53,7 +50,7 @@ describe('persistTerminalState — 终态落库失败兜底（failed/cancelled �
     const actor = createActor(machine, {
       input: {
         taskId,
-        recovery: { state: 'failing', probeAttempt: 0 },
+        recovery: { state: 'failing' },
         recover: false,
       },
     });
@@ -72,32 +69,6 @@ describe('persistTerminalState — 终态落库失败兜底（failed/cancelled �
     expect(await repo.loadTerminalState(taskId)).toBeNull();
   });
 
-  it('cancelling：saveTerminalState 抛错，仍发 task_cancelled 事件，状态机到达 cancelled', async () => {
-    const repo = new SaveTerminalStateFailingRepository();
-    const taskId = 'task-cancelling-persist-error';
-    await repo.saveTask(frozenTask(taskId));
-    const { services, events } = servicesWithCapturedEvents(repo);
-
-    const machine = createAgentWorkflowMachine(services);
-    const actor = createActor(machine, {
-      input: {
-        taskId,
-        recovery: { state: 'awaiting_clarification', probeAttempt: 0 },
-        recover: false,
-      },
-    });
-    actor.start();
-    // awaiting_clarification 只等事件，不跑任何 actor —— 送 CANCEL 触发 cancelling
-    actor.send({ type: 'CANCEL' });
-    const snapshot = await waitFor(actor, s => s.value === 'cancelled', { timeout: 2000 });
-    expect(snapshot.value).toBe('cancelled');
-
-    const cancelledEvents = events.filter(e => e.type === 'task_cancelled');
-    expect(cancelledEvents).toHaveLength(1);
-
-    expect(await repo.loadTerminalState(taskId)).toBeNull();
-  });
-
   it('failing：saveTerminalState 正常时行为不变（落库成功 + 事件消息不含兜底提示）', async () => {
     const repo = new InMemoryAgentRepository();
     const taskId = 'task-failing-persist-ok';
@@ -108,7 +79,7 @@ describe('persistTerminalState — 终态落库失败兜底（failed/cancelled �
     const actor = createActor(machine, {
       input: {
         taskId,
-        recovery: { state: 'failing', probeAttempt: 0 },
+        recovery: { state: 'failing' },
         recover: false,
       },
     });

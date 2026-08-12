@@ -6,7 +6,6 @@ export * as conversationStore from './conversationStore';
 export * as summaryStore from './summaryStore';
 export * as taskStore from './taskStore';
 export * as operationStore from './operationStore';
-export * as decisionStore from './decisionStore';
 export * as terminalStore from './terminalStore';
 export * as registryStore from './registryStore';
 export { SqlAgentRepository } from './sqlAgentRepository';

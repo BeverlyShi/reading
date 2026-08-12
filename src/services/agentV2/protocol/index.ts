@@ -1,7 +1,6 @@
 export * from './answer';
 export * from './context';
 export * from './primitives';
-export * from './probe';
 export * from './refs';
 export * from './registry';
 export * from './research';

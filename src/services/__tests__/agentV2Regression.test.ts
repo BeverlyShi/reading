@@ -1,19 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   AGENT_V2_SCHEMA_VERSION,
-  AgentTaskAlreadyExistsError,
   AgentV2TraceEventSink,
-  startAgentTask,
-  type AgentController,
-  type AgentWorkflowServices,
-  type ProbeDecision,
 } from '../agentV2';
-import {
-  InMemoryAgentRepository,
-  directDecision,
-  finalAnswer,
-  frozenTask,
-} from '../agentV2/testing';
 import {
   setTraceCorrelation,
   setTraceObserver,
@@ -21,55 +10,7 @@ import {
   type TraceRecord,
 } from '../aiChatTraceSink';
 
-async function waitForState(controller: AgentController, expected: string): Promise<void> {
-  if (controller.getState() === expected) return;
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      unsubscribe();
-      reject(new Error(`Timed out waiting for ${expected}`));
-    }, 2_000);
-    const unsubscribe = controller.subscribe(state => {
-      if (state !== expected) return;
-      clearTimeout(timer);
-      unsubscribe();
-      resolve();
-    });
-  });
-}
-
-function createServices(repository: InMemoryAgentRepository): AgentWorkflowServices {
-  return {
-    repository,
-    probe: { probe: vi.fn(async () => directDecision) },
-    answer: {
-      answerDirect: vi.fn(async () => finalAnswer()),
-    },
-    eventSink: { emit: vi.fn() },
-    now: () => '2026-07-24T00:00:00.000Z',
-  };
-}
-
 describe('Agent V2 review regressions', () => {
-  it('rejects duplicate start while the original task is active', async () => {
-    const repository = new InMemoryAgentRepository();
-    const services = createServices(repository);
-    let release: ((decision: ProbeDecision) => void) | undefined;
-    services.probe.probe = vi.fn(() => new Promise<ProbeDecision>(resolve => {
-      release = resolve;
-    }));
-    const task = frozenTask('duplicate-start');
-    const first = await startAgentTask(services, task);
-    await waitForState(first, 'probing');
-    await vi.waitFor(() => expect(services.probe.probe).toHaveBeenCalledTimes(1));
-
-    await expect(startAgentTask(services, task))
-      .rejects.toBeInstanceOf(AgentTaskAlreadyExistsError);
-
-    release?.(directDecision);
-    await waitForState(first, 'completed');
-    expect(services.probe.probe).toHaveBeenCalledTimes(1);
-  });
-
   it('tags V2 events with their own identity when no trace correlation is active', async () => {
     const records: TraceRecord[] = [];
     setTraceObserver(record => records.push(record));

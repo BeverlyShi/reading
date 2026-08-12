@@ -35,7 +35,6 @@ import {
   registryStore,
 } from '../persistence';
 import { deleteAgentConversation } from '../appEntry';
-import { loadProbeContext } from '../context';
 import { frozenTask } from '../testing';
 import { AGENT_V2_SCHEMA_VERSION } from '../protocol';
 
@@ -127,21 +126,20 @@ async function remainingRows() {
   };
 }
 
-/** 经真实 repository + loadProbeContext 读回的会话记忆 */
-async function probeMemory() {
-  const task = frozenTask('t-probe');
-  task.request.conversationId = CONV;
-  task.request.userMessage = '展开说说它';
-  const ctx = await loadProbeContext(new SqlAgentRepository(), task);
-  return ctx.memory;
+/** 经真实会话/摘要 store 读回的会话记忆 */
+async function conversationMemory() {
+  return {
+    recentTurns: await conversationStore.loadRecentTurns(CONV),
+    rollingSummary: await summaryStore.loadRollingSummary(CONV),
+  };
 }
 
 describe('A2 删除口径统一 · conversationStore.deleteConversation', () => {
-  it('删会话后 agent 侧各表零行，且 loadProbeContext 读到的记忆为空', async () => {
+  it('删会话后 agent 侧各表零行，且会话记忆为空', async () => {
     await seedConversation();
 
     // 前置断言：删之前记忆确实存在（否则「删后为空」证明不了任何事）
-    const before = await probeMemory();
+    const before = await conversationMemory();
     expect(before.recentTurns.map(t => t.messageId)).toEqual(['m1', 'm2']);
     expect(before.rollingSummary?.status).toBe('current');
 
@@ -152,10 +150,9 @@ describe('A2 删除口径统一 · conversationStore.deleteConversation', () => 
       evidence: 0, tasks: 0, terminals: 0,
     });
 
-    const after = await probeMemory();
+    const after = await conversationMemory();
     expect(after.recentTurns).toEqual([]);
-    expect(after.rollingSummary).toBeUndefined();
-    expect(after.recalledTurns).toBeUndefined();
+    expect(after.rollingSummary).toBeNull();
   });
 });
 
@@ -169,7 +166,7 @@ describe('A2 删除口径统一 · appEntry.deleteAgentConversation', () => {
       conversations: 0, messages: 0, summaries: 0, sessions: 0,
       evidence: 0, tasks: 0, terminals: 0,
     });
-    expect((await probeMemory()).recentTurns).toEqual([]);
+    expect((await conversationMemory()).recentTurns).toEqual([]);
   });
 
   it('agentDb 不可用（非 Tauri 环境）时静默 no-op，不抛错', async () => {

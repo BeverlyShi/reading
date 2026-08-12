@@ -183,7 +183,7 @@ export function createPipeline(options: PipelineOptions): Pipeline {
   const registry = createInMemoryRegistry();
 
   const packet = assembleTaskPacket({
-    resolvedQuestion: '福贵最后剩下了什么？',
+    question: '福贵最后剩下了什么？',
     books: [{ bookId: 'b1', title: '活着', author: '余华' }],
     researchSessionId: 'rs_e2e',
     conversationId: 'conv_e2e',

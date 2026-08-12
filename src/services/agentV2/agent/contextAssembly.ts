@@ -1,15 +1,15 @@
 /**
  * agent/contextAssembly.ts — 冻结任务包组装（硬切阶段 3，方案 §2.2/§3.4）
  *
- * 执行核（agentDriver）只认一个入参：**冻结任务包**。谁去解析 Probe 结果、谁去查书目、
+ * 执行核（agentDriver）只认一个入参：**冻结任务包**。谁去查书目、
  * 谁去翻会话历史，执行核一概不知道——这层隔离是全局 Agent 化（阶段 2~4）只换注入内容、
  * 不动执行核的前提。
  *
- * 本模块零 IO：入参由接线层（appEntry）从 Probe 结果 / resourceResolver / conversationStore
+ * 本模块零 IO：入参由接线层（appEntry）从 resourceResolver / conversationStore
  * 取好后传进来，这里只做归一化与拼形状，因此可以纯函数单测。
  *
- * 第一版包内容（方案已定论）：resolvedQuestion + 书上下文 + 最近一轮问答对。
- * 带上最近一轮问答对的理由：resolvedQuestion 是单句压缩，扛不住「你说的第二点展开讲讲」
+ * 第一版包内容（方案已定论）：question + 书上下文 + 最近一轮问答对。
+ * 带上最近一轮问答对的理由：本轮问题是单句，扛不住「你说的第二点展开讲讲」
  * 这类必须看到上一轮答案本身的追问，而这类追问在阅读产品里高频。
  */
 
@@ -51,9 +51,7 @@ export interface AgentMemoryTurn {
 /**
  * 召回记忆：滚动摘要 + 近期轮次原文。
  *
- * Probe 旁路（probe/probeBypass.ts）之后 loadProbeContext 不再被调用，滚动摘要与近期原文
- * 双双失去注入点——agent 只看得到 lastQaPair 那一对问答，长会话的「你刚才说的第二点」
- * 就此断链。这个槽位是它们回到 prompt 的唯一通道：IO 在 actor，截断与可用性判定在组装层，
+ * 这个槽位把滚动摘要与近期原文送进 agent：IO 在 actor，截断与可用性判定在组装层，
  * 执行核只管把它铺进起始消息。
  */
 export interface AgentRecalledMemories {
@@ -90,8 +88,8 @@ export interface AgentEnvironment {
 }
 
 export interface FrozenTaskPacket {
-  /** Probe 冻结的归一化问题 */
-  resolvedQuestion: string;
+  /** 本轮用户问题；以 user message 注入，不混入 system prompt */
+  question: string;
   bookContext: AgentBookContext;
   /** 环境线索；调用方不给时按「书架页」处理（无上下文即无线索，不编一个） */
   environment: AgentEnvironment;
@@ -109,7 +107,7 @@ export interface FrozenTaskPacket {
 }
 
 export interface AssembleTaskPacketInput {
-  resolvedQuestion: string;
+  question: string;
   /** 本次可检索的书（已由 resourceResolver 过滤过索引态）：焦点书 + 全库清单的并集 */
   books: AgentBookRef[];
   /** 环境线索，缺省视为书架页 */
@@ -176,7 +174,7 @@ export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPa
   };
 
   return {
-    resolvedQuestion: trimmed(input.resolvedQuestion),
+    question: trimmed(input.question),
     bookContext: { books },
     environment: input.environment ?? { kind: 'bookshelf' },
     libraryOmitted: Math.max(0, input.libraryOmitted ?? 0),

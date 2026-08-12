@@ -1,6 +1,8 @@
 # 服务层与 AI 链路
 
-> 最后核实：2026-07-25（BEV-362 Agent V2 上下文与持久化基础）· 依据：**Agent V2 上下文层**（BEV-362：`agentV2/{protocol/context,persistence,context,summary}` + `tokens.ts`——完整持久化 + 纯函数 Context Builder，模型每阶段只收按需组装的高相关上下文；滚动摘要经新增 `summary` 任务走 flash；V2 已接管生产（BEV-366），V1 保留回退开关待退役。前置 BEV-367 骨架，后续 BEV-361/363/366）+ 历史：BEV-343 真中断 + BEV-342 引用防线补漏 + EPUB 无头索引（BEV-301）+ 向量化时机改造 + 检索端无索引显式化 + Agent 面板重设计 + 引用逐字校验门（BEV-304）+ ReAct 研究环（BEV-307/308/309/310）+ 检索自评与弱命中认怀（BEV-313 D2）+ 守门打回与证据摘录（BEV-313 D3，真机修复：正则 g 标志状态残留 + 判据缺口 + 打回反馈泄漏）+ 伪引号清理误伤修复（清理白名单补入用户本轮提问、删壳后折叠重复助词，BEV-313 D4a-4b）+ 守门信号全量落档（BEV-313 D6）+ 守门打回锚定当前问题（BEV-318）+ 结构化状态输出 spike（BEV-319，dev-only）+ sendMessage 相位拆分（BEV-320，纯搬家零改动）+ 工具参数从书名改 book_ids（BEV-321 第①刀：消灭 matchBook 模糊匹配、model 从 system prompt 的 scope 情境直传书 id）+ read_section 顺序精读工具（BEV-321 第②刀：两模式·编号复用·didSearch 置真·研究指南）+ 证据账本核心模块与 E 编号渲染链路（BEV-322 S5-②、S5-③）+ 研究环双调用节奏与探测直答清单（BEV-322 S5-④，真机修复：混合场景 no_coverage 进 gaps 披露）+ 证据账本 session 级持久化（BEV-324 S6-①）+ 历史清洗退役·指代消解·复用纪律·E 锚点精读（BEV-324 S6-②）+ 结构守门替代话术正则·研究环退出闸门（BEV-324 S6-③）+ 旧防线退役—D4 三正则与双 suffix（BEV-325 S7-②）+ 作答流水线三题修复（退役 intro 段治复读+标题装配+内部术语防泄漏+空响应兜底+标题去重，BEV-317 S7-①）+ 首轮 vs 追问分轮监控指标（BEV-326 S8）+ answerPhase 拆分为编排层与 segmentRunner 单段处理模块（BEV-317 遗留）+ 检索链路插入 rerank 精排与弱命中双条件、低分段过滤防诱导编造（BEV-328）+ 联网搜索直连·双供应商语言路由·客户端 Keychain 存密钥·W 证据账本·升级链（书弱2圈指令+Q守门+防死锁）·出口守门·trace 落盘（BEV-329 PR1）+ W 引用渲染前端链路（BEV-329 PR2）+ 真中断基建·AbortSignal 全链路透传（BEV-343）+ 引用防线补漏三缺口修复与兜底剥离（BEV-342：缺口1 E/W 一视同仁段级检测、缺口2 守门放行前剥离、缺口3 末尾兜底剥离）等历次改动
+> 最后核实：2026-08-12 · Agent V2 当前生产链为用户问题直入单 Agent tool loop；system prompt
+> 不含当前问题，上下文为滚动摘要 + 近期原文 + 末尾 user 消息；恢复只读取 agent operation。
+> V1 探测/研究/作答链及旧监控记录仅作为下文明确标注的历史资料保留。
 
 ## AI 服务商（3 家，Key 全部走 Keychain）
 
@@ -93,7 +95,7 @@
 | LLM 适配层 | `llm/llmClient.ts`（唯一入口）、`llm/dsmlGuard.ts`（DSML 泄漏拦截/抢救/流式过滤）、`llm/models.ts`（任务→模型）、`llm/providers/deepseek.ts`、`llm/sse.ts`、`llm/types.ts` | 见上节 |
 | Prompt | `prompts/`（11 个文件，一服务一文件） | 见上节 |
 | 对话 Agent（V1，**BEV-379 已退役删除**） | `aiChatService.ts` 现仅剩共享类型（Citation/CitationCandidate/AIChatMessage/BookContext/ResearchScope/SendMessageCallbacks，UI 与 V2 入口共用）+ 引用标记解析纯函数（parseCitationMarkers/parseEvidenceMarkers/parseWebMarkers/citationKey，历史消息角标渲染与评测判官仍在用）+ `aiChatStore.ts` re-export；原主循环编排与 `aiChatPhases/`（探测轮/研究环/作答环/证据账本/守门打回等）已随 BEV-379 整体删除，不再是生产路径。 | 生产链路已统一为 Agent V2（`agentV2/appEntry.sendMessageV2`），`useChatStream.ts` 只调它，无运行时开关。V1 两相位 ReAct 研究环（探测/研究/作答、E/W 证据账本、守门打回等）的历史设计细节已随代码删除，不再展开；等价能力见下方「Agent V2」行与 [agent-v2.md](agent-v2.md)。 |
-| Agent V2（**生产唯一链路，BEV-366 接管 + BEV-379 V1 退役**） | `agentV2/protocol/`（跨阶段协议，`context.ts` 为上下文层类型）、`agentV2/workflowMachine.ts` + `workflowActors.ts` + `controller.ts`（xstate 编排）、`agentV2/operation.ts` + `recovery.ts`（幂等 operation log 与断点恢复）、`agentV2/persistence/`（各实体 store + `SqlAgentRepository`，读降级/写抛错策略集中在 `agentDb.ts`）、`agentV2/context/`（纯函数 Builder + `probeContextLoader` 胶水）、`agentV2/summary/`（`patch.ts` 纯逻辑 + `summarizer.ts` 编排）、`agentV2/tokens.ts`（确定性 token 估算）、`agentV2/testing/`（`InMemoryAgentRepository` + fixtures） | 见下方「Agent V2 上下文与持久化基础」节 + [agent-v2.md](agent-v2.md) |
+| Agent V2（**生产唯一链路；单 Agent Loop**） | `agentV2/appEntry.ts`（冻结问题/焦点并启动任务）、`agentV2/workflowMachine.ts` + `controller.ts`（仅 `agent_running` 执行态）、`agentV2/agent/`（system prompt、上下文组包、tool loop 与护栏）、`agentV2/agentAnswerActor.ts`（记忆召回、循环、引用晋升与答案渲染）、`agentV2/operation.ts` + `recovery.ts`（只按 agent operation 幂等恢复）、`agentV2/persistence/`、`agentV2/summary/` | 见下方「Agent V2 单循环上下文与持久化」节 + [agent-v2.md](agent-v2.md) |
 | 画布 AI | `cardExtractService.ts`（回复→统一卡片 {topic, conclusion, summary, blocks}，BEV-297；旧 Node 树契约已退役）、`canvasExtractService.ts`（回复→节点图）、`canvasRelationService.ts`（跨簇关系）、`canvasPlacementService.ts`（落位）、`canvasDedupService.ts` + `canvasClusterDedupService.ts`（去重）、`islandGroupingService.ts`（分岛） |
 | 画布落库 | `canvasService.ts`（类型 + CRUD，画布唯一 DB 层）、`projectService.ts` |
 | 检索 | `semanticSearchService.ts`（query→向量→top-k，BEV-41；BEV-328 精排插入：单书 top30 经精排返回 topk、跨书每本 8 候选合并 ≤50 经精排返回；重排后命中接 rerankScore）、`rerankService.ts`（BEV-328：bge-reranker-v2-m3 精排服务、弱命中双条件判定 T_high=0.25/T_low=0.15、query 语言检测）、`aiChatTools.ts` 中 `filterLowRerank()`（BEV-328 低分过滤：去重后新段按 rerankScore < T_low=0.15 移除，防低质段喂模型）、`clusterEmbeddingService.ts`（簇向量懒回填） |
@@ -103,11 +105,11 @@
 | 翻译/定位 | `translationService.ts`（翻译 + Key 兼容封装，**仍存活**）、`citationLocator.ts`（引用→句级 CFI，BEV-155；逐字校验门 BEV-304：验真 + 信任分档） |
 | 工具 | `httpClient.ts`、`aiHttp.ts`（AI 请求重试/超时，BEV-298）、`apiKeyStore.ts`（Key 统一存取，BEV-298）、`jsonParse.ts`（LLM JSON 容错）、`env.ts`（isTauri）、`readingStatsService.ts`、`lightweightAiService.ts` |
 
-## 流完轻量清理与 suffix 双变体（BEV-313 D4）
+## 流完轻量清理与 suffix 双变体（V1 历史，BEV-313 D4）
 
 **BEV-317 S7-①：作答流水线四题修复**（2026-07-10/07-12 更新）。真机验收四个问题已修复：① **答案复读**（intro 段把全部结论写完、Q 段又各说一遍，8/15 题重复 1~2 遍）→ 退役 intro 段、多 Q 场景每个子问题生成一段并以其文本为标题（≥2 段时）装配在标题下 ② **内部术语泄漏**（「根据账本证据」等系统概念渗漏正文）→ Q 段指令改措辞去掉「账本」改「下方已核实的原文证据」、禁止提及内部流程并约束「续写同一篇回答的下一节，不重复、无套话」，decoding 端追加清洗函数 `scrubInternalTerms(text)` 逐行处理三条规则（`根据账本证据→根据已核实的证据` / `账本证据→已核实证据` / `账本→证据清单`）③ **空响应**（认怂出口连续弱命中后所有段生成为空 → 现抛错，用户界面零反馈）→ 全段为空时不抛错改产出确定性兜底文案，两档分类：sufficiency.level==='none' 时输出「没有在书中找到与这个问题直接相关的内容。你可以换个问法（比如换用书里的原词），或者切换到其他书籍/主题再试。」，其他异常场景输出「抱歉，这次没有生成出可靠的回答（模型输出异常）。请重试一次；若反复出现请告诉我。」，兜底文案模拟流式回调并正常走 onDone 落库 ④ **标题装配重复**（多 Q 场景每段用生成的文本作标题，当段首行文本恰好等于标题时形成冗余，见顶部注脚）→ 提炼阶段在装配前调用 `stripLeadingTitleEcho(text, title)` 去重：规范化标题（去粗体、去 Markdown 标记、去空白、去末尾标点）与首行对比，若相同则删除首行及紧邻空行，防段首部冗余。**修改点梳理**：`aiChatAnswerPipeline.ts` 中 `planSegments()` 方法删除 intro 段、Q 段新增 title 字段与改进指令，恢复 gaps 参数接收；新增导出纯函数 `scrubInternalTerms(text: string)` 三条规则清洗；`answerPhase.ts` 装配改造在 71-75 行处：先 scrub 段文本再用 `stripLeadingTitleEcho(displaySegment, plan.title)` 去重后根据 title 拼接；多 Q 场景若 gaps 非空则在末尾追加「（说明：以下方面书中未找到相关内容——${gaps.join('、')}）」确定性尾注（模拟流式回调），单段场景不加；全篇为空处理（原 350-352 行抛错）改为二档兜底文案；trace 记录「全篇为空 → 兜底文案」原因与「gaps 尾注」追加；`stripLeadingTitleEcho(text: string, title: string)` 函数导出并单测覆盖规范化、大小写、标点容错、多空行跳过等边界。
 
-## 检索精排与低分过滤防编造（BEV-328）
+## 检索精排与低分过滤防编造（V1 历史，BEV-328）
 
 **背景与方案**：BEV-328 在检索端插入 bge-reranker-v2-m3 精排模型，在整合阶段删除低质量段落。核心贡献：① **精排打分** → 向量相似度基础上再用精排分数过滤，提升段落质量 ② **弱命中判定** → 实现双阈值检测（T_high=0.25 for top1，T_low=0.15 for 均值），准确识别低质检索轮 ③ **低分过滤** → 新段落若 rerankScore < T_low 则不喂模型，防低质段诱导编造 ④ **零命中防护** → 全低分过滤后落回零命中口径（格式化函数返回"禁止使用 [段落 N]"），避免误导。
 
@@ -129,7 +131,7 @@
 - `CITATION_PROMPT_SUFFIX`（既有、D4 末尾追加）：研究环已检索，段落存在，新增禁包壳条款「不要写『（出自 …）』『（来自 …）』之类的括号包壳，出处一律只用 [段落 N] 格式；资料不足以回答时，直接说明没查到，不要推测」。
 - `CITATION_PROMPT_SUFFIX_NO_SOURCES`（新增、D4 专属）：无检索路径（探测轮直答、守门合法放行）或直接作答，约束改口径「本轮没有可引用的检索段落：禁止使用 [段落 N] 引用格式，禁止写『（出自 …）』包壳，禁止伪造带引号的『原文』；要陈述书中具体事实（数字、公司名、清单）而没有本轮依据时，必须明确标注『这是推断，未经本轮查证』，或如实说没查到；属于通用知识的内容必须标注『这是通用知识，书中未涉及』」——把编造风险从「模型端」前移到「约束端」，无原文依据时禁的更彻底。
 
-## 守门信号全量落档（BEV-313 D6）
+## 守门信号全量落档（V1 历史，BEV-313 D6）
 
 **问题背景**：仅在拦截时记 exit 文案，放行场景无 trace 记录——标定误报/漏报、B2 漏网等事故缺数据支撑。
 
@@ -137,7 +139,7 @@
 
 **两个调用点**（`aiChatService.ts`）：① 直接作答路径探测轮末（251 行附近）`traceGate(gateSignals, 'direct')`；② 作答环 onDone 前（589 行附近）`traceGate(gateSignals, 'answer')`。既有拦截时的 exit 文案保留不动。
 
-## 引用防线补漏：E/W 角标悬空修复（BEV-342 过渡期兜底）
+## 引用防线补漏：E/W 角标悬空修复（V1 历史，BEV-342 过渡期兜底）
 
 **问题**：三个缺口导致编造角标（无有效编号的 `[E n]`/`[W n]`）直达用户。
 
@@ -156,41 +158,33 @@
 - trace 新增 `[兜底剥离]` 打点，记录摘除的角标数量。
 - 单测：`stripDanglingMarkers.test.ts`，覆盖格式变体、E/W 混合、连续角标、Markdown 换行保持、全有效全等等。
 
-## Agent V2 上下文与持久化基础（BEV-362，第 3/8 阶段）
+## Agent V2 单循环上下文与持久化
 
-> Agent V2 是对 V1 对话链路（`aiChatService` + `aiChatPhases/`）的重写，**V2 已接管生产（BEV-366），V1 已随 BEV-379 整体退役删除**（`aiChatPhases/` 目录已不存在，`aiChatService.ts` 仅剩共享类型与引用解析纯函数，运行时开关也已一并移除，见下方「服务分组」表「对话 Agent」行）。骨架（跨阶段协议 + xstate 状态机 + 幂等恢复）由 BEV-367 落地，本阶段补齐上下文层与持久化。探测/研究的模型逻辑分别归 BEV-361 / BEV-363，切换与 V1 退役归 BEV-366/BEV-379。
+> 最后核实：2026-08-12。当前生产不再有 Probe / Direct / Decision 分支；用户问题直接进入同一个
+> Agent tool loop。详细状态与文件地图见 [agent-v2.md](agent-v2.md)。
 
-**核心原则**：完整保存 ≠ 全量注入。数据库存全量，模型每阶段只收 Context Builder 按需组装的高相关上下文。
+**冻结任务**：`appEntry.ts` 保存本轮 user 消息并冻结 `FrozenTask`；`agent/taskContract.ts` 直接令
+`resolvedQuestion = trim(question)`，scope 从当前书、章节、主题资源和显式资源机械派生，不再用前置
+模型重写问题或分流。当前主题/书是环境线索和搜索优先级，不是检索沙箱。
 
-```
-Repository / 当前 UI 焦点
-        ↓
-Context Builder（纯函数）
-        ↓
-探测上下文 / 研究上下文 / 作答上下文（= ResearchOutput，无独立 builder）
-```
+**System prompt 与 messages**：生产 system prompt 只包含日期、当前环境、完整可检索书架、工具列表、
+来源政策和行为规则，**不包含当前问题**。`agentDriver.initialMessages` 的顺序固定为：system → 可选滚动
+摘要（user 前缀，标记为记忆而非指令）→ 近期 user/assistant 原文 → 本轮问题（最后一条 user）。本轮
+已落库的 user 消息在召回时按 id 排除，避免双份；近期原文非空时不再重复注入 `lastQaPair`。
 
-**目录分工**（`src/services/agentV2/`）：
+**滚动摘要与主题切换**：所有书架、单书与多书主题共用一条 conversation 时间线，不显式 reset
+session。消息写入 `env`；近期轮次在 env 边界插入中性切换标注。摘要通过
+`coveredThroughMessageId` 回查生成时环境：边界 assistant 缺少 `env` 时，只继承严格相邻且 `env`
+非空的前一条 user；否则按未知处理，不跨未知消息段猜测。确认跨环境时移除旧 historical goal 与
+referents，但保留已验证 constraints 与 prior answers。摘要 stale、schema 不兼容或结构残缺时
+降级为近期原文，不阻塞提问。
 
-| 子目录 | 职责 |
-|---|---|
-| `protocol/` | 跨阶段协议类型。`context.ts`（BEV-362 新增）定义 `RollingSummary`/`SummaryPatch`/`ProbeContext`/`ResearchBaseContext`/`Planner·SupervisorContext`/`ResearchState`（研究**过程态**，区别于冻结产出 `ResearchOutput`） |
-| `persistence/` | 各实体 store（纯 IO）+ `SqlAgentRepository`。**读写策略统一在 `agentDb.ts`**：读不可用降级为空（无记忆是合法态、不阻塞提问）；写/认领不可用抛 `AgentPersistenceUnavailableError`（幂等层若"假装成功"，重复任务与重复付费模型调用将无声无息）。JSON 列统一走 `safeParse` |
-| `context/` | Context Builder，**全部纯函数**：`buildProbeContext` / `buildResearchBaseContext` / `buildPlannerContext` / `buildSupervisorContext`；`probeContextLoader.ts` 是「读仓库 → 调 Builder」的胶水层 |
-| `summary/` | 滚动摘要。`patch.ts` 纯逻辑（SummaryPatch 校验/应用/裁剪），`summarizer.ts` 编排（模型调用可注入，单测不打网络） |
-| `tokens.ts` | 集中式确定性 token 估算，**不接 tokenizer**（需求只需稳定裁剪，非计费级精确）。禁止业务代码散落 `text.length/4`，换 tokenizer 只改这一处 |
+**持久化与恢复**：完整消息、滚动摘要、任务、operation、研究登记簿、Evidence 与终态均写入
+`agent_*`。每个任务只有 `<taskId>:agent` operation；`recovery.ts` 先读终态，否则只检查该 agent
+operation，未完成回 `agent_running`，已完成进入 `completing`。v50 创建的
+`agent_pending_decisions` 仅为 append-only schema 中的 legacy/dead 表，当前生产没有读写者。
 
-**各阶段上下文边界**（不注入什么比注入什么更重要）：
-
-- **探测**：本轮任务 + 当前焦点 + 对话记忆（近期原文 ~2000 est-token、滚动摘要软上限 1000、远距离指代召回最多 3 条）。**不注入** ResearchPlan/State、SearchResult、Evidence、工具结果、完整工作区。冻结任务的 `sourceConstraint` 必须可达——模型每轮都要产出它，看不到既有约束会把 `book_only` 降级成 `none`、做用户明确禁止的联网检索。
-- **研究**：只收探测环冻结的独立任务，**不接收原始对话与滚动摘要**。`ResearchService` 是研究循环编排器，每轮调纯 Builder 生成 Planner/Supervisor 的终态上下文；`ResearchState` 与迭代细节**不上浮**到 Controller/状态机（守 BEV-367 边界）。scope 需同时携带 `scopeStatus`/`scopeConfidence`——空数组既可能是「全域检索」也可能是「范围内无资源」，低置信推测也不能被当作权威范围。
-- **作答**：直接消费 `ResearchOutput`，无独立 AnswerContext。`Composer = RO` / `Review = RO + draft` / `Repair = RO + draft + validation`。
-
-**滚动摘要**（只服务探测环）：近期逐字 > est 2400 触发 → 移出最旧完整轮 → 回落 ~1800 → 旧摘要 + 移出消息经 `summary` 任务（flash, thinking=false, json）产出 `SummaryPatch` → **代码**负责版本/去重/引用校验/覆盖/原子写。模型不得生成资源 ID；referent 的 `targetRef`/`lastMentionMessageId` 必须是真实消息，否则该条被拒。
-
-**失效与降级**：编辑已被摘要覆盖的消息是设计内路径（`saveMessage` 撞 id 覆盖内容），故采**写时失效 + 读时校验双保险**——写侧覆盖既有消息即把该会话摘要置 `stale`；读侧 `loadRollingSummary` 对 schema 版本不符的行一律降级 `stale`，`buildProbeContext` 再经 `isSummaryUsable` 校验 status/schema/结构完整性。摘要不可用时只注入近期原文 + 当前焦点，**绝不阻塞用户提问，也不猜测远距离指代**。
-
-**V1/V2 数据隔离**：新表 `agent_*` 与旧 `ai_conversations`(bookId 界)/`chat_evidence` 并存，不迁移、不双写、不读取 V1。理由：旧 bookId 会话边界与 V2 独立 conversationId 并非一一对应（一本书几个会话？项目会话属哪本书？旧 Evidence 如何划分 research session？），这些不该由本阶段静默决定。详见 data-model.md v50。
+**数据隔离**：Agent V2 不读取或双写已退役 V1 的 `ai_conversations` / `chat_evidence`；迁移历史仍保留。
 
 ## 约束
 
@@ -201,9 +195,9 @@ Context Builder（纯函数）
 
 ## 研究环双调用节奏与探测直答清单（BEV-322 S5-④，**V1 专属，BEV-379 已随主循环整体删除**）
 
-本节原文描述 V1 `researchPhase.ts`/`gatePhase.ts` 的「研究调用+登记调用」双调用节奏、四择一终止条件、探测直答白名单——这些文件与其 prompt 后缀常量已随 BEV-379 V1 退役一并删除，不再是当前实现，仅保留标题作历史索引（原文见 git 历史）。V2 的等价机制（Researcher Loop 的强制收口、探测环的四类直答清单）见 [agent-v2.md](agent-v2.md) 研究环/探测环相关小节。
+本节原文描述 V1 `researchPhase.ts`/`gatePhase.ts` 的「研究调用+登记调用」双调用节奏、四择一终止条件、探测直答白名单——这些文件与其 prompt 后缀常量已随 BEV-379 V1 退役一并删除，不再是当前实现，仅保留标题作历史索引（原文见 git 历史）。当前 V2 没有等价的前置探测/直答分支；同一个 Agent loop 自行决定是否调用工具，并由确定性护栏在预算耗尽时强制收口，见 [agent-v2.md](agent-v2.md)。
 
-## 监控指标（BEV-326 S8）
+## 监控指标（V1 历史，BEV-326 S8）
 
 > 最后核实：2026-07-09 · 目的：数据驱动决定是否收紧复用规则
 

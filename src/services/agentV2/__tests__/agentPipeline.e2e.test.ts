@@ -114,7 +114,7 @@ describe('时效题看发布日期（特斯拉病根）', () => {
         { toolCalls: [{ name: 'search_web', args: { query: '特斯拉 收盘价', topic: 'finance' } }] },
         { content: '特斯拉最新收盘价为 402.50 美元[[cite:src_2]]。' },
       ],
-      packet: { resolvedQuestion: '特斯拉最新股价是多少？' },
+      packet: { question: '特斯拉最新股价是多少？' },
       webSearch: () => ({
         results: [
           webHit({

@@ -12,13 +12,6 @@
  *  - RollingSummary.referents 内嵌于此（本阶段不单独建指代索引表）。
  */
 
-import type {
-  AgentSchemaVersion,
-  AnswerRequirement,
-  ProbeContextFocus,
-  SourceConstraint,
-} from './shared';
-
 /** 滚动摘要自身的 schema 版本（独立于协议 AGENT_V2_SCHEMA_VERSION，随摘要结构演进） */
 export const SUMMARY_SCHEMA_VERSION = 1 as const;
 
@@ -46,7 +39,7 @@ export interface RecalledTurn {
 // [BEV-361 停用] RefLabel / RefPreview 上移到 protocol/shared.ts —— AgentRequest 需要引用
 // 焦点类型（发送时冻结），而 context.ts 已 import shared.ts，不上移就得写类型循环 import。
 // 此处改为 re-export，既有 import 路径不变。原文已归档至 BEV-361 评论区（BEV-366 清理）。
-export type { RefLabel, RefPreview, ProbeContextFocus } from './shared';
+export type { AgentFocus, RefLabel, RefPreview } from './shared';
 
 // ───────────────────────── 滚动摘要（需求 §3）─────────────────────────
 
@@ -123,7 +116,7 @@ export interface SummaryCorrection {
 }
 
 export interface RollingSummaryState {
-  /** 持久化兼容名；Probe payload 中只能投影为 historicalGoal，绝不是当前任务目标。 */
+  /** 持久化兼容名；注入 agent 时投影为 historicalGoal，绝不是当前任务目标。 */
   activeGoal?: { text: string; sourceMessageId: string };
   userProvidedContext: Array<{ text: string; sourceMessageId: string }>;
   constraints: SummaryConstraint[];
@@ -132,11 +125,10 @@ export interface RollingSummaryState {
   priorAnswers: SummaryPriorAnswer[];
   openThreads: SummaryOpenThread[];
   corrections: SummaryCorrection[];
-  pendingDecisionRef?: string;
 }
 
 /**
- * 滚动摘要 = 可重建的「对话状态索引」，只服务探测环。
+ * 滚动摘要 = 可重建的「对话状态索引」，服务 agent 的跨轮记忆。
  * schemaVersion 为摘要自身结构版本（= SUMMARY_SCHEMA_VERSION），随结构演进而 bump。
  */
 export interface RollingSummary {
@@ -180,63 +172,4 @@ export interface SummaryPatch {
    */
   resolveThreadSourceIds?: string[];
   addCorrections?: SummaryCorrection[];
-  setPendingDecisionRef?: string | null;
-}
-
-// ───────────────────────── 探测上下文（需求 §4）─────────────────────────
-
-/**
- * 解除 clarify / restricted 时回传给模型的决议。
- * 必须携带 selectedOption（含 label 与 targetRefs）——只给 optionId 时模型无从还原
- * 用户选的是哪个候选，既拼不出合法 ScopeTarget（label 必填），也会陷入重复澄清。
- */
-export interface ProbeContextDecision {
-  originalQuestion: string;
-  /** 用户自由文本（可能为空）；与 selectedOption 至少其一有值 */
-  freeText?: string;
-  selectedOption?: {
-    id: string;
-    label: string;
-    targetRefs?: string[];
-  };
-}
-
-export interface ProbeContextTask {
-  userMessage: string;
-  activeConstraints?: AnswerRequirement[];
-  /** 冻结任务的检索约束（book_only / web_required / no_retrieval），模型据此决定分流 */
-  sourceConstraint?: SourceConstraint;
-  /**
-   * BEV-361：从滚动摘要派生的「有效会话级来源约束」。与上面 per-task 的 sourceConstraint
-   * 分开：优先级为「本轮明确要求 > 有效会话级 > none」，合并由 probe/normalize 执行。
-   */
-  sessionSourceConstraint?: SourceConstraint;
-  /** BEV-361：用户在 restricted 卡片上「允许本次检索」。仅对本任务有效，不改全局设置 */
-  retrievalGrant?: 'allow_once';
-  pendingDecision?: ProbeContextDecision;
-}
-
-// [BEV-361 停用] ProbeContextFocus 上移到 protocol/shared.ts（同 RefLabel/RefPreview，
-// 原因见上）。此处已在文件顶部 re-export。原文已归档至 BEV-361 评论区（BEV-366 清理）。
-
-export interface ProbeContextMemory {
-  recentTurns: ConversationTurn[];
-  rollingSummary?: RollingSummary;
-  recalledTurns?: RecalledTurn[];
-}
-
-/** 探测阶段模型输入。由调用层（workflow actor）用纯 Builder 组装，ProbeService 直接消费 */
-export interface ProbeContext {
-  schemaVersion: AgentSchemaVersion;
-  task: ProbeContextTask;
-  focus: ProbeContextFocus;
-  memory: ProbeContextMemory;
-  /**
-   * BEV-380：焦点里书目类 ref（bookRef 生成的 book:<id>）→ 正文语言，供可引用资源清单
-   * 渲染时加语言标注（如「《The Window Has Closed》[英文]」），引导 search_books 的 query
-   * 语言与书籍正文对齐。ProbeContext 每次探测都重新组装、不落库，故这里追加字段不触碰
-   * 任何冻结契约的形状/前缀稳定性——与 AgentRequest.focus 用的 RefLabel 类型无关，
-   * 键为 bookId 而非 ref，不会被 ScopeTarget/RefLabel 等落库协议字段透传出去。
-   */
-  bookLanguages?: Record<string, 'zh' | 'en'>;
 }

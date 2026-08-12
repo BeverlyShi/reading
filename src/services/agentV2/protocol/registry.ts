@@ -174,8 +174,6 @@ export interface ResearchSessionV2 {
    * 消费方在本任务内只做透传，不据此改变 complete/partial 判定（P0-4b 才切换该语义）。
    */
   submissionOrigin?: SubmissionOrigin;
-  /** 预留：会话结束时挂起的决策引用 */
-  pendingDecisionRef?: string;
 }
 
 /** 创建 v2 研究会话的入参：只给状态机/预算的初始快照，其余字段由代码在创建时钉死 */

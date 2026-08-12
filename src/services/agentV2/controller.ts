@@ -1,8 +1,5 @@
 import { createActor } from 'xstate';
-import type {
-  DecisionResolution,
-  FrozenTask,
-} from './protocol';
+import type { FrozenTask } from './protocol';
 import { deriveRecoveryPlan } from './recovery';
 import { emitRuntimeEvent } from './runtimeEvents';
 import type { AgentWorkflowServices } from './services';
@@ -13,13 +10,7 @@ import {
 
 export type AgentWorkflowState =
   | 'routing'
-  | 'probing'
-  | 'persisting_decision'
-  | 'awaiting_clarification'
-  | 'awaiting_restricted'
-  | 'resolving_decision'
   | 'agent_running'
-  | 'answering_direct'
   | 'completing'
   | 'blocking'
   | 'failing'
@@ -34,7 +25,6 @@ export interface AgentController {
   taskId: string;
   getState(): AgentWorkflowState;
   subscribe(listener: (state: AgentWorkflowState) => void): () => void;
-  resolveDecision(resolution: DecisionResolution, idempotencyKey: string): void;
   cancel(): void;
   stop(): void;
 }
@@ -66,13 +56,6 @@ async function createController(
         listener(snapshot.value as AgentWorkflowState);
       });
       return () => subscription.unsubscribe();
-    },
-    resolveDecision(resolution, idempotencyKey) {
-      actor.send({
-        type: 'DECISION.RESOLVE',
-        resolution,
-        idempotencyKey,
-      } satisfies AgentWorkflowEvent);
     },
     cancel() {
       actor.send({ type: 'CANCEL' } satisfies AgentWorkflowEvent);

@@ -112,7 +112,6 @@ const SUMMARY_PATCH_SCHEMA = `SummaryPatch 字段（全部可选，除 summarize
 - resolveThreadSourceIds: [string]（把「当初在这条消息里提出的」未决问题标记为已解决；
     旧摘要状态 openThreads 里每条都带 sourceMessageId，直接填那个 id 即可，不必复述原文）
 - addCorrections: [{ sourceMessageId: string, supersededRef: string, correction: string }]
-- setPendingDecisionRef: string | null
 枚举值必须逐字使用上面的英文字面量，不要翻译；数组字段的每个元素都必须填齐全部字段，
 缺字段的元素会被整条丢弃。`;
 

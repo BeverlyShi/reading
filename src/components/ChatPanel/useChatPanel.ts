@@ -163,12 +163,12 @@ export function useChatPanel(props: {
     setShowClearConfirm(false);
     try {
       // A2 删除口径统一：V1 的 clearConversation 只清 ai_conversations，agent 侧记忆
-      //（agent_messages + 滚动摘要）不清就会继续注入 probe——用户删了对话模型却还记得。
+      //（agent_messages + 滚动摘要）不清就会继续注入 agent——用户删了对话模型却还记得。
       // convKey 与 agent 侧 conversationId 同为 conversationKeyFor 产物，同串直传，无需映射。
       //
       // F9 顺序：agent 记忆**先**删。两步不是一个事务，中途失败必留残缺态，只能挑代价小的那种：
       // agent 先失败 ⇒ V1 对话完好、UI 不清，用户原地重试即可；反过来 V1 先删掉再失败，
-      // 对话记录已经没了、UI 却不清，重试也补不回来，且 agent 记忆残留继续注入 probe。
+      // 对话记录已经没了、UI 却不清，重试也补不回来，且 agent 记忆残留会继续注入。
       await deleteAgentConversation(convKey);
       await clearConversation(convKey);
     } catch (e) {

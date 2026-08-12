@@ -1,18 +1,17 @@
 /**
  * agentAnswerActor.ts — agent 循环的接线层（硬切阶段 4）
  *
- * investigate 分支的唯一 actor：把冻结任务包交给 agent 驱动器跑完一整轮「检索 → 作答」，
+ * 唯一执行 actor：把冻结任务包交给 agent 驱动器跑完一整轮「检索 → 作答」，
  * 再把驱动器的结构化事件翻成既有 runtime 事件（进度 UI / trace 消费方零改动），最后把答案
  * 正文里的 [[cite:src_N]] 晋升成 Evidence 并渲染成 FinalAnswer。
  *
  * 与旧 research + Gate + Compose + Repair + Finalize 五段链的关系：那五段全部塌缩进这里的
- * 一个幂等 operation（`taskId:agent:probeAttempt`）。中途没有第二个模型环节，因此也没有
+ * 一个幂等 operation（`taskId:agent:0`）。中途没有第二个模型环节，因此也没有
  * 「Gate 判失败 → 修一次 → 再判」这类跨状态往返——护栏在驱动器内，出口校验只打标不拦截。
  */
 
 import {
   assertFinalAnswer,
-  assertProbeDecision,
   isValidatedExplicitConversationConstraint,
   isValidatedPriorAnswer,
   parseRef,
@@ -31,7 +30,7 @@ import { closeAgentSession, ensureAgentSession } from './agent/agentSession';
 import type { AgentBookRef, AgentQaPair, AgentRecalledMemories } from './agent/contextAssembly';
 import { buildAgentRunPlan } from './agent/runPlan';
 import { LIBRARY_LIST_LIMIT } from './agent/agentSystemPrompt';
-import { isSummaryUsable, trimRecentTurns } from './context/probeContext';
+import { isSummaryUsable, trimRecentTurns } from './context/conversationMemory';
 import { TOKEN_BUDGET } from './tokens';
 import { SEARCH_BOOK, SEARCH_WEB } from './agent/tools';
 import type { AgentRunEvent } from './agent/agentDriver';
@@ -125,15 +124,11 @@ async function lastQaPairFor(task: FrozenTask): Promise<AgentQaPair | undefined>
 }
 
 /**
- * 会话记忆 → 冻结包的召回槽（Probe 旁路后摘要断链的修复）。
- *
- * Probe 旁路（probe/probeBypass.ts）之后 loadProbeContext 不再被调用，滚动摘要与近期原文
- * 就没有了注入点，agent 只看得到 lastQaPairFor 取的那一对问答——「你刚才说的第二点」这类
- * 隔了几轮的追问必然落空。这里把两者按 probe 时代的同一套判据取回来：摘要只认 isSummaryUsable
+ * 会话记忆 → 冻结包的召回槽。滚动摘要与近期原文都由 agent 直接读取：摘要只认 isSummaryUsable
  * （current + schema 匹配 + 结构完整），近期原文按 TOKEN_BUDGET.recentMax 用 trimRecentTurns 截断。
  *
  * 本轮的 user 消息在 appEntry 里先于任务启动就已落库，按 id 剔除——它已经作为
- * resolvedQuestion 单独注入，留在记忆里就是双份。
+ * 最后一条 user message 单独注入，留在记忆里就是双份。
  *
  * 回灌前按 env 列插入环境切换标注（conversationEnv.annotateEnvSwitches）：会话键全局唯一
  * 之后，二十轮旧对话逐字回灌时模型看不出「用户已经换了主题」，「这个主题」只能落回旧书。
@@ -144,9 +139,13 @@ async function recalledMemoriesFor(task: FrozenTask): Promise<AgentRecalledMemor
     conversationStore.loadRecentTurns(conversationId, 20),
     summaryStore.loadRollingSummary(conversationId),
   ]);
+  const lastTurn = turnsRaw[turnsRaw.length - 1];
   const turns = task.request.userMessageId
     ? turnsRaw.filter(turn => turn.messageId !== task.request.userMessageId)
-    : turnsRaw;
+    : lastTurn?.role === 'user'
+        && lastTurn.content.trim() === task.request.userMessage.trim()
+      ? turnsRaw.slice(0, -1)
+      : turnsRaw;
   const currentEnv = environmentTagOf(task.request.focus);
   const usableSummary = isSummaryUsable(summary) ? summary : undefined;
   // 摘要生成时的环境从它覆盖到的那条消息回查：环境挂在消息上，摘要自身没有这一位
@@ -167,7 +166,7 @@ async function recalledMemoriesFor(task: FrozenTask): Promise<AgentRecalledMemor
 }
 
 /**
- * 摘要的安全投影文本（口径同 probe/payload.ts summaryBlock）：版本 / 哈希 / 覆盖指针不外泄，
+ * 摘要的安全投影文本：版本 / 哈希 / 覆盖指针不外泄，
  * activeGoal 明确改名 historicalGoal（不能与本轮问题争夺「当前目标」），约束与旧回答只出
  * 已验证条目。指代索引 referents 一并带上——「第二点」「那本书」正是靠它落到具体对象。
  *
@@ -199,15 +198,7 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
   return {
     agentRun: async (input: WorkflowActorInput, signal: AbortSignal): Promise<FinalAnswer> => {
       const task = await taskFor(services, input.taskId);
-      const probeOp = await services.repository.loadOperation(
-        operationId(task.taskId, 'probe', input.probeAttempt),
-      );
-      if (probeOp?.status !== 'completed') throw new Error('Agent run requires a completed probe decision');
-      assertProbeDecision(probeOp.result);
-      const decision = probeOp.result;
-      if (decision.kind !== 'investigate') throw new Error('Agent run requires investigate decision');
       const driver = services.agentDriver;
-      if (!driver) throw new Error('agentDriver service is not configured for investigate tasks');
 
       const session = await ensureAgentSession({
         taskId: task.taskId,
@@ -218,7 +209,7 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
       const lastQaPair = await lastQaPairFor(task);
       const recalledMemories = await recalledMemoriesFor(task);
       const { packet, softBookPreference } = buildAgentRunPlan({
-        resolvedQuestion: task.contract.resolvedQuestion ?? decision.resolvedQuestion,
+        question: task.request.userMessage,
         books,
         ...(task.request.focus ? { focus: task.request.focus } : {}),
         libraryOmitted,
@@ -232,13 +223,13 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
       const emit = (event: Parameters<typeof emitRuntimeEvent>[2]) =>
         emitRuntimeEvent(services.eventSink, task, event, now);
 
-      const id = operationId(task.taskId, 'agent', input.probeAttempt);
+      const id = operationId(task.taskId, 'agent');
       return withPhaseEvents(services, task, 'research', now, () => runIdempotentOperation({
         repository: services.repository,
         task,
         phase: 'research',
         operationId: id,
-        attempt: input.probeAttempt,
+        attempt: 0,
         recover: input.recover,
         now,
         validate: assertFinalAnswer,

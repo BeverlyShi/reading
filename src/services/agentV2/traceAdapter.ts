@@ -7,15 +7,13 @@
  * （token 级噪音），事件本身照常落盘。
  */
 
-import type {
-  AgentRuntimeEvent, ProbeContext, ProbeDecision, RefLabel, TranscriptEntry,
-} from './protocol';
+import type { AgentRuntimeEvent, TranscriptEntry } from './protocol';
 import type { AgentEventSink } from './services';
 import type { LlmUsage } from '../llm/types';
 import {
   setTraceBaseCorrelation,
   sinkAgentLoop, sinkAgentRuntimeEvent, sinkAnswerFinalize,
-  sinkProbeIO, sinkResearchTranscript,
+  sinkResearchTranscript,
   sinkSummaryMaintenance, sinkTurnStart,
   withSummaryTraceCorrelation,
 } from '../aiChatTraceSink';
@@ -56,51 +54,6 @@ export function withV2SummaryTraceCorrelation<T>(
 }
 
 const SELECTION_PREVIEW_MAX = 300;
-
-function fmtRef(item?: RefLabel): string {
-  return item ? item.label : '无';
-}
-
-function fmtScope(scope: ProbeDecision['resolvedScope']): string {
-  if (scope.status === 'none') return 'none';
-  if (scope.status === 'ambiguous') {
-    return `ambiguous[${scope.candidates.map(c => `${c.type}:${c.label}`).join('、')}]`;
-  }
-  return `resolved/${scope.confidence}[${scope.targets.map(t => `${t.type}:${t.label}`).join('、')}]`;
-}
-
-/**
- * 探测环输入/输出打点（研究环自我迭代 §3.7 trace 补盲的探测环部分）。
- * console 打人读摘要，NDJSON 落全量——「消解到哪本书、confidence 高低」此前
- * 只能翻 SQLite agent_tasks 才看得到。
- */
-export function traceV2ProbeIO(context: ProbeContext, decision: ProbeDecision): void {
-  const focus = context.focus ?? {};
-  if (consoleEnabled()) {
-    const selection = focus.selection
-      ? `${focus.selection.preview.length}字${focus.selection.sourceBook ? `（来源 ${focus.selection.sourceBook.label}）` : ''}`
-      : '无';
-    console.log(
-      `[探测输入] currentBook=${fmtRef(focus.currentBook)} · currentChapter=${fmtRef(focus.currentChapter)}`
-      + ` · currentTopic=${fmtRef(focus.currentTopic)} · 点名资源=${focus.mentionedResources?.length ?? 0}项 · 选区=${selection}`,
-    );
-    console.log(
-      `[探测输出] ${decision.kind} · scope=${fmtScope(decision.resolvedScope)} · constraint=${decision.sourceConstraint.mode}`,
-    );
-    if (decision.resolvedQuestion) console.log(`[探测输出] resolvedQuestion: ${decision.resolvedQuestion}`);
-    if (decision.kind === 'clarify') console.log(`[探测输出] clarificationQuestion: ${decision.clarificationQuestion}`);
-  }
-  const focusForSink = focus.selection && focus.selection.preview.length > SELECTION_PREVIEW_MAX
-    ? {
-        ...focus,
-        selection: {
-          ...focus.selection,
-          preview: `${focus.selection.preview.slice(0, SELECTION_PREVIEW_MAX)}…`,
-        },
-      }
-    : focus;
-  void sinkProbeIO(focusForSink, context.task.userMessage, decision);
-}
 
 /** 归一空白后截前 max 字，超长补「…」——与 SELECTION_PREVIEW_MAX 同口径的通用预览工具 */
 function preview(text: string, max: number): string {
@@ -261,14 +214,6 @@ function describe(event: AgentRuntimeEvent): string | null {
       return `[阶段] ${event.phase} 开始`;
     case 'phase_completed':
       return `[阶段] ${event.phase} 完成`;
-    case 'probe_ref_rejected':
-      return `[探测] 模型编造的 ref 已剔除：${event.ref}（${event.reason}）`;
-    case 'first_turn_violation':
-      return `[探测] 首轮工具调用违规：${event.violation}（丢弃 ${event.dropped} 个）`;
-    case 'decision_required':
-      return `[决策] 等待用户（${event.decisionKind}）· decisionId=${event.decisionId}`;
-    case 'decision_resolved':
-      return `[决策] 已解决 · decisionId=${event.decisionId}`;
     case 'research_progress':
       return `[研究] ${event.message}`;
     // research_round 是 v1 固定阶段链遗留事件类型，BEV-372 起无发射点——保留分支会读到永远

@@ -16,7 +16,7 @@ const LIMITS = { maxRounds: 4, maxSearchCalls: 2, maxPageReads: 1, tokenHardCap:
 
 function packetOf(over: Partial<Parameters<typeof assembleTaskPacket>[0]> = {}): FrozenTaskPacket {
   return assembleTaskPacket({
-    resolvedQuestion: '福贵最后剩下了什么？',
+    question: '福贵最后剩下了什么？',
     books: [{ bookId: 'b1', title: '活着', author: '余华' }],
     researchSessionId: 'rs_1',
     conversationId: 'conv_1',
@@ -131,6 +131,18 @@ describe('runAgentLoop 终止与消息回填', () => {
       { role: 'assistant', content: '上一次的答案' },
       { role: 'user', content: '福贵最后剩下了什么？' },
     ]);
+  });
+
+  it('生产 prompt 不夹带本轮问题，问题只作为末尾 user 消息出现一次', async () => {
+    const question = '福贵最后剩下了什么？';
+    const h = harness([answerResult('答案')]);
+    await runAgentLoop(packetOf({ question }), { ...h.deps, systemPrompt: undefined });
+
+    const sent = h.sentMessages[0];
+    expect(sent[sent.length - 1]).toEqual({ role: 'user', content: question });
+    expect(sent[0].role).toBe('system');
+    expect(sent[0].content).not.toContain(question);
+    expect(JSON.stringify(sent).split(question)).toHaveLength(2);
   });
 
   it('B2：召回记忆在起始消息里——摘要作 user 前缀段，近期轮次保持 user/assistant 交替', async () => {

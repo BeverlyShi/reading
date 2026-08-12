@@ -114,9 +114,9 @@ describe('sinkAgentRuntimeEvent：Trace v2 相位事件的顶层 phase 列', () 
       taskId: 'task-1',
       timestamp: '2026-01-01T00:00:00Z',
       type: 'phase_started',
-      phase: 'answer',
+      phase: 'research',
     });
-    expect(observer).toHaveBeenCalledWith(expect.objectContaining({ kind: 'agent_runtime', phase: 'answer' }));
+    expect(observer).toHaveBeenCalledWith(expect.objectContaining({ kind: 'agent_runtime', phase: 'research' }));
   });
 });
 
