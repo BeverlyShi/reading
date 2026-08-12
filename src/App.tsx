@@ -112,6 +112,9 @@ function App() {
 
   return (
     <>
+      {/* 停靠让位层：Agent 吸附成侧栏时，正文整体被 --agent-dock-l / --agent-dock-r 挤窄（见 App.css）。
+          悬浮球 / 面板 / Toaster / dev 组件都是 fixed，留在这层外面，不该吃这份 padding。 */}
+      <div className="agent-dock-inset">
       {isTabbed && (
         <div className="flex flex-row h-screen bg-background select-none">
           {/* Left sidebar */}
@@ -192,7 +195,6 @@ function App() {
           </div>
         </div>
       )}
-      <ApiKeySettingsDialog open={apiSettingsOpen} onOpenChange={setApiSettingsOpen} />
       {view.page === 'reader' && (
         // BEV-217：全屏阅读按格式分流——transcript 走转写阅读器，其余走 epub/pdf/article 阅读器
         <FullReader bookId={view.bookId} onClose={nav.back} />
@@ -208,6 +210,8 @@ function App() {
           onSwitchProject={pid => nav.replace({ page: 'canvasWorkspace', projectId: pid })}
         />
       )}
+      </div>
+      <ApiKeySettingsDialog open={apiSettingsOpen} onOpenChange={setApiSettingsOpen} />
       {/* 全局 Agent：书架 / 画布工作台 / 全屏阅读共用同一枚悬浮球与同一块浮层面板。
           内容常驻挂载（关闭只是隐藏），跑着的一轮问答不会因为换屏或关面板而丢。 */}
       <GlobalAgentDock />

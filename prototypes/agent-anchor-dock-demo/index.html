@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent 锚点与边缘停靠 · Demo</title>
+<style>
+  :root{
+    --bg:#F6F7FA; --surface:#fff; --text:#1F2733; --muted:#697489;
+    --border:#E4E8F1; --brand:#3457D5; --brand-soft:#EEF1FD;
+    --rail:72px; --dock-l:0px; --dock-r:0px;
+    font-family:Inter,ui-sans-serif,-apple-system,"Segoe UI",sans-serif;
+    color:var(--text);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;height:100vh;overflow:hidden;background:var(--bg);font-size:13px;user-select:none}
+  button{font:inherit;color:inherit}
+
+  /* 左侧导航栏：左停靠时面板停在它右边，不覆盖它 */
+  .rail{position:fixed;inset:0 auto 0 0;z-index:30;width:var(--rail);padding:14px 10px;
+    display:flex;flex-direction:column;align-items:center;gap:10px;
+    background:var(--surface);border-right:1px solid var(--border)}
+  .rail i{width:44px;height:44px;border-radius:12px;background:var(--bg);display:block}
+  .rail i.on{background:var(--brand-soft)}
+
+  /* 顶栏 + 内容：都吃 --dock-l / --dock-r，停靠时被真实挤窄 */
+  .topbar{position:fixed;z-index:20;top:0;height:56px;
+    left:calc(var(--rail) + var(--dock-l));right:var(--dock-r);
+    display:flex;align-items:center;gap:14px;padding:0 20px;
+    background:rgba(255,255,255,.96);border-bottom:1px solid var(--border);
+    transition:left .22s,right .22s}
+  .topbar strong{font-size:15px}
+  .topbar .hint{margin-left:auto;color:var(--muted);font-size:11px}
+  .content{position:fixed;z-index:10;top:56px;bottom:0;
+    left:calc(var(--rail) + var(--dock-l));right:var(--dock-r);
+    overflow:auto;padding:20px;transition:left .22s,right .22s}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:14px;
+    padding:16px;margin-bottom:12px;box-shadow:0 4px 14px rgba(30,41,80,.05)}
+  .card h3{margin:0 0 6px;font-size:14px}
+  .card p{margin:0;color:var(--muted);line-height:1.6}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+
+  /* 悬浮球 */
+  .ball{position:fixed;z-index:60;width:56px;height:56px;border-radius:50%;
+    border:1px solid var(--border);background:var(--surface);color:var(--brand);
+    display:grid;place-items:center;cursor:grab;
+    box-shadow:0 8px 24px rgba(30,41,80,.16);
+    transition:opacity .18s,transform .18s,box-shadow .18s}
+  .ball:active{cursor:grabbing}
+  .ball.dragging{transition:none;box-shadow:0 14px 34px rgba(30,41,80,.26);transform:scale(1.04)}
+  .ball.hidden{opacity:0;pointer-events:none;transform:scale(.9)}
+  .ball svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;
+    stroke-linecap:round;stroke-linejoin:round}
+
+  /* 吸附幽灵栏：拖动进入边缘带时预览「松手会变成什么」 */
+  .ghost{position:fixed;z-index:50;top:0;bottom:0;width:340px;
+    background:linear-gradient(var(--brand-soft),var(--brand-soft));
+    border:2px dashed var(--brand);border-radius:14px;opacity:0;
+    transition:opacity .15s;pointer-events:none;
+    display:grid;place-items:center;color:var(--brand);font-weight:650;font-size:12px}
+  .ghost.on{opacity:.9}
+
+  /* 面板：float 时圆角浮窗，dock 时贴边侧栏 */
+  .panel{position:fixed;z-index:55;display:flex;flex-direction:column;
+    background:var(--surface);border:1px solid var(--border);overflow:hidden;
+    opacity:0;visibility:hidden;pointer-events:none}
+  .panel.open{opacity:1;visibility:visible;pointer-events:auto}
+  .panel.float{border-radius:16px;box-shadow:0 18px 50px rgba(30,41,80,.2);
+    transform:scale(.96);transition:opacity .18s,transform .18s,visibility .18s}
+  .panel.float.open{transform:none}
+  .panel.dock{border-radius:0;box-shadow:none;top:0;bottom:0;
+    transition:opacity .18s,visibility .18s}
+  .panel.dock.left{border-width:0 1px 0 0}
+  .panel.dock.right{border-width:0 0 0 1px}
+  .panel.animating{transition:none}
+
+  .phead{min-height:52px;display:flex;align-items:center;gap:9px;padding:10px 12px;
+    border-bottom:1px solid var(--border);cursor:grab}
+  .phead:active{cursor:grabbing}
+  .phead .mark{width:32px;height:32px;border-radius:10px;background:var(--brand-soft);
+    color:var(--brand);display:grid;place-items:center}
+  .phead .mark svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8}
+  .phead .t{flex:1;min-width:0}
+  .phead .t b{display:block;font-size:13px}
+  .phead .t span{color:var(--muted);font-size:11px}
+  .pbtn{height:28px;padding:0 9px;border:1px solid var(--border);border-radius:8px;
+    background:var(--surface);color:var(--muted);cursor:pointer;font-size:11px}
+  .pbtn:hover{color:var(--text);background:var(--bg)}
+  .pbody{flex:1;overflow:auto;padding:14px;color:var(--muted);line-height:1.7}
+  .pbody .bubble{background:var(--brand-soft);color:var(--text);padding:10px 12px;
+    border-radius:14px 14px 4px 14px;margin:0 0 12px 30px}
+  .pfoot{padding:12px;border-top:1px solid var(--border)}
+  .pfoot div{height:38px;border:1px solid var(--border);border-radius:10px;
+    background:var(--bg);display:flex;align-items:center;padding:0 12px;
+    color:#9AA3B3;font-size:12px}
+
+  /* 停靠时的拖宽手柄，按停靠侧翻边 */
+  .grip{position:absolute;top:0;bottom:0;width:8px;cursor:col-resize;z-index:2}
+  .panel.dock.left .grip{right:-4px}
+  .panel.dock.right .grip{left:-4px}
+  .panel.float .grip{display:none}
+
+  .state{position:fixed;z-index:70;left:calc(var(--rail) + 12px);bottom:12px;
+    padding:7px 11px;border-radius:9px;background:rgba(31,39,51,.86);color:#fff;
+    font-size:11px;font-family:ui-monospace,monospace;
+    display:flex;align-items:center;gap:10px}
+  .state button{border:0;background:rgba(255,255,255,.18);color:#fff;
+    border-radius:6px;padding:3px 8px;cursor:pointer;font-size:11px}
+</style>
+</head>
+<body>
+
+<nav class="rail"><i class="on"></i><i></i><i></i><i></i></nav>
+
+<header class="topbar">
+  <strong>内容库</strong>
+  <span class="hint">拖动悬浮球 → 松手处即为面板展开点 · 拖到左/右边缘 → 吸附成侧栏并挤窄正文</span>
+</header>
+
+<main class="content">
+  <div class="card"><h3>这块是正文</h3>
+    <p>面板处于「悬浮」形态时它盖在正文上；一旦吸附成侧栏，正文会真实缩窄（demo 里用
+       <code>--dock-l / --dock-r</code> 两个变量挤压顶栏和内容区）。</p></div>
+  <div class="grid">
+    <div class="card"><h3>压力管理与神经健康</h3><p>1 项 · AI 自动归类</p></div>
+    <div class="card"><h3>存储行业研究</h3><p>0 项 · 手动管理</p></div>
+    <div class="card"><h3>大语言模型可解释性</h3><p>1 项 · AI 自动归类</p></div>
+    <div class="card"><h3>阅读方法论</h3><p>3 项 · 手动管理</p></div>
+    <div class="card"><h3>认知科学入门</h3><p>2 项 · AI 自动归类</p></div>
+    <div class="card"><h3>产品设计案例</h3><p>4 项 · 手动管理</p></div>
+  </div>
+</main>
+
+<div class="ghost" id="ghost">松手停靠为侧栏</div>
+
+<button class="ball" id="ball" title="点击开合 · 按住拖动">
+  <svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>
+</button>
+
+<aside class="panel" id="panel">
+  <div class="grip" id="grip"></div>
+  <div class="phead" id="phead">
+    <span class="mark"><svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg></span>
+    <span class="t"><b>研究助手</b><span id="modeLabel">悬浮</span></span>
+    <button class="pbtn" id="undock" hidden>还原悬浮球</button>
+    <button class="pbtn" id="close">关闭</button>
+  </div>
+  <div class="pbody">
+    <p class="bubble">这本书里关于「注意力残留」的论证靠得住吗？</p>
+    <p>拖住标题栏可以把面板整体挪走；挪到左/右边缘同样会吸附成侧栏，
+       从侧栏往中间拖则还原成悬浮浮窗。</p>
+    <p>关掉面板后，悬浮球会回到面板当前所在的位置——位置在球和面板之间是连续的，
+       这正是现在线上版本缺的那条通道。</p>
+  </div>
+  <div class="pfoot"><div>问点什么…</div></div>
+</aside>
+
+<div class="state" id="state"><span></span><button id="reset">重置</button></div>
+
+<script>
+const BALL = 56, PANEL_W_MIN = 280, PANEL_W_MAX = 520;
+const FLOAT_H = 480, MARGIN = 12, SNAP = 56, RAIL = 72;
+const ball = document.getElementById('ball');
+const panel = document.getElementById('panel');
+const ghost = document.getElementById('ghost');
+const stateEl = document.getElementById('state');
+const modeLabel = document.getElementById('modeLabel');
+const undockBtn = document.getElementById('undock');
+
+// ── 单一锚点：球和面板同读同写这一份状态 ───────────────────────────
+const saved = load();
+let S = saved?.S || { mode:'float', x: innerWidth - 24 - BALL/2, y: innerHeight - 24 - BALL/2, w: 380 };
+let open = saved?.open ?? false;
+
+function load(){ try { return JSON.parse(localStorage.getItem('agentAnchor')); } catch { return null; } }
+function save(){ localStorage.setItem('agentAnchor', JSON.stringify({ S, open })); }
+const clamp = (v,a,b) => Math.max(a, Math.min(v,b));
+
+/** float 时由球心推导面板几何：水平自动翻转、垂直按上下半屏对齐，最后夹回视口 */
+function floatRect(){
+  const w = S.w, h = Math.min(FLOAT_H, innerHeight - MARGIN*2);
+  const left = S.x < innerWidth/2 ? S.x - BALL/2 : S.x + BALL/2 - w;   // 左半屏向右长，右半屏向左长
+  const top  = S.y < innerHeight/2 ? S.y - BALL/2 : S.y + BALL/2 - h;  // 上半屏向下长，下半屏向上长
+  return {
+    left: clamp(left, MARGIN, innerWidth - w - MARGIN),
+    top:  clamp(top,  MARGIN, innerHeight - h - MARGIN),
+    w, h,
+    origin: (S.y < innerHeight/2 ? 'top ' : 'bottom ') + (S.x < innerWidth/2 ? 'left' : 'right'),
+  };
+}
+
+function render(){
+  const dock = S.mode === 'dock';
+  panel.classList.toggle('float', !dock);
+  panel.classList.toggle('dock', dock);
+  panel.classList.toggle('left', dock && S.side === 'left');
+  panel.classList.toggle('right', dock && S.side === 'right');
+  panel.classList.toggle('open', open);
+  undockBtn.hidden = !dock;
+  modeLabel.textContent = dock ? (S.side === 'left' ? '左侧停靠' : '右侧停靠') : '悬浮';
+
+  if (dock) {
+    // 停靠：面板贴边，正文用 CSS 变量真实让位（左停靠让开导航栏）
+    const l = S.side === 'left' ? RAIL : null;
+    panel.style.cssText += '';
+    panel.style.left  = l !== null ? l + 'px' : 'auto';
+    panel.style.right = l !== null ? 'auto' : '0px';
+    panel.style.top = '0'; panel.style.bottom = '0';
+    panel.style.height = ''; panel.style.width = S.w + 'px';
+    panel.style.transformOrigin = '';
+    document.documentElement.style.setProperty('--dock-l', (open && S.side==='left'  ? S.w : 0) + 'px');
+    document.documentElement.style.setProperty('--dock-r', (open && S.side==='right' ? S.w : 0) + 'px');
+    // 停靠且开着才没有球；关着时球停在该侧边缘当入口——绝不能出现「没有任何入口」的状态
+    ball.classList.toggle('hidden', open);
+    ball.style.left = (S.side === 'left' ? RAIL + MARGIN : innerWidth - BALL - MARGIN) + 'px';
+    ball.style.top  = (innerHeight/2 - BALL/2) + 'px';
+  } else {
+    const r = floatRect();
+    panel.style.left = r.left + 'px'; panel.style.top = r.top + 'px';
+    panel.style.right = 'auto'; panel.style.bottom = 'auto';
+    panel.style.width = r.w + 'px'; panel.style.height = r.h + 'px';
+    panel.style.transformOrigin = r.origin;          // 从球所在的角长出来
+    document.documentElement.style.setProperty('--dock-l', '0px');
+    document.documentElement.style.setProperty('--dock-r', '0px');
+    ball.style.left = (S.x - BALL/2) + 'px';
+    ball.style.top  = (S.y - BALL/2) + 'px';
+    ball.classList.toggle('hidden', open);
+  }
+  stateEl.firstChild.textContent = S.mode === 'dock'
+    ? `anchor { mode:'dock', side:'${S.side}', w:${S.w} }  open:${open}`
+    : `anchor { mode:'float', x:${Math.round(S.x)}, y:${Math.round(S.y)} }  open:${open}`;
+}
+
+// ── 拖球 ─────────────────────────────────────────────────────────
+let drag = null;
+ball.addEventListener('mousedown', e => {
+  if (e.button) return;
+  drag = { moved:false, sx:e.clientX, sy:e.clientY, ox:S.x, oy:S.y, kind:'ball' };
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+});
+// ── 拖面板标题栏：同一个锚点，停靠态拖离边缘即还原 ────────────────
+document.getElementById('phead').addEventListener('mousedown', e => {
+  if (e.button || e.target.closest('button')) return;
+  if (S.mode === 'dock') {
+    const r = panel.getBoundingClientRect();
+    S = { mode:'float', x: r.left + r.width/2, y: r.top + BALL, w: S.w };
+  }
+  const r = panel.getBoundingClientRect();
+  drag = { moved:false, sx:e.clientX, sy:e.clientY, ox:S.x, oy:S.y, kind:'panel',
+           gx:S.x - r.left, gy:S.y - r.top };
+  panel.classList.add('animating');
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+});
+
+function onMove(e){
+  const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+  if (!drag.moved && Math.abs(dx) < 8 && Math.abs(dy) < 8) return;   // 8px 阈值：不吞点击
+  if (!drag.moved){ drag.moved = true; if (drag.kind === 'ball') ball.classList.add('dragging'); }
+  S.mode = 'float';
+  S.x = clamp(drag.ox + dx, BALL/2, innerWidth - BALL/2);
+  S.y = clamp(drag.oy + dy, BALL/2, innerHeight - BALL/2);
+
+  // 吸附带预览：进入即显示幽灵栏，告诉用户松手会变成侧栏
+  const side = e.clientX <= SNAP ? 'left' : e.clientX >= innerWidth - SNAP ? 'right' : null;
+  drag.snap = side;
+  ghost.classList.toggle('on', !!side);
+  if (side){
+    ghost.style.width = S.w + 'px';
+    ghost.style.left  = side === 'left' ? RAIL + 'px' : 'auto';
+    ghost.style.right = side === 'left' ? 'auto' : '0px';
+  }
+  render();
+}
+
+function onUp(){
+  window.removeEventListener('mousemove', onMove);
+  window.removeEventListener('mouseup', onUp);
+  ball.classList.remove('dragging');
+  ghost.classList.remove('on');
+  if (drag.snap && innerWidth >= 640) {                 // 窄屏不给停靠
+    S = { mode:'dock', side:drag.snap, w:S.w };
+    open = true;
+  }
+  const wasDrag = drag.moved; drag = null;
+  save(); render();
+  setTimeout(() => panel.classList.remove('animating'), 0);
+  if (!wasDrag) return;                                  // 真拖过：不触发点击语义
+}
+
+ball.addEventListener('click', () => { if (!drag) { open = !open; save(); render(); } });
+// 关闭只是收起：停靠偏好留着，球停回该侧边缘，再点即以侧栏形态展开
+document.getElementById('close').addEventListener('click', () => { open = false; save(); render(); });
+undockBtn.addEventListener('click', () => {
+  const r = panel.getBoundingClientRect();
+  S = { mode:'float', x: r.left + r.width/2, y: innerHeight/2, w:S.w };
+  save(); render();
+});
+
+// ── 停靠时拖宽：正文跟着实时回流 ─────────────────────────────────
+document.getElementById('grip').addEventListener('mousedown', e => {
+  if (e.button) return;
+  e.stopPropagation();
+  const sx = e.clientX, ow = S.w;
+  const mv = ev => {
+    const d = S.side === 'left' ? ev.clientX - sx : sx - ev.clientX;
+    S.w = clamp(ow + d, PANEL_W_MIN, Math.min(PANEL_W_MAX, innerWidth - RAIL - 160));
+    render();
+  };
+  const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); save(); };
+  window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+});
+
+document.getElementById('reset').addEventListener('click', () => {
+  localStorage.removeItem('agentAnchor');
+  S = { mode:'float', x: innerWidth - 24 - BALL/2, y: innerHeight - 24 - BALL/2, w: 380 };
+  open = false; render();
+});
+
+addEventListener('resize', () => {
+  if (S.mode === 'float'){
+    S.x = clamp(S.x, BALL/2, innerWidth - BALL/2);
+    S.y = clamp(S.y, BALL/2, innerHeight - BALL/2);
+  } else if (innerWidth < 640){ S = { mode:'float', x:innerWidth-40, y:innerHeight-40, w:S.w }; }
+  render();
+});
+
+render();
+</script>
+</body>
+</html>
