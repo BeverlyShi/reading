@@ -67,6 +67,17 @@
   }
   #sysPane{flex:1.15}
   #inputPane{flex:1}
+  .qa-list{display:flex;flex-direction:column;gap:10px;padding:10px}
+  .qa-card{border:1px solid var(--rule);border-radius:10px;overflow:hidden;background:#fff}
+  .qa-head{display:flex;align-items:center;justify-content:space-between;padding:6px 10px;background:#fbfcfd;border-bottom:1px solid var(--rule)}
+  .qa-head b{font-size:11px;color:var(--sum)}
+  .qa-delete{border:0;background:transparent;color:var(--sum);font-size:11px;padding:2px 4px}
+  .qa-delete:hover{color:var(--danger)}
+  .qa-fields{display:grid;grid-template-columns:1fr 2fr}
+  .qa-field + .qa-field{border-left:1px solid var(--rule)}
+  .qa-field label{display:block;padding:6px 10px 0;font-size:10px;font-weight:600;color:var(--sum);letter-spacing:.4px;text-transform:uppercase}
+  .qa-field textarea{height:92px;padding:5px 10px 9px}
+  .qa-add{margin:0 10px 10px;width:calc(100% - 20px)}
 
   .runbar{flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:0 12px 12px}
   .run{
@@ -265,13 +276,16 @@
 
     <div class="pane" id="inputPane">
       <div class="pane-head">
-        <b>输入</b><span class="hint">粘贴一段 AI 回答</span>
+        <b>输入</b><span class="hint" id="qaCount">1 组 QA</span>
       </div>
-      <div class="pane-body"><textarea id="input" spellcheck="false" placeholder="在这里粘贴要提炼的内容…"></textarea></div>
+      <div class="pane-body">
+        <div class="qa-list" id="qaList"></div>
+        <button class="ghost qa-add" id="addQa">＋ 添加一组 QA</button>
+      </div>
     </div>
 
     <div class="runbar">
-      <button class="run" id="run">提炼大纲</button>
+      <button class="run" id="run">提炼 1 组 QA</button>
       <span class="status" id="status">就绪</span>
     </div>
   </div>
@@ -346,10 +360,17 @@
 <script src="key.local.js" onerror="void 0"></script>
 <script>
 // ───────────────────────── 默认 system prompt ─────────────────────────
-const DEFAULT_PROMPT = `你是阅读研究助手。用户给你一段内容（通常是一次 AI 回答），你要把它提炼成一棵**大纲树**，目的是降低阅读难度——让人扫一眼标题就抓住这段话在说什么。
+const DEFAULT_PROMPT = `你是阅读研究助手。用户会给你 1 组或多组 QA 对，你要从这些 QA 对中提炼出**大纲树**，目的是降低阅读难度——让人扫一眼标题就抓住这些回答在说什么。
+
+## 输入规则
+- Question 只用于理解 Answer 正在回答的主题、指代和范围；Answer 才是可以提炼的事实来源。
+- Question 中出现、但 Answer 没有确认的观点，不得写进大纲。
+- 跨 QA 按语义合并重复内容；不要按 QA 编号机械组织大纲。
+- 后续 Answer 明确纠正前文时，以后文为准。
+- 多组 QA 讨论不同主题时，允许输出多个岛，不要强行合并。
 
 大纲三层：
-- **岛** = 这段内容整体在给出什么。岛只是一块地，本身没有正文
+- **岛** = 一个主题整体在给出什么。岛只是一块地，本身没有正文
 - **节点** = 岛里的公民，可以被单独点开、单独追问、单独挂后续讨论。节点可以嵌套子节点
 - **points** = 节点卡片里的内容块，不是公民，不嵌套
 
@@ -359,15 +380,19 @@ children 和 points 的差别不是深度，是身份：**children 是公民，p
 只输出 JSON，不要解释文字，不要 markdown 代码块。
 
 {
-  "title": "岛名：≤15 字",
-  "summary": "这段内容的主张：≤40 字。原文有才写，没有留空",
-  "children": [
+  "islands": [
     {
-      "title": "节点名：≤25 字，是论点本身",
-      "points": [
-        { "title": "小标题：≤12 字", "body": "正文：≤200 字，一段完整的话" }
-      ],
-      "children": []
+      "title": "岛名：≤15 字",
+      "summary": "这组内容的主张：≤40 字。Answer 中有才写，没有留空",
+      "children": [
+        {
+          "title": "节点名：≤25 字，是论点本身",
+          "points": [
+            { "title": "小标题：≤12 字", "body": "正文：≤200 字，一段完整的话" }
+          ],
+          "children": []
+        }
+      ]
     }
   ]
 }
@@ -379,7 +404,7 @@ children 和 points 的差别不是深度，是身份：**children 是公民，p
 
 **然后只收与岛直接对应的项，其余一律丢弃。** 比如岛是「成因」，那么推论、例子、题外话都不进大纲——它们不是成因。
 
-整段话的**主张**放岛的 summary，不要让它去和节点做兄弟。主张只能抄原文已经说出来的判断，原文没有就留空。
+对应 Answer 的**主张**放岛的 summary，不要让它去和节点做兄弟。主张只能抄 Answer 已经说出来的判断，没有就留空。
 
 ## 二、节点标题写论点，不是写分类
 节点标题要能**独立看懂**，它就是那个论点本身。
@@ -419,10 +444,10 @@ points 不是内容的默认去处，它存在只有一个理由：**标题装�
 - **忠于原文**：输入里没有的不要补；只提了一句的不要扩写成一段。
 - 不评价、不建议、不写「这对读者的启发」。
 - 只切出 1 个节点时，岛名**直接照抄该节点的标题**，不要另起一个更宽的名字。
-- 如果这段输入是闲聊、澄清、纠错、致歉、纯礼貌回复，没有值得进画布的东西，直接给 "children": []。`;
+- 如果所有 Answer 都是闲聊、澄清、纠错、致歉、纯礼貌回复，没有值得进画布的东西，输出一个 children 为空的岛。`;
 
 // ─────────────── 增量·判位指令（第二段 user 消息末尾追加）───────────────
-// 两段式：第一段纯提炼，和大纲为空时完全同构（同一个 system + 只给原文），提炼规则只在 SYSTEM 里讲一份；
+// 两段式：第一段纯提炼，和大纲为空时完全同构（同一个 system + 只给 QA JSON），提炼规则只在 SYSTEM 里讲一份；
 // 本指令只管第二段——给第一段已经提炼好的小树找落点，不重复提炼工作。
 // 两段刻意共用同一个 system：DeepSeek 前缀缓存从第 0 个 token 起匹配，system 一变缓存就断，
 // 两次请求的 system 字节必须完全相同才能吃到缓存收益。
@@ -478,13 +503,46 @@ const OUTLINE_LS = 'outline-lab:outline';
 const ROUND_LS = 'outline-lab:round';
 // 用例收集：每轮跑完组装一个 lastRun，用户手动点「存为用例」才落库，不自动攒
 const CASES_LS = 'outline-lab:cases';
-const FIELDS = ['model','maxTokens','temp','ctxMode','sys','tail','input'];
+const FIELDS = ['model','maxTokens','temp','ctxMode','sys','tail'];
 
 // prompt 是否还是默认值：默认值随版本演进，没动过的应该自动跟上，动过的一律不碰
 const pristine = { sys: true, tail: true };
 
+function readQaPairs(){
+  return [...document.querySelectorAll('.qa-card')].map(card => ({
+    question: card.querySelector('.qa-question').value,
+    answer: card.querySelector('.qa-answer').value,
+  }));
+}
+function renderQaPairs(pairs){
+  const list = Array.isArray(pairs) && pairs.length ? pairs : [{ question: '', answer: '' }];
+  $('qaList').innerHTML = list.map((pair, i) => `
+    <div class="qa-card">
+      <div class="qa-head"><b>QA ${i + 1}</b><button class="qa-delete" data-index="${i}" ${list.length === 1 ? 'disabled' : ''}>删除</button></div>
+      <div class="qa-fields">
+        <div class="qa-field"><label>Question</label><textarea class="qa-question" spellcheck="false" placeholder="这段回答在解决什么问题？">${qaEsc(pair?.question)}</textarea></div>
+        <div class="qa-field"><label>Answer</label><textarea class="qa-answer" spellcheck="false" placeholder="粘贴要提炼的回答…">${qaEsc(pair?.answer)}</textarea></div>
+      </div>
+    </div>`).join('');
+  updateQaMeta();
+}
+function qaEsc(s){
+  return String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+}
+function updateQaMeta(){
+  const n = document.querySelectorAll('.qa-card').length;
+  $('qaCount').textContent = `${n} 组 QA`;
+  $('run').textContent = `提炼 ${n} 组 QA`;
+}
+function serializeQaPairs(pairs = readQaPairs()){
+  return JSON.stringify({ qaPairs: pairs.map(pair => ({
+    question: String(pair.question ?? '').trim(),
+    answer: String(pair.answer ?? '').trim(),
+  })) }, null, 2);
+}
+
 function save(){
-  const o = {thinking: $('thinking').checked, sysPristine: pristine.sys, tailPristine: pristine.tail};
+  const o = {thinking: $('thinking').checked, sysPristine: pristine.sys, tailPristine: pristine.tail, qaPairs: readQaPairs()};
   FIELDS.forEach(k => o[k] = $(k).value);
   localStorage.setItem(LS, JSON.stringify(o));
 }
@@ -502,6 +560,11 @@ function load(){
   let o = {};
   try { o = JSON.parse(localStorage.getItem(LS) || '{}'); } catch {}
   FIELDS.forEach(k => { if (o[k] != null) $(k).value = o[k]; });
+  // v3 旧数据只有 input；迁移为一组 QA，内容完整保留，问题由用户运行前补齐
+  const qaPairs = Array.isArray(o.qaPairs) && o.qaPairs.length
+    ? o.qaPairs
+    : [{ question: '', answer: typeof o.input === 'string' ? o.input : '' }];
+  renderQaPairs(qaPairs);
   $('thinking').checked = !!o.thinking;
   // 没动过的 prompt 自动吃新默认值；动过的原样保留（改坏用户手写的东西不可接受）
   if (!$('sys').value  || o.sysPristine  !== false) $('sys').value  = DEFAULT_PROMPT;
@@ -517,6 +580,19 @@ function load(){
 }
 load();
 FIELDS.forEach(k => $(k).addEventListener('input', save));
+$('qaList').addEventListener('input', () => { save(); renderRequest(); });
+$('qaList').addEventListener('click', e => {
+  const button = e.target.closest('.qa-delete');
+  if (!button) return;
+  const pairs = readQaPairs();
+  if (pairs.length <= 1) return;
+  pairs.splice(Number(button.dataset.index), 1);
+  renderQaPairs(pairs); save(); renderRequest();
+});
+$('addQa').onclick = () => {
+  renderQaPairs(readQaPairs().concat({ question: '', answer: '' }));
+  save(); renderRequest();
+};
 ['sys','tail'].forEach(k => $(k).addEventListener('input', () => { pristine[k] = false; markPristine(); }));
 $('apiKey').addEventListener('input', saveKey);
 $('thinking').addEventListener('change', () => { syncThinking(); save(); });
@@ -650,7 +726,7 @@ const approxTokens = s => Math.round([...s].reduce((n, c) => n + (c.charCodeAt(0
  * 小树运行时才产出，这里只能占位。
  */
 function renderRequest(){
-  const text = $('input').value.trim();
+  const text = serializeQaPairs();
   const sys = $('sys').value;
   if (!islands.length) {
     $('reqMeta').textContent = `空大纲 · system ≈${approxTokens(sys)} tok · user ≈${approxTokens(text)} tok`;
@@ -1033,9 +1109,13 @@ async function callModel(key, think, system, user){
 
 async function run(){
   const key = $('apiKey').value.trim();
-  const text = $('input').value.trim();
   if (!key) return setStatus('先填 API Key', true);
-  if (!text) return setStatus('输入是空的', true);
+  const qaPairs = readQaPairs().map(pair => ({ question: pair.question.trim(), answer: pair.answer.trim() }));
+  const missingQuestion = qaPairs.findIndex(pair => !pair.question);
+  if (missingQuestion >= 0) return setStatus(`QA ${missingQuestion + 1} 的 Question 不能为空`, true);
+  const missingAnswer = qaPairs.findIndex(pair => !pair.answer);
+  if (missingAnswer >= 0) return setStatus(`QA ${missingAnswer + 1} 的 Answer 不能为空`, true);
+  const user = serializeQaPairs(qaPairs);
 
   $('run').disabled = true;
   setStatus('提炼中…');
@@ -1044,8 +1124,8 @@ async function run(){
   renderRequest();
 
   try {
-    if (!islands.length) await runFresh(key, text, think);
-    else await runIncremental(key, text, think);
+    if (!islands.length) await runFresh(key, user, think, qaPairs);
+    else await runIncremental(key, user, think, qaPairs);
   } finally {
     $('run').disabled = false;
   }
@@ -1053,9 +1133,9 @@ async function run(){
 $('run').onclick = run;
 
 /** 大纲为空：单次调用，行为与改造前一致，只是新增 src 标记与用例记录 */
-async function runFresh(key, text, think){
+async function runFresh(key, user, think, qaPairs){
   try {
-    const { content, reasoning, ms, usage, truncated } = await callModel(key, think, $('sys').value, text);
+    const { content, reasoning, ms, usage, truncated } = await callModel(key, think, $('sys').value, user);
     $('raw').textContent = content;
     $('think').textContent = reasoning || '（本次未开思考）';
     setStatus(`${ms}ms · in ${usage.prompt_tokens ?? '?'} / out ${usage.completion_tokens ?? '?'} · ${$('model').value}${think ? ' · 思考' : ''}${truncated ? ' · ⚠️ 被截断' : ''}`);
@@ -1079,7 +1159,7 @@ async function runFresh(key, text, think){
     renderAll(preview);
     syncOutlineBar(); renderOutlineJson();
     saveLastRun({
-      mode: 'fresh', round, ctxMode: $('ctxMode').value, input: text,
+      mode: 'fresh', round, ctxMode: $('ctxMode').value, qaPairs,
       outlineBefore: [], phase1Raw: content, phase2Raw: [], decisions: [],
       outlineAfter: clearMarks(clone(preview)),
     });
@@ -1091,15 +1171,15 @@ async function runFresh(key, text, think){
 
 /**
  * 大纲非空：两段式。
- * 第一段（提炼）：和空大纲时完全同构，只看输入不看现有大纲——解析成小树后立刻乐观上屏（带待归位标记）。
+ * 第一段（提炼）：和空大纲时完全同构，只看 QA JSON 不看现有大纲——解析成小树后立刻乐观上屏（带待归位标记）。
  * 第二段（判位）：小树逐棵各发一次请求，每棵判位应用成功后累积进 applied，下一棵才看得见它。
  * 判位失败（HTTP 失败 / 解析失败 / 缺 target 键）该棵降级为追加新岛，不中断整轮、也不丢内容。
  */
-async function runIncremental(key, text, think){
+async function runIncremental(key, user, think, qaPairs){
   const sys = $('sys').value;
   let phase1;
   try {
-    phase1 = await callModel(key, think, sys, text);
+    phase1 = await callModel(key, think, sys, user);
   } catch (e) {
     setStatus(String(e.message || e), true);
     failNote('第一段请求失败：' + String(e.message || e));
@@ -1183,7 +1263,7 @@ async function runIncremental(key, text, think){
     `${$('model').value}${think ? ' · 思考' : ''}${trunc}`);
 
   saveLastRun({
-    mode: 'incremental', round, ctxMode: $('ctxMode').value, input: text,
+    mode: 'incremental', round, ctxMode: $('ctxMode').value, qaPairs,
     outlineBefore, phase1Raw: phase1.content, phase2Raw: phase2Raws,
     decisions: decisions.map(n => ({ target: n.said?.target ?? null, kindCn: n.said?.kindCn || '', reason: n.said?.reason || '', text: n.text })),
     outlineAfter: clearMarks(clone(preview)),
@@ -1485,7 +1565,7 @@ renderOutlineJson();
 syncCaseButtons();
 $('copyOutline').onclick = () => navigator.clipboard.writeText($('outlineJson').textContent || '');
 // 「请求内容」随时反映当前会发出去的东西，不用先跑一次才看得见
-['sys','tail','input'].forEach(k => $(k).addEventListener('input', renderRequest));
+['sys','tail'].forEach(k => $(k).addEventListener('input', renderRequest));
 renderRequest();
 </script>
 </body>
