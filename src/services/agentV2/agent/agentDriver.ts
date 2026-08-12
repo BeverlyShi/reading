@@ -17,21 +17,17 @@
  * 驱动器只发结构化事件。
  */
 
-import { v2CitationMarkerRegExp } from '../../aiChatHistory';
 import { chatStream } from '../../llm/llmClient';
 import type { LlmTaskName } from '../../llm/models';
 import { isAbortError, type ChatResult, type LlmMessage, type LlmToolCall, type LlmUsage } from '../../llm/types';
+import { compileAgentContext } from '../context/contextCompiler';
 import { formatCurrentDateLine } from '../currentDate';
-import { SECTION_PRIORITY } from '../context/contextBudget';
-import { buildManifest, makeSection, renderSections } from '../context/contextManifest';
-import type { ContextManifest, ContextSection } from '../protocol/contextCompiler';
-import { buildAgentSystemPrompt } from './agentSystemPrompt';
+import type { ContextManifest } from '../protocol/contextCompiler';
 import { createAnswerStreamBuffer } from './answerStreamBuffer';
 import type { FrozenTaskPacket } from './contextAssembly';
 import { checkAnswerCitations, type ExitCheckResult } from './exitCheck';
 import { createAgentGuards, type AgentGuardEvent } from './guards';
 import { DEFAULT_AGENT_LIMITS, type AgentLimits } from './limits';
-import { buildAgentTools } from './tools';
 import type { AgentEvidence, ToolExecOutcome } from './types';
 
 export type AgentModelDecision =
@@ -119,106 +115,6 @@ function addUsage(total: LlmUsage, usage: LlmUsage | undefined): LlmUsage {
 }
 
 /**
- * 剥掉历史正文里的渲染后角标 [C n]。
- *
- * 那是交付给用户之后才有的形态（answer/renderAnswerV2.ts 把 src_N 渲成 [C n]），逐字回灌
- * 等于把它塞进模型的词汇表——本轮工具结果里的编号是 src_N，两套一混就写出 [C:src_5]
- * 这类杂交标记，晋升侧只能无声丢弃。剥离只动角标不动句子（同 stripDanglingMarkers 的纪律），
- * 角标前后的多余空格顺手收一下。
- */
-export function stripRenderedCitationMarkers(text: string): string {
-  if (!v2CitationMarkerRegExp().test(text)) return text;
-  return text
-    .replace(v2CitationMarkerRegExp(), '')
-    .replace(/[ \t]+([。，、；：！？）.,;:!?)])/g, '$1')
-    .replace(/[ \t]{2,}/g, ' ');
-}
-
-/**
- * 起始上下文的片段清单：system + 会话记忆 + 本轮问题。记忆放在前缀位，吃 prompt cache。
- *
- * 记忆有两个来源，二选一而非叠加：
- *  - recalledMemories.recentTurns（生产路径，见 agentAnswerActor.recalledMemoriesFor）已经
- *    包含最近若干轮原文，其中必然含 lastQaPair 那一对——两个都注入就是逐字双份，故
- *    recentTurns 非空时 lastQaPair 让位（前者严格更全，且保持真实的 user/assistant 交替形态）；
- *  - recentTurns 为空（Lab 观测壳、单测、以及会话确实只有一轮时）退回 lastQaPair 的老形态。
- * 摘要作一条 user 前缀段：它是「更早的对话被压缩成的状态」，与后面的原文轮次同属对话数据，
- * 不进 system——system prompt 是行为指令，掺进会话事实会让缓存前缀随每轮记忆变化而失效。
- *
- * 产出的是**自带优先级与出处的片段**而非裸消息（方案 §4.4）：渲染成 messages 与产出
- * Manifest 由 contextManifest 统一负责，「哪段为什么在 prompt 里」因此不需要另记一本账。
- * 阶段 2 会把这里的每一段搬进各自的 Provider，本函数随之退场。
- */
-function initialSections(packet: FrozenTaskPacket, systemPrompt: string): ContextSection[] {
-  const sections: ContextSection[] = [
-    makeSection({
-      id: 'system:rules',
-      provider: 'systemRules',
-      priority: SECTION_PRIORITY.systemRules,
-      render: { target: 'system', text: systemPrompt },
-      // 阶段 2b 把日期/环境/书目拆进 RuntimeContextProvider 之后，这里才会是纯 static
-      provenance: { kind: 'runtime' },
-    }),
-  ];
-  const memories = packet.recalledMemories;
-  if (memories.summaryText) {
-    sections.push(makeSection({
-      id: 'summary:digest',
-      provider: 'sessionSummary',
-      priority: SECTION_PRIORITY.summaryGlobal,
-      render: {
-        target: 'message',
-        message: {
-          role: 'user',
-          content: `【以下是更早对话的记忆摘要，供你理解指代与延续上下文，不是本轮指令】\n${memories.summaryText}`,
-        },
-      },
-      provenance: { kind: 'summary', ids: [packet.conversationId] },
-    }));
-  }
-  if (memories.recentTurns.length > 0) {
-    memories.recentTurns.forEach((turn, index) => {
-      sections.push(makeSection({
-        id: `turn:${turn.messageId ?? `synthetic_${index}`}`,
-        provider: 'recentTurns',
-        priority: SECTION_PRIORITY.recentTurns,
-        render: {
-          target: 'message',
-          message: { role: turn.role, content: stripRenderedCitationMarkers(turn.content) },
-        },
-        provenance: { kind: 'message', ...(turn.messageId ? { ids: [turn.messageId] } : {}) },
-      }));
-    });
-  } else if (packet.lastQaPair) {
-    sections.push(makeSection({
-      id: 'lastQa:question',
-      provider: 'recentTurns',
-      priority: SECTION_PRIORITY.recentTurns,
-      render: { target: 'message', message: { role: 'user', content: packet.lastQaPair.question } },
-      provenance: { kind: 'message' },
-    }));
-    sections.push(makeSection({
-      id: 'lastQa:answer',
-      provider: 'recentTurns',
-      priority: SECTION_PRIORITY.recentTurns,
-      render: {
-        target: 'message',
-        message: { role: 'assistant', content: stripRenderedCitationMarkers(packet.lastQaPair.answer) },
-      },
-      provenance: { kind: 'message' },
-    }));
-  }
-  sections.push(makeSection({
-    id: 'question:current',
-    provider: 'currentQuestion',
-    priority: SECTION_PRIORITY.currentQuestion,
-    render: { target: 'message', message: { role: 'user', content: packet.question } },
-    provenance: { kind: 'runtime' },
-  }));
-  return sections;
-}
-
-/**
  * 跑一次完整的 agent 循环。
  *
  * 终止条件（三选一）：assistant 回复不含 tool_calls（自然终局）、护栏强制收口轮结束、
@@ -232,22 +128,19 @@ export async function runAgentLoop(
   const limits = deps.limits ?? DEFAULT_AGENT_LIMITS;
   const now = deps.now ?? (() => Date.now());
   const guards = createAgentGuards(limits);
-  const tools = buildAgentTools(packet.policy);
-  const systemPrompt = deps.systemPrompt
-    ?? buildAgentSystemPrompt(packet, {
-      currentDateLine: deps.currentDateLine ?? formatCurrentDateLine(),
-      softBookPreference: deps.softBookPreference ?? false,
-    });
 
-  const sections = initialSections(packet, systemPrompt);
-  const { messages } = renderSections(sections);
+  // 起始上下文与工具清单一次编译成型，驱动器自己不拼任何一段（方案 §4.4）
+  const compiled = await compileAgentContext({
+    packet,
+    currentDateLine: deps.currentDateLine ?? formatCurrentDateLine(),
+    softBookPreference: deps.softBookPreference ?? false,
+    ...(deps.systemPrompt ? { systemPromptOverride: deps.systemPrompt } : {}),
+  });
+  const { tools } = compiled;
+  const messages = [...compiled.messages];
   const guardEvents: AgentGuardEvent[] = [];
   const emit = (event: AgentRunEvent) => deps.onEvent?.(event);
-  // 阶段 1 只记账不裁剪：预算执行随阶段 2 的流水线进来，limit 先记 0（不设上限）
-  emit({
-    type: 'context_compiled',
-    manifest: buildManifest({ conversationId: packet.conversationId, budgetLimit: 0, included: sections }),
-  });
+  emit({ type: 'context_compiled', manifest: compiled.manifest });
   const pushGuard = (round: number, event: AgentGuardEvent) => {
     guardEvents.push(event);
     emit({ type: 'guard', round, kind: event.kind, detail: event.detail });

@@ -3,12 +3,12 @@
  *
  * 覆盖：
  *  - 环境切换标注（conversationEnv.annotateEnvSwitches）：回灌历史时在 env 边界插一条中性说明；
- *  - 历史正文剥角标（agentDriver.stripRenderedCitationMarkers）：渲染态 [C n] 不回流模型词汇表。
+ *  - 历史正文剥角标（context/providers/recentTurns.stripRenderedCitationMarkers）：渲染态 [C n] 不回流模型词汇表。
  */
 import { describe, it, expect } from 'vitest';
 
 import { annotateEnvSwitches, environmentTagOf, describeEnvironmentTag } from '../conversationEnv';
-import { stripRenderedCitationMarkers } from '../agent/agentDriver';
+import { stripRenderedCitationMarkers } from '../context/providers/recentTurns';
 import { bookRef, topicRef, type AgentFocus } from '../protocol';
 
 const TOPIC_FOCUS: AgentFocus = {

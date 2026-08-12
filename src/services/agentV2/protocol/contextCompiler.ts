@@ -49,6 +49,13 @@ export interface ContextSection {
  */
 export type SectionStatus = 'included' | 'dropped_budget' | 'filtered_scope';
 
+/** 被排除的片段及其原因；status 区分「按范围过滤」与「装不下」 */
+export interface ExcludedSection {
+  section: ContextSection;
+  status: Exclude<SectionStatus, 'included'>;
+  reason?: string;
+}
+
 export interface ManifestEntry {
   id: string;
   provider: string;
@@ -75,5 +82,7 @@ export interface ContextManifest {
 export interface CompiledAgentContext {
   systemPrompt: string;
   messages: LlmMessage[];
+  /** 本轮政策裁剪后模型可见的工具（OpenAI function schema） */
+  tools: object[];
   manifest: ContextManifest;
 }

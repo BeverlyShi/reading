@@ -12,6 +12,7 @@ import type { LlmMessage } from '../../llm/types';
 import type {
   ContextManifest,
   ContextSection,
+  ExcludedSection,
   ManifestEntry,
   SectionRender,
   SectionStatus,
@@ -56,13 +57,6 @@ export function renderSections(sections: readonly ContextSection[]): {
     ? [{ role: 'system', content: systemPrompt }, ...rest]
     : rest;
   return { systemPrompt, messages };
-}
-
-/** 被排除的片段及其原因；status 区分「按范围过滤」与「装不下」 */
-export interface ExcludedSection {
-  section: ContextSection;
-  status: Exclude<SectionStatus, 'included'>;
-  reason?: string;
 }
 
 export interface ManifestInput {
