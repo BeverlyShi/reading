@@ -8,6 +8,7 @@ export * as taskStore from './taskStore';
 export * as operationStore from './operationStore';
 export * as terminalStore from './terminalStore';
 export * as registryStore from './registryStore';
+export * as toolTraceStore from './toolTraceStore';
 export { SqlAgentRepository } from './sqlAgentRepository';
 export {
   agentDb,

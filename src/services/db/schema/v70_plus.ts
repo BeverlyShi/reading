@@ -32,4 +32,32 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       ALTER TABLE agent_messages ADD COLUMN scope TEXT;
     `,
   },
+  {
+    // v72: Tool Trace 缓存（上下文架构 阶段 5，方案 §4.5）。工具原始结果全量落这张表，
+    //  messages 里的旧工具结果压成回执后，模型可经 read_evidence 按 tool_call_id 把原文捞回来。
+    //
+    //  为什么不复用 agent_evidence：两者的承诺完全不同。agent_evidence 是**引文档案**——
+    //  只收被答案引用的内容（引用即晋升），承诺永久可追溯、逐字验真、ev_N 别名稳定；本表是
+    //  **草稿纸**——收全量工具原文（含最后没被引用的那些），只承诺任务存续期内可回读，之后
+    //  按期限/总量清理。把台账扩成全量缓存，等于让"这条证据支撑了答案"这句话失去意义。
+    //
+    //  为什么不加 research_session_id 外键：缓存是可丢的草稿纸，研究会话被删（或从没建成）时
+    //  它也该能独立清掉；挂上外键，删会话会连带删缓存、清理策略反而要绕开级联去对账。
+    //  两条索引各司其职：session 索引供按会话回读（read_evidence 的别名回查），
+    //  created_at 索引供清理（过期 / 超量都按时间排序取行）。
+    version: 72,
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_tool_traces (
+        tool_call_id        TEXT PRIMARY KEY,
+        research_session_id TEXT NOT NULL,
+        tool_name           TEXT NOT NULL,
+        args                TEXT NOT NULL,
+        result              TEXT NOT NULL,
+        evidence_aliases    TEXT NOT NULL,
+        created_at          INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_tool_traces_session ON agent_tool_traces(research_session_id);
+      CREATE INDEX IF NOT EXISTS idx_agent_tool_traces_created ON agent_tool_traces(created_at);
+    `,
+  },
 ];

@@ -476,3 +476,105 @@ describe('runAgentLoop 政策', () => {
     expect(tools.map(t => t.function.name)).toEqual(['search_book']);
   });
 });
+
+/**
+ * 工具上下文压缩（上下文架构 阶段 5，方案 §4.5）。用够肥的工具原文把预计输入顶过
+ * TOOL_CONTEXT_COMPACT_THRESHOLD_TOKENS，再看驱动器有没有按「只压已落缓存的」压。
+ */
+describe('runAgentLoop 工具上下文压缩', () => {
+  const BULK_LIMITS = { maxRounds: 8, maxSearchCalls: 12, maxPageReads: 6, tokenHardCap: 10_000_000 };
+  /** 单条工具原文约 9000 token（CJK 约 1 token/字），四组即越过阈值 */
+  const BULK = '福贵把那头老牛牵回了家。'.repeat(750);
+
+  function bulkHarness(toolRounds: number) {
+    const script = [
+      ...Array.from({ length: toolRounds }, (_, i) =>
+        toolCallsResult([{ name: 'search_book', args: `{"query":"q${i + 1}"}`, id: `tc_${i + 1}` }])),
+      answerResult('答案[[cite:src_1]]'),
+    ];
+    return harness(script, {
+      toolOutcome: (_name, _args, seq) => ({
+        toolMessageContent: `[src_${seq}] ${BULK}`,
+        evidence: [{
+          alias: `src_${seq}`,
+          candidateRef: `cand_${seq}`,
+          sourceType: 'book' as const,
+          snippet: '片段',
+          sourceFacts: { text: '福贵把那头老牛牵回了家' },
+        }],
+      }),
+    });
+  }
+
+  function toolNamesPerRound(deps: AgentDriverDeps, sink: string[][]): AgentDriverDeps {
+    return {
+      ...deps,
+      callModelStream: (messages, opts) => {
+        sink.push((opts.tools as { function: { name: string } }[]).map(t => t.function.name));
+        return deps.callModelStream(messages, opts);
+      },
+    };
+  }
+
+  it('超阈值时把最旧的工具组换成回执，发 tool_context_compacted 并给出 read_evidence', async () => {
+    const h = bulkHarness(4);
+    const saved: string[] = [];
+    const toolsPerRound: string[][] = [];
+    await runAgentLoop(packetOf(), toolNamesPerRound({
+      ...h.deps,
+      limits: BULK_LIMITS,
+      saveToolTrace: async entry => {
+        saved.push(entry.toolCallId);
+      },
+    }, toolsPerRound));
+
+    expect(saved).toEqual(['tc_1', 'tc_2', 'tc_3', 'tc_4']);
+    const compactions = h.events.filter(e => e.type === 'tool_context_compacted');
+    expect(compactions).toHaveLength(1);
+    const event = compactions[0] as Extract<AgentRunEvent, { type: 'tool_context_compacted' }>;
+    expect(event.round).toBe(5);
+    expect(event.receipts.map(r => r.toolCallId)).toEqual(['tc_1']);
+    expect(event.afterTokens).toBeLessThan(event.beforeTokens);
+
+    // 第 5 轮真正发出去的 messages：最旧那组换成回执，其余原文照旧，配对一条不少
+    const sent = h.sentMessages[4];
+    const compacted = sent.find(m => m.role === 'tool' && m.tool_call_id === 'tc_1')!;
+    expect(compacted.content).toContain('已压缩的工具结果');
+    expect(compacted.content).toContain('read_evidence');
+    expect(sent.find(m => m.role === 'tool' && m.tool_call_id === 'tc_4')!.content).toContain(BULK);
+    expect(sent.filter(m => m.role === 'tool')).toHaveLength(4);
+
+    // read_evidence 只在压过之后才下发
+    expect(toolsPerRound[0]).not.toContain('read_evidence');
+    expect(toolsPerRound[4]).toContain('read_evidence');
+  });
+
+  it('saveToolTrace 抛错的那一轮不进 cached，因而不被压', async () => {
+    const h = bulkHarness(5);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await runAgentLoop(packetOf(), {
+      ...h.deps,
+      limits: BULK_LIMITS,
+      saveToolTrace: async entry => {
+        if (entry.toolCallId === 'tc_1') throw new Error('落缓存失败');
+      },
+    });
+    warn.mockRestore();
+
+    // 第 6 轮时最旧的两组（tc_1 / tc_2）都进了压缩范围，但只有落成缓存的 tc_2 被压
+    const event = h.events.find(e => e.type === 'tool_context_compacted') as
+      Extract<AgentRunEvent, { type: 'tool_context_compacted' }>;
+    expect(event.round).toBe(6);
+    expect(event.receipts.map(r => r.toolCallId)).toEqual(['tc_2']);
+    const sent = h.sentMessages[5];
+    expect(sent.find(m => m.role === 'tool' && m.tool_call_id === 'tc_1')!.content).toContain(BULK);
+    expect(sent.find(m => m.role === 'tool' && m.tool_call_id === 'tc_2')!.content).toContain('已压缩的工具结果');
+  });
+
+  it('不给 saveToolTrace（Lab / 单测路径）时一组都不压', async () => {
+    const h = bulkHarness(5);
+    await runAgentLoop(packetOf(), { ...h.deps, limits: BULK_LIMITS });
+    expect(h.events.some(e => e.type === 'tool_context_compacted')).toBe(false);
+    expect(h.sentMessages[5].filter(m => m.role === 'tool').every(m => m.content?.includes(BULK))).toBe(true);
+  });
+});

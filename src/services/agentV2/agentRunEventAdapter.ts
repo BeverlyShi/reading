@@ -167,6 +167,17 @@ function adaptDriverEvent(
       // 而 runtime 事件是给进度 UI 看的、禁止携带内部 id
       traceV2AgentLoop(researchSessionId, { stage: 'context_manifest', manifest: event.manifest });
       break;
+    case 'tool_context_compacted':
+      // 同 context_compiled：只落 trace。回执带 toolCallId 这类内部 id，
+      // 而且「上下文被压过」是工程侧的记账，不是进度 UI 该展示的事
+      traceV2AgentLoop(researchSessionId, {
+        stage: 'tool_context_compacted',
+        round: event.round,
+        receipts: event.receipts,
+        beforeTokens: event.beforeTokens,
+        afterTokens: event.afterTokens,
+      });
+      break;
     case 'exit_check':
       traceV2AgentLoop(researchSessionId, { stage: 'exit_check', ...event.result });
       break;

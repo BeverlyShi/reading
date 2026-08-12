@@ -14,6 +14,7 @@ import type {
   TaskScope,
   TranscriptEntry,
 } from './protocol';
+import type { EvidenceReceipt } from './agent/toolContextCompactor';
 import type { AgentEventSink } from './services';
 import type { LlmUsage } from '../llm/types';
 import {
@@ -136,6 +137,17 @@ export type AgentLoopTraceInfo =
    */
   | { stage: 'context_manifest'; manifest: ContextManifest }
   /**
+   * 旧工具原文被压成回执（方案 §4.5）。没有这条时「模型为什么突然说不出那段原文」查不出是
+   * 它自己忘了，还是那一组已经被压掉、而它没去 read_evidence 捞回来。
+   */
+  | {
+      stage: 'tool_context_compacted';
+      round: number;
+      receipts: EvidenceReceipt[];
+      beforeTokens: number;
+      afterTokens: number;
+    }
+  /**
    * 本轮范围解析（方案 §4.3）。没有这条时「模型为什么没搜那本书」查不出是范围定歪了、
    * 还是模型自己没选它——沙箱是运行时强制的，被拦掉的调用在别处不留痕。
    */
@@ -185,6 +197,12 @@ function describeAgentLoop(info: AgentLoopTraceInfo): string {
       return `[上下文] ${included.length} 段 / ${budget.used} token${budget.limit > 0 ? `（上限 ${budget.limit}）` : ''}`
         + (breakdown ? ` · ${breakdown}` : '')
         + (excluded > 0 ? ` · 排除 ${excluded} 段` : '');
+    }
+    case 'tool_context_compacted': {
+      const aliases = info.receipts.flatMap(receipt => receipt.evidenceAliases);
+      return `[工具压缩] 第${info.round}轮 ${info.receipts.length} 组 → 回执`
+        + ` · ${info.beforeTokens}→${info.afterTokens} token`
+        + (aliases.length > 0 ? ` · 别名 ${aliases.join('、')}` : '');
     }
   }
 }

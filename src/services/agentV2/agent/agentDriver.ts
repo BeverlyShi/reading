@@ -27,7 +27,14 @@ import { createAnswerStreamBuffer } from './answerStreamBuffer';
 import type { FrozenTaskPacket } from './contextAssembly';
 import { checkAnswerCitations, type ExitCheckResult } from './exitCheck';
 import { createAgentGuards, type AgentGuardEvent } from './guards';
-import { DEFAULT_AGENT_LIMITS, type AgentLimits } from './limits';
+import {
+  DEFAULT_AGENT_LIMITS,
+  KEEP_RECENT_TOOL_GROUPS,
+  TOOL_CONTEXT_COMPACT_THRESHOLD_TOKENS,
+  type AgentLimits,
+} from './limits';
+import { compactToolContext, type EvidenceReceipt } from './toolContextCompactor';
+import { buildAgentTools } from './tools';
 import type { AgentEvidence, ToolExecOutcome } from './types';
 
 export type AgentModelDecision =
@@ -59,6 +66,14 @@ export type AgentRunEvent =
   | { type: 'guard'; round: number; kind: AgentGuardEvent['kind']; detail: string }
   /** 本轮起始上下文的记账单：每段 token、来源 ID、进没进 prompt */
   | { type: 'context_compiled'; manifest: ContextManifest }
+  /** 旧工具原文被压成回执（方案 §4.5）；带内部 toolCallId，只落 trace 不发 runtime 事件 */
+  | {
+      type: 'tool_context_compacted';
+      round: number;
+      receipts: EvidenceReceipt[];
+      beforeTokens: number;
+      afterTokens: number;
+    }
   | { type: 'exit_check'; result: ExitCheckResult }
   | { type: 'final'; kind: 'answer' | 'error'; rounds: number; usageTotal: LlmUsage; message?: string };
 
@@ -77,6 +92,17 @@ export interface AgentDriverDeps {
   executeTool: (name: string, argsJson: string) => Promise<ToolExecOutcome>;
   /** 至今登记过的全部证据（toolRuntime.evidenceList） */
   evidenceList: () => AgentEvidence[];
+  /**
+   * 工具原文落 Tool Trace 缓存；不给即不落（Lab / 单测路径），此时该轮不可压缩。
+   * 在驱动器而不是执行器落盘：只有这里同时握着 toolCallId、工具名、参数、结果原文与别名。
+   */
+  saveToolTrace?: (entry: {
+    toolCallId: string;
+    toolName: string;
+    args: string;
+    result: string;
+    evidenceAliases: string[];
+  }) => Promise<void>;
   onEvent?: (event: AgentRunEvent) => void;
   /** 答案文本增量（已过缓冲探测），供 UI 边生成边渲染 */
   onAnswerDelta?: (text: string) => void;
@@ -139,8 +165,10 @@ export async function runAgentLoop(
     softBookPreference: deps.softBookPreference ?? false,
     ...(deps.systemPrompt ? { systemPromptOverride: deps.systemPrompt } : {}),
   });
-  const { tools } = compiled;
-  const messages = [...compiled.messages];
+  let tools = compiled.tools;
+  let messages = [...compiled.messages];
+  // 确实落进 Tool Trace 缓存的 toolCallId：写成功才进来，压缩只认这个集合（方案 §4.5）
+  const cached = new Set<string>();
   const guardEvents: AgentGuardEvent[] = [];
   const emit = (event: AgentRunEvent) => deps.onEvent?.(event);
   emit({ type: 'context_compiled', manifest: compiled.manifest });
@@ -181,6 +209,25 @@ export async function runAgentLoop(
     }
     const toolChoice: 'auto' | 'none' = closure ? 'none' : 'auto';
     emit({ type: 'round_started', round, toolChoice });
+
+    // 发请求之前压一次：触发依据是「这一轮预计要发多大一坨」，不是累计 usage
+    const compaction = compactToolContext(messages, {
+      keepRecentGroups: KEEP_RECENT_TOOL_GROUPS,
+      thresholdTokens: TOOL_CONTEXT_COMPACT_THRESHOLD_TOKENS,
+      cached,
+    });
+    if (compaction.compacted.length > 0) {
+      messages = compaction.messages;
+      // 压过之后才把 read_evidence 摆上来：没有回执可指时给这个工具只会诱导模型空调一轮
+      tools = buildAgentTools(packet.policy, { readEvidence: true });
+      emit({
+        type: 'tool_context_compacted',
+        round,
+        receipts: compaction.compacted,
+        beforeTokens: compaction.before,
+        afterTokens: compaction.after,
+      });
+    }
 
     const requestMessages = [...messages];
     const startedAt = now();
@@ -243,6 +290,21 @@ export async function runAgentLoop(
       const aliases = outcome.evidence.map(entry => entry.alias);
       guards.recordCall(name, args, aliases);
       messages.push({ role: 'tool', tool_call_id: call.id, content: outcome.toolMessageContent });
+      // 落缓存失败只是「这一轮不能被压」，绝不中断任务：回执承诺可回读，捞不回来的回执是骗人
+      if (deps.saveToolTrace) {
+        try {
+          await deps.saveToolTrace({
+            toolCallId: call.id,
+            toolName: name,
+            args,
+            result: outcome.toolMessageContent,
+            evidenceAliases: aliases,
+          });
+          cached.add(call.id);
+        } catch (e) {
+          console.warn('[agentV2] 工具原文落缓存失败（该轮不参与压缩）:', e);
+        }
+      }
       emit({
         type: 'tool_result',
         round,

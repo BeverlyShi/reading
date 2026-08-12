@@ -12,6 +12,7 @@ import { withLlmTrace } from './traceLlm';
 import { createStreamingModelCaller, runAgentLoop } from './agent/agentDriver';
 import { AGENT_MODEL_STREAM_CONFIG } from './agent/modelConfig';
 import { createToolRuntime, productionToolRuntimeDeps } from './agent/toolRuntime';
+import { toolTraceStore } from './persistence';
 import type { AgentDriverService } from './services';
 
 /**
@@ -52,6 +53,12 @@ export function createProductionAgentDriver(): AgentDriverService {
           return runtime.executeTool(name, argsJson);
         },
         evidenceList: runtime.evidenceList,
+        // 工具原文全量落 Tool Trace 缓存（方案 §4.5）：压缩后的回执靠它才捞得回原文。
+        // 写失败由驱动器 catch，那一轮原文照留、不被压缩
+        saveToolTrace: entry => toolTraceStore.saveToolTrace({
+          ...entry,
+          researchSessionId: input.packet.researchSessionId,
+        }),
         onEvent: event => {
           if (event.type === 'round_started') round = event.round;
           input.onEvent(event);

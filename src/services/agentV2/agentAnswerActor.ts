@@ -22,7 +22,7 @@ import {
 import { annotateEnvSwitches, environmentTagOf } from './conversationEnv';
 import { operationId, runIdempotentOperation } from './operation';
 import { emitRuntimeEvent } from './runtimeEvents';
-import { registryStore, conversationStore, summaryStore } from './persistence';
+import { registryStore, conversationStore, summaryStore, toolTraceStore } from './persistence';
 import { closeAgentSession, ensureAgentSession } from './agent/agentSession';
 import type { AgentBookRef, AgentQaPair, AgentRecalledMemories } from './agent/contextAssembly';
 import { buildAgentRunPlan, webAllowedFor } from './agent/runPlan';
@@ -195,6 +195,21 @@ async function recordMessageScope(task: FrozenTask, scope: { topicIds: string[];
   }
 }
 
+/**
+ * 任务收尾时清一遍 Tool Trace 缓存（§4.5）。
+ *
+ * 清的是草稿纸不是档案：被答案引用的内容在定稿时已经晋升进 Evidence Ledger（永久、逐字
+ * 验真），缓存条目此后不再被任何东西引用，删掉不影响任何已发布答案的引用。
+ * 失败只 warn：清理是整洁性维护，让它把一次已经答完的提问变成失败才是真损失。
+ */
+async function pruneToolTraceCache(): Promise<void> {
+  try {
+    await toolTraceStore.pruneToolTraces();
+  } catch (e) {
+    console.warn('[agentV2] Tool Trace 缓存清理失败（不影响本次作答）:', e);
+  }
+}
+
 export function createAgentAnswerActor(services: AgentWorkflowServices) {
   const now = services.now ?? (() => new Date().toISOString());
 
@@ -281,6 +296,7 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
 
           if (result.kind === 'error') {
             await closeAgentSession(session.researchSessionId, 'blocked');
+            await pruneToolTraceCache();
             // 不落 completed operation：这次没有交付物，重放要重跑，不是回放一份空壳
             throw new AgentRunBlockedError(
               result.message ?? '检索中断，未能完成本次研究。',
@@ -320,6 +336,7 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
             answerBody: finalAnswer.body,
           });
           await closeAgentSession(session.researchSessionId, coverage === 'partial' ? 'partial' : 'completed');
+          await pruneToolTraceCache();
           return finalAnswer;
         },
       }));

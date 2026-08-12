@@ -27,11 +27,11 @@ import { attemptFingerprint } from '../research/queryFingerprint';
 import { TRANSCRIPT_RESULT_MAX_CHARS } from '../research/limits';
 import { searchBooks as productionSearchBooks, type BookSearchInput } from '../research/tools/searchBooks';
 import { canonicalizeUrl } from '../research/tools/canonicalUrl';
-import { registryStore } from '../persistence';
+import { registryStore, toolTraceStore } from '../persistence';
 import type { CandidateSnapshotUpgrade } from '../persistence/registryAttemptStore';
 import { webSearch as productionWebSearch, type WebSearchResult } from '../../webSearchService';
 import { readWebpage as productionReadWebpage, type ReadWebpageResult } from '../../webReadService';
-import { FETCH_URL, SEARCH_BOOK, SEARCH_WEB } from './tools';
+import { FETCH_URL, READ_EVIDENCE, SEARCH_BOOK, SEARCH_WEB } from './tools';
 import type { AgentEvidence, AgentToolPolicy, ToolExecOutcome } from './types';
 
 /**
@@ -80,6 +80,11 @@ export interface ToolRuntimeDeps {
     candidateRef: string,
     snapshot: CandidateSnapshotUpgrade,
   ) => Promise<SearchCandidateRecord | null>;
+  /**
+   * 从 Tool Trace 缓存按 toolCallId 回读工具原文（read_evidence 用）。可选：不给即不可回读
+   * （Lab 观测壳与部分单测没有缓存），此时 read_evidence 返回一句明确说明，不抛错。
+   */
+  loadToolTrace?: (toolCallId: string) => Promise<{ toolName: string; result: string } | null>;
 }
 
 /** 生产装配用的真实依赖，单测一律自己传桩 */
@@ -91,6 +96,7 @@ export const productionToolRuntimeDeps: ToolRuntimeDeps = {
   registerCandidate: record => registryStore.registerCandidate(record),
   upgradeCandidateSnapshot: (researchSessionId, candidateRef, snapshot) =>
     registryStore.upgradeCandidateSnapshot(researchSessionId, candidateRef, snapshot),
+  loadToolTrace: toolCallId => toolTraceStore.loadToolTrace(toolCallId),
 };
 
 export interface ToolRuntime {
@@ -368,6 +374,24 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
     };
   }
 
+  /**
+   * 取回被压成回执的旧工具结果原文（方案 §4.5）：不是新检索，是把自己刚拿到的东西再看一眼——
+   * 不登记证据、不占检索预算（guards 只按 search_* / fetch_url 计数）。查不到返回结构化说明
+   * 而不抛错：缓存是有期限的草稿纸，「过期了」是模型该读到并自行调整的事实。
+   */
+  async function readEvidence(args: Record<string, unknown>): Promise<ToolExecOutcome> {
+    const toolCallId = asString(args.toolCallId).trim();
+    const trace = toolCallId ? await deps.loadToolTrace?.(toolCallId) : null;
+    if (!trace) {
+      return textOutcome(
+        `evidence_unavailable：toolCallId「${toolCallId || '(缺失)'}」的原文取不回来`
+        + '（参数没抄对、缓存已清理，或本次没有开启原文缓存）。不要重复尝试，'
+        + '请基于回执里的摘要作答，或换个说法重新检索。',
+      );
+    }
+    return textOutcome(`[原文回读 · toolCallId=${toolCallId} · 工具=${trace.toolName}]\n${trace.result}`);
+  }
+
   async function executeTool(name: string, argsJson: string): Promise<ToolExecOutcome> {
     // 政策拦在解析参数之前：不下发的工具连参数都不用看，直接如实告诉模型它不可用
     if (WEB_TOOLS.has(name) && input.policy && !input.policy.webAllowed) {
@@ -389,6 +413,7 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
       case SEARCH_BOOK: return searchBook(args);
       case SEARCH_WEB: return searchWeb(args);
       case FETCH_URL: return fetchUrl(args);
+      case READ_EVIDENCE: return readEvidence(args);
       default: return textOutcome(`未知工具「${name}」，未执行。只能调用 ${SEARCH_BOOK} / ${SEARCH_WEB} / ${FETCH_URL}。`);
     }
   }

@@ -36,6 +36,23 @@ export const TOKEN_HARD_CAP = 200_000;
  */
 export const ANSWER_BUFFER_CHARS = 80;
 
+/**
+ * 工具上下文压缩的触发阈值（估算口径的「下一轮预计 input tokens」）：超过它才把旧工具原文
+ * 换成回执。用预计输入而不是累计 usage——决定这一轮贵不贵的是这一轮要发多少，不是历史总和。
+ *
+ * 起点值，待评测校准，不照搬其他模型的参数：本产品一轮请求的常规体积是 system + 摘要
+ * （约 1000）+ 近期原文（约 2000）+ 若干条检索结果，两三轮之内够不到这个数，压缩只在
+ * 长任务后半程发生。
+ */
+export const TOOL_CONTEXT_COMPACT_THRESHOLD_TOKENS = 24_000;
+
+/**
+ * 压缩时保留原文的最近工具组数（方案 §5「实验组起点」）。最近几组是模型正在推理的材料，
+ * 压掉它等于让它对着自己刚拿到的东西发呆；更早的组它通常只需要记得"查过、结论是什么"。
+ * 同样是起点值，待评测校准。
+ */
+export const KEEP_RECENT_TOOL_GROUPS = 3;
+
 export interface AgentLimits {
   maxRounds: number;
   maxSearchCalls: number;

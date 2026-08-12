@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 
+import { createAgentGuards } from '../guards';
 import { buildAgentTools } from '../tools';
 import { createToolRuntime, type ToolRuntimeDeps, type ToolRuntimeInput } from '../toolRuntime';
 import type { NormalizedSearchResult, SearchCandidateRecord } from '../../protocol';
@@ -458,5 +459,47 @@ describe('协议错误与证据表', () => {
 
     expect(again.evidence[0].alias).toBe('src_1');
     expect(h.runtime.evidenceList().map(e => e.alias)).toEqual(['src_1', 'src_2', 'src_1']);
+  });
+});
+
+/**
+ * read_evidence（上下文架构 阶段 5，方案 §4.5）：把被压成回执的旧结果取回原文。
+ * 它不是新检索，只是把自己刚拿到的东西再看一眼，所以既不登记证据也不占检索预算。
+ */
+describe('read_evidence 回读', () => {
+  it('命中缓存时返回原文，且不新登记证据', async () => {
+    const loadToolTrace = vi.fn(async () => ({ toolName: 'search_book', result: '[src_1] 福贵把牛牵回了家。' }));
+    const h = makeHarness({ deps: { loadToolTrace } });
+    const outcome = await h.runtime.executeTool('read_evidence', JSON.stringify({ toolCallId: 'tc_1' }));
+
+    expect(loadToolTrace).toHaveBeenCalledWith('tc_1');
+    expect(outcome.toolMessageContent).toContain('[src_1] 福贵把牛牵回了家。');
+    expect(outcome.toolMessageContent).toContain('tc_1');
+    expect(outcome.evidence).toEqual([]);
+    expect(h.attempts).toHaveLength(0);
+    expect(h.runtime.evidenceList()).toEqual([]);
+  });
+
+  it('未命中 / 缺参 / 没有缓存依赖时返回明确说明而不抛错', async () => {
+    const missing = makeHarness({ deps: { loadToolTrace: vi.fn(async () => null) } });
+    const expired = await missing.runtime.executeTool('read_evidence', JSON.stringify({ toolCallId: 'tc_9' }));
+    expect(expired.toolMessageContent).toContain('evidence_unavailable');
+    expect(expired.toolMessageContent).toContain('tc_9');
+
+    const noArg = await missing.runtime.executeTool('read_evidence', '{}');
+    expect(noArg.toolMessageContent).toContain('evidence_unavailable');
+
+    const noDep = makeHarness();
+    const unavailable = await noDep.runtime.executeTool('read_evidence', JSON.stringify({ toolCallId: 'tc_1' }));
+    expect(unavailable.toolMessageContent).toContain('evidence_unavailable');
+  });
+
+  it('不消耗检索预算：登记一次回读后 searchCalls / pageReads 都不动', () => {
+    const guards = createAgentGuards({ maxRounds: 8, maxSearchCalls: 12, maxPageReads: 6, tokenHardCap: 1000 });
+    guards.recordCall('read_evidence', JSON.stringify({ toolCallId: 'tc_1' }), []);
+    expect(guards.snapshot()).toMatchObject({ searchCalls: 0, pageReads: 0 });
+
+    guards.recordCall('search_book', JSON.stringify({ query: 'q' }), ['src_1']);
+    expect(guards.snapshot().searchCalls).toBe(1);
   });
 });

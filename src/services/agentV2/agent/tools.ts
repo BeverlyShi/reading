@@ -13,6 +13,7 @@ import type { AgentToolPolicy } from './types';
 export const SEARCH_BOOK = 'search_book';
 export const SEARCH_WEB = 'search_web';
 export const FETCH_URL = 'fetch_url';
+export const READ_EVIDENCE = 'read_evidence';
 
 function searchBookTool(multiBook: boolean): object {
   return {
@@ -85,11 +86,43 @@ function fetchUrlTool(): object {
   };
 }
 
-/** 按本次运行的政策裁出模型可见的工具列表 */
-export function buildAgentTools(policy: AgentToolPolicy): object[] {
+function readEvidenceTool(): object {
+  return {
+    type: 'function',
+    function: {
+      name: READ_EVIDENCE,
+      description:
+        '取回之前某次检索的完整原文。上下文变长后，较早的检索结果会被压缩成一条回执（只剩摘要与证据编号）；'
+        + '当你需要那次结果的逐字原文（例如要引用其中一句）时用它，参数取回执里写明的 toolCallId。'
+        + '它只是把你自己已经拿到过的东西再看一遍，不是新的检索，不消耗检索次数。',
+      parameters: {
+        type: 'object',
+        properties: {
+          toolCallId: {
+            type: 'string',
+            description: '要取回的那次调用的 toolCallId，必须原样抄自回执，不要自己编造',
+          },
+        },
+        required: ['toolCallId'],
+      },
+    },
+  };
+}
+
+/**
+ * 按本次运行的政策裁出模型可见的工具列表。
+ *
+ * readEvidence 只在本轮**真的压过东西之后**才由驱动器打开：一轮都没压就把它摆上来，
+ * 只会诱导模型去调一个没有任何回执可指的工具，白烧一轮。
+ */
+export function buildAgentTools(
+  policy: AgentToolPolicy,
+  opts: { readEvidence?: boolean } = {},
+): object[] {
   const tools: object[] = [searchBookTool(policy.multiBook)];
   if (policy.webAllowed) {
     tools.push(searchWebTool(), fetchUrlTool());
   }
+  if (opts.readEvidence) tools.push(readEvidenceTool());
   return tools;
 }
