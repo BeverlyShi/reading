@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 
-import { createDriverEventAdapter } from '../agentRunEventAdapter';
+import { createDriverEventAdapter, sandboxScopeSummary } from '../agentRunEventAdapter';
 import { assembleTaskPacket } from '../agent/contextAssembly';
 import type { AgentRunEvent } from '../agent/agentDriver';
 
@@ -89,5 +89,38 @@ describe('research_scope_decided', () => {
   it('bookId 是书单外的 id 时原样展示，不假装认识它', () => {
     expect(collect([modelCall([{ name: 'search_book', args: '{"bookId":"b9"}' }])]))
       .toEqual(['《b9》']);
+  });
+});
+
+/**
+ * research_loop_started 的事前范围（scopeSummary）报的必须是**沙箱**，不是整份书目：
+ * 后者是「焦点 ∪ 全库清单（最多 40 本）」，范围收窄到三本时用户会看到四十个书名；
+ * 而模型首轮直接作答时 research_scope_decided 根本不发，这条错的就是用户唯一看到的范围。
+ */
+describe('research_loop_started 的事前范围', () => {
+  const shelf = Array.from({ length: 12 }, (_, i) => ({ bookId: `b${i + 1}`, title: `书${i + 1}` }));
+
+  function packetWith(allowedBookIds: string[]) {
+    return assembleTaskPacket({
+      question: '问题',
+      books: shelf,
+      taskScope: { topicIds: [], bookIds: [], mode: 'library' },
+      retrievalGrant: { allowedBookIds, webAllowed: true },
+      researchSessionId: 'rs_1',
+      conversationId: 'conv_1',
+    });
+  }
+
+  it('沙箱窄于书目 → 报的是沙箱那几本', () => {
+    expect(sandboxScopeSummary(packetWith(['b2', 'b5']))).toBe('《书2》、《书5》');
+  });
+
+  it('沙箱等于全书架 → 报总数，不拼一整份书单', () => {
+    expect(sandboxScopeSummary(packetWith(shelf.map(book => book.bookId))))
+      .toBe('全部可检索的书（12 本）');
+  });
+
+  it('沙箱为空 → 仅联网', () => {
+    expect(sandboxScopeSummary(packetWith([]))).toBe('无可检索的书（仅联网）');
   });
 });

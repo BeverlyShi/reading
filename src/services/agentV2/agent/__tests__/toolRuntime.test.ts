@@ -7,7 +7,7 @@
 import { describe, it, expect, vi } from 'vitest';
 
 import { createAgentGuards } from '../guards';
-import { buildAgentTools } from '../tools';
+import { agentToolNames, buildAgentTools } from '../tools';
 import { createToolRuntime, type ToolRuntimeDeps, type ToolRuntimeInput } from '../toolRuntime';
 import type { NormalizedSearchResult, SearchCandidateRecord } from '../../protocol';
 import type { WebSearchResult } from '../../../webSearchService';
@@ -127,6 +127,16 @@ describe('buildAgentTools 政策过滤', () => {
   it('多书场景 search_book 暴露 bookId 参数', () => {
     expect(Object.keys(bookParams(buildAgentTools({ webAllowed: true, multiBook: true }))))
       .toEqual(['query', 'bookId']);
+  });
+
+  it('agentToolNames 与 buildAgentTools 判据一致（兜底文案照它生成，不能漂移）', () => {
+    for (const webAllowed of [true, false]) {
+      for (const readEvidence of [true, false]) {
+        const policy = { webAllowed, multiBook: true };
+        expect(agentToolNames(policy, { readEvidence }))
+          .toEqual(toolNames(buildAgentTools(policy, { readEvidence })));
+      }
+    }
   });
 });
 
@@ -444,6 +454,29 @@ describe('协议错误与证据表', () => {
     const unknown = await h.runtime.executeTool('search_novel', '{}');
     expect(unknown.toolMessageContent).toContain('未知工具「search_novel」');
     expect(h.attempts).toHaveLength(0);
+  });
+
+  /**
+   * 兜底文案写死「只能调用 search_book / search_web / fetch_url」时，压缩之后模型把
+   * read_evidence 的名字写歪一点（readEvidence 之类）就会读到「这三件才是全部合法工具」，
+   * 于是判定回读不可用、转头重新检索一遍。
+   */
+  it('未知工具的兜底文案报的是本轮真实可用的工具', async () => {
+    const withReadback = makeHarness({ deps: { loadToolTrace: vi.fn(async () => null) } });
+    const listed = (await withReadback.runtime.executeTool('readEvidence', '{}')).toolMessageContent;
+    expect(listed).toContain('read_evidence');
+    expect(listed).toContain('search_web');
+
+    // 没有回读依赖（Lab 观测壳 / 无缓存装配）时不许把 read_evidence 说成可用
+    const noReadback = makeHarness();
+    expect((await noReadback.runtime.executeTool('readEvidence', '{}')).toolMessageContent)
+      .not.toContain('read_evidence');
+
+    // 政策关掉联网时联网工具也不该出现在清单里
+    const bookOnly = makeHarness({ input: { policy: { webAllowed: false, multiBook: true } } });
+    const bookOnlyText = (await bookOnly.runtime.executeTool('search_novel', '{}')).toolMessageContent;
+    expect(bookOnlyText).toContain('search_book');
+    expect(bookOnlyText).not.toContain('search_web');
   });
 
   it('evidenceList 按登记顺序累计，同一材料复搜复用原别名', async () => {

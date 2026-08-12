@@ -571,6 +571,55 @@ describe('runAgentLoop 工具上下文压缩', () => {
     expect(sent.find(m => m.role === 'tool' && m.tool_call_id === 'tc_2')!.content).toContain('已压缩的工具结果');
   });
 
+  /**
+   * read_evidence 的结果既不落缓存也不参与压缩：它本来就是从缓存里捞出来的同一段原文，
+   * 再落一份只是重复拷贝；进了 cached 更会被压成一条「调 read_evidence 取回原文」的回执，
+   * 模型读它、再拿回同一段文字，可以来回空转把轮次烧光。
+   */
+  it('read_evidence 的结果不落缓存，它那条 tool 消息在后续压缩里原样保留', async () => {
+    const REPLAY = `[原文回读 · toolCallId=tc_1]\n${BULK}`;
+    const script = [
+      ...Array.from({ length: 4 }, (_, i) =>
+        toolCallsResult([{ name: 'search_book', args: `{"query":"q${i + 1}"}`, id: `tc_${i + 1}` }])),
+      toolCallsResult([{ name: 'read_evidence', args: '{"toolCallId":"tc_1"}', id: 'tc_5' }]),
+      ...[6, 7, 8].map(i =>
+        toolCallsResult([{ name: 'search_book', args: `{"query":"q${i}"}`, id: `tc_${i}` }])),
+      answerResult('答案[[cite:src_1]]'),
+    ];
+    const h = harness(script, {
+      toolOutcome: (name, _args, seq) => name === 'read_evidence'
+        ? { toolMessageContent: REPLAY, evidence: [] }
+        : {
+            toolMessageContent: `[src_${seq}] ${BULK}`,
+            evidence: [{
+              alias: `src_${seq}`,
+              candidateRef: `cand_${seq}`,
+              sourceType: 'book' as const,
+              snippet: '片段',
+              sourceFacts: { text: '福贵把那头老牛牵回了家' },
+            }],
+          },
+    });
+    const saved: string[] = [];
+    await runAgentLoop(packetOf(), {
+      ...h.deps,
+      limits: { maxRounds: 10, maxSearchCalls: 12, maxPageReads: 6, tokenHardCap: 10_000_000 },
+      saveToolTrace: async entry => {
+        saved.push(entry.toolCallId);
+      },
+    });
+
+    expect(saved).toEqual(['tc_1', 'tc_2', 'tc_3', 'tc_4', 'tc_6', 'tc_7', 'tc_8']);
+    // 终局轮（第 9 轮）时回读那一组早已进了压缩范围，却仍是原文
+    const sent = h.sentMessages[8];
+    const replay = sent.find(m => m.role === 'tool' && m.tool_call_id === 'tc_5')!;
+    expect(replay.content).toBe(REPLAY);
+    const receipts = h.events
+      .filter(e => e.type === 'tool_context_compacted')
+      .flatMap(e => (e as Extract<AgentRunEvent, { type: 'tool_context_compacted' }>).receipts);
+    expect(receipts.map(r => r.toolCallId)).not.toContain('tc_5');
+  });
+
   it('不给 saveToolTrace（Lab / 单测路径）时一组都不压', async () => {
     const h = bulkHarness(5);
     await runAgentLoop(packetOf(), { ...h.deps, limits: BULK_LIMITS });

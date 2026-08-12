@@ -45,6 +45,7 @@ import {
   TERMINAL_FALLBACK_FAILED_MESSAGE,
   triggerSummaryMaintenance,
 } from './appEntry';
+import { stampAssistantScope } from './assistantScope';
 import type { AgentEventSink, AgentRepository, AgentWorkflowServices } from './services';
 import { recordTrustedPriorAnswer } from './summary';
 import { environmentTagOf } from './conversationEnv';
@@ -112,7 +113,11 @@ export async function resumeUnfinishedAgentTasks(
       // 多 Session（阶段 3）后合法会话键不止一个，判据从「等于全局键」改成「库里有对应的
       // Session 行」：旧分片键的父行早已被 v68 删掉，同样落不进这张表，语义不变；而新建的
       // Session 也不会被这条护栏误伤。
-      if (!(await sessionExists(task.request.conversationId))) {
+      // 只在**确定查不到**时跳过：sessionExists 的 'unknown'（DB 不可用 / SELECT 抛错）照常续跑——
+      // 旧判据是纯内存比较，不存在「查不了」这种失败模式，而一次瞬时锁冲突让任务既不续跑、
+      // 也不落终态、也不写任何说明，用户看到的是一个永远没人回答的问题。查不了时多跑一次
+      // 模型是可承受的浪费，永久沉默不是。
+      if ((await sessionExists(task.request.conversationId)) === false) {
         console.warn(
           '[agentV2] resumeUnfinishedAgentTasks: 冻结的会话已不在库里，不续跑'
           + `（taskId=${task.taskId} conversationId=${task.request.conversationId}）`,
@@ -174,6 +179,8 @@ async function expireTask(
     return null;
   });
   if (messageId) {
+    // 说明文案也是一条 assistant 消息，摘要照样可能引它——同 appEntry 口径盖上本轮范围
+    await stampAssistantScope(task, messageId);
     publishResumeDelivery({ conversationId, messageId, content: EXPIRED_MESSAGE, kind: 'notice' });
   }
 }
@@ -242,6 +249,8 @@ async function resumeOneTask(
           return null;
         });
         if (messageId) {
+          // 恢复出来的答案同样要盖本轮范围，并让可信旧答案继承同一份（P0-2 的恢复路径）
+          const scope = await stampAssistantScope(task, messageId);
           const finalizedTask = await repository.loadTask(task.taskId);
           if (finalizedTask && terminal && operation) {
             await recordTrustedPriorAnswer({
@@ -253,6 +262,7 @@ async function resumeOneTask(
               terminal,
               operation,
               assistantMessageId: messageId,
+              ...(scope ? { scope } : {}),
             }).catch(error => {
               console.warn('[agentV2] 恢复任务可信 prior answer 写入失败，降级为不复用:', error);
             });
@@ -289,6 +299,7 @@ async function resumeOneTask(
         return null;
       });
       if (messageId) {
+        await stampAssistantScope(task, messageId);
         publishResumeDelivery({ conversationId, messageId, content, kind: 'notice' });
       }
       settle();

@@ -26,6 +26,20 @@ const RECEIPT_SUMMARY_MAX_TOKENS = 120;
 /** 工具原文里的证据别名形如 `[src_12]`，回执要把它们原样列出来，模型才知道旧编号还有效 */
 const ALIAS_PATTERN = /\[(src_\d+)\]/g;
 
+/**
+ * 回执文本的机器可识别抬头。驱动器每轮开头都压一次，而压缩对象是「除最近 N 组之外的全部组」——
+ * 第 5 轮压过的组第 7 轮还在这个范围里，不认出来就会被**二次压缩**：那时拿去解析别名的是回执
+ * 文本（别名那行写的是「证据别名：src_1、src_2」，没有方括号），ALIAS_PATTERN 一个都匹配不到，
+ * 回执被改写成「证据别名：无」，模型据以引用的 src_N ↔ 调用映射就此丢失。
+ * 渲染与识别共用这一份常量：两处各写一份字面量，改了一处就再也认不出来。
+ */
+const RECEIPT_HEADER_PREFIX = '[已压缩的工具结果';
+
+/** 这条 tool 消息是不是上一轮压出来的回执（回执不再参与压缩） */
+function isReceipt(content: string): boolean {
+  return content.startsWith(RECEIPT_HEADER_PREFIX);
+}
+
 export interface EvidenceReceipt {
   toolCallId: string;
   toolName: string;
@@ -102,7 +116,7 @@ function renderReceipt(receipt: EvidenceReceipt): string {
     ? `需要这次的完整原文时，调用 read_evidence，参数 toolCallId="${receipt.toolCallId}"。`
     : '这次的完整原文已不可回读，以上摘要即全部可用信息，不要为它调用 read_evidence。';
   return [
-    `[已压缩的工具结果 · toolCallId=${receipt.toolCallId} · 工具=${receipt.toolName}]`,
+    `${RECEIPT_HEADER_PREFIX} · toolCallId=${receipt.toolCallId} · 工具=${receipt.toolName}]`,
     `证据别名：${aliases}（编号仍然有效，可继续引用）`,
     `结果摘要：${receipt.resultSummary}`,
     tail,
@@ -142,6 +156,8 @@ export function compactToolContext(
       // 没落缓存的原样留着（红线 2）：护栏去重回灌的 tool 消息、缓存写失败的那次都在此列
       if (!toolCallId || !opts.cached.has(toolCallId)) continue;
       const content = message.content ?? '';
+      // 已经是回执的不再压第二次：再压一次只会把别名与摘要都压没（见 RECEIPT_HEADER_PREFIX）
+      if (isReceipt(content)) continue;
       const receipt: EvidenceReceipt = {
         toolCallId,
         toolName: toolNameOf(assistant, toolCallId),

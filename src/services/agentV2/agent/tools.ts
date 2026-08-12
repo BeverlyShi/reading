@@ -126,3 +126,18 @@ export function buildAgentTools(
   if (opts.readEvidence) tools.push(readEvidenceTool());
   return tools;
 }
+
+/**
+ * 同一套判据下的工具名清单（不带 schema）。执行器的「未知工具」兜底文案照它生成——
+ * 那句话里写死三件工具时，压缩之后 read_evidence 明明可用却被说成不存在，模型据此
+ * 判定回读不通、转头重新检索一遍。判据与 buildAgentTools 保持一致由单测对拍。
+ */
+export function agentToolNames(
+  policy: Pick<AgentToolPolicy, 'webAllowed'>,
+  opts: { readEvidence?: boolean } = {},
+): string[] {
+  const names = [SEARCH_BOOK];
+  if (policy.webAllowed) names.push(SEARCH_WEB, FETCH_URL);
+  if (opts.readEvidence) names.push(READ_EVIDENCE);
+  return names;
+}

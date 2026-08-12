@@ -31,7 +31,7 @@ import { registryStore, toolTraceStore } from '../persistence';
 import type { CandidateSnapshotUpgrade } from '../persistence/registryAttemptStore';
 import { webSearch as productionWebSearch, type WebSearchResult } from '../../webSearchService';
 import { readWebpage as productionReadWebpage, type ReadWebpageResult } from '../../webReadService';
-import { FETCH_URL, READ_EVIDENCE, SEARCH_BOOK, SEARCH_WEB } from './tools';
+import { agentToolNames, FETCH_URL, READ_EVIDENCE, SEARCH_BOOK, SEARCH_WEB } from './tools';
 import type { AgentEvidence, AgentToolPolicy, ToolExecOutcome } from './types';
 
 /**
@@ -414,7 +414,10 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
       case SEARCH_WEB: return searchWeb(args);
       case FETCH_URL: return fetchUrl(args);
       case READ_EVIDENCE: return readEvidence(args);
-      default: return textOutcome(`未知工具「${name}」，未执行。只能调用 ${SEARCH_BOOK} / ${SEARCH_WEB} / ${FETCH_URL}。`);
+      // 兜底文案按本轮真实可用的工具生成，不写死清单（理由见 tools.ts agentToolNames）；
+      // read_evidence 的可用性看 loadToolTrace 有没有注入——执行器这层唯一能看见的回读信号
+      default: return textOutcome(`未知工具「${name}」，未执行。只能调用 ${agentToolNames(
+        { webAllowed: input.policy?.webAllowed !== false }, { readEvidence: !!deps.loadToolTrace }).join(' / ')}。`);
     }
   }
 

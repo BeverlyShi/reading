@@ -30,7 +30,7 @@ import { buildAgentRunPlan, webAllowedFor } from './agent/runPlan';
 import { LIBRARY_LIST_LIMIT } from './agent/agentSystemPrompt';
 import { isSummaryUsable, trimRecentTurns } from './context/conversationMemory';
 import { resolveTaskScopeFor } from './context/taskScopeWiring';
-import { createDriverEventAdapter, summarizeToolArgs } from './agentRunEventAdapter';
+import { createDriverEventAdapter, sandboxScopeSummary, summarizeToolArgs } from './agentRunEventAdapter';
 import { TOKEN_BUDGET } from './tokens';
 import { listLibraryResources, resolveResources, searchableBookIds } from './research/resourceResolver';
 import { finalizeAgentAnswer } from './answer/finalizeAgentAnswer';
@@ -300,12 +300,9 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
         now,
         validate: assertFinalAnswer,
         execute: async () => {
-          emit({
-            type: 'research_loop_started',
-            scopeSummary: books.length > 0
-              ? books.map(book => `《${book.title}》`).join('、')
-              : '无可检索的书（仅联网）',
-          });
+          // 按沙箱（packet.searchableBookIds）拼，不按 books：后者是「焦点 ∪ 全库清单」，
+          // 范围收窄到三本时报四十本书名，是在骗用户
+          emit({ type: 'research_loop_started', scopeSummary: sandboxScopeSummary(packet) });
           const onDriverEvent = createDriverEventAdapter(packet, session.researchSessionId, emit);
           const result = await driver.run({
             packet,

@@ -222,6 +222,14 @@ export async function deleteConversation(conversationId: string): Promise<void> 
     `DELETE FROM agent_research_state WHERE research_session_id IN ${sessionFilter}`,
     [conversationId],
   );
+  // Tool Trace 缓存（v72）：按 research_session_id 存、刻意没建外键，级联删不到它。
+  // 不在这里删，用户点完「清空对话」之后，这轮 agent 读过的每一页网页与书内片段的全文
+  // 还躺在磁盘上，要等 24 小时或 2000 行上限才被清掉——同一条「删了就是删了」的口径不能这里破。
+  // 必须排在 agent_research_sessions 之前：父行一删，上面那个子查询就查不到会话了。
+  await db.execute(
+    `DELETE FROM agent_tool_traces WHERE research_session_id IN ${sessionFilter}`,
+    [conversationId],
+  );
 
   const byConversation = [
     'DELETE FROM agent_evidence            WHERE conversation_id = ?',

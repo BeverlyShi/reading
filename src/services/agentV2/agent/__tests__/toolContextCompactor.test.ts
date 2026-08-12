@@ -193,6 +193,41 @@ describe('compactToolContext 压缩范围', () => {
   });
 });
 
+/**
+ * 二次压缩：驱动器每轮开头都压一次，而压缩对象是「除最近 N 组之外的全部组」——上一轮压出来的
+ * 回执还在这个范围里。不认出来就会被再压一遍：别名解析对着回执文本跑（那里的别名没有方括号）
+ * 一个都匹配不到，回执改写成「证据别名：无」，模型据以引用的 src_N ↔ 调用映射当场丢失。
+ */
+describe('compactToolContext 不重复压已经是回执的组', () => {
+  function receiptOf(messages: LlmMessage[], id: string): string {
+    return messages.find(m => m.role === 'tool' && m.tool_call_id === id)!.content!;
+  }
+
+  it('同一份 messages 连压两次：第二次不再处理同一组，回执一个字不动', () => {
+    const opts = { keepRecentGroups: 3, thresholdTokens: 1000, cached: allIds(6) };
+    const first = compactToolContext(conversation(6), opts);
+    const second = compactToolContext(first.messages, opts);
+
+    expect(first.compacted.map(r => r.toolCallId)).toEqual(['call_1', 'call_2', 'call_3']);
+    expect(second.compacted).toEqual([]);
+    expect(second.messages).toEqual(first.messages);
+  });
+
+  it('两轮之后回执里的别名与首次压缩时一致，没有变成「无」', () => {
+    const opts = { keepRecentGroups: 3, thresholdTokens: 1000, cached: allIds(8) };
+    const first = compactToolContext(conversation(6), opts);
+    // 又跑了两轮工具：此时最旧的三组已经是回执，第 4、5 组才是新的压缩对象
+    const grown = [...first.messages, ...group('call_7', 'src_7'), ...group('call_8', 'src_8')];
+    const second = compactToolContext(grown, opts);
+
+    expect(second.compacted.map(r => r.toolCallId)).toEqual(['call_4', 'call_5']);
+    expect(second.compacted.map(r => r.evidenceAliases)).toEqual([['src_4'], ['src_5']]);
+    expect(receiptOf(second.messages, 'call_1')).toBe(receiptOf(first.messages, 'call_1'));
+    expect(receiptOf(second.messages, 'call_1')).toContain('src_1');
+    expect(receiptOf(second.messages, 'call_1')).not.toContain('证据别名：无');
+  });
+});
+
 describe('compactToolContext 回执内容', () => {
   it('回执带得出 toolCallId、工具名、别名与取回方式', () => {
     const messages = conversation(4);

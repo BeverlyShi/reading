@@ -145,6 +145,37 @@ describe('toolTraceStore 持久层不可用', () => {
   });
 });
 
+/**
+ * 删除口径：agent_tool_traces 按 research_session_id 存、刻意没建外键，删对话时不显式删它，
+ * 用户点完「清空对话」之后这轮读过的网页与书内片段全文还躺在磁盘上，等清理策略慢慢过期。
+ */
+describe('删对话连带删 Tool Trace 缓存', () => {
+  async function seedSession(conversationId: string, researchSessionId: string): Promise<void> {
+    await conversationStore.createConversation({ id: conversationId });
+    await registryStore.createResearchSessionV2({
+      researchSessionId,
+      taskId: `task-${researchSessionId}`,
+      conversationId,
+      contract: frozenTask(`task-${researchSessionId}`).contract,
+      budgetLimits: { searchCalls: 12, pageReads: 6 },
+    });
+  }
+
+  it('删掉的会话一条不剩，别的会话的原样保留', async () => {
+    await seedSession('conv-1', 'rs-1');
+    await seedSession('conv-2', 'rs-2');
+    await toolTraceStore.saveToolTrace(trace({ toolCallId: 'call_1', researchSessionId: 'rs-1' }));
+    await toolTraceStore.saveToolTrace(trace({ toolCallId: 'call_2', researchSessionId: 'rs-1' }));
+    await toolTraceStore.saveToolTrace(trace({ toolCallId: 'call_3', researchSessionId: 'rs-2' }));
+
+    await conversationStore.deleteConversation('conv-1');
+
+    expect(await toolTraceStore.loadToolTrace('call_1')).toBeNull();
+    expect(await toolTraceStore.loadToolTrace('call_2')).toBeNull();
+    expect(await toolTraceStore.loadToolTrace('call_3')).not.toBeNull();
+  });
+});
+
 describe('双档案分离', () => {
   it('清空 Tool Trace 缓存后，已晋升进 agent_evidence 的引用照常读得到', async () => {
     await conversationStore.createConversation({ id: 'conv-1' });

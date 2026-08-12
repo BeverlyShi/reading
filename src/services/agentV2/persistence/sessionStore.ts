@@ -146,10 +146,18 @@ export async function touchSession(id: string, at?: string): Promise<void> {
   ]);
 }
 
-/** Session 行是否存在（读路径：DB 不可用一律 false，调用方据此跳过而非误判为存在） */
-export async function sessionExists(id: string): Promise<boolean> {
+/**
+ * Session 行是否存在。
+ *
+ * 「查不到」和「查不了」必须分开：读降级一律返回 false 时，一次瞬时的锁冲突就会被调用方
+ * 当成「这个会话已经没了」——断点恢复据此把一个会话行明明健在的任务永久跳过（见 appResume）。
+ * DB 不可用 / SELECT 抛错一律 'unknown'，由调用方决定怎么保守处理；只有真的查了、真的没有
+ * 这一行，才是 false。
+ */
+export async function sessionExists(id: string): Promise<boolean | 'unknown'> {
+  if (!id) return false;
   const db = await agentDb();
-  if (!db || !id) return false;
+  if (!db) return 'unknown';
   try {
     const rows = await db.select<Array<{ id: string }>>(
       'SELECT id FROM agent_conversations WHERE id = ?',
@@ -158,6 +166,6 @@ export async function sessionExists(id: string): Promise<boolean> {
     return rows.length > 0;
   } catch (e) {
     console.warn('[agentV2] sessionExists 失败:', e);
-    return false;
+    return 'unknown';
   }
 }

@@ -175,6 +175,22 @@ describe('Session 元数据', () => {
     expect(await sessionExists(DEFAULT_SESSION_ID)).toBe(true);
     expect(await sessionExists('sess-不存在')).toBe(false);
   });
+
+  // 「查不到」与「查不了」必须分得开：一次瞬时锁冲突若被当成「会话已经没了」，
+  // 断点恢复会把一个会话行明明健在的任务永久跳过（见 appResume.ts）
+  it('DB 不可用 / 读抛错时返回 unknown，而不是谎报不存在', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const broken = makeDb();
+    broken.select = async () => { throw new Error('database is locked'); };
+    holder.db = broken;
+    expect(await sessionExists(DEFAULT_SESSION_ID)).toBe('unknown');
+
+    holder.db = null;
+    expect(await sessionExists(DEFAULT_SESSION_ID)).toBe('unknown');
+    // 空 id 是「确定查不到」，不算查不了
+    expect(await sessionExists('')).toBe(false);
+    warn.mockRestore();
+  });
 });
 
 describe('当前 Session 切换', () => {

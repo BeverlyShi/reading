@@ -34,7 +34,7 @@ import {
   type AgentLimits,
 } from './limits';
 import { compactToolContext, type EvidenceReceipt } from './toolContextCompactor';
-import { buildAgentTools } from './tools';
+import { buildAgentTools, READ_EVIDENCE } from './tools';
 import type { AgentEvidence, ToolExecOutcome } from './types';
 
 export type AgentModelDecision =
@@ -290,8 +290,11 @@ export async function runAgentLoop(
       const aliases = outcome.evidence.map(entry => entry.alias);
       guards.recordCall(name, args, aliases);
       messages.push({ role: 'tool', tool_call_id: call.id, content: outcome.toolMessageContent });
-      // 落缓存失败只是「这一轮不能被压」，绝不中断任务：回执承诺可回读，捞不回来的回执是骗人
-      if (deps.saveToolTrace) {
+      // 落缓存失败只是「这一轮不能被压」，绝不中断任务：回执承诺可回读，捞不回来的回执是骗人。
+      // read_evidence 的结果排除在外：它本来就是从缓存里捞出来的同一段原文，再落一份是几 KB 的
+      // 重复拷贝；更要命的是它会因此进 cached，下一轮被压成一条「调 read_evidence 取回原文」的
+      // 回执——模型读它、再拿回同一段文字，可以来回空转把轮次烧光。
+      if (deps.saveToolTrace && name !== READ_EVIDENCE) {
         try {
           await deps.saveToolTrace({
             toolCallId: call.id,

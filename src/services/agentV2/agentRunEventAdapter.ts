@@ -14,6 +14,9 @@ import { emitRuntimeEvent } from './runtimeEvents';
 import { CLOSURE_GUARD_KINDS } from './answer/finalizeAgentAnswer';
 import { traceV2AgentLoop, traceV2Transcript } from './traceAdapter';
 
+/** 事前范围里最多列几本书名，超过就只报总数（一行副标题装不下一整份书单） */
+const SCOPE_SUMMARY_TITLE_LIMIT = 5;
+
 /** 工具参数摘要：进度文案只展示 query / url，不外泄完整参数对象 */
 export function summarizeToolArgs(argsJson: string): string {
   try {
@@ -57,6 +60,21 @@ function scopeSummaryOf(
   else if (titles.length > 0) parts.push(titles.join('、'));
   if (web) parts.push('联网');
   return parts.join(' + ');
+}
+
+/**
+ * 事前范围（research_loop_started 的 scopeSummary）：本轮**沙箱**里的书，不是整份书目。
+ *
+ * 曾经这条按「焦点 ∪ 全库清单（最多 40 本）」拼：范围被收窄到 3 本时用户看到的却是 40 个书名；
+ * 而模型首轮直接作答（不调工具）时 research_scope_decided 根本不会发，这条错的就是用户唯一
+ * 看到的范围。书多到列不下时沿用 scopeSummaryOf 的说法（「全部可检索的书（N 本）」），
+ * 不新造第二种文案风格——书单进不了一行副标题，也不是用户想看的信息。
+ */
+export function sandboxScopeSummary(packet: FrozenTaskPacket): string {
+  const ids = packet.searchableBookIds;
+  if (ids.length === 0) return '无可检索的书（仅联网）';
+  if (ids.length > SCOPE_SUMMARY_TITLE_LIMIT) return `全部可检索的书（${ids.length} 本）`;
+  return ids.map(id => `《${packet.bookTitles.get(id) ?? id}》`).join('、');
 }
 
 function bookIdOf(argsJson: string): string {
