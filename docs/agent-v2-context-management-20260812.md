@@ -16,6 +16,30 @@ user message 组成。消息使用 `topic:<名称>`、`book:<书名>` 或 `shelf
 - 旧 NULL-env assistant 只继承严格相邻且带 `env` 的前一条 user；否则环境视为未知。
 - 确认跨环境时，摘要移除旧 `historicalGoal` 和 `referents`，保留已验证约束与 `priorAnswers`。
 
+### 当前摘要生成逻辑
+
+```text
+assistant 落库
+  -> 最近消息超过约 2400 token
+  -> 保留最新约 2000 token 原文
+  -> 将更早消息分批生成 SummaryPatch
+  -> 代码校验、合并并裁到约 1000 token
+  -> CAS 写回 rolling summary
+```
+
+- 每次最多读取 60 条消息；单条摘要输入最多约 800 token，单批最多约 3000 token，每轮最多 3 批。
+- 摘要保存的是历史目标、用户上下文/约束/决定、长距离指代、旧回答、纠正和未完成问题，不保存证据
+  原文、工具结果或思考过程。
+- 模型使用 `summary` 路由，`thinking=false`、JSON 输出、`temperature=0`；生成失败不阻断回答交付。
+
+摘要器目前**没有单独的 system role message**，全部指令放在一条 user message 中。核心提示词是：
+
+> 你是对话状态摘要器。基于旧摘要与移出的已完成对话轮，输出严格 JSON 的 SummaryPatch；只记录
+> 可延续的会话状态，不把历史目标当成当前目标，不猜测可信度，不输出证据原文、工具结果或思考
+> 过程，所有引用必须使用输入中的真实 messageId。
+
+该消息还会附带 SummaryPatch schema、一个 few-shot 示例、旧摘要 JSON 和本次移出的原始消息。
+
 仍需关注：环境目前使用展示名，主题改名会产生新边界，同名主题无法区分；若未来要求严格隔离，
 应改用稳定 ID 或按主题创建独立 conversation。
 
