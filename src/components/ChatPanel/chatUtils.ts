@@ -223,21 +223,6 @@ export function formatMessageTime(ts: number, now = Date.now()): string {
   return sameDay ? hm : `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
 }
 
-/**
- * 引用 chip 上的「证据范围」：书名去重后拼成 《A》+《B》，网页引用尾随「+ 网页」。
- * bookTitle 缺省（单书情境）回落「本书」——这里不查库，只用回答自带的归因。
- */
-export function evidenceScopeLabel(citations?: Citation[], webCitations?: WebCitation[]): string | null {
-  const titles: string[] = [];
-  for (const c of citations ?? []) {
-    const t = c.bookTitle ? `《${c.bookTitle}》` : '本书';
-    if (!titles.includes(t)) titles.push(t);
-  }
-  const hasWeb = (webCitations ?? []).length > 0;
-  if (titles.length === 0) return hasWeb ? '网页' : null;
-  return hasWeb ? `${titles.join('+')} + 网页` : titles.join('+');
-}
-
 /** BEV-329 PR2：安全地提取 URL 的域名，失败时返回原串截断。 */
 export function safeHostname(url: string): string {
   try {
