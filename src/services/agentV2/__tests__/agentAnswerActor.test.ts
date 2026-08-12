@@ -274,9 +274,10 @@ describe('agentAnswerActor · 冻结任务包', () => {
     await createAgentAnswerActor(services)
       .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
 
+    // messageId 一路带到冻结包：Context Manifest 靠它把每段近期原文追回原始消息
     expect(seen!.packet.recalledMemories.recentTurns).toEqual([
-      { role: 'user', content: '第一点是什么？' },
-      { role: 'assistant', content: '第一点是……' },
+      { role: 'user', content: '第一点是什么？', messageId: 'm1' },
+      { role: 'assistant', content: '第一点是……', messageId: 'm2' },
     ]);
     // 没有可用摘要（本会话没写过）时不注入摘要段，不编空壳
     expect(seen!.packet.recalledMemories.summaryText).toBeUndefined();

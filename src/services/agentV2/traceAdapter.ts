@@ -7,7 +7,7 @@
  * （token 级噪音），事件本身照常落盘。
  */
 
-import type { AgentRuntimeEvent, TranscriptEntry } from './protocol';
+import type { AgentRuntimeEvent, ContextManifest, TranscriptEntry } from './protocol';
 import type { AgentEventSink } from './services';
 import type { LlmUsage } from '../llm/types';
 import {
@@ -122,7 +122,13 @@ export type AgentLoopTraceInfo =
       stage: 'citation_promotion';
       promoted: number;
       issues: Array<{ alias: string; code: string; message: string }>;
-    };
+    }
+  /**
+   * 本轮起始上下文的记账单（上下文架构方案 §4.4）。落这条的理由与上面四类同源：
+   * 「答案没提到那本书」既可能是摘要里压根没有、也可能是有但被预算砍了，
+   * 没有 Manifest 时两者在 trace 里长得一模一样。
+   */
+  | { stage: 'context_manifest'; manifest: ContextManifest };
 
 function describeAgentLoop(info: AgentLoopTraceInfo): string {
   switch (info.stage) {
@@ -141,6 +147,19 @@ function describeAgentLoop(info: AgentLoopTraceInfo): string {
         + (info.issues.length > 0
           ? ` · 剥离 ${info.issues.map(issue => `${issue.alias || '?'}(${issue.code})`).join('、')}`
           : '');
+    case 'context_manifest': {
+      const { budget, entries } = info.manifest;
+      const included = entries.filter(entry => entry.status === 'included');
+      const excluded = entries.length - included.length;
+      const byProvider = new Map<string, number>();
+      for (const entry of included) {
+        byProvider.set(entry.provider, (byProvider.get(entry.provider) ?? 0) + entry.tokens);
+      }
+      const breakdown = [...byProvider].map(([provider, tokens]) => `${provider}=${tokens}`).join(' · ');
+      return `[上下文] ${included.length} 段 / ${budget.used} token${budget.limit > 0 ? `（上限 ${budget.limit}）` : ''}`
+        + (breakdown ? ` · ${breakdown}` : '')
+        + (excluded > 0 ? ` · 排除 ${excluded} 段` : '');
+    }
   }
 }
 

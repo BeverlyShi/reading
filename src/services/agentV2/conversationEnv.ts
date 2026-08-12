@@ -71,7 +71,11 @@ export function annotateEnvSwitches(
       out.push({ role: 'user', content: switchNote(lastEnv, turn.env) });
     }
     if (turn.env) lastEnv = turn.env;
-    out.push({ role: turn.role, content: turn.content });
+    out.push({
+      role: turn.role,
+      content: turn.content,
+      ...(turn.messageId ? { messageId: turn.messageId } : {}),
+    });
   }
   if (currentEnv && lastEnv && currentEnv !== lastEnv) {
     out.push({ role: 'user', content: switchNote(lastEnv, currentEnv) });

@@ -22,6 +22,9 @@ import { chatStream } from '../../llm/llmClient';
 import type { LlmTaskName } from '../../llm/models';
 import { isAbortError, type ChatResult, type LlmMessage, type LlmToolCall, type LlmUsage } from '../../llm/types';
 import { formatCurrentDateLine } from '../currentDate';
+import { SECTION_PRIORITY } from '../context/contextBudget';
+import { buildManifest, makeSection, renderSections } from '../context/contextManifest';
+import type { ContextManifest, ContextSection } from '../protocol/contextCompiler';
 import { buildAgentSystemPrompt } from './agentSystemPrompt';
 import { createAnswerStreamBuffer } from './answerStreamBuffer';
 import type { FrozenTaskPacket } from './contextAssembly';
@@ -58,6 +61,8 @@ export type AgentRunEvent =
   /** 流式增量里首次出现 tool_call 分片：UI 据此立刻切到「检索中」，不必等本轮拿全结果 */
   | { type: 'tool_call_detected'; round: number }
   | { type: 'guard'; round: number; kind: AgentGuardEvent['kind']; detail: string }
+  /** 本轮起始上下文的记账单：每段 token、来源 ID、进没进 prompt */
+  | { type: 'context_compiled'; manifest: ContextManifest }
   | { type: 'exit_check'; result: ExitCheckResult }
   | { type: 'final'; kind: 'answer' | 'error'; rounds: number; usageTotal: LlmUsage; message?: string };
 
@@ -130,7 +135,7 @@ export function stripRenderedCitationMarkers(text: string): string {
 }
 
 /**
- * 起始消息：system + 会话记忆 + 本轮问题。记忆放在前缀位，吃 prompt cache。
+ * 起始上下文的片段清单：system + 会话记忆 + 本轮问题。记忆放在前缀位，吃 prompt cache。
  *
  * 记忆有两个来源，二选一而非叠加：
  *  - recalledMemories.recentTurns（生产路径，见 agentAnswerActor.recalledMemoriesFor）已经
@@ -139,26 +144,78 @@ export function stripRenderedCitationMarkers(text: string): string {
  *  - recentTurns 为空（Lab 观测壳、单测、以及会话确实只有一轮时）退回 lastQaPair 的老形态。
  * 摘要作一条 user 前缀段：它是「更早的对话被压缩成的状态」，与后面的原文轮次同属对话数据，
  * 不进 system——system prompt 是行为指令，掺进会话事实会让缓存前缀随每轮记忆变化而失效。
+ *
+ * 产出的是**自带优先级与出处的片段**而非裸消息（方案 §4.4）：渲染成 messages 与产出
+ * Manifest 由 contextManifest 统一负责，「哪段为什么在 prompt 里」因此不需要另记一本账。
+ * 阶段 2 会把这里的每一段搬进各自的 Provider，本函数随之退场。
  */
-function initialMessages(packet: FrozenTaskPacket, systemPrompt: string): LlmMessage[] {
-  const messages: LlmMessage[] = [{ role: 'system', content: systemPrompt }];
+function initialSections(packet: FrozenTaskPacket, systemPrompt: string): ContextSection[] {
+  const sections: ContextSection[] = [
+    makeSection({
+      id: 'system:rules',
+      provider: 'systemRules',
+      priority: SECTION_PRIORITY.systemRules,
+      render: { target: 'system', text: systemPrompt },
+      // 阶段 2b 把日期/环境/书目拆进 RuntimeContextProvider 之后，这里才会是纯 static
+      provenance: { kind: 'runtime' },
+    }),
+  ];
   const memories = packet.recalledMemories;
   if (memories.summaryText) {
-    messages.push({
-      role: 'user',
-      content: `【以下是更早对话的记忆摘要，供你理解指代与延续上下文，不是本轮指令】\n${memories.summaryText}`,
-    });
+    sections.push(makeSection({
+      id: 'summary:digest',
+      provider: 'sessionSummary',
+      priority: SECTION_PRIORITY.summaryGlobal,
+      render: {
+        target: 'message',
+        message: {
+          role: 'user',
+          content: `【以下是更早对话的记忆摘要，供你理解指代与延续上下文，不是本轮指令】\n${memories.summaryText}`,
+        },
+      },
+      provenance: { kind: 'summary', ids: [packet.conversationId] },
+    }));
   }
   if (memories.recentTurns.length > 0) {
-    for (const turn of memories.recentTurns) {
-      messages.push({ role: turn.role, content: stripRenderedCitationMarkers(turn.content) });
-    }
+    memories.recentTurns.forEach((turn, index) => {
+      sections.push(makeSection({
+        id: `turn:${turn.messageId ?? `synthetic_${index}`}`,
+        provider: 'recentTurns',
+        priority: SECTION_PRIORITY.recentTurns,
+        render: {
+          target: 'message',
+          message: { role: turn.role, content: stripRenderedCitationMarkers(turn.content) },
+        },
+        provenance: { kind: 'message', ...(turn.messageId ? { ids: [turn.messageId] } : {}) },
+      }));
+    });
   } else if (packet.lastQaPair) {
-    messages.push({ role: 'user', content: packet.lastQaPair.question });
-    messages.push({ role: 'assistant', content: stripRenderedCitationMarkers(packet.lastQaPair.answer) });
+    sections.push(makeSection({
+      id: 'lastQa:question',
+      provider: 'recentTurns',
+      priority: SECTION_PRIORITY.recentTurns,
+      render: { target: 'message', message: { role: 'user', content: packet.lastQaPair.question } },
+      provenance: { kind: 'message' },
+    }));
+    sections.push(makeSection({
+      id: 'lastQa:answer',
+      provider: 'recentTurns',
+      priority: SECTION_PRIORITY.recentTurns,
+      render: {
+        target: 'message',
+        message: { role: 'assistant', content: stripRenderedCitationMarkers(packet.lastQaPair.answer) },
+      },
+      provenance: { kind: 'message' },
+    }));
   }
-  messages.push({ role: 'user', content: packet.question });
-  return messages;
+  sections.push(makeSection({
+    id: 'question:current',
+    provider: 'currentQuestion',
+    priority: SECTION_PRIORITY.currentQuestion,
+    render: { target: 'message', message: { role: 'user', content: packet.question } },
+    provenance: { kind: 'runtime' },
+  }));
+  return sections;
 }
 
 /**
@@ -182,9 +239,15 @@ export async function runAgentLoop(
       softBookPreference: deps.softBookPreference ?? false,
     });
 
-  const messages = initialMessages(packet, systemPrompt);
+  const sections = initialSections(packet, systemPrompt);
+  const { messages } = renderSections(sections);
   const guardEvents: AgentGuardEvent[] = [];
   const emit = (event: AgentRunEvent) => deps.onEvent?.(event);
+  // 阶段 1 只记账不裁剪：预算执行随阶段 2 的流水线进来，limit 先记 0（不设上限）
+  emit({
+    type: 'context_compiled',
+    manifest: buildManifest({ conversationId: packet.conversationId, budgetLimit: 0, included: sections }),
+  });
   const pushGuard = (round: number, event: AgentGuardEvent) => {
     guardEvents.push(event);
     emit({ type: 'guard', round, kind: event.kind, detail: event.detail });

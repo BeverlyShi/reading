@@ -1,5 +1,6 @@
 export * from './answer';
 export * from './context';
+export * from './contextCompiler';
 export * from './primitives';
 export * from './refs';
 export * from './registry';

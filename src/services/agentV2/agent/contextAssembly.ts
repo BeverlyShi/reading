@@ -46,6 +46,11 @@ export interface AgentQaPair {
 export interface AgentMemoryTurn {
   role: 'user' | 'assistant';
   content: string;
+  /**
+   * 这一轮的原始消息 ID，供 Context Manifest 记出处（「这段哪来的」要能追回原材料）。
+   * 环境切换标注等合成轮没有对应的库内消息，缺省即「不是从某条消息来的」。
+   */
+  messageId?: string;
 }
 
 /**
@@ -170,7 +175,11 @@ export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPa
     ...(summaryText ? { summaryText } : {}),
     recentTurns: (input.recalledMemories?.recentTurns ?? [])
       .filter(turn => trimmed(turn.content))
-      .map(turn => ({ role: turn.role, content: turn.content.trim() })),
+      .map(turn => ({
+        role: turn.role,
+        content: turn.content.trim(),
+        ...(turn.messageId ? { messageId: turn.messageId } : {}),
+      })),
   };
 
   return {

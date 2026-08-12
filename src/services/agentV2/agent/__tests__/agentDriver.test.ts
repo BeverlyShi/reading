@@ -343,6 +343,7 @@ describe('runAgentLoop 出口与失败', () => {
     await runAgentLoop(packetOf(), h.deps);
     const types = h.events.map(e => e.type);
     expect(types).toEqual([
+      'context_compiled',
       'round_started',
       'tool_call_detected',
       'model_call',
@@ -365,6 +366,92 @@ describe('runAgentLoop 出口与失败', () => {
     await runAgentLoop(packetOf(), h.deps);
     const toolEvent = h.events.find(e => e.type === 'tool_result');
     expect(toolEvent).toMatchObject({ resultCount: 0, evidenceAliases: [] });
+  });
+});
+
+describe('runAgentLoop 上下文记账单', () => {
+  function manifestOf(events: AgentRunEvent[]) {
+    const event = events.find(e => e.type === 'context_compiled');
+    if (event?.type !== 'context_compiled') throw new Error('没有发出 context_compiled 事件');
+    return event.manifest;
+  }
+
+  it('起始上下文每一段都记进单子，条目顺序与真发出去的消息一一对应', async () => {
+    const h = harness([answerResult('答案')]);
+    await runAgentLoop(
+      packetOf({
+        recalledMemories: {
+          summaryText: '{"openThreads":["福贵的结局"]}',
+          recentTurns: [
+            { role: 'user', content: '第一点是什么？', messageId: 'm_1' },
+            { role: 'assistant', content: '第一点是……', messageId: 'm_2' },
+          ],
+        },
+      }),
+      h.deps,
+    );
+    expect(manifestOf(h.events).entries.map(entry => entry.id)).toEqual([
+      'system:rules',
+      'summary:digest',
+      'turn:m_1',
+      'turn:m_2',
+      'question:current',
+    ]);
+    // 一段 system + 三条独立消息片段 = 四条消息
+    expect(h.sentMessages[0]).toHaveLength(5);
+  });
+
+  it('条目带来源 ID：近期原文追得回是哪条消息，摘要追得回是哪个会话', async () => {
+    const h = harness([answerResult('答案')]);
+    await runAgentLoop(
+      packetOf({
+        recalledMemories: {
+          summaryText: '{"a":1}',
+          recentTurns: [{ role: 'user', content: '甲', messageId: 'm_7' }],
+        },
+      }),
+      h.deps,
+    );
+    const entries = manifestOf(h.events);
+    expect(entries.entries.find(e => e.id === 'turn:m_7')?.provenance).toEqual({
+      kind: 'message',
+      ids: ['m_7'],
+    });
+    expect(entries.entries.find(e => e.id === 'summary:digest')?.provenance).toEqual({
+      kind: 'summary',
+      ids: ['conv_1'],
+    });
+  });
+
+  it('环境切换标注这类合成轮没有 messageId，落成 synthetic 序号而不是撞 id', async () => {
+    const h = harness([answerResult('答案')]);
+    await runAgentLoop(
+      packetOf({
+        recalledMemories: {
+          recentTurns: [
+            { role: 'user', content: '（用户此处从主题「A」切换到主题「B」。）' },
+            { role: 'user', content: '（用户此处从主题「B」切换到主题「C」。）' },
+          ],
+        },
+      }),
+      h.deps,
+    );
+    const ids = manifestOf(h.events).entries.map(entry => entry.id);
+    expect(ids).toContain('turn:synthetic_0');
+    expect(ids).toContain('turn:synthetic_1');
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('used 与真实 prompt 估算同口径，且不可裁剪段永远在单子里', async () => {
+    const h = harness([answerResult('答案')]);
+    await runAgentLoop(packetOf(), h.deps);
+    const manifest = manifestOf(h.events);
+    expect(manifest.conversationId).toBe('conv_1');
+    expect(manifest.budget.used).toBe(
+      manifest.entries.reduce((sum, entry) => sum + entry.tokens, 0),
+    );
+    expect(manifest.entries.every(entry => entry.status === 'included')).toBe(true);
+    expect(manifest.entries.map(entry => entry.id)).toEqual(['system:rules', 'question:current']);
   });
 });
 

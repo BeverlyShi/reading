@@ -159,7 +159,12 @@ async function recalledMemoriesFor(task: FrozenTask): Promise<AgentRecalledMemor
     ...(summaryText ? { summaryText } : {}),
     recentTurns: annotateEnvSwitches(
       trimRecentTurns(turns, TOKEN_BUDGET.recentMax)
-        .map(turn => ({ role: turn.role, content: turn.content, ...(turn.env ? { env: turn.env } : {}) })),
+        .map(turn => ({
+          role: turn.role,
+          content: turn.content,
+          messageId: turn.messageId,
+          ...(turn.env ? { env: turn.env } : {}),
+        })),
       currentEnv,
     ),
   };
@@ -449,6 +454,11 @@ function adaptDriverEvent(
         detail: event.detail,
         round: event.round,
       });
+      break;
+    case 'context_compiled':
+      // 只落 trace，不发 runtime 事件：Manifest 带内部 message/evidence id，
+      // 而 runtime 事件是给进度 UI 看的、禁止携带内部 id
+      traceV2AgentLoop(researchSessionId, { stage: 'context_manifest', manifest: event.manifest });
       break;
     case 'exit_check':
       traceV2AgentLoop(researchSessionId, { stage: 'exit_check', ...event.result });
