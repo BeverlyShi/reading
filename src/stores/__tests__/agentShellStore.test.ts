@@ -2,7 +2,10 @@
  * agentShellStore.test.ts — 全局 Agent 外壳状态（悬浮球 + 右侧浮层面板）
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { useAgentShellStore, type AgentEnv } from '../agentShellStore';
+import {
+  useAgentShellStore, defaultAnchor, readPersistedAnchor, type AgentEnv,
+} from '../agentShellStore';
+import { BALL, clampBall } from '@/components/ChatPanel/anchorGeometry';
 import type { Citation } from '@/services/aiChatService';
 import type { Book } from '@/types/book';
 
@@ -30,8 +33,10 @@ function workspaceEnv(over: Partial<AgentEnv> = {}): AgentEnv {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   useAgentShellStore.setState({
-    open: false, pinned: false, runState: 'idle', env: null, pendingContext: null, citationJump: null,
+    open: false, pinned: false, runState: 'idle', anchor: defaultAnchor(),
+    env: null, pendingContext: null, citationJump: null,
   });
 });
 
@@ -60,6 +65,68 @@ describe('agentShellStore', () => {
     expect(s().pinned).toBe(true);
     s().togglePin();
     expect(s().pinned).toBe(false);
+  });
+
+  it('默认锚点在右下角浮动；拖动过程不落盘，commitAnchor 才落盘', () => {
+    const s = () => useAgentShellStore.getState();
+    expect(s().anchor).toEqual(defaultAnchor());
+    s().setAnchor({ mode: 'float', x: 300, y: 200 });
+    expect(s().anchor).toEqual({ mode: 'float', x: 300, y: 200 });
+    // 过程态只在内存里：拖动期每次 mousemove 都写盘没必要
+    expect(localStorage.getItem('agent.anchor')).toBeNull();
+    s().commitAnchor();
+    expect(JSON.parse(localStorage.getItem('agent.anchor')!)).toEqual({ mode: 'float', x: 300, y: 200 });
+  });
+
+  it('dockTo 停靠即展开；关面板不丢停靠偏好', () => {
+    const s = () => useAgentShellStore.getState();
+    s().dockTo('left');
+    expect(s().anchor).toEqual({ mode: 'dock', side: 'left' });
+    expect(s().open).toBe(true);
+    s().closePanel();
+    // 球停回该侧边缘当入口，偏好留着：再点即以侧栏形态展开
+    expect(s().anchor).toEqual({ mode: 'dock', side: 'left' });
+    expect(JSON.parse(localStorage.getItem('agent.anchor')!)).toEqual({ mode: 'dock', side: 'left' });
+  });
+
+  it('undock 回浮动，坐标夹回视口', () => {
+    const s = () => useAgentShellStore.getState();
+    s().dockTo('right');
+    s().undock(500, 400);
+    expect(s().anchor).toEqual({ mode: 'float', x: 500, y: 400 });
+    s().undock(-999, 99999);
+    expect(s().anchor).toEqual({
+      mode: 'float',
+      ...clampBall(-999, 99999, window.innerWidth, window.innerHeight),
+    });
+    // 夹取真的生效（球整体可见）
+    expect(s().anchor).toMatchObject({ x: BALL / 2 });
+  });
+
+  it('readPersistedAnchor：好数据读回，坏数据一律回默认', () => {
+    localStorage.setItem('agent.anchor', JSON.stringify({ mode: 'dock', side: 'right' }));
+    expect(readPersistedAnchor()).toEqual({ mode: 'dock', side: 'right' });
+
+    localStorage.setItem('agent.anchor', JSON.stringify({ mode: 'float', x: 120, y: 90 }));
+    expect(readPersistedAnchor()).toEqual({ mode: 'float', x: 120, y: 90 });
+
+    for (const bad of ['不是 json', 'null', '[]', '{"mode":"dock"}', '{"mode":"dock","side":"up"}',
+      '{"mode":"float"}', '{"mode":"float","x":"12","y":9}', '{"mode":"float","x":null,"y":null}',
+      '{"mode":"floaty","x":1,"y":2}']) {
+      localStorage.setItem('agent.anchor', bad);
+      expect(readPersistedAnchor(), bad).toEqual(defaultAnchor());
+    }
+
+    localStorage.removeItem('agent.anchor');
+    expect(readPersistedAnchor()).toEqual(defaultAnchor());
+  });
+
+  it('readPersistedAnchor：视口外的旧坐标读进来先夹回视口', () => {
+    localStorage.setItem('agent.anchor', JSON.stringify({ mode: 'float', x: 99999, y: 99999 }));
+    expect(readPersistedAnchor()).toEqual({
+      mode: 'float',
+      ...clampBall(99999, 99999, window.innerWidth, window.innerHeight),
+    });
   });
 
   it('运行态三态流转；同值不产生新状态', () => {

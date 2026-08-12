@@ -1,5 +1,5 @@
 import { Fragment, useEffect } from 'react';
-import { Sparkles, ChevronDown, Trash2, AlertTriangle, TriangleAlert, Wand2, Loader2, Square, X, BookOpen, Pin, PinOff } from 'lucide-react';
+import { Sparkles, ChevronDown, Trash2, AlertTriangle, TriangleAlert, Wand2, Loader2, Square, X, BookOpen, Pin, PinOff, PictureInPicture2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { conversationKeyFor } from '@/services/conversationKey';
@@ -30,6 +30,8 @@ function EnvDivider({ label }: { label: string }) {
 interface ChatPanelProps {
   /** 标题栏兼作浮层拖动把手（由 GlobalAgentDock 传入；窄屏不给） */
   onHeaderMouseDown?: (e: React.MouseEvent) => void;
+  /** 从侧栏还原成悬浮浮窗；只有停靠态才有值，有值才渲染那颗按钮 */
+  onUndock?: () => void;
 }
 
 /**
@@ -38,7 +40,7 @@ interface ChatPanelProps {
  * 环境不再由调用方穿透 props，一律从 agentShellStore 取：面板只有一处挂载点
  * （GlobalAgentDock），当前在哪本书/哪个主题由页面自己 publishEnv 发布。
  */
-export function ChatPanel({ onHeaderMouseDown }: ChatPanelProps = {}) {
+export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) {
   // 当前环境：书架页三者皆空（无锚点书、无研究范围、无画布镜头）
   const env = useAgentShellStore(s => s.env);
   const book = env?.book;
@@ -153,6 +155,18 @@ export function ChatPanel({ onHeaderMouseDown }: ChatPanelProps = {}) {
                 <Trash2 className="h-4 w-4" />
               </button>
             </>
+          )}
+          {/* 还原悬浮球：仅停靠态给（浮窗态本来就是浮着的），点了正文的让位随之撤销 */}
+          {onUndock && (
+            <button
+              type="button"
+              onClick={onUndock}
+              title="还原为悬浮浮窗"
+              className="inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md text-muted-foreground/70
+                         hover:text-foreground hover:bg-foreground/[0.06] transition-colors"
+            >
+              <PictureInPicture2 className="h-4 w-4" />
+            </button>
           )}
           {/* 固定：钉住后点面板外部不再关闭（Esc 与 ✕ 不受影响）。恒常可见——空对话时也要能先钉住再问 */}
           <button
