@@ -75,6 +75,33 @@ export interface MemoryScope {
   bookIds: string[];
 }
 
+/** scope 是否「什么都没指向」——两侧都空的标签等于没打标签，一律走全局桶 */
+export function isEmptyScope(scope: MemoryScope | undefined): boolean {
+  return !scope || (scope.topicIds.length === 0 && scope.bookIds.length === 0);
+}
+
+/**
+ * 桶的归并键：两侧 id 各自排序后拼串（`t:A,B|b:x,y`）。写入侧靠它找桶、投影侧靠它排查，
+ * 全仓只有这一份实现——两份各自演进的键会让同一个范围写进两个桶，那正是分桶要解决的问题。
+ *
+ * 注意 key 相等是**严格相等**：显式问 A+B 时 key 是 `t:A,B|b:`，与只讨论 A 的 `t:A|b:`
+ * 不是同一个桶。这是对的——在 A+B 语境下定的目标不该覆盖只讨论 A 时定的目标；召回时靠
+ * 「桶的 scope 与本轮 taskScope 求交」把它捞回来，不靠 key 相等。
+ */
+export function scopeKey(scope: MemoryScope): string {
+  const topics = [...scope.topicIds].sort().join(',');
+  const books = [...scope.bookIds].sort().join(',');
+  return `t:${topics}|b:${books}`;
+}
+
+/** 历史目标条目：会话全局桶与各 scope 桶共用同一形状 */
+export interface SummaryGoal {
+  text: string;
+  sourceMessageId: string;
+  /** 归属范围（可选，缺省即全局桶，见 MemoryScope）；在桶里时与桶的 scope 一致 */
+  scope?: MemoryScope;
+}
+
 /** 用户在对话里补充的背景事实。scope 语义见 MemoryScope（可选，缺省即全局桶） */
 export interface SummaryUserContext {
   text: string;
@@ -160,9 +187,45 @@ export interface SummaryCorrection {
   correction: string;
 }
 
+/**
+ * 一个范围下的独立记忆桶（方案 §4.2）。桶内各字段的更新互不影响别的桶——这是分桶与
+ * 「逐条贴 scope」的本质区别：**标签只管读，桶才管写**。
+ *
+ * 逐条贴标签解决的是「这条要不要注入」，解决不了「写入和裁剪时互不覆盖」：activeGoal 是
+ * 标量，主题 C 定了目标就把主题 A 的目标原地覆盖掉了，事后再精确的投影也救不回一个已经
+ * 不存在的值；referents 按 expression upsert，A 和 B 各自的「第二点」后者盖前者；共享
+ * token 预算下聊得久的主题会把别的主题整个挤出去。桶把这三件事各自关进自己的范围里。
+ *
+ * 桶内条目仍然带着自己的 scope 章（与桶的 scope 同值）：投影记账与线上排查都要看它，
+ * 而且条目从桶里被读出来合并进 digest 之后，那一份 scope 就是它唯一的出身证明。
+ */
+export interface ScopedSessionMemory {
+  scope: MemoryScope;
+  activeGoal?: SummaryGoal;
+  userProvidedContext: SummaryUserContext[];
+  decisions: SummaryDecision[];
+  referents: SummaryReferent[];
+  priorAnswers: SummaryPriorAnswer[];
+  openThreads: SummaryOpenThread[];
+}
+
+/**
+ * 滚动摘要的状态。
+ *
+ * **扁平数组 = 会话全局桶**，装着全部存量记忆与所有「拿不准归属」的新记忆；
+ * `scopedMemories` 是按范围分开的桶，只装拿到了非空 scope 的新记忆。
+ *
+ * 两者并存不是过渡态，是长期形态：存量数据永不迁移、永不搬家（搬家需要为每条历史记忆
+ * 重新判定归属，判错就是静默失忆），而「不确定归属的记忆本就该进全局桶每轮必注入」。
+ * 因此这里没有「等分桶铺开了就把扁平数组删掉」的路线图——它是全局桶的物理形态。
+ *
+ * constraints / corrections **只在全局桶**：约束与纠正是会话级的（「以后都用中文回答」
+ * 不属于某个主题，「刚才那句说错了」跟着被纠正的对象走而不是跟着资料走），分桶只会让它们
+ * 在别的主题下失效。
+ */
 export interface RollingSummaryState {
   /** 持久化兼容名；注入 agent 时投影为 historicalGoal，绝不是当前任务目标。 */
-  activeGoal?: { text: string; sourceMessageId: string; scope?: MemoryScope };
+  activeGoal?: SummaryGoal;
   userProvidedContext: SummaryUserContext[];
   constraints: SummaryConstraint[];
   decisions: SummaryDecision[];
@@ -170,6 +233,8 @@ export interface RollingSummaryState {
   priorAnswers: SummaryPriorAnswer[];
   openThreads: SummaryOpenThread[];
   corrections: SummaryCorrection[];
+  /** 按范围分开的记忆桶；旧摘要没有这一位完全合法（缺省即「只有全局桶」） */
+  scopedMemories?: ScopedSessionMemory[];
 }
 
 /**

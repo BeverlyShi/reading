@@ -29,6 +29,7 @@ import type { AgentBookRef, AgentQaPair, AgentRecalledMemories } from './agent/c
 import { buildAgentRunPlan, webAllowedFor } from './agent/runPlan';
 import { LIBRARY_LIST_LIMIT } from './agent/agentSystemPrompt';
 import { isSummaryUsable, trimRecentTurns } from './context/conversationMemory';
+import { allBuckets } from './summary/scopedBuckets';
 import { resolveTaskScopeFor } from './context/taskScopeWiring';
 import { createDriverEventAdapter, sandboxScopeSummary, summarizeToolArgs } from './agentRunEventAdapter';
 import { TOKEN_BUDGET } from './tokens';
@@ -175,7 +176,12 @@ async function recalledMemoriesFor(
     },
     // 换过环境就不给 referents，同 summaryDigest 的口径：它们是把指代拉向旧对象的力量本身，
     // 拿它去解析「这个主题」只会把范围定回上一个主题的书
-    referents: envChanged ? [] : usableSummary?.state.referents ?? [],
+    //
+    // 全局桶与各 scope 桶的指代**一起给**（§4.2）：这一步正是在解析本轮范围，范围还没定下来，
+    // 按范围先筛一遍是循环论证；漏给某个桶的指代只会让「刚才那本」解析不出来。
+    referents: envChanged
+      ? []
+      : (usableSummary ? allBuckets(usableSummary.state).flatMap(bucket => bucket.referents) : []),
     envChanged,
   };
 }

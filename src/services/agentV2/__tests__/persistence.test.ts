@@ -249,6 +249,30 @@ describe('SqlAgentRepository round-trip', () => {
     expect((await repo.loadRollingSummary('conv-1'))?.status).toBe('stale');
   });
 
+  // §4.2：桶落在 state 的 JSON 里，没有 schema 改动。解析侧漏读这一位的话，分桶写进去了
+  // 却每次读回来都只剩全局桶——线上表现就是「记忆写了等于没写」，且完全静默。
+  it('scopedMemories 原样往返：读回来的桶与写进去的一模一样', async () => {
+    const repo = new SqlAgentRepository();
+    await conversationStore.createConversation({ id: 'conv-1' });
+    const bucket = {
+      scope: { topicIds: ['topic_a'], bookIds: [] },
+      activeGoal: { text: '制定戒糖计划', sourceMessageId: 'm1', scope: { topicIds: ['topic_a'], bookIds: [] } },
+      userProvidedContext: [], decisions: [], referents: [], priorAnswers: [],
+      openThreads: [{ text: '还没定碳水上限', sourceMessageId: 'm1', status: 'open' as const }],
+    };
+    await summaryStore.saveRollingSummary({
+      conversationId: 'conv-1', version: 1, schemaVersion: 1, summarizerVersion: 'v',
+      status: 'current', coveredThroughMessageId: 'm1', sourceHash: 'h',
+      state: {
+        userProvidedContext: [], constraints: [], decisions: [], referents: [],
+        priorAnswers: [], openThreads: [], corrections: [], scopedMemories: [bucket],
+      },
+    }, null);
+
+    const row = await repo.loadRollingSummary('conv-1');
+    expect(row?.state.scopedMemories).toEqual([bucket]);
+  });
+
   // A3-c：markSummaryFailed 必须是 UPSERT——新会话第一次维护就失败时压根还没有摘要行，
   // 老的 UPDATE 版本是彻底的空操作，失败信号（UI 降级提示）就此丢失。
   it('markSummaryFailed 对无摘要行的会话 UPSERT 出一行 failed', async () => {

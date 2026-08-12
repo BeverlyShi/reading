@@ -43,6 +43,18 @@ function parseState(raw: string): RollingSummaryState {
   const base = emptyState();
   const arr = <K extends keyof RollingSummaryState>(k: K): RollingSummaryState[K] =>
     (Array.isArray(parsed[k]) ? parsed[k] : base[k]) as RollingSummaryState[K];
+  // 分桶（§4.2）：整段原样带回，没有这一位的旧行照旧只有全局桶。桶里的数组同样要挡住
+  // 「字段丢了」的行——桶结构残缺会在写入侧炸成 "not iterable"，与上面各数组同一个理由。
+  const buckets = Array.isArray(parsed.scopedMemories)
+    ? parsed.scopedMemories.filter(b => b && typeof b === 'object' && typeof b.scope === 'object').map(b => ({
+      ...b,
+      userProvidedContext: Array.isArray(b.userProvidedContext) ? b.userProvidedContext : [],
+      decisions: Array.isArray(b.decisions) ? b.decisions : [],
+      referents: Array.isArray(b.referents) ? b.referents : [],
+      priorAnswers: Array.isArray(b.priorAnswers) ? b.priorAnswers : [],
+      openThreads: Array.isArray(b.openThreads) ? b.openThreads : [],
+    }))
+    : [];
   return {
     activeGoal: parsed.activeGoal,
     userProvidedContext: arr('userProvidedContext'),
@@ -52,6 +64,7 @@ function parseState(raw: string): RollingSummaryState {
     priorAnswers: arr('priorAnswers'),
     openThreads: arr('openThreads'),
     corrections: arr('corrections'),
+    ...(buckets.length > 0 ? { scopedMemories: buckets } : {}),
   };
 }
 
