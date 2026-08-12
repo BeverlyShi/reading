@@ -2,7 +2,7 @@
  * MessageBubble.meta.test.tsx — 用户消息 meta（环境 + 时间）与「空回答只出研究卡」
  */
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MessageBubble } from '../components/MessageBubble';
 import type { AIChatMessage } from '@/services/aiChatService';
 
@@ -76,5 +76,69 @@ describe('MessageBubble · 在飞的空回答', () => {
 
     expect(container.querySelector('.prose')).not.toBeNull();
     expect(screen.getByText('组织回答')).toBeTruthy();
+  });
+});
+
+describe('MessageBubble · 引文列表', () => {
+  it('只保留展开入口，不再显示证据范围', () => {
+    render(
+      <MessageBubble
+        message={{
+          id: 'a-cited',
+          role: 'assistant',
+          content: '核心结论[E1]',
+          createdAt: Date.now(),
+          citations: [{
+            no: 1,
+            chunkIndex: 1,
+            quote: '引用正文片段',
+            text: '引用正文片段',
+            jumpCfi: '',
+            highlightCfis: [],
+            bookTitle: '示例书',
+            trust: 'trusted',
+          }],
+        }}
+        {...BASE}
+      />,
+    );
+
+    expect(screen.queryByText(/^证据范围/)).toBeNull();
+    expect(screen.queryByText(/《示例书》/)).toBeNull();
+    expect(screen.queryByText(/「引用正文片段」/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '展开引文' }));
+
+    expect(screen.getByRole('button', { name: '收起' })).toBeTruthy();
+    expect(screen.getByText('《示例书》')).toBeTruthy();
+    expect(screen.getByText(/「引用正文片段」/)).toBeTruthy();
+  });
+
+  it('Markdown 表格单元格内的 [C1] 渲染为引用角标', () => {
+    const { container } = render(
+      <MessageBubble
+        message={{
+          id: 'a-table-cited',
+          role: 'assistant',
+          content: '| 结论 |\n| --- |\n| 核心事实 [C1] |',
+          createdAt: Date.now(),
+          citations: [{
+            no: 1,
+            chunkIndex: 1,
+            quote: '核心事实',
+            text: '核心事实',
+            jumpCfi: '',
+            highlightCfis: [],
+            trust: 'trusted',
+          }],
+        }}
+        {...BASE}
+      />,
+    );
+
+    const cell = container.querySelector('td');
+    expect(cell?.querySelector('sup')?.textContent).toBe('1');
+    expect(cell?.querySelector('sup')?.className).toContain('align-super');
+    expect(cell?.textContent).not.toContain('[C1]');
   });
 });
