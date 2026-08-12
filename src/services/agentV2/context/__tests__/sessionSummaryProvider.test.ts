@@ -28,11 +28,17 @@ function thread(text: string, sourceMessageId: string, scope?: MemoryScope) {
 
 function packetOf(
   state: RollingSummaryState,
-  opts: { taskScope: TaskScope; allowedBookIds?: string[]; envChanged?: boolean },
+  opts: {
+    taskScope: TaskScope;
+    allowedBookIds?: string[];
+    envChanged?: boolean;
+    /** 本轮书目 = knownBookIds（书还在不在书架上，规则四判据之一） */
+    books?: { bookId: string; title: string }[];
+  },
 ): FrozenTaskPacket {
   return assembleTaskPacket({
     question: '福贵最后剩下了什么？',
-    books: [{ bookId: 'b1', title: '活着' }],
+    books: opts.books ?? [{ bookId: 'b1', title: '活着' }],
     taskScope: opts.taskScope,
     retrievalGrant: { allowedBookIds: opts.allowedBookIds ?? ['b1'], webAllowed: true },
     recalledMemories: {
@@ -144,7 +150,7 @@ describe('SessionSummaryProvider · 兜底规则三：library 模式一条都不
   });
 });
 
-describe('SessionSummaryProvider · 兜底规则四：主题被删 → 降级进全局桶，不丢弃', () => {
+describe('SessionSummaryProvider · 兜底规则四：认不出来的资料 → 降级进全局桶，不丢弃', () => {
   it('scope 的主题都不在现存清单里、又没有 bookId 兜底 → 照常注入', async () => {
     const state = stateWith({
       openThreads: [thread('删掉的主题里的线索', 'm_5', { topicIds: ['topic_gone'], bookIds: [] })],
@@ -156,16 +162,45 @@ describe('SessionSummaryProvider · 兜底规则四：主题被删 → 降级进
     expect(output.excluded ?? []).toEqual([]);
   });
 
-  it('主题被删但还带着 bookId：按 bookId 判，命中不了就筛掉（有据可依才筛）', async () => {
+  it('主题被删但那本书还在书架上：按 bookId 判，命中不了就筛掉（有据可依才筛）', async () => {
     const state = stateWith({
       openThreads: [thread('删掉的主题里的线索', 'm_5', { topicIds: ['topic_gone'], bookIds: ['b9'] })],
     });
     const output = await sessionSummaryProvider.collect(inputOf(
-      packetOf(state, { taskScope: TOPIC_A, allowedBookIds: ['b1'] }),
+      // b9 在本轮书目里（认得出来），只是没进本轮沙箱 → 有据可依，筛掉
+      packetOf(state, {
+        taskScope: TOPIC_A,
+        allowedBookIds: ['b1'],
+        books: [{ bookId: 'b1', title: '活着' }, { bookId: 'b9', title: '许三观卖血记' }],
+      }),
       ['topic_a'],
     ));
     expect(digestOf(output)).toBeUndefined();
     expect((output.excluded ?? []).map(item => item.section.id)).toEqual(['summary:openThread:m_5']);
+  });
+
+  it('主题被删、书也不在本轮书目里（删掉/滑出窗口）→ 救回全局桶，绝不静默消失', async () => {
+    const state = stateWith({
+      openThreads: [thread('删掉的主题里的线索', 'm_5', { topicIds: ['topic_gone'], bookIds: ['b9'] })],
+    });
+    const output = await sessionSummaryProvider.collect(inputOf(
+      // 书目里只有 b1：b9 一个都认不出来 → 当作没打过标签，照常注入
+      packetOf(state, { taskScope: TOPIC_A, allowedBookIds: ['b1'] }),
+      ['topic_a'],
+    ));
+    expect((digestOf(output)?.openThreads as unknown[])).toHaveLength(1);
+    expect(output.excluded ?? []).toEqual([]);
+  });
+
+  it('只打了 bookId 的记忆在那本书被删之后照样在场（规则四对主题和书对称）', async () => {
+    const state = stateWith({
+      openThreads: [thread('读那本被删的书时留下的线索', 'm_7', { topicIds: [], bookIds: ['b9'] })],
+    });
+    const output = await sessionSummaryProvider.collect(
+      inputOf(packetOf(state, { taskScope: TOPIC_A, allowedBookIds: ['b1'] }), ['topic_a']),
+    );
+    expect((digestOf(output)?.openThreads as unknown[])).toHaveLength(1);
+    expect(output.excluded ?? []).toEqual([]);
   });
 });
 
@@ -239,11 +274,23 @@ describe('SessionSummaryProvider · 各类记忆与正文形态', () => {
     expect(digest?.priorAnswers).toEqual([
       { messageRef: 'm_p', summary: '可信旧结论', evidenceIds: [], limitations: [] },
     ]);
-    // envChanged 剥掉的那两项不算「按范围筛掉」，清单里只有真被 scope 拦下的那条
-    expect((output.excluded ?? []).map(item => item.section.id)).toEqual(['summary:openThread:m_9']);
+    // envChanged 剥掉的两项同样进清单（没进 prompt 的都得查得到），但理由写明是环境切换，
+    // 不能让人误以为是 scope 标签打错了
+    const excluded = output.excluded ?? [];
+    expect(excluded.map(item => item.section.id).sort()).toEqual([
+      'summary:goal:m_g',
+      'summary:openThread:m_9',
+      'summary:referent:m_r',
+    ]);
+    expect(excluded.every(item => item.status === 'filtered_scope')).toBe(true);
+    for (const id of ['summary:goal:m_g', 'summary:referent:m_r']) {
+      expect(excluded.find(item => item.section.id === id)?.reason).toContain('环境已切换');
+    }
+    expect(excluded.find(item => item.section.id === 'summary:openThread:m_9')?.reason)
+      .toContain('scope 未命中本轮范围');
   });
 
-  it('未验证的约束与旧回答照旧不注入，也不冒充成「被 scope 筛掉」', async () => {
+  it('未验证的约束与旧回答照旧不注入，进清单但记成 filtered_untrusted，不冒充成「被 scope 筛掉」', async () => {
     const state = stateWith({
       constraints: [{
         type: 'source', value: '只用书内内容', scope: 'conversation',
@@ -257,7 +304,39 @@ describe('SessionSummaryProvider · 各类记忆与正文形态', () => {
     );
     expect(digestOf(output)?.constraints).toEqual([]);
     expect(digestOf(output)?.priorAnswers).toEqual([]);
-    expect(output.excluded ?? []).toEqual([]);
+
+    const excluded = output.excluded ?? [];
+    expect(excluded.map(item => item.section.id).sort()).toEqual([
+      'summary:constraint:m_c',
+      'summary:priorAnswer:m_p',
+    ]);
+    // 原意保住：这两条是「信不过」，不是「范围不对」——一条 filtered_scope 都不许有，
+    // 否则排查的人会被引去查 scope 标签，而真正的原因在摘要写入侧
+    expect(excluded.every(item => item.status === 'filtered_untrusted')).toBe(true);
+    expect(excluded.some(item => item.status === 'filtered_scope')).toBe(false);
+    expect(excluded.every(item => String(item.reason).includes('可信度校验'))).toBe(true);
+  });
+
+  it('同一条消息产出两条同类记忆：排除清单里两条 id 不相同（撞车才补序号）', async () => {
+    const otherScope: MemoryScope = { topicIds: ['topic_c'], bookIds: [] };
+    const state = stateWith({
+      openThreads: [
+        thread('主题 C 的线索一', 'm_9', otherScope),
+        thread('主题 C 的线索二', 'm_9', otherScope),
+      ],
+    });
+    const output = await sessionSummaryProvider.collect(
+      inputOf(packetOf(state, { taskScope: TOPIC_A }), ['topic_a', 'topic_c']),
+    );
+    const ids = (output.excluded ?? []).map(item => item.section.id);
+    // 第一条仍是一眼看得懂的样子，只有真撞上的第二条才补 #2
+    expect(ids).toEqual(['summary:openThread:m_9', 'summary:openThread:m_9#2']);
+    expect(new Set(ids).size).toBe(2);
+    // 出处两条都指回同一条消息（补的是 id，不是来源）
+    expect((output.excluded ?? []).map(item => item.section.provenance)).toEqual([
+      { kind: 'summary', ids: ['m_9'] },
+      { kind: 'summary', ids: ['m_9'] },
+    ]);
   });
 
   it('无可用摘要时不产任何片段', async () => {

@@ -21,6 +21,10 @@ const conversationStoreMocks = vi.hoisted(() => ({
     _content: string,
     id?: string,
   ) => id ?? 'generated-id'),
+  // assistant 落库后要按提问消息上的冻结范围盖章（P0-2）：本文件不验范围，给一对空实现，
+  // 缺了它整份 mock 就不完整，appEntry 一调用就报「mock 上没有这个导出」
+  loadMessageScopes: vi.fn(async () => new Map()),
+  setMessageScope: vi.fn(async () => {}),
 }));
 
 vi.mock('../persistence/conversationStore', () => conversationStoreMocks);

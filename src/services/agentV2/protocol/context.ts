@@ -70,6 +70,7 @@ export type SummaryMemoryValidation = 'validated' | 'unvalidated';
  * 少注入一条相关摘要是用户察觉不到的静默失忆。
  */
 export interface MemoryScope {
+  /** ⚠️ 与 TaskScope.topicIds 同一个 id 空间：研究主题（projects.id），不是书架分类标签 topics.id */
   topicIds: string[];
   bookIds: string[];
 }

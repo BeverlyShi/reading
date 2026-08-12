@@ -97,6 +97,27 @@ describe('trusted prior answer producer', () => {
       sourceTaskId: 'source',
       outputRef: 'source:agent:0',
     });
+    // 调用方没给范围：缺省落全局桶（宁可啰嗦），不编一个出来
+    expect(stored!.state.priorAnswers[0].scope).toBeUndefined();
+  });
+
+  it('inherits the frozen task scope so the answer stops leaking across topics', async () => {
+    const task = resolvedTask('source');
+    let stored: RollingSummary | null = null;
+    const store = {
+      loadRollingSummary: async () => stored,
+      saveRollingSummary: async (summary: RollingSummary) => { stored = summary; return 'saved' as const; },
+    };
+    const operation = completedAgentRun(task, finalAnswer());
+    await expect(recordTrustedPriorAnswer({
+      store, task, terminal: terminal(task, operation), operation,
+      assistantMessageId: 'assistant-source',
+      scope: { topicIds: ['proj_7'], bookIds: ['b-1'] },
+    })).resolves.toBe(true);
+    expect(stored!.state.priorAnswers[0]).toMatchObject({
+      messageRef: 'assistant-source',
+      scope: { topicIds: ['proj_7'], bookIds: ['b-1'] },
+    });
   });
 
   it.each([

@@ -31,6 +31,7 @@ import {
   type FinalAnswer,
   type FrozenTask,
   type AgentFocus,
+  type MemoryScope,
 } from './protocol';
 import { SqlAgentRepository, agentDb } from './persistence';
 import {
@@ -39,6 +40,7 @@ import {
   loadMessageScopes,
   loadRecentTurns,
   saveMessage as saveAgentTurn,
+  setMessageScope,
 } from './persistence/conversationStore';
 import {
   loadRollingSummary,
@@ -89,8 +91,12 @@ function focusFor(bookCtx: BookContext, quotedText: string | null): AgentFocus {
     }
   }
   if (bookCtx.scope) {
+    // ref 带稳定 id、label 带展示名（仓库既有约定）。这里的 id 是**研究主题**（projects.id，
+    // 画布工作台的那一行），不是书架分类标签 topics.id——两张表同名不同物，别按名字联想。
+    // 曾经 ref 里塞的是 topicName，taskScopeResolver 拿它去取值域（id 集合）里比恒不命中，
+    // 环境指代的主题分支永远走不到，主题范围解析在生产上从没生效过。
     focus.currentTopic = {
-      ref: topicRef(bookCtx.scope.topicName),
+      ref: topicRef(bookCtx.scope.projectId),
       label: bookCtx.scope.topicName,
     };
     focus.mentionedResources = bookCtx.scope.books.map(book => ({
@@ -285,6 +291,35 @@ export function triggerSummaryMaintenance(conversationId: string, correlation: T
 }
 
 /**
+ * 把本轮冻结范围盖到已落库的 assistant 消息上（§4.2），并回吐这份范围供可信旧答案继承。
+ *
+ * 范围由 agentAnswerActor 在 Agent Loop 之前解析一次、写在**提问消息**上（recordMessageScope），
+ * 这里原样读回来——读的就是同一份冻结值，绝不重新解析（同一轮解析两次会得出两个范围，
+ * 摘要盖章此后说不清哪个才是本轮的），也不为此新开表或新开一条运行态通道。
+ *
+ * 非盖不可的理由：摘要里大量条目的来源是 assistant 消息（priorAnswer 的 messageRef 就是它），
+ * assistant 消息不带 scope 时这些条目按 sourceMessageId 回查一无所获 → 落进会话全局桶 →
+ * 可信旧答案每轮跨主题注入，priorAnswers 这一整类的范围投影等于没做。
+ *
+ * 失败只 warn（同 touchSession 口径）：范围留痕丢了最坏是那几条摘要每轮都注入（啰嗦），
+ * 而让一次 UPDATE 失败把已经答完的一轮变成失败，是实打实的功能损失。
+ */
+async function stampAssistantScope(
+  task: FrozenTask,
+  assistantMessageId: string,
+): Promise<MemoryScope | undefined> {
+  const userMessageId = task.request.userMessageId;
+  if (!userMessageId) return undefined;
+  const scopes = await loadMessageScopes(task.request.conversationId, [userMessageId]);
+  const scope = scopes.get(userMessageId);
+  if (!scope) return undefined;
+  await setMessageScope(task.request.conversationId, assistantMessageId, scope).catch((error: unknown) => {
+    console.warn('[agentV2] assistant 消息范围盖章失败（不影响本轮交付）', error);
+  });
+  return scope;
+}
+
+/**
  * UI「删除对话」的 agent 侧入口（A2 删除口径统一）：连删 agent 侧全部派生数据
  * （agent_messages + 滚动摘要 + 证据 / 研究会话 / task 侧终态等，见 conversationStore.deleteConversation）。
  *
@@ -398,6 +433,8 @@ export async function sendMessageV2(
             // 记忆落库失败不阻断交付；探测环把「无记忆」当合法状态
             assistantSaved = false;
           });
+          // 本轮范围盖到 assistant 消息上，并让可信旧答案继承同一份（P0-2）
+          const scope = assistantSaved ? await stampAssistantScope(task, turnIds.assistant) : undefined;
           if (assistantSaved && terminal && operation) {
             const finalizedTask = await repository.loadTask(task.taskId);
             if (finalizedTask) {
@@ -407,6 +444,7 @@ export async function sendMessageV2(
                 terminal,
                 operation,
                 assistantMessageId: turnIds.assistant,
+                ...(scope ? { scope } : {}),
               }).catch(error => {
                 console.warn('[agentV2] 可信 prior answer 写入失败，降级为不复用:', error);
               });
@@ -444,6 +482,7 @@ export async function sendMessageV2(
     const persistThenSettle = (assistantContent: string, after: () => void) => {
       void (async () => {
         if (persistTurns) {
+          let saved = true;
           await saveAgentTurn(
             task.request.conversationId,
             'assistant',
@@ -453,7 +492,10 @@ export async function sendMessageV2(
             environmentTagOf(task.request.focus),
           ).catch(() => {
             // 记忆落库失败不阻断交付
+            saved = false;
           });
+          // 终态说明同样盖本轮范围：它也是一条 assistant 消息，摘要照样可能引它
+          if (saved) await stampAssistantScope(task, turnIds.assistant);
         }
         settle(after);
       })();

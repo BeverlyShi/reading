@@ -47,7 +47,18 @@ export interface ContextSection {
  * `filtered_scope` 与 `dropped_budget` 分开记：前者是「按范围判定不相关」，后者是
  * 「相关但装不下」——排查失忆问题时这两件事的处置完全不同（见方案 §4.2 兜底四规则）。
  */
-export type SectionStatus = 'included' | 'dropped_budget' | 'filtered_scope';
+export type SectionStatus =
+  | 'included'
+  /** 相关，但这一轮装不下 */
+  | 'dropped_budget'
+  /** 按本轮范围/环境判定不适用（scope 未命中、环境已切换） */
+  | 'filtered_scope'
+  /**
+   * 没通过可信度校验（provenance/validation）——与范围无关。
+   * 单列一档而不是并进 filtered_scope：把「信不过」记成「范围不对」，排查失忆时会把人
+   * 引去查 scope 标签，而真正的原因在摘要写入侧。
+   */
+  | 'filtered_untrusted';
 
 /** 被排除的片段及其原因；status 区分「按范围过滤」与「装不下」 */
 export interface ExcludedSection {
@@ -92,6 +103,11 @@ export interface ContextManifest {
  * - `library`：问题里没有任何范围指代，或解析失败/有歧义降级——放开全书架。
  */
 export interface TaskScope {
+  /**
+   * ⚠️ 这里的 topicId 是**研究主题**（projects.id，画布工作台里的一行研究），
+   * 不是书架分类标签 topics.id——两张表同名不同物。字段名沿用 topicIds 是协议已定，
+   * 别按名字联想去 topics 表里查真身（曾经就是这么查的，主题范围解析因此从没生效过）。
+   */
   topicIds: string[];
   bookIds: string[];
   mode: 'explicit' | 'current_environment' | 'library';

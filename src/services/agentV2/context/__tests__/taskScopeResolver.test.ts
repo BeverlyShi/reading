@@ -95,6 +95,33 @@ describe('环境指代（规则 3）', () => {
     expect(resolution.degraded).toBe(false);
   });
 
+  it('主题环境指代解析出的是研究主题 id（projects.id），沙箱 = 该主题的成员书', async () => {
+    // 取值域的 topics 是 projects 表那一份，焦点 ref 里带的必须是同一个 id；
+    // 冻结焦点里的展示名只在 label 上，解析一个字都不看它
+    const resolution = await resolveTaskScope(
+      inputOf({ focus: TOPIC_C_FOCUS, question: '这个主题里怎么说的？' }),
+      stub({ mode: 'current_environment' }),
+    );
+    expect(resolution.scope.topicIds).toEqual(['tC']);
+    expect(resolution.scope.topicIds).not.toContain('主题C');
+    expect(resolution.grant.allowedBookIds).toEqual(MEMBERS.tC);
+  });
+
+  it('ref 里塞的是展示名而不是 id → 一个都对不上，整轮降级（P0-1 的故障形态，回归哨兵）', async () => {
+    const resolution = await resolveTaskScope(
+      inputOf({
+        question: '这个主题里怎么说的？',
+        focus: {
+          currentTopic: { ref: topicRef('主题C'), label: '主题C' },
+          mentionedResources: [{ ref: bookRef('c1'), label: '《主题C的书》' }],
+        },
+      }),
+      stub({ mode: 'current_environment' }),
+    );
+    expect(resolution.scope.mode).toBe('library');
+    expect(resolution.degraded).toBe(true);
+  });
+
   it('焦点是单书：沙箱就是那一本', async () => {
     const resolution = await resolveTaskScope(
       inputOf({

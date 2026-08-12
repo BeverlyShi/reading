@@ -35,7 +35,7 @@ function excludedOf(item: FilteredMemory): ExcludedSection {
       render: { target: 'message', message: { role: 'user', content: item.serialized } },
       provenance: { kind: 'summary', ids: [item.sourceId] },
     }),
-    status: 'filtered_scope',
+    status: item.status,
     reason: item.reason,
   };
 }
@@ -53,6 +53,7 @@ export const sessionSummaryProvider: ContextProvider = {
       taskScope: input.taskScope,
       retrievalGrant: input.packet.retrievalGrant,
       knownTopicIds: input.knownTopicIds,
+      knownBookIds: input.packet.bookContext.books.map(book => book.bookId),
     });
     const excluded = projection.filtered.map(excludedOf);
     const sections: ContextSection[] = projection.digest

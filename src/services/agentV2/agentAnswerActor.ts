@@ -18,6 +18,7 @@ import {
   type FrozenTask,
   type ResourceDescriptor,
   type SummaryReferent,
+  type TaskScope,
 } from './protocol';
 import { annotateEnvSwitches, environmentTagOf } from './conversationEnv';
 import { operationId, runIdempotentOperation } from './operation';
@@ -131,10 +132,13 @@ async function lastQaPairFor(task: FrozenTask): Promise<AgentQaPair | undefined>
  *
  * 顺带返回摘要里的指代索引 referents：范围解析（§4.3）判断对话指代（「刚才那本」）要用它，
  * 而摘要在这里已经读过一次——为它再查一次库只是多一次往返。
+ *
+ * envChanged 一并回吐（先按页面环境算）：它的最终判据要等范围解析出来才定得下（见
+ * envChangedFor），而范围解析又要吃这里的 referents / recentTurns，顺序上只能先算后修。
  */
 async function recalledMemoriesFor(
   task: FrozenTask,
-): Promise<{ memories: AgentRecalledMemories; referents: SummaryReferent[] }> {
+): Promise<{ memories: AgentRecalledMemories; referents: SummaryReferent[]; envChanged: boolean }> {
   const conversationId = task.request.conversationId;
   const [turnsRaw, summary] = await Promise.all([
     conversationStore.loadRecentTurns(conversationId, 20),
@@ -172,7 +176,28 @@ async function recalledMemoriesFor(
     // 换过环境就不给 referents，同 summaryDigest 的口径：它们是把指代拉向旧对象的力量本身，
     // 拿它去解析「这个主题」只会把范围定回上一个主题的书
     referents: envChanged ? [] : usableSummary?.state.referents ?? [],
+    envChanged,
   };
+}
+
+/**
+ * envChanged 的最终判据（P1-3）：页面环境变了 **且** 本轮范围不是用户明说的。
+ *
+ * 只看页面会误伤显式提问：用户人在主题 C 的页面上说「把主题 A 和 B 的观点综合起来」，范围
+ * 已经正确解析成 explicit [A,B]，可 currentEnv（C）与摘要环境不同，historicalGoal 与 referents
+ * 照样被剥掉——用户已经把要哪些资料说死了，他停在哪一页与该带哪些记忆无关。
+ * current_environment / library 仍按页面判：那两种模式下范围本来就是从「用户在哪」推出来的，
+ * 换了环境就是换了话题。
+ */
+function envChangedFor(envChanged: boolean, mode: TaskScope['mode']): boolean {
+  return envChanged && mode !== 'explicit';
+}
+
+/** envChanged 定案后回填进召回槽（摘要投影的剥离判据在 Provider 侧读它） */
+function withEnvChanged(memories: AgentRecalledMemories, envChanged: boolean): AgentRecalledMemories {
+  return memories.summary
+    ? { ...memories, summary: { ...memories.summary, envChanged } }
+    : memories;
 }
 
 /**
@@ -225,7 +250,7 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
       });
       const { books, libraryOmitted } = await booksFor(task);
       const lastQaPair = await lastQaPairFor(task);
-      const { memories: recalledMemories, referents } = await recalledMemoriesFor(task);
+      const { memories, referents, envChanged } = await recalledMemoriesFor(task);
       const scope = await resolveTaskScopeFor(
         {
           question: task.request.userMessage,
@@ -234,8 +259,9 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
         },
         books,
         referents,
-        recalledMemories.recentTurns,
+        memories.recentTurns,
       );
+      const recalledMemories = withEnvChanged(memories, envChangedFor(envChanged, scope.scope.mode));
       traceV2AgentLoop(session.researchSessionId, {
         stage: 'task_scope',
         scope: scope.scope,

@@ -26,6 +26,27 @@ vi.mock('../persistence/agentDb', async (orig) => {
   };
 });
 
+/**
+ * 范围解析打桩：真解析要调一次模型、要查主题成员，与本文件要验的接线无关（单测环境里它
+ * 只会走到「调用失败 → 降级放开全书架」那条路）。默认就给这条降级结果，个别用例按需覆盖成
+ * explicit——「用户点了名的范围」是 envChanged 判据的分水岭（P1-3）。
+ */
+const scopeStub = vi.hoisted(() => ({ mode: 'library' as 'explicit' | 'current_environment' | 'library' }));
+
+vi.mock('../context/taskScopeWiring', () => ({
+  resolveTaskScopeFor: async (
+    input: { webAllowed: boolean },
+    books: { bookId: string }[],
+  ) => ({
+    scope: { topicIds: [], bookIds: [], mode: scopeStub.mode },
+    grant: { allowedBookIds: books.map(book => book.bookId), webAllowed: input.webAllowed },
+    reason: '桩',
+    rejectedIds: [],
+    degraded: scopeStub.mode === 'library',
+    knownTopicIds: [],
+  }),
+}));
+
 import { conversationStore, registryStore, summaryStore } from '../persistence';
 import { createAgentAnswerActor, isAgentRunBlocked } from '../agentAnswerActor';
 import { operationId } from '../operation';
@@ -67,6 +88,7 @@ beforeEach(async () => {
   const db = makeDb();
   await migrate(db as unknown as Parameters<typeof migrate>[0]);
   holder.db = db;
+  scopeStub.mode = 'library';
   await conversationStore.createConversation({ id: CONVERSATION_ID, scopeKind: 'book', scopeId: 'book-1' });
 });
 
@@ -284,8 +306,8 @@ describe('agentAnswerActor · 冻结任务包', () => {
     expect(seen!.packet.recalledMemories.summary).toBeUndefined();
   });
 
-  it('跨主题时剥离旧 goal/referents，但保留已验证的 prior answer', async () => {
-    await seedCandidates();
+  /** 旧主题下的一轮问答 + 覆盖到它的滚动摘要（活跃目标 / 指代 / 可信旧回答各一条） */
+  async function seedOldTopicMemory(): Promise<void> {
     const oldEnv = JSON.stringify({ topicRef: 'topic:旧主题', topicLabel: '旧主题' });
     await conversationStore.saveMessage(
       CONVERSATION_ID, 'user', '旧主题的问题', 'old-user', '2026-01-01T00:00:00.000Z', oldEnv,
@@ -326,10 +348,13 @@ describe('agentAnswerActor · 冻结任务包', () => {
         corrections: [],
       },
     }, null);
+  }
 
+  /** 人已经切到「新主题」页面上，跑一轮，回吐驱动器看到的冻结包 */
+  async function runInNewTopic(): Promise<AgentDriverInput> {
     const task = frozenTask(TASK_ID);
     task.request.focus = {
-      currentTopic: { ref: topicRef('新主题'), label: '新主题' },
+      currentTopic: { ref: topicRef('proj_new'), label: '新主题' },
     };
     let seen: AgentDriverInput | null = null;
     const { services, repo } = await servicesWith(async input => {
@@ -337,32 +362,59 @@ describe('agentAnswerActor · 冻结任务包', () => {
       return driverResult({ answerText: '新答案。' });
     });
     await repo.saveTask(task);
-
     await createAgentAnswerActor(services)
       .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
+    return seen!;
+  }
 
-    // 换主题的判定在 actor（envChanged），剥离在 Provider——这里连起来验，
-    // 免得两边各自「通过」而拼起来不成立
-    expect(seen!.packet.recalledMemories.summary?.envChanged).toBe(true);
+  /** 冻结包 → 投影后的摘要正文；没产片段时返回 undefined */
+  async function digestOf(packet: AgentDriverInput['packet']): Promise<Record<string, unknown> | undefined> {
     const compiled = await sessionSummaryProvider.collect({
-      packet: seen!.packet,
-      taskScope: seen!.packet.taskScope,
-      knownTopicIds: seen!.packet.knownTopicIds,
+      packet,
+      taskScope: packet.taskScope,
+      knownTopicIds: packet.knownTopicIds,
       currentDateLine: '2026 年 8 月 12 日',
       softBookPreference: false,
     });
-    const rendered = compiled.sections[0].render;
+    const rendered = compiled.sections[0]?.render;
+    if (!rendered) return undefined;
     if (rendered.target !== 'message' || typeof rendered.message.content !== 'string') {
       throw new Error('摘要段应当是一条 user 消息');
     }
-    const digest = JSON.parse(rendered.message.content.split('\n')[1]) as Record<string, unknown>;
+    return JSON.parse(rendered.message.content.split('\n')[1]) as Record<string, unknown>;
+  }
+
+  it('跨主题时剥离旧 goal/referents，但保留已验证的 prior answer', async () => {
+    await seedCandidates();
+    await seedOldTopicMemory();
+
+    const seen = await runInNewTopic();
+
+    // 换主题的判定在 actor（envChanged），剥离在 Provider——这里连起来验，
+    // 免得两边各自「通过」而拼起来不成立
+    expect(seen.packet.recalledMemories.summary?.envChanged).toBe(true);
+    const digest = await digestOf(seen.packet);
     expect(digest).not.toHaveProperty('historicalGoal');
     expect(digest).not.toHaveProperty('referents');
-    expect(digest.priorAnswers).toEqual([{
+    expect(digest?.priorAnswers).toEqual([{
       messageRef: 'old-assistant',
       summary: '可信旧结论',
       evidenceIds: [],
       limitations: [],
     }]);
+  });
+
+  it('P1-3：用户点名了范围（explicit）时不按页面环境剥离——人在新主题页上问旧主题也照样召回', async () => {
+    await seedCandidates();
+    await seedOldTopicMemory();
+    // 「把旧主题里的观点综合起来」：范围已由解析定死，用户停在哪一页与该带哪些记忆无关
+    scopeStub.mode = 'explicit';
+
+    const seen = await runInNewTopic();
+
+    expect(seen.packet.recalledMemories.summary?.envChanged).toBe(false);
+    const digest = await digestOf(seen.packet);
+    expect(digest).toHaveProperty('historicalGoal');
+    expect(digest?.referents).toHaveLength(1);
   });
 });

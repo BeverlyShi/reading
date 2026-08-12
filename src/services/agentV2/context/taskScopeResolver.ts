@@ -164,7 +164,10 @@ export async function resolveTaskScope(
 
   if (suggestion.mode === 'current_environment') {
     // 范围取自**冻结环境**而非模型给的 id：环境指代的答案是「用户此刻在哪」，那是代码手里的
-    // 确凿事实，没有让模型再认领一遍的道理
+    // 确凿事实，没有让模型再认领一遍的道理。
+    // currentTopic.ref 里必须是研究主题的 id（projects.id），取值域 library.topics 也必须来自
+    // 同一张表——ref 里塞展示名、或取值域取书架分类标签 topics，都会让这个分支恒不命中，
+    // 静默落到下面的 currentBook / library 上（工作台入口本就不冻结 currentBook，等于降级全书架）。
     const topicId = idOf(input.focus?.currentTopic?.ref, 'topic');
     if (topicId && knownTopics.has(topicId)) {
       const allowed: string[] = [];
