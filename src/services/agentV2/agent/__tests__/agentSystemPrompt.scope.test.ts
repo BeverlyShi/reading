@@ -21,11 +21,17 @@ const BASE = {
 const books = (count: number): AgentBookRef[] =>
   Array.from({ length: count }, (_, i) => ({ bookId: `b${i + 1}`, title: `书${i + 1}` }));
 
+/** 本组用例只看 prompt 措辞，范围解析一律给「全书架 + 沙箱等于书目」这份中性结果 */
+const scopeOf = (list: AgentBookRef[]) => ({
+  taskScope: { topicIds: [], bookIds: [], mode: 'library' as const },
+  retrievalGrant: { allowedBookIds: list.map(book => book.bookId), webAllowed: true },
+});
+
 function promptWith(
   input: { books: AgentBookRef[]; environment?: AgentEnvironment; libraryOmitted?: number },
 ): string {
   return buildAgentSystemPrompt(
-    assembleTaskPacket({ ...BASE, ...input }),
+    assembleTaskPacket({ ...BASE, ...scopeOf(input.books), ...input }),
     { currentDateLine: 'D', softBookPreference: false },
   );
 }
@@ -50,8 +56,30 @@ describe('模板本身', () => {
 describe('libraryContext', () => {
   it('0 本：如实说没有可检索的书', () => {
     const prompt = promptWith({ books: [] });
-    expect(prompt).toContain('用户书架上暂时没有可检索的书');
+    expect(prompt).toContain('本轮没有可检索的书');
     expect(prompt).not.toContain(' · id:');
+  });
+
+  // prompt 与运行时白名单必须说同一件事：清单里列了却搜不动的书，只会让模型撞一次
+  // scope_denied 再重来，最坏情况是它认定工具坏了转去编答案
+  it('沙箱窄于书架时只列沙箱里的书，并说明本轮范围已定', () => {
+    const list = books(3);
+    const prompt = buildAgentSystemPrompt(
+      assembleTaskPacket({
+        ...BASE,
+        books: list,
+        libraryOmitted: 7,
+        taskScope: { topicIds: [], bookIds: ['b2'], mode: 'explicit' },
+        retrievalGrant: { allowedBookIds: ['b2'], webAllowed: true },
+      }),
+      { currentDateLine: 'D', softBookPreference: false },
+    );
+    expect(prompt).toContain('- 《书2》 · id:b2');
+    expect(prompt).not.toContain('id:b1');
+    expect(prompt).not.toContain('id:b3');
+    expect(prompt).toContain('本轮的检索范围已按你的问题定好');
+    // 那 7 本本轮同样搜不动，说了只会引它去试
+    expect(prompt).not.toContain('书架还有 7 本未列出');
   });
 
   it('1 本：书名（作者）· 真实 bookId', () => {
@@ -72,7 +100,7 @@ describe('libraryContext', () => {
 
 describe('environment', () => {
   const envText = (environment: AgentEnvironment) =>
-    buildAgentPromptVars(assembleTaskPacket({ ...BASE, books: books(1), environment }), {
+    buildAgentPromptVars(assembleTaskPacket({ ...BASE, ...scopeOf(books(1)), books: books(1), environment }), {
       currentDateLine: 'D',
       softBookPreference: false,
     }).environment;
@@ -187,6 +215,7 @@ describe('softBookPreference 生产侧恒关', () => {
   it('有书可搜也不再推出软偏好，prompt 里没有「优先书内」那一行', () => {
     const plan = buildAgentRunPlan({
       ...BASE,
+      ...scopeOf(books(2)),
       books: books(2),
       sourceConstraintMode: 'none',
     });

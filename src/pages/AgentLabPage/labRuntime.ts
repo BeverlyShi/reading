@@ -29,7 +29,7 @@ import {
   type FrozenTaskPacket,
 } from '@/services/agentV2/agent/contextAssembly';
 import { AGENT_SYSTEM_PROMPT_TEMPLATE, buildAgentSystemPrompt } from '@/services/agentV2/agent/agentSystemPrompt';
-import { buildAgentRunPlan, type AgentRunPlan } from '@/services/agentV2/agent/runPlan';
+import { buildAgentRunPlan, webAllowedFor, type AgentRunPlan } from '@/services/agentV2/agent/runPlan';
 import { DEFAULT_AGENT_LIMITS, type AgentLimits } from '@/services/agentV2/agent/limits';
 import { AGENT_MODEL_STREAM_CONFIG } from '@/services/agentV2/agent/modelConfig';
 import { createToolRuntime, productionToolRuntimeDeps, type ToolRuntimeDeps } from '@/services/agentV2/agent/toolRuntime';
@@ -106,6 +106,20 @@ export function buildLabFocus(selection: LabFocusSelection): AgentFocus | undefi
   return undefined;
 }
 
+/**
+ * Lab 的范围解析结果：恒为「全书架」+ 沙箱就是面板选中的那几本书。
+ *
+ * 生产的 taskScopeResolver 要调一次模型、要查主题成员，Lab 面板既没有主题也没有对话历史，
+ * 跑那一步只会让面板每次运行多等一个 RTT、还引入一个与被测对象无关的变量。范围解析的
+ * 对照测评自有单测，Lab 只负责观测循环本身。
+ */
+function labScopePlan(books: AgentBookRef[], webAllowed: boolean) {
+  return {
+    taskScope: { topicIds: [], bookIds: [], mode: 'library' as const },
+    retrievalGrant: { allowedBookIds: books.map(book => book.bookId), webAllowed },
+  };
+}
+
 /** 两种装配口径的共同输入 */
 export interface LabPlanInput {
   question: string;
@@ -132,6 +146,7 @@ export function buildLabProductionPlan(
     books: input.books,
     ...(input.focus ? { focus: input.focus } : {}),
     ...(input.lastQaPair ? { lastQaPair: input.lastQaPair } : {}),
+    ...labScopePlan(input.books, webAllowedFor(input.sourceConstraintMode)),
     sourceConstraintMode: input.sourceConstraintMode,
     researchSessionId: input.researchSessionId,
     conversationId: input.conversationId,
@@ -151,6 +166,7 @@ export function buildLabFreePlan(
     books: input.books,
     environment: labEnvironment(input.books),
     ...(input.lastQaPair ? { lastQaPair: input.lastQaPair } : {}),
+    ...labScopePlan(input.books, input.webAllowed),
     policy: { webAllowed: input.webAllowed },
     researchSessionId: input.researchSessionId,
     conversationId: input.conversationId,

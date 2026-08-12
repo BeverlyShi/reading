@@ -78,6 +78,37 @@ export interface ContextManifest {
   entries: ManifestEntry[];
 }
 
+/**
+ * 本轮的检索范围解析结果（方案 §4.3）。
+ *
+ * 冻结的是**解析的结果，不是解析的过程**：提问瞬间解析一次写进冻结包，Agent Loop 内不再
+ * 重算，用户中途翻页/切主题也不影响本轮——同一 operationId 重放必须拿到同一个范围，否则
+ * 幂等重跑会给出另一份答案。
+ *
+ * 三个 mode 说的是「这个范围是怎么来的」，不是「范围有多大」：
+ * - `explicit`：用户在问题里点了名（「主题 A 和 B 里怎么说的」），压过当前环境；
+ * - `current_environment`：用的是环境指代（「这本书」「这个主题」），范围取自发送时冻结的
+ *   焦点，而不是模型自己认领的 id；
+ * - `library`：问题里没有任何范围指代，或解析失败/有歧义降级——放开全书架。
+ */
+export interface TaskScope {
+  topicIds: string[];
+  bookIds: string[];
+  mode: 'explicit' | 'current_environment' | 'library';
+}
+
+/**
+ * 本轮的检索沙箱。**权限在 tool runtime 强制执行**（toolRuntime 按 allowedBookIds 拦
+ * bookId），system prompt 只解释行为——prompt 说服不了幻觉，白名单可以。
+ *
+ * allowedBookIds 是 TaskScope 的派生物（主题展开成成员书之后的并集），不是第二份事实：
+ * 范围是「用户在问哪些资料」，沙箱是「工具能碰哪些书」，两者粒度不同故分开存。
+ */
+export interface RetrievalGrant {
+  allowedBookIds: string[];
+  webAllowed: boolean;
+}
+
 /** 编译产物：执行核拿到它就能直接发请求，不再自己拼任何一段上下文 */
 export interface CompiledAgentContext {
   systemPrompt: string;

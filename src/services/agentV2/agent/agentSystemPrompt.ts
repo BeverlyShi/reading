@@ -133,19 +133,31 @@ function bookLine(book: AgentBookRef): string {
 }
 
 /**
- * 全库可检索清单：模型挑书用的取值域，bookId 必须是真 id（工具执行器按真 id 校验）。
+ * 本轮可检索清单：模型挑书用的取值域，bookId 必须是真 id（工具执行器按真 id 校验）。
  *
- * 主题情境下按「当前主题的书 / 书架其他书」分两组列：扁平的四十本书单里，新主题的那几本
+ * 列的是**沙箱**（retrievalGrant.allowedBookIds），不是整个书架——范围解析（方案 §4.3）
+ * 之后两者可能不一样，而 prompt 与运行时白名单必须说同一件事：清单里列了却搜不动的书，
+ * 只会让模型撞一次 scope_denied 再重来，最坏情况是它认定「工具坏了」转去编答案。
+ * 沙箱窄于书架时另起一句说明本轮范围，让「为什么只能搜这几本」在 prompt 里有交代。
+ *
+ * 主题情境下按「当前主题的书 / 其他书」分两组列：扁平的四十本书单里，新主题的那几本
  * 与二十轮旧对话里反复出现的旧书完全等权，模型挑书时自然被更熟悉的旧书吸走。
  * 拿不到主题成员 id（非主题情境、或焦点没冻结成员书）时保持原来的一组清单。
  */
 function libraryContextOf(packet: FrozenTaskPacket): string {
-  const books = packet.bookContext.books;
+  const allowed = new Set(packet.searchableBookIds);
+  const books = packet.bookContext.books.filter(book => allowed.has(book.bookId));
   if (books.length === 0) {
-    return '用户书架上暂时没有可检索的书，只能依靠联网信息或你自己的知识作答。';
+    return '本轮没有可检索的书，只能依靠联网信息或你自己的知识作答。';
   }
-  const tail = packet.libraryOmitted > 0 ? `\n（书架还有 ${packet.libraryOmitted} 本未列出。）` : '';
-  const header = '用户书架上可检索的书（search_book 的 bookId 取值范围）：';
+  const scoped = packet.taskScope.mode !== 'library';
+  // 沙箱模式下不报「书架还有 N 本未列出」：那 N 本本轮同样搜不动，说了只会引它去试
+  const tail = !scoped && packet.libraryOmitted > 0
+    ? `\n（书架还有 ${packet.libraryOmitted} 本未列出。）`
+    : '';
+  const header = scoped
+    ? '本轮的检索范围已按你的问题定好，只能搜下面这些书（search_book 的 bookId 取值范围）：'
+    : '用户书架上可检索的书（search_book 的 bookId 取值范围）：';
   const topicIds = new Set(packet.environment.topicBookIds ?? []);
   const topicBooks = books.filter(book => topicIds.has(book.bookId));
   if (topicBooks.length === 0) {
@@ -153,7 +165,7 @@ function libraryContextOf(packet: FrozenTaskPacket): string {
   }
   const others = books.filter(book => !topicIds.has(book.bookId));
   const otherBlock = others.length > 0
-    ? `\n书架上的其他书：\n${others.map(bookLine).join('\n')}`
+    ? `\n${scoped ? '本轮范围内的其他书' : '书架上的其他书'}：\n${others.map(bookLine).join('\n')}`
     : '';
   return `${header}\n当前主题「${packet.environment.topicName ?? ''}」下的书：\n`
     + `${topicBooks.map(bookLine).join('\n')}${otherBlock}${tail}`;

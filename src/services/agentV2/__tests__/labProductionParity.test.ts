@@ -57,6 +57,13 @@ function productionPlanInput(
     books: BOOKS,
     lastQaPair: LAST_QA_PAIR,
     ...(focus ? { focus } : {}),
+    // Lab 不跑范围解析（labRuntime.labScopePlan 恒给这一份），生产侧对拍时照抄同一份，
+    // 否则比的就不是「装配是否漂移」而是「有没有跑解析」
+    taskScope: { topicIds: [], bookIds: [], mode: 'library' },
+    retrievalGrant: {
+      allowedBookIds: BOOKS.map(book => book.bookId),
+      webAllowed: mode !== 'book_only',
+    },
     sourceConstraintMode: mode,
     researchSessionId: RESEARCH_SESSION_ID,
     conversationId: CONVERSATION_ID,

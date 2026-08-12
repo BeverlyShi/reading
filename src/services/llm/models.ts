@@ -59,6 +59,9 @@ export type LlmTaskName =
                        // 上 pro 档换取判分与人工判断的一致性，不随生产链路的降档决策联动）
   | 'agentLab'        // dev-only Agent Lab 可观测 demo（AgentLabPage）：验证 flash 驱动
                        // 真 agent 循环（模型自主发 tool_use）的能力，不接生产链路
+  | 'agentScope'      // Agent V2 本轮检索范围解析（agentV2/context/taskScopePrompt，方案 §4.3）：
+                       // 提问后、循环前的一次短 JSON 调用，只给「范围建议」，验真在代码侧；
+                       // 挡在用户提问与首轮检索之间，档位与摘要同级（便宜快的那档）
   | 'agentResearch';  // Agent V2 生产 agent 循环（agentV2/agent/agentDriver）：检索与成文
                        // 合并成一次循环，逐轮流式；档位与 agentLab 一致（flash）
 
@@ -99,6 +102,7 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   chunkContext:    { provider: 'deepseek', model: FLASH },
   evalJudge:       { provider: 'deepseek', model: PRO },
   agentLab:        { provider: 'deepseek', model: FLASH },
+  agentScope:      { provider: 'deepseek', model: FLASH },
   agentResearch:   { provider: 'deepseek', model: FLASH },
 };
 

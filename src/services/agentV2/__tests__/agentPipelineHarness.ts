@@ -185,6 +185,8 @@ export function createPipeline(options: PipelineOptions): Pipeline {
   const packet = assembleTaskPacket({
     question: '福贵最后剩下了什么？',
     books: [{ bookId: 'b1', title: '活着', author: '余华' }],
+    taskScope: { topicIds: [], bookIds: [], mode: 'library' },
+    retrievalGrant: { allowedBookIds: ['b1'], webAllowed: true },
     researchSessionId: 'rs_e2e',
     conversationId: 'conv_e2e',
     ...options.packet,

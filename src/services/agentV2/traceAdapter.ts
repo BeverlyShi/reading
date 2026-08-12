@@ -7,7 +7,13 @@
  * （token 级噪音），事件本身照常落盘。
  */
 
-import type { AgentRuntimeEvent, ContextManifest, TranscriptEntry } from './protocol';
+import type {
+  AgentRuntimeEvent,
+  ContextManifest,
+  RetrievalGrant,
+  TaskScope,
+  TranscriptEntry,
+} from './protocol';
 import type { AgentEventSink } from './services';
 import type { LlmUsage } from '../llm/types';
 import {
@@ -128,7 +134,19 @@ export type AgentLoopTraceInfo =
    * 「答案没提到那本书」既可能是摘要里压根没有、也可能是有但被预算砍了，
    * 没有 Manifest 时两者在 trace 里长得一模一样。
    */
-  | { stage: 'context_manifest'; manifest: ContextManifest };
+  | { stage: 'context_manifest'; manifest: ContextManifest }
+  /**
+   * 本轮范围解析（方案 §4.3）。没有这条时「模型为什么没搜那本书」查不出是范围定歪了、
+   * 还是模型自己没选它——沙箱是运行时强制的，被拦掉的调用在别处不留痕。
+   */
+  | {
+      stage: 'task_scope';
+      scope: TaskScope;
+      grant: RetrievalGrant;
+      reason: string;
+      rejectedIds: string[];
+      degraded: boolean;
+    };
 
 function describeAgentLoop(info: AgentLoopTraceInfo): string {
   switch (info.stage) {
@@ -147,6 +165,14 @@ function describeAgentLoop(info: AgentLoopTraceInfo): string {
         + (info.issues.length > 0
           ? ` · 剥离 ${info.issues.map(issue => `${issue.alias || '?'}(${issue.code})`).join('、')}`
           : '');
+    case 'task_scope': {
+      const named = [...info.scope.topicIds, ...info.scope.bookIds].join('、') || '无';
+      return `[范围] ${info.scope.mode} · 指名=${named}`
+        + ` · 沙箱 ${info.grant.allowedBookIds.length} 本 · 联网=${info.grant.webAllowed}`
+        + (info.degraded ? ' · 已降级' : '')
+        + (info.rejectedIds.length > 0 ? ` · 验真丢弃=${info.rejectedIds.join('、')}` : '')
+        + ` · ${info.reason}`;
+    }
     case 'context_manifest': {
       const { budget, entries } = info.manifest;
       const included = entries.filter(entry => entry.status === 'included');

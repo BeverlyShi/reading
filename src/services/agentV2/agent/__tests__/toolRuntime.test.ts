@@ -188,16 +188,52 @@ describe('search_book', () => {
     expect(h.attempts[0].targetRefs).toEqual(['book:b2']);
   });
 
-  it('bookId 越界返回文案提示且不执行检索', async () => {
+  it('bookId 越界返回 scope_denied 文案且不执行检索', async () => {
     const searchBooks = vi.fn(async () => [bookHit()]);
     const h = makeHarness({ deps: { searchBooks } });
     const outcome = await h.runtime.executeTool('search_book', JSON.stringify({ query: 'x', bookId: 'b9' }));
 
     expect(outcome.evidence).toEqual([]);
-    expect(outcome.toolMessageContent).toContain('bookId「b9」不在本次可检索的范围内');
+    expect(outcome.toolMessageContent).toContain('scope_denied');
+    expect(outcome.toolMessageContent).toContain('bookId「b9」不在本轮检索范围内');
     expect(outcome.toolMessageContent).toContain('b1（活着）');
     expect(searchBooks).not.toHaveBeenCalled();
     expect(h.attempts).toHaveLength(0);
+  });
+
+  // 检索沙箱（方案 §4.3）：searchableBookIds 就是本轮 RetrievalGrant.allowedBookIds，
+  // 白名单校验即沙箱强制——prompt 拦不住幻觉，这一层拦得住。
+  it('沙箱外的书被拒，回执带得出本轮可搜的范围，模型能据此换一本', async () => {
+    const searchBooks = vi.fn<ToolRuntimeDeps['searchBooks']>(async () => [bookHit()]);
+    const h = makeHarness({
+      input: {
+        searchableBookIds: ['a1', 'a2'],
+        bookTitles: new Map([['a1', '主题A的书一'], ['a2', '主题A的书二'], ['c1', '主题C的书']]),
+      },
+      deps: { searchBooks },
+    });
+
+    const denied = await h.runtime.executeTool('search_book', JSON.stringify({ query: 'x', bookId: 'c1' }));
+    expect(denied.toolMessageContent).toContain('scope_denied');
+    expect(denied.toolMessageContent).toContain('a1（主题A的书一）');
+    expect(denied.toolMessageContent).toContain('a2（主题A的书二）');
+    expect(searchBooks).not.toHaveBeenCalled();
+
+    // 换一本沙箱内的书就放行
+    await h.runtime.executeTool('search_book', JSON.stringify({ query: 'x', bookId: 'a2' }));
+    expect(searchBooks.mock.calls[0][0].searchableBookIds).toEqual(['a2']);
+  });
+
+  it('不传 bookId 时检索集合就是沙箱，不是全书架', async () => {
+    const searchBooks = vi.fn<ToolRuntimeDeps['searchBooks']>(async () => [bookHit()]);
+    const h = makeHarness({
+      input: { searchableBookIds: ['a1', 'a2'], bookTitles: new Map([['a1', '书一'], ['a2', '书二']]) },
+      deps: { searchBooks },
+    });
+    await h.runtime.executeTool('search_book', JSON.stringify({ query: 'x' }));
+
+    expect(searchBooks.mock.calls[0][0].searchableBookIds).toEqual(['a1', 'a2']);
+    expect(h.attempts[0].targetRefs).toEqual(['book:a1', 'book:a2']);
   });
 
   it('缺 query / 无命中都返回文案，不登记证据', async () => {

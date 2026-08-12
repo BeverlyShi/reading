@@ -9,12 +9,14 @@ import { AGENT_SYSTEM_PROMPT_TEMPLATE, buildAgentSystemPrompt, resolveAgentPromp
 const BASE = {
   question: '  福贵最后剩下了什么？  ',
   books: [{ bookId: 'b1', title: '活着', author: '余华' }],
+  taskScope: { topicIds: [], bookIds: [], mode: 'library' as const },
+  retrievalGrant: { allowedBookIds: ['b1'], webAllowed: true },
   researchSessionId: 'rs_1',
   conversationId: 'conv_1',
 };
 
 describe('assembleTaskPacket', () => {
-  it('去重书目、补空书名、按书数派生 multiBook 与可检索范围', () => {
+  it('去重书目、补空书名、按书数派生 multiBook；可检索范围取自检索沙箱', () => {
     const packet = assembleTaskPacket({
       ...BASE,
       books: [
@@ -23,6 +25,7 @@ describe('assembleTaskPacket', () => {
         { bookId: ' ', title: '空 id' },
         { bookId: 'b2', title: '  ' },
       ],
+      retrievalGrant: { allowedBookIds: ['b1', ' b1 ', '  ', 'b2'], webAllowed: true },
     });
     expect(packet.searchableBookIds).toEqual(['b1', 'b2']);
     expect(packet.bookTitles.get('b2')).toBe('b2');
@@ -89,6 +92,7 @@ describe('buildAgentSystemPrompt', () => {
     const packet = assembleTaskPacket({
       ...BASE,
       books: [{ bookId: 'b1', title: '活着' }, { bookId: 'b2', title: '许三观卖血记' }],
+      retrievalGrant: { allowedBookIds: ['b1', 'b2'], webAllowed: true },
     });
     const prompt = buildAgentSystemPrompt(packet, { currentDateLine: 'D', softBookPreference: false });
     expect(prompt).toContain('- 《活着》 · id:b1');

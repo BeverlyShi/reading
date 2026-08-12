@@ -10,6 +10,8 @@ import { buildAgentRunPlan } from '../runPlan';
 const BASE = {
   question: '福贵最后剩下了什么？',
   books: [{ bookId: 'b1', title: '活着' }],
+  taskScope: { topicIds: [], bookIds: [], mode: 'library' as const },
+  retrievalGrant: { allowedBookIds: ['b1'], webAllowed: true },
   sourceConstraintMode: 'none' as const,
   researchSessionId: 'rs_1',
   conversationId: 'global:main',

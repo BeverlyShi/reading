@@ -216,8 +216,11 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
     }
 
     const bookId = asString(args.bookId).trim();
+    // 本轮检索沙箱的运行时强制（方案 §4.3）：searchableBookIds 就是 RetrievalGrant 的
+    // allowedBookIds。回执写明 scope_denied 而不是含糊的「检索失败」——模型要能分清
+    // 「这本书本轮不让搜、换一本继续」和「工具坏了、别再调了」，后者会让它直接收口。
     if (bookId && !input.searchableBookIds.includes(bookId)) {
-      // 可选书单只列前几本：全库清单进 prompt 之后这里可能有几十本，整份抄进 tool result
+      // 可选书单只列前几本：沙箱放开全书架时这里可能有几十本，整份抄进 tool result
       // 等于每错一次就往上下文里灌一遍书架
       const shown = input.searchableBookIds.slice(0, BOOK_OPTIONS_IN_ERROR);
       const rest = input.searchableBookIds.length - shown.length;
@@ -225,7 +228,8 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
         .map(id => `${id}（${input.bookTitles.get(id) ?? id}）`)
         .join('、') + (rest > 0 ? `等 ${input.searchableBookIds.length} 本` : '');
       return textOutcome(
-        `bookId「${bookId}」不在本次可检索的范围内，未执行检索。可选：${options}；也可以不传 bookId 在全部书内搜。`,
+        `scope_denied：bookId「${bookId}」不在本轮检索范围内，未执行检索。`
+        + `本轮可搜：${options}；也可以不传 bookId 在本轮范围内的全部书里搜。换一本继续即可。`,
       );
     }
 

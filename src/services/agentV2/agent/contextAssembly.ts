@@ -14,6 +14,7 @@
  */
 
 import { sliceByCodePoints } from '../tokens';
+import type { RetrievalGrant, TaskScope } from '../protocol';
 import type { AgentToolPolicy } from './types';
 
 /**
@@ -104,7 +105,15 @@ export interface FrozenTaskPacket {
   lastQaPair?: AgentQaPair;
   /** 召回记忆（摘要 + 近期轮次）；调用方不给时为「无摘要 + 空轮次」，行为同改造前 */
   recalledMemories: AgentRecalledMemories;
+  /** 本轮范围解析结果（提问时冻结，循环内不再变，方案 §4.3） */
+  taskScope: TaskScope;
+  /** 本轮检索沙箱；searchableBookIds 由它派生，工具执行器按它拦 bookId */
+  retrievalGrant: RetrievalGrant;
   policy: AgentToolPolicy;
+  /**
+   * 本次工具可碰的书 id 全集 = 检索沙箱。**不等于** bookContext.books——后者是给模型看的
+   * 书目展示（焦点书 ∪ 全库清单），这里才是权限边界。
+   */
   searchableBookIds: string[];
   bookTitles: Map<string, string>;
   researchSessionId: string;
@@ -122,6 +131,10 @@ export interface AssembleTaskPacketInput {
   lastQaPair?: AgentQaPair;
   /** 召回记忆（摘要 + 近期轮次）；由接线层从仓库取好并截断后传入，本模块只做归一化 */
   recalledMemories?: AgentRecalledMemories;
+  /** 范围解析结果（taskScopeResolver 产出）：本模块只转交，不自己推断范围 */
+  taskScope: TaskScope;
+  /** 检索沙箱（同上）；本模块把 allowedBookIds 归一成 searchableBookIds */
+  retrievalGrant: RetrievalGrant;
   /** 显式 book_only 等政策决策由接线层给出，本模块不推断 */
   policy?: Pick<AgentToolPolicy, 'webAllowed'>;
   researchSessionId: string;
@@ -140,6 +153,8 @@ function trimmed(value: string | undefined): string {
  * - 书名缺失时用 bookId 顶上，宁可难看也不给模型一个空书名；
  * - multiBook 由归一化后的书数派生，不由调用方声明——两处各说各话时模型会看到不存在的旋钮；
  * - 上一轮问答对任一侧为空即整体丢弃（半截的问答对只会让模型误解上下文）；
+ * - 沙箱书 id 同书列表口径去重去空，但**不与书列表求交**：沙箱是权限，书列表是展示，
+ *   两者由接线层保证同源（都出自本轮那份可检索书目），这里不替它做二次判断；
  * - 召回记忆里内容为空的轮次丢弃，摘要文本 trim 后为空即视为无摘要；
  * - 环境线索缺省即「书架页」（没有真信号就不造假信号，同 resourceResolver 的口径）。
  */
@@ -170,6 +185,12 @@ export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPa
       }
     : undefined;
 
+  const allowedBookIds: string[] = [];
+  for (const raw of input.retrievalGrant.allowedBookIds) {
+    const bookId = trimmed(raw);
+    if (bookId && !allowedBookIds.includes(bookId)) allowedBookIds.push(bookId);
+  }
+
   const summaryText = trimmed(input.recalledMemories?.summaryText);
   const recalledMemories: AgentRecalledMemories = {
     ...(summaryText ? { summaryText } : {}),
@@ -189,11 +210,16 @@ export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPa
     libraryOmitted: Math.max(0, input.libraryOmitted ?? 0),
     ...(lastQaPair ? { lastQaPair } : {}),
     recalledMemories,
+    taskScope: input.taskScope,
+    retrievalGrant: input.retrievalGrant,
     policy: {
+      // multiBook 按**沙箱**大小算，不按书目展示的书数：bookId 参数的取值域就是沙箱，
+      // 沙箱只剩一本却还把旋钮亮给模型，它多半会照着书目里的另一本填，先吃一个
+      // scope_denied 再退回不带 bookId 的检索——白花一轮，而结果与直接不给旋钮一样。
       webAllowed: input.policy?.webAllowed ?? true,
-      multiBook: books.length > 1,
+      multiBook: allowedBookIds.length > 1,
     },
-    searchableBookIds: books.map(book => book.bookId),
+    searchableBookIds: allowedBookIds,
     bookTitles,
     researchSessionId: input.researchSessionId,
     conversationId: input.conversationId,

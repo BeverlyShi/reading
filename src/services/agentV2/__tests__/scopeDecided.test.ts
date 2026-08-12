@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 
-import { createDriverEventAdapter } from '../agentAnswerActor';
+import { createDriverEventAdapter } from '../agentRunEventAdapter';
 import { assembleTaskPacket } from '../agent/contextAssembly';
 import type { AgentRunEvent } from '../agent/agentDriver';
 
@@ -17,6 +17,8 @@ const packet = assembleTaskPacket({
     { bookId: 'b1', title: '活着' },
     { bookId: 'b2', title: '许三观卖血记' },
   ],
+  taskScope: { topicIds: [], bookIds: [], mode: 'library' },
+  retrievalGrant: { allowedBookIds: ['b1', 'b2'], webAllowed: true },
   researchSessionId: 'rs_1',
   conversationId: 'conv_1',
 });

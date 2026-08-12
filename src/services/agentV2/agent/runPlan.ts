@@ -14,7 +14,13 @@ import {
   type AgentRecalledMemories,
   type FrozenTaskPacket,
 } from './contextAssembly';
-import { parseRef, type AgentFocus, type SourceConstraint } from '../protocol';
+import {
+  parseRef,
+  type AgentFocus,
+  type RetrievalGrant,
+  type SourceConstraint,
+  type TaskScope,
+} from '../protocol';
 
 export interface AgentRunPlanInput {
   question: string;
@@ -26,6 +32,9 @@ export interface AgentRunPlanInput {
   lastQaPair?: AgentQaPair;
   /** 召回记忆（摘要 + 近期轮次）：由 actor 读库并截断后传入，这里只转交给组装层 */
   recalledMemories?: AgentRecalledMemories;
+  /** 本轮范围解析结果与检索沙箱（taskScopeResolver 产出）：这里只转交给组装层 */
+  taskScope: TaskScope;
+  retrievalGrant: RetrievalGrant;
   sourceConstraintMode: SourceConstraint['mode'];
   researchSessionId: string;
   conversationId: string;
@@ -93,8 +102,17 @@ export function environmentFromFocus(
  * 再叠一条硬性「优先书内」会把模型压回旧行为——问股价也要先在书里白搜一轮。Lab 面板那个
  * 开关仍在（对照测评要用），只是生产侧不再推导出 true。
  */
+/**
+ * 来源约束 → 联网政策。单独导出是因为范围解析（RetrievalGrant.webAllowed）与工具裁剪
+ * （policy.webAllowed）必须是同一句话推出来的：两处各写一遍 `!== 'book_only'`，
+ * 改一处漏一处时沙箱与工具列表就会各说各话。
+ */
+export function webAllowedFor(mode: SourceConstraint['mode']): boolean {
+  return mode !== 'book_only';
+}
+
 export function buildAgentRunPlan(input: AgentRunPlanInput): AgentRunPlan {
-  const webAllowed = input.sourceConstraintMode !== 'book_only';
+  const webAllowed = webAllowedFor(input.sourceConstraintMode);
   const softBookPreference = false;
   const packet = assembleTaskPacket({
     question: input.question,
@@ -103,6 +121,8 @@ export function buildAgentRunPlan(input: AgentRunPlanInput): AgentRunPlan {
     libraryOmitted: input.libraryOmitted ?? 0,
     ...(input.lastQaPair ? { lastQaPair: input.lastQaPair } : {}),
     ...(input.recalledMemories ? { recalledMemories: input.recalledMemories } : {}),
+    taskScope: input.taskScope,
+    retrievalGrant: input.retrievalGrant,
     policy: { webAllowed },
     researchSessionId: input.researchSessionId,
     conversationId: input.conversationId,
