@@ -8,8 +8,11 @@ import {
 } from '../anchorGeometry';
 
 const VW = 1400;
-const VH = 900;
+/** 比 FLOAT_H 高出足够余量，方向断言才验的是「朝哪长」而不是撞上视口夹取 */
+const VH = 1000;
 const W = 420;
+/** 下半屏球位：向上长满 FLOAT_H 后仍留得住 MARGIN */
+const LOW_Y = 800;
 
 describe('floatRect', () => {
   it('左上球：向右下长，原点在球那个角', () => {
@@ -27,16 +30,16 @@ describe('floatRect', () => {
   });
 
   it('左下球：垂直翻转向上长', () => {
-    const r = floatRect({ x: 300, y: 700 }, W, VW, VH);
+    const r = floatRect({ x: 300, y: LOW_Y }, W, VW, VH);
     expect(r.left).toBe(300 - BALL / 2);
-    expect(r.top).toBe(700 + BALL / 2 - r.height);
+    expect(r.top).toBe(LOW_Y + BALL / 2 - r.height);
     expect(r.transformOrigin).toBe('bottom left');
   });
 
   it('右下球（默认位）：向左上长', () => {
-    const r = floatRect({ x: 1100, y: 700 }, W, VW, VH);
+    const r = floatRect({ x: 1100, y: LOW_Y }, W, VW, VH);
     expect(r.left).toBe(1100 + BALL / 2 - W);
-    expect(r.top).toBe(700 + BALL / 2 - r.height);
+    expect(r.top).toBe(LOW_Y + BALL / 2 - r.height);
     expect(r.transformOrigin).toBe('bottom right');
   });
 

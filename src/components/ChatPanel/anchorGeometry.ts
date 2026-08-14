@@ -15,7 +15,7 @@ export const BALL = 56;
 /** 球的默认边距（对齐原先 `right-6 bottom-6` 的观感） */
 export const BALL_INSET = 24;
 /** 浮窗形态的目标高度，视口不够高时按视口收 */
-export const FLOAT_H = 480;
+export const FLOAT_H = 720;
 /** 浮窗离视口边缘的最小留白 */
 export const MARGIN = 12;
 /** 左右吸附带宽度：拖动中指针进入即预告「松手停靠为侧栏」 */
