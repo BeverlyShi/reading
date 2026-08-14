@@ -84,9 +84,20 @@ export function ChatInput({
     }
   }, []);
 
+  // 面板范围命中：原生拖放只给坐标，得自己回认「这一下是不是落在助手面板里」。
+  // 面板关着（aria-hidden）时一律不收——不能把文件悄悄塞进一个用户看不见的输入框。
+  const rootRef = useRef<HTMLDivElement>(null);
+  const hitTest = useCallback((point: { x: number; y: number }) => {
+    const panel = rootRef.current?.closest('[data-agent-panel]');
+    if (!panel || panel.getAttribute('aria-hidden') === 'true') return false;
+    const r = panel.getBoundingClientRect();
+    return point.x >= r.left && point.x <= r.right && point.y >= r.top && point.y <= r.bottom;
+  }, []);
+
   useEffect(() => {
     if (disabled) return;
     return subscribeFileDrop({
+      hitTest,
       onOver: () => setDropActive(true),
       onLeave: () => setDropActive(false),
       onDrop: paths => {
@@ -95,7 +106,7 @@ export function ChatInput({
         textareaRef.current?.focus();
       },
     });
-  }, [addPaths, disabled]);
+  }, [addPaths, disabled, hitTest]);
 
   const handlePick = useCallback(async () => {
     if (disabled) return;
@@ -172,7 +183,7 @@ export function ChatInput({
     : placeholder;
 
   return (
-    <div className="relative px-4 py-3">
+    <div ref={rootRef} className="relative px-4 py-3">
       {/* 拖放遮罩（决策 3）：盖住整块输入区，文案与原型一致 */}
       {dropActive && (
         <div className="pointer-events-none absolute inset-2 z-20 flex flex-col items-center justify-center gap-2

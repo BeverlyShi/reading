@@ -274,12 +274,16 @@ export function TopicsView({
   }, [onTopicsChanged]);
 
   // ── 移动（方案A 拖拽主路径）────────────────────────────────────────────
-  const handleDrop = useCallback((zoneId: string) => (e: React.DragEvent) => {
-    e.preventDefault();
-    const bookId = e.dataTransfer.getData('text/plain');
-    setDragOver(null);
-    setDraggingId(null);
-    if (!bookId) return;
+  //
+  // 用指针事件而不是 HTML5 DnD：窗口开了 Tauri 原生拖放（dragDropEnabled=true，为的是
+  // 「拖文件进对话面板导入」），而 wry 在 macOS 上会接管 WKWebView 的 NSDraggingDestination
+  // 全部回调、且 tauri 的 handler 恒返回 true，于是**页面内的 HTML5 drop 事件根本不会触发**
+  // （历史上正是为了这条才把开关关掉的，见 BEV-159 那次提交）。指针方案与开关彻底解耦，
+  // 两个拖拽从此互不相干。
+  //
+  // 视觉契约保持不变：仍然只驱动 draggingId / dragOver 两个状态 + pendingPulse，
+  // 下方所有高亮、投放提示、FLIP 飞行落位的代码一行没动。
+  const commitMove = useCallback((bookId: string, zoneId: string) => {
     const targetId = zoneId === UNCLASSIFIED ? null : zoneId;
     const book = books.find(b => b.id === bookId);
     if (!book || book.topicId === targetId) return; // 拖回原主题 = 无操作
@@ -287,49 +291,83 @@ export function TopicsView({
     onMoveToTopic(bookId, targetId);
   }, [books, onMoveToTopic]);
 
-  const dropZoneProps = useCallback((zoneId: string) => ({
-    onDragOver: (e: React.DragEvent) => {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'move';
-      setDragOver(zoneId);
-    },
-    onDragLeave: (e: React.DragEvent) => {
-      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-        setDragOver(prev => (prev === zoneId ? null : prev));
-      }
-    },
-    onDrop: handleDrop(zoneId),
-  }), [handleDrop]);
+  /** 指针位置命中的投放区（拖影 pointer-events:none，不会挡住命中测试） */
+  const zoneAt = (x: number, y: number): string | null =>
+    (document.elementFromPoint(x, y)?.closest('[data-drop-zone]') as HTMLElement | null)
+      ?.dataset.dropZone ?? null;
 
-  /** 可拖拽的内容卡包装：dragstart 记 bookId，拖动中原卡半透明、克隆拖影跟随指针 */
+  const dropZoneProps = useCallback((zoneId: string) => ({ 'data-drop-zone': zoneId }), []);
+
+  /** 按下即跟踪，移动超过阈值才算真的开始拖——否则会把「点开这本书」误判成拖拽 */
+  const DRAG_THRESHOLD_PX = 5;
+
+  const beginBookDrag = (b: Book) => (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    const src = e.currentTarget as HTMLElement;
+    const rect = src.getBoundingClientRect();
+    const start = { x: e.clientX, y: e.clientY };
+    const grip = { x: start.x - rect.left, y: start.y - rect.top };
+    let ghost: HTMLElement | null = null;
+    let started = false;
+
+    const move = (ev: PointerEvent) => {
+      if (!started) {
+        if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < DRAG_THRESHOLD_PX) return;
+        started = true;
+        // 拖影：克隆一张实底卡片跟手（原卡随后变半透明），与旧实现同款观感
+        ghost = src.cloneNode(true) as HTMLElement;
+        ghost.style.position = 'fixed';
+        ghost.style.width = `${rect.width}px`;
+        ghost.style.margin = '0';
+        ghost.style.pointerEvents = 'none';
+        ghost.style.zIndex = '60';
+        ghost.style.opacity = '0.95';
+        ghost.classList.add('bg-card', 'border', 'border-border', 'shadow-xl', 'rounded-xl');
+        document.body.appendChild(ghost);
+        document.body.style.userSelect = 'none';
+        setDraggingId(b.id);
+      }
+      if (ghost) {
+        ghost.style.left = `${ev.clientX - grip.x}px`;
+        ghost.style.top = `${ev.clientY - grip.y}px`;
+      }
+      setDragOver(zoneAt(ev.clientX, ev.clientY));
+    };
+
+    const finish = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', cancel);
+      ghost?.remove();
+      document.body.style.userSelect = '';
+      if (!started) return; // 没越过阈值 = 这是一次点击，交回 ContentCard 自己处理
+      const zone = zoneAt(ev.clientX, ev.clientY);
+      setDraggingId(null);
+      setDragOver(null);
+      if (zone) commitMove(b.id, zone);
+    };
+
+    const cancel = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', cancel);
+      ghost?.remove();
+      document.body.style.userSelect = '';
+      setDraggingId(null);
+      setDragOver(null);
+    };
+
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', cancel);
+  };
+
+  /** 可拖拽的内容卡包装：指针拖动中原卡半透明、克隆拖影跟随指针 */
   const draggableBook = (b: Book) => (
     <div
       key={b.id}
       ref={registerBookEl(b.id)}
-      draggable
-      onDragStart={e => {
-        e.dataTransfer.setData('text/plain', b.id);
-        e.dataTransfer.effectAllowed = 'move';
-        // 自定义拖影（方案A「卡片被拖着走」）：WKWebView 的默认拖拽快照不可靠，
-        // 且原卡随后会变半透明——克隆一张实底卡片作为跟手影像，下一帧即可移除
-        const src = e.currentTarget as HTMLElement;
-        const rect = src.getBoundingClientRect();
-        const ghost = src.cloneNode(true) as HTMLElement;
-        ghost.style.position = 'fixed';
-        ghost.style.top = '-1000px';
-        ghost.style.left = '-1000px';
-        ghost.style.width = `${rect.width}px`;
-        ghost.style.margin = '0';
-        ghost.style.pointerEvents = 'none';
-        ghost.classList.add('bg-card', 'border', 'border-border', 'shadow-xl', 'rounded-xl');
-        document.body.appendChild(ghost);
-        e.dataTransfer.setDragImage(ghost, e.clientX - rect.left, e.clientY - rect.top);
-        requestAnimationFrame(() => {
-          ghost.remove();
-          setDraggingId(b.id);
-        });
-      }}
-      onDragEnd={() => { setDraggingId(null); setDragOver(null); }}
+      onPointerDown={beginBookDrag(b)}
       className={cn(
         'cursor-grab active:cursor-grabbing transition-opacity duration-150',
         draggingId === b.id && 'opacity-30',

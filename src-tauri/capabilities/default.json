@@ -18,7 +18,11 @@
     "fs:allow-stat",
     "fs:allow-write-text-file",
     "fs:allow-mkdir",
-    { "identifier": "fs:scope", "allow": ["$APPDATA/**", "$APPCACHE/**"] },
+    {
+      "identifier": "fs:scope",
+      "comment": "拖进对话面板的书需要按真实路径读取，而拖放不像文件对话框那样会在运行时授予单文件 scope（见 tauri-plugin-dialog 的 allow_file），故放开用户目录；系统路径仍在外面。",
+      "allow": ["$APPDATA/**", "$APPCACHE/**", "$HOME/**"]
+    },
     {
       "identifier": "http:default",
       "allow": [

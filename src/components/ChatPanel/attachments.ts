@@ -127,13 +127,18 @@ export async function readFileSize(path: string): Promise<number | undefined> {
 }
 
 /**
- * 订阅 webview 的原生拖放事件，回调拿到的是**真实绝对路径**。返回注销函数。
+ * 订阅 webview 的原生拖放事件，回调拿到的是**真实绝对路径**（要求
+ * `tauri.conf.json` 的 `app.windows[].dragDropEnabled = true`）。返回注销函数。
  *
- * 注意：这条链路要求 `src-tauri/tauri.conf.json` 的 `app.windows[].dragDropEnabled = true`，
- * 而本仓库当前显式设成了 false（TopicsView 的书卡拖拽用的是 HTML5 DnD，那套需要它关着）。
- * 所以在当前配置下这里恒不触发——代码就位、开关留给上层决策，不在这里偷偷改全局配置。
+ * 两道闸必须在这里把住，因为原生拖放是**整个 webview 级**的，不像 DOM 事件那样自带命中范围：
+ *  1. 空 paths 一律忽略——应用内的元素拖拽（书卡拖进主题分组）同样会触发这些事件，
+ *     只是 paths 为空；不挡住的话拖一张书卡就会点亮对话面板的投放遮罩；
+ *  2. 落点必须经 hitTest 判在面板里——否则拖文件到书架上也会往（可能还关着的）
+ *     对话框里塞附件。事件给的是**物理像素**坐标，换算成 CSS 像素再比。
  */
 export function subscribeFileDrop(handlers: {
+  /** 落点是否归本面板管（面板开着 + 指针在面板内）；坐标已换算成 CSS 像素 */
+  hitTest: (point: { x: number; y: number }) => boolean;
   onOver: () => void;
   onLeave: () => void;
   onDrop: (paths: string[]) => void;
@@ -142,13 +147,34 @@ export function subscribeFileDrop(handlers: {
   let unlisten: (() => void) | null = null;
   let disposed = false;
 
+  const toCssPoint = (position: { x: number; y: number }) => {
+    const ratio = window.devicePixelRatio || 1;
+    return { x: position.x / ratio, y: position.y / ratio };
+  };
+
   void (async () => {
     try {
       const { getCurrentWebview } = await import('@tauri-apps/api/webview');
       const stop = await getCurrentWebview().onDragDropEvent(event => {
-        if (event.payload.type === 'over') handlers.onOver();
-        else if (event.payload.type === 'drop') handlers.onDrop(event.payload.paths ?? []);
-        else handlers.onLeave();
+        const payload = event.payload;
+        if (payload.type === 'leave') {
+          handlers.onLeave();
+          return;
+        }
+        // enter 与 over 同处理：enter 带 paths，over 只有坐标，都只用来点亮遮罩
+        if (payload.type === 'enter' || payload.type === 'over') {
+          const inside = handlers.hitTest(toCssPoint(payload.position));
+          // 应用内元素拖拽（paths 为空）不该点亮投放遮罩
+          const isFileDrag = payload.type === 'over' || payload.paths.length > 0;
+          if (inside && isFileDrag) handlers.onOver();
+          else handlers.onLeave();
+          return;
+        }
+        // drop
+        handlers.onLeave();
+        if (payload.paths.length === 0) return;
+        if (!handlers.hitTest(toCssPoint(payload.position))) return;
+        handlers.onDrop(payload.paths);
       });
       if (disposed) stop();
       else unlisten = stop;
