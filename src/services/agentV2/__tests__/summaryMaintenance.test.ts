@@ -33,9 +33,13 @@ function turn(id: string, role: 'user' | 'assistant', content = 'c'): Conversati
   return { messageId: id, role, content, createdAt: ISO };
 }
 
-/** 约 84 token/轮（非 CJK：ceil(320/4)=80 + 4 role 开销），足以堆出超阈值场景 */
+/**
+ * 约 252 token/轮（非 CJK：ceil(992/4)=248 + 4 role 开销），足以堆出超阈值场景。
+ * 单轮体量必须与 TOKEN_BUDGET.recentMax=6000 匹配：轮太轻时 60 条加载窗口全部塞得进逐字
+ * 窗口，压根挤不出待覆盖段，测的就不是维护路径了。
+ */
 function fillerTurns(count: number, startIndex = 0): ConversationTurn[] {
-  const content = 'x'.repeat(320);
+  const content = 'x'.repeat(992);
   return Array.from({ length: count }, (_, i) => {
     const idx = startIndex + i;
     return turn(`f${idx}`, idx % 2 === 0 ? 'user' : 'assistant', content);
@@ -78,7 +82,7 @@ describe('maintainRollingSummary', () => {
   });
 
   it('超阈值无既有摘要 → 增量路径，evictedTurns 只含最旧段', async () => {
-    const turns = fillerTurns(40);
+    const turns = fillerTurns(34);
     const kept = trimRecentTurns(turns, TOKEN_BUDGET.recentMax);
     const keptIds = new Set(kept.map(t => t.messageId));
     expect(kept.length).toBeGreaterThan(0);
@@ -109,7 +113,7 @@ describe('maintainRollingSummary', () => {
   });
 
   it('既有摘要 + 会话自然增长（无编辑）→ 增量路径，prev 非 null，evictedTurns 只含新移出段（发现2回归用例）', async () => {
-    const turns = fillerTurns(40);
+    const turns = fillerTurns(34);
     const kept = trimRecentTurns(turns, TOKEN_BUDGET.recentMax);
     const keptIds = new Set(kept.map(t => t.messageId));
     const olderTurns = turns.filter(t => !keptIds.has(t.messageId));
@@ -129,7 +133,7 @@ describe('maintainRollingSummary', () => {
     // 会话继续、无任何编辑：追加新消息，让保留窗口向前滑动，把此前「保得住」的一些消息
     // 也挤出窗口——这正是发现2要修的场景：olderTurns 本身随会话增长而变化，但内容未变，
     // 不该被误判 stale。
-    const grown = [...turns, ...fillerTurns(15, 40)];
+    const grown = [...turns, ...fillerTurns(6, 34)];
     const keptGrown = trimRecentTurns(grown, TOKEN_BUDGET.recentMax);
     const keptGrownIds = new Set(keptGrown.map(t => t.messageId));
     const olderGrown = grown.filter(t => !keptGrownIds.has(t.messageId));
@@ -166,7 +170,7 @@ describe('maintainRollingSummary', () => {
   });
 
   it('既有摘要 status=stale（写侧编辑消息置位）→ 保状态重建路径', async () => {
-    const turns = fillerTurns(40);
+    const turns = fillerTurns(34);
     const kept = trimRecentTurns(turns, TOKEN_BUDGET.recentMax);
     const keptIds = new Set(kept.map(t => t.messageId));
     const olderTurns = turns.filter(t => !keptIds.has(t.messageId));
@@ -210,7 +214,7 @@ describe('maintainRollingSummary', () => {
   });
 
   it('generator 抛错 → 返回 failed，不抛出、不落坏摘要', async () => {
-    const turns = fillerTurns(40);
+    const turns = fillerTurns(34);
     const saveRollingSummary = vi.fn(async () => 'saved' as const);
     const markSummaryFailed = vi.fn(async () => {});
     const result = await maintainRollingSummary('c1', stubDeps({
@@ -225,7 +229,7 @@ describe('maintainRollingSummary', () => {
   });
 
   it('增量更新失败路径调用 onFailure，入参为原始错误（P1-4）', async () => {
-    const turns = fillerTurns(40);
+    const turns = fillerTurns(34);
     const error = new Error('model down');
     const onFailure = vi.fn();
     const result = await maintainRollingSummary('c1', stubDeps({
@@ -238,7 +242,7 @@ describe('maintainRollingSummary', () => {
   });
 
   it('重建失败路径（既有摘要 stale）调用 onFailure，入参为原始错误（P1-4）', async () => {
-    const turns = fillerTurns(40);
+    const turns = fillerTurns(34);
     const kept = trimRecentTurns(turns, TOKEN_BUDGET.recentMax);
     const keptIds = new Set(kept.map(t => t.messageId));
     const olderTurns = turns.filter(t => !keptIds.has(t.messageId));
@@ -269,7 +273,7 @@ describe('maintainRollingSummary', () => {
   });
 
   it('onFailure 自身抛错仍返回 failed（不影响降级路径）', async () => {
-    const turns = fillerTurns(40);
+    const turns = fillerTurns(34);
     const result = await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(turns),
       generate: async () => { throw new Error('model down'); },
@@ -279,7 +283,7 @@ describe('maintainRollingSummary', () => {
   });
 
   it('in-flight 去重：同会话并发两次，第二次 skipped，generator 只调一次', async () => {
-    const turns = fillerTurns(40);
+    const turns = fillerTurns(34);
     // deferred 在调用前就构造好，与 generate 何时被真正调用（要经过若干次 await）解耦——
     // 否则同步调用 resolveGenerate 时 generate 可能还没被执行到。
     let resolveGenerate!: (patch: SummaryPatch) => void;
@@ -347,7 +351,8 @@ describe('链式 hash 与长会话', () => {
       expect(result).toBe('updated');
     }
 
-    expect(segments).toHaveLength(4);
+    // 一段 = 一次 generate 调用（= 一批）：首轮挤出段短只打 1 批，其后每轮挤出 30 条 ≈ 3 批
+    expect(segments).toHaveLength(10);
     // 无重叠：各段 id 不相交
     const flat = segments.flat().map(t => t.messageId);
     expect(new Set(flat).size).toBe(flat.length);
@@ -394,11 +399,12 @@ describe('链式 hash 与长会话', () => {
       type: 'language', value: '以后都用中文回答', scope: 'conversation',
       sourceMessageId: all[0].messageId, status: 'active',
     }]);
-    expect(stored!.version).toBe(4);
+    // version 每批 +1：首轮挤出段短（1 批），其后每轮挤出 30 条 ≈ 3 批 → 1+3+3+3
+    expect(stored!.version).toBe(10);
   });
 
   it('③ 置 stale → 停止注入；维护走保状态重建（prev=existing、mode=rebuild），落库回 current', async () => {
-    const turns = fillerTurns(40);
+    const turns = fillerTurns(34);
     const kept = trimRecentTurns(turns, TOKEN_BUDGET.recentMax);
     const keptIds = new Set(kept.map(t => t.messageId));
     const olderTurns = turns.filter(t => !keptIds.has(t.messageId));
@@ -432,7 +438,7 @@ describe('链式 hash 与长会话', () => {
   });
 
   it('④ 重建保留窗口外状态：patch 不含的旧 constraint 仍在落库结果里', async () => {
-    const turns = fillerTurns(40);
+    const turns = fillerTurns(34);
     const outOfWindowConstraint = {
       type: 'source' as const, value: '只看《资本论》', scope: 'conversation' as const,
       sourceMessageId: 'm-早已滑出窗口', status: 'active' as const,
@@ -512,7 +518,7 @@ describe('挤出段截断与分批（A3-b）', () => {
 
   it('① 单条超长消息 → 生成器拿到的 content 已被截断且带「…」标记', async () => {
     const huge = turn('m-long', 'user', 'x'.repeat(20000)); // 约 5000 token
-    const turns = [huge, ...fillerTurns(40, 1)];
+    const turns = [huge, ...fillerTurns(34, 1)];
     const batches: ConversationTurn[][] = [];
     const result = await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(turns),
@@ -529,7 +535,7 @@ describe('挤出段截断与分批（A3-b）', () => {
   });
 
   it('② 挤出段超 summaryInputMax → 多批串行：批次首尾相接、hash 逐批接链、游标=末批末条', async () => {
-    const turns = longTurns(8);
+    const turns = longTurns(16);
     const older = olderOf(turns);
     expect(older.length).toBeGreaterThan(3); // 前提：确实需要切多批
 
@@ -602,7 +608,7 @@ describe('挤出段截断与分批（A3-b）', () => {
   });
 
   it('④ 第二批失败 → failed，库中摘要保持维护前原值（不落半截）', async () => {
-    const turns = longTurns(8);
+    const turns = longTurns(16);
     const before: RollingSummary = {
       conversationId: 'c1', version: 7, schemaVersion: SUMMARY_SCHEMA_VERSION,
       summarizerVersion: SUMMARIZER_VERSION, status: 'current',
@@ -637,7 +643,7 @@ describe('挤出段截断与分批（A3-b）', () => {
   });
 
   it('⑤ stale 重建同样分批：首批 mode=rebuild 重锚，后续批 mode=update 叠加', async () => {
-    const turns = longTurns(8);
+    const turns = longTurns(16);
     const existing: RollingSummary = {
       conversationId: 'c1', version: 2, schemaVersion: SUMMARY_SCHEMA_VERSION,
       summarizerVersion: SUMMARIZER_VERSION, status: 'stale',
@@ -760,7 +766,7 @@ describe('挤出段截断与分批（A3-b）', () => {
   });
 
   it('⑧ 重建首批的 ref 校验域是 olderTurns 全量，不是当前这一批（A3-e）', async () => {
-    const turns = longTurns(8);
+    const turns = longTurns(16);
     const older = olderOf(turns);
     const existing: RollingSummary = {
       conversationId: 'c1', version: 2, schemaVersion: SUMMARY_SCHEMA_VERSION,
@@ -826,7 +832,7 @@ describe('维护出口遥测（A3-d）', () => {
   });
 
   it('updated 出口带批数、命中/拒收计数与裁剪后 state 体积', async () => {
-    const turns = fillerTurns(40);
+    const turns = fillerTurns(34);
     const result = await maintainRollingSummary('c1', stubDeps({
       loadRecentTurns: recentTurnsStub(turns),
       generate: async ({ evictedTurns }: { evictedTurns: ConversationTurn[] }) => ({
@@ -858,7 +864,7 @@ describe('维护出口遥测（A3-d）', () => {
 
   it('failed 出口打点', async () => {
     const result = await maintainRollingSummary('c1', stubDeps({
-      loadRecentTurns: recentTurnsStub(fillerTurns(40)),
+      loadRecentTurns: recentTurnsStub(fillerTurns(34)),
       generate: async () => { throw new Error('model down'); },
     }));
     expect(result).toBe('failed');
@@ -868,7 +874,7 @@ describe('维护出口遥测（A3-d）', () => {
   });
 
   it('rebuilt 出口打点', async () => {
-    const turns = fillerTurns(40);
+    const turns = fillerTurns(34);
     const existing: RollingSummary = {
       conversationId: 'c1', version: 1, schemaVersion: SUMMARY_SCHEMA_VERSION,
       summarizerVersion: SUMMARIZER_VERSION, status: 'stale',

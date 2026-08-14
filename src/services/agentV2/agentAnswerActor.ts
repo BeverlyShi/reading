@@ -64,6 +64,14 @@ export function isAgentRunBlocked(error: unknown): error is AgentRunBlockedError
 }
 
 /**
+ * 近期原文的读库条数。与摘要维护的加载窗口（summary/maintenance.ts MAINTENANCE_LOAD_LIMIT）
+ * 取同一个 60：两边条数一致、token 预算又都是 recentMax，逐字窗口挤出的那一段才恰好等于
+ * 摘要该覆盖的那一段——条数对不上就会重新裂出「既不在窗口、也没进摘要」的记忆黑带。
+ * 真正的把关是 TOKEN_BUDGET.recentMax（trimRecentTurns），条数只是读库的粗上界。
+ */
+const RECENT_TURNS_LOAD_LIMIT = 60;
+
+/**
  * 本次可检索的书 = 环境相关书 ∪ 全库可检索书（C.1）。
  *
  * 两段式的理由：范围判断内化进 agent 之后，焦点派生的那几本只是「用户此刻在看什么」的
@@ -140,9 +148,13 @@ function lastQaPairOf(turns: readonly ConversationTurn[]): AgentQaPair | undefin
  * envChangedFor），而范围解析又要吃这里的 referents / recentTurns，顺序上只能先算后修。
  *
  * lastQaPair 同样在这里派生：它要的原文就在这份轮次里（截断与环境标注之前的那一份）。
+ *
+ * 裁剪本身打一条 trace（recent_turns_trimmed）：这一刀在 context provider 流水线之前落下，
+ * 被砍掉的轮次连 context_manifest 都记不上账——「没进 prompt 的必须查得到」。
  */
 async function recalledMemoriesFor(
   task: FrozenTask,
+  researchSessionId: string,
 ): Promise<{
   memories: AgentRecalledMemories;
   referents: SummaryReferent[];
@@ -151,7 +163,7 @@ async function recalledMemoriesFor(
 }> {
   const conversationId = task.request.conversationId;
   const [turnsRaw, summary] = await Promise.all([
-    conversationStore.loadRecentTurns(conversationId, 20),
+    conversationStore.loadRecentTurns(conversationId, RECENT_TURNS_LOAD_LIMIT),
     summaryStore.loadRollingSummary(conversationId),
   ]);
   const lastTurn = turnsRaw[turnsRaw.length - 1];
@@ -162,6 +174,16 @@ async function recalledMemoriesFor(
       ? turnsRaw.slice(0, -1)
       : turnsRaw;
   const currentEnv = environmentTagOf(task.request.focus);
+  const keptTurns = trimRecentTurns(turns, TOKEN_BUDGET.recentMax);
+  const keptIds = new Set(keptTurns.map(turn => turn.messageId));
+  const droppedMessageIds = turns.filter(turn => !keptIds.has(turn.messageId)).map(turn => turn.messageId);
+  traceV2AgentLoop(researchSessionId, {
+    stage: 'recent_turns_trimmed',
+    loaded: turns.length,
+    kept: keptTurns.length,
+    dropped: droppedMessageIds.length,
+    droppedMessageIds,
+  });
   const usableSummary = isSummaryUsable(summary) ? summary : undefined;
   // 摘要生成时的环境从它覆盖到的那条消息回查：环境挂在消息上，摘要自身没有这一位
   const summaryEnv = usableSummary
@@ -173,13 +195,12 @@ async function recalledMemoriesFor(
       // 只取数不投影：安全字段过滤、scope 投影与 envChanged 剥离都在 SessionSummaryProvider
       ...(usableSummary ? { summary: { state: usableSummary.state, envChanged } } : {}),
       recentTurns: annotateEnvSwitches(
-        trimRecentTurns(turns, TOKEN_BUDGET.recentMax)
-          .map(turn => ({
-            role: turn.role,
-            content: turn.content,
-            messageId: turn.messageId,
-            ...(turn.env ? { env: turn.env } : {}),
-          })),
+        keptTurns.map(turn => ({
+          role: turn.role,
+          content: turn.content,
+          messageId: turn.messageId,
+          ...(turn.env ? { env: turn.env } : {}),
+        })),
         currentEnv,
       ),
     },
@@ -267,7 +288,7 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
       // 取书与取记忆互不相干，并行跑；范围解析仍排在两者之后——它吃的正是这两份产出
       const [{ books, libraryOmitted }, { memories, referents, envChanged, lastQaPair }] = await Promise.all([
         booksFor(task),
-        recalledMemoriesFor(task),
+        recalledMemoriesFor(task, session.researchSessionId),
       ]);
       // 范围解析自己走一个幂等 operation：它要调一次模型、要查一遍项目表，而重放时
       // referents / 近期原文都已经变了，重算很可能解析出另一个沙箱——同一 operationId

@@ -148,6 +148,18 @@ export type AgentLoopTraceInfo =
       afterTokens: number;
     }
   /**
+   * 近期原文窗口裁剪。这一刀发生在 context provider 流水线之前，被砍掉的轮次连
+   * context_manifest 都记不上账——没有这条时「模型为什么不记得上一轮」查不出是压根没读到、
+   * 还是读到了被预算砍了。
+   */
+  | {
+      stage: 'recent_turns_trimmed';
+      loaded: number;
+      kept: number;
+      dropped: number;
+      droppedMessageIds: string[];
+    }
+  /**
    * 本轮范围解析（方案 §4.3）。没有这条时「模型为什么没搜那本书」查不出是范围定歪了、
    * 还是模型自己没选它——沙箱是运行时强制的，被拦掉的调用在别处不留痕。
    */
@@ -177,6 +189,9 @@ function describeAgentLoop(info: AgentLoopTraceInfo): string {
         + (info.issues.length > 0
           ? ` · 剥离 ${info.issues.map(issue => `${issue.alias || '?'}(${issue.code})`).join('、')}`
           : '');
+    case 'recent_turns_trimmed':
+      return `[近期原文] 读到 ${info.loaded} 条 · 保留 ${info.kept} 条`
+        + (info.dropped > 0 ? ` · 砍掉 ${info.dropped} 条=${info.droppedMessageIds.join('、')}` : '');
     case 'task_scope': {
       const named = [...info.scope.topicIds, ...info.scope.bookIds].join('、') || '无';
       return `[范围] ${info.scope.mode} · 指名=${named}`

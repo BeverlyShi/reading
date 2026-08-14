@@ -51,9 +51,10 @@ export interface SummaryMaintenanceDeps {
 }
 
 /**
- * 维护窗口条数：覆盖「逐字窗口（trimRecentTurns 按 TOKEN_BUDGET.recentMax 估算保留，
- * 短消息场景可能远超 20 条）」+「预留给移出段的余量」，避免 loadRecentTurns 默认条数
- * 截断掉本该纳入摘要覆盖范围的旧消息。经验值，非精确推导。
+ * 维护窗口条数：覆盖「逐字窗口（trimRecentTurns 按 TOKEN_BUDGET.recentMax 估算保留）」+
+ * 「预留给移出段的余量」，避免 loadRecentTurns 默认条数截断掉本该纳入摘要覆盖范围的旧消息。
+ * 与作答侧的读库条数（agentAnswerActor.RECENT_TURNS_LOAD_LIMIT）同为 60：两边看到同一段
+ * 历史，逐字窗口挤出的那一段才恰好等于本函数要覆盖的那一段。经验值，非精确推导。
  */
 const MAINTENANCE_LOAD_LIMIT = 60;
 

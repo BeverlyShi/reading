@@ -50,6 +50,13 @@ vi.mock('../context/taskScopeWiring', async (orig) => {
   return { ...actual, resolveTaskScopeFor: resolveTaskScopeForMock };
 });
 
+/** 近期原文窗口裁剪的打点：只替换这一个函数，traceAdapter 其余部分保持真身 */
+const traceSpy = vi.hoisted(() => ({ traceV2AgentLoop: vi.fn() }));
+vi.mock('../traceAdapter', async (orig) => {
+  const actual = await orig<typeof import('../traceAdapter')>();
+  return { ...actual, ...traceSpy };
+});
+
 import { conversationStore, registryStore, summaryStore } from '../persistence';
 import { createAgentAnswerActor, isAgentRunBlocked } from '../agentAnswerActor';
 import { operationId } from '../operation';
@@ -93,6 +100,7 @@ beforeEach(async () => {
   holder.db = db;
   scopeStub.mode = 'library';
   resolveTaskScopeForMock.mockClear();
+  traceSpy.traceV2AgentLoop.mockClear();
   await conversationStore.createConversation({ id: CONVERSATION_ID, scopeKind: 'book', scopeId: 'book-1' });
 });
 
@@ -333,6 +341,41 @@ describe('agentAnswerActor · 冻结任务包', () => {
     expect(seen!.packet.lastQaPair).toEqual({ question: '第一点是什么？', answer: '第一点是……' });
     // 没有可用摘要（本会话没写过）时不注入摘要段，不编空壳
     expect(seen!.packet.recalledMemories.summary).toBeUndefined();
+  });
+
+  it('窗口裁剪留痕：读到几条/保留几条/砍掉哪几条都进 trace（这一刀在记账单之前）', async () => {
+    await seedCandidates();
+    const base = frozenTask(TASK_ID);
+    const task: FrozenTask = { ...base, request: { ...base.request, userMessageId: 'm5' } };
+    await conversationStore.saveMessage(CONVERSATION_ID, 'user', '很久以前的问题', 'm1', '2026-01-01T00:00:00.000Z');
+    // 一条顶满预算的旧答案（约 7000 token）：它和它的提问必然被挤出窗口
+    await conversationStore.saveMessage(
+      CONVERSATION_ID, 'assistant', 'x'.repeat(28000), 'm2', '2026-01-01T00:00:01.000Z',
+    );
+    await conversationStore.saveMessage(CONVERSATION_ID, 'user', '上一轮的问题', 'm3', '2026-01-01T00:00:02.000Z');
+    await conversationStore.saveMessage(CONVERSATION_ID, 'assistant', '上一轮的答案', 'm4', '2026-01-01T00:00:03.000Z');
+    await conversationStore.saveMessage(
+      CONVERSATION_ID, 'user', task.request.userMessage, 'm5', '2026-01-01T00:00:04.000Z',
+    );
+
+    let seen: AgentDriverInput | null = null;
+    const { services, repo } = await servicesWith(async input => {
+      seen = input;
+      return driverResult({ answerText: '答案。' });
+    });
+    await repo.saveTask(task);
+    await createAgentAnswerActor(services)
+      .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
+
+    // 砍掉的是整对（提问 + 答案），不是只砍答案留下一个孤零零的提问
+    expect(seen!.packet.recalledMemories.recentTurns.map(t => t.messageId)).toEqual(['m3', 'm4']);
+    expect(traceSpy.traceV2AgentLoop).toHaveBeenCalledWith(SESSION_ID, {
+      stage: 'recent_turns_trimmed',
+      loaded: 4,
+      kept: 2,
+      dropped: 2,
+      droppedMessageIds: ['m1', 'm2'],
+    });
   });
 
   /** 旧主题下的一轮问答 + 覆盖到它的滚动摘要（活跃目标 / 指代 / 可信旧回答各一条） */
