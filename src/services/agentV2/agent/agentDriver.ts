@@ -23,6 +23,7 @@ import { isAbortError, type ChatResult, type LlmMessage, type LlmToolCall, type 
 import { compileAgentContext } from '../context/contextCompiler';
 import { formatCurrentDateLine } from '../currentDate';
 import type { ContextManifest } from '../protocol/contextCompiler';
+import type { ImportedBookCard } from '../protocol/runtime';
 import { createAnswerStreamBuffer } from './answerStreamBuffer';
 import type { FrozenTaskPacket } from './contextAssembly';
 import { checkAnswerCitations, type ExitCheckResult } from './exitCheck';
@@ -60,6 +61,8 @@ export type AgentRunEvent =
       args: string;
       resultCount: number;
       evidenceAliases: string[];
+      /** import_to_bookshelf 落地的书（其余工具恒缺省），接线层据此发 books_imported */
+      importedBooks?: ImportedBookCard[];
     }
   /** 流式增量里首次出现 tool_call 分片：UI 据此立刻切到「检索中」，不必等本轮拿全结果 */
   | { type: 'tool_call_detected'; round: number }
@@ -315,6 +318,7 @@ export async function runAgentLoop(
         args,
         resultCount: outcome.evidence.length,
         evidenceAliases: aliases,
+        ...(outcome.importedBooks?.length ? { importedBooks: outcome.importedBooks } : {}),
       });
     }
   }

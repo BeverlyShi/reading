@@ -68,6 +68,9 @@ const TOOL_LINES = {
   searchWeb: '- search_web：联网搜索，获取书外或实时信息',
   fetchUrl: '- fetch_url：抓取指定网页的全文内容',
   readConversation: '- read_conversation：回查本次会话更早的对话（问起「之前聊过什么」时用它，别凭上下文里的片段猜）',
+  importToBookshelf: '- import_to_bookshelf：把链接或用户附件里的文件导入书架并自动归主题。'
+    + '用户明说要导入/收藏/加到书架才调它；只发来一个链接或文件、没说要做什么时，'
+    + '先问一句「是导入书架，还是我读一读跟你聊聊」，问清楚再动手；只想聊内容用 fetch_url，那条路不落书架',
 } as const;
 
 /**
@@ -180,7 +183,7 @@ function libraryContextOf(packet: FrozenTaskPacket): string {
 function toolListOf(packet: FrozenTaskPacket): string {
   const lines: string[] = [TOOL_LINES.searchBook];
   if (packet.policy.webAllowed) lines.push(TOOL_LINES.searchWeb, TOOL_LINES.fetchUrl);
-  lines.push(TOOL_LINES.readConversation);
+  lines.push(TOOL_LINES.readConversation, TOOL_LINES.importToBookshelf);
   return lines.join('\n');
 }
 

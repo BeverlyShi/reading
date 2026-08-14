@@ -15,6 +15,7 @@ export const SEARCH_WEB = 'search_web';
 export const FETCH_URL = 'fetch_url';
 export const READ_EVIDENCE = 'read_evidence';
 export const READ_CONVERSATION = 'read_conversation';
+export const IMPORT_TO_BOOKSHELF = 'import_to_bookshelf';
 
 function searchBookTool(multiBook: boolean): object {
   return {
@@ -139,6 +140,47 @@ function readConversationTool(): object {
   };
 }
 
+function importToBookshelfTool(): object {
+  return {
+    type: 'function',
+    function: {
+      name: IMPORT_TO_BOOKSHELF,
+      description:
+        '把网页链接或本地文件导入用户的书架，落成一本可检索的内容，并自动归入主题。'
+        + '仅当用户明确表示要「导入 / 收藏 / 加到书架」时才调用；'
+        + '用户只是发来一个链接、没说要做什么时，先问清楚他是想导入书架还是让你读一读，不要擅自导入。'
+        + '想读内容聊内容用 fetch_url，那条路不落书架。支持一次传多条，会依次导入后汇总。',
+      parameters: {
+        type: 'object',
+        properties: {
+          sources: {
+            type: 'array',
+            description: '要导入的来源，按用户给出的顺序排列',
+            items: {
+              type: 'object',
+              properties: {
+                kind: {
+                  type: 'string',
+                  enum: ['url', 'file'],
+                  description: 'url = 网页/播客链接；file = 用户附件里的本地文件',
+                },
+                value: {
+                  type: 'string',
+                  description:
+                    '完整网页地址，或用户附件里给出的文件绝对路径。必须原样抄自用户消息，不要自己拼路径',
+                },
+                name: { type: 'string', description: '展示名（可选），通常就是附件的文件名' },
+              },
+              required: ['kind', 'value'],
+            },
+          },
+        },
+        required: ['sources'],
+      },
+    },
+  };
+}
+
 /**
  * 按本次运行的政策裁出模型可见的工具列表。
  *
@@ -156,6 +198,9 @@ export function buildAgentTools(
   // 回查自家会话记录不受来源政策管辖：book_only 限制的是「去哪里取外部材料」，
   // 不是「能不能想起自己刚才说过什么」
   tools.push(readConversationTool());
+  // 导入同理不受来源政策管辖：它是「把用户给的东西收进书架」的动作，不是取材来源。
+  // book_only 的用户照样可以拖一本 PDF 进来说「导入」
+  tools.push(importToBookshelfTool());
   if (opts.readEvidence) tools.push(readEvidenceTool());
   return tools;
 }
@@ -171,7 +216,7 @@ export function agentToolNames(
 ): string[] {
   const names = [SEARCH_BOOK];
   if (policy.webAllowed) names.push(SEARCH_WEB, FETCH_URL);
-  names.push(READ_CONVERSATION);
+  names.push(READ_CONVERSATION, IMPORT_TO_BOOKSHELF);
   if (opts.readEvidence) names.push(READ_EVIDENCE);
   return names;
 }

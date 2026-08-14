@@ -159,6 +159,11 @@ function adaptDriverEvent(
         summary: summarizeToolArgs(event.args),
         hits: event.resultCount,
       });
+      // 导入落地的书单独走一条事件：进度行说的是「这次工具跑完了」，卡片说的是
+      // 「书已经在架上、点这里打开」，两件事不该挤在同一个 hits 计数里
+      if (event.importedBooks?.length) {
+        emit({ type: 'books_imported', books: event.importedBooks });
+      }
       traceV2Transcript(researchSessionId, {
         kind: 'tool_result',
         turnIndex: event.round - 1,

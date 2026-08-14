@@ -127,8 +127,13 @@ export interface BookContext {
  * （如样式差异化），当前 UI 层未用到。
  */
 export interface AgentProgressEvent {
-  kind: 'loop_started' | 'scope_decided' | 'turn_started' | 'tool_started' | 'tool_finished' | 'forced_closure' | 'answer_pending';
+  kind: 'loop_started' | 'scope_decided' | 'turn_started' | 'tool_started' | 'tool_finished' | 'forced_closure' | 'answer_pending' | 'books_imported';
   text: string;
+  /**
+   * 对话内导入落地的书（仅 kind='books_imported'）：面板据此在该轮回答下渲书卡片，
+   * 点开阅读器与画布。结构化透传，不从 text 反解。
+   */
+  books?: import('./agentV2/protocol').ImportedBookCard[];
 }
 
 export interface SendMessageCallbacks {

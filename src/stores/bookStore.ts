@@ -5,6 +5,7 @@ import { startTranscription, startPodcastTranscription, type TranscribeProgress 
 import { indexTranscriptForRag } from '@/services/transcriptIndexService';
 import { ensureBookIndexed } from '@/services/indexingService';
 import { enqueueLightweightAi, getSeedTextForBook, type LightweightAiResult } from '@/services/lightweightAiService';
+import type { LightweightAiCallback } from '@/services/bookService';
 import { deriveProgress, type TranscribeView } from '@/stores/transcribeProgress';
 import type { ParseSource } from '@/services/parsers/base';
 import type { Book, BookProgress } from '@/types/book';
@@ -44,6 +45,12 @@ interface BookStore {
   importBooks: (
     sources: ParseSource[],
     onDeepParseError?: (bookId: string, error: string) => void,
+    /**
+     * AI 归类结果旁路（对话内导入用）：书架侧只要「落组动效」，applyClassifyResult 已经全包了；
+     * 但对话里要把主题名说给用户听，得在同一处把结果原样递出来。旁路而非替代——
+     * applyClassifyResult 照常先跑，这里只是多一个观察者，抛错不影响归类落地。
+     */
+    onClassified?: LightweightAiCallback,
   ) => Promise<ImportResult[]>;
   removeBook: (id: string) => Promise<void>;
   updateBookMeta: (id: string, data: Partial<Pick<Book, 'title' | 'author'>>) => Promise<void>;
@@ -86,7 +93,11 @@ export const useBookStore = create<BookStore>((set, get) => ({
     }
   },
 
-  importBooks: async (sources: ParseSource[], onDeepParseError?: (bookId: string, error: string) => void) => {
+  importBooks: async (
+    sources: ParseSource[],
+    onDeepParseError?: (bookId: string, error: string) => void,
+    onClassified?: LightweightAiCallback,
+  ) => {
     const results: ImportResult[] = [];
 
     // BEV-189：分类中状态管理——导入即标记，AI 回调/扫描版兜底失败时解除
@@ -112,7 +123,14 @@ export const useBookStore = create<BookStore>((set, get) => ({
           },
           // BEV-189 直接归类：结果一到立即落组（卡片离开暂存区 → 分组内 slot-in 淡入；新建主题分组生长+扫光）。
           // 抽成 applyClassifyResult，与「转写完成后归类」（BEV-216）共用同一套落地逻辑，避免漂移。
-          (id, data) => get().applyClassifyResult(id, data),
+          (id, data) => {
+            get().applyClassifyResult(id, data);
+            try {
+              onClassified?.(id, data);
+            } catch (err) {
+              console.warn('[importBooks] 归类结果旁路回调抛错:', err);
+            }
+          },
         );
         // Cache File reference so the reader can open it in browser mode
         if (source.type === 'file') {

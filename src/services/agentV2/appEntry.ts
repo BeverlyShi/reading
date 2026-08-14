@@ -69,6 +69,14 @@ import { activeConversationKey } from '../conversationKey';
 import { touchSession } from './persistence/sessionStore';
 import { environmentTagOf } from './conversationEnv';
 import { taskContractFor } from './agent/taskContract';
+import {
+  FETCH_URL,
+  IMPORT_TO_BOOKSHELF,
+  READ_CONVERSATION,
+  READ_EVIDENCE,
+  SEARCH_BOOK,
+  SEARCH_WEB,
+} from './agent/tools';
 
 // ── FrozenTask 组装 ──────────────────────────────────────────────────────────
 
@@ -219,11 +227,20 @@ export function failedMessage(event: Extract<AgentRuntimeEvent, { type: 'task_fa
 
 export const CANCELLED_MESSAGE = '本次任务已取消。';
 
-/** research_* 事件里 tool 字段的中文展示名；未知 tool 原样透传（BEV-P0-1） */
+/**
+ * research_* 事件里 tool 字段的中文展示名；未知 tool 原样透传（BEV-P0-1）。
+ *
+ * 键必须是**模型工具名**（tools.ts 的常量），不是登记簿里的名字：事件的 tool 字段一路来自
+ * `onToolStarted(name)` 与驱动器的 tool_result，两处给的都是模型面那套名字。曾经这里写的是
+ * 登记簿名（search_books / read_page），结果除「联网搜索」外全部漏成英文原名上屏。
+ */
 const TOOL_LABELS: Record<string, string> = {
-  search_books: '检索书内',
-  search_web: '联网搜索',
-  read_page: '读取网页',
+  [SEARCH_BOOK]: '检索书内',
+  [SEARCH_WEB]: '联网搜索',
+  [FETCH_URL]: '读取网页',
+  [READ_CONVERSATION]: '回查对话记录',
+  [READ_EVIDENCE]: '回看检索原文',
+  [IMPORT_TO_BOOKSHELF]: '正在导入',
 };
 
 /**
@@ -245,12 +262,21 @@ export function progressEventFrom(event: AgentRuntimeEvent): AgentProgressEvent 
       return { kind: 'tool_started', text };
     }
     case 'research_tool_finished': {
+      // 导入不产证据，按「命中 N 条」的口径去说等于每次都报「未获结果」——它的结果由紧随其后的
+      // books_imported 事件与模型的汇总承担，这里只报一句「跑完了」
+      if (event.tool === IMPORT_TO_BOOKSHELF) return { kind: 'tool_finished', text: '导入处理完成' };
       const ok = (event.status === 'ok' || event.status === 'empty') && !!event.hits;
       const text = event.summary
         ? (ok ? `「${event.summary}」命中 ${event.hits} 条` : `「${event.summary}」未获结果`)
         : (ok ? `命中 ${event.hits} 条` : '未获结果');
       return { kind: 'tool_finished', text };
     }
+    case 'books_imported':
+      return {
+        kind: 'books_imported',
+        text: `已导入 ${event.books.length} 条内容`,
+        books: event.books,
+      };
     case 'research_forced_closure':
       return { kind: 'forced_closure', text: '整理已有材料，准备作答' };
     case 'research_answer_pending':

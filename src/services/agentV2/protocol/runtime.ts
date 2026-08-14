@@ -16,6 +16,25 @@ interface RuntimeEventBase {
 }
 
 /**
+ * 对话内导入（import_to_bookshelf）落地的一本书，随 books_imported 事件外发给 UI 渲成书卡片。
+ *
+ * 这里出现 bookId 与本文件「事件禁止携带内部 ID」的约束不冲突：书 id 是**用户资源**的标识
+ * （同 Citation.bookId 的口径），卡片要靠它打开阅读器；被禁的是 candidateRef / actionId /
+ * toolUseId 那类研究环内部状态。
+ */
+export interface ImportedBookCard {
+  bookId: string;
+  title: string;
+  format: string;
+  status: 'imported' | 'duplicate' | 'transcribing';
+  /** null = AI 没能归类（落未归类）；undefined = 这条本来就还轮不到归类（转写中） */
+  topicName?: string | null;
+  topicIsNew?: boolean;
+  /** 重复导入时的「N 天前导入」 */
+  importedAgo?: string;
+}
+
+/**
  * 方案 §3.10：Trace v2 呈现的 Research Agent 相位与失败边。
  *
  * 与 research/researchAgentPolicy.ts 的 RESEARCH_AGENT_STATES 故意不共用字面量——那边是
@@ -113,6 +132,12 @@ export type AgentRuntimeEvent =
       /** guard.check 使用的同一份权威预算快照。 */
       budgetSnapshot?: ResearchBudgetState;
     })
+  /**
+   * 对话内导入的落地结果（决策 5/15）：模型的文字汇总归它自己写，这条事件负责把
+   * 「哪几本、id 是什么」交给 UI 渲成可点开的书卡片。失败/转后台的条目不在其中——
+   * 卡片是「已经在书架里了」的凭据，点不开的东西不该长成卡片。
+   */
+  | (RuntimeEventBase & { type: 'books_imported'; books: ImportedBookCard[] })
   | (RuntimeEventBase & { type: 'research_answer_pending'; coverage: string })
   | (RuntimeEventBase & {
       type: 'research_turn_violation';

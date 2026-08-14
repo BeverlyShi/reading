@@ -18,10 +18,14 @@ export interface AgentEvidence {
   sourceFacts: Record<string, unknown>;
 }
 
+import type { ImportedBookCard } from '../protocol';
+
 /** 单次工具执行的结果：回灌给模型的 tool 消息内容 + 本次新登记的证据 */
 export interface ToolExecOutcome {
   toolMessageContent: string;
   evidence: AgentEvidence[];
+  /** import_to_bookshelf 专有：本次落地的书，供对话内渲染书卡片（其余工具恒缺省） */
+  importedBooks?: ImportedBookCard[];
 }
 
 /**

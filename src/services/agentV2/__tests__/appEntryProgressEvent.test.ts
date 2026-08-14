@@ -34,14 +34,24 @@ describe('progressEventFrom', () => {
     expect(progressEventFrom(event)).toEqual({ kind: 'turn_started', text: '研究第 1 轮' });
   });
 
+  // 键必须是模型工具名（search_book / fetch_url…），不是登记簿名（search_books / read_page）——
+  // 事件里的 tool 一路来自模型面，写错就整排漏成英文原名上屏
   it('research_tool_started：已知 tool 映射中文名 + summary 拼接', () => {
-    const event: AgentRuntimeEvent = { ...baseEvent('research_tool_started'), tool: 'search_books', summary: '活着 主题' };
+    const event: AgentRuntimeEvent = { ...baseEvent('research_tool_started'), tool: 'search_book', summary: '活着 主题' };
     expect(progressEventFrom(event)).toEqual({ kind: 'tool_started', text: '检索书内「活着 主题」' });
   });
 
   it('research_tool_started：summary 为空串时只有动作名', () => {
-    const event: AgentRuntimeEvent = { ...baseEvent('research_tool_started'), tool: 'read_page', summary: '' };
+    const event: AgentRuntimeEvent = { ...baseEvent('research_tool_started'), tool: 'fetch_url', summary: '' };
     expect(progressEventFrom(event)).toEqual({ kind: 'tool_started', text: '读取网页' });
+  });
+
+  it('research_tool_started：回查对话 / 回看原文 / 导入都有中文名', () => {
+    const label = (tool: string) =>
+      progressEventFrom({ ...baseEvent('research_tool_started'), tool, summary: '' } as AgentRuntimeEvent)?.text;
+    expect(label('read_conversation')).toBe('回查对话记录');
+    expect(label('read_evidence')).toBe('回看检索原文');
+    expect(label('import_to_bookshelf')).toBe('正在导入');
   });
 
   it('research_tool_started：未知 tool 原样透传', () => {
@@ -72,9 +82,22 @@ describe('progressEventFrom', () => {
 
   it('research_tool_finished：summary 为空串时相应简化', () => {
     const event: AgentRuntimeEvent = {
-      ...baseEvent('research_tool_finished'), tool: 'read_page', status: 'ok', summary: '', hits: 1,
+      ...baseEvent('research_tool_finished'), tool: 'fetch_url', status: 'ok', summary: '', hits: 1,
     };
     expect(progressEventFrom(event)).toEqual({ kind: 'tool_finished', text: '命中 1 条' });
+  });
+
+  it('research_tool_finished：导入不按命中数说话（它不产证据）', () => {
+    const event: AgentRuntimeEvent = {
+      ...baseEvent('research_tool_finished'), tool: 'import_to_bookshelf', status: 'empty', summary: '', hits: 0,
+    };
+    expect(progressEventFrom(event)).toEqual({ kind: 'tool_finished', text: '导入处理完成' });
+  });
+
+  it('books_imported → 带结构化书目，供面板渲书卡片', () => {
+    const books = [{ bookId: 'b1', title: '深度工作', format: 'pdf', status: 'imported' as const, topicName: '注意力与专注' }];
+    const event: AgentRuntimeEvent = { ...baseEvent('books_imported'), books };
+    expect(progressEventFrom(event)).toEqual({ kind: 'books_imported', text: '已导入 1 条内容', books });
   });
 
   it('research_forced_closure → forced_closure 固定文案', () => {
