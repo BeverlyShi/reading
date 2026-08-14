@@ -17,6 +17,7 @@
 import {
   aliasFor,
   bookRef,
+  type ImportedBookCard,
   type NormalizedSearchResult,
   type SearchAction,
   type SearchAttemptRecord,
@@ -36,11 +37,13 @@ import { readWebpage as productionReadWebpage, type ReadWebpageResult } from '..
 import {
   agentToolNames,
   FETCH_URL,
+  IMPORT_TO_BOOKSHELF,
   READ_CONVERSATION,
   READ_EVIDENCE,
   SEARCH_BOOK,
   SEARCH_WEB,
 } from './tools';
+import type { ChatImportOutcome, ChatImportSource } from '../../chatImportService';
 import type { AgentEvidence, AgentToolPolicy, ToolExecOutcome } from './types';
 
 /**
@@ -118,6 +121,12 @@ export interface ToolRuntimeDeps {
     conversationId: string,
     opts: { before?: string; limit?: number },
   ) => Promise<MessagePage>;
+  /**
+   * 把链接/文件导入书架（import_to_bookshelf 用）。编排、超时转后台、后台完成提示全在
+   * chatImportService 里，执行器只负责把结构化结局翻成模型能读的话。可选：同
+   * loadToolTrace 的口径，没接线（部分单测）时工具如实说不可用，不抛错。
+   */
+  importToBookshelf?: (sources: ChatImportSource[]) => Promise<ChatImportOutcome[]>;
 }
 
 /** 生产装配用的真实依赖，单测一律自己传桩 */
@@ -133,6 +142,10 @@ export const productionToolRuntimeDeps: ToolRuntimeDeps = {
     toolTraceStore.loadToolTrace(toolCallId, researchSessionId),
   loadConversationPage: (conversationId, opts) =>
     conversationStore.loadMessagePage(conversationId, opts),
+  // 动态 import：chatImportService 挂着 bookStore → parsers → pdfjs 这条重链，静态引进来会
+  // 把整个 agent 模块（连同它的单测）拖上 pdfjs 的加载成本与 jsdom 缺 DOMMatrix 的坑
+  importToBookshelf: async sources =>
+    (await import('../../chatImportService')).importToBookshelf(sources),
 };
 
 export interface ToolRuntime {
@@ -174,6 +187,51 @@ function pageLimit(value: unknown, fallback: number, max: number): number {
   const raw = text === '' ? Number.NaN : Number(text);
   if (!Number.isFinite(raw)) return fallback;
   return Math.max(1, Math.min(Math.floor(raw), max));
+}
+
+/** 一条导入结局 → 给模型看的一行。导出供单测直接钉措辞 */
+export function importOutcomeLine(outcome: ChatImportOutcome): string {
+  const title = `《${outcome.title}》`;
+  switch (outcome.status) {
+    case 'imported': {
+      const topic = outcome.topicName
+        ? `已归入主题「${outcome.topicName}」${outcome.topicIsNew ? '（本次新建的主题）' : ''}`
+        : 'AI 没能判断主题，暂时留在未归类';
+      const summary = outcome.summary ? `。摘要：${outcome.summary}` : '';
+      return `${title}：导入成功，${topic}，索引正在后台建立中${summary}`;
+    }
+    case 'background':
+      return `${title}：文件较大，8 秒内没导完，已转入后台继续导入。`
+        + '告诉用户可以先继续提问，导完会有提示；不要假装它已经导好了';
+    case 'duplicate': {
+      const when = outcome.importedAgo ? `${outcome.importedAgo}，` : '';
+      const topic = outcome.topicName ? `在主题「${outcome.topicName}」下` : '在未归类里';
+      return `${title}：已经在书架里了（${when}${topic}），本次跳过，不是错误`;
+    }
+    case 'transcribing':
+      return `${title}：已导入，正在转写中——转写完成后才会自动归类，现在还没有主题，别编一个`;
+    case 'failed':
+      return `${outcome.title}：导入失败（${outcome.errorCode ?? 'PARSE_FAILED'}）——${outcome.reason ?? '未知原因'}`;
+    default:
+      return `${title}：状态未知`;
+  }
+}
+
+/** 能落成对话内书卡片的结局（有 bookId 才点得开）；其余（后台中/失败）不出卡片 */
+function importedCardOf(outcome: ChatImportOutcome): ImportedBookCard[] {
+  if (!outcome.bookId) return [];
+  if (outcome.status !== 'imported' && outcome.status !== 'duplicate' && outcome.status !== 'transcribing') {
+    return [];
+  }
+  return [{
+    bookId: outcome.bookId,
+    title: outcome.title,
+    format: outcome.format ?? 'article',
+    status: outcome.status,
+    ...(outcome.topicName !== undefined ? { topicName: outcome.topicName } : {}),
+    ...(outcome.topicIsNew ? { topicIsNew: true } : {}),
+    ...(outcome.importedAgo ? { importedAgo: outcome.importedAgo } : {}),
+  }];
 }
 
 export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps): ToolRuntime {
@@ -488,6 +546,60 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
     );
   }
 
+  /**
+   * 把链接/文件导入书架（决策 4/8/9/13/14/16）。执行器在这里只做两件事：把模型给的 sources
+   * 归一成合法条目、把 chatImportService 的结构化结局翻成模型能照着说的话。
+   *
+   * 出参刻意写成人能读的短句而不是 JSON：模型下一步就要把它复述给用户，措辞给对了
+   * 就不必再自己组织一遍（尤其是「转写中还没有主题」「已在书架里」这两句最容易被编错）。
+   */
+  async function importToBookshelf(args: Record<string, unknown>): Promise<ToolExecOutcome> {
+    if (!deps.importToBookshelf) {
+      return textOutcome(
+        'import_unavailable：本次运行不能导入书架（未接入导入能力）。'
+        + '请告诉用户到书架的「导入内容」手动导入，不要重复尝试。',
+      );
+    }
+    const raw = Array.isArray(args.sources) ? args.sources : [];
+    const sources: ChatImportSource[] = [];
+    for (const entry of raw) {
+      if (typeof entry !== 'object' || entry === null) continue;
+      const record = entry as Record<string, unknown>;
+      const value = asString(record.value).trim();
+      if (!value) continue;
+      const kind = record.kind === 'url' || record.kind === 'file'
+        ? record.kind
+        // kind 缺失/写错时按 value 长相判，不为一个标签退回让模型重来
+        : (value.startsWith('http://') || value.startsWith('https://') ? 'url' : 'file');
+      const name = asString(record.name).trim();
+      sources.push({ kind, value, ...(name ? { name } : {}) });
+    }
+    if (sources.length === 0) {
+      return textOutcome(
+        '缺少 sources 参数（或每一条都没有 value），未执行导入。'
+        + '请把用户给的网页地址、或附件里那条文件绝对路径原样填进 sources。',
+      );
+    }
+
+    const outcomes = await deps.importToBookshelf(sources);
+    const lines = outcomes.map(outcome => `- ${importOutcomeLine(outcome)}`);
+    const hasFailure = outcomes.some(outcome => outcome.status === 'failed');
+    const tail = hasFailure
+      ? '\n失败的那几条请如实告诉用户原因，并引导他去书架的「导入内容」手动导入一次。'
+      : '';
+    const cards = outcomes.flatMap(importedCardOf);
+    return {
+      toolMessageContent:
+        `导入结果（共 ${outcomes.length} 条）：\n${lines.join('\n')}\n\n`
+        + '照这些结果给用户一条简短汇总即可（导入成功的说清书名与主题、正在建立索引中），'
+        + '不要重复罗列参数，也不要编造这里没有的主题。'
+        + tail,
+      evidence: [],
+      importProcessed: outcomes.length,
+      ...(cards.length > 0 ? { importedBooks: cards } : {}),
+    };
+  }
+
   async function executeTool(name: string, argsJson: string): Promise<ToolExecOutcome> {
     // 政策拦在解析参数之前：不下发的工具连参数都不用看，直接如实告诉模型它不可用
     if (WEB_TOOLS.has(name) && input.policy && !input.policy.webAllowed) {
@@ -511,6 +623,7 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
       case FETCH_URL: return fetchUrl(args);
       case READ_EVIDENCE: return readEvidence(args);
       case READ_CONVERSATION: return readConversation(args);
+      case IMPORT_TO_BOOKSHELF: return importToBookshelf(args);
       // 兜底文案按本轮真实可用的工具生成，不写死清单（理由见 tools.ts agentToolNames）；
       // read_evidence 是否已下发优先问接线层，没注入就退回「有没有回读依赖」这个近似信号
       default: return textOutcome(`未知工具「${name}」，未执行。只能调用 ${agentToolNames(

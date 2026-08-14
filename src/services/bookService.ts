@@ -185,12 +185,16 @@ export async function importBook(
   const id = crypto.randomUUID();
   const now = Date.now();
 
-  const fallback = parsed.format === 'article'
+  // format='article' 有两个来源：网页链接，以及本地 txt（复用 article 落库，见 parsers/txt.ts）。
+  // 判据用「路径是不是 http(s)」而不是 format——否则本地 txt 会把磁盘路径写进 source_url，
+  // 阅读器把它当「原文链接」展示/点开。
+  const isUrlSource = filePath.startsWith('http://') || filePath.startsWith('https://');
+  const fallback = parsed.format === 'article' && isUrlSource
     ? (() => { try { return new URL(filePath).hostname; } catch { return ''; } })()
-    : getFileName(filePath).replace(/\.(epub|pdf)$/i, '');
+    : getFileName(filePath).replace(/\.(epub|pdf|txt)$/i, '');
   const title = clampTitle(parsed.title || fallback || '未知书名');
 
-  const sourceUrl = parsed.format === 'article' ? filePath : null;
+  const sourceUrl = parsed.format === 'article' && isUrlSource ? filePath : null;
 
   if (isTauri()) {
     const db = await getDb();

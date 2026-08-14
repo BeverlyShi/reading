@@ -23,11 +23,11 @@ describe('buildResearchTimeline', () => {
       { label: '开始研究：《活着》', steps: [] },
       {
         label: '研究第 1 轮',
-        steps: [{ kind: 'tool', text: '检索书内「福贵」', detail: '「福贵」命中 3 条' }],
+        steps: [{ kind: 'tool', toolKind: 'retrieval', text: '检索书内「福贵」', detail: '「福贵」命中 3 条' }],
       },
       {
         label: '研究第 2 轮',
-        steps: [{ kind: 'tool', text: '联网搜索「余华 活着」', detail: '「余华 活着」未获结果' }],
+        steps: [{ kind: 'tool', toolKind: 'retrieval', text: '联网搜索「余华 活着」', detail: '「余华 活着」未获结果' }],
       },
     ]);
     expect(countTimelineTools(rounds)).toBe(2);
@@ -59,8 +59,8 @@ describe('buildResearchTimeline', () => {
     expect(rounds[0].label).toBe('研究过程');
     // 回填取「最近一个还没有结果的调用」：先完成的结果配给先发出的调用
     expect(rounds[0].steps).toEqual([
-      { kind: 'tool', text: '检索书内 A', detail: 'A 命中 1 条' },
-      { kind: 'tool', text: '检索书内 B', detail: 'B 命中 2 条' },
+      { kind: 'tool', toolKind: 'retrieval', text: '检索书内 A', detail: 'A 命中 1 条' },
+      { kind: 'tool', toolKind: 'retrieval', text: '检索书内 B', detail: 'B 命中 2 条' },
     ]);
   });
 
@@ -166,5 +166,103 @@ describe('deriveResearchStage', () => {
     ), { streaming: true, hasContent: true });
 
     expect(status(view)).toEqual(['complete', 'complete', 'active']);
+  });
+});
+
+describe('deriveResearchStage · 按本轮工具类型选措辞', () => {
+  const done = { streaming: false, hasContent: true };
+  const importRun = (processed: number) => events(
+    { kind: 'turn_started', text: '研究第 1 轮' },
+    { kind: 'tool_started', text: '正在导入', toolKind: 'import' },
+    { kind: 'tool_finished', text: '导入处理完成', toolKind: 'import' },
+    { kind: 'books_imported', text: `已处理 ${processed} 项`, processed, books: [] },
+  );
+
+  it('只调导入：标题与三步全换成导入口径，计数用「项」', () => {
+    const view = deriveResearchStage(importRun(3), done);
+
+    expect(view.mode).toBe('import');
+    expect(view.doneText).toBe('已完成 · 导入 3 项');
+    expect(view.stages.map(s => s.label)).toEqual(['理解请求', '导入内容', '汇总结果']);
+    expect(view.stages.find(s => s.key === 'import')?.countText).toBe('· 3 项');
+    // 导入不该被算成检索次数（它本来也不占检索预算）
+    expect(view.toolCount).toBe(0);
+    expect(view.importCount).toBe(3);
+  });
+
+  it('导入条数含失败 / 转后台 / 重复——报的是处理量不是成功量', () => {
+    // 3 项里只有 1 项落地成书卡片，仍要报「导入 3 项」
+    const view = deriveResearchStage(
+      events(
+        { kind: 'tool_started', text: '正在导入', toolKind: 'import' },
+        {
+          kind: 'books_imported',
+          text: '已处理 3 项',
+          processed: 3,
+          books: [{ bookId: 'b1', title: 'A', format: 'pdf', status: 'imported' }],
+        },
+      ),
+      done,
+    );
+    expect(view.doneText).toBe('已完成 · 导入 3 项');
+  });
+
+  it('只调检索：措辞与改造前逐字一致', () => {
+    const view = deriveResearchStage(
+      events(
+        { kind: 'turn_started', text: '研究第 1 轮' },
+        { kind: 'tool_started', text: '检索书内「福贵」', toolKind: 'retrieval' },
+      ),
+      done,
+    );
+
+    expect(view.mode).toBe('research');
+    expect(view.doneText).toBe('研究完成 · 1 次检索');
+    expect(view.stages.map(s => s.label)).toEqual(['理解问题', '检索证据', '组织回答']);
+    expect(view.stages.find(s => s.key === 'retrieve')?.countText).toBe('· 1 次');
+  });
+
+  it('一件工具都没调（直接作答）仍走检索口径，行为不变', () => {
+    const view = deriveResearchStage([], done);
+    expect(view.mode).toBe('research');
+    expect(view.doneText).toBe('研究完成 · 0 次检索');
+  });
+
+  it('混合调用：标题中性，检索与导入各自成行、各自计数', () => {
+    const view = deriveResearchStage(
+      events(
+        { kind: 'tool_started', text: '检索书内「专注」', toolKind: 'retrieval' },
+        { kind: 'tool_started', text: '正在导入', toolKind: 'import' },
+        { kind: 'books_imported', text: '已处理 2 项', processed: 2, books: [] },
+      ),
+      done,
+    );
+
+    expect(view.mode).toBe('mixed');
+    expect(view.doneText).toBe('已完成');
+    expect(view.stages.map(s => s.label)).toEqual(['理解请求', '检索证据', '导入内容', '组织回答']);
+    expect(view.stages.find(s => s.key === 'retrieve')?.countText).toBe('· 1 次');
+    expect(view.stages.find(s => s.key === 'import')?.countText).toBe('· 2 项');
+  });
+
+  it('当前动作只挂在正在做的那一步上，混合时不会两行都显示', () => {
+    const view = deriveResearchStage(
+      events(
+        { kind: 'tool_started', text: '检索书内「专注」', toolKind: 'retrieval' },
+        { kind: 'tool_started', text: '正在导入', toolKind: 'import' },
+      ),
+      { streaming: true, hasContent: false },
+    );
+    const withText = view.stages.filter(s => s.activeText);
+    expect(withText).toHaveLength(1);
+    expect(withText[0].key).toBe('import');
+  });
+
+  it('折叠标题的「N 次检索」不把导入算进去', () => {
+    expect(countTimelineTools(buildResearchTimeline(importRun(3)))).toBe(0);
+    expect(countTimelineTools(buildResearchTimeline(events(
+      { kind: 'tool_started', text: '检索书内 A', toolKind: 'retrieval' },
+      { kind: 'tool_started', text: '正在导入', toolKind: 'import' },
+    )))).toBe(1);
   });
 });

@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useBookStore } from '@/stores/bookStore';
 import { pickBookFiles, isSupportedImportPath, getExtension } from '@/services/fileService';
+import { importErrorText } from '@/services/importErrorMessages';
 
 interface ImportModalProps {
   open: boolean;
@@ -18,34 +19,6 @@ interface ImportModalProps {
 }
 
 type Tab = 'file' | 'url';
-
-/** 知乎抓取失败码 → 用户文案；非知乎错误返回 null（回退到通用提示）。 */
-function zhihuErrorToast(msg?: string): string | null {
-  if (!msg) return null;
-  if (msg.includes('ZHIHU_LOGIN_REQUIRED')) return '该知乎回答需要登录才能查看，暂时无法导入';
-  if (msg.includes('ZHIHU_RISK_WALL')) return '知乎触发了安全验证，请稍后再试';
-  if (msg.includes('ZHIHU_CHALLENGE_FAILED')) return '知乎安全验证未通过，请稍后重试';
-  if (msg.includes('ZHIHU_TIMEOUT')) return '抓取知乎回答超时，请检查网络后重试';
-  if (msg.includes('ZHIHU_')) return '知乎回答抓取失败，请稍后重试';
-  return null;
-}
-
-// BEV-250：播客适配器错误 → 用户可读提示
-function podcastErrorToast(msg?: string): string | null {
-  if (!msg) return null;
-  if (msg.includes('UNSUPPORTED_PODCAST_SOURCE'))
-    return '暂不支持该播客来源（如 Apple / Spotify），目前支持小宇宙和标准 RSS / Fireside';
-  if (msg.includes('XIAOYUZHOU_PRIVATE_MEDIA')) return '该单集为付费 / 会员内容，无法获取音频';
-  if (msg.includes('RSS_EPISODE_NOT_FOUND')) return '未在该播客 RSS 中找到这一期，请确认是单集链接';
-  if (
-    msg.includes('AUDIO_NOT_FOUND') ||
-    msg.includes('ENCLOSURE_NOT_FOUND') ||
-    msg.includes('RSS_NO_ITEMS') ||
-    msg.includes('RSS_PARSE_FAILED')
-  )
-    return '未能从该链接解析出播客音频，请确认地址是否正确';
-  return null;
-}
 
 const TABS: { id: Tab; label: string; icon: typeof FileText }[] = [
   { id: 'file', label: '选择文件', icon: FileText },
@@ -72,7 +45,7 @@ export function ImportModal({ open, onOpenChange }: ImportModalProps) {
     const unsupported = picked.filter(s => !isSupportedImportPath(s.path));
     if (unsupported.length) {
       const exts = [...new Set(unsupported.map(s => '.' + getExtension(s.path)))].join('、');
-      toast.error(`暂不支持该格式（${exts}），目前支持 epub/pdf 与 mp4/mov/m4a/mp3/wav`);
+      toast.error(`暂不支持该格式（${exts}），目前支持 epub/pdf/txt 与 mp4/mov/m4a/mp3/wav`);
     }
     const sources = picked.filter(s => isSupportedImportPath(s.path));
     if (!sources.length) return;
@@ -115,21 +88,10 @@ export function ImportModal({ open, onOpenChange }: ImportModalProps) {
       } else if (result?.error === 'DUPLICATE') {
         toast.warning('该链接已在书架中');
       } else {
-        const podcastMsg = podcastErrorToast(result?.errorMessage);
-        const zhihuMsg = zhihuErrorToast(result?.errorMessage);
-        toast.error(podcastMsg ?? zhihuMsg ?? '无法解析该网页，请确认地址是否正确');
+        toast.error(importErrorText(result?.errorMessage, '无法解析该网页，请确认地址是否正确'));
       }
     } catch (err) {
-      const msg = String(err);
-      if (msg.includes('HTTP 403') || msg.includes('HTTP 401')) {
-        toast.error('该网页需要登录才能访问，无法导入');
-      } else if (msg.includes('HTTP')) {
-        toast.error(`网页访问失败（${msg.match(/HTTP \d+/)?.[0] ?? '网络错误'}），请检查 URL`);
-      } else if (msg.includes('READABILITY_FAILED')) {
-        toast.error('无法提取正文，该页面可能需要 JavaScript 渲染或登录');
-      } else {
-        toast.error('导入失败，请检查网络或 URL 是否有效');
-      }
+      toast.error(importErrorText(String(err), '导入失败，请检查网络或 URL 是否有效'));
     } finally {
       setLoading(false);
     }
@@ -192,7 +154,7 @@ export function ImportModal({ open, onOpenChange }: ImportModalProps) {
               <div className="flex flex-col items-center gap-1">
                 <p className="text-sm font-medium text-foreground">点击选择文件</p>
                 <div className="flex flex-wrap items-center justify-center gap-1.5">
-                  {['EPUB', 'PDF', 'MP4', 'MOV', 'MP3'].map(fmt => (
+                  {['EPUB', 'PDF', 'TXT', 'MP4', 'MP3'].map(fmt => (
                     <span
                       key={fmt}
                       className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground"

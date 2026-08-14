@@ -28,6 +28,7 @@ export function ResearchTimeline({ events }: { events: AgentProgressEvent[] }) {
                    hover:text-foreground hover:bg-foreground/[0.04] transition-colors"
       >
         <ChevronRight className={cn('h-3 w-3 transition-transform', open && 'rotate-90')} />
+        {/* 次数后缀只报检索（countTimelineTools 已把导入排除）：纯导入的一轮就只剩「详情」 */}
         详情{toolCount > 0 ? ` · ${toolCount} 次检索` : ''}
       </button>
       {open && (

@@ -11,11 +11,12 @@ import { useCanvasStore } from '@/stores/canvasStore';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { useAgentSessionUiStore } from '@/stores/agentSessionUiStore';
 import { deriveSessionTitle, shouldApplyStreamUpdate } from './sessionUiHelpers';
+import type { ChatAttachment } from './attachments';
 import type { Book } from '@/types/book';
 import type { CanvasScope } from '@/services/canvasService';
 import type { Anchor } from './types';
 import { environmentLabel, type ChatPhase } from './chatUtils';
-import { buildResearchTimeline, countTimelineTools } from './researchTimeline';
+import { buildResearchTimeline, countTimelineTools, deriveResearchStage } from './researchTimeline';
 import { useChatScroll } from './hooks/useChatScroll';
 import { useChatStream } from './hooks/useChatStream';
 import { useCanvasExtract } from './hooks/useCanvasExtract';
@@ -270,13 +271,17 @@ export function useChatPanel(props: {
     }
   }, [extract, stream, startTempSession]);
 
-  const handleSend = useCallback(async (text: string) => {
+  const handleSend = useCallback(async (text: string, attachments: ChatAttachment[] = []) => {
     const ui = useAgentSessionUiStore.getState();
     // 临时会话的首条消息（§3.2）：先把会话行落库（标题取自首问），再走原发送链路。
     // 落库失败（浏览器预览无 DB）不拦发送：临时态留着，下一条消息还会再试一次。
     if (ui.tempSessionId && ui.tempSessionId === convKey) {
       try {
-        await createSession({ id: convKey, title: deriveSessionTitle(text) });
+        // 只发附件不打字时用第一个附件名当会话标题，别落一个空标题的会话
+        await createSession({
+          id: convKey,
+          title: deriveSessionTitle(text || attachments[0]?.name || ''),
+        });
         ui.clearTempSession();
         void ui.refreshSessions();
       } catch (e) {
@@ -284,7 +289,7 @@ export function useChatPanel(props: {
       }
     }
     void extract.detectTopicShift(text);
-    void stream.sendChat(text);
+    void stream.sendChat(text, attachments);
   }, [convKey, stream, extract]);
 
   // 「切了主题还没提问」的临时提示：当前浏览环境已经与时间线上最后一条留痕不同时，
@@ -313,6 +318,11 @@ export function useChatPanel(props: {
     () => (lastEvents ? countTimelineTools(buildResearchTimeline(lastEvents)) : 0),
     [lastEvents],
   );
+  // 副标题的措辞口径与研究卡同源：纯导入的一轮不能报「研究中 / 研究完成」
+  const researchMode = useMemo(
+    () => deriveResearchStage(lastEvents ?? [], { streaming: false, hasContent: false }).mode,
+    [lastEvents],
+  );
 
   // 多 Session（§3.4-5/6）：在飞的那一轮属于别的会话时，当前视图既不该出流式表现
   // （空占位气泡 / 停止按钮），也不许再发一问（现有架构只有一个 controller，不并发两轮）。
@@ -323,7 +333,7 @@ export function useChatPanel(props: {
 
   return {
     // 数据 / 派生
-    messages, hasMessages, phase, researchToolCount, summaryBoundaryId, resumedIds, envNotice,
+    messages, hasMessages, phase, researchToolCount, researchMode, summaryBoundaryId, resumedIds, envNotice,
     isLoading: streamingHere, isSearching: stream.isSearching,
     researchTimelines: stream.researchTimelines,
     anchorByMessageRef, followAnchor, setFollowAnchor,

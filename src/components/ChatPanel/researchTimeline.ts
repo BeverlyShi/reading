@@ -17,6 +17,8 @@ export interface ResearchTimelineStep {
   text: string;
   /** 该次调用的结果摘要（命中 N 条 / 未获结果），工具结束事件到达时回填 */
   detail?: string;
+  /** 工具类别（仅 kind='tool'）：折叠标题的「N 次检索」只数检索类，不把导入算进去 */
+  toolKind?: 'retrieval' | 'import';
 }
 
 export interface ResearchTimelineRound {
@@ -40,7 +42,12 @@ export function buildResearchTimeline(events: AgentProgressEvent[]): ResearchTim
         rounds.push({ label: event.text, steps: [] });
         break;
       case 'tool_started':
-        current().steps.push({ kind: 'tool', text: event.text });
+        current().steps.push({
+          kind: 'tool',
+          text: event.text,
+          // 缺省按检索算：老事件没有这一位，不能因此改变既有的计数口径
+          toolKind: event.toolKind ?? 'retrieval',
+        });
         break;
       case 'tool_finished': {
         // 回填到最早一个还没有结果的工具行（工具串行执行，先发出的先结束）；
@@ -64,40 +71,66 @@ export function buildResearchTimeline(events: AgentProgressEvent[]): ResearchTim
   return rounds;
 }
 
-/** 折叠标题上的计数：只数工具调用，轮次标题与提示行不计 */
+/**
+ * 折叠标题上的「N 次检索」：只数**检索类**工具调用，轮次标题与提示行不计。
+ * 导入不算检索次数（它本来也不占检索预算），否则纯导入的一轮会被说成「1 次检索」。
+ */
 export function countTimelineTools(rounds: ResearchTimelineRound[]): number {
-  return rounds.reduce((sum, round) => sum + round.steps.filter(step => step.kind === 'tool').length, 0);
+  return rounds.reduce(
+    (sum, round) => sum + round.steps.filter(
+      step => step.kind === 'tool' && (step.toolKind ?? 'retrieval') === 'retrieval',
+    ).length,
+    0,
+  );
 }
 
 /* ── 三阶段研究卡：六类事件 → 理解问题 / 检索证据 / 组织回答 ────────────────── */
 
 export type ResearchStageStatus = 'pending' | 'active' | 'complete';
-export type ResearchStageKey = 'understand' | 'retrieve' | 'compose';
+export type ResearchStageKey = 'understand' | 'retrieve' | 'import' | 'compose';
+
+/**
+ * 这一轮到底在干什么，决定整张卡的措辞：
+ *  - research：只调了检索类工具（含一件工具都没调）——历史行为，措辞一字不改
+ *  - import：只调了导入工具——「研究/检索」全套说法都不对题，换成导入口径
+ *  - mixed：两类都有——标题中性，中间两步各按各的类型分别计数
+ */
+export type ResearchStageMode = 'research' | 'import' | 'mixed';
 
 export interface ResearchStage {
   key: ResearchStageKey;
   label: string;
   status: ResearchStageStatus;
+  /** 计数后缀（如「· 2 次」「· 3 项」）；没有就不渲染 */
+  countText?: string;
+  /** 该步正在做的事（只挂在「当前那一步」上，mixed 下不会两行同时显示） */
+  activeText?: string;
 }
 
 export interface ResearchStageView {
+  mode: ResearchStageMode;
   stages: ResearchStage[];
   /** 检索范围摘要，挂在卡副标题：优先 scope_decided（模型定的真范围），否则 loop_started */
   scopeText?: string;
   /** 轮次 = turn_started 出现次数（不解析文案） */
   round: number;
-  /** 工具调用次数 */
+  /** 检索类工具调用次数（导入不计，它也不占检索预算） */
   toolCount: number;
+  /** 导入处理过的条目数（含失败 / 转后台 / 重复） */
+  importCount: number;
+  /** 完成后的卡首行文案（「研究完成 · 2 次检索」/「已完成 · 导入 3 项」/「已完成」） */
+  doneText: string;
   /** 检索阶段正在做/刚做完的事（active 行右侧） */
   currentText?: string;
   /** 护栏收口提示（forced_closure / answer_pending） */
   guardText?: string;
 }
 
-const STAGE_LABEL: Record<ResearchStageKey, string> = {
-  understand: '理解问题',
-  retrieve: '检索证据',
-  compose: '组织回答',
+/** 三种口径下的步骤名。research 一列与改造前逐字相同 */
+const STAGE_LABEL: Record<ResearchStageMode, Record<ResearchStageKey, string>> = {
+  research: { understand: '理解问题', retrieve: '检索证据', import: '导入内容', compose: '组织回答' },
+  import:   { understand: '理解请求', retrieve: '检索证据', import: '导入内容', compose: '汇总结果' },
+  mixed:    { understand: '理解请求', retrieve: '检索证据', import: '导入内容', compose: '组织回答' },
 };
 
 const RANK: Record<ResearchStageStatus, number> = { pending: 0, active: 1, complete: 2 };
@@ -125,6 +158,10 @@ export function deriveResearchStage(
   let guardText: string | undefined;
   let round = 0;
   let toolCount = 0;
+  let importCalls = 0;
+  let importCount = 0;
+  // 最后一次工具调用属于哪一类：决定 currentText 挂在中间的哪一行
+  let currentKind: 'retrieval' | 'import' = 'retrieval';
 
   for (const event of events) {
     switch (event.kind) {
@@ -146,12 +183,20 @@ export function deriveResearchStage(
       case 'tool_started':
         understand = 'complete';
         retrieve = promote(retrieve, 'active');
-        toolCount++;
+        if (event.toolKind === 'import') importCalls++;
+        else toolCount++;
+        currentKind = event.toolKind ?? 'retrieval';
         currentText = event.text;
         break;
       case 'tool_finished':
         retrieve = promote(retrieve, 'active');
+        currentKind = event.toolKind ?? currentKind;
         currentText = event.text;
+        break;
+      case 'books_imported':
+        // 导入的条目数只认这条事件（工具调用记录），不碰 guards 那套检索计数——
+        // 导入本来就被排除在检索/读页预算之外
+        importCount += event.processed ?? event.books?.length ?? 0;
         break;
       case 'forced_closure':
       case 'answer_pending':
@@ -170,16 +215,54 @@ export function deriveResearchStage(
     compose = streaming ? promote(compose, 'active') : 'complete';
   }
 
+  // 口径：只调导入 → import；两类都有 → mixed；其余（含一件工具都没调）→ research
+  const mode: ResearchStageMode = importCalls === 0
+    ? 'research'
+    : (toolCount === 0 ? 'import' : 'mixed');
+  const label = STAGE_LABEL[mode];
+
+  // 中间步骤：research 只出检索行、import 只出导入行、mixed 两行都出。
+  // 三者共用同一个 retrieve 状态位——它表达的是「中间那段做完没有」，与措辞无关。
+  const middle: ResearchStage[] = [];
+  if (mode !== 'import') {
+    middle.push({
+      key: 'retrieve',
+      label: label.retrieve,
+      status: retrieve,
+      countText: `· ${toolCount} 次`,
+      ...(currentKind === 'retrieval' && currentText ? { activeText: currentText } : {}),
+    });
+  }
+  if (mode !== 'research') {
+    middle.push({
+      key: 'import',
+      label: label.import,
+      status: retrieve,
+      countText: `· ${importCount} 项`,
+      ...(currentKind === 'import' && currentText ? { activeText: currentText } : {}),
+    });
+  }
+
   return {
+    mode,
     stages: [
-      { key: 'understand', label: STAGE_LABEL.understand, status: understand },
-      { key: 'retrieve', label: STAGE_LABEL.retrieve, status: retrieve },
-      { key: 'compose', label: STAGE_LABEL.compose, status: compose },
+      { key: 'understand', label: label.understand, status: understand },
+      ...middle,
+      { key: 'compose', label: label.compose, status: compose },
     ],
     scopeText: decidedScope ?? fallbackScope,
     round,
     toolCount,
+    importCount,
+    doneText: doneTextOf(mode, toolCount, importCount),
     currentText,
     guardText,
   };
+}
+
+/** 完成后的卡首行。research 一支与改造前逐字相同 */
+function doneTextOf(mode: ResearchStageMode, toolCount: number, importCount: number): string {
+  if (mode === 'research') return `研究完成 · ${toolCount} 次检索`;
+  if (mode === 'import') return `已完成 · 导入 ${importCount} 项`;
+  return '已完成';
 }

@@ -62,7 +62,7 @@ export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) 
   }, [pendingContext, consumePendingContext]);
 
   const {
-    messages, hasMessages, phase, researchToolCount, summaryBoundaryId, resumedIds, envNotice, isLoading, researchTimelines,
+    messages, hasMessages, phase, researchToolCount, researchMode, summaryBoundaryId, resumedIds, envNotice, isLoading, researchTimelines,
     anchorByMessageRef, followAnchor, setFollowAnchor,
     contextText, handleRemoveContext, handleSend, stopGenerating, regenerateLast,
     scrollRef, showJumpToBottom, showTopFade, handleScroll, jumpToBottom,
@@ -125,7 +125,7 @@ export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) 
             {phase === 'running' && (
               <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[var(--canvas-accent)] animate-pulse" />
             )}
-            {panelSubtitle(phase, hasMessages, researchToolCount)}
+            {panelSubtitle(phase, hasMessages, researchToolCount, researchMode)}
           </span>
           {summaryHealth.degraded && (
             <span

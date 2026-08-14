@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import './App.css';
 import { BookshelfPage } from './pages/BookshelfPage';
 import { CanvasWorkspacePage } from './pages/CanvasWorkspacePage';
@@ -102,6 +102,19 @@ function App() {
     return () => setResumeToastHandler(null);
   }, []);
 
+  // 书架打开一本书的那条路（ensure project → 画布工作台 + 阅读面板已打开）复用给
+  // 助手浮层里的「对话内导入」书卡片：面板挂在导航栈外面，只能由这里回调注入。
+  const openBookFromChat = useCallback(async (bookId: string) => {
+    const title = useBookStore.getState().books.find(b => b.id === bookId)?.title ?? '';
+    const projectId = await ensureBookProject(bookId, title);
+    nav.push({ page: 'canvasWorkspace', projectId, bookId });
+  }, [nav]);
+
+  useEffect(
+    () => useAgentShellStore.getState().registerBookOpen(id => { void openBookFromChat(id); }),
+    [openBookFromChat],
+  );
+
   const isTabbed =
     view.page === 'bookshelf' ||
     view.page === 'vocabulary' ||
@@ -165,11 +178,7 @@ function App() {
                 initialLens={view.lens}
                 // BEV-246：内容库开未分类书 → 先确保它「自己的」单成员主题项目，再进统一画布（project 镜头）。
                 // 散书 = 只含自己一本的主题；老节点经并入闸门实时显示，零迁移。返回弹栈回来时那一屏。
-                onOpenBook={async id => {
-                  const title = useBookStore.getState().books.find(b => b.id === id)?.title ?? '';
-                  const projectId = await ensureBookProject(id, title);
-                  nav.push({ page: 'canvasWorkspace', projectId, bookId: id });
-                }}
+                onOpenBook={openBookFromChat}
                 // BEV-190：主题「深入研究」→ 画布主壳（项目已由 TopicsView ensure）。
                 // 先把栈里的内容库屏标记为主题视图，返回时停回主题分组（决策 B：回来时那一屏）
                 onOpenTopicCanvas={projectId => {

@@ -161,6 +161,8 @@ export function GlobalAgentDock() {
         ref={asideRef}
         aria-hidden={!open}
         aria-label="研究助手"
+        // 原生拖放是 webview 级事件，只有坐标没有命中目标——附件投放靠这个标记回认面板范围
+        data-agent-panel=""
         className={cn(
           'fixed z-40 flex flex-col overflow-hidden border border-border/60 bg-background',
           narrow

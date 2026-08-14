@@ -11,6 +11,7 @@ import { agentToolNames, buildAgentTools } from '../tools';
 import { createToolRuntime, type ToolRuntimeDeps, type ToolRuntimeInput } from '../toolRuntime';
 import type { NormalizedSearchResult, SearchCandidateRecord } from '../../protocol';
 import type { WebSearchResult } from '../../../webSearchService';
+import type { ChatImportOutcome } from '../../../chatImportService';
 
 function toolNames(tools: object[]): string[] {
   return tools.map(t => (t as { function: { name: string } }).function.name);
@@ -111,14 +112,14 @@ function makeHarness(over: {
 }
 
 describe('buildAgentTools 政策过滤', () => {
-  it('webAllowed=false 时只留 search_book（会话回查不受来源政策管辖）', () => {
+  it('webAllowed=false 时只留 search_book（会话回查与导入不受来源政策管辖）', () => {
     expect(toolNames(buildAgentTools({ webAllowed: false, multiBook: true })))
-      .toEqual(['search_book', 'read_conversation']);
+      .toEqual(['search_book', 'read_conversation', 'import_to_bookshelf']);
   });
 
-  it('webAllowed=true 时三件工具齐全', () => {
+  it('webAllowed=true 时联网两件齐全', () => {
     expect(toolNames(buildAgentTools({ webAllowed: true, multiBook: false })))
-      .toEqual(['search_book', 'search_web', 'fetch_url', 'read_conversation']);
+      .toEqual(['search_book', 'search_web', 'fetch_url', 'read_conversation', 'import_to_bookshelf']);
   });
 
   it('单书场景 search_book 不暴露 bookId 参数', () => {
@@ -654,6 +655,112 @@ describe('read_conversation 历史回查', () => {
   it('不消耗检索预算', () => {
     const guards = createAgentGuards({ maxRounds: 8, maxSearchCalls: 12, maxPageReads: 6, tokenHardCap: 1000 });
     guards.recordCall('read_conversation', '{}', []);
+    expect(guards.snapshot()).toMatchObject({ searchCalls: 0, pageReads: 0 });
+  });
+});
+
+describe('import_to_bookshelf（对话内导入）', () => {
+  const okOutcome: ChatImportOutcome = {
+    source: 'https://x.com/a',
+    status: 'imported',
+    title: '注意力经济的终局',
+    bookId: 'b9',
+    format: 'article',
+    topicName: '注意力与专注',
+    topicIsNew: true,
+  };
+
+  it('把结构化结局翻成模型能照说的话，并带出书卡片', async () => {
+    const importToBookshelf = vi.fn(async (): Promise<ChatImportOutcome[]> => [okOutcome]);
+    const h = makeHarness({ deps: { importToBookshelf } });
+    const outcome = await h.runtime.executeTool(
+      'import_to_bookshelf',
+      JSON.stringify({ sources: [{ kind: 'url', value: 'https://x.com/a' }] }),
+    );
+    expect(importToBookshelf).toHaveBeenCalledWith([{ kind: 'url', value: 'https://x.com/a' }]);
+    expect(outcome.toolMessageContent).toContain('《注意力经济的终局》');
+    expect(outcome.toolMessageContent).toContain('主题「注意力与专注」');
+    expect(outcome.toolMessageContent).toContain('本次新建的主题');
+    expect(outcome.importedBooks).toEqual([{
+      bookId: 'b9',
+      title: '注意力经济的终局',
+      format: 'article',
+      status: 'imported',
+      topicName: '注意力与专注',
+      topicIsNew: true,
+    }]);
+    // 导入不产证据，不该往登记簿里塞东西
+    expect(outcome.evidence).toEqual([]);
+    expect(h.registered).toHaveLength(0);
+  });
+
+  it('重复 / 转写中 / 失败各说各的话，失败还引导去书架手动导', async () => {
+    const h = makeHarness({
+      deps: {
+        importToBookshelf: vi.fn(async (): Promise<ChatImportOutcome[]> => [
+          { source: 'u1', status: 'duplicate', title: '深度工作', bookId: 'b1', topicName: '专注', importedAgo: '3 天前导入' },
+          { source: 'u2', status: 'transcribing', title: '第 42 期', bookId: 'b2', format: 'transcript' },
+          { source: 'u3', status: 'failed', title: 'zhihu.com', errorCode: 'ZHIHU_LOGIN_REQUIRED', reason: '该知乎回答需要登录才能查看，暂时无法导入' },
+        ]),
+      },
+    });
+    const outcome = await h.runtime.executeTool(
+      'import_to_bookshelf',
+      JSON.stringify({ sources: [{ value: 'u1' }, { value: 'u2' }, { value: 'u3' }] }),
+    );
+    expect(outcome.toolMessageContent).toContain('已经在书架里了（3 天前导入，在主题「专注」下）');
+    expect(outcome.toolMessageContent).toContain('正在转写中');
+    expect(outcome.toolMessageContent).toContain('ZHIHU_LOGIN_REQUIRED');
+    expect(outcome.toolMessageContent).toContain('书架的「导入内容」');
+    // 失败的那条点不开，不出卡片；重复与转写中的出
+    expect(outcome.importedBooks?.map(b => b.bookId)).toEqual(['b1', 'b2']);
+  });
+
+  it('转后台的条目明说没导完，且不出卡片', async () => {
+    const h = makeHarness({
+      deps: {
+        importToBookshelf: vi.fn(async (): Promise<ChatImportOutcome[]> => [
+          { source: 'f1', status: 'background', title: '系统架构设计' },
+        ]),
+      },
+    });
+    const outcome = await h.runtime.executeTool(
+      'import_to_bookshelf',
+      JSON.stringify({ sources: [{ kind: 'file', value: '/x/系统架构设计.pdf' }] }),
+    );
+    expect(outcome.toolMessageContent).toContain('转入后台继续导入');
+    expect(outcome.importedBooks).toBeUndefined();
+  });
+
+  it('kind 缺失时按 value 长相判，不为一个标签退回让模型重来', async () => {
+    const importToBookshelf = vi.fn(async (): Promise<ChatImportOutcome[]> => []);
+    const h = makeHarness({ deps: { importToBookshelf } });
+    await h.runtime.executeTool(
+      'import_to_bookshelf',
+      JSON.stringify({ sources: [{ value: 'https://a.com/x' }, { value: '/tmp/a.pdf', name: 'a.pdf' }] }),
+    );
+    expect(importToBookshelf).toHaveBeenCalledWith([
+      { kind: 'url', value: 'https://a.com/x' },
+      { kind: 'file', value: '/tmp/a.pdf', name: 'a.pdf' },
+    ]);
+  });
+
+  it('sources 缺失 / 未接线导入能力时都是文案型拒绝，不抛错', async () => {
+    const h = makeHarness({ deps: { importToBookshelf: vi.fn(async (): Promise<ChatImportOutcome[]> => []) } });
+    const noSources = await h.runtime.executeTool('import_to_bookshelf', '{}');
+    expect(noSources.toolMessageContent).toContain('缺少 sources 参数');
+
+    const noDep = makeHarness();
+    const unavailable = await noDep.runtime.executeTool(
+      'import_to_bookshelf',
+      JSON.stringify({ sources: [{ kind: 'url', value: 'https://a.com' }] }),
+    );
+    expect(unavailable.toolMessageContent).toContain('import_unavailable');
+  });
+
+  it('不消耗检索 / 读页预算', () => {
+    const guards = createAgentGuards({ maxRounds: 8, maxSearchCalls: 12, maxPageReads: 6, tokenHardCap: 1000 });
+    guards.recordCall('import_to_bookshelf', '{}', []);
     expect(guards.snapshot()).toMatchObject({ searchCalls: 0, pageReads: 0 });
   });
 });

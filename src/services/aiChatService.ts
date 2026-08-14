@@ -93,6 +93,15 @@ export interface AIChatMessage {
   webCitations?: WebCitation[];
   /** 发送时的浏览环境（持久化；迁移 v68 之前的旧消息为空，不冒环境分隔线） */
   env?: string;
+  /**
+   * 本轮随消息带上的附件（仅 user，不落库、当轮有效）。说明块本身写在 content 里，
+   * 翻历史时由 splitAttachmentBlock 拆回来渲 chip；这里是当轮的结构化原件（带体积）。
+   */
+  attachments?: { id: string; name: string; path: string; size?: number }[];
+  /**
+   * 本轮导入落地的书（仅 assistant，不落库、当轮有效）：回答下方渲成可点开的书卡片。
+   */
+  importedBooks?: import('./agentV2/protocol').ImportedBookCard[];
 }
 
 /**
@@ -127,8 +136,21 @@ export interface BookContext {
  * （如样式差异化），当前 UI 层未用到。
  */
 export interface AgentProgressEvent {
-  kind: 'loop_started' | 'scope_decided' | 'turn_started' | 'tool_started' | 'tool_finished' | 'forced_closure' | 'answer_pending';
+  kind: 'loop_started' | 'scope_decided' | 'turn_started' | 'tool_started' | 'tool_finished' | 'forced_closure' | 'answer_pending' | 'books_imported';
   text: string;
+  /**
+   * 这次工具调用属于哪一类（仅 tool_started / tool_finished）。过程卡据此选措辞——
+   * 检索类说「检索证据 · N 次」，导入类说「导入内容 · N 项」。
+   * 刻意给语义类别而不是工具名：UI 不该认识 agent 的工具名，加一件工具也不必改面板。
+   */
+  toolKind?: 'retrieval' | 'import';
+  /**
+   * 对话内导入落地的书（仅 kind='books_imported'）：面板据此在该轮回答下渲书卡片，
+   * 点开阅读器与画布。结构化透传，不从 text 反解。
+   */
+  books?: import('./agentV2/protocol').ImportedBookCard[];
+  /** 本次导入处理过的条目总数（仅 kind='books_imported'），含失败 / 转后台 / 重复 */
+  processed?: number;
 }
 
 export interface SendMessageCallbacks {
