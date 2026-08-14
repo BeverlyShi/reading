@@ -117,8 +117,10 @@ describe('AC5 — getParser 路由正确，EPUB 不受影响', () => {
     expect(parser).toBeInstanceOf(ArticleParser);
   });
 
+  // 注：.txt 已在「对话内导入」里解锁（走 TxtParser，复用 article 落库），
+  // 这里换一个仍不支持的扩展名继续守「认不出就抛」这条不变量
   it('不支持的格式抛出错误', () => {
-    expect(() => getParser(fileSource('note.txt'))).toThrow('Unsupported format');
+    expect(() => getParser(fileSource('note.docx'))).toThrow('Unsupported format');
   });
 });
 

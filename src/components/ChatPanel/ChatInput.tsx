@@ -1,12 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BookOpen, CornerDownRight, Send, X, Sparkles } from 'lucide-react';
+import { toast } from 'sonner';
+import { BookOpen, CornerDownRight, Send, X, Sparkles, Paperclip, Upload } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { pickBookFiles } from '@/services/fileService';
+import { getExtension } from '@/services/fileService';
 import type { EnvironmentChip } from './chatUtils';
+import { AttachmentChip } from './components/AttachmentChip';
+import {
+  acceptAttachments,
+  attachmentOf,
+  readFileSize,
+  subscribeFileDrop,
+  type ChatAttachment,
+} from './attachments';
 
 interface ChatInputProps {
   contextText: string | null;
   onRemoveContext: () => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, attachments: ChatAttachment[]) => void;
   placeholder?: string;
   /** S5 BEV-132：从画布节点「深入追问」带入的锚点（label 用于 chip 展示）；非空时输入框聚焦 */
   anchor?: { label: string } | null;
@@ -49,6 +60,56 @@ export function ChatInput({
   const [value, setValue] = useState(initialValue);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
+  // 附件（决策 3）：回形针选文件 / 拖文件进面板都落到这里，发送时随消息带走并清空
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [dropActive, setDropActive] = useState(false);
+  // 拖放订阅是全局的（webview 级），但只有当前挂载的这枚输入框该收——用 ref 读最新列表，
+  // 避免把 attachments 塞进 effect 依赖导致每加一枚 chip 就重订阅一次
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
+
+  const addPaths = useCallback(async (paths: string[]) => {
+    const { accepted, rejected } = acceptAttachments(attachmentsRef.current, paths);
+    if (rejected.length > 0) {
+      const exts = [...new Set(rejected.map(p => '.' + getExtension(p)))].join('、');
+      toast.error(`暂不支持该格式（${exts}），目前支持 epub/pdf/txt 与 mp4/mov/m4a/mp3/wav`);
+    }
+    if (accepted.length === 0) return;
+    // 先上屏再补体积：stat 是一次 IPC，chip 不该等它
+    setAttachments(prev => [...prev, ...accepted.map(p => attachmentOf(p))]);
+    for (const path of accepted) {
+      const size = await readFileSize(path);
+      if (size === undefined) continue;
+      setAttachments(prev => prev.map(a => (a.path === path && a.size === undefined ? { ...a, size } : a)));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (disabled) return;
+    return subscribeFileDrop({
+      onOver: () => setDropActive(true),
+      onLeave: () => setDropActive(false),
+      onDrop: paths => {
+        setDropActive(false);
+        void addPaths(paths);
+        textareaRef.current?.focus();
+      },
+    });
+  }, [addPaths, disabled]);
+
+  const handlePick = useCallback(async () => {
+    if (disabled) return;
+    const picked = await pickBookFiles();
+    // 浏览器兜底给的是 {type:'file'}（path 只有文件名），桌面端才是真实绝对路径；
+    // 只有后者能交给导入工具，前者一律忽略（决策 10：本功能桌面端 only）
+    await addPaths(picked.filter(s => s.type === 'path').map(s => s.path));
+    textareaRef.current?.focus();
+  }, [addPaths, disabled]);
+
+  const removeAttachment = useCallback((id: string) => {
+    setAttachments(prev => prev.filter(a => a.id !== id));
+  }, []);
+
   useEffect(() => {
     if (contextText) {
       textareaRef.current?.focus();
@@ -82,14 +143,16 @@ export function ChatInput({
   const handleSend = useCallback(() => {
     if (disabled) return;
     const trimmed = value.trim();
-    if (!trimmed) return;
-    onSend(trimmed);
+    // 只带附件不打字也能发（「导入这个」这句话交给 agent 去问），与原型一致
+    if (!trimmed && attachments.length === 0) return;
+    onSend(trimmed, attachments);
     setValue('');
+    setAttachments([]);
     onValueChange?.('');
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
-  }, [value, onSend, disabled, onValueChange]);
+  }, [value, attachments, onSend, disabled, onValueChange]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -98,7 +161,7 @@ export function ChatInput({
     }
   }, [handleSend]);
 
-  const canSend = value.trim().length > 0 && !disabled;
+  const canSend = (value.trim().length > 0 || attachments.length > 0) && !disabled;
   const truncate = (t: string, max = 60) =>
     t.length > max ? t.slice(0, max) + '...' : t;
 
@@ -109,7 +172,16 @@ export function ChatInput({
     : placeholder;
 
   return (
-    <div className="px-4 py-3">
+    <div className="relative px-4 py-3">
+      {/* 拖放遮罩（决策 3）：盖住整块输入区，文案与原型一致 */}
+      {dropActive && (
+        <div className="pointer-events-none absolute inset-2 z-20 flex flex-col items-center justify-center gap-2
+                        rounded-xl border-2 border-dashed border-brand bg-brand/[0.08] backdrop-blur-[1px]">
+          <Upload className="h-6 w-6 text-brand" />
+          <span className="text-sm font-semibold text-brand">松开以添加到对话</span>
+          <span className="text-[11px] text-muted-foreground">支持 PDF / EPUB / TXT / 音视频</span>
+        </div>
+      )}
       {/* BEV-134：一次性引导提示——首张草图出来时出现，3 秒后自动隐去，之后靠占位提示 */}
       {hintVisible && (
         <div className="flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 mb-2 transition-opacity duration-300">
@@ -169,6 +241,15 @@ export function ChatInput({
         </div>
       )}
 
+      {/* 待发送附件：发送前一眼看清这次带了什么，× 可逐枚撤掉 */}
+      {attachments.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          {attachments.map(a => (
+            <AttachmentChip key={a.id} attachment={a} onRemove={removeAttachment} />
+          ))}
+        </div>
+      )}
+
       {/* 统一 composer：textarea 与发送按钮共用一个圆角容器，按钮浮于右下角内部。
           flex items-center + 容器 min-h：单行时 textarea 被垂直居中，
           多行时容器随内容长高，文本仍从顶部自然流动。 */}
@@ -181,6 +262,21 @@ export function ChatInput({
           'focus-within:ring-[3px] focus-within:ring-brand/10',
         )}
       >
+        {/* 回形针（决策 17）：直接弹系统选文件对话框，不弹书架那个导入弹窗 */}
+        <button
+          type="button"
+          onClick={() => void handlePick()}
+          disabled={disabled}
+          title="添加附件（PDF / EPUB / TXT / 音视频）"
+          aria-label="添加附件"
+          className={cn(
+            'absolute left-2 top-1/2 h-7 w-7 -translate-y-1/2 rounded-full',
+            'flex items-center justify-center text-muted-foreground transition-colors',
+            'hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-40',
+          )}
+        >
+          <Paperclip className="h-4 w-4" />
+        </button>
         <textarea
           ref={textareaRef}
           value={value}
@@ -196,7 +292,8 @@ export function ChatInput({
           style={{ scrollbarWidth: 'none' }}
           className={cn(
             'flex-1 resize-none bg-transparent outline-none',
-            'px-3.5 py-2 pr-12',
+            // 左侧给回形针让出位置（原型 padding-left 42px）
+            'py-2 pl-10 pr-12',
             'text-sm leading-relaxed text-foreground',
             'max-h-[140px]',
             'placeholder:text-muted-foreground/50',

@@ -14,6 +14,9 @@ import type { Anchor } from '../types';
 import { CitationList } from './CitationList';
 import { ResearchStageCard } from './ResearchStageCard';
 import { WebCitationPopover } from './WebCitationPopover';
+import { AttachmentChip } from './AttachmentChip';
+import { ImportedBookCards } from './ImportedBookCards';
+import { splitAttachmentBlock, type ChatAttachment } from '../attachments';
 
 /* ── Message bubble ── */
 
@@ -62,7 +65,7 @@ export function MessageBubble({
   );
 
   // 分离引用前缀和正文
-  const [quoteText, bodyText] = (() => {
+  const [quoteText, afterQuote] = (() => {
     if (isUser && message.content.startsWith('[引用] ')) {
       const nl = message.content.indexOf('\n\n');
       if (nl !== -1) {
@@ -71,6 +74,15 @@ export function MessageBubble({
     }
     return [null, message.content];
   })();
+
+  // 附件说明块同样从正文里摘出来单独渲成 chip——它是写给模型看的元信息，
+  // 原样显示在气泡里就成了一串路径噪音。当轮优先用内存里的结构化原件（带体积），
+  // 翻历史时只剩字符串，退回从说明块拆
+  const { body: bodyText, attachments: parsedAttachments } = isUser
+    ? splitAttachmentBlock(afterQuote)
+    : { body: afterQuote, attachments: [] };
+  const shownAttachments: ChatAttachment[] = message.attachments
+    ?? parsedAttachments.map((a, i) => ({ id: `${message.id}-att-${i}`, ...a }));
 
   // 用户引文 chip 展开态（点击在截断/全文间切换）
   const [quoteExpanded, setQuoteExpanded] = useState(false);
@@ -162,7 +174,17 @@ export function MessageBubble({
         )}
       >
         {isUser ? (
-          <span className="whitespace-pre-wrap">{bodyText}</span>
+          <>
+            {/* 气泡内附件 chip：发出去之后仍看得见这次带了哪些文件 */}
+            {shownAttachments.length > 0 && (
+              <span className="mb-1.5 flex flex-wrap gap-1.5">
+                {shownAttachments.map(a => (
+                  <AttachmentChip key={a.id} attachment={a} inBubble />
+                ))}
+              </span>
+            )}
+            {bodyText && <span className="block whitespace-pre-wrap">{bodyText}</span>}
+          </>
         ) : (
           <div className="prose prose-sm prose-neutral dark:prose-invert max-w-none
                           [&>p]:my-1 [&>ul]:my-1 [&>ol]:my-1 [&>ul]:pl-4 [&>ol]:pl-4
@@ -271,6 +293,12 @@ export function MessageBubble({
           </div>
         )}
       </div>
+      )}
+
+      {/* 对话内导入的书卡片（决策 5/15）：渲在这轮回答下方，点开该书的阅读器与画布。
+          放在正文容器之外——回答还没吐字时卡片就该能点了，不该被「正文为空就不渲」那条挡住 */}
+      {!isUser && message.importedBooks && message.importedBooks.length > 0 && (
+        <ImportedBookCards books={message.importedBooks} />
       )}
 
       {/* 动作条 / 状态行（仅 AI 消息）：常显、左对齐——提炼是产品核心闭环，不再藏 hover 后面 */}

@@ -93,6 +93,15 @@ export interface AIChatMessage {
   webCitations?: WebCitation[];
   /** 发送时的浏览环境（持久化；迁移 v68 之前的旧消息为空，不冒环境分隔线） */
   env?: string;
+  /**
+   * 本轮随消息带上的附件（仅 user，不落库、当轮有效）。说明块本身写在 content 里，
+   * 翻历史时由 splitAttachmentBlock 拆回来渲 chip；这里是当轮的结构化原件（带体积）。
+   */
+  attachments?: { id: string; name: string; path: string; size?: number }[];
+  /**
+   * 本轮导入落地的书（仅 assistant，不落库、当轮有效）：回答下方渲成可点开的书卡片。
+   */
+  importedBooks?: import('./agentV2/protocol').ImportedBookCard[];
 }
 
 /**

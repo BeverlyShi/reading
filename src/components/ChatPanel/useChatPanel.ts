@@ -11,6 +11,7 @@ import { useCanvasStore } from '@/stores/canvasStore';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { useAgentSessionUiStore } from '@/stores/agentSessionUiStore';
 import { deriveSessionTitle, shouldApplyStreamUpdate } from './sessionUiHelpers';
+import type { ChatAttachment } from './attachments';
 import type { Book } from '@/types/book';
 import type { CanvasScope } from '@/services/canvasService';
 import type { Anchor } from './types';
@@ -270,13 +271,17 @@ export function useChatPanel(props: {
     }
   }, [extract, stream, startTempSession]);
 
-  const handleSend = useCallback(async (text: string) => {
+  const handleSend = useCallback(async (text: string, attachments: ChatAttachment[] = []) => {
     const ui = useAgentSessionUiStore.getState();
     // 临时会话的首条消息（§3.2）：先把会话行落库（标题取自首问），再走原发送链路。
     // 落库失败（浏览器预览无 DB）不拦发送：临时态留着，下一条消息还会再试一次。
     if (ui.tempSessionId && ui.tempSessionId === convKey) {
       try {
-        await createSession({ id: convKey, title: deriveSessionTitle(text) });
+        // 只发附件不打字时用第一个附件名当会话标题，别落一个空标题的会话
+        await createSession({
+          id: convKey,
+          title: deriveSessionTitle(text || attachments[0]?.name || ''),
+        });
         ui.clearTempSession();
         void ui.refreshSessions();
       } catch (e) {
@@ -284,7 +289,7 @@ export function useChatPanel(props: {
       }
     }
     void extract.detectTopicShift(text);
-    void stream.sendChat(text);
+    void stream.sendChat(text, attachments);
   }, [convKey, stream, extract]);
 
   // 「切了主题还没提问」的临时提示：当前浏览环境已经与时间线上最后一条留痕不同时，

@@ -473,7 +473,7 @@ describe('runAgentLoop 政策', () => {
     const spy = vi.spyOn(h.deps, 'callModelStream');
     await runAgentLoop(packetOf({ policy: { webAllowed: false } }), h.deps);
     const tools = spy.mock.calls[0][1].tools as { function: { name: string } }[];
-    expect(tools.map(t => t.function.name)).toEqual(['search_book', 'read_conversation']);
+    expect(tools.map(t => t.function.name)).toEqual(['search_book', 'read_conversation', 'import_to_bookshelf']);
   });
 });
 

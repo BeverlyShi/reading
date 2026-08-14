@@ -13,6 +13,7 @@ import { sendMessageV2 } from '@/services/agentV2/appEntry';
 import { useActiveSessionId } from '@/hooks/useActiveSessionId';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { environmentLabel } from '../chatUtils';
+import { attachmentBlock, type ChatAttachment } from '../attachments';
 import type { Anchor } from '../types';
 
 /**
@@ -139,6 +140,16 @@ export function useChatStream(deps: {
       onProgress: (event: AgentProgressEvent) => {
         if (stopped) return;
         setResearchTimelines(prev => ({ ...prev, [assistantId]: [...(prev[assistantId] ?? []), event] }));
+        // 导入落地的书直接挂到这条回答上（决策 5/15）：卡片是回答的一部分，
+        // 不等 onDone——工具跑完就该看得见，回答还在吐字时卡片已经能点开了
+        if (event.kind === 'books_imported' && event.books?.length) {
+          const books = event.books;
+          setMessages(prev => prev.map(m => (
+            m.id === assistantId
+              ? { ...m, importedBooks: [...(m.importedBooks ?? []), ...books] }
+              : m
+          )));
+        }
       },
       onToken: (token) => {
         if (stopped) return;
@@ -199,7 +210,7 @@ export function useChatStream(deps: {
   }, [convKey, bookCtx, setMessages, runSummarizeRef, stickToBottomNow, onTurnStart, onTurnSettled]);
 
   // ── 正常问答发送 ──────────────────────────────────────────────────────────
-  const sendChat = useCallback(async (text: string) => {
+  const sendChat = useCallback(async (text: string, attachments: ChatAttachment[] = []) => {
     if (isSendingRef.current) return;
     isSendingRef.current = true;
 
@@ -213,14 +224,19 @@ export function useChatStream(deps: {
     const anchor = followAnchor;
     setFollowAnchor(null);
 
-    // 用户消息入列 + 持久化
+    // 用户消息入列 + 持久化。附件说明块与 [引用] 同列进正文（见 attachments.ts）：
+    // 模型据此拿到文件路径，落库与历史回放也白拿一份，不必为附件另开一张表。
+    const withAttachments = attachments.length > 0
+      ? `${attachmentBlock(attachments)}\n\n${text}`
+      : text;
     const userMsg: AIChatMessage = {
       id: crypto.randomUUID(),
       role: 'user',
-      content: ctx ? `[引用] ${ctx}\n\n${text}` : text,
+      content: ctx ? `[引用] ${ctx}\n\n${withAttachments}` : withAttachments,
       createdAt: Date.now(),
       // 发问时的浏览环境：供本轮消息 meta 展示 + 落库（全局时间线据此渲环境分隔线）
       env: environmentLabel(bookCtx.scope, { title: bookCtx.title }) ?? undefined,
+      ...(attachments.length > 0 ? { attachments } : {}),
     };
     setMessages(prev => [...prev, userMsg]);
     await saveMessage(convKey, 'user', userMsg.content, userMsg.id, undefined, userMsg.env);
@@ -260,8 +276,10 @@ export function useChatStream(deps: {
 
     isSendingRef.current = true;
     setIsLoading(true);
-    // 就地清空旧回答（内容 + 引用），流式重新填入；落库由 onDone 的 upsert 覆盖
-    setMessages(prev => prev.map(m => m.id === last.id ? { ...m, content: '', citations: undefined } : m));
+    // 就地清空旧回答（内容 + 引用 + 上轮导入的书卡片），流式重新填入；落库由 onDone 的 upsert 覆盖
+    setMessages(prev => prev.map(m => (
+      m.id === last.id ? { ...m, content: '', citations: undefined, importedBooks: undefined } : m
+    )));
     // history 用内存态干净切出「本轮之前」（仅保留签名兼容；V2 记忆由仓库层加载）
     const history = all.slice(0, ui);
     // 复用上一轮的同一对 user/assistant id（问题 5）：user 内容不变、assistant 被覆盖为新结果，

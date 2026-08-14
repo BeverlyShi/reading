@@ -103,6 +103,12 @@ interface AgentShellStore {
   pendingContext: string | null;
   /** 当前页面接住「跳到原文这一处」的回调；无人注册则引用不可跳 */
   citationJump: ((citation: Citation) => void) | null;
+  /**
+   * 「打开这本书（阅读器 + 画布）」的回调，由 App.tsx 单点注册——导航栈不是全局 store，
+   * 而助手浮层挂在栈外面，只能回调注入（同 citationJump 的连线方式）。
+   * 无人注册时对话内的书卡片降级为不可点。
+   */
+  bookOpen: ((bookId: string) => void) | null;
 
   openPanel: () => void;
   closePanel: () => void;
@@ -127,6 +133,8 @@ interface AgentShellStore {
   consumePendingContext: () => string | null;
   /** 注册引用跳转回调，返回注销函数（重复注销幂等，且不会误清后来者） */
   registerCitationJump: (fn: (citation: Citation) => void) => () => void;
+  /** 注册「打开这本书」回调，返回注销函数（同上口径） */
+  registerBookOpen: (fn: (bookId: string) => void) => () => void;
 }
 
 /** 关键字段值相等 = 同一个环境（onImport 这类回调引用不参与比对） */
@@ -152,6 +160,7 @@ export const useAgentShellStore = create<AgentShellStore>((set, get) => ({
   env: null,
   pendingContext: null,
   citationJump: null,
+  bookOpen: null,
 
   openPanel: () => set({ open: true }),
   closePanel: () => set({ open: false }),
@@ -197,6 +206,13 @@ export const useAgentShellStore = create<AgentShellStore>((set, get) => ({
     return () => {
       // 只有「自己还挂着」才清：页面切换时新页面已经注册过，旧页面的注销不能把它顶掉
       if (get().citationJump === fn) set({ citationJump: null });
+    };
+  },
+
+  registerBookOpen: (fn) => {
+    set({ bookOpen: fn });
+    return () => {
+      if (get().bookOpen === fn) set({ bookOpen: null });
     };
   },
 }));
