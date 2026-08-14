@@ -6,7 +6,6 @@ import {
   environmentLabel,
   environmentChip,
   envDividerBefore,
-  evidenceScopeLabel,
   formatMessageTime,
   panelSubtitle,
 } from '../chatUtils';
@@ -143,7 +142,7 @@ describe('URL 安全工具 (BEV-329 PR2)', () => {
   });
 });
 
-/* ── 研究助手交互升级：环境 / 证据范围 / 消息 meta / 副标题 ── */
+/* ── 研究助手交互升级：环境 / 消息 meta / 副标题 ── */
 
 const scopeOf = (over: Partial<ResearchScope> = {}): ResearchScope => ({
   topicName: '行为经济学',
@@ -153,17 +152,6 @@ const scopeOf = (over: Partial<ResearchScope> = {}): ResearchScope => ({
     { id: 'b-2', title: '助推', author: '塞勒' },
   ],
   focusBookId: null,
-  ...over,
-});
-
-const citationOf = (over: Partial<Citation> = {}): Citation => ({
-  no: 1,
-  chunkIndex: 1,
-  quote: '片段',
-  text: '片段',
-  jumpCfi: 'cfi:/1',
-  highlightCfis: ['cfi:/1'],
-  trust: 'trusted',
   ...over,
 });
 
@@ -213,31 +201,6 @@ describe('environmentChip', () => {
   });
 });
 
-describe('evidenceScopeLabel', () => {
-  it('多本书去重后拼接', () => {
-    const label = evidenceScopeLabel([
-      citationOf({ no: 1, bookTitle: '助推' }),
-      citationOf({ no: 2, bookTitle: '思考，快与慢' }),
-      citationOf({ no: 3, bookTitle: '助推' }),
-    ]);
-    expect(label).toBe('《助推》+《思考，快与慢》');
-  });
-
-  it('单书情境无 bookTitle → 回落「本书」', () => {
-    expect(evidenceScopeLabel([citationOf()])).toBe('本书');
-  });
-
-  it('有网页引用时尾随「+ 网页」', () => {
-    const web: WebCitation[] = [{ id: 1, url: 'https://example.com', quote: 'q' }];
-    expect(evidenceScopeLabel([citationOf({ bookTitle: '助推' })], web)).toBe('《助推》 + 网页');
-    expect(evidenceScopeLabel([], web)).toBe('网页');
-  });
-
-  it('两者皆空 → null', () => {
-    expect(evidenceScopeLabel()).toBeNull();
-    expect(evidenceScopeLabel([], [])).toBeNull();
-  });
-});
 
 describe('formatMessageTime', () => {
   it('同一天只给时分', () => {

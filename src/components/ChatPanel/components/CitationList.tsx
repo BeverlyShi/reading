@@ -1,15 +1,15 @@
-import { useMemo, useState } from 'react';
-import { BookOpen, ChevronRight } from 'lucide-react';
+import { useState } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { formatTimecode } from '@/services/transcriptReadService';
 import { isTauri } from '@/services/env';
 import { openUrl as tauriOpenUrl } from '@tauri-apps/plugin-opener';
-import { safeHostname, isOpenableUrl, evidenceScopeLabel } from '../chatUtils';
+import { safeHostname, isOpenableUrl } from '../chatUtils';
 import type { Citation } from '@/services/aiChatService';
 import type { WebCitation } from '@/services/citationLocator';
 
 /* ── BEV-155/BEV-329 PR2：底部引用来源 ──
-   书内：出处书 chips 常显（《书名》×N），点 chip 或「展开引文」再看逐条原文列表。
+   书内：点击「展开引文」查看逐条原文列表。
    网络：分组显示网页引用（若有）；行点击直接打开外链。 */
 export function CitationList({
   citations,
@@ -27,23 +27,6 @@ export function CitationList({
   const hasWebCitations = (webCitations ?? []).length > 0;
   if (!hasCitations && !hasWebCitations) return null;
 
-  // 按出处书聚合（保持首次出现顺序）；bookTitle 缺省（单书情境）归为「本书原文」
-  const byBook = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const c of citations ?? []) {
-      const key = c.bookTitle ?? '';
-      m.set(key, (m.get(key) ?? 0) + 1);
-    }
-    return [...m.entries()];
-  }, [citations]);
-
-  // chip 面上只留书名（+ 网页），逐本 ×N 计数退到 title——一书一枚 chip 会把范围读成清单
-  const scopeLabel = evidenceScopeLabel(citations, webCitations);
-  const countsTitle = [
-    ...byBook.map(([title, n]) => `${title ? `《${title}》` : '本书'}×${n}`),
-    ...(hasWebCitations ? [`网页×${webCitations?.length ?? 0}`] : []),
-  ].join(' · ');
-
   // 打开外链的函数
   const openExternal = (url: string) => {
     if (!isOpenableUrl(url)) {
@@ -60,19 +43,6 @@ export function CitationList({
   return (
     <div className="not-prose mt-2 border-t border-border/40 pt-2">
       <div className="flex flex-wrap items-center gap-1.5">
-        {/* 证据范围：一个 chip 说清这次回答用了哪些来源；逐本计数退到 title，不再一书一枚 */}
-        {scopeLabel && (
-          <button
-            type="button"
-            onClick={() => setOpen(o => !o)}
-            title={countsTitle}
-            className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-foreground/[0.03] px-2.5 py-0.5 text-[11px] text-muted-foreground hover:bg-foreground/[0.06] transition-colors"
-          >
-            <BookOpen className="h-3 w-3" />
-            证据范围 ·
-            <span className="font-medium text-foreground/80">{scopeLabel}</span>
-          </button>
-        )}
         <button
           type="button"
           onClick={() => setOpen(o => !o)}

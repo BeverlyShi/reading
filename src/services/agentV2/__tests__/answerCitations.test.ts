@@ -177,6 +177,32 @@ describe('normalizeCitationMarkers', () => {
     expect(normalizeCitationMarkers('结论。[[cite:src_1]]')).toBe('结论。[[cite:src_1]]');
   });
 
+  it('单个裸 alias → 标准形', () => {
+    expect(normalizeCitationMarkers('结论。src_9')).toBe('结论。[[cite:src_9]]');
+  });
+
+  it('带完整前缀的多 alias → 同一标准 marker', () => {
+    expect(normalizeCitationMarkers('结论。src_48, src_49')).toBe('结论。[[cite:src_48,src_49]]');
+  });
+
+  it('后续 alias 省略 src_ 前缀时补齐', () => {
+    expect(normalizeCitationMarkers('结论。src_48, 49')).toBe('结论。[[cite:src_48,src_49]]');
+  });
+
+  it('Markdown 表格单元格中的裸 alias 也会归一化', () => {
+    const table = '| 结论 |\n| --- |\n| 事实 src_9 |';
+    expect(normalizeCitationMarkers(table)).toBe('| 结论 |\n| --- |\n| 事实 [[cite:src_9]] |');
+  });
+
+  it('不误伤普通数字，未知 alias 仍由现有解析链路标记', () => {
+    expect(normalizeCitationMarkers('普通数字 48, 49')).toBe('普通数字 48, 49');
+
+    const normalized = normalizeCitationMarkers('结论 src_999');
+    const resolved = resolveCitations(normalized, buildCitationAliasMap(researchOutputWith([])));
+    expect(resolved.unknownAliases).toEqual(['src_999']);
+    expect(resolved.usedEvidenceIds).toEqual([]);
+  });
+
   it('本次事故真实 draft：两处单括号引用，一轮归一后均转为标准形', () => {
     const incidentDraft = '第一个结论。[cite:src_1] 第二个结论，同一处材料。[cite:src_1]';
     expect(normalizeCitationMarkers(incidentDraft)).toBe(
@@ -185,8 +211,13 @@ describe('normalizeCitationMarkers', () => {
   });
 
   it('不误伤普通 markdown 链接方括号', () => {
-    const draft = '参见[这篇文章](https://example.com/src_1) 了解详情。';
-    expect(normalizeCitationMarkers(draft)).toBe(draft);
+    for (const draft of [
+      '参见[这篇文章](https://example.com/src_1) 了解详情。',
+      '查询 https://example.com/search?id=src_9 的结果。',
+      '定位 https://example.com/page#src_9 的段落。',
+    ]) {
+      expect(normalizeCitationMarkers(draft)).toBe(draft);
+    }
   });
 
   it('不误伤普通方括号文本（不含 cite）', () => {
