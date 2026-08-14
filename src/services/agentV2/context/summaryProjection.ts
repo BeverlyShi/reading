@@ -407,8 +407,11 @@ export function projectSummary(input: SummaryProjectionInput): SummaryProjection
       ...(input.envChanged ? {} : { referents }),
       ...(historicalGoal ? { historicalGoal } : {}),
       constraints,
+      // 问题原文必须带出去：只给结论，模型认不出「这题上一轮已经答过」，同一 session 里
+      // 用户复述一遍就会被当成新问题重新研究一轮（存量摘要没这个字段，缺省就不带）
       priorAnswers: priorAnswers.map(answer => ({
         messageRef: answer.messageRef,
+        ...(answer.question ? { question: answer.question } : {}),
         summary: answer.summary,
         evidenceIds: answer.evidenceIds,
         limitations: answer.limitations,

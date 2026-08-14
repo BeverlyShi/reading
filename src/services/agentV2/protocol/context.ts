@@ -146,6 +146,12 @@ export interface SummaryReferent {
 
 export interface SummaryPriorAnswer {
   messageRef: string;
+  /**
+   * 当时问的原问题（可信写入侧从 resolvedQuestion 取，与 taskIdentityKey 同源）。可选：
+   * 存量摘要没有这个字段，而 schemaVersion 一动整份摘要就判不可用（见 conversationMemory），
+   * 记忆宁可缺一个字段也不能整份丢。
+   */
+  question?: string;
   summary: string;
   evidenceIds: string[];
   limitations: string[];

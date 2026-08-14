@@ -96,6 +96,9 @@ describe('trusted prior answer producer', () => {
       provenance: 'assistant_message',
       sourceTaskId: 'source',
       outputRef: 'source:agent:0',
+      // 问题原文与结论一起记：只记结论，模型认不出「这题答过」
+      question: '比较甲与乙',
+      limitations: [],
     });
     // 调用方没给范围：缺省落全局桶（宁可啰嗦），不编一个出来
     expect(stored!.state.priorAnswers[0].scope).toBeUndefined();
@@ -120,8 +123,48 @@ describe('trusted prior answer producer', () => {
     });
   });
 
+  // 护栏收口的 partial 与没带引用的答案都是真答过的答案：挡在记忆外面等于同一 session
+  // 再问一次就彻底失忆，改为照记但把成色写进 limitations
+  it.each<[string, FinalAnswer, string[]]>([
+    ['护栏收口', finalAnswer('partial'), ['该回答因检索达到上限而收口，可能不完整']],
+    ['没带引用', { ...finalAnswer(), evidenceIds: [], evidence: [] }, ['该回答未附引用来源']],
+    ['两样都占', { ...finalAnswer('partial'), evidenceIds: [], evidence: [] }, [
+      '该回答因检索达到上限而收口，可能不完整', '该回答未附引用来源',
+    ]],
+  ])('%s 的回答照样记，成色写进 limitations', async (_label, final, limitations) => {
+    const task = resolvedTask('source');
+    let stored: RollingSummary | null = null;
+    const store = {
+      loadRollingSummary: async () => stored,
+      saveRollingSummary: async (summary: RollingSummary) => { stored = summary; return 'saved' as const; },
+    };
+    const operation = completedAgentRun(task, final);
+    await expect(recordTrustedPriorAnswer({
+      store, task, terminal: terminal(task, operation), operation,
+      assistantMessageId: 'assistant-source',
+    })).resolves.toBe(true);
+    expect(stored!.state.priorAnswers[0]).toMatchObject({
+      validation: 'validated',
+      question: '比较甲与乙',
+      evidenceIds: [...final.evidenceIds],
+      limitations: [...limitations],
+    });
+  });
+
+  it('evidence 与 evidenceIds 对不上仍然拒收（那是坏数据，不是成色问题）', async () => {
+    const task = resolvedTask('source');
+    const final: FinalAnswer = { ...finalAnswer(), evidenceIds: ['e-1', 'e-2'] };
+    const operation = completedAgentRun(task, final);
+    const saveRollingSummary = vi.fn(async () => 'saved' as const);
+    await expect(recordTrustedPriorAnswer({
+      store: { loadRollingSummary: async () => null, saveRollingSummary },
+      task, terminal: terminal(task, operation), operation,
+      assistantMessageId: 'assistant-source',
+    })).resolves.toBe(false);
+    expect(saveRollingSummary).not.toHaveBeenCalled();
+  });
+
   it.each([
-    ['partial coverage', finalAnswer('partial'), 'completed', 'source:agent:0'],
     ['partial terminal', finalAnswer(), 'partial', 'source:agent:0'],
     ['fallback/review failure', finalAnswer(), 'completed', 'source:fallback:0'],
   ] as const)('%s cannot become validated memory', async (_label, final, terminalKind, outputRef) => {

@@ -291,6 +291,34 @@ describe('SessionSummaryProvider · 各类记忆与正文形态', () => {
       .toContain('scope 未命中本轮范围');
   });
 
+  it('旧回答带问题原文与成色标注一起注入；存量条目没有问题原文就不凭空造一个', async () => {
+    const state = stateWith({
+      priorAnswers: [
+        {
+          messageRef: 'm_p', question: '福贵最后剩下了什么？', summary: '只剩一头牛',
+          evidenceIds: [], limitations: ['该回答未附引用来源'],
+          provenance: 'assistant_message', validation: 'validated',
+        },
+        {
+          messageRef: 'm_old', summary: '存量结论', evidenceIds: ['e-1'], limitations: [],
+          provenance: 'assistant_message', validation: 'validated',
+        },
+      ],
+    });
+    const output = await sessionSummaryProvider.collect(
+      inputOf(packetOf(state, { taskScope: TOPIC_A }), ['topic_a']),
+    );
+    // 模型要靠问题原文认出「这题上一轮答过」，limitations 让它知道那次答得有多勉强
+    expect(digestOf(output)?.priorAnswers).toEqual([
+      {
+        messageRef: 'm_p', question: '福贵最后剩下了什么？', summary: '只剩一头牛',
+        evidenceIds: [], limitations: ['该回答未附引用来源'],
+      },
+      { messageRef: 'm_old', summary: '存量结论', evidenceIds: ['e-1'], limitations: [] },
+    ]);
+    expect(output.excluded ?? []).toEqual([]);
+  });
+
   it('未验证的约束与旧回答照旧不注入，进清单但记成 filtered_untrusted，不冒充成「被 scope 筛掉」', async () => {
     const state = stateWith({
       constraints: [{
