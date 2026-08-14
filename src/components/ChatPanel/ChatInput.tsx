@@ -84,20 +84,24 @@ export function ChatInput({
     }
   }, []);
 
-  // 面板范围命中：原生拖放只给坐标，得自己回认「这一下是不是落在助手面板里」。
-  // 面板关着（aria-hidden）时一律不收——不能把文件悄悄塞进一个用户看不见的输入框。
+  // 能不能收下这次投放：只判「这个输入框此刻是不是真的露在用户面前」，不碰指针坐标
+  // （坐标不可靠，见 subscribeFileDrop 的注释）。
+  // 挂在带 data-agent-panel 标记的面板里 → 以面板的 aria-hidden 为准（浮窗关着时不收，
+  // 否则文件会被悄悄塞进一个看不见的输入框）；没有这个标记（将来 ChatInput 被挂到别处）
+  // → 退回「自己可见即可收」，不因为缺一个标记就整条链路失灵。
   const rootRef = useRef<HTMLDivElement>(null);
-  const hitTest = useCallback((point: { x: number; y: number }) => {
-    const panel = rootRef.current?.closest('[data-agent-panel]');
-    if (!panel || panel.getAttribute('aria-hidden') === 'true') return false;
-    const r = panel.getBoundingClientRect();
-    return point.x >= r.left && point.x <= r.right && point.y >= r.top && point.y <= r.bottom;
+  const isDroppable = useCallback(() => {
+    const root = rootRef.current;
+    if (!root) return false;
+    const panel = root.closest('[data-agent-panel]');
+    if (panel) return panel.getAttribute('aria-hidden') !== 'true';
+    return root.offsetParent !== null;
   }, []);
 
   useEffect(() => {
     if (disabled) return;
     return subscribeFileDrop({
-      hitTest,
+      isDroppable,
       onOver: () => setDropActive(true),
       onLeave: () => setDropActive(false),
       onDrop: paths => {
@@ -106,7 +110,7 @@ export function ChatInput({
         textareaRef.current?.focus();
       },
     });
-  }, [addPaths, disabled, hitTest]);
+  }, [addPaths, disabled, isDroppable]);
 
   const handlePick = useCallback(async () => {
     if (disabled) return;
