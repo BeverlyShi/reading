@@ -27,11 +27,20 @@ import { attemptFingerprint } from '../research/queryFingerprint';
 import { TRANSCRIPT_RESULT_MAX_CHARS } from '../research/limits';
 import { searchBooks as productionSearchBooks, type BookSearchInput } from '../research/tools/searchBooks';
 import { canonicalizeUrl } from '../research/tools/canonicalUrl';
-import { registryStore } from '../persistence';
+import { conversationStore, registryStore, toolTraceStore } from '../persistence';
 import type { CandidateSnapshotUpgrade } from '../persistence/registryAttemptStore';
+import type { MessagePage } from '../persistence/conversationStore';
+import { clampText } from '../tokens';
 import { webSearch as productionWebSearch, type WebSearchResult } from '../../webSearchService';
 import { readWebpage as productionReadWebpage, type ReadWebpageResult } from '../../webReadService';
-import { FETCH_URL, SEARCH_BOOK, SEARCH_WEB } from './tools';
+import {
+  agentToolNames,
+  FETCH_URL,
+  READ_CONVERSATION,
+  READ_EVIDENCE,
+  SEARCH_BOOK,
+  SEARCH_WEB,
+} from './tools';
 import type { AgentEvidence, AgentToolPolicy, ToolExecOutcome } from './types';
 
 /**
@@ -61,6 +70,11 @@ export interface ToolRuntimeInput {
    * web 证据）。缺省（Lab 观测壳等未传政策的装配）按不限制处理，与裁剪前行为一致。
    */
   policy?: AgentToolPolicy;
+  /**
+   * 本轮所属会话 id（read_conversation 回查历史用）。可选：Lab 观测壳与部分单测没有真会话，
+   * 缺省即回查不可用，工具返回一句说明而不是抛错。
+   */
+  conversationId?: string;
 }
 
 export interface ToolRuntimeDeps {
@@ -80,6 +94,30 @@ export interface ToolRuntimeDeps {
     candidateRef: string,
     snapshot: CandidateSnapshotUpgrade,
   ) => Promise<SearchCandidateRecord | null>;
+  /**
+   * 从 Tool Trace 缓存按 toolCallId 回读工具原文（read_evidence 用）。可选：不给即不可回读
+   * （Lab 观测壳与部分单测没有缓存），此时 read_evidence 返回一句明确说明，不抛错。
+   * researchSessionId 由执行器带上，把回读锁在本次研究会话内。
+   */
+  loadToolTrace?: (
+    toolCallId: string,
+    researchSessionId: string,
+  ) => Promise<{ toolName: string; result: string } | null>;
+  /**
+   * read_evidence 这一刻是否真的在模型的工具清单里。驱动器只在本轮压过东西之后才下发它
+   * （见 tools.ts），而执行器自己看不见 schema——不注入就只能拿「有没有回读依赖」当近似，
+   * 于是压缩发生前的未知工具兜底文案会把一件没下发的工具报成可用。生产接线负责喂真值，
+   * Lab / 单测不注入时回退旧判据。
+   */
+  readEvidenceListed?: () => boolean;
+  /**
+   * 按游标回查本会话的历史消息（read_conversation 用）。可选，缺省即不可回查——
+   * 同 loadToolTrace 的口径：没有这条依赖时工具如实说不可用，不抛错。
+   */
+  loadConversationPage?: (
+    conversationId: string,
+    opts: { before?: string; limit?: number },
+  ) => Promise<MessagePage>;
 }
 
 /** 生产装配用的真实依赖，单测一律自己传桩 */
@@ -91,6 +129,10 @@ export const productionToolRuntimeDeps: ToolRuntimeDeps = {
   registerCandidate: record => registryStore.registerCandidate(record),
   upgradeCandidateSnapshot: (researchSessionId, candidateRef, snapshot) =>
     registryStore.upgradeCandidateSnapshot(researchSessionId, candidateRef, snapshot),
+  loadToolTrace: (toolCallId, researchSessionId) =>
+    toolTraceStore.loadToolTrace(toolCallId, researchSessionId),
+  loadConversationPage: (conversationId, opts) =>
+    conversationStore.loadMessagePage(conversationId, opts),
 };
 
 export interface ToolRuntime {
@@ -110,12 +152,28 @@ function asString(value: unknown): string {
 /** 受 policy.webAllowed 管辖的工具：政策关掉联网时，这两件在执行器这一层就被拦下 */
 const WEB_TOOLS = new Set<string>([SEARCH_WEB, FETCH_URL]);
 
+/** read_conversation 的分页与单条正文上限（正文按 token 估算口径截断） */
+const CONVERSATION_PAGE_DEFAULT = 20;
+const CONVERSATION_PAGE_MAX = 50;
+const CONVERSATION_CONTENT_MAX_TOKENS = 500;
+
 const WEB_TOPICS = ['general', 'news', 'finance'] as const;
 const WEB_FRESHNESS = ['day', 'week', 'month', 'year'] as const;
 
 /** 枚举参数只认 schema 里列过的值，其余（模型自造的枚举）当没传——不把垃圾透传给供应商 */
 function pickEnum<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
   return allowed.find(item => item === value);
+}
+
+/**
+ * 分页条数：认数字也认数字字符串，缺省/非数字取默认值，越界夹回 [1, max]，不为一个旋钮报错。
+ * 没传时不能走 Number('')——那是 0，会被夹成 1，模型只想用默认值却每次只拿回一条。
+ */
+function pageLimit(value: unknown, fallback: number, max: number): number {
+  const text = typeof value === 'number' ? value : asString(value).trim();
+  const raw = text === '' ? Number.NaN : Number(text);
+  if (!Number.isFinite(raw)) return fallback;
+  return Math.max(1, Math.min(Math.floor(raw), max));
 }
 
 export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps): ToolRuntime {
@@ -216,8 +274,11 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
     }
 
     const bookId = asString(args.bookId).trim();
+    // 本轮检索沙箱的运行时强制（方案 §4.3）：searchableBookIds 就是 RetrievalGrant 的
+    // allowedBookIds。回执写明 scope_denied 而不是含糊的「检索失败」——模型要能分清
+    // 「这本书本轮不让搜、换一本继续」和「工具坏了、别再调了」，后者会让它直接收口。
     if (bookId && !input.searchableBookIds.includes(bookId)) {
-      // 可选书单只列前几本：全库清单进 prompt 之后这里可能有几十本，整份抄进 tool result
+      // 可选书单只列前几本：沙箱放开全书架时这里可能有几十本，整份抄进 tool result
       // 等于每错一次就往上下文里灌一遍书架
       const shown = input.searchableBookIds.slice(0, BOOK_OPTIONS_IN_ERROR);
       const rest = input.searchableBookIds.length - shown.length;
@@ -225,7 +286,8 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
         .map(id => `${id}（${input.bookTitles.get(id) ?? id}）`)
         .join('、') + (rest > 0 ? `等 ${input.searchableBookIds.length} 本` : '');
       return textOutcome(
-        `bookId「${bookId}」不在本次可检索的范围内，未执行检索。可选：${options}；也可以不传 bookId 在全部书内搜。`,
+        `scope_denied：bookId「${bookId}」不在本轮检索范围内，未执行检索。`
+        + `本轮可搜：${options}；也可以不传 bookId 在本轮范围内的全部书里搜。换一本继续即可。`,
       );
     }
 
@@ -364,6 +426,68 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
     };
   }
 
+  /**
+   * 取回被压成回执的旧工具结果原文（方案 §4.5）：不是新检索，是把自己刚拿到的东西再看一眼——
+   * 不登记证据、不占检索预算（guards 只按 search_* / fetch_url 计数）。查不到返回结构化说明
+   * 而不抛错：缓存是有期限的草稿纸，「过期了」是模型该读到并自行调整的事实。
+   */
+  async function readEvidence(args: Record<string, unknown>): Promise<ToolExecOutcome> {
+    const toolCallId = asString(args.toolCallId).trim();
+    const trace = toolCallId
+      ? await deps.loadToolTrace?.(toolCallId, input.researchSessionId)
+      : null;
+    if (!trace) {
+      return textOutcome(
+        `evidence_unavailable：toolCallId「${toolCallId || '(缺失)'}」的原文取不回来`
+        + '（参数没抄对、缓存已清理，或本次没有开启原文缓存）。不要重复尝试，'
+        + '请基于回执里的摘要作答，或换个说法重新检索。',
+      );
+    }
+    return textOutcome(`[原文回读 · toolCallId=${toolCallId} · 工具=${trace.toolName}]\n${trace.result}`);
+  }
+
+  /**
+   * 回查本会话的历史消息：近期窗口只喂给模型很小一段对话，「我这次都问过什么」这类元问题
+   * 光靠窗口答不了。同 read_evidence 的定位——读的是自己的记录，不登记证据、不占检索预算。
+   * 单条正文按 token 估算截断并明说，避免一次翻页把几十条长回答整个灌回上下文。
+   */
+  async function readConversation(args: Record<string, unknown>): Promise<ToolExecOutcome> {
+    const conversationId = input.conversationId;
+    if (!conversationId || !deps.loadConversationPage) {
+      return textOutcome(
+        'conversation_unavailable：本次运行取不到会话历史（未接入历史回查）。'
+        + '不要重复尝试，请基于已有上下文作答。',
+      );
+    }
+    const before = asString(args.before).trim();
+    const limit = pageLimit(args.limit, CONVERSATION_PAGE_DEFAULT, CONVERSATION_PAGE_MAX);
+    const page = await deps.loadConversationPage(conversationId, {
+      ...(before ? { before } : {}),
+      limit,
+    });
+    if (page.turns.length === 0) {
+      return textOutcome(
+        before
+          ? `没有比消息「${before}」更早的历史消息了（也可能这个 before 没抄对）。`
+          : '本次会话还没有历史消息。',
+      );
+    }
+
+    const lines = page.turns.map(turn => {
+      const clamped = clampText(turn.content, CONVERSATION_CONTENT_MAX_TOKENS);
+      const speaker = turn.role === 'user' ? '用户' : '你';
+      return `[id=${turn.messageId} · role=${turn.role}（${speaker}） · created_at=${turn.createdAt}]\n`
+        + `${clamped.text}${clamped.truncated ? '（已截断）' : ''}`;
+    });
+    const tail = page.hasMore && page.nextCursor
+      ? `has_more: true —— 还有更早的消息，继续翻页请调用 read_conversation，before=${page.nextCursor}。`
+      : 'has_more: false —— 以上已是本次会话最早的消息。';
+    return textOutcome(
+      `本次会话历史（按时间倒序，最新在前，本页 ${page.turns.length} 条）：\n\n`
+      + `${lines.join('\n\n')}\n\n${tail}`,
+    );
+  }
+
   async function executeTool(name: string, argsJson: string): Promise<ToolExecOutcome> {
     // 政策拦在解析参数之前：不下发的工具连参数都不用看，直接如实告诉模型它不可用
     if (WEB_TOOLS.has(name) && input.policy && !input.policy.webAllowed) {
@@ -385,7 +509,14 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
       case SEARCH_BOOK: return searchBook(args);
       case SEARCH_WEB: return searchWeb(args);
       case FETCH_URL: return fetchUrl(args);
-      default: return textOutcome(`未知工具「${name}」，未执行。只能调用 ${SEARCH_BOOK} / ${SEARCH_WEB} / ${FETCH_URL}。`);
+      case READ_EVIDENCE: return readEvidence(args);
+      case READ_CONVERSATION: return readConversation(args);
+      // 兜底文案按本轮真实可用的工具生成，不写死清单（理由见 tools.ts agentToolNames）；
+      // read_evidence 是否已下发优先问接线层，没注入就退回「有没有回读依赖」这个近似信号
+      default: return textOutcome(`未知工具「${name}」，未执行。只能调用 ${agentToolNames(
+        { webAllowed: input.policy?.webAllowed !== false },
+        { readEvidence: deps.readEvidenceListed?.() ?? !!deps.loadToolTrace },
+      ).join(' / ')}。`);
     }
   }
 

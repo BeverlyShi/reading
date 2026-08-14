@@ -8,14 +8,19 @@
  */
 
 import type {
-  AgentRuntimeEvent, ProbeContext, ProbeDecision, RefLabel, TranscriptEntry,
+  AgentRuntimeEvent,
+  ContextManifest,
+  RetrievalGrant,
+  TaskScope,
+  TranscriptEntry,
 } from './protocol';
+import type { EvidenceReceipt } from './agent/toolContextCompactor';
 import type { AgentEventSink } from './services';
 import type { LlmUsage } from '../llm/types';
 import {
   setTraceBaseCorrelation,
   sinkAgentLoop, sinkAgentRuntimeEvent, sinkAnswerFinalize,
-  sinkProbeIO, sinkResearchTranscript,
+  sinkResearchTranscript,
   sinkSummaryMaintenance, sinkTurnStart,
   withSummaryTraceCorrelation,
 } from '../aiChatTraceSink';
@@ -56,51 +61,6 @@ export function withV2SummaryTraceCorrelation<T>(
 }
 
 const SELECTION_PREVIEW_MAX = 300;
-
-function fmtRef(item?: RefLabel): string {
-  return item ? item.label : '无';
-}
-
-function fmtScope(scope: ProbeDecision['resolvedScope']): string {
-  if (scope.status === 'none') return 'none';
-  if (scope.status === 'ambiguous') {
-    return `ambiguous[${scope.candidates.map(c => `${c.type}:${c.label}`).join('、')}]`;
-  }
-  return `resolved/${scope.confidence}[${scope.targets.map(t => `${t.type}:${t.label}`).join('、')}]`;
-}
-
-/**
- * 探测环输入/输出打点（研究环自我迭代 §3.7 trace 补盲的探测环部分）。
- * console 打人读摘要，NDJSON 落全量——「消解到哪本书、confidence 高低」此前
- * 只能翻 SQLite agent_tasks 才看得到。
- */
-export function traceV2ProbeIO(context: ProbeContext, decision: ProbeDecision): void {
-  const focus = context.focus ?? {};
-  if (consoleEnabled()) {
-    const selection = focus.selection
-      ? `${focus.selection.preview.length}字${focus.selection.sourceBook ? `（来源 ${focus.selection.sourceBook.label}）` : ''}`
-      : '无';
-    console.log(
-      `[探测输入] currentBook=${fmtRef(focus.currentBook)} · currentChapter=${fmtRef(focus.currentChapter)}`
-      + ` · currentTopic=${fmtRef(focus.currentTopic)} · 点名资源=${focus.mentionedResources?.length ?? 0}项 · 选区=${selection}`,
-    );
-    console.log(
-      `[探测输出] ${decision.kind} · scope=${fmtScope(decision.resolvedScope)} · constraint=${decision.sourceConstraint.mode}`,
-    );
-    if (decision.resolvedQuestion) console.log(`[探测输出] resolvedQuestion: ${decision.resolvedQuestion}`);
-    if (decision.kind === 'clarify') console.log(`[探测输出] clarificationQuestion: ${decision.clarificationQuestion}`);
-  }
-  const focusForSink = focus.selection && focus.selection.preview.length > SELECTION_PREVIEW_MAX
-    ? {
-        ...focus,
-        selection: {
-          ...focus.selection,
-          preview: `${focus.selection.preview.slice(0, SELECTION_PREVIEW_MAX)}…`,
-        },
-      }
-    : focus;
-  void sinkProbeIO(focusForSink, context.task.userMessage, decision);
-}
 
 /** 归一空白后截前 max 字，超长补「…」——与 SELECTION_PREVIEW_MAX 同口径的通用预览工具 */
 function preview(text: string, max: number): string {
@@ -169,6 +129,47 @@ export type AgentLoopTraceInfo =
       stage: 'citation_promotion';
       promoted: number;
       issues: Array<{ alias: string; code: string; message: string }>;
+    }
+  /**
+   * 本轮起始上下文的记账单（上下文架构方案 §4.4）。落这条的理由与上面四类同源：
+   * 「答案没提到那本书」既可能是摘要里压根没有、也可能是有但被预算砍了，
+   * 没有 Manifest 时两者在 trace 里长得一模一样。
+   */
+  | { stage: 'context_manifest'; manifest: ContextManifest }
+  /**
+   * 旧工具原文被压成回执（方案 §4.5）。没有这条时「模型为什么突然说不出那段原文」查不出是
+   * 它自己忘了，还是那一组已经被压掉、而它没去 read_evidence 捞回来。
+   */
+  | {
+      stage: 'tool_context_compacted';
+      round: number;
+      receipts: EvidenceReceipt[];
+      beforeTokens: number;
+      afterTokens: number;
+    }
+  /**
+   * 近期原文窗口裁剪。这一刀发生在 context provider 流水线之前，被砍掉的轮次连
+   * context_manifest 都记不上账——没有这条时「模型为什么不记得上一轮」查不出是压根没读到、
+   * 还是读到了被预算砍了。
+   */
+  | {
+      stage: 'recent_turns_trimmed';
+      loaded: number;
+      kept: number;
+      dropped: number;
+      droppedMessageIds: string[];
+    }
+  /**
+   * 本轮范围解析（方案 §4.3）。没有这条时「模型为什么没搜那本书」查不出是范围定歪了、
+   * 还是模型自己没选它——沙箱是运行时强制的，被拦掉的调用在别处不留痕。
+   */
+  | {
+      stage: 'task_scope';
+      scope: TaskScope;
+      grant: RetrievalGrant;
+      reason: string;
+      rejectedIds: string[];
+      degraded: boolean;
     };
 
 function describeAgentLoop(info: AgentLoopTraceInfo): string {
@@ -188,6 +189,36 @@ function describeAgentLoop(info: AgentLoopTraceInfo): string {
         + (info.issues.length > 0
           ? ` · 剥离 ${info.issues.map(issue => `${issue.alias || '?'}(${issue.code})`).join('、')}`
           : '');
+    case 'recent_turns_trimmed':
+      return `[近期原文] 读到 ${info.loaded} 条 · 保留 ${info.kept} 条`
+        + (info.dropped > 0 ? ` · 砍掉 ${info.dropped} 条=${info.droppedMessageIds.join('、')}` : '');
+    case 'task_scope': {
+      const named = [...info.scope.topicIds, ...info.scope.bookIds].join('、') || '无';
+      return `[范围] ${info.scope.mode} · 指名=${named}`
+        + ` · 沙箱 ${info.grant.allowedBookIds.length} 本 · 联网=${info.grant.webAllowed}`
+        + (info.degraded ? ' · 已降级' : '')
+        + (info.rejectedIds.length > 0 ? ` · 验真丢弃=${info.rejectedIds.join('、')}` : '')
+        + ` · ${info.reason}`;
+    }
+    case 'context_manifest': {
+      const { budget, entries } = info.manifest;
+      const included = entries.filter(entry => entry.status === 'included');
+      const excluded = entries.length - included.length;
+      const byProvider = new Map<string, number>();
+      for (const entry of included) {
+        byProvider.set(entry.provider, (byProvider.get(entry.provider) ?? 0) + entry.tokens);
+      }
+      const breakdown = [...byProvider].map(([provider, tokens]) => `${provider}=${tokens}`).join(' · ');
+      return `[上下文] ${included.length} 段 / ${budget.used} token${budget.limit > 0 ? `（上限 ${budget.limit}）` : ''}`
+        + (breakdown ? ` · ${breakdown}` : '')
+        + (excluded > 0 ? ` · 排除 ${excluded} 段` : '');
+    }
+    case 'tool_context_compacted': {
+      const aliases = info.receipts.flatMap(receipt => receipt.evidenceAliases);
+      return `[工具压缩] 第${info.round}轮 ${info.receipts.length} 组 → 回执`
+        + ` · ${info.beforeTokens}→${info.afterTokens} token`
+        + (aliases.length > 0 ? ` · 别名 ${aliases.join('、')}` : '');
+    }
   }
 }
 
@@ -228,6 +259,8 @@ export interface SummaryMaintenanceTraceInfo {
   fieldCounts?: Record<string, number>;
   /** 元素级外形校验拒收数（跨批累加） */
   rejectedByShape?: number;
+  /** 模型自产 scope 被丢弃的元素数（跨批累加，§4.2：范围只许代码盖章） */
+  rejectedScopes?: number;
   /** ref 真值校验拒收数（跨批累加） */
   rejectedByRef?: number;
   /** 被 trimState 条数上界挤出 state 的元素数（跨批累加，A3-e） */
@@ -244,6 +277,7 @@ export function traceV2SummaryMaintenance(
     const detail = [
       info.batches !== undefined ? `批数=${info.batches}` : null,
       info.rejectedByShape ? `外形拒收=${info.rejectedByShape}` : null,
+      info.rejectedScopes ? `模型自产scope=${info.rejectedScopes}` : null,
       info.rejectedByRef ? `ref拒收=${info.rejectedByRef}` : null,
       info.droppedByLimit ? `上限挤出=${info.droppedByLimit}` : null,
       info.stateTokens !== undefined ? `state≈${info.stateTokens}token` : null,
@@ -261,14 +295,6 @@ function describe(event: AgentRuntimeEvent): string | null {
       return `[阶段] ${event.phase} 开始`;
     case 'phase_completed':
       return `[阶段] ${event.phase} 完成`;
-    case 'probe_ref_rejected':
-      return `[探测] 模型编造的 ref 已剔除：${event.ref}（${event.reason}）`;
-    case 'first_turn_violation':
-      return `[探测] 首轮工具调用违规：${event.violation}（丢弃 ${event.dropped} 个）`;
-    case 'decision_required':
-      return `[决策] 等待用户（${event.decisionKind}）· decisionId=${event.decisionId}`;
-    case 'decision_resolved':
-      return `[决策] 已解决 · decisionId=${event.decisionId}`;
     case 'research_progress':
       return `[研究] ${event.message}`;
     // research_round 是 v1 固定阶段链遗留事件类型，BEV-372 起无发射点——保留分支会读到永远

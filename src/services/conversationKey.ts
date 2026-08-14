@@ -10,15 +10,23 @@
  * 分片线在产品上讲不通（用户眼里只有「一个助手」，切主题不该失忆）。改造后所有历史与
  * agent 记忆挂在同一条时间线上，环境切换只留一条分隔线（见 chatUtils.envDividerBefore），
  * 存量数据由迁移 v68 归并。
+ *
+ * 多 Session（上下文架构 阶段 3）：会话键不再是全局唯一常量，而是「用户当前选中的
+ * Session」——单条时间线聊久了上下文装不下，用户只能删历史；换一个 Session 继续聊、
+ * 旧 Session 随时可回，才是出路。键仍不由浏览环境派生（切主题不换会话，这条不变），
+ * 唯一来源是 agentV2/session/activeSession 里的当前选中值；v68 收敛出来的 'global:main'
+ * 成为默认 Session（DEFAULT_SESSION_ID），历史一条不丢。
  */
 
-/** 全局唯一会话键：ai_conversations 与 agent_* 两层共用 */
-export const GLOBAL_CONVERSATION_KEY = 'global:main';
+import { activeSessionId } from './agentV2/session/activeSession';
 
 /**
- * 恒返回全局会话键。参数保留（bookId / scope 仍是各调用点的天然入参），以免六个消费点
- * 为「键不再依赖上下文」这一件事各改一遍签名；上下文本身改由消息的 env 字段留痕。
+ * 默认 Session 的键。定义在 agentV2/session/activeSession（那里才是 Session 层），
+ * 这里原样转出：两层共用同一份会话键这条规矩，读的人应该只认本文件这一个入口。
  */
-export function conversationKeyFor(_ctx: { bookId: string; scope?: { projectId: string } }): string {
-  return GLOBAL_CONVERSATION_KEY;
+export { DEFAULT_SESSION_ID } from './agentV2/session/activeSession';
+
+/** 当前会话键 = 当前选中的 Session id（sessionId 即 agent_conversations.id） */
+export function activeConversationKey(): string {
+  return activeSessionId();
 }

@@ -26,10 +26,47 @@ vi.mock('../persistence/agentDb', async (orig) => {
   };
 });
 
-import { conversationStore, registryStore } from '../persistence';
+/**
+ * 范围解析打桩：真解析要调一次模型、要查主题成员，与本文件要验的接线无关（单测环境里它
+ * 只会走到「调用失败 → 降级放开全书架」那条路）。默认就给这条降级结果，个别用例按需覆盖成
+ * explicit——「用户点了名的范围」是 envChanged 判据的分水岭（P1-3）。
+ */
+const scopeStub = vi.hoisted(() => ({ mode: 'library' as 'explicit' | 'current_environment' | 'library' }));
+
+const resolveTaskScopeForMock = vi.hoisted(() => vi.fn(async (
+  input: { webAllowed: boolean },
+  books: { bookId: string }[],
+) => ({
+  scope: { topicIds: [], bookIds: [], mode: scopeStub.mode },
+  grant: { allowedBookIds: books.map(book => book.bookId), webAllowed: input.webAllowed },
+  reason: '桩',
+  rejectedIds: [],
+  degraded: scopeStub.mode === 'library',
+  knownTopicIds: [],
+})));
+
+vi.mock('../context/taskScopeWiring', async (orig) => {
+  const actual = await orig<typeof import('../context/taskScopeWiring')>();
+  return { ...actual, resolveTaskScopeFor: resolveTaskScopeForMock };
+});
+
+/** 近期原文窗口裁剪的打点：只替换这一个函数，traceAdapter 其余部分保持真身 */
+const traceSpy = vi.hoisted(() => ({ traceV2AgentLoop: vi.fn() }));
+vi.mock('../traceAdapter', async (orig) => {
+  const actual = await orig<typeof import('../traceAdapter')>();
+  return { ...actual, ...traceSpy };
+});
+
+import { conversationStore, registryStore, summaryStore } from '../persistence';
 import { createAgentAnswerActor, isAgentRunBlocked } from '../agentAnswerActor';
 import { operationId } from '../operation';
-import { AGENT_V2_SCHEMA_VERSION, type FrozenTask, type SearchCandidateRecord } from '../protocol';
+import {
+  AGENT_V2_SCHEMA_VERSION,
+  topicRef,
+  type FrozenTask,
+  type SearchCandidateRecord,
+} from '../protocol';
+import { sessionSummaryProvider } from '../context/providers';
 import type { AgentDriverInput, AgentWorkflowServices } from '../services';
 import type { AgentRunResult } from '../agent/agentDriver';
 import type { AgentEvidence } from '../agent/types';
@@ -61,6 +98,9 @@ beforeEach(async () => {
   const db = makeDb();
   await migrate(db as unknown as Parameters<typeof migrate>[0]);
   holder.db = db;
+  scopeStub.mode = 'library';
+  resolveTaskScopeForMock.mockClear();
+  traceSpy.traceV2AgentLoop.mockClear();
   await conversationStore.createConversation({ id: CONVERSATION_ID, scopeKind: 'book', scopeId: 'book-1' });
 });
 
@@ -130,32 +170,11 @@ async function servicesWith(
 ): Promise<{ services: AgentWorkflowServices; repo: InMemoryAgentRepository; events: string[] }> {
   const repo = new InMemoryAgentRepository();
   await repo.saveTask(frozenTask(TASK_ID));
-  const probeId = operationId(TASK_ID, 'probe', 0);
-  await repo.claimOperation({
-    schemaVersion: AGENT_V2_SCHEMA_VERSION,
-    operationId: probeId,
-    idempotencyKey: probeId,
-    taskId: TASK_ID,
-    runId: `run-${TASK_ID}`,
-    phase: 'probe',
-    status: 'running',
-    attempt: 0,
-    updatedAt: 'now',
-  }, false);
-  await repo.completeOperation(probeId, {
-    schemaVersion: AGENT_V2_SCHEMA_VERSION,
-    kind: 'investigate',
-    resolvedQuestion: 'test question',
-    resolvedScope: { status: 'none' },
-    sourceConstraint: { mode: 'none' },
-  }, 'now');
   const events: string[] = [];
   return {
     repo,
     events,
     services: {
-      probe: { probe: () => { throw new Error('unexpected'); } },
-      answer: { answerDirect: () => { throw new Error('unexpected'); } },
       repository: repo,
       eventSink: { emit: event => { events.push(event.type); } },
       now: () => 'now',
@@ -174,7 +193,7 @@ describe('agentAnswerActor · answer 路径', () => {
     }));
 
     const final = await createAgentAnswerActor(services)
-      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal);
+      .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
 
     expect(final.coverage).toBe('complete');
     expect(final.body).toContain('[C1]');
@@ -185,7 +204,7 @@ describe('agentAnswerActor · answer 路径', () => {
       evidence[0].snippet,
     ]);
     // 幂等 operation 落的就是渲染后的终稿
-    expect((await repo.loadOperation(operationId(TASK_ID, 'agent', 0)))?.result).toEqual(final);
+    expect((await repo.loadOperation(operationId(TASK_ID, 'agent')))?.result).toEqual(final);
     expect(await registryStore.loadResearchSessionV2(SESSION_ID))
       .toMatchObject({ status: 'completed' });
   });
@@ -198,7 +217,7 @@ describe('agentAnswerActor · answer 路径', () => {
     }));
 
     const final = await createAgentAnswerActor(services)
-      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal);
+      .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
 
     expect(final.evidence).toHaveLength(1);
     expect(final.body).toContain('[C1]');
@@ -214,13 +233,36 @@ describe('agentAnswerActor · answer 路径', () => {
     }));
 
     const final = await createAgentAnswerActor(services)
-      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal);
+      .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
 
     expect(final.coverage).toBe('partial');
     expect(final.body).toContain('本次检索达到上限');
     expect(events).toContain('research_loop_started');
     expect(await registryStore.loadResearchSessionV2(SESSION_ID))
       .toMatchObject({ status: 'partial' });
+  });
+});
+
+describe('agentAnswerActor · 范围解析随 operation 落库', () => {
+  it('第二次进入同一 taskId：范围直接读回落库的那份，不再解析一次', async () => {
+    const evidence = await seedCandidates();
+    const { services, repo } = await servicesWith(async () => driverResult({
+      answerText: `有出处 [[cite:${evidence[0].alias}]]。`,
+      evidence,
+    }));
+    const actor = createAgentAnswerActor(services);
+
+    const first = await actor.agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
+    expect(resolveTaskScopeForMock).toHaveBeenCalledTimes(1);
+    const stored = (await repo.loadOperation(operationId(TASK_ID, 'scope')))?.result;
+    expect(stored).toMatchObject({ scope: { mode: 'library' }, knownTopicIds: [] });
+
+    const replay = await actor.agentRun({ taskId: TASK_ID, recover: true }, new AbortController().signal);
+
+    // 重放不再调解析（连带模型调用与项目表扇出一并省掉），拿到的范围与首跑逐字相同
+    expect(resolveTaskScopeForMock).toHaveBeenCalledTimes(1);
+    expect((await repo.loadOperation(operationId(TASK_ID, 'scope')))?.result).toEqual(stored);
+    expect(replay).toEqual(first);
   });
 });
 
@@ -233,7 +275,7 @@ describe('agentAnswerActor · error 路径', () => {
     }));
 
     const error = await createAgentAnswerActor(services)
-      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal)
+      .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal)
       .catch((e: unknown) => e);
 
     expect(isAgentRunBlocked(error)).toBe(true);
@@ -242,7 +284,7 @@ describe('agentAnswerActor · error 路径', () => {
       retryable: true,
     });
     expect(isAgentRunBlocked(error) && error.message).toContain('检索中断');
-    expect((await repo.loadOperation(operationId(TASK_ID, 'agent', 0)))?.status).toBe('running');
+    expect((await repo.loadOperation(operationId(TASK_ID, 'agent')))?.status).toBe('running');
     expect(await registryStore.loadResearchSessionV2(SESSION_ID))
       .toMatchObject({ status: 'blocked' });
   });
@@ -264,10 +306,10 @@ describe('agentAnswerActor · 冻结任务包', () => {
       return driverResult({ answerText: '答案。' });
     });
     await createAgentAnswerActor(services)
-      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal);
+      .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
 
     expect(seen!.packet.lastQaPair).toEqual({ question: '上一轮的问题', answer: '上一轮的答案' });
-    expect(seen!.packet.resolvedQuestion).toBe('test question');
+    expect(seen!.packet.question).toBe('test question');
     expect(seen!.packet.policy.webAllowed).toBe(true);
   });
 
@@ -288,13 +330,163 @@ describe('agentAnswerActor · 冻结任务包', () => {
     });
     await repo.saveTask(task); // 覆盖夹具任务，带上 userMessageId
     await createAgentAnswerActor(services)
-      .agentRun({ taskId: TASK_ID, probeAttempt: 0, recover: false }, new AbortController().signal);
+      .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
 
+    // messageId 一路带到冻结包：Context Manifest 靠它把每段近期原文追回原始消息
     expect(seen!.packet.recalledMemories.recentTurns).toEqual([
-      { role: 'user', content: '第一点是什么？' },
-      { role: 'assistant', content: '第一点是……' },
+      { role: 'user', content: '第一点是什么？', messageId: 'm1' },
+      { role: 'assistant', content: '第一点是……', messageId: 'm2' },
     ]);
+    // 上一轮问答从同一份轮次里派生（不再单独查一次库），本轮 user 消息按 id 剔除后不入对
+    expect(seen!.packet.lastQaPair).toEqual({ question: '第一点是什么？', answer: '第一点是……' });
     // 没有可用摘要（本会话没写过）时不注入摘要段，不编空壳
-    expect(seen!.packet.recalledMemories.summaryText).toBeUndefined();
+    expect(seen!.packet.recalledMemories.summary).toBeUndefined();
+  });
+
+  it('窗口裁剪留痕：读到几条/保留几条/砍掉哪几条都进 trace（这一刀在记账单之前）', async () => {
+    await seedCandidates();
+    const base = frozenTask(TASK_ID);
+    const task: FrozenTask = { ...base, request: { ...base.request, userMessageId: 'm5' } };
+    await conversationStore.saveMessage(CONVERSATION_ID, 'user', '很久以前的问题', 'm1', '2026-01-01T00:00:00.000Z');
+    // 一条顶满预算的旧答案（约 7000 token）：它和它的提问必然被挤出窗口
+    await conversationStore.saveMessage(
+      CONVERSATION_ID, 'assistant', 'x'.repeat(28000), 'm2', '2026-01-01T00:00:01.000Z',
+    );
+    await conversationStore.saveMessage(CONVERSATION_ID, 'user', '上一轮的问题', 'm3', '2026-01-01T00:00:02.000Z');
+    await conversationStore.saveMessage(CONVERSATION_ID, 'assistant', '上一轮的答案', 'm4', '2026-01-01T00:00:03.000Z');
+    await conversationStore.saveMessage(
+      CONVERSATION_ID, 'user', task.request.userMessage, 'm5', '2026-01-01T00:00:04.000Z',
+    );
+
+    let seen: AgentDriverInput | null = null;
+    const { services, repo } = await servicesWith(async input => {
+      seen = input;
+      return driverResult({ answerText: '答案。' });
+    });
+    await repo.saveTask(task);
+    await createAgentAnswerActor(services)
+      .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
+
+    // 砍掉的是整对（提问 + 答案），不是只砍答案留下一个孤零零的提问
+    expect(seen!.packet.recalledMemories.recentTurns.map(t => t.messageId)).toEqual(['m3', 'm4']);
+    expect(traceSpy.traceV2AgentLoop).toHaveBeenCalledWith(SESSION_ID, {
+      stage: 'recent_turns_trimmed',
+      loaded: 4,
+      kept: 2,
+      dropped: 2,
+      droppedMessageIds: ['m1', 'm2'],
+    });
+  });
+
+  /** 旧主题下的一轮问答 + 覆盖到它的滚动摘要（活跃目标 / 指代 / 可信旧回答各一条） */
+  async function seedOldTopicMemory(): Promise<void> {
+    const oldEnv = JSON.stringify({ topicRef: 'topic:旧主题', topicLabel: '旧主题' });
+    await conversationStore.saveMessage(
+      CONVERSATION_ID, 'user', '旧主题的问题', 'old-user', '2026-01-01T00:00:00.000Z', oldEnv,
+    );
+    // 模拟历史数据：摘要覆盖到 assistant，但旧 assistant 尚未写 env。
+    await conversationStore.saveMessage(
+      CONVERSATION_ID, 'assistant', '可信旧结论', 'old-assistant', '2026-01-01T00:00:01.000Z',
+    );
+    await summaryStore.saveRollingSummary({
+      conversationId: CONVERSATION_ID,
+      version: 1,
+      schemaVersion: 1,
+      summarizerVersion: 'test',
+      status: 'current',
+      coveredThroughMessageId: 'old-assistant',
+      sourceHash: 'hash',
+      state: {
+        activeGoal: { text: '继续研究旧主题', sourceMessageId: 'old-user' },
+        userProvidedContext: [],
+        constraints: [],
+        decisions: [],
+        referents: [{
+          expression: '这个主题', targetRef: 'topic:旧主题', label: '旧主题',
+          lastMentionMessageId: 'old-user',
+        }],
+        priorAnswers: [{
+          messageRef: 'old-assistant',
+          summary: '可信旧结论',
+          evidenceIds: [],
+          limitations: [],
+          provenance: 'assistant_message',
+          validation: 'validated',
+          taskIdentityKey: 'old-task-key',
+          sourceTaskId: 'old-task',
+          outputRef: 'old-assistant',
+        }],
+        openThreads: [],
+        corrections: [],
+      },
+    }, null);
+  }
+
+  /** 人已经切到「新主题」页面上，跑一轮，回吐驱动器看到的冻结包 */
+  async function runInNewTopic(): Promise<AgentDriverInput> {
+    const task = frozenTask(TASK_ID);
+    task.request.focus = {
+      currentTopic: { ref: topicRef('proj_new'), label: '新主题' },
+    };
+    let seen: AgentDriverInput | null = null;
+    const { services, repo } = await servicesWith(async input => {
+      seen = input;
+      return driverResult({ answerText: '新答案。' });
+    });
+    await repo.saveTask(task);
+    await createAgentAnswerActor(services)
+      .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
+    return seen!;
+  }
+
+  /** 冻结包 → 投影后的摘要正文；没产片段时返回 undefined */
+  async function digestOf(packet: AgentDriverInput['packet']): Promise<Record<string, unknown> | undefined> {
+    const compiled = await sessionSummaryProvider.collect({
+      packet,
+      taskScope: packet.taskScope,
+      knownTopicIds: packet.knownTopicIds,
+      currentDateLine: '2026 年 8 月 12 日',
+      softBookPreference: false,
+    });
+    const rendered = compiled.sections[0]?.render;
+    if (!rendered) return undefined;
+    if (rendered.target !== 'message' || typeof rendered.message.content !== 'string') {
+      throw new Error('摘要段应当是一条 user 消息');
+    }
+    return JSON.parse(rendered.message.content.split('\n')[1]) as Record<string, unknown>;
+  }
+
+  it('跨主题时剥离旧 goal/referents，但保留已验证的 prior answer', async () => {
+    await seedCandidates();
+    await seedOldTopicMemory();
+
+    const seen = await runInNewTopic();
+
+    // 换主题的判定在 actor（envChanged），剥离在 Provider——这里连起来验，
+    // 免得两边各自「通过」而拼起来不成立
+    expect(seen.packet.recalledMemories.summary?.envChanged).toBe(true);
+    const digest = await digestOf(seen.packet);
+    expect(digest).not.toHaveProperty('historicalGoal');
+    expect(digest).not.toHaveProperty('referents');
+    expect(digest?.priorAnswers).toEqual([{
+      messageRef: 'old-assistant',
+      summary: '可信旧结论',
+      evidenceIds: [],
+      limitations: [],
+    }]);
+  });
+
+  it('P1-3：用户点名了范围（explicit）时不按页面环境剥离——人在新主题页上问旧主题也照样召回', async () => {
+    await seedCandidates();
+    await seedOldTopicMemory();
+    // 「把旧主题里的观点综合起来」：范围已由解析定死，用户停在哪一页与该带哪些记忆无关
+    scopeStub.mode = 'explicit';
+
+    const seen = await runInNewTopic();
+
+    expect(seen.packet.recalledMemories.summary?.envChanged).toBe(false);
+    const digest = await digestOf(seen.packet);
+    expect(digest).toHaveProperty('historicalGoal');
+    expect(digest?.referents).toHaveLength(1);
   });
 });

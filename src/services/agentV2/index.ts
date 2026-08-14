@@ -2,7 +2,6 @@ export * from './context';
 export * from './controller';
 export * from './operation';
 export * from './persistence';
-export * from './probeAttempts';
 export * from './protocol';
 export * from './recovery';
 export * from './research';

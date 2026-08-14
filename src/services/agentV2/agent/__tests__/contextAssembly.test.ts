@@ -7,14 +7,16 @@ import { assembleTaskPacket } from '../contextAssembly';
 import { AGENT_SYSTEM_PROMPT_TEMPLATE, buildAgentSystemPrompt, resolveAgentPrompt } from '../agentSystemPrompt';
 
 const BASE = {
-  resolvedQuestion: '  福贵最后剩下了什么？  ',
+  question: '  福贵最后剩下了什么？  ',
   books: [{ bookId: 'b1', title: '活着', author: '余华' }],
+  taskScope: { topicIds: [], bookIds: [], mode: 'library' as const },
+  retrievalGrant: { allowedBookIds: ['b1'], webAllowed: true },
   researchSessionId: 'rs_1',
   conversationId: 'conv_1',
 };
 
 describe('assembleTaskPacket', () => {
-  it('去重书目、补空书名、按书数派生 multiBook 与可检索范围', () => {
+  it('去重书目、补空书名、按书数派生 multiBook；可检索范围取自检索沙箱', () => {
     const packet = assembleTaskPacket({
       ...BASE,
       books: [
@@ -23,11 +25,12 @@ describe('assembleTaskPacket', () => {
         { bookId: ' ', title: '空 id' },
         { bookId: 'b2', title: '  ' },
       ],
+      retrievalGrant: { allowedBookIds: ['b1', ' b1 ', '  ', 'b2'], webAllowed: true },
     });
     expect(packet.searchableBookIds).toEqual(['b1', 'b2']);
     expect(packet.bookTitles.get('b2')).toBe('b2');
     expect(packet.policy.multiBook).toBe(true);
-    expect(packet.resolvedQuestion).toBe('福贵最后剩下了什么？');
+    expect(packet.question).toBe('福贵最后剩下了什么？');
   });
 
   it('单书会话 multiBook=false，webAllowed 缺省为真', () => {
@@ -37,11 +40,10 @@ describe('assembleTaskPacket', () => {
     expect(packet.recalledMemories).toEqual({ recentTurns: [] });
   });
 
-  it('召回记忆：空内容轮次丢弃、内容 trim、空摘要视为无摘要', () => {
+  it('召回记忆：空内容轮次丢弃、内容 trim、不给摘要即无摘要', () => {
     const packet = assembleTaskPacket({
       ...BASE,
       recalledMemories: {
-        summaryText: '   ',
         recentTurns: [
           { role: 'user', content: ' 上一个问题 ' },
           { role: 'assistant', content: '   ' },
@@ -49,7 +51,7 @@ describe('assembleTaskPacket', () => {
         ],
       },
     });
-    expect(packet.recalledMemories.summaryText).toBeUndefined();
+    expect(packet.recalledMemories.summary).toBeUndefined();
     expect(packet.recalledMemories.recentTurns).toEqual([
       { role: 'user', content: '上一个问题' },
       { role: 'assistant', content: '上一次的答案' },
@@ -80,7 +82,7 @@ describe('buildAgentSystemPrompt', () => {
     expect(prompt).toContain('- 《活着》（余华） · id:b1');
     expect(prompt).toContain('search_web');
     expect(prompt).toContain('[[cite:src_N]]');
-    expect(prompt).toContain('福贵最后剩下了什么？');
+    expect(prompt).not.toContain('福贵最后剩下了什么？');
     expect(prompt).not.toContain('优先在书内检索');
     expect(prompt).not.toContain('{{');
   });
@@ -89,6 +91,7 @@ describe('buildAgentSystemPrompt', () => {
     const packet = assembleTaskPacket({
       ...BASE,
       books: [{ bookId: 'b1', title: '活着' }, { bookId: 'b2', title: '许三观卖血记' }],
+      retrievalGrant: { allowedBookIds: ['b1', 'b2'], webAllowed: true },
     });
     const prompt = buildAgentSystemPrompt(packet, { currentDateLine: 'D', softBookPreference: false });
     expect(prompt).toContain('- 《活着》 · id:b1');
@@ -122,6 +125,6 @@ describe('buildAgentSystemPrompt', () => {
       resolvedQuestion: '',
     });
     expect(out).toBe('D / {{unknown}}');
-    expect(AGENT_SYSTEM_PROMPT_TEMPLATE).toContain('{{resolvedQuestion}}');
+    expect(AGENT_SYSTEM_PROMPT_TEMPLATE).not.toContain('{{resolvedQuestion}}');
   });
 });

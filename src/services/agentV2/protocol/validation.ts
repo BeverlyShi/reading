@@ -6,7 +6,6 @@ import type {
   SemanticReviewResult,
 } from './answer';
 import { isJsonRecord, isNonEmptyString, isStringArray, type JsonRecord } from './primitives';
-import type { PendingDecision, ProbeDecision } from './probe';
 import type {
   RejectionCode,
   ResearchSessionV2,
@@ -85,170 +84,6 @@ function objectArray(
   value.forEach(validate);
 }
 
-function scopeTarget(value: unknown, protocol: string): void {
-  const target = record(value, protocol);
-  if (![
-    'selected_text',
-    'current_book',
-    'prior_turn',
-    'named_book',
-    'current_topic',
-  ].includes(String(target.type))) {
-    throw new ProtocolValidationError(protocol, 'invalid scope target type');
-  }
-  string(target.ref, protocol, 'scopeTarget.ref');
-  string(target.label, protocol, 'scopeTarget.label');
-}
-
-function sourceConstraint(value: unknown, protocol: string): void {
-  const source = record(value, protocol);
-  if (!['none', 'book_only', 'web_required', 'no_retrieval'].includes(String(source.mode))) {
-    throw new ProtocolValidationError(protocol, 'invalid sourceConstraint');
-  }
-}
-
-/** AnswerRequirement 形状校验：ResearchOutput（v1）与 ProbeDecision investigate（BEV-360）共用 */
-function answerRequirement(value: unknown, protocol: string): void {
-  const requirement = record(value, protocol);
-  if (!['language', 'format', 'length', 'depth', 'structure', 'source', 'time'].includes(String(requirement.type))) {
-    throw new ProtocolValidationError(protocol, 'invalid answer requirement type');
-  }
-  string(requirement.value, protocol, 'answerRequirement.value');
-}
-
-function initialEvidenceAssessment(value: unknown, protocol: string): void {
-  const assessment = record(value, protocol);
-  if (assessment.verdict !== 'insufficient') {
-    throw new ProtocolValidationError(protocol, 'initialAssessment.verdict must be insufficient');
-  }
-  if (!Array.isArray(assessment.answerDimensions) || assessment.answerDimensions.length === 0) {
-    throw new ProtocolValidationError(protocol, 'initialAssessment.answerDimensions must be a non-empty array');
-  }
-  const ids = new Set<string>();
-  let requiredCount = 0;
-  assessment.answerDimensions.forEach((value, index) => {
-    const dimension = record(value, protocol);
-    string(dimension.id, protocol, `initialAssessment.answerDimensions[${index}].id`);
-    string(dimension.label, protocol, `initialAssessment.answerDimensions[${index}].label`);
-    if (ids.has(dimension.id)) {
-      throw new ProtocolValidationError(protocol, `duplicate initialAssessment dimension id: ${dimension.id}`);
-    }
-    ids.add(dimension.id);
-    if (dimension.necessity !== 'required' && dimension.necessity !== 'optional') {
-      throw new ProtocolValidationError(protocol, 'invalid initialAssessment necessity');
-    }
-    if (dimension.necessity === 'required') requiredCount += 1;
-    if (dimension.status !== 'missing') {
-      throw new ProtocolValidationError(protocol, 'initialAssessment status must be missing');
-    }
-    if (!Array.isArray(dimension.supportingAliases) || dimension.supportingAliases.length !== 0) {
-      throw new ProtocolValidationError(protocol, 'initialAssessment supportingAliases must be empty');
-    }
-  });
-  if (requiredCount === 0) {
-    throw new ProtocolValidationError(protocol, 'initialAssessment requires at least one required dimension');
-  }
-}
-
-function resolvedScope(value: unknown, protocol: string, ambiguousAllowed: boolean): void {
-  const scope = record(value, protocol);
-  if (!['none', 'resolved', 'ambiguous'].includes(String(scope.status))) {
-    throw new ProtocolValidationError(protocol, 'invalid resolvedScope status');
-  }
-  if (!ambiguousAllowed && scope.status === 'ambiguous') {
-    throw new ProtocolValidationError(protocol, 'ambiguous scope cannot advance');
-  }
-  const targets = scope.status === 'ambiguous' ? scope.candidates : scope.targets;
-  if (scope.status !== 'none' && !Array.isArray(targets)) {
-    throw new ProtocolValidationError(protocol, 'resolvedScope targets are required');
-  }
-  if (Array.isArray(targets)) targets.forEach(item => scopeTarget(item, protocol));
-  if (
-    scope.status === 'resolved'
-    && !['high', 'low'].includes(String(scope.confidence))
-  ) {
-    throw new ProtocolValidationError(protocol, 'invalid scope confidence');
-  }
-}
-
-export function assertProbeDecision(value: unknown): asserts value is ProbeDecision {
-  const protocol = 'ProbeDecision';
-  const decision = record(value, protocol);
-  schema(decision, protocol);
-  if (!['direct', 'investigate', 'restricted', 'clarify'].includes(String(decision.kind))) {
-    throw new ProtocolValidationError(protocol, 'invalid kind');
-  }
-  sourceConstraint(decision.sourceConstraint, protocol);
-  if (decision.kind === 'clarify') {
-    if (decision.resolvedQuestion !== null) {
-      throw new ProtocolValidationError(protocol, 'clarify must not resolve the question');
-    }
-    resolvedScope(decision.resolvedScope, protocol, true);
-    string(decision.clarificationQuestion, protocol, 'clarificationQuestion');
-    return;
-  }
-  string(decision.resolvedQuestion, protocol, 'resolvedQuestion');
-  resolvedScope(decision.resolvedScope, protocol, false);
-  if (
-    decision.kind === 'direct'
-    // evidence_boundary：BEV-361 新增，restricted 保持不检索后的回收形态（见 probe.ts）
-    && ![
-      'conversation',
-      'transformation',
-      'provided_text',
-      'creative',
-      'system_context',
-      'evidence_boundary',
-    ].includes(String(decision.basis))
-  ) {
-    throw new ProtocolValidationError(protocol, 'invalid direct basis');
-  }
-  if (decision.kind === 'restricted') {
-    const constraint = record(decision.sourceConstraint, protocol);
-    if (constraint.mode !== 'no_retrieval') {
-      throw new ProtocolValidationError(protocol, 'restricted requires no_retrieval');
-    }
-    if (decision.reason !== 'evidence_required_but_retrieval_forbidden') {
-      throw new ProtocolValidationError(protocol, 'invalid restricted reason');
-    }
-  }
-  // BEV-369：首轮改路由工具后新增的可选字段——旧落库数据没有这两个字段，
-  // 恢复重放（只过外形校验）必须继续通过，故只在字段存在时才校验形状。
-  if (decision.kind === 'direct' && decision.answerDraft !== undefined) {
-    string(decision.answerDraft, protocol, 'answerDraft');
-  }
-  if (decision.kind === 'investigate' && decision.initialSearchCalls !== undefined) {
-    objectArray(decision.initialSearchCalls, protocol, 'initialSearchCalls', value => {
-      const call = record(value, protocol);
-      string(call.toolUseId, protocol, 'initialSearchCalls.toolUseId');
-      if (!['search_books', 'search_web'].includes(String(call.tool))) {
-        throw new ProtocolValidationError(protocol, 'invalid initialSearchCalls.tool');
-      }
-      record(call.input, protocol);
-    });
-  }
-  if (decision.kind === 'investigate' && decision.initialAssessment !== undefined) {
-    initialEvidenceAssessment(decision.initialAssessment, protocol);
-  }
-  // P2-2：外形校验只保证「非空字符串」，语言一致性/格式细节是 normalize 时的业务判断
-  // （已在落库前完成，见 probe/normalize.ts），恢复重放不重复判断。
-  if (decision.kind === 'investigate') {
-    optionalString(decision.initialQuery, protocol, 'initialQuery');
-    optionalString(decision.queryLanguage, protocol, 'queryLanguage');
-  }
-  if (decision.kind === 'investigate' && decision.answerRequirements !== undefined) {
-    objectArray(decision.answerRequirements, protocol, 'answerRequirements', value =>
-      answerRequirement(value, protocol));
-  }
-  if (decision.kind === 'investigate' && decision.reusedPriorAnswer !== undefined) {
-    const reuse = record(decision.reusedPriorAnswer, protocol);
-    string(reuse.taskIdentityKey, protocol, 'reusedPriorAnswer.taskIdentityKey');
-    string(reuse.sourceTaskId, protocol, 'reusedPriorAnswer.sourceTaskId');
-    string(reuse.messageRef, protocol, 'reusedPriorAnswer.messageRef');
-    string(reuse.outputRef, protocol, 'reusedPriorAnswer.outputRef');
-  }
-}
-
 // P2-9：v1 研究环冻结产出的 assertResearchPhaseResult（连同其私有的 researchOutput/
 // evidence 嵌套校验）已随 ResearchPhaseResult 协议与遗留恢复链一并删除——research
 // operation 落库结果恒为 ResearcherLoopOutcome，由下方 assertResearcherLoopOutcome 校验。
@@ -272,43 +107,6 @@ export function assertFinalAnswer(value: unknown): asserts value is FinalAnswer 
   // BEV-366：evidence 为代码从 ledger 复制的已用子集，只做外形检查
   if (answer.evidence !== undefined && !Array.isArray(answer.evidence)) {
     throw new ProtocolValidationError(protocol, 'evidence must be an array when present');
-  }
-}
-
-export function assertPendingDecision(value: unknown): asserts value is PendingDecision {
-  const protocol = 'PendingDecision';
-  const decision = record(value, protocol);
-  schema(decision, protocol);
-  string(decision.id, protocol, 'id');
-  string(decision.taskId, protocol, 'taskId');
-  string(decision.taskRef, protocol, 'taskRef');
-  string(decision.question, protocol, 'question');
-  string(decision.sourceOperationId, protocol, 'sourceOperationId');
-  string(decision.createdAt, protocol, 'createdAt');
-  if (!['clarify', 'restricted'].includes(String(decision.kind))) {
-    throw new ProtocolValidationError(protocol, 'invalid kind');
-  }
-  if (!Number.isInteger(decision.nextProbeAttempt) || Number(decision.nextProbeAttempt) < 1) {
-    throw new ProtocolValidationError(protocol, 'nextProbeAttempt must be positive');
-  }
-  objectArray(decision.options, protocol, 'options', value => {
-    const option = record(value, protocol);
-    string(option.id, protocol, 'option.id');
-    string(option.label, protocol, 'option.label');
-    optionalString(option.description, protocol, 'option.description');
-    if (option.targetRefs !== undefined) {
-      stringArray(option.targetRefs, protocol, 'option.targetRefs');
-    }
-  });
-  if (decision.resolvedAt !== undefined) {
-    string(decision.resolvedAt, protocol, 'resolvedAt');
-    string(decision.resolutionIdempotencyKey, protocol, 'resolutionIdempotencyKey');
-    const resolution = record(decision.resolution, protocol);
-    optionalString(resolution.optionId, protocol, 'resolution.optionId');
-    optionalString(resolution.freeText, protocol, 'resolution.freeText');
-    if (resolution.optionId === undefined && resolution.freeText === undefined) {
-      throw new ProtocolValidationError(protocol, 'resolution must contain a value');
-    }
   }
 }
 
@@ -352,7 +150,6 @@ export function assertResearchSessionV2(value: unknown): asserts value is Resear
   ].includes(String(session.submissionOrigin))) {
     throw new ProtocolValidationError(protocol, 'invalid submissionOrigin');
   }
-  optionalString(session.pendingDecisionRef, protocol, 'pendingDecisionRef');
 }
 
 const ACQUISITION_ORIGINS = ['initial_bootstrap', 'gate_policy', 'action_resolver', 'coverage_policy'];

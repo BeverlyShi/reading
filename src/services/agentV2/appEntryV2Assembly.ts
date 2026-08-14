@@ -12,6 +12,7 @@ import { withLlmTrace } from './traceLlm';
 import { createStreamingModelCaller, runAgentLoop } from './agent/agentDriver';
 import { AGENT_MODEL_STREAM_CONFIG } from './agent/modelConfig';
 import { createToolRuntime, productionToolRuntimeDeps } from './agent/toolRuntime';
+import { toolTraceStore } from './persistence';
 import type { AgentDriverService } from './services';
 
 /**
@@ -28,6 +29,9 @@ export function createProductionAgentDriver(): AgentDriverService {
       // 轮次由驱动器推进，执行器现取：round_started 是每轮最先发的事件，工具执行必在其后，
       // 所以这里读到的恒是当前轮。driver 的 round 从 1 起，登记簿的 turn_index 从 0 起。
       let round = 1;
+      // read_evidence 只在驱动器压过一轮工具原文之后才下发，而执行器看不见 schema：压缩事件
+      // 是这一事实在接线层唯一的信号，未知工具的兜底文案靠它才不会报一件没下发的工具
+      let compacted = false;
       const runtime = createToolRuntime(
         {
           researchSessionId: input.packet.researchSessionId,
@@ -36,8 +40,10 @@ export function createProductionAgentDriver(): AgentDriverService {
           bookTitles: input.packet.bookTitles,
           // 政策同时喂给 schema 裁剪与执行拦截：模型幻觉出未下发的联网工具时执行器也拒绝
           policy: input.packet.policy,
+          // read_conversation 回查的是本会话自己的消息表，会话 id 只能由接线层给
+          conversationId: input.packet.conversationId,
         },
-        productionToolRuntimeDeps,
+        { ...productionToolRuntimeDeps, readEvidenceListed: () => compacted },
       );
       return runAgentLoop(input.packet, {
         // streamKey 传研究会话 id：agent 循环每轮重放全部历史上下文，落盘只留新增尾部
@@ -52,8 +58,15 @@ export function createProductionAgentDriver(): AgentDriverService {
           return runtime.executeTool(name, argsJson);
         },
         evidenceList: runtime.evidenceList,
+        // 工具原文全量落 Tool Trace 缓存（方案 §4.5）：压缩后的回执靠它才捞得回原文。
+        // 写失败由驱动器 catch，那一轮原文照留、不被压缩
+        saveToolTrace: entry => toolTraceStore.saveToolTrace({
+          ...entry,
+          researchSessionId: input.packet.researchSessionId,
+        }),
         onEvent: event => {
           if (event.type === 'round_started') round = event.round;
+          if (event.type === 'tool_context_compacted') compacted = true;
           input.onEvent(event);
         },
         onAnswerDelta: input.onAnswerDelta,

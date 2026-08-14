@@ -141,9 +141,9 @@ describe('saveRollingSummary 的 CAS 语义', () => {
 
 // ───────────────────────── 维护 × 可信答案 × 状态标记的交错 ─────────────────────────
 
-/** 约 84 token/轮，堆到足以触发维护阈值 */
+/** 约 252 token/轮，堆到足以触发维护阈值（TOKEN_BUDGET.recentMax = 6000） */
 function fillerTurns(count: number): ConversationTurn[] {
-  const content = 'x'.repeat(320);
+  const content = 'x'.repeat(992);
   return Array.from({ length: count }, (_, i) => ({
     messageId: `f${i}`,
     role: (i % 2 === 0 ? 'user' : 'assistant') as ConversationTurn['role'],
@@ -205,12 +205,12 @@ function landedAnswer(task: FrozenTask): { terminal: AgentTerminalState; operati
       url: 'https://example.com', title: '来源', accessedAt: ISO, excerpt: '逐字材料',
     }],
   };
-  const id = operationId(task.taskId, 'finalize', 0);
+  const id = operationId(task.taskId, 'agent', 0);
   return {
     operation: {
       schemaVersion: AGENT_V2_SCHEMA_VERSION,
       operationId: id, idempotencyKey: id, taskId: task.taskId, runId: task.runId,
-      phase: 'answer', status: 'completed', attempt: 0, result: final, updatedAt: ISO,
+      phase: 'research', status: 'completed', attempt: 0, result: final, updatedAt: ISO,
     },
     terminal: {
       schemaVersion: AGENT_V2_SCHEMA_VERSION,
@@ -238,7 +238,7 @@ async function landTrustedPriorAnswer(
 describe('维护与可信答案的交错', () => {
   it('维护期间落库的可信答案不会被旧快照整行冲掉，两侧修改都在最终行里', async () => {
     await save(row({ version: 1, coveredThroughMessageId: 'nowhere' }), null);
-    const deps = realStoreDeps(fillerTurns(40), async () => {
+    const deps = realStoreDeps(fillerTurns(34), async () => {
       expect(await landTrustedPriorAnswer('source')).toBe(true);
     });
 
@@ -298,7 +298,7 @@ describe('维护与可信答案的交错', () => {
 describe('维护与状态标记的交错', () => {
   it('维护期间行被标 stale：改挂后仍是 stale，失效信号不被写回 current 吞掉', async () => {
     await save(row({ version: 1, coveredThroughMessageId: 'nowhere' }), null);
-    const deps = realStoreDeps(fillerTurns(40), async () => {
+    const deps = realStoreDeps(fillerTurns(34), async () => {
       // 用户在维护跑模型期间编辑了已被覆盖的消息（conversationStore.saveMessage 的等价效果）
       await summaryStore.markRollingSummaryStatus(CONV, 'stale');
     });
@@ -315,7 +315,7 @@ describe('维护与状态标记的交错', () => {
   it('重试耗尽时维护放弃本轮（skipped），不抛错也不死循环', async () => {
     const saveRollingSummary = vi.fn(async () => 'conflict' as const);
     const deps: SummaryMaintenanceDeps = {
-      ...realStoreDeps(fillerTurns(40), async () => {}),
+      ...realStoreDeps(fillerTurns(34), async () => {}),
       loadRollingSummary: async () => row({ version: 1, coveredThroughMessageId: 'nowhere' }),
       saveRollingSummary,
     };

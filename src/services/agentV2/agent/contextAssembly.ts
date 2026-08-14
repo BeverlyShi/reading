@@ -1,19 +1,20 @@
 /**
  * agent/contextAssembly.ts — 冻结任务包组装（硬切阶段 3，方案 §2.2/§3.4）
  *
- * 执行核（agentDriver）只认一个入参：**冻结任务包**。谁去解析 Probe 结果、谁去查书目、
+ * 执行核（agentDriver）只认一个入参：**冻结任务包**。谁去查书目、
  * 谁去翻会话历史，执行核一概不知道——这层隔离是全局 Agent 化（阶段 2~4）只换注入内容、
  * 不动执行核的前提。
  *
- * 本模块零 IO：入参由接线层（appEntry）从 Probe 结果 / resourceResolver / conversationStore
+ * 本模块零 IO：入参由接线层（appEntry）从 resourceResolver / conversationStore
  * 取好后传进来，这里只做归一化与拼形状，因此可以纯函数单测。
  *
- * 第一版包内容（方案已定论）：resolvedQuestion + 书上下文 + 最近一轮问答对。
- * 带上最近一轮问答对的理由：resolvedQuestion 是单句压缩，扛不住「你说的第二点展开讲讲」
+ * 第一版包内容（方案已定论）：question + 书上下文 + 最近一轮问答对。
+ * 带上最近一轮问答对的理由：本轮问题是单句，扛不住「你说的第二点展开讲讲」
  * 这类必须看到上一轮答案本身的追问，而这类追问在阅读产品里高频。
  */
 
 import { sliceByCodePoints } from '../tokens';
+import type { RetrievalGrant, RollingSummaryState, TaskScope } from '../protocol';
 import type { AgentToolPolicy } from './types';
 
 /**
@@ -46,19 +47,31 @@ export interface AgentQaPair {
 export interface AgentMemoryTurn {
   role: 'user' | 'assistant';
   content: string;
+  /**
+   * 这一轮的原始消息 ID，供 Context Manifest 记出处（「这段哪来的」要能追回原材料）。
+   * 环境切换标注等合成轮没有对应的库内消息，缺省即「不是从某条消息来的」。
+   */
+  messageId?: string;
 }
 
 /**
  * 召回记忆：滚动摘要 + 近期轮次原文。
  *
- * Probe 旁路（probe/probeBypass.ts）之后 loadProbeContext 不再被调用，滚动摘要与近期原文
- * 双双失去注入点——agent 只看得到 lastQaPair 那一对问答，长会话的「你刚才说的第二点」
- * 就此断链。这个槽位是它们回到 prompt 的唯一通道：IO 在 actor，截断与可用性判定在组装层，
+ * 这个槽位把滚动摘要与近期原文送进 agent：IO 在 actor，截断与可用性判定在组装层，
  * 执行核只管把它铺进起始消息。
  */
 export interface AgentRecalledMemories {
-  /** 滚动摘要的安全投影文本；无可用摘要（stale/旧 schema/结构残缺）时缺省 */
-  summaryText?: string;
+  /**
+   * 可用的滚动摘要**原状态**；无可用摘要（stale/旧 schema/结构残缺）时缺省。
+   *
+   * 这里刻意不是拍好的文本：投影（安全字段过滤 + scope 投影 + envChanged 剥离）要逐条判断，
+   * 还要把被过滤掉的条目记进 Manifest，那是 SessionSummaryProvider 的活；接线层只负责取数。
+   */
+  summary?: {
+    state: RollingSummaryState;
+    /** 本轮环境与摘要生成时的环境不同（切了主题/换了书） */
+    envChanged: boolean;
+  };
   /** 近期轮次原文，时间升序，已按 token 预算截断 */
   recentTurns: readonly AgentMemoryTurn[];
 }
@@ -90,8 +103,8 @@ export interface AgentEnvironment {
 }
 
 export interface FrozenTaskPacket {
-  /** Probe 冻结的归一化问题 */
-  resolvedQuestion: string;
+  /** 本轮用户问题；以 user message 注入，不混入 system prompt */
+  question: string;
   bookContext: AgentBookContext;
   /** 环境线索；调用方不给时按「书架页」处理（无上下文即无线索，不编一个） */
   environment: AgentEnvironment;
@@ -101,7 +114,27 @@ export interface FrozenTaskPacket {
   lastQaPair?: AgentQaPair;
   /** 召回记忆（摘要 + 近期轮次）；调用方不给时为「无摘要 + 空轮次」，行为同改造前 */
   recalledMemories: AgentRecalledMemories;
+  /** 本轮范围解析结果（提问时冻结，循环内不再变，方案 §4.3） */
+  taskScope: TaskScope;
+  /** 本轮检索沙箱；searchableBookIds 由它派生，工具执行器按它拦 bookId */
+  retrievalGrant: RetrievalGrant;
+  /**
+   * 当前仍存在的全部主题 id（范围解析时顺带查到的）。摘要投影拿它判定「条目的主题是不是
+   * 已经被删了」——删掉的主题不该让条目跟着消失，就地降级进全局桶照常注入（兜底规则三）。
+   * 空数组即「不知道有哪些主题」，此时一律按已删除处理，同样偏向多注入。
+   */
+  knownTopicIds: string[];
+  /**
+   * 主题 id → 成员书 id（范围解析时顺带查到的）。摘要投影拿它把本轮的书展开成「包含这些书
+   * 的主题」，好让在主题里记下的记忆，从单书入口再问那本书时也召得回来（见 summaryProjection）。
+   * 空对象即「不知道谁包含谁」，此时行为与展开前完全一致。
+   */
+  topicMemberBooks: Record<string, string[]>;
   policy: AgentToolPolicy;
+  /**
+   * 本次工具可碰的书 id 全集 = 检索沙箱。**不等于** bookContext.books——后者是给模型看的
+   * 书目展示（焦点书 ∪ 全库清单），这里才是权限边界。
+   */
   searchableBookIds: string[];
   bookTitles: Map<string, string>;
   researchSessionId: string;
@@ -109,7 +142,7 @@ export interface FrozenTaskPacket {
 }
 
 export interface AssembleTaskPacketInput {
-  resolvedQuestion: string;
+  question: string;
   /** 本次可检索的书（已由 resourceResolver 过滤过索引态）：焦点书 + 全库清单的并集 */
   books: AgentBookRef[];
   /** 环境线索，缺省视为书架页 */
@@ -119,6 +152,14 @@ export interface AssembleTaskPacketInput {
   lastQaPair?: AgentQaPair;
   /** 召回记忆（摘要 + 近期轮次）；由接线层从仓库取好并截断后传入，本模块只做归一化 */
   recalledMemories?: AgentRecalledMemories;
+  /** 范围解析结果（taskScopeResolver 产出）：本模块只转交，不自己推断范围 */
+  taskScope: TaskScope;
+  /** 检索沙箱（同上）；本模块把 allowedBookIds 归一成 searchableBookIds */
+  retrievalGrant: RetrievalGrant;
+  /** 现存主题 id 清单，缺省空数组（见 FrozenTaskPacket.knownTopicIds） */
+  knownTopicIds?: string[];
+  /** 主题成员书映射，缺省空对象（见 FrozenTaskPacket.topicMemberBooks） */
+  topicMemberBooks?: Record<string, string[]>;
   /** 显式 book_only 等政策决策由接线层给出，本模块不推断 */
   policy?: Pick<AgentToolPolicy, 'webAllowed'>;
   researchSessionId: string;
@@ -137,7 +178,9 @@ function trimmed(value: string | undefined): string {
  * - 书名缺失时用 bookId 顶上，宁可难看也不给模型一个空书名；
  * - multiBook 由归一化后的书数派生，不由调用方声明——两处各说各话时模型会看到不存在的旋钮；
  * - 上一轮问答对任一侧为空即整体丢弃（半截的问答对只会让模型误解上下文）；
- * - 召回记忆里内容为空的轮次丢弃，摘要文本 trim 后为空即视为无摘要；
+ * - 沙箱书 id 同书列表口径去重去空，但**不与书列表求交**：沙箱是权限，书列表是展示，
+ *   两者由接线层保证同源（都出自本轮那份可检索书目），这里不替它做二次判断；
+ * - 召回记忆里内容为空的轮次丢弃；摘要状态原样转交（投影归 SessionSummaryProvider）；
  * - 环境线索缺省即「书架页」（没有真信号就不造假信号，同 resourceResolver 的口径）。
  */
 export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPacket {
@@ -167,26 +210,43 @@ export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPa
       }
     : undefined;
 
-  const summaryText = trimmed(input.recalledMemories?.summaryText);
+  const allowedBookIds: string[] = [];
+  for (const raw of input.retrievalGrant.allowedBookIds) {
+    const bookId = trimmed(raw);
+    if (bookId && !allowedBookIds.includes(bookId)) allowedBookIds.push(bookId);
+  }
+
+  const summary = input.recalledMemories?.summary;
   const recalledMemories: AgentRecalledMemories = {
-    ...(summaryText ? { summaryText } : {}),
+    ...(summary ? { summary } : {}),
     recentTurns: (input.recalledMemories?.recentTurns ?? [])
       .filter(turn => trimmed(turn.content))
-      .map(turn => ({ role: turn.role, content: turn.content.trim() })),
+      .map(turn => ({
+        role: turn.role,
+        content: turn.content.trim(),
+        ...(turn.messageId ? { messageId: turn.messageId } : {}),
+      })),
   };
 
   return {
-    resolvedQuestion: trimmed(input.resolvedQuestion),
+    question: trimmed(input.question),
     bookContext: { books },
     environment: input.environment ?? { kind: 'bookshelf' },
     libraryOmitted: Math.max(0, input.libraryOmitted ?? 0),
     ...(lastQaPair ? { lastQaPair } : {}),
     recalledMemories,
+    taskScope: input.taskScope,
+    retrievalGrant: input.retrievalGrant,
+    knownTopicIds: input.knownTopicIds ?? [],
+    topicMemberBooks: input.topicMemberBooks ?? {},
     policy: {
+      // multiBook 按**沙箱**大小算，不按书目展示的书数：bookId 参数的取值域就是沙箱，
+      // 沙箱只剩一本却还把旋钮亮给模型，它多半会照着书目里的另一本填，先吃一个
+      // scope_denied 再退回不带 bookId 的检索——白花一轮，而结果与直接不给旋钮一样。
       webAllowed: input.policy?.webAllowed ?? true,
-      multiBook: books.length > 1,
+      multiBook: allowedBookIds.length > 1,
     },
-    searchableBookIds: books.map(book => book.bookId),
+    searchableBookIds: allowedBookIds,
     bookTitles,
     researchSessionId: input.researchSessionId,
     conversationId: input.conversationId,

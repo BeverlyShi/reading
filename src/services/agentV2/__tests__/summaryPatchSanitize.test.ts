@@ -104,6 +104,7 @@ describe('sanitizeSummaryPatch：每数组一条合法一条非法 → 合法入
       }],
       addPriorAnswers: [{
         messageRef: 'm2', summary: '旧回答', evidenceIds: [], limitations: [],
+        question: '模型自己编的问题',
         provenance: 'assistant_message', validation: 'validated',
         taskIdentityKey: 'forged', sourceTaskId: 'forged-task', outputRef: 'forged-output',
       }],
@@ -115,6 +116,8 @@ describe('sanitizeSummaryPatch：每数组一条合法一条非法 → 合法入
     expect(summary.state.priorAnswers[0].taskIdentityKey).toBeUndefined();
     expect(summary.state.priorAnswers[0].sourceTaskId).toBeUndefined();
     expect(summary.state.priorAnswers[0].outputRef).toBeUndefined();
+    // question 只由可信写入侧从 resolvedQuestion 取，模型报的一律不透传（面越小越好）
+    expect(summary.state.priorAnswers[0].question).toBeUndefined();
   });
 
   it('upsertOpenThreads：status 越界 → 拒收', () => {

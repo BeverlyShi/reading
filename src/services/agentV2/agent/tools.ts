@@ -13,6 +13,8 @@ import type { AgentToolPolicy } from './types';
 export const SEARCH_BOOK = 'search_book';
 export const SEARCH_WEB = 'search_web';
 export const FETCH_URL = 'fetch_url';
+export const READ_EVIDENCE = 'read_evidence';
+export const READ_CONVERSATION = 'read_conversation';
 
 function searchBookTool(multiBook: boolean): object {
   return {
@@ -85,11 +87,91 @@ function fetchUrlTool(): object {
   };
 }
 
-/** 按本次运行的政策裁出模型可见的工具列表 */
-export function buildAgentTools(policy: AgentToolPolicy): object[] {
+function readEvidenceTool(): object {
+  return {
+    type: 'function',
+    function: {
+      name: READ_EVIDENCE,
+      description:
+        '取回之前某次检索的完整原文。上下文变长后，较早的检索结果会被压缩成一条回执（只剩摘要与证据编号）；'
+        + '当你需要那次结果的逐字原文（例如要引用其中一句）时用它，参数取回执里写明的 toolCallId。'
+        + '它只是把你自己已经拿到过的东西再看一遍，不是新的检索，不消耗检索次数。',
+      parameters: {
+        type: 'object',
+        properties: {
+          toolCallId: {
+            type: 'string',
+            description: '要取回的那次调用的 toolCallId，必须原样抄自回执，不要自己编造',
+          },
+        },
+        required: ['toolCallId'],
+      },
+    },
+  };
+}
+
+function readConversationTool(): object {
+  return {
+    type: 'function',
+    function: {
+      name: READ_CONVERSATION,
+      description:
+        '回查本次会话的历史消息。当用户问起「之前聊过什么」「我问过哪些问题」，'
+        + '或你需要回顾比上下文里更早的对话时使用；按时间倒序分页返回（最新在前），'
+        + '每条带消息 id、角色与时间。它读的是本次会话自己的记录，不是检索，不消耗检索次数。',
+      parameters: {
+        type: 'object',
+        properties: {
+          before: {
+            type: 'string',
+            description:
+              '翻页游标：某条消息的 id，取比它更早的消息。原样抄自上一页结果，不要自己编造；'
+              + '留空则从最新一条开始',
+          },
+          limit: {
+            type: 'number',
+            description: '本页返回几条，默认 20，最多 50',
+          },
+        },
+        required: [],
+      },
+    },
+  };
+}
+
+/**
+ * 按本次运行的政策裁出模型可见的工具列表。
+ *
+ * readEvidence 只在本轮**真的压过东西之后**才由驱动器打开：一轮都没压就把它摆上来，
+ * 只会诱导模型去调一个没有任何回执可指的工具，白烧一轮。
+ */
+export function buildAgentTools(
+  policy: AgentToolPolicy,
+  opts: { readEvidence?: boolean } = {},
+): object[] {
   const tools: object[] = [searchBookTool(policy.multiBook)];
   if (policy.webAllowed) {
     tools.push(searchWebTool(), fetchUrlTool());
   }
+  // 回查自家会话记录不受来源政策管辖：book_only 限制的是「去哪里取外部材料」，
+  // 不是「能不能想起自己刚才说过什么」
+  tools.push(readConversationTool());
+  if (opts.readEvidence) tools.push(readEvidenceTool());
   return tools;
+}
+
+/**
+ * 同一套判据下的工具名清单（不带 schema）。执行器的「未知工具」兜底文案照它生成——
+ * 那句话里写死三件工具时，压缩之后 read_evidence 明明可用却被说成不存在，模型据此
+ * 判定回读不通、转头重新检索一遍。判据与 buildAgentTools 保持一致由单测对拍。
+ */
+export function agentToolNames(
+  policy: Pick<AgentToolPolicy, 'webAllowed'>,
+  opts: { readEvidence?: boolean } = {},
+): string[] {
+  const names = [SEARCH_BOOK];
+  if (policy.webAllowed) names.push(SEARCH_WEB, FETCH_URL);
+  names.push(READ_CONVERSATION);
+  if (opts.readEvidence) names.push(READ_EVIDENCE);
+  return names;
 }

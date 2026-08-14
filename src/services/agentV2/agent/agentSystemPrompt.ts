@@ -2,7 +2,8 @@
  * agent/agentSystemPrompt.ts — 生产版 agent system prompt（硬切阶段 3，方案 §2.4）
  *
  * 以 Agent Lab 验收过的模板为基础改写：Lab 早期版本只有单书 + 固定三工具，生产版要按政策裁
- * 工具列表、按书数写书上下文、注入当前日期与 resolvedQuestion。
+ * 工具列表、按书数写书上下文、注入当前日期。本轮问题作为最后一条 user
+ * message 注入，不混入 system prompt：system 是稳定行为指令，问题是每轮用户数据。
  *
  * 保持「带占位符的模板常量 + 纯替换函数」结构：本模板就是 Lab 面板加载并编辑测评的那一份
  * （`AgentLabPage/systemPrompt.ts` 的默认预设直接 re-export 它），替换逻辑可单测；工具的使用
@@ -27,6 +28,7 @@ export interface AgentPromptVars {
   toolList: string;
   /** 来源偏好补充行（软偏好开启时才有内容，否则空串） */
   sourcePreference: string;
+  /** 旧 Lab 自定义预设兼容；生产模板不再使用 */
   resolvedQuestion: string;
 }
 
@@ -40,8 +42,6 @@ export const AGENT_SYSTEM_PROMPT_TEMPLATE = `你是一个可以查阅用户书�
 你可以调用以下工具：
 {{toolList}}
 {{sourcePreference}}
-本次要回答的问题：{{resolvedQuestion}}
-
 工作方式：
 先定范围，再查证据。收到问题后，你的第一步是判断这个问题该在哪里找答案——
 - 用户当前浏览的内容不是检索的边界，问题涉及别的书时就去搜别的书；但它是理解问题的第一线索——问题里的「这个主题」「这些文章」「这本书」一律按上面的环境线索解读，不要用更早对话里的主题或书去解释它。
@@ -54,6 +54,7 @@ export const AGENT_SYSTEM_PROMPT_TEMPLATE = `你是一个可以查阅用户书�
 2. 涉及时效性的问题（如"最新""近期""今天""现在"）要留意检索结果的发布日期，不要用过时信息冒充最新情况；结果没有发布日期时说明这一点。
 3. 不要把检索结果里没有的内容写成事实；推断就写成推断，并说清依据。
 4. 工具调用有次数与轮次限制，收到预算已尽的提示后必须基于已有证据作答，允许如实说明信息不足。
+5. 不要展示思考过程，直接给最终回答。
 
 <输出要求>
 - 答案中每一句依据检索证据得出的事实性内容，必须在对应内容后使用完整标记 [[cite:src_N]]（N 为该证据在工具结果中的编号）；没有证据支撑的推断、常识或过渡句不标注。
@@ -66,6 +67,7 @@ const TOOL_LINES = {
   searchBook: '- search_book：在本次可检索的书内做语义检索',
   searchWeb: '- search_web：联网搜索，获取书外或实时信息',
   fetchUrl: '- fetch_url：抓取指定网页的全文内容',
+  readConversation: '- read_conversation：回查本次会话更早的对话（问起「之前聊过什么」时用它，别凭上下文里的片段猜）',
 } as const;
 
 /**
@@ -137,19 +139,31 @@ function bookLine(book: AgentBookRef): string {
 }
 
 /**
- * 全库可检索清单：模型挑书用的取值域，bookId 必须是真 id（工具执行器按真 id 校验）。
+ * 本轮可检索清单：模型挑书用的取值域，bookId 必须是真 id（工具执行器按真 id 校验）。
  *
- * 主题情境下按「当前主题的书 / 书架其他书」分两组列：扁平的四十本书单里，新主题的那几本
+ * 列的是**沙箱**（retrievalGrant.allowedBookIds），不是整个书架——范围解析（方案 §4.3）
+ * 之后两者可能不一样，而 prompt 与运行时白名单必须说同一件事：清单里列了却搜不动的书，
+ * 只会让模型撞一次 scope_denied 再重来，最坏情况是它认定「工具坏了」转去编答案。
+ * 沙箱窄于书架时另起一句说明本轮范围，让「为什么只能搜这几本」在 prompt 里有交代。
+ *
+ * 主题情境下按「当前主题的书 / 其他书」分两组列：扁平的四十本书单里，新主题的那几本
  * 与二十轮旧对话里反复出现的旧书完全等权，模型挑书时自然被更熟悉的旧书吸走。
  * 拿不到主题成员 id（非主题情境、或焦点没冻结成员书）时保持原来的一组清单。
  */
 function libraryContextOf(packet: FrozenTaskPacket): string {
-  const books = packet.bookContext.books;
+  const allowed = new Set(packet.searchableBookIds);
+  const books = packet.bookContext.books.filter(book => allowed.has(book.bookId));
   if (books.length === 0) {
-    return '用户书架上暂时没有可检索的书，只能依靠联网信息或你自己的知识作答。';
+    return '本轮没有可检索的书，只能依靠联网信息或你自己的知识作答。';
   }
-  const tail = packet.libraryOmitted > 0 ? `\n（书架还有 ${packet.libraryOmitted} 本未列出。）` : '';
-  const header = '用户书架上可检索的书（search_book 的 bookId 取值范围）：';
+  const scoped = packet.taskScope.mode !== 'library';
+  // 沙箱模式下不报「书架还有 N 本未列出」：那 N 本本轮同样搜不动，说了只会引它去试
+  const tail = !scoped && packet.libraryOmitted > 0
+    ? `\n（书架还有 ${packet.libraryOmitted} 本未列出。）`
+    : '';
+  const header = scoped
+    ? '本轮的检索范围已按你的问题定好，只能搜下面这些书（search_book 的 bookId 取值范围）：'
+    : '用户书架上可检索的书（search_book 的 bookId 取值范围）：';
   const topicIds = new Set(packet.environment.topicBookIds ?? []);
   const topicBooks = books.filter(book => topicIds.has(book.bookId));
   if (topicBooks.length === 0) {
@@ -157,7 +171,7 @@ function libraryContextOf(packet: FrozenTaskPacket): string {
   }
   const others = books.filter(book => !topicIds.has(book.bookId));
   const otherBlock = others.length > 0
-    ? `\n书架上的其他书：\n${others.map(bookLine).join('\n')}`
+    ? `\n${scoped ? '本轮范围内的其他书' : '书架上的其他书'}：\n${others.map(bookLine).join('\n')}`
     : '';
   return `${header}\n当前主题「${packet.environment.topicName ?? ''}」下的书：\n`
     + `${topicBooks.map(bookLine).join('\n')}${otherBlock}${tail}`;
@@ -166,6 +180,7 @@ function libraryContextOf(packet: FrozenTaskPacket): string {
 function toolListOf(packet: FrozenTaskPacket): string {
   const lines: string[] = [TOOL_LINES.searchBook];
   if (packet.policy.webAllowed) lines.push(TOOL_LINES.searchWeb, TOOL_LINES.fetchUrl);
+  lines.push(TOOL_LINES.readConversation);
   return lines.join('\n');
 }
 
@@ -181,7 +196,7 @@ export function buildAgentPromptVars(
     toolList: toolListOf(packet),
     // 软偏好只在联网工具真的在场时才有意义
     sourcePreference: opts.softBookPreference && packet.policy.webAllowed ? SOFT_BOOK_PREFERENCE_LINE : '',
-    resolvedQuestion: packet.resolvedQuestion,
+    resolvedQuestion: packet.question,
   };
 }
 

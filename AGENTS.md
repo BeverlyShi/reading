@@ -93,7 +93,7 @@ This file provides guidance to AI coding agents (Claude Code, Codex, …) when w
 
 A macOS depth-reading application (深度阅读器) combining language acquisition and knowledge internalization. Developed and built on macOS.
 
-**Current status:** Active development, well past MVP. Reading, translation, AI chat and the research canvas (knowledge graph) all ship. Current work is Agent V2 (probe / research loops, BEV-36x). SQLite schema is at migration v50 (`src/services/db.ts`).
+**Current status:** Active development, well past MVP. Reading, translation, AI chat and the research canvas (knowledge graph) all ship. Agent V2 is the sole production chat path and runs each user question through one tool-using agent loop (no Probe / Direct / Decision pre-chain). SQLite schema is at migration **v72**; migrations live in `src/services/db/schema/*` and are assembled by `src/services/db/migrations.ts` (`src/services/db.ts` only re-exports `MIGRATIONS` and runs `migrate()`). Pick the next migration number from the tail of the last `schema/` file — `migrate()` only applies versions greater than the stored one, so a number below the current head silently never runs.
 
 ### Implemented modules
 | Module | Entry point | Status |
@@ -103,12 +103,12 @@ A macOS depth-reading application (深度阅读器) combining language acquisiti
 | Translation bubble (DeepSeek) | `src/components/TranslationBubble.tsx` + `src/services/translationService.ts` | Done |
 | Vocabulary flip cards | `src/pages/VocabularyPage.tsx` | Done |
 | Research canvas + knowledge graph | `src/pages/CanvasWorkspacePage.tsx` + `src/components/ConversationCanvas/` | Done |
-| AI chat (V1 phase chain) | `src/services/aiChatService.ts` + `src/components/ChatPanel/` | Done |
-| Agent V2 (probe / research loops) | `src/services/agentV2/` — 地图见 `docs/architecture/agent-v2.md` | In progress |
+| AI chat UI + shared types (V1 runtime retired) | `src/services/aiChatService.ts` + `src/components/ChatPanel/` | Done |
+| Agent V2 (single tool-using agent loop) | `src/services/agentV2/` — 地图见 `docs/architecture/agent-v2.md` | Done |
 | Chunking + embeddings + retrieval | `src/services/{chunkingService,embeddingService,indexingService}.ts` | Done |
 | Media transcription (百炼 ASR + diarization) | `src/services/transcriptionService.ts` + Rust `transcribe_media` | Done |
 | Projects / topics (multi-book) | `src/services/projectService.ts` + `src/components/TopicsView.tsx` | Done |
-| SQLite schema (migrations v1–v50) | `src/services/db.ts` | Done |
+| SQLite schema (migrations v1–v72) | `src/services/db/schema/*` + `src/services/db.ts` | Done |
 | Settings (font/size/theme) | `src/stores/settingsStore.ts` | Done |
 | Reading progress (CFI) | `src/stores/bookStore.ts` | Done |
 
@@ -119,7 +119,7 @@ A macOS depth-reading application (深度阅读器) combining language acquisiti
 
 ### Known technical debt
 - Legacy mind-map schema (`mind_map_nodes`, `mind_map_meta`, `mind_map_pending_batches`, `mm_nodes`, `node_sentences`) is still created by `db.ts` migrations but no live code reads it — superseded by the `canvas_*` / `kg_*` tables
-- V1 AI chat chain (`src/services/aiChatPhases/`) coexists with `agentV2`; retirement is tracked as BEV-366
+- Retired V1 chat tables remain in the append-only SQLite schema; the runtime `aiChatPhases/` chain has been deleted and must not be reconnected
 - `src/pages/__DevSearchPage.tsx` and the `devsearch` view are a temporary BEV-41 acceptance entry, to be deleted
 
 ## Tech Stack
@@ -192,7 +192,7 @@ All EPUB work happens in the frontend via **epubjs**:
 - Position must survive every re-render; always restore from CFI after any rendition re-instantiation.
 
 ### SQLite Schema
-`src/services/db.ts` holds the single source of truth: an append-only `MIGRATIONS` array (currently **50** versions, ~55 tables) applied against `schema_version`. Never edit an existing migration — append a new one. Roughly grouped:
+An append-only `MIGRATIONS` array (currently 70 entries, head **v72**, ~52 tables) applied against `schema_version` is the single source of truth. The definitions are split by version range under `src/services/db/schema/*` and concatenated in `src/services/db/migrations.ts`; `src/services/db.ts` re-exports that array and owns `migrate()`. Never edit an existing migration — append a new one at the tail of the last `schema/` file. Roughly grouped:
 
 | Group | Tables |
 |---|---|
@@ -201,7 +201,7 @@ All EPUB work happens in the frontend via **epubjs**:
 | Canvas / KG | `canvas_nodes/edges/clusters/islands/layout/...`, `kg_nodes`, `kg_relations`, `book_kg_*` |
 | Projects | `projects`, `project_books`, `project_node_overrides`, `topics`, `synthesis_sources` |
 | AI chat V1 | `ai_conversations`, `chat_evidence`, `chat_evidence_conflicts` |
-| Agent V2 | `agent_conversations`, `agent_messages`, `agent_tasks`, `agent_research_*`, `agent_evidence`, … (v50, BEV-362; fully isolated from V1 — no migration, no dual-write) |
+| Agent V2 | `agent_conversations`, `agent_messages`, `agent_tasks`, `agent_research_*`, `agent_evidence`, `agent_rolling_summaries`, `agent_tool_traces`, … (v50 起，BEV-362；fully isolated from V1 — no migration, no dual-write) |
 | Legacy (dead) | `mind_map_*`, `mm_nodes`, `node_sentences` |
 
 API keys are stored in **macOS Keychain** (Rust `keyring` crate with `apple-native`), never in SQLite — go through `src/services/apiKeyStore.ts`, which also lazily migrates historical plaintext rows out of `settings`.

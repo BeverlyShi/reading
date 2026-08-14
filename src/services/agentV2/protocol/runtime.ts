@@ -43,31 +43,6 @@ export const TRACE_SCHEMA_VERSION_V2 = 2;
 export type AgentRuntimeEvent =
   | (RuntimeEventBase & { type: 'task_started' })
   | (RuntimeEventBase & { type: 'phase_started' | 'phase_completed'; phase: AgentPhase })
-  | (RuntimeEventBase & {
-      type: 'decision_required';
-      decisionId: string;
-      decisionKind: 'clarify' | 'restricted';
-    })
-  | (RuntimeEventBase & { type: 'decision_resolved'; decisionId: string })
-  /**
-   * BEV-361：探测模型给出的 ref 未通过真值校验，已被剔除。
-   * 必须外发而不是静静吃掉——「模型编造资源 ID」是最需要被计量的模型行为，
-   * 不发事件它就永远不会进任何看板。
-   */
-  | (RuntimeEventBase & {
-      type: 'probe_ref_rejected';
-      ref: string;
-      reason: 'unknown_ref' | 'type_mismatch';
-    })
-  /**
-   * BEV-369：首轮工具调用违反 §2.2 裁决规则时外发——同 probe_ref_rejected 的理由，
-   * 「路由工具附带检索被丢弃」「检索调用超额被截断」都是需要被计量的模型行为。
-   */
-  | (RuntimeEventBase & {
-      type: 'first_turn_violation';
-      violation: 'routing_with_search_dropped' | 'search_calls_truncated';
-      dropped: number;
-    })
   | (RuntimeEventBase & { type: 'research_progress'; message: string })
   /**
    * BEV-363：每轮督导的计量。经 sinkAgentRuntimeEvent 落盘时自带 runId/taskId/phase，

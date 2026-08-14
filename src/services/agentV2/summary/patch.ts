@@ -9,16 +9,26 @@ import {
   SUMMARY_SCHEMA_VERSION,
   messageRef,
   parseRef,
+  type MemoryScope,
   type RollingSummary,
   type RollingSummaryState,
   type SummaryConstraint,
   type SummaryOpenThread,
   type SummaryPatch,
-  type SummaryReferent,
   isValidatedExplicitConversationConstraint,
   isValidatedPriorAnswer,
 } from '../protocol';
 import { TOKEN_BUDGET, estimateStateTokens, estimateTokens } from '../tokens';
+import {
+  allBuckets,
+  cloneScopedMemories,
+  createMemoryRouter,
+  hasThreadSource,
+  resolveThreads,
+  trimScopedMemories,
+  upsertOpenThread,
+  upsertReferent,
+} from './scopedBuckets';
 
 /**
  * state 各集合的条数上界（A3-c；A3-e 降级为「token 超限后的第一档」）。
@@ -41,7 +51,7 @@ const STATE_LIMITS = {
   userProvidedContext: 20,
 } as const;
 
-/** state 里可被裁剪的数组字段（activeGoal / pendingDecisionRef 是标量，不入裁剪序） */
+/** state 里可被裁剪的数组字段（activeGoal 是标量，不入裁剪序） */
 type TrimmableField =
   | 'priorAnswers' | 'corrections' | 'decisions'
   | 'userProvidedContext' | 'referents' | 'openThreads' | 'constraints';
@@ -134,6 +144,28 @@ export interface SanitizedSummaryPatch {
   patch: SummaryPatch;
   /** 元素级校验拒收的元素条数（缺必填 / 枚举越界 / 数组元素类型不符） */
   rejectedByShape: number;
+  /** 模型自己塞了 scope 的元素条数（字段被丢弃，元素本身照常入库，见 dropModelScope） */
+  rejectedScopes: number;
+}
+
+/**
+ * 模型不得产范围标签（同「模型不得生成资源 ID」的既有纪律）：scope 由代码按 sourceMessageId
+ * 回查消息上的留痕盖章（applySummaryPatch.scopeOf），模型编一个 topic id 出来只会让条目
+ * 投影到错误的轮次上，而这类错误是静默的。
+ *
+ * 处置是**丢字段不丢元素**：内容本身没问题，没必要因为多了个字段就整条拒收。各校验器本就
+ * 逐字段重建元素对象，字段自然被丢掉，这里只负责数一笔——丢弃计数单独记，不混进
+ * rejectedByShape（那是「元素没进来」的口径）。
+ *
+ * key 随类型变：SummaryConstraint 的 `scope` 是它自己的生效范围（turn/conversation），
+ * 资料归属范围在它上面叫 memoryScope，拿错 key 会把合法字段当成模型幻觉。
+ */
+function noteModelScope(
+  item: Record<string, unknown>,
+  key: 'scope' | 'memoryScope',
+  note: () => void,
+): void {
+  if (item[key] !== undefined) note();
 }
 
 /**
@@ -145,15 +177,19 @@ export interface SanitizedSummaryPatch {
  */
 export function sanitizeSummaryPatch(patch: SummaryPatch): SanitizedSummaryPatch {
   let rejectedByShape = 0;
+  let rejectedScopes = 0;
   const reject = () => { rejectedByShape += 1; };
+  const noteScope = () => { rejectedScopes += 1; };
 
-  const addUserProvidedContext = sanitizeArray(patch.addUserProvidedContext, (item) => (
-    nonEmptyString(item.text) && nonEmptyString(item.sourceMessageId)
+  const addUserProvidedContext = sanitizeArray(patch.addUserProvidedContext, (item) => {
+    noteModelScope(item, 'scope', noteScope);
+    return nonEmptyString(item.text) && nonEmptyString(item.sourceMessageId)
       ? { text: item.text, sourceMessageId: item.sourceMessageId }
-      : null
-  ), reject);
+      : null;
+  }, reject);
 
   const addConstraints = sanitizeArray(patch.addConstraints, (item) => {
+    noteModelScope(item, 'memoryScope', noteScope);
     // status 缺省回填 'active'（唯一宽进口径，见函数头注释）
     const status = item.status === undefined ? 'active' : item.status;
     if (
@@ -172,41 +208,45 @@ export function sanitizeSummaryPatch(patch: SummaryPatch): SanitizedSummaryPatch
     };
   }, reject);
 
-  const addDecisions = sanitizeArray(patch.addDecisions, (item) => (
-    nonEmptyString(item.text) && nonEmptyString(item.sourceMessageId) && isStringArray(item.relatedRefs)
+  const addDecisions = sanitizeArray(patch.addDecisions, (item) => {
+    noteModelScope(item, 'scope', noteScope);
+    return nonEmptyString(item.text) && nonEmptyString(item.sourceMessageId) && isStringArray(item.relatedRefs)
       ? { text: item.text, sourceMessageId: item.sourceMessageId, relatedRefs: item.relatedRefs }
-      : null
-  ), reject);
+      : null;
+  }, reject);
 
-  const upsertReferents = sanitizeArray(patch.upsertReferents, (item) => (
-    nonEmptyString(item.expression) && nonEmptyString(item.targetRef)
+  const upsertReferents = sanitizeArray(patch.upsertReferents, (item) => {
+    noteModelScope(item, 'scope', noteScope);
+    return nonEmptyString(item.expression) && nonEmptyString(item.targetRef)
       && nonEmptyString(item.label) && nonEmptyString(item.lastMentionMessageId)
       ? {
         expression: item.expression, targetRef: item.targetRef,
         label: item.label, lastMentionMessageId: item.lastMentionMessageId,
       }
-      : null
-  ), reject);
+      : null;
+  }, reject);
 
-  const addPriorAnswers = sanitizeArray(patch.addPriorAnswers, (item) => (
-    nonEmptyString(item.messageRef) && nonEmptyString(item.summary)
+  const addPriorAnswers = sanitizeArray(patch.addPriorAnswers, (item) => {
+    noteModelScope(item, 'scope', noteScope);
+    return nonEmptyString(item.messageRef) && nonEmptyString(item.summary)
       && isStringArray(item.evidenceIds) && isStringArray(item.limitations)
       ? {
         messageRef: item.messageRef, summary: item.summary,
         evidenceIds: item.evidenceIds, limitations: item.limitations,
       }
-      : null
-  ), reject);
+      : null;
+  }, reject);
 
-  const upsertOpenThreads = sanitizeArray(patch.upsertOpenThreads, (item) => (
-    nonEmptyString(item.text) && nonEmptyString(item.sourceMessageId)
+  const upsertOpenThreads = sanitizeArray(patch.upsertOpenThreads, (item) => {
+    noteModelScope(item, 'scope', noteScope);
+    return nonEmptyString(item.text) && nonEmptyString(item.sourceMessageId)
       && typeof item.status === 'string' && THREAD_STATUSES.has(item.status)
       ? {
         text: item.text, sourceMessageId: item.sourceMessageId,
         status: item.status as SummaryOpenThread['status'],
       }
-      : null
-  ), reject);
+      : null;
+  }, reject);
 
   const addCorrections = sanitizeArray(patch.addCorrections, (item) => (
     nonEmptyString(item.sourceMessageId) && nonEmptyString(item.supersededRef)
@@ -227,13 +267,17 @@ export function sanitizeSummaryPatch(patch: SummaryPatch): SanitizedSummaryPatch
   const supersedeConstraintSourceIds = sanitizeIds(patch.supersedeConstraintSourceIds);
   const resolveThreadSourceIds = sanitizeIds(patch.resolveThreadSourceIds);
 
-  // setActiveGoal：null 是「清空目标」的合法语义，保留；非法对象整体丢弃并计数
+  // setActiveGoal：null 是「清空目标」的合法语义，保留；非法对象整体丢弃并计数。
+  // 合法时逐字段重建（而非原样透传）——这是模型唯一能把 scope 夹带进 state 的对象字段。
   let setActiveGoal = patch.setActiveGoal;
   if (setActiveGoal !== undefined && setActiveGoal !== null) {
     const goal: Record<string, unknown> = setActiveGoal;
+    noteModelScope(goal, 'scope', noteScope);
     if (!nonEmptyString(goal.text) || !nonEmptyString(goal.sourceMessageId)) {
       setActiveGoal = undefined;
       reject();
+    } else {
+      setActiveGoal = { text: goal.text, sourceMessageId: goal.sourceMessageId };
     }
   }
 
@@ -252,6 +296,7 @@ export function sanitizeSummaryPatch(patch: SummaryPatch): SanitizedSummaryPatch
       addCorrections,
     },
     rejectedByShape,
+    rejectedScopes,
   };
 }
 
@@ -280,7 +325,13 @@ function dedupeKeepLatest<T>(items: T[], keyOf: (item: T) => string): T[] {
   return [...byKey.values()];
 }
 
-/** 条数上界档：四类只增不减的集合各保留最近若干条，返回丢弃条数 */
+/**
+ * 条数上界档：四类只增不减的集合各保留最近若干条，返回丢弃条数。
+ *
+ * 各 scope 桶按同一套上界、同一个触发条件（token 超限才走到这一档）各裁各的：桶内原先只有
+ * token 保底约束，一个桶被大量短条目写爆时条数无上界，保底额度又拦不住它。openThreads /
+ * priorAnswers 两类不设条数上界，与全局桶口径一致（前者能被软上限裁、后者是可信记忆）。
+ */
 function applyCountLimits(state: RollingSummaryState): number {
   let dropped = 0;
   const cap = <T>(items: T[], limit: number): T[] => {
@@ -292,6 +343,11 @@ function applyCountLimits(state: RollingSummaryState): number {
   state.referents = cap(state.referents, STATE_LIMITS.referents);
   state.decisions = cap(state.decisions, STATE_LIMITS.decisions);
   state.userProvidedContext = cap(state.userProvidedContext, STATE_LIMITS.userProvidedContext);
+  for (const bucket of state.scopedMemories ?? []) {
+    bucket.referents = cap(bucket.referents, STATE_LIMITS.referents);
+    bucket.decisions = cap(bucket.decisions, STATE_LIMITS.decisions);
+    bucket.userProvidedContext = cap(bucket.userProvidedContext, STATE_LIMITS.userProvidedContext);
+  }
   return dropped;
 }
 
@@ -325,7 +381,7 @@ function dropOldestTrimmable(state: RollingSummaryState): number | null {
     const [oldest] = items.splice(0, 1);
     return Math.max(0, estimateTokens(JSON.stringify(oldest)) - 1);
   }
-  // 所有可裁集合都空了还超限（activeGoal/pendingDecisionRef 自身巨大，异常数据）——
+  // 所有可裁集合都空了还超限（activeGoal 自身巨大，异常数据）——
   // 无可再裁，返回 null 让调用方跳出而不是死循环；这两项本就不该出现在裁剪序里。
   return null;
 }
@@ -342,9 +398,12 @@ export interface TrimStateResult {
  *  0. **无条件去重**：corrections 按「sourceMessageId+supersededRef」保最新（同一处被
  *     反复纠正只留最后一次）。这是语义正确性，不是省预算，故不受 token 门槛约束。
  *  1. **条数上界**：四类只增不减的集合各按 STATE_LIMITS 保留最近若干条（A3-e 之前这档
- *     是无条件的，见 STATE_LIMITS 注释）。
+ *     是无条件的，见 STATE_LIMITS 注释）；各 scope 桶按同一套上界同时裁，见 applyCountLimits。
  *  2. **软上限裁剪**（既有口径保留）：移除已解决/放弃线程、被覆盖约束。
- *  3. **硬兜底**：按 HARD_TRIM_ORDER 从最旧裁（referents/openThreads 先动，validated
+ *  3. **分桶保底**（§4.2）：各 scope 桶先各自裁到保底额度，见 trimScopedMemories。
+ *     它必须排在硬兜底之前——否则「越旧越先裁」会把最早那个主题的桶整个裁光，而那正是
+ *     用户过一会儿要回去接着聊的那个。
+ *  4. **硬兜底**：按 HARD_TRIM_ORDER 从最旧裁（referents/openThreads 先动，validated
  *     prior answers / explicit constraints 最后动），直到 ≤ summaryMax。增量记账，见
  *     dropOldestTrimmable。
  *
@@ -364,17 +423,22 @@ function trimState(state: RollingSummaryState): TrimStateResult {
     priorAnswers: [...state.priorAnswers],
     openThreads: [...state.openThreads],
     constraints: [...state.constraints],
+    scopedMemories: cloneScopedMemories(state.scopedMemories),
   };
   let tokens = estimateStateTokens(trimmed);
   if (tokens <= TOKEN_BUDGET.summaryMax) return { state: trimmed, droppedByLimit: 0 };
 
-  const droppedByLimit = applyCountLimits(trimmed);
+  let droppedByLimit = applyCountLimits(trimmed);
   tokens = estimateStateTokens(trimmed);
   if (tokens <= TOKEN_BUDGET.summaryMax) return { state: trimmed, droppedByLimit };
 
   trimmed.openThreads = trimmed.openThreads.filter(t => t.status === 'open');
   trimmed.constraints = trimmed.constraints.filter(c => c.status === 'active');
   tokens = estimateStateTokens(trimmed);
+
+  const scopedTrim = trimScopedMemories(trimmed, tokens, TOKEN_BUDGET.summaryMax);
+  tokens = scopedTrim.tokens;
+  droppedByLimit += scopedTrim.dropped;
 
   // 硬兜底：绝不超限落库。记账式递减，全程只在进出各估一次全量
   while (tokens > TOKEN_BUDGET.summaryMax) {
@@ -404,10 +468,12 @@ export interface SummaryPatchStats {
   };
   /** 元素级外形校验拒收数（缺必填 / 枚举越界 / 类型不符） */
   rejectedByShape: number;
+  /** 模型自产 scope 被丢弃的元素数（元素本身照常入库，见 noteModelScope） */
+  rejectedScopes: number;
   /** ref 真值校验拒收数（模型编造的 messageId），含 referents */
   rejectedByRef: number;
   /**
-   * 被 trimState 条数上界丢弃的元素条数（A3-e）。
+   * 被 trimState 条数上界与分桶保底裁剪丢弃的元素条数（A3-e；§4.2 起含桶内条目）。
    * 与 rejected* 的区别：那两项是「没进来」，这项是「进来过又被挤出去」——长期非 0
    * 说明 STATE_LIMITS 定得太紧或长会话确实在丢记忆，是调参的唯一依据。
    */
@@ -436,6 +502,14 @@ export interface ApplySummaryPatchParams {
    * lastMentionMessageId 必须都通过校验，否则该 referent 被拒绝（不入摘要，收集到 rejected）。
    */
   refValidator: (ref: string) => boolean;
+  /**
+   * 按来源消息回查本条记忆的归属范围（§4.2）：**模型不产 scope，代码盖章**。
+   *
+   * 只盖在本次**新增**的条目上，已存在的条目一律不回填、不改动——那些条目当初记下时的
+   * 范围只有当初的消息知道，事后拿另一轮的范围盖上去是伪造。查不到就不加这个字段，
+   * 条目落进会话全局桶每轮必注入（兜底规则一）。
+   */
+  scopeOf?: (sourceMessageId: string) => MemoryScope | undefined;
 }
 
 /**
@@ -455,7 +529,7 @@ export function applySummaryPatch(params: ApplySummaryPatchParams): ApplyPatchRe
     prev, conversationId, sourceHash,
     coveredThroughMessageId, summarizerVersion, refValidator,
   } = params;
-  const { patch, rejectedByShape } = sanitizeSummaryPatch(params.patch);
+  const { patch, rejectedByShape, rejectedScopes } = sanitizeSummaryPatch(params.patch);
   const fieldCounts: SummaryPatchStats['fieldCounts'] = {
     userProvidedContext: 0, constraints: 0, supersededConstraintSourceIds: 0,
     decisions: 0, referents: 0, priorAnswers: 0, openThreads: 0,
@@ -479,14 +553,25 @@ export function applySummaryPatch(params: ApplySummaryPatchParams): ApplyPatchRe
   // 深拷贝而非展开：下面会就地改写 constraint.status / openThread.status，
   // 浅拷贝只复制数组、元素仍与 prev 共享，patch 被丢弃时会留下已损坏的 prev。
   const state = cloneState(prev?.state ?? emptyState());
+  // 记忆路由器（§4.2）：按来源消息定出「这条落哪个桶 + 盖什么章」，桶内去重/覆盖语义与扁平
+  // 数组逐字相同、只是作用域缩到桶内（标签只管读、桶才管写，见 scopedBuckets.ts）。来源先过
+  // refKey——priorAnswers 那一路给的是 messageRef，可能带 `message:` 前缀，库里的键是裸 id。
+  const route = createMemoryRouter(state, id => params.scopeOf?.(refKey(id)));
 
   if (patch.setActiveGoal !== undefined) {
-    state.activeGoal = patch.setActiveGoal ?? undefined;
+    const goal = patch.setActiveGoal;
+    // 清空目标（null）只清全局那个：模型给不出「清哪个范围的」，跨桶连坐等于替用户忘掉别的主题
+    if (!goal) state.activeGoal = undefined;
+    else {
+      const { bucket, stamp } = route(goal.sourceMessageId);
+      bucket.activeGoal = stamp(goal);
+    }
   }
   for (const item of patch.addUserProvidedContext ?? []) {
     fieldCounts.userProvidedContext += 1;
-    if (!state.userProvidedContext.some(x => x.text === item.text && x.sourceMessageId === item.sourceMessageId)) {
-      state.userProvidedContext.push(item);
+    const { bucket, stamp } = route(item.sourceMessageId);
+    if (!bucket.userProvidedContext.some(x => x.text === item.text && x.sourceMessageId === item.sourceMessageId)) {
+      bucket.userProvidedContext.push(stamp(item));
     }
   }
   for (const sid of patch.supersedeConstraintSourceIds ?? []) {
@@ -497,6 +582,10 @@ export function applySummaryPatch(params: ApplySummaryPatchParams): ApplyPatchRe
   }
   // ref 真值校验推广（A3-a）：约束的 sourceMessageId 也必须是真实消息 id——编造来源的
   // 约束一旦入库就是「谁也追不回来源、却一直生效」的幽灵规则，比不记录更糟。
+  //
+  // 约束**不分桶**（§4.2）：它是会话级的规矩（「以后都用中文回答」不属于某个主题），关进
+  // 某个桶只会让它在别的主题下悄悄失效。memoryScope 章仍照盖，但它只作出处（这条规矩是在
+  // 哪立的），投影不按它过滤——同一个理由，读侧也不许拿本轮范围把约束筛掉。
   for (const c of patch.addConstraints ?? []) {
     if (!refValidator(c.sourceMessageId)) {
       rejectedByRef += 1;
@@ -504,13 +593,14 @@ export function applySummaryPatch(params: ApplySummaryPatchParams): ApplyPatchRe
     }
     fieldCounts.constraints += 1;
     if (!state.constraints.some(x => x.value === c.value && x.sourceMessageId === c.sourceMessageId)) {
-      state.constraints.push(c);
+      state.constraints.push(route(c.sourceMessageId).stamp(c, 'memoryScope'));
     }
   }
   for (const d of patch.addDecisions ?? []) {
     fieldCounts.decisions += 1;
-    if (!state.decisions.some(x => x.text === d.text && x.sourceMessageId === d.sourceMessageId)) {
-      state.decisions.push(d);
+    const { bucket, stamp } = route(d.sourceMessageId);
+    if (!bucket.decisions.some(x => x.text === d.text && x.sourceMessageId === d.sourceMessageId)) {
+      bucket.decisions.push(stamp(d));
     }
   }
 
@@ -525,7 +615,8 @@ export function applySummaryPatch(params: ApplySummaryPatchParams): ApplyPatchRe
     // 落库形态恒为 message:<id> 前缀（约定，见 normalizeTargetRef）：模型可能直接输出裸
     // messageId，也可能输出已加前缀的 ref；写侧在此统一归一，probe/recall.ts 的
     // parseRef 消费时才有稳定的单一格式，无需读侧再猜测两种写法。
-    upsertReferent(state.referents, { ...r, targetRef: normalizeTargetRef(r.targetRef) });
+    const { bucket, stamp } = route(r.lastMentionMessageId);
+    upsertReferent(bucket.referents, stamp({ ...r, targetRef: normalizeTargetRef(r.targetRef) }));
   }
 
   for (const a of patch.addPriorAnswers ?? []) {
@@ -534,24 +625,15 @@ export function applySummaryPatch(params: ApplySummaryPatchParams): ApplyPatchRe
       continue;
     }
     fieldCounts.priorAnswers += 1;
-    if (!state.priorAnswers.some(x => x.messageRef === a.messageRef)) state.priorAnswers.push(a);
+    const { bucket, stamp } = route(a.messageRef);
+    if (!bucket.priorAnswers.some(x => x.messageRef === a.messageRef)) {
+      bucket.priorAnswers.push(stamp(a));
+    }
   }
-  // 匹配键（A3-e 修正为复合键）：(sourceMessageId, text) 同时相等才算同一条，miss 再按
-  // text 兜底（老数据 / 模型换了 id 的情况），都 miss 才新增。
-  //
-  // 为什么不能只按 sourceMessageId：一条用户消息里问两件事是常态（「这三类分别怎么运作？
-  // 另外专项债和城投债有什么区别？」），单键会让第二个未决问题原地覆盖第一个——线程表里
-  // 永远只剩最后被提到的那个，前一个悄无声息地消失。也不能只按 text（A3-c 之前的老实现）：
-  // 模型每次换个说法复述同一个问题就多一条。复合键两头都堵。
   for (const t of patch.upsertOpenThreads ?? []) {
     fieldCounts.openThreads += 1;
-    const existing = state.openThreads.find(
-      x => x.sourceMessageId === t.sourceMessageId && x.text === t.text,
-    ) ?? state.openThreads.find(x => x.text === t.text);
-    if (existing) {
-      existing.status = t.status;
-      existing.sourceMessageId = t.sourceMessageId; // text 兜底命中时以最新一次的来源为准
-    } else state.openThreads.push(t);
+    const { bucket, stamp } = route(t.sourceMessageId);
+    upsertOpenThread(state, bucket, stamp(t));
   }
   // 显式关闭线程（A3-c）：模型只要给出「问题是在哪条消息里提出的」就能关，不必逐字复现
   // 当初那句 text（upsertOpenThreads 的老路子）。
@@ -562,15 +644,12 @@ export function applySummaryPatch(params: ApplySummaryPatchParams): ApplyPatchRe
   // 既有线程就直接放行（它本来就是我们自己写进去的真 id，不是模型现编的），只有既不在
   // state、也不在窗口里的 id 才算编造。
   for (const sid of patch.resolveThreadSourceIds ?? []) {
-    const knownThread = state.openThreads.some(t => t.sourceMessageId === sid);
-    if (!knownThread && !refValidator(sid)) {
+    if (!hasThreadSource(state, sid) && !refValidator(sid)) {
       rejectedByRef += 1;
       continue;
     }
     fieldCounts.resolvedThreadSourceIds += 1;
-    for (const t of state.openThreads) {
-      if (t.sourceMessageId === sid) t.status = 'resolved';
-    }
+    resolveThreads(state, route(sid).bucket, sid);
   }
   // 纠正项两个 ref 都要真：sourceMessageId 是「纠正发生在哪」（必在本次挤出段里，直接过
   // 窗口校验），supersededRef 是「纠正了谁」——后者不能一律走窗口校验（A3-e）：
@@ -590,10 +669,6 @@ export function applySummaryPatch(params: ApplySummaryPatchParams): ApplyPatchRe
     fieldCounts.corrections += 1;
     state.corrections.push(c);
   }
-  if (patch.setPendingDecisionRef !== undefined) {
-    state.pendingDecisionRef = patch.setPendingDecisionRef ?? undefined;
-  }
-
   const trimmed = trimState(state);
   const summary: RollingSummary = {
     conversationId,
@@ -611,7 +686,7 @@ export function applySummaryPatch(params: ApplySummaryPatchParams): ApplyPatchRe
     summary,
     rejectedReferents,
     stats: {
-      fieldCounts, rejectedByShape, rejectedByRef,
+      fieldCounts, rejectedByShape, rejectedScopes, rejectedByRef,
       droppedByLimit: trimmed.droppedByLimit,
     },
   };
@@ -640,36 +715,28 @@ function isMessageKindRef(ref: string): boolean {
 function collectStateRefs(state: RollingSummaryState): Set<string> {
   const refs = new Set<string>();
   const add = (ref: string | undefined) => { if (ref) refs.add(refKey(ref)); };
-  add(state.activeGoal?.sourceMessageId);
-  add(state.pendingDecisionRef);
-  for (const x of state.userProvidedContext) add(x.sourceMessageId);
   for (const x of state.constraints) add(x.sourceMessageId);
-  for (const x of state.decisions) {
-    add(x.sourceMessageId);
-    for (const r of x.relatedRefs) add(r);
-  }
-  for (const x of state.referents) {
-    add(x.targetRef);
-    add(x.lastMentionMessageId);
-  }
-  for (const x of state.priorAnswers) add(x.messageRef);
-  for (const x of state.openThreads) add(x.sourceMessageId);
   for (const x of state.corrections) {
     add(x.sourceMessageId);
     add(x.supersededRef);
   }
+  // 全局桶与各 scope 桶同名字段口径一致，一起扫：问的是「这个 ref 我们自己写过没有」，
+  // 与它属于哪个桶无关，漏扫桶等于把桶里那些真 id 当成模型编的（§4.2）。
+  for (const bucket of allBuckets(state)) {
+    add(bucket.activeGoal?.sourceMessageId);
+    for (const x of bucket.userProvidedContext) add(x.sourceMessageId);
+    for (const x of bucket.decisions) {
+      add(x.sourceMessageId);
+      for (const r of x.relatedRefs) add(r);
+    }
+    for (const x of bucket.referents) {
+      add(x.targetRef);
+      add(x.lastMentionMessageId);
+    }
+    for (const x of bucket.priorAnswers) add(x.messageRef);
+    for (const x of bucket.openThreads) add(x.sourceMessageId);
+  }
   return refs;
-}
-
-/**
- * 指代索引 upsert（A3-c 改 LRU）：命中先删原位再 push 到尾部，让「最近被提到的」恒在尾部。
- * trimState 超上限时从头部裁，裁掉的就是最久没被提及的指代——原地覆盖的老写法会让
- * 一条很早的高频指代永远排在队首，先被裁掉。
- */
-function upsertReferent(referents: SummaryReferent[], r: SummaryReferent): void {
-  const idx = referents.findIndex(x => x.expression === r.expression);
-  if (idx >= 0) referents.splice(idx, 1);
-  referents.push(r);
 }
 
 /**

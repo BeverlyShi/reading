@@ -14,18 +14,31 @@ import {
   type AgentRecalledMemories,
   type FrozenTaskPacket,
 } from './contextAssembly';
-import { parseRef, type ProbeContextFocus, type SourceConstraint } from '../protocol';
+import {
+  parseRef,
+  type AgentFocus,
+  type RetrievalGrant,
+  type SourceConstraint,
+  type TaskScope,
+} from '../protocol';
 
 export interface AgentRunPlanInput {
-  resolvedQuestion: string;
+  question: string;
   books: AgentBookRef[];
   /** 发送时冻结的焦点：环境线索一句话从它机械派生 */
-  focus?: ProbeContextFocus;
+  focus?: AgentFocus;
   /** 全库清单被截断的书数，原样转交组装层 */
   libraryOmitted?: number;
   lastQaPair?: AgentQaPair;
   /** 召回记忆（摘要 + 近期轮次）：由 actor 读库并截断后传入，这里只转交给组装层 */
   recalledMemories?: AgentRecalledMemories;
+  /** 本轮范围解析结果与检索沙箱（taskScopeResolver 产出）：这里只转交给组装层 */
+  taskScope: TaskScope;
+  retrievalGrant: RetrievalGrant;
+  /** 现存主题 id 清单（范围解析顺带查到的），摘要投影判「主题是否已删」要用 */
+  knownTopicIds?: string[];
+  /** 主题成员书映射（同上），摘要投影按它把本轮的书展开成主题；Lab 不解析范围，缺省即不展开 */
+  topicMemberBooks?: Record<string, string[]>;
   sourceConstraintMode: SourceConstraint['mode'];
   researchSessionId: string;
   conversationId: string;
@@ -49,7 +62,7 @@ function titleOf(label: string | undefined): string | undefined {
  * 作者从本次书目里回查——焦点只冻结了 ref 与展示标签，没有作者。
  */
 export function environmentFromFocus(
-  focus: ProbeContextFocus | undefined,
+  focus: AgentFocus | undefined,
   books: AgentBookRef[],
 ): AgentEnvironment {
   if (focus?.currentTopic) {
@@ -93,16 +106,29 @@ export function environmentFromFocus(
  * 再叠一条硬性「优先书内」会把模型压回旧行为——问股价也要先在书里白搜一轮。Lab 面板那个
  * 开关仍在（对照测评要用），只是生产侧不再推导出 true。
  */
+/**
+ * 来源约束 → 联网政策。单独导出是因为范围解析（RetrievalGrant.webAllowed）与工具裁剪
+ * （policy.webAllowed）必须是同一句话推出来的：两处各写一遍 `!== 'book_only'`，
+ * 改一处漏一处时沙箱与工具列表就会各说各话。
+ */
+export function webAllowedFor(mode: SourceConstraint['mode']): boolean {
+  return mode !== 'book_only';
+}
+
 export function buildAgentRunPlan(input: AgentRunPlanInput): AgentRunPlan {
-  const webAllowed = input.sourceConstraintMode !== 'book_only';
+  const webAllowed = webAllowedFor(input.sourceConstraintMode);
   const softBookPreference = false;
   const packet = assembleTaskPacket({
-    resolvedQuestion: input.resolvedQuestion,
+    question: input.question,
     books: input.books,
     environment: environmentFromFocus(input.focus, input.books),
     libraryOmitted: input.libraryOmitted ?? 0,
     ...(input.lastQaPair ? { lastQaPair: input.lastQaPair } : {}),
     ...(input.recalledMemories ? { recalledMemories: input.recalledMemories } : {}),
+    taskScope: input.taskScope,
+    retrievalGrant: input.retrievalGrant,
+    ...(input.knownTopicIds ? { knownTopicIds: input.knownTopicIds } : {}),
+    ...(input.topicMemberBooks ? { topicMemberBooks: input.topicMemberBooks } : {}),
     policy: { webAllowed },
     researchSessionId: input.researchSessionId,
     conversationId: input.conversationId,

@@ -29,7 +29,6 @@
 export type LlmTaskName =
   | 'chat'            // 书籍问答 Agent（aiChatService 探测轮）
   | 'research'        // 书籍问答 Agent（aiChatService 研究环）
-  | 'probe'           // Agent V2 探测环（agentV2/probe，BEV-361：不开 thinking，flash 足够）
   | 'researcher'      // Agent V2 Researcher Loop（agentV2/research/loopDriver，BEV-372：研究决策+
                        // 最终综合作答草稿同轮产出，曾用 pro；BEV-375 起是 investigate 分支唯一路径；
                        // 2026-07-31 起随全量降档改用 flash；2026-08-03 实测收口失败，单独提档回 pro）
@@ -41,8 +40,6 @@ export type LlmTaskName =
                        // 阶段链下线；BEV-380：pro 降 flash，省时延/成本，material 检出率待
                        // 后续 trace 验证；P0-1：语义 Review 一环（answerReviewer/answerReviewFix
                        // 两档）已随其整体删除，作答环现仅剩本档模型调用）
-  | 'answerDirect'    // Agent V2 作答环 direct 路径（BEV-364：探测已判定无需查证的简单转述/对话，flash 足够）
-
   | 'cardExtract'     // 回复→树形结论卡（cardExtractService）
   | 'cardExtractLead' // 提炼两段式第一段：定形态 + 出结论（BEV 两段式：短输出，
                        // 与 cardExtract 共享前缀吃缓存）
@@ -62,6 +59,9 @@ export type LlmTaskName =
                        // 上 pro 档换取判分与人工判断的一致性，不随生产链路的降档决策联动）
   | 'agentLab'        // dev-only Agent Lab 可观测 demo（AgentLabPage）：验证 flash 驱动
                        // 真 agent 循环（模型自主发 tool_use）的能力，不接生产链路
+  | 'agentScope'      // Agent V2 本轮检索范围解析（agentV2/context/taskScopePrompt，方案 §4.3）：
+                       // 提问后、循环前的一次短 JSON 调用，只给「范围建议」，验真在代码侧；
+                       // 挡在用户提问与首轮检索之间，档位与摘要同级（便宜快的那档）
   | 'agentResearch';  // Agent V2 生产 agent 循环（agentV2/agent/agentDriver）：检索与成文
                        // 合并成一次循环，逐轮流式；档位与 agentLab 一致（flash）
 
@@ -78,11 +78,9 @@ const PRO = 'deepseek-v4-pro';
 export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   chat:            { provider: 'deepseek', model: FLASH },
   research:        { provider: 'deepseek', model: PRO },
-  probe:           { provider: 'deepseek', model: FLASH },
   researcher:      { provider: 'deepseek', model: PRO },
   evidenceSufficiencyJudge: { provider: 'deepseek', model: FLASH },
   answerComposer:  { provider: 'deepseek', model: FLASH },
-  answerDirect:    { provider: 'deepseek', model: FLASH },
   // 提炼三段整体降档 FLASH（验收期实验）：两段式的收益主要来自结构（不等 blocks），
   // 降档是叠加在结构收益上的第二个变量。若验收发现结论质量下滑（conclusion 变成主题词
   // 复述而非完整判断句）、或形态判别失准，想先提档回 pro 验证的话改回这三行即可
@@ -104,6 +102,7 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   chunkContext:    { provider: 'deepseek', model: FLASH },
   evalJudge:       { provider: 'deepseek', model: PRO },
   agentLab:        { provider: 'deepseek', model: FLASH },
+  agentScope:      { provider: 'deepseek', model: FLASH },
   agentResearch:   { provider: 'deepseek', model: FLASH },
 };
 

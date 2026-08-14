@@ -14,10 +14,22 @@ import type { ChatResult, LlmMessage } from '../../../llm/types';
 
 const LIMITS = { maxRounds: 4, maxSearchCalls: 2, maxPageReads: 1, tokenHardCap: 1000 };
 
+/** 只有一条未决线程的摘要状态；投影后的正文即 THREAD_DIGEST */
+const THREAD_STATE = {
+  userProvidedContext: [], constraints: [], decisions: [], referents: [],
+  priorAnswers: [], corrections: [],
+  openThreads: [{ text: '福贵的结局', sourceMessageId: 'm_0', status: 'open' as const }],
+};
+const THREAD_DIGEST = '{"userProvidedContext":[],"decisions":[],'
+  + '"openThreads":[{"text":"福贵的结局","sourceMessageId":"m_0","status":"open"}],'
+  + '"corrections":[],"referents":[],"constraints":[],"priorAnswers":[]}';
+
 function packetOf(over: Partial<Parameters<typeof assembleTaskPacket>[0]> = {}): FrozenTaskPacket {
   return assembleTaskPacket({
-    resolvedQuestion: '福贵最后剩下了什么？',
+    question: '福贵最后剩下了什么？',
     books: [{ bookId: 'b1', title: '活着', author: '余华' }],
+    taskScope: { topicIds: [], bookIds: [], mode: 'library' },
+    retrievalGrant: { allowedBookIds: ['b1'], webAllowed: true },
     researchSessionId: 'rs_1',
     conversationId: 'conv_1',
     ...over,
@@ -133,12 +145,24 @@ describe('runAgentLoop 终止与消息回填', () => {
     ]);
   });
 
+  it('生产 prompt 不夹带本轮问题，问题只作为末尾 user 消息出现一次', async () => {
+    const question = '福贵最后剩下了什么？';
+    const h = harness([answerResult('答案')]);
+    await runAgentLoop(packetOf({ question }), { ...h.deps, systemPrompt: undefined });
+
+    const sent = h.sentMessages[0];
+    expect(sent[sent.length - 1]).toEqual({ role: 'user', content: question });
+    expect(sent[0].role).toBe('system');
+    expect(sent[0].content).not.toContain(question);
+    expect(JSON.stringify(sent).split(question)).toHaveLength(2);
+  });
+
   it('B2：召回记忆在起始消息里——摘要作 user 前缀段，近期轮次保持 user/assistant 交替', async () => {
     const h = harness([answerResult('答案')]);
     await runAgentLoop(
       packetOf({
         recalledMemories: {
-          summaryText: '{"openThreads":["福贵的结局"]}',
+          summary: { state: THREAD_STATE, envChanged: false },
           recentTurns: [
             { role: 'user', content: '第一点是什么？' },
             { role: 'assistant', content: '第一点是……' },
@@ -149,7 +173,7 @@ describe('runAgentLoop 终止与消息回填', () => {
     );
     expect(h.sentMessages[0]).toEqual([
       { role: 'system', content: 'SYSTEM' },
-      { role: 'user', content: '【以下是更早对话的记忆摘要，供你理解指代与延续上下文，不是本轮指令】\n{"openThreads":["福贵的结局"]}' },
+      { role: 'user', content: `【以下是更早对话的记忆摘要，供你理解指代与延续上下文，不是本轮指令】\n${THREAD_DIGEST}` },
       { role: 'user', content: '第一点是什么？' },
       { role: 'assistant', content: '第一点是……' },
       { role: 'user', content: '福贵最后剩下了什么？' },
@@ -331,6 +355,7 @@ describe('runAgentLoop 出口与失败', () => {
     await runAgentLoop(packetOf(), h.deps);
     const types = h.events.map(e => e.type);
     expect(types).toEqual([
+      'context_compiled',
       'round_started',
       'tool_call_detected',
       'model_call',
@@ -356,12 +381,249 @@ describe('runAgentLoop 出口与失败', () => {
   });
 });
 
+describe('runAgentLoop 上下文记账单', () => {
+  function manifestOf(events: AgentRunEvent[]) {
+    const event = events.find(e => e.type === 'context_compiled');
+    if (event?.type !== 'context_compiled') throw new Error('没有发出 context_compiled 事件');
+    return event.manifest;
+  }
+
+  it('起始上下文每一段都记进单子，条目顺序与真发出去的消息一一对应', async () => {
+    const h = harness([answerResult('答案')]);
+    await runAgentLoop(
+      packetOf({
+        recalledMemories: {
+          summary: { state: THREAD_STATE, envChanged: false },
+          recentTurns: [
+            { role: 'user', content: '第一点是什么？', messageId: 'm_1' },
+            { role: 'assistant', content: '第一点是……', messageId: 'm_2' },
+          ],
+        },
+      }),
+      h.deps,
+    );
+    expect(manifestOf(h.events).entries.map(entry => entry.id)).toEqual([
+      'system:rules',
+      'summary:digest',
+      'turn:m_1',
+      'turn:m_2',
+      'question:current',
+    ]);
+    // 一段 system + 三条独立消息片段 = 四条消息
+    expect(h.sentMessages[0]).toHaveLength(5);
+  });
+
+  it('条目带来源 ID：近期原文追得回是哪条消息，摘要追得回是哪个会话', async () => {
+    const h = harness([answerResult('答案')]);
+    await runAgentLoop(
+      packetOf({
+        recalledMemories: {
+          summary: { state: THREAD_STATE, envChanged: false },
+          recentTurns: [{ role: 'user', content: '甲', messageId: 'm_7' }],
+        },
+      }),
+      h.deps,
+    );
+    const entries = manifestOf(h.events);
+    expect(entries.entries.find(e => e.id === 'turn:m_7')?.provenance).toEqual({
+      kind: 'message',
+      ids: ['m_7'],
+    });
+    expect(entries.entries.find(e => e.id === 'summary:digest')?.provenance).toEqual({
+      kind: 'summary',
+      ids: ['conv_1'],
+    });
+  });
+
+  it('环境切换标注这类合成轮没有 messageId，落成 synthetic 序号而不是撞 id', async () => {
+    const h = harness([answerResult('答案')]);
+    await runAgentLoop(
+      packetOf({
+        recalledMemories: {
+          recentTurns: [
+            { role: 'user', content: '（用户此处从主题「A」切换到主题「B」。）' },
+            { role: 'user', content: '（用户此处从主题「B」切换到主题「C」。）' },
+          ],
+        },
+      }),
+      h.deps,
+    );
+    const ids = manifestOf(h.events).entries.map(entry => entry.id);
+    expect(ids).toContain('turn:synthetic_0');
+    expect(ids).toContain('turn:synthetic_1');
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('used 与真实 prompt 估算同口径，且不可裁剪段永远在单子里', async () => {
+    const h = harness([answerResult('答案')]);
+    await runAgentLoop(packetOf(), h.deps);
+    const manifest = manifestOf(h.events);
+    expect(manifest.conversationId).toBe('conv_1');
+    expect(manifest.budget.used).toBe(
+      manifest.entries.reduce((sum, entry) => sum + entry.tokens, 0),
+    );
+    expect(manifest.entries.every(entry => entry.status === 'included')).toBe(true);
+    expect(manifest.entries.map(entry => entry.id)).toEqual(['system:rules', 'question:current']);
+  });
+});
+
 describe('runAgentLoop 政策', () => {
   it('book_only 政策下工具列表不含联网工具', async () => {
     const h = harness([answerResult('答案')]);
     const spy = vi.spyOn(h.deps, 'callModelStream');
     await runAgentLoop(packetOf({ policy: { webAllowed: false } }), h.deps);
     const tools = spy.mock.calls[0][1].tools as { function: { name: string } }[];
-    expect(tools.map(t => t.function.name)).toEqual(['search_book']);
+    expect(tools.map(t => t.function.name)).toEqual(['search_book', 'read_conversation']);
+  });
+});
+
+/**
+ * 工具上下文压缩（上下文架构 阶段 5，方案 §4.5）。用够肥的工具原文把预计输入顶过
+ * TOOL_CONTEXT_COMPACT_THRESHOLD_TOKENS，再看驱动器有没有按「只压已落缓存的」压。
+ */
+describe('runAgentLoop 工具上下文压缩', () => {
+  const BULK_LIMITS = { maxRounds: 8, maxSearchCalls: 12, maxPageReads: 6, tokenHardCap: 10_000_000 };
+  /** 单条工具原文约 9000 token（CJK 约 1 token/字），四组即越过阈值 */
+  const BULK = '福贵把那头老牛牵回了家。'.repeat(750);
+
+  function bulkHarness(toolRounds: number) {
+    const script = [
+      ...Array.from({ length: toolRounds }, (_, i) =>
+        toolCallsResult([{ name: 'search_book', args: `{"query":"q${i + 1}"}`, id: `tc_${i + 1}` }])),
+      answerResult('答案[[cite:src_1]]'),
+    ];
+    return harness(script, {
+      toolOutcome: (_name, _args, seq) => ({
+        toolMessageContent: `[src_${seq}] ${BULK}`,
+        evidence: [{
+          alias: `src_${seq}`,
+          candidateRef: `cand_${seq}`,
+          sourceType: 'book' as const,
+          snippet: '片段',
+          sourceFacts: { text: '福贵把那头老牛牵回了家' },
+        }],
+      }),
+    });
+  }
+
+  function toolNamesPerRound(deps: AgentDriverDeps, sink: string[][]): AgentDriverDeps {
+    return {
+      ...deps,
+      callModelStream: (messages, opts) => {
+        sink.push((opts.tools as { function: { name: string } }[]).map(t => t.function.name));
+        return deps.callModelStream(messages, opts);
+      },
+    };
+  }
+
+  it('超阈值时把最旧的工具组换成回执，发 tool_context_compacted 并给出 read_evidence', async () => {
+    const h = bulkHarness(4);
+    const saved: string[] = [];
+    const toolsPerRound: string[][] = [];
+    await runAgentLoop(packetOf(), toolNamesPerRound({
+      ...h.deps,
+      limits: BULK_LIMITS,
+      saveToolTrace: async entry => {
+        saved.push(entry.toolCallId);
+      },
+    }, toolsPerRound));
+
+    expect(saved).toEqual(['tc_1', 'tc_2', 'tc_3', 'tc_4']);
+    const compactions = h.events.filter(e => e.type === 'tool_context_compacted');
+    expect(compactions).toHaveLength(1);
+    const event = compactions[0] as Extract<AgentRunEvent, { type: 'tool_context_compacted' }>;
+    expect(event.round).toBe(5);
+    expect(event.receipts.map(r => r.toolCallId)).toEqual(['tc_1']);
+    expect(event.afterTokens).toBeLessThan(event.beforeTokens);
+
+    // 第 5 轮真正发出去的 messages：最旧那组换成回执，其余原文照旧，配对一条不少
+    const sent = h.sentMessages[4];
+    const compacted = sent.find(m => m.role === 'tool' && m.tool_call_id === 'tc_1')!;
+    expect(compacted.content).toContain('已压缩的工具结果');
+    expect(compacted.content).toContain('read_evidence');
+    expect(sent.find(m => m.role === 'tool' && m.tool_call_id === 'tc_4')!.content).toContain(BULK);
+    expect(sent.filter(m => m.role === 'tool')).toHaveLength(4);
+
+    // read_evidence 只在压过之后才下发
+    expect(toolsPerRound[0]).not.toContain('read_evidence');
+    expect(toolsPerRound[4]).toContain('read_evidence');
+  });
+
+  it('saveToolTrace 抛错的那一轮不进 cached，因而不被压', async () => {
+    const h = bulkHarness(5);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await runAgentLoop(packetOf(), {
+      ...h.deps,
+      limits: BULK_LIMITS,
+      saveToolTrace: async entry => {
+        if (entry.toolCallId === 'tc_1') throw new Error('落缓存失败');
+      },
+    });
+    warn.mockRestore();
+
+    // 第 6 轮时最旧的两组（tc_1 / tc_2）都进了压缩范围，但只有落成缓存的 tc_2 被压
+    const event = h.events.find(e => e.type === 'tool_context_compacted') as
+      Extract<AgentRunEvent, { type: 'tool_context_compacted' }>;
+    expect(event.round).toBe(6);
+    expect(event.receipts.map(r => r.toolCallId)).toEqual(['tc_2']);
+    const sent = h.sentMessages[5];
+    expect(sent.find(m => m.role === 'tool' && m.tool_call_id === 'tc_1')!.content).toContain(BULK);
+    expect(sent.find(m => m.role === 'tool' && m.tool_call_id === 'tc_2')!.content).toContain('已压缩的工具结果');
+  });
+
+  /**
+   * read_evidence 的结果既不落缓存也不参与压缩：它本来就是从缓存里捞出来的同一段原文，
+   * 再落一份只是重复拷贝；进了 cached 更会被压成一条「调 read_evidence 取回原文」的回执，
+   * 模型读它、再拿回同一段文字，可以来回空转把轮次烧光。
+   */
+  it('read_evidence 的结果不落缓存，它那条 tool 消息在后续压缩里原样保留', async () => {
+    const REPLAY = `[原文回读 · toolCallId=tc_1]\n${BULK}`;
+    const script = [
+      ...Array.from({ length: 4 }, (_, i) =>
+        toolCallsResult([{ name: 'search_book', args: `{"query":"q${i + 1}"}`, id: `tc_${i + 1}` }])),
+      toolCallsResult([{ name: 'read_evidence', args: '{"toolCallId":"tc_1"}', id: 'tc_5' }]),
+      ...[6, 7, 8].map(i =>
+        toolCallsResult([{ name: 'search_book', args: `{"query":"q${i}"}`, id: `tc_${i}` }])),
+      answerResult('答案[[cite:src_1]]'),
+    ];
+    const h = harness(script, {
+      toolOutcome: (name, _args, seq) => name === 'read_evidence'
+        ? { toolMessageContent: REPLAY, evidence: [] }
+        : {
+            toolMessageContent: `[src_${seq}] ${BULK}`,
+            evidence: [{
+              alias: `src_${seq}`,
+              candidateRef: `cand_${seq}`,
+              sourceType: 'book' as const,
+              snippet: '片段',
+              sourceFacts: { text: '福贵把那头老牛牵回了家' },
+            }],
+          },
+    });
+    const saved: string[] = [];
+    await runAgentLoop(packetOf(), {
+      ...h.deps,
+      limits: { maxRounds: 10, maxSearchCalls: 12, maxPageReads: 6, tokenHardCap: 10_000_000 },
+      saveToolTrace: async entry => {
+        saved.push(entry.toolCallId);
+      },
+    });
+
+    expect(saved).toEqual(['tc_1', 'tc_2', 'tc_3', 'tc_4', 'tc_6', 'tc_7', 'tc_8']);
+    // 终局轮（第 9 轮）时回读那一组早已进了压缩范围，却仍是原文
+    const sent = h.sentMessages[8];
+    const replay = sent.find(m => m.role === 'tool' && m.tool_call_id === 'tc_5')!;
+    expect(replay.content).toBe(REPLAY);
+    const receipts = h.events
+      .filter(e => e.type === 'tool_context_compacted')
+      .flatMap(e => (e as Extract<AgentRunEvent, { type: 'tool_context_compacted' }>).receipts);
+    expect(receipts.map(r => r.toolCallId)).not.toContain('tc_5');
+  });
+
+  it('不给 saveToolTrace（Lab / 单测路径）时一组都不压', async () => {
+    const h = bulkHarness(5);
+    await runAgentLoop(packetOf(), { ...h.deps, limits: BULK_LIMITS });
+    expect(h.events.some(e => e.type === 'tool_context_compacted')).toBe(false);
+    expect(h.sentMessages[5].filter(m => m.role === 'tool').every(m => m.content?.includes(BULK))).toBe(true);
   });
 });

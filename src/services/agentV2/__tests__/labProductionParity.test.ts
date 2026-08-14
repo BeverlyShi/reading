@@ -23,7 +23,7 @@ import { buildAgentRunPlan, type AgentRunPlanInput } from '../agent/runPlan';
 import { productionToolRuntimeDeps } from '../agent/toolRuntime';
 import { createInMemoryRegistry } from '../testing/inMemoryRegistry';
 import { TASK_MODELS } from '../../llm/models';
-import type { ProbeContextFocus } from '../protocol';
+import type { AgentFocus } from '../protocol';
 import {
   DEFAULT_PRESET_NAME,
   getPreset,
@@ -50,13 +50,20 @@ const QUESTION = '这两本书的结尾有什么共同点？';
 
 function productionPlanInput(
   mode: AgentRunPlanInput['sourceConstraintMode'] = 'none',
-  focus?: ProbeContextFocus,
+  focus?: AgentFocus,
 ): AgentRunPlanInput {
   return {
-    resolvedQuestion: QUESTION,
+    question: QUESTION,
     books: BOOKS,
     lastQaPair: LAST_QA_PAIR,
     ...(focus ? { focus } : {}),
+    // Lab 不跑范围解析（labRuntime.labScopePlan 恒给这一份），生产侧对拍时照抄同一份，
+    // 否则比的就不是「装配是否漂移」而是「有没有跑解析」
+    taskScope: { topicIds: [], bookIds: [], mode: 'library' },
+    retrievalGrant: {
+      allowedBookIds: BOOKS.map(book => book.bookId),
+      webAllowed: mode !== 'book_only',
+    },
     sourceConstraintMode: mode,
     researchSessionId: RESEARCH_SESSION_ID,
     conversationId: CONVERSATION_ID,
@@ -65,7 +72,7 @@ function productionPlanInput(
 
 function labPlanInput(
   mode: AgentRunPlanInput['sourceConstraintMode'] = 'none',
-  focus?: ProbeContextFocus,
+  focus?: AgentFocus,
 ) {
   return {
     question: QUESTION,
@@ -226,7 +233,7 @@ describe('请求对拍', () => {
       onEvidence: () => {},
     });
 
-    expect(labModel.calls[0].toolNames).toEqual(['search_book']);
+    expect(labModel.calls[0].toolNames).toEqual(['search_book', 'read_conversation']);
     expect(labModel.calls[0].messages).toEqual(productionModel.calls[0].messages);
   });
 });

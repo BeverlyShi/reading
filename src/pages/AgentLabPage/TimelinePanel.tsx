@@ -191,6 +191,32 @@ function TimelineItem({
     );
   }
 
+  // 上下文记账单：这一轮 prompt 由哪几段拼成、各占多少 token、有没有被排除的
+  if (event.type === 'context_compiled') {
+    const entries = event.manifest.entries;
+    const included = entries.filter(entry => entry.status === 'included');
+    const excluded = entries.filter(entry => entry.status !== 'included');
+    return (
+      <div className="rounded-lg border border-border bg-card p-3 text-sm space-y-1">
+        <div className="text-xs font-medium text-foreground">
+          上下文编译 · {included.length} 段 / {event.manifest.budget.used} token
+        </div>
+        {included.map(entry => (
+          <div key={entry.id} className="flex justify-between gap-3 text-xs text-muted-foreground">
+            <span className="truncate">{entry.id}</span>
+            <span className="shrink-0 tabular-nums">{entry.tokens}</span>
+          </div>
+        ))}
+        {excluded.map(entry => (
+          <div key={entry.id} className="flex justify-between gap-3 text-xs text-destructive/80">
+            <span className="truncate">{entry.id} · {entry.status}{entry.reason ? `（${entry.reason}）` : ''}</span>
+            <span className="shrink-0 tabular-nums">{entry.tokens}</span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   // round_started / tool_call_detected：过程性提示，一行带过
   return (
     <div className="px-1 text-xs text-muted-foreground">

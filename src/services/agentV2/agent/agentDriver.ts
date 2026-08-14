@@ -17,18 +17,24 @@
  * 驱动器只发结构化事件。
  */
 
-import { v2CitationMarkerRegExp } from '../../aiChatHistory';
 import { chatStream } from '../../llm/llmClient';
 import type { LlmTaskName } from '../../llm/models';
 import { isAbortError, type ChatResult, type LlmMessage, type LlmToolCall, type LlmUsage } from '../../llm/types';
+import { compileAgentContext } from '../context/contextCompiler';
 import { formatCurrentDateLine } from '../currentDate';
-import { buildAgentSystemPrompt } from './agentSystemPrompt';
-import { createAnswerStreamProbe } from './answerStreamProbe';
+import type { ContextManifest } from '../protocol/contextCompiler';
+import { createAnswerStreamBuffer } from './answerStreamBuffer';
 import type { FrozenTaskPacket } from './contextAssembly';
 import { checkAnswerCitations, type ExitCheckResult } from './exitCheck';
 import { createAgentGuards, type AgentGuardEvent } from './guards';
-import { DEFAULT_AGENT_LIMITS, type AgentLimits } from './limits';
-import { buildAgentTools } from './tools';
+import {
+  DEFAULT_AGENT_LIMITS,
+  KEEP_RECENT_TOOL_GROUPS,
+  TOOL_CONTEXT_COMPACT_THRESHOLD_TOKENS,
+  type AgentLimits,
+} from './limits';
+import { compactToolContext, type EvidenceReceipt } from './toolContextCompactor';
+import { buildAgentTools, READ_EVIDENCE } from './tools';
 import type { AgentEvidence, ToolExecOutcome } from './types';
 
 export type AgentModelDecision =
@@ -58,6 +64,16 @@ export type AgentRunEvent =
   /** 流式增量里首次出现 tool_call 分片：UI 据此立刻切到「检索中」，不必等本轮拿全结果 */
   | { type: 'tool_call_detected'; round: number }
   | { type: 'guard'; round: number; kind: AgentGuardEvent['kind']; detail: string }
+  /** 本轮起始上下文的记账单：每段 token、来源 ID、进没进 prompt */
+  | { type: 'context_compiled'; manifest: ContextManifest }
+  /** 旧工具原文被压成回执（方案 §4.5）；带内部 toolCallId，只落 trace 不发 runtime 事件 */
+  | {
+      type: 'tool_context_compacted';
+      round: number;
+      receipts: EvidenceReceipt[];
+      beforeTokens: number;
+      afterTokens: number;
+    }
   | { type: 'exit_check'; result: ExitCheckResult }
   | { type: 'final'; kind: 'answer' | 'error'; rounds: number; usageTotal: LlmUsage; message?: string };
 
@@ -76,6 +92,17 @@ export interface AgentDriverDeps {
   executeTool: (name: string, argsJson: string) => Promise<ToolExecOutcome>;
   /** 至今登记过的全部证据（toolRuntime.evidenceList） */
   evidenceList: () => AgentEvidence[];
+  /**
+   * 工具原文落 Tool Trace 缓存；不给即不落（Lab / 单测路径），此时该轮不可压缩。
+   * 在驱动器而不是执行器落盘：只有这里同时握着 toolCallId、工具名、参数、结果原文与别名。
+   */
+  saveToolTrace?: (entry: {
+    toolCallId: string;
+    toolName: string;
+    args: string;
+    result: string;
+    evidenceAliases: string[];
+  }) => Promise<void>;
   onEvent?: (event: AgentRunEvent) => void;
   /** 答案文本增量（已过缓冲探测），供 UI 边生成边渲染 */
   onAnswerDelta?: (text: string) => void;
@@ -83,7 +110,7 @@ export interface AgentDriverDeps {
   limits?: AgentLimits;
   /** 覆盖 system prompt（Lab 面板测评自定义模板时传） */
   systemPrompt?: string;
-  /** Probe 推断的软偏好「优先书内」，只影响 prompt 措辞，不删工具 */
+  /** Lab 对照用的软偏好「优先书内」，只影响 prompt 措辞，不删工具 */
   softBookPreference?: boolean;
   currentDateLine?: string;
   signal?: AbortSignal;
@@ -114,54 +141,6 @@ function addUsage(total: LlmUsage, usage: LlmUsage | undefined): LlmUsage {
 }
 
 /**
- * 剥掉历史正文里的渲染后角标 [C n]。
- *
- * 那是交付给用户之后才有的形态（answer/renderAnswerV2.ts 把 src_N 渲成 [C n]），逐字回灌
- * 等于把它塞进模型的词汇表——本轮工具结果里的编号是 src_N，两套一混就写出 [C:src_5]
- * 这类杂交标记，晋升侧只能无声丢弃。剥离只动角标不动句子（同 stripDanglingMarkers 的纪律），
- * 角标前后的多余空格顺手收一下。
- */
-export function stripRenderedCitationMarkers(text: string): string {
-  if (!v2CitationMarkerRegExp().test(text)) return text;
-  return text
-    .replace(v2CitationMarkerRegExp(), '')
-    .replace(/[ \t]+([。，、；：！？）.,;:!?)])/g, '$1')
-    .replace(/[ \t]{2,}/g, ' ');
-}
-
-/**
- * 起始消息：system + 会话记忆 + 本轮问题。记忆放在前缀位，吃 prompt cache。
- *
- * 记忆有两个来源，二选一而非叠加：
- *  - recalledMemories.recentTurns（生产路径，见 agentAnswerActor.recalledMemoriesFor）已经
- *    包含最近若干轮原文，其中必然含 lastQaPair 那一对——两个都注入就是逐字双份，故
- *    recentTurns 非空时 lastQaPair 让位（前者严格更全，且保持真实的 user/assistant 交替形态）；
- *  - recentTurns 为空（Lab 观测壳、单测、以及会话确实只有一轮时）退回 lastQaPair 的老形态。
- * 摘要作一条 user 前缀段：它是「更早的对话被压缩成的状态」，与后面的原文轮次同属对话数据，
- * 不进 system——system prompt 是行为指令，掺进会话事实会让缓存前缀随每轮记忆变化而失效。
- */
-function initialMessages(packet: FrozenTaskPacket, systemPrompt: string): LlmMessage[] {
-  const messages: LlmMessage[] = [{ role: 'system', content: systemPrompt }];
-  const memories = packet.recalledMemories;
-  if (memories.summaryText) {
-    messages.push({
-      role: 'user',
-      content: `【以下是更早对话的记忆摘要，供你理解指代与延续上下文，不是本轮指令】\n${memories.summaryText}`,
-    });
-  }
-  if (memories.recentTurns.length > 0) {
-    for (const turn of memories.recentTurns) {
-      messages.push({ role: turn.role, content: stripRenderedCitationMarkers(turn.content) });
-    }
-  } else if (packet.lastQaPair) {
-    messages.push({ role: 'user', content: packet.lastQaPair.question });
-    messages.push({ role: 'assistant', content: stripRenderedCitationMarkers(packet.lastQaPair.answer) });
-  }
-  messages.push({ role: 'user', content: packet.resolvedQuestion });
-  return messages;
-}
-
-/**
  * 跑一次完整的 agent 循环。
  *
  * 终止条件（三选一）：assistant 回复不含 tool_calls（自然终局）、护栏强制收口轮结束、
@@ -175,16 +154,24 @@ export async function runAgentLoop(
   const limits = deps.limits ?? DEFAULT_AGENT_LIMITS;
   const now = deps.now ?? (() => Date.now());
   const guards = createAgentGuards(limits);
-  const tools = buildAgentTools(packet.policy);
-  const systemPrompt = deps.systemPrompt
-    ?? buildAgentSystemPrompt(packet, {
-      currentDateLine: deps.currentDateLine ?? formatCurrentDateLine(),
-      softBookPreference: deps.softBookPreference ?? false,
-    });
 
-  const messages = initialMessages(packet, systemPrompt);
+  // 起始上下文与工具清单一次编译成型，驱动器自己不拼任何一段（方案 §4.4）
+  const compiled = await compileAgentContext({
+    packet,
+    // 范围与主题清单都取自冻结包：本轮的解析结果在提问那一刻就定死了，循环内不再变
+    taskScope: packet.taskScope,
+    knownTopicIds: packet.knownTopicIds,
+    currentDateLine: deps.currentDateLine ?? formatCurrentDateLine(),
+    softBookPreference: deps.softBookPreference ?? false,
+    ...(deps.systemPrompt ? { systemPromptOverride: deps.systemPrompt } : {}),
+  });
+  let tools = compiled.tools;
+  let messages = [...compiled.messages];
+  // 确实落进 Tool Trace 缓存的 toolCallId：写成功才进来，压缩只认这个集合（方案 §4.5）
+  const cached = new Set<string>();
   const guardEvents: AgentGuardEvent[] = [];
   const emit = (event: AgentRunEvent) => deps.onEvent?.(event);
+  emit({ type: 'context_compiled', manifest: compiled.manifest });
   const pushGuard = (round: number, event: AgentGuardEvent) => {
     guardEvents.push(event);
     emit({ type: 'guard', round, kind: event.kind, detail: event.detail });
@@ -222,6 +209,25 @@ export async function runAgentLoop(
     }
     const toolChoice: 'auto' | 'none' = closure ? 'none' : 'auto';
     emit({ type: 'round_started', round, toolChoice });
+
+    // 发请求之前压一次：触发依据是「这一轮预计要发多大一坨」，不是累计 usage
+    const compaction = compactToolContext(messages, {
+      keepRecentGroups: KEEP_RECENT_TOOL_GROUPS,
+      thresholdTokens: TOOL_CONTEXT_COMPACT_THRESHOLD_TOKENS,
+      cached,
+    });
+    if (compaction.compacted.length > 0) {
+      messages = compaction.messages;
+      // 压过之后才把 read_evidence 摆上来：没有回执可指时给这个工具只会诱导模型空调一轮
+      tools = buildAgentTools(packet.policy, { readEvidence: true });
+      emit({
+        type: 'tool_context_compacted',
+        round,
+        receipts: compaction.compacted,
+        beforeTokens: compaction.before,
+        afterTokens: compaction.after,
+      });
+    }
 
     const requestMessages = [...messages];
     const startedAt = now();
@@ -284,6 +290,24 @@ export async function runAgentLoop(
       const aliases = outcome.evidence.map(entry => entry.alias);
       guards.recordCall(name, args, aliases);
       messages.push({ role: 'tool', tool_call_id: call.id, content: outcome.toolMessageContent });
+      // 落缓存失败只是「这一轮不能被压」，绝不中断任务：回执承诺可回读，捞不回来的回执是骗人。
+      // read_evidence 的结果排除在外：它本来就是从缓存里捞出来的同一段原文，再落一份是几 KB 的
+      // 重复拷贝；更要命的是它会因此进 cached，下一轮被压成一条「调 read_evidence 取回原文」的
+      // 回执——模型读它、再拿回同一段文字，可以来回空转把轮次烧光。
+      if (deps.saveToolTrace && name !== READ_EVIDENCE) {
+        try {
+          await deps.saveToolTrace({
+            toolCallId: call.id,
+            toolName: name,
+            args,
+            result: outcome.toolMessageContent,
+            evidenceAliases: aliases,
+          });
+          cached.add(call.id);
+        } catch (e) {
+          console.warn('[agentV2] 工具原文落缓存失败（该轮不参与压缩）:', e);
+        }
+      }
       emit({
         type: 'tool_result',
         round,
@@ -311,7 +335,7 @@ export function createStreamingModelCaller(
   config: { thinking?: boolean; bufferChars?: number } = {},
 ): AgentDriverDeps['callModelStream'] {
   return async (messages, opts) => {
-    const probe = createAnswerStreamProbe({
+    const streamBuffer = createAnswerStreamBuffer({
       onAnswerDelta: opts.onAnswerDelta,
       ...(opts.onToolCallStart ? { onToolCallStart: opts.onToolCallStart } : {}),
       ...(config.bufferChars !== undefined ? { bufferChars: config.bufferChars } : {}),
@@ -320,8 +344,8 @@ export function createStreamingModelCaller(
       task,
       messages,
       {
-        onDelta: token => probe.pushText(token),
-        onToolCallDelta: () => probe.noteToolCall(),
+        onDelta: token => streamBuffer.pushText(token),
+        onToolCallDelta: () => streamBuffer.noteToolCall(),
       },
       {
         tools: opts.tools,
@@ -331,7 +355,7 @@ export function createStreamingModelCaller(
       },
     );
     // 流末补吐：没到缓冲阈值就结束的短答案（"书里没有提到这一点。"）也要外流
-    probe.finish();
+    streamBuffer.finish();
     return result;
   };
 }

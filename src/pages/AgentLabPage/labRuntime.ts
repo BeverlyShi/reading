@@ -29,7 +29,7 @@ import {
   type FrozenTaskPacket,
 } from '@/services/agentV2/agent/contextAssembly';
 import { AGENT_SYSTEM_PROMPT_TEMPLATE, buildAgentSystemPrompt } from '@/services/agentV2/agent/agentSystemPrompt';
-import { buildAgentRunPlan, type AgentRunPlan } from '@/services/agentV2/agent/runPlan';
+import { buildAgentRunPlan, webAllowedFor, type AgentRunPlan } from '@/services/agentV2/agent/runPlan';
 import { DEFAULT_AGENT_LIMITS, type AgentLimits } from '@/services/agentV2/agent/limits';
 import { AGENT_MODEL_STREAM_CONFIG } from '@/services/agentV2/agent/modelConfig';
 import { createToolRuntime, productionToolRuntimeDeps, type ToolRuntimeDeps } from '@/services/agentV2/agent/toolRuntime';
@@ -40,7 +40,7 @@ import {
   bookRef,
   chapterRef,
   topicRef,
-  type ProbeContextFocus,
+  type AgentFocus,
   type SourceConstraint,
 } from '@/services/agentV2/protocol';
 import { formatCurrentDateLine } from '@/services/agentV2/currentDate';
@@ -77,13 +77,17 @@ export type LabFocusSelection =
 const bookRefLabel = (book: AgentBookRef) => ({ ref: bookRef(book.bookId), label: `《${book.title}》` });
 
 /**
- * 面板选择 → 冻结焦点，形状照抄 appEntry.focusFor：
+ * 面板选择 → 冻结焦点：
  *  - 阅读器入口冻结 currentBook（+ 章节，ref 与 label 都取章节名，同生产用 href 的口径）；
  *  - 工作台入口冻结 currentTopic + mentionedResources（主题下的书），正打开的那本只进
  *    openBook——它是环境线索，不是检索范围（见 protocol/shared.ts openBook 注释）；
  *  - 书架页没有任何焦点，返回 undefined（不造 'book:' 这样的脏 ref）。
+ *
+ * currentTopic.ref 由面板输入的主题名派生，与生产不同形（appEntry.focusFor 用的是
+ * projects.id）：Lab 没有研究主题这张表，也不跑范围解析（见下方 labScopePlan，恒 library
+ * 模式），这个 ref 只是喂给环境文案的展示占位，没有任何消费者拿它回表查值域。
  */
-export function buildLabFocus(selection: LabFocusSelection): ProbeContextFocus | undefined {
+export function buildLabFocus(selection: LabFocusSelection): AgentFocus | undefined {
   if (selection.kind === 'reader') {
     if (!selection.book) return undefined;
     const chapter = selection.chapter?.trim();
@@ -106,6 +110,20 @@ export function buildLabFocus(selection: LabFocusSelection): ProbeContextFocus |
   return undefined;
 }
 
+/**
+ * Lab 的范围解析结果：恒为「全书架」+ 沙箱就是面板选中的那几本书。
+ *
+ * 生产的 taskScopeResolver 要调一次模型、要查主题成员，Lab 面板既没有主题也没有对话历史，
+ * 跑那一步只会让面板每次运行多等一个 RTT、还引入一个与被测对象无关的变量。范围解析的
+ * 对照测评自有单测，Lab 只负责观测循环本身。
+ */
+function labScopePlan(books: AgentBookRef[], webAllowed: boolean) {
+  return {
+    taskScope: { topicIds: [], bookIds: [], mode: 'library' as const },
+    retrievalGrant: { allowedBookIds: books.map(book => book.bookId), webAllowed },
+  };
+}
+
 /** 两种装配口径的共同输入 */
 export interface LabPlanInput {
   question: string;
@@ -124,14 +142,15 @@ export interface LabPlanInput {
 export function buildLabProductionPlan(
   input: LabPlanInput & {
     sourceConstraintMode: SourceConstraint['mode'];
-    focus?: ProbeContextFocus;
+    focus?: AgentFocus;
   },
 ): AgentRunPlan {
   return buildAgentRunPlan({
-    resolvedQuestion: input.question,
+    question: input.question,
     books: input.books,
     ...(input.focus ? { focus: input.focus } : {}),
     ...(input.lastQaPair ? { lastQaPair: input.lastQaPair } : {}),
+    ...labScopePlan(input.books, webAllowedFor(input.sourceConstraintMode)),
     sourceConstraintMode: input.sourceConstraintMode,
     researchSessionId: input.researchSessionId,
     conversationId: input.conversationId,
@@ -147,10 +166,11 @@ export function buildLabFreePlan(
   input: LabPlanInput & { webAllowed: boolean; softBookPreference: boolean },
 ): AgentRunPlan {
   const packet = assembleTaskPacket({
-    resolvedQuestion: input.question,
+    question: input.question,
     books: input.books,
     environment: labEnvironment(input.books),
     ...(input.lastQaPair ? { lastQaPair: input.lastQaPair } : {}),
+    ...labScopePlan(input.books, input.webAllowed),
     policy: { webAllowed: input.webAllowed },
     researchSessionId: input.researchSessionId,
     conversationId: input.conversationId,

@@ -11,7 +11,13 @@ import { chatComplete } from '../../llm/llmClient';
 import type { LlmMessage } from '../../llm/types';
 import { withLlmTrace } from '../traceLlm';
 import { parseJsonLoose } from '../../jsonParse';
-import { parseRef, type ConversationTurn, type RollingSummary, type SummaryPatch } from '../protocol';
+import {
+  parseRef,
+  type ConversationTurn,
+  type MemoryScope,
+  type RollingSummary,
+  type SummaryPatch,
+} from '../protocol';
 import { estimateConversationTokens, TOKEN_BUDGET } from '../tokens';
 import { applySummaryPatch, assertSummaryPatch, type ApplyPatchResult } from './patch';
 
@@ -112,7 +118,6 @@ const SUMMARY_PATCH_SCHEMA = `SummaryPatch 字段（全部可选，除 summarize
 - resolveThreadSourceIds: [string]（把「当初在这条消息里提出的」未决问题标记为已解决；
     旧摘要状态 openThreads 里每条都带 sourceMessageId，直接填那个 id 即可，不必复述原文）
 - addCorrections: [{ sourceMessageId: string, supersededRef: string, correction: string }]
-- setPendingDecisionRef: string | null
 枚举值必须逐字使用上面的英文字面量，不要翻译；数组字段的每个元素都必须填齐全部字段，
 缺字段的元素会被整条丢弃。`;
 
@@ -203,6 +208,8 @@ async function generateAndApply(params: {
   sourceHash: string;
   mode: 'update' | 'rebuild';
   generate: SummaryPatchGenerator;
+  /** 新条目的范围盖章器（§4.2）；本层只透传，回查在接线层（maintenance.ts） */
+  scopeOf?: (sourceMessageId: string) => MemoryScope | undefined;
 }): Promise<ApplyPatchResult> {
   // 空消息段没有任何可派生的覆盖游标——调用方应在此之前就跳过，走到这里说明接线出错。
   // 用下标而非 Array.prototype.at：tsconfig 的 lib 目标尚未到 ES2022
@@ -227,6 +234,7 @@ async function generateAndApply(params: {
     coveredThroughMessageId: last.messageId,
     summarizerVersion: SUMMARIZER_VERSION,
     refValidator: refValidatorFromTurns(params.refScope),
+    ...(params.scopeOf ? { scopeOf: params.scopeOf } : {}),
   });
 }
 
@@ -247,6 +255,7 @@ export function updateRollingSummary(params: {
   evictedTurns: ConversationTurn[];
   coveredTurns: ConversationTurn[];
   generate: SummaryPatchGenerator;
+  scopeOf?: (sourceMessageId: string) => MemoryScope | undefined;
 }): Promise<ApplyPatchResult> {
   return generateAndApply({
     conversationId: params.conversationId,
@@ -256,6 +265,7 @@ export function updateRollingSummary(params: {
     sourceHash: computeChainedSourceHash(params.prev?.sourceHash ?? null, params.evictedTurns),
     mode: 'update',
     generate: params.generate,
+    ...(params.scopeOf ? { scopeOf: params.scopeOf } : {}),
   });
 }
 
@@ -286,6 +296,7 @@ export function rebuildRollingSummary(params: {
   refScope?: ConversationTurn[];
   chainFrom?: string | null;
   generate: SummaryPatchGenerator;
+  scopeOf?: (sourceMessageId: string) => MemoryScope | undefined;
 }): Promise<ApplyPatchResult> {
   return generateAndApply({
     conversationId: params.conversationId,
@@ -295,5 +306,6 @@ export function rebuildRollingSummary(params: {
     sourceHash: computeChainedSourceHash(params.chainFrom ?? null, params.coveredTurns),
     mode: 'rebuild',
     generate: params.generate,
+    ...(params.scopeOf ? { scopeOf: params.scopeOf } : {}),
   });
 }

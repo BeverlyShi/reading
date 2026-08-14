@@ -1,45 +1,44 @@
 /**
  * agentAnswerActor.ts — agent 循环的接线层（硬切阶段 4）
  *
- * investigate 分支的唯一 actor：把冻结任务包交给 agent 驱动器跑完一整轮「检索 → 作答」，
+ * 唯一执行 actor：把冻结任务包交给 agent 驱动器跑完一整轮「检索 → 作答」，
  * 再把驱动器的结构化事件翻成既有 runtime 事件（进度 UI / trace 消费方零改动），最后把答案
  * 正文里的 [[cite:src_N]] 晋升成 Evidence 并渲染成 FinalAnswer。
  *
  * 与旧 research + Gate + Compose + Repair + Finalize 五段链的关系：那五段全部塌缩进这里的
- * 一个幂等 operation（`taskId:agent:probeAttempt`）。中途没有第二个模型环节，因此也没有
+ * 一个幂等 operation（`taskId:agent:0`）；此外只有本轮范围解析单独占一个（`taskId:scope:0`，
+ * 它也调模型、也必须重放同一个结果）。中途没有第二个模型环节，因此也没有
  * 「Gate 判失败 → 修一次 → 再判」这类跨状态往返——护栏在驱动器内，出口校验只打标不拦截。
  */
 
 import {
   assertFinalAnswer,
-  assertProbeDecision,
-  isValidatedExplicitConversationConstraint,
-  isValidatedPriorAnswer,
   parseRef,
   type AgentBlocked,
+  type ConversationTurn,
   type FinalAnswer,
   type FrozenTask,
   type ResourceDescriptor,
-  type RollingSummary,
-  type TranscriptEntry,
+  type SummaryReferent,
+  type TaskScope,
 } from './protocol';
 import { annotateEnvSwitches, environmentTagOf } from './conversationEnv';
 import { operationId, runIdempotentOperation } from './operation';
 import { emitRuntimeEvent } from './runtimeEvents';
-import { registryStore, conversationStore, summaryStore } from './persistence';
+import { registryStore, conversationStore, summaryStore, toolTraceStore } from './persistence';
 import { closeAgentSession, ensureAgentSession } from './agent/agentSession';
 import type { AgentBookRef, AgentQaPair, AgentRecalledMemories } from './agent/contextAssembly';
-import { buildAgentRunPlan } from './agent/runPlan';
+import { buildAgentRunPlan, webAllowedFor } from './agent/runPlan';
 import { LIBRARY_LIST_LIMIT } from './agent/agentSystemPrompt';
-import { isSummaryUsable, trimRecentTurns } from './context/probeContext';
+import { isSummaryUsable, trimRecentTurns } from './context/conversationMemory';
+import { allBuckets } from './summary/scopedBuckets';
+import { assertResolvedTaskScope, resolveTaskScopeFor } from './context/taskScopeWiring';
+import { createDriverEventAdapter, sandboxScopeSummary, summarizeToolArgs } from './agentRunEventAdapter';
 import { TOKEN_BUDGET } from './tokens';
-import { SEARCH_BOOK, SEARCH_WEB } from './agent/tools';
-import type { AgentRunEvent } from './agent/agentDriver';
-import type { FrozenTaskPacket } from './agent/contextAssembly';
 import { listLibraryResources, resolveResources, searchableBookIds } from './research/resourceResolver';
-import { CLOSURE_GUARD_KINDS, finalizeAgentAnswer } from './answer/finalizeAgentAnswer';
+import { finalizeAgentAnswer } from './answer/finalizeAgentAnswer';
 import { fetchChunkSentences } from '../citationLocator';
-import { traceV2AgentLoop, traceV2AnswerFinalize, traceV2Transcript } from './traceAdapter';
+import { traceV2AgentLoop, traceV2AnswerFinalize } from './traceAdapter';
 import { normalizeBlockedReasonCode } from './recovery';
 import type { AgentWorkflowServices } from './services';
 import { taskFor, withPhaseEvents, type WorkflowActorInput } from './workflowActorShared';
@@ -63,6 +62,14 @@ export class AgentRunBlockedError extends Error {
 export function isAgentRunBlocked(error: unknown): error is AgentRunBlockedError {
   return error instanceof AgentRunBlockedError;
 }
+
+/**
+ * 近期原文的读库条数。与摘要维护的加载窗口（summary/maintenance.ts MAINTENANCE_LOAD_LIMIT）
+ * 取同一个 60：两边条数一致、token 预算又都是 recentMax，逐字窗口挤出的那一段才恰好等于
+ * 摘要该覆盖的那一段——条数对不上就会重新裂出「既不在窗口、也没进摘要」的记忆黑带。
+ * 真正的把关是 TOKEN_BUDGET.recentMax（trimRecentTurns），条数只是读库的粗上界。
+ */
+const RECENT_TURNS_LOAD_LIMIT = 60;
 
 /**
  * 本次可检索的书 = 环境相关书 ∪ 全库可检索书（C.1）。
@@ -111,13 +118,13 @@ async function booksFor(task: FrozenTask): Promise<{ books: AgentBookRef[]; libr
 }
 
 /**
- * 最近一轮问答对。本轮的 user 消息在 appEntry 里先于任务启动就已落库，按 id 剔除；
- * 老数据/评测路径可能没有 userMessageId，所以还要从尾部倒着找最后一条 assistant——
- * 只按「最后两条」取会把用户刚问的这句话当成「上一轮的问题」，或者干脆取不到对。
+ * 最近一轮问答对。从召回记忆已经取回的那份轮次里派生（剔除本轮 user 消息之后的原始文本），
+ * 不再为它单独查一次库——同一份数据查两遍只是多一次往返。
+ *
+ * 从尾部倒着找最后一条 assistant，而不是取最后两条：用户可能连问两句没等回答，
+ * 只按「最后两条」取会把他刚问的这句话当成「上一轮的问题」，或者干脆取不到对。
  */
-async function lastQaPairFor(task: FrozenTask): Promise<AgentQaPair | undefined> {
-  const turns = (await conversationStore.loadRecentTurns(task.request.conversationId, 6))
-    .filter(turn => turn.messageId !== task.request.userMessageId);
+function lastQaPairOf(turns: readonly ConversationTurn[]): AgentQaPair | undefined {
   const answerIndex = turns.map(turn => turn.role).lastIndexOf('assistant');
   const question = answerIndex > 0 ? turns[answerIndex - 1] : undefined;
   if (!question || question.role !== 'user') return undefined;
@@ -125,72 +132,144 @@ async function lastQaPairFor(task: FrozenTask): Promise<AgentQaPair | undefined>
 }
 
 /**
- * 会话记忆 → 冻结包的召回槽（Probe 旁路后摘要断链的修复）。
- *
- * Probe 旁路（probe/probeBypass.ts）之后 loadProbeContext 不再被调用，滚动摘要与近期原文
- * 就没有了注入点，agent 只看得到 lastQaPairFor 取的那一对问答——「你刚才说的第二点」这类
- * 隔了几轮的追问必然落空。这里把两者按 probe 时代的同一套判据取回来：摘要只认 isSummaryUsable
+ * 会话记忆 → 冻结包的召回槽。滚动摘要与近期原文都由 agent 直接读取：摘要只认 isSummaryUsable
  * （current + schema 匹配 + 结构完整），近期原文按 TOKEN_BUDGET.recentMax 用 trimRecentTurns 截断。
  *
  * 本轮的 user 消息在 appEntry 里先于任务启动就已落库，按 id 剔除——它已经作为
- * resolvedQuestion 单独注入，留在记忆里就是双份。
+ * 最后一条 user message 单独注入，留在记忆里就是双份。
  *
  * 回灌前按 env 列插入环境切换标注（conversationEnv.annotateEnvSwitches）：会话键全局唯一
  * 之后，二十轮旧对话逐字回灌时模型看不出「用户已经换了主题」，「这个主题」只能落回旧书。
+ *
+ * 顺带返回摘要里的指代索引 referents：范围解析（§4.3）判断对话指代（「刚才那本」）要用它，
+ * 而摘要在这里已经读过一次——为它再查一次库只是多一次往返。
+ *
+ * envChanged 一并回吐（先按页面环境算）：它的最终判据要等范围解析出来才定得下（见
+ * envChangedFor），而范围解析又要吃这里的 referents / recentTurns，顺序上只能先算后修。
+ *
+ * lastQaPair 同样在这里派生：它要的原文就在这份轮次里（截断与环境标注之前的那一份）。
+ *
+ * 裁剪本身打一条 trace（recent_turns_trimmed）：这一刀在 context provider 流水线之前落下，
+ * 被砍掉的轮次连 context_manifest 都记不上账——「没进 prompt 的必须查得到」。
  */
-async function recalledMemoriesFor(task: FrozenTask): Promise<AgentRecalledMemories> {
+async function recalledMemoriesFor(
+  task: FrozenTask,
+  researchSessionId: string,
+): Promise<{
+  memories: AgentRecalledMemories;
+  referents: SummaryReferent[];
+  envChanged: boolean;
+  lastQaPair: AgentQaPair | undefined;
+}> {
   const conversationId = task.request.conversationId;
   const [turnsRaw, summary] = await Promise.all([
-    conversationStore.loadRecentTurns(conversationId, 20),
+    conversationStore.loadRecentTurns(conversationId, RECENT_TURNS_LOAD_LIMIT),
     summaryStore.loadRollingSummary(conversationId),
   ]);
+  const lastTurn = turnsRaw[turnsRaw.length - 1];
   const turns = task.request.userMessageId
     ? turnsRaw.filter(turn => turn.messageId !== task.request.userMessageId)
-    : turnsRaw;
+    : lastTurn?.role === 'user'
+        && lastTurn.content.trim() === task.request.userMessage.trim()
+      ? turnsRaw.slice(0, -1)
+      : turnsRaw;
   const currentEnv = environmentTagOf(task.request.focus);
+  const keptTurns = trimRecentTurns(turns, TOKEN_BUDGET.recentMax);
+  const keptIds = new Set(keptTurns.map(turn => turn.messageId));
+  const droppedMessageIds = turns.filter(turn => !keptIds.has(turn.messageId)).map(turn => turn.messageId);
+  traceV2AgentLoop(researchSessionId, {
+    stage: 'recent_turns_trimmed',
+    loaded: turns.length,
+    kept: keptTurns.length,
+    dropped: droppedMessageIds.length,
+    droppedMessageIds,
+  });
   const usableSummary = isSummaryUsable(summary) ? summary : undefined;
   // 摘要生成时的环境从它覆盖到的那条消息回查：环境挂在消息上，摘要自身没有这一位
   const summaryEnv = usableSummary
     ? await conversationStore.loadMessageEnv(conversationId, usableSummary.coveredThroughMessageId)
     : undefined;
-  const summaryText = usableSummary
-    ? summaryDigest(usableSummary, { envChanged: Boolean(summaryEnv) && summaryEnv !== currentEnv })
-    : undefined;
+  const envChanged = Boolean(summaryEnv) && summaryEnv !== currentEnv;
   return {
-    ...(summaryText ? { summaryText } : {}),
-    recentTurns: annotateEnvSwitches(
-      trimRecentTurns(turns, TOKEN_BUDGET.recentMax)
-        .map(turn => ({ role: turn.role, content: turn.content, ...(turn.env ? { env: turn.env } : {}) })),
-      currentEnv,
-    ),
+    memories: {
+      // 只取数不投影：安全字段过滤、scope 投影与 envChanged 剥离都在 SessionSummaryProvider
+      ...(usableSummary ? { summary: { state: usableSummary.state, envChanged } } : {}),
+      recentTurns: annotateEnvSwitches(
+        keptTurns.map(turn => ({
+          role: turn.role,
+          content: turn.content,
+          messageId: turn.messageId,
+          ...(turn.env ? { env: turn.env } : {}),
+        })),
+        currentEnv,
+      ),
+    },
+    // 换过环境就不给 referents，同 summaryDigest 的口径：它们是把指代拉向旧对象的力量本身，
+    // 拿它去解析「这个主题」只会把范围定回上一个主题的书
+    //
+    // 全局桶与各 scope 桶的指代**一起给**（§4.2）：这一步正是在解析本轮范围，范围还没定下来，
+    // 按范围先筛一遍是循环论证；漏给某个桶的指代只会让「刚才那本」解析不出来。
+    referents: envChanged
+      ? []
+      : (usableSummary ? allBuckets(usableSummary.state).flatMap(bucket => bucket.referents) : []),
+    envChanged,
+    lastQaPair: lastQaPairOf(turns),
   };
 }
 
 /**
- * 摘要的安全投影文本（口径同 probe/payload.ts summaryBlock）：版本 / 哈希 / 覆盖指针不外泄，
- * activeGoal 明确改名 historicalGoal（不能与本轮问题争夺「当前目标」），约束与旧回答只出
- * 已验证条目。指代索引 referents 一并带上——「第二点」「那本书」正是靠它落到具体对象。
+ * envChanged 的最终判据（P1-3）：页面环境变了 **且** 本轮范围不是用户明说的。
  *
- * envChanged（本轮环境与摘要生成时的环境不同）时剥掉 historicalGoal 与 referents：这两项
- * 是把指代拉向旧对象的力量本身，用户已经换到新主题时它们只会让「这个主题」继续落回旧书；
- * 事实性的 priorAnswers 保留（换主题不会让「上次答过什么」变成假的）。
+ * 只看页面会误伤显式提问：用户人在主题 C 的页面上说「把主题 A 和 B 的观点综合起来」，范围
+ * 已经正确解析成 explicit [A,B]，可 currentEnv（C）与摘要环境不同，historicalGoal 与 referents
+ * 照样被剥掉——用户已经把要哪些资料说死了，他停在哪一页与该带哪些记忆无关。
+ * current_environment / library 仍按页面判：那两种模式下范围本来就是从「用户在哪」推出来的，
+ * 换了环境就是换了话题。
  */
-function summaryDigest(summary: RollingSummary, opts?: { envChanged?: boolean }): string {
-  const { activeGoal, constraints, priorAnswers, referents, ...rest } = summary.state;
-  const envChanged = opts?.envChanged ?? false;
-  const projection = {
-    ...rest,
-    ...(envChanged ? {} : { referents }),
-    ...(activeGoal && !envChanged ? { historicalGoal: activeGoal } : {}),
-    constraints: constraints.filter(isValidatedExplicitConversationConstraint),
-    priorAnswers: priorAnswers.filter(isValidatedPriorAnswer).map(answer => ({
-      messageRef: answer.messageRef,
-      summary: answer.summary,
-      evidenceIds: answer.evidenceIds,
-      limitations: answer.limitations,
-    })),
-  };
-  return JSON.stringify(projection);
+function envChangedFor(envChanged: boolean, mode: TaskScope['mode']): boolean {
+  return envChanged && mode !== 'explicit';
+}
+
+/** envChanged 定案后回填进召回槽（摘要投影的剥离判据在 Provider 侧读它） */
+function withEnvChanged(memories: AgentRecalledMemories, envChanged: boolean): AgentRecalledMemories {
+  return memories.summary
+    ? { ...memories, summary: { ...memories.summary, envChanged } }
+    : memories;
+}
+
+/**
+ * 本轮范围写回提问消息（§4.2）：摘要更新是任务结束后的异步批处理，一批可能横跨多轮、
+ * 多个范围，只有按 sourceMessageId 回查才能给每个新条目盖对章——所以 scope 挂在消息上。
+ *
+ * 失败只 warn 不上抛：范围留痕丢了，最坏结果是那几条摘要没有 scope、每轮都注入（啰嗦）；
+ * 而让一次 UPDATE 失败把用户的提问打断，是实打实的功能损失。
+ */
+async function recordMessageScope(task: FrozenTask, scope: { topicIds: string[]; bookIds: string[] }): Promise<void> {
+  if (!task.request.userMessageId) return;
+  try {
+    await conversationStore.setMessageScope(
+      task.request.conversationId,
+      task.request.userMessageId,
+      { topicIds: scope.topicIds, bookIds: scope.bookIds },
+    );
+  } catch (e) {
+    console.warn('[agentV2] 本轮范围写回消息失败（不影响提问）:', e);
+  }
+}
+
+/**
+ * 任务收尾时清一遍 Tool Trace 缓存（§4.5）。
+ *
+ * 清的是草稿纸不是档案：被答案引用的内容在定稿时已经晋升进 Evidence Ledger（永久、逐字
+ * 验真），缓存条目此后不再被任何东西引用，删掉不影响任何已发布答案的引用。
+ * 失败只 warn：清理是整洁性维护，让它把一次已经答完的提问变成失败才是真损失。
+ */
+async function pruneToolTraceCache(): Promise<void> {
+  try {
+    await toolTraceStore.pruneToolTraces();
+  } catch (e) {
+    console.warn('[agentV2] Tool Trace 缓存清理失败（不影响本次作答）:', e);
+  }
 }
 
 export function createAgentAnswerActor(services: AgentWorkflowServices) {
@@ -199,31 +278,63 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
   return {
     agentRun: async (input: WorkflowActorInput, signal: AbortSignal): Promise<FinalAnswer> => {
       const task = await taskFor(services, input.taskId);
-      const probeOp = await services.repository.loadOperation(
-        operationId(task.taskId, 'probe', input.probeAttempt),
-      );
-      if (probeOp?.status !== 'completed') throw new Error('Agent run requires a completed probe decision');
-      assertProbeDecision(probeOp.result);
-      const decision = probeOp.result;
-      if (decision.kind !== 'investigate') throw new Error('Agent run requires investigate decision');
       const driver = services.agentDriver;
-      if (!driver) throw new Error('agentDriver service is not configured for investigate tasks');
 
       const session = await ensureAgentSession({
         taskId: task.taskId,
         conversationId: task.request.conversationId,
         contract: task.contract,
       });
-      const { books, libraryOmitted } = await booksFor(task);
-      const lastQaPair = await lastQaPairFor(task);
-      const recalledMemories = await recalledMemoriesFor(task);
+      // 取书与取记忆互不相干，并行跑；范围解析仍排在两者之后——它吃的正是这两份产出
+      const [{ books, libraryOmitted }, { memories, referents, envChanged, lastQaPair }] = await Promise.all([
+        booksFor(task),
+        recalledMemoriesFor(task, session.researchSessionId),
+      ]);
+      // 范围解析自己走一个幂等 operation：它要调一次模型、要查一遍项目表，而重放时
+      // referents / 近期原文都已经变了，重算很可能解析出另一个沙箱——同一 operationId
+      // 必须拿到同一个范围，否则幂等重跑会给出另一份答案（见 protocol/contextCompiler.ts）
+      const scope = await runIdempotentOperation({
+        repository: services.repository,
+        task,
+        phase: 'research',
+        operationId: operationId(task.taskId, 'scope'),
+        attempt: 0,
+        recover: input.recover,
+        now,
+        validate: assertResolvedTaskScope,
+        execute: () => resolveTaskScopeFor(
+          {
+            question: task.request.userMessage,
+            ...(task.request.focus ? { focus: task.request.focus } : {}),
+            webAllowed: webAllowedFor(task.contract.sourceConstraint.mode),
+          },
+          books,
+          referents,
+          memories.recentTurns,
+        ),
+      });
+      const recalledMemories = withEnvChanged(memories, envChangedFor(envChanged, scope.scope.mode));
+      traceV2AgentLoop(session.researchSessionId, {
+        stage: 'task_scope',
+        scope: scope.scope,
+        grant: scope.grant,
+        reason: scope.reason,
+        rejectedIds: scope.rejectedIds,
+        degraded: scope.degraded,
+      });
+      await recordMessageScope(task, scope.scope);
       const { packet, softBookPreference } = buildAgentRunPlan({
-        resolvedQuestion: task.contract.resolvedQuestion ?? decision.resolvedQuestion,
+        question: task.request.userMessage,
         books,
         ...(task.request.focus ? { focus: task.request.focus } : {}),
         libraryOmitted,
         ...(lastQaPair ? { lastQaPair } : {}),
         recalledMemories,
+        taskScope: scope.scope,
+        retrievalGrant: scope.grant,
+        knownTopicIds: scope.knownTopicIds,
+        // 批次 A 之前落库的解析结果没有这一位，重放读回来即 undefined——照缺省不展开处理
+        ...(scope.topicMemberBooks ? { topicMemberBooks: scope.topicMemberBooks } : {}),
         sourceConstraintMode: task.contract.sourceConstraint.mode,
         researchSessionId: session.researchSessionId,
         conversationId: task.request.conversationId,
@@ -232,23 +343,20 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
       const emit = (event: Parameters<typeof emitRuntimeEvent>[2]) =>
         emitRuntimeEvent(services.eventSink, task, event, now);
 
-      const id = operationId(task.taskId, 'agent', input.probeAttempt);
+      const id = operationId(task.taskId, 'agent');
       return withPhaseEvents(services, task, 'research', now, () => runIdempotentOperation({
         repository: services.repository,
         task,
         phase: 'research',
         operationId: id,
-        attempt: input.probeAttempt,
+        attempt: 0,
         recover: input.recover,
         now,
         validate: assertFinalAnswer,
         execute: async () => {
-          emit({
-            type: 'research_loop_started',
-            scopeSummary: books.length > 0
-              ? books.map(book => `《${book.title}》`).join('、')
-              : '无可检索的书（仅联网）',
-          });
+          // 按沙箱（packet.searchableBookIds）拼，不按 books：后者是「焦点 ∪ 全库清单」，
+          // 范围收窄到三本时报四十本书名，是在骗用户
+          emit({ type: 'research_loop_started', scopeSummary: sandboxScopeSummary(packet) });
           const onDriverEvent = createDriverEventAdapter(packet, session.researchSessionId, emit);
           const result = await driver.run({
             packet,
@@ -265,6 +373,7 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
 
           if (result.kind === 'error') {
             await closeAgentSession(session.researchSessionId, 'blocked');
+            await pruneToolTraceCache();
             // 不落 completed operation：这次没有交付物，重放要重跑，不是回放一份空壳
             throw new AgentRunBlockedError(
               result.message ?? '检索中断，未能完成本次研究。',
@@ -304,174 +413,10 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
             answerBody: finalAnswer.body,
           });
           await closeAgentSession(session.researchSessionId, coverage === 'partial' ? 'partial' : 'completed');
+          await pruneToolTraceCache();
           return finalAnswer;
         },
       }));
     },
   };
-}
-
-/** 工具参数摘要：进度文案只展示 query / url，不外泄完整参数对象 */
-function summarizeToolArgs(argsJson: string): string {
-  try {
-    const parsed: unknown = JSON.parse(argsJson || '{}');
-    if (typeof parsed !== 'object' || parsed === null) return '';
-    const args = parsed as Record<string, unknown>;
-    const value = args.query ?? args.url;
-    return typeof value === 'string' ? value : '';
-  } catch {
-    return '';
-  }
-}
-
-/**
- * 第一轮工具调用暴露出来的检索范围（C.3）。
- *
- * 范围判断内化进 prompt 之后，「模型到底决定搜哪几本」只有第一轮的 tool_calls 看得出来——
- * 这里读那一轮的参数拼展示串，零额外模型调用。不传 bookId = 在全部可检索的书内搜，不拼
- * 四十个书名（书单进不了一行副标题，也不是用户想看的信息）。
- */
-function scopeSummaryOf(
-  calls: ReadonlyArray<{ name: string; args: string }>,
-  packet: FrozenTaskPacket,
-): string {
-  const titles: string[] = [];
-  let allBooks = false;
-  let web = false;
-  for (const call of calls) {
-    if (call.name === SEARCH_WEB) web = true;
-    if (call.name !== SEARCH_BOOK) continue;
-    const bookId = bookIdOf(call.args);
-    if (!bookId) {
-      allBooks = true;
-      continue;
-    }
-    const title = `《${packet.bookTitles.get(bookId) ?? bookId}》`;
-    if (!titles.includes(title)) titles.push(title);
-  }
-  const parts: string[] = [];
-  if (allBooks) parts.push(`全部可检索的书（${packet.searchableBookIds.length} 本）`);
-  else if (titles.length > 0) parts.push(titles.join('、'));
-  if (web) parts.push('联网');
-  return parts.join(' + ');
-}
-
-function bookIdOf(argsJson: string): string {
-  try {
-    const parsed: unknown = JSON.parse(argsJson || '{}');
-    if (typeof parsed !== 'object' || parsed === null) return '';
-    const bookId = (parsed as Record<string, unknown>).bookId;
-    return typeof bookId === 'string' ? bookId.trim() : '';
-  } catch {
-    return '';
-  }
-}
-
-/**
- * 驱动器事件 → runtime 事件的适配器（带一次性的范围外显）。
- *
- * 之所以要工厂而不是纯函数：research_scope_decided 每次运行只发一次，去重位得挂在这一次
- * 运行上。第一轮直接 final_answer（不调工具）时不发——那时没有「范围」这回事，三阶段卡
- * 靠 hasContent 推进，不会留白。
- */
-export function createDriverEventAdapter(
-  packet: FrozenTaskPacket,
-  researchSessionId: string,
-  emit: (event: Parameters<typeof emitRuntimeEvent>[2]) => void,
-): (event: AgentRunEvent) => void {
-  let scopeEmitted = false;
-  return event => {
-    if (
-      !scopeEmitted
-      && event.type === 'model_call'
-      && event.round === 1
-      && event.decision.kind === 'tool_calls'
-    ) {
-      const scopeSummary = scopeSummaryOf(event.decision.calls, packet);
-      // 一个工具都认不出来时不发空事件：宁可退回 loop_started 的兜底文案
-      if (scopeSummary) {
-        scopeEmitted = true;
-        emit({ type: 'research_scope_decided', scopeSummary });
-      }
-    }
-    adaptDriverEvent(event, researchSessionId, emit);
-  };
-}
-
-/**
- * 驱动器事件 → runtime 事件 + trace。事件 schema 一律不动：进度 UI（appEntry
- * progressEventFrom）与评测采集器读的还是原来那几个 kind，只是发射点换了人。
- *
- * 轮次口径：驱动器的 round 从 1 起，runtime 的 turnIndex 从 0 起（progressEventFrom 会 +1
- * 展示），这里减一对齐，不改事件语义。
- */
-function adaptDriverEvent(
-  event: AgentRunEvent,
-  researchSessionId: string,
-  emit: (event: Parameters<typeof emitRuntimeEvent>[2]) => void,
-): void {
-  switch (event.type) {
-    case 'round_started':
-      emit({ type: 'research_turn_started', turnIndex: event.round - 1 });
-      break;
-    case 'model_call': {
-      const entry: TranscriptEntry = {
-        kind: 'assistant',
-        turnIndex: event.round - 1,
-        ordinal: 0,
-        toolCalls: event.decision.kind === 'tool_calls'
-          ? event.decision.calls.map((call, index) => ({
-              toolUseId: `agent_${event.round}_${index}`,
-              tool: call.name,
-              input: { args: call.args },
-            }))
-          : [],
-      };
-      traceV2Transcript(researchSessionId, entry);
-      break;
-    }
-    case 'tool_result':
-      emit({
-        type: 'research_tool_finished',
-        tool: event.tool,
-        status: event.resultCount > 0 ? 'ok' : 'empty',
-        summary: summarizeToolArgs(event.args),
-        hits: event.resultCount,
-      });
-      traceV2Transcript(researchSessionId, {
-        kind: 'tool_result',
-        turnIndex: event.round - 1,
-        ordinal: 1,
-        toolUseId: `agent_${event.round}_${event.tool}`,
-        content: event.evidenceAliases.join('、'),
-      });
-      break;
-    case 'guard':
-      if (CLOSURE_GUARD_KINDS.has(event.kind)) {
-        emit({ type: 'research_forced_closure', reason: event.kind, turnIndex: event.round - 1 });
-      }
-      // dedup 拦截没有对应的 runtime 事件（进度 UI 不该展示「这次调用被去重吞了」），
-      // 但它是「模型原地打转」的唯一证据，落 trace
-      traceV2AgentLoop(researchSessionId, {
-        stage: 'guard',
-        kind: event.kind,
-        detail: event.detail,
-        round: event.round,
-      });
-      break;
-    case 'exit_check':
-      traceV2AgentLoop(researchSessionId, { stage: 'exit_check', ...event.result });
-      break;
-    case 'final':
-      traceV2AgentLoop(researchSessionId, {
-        stage: 'final',
-        status: event.kind,
-        rounds: event.rounds,
-        usageTotal: event.usageTotal,
-        ...(event.message ? { message: event.message } : {}),
-      });
-      break;
-    default:
-      break;
-  }
 }

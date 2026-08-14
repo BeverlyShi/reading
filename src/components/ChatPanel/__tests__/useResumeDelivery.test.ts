@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { useState } from 'react';
 import { useResumeDelivery } from '../hooks/useResumeDelivery';
 import { publishResumeDelivery, __resetResumeDeliveryForTest } from '@/services/agentV2/resumeDelivery';
-import { GLOBAL_CONVERSATION_KEY } from '@/services/conversationKey';
+import { DEFAULT_SESSION_ID } from '@/services/conversationKey';
 import type { AIChatMessage } from '@/services/aiChatService';
 
 afterEach(() => {
@@ -24,10 +24,10 @@ function useHarness(convKey: string) {
 
 describe('useResumeDelivery', () => {
   it('匹配会话追加 + 按 id 去重 + resumedIds 记录（answer 记，notice 不记）', () => {
-    const { result, unmount } = renderHook(() => useHarness(GLOBAL_CONVERSATION_KEY));
+    const { result, unmount } = renderHook(() => useHarness(DEFAULT_SESSION_ID));
 
     act(() => {
-      publishResumeDelivery({ conversationId: GLOBAL_CONVERSATION_KEY, messageId: 'm1', content: '答案', kind: 'answer' });
+      publishResumeDelivery({ conversationId: DEFAULT_SESSION_ID, messageId: 'm1', content: '答案', kind: 'answer' });
     });
     expect(result.current.messages).toHaveLength(1);
     expect(result.current.messages[0]).toMatchObject({ id: 'm1', role: 'assistant', content: '答案' });
@@ -35,7 +35,7 @@ describe('useResumeDelivery', () => {
 
     // 同 id 重放（例如 loadHistory 恰好也含这条）：不重复追加
     act(() => {
-      publishResumeDelivery({ conversationId: GLOBAL_CONVERSATION_KEY, messageId: 'm1', content: '答案（重放）', kind: 'answer' });
+      publishResumeDelivery({ conversationId: DEFAULT_SESSION_ID, messageId: 'm1', content: '答案（重放）', kind: 'answer' });
     });
     expect(result.current.messages).toHaveLength(1);
 
@@ -47,7 +47,7 @@ describe('useResumeDelivery', () => {
 
     // notice：追加但不记入 resumedIds
     act(() => {
-      publishResumeDelivery({ conversationId: GLOBAL_CONVERSATION_KEY, messageId: 'm3', content: '任务已取消', kind: 'notice' });
+      publishResumeDelivery({ conversationId: DEFAULT_SESSION_ID, messageId: 'm3', content: '任务已取消', kind: 'notice' });
     });
     expect(result.current.messages).toHaveLength(2);
     expect(result.current.messages[1]).toMatchObject({ id: 'm3', role: 'assistant', content: '任务已取消' });

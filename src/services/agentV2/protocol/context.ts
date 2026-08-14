@@ -12,14 +12,13 @@
  *  - RollingSummary.referents 内嵌于此（本阶段不单独建指代索引表）。
  */
 
-import type {
-  AgentSchemaVersion,
-  AnswerRequirement,
-  ProbeContextFocus,
-  SourceConstraint,
-} from './shared';
-
-/** 滚动摘要自身的 schema 版本（独立于协议 AGENT_V2_SCHEMA_VERSION，随摘要结构演进） */
+/**
+ * 滚动摘要自身的 schema 版本（独立于协议 AGENT_V2_SCHEMA_VERSION，随摘要结构演进）。
+ *
+ * 加 scope（§4.2）刻意**不 bump**：bump 会让存量摘要全部被读成 stale，等于一次集体失忆，
+ * 正好违反「错只许朝啰嗦倒，不许朝遗忘倒」。scope 是纯可选字段，旧 state 少这一位时
+ * 就是「会话全局桶、每轮必注入」——向后兼容且零遗忘，不需要版本位来区分。
+ */
 export const SUMMARY_SCHEMA_VERSION = 1 as const;
 
 // ───────────────────────── 会话记忆原语 ─────────────────────────
@@ -46,7 +45,7 @@ export interface RecalledTurn {
 // [BEV-361 停用] RefLabel / RefPreview 上移到 protocol/shared.ts —— AgentRequest 需要引用
 // 焦点类型（发送时冻结），而 context.ts 已 import shared.ts，不上移就得写类型循环 import。
 // 此处改为 re-export，既有 import 路径不变。原文已归档至 BEV-361 评论区（BEV-366 清理）。
-export type { RefLabel, RefPreview, ProbeContextFocus } from './shared';
+export type { AgentFocus, RefLabel, RefPreview } from './shared';
 
 // ───────────────────────── 滚动摘要（需求 §3）─────────────────────────
 
@@ -59,20 +58,80 @@ export type RollingSummaryStatus = 'current' | 'stale' | 'rebuilding' | 'failed'
 export type SummaryMemoryProvenance = 'explicit_user' | 'assistant_message' | 'model_summary';
 export type SummaryMemoryValidation = 'validated' | 'unvalidated';
 
+/**
+ * 摘要条目的归属范围（上下文架构方案 §4.2）：注入时按本轮 taskScope 投影，
+ * 不再靠展示名猜「这条记忆跟现在聊的是不是一回事」。
+ *
+ * 两个 id 都打，召回时**任一命中即注入**：书被移到别的主题后 topicId 那一侧失配，
+ * bookId 仍能把它捞回来。
+ *
+ * **它是可选项，不是必填项**（兜底规则一）：摘要更新器拿不准归属的条目一律留空，
+ * 留空即「会话全局桶」，每轮必注入。打错标签的代价不对称——多注入一条无关摘要最多啰嗦，
+ * 少注入一条相关摘要是用户察觉不到的静默失忆。
+ */
+export interface MemoryScope {
+  /** ⚠️ 与 TaskScope.topicIds 同一个 id 空间：研究主题（projects.id），不是书架分类标签 topics.id */
+  topicIds: string[];
+  bookIds: string[];
+}
+
+/** scope 是否「什么都没指向」——两侧都空的标签等于没打标签，一律走全局桶 */
+export function isEmptyScope(scope: MemoryScope | undefined): boolean {
+  return !scope || (scope.topicIds.length === 0 && scope.bookIds.length === 0);
+}
+
+/**
+ * 桶的归并键：两侧 id 各自排序后拼串（`t:A,B|b:x,y`）。写入侧靠它找桶、投影侧靠它排查，
+ * 全仓只有这一份实现——两份各自演进的键会让同一个范围写进两个桶，那正是分桶要解决的问题。
+ *
+ * 注意 key 相等是**严格相等**：显式问 A+B 时 key 是 `t:A,B|b:`，与只讨论 A 的 `t:A|b:`
+ * 不是同一个桶。这是对的——在 A+B 语境下定的目标不该覆盖只讨论 A 时定的目标；召回时靠
+ * 「桶的 scope 与本轮 taskScope 求交」把它捞回来，不靠 key 相等。
+ */
+export function scopeKey(scope: MemoryScope): string {
+  const topics = [...scope.topicIds].sort().join(',');
+  const books = [...scope.bookIds].sort().join(',');
+  return `t:${topics}|b:${books}`;
+}
+
+/** 历史目标条目：会话全局桶与各 scope 桶共用同一形状 */
+export interface SummaryGoal {
+  text: string;
+  sourceMessageId: string;
+  /** 归属范围（可选，缺省即全局桶，见 MemoryScope）；在桶里时与桶的 scope 一致 */
+  scope?: MemoryScope;
+}
+
+/** 用户在对话里补充的背景事实。scope 语义见 MemoryScope（可选，缺省即全局桶） */
+export interface SummaryUserContext {
+  text: string;
+  sourceMessageId: string;
+  scope?: MemoryScope;
+}
+
 export interface SummaryConstraint {
   type: 'source' | 'scope' | 'time' | 'format' | 'language' | 'depth';
   value: string;
+  /** 约束的**生效范围**（一轮 / 整个会话），与下面表示资料归属的 scope 字段无关 */
   scope: 'turn' | 'conversation';
   sourceMessageId: string;
   status: 'active' | 'superseded';
   provenance?: SummaryMemoryProvenance;
   validation?: SummaryMemoryValidation;
+  /**
+   * 资料归属范围（可选，缺省即全局桶，见 MemoryScope）。
+   * 别的条目类型上这个字段都叫 `scope`，只有这里叫 `memoryScope`——上面那个表示生效范围的
+   * `scope` 是既有持久化字段，改名会让存量摘要读不出来，让位的只能是新来的这个。
+   */
+  memoryScope?: MemoryScope;
 }
 
 export interface SummaryDecision {
   text: string;
   sourceMessageId: string;
   relatedRefs: string[];
+  /** 归属范围（可选，缺省即全局桶，见 MemoryScope） */
+  scope?: MemoryScope;
 }
 
 /** 指代索引项：派生数据，非权威。targetRef/lastMentionMessageId 必须真实存在，否则整份摘要标 stale */
@@ -81,10 +140,18 @@ export interface SummaryReferent {
   targetRef: string;
   label: string;
   lastMentionMessageId: string;
+  /** 归属范围（可选，缺省即全局桶，见 MemoryScope） */
+  scope?: MemoryScope;
 }
 
 export interface SummaryPriorAnswer {
   messageRef: string;
+  /**
+   * 当时问的原问题（可信写入侧从 resolvedQuestion 取，与 taskIdentityKey 同源）。可选：
+   * 存量摘要没有这个字段，而 schemaVersion 一动整份摘要就判不可用（见 conversationMemory），
+   * 记忆宁可缺一个字段也不能整份丢。
+   */
+  question?: string;
   summary: string;
   evidenceIds: string[];
   limitations: string[];
@@ -94,6 +161,8 @@ export interface SummaryPriorAnswer {
   taskIdentityKey?: string;
   sourceTaskId?: string;
   outputRef?: string;
+  /** 归属范围（可选，缺省即全局桶，见 MemoryScope） */
+  scope?: MemoryScope;
 }
 
 /** 只有经可信代码确认的用户显式会话约束才能跨任务生效。旧行缺字段时恒为 false。 */
@@ -114,6 +183,8 @@ export interface SummaryOpenThread {
   text: string;
   sourceMessageId: string;
   status: 'open' | 'resolved' | 'abandoned';
+  /** 归属范围（可选，缺省即全局桶，见 MemoryScope） */
+  scope?: MemoryScope;
 }
 
 export interface SummaryCorrection {
@@ -122,21 +193,58 @@ export interface SummaryCorrection {
   correction: string;
 }
 
+/**
+ * 一个范围下的独立记忆桶（方案 §4.2）。桶内各字段的更新互不影响别的桶——这是分桶与
+ * 「逐条贴 scope」的本质区别：**标签只管读，桶才管写**。
+ *
+ * 逐条贴标签解决的是「这条要不要注入」，解决不了「写入和裁剪时互不覆盖」：activeGoal 是
+ * 标量，主题 C 定了目标就把主题 A 的目标原地覆盖掉了，事后再精确的投影也救不回一个已经
+ * 不存在的值；referents 按 expression upsert，A 和 B 各自的「第二点」后者盖前者；共享
+ * token 预算下聊得久的主题会把别的主题整个挤出去。桶把这三件事各自关进自己的范围里。
+ *
+ * 桶内条目仍然带着自己的 scope 章（与桶的 scope 同值）：投影记账与线上排查都要看它，
+ * 而且条目从桶里被读出来合并进 digest 之后，那一份 scope 就是它唯一的出身证明。
+ */
+export interface ScopedSessionMemory {
+  scope: MemoryScope;
+  activeGoal?: SummaryGoal;
+  userProvidedContext: SummaryUserContext[];
+  decisions: SummaryDecision[];
+  referents: SummaryReferent[];
+  priorAnswers: SummaryPriorAnswer[];
+  openThreads: SummaryOpenThread[];
+}
+
+/**
+ * 滚动摘要的状态。
+ *
+ * **扁平数组 = 会话全局桶**，装着全部存量记忆与所有「拿不准归属」的新记忆；
+ * `scopedMemories` 是按范围分开的桶，只装拿到了非空 scope 的新记忆。
+ *
+ * 两者并存不是过渡态，是长期形态：存量数据永不迁移、永不搬家（搬家需要为每条历史记忆
+ * 重新判定归属，判错就是静默失忆），而「不确定归属的记忆本就该进全局桶每轮必注入」。
+ * 因此这里没有「等分桶铺开了就把扁平数组删掉」的路线图——它是全局桶的物理形态。
+ *
+ * constraints / corrections **只在全局桶**：约束与纠正是会话级的（「以后都用中文回答」
+ * 不属于某个主题，「刚才那句说错了」跟着被纠正的对象走而不是跟着资料走），分桶只会让它们
+ * 在别的主题下失效。
+ */
 export interface RollingSummaryState {
-  /** 持久化兼容名；Probe payload 中只能投影为 historicalGoal，绝不是当前任务目标。 */
-  activeGoal?: { text: string; sourceMessageId: string };
-  userProvidedContext: Array<{ text: string; sourceMessageId: string }>;
+  /** 持久化兼容名；注入 agent 时投影为 historicalGoal，绝不是当前任务目标。 */
+  activeGoal?: SummaryGoal;
+  userProvidedContext: SummaryUserContext[];
   constraints: SummaryConstraint[];
   decisions: SummaryDecision[];
   referents: SummaryReferent[];
   priorAnswers: SummaryPriorAnswer[];
   openThreads: SummaryOpenThread[];
   corrections: SummaryCorrection[];
-  pendingDecisionRef?: string;
+  /** 按范围分开的记忆桶；旧摘要没有这一位完全合法（缺省即「只有全局桶」） */
+  scopedMemories?: ScopedSessionMemory[];
 }
 
 /**
- * 滚动摘要 = 可重建的「对话状态索引」，只服务探测环。
+ * 滚动摘要 = 可重建的「对话状态索引」，服务 agent 的跨轮记忆。
  * schemaVersion 为摘要自身结构版本（= SUMMARY_SCHEMA_VERSION），随结构演进而 bump。
  */
 export interface RollingSummary {
@@ -180,63 +288,4 @@ export interface SummaryPatch {
    */
   resolveThreadSourceIds?: string[];
   addCorrections?: SummaryCorrection[];
-  setPendingDecisionRef?: string | null;
-}
-
-// ───────────────────────── 探测上下文（需求 §4）─────────────────────────
-
-/**
- * 解除 clarify / restricted 时回传给模型的决议。
- * 必须携带 selectedOption（含 label 与 targetRefs）——只给 optionId 时模型无从还原
- * 用户选的是哪个候选，既拼不出合法 ScopeTarget（label 必填），也会陷入重复澄清。
- */
-export interface ProbeContextDecision {
-  originalQuestion: string;
-  /** 用户自由文本（可能为空）；与 selectedOption 至少其一有值 */
-  freeText?: string;
-  selectedOption?: {
-    id: string;
-    label: string;
-    targetRefs?: string[];
-  };
-}
-
-export interface ProbeContextTask {
-  userMessage: string;
-  activeConstraints?: AnswerRequirement[];
-  /** 冻结任务的检索约束（book_only / web_required / no_retrieval），模型据此决定分流 */
-  sourceConstraint?: SourceConstraint;
-  /**
-   * BEV-361：从滚动摘要派生的「有效会话级来源约束」。与上面 per-task 的 sourceConstraint
-   * 分开：优先级为「本轮明确要求 > 有效会话级 > none」，合并由 probe/normalize 执行。
-   */
-  sessionSourceConstraint?: SourceConstraint;
-  /** BEV-361：用户在 restricted 卡片上「允许本次检索」。仅对本任务有效，不改全局设置 */
-  retrievalGrant?: 'allow_once';
-  pendingDecision?: ProbeContextDecision;
-}
-
-// [BEV-361 停用] ProbeContextFocus 上移到 protocol/shared.ts（同 RefLabel/RefPreview，
-// 原因见上）。此处已在文件顶部 re-export。原文已归档至 BEV-361 评论区（BEV-366 清理）。
-
-export interface ProbeContextMemory {
-  recentTurns: ConversationTurn[];
-  rollingSummary?: RollingSummary;
-  recalledTurns?: RecalledTurn[];
-}
-
-/** 探测阶段模型输入。由调用层（workflow actor）用纯 Builder 组装，ProbeService 直接消费 */
-export interface ProbeContext {
-  schemaVersion: AgentSchemaVersion;
-  task: ProbeContextTask;
-  focus: ProbeContextFocus;
-  memory: ProbeContextMemory;
-  /**
-   * BEV-380：焦点里书目类 ref（bookRef 生成的 book:<id>）→ 正文语言，供可引用资源清单
-   * 渲染时加语言标注（如「《The Window Has Closed》[英文]」），引导 search_books 的 query
-   * 语言与书籍正文对齐。ProbeContext 每次探测都重新组装、不落库，故这里追加字段不触碰
-   * 任何冻结契约的形状/前缀稳定性——与 AgentRequest.focus 用的 RefLabel 类型无关，
-   * 键为 bookId 而非 ref，不会被 ScopeTarget/RefLabel 等落库协议字段透传出去。
-   */
-  bookLanguages?: Record<string, 'zh' | 'en'>;
 }

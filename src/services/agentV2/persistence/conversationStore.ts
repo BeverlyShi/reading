@@ -12,7 +12,7 @@
  *  - 覆盖已有消息（编辑）即让该会话摘要失效：摘要的 sourceHash 由此不再匹配。
  */
 
-import type { ConversationTurn } from '../protocol';
+import type { ConversationTurn, MemoryScope } from '../protocol';
 import { agentDb, requireAgentDb, isoToMs, msToIso } from './agentDb';
 
 export interface AgentConversationRow {
@@ -114,50 +114,69 @@ export async function loadRecentTurns(
   }
 }
 
-/** 按 message id 取原始片段（远距离指代召回用），保持传入顺序 */
-export async function loadTurnsByIds(ids: string[]): Promise<ConversationTurn[]> {
-  const db = await agentDb();
-  if (!db || ids.length === 0) return [];
-  try {
-    const placeholders = ids.map(() => '?').join(',');
-    const rows = await db.select<MessageRow[]>(
-      `SELECT id, role, content, created_at, env FROM agent_messages WHERE id IN (${placeholders})`,
-      ids,
-    );
-    const byId = new Map(rows.map(r => [r.id, toTurn(r)]));
-    return ids.map(id => byId.get(id)).filter((t): t is ConversationTurn => t !== undefined);
-  } catch (e) {
-    console.warn('[agentV2] loadTurnsByIds 失败:', e);
-    return [];
-  }
+export interface MessagePage {
+  /** 本页消息，按时间倒序（最新在前） */
+  turns: ConversationTurn[];
+  /** 本页之外还有更早的消息 */
+  hasMore: boolean;
+  /** 下一页游标（本页最后一条、也就是最早那条的 id）；hasMore 为 false 时缺省 */
+  nextCursor?: string;
 }
 
-/** 按 conversation + message id 双重约束读取，供可信 prior answer 验证落地同源链。 */
-export async function loadTurnsByIdsForConversation(
+/**
+ * 按游标往回翻原始消息（倒序返回，供 read_conversation 回查历史）。
+ *
+ * 游标是「某条消息的 id」，取的是它**之前**的更早消息；排序键与 loadRecentTurns 一致
+ * （created_at DESC, rowid DESC），游标比较也必须带 rowid——同毫秒写入的多条消息只按
+ * created_at 比大小时，翻页会在边界上重复或丢消息。
+ * before 指向的消息不存在时返回空页而不是从头翻：模型抄错游标就该看到「没有」，
+ * 而不是拿到一页看起来正常、实则是最新消息的结果。
+ */
+export async function loadMessagePage(
   conversationId: string,
-  ids: string[],
-): Promise<ConversationTurn[]> {
+  opts: { before?: string; limit?: number } = {},
+): Promise<MessagePage> {
   const db = await agentDb();
-  if (!db || ids.length === 0) return [];
+  if (!db) return { turns: [], hasMore: false };
+  const limit = Math.max(1, Math.min(Math.floor(opts.limit ?? 20), 50));
   try {
-    const placeholders = ids.map(() => '?').join(',');
+    let anchor: { created_at: number; rowid: number } | undefined;
+    if (opts.before) {
+      const rows = await db.select<Array<{ created_at: number; rowid: number }>>(
+        'SELECT created_at, rowid FROM agent_messages WHERE conversation_id = ? AND id = ?',
+        [conversationId, opts.before],
+      );
+      anchor = rows[0];
+      if (!anchor) return { turns: [], hasMore: false };
+    }
+    // 多取一条只为判断「还有没有更早的」，不进结果
     const rows = await db.select<MessageRow[]>(
       `SELECT id, role, content, created_at, env FROM agent_messages
-        WHERE conversation_id = ? AND id IN (${placeholders})`,
-      [conversationId, ...ids],
+        WHERE conversation_id = ? AND role IN ('user', 'assistant')
+        ${anchor ? 'AND (created_at < ? OR (created_at = ? AND rowid < ?))' : ''}
+        ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+      anchor
+        ? [conversationId, anchor.created_at, anchor.created_at, anchor.rowid, limit + 1]
+        : [conversationId, limit + 1],
     );
-    const byId = new Map(rows.map(row => [row.id, toTurn(row)]));
-    return ids.map(id => byId.get(id)).filter((turn): turn is ConversationTurn => turn !== undefined);
+    const hasMore = rows.length > limit;
+    const turns = rows.slice(0, limit).map(toTurn);
+    const nextCursor = turns[turns.length - 1]?.messageId;
+    return {
+      turns,
+      hasMore,
+      ...(hasMore && nextCursor ? { nextCursor } : {}),
+    };
   } catch (e) {
-    console.warn('[agentV2] loadTurnsByIdsForConversation 失败:', e);
-    return [];
+    console.warn('[agentV2] loadMessagePage 失败:', e);
+    return { turns: [], hasMore: false };
   }
 }
 
 /**
- * 取单条消息的环境留痕（迁移 v69 的 env 列）。用于判断滚动摘要是在哪个环境下生成的
- * （摘要只带 coveredThroughMessageId，环境挂在消息上）。旧数据 / 读不到一律 undefined，
- * 调用方按「不知道」保守处理。
+ * 取摘要覆盖边界当时的环境留痕。新消息的 user / assistant 都写 env；旧数据的
+ * assistant.env 为 NULL 时，只继承严格相邻的前一条 user 消息；中间只要夹着任意旧消息、
+ * 或相邻 user 本身没有 env，就返回未知。不能跨过未知旧数据去捞更早主题。
  */
 export async function loadMessageEnv(
   conversationId: string,
@@ -166,15 +185,78 @@ export async function loadMessageEnv(
   const db = await agentDb();
   if (!db || !messageId) return undefined;
   try {
-    const rows = await db.select<Array<{ env: string | null }>>(
-      'SELECT env FROM agent_messages WHERE conversation_id = ? AND id = ?',
+    const rows = await db.select<Array<{ env: string | null; created_at: number; rowid: number }>>(
+      'SELECT env, created_at, rowid FROM agent_messages WHERE conversation_id = ? AND id = ?',
       [conversationId, messageId],
     );
-    return rows[0]?.env ?? undefined;
+    const target = rows[0];
+    if (!target) return undefined;
+    if (target.env) return target.env;
+    const fallback = await db.select<Array<{ role: 'user' | 'assistant'; env: string | null }>>(
+      `SELECT role, env FROM agent_messages
+        WHERE conversation_id = ?
+          AND (created_at < ? OR (created_at = ? AND rowid < ?))
+        ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+      [conversationId, target.created_at, target.created_at, target.rowid],
+    );
+    const previous = fallback[0];
+    return previous?.role === 'user' && previous.env ? previous.env : undefined;
   } catch (e) {
     console.warn('[agentV2] loadMessageEnv 失败:', e);
     return undefined;
   }
+}
+
+/**
+ * 记下这条消息发出时解析到的范围（v71，§4.2）。写路径同 saveMessage 的纪律：失败抛错，
+ * 由调用方决定怎么降级——但调用方（agentAnswerActor）必须 catch，范围留痕失败绝不能拖累提问。
+ */
+export async function setMessageScope(
+  conversationId: string,
+  messageId: string,
+  scope: MemoryScope,
+): Promise<void> {
+  const db = await requireAgentDb('setMessageScope');
+  await db.execute(
+    'UPDATE agent_messages SET scope = ? WHERE conversation_id = ? AND id = ?',
+    [JSON.stringify(scope), conversationId, messageId],
+  );
+}
+
+/**
+ * 批量回查消息范围，供摘要合并时按 sourceMessageId 给新条目盖章。
+ *
+ * 查不到 / JSON 损坏的一律**跳过而不抛**：拿不到范围的条目就是不盖章，落进会话全局桶
+ * 每轮必注入（兜底规则一）。为一条坏 JSON 让整轮摘要维护失败，才是真损失。
+ */
+export async function loadMessageScopes(
+  conversationId: string,
+  messageIds: string[],
+): Promise<Map<string, MemoryScope>> {
+  const out = new Map<string, MemoryScope>();
+  const ids = [...new Set(messageIds.filter(Boolean))];
+  const db = await agentDb();
+  if (!db || ids.length === 0) return out;
+  try {
+    const rows = await db.select<Array<{ id: string; scope: string | null }>>(
+      `SELECT id, scope FROM agent_messages
+        WHERE conversation_id = ? AND id IN (${ids.map(() => '?').join(',')})`,
+      [conversationId, ...ids],
+    );
+    for (const row of rows) {
+      if (!row.scope) continue;
+      try {
+        const parsed = JSON.parse(row.scope) as Partial<MemoryScope>;
+        if (!Array.isArray(parsed?.topicIds) || !Array.isArray(parsed?.bookIds)) continue;
+        out.set(row.id, { topicIds: parsed.topicIds, bookIds: parsed.bookIds });
+      } catch {
+        // 单条坏 JSON 只跳过这一条，其余照常返回
+      }
+    }
+  } catch (e) {
+    console.warn('[agentV2] loadMessageScopes 失败:', e);
+  }
+  return out;
 }
 
 /**
@@ -197,6 +279,14 @@ export async function deleteConversation(conversationId: string): Promise<void> 
     '(SELECT research_session_id FROM agent_research_sessions WHERE conversation_id = ?)';
   await db.execute(
     `DELETE FROM agent_research_state WHERE research_session_id IN ${sessionFilter}`,
+    [conversationId],
+  );
+  // Tool Trace 缓存（v72）：按 research_session_id 存、刻意没建外键，级联删不到它。
+  // 不在这里删，用户点完「清空对话」之后，这轮 agent 读过的每一页网页与书内片段的全文
+  // 还躺在磁盘上，要等 24 小时或 2000 行上限才被清掉——同一条「删了就是删了」的口径不能这里破。
+  // 必须排在 agent_research_sessions 之前：父行一删，上面那个子查询就查不到会话了。
+  await db.execute(
+    `DELETE FROM agent_tool_traces WHERE research_session_id IN ${sessionFilter}`,
     [conversationId],
   );
 

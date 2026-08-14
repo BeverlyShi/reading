@@ -155,6 +155,39 @@ describe('trimState 条数上界（A3-c；A3-e 改为 token 超限后的第一�
       Array.from({ length: 20 }, (_, i) => `m${i + 5}`));
   });
 
+  it('scope 桶内同样受条数上界约束（评审修复 B-3：桶原先只有 token 保底，短条目能写爆它）', () => {
+    // 填充量同样按「裁到上限后刚好回落到限内」调过：再大一点就会连分桶保底一起触发，
+    // 测的就不是条数上界这一档了
+    const { summary, stats } = applyFull(summaryWith({
+      scopedMemories: [{
+        scope: { topicIds: ['topic_a'], bookIds: [] },
+        userProvidedContext: [], decisions: [], priorAnswers: [], openThreads: [],
+        referents: Array.from({ length: 35 }, (_, i) => ({
+          expression: `e${i}`, targetRef: `m${i}`, label: pad(10), lastMentionMessageId: `m${i}`,
+        })),
+      }],
+    }));
+    const bucket = summary.state.scopedMemories![0];
+    expect(bucket.referents.map(r => r.expression)).toEqual(
+      Array.from({ length: 30 }, (_, i) => `e${i + 5}`));
+    expect(stats.droppedByLimit).toBe(5); // 只走了条数上界这一档，分桶保底没被触发
+  });
+
+  it('token 未超限 → 桶内一条不动（与全局桶同一个触发条件）', () => {
+    const { summary, stats } = applyFull(summaryWith({
+      scopedMemories: [{
+        scope: { topicIds: ['topic_a'], bookIds: [] },
+        userProvidedContext: [], decisions: [], priorAnswers: [], openThreads: [],
+        referents: Array.from({ length: 35 }, (_, i) => ({
+          expression: `e${i}`, targetRef: `m${i}`, label: `l${i}`, lastMentionMessageId: `m${i}`,
+        })),
+      }],
+    }));
+    expect(estimateStateTokens(summary.state)).toBeLessThanOrEqual(TOKEN_BUDGET.summaryMax);
+    expect(summary.state.scopedMemories![0].referents).toHaveLength(35);
+    expect(stats.droppedByLimit).toBe(0);
+  });
+
   it('referents 是 LRU：被再次提及的老指代移到尾部，不再被上限裁掉', () => {
     // 再次提及最老的 e0（体积不变，仍是超限状态）——命中即移尾，被裁的应该是 e1..e5
     const state = apply(summaryWith({ referents: REFERENTS_35 }), basePatch({

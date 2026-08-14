@@ -10,8 +10,8 @@
  * 本模块内部任何失败（模型/解析/校验/DB）都被捕获，返回 'failed'，绝不向上抛出。
  */
 
-import { trimRecentTurns } from '../context/probeContext';
-import type { ConversationTurn, RollingSummary, SummaryPriorAnswer } from '../protocol';
+import { trimRecentTurns } from '../context/conversationMemory';
+import type { ConversationTurn, MemoryScope, RollingSummary, SummaryPriorAnswer } from '../protocol';
 import { TOKEN_BUDGET, clampText, estimateStateTokens, estimateTurnTokens } from '../tokens';
 import { traceV2SummaryMaintenance, type SummaryMaintenanceTraceInfo } from '../traceAdapter';
 import {
@@ -40,15 +40,21 @@ export interface SummaryMaintenanceDeps {
   ): Promise<SummarySaveOutcome>;
   /** 生成/校验失败时尽力标记 failed；summaryStore 若无对应行应为空操作，不抛错 */
   markSummaryFailed?(conversationId: string): Promise<void>;
+  /**
+   * 回查这批消息发出时的范围（§4.2），供新条目盖章。不给（或查不到）时新条目不带 scope，
+   * 落进会话全局桶每轮必注入——摘要少一个标签只是啰嗦，不是失忆。
+   */
+  loadMessageScopes?(conversationId: string, messageIds: string[]): Promise<Map<string, MemoryScope>>;
   generate: SummaryPatchGenerator;
   /** 失败时带出原始错误（P1-4 降级信号）：仅用于记录失败详情，绝不能反过来影响本函数的降级路径 */
   onFailure?(error: unknown): void;
 }
 
 /**
- * 维护窗口条数：覆盖「逐字窗口（trimRecentTurns 按 TOKEN_BUDGET.recentMax 估算保留，
- * 短消息场景可能远超 20 条）」+「预留给移出段的余量」，避免 loadRecentTurns 默认条数
- * 截断掉本该纳入摘要覆盖范围的旧消息。经验值，非精确推导。
+ * 维护窗口条数：覆盖「逐字窗口（trimRecentTurns 按 TOKEN_BUDGET.recentMax 估算保留）」+
+ * 「预留给移出段的余量」，避免 loadRecentTurns 默认条数截断掉本该纳入摘要覆盖范围的旧消息。
+ * 与作答侧的读库条数（agentAnswerActor.RECENT_TURNS_LOAD_LIMIT）同为 60：两边看到同一段
+ * 历史，逐字窗口挤出的那一段才恰好等于本函数要覆盖的那一段。经验值，非精确推导。
  */
 const MAINTENANCE_LOAD_LIMIT = 60;
 
@@ -157,6 +163,7 @@ function mergeStats(acc: SummaryPatchStats | null, next: SummaryPatchStats): Sum
   return {
     fieldCounts,
     rejectedByShape: acc.rejectedByShape + next.rejectedByShape,
+    rejectedScopes: acc.rejectedScopes + next.rejectedScopes,
     rejectedByRef: acc.rejectedByRef + next.rejectedByRef,
     droppedByLimit: acc.droppedByLimit + next.droppedByLimit,
   };
@@ -168,6 +175,7 @@ function statsInfo(stats: SummaryPatchStats | null): Omit<SummaryMaintenanceTrac
     ? {
       fieldCounts: stats.fieldCounts,
       rejectedByShape: stats.rejectedByShape,
+      rejectedScopes: stats.rejectedScopes,
       rejectedByRef: stats.rejectedByRef,
       droppedByLimit: stats.droppedByLimit,
     }
@@ -177,6 +185,27 @@ function statsInfo(stats: SummaryPatchStats | null): Omit<SummaryMaintenanceTrac
 /** 跨批 stats 累加器：用对象而不是裸 let，让失败路径也能拿到已打成那几批的计数 */
 interface StatsAccumulator {
   stats: SummaryPatchStats | null;
+}
+
+/**
+ * 本轮的范围盖章器（§4.2）：把本轮各批消息的 id 拿去回查一次留痕，包成 scopeOf 交给 patch。
+ * 回查失败一律降级为「不盖章」——所有新条目落进会话全局桶每轮必注入，绝不让一次读库失败
+ * 变成摘要维护失败（多注入是啰嗦，摘要没更新才是失忆）。
+ */
+async function scopeStamperFor(
+  conversationId: string,
+  deps: SummaryMaintenanceDeps,
+  batches: ConversationTurn[][],
+): Promise<((sourceMessageId: string) => MemoryScope | undefined) | undefined> {
+  if (!deps.loadMessageScopes) return undefined;
+  try {
+    const ids = batches.flat().map(turn => turn.messageId);
+    const scopes = await deps.loadMessageScopes(conversationId, ids);
+    return scopes.size > 0 ? (id => scopes.get(id)) : undefined;
+  } catch (e) {
+    console.warn('[agentV2] 摘要维护:消息范围回查失败，本轮新条目一律进全局桶:', e);
+    return undefined;
+  }
 }
 
 /**
@@ -199,24 +228,30 @@ async function applyBatches(params: {
   refScope: ConversationTurn[];
   rebuildFirst?: { chainFrom: string | null };
   generate: SummaryPatchGenerator;
+  /** 只为回查消息范围而带进来；模型调用仍走上面的 generate */
+  deps: SummaryMaintenanceDeps;
   acc: StatsAccumulator;
 }): Promise<RollingSummary> {
   const { conversationId, refScope, generate, acc } = params;
+  // 范围盖章器在这里查一次、逐批复用：批是本函数自己切的，消息 id 就在手上，不必再翻一遍库
+  const stamp = await scopeStamperFor(conversationId, params.deps, params.batches);
+  const scoped = stamp ? { scopeOf: stamp } : {};
   const [firstBatch, ...restBatches] = params.batches;
   const first: ApplyPatchResult = params.rebuildFirst
     ? await rebuildRollingSummary({
       conversationId, prev: params.prev, coveredTurns: firstBatch, refScope,
-      chainFrom: params.rebuildFirst.chainFrom, generate,
+      chainFrom: params.rebuildFirst.chainFrom, generate, ...scoped,
     })
     : await updateRollingSummary({
-      conversationId, prev: params.prev, evictedTurns: firstBatch, coveredTurns: refScope, generate,
+      conversationId, prev: params.prev, evictedTurns: firstBatch, coveredTurns: refScope,
+      generate, ...scoped,
     });
   acc.stats = mergeStats(acc.stats, first.stats);
 
   let summary = first.summary;
   for (const batch of restBatches) {
     const applied = await updateRollingSummary({
-      conversationId, prev: summary, evictedTurns: batch, coveredTurns: refScope, generate,
+      conversationId, prev: summary, evictedTurns: batch, coveredTurns: refScope, generate, ...scoped,
     });
     acc.stats = mergeStats(acc.stats, applied.stats);
     summary = applied.summary;
@@ -302,7 +337,7 @@ function notifyFailureBestEffort(deps: SummaryMaintenanceDeps, error: unknown): 
  * 后每轮都被误判 stale 退化成重建（且旧实现 prev=null，等于每轮清空长期记忆）。
  * hash 现在只做链式血统打点，不参与判定。
  *
- * 移出轮口径：与 probeContext.trimRecentTurns 的保留逻辑呈镜像——它从最新往回按
+ * 移出轮口径：与 conversationMemory.trimRecentTurns 的保留逻辑呈镜像——它从最新往回按
  * TOKEN_BUDGET.recentMax 保留逐字窗口；本函数把「保不住」的最旧段作为待覆盖历史
  * （olderTurns），已有摘要时再按 coveredThroughMessageId 从中切出「新移出段」
  * （增量路径的 evictedTurns）。
@@ -373,6 +408,7 @@ async function runMaintenance(
         // 续跑轮不重锚 hash（见 rebuildResumeIndex），整段重建才在当前窗口重锚
         rebuildFirst: { chainFrom: resumeFrom > 0 ? existing.sourceHash : null },
         generate: deps.generate,
+        deps,
         acc,
       });
       // 有余料就保持 stale（A3-e）：MAX_BATCHES_PER_RUN 截断掉的尾段还没按 rebuild 口径
@@ -413,6 +449,7 @@ async function runMaintenance(
       batches,
       refScope: olderTurns,
       generate: deps.generate,
+      deps,
       acc,
     });
     if (await persistSummary(conversationId, deps, existing, summary) === 'conflict') {

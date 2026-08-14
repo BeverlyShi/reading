@@ -6,10 +6,18 @@
  */
 import { describe, it, expect } from 'vitest';
 import { buildAgentRunPlan } from '../runPlan';
+import type { RollingSummaryState } from '../../protocol';
+
+const SUMMARY_STATE: RollingSummaryState = {
+  userProvidedContext: [], constraints: [], decisions: [], referents: [],
+  priorAnswers: [], openThreads: [], corrections: [],
+};
 
 const BASE = {
-  resolvedQuestion: '福贵最后剩下了什么？',
+  question: '福贵最后剩下了什么？',
   books: [{ bookId: 'b1', title: '活着' }],
+  taskScope: { topicIds: [], bookIds: [], mode: 'library' as const },
+  retrievalGrant: { allowedBookIds: ['b1'], webAllowed: true },
   sourceConstraintMode: 'none' as const,
   researchSessionId: 'rs_1',
   conversationId: 'global:main',
@@ -47,14 +55,15 @@ describe('buildAgentRunPlan', () => {
     const plan = buildAgentRunPlan({
       ...BASE,
       recalledMemories: {
-        summaryText: '{"openThreads":[]}',
+        summary: { state: SUMMARY_STATE, envChanged: false },
         recentTurns: [
           { role: 'user', content: '第一点是什么？' },
           { role: 'assistant', content: '第一点是……' },
         ],
       },
     });
-    expect(plan.packet.recalledMemories.summaryText).toBe('{"openThreads":[]}');
+    // 摘要状态原样转交（投影归 SessionSummaryProvider，这里不该动它一个字段）
+    expect(plan.packet.recalledMemories.summary).toEqual({ state: SUMMARY_STATE, envChanged: false });
     expect(plan.packet.recalledMemories.recentTurns).toEqual([
       { role: 'user', content: '第一点是什么？' },
       { role: 'assistant', content: '第一点是……' },

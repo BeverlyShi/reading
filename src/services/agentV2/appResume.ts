@@ -30,7 +30,7 @@ import {
   type FrozenTask,
 } from './protocol';
 import { SqlAgentRepository } from './persistence';
-import { GLOBAL_CONVERSATION_KEY } from '../conversationKey';
+import { ensureDefaultSession, sessionExists } from './persistence/sessionStore';
 import { saveMessage as saveAgentTurn } from './persistence/conversationStore';
 import { saveRollingSummary } from './persistence/summaryStore';
 import { publishResumeDelivery } from './resumeDelivery';
@@ -45,9 +45,10 @@ import {
   TERMINAL_FALLBACK_FAILED_MESSAGE,
   triggerSummaryMaintenance,
 } from './appEntry';
+import { stampAssistantScope } from './assistantScope';
 import type { AgentEventSink, AgentRepository, AgentWorkflowServices } from './services';
-import { useAgentDecisionStore } from '@/stores/agentDecisionStore';
 import { recordTrustedPriorAnswer } from './summary';
+import { environmentTagOf } from './conversationEnv';
 
 /** 陈年任务不复活消耗模型预算：超过此阈值直接落 cancelled 终态，不再组装 services 续跑 */
 const RESUME_MAX_AGE_MS = 72 * 60 * 60 * 1000;
@@ -90,22 +91,37 @@ export async function resumeUnfinishedAgentTasks(
   const buildServices = overrides.buildServices ?? buildProductionServices;
   const now = overrides.now ?? (() => new Date().toISOString());
 
+  // 默认 Session 的元数据补齐挂在这里：这是启动时必跑且只跑一次的位置，且提问热路径上
+  // 不能再多一次写库。失败单独吞掉——Session 标题只是展示元数据，不该连累断点恢复
+  //（下面的续跑判据 sessionExists 读的是 v68 就已存在的行，与本次补齐无关）。
+  try {
+    await ensureDefaultSession();
+  } catch (error) {
+    console.warn('[agentV2] ensureDefaultSession 失败，默认会话元数据本次未补齐', error);
+  }
+
   try {
     const tasks = await repository.listUnfinishedTasks();
     const cutoffMs = Date.parse(now()) - RESUME_MAX_AGE_MS;
     const result: ResumeUnfinishedAgentTasksResult = { resumed: 0, expired: 0, failed: 0, cancelledEval: 0 };
 
-    // 决策卡单卡位止损（发现4）：agentDecisionStore 全局只有一张卡位，多个 awaiting 任务
-    // 同时 bind+present 会互相顶掉——只让本轮恢复扫描到的第一个 awaiting 任务弹卡，其余
-    // 保持后台运行、不 bind 不 present（留库，下次应用启动再被扫到时重新尝试弹出）。
-    let decisionPresented = false;
     for (const task of tasks) {
       // 迁移 v68 配套：会话键收敛成全局唯一键之前留下的未终态任务放弃续跑。它的
       // FrozenTask.request 里冻结的是旧分片键（project:/book:），迁移只重挂了库里的行、
       // 改不了这份冻结 JSON——续跑的回答会落到一条谁也读不到的会话上。留库不动，
       // 每次启动扫到就跳过（不落终态：这批任务本就没人在等它的结果）。
-      if (task.request.conversationId !== GLOBAL_CONVERSATION_KEY) {
-        console.warn(`[agentV2] resumeUnfinishedAgentTasks: 迁移前的旧会话任务不续跑（taskId=${task.taskId}）`);
+      // 多 Session（阶段 3）后合法会话键不止一个，判据从「等于全局键」改成「库里有对应的
+      // Session 行」：旧分片键的父行早已被 v68 删掉，同样落不进这张表，语义不变；而新建的
+      // Session 也不会被这条护栏误伤。
+      // 只在**确定查不到**时跳过：sessionExists 的 'unknown'（DB 不可用 / SELECT 抛错）照常续跑——
+      // 旧判据是纯内存比较，不存在「查不了」这种失败模式，而一次瞬时锁冲突让任务既不续跑、
+      // 也不落终态、也不写任何说明，用户看到的是一个永远没人回答的问题。查不了时多跑一次
+      // 模型是可承受的浪费，永久沉默不是。
+      if ((await sessionExists(task.request.conversationId)) === false) {
+        console.warn(
+          '[agentV2] resumeUnfinishedAgentTasks: 冻结的会话已不在库里，不续跑'
+          + `（taskId=${task.taskId} conversationId=${task.request.conversationId}）`,
+        );
         continue;
       }
       if (task.request.origin === 'eval') {
@@ -120,8 +136,7 @@ export async function resumeUnfinishedAgentTasks(
         continue;
       }
       try {
-        const presented = await resumeOneTask(repository, buildServices, task, !decisionPresented);
-        if (presented) decisionPresented = true;
+        await resumeOneTask(repository, buildServices, task);
         result.resumed += 1;
       } catch (error) {
         console.warn(`[agentV2] resumeUnfinishedAgentTasks: 恢复任务失败（taskId=${task.taskId}）`, error);
@@ -152,11 +167,20 @@ async function expireTask(
     console.warn(`[agentV2] resumeUnfinishedAgentTasks: 过期任务终态落库失败（taskId=${task.taskId}）`, error);
   });
   const conversationId = task.request.conversationId;
-  const messageId = await saveAgentTurn(conversationId, 'assistant', EXPIRED_MESSAGE).catch(error => {
+  const messageId = await saveAgentTurn(
+    conversationId,
+    'assistant',
+    EXPIRED_MESSAGE,
+    undefined,
+    undefined,
+    environmentTagOf(task.request.focus),
+  ).catch(error => {
     console.warn(`[agentV2] resumeUnfinishedAgentTasks: 过期任务说明文案落库失败（taskId=${task.taskId}）`, error);
     return null;
   });
   if (messageId) {
+    // 说明文案也是一条 assistant 消息，摘要照样可能引它——同 appEntry 口径盖上本轮范围
+    await stampAssistantScope(task, messageId);
     publishResumeDelivery({ conversationId, messageId, content: EXPIRED_MESSAGE, kind: 'notice' });
   }
 }
@@ -184,22 +208,13 @@ async function cancelEvalTask(
 }
 
 /**
- * 组装与 sendMessageV2 同款生产 services + eventSink，续跑一个未终结任务：
- *  - awaiting_clarification/awaiting_restricted：`allowPresentDecision` 为 true 时重新弹出
- *    决策卡（decisionStore 单卡位——见 agentDecisionStore.ts，present/bind 各自只覆盖当前
- *    一张，不销毁任务，只是不再阻塞本轮编排，允许下一个任务立即处理）；为 false 时跳过
- *    bind/present（发现4止损，见调用方 resumeUnfinishedAgentTasks 的 decisionPresented），
- *    controller 仍保持运行，等下次应用启动的恢复扫描重新捞到它。
- *  - 其余进行中状态：串行等到终态事件落库 + 摘要维护触发后才返回（避免并发模型调用洪峰）。
- *
- * @returns 本次是否弹出了决策卡（供调用方追踪单卡位占用状态）
+ * 组装与 sendMessageV2 同款生产 services + eventSink，串行续跑一个未终结任务。
  */
 async function resumeOneTask(
   repository: AgentRepository,
   buildServices: (repository: AgentRepository, eventSink: AgentEventSink) => AgentWorkflowServices,
   task: FrozenTask,
-  allowPresentDecision: boolean,
-): Promise<boolean> {
+): Promise<void> {
   let controller: AgentController | null = null;
   let settled = false;
   let onSettled: (() => void) | null = null;
@@ -222,11 +237,20 @@ async function resumeOneTask(
       const final = operation?.result as FinalAnswer | undefined;
       if (final?.body) {
         const conversationId = task.request.conversationId;
-        const messageId = await saveAgentTurn(conversationId, 'assistant', final.body).catch(error => {
+        const messageId = await saveAgentTurn(
+          conversationId,
+          'assistant',
+          final.body,
+          undefined,
+          undefined,
+          environmentTagOf(task.request.focus),
+        ).catch(error => {
           console.warn(`[agentV2] resumeUnfinishedAgentTasks: 恢复任务 assistant turn 落库失败（taskId=${task.taskId}）`, error);
           return null;
         });
         if (messageId) {
+          // 恢复出来的答案同样要盖本轮范围，并让可信旧答案继承同一份（P0-2 的恢复路径）
+          const scope = await stampAssistantScope(task, messageId);
           const finalizedTask = await repository.loadTask(task.taskId);
           if (finalizedTask && terminal && operation) {
             await recordTrustedPriorAnswer({
@@ -238,6 +262,7 @@ async function resumeOneTask(
               terminal,
               operation,
               assistantMessageId: messageId,
+              ...(scope ? { scope } : {}),
             }).catch(error => {
               console.warn('[agentV2] 恢复任务可信 prior answer 写入失败，降级为不复用:', error);
             });
@@ -262,11 +287,19 @@ async function resumeOneTask(
   const persistThenSettle = (content: string) => {
     void (async () => {
       const conversationId = task.request.conversationId;
-      const messageId = await saveAgentTurn(conversationId, 'assistant', content).catch(error => {
+      const messageId = await saveAgentTurn(
+        conversationId,
+        'assistant',
+        content,
+        undefined,
+        undefined,
+        environmentTagOf(task.request.focus),
+      ).catch(error => {
         console.warn(`[agentV2] resumeUnfinishedAgentTasks: 终态说明落库失败（taskId=${task.taskId}）`, error);
         return null;
       });
       if (messageId) {
+        await stampAssistantScope(task, messageId);
         publishResumeDelivery({ conversationId, messageId, content, kind: 'notice' });
       }
       settle();
@@ -306,21 +339,6 @@ async function resumeOneTask(
 
   const services = buildServices(repository, eventSink);
   controller = await resumeAgentTask(services, task.taskId);
-  const initialState = controller.getState();
-  if (initialState === 'awaiting_clarification' || initialState === 'awaiting_restricted') {
-    if (!allowPresentDecision) {
-      // 单卡位已被本轮先发现的任务占用（发现4）：不 bind、不 present，任务保持后台运行、
-      // 留库，等下次应用启动重新扫描到它再弹卡——不静默丢弃、不取消。
-      console.warn(`[agentV2] resumeUnfinishedAgentTasks: 决策卡单卡位已占用，跳过弹出（taskId=${task.taskId}），下次启动再尝试`);
-      return false;
-    }
-    // bind() 必须先于 present()：bind 会把 pending 复位为 null（换任务时连同旧卡片一起换掉，
-    // 见 agentDecisionStore.ts），反过来调用会让刚 present 的卡片被立即清空。
-    useAgentDecisionStore.getState().bind(controller);
-    const pending = await repository.loadPendingDecision(task.taskId);
-    if (pending) useAgentDecisionStore.getState().present(pending);
-    return true;
-  }
   // 终态事件缺失兜底（发现1/3/6，见 terminalFallback.ts 头注释）：没有这条，命中残余错误
   // 路径的任务会让 terminalPromise 永久不 resolve——resumeUnfinishedAgentTasks 是串行
   // for...of，会拖死整批恢复队列。落库口径与本文件其余终态一致（persistThenSettle）。
@@ -330,5 +348,4 @@ async function resumeOneTask(
     onCancelled: () => persistThenSettle(CANCELLED_MESSAGE),
   });
   await terminalPromise;
-  return false;
 }
