@@ -36,7 +36,9 @@ export function ImportedBookCards({ books }: { books: ImportedBookCard[] }) {
   const compact = books.length > 1;
 
   return (
-    <div className="mt-2 flex flex-col gap-1.5">
+    // w-full 不可省：宿主气泡是 items-start 的列 flex，不给定宽这一块就按 shrink-to-fit 算，
+    // WebView 会拿「标题不折行时的固有宽度」把卡片撑出面板（同一坑答案正文那层也是靠 w-full 躲开的）
+    <div className="mt-2 flex w-full min-w-0 flex-col gap-1.5">
       {books.map(book => {
         const cover = coverOf(book.format);
         const sub = subtitleOf(book);
@@ -48,7 +50,8 @@ export function ImportedBookCards({ books }: { books: ImportedBookCard[] }) {
             onClick={() => openBook?.(book.bookId)}
             title={openBook ? `打开《${book.title}》` : undefined}
             className={cn(
-              'group/card flex w-full items-center gap-2.5 rounded-xl border border-border bg-card p-2.5 text-left',
+              'group/card flex w-full min-w-0 max-w-full items-center gap-2.5 overflow-hidden',
+              'rounded-xl border border-border bg-card p-2.5 text-left',
               'shadow-sm transition-all duration-150',
               openBook
                 ? 'hover:-translate-y-0.5 hover:border-[var(--canvas-accent)]/40 hover:shadow-md active:translate-y-0'
@@ -66,21 +69,32 @@ export function ImportedBookCards({ books }: { books: ImportedBookCard[] }) {
             >
               {cover.tag}
             </span>
-            <span className="flex min-w-0 flex-1 flex-col gap-1">
-              <span className="truncate text-[13px] font-semibold leading-tight text-foreground">
+            {/* min-w-0 + overflow-hidden：flex 子项默认 min-width:auto，会按内容固有宽度顶开父级，
+                下面每一层都得显式解除，截断才落得到最里面那行标题上 */}
+            <span className="flex min-w-0 flex-1 flex-col gap-1 overflow-hidden">
+              <span
+                title={book.title}
+                className="block w-full truncate text-[13px] font-semibold leading-tight text-foreground"
+              >
                 {book.title}
               </span>
-              <span className="flex flex-wrap items-center gap-1.5">
+              <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
                 {book.topicName && (
-                  <span className="inline-flex h-[18px] max-w-[150px] items-center truncate rounded-full
-                                   bg-[var(--canvas-accent)]/12 px-1.5 text-[10px] font-medium text-[var(--canvas-accent)]">
+                  // inline-block 而不是 inline-flex：text-overflow 只作用于块容器，
+                  // flex 容器里的文字会被裹进匿名子项，省略号根本不出来
+                  <span
+                    title={book.topicName}
+                    className="inline-block h-[18px] max-w-[150px] truncate rounded-full px-1.5
+                               text-[10px] font-medium leading-[18px] text-[var(--canvas-accent)]
+                               bg-[var(--canvas-accent)]/12"
+                  >
                     {book.topicName}{book.topicIsNew ? ' · 新建' : ''}
                   </span>
                 )}
                 {sub && (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                    {sub.spinning && <Loader2 className="h-2.5 w-2.5 animate-spin text-[var(--canvas-accent)]" />}
-                    {sub.text}
+                  <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-[11px] text-muted-foreground">
+                    {sub.spinning && <Loader2 className="h-2.5 w-2.5 shrink-0 animate-spin text-[var(--canvas-accent)]" />}
+                    <span className="min-w-0 truncate">{sub.text}</span>
                   </span>
                 )}
               </span>
