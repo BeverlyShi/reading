@@ -14,6 +14,7 @@ export const SEARCH_BOOK = 'search_book';
 export const SEARCH_WEB = 'search_web';
 export const FETCH_URL = 'fetch_url';
 export const READ_EVIDENCE = 'read_evidence';
+export const READ_CONVERSATION = 'read_conversation';
 
 function searchBookTool(multiBook: boolean): object {
   return {
@@ -109,6 +110,35 @@ function readEvidenceTool(): object {
   };
 }
 
+function readConversationTool(): object {
+  return {
+    type: 'function',
+    function: {
+      name: READ_CONVERSATION,
+      description:
+        '回查本次会话的历史消息。当用户问起「之前聊过什么」「我问过哪些问题」，'
+        + '或你需要回顾比上下文里更早的对话时使用；按时间倒序分页返回（最新在前），'
+        + '每条带消息 id、角色与时间。它读的是本次会话自己的记录，不是检索，不消耗检索次数。',
+      parameters: {
+        type: 'object',
+        properties: {
+          before: {
+            type: 'string',
+            description:
+              '翻页游标：某条消息的 id，取比它更早的消息。原样抄自上一页结果，不要自己编造；'
+              + '留空则从最新一条开始',
+          },
+          limit: {
+            type: 'number',
+            description: '本页返回几条，默认 20，最多 50',
+          },
+        },
+        required: [],
+      },
+    },
+  };
+}
+
 /**
  * 按本次运行的政策裁出模型可见的工具列表。
  *
@@ -123,6 +153,9 @@ export function buildAgentTools(
   if (policy.webAllowed) {
     tools.push(searchWebTool(), fetchUrlTool());
   }
+  // 回查自家会话记录不受来源政策管辖：book_only 限制的是「去哪里取外部材料」，
+  // 不是「能不能想起自己刚才说过什么」
+  tools.push(readConversationTool());
   if (opts.readEvidence) tools.push(readEvidenceTool());
   return tools;
 }
@@ -138,6 +171,7 @@ export function agentToolNames(
 ): string[] {
   const names = [SEARCH_BOOK];
   if (policy.webAllowed) names.push(SEARCH_WEB, FETCH_URL);
+  names.push(READ_CONVERSATION);
   if (opts.readEvidence) names.push(READ_EVIDENCE);
   return names;
 }

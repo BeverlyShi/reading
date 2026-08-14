@@ -114,6 +114,65 @@ export async function loadRecentTurns(
   }
 }
 
+export interface MessagePage {
+  /** 本页消息，按时间倒序（最新在前） */
+  turns: ConversationTurn[];
+  /** 本页之外还有更早的消息 */
+  hasMore: boolean;
+  /** 下一页游标（本页最后一条、也就是最早那条的 id）；hasMore 为 false 时缺省 */
+  nextCursor?: string;
+}
+
+/**
+ * 按游标往回翻原始消息（倒序返回，供 read_conversation 回查历史）。
+ *
+ * 游标是「某条消息的 id」，取的是它**之前**的更早消息；排序键与 loadRecentTurns 一致
+ * （created_at DESC, rowid DESC），游标比较也必须带 rowid——同毫秒写入的多条消息只按
+ * created_at 比大小时，翻页会在边界上重复或丢消息。
+ * before 指向的消息不存在时返回空页而不是从头翻：模型抄错游标就该看到「没有」，
+ * 而不是拿到一页看起来正常、实则是最新消息的结果。
+ */
+export async function loadMessagePage(
+  conversationId: string,
+  opts: { before?: string; limit?: number } = {},
+): Promise<MessagePage> {
+  const db = await agentDb();
+  if (!db) return { turns: [], hasMore: false };
+  const limit = Math.max(1, Math.min(Math.floor(opts.limit ?? 20), 50));
+  try {
+    let anchor: { created_at: number; rowid: number } | undefined;
+    if (opts.before) {
+      const rows = await db.select<Array<{ created_at: number; rowid: number }>>(
+        'SELECT created_at, rowid FROM agent_messages WHERE conversation_id = ? AND id = ?',
+        [conversationId, opts.before],
+      );
+      anchor = rows[0];
+      if (!anchor) return { turns: [], hasMore: false };
+    }
+    // 多取一条只为判断「还有没有更早的」，不进结果
+    const rows = await db.select<MessageRow[]>(
+      `SELECT id, role, content, created_at, env FROM agent_messages
+        WHERE conversation_id = ? AND role IN ('user', 'assistant')
+        ${anchor ? 'AND (created_at < ? OR (created_at = ? AND rowid < ?))' : ''}
+        ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+      anchor
+        ? [conversationId, anchor.created_at, anchor.created_at, anchor.rowid, limit + 1]
+        : [conversationId, limit + 1],
+    );
+    const hasMore = rows.length > limit;
+    const turns = rows.slice(0, limit).map(toTurn);
+    const nextCursor = turns[turns.length - 1]?.messageId;
+    return {
+      turns,
+      hasMore,
+      ...(hasMore && nextCursor ? { nextCursor } : {}),
+    };
+  } catch (e) {
+    console.warn('[agentV2] loadMessagePage 失败:', e);
+    return { turns: [], hasMore: false };
+  }
+}
+
 /**
  * 取摘要覆盖边界当时的环境留痕。新消息的 user / assistant 都写 env；旧数据的
  * assistant.env 为 NULL 时，只继承严格相邻的前一条 user 消息；中间只要夹着任意旧消息、

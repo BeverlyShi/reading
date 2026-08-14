@@ -111,13 +111,14 @@ function makeHarness(over: {
 }
 
 describe('buildAgentTools 政策过滤', () => {
-  it('webAllowed=false 时只留 search_book', () => {
-    expect(toolNames(buildAgentTools({ webAllowed: false, multiBook: true }))).toEqual(['search_book']);
+  it('webAllowed=false 时只留 search_book（会话回查不受来源政策管辖）', () => {
+    expect(toolNames(buildAgentTools({ webAllowed: false, multiBook: true })))
+      .toEqual(['search_book', 'read_conversation']);
   });
 
   it('webAllowed=true 时三件工具齐全', () => {
     expect(toolNames(buildAgentTools({ webAllowed: true, multiBook: false })))
-      .toEqual(['search_book', 'search_web', 'fetch_url']);
+      .toEqual(['search_book', 'search_web', 'fetch_url', 'read_conversation']);
   });
 
   it('单书场景 search_book 不暴露 bookId 参数', () => {
@@ -554,5 +555,105 @@ describe('read_evidence 回读', () => {
 
     guards.recordCall('search_book', JSON.stringify({ query: 'q' }), ['src_1']);
     expect(guards.snapshot().searchCalls).toBe(1);
+  });
+});
+
+/**
+ * read_conversation：回查本会话更早的对话。近期窗口只有寥寥几轮，「我这次问过哪些问题」
+ * 这类元问题光靠窗口答不了；同 read_evidence 的定位——读自己的记录，不登记证据、不占预算。
+ */
+describe('read_conversation 历史回查', () => {
+  function turn(id: string, role: 'user' | 'assistant', content: string) {
+    return { messageId: id, role, content, createdAt: '2026-08-14T00:00:00.000Z' };
+  }
+
+  it('倒序列出消息，带 id/role/created_at，并按会话 id 查库', async () => {
+    const loadConversationPage = vi.fn(async () => ({
+      turns: [turn('m3', 'assistant', '回答二'), turn('m2', 'user', '问题二')],
+      hasMore: false,
+    }));
+    const h = makeHarness({
+      input: { conversationId: 'conv-1' },
+      deps: { loadConversationPage },
+    });
+    const outcome = await h.runtime.executeTool('read_conversation', '{}');
+
+    expect(loadConversationPage).toHaveBeenCalledWith('conv-1', { limit: 20 });
+    expect(outcome.toolMessageContent).toContain('id=m3');
+    expect(outcome.toolMessageContent).toContain('role=user');
+    expect(outcome.toolMessageContent).toContain('created_at=2026-08-14T00:00:00.000Z');
+    expect(outcome.toolMessageContent.indexOf('m3')).toBeLessThan(outcome.toolMessageContent.indexOf('m2'));
+    expect(outcome.toolMessageContent).toContain('has_more: false');
+    // 不是检索：既不登记证据也不认领 attempt
+    expect(outcome.evidence).toEqual([]);
+    expect(h.attempts).toHaveLength(0);
+    expect(h.runtime.evidenceList()).toEqual([]);
+  });
+
+  it('还有更早消息时给出 has_more 与下一页游标', async () => {
+    const h = makeHarness({
+      input: { conversationId: 'conv-1' },
+      deps: {
+        loadConversationPage: vi.fn(async () => ({
+          turns: [turn('m9', 'user', '问题九')],
+          hasMore: true,
+          nextCursor: 'm9',
+        })),
+      },
+    });
+    const outcome = await h.runtime.executeTool('read_conversation', '{}');
+    expect(outcome.toolMessageContent).toContain('has_more: true');
+    expect(outcome.toolMessageContent).toContain('before=m9');
+  });
+
+  it('before 透传，limit 越界夹回上限 50、缺省 20', async () => {
+    const loadConversationPage = vi.fn(async () => ({ turns: [turn('m1', 'user', 'x')], hasMore: false }));
+    const h = makeHarness({ input: { conversationId: 'conv-1' }, deps: { loadConversationPage } });
+
+    await h.runtime.executeTool('read_conversation', JSON.stringify({ before: 'm5', limit: 500 }));
+    expect(loadConversationPage).toHaveBeenLastCalledWith('conv-1', { before: 'm5', limit: 50 });
+
+    await h.runtime.executeTool('read_conversation', JSON.stringify({ limit: '不是数字' }));
+    expect(loadConversationPage).toHaveBeenLastCalledWith('conv-1', { limit: 20 });
+  });
+
+  it('超长正文截断并明说，避免一次翻页把整段历史灌回上下文', async () => {
+    const long = '很长的回答内容。'.repeat(200);
+    const h = makeHarness({
+      input: { conversationId: 'conv-1' },
+      deps: {
+        loadConversationPage: vi.fn(async () => ({
+          turns: [turn('m1', 'assistant', long)],
+          hasMore: false,
+        })),
+      },
+    });
+    const outcome = await h.runtime.executeTool('read_conversation', '{}');
+    expect(outcome.toolMessageContent).toContain('（已截断）');
+    expect(outcome.toolMessageContent.length).toBeLessThan(long.length);
+  });
+
+  it('空结果 / 没有会话 id 时返回明确说明而不抛错', async () => {
+    const empty = makeHarness({
+      input: { conversationId: 'conv-1' },
+      deps: { loadConversationPage: vi.fn(async () => ({ turns: [], hasMore: false })) },
+    });
+    const noEarlier = await empty.runtime.executeTool(
+      'read_conversation',
+      JSON.stringify({ before: 'm-x' }),
+    );
+    expect(noEarlier.toolMessageContent).toContain('m-x');
+
+    const noConversation = makeHarness({
+      deps: { loadConversationPage: vi.fn(async () => ({ turns: [], hasMore: false })) },
+    });
+    const unavailable = await noConversation.runtime.executeTool('read_conversation', '{}');
+    expect(unavailable.toolMessageContent).toContain('conversation_unavailable');
+  });
+
+  it('不消耗检索预算', () => {
+    const guards = createAgentGuards({ maxRounds: 8, maxSearchCalls: 12, maxPageReads: 6, tokenHardCap: 1000 });
+    guards.recordCall('read_conversation', '{}', []);
+    expect(guards.snapshot()).toMatchObject({ searchCalls: 0, pageReads: 0 });
   });
 });

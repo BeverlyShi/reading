@@ -137,6 +137,66 @@ describe('SqlAgentRepository round-trip', () => {
     expect(turns.map(t => t.messageId)).toEqual(['m0','m1','m2','m3','m4','m5','m6','m7']);
   });
 
+  // read_conversation 的数据面：近期窗口之外的历史只能靠游标往回翻，翻页边界错一条，
+  // 模型回答「我问过哪些问题」时就会漏问题或重复问题。
+  describe('loadMessagePage 游标分页', () => {
+    async function seed(conversationId: string, count: number) {
+      await conversationStore.createConversation({ id: conversationId });
+      // 全部同一时间戳：只按 created_at 比游标时，同毫秒的边界会重复或丢消息
+      for (let i = 0; i < count; i++) {
+        await conversationStore.saveMessage(
+          conversationId, i % 2 === 0 ? 'user' : 'assistant', `第${i}句`, `m${i}`, ISO,
+        );
+      }
+    }
+
+    it('倒序返回一页，hasMore 与游标指向本页最早那条', async () => {
+      await seed('conv-page', 5);
+      const page = await conversationStore.loadMessagePage('conv-page', { limit: 2 });
+      expect(page.turns.map(t => t.messageId)).toEqual(['m4', 'm3']);
+      expect(page.hasMore).toBe(true);
+      expect(page.nextCursor).toBe('m3');
+    });
+
+    it('按游标续翻不重不漏，翻到底 hasMore=false 且无游标', async () => {
+      await seed('conv-page-all', 5);
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      for (let i = 0; i < 3; i++) {
+        const page: Awaited<ReturnType<typeof conversationStore.loadMessagePage>> =
+          await conversationStore.loadMessagePage('conv-page-all', {
+            limit: 2, ...(cursor ? { before: cursor } : {}),
+          });
+        seen.push(...page.turns.map(t => t.messageId));
+        cursor = page.nextCursor;
+        if (!page.hasMore) {
+          expect(page.nextCursor).toBeUndefined();
+          break;
+        }
+      }
+      expect(seen).toEqual(['m4', 'm3', 'm2', 'm1', 'm0']);
+    });
+
+    it('limit 上限 50，默认 20', async () => {
+      await seed('conv-page-limit', 60);
+      expect((await conversationStore.loadMessagePage('conv-page-limit', { limit: 999 })).turns)
+        .toHaveLength(50);
+      expect((await conversationStore.loadMessagePage('conv-page-limit')).turns).toHaveLength(20);
+    });
+
+    it('游标指向不存在的消息时给空页，不退回最新一页', async () => {
+      await seed('conv-page-bad', 3);
+      const page = await conversationStore.loadMessagePage('conv-page-bad', { before: 'nope' });
+      expect(page).toEqual({ turns: [], hasMore: false });
+    });
+
+    it('持久层不可用时降级为空页', async () => {
+      holder.db = null;
+      await expect(conversationStore.loadMessagePage('conv-page'))
+        .resolves.toEqual({ turns: [], hasMore: false });
+    });
+  });
+
   // 摘要更新是任务结束后的异步批处理，一批可能横跨多个范围——scope 得能按 sourceMessageId
   // 回查，所以挂在消息上（迁移 v71）。读不出来一律当「不知道」，绝不能因此把整批摘要搞挂：
   // 没有 scope 的条目会落进会话全局桶每轮必注入，比抛错安全得多。

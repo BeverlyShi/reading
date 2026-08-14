@@ -188,7 +188,8 @@ describe('工具政策', () => {
     });
     const result = await pipeline.run();
 
-    expect(pipeline.model.calls.map(call => call.toolNames)).toEqual([['search_book'], ['search_book']]);
+    expect(pipeline.model.calls.map(call => call.toolNames))
+      .toEqual([['search_book', 'read_conversation'], ['search_book', 'read_conversation']]);
     const systemPrompt = result.messages[0].content ?? '';
     expect(systemPrompt).toContain('- search_book');
     // 工具清单里没有联网工具即可：「工作方式」段是固定文案，会提到 search_web 这个名字

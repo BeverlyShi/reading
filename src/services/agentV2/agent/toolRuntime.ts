@@ -27,11 +27,20 @@ import { attemptFingerprint } from '../research/queryFingerprint';
 import { TRANSCRIPT_RESULT_MAX_CHARS } from '../research/limits';
 import { searchBooks as productionSearchBooks, type BookSearchInput } from '../research/tools/searchBooks';
 import { canonicalizeUrl } from '../research/tools/canonicalUrl';
-import { registryStore, toolTraceStore } from '../persistence';
+import { conversationStore, registryStore, toolTraceStore } from '../persistence';
 import type { CandidateSnapshotUpgrade } from '../persistence/registryAttemptStore';
+import type { MessagePage } from '../persistence/conversationStore';
+import { clampText } from '../tokens';
 import { webSearch as productionWebSearch, type WebSearchResult } from '../../webSearchService';
 import { readWebpage as productionReadWebpage, type ReadWebpageResult } from '../../webReadService';
-import { agentToolNames, FETCH_URL, READ_EVIDENCE, SEARCH_BOOK, SEARCH_WEB } from './tools';
+import {
+  agentToolNames,
+  FETCH_URL,
+  READ_CONVERSATION,
+  READ_EVIDENCE,
+  SEARCH_BOOK,
+  SEARCH_WEB,
+} from './tools';
 import type { AgentEvidence, AgentToolPolicy, ToolExecOutcome } from './types';
 
 /**
@@ -61,6 +70,11 @@ export interface ToolRuntimeInput {
    * web 证据）。缺省（Lab 观测壳等未传政策的装配）按不限制处理，与裁剪前行为一致。
    */
   policy?: AgentToolPolicy;
+  /**
+   * 本轮所属会话 id（read_conversation 回查历史用）。可选：Lab 观测壳与部分单测没有真会话，
+   * 缺省即回查不可用，工具返回一句说明而不是抛错。
+   */
+  conversationId?: string;
 }
 
 export interface ToolRuntimeDeps {
@@ -96,6 +110,14 @@ export interface ToolRuntimeDeps {
    * Lab / 单测不注入时回退旧判据。
    */
   readEvidenceListed?: () => boolean;
+  /**
+   * 按游标回查本会话的历史消息（read_conversation 用）。可选，缺省即不可回查——
+   * 同 loadToolTrace 的口径：没有这条依赖时工具如实说不可用，不抛错。
+   */
+  loadConversationPage?: (
+    conversationId: string,
+    opts: { before?: string; limit?: number },
+  ) => Promise<MessagePage>;
 }
 
 /** 生产装配用的真实依赖，单测一律自己传桩 */
@@ -109,6 +131,8 @@ export const productionToolRuntimeDeps: ToolRuntimeDeps = {
     registryStore.upgradeCandidateSnapshot(researchSessionId, candidateRef, snapshot),
   loadToolTrace: (toolCallId, researchSessionId) =>
     toolTraceStore.loadToolTrace(toolCallId, researchSessionId),
+  loadConversationPage: (conversationId, opts) =>
+    conversationStore.loadMessagePage(conversationId, opts),
 };
 
 export interface ToolRuntime {
@@ -128,12 +152,28 @@ function asString(value: unknown): string {
 /** 受 policy.webAllowed 管辖的工具：政策关掉联网时，这两件在执行器这一层就被拦下 */
 const WEB_TOOLS = new Set<string>([SEARCH_WEB, FETCH_URL]);
 
+/** read_conversation 的分页与单条正文上限（正文按 token 估算口径截断） */
+const CONVERSATION_PAGE_DEFAULT = 20;
+const CONVERSATION_PAGE_MAX = 50;
+const CONVERSATION_CONTENT_MAX_TOKENS = 500;
+
 const WEB_TOPICS = ['general', 'news', 'finance'] as const;
 const WEB_FRESHNESS = ['day', 'week', 'month', 'year'] as const;
 
 /** 枚举参数只认 schema 里列过的值，其余（模型自造的枚举）当没传——不把垃圾透传给供应商 */
 function pickEnum<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
   return allowed.find(item => item === value);
+}
+
+/**
+ * 分页条数：认数字也认数字字符串，缺省/非数字取默认值，越界夹回 [1, max]，不为一个旋钮报错。
+ * 没传时不能走 Number('')——那是 0，会被夹成 1，模型只想用默认值却每次只拿回一条。
+ */
+function pageLimit(value: unknown, fallback: number, max: number): number {
+  const text = typeof value === 'number' ? value : asString(value).trim();
+  const raw = text === '' ? Number.NaN : Number(text);
+  if (!Number.isFinite(raw)) return fallback;
+  return Math.max(1, Math.min(Math.floor(raw), max));
 }
 
 export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps): ToolRuntime {
@@ -406,6 +446,48 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
     return textOutcome(`[原文回读 · toolCallId=${toolCallId} · 工具=${trace.toolName}]\n${trace.result}`);
   }
 
+  /**
+   * 回查本会话的历史消息：近期窗口只喂给模型很小一段对话，「我这次都问过什么」这类元问题
+   * 光靠窗口答不了。同 read_evidence 的定位——读的是自己的记录，不登记证据、不占检索预算。
+   * 单条正文按 token 估算截断并明说，避免一次翻页把几十条长回答整个灌回上下文。
+   */
+  async function readConversation(args: Record<string, unknown>): Promise<ToolExecOutcome> {
+    const conversationId = input.conversationId;
+    if (!conversationId || !deps.loadConversationPage) {
+      return textOutcome(
+        'conversation_unavailable：本次运行取不到会话历史（未接入历史回查）。'
+        + '不要重复尝试，请基于已有上下文作答。',
+      );
+    }
+    const before = asString(args.before).trim();
+    const limit = pageLimit(args.limit, CONVERSATION_PAGE_DEFAULT, CONVERSATION_PAGE_MAX);
+    const page = await deps.loadConversationPage(conversationId, {
+      ...(before ? { before } : {}),
+      limit,
+    });
+    if (page.turns.length === 0) {
+      return textOutcome(
+        before
+          ? `没有比消息「${before}」更早的历史消息了（也可能这个 before 没抄对）。`
+          : '本次会话还没有历史消息。',
+      );
+    }
+
+    const lines = page.turns.map(turn => {
+      const clamped = clampText(turn.content, CONVERSATION_CONTENT_MAX_TOKENS);
+      const speaker = turn.role === 'user' ? '用户' : '你';
+      return `[id=${turn.messageId} · role=${turn.role}（${speaker}） · created_at=${turn.createdAt}]\n`
+        + `${clamped.text}${clamped.truncated ? '（已截断）' : ''}`;
+    });
+    const tail = page.hasMore && page.nextCursor
+      ? `has_more: true —— 还有更早的消息，继续翻页请调用 read_conversation，before=${page.nextCursor}。`
+      : 'has_more: false —— 以上已是本次会话最早的消息。';
+    return textOutcome(
+      `本次会话历史（按时间倒序，最新在前，本页 ${page.turns.length} 条）：\n\n`
+      + `${lines.join('\n\n')}\n\n${tail}`,
+    );
+  }
+
   async function executeTool(name: string, argsJson: string): Promise<ToolExecOutcome> {
     // 政策拦在解析参数之前：不下发的工具连参数都不用看，直接如实告诉模型它不可用
     if (WEB_TOOLS.has(name) && input.policy && !input.policy.webAllowed) {
@@ -428,6 +510,7 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
       case SEARCH_WEB: return searchWeb(args);
       case FETCH_URL: return fetchUrl(args);
       case READ_EVIDENCE: return readEvidence(args);
+      case READ_CONVERSATION: return readConversation(args);
       // 兜底文案按本轮真实可用的工具生成，不写死清单（理由见 tools.ts agentToolNames）；
       // read_evidence 是否已下发优先问接线层，没注入就退回「有没有回读依赖」这个近似信号
       default: return textOutcome(`未知工具「${name}」，未执行。只能调用 ${agentToolNames(

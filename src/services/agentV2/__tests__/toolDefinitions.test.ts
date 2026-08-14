@@ -1,6 +1,12 @@
 /** 单一 agent loop 的模型可见工具面。 */
 import { describe, expect, it } from 'vitest';
-import { buildAgentTools, FETCH_URL, SEARCH_BOOK, SEARCH_WEB } from '../agent/tools';
+import {
+  buildAgentTools,
+  FETCH_URL,
+  READ_CONVERSATION,
+  SEARCH_BOOK,
+  SEARCH_WEB,
+} from '../agent/tools';
 
 function schemas(policy: { webAllowed: boolean; multiBook: boolean }) {
   return buildAgentTools(policy) as Array<{
@@ -12,17 +18,17 @@ function schemas(policy: { webAllowed: boolean; multiBook: boolean }) {
 }
 
 describe('buildAgentTools', () => {
-  it('默认只暴露 agent loop 的三个检索工具，不再暴露 Probe/Decision 工具', () => {
+  it('默认只暴露 agent loop 的检索工具 + 会话回查，不再暴露 Probe/Decision 工具', () => {
     const names = schemas({ webAllowed: true, multiBook: true }).map(tool => tool.function.name);
-    expect(names).toEqual([SEARCH_BOOK, SEARCH_WEB, FETCH_URL]);
+    expect(names).toEqual([SEARCH_BOOK, SEARCH_WEB, FETCH_URL, READ_CONVERSATION]);
     expect(names).not.toContain('begin_research');
     expect(names).not.toContain('answer_direct');
     expect(names).not.toContain('request_clarification');
   });
 
-  it('book_only 从模型可见工具面移除联网搜索与抓页', () => {
+  it('book_only 从模型可见工具面移除联网搜索与抓页，会话回查仍在', () => {
     expect(schemas({ webAllowed: false, multiBook: true }).map(tool => tool.function.name))
-      .toEqual([SEARCH_BOOK]);
+      .toEqual([SEARCH_BOOK, READ_CONVERSATION]);
   });
 
   it('只有多书任务才给 search_book 暴露 bookId 定向参数', () => {

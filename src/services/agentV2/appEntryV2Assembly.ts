@@ -40,6 +40,8 @@ export function createProductionAgentDriver(): AgentDriverService {
           bookTitles: input.packet.bookTitles,
           // 政策同时喂给 schema 裁剪与执行拦截：模型幻觉出未下发的联网工具时执行器也拒绝
           policy: input.packet.policy,
+          // read_conversation 回查的是本会话自己的消息表，会话 id 只能由接线层给
+          conversationId: input.packet.conversationId,
         },
         { ...productionToolRuntimeDeps, readEvidenceListed: () => compacted },
       );
