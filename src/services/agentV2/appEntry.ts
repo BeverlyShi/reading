@@ -244,6 +244,14 @@ const TOOL_LABELS: Record<string, string> = {
 };
 
 /**
+ * 工具的语义类别：过程卡靠它选措辞（检索类说「N 次」，导入类说「N 项」）。
+ * 会话回查 / 原文回读归入 retrieval——它们同属「取材料」，与导入这种写动作不是一回事。
+ */
+function toolKindOf(tool: string): 'retrieval' | 'import' {
+  return tool === IMPORT_TO_BOOKSHELF ? 'import' : 'retrieval';
+}
+
+/**
  * BEV-P0-1：把研究环发射的展示级 research_* 事件翻译成用户可读的中文进展文案。纯函数，
  * 不产生副作用，供 uiSink 转发给 callbacks.onProgress，也便于单测。非 research_* 事件
  * （以及 research_turn_violation 等非本次要展示的事件）一律返回 null。
@@ -259,23 +267,26 @@ export function progressEventFrom(event: AgentRuntimeEvent): AgentProgressEvent 
     case 'research_tool_started': {
       const label = TOOL_LABELS[event.tool] ?? event.tool;
       const text = event.summary ? `${label}「${event.summary}」` : label;
-      return { kind: 'tool_started', text };
+      return { kind: 'tool_started', text, toolKind: toolKindOf(event.tool) };
     }
     case 'research_tool_finished': {
       // 导入不产证据，按「命中 N 条」的口径去说等于每次都报「未获结果」——它的结果由紧随其后的
       // books_imported 事件与模型的汇总承担，这里只报一句「跑完了」
-      if (event.tool === IMPORT_TO_BOOKSHELF) return { kind: 'tool_finished', text: '导入处理完成' };
+      if (event.tool === IMPORT_TO_BOOKSHELF) {
+        return { kind: 'tool_finished', text: '导入处理完成', toolKind: 'import' };
+      }
       const ok = (event.status === 'ok' || event.status === 'empty') && !!event.hits;
       const text = event.summary
         ? (ok ? `「${event.summary}」命中 ${event.hits} 条` : `「${event.summary}」未获结果`)
         : (ok ? `命中 ${event.hits} 条` : '未获结果');
-      return { kind: 'tool_finished', text };
+      return { kind: 'tool_finished', text, toolKind: toolKindOf(event.tool) };
     }
     case 'books_imported':
       return {
         kind: 'books_imported',
-        text: `已导入 ${event.books.length} 条内容`,
+        text: `已处理 ${event.processed} 项`,
         books: event.books,
+        processed: event.processed,
       };
     case 'research_forced_closure':
       return { kind: 'forced_closure', text: '整理已有材料，准备作答' };

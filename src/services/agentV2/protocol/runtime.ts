@@ -137,7 +137,12 @@ export type AgentRuntimeEvent =
    * 「哪几本、id 是什么」交给 UI 渲成可点开的书卡片。失败/转后台的条目不在其中——
    * 卡片是「已经在书架里了」的凭据，点不开的东西不该长成卡片。
    */
-  | (RuntimeEventBase & { type: 'books_imported'; books: ImportedBookCard[] })
+  | (RuntimeEventBase & {
+      type: 'books_imported';
+      /** 本次处理过的条目总数（成功 / 重复 / 转后台 / 失败都算），过程卡报的就是它 */
+      processed: number;
+      books: ImportedBookCard[];
+    })
   | (RuntimeEventBase & { type: 'research_answer_pending'; coverage: string })
   | (RuntimeEventBase & {
       type: 'research_turn_violation';

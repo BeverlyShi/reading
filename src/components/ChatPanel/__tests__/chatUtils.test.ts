@@ -271,3 +271,26 @@ describe('envDividerBefore（B 块跨主题连续时间线）', () => {
     expect(envDividerBefore(list, 1)).toBe('《置身事内》');
   });
 });
+
+describe('panelSubtitle · 按本轮口径选措辞', () => {
+  it('检索场景逐字不变', () => {
+    expect(panelSubtitle('running', true, 2)).toBe('研究中 · 已检索 2 次');
+    expect(panelSubtitle('running', true, 0)).toBe('研究中');
+    expect(panelSubtitle('done', true, 2)).toBe('研究完成');
+  });
+
+  it('纯导入不说「研究」', () => {
+    expect(panelSubtitle('running', true, 0, 'import')).toBe('处理中');
+    expect(panelSubtitle('done', true, 0, 'import')).toBe('已完成');
+  });
+
+  it('混合场景标题中性，仍报检索次数', () => {
+    expect(panelSubtitle('running', true, 2, 'mixed')).toBe('处理中 · 已检索 2 次');
+    expect(panelSubtitle('done', true, 2, 'mixed')).toBe('已完成');
+  });
+
+  it('闲置态与口径无关', () => {
+    expect(panelSubtitle('idle', true, 0, 'import')).toBe('连续对话');
+    expect(panelSubtitle('idle', false, 0, 'import')).toBe('随时开始');
+  });
+});

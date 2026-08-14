@@ -139,10 +139,18 @@ export interface AgentProgressEvent {
   kind: 'loop_started' | 'scope_decided' | 'turn_started' | 'tool_started' | 'tool_finished' | 'forced_closure' | 'answer_pending' | 'books_imported';
   text: string;
   /**
+   * 这次工具调用属于哪一类（仅 tool_started / tool_finished）。过程卡据此选措辞——
+   * 检索类说「检索证据 · N 次」，导入类说「导入内容 · N 项」。
+   * 刻意给语义类别而不是工具名：UI 不该认识 agent 的工具名，加一件工具也不必改面板。
+   */
+  toolKind?: 'retrieval' | 'import';
+  /**
    * 对话内导入落地的书（仅 kind='books_imported'）：面板据此在该轮回答下渲书卡片，
    * 点开阅读器与画布。结构化透传，不从 text 反解。
    */
   books?: import('./agentV2/protocol').ImportedBookCard[];
+  /** 本次导入处理过的条目总数（仅 kind='books_imported'），含失败 / 转后台 / 重复 */
+  processed?: number;
 }
 
 export interface SendMessageCallbacks {

@@ -74,8 +74,8 @@ describe('ResearchStageCard', () => {
       />,
     );
 
-    expect(screen.getByText('研究完成')).toBeTruthy();
-    expect(screen.getByText('· 1 次检索')).toBeTruthy();
+    // 完成首行现在是一整句（按本轮工具类型选的措辞），检索场景逐字不变
+    expect(screen.getByText('研究完成 · 1 次检索')).toBeTruthy();
     expect(screen.getByText('理解问题')).toBeTruthy();
   });
 
@@ -93,5 +93,47 @@ describe('ResearchStageCard', () => {
 
     expect(screen.getByText('详情 · 1 次检索')).toBeTruthy();
     expect(screen.queryByText('研究第 1 轮')).toBeNull();
+  });
+});
+
+describe('ResearchStageCard · 导入场景措辞', () => {
+  const importEvents = events(
+    { kind: 'turn_started', text: '研究第 1 轮' },
+    { kind: 'tool_started', text: '正在导入', toolKind: 'import' },
+    { kind: 'tool_finished', text: '导入处理完成', toolKind: 'import' },
+    { kind: 'books_imported', text: '已处理 1 项', processed: 1, books: [] },
+  );
+
+  it('纯导入：不出现「研究/检索」字样，改报导入项数', () => {
+    render(<ResearchStageCard events={importEvents} streaming={false} hasContent />);
+
+    expect(screen.getByText('已完成 · 导入 1 项')).toBeTruthy();
+    expect(screen.getByText('理解请求')).toBeTruthy();
+    expect(screen.getByText('导入内容')).toBeTruthy();
+    expect(screen.getByText('汇总结果')).toBeTruthy();
+    expect(screen.getByText('· 1 项')).toBeTruthy();
+    expect(screen.queryByText('检索证据')).toBeNull();
+    // 折叠标题不再带「N 次检索」后缀
+    expect(screen.getByText('详情')).toBeTruthy();
+  });
+
+  it('混合：标题中性，检索与导入两行各自计数', () => {
+    render(
+      <ResearchStageCard
+        events={events(
+          { kind: 'tool_started', text: '检索书内 A', toolKind: 'retrieval' },
+          { kind: 'tool_started', text: '正在导入', toolKind: 'import' },
+          { kind: 'books_imported', text: '已处理 2 项', processed: 2, books: [] },
+        )}
+        streaming={false}
+        hasContent
+      />,
+    );
+
+    expect(screen.getByText('已完成')).toBeTruthy();
+    expect(screen.getByText('检索证据')).toBeTruthy();
+    expect(screen.getByText('导入内容')).toBeTruthy();
+    expect(screen.getByText('· 1 次')).toBeTruthy();
+    expect(screen.getByText('· 2 项')).toBeTruthy();
   });
 });

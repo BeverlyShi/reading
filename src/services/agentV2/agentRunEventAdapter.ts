@@ -159,10 +159,15 @@ function adaptDriverEvent(
         summary: summarizeToolArgs(event.args),
         hits: event.resultCount,
       });
-      // 导入落地的书单独走一条事件：进度行说的是「这次工具跑完了」，卡片说的是
-      // 「书已经在架上、点这里打开」，两件事不该挤在同一个 hits 计数里
-      if (event.importedBooks?.length) {
-        emit({ type: 'books_imported', books: event.importedBooks });
+      // 导入结果单独走一条事件：进度行说的是「这次工具跑完了」，这条说的是
+      // 「处理了几项、其中哪几本已经在架上可以点开」，不该挤进同一个 hits 计数里。
+      // 一项都没落地（全失败/全转后台）也要发——过程卡要照它把「检索」措辞换成「导入」
+      if (event.importProcessed !== undefined) {
+        emit({
+          type: 'books_imported',
+          processed: event.importProcessed,
+          books: event.importedBooks ?? [],
+        });
       }
       traceV2Transcript(researchSessionId, {
         kind: 'tool_result',

@@ -16,7 +16,7 @@ import type { Book } from '@/types/book';
 import type { CanvasScope } from '@/services/canvasService';
 import type { Anchor } from './types';
 import { environmentLabel, type ChatPhase } from './chatUtils';
-import { buildResearchTimeline, countTimelineTools } from './researchTimeline';
+import { buildResearchTimeline, countTimelineTools, deriveResearchStage } from './researchTimeline';
 import { useChatScroll } from './hooks/useChatScroll';
 import { useChatStream } from './hooks/useChatStream';
 import { useCanvasExtract } from './hooks/useCanvasExtract';
@@ -318,6 +318,11 @@ export function useChatPanel(props: {
     () => (lastEvents ? countTimelineTools(buildResearchTimeline(lastEvents)) : 0),
     [lastEvents],
   );
+  // 副标题的措辞口径与研究卡同源：纯导入的一轮不能报「研究中 / 研究完成」
+  const researchMode = useMemo(
+    () => deriveResearchStage(lastEvents ?? [], { streaming: false, hasContent: false }).mode,
+    [lastEvents],
+  );
 
   // 多 Session（§3.4-5/6）：在飞的那一轮属于别的会话时，当前视图既不该出流式表现
   // （空占位气泡 / 停止按钮），也不许再发一问（现有架构只有一个 controller，不并发两轮）。
@@ -328,7 +333,7 @@ export function useChatPanel(props: {
 
   return {
     // 数据 / 派生
-    messages, hasMessages, phase, researchToolCount, summaryBoundaryId, resumedIds, envNotice,
+    messages, hasMessages, phase, researchToolCount, researchMode, summaryBoundaryId, resumedIds, envNotice,
     isLoading: streamingHere, isSearching: stream.isSearching,
     researchTimelines: stream.researchTimelines,
     anchorByMessageRef, followAnchor, setFollowAnchor,

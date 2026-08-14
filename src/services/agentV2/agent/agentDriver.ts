@@ -63,6 +63,8 @@ export type AgentRunEvent =
       evidenceAliases: string[];
       /** import_to_bookshelf 落地的书（其余工具恒缺省），接线层据此发 books_imported */
       importedBooks?: ImportedBookCard[];
+      /** import_to_bookshelf 本次处理过的条目总数（含失败/转后台/重复） */
+      importProcessed?: number;
     }
   /** 流式增量里首次出现 tool_call 分片：UI 据此立刻切到「检索中」，不必等本轮拿全结果 */
   | { type: 'tool_call_detected'; round: number }
@@ -319,6 +321,7 @@ export async function runAgentLoop(
         resultCount: outcome.evidence.length,
         evidenceAliases: aliases,
         ...(outcome.importedBooks?.length ? { importedBooks: outcome.importedBooks } : {}),
+        ...(outcome.importProcessed !== undefined ? { importProcessed: outcome.importProcessed } : {}),
       });
     }
   }

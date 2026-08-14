@@ -31,19 +31,20 @@ export function ResearchStageCard({
     <div className="mb-1.5 w-full rounded-xl border border-border/60 px-3 py-2">
       {(done || view.scopeText) && (
         <div className="mb-1 flex items-center gap-1.5 text-[11px] text-muted-foreground/60">
-          <span className="min-w-0 truncate">{done ? '研究完成' : view.scopeText}</span>
-          {done && <span className="shrink-0">· {view.toolCount} 次检索</span>}
+          {/* 完成后的首行由 deriveResearchStage 按本轮工具类型给定（研究 / 导入 / 混合各一套措辞） */}
+          <span className="min-w-0 truncate">{done ? view.doneText : view.scopeText}</span>
         </div>
       )}
       {view.stages.map(stage => (
         <div key={stage.key} className="flex items-center gap-2 py-[3px] text-[11px]">
           <span className={cn('h-[7px] w-[7px] shrink-0 rounded-full', dotClass(stage.status))} />
           <span className={cn('shrink-0', textClass(stage.status))}>{stage.label}</span>
-          {stage.key === 'retrieve' && (
-            <span className="shrink-0 text-muted-foreground/50">· {view.toolCount} 次</span>
+          {stage.countText && (
+            <span className="shrink-0 text-muted-foreground/50">{stage.countText}</span>
           )}
-          {stage.key === 'retrieve' && stage.status === 'active' && view.currentText && (
-            <span className="min-w-0 truncate text-muted-foreground/60">{view.currentText}</span>
+          {/* 当前动作只挂在「正在做的那一步」上（归约时已按工具类别选好，混合时不会两行都显示） */}
+          {stage.status === 'active' && stage.activeText && (
+            <span className="min-w-0 truncate text-muted-foreground/60">{stage.activeText}</span>
           )}
         </div>
       ))}

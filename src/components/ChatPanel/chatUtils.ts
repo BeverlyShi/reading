@@ -9,6 +9,7 @@ import {
 } from '@/services/aiChatService';
 import { v2CitationMarkerRegExp, webEvidenceMarkerRegExp } from '@/services/aiChatHistory';
 import type { WebCitation } from '@/services/citationLocator';
+import type { ResearchStageMode } from './researchTimeline';
 
 // S5 BEV-132：追问回答提炼时，新簇落在锚点节点正下方的竖向间距
 export const ANCHOR_CHILD_GAP_Y = 220;
@@ -208,9 +209,19 @@ export function envDividerBefore(messages: AIChatMessage[], index: number): stri
 export type ChatPhase = 'idle' | 'running' | 'done';
 
 /** 标题栏次级文案（`研究助手 · <状态>`）。toolCount 与研究卡同源（countTimelineTools）。 */
-export function panelSubtitle(phase: ChatPhase, hasMessages: boolean, toolCount = 0): string {
-  if (phase === 'running') return toolCount > 0 ? `研究中 · 已检索 ${toolCount} 次` : '研究中';
-  if (phase === 'done') return '研究完成';
+export function panelSubtitle(
+  phase: ChatPhase,
+  hasMessages: boolean,
+  toolCount = 0,
+  /** 本轮口径：纯导入的一轮不能叫「研究中/研究完成」，见 researchTimeline.ResearchStageMode */
+  mode: ResearchStageMode = 'research',
+): string {
+  if (phase === 'running') {
+    if (mode === 'import') return '处理中';
+    if (mode === 'mixed') return toolCount > 0 ? `处理中 · 已检索 ${toolCount} 次` : '处理中';
+    return toolCount > 0 ? `研究中 · 已检索 ${toolCount} 次` : '研究中';
+  }
+  if (phase === 'done') return mode === 'research' ? '研究完成' : '已完成';
   return hasMessages ? '连续对话' : '随时开始';
 }
 

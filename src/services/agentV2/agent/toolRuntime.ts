@@ -595,6 +595,7 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
         + '不要重复罗列参数，也不要编造这里没有的主题。'
         + tail,
       evidence: [],
+      importProcessed: outcomes.length,
       ...(cards.length > 0 ? { importedBooks: cards } : {}),
     };
   }
