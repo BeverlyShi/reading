@@ -3,8 +3,9 @@ import { EpubParser } from './epub';
 import { PdfParser } from './pdf';
 import { ArticleParser } from './article';
 import { MediaParser } from './media';
+import { TxtParser } from './txt';
 
-const PARSERS: BookParser[] = [new EpubParser(), new PdfParser(), new MediaParser()];
+const PARSERS: BookParser[] = [new EpubParser(), new PdfParser(), new MediaParser(), new TxtParser()];
 const articleParser = new ArticleParser();
 
 export function getParser(source: ParseSource): BookParser {
