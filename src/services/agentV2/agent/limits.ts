@@ -53,11 +53,32 @@ export const TOOL_CONTEXT_COMPACT_THRESHOLD_TOKENS = 24_000;
  */
 export const KEEP_RECENT_TOOL_GROUPS = 3;
 
+/**
+ * 单次 import_to_bookshelf 最多处理几条来源。
+ *
+ * 这一档比「一次运行能导几次」重要得多：整批导入有 8 秒超时闸，超时之后**剩下的条目全部
+ * 转后台串行执行、逐条弹提示**。模型误判塞进 50 条，工具早就返回、答案早就说完，后台还在
+ * 接下来几分钟里一条条改用户的书架、刷 50 个提示——而对话已经结束了，用户无从叫停。
+ *
+ * 10 条是常识量级的上限（真要批量导书该走书架的「导入内容」，那里有进度与取消）。
+ */
+export const MAX_IMPORT_SOURCES = 10;
+
+/**
+ * 一次运行里 import_to_bookshelf 的调用次数上限。
+ *
+ * 与检索预算不同，它**不触发强制收口**：收口的语义是「基于已有证据作答」，为一次写操作
+ * 把整轮对话掐停是另一回事（见 guards.ts）。超限只拦这一次调用，循环照常走完。
+ */
+export const MAX_IMPORT_CALLS = 4;
+
 export interface AgentLimits {
   maxRounds: number;
   maxSearchCalls: number;
   maxPageReads: number;
   tokenHardCap: number;
+  /** 写操作的次数上限；缺省即 MAX_IMPORT_CALLS（新增维度，不强迫既有调用点补声明） */
+  maxImportCalls?: number;
 }
 
 export const DEFAULT_AGENT_LIMITS: AgentLimits = {
@@ -65,4 +86,5 @@ export const DEFAULT_AGENT_LIMITS: AgentLimits = {
   maxSearchCalls: MAX_SEARCH_CALLS,
   maxPageReads: MAX_PAGE_READS,
   tokenHardCap: TOKEN_HARD_CAP,
+  maxImportCalls: MAX_IMPORT_CALLS,
 };

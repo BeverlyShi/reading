@@ -9,15 +9,16 @@
  * 纯模块：不做 IO、不发事件，事件由驱动器透传给调用方。
  */
 
-import { FETCH_URL, SEARCH_BOOK, SEARCH_WEB } from './tools';
-import { DEFAULT_AGENT_LIMITS, type AgentLimits } from './limits';
+import { ACTION_TOOLS, FETCH_URL, IMPORT_TO_BOOKSHELF, SEARCH_BOOK, SEARCH_WEB } from './tools';
+import { DEFAULT_AGENT_LIMITS, MAX_IMPORT_CALLS, type AgentLimits } from './limits';
 
 export type AgentGuardKind =
   | 'dedup'
   | 'budget_exhausted'
   | 'round_exhausted'
   | 'page_reads_exhausted'
-  | 'token_cap';
+  | 'token_cap'
+  | 'import_capped';
 
 export interface AgentGuardEvent {
   kind: AgentGuardKind;
@@ -28,6 +29,8 @@ export interface AgentGuardEvent {
 export interface AgentBudgetSnapshot {
   searchCalls: number;
   pageReads: number;
+  /** 已执行的写操作次数（导入）。与检索预算分池：它不参与强制收口 */
+  importCalls: number;
   totalTokens: number;
 }
 
@@ -60,12 +63,33 @@ function dedupKeyOf(name: string, argsJson: string): string {
       return `${name}:${argsJson}`;
     }
     const record = parsed as Record<string, unknown>;
+    if (name === IMPORT_TO_BOOKSHELF) return importDedupKey(record);
     const canonical: Record<string, unknown> = {};
     for (const key of Object.keys(record).sort()) canonical[key] = record[key];
     return `${name}:${JSON.stringify(canonical)}`;
   } catch {
     return `${name}:${argsJson}`;
   }
+}
+
+/**
+ * 导入的判重键只认**来源本身**：`name` 是纯展示字段，不影响导进来的是什么。按整个参数
+ * 对象比对时，模型重试顺手换个更好听的显示名（很自然的行为）就是一次全新的调用，护栏
+ * 直接放行、真的再写一次。条目再排序，「A、B」与「B、A」也认成同一次。
+ */
+function importDedupKey(record: Record<string, unknown>): string {
+  const sources = Array.isArray(record.sources) ? record.sources : [];
+  const keys = sources
+    .map(item => {
+      if (typeof item !== 'object' || item === null) return '';
+      const source = item as Record<string, unknown>;
+      const value = typeof source.value === 'string' ? source.value.trim() : '';
+      const kind = source.kind === 'url' || source.kind === 'file' ? source.kind : '';
+      return value ? `${kind}|${value}` : '';
+    })
+    .filter(Boolean)
+    .sort();
+  return `${IMPORT_TO_BOOKSHELF}:${JSON.stringify(keys)}`;
 }
 
 /** 别名区间文案：src_3~src_5；只有一条时不写区间 */
@@ -82,12 +106,34 @@ export function createAgentGuards(limits: AgentLimits = DEFAULT_AGENT_LIMITS): A
   const seen = new Map<string, string[]>();
   let searchCalls = 0;
   let pageReads = 0;
+  let importCalls = 0;
   let totalTokens = 0;
   let closureFired = false;
 
   function checkCall(name: string, argsJson: string): AgentGuardEvent | null {
+    const action = ACTION_TOOLS.has(name);
+    // 写操作的次数上限单独拦：**不进 checkClosure**——收口的语义是「基于已有证据作答」，
+    // 为一次导入把整轮对话掐停是另一回事，而且收口只触发一次，混进去会挤掉真正的取材收口
+    if (action && importCalls >= (limits.maxImportCalls ?? MAX_IMPORT_CALLS)) {
+      return {
+        kind: 'import_capped',
+        detail: `本次对话的导入次数已用尽（${importCalls}/${limits.maxImportCalls ?? MAX_IMPORT_CALLS}），未执行。`
+          + '请把已经导入的结果告诉用户，剩下的引导他到书架的「导入内容」一次性导入。',
+      };
+    }
     const aliases = seen.get(dedupKeyOf(name, argsJson));
     if (!aliases) return null;
+    // 动作类与取材类必须分开说。取材类那句「没拿到结果，换个措辞再试」对搜索是正确建议
+    // （搜不到就该换关键词），但导入永远不产出证据别名，必然落进那一支——于是护栏实际在
+    // 劝模型改个字段再写一次，而它照做的那次是真的又导了一遍。
+    if (action) {
+      return {
+        kind: 'dedup',
+        detail: '这次导入已经执行过了，结果见上一条同一调用的结果。'
+          + '不要重复导入，也不要改参数重试——这是已经生效的写操作，重复执行只会在书架里留下重复条目。'
+          + '如果用户还要导别的东西，请用不同的来源；没有了就直接把上次的结果告诉用户。',
+      };
+    }
     const range = aliasRangeOf(aliases);
     const detail = range
       ? `该调用已执行过，结果同 ${range}，请换措辞或换工具。`
@@ -99,6 +145,7 @@ export function createAgentGuards(limits: AgentLimits = DEFAULT_AGENT_LIMITS): A
     seen.set(dedupKeyOf(name, argsJson), aliases);
     if (name === SEARCH_BOOK || name === SEARCH_WEB) searchCalls += 1;
     else if (name === FETCH_URL) pageReads += 1;
+    else if (ACTION_TOOLS.has(name)) importCalls += 1;
   }
 
   function addTokens(tokens: number): void {
@@ -138,6 +185,6 @@ export function createAgentGuards(limits: AgentLimits = DEFAULT_AGENT_LIMITS): A
     recordCall,
     addTokens,
     checkClosure,
-    snapshot: () => ({ searchCalls, pageReads, totalTokens }),
+    snapshot: () => ({ searchCalls, pageReads, importCalls, totalTokens }),
   };
 }

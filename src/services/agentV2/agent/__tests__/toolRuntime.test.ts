@@ -840,6 +840,17 @@ describe('import_to_bookshelf 的来源沙箱（import_denied）', () => {
     expect(outcome.toolMessageContent).toContain('import_denied');
   });
 
+  it('单次条数超上限时拦在执行前，不截断后默默导前几条', async () => {
+    const { h, importToBookshelf } = gated();
+    const values = Array.from({ length: 11 }, (_, i) => `/Users/x/${i}.pdf`);
+    const outcome = await h.runtime.executeTool('import_to_bookshelf', JSON.stringify({
+      sources: values.map(value => ({ kind: 'file', value })),
+    }));
+    expect(importToBookshelf).not.toHaveBeenCalled();
+    expect(outcome.toolMessageContent).toContain('超过单次上限');
+    expect(outcome.toolMessageContent).toContain('导入内容');
+  });
+
   it('空沙箱下未知工具兜底文案不再报导入工具（它本轮没下发）', async () => {
     const h = makeHarness({ input: { importGrant: { filePaths: [], urls: [] }, policy: undefined } });
     const outcome = await h.runtime.executeTool('delete_book', '{}');

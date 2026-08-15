@@ -26,6 +26,7 @@ import {
 import { actionIdFor, fnv1a } from '../research/actionId';
 import { attemptFingerprint } from '../research/queryFingerprint';
 import { TRANSCRIPT_RESULT_MAX_CHARS } from '../research/limits';
+import { MAX_IMPORT_SOURCES } from './limits';
 import { searchBooks as productionSearchBooks, type BookSearchInput } from '../research/tools/searchBooks';
 import { canonicalizeUrl } from '../research/tools/canonicalUrl';
 import { conversationStore, registryStore, toolTraceStore } from '../persistence';
@@ -590,6 +591,16 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
       return textOutcome(
         '缺少 sources 参数（或每一条都没有 value），未执行导入。'
         + '请把用户给的网页地址、或附件里那条文件绝对路径原样填进 sources。',
+      );
+    }
+    // 单次条数上限：整批有 8 秒超时闸，超时后剩余条目全部转后台串行执行并逐条弹提示——
+    // 一次 50 条会在对话结束之后的几分钟里持续改用户的书架，而那时已经没有叫停的入口了。
+    // 拦在执行前、如实说清，不截断后默默导前 10 条（那等于替用户做了没说出口的决定）。
+    if (sources.length > MAX_IMPORT_SOURCES) {
+      return textOutcome(
+        `本次给了 ${sources.length} 条来源，超过单次上限 ${MAX_IMPORT_SOURCES} 条，未执行导入。`
+        + `请挑出用户最想要的不超过 ${MAX_IMPORT_SOURCES} 条再调用一次；`
+        + '要成批导入请引导用户到书架的「导入内容」，那里有进度与取消。',
       );
     }
 
