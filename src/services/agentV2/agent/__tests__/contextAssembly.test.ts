@@ -35,9 +35,29 @@ describe('assembleTaskPacket', () => {
 
   it('单书会话 multiBook=false，webAllowed 缺省为真', () => {
     const packet = assembleTaskPacket(BASE);
-    expect(packet.policy).toEqual({ webAllowed: true, multiBook: false, importAllowed: false });
+    expect(packet.policy).toEqual({
+      webAllowed: true, multiBook: false, importAllowed: false, outlineAllowed: false,
+    });
     // 不传召回记忆 = 无摘要 + 空轮次（Lab / 单测路径行为不变）
     expect(packet.recalledMemories).toEqual({ recentTurns: [] });
+  });
+
+  it('有目标研究主题才派生 outlineAllowed，大纲上下文与 taskId 原样冻进包里', () => {
+    const bare = assembleTaskPacket(BASE);
+    expect(bare.policy.outlineAllowed).toBe(false);
+    expect(bare.outline).toBeUndefined();
+    // Lab 观测壳 / 单测没有真任务：taskId 缺省即空串，写工具据此不归属任何任务
+    expect(bare.taskId).toBe('');
+
+    const outline = {
+      topicId: 'p1',
+      digest: { topicId: 'p1', outlineVersion: 2, chapters: 1, claims: 3, questions: 0, inbox: 0 },
+      extraction: { topicId: 'p1', sourceMessageIds: ['m_1', 'm_2'] },
+    };
+    const packet = assembleTaskPacket({ ...BASE, outline, taskId: 'task_1' });
+    expect(packet.policy.outlineAllowed).toBe(true);
+    expect(packet.outline).toEqual(outline);
+    expect(packet.taskId).toBe('task_1');
   });
 
   it('召回记忆：空内容轮次丢弃、内容 trim、不给摘要即无摘要', () => {
@@ -121,6 +141,7 @@ describe('buildAgentSystemPrompt', () => {
       libraryContext: '',
       bookContext: '',
       toolList: '',
+      outlineWorkflow: '',
       sourcePreference: '',
       resolvedQuestion: '',
     });
