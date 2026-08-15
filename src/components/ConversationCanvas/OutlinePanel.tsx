@@ -1,25 +1,30 @@
 /**
- * OutlinePanel — 研究侧栏「大纲」Tab 的内容（大纲 2.0 · 阶段 3b 第一批）
+ * OutlinePanel — 研究侧栏「大纲」Tab 的内容（大纲 2.0 · 阶段 3b）
  *
- * 呈现「章节 → 观点 / 问题 → 材料」的写作层级与顺序（PRD 12.3），只读：
+ * 呈现「章节 → 观点 / 问题 → 材料」的写作层级与顺序（PRD 12.3）：
  *  - 每行主体 = 陈述句（簇标题，未命名回退代表节点 label）；问题行走低饱和暖色，不上类型标签；
  *  - 行尾「N 条材料」是折叠入口，点开就地展开材料正文（canvas_materials，旧卡回退节点详情）；
  *  - 每条语义关系只在**起点观点**下显示一次，点击定位画布到目标观点；
  *  - 底部固定「待整理区」折叠段：inbox 哨兵岛下的簇 + 无岛簇。
+ *
+ * 编辑（第二批）：双击行 / 章题就地改陈述；章头与待整理区头的「+」新增观点或问题；
+ * 行菜单「上移 / 下移 / 移到章节… / 移入待整理区」，章头菜单「上移 / 下移」。
+ * 全部落库走 canvasStore 的 outlineEdit 切片（与 Agent 执行器同一批原语、同一个版本时钟）。
+ * 调层级与兄弟顺序用菜单而非自由拖拽：侧栏树在本仓库没有拖拽先例，MVP 不为此新造一套手势。
  *
  * 数据全部来自 canvasStore（store 一变即重算）+ 一次 canvas_materials 批量取数；
  * 顺序口径走 services/canvas/order.ts 的比较器（见 buildSidebarOutline）。
  * 版本号 / 统计不进 UI——那是给模型的（services/canvas/outlineRead.ts）。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Inbox } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, Inbox, MoreHorizontal, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { loadMaterialsByClusters } from '@/services/canvas/materials';
 import { legacyMaterialsOf, type OutlineMaterialView } from '@/services/canvas/outlineRead';
-import { REL_LABEL_CN, type CanvasCluster } from '@/services/canvasService';
-import { buildSidebarOutline, type SidebarOutlineNode } from './canvasOutline';
+import { REL_LABEL_CN, type CanvasCluster, type ClusterNodeKind } from '@/services/canvasService';
+import { buildSidebarOutline, type SidebarOutlineChapter, type SidebarOutlineNode } from './canvasOutline';
 
 const CN_NUM = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
 const chapterNo = (i: number): string => CN_NUM[i] ?? String(i + 1);
@@ -27,12 +32,24 @@ const chapterNo = (i: number): string => CN_NUM[i] ?? String(i + 1);
 /** 待整理区折叠段的分组键（与章节 id 同一套 collapsed 集合共用）。 */
 const INBOX_KEY = '__inbox__';
 
+/** 新增观点 / 问题的占位陈述（建完立刻进入行内编辑，用户直接改写）。 */
+const NEW_TEXT: Record<ClusterNodeKind, string> = { claim: '新观点', question: '新问题' };
+
 /** 一行的语义关系（只取本节点为起点的那些：每条关系在大纲里只露一次）。 */
 interface OutgoingRelation {
   id: string;
   label: string;
   targetId: string;
   targetText: string;
+}
+
+/** 行 / 章头共用的编辑与移动回调集合（逐个透传太吵，打成一包）。 */
+interface OutlineActions {
+  rename: (clusterId: string, text: string) => void;
+  reorder: (clusterId: string, direction: 'up' | 'down') => void;
+  moveToChapter: (clusterId: string, islandId: string) => void;
+  moveToInbox: (clusterId: string) => void;
+  chapters: Array<{ islandId: string; title: string }>;
 }
 
 export function OutlinePanel() {
@@ -43,6 +60,13 @@ export function OutlinePanel() {
   const activeClusterId = useCanvasStore(s => s.activeClusterId);
   const setActiveClusterId = useCanvasStore(s => s.setActiveClusterId);
   const requestFocusCluster = useCanvasStore(s => s.requestFocusCluster);
+  const renameOutlineNode = useCanvasStore(s => s.renameOutlineNode);
+  const renameOutlineChapter = useCanvasStore(s => s.renameOutlineChapter);
+  const createOutlineNode = useCanvasStore(s => s.createOutlineNode);
+  const reorderOutlineNode = useCanvasStore(s => s.reorderOutlineNode);
+  const moveOutlineNodeToChapter = useCanvasStore(s => s.moveOutlineNodeToChapter);
+  const moveOutlineNodeToInbox = useCanvasStore(s => s.moveOutlineNodeToInbox);
+  const reorderOutlineChapter = useCanvasStore(s => s.reorderOutlineChapter);
 
   const outline = useMemo(() => buildSidebarOutline(islands, clusters, nodes), [islands, clusters, nodes]);
   const clusterById = useMemo(() => new Map<string, CanvasCluster>(clusters.map(c => [c.id, c])), [clusters]);
@@ -126,19 +150,44 @@ export function OutlinePanel() {
     });
   }, []);
 
-  // 点大纲行 / 关系行 = 画布定位到那个簇（本批只读，不改结构）
+  // 正在行内编辑的对象（簇 id 或岛 id；新建的节点建完即进编辑）
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  // 点大纲行 / 关系行 = 画布定位到那个簇
   const locate = useCallback((clusterId: string) => {
     setActiveClusterId(clusterId);
     requestFocusCluster(clusterId);
   }, [setActiveClusterId, requestFocusCluster]);
 
+  const chapterTargets = useMemo(
+    () => outline.chapters.map(ch => ({ islandId: ch.islandId, title: ch.title })),
+    [outline.chapters],
+  );
+
+  const actions = useMemo<OutlineActions>(() => ({
+    rename: (clusterId, text) => { void renameOutlineNode(clusterId, text); },
+    reorder: (clusterId, direction) => { void reorderOutlineNode(clusterId, direction); },
+    moveToChapter: (clusterId, islandId) => { void moveOutlineNodeToChapter(clusterId, islandId); },
+    moveToInbox: (clusterId) => { void moveOutlineNodeToInbox(clusterId); },
+    chapters: chapterTargets,
+  }), [renameOutlineNode, reorderOutlineNode, moveOutlineNodeToChapter, moveOutlineNodeToInbox, chapterTargets]);
+
+  // 新增观点 / 问题：建完即选中 + 进入行内编辑（占位陈述直接改写）
+  const handleCreate = useCallback(async (islandId: string | null, nodeKind: ClusterNodeKind) => {
+    const clusterId = await createOutlineNode({ islandId, nodeKind, text: NEW_TEXT[nodeKind] });
+    if (!clusterId) return;
+    setActiveClusterId(clusterId);
+    setEditingId(clusterId);
+  }, [createOutlineNode, setActiveClusterId]);
+
   const empty = outline.chapters.length === 0 && outline.inbox.length === 0;
 
-  const renderNodes = (list: SidebarOutlineNode[], depth: number) => list.map(node => (
+  const renderNodes = (list: SidebarOutlineNode[], depth: number, inInbox: boolean) => list.map(node => (
     <OutlineRow
       key={node.id}
       node={node}
       depth={depth}
+      inInbox={inInbox}
       activeId={activeClusterId}
       collapsed={collapsedIds.has(node.id)}
       onToggleCollapse={toggleCollapsed}
@@ -147,6 +196,9 @@ export function OutlinePanel() {
       onToggleMaterials={toggleMaterials}
       relations={relationsBySource.get(node.id) ?? []}
       onLocate={locate}
+      actions={actions}
+      editing={editingId === node.id}
+      onEditingChange={setEditingId}
       renderChildren={renderNodes}
     />
   ));
@@ -159,41 +211,42 @@ export function OutlinePanel() {
         </div>
       ) : (
         <>
-          {outline.chapters.map((ch, i) => {
-            const chapterCollapsed = collapsedIds.has(ch.islandId);
-            return (
-              <div key={ch.islandId} className="mb-3">
-                <button
-                  type="button"
-                  onClick={() => toggleCollapsed(ch.islandId)}
-                  className="flex w-full items-center gap-1 rounded-md px-1 py-0.5 text-left text-[13px] font-semibold text-[var(--canvas-title)] hover:bg-[var(--canvas-th)]"
-                >
-                  {chapterCollapsed
-                    ? <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--canvas-sum)]" />
-                    : <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--canvas-sum)]" />}
-                  <span className="truncate">{chapterNo(i)}、{ch.title}</span>
-                </button>
-                {!chapterCollapsed && <div className="mt-0.5">{renderNodes(ch.nodes, 0)}</div>}
-              </div>
-            );
-          })}
+          {outline.chapters.map((ch, i) => (
+            <div key={ch.islandId} className="group/chapter mb-3">
+              <ChapterHeader
+                chapter={ch}
+                index={i}
+                collapsed={collapsedIds.has(ch.islandId)}
+                onToggleCollapse={toggleCollapsed}
+                editing={editingId === ch.islandId}
+                onEditingChange={setEditingId}
+                onRename={(islandId, title) => { void renameOutlineChapter(islandId, title); }}
+                onReorder={(islandId, direction) => { void reorderOutlineChapter(islandId, direction); }}
+                onCreate={handleCreate}
+              />
+              {!collapsedIds.has(ch.islandId) && <div className="mt-0.5">{renderNodes(ch.nodes, 0, false)}</div>}
+            </div>
+          ))}
 
           {/* 待整理区：正式章节之外的折叠段，恒在底部（PRD 5.7；空着就不占地方） */}
           {outline.inbox.length > 0 && (
-            <div className="mt-1 border-t border-[var(--canvas-rule)] pt-2">
-              <button
-                type="button"
-                onClick={() => toggleCollapsed(INBOX_KEY)}
-                className="flex w-full items-center gap-1 rounded-md px-1 py-0.5 text-left text-[13px] font-semibold text-[var(--canvas-sum)] hover:bg-[var(--canvas-th)]"
-              >
-                {collapsedIds.has(INBOX_KEY)
-                  ? <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-                  : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
-                <Inbox className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">待整理区</span>
-                <span className="ml-auto text-[11px] font-normal tabular-nums">{outline.inbox.length}</span>
-              </button>
-              {!collapsedIds.has(INBOX_KEY) && <div className="mt-0.5">{renderNodes(outline.inbox, 0)}</div>}
+            <div className="group/chapter mt-1 border-t border-[var(--canvas-rule)] pt-2">
+              <div className="flex items-center gap-1 rounded-md px-1 py-0.5 text-[13px] font-semibold text-[var(--canvas-sum)]">
+                <button
+                  type="button"
+                  onClick={() => toggleCollapsed(INBOX_KEY)}
+                  className="flex min-w-0 flex-1 items-center gap-1 text-left hover:text-[var(--canvas-title)]"
+                >
+                  {collapsedIds.has(INBOX_KEY)
+                    ? <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                    : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
+                  <Inbox className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">待整理区</span>
+                  <span className="ml-auto text-[11px] font-normal tabular-nums">{outline.inbox.length}</span>
+                </button>
+                <AddNodeButton onCreate={kind => { void handleCreate(null, kind); }} />
+              </div>
+              {!collapsedIds.has(INBOX_KEY) && <div className="mt-0.5">{renderNodes(outline.inbox, 0, true)}</div>}
             </div>
           )}
         </>
@@ -202,12 +255,156 @@ export function OutlinePanel() {
   );
 }
 
+/** 行内编辑：Enter / 失焦提交，Esc 放弃（同画布卡头 EditableText 的手势口径）。 */
+function InlineEdit({ value, onCommit, onCancel, className }: {
+  value: string;
+  onCommit: (text: string) => void;
+  onCancel: () => void;
+  className?: string;
+}) {
+  const [text, setText] = useState(value);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => { ref.current?.select(); }, []);
+  const commit = () => {
+    const t = text.trim();
+    if (t && t !== value) onCommit(t);
+    onCancel();
+  };
+  return (
+    <input
+      ref={ref}
+      value={text}
+      onChange={e => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={e => {
+        if (e.key === 'Enter') commit();
+        else if (e.key === 'Escape') onCancel();
+      }}
+      className={cn(
+        'min-w-0 flex-1 rounded border border-[var(--canvas-accent)] bg-[var(--canvas-node)] px-1 py-0 text-[13px] text-[var(--canvas-body)] outline-none',
+        className,
+      )}
+    />
+  );
+}
+
+/** 「+」新增入口：点开选观点还是问题（两者只差 nodeKind，不做二级弹层）。 */
+function AddNodeButton({ onCreate }: { onCreate: (kind: ClusterNodeKind) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="relative shrink-0">
+      <button
+        type="button"
+        title="新增观点或问题"
+        onClick={() => setOpen(o => !o)}
+        className="grid h-5 w-5 place-items-center rounded text-[var(--canvas-sum)] opacity-0 transition-opacity hover:bg-[var(--canvas-th)] hover:text-[var(--canvas-accent-title)] focus:opacity-100 group-hover/chapter:opacity-100"
+      >
+        <Plus className="h-3.5 w-3.5" />
+      </button>
+      {open && (
+        <MenuPanel onClose={() => setOpen(false)}>
+          <MenuItem onSelect={() => { setOpen(false); onCreate('claim'); }}>新增观点</MenuItem>
+          <MenuItem onSelect={() => { setOpen(false); onCreate('question'); }}>新增问题</MenuItem>
+        </MenuPanel>
+      )}
+    </span>
+  );
+}
+
+/** 行 / 章头的「⋯」菜单外壳（就近浮层，不走 Portal——侧栏本身就是滚动容器，跟随滚动更稳）。 */
+function MenuPanel({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
+  return (
+    <>
+      <span className="fixed inset-0 z-40" onClick={onClose} />
+      <span className="absolute right-0 top-full z-50 mt-0.5 flex w-36 flex-col rounded-md border border-border bg-popover py-1 text-[12px] shadow-md">
+        {children}
+      </span>
+    </>
+  );
+}
+
+function MenuItem({ children, onSelect }: { children: React.ReactNode; onSelect: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className="w-full truncate px-2 py-1 text-left text-[var(--canvas-body)] hover:bg-[var(--canvas-th)]"
+    >
+      {children}
+    </button>
+  );
+}
+
+function ChapterHeader({
+  chapter, index, collapsed, onToggleCollapse, editing, onEditingChange, onRename, onReorder, onCreate,
+}: {
+  chapter: SidebarOutlineChapter;
+  index: number;
+  collapsed: boolean;
+  onToggleCollapse: (id: string) => void;
+  editing: boolean;
+  onEditingChange: (id: string | null) => void;
+  onRename: (islandId: string, title: string) => void;
+  onReorder: (islandId: string, direction: 'up' | 'down') => void;
+  onCreate: (islandId: string | null, kind: ClusterNodeKind) => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  return (
+    <div className="flex items-center gap-1 rounded-md px-1 py-0.5 text-[13px] font-semibold text-[var(--canvas-title)]">
+      {editing ? (
+        <InlineEdit
+          value={chapter.title}
+          onCommit={title => onRename(chapter.islandId, title)}
+          onCancel={() => onEditingChange(null)}
+          className="font-semibold"
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={() => onToggleCollapse(chapter.islandId)}
+          className="flex min-w-0 flex-1 items-center gap-1 text-left hover:bg-[var(--canvas-th)]"
+        >
+          {collapsed
+            ? <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--canvas-sum)]" />
+            : <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--canvas-sum)]" />}
+          <span
+            className="truncate"
+            title="双击改章题"
+            onDoubleClick={e => { e.stopPropagation(); onEditingChange(chapter.islandId); }}
+          >{chapterNo(index)}、{chapter.title}</span>
+        </button>
+      )}
+      <AddNodeButton onCreate={kind => onCreate(chapter.islandId, kind)} />
+      <span className="relative shrink-0">
+        <button
+          type="button"
+          title="章节操作"
+          onClick={() => setMenuOpen(o => !o)}
+          className="grid h-5 w-5 place-items-center rounded text-[var(--canvas-sum)] opacity-0 transition-opacity hover:bg-[var(--canvas-th)] hover:text-[var(--canvas-accent-title)] focus:opacity-100 group-hover/chapter:opacity-100"
+        >
+          <MoreHorizontal className="h-3.5 w-3.5" />
+        </button>
+        {menuOpen && (
+          <MenuPanel onClose={() => setMenuOpen(false)}>
+            <MenuItem onSelect={() => { setMenuOpen(false); onEditingChange(chapter.islandId); }}>重命名</MenuItem>
+            <MenuItem onSelect={() => { setMenuOpen(false); onReorder(chapter.islandId, 'up'); }}>上移一章</MenuItem>
+            <MenuItem onSelect={() => { setMenuOpen(false); onReorder(chapter.islandId, 'down'); }}>下移一章</MenuItem>
+          </MenuPanel>
+        )}
+      </span>
+    </div>
+  );
+}
+
 function OutlineRow({
-  node, depth, activeId, collapsed, onToggleCollapse,
-  materials, materialsOpen, onToggleMaterials, relations, onLocate, renderChildren,
+  node, depth, inInbox, activeId, collapsed, onToggleCollapse,
+  materials, materialsOpen, onToggleMaterials, relations, onLocate,
+  actions, editing, onEditingChange, renderChildren,
 }: {
   node: SidebarOutlineNode;
   depth: number;
+  /** 本行是否落在待整理区（决定菜单里出「移到章节…」还是「移入待整理区」） */
+  inInbox: boolean;
   activeId: string | null;
   collapsed: boolean;
   onToggleCollapse: (id: string) => void;
@@ -216,15 +413,21 @@ function OutlineRow({
   onToggleMaterials: (id: string) => void;
   relations: OutgoingRelation[];
   onLocate: (clusterId: string) => void;
-  renderChildren: (list: SidebarOutlineNode[], depth: number) => React.ReactNode;
+  actions: OutlineActions;
+  editing: boolean;
+  onEditingChange: (id: string | null) => void;
+  renderChildren: (list: SidebarOutlineNode[], depth: number, inInbox: boolean) => React.ReactNode;
 }) {
   const isQuestion = node.kind === 'question';
   const isActive = activeId === node.id;
   const hasKids = node.children.length > 0;
   const indent = 10 + depth * 12;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [pickChapter, setPickChapter] = useState(false);
+  const closeMenu = () => { setMenuOpen(false); setPickChapter(false); };
 
   return (
-    <div>
+    <div className="group/row">
       <div
         className={cn(
           'group flex items-start gap-1 rounded-md py-1 pr-1.5 text-[13px] leading-[1.5] transition-colors',
@@ -248,13 +451,23 @@ function OutlineRow({
         ) : (
           <span className="mt-0.5 h-4 w-4 shrink-0" />
         )}
-        <button
-          type="button"
-          onClick={() => onLocate(node.id)}
-          className="min-w-0 flex-1 text-left"
-        >
-          {node.title}
-        </button>
+        {editing ? (
+          <InlineEdit
+            value={node.title}
+            onCommit={text => actions.rename(node.id, text)}
+            onCancel={() => onEditingChange(null)}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => onLocate(node.id)}
+            onDoubleClick={() => onEditingChange(node.id)}
+            title="双击改陈述"
+            className="min-w-0 flex-1 text-left"
+          >
+            {node.title}
+          </button>
+        )}
         {materials.length > 0 && (
           <button
             type="button"
@@ -265,6 +478,39 @@ function OutlineRow({
             {materials.length} 条材料
           </button>
         )}
+        <span className="relative mt-0.5 shrink-0">
+          <button
+            type="button"
+            title="调整位置"
+            onClick={() => setMenuOpen(o => !o)}
+            className="grid h-4 w-4 place-items-center rounded text-[var(--canvas-sum)] opacity-0 transition-opacity hover:bg-[var(--canvas-th)] hover:text-[var(--canvas-accent-title)] focus:opacity-100 group-hover/row:opacity-100"
+          >
+            <MoreHorizontal className="h-3.5 w-3.5" />
+          </button>
+          {menuOpen && (
+            <MenuPanel onClose={closeMenu}>
+              {pickChapter ? (
+                actions.chapters.length === 0
+                  ? <MenuItem onSelect={closeMenu}>还没有章节</MenuItem>
+                  : actions.chapters.map(ch => (
+                    <MenuItem key={ch.islandId} onSelect={() => { closeMenu(); actions.moveToChapter(node.id, ch.islandId); }}>
+                      {ch.title}
+                    </MenuItem>
+                  ))
+              ) : (
+                <>
+                  <MenuItem onSelect={() => { closeMenu(); onEditingChange(node.id); }}>改写陈述</MenuItem>
+                  <MenuItem onSelect={() => { closeMenu(); actions.reorder(node.id, 'up'); }}>上移</MenuItem>
+                  <MenuItem onSelect={() => { closeMenu(); actions.reorder(node.id, 'down'); }}>下移</MenuItem>
+                  <MenuItem onSelect={() => setPickChapter(true)}>移到章节…</MenuItem>
+                  {!inInbox && (
+                    <MenuItem onSelect={() => { closeMenu(); actions.moveToInbox(node.id); }}>移入待整理区</MenuItem>
+                  )}
+                </>
+              )}
+            </MenuPanel>
+          )}
+        </span>
       </div>
 
       {materialsOpen && materials.length > 0 && (
@@ -291,7 +537,7 @@ function OutlineRow({
         </button>
       ))}
 
-      {hasKids && !collapsed && renderChildren(node.children, depth + 1)}
+      {hasKids && !collapsed && renderChildren(node.children, depth + 1, inInbox)}
     </div>
   );
 }

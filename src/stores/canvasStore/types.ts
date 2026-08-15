@@ -3,7 +3,7 @@
  * 从 canvasStore.ts 拆出，供主文件与各域切片共用。
  */
 import type { StateCreator } from 'zustand';
-import type { CanvasCluster, CanvasIsland, CanvasNode, CanvasEdge, CanvasScope, MergeSuggestion, Section } from '@/services/canvasService';
+import type { CanvasCluster, CanvasIsland, CanvasNode, CanvasEdge, CanvasScope, ClusterNodeKind, MergeSuggestion, Section } from '@/services/canvasService';
 import type { Citation } from '@/services/aiChatService';
 
 export interface CanvasNotice {
@@ -181,6 +181,26 @@ export interface CanvasStore {
   ejectClusterToNewIsland: (clusterId: string, pos: { x: number; y: number }) => Promise<{ snapshot?: any; error?: Error } | null>;
   /** 撤销弹出：删新岛、必要时重建源岛、还原源簇父簇/岛/排序。返回 { skipped }（源簇已消失=true）。 */
   undoEject: (snapshot: any) => Promise<{ skipped: boolean }>;
+
+  // ── 大纲 2.0 · 用户手编大纲（阶段 3b）────────────────────────────────────────
+  // 落库一律复用既有原语（outlineOps / islands / clusters），双写口径与 ChangeSet 执行器一致；
+  // 每个结构性写入后 projects.outline_version +1 —— 用户编辑与 Agent 写入共享同一个版本时钟，
+  // 否则 Agent 的 basedOnVersion 校验感知不到用户改动，会拿着过期大纲覆盖。
+
+  /** 改陈述 / 改章题：簇 title 镜像节点 label（同 rewrite_node），并置 user_edited 痕迹。 */
+  renameOutlineNode: (clusterId: string, text: string) => Promise<void>;
+  /** 改章节标题（用户手改 → title_locked，自动命名此后不覆盖）。 */
+  renameOutlineChapter: (islandId: string, title: string) => Promise<void>;
+  /** 新增观点 / 问题（1 簇 + 1 节点，title=陈述句）；返回新簇 id，失败返回 null。 */
+  createOutlineNode: (opts: { islandId: string | null; nodeKind: ClusterNodeKind; text: string }) => Promise<string | null>;
+  /** 兄弟间上移 / 下移（写 sort_key，按 CLUSTER_SORT_GAP 插空）。 */
+  reorderOutlineNode: (clusterId: string, direction: 'up' | 'down') => Promise<void>;
+  /** 跨章移动：改簇的岛归属并排到该章末尾（子簇随父簇，故只对顶层簇有意义）。 */
+  moveOutlineNodeToChapter: (clusterId: string, islandId: string) => Promise<void>;
+  /** 移入待整理区（inbox 哨兵岛懒创建）。 */
+  moveOutlineNodeToInbox: (clusterId: string) => Promise<void>;
+  /** 章节上移 / 下移（写 order_index，按 ISLAND_ORDER_GAP 插空）。 */
+  reorderOutlineChapter: (islandId: string, direction: 'up' | 'down') => Promise<void>;
 
   /** 清空内存（切书时用） */
   reset: () => void;

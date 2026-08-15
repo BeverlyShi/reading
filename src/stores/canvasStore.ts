@@ -17,6 +17,7 @@ import { createIslandsSlice } from './canvasStore/islands';
 import { createNodesSlice } from './canvasStore/nodes';
 import { createMergeSlice } from './canvasStore/merge';
 import { createStructureSlice } from './canvasStore/structure';
+import { createOutlineEditSlice } from './canvasStore/outlineEdit';
 
 export type { CanvasStore } from './canvasStore/types';
 
@@ -92,6 +93,7 @@ export const useCanvasStore = create<CanvasStore>((set, get, api) => ({
   ...createNodesSlice(set, get, api),
   ...createMergeSlice(set, get, api),
   ...createStructureSlice(set, get, api),
+  ...createOutlineEditSlice(set, get, api),
 
   reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, canvasNotice: null, pendingPlacementIds: new Set(), detailClusterId: null, activeClusterId: null, flashClusterIds: new Set() }),
 }));
