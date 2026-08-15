@@ -28,3 +28,5 @@ export * from './canvas/changePlanRisk';
 export * from './canvas/changeSetStore';
 export * from './canvas/outlineOps';
 export * from './canvas/changeSetExecutor';
+// 大纲 2.0 阶段 3a：大纲读取（骨架 / 详情 / 轻量摘要），消费方是 Agent 的 read_outline 与冻结包
+export * from './canvas/outlineRead';

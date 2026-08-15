@@ -225,6 +225,8 @@ export interface CanvasMaterial {
 
 /** 材料角色（PRD 5.4）：证据 / 例子 / 定义 / 机制 / 步骤。 */
 export type MaterialRole = 'evidence' | 'example' | 'definition' | 'mechanism' | 'step';
+/** 同上的取值清单（工具 schema 的枚举照它生成，两处各写一遍迟早漂移）。 */
+export const MATERIAL_ROLES: MaterialRole[] = ['evidence', 'example', 'definition', 'mechanism', 'step'];
 
 /**
  * ChangeSet 状态（大纲 2.0 / v77）：pending 已落待执行 / applied 已写入 /
