@@ -174,6 +174,30 @@ export async function loadMessagePage(
 }
 
 /**
+ * 本会话的消息 id 全集（变更计划的 sourceMessageIds 验真取值域，大纲 2.0）。
+ *
+ * 与 read_conversation 同一张表、同一条筛选（user / assistant 两种角色）：模型圈定的范围
+ * 只能来自它读得到的那些消息，两处口径不一致会让「明明抄自回查结果」的 id 被判成不属于本会话。
+ * 只取 id，不取正文——验真只需要一个集合。读失败返回空数组，校验器会整批驳回并说清原因，
+ * 好过在这里放行一份来路不明的范围。
+ */
+export async function loadMessageIds(conversationId: string): Promise<string[]> {
+  const db = await agentDb();
+  if (!db) return [];
+  try {
+    const rows = await db.select<Array<{ id: string }>>(
+      `SELECT id FROM agent_messages
+        WHERE conversation_id = ? AND role IN ('user', 'assistant')`,
+      [conversationId],
+    );
+    return rows.map(row => row.id);
+  } catch (e) {
+    console.warn('[agentV2] loadMessageIds 失败:', e);
+    return [];
+  }
+}
+
+/**
  * 取摘要覆盖边界当时的环境留痕。新消息的 user / assistant 都写 env；旧数据的
  * assistant.env 为 NULL 时，只继承严格相邻的前一条 user 消息；中间只要夹着任意旧消息、
  * 或相邻 user 本身没有 env，就返回未知。不能跨过未知旧数据去捞更早主题。

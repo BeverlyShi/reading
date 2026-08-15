@@ -44,6 +44,10 @@ export function createProductionAgentDriver(): AgentDriverService {
           importGrant: input.packet.importGrant,
           // read_conversation 回查的是本会话自己的消息表，会话 id 只能由接线层给
           conversationId: input.packet.conversationId,
+          // 大纲两件工具的作用对象：目标主题由入口冻结，模型自报的一律不采信（topic_mismatch）
+          ...(input.packet.outline ? { outlineTopicId: input.packet.outline.topicId } : {}),
+          // 写工具按 (taskId, planId) 记账，崩溃重放才认得出「这次写入已经做过了」
+          ...(input.packet.taskId ? { taskId: input.packet.taskId } : {}),
         },
         { ...productionToolRuntimeDeps, readEvidenceListed: () => compacted },
       );

@@ -20,6 +20,11 @@ export const SECTION_PRIORITY = {
   currentQuestion: 100,
   /** 运行环境 / taskScope / 检索沙箱：不可丢失，只可缩短书目展示 */
   runtimeContext: 90,
+  /**
+   * 大纲存在性提示那一行（PRD 13.5 第一层）：同属「用户此刻的处境」，与运行环境同档。
+   * 它只有一行，砍它省不出多少 token，砍掉却会让模型以为这个主题没有大纲、上来就全建新的。
+   */
+  outlineHint: 90,
   /** 本 Session 的已验证约束、会话全局桶、未决线程 */
   summaryGlobal: 70,
   /** 与 taskScope 匹配的摘要条目与旧答案 */

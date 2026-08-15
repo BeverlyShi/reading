@@ -7,6 +7,7 @@
  */
 
 import { currentQuestionProvider } from './currentQuestion';
+import { outlineHintProvider } from './outlineHint';
 import { recentTurnsProvider } from './recentTurns';
 import { sessionSummaryProvider } from './sessionSummary';
 import { systemRulesProvider } from './systemRules';
@@ -14,11 +15,20 @@ import type { ContextProvider } from './types';
 
 export const DEFAULT_PROVIDERS: readonly ContextProvider[] = [
   systemRulesProvider,
+  // 大纲存在性提示紧跟规则段：它是一句环境线索（「这个主题有没有大纲」），
+  // 排在 system 片段里规则之后、记忆之前，与运行环境那几句读起来是一段
+  outlineHintProvider,
   sessionSummaryProvider,
   recentTurnsProvider,
   currentQuestionProvider,
 ];
 
-export { currentQuestionProvider, recentTurnsProvider, sessionSummaryProvider, systemRulesProvider };
+export {
+  currentQuestionProvider,
+  outlineHintProvider,
+  recentTurnsProvider,
+  sessionSummaryProvider,
+  systemRulesProvider,
+};
 export { stripRenderedCitationMarkers } from './recentTurns';
 export type { ContextProvider, ProviderInput, ProviderOutput } from './types';

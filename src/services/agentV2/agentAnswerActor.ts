@@ -27,7 +27,13 @@ import { operationId, runIdempotentOperation } from './operation';
 import { emitRuntimeEvent } from './runtimeEvents';
 import { registryStore, conversationStore, summaryStore, toolTraceStore } from './persistence';
 import { closeAgentSession, ensureAgentSession } from './agent/agentSession';
-import type { AgentBookRef, AgentQaPair, AgentRecalledMemories } from './agent/contextAssembly';
+import type {
+  AgentBookRef,
+  AgentOutlineContext,
+  AgentQaPair,
+  AgentRecalledMemories,
+} from './agent/contextAssembly';
+import { loadOutlineDigest, loadOutlineSkeleton } from '../canvas/outlineRead';
 import { buildAgentRunPlan, webAllowedFor } from './agent/runPlan';
 import { LIBRARY_LIST_LIMIT } from './agent/agentSystemPrompt';
 import { isSummaryUsable, trimRecentTurns } from './context/conversationMemory';
@@ -115,6 +121,46 @@ async function booksFor(task: FrozenTask): Promise<{ books: AgentBookRef[]; libr
     });
   }
   return { books, libraryOmitted: library.omitted };
+}
+
+/**
+ * 大纲上下文的唯一取数点（PRD 13.5 / 13.9）：Provider 与工具 schema 都零 IO，原材料必须先
+ * 冻进任务包，重放同一个 operation 时才拿得到同一份大纲事实。
+ *
+ * 目标主题优先取点击入口冻结的 extraction.topicId，其次是焦点里的当前研究主题——用户人在
+ * 主题工作台里说「提炼进大纲」，指的就是他面前这个主题；两者都没有即本轮没有大纲可写
+ * （policy.outlineAllowed 随之为 false，两件工具不下发）。
+ *
+ * 骨架只在点击入口预载（第三层）：意图已明确，省掉一轮 read_outline；对话入口不预载，
+ * 普通问答白读一遍整份大纲是纯浪费。
+ *
+ * 读失败一律降级为缺省，不上抛：那一行提示随之消失（模型改为自己调 read_outline），
+ * 好过为一次读库失败把一轮提问打断。
+ */
+async function outlineContextFor(task: FrozenTask): Promise<AgentOutlineContext | undefined> {
+  const extraction = task.request.extraction;
+  const focusTopic = task.request.focus?.currentTopic;
+  const topicId = extraction?.topicId
+    ?? (focusTopic ? parseRef(focusTopic.ref)?.id : undefined);
+  if (!topicId) return undefined;
+  const [digest, skeleton] = await Promise.all([
+    loadOutlineDigest(topicId).catch((e: unknown) => {
+      console.warn('[agentV2] 大纲摘要读取失败（本轮不给存在性提示）:', e);
+      return undefined;
+    }),
+    extraction
+      ? loadOutlineSkeleton(topicId).catch((e: unknown) => {
+          console.warn('[agentV2] 大纲骨架预载失败（模型改为自行 read_outline）:', e);
+          return undefined;
+        })
+      : Promise.resolve(undefined),
+  ]);
+  return {
+    topicId,
+    ...(digest ? { digest } : {}),
+    ...(skeleton ? { skeleton } : {}),
+    ...(extraction ? { extraction } : {}),
+  };
 }
 
 /**
@@ -285,10 +331,15 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
         conversationId: task.request.conversationId,
         contract: task.contract,
       });
-      // 取书与取记忆互不相干，并行跑；范围解析仍排在两者之后——它吃的正是这两份产出
-      const [{ books, libraryOmitted }, { memories, referents, envChanged, lastQaPair }] = await Promise.all([
+      // 取书 / 取记忆 / 取大纲互不相干，并行跑；范围解析仍排在它们之后——它吃的正是前两份产出
+      const [
+        { books, libraryOmitted },
+        { memories, referents, envChanged, lastQaPair },
+        outline,
+      ] = await Promise.all([
         booksFor(task),
         recalledMemoriesFor(task, session.researchSessionId),
+        outlineContextFor(task),
       ]);
       // 范围解析自己走一个幂等 operation：它要调一次模型、要查一遍项目表，而重放时
       // referents / 近期原文都已经变了，重算很可能解析出另一个沙箱——同一 operationId
@@ -336,8 +387,10 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
         // 批次 A 之前落库的解析结果没有这一位，重放读回来即 undefined——照缺省不展开处理
         ...(scope.topicMemberBooks ? { topicMemberBooks: scope.topicMemberBooks } : {}),
         sourceConstraintMode: task.contract.sourceConstraint.mode,
+        ...(outline ? { outline } : {}),
         researchSessionId: session.researchSessionId,
         conversationId: task.request.conversationId,
+        taskId: task.taskId,
       });
 
       const emit = (event: Parameters<typeof emitRuntimeEvent>[2]) =>
