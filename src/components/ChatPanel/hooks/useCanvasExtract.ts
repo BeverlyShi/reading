@@ -8,6 +8,7 @@ import { embedQuery, getSiliconflowKey } from '@/services/embeddingService';
 import { regroupIslands as regroupIslandsSvc } from '@/services/islandGroupingService';
 import { messageClusterHasUserEdits, loadSummarizedMessageIds } from '@/services/canvasService';
 import type { CanvasScope } from '@/services/canvasService';
+import { restoreClusterSnapshot } from '@/services/canvas/clusterSnapshot';
 import { useCanvasStore } from '@/stores/canvasStore';
 import type { AIChatMessage, BookContext } from '@/services/aiChatService';
 import type { Anchor, ExtractUndo, SummarizeUndo } from '../types';
@@ -271,8 +272,8 @@ export function useCanvasExtract(deps: {
         // BEV-262 same_as 还原：候选已并入 target（候选簇已删）→ 删当前 target（含并入+合并结果），
         // 重建 target 并前 + 候选并前两份快照，整体回到这次提炼之前。
         await removeCluster(token.merge.targetClusterId);
-        await addCluster(token.merge.targetBefore.cluster, token.merge.targetBefore.nodes, token.merge.targetBefore.edges, { markRecent: false });
-        await addCluster(token.merge.candidateBefore.cluster, token.merge.candidateBefore.nodes, token.merge.candidateBefore.edges, { markRecent: false });
+        await restoreClusterSnapshot(token.merge.targetBefore, { addCluster });
+        await restoreClusterSnapshot(token.merge.candidateBefore, { addCluster });
         setExtractedIds(prev => { const next = new Set(prev); next.delete(token.messageId); return next; });
         return;
       }
@@ -281,7 +282,7 @@ export function useCanvasExtract(deps: {
       if (token.createdIslandId) await deleteIsland(token.createdIslandId);
       if (token.replaced) {
         // 这次提炼覆盖了旧簇 → 复原旧簇（连节点带边）；复原的旧簇不再标「新」
-        await addCluster(token.replaced.cluster, token.replaced.nodes, token.replaced.edges, { markRecent: false });
+        await restoreClusterSnapshot(token.replaced, { addCluster });
       } else {
         // 首次提炼的撤销 → 该来源消息已无簇，状态行回到「提炼到画布」
         setExtractedIds(prev => {
@@ -308,7 +309,7 @@ export function useCanvasExtract(deps: {
       for (const m of token.merges) {
         const currentIslandId = st.clusters.find(c => c.id === m.targetClusterId)?.islandId ?? m.targetBefore.cluster.islandId;
         await removeCluster(m.targetClusterId).catch(e => console.warn('[ChatPanel] 撤销总结：删除整合卡失败:', e));
-        await addCluster({ ...m.targetBefore.cluster, islandId: currentIslandId }, m.targetBefore.nodes, m.targetBefore.edges, { markRecent: false });
+        await restoreClusterSnapshot(m.targetBefore, { addCluster }, { islandId: currentIslandId });
       }
       // 2) 净删本次新建簇（用户已手删的容错跳过）
       for (const id of token.newClusterIds) {

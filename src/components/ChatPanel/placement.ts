@@ -9,8 +9,9 @@ import {
   RECALL_MIN_SIM, type ClusterEmbedSource,
 } from '@/services/clusterEmbeddingService';
 import { createIslandForCluster, assignClusterToIsland, setIslandTitleAuto, updateClusterExpanded, updateClusterSortKey } from '@/services/canvasService';
-import type { CanvasEdge, CanvasScope } from '@/services/canvasService';
-import type { ClusterSnapshot, ExtractUndo } from './types';
+import type { CanvasScope } from '@/services/canvasService';
+import { snapshotCluster, type ClusterSnapshot } from '@/services/canvas/clusterSnapshot';
+import type { ExtractUndo } from './types';
 
 /**
  * BEV-277 落位判定（从 ChatPanel 外提，行为零改动）。
@@ -61,15 +62,6 @@ export async function placeCandidateCluster(
   // 落岛锚点用镜头（与 regroupIslands / loadIslands 同口径），不能用簇锚——簇恒锚来源书（BEV-229），
   // 项目镜头下按簇锚会建出查不到的书锚岛。
   const scope: CanvasScope = canvasScope ?? { kind: 'book', id: bookId };
-  const snapshot = (st: ReturnType<typeof useCanvasStore.getState>, cid: string): ClusterSnapshot => {
-    const cluster = st.clusters.find(c => c.id === cid)!;
-    const nodes = st.nodes.filter(n => n.clusterId === cid);
-    const nodeIds = new Set(nodes.map(n => n.id));
-    const hit = (kind: CanvasEdge['sourceKind'], idv: string) =>
-      (kind === 'node' && nodeIds.has(idv)) || (kind === 'cluster' && idv === cid);
-    const edges = st.edges.filter(e => hit(e.sourceKind, e.sourceNodeId) || hit(e.targetKind, e.targetNodeId));
-    return { cluster, nodes, edges };
-  };
   const st = useCanvasStore.getState();
   const cand = st.clusters.find(c => c.id === candidateId);
   if (!cand) return { kind: 'none' };
@@ -217,8 +209,8 @@ export async function placeCandidateCluster(
     if (!dedupOnly) toast(`已作为「${tTitle}」的子簇`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
     return { kind: 'child_of' };
   } else { // same_as
-    const targetBefore = snapshot(fresh, target.id);
-    const candidateBefore = snapshot(fresh, candidateId);
+    const targetBefore = snapshotCluster(fresh, target.id);
+    const candidateBefore = snapshotCluster(fresh, candidateId);
     await mergeClusterInto(target, candNow);
     console.log(`%c[落位编排]%c same_as → 并入「${tTitle}」`, 'color:#a60;font-weight:bold', 'color:inherit');
     await reload();
