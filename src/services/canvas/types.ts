@@ -3,7 +3,10 @@
  * 纯类型 + 常量，无运行时依赖，供其余 canvas/* 子模块与所有消费方引用。
  */
 
-export type RelationshipType = 'caused_by' | 'composed_of' | 'contrasts_with' | 'supports' | 'addresses';
+export type RelationshipType =
+  | 'caused_by' | 'composed_of' | 'contrasts_with' | 'supports' | 'addresses'
+  // 大纲 2.0（PRD 5.5）：冲突 = 两个观点结论相斥；引用 = 轻量指向别处的主位置观点
+  | 'conflicts' | 'references';
 export type EdgeSource = 'batch' | 'user';
 
 /**
@@ -91,8 +94,11 @@ export interface NodeDetail {
   origin?: NodeOrigin;
 }
 
-/** 5 种关系类型枚举（C1 提取 / C3 手动连线共用） */
-export const REL_TYPES: RelationshipType[] = ['caused_by', 'composed_of', 'contrasts_with', 'supports', 'addresses'];
+/** 7 种关系类型枚举（C1 提取 / C3 手动连线共用；后两种为大纲 2.0 扩充） */
+export const REL_TYPES: RelationshipType[] = [
+  'caused_by', 'composed_of', 'contrasts_with', 'supports', 'addresses',
+  'conflicts', 'references',
+];
 /** 关系类型 → 中文短描述（relationship_label 兜底 / 回退选择器展示） */
 export const REL_LABEL_CN: Record<RelationshipType, string> = {
   caused_by: '导致',
@@ -100,6 +106,8 @@ export const REL_LABEL_CN: Record<RelationshipType, string> = {
   contrasts_with: '对比',
   supports: '支撑',
   addresses: '解决',
+  conflicts: '冲突',
+  references: '引用',
 };
 
 /**
