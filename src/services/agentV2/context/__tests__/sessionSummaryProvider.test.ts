@@ -30,7 +30,10 @@ function packetOf(
   state: RollingSummaryState,
   opts: {
     taskScope: TaskScope;
+    /** 硬边界（工具能碰哪些书）；与投影判据无关，投影读的是 preferredBookIds */
     allowedBookIds?: string[];
+    /** 软偏好 = 改造前的沙箱，投影的实际判据；缺省沿用 allowedBookIds */
+    preferredBookIds?: string[];
     envChanged?: boolean;
     /** 本轮书目 = knownBookIds（书还在不在书架上，规则四判据之一） */
     books?: { bookId: string; title: string }[];
@@ -40,7 +43,12 @@ function packetOf(
     question: '福贵最后剩下了什么？',
     books: opts.books ?? [{ bookId: 'b1', title: '活着' }],
     taskScope: opts.taskScope,
-    retrievalGrant: { allowedBookIds: opts.allowedBookIds ?? ['b1'], webAllowed: true },
+    retrievalGrant: {
+      allowedBookIds: opts.allowedBookIds ?? ['b1'],
+      // 投影读的是 preferredBookIds（硬边界已与范围解耦），断言口径跟着它走
+      preferredBookIds: opts.preferredBookIds ?? opts.allowedBookIds ?? ['b1'],
+      webAllowed: true,
+    },
     recalledMemories: {
       summary: { state, envChanged: opts.envChanged ?? false },
       recentTurns: [],
@@ -171,6 +179,7 @@ describe('SessionSummaryProvider · 兜底规则四：认不出来的资料 → 
       packetOf(state, {
         taskScope: TOPIC_A,
         allowedBookIds: ['b1'],
+        preferredBookIds: ['b1'],
         books: [{ bookId: 'b1', title: '活着' }, { bookId: 'b9', title: '许三观卖血记' }],
       }),
       ['topic_a'],
@@ -373,7 +382,8 @@ describe('SessionSummaryProvider · 各类记忆与正文形态', () => {
       question: '福贵最后剩下了什么？',
       books: [{ bookId: 'b1', title: '活着' }],
       taskScope: LIBRARY,
-      retrievalGrant: { allowedBookIds: ['b1'], webAllowed: true },
+      retrievalGrant: { allowedBookIds: ['b1'],
+      preferredBookIds: ['b1'], webAllowed: true },
       researchSessionId: 'rs_1',
       conversationId: 'conv_1',
     });

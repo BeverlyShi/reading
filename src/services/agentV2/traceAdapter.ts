@@ -195,7 +195,9 @@ function describeAgentLoop(info: AgentLoopTraceInfo): string {
     case 'task_scope': {
       const named = [...info.scope.topicIds, ...info.scope.bookIds].join('、') || '无';
       return `[范围] ${info.scope.mode} · 指名=${named}`
-        + ` · 沙箱 ${info.grant.allowedBookIds.length} 本 · 联网=${info.grant.webAllowed}`
+        + ` · 可搜 ${info.grant.allowedBookIds.length} 本`
+        + ` · 建议优先 ${info.grant.preferredBookIds?.length ?? 0} 本`
+        + ` · 联网=${info.grant.webAllowed}`
         + (info.degraded ? ' · 已降级' : '')
         + (info.rejectedIds.length > 0 ? ` · 验真丢弃=${info.rejectedIds.join('、')}` : '')
         + ` · ${info.reason}`;

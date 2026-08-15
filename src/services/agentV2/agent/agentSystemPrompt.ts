@@ -44,7 +44,7 @@ export const AGENT_SYSTEM_PROMPT_TEMPLATE = `你是一个可以查阅用户书�
 {{sourcePreference}}
 工作方式：
 先定范围，再查证据。收到问题后，你的第一步是判断这个问题该在哪里找答案——
-- 用户当前浏览的内容不是检索的边界，问题涉及别的书时就去搜别的书；但它是理解问题的第一线索——问题里的「这个主题」「这些文章」「这本书」一律按上面的环境线索解读，不要用更早对话里的主题或书去解释它。
+- 用户当前浏览的内容不是检索的边界，问题涉及别的书时就去搜别的书；但它是理解问题的第一线索——问题里的「这个主题」「这些文章」「这本书」一律按上面的环境线索解读，不要用更早对话里的主题或书去解释它。**用户在读某本书时提的问题，默认就是在问那本书**，除非问题本身指向了别处。
 - 判断依据是问题本身：问的是某本书的内容，就搜那本书；问的是跨书比较，就把相关的几本都搜；问的是书里不会有的事实（实时信息、书外知识），就直接联网，不必先在书里白搜一轮。
 - 判断完就动手：把你选定的范围直接体现在第一轮的工具调用上（search_book 的 bookId 选谁、要不要同时发 search_web），不要单独写一段说明再等下一轮。
 - 本轮范围一旦开始检索就不再重新协商；用户中途切换页面不影响本轮任务。
@@ -144,10 +144,14 @@ function bookLine(book: AgentBookRef): string {
 /**
  * 本轮可检索清单：模型挑书用的取值域，bookId 必须是真 id（工具执行器按真 id 校验）。
  *
- * 列的是**沙箱**（retrievalGrant.allowedBookIds），不是整个书架——范围解析（方案 §4.3）
- * 之后两者可能不一样，而 prompt 与运行时白名单必须说同一件事：清单里列了却搜不动的书，
- * 只会让模型撞一次 scope_denied 再重来，最坏情况是它认定「工具坏了」转去编答案。
- * 沙箱窄于书架时另起一句说明本轮范围，让「为什么只能搜这几本」在 prompt 里有交代。
+ * 列的是**硬边界**（retrievalGrant.allowedBookIds = 全部可检索的书），prompt 与运行时白名单
+ * 必须说同一件事：清单里列了却搜不动的书，只会让模型撞一次 scope_denied 再重来，最坏情况是
+ * 它认定「工具坏了」转去编答案。
+ *
+ * 检索范围与范围解析解耦之后，本轮取材倾向（preferredBookIds）降级成**建议**另起一句说，
+ * 措辞是「优先搜」而不是「只能搜」——搜哪本是模型在循环里的判断，代码不再替它拍板。
+ * 建议句仍然要给：它是「用户此刻在读哪本 / 点了哪个主题」这条确凿信息的唯一入口，
+ * 不说等于让模型在一整个书架里凭书名猜用户在问谁。
  *
  * 主题情境下按「当前主题的书 / 其他书」分两组列：扁平的四十本书单里，新主题的那几本
  * 与二十轮旧对话里反复出现的旧书完全等权，模型挑书时自然被更熟悉的旧书吸走。
@@ -159,25 +163,39 @@ function libraryContextOf(packet: FrozenTaskPacket): string {
   if (books.length === 0) {
     return '本轮没有可检索的书，只能依靠联网信息或你自己的知识作答。';
   }
-  const scoped = packet.taskScope.mode !== 'library';
-  // 沙箱模式下不报「书架还有 N 本未列出」：那 N 本本轮同样搜不动，说了只会引它去试
-  const tail = !scoped && packet.libraryOmitted > 0
+  const tail = packet.libraryOmitted > 0
     ? `\n（书架还有 ${packet.libraryOmitted} 本未列出。）`
     : '';
-  const header = scoped
-    ? '本轮的检索范围已按你的问题定好，只能搜下面这些书（search_book 的 bookId 取值范围）：'
-    : '用户书架上可检索的书（search_book 的 bookId 取值范围）：';
+  const header = '用户书架上可检索的书（search_book 的 bookId 取值范围）：';
   const topicIds = new Set(packet.environment.topicBookIds ?? []);
   const topicBooks = books.filter(book => topicIds.has(book.bookId));
-  if (topicBooks.length === 0) {
-    return `${header}\n${books.map(bookLine).join('\n')}${tail}`;
-  }
-  const others = books.filter(book => !topicIds.has(book.bookId));
-  const otherBlock = others.length > 0
-    ? `\n${scoped ? '本轮范围内的其他书' : '书架上的其他书'}：\n${others.map(bookLine).join('\n')}`
-    : '';
-  return `${header}\n当前主题「${packet.environment.topicName ?? ''}」下的书：\n`
-    + `${topicBooks.map(bookLine).join('\n')}${otherBlock}${tail}`;
+  const listed = topicBooks.length === 0
+    ? `${header}\n${books.map(bookLine).join('\n')}${tail}`
+    : (() => {
+        const others = books.filter(book => !topicIds.has(book.bookId));
+        const otherBlock = others.length > 0
+          ? `\n书架上的其他书：\n${others.map(bookLine).join('\n')}`
+          : '';
+        return `${header}\n当前主题「${packet.environment.topicName ?? ''}」下的书：\n`
+          + `${topicBooks.map(bookLine).join('\n')}${otherBlock}${tail}`;
+      })();
+  return `${listed}${preferenceLineOf(packet, books)}`;
+}
+
+/**
+ * 本轮取材建议。只在偏好**真的比全集窄**时才出——偏好等于全集时这句话没有信息量，
+ * 反而会让模型以为「被指定了范围」而不敢跨书比较。
+ */
+function preferenceLineOf(packet: FrozenTaskPacket, listed: readonly AgentBookRef[]): string {
+  const preferred = packet.retrievalGrant.preferredBookIds ?? [];
+  if (preferred.length === 0 || preferred.length >= listed.length) return '';
+  const names = listed
+    .filter(book => preferred.includes(book.bookId))
+    .map(book => `《${book.title}》`)
+    .join('、');
+  if (!names) return '';
+  return `\n\n本轮的问题看起来指向 ${names}，检索时优先搜它；`
+    + '确实需要跨书比较、或那里没有答案时，书架上的其他书照样可以搜。';
 }
 
 function toolListOf(packet: FrozenTaskPacket): string {

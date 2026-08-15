@@ -62,7 +62,8 @@ function project(state: RollingSummaryState, scope: TaskScope): SummaryProjectio
     state,
     envChanged: false,
     taskScope: scope,
-    retrievalGrant: { allowedBookIds: [], webAllowed: true },
+    retrievalGrant: { allowedBookIds: [],
+    preferredBookIds: [], webAllowed: true },
     knownTopicIds: [TOPIC_A, TOPIC_B, TOPIC_C],
     knownBookIds: [],
   });

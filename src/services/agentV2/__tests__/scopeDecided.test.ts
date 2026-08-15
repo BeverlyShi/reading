@@ -18,7 +18,8 @@ const packet = assembleTaskPacket({
     { bookId: 'b2', title: '许三观卖血记' },
   ],
   taskScope: { topicIds: [], bookIds: [], mode: 'library' },
-  retrievalGrant: { allowedBookIds: ['b1', 'b2'], webAllowed: true },
+  retrievalGrant: { allowedBookIds: ['b1', 'b2'],
+  preferredBookIds: ['b1', 'b2'], webAllowed: true },
   researchSessionId: 'rs_1',
   conversationId: 'conv_1',
 });
@@ -105,7 +106,7 @@ describe('research_loop_started 的事前范围', () => {
       question: '问题',
       books: shelf,
       taskScope: { topicIds: [], bookIds: [], mode: 'library' },
-      retrievalGrant: { allowedBookIds, webAllowed: true },
+      retrievalGrant: { allowedBookIds, preferredBookIds: allowedBookIds, webAllowed: true },
       researchSessionId: 'rs_1',
       conversationId: 'conv_1',
     });

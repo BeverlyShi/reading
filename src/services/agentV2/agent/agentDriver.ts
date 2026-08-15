@@ -42,6 +42,19 @@ export type AgentModelDecision =
   | { kind: 'tool_calls'; calls: { name: string; args: string }[] }
   | { kind: 'final_answer' };
 
+/**
+ * 工具回执落 trace 的截断长度。够看清拒绝码与前因后果，又不至于把整段检索原文抄进
+ * NDJSON——原文自有 Tool Trace 缓存管，这里只要「模型看到的开头是什么」。
+ */
+const TOOL_RESULT_PREVIEW_MAX = 400;
+
+function previewToolResult(content: string): string {
+  const text = (content ?? '').replace(/\s+/g, ' ').trim();
+  return text.length <= TOOL_RESULT_PREVIEW_MAX
+    ? text
+    : `${text.slice(0, TOOL_RESULT_PREVIEW_MAX)}…（共 ${text.length} 字）`;
+}
+
 export type AgentRunEvent =
   | { type: 'round_started'; round: number; toolChoice: 'auto' | 'none' }
   | {
@@ -61,6 +74,12 @@ export type AgentRunEvent =
       args: string;
       resultCount: number;
       evidenceAliases: string[];
+      /**
+       * 模型这一轮真正读到的回执（截断预览）。没有它时，凡是不产证据的返回在 trace 里就是
+       * 一片空白——`scope_denied`（越过检索沙箱）、`import_denied`（越过导入来源沙箱）、
+       * 参数缺失、零命中、导入失败全都长得一模一样，而那正是最需要看清的那几种回执。
+       */
+      resultPreview: string;
       /** import_to_bookshelf 落地的书（其余工具恒缺省），接线层据此发 books_imported */
       importedBooks?: ImportedBookCard[];
       /** import_to_bookshelf 本次处理过的条目总数（含失败/转后台/重复） */
@@ -320,6 +339,7 @@ export async function runAgentLoop(
         args,
         resultCount: outcome.evidence.length,
         evidenceAliases: aliases,
+        resultPreview: previewToolResult(outcome.toolMessageContent),
         ...(outcome.importedBooks?.length ? { importedBooks: outcome.importedBooks } : {}),
         ...(outcome.importProcessed !== undefined ? { importProcessed: outcome.importProcessed } : {}),
       });

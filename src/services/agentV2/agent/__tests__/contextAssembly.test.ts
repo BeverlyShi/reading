@@ -10,7 +10,8 @@ const BASE = {
   question: '  福贵最后剩下了什么？  ',
   books: [{ bookId: 'b1', title: '活着', author: '余华' }],
   taskScope: { topicIds: [], bookIds: [], mode: 'library' as const },
-  retrievalGrant: { allowedBookIds: ['b1'], webAllowed: true },
+  retrievalGrant: { allowedBookIds: ['b1'],
+  preferredBookIds: ['b1'], webAllowed: true },
   researchSessionId: 'rs_1',
   conversationId: 'conv_1',
 };
@@ -25,12 +26,46 @@ describe('assembleTaskPacket', () => {
         { bookId: ' ', title: '空 id' },
         { bookId: 'b2', title: '  ' },
       ],
-      retrievalGrant: { allowedBookIds: ['b1', ' b1 ', '  ', 'b2'], webAllowed: true },
+      retrievalGrant: { allowedBookIds: ['b1', ' b1 ', '  ', 'b2'],
+      preferredBookIds: ['b1', ' b1 ', '  ', 'b2'], webAllowed: true },
     });
     expect(packet.searchableBookIds).toEqual(['b1', 'b2']);
     expect(packet.bookTitles.get('b2')).toBe('b2');
     expect(packet.policy.multiBook).toBe(true);
     expect(packet.question).toBe('福贵最后剩下了什么？');
+  });
+
+  // 检索沙箱与范围解析解耦之后最要紧的一条行为变化：范围收窄到一本，bookId 旋钮也不能消失。
+  // 改造前 multiBook 按沙箱算，这种情形下 tools.ts 会把 bookId 参数整个从 schema 里摘掉——
+  // 那时是对的（沙箱外搜不动），现在则会把「搜哪本」这个判断从模型手里夺走。
+  it('范围只指向一本、书架还有别的书：multiBook 仍为真，软偏好记那一本', () => {
+    const packet = assembleTaskPacket({
+      ...BASE,
+      books: [{ bookId: 'b1', title: '活着' }, { bookId: 'b2', title: '许三观卖血记' }],
+      taskScope: { topicIds: [], bookIds: ['b1'], mode: 'explicit' },
+      retrievalGrant: {
+        allowedBookIds: ['b1', 'b2'],
+        preferredBookIds: ['b1'],
+        webAllowed: true,
+      },
+    });
+    expect(packet.searchableBookIds).toEqual(['b1', 'b2']);
+    expect(packet.policy.multiBook).toBe(true);
+    expect(packet.retrievalGrant.preferredBookIds).toEqual(['b1']);
+  });
+
+  it('软偏好收敛在硬边界内：偏好里那本不在可检索范围时直接丢掉', () => {
+    const packet = assembleTaskPacket({
+      ...BASE,
+      books: [{ bookId: 'b1', title: '活着' }],
+      retrievalGrant: {
+        allowedBookIds: ['b1'],
+        // b9 不在硬边界里：留着它只会让 prompt 建议一本模型根本搜不动的书
+        preferredBookIds: ['b1', 'b9'],
+        webAllowed: true,
+      },
+    });
+    expect(packet.retrievalGrant.preferredBookIds).toEqual(['b1']);
   });
 
   it('单书会话 multiBook=false，webAllowed 缺省为真', () => {
@@ -91,7 +126,8 @@ describe('buildAgentSystemPrompt', () => {
     const packet = assembleTaskPacket({
       ...BASE,
       books: [{ bookId: 'b1', title: '活着' }, { bookId: 'b2', title: '许三观卖血记' }],
-      retrievalGrant: { allowedBookIds: ['b1', 'b2'], webAllowed: true },
+      retrievalGrant: { allowedBookIds: ['b1', 'b2'],
+      preferredBookIds: ['b1', 'b2'], webAllowed: true },
     });
     const prompt = buildAgentSystemPrompt(packet, { currentDateLine: 'D', softBookPreference: false });
     expect(prompt).toContain('- 《活着》 · id:b1');
