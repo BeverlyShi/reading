@@ -23,6 +23,8 @@ export interface IslandRegionData {
   totalClusterCount?: number;
   /** 合成的「未分组」区不可改名 / 不可 pin */
   editable: boolean;
+  /** 大纲 2.0：待整理区哨兵岛——弱化视觉（低饱和灰 + 虚线边框），落点几何与普通岛一致 */
+  isInbox?: boolean;
   /** BEV-275 已 pin（手动定位 / 固定）：buildIslandLayout 视为固定不参与装箱 */
   pinned?: boolean;
   onSaveTitle?: (islandId: string, title: string) => void;
@@ -70,6 +72,9 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
   const isDragTarget = data.isDropTarget ?? false;
   const accentBorder = isBoxSelected || isDragTarget; // 蓝描边：框选 + 拖动落点都要
   const strongFill = isBoxSelected;                   // 填充 + 光圈：仅框选
+  // 大纲 2.0：待整理区哨兵岛不是章节，视觉上要一眼弱于正式章节岛——灰虚线 + 近乎无填充；
+  // 拖动落点 / 框选高亮仍照常生效（它就是一块普通岛底板，只是穿了件素衣服）。
+  const isInbox = data.isInbox ?? false;
 
   return (
     <div
@@ -81,13 +86,17 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
         // - 岛（单簇/多簇一视同仁）：1px 实线淡描边（accent 16% 混入）+ 10% 钴蓝底
         // - 拖动落点（isDragTarget）：仅 accent 蓝描边显形（不填充、不加光圈——避免出岛时划过的岛闪蓝块）
         // - 框选命中（isBoxSelected）：强高亮 = accent 蓝描边 + 14% 填充 + 外圈 ring
-        borderStyle: 'solid',
+        borderStyle: isInbox && !accentBorder ? 'dashed' : 'solid',
         borderColor: accentBorder
           ? 'var(--canvas-accent)'
-          : 'color-mix(in srgb, var(--canvas-accent) 16%, var(--canvas-node-bd))',
+          : isInbox
+            ? 'var(--canvas-rule)'
+            : 'color-mix(in srgb, var(--canvas-accent) 16%, var(--canvas-node-bd))',
         background: strongFill
           ? 'color-mix(in srgb, var(--canvas-accent) 14%, transparent)'
-          : 'color-mix(in srgb, var(--canvas-accent) 10%, transparent)',
+          : isInbox
+            ? 'color-mix(in srgb, var(--canvas-sum) 6%, transparent)'
+            : 'color-mix(in srgb, var(--canvas-accent) 10%, transparent)',
         boxShadow: strongFill
           ? '0 0 0 3px color-mix(in srgb, var(--canvas-accent) 14%, transparent)'
           : undefined,
@@ -117,7 +126,8 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
             onDoubleClick={() => data.editable && setEditing(true)}
             title={data.editable ? '双击改岛名' : undefined}
             className={
-              'rounded-md px-1.5 py-0.5 text-[13px] font-semibold text-[var(--canvas-title)] ' +
+              'rounded-md px-1.5 py-0.5 text-[13px] font-semibold ' +
+              (isInbox ? 'text-[var(--canvas-sum)] ' : 'text-[var(--canvas-title)] ') +
               (data.editable ? 'cursor-text hover:bg-[var(--canvas-accent-tint)]' : 'cursor-default opacity-70')
             }
           >

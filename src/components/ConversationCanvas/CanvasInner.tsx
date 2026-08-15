@@ -64,6 +64,7 @@ import { useClusterCreation } from './hooks/useClusterCreation';
 import { useBoxSelect } from './hooks/useBoxSelect';
 import { BoxSelectOverlay } from './BoxSelectOverlay';
 import { useIslandLayout } from './hooks/useIslandLayout';
+import { useClusterMaterials } from './hooks/useClusterMaterials';
 import { useCanvasEdges } from './hooks/useCanvasEdges';
 import { useConnectLogic } from './hooks/useConnectLogic';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
@@ -158,6 +159,9 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     const cur = useCanvasStore.getState().clusters.find(c => c.id === clusterId)?.cardExpanded ?? false;
     void setClusterExpanded(clusterId, !cur);
   }, [setClusterExpanded]);
+
+  // 大纲 2.0：卡片材料（canvas_materials，旧卡回退节点详情）——渲染与布局估高共用同一份
+  const materialsByCluster = useClusterMaterials(clusters, nodes);
 
   // BEV-295：子话题详情面板见 useDetailPanel（因 detailView 依赖 clusterForest/foldedNodes/源导航回调，在其后调用）。
 
@@ -468,7 +472,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, islandById,
     handleSaveIslandTitle, handleTogglePin, handleDeleteEmptyIsland, handleRegroup, handleDisband, regrouping,
     handleArrange, arranging,
-  } = useIslandLayout({ clusterById, foldedNodes, inFocus, islandMode });
+  } = useIslandLayout({ clusterById, foldedNodes, inFocus, islandMode, materialsByCluster });
 
   // BEV-333：卡片拖动落子回调——toast 文案按落点意图区分（排序≠归属，不能都说「移到 X 下」）
   const onApplyCardDrop = useCallback(async (plan: DropPlan, srcClusterId: string, dropTarget: DropTarget) => {
@@ -571,6 +575,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
     handleAddSection, handleAddFirstNode, handleDeleteNodeById, requestDeleteCluster, handleDeleteNodeRow, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
+    materialsByCluster,
     onCardDragPointerDown,
     dragSrcSubtreeIds: dragInfo.dragSrcSubtreeIds,
     droptargetClusterId: dragInfo.droptargetClusterId,

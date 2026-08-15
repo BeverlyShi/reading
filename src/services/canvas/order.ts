@@ -60,3 +60,26 @@ export function clusterOrderKey(c: CanvasCluster): number {
 export function clusterOrder(a: CanvasCluster, b: CanvasCluster): number {
   return clusterOrderKey(a) - clusterOrderKey(b) || a.createdAt - b.createdAt;
 }
+
+/**
+ * 两个相邻位之间插一位的序号（大纲 2.0 阶段 3b · 用户手动调序）：
+ * 首位插入传 prev=null、末位插入传 next=null、空表两者都传 null。
+ * 中间插入取中点（间隔 GAP 留的空隙够插 ~10 次；真挤没了退化到相等序号，
+ * 由 clusterOrder / islandOrder 的 createdAt 次级键兜住稳定性，不做全表重排）。
+ */
+export function orderKeyBetween(prev: number | null, next: number | null, gap: number): number {
+  if (prev == null && next == null) return gap;
+  if (prev == null) return next! - gap;
+  if (next == null) return prev + gap;
+  return (prev + next) / 2;
+}
+
+/** 章内观点调序用（间隔 CLUSTER_SORT_GAP）。 */
+export function sortKeyBetween(prev: number | null, next: number | null): number {
+  return orderKeyBetween(prev, next, CLUSTER_SORT_GAP);
+}
+
+/** 章节调序用（间隔 ISLAND_ORDER_GAP）。 */
+export function islandOrderBetween(prev: number | null, next: number | null): number {
+  return orderKeyBetween(prev, next, ISLAND_ORDER_GAP);
+}

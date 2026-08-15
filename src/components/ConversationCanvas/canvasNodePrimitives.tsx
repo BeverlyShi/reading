@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { Handle, Position, type Node } from '@xyflow/react';
 import { BookOpen, CornerDownRight, Trash2 } from 'lucide-react';
-import type { NodeDetail } from '@/services/canvasService';
+import type { ClusterNodeKind, NodeDetail } from '@/services/canvasService';
 import type { MergeMember, FusedSection } from './canvasMergeView';
 
 // hover 工具条：看原文 + 深入追问 + 删除（浮于节点上方）。CanvasNode（成员行/卡头）与
@@ -53,6 +53,20 @@ export interface CanvasNodeData {
   onSaveCardTitle?: (title: string) => void;
   /** BEV-305：折叠簇的隐藏后代数（卡头「+N」徽章），仅卡头装配；0/缺省不显示 */
   hiddenDescendants?: number;
+  /**
+   * 大纲 2.0：观点 / 问题形态（= cluster.node_kind）。'question' 走浅暖底 + 暖边（PRD 12.7），
+   * 不上类型标签；缺省 / 'claim' 维持白底观点卡。
+   */
+  nodeKind?: ClusterNodeKind;
+  /**
+   * 大纲 2.0：本观点的归纳材料（canvas_materials 行；旧卡回退节点详情，见 useClusterMaterials）。
+   * 非空 → 卡底出「N 条材料」入口，展开就地铺开正文（不开浮窗，PRD 12.8）。
+   */
+  materials?: ReadonlyArray<{ id: string; content: string }>;
+  /** 材料是否展开（复用簇级 card_expanded 持久化开关） */
+  materialsExpanded?: boolean;
+  /** 切换材料展开（落库 card_expanded） */
+  onToggleMaterials?: (clusterId: string) => void;
   /** 展开态（由上层组件 state 驱动，不落库） */
   expanded?: boolean;
   /** 所属簇是否有对话来源（source_message_id 非空），决定「来自对话」入口是否显示 */

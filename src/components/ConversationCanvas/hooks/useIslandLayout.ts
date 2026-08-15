@@ -21,8 +21,10 @@ export function useIslandLayout(opts: {
   foldedNodes: CanvasNode[];
   inFocus: boolean;
   islandMode: boolean;
+  /** 大纲 2.0：簇 → 材料（渲染层同一份，见 useClusterMaterials）；缺省 = 无材料 */
+  materialsByCluster?: Map<string, ReadonlyArray<{ id: string; content: string }>>;
 }) {
-  const { clusterById, foldedNodes, inFocus, islandMode } = opts;
+  const { clusterById, foldedNodes, inFocus, islandMode, materialsByCluster } = opts;
   const clusters = useCanvasStore(s => s.clusters);
   const islands = useCanvasStore(s => s.islands);
   const pendingPlacementIds = useCanvasStore(s => s.pendingPlacementIds);
@@ -99,7 +101,14 @@ export function useIslandLayout(opts: {
       let h = 0;
       // 卡头（nodesOf[0]，orderIndex 最小）按话题标题估高；非卡头维持旧估高（结论+摘要+积木）。
       // 进出进回归：卡恒折叠估高（渲染层同口径），存量 cardExpanded=true 不再撑大槽位。
-      for (const n of nodesOf) h += estimateCanvasNodeSize(n, false, n === nodesOf[0] ? (c.title ?? '') : undefined).h + GAP;
+      // 大纲 2.0：卡头另算材料区（入口行 + 展开正文，cardExpanded 即材料展开态）——渲染层同口径，
+      // 否则展开材料的卡会撑出岛外。
+      const materials = materialsByCluster?.get(cid);
+      for (const n of nodesOf) {
+        h += n === nodesOf[0]
+          ? estimateCanvasNodeSize(n, false, c.title ?? '', { materials, materialsExpanded: !!c.cardExpanded }).h + GAP
+          : estimateCanvasNodeSize(n, false).h + GAP;
+      }
       return { w: CARD_NODE_W, h: Math.max(h - GAP, CARD_HEAD_PILL) };
     }
     if (c?.archetype) {
@@ -117,7 +126,7 @@ export function useIslandLayout(opts: {
       return { w: base.w, h: base.h + extra };
     }
     return { w: TREE_SIZE.cluster.w, h: TREE_SIZE.cluster.h };
-  }, [clusterById, foldedNodes]);
+  }, [clusterById, foldedNodes, materialsByCluster]);
 
   // BEV-295：群岛模式的折叠状态——子簇（胶囊）不展开其后代子树，逐层下钻（详情页内导航）。
   // BEV-305：树形干支脉络后，折叠的唯一事实源是 cluster.collapsed（v46 列，站点点击切换）。

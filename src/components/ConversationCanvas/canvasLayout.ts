@@ -102,25 +102,56 @@ function sectionsHeight(sections: NodeDetail['sections']): number {
   return extra;
 }
 
+/** 卡底材料入口行（「N 条材料」按钮 + 上下留白）高度。 */
+const CARD_MATERIAL_ENTRY_H = 26;
+/** 展开态每条材料的行高与块间留白（正文 12px/1.55，同 CanvasNode 的材料列表）。 */
+const CARD_MATERIAL_LINE = 19;
+const CARD_MATERIAL_ITEM_PAD = 8;
+
+/**
+ * 材料区估高（大纲 2.0 · 阶段 3b）：入口行恒占位（有材料才画），展开态再按条数/长度累加。
+ * 材料两条内容源（canvas_materials 行 / 旧卡节点详情回退）在调用方已归一成同一个数组，
+ * 故本函数只认「条数 + 正文长度」，不区分来源。
+ */
+function materialsHeight(materials: ReadonlyArray<{ content: string }>, expanded: boolean, w: number): number {
+  if (materials.length === 0) return 0;
+  let h = CARD_MATERIAL_ENTRY_H;
+  if (!expanded) return h;
+  const cpl = Math.max(1, Math.floor((w - 42) / CARD_CHAR_PX)); // 减内边距 + 左侧竖线缩进
+  for (const m of materials) {
+    h += Math.max(1, Math.ceil(m.content.length / cpl)) * CARD_MATERIAL_LINE + CARD_MATERIAL_ITEM_PAD;
+  }
+  return h;
+}
+
 /**
  * CanvasNode 尺寸估算（群岛模式 'card' 簇布局槽位输入）。两种口径：
  * - title 缺省（存量节点 / 多成员卡的非卡头）：旧口径——结论标题(label)多行 + 常驻摘要 + 展开积木。
  * - title 非空（'card' 卡头，BEV-297+）：折叠态只渲话题标题(title)、无摘要 → 高度只按标题多行数；
  *   展开态(宽 272)再加「摘要(不截断) + 逐块积木」。结论不再上卡（仅详情面板可见）。
+ * 大纲 2.0 阶段 3b：卡头另带材料区（入口行 + 展开后的材料正文），由 opts 传入——渲染层与
+ * 布局槽位必须吃同一份材料，否则展开材料会把卡撑出岛外。
  * 均为纯估算不测量，宁高留缝。
  */
-export function estimateCanvasNodeSize(node: { detail: NodeDetail | null; label?: string }, expanded: boolean, title?: string): { w: number; h: number } {
+export function estimateCanvasNodeSize(
+  node: { detail: NodeDetail | null; label?: string },
+  expanded: boolean,
+  title?: string,
+  opts?: { materials?: ReadonlyArray<{ content: string }>; materialsExpanded?: boolean },
+): { w: number; h: number } {
+  const materials = opts?.materials ?? [];
+  const materialsExtra = (w: number) => materialsHeight(materials, !!opts?.materialsExpanded, w);
   if (title == null) {
     // 旧口径：折叠复用 estimateCollapsedSize（结论标题 + 摘要）；展开加积木。
     const base = estimateCollapsedSize(node);
     if (!expanded || !node.detail || node.detail.sections.length === 0) return base;
     return { w: CANVAS_NODE_W_EXPANDED, h: base.h + sectionsHeight(node.detail.sections) + 24 /* 加块入口/卡底留白 */ };
   }
-  // 'card' 卡头折叠态：单行 pill 定高 CARD_HEAD_PILL（无摘要）。
+  // 'card' 卡头折叠态：单行 pill 定高 CARD_HEAD_PILL（无摘要）+ 材料区。
   if (!expanded || !node.detail) {
-    return { w: CARD_NODE_W, h: CARD_HEAD_PILL };
+    return { w: CARD_NODE_W, h: CARD_HEAD_PILL + materialsExtra(CARD_NODE_W) };
   }
-  // 'card' 卡头展开态：pill 高 + 摘要（展开才显示，不截断）+ 积木。
+  // 'card' 卡头展开态：pill 高 + 摘要（展开才显示，不截断）+ 积木 + 材料区。
   const w = CARD_NODE_W;
   let h = CARD_HEAD_PILL;
   const summary = node.detail.summary ?? '';
@@ -128,7 +159,10 @@ export function estimateCanvasNodeSize(node: { detail: NodeDetail | null; label?
     const cpl = Math.max(1, Math.floor((w - 26) / CARD_CHAR_PX));
     h += Math.ceil(summary.length / cpl) * CARD_LINE + 16; // 摘要区 pt-2 pb-2
   }
-  return { w, h: h + sectionsHeight(node.detail.sections) + (node.detail.sections.length ? 24 : 0) };
+  return {
+    w,
+    h: h + sectionsHeight(node.detail.sections) + (node.detail.sections.length ? 24 : 0) + materialsExtra(w),
+  };
 }
 
 /**
