@@ -130,6 +130,10 @@
   --canvas-inset: inset 0 6px 13px -7px rgba(30,41,80,.16);
   /* BEV-226：主题领地（簇）面板底——半透明高光面，与画布点阵底拉开，让「主题区」读作摆在工作台上的一块软面板 */
   --canvas-cluster-bg: rgba(255,255,255,.5);
+  /* 大纲 2.0：问题（question）的低饱和暖色——只区分「尚无结论」，不上类型标签（PRD 12.7） */
+  --canvas-question-bg: #fff7ea;
+  --canvas-question-bd: #e7ba78;
+  --canvas-question-tx: #754b17;
   /* 全局 Agent 浮层面板阴影：比画布卡片更远更散，读作「浮在整个应用之上」而非贴在某一栏里 */
   --agent-panel-shadow: 0 18px 50px rgba(30,41,80,.18);
 }
@@ -210,6 +214,10 @@
   --canvas-inset: inset 0 7px 16px -8px rgba(0,0,0,.7);
   /* BEV-226：暗色下主题领地用极淡高光面浮起 */
   --canvas-cluster-bg: rgba(255,255,255,.04);
+  /* 大纲 2.0：暗色下问题用同色系深底浅字，饱和度同样压住 */
+  --canvas-question-bg: #241c10;
+  --canvas-question-bd: #55401f;
+  --canvas-question-tx: #e0bd86;
   /* 暗色下同一枚浮层阴影要更实才压得住深底 */
   --agent-panel-shadow: 0 18px 50px rgba(0,0,0,.55);
 }
