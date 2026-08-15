@@ -1,0 +1,94 @@
+/**
+ * CanvasNode.outline20.test.tsx — 画布卡片双形态与材料入口（大纲 2.0 · 阶段 3b）
+ *
+ * 验收：问题卡走浅暖底 + 暖边 + 暖字、观点卡不变，两者都不上类型标签；
+ * 卡底「N 条材料」入口点开就地铺开正文（展开态由簇级 card_expanded 透传，点按只回调不自管）。
+ */
+
+import { describe, it, expect, vi } from 'vitest';
+import { render as rtlRender, screen, fireEvent } from '@testing-library/react';
+import { ReactFlowProvider } from '@xyflow/react';
+import { CanvasNodeComp } from '../CanvasNode';
+import type { CanvasNodeData } from '../canvasNodePrimitives';
+
+// 卡带四向 Handle，渲染需要 ReactFlowProvider 包裹（同 cardEditIntegration.test.tsx）
+const render = (ui: Parameters<typeof rtlRender>[0]) => rtlRender(ui, { wrapper: ReactFlowProvider });
+
+function card(over: Partial<CanvasNodeData> = {}) {
+  const data: CanvasNodeData = {
+    label: '陈述句', cardTitle: '陈述句', clusterId: 'c1',
+    detail: { role: 'point', summary: '', sections: [] },
+    ...over,
+  };
+  // NodeProps 的位置字段与本组件无关（memo 比较只看 id/data/selected），测试只给这三个
+  const props = { id: 'n1', data, selected: false } as unknown as Parameters<typeof CanvasNodeComp>[0];
+  return <CanvasNodeComp {...props} />;
+}
+
+/** 卡壳（带底色/描边的内层容器，overflow-hidden 那层）。 */
+const shellOf = (title: string) => screen.getByText(title).closest('.overflow-hidden')!;
+
+describe('CanvasNode · 观点 / 问题双形态', () => {
+  it('问题卡走浅暖底 + 暖边，标题走暖字', () => {
+    render(card({ nodeKind: 'question' }));
+    const shell = shellOf('陈述句');
+    expect(shell.className).toContain('bg-[var(--canvas-question-bg)]');
+    expect(shell.className).toContain('border-[var(--canvas-question-bd)]');
+    expect(screen.getByText('陈述句').className).toContain('text-[var(--canvas-question-tx)]');
+  });
+
+  it('观点卡维持白底淡边（不吃暖色分支）', () => {
+    render(card({ nodeKind: 'claim' }));
+    const shell = shellOf('陈述句');
+    expect(shell.className).toContain('bg-[var(--canvas-node)]');
+    expect(shell.className).not.toContain('--canvas-question');
+    expect(screen.getByText('陈述句').className).toContain('text-[var(--canvas-body)]');
+  });
+
+  it('nodeKind 缺省（存量卡）等同观点卡', () => {
+    render(card());
+    expect(shellOf('陈述句').className).not.toContain('--canvas-question');
+  });
+
+  it('两种形态都不在卡上出类型标签', () => {
+    render(card({ nodeKind: 'question' }));
+    expect(screen.queryByText('问题')).toBeNull();
+    expect(screen.queryByText('观点')).toBeNull();
+  });
+});
+
+describe('CanvasNode · 卡底材料入口', () => {
+  const materials = [
+    { id: 'm1', content: '实验：先检视再精读，理解度提高' },
+    { id: 'm2', content: '案例：三小时读完一本方法书' },
+  ];
+
+  it('折叠态只出「N 条材料」入口，不铺正文', () => {
+    render(card({ materials }));
+    expect(screen.getByText(/2 条材料/)).toBeTruthy();
+    expect(screen.queryByText('实验：先检视再精读，理解度提高')).toBeNull();
+  });
+
+  it('展开态（簇级 card_expanded）就地铺开全部材料正文', () => {
+    render(card({ materials, materialsExpanded: true }));
+    expect(screen.getByText('实验：先检视再精读，理解度提高')).toBeTruthy();
+    expect(screen.getByText('案例：三小时读完一本方法书')).toBeTruthy();
+  });
+
+  it('点入口回调 onToggleMaterials(clusterId)——展开态由上层落库，组件不自管', () => {
+    const onToggleMaterials = vi.fn();
+    render(card({ materials, onToggleMaterials }));
+    fireEvent.click(screen.getByText(/2 条材料/));
+    expect(onToggleMaterials).toHaveBeenCalledWith('c1');
+  });
+
+  it('没有材料的卡不出入口', () => {
+    render(card());
+    expect(screen.queryByText(/条材料/)).toBeNull();
+  });
+
+  it('非卡头节点（无 cardTitle）不出材料入口', () => {
+    render(card({ cardTitle: undefined, materials }));
+    expect(screen.queryByText(/条材料/)).toBeNull();
+  });
+});
