@@ -1,10 +1,11 @@
 /**
- * canvas/islands.ts — 岛（canvas_islands，群岛模型）读写：分组 / 命名 / 落位 / 空岛回收。
+ * canvas/islands.ts — 岛（canvas_islands，群岛模型）读写：分组 / 命名 / 落位 / 顺序 / 空岛回收。
  */
 import { getDb } from '../db';
 import { isTauri } from '../env';
-import { execWithRetry, assertExactlyOneAnchor, SCOPE_COL } from './dbUtil';
+import { execWithRetry, assertExactlyOneAnchor, SCOPE_COL, type DbLike } from './dbUtil';
 import { toIsland, type IslandRow } from './mappers';
+import { islandCoordOrder, isChapterIsland, ISLAND_ORDER_GAP } from './order';
 import type { CanvasIsland, CanvasScope } from './types';
 
 /** 取某镜头下的全部岛（按 created_at 稳定排序）。非 Tauri → 空。 */
@@ -18,19 +19,68 @@ export async function loadIslands(scope: CanvasScope): Promise<CanvasIsland[]> {
   return rows.map(toIsland);
 }
 
-/** 写入一个岛（锚点恰一个非空，与簇同口径）。 */
+/** 本镜头当前最大 order_index 之后的下一个章节序号（新章节排最后）。 */
+async function nextIslandOrderIndex(db: DbLike, island: CanvasIsland): Promise<number> {
+  const col = island.bookId != null ? SCOPE_COL.book : SCOPE_COL.project;
+  const anchorId = island.bookId ?? island.projectId;
+  const rows = await db.select<Array<{ max_order: number | null }>>(
+    `SELECT MAX(order_index) AS max_order FROM canvas_islands WHERE ${col} = ?`, [anchorId],
+  );
+  return (rows[0]?.max_order ?? 0) + ISLAND_ORDER_GAP;
+}
+
+/**
+ * 写入一个岛（锚点恰一个非空，与簇同口径）。
+ * order_index（大纲 2.0 章节顺序事实源）：传了就原样写（快照重建等要保原序），
+ * 没传则追加到本镜头当前最大序号之后——所有建岛路径都经此funnel，故「新章节排最后」自动成立。
+ */
 export async function insertIsland(island: CanvasIsland): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
   assertExactlyOneAnchor(island.bookId, island.projectId, '岛');
+  const orderIndex = island.orderIndex ?? await nextIslandOrderIndex(db, island);
   await execWithRetry(
     db,
     `INSERT INTO canvas_islands
-       (id, book_id, project_id, title, title_locked, position_x, position_y, position_locked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, book_id, project_id, title, title_locked, position_x, position_y, position_locked,
+        order_index, kind, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [island.id, island.bookId, island.projectId, island.title, island.titleLocked ? 1 : 0,
-     island.positionX, island.positionY, island.positionLocked ? 1 : 0, island.createdAt],
+     island.positionX, island.positionY, island.positionLocked ? 1 : 0,
+     orderIndex, island.kind ?? 'chapter', island.createdAt],
   );
+}
+
+/** 改章节顺序号（大纲 2.0）。只动 order_index，与岛坐标（布局）互不影响。 */
+export async function updateIslandOrderIndex(islandId: string, orderIndex: number): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(db, `UPDATE canvas_islands SET order_index = ? WHERE id = ?`, [orderIndex, islandId]);
+}
+
+/**
+ * 存量补写（大纲 2.0 阶段 2a，代码侧 ensure、不进迁移）：本镜头里 order_index 为空的岛，
+ * 按**翻转前的岛坐标派生序**补写序号 —— 补写后用户看到的章节顺序与翻转前一模一样。
+ * 已有序号的岛不动；全部已有值时零写入（幂等，每次装载都可安全重跑）。
+ * inbox 哨兵岛不进章节序 → 跳过、order_index 恒空（本阶段还不创建 inbox 岛）。
+ *
+ * @param loaded 已在外层读到的岛（loadScope 装载链路传入，省一次往返）；不传则自行读库。
+ * @returns 补写后的岛（内存镜像同步更新，调用方直接用它 set 进 store）。
+ */
+export async function ensureIslandOrder(scope: CanvasScope, loaded?: CanvasIsland[]): Promise<CanvasIsland[]> {
+  const islands = loaded ?? await loadIslands(scope);
+  if (!isTauri()) return islands;
+  const missing = islands.filter(i => i.orderIndex == null && isChapterIsland(i));
+  if (missing.length === 0) return islands;
+
+  let cursor = islands.reduce((max, i) => Math.max(max, i.orderIndex ?? 0), 0);
+  const filled = new Map<string, number>();
+  for (const isl of [...missing].sort(islandCoordOrder)) {
+    cursor += ISLAND_ORDER_GAP;
+    await updateIslandOrderIndex(isl.id, cursor);
+    filled.set(isl.id, cursor);
+  }
+  return islands.map(i => (filled.has(i.id) ? { ...i, orderIndex: filled.get(i.id)! } : i));
 }
 
 /** 自动改岛名（兜底命名 / 并列升级为上位主题）：只改 title，不动 title_locked。 */
@@ -50,7 +100,8 @@ export async function renameIslandByUser(islandId: string, title: string): Promi
 }
 
 
-/** 更新岛整体位置（拖岛 / pin 落库）。locked=true → buildIslandLayout 视为固定、不参与装箱。 */
+/** 更新岛整体位置（拖岛 / pin 落库）。locked=true → buildIslandLayout 视为固定、不参与装箱。
+ *  大纲 2.0：坐标只管画布布局，**不碰 order_index** —— 拖岛不改章节顺序。 */
 export async function updateIslandPosition(islandId: string, x: number, y: number, locked = true): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();

@@ -9,6 +9,7 @@ import {
   RECALL_MIN_SIM, type ClusterEmbedSource,
 } from '@/services/clusterEmbeddingService';
 import { createIslandForCluster, assignClusterToIsland, setIslandTitleAuto, updateClusterExpanded, updateClusterSortKey } from '@/services/canvasService';
+import { clusterOrder, clusterOrderKey } from '@/services/canvas/order';
 import type { CanvasScope } from '@/services/canvasService';
 import { snapshotCluster, type ClusterSnapshot } from '@/services/canvas/clusterSnapshot';
 import type { ExtractUndo } from './types';
@@ -171,18 +172,21 @@ export async function placeCandidateCluster(
       }
       return cur;
     };
-    const orderKeyOf = (c: (typeof fresh.clusters)[number]) => c.sortKey ?? c.createdAt;
     const targetTop = topAncestorOf(verdict.clusterId);
-    if (targetTop) {
-      const siblings = fresh.clusters
-        .filter(c => c.parentClusterId == null && c.id !== candidateId && c.islandId === verdict.islandId)
-        .sort((a, b) => orderKeyOf(a) - orderKeyOf(b) || a.createdAt - b.createdAt);
-      const ti = siblings.findIndex(c => c.id === targetTop.id);
-      if (ti >= 0) {
-        const next = siblings[ti + 1];
-        const key = next ? (orderKeyOf(targetTop) + orderKeyOf(next)) / 2 : orderKeyOf(targetTop) + 1;
-        await updateClusterSortKey(candidateId, key);
-      }
+    const siblings = fresh.clusters
+      .filter(c => c.parentClusterId == null && c.id !== candidateId && c.islandId === verdict.islandId)
+      .sort(clusterOrder);
+    const ti = targetTop ? siblings.findIndex(c => c.id === targetTop.id) : -1;
+    if (targetTop && ti >= 0) {
+      const next = siblings[ti + 1];
+      const key = next
+        ? (clusterOrderKey(targetTop) + clusterOrderKey(next)) / 2
+        : clusterOrderKey(targetTop) + 1;
+      await updateClusterSortKey(candidateId, key);
+    } else if (siblings.length > 0) {
+      // 判定目标不在本岛顶层（如目标是子簇的祖先已换岛）→ 仍要给新簇一个显式排序键：
+      // 追加到章内末尾（留间隔），否则它靠 createdAt 兜底、与已排序兄弟不同量纲。
+      await updateClusterSortKey(candidateId, clusterOrderKey(siblings[siblings.length - 1]) + 1);
     }
     // 勤升级（T4）：并列兄弟加入 → 把（未锁的）岛名升级为模型给的上位主题；已锁/无名则不动
     const isl = fresh.islands.find(i => i.id === verdict.islandId);

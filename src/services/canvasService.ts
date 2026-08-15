@@ -13,6 +13,7 @@
 export * from './canvas/types';
 export * from './canvas/detail';
 export * from './canvas/read';
+export * from './canvas/order';
 export * from './canvas/clusters';
 export * from './canvas/islands';
 export * from './canvas/nodes';

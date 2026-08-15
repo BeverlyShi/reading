@@ -12,7 +12,7 @@ import { useMemo, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import type { CanvasCluster } from '@/services/canvasService';
 import { useCanvasStore } from '@/stores/canvasStore';
-import { islandOrder } from './canvasOutline';
+import { islandOrder, isChapterIsland } from '@/services/canvas/order';
 import { buildClusterForest, type ClusterTreeNode } from './canvasTree';
 import { ClusterSubtreeNav } from './SubtopicDetailPanel';
 
@@ -58,7 +58,8 @@ export function OutlineSidebar({
       const arr = byIsland.get(key);
       if (arr) arr.push(root); else byIsland.set(key, [root]);
     }
-    const realIslands = [...islands].sort(islandOrder)
+    // 章序读 order_index（大纲 2.0 事实源，拖岛不改章序）；inbox 哨兵岛不进章节序
+    const realIslands = islands.filter(isChapterIsland).sort(islandOrder)
       .filter(i => (byIsland.get(i.id)?.length ?? 0) > 0)
       .map(i => ({ id: i.id, title: i.title || '未命名岛', roots: byIsland.get(i.id)! }));
     const unassigned = byIsland.get(UNASSIGNED);

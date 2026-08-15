@@ -20,9 +20,10 @@ import { parseJsonLoose } from './jsonParse';
 import { isTauri } from './env';
 import { reprOf, reprText, tokenize, overlap, type ClusterRepr } from './canvas/repr';
 import {
-  loadScope, loadIslands, deleteIsland, insertIsland, assignClusterToIsland,
+  loadScope, loadIslands, deleteIsland, insertIsland, assignClusterToIsland, updateClusterSortKey,
   type CanvasScope, type CanvasIsland,
 } from './canvasService';
+import { CLUSTER_SORT_GAP } from './canvas/order';
 
 // 岛数常量与 prompt 已集中到 prompts/island.ts；re-export 保持既有导入面（单测从本模块取）
 export { ISLAND_MIN, ISLAND_MAX } from './prompts/island';
@@ -197,8 +198,14 @@ export async function regroupIslands(scope: CanvasScope): Promise<CanvasIsland[]
       positionX: 0, positionY: 0, positionLocked: false,
       createdAt: now + i, // +i：与分组顺序一致的稳定排序
     };
+    // 新岛的 order_index 由 insertIsland 追加到当前最大序号之后（新章节排最后）。
     await insertIsland(island);
-    for (const cid of g.clusterIds) await assignClusterToIsland(cid, island.id);
+    // 章内观点顺序按分组序显式落 sort_key（留间隔）：整理重排了成员，旧 sort_key 已无参照系；
+    // 不写则新成员靠 createdAt 兜底、与已排序兄弟不同量纲，章内顺序会乱。
+    for (let k = 0; k < g.clusterIds.length; k++) {
+      await assignClusterToIsland(g.clusterIds[k], island.id);
+      await updateClusterSortKey(g.clusterIds[k], (k + 1) * CLUSTER_SORT_GAP);
+    }
     made.push(island);
   }
   return [...keptPreserved, ...made];

@@ -52,9 +52,13 @@ export const useCanvasStore = create<CanvasStore>((set, get, api) => ({
     if (get().pendingPlacementIds.size === 0) {
       await svc.deleteEmptyIslands(scope).catch(e => console.warn('[canvas] 清理空岛失败:', e));
     }
-    const [data, islands, mergeDups, pendingSuggestions] = await Promise.all([
+    const [data, loadedIslands, mergeDups, pendingSuggestions] = await Promise.all([
       svc.loadScope(scope), svc.loadIslands(scope), svc.loadMergeDupBlocks(scope), svc.loadPendingSuggestions(scope),
     ]);
+    // 大纲 2.0：章节顺序事实源 = order_index。存量岛（order_index 为空）在此按现坐标序补写一次，
+    // 补写后顺序与翻转前一模一样；幂等（全部已有值时零写入）。失败不阻断加载（顺序退回坐标兜底）。
+    const islands = await svc.ensureIslandOrder(scope, loadedIslands)
+      .catch(e => { console.warn('[canvas] 补写章节顺序失败:', e); return loadedIslands; });
     // 防止并发切换（切书/切项目）时旧数据覆盖：只有仍是当前 scope（按 scope 键比对）才写入
     const cur = get().scope;
     if (cur && svc.scopeKey(cur) === key) {

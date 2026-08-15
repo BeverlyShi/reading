@@ -5,10 +5,10 @@
  * 纯函数、零 UI、零网络、可单测——大纲不是「被生成」的产物，而是群岛结构的「实时投影」。
  * UI 层（OutlineSidebar）只 useMemo(buildOutline(...))，store 一变即重算 → 打开即最新。
  *
- * 排序：
- *   - 章（岛）：按落库坐标 (positionY, positionX) 阅读序（坐标 0,0 = 从未落位 → 回退 createdAt，
- *     排在已落位之后）。岛位置由画布群岛模式渲染后落库（index.tsx 初始落位 effect），故「拖岛 = 排章节」。
- *   - 节 / 子论点：按 createdAt（与 buildClusterForest / 岛内布局同口径）。
+ * 排序（大纲 2.0 阶段 2a 起，事实源在 services/canvas/order.ts）：
+ *   - 章（岛）：按 `canvas_islands.order_index`；岛坐标只管画布布局 → 拖岛不再改章节顺序。
+ *     inbox 哨兵岛不进章节序（本阶段还不创建，先容忍其存在）。
+ *   - 节 / 子论点：按 `sort_key`，缺失回退 createdAt（与 buildClusterForest / 岛内布局同口径）。
  * 压平（方案 A）：子簇可任意深度嵌套，本期不忠实跟随——所有后代子簇统一压成 level 3。
  * 兜底：空岛跳过；未分组顶层簇（islandId = null，含「识别中」）不进正文、计入 unassignedCount；
  *       未命名簇用代表节点 label 兜底（复用 reprOf）。
@@ -16,6 +16,7 @@
 
 import { buildClusterForest, type ClusterTreeNode } from './canvasTree';
 import { reprOf } from '../../services/canvas/repr';
+import { islandOrder, isChapterIsland, clusterOrder } from '../../services/canvas/order';
 import type { CanvasCluster, CanvasIsland, CanvasNode } from '../../services/canvasService';
 
 /** 大纲条目：节（顶层簇）或子论点（子簇，已压平）。 */
@@ -45,18 +46,6 @@ function clusterTitle(c: CanvasCluster, nodes: CanvasNode[]): string {
   if (t) return t;
   const label = reprOf(c, nodes).nodeLabels[0]?.trim();
   return label || '未命名';
-}
-
-/**
- * 岛阅读序：已落位（坐标非 0,0）按 (y, x)；都未落位回退 createdAt；
- * 一方未落位 → 排在已落位之后（稳定，避免新岛插到前面）。
- */
-export function islandOrder(a: CanvasIsland, b: CanvasIsland): number {
-  const pa = a.positionX !== 0 || a.positionY !== 0;
-  const pb = b.positionX !== 0 || b.positionY !== 0;
-  if (pa && pb) return a.positionY - b.positionY || a.positionX - b.positionX;
-  if (pa !== pb) return pa ? -1 : 1;
-  return a.createdAt - b.createdAt;
 }
 
 /**
@@ -90,8 +79,8 @@ export function buildOutline(
   const rootById = new Map(buildClusterForest(clusters).map(r => [r.id, r]));
 
   const chapters: OutlineChapter[] = [];
-  for (const island of [...islands].sort(islandOrder)) {
-    const tops = (topByIsland.get(island.id) ?? []).slice().sort((a, b) => a.createdAt - b.createdAt);
+  for (const island of islands.filter(isChapterIsland).sort(islandOrder)) {
+    const tops = (topByIsland.get(island.id) ?? []).slice().sort(clusterOrder);
     if (tops.length === 0) continue; // 空岛跳过
 
     const items: OutlineItem[] = [];
