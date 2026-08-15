@@ -183,7 +183,9 @@ function libraryContextOf(packet: FrozenTaskPacket): string {
 function toolListOf(packet: FrozenTaskPacket): string {
   const lines: string[] = [TOOL_LINES.searchBook];
   if (packet.policy.webAllowed) lines.push(TOOL_LINES.searchWeb, TOOL_LINES.fetchUrl);
-  lines.push(TOOL_LINES.readConversation, TOOL_LINES.importToBookshelf);
+  lines.push(TOOL_LINES.readConversation);
+  // 判据与 buildAgentTools 同源：prompt 里介绍一件本轮没下发的工具，只会让模型去调它
+  if (packet.policy.importAllowed) lines.push(TOOL_LINES.importToBookshelf);
   return lines.join('\n');
 }
 

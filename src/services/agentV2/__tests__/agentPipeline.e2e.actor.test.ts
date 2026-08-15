@@ -100,6 +100,7 @@ function e2eDriver(options: {
           searchableBookIds: input.packet.searchableBookIds,
           bookTitles: input.packet.bookTitles,
           policy: input.packet.policy,
+          importGrant: input.packet.importGrant,
         },
         deps,
       );

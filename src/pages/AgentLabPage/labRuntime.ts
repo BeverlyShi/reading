@@ -234,6 +234,7 @@ export async function runLabAgent(input: LabRunInput): Promise<LabRunOutput> {
       searchableBookIds: packet.searchableBookIds,
       bookTitles: packet.bookTitles,
       policy: packet.policy,
+      importGrant: packet.importGrant,
     },
     buildLabToolDeps(registry),
   );

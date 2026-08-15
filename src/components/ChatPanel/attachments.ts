@@ -80,39 +80,11 @@ export function acceptAttachments(
  * import_to_bookshelf）。沿用划词引用 `[引用] …` 的先例——「文本之外的东西」一律写进消息正文，
  * 从而白拿持久化与历史回放，不必为它另开一张表。
  *
- * 形如：
- *   [附件] 深度工作.pdf (/Users/x/books/深度工作.pdf)
- *   [附件] 心流.epub (/Users/x/books/心流.epub)
- *   <空行>
- *   帮我导入这两本
+ * 格式与解析住在 `services/chatAttachmentFormat.ts`：agent 的导入来源白名单要认同一份正则
+ * （认不出来 = 用户明明给了文件却被拒），而服务层不能反向 import 组件目录。这里原样转出，
+ * UI 侧调用点不必知道它搬过家。
  */
-export function attachmentBlock(attachments: Pick<ChatAttachment, 'name' | 'path'>[]): string {
-  return attachments.map(a => `[附件] ${a.name} (${a.path})`).join('\n');
-}
-
-const ATTACHMENT_LINE = /^\[附件\] (.+) \((.+)\)$/;
-
-/**
- * 把说明块从正文里拆回来（历史回放时消息只剩字符串，chip 得从这里长出来）。
- * 当轮消息优先用内存里的结构化 attachments，这条路只兜刷新/翻历史。
- */
-export function splitAttachmentBlock(content: string): {
-  body: string;
-  attachments: Pick<ChatAttachment, 'name' | 'path'>[];
-} {
-  const lines = content.split('\n');
-  const attachments: Pick<ChatAttachment, 'name' | 'path'>[] = [];
-  let i = 0;
-  for (; i < lines.length; i += 1) {
-    const match = ATTACHMENT_LINE.exec(lines[i]);
-    if (!match) break;
-    attachments.push({ name: match[1], path: match[2] });
-  }
-  if (attachments.length === 0) return { body: content, attachments: [] };
-  // 说明块与正文之间约定隔一个空行；没有正文时（只发附件）body 为空
-  if (lines[i] === '') i += 1;
-  return { body: lines.slice(i).join('\n'), attachments };
-}
+export { attachmentBlock, splitAttachmentBlock } from '@/services/chatAttachmentFormat';
 
 /** 取文件体积；非桌面端或读不到（权限/文件已移走）一律返回 undefined，不打断加 chip */
 export async function readFileSize(path: string): Promise<number | undefined> {

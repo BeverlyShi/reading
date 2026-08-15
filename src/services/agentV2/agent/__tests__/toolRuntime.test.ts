@@ -105,7 +105,13 @@ function makeHarness(over: {
     currentTurnIndex: () => 0,
     searchableBookIds: ['b1'],
     bookTitles: new Map([['b1', '活着']]),
-    policy: { webAllowed: true, multiBook: true },
+    policy: { webAllowed: true, multiBook: true, importAllowed: true },
+    // 导入来源白名单。这一组用例关心的是「结局怎么翻成给模型看的话」，白名单本身有独立的
+    // describe，所以默认放行这些 fixture 用到的来源
+    importGrant: {
+      filePaths: ['u1', 'u2', 'u3', '/x/系统架构设计.pdf', '/tmp/a.pdf'],
+      urls: ['https://x.com/a', 'https://a.com/x', 'https://a.com/'],
+    },
     ...over.input,
   };
   return { runtime: createToolRuntime(input, deps), deps, attempts, registered };
@@ -113,30 +119,34 @@ function makeHarness(over: {
 
 describe('buildAgentTools 政策过滤', () => {
   it('webAllowed=false 时只留 search_book（会话回查与导入不受来源政策管辖）', () => {
-    expect(toolNames(buildAgentTools({ webAllowed: false, multiBook: true })))
+    expect(toolNames(buildAgentTools({ webAllowed: false, multiBook: true, importAllowed: true })))
       .toEqual(['search_book', 'read_conversation', 'import_to_bookshelf']);
   });
 
   it('webAllowed=true 时联网两件齐全', () => {
-    expect(toolNames(buildAgentTools({ webAllowed: true, multiBook: false })))
+    expect(toolNames(buildAgentTools({ webAllowed: true, multiBook: false, importAllowed: true })))
       .toEqual(['search_book', 'search_web', 'fetch_url', 'read_conversation', 'import_to_bookshelf']);
   });
 
   it('单书场景 search_book 不暴露 bookId 参数', () => {
-    expect(Object.keys(bookParams(buildAgentTools({ webAllowed: true, multiBook: false })))).toEqual(['query']);
+    expect(Object.keys(bookParams(buildAgentTools({ webAllowed: true, multiBook: false, importAllowed: true })))).toEqual(['query']);
   });
 
   it('多书场景 search_book 暴露 bookId 参数', () => {
-    expect(Object.keys(bookParams(buildAgentTools({ webAllowed: true, multiBook: true }))))
+    expect(Object.keys(bookParams(buildAgentTools({ webAllowed: true, multiBook: true, importAllowed: true }))))
       .toEqual(['query', 'bookId']);
   });
 
   it('agentToolNames 与 buildAgentTools 判据一致（兜底文案照它生成，不能漂移）', () => {
     for (const webAllowed of [true, false]) {
       for (const readEvidence of [true, false]) {
-        const policy = { webAllowed, multiBook: true };
-        expect(agentToolNames(policy, { readEvidence }))
-          .toEqual(toolNames(buildAgentTools(policy, { readEvidence })));
+        // importAllowed 也是下发判据的一维：两处判据一旦分叉，兜底文案就会报一件本轮
+        // 没下发的工具（或漏报一件在下发的），模型据此空调一轮
+        for (const importAllowed of [true, false]) {
+          const policy = { webAllowed, multiBook: true, importAllowed };
+          expect(agentToolNames(policy, { readEvidence }))
+            .toEqual(toolNames(buildAgentTools(policy, { readEvidence })));
+        }
       }
     }
   });
@@ -406,7 +416,7 @@ describe('fetch_url', () => {
 describe('webAllowed=false 的执行拦截', () => {
   function bookOnlyHarness() {
     return makeHarness({
-      input: { policy: { webAllowed: false, multiBook: false } },
+      input: { policy: { webAllowed: false, multiBook: false, importAllowed: true } },
       deps: {
         webSearch: vi.fn(async () => ({ results: [webHit()], isWeakHit: false, unavailable: false })),
         readWebpage: vi.fn(async () => ({ content: '页面正文。', truncated: false })),
@@ -436,7 +446,7 @@ describe('webAllowed=false 的执行拦截', () => {
 
   it('书内检索不受影响', async () => {
     const h = makeHarness({
-      input: { policy: { webAllowed: false, multiBook: false } },
+      input: { policy: { webAllowed: false, multiBook: false, importAllowed: true } },
       deps: { searchBooks: vi.fn(async () => [bookHit()]) },
     });
     const outcome = await h.runtime.executeTool('search_book', JSON.stringify({ query: '福贵' }));
@@ -475,7 +485,7 @@ describe('协议错误与证据表', () => {
       .not.toContain('read_evidence');
 
     // 政策关掉联网时联网工具也不该出现在清单里
-    const bookOnly = makeHarness({ input: { policy: { webAllowed: false, multiBook: true } } });
+    const bookOnly = makeHarness({ input: { policy: { webAllowed: false, multiBook: true, importAllowed: true } } });
     const bookOnlyText = (await bookOnly.runtime.executeTool('search_novel', '{}')).toolMessageContent;
     expect(bookOnlyText).toContain('search_book');
     expect(bookOnlyText).not.toContain('search_web');
@@ -762,5 +772,77 @@ describe('import_to_bookshelf（对话内导入）', () => {
     const guards = createAgentGuards({ maxRounds: 8, maxSearchCalls: 12, maxPageReads: 6, tokenHardCap: 1000 });
     guards.recordCall('import_to_bookshelf', '{}', []);
     expect(guards.snapshot()).toMatchObject({ searchCalls: 0, pageReads: 0 });
+  });
+});
+
+describe('import_to_bookshelf 的来源沙箱（import_denied）', () => {
+  const GRANT = { filePaths: ['/Users/x/深度工作.pdf'], urls: ['https://example.com/a'] };
+
+  function gated(over: Partial<ToolRuntimeDeps> = {}) {
+    const importToBookshelf = vi.fn(async (): Promise<ChatImportOutcome[]> => [
+      { source: 's', status: 'imported', title: '深度工作', bookId: 'b1' },
+    ]);
+    const h = makeHarness({
+      input: { importGrant: GRANT },
+      deps: { importToBookshelf, ...over },
+    });
+    return { h, importToBookshelf };
+  }
+
+  it('模型编出来的文件路径直接拒掉，导入服务一次都不调', async () => {
+    const { h, importToBookshelf } = gated();
+    const outcome = await h.runtime.executeTool(
+      'import_to_bookshelf',
+      JSON.stringify({ sources: [{ kind: 'file', value: '/Users/x/Documents/劳动合同.pdf' }] }),
+    );
+    expect(importToBookshelf).not.toHaveBeenCalled();
+    expect(outcome.toolMessageContent).toContain('import_denied');
+    expect(outcome.importedBooks).toBeUndefined();
+  });
+
+  it('合法与非法混在一次调用里：合法的照导，非法的单列出来，不许说成导好了', async () => {
+    const { h, importToBookshelf } = gated();
+    const outcome = await h.runtime.executeTool('import_to_bookshelf', JSON.stringify({
+      sources: [
+        { kind: 'file', value: '/Users/x/深度工作.pdf' },
+        { kind: 'file', value: '/Users/x/私密合同.pdf' },
+      ],
+    }));
+    expect(importToBookshelf).toHaveBeenCalledWith([{ kind: 'file', value: '/Users/x/深度工作.pdf' }]);
+    expect(outcome.toolMessageContent).toContain('《深度工作》');
+    expect(outcome.toolMessageContent).toContain('未通过校验、未执行导入');
+    expect(outcome.toolMessageContent).toContain('私密合同.pdf');
+  });
+
+  it('本轮 search_web 搜到的地址允许导入——「搜到再导入」不能被自己的护栏封死', async () => {
+    const { h, importToBookshelf } = gated({
+      webSearch: vi.fn(async () => ({
+        results: [{ url: 'https://news.site/report', title: '年度报告', snippet: '正文片段' }] as WebSearchResult[],
+        isWeakHit: false,
+        unavailable: false,
+      })),
+    });
+    await h.runtime.executeTool('search_web', JSON.stringify({ query: '年度报告' }));
+    await h.runtime.executeTool(
+      'import_to_bookshelf',
+      JSON.stringify({ sources: [{ kind: 'url', value: 'https://news.site/report' }] }),
+    );
+    expect(importToBookshelf).toHaveBeenCalledWith([{ kind: 'url', value: 'https://news.site/report' }]);
+  });
+
+  it('没搜过的地址仍然要拒：url 放宽一档，不是不设防', async () => {
+    const { h, importToBookshelf } = gated();
+    const outcome = await h.runtime.executeTool(
+      'import_to_bookshelf',
+      JSON.stringify({ sources: [{ kind: 'url', value: 'https://news.site/report' }] }),
+    );
+    expect(importToBookshelf).not.toHaveBeenCalled();
+    expect(outcome.toolMessageContent).toContain('import_denied');
+  });
+
+  it('空沙箱下未知工具兜底文案不再报导入工具（它本轮没下发）', async () => {
+    const h = makeHarness({ input: { importGrant: { filePaths: [], urls: [] }, policy: undefined } });
+    const outcome = await h.runtime.executeTool('delete_book', '{}');
+    expect(outcome.toolMessageContent).not.toContain('import_to_bookshelf');
   });
 });
