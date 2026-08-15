@@ -28,6 +28,7 @@ import {
   validateChangePlan,
   type ChangePlanRejection, type ChangeRefKind,
 } from './changePlanValidate';
+import { syncClaimEmbeddings, type ClaimEmbedSource } from './claimEmbedding';
 import {
   bumpOutlineVersion, getOutlineVersion, insertChangeOp, insertChangeSet, loadChangeOps,
   loadChangeSet, loadOutlineSnapshot, updateChangeOpPayload, updateChangeOpStatus,
@@ -273,6 +274,7 @@ export async function applyChangeSet(changeSetId: string): Promise<ChangePlanRes
   const summary = summarize(applied, 'applied');
   await updateChangeSetStatus(changeSetId, 'applied', summary);
   await bumpOutlineVersion(set.topicId);
+  void syncClaimEmbeddings(claimTextsAfter(applied, 'applied'));
   return resultOf(
     { ...set, status: 'applied', summaryJson: summary }, applied, await getOutlineVersion(set.topicId),
   );
@@ -332,6 +334,7 @@ export async function undoChangeSet(changeSetId: string): Promise<ChangePlanResu
   const summary = `已撤销本次变更：${ops.length} 项写入全部回滚。`;
   await updateChangeSetStatus(changeSetId, 'rolled_back', summary);
   await bumpOutlineVersion(set.topicId);
+  void syncClaimEmbeddings(claimTextsAfter(ops, 'rolled_back'));
   return resultOf(
     { ...set, status: 'rolled_back', summaryJson: summary },
     await loadChangeOps(changeSetId),
@@ -754,6 +757,42 @@ async function undoResolvedOp(payload: OpPayload): Promise<void> {
       await deleteEdge(resolved.edgeId);
       return;
   }
+}
+
+// ── 观点向量的同步挂钩 ────────────────────────────────────────────────────────
+
+/**
+ * 本次写入 / 撤销之后，哪些观点的陈述变了 → 需要重算向量（PRD 13.5 的观点级召回）。
+ *
+ * 只认两种操作：新建观点（陈述是新的）与改写陈述（陈述换了）。新建问题不入池——召回是为了
+ * 发现「说的是同一个判断」，问题句进去只会稀释；删除观点由 Rust 的 delete_node 顺带清掉那一行。
+ *
+ * 撤销时按 before 里的原陈述回填：改写被撤销后大纲里是旧句子，向量还停在新句子上就成了
+ * 一条指向不存在陈述的候选。新建被撤销即节点已删，无需回填。
+ *
+ * 挂在这里而不是逐条 applyResolvedOp 里，是因为向量是**大纲落定之后**的派生物：中途崩溃续跑时
+ * 每条操作可能被重放，逐条挂钩会重复发 embedding 请求；落到终态只发一次，且失败也只是缺一份
+ * 向量，下次召回的懒回填会把它补上（补偿口径见 claimEmbedding.syncClaimEmbeddings）。
+ */
+function claimTextsAfter(
+  ops: CanvasChangeOp[], phase: 'applied' | 'rolled_back',
+): ClaimEmbedSource[] {
+  const out: ClaimEmbedSource[] = [];
+  for (const op of ops) {
+    const payload = parsePayload(op.payloadJson);
+    if (!payload) continue;
+    const { resolved, before } = payload;
+    if (phase === 'applied') {
+      if (resolved.op === 'create_claim' || resolved.op === 'rewrite_node') {
+        out.push({ id: resolved.clusterId, text: resolved.text });
+      }
+      continue;
+    }
+    if (resolved.op === 'rewrite_node' && before?.clusterTitle) {
+      out.push({ id: resolved.clusterId, text: before.clusterTitle });
+    }
+  }
+  return out;
 }
 
 // ── 回执与摘要 ─────────────────────────────────────────────────────────────────
