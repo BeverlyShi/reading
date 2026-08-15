@@ -17,7 +17,9 @@
 import { buildClusterForest, type ClusterTreeNode } from './canvasTree';
 import { reprOf } from '../../services/canvas/repr';
 import { islandOrder, isChapterIsland, clusterOrder } from '../../services/canvas/order';
-import type { CanvasCluster, CanvasIsland, CanvasNode } from '../../services/canvasService';
+import type {
+  CanvasCluster, CanvasIsland, CanvasNode, ClusterNodeKind,
+} from '../../services/canvasService';
 
 /** 大纲条目：节（顶层簇）或子论点（子簇，已压平）。 */
 export interface OutlineItem {
@@ -103,6 +105,91 @@ export function buildOutline(
   }
 
   return { chapters, unassignedCount };
+}
+
+// ── 研究侧栏大纲（大纲 2.0 · 阶段 3b）─────────────────────────────────────────
+// 与上面的线性投影（buildOutline）并存但口径不同：侧栏要的是**不压平的层级** +
+// 观点/问题形态 + 独立的待整理区，与 services/canvas/outlineRead 的骨架档同源
+// （章序 islandOrder、章内 clusterOrder、陈述句取簇标题、待整理区 = inbox 岛 ∪ 无岛）。
+
+/** 侧栏大纲的一行：观点或问题，层级忠实保留（不压平）。 */
+export interface SidebarOutlineNode {
+  id: string;
+  kind: ClusterNodeKind;
+  /** 观点陈述 / 问题陈述 */
+  title: string;
+  children: SidebarOutlineNode[];
+}
+
+/** 侧栏大纲一章 = 一个正式章节岛（inbox 哨兵岛不在此列）。 */
+export interface SidebarOutlineChapter {
+  islandId: string;
+  title: string;
+  nodes: SidebarOutlineNode[];
+}
+
+export interface SidebarOutline {
+  chapters: SidebarOutlineChapter[];
+  /** 待整理区：inbox 哨兵岛下的顶层簇 ∪ 未分到任何章节的顶层簇（含悬空岛）。 */
+  inbox: SidebarOutlineNode[];
+}
+
+/**
+ * 群岛结构 → 研究侧栏大纲。纯函数、零 IO，store 一变即重算。
+ * @param islands  本镜头的岛（含 inbox 哨兵岛）
+ * @param clusters 本镜头的全部簇（顶层 + 多级子簇）
+ * @param nodes    本镜头的节点（仅用于未命名簇的兜底命名）
+ */
+export function buildSidebarOutline(
+  islands: CanvasIsland[],
+  clusters: CanvasCluster[],
+  nodes: CanvasNode[],
+): SidebarOutline {
+  const byId = new Map(clusters.map(c => [c.id, c]));
+  const islandById = new Map(islands.map(i => [i.id, i]));
+  const rootById = new Map(buildClusterForest(clusters).map(r => [r.id, r]));
+
+  const toNode = (tree: ClusterTreeNode): SidebarOutlineNode | null => {
+    const c = byId.get(tree.id);
+    if (!c) return null;
+    return {
+      id: c.id,
+      kind: c.nodeKind ?? 'claim',
+      title: clusterTitle(c, nodes),
+      children: tree.children.map(toNode).filter((n): n is SidebarOutlineNode => n != null),
+    };
+  };
+
+  // 顶层簇按岛分组；岛缺失 / 悬空 / 是 inbox 哨兵岛 → 一律归待整理区（同 outlineRead 骨架档口径）
+  const topsByIsland = new Map<string, CanvasCluster[]>();
+  const loose: CanvasCluster[] = [];
+  for (const c of clusters) {
+    const parentId = c.parentClusterId;
+    if (parentId && byId.has(parentId)) continue; // 子簇随父簇，不单独归位
+    const island = c.islandId ? islandById.get(c.islandId) : undefined;
+    if (!island || !isChapterIsland(island)) { loose.push(c); continue; }
+    const arr = topsByIsland.get(island.id);
+    if (arr) arr.push(c); else topsByIsland.set(island.id, [c]);
+  }
+
+  const nodesOf = (tops: CanvasCluster[]): SidebarOutlineNode[] => tops
+    .slice()
+    .sort(clusterOrder)
+    .map(c => rootById.get(c.id))
+    .map(tree => (tree ? toNode(tree) : null))
+    .filter((n): n is SidebarOutlineNode => n != null);
+
+  const chapters = islands
+    .filter(isChapterIsland)
+    .slice()
+    .sort(islandOrder)
+    .map(island => ({
+      islandId: island.id,
+      title: island.title?.trim() || '未命名章节',
+      nodes: nodesOf(topsByIsland.get(island.id) ?? []),
+    }));
+
+  return { chapters, inbox: nodesOf(loose) };
 }
 
 /** 大纲 → 标准 Markdown（# 章 / ## 节 / ### 子论点）。章间空行。 */

@@ -196,8 +196,11 @@ export async function loadOutlineSkeleton(topicId: string): Promise<OutlineSkele
   };
 }
 
-/** 旧卡兼容：没有 canvas_materials 行的簇，材料正文仍散在节点详情里（读取口径同渲染层）。 */
-function legacyMaterialsOf(cluster: CanvasCluster, nodes: CanvasNode[]): OutlineMaterialView[] {
+/**
+ * 旧卡兼容：没有 canvas_materials 行的簇，材料正文仍散在节点详情里（读取口径同渲染层）。
+ * 导出供侧栏展开材料复用——两处各写一遍迟早漂移。
+ */
+export function legacyMaterialsOf(cluster: CanvasCluster, nodes: CanvasNode[]): OutlineMaterialView[] {
   return nodes
     .filter(node => node.clusterId === cluster.id && node.nodeType !== 'content')
     .sort((a, b) => a.createdAt - b.createdAt)

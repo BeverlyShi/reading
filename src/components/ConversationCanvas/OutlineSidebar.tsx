@@ -19,7 +19,7 @@ import { ClusterSubtreeNav } from './SubtopicDetailPanel';
 const CN_NUM = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
 const chapterNo = (i: number): string => CN_NUM[i] ?? String(i + 1);
 
-/** 未归任何岛的顶层簇的分组键（渲染在最后一章「未分组」）。 */
+/** 待整理区的分组键（渲染在最后一段）：inbox 哨兵岛下的簇 + 未归任何岛的顶层簇。 */
 const UNASSIGNED = '__unassigned__';
 
 /**
@@ -54,7 +54,9 @@ export function OutlineSidebar({
     const byIsland = new Map<string, ClusterTreeNode[]>();
     for (const root of forest) {
       const c = clusterById.get(root.id);
-      const key = c?.islandId && islandById.has(c.islandId) ? c.islandId : UNASSIGNED;
+      const island = c?.islandId ? islandById.get(c.islandId) : undefined;
+      // 岛缺失 / 悬空 / inbox 哨兵岛 → 待整理区（同 outlineRead 骨架档口径）
+      const key = island && isChapterIsland(island) ? island.id : UNASSIGNED;
       const arr = byIsland.get(key);
       if (arr) arr.push(root); else byIsland.set(key, [root]);
     }
@@ -64,7 +66,7 @@ export function OutlineSidebar({
       .map(i => ({ id: i.id, title: i.title || '未命名岛', roots: byIsland.get(i.id)! }));
     const unassigned = byIsland.get(UNASSIGNED);
     return unassigned && unassigned.length > 0
-      ? [...realIslands, { id: UNASSIGNED, title: '未分组', roots: unassigned }]
+      ? [...realIslands, { id: UNASSIGNED, title: '待整理区', roots: unassigned }]
       : realIslands;
   }, [clusters, islands, clusterById, islandById]);
 

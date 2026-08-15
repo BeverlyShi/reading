@@ -33,12 +33,15 @@ async function nextIslandOrderIndex(db: DbLike, island: CanvasIsland): Promise<n
  * 写入一个岛（锚点恰一个非空，与簇同口径）。
  * order_index（大纲 2.0 章节顺序事实源）：传了就原样写（快照重建等要保原序），
  * 没传则追加到本镜头当前最大序号之后——所有建岛路径都经此funnel，故「新章节排最后」自动成立。
+ * 例外：inbox 哨兵岛不进章节序，order_index 恒空。
  */
 export async function insertIsland(island: CanvasIsland): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
   assertExactlyOneAnchor(island.bookId, island.projectId, '岛');
-  const orderIndex = island.orderIndex ?? await nextIslandOrderIndex(db, island);
+  const orderIndex = isChapterIsland(island)
+    ? island.orderIndex ?? await nextIslandOrderIndex(db, island)
+    : null;
   await execWithRetry(
     db,
     `INSERT INTO canvas_islands
@@ -81,6 +84,37 @@ export async function ensureIslandOrder(scope: CanvasScope, loaded?: CanvasIslan
     filled.set(isl.id, cursor);
   }
   return islands.map(i => (filled.has(i.id) ? { ...i, orderIndex: filled.get(i.id)! } : i));
+}
+
+/** 待整理区哨兵岛的岛名（章节列表里不出现，只在大纲底部的待整理区段落里露出）。 */
+export const INBOX_ISLAND_TITLE = '待整理区';
+
+/**
+ * 取（没有就建）本镜头的 inbox 哨兵岛（大纲 2.0 · PRD 5.7：每个研究主题一个待整理区）。
+ * **懒创建**——只在第一次要往待整理区放东西时调，装载链路不建：空的哨兵岛既是噪音，
+ * 也会被 deleteEmptyIslands 当空壳回收。
+ * 哨兵岛不进章节序（order_index 恒空，isChapterIsland 一律过滤），坐标留 0（画布侧的
+ * 特殊落点几何另行处理），titleLocked=true 避免自动命名把它改成普通章节名。
+ * 非 Tauri 环境下 insertIsland 是空操作，这里仍返回同形状的内存对象供调用方走完流程。
+ */
+export async function ensureInboxIsland(scope: CanvasScope): Promise<CanvasIsland> {
+  const existing = (await loadIslands(scope)).find(i => i.kind === 'inbox');
+  if (existing) return existing;
+  const island: CanvasIsland = {
+    id: crypto.randomUUID(),
+    bookId: scope.kind === 'book' ? scope.id : null,
+    projectId: scope.kind === 'project' ? scope.id : null,
+    title: INBOX_ISLAND_TITLE,
+    titleLocked: true,
+    positionX: 0,
+    positionY: 0,
+    positionLocked: false,
+    orderIndex: null,
+    kind: 'inbox',
+    createdAt: Date.now(),
+  };
+  await insertIsland(island);
+  return island;
 }
 
 /** 自动改岛名（兜底命名 / 并列升级为上位主题）：只改 title，不动 title_locked。 */
