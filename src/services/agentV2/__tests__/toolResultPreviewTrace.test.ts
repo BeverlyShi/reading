@@ -25,7 +25,8 @@ const packet = assembleTaskPacket({
   question: '这本书怎么说的？',
   books: [{ bookId: 'b1', title: '活着' }],
   taskScope: { topicIds: [], bookIds: ['b1'], mode: 'explicit' },
-  retrievalGrant: { allowedBookIds: ['b1'], webAllowed: false },
+  retrievalGrant: { allowedBookIds: ['b1'],
+  preferredBookIds: ['b1'], webAllowed: false },
   researchSessionId: 'rs_1',
   conversationId: 'conv_1',
 });

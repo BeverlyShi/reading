@@ -21,10 +21,14 @@ const BASE = {
 const books = (count: number): AgentBookRef[] =>
   Array.from({ length: count }, (_, i) => ({ bookId: `b${i + 1}`, title: `书${i + 1}` }));
 
-/** 本组用例只看 prompt 措辞，范围解析一律给「全书架 + 沙箱等于书目」这份中性结果 */
+/** 本组用例只看 prompt 措辞，范围解析一律给「全书架 + 无取材偏好」这份中性结果 */
 const scopeOf = (list: AgentBookRef[]) => ({
   taskScope: { topicIds: [], bookIds: [], mode: 'library' as const },
-  retrievalGrant: { allowedBookIds: list.map(book => book.bookId), webAllowed: true },
+  retrievalGrant: {
+    allowedBookIds: list.map(book => book.bookId),
+    preferredBookIds: [],
+    webAllowed: true,
+  },
 });
 
 function promptWith(
@@ -75,9 +79,9 @@ describe('libraryContext', () => {
     expect(prompt).not.toContain(' · id:');
   });
 
-  // prompt 与运行时白名单必须说同一件事：清单里列了却搜不动的书，只会让模型撞一次
-  // scope_denied 再重来，最坏情况是它认定工具坏了转去编答案
-  it('沙箱窄于书架时只列沙箱里的书，并说明本轮范围已定', () => {
+  // 检索范围与范围解析解耦之后：清单列的是硬边界（全部可检索的书），本轮取材倾向
+  // 降级成一句建议。prompt 与运行时白名单仍必须说同一件事——列了就一定搜得动。
+  it('有取材偏好时：书照列全，另起一句「优先搜」而不是「只能搜」', () => {
     const list = books(3);
     const prompt = buildAgentSystemPrompt(
       assembleTaskPacket({
@@ -85,16 +89,40 @@ describe('libraryContext', () => {
         books: list,
         libraryOmitted: 7,
         taskScope: { topicIds: [], bookIds: ['b2'], mode: 'explicit' },
-        retrievalGrant: { allowedBookIds: ['b2'], webAllowed: true },
+        retrievalGrant: {
+          allowedBookIds: list.map(book => book.bookId),
+          preferredBookIds: ['b2'],
+          webAllowed: true,
+        },
       }),
       { currentDateLine: 'D', softBookPreference: false },
     );
+    // 三本都在取值域里：搜哪本由模型判断，不再由前置解析拍板
+    expect(prompt).toContain('- 《书1》 · id:b1');
     expect(prompt).toContain('- 《书2》 · id:b2');
-    expect(prompt).not.toContain('id:b1');
-    expect(prompt).not.toContain('id:b3');
-    expect(prompt).toContain('本轮的检索范围已按你的问题定好');
-    // 那 7 本本轮同样搜不动，说了只会引它去试
-    expect(prompt).not.toContain('书架还有 7 本未列出');
+    expect(prompt).toContain('- 《书3》 · id:b3');
+    expect(prompt).toContain('本轮的问题看起来指向 《书2》，检索时优先搜它');
+    expect(prompt).not.toContain('只能搜下面这些书');
+    // 硬边界不再收窄，未列出的那几本就该如实报数
+    expect(prompt).toContain('书架还有 7 本未列出');
+  });
+
+  it('偏好等于全集时不出建议句：那句话没有信息量，反而会让它不敢跨书比较', () => {
+    const list = books(3);
+    const prompt = buildAgentSystemPrompt(
+      assembleTaskPacket({
+        ...BASE,
+        books: list,
+        taskScope: { topicIds: [], bookIds: [], mode: 'library' },
+        retrievalGrant: {
+          allowedBookIds: list.map(book => book.bookId),
+          preferredBookIds: list.map(book => book.bookId),
+          webAllowed: true,
+        },
+      }),
+      { currentDateLine: 'D', softBookPreference: false },
+    );
+    expect(prompt).not.toContain('优先搜它');
   });
 
   it('1 本：书名（作者）· 真实 bookId', () => {

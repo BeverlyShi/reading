@@ -59,8 +59,10 @@ describe('明确提及压过当前环境（规则 1、2）', () => {
     );
 
     expect(resolution.scope).toEqual({ topicIds: ['tA', 'tB'], bookIds: [], mode: 'explicit' });
-    expect(resolution.grant.allowedBookIds).toEqual(['a1', 'a2', 'b1']);
-    expect(resolution.grant.allowedBookIds).not.toContain('c1');
+    expect(resolution.grant.preferredBookIds).toEqual(['a1', 'a2', 'b1']);
+    expect(resolution.grant.preferredBookIds).not.toContain('c1');
+    // 硬边界不随范围收窄：搜哪本由模型自己判断，偏好只是建议
+    expect(resolution.grant.allowedBookIds).toEqual(ALL_BOOK_IDS);
     expect(resolution.degraded).toBe(false);
   });
 
@@ -69,7 +71,8 @@ describe('明确提及压过当前环境（规则 1、2）', () => {
       inputOf(),
       stub({ mode: 'explicit', topicIds: ['tA'], bookIds: ['a1', 'c1'] }),
     );
-    expect(resolution.grant.allowedBookIds).toEqual(['a1', 'a2', 'c1']);
+    expect(resolution.grant.preferredBookIds).toEqual(['a1', 'a2', 'c1']);
+    expect(resolution.grant.allowedBookIds).toEqual(ALL_BOOK_IDS);
     expect(resolution.scope.bookIds).toEqual(['a1', 'c1']);
   });
 
@@ -81,6 +84,7 @@ describe('明确提及压过当前环境（规则 1、2）', () => {
     expect(resolution.rejectedIds).toEqual(['tGhost', 'ghost']);
     expect(resolution.scope).toEqual({ topicIds: [], bookIds: [], mode: 'library' });
     expect(resolution.grant.allowedBookIds).toEqual(ALL_BOOK_IDS);
+    expect(resolution.grant.preferredBookIds).toEqual([]);
     expect(resolution.degraded).toBe(true);
     expect(resolution.reason).toContain('tGhost');
   });
@@ -93,7 +97,8 @@ describe('环境指代（规则 3）', () => {
       stub({ mode: 'current_environment', topicIds: ['tA'], bookIds: ['a1'] }),
     );
     expect(resolution.scope).toEqual({ topicIds: ['tC'], bookIds: [], mode: 'current_environment' });
-    expect(resolution.grant.allowedBookIds).toEqual(['c1']);
+    expect(resolution.grant.preferredBookIds).toEqual(['c1']);
+    expect(resolution.grant.allowedBookIds).toEqual(ALL_BOOK_IDS);
     expect(resolution.degraded).toBe(false);
   });
 
@@ -106,7 +111,8 @@ describe('环境指代（规则 3）', () => {
     );
     expect(resolution.scope.topicIds).toEqual(['tC']);
     expect(resolution.scope.topicIds).not.toContain('主题C');
-    expect(resolution.grant.allowedBookIds).toEqual(MEMBERS.tC);
+    expect(resolution.grant.preferredBookIds).toEqual(MEMBERS.tC);
+    expect(resolution.grant.allowedBookIds).toEqual(ALL_BOOK_IDS);
   });
 
   it('ref 里塞的是展示名而不是 id → 一个都对不上，整轮降级（P0-1 的故障形态，回归哨兵）', async () => {
@@ -133,13 +139,15 @@ describe('环境指代（规则 3）', () => {
       stub({ mode: 'current_environment' }),
     );
     expect(resolution.scope).toEqual({ topicIds: [], bookIds: ['b1'], mode: 'current_environment' });
-    expect(resolution.grant.allowedBookIds).toEqual(['b1']);
+    expect(resolution.grant.preferredBookIds).toEqual(['b1']);
+    expect(resolution.grant.allowedBookIds).toEqual(ALL_BOOK_IDS);
   });
 
   it('书架页（环境里什么都没有）→ 降级放开全书架', async () => {
     const resolution = await resolveTaskScope(inputOf(), stub({ mode: 'current_environment' }));
     expect(resolution.scope.mode).toBe('library');
     expect(resolution.grant.allowedBookIds).toEqual(ALL_BOOK_IDS);
+    expect(resolution.grant.preferredBookIds).toEqual([]);
     expect(resolution.degraded).toBe(true);
   });
 
@@ -150,6 +158,7 @@ describe('环境指代（规则 3）', () => {
     );
     expect(resolution.scope.mode).toBe('library');
     expect(resolution.grant.allowedBookIds).toEqual(ALL_BOOK_IDS);
+    expect(resolution.grant.preferredBookIds).toEqual([]);
     expect(resolution.degraded).toBe(true);
   });
 });
@@ -159,6 +168,7 @@ describe('全书架与降级（规则 4~8）', () => {
     const resolution = await resolveTaskScope(inputOf(), stub({ mode: 'library' }));
     expect(resolution.scope).toEqual({ topicIds: [], bookIds: [], mode: 'library' });
     expect(resolution.grant.allowedBookIds).toEqual(ALL_BOOK_IDS);
+    expect(resolution.grant.preferredBookIds).toEqual([]);
     expect(resolution.degraded).toBe(false);
   });
 
@@ -169,6 +179,7 @@ describe('全书架与降级（规则 4~8）', () => {
     );
     expect(resolution.scope.mode).toBe('library');
     expect(resolution.grant.allowedBookIds).toEqual(ALL_BOOK_IDS);
+    expect(resolution.grant.preferredBookIds).toEqual([]);
     expect(resolution.degraded).toBe(true);
     expect(resolution.reason).toContain('不确定是哪两本');
     // 歧义不影响验真记账：模型给过的 id 照样留痕
@@ -204,6 +215,7 @@ describe('全书架与降级（规则 4~8）', () => {
     });
     expect(resolution.scope.mode).toBe('library');
     expect(resolution.grant.allowedBookIds).toEqual(ALL_BOOK_IDS);
+    expect(resolution.grant.preferredBookIds).toEqual([]);
     expect(resolution.degraded).toBe(true);
     expect(resolution.reason).toContain('模型超时');
   });
@@ -215,6 +227,7 @@ describe('全书架与降级（规则 4~8）', () => {
     });
     expect(resolution.scope.mode).toBe('library');
     expect(resolution.grant.allowedBookIds).toEqual(ALL_BOOK_IDS);
+    expect(resolution.grant.preferredBookIds).toEqual([]);
     expect(resolution.degraded).toBe(true);
   });
 });

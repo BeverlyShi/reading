@@ -95,10 +95,20 @@ export async function resolveTaskScope(
   const knownTopics = new Set(input.library.topics.map(topic => topic.id));
   const allBookIds = [...knownBooks];
 
-  /** 降级出口：范围放空 + 沙箱放开全书架。空沙箱等于「什么都搜不到」，比范围宽糟糕得多 */
+  /**
+   * 授权：硬边界恒等于全书架，软偏好按本轮范围收窄（见 protocol/contextCompiler.ts RetrievalGrant）。
+   * preferred 为空即「本轮没有取材倾向」——prompt 不出建议句，摘要投影也不按书筛。
+   */
+  const grantOf = (preferred: string[]) => ({
+    allowedBookIds: allBookIds,
+    preferredBookIds: preferred,
+    webAllowed: input.webAllowed,
+  });
+
+  /** 降级出口：范围放空 + 无取材偏好。绝不产生空偏好之外的收窄，失败一律朝「范围偏大」倒 */
   const toLibrary = (reason: string, degraded: boolean, rejectedIds: string[] = []): TaskScopeResolution => ({
     scope: { topicIds: [], bookIds: [], mode: 'library' },
-    grant: { allowedBookIds: allBookIds, webAllowed: input.webAllowed },
+    grant: grantOf([]),
     reason,
     rejectedIds,
     degraded,
@@ -164,7 +174,7 @@ export async function resolveTaskScope(
     }
     return {
       scope: { topicIds, bookIds, mode: 'explicit' },
-      grant: { allowedBookIds: allowed, webAllowed: input.webAllowed },
+      grant: grantOf(allowed),
       reason: `明确提及压过当前环境：${suggestion.reason}`,
       rejectedIds,
       degraded: false,
@@ -195,7 +205,7 @@ export async function resolveTaskScope(
       // scope 只记「用户在问哪个主题」，成员书是沙箱的派生物，不回填进 scope.bookIds
       return {
         scope: { topicIds: [topicId], bookIds: [], mode: 'current_environment' },
-        grant: { allowedBookIds: allowed, webAllowed: input.webAllowed },
+        grant: grantOf(allowed),
         reason: `环境指代 → 当前主题：${suggestion.reason}`,
         rejectedIds,
         degraded: false,
@@ -205,7 +215,7 @@ export async function resolveTaskScope(
     if (bookId && knownBooks.has(bookId)) {
       return {
         scope: { topicIds: [], bookIds: [bookId], mode: 'current_environment' },
-        grant: { allowedBookIds: [bookId], webAllowed: input.webAllowed },
+        grant: grantOf([bookId]),
         reason: `环境指代 → 当前在读的书：${suggestion.reason}`,
         rejectedIds,
         degraded: false,

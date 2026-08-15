@@ -114,14 +114,28 @@ export interface TaskScope {
 }
 
 /**
- * 本轮的检索沙箱。**权限在 tool runtime 强制执行**（toolRuntime 按 allowedBookIds 拦
+ * 本轮的检索授权。**权限在 tool runtime 强制执行**（toolRuntime 按 allowedBookIds 拦
  * bookId），system prompt 只解释行为——prompt 说服不了幻觉，白名单可以。
  *
- * allowedBookIds 是 TaskScope 的派生物（主题展开成成员书之后的并集），不是第二份事实：
- * 范围是「用户在问哪些资料」，沙箱是「工具能碰哪些书」，两者粒度不同故分开存。
+ * 两个字段是**硬边界与软偏好**，别混用：
+ *
+ * - `allowedBookIds`：工具真的能碰哪些书。**恒等于本次全部可检索的书**，不随范围收窄——
+ *   「这一轮该搜哪本」是模型自己在循环里的判断（system prompt 明确要求它把选定范围体现在
+ *   第一轮工具调用上），不该由一次前置解析替它决定。留着这个字段是因为它仍然挡幻觉 id：
+ *   模型编一个不存在的 bookId 出来，照样返回 scope_denied。
+ * - `preferredBookIds`：范围解析算出的**本轮取材偏好**（主题展开后的并集），
+ *   即改造前的沙箱。它现在只有两个用途：渲进 prompt 当建议，以及给摘要投影当判据。
+ *   **它不是权限**，模型搜偏了不会被拦。
+ *
+ * 为什么摘要投影必须读 preferredBookIds 而不是 allowedBookIds：投影拿它与条目 scope 求交
+ * （summaryProjection.queryScopeOf），而 allowedBookIds 现在恒等于全书架——拿它求交等于
+ * 每条带 bookId 的记忆都命中，范围投影会**静默失效**。
  */
 export interface RetrievalGrant {
+  /** 硬边界：工具能碰的书 id 全集，恒等于本次全部可检索的书 */
   allowedBookIds: string[];
+  /** 软偏好：范围解析算出的本轮取材倾向（改造前的沙箱），不强制 */
+  preferredBookIds: string[];
   webAllowed: boolean;
 }
 

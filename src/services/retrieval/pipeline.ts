@@ -6,7 +6,13 @@
  * （Node 适配器）各自实现 RetrievalPorts 后共用这份逻辑。
  */
 
-import { CROSS_RERANK_K_PER_BOOK, DIRECT_READ_MAX_CHARS, HYBRID_CAND_K, RERANK_CANDIDATES } from './constants';
+import {
+  CROSS_RERANK_K_PER_BOOK,
+  DIRECT_READ_MAX_CHARS,
+  DIRECT_READ_MAX_FANOUT_BOOKS,
+  HYBRID_CAND_K,
+  RERANK_CANDIDATES,
+} from './constants';
 import { deriveLexicalQuery } from './lexicalQuery';
 import { rrfMerge } from './rrf';
 import type {
@@ -419,9 +425,16 @@ export async function searchAcrossBooksCore(
   if (!text || bookIds.length === 0) return [];
 
   // 先分流出短书（全量直读，跳过检索），其余书照常混合召回。
-  const charsByBook = await Promise.all(
-    bookIds.map(async (id) => [id, await ports.getBookIndexedChars(id)] as const),
-  );
+  //
+  // 但直读只在**扇出窄**时成立：它的前提是「这篇小到可以整篇看」，一次看十来篇的时候这个
+  // 前提就没了——directHits 既不参与精排也不受候选池上限约束（见下方 `[...hits, ...directHits]`），
+  // 而调用方对每一条结果都会登记一份证据。书架上攒了几篇导入的网页文章之后，一次不带
+  // bookId 的检索会把那几篇的全文一次性灌进上下文，且每轮都灌一遍。
+  // 扇出宽时把短书退回正常召回：它们本来就有索引，让它们和别的书一样按相关度竞争。
+  const directReadAllowed = bookIds.length <= DIRECT_READ_MAX_FANOUT_BOOKS;
+  const charsByBook = directReadAllowed
+    ? await Promise.all(bookIds.map(async (id) => [id, await ports.getBookIndexedChars(id)] as const))
+    : [];
   const shortBookIds = new Set(
     charsByBook.filter(([, chars]) => chars !== null && chars > 0 && chars < DIRECT_READ_MAX_CHARS).map(([id]) => id),
   );

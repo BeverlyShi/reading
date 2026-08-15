@@ -1780,7 +1780,9 @@ function agentLoopSummary(info) {
   switch (info.stage) {
     case 'task_scope': {
       const named = [...(info.scope?.topicIds || []), ...(info.scope?.bookIds || [])].join('、') || '无';
-      return `[范围] ${info.scope?.mode || '?'} · 指名=${named} · 沙箱 ${(info.grant?.allowedBookIds || []).length} 本`
+      return `[范围] ${info.scope?.mode || '?'} · 指名=${named}`
+        + ` · 可搜 ${(info.grant?.allowedBookIds || []).length} 本`
+        + ` · 建议优先 ${(info.grant?.preferredBookIds || []).length} 本`
         + ` · 联网=${info.grant?.webAllowed}` + (info.degraded ? ' · 已降级' : '')
         + ((info.rejectedIds || []).length ? ` · 验真丢弃=${info.rejectedIds.join('、')}` : '');
     }
@@ -1849,19 +1851,25 @@ function agentLoopDetailHtml(info) {
       const scope = info.scope || {}, grant = info.grant || {};
       const named = [...(scope.topicIds || []), ...(scope.bookIds || [])];
       const allowed = grant.allowedBookIds || [];
-      return `<div class="io-block"><div class="io-label">本轮检索范围与沙箱（运行时权限点，越界返回 scope_denied）</div>`
+      const preferred = grant.preferredBookIds || [];
+      return `<div class="io-block"><div class="io-label">本轮检索范围（硬边界 + 软偏好）</div>`
         + kvHtml([
           ['解析模式', `${scope.mode || '?'}——${SCOPE_MODE_LABEL[scope.mode] || '未知模式'}`],
           ['指名资源', named.length ? named.join('、') : '无（问题里没有范围指代）'],
-          ['检索沙箱', `${allowed.length} 本书 · ${grant.webAllowed ? '允许联网' : '不联网'}`],
+          ['可搜范围（硬边界）', `${allowed.length} 本书 · ${grant.webAllowed ? '允许联网' : '不联网'}`],
+          // 软偏好是「prompt 里建议优先搜哪几本」，不是权限。搜哪本由模型在循环里自己判断，
+          // 想知道它实际搜了什么看轮次链的工具调用，不是看这里。
+          preferred.length
+            ? ['建议优先搜', `${preferred.length} 本（仅 prompt 建议，模型可以不听）`]
+            : ['建议优先搜', '无——本轮没有取材倾向，模型在全书架里自己判断'],
           info.degraded ? ['是否降级', '是——朝「范围偏大」倒（空沙箱等于什么都搜不到，比范围宽糟糕得多）', 'warn'] : null,
           (info.rejectedIds || []).length
             ? ['验真丢弃的 id', `${info.rejectedIds.join('、')}（模型编的，或书已被删）`, 'bad'] : null,
           ['解析依据', info.reason],
         ])
         + (allowed.length
-          ? `<details class="raw"><summary class="mut">沙箱内的书 id（${allowed.length}）</summary><pre>${esc(allowed.join('\n'))}</pre></details>`
-          : '<div class="mut">⚠ 沙箱为空——本轮 search_book 不可用</div>')
+          ? `<details class="raw"><summary class="mut">可搜的书 id（${allowed.length}）</summary><pre>${esc(allowed.join('\n'))}</pre></details>`
+          : '<div class="mut">⚠ 没有可检索的书——本轮 search_book 不可用</div>')
         + `</div>`;
     }
     case 'context_manifest': {
@@ -2153,11 +2161,14 @@ function whyPanelHtml(events) {
   const scope = lastLoopStage(events, 'task_scope');
   if (scope) {
     const allowed = (scope.grant?.allowedBookIds || []).length;
+    const preferred = (scope.grant?.preferredBookIds || []).length;
     const rejected = (scope.rejectedIds || []).length;
     cards.push(whyCardHtml(
       '本轮范围',
-      `沙箱 ${allowed} 本 · ${scope.scope?.mode || '?'}`,
-      [scope.degraded ? '已降级放开' : null, rejected ? `${rejected} 个 id 验真被丢弃` : null,
+      `可搜 ${allowed} 本 · ${scope.scope?.mode || '?'}`,
+      [preferred ? `建议优先 ${preferred} 本` : '无取材倾向',
+        scope.degraded ? '已降级放开' : null,
+        rejected ? `${rejected} 个 id 验真被丢弃` : null,
         scope.grant?.webAllowed ? '可联网' : '不联网'].filter(Boolean).join(' · '),
       allowed === 0 ? 'bad' : (scope.degraded || rejected ? 'warn' : ''),
     ));
