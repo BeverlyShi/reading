@@ -207,7 +207,8 @@ export function SystemPromptPanel({
           <summary className="cursor-pointer select-none text-muted-foreground">
             解析预览（生产解析器：当前日期 + 所选书 + 政策，实时反映）
           </summary>
-          <pre className={cn('mt-1.5 whitespace-pre-wrap rounded bg-muted p-2 text-[11px] leading-snug')}>
+          {/* 面板挂在页面不滚动的头部区，长内容只能靠预览块自己限高内滚 */}
+          <pre className={cn('mt-1.5 max-h-[45vh] overflow-y-auto whitespace-pre-wrap rounded bg-muted p-2 text-[11px] leading-snug')}>
             {resolvedPreview}
           </pre>
         </details>
@@ -216,7 +217,7 @@ export function SystemPromptPanel({
           <summary className="cursor-pointer select-none text-muted-foreground">
             工具定义（只读，塑造模型行为的完整输入）
           </summary>
-          <pre className="mt-1.5 overflow-x-auto rounded bg-muted p-2 text-[11px] leading-snug">
+          <pre className="mt-1.5 max-h-[45vh] overflow-auto rounded bg-muted p-2 text-[11px] leading-snug">
             {toolsPreview}
           </pre>
         </details>
@@ -233,7 +234,7 @@ export function SystemPromptPanel({
             )}
           </summary>
           {lastRealRun ? (
-            <pre className="mt-1.5 whitespace-pre-wrap rounded bg-muted p-2 text-[11px] leading-snug">
+            <pre className="mt-1.5 max-h-[45vh] overflow-y-auto whitespace-pre-wrap rounded bg-muted p-2 text-[11px] leading-snug">
               {lastRealRun.text}
             </pre>
           ) : (
