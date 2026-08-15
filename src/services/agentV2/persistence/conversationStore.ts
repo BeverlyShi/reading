@@ -198,6 +198,33 @@ export async function loadMessageIds(conversationId: string): Promise<string[]> 
 }
 
 /**
+ * 按 id 取本会话的若干条消息（升序返回，供点击入口拿来源消息正文，大纲 2.0）。
+ *
+ * 限定 conversation_id 是权限边界而不只是筛选：id 由调用方给出，不带会话约束就等于允许
+ * 跨会话取正文。查不到的 id 直接不出现在结果里，调用方自己决定怎么降级；读失败返回空数组
+ * （调用点是召回等辅助能力，缺席好过让一轮提问失败）。
+ */
+export async function loadMessagesByIds(
+  conversationId: string,
+  ids: readonly string[],
+): Promise<ConversationTurn[]> {
+  const db = await agentDb();
+  if (!db || ids.length === 0) return [];
+  try {
+    const rows = await db.select<MessageRow[]>(
+      `SELECT id, role, content, created_at, env FROM agent_messages
+        WHERE conversation_id = ? AND id IN (${ids.map(() => '?').join(',')})
+        ORDER BY created_at ASC, rowid ASC`,
+      [conversationId, ...ids],
+    );
+    return rows.map(toTurn);
+  } catch (e) {
+    console.warn('[agentV2] loadMessagesByIds 失败:', e);
+    return [];
+  }
+}
+
+/**
  * 取摘要覆盖边界当时的环境留痕。新消息的 user / assistant 都写 env；旧数据的
  * assistant.env 为 NULL 时，只继承严格相邻的前一条 user 消息；中间只要夹着任意旧消息、
  * 或相邻 user 本身没有 env，就返回未知。不能跨过未知旧数据去捞更早主题。

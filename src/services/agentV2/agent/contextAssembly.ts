@@ -15,6 +15,7 @@
 
 import { sliceByCodePoints } from '../tokens';
 import type { AgentExtraction, RetrievalGrant, RollingSummaryState, TaskScope } from '../protocol';
+import type { ClaimRecallHit } from '../../canvas/claimEmbedding';
 import type { OutlineDigest, OutlineSkeleton } from '../../canvas/outlineRead';
 import { collectImportGrant, isImportGrantEmpty, type ImportGrant } from './importGrant';
 import type { AgentToolPolicy } from './types';
@@ -121,6 +122,11 @@ export interface AgentOutlineContext {
   digest?: OutlineDigest;
   /** 点击入口预载的骨架；对话入口恒缺省 */
   skeleton?: OutlineSkeleton;
+  /**
+   * 与来源消息语义最接近的既有观点（冻结时向量召回，只在点击入口）。召回不可用 / 无命中
+   * 即缺省——「没找到相似观点」与「没查过」是两件事，前者会被模型当成系统已经替它查过重。
+   */
+  candidates?: ClaimRecallHit[];
   /** 点击「提炼到画布」时冻结的载荷 */
   extraction?: AgentExtraction;
 }

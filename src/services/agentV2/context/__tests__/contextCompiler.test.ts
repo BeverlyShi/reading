@@ -192,10 +192,11 @@ describe('compileAgentContext · 注册表', () => {
     ]);
   });
 
-  it('生产注册表就是这五个来源，顺序即编排', async () => {
+  it('生产注册表就是这六个来源，顺序即编排', async () => {
     expect(DEFAULT_PROVIDERS.map(p => p.id)).toEqual([
       'systemRules',
       'outlineHint',
+      'outlinePreload',
       'sessionSummary',
       'recentTurns',
       'currentQuestion',

@@ -5,6 +5,7 @@ import { describe, it, expect } from 'vitest';
 
 import { createAgentGuards } from '../guards';
 import { DEFAULT_AGENT_LIMITS } from '../limits';
+import { READ_OUTLINE, SUBMIT_CANVAS_CHANGE_PLAN } from '../tools';
 
 const LIMITS = { maxRounds: 8, maxSearchCalls: 2, maxPageReads: 2, tokenHardCap: 1000 };
 
@@ -133,5 +134,50 @@ describe('createAgentGuards 动作类工具（写操作）', () => {
     expect(capped?.detail).toContain('导入内容');
     // 收口是取材预算的语义：为一次写操作把整轮对话掐停是另一回事
     expect(guards.checkClosure(1)).toBeNull();
+  });
+});
+
+/**
+ * 提炼任务的救生索（大纲 2.0 风险清单）：「收口护栏不给提交工具留活路 → 说写了没写」。
+ * 与样例集无关（那是模型行为），所以钉在护栏这里。
+ */
+describe('createAgentGuards 提炼任务：预算见底时仍能提交', () => {
+  const limits = { ...DEFAULT_AGENT_LIMITS, maxSearchCalls: 1, maxRounds: 6 };
+
+  it('AC-点击入口的提炼任务：检索预算耗尽的那一轮仍放行工具调用，并点名提交工具', () => {
+    const guards = createAgentGuards(limits, { extractionTask: true });
+    guards.recordCall('search_book', '{"query":"分税制"}', []);
+    const closure = guards.checkClosure(2);
+    expect(closure?.kind).toBe('budget_exhausted');
+    expect(closure?.toolChoice).toBe('auto');
+    expect(closure?.detail).toContain('submit_canvas_change_plan');
+  });
+
+  it('AC-对话入口没有提炼载荷时，「读过大纲」同样算提炼中', () => {
+    const guards = createAgentGuards(limits);
+    guards.recordCall(READ_OUTLINE, '{"topicId":"t1"}', []);
+    guards.recordCall('search_book', '{"query":"分税制"}', []);
+    expect(guards.checkClosure(2)?.toolChoice).toBe('auto');
+  });
+
+  it('AC-已经提交过就不再留活路：照常硬收口', () => {
+    const guards = createAgentGuards(limits, { extractionTask: true });
+    guards.recordCall(SUBMIT_CANVAS_CHANGE_PLAN, '{"topicId":"t1"}', []);
+    guards.recordCall('search_book', '{"query":"分税制"}', []);
+    const closure = guards.checkClosure(2);
+    expect(closure?.toolChoice).toBeUndefined();
+    expect(closure?.detail).not.toContain('submit_canvas_change_plan');
+  });
+
+  it('AC-救生索只给一次，且提交工具本身不被去重护栏拦下', () => {
+    const guards = createAgentGuards(limits, { extractionTask: true });
+    guards.recordCall('search_book', '{"query":"分税制"}', []);
+    expect(guards.checkClosure(2)?.toolChoice).toBe('auto');
+    // 救过一次仍不提交 → 第二次收口是硬收口
+    expect(guards.checkClosure(3)?.toolChoice).toBeUndefined();
+
+    const args = '{"topicId":"t1","basedOnVersion":7}';
+    guards.recordCall(SUBMIT_CANVAS_CHANGE_PLAN, args, []);
+    expect(guards.checkCall(SUBMIT_CANVAS_CHANGE_PLAN, args)).toBeNull();
   });
 });

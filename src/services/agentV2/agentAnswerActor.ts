@@ -15,6 +15,7 @@ import {
   assertFinalAnswer,
   parseRef,
   type AgentBlocked,
+  type AgentExtraction,
   type ConversationTurn,
   type FinalAnswer,
   type FrozenTask,
@@ -33,7 +34,13 @@ import type {
   AgentQaPair,
   AgentRecalledMemories,
 } from './agent/contextAssembly';
-import { loadOutlineDigest, loadOutlineSkeleton } from '../canvas/outlineRead';
+import {
+  recallSimilarClaims, type ClaimEmbedSource, type ClaimRecallHit,
+} from '../canvas/claimEmbedding';
+import {
+  loadOutlineDigest, loadOutlineSkeleton,
+  type OutlineSkeleton, type OutlineSkeletonNode,
+} from '../canvas/outlineRead';
 import { buildAgentRunPlan, webAllowedFor } from './agent/runPlan';
 import { LIBRARY_LIST_LIMIT } from './agent/agentSystemPrompt';
 import { isSummaryUsable, trimRecentTurns } from './context/conversationMemory';
@@ -155,12 +162,66 @@ async function outlineContextFor(task: FrozenTask): Promise<AgentOutlineContext 
         })
       : Promise.resolve(undefined),
   ]);
+  const candidates = extraction && skeleton
+    ? await candidateClaimsFor(task.request.conversationId, extraction, skeleton)
+    : undefined;
   return {
     topicId,
     ...(digest ? { digest } : {}),
     ...(skeleton ? { skeleton } : {}),
+    ...(candidates && candidates.length > 0 ? { candidates } : {}),
     ...(extraction ? { extraction } : {}),
   };
+}
+
+/**
+ * 候选观点召回的 query 上限（字符）。来源消息是一整轮问答，全文喂给 embedding 既贵又稀释——
+ * 判断「这段讨论说的是不是大纲里已有的那个判断」靠的是开头几段的主张，不是末尾的展开。
+ */
+const CANDIDATE_QUERY_MAX_CHARS = 1500;
+
+/** 骨架里的全部观点（含各级子观点）；问题节点不进池：候选提示问的是「要不要并入这个观点」。 */
+function claimPoolOf(skeleton: OutlineSkeleton): ClaimEmbedSource[] {
+  const pool: ClaimEmbedSource[] = [];
+  const walk = (node: OutlineSkeletonNode) => {
+    if (node.kind !== 'question' && node.text.trim()) pool.push({ id: node.id, text: node.text });
+    for (const child of node.children ?? []) walk(child);
+  };
+  for (const chapter of skeleton.chapters) chapter.nodes.forEach(walk);
+  skeleton.inbox.forEach(walk);
+  return pool;
+}
+
+/**
+ * 点击入口的候选观点（PRD 13.5）：拿用户点的那几条消息作 query，在骨架的观点池里向量召回
+ * Top-N，冻进任务包供 outlinePreload 渲染。**只在冻结时做一次**，与骨架同一时机——循环内
+ * 每轮重算既拿不到新信息，又会让重放的 prompt 与第一次不同。
+ *
+ * 失败 / 不可用 / 无命中一律返回空：召回是注意力辅助，模型自己读骨架比对是兜底路径，
+ * 为一次向量服务不可用把提炼打断是本末倒置。
+ */
+async function candidateClaimsFor(
+  conversationId: string,
+  extraction: AgentExtraction,
+  skeleton: OutlineSkeleton,
+): Promise<ClaimRecallHit[]> {
+  const pool = claimPoolOf(skeleton);
+  if (pool.length === 0) return [];
+  try {
+    const messages = await conversationStore.loadMessagesByIds(
+      conversationId, extraction.sourceMessageIds,
+    );
+    const query = messages
+      .map(message => message.content.trim())
+      .filter(Boolean)
+      .join('\n')
+      .slice(0, CANDIDATE_QUERY_MAX_CHARS);
+    if (!query) return [];
+    return (await recallSimilarClaims(query, pool)) ?? [];
+  } catch (e) {
+    console.warn('[agentV2] 候选观点召回失败（模型改为自行比对骨架）:', e);
+    return [];
+  }
 }
 
 /**
