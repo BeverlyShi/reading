@@ -102,6 +102,11 @@ export interface AIChatMessage {
    * 本轮导入落地的书（仅 assistant，不落库、当轮有效）：回答下方渲成可点开的书卡片。
    */
   importedBooks?: import('./agentV2/protocol').ImportedBookCard[];
+  /**
+   * 本轮 Agent 对大纲的变更（仅 assistant）：回答下方渲成变更摘要结果卡。
+   * 与 importedBooks 同口径随消息落库——写操作必须留痕，撤销/确认入口也得跨会话找得回来。
+   */
+  outlineChange?: import('./agentV2/protocol').OutlineChangeCard;
 }
 
 /**
@@ -136,7 +141,7 @@ export interface BookContext {
  * （如样式差异化），当前 UI 层未用到。
  */
 export interface AgentProgressEvent {
-  kind: 'loop_started' | 'scope_decided' | 'turn_started' | 'tool_started' | 'tool_finished' | 'forced_closure' | 'answer_pending' | 'books_imported';
+  kind: 'loop_started' | 'scope_decided' | 'turn_started' | 'tool_started' | 'tool_finished' | 'forced_closure' | 'answer_pending' | 'books_imported' | 'outline_changed';
   text: string;
   /**
    * 这次工具调用属于哪一类（仅 tool_started / tool_finished）。过程卡据此选措辞——
@@ -151,6 +156,11 @@ export interface AgentProgressEvent {
   books?: import('./agentV2/protocol').ImportedBookCard[];
   /** 本次导入处理过的条目总数（仅 kind='books_imported'），含失败 / 转后台 / 重复 */
   processed?: number;
+  /**
+   * 本次大纲变更的结果卡载荷（仅 kind='outline_changed'）：面板据此在该轮回答下渲变更摘要卡。
+   * 同 books 的口径——结构化透传，不从 text 反解。
+   */
+  outlineChange?: import('./agentV2/protocol').OutlineChangeCard;
 }
 
 export interface SendMessageCallbacks {

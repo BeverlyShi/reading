@@ -13,6 +13,7 @@
 import type {
   ChangePlanResult,
 } from '../../canvas/changeSetExecutor';
+import { buildOutlineChangeCard } from '../../canvas/changeCard';
 import type { CanvasChangePlan, CanvasChangePlanOperation } from '../../canvas/changePlan';
 import { OP_LABEL_CN } from '../../canvas/changePlan';
 import type { OutlineNodeDetail, OutlineSkeleton } from '../../canvas/outlineRead';
@@ -247,5 +248,25 @@ export async function runSubmitChangePlan(
     sessionMessageIds,
     ...(ctx.taskId ? { taskId: ctx.taskId } : {}),
   });
-  return textOutcome(changePlanReceipt(result));
+  const card = buildOutlineChangeCard(plan, result, await skeletonForCard(topicId, deps));
+  return {
+    ...textOutcome(changePlanReceipt(result)),
+    ...(card ? { outlineChange: card } : {}),
+  };
+}
+
+/**
+ * 结果卡要的那份大纲骨架。读失败就算了——卡片会退化成「只报操作类型不报对象」，
+ * 但回执必须照常返回：写入已经发生，为了一张卡把工具报成失败是本末倒置。
+ */
+async function skeletonForCard(
+  topicId: string, deps: OutlineToolDeps,
+): Promise<Awaited<ReturnType<NonNullable<OutlineToolDeps['loadOutlineSkeleton']>>> | null> {
+  if (!deps.loadOutlineSkeleton) return null;
+  try {
+    return await deps.loadOutlineSkeleton(topicId);
+  } catch (e) {
+    console.warn('[outline] 结果卡读取大纲骨架失败:', e);
+    return null;
+  }
 }

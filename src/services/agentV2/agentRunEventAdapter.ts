@@ -169,6 +169,8 @@ function adaptDriverEvent(
           books: event.importedBooks ?? [],
         });
       }
+      // 大纲变更同理：进度行只说「提交处理完了」，改了什么、哪几项等确认由这条事件承担
+      if (event.outlineChange) emit({ type: 'outline_changed', change: event.outlineChange });
       traceV2Transcript(researchSessionId, {
         kind: 'tool_result',
         turnIndex: event.round - 1,

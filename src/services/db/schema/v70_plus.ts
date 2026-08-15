@@ -172,4 +172,17 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       ALTER TABLE projects ADD COLUMN outline_version INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    // v79: Agent 的大纲变更结果卡随消息落库（大纲 2.0 · 阶段 4）。
+    //
+    //  同 v73 的理由，而且更硬：卡片不只是留痕，还挂着「撤销本次」「全部应用 / 保留原状」
+    //  三个入口——只活在内存里就意味着刷新一次，那份待确认方案在对话里再也找不回来
+    //  （方案本身在 canvas_change_sets 里活得好好的，用户却没有入口）。
+    //  存 OutlineChangeCard 的 JSON，与 imported_books 同一种口径（可空、宽松解析、坏值当没有）；
+    //  变更的现状（已确认 / 已保留 / 已撤销）不存在这里，渲染时按 planId 回查 ChangeSet。
+    version: 79,
+    sql: `
+      ALTER TABLE ai_conversations ADD COLUMN outline_change TEXT;
+    `,
+  },
 ];
