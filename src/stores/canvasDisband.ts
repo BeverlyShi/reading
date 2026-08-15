@@ -5,11 +5,13 @@
  * 包含：树序遍历、散落坐标生成、快照构建、恢复计划生成。
  */
 
+import { clusterOrder } from '@/services/canvas/order';
 import type { CanvasCluster, CanvasIsland } from '@/services/canvasService';
 
 /**
  * 树序遍历：对岛内所有簇进行深度优先遍历，返回拍平顺序（顶层按 sort_key，子级递归）。
  * 用于解散时保持层级的"流水序"（深度优先 pre-order）。
+ * 排序用共享比较器（sortKey 缺失回退 createdAt），与画布渲染序同口径。
  */
 export function orderIslandClusters(
   clusters: CanvasCluster[],
@@ -18,7 +20,7 @@ export function orderIslandClusters(
 ): CanvasCluster[] {
   const result: CanvasCluster[] = [];
   const matching = clusters.filter(c => c.islandId === islandId && c.parentClusterId === parentId)
-    .sort((a, b) => (a.sortKey ?? 0) - (b.sortKey ?? 0));
+    .sort(clusterOrder);
 
   for (const cluster of matching) {
     result.push(cluster);

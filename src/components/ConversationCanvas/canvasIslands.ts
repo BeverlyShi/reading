@@ -18,6 +18,7 @@ import {
 } from './canvasTree';
 import { layoutSpineTree } from './canvasSpine';
 import { CARD_NODE_W } from './canvasLayout';
+import { clusterOrder } from '../../services/canvas/order';
 import type { CanvasCluster } from '../../services/canvasService';
 
 // ── 间距常量 ──────────────────────────────────────────────────────────────────
@@ -100,9 +101,8 @@ function layoutInteriorSpine(
     }
   }
 
-  // 排序顶层簇
-  const orderKey = (c: CanvasCluster) => c.sortKey ?? c.createdAt;
-  topClusters.sort((a, b) => orderKey(a) - orderKey(b) || a.createdAt - b.createdAt);
+  // 排序顶层簇（共享比较器：sortKey 优先、缺失回退 createdAt）
+  topClusters.sort(clusterOrder);
 
   // 构建已折叠簇集合（同时支持新的 cluster.collapsed 和旧的 CollapseState）
   const collapsedIds = new Set(

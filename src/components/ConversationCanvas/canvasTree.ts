@@ -11,6 +11,7 @@
  * 本期（BEV-251 一期）树为全自动布局；手动拖动锁定延后（见 issue 技术方案）。
  */
 
+import { clusterOrder } from '@/services/canvas/order';
 import type { CanvasCluster } from '@/services/canvasService';
 
 /** 无来源书（综合区 / 用户自建簇）归入的来源键 */
@@ -66,9 +67,8 @@ export function buildClusterForest(clusters: CanvasCluster[]): ClusterTreeNode[]
     }
   }
   // BEV-295：显式排序键优先（parallel 插目标簇下方），未设置回退 createdAt 旧序；同键再按 createdAt 稳定。
-  const orderKey = (c: CanvasCluster) => c.sortKey ?? c.createdAt;
-  const byOrder = (a: CanvasCluster, b: CanvasCluster) =>
-    orderKey(a) - orderKey(b) || a.createdAt - b.createdAt;
+  // 大纲 2.0：口径收敛到共享比较器 clusterOrder（services/canvas/order.ts）。
+  const byOrder = clusterOrder;
   const build = (c: CanvasCluster, ancestors: ReadonlySet<string>): ClusterTreeNode => {
     const path = new Set(ancestors).add(c.id);
     const kids = (childrenOf.get(c.id) ?? [])

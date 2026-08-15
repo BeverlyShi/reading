@@ -5,6 +5,7 @@
  * 包含：快照构建、子簇提升计划生成、恢复逻辑。
  */
 
+import { clusterOrder, clusterOrderKey } from '@/services/canvas/order';
 import type { CanvasCluster, CanvasNode, CanvasEdge } from '@/services/canvasService';
 
 /**
@@ -92,14 +93,14 @@ export function planChildPromotion(
   );
   let maxOrderKey = 0;
   for (const c of topLevelClusters) {
-    // 与 canvasTree orderKey 同口径：sortKey 缺失回退 createdAt（毫秒大数），
+    // 共享比较器同口径：sortKey 缺失回退 createdAt（毫秒大数），
     // 否则沉底序号会小于 createdAt 兜底的簇、插到它前面
-    const orderKey = c.sortKey != null ? c.sortKey : c.createdAt;
+    const orderKey = clusterOrderKey(c);
     if (Number.isFinite(orderKey) && orderKey > maxOrderKey) maxOrderKey = orderKey;
   }
 
-  // 直接子簇按原 sort_key 排序
-  const sorted = [...directChildren].sort((a, b) => (a.sortKey ?? 0) - (b.sortKey ?? 0));
+  // 直接子簇按原顺序（sortKey 优先、缺失回退 createdAt）
+  const sorted = [...directChildren].sort(clusterOrder);
 
   // 计划：从 maxOrderKey + 1 起递增，防御非法 sortKey
   const plan: Array<{ id: string; newSortKey: number }> = [];
