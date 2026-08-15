@@ -10,7 +10,7 @@ import {
 } from '@/services/aiChatService';
 import type { WebCitation } from '@/services/citationLocator';
 import { sendMessageV2 } from '@/services/agentV2/appEntry';
-import type { ImportedBookCard } from '@/services/agentV2/protocol';
+import type { ImportedBookCard, OutlineChangeCard } from '@/services/agentV2/protocol';
 import { useActiveSessionId } from '@/hooks/useActiveSessionId';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { environmentLabel } from '../chatUtils';
@@ -105,6 +105,10 @@ export function useChatStream(deps: {
     // 本轮已经落地的书（导入是写操作，取消不回滚）。累计在这里而不是从 messages 里回捞：
     // 落库时机（onDone / 停止）要的是「这一轮到底导了什么」，那是本轮的事实，不是界面状态
     const imported: ImportedBookCard[] = [];
+    // 本轮 Agent 对大纲的变更（同理：大纲已经改了 / 一份待确认方案已经落库，取消不回滚）。
+    // 一轮只留最后一份——同一轮提交两次计划极罕见，真发生时以最后那份为准，
+    // 早先那份的入口仍在 ChangeSet 里（大纲侧栏的撤销入口是第二批的事）
+    let outlineChange: OutlineChangeCard | undefined;
 
     stopRef.current = () => {
       if (stopped) return;
@@ -118,14 +122,18 @@ export function useChatStream(deps: {
       controller.abort();
       if (partial.trim()) {
         // 半截回答保留：用户可基于它继续追问；upsert 按 id 覆盖占位
-        void saveMessage(convKey, 'assistant', partial, assistantId, undefined, undefined, imported);
-      } else if (imported.length > 0) {
-        // 一字未出，但书已经进书架了：**不能**把这条回答删掉。删了历史里就查无此事，
-        // 用户过两天回来只看到书架莫名多出一本。落一句实话，卡片照常挂在这条消息上。
+        void saveMessage(convKey, 'assistant', partial, assistantId, undefined, undefined, imported, outlineChange);
+      } else if (imported.length > 0 || outlineChange) {
+        // 一字未出，但书已经进书架 / 大纲已经改了：**不能**把这条回答删掉。删了历史里就查无此事，
+        // 用户过两天回来只看到书架莫名多出一本，或一份待确认方案再也没有确认入口。
+        // 落一句实话，卡片照常挂在这条消息上。
         const titles = imported.map(book => `《${book.title}》`).join('');
-        const note = `已导入 ${titles} 到书架；这一轮的回答被中止了。`;
+        const note = [
+          imported.length > 0 ? `已导入 ${titles} 到书架` : '',
+          outlineChange ? (outlineChange.status === 'applied' ? '大纲已按本次变更更新' : '有一份大纲变更等待你确认') : '',
+        ].filter(Boolean).join('；') + '；这一轮的回答被中止了。';
         setMessages(prev => prev.map(m => (m.id === assistantId ? { ...m, content: note } : m)));
-        void saveMessage(convKey, 'assistant', note, assistantId, undefined, undefined, imported);
+        void saveMessage(convKey, 'assistant', note, assistantId, undefined, undefined, imported, outlineChange);
       } else {
         // 一字未出就停：移除空占位，连同它的过程事件一起清掉，不留孤儿研究卡
         setMessages(prev => prev.filter(m => m.id !== assistantId));
@@ -161,6 +169,13 @@ export function useChatStream(deps: {
               : m
           )));
         }
+        // 大纲变更结果卡同理（决策同上）：待确认那一档尤其不能等 onDone——
+        // 用户在回答还没吐完时就该看得见「有几项等你确认」并能点
+        if (event.kind === 'outline_changed' && event.outlineChange) {
+          const change = event.outlineChange;
+          outlineChange = change;
+          setMessages(prev => prev.map(m => (m.id === assistantId ? { ...m, outlineChange: change } : m)));
+        }
       },
       onToken: (token) => {
         if (stopped) return;
@@ -189,7 +204,7 @@ export function useChatStream(deps: {
         setMessages(prev =>
           prev.map(m => m.id === assistantId ? { ...m, content: full, citations: citations.length ? citations : undefined, webCitations: webCitations.length ? webCitations : undefined } : m),
         );
-        await saveMessage(convKey, 'assistant', full, assistantId, citations, undefined, imported);
+        await saveMessage(convKey, 'assistant', full, assistantId, citations, undefined, imported, outlineChange);
         // 落库之后才报「本轮已了结」：切走过的会话要靠重载历史才能看到这条回答，
         // 早报一步就会重载到一份还没有答案的历史
         onTurnSettled?.(convKey);

@@ -16,6 +16,7 @@ import { ResearchStageCard } from './ResearchStageCard';
 import { WebCitationPopover } from './WebCitationPopover';
 import { AttachmentChip } from './AttachmentChip';
 import { ImportedBookCards } from './ImportedBookCards';
+import { OutlineChangeCard } from './OutlineChangeCard';
 import { splitAttachmentBlock, type ChatAttachment } from '../attachments';
 
 /* ── Message bubble ── */
@@ -299,6 +300,12 @@ export function MessageBubble({
           放在正文容器之外——回答还没吐字时卡片就该能点了，不该被「正文为空就不渲」那条挡住 */}
       {!isUser && message.importedBooks && message.importedBooks.length > 0 && (
         <ImportedBookCards books={message.importedBooks} />
+      )}
+
+      {/* Agent 大纲变更结果卡（PRD 八章）：同上放在正文容器之外——待确认那一档在回答吐字前
+          就该能点，而它的确认/撤销入口是这条对话里唯一的一个 */}
+      {!isUser && message.outlineChange && (
+        <OutlineChangeCard card={message.outlineChange} />
       )}
 
       {/* 动作条 / 状态行（仅 AI 消息）：常显、左对齐——提炼是产品核心闭环，不再藏 hover 后面 */}
