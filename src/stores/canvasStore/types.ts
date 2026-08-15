@@ -4,6 +4,7 @@
  */
 import type { StateCreator } from 'zustand';
 import type { CanvasCluster, CanvasIsland, CanvasNode, CanvasEdge, CanvasScope, ClusterNodeKind, MergeSuggestion, Section } from '@/services/canvasService';
+import type { LatestOutlineChange } from '@/services/canvas/changeMarks';
 import type { Citation } from '@/services/aiChatService';
 
 export interface CanvasNotice {
@@ -55,6 +56,12 @@ export interface CanvasStore {
   setActiveClusterId: (clusterId: string | null) => void;
   /** BEV-333：解散后需要脉冲高亮的 cluster id 集合（1600ms 后自动清空）。useCanvasNodes 装配卡头时附加 flash class */
   flashClusterIds: Set<string>;
+  /** 大纲 2.0：该打 Agent 变更标记的簇 id（已应用未撤销、用户还没知悉）。画布绿标与大纲绿点同源。 */
+  changeMarkClusterIds: Set<string>;
+  /** 大纲 2.0：最近一次已应用的 Agent 变更（侧栏摘要行 + 按次撤销入口）。 */
+  latestOutlineChange: LatestOutlineChange | null;
+  /** 大纲 2.0：正在跑的 Agent 提炼任务数（>0 时画布顶部出「Agent 正在整理大纲…」）。 */
+  outlineAgentRunning: number;
 
   /** 载入某个范围（book|project）的画布数据 */
   loadScope: (scope: CanvasScope) => Promise<void>;
@@ -201,6 +208,18 @@ export interface CanvasStore {
   moveOutlineNodeToInbox: (clusterId: string) => Promise<void>;
   /** 章节上移 / 下移（写 order_index，按 ISLAND_ORDER_GAP 插空）。 */
   reorderOutlineChapter: (islandId: string, direction: 'up' | 'down') => Promise<void>;
+
+  // ── 大纲 2.0 · Agent 变更标记与运行信号（阶段 4）──────────────────────────────
+
+  /** 按 ChangeSet 重查本主题的变更标记（装载镜头 / 提炼跑完 / 撤销之后各一次）。 */
+  refreshChangeMarks: () => Promise<void>;
+  /** 知悉一个变更点（点开那张卡即算看过）：清标记并落本机痕迹，重开画布不再显示。 */
+  acknowledgeChangeMark: (clusterId: string) => void;
+  /** 撤销最近一次 Agent 变更（侧栏入口，与结果卡同一条确定性命令）。 */
+  undoLatestOutlineChange: () => Promise<void>;
+  /** Agent 提炼任务开始 / 结束（计数 ±1，驱动「Agent 正在整理大纲…」状态条）。 */
+  beginOutlineAgentRun: () => void;
+  endOutlineAgentRun: () => void;
 
   /** 清空内存（切书时用） */
   reset: () => void;

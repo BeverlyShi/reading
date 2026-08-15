@@ -18,7 +18,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Inbox, MoreHorizontal, Plus } from 'lucide-react';
+import { ChevronDown, ChevronRight, Inbox, Loader2, MoreHorizontal, Plus, Undo2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { loadMaterialsByClusters } from '@/services/canvas/materials';
@@ -67,6 +67,11 @@ export function OutlinePanel() {
   const moveOutlineNodeToChapter = useCanvasStore(s => s.moveOutlineNodeToChapter);
   const moveOutlineNodeToInbox = useCanvasStore(s => s.moveOutlineNodeToInbox);
   const reorderOutlineChapter = useCanvasStore(s => s.reorderOutlineChapter);
+  // 大纲 2.0 阶段 4：Agent 变更标记与最近一次变更（与画布绿标同一份数据，见 services/canvas/changeMarks）
+  const changeMarkClusterIds = useCanvasStore(s => s.changeMarkClusterIds);
+  const latestOutlineChange = useCanvasStore(s => s.latestOutlineChange);
+  const acknowledgeChangeMark = useCanvasStore(s => s.acknowledgeChangeMark);
+  const undoLatestOutlineChange = useCanvasStore(s => s.undoLatestOutlineChange);
 
   const outline = useMemo(() => buildSidebarOutline(islands, clusters, nodes), [islands, clusters, nodes]);
   const clusterById = useMemo(() => new Map<string, CanvasCluster>(clusters.map(c => [c.id, c])), [clusters]);
@@ -153,11 +158,12 @@ export function OutlinePanel() {
   // 正在行内编辑的对象（簇 id 或岛 id；新建的节点建完即进编辑）
   const [editingId, setEditingId] = useState<string | null>(null);
 
-  // 点大纲行 / 关系行 = 画布定位到那个簇
+  // 点大纲行 / 关系行 = 画布定位到那个簇；顺带知悉这一处的 Agent 变更标记（与画布点开卡片同口径）
   const locate = useCallback((clusterId: string) => {
+    acknowledgeChangeMark(clusterId);
     setActiveClusterId(clusterId);
     requestFocusCluster(clusterId);
-  }, [setActiveClusterId, requestFocusCluster]);
+  }, [acknowledgeChangeMark, setActiveClusterId, requestFocusCluster]);
 
   const chapterTargets = useMemo(
     () => outline.chapters.map(ch => ({ islandId: ch.islandId, title: ch.title })),
@@ -188,6 +194,7 @@ export function OutlinePanel() {
       node={node}
       depth={depth}
       inInbox={inInbox}
+      changed={changeMarkClusterIds.has(node.id)}
       activeId={activeClusterId}
       collapsed={collapsedIds.has(node.id)}
       onToggleCollapse={toggleCollapsed}
@@ -205,6 +212,7 @@ export function OutlinePanel() {
 
   return (
     <div className="h-full overflow-auto p-2.5">
+      {latestOutlineChange && <ChangeSummaryRow change={latestOutlineChange} onUndo={undoLatestOutlineChange} />}
       {empty ? (
         <div className="px-3 py-10 text-center text-xs leading-relaxed text-muted-foreground/70">
           还没有内容。<br />在画布里提炼一些卡片，<br />大纲会自动浮现。
@@ -251,6 +259,61 @@ export function OutlinePanel() {
           )}
         </>
       )}
+    </div>
+  );
+}
+
+/**
+ * 侧栏顶部的「最近一次 Agent 变更」摘要行 + 按次撤销（PRD 八章：撤销入口在结果卡与大纲各一个）。
+ *
+ * 撤销走 store 的 undoLatestOutlineChange —— 与对话里那张结果卡是**同一条**确定性命令
+ * （undoChangeSet），不调模型、也不各写一套回滚。撤销后 ChangeSet 翻成 rolled_back，
+ * 本行与所有绿点随下一次 refreshChangeMarks 一起消失。
+ */
+function ChangeSummaryRow({ change, onUndo }: {
+  change: { changeSetId: string; summary: string; opCount: number };
+  onUndo: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onUndo();
+    } catch (e) {
+      // 撤销失败必须看得见：静默失败会让用户以为大纲已经回滚了
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div
+      data-testid="outline-change-summary"
+      className="mb-2 rounded-md border border-[#cce4d7] bg-[#eaf6ef]/60 px-2 py-1.5"
+    >
+      <div className="flex items-center gap-1.5">
+        <span aria-hidden className="h-[7px] w-[7px] shrink-0 rounded-full bg-[#31905d]" />
+        <span className="min-w-0 flex-1 truncate text-[12px] text-[#28734b]" title={change.summary}>
+          {change.summary}
+        </span>
+        <button
+          type="button"
+          onClick={() => { void run(); }}
+          disabled={busy}
+          title="撤销最近一次 Agent 变更（只覆盖那一次写入的内容）"
+          className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--canvas-sum)] hover:bg-[var(--canvas-th)] hover:text-destructive disabled:opacity-50"
+        >
+          {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Undo2 className="h-3 w-3" />}
+          撤销
+        </button>
+      </div>
+      <div className="mt-0.5 pl-3 text-[11px] text-[var(--canvas-sum)]">
+        Agent 本次写入 {change.opCount} 项，绿点标出改动位置
+      </div>
+      {error && <div className="mt-0.5 pl-3 text-[11px] text-destructive">撤销没成功：{error}</div>}
     </div>
   );
 }
@@ -397,7 +460,7 @@ function ChapterHeader({
 }
 
 function OutlineRow({
-  node, depth, inInbox, activeId, collapsed, onToggleCollapse,
+  node, depth, inInbox, changed, activeId, collapsed, onToggleCollapse,
   materials, materialsOpen, onToggleMaterials, relations, onLocate,
   actions, editing, onEditingChange, renderChildren,
 }: {
@@ -405,6 +468,8 @@ function OutlineRow({
   depth: number;
   /** 本行是否落在待整理区（决定菜单里出「移到章节…」还是「移入待整理区」） */
   inInbox: boolean;
+  /** Agent 本次改动到这一处（画布是绿边框 + 变更点，大纲弱化成一颗绿点） */
+  changed: boolean;
   activeId: string | null;
   collapsed: boolean;
   onToggleCollapse: (id: string) => void;
@@ -450,6 +515,14 @@ function OutlineRow({
           </button>
         ) : (
           <span className="mt-0.5 h-4 w-4 shrink-0" />
+        )}
+        {/* Agent 变更点（DESIGN_SPEC 9.3 的大纲侧）：7px 绿点，比画布那圈边框弱一档 */}
+        {changed && (
+          <span
+            data-testid="outline-change-dot"
+            title="Agent 本次改动"
+            className="mt-[7px] h-[7px] w-[7px] shrink-0 rounded-full bg-[#31905d]"
+          />
         )}
         {editing ? (
           <InlineEdit

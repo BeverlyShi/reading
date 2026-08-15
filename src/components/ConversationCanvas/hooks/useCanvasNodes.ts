@@ -156,6 +156,9 @@ export function useCanvasNodes(opts: {
   const islands = useCanvasStore(s => s.islands);
   const pendingPlacementIds = useCanvasStore(s => s.pendingPlacementIds);
   const flashClusterIds = useCanvasStore(s => s.flashClusterIds);
+  // 大纲 2.0 阶段 4：Agent 变更标记（与大纲侧栏同源）。点开卡片即算知悉 → 清这一张的标记。
+  const changeMarkClusterIds = useCanvasStore(s => s.changeMarkClusterIds);
+  const acknowledgeChangeMark = useCanvasStore(s => s.acknowledgeChangeMark);
   const unmergeMember = useCanvasStore(s => s.unmergeMember);
   const setMergePrimary = useCanvasStore(s => s.setMergePrimary);
 
@@ -251,6 +254,8 @@ export function useCanvasNodes(opts: {
                 label: n.label, detail: n.detail, expanded,
                 // 大纲 2.0：观点 / 问题双形态（问题卡浅暖底），材料入口 + 就地展开（复用簇级 card_expanded）
                 nodeKind: c.nodeKind ?? 'claim',
+                // 变更标记只标卡头：一张卡就是一个变更点，多成员卡的板块不各标一次
+                changed: isHead && changeMarkClusterIds.has(c.id),
                 ...(isHead ? {
                   materials: materialsByCluster?.get(c.id),
                   materialsExpanded: !!c.cardExpanded,
@@ -277,7 +282,8 @@ export function useCanvasNodes(opts: {
                 // BEV-333 公民统一：新建笔记卡（单卡簇）挂载即聚焦卡头命名（命名写簇 title）
                 autoFocusTitle: autoFocusNodeId === n.id,
                 // 进出进回归：折叠卡点 chevron → 打开详情页阅读（就地展开退役）
-                onToggleExpand: () => handleOpenDetail(c.id),
+                // 顺带知悉本卡的 Agent 变更标记：点开来看过了，绿标就该退场（口径见 changeMarks）
+                onToggleExpand: () => { acknowledgeChangeMark(c.id); handleOpenDetail(c.id); },
                 onJumpToSource: handleJumpToSource,
                 onAskFollowup: handleAskFollowup,
                 onReadOrigin: handleReadOrigin,
@@ -445,7 +451,7 @@ export function useCanvasNodes(opts: {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return withInitialDims([...pills, ...stationNodes, ...groups, ...children]);
-  }, [clusters, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, handleDeleteNodeRow, islandMode, islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisband, handleDeleteEmptyIsland, autoEditIslandId, pendingPlacementIds, flashClusterIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, handleAddFirstNode, onCardDragPointerDown, clusterIslandMap, materialsByCluster]);
+  }, [clusters, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, handleDeleteNodeRow, islandMode, islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisband, handleDeleteEmptyIsland, autoEditIslandId, pendingPlacementIds, flashClusterIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, handleAddFirstNode, onCardDragPointerDown, clusterIslandMap, materialsByCluster, changeMarkClusterIds, acknowledgeChangeMark]);
 
   // 第二层 useMemo：仅应用选中/高亮状态到已装配节点
   // 只依赖易变状态，使用浅拷贝叠加外观字段——避免重复遍历结构

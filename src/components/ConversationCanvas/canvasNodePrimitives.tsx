@@ -63,6 +63,11 @@ export interface CanvasNodeData {
    * 非空 → 卡底出「N 条材料」入口，展开就地铺开正文（不开浮窗，PRD 12.8）。
    */
   materials?: ReadonlyArray<{ id: string; content: string }>;
+  /**
+   * 大纲 2.0：本卡是 Agent 这次写入 / 改动的（按 ChangeSet 查得，见 services/canvas/changeMarks）。
+   * true → 绿边框 + 右上角变更点（DESIGN_SPEC 9.3）；点开这张卡即算知悉，标记随之清除。
+   */
+  changed?: boolean;
   /** 材料是否展开（复用簇级 card_expanded 持久化开关） */
   materialsExpanded?: boolean;
   /** 切换材料展开（落库 card_expanded） */

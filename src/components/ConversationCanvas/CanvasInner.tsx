@@ -91,6 +91,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // BEV-174：刚提炼落地的新簇 id（持续「新」标 + 虚线发光框，由 store 在用户编辑/撤销/切书时清）
   const recentClusterId = useCanvasStore(s => s.recentClusterId);
   const dedupRunning = useCanvasStore(s => s.dedupRunning);
+  // 大纲 2.0 阶段 4：新链路自己的运行信号（旧的「识别中 / 正在识别重复」由旧提炼链路驱动，新链路不碰）
+  const outlineAgentRunning = useCanvasStore(s => s.outlineAgentRunning);
   const canvasNotice = useCanvasStore(s => s.canvasNotice);
   const showCanvasNotice = useCanvasStore(s => s.showCanvasNotice);
   const dismissCanvasNotice = useCanvasStore(s => s.dismissCanvasNotice);
@@ -837,6 +839,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         handleArrange={handleArrangeWithFlip} arranging={arranging}
         shortcutsOpen={shortcutsOpen} setShortcutsOpen={setShortcutsOpen}
         dedupRunning={dedupRunning}
+        outlineAgentRunning={outlineAgentRunning}
         canvasNotice={canvasNotice} onDismissNotice={dismissCanvasNotice}
         curate={curate} curateCount={curateCount} curatePicks={curatePicks}
         paneMenu={paneMenu} setPaneMenu={setPaneMenu} wrapperRef={wrapperRef} handleCreateFromMenu={handleCreateFromMenu}

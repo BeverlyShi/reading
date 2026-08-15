@@ -18,6 +18,7 @@ import { createNodesSlice } from './canvasStore/nodes';
 import { createMergeSlice } from './canvasStore/merge';
 import { createStructureSlice } from './canvasStore/structure';
 import { createOutlineEditSlice } from './canvasStore/outlineEdit';
+import { createChangeMarksSlice } from './canvasStore/changeMarks';
 
 export type { CanvasStore } from './canvasStore/types';
 
@@ -43,6 +44,9 @@ export const useCanvasStore = create<CanvasStore>((set, get, api) => ({
   activeClusterId: null,
   setActiveClusterId: (clusterId) => set({ activeClusterId: clusterId }),
   flashClusterIds: new Set(),
+  changeMarkClusterIds: new Set<string>(),
+  latestOutlineChange: null,
+  outlineAgentRunning: 0,
   loadScope: async (scope) => {
     const key = svc.scopeKey(scope);
     set({ loading: true, scope });
@@ -64,6 +68,9 @@ export const useCanvasStore = create<CanvasStore>((set, get, api) => ({
     const cur = get().scope;
     if (cur && svc.scopeKey(cur) === key) {
       set({ clusters: data.clusters, islands, nodes: data.nodes, edges: data.edges, mergeDups, pendingSuggestions, loading: false });
+      // 大纲 2.0：Agent 变更标记随镜头一起回来（跨会话可恢复的那一半——重开画布仍看得见）。
+      // 不 await：标记是装饰，读它不该拖慢画布上屏。
+      void get().refreshChangeMarks();
     }
   },
 
@@ -94,6 +101,7 @@ export const useCanvasStore = create<CanvasStore>((set, get, api) => ({
   ...createMergeSlice(set, get, api),
   ...createStructureSlice(set, get, api),
   ...createOutlineEditSlice(set, get, api),
+  ...createChangeMarksSlice(set, get, api),
 
-  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, canvasNotice: null, pendingPlacementIds: new Set(), detailClusterId: null, activeClusterId: null, flashClusterIds: new Set() }),
+  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, canvasNotice: null, pendingPlacementIds: new Set(), detailClusterId: null, activeClusterId: null, flashClusterIds: new Set(), changeMarkClusterIds: new Set(), latestOutlineChange: null, outlineAgentRunning: 0 }),
 }));

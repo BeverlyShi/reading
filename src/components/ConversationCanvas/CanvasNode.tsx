@@ -159,7 +159,12 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
   // 大纲 2.0：问题卡 = 浅暖底 + 暖边 + 暖字（PRD 12.7 / DESIGN_SPEC 5.0），其余交互与观点卡完全一致；
   // 卡上不出「问题」字样——形态只靠颜色区分。
   const isQuestion = data.nodeKind === 'question';
-  const pillBorderCls = isQuestion ? 'border-[var(--canvas-question-bd)]' : 'border-[var(--canvas-rule)]';
+  // 大纲 2.0 阶段 4：Agent 变更标记（DESIGN_SPEC 9.3）——绿边框 #79B797 + 右上角 7px #31905D 变更点。
+  // 边框色盖过观点 / 问题的常规边框（本次动过是更强的信息），底色与文字不动，形态语义不受影响。
+  const changed = !!data.changed;
+  const pillBorderCls = changed
+    ? 'border-[#79b797]'
+    : isQuestion ? 'border-[var(--canvas-question-bd)]' : 'border-[var(--canvas-rule)]';
   const pillBgCls = isQuestion ? 'bg-[var(--canvas-question-bg)]' : 'bg-[var(--canvas-node)]';
   const titleColorCls = isQuestion ? 'text-[var(--canvas-question-tx)]' : 'text-[var(--canvas-body)]';
   // 材料（大纲 2.0）：卡底数量入口 + 就地展开正文；展开态复用簇级 card_expanded 开关（落库）。
@@ -182,6 +187,15 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
         onDelete={effEditable ? (isCard && data.onDeleteNodeRow && data.clusterId ? (_id: string) => data.onDeleteNodeRow!(data.clusterId!) : data.onDeleteNode) : undefined}
       />
       <EdgeHandles />
+
+      {/* Agent 变更点：卡右上角一颗白描边小绿点，与蓝色选中环井水不犯河水（PRD 12.7 最后一行） */}
+      {changed && (
+        <span
+          data-testid="agent-change-dot"
+          title="Agent 本次改动"
+          className="pointer-events-none absolute right-[9px] top-[9px] z-10 h-[7px] w-[7px] rounded-full border-2 border-white bg-[#31905d]"
+        />
+      )}
 
       {/* 内层容器：card 用白底淡边 pill（无左色轴）；存量保留钴蓝左色条。圆角靠子块自身控制。
           折叠态 pill 锁 40px 定高（h-10，含边框）——与子簇胶囊同一套壳，圆角观感才一致。 */}
