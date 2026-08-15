@@ -47,10 +47,13 @@ const edge = (id: string, source: string, target: string, over: Partial<CanvasEd
 
 function seed(over: {
   islands?: CanvasIsland[]; clusters?: CanvasCluster[]; nodes?: CanvasNode[]; edges?: CanvasEdge[];
+  /** 研究主题镜头（文章草稿入口只在这种镜头下有） */
+  topicId?: string;
 } = {}) {
   useCanvasStore.setState({
     islands: over.islands ?? [], clusters: over.clusters ?? [],
     nodes: over.nodes ?? [], edges: over.edges ?? [],
+    scope: over.topicId ? { kind: 'project', id: over.topicId } : null,
     activeClusterId: null, pendingFocusClusterId: null,
   });
 }
@@ -196,5 +199,35 @@ describe('OutlinePanel · 待整理区', () => {
     seed({ islands: [island('i1', { title: '正式章节' })], clusters: [clu('c1', { islandId: 'i1' })] });
     render(<OutlinePanel />);
     expect(screen.queryByText('待整理区')).toBeNull();
+  });
+});
+
+describe('OutlinePanel · 文章草稿入口（阶段 5）', () => {
+  it('主题镜头且有观点：顶部「生成文章」可点，章头菜单出「生成本章草稿」', () => {
+    seed({
+      topicId: 't1',
+      islands: [island('i1', { title: '睡眠债' })],
+      clusters: [clu('c1', { title: '补觉无法完全逆转损伤', islandId: 'i1' })],
+    });
+    render(<OutlinePanel />);
+
+    expect(screen.getByTestId('outline-draft-entry').hasAttribute('disabled')).toBe(false);
+    fireEvent.click(screen.getByTitle('章节操作'));
+    expect(screen.getByText('生成本章草稿').hasAttribute('disabled')).toBe(false);
+  });
+
+  it('空章 / 空大纲：入口置灰，点不动就不会发起空调用', () => {
+    seed({ topicId: 't1', islands: [island('i1', { title: '还没写的一章' })] });
+    render(<OutlinePanel />);
+
+    expect(screen.getByTestId('outline-draft-entry').hasAttribute('disabled')).toBe(true);
+    fireEvent.click(screen.getByTitle('章节操作'));
+    expect(screen.getByText('生成本章草稿').hasAttribute('disabled')).toBe(true);
+  });
+
+  it('单书镜头没有研究主题：入口置灰', () => {
+    seed({ islands: [island('i1')], clusters: [clu('c1', { title: '观点', islandId: 'i1' })] });
+    render(<OutlinePanel />);
+    expect(screen.getByTestId('outline-draft-entry').hasAttribute('disabled')).toBe(true);
   });
 });

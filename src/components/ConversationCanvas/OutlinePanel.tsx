@@ -15,15 +15,20 @@
  * 数据全部来自 canvasStore（store 一变即重算）+ 一次 canvas_materials 批量取数；
  * 顺序口径走 services/canvas/order.ts 的比较器（见 buildSidebarOutline）。
  * 版本号 / 统计不进 UI——那是给模型的（services/canvas/outlineRead.ts）。
+ *
+ * 阶段 5：顶部「生成文章」与章头菜单「生成本章草稿」是文章草稿的两个入口，
+ * 生成本身在 ArticleDraftPanel（模态）里，本文件只负责定范围与置灰。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Inbox, Loader2, MoreHorizontal, Plus, Undo2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileText, Inbox, Loader2, MoreHorizontal, Plus, Undo2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { loadMaterialsByClusters } from '@/services/canvas/materials';
 import { legacyMaterialsOf, type OutlineMaterialView } from '@/services/canvas/outlineRead';
 import { REL_LABEL_CN, type CanvasCluster, type ClusterNodeKind } from '@/services/canvasService';
+import { ArticleDraftPanel } from './ArticleDraftPanel';
+import { canDraftChapter, canDraftOutline, EMPTY_DRAFT_HINT } from './articleDraft';
 import { buildSidebarOutline, type SidebarOutlineChapter, type SidebarOutlineNode } from './canvasOutline';
 
 const CN_NUM = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
@@ -53,6 +58,7 @@ interface OutlineActions {
 }
 
 export function OutlinePanel() {
+  const scope = useCanvasStore(s => s.scope);
   const islands = useCanvasStore(s => s.islands);
   const clusters = useCanvasStore(s => s.clusters);
   const nodes = useCanvasStore(s => s.nodes);
@@ -188,6 +194,12 @@ export function OutlinePanel() {
 
   const empty = outline.chapters.length === 0 && outline.inbox.length === 0;
 
+  // 文章草稿（阶段 5）：范围一确定就开面板，生成、停止、复制、导出都在面板里。
+  // 大纲只在研究主题镜头存在，topicId 拿不到就没有生成入口（同 outlineEdit 的口径）。
+  const topicId = scope?.kind === 'project' ? scope.id : null;
+  const [draftScope, setDraftScope] = useState<{ islandId?: string; title: string } | null>(null);
+  const canDraft = !!topicId && canDraftOutline(outline);
+
   const renderNodes = (list: SidebarOutlineNode[], depth: number, inInbox: boolean) => list.map(node => (
     <OutlineRow
       key={node.id}
@@ -211,53 +223,80 @@ export function OutlinePanel() {
   ));
 
   return (
-    <div className="h-full overflow-auto p-2.5">
-      {latestOutlineChange && <ChangeSummaryRow change={latestOutlineChange} onUndo={undoLatestOutlineChange} />}
-      {empty ? (
-        <div className="px-3 py-10 text-center text-xs leading-relaxed text-muted-foreground/70">
-          还没有内容。<br />在画布里提炼一些卡片，<br />大纲会自动浮现。
-        </div>
-      ) : (
-        <>
-          {outline.chapters.map((ch, i) => (
-            <div key={ch.islandId} className="group/chapter mb-3">
-              <ChapterHeader
-                chapter={ch}
-                index={i}
-                collapsed={collapsedIds.has(ch.islandId)}
-                onToggleCollapse={toggleCollapsed}
-                editing={editingId === ch.islandId}
-                onEditingChange={setEditingId}
-                onRename={(islandId, title) => { void renameOutlineChapter(islandId, title); }}
-                onReorder={(islandId, direction) => { void reorderOutlineChapter(islandId, direction); }}
-                onCreate={handleCreate}
-              />
-              {!collapsedIds.has(ch.islandId) && <div className="mt-0.5">{renderNodes(ch.nodes, 0, false)}</div>}
-            </div>
-          ))}
+    <div className="flex h-full flex-col">
+      <div className="flex shrink-0 items-center justify-end border-b border-[var(--canvas-rule)] px-2.5 py-1.5">
+        <button
+          type="button"
+          data-testid="outline-draft-entry"
+          disabled={!canDraft}
+          title={canDraft ? '按大纲结构生成整篇文章草稿' : EMPTY_DRAFT_HINT}
+          onClick={() => setDraftScope({ title: '整份大纲' })}
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-[var(--canvas-sum)] hover:bg-[var(--canvas-th)] hover:text-[var(--canvas-accent-title)] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
+        >
+          <FileText className="h-3.5 w-3.5" />
+          生成文章
+        </button>
+      </div>
 
-          {/* 待整理区：正式章节之外的折叠段，恒在底部（PRD 5.7；空着就不占地方） */}
-          {outline.inbox.length > 0 && (
-            <div className="group/chapter mt-1 border-t border-[var(--canvas-rule)] pt-2">
-              <div className="flex items-center gap-1 rounded-md px-1 py-0.5 text-[13px] font-semibold text-[var(--canvas-sum)]">
-                <button
-                  type="button"
-                  onClick={() => toggleCollapsed(INBOX_KEY)}
-                  className="flex min-w-0 flex-1 items-center gap-1 text-left hover:text-[var(--canvas-title)]"
-                >
-                  {collapsedIds.has(INBOX_KEY)
-                    ? <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-                    : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
-                  <Inbox className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">待整理区</span>
-                  <span className="ml-auto text-[11px] font-normal tabular-nums">{outline.inbox.length}</span>
-                </button>
-                <AddNodeButton onCreate={kind => { void handleCreate(null, kind); }} />
+      <div className="min-h-0 flex-1 overflow-auto p-2.5">
+        {latestOutlineChange && <ChangeSummaryRow change={latestOutlineChange} onUndo={undoLatestOutlineChange} />}
+        {empty ? (
+          <div className="px-3 py-10 text-center text-xs leading-relaxed text-muted-foreground/70">
+            还没有内容。<br />在画布里提炼一些卡片，<br />大纲会自动浮现。
+          </div>
+        ) : (
+          <>
+            {outline.chapters.map((ch, i) => (
+              <div key={ch.islandId} className="group/chapter mb-3">
+                <ChapterHeader
+                  chapter={ch}
+                  index={i}
+                  collapsed={collapsedIds.has(ch.islandId)}
+                  onToggleCollapse={toggleCollapsed}
+                  editing={editingId === ch.islandId}
+                  onEditingChange={setEditingId}
+                  onRename={(islandId, title) => { void renameOutlineChapter(islandId, title); }}
+                  onReorder={(islandId, direction) => { void reorderOutlineChapter(islandId, direction); }}
+                  onCreate={handleCreate}
+                  canDraft={!!topicId && canDraftChapter(ch)}
+                  onDraft={() => setDraftScope({ islandId: ch.islandId, title: ch.title })}
+                />
+                {!collapsedIds.has(ch.islandId) && <div className="mt-0.5">{renderNodes(ch.nodes, 0, false)}</div>}
               </div>
-              {!collapsedIds.has(INBOX_KEY) && <div className="mt-0.5">{renderNodes(outline.inbox, 0, true)}</div>}
-            </div>
-          )}
-        </>
+            ))}
+
+            {/* 待整理区：正式章节之外的折叠段，恒在底部（PRD 5.7；空着就不占地方） */}
+            {outline.inbox.length > 0 && (
+              <div className="group/chapter mt-1 border-t border-[var(--canvas-rule)] pt-2">
+                <div className="flex items-center gap-1 rounded-md px-1 py-0.5 text-[13px] font-semibold text-[var(--canvas-sum)]">
+                  <button
+                    type="button"
+                    onClick={() => toggleCollapsed(INBOX_KEY)}
+                    className="flex min-w-0 flex-1 items-center gap-1 text-left hover:text-[var(--canvas-title)]"
+                  >
+                    {collapsedIds.has(INBOX_KEY)
+                      ? <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                      : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
+                    <Inbox className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">待整理区</span>
+                    <span className="ml-auto text-[11px] font-normal tabular-nums">{outline.inbox.length}</span>
+                  </button>
+                  <AddNodeButton onCreate={kind => { void handleCreate(null, kind); }} />
+                </div>
+                {!collapsedIds.has(INBOX_KEY) && <div className="mt-0.5">{renderNodes(outline.inbox, 0, true)}</div>}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {topicId && draftScope && (
+        <ArticleDraftPanel
+          open
+          onOpenChange={open => { if (!open) setDraftScope(null); }}
+          scope={{ topicId, ...(draftScope.islandId ? { islandId: draftScope.islandId } : {}) }}
+          title={draftScope.title}
+        />
       )}
     </div>
   );
@@ -386,12 +425,19 @@ function MenuPanel({ children, onClose }: { children: React.ReactNode; onClose: 
   );
 }
 
-function MenuItem({ children, onSelect }: { children: React.ReactNode; onSelect: () => void }) {
+function MenuItem({ children, onSelect, disabled, title }: {
+  children: React.ReactNode;
+  onSelect: () => void;
+  disabled?: boolean;
+  title?: string;
+}) {
   return (
     <button
       type="button"
       onClick={onSelect}
-      className="w-full truncate px-2 py-1 text-left text-[var(--canvas-body)] hover:bg-[var(--canvas-th)]"
+      disabled={disabled}
+      title={title}
+      className="w-full truncate px-2 py-1 text-left text-[var(--canvas-body)] hover:bg-[var(--canvas-th)] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
     >
       {children}
     </button>
@@ -400,6 +446,7 @@ function MenuItem({ children, onSelect }: { children: React.ReactNode; onSelect:
 
 function ChapterHeader({
   chapter, index, collapsed, onToggleCollapse, editing, onEditingChange, onRename, onReorder, onCreate,
+  canDraft, onDraft,
 }: {
   chapter: SidebarOutlineChapter;
   index: number;
@@ -410,6 +457,9 @@ function ChapterHeader({
   onRename: (islandId: string, title: string) => void;
   onReorder: (islandId: string, direction: 'up' | 'down') => void;
   onCreate: (islandId: string | null, kind: ClusterNodeKind) => void;
+  /** 本章有没有观点（空章不发起生成，菜单项置灰） */
+  canDraft: boolean;
+  onDraft: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   return (
@@ -452,6 +502,13 @@ function ChapterHeader({
             <MenuItem onSelect={() => { setMenuOpen(false); onEditingChange(chapter.islandId); }}>重命名</MenuItem>
             <MenuItem onSelect={() => { setMenuOpen(false); onReorder(chapter.islandId, 'up'); }}>上移一章</MenuItem>
             <MenuItem onSelect={() => { setMenuOpen(false); onReorder(chapter.islandId, 'down'); }}>下移一章</MenuItem>
+            <MenuItem
+              disabled={!canDraft}
+              title={canDraft ? '按本章结构生成一节草稿' : EMPTY_DRAFT_HINT}
+              onSelect={() => { setMenuOpen(false); onDraft(); }}
+            >
+              生成本章草稿
+            </MenuItem>
           </MenuPanel>
         )}
       </span>
