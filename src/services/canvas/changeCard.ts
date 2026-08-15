@@ -186,5 +186,6 @@ export function buildOutlineChangeCard(
     status: result.status,
     groups: [...counts.entries()].map(([label, count]) => ({ label, count })),
     items,
+    ...(result.duplicate ? { duplicate: true } : {}),
   };
 }

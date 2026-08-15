@@ -121,6 +121,12 @@ export function OutlineChangeCard({ card }: { card: OutlineChangeCardData }) {
         </span>
       </div>
 
+      {card.duplicate && (
+        <div className="mt-1.5 text-[10px] leading-relaxed text-muted-foreground">
+          与已有计划相同，未重复写入
+        </div>
+      )}
+
       <ul className="mt-2 flex min-w-0 flex-col gap-1.5">
         {card.items.map(item => (
           <li key={item.seq} className="min-w-0">

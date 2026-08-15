@@ -78,6 +78,11 @@ export interface OutlineChangeCard {
   /** 按操作类型分组的摘要（「新增观点 3 项」）。 */
   groups: { label: string; count: number }[];
   items: OutlineChangeItem[];
+  /**
+   * 这次提交命中了已存在的同一份计划（幂等回执），大纲一个字节都没再动。
+   * 卡片必须说出来：评测两版 prompt 时产出相同计划是常事，不说等于谎报「又写了一次」。
+   */
+  duplicate?: boolean;
 }
 
 /**
