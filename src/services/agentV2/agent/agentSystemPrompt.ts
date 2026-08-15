@@ -85,8 +85,11 @@ const TOOL_LINES = {
  * 只写原则与时机，不写参数与操作类型——那些在工具 schema 里，模型填表时自然看到；
  * 风险分级也不写，系统会重算，写进来只会诱导它揣摩规则、自我审查。
  * 这一段每轮都随请求发出（对话入口没有前置分类器的必然代价），所以逐条都要有存在的理由。
+ *
+ * 导出是给 Lab 面板当第二个可编辑区（提炼质量要靠调这一段，不是调整份模板）：面板传
+ * opts.outlineSection 覆盖的只是段落文本，「本轮有没有大纲工具」的门控仍在 buildAgentPromptVars。
  */
-const OUTLINE_WORKFLOW_SECTION = `
+export const OUTLINE_WORKFLOW_SECTION = `
 提炼到大纲（本轮有研究主题时才适用）：
 - 用户明确要求「提炼 / 总结 / 整理进大纲」时才动手；普通问答答完就结束，不主动往大纲里写。
 - 先圈范围：先弄清要提炼的是哪几条消息。指代不清（「刚才那段讨论」）就用 read_conversation 回查确认；仍拿不准指的是哪段讨论、或该写进哪个研究主题，就问用户，不要擅自扩大范围或写进别的主题。
@@ -218,7 +221,7 @@ function toolListOf(packet: FrozenTaskPacket): string {
 
 export function buildAgentPromptVars(
   packet: FrozenTaskPacket,
-  opts: { currentDateLine: string; softBookPreference: boolean },
+  opts: { currentDateLine: string; softBookPreference: boolean; outlineSection?: string },
 ): AgentPromptVars {
   return {
     currentDate: opts.currentDateLine,
@@ -226,8 +229,9 @@ export function buildAgentPromptVars(
     libraryContext: libraryContextOf(packet),
     bookContext: bookContextOf(packet),
     toolList: toolListOf(packet),
-    // 没有目标研究主题时整段不出现：两件工具都没下发，讲一遍提炼纪律只是每轮白烧的 token
-    outlineWorkflow: packet.policy.outlineAllowed ? OUTLINE_WORKFLOW_SECTION : '',
+    // 没有目标研究主题时整段不出现：两件工具都没下发，讲一遍提炼纪律只是每轮白烧的 token。
+    // 面板给了自定义纪律段就用它的文本，门控本身不受影响
+    outlineWorkflow: packet.policy.outlineAllowed ? (opts.outlineSection ?? OUTLINE_WORKFLOW_SECTION) : '',
     // 软偏好只在联网工具真的在场时才有意义
     sourcePreference: opts.softBookPreference && packet.policy.webAllowed ? SOFT_BOOK_PREFERENCE_LINE : '',
     resolvedQuestion: packet.question,
@@ -235,12 +239,13 @@ export function buildAgentPromptVars(
 }
 
 /**
- * 组装本次运行的 system prompt。template 可由调用方替换（Lab 面板的预设测评走这条口子），
- * 缺省用生产模板。占位符替换后收敛连续空行——可选段落缺席时不留下突兀的空隙。
+ * 组装本次运行的 system prompt。template 与 outlineSection 都可由调用方替换（Lab 面板的
+ * 预设测评走这条口子），缺省用生产模板与生产纪律段。占位符替换后收敛连续空行——可选段落
+ * 缺席时不留下突兀的空隙。
  */
 export function buildAgentSystemPrompt(
   packet: FrozenTaskPacket,
-  opts: { currentDateLine: string; softBookPreference: boolean; template?: string },
+  opts: { currentDateLine: string; softBookPreference: boolean; template?: string; outlineSection?: string },
 ): string {
   const resolved = resolveAgentPrompt(
     opts.template ?? AGENT_SYSTEM_PROMPT_TEMPLATE,

@@ -117,6 +117,12 @@ export interface AgentDriverDeps {
   limits?: AgentLimits;
   /** 覆盖 system prompt（Lab 面板测评自定义模板时传） */
   systemPrompt?: string;
+  /** 覆盖生产模板（生效预设走这条口子）；有 systemPrompt 时不生效 */
+  systemPromptTemplate?: string;
+  /** 覆盖提炼纪律段；同上 */
+  systemPromptOutlineSection?: string;
+  /** 本轮真正发出去的 system prompt（编译完成即回调，供接线层留痕；驱动器自己不落盘） */
+  onSystemPrompt?: (text: string) => void;
   /** Lab 对照用的软偏好「优先书内」，只影响 prompt 措辞，不删工具 */
   softBookPreference?: boolean;
   currentDateLine?: string;
@@ -172,7 +178,12 @@ export async function runAgentLoop(
     currentDateLine: deps.currentDateLine ?? formatCurrentDateLine(),
     softBookPreference: deps.softBookPreference ?? false,
     ...(deps.systemPrompt ? { systemPromptOverride: deps.systemPrompt } : {}),
+    ...(deps.systemPromptTemplate ? { systemPromptTemplate: deps.systemPromptTemplate } : {}),
+    ...(deps.systemPromptOutlineSection
+      ? { systemPromptOutlineSection: deps.systemPromptOutlineSection }
+      : {}),
   });
+  deps.onSystemPrompt?.(compiled.systemPrompt);
   let tools = compiled.tools;
   let messages = [...compiled.messages];
   // 确实落进 Tool Trace 缓存的 toolCallId：写成功才进来，压缩只认这个集合（方案 §4.5）

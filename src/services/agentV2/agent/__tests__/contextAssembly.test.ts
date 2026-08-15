@@ -4,7 +4,10 @@
 import { describe, it, expect } from 'vitest';
 
 import { assembleTaskPacket } from '../contextAssembly';
-import { AGENT_SYSTEM_PROMPT_TEMPLATE, buildAgentSystemPrompt, resolveAgentPrompt } from '../agentSystemPrompt';
+import {
+  AGENT_SYSTEM_PROMPT_TEMPLATE, OUTLINE_WORKFLOW_SECTION,
+  buildAgentSystemPrompt, resolveAgentPrompt,
+} from '../agentSystemPrompt';
 
 const BASE = {
   question: '  福贵最后剩下了什么？  ',
@@ -132,6 +135,39 @@ describe('buildAgentSystemPrompt', () => {
     expect(hard).not.toContain('优先在书内检索');
     // 工具清单里没有联网工具即可：「工作方式」段是固定文案，会提到 search_web 这个名字
     expect(hard).not.toContain('- search_web：');
+  });
+
+  it('有研究主题时出提炼纪律段；opts.outlineSection 替换的是段落内容', () => {
+    const outlinePacket = assembleTaskPacket({
+      ...BASE,
+      outline: {
+        topicId: 'p1',
+        digest: { topicId: 'p1', outlineVersion: 1, chapters: 0, claims: 0, questions: 0, inbox: 0 },
+      },
+    });
+    const production = buildAgentSystemPrompt(outlinePacket, {
+      currentDateLine: 'D',
+      softBookPreference: false,
+    });
+    expect(production).toContain(OUTLINE_WORKFLOW_SECTION.trim());
+
+    const overridden = buildAgentSystemPrompt(outlinePacket, {
+      currentDateLine: 'D',
+      softBookPreference: false,
+      outlineSection: '\n提炼纪律（实验版）：能不写就不写。\n',
+    });
+    expect(overridden).toContain('提炼纪律（实验版）：能不写就不写。');
+    expect(overridden).not.toContain('宁可重复，不可错合');
+  });
+
+  it('outlineAllowed=false 时整段仍缺席，自定义纪律段也不例外（门控不受覆盖影响）', () => {
+    const prompt = buildAgentSystemPrompt(assembleTaskPacket(BASE), {
+      currentDateLine: 'D',
+      softBookPreference: false,
+      outlineSection: '提炼纪律（实验版）：能不写就不写。',
+    });
+    expect(prompt).not.toContain('提炼纪律（实验版）');
+    expect(prompt).not.toContain('提炼到大纲');
   });
 
   it('resolveAgentPrompt 未知占位符原样保留', () => {
