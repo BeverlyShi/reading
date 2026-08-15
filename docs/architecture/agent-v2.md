@@ -349,6 +349,11 @@ Agent 驱动事件仍适配为既有 `research_*` runtime 事件，以保持 Cha
 trace stage 里与上下文相关的三条：`task_scope`（范围与沙箱怎么定的）、`context_manifest`（这一轮
 prompt 为什么长这样）、`tool_context_compacted`（哪几组工具原文被压了、压前压后多少 token）。
 
+工具回执落 trace 的口径：transcript 的 `tool_result` **有证据记别名、没证据记回执原文**
+（驱动器 `tool_result` 事件的 `resultPreview`，截断 400 字）。只记别名的话，`scope_denied`
+（越过检索沙箱）、`import_denied`（越过导入来源沙箱）、零命中、参数缺失在 trace 里全是空字符串，
+长得一模一样——而那正是最该看清的几种返回。原文不进这里，它归 Tool Trace 缓存管。
+
 ## 阅读指引
 
 | 要改什么 | 先读什么 |
