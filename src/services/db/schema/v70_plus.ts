@@ -74,4 +74,102 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       ALTER TABLE ai_conversations ADD COLUMN imported_books TEXT;
     `,
   },
+  {
+    // v74: 大纲 2.0 地基之一——大纲节点的形态标记。观点/问题的结构落点是**簇**（簇已有多级树、
+    //  可挂子、将挂材料，正好对应大纲节点），所以 node_kind 加在 canvas_clusters 上：
+    //    'claim'    观点卡：一句能独立成立的判断
+    //    'question' 问题卡：尚未有结论的研究问题 / 框架维度
+    //  NOT NULL DEFAULT 'claim'：存量簇全部按观点处理，无需回填，渲染层照旧。
+    version: 74,
+    sql: `
+      ALTER TABLE canvas_clusters ADD COLUMN node_kind TEXT NOT NULL DEFAULT 'claim';
+    `,
+  },
+  {
+    // v75: 大纲 2.0 地基之二——材料独立成一等对象。材料原先埋在 canvas_nodes.detail_json 的
+    //  sections 里，只能整卡读写；成为独立行后才能按条补充、融合、计数与撤销。
+    //    role   材料对观点的作用（证据/例子/定义/机制/步骤），只为组织与呈现，可空=未标注
+    //    origin 内容来源记账，与节点 detail.origin 同口径（ai / user / user-edited）
+    //    order_index 观点内材料顺序，REAL 便于插空；null = 回退 created_at 旧序
+    //  cluster_id 不加 FK（沿用 v34/v36 口径：pool 连接下 FK 未必生效，簇删除后的悬空材料由
+    //  应用层兜底），但补索引——按观点取材料是最热的读法。
+    version: 75,
+    sql: `
+      CREATE TABLE IF NOT EXISTS canvas_materials (
+        id                TEXT    PRIMARY KEY,
+        cluster_id        TEXT    NOT NULL,
+        content           TEXT    NOT NULL,
+        role              TEXT,
+        source_message_id TEXT,
+        origin            TEXT,
+        order_index       REAL,
+        created_at        INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_canvas_materials_cluster ON canvas_materials(cluster_id);
+    `,
+  },
+  {
+    // v76: 大纲 2.0 地基之三——章节（岛）的顺序与形态。
+    //    order_index 章节在大纲里的写作顺序。可空：存量岛的顺序此刻仍由岛坐标派生，
+    //      后续阶段由代码侧 ensure 按现坐标序补写后接管事实源（迁移里不回填，见 v70 纪律）。
+    //    kind        'chapter' 正式章节 / 'inbox' 待整理区哨兵岛（每个研究主题一个）。
+    //      NOT NULL DEFAULT 'chapter'：存量岛全是正式章节。
+    version: 76,
+    sql: `
+      ALTER TABLE canvas_islands ADD COLUMN order_index REAL;
+      ALTER TABLE canvas_islands ADD COLUMN kind TEXT NOT NULL DEFAULT 'chapter';
+    `,
+  },
+  {
+    // v77: 大纲 2.0 地基之四——ChangeSet（Agent 写入大纲的最小可撤销单位）。
+    //  一次提炼提交一份计划，落一行 canvas_change_sets + N 行 canvas_change_ops：
+    //    id                 = planId，系统对计划内容算的确定性指纹（模型不产任何 id）
+    //    based_on_version   计划所依据的 projects.outline_version，执行前比对，过期整批驳回
+    //    source_message_ids 本次提炼依据的消息 id（JSON 文本），供留痕与验真
+    //    status             pending（已落、待执行）/ applied（已写入）/
+    //                       awaiting_confirm（高风险待确认）/ rolled_back（已撤销）
+    //  待确认方案不另建表：它就是一份 status='awaiting_confirm' 的 ChangeSet——另开一张表等于
+    //  把同一份计划的两种状态拆成两套读写，撤销与恢复都要对账两处。
+    //  ops 逐条留 risk / reason / applied_result_json：风险由系统重算（不信模型自报），
+    //  reason 必填由提交协议保证，applied_result_json 存新对象真实 id 等执行产物，
+    //  既供变更摘要展示，也是崩溃续跑时「这条已经做过了」的凭据。
+    //  主键 (change_set_id, seq) = 顺序即执行顺序，重复提交同一条天然幂等。
+    version: 77,
+    sql: `
+      CREATE TABLE IF NOT EXISTS canvas_change_sets (
+        id                 TEXT    PRIMARY KEY,
+        task_id            TEXT,
+        topic_id           TEXT    NOT NULL,
+        status             TEXT    NOT NULL,
+        based_on_version   INTEGER NOT NULL DEFAULT 0,
+        source_message_ids TEXT,
+        summary_json       TEXT,
+        created_at         INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS canvas_change_ops (
+        change_set_id       TEXT    NOT NULL,
+        seq                 INTEGER NOT NULL,
+        op_type             TEXT    NOT NULL,
+        target_id           TEXT,
+        payload_json        TEXT,
+        risk                TEXT,
+        reason              TEXT,
+        status              TEXT    NOT NULL,
+        applied_result_json TEXT,
+        PRIMARY KEY (change_set_id, seq)
+      );
+      CREATE INDEX IF NOT EXISTS idx_canvas_change_ops_set ON canvas_change_ops(change_set_id);
+    `,
+  },
+  {
+    // v78: 大纲 2.0 地基之五——大纲乐观并发版本号。每次大纲结构写入自增一格，Agent 提交计划时
+    //  带上 read_outline 时抄下的 based_on_version，对不上就整批驳回，防止按过期结构写入。
+    //  挂在 projects 上：一个研究主题一个大纲，版本号与主题一一对应。
+    //  NOT NULL DEFAULT 0：存量主题从 0 起步，不需要回填。
+    version: 78,
+    sql: `
+      ALTER TABLE projects ADD COLUMN outline_version INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
