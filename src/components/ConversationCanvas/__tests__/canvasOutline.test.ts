@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { buildOutline, outlineToMarkdown } from '../canvasOutline';
+import { buildOutline, buildSidebarOutline, outlineToMarkdown } from '../canvasOutline';
 import type { CanvasCluster, CanvasIsland, CanvasNode } from '../../../services/canvasService';
 
 let seq = 0;
@@ -158,6 +158,64 @@ describe('buildOutline · 兜底', () => {
     const { chapters, unassignedCount } = buildOutline([], [clu('c', { islandId: null })], []);
     expect(chapters).toEqual([]);
     expect(unassignedCount).toBe(1);
+  });
+});
+
+describe('buildSidebarOutline · 研究侧栏大纲（大纲 2.0 阶段 3b）', () => {
+  it('层级不压平，观点 / 问题形态随 node_kind（缺省 claim）', () => {
+    const isl = island('i1', { title: '阅读方法', orderIndex: 1000 });
+    const clusters = [
+      clu('c1', { title: '检视阅读值得先做', islandId: 'i1' }),
+      clu('c1a', { title: '略读能否替代通读？', parentClusterId: 'c1', nodeKind: 'question' }),
+      clu('c1a1', { title: '略读只解决选书', parentClusterId: 'c1a' }),
+    ];
+    const { chapters } = buildSidebarOutline([isl], clusters, []);
+    expect(chapters).toHaveLength(1);
+    expect(chapters[0].nodes.map(n => n.id)).toEqual(['c1']);
+    const child = chapters[0].nodes[0].children[0];
+    expect(child.kind).toBe('question');
+    expect(child.children.map(n => n.id)).toEqual(['c1a1']); // 第三层仍在自己的父下，不压平
+    expect(chapters[0].nodes[0].kind).toBe('claim'); // node_kind 缺省 = 观点
+  });
+
+  it('待整理区 = inbox 哨兵岛下的簇 ∪ 无岛簇 ∪ 悬空岛簇；哨兵岛不成章', () => {
+    const chapter = island('ch', { title: '章', orderIndex: 1000 });
+    const inbox = island('ib', { title: '待整理区', kind: 'inbox', orderIndex: null });
+    const clusters = [
+      clu('inChapter', { islandId: 'ch', sortKey: 1000 }),
+      clu('inInbox', { islandId: 'ib', sortKey: 1000 }),
+      clu('noIsland', { islandId: null, sortKey: 2000 }),
+      clu('ghostIsland', { islandId: 'ghost', sortKey: 3000 }),
+      clu('kid', { parentClusterId: 'inInbox' }), // 子簇随父簇，不单独进待整理区
+    ];
+    const { chapters, inbox: loose } = buildSidebarOutline([chapter, inbox], clusters, []);
+    expect(chapters.map(ch => ch.islandId)).toEqual(['ch']);
+    expect(chapters[0].nodes.map(n => n.id)).toEqual(['inChapter']);
+    expect(loose.map(n => n.id)).toEqual(['inInbox', 'noIsland', 'ghostIsland']);
+    expect(loose[0].children.map(n => n.id)).toEqual(['kid']);
+  });
+
+  it('章序读 order_index、章内读 sort_key（与 order.ts 同一套比较器）', () => {
+    const a = island('a', { title: 'A', orderIndex: 2000 });
+    const b = island('b', { title: 'B', orderIndex: 1000 });
+    const clusters = [
+      clu('a1', { islandId: 'a', sortKey: 2000 }),
+      clu('a2', { islandId: 'a', sortKey: 1000 }),
+      clu('b1', { islandId: 'b', sortKey: 1000 }),
+    ];
+    const { chapters } = buildSidebarOutline([a, b], clusters, []);
+    expect(chapters.map(ch => ch.title)).toEqual(['B', 'A']);
+    expect(chapters[1].nodes.map(n => n.id)).toEqual(['a2', 'a1']);
+  });
+
+  it('空章保留（章节是结构容器）、未命名簇用代表节点 label 兜底', () => {
+    const full = island('full', { title: 'Full', orderIndex: 1000 });
+    const empty = island('empty', { title: 'Empty', orderIndex: 2000 });
+    const clusters = [clu('c1', { title: null, islandId: 'full' })];
+    const { chapters } = buildSidebarOutline([full, empty], clusters, [node('n1', 'c1', '主动回忆')]);
+    expect(chapters.map(ch => ch.title)).toEqual(['Full', 'Empty']);
+    expect(chapters[0].nodes[0].title).toBe('主动回忆');
+    expect(chapters[1].nodes).toEqual([]);
   });
 });
 

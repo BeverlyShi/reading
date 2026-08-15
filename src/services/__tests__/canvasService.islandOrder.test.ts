@@ -38,7 +38,7 @@ vi.mock('@tauri-apps/plugin-sql', async () => {
 
 import {
   insertIsland, loadIslands, ensureIslandOrder, updateIslandPosition, createIslandForCluster,
-  insertCluster, islandOrder, islandCoordOrder, ISLAND_ORDER_GAP,
+  ensureInboxIsland, insertCluster, islandOrder, islandCoordOrder, isChapterIsland, ISLAND_ORDER_GAP,
   type CanvasIsland, type CanvasCluster,
 } from '../canvasService';
 import { getDb } from '../db';
@@ -133,6 +133,34 @@ describe('建岛 · order_index 追加到末尾', () => {
     const islands = await loadIslands(SCOPE);
     expect(islands.find(i => i.id === 'rs-0')?.orderIndex).toBe(500);
     expect([...islands].sort(islandOrder).map(i => i.id)).toEqual(['rs-0', 'rs-1']);
+  });
+});
+
+describe('ensureInboxIsland · 待整理区哨兵岛（大纲 2.0 阶段 3b）', () => {
+  it('AC-每主题一个：首次调用建岛，再调复用同一个（懒创建、不重复建）', async () => {
+    const BOOK = 'book-inbox-ensure';
+    const SCOPE = { kind: 'book' as const, id: BOOK };
+    await insertIsland(mkIsland('ix-chapter', BOOK));
+    expect((await loadIslands(SCOPE)).some(i => i.kind === 'inbox')).toBe(false); // 装载不建
+
+    const first = await ensureInboxIsland(SCOPE);
+    const second = await ensureInboxIsland(SCOPE);
+    expect(second.id).toBe(first.id);
+    expect((await loadIslands(SCOPE)).filter(i => i.kind === 'inbox')).toHaveLength(1);
+  });
+
+  it('AC-哨兵岛 order_index 恒空、不进章节序', async () => {
+    const BOOK = 'book-inbox-order';
+    const SCOPE = { kind: 'book' as const, id: BOOK };
+    await insertIsland(mkIsland('io-1', BOOK));
+    const inbox = await ensureInboxIsland(SCOPE);
+    await insertIsland(mkIsland('io-2', BOOK));
+
+    const islands = await loadIslands(SCOPE);
+    expect(islands.find(i => i.id === inbox.id)?.orderIndex).toBeNull();
+    // 建在两章之间也不占号：后建的章仍是第二号
+    expect(islands.find(i => i.id === 'io-2')?.orderIndex).toBe(ISLAND_ORDER_GAP * 2);
+    expect(islands.filter(isChapterIsland).sort(islandOrder).map(i => i.id)).toEqual(['io-1', 'io-2']);
   });
 });
 
