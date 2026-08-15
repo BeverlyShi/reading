@@ -60,4 +60,18 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_agent_tool_traces_created ON agent_tool_traces(created_at);
     `,
   },
+  {
+    // v73: 对话里导入落地的书卡片随消息落库。
+    //
+    //  卡片原先只活在前端内存里：刷新一次就没了，取消一轮更是连整条回答一起被丢掉——而书
+    //  已经进了书架。写操作与取材不同，它**必须留痕**：会话历史里查无此事，用户过两天回来
+    //  只会看到书架里莫名多了一本。
+    //
+    //  存 ImportedBookCard[] 的 JSON，与 citations 同一种口径（可空、宽松解析、坏值当没有）。
+    //  不另开一张表：卡片是那条回答的一部分，脱离回答没有单独的语义，也没有第二个读者。
+    version: 73,
+    sql: `
+      ALTER TABLE ai_conversations ADD COLUMN imported_books TEXT;
+    `,
+  },
 ];
