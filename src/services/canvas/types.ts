@@ -111,6 +111,13 @@ export type CanvasArchetype =
   | 'card'
   | 'points' | 'chain' | 'contrast' | 'unit' | 'problem_solution' | 'metric' | 'hierarchy';
 
+/**
+ * 大纲节点形态（大纲 2.0 / v74，落在 canvas_clusters.node_kind）：
+ * 'claim' 观点卡（一句能独立成立的判断）/ 'question' 问题卡（尚无结论的研究问题）。
+ * 缺省视为 'claim'（存量簇全按观点处理）。
+ */
+export type ClusterNodeKind = 'claim' | 'question';
+
 export interface CanvasCluster {
   id: string;
   /** 锚点（多态）：book 锚簇填 bookId，project 锚簇（综合区）填 projectId，恰好一个非空 */
@@ -155,6 +162,8 @@ export interface CanvasCluster {
   /** 维度簇的二级提纲清单（框架型提炼产物）；null = 不是维度簇 / 无提纲。
    *  只读展示，本期不可编辑。 */
   outline?: string[] | null;
+  /** 大纲 2.0：观点 / 问题的形态标记；缺省视为 'claim'。 */
+  nodeKind?: ClusterNodeKind;
   createdAt: number;
 }
 
@@ -163,6 +172,12 @@ export interface CanvasCluster {
  * 锚点与簇同口径：book 锚岛填 bookId，project 锚岛填 projectId，恰好一个非空。
  * title 为岛名（LLM 起草 / 用户可改）；position_* 供 P4 拖岛 / pin 落库。
  */
+/**
+ * 岛形态（大纲 2.0 / v76）：'chapter' 正式章节 / 'inbox' 待整理区哨兵岛（每个研究主题一个）。
+ * 缺省视为 'chapter'。
+ */
+export type IslandKind = 'chapter' | 'inbox';
+
 export interface CanvasIsland {
   id: string;
   bookId: string | null;
@@ -173,7 +188,85 @@ export interface CanvasIsland {
   positionX: number;
   positionY: number;
   positionLocked: boolean;
+  /** 大纲 2.0：章节写作顺序；null = 尚未补写，顺序仍回退岛坐标旧序。 */
+  orderIndex?: number | null;
+  /** 大纲 2.0：正式章节 / 待整理区哨兵岛；缺省视为 'chapter'。 */
+  kind?: IslandKind;
   createdAt: number;
+}
+
+/**
+ * 材料（大纲 2.0 / v75）：Agent 从指定问答范围归纳出的、支撑某个观点的内容。
+ * 只存归纳后的内容，不区分逐字/提炼形态、不记作者，本期不承担原文引用与溯源。
+ */
+export interface CanvasMaterial {
+  id: string;
+  /** 所支撑的观点（簇 id）——材料不脱离观点独立存在，也不单独进待整理区。 */
+  clusterId: string;
+  content: string;
+  /** 材料对观点的作用；null = 未标注。仅用于组织与呈现，不代表内容形态。 */
+  role: MaterialRole | null;
+  /** 归纳自哪条问答消息（ai_conversations.id）；null = 用户手加 / 追不到出处。 */
+  sourceMessageId: string | null;
+  /** 内容来源记账，与节点 detail.origin 同口径；缺省视为 'ai'。 */
+  origin?: NodeOrigin;
+  /** 观点内材料顺序；null = 回退 createdAt 旧序。 */
+  orderIndex?: number | null;
+  createdAt: number;
+}
+
+/** 材料角色（PRD 5.4）：证据 / 例子 / 定义 / 机制 / 步骤。 */
+export type MaterialRole = 'evidence' | 'example' | 'definition' | 'mechanism' | 'step';
+
+/**
+ * ChangeSet 状态（大纲 2.0 / v77）：pending 已落待执行 / applied 已写入 /
+ * awaiting_confirm 高风险待确认（不另建表，就是这一档状态）/ rolled_back 已撤销。
+ */
+export type CanvasChangeSetStatus = 'pending' | 'applied' | 'awaiting_confirm' | 'rolled_back';
+/** 单条操作状态：pending 待执行 / applied 已写入 / rejected 校验驳回 / rolled_back 已撤销。 */
+export type CanvasChangeOpStatus = 'pending' | 'applied' | 'rejected' | 'rolled_back';
+/** 操作风险（PRD 4.4）：low 直接执行 / high 事前确认。由系统重算，不采信模型自报。 */
+export type CanvasChangeRisk = 'low' | 'high';
+
+/**
+ * ChangeSet（大纲 2.0 / v77）：Agent 一次写入大纲的最小可撤销单位。
+ * summary/payload/appliedResult 三处 JSON 原文在本层只搬运不解析——它们的结构属于
+ * 变更计划协议（执行器所有），类型层过早固化只会绑死协议演进。
+ */
+export interface CanvasChangeSet {
+  /** planId：系统对计划内容算的确定性指纹（模型不产任何 id）。 */
+  id: string;
+  /** 产出该计划的 Agent 任务；null = 非任务链路产生（如确定性命令）。 */
+  taskId: string | null;
+  /** 目标研究主题（projects.id）。 */
+  topicId: string;
+  status: CanvasChangeSetStatus;
+  /** 计划所依据的 projects.outline_version，执行前比对，过期整批驳回。 */
+  basedOnVersion: number;
+  /** 本次提炼依据的消息 id；坏值/缺失一律回落空数组。 */
+  sourceMessageIds: string[];
+  /** 变更汇总 JSON 原文；null = 尚未生成。 */
+  summaryJson: string | null;
+  createdAt: number;
+}
+
+/** ChangeSet 内的单条操作（大纲 2.0 / v77）；(changeSetId, seq) 唯一，seq 序即执行序。 */
+export interface CanvasChangeOp {
+  changeSetId: string;
+  seq: number;
+  /** 十二种操作类型之一；枚举随变更计划协议定义，本层不收敛。 */
+  opType: string;
+  /** 涉及既有对象时的目标 id；新建类操作为 null。 */
+  targetId: string | null;
+  /** 操作载荷 JSON 原文。 */
+  payloadJson: string | null;
+  /** 系统重算的风险级别；null = 尚未评定。 */
+  risk: CanvasChangeRisk | null;
+  /** 变更理由（提交协议里必填，存量/异常行可能为空）。 */
+  reason: string | null;
+  status: CanvasChangeOpStatus;
+  /** 执行产物 JSON 原文（如新对象真实 id）；崩溃续跑据此认「这条已做过」。 */
+  appliedResultJson: string | null;
 }
 
 /** 节点类型（BEV-190）：'concept' = 概念/知识节点（现状全部）；'content' = 内容节点（指向一本书，双击打开阅读） */
