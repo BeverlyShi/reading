@@ -1,6 +1,7 @@
 # Agent V2（单 Agent Loop）
 
-> 最后核实：2026-08-12（上下文架构改造：Context Compiler / 多 Session 数据层 / Task Scope
+> 最后核实：2026-08-15（导入写操作安全改造：来源沙箱 / 动作类护栏 / 卡片留痕；此前为
+> 上下文架构改造：Context Compiler / 多 Session 数据层 / Task Scope
 > 沙箱 / Scoped Summary / 工具压缩落地后）· 本文是 `src/services/agentV2/` 的当前生产地图。
 > 改 Agent V2 前先读本文，再按「阅读指引」精准读源码。
 
@@ -223,10 +224,36 @@ prompt 里有交代。
 | `search_book` | `research/tools/searchBooks.ts` | `search_books` |
 | `search_web` | `webSearchService.webSearch` | `search_web` |
 | `fetch_url` | `webReadService.readWebpage` | `read_page` |
+| `read_conversation` | `persistence/conversationStore.loadMessagePage` | 不登记证据（回查自家会话记录） |
 | `read_evidence` | `persistence/toolTraceStore.loadToolTrace` | 不登记证据（只是回读自己拿过的东西） |
+| `import_to_bookshelf` | `chatImportService.importToBookshelf` | 不登记证据（**唯一的写操作**，见下节） |
 
 `read_evidence` **只在本轮真的压过东西之后**才由驱动器摆上来（`buildAgentTools(policy, {
 readEvidence: true })`）：一轮都没压就给它，只会诱导模型调一个没有任何回执可指的工具。
+`import_to_bookshelf` 同一判据、由 `policy.importAllowed` 控制（本轮没有可导入的来源就不下发）。
+
+### 写操作：取材类之外的另一套规矩
+
+导入是这条循环里唯一**会改用户数据**的工具，而循环的既有设施（证据台账、检索沙箱、去重、
+预算收口）全是按取材类建的——取材做错了不留痕，写操作做错了留痕。差异集中在四处，
+`agent/tools.ts` 的 `ACTION_TOOLS` 是这条区分在代码里的落点：
+
+- **来源沙箱 `importGrant`**（`agent/importGrant.ts`）：`sources[].value` 由模型生成，不验真
+  就等于它编一个 `~/Documents/合同.pdf` 出来，应用真的会去读并把内容送去建索引与 AI 归类。
+  与 `retrievalGrant` 同源同时机（提问时冻好、循环内不变），越界返回 `import_denied`。
+  取值只认**用户自己说过的话**：窗口跨轮（「先问一句再导」那条路径的第二轮不带附件）、
+  但只取 user 侧（模型那句反问会复述路径，算进去就能两轮洗白一个伪造来源）。
+  `file` 严格逐字；`url` 并上本轮真的搜到/抓到的地址（「搜一篇再导入」是正当路径，
+  那个 URL 提问时还不存在，冻结包给不出——**这一半不在 packet 里**，由执行器从证据现算）。
+- **不进证据台账**：导入不是取材来源，`evidence` 恒为空，不分配 `src_N`。书的内容要被引用，
+  得等索引建好后由 `search_book` 搜出来。
+- **护栏措辞分岔**（`agent/guards.ts`）：取材类的「没拿到结果，换措辞再试」对写操作等于劝它
+  再写一次；判重键也只取来源本身（`name` 是展示字段，改一个字就能绕开）。
+- **预算不进收口**：调用次数与单次 `sources` 条数各有上限（`agent/limits.ts`），超限只拦这一次，
+  不触发 `checkClosure`——收口的语义是「基于已有证据作答」，不是为一次写操作掐停整轮对话。
+
+幂等的最后一道防线不在 agent 这一层：`bookService` 按 `file_path` 查重，重放同一条 value 会
+返回 `duplicate`。护栏只负责省一轮与不误导模型，不承担数据正确性。
 
 护栏只限制行为，不替模型规划：精确重复调用会被拦截；搜索、读页、轮数与 token 达上限时注入强制
 收口指令并把 `toolChoice` 设为 `none`。因护栏收口的答案标记为 `coverage='partial'`。
@@ -294,6 +321,7 @@ readEvidence: true })`）：一轮都没压就给它，只会诱导模型调一�
 | `agent/agentDriver.ts` | 消费编译结果、流式 tool loop、工具原文落缓存与压缩调度 |
 | `agent/toolContextCompactor.ts` | 旧工具原文压成回执（纯函数，配对不破） |
 | `agent/tools.ts` / `toolRuntime.ts` | 工具 schema、执行、沙箱强制与候选证据登记 |
+| `agent/importGrant.ts` | 导入来源沙箱：用户给过什么才准导（写操作的运行时权限点） |
 | `agent/guards.ts` / `limits.ts` | 去重、调用/轮数/token 预算、压缩阈值与强制收口 |
 | `conversationEnv.ts` | 环境标签生成与近期轮次的跨环境边界标注 |
 | `research/` | 搜书、URL 规范化、资源解析、引用晋升与逐字校验等确定性能力 |
@@ -335,5 +363,6 @@ prompt 为什么长这样）、`tool_context_compacted`（哪几组工具原文�
 | system prompt / 工具说明 | `agent/agentSystemPrompt.ts` + `agent/tools.ts` |
 | 循环终止 / 工具压缩 | `agent/agentDriver.ts` + `agent/guards.ts` + `agent/limits.ts` + `agent/toolContextCompactor.ts` |
 | 检索与证据登记 | `agent/toolRuntime.ts` + `research/tools/searchBooks.ts` + `persistence/registryStore.ts` |
+| 导入能导什么 / 写操作护栏 | `agent/importGrant.ts` + `agent/guards.ts` + `services/chatAttachmentFormat.ts` |
 | 引用渲染 / 跳转 | `agent/exitCheck.ts` → `research/citationPromotion.ts` → `answer/renderAnswerV2.ts` |
 | 进度 / 过程视图 | `appEntry.ts` → `ChatPanel/hooks/useChatStream.ts` → `ChatPanel/researchTimeline.ts` |
