@@ -18,7 +18,7 @@ import { NoApiKeyError } from './llm/types';
 import { SYSTEM_PROMPT, buildUserPrompt, ISLAND_MIN, ISLAND_MAX } from './prompts/island';
 import { parseJsonLoose } from './jsonParse';
 import { isTauri } from './env';
-import { reprOf, reprText, tokenize, overlap, type ClusterRepr } from './canvasClusterDedupService';
+import { reprOf, reprText, tokenize, overlap, type ClusterRepr } from './canvas/repr';
 import {
   loadScope, loadIslands, deleteIsland, insertIsland, assignClusterToIsland,
   type CanvasScope, type CanvasIsland,

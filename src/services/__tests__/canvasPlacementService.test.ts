@@ -12,7 +12,7 @@ import {
   type PlacementCluster, type PlacementIsland,
 } from '../canvasPlacementService';
 import { PLACE_SYSTEM, PLACE_SYSTEM_FRAMEWORK } from '../prompts/placement';
-import type { ClusterRepr } from '../canvasClusterDedupService';
+import type { ClusterRepr } from '../canvas/repr';
 
 const repr = (id: string, title: string, nodeLabels: string[] = []): ClusterRepr => ({ id, title, nodeLabels });
 const pc = (id: string, title: string, islandId: string | null, labels: string[] = []): PlacementCluster =>

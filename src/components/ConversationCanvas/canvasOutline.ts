@@ -15,7 +15,7 @@
  */
 
 import { buildClusterForest, type ClusterTreeNode } from './canvasTree';
-import { reprOf } from '../../services/canvasClusterDedupService';
+import { reprOf } from '../../services/canvas/repr';
 import type { CanvasCluster, CanvasIsland, CanvasNode } from '../../services/canvasService';
 
 /** 大纲条目：节（顶层簇）或子论点（子簇，已压平）。 */

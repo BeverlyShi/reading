@@ -1,6 +1,7 @@
 import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
-import { reprOf, mergeClusterInto, reparentCluster } from '@/services/canvasClusterDedupService';
+import { mergeClusterInto, reparentCluster } from '@/services/canvasClusterDedupService';
+import { reprOf } from '@/services/canvas/repr';
 import { placeCluster, islandNameUpgrade, SAFE_INDEPENDENT, type PlacementCluster, type PlacementIsland, type PlacementVerdict, type PlacementMode } from '@/services/canvasPlacementService';
 import {
   clusterEmbedText, embedAndStoreCluster, recallSimilarClusters,

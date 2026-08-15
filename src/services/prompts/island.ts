@@ -2,7 +2,7 @@
  * prompts/island.ts — 主题簇聚岛（islandGroupingService，BEV-271/BEV-272）的 prompt 与岛数常量。
  */
 
-import type { ClusterRepr } from '../canvasClusterDedupService';
+import type { ClusterRepr } from '../canvas/repr';
 
 /** 岛数量上下限（BEV-272 待确认项落定：LLM 在 2–7 内自定，兜底按规模派生后夹取） */
 export const ISLAND_MIN = 2;

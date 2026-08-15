@@ -9,8 +9,8 @@
  *   parent_of（反向包含）一期不做；判定失败一律 independent，绝不误并。
  *
  * 仿 canvasDedupService（节点级）的召回→判定→落地范式；模型调用走 llm/llmClient。
- * 纯逻辑核心（reprOf / recallClusterCandidates / parseClusterVerdict / planLocalDedup）与
- * 网络/DB 解耦，便于单测。
+ * 纯逻辑核心（parseClusterVerdict / planLocalDedup）与网络/DB 解耦，便于单测；
+ * 簇的文本表示与词面召回（reprOf / recallClusterCandidates 等）见 canvas/repr.ts。
  */
 
 import { chatComplete } from './llm/llmClient';
@@ -23,62 +23,9 @@ import {
   insertNode, deleteNode, updateNodeOrderIndexes, updateClusterCardAuto, recordMergedSourceMessage,
   type CanvasCluster, type CanvasNode, type Section, type SubCardItem,
 } from './canvasService';
-import { judgeDuplicate, normalizeLabel, type JudgeResult } from './canvasDedupService';
+import { judgeDuplicate, type JudgeResult } from './canvasDedupService';
 import { mergeCards, isEmptyCard, type ExtractedCard } from './cardExtractService';
-
-// ── 簇表示（标题 + 代表节点 label）─────────────────────────────────────────────
-// 簇标题往往很短，单靠标题召回/判定不准 → 拼上前若干个代表节点 label 一起做。
-export interface ClusterRepr {
-  id: string;
-  title: string;
-  nodeLabels: string[];
-}
-const MAX_REPR_LABELS = 6;
-
-export function reprOf(cluster: CanvasCluster, nodes: CanvasNode[]): ClusterRepr {
-  const labels = nodes
-    .filter(n => n.clusterId === cluster.id && n.nodeType !== 'content')
-    .sort((a, b) => a.createdAt - b.createdAt)
-    .slice(0, MAX_REPR_LABELS)
-    .map(n => n.label);
-  return { id: cluster.id, title: cluster.title?.trim() || '(未命名)', nodeLabels: labels };
-}
-
-/** 簇的可比文本（标题 + 代表节点 label）。岛分组（BEV-272）召回/兜底聚类复用。 */
-export const reprText = (r: ClusterRepr): string => [r.title, ...r.nodeLabels].join(' ');
-
-// ── 召回（关键词，纯函数）─────────────────────────────────────────────────────
-// 在 pool 里找与 cand 标题/labels 有词面重叠的候选簇，取重叠最高的 topK。高召回、宁多勿漏，
-// 是否同一/子话题交给 LLM 判定。中文用 2-gram 增强召回。
-export function tokenize(s: string): Set<string> {
-  const out = new Set<string>();
-  for (const w of normalizeLabel(s).split(/[^\p{L}\p{N}]+/u)) {
-    if (!w) continue;
-    if (/[一-鿿]/.test(w) && w.length >= 2) {
-      for (let i = 0; i < w.length - 1; i++) out.add(w.slice(i, i + 2)); // 2-gram
-    } else {
-      out.add(w);
-    }
-  }
-  return out;
-}
-export function overlap(a: Set<string>, b: Set<string>): number {
-  let n = 0;
-  for (const t of a) if (b.has(t)) n++;
-  return n;
-}
-
-export function recallClusterCandidates(cand: ClusterRepr, pool: ClusterRepr[], topK = 6): ClusterRepr[] {
-  const tokens = tokenize(reprText(cand));
-  const others = pool.filter(p => p.id !== cand.id);
-  if (tokens.size === 0) return others.slice(0, topK); // 无可比词 → 兜底取前 topK
-  return others
-    .map(p => ({ p, score: overlap(tokens, tokenize(reprText(p))) }))
-    .filter(s => s.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, topK)
-    .map(s => s.p);
-}
+import type { ClusterRepr } from './canvas/repr';
 
 // ── 判定（一次 LLM）──────────────────────────────────────────────────────────
 export type ClusterVerdict =
