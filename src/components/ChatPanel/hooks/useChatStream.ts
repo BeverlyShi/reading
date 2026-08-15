@@ -42,7 +42,6 @@ export function useChatStream(deps: {
   setMessages: Dispatch<SetStateAction<AIChatMessage[]>>;
   /** 当前消息列表 ref（regenerateLast 取「最后一轮问答」用，避免闭包旧值） */
   messagesRef: React.MutableRefObject<AIChatMessage[]>;
-  runSummarizeRef: React.MutableRefObject<((m: 'since_last' | 'all') => Promise<{ count: number; titles: string[] }>) | null>;
   /** 发送新消息时强制贴底跟随（来自 useChatScroll） */
   stickToBottomNow: () => void;
   /**
@@ -54,7 +53,7 @@ export function useChatStream(deps: {
   onTurnStart?: (sessionId: string) => void;
   onTurnSettled?: (sessionId: string) => void;
 }) {
-  const { initialContext, bookCtx, followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, messagesRef, runSummarizeRef, stickToBottomNow, onTurnStart, onTurnSettled } = deps;
+  const { initialContext, bookCtx, followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, messagesRef, stickToBottomNow, onTurnStart, onTurnSettled } = deps;
 
   // BEV-368：统一会话键——历史落库/回灌按会话键，不再按 book.id；
   // 多 Session 后这个键就是当前选中的 Session id（与 agent 侧 conversationId 同源）
@@ -208,9 +207,6 @@ export function useChatStream(deps: {
         );
         onTurnSettled?.(convKey);
       },
-      // BEV-285 阶段4：模型调用 summarize_to_canvas → 交回这里执行真正的多卡提炼
-      // 已截停的轮次不再执行（防止「停止」后模型工具回调仍在后台默默落卡）
-      onSummarize: async ({ scope }) => (!stopped && runSummarizeRef.current ? runSummarizeRef.current(scope) : null),
     };
 
     // BEV-379：V1 链路已退役，Agent V2 是唯一链路。
@@ -219,7 +215,7 @@ export function useChatStream(deps: {
       signal: controller.signal,
       turnIds: { user: userMessageId, assistant: assistantId },
     });
-  }, [convKey, bookCtx, setMessages, runSummarizeRef, stickToBottomNow, onTurnStart, onTurnSettled]);
+  }, [convKey, bookCtx, setMessages, stickToBottomNow, onTurnStart, onTurnSettled]);
 
   // ── 正常问答发送 ──────────────────────────────────────────────────────────
   const sendChat = useCallback(async (text: string, attachments: ChatAttachment[] = []) => {

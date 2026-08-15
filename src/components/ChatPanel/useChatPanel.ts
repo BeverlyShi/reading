@@ -24,7 +24,7 @@ import { useResumeDelivery } from './hooks/useResumeDelivery';
 
 /**
  * ChatPanel 容器编排 hook（对齐 #407 ReaderPage 拆分约定）。
- * 持有跨域共享 state/ref（messages/followAnchor/两个消息 ref/runSummarizeRef），
+ * 持有跨域共享 state/ref（messages/followAnchor/两个消息 ref），
  * 组合 useCanvasExtract → useChatStream → useChatScroll（用 stickRef 打断 stream↔scroll 环），
  * 收口 clearConversation / handleSend / 挂载与镜头 effect，返回视图所需 VM。
  */
@@ -47,8 +47,6 @@ export function useChatPanel(props: {
   // S5 BEV-132：当前追问锚点（来自画布节点「深入追问」）；发送后绑定到对应回答消息上（仅内存）
   const [followAnchor, setFollowAnchor] = useState<Anchor | null>(null);
   const anchorByMessageRef = useRef<Map<string, Anchor>>(new Map());
-  // BEV-285 阶段4：runSummarize 的 ref，供 sendChat 回调稳定引用（避免 TDZ / 依赖环）
-  const runSummarizeRef = useRef<((m: 'since_last' | 'all') => Promise<{ count: number; titles: string[] }>) | null>(null);
   // 打断 stream↔scroll 环：sendChat 需要 stickToBottomNow，而它来自后调用的 useChatScroll
   const stickRef = useRef<() => void>(() => {});
   // BEV-141：删除当前会话的二次确认弹窗（多 Session 后语义从「删全部记录」收窄到「删这一个会话」）
@@ -88,7 +86,7 @@ export function useChatPanel(props: {
   const consumeFollowup = useCanvasStore(s => s.consumeFollowup);
 
   // ── 组合域 hook：extract → stream → scroll ──
-  const extract = useCanvasExtract({ bookId, bookCtx, canvasScope, messagesRef, anchorByMessageRef, runSummarizeRef });
+  const extract = useCanvasExtract({ bookId, bookCtx, canvasScope, messagesRef, anchorByMessageRef });
 
   // 流式守卫（§3.4-2）：给 useChatStream 的是这一层包装，不是原始 setter——
   // 人切走之后，本轮的 token / 归因 / 完成态都不许再灌进当前视图（历史加载那条 effect
@@ -136,7 +134,7 @@ export function useChatPanel(props: {
 
   const stream = useChatStream({
     initialContext, bookCtx,
-    followAnchor, setFollowAnchor, anchorByMessageRef, setMessages: setMessagesGuarded, messagesRef, runSummarizeRef,
+    followAnchor, setFollowAnchor, anchorByMessageRef, setMessages: setMessagesGuarded, messagesRef,
     stickToBottomNow: () => stickRef.current(),
     onTurnStart: handleTurnStart,
     onTurnSettled: handleTurnSettled,

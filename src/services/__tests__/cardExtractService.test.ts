@@ -1,21 +1,14 @@
 /**
  * cardExtractService.test.ts — BEV-297 统一卡片契约的解析层验收。
  *
- * 两层覆盖，不调真实 API：
- *  A. normalizeCard / normalizeCards / isEmptyCard 纯函数：字段翻译（content→body、steps→items）、
- *     容错纪律（conclusion 兜底 topic、未知积木降级 text、嵌套剥除、护栏截断）、空卡判据。
- *  B. extractCard 全链路（mock appFetch / apiKeyStore，即 llmClient 底层）：
- *     模型 JSON → ExtractedCard 映射、finish_reason=length 抛错。
+ * 覆盖 normalizeCard / normalizeCards / isEmptyCard 纯函数：字段翻译（content→body、steps→items）、
+ * 容错纪律（conclusion 兜底 topic、未知积木降级 text、嵌套剥除、护栏截断）、空卡判据。不调真实 API。
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-
-const appFetch = vi.fn();
-vi.mock('../httpClient', () => ({ appFetch: (...a: unknown[]) => appFetch(...a) }));
-vi.mock('../apiKeyStore', () => ({ getKeychainKey: () => Promise.resolve('sk-test') }));
+import { describe, it, expect } from 'vitest';
 
 import {
-  extractCard, normalizeCard, normalizeCards, isEmptyCard,
+  normalizeCard, normalizeCards, isEmptyCard,
   normalizeDimensions, isEmptyDimensions,
 } from '../cardExtractService';
 import {
@@ -25,19 +18,6 @@ import {
 import type { BookContext } from '../aiChatService';
 
 const CTX: BookContext = { title: '忙碌的大脑', author: '某作者', currentChapter: '第一章' } as BookContext;
-
-function mockResponse(payload: unknown, finishReason = 'stop') {
-  appFetch.mockResolvedValueOnce({
-    ok: true,
-    status: 200,
-    text: async () => '',
-    json: async () => ({ choices: [{ finish_reason: finishReason, message: { content: JSON.stringify(payload) } }] }),
-  });
-}
-
-beforeEach(() => appFetch.mockReset());
-
-// ── A. 纯函数 ────────────────────────────────────────────────────────────────
 
 describe('normalizeCard：完整卡解析', () => {
   it('topic/conclusion/summary + 5 种积木全解析，模型字段名翻译为存储字段名', () => {
@@ -140,28 +120,6 @@ describe('normalizeCards：多卡包络', () => {
     expect(cards[0].conclusion).toBe('结论A');
     expect(normalizeCards({ cards: 'bogus' })).toEqual([]);
     expect(normalizeCards({})).toEqual([]);
-  });
-});
-
-// ── B. extractCard 全链路（mock 模型响应）───────────────────────────────────
-
-describe('extractCard（mock llmClient 底层）', () => {
-  it('模型 JSON → ExtractedCard：结论/摘要/积木落到位', async () => {
-    mockResponse({
-      topic: '慢性压力',
-      conclusion: '慢性压力的害处在于持续，而非强度。',
-      summary: '压力系统为短跑设计，长跑会烧穿它。',
-      blocks: [{ type: 'list', title: '例子', items: ['债务', '慢性疾病'] }],
-    });
-    const card = await extractCard('正文', CTX, '什么是慢性压力？');
-    expect(card.conclusion).toBe('慢性压力的害处在于持续，而非强度。');
-    expect(card.summary).toBe('压力系统为短跑设计，长跑会烧穿它。');
-    expect(card.sections).toEqual([expect.objectContaining({ type: 'list', items: ['债务', '慢性疾病'] })]);
-  });
-
-  it('finish_reason=length → 抛「被截断」错误', async () => {
-    mockResponse({ topic: 'T', conclusion: 'C' }, 'length');
-    await expect(extractCard('正文', CTX)).rejects.toThrow(/截断/);
   });
 });
 

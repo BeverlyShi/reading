@@ -164,11 +164,6 @@ export interface SendMessageCallbacks {
    */
   onCitations?: (citations: Citation[], webCitations: import('./citationLocator').WebCitation[]) => void;
   /**
-   * BEV-285 阶段4：模型调用 summarize_to_canvas 时触发，由 ChatPanel/useCanvasExtract.runSummarize 执行真正的多卡提炼并落画布。
-   * 返回 {count, titles} 供模型给出自然确认；返回 null / count=0 表示无可总结内容。
-   */
-  onSummarize?: (args: { scope: 'since_last' | 'all' }) => Promise<{ count: number; titles: string[] } | null>;
-  /**
    * BEV-P0-1：研究进展实时上屏（agentV2/appEntry.ts 的 uiSink 转发 research_* 事件的翻译结果）。
    * transient，不落库——只是给用户「研究没卡死」的即时反馈。
    */

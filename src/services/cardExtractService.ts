@@ -19,8 +19,8 @@
 import { chatComplete } from './llm/llmClient';
 import { EXTRACT_MAX_TOKENS, LEAD_MAX_TOKENS, type LlmTaskName } from './llm/models';
 import {
-  SYSTEM_PROMPT, CARDS_SYSTEM_PROMPT, MERGE_SYSTEM_PROMPT,
-  buildUserPrompt, buildCardsUserPrompt, buildMergeUserPrompt,
+  CARDS_SYSTEM_PROMPT, MERGE_SYSTEM_PROMPT,
+  buildCardsUserPrompt, buildMergeUserPrompt,
   SHARED_SYSTEM, buildLeadUserPrompt, buildBlocksUserPrompt, buildDimsUserPrompt,
 } from './prompts/cardExtract';
 import { parseJsonLoose } from './jsonParse';
@@ -234,19 +234,6 @@ async function callModel(systemPrompt: string, userPrompt: string, opts: CallMod
   }
   console.log(`[提炼耗时] task=${task} ${tail}`);
   return content;
-}
-
-/**
- * 把单条 AI 回复提炼成一张结论卡（单轮、单卡）。
- * 单轮：调用方负责「一次触发 = 一次调用」。
- */
-export async function extractCard(
-  messageContent: string,
-  ctx: BookContext,
-  question?: string,
-): Promise<ExtractedCard> {
-  const content = await callModel(SYSTEM_PROMPT, buildUserPrompt(messageContent, ctx, question));
-  return normalizeCard(parseJsonLoose<RawCard>(content));
 }
 
 /**

@@ -28,9 +28,8 @@ export function useCanvasExtract(deps: {
   canvasScope?: CanvasScope;
   messagesRef: React.MutableRefObject<AIChatMessage[]>;
   anchorByMessageRef: React.MutableRefObject<Map<string, Anchor>>;
-  runSummarizeRef: React.MutableRefObject<((m: 'since_last' | 'all') => Promise<{ count: number; titles: string[] }>) | null>;
 }) {
-  const { bookId, bookCtx, canvasScope, messagesRef, anchorByMessageRef, runSummarizeRef } = deps;
+  const { bookId, bookCtx, canvasScope, messagesRef, anchorByMessageRef } = deps;
 
   const loadCanvas = useCanvasStore(s => s.loadCanvas);
   const loadScope = useCanvasStore(s => s.loadScope);
@@ -55,7 +54,7 @@ export function useCanvasExtract(deps: {
   const [suggestSummary, setSuggestSummary] = useState(false); // BEV-285 阶段5：话题切换 → 建议提炼
   const prevUserEmbedRef = useRef<number[] | null>(null);
   // handleUndoSummarize 定义在 runSummarize 之后（依赖 summarizeUndo 闭包），但 runSummarize 的
-  // toast action 需要在定义前引用它——用 ref 打破声明顺序，行为等同 runSummarizeRef 的既有用法。
+  // toast action 需要在定义前引用它——用 ref 打破声明顺序。
   const handleUndoSummarizeRef = useRef<(() => Promise<void>) | null>(null);
   const [extractNotice, setExtractNotice] = useState<{ messageId: string; text: string } | null>(null);
   const [pendingReextract, setPendingReextract] = useState<AIChatMessage | null>(null);
@@ -226,7 +225,6 @@ export function useCanvasExtract(deps: {
     }
     return { count: ids.length, titles: cards.map(c => (c.title || c.conclusion).trim()).filter(Boolean) };
   }, [summarizedMsgIds, bookCtx, landCards, beginDedup, endDedup, markPlacing, unmarkPlacing, placeCandidateCluster, canvasScope, bookId, loadScope, loadCanvas, messagesRef]);
-  runSummarizeRef.current = runSummarize;
 
   // 头部「总结讨论」按钮：总结「自上次以来」；成功 toast（带撤销）已移入 runSummarize，避免双弹
   const handleSummarize = useCallback(async () => {
