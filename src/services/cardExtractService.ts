@@ -19,8 +19,7 @@
 import { chatComplete } from './llm/llmClient';
 import { EXTRACT_MAX_TOKENS, LEAD_MAX_TOKENS, type LlmTaskName } from './llm/models';
 import {
-  CARDS_SYSTEM_PROMPT, MERGE_SYSTEM_PROMPT,
-  buildCardsUserPrompt, buildMergeUserPrompt,
+  CARDS_SYSTEM_PROMPT, buildCardsUserPrompt,
   SHARED_SYSTEM, buildLeadUserPrompt, buildBlocksUserPrompt, buildDimsUserPrompt,
 } from './prompts/cardExtract';
 import { parseJsonLoose } from './jsonParse';
@@ -182,7 +181,7 @@ export function normalizeDimensions(raw: RawDimensions): ExtractedDimension[] {
 
 // ── 主流程 ────────────────────────────────────────────────────────────────────
 
-interface CallModelOpts {
+export interface CallModelOpts {
   think?: boolean;
   /** 任务名，缺省 'cardExtract'（旧三段沿用）；两段式新入口各传各的任务名以独立记账/配模型 */
   task?: LlmTaskName;
@@ -197,8 +196,10 @@ interface CallModelOpts {
  * 失败也要记 ms + err=1——否则超时样本会从统计里消失，看不出真实的失败率/耗时分布。
  * 注意：这里量的是整段调用耗时（非流式响应头在生成完毕才到达，测不出 TTFT），
  * 但这恰是两段式要优化的目标本身——lead 段的总时长就是用户等待的地板。
+ *
+ * 导出是为了给 canvas/materialMerge.ts 的 mergeCards 复用同一套调用/打点纪律。
  */
-async function callModel(systemPrompt: string, userPrompt: string, opts: CallModelOpts = {}): Promise<string> {
+export async function callModel(systemPrompt: string, userPrompt: string, opts: CallModelOpts = {}): Promise<string> {
   const task = opts.task ?? 'cardExtract';
   const maxTokens = opts.maxTokens ?? EXTRACT_MAX_TOKENS;
   // 单卡（think=false）：关思考 + 强制 JSON（responseFormat），temperature 对齐原型 0.3。
@@ -244,16 +245,6 @@ export async function extractCards(transcript: string, ctx: BookContext): Promis
   // 开思考：多话题语义切分是推理判断（"这段讨论有几个独立话题"），关思考易切粗。
   const content = await callModel(CARDS_SYSTEM_PROMPT, buildCardsUserPrompt(transcript, ctx), { think: true });
   return normalizeCards(parseJsonLoose<RawCards>(content));
-}
-
-/**
- * BEV-295 same_as 整合重写：两张同话题卡的文本 → 一张整合卡（单次调用）。
- * 入参是调用方渲染好的卡片纯文本（主题/结论/积木），解析复用单卡契约。
- * 空卡（isEmptyCard）由调用方兜底退回拼接合并。
- */
-export async function mergeCards(existingCardText: string, incomingCardText: string): Promise<ExtractedCard> {
-  const content = await callModel(MERGE_SYSTEM_PROMPT, buildMergeUserPrompt(existingCardText, incomingCardText));
-  return normalizeCard(parseJsonLoose<RawCard>(content));
 }
 
 // ── 两段式新入口（拆分提炼延迟；本期仅 service 层，UI/落盘/store 未接入）──────────
