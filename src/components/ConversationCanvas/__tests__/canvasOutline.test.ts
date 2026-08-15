@@ -2,7 +2,8 @@
  * canvasOutline.test.ts — 写作大纲投影 buildOutline / outlineToMarkdown 回归（BEV-268）
  *
  * 验收：三层投影（岛=章 / 顶层簇=节 / 子簇=子论点）、子簇深度压平到 level 3、
- * 章按岛坐标阅读序（回退 createdAt）、空岛跳过、未分组簇计数、未命名簇兜底、Markdown 序列化。
+ * 章按 order_index（大纲 2.0 阶段 2a 事实源翻转；缺失才回退岛坐标兜底）、拖岛不改章序、
+ * inbox 岛不进章节序、空岛跳过、未分组簇计数、未命名簇兜底、Markdown 序列化。
  * 纯函数、零 UI、零网络。
  */
 
@@ -60,7 +61,49 @@ describe('buildOutline · 三层投影', () => {
 });
 
 describe('buildOutline · 排序', () => {
-  it('已落位的岛按 (y, x) 阅读序', () => {
+  it('章序读 order_index（事实源），与岛坐标无关', () => {
+    const a = island('a', { title: 'A', orderIndex: 3000, positionX: 0, positionY: 0 });
+    const b = island('b', { title: 'B', orderIndex: 1000, positionX: 0, positionY: 9999 });
+    const c = island('c', { title: 'C', orderIndex: 2000, positionX: 999, positionY: 0 });
+    const clusters = [
+      clu('ca', { islandId: 'a' }), clu('cb', { islandId: 'b' }), clu('cc', { islandId: 'c' }),
+    ];
+    const { chapters } = buildOutline([a, b, c], clusters, []);
+    expect(chapters.map(ch => ch.title)).toEqual(['B', 'C', 'A']);
+  });
+
+  it('拖岛不改章序：只改坐标，章节顺序原样不动（阶段 2a 验收硬条件）', () => {
+    const a = island('a', { title: 'A', orderIndex: 1000, positionX: 0, positionY: 0 });
+    const b = island('b', { title: 'B', orderIndex: 2000, positionX: 0, positionY: 100 });
+    const clusters = [clu('ca', { islandId: 'a' }), clu('cb', { islandId: 'b' })];
+    const before = buildOutline([a, b], clusters, []).chapters.map(ch => ch.title);
+    // 把 B 拖到 A 上方（坐标序翻转），order_index 不动
+    const bDragged = { ...b, positionX: -400, positionY: -900 };
+    const after = buildOutline([a, bDragged], clusters, []).chapters.map(ch => ch.title);
+    expect(before).toEqual(['A', 'B']);
+    expect(after).toEqual(before);
+  });
+
+  it('章内节按 sort_key，缺失回退 createdAt', () => {
+    const isl = island('i1', { orderIndex: 1000 });
+    const clusters = [
+      clu('c1', { title: 'C1', islandId: 'i1', sortKey: 3000 }),
+      clu('c2', { title: 'C2', islandId: 'i1', sortKey: 1000 }),
+      clu('c3', { title: 'C3', islandId: 'i1', sortKey: 2000 }),
+    ];
+    const { chapters } = buildOutline([isl], clusters, []);
+    expect(chapters[0].items.map(i => i.id)).toEqual(['c2', 'c3', 'c1']);
+  });
+
+  it('inbox 哨兵岛不进章节序（本阶段还不创建，先容忍其存在）', () => {
+    const chapter = island('ch', { title: '章', orderIndex: 2000 });
+    const inbox = island('ib', { title: '待整理', kind: 'inbox', orderIndex: 1000 });
+    const clusters = [clu('cc', { islandId: 'ch' }), clu('ci', { islandId: 'ib' })];
+    const { chapters } = buildOutline([chapter, inbox], clusters, []);
+    expect(chapters.map(ch => ch.title)).toEqual(['章']);
+  });
+
+  it('order_index 全缺失（ensure 之前的老库）→ 兜底按 (y, x) 阅读序', () => {
     const a = island('a', { title: 'A', positionX: 0, positionY: 300 });
     const b = island('b', { title: 'B', positionX: 0, positionY: 100 });
     const c = island('c', { title: 'C', positionX: 500, positionY: 100 });
@@ -71,7 +114,7 @@ describe('buildOutline · 排序', () => {
     expect(chapters.map(ch => ch.title)).toEqual(['B', 'C', 'A']); // y=100 行(B,C 按 x) → y=300(A)
   });
 
-  it('未落位（0,0）的岛回退 createdAt，且排在已落位之后', () => {
+  it('兜底口径：未落位（0,0）的岛回退 createdAt，且排在已落位之后', () => {
     const placed = island('p', { title: 'P', positionX: 10, positionY: 10 });
     const fresh1 = island('f1', { title: 'F1' }); // createdAt 较早
     const fresh2 = island('f2', { title: 'F2' });

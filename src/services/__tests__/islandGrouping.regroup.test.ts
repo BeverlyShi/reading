@@ -34,6 +34,7 @@ vi.mock('@tauri-apps/plugin-sql', async () => {
 
 import {
   insertCluster, insertIsland, loadIslands, loadScope, assignClusterToIsland,
+  CLUSTER_SORT_GAP,
   type CanvasCluster, type CanvasIsland,
 } from '../canvasService';
 import { regroupIslands } from '../islandGroupingService';
@@ -88,5 +89,27 @@ describe('regroupIslands · 整理尊重 pin 与 titleLocked（T6）', () => {
     expect(islOf('c-B')).not.toBe('isl-A');
     expect(islOf('c-B')).toBeTruthy();
     expect(islOf('c-free')).toBeTruthy();
+  });
+
+  it('大纲 2.0：整理新建的岛拿到 order_index（追加末尾）、其成员簇按分组序落 sort_key', async () => {
+    const SCOPE2 = { kind: 'book' as const, id: 'book-regroup-2' };
+    const BOOK2 = 'book-regroup-2';
+    const mk = (id: string, title: string): CanvasCluster => ({ ...mkCluster(id, title), bookId: BOOK2, sourceBookId: BOOK2 });
+    for (const c of [mk('r2-a', '费曼学习法'), mk('r2-b', '费曼学习法实践'), mk('r2-c', '睡眠与记忆')]) {
+      await insertCluster(c, [], []);
+    }
+
+    await regroupIslands(SCOPE2);
+
+    const islands = await loadIslands(SCOPE2);
+    expect(islands.length).toBeGreaterThan(0);
+    // 每个新岛都有章节序号，且互不相同（insertIsland 逐个追加到当前最大值之后）
+    expect(islands.every(i => i.orderIndex != null)).toBe(true);
+    expect(new Set(islands.map(i => i.orderIndex)).size).toBe(islands.length);
+
+    // 成员簇按分组序落 sort_key（留间隔），不再靠 createdAt 兜底
+    const { clusters } = await loadScope(SCOPE2);
+    const mine = clusters.filter(c => c.id.startsWith('r2-'));
+    expect(mine.every(c => c.sortKey != null && c.sortKey % CLUSTER_SORT_GAP === 0)).toBe(true);
   });
 });
