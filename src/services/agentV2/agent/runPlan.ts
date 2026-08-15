@@ -10,6 +10,7 @@ import {
   assembleTaskPacket,
   type AgentBookRef,
   type AgentEnvironment,
+  type AgentOutlineContext,
   type AgentQaPair,
   type AgentRecalledMemories,
   type FrozenTaskPacket,
@@ -40,8 +41,12 @@ export interface AgentRunPlanInput {
   /** 主题成员书映射（同上），摘要投影按它把本轮的书展开成主题；Lab 不解析范围，缺省即不展开 */
   topicMemberBooks?: Record<string, string[]>;
   sourceConstraintMode: SourceConstraint['mode'];
+  /** 大纲上下文（接线层读好传入，Provider 与工具层零 IO）；不给即本轮没有研究主题 */
+  outline?: AgentOutlineContext;
   researchSessionId: string;
   conversationId: string;
+  /** 本轮任务 id：写工具按 (taskId, planId) 记账；Lab 观测壳不给 */
+  taskId?: string;
 }
 
 export interface AgentRunPlan {
@@ -130,8 +135,10 @@ export function buildAgentRunPlan(input: AgentRunPlanInput): AgentRunPlan {
     ...(input.knownTopicIds ? { knownTopicIds: input.knownTopicIds } : {}),
     ...(input.topicMemberBooks ? { topicMemberBooks: input.topicMemberBooks } : {}),
     policy: { webAllowed },
+    ...(input.outline ? { outline: input.outline } : {}),
     researchSessionId: input.researchSessionId,
     conversationId: input.conversationId,
+    ...(input.taskId ? { taskId: input.taskId } : {}),
   });
   return { packet, softBookPreference };
 }

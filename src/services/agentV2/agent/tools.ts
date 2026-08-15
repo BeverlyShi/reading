@@ -8,6 +8,8 @@
  * 让模型看不到不该用的口子，好过让它调用后再吃一个结构化拒绝。
  */
 
+import { CHANGE_OP_TYPES } from '../../canvas/changePlan';
+import { MATERIAL_ROLES, REL_TYPES } from '../../canvas/types';
 import type { AgentToolPolicy } from './types';
 
 export const SEARCH_BOOK = 'search_book';
@@ -16,6 +18,11 @@ export const FETCH_URL = 'fetch_url';
 export const READ_EVIDENCE = 'read_evidence';
 export const READ_CONVERSATION = 'read_conversation';
 export const IMPORT_TO_BOOKSHELF = 'import_to_bookshelf';
+export const READ_OUTLINE = 'read_outline';
+export const SUBMIT_CANVAS_CHANGE_PLAN = 'submit_canvas_change_plan';
+
+/** 详情档单次可展开的节点数上限（PRD 13.7「每次少量」）。 */
+export const READ_OUTLINE_MAX_NODES = 8;
 
 function searchBookTool(multiBook: boolean): object {
   return {
@@ -181,6 +188,149 @@ function importToBookshelfTool(): object {
   };
 }
 
+function readOutlineTool(): object {
+  return {
+    type: 'function',
+    function: {
+      name: READ_OUTLINE,
+      description:
+        '读取目标研究主题的大纲结构，用于判断本次提炼的内容该放在哪里、和哪些既有观点是同一个判断。'
+        + '不传 nodeIds 时返回**骨架**：章节、每个观点的完整陈述句、问题的问题句、层级与顺序、'
+        + '待整理区一览、当前大纲版本号 outlineVersion，以及每个节点的材料数、关系数、是否被用户改过；'
+        + '骨架**不含任何材料正文**——观点陈述本身就是比较与定位的依据，绝大多数落位判断读骨架就够。'
+        + '只有三种情况才传 nodeIds 展开详情：给某个既有观点补材料前查重、融合材料前要读原文、'
+        + '两句陈述拿不准是不是同一个判断需要用材料核实。不要每次都拉详情。',
+      parameters: {
+        type: 'object',
+        properties: {
+          topicId: {
+            type: 'string',
+            description: '目标研究主题的 id，原样抄自系统给出的主题 id，不要自己编造',
+          },
+          nodeIds: {
+            type: 'array',
+            description:
+              `要展开详情的观点 / 问题 id，原样抄自骨架结果，一次最多 ${READ_OUTLINE_MAX_NODES} 个；`
+              + '不传即读骨架',
+            items: { type: 'string' },
+          },
+        },
+        required: ['topicId'],
+      },
+    },
+  };
+}
+
+function submitCanvasChangePlanTool(): object {
+  return {
+    type: 'function',
+    function: {
+      name: SUBMIT_CANVAS_CHANGE_PLAN,
+      description:
+        '把本次提炼的全部改动打包成一份变更计划提交，由系统校验、重算风险并写入大纲。'
+        + '判断做完就提交，一次任务只提交一次：新建章节 / 观点 / 问题、补材料、挂载、改写、移动'
+        + '全部写进同一份 operations，不要分几次交（后面的操作常挂在前面新建的节点上，拆开就断了）。'
+        + '回执会告诉你哪些已直接写入、哪些转为等用户确认、哪些被驳回，还有一段 summary——'
+        + '照 summary 向用户汇报，不要自己另算数字。校验失败是**整批驳回**（对象不存在、版本过期、'
+        + '临时代号引用不闭合都算）：按驳回原因修正后把整份计划重新提交一次，不要只补交缺的那几条。',
+      parameters: {
+        type: 'object',
+        properties: {
+          topicId: {
+            type: 'string',
+            description: '目标研究主题的 id，原样抄自系统给出的主题 id，不要自己编造',
+          },
+          basedOnVersion: {
+            type: 'number',
+            description:
+              '这份计划依据的大纲版本号，原样抄自 read_outline 返回的 outlineVersion。'
+              + '写入前系统会比对，版本过期整批驳回（届时重读大纲再改计划）',
+          },
+          sourceMessageIds: {
+            type: 'array',
+            description:
+              '本次提炼依据的消息 id（你圈定的那段问答），原样抄自 read_conversation 结果或系统给出的范围；'
+              + '系统会验真，必须属于本次会话',
+            items: { type: 'string' },
+          },
+          operations: {
+            type: 'array',
+            description: '本次的全部操作，数组顺序即执行顺序',
+            items: {
+              type: 'object',
+              properties: {
+                op: {
+                  type: 'string',
+                  enum: CHANGE_OP_TYPES,
+                  description: '操作类型',
+                },
+                targetId: {
+                  type: 'string',
+                  description:
+                    '涉及既有对象时的目标 id（既有观点 / 问题 / 章节 / 材料），原样抄自 read_outline 结果',
+                },
+                ref: {
+                  type: 'string',
+                  description:
+                    '新建类操作的计划内临时代号（如 c1），供后面的操作用 parentRef / toRef / afterRef 引用'
+                    + '刚建出来的这个对象。只在新建类操作里给，不要写成真实 id，也不要自己编 id',
+                },
+                parentRef: {
+                  type: 'string',
+                  description: '挂载位置：既有章节 / 观点的真实 id，或本计划内的临时代号',
+                },
+                content: {
+                  type: 'object',
+                  description: '本次操作要写的新内容，按操作类型填其中需要的几项',
+                  properties: {
+                    text: { type: 'string', description: '观点陈述 / 问题陈述 / 章节标题 / 材料正文' },
+                    role: {
+                      type: 'string',
+                      enum: MATERIAL_ROLES,
+                      description: '材料对观点的作用（补材料时可给）',
+                    },
+                    relationType: {
+                      type: 'string',
+                      enum: REL_TYPES,
+                      description: '语义关系类型（新增关系时必填）',
+                    },
+                    label: { type: 'string', description: '关系说明文字（可选）' },
+                    toRef: { type: 'string', description: '关系 / 引用的另一端：既有观点 id 或计划内临时代号' },
+                    materialIds: {
+                      type: 'array',
+                      description: '要融合的材料 id（至少两条，须同属一个观点）',
+                      items: { type: 'string' },
+                    },
+                    nodeKind: {
+                      type: 'string',
+                      enum: ['claim', 'question'],
+                      description: '观点与问题互转时的目标形态',
+                    },
+                    afterRef: {
+                      type: 'string',
+                      description: '排在哪个兄弟之后（既有 id 或计划内临时代号）；不给即排到末尾',
+                    },
+                    sourceMessageId: {
+                      type: 'string',
+                      description: '这条内容归纳自哪条消息，必须是 sourceMessageIds 里的一条',
+                    },
+                  },
+                },
+                reason: {
+                  type: 'string',
+                  description: '这一条为什么这么改（一句话，会原样展示给用户）',
+                },
+              },
+              required: ['op', 'reason'],
+            },
+          },
+        },
+        required: ['topicId', 'basedOnVersion', 'sourceMessageIds', 'operations'],
+      },
+    },
+  };
+}
+
 /**
  * 按本次运行的政策裁出模型可见的工具列表。
  *
@@ -202,6 +352,9 @@ export function buildAgentTools(
   // importAllowed 管辖：本轮用户既没给附件也没给链接时它没有任何作用对象，摆出去只会诱导
   // 模型凭空编一个来源，然后吃一个 import_denied 白花一轮
   if (policy.importAllowed) tools.push(importToBookshelfTool());
+  // 大纲两件工具同判据：本轮没有目标研究主题时它们没有作用对象（见 types.ts outlineAllowed）。
+  // 判据挂 policy 而不是 opts——压缩后重建清单只拿得到 policy，挂 opts 会让它们中途消失
+  if (policy.outlineAllowed) tools.push(readOutlineTool(), submitCanvasChangePlanTool());
   if (opts.readEvidence) tools.push(readEvidenceTool());
   return tools;
 }
@@ -212,13 +365,14 @@ export function buildAgentTools(
  * 判定回读不通、转头重新检索一遍。判据与 buildAgentTools 保持一致由单测对拍。
  */
 export function agentToolNames(
-  policy: Pick<AgentToolPolicy, 'webAllowed' | 'importAllowed'>,
+  policy: Pick<AgentToolPolicy, 'webAllowed' | 'importAllowed' | 'outlineAllowed'>,
   opts: { readEvidence?: boolean } = {},
 ): string[] {
   const names = [SEARCH_BOOK];
   if (policy.webAllowed) names.push(SEARCH_WEB, FETCH_URL);
   names.push(READ_CONVERSATION);
   if (policy.importAllowed) names.push(IMPORT_TO_BOOKSHELF);
+  if (policy.outlineAllowed) names.push(READ_OUTLINE, SUBMIT_CANVAS_CHANGE_PLAN);
   if (opts.readEvidence) names.push(READ_EVIDENCE);
   return names;
 }
@@ -232,5 +386,9 @@ export function agentToolNames(
  * 刻意只做一个集合、不做 `kind` 枚举：下一个动作工具（删书 / 改主题 / 导出）继承不了导入这
  * 四条纪律——「要有作用对象才下发」对删书是「书架非空」，「来源验真」对删书更无从谈起。
  * 现在把纪律钉在枚举上，第二个动作工具来时大概率要拆。等它真出现，seam 自己会显形。
+ *
+ * 第二件写工具（submit_canvas_change_plan）来了，seam 果然显形：它同属「调用即改用户数据」，
+ * 但导入那三条私货（次数上限、来源沙箱、去重拦截）它一条都不继承——所以 guards.ts 里按
+ * 导入立的规矩改成按**工具名**判，本集合只保留「这是写操作」这一层语义。
  */
-export const ACTION_TOOLS: ReadonlySet<string> = new Set([IMPORT_TO_BOOKSHELF]);
+export const ACTION_TOOLS: ReadonlySet<string> = new Set([IMPORT_TO_BOOKSHELF, SUBMIT_CANVAS_CHANGE_PLAN]);

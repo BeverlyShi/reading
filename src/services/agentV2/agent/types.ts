@@ -42,9 +42,14 @@ export interface ToolExecOutcome {
  * - `importAllowed=false`：本轮没有任何可导入的东西（用户既没给附件也没给链接），
  *   import_to_bookshelf 不进工具列表——同 read_evidence 的判据：没有作用对象的工具摆上去，
  *   只会诱导模型空调一轮；而它恰好又是这条循环里唯一会改用户数据的工具。
+ * - `outlineAllowed=false`：本轮没有目标研究主题（纯书 / 书架页会话），read_outline 与
+ *   submit_canvas_change_plan 都没有作用对象，不下发。这一位**必须挂在 policy 上**而不是
+ *   buildAgentTools 的 opts 上：长任务触发工具上下文压缩时会拿 policy 重建工具清单，
+ *   挂在 opts 上的工具会在那一刻凭空消失（PRD 13.9）。
  */
 export interface AgentToolPolicy {
   webAllowed: boolean;
   multiBook: boolean;
   importAllowed: boolean;
+  outlineAllowed: boolean;
 }

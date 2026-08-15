@@ -158,7 +158,8 @@ export async function runAgentLoop(
 ): Promise<AgentRunResult> {
   const limits = deps.limits ?? DEFAULT_AGENT_LIMITS;
   const now = deps.now ?? (() => Date.now());
-  const guards = createAgentGuards(limits);
+  // 点击「提炼到画布」入口冻结了提炼载荷：护栏据此在预算见底时给提交计划留最后一次机会
+  const guards = createAgentGuards(limits, { extractionTask: !!packet.outline?.extraction });
 
   // 起始上下文与工具清单一次编译成型，驱动器自己不拼任何一段（方案 §4.4）
   const compiled = await compileAgentContext({
@@ -212,7 +213,9 @@ export async function runAgentLoop(
       messages.push({ role: 'user', content: closure.detail });
       pushGuard(round, closure);
     }
-    const toolChoice: 'auto' | 'none' = closure ? 'none' : 'auto';
+    // 收口轮默认掐掉工具（toolChoice:'none'）；护栏给提交计划留活路的那一轮例外，
+    // 它自己把 toolChoice 标成 'auto'（见 guards.checkClosure 的最后一次提交机会）
+    const toolChoice: 'auto' | 'none' = closure ? (closure.toolChoice ?? 'none') : 'auto';
     emit({ type: 'round_started', round, toolChoice });
 
     // 发请求之前压一次：触发依据是「这一轮预计要发多大一坨」，不是累计 usage
@@ -277,8 +280,10 @@ export async function runAgentLoop(
       requestMessages,
     });
 
-    // 收口轮无论模型这轮吐了什么都终止：再放它调工具就等于护栏没触发过
-    if (!hasToolCalls || closure) {
+    // 收口轮无论模型这轮吐了什么都终止：再放它调工具就等于护栏没触发过。
+    // 留活路的那一轮（toolChoice 仍是 'auto'）不在此列——它本来就是为了让最后一次工具调用
+    // 真的执行掉；护栏保证下一轮必定是硬收口，所以不会因此多跑
+    if (!hasToolCalls || toolChoice === 'none') {
       answerText = result.content ?? '';
       return finish('answer');
     }

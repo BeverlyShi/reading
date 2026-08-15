@@ -26,6 +26,8 @@ export interface AgentPromptVars {
   bookContext: string;
   /** 本次可用工具的清单（政策裁剪后的结果） */
   toolList: string;
+  /** 「提炼到大纲」段：本轮没有目标研究主题（两件大纲工具没下发）时为空串 */
+  outlineWorkflow: string;
   /** 来源偏好补充行（软偏好开启时才有内容，否则空串） */
   sourcePreference: string;
   /** 旧 Lab 自定义预设兼容；生产模板不再使用 */
@@ -48,7 +50,7 @@ export const AGENT_SYSTEM_PROMPT_TEMPLATE = `你是一个可以查阅用户书�
 - 判断依据是问题本身：问的是某本书的内容，就搜那本书；问的是跨书比较，就把相关的几本都搜；问的是书里不会有的事实（实时信息、书外知识），就直接联网，不必先在书里白搜一轮。
 - 判断完就动手：把你选定的范围直接体现在第一轮的工具调用上（search_book 的 bookId 选谁、要不要同时发 search_web），不要单独写一段说明再等下一轮。
 - 本轮范围一旦开始检索就不再重新协商；用户中途切换页面不影响本轮任务。
-
+{{outlineWorkflow}}
 行为准则：
 1. 找不到答案就明确说找不到，不要编造事实或引用。
 2. 涉及时效性的问题（如"最新""近期""今天""现在"）要留意检索结果的发布日期，不要用过时信息冒充最新情况；结果没有发布日期时说明这一点。
@@ -71,7 +73,29 @@ const TOOL_LINES = {
   importToBookshelf: '- import_to_bookshelf：把链接或用户附件里的文件导入书架并自动归主题。'
     + '用户明说要导入/收藏/加到书架才调它；只发来一个链接或文件、没说要做什么时，'
     + '先问一句「是导入书架，还是我读一读跟你聊聊」，问清楚再动手；只想聊内容用 fetch_url，那条路不落书架',
+  readOutline: '- read_outline：读当前研究主题的大纲（章节、观点陈述、问题、层级顺序与版本号），'
+    + '要往大纲里写东西之前先用它看结构',
+  submitCanvasChangePlan: '- submit_canvas_change_plan：把本次提炼的全部改动打包成一份变更计划提交，'
+    + '由系统校验、算风险并写入大纲',
 } as const;
+
+/**
+ * 「提炼到大纲」段（PRD 13.12 第三处增量）。
+ *
+ * 只写原则与时机，不写参数与操作类型——那些在工具 schema 里，模型填表时自然看到；
+ * 风险分级也不写，系统会重算，写进来只会诱导它揣摩规则、自我审查。
+ * 这一段每轮都随请求发出（对话入口没有前置分类器的必然代价），所以逐条都要有存在的理由。
+ */
+const OUTLINE_WORKFLOW_SECTION = `
+提炼到大纲（本轮有研究主题时才适用）：
+- 用户明确要求「提炼 / 总结 / 整理进大纲」时才动手；普通问答答完就结束，不主动往大纲里写。
+- 先圈范围：先弄清要提炼的是哪几条消息。指代不清（「刚才那段讨论」）就用 read_conversation 回查确认；仍拿不准指的是哪段讨论、或该写进哪个研究主题，就问用户，不要擅自扩大范围或写进别的主题。
+- 再看结构：用 read_outline 读骨架，判断新内容属于哪一章、有没有说的是同一个判断的既有观点。只有三种情况才展开节点详情——给既有观点补材料前查重、融合材料前要读原文、两句陈述拿不准是不是同一判断需要用材料核实。
+- 观点是能独立成立的完整判断句；尚无结论的开放问题就写成问题，不要为了凑结构编一个结论；能独立成立的判断不要塞进材料里。
+- 宁可重复，不可错合：只有表达同一判断的两个观点才允许并成一个，话题相关但结论不同的并列或下挂；拿不准就挂浅一层，再拿不准就放进待整理区——那是正常出口，不是失败。
+- 先提炼后落位：先只依据圈定的问答提炼观点、问题和材料，再决定它们挂在哪；不要为了迁就现有结构改写提炼结果。
+- 交付：本次全部改动一次性交给 submit_canvas_change_plan，每条写清理由，风险不用你判断（系统会重算）。被驳回就按原因修正后整份重提；结果照回执里的 summary 向用户汇报，有等待确认的如实说明还要用户点确认，一条都没写进去就明说本次没有写入任何内容，不得说成已完成。
+`;
 
 /**
  * 「这题大概率书里有」时的软偏好。硬政策 book_only 不走这里——那种情况下联网工具根本不在
@@ -186,6 +210,9 @@ function toolListOf(packet: FrozenTaskPacket): string {
   lines.push(TOOL_LINES.readConversation);
   // 判据与 buildAgentTools 同源：prompt 里介绍一件本轮没下发的工具，只会让模型去调它
   if (packet.policy.importAllowed) lines.push(TOOL_LINES.importToBookshelf);
+  if (packet.policy.outlineAllowed) {
+    lines.push(TOOL_LINES.readOutline, TOOL_LINES.submitCanvasChangePlan);
+  }
   return lines.join('\n');
 }
 
@@ -199,6 +226,8 @@ export function buildAgentPromptVars(
     libraryContext: libraryContextOf(packet),
     bookContext: bookContextOf(packet),
     toolList: toolListOf(packet),
+    // 没有目标研究主题时整段不出现：两件工具都没下发，讲一遍提炼纪律只是每轮白烧的 token
+    outlineWorkflow: packet.policy.outlineAllowed ? OUTLINE_WORKFLOW_SECTION : '',
     // 软偏好只在联网工具真的在场时才有意义
     sourcePreference: opts.softBookPreference && packet.policy.webAllowed ? SOFT_BOOK_PREFERENCE_LINE : '',
     resolvedQuestion: packet.question,
