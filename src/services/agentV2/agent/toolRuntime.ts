@@ -26,6 +26,7 @@ import {
 import { actionIdFor, fnv1a } from '../research/actionId';
 import { attemptFingerprint } from '../research/queryFingerprint';
 import { TRANSCRIPT_RESULT_MAX_CHARS } from '../research/limits';
+import { MAX_IMPORT_SOURCES } from './limits';
 import { searchBooks as productionSearchBooks, type BookSearchInput } from '../research/tools/searchBooks';
 import { canonicalizeUrl } from '../research/tools/canonicalUrl';
 import { conversationStore, registryStore, toolTraceStore } from '../persistence';
@@ -43,6 +44,12 @@ import {
   SEARCH_BOOK,
   SEARCH_WEB,
 } from './tools';
+import {
+  importDeniedLine,
+  isImportGrantEmpty,
+  isSourceAllowed,
+  type ImportGrant,
+} from './importGrant';
 import type { ChatImportOutcome, ChatImportSource } from '../../chatImportService';
 import type { AgentEvidence, AgentToolPolicy, ToolExecOutcome } from './types';
 
@@ -73,6 +80,12 @@ export interface ToolRuntimeInput {
    * web 证据）。缺省（Lab 观测壳等未传政策的装配）按不限制处理，与裁剪前行为一致。
    */
   policy?: AgentToolPolicy;
+  /**
+   * 本轮导入沙箱（冻结任务包解析结果）。**必填、且没有「缺省即放行」**：它拦的是写操作，
+   * 而「没传就不限制」正是让权限点长出洞的那种默认值。没有可导入来源时传空 grant，
+   * 于是每一条 sources 都会被拒——这与「工具压根没下发」是一致的结论，两道防线各自成立。
+   */
+  importGrant: ImportGrant;
   /**
    * 本轮所属会话 id（read_conversation 回查历史用）。可选：Lab 观测壳与部分单测没有真会话，
    * 缺省即回查不可用，工具返回一句说明而不是抛错。
@@ -580,17 +593,48 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
         + '请把用户给的网页地址、或附件里那条文件绝对路径原样填进 sources。',
       );
     }
+    // 单次条数上限：整批有 8 秒超时闸，超时后剩余条目全部转后台串行执行并逐条弹提示——
+    // 一次 50 条会在对话结束之后的几分钟里持续改用户的书架，而那时已经没有叫停的入口了。
+    // 拦在执行前、如实说清，不截断后默默导前 10 条（那等于替用户做了没说出口的决定）。
+    if (sources.length > MAX_IMPORT_SOURCES) {
+      return textOutcome(
+        `本次给了 ${sources.length} 条来源，超过单次上限 ${MAX_IMPORT_SOURCES} 条，未执行导入。`
+        + `请挑出用户最想要的不超过 ${MAX_IMPORT_SOURCES} 条再调用一次；`
+        + '要成批导入请引导用户到书架的「导入内容」，那里有进度与取消。',
+      );
+    }
 
-    const outcomes = await deps.importToBookshelf(sources);
+    // 导入沙箱的运行时强制：只有用户自己给过的来源才导（url 侧另收本轮真的搜到/抓到的地址）。
+    // 与 search_book 的 scope_denied 同一层、同一种措辞纪律，理由见 importGrant.ts。
+    const runUrls = evidence
+      .filter(entry => entry.sourceType === 'web')
+      .map(entry => asString(entry.sourceFacts.url))
+      .filter(Boolean);
+    const allowed: ChatImportSource[] = [];
+    const deniedLines: string[] = [];
+    for (const source of sources) {
+      if (isSourceAllowed(source, input.importGrant, runUrls)) allowed.push(source);
+      else deniedLines.push(`- ${importDeniedLine(source, input.importGrant)}`);
+    }
+    // 一条都不合法时不必打扰导入服务：直说被拒与原因，别让它读成「导入失败了」
+    if (allowed.length === 0) {
+      return textOutcome(`本次没有任何来源通过校验，未执行导入：\n${deniedLines.join('\n')}`);
+    }
+
+    const outcomes = await deps.importToBookshelf(allowed);
     const lines = outcomes.map(outcome => `- ${importOutcomeLine(outcome)}`);
     const hasFailure = outcomes.some(outcome => outcome.status === 'failed');
     const tail = hasFailure
       ? '\n失败的那几条请如实告诉用户原因，并引导他去书架的「导入内容」手动导入一次。'
       : '';
     const cards = outcomes.flatMap(importedCardOf);
+    // 被拒的那几条与导入结果并列写清：它们没被执行，模型不能把它们说成导好了
+    const denied = deniedLines.length > 0
+      ? `\n\n以下来源未通过校验、未执行导入：\n${deniedLines.join('\n')}`
+      : '';
     return {
       toolMessageContent:
-        `导入结果（共 ${outcomes.length} 条）：\n${lines.join('\n')}\n\n`
+        `导入结果（共 ${outcomes.length} 条）：\n${lines.join('\n')}${denied}\n\n`
         + '照这些结果给用户一条简短汇总即可（导入成功的说清书名与主题、正在建立索引中），'
         + '不要重复罗列参数，也不要编造这里没有的主题。'
         + tail,
@@ -627,7 +671,12 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
       // 兜底文案按本轮真实可用的工具生成，不写死清单（理由见 tools.ts agentToolNames）；
       // read_evidence 是否已下发优先问接线层，没注入就退回「有没有回读依赖」这个近似信号
       default: return textOutcome(`未知工具「${name}」，未执行。只能调用 ${agentToolNames(
-        { webAllowed: input.policy?.webAllowed !== false },
+        {
+          webAllowed: input.policy?.webAllowed !== false,
+          // 没传政策（Lab 观测壳）时按沙箱现算，口径与 contextAssembly 派生 importAllowed 一致：
+          // 兜底文案报一件本轮压根没下发的工具，模型就会去调它、再吃一个未知工具，来回空转
+          importAllowed: input.policy?.importAllowed ?? !isImportGrantEmpty(input.importGrant),
+        },
         { readEvidence: deps.readEvidenceListed?.() ?? !!deps.loadToolTrace },
       ).join(' / ')}。`);
     }

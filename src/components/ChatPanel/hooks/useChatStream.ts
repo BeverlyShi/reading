@@ -10,6 +10,7 @@ import {
 } from '@/services/aiChatService';
 import type { WebCitation } from '@/services/citationLocator';
 import { sendMessageV2 } from '@/services/agentV2/appEntry';
+import type { ImportedBookCard } from '@/services/agentV2/protocol';
 import { useActiveSessionId } from '@/hooks/useActiveSessionId';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { environmentLabel } from '../chatUtils';
@@ -102,6 +103,9 @@ export function useChatStream(deps: {
 
     let partial = '';   // 已上屏的半截内容（软停止时以此为准落库）
     let stopped = false;
+    // 本轮已经落地的书（导入是写操作，取消不回滚）。累计在这里而不是从 messages 里回捞：
+    // 落库时机（onDone / 停止）要的是「这一轮到底导了什么」，那是本轮的事实，不是界面状态
+    const imported: ImportedBookCard[] = [];
 
     stopRef.current = () => {
       if (stopped) return;
@@ -115,7 +119,14 @@ export function useChatStream(deps: {
       controller.abort();
       if (partial.trim()) {
         // 半截回答保留：用户可基于它继续追问；upsert 按 id 覆盖占位
-        void saveMessage(convKey, 'assistant', partial, assistantId);
+        void saveMessage(convKey, 'assistant', partial, assistantId, undefined, undefined, imported);
+      } else if (imported.length > 0) {
+        // 一字未出，但书已经进书架了：**不能**把这条回答删掉。删了历史里就查无此事，
+        // 用户过两天回来只看到书架莫名多出一本。落一句实话，卡片照常挂在这条消息上。
+        const titles = imported.map(book => `《${book.title}》`).join('');
+        const note = `已导入 ${titles} 到书架；这一轮的回答被中止了。`;
+        setMessages(prev => prev.map(m => (m.id === assistantId ? { ...m, content: note } : m)));
+        void saveMessage(convKey, 'assistant', note, assistantId, undefined, undefined, imported);
       } else {
         // 一字未出就停：移除空占位，连同它的过程事件一起清掉，不留孤儿研究卡
         setMessages(prev => prev.filter(m => m.id !== assistantId));
@@ -144,6 +155,7 @@ export function useChatStream(deps: {
         // 不等 onDone——工具跑完就该看得见，回答还在吐字时卡片已经能点开了
         if (event.kind === 'books_imported' && event.books?.length) {
           const books = event.books;
+          imported.push(...books);
           setMessages(prev => prev.map(m => (
             m.id === assistantId
               ? { ...m, importedBooks: [...(m.importedBooks ?? []), ...books] }
@@ -178,7 +190,7 @@ export function useChatStream(deps: {
         setMessages(prev =>
           prev.map(m => m.id === assistantId ? { ...m, content: full, citations: citations.length ? citations : undefined, webCitations: webCitations.length ? webCitations : undefined } : m),
         );
-        await saveMessage(convKey, 'assistant', full, assistantId, citations);
+        await saveMessage(convKey, 'assistant', full, assistantId, citations, undefined, imported);
         // 落库之后才报「本轮已了结」：切走过的会话要靠重载历史才能看到这条回答，
         // 早报一步就会重载到一份还没有答案的历史
         onTurnSettled?.(convKey);
@@ -276,9 +288,12 @@ export function useChatStream(deps: {
 
     isSendingRef.current = true;
     setIsLoading(true);
-    // 就地清空旧回答（内容 + 引用 + 上轮导入的书卡片），流式重新填入；落库由 onDone 的 upsert 覆盖
+    // 就地清空旧回答（内容 + 引用），流式重新填入；落库由 onDone 的 upsert 覆盖。
+    // **书卡片不清**：重答重跑的是「答案」，不是已经发生的写操作——那些书此刻真的在书架里。
+    // 清掉再重跑，模型多半会照着同一份来源再导一次、撞上按路径查重，然后回一句
+    // 「已经在书架里了」——用户点「重新回答」得到的却是这么一句莫名其妙的话。
     setMessages(prev => prev.map(m => (
-      m.id === last.id ? { ...m, content: '', citations: undefined, importedBooks: undefined } : m
+      m.id === last.id ? { ...m, content: '', citations: undefined } : m
     )));
     // history 用内存态干净切出「本轮之前」（仅保留签名兼容；V2 记忆由仓库层加载）
     const history = all.slice(0, ui);

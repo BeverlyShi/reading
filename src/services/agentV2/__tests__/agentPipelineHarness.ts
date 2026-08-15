@@ -222,6 +222,7 @@ export function createPipeline(options: PipelineOptions): Pipeline {
       searchableBookIds: packet.searchableBookIds,
       bookTitles: packet.bookTitles,
       policy: packet.policy,
+      importGrant: packet.importGrant,
     },
     deps,
   );

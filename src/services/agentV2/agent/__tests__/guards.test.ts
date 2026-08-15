@@ -38,7 +38,7 @@ describe('createAgentGuards 预算', () => {
     guards.recordCall('search_book', '{"query":"a"}', []);
     guards.recordCall('search_web', '{"query":"b"}', []);
     guards.recordCall('fetch_url', '{"url":"https://x"}', []);
-    expect(guards.snapshot()).toEqual({ searchCalls: 2, pageReads: 1, totalTokens: 0 });
+    expect(guards.snapshot()).toEqual({ searchCalls: 2, pageReads: 1, importCalls: 0, totalTokens: 0 });
   });
 
   it('检索池耗尽触发 budget_exhausted', () => {
@@ -78,6 +78,60 @@ describe('createAgentGuards 预算', () => {
       maxSearchCalls: 12,
       maxPageReads: 6,
       tokenHardCap: 200_000,
+      maxImportCalls: 4,
     });
+  });
+});
+
+describe('createAgentGuards 动作类工具（写操作）', () => {
+  const IMPORT = 'import_to_bookshelf';
+  const sources = (...values: string[]) =>
+    JSON.stringify({ sources: values.map(value => ({ kind: 'file', value })) });
+
+  it('重复导入的措辞不再劝它换个说法再试一次', () => {
+    const guards = createAgentGuards(LIMITS);
+    guards.recordCall(IMPORT, sources('/x/a.pdf'), []);
+    const hit = guards.checkCall(IMPORT, sources('/x/a.pdf'));
+    expect(hit?.kind).toBe('dedup');
+    // 取材类那句「没拿到任何结果，请换措辞或换工具」在这里等于劝模型再写一次
+    expect(hit?.detail).not.toContain('没有拿到任何结果');
+    expect(hit?.detail).not.toContain('换措辞');
+    expect(hit?.detail).toContain('已经生效的写操作');
+  });
+
+  it('只换展示名不算新调用——那是装饰性字段，改一个字就绕开判重等于没判', () => {
+    const guards = createAgentGuards(LIMITS);
+    guards.recordCall(IMPORT, JSON.stringify({
+      sources: [{ kind: 'file', value: '/x/a.pdf', name: 'a.pdf' }],
+    }), []);
+    const hit = guards.checkCall(IMPORT, JSON.stringify({
+      sources: [{ kind: 'file', value: '/x/a.pdf', name: '深度工作' }],
+    }));
+    expect(hit?.kind).toBe('dedup');
+  });
+
+  it('来源顺序不同也是同一次调用', () => {
+    const guards = createAgentGuards(LIMITS);
+    guards.recordCall(IMPORT, sources('/x/a.pdf', '/x/b.pdf'), []);
+    expect(guards.checkCall(IMPORT, sources('/x/b.pdf', '/x/a.pdf'))?.kind).toBe('dedup');
+  });
+
+  it('换了来源就是新调用，照常放行', () => {
+    const guards = createAgentGuards(LIMITS);
+    guards.recordCall(IMPORT, sources('/x/a.pdf'), []);
+    expect(guards.checkCall(IMPORT, sources('/x/c.pdf'))).toBeNull();
+  });
+
+  it('写操作单独计数、单独封顶，且不触发强制收口', () => {
+    const guards = createAgentGuards({ ...LIMITS, maxImportCalls: 2 });
+    guards.recordCall(IMPORT, sources('/x/a.pdf'), []);
+    guards.recordCall(IMPORT, sources('/x/b.pdf'), []);
+    expect(guards.snapshot()).toMatchObject({ importCalls: 2, searchCalls: 0 });
+
+    const capped = guards.checkCall(IMPORT, sources('/x/c.pdf'));
+    expect(capped?.kind).toBe('import_capped');
+    expect(capped?.detail).toContain('导入内容');
+    // 收口是取材预算的语义：为一次写操作把整轮对话掐停是另一回事
+    expect(guards.checkClosure(1)).toBeNull();
   });
 });

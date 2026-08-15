@@ -198,9 +198,10 @@ export function buildAgentTools(
   // 回查自家会话记录不受来源政策管辖：book_only 限制的是「去哪里取外部材料」，
   // 不是「能不能想起自己刚才说过什么」
   tools.push(readConversationTool());
-  // 导入同理不受来源政策管辖：它是「把用户给的东西收进书架」的动作，不是取材来源。
-  // book_only 的用户照样可以拖一本 PDF 进来说「导入」
-  tools.push(importToBookshelfTool());
+  // 导入不受**来源**政策管辖（book_only 的用户照样可以拖一本 PDF 进来说「导入」），但受
+  // importAllowed 管辖：本轮用户既没给附件也没给链接时它没有任何作用对象，摆出去只会诱导
+  // 模型凭空编一个来源，然后吃一个 import_denied 白花一轮
+  if (policy.importAllowed) tools.push(importToBookshelfTool());
   if (opts.readEvidence) tools.push(readEvidenceTool());
   return tools;
 }
@@ -211,12 +212,25 @@ export function buildAgentTools(
  * 判定回读不通、转头重新检索一遍。判据与 buildAgentTools 保持一致由单测对拍。
  */
 export function agentToolNames(
-  policy: Pick<AgentToolPolicy, 'webAllowed'>,
+  policy: Pick<AgentToolPolicy, 'webAllowed' | 'importAllowed'>,
   opts: { readEvidence?: boolean } = {},
 ): string[] {
   const names = [SEARCH_BOOK];
   if (policy.webAllowed) names.push(SEARCH_WEB, FETCH_URL);
-  names.push(READ_CONVERSATION, IMPORT_TO_BOOKSHELF);
+  names.push(READ_CONVERSATION);
+  if (policy.importAllowed) names.push(IMPORT_TO_BOOKSHELF);
   if (opts.readEvidence) names.push(READ_EVIDENCE);
   return names;
 }
+
+/**
+ * 动作类工具：调用即改变用户的数据，做错了会留痕。
+ *
+ * 取材类（检索 / 读页 / 回读 / 回查会话）做错了不留痕，所以护栏对它们的口径是「换个说法再试」；
+ * 对动作类那句话是**在劝模型再写一次**，必须分开（见 guards.ts 的去重文案）。
+ *
+ * 刻意只做一个集合、不做 `kind` 枚举：下一个动作工具（删书 / 改主题 / 导出）继承不了导入这
+ * 四条纪律——「要有作用对象才下发」对删书是「书架非空」，「来源验真」对删书更无从谈起。
+ * 现在把纪律钉在枚举上，第二个动作工具来时大概率要拆。等它真出现，seam 自己会显形。
+ */
+export const ACTION_TOOLS: ReadonlySet<string> = new Set([IMPORT_TO_BOOKSHELF]);

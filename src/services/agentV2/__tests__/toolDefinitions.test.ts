@@ -9,8 +9,9 @@ import {
   SEARCH_WEB,
 } from '../agent/tools';
 
-function schemas(policy: { webAllowed: boolean; multiBook: boolean }) {
-  return buildAgentTools(policy) as Array<{
+function schemas(policy: { webAllowed: boolean; multiBook: boolean; importAllowed?: boolean }) {
+  // 这一组用例关心的是来源政策与 bookId 旋钮；导入的下发判据有独立用例，默认给放行
+  return buildAgentTools({ importAllowed: true, ...policy }) as Array<{
     function: {
       name: string;
       parameters: { properties: Record<string, unknown>; required: string[] };

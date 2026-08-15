@@ -35,7 +35,7 @@ describe('assembleTaskPacket', () => {
 
   it('单书会话 multiBook=false，webAllowed 缺省为真', () => {
     const packet = assembleTaskPacket(BASE);
-    expect(packet.policy).toEqual({ webAllowed: true, multiBook: false });
+    expect(packet.policy).toEqual({ webAllowed: true, multiBook: false, importAllowed: false });
     // 不传召回记忆 = 无摘要 + 空轮次（Lab / 单测路径行为不变）
     expect(packet.recalledMemories).toEqual({ recentTurns: [] });
   });

@@ -11,6 +11,7 @@ import { getDb } from './db';
 import { isTauri } from './env';
 import { clearLedger } from './aiChatLedgerStore';
 import type { AIChatMessage, Citation } from './aiChatService';
+import type { ImportedBookCard } from './agentV2/protocol';
 
 /**
  * 每次携带最近 N 轮（user+assistant 各算 1 条）；loadHistory 默认取 N*2 条。
@@ -30,11 +31,23 @@ function parseCitationsColumn(raw: string | null): Citation[] | undefined {
   }
 }
 
+/** 同一口径解析 imported_books 列：坏值/旧行 NULL → undefined，不影响历史加载 */
+function parseImportedBooksColumn(raw: string | null): ImportedBookCard[] | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? (parsed as ImportedBookCard[]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 interface HistoryRow {
   id: string;
   role: string;
   content: string;
   citations: string | null;
+  imported_books: string | null;
   created_at: number;
   env: string | null;
 }
@@ -45,6 +58,7 @@ function toMessage(r: HistoryRow): AIChatMessage {
     role: r.role as 'user' | 'assistant',
     content: r.content,
     citations: parseCitationsColumn(r.citations),
+    importedBooks: parseImportedBooksColumn(r.imported_books),
     createdAt: r.created_at,
     ...(r.env ? { env: r.env } : {}),
   };
@@ -55,7 +69,7 @@ export async function loadHistory(conversationKey: string, limit = HISTORY_ROUND
   try {
     const db = await getDb();
     const rows = await db.select<HistoryRow[]>(
-      `SELECT id, role, content, citations, created_at, env
+      `SELECT id, role, content, citations, imported_books, created_at, env
          FROM ai_conversations
         WHERE conversation_id = ?
         ORDER BY created_at DESC
@@ -83,7 +97,7 @@ export async function loadHistoryBefore(
   try {
     const db = await getDb();
     const rows = await db.select<HistoryRow[]>(
-      `SELECT id, role, content, citations, created_at, env
+      `SELECT id, role, content, citations, imported_books, created_at, env
          FROM ai_conversations
         WHERE conversation_id = ? AND created_at < ?
         ORDER BY created_at DESC
@@ -104,19 +118,28 @@ export async function saveMessage(
   id: string = crypto.randomUUID(),
   citations?: Citation[],
   env?: string,
+  /** 本轮导入落地的书卡片（v73）。写操作必须留痕：卡片只活在内存里，刷新一次就成了无头账 */
+  importedBooks?: ImportedBookCard[],
 ): Promise<void> {
   if (!isTauri()) return;
   try {
     const db = await getDb();
     const citationsJson = citations && citations.length > 0 ? JSON.stringify(citations) : null;
+    const importedJson = importedBooks && importedBooks.length > 0 ? JSON.stringify(importedBooks) : null;
     // 按 id upsert：撞 id 时只覆盖内容与引用、保留 created_at（消息顺序不变）——
     // 支撑「重新回答」就地覆盖旧回答与「停止生成」的半截落库；对现有新 id 调用幂等无害。
     // env 刻意不进 SET 子句：重答复用同一对 user/assistant id，而重答那一路不带 env，
     // 一旦覆盖就会把用户当初发问的环境抹成空，分隔线随之消失。
+    // imported_books 用 COALESCE 合并而不是直接覆盖：重答重跑的是「答案」，不是已经发生的
+    // 写操作——那一路不带卡片，直接覆盖就等于把书架里真实存在的书从历史里抹掉。
     await db.execute(
-      `INSERT INTO ai_conversations (id, conversation_id, role, content, citations, created_at, env) VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET content = excluded.content, citations = excluded.citations`,
-      [id, conversationKey, role, content, citationsJson, Date.now(), env ?? null],
+      `INSERT INTO ai_conversations (id, conversation_id, role, content, citations, imported_books, created_at, env)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         content = excluded.content,
+         citations = excluded.citations,
+         imported_books = COALESCE(excluded.imported_books, ai_conversations.imported_books)`,
+      [id, conversationKey, role, content, citationsJson, importedJson, Date.now(), env ?? null],
     );
   } catch (e) {
     console.warn('[aiChat] 写入消息失败:', e);

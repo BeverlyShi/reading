@@ -15,6 +15,7 @@
 
 import { sliceByCodePoints } from '../tokens';
 import type { RetrievalGrant, RollingSummaryState, TaskScope } from '../protocol';
+import { collectImportGrant, isImportGrantEmpty, type ImportGrant } from './importGrant';
 import type { AgentToolPolicy } from './types';
 
 /**
@@ -132,6 +133,11 @@ export interface FrozenTaskPacket {
   topicMemberBooks: Record<string, string[]>;
   policy: AgentToolPolicy;
   /**
+   * 本轮导入沙箱：用户自己给过的文件路径与链接。与 retrievalGrant 同一个定位——运行时权限点，
+   * 工具执行器按它拦 sources，越界返回 import_denied（见 importGrant.ts）。
+   */
+  importGrant: ImportGrant;
+  /**
    * 本次工具可碰的书 id 全集 = 检索沙箱。**不等于** bookContext.books——后者是给模型看的
    * 书目展示（焦点书 ∪ 全库清单），这里才是权限边界。
    */
@@ -228,6 +234,13 @@ export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPa
       })),
   };
 
+  // 导入沙箱与检索沙箱同源同时机：都在提问时冻好，循环内不再变。它取的是**用户说过的话**
+  // （本轮问题 + 近期轮次里 user 侧那些），所以本模块自己就能算，不用接线层再喂一份。
+  const importGrant = collectImportGrant({
+    question: input.question,
+    recentTurns: recalledMemories.recentTurns,
+  });
+
   return {
     question: trimmed(input.question),
     bookContext: { books },
@@ -245,7 +258,11 @@ export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPa
       // scope_denied 再退回不带 bookId 的检索——白花一轮，而结果与直接不给旋钮一样。
       webAllowed: input.policy?.webAllowed ?? true,
       multiBook: allowedBookIds.length > 1,
+      // 同 multiBook：政策位由沙箱派生，不由调用方声明。没有可导入的东西却把工具摆出去，
+      // 模型只能凭空编一个来源，而那正是 import_denied 要拦的事——不如不给
+      importAllowed: !isImportGrantEmpty(importGrant),
     },
+    importGrant,
     searchableBookIds: allowedBookIds,
     bookTitles,
     researchSessionId: input.researchSessionId,

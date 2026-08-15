@@ -39,8 +39,12 @@ export interface ToolExecOutcome {
  * - `webAllowed=false`：用户显式 book_only，search_web / fetch_url 根本不进工具列表——
  *   不给模型「调用了再被拒」的机会，省一整轮往返；
  * - `multiBook=false`：检索范围只有一本书，bookId 参数对模型没有意义，schema 里不出现。
+ * - `importAllowed=false`：本轮没有任何可导入的东西（用户既没给附件也没给链接），
+ *   import_to_bookshelf 不进工具列表——同 read_evidence 的判据：没有作用对象的工具摆上去，
+ *   只会诱导模型空调一轮；而它恰好又是这条循环里唯一会改用户数据的工具。
  */
 export interface AgentToolPolicy {
   webAllowed: boolean;
   multiBook: boolean;
+  importAllowed: boolean;
 }
