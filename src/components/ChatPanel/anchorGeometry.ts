@@ -16,8 +16,19 @@ export const BALL = 56;
 export const BALL_INSET = 24;
 /** 浮窗形态的目标高度，视口不够高时按视口收 */
 export const FLOAT_H = 720;
+/**
+ * 矮视口下浮窗最多占视口高度的比例。上限若取满 vh - MARGIN*2，面板会顶天立地：
+ * 上下只剩 12px 的缝（底下正文漏出来像裂缝），且 top 的夹取区间收成一个点，垂直拖动完全失效。
+ * 收到 85% 才同时留得住呼吸留白和拖动余地。
+ */
+export const FLOAT_MAX_VH_RATIO = 0.85;
 /** 浮窗离视口边缘的最小留白 */
 export const MARGIN = 12;
+/**
+ * 浮窗顶部让位：工作台顶栏 h-11(44px) 是 z-50，压在 z-40 的面板之上——浮窗要是钻到它底下，
+ * 顶栏底边线会横在面板上，拖动把手（标题栏）也被盖住点不到。顶边一律停在顶栏下沿 + MARGIN。
+ */
+export const FLOAT_TOP_INSET = 44 + MARGIN;
 /** 左右吸附带宽度：拖动中指针进入即预告「松手停靠为侧栏」 */
 export const SNAP = 56;
 /** 超过此位移才算拖动——不到阈值仍算点击，「挪一下球」不能把面板顺手开了 */
@@ -51,14 +62,14 @@ function clamp(v: number, min: number, max: number): number {
  * 面板比视口还宽/高时 max 会小于 min，故上界再兜一层 Math.max——夹取绝不返回负坐标。
  */
 export function floatRect(anchor: BallPoint, width: number, vw: number, vh: number): FloatRect {
-  const height = Math.min(FLOAT_H, vh - MARGIN * 2);
+  const height = Math.min(FLOAT_H, vh - FLOAT_TOP_INSET - MARGIN, Math.round(vh * FLOAT_MAX_VH_RATIO));
   const toRight = anchor.x < vw / 2;
   const toBottom = anchor.y < vh / 2;
   const left = toRight ? anchor.x - BALL / 2 : anchor.x + BALL / 2 - width;
   const top = toBottom ? anchor.y - BALL / 2 : anchor.y + BALL / 2 - height;
   return {
     left: clamp(left, MARGIN, Math.max(MARGIN, vw - width - MARGIN)),
-    top: clamp(top, MARGIN, Math.max(MARGIN, vh - height - MARGIN)),
+    top: clamp(top, FLOAT_TOP_INSET, Math.max(FLOAT_TOP_INSET, vh - height - MARGIN)),
     width,
     height,
     transformOrigin: `${toBottom ? 'top' : 'bottom'} ${toRight ? 'left' : 'right'}`,
