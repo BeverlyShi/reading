@@ -672,6 +672,56 @@ async function loadResearchSessions(limit = 100) {
   }
 }
 
+/**
+ * 证据别名解析：src_N → 库里那条候选证据（snippet / 出处 / 来源类型）。
+ *
+ * trace 里的工具结果常常只剩一串 `src_1、src_2`——那是模型后面引用的抓手，但「引的那段
+ * 到底写了什么」不在 trace 里，只在 agent_search_candidates 表里（别名即 src_{alias_ordinal}）。
+ * 轨迹视图拿这份映射把别名就地展开，否则那一栏等于什么都没说。
+ *
+ * 与 /api/conversations 同一个降级态度：库打不开、表不存在、会话查不到，一律 200 + 空映射，
+ * 不 500——别名解析是锦上添花，没有它轨迹照常能看（前端会注明「别名原文不可用」）。
+ *
+ * 全量原始结果表 agent_tool_traces 只保 24 小时，本端点不碰它：候选表是长期留存的那一份。
+ */
+function loadEvidenceAliases(researchSessionId) {
+  let db;
+  try {
+    db = new DatabaseSync(RAG_DB_PATH, { readOnly: true });
+  } catch (error) {
+    return { researchSessionId, aliases: {}, error: `sqlite 打开失败：${error instanceof Error ? error.message : String(error)}` };
+  }
+  try {
+    const rows = db.prepare(
+      `SELECT candidate_ref, alias_ordinal, snippet, source_facts, source_type, citable
+         FROM agent_search_candidates
+        WHERE research_session_id = ?
+        ORDER BY alias_ordinal ASC`,
+    ).all(researchSessionId);
+    const aliases = {};
+    for (const row of rows) {
+      let sourceFacts = {};
+      try {
+        sourceFacts = JSON.parse(row.source_facts) ?? {};
+      } catch {
+        // source_facts 损坏：仍给出摘录，只是出处留空。
+      }
+      aliases[`src_${row.alias_ordinal}`] = {
+        candidateRef: row.candidate_ref,
+        snippet: row.snippet,
+        sourceFacts,
+        sourceType: row.source_type,
+        citable: row.citable === 1,
+      };
+    }
+    return { researchSessionId, aliases };
+  } catch (error) {
+    return { researchSessionId, aliases: {}, error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    db.close();
+  }
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   try {
@@ -978,6 +1028,15 @@ const server = createServer(async (req, res) => {
     }
     if (url.pathname === '/api/conversations') {
       sendJson(res, 200, await loadAllConversations());
+      return;
+    }
+    if (url.pathname === '/api/evidence') {
+      const researchSessionId = url.searchParams.get('researchSessionId') ?? '';
+      if (!/^[\w:-]{4,128}$/.test(researchSessionId)) {
+        sendJson(res, 400, { error: '缺少或非法 researchSessionId' });
+        return;
+      }
+      sendJson(res, 200, loadEvidenceAliases(researchSessionId));
       return;
     }
     if (url.pathname === '/api/research-sessions') {
