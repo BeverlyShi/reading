@@ -1,6 +1,6 @@
 # 研究画布（ConversationCanvas）
 
-> **最后核实：2026-08-16（大纲节点复用现成完整卡）** · 研究主题镜头不再把子级或存量无 `archetype` 的大纲簇渲成旧 `clusterTitleNode`/子话题胶囊；`canvasTree.isCardStack(c, outlineMode)` 是单一判定，`useCanvasNodes`、`useIslandLayout`、`useCanvasEdges` 同时据此切到现有 `CanvasNode` 完整卡、完整卡估高和卡头连线端点。单书旧群岛继续保持「顶层 card 为完整卡、子簇为胶囊」的兼容口径。以下同日及更早核实记录均为历史背景。
+> **最后核实：2026-08-16（大纲节点复用现成完整卡）** · 研究主题镜头不再按旧 `archetype` 或层级把任何大纲簇渲成 `clusterTitleNode`/子话题胶囊；`canvasTree.isCardStack(c, outlineMode)` 是单一判定，`useCanvasNodes`、`useIslandLayout`、`useCanvasEdges` 同时据此切到现有 `CanvasNode` 完整卡、完整卡估高和卡头连线端点。单书旧群岛继续保持「顶层 card 为完整卡、子簇为胶囊」的兼容口径。以下同日及更早核实记录均为历史背景。
 
 > **最后核实：2026-08-16（大纲交互收敛）** · 研究主题镜头以现有岛/卡片作为大纲的主要编辑面：章节岛头显示独立于空间坐标的章序，并提供显式上移/下移；正式章节隐藏旧「解散簇」和空岛删除动作，画布右键菜单隐藏会重建章节的「整理 · 重新分组」。固定研究侧栏的 `OutlinePanel` 降为只读目录，只保留折叠、画布定位、整纲/单章文章生成、Agent 最近变更与撤销；改名、新增、结构移动、材料与关系展开统一回到画布岛和卡片，数据仍直接读取同一份 island/cluster/material/edge，不新增同步层。章节岛内布局按结构分成两态：纯一级观点固定为完整卡片单列且不生成站点/连线，出现父子观点才复用树形干支脉络；旧书籍群岛的纯一级双列平铺保持不变。以下为历史核实记录。
 

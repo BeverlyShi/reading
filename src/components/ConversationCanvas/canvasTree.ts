@@ -28,12 +28,12 @@ export function sourceKeyOf(c: CanvasCluster): string {
 /**
  * 该簇在群岛概览是否直接复用完整 CanvasNode 卡片。
  * 单书旧群岛维持「只有顶层 card 是完整卡」的兼容口径；研究主题的大纲镜头里，
- * 所有 card（含子级）以及缺少 archetype 的存量大纲簇都必须走完整卡片，不能退回旧 pill。
+ * archetype 只是旧画布版式标签，不得再改变大纲卡片形态——所有簇一律走完整卡片。
  * 渲染（useCanvasNodes）、布局占位（useIslandLayout）、连线端点（useCanvasEdges）
  * 三处必须用同一判定，否则边挂错节点 / 槽位与实际渲染不符。
  */
 export function isCardStack(c: CanvasCluster, outlineMode = false): boolean {
-  if (outlineMode) return c.archetype === 'card' || c.archetype == null;
+  if (outlineMode) return true;
   return c.archetype === 'card' && c.parentClusterId == null;
 }
 

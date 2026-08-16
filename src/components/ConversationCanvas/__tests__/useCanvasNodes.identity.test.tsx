@@ -111,6 +111,13 @@ describe('useCanvasNodes · 跨渲染节点身份稳定', () => {
   // （用 spread 只覆盖目标字段），模拟真实场景下这些字段由上游 memo 稳定提供——
   // 第一层 baseNodes 因而不重算，纯粹考察第二层装饰缓存的行为。
 
+  it('研究主题把旧 archetype 簇也装配成完整 CanvasNode', () => {
+    const opts = baseOpts({ scope: { kind: 'project', id: 'p1' } });
+    const { result } = renderHook(() => useCanvasNodes(opts));
+    expect(result.current.find(n => n.id === 'n2')?.type).toBe('canvasNode');
+    expect(result.current.some(n => n.id === cluNodeId('c2') && n.type === 'conclusionCard')).toBe(false);
+  });
+
   it('同批输入重渲染两次：每个节点对象恒等', () => {
     const opts = baseOpts();
     const { result, rerender } = renderHook((o) => useCanvasNodes(o), { initialProps: opts });

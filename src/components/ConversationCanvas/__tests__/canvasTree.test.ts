@@ -29,9 +29,10 @@ const shape = (nodes: ClusterTreeNode[]): unknown[] =>
   nodes.map(n => (n.children.length ? [n.id, shape(n.children)] : n.id));
 
 describe('isCardStack（大纲节点复用完整卡片）', () => {
-  it('研究主题中 card 子级和存量无 archetype 节点都走完整 CanvasNode', () => {
+  it('研究主题中所有层级和旧 archetype 节点都走完整 CanvasNode', () => {
     expect(isCardStack(cluster('child', { archetype: 'card', parentClusterId: 'parent' }), true)).toBe(true);
     expect(isCardStack(cluster('legacy', { archetype: null }), true)).toBe(true);
+    expect(isCardStack(cluster('legacy-child', { archetype: 'points', parentClusterId: 'parent' }), true)).toBe(true);
   });
 
   it('单书旧群岛仍只把顶层 card 渲成完整卡片', () => {
