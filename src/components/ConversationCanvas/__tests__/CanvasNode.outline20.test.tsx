@@ -128,3 +128,26 @@ describe('CanvasNode · 陈述句完整展示（PRD 12.4 / 12.7）', () => {
     expect(shellOf(long).className).not.toContain('h-10');
   });
 });
+
+describe('CanvasNode · 空 detail 的大纲卡（detail_json = NULL）', () => {
+  // Agent 建的大纲节点 detail_json 恒为 NULL（lib.rs create_node）——必须走完整卡壳，
+  // 不得掉进「旧节点无 detail」的 112px 截断小胶囊兼容回退。
+  it('detail 为 null 且有陈述句 → 渲完整卡壳，不进小胶囊回退', () => {
+    render(card({ detail: null }));
+    const shell = shellOf('陈述句');
+    expect(shell).toBeTruthy(); // 小胶囊回退无 overflow-hidden 卡壳层
+    expect(shell.className).toContain('canvas-card-shell');
+    expect(screen.getByText('陈述句').className).not.toContain('truncate');
+  });
+
+  it('detail 为 null 的卡底入口照常可用（材料 + 关系）', () => {
+    render(card({ detail: null, relationCount: 2, materials: [{ id: 'm1', content: '材料一' }] }));
+    expect(screen.getByText(/1 条材料/)).toBeTruthy();
+    expect(screen.getByText(/2 条关系/)).toBeTruthy();
+  });
+
+  it('无 cardTitle 的存量旧节点仍走原兼容回退（行为不变）', () => {
+    render(card({ detail: null, cardTitle: undefined }));
+    expect(screen.getByText('陈述句').closest('.overflow-hidden')).toBeNull();
+  });
+});

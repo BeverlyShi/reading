@@ -106,8 +106,14 @@ function FusedBody({ fused }: { fused: FusedSection[] }) {
   );
 }
 
+// 大纲 2.0：Agent 建的大纲节点 detail_json 恒为 NULL（见 lib.rs create_node），卡内容只有陈述句。
+// 这类卡必须走完整卡壳渲染，故补一个合法空 detail；只读共享安全（编辑路径均以展开新对象落库）。
+const EMPTY_CARD_DETAIL: NodeDetail = { role: 'point', summary: '', sections: [] };
+
 function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<CanvasRFNode>) {
-  const detail = data.detail;
+  // 带陈述句的卡（cardTitle 非空）不允许掉进下面的「旧节点无 detail」小胶囊回退——
+  // 那是给存量老数据的兼容层，大纲节点进去会渲成 112px 截断胶囊且与布局估高不符（行距拉空）。
+  const detail = data.detail ?? (data.cardTitle != null ? EMPTY_CARD_DETAIL : null);
   const selected = data.selected ?? rfSelected;
   const editable = !!data.editable;
   const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
