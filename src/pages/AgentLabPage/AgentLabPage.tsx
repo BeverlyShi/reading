@@ -422,7 +422,7 @@ export function AgentLabPage() {
   }
 
   return (
-    <div className="h-full flex flex-col bg-background">
+    <div className="h-full flex flex-col overflow-y-auto bg-background">
       {/* 顶部控制条 */}
       <div className="shrink-0 border-b border-border px-4 py-2.5 flex flex-wrap items-center gap-3">
         <h1 className="text-sm font-semibold shrink-0">Agent Lab</h1>
@@ -677,7 +677,7 @@ export function AgentLabPage() {
       />
 
       {/* 左右双栏 */}
-      <div className="flex-1 min-h-0 flex">
+      <div className="flex-1 min-h-[60vh] flex">
         {/* 左栏：用户视角 */}
         <div className="w-1/2 min-w-0 border-r border-border flex flex-col">
           <div className="shrink-0 p-3 border-b border-border space-y-2">
