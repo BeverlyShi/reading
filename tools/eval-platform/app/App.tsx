@@ -2,7 +2,8 @@ import type { TraceRecord, TraceSpan } from "@evilmartians/agent-prism-types";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { demoTraceEvents } from "./adapter/fixtures";
+import { allFixtureEvents } from "./adapter/fixtures";
+import type { EvidenceAliasMap } from "./adapter/registry";
 import { traceRecordsToSpans } from "./adapter/traceRecordsToSpans";
 import { TraceViewer, type TraceViewerData } from "./agent-prism";
 
@@ -65,6 +66,39 @@ interface TraceResponse {
   truncated?: boolean;
 }
 
+interface EvidenceResponse {
+  researchSessionId?: string;
+  aliases?: EvidenceAliasMap;
+  error?: string;
+}
+
+/** 一次 trace 里的研究会话通常只有一两个；设个上限，免得畸形数据把服务打满 */
+const EVIDENCE_SESSION_LIMIT = 8;
+
+/**
+ * 工具结果里的 `src_N` 要展开成摘录原文，得回库里查——按事件自带的 researchSessionId
+ * 逐个会话拉一份映射。查不到（会话记录已清理）就是空映射，适配器那边会注明原因，不报错。
+ */
+async function loadEvidenceAliases(events: readonly unknown[]): Promise<Record<string, EvidenceAliasMap>> {
+  const sessionIds = [
+    ...new Set(
+      events
+        .map(event => (event as { researchSessionId?: unknown } | null)?.researchSessionId)
+        .filter((id): id is string => typeof id === "string" && id.length > 0),
+    ),
+  ].slice(0, EVIDENCE_SESSION_LIMIT);
+
+  const entries = await Promise.all(
+    sessionIds.map(async id => {
+      const response = await fetchJson<EvidenceResponse>(
+        `/api/evidence?researchSessionId=${encodeURIComponent(id)}`,
+      ).catch(() => undefined);
+      return [id, response?.aliases ?? {}] as const;
+    }),
+  );
+  return Object.fromEntries(entries);
+}
+
 /** 四态取数：空闲 / 加载中 / 到手 / 出错——每一态都有对应的界面，不留白屏 */
 type Loadable<T> =
   | { state: "idle" }
@@ -97,7 +131,7 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const DEMO_SPANS: TraceSpan[] = traceRecordsToSpans(demoTraceEvents());
+const DEMO_SPANS: TraceSpan[] = traceRecordsToSpans(allFixtureEvents());
 
 function countSpans(spans: TraceSpan[]): number {
   return spans.reduce((acc, span) => acc + 1 + countSpans(span.children ?? []), 0);
@@ -141,6 +175,7 @@ export default function App() {
   const [conversationId, setConversationId] = useState<string>();
 
   const [trace, setTrace] = useState<Loadable<TraceResponse>>(IDLE);
+  const [aliases, setAliases] = useState<Record<string, EvidenceAliasMap>>({});
   // 连点两个数据源时后到的响应可能是先发的那个，用序号把过期结果丢掉。
   const traceSeq = useRef(0);
 
@@ -169,9 +204,14 @@ export default function App() {
   const loadTrace = useCallback(async (query: string) => {
     const seq = ++traceSeq.current;
     setTrace({ state: "loading" });
+    setAliases({});
     try {
       const value = await fetchJson<TraceResponse>(`/api/trace?${query}`);
-      if (seq === traceSeq.current) setTrace({ state: "ready", value });
+      if (seq !== traceSeq.current) return;
+      setTrace({ state: "ready", value });
+      // 别名映射是轨迹的补充料，慢一步到、或者压根没到，都不影响树先画出来。
+      const loaded = await loadEvidenceAliases(value.events ?? []);
+      if (seq === traceSeq.current) setAliases(loaded);
     } catch (error) {
       if (seq === traceSeq.current) setTrace({ state: "error", message: messageOf(error) });
     }
@@ -210,14 +250,16 @@ export default function App() {
 
   const spans = useMemo(() => {
     if (tab === "demo") return DEMO_SPANS;
-    return trace.state === "ready" ? traceRecordsToSpans(trace.value.events ?? []) : [];
-  }, [tab, trace]);
+    return trace.state === "ready"
+      ? traceRecordsToSpans(trace.value.events ?? [], { aliasesBySession: aliases })
+      : [];
+  }, [tab, trace, aliases]);
 
   const badge = tab === "demo" ? "合成样例" : tab === "run" ? "评测 run" : "日常对话";
   const data = useMemo(() => toViewerData(spans, badge), [spans, badge]);
 
   const truncated = tab !== "demo" && trace.state === "ready" && trace.value.truncated === true;
-  const eventCount = tab === "demo" ? demoTraceEvents().length : trace.state === "ready" ? (trace.value.events ?? []).length : 0;
+  const eventCount = tab === "demo" ? allFixtureEvents().length : trace.state === "ready" ? (trace.value.events ?? []).length : 0;
 
   return (
     <div className="flex h-full flex-col">

@@ -26,7 +26,7 @@ import {
   str,
   type TraceEvent,
 } from "./conventions";
-import { lookupDecoration } from "./registry";
+import { lookupDecoration, type DecorationContext } from "./registry";
 
 /** 归入调用的成员事件 kind（context 是锚点，不在此列） */
 const CALL_PART_KINDS = new Set(["prompt_estimate", "timing", "usage", "llm_output"]);
@@ -184,6 +184,7 @@ export function buildLlmCallSpan(
   call: LlmCall,
   id: string,
   messages: ContextMessage[] | undefined,
+  ctx: DecorationContext = {},
 ): TraceSpan {
   const members = [call.anchor, ...call.parts.values()];
   const usage = call.parts.get("usage");
@@ -210,7 +211,10 @@ export function buildLlmCallSpan(
     duration,
     status: "success",
     input: formatContextInput(call.anchor, messages),
-    output: output ? lookupDecoration(output)?.output?.(output) : undefined,
+    // 输出侧仍走 llm_output 的注册表条目：合并只是换了个壳，输出口径不该在这里分叉。
+    output: output
+      ? lookupDecoration(output)?.output?.(output, ctx)
+      : "这次调用还没落到 llm_output（超时/报错，或 trace 只落了输入侧与用量）。",
     tokensCount: (usage ? eventTokens(usage) : undefined) ?? (output ? eventTokens(output) : undefined),
     attributes: eventAttributes(merged),
     // 合并前的原始事件逐条留在 Raw 面板：聚合是给人看的，取证还得看原文。

@@ -135,13 +135,14 @@ describe("常规事件流：两问一棵树", () => {
 
     const retrieval = findByTitle(leaves(first), "检索");
     expect(retrieval.type).toBe("retrieval");
-    expect(retrieval.input).toBe("迁徙动机 小镇青年");
-    expect(retrieval.output).toContain("命中 2 条");
+    expect(retrieval.input).toContain("迁徙动机 小镇青年");
+    expect(retrieval.output).toContain("命中：2 条");
   });
 
-  it("没登记的 kind 混在正常事件里照样成节点", () => {
-    const gate = findByTitle(leaves(second), "research_tool_gate");
-    expect(gate.type).toBe("unknown");
+  it("工具闸门这类过程事件同样有输入输出（裁决全量进 output）", () => {
+    const gate = findByTitle(leaves(second), "工具闸门 · import_to_bookshelf");
+    expect(gate.type).toBe("guardrail");
+    expect(gate.output).toContain("来源在白名单内");
     expect(JSON.parse(gate.raw)).toMatchObject({ toolGateInfo: { verdict: "pass" } });
   });
 
@@ -161,7 +162,7 @@ describe("常规事件流：两问一棵树", () => {
 
   it("终态与出口校验归收口", () => {
     const closing = findByTitle(second.children ?? [], "收口与交付");
-    expect(childTitles(closing)).toEqual(["agent_loop · final", "运行时 · task_partial"]);
+    expect(childTitles(closing)).toEqual(["循环终局 · answer", "终态 · partial"]);
   });
 });
 

@@ -245,7 +245,8 @@ describe("聚合成 span：一次模型调用就是轨迹上一个节点", () =>
     const halfCall = findByTitle(round0.children ?? [], "模型调用 · Agent 循环");
     expect(halfCall.tokensCount).toBe(1380);
     expect(halfCall.input).toContain("共 3 条消息");
-    expect(halfCall.output).toBeUndefined();
+    // 输出侧还没落盘也要挑明原因，不留空白面板（见 registryCoverage.test.ts 的不变量）。
+    expect(halfCall.output).toContain("还没落到 llm_output");
   });
 });
 
@@ -344,8 +345,11 @@ describe("状态上浮：折叠着也能看出这棵树里有没有被拦下的�
   });
 
   it("没有 warning 的容器保持 success，不被别处的 warning 传染", () => {
-    expect(findByTitle(first.children ?? [], "开局 · 冻结与上下文").status).toBe("success");
     expect(findByTitle(first.children ?? [], "第 0 轮 · 启动").status).toBe("success");
+  });
+
+  it("记账单砍掉过片段时开局整体标 warning（「相关但装不下」是要被看见的事）", () => {
+    expect(findByTitle(first.children ?? [], "开局 · 冻结与上下文").status).toBe("warning");
   });
 
   it("写操作（导入）与强制收口同样把整棵树标成 warning", () => {
