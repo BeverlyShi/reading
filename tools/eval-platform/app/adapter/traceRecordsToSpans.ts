@@ -1,0 +1,258 @@
+/**
+ * traceRecordsToSpans.ts — 兜底层：把大平表事件流（TraceRecord NDJSON）转成 AgentPrism 的
+ * TraceSpan 树。
+ *
+ * 这一层的承诺是**开放性**：每条事件无条件产出一个 span，raw 是整条事件的完整 JSON，标量
+ * 字段机械进属性表——注册表没登记过的 kind、甚至 TraceRecord 类型里压根不存在的新 kind，
+ * 照样是轨迹上一个完整可检查的节点。旧平台逐 kind 手写渲染、认不出就显示 120 字截断 JSON
+ * 的病根，就断在这里。
+ *
+ * 三层分工：本文件（兜底）→ conventions.ts（认字段名）→ registry.ts（认 kind，可选皮肤）。
+ *
+ * 挂树口径沿用旧平台（index.html sectionOfEvent / attachResearchRounds）：一问一棵树，
+ * 树根是 agent_invocation，根下是「开局 → 第 N 轮 … → 收口」。
+ */
+
+import type { TraceSpan } from "@evilmartians/agent-prism-types";
+
+import {
+  asRecord,
+  eventAttributes,
+  eventLabel,
+  eventRound,
+  eventTiming,
+  eventTokens,
+  eventTreeKey,
+  str,
+  type TraceEvent,
+} from "./conventions";
+import { lookupDecoration } from "./registry";
+
+/** kind='agent_loop' 的七个 stage 分属开局/收口，其余（guard、tool_context_compacted）带 round，进轮卡片 */
+const SETUP_STAGES = new Set(["task_scope", "context_manifest", "recent_turns_trimmed"]);
+const CLOSING_STAGES = new Set(["exit_check", "citation_promotion", "final"]);
+/** 终局系事件：交付与摘要维护发生在所有轮次之后 */
+const CLOSING_KINDS = new Set(["answer_finalize", "summary_maintenance"]);
+const TERMINAL_RUNTIME_TYPES = new Set([
+  "task_completed",
+  "task_partial",
+  "task_cancelled",
+  "task_blocked",
+  "task_failed",
+]);
+
+type Placement = { bucket: "root" | "setup" | "closing" } | { bucket: "round"; round: number };
+
+export function traceRecordsToSpans(records: readonly unknown[]): TraceSpan[] {
+  const events = records
+    .map(record => asRecord(record) as TraceEvent | undefined)
+    .filter((event): event is TraceEvent => event !== undefined)
+    // 乱序落盘（并发写、时钟回拨）不能把轮次传播打乱：先按时间排稳，再挂树。
+    .map((event, index) => ({ event, index }))
+    .sort((a, b) => timeOf(a.event) - timeOf(b.event) || a.index - b.index)
+    .map(entry => entry.event);
+
+  const groups = new Map<string, TraceEvent[]>();
+  for (const event of events) {
+    const key = eventTreeKey(event);
+    const bucket = groups.get(key);
+    if (bucket) bucket.push(event);
+    else groups.set(key, [event]);
+  }
+
+  return [...groups.entries()]
+    .map(([key, groupEvents]) => buildTurnTree(key, groupEvents))
+    .sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
+}
+
+function timeOf(ev: TraceEvent): number {
+  return eventTiming(ev).endTime.getTime();
+}
+
+/**
+ * 一问一棵树。轮次归属的传播规则同旧平台 attachResearchRounds：自带轮次字段的事件说了算，
+ * 不带的按到达顺序归到「最近一次出现的轮次」；第一个轮次出现之前的归开局，收口系事件出现
+ * 之后的归收口。归不了轮的事件挂根下，不丢弃。
+ */
+function buildTurnTree(key: string, events: TraceEvent[]): TraceSpan {
+  const setupChildren: TraceSpan[] = [];
+  const closingChildren: TraceSpan[] = [];
+  const rootChildren: TraceSpan[] = [];
+  const rounds = new Map<number, TraceSpan[]>();
+
+  let phase: "setup" | "rounds" | "closing" = "setup";
+  let currentRound = 0;
+
+  events.forEach((event, index) => {
+    const span = buildEventSpan(event, `${key}-${index}`);
+    const placement = placeEvent(event, phase, currentRound);
+    if (placement.bucket === "round") {
+      currentRound = placement.round;
+      if (phase === "setup") phase = "rounds";
+      const bucket = rounds.get(placement.round);
+      if (bucket) bucket.push(span);
+      else rounds.set(placement.round, [span]);
+      return;
+    }
+    if (placement.bucket === "closing") {
+      phase = "closing";
+      closingChildren.push(span);
+      return;
+    }
+    if (placement.bucket === "setup") {
+      setupChildren.push(span);
+      return;
+    }
+    rootChildren.push(span);
+  });
+
+  const children: TraceSpan[] = [...rootChildren];
+  if (setupChildren.length > 0) {
+    children.push(buildContainer(`${key}-setup`, "开局 · 冻结与上下文", "chain_operation", setupChildren));
+  }
+  for (const round of [...rounds.keys()].sort((a, b) => a - b)) {
+    children.push(
+      buildContainer(
+        `${key}-round-${round}`,
+        round === 0 ? "第 0 轮 · 启动" : `第 ${round} 轮`,
+        "agent_invocation",
+        rounds.get(round) ?? [],
+      ),
+    );
+  }
+  if (closingChildren.length > 0) {
+    children.push(buildContainer(`${key}-closing`, "收口与交付", "chain_operation", closingChildren));
+  }
+  children.sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
+
+  const turnStart = events.find(event => event.kind === "turn_start");
+  const userMsg = str(turnStart?.userMsg);
+  const envelope = envelopeOf(children);
+
+  return {
+    id: key,
+    title: userMsg ? `提问 · ${summarize(userMsg, 60)}` : `提问 · ${key}`,
+    type: "agent_invocation",
+    startTime: envelope.startTime,
+    endTime: envelope.endTime,
+    duration: envelope.duration,
+    status: "success",
+    input: userMsg,
+    tokensCount: sumTokens(children),
+    attributes: eventAttributes(pickTurnMeta(events[0])),
+    raw: JSON.stringify({ treeKey: key, eventCount: events.length }, null, 2),
+    children,
+  };
+}
+
+/** 事件归到哪个桶：显式轮次 > 开局/收口的 stage 与 kind > 沿用当前阶段 */
+function placeEvent(
+  ev: TraceEvent,
+  phase: "setup" | "rounds" | "closing",
+  currentRound: number,
+): Placement {
+  const kind = str(ev.kind);
+  // turn_start 是这棵树的题头，不进任何环节分组（旧平台把它渲成顶部「提问」横幅）。
+  if (kind === "turn_start") return { bucket: "root" };
+
+  const stage = str(asRecord(ev.agentLoopInfo)?.stage);
+  if (stage && SETUP_STAGES.has(stage)) return { bucket: "setup" };
+  if (stage && CLOSING_STAGES.has(stage)) return { bucket: "closing" };
+
+  if (kind && CLOSING_KINDS.has(kind)) return { bucket: "closing" };
+  const runtimeType = str(asRecord(ev.runtimeEvent)?.type);
+  if (runtimeType && TERMINAL_RUNTIME_TYPES.has(runtimeType)) return { bucket: "closing" };
+
+  const round = eventRound(ev);
+  if (round !== undefined) return { bucket: "round", round };
+
+  if (phase === "setup") return { bucket: "setup" };
+  if (phase === "closing") return { bucket: "closing" };
+  return { bucket: "round", round: currentRound };
+}
+
+/**
+ * 单条事件 → span。注册表有登记就用它的分类/标题/输入输出/状态，没有就走兜底：
+ * 标题 = kind（agent_loop 带上 stage）+ label，分类 unknown，状态 success。
+ */
+export function buildEventSpan(ev: TraceEvent, id: string): TraceSpan {
+  const decoration = lookupDecoration(ev);
+  const { startTime, endTime, duration } = eventTiming(ev);
+
+  return {
+    id,
+    title: decoration?.title?.(ev) || fallbackTitle(ev),
+    type: decoration?.category ?? "unknown",
+    startTime,
+    endTime,
+    duration,
+    status: decoration?.status?.(ev) ?? "success",
+    input: decoration?.input?.(ev),
+    output: decoration?.output?.(ev),
+    tokensCount: eventTokens(ev),
+    attributes: eventAttributes(ev),
+    // 整条事件原样进 Raw 面板，不截断——认不出的字段也能在这里逐个核对。
+    raw: JSON.stringify(ev, null, 2),
+  };
+}
+
+function fallbackTitle(ev: TraceEvent): string {
+  const kind = str(ev.kind) ?? "unknown";
+  const stage = str(asRecord(ev.agentLoopInfo)?.stage);
+  const label = eventLabel(ev);
+  return `${kind}${stage ? ` · ${stage}` : ""}${label ? ` · ${label}` : ""}`;
+}
+
+/** 父 span：起止取子节点包络，token 取子节点求和 */
+function buildContainer(
+  id: string,
+  title: string,
+  type: TraceSpan["type"],
+  children: TraceSpan[],
+): TraceSpan {
+  const ordered = [...children].sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
+  const envelope = envelopeOf(ordered);
+  return {
+    id,
+    title,
+    type,
+    startTime: envelope.startTime,
+    endTime: envelope.endTime,
+    duration: envelope.duration,
+    status: "success",
+    tokensCount: sumTokens(ordered),
+    raw: JSON.stringify({ container: title, spanCount: ordered.length }, null, 2),
+    children: ordered,
+  };
+}
+
+function envelopeOf(spans: TraceSpan[]): { startTime: Date; endTime: Date; duration: number } {
+  if (spans.length === 0) {
+    const zero = new Date(0);
+    return { startTime: zero, endTime: zero, duration: 0 };
+  }
+  const start = Math.min(...spans.map(span => span.startTime.getTime()));
+  const end = Math.max(...spans.map(span => span.endTime.getTime()));
+  return { startTime: new Date(start), endTime: new Date(end), duration: end - start };
+}
+
+function sumTokens(spans: TraceSpan[]): number | undefined {
+  const total = spans.reduce((acc, span) => acc + (span.tokensCount ?? 0), 0);
+  return total > 0 ? total : undefined;
+}
+
+/** 树根属性表只放关联键，不放第一条事件的业务字段（那是它自己 span 的事） */
+function pickTurnMeta(ev: TraceEvent | undefined): TraceEvent {
+  if (!ev) return {};
+  const meta: TraceEvent = {};
+  for (const key of ["turn", "runId", "questionId", "agentVersion", "conversationId", "taskId"]) {
+    const value = ev[key];
+    if (typeof value === "string" || typeof value === "number") meta[key] = value;
+  }
+  return meta;
+}
+
+function summarize(text: string, limit: number): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > limit ? `${flat.slice(0, limit)}…` : flat;
+}
