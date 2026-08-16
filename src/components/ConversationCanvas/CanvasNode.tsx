@@ -192,7 +192,7 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
   const hoverCls = isPill ? (isQuestion ? 'canvas-card canvas-card-question ' : 'canvas-card ') : '';
 
   return (
-    <div className={'group relative transition-shadow ' + radiusCls + ' ' + hoverCls + (isPill ? 'w-[340px] ' : (expanded ? 'w-[272px] ' : 'w-[248px] ')) + `${stateCls} ${selectedCls}`}>
+    <div className={'group relative transition-shadow ' + radiusCls + ' ' + hoverCls + (isPill ? 'w-full ' : (expanded ? 'w-[272px] ' : 'w-[248px] ')) + `${stateCls} ${selectedCls}`}>
       <NodeTools
         id={id}
         onReadOrigin={data.hasSource ? data.onReadOrigin : undefined}

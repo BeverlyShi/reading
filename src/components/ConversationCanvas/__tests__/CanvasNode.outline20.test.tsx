@@ -127,6 +127,13 @@ describe('CanvasNode · 陈述句完整展示（PRD 12.4 / 12.7）', () => {
     render(card({ cardTitle: long, label: long }));
     expect(shellOf(long).className).not.toContain('h-10');
   });
+
+  it('卡片宽度跟随 React Flow 布局槽位，不在组件内写死 340px', () => {
+    render(card({ cardTitle: long, label: long }));
+    const outer = screen.getByText(long).closest('.group')!;
+    expect(outer.className).toContain('w-full');
+    expect(outer.className).not.toContain('w-[340px]');
+  });
 });
 
 describe('CanvasNode · 空 detail 的大纲卡（detail_json = NULL）', () => {

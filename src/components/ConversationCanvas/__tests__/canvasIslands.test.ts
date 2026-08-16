@@ -77,7 +77,7 @@ describe('buildIslandLayout · 岛内布局', () => {
       [{ id: 'i1', title: '阅读方法' }],
       new Map([['i1', clusters]]),
       collapse(),
-      boxSizeOf,
+      () => ({ w: 340, h: 100 }),
       true,
     );
     const root = pos.get(cluNodeId('root'))!;
@@ -85,6 +85,7 @@ describe('buildIslandLayout · 岛内布局', () => {
     expect(root).toBeDefined();
     expect(child).toBeDefined();
     expect(child.x).toBe(root.x + DEPTH_INDENT); // 子簇缩进一级
+    expect(child.x + child.w).toBe(root.x + root.w); // 宽度同步收窄，视觉右边缘对齐
     expect(child.y).toBeGreaterThan(root.y); // 子簇在父下方（竖排）
     expect(links).toContainEqual([cluNodeId('root'), cluNodeId('child')]);
     expect(stations).toBeDefined();
