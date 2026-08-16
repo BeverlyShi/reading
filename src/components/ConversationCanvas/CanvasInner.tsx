@@ -841,6 +841,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
       <CanvasOverlays
         zoomIn={zoomIn} zoomOut={zoomOut} fitView={fitView}
         handleRegroup={handleRegroup} regrouping={regrouping}
+        allowSemanticRegroup={scope.kind !== 'project'}
         handleArrange={handleArrangeWithFlip} arranging={arranging}
         shortcutsOpen={shortcutsOpen} setShortcutsOpen={setShortcutsOpen}
         dedupRunning={dedupRunning}

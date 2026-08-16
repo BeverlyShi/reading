@@ -11,7 +11,7 @@
 
 import { memo, useEffect, useRef, useState } from 'react';
 import type { Node, NodeProps } from '@xyflow/react';
-import { Pin, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Pin, Trash2 } from 'lucide-react';
 
 export interface IslandRegionData {
   islandId: string;
@@ -25,10 +25,14 @@ export interface IslandRegionData {
   editable: boolean;
   /** 大纲 2.0：待整理区哨兵岛——弱化视觉（低饱和灰 + 虚线边框），落点几何与普通岛一致 */
   isInbox?: boolean;
+  /** 大纲 2.0：研究主题中的正式章节；章序与空间坐标互不影响。 */
+  chapterNumber?: number;
+  chapterCount?: number;
   /** BEV-275 已 pin（手动定位 / 固定）：buildIslandLayout 视为固定不参与装箱 */
   pinned?: boolean;
   onSaveTitle?: (islandId: string, title: string) => void;
   onTogglePin?: (islandId: string) => void;
+  onMoveChapter?: (islandId: string, direction: 'up' | 'down') => void;
   /** BEV-333：解散岛（全层级拍平）——有卡时显示 */
   onDisband?: (islandId: string) => void;
   /** BEV-333 右键新建簇：空簇（0 卡）时解散位换成删除按钮 */
@@ -75,6 +79,7 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
   // 大纲 2.0：待整理区哨兵岛不是章节，视觉上要一眼弱于正式章节岛——灰虚线 + 近乎无填充；
   // 拖动落点 / 框选高亮仍照常生效（它就是一块普通岛底板，只是穿了件素衣服）。
   const isInbox = data.isInbox ?? false;
+  const isChapter = data.chapterNumber != null;
 
   return (
     <div
@@ -134,10 +139,34 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
             {data.title || '未命名岛'}
           </span>
         )}
-        {/* 「N 簇 · N 卡」文案（tabular-nums 对齐数字） */}
+        {/* 研究主题使用章节语言；单书画布保留原群岛统计。 */}
         <span className="shrink-0 rounded-full bg-transparent text-[11px] font-medium text-[var(--canvas-sum)]" style={{ fontVariantNumeric: 'tabular-nums' }}>
-          {data.clusterCount} 簇 · {data.cardCount ?? 0} 卡
+          {isChapter
+            ? `第 ${data.chapterNumber} 章 · ${data.totalClusterCount ?? 0} 项`
+            : `${data.clusterCount} 簇 · ${data.cardCount ?? 0} 卡`}
         </span>
+        {isChapter && data.onMoveChapter && hovered && (
+          <span className="flex shrink-0 items-center">
+            <button
+              type="button"
+              disabled={data.chapterNumber === 1}
+              title="上移一章（不改变画布位置）"
+              onClick={e => { e.stopPropagation(); data.onMoveChapter?.(data.islandId, 'up'); }}
+              className="nodrag nopan grid h-6 w-6 place-items-center rounded-md text-[var(--canvas-sum)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)] disabled:cursor-not-allowed disabled:opacity-25"
+            >
+              <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              disabled={data.chapterNumber === data.chapterCount}
+              title="下移一章（不改变画布位置）"
+              onClick={e => { e.stopPropagation(); data.onMoveChapter?.(data.islandId, 'down'); }}
+              className="nodrag nopan grid h-6 w-6 place-items-center rounded-md text-[var(--canvas-sum)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)] disabled:cursor-not-allowed disabled:opacity-25"
+            >
+              <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </button>
+          </span>
+        )}
         {data.editable && (
           <button
             type="button"
@@ -147,14 +176,14 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
                 ? 'bg-[var(--canvas-accent)] text-white'
                 : 'text-[var(--canvas-sum)] hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]')
             }
-            title={data.pinned ? '已固定：点按取消固定（重新分组时可被重排）' : '固定此岛位置（重新分组时不被移动）'}
+            title={data.pinned ? '已固定：点按取消固定' : '固定此章节在画布中的位置'}
             onClick={e => { e.stopPropagation(); data.onTogglePin?.(data.islandId); }}
           >
             <Pin className="h-3.5 w-3.5" strokeWidth={1.75} fill={data.pinned ? 'currentColor' : 'none'} />
           </button>
         )}
         {/* BEV-333 右键新建簇：空簇（0 卡）解散位换删除按钮——没内容没什么可解散，直接删 */}
-        {data.editable && hovered && isEmpty && (
+        {data.editable && !isChapter && hovered && isEmpty && (
           <button
             type="button"
             className="nodrag nopan flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--canvas-sum)] transition-colors hover:bg-destructive/10 hover:text-destructive"
@@ -165,7 +194,7 @@ function IslandRegionInner({ data }: NodeProps<IslandRegionRFNode>) {
           </button>
         )}
         {/* BEV-333 解散按钮：全层级拍平，仅多簇岛显示 */}
-        {data.editable && hovered && (data.totalClusterCount ?? 0) >= 2 && (
+        {data.editable && !isChapter && hovered && (data.totalClusterCount ?? 0) >= 2 && (
           <button
             type="button"
             className="nodrag nopan flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--canvas-sum)] transition-colors hover:bg-[var(--canvas-accent-tint)] hover:text-[var(--canvas-accent-title)]"

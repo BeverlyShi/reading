@@ -84,6 +84,8 @@ interface CanvasOverlaysProps {
   // 整理（右键菜单入口）
   handleRegroup: () => void;
   regrouping: boolean;
+  /** 正式大纲以章节为事实源时，禁止旧的语义重新分组破坏章节结构。 */
+  allowSemanticRegroup: boolean;
   // 排列（右键菜单入口）：纯几何重装箱，成功后调用方内部 fitView
   handleArrange: () => Promise<boolean>;
   arranging: boolean;
@@ -148,7 +150,7 @@ interface CanvasOverlaysProps {
 export function CanvasOverlays(props: CanvasOverlaysProps) {
   const {
     zoomIn, zoomOut, fitView,
-    handleRegroup, regrouping,
+    handleRegroup, regrouping, allowSemanticRegroup,
     handleArrange, arranging,
     shortcutsOpen, setShortcutsOpen,
     dedupRunning, outlineAgentRunning, canvasNotice, onDismissNotice, curate, curateCount, curatePicks,
@@ -366,18 +368,20 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
             >
               <FolderPlus className="h-4 w-4 text-[var(--canvas-accent)]" /> 新建簇
             </button>
-            <button
-              type="button"
-              disabled={regrouping}
-              onClick={() => { setPaneMenu(null); handleRegroup(); }}
-              title="重新按语义分组并重排（已固定/pin 的岛保持不动）"
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent disabled:opacity-50"
-            >
-              {regrouping
-                ? <Loader2 className="h-4 w-4 animate-spin text-[var(--canvas-sum)]" />
-                : <Shuffle className="h-4 w-4 text-[var(--canvas-sum)]" strokeWidth={1.75} />}
-              整理 · 重新分组
-            </button>
+            {allowSemanticRegroup && (
+              <button
+                type="button"
+                disabled={regrouping}
+                onClick={() => { setPaneMenu(null); handleRegroup(); }}
+                title="重新按语义分组并重排（已固定/pin 的岛保持不动）"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent disabled:opacity-50"
+              >
+                {regrouping
+                  ? <Loader2 className="h-4 w-4 animate-spin text-[var(--canvas-sum)]" />
+                  : <Shuffle className="h-4 w-4 text-[var(--canvas-sum)]" strokeWidth={1.75} />}
+                整理 · 重新分组
+              </button>
+            )}
             <button
               type="button"
               disabled={arranging}
