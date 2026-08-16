@@ -26,13 +26,14 @@ export function sourceKeyOf(c: CanvasCluster): string {
 }
 
 /**
- * 该 'card' 簇在群岛概览是否渲成「成员 CanvasNode 竖排」（卡片堆）。
- * 子簇（子话题）恒渲 BEV-295 胶囊、点击进详情页下钻（进出进回归：就地展开已退役，
- * cardExpanded 列废弃不删、存量 true 不再影响渲染）；
+ * 该簇在群岛概览是否直接复用完整 CanvasNode 卡片。
+ * 单书旧群岛维持「只有顶层 card 是完整卡」的兼容口径；研究主题的大纲镜头里，
+ * 所有 card（含子级）以及缺少 archetype 的存量大纲簇都必须走完整卡片，不能退回旧 pill。
  * 渲染（useCanvasNodes）、布局占位（useIslandLayout）、连线端点（useCanvasEdges）
  * 三处必须用同一判定，否则边挂错节点 / 槽位与实际渲染不符。
  */
-export function isCardStack(c: CanvasCluster): boolean {
+export function isCardStack(c: CanvasCluster, outlineMode = false): boolean {
+  if (outlineMode) return c.archetype === 'card' || c.archetype == null;
   return c.archetype === 'card' && c.parentClusterId == null;
 }
 

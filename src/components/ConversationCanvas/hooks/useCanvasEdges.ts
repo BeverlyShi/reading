@@ -45,13 +45,15 @@ export function useCanvasEdges(opts: {
   focusClusterId: string | null;
   islandMode: boolean;
   islandLayout: IslandLayout;
+  /** 研究主题的大纲镜头：子级/存量大纲簇同样渲染完整卡片。 */
+  outlineMode?: boolean;
   pendingEdge: { source: string; target: string } | null;
   lineageIds?: Set<string> | null; // BEV-305：血缘高亮
 }) {
   const {
     foldedNodes, clusterBoxes, nodeById, primaryByMember,
     isTreeScope, inFocus, focusLayout, focusClusterId,
-    islandMode, islandLayout, pendingEdge, lineageIds,
+    islandMode, islandLayout, outlineMode = false, pendingEdge, lineageIds,
   } = opts;
   const edges = useCanvasStore(s => s.edges);
   const clusters = useCanvasStore(s => s.clusters);
@@ -118,32 +120,32 @@ export function useCanvasEdges(opts: {
     const m = new Map<string, string>();
     for (const c of clusters) {
       // 仅渲成「卡片堆」的 'card' 簇才重定向；子簇折叠态渲胶囊（有 clu: 节点），端点保持原样
-      if (!isCardStack(c)) continue;
+      if (!isCardStack(c, outlineMode)) continue;
       const head = foldedNodes
         .filter(n => n.clusterId === c.id)
         .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0))[0];
       if (head) m.set(cluNodeId(c.id), head.id);
     }
     return m;
-  }, [clusters, foldedNodes]);
+  }, [clusters, foldedNodes, outlineMode]);
 
   // BEV-297：概览里真实渲出的节点集合——'card' 簇成员节点直接以自身 id 上画布，
   // 两端都可见的关系边在概览应照常渲染（否则用户拉线成功却「看不见线」）。
   const cardMemberIds = useMemo(() => {
     // 子簇折叠态（胶囊）的成员没上画布，端点不可见 → 不放行其关系边
-    const cardClusters = new Set(clusters.filter(isCardStack).map(c => c.id));
+    const cardClusters = new Set(clusters.filter(c => isCardStack(c, outlineMode)).map(c => c.id));
     return new Set(foldedNodes.filter(n => n.clusterId && cardClusters.has(n.clusterId)).map(n => n.id));
-  }, [clusters, foldedNodes]);
+  }, [clusters, foldedNodes, outlineMode]);
 
   // 遗留版式簇与折叠的 card 子簇在群岛概览中渲成 `clu:` 胶囊；
   // 数据库边保存原始簇 id，渲染前必须映射回当前可见的 RF 节点 id。
   const clusterEndpointById = useMemo(() => {
     const m = new Map<string, string>();
     for (const c of clusters) {
-      if (c.archetype && !isCardStack(c)) m.set(c.id, cluNodeId(c.id));
+      if (c.archetype && !isCardStack(c, outlineMode)) m.set(c.id, cluNodeId(c.id));
     }
     return m;
-  }, [clusters]);
+  }, [clusters, outlineMode]);
 
   const rfEdges: Edge[] = useMemo(() => {
     // BEV-224：连线随合并走——指向已折叠副卡的边重定向到主卡 + 去自环/去重复线 + 合并标签

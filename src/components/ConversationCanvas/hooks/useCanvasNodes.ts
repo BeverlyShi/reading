@@ -230,8 +230,8 @@ export function useCanvasNodes(opts: {
         if (!cr) continue;
         // BEV-297：统一卡片簇（哨兵 'card'）——成员节点直接渲 CanvasNode（结论即卡头，与原型 B 一致），
         // 竖排堆叠（整合保留的用户板块跟在主卡下方）；展开态走簇级 cardExpanded（与结论卡同一持久化开关）。
-        // 子簇（子话题）折叠态不走本分支：落到下方遗留分支渲 BEV-295 胶囊，点击 → 详情面板下钻。
-        if (isCardStack(c)) {
+        // 研究主题的大纲节点（含子级/存量无 archetype 簇）统一复用完整 CanvasNode 卡片。
+        if (isCardStack(c, scope.kind === 'project')) {
           const members = foldedNodes
             .filter(n => n.clusterId === c.id)
             .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));

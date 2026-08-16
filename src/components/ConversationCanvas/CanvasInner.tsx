@@ -478,7 +478,10 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, islandById,
     handleSaveIslandTitle, handleTogglePin, handleDeleteEmptyIsland, handleRegroup, handleDisband, regrouping,
     handleArrange, arranging,
-  } = useIslandLayout({ clusterById, foldedNodes, inFocus, islandMode, materialsByCluster, relationCountByCluster });
+  } = useIslandLayout({
+    clusterById, foldedNodes, inFocus, islandMode,
+    outlineMode: scope.kind === 'project', materialsByCluster, relationCountByCluster,
+  });
 
   // BEV-333：卡片拖动落子回调——toast 文案按落点意图区分（排序≠归属，不能都说「移到 X 下」）
   const onApplyCardDrop = useCallback(async (plan: DropPlan, srcClusterId: string, dropTarget: DropTarget) => {
@@ -653,7 +656,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const { rfEdges, flipEdgeAnchors } = useCanvasEdges({
     foldedNodes, clusterBoxes, nodeById, primaryByMember,
     isTreeScope, inFocus, focusLayout, focusClusterId,
-    islandMode, islandLayout, pendingEdge, lineageIds,
+    islandMode, islandLayout, outlineMode: scope.kind === 'project', pendingEdge, lineageIds,
   });
 
   // 排列后补翻边：排列不走拖拽路径（onNodeDragStop → flipEdgeAnchors），带显式锚点的手动边

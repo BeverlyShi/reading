@@ -9,7 +9,7 @@ import type { CanvasCluster } from '@/services/canvasService';
 import {
   buildCanvasTree, buildTreeLayout, sourceKeyOf, buildClusterForest, buildForestLayout, partitionBranches,
   SYNTHESIS_SOURCE, TOPIC_ID, TREE_SIZE, TREE_GAP, treeColX, srcNodeId, cluPillId, cluBoxId, cluNodeId,
-  type CollapseState, type ClusterTreeNode,
+  isCardStack, type CollapseState, type ClusterTreeNode,
 } from '../canvasTree';
 
 function cluster(id: string, over: Partial<CanvasCluster> = {}): CanvasCluster {
@@ -27,6 +27,19 @@ const box = () => ({ w: 300, h: 200 }); // 固定节点块尺寸便于断言
 /** 把森林压成易断言的 [id, [子...]] 形状 */
 const shape = (nodes: ClusterTreeNode[]): unknown[] =>
   nodes.map(n => (n.children.length ? [n.id, shape(n.children)] : n.id));
+
+describe('isCardStack（大纲节点复用完整卡片）', () => {
+  it('研究主题中 card 子级和存量无 archetype 节点都走完整 CanvasNode', () => {
+    expect(isCardStack(cluster('child', { archetype: 'card', parentClusterId: 'parent' }), true)).toBe(true);
+    expect(isCardStack(cluster('legacy', { archetype: null }), true)).toBe(true);
+  });
+
+  it('单书旧群岛仍只把顶层 card 渲成完整卡片', () => {
+    expect(isCardStack(cluster('root', { archetype: 'card' }))).toBe(true);
+    expect(isCardStack(cluster('child', { archetype: 'card', parentClusterId: 'parent' }))).toBe(false);
+    expect(isCardStack(cluster('legacy', { archetype: null }))).toBe(false);
+  });
+});
 
 describe('buildClusterForest（BEV-260 多级簇）', () => {
   it('全 null（迁移后扁平态）→ 全是一级簇，按 createdAt 升序', () => {
