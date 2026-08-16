@@ -104,7 +104,8 @@ describe('assembleTaskPacket 派生导入沙箱', () => {
   const BASE = {
     books: [{ bookId: 'b1', title: '活着' }],
     taskScope: { topicIds: [], bookIds: [], mode: 'library' as const },
-    retrievalGrant: { allowedBookIds: ['b1'], webAllowed: true },
+    retrievalGrant: { allowedBookIds: ['b1'],
+    preferredBookIds: ['b1'], webAllowed: true },
     researchSessionId: 'rs_1',
     conversationId: 'conv_1',
   };

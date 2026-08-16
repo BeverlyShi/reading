@@ -53,7 +53,7 @@ function packetOf(outline?: AgentOutlineContext): FrozenTaskPacket {
     question: '把刚才那段讨论提炼进大纲',
     books: [{ bookId: 'b1', title: '置身事内' }],
     taskScope: { topicIds: ['p1'], bookIds: [], mode: 'explicit' },
-    retrievalGrant: { allowedBookIds: ['b1'], webAllowed: true },
+    retrievalGrant: { allowedBookIds: ['b1'], preferredBookIds: ['b1'], webAllowed: true },
     environment: { kind: 'workspace', topicName: '城市化', topicBookCount: 1 },
     ...(outline ? { outline } : {}),
     researchSessionId: 'rs_1',

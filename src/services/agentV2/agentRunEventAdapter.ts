@@ -171,12 +171,17 @@ function adaptDriverEvent(
       }
       // 大纲变更同理：进度行只说「提交处理完了」，改了什么、哪几项等确认由这条事件承担
       if (event.outlineChange) emit({ type: 'outline_changed', change: event.outlineChange });
+      // 回执落 trace 的口径：有证据就记别名（`src_N` 是后续引用校验的抓手），没证据就记
+      // 模型真正读到的那段回执。只记别名会让 scope_denied / import_denied / 零命中 /
+      // 参数错误在 trace 里长得一模一样——全是空字符串，而那正是最该看清的几种返回。
       traceV2Transcript(researchSessionId, {
         kind: 'tool_result',
         turnIndex: event.round - 1,
         ordinal: 1,
         toolUseId: `agent_${event.round}_${event.tool}`,
-        content: event.evidenceAliases.join('、'),
+        content: event.evidenceAliases.length > 0
+          ? event.evidenceAliases.join('、')
+          : event.resultPreview,
       });
       break;
     case 'guard':

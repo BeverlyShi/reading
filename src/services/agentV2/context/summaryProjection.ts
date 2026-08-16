@@ -97,7 +97,7 @@ function labelOf(scope: MemoryScope): string {
  * 本轮查询侧的两个集合（判定器与 electGoal 共用一份口径：两处各写一遍展开，改一处漏一处时
  * 「哪些记忆注入」与「谁的目标上场」会各按各的范围算）。
  *
- * 书集合要**并上 retrievalGrant.allowedBookIds**：用户点了主题 A（taskScope.topicIds=[A]、
+ * 书集合要**并上 retrievalGrant.preferredBookIds**：用户点了主题 A（taskScope.topicIds=[A]、
  * bookIds 为空），而当初那条记忆是在读 A 里某本书时记下的（scope.bookIds=[b7]、topicIds 为空）
  * ——只比 topicIds 两边一个字都对不上，可这条记忆明明就是 A 的。沙箱正好是「主题展开后的
  * 成员书」，拿它当 taskScope 的书面展开即可。
@@ -110,7 +110,10 @@ function labelOf(scope: MemoryScope): string {
  */
 function queryScopeOf(input: SummaryProjectionInput): { topics: Set<string>; books: Set<string> } {
   const topics = new Set(input.taskScope.topicIds);
-  const books = new Set([...input.taskScope.bookIds, ...input.retrievalGrant.allowedBookIds]);
+  // 必须并 preferredBookIds 而不是 allowedBookIds：后者现在恒等于全书架（检索沙箱已与范围
+  // 解耦，见 protocol/contextCompiler.ts RetrievalGrant），拿它求交等于每条带 bookId 的记忆
+  // 都命中，范围投影会静默失效——而「静默」正是这套投影当初要消灭的失败模式。
+  const books = new Set([...input.taskScope.bookIds, ...input.retrievalGrant.preferredBookIds]);
   for (const [topicId, members] of Object.entries(input.topicMemberBooks ?? {})) {
     if (members.some(bookId => books.has(bookId))) topics.add(topicId);
   }

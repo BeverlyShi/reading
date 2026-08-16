@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   floatRect, snapSide, parkedBallPos, clampBall, defaultBallPos,
-  BALL, BALL_INSET, FLOAT_H, MARGIN, SNAP, DOCK_MIN_VW,
+  BALL, BALL_INSET, FLOAT_H, FLOAT_MAX_VH_RATIO, FLOAT_TOP_INSET, MARGIN, SNAP, DOCK_MIN_VW,
 } from '../anchorGeometry';
 
 const VW = 1400;
@@ -43,15 +43,38 @@ describe('floatRect', () => {
     expect(r.transformOrigin).toBe('bottom right');
   });
 
-  it('高度按 FLOAT_H 取，视口不够高时按视口收', () => {
+  it('高度按 FLOAT_H 取，视口不够高时收到 85% 与顶部让位的更小者', () => {
     expect(floatRect({ x: 300, y: 200 }, W, VW, VH).height).toBe(FLOAT_H);
-    expect(floatRect({ x: 300, y: 100 }, W, VW, 300).height).toBe(300 - MARGIN * 2);
+    // vh=300：顶部让位后可用 232 < 85% 的 255，取更小者
+    expect(floatRect({ x: 300, y: 100 }, W, VW, 300).height).toBe(300 - FLOAT_TOP_INSET - MARGIN);
+    // vh=700：85% 的 595 < 让位后的 632
+    expect(floatRect({ x: 300, y: 100 }, W, VW, 700).height).toBe(Math.round(700 * FLOAT_MAX_VH_RATIO));
   });
 
-  it('贴边的球：矩形夹回视口并留 MARGIN', () => {
+  it('顶边永远停在顶栏下沿之下：往上怎么拖都不钻到 z-50 顶栏底下', () => {
+    // 回归：曾允许 top 贴到 MARGIN=12，面板钻进 44px 高的 z-50 顶栏底下——
+    // 顶栏底边线横在面板上，标题栏（拖动把手）被盖住点不到，表现为「无法拖动」。
+    const r = floatRect({ x: 300, y: BALL / 2 }, W, VW, VH);
+    expect(r.top).toBe(FLOAT_TOP_INSET);
+  });
+
+  it('矮视口：面板不顶天立地，垂直方向留得住拖动余地', () => {
+    // 回归：矮于 FLOAT_H + MARGIN*2 的视口曾把高度收成 vh - 24，top 的夹取区间
+    // 塌缩成单点 → 垂直拖动完全失效，且上下 12px 缝里漏出底下正文。
+    const vh = 700;
+    const top = floatRect({ x: 300, y: BALL / 2 }, W, VW, vh);
+    const bottom = floatRect({ x: 300, y: vh - BALL / 2 }, W, VW, vh);
+    expect(top.height).toBe(Math.round(vh * FLOAT_MAX_VH_RATIO));
+    // 球贴上沿 vs 贴下沿推出的 top 不同 = 垂直夹取区间非空，拖得动
+    expect(bottom.top).toBeGreaterThan(top.top);
+    // 上下留白合计 15% 视口，远宽于原来的 12px 裂缝
+    expect(vh - top.height - MARGIN * 2).toBeGreaterThan(60);
+  });
+
+  it('贴边的球：矩形夹回视口，左右留 MARGIN、顶部留让位', () => {
     const topLeft = floatRect({ x: BALL / 2, y: BALL / 2 }, W, VW, VH);
     expect(topLeft.left).toBe(MARGIN);
-    expect(topLeft.top).toBe(MARGIN);
+    expect(topLeft.top).toBe(FLOAT_TOP_INSET);
 
     const bottomRight = floatRect({ x: VW - BALL / 2, y: VH - BALL / 2 }, W, VW, VH);
     expect(bottomRight.left).toBe(VW - W - MARGIN);

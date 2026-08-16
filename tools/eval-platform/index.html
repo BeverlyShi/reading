@@ -131,6 +131,35 @@
   .round-badge.suff { color: var(--green); border-color: var(--green); background: #f0fdf4; }
   .round-badge.insuff { color: var(--muted); background: var(--panel2); }
   .round-badge.closure { color: var(--amber); border-color: var(--amber); background: #fffbeb; font-weight: 600; }
+  .round-badge.guard { color: var(--red); border-color: var(--red); background: #fef2f2; font-weight: 600; }
+  .round-badge.denied { color: var(--red); border-color: var(--red); background: #fef2f2; font-weight: 600; }
+  .round-badge.compact { color: var(--accent); border-color: var(--accent); background: #eff6ff; }
+  .round-badge.write { color: var(--accent); border-color: var(--accent); background: #eff6ff; font-weight: 600; }
+  /* agent_loop 七个 stage 的结构化渲染（键值行 / 记账单表 / 归因灯） */
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 4px 0; font-size: 12px; }
+  .kv-k { color: var(--muted); white-space: nowrap; }
+  .kv-v { word-break: break-word; }
+  .v-ok { color: var(--green); }
+  .v-warn { color: var(--amber); }
+  .v-bad { color: var(--red); font-weight: 600; }
+  .mf-group { margin: 6px 0; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+  .mf-group > summary { cursor: pointer; padding: 5px 10px; font-size: 12px; display: flex; align-items: center; gap: 8px; }
+  .mf-group > summary .mut { margin-left: auto; font-size: 11px; }
+  .mf-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+  .mf-dot.v-ok { background: var(--green); }
+  .mf-dot.v-warn { background: var(--amber); }
+  .mf-dot.v-bad { background: var(--red); }
+  .mf-table { width: 100%; font-size: 11px; border-collapse: collapse; }
+  .mf-table th, .mf-table td { text-align: left; padding: 3px 10px; border-top: 1px solid var(--border); vertical-align: top; }
+  .mf-table th { color: var(--muted); font-weight: 400; }
+  /* 顶部归因面板：四盏灯，覆盖「答得差」的初筛 */
+  .why-panel { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+  .why-card { flex: 1 1 190px; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: #fff; }
+  .why-card.warn { border-color: var(--amber); background: #fffbeb; }
+  .why-card.bad { border-color: var(--red); background: #fef2f2; }
+  .why-card .why-t { font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+  .why-card .why-v { font-size: 12px; font-weight: 600; }
+  .why-card .why-s { font-size: 11px; color: var(--muted); margin-top: 2px; }
   .round-body { padding: 8px 12px; border-top: 1px solid var(--border); }
   .event-row { padding: 6px 0; border-bottom: 1px dashed var(--border); }
   .event-row:last-child { border-bottom: none; }
@@ -151,39 +180,19 @@
   .ltext-details summary { cursor: pointer; }
   .ltext-details summary .ltext-toggle { color: var(--accent); margin-left: 4px; }
   .ltext-full { white-space: pre-wrap; max-height: 360px; overflow-y: auto; background: var(--panel2); padding: 8px; border-radius: 6px; margin-top: 4px; }
-  /* Trace 流程图视图：固定拓扑 + 实际路径高亮 */
-  .flow-wrap { border: 1px solid var(--border); border-radius: 8px; background: #fff; padding: 8px; overflow-x: auto; }
-  .flow-wrap svg { display: block; min-width: 940px; width: 100%; height: auto; }
-  .flow-node { cursor: pointer; }
-  .flow-node rect { fill: var(--panel); stroke: var(--border); stroke-width: 1; rx: 8; }
-  .flow-node.on rect { fill: #eef2ff; stroke: var(--accent); stroke-width: 1.5; }
-  .flow-node.off { opacity: .38; }
-  .flow-node text { font-size: 12px; fill: var(--fg); }
-  .flow-node .fn-title { font-weight: 600; }
-  .flow-node .fn-stat { font-size: 10px; fill: var(--muted); }
-  .flow-node .fn-badge { font-size: 10px; fill: var(--red); font-weight: 600; }
-  .flow-edge path.line { fill: none; stroke: #c7ccd4; stroke-width: 1.2; stroke-dasharray: 4 3; }
-  .flow-edge.on path.line { stroke: var(--accent); stroke-width: 2; stroke-dasharray: none; }
-  .flow-edge path.hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
-  .flow-edge text { font-size: 10px; fill: var(--muted); }
-  .flow-edge.on text { fill: var(--accent); }
-  .flow-edge.sel path.line { stroke: var(--amber); }
-  /* 流程图第二层：研究环轮次链（HTML flex，可换行，轮多不破版） */
-  .flow-rounds { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 10px 12px; margin-top: 10px; }
-  .flow-rounds .fr-head { display: flex; align-items: center; gap: 12px; font-size: 12px; font-weight: 600; margin-bottom: 8px; }
-  .flow-rounds .fr-budget { font-weight: 400; color: var(--muted); margin-left: auto; font-size: 11px; }
-  .fr-chain { display: flex; align-items: stretch; flex-wrap: wrap; gap: 4px 0; }
-  .fr-node { border: 1px solid var(--border); background: #fff; border-radius: 6px; padding: 4px 10px; font-size: 11px; text-align: center; cursor: pointer; min-width: 64px; }
-  .fr-node .t { font-weight: 600; font-size: 12px; white-space: nowrap; }
-  .fr-node .s { color: var(--muted); white-space: nowrap; }
-  .fr-node:hover { border-color: var(--accent); }
-  .fr-node.suff { border-color: var(--green); background: #f0fdf4; }
-  .fr-node.suff .t { color: var(--green); }
-  .fr-node.insuff { background: var(--panel2); }
-  .fr-node.closure { border-color: var(--amber); background: #fffbeb; }
-  .fr-node.closure .t { color: var(--amber); }
-  .fr-node.exit { cursor: default; }
-  .fr-arrow { align-self: center; color: var(--muted); padding: 0 4px; font-size: 11px; }
+  /* Trace 流程图视图：真实链路横向链（不再是固定拓扑 SVG——节点全部由事件推导） */
+  .fc-chain { display: flex; align-items: stretch; flex-wrap: wrap; gap: 6px 0; border: 1px solid var(--border); border-radius: 8px; background: #fff; padding: 10px 12px; }
+  .fc-node { border: 1px solid var(--border); background: var(--panel); border-radius: 6px; padding: 5px 10px; cursor: pointer; min-width: 92px; max-width: 220px; }
+  .fc-node:hover { border-color: var(--accent); }
+  .fc-node.sel { border-color: var(--amber); background: #fffbeb; }
+  .fc-node.legacy { opacity: .6; border-style: dashed; }
+  .fc-node .fc-t { font-weight: 600; font-size: 12px; white-space: nowrap; }
+  .fc-node .fc-s { color: var(--muted); font-size: 11px; word-break: break-word; }
+  .fc-badge { display: inline-block; margin: 3px 3px 0 0; border-radius: 8px; padding: 0 6px; font-size: 10px; border: 1px solid var(--border); white-space: nowrap; }
+  .fc-badge.warn { color: var(--amber); border-color: var(--amber); background: #fffbeb; }
+  .fc-badge.bad { color: var(--red); border-color: var(--red); background: #fef2f2; font-weight: 600; }
+  .fc-badge.info { color: var(--accent); border-color: var(--accent); background: #eff6ff; }
+  .fc-arrow { align-self: center; color: var(--muted); padding: 0 6px; font-size: 11px; }
   .flow-artifact { margin-top: 10px; }
   .flow-artifact .fa-title { font-weight: 600; font-size: 12px; margin-bottom: 4px; }
   .flow-artifact pre { white-space: pre-wrap; background: var(--panel2); border-radius: 6px; padding: 8px 10px; max-height: 260px; overflow-y: auto; margin: 0; font-size: 12px; }
@@ -1049,6 +1058,7 @@ function traceSummary(ev) {
     case 'timing': return `${ev.label || ''} ${fmtS(ev.elapsedMs)}`;
     case 'usage': return `tokens ${ev.totalTokens ?? 0}（p ${ev.promptTokens ?? 0} / c ${ev.completionTokens ?? 0}）`;
     case 'llm_output': return `${ev.finishReason || ''} ${String(ev.llmOutputContent || '').slice(0, 100)}`;
+    case 'agent_loop': return agentLoopSummary(ev.agentLoopInfo);
     case 'research_tool_gate': return `turn ${ev.toolGateTurnIndex ?? '?'} ${JSON.stringify(ev.toolGateInfo || {}).slice(0, 100)}`;
     default: {
       // _call 复合体互相引用（环节视图预处理挂的），直接 stringify 会循环，必须先摘除。
@@ -1066,10 +1076,26 @@ function traceSummary(ev) {
 // 作答净室撰写（净室终稿撰写）三者在 phase 上要么都落在 'answer' 要么是 null，
 // 必须靠 label 原文兜底区分；agent_runtime 的多数研究态事件（research_turn_started 等）
 // 自身不带 phase 字段，顶层 phase 恒为 null，要按 runtimeEvent.type 归类。
-const SECTION_ORDER = ['probe', 'research', 'answer', 'review', 'repair', 'finalize', 'other'];
-const SECTION_LABEL = { probe: '探测', research: '研究', answer: '作答', review: '审查', repair: '修复', finalize: '终局', other: '其它事件' };
+//
+// 单 Agent Loop 对齐（2026-08-15）：生产链路只剩一个 agent_running 执行态，一次提问的真实
+// 形状是「一次冻结 → N 轮循环 → 一次收口」。环节表因此加了 setup / closing 两段，旧的
+// probe / answer / review / repair 只为历史归档回放保留（无事件时 SECTION_ORDER 的 filter
+// 会让它们自动不渲染），标签带「历史」后缀，免得有人以为现在的链路里还有这些环节。
+const SECTION_ORDER = ['probe', 'setup', 'research', 'closing', 'answer', 'review', 'repair', 'finalize', 'other'];
+const SECTION_LABEL = {
+  setup: '开局 · 冻结与上下文',
+  research: '循环',
+  closing: '收口与交付',
+  finalize: '终局',
+  other: '其它事件',
+  probe: '探测（历史）', answer: '作答（历史）', review: '审查（历史）', repair: '修复（历史）',
+};
 const LABEL_SECTION = {
   '探测轮': 'probe',
+  // 范围解析（taskScopePrompt.ts withLlmTrace('范围解析')）是提问后、Agent Loop 之前的独立
+  // 一步，属于开局。不写这一条它会掉进 kind='context' 的 `|| 'probe'` 兜底——那条兜底的前提
+  // 是「那时候 kind=context 只可能来自探测轮」，探测环删掉之后前提已经不成立了。
+  '范围解析': 'setup',
   // 硬切阶段 4 起生产 agent 循环的 label（agentV2/appEntryV2Assembly.ts AGENT_LOOP_TRACE_LABEL）；
   // 其下三个是历史 trace 的 label，保留以便旧归档仍能归类。
   'Agent 循环': 'research',
@@ -1088,11 +1114,26 @@ const RUNTIME_TERMINAL_TYPES = new Set(['task_completed', 'task_partial', 'task_
 const RUNTIME_RESEARCH_TYPES = new Set([
   'research_loop_started', 'research_turn_started', 'research_tool_started', 'research_tool_finished',
   'research_forced_closure', 'research_turn_violation', 'research_answer_pending', 'research_progress', 'research_round',
+  // 单 Agent Loop 的循环态事件：范围已定（第一轮工具调用推出来的）、导入落地（唯一的写操作）。
+  // 此前两者都不在任何集合里，一起掉进「其它事件」。
+  'research_scope_decided', 'books_imported',
   // Trace v2（方案 §3.10）：Research Agent 相位事件，与 research_turn_started 同属研究环节。
   // 它不带 turnIndex（transcript 轮次口径不与相位混用），按到达顺序归到最近一次轮次。
   'research_agent_phase_started',
 ]);
-const RUNTIME_PROBE_TYPES = new Set(['task_started', 'decision_required', 'decision_resolved', 'probe_ref_rejected', 'first_turn_violation']);
+// task_started 已移出（它在单 Agent Loop 里照样发，归开局），这里只剩真正随探测环一起
+// 删掉的那几个事件类型，纯为历史归档回放保留。
+const RUNTIME_PROBE_TYPES = new Set(['decision_required', 'decision_resolved', 'probe_ref_rejected', 'first_turn_violation']);
+/**
+ * kind='agent_loop'（traceAdapter.ts AgentLoopTraceInfo）的七个 stage 各归各的环节。
+ * 这一批是单 Agent Loop 时代最主要的诊断数据源——「范围定歪了 / 记忆没注入 / 原文被压掉了 /
+ * 护栏掐早了 / 引用是编的」五类归因全在这里，此前一条都没接，全掉进「其它事件」显示成
+ * 120 字截断 JSON。
+ *
+ * guard / tool_context_compacted 留在循环环节：它们带 round，进对应的轮卡片。
+ */
+const AGENT_LOOP_SETUP_STAGES = new Set(['task_scope', 'context_manifest', 'recent_turns_trimmed']);
+const AGENT_LOOP_CLOSING_STAGES = new Set(['exit_check', 'citation_promotion', 'final']);
 const RESEARCH_KINDS = new Set([
   'research_transcript', 'research_tool_gate', 'retrieval', 'retrieval_pipeline', 'web_search', 'web_read',
   'action', 'plan', 'research_round', 'escalation',
@@ -1108,6 +1149,12 @@ const PHASE_TO_SECTION = { probe: 'probe', research: 'research', answer: 'answer
 function sectionOfEvent(ev) {
   if (RESEARCH_KINDS.has(ev.kind)) return 'research';
   switch (ev.kind) {
+    case 'agent_loop': {
+      const stage = ev.agentLoopInfo?.stage;
+      if (AGENT_LOOP_SETUP_STAGES.has(stage)) return 'setup';
+      if (AGENT_LOOP_CLOSING_STAGES.has(stage)) return 'closing';
+      return 'research';
+    }
     // turn_start 独立渲染成顶部"提问"横幅（见 renderSectionsView），不进任何环节分组。
     case 'turn_start': return null;
     case 'probe_io': return 'probe';
@@ -1115,8 +1162,10 @@ function sectionOfEvent(ev) {
     case 'answer_review_io': return 'review';
     case 'answer_repair_io': return 'repair';
     case 'answer_finalize': return 'finalize';
-    // 旧数据（BEV-368 前落盘）没有 contextLabel，那时 kind=context 只可能来自探测轮体积打点。
-    case 'context': return LABEL_SECTION[ev.contextLabel] || 'probe';
+    // 旧数据（BEV-368 前落盘）没有 contextLabel，那时 kind=context 只可能来自探测轮体积打点——
+    // 这条兜底只对**没有 label 的旧数据**成立。有 label 却认不出来的（将来新增的调用点）归
+    // 「其它事件」：探测环已经删了，把新 label 塞进探测环等于凭空复活一个不存在的环节。
+    case 'context': return LABEL_SECTION[ev.contextLabel] || (ev.contextLabel ? 'other' : 'probe');
     case 'timing': case 'usage': case 'llm_output': case 'prompt_estimate':
       return LABEL_SECTION[ev.label] || PHASE_TO_SECTION[ev.phase] || 'other';
     case 'summary_maintenance': return 'finalize';
@@ -1129,9 +1178,13 @@ function sectionOfEvent(ev) {
       if (t === 'phase_started' || t === 'phase_completed') {
         return PHASE_TO_SECTION[ev.phase] || 'other';
       }
+      // task_started 是任务起点，不是探测环的事件——探测环删了它照样发。归开局。
+      if (t === 'task_started') return 'setup';
       if (RUNTIME_RESEARCH_TYPES.has(t)) return 'research';
       if (RUNTIME_PROBE_TYPES.has(t)) return 'probe';
-      if (t === 'answer_stream') return 'answer';
+      // answer_stream 是交付正文的 token 级增量（恒被降噪隐藏），归收口而不是已删除的
+      // 「作答」环节——否则一轮提问的上百条 token 事件会凭空撑出一个空的历史环节。
+      if (t === 'answer_stream') return 'closing';
       return 'other';
     }
     // route/plan/exit/verify/gate/final/answer_summary（V1 legacy）落盘时 phase 恒为 null，
@@ -1176,6 +1229,13 @@ function attachResearchRounds(events) {
     if (ev.kind === 'research_transcript') currentRound = ev.transcriptTurnIndex;
     else if (ev.kind === 'research_tool_gate') currentRound = ev.toolGateTurnIndex;
     else if (ev.kind === 'agent_runtime' && ev.runtimeEvent?.type === 'research_turn_started') currentRound = ev.runtimeEvent.turnIndex;
+    // agent_loop 的 guard / tool_context_compacted 带的是**驱动器口径的 round（从 1 起）**，
+    // 而轮卡片用的是 runtime 口径的 turnIndex（从 0 起）——见 agentRunEventAdapter.js
+    // adaptDriverEvent 头注释「驱动器的 round 从 1 起，runtime 的 turnIndex 从 0 起」。
+    // 不减这个一，护栏与压缩会整体错位一轮，而错位一轮的记账比不记账更害人。
+    else if (ev.kind === 'agent_loop' && Number.isInteger(ev.agentLoopInfo?.round)) {
+      currentRound = Math.max(0, ev.agentLoopInfo.round - 1);
+    }
     ev._round = currentRound;
   });
 }
@@ -1240,6 +1300,9 @@ function attachTranscriptMerges(events) {
 const RUNTIME_KEEP_TYPES = new Set([
   'research_forced_closure', 'research_turn_violation', 'first_turn_violation',
   'probe_ref_rejected', 'decision_required', 'decision_resolved',
+  // books_imported 是循环里**唯一的写操作**落地。此前它既不在任何归类集合里（落「其它事件」）
+  // 又不在这张保留表里（被降噪隐藏）——取材做错了不留痕，写操作做错了必须留痕，反了。
+  'books_imported',
 ]);
 function isLowSignalEvent(ev) {
   if (ev._merged) return true;
@@ -1317,276 +1380,261 @@ function finalAnswerHtml(events) {
   return `<div class="final-answer"><div class="fa-head">最终作答 <span class="mut">${esc(meta)}</span></div><div class="answer">${esc(fa.text)}</div>${lim}</div>`;
 }
 
-// ── 流程图视图：agent-v2 固定拓扑 + 实际路径叠加 ─────────────────────────
-// 边的连接关系硬编码（拓扑表），节点/边是否「走过」全部由 trace 事件推导——
-// 未来 agent 流程变化时最多缺边置灰，不会画出数据里不存在的假路径。
-const FLOW_W = 940, FLOW_H = 268, FLOW_NW = 140, FLOW_NH = 64;
-const FLOW_NODES = [
-  { id: 'probe', title: '探测', x: 20, y: 100 },
-  { id: 'direct', title: '直接作答', x: 200, y: 12 },
-  { id: 'research', title: '研究环', x: 200, y: 100 },
-  { id: 'compose', title: '净室撰写', x: 380, y: 100 },
-  { id: 'review', title: '审查', x: 560, y: 100 },
-  { id: 'repair', title: '修复', x: 610, y: 192 },
-  { id: 'final', title: '终局', x: 780, y: 100 },
-];
-/** path 用固定坐标写死（拓扑固定，不需要布局器）；label 是分叉边上的小字。 */
-const FLOW_EDGES = [
-  { from: 'probe', to: 'direct', label: '直答', path: 'M160,120 C180,120 180,44 200,44', lx: 168, ly: 76 },
-  { from: 'probe', to: 'research', label: '进研究', path: 'M160,132 L200,132', lx: 162, ly: 148 },
-  { from: 'research', to: 'compose', path: 'M340,132 L380,132' },
-  { from: 'compose', to: 'review', path: 'M520,132 L560,132' },
-  { from: 'review', to: 'final', label: '通过', path: 'M700,132 L780,132', lx: 726, ly: 124 },
-  { from: 'review', to: 'repair', label: '修复', path: 'M630,164 C630,182 680,176 680,192', lx: 636, ly: 184 },
-  { from: 'repair', to: 'final', path: 'M750,224 C806,224 850,196 850,164' },
-  { from: 'direct', to: 'final', path: 'M340,44 L850,44 L850,100' },
-];
-const FLOW_NODE_SECTION = { probe: 'probe', direct: 'answer', research: 'research', compose: 'answer', review: 'review', repair: 'repair', final: 'finalize' };
+// ── 流程图视图：真实链路，不预设任何拓扑 ────────────────────────────────
+// 旧版画的是 探测 → 直接作答/研究环 → 净室撰写 → 审查 → 修复 → 终局 的固定拓扑。生产链路
+// 已经是单 Agent Loop（workflowMachine 只剩一个 agent_running 执行态），那 7 个节点里 6 个
+// 不存在了，8 条边里 6 条恒为灰虚线。一张「大部分没走」的图不是信息是误导——真相不是没走，
+// 是这些环节被删了。
+//
+// 新版没有拓扑表：节点全部从事件推导，链条就是一次提问的真实形状——
+//   冻结（范围·上下文） → 第1轮 → 第2轮 → … → 收口（引用校验） → 终态
+// 历史归档照样受用：旧环节有事件就出节点（标签自带「历史」），没有就不出。缺点是画不出
+// 「本可以走但没走的分支」，但那正是旧版唯一在做、而且做错了的事。
 
-/** 提取某 label 集合的调用统计（次数/耗时/tokens）。 */
-function flowStats(events, labels) {
-  const l = new Set(labels);
-  const calls = events.filter(e => e.kind === 'llm_output' && l.has(e.label)).length
-    || events.filter(e => e.kind === 'context' && l.has(e.contextLabel)).length;
-  const ms = events.filter(e => e.kind === 'timing' && l.has(e.label)).reduce((n, e) => n + (e.elapsedMs || 0), 0);
-  const tok = events.filter(e => e.kind === 'usage' && l.has(e.label)).reduce((n, e) => n + (e.totalTokens || 0), 0);
-  return { calls, ms, tok };
+const FLOW_ROUND_TOOL_LIMIT = 4;
+
+/** 一组事件的调用数 / 耗时 / token */
+function flowStats(evs) {
+  return {
+    calls: evs.filter(e => e._call).length,
+    ms: evs.filter(e => e.kind === 'timing').reduce((n, e) => n + (e.elapsedMs || 0), 0),
+    tok: evs.filter(e => e.kind === 'usage').reduce((n, e) => n + (e.totalTokens || 0), 0),
+  };
 }
 
-/** 最后一个指定 label 的 llm_output 的 answerDraft（JSON 解不出就用原文），截断到 240 字。 */
-function flowDraftText(events, labels) {
-  const l = new Set(labels);
-  const out = events.filter(e => e.kind === 'llm_output' && l.has(e.label)).pop();
-  if (!out) return null;
-  let text = String(out.llmOutputContent ?? '');
-  try {
-    const obj = JSON.parse(text.trim());
-    if (typeof obj.answerDraft === 'string') text = obj.answerDraft;
-  } catch { /* 截断 JSON / 纯文本：原样 */ }
-  text = text.trim();
-  return text.length > 240 ? text.slice(0, 240) + '…' : text;
+function flowStatLine(s) {
+  return [s.calls ? `${s.calls} 次调用` : null, s.ms ? fmtS(s.ms) : null, s.tok ? `${s.tok} tok` : null]
+    .filter(Boolean).join(' · ');
 }
 
-/**
- * 节点存在性/统计/异常标记 + 边工件，全部从事件推导：
- * 某环节的事件一条都没出现 → 节点置灰，绝不凭拓扑假设它发生过。
- */
-function buildFlowModel(events) {
-  const probeIo = events.filter(e => e.kind === 'probe_io').pop();
-  const decision = probeIo?.probeDecision ?? null;
-  const researchEvents = events.filter(e => e._section === 'research');
-  const rounds = new Set(researchEvents.map(e => e._round ?? 0));
+/** 本轮用过的工具名：transcript 的 assistant 条目最准，退回 runtime 的工具完成事件。 */
+function roundTools(evs) {
+  const names = [];
+  evs.forEach(ev => {
+    if (ev.kind === 'research_transcript' && ev.transcriptEntry?.kind === 'assistant') {
+      (ev.transcriptEntry.toolCalls || []).forEach(tc => { if (tc.tool) names.push(tc.tool); });
+    } else if (ev.kind === 'agent_runtime' && ev.runtimeEvent?.type === 'research_tool_finished'
+      && ev.runtimeEvent.tool) {
+      names.push(ev.runtimeEvent.tool);
+    }
+  });
+  return [...new Set(names)];
+}
+
+/** 开局节点：范围怎么定的 + 上下文装了什么。两条都取不到就不出这个节点。 */
+function setupNode(events, evs) {
+  const scope = lastLoopStage(events, 'task_scope');
+  const manifest = lastLoopStage(events, 'context_manifest')?.manifest;
+  if (!scope && !manifest) return null;
+  const allowed = (scope?.grant?.allowedBookIds || []).length;
+  const entries = manifest?.entries || [];
+  const inc = entries.filter(e => e.status === 'included').length;
+  const excluded = entries.length - inc;
+  const badges = [];
+  if (scope?.degraded) badges.push({ text: '范围降级', cls: 'warn' });
+  if ((scope?.rejectedIds || []).length) badges.push({ text: `验真丢弃 ${scope.rejectedIds.length}`, cls: 'bad' });
+  if (scope && allowed === 0) badges.push({ text: '沙箱为空', cls: 'bad' });
+  if (excluded > 0) badges.push({ text: `排除 ${excluded} 段`, cls: 'warn' });
+  return {
+    title: '冻结',
+    sub: [scope ? `沙箱 ${allowed} 本` : null, manifest ? `上下文 ${inc} 段` : null].filter(Boolean).join(' · '),
+    badges,
+    target: 'setup',
+    detail: [
+      scope ? `范围模式：${scope.scope?.mode}（${SCOPE_MODE_LABEL[scope.scope?.mode] || '未知'}）` : null,
+      scope ? `解析依据：${scope.reason}` : null,
+      scope && (scope.rejectedIds || []).length ? `验真丢弃：${scope.rejectedIds.join('、')}` : null,
+      manifest ? `上下文：${inc} 段进 prompt，${manifest.budget?.used ?? '?'} token` : null,
+      excluded > 0
+        ? `被排除 ${excluded} 段：`
+          + MANIFEST_STATUS_ORDER.filter(s => s !== 'included')
+            .map(s => { const n = entries.filter(e => e.status === s).length; return n ? `${MANIFEST_STATUS_LABEL[s]} ${n}` : null; })
+            .filter(Boolean).join('；')
+        : null,
+    ].filter(Boolean).join('\n'),
+  };
+}
+
+/** 收口节点：引用校验与晋升。 */
+function closingNode(events) {
+  const exit = lastLoopStage(events, 'exit_check');
+  const promo = lastLoopStage(events, 'citation_promotion');
+  if (!exit && !promo) return null;
+  const badges = [];
+  if (exit?.zeroCitation) badges.push({ text: '零引用', cls: 'bad' });
+  if ((exit?.invalidIds || []).length) badges.push({ text: `非法别名 ${exit.invalidIds.length}`, cls: 'bad' });
+  if ((exit?.mismatchedAliases || []).length) badges.push({ text: `对不上原文 ${exit.mismatchedAliases.length}`, cls: 'bad' });
+  if ((promo?.issues || []).length) badges.push({ text: `剥离 ${promo.issues.length}`, cls: 'bad' });
+  return {
+    title: '收口',
+    sub: promo ? `晋升 ${promo.promoted} 条引用` : `引用 ${(exit.citedAliases || []).length} 条`,
+    badges,
+    target: 'closing',
+    detail: [
+      exit ? `答案引用的别名：${(exit.citedAliases || []).join('、') || '无'}` : null,
+      exit?.zeroCitation ? '零引用——模型压根没写 [[cite:src_N]]' : null,
+      (exit?.invalidIds || []).length ? `非法别名：${exit.invalidIds.join('、')}` : null,
+      (exit?.mismatchedAliases || []).length ? `逐字校验没过：${exit.mismatchedAliases.join('、')}` : null,
+      promo ? `晋升为正式 Evidence：${promo.promoted} 条` : null,
+      (promo?.issues || []).length
+        ? `被剥离：${promo.issues.map(i => `${i.alias || '?'}(${i.code})`).join('、')}` : null,
+      badges.length ? null : '引用全部验真通过',
+    ].filter(Boolean).join('\n'),
+  };
+}
+
+/** 终态节点：终局归宿 + 终态类型。 */
+function terminalNode(events) {
   const fin = events.filter(e => e.kind === 'answer_finalize').pop();
   const finInfo = fin && typeof fin.answerFinalizeInfo === 'object' ? fin.answerFinalizeInfo : null;
-  const terminal = events.filter(e => e.kind === 'agent_runtime' && RUNTIME_TERMINAL_TYPES.has(e.runtimeEvent?.type)).pop()?.runtimeEvent?.type ?? null;
-  const legacyFinal = events.some(e => e.kind === 'final');
-
-  const present = {
-    probe: !!probeIo || events.some(e => e.label === '探测轮' || e.contextLabel === '探测轮'),
-    direct: events.some(e => e.label === '直接作答' || e.contextLabel === '直接作答'),
-    research: researchEvents.length > 0,
-    compose: events.some(e => e.label === '净室终稿撰写' || e.contextLabel === '净室终稿撰写'),
-    review: events.some(e => e.kind === 'answer_review_io' || e.label === '终端作答审查' || e.label === '终端作答审查·JSON修正'),
-    repair: events.some(e => e.kind === 'answer_repair_io' || e.label === '作答定向修复'),
-    final: !!fin || !!terminal || legacyFinal,
-  };
-  const stats = {
-    probe: flowStats(events, ['探测轮']),
-    direct: flowStats(events, ['直接作答']),
-    research: flowStats(events, ['Agent 循环', '取证动作解析', '证据充分性判定', '研究循环']),
-    compose: flowStats(events, ['净室终稿撰写']),
-    review: flowStats(events, ['终端作答审查', '终端作答审查·JSON修正']),
-    repair: flowStats(events, ['作答定向修复']),
-    final: { calls: 0, ms: 0, tok: 0 },
-  };
-  const badges = {};
-  if (events.some(e => e.runtimeEvent?.type === 'research_forced_closure')) badges.research = '⚠ 强制收口';
-  else if (events.some(e => e.runtimeEvent?.type === 'research_turn_violation')) badges.research = '⚠ 轮次违规';
-  if (terminal && terminal !== 'task_completed') badges.final = '⚠ ' + terminal.replace('task_', '');
-
-  // 边工件：该边实际传递的产物摘要。
-  const aliases = [...new Set(events.filter(e => e.kind === 'researcher_delivery')
-    .flatMap(e => (e.deliveryInfo?.candidates || []).map(c => c.alias).filter(Boolean)))];
-  const reviewIssues = events.filter(e => e.kind === 'answer_review_io')
-    .flatMap(e => (e.answerReviewResult?.checks || []).filter(c => c.verdict && c.verdict !== 'ok'))
-    .map(c => `${c.code}：${String(c.analysis || '').slice(0, 120)}`);
-  const repairInfo = events.filter(e => e.kind === 'answer_repair_io').pop()?.answerRepairInfo;
-  const finNote = finInfo ? `归宿 ${finInfo.destination ?? '—'} · 覆盖 ${finInfo.coverage ?? '—'}` : (terminal || '');
-  const probeText = decision
-    ? `决策：${decision.kind}\n问题：${decision.resolvedQuestion ?? '—'}\n来源约束：${decision.sourceConstraint?.mode ?? '—'}`
-    : null;
-  const artifacts = {
-    'probe→direct': probeText,
-    'probe→research': probeText,
-    'research→compose': aliases.length ? `交付证据 ${aliases.length} 条：${aliases.slice(0, 15).join(', ')}${aliases.length > 15 ? '…' : ''}` : null,
-    'compose→review': flowDraftText(events, ['净室终稿撰写']),
-    'review→final': (reviewIssues.length ? `审查发现 ${reviewIssues.length} 处问题（最终仍放行）\n` : '审查通过，无 blocking 问题\n') + finNote,
-    'review→repair': reviewIssues.length ? reviewIssues.join('\n')
-      : (repairInfo ? `触发：${repairInfo.trigger ?? '—'} · 第 ${repairInfo.repairCount ?? '?'} 次修复 · ${repairInfo.issueCount ?? '?'} 个问题` : null),
-    'repair→final': [flowDraftText(events, ['作答定向修复']), finNote].filter(Boolean).join('\n'),
-    'direct→final': [flowDraftText(events, ['直接作答']), finNote].filter(Boolean).join('\n'),
-  };
-
-  const edges = FLOW_EDGES.map(e => {
-    let walked = present[e.from] && present[e.to];
-    if (e.from === 'review' && e.to === 'final' && present.repair) walked = false; // 走了修复就不是「通过」边
-    // 工件只挂在实际走过的边上——未走的边挂上兜底文案会变成假陈述（如直答轮的「审查通过」）。
-    return { ...e, walked, artifact: walked ? (artifacts[`${e.from}→${e.to}`] || null) : null };
-  });
-
-  // ── 第二层：研究环轮次链（研究环没走则为 null，主图节点无展开入口）────────
-  let roundsChain = null;
-  if (present.research) {
-    const byRound = new Map();
-    researchEvents.forEach(e => {
-      const r = e._round ?? 0;
-      if (!byRound.has(r)) byRound.set(r, []);
-      byRound.get(r).push(e);
-    });
-    const roundList = [...byRound.keys()].sort((a, b) => a - b).map(r => {
-      const list = byRound.get(r);
-      return {
-        r,
-        // Gate 拆除后没有「本轮裁决」这回事，agent 循环的每轮只有工具调用与收口与否
-        verdict: null,
-        reason: null,
-        closure: list.some(e => e.kind === 'agent_runtime' && e.runtimeEvent?.type === 'research_forced_closure'),
-        searches: list.filter(e => e.kind === 'retrieval' || e.kind === 'web_search').length,
-        reads: list.filter(e => e.kind === 'web_read').length,
-        tok: list.filter(e => e.kind === 'usage').reduce((n, e) => n + (e.totalTokens || 0), 0),
-      };
-    });
-    // 出口标注：强制收口 > 轮次违规 > 中性「结束」（「证据充分」随 Gate 裁决一并消失）。
-    const exit = roundList.some(x => x.closure)
-      ? { label: '⚠ 强制收口', cls: 'closure' }
-      : events.some(e => e.runtimeEvent?.type === 'research_turn_violation')
-        ? { label: '⚠ 轮次违规', cls: 'closure' }
-        : { label: '结束', cls: '' };
-    // 预算消耗：初始额度只认 begin_research tool_result 的「剩余预算：搜索 N 次，读页 N 次」
-    // 原文，解析不到就整个不显示（不猜）；消耗 = 初始 − 最后一次工具闸的 remainingBudget。
-    let budget = null;
-    const beginTr = events.find(e => e.kind === 'research_transcript'
-      && e.transcriptEntry?.kind === 'tool_result' && /剩余预算/.test(String(e.transcriptEntry.content || '')));
-    const m = beginTr && String(beginTr.transcriptEntry.content).match(/剩余预算：搜索\s*(\d+)\s*次，读页\s*(\d+)\s*次/);
-    if (m) {
-      const totalS = Number(m[1]), totalR = Number(m[2]);
-      const rem = events.filter(e => e.kind === 'research_tool_gate' && e.toolGateInfo?.remainingBudget).pop()
-        ?.toolGateInfo.remainingBudget;
-      budget = {
-        searchUsed: Math.max(0, totalS - (rem?.searchCalls ?? totalS)), searchTotal: totalS,
-        readUsed: Math.max(0, totalR - (rem?.pageReads ?? totalR)), readTotal: totalR,
-      };
-    }
-    roundsChain = { rounds: roundList, exit, budget };
+  const terminal = events.filter(e => e.kind === 'agent_runtime' && RUNTIME_TERMINAL_TYPES.has(e.runtimeEvent?.type))
+    .pop()?.runtimeEvent?.type ?? null;
+  const loopFinal = lastLoopStage(events, 'final');
+  if (!finInfo && !terminal && !loopFinal) return null;
+  const badges = [];
+  if (terminal && terminal !== 'task_completed') badges.push({ text: terminal.replace('task_', ''), cls: 'bad' });
+  // coverage=partial 与终态 task_partial 说的是同一件事，两个都挂上就成了「partial partial」。
+  if (finInfo?.coverage === 'partial' && terminal !== 'task_partial') {
+    badges.push({ text: 'partial', cls: 'warn' });
   }
-
-  return { present, stats, badges, rounds: rounds.size, edges, roundsChain };
-}
-
-function flowSvgHtml(model) {
-  const nodeSvg = FLOW_NODES.map(n => {
-    const on = model.present[n.id];
-    const s = model.stats[n.id];
-    const title = n.id === 'research' && model.rounds ? `${n.title} × ${model.rounds} 轮` : n.title;
-    const stat1 = on && s.calls ? `${s.calls} 次调用 · ${fmtS(s.ms)}` : (on ? '' : '未走');
-    const stat2 = on && s.tok ? `${s.tok} tok` : '';
-    const badge = model.badges[n.id]
-      ? `<text class="fn-badge" x="${n.x + 8}" y="${n.y + FLOW_NH - 8}">${esc(model.badges[n.id])}</text>` : '';
-    // 研究环节点改为展开/收起轮次链（跳环节的入口挪到轮次链的轮节点上）。
-    const expandable = n.id === 'research' && model.roundsChain;
-    const hint = expandable
-      ? `<text class="fn-stat" x="${n.x + FLOW_NW - 8}" y="${n.y + FLOW_NH - 8}" text-anchor="end" fill="var(--accent)">▾ 轮次链</text>` : '';
-    const tip = expandable ? '点击展开/收起轮次链' : `点击跳到「${esc(SECTION_LABEL[FLOW_NODE_SECTION[n.id]])}」环节`;
-    return `<g class="flow-node ${on ? 'on' : 'off'}" data-node="${n.id}">
-      <rect x="${n.x}" y="${n.y}" width="${FLOW_NW}" height="${FLOW_NH}" rx="8"/>
-      <text class="fn-title" x="${n.x + 8}" y="${n.y + 18}">${esc(title)}</text>
-      <text class="fn-stat" x="${n.x + 8}" y="${n.y + 33}">${esc(stat1)}</text>
-      <text class="fn-stat" x="${n.x + 8}" y="${n.y + 46}">${esc(stat2)}</text>
-      ${badge}${hint}
-      <title>${tip}</title>
-    </g>`;
-  }).join('');
-  const edgeSvg = model.edges.map((e, i) => {
-    const marker = e.walked ? 'url(#flowArrowOn)' : 'url(#flowArrowOff)';
-    const label = e.label ? `<text x="${e.lx}" y="${e.ly}">${esc(e.label)}</text>` : '';
-    const hover = e.artifact ? `<title>${esc(e.artifact.slice(0, 200))}</title>` : `<title>${e.walked ? '' : '本轮未走该分支'}</title>`;
-    return `<g class="flow-edge ${e.walked ? 'on' : ''}" data-edge="${i}">
-      <path class="line" d="${e.path}" marker-end="${marker}"/>
-      <path class="hit" d="${e.path}"/>
-      ${label}${hover}
-    </g>`;
-  }).join('');
-  return `<div class="flow-wrap"><svg viewBox="0 0 ${FLOW_W} ${FLOW_H}" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <marker id="flowArrowOn" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="var(--accent)"/></marker>
-      <marker id="flowArrowOff" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#c7ccd4"/></marker>
-    </defs>
-    ${edgeSvg}${nodeSvg}
-  </svg></div>`;
-}
-
-/** 第二层轮次链：启动 → 第1轮 → … → 出口，HTML flex 自动换行（28 轮老数据不破版）。 */
-function flowRoundsHtml(chain) {
-  const tokFmt = t => t >= 1000 ? (t / 1000).toFixed(1) + 'k' : String(t);
-  const nodes = chain.rounds.map(rd => {
-    const cls = rd.closure ? 'closure' : rd.verdict === 'sufficient' ? 'suff' : rd.verdict === 'insufficient' ? 'insuff' : '';
-    const stats = [
-      rd.searches ? `🔍${rd.searches}` : null,
-      rd.reads ? `📖${rd.reads}` : null,
-      rd.tok ? `${tokFmt(rd.tok)} tok` : null,
-    ].filter(Boolean).join(' · ');
-    const tip = [rd.closure ? '⚠ 强制收口' : null, rd.reason ? String(rd.reason).slice(0, 160) : null]
-      .filter(Boolean).join('\n') || '点击跳到该轮卡片';
-    return `<div class="fr-node ${cls}" data-round="${rd.r}" title="${esc(tip)}">
-      <div class="t">${rd.r === 0 ? '启动' : `第${rd.r}轮`}${rd.closure ? ' ⚠' : ''}</div>
-      <div class="s">${esc(stats || '—')}</div>
-    </div>`;
-  });
-  const exitNode = `<div class="fr-node exit ${chain.exit.cls}"><div class="t">${esc(chain.exit.label)}</div><div class="s">出口</div></div>`;
-  const budget = chain.budget
-    ? `<span class="fr-budget">预算消耗：搜索 ${chain.budget.searchUsed}/${chain.budget.searchTotal} · 读页 ${chain.budget.readUsed}/${chain.budget.readTotal}</span>` : '';
-  return `<div class="flow-rounds" id="flowRounds" style="display:none">
-    <div class="fr-head">研究环轮次链${budget}</div>
-    <div class="fr-chain">${nodes.join('<span class="fr-arrow">→</span>')}<span class="fr-arrow">→</span>${exitNode}</div>
-  </div>`;
+  return {
+    title: '终态',
+    // 非 completed 的终态已经在红徽章上了，副标题再抄一遍就成了「partial partial」——
+    // 这一行改说归宿，那是徽章没有的信息。
+    sub: terminal === 'task_completed'
+      ? 'completed'
+      : (finInfo?.destination || loopFinal?.status || terminal?.replace('task_', '') || ''),
+    badges,
+    target: 'finalize',
+    detail: [
+      terminal ? `终态：${terminal}` : null,
+      finInfo?.destination ? `归宿：${finInfo.destination}` : null,
+      finInfo?.coverage ? `覆盖：${finInfo.coverage}${finInfo.coverage === 'partial' ? '（护栏收口，带证据边界交付）' : ''}` : null,
+      loopFinal ? `循环：${loopFinal.rounds} 轮 · ${loopFinal.usageTotal?.totalTokens ?? '?'} token` : null,
+    ].filter(Boolean).join('\n'),
+  };
 }
 
 /**
- * 流程图视图渲染 + 交互接线。jumpToSection(target)：target 为环节 id 或 'round:N'，
- * 由调用方决定怎么切回环节视图（结果页/对话页各自的重渲染入口），滚动定位靠
- * state._scrollSection 在环节渲染完成后消费。研究环节点点击 = 展开/收起轮次链；
- * 跳环节视图的入口在轮次链的轮节点上。
+ * 链条节点全部从事件推导：某段一条事件都没有 → 根本不出节点，绝不凭拓扑假设它发生过。
+ * research 环节展开成逐轮节点（轮次才是这条链上真正的一站）。
+ */
+function buildFlowChain(events) {
+  const bySection = {};
+  events.forEach(ev => { if (ev._section) (bySection[ev._section] ||= []).push(ev); });
+  const nodes = [];
+
+  SECTION_ORDER.forEach(section => {
+    const evs = bySection[section];
+    if (!evs?.length || section === 'other') return;
+
+    if (section === 'setup') {
+      const node = setupNode(events, evs);
+      if (node) nodes.push(node);
+      return;
+    }
+    if (section === 'closing') {
+      const node = closingNode(events);
+      if (node) nodes.push(node);
+      return;
+    }
+    if (section === 'finalize') {
+      const node = terminalNode(events);
+      if (node) nodes.push(node);
+      return;
+    }
+    if (section === 'research') {
+      const byRound = new Map();
+      evs.forEach(ev => {
+        const r = ev._round ?? 0;
+        if (!byRound.has(r)) byRound.set(r, []);
+        byRound.get(r).push(ev);
+      });
+      [...byRound.keys()].sort((a, b) => a - b).forEach(r => {
+        const list = byRound.get(r);
+        const tools = roundTools(list);
+        const guards = list.filter(e => e.kind === 'agent_loop' && e.agentLoopInfo?.stage === 'guard');
+        const compact = list.filter(e => e.kind === 'agent_loop' && e.agentLoopInfo?.stage === 'tool_context_compacted');
+        const imported = list.filter(e => e.kind === 'agent_runtime' && e.runtimeEvent?.type === 'books_imported');
+        const denials = roundDenials(list);
+        const closure = list.some(e => e.kind === 'agent_runtime' && e.runtimeEvent?.type === 'research_forced_closure');
+        const badges = [];
+        if (closure) badges.push({ text: '强制收口', cls: 'warn' });
+        if (guards.length) badges.push({ text: `护栏 ${guards.length}`, cls: 'bad' });
+        denials.forEach(d => badges.push({ text: d, cls: 'bad' }));
+        if (compact.length) badges.push({ text: '压缩', cls: 'info' });
+        if (imported.length) badges.push({ text: '✎ 写', cls: 'info' });
+        const shown = tools.slice(0, FLOW_ROUND_TOOL_LIMIT).join(' ');
+        nodes.push({
+          title: r === 0 ? '第 0 轮 · 启动' : `第 ${r} 轮`,
+          // 没有工具调用的那一轮就是出答案的那一轮（模型不再发 tool_calls 即终局）。
+          // 摆一个「—」会让人以为这轮什么都没干。
+          sub: tools.length
+            ? shown + (tools.length > FLOW_ROUND_TOOL_LIMIT ? ` +${tools.length - FLOW_ROUND_TOOL_LIMIT}` : '')
+            : '无工具调用 · 出答案',
+          badges,
+          target: `round:${r}`,
+          detail: [
+            tools.length ? `工具：${tools.join('、')}` : '本轮没有工具调用（模型直接给了文本）',
+            flowStatLine(flowStats(list)),
+            ...guards.map(g => `护栏拦截：${g.agentLoopInfo.kind} · ${g.agentLoopInfo.detail}`),
+            ...denials.map(d => `沙箱拒绝：${d}——看本轮工具回执原文`),
+            ...compact.map(c => `上下文压缩：${(c.agentLoopInfo.receipts || []).length} 组 · `
+              + `${c.agentLoopInfo.beforeTokens}→${c.agentLoopInfo.afterTokens} token`),
+            ...imported.map(i => `写操作：处理 ${i.runtimeEvent.processed ?? '?'} 项，落地 ${(i.runtimeEvent.books || []).length} 本`),
+            closure ? '强制收口：护栏把 toolChoice 设成 none，本轮之后必须作答' : null,
+          ].filter(Boolean).join('\n'),
+        });
+      });
+      return;
+    }
+
+    // 历史环节（probe / answer / review / repair）：有事件才出节点，标签自带「历史」后缀。
+    const stats = flowStats(evs);
+    nodes.push({
+      title: SECTION_LABEL[section] || section,
+      sub: flowStatLine(stats) || `${evs.length} 事件`,
+      badges: [],
+      target: section,
+      cls: 'legacy',
+      detail: `历史归档环节（当前生产链路已无此环节）\n${evs.length} 条事件 · ${flowStatLine(stats) || '无模型调用'}`,
+    });
+  });
+
+  return nodes;
+}
+
+function flowChainHtml(nodes) {
+  if (!nodes.length) return '<div class="empty">没有可推导出链路的事件</div>';
+  const items = nodes.map((n, i) => `<div class="fc-node ${n.cls || ''}" data-node="${i}">
+    <div class="fc-t">${esc(n.title)}</div>
+    <div class="fc-s">${esc(n.sub || '—')}</div>
+    ${n.badges.map(b => `<span class="fc-badge ${b.cls}">${esc(b.text)}</span>`).join('')}
+  </div>`);
+  return `<div class="fc-chain">${items.join('<span class="fc-arrow">→</span>')}</div>`;
+}
+
+/**
+ * 流程图视图渲染 + 交互接线。点节点在下方摊开该段详情，详情里有「跳到对应环节 →」；
+ * jumpToSection(target) 由调用方决定怎么切回环节视图（结果页/对话页各自的重渲染入口），
+ * 滚动定位靠 state._scrollSection 在环节渲染完成后消费。
  */
 function renderFlowInto(containerId, events, jumpToSection) {
-  const model = buildFlowModel(events);
+  const nodes = buildFlowChain(events);
   const container = $('#' + containerId);
   const turnStart = events.find(e => e.kind === 'turn_start');
   container.innerHTML = (turnStart ? bannerHtml('info', `提问：${turnStart.userMsg || ''}`) : '')
-    + flowSvgHtml(model)
-    + (model.roundsChain ? flowRoundsHtml(model.roundsChain) : '')
-    + `<div class="flow-artifact" id="flowArtifact"><span class="mut">点节点跳到对应环节（研究环节点展开轮次链，轮节点跳到对应轮卡片）；点边查看该边传递的交接工件（灰色虚线 = 本轮未走的分支）</span></div>`;
-  container.querySelectorAll('.flow-node').forEach(g =>
-    g.addEventListener('click', () => {
-      if (g.dataset.node === 'research' && model.roundsChain) {
-        const el = container.querySelector('#flowRounds');
-        el.style.display = el.style.display === 'none' ? '' : 'none';
-        return;
-      }
-      jumpToSection(FLOW_NODE_SECTION[g.dataset.node]);
-    }));
-  container.querySelectorAll('.fr-node[data-round]').forEach(el =>
-    el.addEventListener('click', () => jumpToSection('round:' + el.dataset.round)));
-  container.querySelectorAll('.flow-edge').forEach(g =>
-    g.addEventListener('click', () => {
-      container.querySelectorAll('.flow-edge.sel').forEach(x => x.classList.remove('sel'));
-      g.classList.add('sel');
-      const e = model.edges[Number(g.dataset.edge)];
-      const fromT = FLOW_NODES.find(n => n.id === e.from).title;
-      const toT = FLOW_NODES.find(n => n.id === e.to).title;
-      const body = e.artifact
-        ? `<pre>${esc(e.artifact)}</pre>`
-        : `<div class="mut">${e.walked ? '（该边没有可提取的交接工件）' : '（本轮未走该分支）'}</div>`;
-      $('#flowArtifact').innerHTML = `<div class="fa-title">${esc(fromT)} → ${esc(toT)}${e.walked ? '' : ' <span class="mut">（未走）</span>'}</div>${body}`;
+    + flowChainHtml(nodes)
+    + `<div class="flow-artifact" id="flowArtifact"><span class="mut">链路上的每一站都由 trace 事件推导——没发生的环节不会出现在这里。点节点看该段详情。</span></div>`;
+  container.querySelectorAll('.fc-node').forEach(el =>
+    el.addEventListener('click', () => {
+      container.querySelectorAll('.fc-node.sel').forEach(x => x.classList.remove('sel'));
+      el.classList.add('sel');
+      const n = nodes[Number(el.dataset.node)];
+      $('#flowArtifact').innerHTML = `<div class="fa-title">${esc(n.title)}</div>`
+        + `<pre>${esc(n.detail || '（无更多信息）')}</pre>`
+        + `<button class="btn" id="flowJump">跳到对应环节 →</button>`;
+      $('#flowJump').addEventListener('click', () => jumpToSection(n.target));
     }));
 }
 
@@ -1699,6 +1747,226 @@ function transcriptEntryHtml(entry) {
 // [硬切阶段 4 删除] sufficiencyGateHtml（证据充分性裁决卡片）随 Gate 管线拆除——
 // 历史 NDJSON 里的 sufficiency_gate_io 记录落到 default 分支按原始 JSON 展示。
 
+// ── kind='agent_loop' 的七个 stage（traceAdapter.ts AgentLoopTraceInfo）─────────────
+// 这是单 Agent Loop 时代的主诊断面。渲染原则与别处一致：结构化字段逐项摊开，
+// 该标红的标红——「被预算砍了」和「按范围筛掉了」必须分开显示，排查失忆时这两件事的
+// 处置完全不同（一个是调预算，一个是查 scope 盖章），混成一句「排除 N 段」等于没记。
+
+const SCOPE_MODE_LABEL = {
+  explicit: '用户在问题里点了名，压过当前环境',
+  current_environment: '环境指代，范围取自冻结焦点',
+  library: '没有范围指代，或解析失败/歧义降级 → 全书架',
+};
+const MANIFEST_STATUS_ORDER = ['included', 'dropped_budget', 'filtered_scope', 'filtered_untrusted'];
+const MANIFEST_STATUS_LABEL = {
+  included: '进了 prompt',
+  dropped_budget: '相关，但这一轮装不下（预算砍的）',
+  filtered_scope: '按本轮范围判定不相关（scope 未命中 / 环境已切换）',
+  filtered_untrusted: '没通过可信度校验（问题在摘要写入侧，与范围无关）',
+};
+const MANIFEST_STATUS_CLS = { included: 'ok', dropped_budget: 'warn', filtered_scope: 'warn', filtered_untrusted: 'bad' };
+
+/** 键值行：value 为空/undefined 的行整行不渲染（不摆「—」占位，免得看起来像有值）。 */
+function kvHtml(rows) {
+  const body = rows.filter(r => r && r[1] != null && r[1] !== '')
+    .map(([k, v, cls]) => `<div class="kv-row"><span class="kv-k">${esc(k)}</span><span class="kv-v${cls ? ' v-' + cls : ''}">${esc(String(v))}</span></div>`)
+    .join('');
+  return body ? `<div class="kv">${body}</div>` : '';
+}
+
+/** 时间线视图的一行摘要，口径对齐 traceAdapter.ts describeAgentLoop 的 console 输出。 */
+function agentLoopSummary(info) {
+  if (!info || typeof info !== 'object') return '';
+  switch (info.stage) {
+    case 'task_scope': {
+      const named = [...(info.scope?.topicIds || []), ...(info.scope?.bookIds || [])].join('、') || '无';
+      return `[范围] ${info.scope?.mode || '?'} · 指名=${named}`
+        + ` · 可搜 ${(info.grant?.allowedBookIds || []).length} 本`
+        + ` · 建议优先 ${(info.grant?.preferredBookIds || []).length} 本`
+        + ` · 联网=${info.grant?.webAllowed}` + (info.degraded ? ' · 已降级' : '')
+        + ((info.rejectedIds || []).length ? ` · 验真丢弃=${info.rejectedIds.join('、')}` : '');
+    }
+    case 'context_manifest': {
+      const entries = info.manifest?.entries || [];
+      const inc = entries.filter(e => e.status === 'included').length;
+      return `[上下文] ${inc} 段进 prompt / ${info.manifest?.budget?.used ?? '?'} token`
+        + (entries.length - inc > 0 ? ` · 排除 ${entries.length - inc} 段` : '');
+    }
+    case 'tool_context_compacted':
+      return `[工具压缩] 第${info.round}轮 ${(info.receipts || []).length} 组 → 回执 · ${info.beforeTokens}→${info.afterTokens} token`;
+    case 'recent_turns_trimmed':
+      return `[近期原文] 读到 ${info.loaded} 条 · 保留 ${info.kept} 条` + (info.dropped > 0 ? ` · 砍掉 ${info.dropped} 条` : '');
+    case 'guard':
+      return `[护栏] 第${info.round}轮 ${info.kind} · ${info.detail}`;
+    case 'exit_check':
+      return `[出口校验] 引用=${(info.citedAliases || []).join('、') || '无'}`
+        + (info.zeroCitation ? ' · 零引用' : '')
+        + ((info.invalidIds || []).length ? ` · 非法别名=${info.invalidIds.join('、')}` : '')
+        + ((info.mismatchedAliases || []).length ? ` · 对不上原文=${info.mismatchedAliases.join('、')}` : '');
+    case 'citation_promotion':
+      return `[引用晋升] ${info.promoted} 条`
+        + ((info.issues || []).length ? ` · 剥离 ${info.issues.map(i => `${i.alias || '?'}(${i.code})`).join('、')}` : '');
+    case 'final':
+      return `[循环终局] ${info.status} · ${info.rounds} 轮 · ${info.usageTotal?.totalTokens ?? '?'} token`
+        + (info.message ? ` · ${info.message}` : '');
+    default:
+      return `[agent_loop] ${JSON.stringify(info).slice(0, 120)}`;
+  }
+}
+
+/**
+ * 片段出处（protocol/contextCompiler.ts SectionSource）：`{ kind, ids? }`，不是字符串——
+ * 直接往模板里塞会渲染成 [object Object]。ids 是内部 message/evidence id，追「这段到底
+ * 来自哪条消息」时全靠它，所以带上而不是只显示 kind。
+ */
+function provenanceText(provenance) {
+  if (!provenance) return '';
+  if (typeof provenance === 'string') return provenance;  // 旧数据兜底
+  const ids = provenance.ids || [];
+  return `${provenance.kind || '?'}${ids.length ? `（${ids.join('、')}）` : ''}`;
+}
+
+/** Manifest 条目表：一个 status 一块，included 默认收起（正常情况不需要逐条看）。 */
+function manifestGroupHtml(status, entries, openByDefault) {
+  const cls = MANIFEST_STATUS_CLS[status] || '';
+  const tokens = entries.reduce((n, e) => n + (e.tokens || 0), 0);
+  const rows = entries.map(e => `<tr>
+    <td class="mono">${esc(e.id || '')}</td>
+    <td class="mono mut">${esc(e.provider || '')}</td>
+    <td class="mut">p${e.priority ?? '?'}</td>
+    <td>${e.tokens ?? '?'}</td>
+    <td class="mut">${esc(provenanceText(e.provenance))}</td>
+    <td class="mut">${esc(e.reason || '')}</td></tr>`).join('');
+  return `<details class="mf-group"${openByDefault ? ' open' : ''}>
+    <summary><span class="mf-dot v-${cls}"></span>${esc(MANIFEST_STATUS_LABEL[status] || status)}
+      <span class="mut">${entries.length} 段 · ${tokens} token</span></summary>
+    <table class="mf-table"><thead><tr><th>片段 id</th><th>provider</th><th>优先级</th><th>token</th><th>出处</th><th>原因</th></tr></thead>
+    <tbody>${rows}</tbody></table></details>`;
+}
+
+function agentLoopDetailHtml(info) {
+  if (!info || typeof info !== 'object') return '<div class="io-block mut">（无 agentLoopInfo）</div>';
+  switch (info.stage) {
+    case 'task_scope': {
+      const scope = info.scope || {}, grant = info.grant || {};
+      const named = [...(scope.topicIds || []), ...(scope.bookIds || [])];
+      const allowed = grant.allowedBookIds || [];
+      const preferred = grant.preferredBookIds || [];
+      return `<div class="io-block"><div class="io-label">本轮检索范围（硬边界 + 软偏好）</div>`
+        + kvHtml([
+          ['解析模式', `${scope.mode || '?'}——${SCOPE_MODE_LABEL[scope.mode] || '未知模式'}`],
+          ['指名资源', named.length ? named.join('、') : '无（问题里没有范围指代）'],
+          ['可搜范围（硬边界）', `${allowed.length} 本书 · ${grant.webAllowed ? '允许联网' : '不联网'}`],
+          // 软偏好是「prompt 里建议优先搜哪几本」，不是权限。搜哪本由模型在循环里自己判断，
+          // 想知道它实际搜了什么看轮次链的工具调用，不是看这里。
+          preferred.length
+            ? ['建议优先搜', `${preferred.length} 本（仅 prompt 建议，模型可以不听）`]
+            : ['建议优先搜', '无——本轮没有取材倾向，模型在全书架里自己判断'],
+          info.degraded ? ['是否降级', '是——朝「范围偏大」倒（空沙箱等于什么都搜不到，比范围宽糟糕得多）', 'warn'] : null,
+          (info.rejectedIds || []).length
+            ? ['验真丢弃的 id', `${info.rejectedIds.join('、')}（模型编的，或书已被删）`, 'bad'] : null,
+          ['解析依据', info.reason],
+        ])
+        + (allowed.length
+          ? `<details class="raw"><summary class="mut">可搜的书 id（${allowed.length}）</summary><pre>${esc(allowed.join('\n'))}</pre></details>`
+          : '<div class="mut">⚠ 没有可检索的书——本轮 search_book 不可用</div>')
+        + `</div>`;
+    }
+    case 'context_manifest': {
+      const manifest = info.manifest || {};
+      const entries = manifest.entries || [];
+      const budget = manifest.budget || {};
+      const included = entries.filter(e => e.status === 'included');
+      const byProvider = {};
+      included.forEach(e => { byProvider[e.provider] = (byProvider[e.provider] || 0) + (e.tokens || 0); });
+      const breakdown = Object.entries(byProvider).map(([p, t]) => `${p} ${t}`).join(' · ');
+      const grouped = {};
+      entries.forEach(e => (grouped[e.status] ||= []).push(e));
+      const known = MANIFEST_STATUS_ORDER.filter(s => grouped[s]?.length)
+        .map(s => manifestGroupHtml(s, grouped[s], s !== 'included')).join('');
+      const unknown = Object.keys(grouped).filter(s => !MANIFEST_STATUS_ORDER.includes(s))
+        .map(s => manifestGroupHtml(s, grouped[s], true)).join('');
+      return `<div class="io-block"><div class="io-label">起始上下文记账单（只记元数据，不存 prompt 正文）</div>`
+        + kvHtml([
+          ['预算', budget.limit > 0 ? `用了 ${budget.used} / 上限 ${budget.limit} token` : `用了 ${budget.used ?? '?'} token（本轮不设全局上限）`],
+          ['进 prompt 的 token 分布', breakdown],
+        ])
+        + known + unknown
+        + `<div class="mut" style="margin-top:6px">只覆盖任务起始的那一次编译；循环内工具轮次的增减看「工具上下文压缩」，两份拼起来才是全貌。</div></div>`;
+    }
+    case 'tool_context_compacted': {
+      const receipts = info.receipts || [];
+      const saved = (info.beforeTokens || 0) - (info.afterTokens || 0);
+      const pct = info.beforeTokens ? Math.round((saved / info.beforeTokens) * 100) : 0;
+      const rows = receipts.map(r => `<tr>
+        <td class="mono">${esc(r.toolName || '')}</td>
+        <td class="mono">${esc((r.evidenceAliases || []).join('、') || '—')}</td>
+        <td>${esc(r.resultSummary || '')}</td>
+        <td class="${r.rehydratable ? '' : 'v-bad'}">${r.rehydratable ? '可捞回' : '⚠ 捞不回'}</td></tr>`).join('');
+      return `<div class="io-block"><div class="io-label">旧工具原文压成回执（原文留在 Tool Trace 缓存，模型可用 read_evidence 捞回）</div>`
+        + kvHtml([
+          ['轮次', `第 ${info.round} 轮（驱动器口径，从 1 起）`],
+          ['体积', `${info.beforeTokens} → ${info.afterTokens} token，省下 ${saved}（${pct}%）`],
+          ['压掉的组数', `${receipts.length} 组`],
+        ])
+        + (rows ? `<table class="mf-table"><thead><tr><th>工具</th><th>证据别名</th><th>结果摘要</th><th>回读</th></tr></thead><tbody>${rows}</tbody></table>` : '')
+        + `</div>`;
+    }
+    case 'recent_turns_trimmed':
+      return `<div class="io-block"><div class="io-label">近期原文窗口裁剪（发生在 provider 流水线之前，被砍的连记账单都上不了）</div>`
+        + kvHtml([
+          ['读到', `${info.loaded} 条`],
+          ['保留', `${info.kept} 条`],
+          info.dropped > 0 ? ['砍掉', `${info.dropped} 条`, 'warn'] : ['砍掉', '0 条'],
+          (info.droppedMessageIds || []).length ? ['被砍的消息 id', info.droppedMessageIds.join('、')] : null,
+        ]) + `</div>`;
+    case 'guard':
+      return `<div class="io-block"><div class="io-label">护栏拦截</div>`
+        + kvHtml([
+          ['轮次', `第 ${info.round} 轮（驱动器口径，从 1 起）`],
+          ['类型', info.kind, info.kind === 'dedup' ? 'warn' : 'bad'],
+          ['详情', info.detail],
+        ]) + `</div>`;
+    case 'exit_check': {
+      const cited = info.citedAliases || [];
+      const invalid = info.invalidIds || [];
+      const mismatched = info.mismatchedAliases || [];
+      const clean = !info.zeroCitation && !invalid.length && !mismatched.length;
+      return `<div class="io-block"><div class="io-label">出口引用软校验（不拦截交付，只留痕）</div>`
+        + kvHtml([
+          ['答案引用的别名', cited.join('、') || '无'],
+          info.zeroCitation ? ['零引用', '模型压根没写 [[cite:src_N]]', 'bad'] : null,
+          invalid.length ? ['非法别名', `${invalid.join('、')}（编了一个不存在的证据号）`, 'bad'] : null,
+          mismatched.length ? ['对不上原文', `${mismatched.join('、')}（逐字校验没过）`, 'bad'] : null,
+          clean ? ['结论', '全部通过', 'ok'] : null,
+        ]) + `</div>`;
+    }
+    case 'citation_promotion': {
+      const issues = info.issues || [];
+      const rows = issues.map(i => `<tr><td class="mono">${esc(i.alias || '?')}</td><td class="mono v-bad">${esc(i.code || '')}</td><td>${esc(i.message || '')}</td></tr>`).join('');
+      return `<div class="io-block"><div class="io-label">引用晋升为正式 Evidence</div>`
+        + kvHtml([
+          ['晋升', `${info.promoted} 条`, info.promoted > 0 ? 'ok' : 'warn'],
+          issues.length ? ['被剥离', `${issues.length} 条`, 'bad'] : null,
+        ])
+        + (rows ? `<table class="mf-table"><thead><tr><th>别名</th><th>code</th><th>说明</th></tr></thead><tbody>${rows}</tbody></table>` : '')
+        + `<div class="mut" style="margin-top:6px">「答案没有角标」有两种成因：模型压根没写（看上面的出口校验 zeroCitation），或写了但在这里被剥掉。</div></div>`;
+    }
+    case 'final': {
+      const usage = info.usageTotal || {};
+      return `<div class="io-block"><div class="io-label">循环终局</div>`
+        + kvHtml([
+          ['结果', info.status, info.status === 'answer' ? 'ok' : 'bad'],
+          ['轮数', `${info.rounds} 轮`],
+          ['累计用量', `${usage.totalTokens ?? '?'} token（p ${usage.promptTokens ?? '?'} / c ${usage.completionTokens ?? '?'}）`],
+          info.message ? ['说明', info.message] : null,
+        ]) + `</div>`;
+    }
+    default:
+      return `<div class="io-block mut">未知 agent_loop stage「${esc(String(info.stage || ''))}」：${esc(JSON.stringify(info).slice(0, 300))}</div>`;
+  }
+}
+
 /** 每种 kind 的「输出」渲染——结构化字段全文展示，不再把长文本唯一入口丢给原始 JSON。 */
 function eventDetailHtml(ev) {
   switch (ev.kind) {
@@ -1719,6 +1987,8 @@ function eventDetailHtml(ev) {
       const { answerBody, ...rest } = info;
       return `<div class="io-block"><div class="io-label">终局归宿</div>${longTextHtml(JSON.stringify(rest, null, 1))}${answerBody ? `<div class="io-label" style="margin-top:6px">交付正文</div>${longTextHtml(answerBody)}` : ''}</div>`;
     }
+    case 'agent_loop':
+      return agentLoopDetailHtml(ev.agentLoopInfo);
     case 'research_transcript':
       return transcriptEntryHtml(ev.transcriptEntry);
     case 'research_tool_gate':
@@ -1745,6 +2015,20 @@ function eventDetailHtml(ev) {
       return `<div class="io-block mut">${esc(ev.label || '')} tokens ${ev.totalTokens ?? 0}（p ${ev.promptTokens ?? 0} / c ${ev.completionTokens ?? 0}）</div>`;
     case 'agent_runtime': {
       const e = ev.runtimeEvent || {};
+      // 写操作单独渲染：这是循环里唯一改用户数据的动作，一行「books_imported · 已处理 N 项」
+      // 看不出哪几本真的落到架上、哪几本失败了。
+      if (e.type === 'books_imported') {
+        const books = e.books || [];
+        const rows = books.map(b => `<li class="mono">${esc(b.title || b.bookId || '')}</li>`).join('');
+        return `<div class="io-block"><div class="io-label">写操作 · 导入书架落地</div>`
+          + kvHtml([
+            ['处理条目', `${e.processed ?? '?'} 项（含失败 / 转后台 / 重复）`],
+            ['落地上架', `${books.length} 本`, books.length > 0 ? 'ok' : 'warn'],
+          ])
+          + (rows ? `<ul style="margin:4px 0 0 18px;font-size:12px">${rows}</ul>`
+            : '<div class="mut">没有一本落地——全失败 / 全转后台 / 全重复，去看本轮的工具回执原文。</div>')
+          + `</div>`;
+      }
       // Trace v2 相位事件的四个字段（phase/acquisitionIndex/evidenceRevisionId/acquisitionOrigin）
       // 同样只做转义后的结构化渲染，与其余字段一视同仁——trace 里任何值都不当 HTML 用。
       // acquisitionOrigin 只在 Runtime 合成的取证轮出现，缺省即 Researcher 自主取证（WP-10）。
@@ -1759,7 +2043,11 @@ function eventDetailHtml(ev) {
 }
 
 function plainEventHtml(ev, debug) {
-  return `<div class="event-row"><div class="mono mut" style="font-size:11px">${esc(ev.kind)}${ev.label ? ' · ' + esc(ev.label) : ''}</div>${eventDetailHtml(ev)}${debug ? rawJsonHtml(ev) : ''}</div>`;
+  // agent_loop 的七个 stage 语义差得很远，行头只写 kind 等于七条记录长一个样。
+  const head = ev.kind === 'agent_loop'
+    ? `agent_loop · ${ev.agentLoopInfo?.stage || '?'}`
+    : `${ev.kind}${ev.label ? ' · ' + ev.label : ''}`;
+  return `<div class="event-row"><div class="mono mut" style="font-size:11px">${esc(head)}</div>${eventDetailHtml(ev)}${debug ? rawJsonHtml(ev) : ''}</div>`;
 }
 
 /** 按时间顺序渲染一组事件：配对成 LLM 调用的成员跳过、锚点渲染成调用卡片；
@@ -1771,6 +2059,25 @@ function orderedEventsHtml(evs, debug) {
     if (!debug && isLowSignalEvent(ev)) return '';
     return plainEventHtml(ev, debug);
   }).join('');
+}
+
+/**
+ * 本轮撞了哪些沙箱。判据是工具回执原文里的拒绝码——`scope_denied`（bookId 越过检索沙箱）
+ * 与 `import_denied`（来源不在导入沙箱里）都由 toolRuntime 写在回执开头，模型读的就是这句。
+ *
+ * 依赖产端把回执落进 transcript（`agentRunEventAdapter` 的 resultPreview 兜底）：
+ * 在那之前 tool_result 只落证据别名，拒绝一律是空字符串，这里恒为空——**旧归档因此照旧
+ * 检不出拒绝，不是 bug，是那时候压根没落这份数据**。
+ */
+function roundDenials(evs) {
+  const codes = new Set();
+  evs.forEach(ev => {
+    if (ev.kind !== 'research_transcript') return;
+    const content = String(ev.transcriptEntry?.content ?? '');
+    if (content.includes('scope_denied')) codes.add('检索沙箱拒绝');
+    if (content.includes('import_denied')) codes.add('导入来源拒绝');
+  });
+  return [...codes];
 }
 
 function researchSectionBodyHtml(evs, debug) {
@@ -1793,10 +2100,19 @@ function researchSectionBodyHtml(evs, debug) {
       ms ? fmtS(ms) : null,
       tok ? `${tok} tok` : null,
     ].filter(Boolean).join(' · ');
-    // 本轮结果徽章：Gate 拆除后只剩强制收口警示。
+    // 本轮结果徽章。Gate 拆除后「本轮裁决」这回事没有了，取而代之的是单 Agent Loop 里
+    // 真正值得一眼看见的四件事：护栏拦了、沙箱拒了、上下文被压了、动了用户数据。
+    const denied = roundDenials(list);
     const badges = [
       list.some(e => e.kind === 'agent_runtime' && e.runtimeEvent?.type === 'research_forced_closure')
         ? '<span class="round-badge closure">⚠ 强制收口</span>' : '',
+      list.some(e => e.kind === 'agent_loop' && e.agentLoopInfo?.stage === 'guard')
+        ? '<span class="round-badge guard">⚠ 护栏拦截</span>' : '',
+      denied.length ? `<span class="round-badge denied">⚠ ${esc(denied.join('/'))}</span>` : '',
+      list.some(e => e.kind === 'agent_loop' && e.agentLoopInfo?.stage === 'tool_context_compacted')
+        ? '<span class="round-badge compact">上下文压缩</span>' : '',
+      list.some(e => e.kind === 'agent_runtime' && e.runtimeEvent?.type === 'books_imported')
+        ? '<span class="round-badge write">✎ 写操作</span>' : '',
     ].join('');
     const body = orderedEventsHtml(list, debug);
     return `<details class="round-card" id="roundcard-${r}" open>
@@ -1825,13 +2141,102 @@ function sectionBlockHtml(section, evs, debug) {
   return `<details class="section-block" id="secblk-${section}"${open}><summary class="section-head">${SECTION_LABEL[section]}<span class="sec-meta">${esc(meta)}</span></summary><div class="section-body">${body || '<div class="mut">（本环节事件均为低信息，已隐藏——开「调试模式」查看）</div>'}${rawAll}</div></details>`;
 }
 
+/** 取最后一条指定 stage 的 agent_loop 记录（同一轮提问内后写的覆盖先写的）。 */
+function lastLoopStage(events, stage) {
+  return events.filter(e => e.kind === 'agent_loop' && e.agentLoopInfo?.stage === stage).pop()?.agentLoopInfo ?? null;
+}
+
+function whyCardHtml(title, value, sub, cls) {
+  return `<div class="why-card${cls ? ' ' + cls : ''}"><div class="why-t">${esc(title)}</div>`
+    + `<div class="why-v">${esc(value)}</div>${sub ? `<div class="why-s">${esc(sub)}</div>` : ''}</div>`;
+}
+
+/**
+ * 顶部归因面板：把「答得差」最常见的四条成因摊平成四盏灯，不用点开环节就能初筛。
+ * 数据一律来自 agent_loop 记录，取不到就整张卡不渲染（不猜、不填「—」冒充有值）。
+ */
+function whyPanelHtml(events) {
+  const cards = [];
+
+  const scope = lastLoopStage(events, 'task_scope');
+  if (scope) {
+    const allowed = (scope.grant?.allowedBookIds || []).length;
+    const preferred = (scope.grant?.preferredBookIds || []).length;
+    const rejected = (scope.rejectedIds || []).length;
+    cards.push(whyCardHtml(
+      '本轮范围',
+      `可搜 ${allowed} 本 · ${scope.scope?.mode || '?'}`,
+      [preferred ? `建议优先 ${preferred} 本` : '无取材倾向',
+        scope.degraded ? '已降级放开' : null,
+        rejected ? `${rejected} 个 id 验真被丢弃` : null,
+        scope.grant?.webAllowed ? '可联网' : '不联网'].filter(Boolean).join(' · '),
+      allowed === 0 ? 'bad' : (scope.degraded || rejected ? 'warn' : ''),
+    ));
+  }
+
+  const manifest = lastLoopStage(events, 'context_manifest')?.manifest;
+  if (manifest) {
+    const entries = manifest.entries || [];
+    const inc = entries.filter(e => e.status === 'included').length;
+    const budgetCut = entries.filter(e => e.status === 'dropped_budget').length;
+    const scopeCut = entries.filter(e => e.status === 'filtered_scope').length;
+    const untrusted = entries.filter(e => e.status === 'filtered_untrusted').length;
+    cards.push(whyCardHtml(
+      '上下文',
+      `${inc} 段进 prompt · ${manifest.budget?.used ?? '?'} token`,
+      [budgetCut ? `预算砍 ${budgetCut}` : null, scopeCut ? `范围筛 ${scopeCut}` : null,
+        untrusted ? `信不过 ${untrusted}` : null].filter(Boolean).join(' · ') || '没有被排除的片段',
+      untrusted ? 'bad' : (budgetCut || scopeCut ? 'warn' : ''),
+    ));
+  }
+
+  const final = lastLoopStage(events, 'final');
+  const guards = events.filter(e => e.kind === 'agent_loop' && e.agentLoopInfo?.stage === 'guard').length;
+  const closure = events.some(e => e.kind === 'agent_runtime' && e.runtimeEvent?.type === 'research_forced_closure');
+  if (final || guards || closure) {
+    cards.push(whyCardHtml(
+      '循环',
+      // 没有 final 记录（历史归档没有这个 stage）时别拿「护栏触发 0 次」当标题——
+      // 那读起来像结论是「没事」，而这张卡恰恰是因为出了事才渲染的。
+      final ? `${final.rounds} 轮 · ${final.status}` : (closure ? '强制收口' : `护栏触发 ${guards} 次`),
+      // closure 在没有 final 时已经当了标题，别在副标题里再说一遍；但也不能因此掉进
+      // 「没有异常」——标题写着强制收口、副标题写着没有异常，两句话自相矛盾。
+      [closure && final ? '强制收口（答案为 partial）' : null,
+        guards ? `护栏拦截 ${guards} 次` : null,
+        final?.usageTotal?.totalTokens ? `${final.usageTotal.totalTokens} token` : null,
+      ].filter(Boolean).join(' · ')
+        || (closure ? '护栏把 toolChoice 设成 none，答案为 partial' : '没有异常'),
+      closure || final?.status === 'error' ? 'bad' : (guards ? 'warn' : ''),
+    ));
+  }
+
+  const exit = lastLoopStage(events, 'exit_check');
+  const promo = lastLoopStage(events, 'citation_promotion');
+  if (exit || promo) {
+    const problems = [
+      exit?.zeroCitation ? '零引用' : null,
+      (exit?.invalidIds || []).length ? `非法别名 ${exit.invalidIds.length}` : null,
+      (exit?.mismatchedAliases || []).length ? `对不上原文 ${exit.mismatchedAliases.length}` : null,
+      (promo?.issues || []).length ? `晋升剥离 ${promo.issues.length}` : null,
+    ].filter(Boolean);
+    cards.push(whyCardHtml(
+      '引用',
+      promo ? `晋升 ${promo.promoted} 条` : `引用 ${(exit.citedAliases || []).length} 条`,
+      problems.join(' · ') || '全部验真通过',
+      problems.length ? 'bad' : '',
+    ));
+  }
+
+  return cards.length ? `<div class="why-panel">${cards.join('')}</div>` : '';
+}
+
 function renderSectionsView(events, debug) {
   const bySection = {};
   events.forEach(ev => { if (ev._section) (bySection[ev._section] ||= []).push(ev); });
   const turnStart = events.find(e => e.kind === 'turn_start');
   const intro = turnStart ? bannerHtml('info', `提问：${turnStart.userMsg || ''}`) : '';
   const blocks = SECTION_ORDER.filter(s => bySection[s]?.length).map(s => sectionBlockHtml(s, bySection[s], debug)).join('');
-  return intro + finalAnswerHtml(events) + (blocks || '<div class="empty">无可归组事件</div>');
+  return intro + whyPanelHtml(events) + finalAnswerHtml(events) + (blocks || '<div class="empty">无可归组事件</div>');
 }
 
 /**

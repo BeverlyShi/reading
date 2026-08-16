@@ -39,7 +39,8 @@ function project(over: Partial<SummaryProjectionInput> & { state: RollingSummary
   return projectSummary({
     envChanged: false,
     taskScope: { topicIds: [], bookIds: [BOOK], mode: 'current_environment' } satisfies TaskScope,
-    retrievalGrant: { allowedBookIds: [BOOK], webAllowed: true },
+    retrievalGrant: { allowedBookIds: [BOOK],
+    preferredBookIds: [BOOK], webAllowed: true },
     knownTopicIds: [TOPIC],
     knownBookIds: [BOOK],
     ...over,
@@ -68,7 +69,8 @@ describe('约束豁免 scope 过滤（B-1）', () => {
     const projection = project({
       state: emptyState({ constraints: [chineseOnly] }),
       taskScope: { topicIds: ['topic_别的'], bookIds: [], mode: 'explicit' },
-      retrievalGrant: { allowedBookIds: [], webAllowed: true },
+      retrievalGrant: { allowedBookIds: [],
+      preferredBookIds: [], webAllowed: true },
       knownTopicIds: [TOPIC, 'topic_别的'],
       knownBookIds: [],
     });
@@ -82,7 +84,8 @@ describe('约束豁免 scope 过滤（B-1）', () => {
     const projection = project({
       state: emptyState({ constraints: [unvalidated] }),
       taskScope: { topicIds: [TOPIC], bookIds: [], mode: 'explicit' },
-      retrievalGrant: { allowedBookIds: [], webAllowed: true },
+      retrievalGrant: { allowedBookIds: [],
+      preferredBookIds: [], webAllowed: true },
       knownBookIds: [],
     });
     expect(projection.digest).toBeUndefined();

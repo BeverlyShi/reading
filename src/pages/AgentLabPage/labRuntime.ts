@@ -120,7 +120,13 @@ export function buildLabFocus(selection: LabFocusSelection): AgentFocus | undefi
 function labScopePlan(books: AgentBookRef[], webAllowed: boolean) {
   return {
     taskScope: { topicIds: [], bookIds: [], mode: 'library' as const },
-    retrievalGrant: { allowedBookIds: books.map(book => book.bookId), webAllowed },
+    // Lab 不跑范围解析，硬边界与软偏好都取全部书：偏好留空会让 prompt 少一句建议，
+    // 与生产的 library 模式（同样无偏好）保持一致更重要——这里跟着生产走。
+    retrievalGrant: {
+      allowedBookIds: books.map(book => book.bookId),
+      preferredBookIds: [],
+      webAllowed,
+    },
   };
 }
 

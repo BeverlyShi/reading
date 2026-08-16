@@ -62,6 +62,8 @@ function productionPlanInput(
     taskScope: { topicIds: [], bookIds: [], mode: 'library' },
     retrievalGrant: {
       allowedBookIds: BOOKS.map(book => book.bookId),
+      // 与 labRuntime.labScopePlan 同一份：Lab 不跑范围解析，没有取材偏好
+      preferredBookIds: [],
       webAllowed: mode !== 'book_only',
     },
     sourceConstraintMode: mode,

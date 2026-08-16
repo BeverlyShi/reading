@@ -145,7 +145,11 @@ export interface FrozenTaskPacket {
   recalledMemories: AgentRecalledMemories;
   /** 本轮范围解析结果（提问时冻结，循环内不再变，方案 §4.3） */
   taskScope: TaskScope;
-  /** 本轮检索沙箱；searchableBookIds 由它派生，工具执行器按它拦 bookId */
+  /**
+   * 本轮检索授权。`allowedBookIds`（硬边界，searchableBookIds 由它派生，工具执行器按它拦
+   * bookId）现在恒等于全部可检索的书；`preferredBookIds`（软偏好）才是范围解析算出的取材
+   * 倾向，只用于 prompt 建议与摘要投影。别拿硬边界当范围用。
+   */
   retrievalGrant: RetrievalGrant;
   /**
    * 当前仍存在的全部主题 id（范围解析时顺带查到的）。摘要投影拿它判定「条目的主题是不是
@@ -260,6 +264,15 @@ export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPa
     const bookId = trimmed(raw);
     if (bookId && !allowedBookIds.includes(bookId)) allowedBookIds.push(bookId);
   }
+  // 软偏好同样归一，并且**必须收敛在硬边界之内**：偏好一本不让搜的书，模型照它去搜只会
+  // 撞 scope_denied，而那本书压根不在书目里——它连编都编不出来。
+  const preferredBookIds: string[] = [];
+  for (const raw of input.retrievalGrant.preferredBookIds ?? []) {
+    const bookId = trimmed(raw);
+    if (bookId && allowedBookIds.includes(bookId) && !preferredBookIds.includes(bookId)) {
+      preferredBookIds.push(bookId);
+    }
+  }
 
   const summary = input.recalledMemories?.summary;
   const recalledMemories: AgentRecalledMemories = {
@@ -288,13 +301,13 @@ export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPa
     ...(lastQaPair ? { lastQaPair } : {}),
     recalledMemories,
     taskScope: input.taskScope,
-    retrievalGrant: input.retrievalGrant,
+    retrievalGrant: { ...input.retrievalGrant, allowedBookIds, preferredBookIds },
     knownTopicIds: input.knownTopicIds ?? [],
     topicMemberBooks: input.topicMemberBooks ?? {},
     policy: {
-      // multiBook 按**沙箱**大小算，不按书目展示的书数：bookId 参数的取值域就是沙箱，
-      // 沙箱只剩一本却还把旋钮亮给模型，它多半会照着书目里的另一本填，先吃一个
-      // scope_denied 再退回不带 bookId 的检索——白花一轮，而结果与直接不给旋钮一样。
+      // multiBook 按**硬边界**大小算，也就是 bookId 参数的取值域。检索沙箱与范围解耦之后
+      // 这个数恒等于全部可检索的书，于是书架多于一本时旋钮就一直亮着——这正是要的：
+      // 搜哪本由模型自己判断（软偏好写在 prompt 里给它当建议），不再由前置解析替它决定。
       webAllowed: input.policy?.webAllowed ?? true,
       multiBook: allowedBookIds.length > 1,
       // 同 multiBook：政策位由沙箱派生，不由调用方声明。没有可导入的东西却把工具摆出去，

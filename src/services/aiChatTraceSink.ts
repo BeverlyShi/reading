@@ -8,6 +8,17 @@
  *  - 格式：NDJSON（每行一个 JSON 记录），记录包含 ts、turn、phase、kind 及各打点类型特定字段。
  *  - 队列串行化 append，保证行记录完整性（无交错/半行）。
  *  - 动态 import @tauri-apps/plugin-fs，避免在纯浏览器环境下被迫 polyfill。
+ *
+ * 埋点字段约定（写新埋点前先看这段）：
+ *  - 新埋点尽量沿用惯用字段名——ts（ISO 时间戳）、turn / questionId（归哪一问）、
+ *    round 或 xxxTurnIndex（归哪一轮）、label（这次调用叫什么）、elapsedMs（耗时）、
+ *    promptTokens/completionTokens/totalTokens（token 三件套）。
+ *  - 评测平台轨迹视图的约定层（tools/eval-platform/app/adapter/conventions.ts）只认字段名、
+ *    不认 kind：沿用这些名字，时长条、token 徽标和轮次归属就自动对；轮次口径上凡叫 round 的
+ *    按驱动器口径（从 1 起）解析，叫 turnIndex 的按 runtime 口径（从 0 起）解析。
+ *  - 新增 kind 无需改平台即自动可见：兜底层给每条事件产出一个节点，整条记录进 Raw 面板，
+ *    标量字段进属性表，认不出也不会被截断成一坨 JSON。想要语义化外观（分类图标、输入输出
+ *    摘要、warning 状态）再去 tools/eval-platform/app/adapter/registry.ts 加一行。
  */
 
 import type { SemanticSearchHit } from './semanticSearchService';
