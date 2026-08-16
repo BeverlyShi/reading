@@ -117,7 +117,8 @@ describe("常规事件流：两问一棵树", () => {
     expect(childTitles(round0)).toContain("检索");
     expect(childTitles(round0)).toContain("工具结果 · 第 0 轮");
     expect(childTitles(round1)).toContain("护栏 · dedup");
-    expect(childTitles(round1)).toContain("模型输出 · Agent 循环");
+    // context/timing/usage/llm_output 已聚合成一次模型调用（见 llmCalls.test.ts）。
+    expect(childTitles(round1)).toContain("模型调用 · Agent 循环");
   });
 
   it("注册表映射分类与状态：护栏与写操作都是 warning", () => {
@@ -175,10 +176,22 @@ describe("边界", () => {
     expect(shuffled.map(childTitles)).toEqual(ordered.map(childTitles));
   });
 
-  it("一条事件都不丢：叶子数恒等于事件数", () => {
+  /**
+   * 承诺锁：一条事件都不丢。模型调用聚合之后「一事件一叶子」不再成立（几条事件合成一个
+   * llm_call span），但每条事件的原文必须仍能在某个叶子的 Raw 面板里逐字找到——
+   * 聚合是给人看的，取证还得看原文。
+   */
+  it("一条事件都不丢：每条事件的原文都在某个叶子的 raw 里", () => {
     const events = demoTraceEvents();
-    const total = traceRecordsToSpans(events).reduce((acc, root) => acc + leaves(root).length, 0);
-    expect(total).toBe(events.length);
+    const rawTexts = traceRecordsToSpans(events)
+      .flatMap(leaves)
+      .flatMap(span => {
+        const parsed = JSON.parse(span.raw) as unknown;
+        return (Array.isArray(parsed) ? parsed : [parsed]).map(item => JSON.stringify(item));
+      });
+    for (const event of events) {
+      expect(rawTexts).toContain(JSON.stringify(event));
+    }
   });
 
   it("缺轮次字段的事件归到最近一轮，不掉出树外", () => {

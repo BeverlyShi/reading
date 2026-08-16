@@ -12,7 +12,11 @@ function at(offsetMs: number): string {
   return new Date(T0 + offsetMs).toISOString();
 }
 
-/** 两轮对话：第一问走检索作答（含护栏拦截），第二问走导入（唯一的写操作）后被强制收口 */
+/**
+ * 两轮对话：第一问走检索作答（含护栏拦截与两次模型调用——全量/增量各一），
+ * 第二问走导入（唯一的写操作）后被强制收口，且没有 context 事件——配不上对的
+ * usage 照旧单独成节点，这正是聚合的兜底面。
+ */
 export function demoTraceEvents(): TraceEvent[] {
   return [
     // ── 第一问 ──
@@ -75,6 +79,7 @@ export function demoTraceEvents(): TraceEvent[] {
         toolCalls: [{ name: "search_book_chunks", arguments: '{"query":"迁徙动机","bookId":"bk_moonlight"}' }],
       },
     },
+    // 第 0 轮的模型输入：全量落盘（contextMode=full），后面同 label 的 usage 归入同一次调用。
     {
       ts: at(1460),
       turn: 0,
@@ -83,6 +88,18 @@ export function demoTraceEvents(): TraceEvent[] {
       questionId: "q-1",
       label: "Agent 循环",
       contextLabel: "Agent 循环",
+      contextStreamKey: "rs-1",
+      contextMode: "full",
+      contextTotalCount: 3,
+      contextNewMessages: [
+        { role: "system", content: "你是读书助手。回答必须引用书里的原文段落。" },
+        { role: "user", content: "《城里的月光》里作者怎么解释小镇青年的迁徙动机？" },
+        {
+          role: "assistant",
+          content: "先在书里找迁徙动机的段落。",
+          tool_calls: [{ name: "search_book_chunks", arguments: '{"query":"迁徙动机","bookId":"bk_moonlight"}' }],
+        },
+      ],
       ctxMsgCount: 6,
       ctxSystemChars: 3400,
       ctxHistoryChars: 3900,
@@ -164,6 +181,24 @@ export function demoTraceEvents(): TraceEvent[] {
         round: 2,
       },
     },
+    // 第 1 轮的模型输入：增量落盘（前 3 条见同流上一条，只落新增的工具结果与追问）。
+    {
+      ts: at(5150),
+      turn: 0,
+      phase: "research",
+      kind: "context",
+      questionId: "q-1",
+      label: "Agent 循环",
+      contextLabel: "Agent 循环",
+      contextStreamKey: "rs-1",
+      contextMode: "incremental",
+      contextBaseCount: 3,
+      contextTotalCount: 5,
+      contextNewMessages: [
+        { role: "tool", content: "命中 2 段：src_1 / src_2（含页码定位）" },
+        { role: "user", content: "证据够了就直接作答。" },
+      ],
+    },
     {
       ts: at(5220),
       turn: 0,
@@ -175,6 +210,15 @@ export function demoTraceEvents(): TraceEvent[] {
       completionTokens: 320,
       totalTokens: 2720,
       model: "claude-sonnet",
+    },
+    {
+      ts: at(5900),
+      turn: 0,
+      phase: "research",
+      kind: "timing",
+      questionId: "q-1",
+      label: "Agent 循环",
+      elapsedMs: 690,
     },
     {
       ts: at(6000),

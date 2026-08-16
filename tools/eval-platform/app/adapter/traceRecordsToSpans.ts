@@ -13,7 +13,7 @@
  * 树根是 agent_invocation，根下是「开局 → 第 N 轮 … → 收口」。
  */
 
-import type { TraceSpan } from "@evilmartians/agent-prism-types";
+import type { TraceSpan, TraceSpanStatus } from "@evilmartians/agent-prism-types";
 
 import {
   asRecord,
@@ -26,6 +26,7 @@ import {
   str,
   type TraceEvent,
 } from "./conventions";
+import { buildLlmCallSpan, contextInputOf, groupLlmCalls, stitchContextMessages } from "./llmCalls";
 import { lookupDecoration } from "./registry";
 
 /** kind='agent_loop' 的七个 stage 分属开局/收口，其余（guard、tool_context_compacted）带 round，进轮卡片 */
@@ -83,8 +84,17 @@ function buildTurnTree(key: string, events: TraceEvent[]): TraceSpan {
   let phase: "setup" | "rounds" | "closing" = "setup";
   let currentRound = 0;
 
+  // 模型调用的配对与输入拼接按树内做：contextStreamKey 的累积不跨问题。
+  const { calls, absorbed } = groupLlmCalls(events);
+  const stitched = stitchContextMessages(events);
+
   events.forEach((event, index) => {
-    const span = buildEventSpan(event, `${key}-${index}`);
+    // 已并入某次调用的成员事件不再单独成节点，原始 JSON 在调用 span 的 Raw 面板里。
+    if (absorbed.has(event)) return;
+    const call = calls.get(event);
+    const span = call
+      ? buildLlmCallSpan(call, `${key}-${index}`, stitched.get(event))
+      : buildEventSpan(event, `${key}-${index}`, contextInputOf(event, stitched));
     const placement = placeEvent(event, phase, currentRound);
     if (placement.bucket === "round") {
       currentRound = placement.round;
@@ -136,7 +146,7 @@ function buildTurnTree(key: string, events: TraceEvent[]): TraceSpan {
     startTime: envelope.startTime,
     endTime: envelope.endTime,
     duration: envelope.duration,
-    status: "success",
+    status: rollUpStatus(children),
     input: userMsg,
     tokensCount: sumTokens(children),
     attributes: eventAttributes(pickTurnMeta(events[0])),
@@ -175,7 +185,7 @@ function placeEvent(
  * 单条事件 → span。注册表有登记就用它的分类/标题/输入输出/状态，没有就走兜底：
  * 标题 = kind（agent_loop 带上 stage）+ label，分类 unknown，状态 success。
  */
-export function buildEventSpan(ev: TraceEvent, id: string): TraceSpan {
+export function buildEventSpan(ev: TraceEvent, id: string, inputOverride?: string): TraceSpan {
   const decoration = lookupDecoration(ev);
   const { startTime, endTime, duration } = eventTiming(ev);
 
@@ -187,7 +197,7 @@ export function buildEventSpan(ev: TraceEvent, id: string): TraceSpan {
     endTime,
     duration,
     status: decoration?.status?.(ev) ?? "success",
-    input: decoration?.input?.(ev),
+    input: inputOverride ?? decoration?.input?.(ev),
     output: decoration?.output?.(ev),
     tokensCount: eventTokens(ev),
     attributes: eventAttributes(ev),
@@ -203,7 +213,7 @@ function fallbackTitle(ev: TraceEvent): string {
   return `${kind}${stage ? ` · ${stage}` : ""}${label ? ` · ${label}` : ""}`;
 }
 
-/** 父 span：起止取子节点包络，token 取子节点求和 */
+/** 父 span：起止取子节点包络，token 取子节点求和，状态取子孙里最重的一档 */
 function buildContainer(
   id: string,
   title: string,
@@ -219,11 +229,25 @@ function buildContainer(
     startTime: envelope.startTime,
     endTime: envelope.endTime,
     duration: envelope.duration,
-    status: "success",
+    status: rollUpStatus(ordered),
     tokensCount: sumTokens(ordered),
     raw: JSON.stringify({ container: title, spanCount: ordered.length }, null, 2),
     children: ordered,
   };
+}
+
+const STATUS_RANK: Record<TraceSpanStatus, number> = { success: 0, pending: 0, warning: 1, error: 2 };
+
+/**
+ * 状态上浮：容器取子孙里最重的一档（error > warning > 其余）。子容器构造时已经上浮过，
+ * 所以只看直接子节点即可。折叠着也能看出这棵树里有没有护栏拦截、写操作、失败。
+ */
+function rollUpStatus(spans: TraceSpan[]): TraceSpanStatus {
+  let worst: TraceSpanStatus = "success";
+  for (const span of spans) {
+    if (STATUS_RANK[span.status] > STATUS_RANK[worst]) worst = span.status;
+  }
+  return worst;
 }
 
 function envelopeOf(spans: TraceSpan[]): { startTime: Date; endTime: Date; duration: number } {
