@@ -92,3 +92,39 @@ describe('CanvasNode · 卡底材料入口', () => {
     expect(screen.queryByText(/条材料/)).toBeNull();
   });
 });
+
+describe('CanvasNode · 卡底关系入口（PRD 12.4）', () => {
+  it('有关系 → 出「N 条关系」；与材料入口并存', () => {
+    render(card({ relationCount: 3, materials: [{ id: 'm1', content: '材料一' }] }));
+    expect(screen.getByText(/3 条关系/)).toBeTruthy();
+    expect(screen.getByText(/1 条材料/)).toBeTruthy();
+  });
+
+  it('0 条关系不显示入口', () => {
+    render(card({ relationCount: 0 }));
+    expect(screen.queryByText(/条关系/)).toBeNull();
+  });
+
+  it('非卡头节点（无 cardTitle）不出关系入口', () => {
+    render(card({ cardTitle: undefined, relationCount: 3 }));
+    expect(screen.queryByText(/条关系/)).toBeNull();
+  });
+});
+
+describe('CanvasNode · 陈述句完整展示（PRD 12.4 / 12.7）', () => {
+  const long = '默认模式网络在放空时接管大脑，这正是洞见诞生的时刻，所以刻意留白比连续输入更划算';
+
+  it('长陈述句不截断、不 clamp，正文 12px / 1.55', () => {
+    render(card({ cardTitle: long, label: long }));
+    const cls = screen.getByText(long).className;
+    expect(cls).not.toContain('truncate');
+    expect(cls).not.toContain('line-clamp');
+    expect(cls).toContain('text-xs');
+    expect(cls).toContain('leading-[1.55]');
+  });
+
+  it('卡壳不再锁 40px 单行定高（h-10）', () => {
+    render(card({ cardTitle: long, label: long }));
+    expect(shellOf(long).className).not.toContain('h-10');
+  });
+});

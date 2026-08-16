@@ -106,8 +106,11 @@ function statementOf(cluster: CanvasCluster, nodes: CanvasNode[]): string {
   return label || '（未命名）';
 }
 
-/** 端点落在簇上的关系计数（节点级旧连线不算：大纲 2.0 的关系挂在观点上）。 */
-function relationCountsOf(edges: CanvasEdge[]): Map<string, number> {
+/**
+ * 端点落在簇上的关系计数（节点级旧连线不算：大纲 2.0 的关系挂在观点上）。
+ * 画布卡底「N 条关系」入口（PRD 12.4）与大纲骨架档共用此口径——两处数字必须一致。
+ */
+export function relationCountsOf(edges: CanvasEdge[]): Map<string, number> {
   const counts = new Map<string, number>();
   const bump = (id: string) => counts.set(id, (counts.get(id) ?? 0) + 1);
   for (const edge of edges) {

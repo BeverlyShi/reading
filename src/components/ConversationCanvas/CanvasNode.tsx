@@ -131,11 +131,11 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
   const effEditable = editable && !merge;
   const hasSections = merge ? merge.fused.length > 0 : detail.sections.length > 0;
 
-  // BEV-297+：统一卡片簇（'card'）卡头——渲「话题标题」(cardTitle=cluster.title) 而非结论(label)，
-  // 折叠态只剩标题、隐藏摘要；展开态才显示「摘要 + 积木」（结论不再上卡，仅详情面板可见）。
+  // BEV-297+：统一卡片簇（'card'）卡头——渲「陈述句」(cardTitle=cluster.title) 而非结论(label)，
+  // 折叠态只剩陈述句、隐藏摘要；展开态才显示「摘要 + 积木」（结论不再上卡，仅详情面板可见）。
   const isCard = data.cardTitle != null;
-  // BEV-333 公民统一：节点必属簇（游离节点已退役），卡头恒 pill 壳。
-  // 折叠=40px 单行标题；展开=标题行 + 摘要 + 积木（与卡片展开同层级）。标题存 label（非簇 title）。
+  // BEV-333 公民统一：节点必属簇（游离节点已退役），卡头恒卡壳。
+  // 折叠=完整陈述句（多行）；展开=陈述句 + 摘要 + 积木（与卡片展开同层级）。标题存 label（非簇 title）。
   const isPill = isCard; // 公民统一后节点必属簇，freePill 兼容层已随游离节点拆除
   // 卡片可展开的判据：card 有摘要或积木即可展开；存量节点沿用「有积木」。
   const showChevron = isCard ? (!!detail.summary || hasSections) : hasSections;
@@ -171,15 +171,22 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
   const materials = data.materials ?? [];
   const showMaterials = isCard && materials.length > 0;
   const materialsOpen = !!data.materialsExpanded;
+  // 关系（大纲 2.0 · PRD 12.4）：卡底第二个数量入口。本期纯展示，点击聚焦待 12.5 关系聚焦实现。
+  const relationCount = data.relationCount ?? 0;
+  const showRelations = isCard && relationCount > 0;
+  const showBottomEntries = showMaterials || showRelations;
 
   const stateCls = expanded ? 'shadow-[var(--canvas-shadow-lg)]' : 'shadow-[var(--canvas-shadow)] hover:shadow-[var(--canvas-shadow-lg)]';
   const selectedCls = selected ? 'ring-2 ring-[var(--canvas-accent)]/45 ring-offset-1 ring-offset-background' : '';
-  // 方案A：card 母簇卡头 = 单行细 pill——白底、淡边、圆角、padding 9x12、单行文字 13px/600
+  // 方案A：card 母簇卡头 = 白底、淡边、圆角的卡壳；大纲 2.0 起正文是完整陈述句（多行 12px/1.55）。
   // 存量节点保持旧壳（圆角 xl=14px）。
   const radiusCls = 'rounded-xl';
+  // hover 微交互（PRD 12.8）：上移 1px + 边框加深 + 阴影略增强。位移走 CSS transform（不改布局盒，
+  // 不触发 React Flow 重测量），reduced-motion 降级见 canvas.css。
+  const hoverCls = isPill ? (isQuestion ? 'canvas-card canvas-card-question ' : 'canvas-card ') : '';
 
   return (
-    <div className={'group relative transition-shadow ' + radiusCls + ' ' + (isPill ? 'w-[340px] ' : (expanded ? 'w-[272px] ' : 'w-[248px] ')) + `${stateCls} ${selectedCls}`}>
+    <div className={'group relative transition-shadow ' + radiusCls + ' ' + hoverCls + (isPill ? 'w-[340px] ' : (expanded ? 'w-[272px] ' : 'w-[248px] ')) + `${stateCls} ${selectedCls}`}>
       <NodeTools
         id={id}
         onReadOrigin={data.hasSource ? data.onReadOrigin : undefined}
@@ -197,20 +204,21 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
         />
       )}
 
-      {/* 内层容器：card 用白底淡边 pill（无左色轴）；存量保留钴蓝左色条。圆角靠子块自身控制。
-          折叠态 pill 锁 40px 定高（h-10，含边框）——与子簇胶囊同一套壳，圆角观感才一致。 */}
+      {/* 内层容器：card 用白底淡边卡壳（无左色轴）；存量保留钴蓝左色条。圆角靠子块自身控制。
+          大纲 2.0：折叠态不再锁 40px 定高——高度由完整陈述句的行数自撑（布局估高同口径，
+          见 canvasLayout.estimateCardHeadHeight）。canvas-card-shell 供 hover 边框加深选中。 */}
       <div
-        className={'overflow-hidden border ' + (isPill ? pillBgCls : 'bg-[var(--canvas-node)]') + ' ' + radiusCls + ' ' + (isPill && !expanded && !showMaterials ? 'h-10 ' : '') + (isPill ? pillBorderCls : 'border-[var(--canvas-node-bd)] border-l-[3px] border-l-[var(--canvas-accent)]')}
+        className={'overflow-hidden border ' + (isPill ? 'canvas-card-shell ' + pillBgCls : 'bg-[var(--canvas-node)]') + ' ' + radiusCls + ' ' + (isPill ? pillBorderCls : 'border-[var(--canvas-node-bd)] border-l-[3px] border-l-[var(--canvas-accent)]')}
       >
-        {/* card 卡头：单行 pill，整个行单击打开详情页；标题双击改名（EditableText 支持）。
+        {/* card 卡头：整个区域单击打开详情页；陈述句双击改名（EditableText 支持）。
             延迟法：onClick 里 setTimeout ~220ms 后触发打开，onDoubleClick 进编辑时 clearTimeout 取消。
-            行内：标题(单行 truncate) + 徽章(margin-left auto)。
-            样式：白底 --canvas-node、1px 淡边 --canvas-rule、padding 9px 12px、字 13px/600。 */}
+            大纲 2.0（PRD 12.4 / 12.7）：观点 / 问题陈述完整多行展示（不截断、不 clamp），
+            正文 12px/1.55；徽章（×N / 另N处 / +N）与首行顶对齐。 */}
         {isPill ? (
           <div
             // nopan：本行是自定义拖动（useCardDrag）的抓取面——不加会被 React Flow 的画布平移
             // 抢走手势（两套系统同时听 pointerdown，平移赢 → 拖卡变成拖画布）
-            className={'nopan select-none flex items-center gap-2 px-3 ' + (expanded ? 'py-2' : (showMaterials ? 'h-10' : 'h-full'))}
+            className="nopan select-none flex items-start gap-2 px-3 py-2.5"
             role="button"
             tabIndex={0}
             onPointerDown={(e) => {
@@ -233,15 +241,15 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
               {effEditable ? (
                 <EditableText
                   value={isCard ? (data.cardTitle ?? '') : data.label}
-                  placeholder={isCard ? '未命名话题' : '未命名'} singleLine idleClamp
+                  placeholder={isCard ? '未命名话题' : '未命名'} singleLine
                   autoEdit={!!data.autoFocusTitle}
                   onEditStart={() => data.onSelect?.(id)}
-                  // 卡头标题存簇 title；游离 pill 标题存节点 label
+                  // 卡头陈述句存簇 title；游离 pill 标题存节点 label
                   onCommit={isCard ? (t => data.onSaveCardTitle?.(t)) : saveLabel}
-                  className={'truncate text-[13px] font-semibold leading-snug ' + titleColorCls}
+                  className={'whitespace-pre-wrap break-words text-xs font-semibold leading-[1.55] ' + titleColorCls}
                 />
               ) : (
-                <span className={'truncate text-[13px] font-semibold leading-snug ' + titleColorCls}>{isCard ? data.cardTitle : data.label}</span>
+                <span className={'block whitespace-pre-wrap break-words text-xs font-semibold leading-[1.55] ' + titleColorCls}>{isCard ? data.cardTitle : data.label}</span>
               )
               }
             </div>
@@ -321,21 +329,29 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
             )
         )}
 
-        {/* 材料（大纲 2.0 · PRD 12.4）：卡底「N 条材料」入口，点开就地铺开归纳材料正文。
-            展开态存簇级 card_expanded（与结论卡同一个持久化开关），故刷新后仍保持展开。 */}
-        {showMaterials && (
+        {/* 卡底双入口（大纲 2.0 · PRD 12.4）：材料数量 + 关系数量同一行。
+            「N 条材料」点开就地铺开归纳材料正文，展开态存簇级 card_expanded（与结论卡同一个
+            持久化开关），故刷新后仍保持展开；「N 条关系」本期纯展示（关系聚焦见 PRD 12.5）。 */}
+        {showBottomEntries && (
           <div className="border-t border-[var(--canvas-rule)]">
-            <button
-              type="button"
-              onPointerDown={e => e.stopPropagation()}
-              onClick={e => { e.stopPropagation(); if (data.clusterId) data.onToggleMaterials?.(data.clusterId); }}
-              title={materialsOpen ? '收起材料' : '展开材料'}
-              className="nodrag flex w-full items-center gap-1 px-3 py-1 text-left text-[11px] tabular-nums text-[var(--canvas-sum)] transition-colors hover:text-[var(--canvas-accent-title)]"
-            >
-              <ChevronRight className={`h-3 w-3 transition-transform ${materialsOpen ? 'rotate-90' : ''}`} />
-              {materials.length} 条材料
-            </button>
-            {materialsOpen && (
+            <div className="flex items-center gap-3 px-3 py-1 text-[11px] tabular-nums text-[var(--canvas-sum)]">
+              {showMaterials && (
+                <button
+                  type="button"
+                  onPointerDown={e => e.stopPropagation()}
+                  onClick={e => { e.stopPropagation(); if (data.clusterId) data.onToggleMaterials?.(data.clusterId); }}
+                  title={materialsOpen ? '收起材料' : '展开材料'}
+                  className="nodrag flex items-center gap-1 text-left transition-colors hover:text-[var(--canvas-accent-title)]"
+                >
+                  <ChevronRight className={`h-3 w-3 transition-transform ${materialsOpen ? 'rotate-90' : ''}`} />
+                  {materials.length} 条材料
+                </button>
+              )}
+              {showRelations && (
+                <span title="与其他观点的语义关系">{relationCount} 条关系</span>
+              )}
+            </div>
+            {showMaterials && materialsOpen && (
               <ul className="space-y-1 px-3 pb-2">
                 {materials.map(m => (
                   <li key={m.id} className="border-l-2 border-[var(--canvas-rule)] pl-2 text-[12px] leading-[1.55] text-[var(--canvas-sum)]">

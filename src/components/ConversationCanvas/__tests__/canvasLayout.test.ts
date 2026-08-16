@@ -51,27 +51,44 @@ describe('estimateCollapsedSize', () => {
   });
 });
 
-// ── estimateCanvasNodeSize（'card' 卡头话题标题口径，BEV-297+）─────────────────
-// BEV-305 返工：卡头折叠态单行定高 40px（CARD_HEAD_PILL），无论标题长短。
-// 常量：CARD_HEAD_PILL=40；母簇卡宽 340（方案A加宽）。
+// ── estimateCanvasNodeSize（'card' 卡头陈述句口径，BEV-297+）──────────────────
+// 大纲 2.0：卡头渲完整陈述句（不截断），折叠态高度 = 22（上下内边距 + 边框）+ 行数 × 19（12px/1.55），
+// 下限 CARD_HEAD_PILL=40 → 单行 41。母簇卡宽 340（方案A加宽）。
+const HEAD_1LINE = 41; // 22 + 1 × 19
 describe('estimateCanvasNodeSize（card 卡头 vs 旧口径）', () => {
-  it('卡头折叠态：短话题单行 → 只算标题栏（40），无摘要，宽 340', () => {
+  it('卡头折叠态：短陈述句单行 → 只算陈述句行（41），无摘要，宽 340', () => {
     const n = makeNode(detail('point', '', [])); // detail 无摘要
-    expect(estimateCanvasNodeSize(n, false, '忙碌大脑综合征')).toEqual({ w: 340, h: 40 });
+    expect(estimateCanvasNodeSize(n, false, '忙碌大脑综合征')).toEqual({ w: 340, h: HEAD_1LINE });
   });
 
   it('卡头折叠态高度与摘要无关：长摘要也不增高（对比旧口径会到 108）', () => {
     const n = makeNode(detail('point', '字'.repeat(200)));
-    // 传 title → 卡头口径：摘要不上卡，单行定高 40
-    expect(estimateCanvasNodeSize(n, false, '短话题').h).toBe(40);
+    // 传 title → 卡头口径：摘要不上卡，只按陈述句行数（单行）
+    expect(estimateCanvasNodeSize(n, false, '短话题').h).toBe(HEAD_1LINE);
     // 不传 title → 旧口径：摘要封 3 行 → 108（远高于卡头口径）
     expect(estimateCanvasNodeSize(n, false).h).toBe(108);
   });
 
-  it('卡头折叠态恒为单行定高 40（不按标题字数多行）', () => {
+  it('卡头折叠态按陈述句字数多行增高（完整展示，不截断也不封顶）', () => {
     const n = makeNode(detail('point', ''));
-    expect(estimateCanvasNodeSize(n, false, '一'.repeat(30)).h).toBe(40);  // 定高，不管字数
-    expect(estimateCanvasNodeSize(n, false, '一'.repeat(100)).h).toBe(40); // 定高，不管字数
+    // 可用宽 = 340 - 44 = 296；中文按 12px/字 → 30 字 = 360px → 2 行
+    expect(estimateCanvasNodeSize(n, false, '一'.repeat(30)).h).toBe(22 + 2 * 19);
+    // 100 字 = 1200px → 5 行（不封顶：渲染层也不截断，估低会让卡戳出岛外）
+    expect(estimateCanvasNodeSize(n, false, '一'.repeat(100)).h).toBe(22 + 5 * 19);
+  });
+
+  it('卡头行数按传入卡宽算（布局按深度收窄时不能用写死值）', () => {
+    const n = makeNode(detail('point', ''));
+    const text = '一'.repeat(40); // 480px
+    expect(estimateCanvasNodeSize(n, false, text, { width: 340 }).h).toBe(22 + 2 * 19); // 可用 296 → 2 行
+    expect(estimateCanvasNodeSize(n, false, text, { width: 220 }).h).toBe(22 + 3 * 19); // 可用 176 → 3 行
+  });
+
+  it('拉丁文按约 0.55em 估宽（中英混排不虚高）', () => {
+    const n = makeNode(detail('point', ''));
+    const latin = 'a'.repeat(50); // 50 × 6.6 = 330px → 可用 296 → 2 行
+    expect(estimateCanvasNodeSize(n, false, latin).h).toBe(22 + 2 * 19);
+    expect(estimateCanvasNodeSize(n, false, 'a'.repeat(40)).h).toBe(HEAD_1LINE); // 264px → 1 行
   });
 
   it('卡头展开态：加回摘要 + 积木，高于折叠', () => {

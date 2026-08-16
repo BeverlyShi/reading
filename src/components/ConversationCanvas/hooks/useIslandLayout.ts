@@ -23,8 +23,10 @@ export function useIslandLayout(opts: {
   islandMode: boolean;
   /** 大纲 2.0：簇 → 材料（渲染层同一份，见 useClusterMaterials）；缺省 = 无材料 */
   materialsByCluster?: Map<string, ReadonlyArray<{ id: string; content: string }>>;
+  /** 大纲 2.0：簇 → 语义关系条数（渲染层同一份，见 CanvasInner）；缺省 = 无关系 */
+  relationCountByCluster?: Map<string, number>;
 }) {
-  const { clusterById, foldedNodes, inFocus, islandMode, materialsByCluster } = opts;
+  const { clusterById, foldedNodes, inFocus, islandMode, materialsByCluster, relationCountByCluster } = opts;
   const clusters = useCanvasStore(s => s.clusters);
   const islands = useCanvasStore(s => s.islands);
   const pendingPlacementIds = useCanvasStore(s => s.pendingPlacementIds);
@@ -81,7 +83,8 @@ export function useIslandLayout(opts: {
   }, [islands, clustersByIsland.hasUnassigned, clustersByIsland.map, pendingPlacementIds]);
 
   // BEV-285 阶段2：卡簇按 archetype + 要点数估算尺寸喂给布局，避免与邻居重叠。
-  // BEV-305：树形干支脉络岛中的簇改为单行 pill 定高（40px）。
+  // BEV-305：树形干支脉络岛中的子簇（胶囊）单行 pill 定高（40px）；
+  // 大纲 2.0：卡片簇的卡头改为按陈述句行数 + 卡底入口区估高（不再定高 40）。
   const cardSizeOf = useCallback((cid: string) => {
     const c = clusterById.get(cid);
     // BEV-305：子簇（恒渲 40px 单行胶囊）必须最先判——'card'/遗留 archetype 子簇否则落进下方
@@ -99,14 +102,18 @@ export function useIslandLayout(opts: {
       if (nodesOf.length === 0) return { w: CARD_NODE_W, h: EMPTY_CLUSTER_H };
       const GAP = 12;
       let h = 0;
-      // 卡头（nodesOf[0]，orderIndex 最小）按话题标题估高；非卡头维持旧估高（结论+摘要+积木）。
+      // 卡头（nodesOf[0]，orderIndex 最小）按陈述句行数估高；非卡头维持旧估高（结论+摘要+积木）。
       // 进出进回归：卡恒折叠估高（渲染层同口径），存量 cardExpanded=true 不再撑大槽位。
-      // 大纲 2.0：卡头另算材料区（入口行 + 展开正文，cardExpanded 即材料展开态）——渲染层同口径，
-      // 否则展开材料的卡会撑出岛外。
+      // 大纲 2.0：卡头另算卡底入口区（材料 / 关系入口行 + 材料展开正文，cardExpanded 即材料展开态）
+      // ——渲染层同口径，否则展开材料的卡会撑出岛外。卡宽给 CARD_NODE_W：card 簇恒是顶层簇
+      //（isCardStack 判据），layoutSpineTree 的按深度收窄对它不生效。
       const materials = materialsByCluster?.get(cid);
+      const relations = relationCountByCluster?.get(cid) ?? 0;
       for (const n of nodesOf) {
         h += n === nodesOf[0]
-          ? estimateCanvasNodeSize(n, false, c.title ?? '', { materials, materialsExpanded: !!c.cardExpanded }).h + GAP
+          ? estimateCanvasNodeSize(n, false, c.title ?? '', {
+            materials, materialsExpanded: !!c.cardExpanded, relations, width: CARD_NODE_W,
+          }).h + GAP
           : estimateCanvasNodeSize(n, false).h + GAP;
       }
       return { w: CARD_NODE_W, h: Math.max(h - GAP, CARD_HEAD_PILL) };
@@ -126,7 +133,7 @@ export function useIslandLayout(opts: {
       return { w: base.w, h: base.h + extra };
     }
     return { w: TREE_SIZE.cluster.w, h: TREE_SIZE.cluster.h };
-  }, [clusterById, foldedNodes, materialsByCluster]);
+  }, [clusterById, foldedNodes, materialsByCluster, relationCountByCluster]);
 
   // BEV-295：群岛模式的折叠状态——子簇（胶囊）不展开其后代子树，逐层下钻（详情页内导航）。
   // BEV-305：树形干支脉络后，折叠的唯一事实源是 cluster.collapsed（v46 列，站点点击切换）。

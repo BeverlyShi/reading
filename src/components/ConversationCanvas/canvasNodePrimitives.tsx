@@ -44,8 +44,8 @@ export interface CanvasNodeData {
   /** 富节点详情；null/缺省 = 旧节点，回退小标签 */
   detail?: NodeDetail | null;
   /**
-   * 统一卡片簇（'card'）卡头显示的「话题标题」(= cluster.title)。非空 → 本节点是 card 卡头：
-   * 卡头渲 cardTitle（多行、静止态封 3 行）而非结论(label)，且折叠态隐藏摘要（摘要仅展开态显示）。
+   * 统一卡片簇（'card'）卡头显示的「观点 / 问题陈述」(= cluster.title)。非空 → 本节点是 card 卡头：
+   * 卡头渲 cardTitle（完整多行、不截断，PRD 12.4）而非结论(label)，且折叠态隐藏摘要（摘要仅展开态显示）。
    * 缺省 → 存量老要点/概念节点，照旧渲 label + 常驻摘要。
    */
   cardTitle?: string;
@@ -63,6 +63,11 @@ export interface CanvasNodeData {
    * 非空 → 卡底出「N 条材料」入口，展开就地铺开正文（不开浮窗，PRD 12.8）。
    */
   materials?: ReadonlyArray<{ id: string; content: string }>;
+  /**
+   * 大纲 2.0：本观点参与的语义关系条数（端点落在本簇上的连线，口径同大纲骨架档 relationCountsOf）。
+   * >0 → 卡底出「N 条关系」入口（本期纯展示，点击聚焦见 PRD 12.5）。
+   */
+  relationCount?: number;
   /**
    * 大纲 2.0：本卡是 Agent 这次写入 / 改动的（按 ChangeSet 查得，见 services/canvas/changeMarks）。
    * true → 绿边框 + 右上角变更点（DESIGN_SPEC 9.3）；点开这张卡即算知悉，标记随之清除。

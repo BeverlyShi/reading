@@ -65,6 +65,7 @@ import { useBoxSelect } from './hooks/useBoxSelect';
 import { BoxSelectOverlay } from './BoxSelectOverlay';
 import { useIslandLayout } from './hooks/useIslandLayout';
 import { useClusterMaterials } from './hooks/useClusterMaterials';
+import { relationCountsOf } from '@/services/canvas/outlineRead';
 import { useCanvasEdges } from './hooks/useCanvasEdges';
 import { useConnectLogic } from './hooks/useConnectLogic';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
@@ -164,6 +165,9 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
 
   // 大纲 2.0：卡片材料（canvas_materials，旧卡回退节点详情）——渲染与布局估高共用同一份
   const materialsByCluster = useClusterMaterials(clusters, nodes);
+  // 大纲 2.0：卡底「N 条关系」入口的条数（PRD 12.4）。口径与大纲骨架档同源（端点落在簇上的连线），
+  // 同样是渲染与布局估高共用一份——入口行会占高，两边不同口径就会重叠。
+  const relationCountByCluster = useMemo(() => relationCountsOf(edges), [edges]);
 
   // BEV-295：子话题详情面板见 useDetailPanel（因 detailView 依赖 clusterForest/foldedNodes/源导航回调，在其后调用）。
 
@@ -474,7 +478,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, islandById,
     handleSaveIslandTitle, handleTogglePin, handleDeleteEmptyIsland, handleRegroup, handleDisband, regrouping,
     handleArrange, arranging,
-  } = useIslandLayout({ clusterById, foldedNodes, inFocus, islandMode, materialsByCluster });
+  } = useIslandLayout({ clusterById, foldedNodes, inFocus, islandMode, materialsByCluster, relationCountByCluster });
 
   // BEV-333：卡片拖动落子回调——toast 文案按落点意图区分（排序≠归属，不能都说「移到 X 下」）
   const onApplyCardDrop = useCallback(async (plan: DropPlan, srcClusterId: string, dropTarget: DropTarget) => {
@@ -578,6 +582,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     handleAddSection, handleAddFirstNode, handleDeleteNodeById, requestDeleteCluster, handleDeleteNodeRow, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
     materialsByCluster,
+    relationCountByCluster,
     onCardDragPointerDown,
     dragSrcSubtreeIds: dragInfo.dragSrcSubtreeIds,
     droptargetClusterId: dragInfo.droptargetClusterId,
