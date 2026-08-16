@@ -48,12 +48,15 @@ export interface ProjectSummary {
   sourceTopicId: string | null;
   sourceBookIds: string[];
   stats: ProjectStats;
+  /** 大纲乐观并发版本号（大纲 2.0 / v78）：Agent 按它提交计划，对不上整批驳回。 */
+  outlineVersion: number;
 }
 
 interface ProjectRow {
   id: string;
   name: string;
   source_topic_id: string | null;
+  outline_version: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -122,7 +125,7 @@ export async function listProjects(): Promise<ProjectSummary[]> {
   if (!isTauri()) return [];
   const db = await getDb();
   const rows = await db.select<ProjectRow[]>(
-    'SELECT id, name, source_topic_id, created_at, updated_at FROM projects WHERE is_deleted = 0 ORDER BY updated_at DESC',
+    'SELECT id, name, source_topic_id, outline_version, created_at, updated_at FROM projects WHERE is_deleted = 0 ORDER BY updated_at DESC',
   );
   return Promise.all(rows.map(async row => {
     const sourceBookIds = await getProjectBookIds(row.id);
@@ -135,6 +138,7 @@ export async function listProjects(): Promise<ProjectSummary[]> {
       sourceTopicId: row.source_topic_id,
       sourceBookIds,
       stats,
+      outlineVersion: row.outline_version ?? 0,
     };
   }));
 }
@@ -177,7 +181,7 @@ export async function getProject(projectId: string): Promise<ProjectSummary | nu
   if (!isTauri()) return null;
   const db = await getDb();
   const rows = await db.select<ProjectRow[]>(
-    'SELECT id, name, source_topic_id, created_at, updated_at FROM projects WHERE id = ? AND is_deleted = 0',
+    'SELECT id, name, source_topic_id, outline_version, created_at, updated_at FROM projects WHERE id = ? AND is_deleted = 0',
     [projectId],
   );
   if (rows.length === 0) return null;
@@ -191,6 +195,7 @@ export async function getProject(projectId: string): Promise<ProjectSummary | nu
     sourceTopicId: row.source_topic_id,
     sourceBookIds,
     stats,
+    outlineVersion: row.outline_version ?? 0,
   };
 }
 
@@ -272,7 +277,7 @@ export async function promoteTopicToProject(topicId: string): Promise<PromoteRes
 
   // 1. 查该主题的活项目（部分唯一索引保证至多一个）
   const existing = await db.select<ProjectRow[]>(
-    'SELECT id, name, source_topic_id, created_at, updated_at FROM projects WHERE source_topic_id = ? AND is_deleted = 0 LIMIT 1',
+    'SELECT id, name, source_topic_id, outline_version, created_at, updated_at FROM projects WHERE source_topic_id = ? AND is_deleted = 0 LIMIT 1',
     [topicId],
   );
   if (existing.length > 0) {

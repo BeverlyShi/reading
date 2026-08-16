@@ -18,14 +18,6 @@ import type { Section } from '@/services/canvasService';
  * 当初从 ChatPanel 外提的同一理由。
  */
 
-/**
- * 形态判别开关。关掉 = 一切按结论卡处理，行为等同于「只做两段式、不做框架分支」。
- * 若决定 A（两段式）先上线、E（框架分支）跟一个小版本，发版前把它置 false 即可，
- * 不需要回滚任何数据结构（见方案 §3.3）。
- * 当前置 true：开发期保持链路存活，否则框架分支会变成从未跑过的死代码。
- */
-export const FRAMEWORK_KIND_ENABLED = true;
-
 /** 两段式编排的外部依赖。全部注入，便于单测用假实现验时序。 */
 export interface TwoStageDeps {
   extractLead: (content: string, question?: string) => Promise<ExtractedCard>;
@@ -67,8 +59,8 @@ export async function runTwoStageExtract(
     deps.onEmpty();
     return null;
   }
-  // 灰度开关：关闭时一律按结论卡处理，后续一律用这个 kind，不再读 lead.kind。
-  const kind = FRAMEWORK_KIND_ENABLED ? lead.kind : 'card';
+  // 形态在此定死，后续一律用这个 kind，不再读 lead.kind。
+  const kind = lead.kind;
 
   const { clusterId, nodeId } = await deps.landCard(lead);
   deps.onLanded(clusterId, nodeId); // 阻塞在此解除，不等第二段

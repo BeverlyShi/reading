@@ -23,7 +23,7 @@ import { isAbortError, type ChatResult, type LlmMessage, type LlmToolCall, type 
 import { compileAgentContext } from '../context/contextCompiler';
 import { formatCurrentDateLine } from '../currentDate';
 import type { ContextManifest } from '../protocol/contextCompiler';
-import type { ImportedBookCard } from '../protocol/runtime';
+import type { ImportedBookCard, OutlineChangeCard } from '../protocol/runtime';
 import { createAnswerStreamBuffer } from './answerStreamBuffer';
 import type { FrozenTaskPacket } from './contextAssembly';
 import { checkAnswerCitations, type ExitCheckResult } from './exitCheck';
@@ -84,6 +84,8 @@ export type AgentRunEvent =
       importedBooks?: ImportedBookCard[];
       /** import_to_bookshelf 本次处理过的条目总数（含失败/转后台/重复） */
       importProcessed?: number;
+      /** submit_canvas_change_plan 的结果卡载荷，接线层据此发 outline_changed */
+      outlineChange?: OutlineChangeCard;
     }
   /** 流式增量里首次出现 tool_call 分片：UI 据此立刻切到「检索中」，不必等本轮拿全结果 */
   | { type: 'tool_call_detected'; round: number }
@@ -134,6 +136,12 @@ export interface AgentDriverDeps {
   limits?: AgentLimits;
   /** 覆盖 system prompt（Lab 面板测评自定义模板时传） */
   systemPrompt?: string;
+  /** 覆盖生产模板（生效预设走这条口子）；有 systemPrompt 时不生效 */
+  systemPromptTemplate?: string;
+  /** 覆盖提炼纪律段；同上 */
+  systemPromptOutlineSection?: string;
+  /** 本轮真正发出去的 system prompt（编译完成即回调，供接线层留痕；驱动器自己不落盘） */
+  onSystemPrompt?: (text: string) => void;
   /** Lab 对照用的软偏好「优先书内」，只影响 prompt 措辞，不删工具 */
   softBookPreference?: boolean;
   currentDateLine?: string;
@@ -177,7 +185,8 @@ export async function runAgentLoop(
 ): Promise<AgentRunResult> {
   const limits = deps.limits ?? DEFAULT_AGENT_LIMITS;
   const now = deps.now ?? (() => Date.now());
-  const guards = createAgentGuards(limits);
+  // 点击「提炼到画布」入口冻结了提炼载荷：护栏据此在预算见底时给提交计划留最后一次机会
+  const guards = createAgentGuards(limits, { extractionTask: !!packet.outline?.extraction });
 
   // 起始上下文与工具清单一次编译成型，驱动器自己不拼任何一段（方案 §4.4）
   const compiled = await compileAgentContext({
@@ -188,7 +197,12 @@ export async function runAgentLoop(
     currentDateLine: deps.currentDateLine ?? formatCurrentDateLine(),
     softBookPreference: deps.softBookPreference ?? false,
     ...(deps.systemPrompt ? { systemPromptOverride: deps.systemPrompt } : {}),
+    ...(deps.systemPromptTemplate ? { systemPromptTemplate: deps.systemPromptTemplate } : {}),
+    ...(deps.systemPromptOutlineSection
+      ? { systemPromptOutlineSection: deps.systemPromptOutlineSection }
+      : {}),
   });
+  deps.onSystemPrompt?.(compiled.systemPrompt);
   let tools = compiled.tools;
   let messages = [...compiled.messages];
   // 确实落进 Tool Trace 缓存的 toolCallId：写成功才进来，压缩只认这个集合（方案 §4.5）
@@ -231,7 +245,9 @@ export async function runAgentLoop(
       messages.push({ role: 'user', content: closure.detail });
       pushGuard(round, closure);
     }
-    const toolChoice: 'auto' | 'none' = closure ? 'none' : 'auto';
+    // 收口轮默认掐掉工具（toolChoice:'none'）；护栏给提交计划留活路的那一轮例外，
+    // 它自己把 toolChoice 标成 'auto'（见 guards.checkClosure 的最后一次提交机会）
+    const toolChoice: 'auto' | 'none' = closure ? (closure.toolChoice ?? 'none') : 'auto';
     emit({ type: 'round_started', round, toolChoice });
 
     // 发请求之前压一次：触发依据是「这一轮预计要发多大一坨」，不是累计 usage
@@ -296,8 +312,10 @@ export async function runAgentLoop(
       requestMessages,
     });
 
-    // 收口轮无论模型这轮吐了什么都终止：再放它调工具就等于护栏没触发过
-    if (!hasToolCalls || closure) {
+    // 收口轮无论模型这轮吐了什么都终止：再放它调工具就等于护栏没触发过。
+    // 留活路的那一轮（toolChoice 仍是 'auto'）不在此列——它本来就是为了让最后一次工具调用
+    // 真的执行掉；护栏保证下一轮必定是硬收口，所以不会因此多跑
+    if (!hasToolCalls || toolChoice === 'none') {
       answerText = result.content ?? '';
       return finish('answer');
     }
@@ -342,6 +360,7 @@ export async function runAgentLoop(
         resultPreview: previewToolResult(outcome.toolMessageContent),
         ...(outcome.importedBooks?.length ? { importedBooks: outcome.importedBooks } : {}),
         ...(outcome.importProcessed !== undefined ? { importProcessed: outcome.importProcessed } : {}),
+        ...(outcome.outlineChange ? { outlineChange: outcome.outlineChange } : {}),
       });
     }
   }

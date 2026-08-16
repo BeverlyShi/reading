@@ -1,14 +1,18 @@
 import { toast } from 'sonner';
 import { useCanvasStore } from '@/stores/canvasStore';
-import { reprOf, mergeClusterInto, reparentCluster } from '@/services/canvasClusterDedupService';
+import { reparentCluster } from '@/services/canvasClusterDedupService';
+import { reprOf } from '@/services/canvas/repr';
+import { mergeClusterInto } from '@/services/canvas/materialMerge';
 import { placeCluster, islandNameUpgrade, SAFE_INDEPENDENT, type PlacementCluster, type PlacementIsland, type PlacementVerdict, type PlacementMode } from '@/services/canvasPlacementService';
 import {
   clusterEmbedText, embedAndStoreCluster, recallSimilarClusters,
   RECALL_MIN_SIM, type ClusterEmbedSource,
 } from '@/services/clusterEmbeddingService';
 import { createIslandForCluster, assignClusterToIsland, setIslandTitleAuto, updateClusterExpanded, updateClusterSortKey } from '@/services/canvasService';
-import type { CanvasEdge, CanvasScope } from '@/services/canvasService';
-import type { ClusterSnapshot, ExtractUndo } from './types';
+import { clusterOrder, clusterOrderKey } from '@/services/canvas/order';
+import type { CanvasScope } from '@/services/canvasService';
+import { snapshotCluster, type ClusterSnapshot } from '@/services/canvas/clusterSnapshot';
+import type { ExtractUndo } from './types';
 
 /**
  * BEV-277 落位判定（从 ChatPanel 外提，行为零改动）。
@@ -59,15 +63,6 @@ export async function placeCandidateCluster(
   // 落岛锚点用镜头（与 regroupIslands / loadIslands 同口径），不能用簇锚——簇恒锚来源书（BEV-229），
   // 项目镜头下按簇锚会建出查不到的书锚岛。
   const scope: CanvasScope = canvasScope ?? { kind: 'book', id: bookId };
-  const snapshot = (st: ReturnType<typeof useCanvasStore.getState>, cid: string): ClusterSnapshot => {
-    const cluster = st.clusters.find(c => c.id === cid)!;
-    const nodes = st.nodes.filter(n => n.clusterId === cid);
-    const nodeIds = new Set(nodes.map(n => n.id));
-    const hit = (kind: CanvasEdge['sourceKind'], idv: string) =>
-      (kind === 'node' && nodeIds.has(idv)) || (kind === 'cluster' && idv === cid);
-    const edges = st.edges.filter(e => hit(e.sourceKind, e.sourceNodeId) || hit(e.targetKind, e.targetNodeId));
-    return { cluster, nodes, edges };
-  };
   const st = useCanvasStore.getState();
   const cand = st.clusters.find(c => c.id === candidateId);
   if (!cand) return { kind: 'none' };
@@ -177,18 +172,21 @@ export async function placeCandidateCluster(
       }
       return cur;
     };
-    const orderKeyOf = (c: (typeof fresh.clusters)[number]) => c.sortKey ?? c.createdAt;
     const targetTop = topAncestorOf(verdict.clusterId);
-    if (targetTop) {
-      const siblings = fresh.clusters
-        .filter(c => c.parentClusterId == null && c.id !== candidateId && c.islandId === verdict.islandId)
-        .sort((a, b) => orderKeyOf(a) - orderKeyOf(b) || a.createdAt - b.createdAt);
-      const ti = siblings.findIndex(c => c.id === targetTop.id);
-      if (ti >= 0) {
-        const next = siblings[ti + 1];
-        const key = next ? (orderKeyOf(targetTop) + orderKeyOf(next)) / 2 : orderKeyOf(targetTop) + 1;
-        await updateClusterSortKey(candidateId, key);
-      }
+    const siblings = fresh.clusters
+      .filter(c => c.parentClusterId == null && c.id !== candidateId && c.islandId === verdict.islandId)
+      .sort(clusterOrder);
+    const ti = targetTop ? siblings.findIndex(c => c.id === targetTop.id) : -1;
+    if (targetTop && ti >= 0) {
+      const next = siblings[ti + 1];
+      const key = next
+        ? (clusterOrderKey(targetTop) + clusterOrderKey(next)) / 2
+        : clusterOrderKey(targetTop) + 1;
+      await updateClusterSortKey(candidateId, key);
+    } else if (siblings.length > 0) {
+      // 判定目标不在本岛顶层（如目标是子簇的祖先已换岛）→ 仍要给新簇一个显式排序键：
+      // 追加到章内末尾（留间隔），否则它靠 createdAt 兜底、与已排序兄弟不同量纲。
+      await updateClusterSortKey(candidateId, clusterOrderKey(siblings[siblings.length - 1]) + 1);
     }
     // 勤升级（T4）：并列兄弟加入 → 把（未锁的）岛名升级为模型给的上位主题；已锁/无名则不动
     const isl = fresh.islands.find(i => i.id === verdict.islandId);
@@ -215,8 +213,8 @@ export async function placeCandidateCluster(
     if (!dedupOnly) toast(`已作为「${tTitle}」的子簇`, { position: 'top-center', description: '可在该回答上方「撤销此次」还原' });
     return { kind: 'child_of' };
   } else { // same_as
-    const targetBefore = snapshot(fresh, target.id);
-    const candidateBefore = snapshot(fresh, candidateId);
+    const targetBefore = snapshotCluster(fresh, target.id);
+    const candidateBefore = snapshotCluster(fresh, candidateId);
     await mergeClusterInto(target, candNow);
     console.log(`%c[落位编排]%c same_as → 并入「${tTitle}」`, 'color:#a60;font-weight:bold', 'color:inherit');
     await reload();

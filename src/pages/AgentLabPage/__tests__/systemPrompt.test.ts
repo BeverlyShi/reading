@@ -7,6 +7,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  DEFAULT_OUTLINE_SECTION,
   DEFAULT_PRESET_NAME,
   DEFAULT_SYSTEM_PROMPT_TEMPLATE,
   deletePreset,
@@ -17,8 +18,10 @@ import {
 } from '../systemPrompt';
 import {
   AGENT_SYSTEM_PROMPT_TEMPLATE,
+  OUTLINE_WORKFLOW_SECTION,
   buildAgentSystemPrompt,
 } from '@/services/agentV2/agent/agentSystemPrompt';
+import { fnv1a } from '@/services/agentV2/research/actionId';
 import { assembleTaskPacket } from '@/services/agentV2/agent/contextAssembly';
 
 beforeEach(() => {
@@ -112,6 +115,30 @@ describe('预设存取', () => {
   });
 });
 
+describe('预设的提炼纪律段', () => {
+  it('默认纪律段就是生产那一段', () => {
+    expect(DEFAULT_OUTLINE_SECTION).toBe(OUTLINE_WORKFLOW_SECTION);
+  });
+
+  it('自定义纪律段随预设存取往返一致', () => {
+    savePreset('提炼实验 A', '模板', '纪律段（实验版）');
+    expect(getPreset('提炼实验 A')!.outlineSection).toBe('纪律段（实验版）');
+  });
+
+  it('纪律段与生产逐字相同时不落盘（缺省即生产那一段，不存冗余副本）', () => {
+    savePreset('只改模板', '模板', DEFAULT_OUTLINE_SECTION);
+    expect(getPreset('只改模板')!.outlineSection).toBeUndefined();
+  });
+
+  it('旧数据没有 outlineSection 字段照常读出', () => {
+    localStorage.setItem(
+      'agentLab.systemPromptPresets',
+      JSON.stringify([{ name: '历史预设', template: '老模板' }]),
+    );
+    expect(getPreset('历史预设')).toMatchObject({ name: '历史预设', template: '老模板' });
+  });
+});
+
 describe('预设的基线模板 stale 判定', () => {
   it('刚存下的预设记住当前生产模板哈希，不判 stale', () => {
     savePreset('新预设', '改过的模板');
@@ -134,6 +161,19 @@ describe('预设的基线模板 stale 判定', () => {
       JSON.stringify([{ name: '历史预设', template: '老模板' }]),
     );
     expect(listPresets().find(p => p.name === '历史预设')!.stale).toBe(false);
+  });
+
+  it('基线哈希把提炼纪律段也算进去：只按模板算的旧哈希判 stale', () => {
+    expect(productionTemplateHash()).toBe(fnv1a(`${AGENT_SYSTEM_PROMPT_TEMPLATE} ${OUTLINE_WORKFLOW_SECTION}`));
+    localStorage.setItem(
+      'agentLab.systemPromptPresets',
+      JSON.stringify([{
+        name: '只按模板算基线的预设',
+        template: '改过的模板',
+        baseTemplateHash: fnv1a(AGENT_SYSTEM_PROMPT_TEMPLATE),
+      }]),
+    );
+    expect(listPresets().find(p => p.name === '只按模板算基线的预设')!.stale).toBe(true);
   });
 
   it('默认预设永远不带 stale 标记', () => {

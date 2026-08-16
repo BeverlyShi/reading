@@ -218,6 +218,8 @@ export function panelSubtitle(
 ): string {
   if (phase === 'running') {
     if (mode === 'import') return '处理中';
+    // 这一轮在整理大纲：说「研究中」不对题，说「已检索 N 次」更是无中生有
+    if (mode === 'extract') return '整理中';
     if (mode === 'mixed') return toolCount > 0 ? `处理中 · 已检索 ${toolCount} 次` : '处理中';
     return toolCount > 0 ? `研究中 · 已检索 ${toolCount} 次` : '研究中';
   }

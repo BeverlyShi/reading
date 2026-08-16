@@ -158,6 +158,48 @@ describe('runAgentLoop 终止与消息回填', () => {
     expect(JSON.stringify(sent).split(question)).toHaveLength(2);
   });
 
+  it('生效预设接上真实链路：模板与提炼纪律段都按预设发，onSystemPrompt 回吐同一份原文', async () => {
+    const h = harness([answerResult('答案')]);
+    const seen: string[] = [];
+    await runAgentLoop(
+      packetOf({
+        outline: {
+          topicId: 'p1',
+          digest: { topicId: 'p1', outlineVersion: 1, chapters: 0, claims: 0, questions: 0, inbox: 0 },
+        },
+      }),
+      {
+        ...h.deps,
+        systemPrompt: undefined,
+        systemPromptTemplate: '实验模板。{{outlineWorkflow}}',
+        systemPromptOutlineSection: '提炼纪律（实验版）：能不写就不写。',
+        onSystemPrompt: text => seen.push(text),
+      },
+    );
+
+    const system = h.sentMessages[0][0];
+    expect(system.content).toContain('实验模板。');
+    expect(system.content).toContain('提炼纪律（实验版）：能不写就不写。');
+    expect(system.content).not.toContain('本次全部改动一次性交给 submit_canvas_change_plan');
+    expect(seen).toEqual([system.content]);
+  });
+
+  it('没有生效预设即走生产模板与生产纪律段', async () => {
+    const h = harness([answerResult('答案')]);
+    await runAgentLoop(
+      packetOf({
+        outline: {
+          topicId: 'p1',
+          digest: { topicId: 'p1', outlineVersion: 1, chapters: 0, claims: 0, questions: 0, inbox: 0 },
+        },
+      }),
+      { ...h.deps, systemPrompt: undefined },
+    );
+    const system = h.sentMessages[0][0];
+    expect(system.content).toContain('你是一个可以查阅用户书架与互联网的助理智能体');
+    expect(system.content).toContain('本次全部改动一次性交给 submit_canvas_change_plan');
+  });
+
   it('B2：召回记忆在起始消息里——摘要作 user 前缀段，近期轮次保持 user/assistant 交替', async () => {
     const h = harness([answerResult('答案')]);
     await runAgentLoop(

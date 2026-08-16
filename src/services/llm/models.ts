@@ -44,6 +44,9 @@ export type LlmTaskName =
   | 'cardExtractLead' // 提炼两段式第一段：定形态 + 出结论（BEV 两段式：短输出，
                        // 与 cardExtract 共享前缀吃缓存）
   | 'frameworkDims'   // 提炼两段式第二段·框架分支：抽维度（cardExtractService）
+  | 'materialMerge'   // 融合重写：两份同话题材料 → 一份整合材料（canvas/materialMerge）
+  | 'articleDraft'    // 大纲 → 文章草稿（articleDraftService，大纲 2.0 阶段 5）：单次长输出，
+                       // 用户直读、无自动重试也无下游校验，档位跟质量敏感那批走 pro
   | 'relation'        // 跨簇关系判定（canvasRelationService）
   | 'placement'       // 新簇落位（canvasPlacementService）
   | 'dedup'           // 卡片去重（canvasDedupService）
@@ -85,11 +88,13 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   // 降档是叠加在结构收益上的第二个变量。若验收发现结论质量下滑（conclusion 变成主题词
   // 复述而非完整判断句）、或形态判别失准，想先提档回 pro 验证的话改回这三行即可
   // （此三行的降档早于 07-31 全量降档、属独立实验，2026-08-03 撤销全量降档时未连带恢复）。
-  // ⚠️ cardExtract 是共享任务名：多轮总结（extractCards，开 thinking）与 same_as 整合
-  // 重写（mergeCards）也走它，本次一并降档。要单独保留 merge 的档位需另立任务名。
+  // ⚠️ cardExtract 是共享任务名：多轮总结（extractCards，开 thinking）也走它，本次一并降档。
+  // 整合重写（mergeCards）已另立任务名 materialMerge，档位照抄 cardExtract。
   cardExtract:     { provider: 'deepseek', model: FLASH },
   cardExtractLead: { provider: 'deepseek', model: FLASH },
   frameworkDims:   { provider: 'deepseek', model: FLASH },
+  materialMerge:   { provider: 'deepseek', model: FLASH },
+  articleDraft:    { provider: 'deepseek', model: PRO },
   relation:        { provider: 'deepseek', model: PRO },
   placement:       { provider: 'deepseek', model: PRO },
   dedup:           { provider: 'deepseek', model: PRO },
@@ -108,6 +113,12 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
 
 /** 抽取层 max_tokens：富节点 sections 更长，由 4096 上调留足空间（沿自原 deepseekModels） */
 export const EXTRACT_MAX_TOKENS = 8192;
+
+/**
+ * 文章草稿（articleDraft）的 max_tokens。整纲成文是本仓库最长的一次输出，
+ * 8192 约合 5000+ 汉字；再长的大纲靠上下文侧的材料预算收口，不靠这里放宽。
+ */
+export const ARTICLE_DRAFT_MAX_TOKENS = 8192;
 
 /**
  * 两段式第一段（cardExtractLead）的 max_tokens。不能更小：解析层允许 CONCLUSION_MAX=120 /

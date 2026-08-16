@@ -17,6 +17,8 @@ import { createIslandsSlice } from './canvasStore/islands';
 import { createNodesSlice } from './canvasStore/nodes';
 import { createMergeSlice } from './canvasStore/merge';
 import { createStructureSlice } from './canvasStore/structure';
+import { createOutlineEditSlice } from './canvasStore/outlineEdit';
+import { createChangeMarksSlice } from './canvasStore/changeMarks';
 
 export type { CanvasStore } from './canvasStore/types';
 
@@ -42,6 +44,9 @@ export const useCanvasStore = create<CanvasStore>((set, get, api) => ({
   activeClusterId: null,
   setActiveClusterId: (clusterId) => set({ activeClusterId: clusterId }),
   flashClusterIds: new Set(),
+  changeMarkClusterIds: new Set<string>(),
+  latestOutlineChange: null,
+  outlineAgentRunning: 0,
   loadScope: async (scope) => {
     const key = svc.scopeKey(scope);
     set({ loading: true, scope });
@@ -52,13 +57,20 @@ export const useCanvasStore = create<CanvasStore>((set, get, api) => ({
     if (get().pendingPlacementIds.size === 0) {
       await svc.deleteEmptyIslands(scope).catch(e => console.warn('[canvas] 清理空岛失败:', e));
     }
-    const [data, islands, mergeDups, pendingSuggestions] = await Promise.all([
+    const [data, loadedIslands, mergeDups, pendingSuggestions] = await Promise.all([
       svc.loadScope(scope), svc.loadIslands(scope), svc.loadMergeDupBlocks(scope), svc.loadPendingSuggestions(scope),
     ]);
+    // 大纲 2.0：章节顺序事实源 = order_index。存量岛（order_index 为空）在此按现坐标序补写一次，
+    // 补写后顺序与翻转前一模一样；幂等（全部已有值时零写入）。失败不阻断加载（顺序退回坐标兜底）。
+    const islands = await svc.ensureIslandOrder(scope, loadedIslands)
+      .catch(e => { console.warn('[canvas] 补写章节顺序失败:', e); return loadedIslands; });
     // 防止并发切换（切书/切项目）时旧数据覆盖：只有仍是当前 scope（按 scope 键比对）才写入
     const cur = get().scope;
     if (cur && svc.scopeKey(cur) === key) {
       set({ clusters: data.clusters, islands, nodes: data.nodes, edges: data.edges, mergeDups, pendingSuggestions, loading: false });
+      // 大纲 2.0：Agent 变更标记随镜头一起回来（跨会话可恢复的那一半——重开画布仍看得见）。
+      // 不 await：标记是装饰，读它不该拖慢画布上屏。
+      void get().refreshChangeMarks();
     }
   },
 
@@ -88,6 +100,8 @@ export const useCanvasStore = create<CanvasStore>((set, get, api) => ({
   ...createNodesSlice(set, get, api),
   ...createMergeSlice(set, get, api),
   ...createStructureSlice(set, get, api),
+  ...createOutlineEditSlice(set, get, api),
+  ...createChangeMarksSlice(set, get, api),
 
-  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, canvasNotice: null, pendingPlacementIds: new Set(), detailClusterId: null, activeClusterId: null, flashClusterIds: new Set() }),
+  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, canvasNotice: null, pendingPlacementIds: new Set(), detailClusterId: null, activeClusterId: null, flashClusterIds: new Set(), changeMarkClusterIds: new Set(), latestOutlineChange: null, outlineAgentRunning: 0 }),
 }));

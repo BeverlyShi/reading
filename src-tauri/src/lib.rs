@@ -1048,6 +1048,201 @@ async fn unfork_node_in_pool(pool: &sqlx::SqlitePool, input: &UnforkNodeInput) -
     tx.commit().await.map_err(|e| e.to_string())
 }
 
+// ── 大纲 2.0 / 阶段 2b：ChangeSet 执行器的跨表原子写 ──────────────────────────
+// 变更计划里绝大多数操作一条 SQL 就写完（建章 = 插一行岛、补材料 = 插一行材料、
+// 移动 = 改一行簇），留在 TS 侧；只有三种操作跨表多步，前端跨 execute 的手动
+// BEGIN/COMMIT 在连接池上不可靠，故整体搬进 Rust 单事务（同 fork_canvas_node 范式）：
+//   create_node   新增观点 / 问题 = 1 簇 + 1 节点 + 来源记账（PRD 决策 13：陈述句写簇标题，
+//                 节点标签镜像同一句）——半途失败会留下「有簇没节点」的空壳卡。
+//   rewrite_node  改写陈述 = 改簇标题 + 镜像改节点标签——半途失败两处文字会打架。
+//   delete_node   删节点 = 删边 + 删材料 + 删节点 + 删来源记账 + 删簇——半途失败留孤儿。
+// 三者共用一个命令：它们是同一件事（对一个大纲节点的整体写入）的三种形态，拆成三个命令
+// 只会让 TS 侧多三个入口。写入用 INSERT OR REPLACE：执行器给的是预分配 id，崩溃续跑
+// 会拿同一个 id 重放同一条操作，覆盖写才幂等。
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OutlineCreateNodeInput {
+    /// 研究主题（projects.id）= 新簇 / 新节点的 project 锚
+    topic_id: String,
+    cluster_id: String,
+    node_id: String,
+    /// 观点陈述 / 问题陈述（同时写簇标题与节点标签）
+    text: String,
+    /// 'claim' | 'question'
+    node_kind: String,
+    /// 顶层节点所属章（岛）；挂在别的节点下时为 None（子簇随父簇所属岛）
+    island_id: Option<String>,
+    parent_cluster_id: Option<String>,
+    sort_key: Option<f64>,
+    /// 主来源消息（写 canvas_clusters.source_message_id）
+    source_message_id: Option<String>,
+    /// 其余来源消息（写 cluster_merged_sources，保住 since_last 总结边界）
+    extra_source_message_ids: Vec<String>,
+    created_at: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OutlineRewriteNodeInput {
+    cluster_id: String,
+    /// 新的簇标题（观点陈述）
+    title: Option<String>,
+    /// 新的节点标签；仅当该簇恰好只有一个存活节点时镜像写入（存量多节点旧卡不动）
+    label: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OutlineDeleteNodeInput {
+    cluster_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum OutlineChangeOpInput {
+    CreateNode(OutlineCreateNodeInput),
+    RewriteNode(OutlineRewriteNodeInput),
+    DeleteNode(OutlineDeleteNodeInput),
+}
+
+/// 大纲 2.0 变更执行器的跨表原子写（三种形态，见上方注释）。
+#[tauri::command]
+async fn apply_outline_change_op(
+    db_instances: State<'_, DbInstances>,
+    input: OutlineChangeOpInput,
+) -> Result<(), String> {
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
+    let DbPool::Sqlite(pool) = db;
+    apply_outline_change_op_in_pool(pool, &input).await
+}
+
+/// 变更操作的事务逻辑（命令与集成测试共用，避免 SQL 漂移）。
+async fn apply_outline_change_op_in_pool(
+    pool: &sqlx::SqlitePool,
+    input: &OutlineChangeOpInput,
+) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+
+    match input {
+        OutlineChangeOpInput::CreateNode(i) => {
+            sqlx::query(
+                r#"
+                INSERT OR REPLACE INTO canvas_clusters
+                  (id, book_id, project_id, source_message_id, title, cluster_source, archetype,
+                   parent_cluster_id, island_id, sort_key, node_kind,
+                   position_x, position_y, position_locked, is_deleted, created_at)
+                VALUES (?, NULL, ?, ?, ?, 'ai', 'card', ?, ?, ?, ?, 0, 0, 0, 0, ?)
+                "#,
+            )
+            .bind(&i.cluster_id)
+            .bind(&i.topic_id)
+            .bind(&i.source_message_id)
+            .bind(&i.text)
+            .bind(&i.parent_cluster_id)
+            .bind(&i.island_id)
+            .bind(i.sort_key)
+            .bind(&i.node_kind)
+            .bind(i.created_at)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+
+            sqlx::query(
+                r#"
+                INSERT OR REPLACE INTO canvas_nodes
+                  (id, book_id, project_id, cluster_id, birth_batch_id, label, detail_json,
+                   node_source, position_x, position_y, position_locked, is_deleted, created_at)
+                VALUES (?, NULL, ?, ?, ?, ?, NULL, 'ai', 0, 0, 0, 0, ?)
+                "#,
+            )
+            .bind(&i.node_id)
+            .bind(&i.topic_id)
+            .bind(&i.cluster_id)
+            .bind(&i.cluster_id)
+            .bind(&i.text)
+            .bind(i.created_at)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+
+            for message_id in &i.extra_source_message_ids {
+                sqlx::query(
+                    "INSERT OR IGNORE INTO cluster_merged_sources (cluster_id, message_id, created_at) VALUES (?, ?, ?)",
+                )
+                .bind(&i.cluster_id)
+                .bind(message_id)
+                .bind(i.created_at)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        OutlineChangeOpInput::RewriteNode(i) => {
+            sqlx::query("UPDATE canvas_clusters SET title = ? WHERE id = ?")
+                .bind(&i.title)
+                .bind(&i.cluster_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            // 一簇一节点的新形态才镜像；存量多节点旧卡只改簇标题，不动它的板块
+            sqlx::query(
+                "UPDATE canvas_nodes SET label = ? WHERE cluster_id = ? AND is_deleted = 0 \
+                 AND (SELECT COUNT(*) FROM canvas_nodes WHERE cluster_id = ? AND is_deleted = 0) = 1",
+            )
+            .bind(&i.label)
+            .bind(&i.cluster_id)
+            .bind(&i.cluster_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+        }
+        OutlineChangeOpInput::DeleteNode(i) => {
+            // 顺序照 canvas/clusters.ts deleteCluster：边 → 材料 → 节点 → 附属记账 → 簇本身。
+            // 空岛回收不在此列——章节由 create_chapter / 用户显式管理，删掉最后一个节点不该连章一起没。
+            for sql in [
+                "DELETE FROM canvas_edges WHERE (source_kind = 'node' AND source_node_id IN (SELECT id FROM canvas_nodes WHERE cluster_id = ?)) \
+                 OR (target_kind = 'node' AND target_node_id IN (SELECT id FROM canvas_nodes WHERE cluster_id = ?))",
+            ] {
+                sqlx::query(sql)
+                    .bind(&i.cluster_id)
+                    .bind(&i.cluster_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            for sql in [
+                "DELETE FROM canvas_edges WHERE (source_kind = 'cluster' AND source_node_id = ?) OR (target_kind = 'cluster' AND target_node_id = ?)",
+            ] {
+                sqlx::query(sql)
+                    .bind(&i.cluster_id)
+                    .bind(&i.cluster_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            for sql in [
+                "DELETE FROM canvas_materials WHERE cluster_id = ?",
+                "DELETE FROM canvas_nodes WHERE cluster_id = ?",
+                "DELETE FROM cluster_embeddings WHERE cluster_id = ?",
+                "DELETE FROM cluster_merged_sources WHERE cluster_id = ?",
+                "DELETE FROM canvas_clusters WHERE id = ?",
+            ] {
+                sqlx::query(sql)
+                    .bind(&i.cluster_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
 // ── BEV-173 / A-5：删书降级（应用层原子）──────────────────────────────────────
 
 #[derive(Deserialize)]
@@ -1560,6 +1755,7 @@ pub fn run() {
             search_similar_clusters,
             fork_canvas_node,
             unfork_canvas_node,
+            apply_outline_change_op,
             delete_book_with_degrade,
             delete_topic_with_degrade,
             move_book_to_topic,
@@ -2516,5 +2712,149 @@ mod move_book_tests {
 
         assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM project_books WHERE project_id='P1' AND book_id='b1'").await, 1);
         assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM books WHERE id='b1' AND topic_id='T2'").await, 1);
+    }
+}
+
+// ── 大纲 2.0 / 阶段 2b：ChangeSet 跨表原子写（apply_outline_change_op）测试 ─────
+#[cfg(test)]
+mod outline_change_op_tests {
+    use super::*;
+    use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
+    use sqlx::Row;
+
+    // 命令触及的全部表的最小子集（列名与迁移一致，多余列省略）
+    const SCHEMA: &str = r#"
+        CREATE TABLE canvas_clusters (id TEXT PRIMARY KEY, book_id TEXT, project_id TEXT,
+            source_message_id TEXT, title TEXT, cluster_source TEXT, archetype TEXT,
+            parent_cluster_id TEXT, island_id TEXT, sort_key REAL, node_kind TEXT,
+            position_x REAL DEFAULT 0, position_y REAL DEFAULT 0, position_locked INTEGER DEFAULT 0,
+            is_deleted INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+        CREATE TABLE canvas_nodes (id TEXT PRIMARY KEY, book_id TEXT, project_id TEXT,
+            cluster_id TEXT, birth_batch_id TEXT, label TEXT NOT NULL, detail_json TEXT,
+            node_source TEXT, position_x REAL DEFAULT 0, position_y REAL DEFAULT 0,
+            position_locked INTEGER DEFAULT 0, is_deleted INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL);
+        CREATE TABLE canvas_edges (id TEXT PRIMARY KEY, source_node_id TEXT, target_node_id TEXT,
+            source_kind TEXT NOT NULL DEFAULT 'node', target_kind TEXT NOT NULL DEFAULT 'node');
+        CREATE TABLE canvas_materials (id TEXT PRIMARY KEY, cluster_id TEXT NOT NULL,
+            content TEXT NOT NULL, created_at INTEGER NOT NULL);
+        CREATE TABLE cluster_embeddings (cluster_id TEXT PRIMARY KEY);
+        CREATE TABLE cluster_merged_sources (cluster_id TEXT NOT NULL, message_id TEXT NOT NULL,
+            created_at INTEGER NOT NULL, PRIMARY KEY (cluster_id, message_id));
+    "#;
+
+    async fn setup() -> SqlitePool {
+        let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::query(SCHEMA).execute(&pool).await.unwrap();
+        pool
+    }
+
+    async fn count(pool: &SqlitePool, sql: &str) -> i64 {
+        sqlx::query(sql).fetch_one(pool).await.unwrap().get::<i64, _>("n")
+    }
+
+    fn create_input(cluster: &str, node: &str, text: &str) -> OutlineChangeOpInput {
+        OutlineChangeOpInput::CreateNode(OutlineCreateNodeInput {
+            topic_id: "P1".into(),
+            cluster_id: cluster.into(),
+            node_id: node.into(),
+            text: text.into(),
+            node_kind: "claim".into(),
+            island_id: Some("isl-1".into()),
+            parent_cluster_id: None,
+            sort_key: Some(1000.0),
+            source_message_id: Some("m1".into()),
+            extra_source_message_ids: vec!["m2".into()],
+            created_at: 100,
+        })
+    }
+
+    // 新增观点 = 1 簇 + 1 节点 + 来源记账，陈述句同时落簇标题与节点标签
+    #[tokio::test]
+    async fn create_node_writes_cluster_node_and_sources() {
+        let pool = setup().await;
+        apply_outline_change_op_in_pool(&pool, &create_input("c1", "n1", "睡眠不足会降低决策质量")).await.unwrap();
+
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_clusters WHERE id='c1' AND project_id='P1' AND title='睡眠不足会降低决策质量' AND node_kind='claim' AND island_id='isl-1' AND sort_key=1000").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_nodes WHERE id='n1' AND cluster_id='c1' AND label='睡眠不足会降低决策质量' AND birth_batch_id='c1'").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM cluster_merged_sources WHERE cluster_id='c1' AND message_id='m2'").await, 1);
+    }
+
+    // 崩溃续跑：同一条操作用同一批预分配 id 重放，不产生第二份数据
+    #[tokio::test]
+    async fn create_node_replay_is_idempotent() {
+        let pool = setup().await;
+        apply_outline_change_op_in_pool(&pool, &create_input("c1", "n1", "第一版")).await.unwrap();
+        apply_outline_change_op_in_pool(&pool, &create_input("c1", "n1", "第一版")).await.unwrap();
+
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_clusters").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_nodes").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM cluster_merged_sources").await, 1);
+    }
+
+    // 改写陈述：一簇一节点时镜像写节点标签
+    #[tokio::test]
+    async fn rewrite_node_mirrors_label_for_single_node_cluster() {
+        let pool = setup().await;
+        apply_outline_change_op_in_pool(&pool, &create_input("c1", "n1", "旧陈述")).await.unwrap();
+
+        apply_outline_change_op_in_pool(&pool, &OutlineChangeOpInput::RewriteNode(OutlineRewriteNodeInput {
+            cluster_id: "c1".into(),
+            title: Some("新陈述".into()),
+            label: Some("新陈述".into()),
+        })).await.unwrap();
+
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_clusters WHERE id='c1' AND title='新陈述'").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_nodes WHERE id='n1' AND label='新陈述'").await, 1);
+    }
+
+    // 存量多节点旧卡：只改簇标题，板块文字一个不动
+    #[tokio::test]
+    async fn rewrite_node_keeps_legacy_multi_node_labels() {
+        let pool = setup().await;
+        apply_outline_change_op_in_pool(&pool, &create_input("c1", "n1", "旧陈述")).await.unwrap();
+        sqlx::query("INSERT INTO canvas_nodes (id, cluster_id, label, created_at) VALUES ('n2','c1','要点二',100)")
+            .execute(&pool).await.unwrap();
+
+        apply_outline_change_op_in_pool(&pool, &OutlineChangeOpInput::RewriteNode(OutlineRewriteNodeInput {
+            cluster_id: "c1".into(),
+            title: Some("新陈述".into()),
+            label: Some("新陈述".into()),
+        })).await.unwrap();
+
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_clusters WHERE id='c1' AND title='新陈述'").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_nodes WHERE label='旧陈述'").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_nodes WHERE label='要点二'").await, 1);
+    }
+
+    // 删节点：簇 + 节点 + 材料 + 两类边 + 附属记账一起走，别的簇一行不动
+    #[tokio::test]
+    async fn delete_node_clears_all_dependents() {
+        let pool = setup().await;
+        apply_outline_change_op_in_pool(&pool, &create_input("c1", "n1", "待删")).await.unwrap();
+        apply_outline_change_op_in_pool(&pool, &create_input("c2", "n2", "留下")).await.unwrap();
+        sqlx::query("INSERT INTO canvas_materials (id, cluster_id, content, created_at) VALUES ('mat1','c1','材料',100)")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO canvas_materials (id, cluster_id, content, created_at) VALUES ('mat2','c2','材料',100)")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO canvas_edges (id, source_node_id, target_node_id) VALUES ('e1','n1','n2')")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO canvas_edges (id, source_node_id, target_node_id, source_kind, target_kind) VALUES ('e2','c1','c2','cluster','cluster')")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO cluster_embeddings (cluster_id) VALUES ('c1')").execute(&pool).await.unwrap();
+
+        apply_outline_change_op_in_pool(&pool, &OutlineChangeOpInput::DeleteNode(OutlineDeleteNodeInput {
+            cluster_id: "c1".into(),
+        })).await.unwrap();
+
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_clusters WHERE id='c1'").await, 0);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_nodes WHERE cluster_id='c1'").await, 0);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_materials WHERE cluster_id='c1'").await, 0);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_edges").await, 0);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM cluster_embeddings WHERE cluster_id='c1'").await, 0);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM cluster_merged_sources WHERE cluster_id='c1'").await, 0);
+        // 邻居完好
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_clusters WHERE id='c2'").await, 1);
+        assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM canvas_materials WHERE cluster_id='c2'").await, 1);
     }
 }

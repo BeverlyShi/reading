@@ -7,6 +7,7 @@
  * 全部变换逻辑在此，无副作用、无数据库写入。
  */
 
+import { clusterOrderKey } from '@/services/canvas/order';
 import type { CanvasCluster } from '@/services/canvasService';
 import type { DropTarget } from './canvasDragResolve';
 
@@ -31,12 +32,8 @@ export interface DropPlan {
   expandClusterId?: string | null;
 }
 
-/**
- * orderKey = sortKey ?? createdAt（与 canvasTree.ts:69 同口径）。
- */
-function orderKeyOf(c: CanvasCluster): number {
-  return c.sortKey != null ? c.sortKey : c.createdAt;
-}
+/** orderKey = sortKey ?? createdAt（共享比较器，services/canvas/order.ts）。 */
+const orderKeyOf = clusterOrderKey;
 
 /**
  * 计算两个 orderKey 的中值。

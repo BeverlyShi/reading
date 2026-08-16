@@ -13,9 +13,20 @@
 export * from './canvas/types';
 export * from './canvas/detail';
 export * from './canvas/read';
+export * from './canvas/order';
 export * from './canvas/clusters';
 export * from './canvas/islands';
 export * from './canvas/nodes';
 export * from './canvas/edges';
 export * from './canvas/merge';
 export * from './canvas/projects';
+// 大纲 2.0 阶段 2b：变更计划协议与 ChangeSet 执行器（消费方在阶段 3a 的 Agent 工具层）
+export * from './canvas/materials';
+export * from './canvas/changePlan';
+export * from './canvas/changePlanValidate';
+export * from './canvas/changePlanRisk';
+export * from './canvas/changeSetStore';
+export * from './canvas/outlineOps';
+export * from './canvas/changeSetExecutor';
+// 大纲 2.0 阶段 3a：大纲读取（骨架 / 详情 / 轻量摘要），消费方是 Agent 的 read_outline 与冻结包
+export * from './canvas/outlineRead';

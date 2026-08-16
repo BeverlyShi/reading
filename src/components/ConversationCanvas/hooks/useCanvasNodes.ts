@@ -20,7 +20,8 @@ import { foldMergeGroups } from '../canvasMergeView';
 import { type ConclusionCardData } from '../ConclusionCardNode';
 import type { buildIslandLayout } from '../canvasIslands';
 import { buildStationNodes, computeClusterIslandMap } from '../canvasSpineAssembly';
-import type { CanvasCluster, CanvasNode, CanvasScope, NodeDetail, NodeSubCard } from '@/services/canvasService';
+import type { CanvasCluster, CanvasNode, CanvasScope, IslandKind, NodeDetail, NodeSubCard } from '@/services/canvasService';
+import { islandOrder, isChapterIsland } from '@/services/canvas/order';
 
 type FoldResult = ReturnType<typeof foldMergeGroups>;
 
@@ -71,7 +72,7 @@ export function useCanvasNodes(opts: {
   cardCountByIsland: Map<string, number>;
   /** 岛 → 全部簇总数（含子簇）；单簇岛底板隐形化用 */
   totalClusterCountByIsland: Map<string, number>;
-  islandById: Map<string, { positionLocked: boolean }>;
+  islandById: Map<string, { positionLocked: boolean; kind?: IslandKind }>;
   focusLayout: FocusLayout;
   focusClusterId: string | null;
   inFocus: boolean;
@@ -123,6 +124,10 @@ export function useCanvasNodes(opts: {
   handleReadOrigin: (nodeId: string) => void | Promise<void>;
   handleSaveNodeInline: (id: string, label: string, detail: NodeDetail) => void;
   handleEnsureExpanded: (id: string) => void;
+  /** 大纲 2.0：簇 → 材料（卡底数量入口 + 展开正文；与布局估高共用同一份，见 useClusterMaterials） */
+  materialsByCluster?: Map<string, ReadonlyArray<{ id: string; content: string }>>;
+  /** 大纲 2.0：簇 → 语义关系条数（卡底「N 条关系」入口；与布局估高共用同一份，见 CanvasInner） */
+  relationCountByCluster?: Map<string, number>;
   /** BEV-333：卡片拖动 pointerdown 回调（卡头/胶囊上接） */
   onCardDragPointerDown?: (clusterId: string, isSoloIsland: boolean, islandId: string | undefined, e: React.PointerEvent) => void;
   /** BEV-333：拖动中的源子树 id 集（包括自身）；用于视觉半透明 */
@@ -143,6 +148,7 @@ export function useCanvasNodes(opts: {
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
     handleAddSection, handleAddFirstNode, handleDeleteNodeById, requestDeleteCluster, handleDeleteNodeRow, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
+    materialsByCluster, relationCountByCluster,
     onCardDragPointerDown,
     dragSrcSubtreeIds = new Set(),
     droptargetClusterId,
@@ -153,6 +159,10 @@ export function useCanvasNodes(opts: {
   const islands = useCanvasStore(s => s.islands);
   const pendingPlacementIds = useCanvasStore(s => s.pendingPlacementIds);
   const flashClusterIds = useCanvasStore(s => s.flashClusterIds);
+  // 大纲 2.0 阶段 4：Agent 变更标记（与大纲侧栏同源）。点开卡片即算知悉 → 清这一张的标记。
+  const changeMarkClusterIds = useCanvasStore(s => s.changeMarkClusterIds);
+  const acknowledgeChangeMark = useCanvasStore(s => s.acknowledgeChangeMark);
+  const reorderOutlineChapter = useCanvasStore(s => s.reorderOutlineChapter);
   const unmergeMember = useCanvasStore(s => s.unmergeMember);
   const setMergePrimary = useCanvasStore(s => s.setMergePrimary);
 
@@ -162,6 +172,12 @@ export function useCanvasNodes(opts: {
     () => computeClusterIslandMap(clusters, new Set(islands.map(i => i.id))),
     [clusters, islands],
   );
+  const chapterOrder = useMemo(() => {
+    if (scope.kind !== 'project') return new Map<string, number>();
+    return new Map(
+      islands.filter(isChapterIsland).slice().sort(islandOrder).map((island, index) => [island.id, index + 1]),
+    );
+  }, [islands, scope.kind]);
 
   // 跨渲染身份稳定缓存（第二层 useMemo 用）：node.id → 上一轮命中的 base 节点对象 + 装饰签名 + 成品节点。
   // 不放进 useMemo 依赖数组——它本身就是「记住上一轮」的容器，若随依赖重建则失去缓存意义。
@@ -178,6 +194,10 @@ export function useCanvasNodes(opts: {
       // ── 群岛概览：软轮廓区 + 簇 pill（无中心主题节点、无放射边；主题降为 header chip）──
       for (const ib of islandLayout.islands) {
         const realIsland = ib.id !== UNASSIGNED_ISLAND;
+        // 大纲 2.0：待整理区哨兵岛在画布上弱化呈现（灰虚线底板、不可改名 / 不可 pin / 不可解散），
+        // 但落点几何与普通岛完全一致——它就是一条普通岛行，拖簇进出照旧走既有机制。
+        const isInbox = realIsland && islandById.get(ib.id)?.kind === 'inbox';
+        const chapterNumber = realIsland ? chapterOrder.get(ib.id) : undefined;
         groups.push({
           // BEV-333 返工二轮：岛体恢复 RF 拖动（簇和节点一样可整体拖动，落点隐式固定）；
           // 卡片的结构改动（换簇/换岛）仍走 useCardDrag，两者作用对象不同（岛体 vs 卡）不冲突
@@ -190,14 +210,18 @@ export function useCanvasNodes(opts: {
             clusterCount: topCountByIsland.get(ib.id) ?? 0,
             cardCount: cardCountByIsland.get(ib.id) ?? 0,
             totalClusterCount: totalClusterCountByIsland.get(ib.id) ?? 0,
-            editable: realIsland,
+            editable: realIsland && !isInbox,
+            isInbox,
+            chapterNumber,
+            chapterCount: chapterOrder.size,
             pinned: islandById.get(ib.id)?.positionLocked ?? false,
             // BEV-333 右键新建簇：新建瞬间岛名自动进入编辑
             autoEditTitle: autoEditIslandId === ib.id,
             onSaveTitle: handleSaveIslandTitle,
             onTogglePin: handleTogglePin,
-            onDisband: handleDisband,
-            onDeleteEmpty: handleDeleteEmptyIsland,
+            onMoveChapter: chapterNumber == null ? undefined : reorderOutlineChapter,
+            onDisband: chapterNumber == null ? handleDisband : undefined,
+            onDeleteEmpty: chapterNumber == null ? handleDeleteEmptyIsland : undefined,
           },
         });
       }
@@ -206,8 +230,8 @@ export function useCanvasNodes(opts: {
         if (!cr) continue;
         // BEV-297：统一卡片簇（哨兵 'card'）——成员节点直接渲 CanvasNode（结论即卡头，与原型 B 一致），
         // 竖排堆叠（整合保留的用户板块跟在主卡下方）；展开态走簇级 cardExpanded（与结论卡同一持久化开关）。
-        // 子簇（子话题）折叠态不走本分支：落到下方遗留分支渲 BEV-295 胶囊，点击 → 详情面板下钻。
-        if (isCardStack(c)) {
+        // 研究主题的大纲节点（含子级/存量无 archetype 簇）统一复用完整 CanvasNode 卡片。
+        if (isCardStack(c, scope.kind === 'project')) {
           const members = foldedNodes
             .filter(n => n.clusterId === c.id)
             .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
@@ -242,6 +266,17 @@ export function useCanvasNodes(opts: {
               className: isHead && flashClusterIds.has(c.id) ? 'canvas-orphan-flash' : undefined,
               data: {
                 label: n.label, detail: n.detail, expanded,
+                // 大纲 2.0：观点 / 问题双形态（问题卡浅暖底），材料入口 + 就地展开（复用簇级 card_expanded）
+                nodeKind: c.nodeKind ?? 'claim',
+                // 变更标记只标卡头：一张卡就是一个变更点，多成员卡的板块不各标一次
+                changed: isHead && changeMarkClusterIds.has(c.id),
+                ...(isHead ? {
+                  materials: materialsByCluster?.get(c.id),
+                  materialsExpanded: !!c.cardExpanded,
+                  onToggleMaterials: handleToggleCardExpand,
+                  // 大纲 2.0：卡底第二个入口「N 条关系」（PRD 12.4），0 条不显示
+                  relationCount: relationCountByCluster?.get(c.id) ?? 0,
+                } : {}),
                 // BEV-297+：卡头渲话题标题(cluster.title)而非结论；改标题落到簇 title（不写结论 label）
                 // BEV-305：折叠簇的隐藏后代数（卡头「+N」徽章）只装给卡头
                 // BEV-333：卡头删除按钮删整簇（单节点卡）或单节点（多节点卡保留板块）；卡头 pointerdown 触发拖动
@@ -263,7 +298,8 @@ export function useCanvasNodes(opts: {
                 // BEV-333 公民统一：新建笔记卡（单卡簇）挂载即聚焦卡头命名（命名写簇 title）
                 autoFocusTitle: autoFocusNodeId === n.id,
                 // 进出进回归：折叠卡点 chevron → 打开详情页阅读（就地展开退役）
-                onToggleExpand: () => handleOpenDetail(c.id),
+                // 顺带知悉本卡的 Agent 变更标记：点开来看过了，绿标就该退场（口径见 changeMarks）
+                onToggleExpand: () => { acknowledgeChangeMark(c.id); handleOpenDetail(c.id); },
                 onJumpToSource: handleJumpToSource,
                 onAskFollowup: handleAskFollowup,
                 onReadOrigin: handleReadOrigin,
@@ -277,7 +313,17 @@ export function useCanvasNodes(opts: {
                 onUnmergeMember: unmergeMember, onSetMergePrimary: setMergePrimary,
               } as unknown as Record<string, unknown>,
             });
-            dy += estimateCanvasNodeSize(n, expanded, isHead ? headTitle : undefined).h + 12;
+            // 竖排堆叠游标：与布局槽位（useIslandLayout.cardSizeOf）必须同口径同卡宽，
+            // 否则同一张卡在两处算出的高度不一致 → 卡与卡重叠或戳出岛外。
+            dy += estimateCanvasNodeSize(
+              n, expanded, isHead ? headTitle : undefined,
+              isHead ? {
+                materials: materialsByCluster?.get(c.id),
+                materialsExpanded: !!c.cardExpanded,
+                relations: relationCountByCluster?.get(c.id) ?? 0,
+                width: cr.w,
+              } : undefined,
+            ).h + 12;
           }
           continue;
         }
@@ -428,7 +474,7 @@ export function useCanvasNodes(opts: {
 
     // group 父节点必须排在 child 之前，否则 React Flow 报 "parent node not found"
     return withInitialDims([...pills, ...stationNodes, ...groups, ...children]);
-  }, [clusters, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, handleDeleteNodeRow, islandMode, islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisband, handleDeleteEmptyIsland, autoEditIslandId, pendingPlacementIds, flashClusterIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, handleAddFirstNode, onCardDragPointerDown, clusterIslandMap]);
+  }, [clusters, foldedNodes, metaByPrimary, unmergeMember, setMergePrimary, clusterBoxes, expandedIds, autoFocusNodeId, autoEditClusterId, curateMode, scope.kind, onReadSource, handleToggleExpand, handleJumpToSource, handleAskFollowup, handleReadOrigin, handleSaveNodeInline, handleDeleteNodeById, handleEnsureExpanded, handleSaveClusterTitle, sourceColor, dimOpacity, clusterById, inFocus, focusLayout, focusClusterId, handleExitFocus, requestDeleteCluster, handleDeleteNodeRow, islandMode, islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, handleSaveIslandTitle, islandById, handleTogglePin, handleDisband, handleDeleteEmptyIsland, autoEditIslandId, pendingPlacementIds, flashClusterIds, recentClusterId, dismissedNewId, setSelectedNodeId, handleCardReadOrigin, handleToggleCardExpand, handleOpenDetail, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle, handleAddSection, handleAddFirstNode, onCardDragPointerDown, clusterIslandMap, chapterOrder, reorderOutlineChapter, materialsByCluster, relationCountByCluster, changeMarkClusterIds, acknowledgeChangeMark]);
 
   // 第二层 useMemo：仅应用选中/高亮状态到已装配节点
   // 只依赖易变状态，使用浅拷贝叠加外观字段——避免重复遍历结构

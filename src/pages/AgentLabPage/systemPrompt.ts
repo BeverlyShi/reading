@@ -8,7 +8,7 @@
  * 它的内容就是生产模板本身，改代码即生效。
  */
 
-import { AGENT_SYSTEM_PROMPT_TEMPLATE } from '@/services/agentV2/agent/agentSystemPrompt';
+import { AGENT_SYSTEM_PROMPT_TEMPLATE, OUTLINE_WORKFLOW_SECTION } from '@/services/agentV2/agent/agentSystemPrompt';
 import { fnv1a } from '@/services/agentV2/research/actionId';
 
 export const DEFAULT_PRESET_NAME = '默认';
@@ -18,22 +18,34 @@ const STORAGE_KEY = 'agentLab.systemPromptPresets';
 /** 「默认」预设的模板 = 生产模板（占位符含义见 agentSystemPrompt.ts 的 AgentPromptVars） */
 export const DEFAULT_SYSTEM_PROMPT_TEMPLATE = AGENT_SYSTEM_PROMPT_TEMPLATE;
 
+/** 「默认」预设的提炼纪律段 = 生产那一段（由 {{outlineWorkflow}} 注入，受本轮政策门控） */
+export const DEFAULT_OUTLINE_SECTION = OUTLINE_WORKFLOW_SECTION;
+
 export interface PromptPreset {
   name: string;
   template: string;
   /**
-   * 另存时的生产模板哈希。自定义预设都是「从某一版生产模板改出来的」，生产模板后来改了
-   * （加了新占位符、改了行为准则），旧预设不会自动跟上——测评结论就会指着一份早已不存在的
-   * 基线。存下基线哈希，列表里才判得出 stale。旧数据没有这个字段，一律不判 stale。
+   * 提炼纪律段（{{outlineWorkflow}} 注入的那一段）。缺省 = 生产纪律段——旧数据没有这个
+   * 字段照常工作，只调模板不调纪律段的预设也不必存一份冗余副本。
+   */
+  outlineSection?: string;
+  /**
+   * 另存时的生产基线哈希（模板 + 提炼纪律段两段一起算）。自定义预设都是「从某一版生产
+   * prompt 改出来的」，生产后来改了（加了新占位符、改了行为准则、动了提炼纪律），旧预设
+   * 不会自动跟上——测评结论就会指着一份早已不存在的基线。存下基线哈希，列表里才判得出
+   * stale。旧数据没有这个字段，一律不判 stale。
    */
   baseTemplateHash?: string;
-  /** listPresets 现算：baseTemplateHash 与当前生产模板对不上即 true（默认预设恒缺省） */
+  /** listPresets 现算：baseTemplateHash 与当前生产基线对不上即 true（默认预设恒缺省） */
   stale?: boolean;
 }
 
-/** 当前生产模板的哈希，另存与 stale 判定共用一把尺子 */
+/**
+ * 当前生产基线的哈希，另存与 stale 判定共用一把尺子。
+ * 两段一起算：只调纪律段的预设同样会因生产纪律段变更而过期，漏掉它等于漏判一半。
+ */
 export function productionTemplateHash(): string {
-  return fnv1a(AGENT_SYSTEM_PROMPT_TEMPLATE);
+  return fnv1a(`${AGENT_SYSTEM_PROMPT_TEMPLATE} ${OUTLINE_WORKFLOW_SECTION}`);
 }
 
 /** 从 localStorage 读自定义预设列表；容错解析失败/格式不对，并过滤掉误存的「默认」同名项 */
@@ -77,12 +89,21 @@ export function getPreset(name: string): PromptPreset | undefined {
   return listPresets().find(p => p.name === name);
 }
 
-/** 保存/覆盖一个自定义预设；名字为空白或等于「默认」时忽略（默认预设不可被另存覆盖） */
-export function savePreset(name: string, template: string): void {
+/**
+ * 保存/覆盖一个自定义预设；名字为空白或等于「默认」时忽略（默认预设不可被另存覆盖）。
+ * 纪律段与生产那一段逐字相同时不落盘：存一份副本只会让它随生产变更悄悄过期。
+ */
+export function savePreset(name: string, template: string, outlineSection?: string): void {
   const trimmed = name.trim();
   if (!trimmed || trimmed === DEFAULT_PRESET_NAME) return;
   const presets = readCustomPresets();
-  const entry: PromptPreset = { name: trimmed, template, baseTemplateHash: productionTemplateHash() };
+  const custom = outlineSection !== undefined && outlineSection !== DEFAULT_OUTLINE_SECTION;
+  const entry: PromptPreset = {
+    name: trimmed,
+    template,
+    ...(custom ? { outlineSection } : {}),
+    baseTemplateHash: productionTemplateHash(),
+  };
   const idx = presets.findIndex(p => p.name === trimmed);
   if (idx >= 0) presets[idx] = entry;
   else presets.push(entry);

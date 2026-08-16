@@ -21,7 +21,7 @@ import { PLACE_SYSTEM, PLACE_SYSTEM_FRAMEWORK, buildPlacementUser } from './prom
 import { parseJsonLoose } from './jsonParse';
 import {
   reprText, tokenize, overlap, type ClusterRepr,
-} from './canvasClusterDedupService';
+} from './canvas/repr';
 import { nearestIslandByText } from './islandGroupingService';
 
 // Prompt 已集中到 prompts/placement.ts；re-export 保持既有导入面（单测从本模块取）

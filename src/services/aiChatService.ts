@@ -102,6 +102,11 @@ export interface AIChatMessage {
    * 本轮导入落地的书（仅 assistant，不落库、当轮有效）：回答下方渲成可点开的书卡片。
    */
   importedBooks?: import('./agentV2/protocol').ImportedBookCard[];
+  /**
+   * 本轮 Agent 对大纲的变更（仅 assistant）：回答下方渲成变更摘要结果卡。
+   * 与 importedBooks 同口径随消息落库——写操作必须留痕，撤销/确认入口也得跨会话找得回来。
+   */
+  outlineChange?: import('./agentV2/protocol').OutlineChangeCard;
 }
 
 /**
@@ -136,14 +141,14 @@ export interface BookContext {
  * （如样式差异化），当前 UI 层未用到。
  */
 export interface AgentProgressEvent {
-  kind: 'loop_started' | 'scope_decided' | 'turn_started' | 'tool_started' | 'tool_finished' | 'forced_closure' | 'answer_pending' | 'books_imported';
+  kind: 'loop_started' | 'scope_decided' | 'turn_started' | 'tool_started' | 'tool_finished' | 'forced_closure' | 'answer_pending' | 'books_imported' | 'outline_changed';
   text: string;
   /**
    * 这次工具调用属于哪一类（仅 tool_started / tool_finished）。过程卡据此选措辞——
-   * 检索类说「检索证据 · N 次」，导入类说「导入内容 · N 项」。
+   * 检索类说「检索证据 · N 次」，导入类说「导入内容 · N 项」，大纲类说「整理大纲 · N 次」。
    * 刻意给语义类别而不是工具名：UI 不该认识 agent 的工具名，加一件工具也不必改面板。
    */
-  toolKind?: 'retrieval' | 'import';
+  toolKind?: 'retrieval' | 'import' | 'outline';
   /**
    * 对话内导入落地的书（仅 kind='books_imported'）：面板据此在该轮回答下渲书卡片，
    * 点开阅读器与画布。结构化透传，不从 text 反解。
@@ -151,6 +156,11 @@ export interface AgentProgressEvent {
   books?: import('./agentV2/protocol').ImportedBookCard[];
   /** 本次导入处理过的条目总数（仅 kind='books_imported'），含失败 / 转后台 / 重复 */
   processed?: number;
+  /**
+   * 本次大纲变更的结果卡载荷（仅 kind='outline_changed'）：面板据此在该轮回答下渲变更摘要卡。
+   * 同 books 的口径——结构化透传，不从 text 反解。
+   */
+  outlineChange?: import('./agentV2/protocol').OutlineChangeCard;
 }
 
 export interface SendMessageCallbacks {
@@ -163,11 +173,6 @@ export interface SendMessageCallbacks {
    * V2 的引用由代码从证据账本直译（编号与正文 [C n] 对齐），不走 V1 的标记解析/定位链路。
    */
   onCitations?: (citations: Citation[], webCitations: import('./citationLocator').WebCitation[]) => void;
-  /**
-   * BEV-285 阶段4：模型调用 summarize_to_canvas 时触发，由 ChatPanel/useCanvasExtract.runSummarize 执行真正的多卡提炼并落画布。
-   * 返回 {count, titles} 供模型给出自然确认；返回 null / count=0 表示无可总结内容。
-   */
-  onSummarize?: (args: { scope: 'since_last' | 'all' }) => Promise<{ count: number; titles: string[] } | null>;
   /**
    * BEV-P0-1：研究进展实时上屏（agentV2/appEntry.ts 的 uiSink 转发 research_* 事件的翻译结果）。
    * transient，不落库——只是给用户「研究没卡死」的即时反馈。

@@ -33,7 +33,7 @@ const CARD_W_CONCEPT = 248;
 const CARD_W_POINT = 248;
 const CARD_HEAD = 38;      // 结论标题行（单行）高度：py-2 + 一行 13px + 分隔线
 const CARD_HEAD_LINE = 20; // BEV-297 修：结论标题每多换一行的增高（13px semibold leading-snug，略高留缝）
-export const CARD_HEAD_PILL = 40; // BEV-305：簇行单行 pill 定高（h-10 含边框；卡头/子簇胶囊/槽位估算三处同口径）
+export const CARD_HEAD_PILL = 40; // BEV-305：子簇胶囊单行定高（h-10 含边框；ConclusionCardNode 胶囊与槽位估算同口径），兼作卡头高度下限
 export const EMPTY_CLUSTER_H = 56; // BEV-333：0 成员空簇的虚线 CTA 占位定高（标题/计数在岛头，EmptyClusterNode 同口径）
 const CARD_LINE = 18;      // 摘要每行高度
 const CARD_PAD = 16;       // 卡片上下留白
@@ -102,33 +102,113 @@ function sectionsHeight(sections: NodeDetail['sections']): number {
   return extra;
 }
 
+/** 卡底入口行（「N 条材料」+「N 条关系」同一行，上下留白）高度。 */
+const CARD_ENTRY_ROW_H = 26;
+/** 展开态每条材料的行高与块间留白（正文 12px/1.55，同 CanvasNode 的材料列表）。 */
+const CARD_MATERIAL_LINE = 19;
+const CARD_MATERIAL_ITEM_PAD = 8;
+
+/**
+ * 卡底区估高（大纲 2.0 · 阶段 3b / 大纲 2.0 卡片）：入口行恒占位（有材料或有关系才画，
+ * 两个入口共用一行），材料展开态再按条数/长度累加。
+ * 材料两条内容源（canvas_materials 行 / 旧卡节点详情回退）在调用方已归一成同一个数组，
+ * 故本函数只认「条数 + 正文长度」，不区分来源。
+ */
+function bottomEntriesHeight(
+  materials: ReadonlyArray<{ content: string }>,
+  expanded: boolean,
+  relations: number,
+  w: number,
+): number {
+  if (materials.length === 0 && relations <= 0) return 0;
+  let h = CARD_ENTRY_ROW_H;
+  if (!expanded || materials.length === 0) return h;
+  const cpl = Math.max(1, Math.floor((w - 42) / CARD_CHAR_PX)); // 减内边距 + 左侧竖线缩进
+  for (const m of materials) {
+    h += Math.max(1, Math.ceil(m.content.length / cpl)) * CARD_MATERIAL_LINE + CARD_MATERIAL_ITEM_PAD;
+  }
+  return h;
+}
+
+// ── 大纲 2.0 卡片：完整陈述句卡头的按内容估高（PRD 12.4 / 12.7）────────────────
+/** 卡片正文字号（PRD 12.7：12px / 1.55）。 */
+const CARD_BODY_PX = 12;
+/** 正文行高：12 × 1.55 = 18.6，向上取整留缝（估高宁高勿低）。 */
+const CARD_BODY_LINE = 19;
+/** 卡头上下内边距 + 上下边框：py-2.5(10+10) + 1px×2。 */
+const CARD_HEAD_PAD = 22;
+/** 卡头文字左右占用：px-3(12+12) + 徽章（×N /「另N处」/「+N」）与折行余量 20。 */
+const CARD_HEAD_INSET = 44;
+/** 中日韩表意文字、全角标点：按 1em 算宽；其余（拉丁 / 数字 / 半角）按 0.55em。 */
+const CJK_RE = /[\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFF60\u3000-\u303F]/;
+
+/** 文本渲染宽度近似：CJK = 1em，拉丁 ≈ 0.55em（纯估算，供折行数计算）。 */
+function textWidthPx(text: string, fontPx: number): number {
+  let w = 0;
+  for (const ch of text) w += CJK_RE.test(ch) ? fontPx : fontPx * 0.55;
+  return w;
+}
+
+/**
+ * 卡头（观点 / 问题陈述）折叠态高度：陈述句完整多行渲染，不截断 → 高度按行数长。
+ * 不设行数封顶：渲染层也不截断，估算封顶会让长陈述的卡戳出岛外（宁高留缝）。
+ * @param width 卡片实际宽度（布局按深度收窄后的值，见 canvasSpine.layoutSpineTree）
+ */
+export function estimateCardHeadHeight(text: string, width: number = CARD_NODE_W): number {
+  const avail = Math.max(CARD_BODY_PX * 4, width - CARD_HEAD_INSET);
+  const lines = Math.max(1, Math.ceil(textWidthPx(text ?? '', CARD_BODY_PX) / avail));
+  return Math.max(CARD_HEAD_PILL, CARD_HEAD_PAD + lines * CARD_BODY_LINE);
+}
+
 /**
  * CanvasNode 尺寸估算（群岛模式 'card' 簇布局槽位输入）。两种口径：
  * - title 缺省（存量节点 / 多成员卡的非卡头）：旧口径——结论标题(label)多行 + 常驻摘要 + 展开积木。
- * - title 非空（'card' 卡头，BEV-297+）：折叠态只渲话题标题(title)、无摘要 → 高度只按标题多行数；
- *   展开态(宽 272)再加「摘要(不截断) + 逐块积木」。结论不再上卡（仅详情面板可见）。
+ * - title 非空（'card' 卡头，BEV-297+）：折叠态只渲陈述句(title)、无摘要 → 高度只按陈述句行数；
+ *   展开态再加「摘要(不截断) + 逐块积木」。结论不再上卡（仅详情面板可见）。
+ * 大纲 2.0：陈述句完整多行上卡（不再单行截断），故卡头高度按内容算——公式见
+ * estimateCardHeadHeight；卡底另带材料 / 关系入口行（材料展开还要铺正文），由 opts 传入——
+ * 渲染层与布局槽位必须吃同一份材料与卡宽，否则卡会撑出岛外或岛内相邻卡重叠。
  * 均为纯估算不测量，宁高留缝。
  */
-export function estimateCanvasNodeSize(node: { detail: NodeDetail | null; label?: string }, expanded: boolean, title?: string): { w: number; h: number } {
+export function estimateCanvasNodeSize(
+  node: { detail: NodeDetail | null; label?: string },
+  expanded: boolean,
+  title?: string,
+  opts?: {
+    materials?: ReadonlyArray<{ content: string }>;
+    materialsExpanded?: boolean;
+    /** 语义关系条数（卡底「N 条关系」入口，与材料共用一行） */
+    relations?: number;
+    /** 卡片实际宽度（布局按深度收窄后的值）；缺省 = CARD_NODE_W */
+    width?: number;
+  },
+): { w: number; h: number } {
+  const materials = opts?.materials ?? [];
+  const relations = opts?.relations ?? 0;
+  const bottomExtra = (w: number) => bottomEntriesHeight(materials, !!opts?.materialsExpanded, relations, w);
   if (title == null) {
     // 旧口径：折叠复用 estimateCollapsedSize（结论标题 + 摘要）；展开加积木。
     const base = estimateCollapsedSize(node);
     if (!expanded || !node.detail || node.detail.sections.length === 0) return base;
     return { w: CANVAS_NODE_W_EXPANDED, h: base.h + sectionsHeight(node.detail.sections) + 24 /* 加块入口/卡底留白 */ };
   }
-  // 'card' 卡头折叠态：单行 pill 定高 CARD_HEAD_PILL（无摘要）。
+  const w = opts?.width ?? CARD_NODE_W;
+  const headH = estimateCardHeadHeight(title, w);
+  // 'card' 卡头折叠态：陈述句多行高 + 卡底入口区。
   if (!expanded || !node.detail) {
-    return { w: CARD_NODE_W, h: CARD_HEAD_PILL };
+    return { w, h: headH + bottomExtra(w) };
   }
-  // 'card' 卡头展开态：pill 高 + 摘要（展开才显示，不截断）+ 积木。
-  const w = CARD_NODE_W;
-  let h = CARD_HEAD_PILL;
+  // 'card' 卡头展开态：陈述句 + 摘要（展开才显示，不截断）+ 积木 + 卡底入口区。
+  let h = headH;
   const summary = node.detail.summary ?? '';
   if (summary) {
     const cpl = Math.max(1, Math.floor((w - 26) / CARD_CHAR_PX));
     h += Math.ceil(summary.length / cpl) * CARD_LINE + 16; // 摘要区 pt-2 pb-2
   }
-  return { w, h: h + sectionsHeight(node.detail.sections) + (node.detail.sections.length ? 24 : 0) };
+  return {
+    w,
+    h: h + sectionsHeight(node.detail.sections) + (node.detail.sections.length ? 24 : 0) + bottomExtra(w),
+  };
 }
 
 /**

@@ -5,6 +5,7 @@
  * 构建快照供撤销复原。
  */
 
+import { clusterOrder } from '@/services/canvas/order';
 import type { CanvasCluster, CanvasEdge, CanvasIsland, CanvasNode } from '@/services/canvasService';
 
 /**
@@ -41,7 +42,7 @@ function collectClustersByIsland(
 
   // 顶层簇：islandId 匹配且无 parent
   const topLevel = clusters.filter(c => c.islandId === islandId && !c.parentClusterId)
-    .sort((a, b) => (a.sortKey ?? 0) - (b.sortKey ?? 0));
+    .sort(clusterOrder);
 
   for (const cluster of topLevel) {
     if (visited.has(cluster.id)) continue;
@@ -66,7 +67,7 @@ function collectChildClusters(
 ): CanvasCluster[] {
   const result: CanvasCluster[] = [];
   const children = clusters.filter(c => c.parentClusterId === parentId)
-    .sort((a, b) => (a.sortKey ?? 0) - (b.sortKey ?? 0));
+    .sort(clusterOrder);
 
   for (const child of children) {
     if (visited.has(child.id)) continue;

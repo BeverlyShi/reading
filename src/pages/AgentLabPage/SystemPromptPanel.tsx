@@ -10,6 +10,7 @@
 
 import { useMemo } from 'react';
 import { cn } from '@/lib/utils';
+import type { LastRealRunPrompt } from '@/services/agentV2/agent/promptOverride';
 import { DEFAULT_PRESET_NAME, DEFAULT_SYSTEM_PROMPT_TEMPLATE, type PromptPreset } from './systemPrompt';
 
 /** 逐行对照：不引 diff 库，只按行号并排列出两侧内容，不同的行标出来 */
@@ -46,14 +47,21 @@ export function SystemPromptPanel({
   toolsPreview,
   template,
   onTemplateChange,
+  outlineSection,
+  onOutlineSectionChange,
   presetName,
   presets,
   isDirty,
   locked,
+  activePresetName,
+  lastRealRun,
   onSelectPreset,
   onRestore,
   onSaveAs,
   onDelete,
+  onActivate,
+  onDeactivate,
+  onRefreshLastRun,
 }: {
   /** 生产解析器（buildAgentSystemPrompt）对当前模板 + 当前任务包的解析结果，由页面算好传入 */
   resolvedPreview: string;
@@ -61,15 +69,25 @@ export function SystemPromptPanel({
   toolsPreview: string;
   template: string;
   onTemplateChange: (value: string) => void;
+  /** 提炼纪律段（{{outlineWorkflow}} 注入的那一段），与模板分开编辑 */
+  outlineSection: string;
+  onOutlineSectionChange: (value: string) => void;
   presetName: string;
   presets: PromptPreset[];
   isDirty: boolean;
   /** 生产口径：强制「默认」预设，编辑与预设管理一律禁用 */
   locked: boolean;
+  /** 真实 app 当前生效的预设名；null = 真实链路跑的是生产 prompt */
+  activePresetName: string | null;
+  /** 最近一次真实运行（非 Lab 沙盒）发给模型的完整 prompt */
+  lastRealRun: LastRealRunPrompt | null;
   onSelectPreset: (name: string) => void;
   onRestore: () => void;
   onSaveAs: () => void;
   onDelete: () => void;
+  onActivate: () => void;
+  onDeactivate: () => void;
+  onRefreshLastRun: () => void;
 }) {
   const stale = presets.find(p => p.name === presetName)?.stale === true;
 
@@ -80,6 +98,7 @@ export function SystemPromptPanel({
         {locked && <span className="ml-1.5 text-muted-foreground">（生产口径：= 生产模板，只读）</span>}
         {!locked && isDirty && <span className="ml-1.5 text-warning">（未保存修改）</span>}
         {!locked && stale && <span className="ml-1.5 text-warning">（基于旧版生产模板）</span>}
+        {activePresetName && <span className="ml-1.5 text-success">（真实 app 生效中：{activePresetName}）</span>}
       </summary>
 
       <div className="px-4 pb-4 space-y-3">
@@ -88,6 +107,23 @@ export function SystemPromptPanel({
             要试新 prompt 请关闭「生产口径」。
           </div>
         )}
+
+        {/* 生效状态：这一条讲的不是 Lab 里跑什么，而是真实 app 的提炼链路此刻用哪份 prompt */}
+        <div className="flex flex-wrap items-center gap-2 rounded border border-border px-2.5 py-1.5 text-[11px]">
+          {activePresetName ? (
+            <>
+              <span className="text-success">真实 app 生效中：{activePresetName}</span>
+              <button
+                onClick={onDeactivate}
+                className="ml-auto px-2 py-0.5 rounded border border-border hover:bg-accent"
+              >
+                取消生效
+              </button>
+            </>
+          ) : (
+            <span className="text-muted-foreground">真实 app 跑的是生产 prompt（没有生效预设）。</span>
+          )}
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <label className="text-xs flex items-center gap-1.5">
@@ -124,6 +160,14 @@ export function SystemPromptPanel({
           >
             删除预设
           </button>
+          {/* 设为生效：把编辑区里这一份交给真实 app 的下一次运行（Lab 沙盒跑什么与它无关） */}
+          <button
+            onClick={onActivate}
+            disabled={locked}
+            className="text-xs px-2.5 py-1 rounded border border-border disabled:opacity-40 hover:bg-accent"
+          >
+            设为生效（真实 app）
+          </button>
         </div>
 
         {!locked && stale && (
@@ -144,6 +188,21 @@ export function SystemPromptPanel({
           spellCheck={false}
         />
 
+        {/* 提炼纪律段单独一块：调提炼质量改的是这一段，混在整份模板里改容易连带动到别处 */}
+        <details className="text-xs">
+          <summary className="cursor-pointer select-none text-muted-foreground">
+            提炼纪律段（{'{{outlineWorkflow}}'} 注入；本轮没有研究主题时整段不出现）
+          </summary>
+          <textarea
+            className="mt-1.5 w-full border rounded px-3 py-2 bg-background text-xs font-mono resize-y disabled:opacity-60"
+            rows={10}
+            value={outlineSection}
+            disabled={locked}
+            onChange={e => onOutlineSectionChange(e.target.value)}
+            spellCheck={false}
+          />
+        </details>
+
         <details className="text-xs">
           <summary className="cursor-pointer select-none text-muted-foreground">
             解析预览（生产解析器：当前日期 + 所选书 + 政策，实时反映）
@@ -160,6 +219,28 @@ export function SystemPromptPanel({
           <pre className="mt-1.5 overflow-x-auto rounded bg-muted p-2 text-[11px] leading-snug">
             {toolsPreview}
           </pre>
+        </details>
+
+        {/* 只读现场：真实 app 上一次到底发出去了什么（Lab 沙盒的运行不写这里） */}
+        <details className="text-xs" onToggle={onRefreshLastRun}>
+          <summary className="cursor-pointer select-none text-muted-foreground">
+            最近一次真实运行的完整 prompt（只读）
+            {lastRealRun && (
+              <span className="ml-1.5">
+                · {new Date(lastRealRun.at).toLocaleString('zh-CN')}
+                · {lastRealRun.presetName ?? '生产 prompt'}
+              </span>
+            )}
+          </summary>
+          {lastRealRun ? (
+            <pre className="mt-1.5 whitespace-pre-wrap rounded bg-muted p-2 text-[11px] leading-snug">
+              {lastRealRun.text}
+            </pre>
+          ) : (
+            <div className="mt-1.5 text-[11px] text-muted-foreground">
+              还没有记录：在真实 app 里问一次（不是这里跑一次）之后再回来看。
+            </div>
+          )}
         </details>
       </div>
     </details>

@@ -84,6 +84,8 @@ interface CanvasOverlaysProps {
   // 整理（右键菜单入口）
   handleRegroup: () => void;
   regrouping: boolean;
+  /** 正式大纲以章节为事实源时，禁止旧的语义重新分组破坏章节结构。 */
+  allowSemanticRegroup: boolean;
   // 排列（右键菜单入口）：纯几何重装箱，成功后调用方内部 fitView
   handleArrange: () => Promise<boolean>;
   arranging: boolean;
@@ -91,8 +93,10 @@ interface CanvasOverlaysProps {
   shortcutsOpen: boolean;
   setShortcutsOpen: (v: boolean) => void;
   // 成簇 chip（框选 ≥2 游离节点时浮现，Enter 之外的可见入口）
-  // 去重指示
+  // 去重指示（旧提炼链路；阶段 5 随链路一起退役）
   dedupRunning: number;
+  // 大纲 2.0：正在跑的 Agent 提炼任务数（新链路的运行信号，接替旧的「识别中 / 正在识别重复」）
+  outlineAgentRunning: number;
   // 画布操作反馈浮层（删除/撤销/解散等），替代原 sonner 右下角 toast
   canvasNotice: CanvasNotice | null;
   onDismissNotice: () => void;
@@ -146,10 +150,10 @@ interface CanvasOverlaysProps {
 export function CanvasOverlays(props: CanvasOverlaysProps) {
   const {
     zoomIn, zoomOut, fitView,
-    handleRegroup, regrouping,
+    handleRegroup, regrouping, allowSemanticRegroup,
     handleArrange, arranging,
     shortcutsOpen, setShortcutsOpen,
-    dedupRunning, canvasNotice, onDismissNotice, curate, curateCount, curatePicks,
+    dedupRunning, outlineAgentRunning, canvasNotice, onDismissNotice, curate, curateCount, curatePicks,
     paneMenu, setPaneMenu, wrapperRef, handleCreateFromMenu, handleCreateClusterFromMenu,
     selectedCard, clusters, nodes, edges, setSelectedCard, handleDeleteEdge, setEditRelEdgeId, handleSaveEdgeLabel,
     editRelEdgeId, handleEditRelSelect,
@@ -163,6 +167,9 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
     dragSrcTitle = '',
     insertLineScreen = null,
   } = props;
+
+  // 顶部状态条最多两条（去重 / Agent 整理大纲）：反馈浮层按已占的条数依次下移避让
+  const topBars = (dedupRunning > 0 ? 1 : 0) + (outlineAgentRunning > 0 ? 1 : 0);
 
   return (
     <>
@@ -270,10 +277,21 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
         </div>
       )}
 
+      {/* 大纲 2.0 阶段 4：Agent 提炼任务进行中——画布顶部一条克制的状态条。新链路自带的信号，
+          与旧的「正在识别重复…」同一套位置/视觉；旧信号由旧提炼链路驱动，新链路一个都不触发。 */}
+      {outlineAgentRunning > 0 && (
+        <div className={`pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 ${dedupRunning > 0 ? 'top-14' : 'top-3'}`}>
+          <div className="flex items-center gap-2 rounded-xl border border-[var(--canvas-node-bd)] bg-background/90 px-3.5 py-1.5 text-[13px] font-medium text-[var(--canvas-accent-title)] shadow-sm backdrop-blur">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--canvas-accent)]" />
+            Agent 正在整理大纲…
+          </div>
+        </div>
+      )}
+
       {/* 画布操作反馈浮层（删除/撤销/解散等）：替代原 sonner 右下角 toast，显示在画布中心顶部，
           与「正在识别重复…」状态条同一套位置/视觉；两者并存时下移避让不重叠。 */}
       {canvasNotice && (
-        <div className={`absolute left-1/2 -translate-x-1/2 z-20 ${dedupRunning > 0 ? 'top-14' : 'top-3'}`}>
+        <div className={`absolute left-1/2 -translate-x-1/2 z-20 ${topBars >= 2 ? 'top-24' : topBars === 1 ? 'top-14' : 'top-3'}`}>
           <div
             className={
               'flex items-center gap-2 rounded-xl border bg-background/90 px-3.5 py-1.5 text-[13px] shadow-sm backdrop-blur ' +
@@ -350,18 +368,20 @@ export function CanvasOverlays(props: CanvasOverlaysProps) {
             >
               <FolderPlus className="h-4 w-4 text-[var(--canvas-accent)]" /> 新建簇
             </button>
-            <button
-              type="button"
-              disabled={regrouping}
-              onClick={() => { setPaneMenu(null); handleRegroup(); }}
-              title="重新按语义分组并重排（已固定/pin 的岛保持不动）"
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent disabled:opacity-50"
-            >
-              {regrouping
-                ? <Loader2 className="h-4 w-4 animate-spin text-[var(--canvas-sum)]" />
-                : <Shuffle className="h-4 w-4 text-[var(--canvas-sum)]" strokeWidth={1.75} />}
-              整理 · 重新分组
-            </button>
+            {allowSemanticRegroup && (
+              <button
+                type="button"
+                disabled={regrouping}
+                onClick={() => { setPaneMenu(null); handleRegroup(); }}
+                title="重新按语义分组并重排（已固定/pin 的岛保持不动）"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-foreground hover:bg-accent disabled:opacity-50"
+              >
+                {regrouping
+                  ? <Loader2 className="h-4 w-4 animate-spin text-[var(--canvas-sum)]" />
+                  : <Shuffle className="h-4 w-4 text-[var(--canvas-sum)]" strokeWidth={1.75} />}
+                整理 · 重新分组
+              </button>
+            )}
             <button
               type="button"
               disabled={arranging}

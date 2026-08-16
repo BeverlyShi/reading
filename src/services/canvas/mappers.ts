@@ -3,7 +3,10 @@
  */
 import type {
   CanvasCluster, CanvasIsland, CanvasNode, CanvasEdge,
+  CanvasMaterial, CanvasChangeSet, CanvasChangeOp,
   EntitySource, EndpointKind, CanvasArchetype, RelationshipType, EdgeSource,
+  ClusterNodeKind, IslandKind, MaterialRole, NodeOrigin,
+  CanvasChangeSetStatus, CanvasChangeOpStatus, CanvasChangeRisk,
 } from './types';
 import { parseNodeDetail } from './detail';
 
@@ -21,6 +24,7 @@ export interface ClusterRow {
   loop_note: string | null;
   collapsed: number | null;
   outline_json: string | null;
+  node_kind: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
 }
 export interface NodeRow {
@@ -43,7 +47,27 @@ export interface EdgeRow {
 export interface IslandRow {
   id: string; book_id: string | null; project_id: string | null;
   title: string | null; title_locked: number;
+  order_index: number | null; kind: string | null;
   position_x: number; position_y: number; position_locked: number; created_at: number;
+}
+
+export interface MaterialRow {
+  id: string; cluster_id: string; content: string;
+  role: string | null; source_message_id: string | null; origin: string | null;
+  order_index: number | null; created_at: number;
+}
+
+export interface ChangeSetRow {
+  id: string; task_id: string | null; topic_id: string;
+  status: string | null; based_on_version: number | null;
+  source_message_ids: string | null; summary_json: string | null; created_at: number;
+}
+
+export interface ChangeOpRow {
+  change_set_id: string; seq: number; op_type: string;
+  target_id: string | null; payload_json: string | null;
+  risk: string | null; reason: string | null;
+  status: string | null; applied_result_json: string | null;
 }
 
 // 来源/端点 kind 的容错收敛：旧值或脏值一律回落到安全默认（'ai' / 'node'）
@@ -51,6 +75,33 @@ const toEntitySource = (v: string | null): EntitySource => (v === 'user' ? 'user
 const toEndpointKind = (v: string | null): EndpointKind => (v === 'cluster' ? 'cluster' : 'node');
 // 维度提纲容错解析：JSON 解析失败 / 不是数组 / 含非字符串项 / 空数组 → 一律回落 null，永不抛错
 //（与本文件其它容错收敛同纪律）。
+// 大纲 2.0 各枚举列的容错收敛（同上纪律：旧值/脏值一律回落安全默认，读取永不抛错）
+const MATERIAL_ROLES: MaterialRole[] = ['evidence', 'example', 'definition', 'mechanism', 'step'];
+const CHANGE_SET_STATUSES: CanvasChangeSetStatus[] = ['pending', 'applied', 'awaiting_confirm', 'rolled_back'];
+const CHANGE_OP_STATUSES: CanvasChangeOpStatus[] = ['pending', 'applied', 'rejected', 'rolled_back'];
+const toClusterNodeKind = (v: string | null): ClusterNodeKind => (v === 'question' ? 'question' : 'claim');
+const toIslandKind = (v: string | null): IslandKind => (v === 'inbox' ? 'inbox' : 'chapter');
+const toMaterialRole = (v: string | null): MaterialRole | null =>
+  MATERIAL_ROLES.includes(v as MaterialRole) ? (v as MaterialRole) : null;
+const toNodeOrigin = (v: string | null): NodeOrigin =>
+  v === 'user' || v === 'user-edited' ? v : 'ai';
+const toChangeSetStatus = (v: string | null): CanvasChangeSetStatus =>
+  CHANGE_SET_STATUSES.includes(v as CanvasChangeSetStatus) ? (v as CanvasChangeSetStatus) : 'pending';
+const toChangeOpStatus = (v: string | null): CanvasChangeOpStatus =>
+  CHANGE_OP_STATUSES.includes(v as CanvasChangeOpStatus) ? (v as CanvasChangeOpStatus) : 'pending';
+const toChangeRisk = (v: string | null): CanvasChangeRisk | null =>
+  v === 'low' || v === 'high' ? v : null;
+// 消息 id 清单容错解析：坏值/非字符串数组一律回落空数组（同 parseOutline 纪律）
+const parseMessageIds = (raw: string | null): string[] => {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.some(item => typeof item !== 'string')) return [];
+    return parsed;
+  } catch {
+    return [];
+  }
+};
 const parseOutline = (raw: string | null): string[] | null => {
   if (!raw) return null;
   try {
@@ -76,12 +127,31 @@ export const toCluster = (r: ClusterRow): CanvasCluster => ({
   sortKey: r.sort_key ?? null,
   collapsed: !!r.collapsed,
   outline: parseOutline(r.outline_json),
+  nodeKind: toClusterNodeKind(r.node_kind),
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
 });
 export const toIsland = (r: IslandRow): CanvasIsland => ({
   id: r.id, bookId: r.book_id, projectId: r.project_id,
   title: r.title ?? '', titleLocked: !!r.title_locked,
+  orderIndex: r.order_index ?? null, kind: toIslandKind(r.kind),
   positionX: r.position_x, positionY: r.position_y, positionLocked: !!r.position_locked, createdAt: r.created_at,
+});
+export const toMaterial = (r: MaterialRow): CanvasMaterial => ({
+  id: r.id, clusterId: r.cluster_id, content: r.content,
+  role: toMaterialRole(r.role), sourceMessageId: r.source_message_id,
+  origin: toNodeOrigin(r.origin), orderIndex: r.order_index ?? null, createdAt: r.created_at,
+});
+export const toChangeSet = (r: ChangeSetRow): CanvasChangeSet => ({
+  id: r.id, taskId: r.task_id, topicId: r.topic_id,
+  status: toChangeSetStatus(r.status), basedOnVersion: r.based_on_version ?? 0,
+  sourceMessageIds: parseMessageIds(r.source_message_ids),
+  summaryJson: r.summary_json, createdAt: r.created_at,
+});
+export const toChangeOp = (r: ChangeOpRow): CanvasChangeOp => ({
+  changeSetId: r.change_set_id, seq: r.seq, opType: r.op_type,
+  targetId: r.target_id, payloadJson: r.payload_json,
+  risk: toChangeRisk(r.risk), reason: r.reason,
+  status: toChangeOpStatus(r.status), appliedResultJson: r.applied_result_json,
 });
 export const toNode = (r: NodeRow): CanvasNode => ({
   id: r.id, bookId: r.book_id, projectId: r.project_id, clusterId: r.cluster_id, label: r.label,

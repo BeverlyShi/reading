@@ -43,21 +43,52 @@ function withinIsland(node: { x: number; y: number; w: number; h: number }, box:
 }
 
 describe('buildIslandLayout · 岛内布局', () => {
-  it('簇→子簇：树形竖排缩进，产出树枝，坐标落在岛内', () => {
-    const clusters = [clu('root'), clu('child', { parentClusterId: 'root' })];
-    const { pos, links, islands } = buildIslandLayout(
-      [{ id: 'i1', title: '阅读方法' }],
+  it('大纲纯一级节点：完整单列纵排，不生成树形站点或连线', () => {
+    const clusters = Array.from({ length: 5 }, (_, i) => clu(`root-${i}`));
+    const { pos, links, stations } = buildIslandLayout(
+      [{ id: 'i1', title: '阅读笔记' }],
       new Map([['i1', clusters]]),
       collapse(),
       boxSizeOf,
+      true,
+    );
+    const boxes = clusters.map(c => pos.get(cluNodeId(c.id))!);
+    expect(new Set(boxes.map(box => box.x)).size).toBe(1);
+    expect(boxes.map(box => box.y)).toEqual([...boxes.map(box => box.y)].sort((a, b) => a - b));
+    expect(links).toEqual([]);
+    expect(stations).toBeUndefined();
+  });
+
+  it('旧群岛纯一级节点：四项以上仍保留双列平铺', () => {
+    const clusters = Array.from({ length: 5 }, (_, i) => clu(`legacy-${i}`));
+    const { pos, stations } = buildIslandLayout(
+      [{ id: 'i1', title: '旧群岛' }],
+      new Map([['i1', clusters]]),
+      collapse(),
+      boxSizeOf,
+    );
+    expect(new Set(clusters.map(c => pos.get(cluNodeId(c.id))!.x)).size).toBe(2);
+    expect(stations).toBeUndefined();
+  });
+
+  it('簇→子簇：树形竖排缩进，产出树枝，坐标落在岛内', () => {
+    const clusters = [clu('root'), clu('child', { parentClusterId: 'root' })];
+    const { pos, links, stations, islands } = buildIslandLayout(
+      [{ id: 'i1', title: '阅读方法' }],
+      new Map([['i1', clusters]]),
+      collapse(),
+      () => ({ w: 340, h: 100 }),
+      true,
     );
     const root = pos.get(cluNodeId('root'))!;
     const child = pos.get(cluNodeId('child'))!;
     expect(root).toBeDefined();
     expect(child).toBeDefined();
     expect(child.x).toBe(root.x + DEPTH_INDENT); // 子簇缩进一级
+    expect(child.x + child.w).toBe(root.x + root.w); // 宽度同步收窄，视觉右边缘对齐
     expect(child.y).toBeGreaterThan(root.y); // 子簇在父下方（竖排）
     expect(links).toContainEqual([cluNodeId('root'), cluNodeId('child')]);
+    expect(stations).toBeDefined();
     // 都在岛轮廓内
     expect(withinIsland(root, islands[0])).toBe(true);
     expect(withinIsland(child, islands[0])).toBe(true);

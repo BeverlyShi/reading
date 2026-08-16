@@ -64,6 +64,8 @@ import { useClusterCreation } from './hooks/useClusterCreation';
 import { useBoxSelect } from './hooks/useBoxSelect';
 import { BoxSelectOverlay } from './BoxSelectOverlay';
 import { useIslandLayout } from './hooks/useIslandLayout';
+import { useClusterMaterials } from './hooks/useClusterMaterials';
+import { relationCountsOf } from '@/services/canvas/outlineRead';
 import { useCanvasEdges } from './hooks/useCanvasEdges';
 import { useConnectLogic } from './hooks/useConnectLogic';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
@@ -90,6 +92,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // BEV-174：刚提炼落地的新簇 id（持续「新」标 + 虚线发光框，由 store 在用户编辑/撤销/切书时清）
   const recentClusterId = useCanvasStore(s => s.recentClusterId);
   const dedupRunning = useCanvasStore(s => s.dedupRunning);
+  // 大纲 2.0 阶段 4：新链路自己的运行信号（旧的「识别中 / 正在识别重复」由旧提炼链路驱动，新链路不碰）
+  const outlineAgentRunning = useCanvasStore(s => s.outlineAgentRunning);
   const canvasNotice = useCanvasStore(s => s.canvasNotice);
   const showCanvasNotice = useCanvasStore(s => s.showCanvasNotice);
   const dismissCanvasNotice = useCanvasStore(s => s.dismissCanvasNotice);
@@ -158,6 +162,12 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     const cur = useCanvasStore.getState().clusters.find(c => c.id === clusterId)?.cardExpanded ?? false;
     void setClusterExpanded(clusterId, !cur);
   }, [setClusterExpanded]);
+
+  // 大纲 2.0：卡片材料（canvas_materials，旧卡回退节点详情）——渲染与布局估高共用同一份
+  const materialsByCluster = useClusterMaterials(clusters, nodes);
+  // 大纲 2.0：卡底「N 条关系」入口的条数（PRD 12.4）。口径与大纲骨架档同源（端点落在簇上的连线），
+  // 同样是渲染与布局估高共用一份——入口行会占高，两边不同口径就会重叠。
+  const relationCountByCluster = useMemo(() => relationCountsOf(edges), [edges]);
 
   // BEV-295：子话题详情面板见 useDetailPanel（因 detailView 依赖 clusterForest/foldedNodes/源导航回调，在其后调用）。
 
@@ -468,7 +478,10 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, islandById,
     handleSaveIslandTitle, handleTogglePin, handleDeleteEmptyIsland, handleRegroup, handleDisband, regrouping,
     handleArrange, arranging,
-  } = useIslandLayout({ clusterById, foldedNodes, inFocus, islandMode });
+  } = useIslandLayout({
+    clusterById, foldedNodes, inFocus, islandMode,
+    outlineMode: scope.kind === 'project', materialsByCluster, relationCountByCluster,
+  });
 
   // BEV-333：卡片拖动落子回调——toast 文案按落点意图区分（排序≠归属，不能都说「移到 X 下」）
   const onApplyCardDrop = useCallback(async (plan: DropPlan, srcClusterId: string, dropTarget: DropTarget) => {
@@ -571,6 +584,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     handleAskFollowup, handleEditSaveText, handleEditSaveSubCard, handleEditSaveHeadline, handleEditSaveTitle,
     handleAddSection, handleAddFirstNode, handleDeleteNodeById, requestDeleteCluster, handleDeleteNodeRow, handleSaveClusterTitle, handleExitFocus,
     handleToggleExpand, handleJumpToSource, handleReadOrigin, handleSaveNodeInline, handleEnsureExpanded,
+    materialsByCluster,
+    relationCountByCluster,
     onCardDragPointerDown,
     dragSrcSubtreeIds: dragInfo.dragSrcSubtreeIds,
     droptargetClusterId: dragInfo.droptargetClusterId,
@@ -641,7 +656,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const { rfEdges, flipEdgeAnchors } = useCanvasEdges({
     foldedNodes, clusterBoxes, nodeById, primaryByMember,
     isTreeScope, inFocus, focusLayout, focusClusterId,
-    islandMode, islandLayout, pendingEdge, lineageIds,
+    islandMode, islandLayout, outlineMode: scope.kind === 'project', pendingEdge, lineageIds,
   });
 
   // 排列后补翻边：排列不走拖拽路径（onNodeDragStop → flipEdgeAnchors），带显式锚点的手动边
@@ -829,9 +844,11 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
       <CanvasOverlays
         zoomIn={zoomIn} zoomOut={zoomOut} fitView={fitView}
         handleRegroup={handleRegroup} regrouping={regrouping}
+        allowSemanticRegroup={scope.kind !== 'project'}
         handleArrange={handleArrangeWithFlip} arranging={arranging}
         shortcutsOpen={shortcutsOpen} setShortcutsOpen={setShortcutsOpen}
         dedupRunning={dedupRunning}
+        outlineAgentRunning={outlineAgentRunning}
         canvasNotice={canvasNotice} onDismissNotice={dismissCanvasNotice}
         curate={curate} curateCount={curateCount} curatePicks={curatePicks}
         paneMenu={paneMenu} setPaneMenu={setPaneMenu} wrapperRef={wrapperRef} handleCreateFromMenu={handleCreateFromMenu}

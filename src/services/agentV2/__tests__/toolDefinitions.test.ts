@@ -5,13 +5,21 @@ import {
   FETCH_URL,
   IMPORT_TO_BOOKSHELF,
   READ_CONVERSATION,
+  READ_OUTLINE,
   SEARCH_BOOK,
   SEARCH_WEB,
+  SUBMIT_CANVAS_CHANGE_PLAN,
 } from '../agent/tools';
 
-function schemas(policy: { webAllowed: boolean; multiBook: boolean; importAllowed?: boolean }) {
-  // 这一组用例关心的是来源政策与 bookId 旋钮；导入的下发判据有独立用例，默认给放行
-  return buildAgentTools({ importAllowed: true, ...policy }) as Array<{
+function schemas(policy: {
+  webAllowed: boolean;
+  multiBook: boolean;
+  importAllowed?: boolean;
+  outlineAllowed?: boolean;
+}) {
+  // 这一组用例关心的是来源政策与 bookId 旋钮；导入的下发判据有独立用例，默认给放行。
+  // 大纲两件默认不下发：这些用例都不在研究主题里，与改造前的期望清单一致
+  return buildAgentTools({ importAllowed: true, outlineAllowed: false, ...policy }) as Array<{
     function: {
       name: string;
       parameters: { properties: Record<string, unknown>; required: string[] };
@@ -31,6 +39,16 @@ describe('buildAgentTools', () => {
   it('book_only 从模型可见工具面移除联网搜索与抓页，会话回查仍在', () => {
     expect(schemas({ webAllowed: false, multiBook: true }).map(tool => tool.function.name))
       .toEqual([SEARCH_BOOK, READ_CONVERSATION, IMPORT_TO_BOOKSHELF]);
+  });
+
+  it('有目标研究主题才下发大纲两件工具', () => {
+    const without = schemas({ webAllowed: true, multiBook: true }).map(tool => tool.function.name);
+    expect(without).not.toContain(READ_OUTLINE);
+    expect(without).not.toContain(SUBMIT_CANVAS_CHANGE_PLAN);
+    const withOutline = schemas({ webAllowed: true, multiBook: true, outlineAllowed: true })
+      .map(tool => tool.function.name);
+    expect(withOutline).toContain(READ_OUTLINE);
+    expect(withOutline).toContain(SUBMIT_CANVAS_CHANGE_PLAN);
   });
 
   it('只有多书任务才给 search_book 暴露 bookId 定向参数', () => {

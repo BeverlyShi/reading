@@ -21,8 +21,14 @@ export function useIslandLayout(opts: {
   foldedNodes: CanvasNode[];
   inFocus: boolean;
   islandMode: boolean;
+  /** 研究主题的大纲镜头：所有正式大纲节点复用完整 CanvasNode 卡片。 */
+  outlineMode?: boolean;
+  /** 大纲 2.0：簇 → 材料（渲染层同一份，见 useClusterMaterials）；缺省 = 无材料 */
+  materialsByCluster?: Map<string, ReadonlyArray<{ id: string; content: string }>>;
+  /** 大纲 2.0：簇 → 语义关系条数（渲染层同一份，见 CanvasInner）；缺省 = 无关系 */
+  relationCountByCluster?: Map<string, number>;
 }) {
-  const { clusterById, foldedNodes, inFocus, islandMode } = opts;
+  const { clusterById, foldedNodes, inFocus, islandMode, outlineMode = false, materialsByCluster, relationCountByCluster } = opts;
   const clusters = useCanvasStore(s => s.clusters);
   const islands = useCanvasStore(s => s.islands);
   const pendingPlacementIds = useCanvasStore(s => s.pendingPlacementIds);
@@ -79,17 +85,12 @@ export function useIslandLayout(opts: {
   }, [islands, clustersByIsland.hasUnassigned, clustersByIsland.map, pendingPlacementIds]);
 
   // BEV-285 阶段2：卡簇按 archetype + 要点数估算尺寸喂给布局，避免与邻居重叠。
-  // BEV-305：树形干支脉络岛中的簇改为单行 pill 定高（40px）。
+  // BEV-305：树形干支脉络岛中的子簇（胶囊）单行 pill 定高（40px）；
+  // 大纲 2.0：卡片簇的卡头改为按陈述句行数 + 卡底入口区估高（不再定高 40）。
   const cardSizeOf = useCallback((cid: string) => {
     const c = clusterById.get(cid);
-    // BEV-305：子簇（恒渲 40px 单行胶囊）必须最先判——'card'/遗留 archetype 子簇否则落进下方
-    // archetype 估高分支拿到旧完整卡尺寸（真机症状：叶簇小圆点比胶囊中心低 13px、槽位虚高）。
-    // 名义宽度给满 CARD_NODE_W，按深度收窄在 layoutSpineTree 做（子簇右缘与母簇对齐）。
-    if (c?.parentClusterId != null) {
-      return { w: CARD_NODE_W, h: CARD_HEAD_PILL };
-    }
-    // BEV-297：统一卡片簇（哨兵 'card'）——成员 CanvasNode 竖排，槽位 = Σ 各节点估算高 + 间距。
-    if (c && isCardStack(c)) {
+    // 完整 CanvasNode 卡片必须先估高；研究主题下子级和存量无 archetype 大纲节点也走这里。
+    if (c && isCardStack(c, outlineMode)) {
       const nodesOf = foldedNodes
         .filter(n => n.clusterId === cid)
         .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
@@ -97,10 +98,25 @@ export function useIslandLayout(opts: {
       if (nodesOf.length === 0) return { w: CARD_NODE_W, h: EMPTY_CLUSTER_H };
       const GAP = 12;
       let h = 0;
-      // 卡头（nodesOf[0]，orderIndex 最小）按话题标题估高；非卡头维持旧估高（结论+摘要+积木）。
+      // 卡头（nodesOf[0]，orderIndex 最小）按陈述句行数估高；非卡头维持旧估高（结论+摘要+积木）。
       // 进出进回归：卡恒折叠估高（渲染层同口径），存量 cardExpanded=true 不再撑大槽位。
-      for (const n of nodesOf) h += estimateCanvasNodeSize(n, false, n === nodesOf[0] ? (c.title ?? '') : undefined).h + GAP;
+      // 大纲 2.0：卡头另算卡底入口区（材料 / 关系入口行 + 材料展开正文，cardExpanded 即材料展开态）
+      // ——渲染层同口径，否则展开材料的卡会撑出岛外。卡宽给 CARD_NODE_W：card 簇恒是顶层簇
+      //（isCardStack 判据），layoutSpineTree 的按深度收窄对它不生效。
+      const materials = materialsByCluster?.get(cid);
+      const relations = relationCountByCluster?.get(cid) ?? 0;
+      for (const n of nodesOf) {
+        h += n === nodesOf[0]
+          ? estimateCanvasNodeSize(n, false, c.title ?? '', {
+            materials, materialsExpanded: !!c.cardExpanded, relations, width: CARD_NODE_W,
+          }).h + GAP
+          : estimateCanvasNodeSize(n, false).h + GAP;
+      }
       return { w: CARD_NODE_W, h: Math.max(h - GAP, CARD_HEAD_PILL) };
+    }
+    // 单书旧群岛的子簇继续是 40px 胶囊，保持兼容。
+    if (c?.parentClusterId != null) {
+      return { w: CARD_NODE_W, h: CARD_HEAD_PILL };
     }
     if (c?.archetype) {
       const nodesOf = foldedNodes.filter(n => n.clusterId === cid);
@@ -117,7 +133,7 @@ export function useIslandLayout(opts: {
       return { w: base.w, h: base.h + extra };
     }
     return { w: TREE_SIZE.cluster.w, h: TREE_SIZE.cluster.h };
-  }, [clusterById, foldedNodes]);
+  }, [clusterById, foldedNodes, materialsByCluster, outlineMode, relationCountByCluster]);
 
   // BEV-295：群岛模式的折叠状态——子簇（胶囊）不展开其后代子树，逐层下钻（详情页内导航）。
   // BEV-305：树形干支脉络后，折叠的唯一事实源是 cluster.collapsed（v46 列，站点点击切换）。
@@ -130,9 +146,9 @@ export function useIslandLayout(opts: {
   }), []);
   const islandLayout = useMemo(
     () => (islandMode && !inFocus
-      ? buildIslandLayout(islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf)
+      ? buildIslandLayout(islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf, outlineMode)
       : null),
-    [islandMode, inFocus, islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf],
+    [islandMode, inFocus, islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf, outlineMode],
   );
   // 岛 → 顶层主题簇数（角标用）
   const topCountByIsland = useMemo(() => {
@@ -261,7 +277,7 @@ export function useIslandLayout(opts: {
         weights.set(k, (weights.get(k) ?? 0) + 1);
       }
       const ordered = orderIslandsByLinks(inputs, weights);
-      const layout = buildIslandLayout(ordered, clustersByIsland.map, islandCollapse, cardSizeOf);
+      const layout = buildIslandLayout(ordered, clustersByIsland.map, islandCollapse, cardSizeOf, outlineMode);
       const byId = new Map(st.islands.map(i => [i.id, i]));
       let moved = 0;
       for (const b of layout.islands) {
@@ -288,7 +304,7 @@ export function useIslandLayout(opts: {
     } finally {
       setArranging(false);
     }
-  }, [arranging, islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf, updateIslandPosition, showCanvasNotice]);
+  }, [arranging, islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf, outlineMode, updateIslandPosition, showCanvasNotice]);
 
   /** BEV-333：解散岛（全层级拍平） */
   const handleDisband = useCallback(async (islandId: string) => {

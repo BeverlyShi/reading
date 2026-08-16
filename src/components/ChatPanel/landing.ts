@@ -3,7 +3,8 @@ import { type ExtractedCard, type ExtractedDimension } from '@/services/cardExtr
 import { setNodeSources } from '@/services/canvasService';
 import type { CanvasCluster, CanvasNode, CanvasEdge, CanvasScope } from '@/services/canvasService';
 import type { AIChatMessage } from '@/services/aiChatService';
-import type { Anchor, ClusterSnapshot } from './types';
+import type { ClusterSnapshot } from '@/services/canvas/clusterSnapshot';
+import type { Anchor } from './types';
 import { ANCHOR_CHILD_GAP_Y } from './chatUtils';
 
 /**

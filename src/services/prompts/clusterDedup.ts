@@ -3,7 +3,7 @@
  * 编号 ↔ 簇 id 的映射逻辑留在服务内（与 parseClusterVerdict 对齐）。
  */
 
-import type { ClusterRepr } from '../canvasClusterDedupService';
+import type { ClusterRepr } from '../canvas/repr';
 
 export const CLASSIFY_SYSTEM = `你在为「知识画布」判断一个新话题簇与已有话题簇的层级关系。只输出 JSON，不要任何多余文字。
 给你一个【候选簇】和若干编号的【已有簇】（标题 + 代表节点）。判断候选簇应如何落位，三选一：

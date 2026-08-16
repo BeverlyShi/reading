@@ -9,7 +9,10 @@
  * 纯模块：不做 IO、不发事件，事件由驱动器透传给调用方。
  */
 
-import { ACTION_TOOLS, FETCH_URL, IMPORT_TO_BOOKSHELF, SEARCH_BOOK, SEARCH_WEB } from './tools';
+import {
+  ACTION_TOOLS, FETCH_URL, IMPORT_TO_BOOKSHELF, READ_OUTLINE, SEARCH_BOOK, SEARCH_WEB,
+  SUBMIT_CANVAS_CHANGE_PLAN,
+} from './tools';
 import { DEFAULT_AGENT_LIMITS, MAX_IMPORT_CALLS, type AgentLimits } from './limits';
 
 export type AgentGuardKind =
@@ -23,6 +26,11 @@ export type AgentGuardKind =
 export interface AgentGuardEvent {
   kind: AgentGuardKind;
   detail: string;
+  /**
+   * 收口事件专有：本轮请求要不要把 toolChoice 掐成 'none'。缺省（不带这一位）即 'none'，
+   * 与改造前一模一样。只有「给提交计划留最后一次机会」那一支会给 'auto'（见 checkClosure）。
+   */
+  toolChoice?: 'auto' | 'none';
 }
 
 /** 预算计数快照，供事件与返回值展示 */
@@ -45,8 +53,9 @@ export interface AgentGuards {
   /** 累加一轮模型调用的 token 用量（provider 未返回 usage 时不调） */
   addTokens: (totalTokens: number) => void;
   /**
-   * 每轮开始时问一次要不要收口。返回非 null 即本轮为强制收口轮（注入 detail 作 user 消息 +
-   * toolChoice:'none'）。只触发一次：第一次触发后循环必定在本轮结束，再问也没有意义。
+   * 每轮开始时问一次要不要收口。返回非 null 即本轮为收口轮（注入 detail 作 user 消息，
+   * toolChoice 取事件里那一位，缺省 'none'）。硬收口只触发一次：触发后循环必定在本轮结束。
+   * 唯一的例外是提炼任务的「最后一次提交机会」（toolChoice:'auto'），它之后还会再收一次口。
    */
   checkClosure: (round: number) => AgentGuardEvent | null;
   snapshot: () => AgentBudgetSnapshot;
@@ -101,7 +110,28 @@ function aliasRangeOf(aliases: string[]): string {
 
 const CLOSURE_SUFFIX = '预算已尽，请基于现有证据作答，允许如实说找不到。';
 
-export function createAgentGuards(limits: AgentLimits = DEFAULT_AGENT_LIMITS): AgentGuards {
+/**
+ * 提炼任务的「最后一次提交机会」文案（PRD 13.8）：预算见底时，如果本轮明明在提炼、
+ * 计划却一次都没提交过，硬收口等于把已经做完的判断全部丢掉——用户什么都没得到，
+ * 而模型还得如实汇报「本次没有写入任何内容」。这一轮把工具留着，只留给提交。
+ */
+const SUBMIT_LIFELINE = '这是本次任务的最后一次工具机会：你还没有提交过变更计划。'
+  + '如果本次提炼已经判断完，现在就调用 submit_canvas_change_plan 把计划一次性提交；'
+  + '还没判断完（或本来就不是提炼任务）就直接作答，不要再调别的工具——'
+  + '不提交就等于本次没有写入任何内容，之后必须如实这么说，不得描述成已完成。';
+
+export interface AgentGuardOptions {
+  /**
+   * 本轮是不是提炼任务（点击「提炼到画布」入口冻结了提炼载荷）。
+   * 对话入口没有这一位，改由「模型自己读过大纲」当判据（见 checkClosure）。
+   */
+  extractionTask?: boolean;
+}
+
+export function createAgentGuards(
+  limits: AgentLimits = DEFAULT_AGENT_LIMITS,
+  options: AgentGuardOptions = {},
+): AgentGuards {
   // dedupKey → 上次该调用登记下来的别名（重复调用时直接指回去，不重新执行）
   const seen = new Map<string, string[]>();
   let searchCalls = 0;
@@ -109,12 +139,21 @@ export function createAgentGuards(limits: AgentLimits = DEFAULT_AGENT_LIMITS): A
   let importCalls = 0;
   let totalTokens = 0;
   let closureFired = false;
+  // 大纲两件工具的行踪：决定要不要给「最后一次提交机会」
+  let outlineRead = false;
+  let planSubmitted = false;
+  let lifelineUsed = false;
 
   function checkCall(name: string, argsJson: string): AgentGuardEvent | null {
-    const action = ACTION_TOOLS.has(name);
-    // 写操作的次数上限单独拦：**不进 checkClosure**——收口的语义是「基于已有证据作答」，
-    // 为一次导入把整轮对话掐停是另一回事，而且收口只触发一次，混进去会挤掉真正的取材收口
-    if (action && importCalls >= (limits.maxImportCalls ?? MAX_IMPORT_CALLS)) {
+    // 写工具豁免精确去重（PRD 13.10）：重复提交必须放行到执行器，由它返回
+    // duplicate:true 的幂等回执（同一 planId 直接返回已存在的 ChangeSet，不重复执行）。
+    // 在护栏这一层拦下，模型看到的就是一句「你已经调过了」，而不是回执里的
+    // executed / pending / summary——它既没法照 summary 汇报，也无从知道那份计划到底写没写进去。
+    if (name === SUBMIT_CANVAS_CHANGE_PLAN) return null;
+    // 导入的次数上限单独拦：**不进 checkClosure**——收口的语义是「基于已有证据作答」，
+    // 为一次导入把整轮对话掐停是另一回事，而且收口只触发一次，混进去会挤掉真正的取材收口。
+    // 判据按工具名而不是 ACTION_TOOLS：这条额度是导入自己的，第二件写工具不继承它
+    if (name === IMPORT_TO_BOOKSHELF && importCalls >= (limits.maxImportCalls ?? MAX_IMPORT_CALLS)) {
       return {
         kind: 'import_capped',
         detail: `本次对话的导入次数已用尽（${importCalls}/${limits.maxImportCalls ?? MAX_IMPORT_CALLS}），未执行。`
@@ -126,7 +165,7 @@ export function createAgentGuards(limits: AgentLimits = DEFAULT_AGENT_LIMITS): A
     // 动作类与取材类必须分开说。取材类那句「没拿到结果，换个措辞再试」对搜索是正确建议
     // （搜不到就该换关键词），但导入永远不产出证据别名，必然落进那一支——于是护栏实际在
     // 劝模型改个字段再写一次，而它照做的那次是真的又导了一遍。
-    if (action) {
+    if (ACTION_TOOLS.has(name)) {
       return {
         kind: 'dedup',
         detail: '这次导入已经执行过了，结果见上一条同一调用的结果。'
@@ -144,8 +183,11 @@ export function createAgentGuards(limits: AgentLimits = DEFAULT_AGENT_LIMITS): A
   function recordCall(name: string, argsJson: string, aliases: string[]): void {
     seen.set(dedupKeyOf(name, argsJson), aliases);
     if (name === SEARCH_BOOK || name === SEARCH_WEB) searchCalls += 1;
+    // 导入额度只数导入自己（第二件写工具不占这一池，它另有幂等回执兜底）
     else if (name === FETCH_URL) pageReads += 1;
-    else if (ACTION_TOOLS.has(name)) importCalls += 1;
+    else if (name === IMPORT_TO_BOOKSHELF) importCalls += 1;
+    else if (name === READ_OUTLINE) outlineRead = true;
+    else if (name === SUBMIT_CANVAS_CHANGE_PLAN) planSubmitted = true;
   }
 
   function addTokens(tokens: number): void {
@@ -176,7 +218,19 @@ export function createAgentGuards(limits: AgentLimits = DEFAULT_AGENT_LIMITS): A
         detail: `已达最大轮次（${limits.maxRounds}）。${CLOSURE_SUFFIX}`,
       };
     }
-    if (event) closureFired = true;
+    if (!event) return null;
+    // 给提交计划留最后一次机会（PRD 13.8）。三个条件缺一不可：
+    //  1. 本轮确实在提炼——点击入口冻结了载荷，或模型自己读过大纲（对话入口唯一可观测的信号）；
+    //  2. 一次都没提交过（提交过就没什么可救的了，重复提交只会拿回同一份幂等回执）；
+    //  3. 后面还有轮次——收口轮之后必须还能再收一次口，否则这一轮调完工具循环就到头，
+    //     答案是空的。round_exhausted 天然落在最后一轮，因此永远走不到这条豁免。
+    // 只给一次：救过一次仍不提交，就是它自己的选择，不能拿预算陪它反复试。
+    const extracting = (options.extractionTask ?? false) || outlineRead;
+    if (extracting && !planSubmitted && !lifelineUsed && round < limits.maxRounds) {
+      lifelineUsed = true;
+      return { ...event, detail: `${event.detail}\n${SUBMIT_LIFELINE}`, toolChoice: 'auto' };
+    }
+    closureFired = true;
     return event;
   }
 

@@ -96,7 +96,9 @@ describe('计划对拍', () => {
 
   it('冻结包的政策 / 取值域 / 上一轮问答对截断都对得上', () => {
     const { packet, softBookPreference } = buildLabProductionPlan(labPlanInput());
-    expect(packet.policy).toEqual({ webAllowed: true, multiBook: true, importAllowed: false });
+    expect(packet.policy).toEqual({
+      webAllowed: true, multiBook: true, importAllowed: false, outlineAllowed: false,
+    });
     expect(packet.searchableBookIds).toEqual(['b1', 'b2']);
     expect(packet.bookTitles).toEqual(new Map([['b1', '活着'], ['b2', '许三观卖血记']]));
     // 组装层按码点截断：问题 400 / 答案 1200

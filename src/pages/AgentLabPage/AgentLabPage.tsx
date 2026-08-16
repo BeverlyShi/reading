@@ -38,13 +38,22 @@ import {
   type LabFocusSelection,
 } from './labRuntime';
 import {
+  DEFAULT_OUTLINE_SECTION,
   DEFAULT_PRESET_NAME,
   DEFAULT_SYSTEM_PROMPT_TEMPLATE,
   deletePreset,
   listPresets,
+  productionTemplateHash,
   savePreset,
   type PromptPreset,
 } from './systemPrompt';
+import {
+  clearActivePromptOverride,
+  getActivePromptOverride,
+  getLastRealRunPrompt,
+  setActivePromptOverride,
+  type LastRealRunPrompt,
+} from '@/services/agentV2/agent/promptOverride';
 import { FinalAnswerPanel } from './FinalAnswerPanel';
 import { SystemPromptPanel } from './SystemPromptPanel';
 import { TimelinePanel } from './TimelinePanel';
@@ -116,6 +125,12 @@ export function AgentLabPage() {
   const [presets, setPresets] = useState<PromptPreset[]>(() => listPresets());
   const [presetName, setPresetName] = useState(DEFAULT_PRESET_NAME);
   const [promptTemplate, setPromptTemplate] = useState(DEFAULT_SYSTEM_PROMPT_TEMPLATE);
+  const [outlineSection, setOutlineSection] = useState(DEFAULT_OUTLINE_SECTION);
+  // 真实 app 的生效预设 / 最近一次真实运行：两者都存在 localStorage，本页只做读写与展示
+  const [activePresetName, setActivePresetName] = useState<string | null>(
+    () => getActivePromptOverride()?.presetName ?? null,
+  );
+  const [lastRealRun, setLastRealRun] = useState<LastRealRunPrompt | null>(() => getLastRealRunPrompt());
 
   const [question, setQuestion] = useState('');
   const [running, setRunning] = useState(false);
@@ -149,6 +164,7 @@ export function AgentLabPage() {
     if (!parityMode) return;
     setPresetName(DEFAULT_PRESET_NAME);
     setPromptTemplate(DEFAULT_SYSTEM_PROMPT_TEMPLATE);
+    setOutlineSection(DEFAULT_OUTLINE_SECTION);
   }, [parityMode]);
 
   // 生产口径下这三项锁死在生产值（唯一定义在 labRuntime.LAB_PRODUCTION_PARITY），不跟随面板遗留状态
@@ -160,6 +176,7 @@ export function AgentLabPage() {
     [parityMode, maxRounds, maxSearchCalls],
   );
   const effectiveTemplate = parityMode ? LAB_PRODUCTION_PARITY.promptTemplate : promptTemplate;
+  const effectiveOutlineSection = parityMode ? DEFAULT_OUTLINE_SECTION : outlineSection;
   // 自由模式没有来源约束下拉，收尾链的 contract 按「联网开关」反推回等价的 mode
   const effectiveSourceConstraintMode: SourceConstraint['mode'] = parityMode
     ? sourceConstraintMode
@@ -225,7 +242,8 @@ export function AgentLabPage() {
     currentDateLine: formatCurrentDateLine(),
     softBookPreference: previewPlan.softBookPreference,
     template: effectiveTemplate,
-  }), [previewPlan, effectiveTemplate]);
+    outlineSection: effectiveOutlineSection,
+  }), [previewPlan, effectiveTemplate, effectiveOutlineSection]);
   const toolsPreview = useMemo(
     () => JSON.stringify(buildAgentTools(previewPlan.packet.policy), null, 2),
     [previewPlan],
@@ -237,6 +255,7 @@ export function AgentLabPage() {
     const items: string[] = [];
     if (thinking !== AGENT_MODEL_STREAM_CONFIG.thinking) items.push(`thinking=${thinking ? 'on' : 'off'}（生产 ${AGENT_MODEL_STREAM_CONFIG.thinking ? 'on' : 'off'}）`);
     if (promptTemplate !== DEFAULT_SYSTEM_PROMPT_TEMPLATE) items.push(`自定义 system prompt（预设「${presetName}」）`);
+    if (outlineSection !== DEFAULT_OUTLINE_SECTION) items.push(`自定义提炼纪律段（预设「${presetName}」）`);
     if (maxRounds !== DEFAULT_AGENT_LIMITS.maxRounds || maxSearchCalls !== DEFAULT_AGENT_LIMITS.maxSearchCalls) {
       items.push(`limits 已改（maxRounds=${maxRounds}、maxSearchCalls=${maxSearchCalls}）`);
     }
@@ -244,10 +263,13 @@ export function AgentLabPage() {
     items.push(`webAllowed=${webAllowed} 由开关直给，未经 buildAgentRunPlan 派生`);
     items.push('环境线索按单书阅读器伪造（生产由冻结焦点经 environmentFromFocus 派生）');
     return items;
-  }, [parityMode, thinking, promptTemplate, presetName, maxRounds, maxSearchCalls, softBookPreference, webAllowed]);
+  }, [parityMode, thinking, promptTemplate, outlineSection, presetName, maxRounds, maxSearchCalls, softBookPreference, webAllowed]);
 
-  const selectedPresetTemplate = presets.find(p => p.name === presetName)?.template ?? DEFAULT_SYSTEM_PROMPT_TEMPLATE;
-  const promptDirty = promptTemplate !== selectedPresetTemplate;
+  const selectedPreset = presets.find(p => p.name === presetName);
+  const selectedPresetTemplate = selectedPreset?.template ?? DEFAULT_SYSTEM_PROMPT_TEMPLATE;
+  // 预设不存纪律段 = 用生产那一段（旧数据同理），所以缺省一律回落到生产常量
+  const selectedPresetSection = selectedPreset?.outlineSection ?? DEFAULT_OUTLINE_SECTION;
+  const promptDirty = promptTemplate !== selectedPresetTemplate || outlineSection !== selectedPresetSection;
 
   function toggleBook(bookId: string) {
     setSelectedBookIds(prev => (prev.includes(bookId) ? prev.filter(id => id !== bookId) : [...prev, bookId]));
@@ -257,10 +279,29 @@ export function AgentLabPage() {
     setPresetName(name);
     const preset = presets.find(p => p.name === name);
     setPromptTemplate(preset?.template ?? DEFAULT_SYSTEM_PROMPT_TEMPLATE);
+    setOutlineSection(preset?.outlineSection ?? DEFAULT_OUTLINE_SECTION);
   }
 
   function handleRestorePrompt() {
     setPromptTemplate(selectedPresetTemplate);
+    setOutlineSection(selectedPresetSection);
+  }
+
+  /** 把编辑区里这一份交给真实 app 的下一次运行（Lab 沙盒跑什么与它无关） */
+  function handleActivatePrompt() {
+    setActivePromptOverride({
+      // 未保存修改照实标出来：画布横幅上写着的名字必须对得上真正生效的内容
+      presetName: promptDirty ? `${presetName}（未保存修改）` : presetName,
+      template: promptTemplate,
+      outlineSection,
+      baseTemplateHash: productionTemplateHash(),
+    });
+    setActivePresetName(getActivePromptOverride()?.presetName ?? null);
+  }
+
+  function handleDeactivatePrompt() {
+    clearActivePromptOverride();
+    setActivePresetName(null);
   }
 
   function handleSaveAsPreset() {
@@ -274,7 +315,7 @@ export function AgentLabPage() {
     }
     const exists = presets.some(p => p.name === name);
     if (exists && !window.confirm(`预设「${name}」已存在，是否覆盖？`)) return;
-    savePreset(name, promptTemplate);
+    savePreset(name, promptTemplate, outlineSection);
     setPresets(listPresets());
     setPresetName(name);
   }
@@ -286,6 +327,7 @@ export function AgentLabPage() {
     setPresets(listPresets());
     setPresetName(DEFAULT_PRESET_NAME);
     setPromptTemplate(DEFAULT_SYSTEM_PROMPT_TEMPLATE);
+    setOutlineSection(DEFAULT_OUTLINE_SECTION);
   }
 
   async function run() {
@@ -306,6 +348,7 @@ export function AgentLabPage() {
       const output = await runLabAgent({
         plan,
         promptTemplate: effectiveTemplate,
+        promptOutlineSection: effectiveOutlineSection,
         thinking: effectiveThinking,
         limits: effectiveLimits,
         sourceConstraintMode: effectiveSourceConstraintMode,
@@ -379,7 +422,7 @@ export function AgentLabPage() {
   }
 
   return (
-    <div className="h-full flex flex-col bg-background">
+    <div className="h-full flex flex-col overflow-y-auto bg-background">
       {/* 顶部控制条 */}
       <div className="shrink-0 border-b border-border px-4 py-2.5 flex flex-wrap items-center gap-3">
         <h1 className="text-sm font-semibold shrink-0">Agent Lab</h1>
@@ -616,18 +659,25 @@ export function AgentLabPage() {
         toolsPreview={toolsPreview}
         template={effectiveTemplate}
         onTemplateChange={setPromptTemplate}
+        outlineSection={effectiveOutlineSection}
+        onOutlineSectionChange={setOutlineSection}
         presetName={presetName}
         presets={presets}
         isDirty={promptDirty}
         locked={parityMode}
+        activePresetName={activePresetName}
+        lastRealRun={lastRealRun}
         onSelectPreset={handleSelectPreset}
         onRestore={handleRestorePrompt}
         onSaveAs={handleSaveAsPreset}
         onDelete={handleDeletePreset}
+        onActivate={handleActivatePrompt}
+        onDeactivate={handleDeactivatePrompt}
+        onRefreshLastRun={() => setLastRealRun(getLastRealRunPrompt())}
       />
 
       {/* 左右双栏 */}
-      <div className="flex-1 min-h-0 flex">
+      <div className="flex-1 min-h-[60vh] flex">
         {/* 左栏：用户视角 */}
         <div className="w-1/2 min-w-0 border-r border-border flex flex-col">
           <div className="shrink-0 p-3 border-b border-border space-y-2">

@@ -67,7 +67,7 @@ export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) 
     contextText, handleRemoveContext, handleSend, stopGenerating, regenerateLast,
     scrollRef, showJumpToBottom, showTopFade, handleScroll, jumpToBottom,
     hasEarlier, loadingEarlier, loadEarlier,
-    landingMessageId, extractUndo, extractedIds, extractNotice,
+    landingMessageId, extractUndo, extractedIds, extractNotice, canExtract,
     requestExtract, handleUndoExtract,
     summarizing, handleSummarize, suggestSummary, setSuggestSummary,
     pendingReextract, setPendingReextract, handleConfirmReextract,
@@ -150,13 +150,13 @@ export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) 
           </button>
           {hasMessages && (
             <>
-              {/* 提炼类动作只在有画布镜头时给：书架页没有落卡的去处 */}
-              {canvasScope && (
+              {/* 提炼类动作只在有研究主题时给：书架页与纯散书没有可写入的大纲（大纲 2.0） */}
+              {canExtract && (
                 <button
                   type="button"
-                  onClick={handleSummarize}
+                  onClick={() => void handleSummarize()}
                   disabled={summarizing}
-                  title="总结讨论为结论卡（自上次总结以来）"
+                  title="总结我们刚才的讨论，把新的判断提炼到画布"
                   className="inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-md text-muted-foreground/70
                              hover:text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent)]/10 transition-colors disabled:opacity-50"
                 >
@@ -257,7 +257,7 @@ export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) 
                     onUndo={handleUndoExtract}
                     notice={extractNotice?.messageId === msg.id ? extractNotice.text : null}
                     onJumpToCitation={onJumpToCitation}
-                    canExtract={!!canvasScope}
+                    canExtract={canExtract}
                     isLast={msg.id === lastAssistantId}
                     streaming={isLoading && msg.id === lastAssistantId}
                     onRegenerate={regenerateLast}

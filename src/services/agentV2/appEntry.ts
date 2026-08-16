@@ -30,6 +30,7 @@ import {
   type Evidence,
   type FinalAnswer,
   type FrozenTask,
+  type AgentExtraction,
   type AgentFocus,
 } from './protocol';
 import { SqlAgentRepository, agentDb } from './persistence';
@@ -74,8 +75,10 @@ import {
   IMPORT_TO_BOOKSHELF,
   READ_CONVERSATION,
   READ_EVIDENCE,
+  READ_OUTLINE,
   SEARCH_BOOK,
   SEARCH_WEB,
+  SUBMIT_CANVAS_CHANGE_PLAN,
 } from './agent/tools';
 
 // ── FrozenTask 组装 ──────────────────────────────────────────────────────────
@@ -145,6 +148,9 @@ function buildFrozenTask(
   userContent: string,
   userMessageId: string,
   origin?: 'eval',
+  // 点击「提炼到画布」冻结的载荷（大纲 2.0 · PRD 13.3）：目标主题与消息范围在这一刻定死，
+  // 随 request 落库，后续轮次与崩溃重放读回来的都是同一份
+  extraction?: AgentExtraction,
 ): FrozenTask {
   const taskId = crypto.randomUUID();
   const runId = crypto.randomUUID();
@@ -168,6 +174,7 @@ function buildFrozenTask(
       focus,
       userMessageId,
       origin,
+      ...(extraction ? { extraction } : {}),
     },
     contract: taskContractFor(question, focus),
   };
@@ -241,14 +248,21 @@ const TOOL_LABELS: Record<string, string> = {
   [READ_CONVERSATION]: '回查对话记录',
   [READ_EVIDENCE]: '回看检索原文',
   [IMPORT_TO_BOOKSHELF]: '正在导入',
+  [READ_OUTLINE]: '正在整理大纲',
+  [SUBMIT_CANVAS_CHANGE_PLAN]: '正在提交大纲变更',
 };
 
+/** 大纲两件工具：同属「在用户的大纲上干活」，过程卡把它们归成同一类措辞。 */
+const OUTLINE_TOOLS: ReadonlySet<string> = new Set([READ_OUTLINE, SUBMIT_CANVAS_CHANGE_PLAN]);
+
 /**
- * 工具的语义类别：过程卡靠它选措辞（检索类说「N 次」，导入类说「N 项」）。
- * 会话回查 / 原文回读归入 retrieval——它们同属「取材料」，与导入这种写动作不是一回事。
+ * 工具的语义类别：过程卡靠它选措辞（检索类说「N 次」，导入类说「N 项」，大纲类说「整理大纲」）。
+ * 会话回查 / 原文回读归入 retrieval——它们同属「取材料」，与导入、写大纲这类写动作不是一回事。
  */
-function toolKindOf(tool: string): 'retrieval' | 'import' {
-  return tool === IMPORT_TO_BOOKSHELF ? 'import' : 'retrieval';
+function toolKindOf(tool: string): 'retrieval' | 'import' | 'outline' {
+  if (tool === IMPORT_TO_BOOKSHELF) return 'import';
+  if (OUTLINE_TOOLS.has(tool)) return 'outline';
+  return 'retrieval';
 }
 
 /**
@@ -275,6 +289,16 @@ export function progressEventFrom(event: AgentRuntimeEvent): AgentProgressEvent 
       if (event.tool === IMPORT_TO_BOOKSHELF) {
         return { kind: 'tool_finished', text: '导入处理完成', toolKind: 'import' };
       }
+      // 大纲两件同理：读大纲与提交计划都不产证据，「命中 N 条」对它们没有意义。
+      // 提交那一句只说「处理完成」——写没写进去要看回执（可能整批驳回或转待确认），
+      // 过程卡在这里替它说成「已写入」就是一句用户看得见的谎
+      if (OUTLINE_TOOLS.has(event.tool)) {
+        return {
+          kind: 'tool_finished',
+          text: event.tool === READ_OUTLINE ? '大纲结构已读取' : '大纲变更处理完成',
+          toolKind: 'outline',
+        };
+      }
       const ok = (event.status === 'ok' || event.status === 'empty') && !!event.hits;
       const text = event.summary
         ? (ok ? `「${event.summary}」命中 ${event.hits} 条` : `「${event.summary}」未获结果`)
@@ -287,6 +311,15 @@ export function progressEventFrom(event: AgentRuntimeEvent): AgentProgressEvent 
         text: `已处理 ${event.processed} 项`,
         books: event.books,
         processed: event.processed,
+      };
+    case 'outline_changed':
+      // 文案只报「有没有等确认的」这一件事：改了什么由结果卡自己说，措辞不在这里重复一遍
+      return {
+        kind: 'outline_changed',
+        text: event.change.status === 'awaiting_confirm'
+          ? `${event.change.items.length} 项变更等待确认`
+          : `已更新大纲 ${event.change.items.length} 项`,
+        outlineChange: event.change,
       };
     case 'research_forced_closure':
       return { kind: 'forced_closure', text: '整理已有材料，准备作答' };
@@ -376,6 +409,11 @@ export interface SendMessageV2Options {
    * 任务来源标记。评测 Runner 传入,标记任务来源,使启动断点恢复跳过续跑（见 appResume.ts）。
    */
   origin?: 'eval';
+  /**
+   * 点击「提炼到画布」入口冻结的提炼载荷（大纲 2.0）：目标主题 + 消息范围 + 用户补充要求。
+   * 对话入口不给——那条路上范围由模型在循环内自己圈（PRD 13.3）。
+   */
+  extraction?: AgentExtraction;
 }
 
 /**
@@ -392,7 +430,7 @@ export async function sendMessageV2(
 ): Promise<void> {
   const persistTurns = opts.persistTurns !== false;
   const turnIds = opts.turnIds ?? { user: crypto.randomUUID(), assistant: crypto.randomUUID() };
-  const task = buildFrozenTask(bookCtx, userContent, turnIds.user, opts.origin);
+  const task = buildFrozenTask(bookCtx, userContent, turnIds.user, opts.origin, opts.extraction);
   // console 横幅 + turn_start 落盘（推进 turn 计数，后续事件都归属本 turn）；BEV-368：
   // 顺带落基础关联（conversationId/taskId/runId），供平台按对话查询日常对话 trace。
   traceV2TurnStart(task.request.userMessage, {

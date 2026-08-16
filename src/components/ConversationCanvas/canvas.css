@@ -70,6 +70,30 @@
   }
 }
 
+/* 大纲 2.0 卡片 hover（PRD 12.8）：上移 1px + 边框加深 + 阴影略增强。
+   位移走 transform（不改布局盒 → 不触发 React Flow 重测量）；阴影增强由卡壳的
+   hover:shadow-[var(--canvas-shadow-lg)] 承担，这里只管位移与边框。 */
+.canvas-card {
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.canvas-card:hover {
+  transform: translateY(-1px);
+}
+.canvas-card:hover .canvas-card-shell {
+  border-color: color-mix(in srgb, var(--canvas-sum) 30%, var(--canvas-node-bd));
+}
+.canvas-card-question:hover .canvas-card-shell {
+  border-color: color-mix(in srgb, var(--canvas-question-tx) 30%, var(--canvas-question-bd));
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas-card {
+    transition: none;
+  }
+  .canvas-card:hover {
+    transform: none;
+  }
+}
+
 /* BEV-333 卡片拖动：原卡半透明（drag-src）+ 目标高亮（drop-target） */
 .canvas-drag-src {
   opacity: 0.35;

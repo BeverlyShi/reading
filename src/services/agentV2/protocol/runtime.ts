@@ -35,6 +35,57 @@ export interface ImportedBookCard {
 }
 
 /**
+ * 大纲变更结果卡里的一条操作（大纲 2.0 · 阶段 4）。
+ *
+ * 全部是**展示用的文本**：UI 不认识 op 枚举，也不该拿 id 去反查库。id 只留 seq 这一个序号
+ * （同一份计划内定位一条操作），其余对象一律已经翻成中文陈述——同 ImportedBookCard 的口径。
+ */
+export interface OutlineChangeItem {
+  /** 计划内的操作序号（= canvas_change_ops.seq）。 */
+  seq: number;
+  /** 操作类型的中文名（OP_LABEL_CN）。 */
+  label: string;
+  risk: 'low' | 'high';
+  /** 操作对象：观点陈述 / 问题陈述 / 章节名。 */
+  target: string;
+  /** 模型给的变更理由。 */
+  reason: string;
+  /** 系统重算风险时的判定依据。 */
+  riskNote?: string;
+  /** 移动类：当前位置 → 建议位置。 */
+  fromPosition?: string;
+  toPosition?: string;
+  /** 改写 / 转换类：改动前 → 改动后。 */
+  before?: string;
+  after?: string;
+  /** 删除类：将被删掉的完整内容（含材料条数）。 */
+  removed?: string;
+}
+
+/**
+ * 一次 submit_canvas_change_plan 的结构化回执（PRD 八章 / 12.6），随 outline_changed 事件
+ * 外发给 UI 渲成变更摘要结果卡，并随消息落库（同 ImportedBookCard 的「写操作必须留痕」口径）。
+ *
+ * status 是**提交那一刻**的结局；卡片渲染时按 planId 回查 ChangeSet 现状，用户确认 / 保留 /
+ * 撤销之后翻到终态。整批驳回不出卡——那是模型在对话里自己解释的事，没有可操作的东西。
+ */
+export interface OutlineChangeCard {
+  /** planId = ChangeSet id（系统对计划内容算的指纹）。 */
+  planId: string;
+  topicId: string;
+  /** applied 已直接执行 / awaiting_confirm 高风险待确认。 */
+  status: 'applied' | 'awaiting_confirm';
+  /** 按操作类型分组的摘要（「新增观点 3 项」）。 */
+  groups: { label: string; count: number }[];
+  items: OutlineChangeItem[];
+  /**
+   * 这次提交命中了已存在的同一份计划（幂等回执），大纲一个字节都没再动。
+   * 卡片必须说出来：评测两版 prompt 时产出相同计划是常事，不说等于谎报「又写了一次」。
+   */
+  duplicate?: boolean;
+}
+
+/**
  * 方案 §3.10：Trace v2 呈现的 Research Agent 相位与失败边。
  *
  * 与 research/researchAgentPolicy.ts 的 RESEARCH_AGENT_STATES 故意不共用字面量——那边是
@@ -143,6 +194,11 @@ export type AgentRuntimeEvent =
       processed: number;
       books: ImportedBookCard[];
     })
+  /**
+   * 大纲变更计划的落地结果（大纲 2.0 · 阶段 4）：模型的文字汇总归它自己写，这条事件负责把
+   * 「改了哪几项、哪几项等确认」交给 UI 渲成结果卡。整批驳回不发——没有可展示可操作的变更。
+   */
+  | (RuntimeEventBase & { type: 'outline_changed'; change: OutlineChangeCard })
   | (RuntimeEventBase & { type: 'research_answer_pending'; coverage: string })
   | (RuntimeEventBase & {
       type: 'research_turn_violation';

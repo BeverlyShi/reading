@@ -42,6 +42,8 @@ const REL_TYPE_LABEL: Record<RelationshipType, string> = {
   contrasts_with: '对比',
   supports: '支持',
   addresses: '解决',
+  conflicts: '冲突',
+  references: '引用',
 };
 
 function Shell({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {

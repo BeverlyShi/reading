@@ -26,6 +26,8 @@ export interface AgentPromptVars {
   bookContext: string;
   /** 本次可用工具的清单（政策裁剪后的结果） */
   toolList: string;
+  /** 「提炼到大纲」段：本轮没有目标研究主题（两件大纲工具没下发）时为空串 */
+  outlineWorkflow: string;
   /** 来源偏好补充行（软偏好开启时才有内容，否则空串） */
   sourcePreference: string;
   /** 旧 Lab 自定义预设兼容；生产模板不再使用 */
@@ -48,7 +50,7 @@ export const AGENT_SYSTEM_PROMPT_TEMPLATE = `你是一个可以查阅用户书�
 - 判断依据是问题本身：问的是某本书的内容，就搜那本书；问的是跨书比较，就把相关的几本都搜；问的是书里不会有的事实（实时信息、书外知识），就直接联网，不必先在书里白搜一轮。
 - 判断完就动手：把你选定的范围直接体现在第一轮的工具调用上（search_book 的 bookId 选谁、要不要同时发 search_web），不要单独写一段说明再等下一轮。
 - 本轮范围一旦开始检索就不再重新协商；用户中途切换页面不影响本轮任务。
-
+{{outlineWorkflow}}
 行为准则：
 1. 找不到答案就明确说找不到，不要编造事实或引用。
 2. 涉及时效性的问题（如"最新""近期""今天""现在"）要留意检索结果的发布日期，不要用过时信息冒充最新情况；结果没有发布日期时说明这一点。
@@ -71,7 +73,37 @@ const TOOL_LINES = {
   importToBookshelf: '- import_to_bookshelf：把链接或用户附件里的文件导入书架并自动归主题。'
     + '用户明说要导入/收藏/加到书架才调它；只发来一个链接或文件、没说要做什么时，'
     + '先问一句「是导入书架，还是我读一读跟你聊聊」，问清楚再动手；只想聊内容用 fetch_url，那条路不落书架',
+  readOutline: '- read_outline：读当前研究主题的大纲（章节、观点陈述、问题、层级顺序与版本号），'
+    + '要往大纲里写东西之前先用它看结构',
+  submitCanvasChangePlan: '- submit_canvas_change_plan：把本次提炼的全部改动打包成一份变更计划提交，'
+    + '由系统校验、算风险并写入大纲',
 } as const;
+
+/**
+ * 「提炼到大纲」段（PRD 13.12 第三处增量）。
+ *
+ * 只写原则与时机，不写参数与操作类型——那些在工具 schema 里，模型填表时自然看到；
+ * 风险分级也不写，系统会重算，写进来只会诱导它揣摩规则、自我审查。
+ * 这一段每轮都随请求发出（对话入口没有前置分类器的必然代价），所以逐条都要有存在的理由。
+ *
+ * 导出是给 Lab 面板当第二个可编辑区（提炼质量要靠调这一段，不是调整份模板）：面板传
+ * opts.outlineSection 覆盖的只是段落文本，「本轮有没有大纲工具」的门控仍在 buildAgentPromptVars。
+ */
+export const OUTLINE_WORKFLOW_SECTION = `
+提炼到大纲（本轮有研究主题时才适用）：
+1. 触发：只有用户明确要求「提炼到画布」「整理进大纲」或同义的写入行为时才提炼；普通问答、只要求总结但没有要求写入画布 / 大纲时不要提炼。这里的提炼，是把用户指定范围内的问答文本转化为大纲。
+2. 第一步——定位范围：先确认要提炼的是哪几个问答（QA）对。指代不清（如「刚才那段讨论」）就用 read_conversation 回查；回查后仍不能唯一确认范围，就向用户确认，不要自行扩大或猜测。
+3. 第二步——提炼内容：只依据圈定范围提炼观点、材料和待讨论的问题，先形成新大纲，再考虑如何落位。
+   - 观点就是节点，既可以有父节点、子节点，也可以在父层或子层有并列节点。观点表达「这段内容在讲什么」的判断；可以借助用户的问题识别最上层父节点，再向下识别子节点。
+   - 观点可以是短语，也可以是一句话，但要言简意赅。例如父节点可以是「存储行业的产业链研究」，子节点可以是「市场格局分析」「竞争分析」；也可以写成「某因素对某对象产生了消极影响」这样的判断。
+   - 材料用于支撑观点或展开观点，不与观点抢层级。材料可以是具体定义、机制、步骤、案例、清单，或对影响的具体阐释等。
+   - 待讨论的问题是尚待进一步研究或讨论、目前不能形成结论的问题，不要为了凑观点而编造答案。
+4. 第三步——融合已有大纲：如果当前主题已经有大纲，先用 read_outline 读取骨架，再判断新大纲如何融入；需要判断节点或材料是否重复时，再读取相关节点详情，不要凭标题猜。
+   - 从父节点开始依次比较：先将新大纲父节点与已有父节点比较，判断它应该成为并列节点，还是某个节点的子节点。
+   - 应当并列的就直接并列；应当下挂的就放到对应父节点下。
+   - 如果目标节点已有子节点，继续比较新节点与已有子节点的关系：并列、父子或融合。发现两个节点讲的是同一个问题时，融合节点，并一并融合双方材料；否则保留各自层级，不要强行合并。
+5. 第四步——交付：本次全部改动一次性交给 submit_canvas_change_plan，每条写清理由，风险不用你判断（系统会重算）。被驳回就按原因修正后整份重提；结果照回执里的 summary 向用户汇报，有等待确认的如实说明还要用户点确认，一条都没写进去就明说本次没有写入任何内容，不得说成已完成。
+`;
 
 /**
  * 「这题大概率书里有」时的软偏好。硬政策 book_only 不走这里——那种情况下联网工具根本不在
@@ -204,12 +236,15 @@ function toolListOf(packet: FrozenTaskPacket): string {
   lines.push(TOOL_LINES.readConversation);
   // 判据与 buildAgentTools 同源：prompt 里介绍一件本轮没下发的工具，只会让模型去调它
   if (packet.policy.importAllowed) lines.push(TOOL_LINES.importToBookshelf);
+  if (packet.policy.outlineAllowed) {
+    lines.push(TOOL_LINES.readOutline, TOOL_LINES.submitCanvasChangePlan);
+  }
   return lines.join('\n');
 }
 
 export function buildAgentPromptVars(
   packet: FrozenTaskPacket,
-  opts: { currentDateLine: string; softBookPreference: boolean },
+  opts: { currentDateLine: string; softBookPreference: boolean; outlineSection?: string },
 ): AgentPromptVars {
   return {
     currentDate: opts.currentDateLine,
@@ -217,6 +252,9 @@ export function buildAgentPromptVars(
     libraryContext: libraryContextOf(packet),
     bookContext: bookContextOf(packet),
     toolList: toolListOf(packet),
+    // 没有目标研究主题时整段不出现：两件工具都没下发，讲一遍提炼纪律只是每轮白烧的 token。
+    // 面板给了自定义纪律段就用它的文本，门控本身不受影响
+    outlineWorkflow: packet.policy.outlineAllowed ? (opts.outlineSection ?? OUTLINE_WORKFLOW_SECTION) : '',
     // 软偏好只在联网工具真的在场时才有意义
     sourcePreference: opts.softBookPreference && packet.policy.webAllowed ? SOFT_BOOK_PREFERENCE_LINE : '',
     resolvedQuestion: packet.question,
@@ -224,12 +262,13 @@ export function buildAgentPromptVars(
 }
 
 /**
- * 组装本次运行的 system prompt。template 可由调用方替换（Lab 面板的预设测评走这条口子），
- * 缺省用生产模板。占位符替换后收敛连续空行——可选段落缺席时不留下突兀的空隙。
+ * 组装本次运行的 system prompt。template 与 outlineSection 都可由调用方替换（Lab 面板的
+ * 预设测评走这条口子），缺省用生产模板与生产纪律段。占位符替换后收敛连续空行——可选段落
+ * 缺席时不留下突兀的空隙。
  */
 export function buildAgentSystemPrompt(
   packet: FrozenTaskPacket,
-  opts: { currentDateLine: string; softBookPreference: boolean; template?: string },
+  opts: { currentDateLine: string; softBookPreference: boolean; template?: string; outlineSection?: string },
 ): string {
   const resolved = resolveAgentPrompt(
     opts.template ?? AGENT_SYSTEM_PROMPT_TEMPLATE,

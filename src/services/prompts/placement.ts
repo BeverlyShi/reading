@@ -4,7 +4,7 @@
  */
 
 import type { PlacementCluster, PlacementIsland } from '../canvasPlacementService';
-import type { ClusterRepr } from '../canvasClusterDedupService';
+import type { ClusterRepr } from '../canvas/repr';
 
 /** 每岛喂给模型的成员簇上限（控量，防 token 爆）。reprOf 内部已把每簇代表 label 截到 6。 */
 export const MAX_ISLAND_MEMBERS = 8;

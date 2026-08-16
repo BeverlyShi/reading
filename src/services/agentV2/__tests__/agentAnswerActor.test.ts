@@ -50,6 +50,33 @@ vi.mock('../context/taskScopeWiring', async (orig) => {
   return { ...actual, resolveTaskScopeFor: resolveTaskScopeForMock };
 });
 
+/**
+ * 大纲取数与观点召回打桩：两者都要 Tauri（画布库 / 向量表），单测环境里只会走到「不可用」
+ * 那条路，而这里要验的正是接线——骨架读出来之后有没有拿来源消息去召回、结果有没有冻进包。
+ */
+const outlineStub = vi.hoisted(() => ({
+  loadOutlineDigest: vi.fn(async () => undefined as unknown),
+  loadOutlineSkeleton: vi.fn(async () => undefined as unknown),
+  recallSimilarClaims: vi.fn(async (
+    _statement: string,
+    _pool: Array<{ id: string; text: string }>,
+  ) => [] as Array<{ id: string; text: string; score: number }> | null),
+}));
+
+vi.mock('../../canvas/outlineRead', async (orig) => {
+  const actual = await orig<typeof import('../../canvas/outlineRead')>();
+  return {
+    ...actual,
+    loadOutlineDigest: outlineStub.loadOutlineDigest,
+    loadOutlineSkeleton: outlineStub.loadOutlineSkeleton,
+  };
+});
+
+vi.mock('../../canvas/claimEmbedding', async (orig) => {
+  const actual = await orig<typeof import('../../canvas/claimEmbedding')>();
+  return { ...actual, recallSimilarClaims: outlineStub.recallSimilarClaims };
+});
+
 /** 近期原文窗口裁剪的打点：只替换这一个函数，traceAdapter 其余部分保持真身 */
 const traceSpy = vi.hoisted(() => ({ traceV2AgentLoop: vi.fn() }));
 vi.mock('../traceAdapter', async (orig) => {
@@ -101,6 +128,9 @@ beforeEach(async () => {
   scopeStub.mode = 'library';
   resolveTaskScopeForMock.mockClear();
   traceSpy.traceV2AgentLoop.mockClear();
+  outlineStub.loadOutlineDigest.mockClear();
+  outlineStub.loadOutlineSkeleton.mockClear();
+  outlineStub.recallSimilarClaims.mockClear();
   await conversationStore.createConversation({ id: CONVERSATION_ID, scopeKind: 'book', scopeId: 'book-1' });
 });
 
@@ -474,6 +504,87 @@ describe('agentAnswerActor · 冻结任务包', () => {
       evidenceIds: [],
       limitations: [],
     }]);
+  });
+
+  it('点击入口：来源消息作 query 召回候选观点，与骨架同一时机冻进任务包', async () => {
+    await seedCandidates();
+    const base = frozenTask(TASK_ID);
+    const task: FrozenTask = {
+      ...base,
+      request: {
+        ...base.request,
+        extraction: { topicId: 'p1', sourceMessageIds: ['m1', 'm2'] },
+      },
+    };
+    await conversationStore.saveMessage(CONVERSATION_ID, 'user', '分税制怎么影响地方财政？', 'm1', '2026-01-01T00:00:00.000Z');
+    await conversationStore.saveMessage(CONVERSATION_ID, 'assistant', '地方财权上收后靠土地出让金补缺口。', 'm2', '2026-01-01T00:00:01.000Z');
+    outlineStub.loadOutlineSkeleton.mockResolvedValueOnce({
+      topicId: 'p1',
+      outlineVersion: 7,
+      chapters: [{
+        id: 'ch-1',
+        title: '土地财政',
+        nodes: [
+          { id: 'c-tax', kind: 'claim', text: '分税制重构了央地财权', materials: 2, relations: 0 },
+          { id: 'q-1', kind: 'question', text: '出让金占比何时见顶？', materials: 0, relations: 0 },
+        ],
+      }],
+      inbox: [{ id: 'c-loose', kind: 'claim', text: '还没安家的一句判断', materials: 1, relations: 0 }],
+    });
+    outlineStub.recallSimilarClaims.mockResolvedValueOnce([
+      { id: 'c-tax', text: '分税制重构了央地财权', score: 0.82 },
+    ]);
+
+    let seen: AgentDriverInput | null = null;
+    const { services, repo } = await servicesWith(async input => {
+      seen = input;
+      return driverResult({ answerText: '答案。' });
+    });
+    await repo.saveTask(task);
+    await createAgentAnswerActor(services)
+      .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
+
+    const [query, pool] = outlineStub.recallSimilarClaims.mock.calls[0];
+    expect(query).toContain('分税制怎么影响地方财政？');
+    expect(query).toContain('地方财权上收后靠土地出让金补缺口。');
+    // 召回池是骨架里的观点（含待整理区），问题节点不进池
+    expect(pool.map(item => item.id)).toEqual(['c-tax', 'c-loose']);
+    expect(seen!.packet.outline?.candidates).toEqual([
+      { id: 'c-tax', text: '分税制重构了央地财权', score: 0.82 },
+    ]);
+  });
+
+  it('召回不可用（返回 null）时候选整段缺席，不阻断冻结', async () => {
+    await seedCandidates();
+    const base = frozenTask(TASK_ID);
+    const task: FrozenTask = {
+      ...base,
+      request: { ...base.request, extraction: { topicId: 'p1', sourceMessageIds: ['m1'] } },
+    };
+    await conversationStore.saveMessage(CONVERSATION_ID, 'user', '分税制怎么影响地方财政？', 'm1', '2026-01-01T00:00:00.000Z');
+    outlineStub.loadOutlineSkeleton.mockResolvedValueOnce({
+      topicId: 'p1',
+      outlineVersion: 7,
+      chapters: [{
+        id: 'ch-1',
+        title: '土地财政',
+        nodes: [{ id: 'c-tax', kind: 'claim', text: '分税制重构了央地财权', materials: 2, relations: 0 }],
+      }],
+      inbox: [],
+    });
+    outlineStub.recallSimilarClaims.mockResolvedValueOnce(null);
+
+    let seen: AgentDriverInput | null = null;
+    const { services, repo } = await servicesWith(async input => {
+      seen = input;
+      return driverResult({ answerText: '答案。' });
+    });
+    await repo.saveTask(task);
+    await createAgentAnswerActor(services)
+      .agentRun({ taskId: TASK_ID, recover: false }, new AbortController().signal);
+
+    expect(seen!.packet.outline?.candidates).toBeUndefined();
+    expect(seen!.packet.outline?.skeleton?.outlineVersion).toBe(7);
   });
 
   it('P1-3：用户点名了范围（explicit）时不按页面环境剥离——人在新主题页上问旧主题也照样召回', async () => {

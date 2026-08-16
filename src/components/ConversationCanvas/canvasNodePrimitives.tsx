@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { Handle, Position, type Node } from '@xyflow/react';
 import { BookOpen, CornerDownRight, Trash2 } from 'lucide-react';
-import type { NodeDetail } from '@/services/canvasService';
+import type { ClusterNodeKind, NodeDetail } from '@/services/canvasService';
 import type { MergeMember, FusedSection } from './canvasMergeView';
 
 // hover 工具条：看原文 + 深入追问 + 删除（浮于节点上方）。CanvasNode（成员行/卡头）与
@@ -44,8 +44,8 @@ export interface CanvasNodeData {
   /** 富节点详情；null/缺省 = 旧节点，回退小标签 */
   detail?: NodeDetail | null;
   /**
-   * 统一卡片簇（'card'）卡头显示的「话题标题」(= cluster.title)。非空 → 本节点是 card 卡头：
-   * 卡头渲 cardTitle（多行、静止态封 3 行）而非结论(label)，且折叠态隐藏摘要（摘要仅展开态显示）。
+   * 统一卡片簇（'card'）卡头显示的「观点 / 问题陈述」(= cluster.title)。非空 → 本节点是 card 卡头：
+   * 卡头渲 cardTitle（完整多行、不截断，PRD 12.4）而非结论(label)，且折叠态隐藏摘要（摘要仅展开态显示）。
    * 缺省 → 存量老要点/概念节点，照旧渲 label + 常驻摘要。
    */
   cardTitle?: string;
@@ -53,6 +53,30 @@ export interface CanvasNodeData {
   onSaveCardTitle?: (title: string) => void;
   /** BEV-305：折叠簇的隐藏后代数（卡头「+N」徽章），仅卡头装配；0/缺省不显示 */
   hiddenDescendants?: number;
+  /**
+   * 大纲 2.0：观点 / 问题形态（= cluster.node_kind）。'question' 走浅暖底 + 暖边（PRD 12.7），
+   * 不上类型标签；缺省 / 'claim' 维持白底观点卡。
+   */
+  nodeKind?: ClusterNodeKind;
+  /**
+   * 大纲 2.0：本观点的归纳材料（canvas_materials 行；旧卡回退节点详情，见 useClusterMaterials）。
+   * 非空 → 卡底出「N 条材料」入口，展开就地铺开正文（不开浮窗，PRD 12.8）。
+   */
+  materials?: ReadonlyArray<{ id: string; content: string }>;
+  /**
+   * 大纲 2.0：本观点参与的语义关系条数（端点落在本簇上的连线，口径同大纲骨架档 relationCountsOf）。
+   * >0 → 卡底出「N 条关系」入口（本期纯展示，点击聚焦见 PRD 12.5）。
+   */
+  relationCount?: number;
+  /**
+   * 大纲 2.0：本卡是 Agent 这次写入 / 改动的（按 ChangeSet 查得，见 services/canvas/changeMarks）。
+   * true → 绿边框 + 右上角变更点（DESIGN_SPEC 9.3）；点开这张卡即算知悉，标记随之清除。
+   */
+  changed?: boolean;
+  /** 材料是否展开（复用簇级 card_expanded 持久化开关） */
+  materialsExpanded?: boolean;
+  /** 切换材料展开（落库 card_expanded） */
+  onToggleMaterials?: (clusterId: string) => void;
   /** 展开态（由上层组件 state 驱动，不落库） */
   expanded?: boolean;
   /** 所属簇是否有对话来源（source_message_id 非空），决定「来自对话」入口是否显示 */

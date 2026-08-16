@@ -196,6 +196,8 @@ export interface LabRunInput {
   plan: AgentRunPlan;
   /** 面板里当前生效的模板（生产口径下即生产模板本身） */
   promptTemplate: string;
+  /** 面板里当前生效的提炼纪律段；不给即用生产的那一段（同一条管道，Lab 才测得到纪律段改动） */
+  promptOutlineSection?: string;
   thinking: boolean;
   limits: AgentLimits;
   /** 收尾链的来源约束：与装配用的那一个同源，收口链才和生产判一样的 source_forbidden */
@@ -228,6 +230,7 @@ export async function runLabAgent(input: LabRunInput): Promise<LabRunOutput> {
     currentDateLine: input.currentDateLine ?? formatCurrentDateLine(),
     softBookPreference,
     template: input.promptTemplate,
+    ...(input.promptOutlineSection ? { outlineSection: input.promptOutlineSection } : {}),
   });
 
   const registry = createInMemoryRegistry();

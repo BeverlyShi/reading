@@ -9,7 +9,7 @@ import { describe, it, expect } from 'vitest';
 import {
   targetIslandCount, fallbackGroup, parseIslandGrouping, nearestIslandByText, ISLAND_MAX,
 } from '../islandGroupingService';
-import type { ClusterRepr } from '../canvasClusterDedupService';
+import type { ClusterRepr } from '../canvas/repr';
 
 const repr = (id: string, title: string, nodeLabels: string[] = []): ClusterRepr => ({ id, title, nodeLabels });
 const idSet = (g: { clusterIds: string[] }) => new Set(g.clusterIds);
