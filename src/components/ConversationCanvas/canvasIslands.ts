@@ -160,12 +160,13 @@ function layoutInteriorSpine(
  *
  * 堆叠策略：
  * - 如有多级簇（parentClusterId 非空）→ 树形干支脉络（BEV-305）：竖排、深度缩进、展开/折叠
- * - 否则走原有平铺策略（PR2 两列流式或单列）
+ * - 否则大纲镜头固定单列；旧群岛走原有平铺策略（PR2 两列流式或单列）
  */
 function layoutInterior(
   clusters: CanvasCluster[],
   collapse: CollapseState,
   boxSizeOf: (clusterId: string) => { w: number; h: number },
+  outlineMode: boolean,
 ): Interior {
   // 检测是否有多级簇
   const hasMultiLevel = clusters.some(c => c.parentClusterId != null);
@@ -181,7 +182,7 @@ function layoutInterior(
   const links: Array<[string, string]> = [];
   const blocks = forest.map(root => layoutBranchAbstract(root, 0, true, collapse, boxSizeOf));
 
-  const twoCol = blocks.length >= 4 && blocks.every(b => blockWidth(b) <= CARD_NODE_W + 1);
+  const twoCol = !outlineMode && blocks.length >= 4 && blocks.every(b => blockWidth(b) <= CARD_NODE_W + 1);
   if (twoCol) {
     const GAP = 16;
     const colX = [0, CARD_NODE_W + GAP];
@@ -286,17 +287,19 @@ function packIslands(items: PackItem[]): Map<string, { x: number; y: number }> {
  * @param clustersByIsland islandId → 该岛全部簇（顶层主题簇 + 后代子簇）
  * @param collapse         收展状态（复用 S2）
  * @param boxSizeOf        展开簇的节点块尺寸（复用 S2 computeClusterBox）
+ * @param outlineMode      大纲镜头：纯一级章节固定单列；有父子关系仍走树形脉络
  */
 export function buildIslandLayout(
   islands: IslandInput[],
   clustersByIsland: Map<string, CanvasCluster[]>,
   collapse: CollapseState,
   boxSizeOf: (clusterId: string) => { w: number; h: number },
+  outlineMode = false,
 ): IslandLayout {
   // 1) 各岛内部布局 + 外框尺寸
   const interiors = new Map<string, Interior>();
   const packItems: PackItem[] = islands.map(isl => {
-    const interior = layoutInterior(clustersByIsland.get(isl.id) ?? [], collapse, boxSizeOf);
+    const interior = layoutInterior(clustersByIsland.get(isl.id) ?? [], collapse, boxSizeOf, outlineMode);
     interiors.set(isl.id, interior);
     return {
       id: isl.id,

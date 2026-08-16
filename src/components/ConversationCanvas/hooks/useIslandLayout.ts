@@ -146,9 +146,9 @@ export function useIslandLayout(opts: {
   }), []);
   const islandLayout = useMemo(
     () => (islandMode && !inFocus
-      ? buildIslandLayout(islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf)
+      ? buildIslandLayout(islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf, outlineMode)
       : null),
-    [islandMode, inFocus, islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf],
+    [islandMode, inFocus, islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf, outlineMode],
   );
   // 岛 → 顶层主题簇数（角标用）
   const topCountByIsland = useMemo(() => {
@@ -277,7 +277,7 @@ export function useIslandLayout(opts: {
         weights.set(k, (weights.get(k) ?? 0) + 1);
       }
       const ordered = orderIslandsByLinks(inputs, weights);
-      const layout = buildIslandLayout(ordered, clustersByIsland.map, islandCollapse, cardSizeOf);
+      const layout = buildIslandLayout(ordered, clustersByIsland.map, islandCollapse, cardSizeOf, outlineMode);
       const byId = new Map(st.islands.map(i => [i.id, i]));
       let moved = 0;
       for (const b of layout.islands) {
@@ -304,7 +304,7 @@ export function useIslandLayout(opts: {
     } finally {
       setArranging(false);
     }
-  }, [arranging, islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf, updateIslandPosition, showCanvasNotice]);
+  }, [arranging, islandInputs, clustersByIsland.map, islandCollapse, cardSizeOf, outlineMode, updateIslandPosition, showCanvasNotice]);
 
   /** BEV-333：解散岛（全层级拍平） */
   const handleDisband = useCallback(async (islandId: string) => {
