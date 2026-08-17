@@ -187,7 +187,8 @@ describe('ResizeOverlay', () => {
     const { container } = render(<ResizeOverlay isResizing={true} style={sampleStyle} />);
     const root = container.firstChild as HTMLElement;
     expect(root.style.opacity).toBe('1');
-    expect(root.style.visibility).toBe('visible');
+    // 显形时不写 visibility（继承祖先）：写死 'visible' 会反盖研究侧栏切 Tab 的 visibility:hidden
+    expect(root.style.visibility).toBe('');
   });
 
   it('is hidden when not resizing', () => {

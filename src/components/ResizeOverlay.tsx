@@ -23,7 +23,9 @@ export function ResizeOverlay({ isResizing, style: s }: ResizeOverlayProps) {
         backdropFilter: s.backdrop,
         background: s.bg,
         opacity: isResizing ? 1 : 0,
-        visibility: isResizing ? 'visible' : 'hidden',
+        // 显形时留空继承而非写 'visible'：显式 visible 会反盖祖先的 visibility:hidden
+        // （研究侧栏切 Tab 就是靠它收起非激活面板），过渡语义不变——延迟仍作用在转回 hidden 上
+        visibility: isResizing ? undefined : 'hidden',
         transition: isResizing
           ? 'opacity 180ms ease'
           : 'opacity 220ms ease, visibility 0s linear 220ms',
