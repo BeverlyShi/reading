@@ -98,6 +98,7 @@ describe('计划对拍', () => {
     const { packet, softBookPreference } = buildLabProductionPlan(labPlanInput());
     expect(packet.policy).toEqual({
       webAllowed: true, multiBook: true, importAllowed: false, outlineAllowed: false,
+      extractionTurn: false,
     });
     expect(packet.searchableBookIds).toEqual(['b1', 'b2']);
     expect(packet.bookTitles).toEqual(new Map([['b1', '活着'], ['b2', '许三观卖血记']]));

@@ -162,10 +162,12 @@ describe('runAgentLoop 终止与消息回填', () => {
     const h = harness([answerResult('答案')]);
     const seen: string[] = [];
     await runAgentLoop(
+      // 纪律段只在提炼轮出，预设覆盖同理：这里得冻一份提炼载荷进去
       packetOf({
         outline: {
           topicId: 'p1',
           digest: { topicId: 'p1', outlineVersion: 1, chapters: 0, claims: 0, questions: 0, inbox: 0 },
+          extraction: { topicId: 'p1', sourceMessageIds: ['m_1'] },
         },
       }),
       {
@@ -191,6 +193,7 @@ describe('runAgentLoop 终止与消息回填', () => {
         outline: {
           topicId: 'p1',
           digest: { topicId: 'p1', outlineVersion: 1, chapters: 0, claims: 0, questions: 0, inbox: 0 },
+          extraction: { topicId: 'p1', sourceMessageIds: ['m_1'] },
         },
       }),
       { ...h.deps, systemPrompt: undefined },

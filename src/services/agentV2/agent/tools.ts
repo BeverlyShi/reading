@@ -407,7 +407,8 @@ function submitCanvasChangePlanTool(): object {
  * 只会诱导模型去调一个没有任何回执可指的工具，白烧一轮。
  */
 export function buildAgentTools(
-  policy: AgentToolPolicy,
+  // 只取真正裁工具的那几位：extractionTurn 切的是 prompt 详略，与工具清单无关
+  policy: Omit<AgentToolPolicy, 'extractionTurn'>,
   opts: { readEvidence?: boolean } = {},
 ): object[] {
   const tools: object[] = [searchBookTool(policy.multiBook)];

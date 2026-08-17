@@ -26,7 +26,10 @@ export interface AgentPromptVars {
   bookContext: string;
   /** 本次可用工具的清单（政策裁剪后的结果） */
   toolList: string;
-  /** 「提炼到大纲」段：本轮没有目标研究主题（两件大纲工具没下发）时为空串 */
+  /**
+   * 「提炼到大纲」段：提炼轮出完整工作流，普通轮（有主题）只出两行短句，
+   * 没有目标研究主题（两件大纲工具没下发）时为空串
+   */
   outlineWorkflow: string;
   /** 来源偏好补充行（软偏好开启时才有内容，否则空串） */
   sourcePreference: string;
@@ -84,7 +87,8 @@ const TOOL_LINES = {
  *
  * 只写原则与时机，不写参数与操作类型——那些在工具 schema 里，模型填表时自然看到；
  * 风险分级也不写，系统会重算，写进来只会诱导它揣摩规则、自我审查。
- * 这一段每轮都随请求发出（对话入口没有前置分类器的必然代价），所以逐条都要有存在的理由。
+ * 这一段只在**提炼轮**（点击「提炼到画布」入口，policy.extractionTurn）随请求发出：
+ * 一千多字占静态提示词的一多半，普通问答里常驻纯属白烧，那一档改出 OUTLINE_BRIEF_SECTION。
  *
  * 导出是给 Lab 面板当第二个可编辑区（提炼质量要靠调这一段，不是调整份模板）：面板传
  * opts.outlineSection 覆盖的只是段落文本，「本轮有没有大纲工具」的门控仍在 buildAgentPromptVars。
@@ -106,6 +110,19 @@ export const OUTLINE_WORKFLOW_SECTION = `
    - 新内容深入解释某个现有叶子、并且形成了多个稳定可区分的模块时，把这个叶子展开成父节点：先想清按什么维度拆分，再分配内容。**它原有的材料必须在同一份计划里迁移到新的叶子上**——原样搬走，或与新内容重新综合后改写，一条都不能留在父节点上，也不能凭空消失。
    - 讲的是同一个判断才融合节点，并一并处理双方的材料；只是相关就各自保留。拿不准该落在哪，就挂到更浅的位置或放进待整理区，绝不错挂进深层。
 5. 第四步——交付：本次全部改动一次性交给 submit_canvas_change_plan，每条写清理由，风险不用你判断（系统会重算）。被驳回就按原因修正后整份重提；结果照回执里的 summary 向用户汇报，有等待确认的如实说明还要用户点确认，一条都没写进去就明说本次没有写入任何内容，不得说成已完成。
+`;
+
+/**
+ * 普通轮（有研究主题、但不是从提炼入口进来）的短句版。
+ *
+ * 只交代「有大纲、要改先读再提交」这一件事：用户在主题工作台里随口要求改大纲时，硬规则在
+ * 校验器、结构与字段填法在工具 schema，这里不需要整段工作流兜底——真要正经提炼，走的是
+ * 提炼入口那一档。
+ */
+export const OUTLINE_BRIEF_SECTION = `
+大纲写入（本轮有研究主题时才适用）：
+- 用户明确要求把内容整理进大纲、加入画布或修改大纲时才动大纲；普通问答、只要求总结时不要写入。
+- 要写就先用 read_outline 看现在的结构，再用 submit_canvas_change_plan 把本次改动一次性提交；结构规则与字段填法见这两件工具的说明。
 `;
 
 /**
@@ -245,6 +262,19 @@ function toolListOf(packet: FrozenTaskPacket): string {
   return lines.join('\n');
 }
 
+/**
+ * 大纲那一段的三档：提炼轮出完整工作流、普通轮出短句、没有目标研究主题时整段缺席
+ * （两件工具都没下发，讲一遍提炼纪律只是每轮白烧的 token）。
+ *
+ * 面板给的自定义纪律段替换的是**完整那一档**的文本（提炼质量就是靠调它做测评），
+ * 门控与档位本身不受覆盖影响。
+ */
+function outlineWorkflowOf(packet: FrozenTaskPacket, outlineSection?: string): string {
+  if (!packet.policy.outlineAllowed) return '';
+  if (!packet.policy.extractionTurn) return OUTLINE_BRIEF_SECTION;
+  return outlineSection ?? OUTLINE_WORKFLOW_SECTION;
+}
+
 export function buildAgentPromptVars(
   packet: FrozenTaskPacket,
   opts: { currentDateLine: string; softBookPreference: boolean; outlineSection?: string },
@@ -255,9 +285,7 @@ export function buildAgentPromptVars(
     libraryContext: libraryContextOf(packet),
     bookContext: bookContextOf(packet),
     toolList: toolListOf(packet),
-    // 没有目标研究主题时整段不出现：两件工具都没下发，讲一遍提炼纪律只是每轮白烧的 token。
-    // 面板给了自定义纪律段就用它的文本，门控本身不受影响
-    outlineWorkflow: packet.policy.outlineAllowed ? (opts.outlineSection ?? OUTLINE_WORKFLOW_SECTION) : '',
+    outlineWorkflow: outlineWorkflowOf(packet, opts.outlineSection),
     // 软偏好只在联网工具真的在场时才有意义
     sourcePreference: opts.softBookPreference && packet.policy.webAllowed ? SOFT_BOOK_PREFERENCE_LINE : '',
     resolvedQuestion: packet.question,

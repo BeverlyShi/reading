@@ -316,6 +316,9 @@ export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPa
       // 同上：有没有目标研究主题决定这两件工具有没有作用对象。纯书 / 书架页会话给了
       // read_outline，模型只能编一个 topicId 出来
       outlineAllowed: Boolean(input.outline?.topicId),
+      // 提炼轮的判据就是「点击入口冻结了提炼载荷」，与 agentDriver 记 extractionTask 同源。
+      // 它只切 prompt 里那段工作流的详略，工具下发仍看 outlineAllowed
+      extractionTurn: Boolean(input.outline?.extraction),
     },
     importGrant,
     searchableBookIds: allowedBookIds,
