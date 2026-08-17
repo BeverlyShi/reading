@@ -254,7 +254,7 @@ function submitCanvasChangePlanTool(): object {
       name: SUBMIT_CANVAS_CHANGE_PLAN,
       description:
         '把本次提炼的全部改动打包成一份变更计划提交，由系统校验、重算风险并写入大纲。'
-        + '判断做完就提交，一次任务只提交一次：新建章节 / 观点 / 问题、补材料、挂载、改写、移动'
+        + '判断做完就提交，一次任务只提交一次：新建章节 / 观点 / 问题、补材料、融合材料、挂载、改写、移动'
         + '全部写进同一份 operations，不要分几次交（后面的操作常挂在前面新建的节点上，拆开就断了）。'
         + '回执会告诉你哪些已直接写入、哪些转为等用户确认、哪些被驳回，还有一段 summary——'
         + '照 summary 向用户汇报，不要自己另算数字。校验失败是**整批驳回**（对象不存在、版本过期、'
@@ -288,13 +288,36 @@ function submitCanvasChangePlanTool(): object {
                 op: {
                   type: 'string',
                   enum: CHANGE_OP_TYPES,
-                  description: '操作类型',
+                  description:
+                    '操作类型。什么时候用哪个：\n'
+                    + '· create_chapter 新建章节｜rename_chapter 改章节标题｜reorder_chapter 调章节顺序\n'
+                    + '· create_claim 新增观点节点｜create_question 新增问题节点（暂时给不出结论的写成问题）\n'
+                    + '· rewrite_node 改写既有节点的陈述（还是那一个节点，只换说法）｜'
+                    + 'convert_node_kind 观点与问题互转\n'
+                    + '· move_node 改节点的父子关系或章节归属（把候选节点与既有节点调成父子关系时用它）｜'
+                    + 'reorder_node 调同级顺序｜move_to_inbox 移入待整理区\n'
+                    + '· delete_node 删除既有节点（它下面还挂着子节点时，先把子节点移走）\n'
+                    + '· append_material 给某个叶子**新增**一条材料：只有这条内容与该叶子上已有的材料'
+                    + '讲的不是同一个主题时才用它\n'
+                    + '· fuse_materials **融合材料**：把两条以上讲同一主题的既有材料合成一条重新叙事的材料，'
+                    + '允许分属不同节点——融合两个节点、或把两个节点调成父子关系时，双方叶子上的材料就用它合并。'
+                    + '融合后的完整内容必须写进 content.block，只把两段原文拼在一起不算融合\n'
+                    + '· merge_materials 同一个观点下的重复材料去重（同节点、纯粹重复才用它；'
+                    + '跨节点或需要重新叙事一律用 fuse_materials）\n'
+                    + '· rewrite_material 改写一条既有材料的内容（新内容并入某条既有材料、'
+                    + '或某条材料被提升成节点后要改写留下的那条时用它）\n'
+                    + '· move_material 把一条材料原样搬到另一个节点（内容一个字不改；'
+                    + '叶子展开成父节点后旧材料的去向）\n'
+                    + '· create_relationship 新增语义关系（因果 / 支撑 / 对比这类关系用它，'
+                    + '不要伪装成父子层级）｜create_reference 建立指向观点主位置的轻量引用',
                 },
                 targetId: {
                   type: 'string',
                   description:
                     '涉及既有对象时的目标 id（既有观点 / 问题 / 章节 / 材料），原样抄自 read_outline 结果；'
-                    + '材料类操作（移动材料 / 改写材料）填要动的那条材料的 id',
+                    + '材料类操作（移动材料 / 改写材料）填要动的那条材料的 id；'
+                    + '融合 / 去重材料（fuse_materials / merge_materials）填由哪条材料承接融合结果，'
+                    + '必须是 materialIds 里的一条',
                 },
                 ref: {
                   type: 'string',
@@ -305,7 +328,8 @@ function submitCanvasChangePlanTool(): object {
                 parentRef: {
                   type: 'string',
                   description: '挂载位置：既有章节 / 观点的真实 id，或本计划内的临时代号；'
-                    + '移动材料时填这条材料要搬去的那个节点',
+                    + '移动材料时填这条材料要搬去的那个节点；'
+                    + '融合材料（fuse_materials）时填融合后那条材料要落在哪个节点',
                 },
                 content: {
                   type: 'object',
@@ -320,10 +344,12 @@ function submitCanvasChangePlanTool(): object {
                     block: {
                       type: 'object',
                       description:
-                        '材料的内容积木（补充材料 / 改写材料 / 融合材料时给）：一条材料 = 一个主题 = 一个积木。'
+                        '材料的内容积木（补充材料 / 改写材料 / 融合材料 / 去重材料时给）：'
+                        + '一条材料 = 一个主题 = 一个积木。'
                         + '选型看内容自身的结构——有先后 / 因果的链条 → timeline；并列的支撑点 → list；'
                         + '两方或多方对照 → table；原文措辞本身有价值 → quote；其余成段论述、以及拿不准 → text。'
-                        + '融合材料时这里给的是融合后的**完整积木**（不给则由系统按原顺序拼接两条原文）。'
+                        + '融合材料（fuse_materials）时这里**必须**给融合后的完整积木，不给会被驳回；'
+                        + '去重材料（merge_materials）不给则由系统按原顺序拼接两条原文。'
                         + '结构填得不完整不会整批驳回，系统会降级成文本积木保住内容——但那样就丢了形态，能填对就填对。'
                         + '提取时不得丢名目——原文里每一项自带的名称 / 序号 / 主语（如「第一板块」「H 章」）'
                         + '必须保留进对应字段，不能只留说明文字。',
@@ -400,8 +426,11 @@ function submitCanvasChangePlanTool(): object {
                     toRef: { type: 'string', description: '关系 / 引用的另一端：既有观点 id 或计划内临时代号' },
                     materialIds: {
                       type: 'array',
-                      description: '要融合的材料 id（至少两条，须同属一个观点，且说的是同一个主题）；'
-                        + '融合后的内容用 block 给出一个完整积木，由 targetId 指定的那条承接',
+                      description:
+                        '要融合 / 去重的材料 id（至少两条）。fuse_materials 用它点名要合成一条的那几条材料，'
+                        + '**允许分属不同节点**；merge_materials 用它点名同一个观点下的重复材料，'
+                        + '跨节点会被驳回。融合后的内容用 block 给出一个完整积木，'
+                        + '由 targetId 指定的那条承接（不指定则由顺序最前的那条承接）',
                       items: { type: 'string' },
                     },
                     nodeKind: {

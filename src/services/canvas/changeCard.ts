@@ -93,6 +93,8 @@ function targetOf(
       return text || blockTitle;
     case 'merge_materials':
       return `${operation.content?.materialIds?.length ?? 0} 条重复材料`;
+    case 'fuse_materials':
+      return `${operation.content?.materialIds?.length ?? 0} 条材料融合为 1 条`;
     case 'move_material':
     case 'rewrite_material':
       // 材料正文不在骨架里（骨架只带条数），说不出是哪一条的内容，只报操作对象
@@ -131,6 +133,12 @@ function previewOf(
       // 同 targetOf：新协议下材料内容多装在积木里，预览退而取主题标题
       const after = text || (operation.content?.block?.title?.trim() ?? '');
       return after ? { after } : {};
+    }
+    case 'fuse_materials': {
+      // 融合既改内容又换落点，两样都得报：只报一样，用户看不出材料被搬走了
+      const after = text || (operation.content?.block?.title?.trim() ?? '');
+      const toPosition = positionOf(operation.parentRef, plan, index) ?? MISSING_LABEL;
+      return after ? { after, toPosition } : { toPosition };
     }
     case 'move_material':
       return { toPosition: positionOf(operation.parentRef, plan, index) ?? MISSING_LABEL };

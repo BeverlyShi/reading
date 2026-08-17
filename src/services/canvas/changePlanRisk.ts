@@ -128,6 +128,17 @@ function riskOf(
       return { risk: 'high', note: '在观点与问题之间转换会改变节点性质，必须先确认。' };
 
     // ── 条件：动材料看这条材料是不是用户的（8/16 规则第十一步）─────────────────
+    // 跨节点融合同判据，只是要看**全部**被融合的材料：其中任何一条带用户痕迹就得先确认。
+    // 不跟 merge_materials 那条恒高走——融合是提炼纪律要求的常规动作，一条就把整份计划
+    // 卡成待确认，等于让「按纪律融合」比「偷懒新增一条」代价更大。
+    case 'fuse_materials': {
+      const ids = operation.content?.materialIds ?? [];
+      const involved = ctx.snapshot.materials.filter(m => ids.includes(m.id));
+      const hasUserTrace = involved.some(m => m.origin === 'user' || m.origin === 'user-edited');
+      return hasUserTrace
+        ? { risk: 'high', note: '要融合的材料里有用户自己写过的，改写它必须先确认。' }
+        : { risk: 'low', note: '融合的都是 AI 生成、用户没改过的材料。' };
+    }
     case 'move_material':
     case 'rewrite_material': {
       const material = operation.targetId

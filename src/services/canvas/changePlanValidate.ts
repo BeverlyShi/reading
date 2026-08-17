@@ -267,6 +267,27 @@ export function validateChangePlan(
         }
         break;
       }
+      case 'fuse_materials': {
+        const ids = operation.content?.materialIds ?? [];
+        if (need(ids.length >= 2, 'missing_field', '缺少 content.materialIds：融合材料至少要点名两条既有材料。')) {
+          const missing = ids.filter(id => !materialById.has(id));
+          if (missing.length) {
+            reject(seq, op, 'target_not_found',
+              `第 ${seq + 1} 条（${label}）的材料 ${missing.join('、')} 不存在。`);
+          } else if (operation.targetId && !ids.includes(operation.targetId)) {
+            // 跨节点是本操作的存在理由，所以**刻意不查**这几条材料是否同属一个观点
+            reject(seq, op, 'invalid_value',
+              `第 ${seq + 1} 条（${label}）的 targetId 必须是 materialIds 里的一条（融合后由它承接内容）。`);
+          }
+        }
+        if (need(!!operation.parentRef, 'missing_field', '缺少 parentRef：融合后的材料要落在哪个节点必须点名。')) {
+          resolveRef(operation.parentRef!, 'parentRef', ['cluster']);
+        }
+        // 内容必给，不像 merge_materials 那样退回拼接：拼接出来的不是融合，是两段话摞在一起
+        need(!!materialText(), 'missing_field',
+          '缺少融合后的材料内容：融合不是把两条原文拼起来，必须给出重新综合后的 content.block（或 content.text）。');
+        break;
+      }
       case 'move_material': {
         if (need(!!operation.targetId, 'missing_field', '缺少 targetId：要搬哪条既有材料必须点名。')
           && !materialById.has(operation.targetId!)) {
@@ -516,6 +537,22 @@ function checkStructureDiscipline(
         const ids = operation.content?.materialIds ?? [];
         const owner = materialCluster.get(ids[0] ?? '');
         if (owner) addMaterial(owner, -(ids.length - 1));
+        break;
+      }
+      case 'fuse_materials': {
+        // 跨节点：每条材料各自从原节点上减一，融合结果只在落点加一。这笔账必须记准——
+        // 少减一条就会让「材料被融走、同时挂上子节点」的叶子虚报 material_on_branch，整批驳回
+        const ids = operation.content?.materialIds ?? [];
+        for (const id of ids) {
+          const from = materialCluster.get(id);
+          if (from) addMaterial(from, -1);
+        }
+        addMaterial(operation.parentRef!, 1);
+        const keep = operation.targetId ?? ids[0];
+        for (const id of ids) {
+          if (id === keep) materialCluster.set(id, operation.parentRef!);
+          else materialCluster.delete(id);
+        }
         break;
       }
       default:

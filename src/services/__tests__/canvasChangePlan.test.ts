@@ -146,6 +146,21 @@ describe('风险重算（PRD 4.4）', () => {
     expect(ai.overall).toBe('low');
   });
 
+  it('AC-跨节点融合看被融的每一条：全是 AI 材料 → 低；带一条用户材料 → 高', () => {
+    const block = { type: 'text', title: '融合后的主题', content: '重新综合后的叙事' };
+    const snap = snapshot({
+      materials: [mat('m-ai1', 'a1'), mat('m-ai2', 'b'), mat('m-user', 'c', { origin: 'user' })],
+    });
+    const fuse = (materialIds: string[]) => risk(plan([{
+      op: 'fuse_materials', parentRef: 'b', content: { materialIds, block }, reason: '融合',
+    }]), snap);
+
+    expect(fuse(['m-ai1', 'm-ai2']).overall).toBe('low');
+    const withUser = fuse(['m-ai1', 'm-user']);
+    expect(withUser.overall).toBe('high');
+    expect(withUser.ops[0].note).toContain('用户');
+  });
+
   it('AC-用户手改过的章节标题不得静默覆盖', () => {
     const locked = snapshot({ islands: [island('ch1', { titleLocked: true }), island('ch2')] });
     expect(risk(plan([{ op: 'rename_chapter', targetId: 'ch1', content: { text: '新章名' }, reason: '更贴切' }]), locked).overall).toBe('high');
@@ -237,6 +252,45 @@ describe('校验器', () => {
     expect(result.ok).toBe(false);
     expect(result.rejections[0].message).toContain('分属不同观点');
   });
+
+  it('AC-跨节点融合材料：fuse_materials 允许材料分属不同观点', () => {
+    const snap = snapshot({ materials: [mat('m-a1', 'a1'), mat('m-b', 'b')] });
+    const result = validate(plan([{
+      op: 'fuse_materials',
+      targetId: 'm-b',
+      parentRef: 'b',
+      content: {
+        materialIds: ['m-a1', 'm-b'],
+        block: { type: 'text', title: '融合后的主题', content: '两条材料重新综合后的一段叙事' },
+      },
+      reason: '两边讲的是同一个主题，融合成一条',
+    }]), snap);
+    expect(result.rejections).toEqual([]);
+  });
+
+  it('AC-跨节点融合材料：少于两条 / 材料不存在 / 承接者不在名单里 / 缺落点 / 没给融合内容都驳回', () => {
+    const snap = snapshot({ materials: [mat('m-a1', 'a1'), mat('m-b', 'b')] });
+    const block = { type: 'text', title: '融合后的主题', content: '重新综合后的叙事' };
+    const fuse = (over: Partial<CanvasChangePlan['operations'][number]>) => validate(plan([{
+      op: 'fuse_materials',
+      parentRef: 'b',
+      content: { materialIds: ['m-a1', 'm-b'], block },
+      reason: '融合',
+      ...over,
+    }]), snap);
+
+    expect(fuse({ content: { materialIds: ['m-b'], block } }).rejections.map(r => r.code))
+      .toContain('missing_field');
+    expect(fuse({ content: { materialIds: ['m-a1', 'm-nope'], block } }).rejections.map(r => r.code))
+      .toContain('target_not_found');
+    expect(fuse({ targetId: 'm-b-not-listed' }).rejections.map(r => r.code)).toContain('invalid_value');
+    expect(fuse({ targetId: 'm-a1', content: { materialIds: ['m-b'], block } }).ok).toBe(false);
+    expect(fuse({ parentRef: undefined }).rejections.map(r => r.code)).toContain('missing_field');
+    // 融合必须给出重新综合后的内容：不像去重那样退回拼接原文
+    const noContent = fuse({ content: { materialIds: ['m-a1', 'm-b'] } });
+    expect(noContent.rejections.map(r => r.code)).toContain('missing_field');
+    expect(noContent.rejections.some(r => r.message.includes('拼起来'))).toBe(true);
+  });
 });
 
 /**
@@ -285,6 +339,24 @@ describe('校验器 · 层数与叶子规则', () => {
       { op: 'move_material', targetId: 'm-b', parentRef: 'n1', reason: '旧材料下沉到新叶子' },
     ]), snap);
     expect(migrated.rejections).toEqual([]);
+  });
+
+  it('AC-融合把材料从叶子上带走：同一份计划里这个叶子挂上子节点也不算违规', () => {
+    const snap = snapshot({ materials: [mat('m-b', 'b'), mat('m-c', 'c')] });
+    const result = validate(plan([
+      { op: 'create_claim', ref: 'n1', parentRef: 'b', content: { text: '第一个子模块' }, reason: '展开' },
+      { op: 'create_claim', ref: 'n2', parentRef: 'b', content: { text: '第二个子模块' }, reason: '展开' },
+      {
+        op: 'fuse_materials', targetId: 'm-b', parentRef: 'n1',
+        content: {
+          materialIds: ['m-b', 'm-c'],
+          block: { type: 'text', title: '融合后的主题', content: '两条旧材料重新综合' },
+        },
+        reason: '两条讲同一个主题，融合后落到新叶子上',
+      },
+    ]), snap);
+    // b 的材料被融走 → 它成为父节点也不报 material_on_branch；c 也不再挂着那条
+    expect(result.rejections).toEqual([]);
   });
 
   it('AC-增量口径：没被本计划碰到的存量违规不追溯', () => {

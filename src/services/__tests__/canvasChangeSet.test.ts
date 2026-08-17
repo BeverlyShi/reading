@@ -494,6 +494,56 @@ describe('撤销', () => {
     expect(restored.map(m => m.content)).toEqual(['第一条', '第二条']);
   });
 
+  it('AC-跨节点融合材料：两个观点各自的材料合成一条落到指定节点，撤销全还原', async () => {
+    const { topicId, chapterId } = await makeTopic('material-fuse');
+    await makeCluster('cl-keep', topicId, chapterId, '留下来的观点');
+    await makeCluster('cl-gone', topicId, chapterId, '要并进来的观点');
+    await insertMaterial({
+      id: 'mat-keep', clusterId: 'cl-keep', content: '这一侧原有的总结',
+      role: 'mechanism', sourceMessageId: 'msg-1', origin: 'ai', orderIndex: 1000, createdAt: ++seq,
+    });
+    await insertMaterial({
+      id: 'mat-gone', clusterId: 'cl-gone', content: '那一侧原有的总结',
+      role: null, sourceMessageId: 'msg-1', origin: 'ai', orderIndex: 1000, createdAt: ++seq,
+    });
+
+    const result = await submit({
+      topicId,
+      basedOnVersion: 0,
+      sourceMessageIds: ['msg-1'],
+      operations: [{
+        op: 'fuse_materials',
+        targetId: 'mat-keep',
+        parentRef: 'cl-keep',
+        content: {
+          materialIds: ['mat-keep', 'mat-gone'],
+          block: { type: 'text', title: '融合后的主题', content: '两侧材料重新综合后的一段叙事' },
+        },
+        reason: '两条讲的是同一个主题',
+      }],
+    });
+
+    // 被融的两条都是 AI 生成、用户没改过 → 低风险，直接写入
+    expect(result.status).toBe('applied');
+    expect(result.summary).toContain('融合改写材料 1 项');
+    const fused = await loadMaterials('cl-keep');
+    expect(fused).toHaveLength(1);
+    expect(fused[0].id).toBe('mat-keep');
+    // 正文由积木压平而来（同 append_material 口径：主题标题在前，正文在后）
+    expect(fused[0].content).toBe('融合后的主题\n两侧材料重新综合后的一段叙事');
+    expect(fused[0].block?.title).toBe('融合后的主题');
+    expect(await loadMaterials('cl-gone')).toHaveLength(0);
+
+    await undoChangeSet(result.planId);
+
+    const restoredKeep = await loadMaterials('cl-keep');
+    expect(restoredKeep).toHaveLength(1);
+    expect(restoredKeep[0].content).toBe('这一侧原有的总结');
+    const restoredGone = await loadMaterials('cl-gone');
+    expect(restoredGone).toHaveLength(1);
+    expect(restoredGone[0].content).toBe('那一侧原有的总结');
+  });
+
   it('AC-叶子展开时迁移材料：move_material 搬位置、rewrite_material 改正文，撤销全还原', async () => {
     const { topicId, chapterId } = await makeTopic('material-move');
     await makeCluster('cl-leaf', topicId, chapterId, '会被展开的叶子');
