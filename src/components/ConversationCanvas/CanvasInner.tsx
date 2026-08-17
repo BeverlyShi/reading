@@ -173,7 +173,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // 同样是渲染与布局估高共用一份——入口行会占高，两边不同口径就会重叠。
   const relationCountByCluster = useMemo(() => relationCountsOf(edges), [edges]);
 
-  // BEV-295：子话题详情面板见 useDetailPanel（因 detailView 依赖 clusterForest/foldedNodes/源导航回调，在其后调用）。
+  // BEV-295：子话题详情面板见 useDetailPanel（因 detailView 依赖 clusterForest，在其后调用）。
 
   // BEV-260 钻入式聚焦（focusClusterId / inFocus / handleExitFocus / focusLayout）见 useFocusCluster，
   // 因 focusLayout 依赖 clusterBoxes，hook 在 clusterBoxes 之后调用。
@@ -473,9 +473,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     detailCollapsedIds, setDetailCollapsedIds,
     handleOpenDetail, handleDetailNavigate, handleDetailClose, handleDetailToggleCollapse,
   } = useDetailPanel({
-    clusters, clusterById, clusterForest, foldedNodes,
+    clusters, clusterById, clusterForest,
     selectedClusterId, setSelectedClusterId,
-    handleToggleCardExpand, handleAskFollowup, handleCardReadOrigin,
   });
   // 大纲 2.0 批次二：内容卡里的材料（读 + 改积木 / 加 / 删），材料的唯一正式呈现
   const {
