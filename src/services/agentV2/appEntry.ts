@@ -72,6 +72,7 @@ import { environmentTagOf } from './conversationEnv';
 import { taskContractFor } from './agent/taskContract';
 import {
   FETCH_URL,
+  FIND_BOOKS,
   IMPORT_TO_BOOKSHELF,
   READ_CONVERSATION,
   READ_EVIDENCE,
@@ -103,7 +104,7 @@ function focusFor(bookCtx: BookContext, quotedText: string | null): AgentFocus {
   if (bookCtx.scope) {
     // ref 带稳定 id、label 带展示名（仓库既有约定）。这里的 id 是**研究主题**（projects.id，
     // 画布工作台的那一行），不是书架分类标签 topics.id——两张表同名不同物，别按名字联想。
-    // 曾经 ref 里塞的是 topicName，taskScopeResolver 拿它去取值域（id 集合）里比恒不命中，
+    // 曾经 ref 里塞的是 topicName，下游拿它去取值域（id 集合）里比恒不命中，
     // 环境指代的主题分支永远走不到，主题范围解析在生产上从没生效过。
     focus.currentTopic = {
       ref: topicRef(bookCtx.scope.projectId),
@@ -243,6 +244,7 @@ export const CANCELLED_MESSAGE = '本次任务已取消。';
  */
 const TOOL_LABELS: Record<string, string> = {
   [SEARCH_BOOK]: '检索书内',
+  [FIND_BOOKS]: '查找书架',
   [SEARCH_WEB]: '联网搜索',
   [FETCH_URL]: '读取网页',
   [READ_CONVERSATION]: '回查对话记录',

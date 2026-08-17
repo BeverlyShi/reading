@@ -396,17 +396,30 @@ async function listRuns() {
 }
 
 /**
+ * 按 ts 升序排好后只留最新 cap 条：trace 的截断口径统一走这里，丢的永远是**最早**的事件。
+ * 就地排序（会改传入数组），返回值可能是原数组本身，也可能是尾部切片。
+ */
+function keepLatestEvents(events, cap) {
+  events.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+  return events.length > cap ? events.slice(-cap) : events;
+}
+
+/**
  * 逐行扫 trace ndjson，按给定 filters 抽取事件——runId/questionId（评测口径，严格相等）与
  * taskId/conversationId（BEV-368 日常对话口径）可任意组合。文件粗筛沿用 text.includes(键)
  * 的做法：只要任一 filter 值出现在文件里就进入逐行解析，逐行同理；真正的相等判定在
  * JSON.parse 之后，粗筛只是性能优化，不影响正确性。
+ *
+ * 匹配的行全部读完再按 ts 统一排序、只留最新 cap 条——ndjson 是追加写的，早年「读满 cap 就
+ * 停」的写法丢掉的恰恰是用户最想看的最新事件。因为最后统一排序，文件遍历顺序不影响结果，
+ * 文件名排序只是让读取有个确定次序。
  */
 async function collectTraceBy(filters, cap = 4000) {
   const needles = Object.values(filters).filter(Boolean);
   const names = (await readdir(TRACE_DIR).catch(() => []))
     .filter(name => name.endsWith('.ndjson'))
     .sort();
-  const events = [];
+  let events = [];
   let truncated = false;
   for (const name of names) {
     const text = await readFile(join(TRACE_DIR, name), 'utf8').catch(() => '');
@@ -424,15 +437,16 @@ async function collectTraceBy(filters, cap = 4000) {
       if (filters.taskId && record.taskId !== filters.taskId) continue;
       if (filters.conversationId && record.conversationId !== filters.conversationId) continue;
       events.push(record);
-      if (events.length >= cap) {
-        truncated = true;
-        break;
-      }
     }
-    if (truncated) break;
+    // 极端大文件的内存兜底：涨到 cap 的两倍就地压一次，继续读后面的文件。
+    if (events.length > cap * 2) {
+      events = keepLatestEvents(events, cap);
+      truncated = true;
+    }
   }
-  events.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
-  return { events, truncated };
+  const kept = keepLatestEvents(events, cap);
+  if (kept.length < events.length) truncated = true;
+  return { events: kept, truncated };
 }
 
 /** 评测口径的既有查询：抽取指定 runId（可再按 questionId 收窄）的事件，行为不变。 */

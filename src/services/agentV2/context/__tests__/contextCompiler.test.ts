@@ -125,7 +125,7 @@ describe('compileAgentContext · 工具与记账单', () => {
   it('工具清单由本轮政策裁出：book_only 时没有联网工具', async () => {
     const compiled = await compileAgentContext(inputOf(packetOf({ policy: { webAllowed: false } })));
     const names = (compiled.tools as { function: { name: string } }[]).map(t => t.function.name);
-    expect(names).toEqual(['search_book', 'read_conversation']);
+    expect(names).toEqual(['search_book', 'find_books', 'read_conversation']);
   });
 
   it('记账单覆盖每一段，且 used 与片段之和一致', async () => {

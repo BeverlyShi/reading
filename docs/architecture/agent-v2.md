@@ -25,7 +25,7 @@ Agent tool loop。不存在前置模型分流，也不存在单独的直答、�
                  └─ agent_running
                       └─ agentAnswerActor
                            ├─ 取数：可检索书目、近期原文、滚动摘要
-                           ├─ resolveTaskScopeFor：本轮范围与检索沙箱（模型建议 + 代码验真）
+                           ├─ resolveTaskScopeFor：冻结检索沙箱（恒等于全书架书目索引）
                            ├─ buildAgentRunPlan → FrozenTaskPacket（范围与沙箱冻在里面）
                            └─ runAgentLoop
                                 ├─ compileAgentContext：起始上下文与工具清单一次编译成型
@@ -48,8 +48,8 @@ Agent tool loop。不存在前置模型分流，也不存在单独的直答、�
 - `agent/taskContract.ts` 的 `taskContractFor(question, focus)` 不调用模型：
   `resolvedQuestion` 就是去除首尾空白后的原问题；contract 里的 `resolvedScope` 仅从当前书、当前章节、
   主题资源与显式提及资源机械派生，它决定的是**取哪些书进入候选书目**，不是本轮的检索边界。
-- 真正的检索边界是随后解析出的 `taskScope` / `retrievalGrant`（见「Task Scope 解析与检索沙箱」），
-  它们连同问题、环境、书目一起冻进 `FrozenTaskPacket`，循环内不再变。
+- 检索沙箱是随后冻结的 `retrievalGrant`（见「本轮范围与检索沙箱」），恒等于全书架书目索引；
+  它连同问题、环境、书目一起冻进 `FrozenTaskPacket`，循环内不再变。
 
 ## Session 与 Topic 正交
 
@@ -150,42 +150,32 @@ Manifest 是免费得到的：片段本来就带出处与 token 数，记账单�
   `tool_context_compacted` 事件单独记账（两份记账拼起来才是全貌）。
 - 它只记元数据，**不持久化 prompt 正文**：prompt 是现算的派生物，有疑问时拿 Manifest 对着原材料复现。
 
-## Task Scope 解析与检索沙箱
+## 本轮范围与检索沙箱
 
-指代有两种来源：**环境指代**（「这本书」= 眼前正在读的）与**对话指代**（「刚才那本」，答案在历史
-里）。区分两者需要理解语言，所以范围解析是提问后、Agent Loop 之前的**独立一步**，配方与 SummaryPatch
-同源——模型建议、代码验真：
+**提问后没有前置的范围解析**（早期版本有一次 `agentScope` 模型调用，产出范围建议再由代码验真，
+已整条移除）：指代（「这本书」「刚才那本」）由循环内的三样东西解决——system prompt 里列出的
+**眼前的书**（在读那本 / 当前主题的成员书）解释环境指代，`read_conversation` 回查解释对话指代，
+`find_books` 让书架上其余的书够得着。少一次挡在提问与首轮检索之间的 RTT，也少了「范围定歪了
+就静默失忆」这一整类故障。
 
-- `context/taskScopePrompt.ts`：模型调用（任务名 `agentScope`），产出 `ScopeSuggestion`
-  （topicIds / bookIds / mode / ambiguous / reason）。
-- `context/taskScopeResolver.ts`：纯逻辑验真。模型给的每个 id 都回到 library 查真身，查不到的丢进
-  `rejectedIds` 落 trace（模型编 id 是常态，删掉的书也会在旧对话里留着名字）。
-- `context/taskScopeWiring.ts`：凑取值域（可检索书目、全部主题、主题成员书），顺带回吐
-  `knownTopicIds` 给摘要投影用。
+- `context/taskScopeWiring.ts`：`resolveTaskScopeFor` 直接构造 `taskScope`（恒为 `library`）与
+  `retrievalGrant`（`allowedBookIds` = 全量书目索引，`preferredBookIds` 恒空），并顺带查一次
+  项目表，回吐 `knownTopicIds` / `topicMemberBooks` 给摘要投影用。
+- 它仍走幂等 operation（`taskId:scope:0`）：主题成员随时可能被用户改动，重放时重查会拿到另一份
+  映射，而同一 operationId 必须拿到同一个范围。
+- `TaskScope` 的三个 mode 仍在协议里（旧 operation 结果存着 `explicit` / `current_environment`，
+  形状守卫照收），但生产链路只产出 `library`。
 
-三个 mode 说的是「范围怎么来的」，不是「范围有多大」：`explicit`（用户点了名，压过当前环境）、
-`current_environment`（环境指代，范围取自**冻结焦点**而非模型认领的 id）、`library`（没有范围指代，
-或解析失败/歧义降级 → 放开全书架）。
-
-失败一律朝「范围偏大」倒，绝不朝「范围为空」倒——空沙箱等于什么都搜不到，比范围宽糟糕得多。
-降级出口共九处：调用失败、返回结构不合法、歧义、explicit 全部验真失败、explicit 展开后无可检索书、
-current_environment 主题下无可检索书、环境里没有可用书/主题，以及本就没有范围指代的两种情形。
-
-> **与方案 §4.3 的偏离（有意为之）**：方案第 4 条写的是「无法唯一消解时先澄清，不猜」，实现改成
-> **降级放开全书架**。原因是反问用户需要一条澄清 UI 通道，而那条通道随 probe / DecisionCard 一起被
-> 删了。降级等价于今天的行为——模型自己在全书架里判断该搜哪本，不会因猜错范围而失忆。澄清通道重建
-> 后，`taskScopeResolver.ts` 里 `suggestion.ambiguous` 那一段应改回「先问用户」。
-
-解析结果冻进 `FrozenTaskPacket` 的 `taskScope` / `retrievalGrant`，并落 trace stage `task_scope`
-（含 reason / rejectedIds / degraded）；同时按 `userMessageId` 写回 `agent_messages.scope`，供任务
-结束后的摘要更新按来源消息回查盖章（写回失败只 warn，不打断提问）。
-
-**沙箱是运行时权限点，不是 prompt 约束**：`packet.searchableBookIds` 直接由
+**沙箱是运行时权限点，不是 prompt 约束**：`packet.searchableBookIds` 由
 `retrievalGrant.allowedBookIds` 派生，`toolRuntime` 的 bookId 白名单校验因此成了真正的权限检查，
-越界返回 `scope_denied`（明确写清是范围问题，不含糊成「检索失败」）。`policy.multiBook` 按沙箱大小算
-而非书目展示的书数——沙箱只剩一本却把 bookId 旋钮亮出去，模型多半会照书目里的另一本填，白花一轮。
-system prompt 里列的书目也是沙箱，沙箱窄于书架时另起一句说明本轮范围，让「为什么只能搜这几本」在
-prompt 里有交代。
+越界返回 `scope_denied`（明确写清是范围问题，不含糊成「检索失败」）。沙箱取**全量索引**而不是
+prompt 里那份展示书目：书目段只列眼前的几本，模型用 `find_books` 查到清单外的书，那个 id 拿去
+`search_book` 必须搜得动，否则它会认定工具坏了转去编答案（`bookTitles` 同理按全量建，回执里
+报得出清单外那本书的书名）。`policy.multiBook` 按沙箱大小算，因此书架多于一本时 bookId 旋钮
+一直亮着——搜哪本由模型自己判断。
+
+本轮范围仍按 `userMessageId` 写回 `agent_messages.scope`（现在恒是空 scope），供任务结束后的
+摘要更新按来源消息回查盖章（写回失败只 warn，不打断提问）。
 
 ## 滚动摘要：条目带范围，按本轮投影
 
@@ -295,8 +285,8 @@ readEvidence: true })`）：一轮都没压就给它，只会诱导模型调一�
 - 研究登记簿会话 id 为 `research:<taskId>`；研究状态、候选证据与最终 Evidence 仍按 task/session 落库。
 - `recovery.ts` 先读 terminal state；没有终态时只检查 `agent` operation。operation 缺失或未完成回到
   `agent_running`，已完成且结果是 `FinalAnswer` 则进入 `completing`。
-- 应用恢复同样只恢复 Agent operation，不会恢复 Probe、Direct 或待决策分支。范围解析在恢复重跑时会
-  重新执行；同一 operationId 重放要拿到同一个范围，靠的是「冻结的是解析结果、循环内不再重算」。
+- 应用恢复同样只恢复 Agent operation，不会恢复 Probe、Direct 或待决策分支。沙箱冻结在恢复重跑时
+  直接读回落库的那一份；同一 operationId 重放要拿到同一个范围，靠的是「冻结一次、循环内不再重算」。
 - v50 历史迁移创建的 `agent_pending_decisions` 仍物理存在，以遵守 append-only 迁移纪律；它是
   legacy/dead schema，当前生产链路没有读写者。删除会话时仍可清理该表的历史残留。
 
@@ -307,17 +297,17 @@ readEvidence: true })`）：一轮都没压就给它，只会诱导模型调一�
 | `appEntry.ts` | 应用入口：保存消息、冻结任务、启动 controller、runtime 事件转 UI 回调 |
 | `controller.ts` | `startAgentTask` / `resumeAgentTask`，创建 xstate actor并暴露取消/订阅 |
 | `workflowMachine.ts` | 单 `agent_running` 执行态与终态流转 |
-| `agentAnswerActor.ts` | 取数、解析范围、组装冻结包、执行 Agent、晋升引用并渲染答案 |
+| `agentAnswerActor.ts` | 取数、冻结沙箱、组装冻结包、执行 Agent、晋升引用并渲染答案 |
 | `session/activeSession.ts` | 当前选中的 Session（服务层状态，UI 经 `hooks/useActiveSessionId` 订阅） |
 | `context/contextCompiler.ts` | 上下文唯一组装入口：collect → 预算 → 渲染 → Manifest |
 | `context/providers/` | 上下文来源（注册表顺序即消息顺序） |
 | `context/contextBudget.ts` | 优先级表与裁剪执行 |
 | `context/contextManifest.ts` | 片段渲染成 messages + 本轮记账单 |
 | `context/summaryProjection.ts` | 摘要按本轮范围投影（兜底四规则） |
-| `context/taskScopeResolver.ts` / `taskScopePrompt.ts` / `taskScopeWiring.ts` | 范围解析：验真 / 模型调用 / 取数 |
+| `context/taskScopeWiring.ts` | 冻结检索沙箱（恒等于全书架）+ 主题取数（现存主题、成员书） |
 | `agent/taskContract.ts` | 从原问题与冻结焦点机械生成 TaskContract |
 | `agent/runPlan.ts` / `contextAssembly.ts` | 环境、书架、记忆、范围与政策归一化为 `FrozenTaskPacket` |
-| `agent/agentSystemPrompt.ts` | 生产 system prompt（沙箱书目在此渲染）；不含当前问题 |
+| `agent/agentSystemPrompt.ts` | 生产 system prompt（眼前的书在此渲染）；不含当前问题 |
 | `agent/agentDriver.ts` | 消费编译结果、流式 tool loop、工具原文落缓存与压缩调度 |
 | `agent/toolContextCompactor.ts` | 旧工具原文压成回执（纯函数，配对不破） |
 | `agent/tools.ts` / `toolRuntime.ts` | 工具 schema、执行、沙箱强制与候选证据登记 |
@@ -341,13 +331,14 @@ readEvidence: true })`）：一轮都没压就给它，只会诱导模型调一�
 
 ## 模型路由与 trace
 
-生产循环使用 `llm/models.ts` 的 `agentResearch`，范围解析使用 `agentScope`，滚动摘要使用 `summary`，
-Agent Lab 使用 `agentLab`。Agent Lab 是生产 `runAgentLoop` 的观测壳，不是平行实现。
+生产循环使用 `llm/models.ts` 的 `agentResearch`，滚动摘要使用 `summary`，
+Agent Lab 使用 `agentLab`。一次提问只有循环这一个模型环节。Agent Lab 是生产 `runAgentLoop` 的观测壳，不是平行实现。
 
 Agent 驱动事件仍适配为既有 `research_*` runtime 事件，以保持 ChatPanel 进度与研究时间线兼容；这里的
 “research”是 UI/trace 事件命名，不代表存在独立研究状态机。LLM trace label 为 `Agent 循环`。
-trace stage 里与上下文相关的三条：`task_scope`（范围与沙箱怎么定的）、`context_manifest`（这一轮
-prompt 为什么长这样）、`tool_context_compacted`（哪几组工具原文被压了、压前压后多少 token）。
+trace stage 里与上下文相关的两条：`context_manifest`（这一轮 prompt 为什么长这样）、
+`tool_context_compacted`（哪几组工具原文被压了、压前压后多少 token）。范围解析那条 `task_scope`
+随前置解析一起退场，历史 trace 里仍会有。
 
 工具回执落 trace 的口径：transcript 的 `tool_result` **有证据记别名、没证据记回执原文**
 （驱动器 `tool_result` 事件的 `resultPreview`，截断 400 字）。只记别名的话，`scope_denied`
@@ -362,7 +353,7 @@ prompt 为什么长这样）、`tool_context_compacted`（哪几组工具原文�
 | 当前问题如何冻结 | `appEntry.ts` + `agent/taskContract.ts` |
 | 上下文里有什么 / 顺序 / 预算 | `context/contextCompiler.ts` + `context/providers/index.ts` + `context/contextBudget.ts` |
 | 「这段为什么进了 prompt」 | `context/contextManifest.ts` + trace stage `context_manifest` |
-| 本轮能搜哪些书 | `context/taskScopeResolver.ts` + `agent/contextAssembly.ts` + `agent/toolRuntime.ts` |
+| 本轮能搜哪些书 | `context/taskScopeWiring.ts` + `agent/contextAssembly.ts` + `agent/toolRuntime.ts` |
 | 摘要注入哪些条目 | `context/summaryProjection.ts` + `summary/patch.ts` + `persistence/conversationStore.ts` |
 | 会话切换 / 隔离 | `session/activeSession.ts` + `conversationKey.ts` + `persistence/sessionStore.ts` |
 | system prompt / 工具说明 | `agent/agentSystemPrompt.ts` + `agent/tools.ts` |

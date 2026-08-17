@@ -1,9 +1,9 @@
 /**
  * agentSystemPrompt.scope.test.ts — 「agent 自己定位主题/范围」的 prompt 侧（C.2）
  *
- * 三件事：环境线索三态怎么措辞、全库清单怎么列（含 0 本 / 截断尾注）、
- * 以及旧口径的两处退场——软偏好行不再由生产推导，模板里那句「用户原话见下面的对话消息」
- * 本轮问题只作为末尾 user message 注入，必须不在 system prompt 模板里。
+ * 三件事：环境线索三态怎么措辞、书目段只列「眼前的书」并统一指路 find_books、
+ * 以及旧口径的三处退场——全书架清单、取材偏好句、以及模板里那句「用户原话见下面的对话消息」
+ * （本轮问题只作为末尾 user message 注入，必须不在 system prompt 模板里）。
  */
 import { describe, it, expect } from 'vitest';
 
@@ -56,6 +56,14 @@ describe('模板本身', () => {
     expect(prompt).not.toContain('{{');
   });
 
+  // 书架清单在 prompt 里是截断过的：查书架这条口子必须无条件介绍，否则清单之外的书对模型
+  // 永远不存在——它只会在四十本书里挑一本最像的搜
+  it('工具清单无条件带上 find_books，且说清「先拿 id 再搜」', () => {
+    const prompt = promptWith({ books: books(1) });
+    expect(prompt).toContain('- find_books：按书名/作者/关键词查书架');
+    expect(prompt).toContain('先用它拿 id');
+  });
+
   it('引用格式规则位于「输出要求」区块内', () => {
     const prompt = promptWith({ books: books(1) });
     const start = prompt.indexOf('<输出要求>');
@@ -72,22 +80,77 @@ describe('模板本身', () => {
   });
 });
 
-describe('libraryContext', () => {
-  it('0 本：如实说没有可检索的书', () => {
+describe('libraryContext（只列眼前的书）', () => {
+  it('0 本可检索：如实说没有可检索的书，也不指路查书架', () => {
     const prompt = promptWith({ books: [] });
     expect(prompt).toContain('本轮没有可检索的书');
     expect(prompt).not.toContain(' · id:');
+    expect(prompt).not.toContain('书架上的其他书不在此列');
   });
 
-  // 检索范围与范围解析解耦之后：清单列的是硬边界（全部可检索的书），本轮取材倾向
-  // 降级成一句建议。prompt 与运行时白名单仍必须说同一件事——列了就一定搜得动。
-  it('有取材偏好时：书照列全，另起一句「优先搜」而不是「只能搜」', () => {
+  it('阅读器情境：只列在读那本，带真 id', () => {
+    const prompt = promptWith({
+      books: [{ bookId: 'b1', title: '活着', author: '余华' }, { bookId: 'b2', title: '债' }],
+      environment: { kind: 'reader', bookTitle: '活着', bookId: 'b1', author: '余华' },
+    });
+    expect(prompt).toContain('用户正在读的这本书');
+    expect(prompt).toContain('- 《活着》（余华） · id:b1');
+    expect(prompt).not.toContain('id:b2');
+  });
+
+  it('主题情境：只列主题成员书，成员书落在展示清单之外也照样列得出来', () => {
+    const prompt = buildAgentSystemPrompt(
+      assembleTaskPacket({
+        ...BASE,
+        // 展示清单只有 b1，b41 只在全量索引里——沙箱是全量的，它必须列得出、也搜得动
+        books: [{ bookId: 'b1', title: '货币战争' }],
+        libraryIndex: [{ bookId: 'b1', title: '货币战争' }, { bookId: 'b41', title: '债' }],
+        environment: {
+          kind: 'workspace',
+          topicName: '货币史',
+          topicBookCount: 2,
+          topicBookTitles: ['货币战争', '债'],
+          topicBookIds: ['b1', 'b41'],
+        },
+        taskScope: { topicIds: [], bookIds: [], mode: 'library' },
+        retrievalGrant: { allowedBookIds: ['b1', 'b41'], preferredBookIds: [], webAllowed: true },
+      }),
+      { currentDateLine: 'D', softBookPreference: false },
+    );
+    expect(prompt).toContain('当前主题「货币史」下的书');
+    expect(prompt).toContain('- 《货币战争》 · id:b1');
+    expect(prompt).toContain('- 《债》 · id:b41');
+  });
+
+  it('书架页情境：一本都不列，只留查书架的指路句', () => {
+    const prompt = promptWith({ books: books(3), environment: { kind: 'bookshelf' } });
+    expect(prompt).not.toContain(' · id:');
+    expect(prompt).toContain('书架上的其他书不在此列');
+  });
+
+  it('三种情境都给 find_books 指路句；不再有偏好句与「书架上的其他书」清单', () => {
+    const environments: AgentEnvironment[] = [
+      { kind: 'reader', bookTitle: '书1', bookId: 'b1' },
+      { kind: 'workspace', topicName: 'T', topicBookCount: 1, topicBookIds: ['b1'] },
+      { kind: 'bookshelf' },
+    ];
+    for (const environment of environments) {
+      const prompt = promptWith({ books: books(3), environment });
+      expect(prompt).toContain('用 find_books 按书名/作者/关键词查到 bookId，再用 search_book 检索。');
+      expect(prompt).not.toContain('优先搜它');
+      expect(prompt).not.toContain('书架上的其他书：');
+      expect(prompt).not.toContain('未列出');
+    }
+  });
+
+  it('取材偏好不再出建议句：搜哪本是模型在循环里的判断', () => {
     const list = books(3);
     const prompt = buildAgentSystemPrompt(
       assembleTaskPacket({
         ...BASE,
         books: list,
         libraryOmitted: 7,
+        environment: { kind: 'reader', bookTitle: '书1', bookId: 'b1' },
         taskScope: { topicIds: [], bookIds: ['b2'], mode: 'explicit' },
         retrievalGrant: {
           allowedBookIds: list.map(book => book.bookId),
@@ -97,47 +160,10 @@ describe('libraryContext', () => {
       }),
       { currentDateLine: 'D', softBookPreference: false },
     );
-    // 三本都在取值域里：搜哪本由模型判断，不再由前置解析拍板
-    expect(prompt).toContain('- 《书1》 · id:b1');
-    expect(prompt).toContain('- 《书2》 · id:b2');
-    expect(prompt).toContain('- 《书3》 · id:b3');
-    expect(prompt).toContain('本轮的问题看起来指向 《书2》，检索时优先搜它');
-    expect(prompt).not.toContain('只能搜下面这些书');
-    // 硬边界不再收窄，未列出的那几本就该如实报数
-    expect(prompt).toContain('书架还有 7 本未列出');
-  });
-
-  it('偏好等于全集时不出建议句：那句话没有信息量，反而会让它不敢跨书比较', () => {
-    const list = books(3);
-    const prompt = buildAgentSystemPrompt(
-      assembleTaskPacket({
-        ...BASE,
-        books: list,
-        taskScope: { topicIds: [], bookIds: [], mode: 'library' },
-        retrievalGrant: {
-          allowedBookIds: list.map(book => book.bookId),
-          preferredBookIds: list.map(book => book.bookId),
-          webAllowed: true,
-        },
-      }),
-      { currentDateLine: 'D', softBookPreference: false },
-    );
     expect(prompt).not.toContain('优先搜它');
-  });
-
-  it('1 本：书名（作者）· 真实 bookId', () => {
-    const prompt = promptWith({ books: [{ bookId: 'b1', title: '活着', author: '余华' }] });
-    expect(prompt).toContain('- 《活着》（余华） · id:b1');
-    expect(prompt).not.toContain('未列出');
-  });
-
-  it('40 本逐行列出；有截断时尾注还有多少本未列出', () => {
-    const full = promptWith({ books: books(40) });
-    expect(full.match(/ · id:b\d+/g)).toHaveLength(40);
-    expect(full).not.toContain('未列出');
-
-    const truncated = promptWith({ books: books(40), libraryOmitted: 7 });
-    expect(truncated).toContain('（书架还有 7 本未列出。）');
+    expect(prompt).not.toContain('只能搜下面这些书');
+    // 书架剩下多少本不再报数：清单本身就不列了，报一个数只会让模型以为清单被截断
+    expect(prompt).not.toContain('书架还有 7 本未列出');
   });
 });
 
@@ -187,35 +213,8 @@ describe('environment', () => {
   });
 });
 
-describe('libraryContext 按主题分组', () => {
-  it('主题成员书单独成组，其余书归「书架上的其他书」', () => {
-    const prompt = promptWith({
-      books: [
-        { bookId: 'b1', title: '货币战争' },
-        { bookId: 'b9', title: '旧书' },
-        { bookId: 'b2', title: '债' },
-      ],
-      environment: {
-        kind: 'workspace',
-        topicName: '货币史',
-        topicBookCount: 2,
-        topicBookTitles: ['货币战争', '债'],
-        topicBookIds: ['b1', 'b2'],
-      },
-    });
-    expect(prompt).toContain('当前主题「货币史」下的书：\n- 《货币战争》 · id:b1\n- 《债》 · id:b2');
-    expect(prompt).toContain('书架上的其他书：\n- 《旧书》 · id:b9');
-  });
-
-  it('没有主题成员 id 时保持单组清单', () => {
-    const prompt = promptWith({ books: books(2) });
-    expect(prompt).not.toContain('当前主题');
-    expect(prompt).not.toContain('书架上的其他书');
-  });
-});
-
 describe('environmentFromFocus', () => {
-  it('单书阅读器焦点 → reader，作者从本次书目回查', () => {
+  it('单书阅读器焦点 → reader，书 id 从 ref 解出、作者从本次书目回查', () => {
     const env = environmentFromFocus(
       {
         currentBook: { ref: bookRef('b1'), label: '《活着》' },
@@ -223,7 +222,13 @@ describe('environmentFromFocus', () => {
       },
       [{ bookId: 'b1', title: '活着', author: '余华' }],
     );
-    expect(env).toEqual({ kind: 'reader', bookTitle: '活着', author: '余华', chapter: '第三章' });
+    expect(env).toEqual({
+      kind: 'reader',
+      bookTitle: '活着',
+      bookId: 'b1',
+      author: '余华',
+      chapter: '第三章',
+    });
   });
 
   it('主题工作台焦点 → workspace，成员书数取 mentionedResources，openBook 只作环境线索', () => {

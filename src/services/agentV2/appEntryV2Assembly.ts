@@ -41,6 +41,8 @@ export function createProductionAgentDriver(): AgentDriverService {
           currentTurnIndex: () => round - 1,
           searchableBookIds: input.packet.searchableBookIds,
           bookTitles: input.packet.bookTitles,
+          // 全量书目：prompt 里的清单是截断过的，find_books 翻的是这一份
+          libraryIndex: input.packet.libraryIndex,
           // 政策同时喂给 schema 裁剪与执行拦截：模型幻觉出未下发的联网工具时执行器也拒绝
           policy: input.packet.policy,
           // 导入沙箱：模型编出来的来源在这里被拦掉（import_denied），同 searchableBookIds 的定位

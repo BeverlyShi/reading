@@ -191,8 +191,8 @@ describe('工具政策', () => {
     expect(pipeline.model.calls.map(call => call.toolNames))
       // 这份 fixture 的问题里没有附件也没有链接 → 本轮没有可导入的东西 → 导入工具不下发
       .toEqual([
-        ['search_book', 'read_conversation'],
-        ['search_book', 'read_conversation'],
+        ['search_book', 'find_books', 'read_conversation'],
+        ['search_book', 'find_books', 'read_conversation'],
       ]);
     const systemPrompt = result.messages[0].content ?? '';
     expect(systemPrompt).toContain('- search_book');

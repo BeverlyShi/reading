@@ -118,6 +118,7 @@ describe('计划对拍', () => {
     expect(lab.packet.environment).toEqual({
       kind: 'reader',
       bookTitle: '活着',
+      bookId: BOOKS[0].bookId,
       author: '余华',
       chapter: '第十一章',
     });
@@ -238,7 +239,7 @@ describe('请求对拍', () => {
       onEvidence: () => {},
     });
 
-    expect(labModel.calls[0].toolNames).toEqual(['search_book', 'read_conversation']);
+    expect(labModel.calls[0].toolNames).toEqual(['search_book', 'find_books', 'read_conversation']);
     expect(labModel.calls[0].messages).toEqual(productionModel.calls[0].messages);
   });
 });

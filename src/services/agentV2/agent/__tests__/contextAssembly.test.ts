@@ -38,6 +38,31 @@ describe('assembleTaskPacket', () => {
     expect(packet.question).toBe('福贵最后剩下了什么？');
   });
 
+  // 全库索引是 find_books 的匹配底表：它必须与展示清单分开存，否则清单一截断，
+  // 第 41 本书连「查得到」都做不到
+  it('全库索引与展示清单分开冻结，走同一把归一尺子', () => {
+    const packet = assembleTaskPacket({
+      ...BASE,
+      books: [{ bookId: 'b1', title: '活着', author: '余华' }],
+      libraryIndex: [
+        { bookId: 'b1', title: ' 活着 ', author: ' 余华 ' },
+        { bookId: 'b1', title: '活着（重复）' },
+        { bookId: ' ', title: '空 id' },
+        { bookId: 'b41', title: '  ' },
+      ],
+    });
+    expect(packet.bookContext.books.map(book => book.bookId)).toEqual(['b1']);
+    expect(packet.libraryIndex).toEqual([
+      { bookId: 'b1', title: '活着', author: '余华' },
+      { bookId: 'b41', title: 'b41' },
+    ]);
+  });
+
+  it('不给全库索引即沿用展示书目（Lab / 单测没有第二份清单）', () => {
+    const packet = assembleTaskPacket(BASE);
+    expect(packet.libraryIndex).toEqual(packet.bookContext.books);
+  });
+
   // 检索沙箱与范围解析解耦之后最要紧的一条行为变化：范围收窄到一本，bookId 旋钮也不能消失。
   // 改造前 multiBook 按沙箱算，这种情形下 tools.ts 会把 bookId 参数整个从 schema 里摘掉——
   // 那时是对的（沙箱外搜不动），现在则会把「搜哪本」这个判断从模型手里夺走。
@@ -136,10 +161,13 @@ describe('assembleTaskPacket', () => {
 
 describe('buildAgentSystemPrompt', () => {
   it('单书写书名与作者，工具列表含联网工具，无软偏好行', () => {
-    const prompt = buildAgentSystemPrompt(assembleTaskPacket(BASE), {
-      currentDateLine: '2026-08-11（周二）',
-      softBookPreference: false,
-    });
+    const prompt = buildAgentSystemPrompt(
+      assembleTaskPacket({
+        ...BASE,
+        environment: { kind: 'reader', bookTitle: '活着', bookId: 'b1', author: '余华' },
+      }),
+      { currentDateLine: '2026-08-11（周二）', softBookPreference: false },
+    );
     expect(prompt).toContain('2026-08-11（周二）');
     expect(prompt).toContain('- 《活着》（余华） · id:b1');
     expect(prompt).toContain('search_web');
@@ -149,10 +177,17 @@ describe('buildAgentSystemPrompt', () => {
     expect(prompt).not.toContain('{{');
   });
 
-  it('多书逐本列出真实 bookId 供模型定向', () => {
+  // 主题情境列的是主题成员书：书目段的每一行都要带真 id，模型照抄就能调 search_book
+  it('主题成员书逐本列出真实 bookId 供模型定向', () => {
     const packet = assembleTaskPacket({
       ...BASE,
       books: [{ bookId: 'b1', title: '活着' }, { bookId: 'b2', title: '许三观卖血记' }],
+      environment: {
+        kind: 'workspace',
+        topicName: '苦难叙事',
+        topicBookCount: 2,
+        topicBookIds: ['b1', 'b2'],
+      },
       retrievalGrant: { allowedBookIds: ['b1', 'b2'],
       preferredBookIds: ['b1', 'b2'], webAllowed: true },
     });

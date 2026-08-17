@@ -6,8 +6,8 @@
  * 正文里的 [[cite:src_N]] 晋升成 Evidence 并渲染成 FinalAnswer。
  *
  * 与旧 research + Gate + Compose + Repair + Finalize 五段链的关系：那五段全部塌缩进这里的
- * 一个幂等 operation（`taskId:agent:0`）；此外只有本轮范围解析单独占一个（`taskId:scope:0`，
- * 它也调模型、也必须重放同一个结果）。中途没有第二个模型环节，因此也没有
+ * 一个幂等 operation（`taskId:agent:0`）；此外只有本轮沙箱冻结单独占一个（`taskId:scope:0`，
+ * 它查库、也必须重放同一个结果）。整条链只有一个模型环节，因此也没有
  * 「Gate 判失败 → 修一次 → 再判」这类跨状态往返——护栏在驱动器内，出口校验只打标不拦截。
  */
 
@@ -20,8 +20,6 @@ import {
   type FinalAnswer,
   type FrozenTask,
   type ResourceDescriptor,
-  type SummaryReferent,
-  type TaskScope,
 } from './protocol';
 import { annotateEnvSwitches, environmentTagOf } from './conversationEnv';
 import { operationId, runIdempotentOperation } from './operation';
@@ -44,7 +42,6 @@ import {
 import { buildAgentRunPlan, webAllowedFor } from './agent/runPlan';
 import { LIBRARY_LIST_LIMIT } from './agent/agentSystemPrompt';
 import { isSummaryUsable, trimRecentTurns } from './context/conversationMemory';
-import { allBuckets } from './summary/scopedBuckets';
 import { assertResolvedTaskScope, resolveTaskScopeFor } from './context/taskScopeWiring';
 import { createDriverEventAdapter, sandboxScopeSummary, summarizeToolArgs } from './agentRunEventAdapter';
 import { TOKEN_BUDGET } from './tokens';
@@ -85,6 +82,12 @@ export function isAgentRunBlocked(error: unknown): error is AgentRunBlockedError
 const RECENT_TURNS_LOAD_LIMIT = 60;
 
 /**
+ * 全库索引的取数上限：没有上限，只是 listLibraryResources 的形参要一个数。书架再长也要取全——
+ * find_books 的存在意义就是让清单之外那些书够得着，索引跟着清单一起截断等于工具白加。
+ */
+const LIBRARY_INDEX_LIMIT = Number.MAX_SAFE_INTEGER;
+
+/**
  * 本次可检索的书 = 环境相关书 ∪ 全库可检索书（C.1）。
  *
  * 两段式的理由：范围判断内化进 agent 之后，焦点派生的那几本只是「用户此刻在看什么」的
@@ -92,7 +95,9 @@ const RECENT_TURNS_LOAD_LIMIT = 60;
  * 焦点书排在前面（模型看清单时的第一眼），全库清单按最近阅读倒序补在后面，重复的由
  * assembleTaskPacket 按 bookId 去重。
  */
-async function booksFor(task: FrozenTask): Promise<{ books: AgentBookRef[]; libraryOmitted: number }> {
+async function booksFor(
+  task: FrozenTask,
+): Promise<{ books: AgentBookRef[]; libraryIndex: AgentBookRef[]; libraryOmitted: number }> {
   const scope = task.contract.resolvedScope;
   const resources: ResourceDescriptor[] = await resolveResources({
     targets: scope.status === 'resolved' ? scope.targets : [],
@@ -117,17 +122,26 @@ async function booksFor(task: FrozenTask): Promise<{ books: AgentBookRef[]; libr
     push({ bookId: parsed.id, title: resource.label });
   }
 
-  const library = await listLibraryResources(LIBRARY_LIST_LIMIT);
+  // 一次取全、就地切两份：清单进 prompt（受 LIBRARY_LIST_LIMIT 截断），全量进 libraryIndex
+  // 供 find_books 匹配。不分两次调——listLibraryResources 每次都要把整个书架连封面搬进内存。
+  const library = await listLibraryResources(LIBRARY_INDEX_LIMIT);
+  const libraryIndex: AgentBookRef[] = [];
   for (const resource of library.resources) {
     const parsed = parseRef(resource.ref);
     if (!parsed || parsed.kind !== 'book') continue;
-    push({
+    const book: AgentBookRef = {
       bookId: parsed.id,
       title: resource.label,
       ...(resource.author ? { author: resource.author } : {}),
-    });
+    };
+    libraryIndex.push(book);
+    if (libraryIndex.length <= LIBRARY_LIST_LIMIT) push({ ...book });
   }
-  return { books, libraryOmitted: library.omitted };
+  return {
+    books,
+    libraryIndex,
+    libraryOmitted: Math.max(0, libraryIndex.length - LIBRARY_LIST_LIMIT),
+  };
 }
 
 /**
@@ -248,11 +262,9 @@ function lastQaPairOf(turns: readonly ConversationTurn[]): AgentQaPair | undefin
  * 回灌前按 env 列插入环境切换标注（conversationEnv.annotateEnvSwitches）：会话键全局唯一
  * 之后，二十轮旧对话逐字回灌时模型看不出「用户已经换了主题」，「这个主题」只能落回旧书。
  *
- * 顺带返回摘要里的指代索引 referents：范围解析（§4.3）判断对话指代（「刚才那本」）要用它，
- * 而摘要在这里已经读过一次——为它再查一次库只是多一次往返。
- *
- * envChanged 一并回吐（先按页面环境算）：它的最终判据要等范围解析出来才定得下（见
- * envChangedFor），而范围解析又要吃这里的 referents / recentTurns，顺序上只能先算后修。
+ * 换过环境就把摘要标成 envChanged（剥离判据在 SessionSummaryProvider 侧读它）：判据只有
+ * 页面环境这一条——前置范围解析没了之后，「用户明说要旧主题的资料」不再有代码可读的信号，
+ * 那种追问由模型在循环里自己用 read_conversation 捞回来。
  *
  * lastQaPair 同样在这里派生：它要的原文就在这份轮次里（截断与环境标注之前的那一份）。
  *
@@ -264,8 +276,6 @@ async function recalledMemoriesFor(
   researchSessionId: string,
 ): Promise<{
   memories: AgentRecalledMemories;
-  referents: SummaryReferent[];
-  envChanged: boolean;
   lastQaPair: AgentQaPair | undefined;
 }> {
   const conversationId = task.request.conversationId;
@@ -311,37 +321,8 @@ async function recalledMemoriesFor(
         currentEnv,
       ),
     },
-    // 换过环境就不给 referents，同 summaryDigest 的口径：它们是把指代拉向旧对象的力量本身，
-    // 拿它去解析「这个主题」只会把范围定回上一个主题的书
-    //
-    // 全局桶与各 scope 桶的指代**一起给**（§4.2）：这一步正是在解析本轮范围，范围还没定下来，
-    // 按范围先筛一遍是循环论证；漏给某个桶的指代只会让「刚才那本」解析不出来。
-    referents: envChanged
-      ? []
-      : (usableSummary ? allBuckets(usableSummary.state).flatMap(bucket => bucket.referents) : []),
-    envChanged,
     lastQaPair: lastQaPairOf(turns),
   };
-}
-
-/**
- * envChanged 的最终判据（P1-3）：页面环境变了 **且** 本轮范围不是用户明说的。
- *
- * 只看页面会误伤显式提问：用户人在主题 C 的页面上说「把主题 A 和 B 的观点综合起来」，范围
- * 已经正确解析成 explicit [A,B]，可 currentEnv（C）与摘要环境不同，historicalGoal 与 referents
- * 照样被剥掉——用户已经把要哪些资料说死了，他停在哪一页与该带哪些记忆无关。
- * current_environment / library 仍按页面判：那两种模式下范围本来就是从「用户在哪」推出来的，
- * 换了环境就是换了话题。
- */
-function envChangedFor(envChanged: boolean, mode: TaskScope['mode']): boolean {
-  return envChanged && mode !== 'explicit';
-}
-
-/** envChanged 定案后回填进召回槽（摘要投影的剥离判据在 Provider 侧读它） */
-function withEnvChanged(memories: AgentRecalledMemories, envChanged: boolean): AgentRecalledMemories {
-  return memories.summary
-    ? { ...memories, summary: { ...memories.summary, envChanged } }
-    : memories;
 }
 
 /**
@@ -392,19 +373,19 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
         conversationId: task.request.conversationId,
         contract: task.contract,
       });
-      // 取书 / 取记忆 / 取大纲互不相干，并行跑；范围解析仍排在它们之后——它吃的正是前两份产出
+      // 取书 / 取记忆 / 取大纲互不相干，并行跑；沙箱冻结排在取书之后——它吃的正是全量书目
       const [
-        { books, libraryOmitted },
-        { memories, referents, envChanged, lastQaPair },
+        { books, libraryIndex, libraryOmitted },
+        { memories, lastQaPair },
         outline,
       ] = await Promise.all([
         booksFor(task),
         recalledMemoriesFor(task, session.researchSessionId),
         outlineContextFor(task),
       ]);
-      // 范围解析自己走一个幂等 operation：它要调一次模型、要查一遍项目表，而重放时
-      // referents / 近期原文都已经变了，重算很可能解析出另一个沙箱——同一 operationId
-      // 必须拿到同一个范围，否则幂等重跑会给出另一份答案（见 protocol/contextCompiler.ts）
+      // 沙箱冻结仍自己走一个幂等 operation：它要查一遍项目表，而主题成员随时可能被用户改动，
+      // 重放时重查很可能拿到另一份成员映射——同一 operationId 必须拿到同一个范围，
+      // 否则幂等重跑会给出另一份答案（见 protocol/contextCompiler.ts）
       const scope = await runIdempotentOperation({
         repository: services.repository,
         task,
@@ -415,33 +396,19 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
         now,
         validate: assertResolvedTaskScope,
         execute: () => resolveTaskScopeFor(
-          {
-            question: task.request.userMessage,
-            ...(task.request.focus ? { focus: task.request.focus } : {}),
-            webAllowed: webAllowedFor(task.contract.sourceConstraint.mode),
-          },
-          books,
-          referents,
-          memories.recentTurns,
+          { webAllowed: webAllowedFor(task.contract.sourceConstraint.mode) },
+          libraryIndex,
         ),
-      });
-      const recalledMemories = withEnvChanged(memories, envChangedFor(envChanged, scope.scope.mode));
-      traceV2AgentLoop(session.researchSessionId, {
-        stage: 'task_scope',
-        scope: scope.scope,
-        grant: scope.grant,
-        reason: scope.reason,
-        rejectedIds: scope.rejectedIds,
-        degraded: scope.degraded,
       });
       await recordMessageScope(task, scope.scope);
       const { packet, softBookPreference } = buildAgentRunPlan({
         question: task.request.userMessage,
         books,
+        libraryIndex,
         ...(task.request.focus ? { focus: task.request.focus } : {}),
         libraryOmitted,
         ...(lastQaPair ? { lastQaPair } : {}),
-        recalledMemories,
+        recalledMemories: memories,
         taskScope: scope.scope,
         retrievalGrant: scope.grant,
         knownTopicIds: scope.knownTopicIds,

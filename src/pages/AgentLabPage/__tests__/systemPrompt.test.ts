@@ -32,6 +32,8 @@ function labPacket() {
   return assembleTaskPacket({
     question: '福贵最后剩下什么？',
     books: [{ bookId: 'b1', title: '活着', author: '余华' }],
+    // 书目段只列眼前的书，Lab 自由模式按单书阅读器口径拼（同 labEnvironment）
+    environment: { kind: 'reader', bookTitle: '活着', bookId: 'b1', author: '余华' },
     taskScope: { topicIds: [], bookIds: [], mode: 'library' },
     retrievalGrant: { allowedBookIds: ['b1'],
     preferredBookIds: ['b1'], webAllowed: true },

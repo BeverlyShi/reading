@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildAgentTools,
   FETCH_URL,
+  FIND_BOOKS,
   IMPORT_TO_BOOKSHELF,
   READ_CONVERSATION,
   READ_OUTLINE,
@@ -30,7 +31,7 @@ function schemas(policy: {
 describe('buildAgentTools', () => {
   it('默认只暴露 agent loop 的检索工具 + 会话回查，不再暴露 Probe/Decision 工具', () => {
     const names = schemas({ webAllowed: true, multiBook: true }).map(tool => tool.function.name);
-    expect(names).toEqual([SEARCH_BOOK, SEARCH_WEB, FETCH_URL, READ_CONVERSATION, IMPORT_TO_BOOKSHELF]);
+    expect(names).toEqual([SEARCH_BOOK, FIND_BOOKS, SEARCH_WEB, FETCH_URL, READ_CONVERSATION, IMPORT_TO_BOOKSHELF]);
     expect(names).not.toContain('begin_research');
     expect(names).not.toContain('answer_direct');
     expect(names).not.toContain('request_clarification');
@@ -38,7 +39,7 @@ describe('buildAgentTools', () => {
 
   it('book_only 从模型可见工具面移除联网搜索与抓页，会话回查仍在', () => {
     expect(schemas({ webAllowed: false, multiBook: true }).map(tool => tool.function.name))
-      .toEqual([SEARCH_BOOK, READ_CONVERSATION, IMPORT_TO_BOOKSHELF]);
+      .toEqual([SEARCH_BOOK, FIND_BOOKS, READ_CONVERSATION, IMPORT_TO_BOOKSHELF]);
   });
 
   it('有目标研究主题才下发大纲两件工具', () => {
