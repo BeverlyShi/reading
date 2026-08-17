@@ -2,13 +2,15 @@
  * AgentLabPage/SystemPromptPanel.tsx — 控制条下方的可折叠面板：编辑 system prompt 模板 + 预设管理
  *
  * 受控组件：模板文本、当前预设名都由 AgentLabPage 持有（跑 agent、导出 Trace 都要用到同一份
- * 状态），本组件只负责渲染与交互，不自己管数据源的真值。
+ * 状态），本组件只负责渲染与交互，不自己管数据源的真值。另存为的名称草稿、删除的二次确认是
+ * 瞬时交互状态，只活在本组件里——Tauri WebView 不支持 window.prompt/confirm，这两步确认只能
+ * 用面板内联 UI 做。
  *
  * 生产口径开着时整块只读：那时跑的必须是生产模板本身，能编辑就意味着「Lab 与生产同题逐字
  * 相同」这句话随时可能不成立。
  */
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { cn } from '@/lib/utils';
 import type { LastRealRunPrompt } from '@/services/agentV2/agent/promptOverride';
 import { DEFAULT_PRESET_NAME, DEFAULT_SYSTEM_PROMPT_TEMPLATE, type PromptPreset } from './systemPrompt';
@@ -83,7 +85,7 @@ export function SystemPromptPanel({
   lastRealRun: LastRealRunPrompt | null;
   onSelectPreset: (name: string) => void;
   onRestore: () => void;
-  onSaveAs: () => void;
+  onSaveAs: (name: string) => void;
   onDelete: () => void;
   onActivate: () => void;
   onDeactivate: () => void;
@@ -91,8 +93,57 @@ export function SystemPromptPanel({
 }) {
   const stale = presets.find(p => p.name === presetName)?.stale === true;
 
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const [deleteArmed, setDeleteArmed] = useState(false);
+
+  const draft = draftName.trim();
+  const draftIsDefault = draft === DEFAULT_PRESET_NAME;
+  const draftExists = presets.some(p => p.name === draft);
+
+  function resetPresetActions() {
+    setSaveOpen(false);
+    setDraftName('');
+    setDeleteArmed(false);
+  }
+
+  function toggleSaveRow() {
+    setDeleteArmed(false);
+    if (saveOpen) {
+      setSaveOpen(false);
+      setDraftName('');
+      return;
+    }
+    setDraftName(presetName === DEFAULT_PRESET_NAME ? '' : presetName);
+    setSaveOpen(true);
+  }
+
+  function confirmSave() {
+    if (!draft || draftIsDefault) return;
+    onSaveAs(draft);
+    setSaveOpen(false);
+    setDraftName('');
+  }
+
+  /** 两步确认：第一次点只是「上膛」，第二次点才真删 */
+  function handleDeleteClick() {
+    setSaveOpen(false);
+    setDraftName('');
+    if (!deleteArmed) {
+      setDeleteArmed(true);
+      return;
+    }
+    setDeleteArmed(false);
+    onDelete();
+  }
+
   return (
-    <details className="shrink-0 border-b border-border">
+    <details
+      className="shrink-0 border-b border-border"
+      onToggle={e => {
+        if (!e.currentTarget.open) resetPresetActions();
+      }}
+    >
       <summary className="cursor-pointer select-none px-4 py-2 text-xs font-medium text-muted-foreground hover:bg-accent">
         System Prompt
         {locked && <span className="ml-1.5 text-muted-foreground">（生产口径：= 生产模板，只读）</span>}
@@ -132,7 +183,10 @@ export function SystemPromptPanel({
               className="border rounded px-2 py-1 bg-background text-xs disabled:opacity-50"
               value={presetName}
               disabled={locked}
-              onChange={e => onSelectPreset(e.target.value)}
+              onChange={e => {
+                resetPresetActions();
+                onSelectPreset(e.target.value);
+              }}
             >
               {presets.map(p => (
                 <option key={p.name} value={p.name}>{p.name}{p.stale ? '（旧模板）' : ''}</option>
@@ -147,19 +201,33 @@ export function SystemPromptPanel({
             恢复默认
           </button>
           <button
-            onClick={onSaveAs}
+            onClick={toggleSaveRow}
             disabled={locked}
-            className="text-xs px-2.5 py-1 rounded border border-border disabled:opacity-40 hover:bg-accent"
+            className={cn(
+              'text-xs px-2.5 py-1 rounded border border-border disabled:opacity-40 hover:bg-accent',
+              saveOpen && 'bg-accent',
+            )}
           >
             另存为预设
           </button>
           <button
-            onClick={onDelete}
+            onClick={handleDeleteClick}
             disabled={locked || presetName === DEFAULT_PRESET_NAME}
-            className="text-xs px-2.5 py-1 rounded border border-border disabled:opacity-40 hover:bg-accent"
+            className={cn(
+              'text-xs px-2.5 py-1 rounded border border-border disabled:opacity-40 hover:bg-accent',
+              deleteArmed && 'border-destructive/40 text-destructive',
+            )}
           >
-            删除预设
+            {deleteArmed ? `确认删除「${presetName}」？` : '删除预设'}
           </button>
+          {deleteArmed && (
+            <button
+              onClick={() => setDeleteArmed(false)}
+              className="text-xs px-2 py-0.5 rounded border border-border hover:bg-accent"
+            >
+              取消
+            </button>
+          )}
           {/* 设为生效：把编辑区里这一份交给真实 app 的下一次运行（Lab 沙盒跑什么与它无关） */}
           <button
             onClick={onActivate}
@@ -169,6 +237,43 @@ export function SystemPromptPanel({
             设为生效（真实 app）
           </button>
         </div>
+
+        {/* 另存为的名称输入：覆盖已有预设不再二次确认，按钮文案本身就是确认 */}
+        {saveOpen && !locked && (
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              className="flex-1 min-w-[12rem] border rounded px-2 py-1 bg-background text-xs"
+              value={draftName}
+              placeholder="预设名称"
+              autoFocus
+              spellCheck={false}
+              onChange={e => setDraftName(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') confirmSave();
+                if (e.key === 'Escape') toggleSaveRow();
+              }}
+            />
+            <button
+              onClick={confirmSave}
+              disabled={!draft || draftIsDefault}
+              className={cn(
+                'text-xs px-2.5 py-1 rounded border border-border disabled:opacity-40 hover:bg-accent',
+                draftExists && !draftIsDefault && 'border-warning/40 text-warning',
+              )}
+            >
+              {draftExists && !draftIsDefault ? '覆盖已有预设' : '确认保存'}
+            </button>
+            <button
+              onClick={toggleSaveRow}
+              className="text-xs px-2.5 py-1 rounded border border-border hover:bg-accent"
+            >
+              取消
+            </button>
+            {draftIsDefault && (
+              <span className="text-[11px] text-warning">「默认」预设不可覆盖，请换个名字</span>
+            )}
+          </div>
+        )}
 
         {!locked && stale && (
           <details className="rounded border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-[11px] text-warning">

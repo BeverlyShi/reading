@@ -304,17 +304,8 @@ export function AgentLabPage() {
     setActivePresetName(null);
   }
 
-  function handleSaveAsPreset() {
-    const input = window.prompt('预设名称', presetName === DEFAULT_PRESET_NAME ? '' : presetName);
-    if (!input) return;
-    const name = input.trim();
-    if (!name) return;
-    if (name === DEFAULT_PRESET_NAME) {
-      window.alert('「默认」预设不可覆盖，请换个名字。');
-      return;
-    }
-    const exists = presets.some(p => p.name === name);
-    if (exists && !window.confirm(`预设「${name}」已存在，是否覆盖？`)) return;
+  /** 名称校验与覆盖确认都在面板里做完了（Tauri WebView 没有原生弹窗），这里只落盘 */
+  function handleSaveAsPreset(name: string) {
     savePreset(name, promptTemplate, outlineSection);
     setPresets(listPresets());
     setPresetName(name);
@@ -322,7 +313,6 @@ export function AgentLabPage() {
 
   function handleDeletePreset() {
     if (presetName === DEFAULT_PRESET_NAME) return;
-    if (!window.confirm(`确定删除预设「${presetName}」？`)) return;
     deletePreset(presetName);
     setPresets(listPresets());
     setPresetName(DEFAULT_PRESET_NAME);
