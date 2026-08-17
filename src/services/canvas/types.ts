@@ -211,7 +211,14 @@ export interface CanvasMaterial {
   id: string;
   /** 所支撑的观点（簇 id）——材料不脱离观点独立存在，也不单独进待整理区。 */
   clusterId: string;
+  /** 积木压平出来的纯文本（写入时自动生成）：文章生成、向量召回等下游读它，不读积木。 */
   content: string;
+  /**
+   * 材料的积木（大纲 2.0 批次二）：一条材料 = 一个主题 = 一个积木，title 即主题标题。
+   * 落 block_json，是内容的**事实源**；读取侧永远有值（存量行 / 坏 JSON 降级为文本积木），
+   * 写入侧可缺省——只给 content 的纯文本调用方照旧可用（block_json 留空即文本积木）。
+   */
+  block?: Section;
   /** 材料对观点的作用；null = 未标注。仅用于组织与呈现，不代表内容形态。 */
   role: MaterialRole | null;
   /** 归纳自哪条问答消息（ai_conversations.id）；null = 用户手加 / 追不到出处。 */

@@ -14,6 +14,7 @@
  */
 
 import { fnv1a } from '../agentV2/research/actionId';
+import type { MaterialBlockInput } from './materialBlock';
 import type { ClusterNodeKind, MaterialRole, RelationshipType } from './types';
 
 /**
@@ -88,6 +89,11 @@ export const CREATE_NODE_OP_TYPES: CanvasChangeOpType[] = ['create_claim', 'crea
 export interface CanvasChangeOpContent {
   /** 观点陈述 / 问题陈述 / 章节标题 / 材料正文。 */
   text?: string;
+  /**
+   * 材料的积木（补充 / 改写 / 融合材料）：主题标题 + 五种形态之一，是材料内容的事实源；
+   * content 纯文本由它压平生成。结构填坏了降级为文本积木，不整批驳回（本期既定决策）。
+   */
+  block?: MaterialBlockInput;
   /** 材料角色（证据 / 例子 / 定义 / 机制 / 步骤）。 */
   role?: MaterialRole;
   /** 语义关系类型（create_relationship）。 */

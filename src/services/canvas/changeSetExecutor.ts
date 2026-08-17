@@ -36,6 +36,7 @@ import {
 } from './changeSetStore';
 import { deleteEdge, insertEdge } from './edges';
 import { deleteIsland, insertIsland, updateIslandOrderIndex } from './islands';
+import { flattenMaterialBlock, normalizeMaterialBlock } from './materialBlock';
 import { toIsland, toMaterial, type IslandRow, type MaterialRow } from './mappers';
 import {
   deleteMaterial, insertMaterial, updateMaterialCluster, updateMaterialContent, MATERIAL_ORDER_GAP,
@@ -47,7 +48,7 @@ import {
 } from './outlineOps';
 import type {
   CanvasChangeOp, CanvasChangeRisk, CanvasChangeSet, CanvasMaterial, ClusterNodeKind,
-  MaterialRole, RelationshipType,
+  MaterialRole, RelationshipType, Section,
 } from './types';
 
 // ── 对外契约 ───────────────────────────────────────────────────────────────────
@@ -120,12 +121,17 @@ type ResolvedOp =
   | { op: 'convert_node_kind'; clusterId: string; nodeKind: ClusterNodeKind }
   | {
     op: 'append_material';
-    materialId: string; clusterId: string; content: string; role: MaterialRole | null;
+    materialId: string; clusterId: string; content: string; block: Section | null;
+    role: MaterialRole | null;
     sourceMessageId: string | null; orderIndex: number; createdAt: number;
   }
-  | { op: 'merge_materials'; clusterId: string; keepMaterialId: string; dropMaterialIds: string[]; content: string }
+  | {
+    op: 'merge_materials';
+    clusterId: string; keepMaterialId: string; dropMaterialIds: string[];
+    content: string; block: Section | null;
+  }
   | { op: 'move_material'; materialId: string; clusterId: string; orderIndex: number }
-  | { op: 'rewrite_material'; materialId: string; content: string }
+  | { op: 'rewrite_material'; materialId: string; content: string; block: Section | null }
   | {
     op: 'move_node' | 'move_to_inbox' | 'reorder_node';
     clusterId: string; islandId: string | null; parentClusterId: string | null; sortKey: number;
@@ -412,6 +418,8 @@ function resolvePlan(
   return plan.operations.map((operation, seq): OpPayload => {
     const riskNote = riskNotes[seq] ?? '';
     const text = operation.content?.text?.trim() ?? '';
+    // 材料内容：积木优先（事实源），结构填坏了降级成文本积木（正文取 content.text，没有就捞积木里的文字）
+    const block = normalizeMaterialBlock(operation.content?.block, text);
     const resolved = ((): ResolvedOp => {
       switch (operation.op) {
         case 'create_chapter': {
@@ -472,7 +480,8 @@ function resolvePlan(
             op: 'append_material',
             materialId,
             clusterId,
-            content: text,
+            content: block ? flattenMaterialBlock(block) : text,
+            block,
             role: operation.content?.role ?? null,
             sourceMessageId: operation.content?.sourceMessageId ?? plan.sourceMessageIds[0] ?? null,
             orderIndex: materialCursor.next(clusterId),
@@ -491,8 +500,10 @@ function resolvePlan(
             clusterId: ordered[0].clusterId,
             keepMaterialId: keep,
             dropMaterialIds: ordered.map(m => m.id).filter(id => id !== keep),
-            // 模型给了融合文本就用它；没给则确定性拼接（顺序即材料原顺序），绝不在执行期调模型
-            content: text || ordered.map(m => m.content).join('\n\n'),
+            // 模型给了融合后的积木 / 正文就用它；没给则确定性拼接（顺序即材料原顺序，落文本积木），
+            // 绝不在执行期调模型
+            content: block ? flattenMaterialBlock(block) : (text || ordered.map(m => m.content).join('\n\n')),
+            block,
           };
         }
         case 'move_material': {
@@ -505,7 +516,12 @@ function resolvePlan(
           };
         }
         case 'rewrite_material':
-          return { op: 'rewrite_material', materialId: operation.targetId!, content: text };
+          return {
+            op: 'rewrite_material',
+            materialId: operation.targetId!,
+            content: block ? flattenMaterialBlock(block) : text,
+            block,
+          };
         case 'move_node':
         case 'move_to_inbox': {
           const placement = operation.parentRef
@@ -683,6 +699,7 @@ async function applyResolvedOp(resolved: ResolvedOp): Promise<void> {
         id: resolved.materialId,
         clusterId: resolved.clusterId,
         content: resolved.content,
+        ...(resolved.block ? { block: resolved.block } : {}),
         role: resolved.role,
         sourceMessageId: resolved.sourceMessageId,
         origin: 'ai',
@@ -691,14 +708,14 @@ async function applyResolvedOp(resolved: ResolvedOp): Promise<void> {
       });
       return;
     case 'merge_materials':
-      await updateMaterialContent(resolved.keepMaterialId, resolved.content);
+      await updateMaterialContent(resolved.keepMaterialId, resolved.content, resolved.block);
       for (const id of resolved.dropMaterialIds) await deleteMaterial(id);
       return;
     case 'move_material':
       await updateMaterialCluster(resolved.materialId, resolved.clusterId, resolved.orderIndex);
       return;
     case 'rewrite_material':
-      await updateMaterialContent(resolved.materialId, resolved.content);
+      await updateMaterialContent(resolved.materialId, resolved.content, resolved.block);
       return;
     case 'move_node':
     case 'move_to_inbox':

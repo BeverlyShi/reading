@@ -15,6 +15,7 @@ import {
   type CanvasChangeOpType, type CanvasChangePlan,
 } from './changePlan';
 import type { OutlineSnapshot } from './changeSetStore';
+import { flattenMaterialBlock, normalizeMaterialBlock } from './materialBlock';
 import { REL_TYPES, type CanvasCluster } from './types';
 
 /** 计划内新建对象的类型——引用位置要求什么类型，靠它对账。 */
@@ -185,6 +186,15 @@ export function validateChangePlan(
       return true;
     };
     const text = operation.content?.text?.trim() ?? '';
+    /**
+     * 材料写得出内容吗：正文或积木有一个能出文字就算。积木**结构**填错不驳回（降级为文本积木
+     * 保住内容，本期既定决策）；只有两处都空 = 这条操作根本没内容可写，才按缺字段驳回。
+     */
+    const materialText = (): string => {
+      if (text) return text;
+      const block = normalizeMaterialBlock(operation.content?.block);
+      return block ? flattenMaterialBlock(block) : '';
+    };
 
     switch (op) {
       case 'create_chapter':
@@ -225,7 +235,8 @@ export function validateChangePlan(
       }
       case 'append_material':
         need(!!operation.ref, 'missing_field', '缺少 ref：新建对象必须给一个计划内临时代号。');
-        need(!!text, 'missing_field', '缺少 content.text：材料正文不能为空。');
+        need(!!materialText(), 'missing_field',
+          '缺少材料内容：content.block（带主题标题的积木）或 content.text 至少要给一个。');
         if (need(!!operation.parentRef, 'missing_field', '缺少 parentRef：材料必须挂在某个观点下。')) {
           resolveRef(operation.parentRef!, 'parentRef', ['cluster']);
         }
@@ -273,7 +284,8 @@ export function validateChangePlan(
           reject(seq, op, 'target_not_found',
             `第 ${seq + 1} 条（${label}）的 targetId「${operation.targetId}」不是本研究主题里的一条材料。`);
         }
-        need(!!text, 'missing_field', '缺少 content.text：改写后的材料正文不能为空。');
+        need(!!materialText(), 'missing_field',
+          '缺少改写后的材料内容：content.block（带主题标题的积木）或 content.text 至少要给一个。');
         break;
       }
       case 'move_node':

@@ -9,6 +9,7 @@ import type {
   CanvasChangeSetStatus, CanvasChangeOpStatus, CanvasChangeRisk,
 } from './types';
 import { parseNodeDetail } from './detail';
+import { materialBlockOf } from './materialBlock';
 
 export interface ClusterRow {
   id: string; book_id: string | null; project_id: string | null;
@@ -55,6 +56,8 @@ export interface MaterialRow {
   id: string; cluster_id: string; content: string;
   role: string | null; source_message_id: string | null; origin: string | null;
   order_index: number | null; created_at: number;
+  /** v80 积木 JSON；存量行为空（语义上就是一块文本积木）。 */
+  block_json?: string | null;
 }
 
 export interface ChangeSetRow {
@@ -138,6 +141,8 @@ export const toIsland = (r: IslandRow): CanvasIsland => ({
 });
 export const toMaterial = (r: MaterialRow): CanvasMaterial => ({
   id: r.id, clusterId: r.cluster_id, content: r.content,
+  // 积木是事实源；空列 / 坏 JSON 降级为文本积木（存量材料本来就是纯文本，读取永不抛错）
+  block: materialBlockOf(r.block_json, r.content),
   role: toMaterialRole(r.role), sourceMessageId: r.source_message_id,
   origin: toNodeOrigin(r.origin), orderIndex: r.order_index ?? null, createdAt: r.created_at,
 });

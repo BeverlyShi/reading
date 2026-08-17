@@ -289,13 +289,73 @@ function submitCanvasChangePlanTool(): object {
                   properties: {
                     text: {
                       type: 'string',
-                      description: '观点陈述 / 问题陈述 / 章节标题 / 材料正文；'
-                        + '改写材料填改写后的正文，融合材料可在这里给出融合后的正文（不给则由系统按原顺序拼接）',
+                      description: '观点陈述 / 问题陈述 / 章节标题；'
+                        + '材料类操作（补充 / 改写 / 融合材料）优先用 block 给结构化内容，'
+                        + '只有实在没有结构可言时才退回这里填一段纯文本',
+                    },
+                    block: {
+                      type: 'object',
+                      description:
+                        '材料的内容积木（补充材料 / 改写材料 / 融合材料时给）：一条材料 = 一个主题 = 一个积木。'
+                        + '选型看内容自身的结构——有先后 / 因果的链条 → timeline；并列的支撑点 → list；'
+                        + '两方或多方对照 → table；原文措辞本身有价值 → quote；其余成段论述、以及拿不准 → text。'
+                        + '融合材料时这里给的是融合后的**完整积木**（不给则由系统按原顺序拼接两条原文）。'
+                        + '结构填得不完整不会整批驳回，系统会降级成文本积木保住内容——但那样就丢了形态，能填对就填对。',
+                      properties: {
+                        type: {
+                          type: 'string',
+                          enum: ['text', 'list', 'table', 'timeline', 'quote'],
+                          description: '积木形态：文本 / 清单 / 对比表 / 时间线 / 引用',
+                        },
+                        title: {
+                          type: 'string',
+                          description:
+                            '材料的主题标题（必填，≤12 字的名词短语，如「兴奋剂—镇静剂循环」）。'
+                            + '它是这条材料讲的那一个主题，也是你下次判断「新内容并入哪条材料」的比对依据',
+                        },
+                        content: {
+                          type: 'string',
+                          description: '正文：type=text 时是一段论述（≤120 字），type=quote 时是原文摘录',
+                        },
+                        items: {
+                          type: 'array',
+                          description: 'type=list 的并列条目，2~10 条，每条 ≤40 字',
+                          items: { type: 'string' },
+                        },
+                        headers: {
+                          type: 'array',
+                          description: 'type=table 的表头，≤4 列',
+                          items: { type: 'string' },
+                        },
+                        rows: {
+                          type: 'array',
+                          description: 'type=table 的数据行，≤8 行；每行的格数与 headers 对齐',
+                          items: { type: 'array', items: { type: 'string' } },
+                        },
+                        steps: {
+                          type: 'array',
+                          description: 'type=timeline 的步骤，2~10 步，按先后排列',
+                          items: {
+                            type: 'object',
+                            properties: {
+                              time: { type: 'string', description: '时间 / 阶段；没有就留空串' },
+                              label: { type: 'string', description: '这一步的内容，≤40 字' },
+                            },
+                            required: ['label'],
+                          },
+                        },
+                        loop: {
+                          type: 'string',
+                          description: 'type=timeline 的回环说明：链末又回到链首时才给（如「睡眠更差，回到白天更疲惫」）',
+                        },
+                        source: { type: 'string', description: 'type=quote 的出处（可选）' },
+                      },
+                      required: ['type', 'title'],
                     },
                     role: {
                       type: 'string',
                       enum: MATERIAL_ROLES,
-                      description: '材料对观点的作用（补材料时可给）',
+                      description: '材料对观点的作用（补材料时可给）；与 block 的形态正交，别用形态倒推角色',
                     },
                     relationType: {
                       type: 'string',
@@ -306,7 +366,8 @@ function submitCanvasChangePlanTool(): object {
                     toRef: { type: 'string', description: '关系 / 引用的另一端：既有观点 id 或计划内临时代号' },
                     materialIds: {
                       type: 'array',
-                      description: '要融合的材料 id（至少两条，须同属一个观点）',
+                      description: '要融合的材料 id（至少两条，须同属一个观点，且说的是同一个主题）；'
+                        + '融合后的内容用 block 给出一个完整积木，由 targetId 指定的那条承接',
                       items: { type: 'string' },
                     },
                     nodeKind: {

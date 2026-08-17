@@ -543,6 +543,120 @@ describe('撤销', () => {
     )).toBe(0);
   });
 
+  it('AC-补充材料带积木：积木落 block_json、content 落压平文本，撤销后整条消失', async () => {
+    const { topicId, chapterId } = await makeTopic('material-block');
+
+    const result = await submit({
+      topicId,
+      basedOnVersion: 0,
+      sourceMessageIds: ['msg-1'],
+      operations: [
+        { op: 'create_claim', ref: 'c1', parentRef: chapterId, content: { text: '兴奋剂与镇静剂互相加剧' }, reason: '新增' },
+        {
+          op: 'append_material', ref: 'm1', parentRef: 'c1',
+          content: {
+            role: 'mechanism',
+            block: {
+              type: 'timeline',
+              title: '兴奋剂—镇静剂循环',
+              steps: [{ time: '白天', label: '靠咖啡因强撑专注' }, { time: '晚上', label: '靠酒精求入睡' }],
+              loop: '睡眠更差，回到白天更疲惫',
+            },
+          },
+          reason: '这段回答讲的是一个循环',
+        },
+      ],
+    });
+
+    expect(result.status).toBe('applied');
+    const clusterId = result.executed.find(o => o.ref === 'c1')!.createdId!;
+    const [material] = await loadMaterials(clusterId);
+    expect(material.block).toEqual({
+      type: 'timeline',
+      title: '兴奋剂—镇静剂循环',
+      items: [{ time: '白天', label: '靠咖啡因强撑专注' }, { time: '晚上', label: '靠酒精求入睡' }],
+      loop: '睡眠更差，回到白天更疲惫',
+    });
+    expect(material.content).toBe(
+      '兴奋剂—镇静剂循环\n白天：靠咖啡因强撑专注\n晚上：靠酒精求入睡\n回环：睡眠更差，回到白天更疲惫',
+    );
+    expect(material.role).toBe('mechanism');
+
+    await undoChangeSet(result.planId);
+    expect(await countRows('SELECT COUNT(*) AS n FROM canvas_materials WHERE id = ?', [material.id])).toBe(0);
+  });
+
+  it('AC-融合材料带积木：承接者落融合后的积木，撤销把两条原材料连积木一起还原', async () => {
+    const { topicId, chapterId } = await makeTopic('merge-block');
+    await makeCluster('cl-merge-block', topicId, chapterId, '三连症共享同一根源');
+    await insertMaterial({
+      id: 'mat-x', clusterId: 'cl-merge-block', content: '症状清单\n注意力涣散',
+      block: { type: 'list', title: '症状清单', items: ['注意力涣散'] },
+      role: 'evidence', sourceMessageId: 'msg-1', origin: 'ai', orderIndex: 1000, createdAt: ++seq,
+    });
+    await insertMaterial({
+      id: 'mat-y', clusterId: 'cl-merge-block', content: '另一条：情绪易激惹',
+      role: 'evidence', sourceMessageId: 'msg-1', origin: 'ai', orderIndex: 2000, createdAt: ++seq,
+    });
+
+    const result = await submit({
+      topicId,
+      basedOnVersion: 0,
+      sourceMessageIds: ['msg-1'],
+      operations: [{
+        op: 'merge_materials',
+        targetId: 'mat-x',
+        content: {
+          materialIds: ['mat-x', 'mat-y'],
+          block: { type: 'list', title: '三连症的表现', items: ['注意力涣散', '情绪易激惹'] },
+        },
+        reason: '两条说的是同一个主题',
+      }],
+    });
+    expect(result.status).toBe('awaiting_confirm'); // 融合既有材料恒高风险
+    await confirmChangeSet(result.planId);
+
+    const merged = await loadMaterials('cl-merge-block');
+    expect(merged).toHaveLength(1);
+    expect(merged[0].id).toBe('mat-x');
+    expect(merged[0].block).toEqual({ type: 'list', title: '三连症的表现', items: ['注意力涣散', '情绪易激惹'] });
+    expect(merged[0].content).toBe('三连症的表现\n注意力涣散\n情绪易激惹');
+
+    await undoChangeSet(result.planId);
+
+    const restored = await loadMaterials('cl-merge-block');
+    expect(restored.map(m => m.id)).toEqual(['mat-x', 'mat-y']);
+    expect(restored[0].block).toEqual({ type: 'list', title: '症状清单', items: ['注意力涣散'] });
+    // 存量纯文本材料还原后照旧是文本积木
+    expect(restored[1].block).toEqual({ type: 'text', title: '', body: '另一条：情绪易激惹' });
+  });
+
+  it('AC-积木结构填坏：不驳回，降级成文本积木保住正文', async () => {
+    const { topicId, chapterId } = await makeTopic('block-fallback');
+
+    const result = await submit({
+      topicId,
+      basedOnVersion: 0,
+      sourceMessageIds: ['msg-1'],
+      operations: [
+        { op: 'create_claim', ref: 'c1', parentRef: chapterId, content: { text: '积木填坏也不该丢内容' }, reason: '新增' },
+        {
+          op: 'append_material', ref: 'm1', parentRef: 'c1',
+          // 对比表少了 headers（结构非法），但正文还在 text 里
+          content: { text: '退回纯文本的那段正文', block: { type: 'table', title: '缺表头', rows: [['a', 'b']] } },
+          reason: '结构填错了，但内容不能丢',
+        },
+      ],
+    });
+
+    expect(result.status).toBe('applied');
+    const clusterId = result.executed.find(o => o.ref === 'c1')!.createdId!;
+    const [material] = await loadMaterials(clusterId);
+    // 形态降级成文本，但主题标题与正文都还在
+    expect(material.block).toEqual({ type: 'text', title: '缺表头', body: '退回纯文本的那段正文' });
+    expect(material.content).toBe('缺表头\n退回纯文本的那段正文');
+  });
+
   it('AC-撤销后再撤一次：幂等拒绝，不二次改动', async () => {
     const { topicId, chapterId } = await makeTopic('undo-twice');
     const result = await submit({

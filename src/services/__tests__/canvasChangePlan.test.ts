@@ -199,6 +199,31 @@ describe('校验器', () => {
     expect(codes).toContain('missing_field');
   });
 
+  it('AC-材料内容：只给积木也算给了内容；结构填坏不驳回；两处都空才驳回', () => {
+    const snap = snapshot({ materials: [mat('m1', 'b')] });
+    // 只给积木、不给 text：放行（正文由积木压平生成）
+    expect(validate(plan([{
+      op: 'append_material', ref: 'x1', parentRef: 'b',
+      content: { block: { type: 'list', title: '三连症的表现', items: ['注意力涣散', '情绪易激惹'] } },
+      reason: '补材料',
+    }]), snap).ok).toBe(true);
+
+    // 积木结构填坏（对比表缺表头）但仍有文字可用：降级为文本积木，不驳回
+    expect(validate(plan([{
+      op: 'rewrite_material', targetId: 'm1',
+      content: { block: { type: 'table', title: '缺表头', rows: [['a', 'b']] } },
+      reason: '重新综合',
+    }]), snap).ok).toBe(true);
+
+    // 正文与积木都拿不出一个字：这条操作没内容可写，按缺字段驳回
+    const empty = validate(plan([{
+      op: 'append_material', ref: 'x2', parentRef: 'b',
+      content: { block: { type: 'list', title: '空清单', items: [] } },
+      reason: '补材料',
+    }]), snap);
+    expect(empty.rejections.map(r => r.code)).toContain('missing_field');
+  });
+
   it('AC-融合材料：跨观点的材料不许融合', () => {
     const snap = snapshot({
       materials: [

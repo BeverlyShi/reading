@@ -8,8 +8,9 @@
 import { getDb } from '../db';
 import { isTauri } from '../env';
 import { execWithRetry } from './dbUtil';
+import { flattenMaterialBlock } from './materialBlock';
 import { toMaterial, type MaterialRow } from './mappers';
-import type { CanvasMaterial } from './types';
+import type { CanvasMaterial, Section } from './types';
 
 /** 观点内材料序号间隔：留空隙便于往中间插而不必重排（同 order.ts 的章 / 簇口径）。 */
 export const MATERIAL_ORDER_GAP = 1000;
@@ -32,25 +33,43 @@ export async function loadMaterialsByClusters(clusterIds: string[]): Promise<Can
   return rows.map(toMaterial);
 }
 
-/** 写入一条材料（重复 id 覆盖写——执行器崩溃续跑会用同一个预分配 id 重放本条）。 */
+/**
+ * 写入一条材料（重复 id 覆盖写——执行器崩溃续跑会用同一个预分配 id 重放本条）。
+ * 双写：积木落 block_json（事实源），content 由积木压平生成；不给积木即纯文本材料，
+ * block_json 留空（语义上就是一块文本积木），下游读取方照旧只看 content。
+ */
 export async function insertMaterial(material: CanvasMaterial): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const block = material.block ?? null;
+  await execWithRetry(
+    db,
+    `INSERT OR REPLACE INTO canvas_materials
+       (id, cluster_id, content, block_json, role, source_message_id, origin, order_index, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [material.id, material.clusterId,
+     block ? flattenMaterialBlock(block) : material.content,
+     block ? JSON.stringify(block) : null,
+     material.role, material.sourceMessageId, material.origin ?? 'ai',
+     material.orderIndex ?? null, material.createdAt],
+  );
+}
+
+/**
+ * 改一条材料的内容（融合 / 改写材料的承接者落地用）。
+ * 给了积木就双写（content 由它压平）；不给则整条降级为纯文本材料，block_json 一并清空——
+ * 留着上一版的积木，读出来的会是与 content 不符的旧结构。
+ */
+export async function updateMaterialContent(
+  materialId: string, content: string, block?: Section | null,
+): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
   await execWithRetry(
     db,
-    `INSERT OR REPLACE INTO canvas_materials
-       (id, cluster_id, content, role, source_message_id, origin, order_index, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [material.id, material.clusterId, material.content, material.role,
-     material.sourceMessageId, material.origin ?? 'ai', material.orderIndex ?? null, material.createdAt],
+    `UPDATE canvas_materials SET content = ?, block_json = ? WHERE id = ?`,
+    [block ? flattenMaterialBlock(block) : content, block ? JSON.stringify(block) : null, materialId],
   );
-}
-
-/** 改一条材料的正文（融合材料的承接者落地用）。 */
-export async function updateMaterialContent(materialId: string, content: string): Promise<void> {
-  if (!isTauri()) return;
-  const db = await getDb();
-  await execWithRetry(db, `UPDATE canvas_materials SET content = ? WHERE id = ?`, [content, materialId]);
 }
 
 /** 把一条材料整条搬到另一个观点下（叶子展开时的材料迁移，正文一个字不改）。 */
