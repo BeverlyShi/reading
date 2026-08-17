@@ -1,5 +1,5 @@
 /**
- * migration.v80.test.ts — 材料积木列（大纲 2.0 · 批次二）的迁移冒烟
+ * migration.v81.test.ts — 材料积木列（大纲 2.0 · 批次二）的迁移冒烟
  *
  * 骨架同 migration.v74_v78.test.ts：node:sqlite 直接驱动生产迁移代码。覆盖：
  *   AC-列就位：canvas_materials 多出 block_json，且可写可读。
@@ -49,7 +49,7 @@ async function applyUpTo(db: FakeDb, target: number) {
 
 const BLOCK = JSON.stringify({ type: 'list', title: '三连症的表现', items: ['注意力涣散', '情绪易激惹'] });
 
-describe('迁移 v80 · 材料积木列', () => {
+describe('迁移 v81 · 材料积木列', () => {
   it('AC-列就位：block_json 可写可读，与 content 双写并存', async () => {
     const db = makeDb();
     await mig(db);
@@ -90,7 +90,7 @@ describe('迁移 v80 · 材料积木列', () => {
     expect(row).toEqual({ content: '存量的一段纯文本材料', block_json: null });
   });
 
-  it('AC-重放幂等：版本拨回 79 重放 v80，版本回到最新、材料行不变', async () => {
+  it('AC-重放幂等：版本拨回 79 重放 v81，版本回到最新、材料行不变', async () => {
     const db = makeDb();
     await applyUpTo(db, 79);
     await db.execute(

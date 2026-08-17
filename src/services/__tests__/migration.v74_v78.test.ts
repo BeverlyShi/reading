@@ -85,7 +85,7 @@ describe('迁移 v74–v78 · 大纲 2.0 数据模型地基', () => {
     expect(await columns(db, 'canvas_clusters')).toContain('node_kind');
     expect(await columns(db, 'canvas_islands')).toEqual(expect.arrayContaining(['order_index', 'kind']));
     expect(await columns(db, 'projects')).toContain('outline_version');
-    // 末尾的 block_json 是 v80 加的积木列（见 migration.v80.test.ts），跑到最新版自然带上
+    // 末尾的 block_json 是 v81 加的积木列（见 migration.v81.test.ts），跑到最新版自然带上
     expect(await columns(db, 'canvas_materials')).toEqual(
       ['id', 'cluster_id', 'content', 'role', 'source_message_id', 'origin', 'order_index', 'created_at',
         'block_json'],

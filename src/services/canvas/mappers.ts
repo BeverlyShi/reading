@@ -56,7 +56,7 @@ export interface MaterialRow {
   id: string; cluster_id: string; content: string;
   role: string | null; source_message_id: string | null; origin: string | null;
   order_index: number | null; created_at: number;
-  /** v80 积木 JSON；存量行为空（语义上就是一块文本积木）。 */
+  /** v81 积木 JSON；存量行为空（语义上就是一块文本积木）。 */
   block_json?: string | null;
 }
 
