@@ -269,7 +269,7 @@ export default function App() {
           {spans.length > 0 ? `${spans.length} 棵树 · ${eventCount} 条事件` : "未选择数据"}
         </span>
         {truncated && (
-          <span className="text-xs text-agentprism-warning">事件超过上限已截断，看到的不是全部</span>
+          <span className="text-xs text-agentprism-warning">事件超过上限，已截断最早的部分（最新事件完整）</span>
         )}
       </header>
 
