@@ -94,11 +94,21 @@ export function ResearchSidebar({
           </div>
         )}
 
-        {/* 两个 Tab 恒挂载：非激活的一侧用 visibility 收起（保留布局与滚动位置，不触发重排） */}
+        {/* 两个 Tab 恒挂载：非激活的一侧收起但不卸载（保留布局与滚动位置，不触发重排）。
+            ⚠️ 光靠 visibility:hidden 收不住 epub —— epubjs 的 IframeView.show() 会给它的
+            view 元素和 iframe 直接打上内联 visibility:visible（epubjs/src/managers/views/
+            iframe.js），而 CSS 的 visibility 本就允许后代自己显形、反盖祖先的 hidden，于是
+            切到大纲后书的封面页还挂在大纲上。opacity-0 才是硬的：它把整棵子树当一组来合成，
+            后代无论写什么内联样式都翻不了案，同时不改盒模型 → 阅读位置与 epub 分栏都不丢。
+            三者各司其职：opacity-0 管看不见、pointer-events-none 管透明层不吃点击
+            （两个面板绝对定位叠在一起）、invisible 管移出可聚焦与无障碍树。 */}
         <div className={cn('relative min-h-0 flex-1', resizing && 'pointer-events-none')}>
           {showOutline && (
             <div
-              className={cn('absolute inset-y-0 left-0', readerActive && 'invisible')}
+              className={cn(
+                'absolute inset-y-0 left-0',
+                readerActive && 'invisible opacity-0 pointer-events-none',
+              )}
               style={{ width: OUTLINE_TAB_WIDTH }}
             >
               <OutlinePanel />
@@ -106,7 +116,10 @@ export function ResearchSidebar({
           )}
           {readerOpen && (
             <div
-              className={cn('absolute inset-y-0 left-0', !readerActive && 'invisible')}
+              className={cn(
+                'absolute inset-y-0 left-0',
+                !readerActive && 'invisible opacity-0 pointer-events-none',
+              )}
               style={{ width: readerPaneWidth }}
             >
               {reader}
