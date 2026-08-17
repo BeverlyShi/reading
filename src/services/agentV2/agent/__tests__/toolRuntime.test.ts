@@ -105,7 +105,7 @@ function makeHarness(over: {
     currentTurnIndex: () => 0,
     searchableBookIds: ['b1'],
     bookTitles: new Map([['b1', '活着']]),
-    policy: { webAllowed: true, multiBook: true, importAllowed: true, outlineAllowed: false },
+    policy: { webAllowed: true, multiBook: true, importAllowed: true, outlineAllowed: false, extractionTurn: false },
     // 导入来源白名单。这一组用例关心的是「结局怎么翻成给模型看的话」，白名单本身有独立的
     // describe，所以默认放行这些 fixture 用到的来源
     importGrant: {
@@ -422,7 +422,7 @@ describe('fetch_url', () => {
 describe('webAllowed=false 的执行拦截', () => {
   function bookOnlyHarness() {
     return makeHarness({
-      input: { policy: { webAllowed: false, multiBook: false, importAllowed: true, outlineAllowed: false } },
+      input: { policy: { webAllowed: false, multiBook: false, importAllowed: true, outlineAllowed: false, extractionTurn: false } },
       deps: {
         webSearch: vi.fn(async () => ({ results: [webHit()], isWeakHit: false, unavailable: false })),
         readWebpage: vi.fn(async () => ({ content: '页面正文。', truncated: false })),
@@ -452,7 +452,7 @@ describe('webAllowed=false 的执行拦截', () => {
 
   it('书内检索不受影响', async () => {
     const h = makeHarness({
-      input: { policy: { webAllowed: false, multiBook: false, importAllowed: true, outlineAllowed: false } },
+      input: { policy: { webAllowed: false, multiBook: false, importAllowed: true, outlineAllowed: false, extractionTurn: false } },
       deps: { searchBooks: vi.fn(async () => [bookHit()]) },
     });
     const outcome = await h.runtime.executeTool('search_book', JSON.stringify({ query: '福贵' }));
@@ -491,7 +491,7 @@ describe('协议错误与证据表', () => {
       .not.toContain('read_evidence');
 
     // 政策关掉联网时联网工具也不该出现在清单里
-    const bookOnly = makeHarness({ input: { policy: { webAllowed: false, multiBook: true, importAllowed: true, outlineAllowed: false } } });
+    const bookOnly = makeHarness({ input: { policy: { webAllowed: false, multiBook: true, importAllowed: true, outlineAllowed: false, extractionTurn: false } } });
     const bookOnlyText = (await bookOnly.runtime.executeTool('search_novel', '{}')).toolMessageContent;
     expect(bookOnlyText).toContain('search_book');
     expect(bookOnlyText).not.toContain('search_web');

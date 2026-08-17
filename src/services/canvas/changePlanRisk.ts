@@ -127,6 +127,29 @@ function riskOf(
     case 'convert_node_kind':
       return { risk: 'high', note: '在观点与问题之间转换会改变节点性质，必须先确认。' };
 
+    // ── 条件：动材料看这条材料是不是用户的（8/16 规则第十一步）─────────────────
+    case 'move_material':
+    case 'rewrite_material': {
+      const material = operation.targetId
+        ? ctx.snapshot.materials.find(m => m.id === operation.targetId)
+        : undefined;
+      const origin = material?.origin ?? 'ai';
+      if (origin === 'user' || origin === 'user-edited') {
+        return {
+          risk: 'high',
+          note: operation.op === 'move_material'
+            ? '这条材料是用户自己写过的，搬动它必须先确认。'
+            : '这条材料是用户自己写过的，改写它必须先确认。',
+        };
+      }
+      return {
+        risk: 'low',
+        note: operation.op === 'move_material'
+          ? '搬动的是 AI 生成、用户没改过的材料，内容一个字不变。'
+          : '改写的是 AI 生成、用户没改过的材料。',
+      };
+    }
+
     // ── 条件：改章题看有没有用户痕迹 ─────────────────────────────────────────
     case 'rename_chapter': {
       const island = operation.targetId ? ctx.islandById.get(operation.targetId) : undefined;

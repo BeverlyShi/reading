@@ -60,7 +60,7 @@ export interface CanvasNodeData {
   nodeKind?: ClusterNodeKind;
   /**
    * 大纲 2.0：本观点的归纳材料（canvas_materials 行；旧卡回退节点详情，见 useClusterMaterials）。
-   * 非空 → 卡底出「N 条材料」入口，展开就地铺开正文（不开浮窗，PRD 12.8）。
+   * 非空 → 卡底出「N 条材料」入口，点击打开内容卡（正文只在内容卡里呈现，见 SubtopicDetailPanel）。
    */
   materials?: ReadonlyArray<{ id: string; content: string }>;
   /**
@@ -73,10 +73,8 @@ export interface CanvasNodeData {
    * true → 绿边框 + 右上角变更点（DESIGN_SPEC 9.3）；点开这张卡即算知悉，标记随之清除。
    */
   changed?: boolean;
-  /** 材料是否展开（复用簇级 card_expanded 持久化开关） */
-  materialsExpanded?: boolean;
-  /** 切换材料展开（落库 card_expanded） */
-  onToggleMaterials?: (clusterId: string) => void;
+  /** 点「N 条材料」入口 → 打开该簇的内容卡（同卡头 chevron 的 handleOpenDetail） */
+  onOpenMaterials?: (clusterId: string) => void;
   /** 展开态（由上层组件 state 驱动，不落库） */
   expanded?: boolean;
   /** 所属簇是否有对话来源（source_message_id 非空），决定「来自对话」入口是否显示 */

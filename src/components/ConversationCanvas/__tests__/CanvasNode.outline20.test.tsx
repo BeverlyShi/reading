@@ -2,7 +2,7 @@
  * CanvasNode.outline20.test.tsx — 画布卡片双形态与材料入口（大纲 2.0 · 阶段 3b）
  *
  * 验收：问题卡走浅暖底 + 暖边 + 暖字、观点卡不变，两者都不上类型标签；
- * 卡底「N 条材料」入口点开就地铺开正文（展开态由簇级 card_expanded 透传，点按只回调不自管）。
+ * 卡底「N 条材料」只是计数入口，点开进内容卡（批次二：卡上不再铺引文列表）。
  */
 
 import { describe, it, expect, vi } from 'vitest';
@@ -63,23 +63,18 @@ describe('CanvasNode · 卡底材料入口', () => {
     { id: 'm2', content: '案例：三小时读完一本方法书' },
   ];
 
-  it('折叠态只出「N 条材料」入口，不铺正文', () => {
+  it('卡上只出「N 条材料」计数，正文一律不铺（正式呈现在内容卡里）', () => {
     render(card({ materials }));
     expect(screen.getByText(/2 条材料/)).toBeTruthy();
     expect(screen.queryByText('实验：先检视再精读，理解度提高')).toBeNull();
+    expect(screen.queryByText('案例：三小时读完一本方法书')).toBeNull();
   });
 
-  it('展开态（簇级 card_expanded）就地铺开全部材料正文', () => {
-    render(card({ materials, materialsExpanded: true }));
-    expect(screen.getByText('实验：先检视再精读，理解度提高')).toBeTruthy();
-    expect(screen.getByText('案例：三小时读完一本方法书')).toBeTruthy();
-  });
-
-  it('点入口回调 onToggleMaterials(clusterId)——展开态由上层落库，组件不自管', () => {
-    const onToggleMaterials = vi.fn();
-    render(card({ materials, onToggleMaterials }));
+  it('点入口回调 onOpenMaterials(clusterId)——打开该簇的内容卡', () => {
+    const onOpenMaterials = vi.fn();
+    render(card({ materials, onOpenMaterials }));
     fireEvent.click(screen.getByText(/2 条材料/));
-    expect(onToggleMaterials).toHaveBeenCalledWith('c1');
+    expect(onOpenMaterials).toHaveBeenCalledWith('c1');
   });
 
   it('没有材料的卡不出入口', () => {

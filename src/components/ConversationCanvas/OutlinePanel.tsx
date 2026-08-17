@@ -12,6 +12,7 @@ import { useCanvasStore } from '@/stores/canvasStore';
 import { ArticleDraftPanel } from './ArticleDraftPanel';
 import { canDraftChapter, canDraftOutline, EMPTY_DRAFT_HINT } from './articleDraft';
 import { buildSidebarOutline, type SidebarOutlineNode } from './canvasOutline';
+import { useClusterMaterials } from './hooks/useClusterMaterials';
 
 const CN_NUM = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
 const chapterNo = (i: number): string => CN_NUM[i] ?? String(i + 1);
@@ -25,6 +26,7 @@ export function OutlinePanel() {
   const activeClusterId = useCanvasStore(s => s.activeClusterId);
   const setActiveClusterId = useCanvasStore(s => s.setActiveClusterId);
   const requestFocusCluster = useCanvasStore(s => s.requestFocusCluster);
+  const setDetailClusterId = useCanvasStore(s => s.setDetailClusterId);
   const changeMarkClusterIds = useCanvasStore(s => s.changeMarkClusterIds);
   const latestOutlineChange = useCanvasStore(s => s.latestOutlineChange);
   const acknowledgeChangeMark = useCanvasStore(s => s.acknowledgeChangeMark);
@@ -46,6 +48,14 @@ export function OutlinePanel() {
     requestFocusCluster(clusterId);
   }, [acknowledgeChangeMark, requestFocusCluster, setActiveClusterId]);
 
+  // 大纲 2.0 批次二：材料计数入口 —— 点开该观点的内容卡（材料的唯一正式呈现，同 OutlineSidebar 口径）
+  const materialsByCluster = useClusterMaterials(clusters, nodes);
+  const openDetail = useCallback((clusterId: string) => {
+    acknowledgeChangeMark(clusterId);
+    setActiveClusterId(clusterId);
+    setDetailClusterId(clusterId);
+  }, [acknowledgeChangeMark, setActiveClusterId, setDetailClusterId]);
+
   const topicId = scope?.kind === 'project' ? scope.id : null;
   const [draftScope, setDraftScope] = useState<{ islandId?: string; title: string } | null>(null);
   const canDraft = !!topicId && canDraftOutline(outline);
@@ -59,8 +69,10 @@ export function OutlinePanel() {
       active={activeClusterId === node.id}
       changed={changeMarkClusterIds.has(node.id)}
       collapsed={collapsedIds.has(node.id)}
+      materialCount={materialsByCluster.get(node.id)?.length ?? 0}
       onToggleCollapse={toggleCollapsed}
       onLocate={locate}
+      onOpenDetail={openDetail}
       renderChildren={renderNodes}
     />
   ));
@@ -154,14 +166,20 @@ export function OutlinePanel() {
   );
 }
 
-function DirectoryRow({ node, depth, active, changed, collapsed, onToggleCollapse, onLocate, renderChildren }: {
+function DirectoryRow({
+  node, depth, active, changed, collapsed, materialCount,
+  onToggleCollapse, onLocate, onOpenDetail, renderChildren,
+}: {
   node: SidebarOutlineNode;
   depth: number;
   active: boolean;
   changed: boolean;
   collapsed: boolean;
+  /** 本观点的材料条数；0 不出入口 */
+  materialCount: number;
   onToggleCollapse: (id: string) => void;
   onLocate: (id: string) => void;
+  onOpenDetail: (id: string) => void;
   renderChildren: (list: SidebarOutlineNode[], depth: number) => React.ReactNode;
 }) {
   const hasChildren = node.children.length > 0;
@@ -192,6 +210,16 @@ function DirectoryRow({ node, depth, active, changed, collapsed, onToggleCollaps
         <button type="button" onClick={() => onLocate(node.id)} title="在画布中定位" className="min-w-0 flex-1 text-left">
           {node.title}
         </button>
+        {materialCount > 0 && (
+          <button
+            type="button"
+            onClick={() => onOpenDetail(node.id)}
+            title="打开内容卡看材料"
+            className="mt-px shrink-0 rounded px-1 text-[11px] tabular-nums text-[var(--canvas-sum)] hover:bg-[var(--canvas-th)] hover:text-[var(--canvas-accent-title)]"
+          >
+            {materialCount} 条材料
+          </button>
+        )}
       </div>
       {hasChildren && !collapsed && renderChildren(node.children, depth + 1)}
     </div>

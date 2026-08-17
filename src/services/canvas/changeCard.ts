@@ -82,14 +82,21 @@ function targetOf(
   operation: CanvasChangePlanOperation, plan: CanvasChangePlan, index: OutlineIndex,
 ): string {
   const text = operation.content?.text?.trim() ?? '';
+  // 材料类操作按新协议优先装在积木里（content.text 常缺席），预览取积木的主题标题兜底
+  const blockTitle = operation.content?.block?.title?.trim() ?? '';
   switch (operation.op) {
     case 'create_chapter':
     case 'create_claim':
     case 'create_question':
-    case 'append_material':
       return text;
+    case 'append_material':
+      return text || blockTitle;
     case 'merge_materials':
       return `${operation.content?.materialIds?.length ?? 0} 条重复材料`;
+    case 'move_material':
+    case 'rewrite_material':
+      // 材料正文不在骨架里（骨架只带条数），说不出是哪一条的内容，只报操作对象
+      return '1 条材料';
     case 'create_relationship':
     case 'create_reference': {
       const from = positionOf(operation.parentRef, plan, index) ?? MISSING_LABEL;
@@ -120,7 +127,13 @@ function previewOf(
         after: KIND_LABEL[operation.content?.nodeKind ?? 'claim'] ?? KIND_LABEL.claim,
       };
     case 'merge_materials':
-      return text ? { after: text } : {};
+    case 'rewrite_material': {
+      // 同 targetOf：新协议下材料内容多装在积木里，预览退而取主题标题
+      const after = text || (operation.content?.block?.title?.trim() ?? '');
+      return after ? { after } : {};
+    }
+    case 'move_material':
+      return { toPosition: positionOf(operation.parentRef, plan, index) ?? MISSING_LABEL };
     case 'move_node':
       return {
         fromPosition: index.nodeChapter.get(id) ?? MISSING_LABEL,

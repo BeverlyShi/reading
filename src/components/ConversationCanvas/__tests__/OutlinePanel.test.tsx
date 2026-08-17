@@ -1,10 +1,16 @@
 /** OutlinePanel 只读目录：结构编辑统一留在画布岛与卡片。 */
 
-import { beforeEach, describe, expect, it } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useCanvasStore } from '@/stores/canvasStore';
-import type { CanvasCluster, CanvasIsland } from '@/services/canvasService';
-import { OutlinePanel } from '../OutlinePanel';
+import type { CanvasCluster, CanvasIsland, CanvasMaterial } from '@/services/canvasService';
+
+const loadMaterialsByClusters = vi.fn<(ids: string[]) => Promise<CanvasMaterial[]>>();
+vi.mock('@/services/canvas/materials', () => ({
+  loadMaterialsByClusters: (ids: string[]) => loadMaterialsByClusters(ids),
+}));
+
+const { OutlinePanel } = await import('../OutlinePanel');
 
 let seq = 0;
 const island = (id: string, over: Partial<CanvasIsland> = {}): CanvasIsland => ({
@@ -28,10 +34,15 @@ function seed(over: { islands?: CanvasIsland[]; clusters?: CanvasCluster[]; topi
     pendingFocusClusterId: null,
     changeMarkClusterIds: new Set(),
     latestOutlineChange: null,
+    detailClusterId: null,
   });
 }
 
-beforeEach(() => { seq = 0; });
+beforeEach(() => {
+  seq = 0;
+  loadMaterialsByClusters.mockReset();
+  loadMaterialsByClusters.mockResolvedValue([]);
+});
 
 describe('OutlinePanel · 轻量目录', () => {
   it('保留层级浏览与画布定位，不提供第二套编辑入口', () => {
@@ -100,6 +111,26 @@ describe('OutlinePanel · 轻量目录', () => {
 
     expect(screen.getByTestId('outline-draft-entry').hasAttribute('disabled')).toBe(false);
     expect(screen.getByTitle('生成本章草稿').hasAttribute('disabled')).toBe(false);
+  });
+
+  it('有材料的节点出「N 条材料」入口，点击打开该节点的内容卡', async () => {
+    loadMaterialsByClusters.mockResolvedValue([
+      { id: 'm1', clusterId: 'claim', content: '实验：先检视再精读', role: null, sourceMessageId: null, createdAt: 1 },
+      { id: 'm2', clusterId: 'claim', content: '案例：三小时读完一本方法书', role: null, sourceMessageId: null, createdAt: 2 },
+    ]);
+    seed({
+      islands: [island('chapter', { title: '阅读方法' })],
+      clusters: [
+        cluster('claim', { title: '检视阅读值得先做', islandId: 'chapter' }),
+        cluster('bare', { title: '没有材料的观点', islandId: 'chapter' }),
+      ],
+    });
+    render(<OutlinePanel />);
+
+    const entry = await screen.findByText('2 条材料');
+    expect(screen.queryByText('0 条材料')).toBeNull();
+    fireEvent.click(entry);
+    await waitFor(() => expect(useCanvasStore.getState().detailClusterId).toBe('claim'));
   });
 
   it('单书镜头不开放文章生成', () => {

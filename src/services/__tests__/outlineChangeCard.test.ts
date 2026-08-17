@@ -77,6 +77,30 @@ describe('结果卡载荷 · 已直接执行档', () => {
     ]);
   });
 
+  it('材料只装在积木里（无纯文本）时，对象与预览取积木主题标题', () => {
+    const blockPlan: CanvasChangePlan = {
+      ...plan,
+      operations: [
+        {
+          op: 'append_material', ref: 'm1', parentRef: 'n1', reason: '补证据',
+          content: { block: { type: 'list', title: '兴奋剂—镇静剂循环', items: ['白天咖啡因提神', '夜间酒精助眠'] } },
+        },
+        {
+          op: 'rewrite_material', targetId: 'mat9', reason: '改写',
+          content: { block: { type: 'text', title: '读者立场', content: '不要求放慢脚步' } },
+        },
+      ],
+    };
+    const card = buildOutlineChangeCard(blockPlan, result({
+      executed: [
+        outcome({ seq: 0, op: 'append_material', createdId: 'mat1' }),
+        outcome({ seq: 1, op: 'rewrite_material', targetId: 'mat9' }),
+      ],
+    }), SKELETON)!;
+    expect(card.items[0].target).toBe('兴奋剂—镇静剂循环');
+    expect(card.items[1].after).toBe('读者立场');
+  });
+
   it('骨架读不到也要出卡（写入已经发生），只是对象退化成兜底文案', () => {
     const card = buildOutlineChangeCard(
       { ...plan, operations: [{ op: 'rewrite_node', targetId: 'c1', content: { text: '新陈述' }, reason: 'r' }] },

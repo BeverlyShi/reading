@@ -22,7 +22,7 @@ const BLOCK_CONTRACT = `Block 共 5 种类型（type 必填；title 均可选，
 1. { "type": "text",     "title": "…", "content": "一段正文（≤120字）" }
 2. { "type": "list",     "title": "…", "items": ["条目", ...] }                       // 并列要点，2~10 条
 3. { "type": "table",    "title": "…", "headers": ["列名", ...], "rows": [["格", ...], ...] }  // 对比/矩阵，≤4列 ≤8行
-4. { "type": "timeline", "title": "…", "steps": [{ "time": "时间/阶段（没有就留空串）", "label": "步骤内容（≤40字）" }, ...], "loop": "回环说明（可选，仅存在循环因果时）" }  // 有先后关系的链，2~10 步
+4. { "type": "timeline", "title": "…", "steps": [{ "time": "阶段名/序号/时间点（原文有名目必须填，真无名可给才留空串）", "label": "步骤内容（≤40字）" }, ...], "loop": "回环说明（可选，仅存在循环因果时）" }  // 有先后关系的链，2~10 步
 5. { "type": "quote",    "title": "…", "content": "摘录原文", "source": "出处（可选）" }
 
 积木选型指引：

@@ -3,7 +3,8 @@
  *
  * 背景：子簇（parentClusterId != null）以「子话题」胶囊落在画布上。旧交互点胶囊 = 就地展开成
  * 完整挂卡，链路式长内容原地铺开会撑爆画布（「满屏都是这个节点」）。改为点胶囊进本面板：
- * 覆盖画布区（不侵占右侧 Agent 栏），右侧阅读栏用 ConclusionCardContent 完整读一张卡。
+ * 覆盖画布区（不侵占右侧 Agent 栏），阅读栏只出一张材料卡（卡头 = 节点标题，双击改名）。
+ * 大纲 2.0 收敛：节点自带正文（旧提炼链路的摘要/分节、结论卡）不再在面板里呈现，存量不迁移。
  *
  * 导航（层级 + 定位 + 跳转）由「可折叠子树」ClusterSubtreeNav 承载。合一策略（BEV-295）：
  *  - 主题镜头：面板不自渲子树（showTree=false），改由左栏「大纲」收敛为该簇子树来导航（OutlineSidebar 复用同款 ClusterSubtreeNav）。
@@ -15,12 +16,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, ListTree } from 'lucide-react';
-import type { CanvasCluster, CanvasNode, NodeDetail } from '@/services/canvasService';
+import type { CanvasCluster, CanvasMaterial, Section } from '@/services/canvasService';
 import type { ClusterTreeNode } from './canvasTree';
-import { CanvasNodeReadContent } from './CanvasNode';
-import { CanvasNodeEditContent } from './canvasNodeSections';
-import { EditableText } from './canvasNodePrimitives';
-import { ConclusionCardContent, type ConclusionCardData } from './ConclusionCardNode';
+import { MaterialSections } from './canvasNodeSections';
 import { useDetailDockState } from './hooks/useDetailDockState';
 import { DetailOutlineRail } from './DetailOutlineRail';
 
@@ -162,18 +160,16 @@ export function collapseAllExceptPath(root: ClusterTreeNode, currentId: string):
 }
 
 export function SubtopicDetailPanel({
-  root, currentId, clusterById, readerData, cardNodes, showTree,
+  root, currentId, clusterById, materials, showTree,
   collapsedIds, onToggleCollapse, onCollapseAll, onNavigate, onClose,
-  onSaveNode, onSaveClusterTitle,
+  onSaveClusterTitle, onSaveMaterial, onAddMaterial, onDeleteMaterial,
 }: {
   /** 当前簇所属整棵簇的根（顶层祖先）的森林节点。 */
   root: ClusterTreeNode;
   currentId: string;
   clusterById: Map<string, CanvasCluster>;
-  /** 当前簇的完整阅读数据（上层按画布同款装配，read-only）。null = 该簇无结论卡内容。 */
-  readerData: ConclusionCardData | null;
-  /** BEV-297 统一卡片簇的成员节点（按 orderIndex 排序）；与 readerData 互斥。 */
-  cardNodes?: CanvasNode[] | null;
+  /** 大纲 2.0 批次二：本观点的材料（按 orderIndex 排序），每条渲成一个积木分节。 */
+  materials?: ReadonlyArray<CanvasMaterial>;
   /** 是否自渲左侧子树。主题镜头 false（改由左栏大纲导航）；单书镜头 true（无大纲，兜底）。 */
   showTree: boolean;
   collapsedIds: Set<string>;
@@ -181,10 +177,14 @@ export function SubtopicDetailPanel({
   onCollapseAll: () => void;
   onNavigate: (id: string) => void;
   onClose: () => void;
-  /** 页内编辑（进出进回归·第二步，card 簇专用）：传入即把 cardNodes 渲成可编辑件；缺省只读（策展模式） */
-  onSaveNode?: (id: string, label: string, detail: NodeDetail) => void;
-  /** 页内改话题标题：传入即顶栏标题双击可改（落 cluster.title） */
+  /** 页内改话题标题：传入即材料卡卡头双击可改（落 cluster.title） */
   onSaveClusterTitle?: (clusterId: string, title: string) => void;
+  /** 改一条材料的积木（= 改这条材料，来源转用户痕迹）；传入即材料区可编辑，缺省只读 */
+  onSaveMaterial?: (materialId: string, block: Section) => void;
+  /** 材料区「＋ 添加内容」= 手工新增一条材料 */
+  onAddMaterial?: (type: Section['type']) => void;
+  /** 删一条材料（材料分节自带的删除入口） */
+  onDeleteMaterial?: (materialId: string) => void;
 }) {
   const current = clusterById.get(currentId);
   const rootTitle = clusterById.get(root.id)?.title || '未命名';
@@ -270,41 +270,21 @@ export function SubtopicDetailPanel({
           {/* 阅读栏：主体正文列 */}
           <div className={showTree ? 'min-h-0 flex-1 overflow-y-auto' : 'flex-1'}>
             <div className="mx-auto w-full max-w-[640px] px-7 pb-7">
-              {/* 标题下沉到页内：徽章 + 22px 加粗标题 + 12px 灰提示 */}
-              <div className="mb-5 flex flex-col gap-2">
-              <div className="flex items-center gap-1.5">
+              {/* 胶囊：面板只剩材料卡一张，标注这一列是什么 */}
+              <div className="mb-5 flex items-center gap-1.5">
                 <span className="flex-none rounded-md bg-[var(--canvas-accent-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--canvas-accent-title)]">
-                  {root.id === currentId ? '母簇' : '子话题'}
+                  材料
                 </span>
               </div>
-              {onSaveClusterTitle ? (
-                <div className="min-w-0 flex-1">
-                  <EditableText
-                    value={current?.title ?? ''} placeholder="未命名话题" singleLine
-                    onCommit={t => onSaveClusterTitle(currentId, t)}
-                    className="text-[22px] font-bold text-[var(--canvas-body)]"
-                  />
-                </div>
-              ) : (
-                <span className="text-[22px] font-bold text-[var(--canvas-body)]">{current?.title || '未命名'}</span>
-              )}
-              <div className="text-[12px] text-[var(--canvas-sum)]">
-                双击标题可重命名 · Esc 返回画布
-              </div>
-            </div>
 
-              {/* 正文内容 */}
-              {readerData
-                ? <ConclusionCardContent data={readerData} />
-                : cardNodes && cardNodes.length > 0
-                  ? cardNodes.map(n => onSaveNode
-                      // 页内编辑（第二步）：与画布展开卡同一套编辑语言——双击改字段、积木就地增删改、底部加块
-                      ? <CanvasNodeEditContent key={n.id} label={n.label} detail={n.detail}
-                          onSave={(label, detail) => onSaveNode(n.id, label, detail)} />
-                      : <CanvasNodeReadContent key={n.id} label={n.label} detail={n.detail} />)
-                  : <div className="rounded-2xl border border-dashed border-[var(--canvas-rule)] p-10 text-center text-[13px] text-[var(--canvas-sum)]">
-                      这个子话题还没有结论卡内容。
-                    </div>}
+              {/* 材料卡（唯一的卡）：卡头 = 节点标题（双击改名），卡内是材料积木 + 添加内容。
+                  存量节点自带的正文（旧提炼链路的摘要/分节、结论卡）不再在面板里呈现。 */}
+              <MaterialSections
+                materials={materials ?? []}
+                title={current?.title ?? ''}
+                onSaveTitle={onSaveClusterTitle ? t => onSaveClusterTitle(currentId, t) : undefined}
+                onSave={onSaveMaterial} onAdd={onAddMaterial} onRemove={onDeleteMaterial}
+              />
             </div>
           </div>
 

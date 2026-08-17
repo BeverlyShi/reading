@@ -58,7 +58,15 @@ export interface OutlineSkeleton {
 /** 详情档里的一条材料。legacy=true 即取自旧卡的节点详情，不是 canvas_materials 行。 */
 export interface OutlineMaterialView {
   id: string;
+  /** 压平后的纯文本（文章生成等下游读它）。 */
   content: string;
+  /** 材料的主题标题（积木的 title）；存量纯文本材料没有标题时缺省。 */
+  title?: string;
+  /**
+   * 材料的积木结构：模型判断「新内容并入哪个主题、还是新开一条材料」时要看形态与内容，
+   * 只给压平文本它就只能凭字面猜。存量 / 旧卡材料按文本积木返回。
+   */
+  block?: Section;
   role?: MaterialRole;
   legacy?: boolean;
 }
@@ -261,6 +269,8 @@ export async function loadOutlineNodeDetails(
     arr.push({
       id: material.id,
       content: material.content,
+      ...(material.block?.title ? { title: material.block.title } : {}),
+      ...(material.block ? { block: material.block } : {}),
       ...(material.role ? { role: material.role } : {}),
     });
     materialsByCluster.set(material.clusterId, arr);

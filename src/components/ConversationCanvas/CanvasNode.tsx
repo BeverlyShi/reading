@@ -173,10 +173,9 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
     : isQuestion ? 'border-[var(--canvas-question-bd)]' : 'border-[var(--canvas-rule)]';
   const pillBgCls = isQuestion ? 'bg-[var(--canvas-question-bg)]' : 'bg-[var(--canvas-node)]';
   const titleColorCls = isQuestion ? 'text-[var(--canvas-question-tx)]' : 'text-[var(--canvas-body)]';
-  // 材料（大纲 2.0）：卡底数量入口 + 就地展开正文；展开态复用簇级 card_expanded 开关（落库）。
+  // 材料（大纲 2.0）：卡底只留数量入口，点开进内容卡看正式呈现（批次二：引文展开列表退役）。
   const materials = data.materials ?? [];
   const showMaterials = isCard && materials.length > 0;
-  const materialsOpen = !!data.materialsExpanded;
   // 关系（大纲 2.0 · PRD 12.4）：卡底第二个数量入口。本期纯展示，点击聚焦待 12.5 关系聚焦实现。
   const relationCount = data.relationCount ?? 0;
   const showRelations = isCard && relationCount > 0;
@@ -336,8 +335,8 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
         )}
 
         {/* 卡底双入口（大纲 2.0 · PRD 12.4）：材料数量 + 关系数量同一行。
-            「N 条材料」点开就地铺开归纳材料正文，展开态存簇级 card_expanded（与结论卡同一个
-            持久化开关），故刷新后仍保持展开；「N 条关系」本期纯展示（关系聚焦见 PRD 12.5）。 */}
+            「N 条材料」是内容卡的入口——材料的正式呈现只在内容卡里（批次二改版：卡上不再铺
+            引文列表，画布保持干净）；「N 条关系」本期纯展示（关系聚焦见 PRD 12.5）。 */}
         {showBottomEntries && (
           <div className="border-t border-[var(--canvas-rule)]">
             <div className="flex items-center gap-3 px-3 py-1 text-[11px] tabular-nums text-[var(--canvas-sum)]">
@@ -345,11 +344,11 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
                 <button
                   type="button"
                   onPointerDown={e => e.stopPropagation()}
-                  onClick={e => { e.stopPropagation(); if (data.clusterId) data.onToggleMaterials?.(data.clusterId); }}
-                  title={materialsOpen ? '收起材料' : '展开材料'}
+                  onClick={e => { e.stopPropagation(); if (data.clusterId) data.onOpenMaterials?.(data.clusterId); }}
+                  title="打开内容卡看材料"
                   className="nodrag flex items-center gap-1 text-left transition-colors hover:text-[var(--canvas-accent-title)]"
                 >
-                  <ChevronRight className={`h-3 w-3 transition-transform ${materialsOpen ? 'rotate-90' : ''}`} />
+                  <ChevronRight className="h-3 w-3" />
                   {materials.length} 条材料
                 </button>
               )}
@@ -357,15 +356,6 @@ function CanvasNodeCompInner({ id, data, selected: rfSelected }: NodeProps<Canva
                 <span title="与其他观点的语义关系">{relationCount} 条关系</span>
               )}
             </div>
-            {showMaterials && materialsOpen && (
-              <ul className="space-y-1 px-3 pb-2">
-                {materials.map(m => (
-                  <li key={m.id} className="border-l-2 border-[var(--canvas-rule)] pl-2 text-[12px] leading-[1.55] text-[var(--canvas-sum)]">
-                    {m.content}
-                  </li>
-                ))}
-              </ul>
-            )}
           </div>
         )}
 

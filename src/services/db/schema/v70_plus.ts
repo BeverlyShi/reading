@@ -185,4 +185,18 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       ALTER TABLE ai_conversations ADD COLUMN outline_change TEXT;
     `,
   },
+  {
+    // v81: 材料积木化（大纲 2.0 · 批次二）——材料从一段纯文本升级为「主题标题 + 一个积木」。
+    //  版本号跳过 80：开发机的库曾被一个未入库的实验推到过 schema_version=80（遗留列
+    //  section_json），若此处用 80 会被迁移器当作「已应用」跳过，列加不上。
+    //  block_json 存这个积木的 JSON（形状同节点内积木 Section：text / list / table / timeline / quote），
+    //  它是**事实源**；原有的 content 列降级为写入时自动压平出来的纯文本，文章生成、向量召回等
+    //  下游读取方一个字都不用改。
+    //  可空且不回填存量（沿用「不迁移存量」的既定决策）：block_json 为空的行，语义上就是
+    //  一块文本积木（正文 = content），读取侧 toMaterial 按此降级。
+    version: 81,
+    sql: `
+      ALTER TABLE canvas_materials ADD COLUMN block_json TEXT;
+    `,
+  },
 ];

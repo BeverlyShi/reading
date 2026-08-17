@@ -31,8 +31,15 @@ export function defaultSection(type: Section['type']): Section {
   }
 }
 
+// 添加类入口（＋ 清单项 / ＋ 行 / ＋ 列 / ＋ 时间节点）：常驻会让成品卡像没填完的表单，
+// 故与删除 X 同一套 hover 显隐语言——只在悬停积木（group/sec）时现形。
 const ADD_ROW_CLS =
-  'nodrag mt-1 rounded-sm px-1.5 py-0.5 text-[11px] text-[var(--canvas-accent-title)] hover:bg-[var(--canvas-accent-tint)]';
+  'nodrag mt-1 hidden rounded-sm px-1.5 py-0.5 text-[11px] text-[var(--canvas-accent-title)] group-hover/sec:inline-block hover:bg-[var(--canvas-accent-tint)]';
+
+// 空的可选字段（时间 / 回环 / 出处 / 小标题）同理：默认连位置都不占，悬停积木或字段正在编辑
+// （focus-within，编辑中鼠标移开也不消失）时才现形。有值时照常渲染。
+const HOVER_ONLY_BLOCK = 'hidden group-hover/sec:block focus-within:block';
+const HOVER_ONLY_FLEX = 'hidden group-hover/sec:flex focus-within:flex';
 
 // ── 各类型积木的内容编辑器 ────────────────────────────────────────────────
 function SectionBodyEditor({ section, onChange }: { section: Section; onChange: (s: Section) => void }) {
@@ -105,14 +112,16 @@ function SectionBodyEditor({ section, onChange }: { section: Section; onChange: 
           <div className="flex flex-col">
             {section.items.map((it, i) => (
               <div key={i} className="group/tl relative pb-2.5 pl-5 last:pb-0 before:absolute before:left-[3.5px] before:top-1 before:bottom-0 before:w-px before:bg-[var(--canvas-rule)] last:before:hidden after:absolute after:left-0 after:top-[3px] after:h-[9px] after:w-[9px] after:rounded-full after:border-2 after:border-[var(--canvas-accent)] after:bg-[var(--canvas-node)]">
-                <EditableText value={it.time} singleLine placeholder="时间" onCommit={v => { const items = section.items.map(x => ({ ...x })); items[i].time = v; onChange({ ...section, items }); }} className="text-[11px] font-semibold text-[var(--canvas-accent-title)]" />
+                <div className={it.time ? undefined : HOVER_ONLY_BLOCK}>
+                  <EditableText value={it.time} singleLine placeholder="时间" onCommit={v => { const items = section.items.map(x => ({ ...x })); items[i].time = v; onChange({ ...section, items }); }} className="text-[11px] font-semibold text-[var(--canvas-accent-title)]" />
+                </div>
                 <EditableText value={it.label} placeholder="发生了什么…" onCommit={v => { const items = section.items.map(x => ({ ...x })); items[i].label = v; onChange({ ...section, items }); }} className="text-[11px] leading-snug text-[var(--canvas-body)]" />
                 <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); const items = section.items.filter((_, k) => k !== i); onChange({ ...section, items: items.length ? items : [{ time: '', label: '' }] }); }} className="nodrag absolute right-0 top-0 text-[var(--canvas-sum)] opacity-0 transition-opacity group-hover/tl:opacity-100 hover:text-destructive"><X className="h-3 w-3" /></button>
               </div>
             ))}
           </div>
           <button type="button" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onChange({ ...section, items: [...section.items, { time: '', label: '' }] }); }} className={ADD_ROW_CLS}>＋ 时间节点</button>
-          <div className="mt-1 flex items-start gap-1.5 pl-1 text-[11px] leading-snug text-[var(--canvas-accent-title)]">
+          <div className={'mt-1 items-start gap-1.5 pl-1 text-[11px] leading-snug text-[var(--canvas-accent-title)] ' + (section.loop ? 'flex' : HOVER_ONLY_FLEX)}>
             <span className="flex-none font-bold" aria-hidden>↺</span>
             <EditableText
               value={section.loop ?? ''} placeholder="回环说明（可选）"
@@ -126,7 +135,9 @@ function SectionBodyEditor({ section, onChange }: { section: Section; onChange: 
       return (
         <div className="rounded-r-lg border-l-2 border-[var(--canvas-accent)] bg-[var(--canvas-accent-soft)] px-3 py-2">
           <EditableText value={section.body} placeholder="引用原文…" onCommit={body => onChange({ ...section, body })} className="italic leading-relaxed text-[var(--canvas-body)]" />
-          <EditableText value={section.source ?? ''} singleLine placeholder="— 出处（可选）" onCommit={v => onChange({ ...section, source: v })} className="mt-1 text-right text-[10px] not-italic text-[var(--canvas-sum)]" />
+          <div className={section.source ? undefined : HOVER_ONLY_BLOCK}>
+            <EditableText value={section.source ?? ''} singleLine placeholder="— 出处（可选）" onCommit={v => onChange({ ...section, source: v })} className="mt-1 text-right text-[10px] not-italic text-[var(--canvas-sum)]" />
+          </div>
         </div>
       );
   }
@@ -137,11 +148,13 @@ export function SectionEditor({ section, onChange, onRemove }: { section: Sectio
   return (
     <div className="group/sec relative py-3 text-xs first:pt-1">
       <div className="mb-2 flex items-center gap-2">
-        <EditableText
-          value={section.title} placeholder="小标题（可选）" singleLine
-          onCommit={title => onChange({ ...section, title })}
-          className="max-w-[150px] text-[13px] font-semibold text-[var(--canvas-title)]"
-        />
+        <div className={section.title ? undefined : HOVER_ONLY_BLOCK}>
+          <EditableText
+            value={section.title} placeholder="小标题（可选）" singleLine
+            onCommit={title => onChange({ ...section, title })}
+            className="max-w-[150px] text-[13px] font-semibold text-[var(--canvas-title)]"
+          />
+        </div>
         <span className="ml-auto inline-flex flex-none items-center gap-1 rounded-md bg-[var(--canvas-chip-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--canvas-chip-tx)]">
           <Icon className="h-2.5 w-2.5 text-[var(--canvas-accent)]" /> {tag}
         </span>
@@ -308,13 +321,6 @@ export function CanvasNodeEditContent({ label, detail, onSave }: {
           />
         </div>
       </div>
-      <div className="px-3 pt-2 pb-2 text-xs leading-relaxed text-[var(--canvas-sum)]">
-        <EditableText
-          value={d.summary} placeholder="一句话摘要…"
-          onCommit={t => saveDetail({ ...d, summary: t })}
-          className="text-[var(--canvas-sum)]"
-        />
-      </div>
       {d.sections.length > 0 && (
         <div className="divide-y divide-[var(--canvas-rule)] px-3 pb-1">
           {d.sections.map((s, i) => (
@@ -329,6 +335,61 @@ export function CanvasNodeEditContent({ label, detail, onSave }: {
       <div className="px-3 pb-2.5 pt-1">
         <AddSection onAdd={t => setSections([...d.sections, defaultSection(t)])} />
       </div>
+    </div>
+  );
+}
+
+/**
+ * 材料区（大纲 2.0 · 批次二）：一条材料 = 一个积木分节，小标题即材料主题（block.title）。
+ * 传 onSave 即可编辑（改积木 = 改这条材料，落库口径见 useDetailMaterials）；缺省只读（策展模式）。
+ * 材料的正式呈现只在内容卡里——画布卡片只留「N 条材料」计数入口。
+ * 卡头即节点标题（详情面板两卡合一后，面板里只剩这张卡），传 onSaveTitle 即可双击改名。
+ */
+export function MaterialSections({ materials, title, onSaveTitle, onSave, onAdd, onRemove }: {
+  materials: ReadonlyArray<{ id: string; content: string; block?: Section }>;
+  /** 卡头文案 = 节点标题；缺省回落「材料」（画布侧等无标题语境） */
+  title?: string;
+  /** 传入即卡头双击改名（落 cluster.title，链路见 handleSaveClusterTitle） */
+  onSaveTitle?: (title: string) => void;
+  onSave?: (id: string, block: Section) => void;
+  onAdd?: (type: Section['type']) => void;
+  onRemove?: (id: string) => void;
+}) {
+  const blockOf = (m: { content: string; block?: Section }): Section =>
+    m.block ?? { type: 'text', title: '', body: m.content };
+  return (
+    <div className="mb-4 overflow-hidden rounded-xl border border-[var(--canvas-node-bd)] border-l-[3px] border-l-[var(--canvas-accent)] bg-[var(--canvas-node)] shadow-[var(--canvas-shadow)] last:mb-0">
+      <div className="flex items-center gap-2 border-b border-[var(--canvas-node-bd)] bg-[var(--canvas-accent-tint)] px-3 py-2">
+        <span className="h-2 w-2 flex-none rounded-full bg-[var(--canvas-accent)]" />
+        {onSaveTitle ? (
+          <div className="min-w-0 flex-1">
+            <EditableText
+              value={title ?? ''} placeholder="未命名话题" singleLine
+              onCommit={onSaveTitle}
+              className="text-[13px] font-semibold leading-snug text-[var(--canvas-accent-title)]"
+            />
+          </div>
+        ) : (
+          <span className="min-w-0 flex-1 text-[13px] font-semibold leading-snug text-[var(--canvas-accent-title)]">{title || '材料'}</span>
+        )}
+        <span className="flex-none text-[11px] tabular-nums text-[var(--canvas-sum)]">{materials.length} 条</span>
+      </div>
+      {materials.length > 0 && (
+        <div className="divide-y divide-[var(--canvas-rule)] px-3 pb-1">
+          {materials.map(m => (onSave
+            ? <SectionEditor
+                key={m.id} section={blockOf(m)}
+                onChange={block => onSave(m.id, block)}
+                onRemove={() => onRemove?.(m.id)}
+              />
+            : <SectionBlock key={m.id} section={blockOf(m)} />))}
+        </div>
+      )}
+      {onAdd && (
+        <div className="px-3 pb-2.5 pt-1">
+          <AddSection onAdd={onAdd} />
+        </div>
+      )}
     </div>
   );
 }

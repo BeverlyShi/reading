@@ -269,7 +269,8 @@ function submitCanvasChangePlanTool(): object {
                 targetId: {
                   type: 'string',
                   description:
-                    '涉及既有对象时的目标 id（既有观点 / 问题 / 章节 / 材料），原样抄自 read_outline 结果',
+                    '涉及既有对象时的目标 id（既有观点 / 问题 / 章节 / 材料），原样抄自 read_outline 结果；'
+                    + '材料类操作（移动材料 / 改写材料）填要动的那条材料的 id',
                 },
                 ref: {
                   type: 'string',
@@ -279,17 +280,92 @@ function submitCanvasChangePlanTool(): object {
                 },
                 parentRef: {
                   type: 'string',
-                  description: '挂载位置：既有章节 / 观点的真实 id，或本计划内的临时代号',
+                  description: '挂载位置：既有章节 / 观点的真实 id，或本计划内的临时代号；'
+                    + '移动材料时填这条材料要搬去的那个节点',
                 },
                 content: {
                   type: 'object',
                   description: '本次操作要写的新内容，按操作类型填其中需要的几项',
                   properties: {
-                    text: { type: 'string', description: '观点陈述 / 问题陈述 / 章节标题 / 材料正文' },
+                    text: {
+                      type: 'string',
+                      description: '观点陈述 / 问题陈述 / 章节标题；'
+                        + '材料类操作（补充 / 改写 / 融合材料）优先用 block 给结构化内容，'
+                        + '只有实在没有结构可言时才退回这里填一段纯文本',
+                    },
+                    block: {
+                      type: 'object',
+                      description:
+                        '材料的内容积木（补充材料 / 改写材料 / 融合材料时给）：一条材料 = 一个主题 = 一个积木。'
+                        + '选型看内容自身的结构——有先后 / 因果的链条 → timeline；并列的支撑点 → list；'
+                        + '两方或多方对照 → table；原文措辞本身有价值 → quote；其余成段论述、以及拿不准 → text。'
+                        + '融合材料时这里给的是融合后的**完整积木**（不给则由系统按原顺序拼接两条原文）。'
+                        + '结构填得不完整不会整批驳回，系统会降级成文本积木保住内容——但那样就丢了形态，能填对就填对。'
+                        + '提取时不得丢名目——原文里每一项自带的名称 / 序号 / 主语（如「第一板块」「H 章」）'
+                        + '必须保留进对应字段，不能只留说明文字。',
+                      properties: {
+                        type: {
+                          type: 'string',
+                          enum: ['text', 'list', 'table', 'timeline', 'quote'],
+                          description: '积木形态：文本 / 清单 / 对比表 / 时间线 / 引用',
+                        },
+                        title: {
+                          type: 'string',
+                          description:
+                            '材料的主题标题（必填，≤12 字的名词短语，如「兴奋剂—镇静剂循环」）。'
+                            + '它是这条材料讲的那一个主题，也是你下次判断「新内容并入哪条材料」的比对依据',
+                        },
+                        content: {
+                          type: 'string',
+                          description: '正文：type=text 时是一段论述（≤120 字），type=quote 时是原文摘录',
+                        },
+                        items: {
+                          type: 'array',
+                          description: 'type=list 的并列条目，2~10 条，每条 ≤40 字；'
+                            + '每条以名目开头、写成「名目：说明」（如「第一板块：讲怎么读一本书」），'
+                            + '原文里的序号 / 名称不得丢，只写说明文字不算合格',
+                          items: { type: 'string' },
+                        },
+                        headers: {
+                          type: 'array',
+                          description: 'type=table 的表头，≤4 列；第一列放各行的对象名'
+                            + '（被对比的那一方叫什么，如「板块」「阶段」），其余列才是对比维度',
+                          items: { type: 'string' },
+                        },
+                        rows: {
+                          type: 'array',
+                          description: 'type=table 的数据行，≤8 行；每行的格数与 headers 对齐；'
+                            + '每行第一格填这一行的对象名（与第一列表头对应），不能留空或只写说明',
+                          items: { type: 'array', items: { type: 'string' } },
+                        },
+                        steps: {
+                          type: 'array',
+                          description: 'type=timeline 的步骤，2~10 步，按先后排列',
+                          items: {
+                            type: 'object',
+                            properties: {
+                              time: {
+                                type: 'string',
+                                description: '阶段名 / 序号 / 时间点（如「第一板块」「第 3 周」）；'
+                                  + '原文有名目就必须填，仅当真的无名可给才留空串',
+                              },
+                              label: { type: 'string', description: '这一步的内容，≤40 字' },
+                            },
+                            required: ['label'],
+                          },
+                        },
+                        loop: {
+                          type: 'string',
+                          description: 'type=timeline 的回环说明：链末又回到链首时才给（如「睡眠更差，回到白天更疲惫」）',
+                        },
+                        source: { type: 'string', description: 'type=quote 的出处（可选）' },
+                      },
+                      required: ['type', 'title'],
+                    },
                     role: {
                       type: 'string',
                       enum: MATERIAL_ROLES,
-                      description: '材料对观点的作用（补材料时可给）',
+                      description: '材料对观点的作用（补材料时可给）；与 block 的形态正交，别用形态倒推角色',
                     },
                     relationType: {
                       type: 'string',
@@ -300,7 +376,8 @@ function submitCanvasChangePlanTool(): object {
                     toRef: { type: 'string', description: '关系 / 引用的另一端：既有观点 id 或计划内临时代号' },
                     materialIds: {
                       type: 'array',
-                      description: '要融合的材料 id（至少两条，须同属一个观点）',
+                      description: '要融合的材料 id（至少两条，须同属一个观点，且说的是同一个主题）；'
+                        + '融合后的内容用 block 给出一个完整积木，由 targetId 指定的那条承接',
                       items: { type: 'string' },
                     },
                     nodeKind: {
@@ -340,7 +417,8 @@ function submitCanvasChangePlanTool(): object {
  * 只会诱导模型去调一个没有任何回执可指的工具，白烧一轮。
  */
 export function buildAgentTools(
-  policy: AgentToolPolicy,
+  // 只取真正裁工具的那几位：extractionTurn 切的是 prompt 详略，与工具清单无关
+  policy: Omit<AgentToolPolicy, 'extractionTurn'>,
   opts: { readEvidence?: boolean } = {},
 ): object[] {
   const tools: object[] = [searchBookTool(policy.multiBook)];
