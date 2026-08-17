@@ -308,13 +308,6 @@ export function CanvasNodeEditContent({ label, detail, onSave }: {
           />
         </div>
       </div>
-      <div className="px-3 pt-2 pb-2 text-xs leading-relaxed text-[var(--canvas-sum)]">
-        <EditableText
-          value={d.summary} placeholder="一句话摘要…"
-          onCommit={t => saveDetail({ ...d, summary: t })}
-          className="text-[var(--canvas-sum)]"
-        />
-      </div>
       {d.sections.length > 0 && (
         <div className="divide-y divide-[var(--canvas-rule)] px-3 pb-1">
           {d.sections.map((s, i) => (
@@ -329,6 +322,46 @@ export function CanvasNodeEditContent({ label, detail, onSave }: {
       <div className="px-3 pb-2.5 pt-1">
         <AddSection onAdd={t => setSections([...d.sections, defaultSection(t)])} />
       </div>
+    </div>
+  );
+}
+
+/**
+ * 材料区（大纲 2.0 · 批次二）：一条材料 = 一个积木分节，小标题即材料主题（block.title）。
+ * 传 onSave 即可编辑（改积木 = 改这条材料，落库口径见 useDetailMaterials）；缺省只读（策展模式）。
+ * 材料的正式呈现只在内容卡里——画布卡片只留「N 条材料」计数入口。
+ */
+export function MaterialSections({ materials, onSave, onAdd, onRemove }: {
+  materials: ReadonlyArray<{ id: string; content: string; block?: Section }>;
+  onSave?: (id: string, block: Section) => void;
+  onAdd?: (type: Section['type']) => void;
+  onRemove?: (id: string) => void;
+}) {
+  const blockOf = (m: { content: string; block?: Section }): Section =>
+    m.block ?? { type: 'text', title: '', body: m.content };
+  return (
+    <div className="mb-4 overflow-hidden rounded-xl border border-[var(--canvas-node-bd)] border-l-[3px] border-l-[var(--canvas-accent)] bg-[var(--canvas-node)] shadow-[var(--canvas-shadow)] last:mb-0">
+      <div className="flex items-center gap-2 border-b border-[var(--canvas-node-bd)] bg-[var(--canvas-accent-tint)] px-3 py-2">
+        <span className="h-2 w-2 flex-none rounded-full bg-[var(--canvas-accent)]" />
+        <span className="min-w-0 flex-1 text-[13px] font-semibold leading-snug text-[var(--canvas-accent-title)]">材料</span>
+        <span className="flex-none text-[11px] tabular-nums text-[var(--canvas-sum)]">{materials.length} 条</span>
+      </div>
+      {materials.length > 0 && (
+        <div className="divide-y divide-[var(--canvas-rule)] px-3 pb-1">
+          {materials.map(m => (onSave
+            ? <SectionEditor
+                key={m.id} section={blockOf(m)}
+                onChange={block => onSave(m.id, block)}
+                onRemove={() => onRemove?.(m.id)}
+              />
+            : <SectionBlock key={m.id} section={blockOf(m)} />))}
+        </div>
+      )}
+      {onAdd && (
+        <div className="px-3 pb-2.5 pt-1">
+          <AddSection onAdd={onAdd} />
+        </div>
+      )}
     </div>
   );
 }

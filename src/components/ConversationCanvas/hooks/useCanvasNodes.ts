@@ -124,7 +124,7 @@ export function useCanvasNodes(opts: {
   handleReadOrigin: (nodeId: string) => void | Promise<void>;
   handleSaveNodeInline: (id: string, label: string, detail: NodeDetail) => void;
   handleEnsureExpanded: (id: string) => void;
-  /** 大纲 2.0：簇 → 材料（卡底数量入口 + 展开正文；与布局估高共用同一份，见 useClusterMaterials） */
+  /** 大纲 2.0：簇 → 材料（卡底数量入口；与布局估高共用同一份，见 useClusterMaterials） */
   materialsByCluster?: Map<string, ReadonlyArray<{ id: string; content: string }>>;
   /** 大纲 2.0：簇 → 语义关系条数（卡底「N 条关系」入口；与布局估高共用同一份，见 CanvasInner） */
   relationCountByCluster?: Map<string, number>;
@@ -266,14 +266,14 @@ export function useCanvasNodes(opts: {
               className: isHead && flashClusterIds.has(c.id) ? 'canvas-orphan-flash' : undefined,
               data: {
                 label: n.label, detail: n.detail, expanded,
-                // 大纲 2.0：观点 / 问题双形态（问题卡浅暖底），材料入口 + 就地展开（复用簇级 card_expanded）
+                // 大纲 2.0：观点 / 问题双形态（问题卡浅暖底），卡底材料计数入口点开进内容卡
                 nodeKind: c.nodeKind ?? 'claim',
                 // 变更标记只标卡头：一张卡就是一个变更点，多成员卡的板块不各标一次
                 changed: isHead && changeMarkClusterIds.has(c.id),
                 ...(isHead ? {
                   materials: materialsByCluster?.get(c.id),
-                  materialsExpanded: !!c.cardExpanded,
-                  onToggleMaterials: handleToggleCardExpand,
+                  // 大纲 2.0 批次二：材料入口 = 打开内容卡（正文只在内容卡里呈现）
+                  onOpenMaterials: handleOpenDetail,
                   // 大纲 2.0：卡底第二个入口「N 条关系」（PRD 12.4），0 条不显示
                   relationCount: relationCountByCluster?.get(c.id) ?? 0,
                 } : {}),
@@ -318,8 +318,7 @@ export function useCanvasNodes(opts: {
             dy += estimateCanvasNodeSize(
               n, expanded, isHead ? headTitle : undefined,
               isHead ? {
-                materials: materialsByCluster?.get(c.id),
-                materialsExpanded: !!c.cardExpanded,
+                materialCount: materialsByCluster?.get(c.id)?.length ?? 0,
                 relations: relationCountByCluster?.get(c.id) ?? 0,
                 width: cr.w,
               } : undefined,

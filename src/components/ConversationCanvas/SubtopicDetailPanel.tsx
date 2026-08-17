@@ -15,10 +15,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, ListTree } from 'lucide-react';
-import type { CanvasCluster, CanvasNode, NodeDetail } from '@/services/canvasService';
+import type { CanvasCluster, CanvasMaterial, CanvasNode, NodeDetail, Section } from '@/services/canvasService';
 import type { ClusterTreeNode } from './canvasTree';
 import { CanvasNodeReadContent } from './CanvasNode';
-import { CanvasNodeEditContent } from './canvasNodeSections';
+import { CanvasNodeEditContent, MaterialSections } from './canvasNodeSections';
 import { EditableText } from './canvasNodePrimitives';
 import { ConclusionCardContent, type ConclusionCardData } from './ConclusionCardNode';
 import { useDetailDockState } from './hooks/useDetailDockState';
@@ -162,9 +162,9 @@ export function collapseAllExceptPath(root: ClusterTreeNode, currentId: string):
 }
 
 export function SubtopicDetailPanel({
-  root, currentId, clusterById, readerData, cardNodes, showTree,
+  root, currentId, clusterById, readerData, cardNodes, materials, showTree,
   collapsedIds, onToggleCollapse, onCollapseAll, onNavigate, onClose,
-  onSaveNode, onSaveClusterTitle,
+  onSaveNode, onSaveClusterTitle, onSaveMaterial, onAddMaterial, onDeleteMaterial,
 }: {
   /** 当前簇所属整棵簇的根（顶层祖先）的森林节点。 */
   root: ClusterTreeNode;
@@ -174,6 +174,8 @@ export function SubtopicDetailPanel({
   readerData: ConclusionCardData | null;
   /** BEV-297 统一卡片簇的成员节点（按 orderIndex 排序）；与 readerData 互斥。 */
   cardNodes?: CanvasNode[] | null;
+  /** 大纲 2.0 批次二：本观点的材料（按 orderIndex 排序），每条渲成一个积木分节。 */
+  materials?: ReadonlyArray<CanvasMaterial>;
   /** 是否自渲左侧子树。主题镜头 false（改由左栏大纲导航）；单书镜头 true（无大纲，兜底）。 */
   showTree: boolean;
   collapsedIds: Set<string>;
@@ -185,6 +187,12 @@ export function SubtopicDetailPanel({
   onSaveNode?: (id: string, label: string, detail: NodeDetail) => void;
   /** 页内改话题标题：传入即顶栏标题双击可改（落 cluster.title） */
   onSaveClusterTitle?: (clusterId: string, title: string) => void;
+  /** 改一条材料的积木（= 改这条材料，来源转用户痕迹）；传入即材料区可编辑，缺省只读 */
+  onSaveMaterial?: (materialId: string, block: Section) => void;
+  /** 材料区「＋ 添加内容」= 手工新增一条材料 */
+  onAddMaterial?: (type: Section['type']) => void;
+  /** 删一条材料（材料分节自带的删除入口） */
+  onDeleteMaterial?: (materialId: string) => void;
 }) {
   const current = clusterById.get(currentId);
   const rootTitle = clusterById.get(root.id)?.title || '未命名';
@@ -293,18 +301,25 @@ export function SubtopicDetailPanel({
               </div>
             </div>
 
-              {/* 正文内容 */}
+              {/* 正文内容：存量结论卡 / 存量节点的积木照常渲染，材料区与其共存（存量不迁移） */}
               {readerData
                 ? <ConclusionCardContent data={readerData} />
-                : cardNodes && cardNodes.length > 0
-                  ? cardNodes.map(n => onSaveNode
-                      // 页内编辑（第二步）：与画布展开卡同一套编辑语言——双击改字段、积木就地增删改、底部加块
-                      ? <CanvasNodeEditContent key={n.id} label={n.label} detail={n.detail}
-                          onSave={(label, detail) => onSaveNode(n.id, label, detail)} />
-                      : <CanvasNodeReadContent key={n.id} label={n.label} detail={n.detail} />)
-                  : <div className="rounded-2xl border border-dashed border-[var(--canvas-rule)] p-10 text-center text-[13px] text-[var(--canvas-sum)]">
-                      这个子话题还没有结论卡内容。
-                    </div>}
+                : cardNodes?.map(n => onSaveNode
+                    // 页内编辑（第二步）：与画布展开卡同一套编辑语言——双击改字段、积木就地增删改、底部加块
+                    ? <CanvasNodeEditContent key={n.id} label={n.label} detail={n.detail}
+                        onSave={(label, detail) => onSaveNode(n.id, label, detail)} />
+                    : <CanvasNodeReadContent key={n.id} label={n.label} detail={n.detail} />)}
+              {/* 材料区（大纲 2.0 批次二）：材料的唯一正式呈现。大纲卡可编辑时恒出（空态即
+                  「＋ 添加内容」）；存量结论卡簇没有材料就不出，免得平白多一个空盒子。 */}
+              {(materials && materials.length > 0) || (onAddMaterial && !readerData)
+                ? <MaterialSections materials={materials ?? []}
+                    onSave={onSaveMaterial} onAdd={onAddMaterial} onRemove={onDeleteMaterial} />
+                : null}
+              {!readerData && !cardNodes?.length && !materials?.length && !onAddMaterial && (
+                <div className="rounded-2xl border border-dashed border-[var(--canvas-rule)] p-10 text-center text-[13px] text-[var(--canvas-sum)]">
+                  这个子话题还没有结论卡内容。
+                </div>
+              )}
             </div>
           </div>
 

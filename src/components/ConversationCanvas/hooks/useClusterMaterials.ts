@@ -9,13 +9,16 @@
  *
  * 渲染层（useCanvasNodes）与布局估高（useIslandLayout）必须吃同一份材料，故在
  * CanvasInner 里取一次往下传，不各取各的。
+ * version 自增即重取：内容卡里增删材料后卡底计数要跟上（见 useDetailMaterials）。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { loadMaterialsByClusters } from '@/services/canvas/materials';
 import { legacyMaterialsOf, type OutlineMaterialView } from '@/services/canvas/outlineRead';
 import type { CanvasCluster, CanvasNode } from '@/services/canvasService';
 
-export function useClusterMaterials(clusters: CanvasCluster[], nodes: CanvasNode[]): Map<string, OutlineMaterialView[]> {
+export function useClusterMaterials(
+  clusters: CanvasCluster[], nodes: CanvasNode[], version = 0,
+): Map<string, OutlineMaterialView[]> {
   const clusterIdsKey = useMemo(() => clusters.map(c => c.id).sort().join(','), [clusters]);
   const [rowsByCluster, setRowsByCluster] = useState<Map<string, OutlineMaterialView[]>>(new Map());
 
@@ -35,7 +38,7 @@ export function useClusterMaterials(clusters: CanvasCluster[], nodes: CanvasNode
       })
       .catch(e => console.warn('[canvas] 读取材料失败:', e));
     return () => { alive = false; };
-  }, [clusterIdsKey]);
+  }, [clusterIdsKey, version]);
 
   const legacyOf = useCallback(
     (cluster: CanvasCluster) => legacyMaterialsOf(cluster, nodes),

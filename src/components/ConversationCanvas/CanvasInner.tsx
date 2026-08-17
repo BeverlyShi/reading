@@ -65,6 +65,7 @@ import { useBoxSelect } from './hooks/useBoxSelect';
 import { BoxSelectOverlay } from './BoxSelectOverlay';
 import { useIslandLayout } from './hooks/useIslandLayout';
 import { useClusterMaterials } from './hooks/useClusterMaterials';
+import { useDetailMaterials } from './hooks/useDetailMaterials';
 import { relationCountsOf } from '@/services/canvas/outlineRead';
 import { useCanvasEdges } from './hooks/useCanvasEdges';
 import { useConnectLogic } from './hooks/useConnectLogic';
@@ -163,8 +164,11 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     void setClusterExpanded(clusterId, !cur);
   }, [setClusterExpanded]);
 
-  // 大纲 2.0：卡片材料（canvas_materials，旧卡回退节点详情）——渲染与布局估高共用同一份
-  const materialsByCluster = useClusterMaterials(clusters, nodes);
+  // 大纲 2.0：卡片材料（canvas_materials，旧卡回退节点详情）——渲染与布局估高共用同一份。
+  // materialsVersion 由内容卡里的增删材料自增，触发卡底计数入口重取（改内容不动计数，不必重取）。
+  const [materialsVersion, setMaterialsVersion] = useState(0);
+  const materialsByCluster = useClusterMaterials(clusters, nodes, materialsVersion);
+  const bumpMaterialsVersion = useCallback(() => setMaterialsVersion(v => v + 1), []);
   // 大纲 2.0：卡底「N 条关系」入口的条数（PRD 12.4）。口径与大纲骨架档同源（端点落在簇上的连线），
   // 同样是渲染与布局估高共用一份——入口行会占高，两边不同口径就会重叠。
   const relationCountByCluster = useMemo(() => relationCountsOf(edges), [edges]);
@@ -473,6 +477,10 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     selectedClusterId, setSelectedClusterId,
     handleToggleCardExpand, handleAskFollowup, handleCardReadOrigin,
   });
+  // 大纲 2.0 批次二：内容卡里的材料（读 + 改积木 / 加 / 删），材料的唯一正式呈现
+  const {
+    materials: detailMaterials, handleSaveMaterial, handleAddMaterial, handleDeleteMaterial,
+  } = useDetailMaterials(detailClusterId, bumpMaterialsVersion);
   // BEV-274 群岛模式布局（clustersByIsland/装箱/pin/落位/整理）见 useIslandLayout
   const {
     islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, islandById,
@@ -748,6 +756,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           clusterById={clusterById}
           readerData={detailView.readerData}
           cardNodes={detailView.cardNodes}
+          materials={detailMaterials}
           // 主题镜头由左栏「大纲」承载子树导航；单书镜头无大纲 → 面板自渲子树兜底
           showTree={scope.kind !== 'project'}
           collapsedIds={detailCollapsedIds}
@@ -758,6 +767,10 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           // 页内编辑（进出进回归·第二步）：card 簇成员卡就地可编辑 + 顶栏标题双击改名；策展模式只读
           onSaveNode={curateMode ? undefined : handleSaveNodeInline}
           onSaveClusterTitle={curateMode ? undefined : handleSaveClusterTitle}
+          // 材料区：改积木 = 改这条材料（来源转用户痕迹）、加块 = 新增材料；策展模式只读
+          onSaveMaterial={curateMode ? undefined : handleSaveMaterial}
+          onAddMaterial={curateMode ? undefined : handleAddMaterial}
+          onDeleteMaterial={curateMode ? undefined : handleDeleteMaterial}
         />
       )}
       {/* BEV-260 钻入式聚焦：面包屑（概览 / 祖先… / 当前簇），逐级返回 */}

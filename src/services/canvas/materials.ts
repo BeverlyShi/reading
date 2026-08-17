@@ -10,7 +10,7 @@ import { isTauri } from '../env';
 import { execWithRetry } from './dbUtil';
 import { flattenMaterialBlock } from './materialBlock';
 import { toMaterial, type MaterialRow } from './mappers';
-import type { CanvasMaterial, Section } from './types';
+import type { CanvasMaterial, NodeOrigin, Section } from './types';
 
 /** 观点内材料序号间隔：留空隙便于往中间插而不必重排（同 order.ts 的章 / 簇口径）。 */
 export const MATERIAL_ORDER_GAP = 1000;
@@ -56,19 +56,24 @@ export async function insertMaterial(material: CanvasMaterial): Promise<void> {
 }
 
 /**
- * 改一条材料的内容（融合 / 改写材料的承接者落地用）。
+ * 改一条材料的内容（融合 / 改写材料的承接者落地用；用户在内容卡里改积木也走这里）。
  * 给了积木就双写（content 由它压平）；不给则整条降级为纯文本材料，block_json 一并清空——
  * 留着上一版的积木，读出来的会是与 content 不符的旧结构。
+ * 给了 origin 才改来源记账（用户手改置 'user-edited'，Agent 改写不传即保持原值）。
  */
 export async function updateMaterialContent(
-  materialId: string, content: string, block?: Section | null,
+  materialId: string, content: string, block?: Section | null, origin?: NodeOrigin,
 ): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
+  const text = block ? flattenMaterialBlock(block) : content;
+  const json = block ? JSON.stringify(block) : null;
   await execWithRetry(
     db,
-    `UPDATE canvas_materials SET content = ?, block_json = ? WHERE id = ?`,
-    [block ? flattenMaterialBlock(block) : content, block ? JSON.stringify(block) : null, materialId],
+    origin
+      ? `UPDATE canvas_materials SET content = ?, block_json = ?, origin = ? WHERE id = ?`
+      : `UPDATE canvas_materials SET content = ?, block_json = ? WHERE id = ?`,
+    origin ? [text, json, origin, materialId] : [text, json, materialId],
   );
 }
 
