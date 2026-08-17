@@ -18,7 +18,7 @@ import type { MaterialBlockInput } from './materialBlock';
 import type { ClusterNodeKind, MaterialRole, RelationshipType } from './types';
 
 /**
- * 十七种操作（PRD 七章十二种基础操作 + 4.4/12.6 点名的删除 + 章节调序 + 材料迁移两件）：
+ * 十八种操作（PRD 七章十二种基础操作 + 4.4/12.6 点名的删除 + 章节调序 + 材料迁移两件 + 跨节点融合）：
  *   create_chapter      新建章节（岛）
  *   rename_chapter      修改章节标题（七章第 8 项落在岛上的那一支）
  *   reorder_chapter     调整章节顺序（5.6「大纲是持久顺序事实源」的 Agent 对偶）
@@ -28,6 +28,8 @@ import type { ClusterNodeKind, MaterialRole, RelationshipType } from './types';
  *   convert_node_kind   在观点与问题之间转换
  *   append_material     给观点补充材料
  *   merge_materials     融合同一观点的重复材料
+ *   fuse_materials      跨节点融合材料：几条同主题材料重新叙事成一条，落在指定节点上
+ *                       （节点融合 / 调成父子关系时双方材料的去向；内容必给，不做拼接兜底）
  *   move_material       把一条材料无损搬到另一个节点（叶子展开时旧材料的去向）
  *   rewrite_material    改写一条材料的正文（旧材料与新内容重新综合）
  *   move_node           调整节点父子关系 / 章节归属
@@ -40,14 +42,15 @@ import type { ClusterNodeKind, MaterialRole, RelationshipType } from './types';
 export type CanvasChangeOpType =
   | 'create_chapter' | 'rename_chapter' | 'reorder_chapter'
   | 'create_claim' | 'create_question' | 'rewrite_node' | 'convert_node_kind'
-  | 'append_material' | 'merge_materials' | 'move_material' | 'rewrite_material'
+  | 'append_material' | 'merge_materials' | 'fuse_materials'
+  | 'move_material' | 'rewrite_material'
   | 'move_node' | 'reorder_node' | 'move_to_inbox' | 'delete_node'
   | 'create_relationship' | 'create_reference';
 
 export const CHANGE_OP_TYPES: CanvasChangeOpType[] = [
   'create_chapter', 'rename_chapter', 'reorder_chapter',
   'create_claim', 'create_question', 'rewrite_node', 'convert_node_kind',
-  'append_material', 'merge_materials', 'move_material', 'rewrite_material',
+  'append_material', 'merge_materials', 'fuse_materials', 'move_material', 'rewrite_material',
   'move_node', 'reorder_node', 'move_to_inbox', 'delete_node',
   'create_relationship', 'create_reference',
 ];
@@ -63,6 +66,7 @@ export const OP_LABEL_CN: Record<CanvasChangeOpType, string> = {
   convert_node_kind: '观点与问题转换',
   append_material: '补充材料',
   merge_materials: '融合材料',
+  fuse_materials: '融合改写材料',
   move_material: '移动材料',
   rewrite_material: '改写材料',
   move_node: '移动节点',
@@ -102,7 +106,7 @@ export interface CanvasChangeOpContent {
   label?: string;
   /** 关系 / 引用的另一端：既有簇 id 或计划内 ref。 */
   toRef?: string;
-  /** 融合材料：被融合的材料 id（≥2，须同属一个观点）。 */
+  /** 融合材料：被融合的材料 id（≥2）。merge_materials 须同属一个观点，fuse_materials 允许跨节点。 */
   materialIds?: string[];
   /** 转换目标形态（convert_node_kind）。 */
   nodeKind?: ClusterNodeKind;

@@ -130,6 +130,11 @@ type ResolvedOp =
     clusterId: string; keepMaterialId: string; dropMaterialIds: string[];
     content: string; block: Section | null;
   }
+  | {
+    op: 'fuse_materials';
+    clusterId: string; keepMaterialId: string; dropMaterialIds: string[];
+    content: string; block: Section | null; orderIndex: number;
+  }
   | { op: 'move_material'; materialId: string; clusterId: string; orderIndex: number }
   | { op: 'rewrite_material'; materialId: string; content: string; block: Section | null }
   | {
@@ -506,6 +511,25 @@ function resolvePlan(
             block,
           };
         }
+        case 'fuse_materials': {
+          const ids = operation.content!.materialIds!;
+          const involved = snapshot.materials.filter(m => ids.includes(m.id));
+          const ordered = [...involved].sort(
+            (a, b) => (a.orderIndex ?? a.createdAt) - (b.orderIndex ?? b.createdAt),
+          );
+          const keep = operation.targetId ?? ordered[0].id;
+          const clusterId = realId(operation.parentRef!);
+          return {
+            op: 'fuse_materials',
+            clusterId,
+            keepMaterialId: keep,
+            dropMaterialIds: ordered.map(m => m.id).filter(id => id !== keep),
+            // 不做 merge_materials 那样的拼接兜底：校验器已经把「没给融合后内容」整批驳回了
+            content: block ? flattenMaterialBlock(block) : text,
+            block,
+            orderIndex: materialCursor.next(clusterId),
+          };
+        }
         case 'move_material': {
           const clusterId = realId(operation.parentRef!);
           return {
@@ -629,7 +653,8 @@ async function captureBefore(resolved: ResolvedOp): Promise<OpBefore | null> {
       const snap = await snapshotOutlineNode(resolved.clusterId);
       return snap ? { nodeSnapshot: snap } : null;
     }
-    case 'merge_materials': {
+    case 'merge_materials':
+    case 'fuse_materials': {
       const ids = [resolved.keepMaterialId, ...resolved.dropMaterialIds];
       const materials = await readMaterials(ids);
       return materials.length ? { materials } : null;
@@ -711,6 +736,12 @@ async function applyResolvedOp(resolved: ResolvedOp): Promise<void> {
       await updateMaterialContent(resolved.keepMaterialId, resolved.content, resolved.block);
       for (const id of resolved.dropMaterialIds) await deleteMaterial(id);
       return;
+    case 'fuse_materials':
+      // 先把承接的那条搬到落点，再覆盖成融合后的叙事，最后删掉其余几条
+      await updateMaterialCluster(resolved.keepMaterialId, resolved.clusterId, resolved.orderIndex);
+      await updateMaterialContent(resolved.keepMaterialId, resolved.content, resolved.block);
+      for (const id of resolved.dropMaterialIds) await deleteMaterial(id);
+      return;
     case 'move_material':
       await updateMaterialCluster(resolved.materialId, resolved.clusterId, resolved.orderIndex);
       return;
@@ -786,8 +817,10 @@ async function undoResolvedOp(payload: OpPayload): Promise<void> {
       await deleteMaterial(resolved.materialId);
       return;
     case 'merge_materials':
+    case 'fuse_materials':
     case 'move_material':
     case 'rewrite_material':
+      // insertMaterial 是 INSERT OR REPLACE：整行写回，原簇 / 原正文 / 原顺序一并复位
       for (const material of before?.materials ?? []) await insertMaterial(material);
       return;
     case 'move_node':
