@@ -48,10 +48,13 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
           left/right sensing strips.  bottom-[60px] reserves space for the floating
           info bar.  epubjs reads offsetWidth/offsetHeight from this element at
           renderTo() time, so layout and pagination are always within the visible area. */}
+      {/* ready 后不写 visibility（留空继承），不能写 'visible'：子元素显式 visible 会反盖祖先的
+          hidden——研究侧栏切 Tab 时正是用 visibility:hidden 收起非激活面板，写死 visible 会让
+          epub 封面漏在大纲上。 */}
       <div
         ref={vm.containerRef}
         className="absolute top-0 left-[40px] right-[40px] bottom-[60px]"
-        style={{ visibility: ready ? 'visible' : 'hidden' }}
+        style={{ visibility: ready ? undefined : 'hidden' }}
       />
 
       {/* Bottom sensing strip: reliably triggers nav bar even when iframe captures mouse events.

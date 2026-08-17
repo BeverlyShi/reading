@@ -8,6 +8,10 @@
  * - 面板永远朝屏幕内侧长：球在左半屏就向右长、右半屏向左长；上半屏向下长、下半屏向上长；
  *   `transformOrigin` 取球所在那个角，开合动画读起来就是「从球那儿长出来」。
  * - 拖到左右边缘带（SNAP）即预告停靠；窄于 DOCK_MIN_VW 的视口没有侧栏的立足之地，不给停靠。
+ *
+ * 宽和高都是用户可调的一维：`floatRect` 只负责摆位，尺寸一律由调用方（GlobalAgentDock）传进来。
+ * 高度的合法区间见 maxFloatHeight / minFloatHeight——上限就是「面板长满了能有多高」，下限取其一半。
+ * 面板贴着球那个角长，所以钉死的是球所在的两条边，能拖的只有对面两条（返回值的 freeX / freeY）。
  */
 
 /** 悬浮球直径（与 GlobalAgentLauncher 的 h-14 w-14 同口径） */
@@ -51,6 +55,10 @@ export interface FloatRect {
   height: number;
   /** 球所在的那个角，如 'bottom right' */
   transformOrigin: string;
+  /** 自由的横向边（球所在那侧钉死，面板朝对面长）：向右长 → 右边自由 */
+  freeX: 'left' | 'right';
+  /** 自由的纵向边：向下长 → 下边自由 */
+  freeY: 'top' | 'bottom';
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -58,11 +66,29 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 /**
+ * 浮窗高度上限：面板长满了能有多高——FLOAT_H 与视口两条约束取更小者，也是用户能拖到的最高。
+ */
+export function maxFloatHeight(vh: number): number {
+  return Math.min(FLOAT_H, vh - FLOAT_TOP_INSET - MARGIN, Math.round(vh * FLOAT_MAX_VH_RATIO));
+}
+
+/** 浮窗高度下限：上限的一半（再矮就装不下一轮问答了） */
+export function minFloatHeight(vh: number): number {
+  return Math.round(maxFloatHeight(vh) / 2);
+}
+
+/** 把用户拖出来 / 存下来的高度夹回当前视口的合法区间 */
+export function clampFloatHeight(h: number, vh: number): number {
+  const max = maxFloatHeight(vh);
+  return clamp(h, Math.min(minFloatHeight(vh), max), max);
+}
+
+/**
  * float 形态：由球心推导浮窗矩形。水平/垂直各按半屏翻转方向，最后夹回视口。
+ * width / height 都由调用方给（已各自夹取过），本函数只摆位。
  * 面板比视口还宽/高时 max 会小于 min，故上界再兜一层 Math.max——夹取绝不返回负坐标。
  */
-export function floatRect(anchor: BallPoint, width: number, vw: number, vh: number): FloatRect {
-  const height = Math.min(FLOAT_H, vh - FLOAT_TOP_INSET - MARGIN, Math.round(vh * FLOAT_MAX_VH_RATIO));
+export function floatRect(anchor: BallPoint, width: number, height: number, vw: number, vh: number): FloatRect {
   const toRight = anchor.x < vw / 2;
   const toBottom = anchor.y < vh / 2;
   const left = toRight ? anchor.x - BALL / 2 : anchor.x + BALL / 2 - width;
@@ -73,6 +99,8 @@ export function floatRect(anchor: BallPoint, width: number, vw: number, vh: numb
     width,
     height,
     transformOrigin: `${toBottom ? 'top' : 'bottom'} ${toRight ? 'left' : 'right'}`,
+    freeX: toRight ? 'right' : 'left',
+    freeY: toBottom ? 'bottom' : 'top',
   };
 }
 

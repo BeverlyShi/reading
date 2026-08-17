@@ -10,7 +10,13 @@
  * 拖标题栏可以在两形态间来回：越过阈值第一次写锚点即完成 dock → float，拖回边缘带又吸附回去。
  *
  * 宽度沿用画布工作台 Agent 栏那把钥匙（ws_agent_width），两形态共用一份，用户此前拖出来的偏好直接继承。
- * 窄屏（<560px）降级为左右贴边的全宽浮层，此时不给拖宽手柄，也不给拖动（占满宽度没得拖）；
+ * 高度同样可拖、同样落库（ws_agent_height），范围 [maxFloatHeight/2, maxFloatHeight]；视口变矮时
+ * 自动收回合法区间，绝不顶天立地或溢出。
+ * 三个尺寸手柄一律挂「自由边」，不许再硬编码某一侧：浮窗贴着球那个角长，钉死的是球所在的两条边，
+ * 自由边由 floatRect 的 freeX / freeY 给（宽度手柄挂 freeX、高度手柄挂 freeY、角手柄挂两者交点，
+ * 默认球在右下 → 左沿 + 上沿 + 左上角）；停靠态钉死的是贴视口那侧，自由边朝正文（左停靠在右沿、
+ * 右停靠在左沿），且满高不给高度/角手柄。
+ * 窄屏（<560px）降级为左右贴边的全宽浮层，此时不给任何手柄，也不给拖动（占满宽度没得拖）；
  * 停靠门槛更高（<640px 不给停靠），视口掉到门槛以下会强制回浮窗。
  */
 
@@ -22,7 +28,7 @@ import { SnapGhost } from './SnapGhost';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { useAgentAnchorDrag } from '@/hooks/useAgentAnchorDrag';
 import { getPanelWidthByKey, savePanelWidthByKey } from '@/services/bookService';
-import { BALL, DOCK_MIN_VW, clampBall, defaultBallPos, floatRect } from './anchorGeometry';
+import { BALL, DOCK_MIN_VW, clampBall, clampFloatHeight, defaultBallPos, floatRect, maxFloatHeight } from './anchorGeometry';
 
 /** 浮层宽度：默认 / 最窄 / 最宽；右侧留白 + 悬浮球让位共 76px */
 const DOCK_DEFAULT = 420;
@@ -31,6 +37,8 @@ const DOCK_MAX = 560;
 const DOCK_GUTTER = 76;
 /** 与画布工作台 Agent 栏共用的宽度持久化 key（继承用户已有宽度偏好） */
 const DOCK_WIDTH_KEY = 'ws_agent_width';
+/** 浮窗高度持久化 key（同一张 settings 表，复用 getPanelWidthByKey 的通用读写） */
+const DOCK_HEIGHT_KEY = 'ws_agent_height';
 /** 窄屏断点：低于它就没有「浮窗」的余地，改为左右贴边 */
 const NARROW_MAX = 560;
 
@@ -45,6 +53,9 @@ export function GlobalAgentDock() {
   const [width, setWidth] = useState(DOCK_DEFAULT);
   const widthRef = useRef(width);
   widthRef.current = width;
+  const [height, setHeight] = useState(() => maxFloatHeight(window.innerHeight));
+  const heightRef = useRef(height);
+  heightRef.current = height;
   const [viewport, setViewport] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
   const [resizing, setResizing] = useState(false);
   const narrow = viewport.w < NARROW_MAX;
@@ -63,11 +74,14 @@ export function GlobalAgentDock() {
   const interactingRef = useRef(false);
   interactingRef.current = resizing || dragging;
 
-  // 宽度持久化：进来载上次拖定的宽度（无记录用默认）
+  // 宽高持久化：进来载上次拖定的值（无记录用默认 / 当前视口能给的最高）
   useEffect(() => {
     let alive = true;
     getPanelWidthByKey(DOCK_WIDTH_KEY, DOCK_DEFAULT)
       .then(w => { if (alive) setWidth(w); })
+      .catch(() => {});
+    getPanelWidthByKey(DOCK_HEIGHT_KEY, maxFloatHeight(window.innerHeight))
+      .then(h => { if (alive) setHeight(clampFloatHeight(h, window.innerHeight)); })
       .catch(() => {});
     return () => { alive = false; };
   }, []);
@@ -79,6 +93,11 @@ export function GlobalAgentDock() {
       const w = window.innerWidth;
       const h = window.innerHeight;
       setViewport(v => (v.w === w && v.h === h ? v : { w, h }));
+      // 视口变矮：存下来的高度跟着收回合法区间（同值不回写，resize 是高频事件）
+      setHeight(prev => {
+        const next = clampFloatHeight(prev, h);
+        return next === prev ? prev : next;
+      });
       const shell = useAgentShellStore.getState();
       if (shell.anchor.mode === 'dock') {
         if (w < DOCK_MIN_VW) {
@@ -101,11 +120,16 @@ export function GlobalAgentDock() {
     [],
   );
   const panelWidth = clampWidth(width);
+  const clampHeight = useCallback((h: number) => clampFloatHeight(h, window.innerHeight), []);
+  const panelHeight = clampFloatHeight(height, viewport.h);
 
   const dockSide = !narrow && anchor.mode === 'dock' ? anchor.side : null;
   const rect = !narrow && anchor.mode === 'float'
-    ? floatRect(anchor, panelWidth, viewport.w, viewport.h)
+    ? floatRect(anchor, panelWidth, panelHeight, viewport.w, viewport.h)
     : null;
+  // 宽度手柄挂哪条横向边：浮窗跟自由边 freeX 走（与角手柄同一口径，两者永远同侧），
+  // 停靠则挂朝正文那侧（左停靠 → 右沿，右停靠 → 左沿）
+  const widthHandleEdge: 'left' | 'right' = rect ? rect.freeX : dockSide === 'left' ? 'right' : 'left';
 
   // 正文让位：停靠且展开时按当前宽度挤 .agent-dock-inset，float / 关闭 / 窄屏一律归零。
   // --agent-dock-w 恒常发布（吸附幽灵栏据此与真侧栏同宽）。清理里全部清掉——卸载自愈，
@@ -187,11 +211,12 @@ export function GlobalAgentDock() {
         }}
       >
         {/* 拖宽手柄：零占位（命中区靠手柄自带的 ±8px 隐形区），松手落库。
-            手柄永远在「朝正文那一侧」——左停靠时在右沿，浮窗与右停靠时在左沿 */}
+            边的选取按「手柄一律挂自由边」这条总规则：浮窗看 rect.freeX（球那侧钉死），
+            停靠看 dockSide（贴死视口那侧钉死，自由边朝正文）——左停靠在右沿，右停靠在左沿 */}
         {!narrow && (
           <ResizeHandle
-            panel={dockSide === 'left' ? 'left' : 'right'}
-            className={cn('absolute inset-y-0 w-0', dockSide === 'left' ? 'right-0' : 'left-0')}
+            panel={widthHandleEdge === 'right' ? 'left' : 'right'}
+            className={cn('absolute inset-y-0 w-0', widthHandleEdge === 'right' ? 'right-0' : 'left-0')}
             width={width}
             onResize={w => setWidth(clampWidth(w))}
             onCommit={() => savePanelWidthByKey(DOCK_WIDTH_KEY, widthRef.current)}
@@ -203,6 +228,59 @@ export function GlobalAgentDock() {
             onActiveChange={setResizing}
             clamp={clampWidth}
           />
+        )}
+        {/* 拖高 / 角手柄：只有浮窗形态给（停靠满高、窄屏没得拖）。位置跟着自由边走——
+            球在下半屏面板向上长 → 上边缘 + 上面那个角；球在上半屏则翻到下边 */}
+        {rect && (
+          <>
+            <ResizeHandle
+              axis="y"
+              edge={rect.freeY}
+              panel={widthHandleEdge === 'right' ? 'left' : 'right'}
+              className={cn('absolute inset-x-0 h-0', rect.freeY === 'top' ? 'top-0' : 'bottom-0')}
+              width={width}
+              height={height}
+              onResize={w => setWidth(clampWidth(w))}
+              onResizeHeight={h => setHeight(clampHeight(h))}
+              onCommit={() => savePanelWidthByKey(DOCK_HEIGHT_KEY, heightRef.current)}
+              onReset={() => {
+                const h = maxFloatHeight(window.innerHeight);
+                setHeight(h);
+                savePanelWidthByKey(DOCK_HEIGHT_KEY, h);
+              }}
+              onActiveChange={setResizing}
+              clampHeight={clampHeight}
+            />
+            <ResizeHandle
+              axis="both"
+              edge={rect.freeY}
+              panel={widthHandleEdge === 'right' ? 'left' : 'right'}
+              className={cn(
+                'absolute',
+                rect.freeY === 'top' ? 'top-0' : 'bottom-0',
+                widthHandleEdge === 'right' ? 'right-0' : 'left-0',
+              )}
+              width={width}
+              height={height}
+              onResize={w => setWidth(clampWidth(w))}
+              onResizeHeight={h => setHeight(clampHeight(h))}
+              onCommit={() => {
+                savePanelWidthByKey(DOCK_WIDTH_KEY, widthRef.current);
+                savePanelWidthByKey(DOCK_HEIGHT_KEY, heightRef.current);
+              }}
+              onReset={() => {
+                const w = clampWidth(DOCK_DEFAULT);
+                const h = maxFloatHeight(window.innerHeight);
+                setWidth(w);
+                setHeight(h);
+                savePanelWidthByKey(DOCK_WIDTH_KEY, w);
+                savePanelWidthByKey(DOCK_HEIGHT_KEY, h);
+              }}
+              onActiveChange={setResizing}
+              clamp={clampWidth}
+              clampHeight={clampHeight}
+            />
+          </>
         )}
         <ChatPanel
           onHeaderMouseDown={narrow ? undefined : onDragMouseDown}
