@@ -35,7 +35,7 @@ export interface ChangePlanRejection {
     | 'version_conflict' | 'message_not_in_session' | 'unknown_op' | 'missing_reason'
     | 'missing_field' | 'target_not_found' | 'ref_conflict' | 'ref_unresolved'
     | 'ref_kind_mismatch' | 'invalid_value' | 'cycle' | 'empty_plan'
-    | 'depth_exceeded' | 'material_on_branch';
+    | 'depth_exceeded';
   message: string;
 }
 
@@ -386,7 +386,7 @@ export function validateChangePlan(
     }
   });
 
-  // 4) 结构纪律：层数上限与「材料只挂叶子」。放在最后、且只在前面全过时才查——
+  // 4) 结构纪律：层数上限。放在最后、且只在前面全过时才查——
   //    引用都还没闭合时推演终态，只会派生出一堆指向幽灵节点的二次驳回，反而盖住真正的问题。
   if (rejections.length === 0) checkStructureDiscipline(plan, snapshot, refKinds, reject);
 
@@ -399,10 +399,10 @@ export function validateChangePlan(
 }
 
 /**
- * 层数与叶子规则（8/16 规则 4.2 / 4.5），增量口径：按操作顺序把计划推演一遍，
- * 只追究**本计划触及的**节点——存量的超深树与非叶子材料不迁移、也不追溯（本期既定决策）。
+ * 层数规则（8/16 规则 4.2），增量口径：按操作顺序把计划推演一遍，只追究**本计划触及的**
+ * 节点——存量的超深树不迁移、也不追溯（本期既定决策）。
  *
- * 推演只关心三件事：谁挂在谁下面、谁有几个子节点、谁有几条材料。节点键既可以是既有簇 id，
+ * 推演只关心两件事：谁挂在谁下面、谁有几个子节点。节点键既可以是既有簇 id，
  * 也可以是计划内的临时代号（新建的节点此刻还没有真实 id）。
  */
 function checkStructureDiscipline(
@@ -414,16 +414,9 @@ function checkStructureDiscipline(
   ) => void,
 ): void {
   const islandIds = new Set(snapshot.islands.map(i => i.id));
-  const clusterById = new Map(snapshot.clusters.map(c => [c.id, c]));
   /** 节点键 → 父节点键；null = 直接挂在章节（或待整理区）下。 */
   const parentOf = new Map<string, string | null>();
   const childrenOf = new Map<string, Set<string>>();
-  const materialCount = new Map<string, number>();
-  const materialCluster = new Map<string, string>();
-  /** 本计划触及的节点：本次新建、被移动、被挂了子节点、材料有增减的。 */
-  const touched = new Set<string>();
-  /** 新建节点的陈述句，驳回文案里指名道姓用（既有节点用簇标题）。 */
-  const refText = new Map<string, string>();
 
   const attach = (key: string, parent: string | null) => {
     parentOf.set(key, parent);
@@ -436,16 +429,8 @@ function checkStructureDiscipline(
     const parent = parentOf.get(key);
     if (parent) childrenOf.get(parent)?.delete(key);
   };
-  const addMaterial = (clusterKey: string, delta: number) => {
-    materialCount.set(clusterKey, Math.max(0, (materialCount.get(clusterKey) ?? 0) + delta));
-    touched.add(clusterKey);
-  };
 
   for (const cluster of snapshot.clusters) attach(cluster.id, cluster.parentClusterId ?? null);
-  for (const material of snapshot.materials) {
-    materialCluster.set(material.id, material.clusterId);
-    materialCount.set(material.clusterId, (materialCount.get(material.clusterId) ?? 0) + 1);
-  }
 
   /** 挂载点 → 父节点键：指向章节即顶层（null），指向节点即挂在它下面。 */
   const parentKeyOf = (parentRef: string): string | null => {
@@ -472,8 +457,6 @@ function checkStructureDiscipline(
     for (const child of childrenOf.get(key) ?? []) height = Math.max(height, heightOf(child, seen) + 1);
     return height;
   };
-  const nameOf = (key: string): string =>
-    refText.get(key) ?? clusterById.get(key)?.title ?? key;
   const rejectDepth = (
     seq: number, op: CanvasChangeOpType, level: number, tail: string,
   ) => {
@@ -492,10 +475,7 @@ function checkStructureDiscipline(
           rejectDepth(seq, operation.op, depth,
             '请把它挂到更浅的位置，或把这一层的细节写进上一层节点的材料里。');
         }
-        refText.set(operation.ref!, operation.content?.text?.trim() ?? operation.ref!);
         attach(operation.ref!, parent);
-        touched.add(operation.ref!);
-        if (parent) touched.add(parent);
         break;
       }
       case 'move_node':
@@ -511,65 +491,18 @@ function checkStructureDiscipline(
         }
         detach(target);
         attach(target, parent);
-        touched.add(target);
-        if (parent) touched.add(parent);
         break;
       }
       case 'delete_node': {
         const target = operation.targetId!;
         detach(target);
         parentOf.delete(target);
-        materialCount.delete(target);
-        touched.delete(target);
-        break;
-      }
-      case 'append_material':
-        addMaterial(operation.parentRef!, 1);
-        break;
-      case 'move_material': {
-        const from = materialCluster.get(operation.targetId!);
-        if (from) addMaterial(from, -1);
-        addMaterial(operation.parentRef!, 1);
-        materialCluster.set(operation.targetId!, operation.parentRef!);
-        break;
-      }
-      case 'merge_materials': {
-        const ids = operation.content?.materialIds ?? [];
-        const owner = materialCluster.get(ids[0] ?? '');
-        if (owner) addMaterial(owner, -(ids.length - 1));
-        break;
-      }
-      case 'fuse_materials': {
-        // 跨节点：每条材料各自从原节点上减一，融合结果只在落点加一。这笔账必须记准——
-        // 少减一条就会让「材料被融走、同时挂上子节点」的叶子虚报 material_on_branch，整批驳回
-        const ids = operation.content?.materialIds ?? [];
-        for (const id of ids) {
-          const from = materialCluster.get(id);
-          if (from) addMaterial(from, -1);
-        }
-        addMaterial(operation.parentRef!, 1);
-        const keep = operation.targetId ?? ids[0];
-        for (const id of ids) {
-          if (id === keep) materialCluster.set(id, operation.parentRef!);
-          else materialCluster.delete(id);
-        }
         break;
       }
       default:
         break;
     }
   });
-
-  for (const key of touched) {
-    if (!parentOf.has(key)) continue;
-    const children = childrenOf.get(key)?.size ?? 0;
-    const materials = materialCount.get(key) ?? 0;
-    if (children === 0 || materials === 0) continue;
-    reject(null, null, 'material_on_branch',
-      `节点「${nameOf(key)}」在本次计划执行后有 ${children} 个子节点，却仍挂着 ${materials} 条材料：`
-      + '材料只能挂在最末端的叶子节点上。请在同一份计划里把这些材料移动（move_material）'
-      + '或改写（rewrite_material）到新的叶子节点上，旧材料不得留在父节点上，也不得凭空丢失。');
-  }
 }
 
 function describeKind(kind: ChangeRefKind): string {

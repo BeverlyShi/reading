@@ -294,10 +294,10 @@ describe('校验器', () => {
 });
 
 /**
- * 结构纪律（8/16 规则 4.2 / 4.5）：岛内最多两层节点、材料只挂叶子。
- * 增量口径——只追究本计划触及的节点，存量的超深树与非叶子材料不追溯。
+ * 结构纪律（8/16 规则 4.2）：岛内最多两层节点。
+ * 增量口径——只追究本计划触及的节点，存量的超深树不追溯。
  */
-describe('校验器 · 层数与叶子规则', () => {
+describe('校验器 · 层数规则', () => {
   it('AC-新建节点挂到二级节点下会产生第三层，驳回', () => {
     const result = validate(plan([
       { op: 'create_claim', ref: 'n1', parentRef: 'a1', content: { text: '再深一层' }, reason: '细化' },
@@ -313,15 +313,15 @@ describe('校验器 · 层数与叶子规则', () => {
     expect(validate(plan([{ op: 'move_node', targetId: 'a', parentRef: 'ch2', reason: '归到第二章' }])).ok).toBe(true);
   });
 
-  it('AC-给带子节点的父节点补材料，驳回', () => {
+  it('AC-给带子节点的父节点补材料，放行', () => {
     const result = validate(plan([
       { op: 'append_material', ref: 'm1', parentRef: 'a', content: { text: '一条材料' }, reason: '补材料' },
     ]));
-    expect(result.rejections.map(r => r.code)).toContain('material_on_branch');
-    expect(result.rejections[0].message).toContain('叶子');
+    expect(result.rejections).toEqual([]);
+    expect(result.ok).toBe(true);
   });
 
-  it('AC-展开带材料的叶子：同一份计划里迁移了旧材料才放行', () => {
+  it('AC-展开带材料的叶子：旧材料留在父节点或迁到新叶子都放行', () => {
     const snap = snapshot({ materials: [mat('m-b', 'b')] });
     const expand: CanvasChangePlan['operations'] = [
       { op: 'create_claim', ref: 'n1', parentRef: 'b', content: { text: '第一个子模块' }, reason: '展开' },
@@ -329,42 +329,13 @@ describe('校验器 · 层数与叶子规则', () => {
       { op: 'append_material', ref: 'm-new', parentRef: 'n2', content: { text: '本次新增的材料' }, reason: '补材料' },
     ];
 
-    const orphaned = validate(plan(expand), snap);
-    expect(orphaned.ok).toBe(false);
-    expect(orphaned.rejections[0].code).toBe('material_on_branch');
-    expect(orphaned.rejections[0].message).toContain('move_material');
+    // 旧材料留在 b 上（b 已经成了父节点）
+    expect(validate(plan(expand), snap).rejections).toEqual([]);
 
     const migrated = validate(plan([
       ...expand,
       { op: 'move_material', targetId: 'm-b', parentRef: 'n1', reason: '旧材料下沉到新叶子' },
     ]), snap);
     expect(migrated.rejections).toEqual([]);
-  });
-
-  it('AC-融合把材料从叶子上带走：同一份计划里这个叶子挂上子节点也不算违规', () => {
-    const snap = snapshot({ materials: [mat('m-b', 'b'), mat('m-c', 'c')] });
-    const result = validate(plan([
-      { op: 'create_claim', ref: 'n1', parentRef: 'b', content: { text: '第一个子模块' }, reason: '展开' },
-      { op: 'create_claim', ref: 'n2', parentRef: 'b', content: { text: '第二个子模块' }, reason: '展开' },
-      {
-        op: 'fuse_materials', targetId: 'm-b', parentRef: 'n1',
-        content: {
-          materialIds: ['m-b', 'm-c'],
-          block: { type: 'text', title: '融合后的主题', content: '两条旧材料重新综合' },
-        },
-        reason: '两条讲同一个主题，融合后落到新叶子上',
-      },
-    ]), snap);
-    // b 的材料被融走 → 它成为父节点也不报 material_on_branch；c 也不再挂着那条
-    expect(result.rejections).toEqual([]);
-  });
-
-  it('AC-增量口径：没被本计划碰到的存量违规不追溯', () => {
-    // a 是既有的非叶子却挂着材料（存量脏数据），本次只在别处补材料 → 照样放行
-    const snap = snapshot({ materials: [mat('m-a', 'a')] });
-    const result = validate(plan([
-      { op: 'append_material', ref: 'm1', parentRef: 'a1', content: { text: '挂在叶子上' }, reason: '补材料' },
-    ]), snap);
-    expect(result.ok).toBe(true);
   });
 });
