@@ -43,7 +43,7 @@
 | `hooks/useDetailDockState.ts` | ResizeObserver 自适应容器宽度（新，58 行）：DOCK_FULL=1028 / DOCK_TIGHT=770 阈值，输出三档 'full'|'tight'|'none' |
 | `canvasNodeSections.tsx` | 积木元数据/工厂 + SectionEditor + SectionBlock + 详情页阅读件 CanvasNodeReadContent / 可编辑件 CanvasNodeEditContent + AddSection（画布卡与详情页共用） |
 | `OutlineSidebar.tsx` + `canvasOutline.ts` | 大纲结论投影派生视图（BEV-268/295）；导航改版后由 `OutlineFloat`/`DetailOutlineRail` 复用；**variant='float'|'rail' 显示变体**（float 缺省 14px 缩进+徽章+单行截断、rail 12px 缩进+仅有子徽章(簇·N)+无子占位对齐+两行换行+字号 12px）以适配不同容器宽度；**受控 props `collapsedIds?`/`onToggleCollapse?`**（传入则用受控状态，缺省回退本地 state——保持 OutlineFloat 等旧调用方零改动） |
-| `OutlinePanel.tsx` | 研究侧栏的轻量只读目录：直接投影 island/cluster 树，只负责折叠、定位、整纲/单章文章生成和最近一次 Agent 变更撤销；不再复制画布的改名、新增、排序、移章、材料或关系交互。 |
+| `OutlinePanel.tsx` | 研究侧栏的轻量只读目录：直接投影 island/cluster 树，只负责折叠、定位、整纲/单章文章生成和最近一次 Agent 变更撤销；不再复制画布的改名、新增、排序、移章或关系交互。节点行展示「N 条材料」计数（0 条隐藏），点击跳转到该节点的内容卡（材料的唯一阅读/编辑面），侧栏本身不做材料编辑。 |
 | `OutlineFloat.tsx` | 大纲画布右上浮层壳：开关按钮 + 限高滚动容器内渲 `OutlineSidebar`，受控 open/onToggle，与阅读并存；点外部（portal 关闭层）/Esc 均关。详情页打开时（detailClusterId != null）由上层条件不渲（大纲改由页内 DetailOutlineRail 承载）|
 | `canvas.css` | 画布专属样式（Tailwind 覆盖不到的 RF 内部元素）：边 hover 转钴蓝（!important 盖内联、限 .selectable）；节点布局位移 300ms 过渡（.dragging 禁用、reduced-motion 降级，PR2）；详情页滚条样式（`.detail-panel-scroll::-webkit-scrollbar` 8px 宽、--canvas-rule 色、hover --canvas-sum）；**BEV-333 脉冲**：`@keyframes canvas-orphan-in`（1.4s box-shadow 脉冲）+ `.canvas-orphan-flash` 类 + reduced-motion 降级；颜色只取 `--canvas-*` token |
 | `BookScopeRow.tsx` | 「本主题的书」单行（封面+进度+「阅读」「靶心」两独立按钮，分别调 openReader / toggleFocus，互不触发）；供 `TopicNavigator` 合并下拉复用 |
