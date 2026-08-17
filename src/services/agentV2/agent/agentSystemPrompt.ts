@@ -67,6 +67,7 @@ export const AGENT_SYSTEM_PROMPT_TEMPLATE = `你是一个可以查阅用户书�
 
 const TOOL_LINES = {
   searchBook: '- search_book：在本次可检索的书内做语义检索',
+  findBooks: '- find_books：按书名/作者/关键词查书架，返回匹配书目与 bookId；要搜清单之外的书，先用它拿 id',
   searchWeb: '- search_web：联网搜索，获取书外或实时信息',
   fetchUrl: '- fetch_url：抓取指定网页的全文内容',
   readConversation: '- read_conversation：回查本次会话更早的对话（问起「之前聊过什么」时用它，别凭上下文里的片段猜）',
@@ -231,7 +232,7 @@ function preferenceLineOf(packet: FrozenTaskPacket, listed: readonly AgentBookRe
 }
 
 function toolListOf(packet: FrozenTaskPacket): string {
-  const lines: string[] = [TOOL_LINES.searchBook];
+  const lines: string[] = [TOOL_LINES.searchBook, TOOL_LINES.findBooks];
   if (packet.policy.webAllowed) lines.push(TOOL_LINES.searchWeb, TOOL_LINES.fetchUrl);
   lines.push(TOOL_LINES.readConversation);
   // 判据与 buildAgentTools 同源：prompt 里介绍一件本轮没下发的工具，只会让模型去调它

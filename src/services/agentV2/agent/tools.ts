@@ -13,6 +13,7 @@ import { MATERIAL_ROLES, REL_TYPES } from '../../canvas/types';
 import type { AgentToolPolicy } from './types';
 
 export const SEARCH_BOOK = 'search_book';
+export const FIND_BOOKS = 'find_books';
 export const SEARCH_WEB = 'search_web';
 export const FETCH_URL = 'fetch_url';
 export const READ_EVIDENCE = 'read_evidence';
@@ -46,6 +47,29 @@ function searchBookTool(multiBook: boolean): object {
                 },
               }
             : {}),
+        },
+        required: ['query'],
+      },
+    },
+  };
+}
+
+function findBooksTool(): object {
+  return {
+    type: 'function',
+    function: {
+      name: FIND_BOOKS,
+      description:
+        '按书名、作者或关键词在用户书架中查书，返回匹配的书目与 bookId。'
+        + '书架清单只列出了一部分书，要检索不在当前清单里的书时，先用它拿到 bookId 再调 search_book。'
+        + '查不到时换更短或不同的关键词重试。它只翻书目、不读正文，不是检索，不消耗检索次数。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: '书名、作者名或书名里的关键词；词给得越少命中面越宽',
+          },
         },
         required: ['query'],
       },
@@ -343,7 +367,8 @@ export function buildAgentTools(
   policy: AgentToolPolicy,
   opts: { readEvidence?: boolean } = {},
 ): object[] {
-  const tools: object[] = [searchBookTool(policy.multiBook)];
+  // 查书架不受任何政策管辖：它只读书目、不取材料，book_only 与单书会话照样要能问「书架上有没有 X」
+  const tools: object[] = [searchBookTool(policy.multiBook), findBooksTool()];
   if (policy.webAllowed) {
     tools.push(searchWebTool(), fetchUrlTool());
   }
@@ -370,7 +395,7 @@ export function agentToolNames(
   policy: Pick<AgentToolPolicy, 'webAllowed' | 'importAllowed' | 'outlineAllowed'>,
   opts: { readEvidence?: boolean } = {},
 ): string[] {
-  const names = [SEARCH_BOOK];
+  const names = [SEARCH_BOOK, FIND_BOOKS];
   if (policy.webAllowed) names.push(SEARCH_WEB, FETCH_URL);
   names.push(READ_CONVERSATION);
   if (policy.importAllowed) names.push(IMPORT_TO_BOOKSHELF);

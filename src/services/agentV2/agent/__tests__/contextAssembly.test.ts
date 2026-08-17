@@ -38,6 +38,31 @@ describe('assembleTaskPacket', () => {
     expect(packet.question).toBe('福贵最后剩下了什么？');
   });
 
+  // 全库索引是 find_books 的匹配底表：它必须与展示清单分开存，否则清单一截断，
+  // 第 41 本书连「查得到」都做不到
+  it('全库索引与展示清单分开冻结，走同一把归一尺子', () => {
+    const packet = assembleTaskPacket({
+      ...BASE,
+      books: [{ bookId: 'b1', title: '活着', author: '余华' }],
+      libraryIndex: [
+        { bookId: 'b1', title: ' 活着 ', author: ' 余华 ' },
+        { bookId: 'b1', title: '活着（重复）' },
+        { bookId: ' ', title: '空 id' },
+        { bookId: 'b41', title: '  ' },
+      ],
+    });
+    expect(packet.bookContext.books.map(book => book.bookId)).toEqual(['b1']);
+    expect(packet.libraryIndex).toEqual([
+      { bookId: 'b1', title: '活着', author: '余华' },
+      { bookId: 'b41', title: 'b41' },
+    ]);
+  });
+
+  it('不给全库索引即沿用展示书目（Lab / 单测没有第二份清单）', () => {
+    const packet = assembleTaskPacket(BASE);
+    expect(packet.libraryIndex).toEqual(packet.bookContext.books);
+  });
+
   // 检索沙箱与范围解析解耦之后最要紧的一条行为变化：范围收窄到一本，bookId 旋钮也不能消失。
   // 改造前 multiBook 按沙箱算，这种情形下 tools.ts 会把 bookId 参数整个从 schema 里摘掉——
   // 那时是对的（沙箱外搜不动），现在则会把「搜哪本」这个判断从模型手里夺走。

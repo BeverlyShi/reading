@@ -85,6 +85,12 @@ export function isAgentRunBlocked(error: unknown): error is AgentRunBlockedError
 const RECENT_TURNS_LOAD_LIMIT = 60;
 
 /**
+ * 全库索引的取数上限：没有上限，只是 listLibraryResources 的形参要一个数。书架再长也要取全——
+ * find_books 的存在意义就是让清单之外那些书够得着，索引跟着清单一起截断等于工具白加。
+ */
+const LIBRARY_INDEX_LIMIT = Number.MAX_SAFE_INTEGER;
+
+/**
  * 本次可检索的书 = 环境相关书 ∪ 全库可检索书（C.1）。
  *
  * 两段式的理由：范围判断内化进 agent 之后，焦点派生的那几本只是「用户此刻在看什么」的
@@ -92,7 +98,9 @@ const RECENT_TURNS_LOAD_LIMIT = 60;
  * 焦点书排在前面（模型看清单时的第一眼），全库清单按最近阅读倒序补在后面，重复的由
  * assembleTaskPacket 按 bookId 去重。
  */
-async function booksFor(task: FrozenTask): Promise<{ books: AgentBookRef[]; libraryOmitted: number }> {
+async function booksFor(
+  task: FrozenTask,
+): Promise<{ books: AgentBookRef[]; libraryIndex: AgentBookRef[]; libraryOmitted: number }> {
   const scope = task.contract.resolvedScope;
   const resources: ResourceDescriptor[] = await resolveResources({
     targets: scope.status === 'resolved' ? scope.targets : [],
@@ -117,17 +125,26 @@ async function booksFor(task: FrozenTask): Promise<{ books: AgentBookRef[]; libr
     push({ bookId: parsed.id, title: resource.label });
   }
 
-  const library = await listLibraryResources(LIBRARY_LIST_LIMIT);
+  // 一次取全、就地切两份：清单进 prompt（受 LIBRARY_LIST_LIMIT 截断），全量进 libraryIndex
+  // 供 find_books 匹配。不分两次调——listLibraryResources 每次都要把整个书架连封面搬进内存。
+  const library = await listLibraryResources(LIBRARY_INDEX_LIMIT);
+  const libraryIndex: AgentBookRef[] = [];
   for (const resource of library.resources) {
     const parsed = parseRef(resource.ref);
     if (!parsed || parsed.kind !== 'book') continue;
-    push({
+    const book: AgentBookRef = {
       bookId: parsed.id,
       title: resource.label,
       ...(resource.author ? { author: resource.author } : {}),
-    });
+    };
+    libraryIndex.push(book);
+    if (libraryIndex.length <= LIBRARY_LIST_LIMIT) push({ ...book });
   }
-  return { books, libraryOmitted: library.omitted };
+  return {
+    books,
+    libraryIndex,
+    libraryOmitted: Math.max(0, libraryIndex.length - LIBRARY_LIST_LIMIT),
+  };
 }
 
 /**
@@ -394,7 +411,7 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
       });
       // 取书 / 取记忆 / 取大纲互不相干，并行跑；范围解析仍排在它们之后——它吃的正是前两份产出
       const [
-        { books, libraryOmitted },
+        { books, libraryIndex, libraryOmitted },
         { memories, referents, envChanged, lastQaPair },
         outline,
       ] = await Promise.all([
@@ -438,6 +455,7 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
       const { packet, softBookPreference } = buildAgentRunPlan({
         question: task.request.userMessage,
         books,
+        libraryIndex,
         ...(task.request.focus ? { focus: task.request.focus } : {}),
         libraryOmitted,
         ...(lastQaPair ? { lastQaPair } : {}),

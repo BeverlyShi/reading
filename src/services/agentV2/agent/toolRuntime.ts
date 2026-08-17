@@ -40,6 +40,7 @@ import { readWebpage as productionReadWebpage, type ReadWebpageResult } from '..
 import {
   agentToolNames,
   FETCH_URL,
+  FIND_BOOKS,
   IMPORT_TO_BOOKSHELF,
   READ_CONVERSATION,
   READ_EVIDENCE,
@@ -56,6 +57,7 @@ import {
   type ImportGrant,
 } from './importGrant';
 import type { ChatImportOutcome, ChatImportSource } from '../../chatImportService';
+import type { AgentBookRef } from './contextAssembly';
 import type { AgentEvidence, AgentToolPolicy, ToolExecOutcome } from './types';
 
 /**
@@ -79,6 +81,11 @@ export interface ToolRuntimeInput {
   /** 本次可检索的书 id 全集（冻结任务包解析结果） */
   searchableBookIds: string[];
   bookTitles: Map<string, string>;
+  /**
+   * 全书架可检索书目（find_books 的匹配底表，取自冻结包 libraryIndex）。可选：不给即书架里
+   * 一本都查不到，工具如实说没匹配到，不抛错。
+   */
+  libraryIndex?: AgentBookRef[];
   /**
    * 工具政策。buildAgentTools 已按它裁过 schema，这里再拦一道执行：模型幻觉出一个没下发的
    * 联网工具时，schema 裁剪拦不住——不拦执行就等于 book_only 政策形同虚设（真发请求、真登记
@@ -217,6 +224,32 @@ function pageLimit(value: unknown, fallback: number, max: number): number {
   const raw = text === '' ? Number.NaN : Number(text);
   if (!Number.isFinite(raw)) return fallback;
   return Math.max(1, Math.min(Math.floor(raw), max));
+}
+
+/** find_books 单次最多列几本：书架可能有几百本，全列回去等于把被截断的清单原样灌回上下文 */
+const FIND_BOOKS_MAX_HITS = 10;
+
+/**
+ * 书名/作者关键词 → 命中的书。纯函数，导出供单测。
+ *
+ * 两档匹配而不是一档：模型多半会把它记得的整串抄进来（「余华 活着」「许三观 卖血」），
+ * 全词命中（AND）最准，所以先按 AND 找；一个词写错就整体落空，那时降级到任一词命中（OR）
+ * 再试一次——查书目查空是最难自救的失败（模型只能凭空猜书名），宁可多给几条让它自己挑。
+ */
+export function matchBooks(query: string, books: readonly AgentBookRef[]): AgentBookRef[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const haystack = (book: AgentBookRef) => `${book.title} ${book.author ?? ''}`.toLowerCase();
+  const all = books.filter(book => {
+    const text = haystack(book);
+    return words.some(word => text.includes(word));
+  });
+  const and = all.filter(book => {
+    const text = haystack(book);
+    return words.every(word => text.includes(word));
+  });
+  const hits = and.length > 0 ? and : all;
+  return hits.slice(0, FIND_BOOKS_MAX_HITS);
 }
 
 /** 一条导入结局 → 给模型看的一行。导出供单测直接钉措辞 */
@@ -541,6 +574,28 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
   }
 
   /**
+   * 查书架：prompt 里的书目清单是截断过的，第 41 本起模型压根看不见。这里翻的是全量索引，
+   * 出参给全 bookId——模型拿到 id 才谈得上对那本书调 search_book。同 read_conversation 的
+   * 定位：只翻自己这边的名录，不登记证据、不占检索预算。
+   */
+  function findBooks(args: Record<string, unknown>): ToolExecOutcome {
+    const query = asString(args.query).trim();
+    if (!query) return textOutcome('缺少 query 参数，无法查书。请给出书名、作者名或书名里的关键词。');
+    const hits = matchBooks(query, input.libraryIndex ?? []);
+    if (hits.length === 0) {
+      return textOutcome(
+        `没有匹配的书（query：${query}），请换书名关键词或更短的词重试。`,
+      );
+    }
+    const lines = hits.map(book => `${book.bookId} | 《${book.title}》${book.author ? `（${book.author}）` : ''}`);
+    // 命中数顶到上限时不能说成「一共就这些」：后面还有没有，这一层看不见
+    const tail = hits.length === FIND_BOOKS_MAX_HITS
+      ? `（单次最多显示 ${FIND_BOOKS_MAX_HITS} 本，可能还有更多；换更具体的词可以缩小范围）`
+      : '';
+    return textOutcome(`共命中 ${hits.length} 本${tail}：\n${lines.join('\n')}`);
+  }
+
+  /**
    * 回查本会话的历史消息：近期窗口只喂给模型很小一段对话，「我这次都问过什么」这类元问题
    * 光靠窗口答不了。同 read_evidence 的定位——读的是自己的记录，不登记证据、不占检索预算。
    * 单条正文按 token 估算截断并明说，避免一次翻页把几十条长回答整个灌回上下文。
@@ -686,6 +741,7 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
     const args = parsed as Record<string, unknown>;
     switch (name) {
       case SEARCH_BOOK: return searchBook(args);
+      case FIND_BOOKS: return findBooks(args);
       case SEARCH_WEB: return searchWeb(args);
       case FETCH_URL: return fetchUrl(args);
       case READ_EVIDENCE: return readEvidence(args);

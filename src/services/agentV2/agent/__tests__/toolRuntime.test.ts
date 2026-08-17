@@ -8,7 +8,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 import { createAgentGuards } from '../guards';
 import { agentToolNames, buildAgentTools } from '../tools';
-import { createToolRuntime, type ToolRuntimeDeps, type ToolRuntimeInput } from '../toolRuntime';
+import { createToolRuntime, matchBooks, type ToolRuntimeDeps, type ToolRuntimeInput } from '../toolRuntime';
 import type { NormalizedSearchResult, SearchCandidateRecord } from '../../protocol';
 import type { WebSearchResult } from '../../../webSearchService';
 import type { ChatImportOutcome } from '../../../chatImportService';
@@ -120,12 +120,12 @@ function makeHarness(over: {
 describe('buildAgentTools 政策过滤', () => {
   it('webAllowed=false 时只留 search_book（会话回查与导入不受来源政策管辖）', () => {
     expect(toolNames(buildAgentTools({ webAllowed: false, multiBook: true, importAllowed: true, outlineAllowed: false })))
-      .toEqual(['search_book', 'read_conversation', 'import_to_bookshelf']);
+      .toEqual(['search_book', 'find_books', 'read_conversation', 'import_to_bookshelf']);
   });
 
   it('webAllowed=true 时联网两件齐全', () => {
     expect(toolNames(buildAgentTools({ webAllowed: true, multiBook: false, importAllowed: true, outlineAllowed: false })))
-      .toEqual(['search_book', 'search_web', 'fetch_url', 'read_conversation', 'import_to_bookshelf']);
+      .toEqual(['search_book', 'find_books', 'search_web', 'fetch_url', 'read_conversation', 'import_to_bookshelf']);
   });
 
   it('单书场景 search_book 不暴露 bookId 参数', () => {
@@ -672,6 +672,90 @@ describe('read_conversation 历史回查', () => {
     const guards = createAgentGuards({ maxRounds: 8, maxSearchCalls: 12, maxPageReads: 6, tokenHardCap: 1000 });
     guards.recordCall('read_conversation', '{}', []);
     expect(guards.snapshot()).toMatchObject({ searchCalls: 0, pageReads: 0 });
+  });
+});
+
+/**
+ * find_books：书架清单进 prompt 时是截断过的，清单之外的书对模型完全隐形。这一组钉的是
+ * 「查得到 + 拿得到真 id + 查空了知道该怎么办」，匹配规则本身另有纯函数用例。
+ */
+describe('find_books 查书架', () => {
+  const library = [
+    { bookId: 'b1', title: '活着', author: '余华' },
+    { bookId: 'b2', title: '许三观卖血记', author: '余华' },
+    { bookId: 'b3', title: '人类简史', author: '尤瓦尔·赫拉利' },
+  ];
+
+  it('命中时每行给出 bookId 与书名作者，模型据此就能调 search_book', async () => {
+    const h = makeHarness({ input: { libraryIndex: library } });
+    const outcome = await h.runtime.executeTool('find_books', JSON.stringify({ query: '余华' }));
+
+    expect(outcome.toolMessageContent).toContain('共命中 2 本');
+    expect(outcome.toolMessageContent).toContain('b1 | 《活着》（余华）');
+    expect(outcome.toolMessageContent).toContain('b2 | 《许三观卖血记》（余华）');
+    expect(outcome.toolMessageContent).not.toContain('人类简史');
+    // 不是检索：既不登记证据也不认领 attempt
+    expect(outcome.evidence).toEqual([]);
+    expect(h.attempts).toHaveLength(0);
+  });
+
+  it('查空不报错，直说换个词重试；缺 query 也只是一句说明', async () => {
+    const h = makeHarness({ input: { libraryIndex: library } });
+    const miss = await h.runtime.executeTool('find_books', JSON.stringify({ query: '博尔赫斯' }));
+    expect(miss.toolMessageContent).toContain('没有匹配的书');
+    expect(miss.toolMessageContent).toContain('换书名关键词或更短的词重试');
+
+    const noQuery = await h.runtime.executeTool('find_books', '{}');
+    expect(noQuery.toolMessageContent).toContain('缺少 query 参数');
+  });
+
+  it('没有全量书目（未接线）时按查空处理，不抛错', async () => {
+    const h = makeHarness();
+    const outcome = await h.runtime.executeTool('find_books', JSON.stringify({ query: '活着' }));
+    expect(outcome.toolMessageContent).toContain('没有匹配的书');
+  });
+
+  it('不消耗检索预算', () => {
+    const guards = createAgentGuards({ maxRounds: 8, maxSearchCalls: 12, maxPageReads: 6, tokenHardCap: 1000 });
+    guards.recordCall('find_books', JSON.stringify({ query: '余华' }), []);
+    expect(guards.snapshot()).toMatchObject({ searchCalls: 0, pageReads: 0 });
+  });
+});
+
+/**
+ * matchBooks：模型多半把记得的整串抄进来（「余华 活着」），全词命中最准；一个词写错就整体
+ * 落空，所以还要有降级——查书目查空是最难自救的失败，它只能凭空猜书名。
+ */
+describe('matchBooks 书目匹配', () => {
+  const library = [
+    { bookId: 'b1', title: '活着', author: '余华' },
+    { bookId: 'b2', title: '许三观卖血记', author: '余华' },
+    { bookId: 'b3', title: 'Sapiens: A Brief History', author: 'Harari' },
+  ];
+
+  it('多词按 AND 命中：书名 + 作者拼起来都包含才算', () => {
+    expect(matchBooks('余华 活着', library).map(b => b.bookId)).toEqual(['b1']);
+  });
+
+  it('大小写不敏感', () => {
+    expect(matchBooks('SAPIENS harari', library).map(b => b.bookId)).toEqual(['b3']);
+  });
+
+  it('AND 落空时降级为任一词命中，不让模型对着空结果猜书名', () => {
+    expect(matchBooks('余华 人类简史', library).map(b => b.bookId)).toEqual(['b1', 'b2']);
+  });
+
+  it('最多 10 条，按原始顺序截断', () => {
+    const many = Array.from({ length: 15 }, (_, i) => ({ bookId: `b${i}`, title: `投资笔记${i}` }));
+    const hits = matchBooks('投资', many);
+    expect(hits).toHaveLength(10);
+    expect(hits[0].bookId).toBe('b0');
+    expect(hits[9].bookId).toBe('b9');
+  });
+
+  it('零命中与空 query 都返回空列表', () => {
+    expect(matchBooks('博尔赫斯', library)).toEqual([]);
+    expect(matchBooks('   ', library)).toEqual([]);
   });
 });
 

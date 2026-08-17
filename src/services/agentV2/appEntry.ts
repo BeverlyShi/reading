@@ -72,6 +72,7 @@ import { environmentTagOf } from './conversationEnv';
 import { taskContractFor } from './agent/taskContract';
 import {
   FETCH_URL,
+  FIND_BOOKS,
   IMPORT_TO_BOOKSHELF,
   READ_CONVERSATION,
   READ_EVIDENCE,
@@ -243,6 +244,7 @@ export const CANCELLED_MESSAGE = '本次任务已取消。';
  */
 const TOOL_LABELS: Record<string, string> = {
   [SEARCH_BOOK]: '检索书内',
+  [FIND_BOOKS]: '查找书架',
   [SEARCH_WEB]: '联网搜索',
   [FETCH_URL]: '读取网页',
   [READ_CONVERSATION]: '回查对话记录',

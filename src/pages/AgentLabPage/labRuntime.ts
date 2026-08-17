@@ -154,6 +154,8 @@ export function buildLabProductionPlan(
   return buildAgentRunPlan({
     question: input.question,
     books: input.books,
+    // 面板上选中的那几本就是 Lab 知道的全部书，没有第二份全库清单
+    libraryIndex: input.books,
     ...(input.focus ? { focus: input.focus } : {}),
     ...(input.lastQaPair ? { lastQaPair: input.lastQaPair } : {}),
     ...labScopePlan(input.books, webAllowedFor(input.sourceConstraintMode)),
@@ -174,6 +176,7 @@ export function buildLabFreePlan(
   const packet = assembleTaskPacket({
     question: input.question,
     books: input.books,
+    libraryIndex: input.books,
     environment: labEnvironment(input.books),
     ...(input.lastQaPair ? { lastQaPair: input.lastQaPair } : {}),
     ...labScopePlan(input.books, input.webAllowed),
@@ -242,6 +245,7 @@ export async function runLabAgent(input: LabRunInput): Promise<LabRunOutput> {
       currentTurnIndex: () => round - 1,
       searchableBookIds: packet.searchableBookIds,
       bookTitles: packet.bookTitles,
+      libraryIndex: packet.libraryIndex,
       policy: packet.policy,
       importGrant: packet.importGrant,
     },

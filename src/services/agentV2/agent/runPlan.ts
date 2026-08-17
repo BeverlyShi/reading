@@ -26,6 +26,8 @@ import {
 export interface AgentRunPlanInput {
   question: string;
   books: AgentBookRef[];
+  /** 全书架可检索书目（find_books 的匹配底表）；不给即沿用 books */
+  libraryIndex?: AgentBookRef[];
   /** 发送时冻结的焦点：环境线索一句话从它机械派生 */
   focus?: AgentFocus;
   /** 全库清单被截断的书数，原样转交组装层 */
@@ -126,6 +128,7 @@ export function buildAgentRunPlan(input: AgentRunPlanInput): AgentRunPlan {
   const packet = assembleTaskPacket({
     question: input.question,
     books: input.books,
+    ...(input.libraryIndex ? { libraryIndex: input.libraryIndex } : {}),
     environment: environmentFromFocus(input.focus, input.books),
     libraryOmitted: input.libraryOmitted ?? 0,
     ...(input.lastQaPair ? { lastQaPair: input.lastQaPair } : {}),

@@ -237,7 +237,7 @@ describe('请求对拍', () => {
       onEvidence: () => {},
     });
 
-    expect(labModel.calls[0].toolNames).toEqual(['search_book', 'read_conversation']);
+    expect(labModel.calls[0].toolNames).toEqual(['search_book', 'find_books', 'read_conversation']);
     expect(labModel.calls[0].messages).toEqual(productionModel.calls[0].messages);
   });
 });

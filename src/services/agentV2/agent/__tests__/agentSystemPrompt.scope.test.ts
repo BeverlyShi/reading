@@ -56,6 +56,14 @@ describe('模板本身', () => {
     expect(prompt).not.toContain('{{');
   });
 
+  // 书架清单在 prompt 里是截断过的：查书架这条口子必须无条件介绍，否则清单之外的书对模型
+  // 永远不存在——它只会在四十本书里挑一本最像的搜
+  it('工具清单无条件带上 find_books，且说清「先拿 id 再搜」', () => {
+    const prompt = promptWith({ books: books(1) });
+    expect(prompt).toContain('- find_books：按书名/作者/关键词查书架');
+    expect(prompt).toContain('先用它拿 id');
+  });
+
   it('引用格式规则位于「输出要求」区块内', () => {
     const prompt = promptWith({ books: books(1) });
     const start = prompt.indexOf('<输出要求>');

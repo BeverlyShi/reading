@@ -135,6 +135,12 @@ export interface FrozenTaskPacket {
   /** 本轮用户问题；以 user message 注入，不混入 system prompt */
   question: string;
   bookContext: AgentBookContext;
+  /**
+   * 全书架可检索书目，**不截断**。bookContext.books 是给模型看的展示清单（受清单上限截断），
+   * 这一份是 find_books 运行时匹配用的索引——书架长到几百本时第 41 本起在 prompt 里是隐形的，
+   * 模型只能靠查才够得着它。两者刻意分开：展示清单要控 token，索引要全。
+   */
+  libraryIndex: AgentBookRef[];
   /** 环境线索；调用方不给时按「书架页」处理（无上下文即无线索，不编一个） */
   environment: AgentEnvironment;
   /** 全库清单被 limit 截掉的书数，prompt 尾注如实说明；0 = 没有截断 */
@@ -190,6 +196,11 @@ export interface AssembleTaskPacketInput {
   question: string;
   /** 本次可检索的书（已由 resourceResolver 过滤过索引态）：焦点书 + 全库清单的并集 */
   books: AgentBookRef[];
+  /**
+   * 全书架可检索书目（见 FrozenTaskPacket.libraryIndex）。缺省即沿用 books——Lab 与单测
+   * 没有独立的全库清单，展示书目就是它们知道的全部书。
+   */
+  libraryIndex?: AgentBookRef[];
   /** 环境线索，缺省视为书架页 */
   environment?: AgentEnvironment;
   /** 全库清单的截断数，缺省 0 */
@@ -219,23 +230,11 @@ function trimmed(value: string | undefined): string {
   return (value ?? '').trim();
 }
 
-/**
- * 组装冻结任务包。
- *
- * 归一化口径：
- * - 书列表按 bookId 去重并丢掉 id 为空的条目（工具参数的取值域必须干净，模型照抄会用它）；
- * - 书名缺失时用 bookId 顶上，宁可难看也不给模型一个空书名；
- * - multiBook 由归一化后的书数派生，不由调用方声明——两处各说各话时模型会看到不存在的旋钮；
- * - 上一轮问答对任一侧为空即整体丢弃（半截的问答对只会让模型误解上下文）；
- * - 沙箱书 id 同书列表口径去重去空，但**不与书列表求交**：沙箱是权限，书列表是展示，
- *   两者由接线层保证同源（都出自本轮那份可检索书目），这里不替它做二次判断；
- * - 召回记忆里内容为空的轮次丢弃；摘要状态原样转交（投影归 SessionSummaryProvider）；
- * - 环境线索缺省即「书架页」（没有真信号就不造假信号，同 resourceResolver 的口径）。
- */
-export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPacket {
+/** 书目归一：按 bookId 去重去空、书名缺失时用 bookId 顶上（展示清单与全库索引同一把尺子） */
+function normalizeBooks(list: readonly AgentBookRef[]): AgentBookRef[] {
   const books: AgentBookRef[] = [];
   const seen = new Set<string>();
-  for (const book of input.books) {
+  for (const book of list) {
     const bookId = trimmed(book.bookId);
     if (!bookId || seen.has(bookId)) continue;
     seen.add(bookId);
@@ -246,6 +245,26 @@ export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPa
       ...(author ? { author } : {}),
     });
   }
+  return books;
+}
+
+/**
+ * 组装冻结任务包。
+ *
+ * 归一化口径：
+ * - 书列表按 bookId 去重并丢掉 id 为空的条目（工具参数的取值域必须干净，模型照抄会用它）；
+ * - 全库索引（find_books 的匹配底表）走同一把尺子归一，不给即沿用书列表；
+ * - 书名缺失时用 bookId 顶上，宁可难看也不给模型一个空书名；
+ * - multiBook 由归一化后的书数派生，不由调用方声明——两处各说各话时模型会看到不存在的旋钮；
+ * - 上一轮问答对任一侧为空即整体丢弃（半截的问答对只会让模型误解上下文）；
+ * - 沙箱书 id 同书列表口径去重去空，但**不与书列表求交**：沙箱是权限，书列表是展示，
+ *   两者由接线层保证同源（都出自本轮那份可检索书目），这里不替它做二次判断；
+ * - 召回记忆里内容为空的轮次丢弃；摘要状态原样转交（投影归 SessionSummaryProvider）；
+ * - 环境线索缺省即「书架页」（没有真信号就不造假信号，同 resourceResolver 的口径）。
+ */
+export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPacket {
+  const books = normalizeBooks(input.books);
+  const libraryIndex = normalizeBooks(input.libraryIndex ?? input.books);
 
   const bookTitles = new Map<string, string>();
   for (const book of books) bookTitles.set(book.bookId, book.title);
@@ -296,6 +315,7 @@ export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPa
   return {
     question: trimmed(input.question),
     bookContext: { books },
+    libraryIndex,
     environment: input.environment ?? { kind: 'bookshelf' },
     libraryOmitted: Math.max(0, input.libraryOmitted ?? 0),
     ...(lastQaPair ? { lastQaPair } : {}),
