@@ -2,6 +2,16 @@
 
 架构内容见文末 `docs/architecture/` 链接，本文件只讲流程与门禁。
 
+## 子 agent 分工
+
+- **读代码 / 找代码**：派 `scout`（haiku），主线不要自己大范围翻文件。
+- **写代码**：派 `implementer`，显式传 `model: "opus"`。方案讨论清楚后再派，prompt 里带完整方案。
+- **跑测试 / 查测试失败**：派 `test-runner`，让它吸收几千行日志，只回失败摘要和根因。
+
+其中只有 `test-runner` 随仓库走（`.claude/agents/`）；`scout`、`implementer`、`consultant`、
+`code-review` 和 `/ship` skill 都放在开发者全局 `~/.claude/`，换机器 clone 本仓库不会自带，
+需要另行同步。
+
 ## 分支模型
 
 单人开发，但**走 PR 合入为主流**：`pnpm dev:branch <分支>`（落在 `.claude/worktrees/<分支>`）
