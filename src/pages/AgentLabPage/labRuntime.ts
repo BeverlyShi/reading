@@ -84,7 +84,7 @@ const bookRefLabel = (book: AgentBookRef) => ({ ref: bookRef(book.bookId), label
  *  - 书架页没有任何焦点，返回 undefined（不造 'book:' 这样的脏 ref）。
  *
  * currentTopic.ref 由面板输入的主题名派生，与生产不同形（appEntry.focusFor 用的是
- * projects.id）：Lab 没有研究主题这张表，也不跑范围解析（见下方 labScopePlan，恒 library
+ * projects.id）：Lab 没有研究主题这张表，范围也恒为全书架（见下方 labScopePlan，恒 library
  * 模式），这个 ref 只是喂给环境文案的展示占位，没有任何消费者拿它回表查值域。
  */
 export function buildLabFocus(selection: LabFocusSelection): AgentFocus | undefined {
@@ -111,17 +111,12 @@ export function buildLabFocus(selection: LabFocusSelection): AgentFocus | undefi
 }
 
 /**
- * Lab 的范围解析结果：恒为「全书架」+ 沙箱就是面板选中的那几本书。
- *
- * 生产的 taskScopeResolver 要调一次模型、要查主题成员，Lab 面板既没有主题也没有对话历史，
- * 跑那一步只会让面板每次运行多等一个 RTT、还引入一个与被测对象无关的变量。范围解析的
- * 对照测评自有单测，Lab 只负责观测循环本身。
+ * Lab 的本轮范围：恒为「全书架」+ 沙箱就是面板选中的那几本书，与生产同口径——生产侧
+ * 沙箱恒等于全量书目索引，而面板选中的这几本就是 Lab 知道的全部书。
  */
 function labScopePlan(books: AgentBookRef[], webAllowed: boolean) {
   return {
     taskScope: { topicIds: [], bookIds: [], mode: 'library' as const },
-    // Lab 不跑范围解析，硬边界与软偏好都取全部书：偏好留空会让 prompt 少一句建议，
-    // 与生产的 library 模式（同样无偏好）保持一致更重要——这里跟着生产走。
     retrievalGrant: {
       allowedBookIds: books.map(book => book.bookId),
       preferredBookIds: [],
@@ -191,7 +186,12 @@ export function buildLabFreePlan(
 export function labEnvironment(books: AgentBookRef[]): AgentEnvironment {
   const book = books[0];
   if (!book) return { kind: 'bookshelf' };
-  return { kind: 'reader', bookTitle: book.title, ...(book.author ? { author: book.author } : {}) };
+  return {
+    kind: 'reader',
+    bookTitle: book.title,
+    bookId: book.bookId,
+    ...(book.author ? { author: book.author } : {}),
+  };
 }
 
 export interface LabRunInput {

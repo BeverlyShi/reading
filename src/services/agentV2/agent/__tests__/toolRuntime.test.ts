@@ -720,6 +720,30 @@ describe('find_books 查书架', () => {
     guards.recordCall('find_books', JSON.stringify({ query: '余华' }), []);
     expect(guards.snapshot()).toMatchObject({ searchCalls: 0, pageReads: 0 });
   });
+
+  // 查得到却搜不动是最坏的结局：模型会认定工具坏了转去编答案。沙箱由全量书目索引派生，
+  // 展示清单之外那本书的 id 必须照样搜得动，回执里也要报得出它的书名
+  it('展示清单之外的书：查到 id 直接 search_book 不吃 scope_denied', async () => {
+    const h = makeHarness({
+      input: {
+        libraryIndex: library,
+        searchableBookIds: library.map(book => book.bookId),
+        bookTitles: new Map(library.map(book => [book.bookId, book.title])),
+      },
+      deps: { searchBooks: vi.fn(async () => [bookHit()]) },
+    });
+    const found = await h.runtime.executeTool('find_books', JSON.stringify({ query: '人类简史' }));
+    expect(found.toolMessageContent).toContain('b3 | 《人类简史》');
+
+    const searched = await h.runtime.executeTool(
+      'search_book',
+      JSON.stringify({ query: '农业革命', bookId: 'b3' }),
+    );
+    expect(searched.toolMessageContent).not.toContain('scope_denied');
+    expect(h.deps.searchBooks).toHaveBeenCalledWith(
+      expect.objectContaining({ searchableBookIds: ['b3'] }),
+    );
+  });
 });
 
 /**

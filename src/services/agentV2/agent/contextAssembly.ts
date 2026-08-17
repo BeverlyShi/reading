@@ -89,6 +89,11 @@ export interface AgentEnvironment {
   kind: 'reader' | 'workspace' | 'bookshelf';
   /** reader：正在读的书 */
   bookTitle?: string;
+  /**
+   * reader：正在读那本书的 id。prompt 只列「眼前的书」之后，这一位是它在书目段里的唯一落点——
+   * 没有 id 就只剩一个书名，模型没法直接调 search_book。
+   */
+  bookId?: string;
   author?: string;
   chapter?: string;
   /** workspace：主题名与主题下的书数 */
@@ -97,7 +102,7 @@ export interface AgentEnvironment {
   /**
    * workspace：主题成员书的书名与 id（焦点 mentionedResources 派生）。
    * 只报书数不报书名时，「这个主题」在 prompt 里没有任何可落地的对象，模型只能回退去
-   * 最近对话里找——切主题后必然找回旧书；书名进环境段、id 供全库清单分组（libraryContextOf）。
+   * 最近对话里找——切主题后必然找回旧书；书名进环境段、id 供书目段逐本列出（libraryContextOf）。
    */
   topicBookTitles?: string[];
   topicBookIds?: string[];
@@ -136,35 +141,35 @@ export interface FrozenTaskPacket {
   question: string;
   bookContext: AgentBookContext;
   /**
-   * 全书架可检索书目，**不截断**。bookContext.books 是给模型看的展示清单（受清单上限截断），
-   * 这一份是 find_books 运行时匹配用的索引——书架长到几百本时第 41 本起在 prompt 里是隐形的，
-   * 模型只能靠查才够得着它。两者刻意分开：展示清单要控 token，索引要全。
+   * 全书架可检索书目，**不截断**：find_books 的匹配底表，也是检索沙箱与书名表的来源。
+   * prompt 里只列眼前的书（在读那本 / 主题成员书），书架其余部分对模型是隐形的，
+   * 只能靠查才够得着——所以索引这一份必须全。
    */
   libraryIndex: AgentBookRef[];
   /** 环境线索；调用方不给时按「书架页」处理（无上下文即无线索，不编一个） */
   environment: AgentEnvironment;
-  /** 全库清单被 limit 截掉的书数，prompt 尾注如实说明；0 = 没有截断 */
+  /** 展示书目被 limit 截掉的书数；0 = 没有截断。prompt 不再列全书架，只有取数侧还看它 */
   libraryOmitted: number;
   /** 最近一轮问答对，首轮提问时缺省 */
   lastQaPair?: AgentQaPair;
   /** 召回记忆（摘要 + 近期轮次）；调用方不给时为「无摘要 + 空轮次」，行为同改造前 */
   recalledMemories: AgentRecalledMemories;
-  /** 本轮范围解析结果（提问时冻结，循环内不再变，方案 §4.3） */
+  /** 本轮范围（提问时冻结，循环内不再变）：前置解析取消后恒为 library */
   taskScope: TaskScope;
   /**
    * 本轮检索授权。`allowedBookIds`（硬边界，searchableBookIds 由它派生，工具执行器按它拦
-   * bookId）现在恒等于全部可检索的书；`preferredBookIds`（软偏好）才是范围解析算出的取材
-   * 倾向，只用于 prompt 建议与摘要投影。别拿硬边界当范围用。
+   * bookId）恒等于全书架书目索引；`preferredBookIds`（软偏好）恒空——搜哪本是模型在循环里
+   * 的判断，代码不再替它拍板。
    */
   retrievalGrant: RetrievalGrant;
   /**
-   * 当前仍存在的全部主题 id（范围解析时顺带查到的）。摘要投影拿它判定「条目的主题是不是
+   * 当前仍存在的全部主题 id（冻结沙箱时顺带查到的）。摘要投影拿它判定「条目的主题是不是
    * 已经被删了」——删掉的主题不该让条目跟着消失，就地降级进全局桶照常注入（兜底规则三）。
    * 空数组即「不知道有哪些主题」，此时一律按已删除处理，同样偏向多注入。
    */
   knownTopicIds: string[];
   /**
-   * 主题 id → 成员书 id（范围解析时顺带查到的）。摘要投影拿它把本轮的书展开成「包含这些书
+   * 主题 id → 成员书 id（冻结沙箱时顺带查到的）。摘要投影拿它把本轮的书展开成「包含这些书
    * 的主题」，好让在主题里记下的记忆，从单书入口再问那本书时也召得回来（见 summaryProjection）。
    * 空对象即「不知道谁包含谁」，此时行为与展开前完全一致。
    */
@@ -176,8 +181,9 @@ export interface FrozenTaskPacket {
    */
   importGrant: ImportGrant;
   /**
-   * 本次工具可碰的书 id 全集 = 检索沙箱。**不等于** bookContext.books——后者是给模型看的
-   * 书目展示（焦点书 ∪ 全库清单），这里才是权限边界。
+   * 本次工具可碰的书 id 全集 = 检索沙箱，恒等于 libraryIndex。**不等于** bookContext.books
+   * ——后者是展示口径（焦点书 ∪ 截断过的全库清单），这里才是权限边界：find_books 查到清单外
+   * 的书，那个 id 拿去 search_book 必须搜得动。
    */
   searchableBookIds: string[];
   bookTitles: Map<string, string>;
@@ -208,7 +214,7 @@ export interface AssembleTaskPacketInput {
   lastQaPair?: AgentQaPair;
   /** 召回记忆（摘要 + 近期轮次）；由接线层从仓库取好并截断后传入，本模块只做归一化 */
   recalledMemories?: AgentRecalledMemories;
-  /** 范围解析结果（taskScopeResolver 产出）：本模块只转交，不自己推断范围 */
+  /** 本轮范围（taskScopeWiring 冻结）：本模块只转交，不自己推断范围 */
   taskScope: TaskScope;
   /** 检索沙箱（同上）；本模块把 allowedBookIds 归一成 searchableBookIds */
   retrievalGrant: RetrievalGrant;
@@ -266,8 +272,9 @@ export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPa
   const books = normalizeBooks(input.books);
   const libraryIndex = normalizeBooks(input.libraryIndex ?? input.books);
 
+  // 书名表按全量索引建：沙箱也是全量的，回执里出现清单外那本书时得报得出书名而不是一串 id
   const bookTitles = new Map<string, string>();
-  for (const book of books) bookTitles.set(book.bookId, book.title);
+  for (const book of [...libraryIndex, ...books]) bookTitles.set(book.bookId, book.title);
 
   const lastQuestion = trimmed(input.lastQaPair?.question);
   const lastAnswer = trimmed(input.lastQaPair?.answer);

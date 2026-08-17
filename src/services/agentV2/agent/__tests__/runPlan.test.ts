@@ -43,7 +43,7 @@ describe('buildAgentRunPlan', () => {
       focus: { currentBook: { ref: 'book:b1', label: '《活着》' } },
       libraryOmitted: 5,
     });
-    expect(plan.packet.environment).toEqual({ kind: 'reader', bookTitle: '活着' });
+    expect(plan.packet.environment).toEqual({ kind: 'reader', bookTitle: '活着', bookId: 'b1' });
     expect(plan.packet.libraryOmitted).toBe(5);
   });
 

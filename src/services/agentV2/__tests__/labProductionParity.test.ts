@@ -117,6 +117,7 @@ describe('计划对拍', () => {
     expect(lab.packet.environment).toEqual({
       kind: 'reader',
       bookTitle: '活着',
+      bookId: BOOKS[0].bookId,
       author: '余华',
       chapter: '第十一章',
     });

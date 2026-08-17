@@ -35,12 +35,12 @@ export interface AgentRunPlanInput {
   lastQaPair?: AgentQaPair;
   /** 召回记忆（摘要 + 近期轮次）：由 actor 读库并截断后传入，这里只转交给组装层 */
   recalledMemories?: AgentRecalledMemories;
-  /** 本轮范围解析结果与检索沙箱（taskScopeResolver 产出）：这里只转交给组装层 */
+  /** 本轮范围与检索沙箱（taskScopeWiring 冻结）：这里只转交给组装层 */
   taskScope: TaskScope;
   retrievalGrant: RetrievalGrant;
-  /** 现存主题 id 清单（范围解析顺带查到的），摘要投影判「主题是否已删」要用 */
+  /** 现存主题 id 清单（冻结沙箱时顺带查到的），摘要投影判「主题是否已删」要用 */
   knownTopicIds?: string[];
-  /** 主题成员书映射（同上），摘要投影按它把本轮的书展开成主题；Lab 不解析范围，缺省即不展开 */
+  /** 主题成员书映射（同上），摘要投影按它把本轮的书展开成主题；Lab 没有主题表，缺省即不展开 */
   topicMemberBooks?: Record<string, string[]>;
   sourceConstraintMode: SourceConstraint['mode'];
   /** 大纲上下文（接线层读好传入，Provider 与工具层零 IO）；不给即本轮没有研究主题 */
@@ -98,6 +98,7 @@ export function environmentFromFocus(
     return {
       kind: 'reader',
       bookTitle,
+      ...(bookId ? { bookId } : {}),
       ...(author ? { author } : {}),
       ...(chapter ? { chapter } : {}),
     };

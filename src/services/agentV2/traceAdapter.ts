@@ -10,8 +10,6 @@
 import type {
   AgentRuntimeEvent,
   ContextManifest,
-  RetrievalGrant,
-  TaskScope,
   TranscriptEntry,
 } from './protocol';
 import type { EvidenceReceipt } from './agent/toolContextCompactor';
@@ -158,18 +156,6 @@ export type AgentLoopTraceInfo =
       kept: number;
       dropped: number;
       droppedMessageIds: string[];
-    }
-  /**
-   * 本轮范围解析（方案 §4.3）。没有这条时「模型为什么没搜那本书」查不出是范围定歪了、
-   * 还是模型自己没选它——沙箱是运行时强制的，被拦掉的调用在别处不留痕。
-   */
-  | {
-      stage: 'task_scope';
-      scope: TaskScope;
-      grant: RetrievalGrant;
-      reason: string;
-      rejectedIds: string[];
-      degraded: boolean;
     };
 
 function describeAgentLoop(info: AgentLoopTraceInfo): string {
@@ -192,16 +178,6 @@ function describeAgentLoop(info: AgentLoopTraceInfo): string {
     case 'recent_turns_trimmed':
       return `[近期原文] 读到 ${info.loaded} 条 · 保留 ${info.kept} 条`
         + (info.dropped > 0 ? ` · 砍掉 ${info.dropped} 条=${info.droppedMessageIds.join('、')}` : '');
-    case 'task_scope': {
-      const named = [...info.scope.topicIds, ...info.scope.bookIds].join('、') || '无';
-      return `[范围] ${info.scope.mode} · 指名=${named}`
-        + ` · 可搜 ${info.grant.allowedBookIds.length} 本`
-        + ` · 建议优先 ${info.grant.preferredBookIds?.length ?? 0} 本`
-        + ` · 联网=${info.grant.webAllowed}`
-        + (info.degraded ? ' · 已降级' : '')
-        + (info.rejectedIds.length > 0 ? ` · 验真丢弃=${info.rejectedIds.join('、')}` : '')
-        + ` · ${info.reason}`;
-    }
     case 'context_manifest': {
       const { budget, entries } = info.manifest;
       const included = entries.filter(entry => entry.status === 'included');

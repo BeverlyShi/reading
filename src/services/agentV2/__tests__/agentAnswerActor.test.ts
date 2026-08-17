@@ -27,22 +27,21 @@ vi.mock('../persistence/agentDb', async (orig) => {
 });
 
 /**
- * 范围解析打桩：真解析要调一次模型、要查主题成员，与本文件要验的接线无关（单测环境里它
- * 只会走到「调用失败 → 降级放开全书架」那条路）。默认就给这条降级结果，个别用例按需覆盖成
- * explicit——「用户点了名的范围」是 envChanged 判据的分水岭（P1-3）。
+ * 沙箱冻结打桩：真的那一份要查主题成员表（Tauri），与本文件要验的接线无关。桩按生产口径
+ * 返回「全书架 + 沙箱等于全量书目索引」，好让「重放读回同一份」这条仍验得到。
  */
-const scopeStub = vi.hoisted(() => ({ mode: 'library' as 'explicit' | 'current_environment' | 'library' }));
-
 const resolveTaskScopeForMock = vi.hoisted(() => vi.fn(async (
   input: { webAllowed: boolean },
-  books: { bookId: string }[],
+  libraryIndex: { bookId: string }[],
 ) => ({
-  scope: { topicIds: [], bookIds: [], mode: scopeStub.mode },
-  grant: { allowedBookIds: books.map(book => book.bookId), webAllowed: input.webAllowed },
-  reason: '桩',
-  rejectedIds: [],
-  degraded: scopeStub.mode === 'library',
+  scope: { topicIds: [], bookIds: [], mode: 'library' },
+  grant: {
+    allowedBookIds: libraryIndex.map(book => book.bookId),
+    preferredBookIds: [],
+    webAllowed: input.webAllowed,
+  },
   knownTopicIds: [],
+  topicMemberBooks: {},
 })));
 
 vi.mock('../context/taskScopeWiring', async (orig) => {
@@ -125,7 +124,6 @@ beforeEach(async () => {
   const db = makeDb();
   await migrate(db as unknown as Parameters<typeof migrate>[0]);
   holder.db = db;
-  scopeStub.mode = 'library';
   resolveTaskScopeForMock.mockClear();
   traceSpy.traceV2AgentLoop.mockClear();
   outlineStub.loadOutlineDigest.mockClear();
@@ -273,8 +271,8 @@ describe('agentAnswerActor · answer 路径', () => {
   });
 });
 
-describe('agentAnswerActor · 范围解析随 operation 落库', () => {
-  it('第二次进入同一 taskId：范围直接读回落库的那份，不再解析一次', async () => {
+describe('agentAnswerActor · 沙箱冻结随 operation 落库', () => {
+  it('第二次进入同一 taskId：范围直接读回落库的那份，不再冻结一次', async () => {
     const evidence = await seedCandidates();
     const { services, repo } = await servicesWith(async () => driverResult({
       answerText: `有出处 [[cite:${evidence[0].alias}]]。`,
@@ -289,7 +287,7 @@ describe('agentAnswerActor · 范围解析随 operation 落库', () => {
 
     const replay = await actor.agentRun({ taskId: TASK_ID, recover: true }, new AbortController().signal);
 
-    // 重放不再调解析（连带模型调用与项目表扇出一并省掉），拿到的范围与首跑逐字相同
+    // 重放不再重冻（项目表扇出一并省掉），拿到的范围与首跑逐字相同
     expect(resolveTaskScopeForMock).toHaveBeenCalledTimes(1);
     expect((await repo.loadOperation(operationId(TASK_ID, 'scope')))?.result).toEqual(stored);
     expect(replay).toEqual(first);
@@ -585,19 +583,5 @@ describe('agentAnswerActor · 冻结任务包', () => {
 
     expect(seen!.packet.outline?.candidates).toBeUndefined();
     expect(seen!.packet.outline?.skeleton?.outlineVersion).toBe(7);
-  });
-
-  it('P1-3：用户点名了范围（explicit）时不按页面环境剥离——人在新主题页上问旧主题也照样召回', async () => {
-    await seedCandidates();
-    await seedOldTopicMemory();
-    // 「把旧主题里的观点综合起来」：范围已由解析定死，用户停在哪一页与该带哪些记忆无关
-    scopeStub.mode = 'explicit';
-
-    const seen = await runInNewTopic();
-
-    expect(seen.packet.recalledMemories.summary?.envChanged).toBe(false);
-    const digest = await digestOf(seen.packet);
-    expect(digest).toHaveProperty('historicalGoal');
-    expect(digest?.referents).toHaveLength(1);
   });
 });
