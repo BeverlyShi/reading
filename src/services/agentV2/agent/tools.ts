@@ -300,7 +300,9 @@ function submitCanvasChangePlanTool(): object {
                         + '选型看内容自身的结构——有先后 / 因果的链条 → timeline；并列的支撑点 → list；'
                         + '两方或多方对照 → table；原文措辞本身有价值 → quote；其余成段论述、以及拿不准 → text。'
                         + '融合材料时这里给的是融合后的**完整积木**（不给则由系统按原顺序拼接两条原文）。'
-                        + '结构填得不完整不会整批驳回，系统会降级成文本积木保住内容——但那样就丢了形态，能填对就填对。',
+                        + '结构填得不完整不会整批驳回，系统会降级成文本积木保住内容——但那样就丢了形态，能填对就填对。'
+                        + '提取时不得丢名目——原文里每一项自带的名称 / 序号 / 主语（如「第一板块」「H 章」）'
+                        + '必须保留进对应字段，不能只留说明文字。',
                       properties: {
                         type: {
                           type: 'string',
@@ -319,17 +321,21 @@ function submitCanvasChangePlanTool(): object {
                         },
                         items: {
                           type: 'array',
-                          description: 'type=list 的并列条目，2~10 条，每条 ≤40 字',
+                          description: 'type=list 的并列条目，2~10 条，每条 ≤40 字；'
+                            + '每条以名目开头、写成「名目：说明」（如「第一板块：讲怎么读一本书」），'
+                            + '原文里的序号 / 名称不得丢，只写说明文字不算合格',
                           items: { type: 'string' },
                         },
                         headers: {
                           type: 'array',
-                          description: 'type=table 的表头，≤4 列',
+                          description: 'type=table 的表头，≤4 列；第一列放各行的对象名'
+                            + '（被对比的那一方叫什么，如「板块」「阶段」），其余列才是对比维度',
                           items: { type: 'string' },
                         },
                         rows: {
                           type: 'array',
-                          description: 'type=table 的数据行，≤8 行；每行的格数与 headers 对齐',
+                          description: 'type=table 的数据行，≤8 行；每行的格数与 headers 对齐；'
+                            + '每行第一格填这一行的对象名（与第一列表头对应），不能留空或只写说明',
                           items: { type: 'array', items: { type: 'string' } },
                         },
                         steps: {
@@ -338,7 +344,11 @@ function submitCanvasChangePlanTool(): object {
                           items: {
                             type: 'object',
                             properties: {
-                              time: { type: 'string', description: '时间 / 阶段；没有就留空串' },
+                              time: {
+                                type: 'string',
+                                description: '阶段名 / 序号 / 时间点（如「第一板块」「第 3 周」）；'
+                                  + '原文有名目就必须填，仅当真的无名可给才留空串',
+                              },
                               label: { type: 'string', description: '这一步的内容，≤40 字' },
                             },
                             required: ['label'],

@@ -86,6 +86,62 @@ describe('MaterialSections', () => {
     expect(onSaveTitle).toHaveBeenCalledWith('新标题');
   });
 
+  // 阅读态收干净：内容卡是成品而不是待填表单——空的可选字段与添加类入口默认不占位，
+  // 只在悬停积木（group/sec）或字段正在编辑（focus-within）时现形。
+  describe('阅读态收干净', () => {
+    /** 空字段的显隐容器（占位灰字 span → EditableText 壳 → 显隐容器） */
+    const wrapOf = (placeholder: string) => screen.getByText(placeholder).parentElement!.parentElement!;
+    /** 有值字段的显隐容器（EditableText 壳直接渲值 → 上一层是显隐容器） */
+    const wrapOfValue = (text: string) => screen.getByText(text).parentElement!;
+
+    it('空的可选字段（时间 / 回环 / 出处 / 小标题）默认隐藏，悬停才现形', () => {
+      render(<MaterialSections materials={[
+        mat('m1', { block: { type: 'timeline', title: '', items: [{ time: '', label: '先检视' }] } }),
+        mat('m2', { block: { type: 'quote', title: '原话', body: '读书是与作者对话', source: '' } }),
+      ]} onSave={vi.fn()} onRemove={vi.fn()} />);
+
+      for (const ph of ['时间', '回环说明（可选）', '— 出处（可选）', '小标题（可选）']) {
+        expect(wrapOf(ph).className).toContain('hidden');
+        expect(wrapOf(ph).className).toContain('group-hover/sec');
+        expect(wrapOf(ph).className).toContain('focus-within');
+      }
+    });
+
+    it('可选字段有值时照常常驻（不进悬停态）', () => {
+      render(<MaterialSections materials={[
+        mat('m1', { block: { type: 'timeline', title: '三板块', items: [{ time: '第一板块', label: '怎么读一本书' }], loop: '回到检视' } }),
+      ]} onSave={vi.fn()} onRemove={vi.fn()} />);
+
+      expect(wrapOfValue('第一板块').className).not.toContain('hidden');
+      expect(wrapOfValue('三板块').className).not.toContain('hidden');
+      expect(wrapOfValue('回到检视').className).toContain('flex');
+      expect(wrapOfValue('回到检视').className).not.toContain('hidden');
+    });
+
+    it('添加类入口（＋ 清单项 / ＋ 行 / ＋ 列 / ＋ 时间节点）收进悬停态', () => {
+      render(<MaterialSections materials={[
+        mat('m1', { block: { type: 'list', title: '三步法', items: ['检视'] } }),
+        mat('m2', { block: { type: 'table', title: '对照', headers: ['板块', '重点'], rows: [['第一板块', '检视']] } }),
+        mat('m3', { block: { type: 'timeline', title: '链条', items: [{ time: '第一步', label: '检视' }] } }),
+      ]} onSave={vi.fn()} onRemove={vi.fn()} />);
+
+      for (const label of ['＋ 清单项', '＋ 行', '＋ 列', '＋ 时间节点']) {
+        expect(screen.getByText(label).className).toContain('hidden');
+        expect(screen.getByText(label).className).toContain('group-hover/sec');
+      }
+    });
+
+    it('必填内容为空仍给占位提示（正文 / 清单项 / 时间线 label）', () => {
+      render(<MaterialSections materials={[
+        mat('m1', { block: { type: 'text', title: '主题', body: '' } }),
+        mat('m2', { block: { type: 'timeline', title: '链条', items: [{ time: '第一步', label: '' }] } }),
+      ]} onSave={vi.fn()} onRemove={vi.fn()} />);
+
+      expect(screen.getByText('输入正文…').parentElement!.className).not.toContain('hidden');
+      expect(screen.getByText('发生了什么…').parentElement!.className).not.toContain('hidden');
+    });
+  });
+
   it('0 条材料：卡照常出（卡头 + 添加内容），可手工加第一条', () => {
     const onAdd = vi.fn();
     render(<MaterialSections materials={[]} title="空观点" onSave={vi.fn()} onAdd={onAdd} />);
