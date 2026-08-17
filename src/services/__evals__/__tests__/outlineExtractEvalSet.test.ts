@@ -67,7 +67,7 @@ describe('六组样例的预期计划（新协议口径）', () => {
       .toBeGreaterThanOrEqual(4);
   });
 
-  it('AC-上位概念这一支必须转待确认：把带后代的既有观点挪到本次新建的节点下', () => {
+  it('AC-上位概念这一支必须转待确认：把带后代的既有观点挪进本次新建的章', () => {
     const sample = OUTLINE_EXTRACT_SAMPLES.find(item => item.branch === 'promote')!;
     const verdict = risk(sample);
     const move = verdict.ops.find(op => op.seq === 1)!;

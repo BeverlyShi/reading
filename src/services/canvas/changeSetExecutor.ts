@@ -37,7 +37,9 @@ import {
 import { deleteEdge, insertEdge } from './edges';
 import { deleteIsland, insertIsland, updateIslandOrderIndex } from './islands';
 import { toIsland, toMaterial, type IslandRow, type MaterialRow } from './mappers';
-import { deleteMaterial, insertMaterial, updateMaterialContent, MATERIAL_ORDER_GAP } from './materials';
+import {
+  deleteMaterial, insertMaterial, updateMaterialCluster, updateMaterialContent, MATERIAL_ORDER_GAP,
+} from './materials';
 import { CLUSTER_SORT_GAP, ISLAND_ORDER_GAP, clusterOrderKey } from './order';
 import {
   applyOutlineChangeOp, restoreOutlineNode, setClusterNodeKind, setClusterPlacement,
@@ -122,6 +124,8 @@ type ResolvedOp =
     sourceMessageId: string | null; orderIndex: number; createdAt: number;
   }
   | { op: 'merge_materials'; clusterId: string; keepMaterialId: string; dropMaterialIds: string[]; content: string }
+  | { op: 'move_material'; materialId: string; clusterId: string; orderIndex: number }
+  | { op: 'rewrite_material'; materialId: string; content: string }
   | {
     op: 'move_node' | 'move_to_inbox' | 'reorder_node';
     clusterId: string; islandId: string | null; parentClusterId: string | null; sortKey: number;
@@ -491,6 +495,17 @@ function resolvePlan(
             content: text || ordered.map(m => m.content).join('\n\n'),
           };
         }
+        case 'move_material': {
+          const clusterId = realId(operation.parentRef!);
+          return {
+            op: 'move_material',
+            materialId: operation.targetId!,
+            clusterId,
+            orderIndex: materialCursor.next(clusterId),
+          };
+        }
+        case 'rewrite_material':
+          return { op: 'rewrite_material', materialId: operation.targetId!, content: text };
         case 'move_node':
         case 'move_to_inbox': {
           const placement = operation.parentRef
@@ -603,6 +618,12 @@ async function captureBefore(resolved: ResolvedOp): Promise<OpBefore | null> {
       const materials = await readMaterials(ids);
       return materials.length ? { materials } : null;
     }
+    case 'move_material':
+    case 'rewrite_material': {
+      // 材料表没有软删列：整行留档，撤销时原样写回（同 merge_materials 口径）
+      const materials = await readMaterials([resolved.materialId]);
+      return materials.length ? { materials } : null;
+    }
     default:
       return null;
   }
@@ -673,6 +694,12 @@ async function applyResolvedOp(resolved: ResolvedOp): Promise<void> {
       await updateMaterialContent(resolved.keepMaterialId, resolved.content);
       for (const id of resolved.dropMaterialIds) await deleteMaterial(id);
       return;
+    case 'move_material':
+      await updateMaterialCluster(resolved.materialId, resolved.clusterId, resolved.orderIndex);
+      return;
+    case 'rewrite_material':
+      await updateMaterialContent(resolved.materialId, resolved.content);
+      return;
     case 'move_node':
     case 'move_to_inbox':
     case 'reorder_node':
@@ -742,6 +769,8 @@ async function undoResolvedOp(payload: OpPayload): Promise<void> {
       await deleteMaterial(resolved.materialId);
       return;
     case 'merge_materials':
+    case 'move_material':
+    case 'rewrite_material':
       for (const material of before?.materials ?? []) await insertMaterial(material);
       return;
     case 'move_node':

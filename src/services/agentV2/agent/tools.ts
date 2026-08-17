@@ -269,7 +269,8 @@ function submitCanvasChangePlanTool(): object {
                 targetId: {
                   type: 'string',
                   description:
-                    '涉及既有对象时的目标 id（既有观点 / 问题 / 章节 / 材料），原样抄自 read_outline 结果',
+                    '涉及既有对象时的目标 id（既有观点 / 问题 / 章节 / 材料），原样抄自 read_outline 结果；'
+                    + '材料类操作（移动材料 / 改写材料）填要动的那条材料的 id',
                 },
                 ref: {
                   type: 'string',
@@ -279,13 +280,18 @@ function submitCanvasChangePlanTool(): object {
                 },
                 parentRef: {
                   type: 'string',
-                  description: '挂载位置：既有章节 / 观点的真实 id，或本计划内的临时代号',
+                  description: '挂载位置：既有章节 / 观点的真实 id，或本计划内的临时代号；'
+                    + '移动材料时填这条材料要搬去的那个节点',
                 },
                 content: {
                   type: 'object',
                   description: '本次操作要写的新内容，按操作类型填其中需要的几项',
                   properties: {
-                    text: { type: 'string', description: '观点陈述 / 问题陈述 / 章节标题 / 材料正文' },
+                    text: {
+                      type: 'string',
+                      description: '观点陈述 / 问题陈述 / 章节标题 / 材料正文；'
+                        + '改写材料填改写后的正文，融合材料可在这里给出融合后的正文（不给则由系统按原顺序拼接）',
+                    },
                     role: {
                       type: 'string',
                       enum: MATERIAL_ROLES,

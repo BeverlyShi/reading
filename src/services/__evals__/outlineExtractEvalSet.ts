@@ -34,13 +34,19 @@ export type OutlineBranch =
   | 'promote'
   | 'inbox';
 
-/** 分支 → 新协议里该出现哪些操作类型（口径表，单测按它对账）。 */
+/**
+ * 分支 → 新协议里该出现哪些操作类型（口径表，单测按它对账，顺序即计划里的操作顺序）。
+ *
+ * child 这一支带上了材料迁移：被展开的那个叶子原本挂着材料，四层纪律下父节点不能留材料，
+ * 旧材料必须在同一份计划里搬到新叶子上（8/16 规则 4.5）。
+ * promote 这一支落成建章 + 移动：被概括的节点已经带着二级子节点，上位概念只能升到章节层。
+ */
 export const BRANCH_OPS: Record<OutlineBranch, CanvasChangeOpType[]> = {
   new_chapter: ['create_chapter', 'create_claim', 'append_material'],
   sibling: ['create_claim', 'append_material'],
   merge_into: ['append_material'],
-  child: ['create_claim', 'append_material'],
-  promote: ['create_claim', 'move_node'],
+  child: ['create_claim', 'move_material', 'move_material', 'create_claim', 'append_material'],
+  promote: ['create_chapter', 'move_node'],
   inbox: ['create_claim', 'append_material'],
 };
 
@@ -91,6 +97,9 @@ const material = (
 /**
  * 评测用的大纲现状。两章 + 待整理区哨兵岛，8 个观点，其中 3 个带材料——
  * 与原型那棵树一一对应（原型的三个根：地方政府经营、土地财政、地方债务）。
+ *
+ * 层级按四层纪律摆：章节 = L2，岛内节点最多两层（L3 / L4），材料只挂叶子。
+ * 原型里「地方政府是增长的直接经营者」那个总括节点由章节标题承担，不再单占一层。
  */
 export const OUTLINE_EVAL_SNAPSHOT: OutlineSnapshot = {
   topicId: OUTLINE_EVAL_TOPIC_ID,
@@ -101,9 +110,8 @@ export const OUTLINE_EVAL_SNAPSHOT: OutlineSnapshot = {
     island('inbox', '待整理区', { kind: 'inbox', orderIndex: 9000 }),
   ],
   clusters: [
-    claim('c-govern', '地方政府是中国经济增长的直接经营者', { islandId: 'ch-govern' }),
-    claim('c-tournament', '晋升锦标赛把增长压力一级级传导到基层', { parentClusterId: 'c-govern' }),
-    claim('c-invest', '招商引资是地方政府最核心的日常业务', { parentClusterId: 'c-govern' }),
+    claim('c-tournament', '晋升锦标赛把增长压力一级级传导到基层', { islandId: 'ch-govern' }),
+    claim('c-invest', '招商引资是地方政府最核心的日常业务', { islandId: 'ch-govern' }),
     claim('c-industrial-land', '工业用地低价出让换取长期税收与就业', { parentClusterId: 'c-invest' }),
     claim('c-land-finance', '土地财政支撑了地方政府的城市化投入', { islandId: 'ch-land' }),
     claim('c-tax-reform', '1994 年分税制让财权上收、事权下沉', { parentClusterId: 'c-land-finance' }),
@@ -233,16 +241,38 @@ export const OUTLINE_EXTRACT_SAMPLES: OutlineExtractSample[] = [
   },
   {
     id: 'S4',
-    label: '样例四 · 短任期偏好见效快的项目（子话题）',
+    label: '样例四 · 短任期偏好见效快的项目（子话题 · 叶子展开）',
     branch: 'child',
     material:
       '地方主官的实际任期普遍只有三到四年，而考核往往一年一评。任期短、考核快，官员就更愿意上马那些'
       + '一两年内能看见形象、能拉动数字的基建项目，对回报周期长的教育、环保、基础研究投入则明显不足。',
-    rationale: '是 c-tournament「晋升锦标赛把增长压力传导到基层」的下一层展开，挂在它下面。',
+    rationale:
+      '是 c-tournament「晋升锦标赛把增长压力传导到基层」的下一层展开，挂在它下面。'
+      + '但它原本是带着两条材料的叶子，展开成父节点后材料不能留在原地——'
+      + '同一份计划里必须为旧材料建一个新叶子并把它们搬过去（8/16 规则 4.5）。',
     expectedPlan: [
       {
         op: 'create_claim',
         ref: 'c1',
+        parentRef: 'c-tournament',
+        content: { text: '考核排序把增长压力变成个人升迁竞争' },
+        reason: '原叶子的旧材料讲的是考核如何形成排序竞争，先给它们建好落脚的新叶子。',
+      },
+      {
+        op: 'move_material',
+        targetId: 'm-tournament-1',
+        parentRef: 'c1',
+        reason: '机制说明整条搬到新叶子上，不留在已经成为父节点的「晋升锦标赛」下。',
+      },
+      {
+        op: 'move_material',
+        targetId: 'm-tournament-2',
+        parentRef: 'c1',
+        reason: '同一主题的例子跟着机制一起下沉。',
+      },
+      {
+        op: 'create_claim',
+        ref: 'c2',
         parentRef: 'c-tournament',
         content: { text: '短任期让官员偏向见效快的基建项目' },
         reason: '把「压力如何传导」往下说透一层：任期与考核周期决定了投什么。',
@@ -250,7 +280,7 @@ export const OUTLINE_EXTRACT_SAMPLES: OutlineExtractSample[] = [
       {
         op: 'append_material',
         ref: 'mat1',
-        parentRef: 'c1',
+        parentRef: 'c2',
         content: { role: 'evidence', text: '地方主官实际任期普遍三到四年，考核往往一年一评。' },
         reason: '支撑「任期短」这一前提的事实。',
       },
@@ -266,21 +296,22 @@ export const OUTLINE_EXTRACT_SAMPLES: OutlineExtractSample[] = [
       + '注入平台公司，用作银行贷款和城投债的抵押品，撬动数倍于地价的信贷，这是土地金融。两者是同一套'
       + '融资体系的一体两面——地价涨则收入与融资能力同时膨胀，地价跌则两头同时收缩。',
     rationale:
-      '概括了 c-land-finance「土地财政支撑了城市化投入」，后者应降为它的子节点。'
-      + '新建是低风险，但把带着两个后代的既有观点挪到新建节点下属于结构改动 → 系统重算为高风险、转待确认。',
+      '概括了 c-land-finance「土地财政支撑了城市化投入」，后者应降为它的下一级。'
+      + '但 c-land-finance 已经带着两个二级子节点，再往下压就是第五层——四层纪律下，'
+      + '这个上位概念只能升到章节层来表达。新建是低风险，但把带着两个后代的既有观点挪进新章'
+      + '属于结构改动 → 系统重算为高风险、转待确认。',
     expectedPlan: [
       {
-        op: 'create_claim',
-        ref: 'c1',
-        parentRef: 'ch-land',
+        op: 'create_chapter',
+        ref: 'ch1',
         content: { text: '土地财政与土地金融是同一套融资体系的两面' },
         reason: '这是比现有两支更上位的判断：卖地收入与土地抵押融资同源同向。',
       },
       {
         op: 'move_node',
         targetId: 'c-land-finance',
-        parentRef: 'c1',
-        reason: '土地财政只是这套体系的收入侧，降为新观点的子节点。',
+        parentRef: 'ch1',
+        reason: '土地财政只是这套体系的收入侧，连同它的两个子节点一起归到新章下。',
       },
     ],
     expectedRisk: 'high',

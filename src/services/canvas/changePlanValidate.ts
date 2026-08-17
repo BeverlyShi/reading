@@ -20,6 +20,12 @@ import { REL_TYPES, type CanvasCluster } from './types';
 /** 计划内新建对象的类型——引用位置要求什么类型，靠它对账。 */
 export type ChangeRefKind = 'island' | 'cluster' | 'material' | 'edge';
 
+/**
+ * 岛内节点树的嵌套上限（8/16 规则 4.2 的四层：研究主题 → 章节 → 一级节点 → 二级节点）。
+ * 挂在章节下的节点算第 1 层，它的子节点算第 2 层，到此为止。
+ */
+export const MAX_CLUSTER_DEPTH = 2;
+
 export interface ChangePlanRejection {
   /** 操作在计划中的序号（0-based）；整份计划级别的问题为 null。 */
   seq: number | null;
@@ -27,7 +33,8 @@ export interface ChangePlanRejection {
   code:
     | 'version_conflict' | 'message_not_in_session' | 'unknown_op' | 'missing_reason'
     | 'missing_field' | 'target_not_found' | 'ref_conflict' | 'ref_unresolved'
-    | 'ref_kind_mismatch' | 'invalid_value' | 'cycle' | 'empty_plan';
+    | 'ref_kind_mismatch' | 'invalid_value' | 'cycle' | 'empty_plan'
+    | 'depth_exceeded' | 'material_on_branch';
   message: string;
 }
 
@@ -249,6 +256,26 @@ export function validateChangePlan(
         }
         break;
       }
+      case 'move_material': {
+        if (need(!!operation.targetId, 'missing_field', '缺少 targetId：要搬哪条既有材料必须点名。')
+          && !materialById.has(operation.targetId!)) {
+          reject(seq, op, 'target_not_found',
+            `第 ${seq + 1} 条（${label}）的 targetId「${operation.targetId}」不是本研究主题里的一条材料。`);
+        }
+        if (need(!!operation.parentRef, 'missing_field', '缺少 parentRef：材料要搬到哪个节点下必须点名。')) {
+          resolveRef(operation.parentRef!, 'parentRef', ['cluster']);
+        }
+        break;
+      }
+      case 'rewrite_material': {
+        if (need(!!operation.targetId, 'missing_field', '缺少 targetId：要改写哪条既有材料必须点名。')
+          && !materialById.has(operation.targetId!)) {
+          reject(seq, op, 'target_not_found',
+            `第 ${seq + 1} 条（${label}）的 targetId「${operation.targetId}」不是本研究主题里的一条材料。`);
+        }
+        need(!!text, 'missing_field', '缺少 content.text：改写后的材料正文不能为空。');
+        break;
+      }
       case 'move_node':
       case 'move_to_inbox': {
         const cluster = requireTargetCluster();
@@ -326,12 +353,174 @@ export function validateChangePlan(
     }
   });
 
+  // 4) 结构纪律：层数上限与「材料只挂叶子」。放在最后、且只在前面全过时才查——
+  //    引用都还没闭合时推演终态，只会派生出一堆指向幽灵节点的二次驳回，反而盖住真正的问题。
+  if (rejections.length === 0) checkStructureDiscipline(plan, snapshot, refKinds, reject);
+
   return {
     ok: rejections.length === 0,
     rejections,
     currentVersion: snapshot.outlineVersion,
     refKinds,
   };
+}
+
+/**
+ * 层数与叶子规则（8/16 规则 4.2 / 4.5），增量口径：按操作顺序把计划推演一遍，
+ * 只追究**本计划触及的**节点——存量的超深树与非叶子材料不迁移、也不追溯（本期既定决策）。
+ *
+ * 推演只关心三件事：谁挂在谁下面、谁有几个子节点、谁有几条材料。节点键既可以是既有簇 id，
+ * 也可以是计划内的临时代号（新建的节点此刻还没有真实 id）。
+ */
+function checkStructureDiscipline(
+  plan: CanvasChangePlan,
+  snapshot: OutlineSnapshot,
+  refKinds: Map<string, ChangeRefKind>,
+  reject: (
+    seq: number | null, op: CanvasChangeOpType | null, code: ChangePlanRejection['code'], message: string,
+  ) => void,
+): void {
+  const islandIds = new Set(snapshot.islands.map(i => i.id));
+  const clusterById = new Map(snapshot.clusters.map(c => [c.id, c]));
+  /** 节点键 → 父节点键；null = 直接挂在章节（或待整理区）下。 */
+  const parentOf = new Map<string, string | null>();
+  const childrenOf = new Map<string, Set<string>>();
+  const materialCount = new Map<string, number>();
+  const materialCluster = new Map<string, string>();
+  /** 本计划触及的节点：本次新建、被移动、被挂了子节点、材料有增减的。 */
+  const touched = new Set<string>();
+  /** 新建节点的陈述句，驳回文案里指名道姓用（既有节点用簇标题）。 */
+  const refText = new Map<string, string>();
+
+  const attach = (key: string, parent: string | null) => {
+    parentOf.set(key, parent);
+    if (!parent) return;
+    const set = childrenOf.get(parent) ?? new Set<string>();
+    set.add(key);
+    childrenOf.set(parent, set);
+  };
+  const detach = (key: string) => {
+    const parent = parentOf.get(key);
+    if (parent) childrenOf.get(parent)?.delete(key);
+  };
+  const addMaterial = (clusterKey: string, delta: number) => {
+    materialCount.set(clusterKey, Math.max(0, (materialCount.get(clusterKey) ?? 0) + delta));
+    touched.add(clusterKey);
+  };
+
+  for (const cluster of snapshot.clusters) attach(cluster.id, cluster.parentClusterId ?? null);
+  for (const material of snapshot.materials) {
+    materialCluster.set(material.id, material.clusterId);
+    materialCount.set(material.clusterId, (materialCount.get(material.clusterId) ?? 0) + 1);
+  }
+
+  /** 挂载点 → 父节点键：指向章节即顶层（null），指向节点即挂在它下面。 */
+  const parentKeyOf = (parentRef: string): string | null => {
+    const kind = refKinds.get(parentRef);
+    if (kind === 'island' || (!kind && islandIds.has(parentRef))) return null;
+    return parentRef;
+  };
+  const depthOf = (key: string | null): number => {
+    let depth = 0;
+    let cur = key;
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      depth += 1;
+      cur = parentOf.get(cur) ?? null;
+    }
+    return depth;
+  };
+  /** 子树高度：叶子为 0，有一层子节点为 1。seen 防的是存量脏数据里的父子成环。 */
+  const heightOf = (key: string, seen = new Set<string>()): number => {
+    if (seen.has(key)) return 0;
+    seen.add(key);
+    let height = 0;
+    for (const child of childrenOf.get(key) ?? []) height = Math.max(height, heightOf(child, seen) + 1);
+    return height;
+  };
+  const nameOf = (key: string): string =>
+    refText.get(key) ?? clusterById.get(key)?.title ?? key;
+  const rejectDepth = (
+    seq: number, op: CanvasChangeOpType, level: number, tail: string,
+  ) => {
+    reject(seq, op, 'depth_exceeded',
+      `第 ${seq + 1} 条（${OP_LABEL_CN[op]}）会让节点落到章节内的第 ${level} 层：`
+      + `一个章节内最多 ${MAX_CLUSTER_DEPTH} 层节点（章节 → 一级节点 → 二级节点）。${tail}`);
+  };
+
+  plan.operations.forEach((operation, seq) => {
+    switch (operation.op) {
+      case 'create_claim':
+      case 'create_question': {
+        const parent = parentKeyOf(operation.parentRef!);
+        const depth = depthOf(parent) + 1;
+        if (depth > MAX_CLUSTER_DEPTH) {
+          rejectDepth(seq, operation.op, depth,
+            '请把它挂到更浅的位置，或把这一层的细节写进上一层节点的材料里。');
+        }
+        refText.set(operation.ref!, operation.content?.text?.trim() ?? operation.ref!);
+        attach(operation.ref!, parent);
+        touched.add(operation.ref!);
+        if (parent) touched.add(parent);
+        break;
+      }
+      case 'move_node':
+      case 'move_to_inbox': {
+        const target = operation.targetId!;
+        const parent = operation.op === 'move_to_inbox' && !operation.parentRef
+          ? null
+          : parentKeyOf(operation.parentRef!);
+        const level = depthOf(parent) + 1 + heightOf(target);
+        if (level > MAX_CLUSTER_DEPTH) {
+          rejectDepth(seq, operation.op, level,
+            '这棵子树整体会被压到超出上限的深度：请挂到更浅的位置，或先把它的子节点重新组织。');
+        }
+        detach(target);
+        attach(target, parent);
+        touched.add(target);
+        if (parent) touched.add(parent);
+        break;
+      }
+      case 'delete_node': {
+        const target = operation.targetId!;
+        detach(target);
+        parentOf.delete(target);
+        materialCount.delete(target);
+        touched.delete(target);
+        break;
+      }
+      case 'append_material':
+        addMaterial(operation.parentRef!, 1);
+        break;
+      case 'move_material': {
+        const from = materialCluster.get(operation.targetId!);
+        if (from) addMaterial(from, -1);
+        addMaterial(operation.parentRef!, 1);
+        materialCluster.set(operation.targetId!, operation.parentRef!);
+        break;
+      }
+      case 'merge_materials': {
+        const ids = operation.content?.materialIds ?? [];
+        const owner = materialCluster.get(ids[0] ?? '');
+        if (owner) addMaterial(owner, -(ids.length - 1));
+        break;
+      }
+      default:
+        break;
+    }
+  });
+
+  for (const key of touched) {
+    if (!parentOf.has(key)) continue;
+    const children = childrenOf.get(key)?.size ?? 0;
+    const materials = materialCount.get(key) ?? 0;
+    if (children === 0 || materials === 0) continue;
+    reject(null, null, 'material_on_branch',
+      `节点「${nameOf(key)}」在本次计划执行后有 ${children} 个子节点，却仍挂着 ${materials} 条材料：`
+      + '材料只能挂在最末端的叶子节点上。请在同一份计划里把这些材料移动（move_material）'
+      + '或改写（rewrite_material）到新的叶子节点上，旧材料不得留在父节点上，也不得凭空丢失。');
+  }
 }
 
 function describeKind(kind: ChangeRefKind): string {

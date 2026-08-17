@@ -494,6 +494,55 @@ describe('撤销', () => {
     expect(restored.map(m => m.content)).toEqual(['第一条', '第二条']);
   });
 
+  it('AC-叶子展开时迁移材料：move_material 搬位置、rewrite_material 改正文，撤销全还原', async () => {
+    const { topicId, chapterId } = await makeTopic('material-move');
+    await makeCluster('cl-leaf', topicId, chapterId, '会被展开的叶子');
+    await insertMaterial({
+      id: 'mat-old', clusterId: 'cl-leaf', content: '展开前的粗粒度总结',
+      role: 'mechanism', sourceMessageId: 'msg-1', origin: 'ai', orderIndex: 1000, createdAt: Date.now(),
+    });
+
+    const result = await submit({
+      topicId,
+      basedOnVersion: 0,
+      sourceMessageIds: ['msg-1'],
+      operations: [
+        {
+          op: 'create_claim', ref: 'c1', parentRef: 'cl-leaf',
+          content: { text: '展开出来的第一个子模块' }, reason: '新回答给出了可区分的模块',
+        },
+        { op: 'move_material', targetId: 'mat-old', parentRef: 'c1', reason: '旧材料下沉到新叶子' },
+        {
+          op: 'rewrite_material', targetId: 'mat-old',
+          content: { text: '旧总结与新回答重新综合后的表述' }, reason: '与新内容一起重新综合',
+        },
+      ],
+    });
+
+    // 动的是 AI 生成、用户没改过的材料 → 全低风险，直接写入
+    expect(result.status).toBe('applied');
+    expect(result.executed).toHaveLength(3);
+    expect(result.summary).toContain('移动材料 1 项');
+    expect(result.summary).toContain('改写材料 1 项');
+    const newLeafId = result.executed.find(o => o.ref === 'c1')!.createdId!;
+    expect(await loadMaterials('cl-leaf')).toHaveLength(0);
+    const moved = await loadMaterials(newLeafId);
+    expect(moved).toHaveLength(1);
+    expect(moved[0].id).toBe('mat-old');
+    expect(moved[0].content).toBe('旧总结与新回答重新综合后的表述');
+    expect(moved[0].role).toBe('mechanism'); // 无损搬运：正文之外的字段一个不变
+
+    await undoChangeSet(result.planId);
+
+    const restored = await loadMaterials('cl-leaf');
+    expect(restored).toHaveLength(1);
+    expect(restored[0].content).toBe('展开前的粗粒度总结');
+    expect(restored[0].orderIndex).toBe(1000);
+    expect(await countRows(
+      'SELECT COUNT(*) AS n FROM canvas_clusters WHERE id = ?', [newLeafId],
+    )).toBe(0);
+  });
+
   it('AC-撤销后再撤一次：幂等拒绝，不二次改动', async () => {
     const { topicId, chapterId } = await makeTopic('undo-twice');
     const result = await submit({

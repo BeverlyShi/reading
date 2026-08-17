@@ -53,6 +53,19 @@ export async function updateMaterialContent(materialId: string, content: string)
   await execWithRetry(db, `UPDATE canvas_materials SET content = ? WHERE id = ?`, [content, materialId]);
 }
 
+/** 把一条材料整条搬到另一个观点下（叶子展开时的材料迁移，正文一个字不改）。 */
+export async function updateMaterialCluster(
+  materialId: string, clusterId: string, orderIndex: number,
+): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_materials SET cluster_id = ?, order_index = ? WHERE id = ?`,
+    [clusterId, orderIndex, materialId],
+  );
+}
+
 /** 硬删一条材料（撤销靠调用方的删前快照，本层不留痕）。 */
 export async function deleteMaterial(materialId: string): Promise<void> {
   if (!isTauri()) return;

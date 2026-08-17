@@ -187,9 +187,9 @@ describe('buildAgentSystemPrompt', () => {
     });
     expect(production).toContain(OUTLINE_WORKFLOW_SECTION.trim());
     expect(production).toContain('哪几个问答（QA）对');
-    expect(production).toContain('观点可以是短语，也可以是一句话');
-    expect(production).toContain('材料用于支撑观点或展开观点');
-    expect(production).toContain('新大纲父节点与已有父节点比较');
+    expect(production).toContain('结构最多四层');
+    expect(production).toContain('只有最末端的叶子节点挂材料');
+    expect(production).toContain('必须在同一份计划里迁移到新的叶子上');
     expect(production).toContain('本次全部改动一次性交给 submit_canvas_change_plan');
     expect(production).not.toContain('观点是能独立成立的完整判断句');
 

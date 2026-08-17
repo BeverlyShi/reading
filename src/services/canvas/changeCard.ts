@@ -90,6 +90,10 @@ function targetOf(
       return text;
     case 'merge_materials':
       return `${operation.content?.materialIds?.length ?? 0} 条重复材料`;
+    case 'move_material':
+    case 'rewrite_material':
+      // 材料正文不在骨架里（骨架只带条数），说不出是哪一条的内容，只报操作对象
+      return '1 条材料';
     case 'create_relationship':
     case 'create_reference': {
       const from = positionOf(operation.parentRef, plan, index) ?? MISSING_LABEL;
@@ -120,7 +124,10 @@ function previewOf(
         after: KIND_LABEL[operation.content?.nodeKind ?? 'claim'] ?? KIND_LABEL.claim,
       };
     case 'merge_materials':
+    case 'rewrite_material':
       return text ? { after: text } : {};
+    case 'move_material':
+      return { toPosition: positionOf(operation.parentRef, plan, index) ?? MISSING_LABEL };
     case 'move_node':
       return {
         fromPosition: index.nodeChapter.get(id) ?? MISSING_LABEL,
