@@ -63,4 +63,35 @@ describe('MaterialSections', () => {
     fireEvent.click(screen.getByText('对比表'));
     expect(onAdd).toHaveBeenCalledWith('table');
   });
+
+  it('卡头 = 节点标题（缺省回落「材料」）', () => {
+    const { unmount } = render(<MaterialSections materials={[mat('m1')]} title="书的定位与作者" />);
+    expect(screen.getByText('书的定位与作者')).toBeTruthy();
+    expect(screen.queryByText('材料')).toBeNull();
+    unmount();
+
+    render(<MaterialSections materials={[mat('m1')]} />);
+    expect(screen.getByText('材料')).toBeTruthy();
+  });
+
+  it('传 onSaveTitle：双击卡头改名 → onSaveTitle(新标题)', () => {
+    const onSaveTitle = vi.fn();
+    render(<MaterialSections materials={[mat('m1')]} title="旧标题" onSaveTitle={onSaveTitle} />);
+
+    fireEvent.doubleClick(screen.getByText('旧标题'));
+    const box = document.querySelector('[contenteditable]')!;
+    box.textContent = '新标题';
+    fireEvent.blur(box);
+
+    expect(onSaveTitle).toHaveBeenCalledWith('新标题');
+  });
+
+  it('0 条材料：卡照常出（卡头 + 添加内容），可手工加第一条', () => {
+    const onAdd = vi.fn();
+    render(<MaterialSections materials={[]} title="空观点" onSave={vi.fn()} onAdd={onAdd} />);
+
+    expect(screen.getByText('空观点')).toBeTruthy();
+    expect(screen.getByText('0 条')).toBeTruthy();
+    expect(screen.getByText('添加内容')).toBeTruthy();
+  });
 });

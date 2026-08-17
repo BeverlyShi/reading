@@ -330,9 +330,14 @@ export function CanvasNodeEditContent({ label, detail, onSave }: {
  * 材料区（大纲 2.0 · 批次二）：一条材料 = 一个积木分节，小标题即材料主题（block.title）。
  * 传 onSave 即可编辑（改积木 = 改这条材料，落库口径见 useDetailMaterials）；缺省只读（策展模式）。
  * 材料的正式呈现只在内容卡里——画布卡片只留「N 条材料」计数入口。
+ * 卡头即节点标题（详情面板两卡合一后，面板里只剩这张卡），传 onSaveTitle 即可双击改名。
  */
-export function MaterialSections({ materials, onSave, onAdd, onRemove }: {
+export function MaterialSections({ materials, title, onSaveTitle, onSave, onAdd, onRemove }: {
   materials: ReadonlyArray<{ id: string; content: string; block?: Section }>;
+  /** 卡头文案 = 节点标题；缺省回落「材料」（画布侧等无标题语境） */
+  title?: string;
+  /** 传入即卡头双击改名（落 cluster.title，链路见 handleSaveClusterTitle） */
+  onSaveTitle?: (title: string) => void;
   onSave?: (id: string, block: Section) => void;
   onAdd?: (type: Section['type']) => void;
   onRemove?: (id: string) => void;
@@ -343,7 +348,17 @@ export function MaterialSections({ materials, onSave, onAdd, onRemove }: {
     <div className="mb-4 overflow-hidden rounded-xl border border-[var(--canvas-node-bd)] border-l-[3px] border-l-[var(--canvas-accent)] bg-[var(--canvas-node)] shadow-[var(--canvas-shadow)] last:mb-0">
       <div className="flex items-center gap-2 border-b border-[var(--canvas-node-bd)] bg-[var(--canvas-accent-tint)] px-3 py-2">
         <span className="h-2 w-2 flex-none rounded-full bg-[var(--canvas-accent)]" />
-        <span className="min-w-0 flex-1 text-[13px] font-semibold leading-snug text-[var(--canvas-accent-title)]">材料</span>
+        {onSaveTitle ? (
+          <div className="min-w-0 flex-1">
+            <EditableText
+              value={title ?? ''} placeholder="未命名话题" singleLine
+              onCommit={onSaveTitle}
+              className="text-[13px] font-semibold leading-snug text-[var(--canvas-accent-title)]"
+            />
+          </div>
+        ) : (
+          <span className="min-w-0 flex-1 text-[13px] font-semibold leading-snug text-[var(--canvas-accent-title)]">{title || '材料'}</span>
+        )}
         <span className="flex-none text-[11px] tabular-nums text-[var(--canvas-sum)]">{materials.length} 条</span>
       </div>
       {materials.length > 0 && (

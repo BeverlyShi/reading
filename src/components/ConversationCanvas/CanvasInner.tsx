@@ -754,8 +754,6 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           root={detailView.root}
           currentId={detailClusterId}
           clusterById={clusterById}
-          readerData={detailView.readerData}
-          cardNodes={detailView.cardNodes}
           materials={detailMaterials}
           // 主题镜头由左栏「大纲」承载子树导航；单书镜头无大纲 → 面板自渲子树兜底
           showTree={scope.kind !== 'project'}
@@ -764,8 +762,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           onCollapseAll={() => setDetailCollapsedIds(collapseAllExceptPath(detailView.root, detailClusterId))}
           onNavigate={handleDetailNavigate}
           onClose={handleDetailClose}
-          // 页内编辑（进出进回归·第二步）：card 簇成员卡就地可编辑 + 顶栏标题双击改名；策展模式只读
-          onSaveNode={curateMode ? undefined : handleSaveNodeInline}
+          // 页内编辑：材料卡卡头双击改名；策展模式只读
           onSaveClusterTitle={curateMode ? undefined : handleSaveClusterTitle}
           // 材料区：改积木 = 改这条材料（来源转用户痕迹）、加块 = 新增材料；策展模式只读
           onSaveMaterial={curateMode ? undefined : handleSaveMaterial}
