@@ -228,7 +228,7 @@ describe('buildAgentSystemPrompt', () => {
     expect(production).toContain(OUTLINE_WORKFLOW_SECTION.trim());
     expect(production).toContain('哪几个问答（QA）对');
     expect(production).toContain('结构最多四层');
-    expect(production).toContain('只有最末端的叶子节点挂材料');
+    expect(production).toContain('根据用户的核心问题来定最根节点');
     expect(production).toContain('一定要对材料进行融合');
     expect(production).toContain('本次全部改动一次性交给 submit_canvas_change_plan');
     expect(production).not.toContain('观点是能独立成立的完整判断句');
