@@ -19,7 +19,6 @@ import { useBookScope } from './CanvasWorkspacePage/useBookScope';
 import { ReaderDrawer } from './CanvasWorkspacePage/ReaderDrawer';
 import {
   ResearchSidebar, READER_TAB_WIDTH, isReaderTabActive, researchSidebarWidth,
-  type ResearchSidebarTab,
 } from './CanvasWorkspacePage/ResearchSidebar';
 import { useScopeIndexBackfill } from '@/hooks/useScopeIndexBackfill';
 import type { TranscriptReaderHandle } from '@/pages/TranscriptReaderPage';
@@ -72,7 +71,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
 }) {
   // 单书镜头：无 projectId、仅有一本锚点书（initialBookId）。
   const isBookLens = !projectId;
-  // 大纲 2.0 阶段 3b：左栏 = 研究侧栏（大纲固定 Tab + 阅读单实例 Tab）。
+  // 左栏 = 研究侧栏（只承载阅读，大纲已下线）。
   // 阅读默认宽度——主题镜头 460（PRD 12.2 口径），单书镜头 560（阅读为主）。
   const defaultReaderWidth = isBookLens ? 560 : READER_TAB_WIDTH;
   // 宽度持久化 key：按镜头分开，单书主角宽度不污染主题镜头的参考宽度。
@@ -85,17 +84,6 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   // 阅读 / 聚焦状态与动作（画布导航改版·步骤 5：解耦读与聚焦）
   const { openBookId, readerOpen, focusBookId, pendingSeekMs, openReader, toggleFocus, clearFocus, closeReader } = useBookScope(initialBookId);
   const readerVisible = readerOpen && !!openBookId;
-  // 研究侧栏当前 Tab（大纲固定 / 阅读单实例）。打开阅读的各入口都要顺手激活阅读 Tab——
-  // 已经开着同一本时 state 不变、effect 不会重跑，所以「激活」由入口显式做，不靠副作用推。
-  const [sidebarTab, setSidebarTab] = useState<ResearchSidebarTab>('outline');
-  const openReaderTab = useCallback((id: string, seekMs?: number) => {
-    openReader(id, seekMs);
-    setSidebarTab('reader');
-  }, [openReader]);
-  const closeReaderTab = useCallback(() => {
-    closeReader();
-    setSidebarTab('outline'); // 关阅读自动回大纲（PRD 12.2）
-  }, [closeReader]);
   // BEV-218④：转写阅读器命令式句柄——AI 引用点「t:<ms>」时驱动播放器跳播（红线②：用时间）
   const transcriptReaderRef = useRef<TranscriptReaderHandle | null>(null);
   // 阅读面板宽度（用户可拖；落库持久化——进入载入、松手保存，按 readerWidthKey 分镜头）。
@@ -210,9 +198,9 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
     if (!c.jumpCfi) return;
     // 二期跨书：优先打开引用【实际出自】的那本书（c.bookId），跨书回答点引用才跳对；单书回退 chatBook。
     const targetBookId = c.bookId ?? chatBook?.id;
-    if (targetBookId) { openReaderTab(targetBookId); }
+    if (targetBookId) { openReader(targetBookId); }
     requestCitationJump(c);
-  }, [chatBook, requestCitationJump, openReaderTab]);
+  }, [chatBook, requestCitationJump, openReader]);
 
   // 挤压规则 C：阅读抽屉宽度上限 = 容器宽 - 画布保底（助手已是浮层，不再参与布局挤压）
   const clampReaderWidth = useCallback((w: number) => {
@@ -266,7 +254,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
         onSwitchTheme={pid => onSwitchProject?.(pid)}
         memberBooks={navBooks}
         focusBookId={focusBookId}
-        onOpenReader={openReaderTab}
+        onOpenReader={openReader}
         onToggleFocus={toggleFocus}
         onClearFocus={clearFocus}
       />
@@ -275,13 +263,9 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
 
       {/* ── 两栏主体（助手是浮层，不占栏）── */}
       <div ref={bodyRef} className="flex flex-1 min-h-0 overflow-hidden">
-        {/* 左：研究侧栏（大纲固定 Tab + 阅读单实例 Tab） */}
+        {/* 左：研究侧栏（阅读抽屉；没开书时宽度 0） */}
         <ResearchSidebar
-          showOutline={!isBookLens}
-          activeTab={sidebarTab}
-          onTabChange={setSidebarTab}
           readerOpen={readerVisible}
-          readerTitle={allBooks.find(b => b.id === openBookId)?.title ?? '阅读'}
           reader={(
             <ReaderDrawer
               openBookId={openBookId}
@@ -289,12 +273,11 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
               canvasScope={canvasScope}
               allBooks={allBooks}
               transcriptReaderRef={transcriptReaderRef}
-              onClose={closeReaderTab}
+              onClose={closeReader}
             />
           )}
           readerWidth={readerWidth}
           resizing={resizing}
-          onCloseReader={closeReaderTab}
           onResize={w => setReaderWidth(clampReaderWidth(w))}
           onCommit={() => savePanelWidthByKey(readerWidthKey, readerWidthRef.current)}
           onReset={() => {
@@ -319,14 +302,13 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
           <ConversationCanvas
             scope={canvasScope}
             readingPanelWidth={researchSidebarWidth(
-              !isBookLens,
-              isReaderTabActive(!isBookLens, sidebarTab, readerVisible),
+              isReaderTabActive(readerVisible),
               clampReaderWidth(readerWidth),
             )}
             onReadSource={(bid, seekMs) => {
               // BEV-250：转写来源「看原文」带时间码——已开同一本 → 直接 seekTo；新开 → 经 initialSeekMs 挂载后跳。
               const wasOpen = openBookId === bid && readerVisible;
-              openReaderTab(bid, seekMs);
+              openReader(bid, seekMs);
               if (seekMs != null && wasOpen) transcriptReaderRef.current?.seekTo(seekMs);
             }}
             focusBookId={focusBookId}

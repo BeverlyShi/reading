@@ -47,7 +47,7 @@
 | AppView | 页面 | 说明 |
 |---|---|---|
 | `bookshelf` (lens: list/topics) | BookshelfPage | 内容库 |
-| `canvasWorkspace` (projectId/bookId) | CanvasWorkspacePage | 画布工作台（项目或单书镜头）。顶栏 = `WorkspaceTopBar`（返回 + 中间 `TopicNavigator`〔合并下拉：本主题的书〔阅读/靶心〕+ 切换其他主题；聚焦时旁挂「只看《X》✕」药丸〕 + Agent 开关）。布局 = **阅读抽屉（读时展开推窄画布）+ 画布 + Agent 栏**（无左侧常驻书脊坞）；大纲 = 主题镜头：子话题详情页内 `DetailOutlineRail` 三档停靠 rail（auto 响应容器宽度）；画布全览下 `OutlineFloat` 浮层（详情页打开时 detailClusterId != null 则不渲）。读/聚焦状态用 `useBookScope` hook 管理，openReader/toggleFocus 互不触发。`BookScopeMenu`、`BookSpineDock`、`CanvasScopePill`、左栏 `TopicSidebar` 均已退役 |
+| `canvasWorkspace` (projectId/bookId) | CanvasWorkspacePage | 画布工作台（项目或单书镜头）。顶栏 = `WorkspaceTopBar`（返回 + 中间 `TopicNavigator`〔合并下拉：本主题的书〔阅读/靶心〕+ 切换其他主题；聚焦时旁挂「只看《X》✕」药丸〕 + Agent 开关）。布局 = **阅读抽屉（读时展开推窄画布）+ 画布 + Agent 栏**（无左侧常驻书脊坞）；大纲 = 主题镜头**只在子话题详情页内**给：`DetailOutlineRail` 三档停靠 rail（auto 响应容器宽度）；画布全览态不给任何大纲入口（左栏「大纲」Tab 与 `OutlineFloat` 浮层均已下线，2026-08-18；左栏退化成纯阅读抽屉，画布右上角改挂「生成文章 + 框选」工具行）。读/聚焦状态用 `useBookScope` hook 管理，openReader/toggleFocus 互不触发。`BookScopeMenu`、`BookSpineDock`、`CanvasScopePill`、左栏 `TopicSidebar` 均已退役 |
 | `reader` (bookId) | ReaderPage / TranscriptReaderPage | 按格式分流（BEV-217） |
 | `vocabulary` | VocabularyPage | 词库 |
 | `devsearch` | __DevSearchPage | 临时验收页（BEV-41，DEV only） |

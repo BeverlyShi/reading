@@ -1,10 +1,12 @@
 # 研究画布（ConversationCanvas）
 
+> **最后核实：2026-08-18（左栏大纲下线 · 画布右上工具行）** · 画布页左侧的「大纲」面板整体退役：`ResearchSidebar` 退化成纯阅读抽屉（没开书宽度 0、完全不占位，开书就是今天的单书镜头抽屉，不再渲 Tab 栏），`OutlinePanel.tsx` 及其单测删除，`OUTLINE_TAB_WIDTH` / `ResearchSidebarTab` 一并清掉，宽度口径两个纯函数（`isReaderTabActive` / `researchSidebarWidth`，画布「面板改宽不晃」补偿的唯一来源）简化为「开着阅读 = 阅读宽度，否则 0」。大纲独有能力里只保留「生成文章」，搬到**画布右上角工具行**（`absolute right-3 top-3` 容器，按序 `ArticleDraftEntry` + `BoxSelectButton`，显示条件同框选：`islandMode && !inFocus && !curateMode && !detailClusterId`，两个按钮同进同退）；`BoxSelectOverlay` 拆出无定位的具名导出 `BoxSelectButton`，自身只留提示条 / 选框 / 贴边工具条，原先为让位大纲药丸写死的 `right-24` 收敛掉。**本期移除的入口**：撤销 Agent 最近一次变更、大纲行点击定位——只砍 UI，`canvasStore` 的 `latestOutlineChange` / `undoLatestOutlineChange` / `changeMarks` 及其单测原样保留，以后恢复是接回去而不是重写。画布卡片形态与详情页 `DetailOutlineRail` 一概未动。以下为历史核实记录。
+
 > **最后核实：2026-08-16（大纲节点复用现成完整卡）** · 研究主题镜头不再按旧 `archetype` 或层级把任何大纲簇渲成 `clusterTitleNode`/子话题胶囊；`canvasTree.isCardStack(c, outlineMode)` 是单一判定，`useCanvasNodes`、`useIslandLayout`、`useCanvasEdges` 同时据此切到现有 `CanvasNode` 完整卡、完整卡估高和卡头连线端点。单书旧群岛继续保持「顶层 card 为完整卡、子簇为胶囊」的兼容口径。以下同日及更早核实记录均为历史背景。
 
 > **最后核实：2026-08-16（大纲交互收敛）** · 研究主题镜头以现有岛/卡片作为大纲的主要编辑面：章节岛头显示独立于空间坐标的章序，并提供显式上移/下移；正式章节隐藏旧「解散簇」和空岛删除动作，画布右键菜单隐藏会重建章节的「整理 · 重新分组」。固定研究侧栏的 `OutlinePanel` 降为只读目录，只保留折叠、画布定位、整纲/单章文章生成、Agent 最近变更与撤销；改名、新增、结构移动、材料与关系展开统一回到画布岛和卡片，数据仍直接读取同一份 island/cluster/material/edge，不新增同步层。章节岛内布局按结构分成两态：纯一级观点固定为完整卡片单列且不生成站点/连线，出现父子观点才复用树形干支脉络；旧书籍群岛的纯一级双列平铺保持不变。以下为历史核实记录。
 
-> **最后核实：2026-07-27（框选方案 A + 子节点四向连线）** · `useBoxSelect` 在拖框过程中复用最终命中规则实时高亮预选项，松手后工具条锚定选中项包围盒上沿中点并做画布边缘钳位；`BoxSelectOverlay` 改为横向「已选 N 项 / 成簇 / 删除 / 取消」贴边工具条。一次性按钮、Shift+拖拽、Esc 退出，以及「节点相交、簇完整包含」的业务语义保持不变。WKWebView 手势裁决补双保险：Hook 在捕获阶段阻断 d3-zoom 使用的兼容 `mousedown`（覆盖按钮与 Shift 两入口），按钮武装态同时令 React Flow `panOnDrag=false`，防止框选与画布平移并跑。`ConclusionCardNode` 的胶囊态与展开态复用 `EdgeHandles`，所有层级均可从四边拉用户连线；`useConnectLogic` 把 RF 展示 id `clu:<id>` 还原为数据库簇 id，`useCanvasEdges` 再把簇边映射回当前可见胶囊，树枝专用 `t-/s-` 把手保持独立。以下为历史核实记录。
+> **最后核实：2026-07-27（框选方案 A + 子节点四向连线）** · `useBoxSelect` 在拖框过程中复用最终命中规则实时高亮预选项，松手后工具条锚定选中项包围盒上沿中点并做画布边缘钳位；`BoxSelectOverlay` 改为横向「已选 N 项 / 成簇 / 删除 / 取消」贴边工具条（2026-08-18 起「框选」按钮拆为无定位的 `BoxSelectButton`，摆位交给画布右上工具行）。一次性按钮、Shift+拖拽、Esc 退出，以及「节点相交、簇完整包含」的业务语义保持不变。WKWebView 手势裁决补双保险：Hook 在捕获阶段阻断 d3-zoom 使用的兼容 `mousedown`（覆盖按钮与 Shift 两入口），按钮武装态同时令 React Flow `panOnDrag=false`，防止框选与画布平移并跑。`ConclusionCardNode` 的胶囊态与展开态复用 `EdgeHandles`，所有层级均可从四边拉用户连线；`useConnectLogic` 把 RF 展示 id `clu:<id>` 还原为数据库簇 id，`useCanvasEdges` 再把簇边映射回当前可见胶囊，树枝专用 `t-/s-` 把手保持独立。以下为历史核实记录。
 >
 > 最后核实：2026-07-14（画布优化：视觉/交互五连修） · 本批新增：**① 子级站点描边修复**——TreeStationNode 子级圆圈 `border: '2px solid'` 简写写在 borderColor 之后把描边色重置为 currentColor（近黑），并入 `border: '2px solid var(--canvas-accent)'` 恢复品牌蓝；**② 支线电梯井画法**——新增 `SpineElbowEdge.tsx`（自定义 RF 边，路径 `M sx,sy C sx,(sy+ty)/2 sx,ty tx,ty`：父站点垂直落下→子站点行高水平拐入，同父多子共用垂直干道），`constants.ts` 增 EDGE_TYPES 注册、CanvasInner 挂 edgeTypes、buildSpineEdges 树枝边 type='spineElbow' 替换默认 bezier 扇形（主干 straight 不变）；**③ 树镜头卡片右缘对齐**——layoutSpineTree 早已按深度算 effectiveWidth（box.w − depth×38，下限 220）但折叠卡头渲染分支漏传，useCanvasNodes 补 `width: cr.w`，深层卡右缘齐线；岛底板圆角 24→28（IslandRegionNode）。原型的非对称内边距（上18/左右20/下22）评估后不做——ISLAND_PAD=20 跨镜头共用，2px 级差异不值得引入树镜头专属偏移；**④ 主干线按岛分组**——buildSpineEdges 的主干配对原以全局顶层簇混排相邻相连，两岛并存时岛边界处必现跨岛长线；改为按 islandId 分组后组内相连；**⑤ 拖动追手滞后修复**——canvas.css 的 `.react-flow__node{transition:transform 300ms}` 只豁免被抓节点（.dragging），拖岛/簇时成员节点每帧吃缓动；拖动起止用 wrapperRef classList 切换 `canvas-dragging` 容器类全局关过渡（DOM 直改不触发重渲），整理/展开位移动画保留。交互决议：节点拖动维持「卡缝插入+卡面成为子级」现行方案（方案B），A/B 对比原型（插入线定层级 vs 悬停武装）见 artifact 34a7f399，方案A 暂不引入。
 >
@@ -18,7 +20,7 @@
 > - `WorkspaceTopBar`（顶栏主体）：返回 + 中间 `TopicNavigator`（合并后的唯一导航控件）+ 右侧 Agent 开关
 > - `TopicNavigator`（合并版，仅主题镜头）：主题标题 chip + 合并下拉【上段「本主题的书」：`BookScopeRow` 每行「阅读」(openReader)/「靶心」(toggleFocus) 两独立按钮，互不触发｜下段「切换到其他主题」：点=横跳画布】；聚焦时标题旁按需冒「只看《X》✕」药丸（onClearFocus）。下拉关闭层 `createPortal` 到 body（顶栏居中容器的 transform 会困住 fixed 后代，PR1 修复）+ Esc 关闭。**其他主题只作切换入口不展开其书**——靶心聚焦的是当前加载的画布，未加载主题的书无法聚焦
 > - `BookScopeRow`（新增）：「本主题的书」单行（封面+进度+阅读+靶心），供 TopicNavigator 复用
-> - `OutlineFloat`（保留）：画布列右上开关 + 浮层，内渲复用 `OutlineSidebar`，与阅读并存，仅主题镜头。详情页打开时（detailClusterId != null）不渲（改由详情页内 DetailOutlineRail 接管大纲导航）
+> - `OutlineFloat`（**已不挂载**，2026-08-18）：原画布列右上开关 + 浮层，内渲复用 `OutlineSidebar`。大纲导航现由详情页内 `DetailOutlineRail` 独家承载；画布右上角改放「生成文章 + 框选」工具行
 > 
 > **读/聚焦解耦**（步骤 5）：`useBookScope` 提供 `openReader(id, seekMs?)`（仅改阅读态） / `toggleFocus(id)`（仅改聚焦态） / `clearFocus()` / `closeReader()`，互相独立。原「阅读即聚焦」的 onReadBook 与 handleCloseReader 已删除。聚焦效果本体仍是 `useCanvasData` 的 `dimOpacity`（其他来源降 0.32）。**大纲**：主题镜头不自动弹浮层（effect 已删），改由详情页内 `DetailOutlineRail` 三档停靠提供导航（原 BEV-268 左栏 `leftTab` 双 tab 已退役）。
 
@@ -43,8 +45,8 @@
 | `hooks/useDetailDockState.ts` | ResizeObserver 自适应容器宽度（新，58 行）：DOCK_FULL=1028 / DOCK_TIGHT=770 阈值，输出三档 'full'|'tight'|'none' |
 | `canvasNodeSections.tsx` | 积木元数据/工厂 + SectionEditor + SectionBlock + 详情页阅读件 CanvasNodeReadContent / 可编辑件 CanvasNodeEditContent + AddSection（画布卡与详情页共用） |
 | `OutlineSidebar.tsx` + `canvasOutline.ts` | 大纲结论投影派生视图（BEV-268/295）；导航改版后由 `OutlineFloat`/`DetailOutlineRail` 复用；**variant='float'|'rail' 显示变体**（float 缺省 14px 缩进+徽章+单行截断、rail 12px 缩进+仅有子徽章(簇·N)+无子占位对齐+两行换行+字号 12px）以适配不同容器宽度；**受控 props `collapsedIds?`/`onToggleCollapse?`**（传入则用受控状态，缺省回退本地 state——保持 OutlineFloat 等旧调用方零改动） |
-| `OutlinePanel.tsx` | 研究侧栏的轻量只读目录：直接投影 island/cluster 树，只负责折叠、定位、整纲/单章文章生成和最近一次 Agent 变更撤销；不再复制画布的改名、新增、排序、移章或关系交互。节点行展示「N 条材料」计数（0 条隐藏），点击跳转到该节点的内容卡（材料的唯一阅读/编辑面），侧栏本身不做材料编辑。 |
-| `OutlineFloat.tsx` | 大纲画布右上浮层壳：开关按钮 + 限高滚动容器内渲 `OutlineSidebar`，受控 open/onToggle，与阅读并存；点外部（portal 关闭层）/Esc 均关。详情页打开时（detailClusterId != null）由上层条件不渲（大纲改由页内 DetailOutlineRail 承载）|
+| `ArticleDraftEntry.tsx` | 画布右上工具行的「生成文章」入口（左栏大纲下线后的唯一入口，仅主题镜头）：自包含零 props，自己读 store 投影 `buildSidebarOutline` 判可用性（`canDraftOutline`，空大纲置灰并给 `EMPTY_DRAFT_HINT`），点击开 `ArticleDraftPanel` 生成整纲草稿；单书镜头返回 null 不占位。 |
+| `OutlineFloat.tsx` | **已不挂载**（无调用方，文件暂留）：原大纲画布右上浮层壳——开关按钮 + 限高滚动容器内渲 `OutlineSidebar`，受控 open/onToggle，点外部（portal 关闭层）/Esc 均关。右上角那块空地现由「生成文章 + 框选」工具行占据 |
 | `canvas.css` | 画布专属样式（Tailwind 覆盖不到的 RF 内部元素）：边 hover 转钴蓝（!important 盖内联、限 .selectable）；节点布局位移 300ms 过渡（.dragging 禁用、reduced-motion 降级，PR2）；详情页滚条样式（`.detail-panel-scroll::-webkit-scrollbar` 8px 宽、--canvas-rule 色、hover --canvas-sum）；**BEV-333 脉冲**：`@keyframes canvas-orphan-in`（1.4s box-shadow 脉冲）+ `.canvas-orphan-flash` 类 + reduced-motion 降级；颜色只取 `--canvas-*` token |
 | `BookScopeRow.tsx` | 「本主题的书」单行（封面+进度+「阅读」「靶心」两独立按钮，分别调 openReader / toggleFocus，互不触发）；供 `TopicNavigator` 合并下拉复用 |
 | `RelationPicker.tsx` / `CanvasInfoCard.tsx` | 已有边「改关系」选择器（拉线判不到关系时的回退弹窗已移除，BEV-297）/ 节点边浮层信息卡 |

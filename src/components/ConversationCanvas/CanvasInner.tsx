@@ -62,7 +62,8 @@ import { CanvasOverlays } from './CanvasOverlays';
 import { useCardEditing } from './hooks/useCardEditing';
 import { useClusterCreation } from './hooks/useClusterCreation';
 import { useBoxSelect } from './hooks/useBoxSelect';
-import { BoxSelectOverlay } from './BoxSelectOverlay';
+import { BoxSelectButton, BoxSelectOverlay } from './BoxSelectOverlay';
+import { ArticleDraftEntry } from './ArticleDraftEntry';
 import { useIslandLayout } from './hooks/useIslandLayout';
 import { useClusterMaterials } from './hooks/useClusterMaterials';
 import { useDetailMaterials } from './hooks/useDetailMaterials';
@@ -841,10 +842,18 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         </ReactFlow>
       </CanvasErrorBoundary>
 
-      {/* BEV-333 框选 PR1：按钮 / 选框 / 跟手菜单 */}
+      {/* 右上工具行：生成文章 + 框选（同一组显示条件，同进同退） */}
+      {islandMode && !inFocus && !curateMode && !detailClusterId && (
+        <div className="absolute right-3 top-3 z-30 flex items-center gap-2">
+          <ArticleDraftEntry />
+          <BoxSelectButton armed={boxSelect.armed} setArmed={boxSelect.setArmed} />
+        </div>
+      )}
+
+      {/* BEV-333 框选 PR1：选框 / 跟手菜单 */}
       <BoxSelectOverlay
         enabled={islandMode && !inFocus && !curateMode && !detailClusterId}
-        armed={boxSelect.armed} setArmed={boxSelect.setArmed}
+        armed={boxSelect.armed}
         marquee={boxSelect.marquee} result={boxSelect.result}
         clearResult={boxSelect.clearResult} confirmFormCluster={boxSelect.confirmFormCluster}
         confirmBatchDelete={boxSelect.confirmBatchDelete}
