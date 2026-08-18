@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>全局唯一 Agent · 交互 Demo</title>
+  <style>
+    :root {
+      --bg: #F6F7FA;
+      --surface: #FFFFFF;
+      --canvas-bg: #EAEDF3;
+      --text: #1F2733;
+      --muted: #697489;
+      --border: #E4E8F1;
+      --brand: #3457D5;
+      --brand-soft: #EEF1FD;
+      --success: #17865B;
+      --warning: #B86A14;
+      --annotation: #D84B76;
+      font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--text);
+      background: var(--bg);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; min-height: 100vh; overflow: hidden; font-size: 13px; }
+    button, input { font: inherit; }
+    button { color: inherit; }
+    button:focus-visible, input:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+    .icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .app-nav {
+      position: fixed; inset: 0 auto 0 0; z-index: 20; width: 72px; padding: 14px 10px;
+      display: flex; flex-direction: column; align-items: center; gap: 12px;
+      background: var(--surface); border-right: 1px solid var(--border);
+    }
+    .logo { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 12px; color: white; background: var(--brand); margin-bottom: 12px; }
+    .nav-item { width: 48px; min-height: 48px; border: 0; border-radius: 12px; background: transparent; color: var(--muted); display: grid; place-items: center; gap: 3px; cursor: pointer; font-size: 10px; }
+    .nav-item.active { color: var(--brand); background: var(--brand-soft); }
+    .nav-spacer { flex: 1; }
+    .topbar {
+      position: fixed; z-index: 15; left: 72px; right: 0; top: 0; height: 56px; padding: 0 18px 0 22px;
+      display: flex; align-items: center; gap: 18px; background: rgba(255,255,255,.96); border-bottom: 1px solid var(--border);
+    }
+    .page-heading { min-width: 176px; }
+    .page-heading strong { display: block; font-size: 15px; font-weight: 600; }
+    .page-heading span { color: var(--muted); font-size: 11px; }
+    .topic-switcher { position: relative; display: flex; align-items: center; gap: 4px; padding: 3px; border-radius: 12px; background: var(--bg); border: 1px solid var(--border); }
+    .topic-button { height: 30px; min-width: 78px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); cursor: pointer; font-size: 12px; font-weight: 600; }
+    .topic-button.active { color: var(--brand); background: var(--surface); box-shadow: 0 2px 8px rgba(30,41,80,.08); }
+    .top-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+    .ghost-button { height: 32px; padding: 0 11px; display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 500; }
+    .ghost-button:hover { color: var(--text); border-color: #CFD5E2; }
+    .toggle { width: 30px; height: 18px; padding: 2px; border: 0; border-radius: 999px; background: #C7CEDB; cursor: pointer; transition: .18s; }
+    .toggle::after { content: ""; display: block; width: 14px; height: 14px; border-radius: 50%; background: white; transition: .18s; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+    .toggle[aria-checked="true"] { background: var(--annotation); }
+    .toggle[aria-checked="true"]::after { transform: translateX(12px); }
+    .workspace { position: fixed; inset: 56px 0 0 72px; overflow: hidden; background: var(--canvas-bg); }
+    .canvas-toolbar { position: absolute; left: 18px; right: 18px; top: 16px; height: 44px; z-index: 2; display: flex; align-items: center; gap: 8px; }
+    .topic-kicker { height: 30px; padding: 0 11px; display: inline-flex; align-items: center; gap: 7px; border-radius: 999px; background: var(--surface); box-shadow: 0 4px 14px rgba(30,41,80,.07); color: var(--muted); font-size: 11px; font-weight: 600; }
+    .topic-kicker i { width: 7px; height: 7px; border-radius: 50%; background: var(--topic-color, var(--brand)); }
+    .zoom { margin-left: auto; padding: 6px 9px; border-radius: 9px; background: rgba(255,255,255,.82); color: var(--muted); font-size: 11px; }
+    .canvas { position: absolute; inset: 0; transition: background .25s; }
+    .canvas::before { content: ""; position: absolute; inset: 0; opacity: .55; background-image: radial-gradient(#C7CDD9 1px, transparent 1px); background-size: 24px 24px; }
+    .canvas-intro { position: absolute; z-index: 1; left: 50%; top: 14%; transform: translateX(-50%); text-align: center; width: min(580px, 70vw); }
+    .canvas-intro h1 { margin: 0 0 7px; font-size: 22px; font-weight: 650; letter-spacing: -.02em; }
+    .canvas-intro p { margin: 0; color: var(--muted); line-height: 1.6; }
+    .node { position: absolute; z-index: 1; width: 210px; padding: 14px; border: 1px solid rgba(228,232,241,.9); border-radius: 14px; background: rgba(255,255,255,.94); box-shadow: 0 8px 24px rgba(30,41,80,.08); transition: transform .25s, opacity .25s; }
+    .node strong { display: block; margin-bottom: 6px; font-size: 12px; font-weight: 650; }
+    .node p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
+    .node .tag { margin-top: 10px; display: inline-flex; height: 24px; align-items: center; padding: 0 8px; border-radius: 999px; color: var(--brand); background: var(--brand-soft); font-size: 10px; font-weight: 600; }
+    .node.one { left: 16%; top: 40%; } .node.two { left: 43%; top: 55%; } .node.three { right: 13%; top: 35%; }
+    .edge { position: absolute; z-index: 0; height: 1px; background: #BCC5D6; transform-origin: left; opacity: .7; }
+    .edge.one { left: 31%; top: 52%; width: 250px; transform: rotate(14deg); } .edge.two { left: 57%; top: 60%; width: 230px; transform: rotate(-22deg); }
+    .agent-launcher { position: fixed; z-index: 45; right: 24px; bottom: 24px; width: 56px; height: 56px; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--brand); display: grid; place-items: center; cursor: pointer; box-shadow: 0 8px 24px rgba(30,41,80,.14); transition: transform .18s, box-shadow .18s; }
+    .agent-launcher:hover { transform: translateY(-2px); box-shadow: 0 12px 30px rgba(30,41,80,.2); }
+    .agent-launcher .icon { width: 22px; height: 22px; }
+    .agent-launcher.open { opacity: 0; visibility: hidden; pointer-events: none; }
+    .status-dot { position: absolute; right: 1px; top: 1px; width: 11px; height: 11px; border-radius: 50%; border: 2px solid white; background: var(--brand); display: none; }
+    .status-dot.running { display: block; animation: pulse 1.4s infinite; } .status-dot.done { display: block; background: var(--success); }
+    @keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(52,87,213,0); } 0%,100% { box-shadow: 0 0 0 0 rgba(52,87,213,.25); } }
+    .agent-panel { position: fixed; z-index: 40; right: 20px; top: 72px; bottom: 20px; width: 420px; display: grid; grid-template-rows: auto 1fr auto; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); box-shadow: 0 18px 50px rgba(30,41,80,.18); overflow: hidden; opacity: 0; visibility: hidden; transform: translateX(22px) scale(.985); transition: opacity .2s, transform .2s, visibility .2s; }
+    .agent-panel.open { opacity: 1; visibility: visible; transform: none; }
+    .panel-header { min-height: 58px; padding: 11px 16px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--border); }
+    .agent-mark { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; color: var(--brand); background: var(--brand-soft); }
+    .panel-title { flex: 1; min-width: 0; } .panel-title strong { display: block; font-size: 14px; font-weight: 650; } .panel-title span { color: var(--muted); font-size: 11px; }
+    .reset-button { border: 0; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; padding: 6px; }
+    .panel-close { width: 30px; height: 30px; border: 1px solid var(--border); border-radius: 9px; display: grid; place-items: center; background: var(--surface); color: var(--muted); cursor: pointer; }
+    .panel-close:hover { color: var(--text); background: var(--bg); }
+    .timeline { overflow-y: auto; padding: 16px 16px 24px; scroll-behavior: smooth; }
+    .day-label { text-align: center; color: #929BAD; font-size: 10px; margin: 2px 0 13px; }
+    .history-card { position: relative; padding: 12px; border: 1px solid var(--border); border-radius: 14px; background: #FBFCFE; }
+    .history-card .meta, .message-meta { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 10px; margin-bottom: 5px; }
+    .history-card p { margin: 0; line-height: 1.55; }
+    .history-card .answer { margin-top: 7px; color: var(--muted); font-size: 12px; }
+    .environment-note { margin: 12px 0; display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11px; }
+    .environment-note::before, .environment-note::after { content: ""; height: 1px; flex: 1; background: var(--border); }
+    .message { margin-top: 14px; }
+    .user-bubble { margin-left: 34px; padding: 10px 12px; border-radius: 14px 14px 4px 14px; background: var(--brand-soft); line-height: 1.55; }
+    .agent-block { margin-top: 10px; }
+    .scope-card { position: relative; padding: 12px; border: 1px solid #D9E0F7; border-radius: 14px; background: #FAFBFF; }
+    .scope-card.success { border-color: #CEE8DD; background: #F7FCF9; }
+    .scope-title { display: flex; align-items: center; gap: 7px; font-weight: 650; font-size: 12px; }
+    .spinner { width: 14px; height: 14px; border: 2px solid #D8DFF6; border-top-color: var(--brand); border-radius: 50%; animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+    .chip { min-height: 27px; padding: 0 9px; display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 999px; background: var(--brand-soft); color: var(--brand); font-size: 11px; font-weight: 600; }
+    button.chip { cursor: pointer; }
+    .chip.success { color: var(--success); background: #E9F6F0; }
+    .source-list { display: none; margin: 9px 0 0; padding: 9px 0 0 17px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; line-height: 1.8; }
+    .source-list.open { display: block; }
+    .research-card { margin-top: 8px; padding: 11px 12px; border: 1px solid var(--border); border-radius: 14px; }
+    .stage { position: relative; display: flex; align-items: center; gap: 9px; padding: 5px 0; color: #9AA3B3; font-size: 11px; }
+    .stage::before { content: ""; width: 7px; height: 7px; flex: none; border-radius: 50%; background: #D4D9E3; }
+    .stage.active { color: var(--brand); font-weight: 650; } .stage.active::before { background: var(--brand); box-shadow: 0 0 0 4px var(--brand-soft); }
+    .stage.complete { color: var(--success); } .stage.complete::before { background: var(--success); }
+    .scope-mismatch { margin-top: 8px; padding: 9px 10px; display: flex; align-items: flex-start; gap: 7px; border-radius: 10px; background: #FFF6EB; color: var(--warning); font-size: 11px; line-height: 1.5; }
+    .final-answer { position: relative; margin-top: 10px; padding: 13px; border: 1px solid var(--border); border-radius: 14px; line-height: 1.65; }
+    .final-answer h3 { margin: 0 0 7px; font-size: 13px; }
+    .final-answer p { margin: 0 0 8px; }
+    .citation { color: var(--brand); font-size: 11px; font-weight: 600; }
+    .composer { position: relative; padding: 12px 16px 16px; border-top: 1px solid var(--border); background: var(--surface); }
+    .context-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+    .context-chip { height: 27px; padding: 0 9px; display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 11px; white-space: nowrap; }
+    button.context-chip { cursor: pointer; }
+    .mode-wrap { position: relative; }
+    .mode-menu { position: absolute; z-index: 5; left: 0; bottom: 34px; width: 152px; padding: 5px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 10px 30px rgba(30,41,80,.16); display: none; }
+    .mode-menu.open { display: block; }
+    .mode-option { width: 100%; padding: 8px; border: 0; border-radius: 8px; background: transparent; text-align: left; cursor: pointer; color: var(--muted); font-size: 11px; }
+    .mode-option:hover, .mode-option.active { color: var(--brand); background: var(--brand-soft); }
+    .examples { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: none; }
+    .example { flex: 0 0 auto; height: 26px; padding: 0 9px; border: 1px solid var(--border); border-radius: 999px; background: #FBFCFE; color: var(--muted); cursor: pointer; font-size: 10px; }
+    .example:hover { color: var(--brand); border-color: #C9D2F4; }
+    .input-shell { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 6px 7px 6px 13px; border: 1px solid var(--border); border-radius: 16px; background: #FBFCFE; }
+    .input-shell:focus-within { border-color: #AEBCEB; box-shadow: 0 0 0 3px var(--brand-soft); }
+    .input-shell input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); }
+    .input-shell input::placeholder { color: #A0A8B7; }
+    .send { width: 34px; height: 34px; flex: none; border: 0; border-radius: 11px; display: grid; place-items: center; background: var(--brand); color: white; cursor: pointer; }
+    .send:disabled { cursor: not-allowed; opacity: .45; }
+    .annotation-layer.hidden, .annotation-panel.hidden { display: none !important; }
+    .hotspot { position: fixed; z-index: 70; width: 24px; height: 24px; border: 2px solid white; border-radius: 50%; display: grid; place-items: center; background: var(--annotation); color: white; box-shadow: 0 3px 12px rgba(216,75,118,.35); font-size: 11px; font-weight: 750; cursor: pointer; }
+    .hotspot::after { content: ""; position: absolute; width: 20px; height: 1px; left: 20px; top: 18px; background: var(--annotation); transform: rotate(28deg); transform-origin: left; opacity: .7; pointer-events: none; }
+    .hotspot.active { transform: scale(1.15); box-shadow: 0 0 0 5px rgba(216,75,118,.18); }
+    .hotspot[data-step="1"] { right: 66px; bottom: 71px; }
+    .hotspot[data-step="2"] { right: 390px; top: 166px; }
+    .hotspot[data-step="3"] { left: 500px; top: 48px; }
+    .hotspot[data-step="4"] { right: 388px; bottom: 157px; }
+    .hotspot[data-step="5"] { right: 88px; bottom: 113px; }
+    .hotspot[data-step="6"] { right: 390px; top: 315px; }
+    .hotspot[data-step="7"] { left: 586px; top: 48px; }
+    .hotspot[data-step="8"] { right: 390px; top: 505px; }
+    body:not(.panel-open) .hotspot.panel-only { display: none; }
+    body.panel-open .hotspot[data-step="1"] { display: none; }
+    .annotation-panel { position: fixed; z-index: 60; left: 88px; bottom: 18px; width: 320px; max-height: 60vh; overflow: hidden; border: 1px solid #F1D2DC; border-radius: 14px; background: rgba(255,255,255,.97); box-shadow: 0 12px 36px rgba(30,41,80,.14); }
+    .annotation-header { height: 44px; padding: 0 12px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid #F4DFE6; color: var(--annotation); font-weight: 650; }
+    .annotation-header span { flex: 1; }
+    .collapse-annotations { border: 0; background: transparent; color: var(--annotation); cursor: pointer; }
+    .annotation-list { max-height: calc(60vh - 44px); overflow-y: auto; padding: 7px; }
+    .annotation-panel.collapsed .annotation-list { display: none; } .annotation-panel.collapsed { width: 210px; }
+    .annotation-item { padding: 8px 9px; display: grid; grid-template-columns: 22px 1fr; gap: 8px; border: 1px solid transparent; border-radius: 10px; cursor: pointer; }
+    .annotation-item:hover { background: #FFF8FA; } .annotation-item.active { border-color: #F0B8C9; background: #FFF4F7; }
+    .annotation-number { width: 21px; height: 21px; border-radius: 50%; display: grid; place-items: center; color: white; background: var(--annotation); font-size: 10px; font-weight: 700; }
+    .annotation-copy strong { display: block; font-size: 11px; margin-bottom: 2px; } .annotation-copy p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.45; }
+    .annotation-copy em { display: block; margin-top: 3px; color: var(--annotation); font-size: 10px; font-style: normal; font-weight: 600; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+    @media (max-width: 820px) {
+      .topbar { left: 56px; padding-left: 12px; gap: 8px; } .app-nav { width: 56px; padding-inline: 4px; } .nav-item { width: 44px; }
+      .workspace { left: 56px; } .page-heading span, .annotation-toggle-label { display: none; } .page-heading { min-width: 95px; }
+      .topic-button { min-width: 42px; padding: 0 8px; } .topic-button .topic-name { display: none; }
+      .agent-panel { right: 10px; width: min(420px, calc(100vw - 76px)); } .agent-launcher { right: 18px; }
+      .annotation-panel { left: 66px; width: min(320px, calc(100vw - 86px)); }
+      .node.two { display: none; } .node.one { left: 8%; } .node.three { right: 8%; }
+      .hotspot[data-step="3"] { left: 300px; } .hotspot[data-step="7"] { left: 350px; }
+    }
+    @media (max-width: 560px) {
+      .page-heading { display: none; } .topbar { justify-content: space-between; } .top-actions { margin-left: 0; }
+      .ghost-button { width: 34px; padding: 0; justify-content: center; } .ghost-button .reset-label { display: none; }
+      .agent-panel { top: 64px; left: 64px; right: 8px; bottom: 12px; width: auto; border-radius: 15px; }
+      .agent-launcher { width: 50px; height: 50px; right: 14px; bottom: 16px; }
+      .annotation-panel { display: none; } .hotspot { display: none; }
+      .canvas-intro { width: 76vw; } .canvas-intro h1 { font-size: 18px; } .node { width: 180px; } .node.three { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
+  </style>
+</head>
+<body>
+  <nav class="app-nav" aria-label="应用导航">
+    <div class="logo" aria-label="深读"><svg class="icon" viewBox="0 0 24 24"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H12v17H7.5A2.5 2.5 0 0 0 5 22V5.5Z"/><path d="M19 5.5A2.5 2.5 0 0 0 16.5 3H12v17h4.5A2.5 2.5 0 0 1 19 22V5.5Z"/></svg></div>
+    <button class="nav-item" type="button"><svg class="icon" viewBox="0 0 24 24"><path d="M4 6h16v13H4z"/><path d="M8 6V4h8v2"/></svg><span>书架</span></button>
+    <button class="nav-item active" type="button"><svg class="icon" viewBox="0 0 24 24"><circle cx="7" cy="12" r="2.5"/><circle cx="17" cy="6" r="2.5"/><circle cx="17" cy="18" r="2.5"/><path d="m9.2 10.8 5.6-3.6M9.2 13.2l5.6 3.6"/></svg><span>主题</span></button>
+    <button class="nav-item" type="button"><svg class="icon" viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span>阅读</span></button>
+    <div class="nav-spacer"></div>
+    <button class="nav-item" type="button"><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1V21h-4v-.09A1.7 1.7 0 0 0 8.6 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1-.4H3v-4h.09A1.7 1.7 0 0 0 4.6 8.6"/></svg><span>设置</span></button>
+  </nav>
+
+  <header class="topbar">
+    <div class="page-heading"><strong id="pageTitle">行为经济学</strong><span>研究画布 · 主题 A</span></div>
+    <div class="topic-switcher" role="group" aria-label="切换当前主题">
+      <button class="topic-button active" data-topic="A" type="button">A <span class="topic-name">行为经济学</span></button>
+      <button class="topic-button" data-topic="B" type="button">B <span class="topic-name">注意力</span></button>
+      <button class="topic-button" data-topic="C" type="button">C <span class="topic-name">系统思维</span></button>
+    </div>
+    <div class="top-actions">
+      <button class="ghost-button" id="resetTop" type="button" title="重置 Demo"><svg class="icon" viewBox="0 0 24 24"><path d="M4 4v6h6"/><path d="M5.5 15a7 7 0 1 0 .4-7.6L4 10"/></svg><span class="reset-label">重置 Demo</span></button>
+      <span class="annotation-toggle-label">显示交互标注</span>
+      <button class="toggle" id="annotationToggle" type="button" role="switch" aria-checked="true" aria-label="显示交互标注"></button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <div class="canvas-toolbar"><div class="topic-kicker"><i></i><span id="canvasTopic">当前浏览：主题 A</span></div><div class="zoom">画布 100%</div></div>
+    <section class="canvas" id="canvas" aria-labelledby="canvasHeading">
+      <div class="canvas-intro"><h1 id="canvasHeading">行为经济学</h1><p id="canvasDescription">决策并不总是理性的：偏差、启发式和环境共同塑造我们的选择。</p></div>
+      <div class="edge one"></div><div class="edge two"></div>
+      <article class="node one"><strong id="node1Title">损失厌恶</strong><p id="node1Body">损失带来的心理影响，往往大于同等收益。</p><span class="tag" id="node1Tag">核心概念</span></article>
+      <article class="node two"><strong id="node2Title">选择架构</strong><p id="node2Body">默认项与呈现方式会改变决策结果。</p><span class="tag" id="node2Tag">实践</span></article>
+      <article class="node three"><strong id="node3Title">双系统</strong><p id="node3Body">快速直觉与慢速思考共同参与判断。</p><span class="tag" id="node3Tag">理论</span></article>
+    </section>
+  </main>
+
+  <aside class="agent-panel" id="agentPanel" aria-hidden="true" aria-label="全局 Agent">
+    <header class="panel-header"><div class="agent-mark"><svg class="icon" viewBox="0 0 24 24"><path d="M12 3 14.2 8.8 20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2L12 3Z"/></svg></div><div class="panel-title"><strong>全局 Agent</strong><span id="panelSubtitle">跨主题连续对话</span></div><button class="reset-button" id="resetPanel" type="button">重置演示</button><button class="panel-close" id="panelClose" type="button" aria-label="关闭全局 Agent"><svg class="icon" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
+    <div class="timeline" id="timeline" aria-live="polite">
+      <div class="day-label">之前 · 主题 A</div>
+      <article class="history-card"><div class="meta"><span>你 · 当时浏览主题 A</span><span>10:24</span></div><p>为什么人会高估眼前的收益？</p><p class="answer">因为即时奖励更具心理显著性，这与现在偏误和时间折扣有关。</p></article>
+      <div id="dynamicTimeline"></div>
+    </div>
+    <footer class="composer">
+      <div class="context-row"><span class="context-chip" id="browseChip">当前浏览：主题 A</span><div class="mode-wrap"><button class="context-chip" id="modeButton" type="button" aria-haspopup="listbox" aria-expanded="false">检索模式：<span id="modeLabel">智能选择</span>⌄</button><div class="mode-menu" id="modeMenu" role="listbox"><button class="mode-option active" data-mode="智能选择" type="button">智能选择</button><button class="mode-option" data-mode="当前内容" type="button">当前内容</button><button class="mode-option" data-mode="全资料库" type="button">全资料库</button><button class="mode-option" data-mode="指定范围" type="button">指定范围</button></div></div></div>
+      <div class="examples" aria-label="示例问题"><button class="example" data-question="总结当前主题的三个核心观点" data-kind="current" type="button">当前主题：三个核心观点</button><button class="example" data-question="比较主题 A 和主题 B 对注意力决策的解释" data-kind="cross" type="button">跨主题：比较 A + B</button><button class="example" data-question="从全资料库发现与系统思维相关的新线索" data-kind="library" type="button">全资料库：发现线索</button></div>
+      <form class="input-shell" id="composerForm"><label class="sr-only" for="questionInput">向 Agent 提问</label><input id="questionInput" autocomplete="off" placeholder="问任何与资料库有关的问题…"><button class="send" id="sendButton" type="submit" aria-label="发送"><svg class="icon" viewBox="0 0 24 24"><path d="m5 12 14-7-4 14-3-6-7-1Z"/><path d="m12 13 7-8"/></svg></button></form>
+    </footer>
+  </aside>
+
+  <button class="agent-launcher" id="agentLauncher" type="button" aria-label="打开全局 Agent" aria-expanded="false"><svg class="icon agent-icon" viewBox="0 0 24 24"><path d="M12 3 14.2 8.8 20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2L12 3Z"/></svg><span class="status-dot" id="statusDot"></span></button>
+
+  <div class="annotation-layer" id="annotationLayer" aria-label="交互热点">
+    <button class="hotspot" data-step="1" type="button" aria-label="标注 1：全局入口">1</button>
+    <button class="hotspot panel-only" data-step="2" type="button" aria-label="标注 2：连续历史">2</button>
+    <button class="hotspot" data-step="3" type="button" aria-label="标注 3：切换主题">3</button>
+    <button class="hotspot panel-only" data-step="4" type="button" aria-label="标注 4：环境与检索模式">4</button>
+    <button class="hotspot panel-only" data-step="5" type="button" aria-label="标注 5：跨主题问题">5</button>
+    <button class="hotspot panel-only" data-step="6" type="button" aria-label="标注 6：冻结范围">6</button>
+    <button class="hotspot" data-step="7" type="button" aria-label="标注 7：研究中切换">7</button>
+    <button class="hotspot panel-only" data-step="8" type="button" aria-label="标注 8：完成回答">8</button>
+  </div>
+  <aside class="annotation-panel" id="annotationPanel" aria-label="交互标注说明">
+    <header class="annotation-header"><span>交互规则 · 1–8</span><button class="collapse-annotations" id="collapseAnnotations" type="button" aria-label="收起说明栏">−</button></header>
+    <div class="annotation-list" id="annotationList"></div>
+  </aside>
+
+  <script>
+    (() => {
+      const topics = {
+        A: { name: '行为经济学', color: '#3457D5', description: '决策并不总是理性的：偏差、启发式和环境共同塑造我们的选择。', nodes: [['损失厌恶','损失带来的心理影响，往往大于同等收益。','核心概念'],['选择架构','默认项与呈现方式会改变决策结果。','实践'],['双系统','快速直觉与慢速思考共同参与判断。','理论']] },
+        B: { name: '注意力', color: '#6B5AA6', description: '注意力是一种稀缺资源；目标、环境与认知负荷决定它流向何处。', nodes: [['选择性注意','目标使某些信息被放大，其他信息被过滤。','机制'],['认知负荷','工作记忆容量限制复杂任务的处理效率。','边界'],['显著性','新奇、对比与情绪会主动争夺注意。','线索']] },
+        C: { name: '系统思维', color: '#287A73', description: '从关系、反馈与时间延迟出发，理解复杂系统如何产生行为。', nodes: [['反馈回路','强化与平衡回路共同塑造系统动态。','结构'],['杠杆点','小而精准的干预可能造成显著改变。','行动'],['时间延迟','原因与结果之间的间隔容易诱发误判。','动态']] }
+      };
+      const annotations = [
+        ['点击右下悬浮球','展开同一 Agent 面板','App 级唯一入口'],
+        ['查看历史','A 的旧对话始终可见','全局连续时间线'],
+        ['从 A 切到 B','画布切换，Agent 不重建','页面是线索，不是会话边界'],
+        ['查看输入区','同时看到当前浏览与智能模式','环境与检索策略解耦'],
+        ['选择跨主题示例并发送','自动判断 A+B','先理解问题，再决定范围'],
+        ['查看范围卡','显示并冻结 A+B','研究范围透明且可解释'],
+        ['研究中切到 C','继续 A+B，并提示范围差异','页面切换不改变运行中任务'],
+        ['查看完成回答和引用','回答保留 A+B 与来源','连续对话不等于证据混用']
+      ];
+      const $ = (selector) => document.querySelector(selector);
+      const $$ = (selector) => [...document.querySelectorAll(selector)];
+      const state = { topic: 'A', panelOpen: false, mode: '智能选择', running: false, runId: 0, selectedKind: 'cross', taskScope: [], timers: [], annotation: true };
+      const refs = {
+        panel: $('#agentPanel'), launcher: $('#agentLauncher'), timeline: $('#timeline'), dynamic: $('#dynamicTimeline'), input: $('#questionInput'), send: $('#sendButton'), status: $('#statusDot'), modeMenu: $('#modeMenu'), modeButton: $('#modeButton'), annotationLayer: $('#annotationLayer'), annotationPanel: $('#annotationPanel')
+      };
+
+      $('#annotationList').innerHTML = annotations.map((a, i) => `<div class="annotation-item" data-step="${i + 1}" tabindex="0" role="button"><span class="annotation-number">${i + 1}</span><div class="annotation-copy"><strong>${a[0]}</strong><p>${a[1]}</p><em>${a[2]}</em></div></div>`).join('');
+
+      function openPanel(open = true) {
+        state.panelOpen = open;
+        refs.panel.classList.toggle('open', open); refs.panel.setAttribute('aria-hidden', String(!open));
+        refs.launcher.classList.toggle('open', open); refs.launcher.setAttribute('aria-expanded', String(open)); refs.launcher.setAttribute('aria-label', open ? '关闭全局 Agent' : '打开全局 Agent');
+        document.body.classList.toggle('panel-open', open);
+        if (open) setTimeout(() => refs.input.focus(), 210);
+      }
+
+      function switchTopic(topic) {
+        if (topic === state.topic) return;
+        state.topic = topic;
+        const data = topics[topic];
+        $$('.topic-button').forEach(b => b.classList.toggle('active', b.dataset.topic === topic));
+        $('#pageTitle').textContent = data.name; $('.page-heading span').textContent = `研究画布 · 主题 ${topic}`;
+        $('#canvasTopic').textContent = `当前浏览：主题 ${topic}`; $('.topic-kicker').style.setProperty('--topic-color', data.color);
+        $('#canvasHeading').textContent = data.name; $('#canvasDescription').textContent = data.description;
+        data.nodes.forEach((node, i) => { $(`#node${i+1}Title`).textContent = node[0]; $(`#node${i+1}Body`).textContent = node[1]; $(`#node${i+1}Tag`).textContent = node[2]; });
+        $('#browseChip').textContent = `当前浏览：主题 ${topic}`;
+        if (state.panelOpen) {
+          const previous = $('#latestEnvironment'); if (previous) previous.remove();
+          const note = document.createElement('div'); note.className = 'environment-note'; note.id = 'latestEnvironment'; note.textContent = `当前浏览已切换为主题 ${topic}`; refs.dynamic.appendChild(note);
+        }
+        updateMismatch(); scrollTimeline();
+      }
+
+      function updateMismatch() {
+        const host = $('#activeRun'); if (!host || !state.running) return;
+        let warning = $('#scopeMismatch');
+        if (state.taskScope.includes(state.topic) || state.taskScope[0] === '全资料库') { if (warning) warning.remove(); return; }
+        const researchCard = host.querySelector('.research-card'); if (!researchCard) return;
+        if (!warning) { warning = document.createElement('div'); warning.id = 'scopeMismatch'; warning.className = 'scope-mismatch'; researchCard.appendChild(warning); }
+        warning.innerHTML = `<svg class="icon" viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5M12 17h.01"/></svg><span>任务正在处理 <strong>${state.taskScope.join('+')}</strong>；当前浏览 <strong>${state.topic}</strong>。页面切换不会改变已冻结范围。</span>`;
+      }
+
+      function chooseScope(kind, environment) {
+        if (kind === 'cross') return ['A','B'];
+        if (kind === 'library' || state.mode === '全资料库') return ['全资料库'];
+        return [environment];
+      }
+      function scopeText(scope) { return scope[0] === '全资料库' ? '全资料库' : `主题 ${scope.join(' + 主题 ')}`; }
+      function scrollTimeline() { requestAnimationFrame(() => { refs.timeline.scrollTop = refs.timeline.scrollHeight; }); }
+      function later(fn, ms) { const timer = setTimeout(fn, ms); state.timers.push(timer); }
+      function clearTimers() { state.timers.forEach(clearTimeout); state.timers = []; }
+
+      function sendQuestion() {
+        const question = refs.input.value.trim(); if (!question || state.running) return;
+        const runId = ++state.runId; const environment = state.topic; const kind = state.selectedKind; state.taskScope = chooseScope(kind, environment); state.running = true;
+        refs.send.disabled = true; refs.input.disabled = true; refs.status.className = 'status-dot running'; $('#panelSubtitle').textContent = '正在研究 · 范围分析';
+        const oldEnv = $('#latestEnvironment'); if (oldEnv) oldEnv.remove();
+        const run = document.createElement('section'); run.className = 'message'; run.id = 'activeRun';
+        run.innerHTML = `<div class="message-meta"><span>你 · 当时浏览主题 ${environment}</span><span>刚刚</span></div><div class="user-bubble"></div><div class="agent-block"><div class="scope-card" id="scopeCard"><div class="scope-title"><span class="spinner"></span><span>正在分析问题与检索范围…</span></div><div class="chips"><span class="chip">环境线索 · 主题 ${environment}</span><span class="chip">${state.mode}</span></div></div></div>`;
+        run.querySelector('.user-bubble').textContent = question; refs.dynamic.appendChild(run); refs.input.value = ''; scrollTimeline();
+        later(() => {
+          if (runId !== state.runId) return;
+          const label = scopeText(state.taskScope); const sourceNames = state.taskScope[0] === '全资料库' ? ['全部 12 本书与 3 个主题画布','相关度优先，跨资料来源去重'] : state.taskScope.map(x => `${topics[x].name} · 精选书籍与画布笔记`);
+          $('#scopeCard').className = 'scope-card success'; $('#scopeCard').innerHTML = `<div class="scope-title"><svg class="icon" viewBox="0 0 24 24"><path d="M8 11V7a4 4 0 1 1 8 0v4"/><rect x="5" y="11" width="14" height="10" rx="2"/></svg><span>本轮范围已冻结</span></div><div class="chips"><span class="chip success">已冻结：${label}</span><button class="chip" id="sourceToggle" type="button">查看书籍来源⌄</button></div><ul class="source-list" id="sourceList">${sourceNames.map(s => `<li>${s}</li>`).join('')}</ul>`;
+          $('#sourceToggle').addEventListener('click', () => { $('#sourceList').classList.toggle('open'); });
+          run.querySelector('.agent-block').insertAdjacentHTML('beforeend', `<div class="research-card"><div class="stage active">理解问题</div><div class="stage">检索证据</div><div class="stage">组织回答</div></div>`);
+          $('#panelSubtitle').textContent = `研究中 · ${label}`; updateMismatch(); scrollTimeline();
+        }, 750);
+        later(() => setStage(1, runId), 1850);
+        later(() => setStage(2, runId), 3150);
+        later(() => finishRun(runId, kind), 4750);
+      }
+
+      function setStage(index, runId) {
+        if (runId !== state.runId) return;
+        const stages = $$('#activeRun .stage'); stages.forEach((s, i) => { s.classList.toggle('complete', i < index); s.classList.toggle('active', i === index); }); scrollTimeline();
+      }
+
+      function finishRun(runId, kind) {
+        if (runId !== state.runId) return;
+        const label = scopeText(state.taskScope); $$('#activeRun .stage').forEach(s => { s.classList.remove('active'); s.classList.add('complete'); });
+        const answer = kind === 'cross'
+          ? '主题 A 从“偏差与选择架构”解释注意力如何改变决策；主题 B 则从“资源稀缺与显著性竞争”解释注意力为何被捕获。两者交叉后可以看到：环境先分配注意力，注意力再放大特定选项的心理权重。'
+          : kind === 'library' ? '跨资料库的共同线索是：局部决策常被反馈延迟误导。把注意力从单次事件转向长期模式，更容易找到真正的系统杠杆点。'
+          : `主题 ${state.taskScope[0]} 的三个核心观点是：关键概念之间相互作用；环境会改变行为；有效理解需要把局部事实放回整体关系中。`;
+        $('#activeRun .agent-block').insertAdjacentHTML('beforeend', `<article class="final-answer"><h3>回答</h3><p>${answer}</p><div class="chips"><span class="chip success">证据范围 · ${label}</span></div><div class="citation">来源：${label} · 4 条证据 ↗</div></article>`);
+        const warning = $('#scopeMismatch'); if (warning) warning.innerHTML += '<br><span>本轮已完成；下一轮将根据当前页面与新问题重新判断。</span>';
+        state.running = false; refs.send.disabled = false; refs.input.disabled = false; refs.status.className = 'status-dot done'; $('#panelSubtitle').textContent = '研究完成 · 下一轮重新智能判断'; scrollTimeline();
+      }
+
+      function resetDemo() {
+        clearTimers(); state.runId += 1; state.running = false; state.mode = '智能选择'; state.selectedKind = 'cross'; state.taskScope = [];
+        openPanel(false);
+        refs.dynamic.innerHTML = ''; refs.input.value = ''; refs.input.disabled = false; refs.send.disabled = false; refs.status.className = 'status-dot'; $('#panelSubtitle').textContent = '跨主题连续对话';
+        $('#modeLabel').textContent = '智能选择'; $$('.mode-option').forEach(o => o.classList.toggle('active', o.dataset.mode === '智能选择')); refs.modeMenu.classList.remove('open');
+        switchTopic('A'); if (state.topic === 'A') { const data = topics.A; $('#pageTitle').textContent = data.name; $('.page-heading span').textContent = '研究画布 · 主题 A'; $('#canvasTopic').textContent = '当前浏览：主题 A'; $('#browseChip').textContent = '当前浏览：主题 A'; $('#canvasHeading').textContent = data.name; $('#canvasDescription').textContent = data.description; data.nodes.forEach((n,i) => { $(`#node${i+1}Title`).textContent=n[0]; $(`#node${i+1}Body`).textContent=n[1]; $(`#node${i+1}Tag`).textContent=n[2]; }); $$('.topic-button').forEach(b => b.classList.toggle('active', b.dataset.topic === 'A')); }
+        selectAnnotation(1);
+      }
+
+      function selectAnnotation(step) {
+        $$('.hotspot, .annotation-item').forEach(el => el.classList.toggle('active', Number(el.dataset.step) === Number(step)));
+        const item = $(`.annotation-item[data-step="${step}"]`); if (item) item.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+
+      refs.launcher.addEventListener('click', () => openPanel(!state.panelOpen));
+      $('#panelClose').addEventListener('click', () => openPanel(false));
+      $$('.topic-button').forEach(b => b.addEventListener('click', () => switchTopic(b.dataset.topic)));
+      $$('.example').forEach(b => b.addEventListener('click', () => { state.selectedKind = b.dataset.kind; refs.input.value = b.dataset.question; refs.input.focus(); }));
+      refs.input.addEventListener('input', e => { if (e.isTrusted) state.selectedKind = 'current'; });
+      $('#composerForm').addEventListener('submit', e => { e.preventDefault(); sendQuestion(); });
+      refs.modeButton.addEventListener('click', () => { const open = refs.modeMenu.classList.toggle('open'); refs.modeButton.setAttribute('aria-expanded', String(open)); });
+      $$('.mode-option').forEach(o => o.addEventListener('click', () => { state.mode = o.dataset.mode; $('#modeLabel').textContent = state.mode; $$('.mode-option').forEach(x => x.classList.toggle('active', x === o)); refs.modeMenu.classList.remove('open'); refs.modeButton.setAttribute('aria-expanded','false'); }));
+      document.addEventListener('click', e => { if (!e.target.closest('.mode-wrap')) { refs.modeMenu.classList.remove('open'); refs.modeButton.setAttribute('aria-expanded','false'); } });
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (refs.modeMenu.classList.contains('open')) refs.modeMenu.classList.remove('open'); else if (state.panelOpen) openPanel(false); } });
+      $('#resetTop').addEventListener('click', resetDemo); $('#resetPanel').addEventListener('click', resetDemo);
+      $('#annotationToggle').addEventListener('click', e => { state.annotation = !state.annotation; e.currentTarget.setAttribute('aria-checked', String(state.annotation)); refs.annotationLayer.classList.toggle('hidden', !state.annotation); refs.annotationPanel.classList.toggle('hidden', !state.annotation); });
+      $('#collapseAnnotations').addEventListener('click', () => { const collapsed = refs.annotationPanel.classList.toggle('collapsed'); $('#collapseAnnotations').textContent = collapsed ? '+' : '−'; });
+      $$('.hotspot').forEach(h => h.addEventListener('click', () => selectAnnotation(h.dataset.step)));
+      $$('.annotation-item').forEach(item => { item.addEventListener('click', () => selectAnnotation(item.dataset.step)); item.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectAnnotation(item.dataset.step); } }); });
+      selectAnnotation(1);
+    })();
+  </script>
+</body>
+</html>

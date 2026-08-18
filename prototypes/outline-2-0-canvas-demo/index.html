@@ -1,0 +1,1345 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>大纲 2.0 × 研究画布</title>
+  <style>
+    :root {
+      --canvas-bg: #eaedf3;
+      --canvas-dot: #dde2ec;
+      --panel: rgba(255, 255, 255, 0.94);
+      --node: #ffffff;
+      --node-border: #e4e8f1;
+      --title: #1f2733;
+      --body: #374152;
+      --muted: #697489;
+      --subtle: #8c96a8;
+      --rule: #edf0f5;
+      --accent: #3457d5;
+      --accent-dark: #2743b5;
+      --accent-tint: #eef1fd;
+      --accent-soft: #f5f7fe;
+      --edge: #a5b1c7;
+      --support: #3457d5;
+      --cause: #b9782d;
+      --contrast: #7556b8;
+      --refute: #c6535d;
+      --shadow-card: 0 1px 2px rgba(30, 41, 80, .05), 0 8px 22px rgba(30, 41, 80, .07);
+      --shadow-panel: 0 16px 40px rgba(30, 41, 80, .10);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--title);
+      background: var(--canvas-bg);
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; overflow: hidden; }
+    button { font: inherit; }
+
+    .app {
+      height: 100%;
+      display: grid;
+      grid-template-columns: 304px minmax(0, 1fr);
+      grid-template-rows: 52px minmax(0, 1fr);
+      background: var(--canvas-bg);
+      transition: grid-template-columns .22s ease;
+    }
+    .app.reader-active { grid-template-columns: 460px minmax(0, 1fr); }
+
+    .topbar {
+      grid-column: 1 / -1;
+      position: relative;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 0 14px 0 18px;
+      background: rgba(255,255,255,.92);
+      border-bottom: 1px solid rgba(215, 220, 231, .9);
+      backdrop-filter: blur(18px);
+    }
+
+    .brand { min-width: 270px; display: flex; align-items: center; gap: 10px; }
+    .brand-mark {
+      width: 28px; height: 28px; border-radius: 9px;
+      display: grid; place-items: center;
+      color: #fff; background: linear-gradient(145deg, #4969df, #294abd);
+      box-shadow: 0 5px 12px rgba(52,87,213,.22);
+    }
+    .brand-mark svg { width: 15px; height: 15px; }
+    .brand-copy { min-width: 0; }
+    .brand-title { font-size: 13px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .brand-kicker { margin-top: 1px; font-size: 10px; color: var(--muted); letter-spacing: .02em; }
+
+    .toolbar { flex: 1; display: flex; align-items: center; gap: 10px; justify-content: center; min-width: 0; }
+    .segmented {
+      display: flex; align-items: center; gap: 2px; padding: 3px;
+      border: 1px solid #e2e6ef; border-radius: 10px; background: #f6f7fa;
+    }
+    .segmented button {
+      height: 28px; padding: 0 13px; border: 0; border-radius: 7px;
+      color: var(--muted); background: transparent; font-size: 12px; cursor: pointer;
+    }
+    .segmented button.active { background: #fff; color: var(--accent-dark); box-shadow: 0 1px 4px rgba(30,41,80,.12); font-weight: 600; }
+
+    .filters { display: flex; align-items: center; gap: 5px; transition: opacity .18s ease; }
+    .filters.is-disabled { opacity: .38; pointer-events: none; }
+    .filter-chip {
+      height: 27px; padding: 0 9px; display: inline-flex; align-items: center; gap: 6px;
+      border: 1px solid #e2e6ef; border-radius: 9px; background: #fff; color: var(--muted);
+      font-size: 11px; cursor: pointer;
+    }
+    .filter-chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--chip-color); }
+    .filter-chip.off { opacity: .45; text-decoration: line-through; }
+    .filter-chip[data-type="support"] { --chip-color: var(--support); }
+    .filter-chip[data-type="cause"] { --chip-color: var(--cause); }
+    .filter-chip[data-type="contrast"] { --chip-color: var(--contrast); }
+    .filter-chip[data-type="refute"] { --chip-color: var(--refute); }
+
+    .toolbar-actions { margin-left: auto; display: flex; align-items: center; gap: 7px; }
+    .icon-btn, .text-btn {
+      height: 30px; border: 1px solid #e1e5ee; border-radius: 9px; background: #fff;
+      color: var(--muted); display: inline-flex; align-items: center; justify-content: center;
+      gap: 6px; cursor: pointer;
+    }
+    .icon-btn { width: 30px; padding: 0; }
+    .text-btn { padding: 0 10px; font-size: 11px; }
+    .icon-btn:hover, .text-btn:hover, .filter-chip:hover { border-color: #cbd3e2; color: var(--title); }
+    .icon-btn svg, .text-btn svg { width: 14px; height: 14px; }
+    .annotation-toggle[aria-pressed="true"] { border-color: #e5a365; color: #a95912; background: #fff8f0; }
+    .switch-track { width: 20px; height: 12px; padding: 2px; border-radius: 99px; background: #c8d0de; transition: background .16s ease; }
+    .switch-knob { display: block; width: 8px; height: 8px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(31,39,51,.18); transition: transform .16s ease; }
+    .annotation-toggle[aria-pressed="true"] .switch-track { background: #e77817; }
+    .annotation-toggle[aria-pressed="true"] .switch-knob { transform: translateX(8px); }
+    .agent-entry.active { border-color: #9fb0ee; color: var(--accent-dark); background: var(--accent-tint); }
+
+    .outline {
+      position: relative; z-index: 30;
+      min-height: 0; display: flex; flex-direction: column;
+      background: rgba(249,250,252,.96); border-right: 1px solid #dfe4ed;
+    }
+    .side-tabs {
+      flex: 0 0 auto; height: 44px; display: flex; align-items: flex-end; gap: 3px; padding: 0 9px;
+      background: rgba(255,255,255,.92); border-bottom: 1px solid #e2e6ee;
+    }
+    .side-tab {
+      position: relative; min-width: 82px; max-width: 220px; height: 35px; padding: 0 10px;
+      display: inline-flex; align-items: center; gap: 7px; border: 0; border-radius: 9px 9px 0 0;
+      background: transparent; color: #748095; font-size: 11px; cursor: pointer;
+    }
+    .side-tab:hover { color: var(--title); background: #f3f5f9; }
+    .side-tab[hidden] { display: none; }
+    .side-tab.active { color: var(--accent-dark); background: var(--accent-tint); font-weight: 650; }
+    .side-tab.active::after { content: ""; position: absolute; left: 9px; right: 9px; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); }
+    .side-tab svg { flex: 0 0 auto; width: 14px; height: 14px; }
+    .side-tab-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .side-tab-lock { margin-left: auto; color: #a6afbf; font-size: 9px; font-weight: 500; }
+    .side-tab-close {
+      flex: 0 0 auto; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px;
+      display: grid; place-items: center; color: #8d98aa; background: transparent; cursor: pointer;
+    }
+    .side-tab-close:hover { color: #414c5e; background: rgba(52,87,213,.10); }
+    .side-view { min-height: 0; flex: 1; display: flex; flex-direction: column; }
+    .side-view[hidden] { display: none; }
+    .outline-head { padding: 17px 16px 12px; border-bottom: 1px solid var(--rule); }
+    .outline-title-row { display: flex; align-items: center; justify-content: space-between; }
+    .outline-title { font-size: 12px; font-weight: 700; letter-spacing: .06em; color: #59657a; }
+    .outline-status { font-size: 10px; color: var(--subtle); background: #eef1f6; border-radius: 99px; padding: 3px 7px; }
+    .outline-hint { margin-top: 7px; font-size: 11px; line-height: 1.5; color: var(--muted); }
+    .outline-scroll { flex: 1; overflow: auto; padding: 9px 9px 18px; scrollbar-width: thin; }
+    .outline-chapter { margin-bottom: 4px; }
+    .outline-chapter-row {
+      width: 100%; min-height: 35px; display: flex; align-items: center; gap: 7px;
+      border: 0; border-radius: 9px; padding: 6px 8px; background: transparent; color: var(--title); cursor: pointer; text-align: left;
+    }
+    .outline-chapter-row:hover { background: #f0f3f8; }
+    .outline-chapter-row.active { background: var(--accent-tint); color: var(--accent-dark); }
+    .chevron { width: 14px; color: #8a95a8; transition: transform .16s ease; flex: 0 0 auto; }
+    .collapsed .chevron { transform: rotate(-90deg); }
+    .chapter-index { color: var(--accent); font-size: 11px; font-weight: 700; }
+    .chapter-name { flex: 1; font-size: 12px; font-weight: 650; }
+    .chapter-count { font-size: 10px; color: var(--subtle); }
+    .outline-items { margin: 1px 0 7px 20px; padding-left: 10px; border-left: 1px solid #dfe4ed; }
+    .collapsed .outline-items { display: none; }
+    .outline-node-group { margin-bottom: 2px; }
+    .outline-item {
+      position: relative; width: 100%; min-height: 31px; display: flex; align-items: flex-start; gap: 7px;
+      border: 0; border-radius: 8px; padding: 6px 8px 6px 9px; background: transparent; cursor: pointer; text-align: left; color: var(--body);
+    }
+    .outline-item::before { content: ""; position: absolute; left: -11px; top: 15px; width: 8px; border-top: 1px solid #dfe4ed; }
+    .outline-item:hover { background: #f0f3f8; }
+    .outline-item.active { background: #e8edfd; color: var(--accent-dark); }
+    .outline-item.question { color: #96621f; }
+    .outline-bullet { flex: 0 0 auto; margin-top: 4px; width: 7px; height: 7px; border-radius: 50%; border: 2px solid #9aa7bb; background: #fff; }
+    .outline-item.question .outline-bullet { border-radius: 2px; transform: rotate(45deg); border-color: #aa7b31; }
+    .outline-item.active .outline-bullet { border-color: var(--accent); background: var(--accent); }
+    .outline-item-text { font-size: 11px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .outline-agent-dot { flex: 0 0 auto; width: 7px; height: 7px; margin-top: 4px; border-radius: 50%; background: #31905d; box-shadow: 0 0 0 3px rgba(49,144,93,.11); }
+    .outline-relation-total { margin-left: auto; flex: 0 0 auto; padding: 2px 5px; border-radius: 6px; background: #edf1fb; color: var(--accent-dark); font-size: 9px; }
+    .outline-relation-list { margin: 1px 4px 6px 17px; }
+    .outline-relation-row {
+      width: 100%; min-height: 28px; display: grid; grid-template-columns: auto 10px minmax(0,1fr); align-items: center; gap: 5px;
+      padding: 4px 6px; border: 0; border-left: 2px solid var(--relation-color); border-radius: 0 7px 7px 0;
+      background: color-mix(in srgb, var(--relation-color) 5%, white); color: #697489; text-align: left; cursor: pointer;
+    }
+    .outline-relation-row:hover { background: color-mix(in srgb, var(--relation-color) 10%, white); }
+    .outline-relation-type { padding: 2px 5px; border-radius: 5px; color: var(--relation-color); background: color-mix(in srgb, var(--relation-color) 11%, white); font-size: 8px; font-weight: 700; }
+    .outline-relation-arrow { color: var(--relation-color); font-size: 10px; }
+    .outline-relation-target { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 9px; }
+    .inbox {
+      margin: 10px 9px 12px; padding: 10px; border: 1px dashed #cfd6e3; border-radius: 11px;
+      background: rgba(255,255,255,.7); display: flex; align-items: center; gap: 9px; color: var(--muted);
+    }
+    .inbox-icon { width: 27px; height: 27px; border-radius: 8px; display: grid; place-items: center; background: #eef1f6; }
+    .inbox-copy strong { display: block; font-size: 11px; color: var(--body); }
+    .inbox-copy span { display: block; margin-top: 2px; font-size: 10px; }
+    .inbox-count { margin-left: auto; min-width: 19px; height: 19px; border-radius: 99px; display: grid; place-items: center; font-size: 10px; background: #e8ecf4; color: #5d687c; }
+
+    .reader-view { background: #fff; }
+    .reader-head { flex: 0 0 auto; padding: 13px 16px 11px; border-bottom: 1px solid var(--rule); background: #fbfcfd; }
+    .reader-kicker { display: flex; align-items: center; gap: 6px; color: var(--accent); font-size: 9px; font-weight: 700; letter-spacing: .06em; }
+    .reader-title { margin-top: 6px; font-size: 13px; line-height: 1.45; font-weight: 680; }
+    .reader-meta { margin-top: 5px; display: flex; align-items: center; gap: 7px; color: var(--subtle); font-size: 10px; }
+    .reader-progress { height: 3px; background: #edf0f5; }
+    .reader-progress span { display: block; width: 32%; height: 100%; border-radius: 0 3px 3px 0; background: var(--accent); }
+    .reader-scroll { flex: 1; overflow: auto; padding: 20px 25px 44px; scrollbar-width: thin; }
+    .reader-chapter { color: var(--accent); font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+    .reader-heading { margin: 7px 0 16px; font-family: ui-serif, Georgia, "Songti SC", serif; font-size: 21px; line-height: 1.3; font-weight: 650; color: #252b35; }
+    .reader-paragraph { margin: 0 0 15px; font-family: ui-serif, Georgia, "Songti SC", serif; font-size: 14px; line-height: 1.85; color: #353d4a; }
+    .reader-highlight { margin: 18px -5px; padding: 12px 13px 12px 15px; border-left: 3px solid var(--accent); border-radius: 0 9px 9px 0; background: #f3f5fd; color: #2f3c67; font-size: 13px; line-height: 1.75; }
+    .reader-footnote { margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--rule); color: var(--subtle); font-size: 10px; line-height: 1.6; }
+
+    .canvas-shell { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+    .canvas-scroll {
+      position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain;
+      background-color: var(--canvas-bg);
+      background-image: radial-gradient(circle, var(--canvas-dot) 1.05px, transparent 1.1px);
+      background-size: 20px 20px;
+      scrollbar-width: thin;
+    }
+    .canvas-world { position: relative; width: 1280px; height: 920px; isolation: isolate; }
+    .relation-layer { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; z-index: 8; pointer-events: none; }
+    .relation-layer.spotlight { z-index: 18; }
+    .relation-group { pointer-events: stroke; cursor: pointer; }
+    .relation-halo { fill: none; stroke: var(--canvas-bg); stroke-width: 7px; opacity: .96; }
+    .relation-path { fill: none; stroke-width: 2px; stroke-linecap: round; transition: opacity .18s ease, stroke-width .15s ease; }
+    .relation-layer.spotlight .relation-halo { stroke-width: 8px; }
+    .relation-layer.spotlight .relation-path { stroke-width: 2.7px; }
+    .relation-group:hover .relation-path { stroke-width: 3px; }
+    .relation-label rect { fill: rgba(255,255,255,.96); stroke-width: 1px; rx: 7px; filter: drop-shadow(0 2px 5px rgba(31,39,51,.10)); }
+    .relation-label text { font-size: 10px; font-weight: 650; text-anchor: middle; dominant-baseline: central; }
+
+    .island {
+      position: absolute; z-index: 10; width: 340px; min-height: 360px;
+      padding: 0 18px 20px; border: 1px solid rgba(205,213,228,.95); border-radius: 28px;
+      background: rgba(247,249,253,.90); box-shadow: 0 16px 40px rgba(30,41,80,.07);
+      backdrop-filter: blur(8px); transition: box-shadow .18s ease, opacity .18s ease;
+    }
+    .island.is-focused { box-shadow: 0 0 0 3px rgba(52,87,213,.12), 0 18px 46px rgba(30,41,80,.11); }
+    .island-head {
+      height: 53px; margin: 0 -2px 3px; display: flex; align-items: center; gap: 9px;
+      cursor: grab; user-select: none; touch-action: none;
+    }
+    .island-head:active { cursor: grabbing; }
+    .island-index { width: 25px; height: 25px; border-radius: 9px; display: grid; place-items: center; background: #e8edfd; color: var(--accent); font-size: 11px; font-weight: 750; }
+    .island-copy { flex: 1; }
+    .island-title { font-size: 13px; font-weight: 680; }
+    .island-meta { margin-top: 2px; font-size: 10px; color: var(--muted); }
+    .drag-dots { color: #a5afc0; letter-spacing: -1px; font-size: 14px; }
+    .tree-list { position: relative; padding: 2px 0 0; }
+    .node-row { position: relative; margin: 0 0 11px calc(var(--depth) * 17px); }
+    .node-row:not(:first-child)::before { content: ""; position: absolute; left: -16px; top: 23px; width: 13px; border-top: 1px solid #cdd5e3; }
+    .node-row:not(:first-child)::after { content: ""; position: absolute; left: -16px; top: -13px; height: 37px; border-left: 1px solid #cdd5e3; }
+
+    .node-card {
+      position: relative; z-index: 2; padding: 14px 15px 10px; border: 1px solid var(--node-border); border-radius: 17px;
+      background: var(--node); box-shadow: var(--shadow-card); cursor: pointer;
+      transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease, opacity .18s ease;
+    }
+    .node-card:hover { transform: translateY(-1px); border-color: #cdd5e3; box-shadow: 0 2px 3px rgba(30,41,80,.06), 0 11px 26px rgba(30,41,80,.09); }
+    .node-card.selected { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(52,87,213,.13), var(--shadow-card); }
+    .node-card.related { border-color: #9eadd8; }
+    .node-card.muted { opacity: .42; filter: saturate(.72); }
+    .node-card.question { border-color: #e7ba78; background: #fff7ea; box-shadow: 0 1px 2px rgba(90,65,25,.05), 0 7px 18px rgba(90,65,25,.06); }
+    .node-card.question:hover { border-color: #d8a65d; }
+    .node-card.question.selected { border-color: var(--accent); }
+    .node-card.question .node-text { color: #754b17; }
+    .node-card.question .node-footer { border-top-color: #f0dfc5; }
+    .node-card.agent-changed { border-color: #79b797; box-shadow: 0 0 0 3px rgba(48,139,92,.11), var(--shadow-card); }
+    .node-card.agent-changed::after { content: ""; position: absolute; top: 9px; right: 9px; width: 7px; height: 7px; border: 2px solid #fff; border-radius: 50%; background: #31905d; box-shadow: 0 1px 4px rgba(32,94,61,.22); }
+    .node-text { font-size: 12px; line-height: 1.55; font-weight: 620; color: var(--title); }
+    .node-footer { min-height: 23px; margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--rule); display: flex; align-items: center; gap: 6px; }
+    .meta-button, .relation-count {
+      height: 22px; display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border-radius: 7px;
+      border: 0; background: #eef1f6; color: #68758a; font-size: 9px; cursor: pointer;
+    }
+    .meta-button:hover, .relation-count:hover { background: #e4e9f2; color: var(--body); }
+    .relation-count { margin-left: auto; background: var(--accent-tint); color: var(--accent-dark); }
+    .node-branch { color: #9aa5b7; font-size: 9px; }
+    .materials { display: none; margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--rule); }
+    .node-card.materials-open .materials { display: block; }
+    .material-row { display: flex; gap: 7px; padding: 6px 7px; margin-top: 5px; border-radius: 8px; background: #f6f7fa; color: #596579; font-size: 10px; line-height: 1.45; }
+    .material-mark { flex: 0 0 auto; width: 15px; height: 15px; border-radius: 5px; display: grid; place-items: center; background: #e6eaf2; color: #7b879a; font-size: 8px; font-weight: 700; }
+    .pulse { animation: pulseFocus .75s ease; }
+    @keyframes pulseFocus { 0%,100% { box-shadow: 0 0 0 3px rgba(52,87,213,.13), var(--shadow-card); } 48% { box-shadow: 0 0 0 8px rgba(52,87,213,.15), var(--shadow-card); } }
+
+    .canvas-note {
+      position: sticky; z-index: 24; top: 14px; left: 14px; width: max-content; margin: 14px 0 0 14px;
+      display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid rgba(214,220,231,.95);
+      border-radius: 10px; background: rgba(255,255,255,.90); color: var(--muted); font-size: 10px; box-shadow: 0 5px 18px rgba(30,41,80,.07); backdrop-filter: blur(10px);
+    }
+    .canvas-note kbd { padding: 2px 5px; border: 1px solid #dbe0e9; border-bottom-width: 2px; border-radius: 5px; background: #fafbfc; font-size: 9px; }
+
+    .agent-panel {
+      position: absolute; z-index: 48; top: 14px; right: 14px; bottom: 14px; width: 366px;
+      display: flex; flex-direction: column; overflow: hidden; border: 1px solid #d6ddea; border-radius: 17px;
+      background: rgba(250,251,253,.97); box-shadow: 0 20px 52px rgba(30,41,80,.16); backdrop-filter: blur(18px);
+      transform: translateX(calc(100% + 32px)); opacity: 0; pointer-events: none;
+      transition: transform .22s ease, opacity .18s ease;
+    }
+    .agent-panel.visible { transform: translateX(0); opacity: 1; pointer-events: auto; }
+    .agent-panel-head { flex: 0 0 auto; padding: 13px 14px 11px; border-bottom: 1px solid #e7eaf1; background: rgba(255,255,255,.88); }
+    .agent-head-row { display: flex; align-items: center; gap: 9px; }
+    .agent-avatar { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 9px; color: #fff; background: linear-gradient(145deg,#4969df,#294abd); box-shadow: 0 5px 12px rgba(52,87,213,.20); }
+    .agent-avatar svg { width: 15px; height: 15px; }
+    .agent-head-copy { flex: 1; min-width: 0; }
+    .agent-title { font-size: 12px; font-weight: 700; }
+    .agent-scope { margin-top: 2px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 9px; }
+    .agent-close { width: 26px; height: 26px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
+    .agent-close:hover { color: var(--title); background: #eef1f6; }
+    .agent-body { flex: 1; overflow: auto; padding: 12px; scrollbar-width: thin; }
+    .agent-intro { padding: 10px 11px; border: 1px solid #e2e7f1; border-radius: 11px; background: #fff; color: #5d687c; font-size: 10px; line-height: 1.55; }
+    .agent-composer { margin-top: 10px; padding: 10px; border: 1px solid #dce2ed; border-radius: 13px; background: #fff; box-shadow: 0 7px 18px rgba(30,41,80,.05); }
+    .agent-input { width: 100%; min-height: 62px; resize: none; border: 0; outline: 0; background: transparent; color: var(--title); font: inherit; font-size: 11px; line-height: 1.5; }
+    .agent-composer-foot { display: flex; align-items: center; gap: 7px; margin-top: 7px; padding-top: 8px; border-top: 1px solid var(--rule); }
+    .agent-range { flex: 1; color: var(--subtle); font-size: 9px; }
+    .agent-run { height: 29px; padding: 0 11px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; font-weight: 650; cursor: pointer; box-shadow: 0 5px 12px rgba(52,87,213,.18); }
+    .agent-run:hover { background: var(--accent-dark); }
+    .agent-run:disabled { opacity: .62; cursor: wait; }
+    .agent-results { margin-top: 12px; }
+    .agent-results[hidden] { display: none; }
+    .agent-result-head { display: flex; align-items: center; justify-content: space-between; margin: 0 2px 7px; }
+    .agent-result-head strong { font-size: 11px; }
+    .agent-result-head span { color: var(--subtle); font-size: 9px; }
+    .agent-change-card { padding: 10px; margin-bottom: 9px; border-radius: 12px; background: #fff; }
+    .agent-change-card.auto { border: 1px solid #cce4d7; }
+    .agent-change-card.confirm { border: 1px solid #ead3ae; }
+    .agent-change-title { display: flex; align-items: center; gap: 7px; font-size: 10px; font-weight: 700; }
+    .agent-change-card.auto .agent-change-title { color: #28734b; }
+    .agent-change-card.confirm .agent-change-title { color: #94601a; }
+    .agent-status-pill { margin-left: auto; padding: 3px 6px; border-radius: 6px; background: #eaf6ef; color: #28734b; font-size: 8px; }
+    .agent-change-card.confirm .agent-status-pill { background: #fff4df; color: #94601a; }
+    .agent-change-list { margin: 8px 0 0; padding: 0; list-style: none; }
+    .agent-change-list li { position: relative; padding: 4px 0 4px 13px; color: #596579; font-size: 9px; line-height: 1.45; }
+    .agent-change-list li::before { content: ""; position: absolute; left: 2px; top: 9px; width: 4px; height: 4px; border-radius: 50%; background: #77a38b; }
+    .agent-card-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--rule); }
+    .agent-secondary, .agent-confirm { height: 27px; padding: 0 9px; border-radius: 7px; font-size: 9px; cursor: pointer; }
+    .agent-secondary { border: 1px solid #dfe4ec; background: #fff; color: var(--muted); }
+    .agent-confirm { border: 0; background: #a66d23; color: #fff; font-weight: 650; }
+    .agent-secondary:hover { color: var(--title); border-color: #cbd3df; }
+    .agent-confirm:hover { background: #885717; }
+    .agent-diff { margin-top: 9px; display: grid; grid-template-columns: 1fr 16px 1fr; align-items: stretch; gap: 5px; }
+    .agent-diff-box { padding: 7px; border-radius: 8px; background: #f6f7fa; }
+    .agent-diff-box strong { display: block; margin-bottom: 4px; color: var(--subtle); font-size: 8px; }
+    .agent-diff-box span { display: block; color: #4d586a; font-size: 9px; line-height: 1.4; }
+    .agent-diff-arrow { display: grid; place-items: center; color: #ad7a35; font-size: 11px; }
+    .agent-reason { margin-top: 7px; color: #8b6a3d; font-size: 8px; line-height: 1.45; }
+    .agent-resolved { margin-top: 8px; padding: 7px; border-radius: 8px; background: #f2f4f8; color: var(--muted); font-size: 9px; }
+    body.agent-open .annotation-panel { right: 397px; }
+
+    .inspector {
+      position: absolute; z-index: 40; top: 14px; right: 14px; width: 286px; max-height: calc(100% - 28px);
+      display: flex; flex-direction: column; overflow: hidden;
+      border: 1px solid rgba(211,218,230,.96); border-radius: 16px; background: var(--panel); box-shadow: var(--shadow-panel);
+      backdrop-filter: blur(18px); transform: translateX(calc(100% + 30px)); opacity: 0; pointer-events: none;
+      transition: transform .22s ease, opacity .18s ease;
+    }
+    .inspector.visible { transform: translateX(0); opacity: 1; pointer-events: auto; }
+    .inspector-head { padding: 14px 14px 11px; border-bottom: 1px solid var(--rule); }
+    .inspector-kicker { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 10px; }
+    .close-inspector { width: 24px; height: 24px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; }
+    .close-inspector:hover { background: #eef1f6; }
+    .inspector-title { margin-top: 8px; font-size: 12px; line-height: 1.5; font-weight: 650; }
+    .inspector-body { overflow: auto; padding: 10px; }
+    .relation-item {
+      width: 100%; padding: 10px; margin-bottom: 7px; border: 1px solid #e5e8ef; border-radius: 11px; background: #fff; text-align: left; cursor: pointer;
+    }
+    .relation-item:hover { border-color: #cbd3e2; box-shadow: 0 5px 15px rgba(30,41,80,.06); }
+    .relation-item-top { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+    .relation-type-pill { padding: 3px 6px; border-radius: 6px; font-size: 9px; font-weight: 700; color: var(--relation-color); background: color-mix(in srgb, var(--relation-color) 10%, white); }
+    .relation-direction { font-size: 9px; color: var(--subtle); }
+    .relation-target { font-size: 11px; line-height: 1.45; color: var(--body); font-weight: 570; }
+    .relation-chapter { margin-top: 6px; font-size: 9px; color: var(--subtle); }
+    .empty-relations { padding: 20px 12px; text-align: center; color: var(--muted); font-size: 11px; line-height: 1.6; }
+    .inspector-foot { padding: 9px 12px; border-top: 1px solid var(--rule); color: var(--subtle); font-size: 9px; line-height: 1.45; }
+
+    .legend {
+      position: absolute; z-index: 22; left: 14px; bottom: 14px; display: flex; align-items: center; gap: 10px;
+      padding: 8px 10px; border: 1px solid rgba(214,220,231,.95); border-radius: 10px;
+      background: rgba(255,255,255,.90); box-shadow: 0 5px 18px rgba(30,41,80,.07); backdrop-filter: blur(10px);
+      color: var(--muted); font-size: 9px;
+    }
+    .legend-item { display: flex; align-items: center; gap: 4px; }
+    .legend-line { width: 15px; border-top: 2px solid var(--legend-color); }
+    .legend-item[data-type="contrast"] .legend-line { border-top-style: dashed; }
+    .legend-item[data-type="refute"] .legend-line { border-top-style: dashed; }
+
+    .toast {
+      position: absolute; z-index: 60; left: 50%; bottom: 22px; transform: translate(-50%, 12px); padding: 8px 12px;
+      border-radius: 9px; background: #263044; color: #fff; font-size: 10px; box-shadow: 0 8px 22px rgba(23,31,48,.22);
+      opacity: 0; pointer-events: none; transition: opacity .18s ease, transform .18s ease;
+    }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+    .annotation-layer { position: fixed; inset: 0; z-index: 90; pointer-events: none; }
+    .annotation-layer[hidden] { display: none; }
+    .annotation-pin {
+      position: fixed; width: 22px; height: 22px; display: grid; place-items: center;
+      border: 2px solid #fff; border-radius: 50%; background: #e77817; color: #fff;
+      box-shadow: 0 4px 12px rgba(137,70,10,.28); font-size: 10px; font-weight: 750;
+      transform: translate(-50%, -50%); transition: left .22s ease, top .22s ease, opacity .16s ease;
+    }
+    .annotation-panel {
+      position: fixed; right: 18px; bottom: 18px; width: 292px; overflow: hidden;
+      border: 1px solid #e5a365; border-radius: 14px; background: rgba(255,251,246,.96);
+      box-shadow: 0 14px 36px rgba(92,52,19,.16); backdrop-filter: blur(16px); pointer-events: auto;
+    }
+    .annotation-panel-head { display: flex; align-items: center; gap: 8px; padding: 11px 12px; border-bottom: 1px solid #f1d7be; color: #8d4c12; font-size: 11px; font-weight: 750; }
+    .annotation-panel-head::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #e77817; box-shadow: 0 0 0 4px rgba(231,120,23,.12); }
+    .annotation-list { padding: 7px; }
+    .annotation-item {
+      width: 100%; display: grid; grid-template-columns: 22px 1fr; gap: 8px; padding: 8px;
+      border: 0; border-radius: 9px; background: transparent; color: #70451f; text-align: left; cursor: pointer;
+    }
+    .annotation-item:hover { background: #fff3e6; }
+    .annotation-number { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; background: #e77817; color: #fff; font-size: 9px; font-weight: 750; }
+    .annotation-copy strong { display: block; font-size: 10px; line-height: 1.35; }
+    .annotation-copy span { display: block; margin-top: 2px; color: #9b6a3e; font-size: 9px; line-height: 1.5; }
+    .annotation-item.is-unavailable { opacity: .48; }
+    .annotation-pulse { animation: annotationPulse .72s ease; }
+    @keyframes annotationPulse { 0%,100% { box-shadow: none; } 50% { box-shadow: 0 0 0 5px rgba(231,120,23,.30); } }
+
+    @media (max-width: 1120px) {
+      .app { grid-template-columns: 260px minmax(0,1fr); }
+      .app.reader-active { grid-template-columns: 420px minmax(0,1fr); }
+      .brand { min-width: 226px; }
+      .filter-chip { padding: 0 7px; }
+      .filter-chip span { display: none; }
+    }
+    @media (max-width: 820px) {
+      .app { grid-template-columns: 220px minmax(0,1fr); }
+      .app.reader-active { grid-template-columns: 360px minmax(0,1fr); }
+      .brand { min-width: 184px; }
+      .brand-kicker, .filters, .text-btn span { display: none; }
+      .toolbar { justify-content: flex-start; }
+      .inspector { top: auto; left: 12px; right: 12px; bottom: 12px; width: auto; max-height: 42%; transform: translateY(calc(100% + 24px)); }
+      .inspector.visible { transform: translateY(0); }
+      .annotation-panel { width: 260px; right: 12px; bottom: 12px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .001ms !important; transition-duration: .001ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5h6v6H5zM13 13h6v6h-6zM14 5h5M5 14v5h5"/></svg>
+        </div>
+        <div class="brand-copy">
+          <div class="brand-title">睡眠如何影响记忆与学习</div>
+          <div class="brand-kicker">研究主题 · 大纲 2.0</div>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <div class="segmented" aria-label="画布视图">
+          <button class="mode-btn active" data-mode="structure">结构视图</button>
+          <button class="mode-btn" data-mode="relations">关系视图</button>
+        </div>
+        <div class="filters is-disabled" aria-label="关系类型筛选">
+          <button class="filter-chip" data-type="support"><span>支持</span></button>
+          <button class="filter-chip" data-type="cause"><span>因果</span></button>
+          <button class="filter-chip" data-type="contrast"><span>对照</span></button>
+          <button class="filter-chip" data-type="refute"><span>反驳</span></button>
+        </div>
+      </div>
+
+      <div class="toolbar-actions">
+        <button class="text-btn agent-entry" id="agentEntry" title="打开研究 Agent">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l1.4 4.1L17.5 8.5l-4.1 1.4L12 14l-1.4-4.1-4.1-1.4 4.1-1.4z"/><path d="M18.5 14l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg>
+          <span>研究 Agent</span>
+        </button>
+        <button class="text-btn" id="openReader" title="打开当前研究材料的阅读界面">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11v16H6.5A2.5 2.5 0 0 0 4 21.5zM20 5.5A2.5 2.5 0 0 0 17.5 3H13v16h4.5a2.5 2.5 0 0 1 2.5 2.5z"/></svg>
+          <span>打开阅读</span>
+        </button>
+        <button class="text-btn annotation-toggle" id="annotationToggle" aria-pressed="true" title="隐藏或展示交互标注">
+          <span class="switch-track"><i class="switch-knob"></i></span>
+          <span>交互标注</span>
+        </button>
+        <button class="text-btn" id="resetLayout" title="恢复演示布局">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h10a6 6 0 1 1-5.6 8.2"/><path d="M4 3v4h4"/></svg>
+          <span>重置布局</span>
+        </button>
+        <button class="icon-btn" id="clearFocus" title="退出观点聚焦">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7"/><path d="M9.5 9.5l5 5m0-5-5 5"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <aside class="outline" id="researchSidebar">
+      <nav class="side-tabs" aria-label="研究侧栏视图">
+        <button class="side-tab" id="outlineTab" data-side-tab="outline">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 6h12M8 12h12M8 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01"/></svg>
+          <span class="side-tab-label">大纲</span>
+          <span class="side-tab-lock">固定</span>
+        </button>
+        <button class="side-tab active" id="readerTab" data-side-tab="reader" title="Why We Sleep · Chapter 6">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11v16H6.5A2.5 2.5 0 0 0 4 21.5zM20 5.5A2.5 2.5 0 0 0 17.5 3H13v16h4.5a2.5 2.5 0 0 1 2.5 2.5z"/></svg>
+          <span class="side-tab-label">阅读 · Why We Sleep</span>
+          <span class="side-tab-close" id="closeReaderTab" role="button" aria-label="关闭阅读 Tab">×</span>
+        </button>
+      </nav>
+
+      <div class="side-view" id="outlineView" hidden>
+        <div class="outline-head">
+          <div class="outline-title-row">
+            <div class="outline-title">文章大纲</div>
+            <div class="outline-status">3 章 · 8 观点</div>
+          </div>
+          <div class="outline-hint">大纲决定写作顺序；画布位置仅服务于研究整理。</div>
+        </div>
+        <div class="outline-scroll" id="outlineTree"></div>
+        <div class="inbox">
+          <div class="inbox-icon">⌄</div>
+          <div class="inbox-copy"><strong>本主题 Inbox</strong><span>尚未归入章节的内容</span></div>
+          <div class="inbox-count">2</div>
+        </div>
+      </div>
+
+      <div class="side-view reader-view" id="readerView">
+        <div class="reader-head">
+          <div class="reader-kicker">阅读界面 · 当前研究材料</div>
+          <div class="reader-title">Why We Sleep: Unlocking the Power of Sleep and Dreams</div>
+          <div class="reader-meta"><span>Matthew Walker</span><span>·</span><span>第 6 章</span><span>·</span><span>32%</span></div>
+        </div>
+        <div class="reader-progress"><span></span></div>
+        <div class="reader-scroll" id="readerScroll">
+          <div class="reader-chapter">Chapter 6</div>
+          <h2 class="reader-heading">Your Mother and Shakespeare Knew</h2>
+          <p class="reader-paragraph">Sleep is not the absence of wakefulness. It is an extraordinarily active process in which the brain revisits, reorganizes, and stabilizes what was learned during the day.</p>
+          <p class="reader-paragraph">Before sleep, newly acquired memories remain fragile. During sleep, the brain performs a form of offline processing: recent experiences are replayed, compared with older knowledge, and gradually integrated into more durable networks.</p>
+          <div class="reader-highlight">Deep non-REM sleep provides a recurring communication window between the hippocampus and the neocortex, allowing recently encoded memories to be redistributed and strengthened.</div>
+          <p class="reader-paragraph">This is why learning and sleep cannot be treated as separate activities. Sleep after learning protects new memories from interference, while sufficient sleep before learning prepares the brain to encode new information.</p>
+          <p class="reader-paragraph">The practical implication is straightforward: extending study while repeatedly compressing sleep may increase exposure time, yet reduce the brain's ability to preserve the very material being studied.</p>
+          <p class="reader-paragraph">A short nap can restore alertness and support some forms of learning, but it does not reproduce every function of a stable and complete night of sleep.</p>
+          <div class="reader-footnote">阅读位置会在“大纲 / 阅读”之间切换时保留；关闭阅读 Tab 后再次打开，也会回到这里。</div>
+        </div>
+      </div>
+    </aside>
+
+    <section class="canvas-shell" id="canvasShell">
+      <div class="canvas-scroll" id="canvasScroll">
+        <div class="canvas-note"><span>点击观点查看横向关系</span><span>·</span><span>拖动岛调整布局</span><span>·</span><kbd>Esc</kbd><span>退出聚焦</span></div>
+        <div class="canvas-world" id="canvasWorld">
+          <svg class="relation-layer" id="relationLayer" aria-label="观点关系连线"></svg>
+          <div id="islandsLayer"></div>
+        </div>
+      </div>
+
+      <aside class="inspector" id="inspector" aria-live="polite">
+        <div class="inspector-head">
+          <div class="inspector-kicker"><span>观点关系</span><button class="close-inspector" id="closeInspector" aria-label="关闭">×</button></div>
+          <div class="inspector-title" id="inspectorTitle"></div>
+        </div>
+        <div class="inspector-body" id="inspectorBody"></div>
+        <div class="inspector-foot">横向关系只连接观点，不改变观点在大纲中的主位置与写作顺序。</div>
+      </aside>
+
+      <aside class="agent-panel" id="agentPanel" aria-label="研究 Agent">
+        <div class="agent-panel-head">
+          <div class="agent-head-row">
+            <div class="agent-avatar">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l1.4 4.1L17.5 8.5l-4.1 1.4L12 14l-1.4-4.1-4.1-1.4 4.1-1.4z"/><path d="M18.5 14l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg>
+            </div>
+            <div class="agent-head-copy">
+              <div class="agent-title">研究 Agent</div>
+              <div class="agent-scope">目标主题：睡眠如何影响记忆与学习</div>
+            </div>
+            <button class="agent-close" id="agentClose" aria-label="关闭 Agent">×</button>
+          </div>
+        </div>
+        <div class="agent-body">
+          <div class="agent-intro">我会读取你指定范围内的问题和回答，并把结果拆成可撤销的低风险变更与需要确认的高风险变更。</div>
+          <div class="agent-composer">
+            <textarea class="agent-input" id="agentInput">把刚才关于“固定起床时间与补觉边界”的讨论提炼到当前画布。</textarea>
+            <div class="agent-composer-foot">
+              <span class="agent-range">范围：当前选中的 3 组问答</span>
+              <button class="agent-run" id="agentRun">提炼到画布</button>
+            </div>
+          </div>
+
+          <section class="agent-results" id="agentResults" hidden>
+            <div class="agent-result-head"><strong>已分析完成</strong><span>共 4 项变更</span></div>
+
+            <div class="agent-change-card auto" id="agentAutoCard">
+              <div class="agent-change-title">✓ 已直接执行<span class="agent-status-pill" id="agentAutoStatus">低风险</span></div>
+              <ul class="agent-change-list">
+                <li>在“面向学习的睡眠策略”新增 1 个观点</li>
+                <li>为新观点补充 1 条归纳材料</li>
+                <li>新增 1 条“支持”关系</li>
+              </ul>
+              <div class="agent-card-actions"><button class="agent-secondary" id="agentUndoAuto">撤销这 3 项</button></div>
+            </div>
+
+            <div class="agent-change-card confirm" id="agentConfirmCard">
+              <div class="agent-change-title">! 需要你的确认<span class="agent-status-pill" id="agentConfirmStatus">高风险</span></div>
+              <div class="agent-diff">
+                <div class="agent-diff-box"><strong>当前位置</strong><span>02 · 睡眠不足造成的损伤</span></div>
+                <div class="agent-diff-arrow">→</div>
+                <div class="agent-diff-box"><strong>建议位置</strong><span>03 · 面向学习的睡眠策略</span></div>
+              </div>
+              <div class="agent-reason">建议跨章节移动“一次周末补觉无法完全逆转长期睡眠限制形成的学习效率下降”。跨章节移动会改变文章结构，因此执行前必须确认。</div>
+              <div class="agent-card-actions" id="agentConfirmActions">
+                <button class="agent-secondary" id="agentKeepOriginal">保留原位置</button>
+                <button class="agent-confirm" id="agentApplyProposal">确认移动</button>
+              </div>
+              <div class="agent-resolved" id="agentProposalResolved" hidden></div>
+            </div>
+          </section>
+        </div>
+      </aside>
+
+      <div class="legend" aria-label="关系图例">
+        <span>观点关系</span>
+        <span class="legend-item" data-type="support" style="--legend-color:var(--support)"><i class="legend-line"></i>支持</span>
+        <span class="legend-item" data-type="cause" style="--legend-color:var(--cause)"><i class="legend-line"></i>因果</span>
+        <span class="legend-item" data-type="contrast" style="--legend-color:var(--contrast)"><i class="legend-line"></i>对照</span>
+        <span class="legend-item" data-type="refute" style="--legend-color:var(--refute)"><i class="legend-line"></i>反驳</span>
+      </div>
+      <div class="toast" id="toast"></div>
+    </section>
+  </main>
+
+  <div class="annotation-layer" id="annotationLayer" aria-label="交互标注">
+    <div class="annotation-pin" data-pin="outline">1</div>
+    <div class="annotation-pin" data-pin="reader">2</div>
+    <div class="annotation-pin" data-pin="close">3</div>
+    <div class="annotation-pin" data-pin="open">4</div>
+    <div class="annotation-pin" data-pin="outlineRelation">5</div>
+    <div class="annotation-pin" data-pin="canvasRelation">6</div>
+    <div class="annotation-pin" data-pin="agentEntry">7</div>
+    <div class="annotation-pin" data-pin="agentDecision">8</div>
+    <aside class="annotation-panel">
+      <div class="annotation-panel-head">交互标注 · 大纲与 Agent</div>
+      <div class="annotation-list">
+        <button class="annotation-item" data-annotation-for="outline"><span class="annotation-number">1</span><span class="annotation-copy"><strong>大纲是固定入口</strong><span>始终存在、不可关闭；切换回来时保留滚动与展开状态。</span></span></button>
+        <button class="annotation-item" data-annotation-for="reader"><span class="annotation-number">2</span><span class="annotation-copy"><strong>阅读是单实例临时 Tab</strong><span>新材料复用同一个 Tab，不累积成一排文档标签。</span></span></button>
+        <button class="annotation-item" data-annotation-for="close"><span class="annotation-number">3</span><span class="annotation-copy"><strong>关闭后自动回到大纲</strong><span>只关闭阅读入口，不清空阅读位置和画布状态。</span></span></button>
+        <button class="annotation-item" data-annotation-for="open"><span class="annotation-number">4</span><span class="annotation-copy"><strong>打开即创建并激活</strong><span>阅读已存在时再次点击，只切换过去，不生成重复 Tab。</span></span></button>
+        <button class="annotation-item" data-annotation-for="outlineRelation"><span class="annotation-number">5</span><span class="annotation-copy"><strong>大纲同步展示观点关系</strong><span>关系只在起点观点下展示一次；点击关系可定位画布并点亮两端。</span></span></button>
+        <button class="annotation-item" data-annotation-for="canvasRelation"><span class="annotation-number">6</span><span class="annotation-copy"><strong>结构视图采用一跳关系聚焦</strong><span>点击观点后连线与关系面板浮现；点击任意非观点区域即退出。</span></span></button>
+        <button class="annotation-item" data-annotation-for="agentEntry"><span class="annotation-number">7</span><span class="annotation-copy"><strong>Agent 是全局入口</strong><span>进入后明确显示当前写入的研究主题与提炼范围。</span></span></button>
+        <button class="annotation-item" data-annotation-for="agentDecision"><span class="annotation-number">8</span><span class="annotation-copy"><strong>按风险拆分执行方式</strong><span>新增和局部补充直接执行并可撤销；跨章移动只预览，确认后才写入。</span></span></button>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    const relationMeta = {
+      support: { label: '支持', color: '#3457d5', dash: '' },
+      cause: { label: '因果', color: '#b9782d', dash: '' },
+      contrast: { label: '对照', color: '#7556b8', dash: '5 5' },
+      refute: { label: '反驳', color: '#c6535d', dash: '10 5' }
+    };
+
+    const chapters = [
+      {
+        id: 'mechanism', index: '01', title: '睡眠巩固记忆的机制', x: 36, y: 92, initialX: 36, initialY: 92,
+        nodes: [
+          { id: 'm1', depth: 0, text: '睡眠不是被动休息，而是大脑主动重组与稳定新记忆的阶段。', materials: ['睡眠期间，新编码的记忆会从暂时性表征转向更稳定的长期表征。', '离线加工使记忆在没有继续练习时仍可能得到增强。'] },
+          { id: 'm2', depth: 1, text: '深睡期的慢波活动促进海马记忆向新皮层网络的重放与迁移。', materials: ['慢波活动为海马—新皮层的信息交换提供了时间窗口。'] },
+          { id: 'q1', kind: 'question', depth: 1, text: '不同类型的记忆是否依赖不同的睡眠阶段？', materials: [] }
+        ]
+      },
+      {
+        id: 'damage', index: '02', title: '睡眠不足造成的损伤', x: 398, y: 142, initialX: 398, initialY: 142,
+        nodes: [
+          { id: 'd1', depth: 0, text: '睡眠不足首先削弱的是新记忆的编码能力，而不仅是次日的主观精力。', materials: ['睡眠剥夺会降低学习前大脑形成新记忆的准备程度。', '主观困倦不能完全反映编码能力下降。'] },
+          { id: 'd2', depth: 1, text: '连续多日的轻度缺觉会累积为明显的注意与工作记忆损伤。', materials: ['受试者常低估连续睡眠限制后的认知损伤。'] },
+          { id: 'd3', depth: 1, text: '一次周末补觉无法完全逆转长期睡眠限制形成的学习效率下降。', materials: ['恢复睡眠能缓解部分困倦，但复杂认知表现未必同步恢复。'] }
+        ]
+      },
+      {
+        id: 'strategy', index: '03', title: '面向学习的睡眠策略', x: 760, y: 84, initialX: 760, initialY: 84,
+        nodes: [
+          { id: 's1', depth: 0, text: '稳定的睡眠时序比偶发延长单晚睡眠更能保障长期学习表现。', materials: ['稳定作息减少昼夜节律波动，使认知状态更可预测。'] },
+          { id: 's2', depth: 1, text: '学习后尽快进入完整睡眠窗口，有利于保护刚形成且仍脆弱的记忆。', materials: ['学习与睡眠间隔越长，新记忆受到后续干扰的机会越多。'] },
+          { id: 's3', depth: 1, text: '午睡适合作为局部恢复手段，但不能替代稳定、完整的夜间睡眠。', materials: ['短时午睡可改善警觉性；完整夜间睡眠仍承担更系统的恢复与巩固。'] }
+        ]
+      }
+    ];
+
+    const relations = [
+      { id: 'r1', from: 'm2', to: 's2', type: 'support', label: '机制支持策略' },
+      { id: 'r2', from: 'd2', to: 's1', type: 'cause', label: '累积损伤要求稳定作息' },
+      { id: 'r3', from: 's3', to: 'd3', type: 'support', label: '补偿边界一致' },
+      { id: 'r4', from: 'd1', to: 'm1', type: 'contrast', label: '编码损伤 vs 离线巩固' },
+      { id: 'r5', from: 's3', to: 's1', type: 'refute', label: '不能替代' }
+    ];
+
+    const nodeById = new Map();
+    const chapterByNode = new Map();
+    chapters.forEach(chapter => chapter.nodes.forEach(node => {
+      nodeById.set(node.id, node);
+      chapterByNode.set(node.id, chapter);
+    }));
+
+    const state = {
+      mode: 'structure',
+      selectedNode: null,
+      focusedChapter: null,
+      activeTypes: new Set(Object.keys(relationMeta)),
+      collapsedChapters: new Set(),
+      expandedMaterials: new Set(),
+      sideTab: 'reader',
+      readerTabOpen: true,
+      annotationsVisible: true,
+      readerScrollTop: 0,
+      restoringReaderScroll: false,
+      agentPanelOpen: false,
+      agentResultVisible: false,
+      agentAutoApplied: false,
+      agentProposalStatus: 'pending',
+      agentChangedNodes: new Set()
+    };
+
+    const app = document.querySelector('.app');
+    const outlineTree = document.getElementById('outlineTree');
+    const islandsLayer = document.getElementById('islandsLayer');
+    const relationLayer = document.getElementById('relationLayer');
+    const canvasWorld = document.getElementById('canvasWorld');
+    const canvasScroll = document.getElementById('canvasScroll');
+    const inspector = document.getElementById('inspector');
+    const inspectorTitle = document.getElementById('inspectorTitle');
+    const inspectorBody = document.getElementById('inspectorBody');
+    const toast = document.getElementById('toast');
+    const outlineTab = document.getElementById('outlineTab');
+    const readerTab = document.getElementById('readerTab');
+    const outlineView = document.getElementById('outlineView');
+    const readerView = document.getElementById('readerView');
+    const readerScroll = document.getElementById('readerScroll');
+    const annotationLayer = document.getElementById('annotationLayer');
+    const annotationToggle = document.getElementById('annotationToggle');
+    const agentPanel = document.getElementById('agentPanel');
+    const agentEntry = document.getElementById('agentEntry');
+    const agentResults = document.getElementById('agentResults');
+    const agentRun = document.getElementById('agentRun');
+
+    const annotationTargets = {
+      outline: '#outlineTab',
+      reader: '#readerTab',
+      close: '#closeReaderTab',
+      open: '#openReader',
+      outlineRelation: '.outline-relation-row',
+      canvasRelation: '.node-card[data-node="m2"]',
+      agentEntry: '#agentEntry',
+      agentDecision: '#agentPanel'
+    };
+
+    function relationCount(nodeId) {
+      return relations.filter(r => r.from === nodeId || r.to === nodeId).length;
+    }
+
+    function renderOutline() {
+      const totalClaims = chapters.reduce((sum, chapter) => sum + chapter.nodes.filter(node => node.kind !== 'question').length, 0);
+      document.querySelector('.outline-status').textContent = `${chapters.length} 章 · ${totalClaims} 观点`;
+      outlineTree.innerHTML = chapters.map(chapter => {
+        const isCollapsed = state.collapsedChapters.has(chapter.id);
+        const activeChapter = state.focusedChapter === chapter.id || (state.selectedNode && chapterByNode.get(state.selectedNode)?.id === chapter.id);
+        return `
+          <section class="outline-chapter ${isCollapsed ? 'collapsed' : ''}" data-chapter="${chapter.id}">
+            <button class="outline-chapter-row ${activeChapter ? 'active' : ''}" data-action="focus-chapter" data-chapter="${chapter.id}">
+              <span class="chevron">⌄</span>
+              <span class="chapter-index">${chapter.index}</span>
+              <span class="chapter-name">${chapter.title}</span>
+              <span class="chapter-count">${chapter.nodes.length}</span>
+            </button>
+            <div class="outline-items">
+              ${chapter.nodes.map(node => {
+                const outgoingRelations = relations.filter(relation => relation.from === node.id);
+                const totalRelations = relationCount(node.id);
+                return `
+                  <div class="outline-node-group">
+                    <button class="outline-item ${node.kind === 'question' ? 'question' : ''} ${state.selectedNode === node.id ? 'active' : ''}" data-action="focus-node" data-node="${node.id}" style="padding-left:${9 + node.depth * 8}px">
+                      <span class="outline-bullet"></span>
+                      <span class="outline-item-text">${node.text}</span>
+                      ${state.agentChangedNodes.has(node.id) ? '<span class="outline-agent-dot" title="本次 Agent 变更"></span>' : ''}
+                      ${totalRelations ? `<span class="outline-relation-total">↗ ${totalRelations}</span>` : ''}
+                    </button>
+                    ${outgoingRelations.length ? `<div class="outline-relation-list">
+                      ${outgoingRelations.map(relation => {
+                        const meta = relationMeta[relation.type];
+                        const target = nodeById.get(relation.to);
+                        return `<button class="outline-relation-row" data-action="focus-outline-relation" data-from="${relation.from}" data-to="${relation.to}" style="--relation-color:${meta.color}" title="${meta.label}：${target.text}">
+                          <span class="outline-relation-type">${meta.label}</span>
+                          <span class="outline-relation-arrow">→</span>
+                          <span class="outline-relation-target">${target.text}</span>
+                        </button>`;
+                      }).join('')}
+                    </div>` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </section>
+        `;
+      }).join('');
+    }
+
+    function renderIslands() {
+      islandsLayer.innerHTML = chapters.map(chapter => `
+        <section class="island ${state.focusedChapter === chapter.id ? 'is-focused' : ''}" data-island="${chapter.id}" style="left:${chapter.x}px;top:${chapter.y}px">
+          <header class="island-head" data-drag-handle="${chapter.id}">
+            <div class="island-index">${chapter.index}</div>
+            <div class="island-copy">
+              <div class="island-title">${chapter.title}</div>
+              <div class="island-meta">大纲第 ${Number(chapter.index)} 章 · ${chapter.nodes.filter(n => n.kind !== 'question').length} 个观点</div>
+            </div>
+            <span class="drag-dots">⠿</span>
+          </header>
+          <div class="tree-list">
+            ${chapter.nodes.map(node => renderNode(node)).join('')}
+          </div>
+        </section>
+      `).join('');
+      bindDrag();
+      requestAnimationFrame(() => {
+        applyFocusClasses();
+        drawRelations();
+      });
+    }
+
+    function renderNode(node) {
+      const count = relationCount(node.id);
+      const materialsOpen = state.expandedMaterials.has(node.id);
+      return `
+        <div class="node-row" style="--depth:${node.depth}">
+          <article class="node-card ${node.kind === 'question' ? 'question' : ''} ${materialsOpen ? 'materials-open' : ''} ${state.agentChangedNodes.has(node.id) ? 'agent-changed' : ''}" data-node="${node.id}" tabindex="0">
+            <div class="node-text">${node.text}</div>
+            <div class="node-footer">
+              ${node.materials.length ? `<button class="meta-button" data-action="toggle-materials" data-node="${node.id}">▱ ${node.materials.length} 条材料 ${materialsOpen ? '⌃' : '⌄'}</button>` : '<span class="node-branch">等待回答后提炼</span>'}
+              ${count ? `<button class="relation-count" data-action="focus-relations" data-node="${node.id}">↗ ${count} 条关系</button>` : ''}
+            </div>
+            ${node.materials.length ? `<div class="materials">${node.materials.map((material, index) => `<div class="material-row"><span class="material-mark">${index + 1}</span><span>${material}</span></div>`).join('')}</div>` : ''}
+          </article>
+        </div>
+      `;
+    }
+
+    function getVisibleRelations() {
+      const typed = relations.filter(r => state.activeTypes.has(r.type));
+      if (state.selectedNode) {
+        const spotlightPool = state.mode === 'structure' ? relations : typed;
+        return spotlightPool.filter(r => r.from === state.selectedNode || r.to === state.selectedNode);
+      }
+      return state.mode === 'relations' ? typed : [];
+    }
+
+    function pathGeometry(fromEl, toEl) {
+      const worldRect = canvasWorld.getBoundingClientRect();
+      const from = fromEl.getBoundingClientRect();
+      const to = toEl.getBoundingClientRect();
+      const fromCx = from.left + from.width / 2;
+      const toCx = to.left + to.width / 2;
+      const goesRight = toCx >= fromCx;
+      const x1 = (goesRight ? from.right : from.left) - worldRect.left;
+      const y1 = from.top + from.height / 2 - worldRect.top;
+      const x2 = (goesRight ? to.left : to.right) - worldRect.left;
+      const y2 = to.top + to.height / 2 - worldRect.top;
+      const gap = Math.abs(x2 - x1);
+      const bend = Math.max(72, Math.min(190, gap * .46));
+      const c1x = x1 + (goesRight ? bend : -bend);
+      const c2x = x2 - (goesRight ? bend : -bend);
+      const c1y = y1;
+      const c2y = y2;
+      const midX = .125*x1 + .375*c1x + .375*c2x + .125*x2;
+      const midY = .125*y1 + .375*c1y + .375*c2y + .125*y2;
+      return { d: `M ${x1} ${y1} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${x2} ${y2}`, midX, midY };
+    }
+
+    function drawRelations() {
+      relationLayer.classList.toggle('spotlight', Boolean(state.selectedNode));
+      const visible = getVisibleRelations();
+      const defs = `
+        <defs>
+          ${Object.entries(relationMeta).map(([type, meta]) => `
+            <marker id="arrow-${type}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="${meta.color}"></path>
+            </marker>
+          `).join('')}
+        </defs>`;
+      relationLayer.innerHTML = defs + visible.map(relation => {
+        const fromEl = document.querySelector(`.node-card[data-node="${relation.from}"]`);
+        const toEl = document.querySelector(`.node-card[data-node="${relation.to}"]`);
+        if (!fromEl || !toEl) return '';
+        const geo = pathGeometry(fromEl, toEl);
+        const meta = relationMeta[relation.type];
+        const displayLabel = `${meta.label} · ${relation.label}`;
+        const width = Math.max(58, displayLabel.length * 10 + 16);
+        return `
+          <g class="relation-group" data-relation="${relation.id}">
+            <path class="relation-halo" d="${geo.d}"></path>
+            <path class="relation-path" d="${geo.d}" stroke="${meta.color}" stroke-dasharray="${meta.dash}" marker-end="url(#arrow-${relation.type})"></path>
+            <g class="relation-label" transform="translate(${geo.midX},${geo.midY})">
+              <rect x="${-width/2}" y="-11" width="${width}" height="22" stroke="${meta.color}"></rect>
+              <text fill="${meta.color}" y=".5">${displayLabel}</text>
+            </g>
+          </g>
+        `;
+      }).join('');
+    }
+
+    function getRelatedNodeIds(nodeId) {
+      const ids = new Set([nodeId]);
+      relations.forEach(relation => {
+        if (relation.from === nodeId) ids.add(relation.to);
+        if (relation.to === nodeId) ids.add(relation.from);
+      });
+      return ids;
+    }
+
+    function applyFocusClasses() {
+      const cards = document.querySelectorAll('.node-card');
+      const related = state.selectedNode ? getRelatedNodeIds(state.selectedNode) : null;
+      cards.forEach(card => {
+        const id = card.dataset.node;
+        card.classList.toggle('selected', id === state.selectedNode);
+        card.classList.toggle('related', Boolean(related && related.has(id) && id !== state.selectedNode));
+        card.classList.toggle('muted', Boolean(related && !related.has(id)));
+      });
+      document.querySelectorAll('.island').forEach(island => island.classList.toggle('is-focused', island.dataset.island === state.focusedChapter));
+    }
+
+    function renderInspector() {
+      if (!state.selectedNode) {
+        inspector.classList.remove('visible');
+        return;
+      }
+      const node = nodeById.get(state.selectedNode);
+      inspectorTitle.textContent = node.text;
+      const nodeRelations = relations.filter(r => r.from === state.selectedNode || r.to === state.selectedNode);
+      inspectorBody.innerHTML = nodeRelations.length ? nodeRelations.map(relation => {
+        const outgoing = relation.from === state.selectedNode;
+        const targetId = outgoing ? relation.to : relation.from;
+        const target = nodeById.get(targetId);
+        const chapter = chapterByNode.get(targetId);
+        const meta = relationMeta[relation.type];
+        return `
+          <button class="relation-item" data-action="focus-node" data-node="${targetId}" style="--relation-color:${meta.color}">
+            <div class="relation-item-top"><span class="relation-type-pill">${meta.label}</span><span class="relation-direction">${outgoing ? '由当前观点指向' : '指向当前观点'}</span></div>
+            <div class="relation-target">${target.text}</div>
+            <div class="relation-chapter">${chapter.index} · ${chapter.title}</div>
+          </button>
+        `;
+      }).join('') : '<div class="empty-relations">这个单元没有横向观点关系。<br>问题与材料不会建立语义连线。</div>';
+      inspector.classList.add('visible');
+    }
+
+    function syncView() {
+      document.querySelectorAll('.mode-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.mode === state.mode));
+      document.querySelector('.filters').classList.toggle('is-disabled', state.mode !== 'relations' && !state.selectedNode);
+      document.querySelectorAll('.filter-chip').forEach(btn => btn.classList.toggle('off', !state.activeTypes.has(btn.dataset.type)));
+      renderOutline();
+      applyFocusClasses();
+      renderInspector();
+      drawRelations();
+    }
+
+    function syncSideTabs() {
+      if (!state.readerTabOpen && state.sideTab === 'reader') state.sideTab = 'outline';
+      const reading = state.readerTabOpen && state.sideTab === 'reader';
+      app.classList.toggle('reader-active', reading);
+      outlineTab.classList.toggle('active', !reading);
+      readerTab.classList.toggle('active', reading);
+      readerTab.hidden = !state.readerTabOpen;
+      outlineView.hidden = reading;
+      readerView.hidden = !reading;
+      if (reading) state.restoringReaderScroll = true;
+      requestAnimationFrame(() => {
+        if (reading) readerScroll.scrollTop = state.readerScrollTop;
+        drawRelations();
+        updateAnnotations();
+      });
+      window.setTimeout(() => {
+        if (reading) readerScroll.scrollTop = state.readerScrollTop;
+        drawRelations();
+        updateAnnotations();
+      }, 240);
+      window.setTimeout(() => {
+        if (reading) state.restoringReaderScroll = false;
+      }, 280);
+    }
+
+    function openReader() {
+      const wasOpen = state.readerTabOpen;
+      state.readerTabOpen = true;
+      state.sideTab = 'reader';
+      syncSideTabs();
+      showToast(wasOpen ? '已切换到现有阅读 Tab' : '已打开阅读 Tab，并恢复上次位置');
+    }
+
+    function closeReader() {
+      state.readerScrollTop = readerScroll.scrollTop;
+      state.readerTabOpen = false;
+      state.sideTab = 'outline';
+      syncSideTabs();
+      showToast('阅读 Tab 已关闭，已回到大纲');
+    }
+
+    function syncAgentPanel() {
+      agentPanel.classList.toggle('visible', state.agentPanelOpen);
+      agentEntry.classList.toggle('active', state.agentPanelOpen);
+      document.body.classList.toggle('agent-open', state.agentPanelOpen);
+      agentResults.hidden = !state.agentResultVisible;
+
+      const autoStatus = document.getElementById('agentAutoStatus');
+      const undoAuto = document.getElementById('agentUndoAuto');
+      autoStatus.textContent = state.agentAutoApplied ? '已执行 · 低风险' : '已撤销';
+      undoAuto.disabled = !state.agentAutoApplied;
+      undoAuto.textContent = state.agentAutoApplied ? '撤销这 3 项' : '已撤销';
+
+      const confirmStatus = document.getElementById('agentConfirmStatus');
+      const confirmActions = document.getElementById('agentConfirmActions');
+      const resolved = document.getElementById('agentProposalResolved');
+      const statusCopy = {
+        pending: '高风险 · 待确认',
+        applied: '已确认执行',
+        dismissed: '已保留原状'
+      };
+      confirmStatus.textContent = statusCopy[state.agentProposalStatus];
+      confirmActions.hidden = state.agentProposalStatus !== 'pending';
+      resolved.hidden = state.agentProposalStatus === 'pending';
+      resolved.textContent = state.agentProposalStatus === 'applied'
+        ? '已按你的确认移动到第 3 章，并标记为本次 Agent 变更。'
+        : '未执行跨章节移动，节点仍保留在第 2 章。';
+
+      requestAnimationFrame(updateAnnotations);
+    }
+
+    function openAgentPanel() {
+      state.agentPanelOpen = true;
+      state.selectedNode = null;
+      syncView();
+      syncAgentPanel();
+    }
+
+    function closeAgentPanel() {
+      state.agentPanelOpen = false;
+      syncAgentPanel();
+    }
+
+    function applyAgentAutoChanges() {
+      if (state.agentAutoApplied) return;
+      const strategyChapter = chapters.find(chapter => chapter.id === 'strategy');
+      const newClaim = {
+        id: 'a1', depth: 1,
+        text: '固定起床时间是稳定睡眠节律、保障长期学习状态的首要锚点。',
+        materials: ['与单纯延长某一晚睡眠相比，固定起床时间更有助于降低昼夜节律波动。']
+      };
+      strategyChapter.nodes.push(newClaim);
+      nodeById.set(newClaim.id, newClaim);
+      chapterByNode.set(newClaim.id, strategyChapter);
+      relations.push({ id: 'r-agent', from: 'a1', to: 's1', type: 'support', label: '作息锚点支持稳定时序' });
+      state.agentChangedNodes.add('a1');
+      state.agentAutoApplied = true;
+      syncView();
+    }
+
+    function undoAgentAutoChanges() {
+      if (!state.agentAutoApplied) return;
+      const strategyChapter = chapters.find(chapter => chapter.id === 'strategy');
+      strategyChapter.nodes = strategyChapter.nodes.filter(node => node.id !== 'a1');
+      const relationIndex = relations.findIndex(relation => relation.id === 'r-agent');
+      if (relationIndex >= 0) relations.splice(relationIndex, 1);
+      nodeById.delete('a1');
+      chapterByNode.delete('a1');
+      state.agentChangedNodes.delete('a1');
+      state.agentAutoApplied = false;
+      if (state.selectedNode === 'a1') state.selectedNode = null;
+      syncView();
+      syncAgentPanel();
+      showToast('已撤销 Agent 直接执行的 3 项变更');
+    }
+
+    function applyAgentProposal() {
+      if (state.agentProposalStatus !== 'pending') return;
+      const sourceChapter = chapters.find(chapter => chapter.id === 'damage');
+      const targetChapter = chapters.find(chapter => chapter.id === 'strategy');
+      const nodeIndex = sourceChapter.nodes.findIndex(node => node.id === 'd3');
+      if (nodeIndex >= 0) {
+        const [movedNode] = sourceChapter.nodes.splice(nodeIndex, 1);
+        movedNode.depth = 1;
+        targetChapter.nodes.push(movedNode);
+        chapterByNode.set(movedNode.id, targetChapter);
+        state.agentChangedNodes.add(movedNode.id);
+      }
+      state.agentProposalStatus = 'applied';
+      syncView();
+      syncAgentPanel();
+      showToast('已确认跨章节移动');
+    }
+
+    function keepAgentProposalOriginal() {
+      state.agentProposalStatus = 'dismissed';
+      syncAgentPanel();
+      showToast('已保留节点原位置');
+    }
+
+    function runAgentExtraction() {
+      if (state.agentResultVisible) return;
+      agentRun.disabled = true;
+      agentRun.textContent = '正在提炼…';
+      window.setTimeout(() => {
+        state.agentResultVisible = true;
+        state.agentProposalStatus = 'pending';
+        applyAgentAutoChanges();
+        agentRun.textContent = '已提炼';
+        syncAgentPanel();
+        showToast('低风险变更已直接写入，1 项高风险变更等待确认');
+      }, 650);
+    }
+
+    function updateAnnotations() {
+      annotationLayer.hidden = !state.annotationsVisible;
+      annotationToggle.setAttribute('aria-pressed', String(state.annotationsVisible));
+      if (!state.annotationsVisible) return;
+
+      Object.entries(annotationTargets).forEach(([key, selector]) => {
+        const target = document.querySelector(selector);
+        const pin = document.querySelector(`[data-pin="${key}"]`);
+        const item = document.querySelector(`[data-annotation-for="${key}"]`);
+        const available = target && target.getClientRects().length > 0 && !target.hidden && (key !== 'agentDecision' || state.agentPanelOpen);
+        pin.hidden = !available;
+        item.classList.toggle('is-unavailable', !available);
+        if (!available) return;
+        const rect = target.getBoundingClientRect();
+        const positions = {
+          outline: { left: rect.left + 8, top: rect.top + 5 },
+          reader: { left: rect.left + 9, top: rect.top + 5 },
+          close: { left: rect.right - 2, top: rect.top + 1 },
+          open: { left: rect.right - 1, top: rect.bottom - 1 },
+          outlineRelation: { left: rect.left + 2, top: rect.top + 3 },
+          canvasRelation: { left: rect.right - 4, top: rect.top + 3 },
+          agentEntry: { left: rect.right - 1, top: rect.bottom - 1 },
+          agentDecision: { left: rect.left + 3, top: rect.top + 18 }
+        };
+        pin.style.left = `${positions[key].left}px`;
+        pin.style.top = `${positions[key].top}px`;
+      });
+    }
+
+    function selectNode(nodeId, shouldScroll = false) {
+      state.selectedNode = nodeId;
+      state.focusedChapter = null;
+      syncView();
+      if (shouldScroll) {
+        const card = document.querySelector(`.node-card[data-node="${nodeId}"]`);
+        card?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+        card?.classList.remove('pulse');
+        requestAnimationFrame(() => card?.classList.add('pulse'));
+      }
+    }
+
+    function focusChapter(chapterId, clickTarget) {
+      const clickedChevron = clickTarget?.classList?.contains('chevron');
+      if (clickedChevron) {
+        state.collapsedChapters.has(chapterId) ? state.collapsedChapters.delete(chapterId) : state.collapsedChapters.add(chapterId);
+        renderOutline();
+        return;
+      }
+      state.selectedNode = null;
+      state.focusedChapter = chapterId;
+      syncView();
+      const island = document.querySelector(`.island[data-island="${chapterId}"]`);
+      island?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+      window.setTimeout(() => {
+        state.focusedChapter = null;
+        applyFocusClasses();
+        renderOutline();
+      }, 1200);
+    }
+
+    function clearFocus() {
+      state.selectedNode = null;
+      state.focusedChapter = null;
+      syncView();
+    }
+
+    function toggleMaterials(nodeId) {
+      state.expandedMaterials.has(nodeId) ? state.expandedMaterials.delete(nodeId) : state.expandedMaterials.add(nodeId);
+      renderIslands();
+      showToast(state.expandedMaterials.has(nodeId) ? '已展开提炼材料' : '已收起提炼材料');
+    }
+
+    function showToast(message) {
+      toast.textContent = message;
+      toast.classList.add('show');
+      clearTimeout(showToast.timer);
+      showToast.timer = setTimeout(() => toast.classList.remove('show'), 1400);
+    }
+
+    function bindDrag() {
+      document.querySelectorAll('[data-drag-handle]').forEach(handle => {
+        handle.addEventListener('pointerdown', pointerDown => {
+          if (pointerDown.button !== 0) return;
+          const chapter = chapters.find(item => item.id === handle.dataset.dragHandle);
+          const island = handle.closest('.island');
+          const start = { x: pointerDown.clientX, y: pointerDown.clientY, left: chapter.x, top: chapter.y };
+          handle.setPointerCapture(pointerDown.pointerId);
+
+          const onMove = move => {
+            chapter.x = Math.max(20, Math.min(920, start.left + move.clientX - start.x));
+            chapter.y = Math.max(64, Math.min(600, start.top + move.clientY - start.y));
+            island.style.left = `${chapter.x}px`;
+            island.style.top = `${chapter.y}px`;
+            drawRelations();
+          };
+          const onUp = up => {
+            handle.releasePointerCapture(up.pointerId);
+            handle.removeEventListener('pointermove', onMove);
+            handle.removeEventListener('pointerup', onUp);
+            handle.removeEventListener('pointercancel', onUp);
+          };
+          handle.addEventListener('pointermove', onMove);
+          handle.addEventListener('pointerup', onUp);
+          handle.addEventListener('pointercancel', onUp);
+        });
+      });
+    }
+
+    document.addEventListener('click', click => {
+      const actionEl = click.target.closest('[data-action]');
+      if (actionEl) {
+        const action = actionEl.dataset.action;
+        if (action === 'focus-node' || action === 'focus-relations') selectNode(actionEl.dataset.node, true);
+        if (action === 'focus-outline-relation') selectNode(actionEl.dataset.from, true);
+        if (action === 'toggle-materials') toggleMaterials(actionEl.dataset.node);
+        if (action === 'focus-chapter') focusChapter(actionEl.dataset.chapter, click.target);
+        return;
+      }
+      const card = click.target.closest('.node-card');
+      if (card) {
+        selectNode(card.dataset.node);
+        return;
+      }
+      if (state.selectedNode && !click.target.closest('#inspector') && !click.target.closest('#agentPanel') && !click.target.closest('#annotationLayer')) clearFocus();
+    });
+
+    document.addEventListener('keydown', key => {
+      if (key.key === 'Escape') clearFocus();
+      if ((key.key === 'Enter' || key.key === ' ') && key.target.classList.contains('node-card')) {
+        key.preventDefault();
+        selectNode(key.target.dataset.node);
+      }
+    });
+
+    document.querySelectorAll('.mode-btn').forEach(button => button.addEventListener('click', () => {
+      state.mode = button.dataset.mode;
+      state.selectedNode = null;
+      syncView();
+      showToast(state.mode === 'relations' ? '已显示全局观点关系' : '已回到结构优先视图');
+    }));
+
+    document.querySelectorAll('.filter-chip').forEach(button => button.addEventListener('click', () => {
+      const type = button.dataset.type;
+      state.activeTypes.has(type) ? state.activeTypes.delete(type) : state.activeTypes.add(type);
+      syncView();
+    }));
+
+    document.querySelectorAll('[data-side-tab]').forEach(tab => tab.addEventListener('click', () => {
+      if (tab.dataset.sideTab === 'reader' && !state.readerTabOpen) return;
+      if (state.sideTab === 'reader') state.readerScrollTop = readerScroll.scrollTop;
+      state.sideTab = tab.dataset.sideTab;
+      syncSideTabs();
+    }));
+
+    document.getElementById('openReader').addEventListener('click', openReader);
+    agentEntry.addEventListener('click', () => state.agentPanelOpen ? closeAgentPanel() : openAgentPanel());
+    document.getElementById('agentClose').addEventListener('click', closeAgentPanel);
+    agentRun.addEventListener('click', runAgentExtraction);
+    document.getElementById('agentUndoAuto').addEventListener('click', undoAgentAutoChanges);
+    document.getElementById('agentApplyProposal').addEventListener('click', applyAgentProposal);
+    document.getElementById('agentKeepOriginal').addEventListener('click', keepAgentProposalOriginal);
+    document.getElementById('closeReaderTab').addEventListener('click', event => {
+      event.stopPropagation();
+      closeReader();
+    });
+    annotationToggle.addEventListener('click', () => {
+      state.annotationsVisible = !state.annotationsVisible;
+      updateAnnotations();
+    });
+    document.querySelectorAll('[data-annotation-for]').forEach(item => item.addEventListener('click', () => {
+      const key = item.dataset.annotationFor;
+      let target = document.querySelector(annotationTargets[key]);
+      const unavailable = !target || target.hidden || target.getClientRects().length === 0 || (key === 'agentDecision' && !state.agentPanelOpen);
+      if (unavailable && (key === 'reader' || key === 'close')) {
+        openReader();
+        target = document.querySelector(annotationTargets[key]);
+      }
+      if (unavailable && key === 'outlineRelation') {
+        state.sideTab = 'outline';
+        syncSideTabs();
+        window.setTimeout(() => {
+          const relationTarget = document.querySelector(annotationTargets.outlineRelation);
+          relationTarget?.classList.add('annotation-pulse');
+          updateAnnotations();
+        }, 250);
+        return;
+      }
+      if (unavailable && key === 'agentDecision') {
+        openAgentPanel();
+        window.setTimeout(() => {
+          const agentTarget = document.querySelector(annotationTargets.agentDecision);
+          agentTarget?.classList.add('annotation-pulse');
+          updateAnnotations();
+        }, 250);
+        return;
+      }
+      if (key === 'canvasRelation') {
+        selectNode('m2', true);
+        target = document.querySelector(annotationTargets.canvasRelation);
+        updateAnnotations();
+      }
+      target?.classList.remove('annotation-pulse');
+      requestAnimationFrame(() => target?.classList.add('annotation-pulse'));
+    }));
+
+    document.getElementById('resetLayout').addEventListener('click', () => {
+      chapters.forEach(chapter => { chapter.x = chapter.initialX; chapter.y = chapter.initialY; });
+      state.expandedMaterials.clear();
+      renderIslands();
+      showToast('布局已恢复');
+    });
+    document.getElementById('clearFocus').addEventListener('click', clearFocus);
+    document.getElementById('closeInspector').addEventListener('click', clearFocus);
+    window.addEventListener('resize', () => requestAnimationFrame(() => {
+      drawRelations();
+      updateAnnotations();
+    }));
+    canvasScroll.addEventListener('scroll', () => requestAnimationFrame(drawRelations), { passive: true });
+    readerScroll.addEventListener('scroll', () => {
+      if (state.sideTab === 'reader' && !state.restoringReaderScroll) state.readerScrollTop = readerScroll.scrollTop;
+    }, { passive: true });
+
+    renderOutline();
+    renderIslands();
+    syncView();
+    syncSideTabs();
+    syncAgentPanel();
+  </script>
+</body>
+</html>
