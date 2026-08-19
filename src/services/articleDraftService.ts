@@ -178,6 +178,11 @@ export interface WriteArticleReceipt {
 
 /** 执行器依赖：取材与流式同 ArticleDraftDeps，另加产出物 CRUD、事件发射与时钟（单测全可注入）。 */
 export interface WriteArticleDeps extends ArticleDraftDeps {
+  /**
+   * 本次执笔的写作 skill（system prompt 原文）。缺省即生产那一份——Skill Lab 试跑改的就是
+   * 这一位，生产接线层（toolRuntime）一个字都不用传。
+   */
+  skillText: string;
   beginWrite: (input: {
     topicId: string; islandId?: string; title: string; instruction?: string;
   }) => Promise<CanvasArticle>;
@@ -192,6 +197,7 @@ export interface WriteArticleDeps extends ArticleDraftDeps {
 
 const defaultWriteDeps: WriteArticleDeps = {
   ...defaultDeps,
+  skillText: ARTICLE_WRITING_SKILL,
   beginWrite: beginArticleWrite,
   updateContent: updateArticleContent,
   finishWrite: finishArticleWrite,
@@ -274,7 +280,7 @@ export async function executeWriteArticle(
   d.emit({ type: 'begin', article });
 
   const messages: LlmMessage[] = [
-    { role: 'system', content: ARTICLE_WRITING_SKILL },
+    { role: 'system', content: d.skillText },
     { role: 'user', content: buildArticleDraftUserPrompt(context, { instruction }) },
   ];
 

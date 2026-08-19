@@ -16,6 +16,10 @@
  *
  * 检索 / 联网 / 读页 / 读大纲用的是真服务（productionToolRuntimeDeps 的那几项），
  * 只有登记簿与写大纲是桩。
+ *
+ * 写作试跑（runLabArticleWrite）同一条思路：执笔走生产执行器 executeWriteArticle 本身，
+ * 取材与流式都是真的，只有产出物 CRUD 与写作事件换成内存桩——画布订阅着 articleEvents，
+ * Lab 试跑不得惊动它。
  */
 
 import {
@@ -38,6 +42,12 @@ import { AGENT_MODEL_STREAM_CONFIG } from '@/services/agentV2/agent/modelConfig'
 import { createToolRuntime, productionToolRuntimeDeps, type ToolRuntimeDeps } from '@/services/agentV2/agent/toolRuntime';
 import type { AgentEvidence } from '@/services/agentV2/agent/types';
 import { finalizeAgentAnswer, type FinalizeAgentAnswerOutcome } from '@/services/agentV2/answer/finalizeAgentAnswer';
+import {
+  executeWriteArticle,
+  type ArticleDraftContext, type ArticleDraftDeps, type WriteArticleReceipt,
+} from '@/services/articleDraftService';
+import type { DraftNode } from '@/services/prompts/articleDraft';
+import type { CanvasArticle } from '@/services/canvas/types';
 import { createInMemoryRegistry, type InMemoryRegistry } from '@/services/agentV2/testing/inMemoryRegistry';
 import {
   bookRef,
@@ -337,6 +347,138 @@ function dryRunSummary(operations: CanvasChangePlanOperation[], awaiting: boolea
   );
   const head = awaiting ? '以下变更影响既有内容，等待确认' : '已更新大纲';
   return [head, ...lines].join('\n');
+}
+
+// ── 写作试跑 ───────────────────────────────────────────────────────────────────
+
+/**
+ * Lab 试跑那篇文章的产出物 id。写作执行器的中止注册表按 articleId 记账（页面上的「停止」
+ * 只拿得到 id），所以这里给一个固定值，页面照 abortArticleWrite(LAB_ARTICLE_ID) 中止。
+ * 它不落任何一张真表——beginWrite 是内存桩，这一行只活在本次试跑里。
+ */
+export const LAB_ARTICLE_ID = 'agent-lab:article';
+
+export interface LabArticleWriteInput {
+  /** 目标研究主题（projects.id），同大纲侧口径 */
+  topicId: string;
+  /** 章节岛 id；不给即整份大纲 */
+  islandId?: string;
+  /** 写作指示（用户对这篇文章提的额外要求），可空 */
+  instruction?: string;
+  /** 编辑区当前那份写作 skill（本次执笔的 system prompt） */
+  skillText: string;
+  /** 流式增量：每次拿到的是写到当下的全文（同 articleEvents 的 delta 口径） */
+  onDelta: (content: string) => void;
+  /** 单测注入取材与流式；缺省即真取材（只读）+ 生产流式 */
+  draftDeps?: Partial<ArticleDraftDeps>;
+}
+
+/**
+ * 跑一次生产写作执行器（executeWriteArticle 本体，不是仿写）。与生产的差别只有产出物那一侧：
+ * beginWrite 合成一行内存产出物、落库两件空操作、写作事件不进 articleEvents（画布订阅着它，
+ * 试跑发一条就会在真画布上冒出一个不存在的节点）——增量改由 onDelta 上抛给页面自己渲染。
+ *
+ * 取材走真 loadArticleDraftContext（只读），流式走真 chatStream：这一页要测的恰恰是
+ * 「这份 skill 配上这份材料写出来什么」，两头都换桩就什么都没测到。
+ */
+export async function runLabArticleWrite(input: LabArticleWriteInput): Promise<WriteArticleReceipt> {
+  const at = Date.now();
+  const instruction = input.instruction?.trim() ?? '';
+  return executeWriteArticle(
+    {
+      topicId: input.topicId,
+      ...(input.islandId ? { islandId: input.islandId } : {}),
+      ...(instruction ? { instruction } : {}),
+    },
+    {
+      ...input.draftDeps,
+      skillText: input.skillText,
+      beginWrite: async begin => ({
+        id: LAB_ARTICLE_ID,
+        topicId: begin.topicId,
+        islandId: begin.islandId ?? '',
+        title: begin.title,
+        content: '',
+        status: 'generating',
+        instruction: begin.instruction ?? '',
+        createdAt: at,
+        updatedAt: at,
+      } satisfies CanvasArticle),
+      updateContent: async () => {},
+      finishWrite: async () => {},
+      emit: event => {
+        if (event.type === 'delta' || event.type === 'finish') input.onDelta(event.content);
+      },
+      // 时钟钉死：落库是空操作，节流那条链连一次都不必醒来
+      now: () => 0,
+    },
+  );
+}
+
+/** 一个观点在取材包里的份量（含其子树，两层视图里下沉的那些也算在父观点头上） */
+export interface LabDraftNodeSummary {
+  text: string;
+  /** 入选的材料条数 */
+  materials: number;
+  /** 被材料预算截掉的条数 */
+  omitted: number;
+}
+
+export interface LabDraftChapterSummary {
+  title: string;
+  /** 观点 / 问题节点数（含各级子节点） */
+  nodes: number;
+  materials: number;
+  omitted: number;
+  /** 顶层观点逐个的份量；更深的层级并进各自的顶层观点里 */
+  claims: LabDraftNodeSummary[];
+}
+
+export interface LabDraftContextSummary {
+  scopeKind: ArticleDraftContext['scopeKind'];
+  chapters: LabDraftChapterSummary[];
+  relations: number;
+  materialsTruncated: boolean;
+  nodeCount: number;
+}
+
+function tallyNode(node: DraftNode): { nodes: number; materials: number; omitted: number } {
+  return (node.children ?? []).reduce((acc, child) => {
+    const sub = tallyNode(child);
+    return {
+      nodes: acc.nodes + sub.nodes,
+      materials: acc.materials + sub.materials,
+      omitted: acc.omitted + sub.omitted,
+    };
+  }, { nodes: 1, materials: node.materials.length, omitted: node.omitted });
+}
+
+/**
+ * 取材包概况：写作试跑的差异化观测——执笔前先看清楚「这次到底带了多少料进去」。
+ * 纯函数，页面只负责摆版式；截断那一位（omitted / materialsTruncated）是重点，
+ * 材料预算触顶时靠后的观点只剩陈述句，而成文出来是看不出这件事的。
+ */
+export function summarizeArticleDraftContext(context: ArticleDraftContext): LabDraftContextSummary {
+  return {
+    scopeKind: context.scopeKind,
+    chapters: context.chapters.map(chapter => {
+      const claims = chapter.nodes.map(node => {
+        const tally = tallyNode(node);
+        return { text: node.text, materials: tally.materials, omitted: tally.omitted };
+      });
+      const totals = chapter.nodes.map(tallyNode);
+      return {
+        title: chapter.title,
+        nodes: totals.reduce((n, t) => n + t.nodes, 0),
+        materials: totals.reduce((n, t) => n + t.materials, 0),
+        omitted: totals.reduce((n, t) => n + t.omitted, 0),
+        claims,
+      };
+    }),
+    relations: context.relations.length,
+    materialsTruncated: context.materialsTruncated,
+    nodeCount: context.nodeCount,
+  };
 }
 
 export interface LabRunInput {

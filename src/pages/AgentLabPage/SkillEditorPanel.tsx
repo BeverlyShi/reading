@@ -30,10 +30,11 @@ export function SkillEditorPanel({
   productionText: string;
   onChange: (value: string) => void;
   onRestore: () => void;
-  /** 生产解析器对当前 skill 文本 + 当前任务包的解析结果，由页面算好传入 */
-  resolvedPreview: string;
-  /** 政策裁剪后模型真正看到的工具 schema JSON */
-  toolsPreview: string;
+  /** 生产解析器对当前 skill 文本 + 当前任务包的解析结果，由页面算好传入；
+   * 缺省即这份 skill 就是原样发出去的 system prompt（写作 skill 不经模板解析），不摆空面板 */
+  resolvedPreview?: string;
+  /** 政策裁剪后模型真正看到的工具 schema JSON；缺省即这份 skill 跑在没有工具的调用里 */
+  toolsPreview?: string;
 }) {
   const dirty = text !== productionText;
 
@@ -69,23 +70,27 @@ export function SkillEditorPanel({
           spellCheck={false}
         />
 
-        <details className="text-xs">
-          <summary className="cursor-pointer select-none text-muted-foreground">
-            解析预览（生产解析器：当前日期 + 所选主题 + 政策，实时反映）
-          </summary>
-          <pre className="mt-1.5 whitespace-pre-wrap rounded bg-muted p-2 text-[11px] leading-snug">
-            {resolvedPreview}
-          </pre>
-        </details>
+        {resolvedPreview !== undefined && (
+          <details className="text-xs">
+            <summary className="cursor-pointer select-none text-muted-foreground">
+              解析预览（生产解析器：当前日期 + 所选主题 + 政策，实时反映）
+            </summary>
+            <pre className="mt-1.5 whitespace-pre-wrap rounded bg-muted p-2 text-[11px] leading-snug">
+              {resolvedPreview}
+            </pre>
+          </details>
+        )}
 
-        <details className="text-xs">
-          <summary className="cursor-pointer select-none text-muted-foreground">
-            工具定义（只读，塑造模型行为的完整输入）
-          </summary>
-          <pre className="mt-1.5 overflow-x-auto rounded bg-muted p-2 text-[11px] leading-snug">
-            {toolsPreview}
-          </pre>
-        </details>
+        {toolsPreview !== undefined && (
+          <details className="text-xs">
+            <summary className="cursor-pointer select-none text-muted-foreground">
+              工具定义（只读，塑造模型行为的完整输入）
+            </summary>
+            <pre className="mt-1.5 overflow-x-auto rounded bg-muted p-2 text-[11px] leading-snug">
+              {toolsPreview}
+            </pre>
+          </details>
+        )}
       </div>
     </details>
   );

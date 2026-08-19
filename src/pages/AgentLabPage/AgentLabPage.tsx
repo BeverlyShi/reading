@@ -12,6 +12,9 @@
  *
  * skill 文本本身是**试穿式**的（见 SkillEditorPanel）：编辑只影响本次试跑，定稿靠把文本
  * 写回 `src/services/prompts/skills/`。
+ *
+ * 写作 tab 单独一块（ArticleWritingPanel）：它不跑 agent 循环，直接跑生产写作执行器，
+ * 顶部那几个 agent 参数与它无关；主题选择与大纲骨架两 tab 共用本页这一份状态。
  */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -47,6 +50,7 @@ import {
   buildLabExtractionPlan,
   runLabAgent,
 } from './labRuntime';
+import { ArticleWritingPanel } from './ArticleWritingPanel';
 import { FinalAnswerPanel } from './FinalAnswerPanel';
 import { SkillEditorPanel } from './SkillEditorPanel';
 import { TimelinePanel } from './TimelinePanel';
@@ -406,9 +410,14 @@ export function AgentLabPage() {
       </div>
 
       {tab === 'writing' ? (
-        <div className="flex-1 flex items-center justify-center p-8 text-sm text-muted-foreground">
-          文章写作 skill 下一批接入。
-        </div>
+        // 主题选择与骨架读取两 tab 共用（同一份状态、同一次加载）
+        <ArticleWritingPanel
+          topics={topics}
+          topicId={topicId}
+          onTopicChange={setTopicId}
+          {...(skeleton ? { skeleton } : {})}
+          tauri={tauri}
+        />
       ) : (
         <>
           {/* 提炼 skill 文本 */}
