@@ -83,7 +83,14 @@ function renderNode(node: DraftNode, depth: number): string[] {
   return lines;
 }
 
-export function buildArticleDraftUserPrompt(input: ArticleDraftPromptInput): string {
+/**
+ * 写作指示走**第二个参数**而不是并进 input：input 的形状就是取材结果（ArticleDraftContext），
+ * 指示是另一路来的东西（用户经 agent 转述）。旧调用一个字不用改。
+ */
+export function buildArticleDraftUserPrompt(
+  input: ArticleDraftPromptInput,
+  opts: { instruction?: string } = {},
+): string {
   const structure = input.chapters
     .map((ch, i) => [`## 第 ${i + 1} 章：${ch.title}`, ...ch.nodes.flatMap(n => renderNode(n, 0))].join('\n'))
     .join('\n\n');
@@ -106,6 +113,15 @@ export function buildArticleDraftUserPrompt(input: ArticleDraftPromptInput): str
   }
   if (input.materialsTruncated) {
     parts.push('', '注意：本次材料超出篇幅上限，靠后的部分观点材料未全部列出，就已给出的内容写，不要脑补缺口。');
+  }
+  const instruction = opts.instruction?.trim();
+  if (instruction) {
+    parts.push(
+      '',
+      '【写作指示】（用户对这篇文章提的额外要求）',
+      instruction,
+      '在不违背上面材料的前提下照办；指示与材料冲突时以材料事实为准，也不要因此增删章节或改变顺序。',
+    );
   }
   parts.push('', '请据此写出文章草稿。');
   return parts.join('\n');

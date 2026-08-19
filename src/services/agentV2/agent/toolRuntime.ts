@@ -48,8 +48,11 @@ import {
   SEARCH_BOOK,
   SEARCH_WEB,
   SUBMIT_CANVAS_CHANGE_PLAN,
+  WRITE_ARTICLE,
 } from './tools';
-import { runReadOutline, runSubmitChangePlan, type OutlineToolDeps } from './outlineTools';
+import {
+  runReadOutline, runSubmitChangePlan, runWriteArticle, type OutlineToolDeps,
+} from './outlineTools';
 import {
   importDeniedLine,
   isImportGrantEmpty,
@@ -183,6 +186,10 @@ export const productionToolRuntimeDeps: ToolRuntimeDeps = {
     canvasOutlineRead.loadOutlineNodeDetails(topicId, nodeIds),
   submitChangePlan: input => changeSetExecutor.submitChangePlan(input),
   loadSessionMessageIds: conversationId => conversationStore.loadMessageIds(conversationId),
+  // 动态 import 同 chatImportService 的理由：写作执行器挂着 llmClient 这条链，静态引进来会
+  // 让整个执行器模块（连同它的单测）在加载时就把模型客户端拖起来
+  writeArticle: async input =>
+    (await import('../../articleDraftService')).executeWriteArticle(input),
 };
 
 export interface ToolRuntime {
@@ -750,6 +757,8 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
       // 大纲两件（大纲 2.0 阶段 3a）：执行体在 outlineTools.ts，这里只把上下文递过去
       case READ_OUTLINE: return runReadOutline(args, outlineContext, deps);
       case SUBMIT_CANVAS_CHANGE_PLAN: return runSubmitChangePlan(args, outlineContext, deps);
+      // 生成文章（批次B）：同大纲两件——不登记证据、不占检索预算，产出物落在画布上
+      case WRITE_ARTICLE: return runWriteArticle(args, outlineContext, deps);
       // 兜底文案按本轮真实可用的工具生成，不写死清单（理由见 tools.ts agentToolNames）；
       // read_evidence 是否已下发优先问接线层，没注入就退回「有没有回读依赖」这个近似信号
       default: return textOutcome(`未知工具「${name}」，未执行。只能调用 ${agentToolNames(

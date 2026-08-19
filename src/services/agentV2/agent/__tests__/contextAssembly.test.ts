@@ -260,6 +260,17 @@ describe('buildAgentSystemPrompt', () => {
     // 工具照旧下发：普通轮用户临时要求改大纲，两件工具必须在场
     expect(prompt).toContain('- read_outline：');
     expect(prompt).toContain('- submit_canvas_change_plan：');
+    // 生成文章不分档：有主题的轮次都带上它的三条规矩与那一行工具介绍
+    expect(prompt).toContain('- write_article：');
+    expect(prompt).toContain('生成文章（本轮有研究主题时才适用）');
+  });
+
+  it('没有研究主题：生成文章那一段与 write_article 一并缺席', () => {
+    const prompt = buildAgentSystemPrompt(
+      assembleTaskPacket(BASE), { currentDateLine: 'D', softBookPreference: false },
+    );
+    expect(prompt).not.toContain('write_article');
+    expect(prompt).not.toContain('生成文章（本轮有研究主题时才适用）');
   });
 
   it('outlineAllowed=false 时两档都缺席，自定义纪律段也不例外（门控不受覆盖影响）', () => {

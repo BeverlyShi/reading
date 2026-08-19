@@ -21,6 +21,7 @@ export const READ_CONVERSATION = 'read_conversation';
 export const IMPORT_TO_BOOKSHELF = 'import_to_bookshelf';
 export const READ_OUTLINE = 'read_outline';
 export const SUBMIT_CANVAS_CHANGE_PLAN = 'submit_canvas_change_plan';
+export const WRITE_ARTICLE = 'write_article';
 
 /** 详情档单次可展开的节点数上限（PRD 13.7「每次少量」）。 */
 export const READ_OUTLINE_MAX_NODES = 8;
@@ -464,6 +465,50 @@ function submitCanvasChangePlanTool(): object {
 }
 
 /**
+ * 把大纲写成文章。
+ *
+ * 刻意只给两个旋钮，**没有 topicId**：目标研究主题由入口冻结（同大纲两件工具的口径，模型
+ * 自报的主题一律不采信），而这件工具调用即在画布上落产出物——给它一个指向别的主题的口子，
+ * 抄错一个字就是把文章写进别人的主题里。范围与写作指示才是模型该定的两件事。
+ */
+function writeArticleTool(): object {
+  return {
+    type: 'function',
+    function: {
+      name: WRITE_ARTICLE,
+      description:
+        '把当前研究主题的大纲写成一篇文章，并作为产出物落到画布上。'
+        + '用户要求「基于大纲/画布生成文章」「把这一章写成文章」、且范围已经明确时调用它；'
+        + '范围不明确（不知道是整份大纲还是某一章）就先用 read_outline 读骨架，'
+        + '在对话里和用户确认清楚再调，**不要自行猜测范围**。'
+        + '材料由系统按范围自动取（章序、观点序、层级、材料与语义关系都会给到写作侧），'
+        + '所以调它之前不需要用 read_outline 展开节点详情。'
+        + '生成完成后产出物会作为一个节点出现在画布上，用户点开即可阅读；'
+        + '同一范围重复生成会覆盖更新原来那篇，不会多出一篇。'
+        + '回执只报结果（范围、字数、是否中断），照它向用户简短确认即可，不要把文章全文复述进对话。',
+      parameters: {
+        type: 'object',
+        properties: {
+          islandId: {
+            type: 'string',
+            description:
+              '只写某一章时传这一章的 id，原样抄自 read_outline 骨架结果里的章节 id，不要自己编造；'
+              + '不传即写整份大纲',
+          },
+          instruction: {
+            type: 'string',
+            description:
+              '用户对这篇文章的风格 / 内容要求的忠实转述（如「口语化一点」「重点展开第二章」）；'
+              + '用户没提就不要传，也不要自己替他加要求',
+          },
+        },
+        required: [],
+      },
+    },
+  };
+}
+
+/**
  * 按本次运行的政策裁出模型可见的工具列表。
  *
  * readEvidence 只在本轮**真的压过东西之后**才由驱动器打开：一轮都没压就把它摆上来，
@@ -486,9 +531,10 @@ export function buildAgentTools(
   // importAllowed 管辖：本轮用户既没给附件也没给链接时它没有任何作用对象，摆出去只会诱导
   // 模型凭空编一个来源，然后吃一个 import_denied 白花一轮
   if (policy.importAllowed) tools.push(importToBookshelfTool());
-  // 大纲两件工具同判据：本轮没有目标研究主题时它们没有作用对象（见 types.ts outlineAllowed）。
-  // 判据挂 policy 而不是 opts——压缩后重建清单只拿得到 policy，挂 opts 会让它们中途消失
-  if (policy.outlineAllowed) tools.push(readOutlineTool(), submitCanvasChangePlanTool());
+  // 大纲三件工具同判据：本轮没有目标研究主题时它们没有作用对象（见 types.ts outlineAllowed）。
+  // 判据挂 policy 而不是 opts——压缩后重建清单只拿得到 policy，挂 opts 会让它们中途消失。
+  // write_article 同判据：它写的就是这个主题的大纲，没有主题连范围都无从谈起
+  if (policy.outlineAllowed) tools.push(readOutlineTool(), submitCanvasChangePlanTool(), writeArticleTool());
   if (opts.readEvidence) tools.push(readEvidenceTool());
   return tools;
 }
@@ -506,7 +552,7 @@ export function agentToolNames(
   if (policy.webAllowed) names.push(SEARCH_WEB, FETCH_URL);
   names.push(READ_CONVERSATION);
   if (policy.importAllowed) names.push(IMPORT_TO_BOOKSHELF);
-  if (policy.outlineAllowed) names.push(READ_OUTLINE, SUBMIT_CANVAS_CHANGE_PLAN);
+  if (policy.outlineAllowed) names.push(READ_OUTLINE, SUBMIT_CANVAS_CHANGE_PLAN, WRITE_ARTICLE);
   if (opts.readEvidence) names.push(READ_EVIDENCE);
   return names;
 }
@@ -524,5 +570,8 @@ export function agentToolNames(
  * 第二件写工具（submit_canvas_change_plan）来了，seam 果然显形：它同属「调用即改用户数据」，
  * 但导入那三条私货（次数上限、来源沙箱、去重拦截）它一条都不继承——所以 guards.ts 里按
  * 导入立的规矩改成按**工具名**判，本集合只保留「这是写操作」这一层语义。
+ * 第三件（write_article：调用即在画布上落一个产出物节点）照此办理，去重的措辞同样按工具名分流。
  */
-export const ACTION_TOOLS: ReadonlySet<string> = new Set([IMPORT_TO_BOOKSHELF, SUBMIT_CANVAS_CHANGE_PLAN]);
+export const ACTION_TOOLS: ReadonlySet<string> = new Set([
+  IMPORT_TO_BOOKSHELF, SUBMIT_CANVAS_CHANGE_PLAN, WRITE_ARTICLE,
+]);
