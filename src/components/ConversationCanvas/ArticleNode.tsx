@@ -11,6 +11,7 @@ import type { Node, NodeProps } from '@xyflow/react';
 import { Handle, Position } from '@xyflow/react';
 import { FileText, Loader2 } from 'lucide-react';
 import type { CanvasArticleStatus } from '@/services/canvas/types';
+import { NodeTools } from './canvasNodePrimitives';
 
 export interface ArticleNodeData {
   articleId: string;
@@ -19,6 +20,8 @@ export interface ArticleNodeData {
   /** 范围小字：「来源：整份大纲」/「来源：<章名>」 */
   scopeLabel: string;
   onOpen?: (articleId: string) => void;
+  /** hover 工具条「删除」：直接删，不二次确认（生成中的也删，写作随之停止） */
+  onDelete?: (articleId: string) => void;
   [key: string]: unknown;
 }
 export type ArticleRFNode = Node<ArticleNodeData, 'articleNode'>;
@@ -35,12 +38,14 @@ function ArticleNodeInner({ data }: NodeProps<ArticleRFNode>) {
 
   return (
     <div
-      className="nodrag nopan w-full cursor-pointer rounded-[14px] border bg-[var(--canvas-node)] px-3 py-2.5 transition-colors"
+      className="group nodrag nopan relative w-full cursor-pointer rounded-[14px] border bg-[var(--canvas-node)] px-3 py-2.5 transition-colors"
       style={{ borderColor: 'var(--canvas-node-bd)', boxShadow: 'var(--canvas-shadow)' }}
       onClick={() => data.onOpen?.(data.articleId)}
       title="点开阅读这篇文章"
       data-testid="article-node"
     >
+      {/* 工具条只放「删除」：产出物没有原文可看，追问也不从这里发起 */}
+      <NodeTools id={data.articleId} onDelete={data.onDelete} />
       <div className="flex items-start gap-2">
         <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--canvas-sum)]" strokeWidth={1.75} />
         <div className="min-w-0 flex-1">

@@ -9,9 +9,11 @@
  * 会把整块画布（几十个节点）拖着一起重渲；流式正文只有阅读面板要看，由面板自己
  * 订阅事件渲染即可。
  */
+import { deleteArticle } from '@/services/canvas/articles';
+import { abortArticleWrite } from '@/services/articleDraftService';
 import type { CanvasSlice, CanvasStore } from './types';
 
-type ArticlesSlice = Pick<CanvasStore, 'setArticles' | 'applyArticleEvent'>;
+type ArticlesSlice = Pick<CanvasStore, 'setArticles' | 'applyArticleEvent' | 'removeArticle'>;
 
 export const createArticlesSlice: CanvasSlice<ArticlesSlice> = (set) => ({
   setArticles: (articles) => set({ articles }),
@@ -39,5 +41,16 @@ export const createArticlesSlice: CanvasSlice<ArticlesSlice> = (set) => ({
           : a
       )),
     }));
+  },
+
+  removeArticle: async (articleId) => {
+    // 生成中也照删：先掐掉在飞的那次写作，否则执行器还会照着节流往这一行写回去。
+    // 不必等它收尾——节流与终态都是 UPDATE，落到已删的行上是空转；finish 事件也只更新
+    // 已有行，不会把删掉的这篇又添回内存。
+    abortArticleWrite(articleId);
+    await deleteArticle(articleId);
+    // 只删这一行：范围虚线框与那条连线是渲染时按文章现算的（见 articleOverlay），
+    // 文章一没就跟着没了；框里圈住的节点/簇/边一概不碰。
+    set(s => ({ articles: s.articles.filter(a => a.id !== articleId) }));
   },
 });

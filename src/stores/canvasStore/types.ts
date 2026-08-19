@@ -236,6 +236,8 @@ export interface CanvasStore {
   setArticles: (articles: CanvasArticle[]) => void;
   /** 应用一条写作事件：begin upsert 该行、finish 更新终态；delta 不进 store（见切片注释）。 */
   applyArticleEvent: (event: ArticleWriteEvent) => void;
+  /** 删一篇产出物（节点工具条入口）：生成中先中断写作，再硬删库行 + 同步内存。范围内的节点不受影响。 */
+  removeArticle: (articleId: string) => Promise<void>;
 
   /** 清空内存（切书时用） */
   reset: () => void;

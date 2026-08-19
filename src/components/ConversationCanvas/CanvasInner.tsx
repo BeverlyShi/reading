@@ -103,6 +103,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // 生成文章：本主题的产出物 + 写作事件入口（画布上的框/线/节点由它们驱动）
   const articles = useCanvasStore(s => s.articles);
   const applyArticleEvent = useCanvasStore(s => s.applyArticleEvent);
+  const removeArticle = useCanvasStore(s => s.removeArticle);
   const canvasNotice = useCanvasStore(s => s.canvasNotice);
   const showCanvasNotice = useCanvasStore(s => s.showCanvasNotice);
   const dismissCanvasNotice = useCanvasStore(s => s.dismissCanvasNotice);
@@ -515,6 +516,11 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // 生成文章：产出物叠加层（虚线范围框 → 连线 → 产出物节点）。显示条件与右上工具行同进同退，
   // 且只在研究主题镜头出现——单书画布没有大纲，也就没有产出物。
   const handleOpenArticle = useCallback((articleId: string) => setOpenArticleId(articleId), []);
+  // 删除不做二次确认：删的是产出物，重新生成一遍就有；正在写的那篇也照删（写作随之停止）
+  const handleDeleteArticle = useCallback((articleId: string) => {
+    setOpenArticleId(id => (id === articleId ? null : id));
+    void removeArticle(articleId);
+  }, [removeArticle]);
   const articleOverlay = useMemo(() => {
     const visible = islandMode && !inFocus && !curateMode && !detailClusterId && scope.kind === 'project';
     if (!visible) return { nodes: [] as Node[], edges: [] as Edge[] };
@@ -522,11 +528,11 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     // 点击回调经 data 传入（同 CanvasNode 的 onXxx 惯例）；装配函数保持纯，不吃回调
     return {
       nodes: built.nodes.map(n => (n.type === 'articleNode'
-        ? { ...n, data: { ...n.data, onOpen: handleOpenArticle } }
+        ? { ...n, data: { ...n.data, onOpen: handleOpenArticle, onDelete: handleDeleteArticle } }
         : n)),
       edges: built.edges,
     };
-  }, [islandMode, inFocus, curateMode, detailClusterId, scope.kind, articles, islandLayout, handleOpenArticle]);
+  }, [islandMode, inFocus, curateMode, detailClusterId, scope.kind, articles, islandLayout, handleOpenArticle, handleDeleteArticle]);
 
   // BEV-333：卡片拖动落子回调——toast 文案按落点意图区分（排序≠归属，不能都说「移到 X 下」）
   const onApplyCardDrop = useCallback(async (plan: DropPlan, srcClusterId: string, dropTarget: DropTarget) => {

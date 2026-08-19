@@ -47,6 +47,16 @@ describe('applyArticleEvent · finish', () => {
   });
 });
 
+describe('removeArticle', () => {
+  it('只摘掉那一行，别的产出物不动（生成中的也能删）', async () => {
+    useCanvasStore.setState({
+      articles: [art('a1', { status: 'generating' }), art('a2', { islandId: 'i2', title: '第二章' })],
+    });
+    await useCanvasStore.getState().removeArticle('a1');
+    expect(useCanvasStore.getState().articles).toEqual([art('a2', { islandId: 'i2', title: '第二章' })]);
+  });
+});
+
 describe('applyArticleEvent · delta', () => {
   it('一概不进 store（数组身份都不换）', () => {
     const before = [art('a1')];
