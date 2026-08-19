@@ -4,6 +4,7 @@ use sqlx::{Acquire, Row};
 use tauri::State;
 use tauri_plugin_sql::{DbInstances, DbPool};
 
+mod extension_server;
 pub mod fts;
 mod preview;
 mod transcribe;
@@ -1732,14 +1733,16 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         // ⑥ 转写「在飞」去重的共享状态（同一文件不被并发双跑双计费）
         .manage(transcribe::TranscribeInFlight::default())
-        .setup(|_app| {
+        .setup(|app| {
             #[cfg(debug_assertions)]
             {
                 use tauri::Manager;
-                if let Some(window) = _app.get_webview_window("main") {
+                if let Some(window) = app.get_webview_window("main") {
                     window.open_devtools();
                 }
             }
+            // 浏览器插件导入通道（批次 1）：起不来只打日志，不拦 app 启动
+            extension_server::start(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1761,6 +1764,7 @@ pub fn run() {
             move_book_to_topic,
             zhihu_fetch_run,
             zhihu_fetch_close,
+            extension_server::get_extension_import_token,
             transcribe::transcribe_media,
             transcribe::transcribe_remote,
             transcribe::write_transcript_cleanup,

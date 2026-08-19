@@ -1,0 +1,312 @@
+//! extension_server.rs — 浏览器插件导入的本地接收通道（插件导入批次 1）
+//!
+//! 只绑 127.0.0.1 起一个极小的 HTTP 监听，接住 Chrome 插件 POST 过来的网页正文，
+//! 校验 token 后原样 emit 给前端，由前端复用既有文章导入链路入库（消毒/归类/索引
+//! 全在前端那一侧，Rust 这边不碰数据库）。
+//!
+//! 安全边界三条：① 只绑回环地址，外网不可达；② 固定 32 字节随机 token（首启生成，
+//! 落 app data 目录），防本机其他进程投喂；③ body 上限 10MB。
+//!
+//! 端口：默认 17872，被占用则依次向后试到 17876（插件端按同一候选表探测）；
+//! 全部占用就打日志放弃——通道起不来不该让 app 起不来。
+
+use std::io::Read;
+use std::sync::OnceLock;
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager};
+use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
+
+/// 端口候选表（插件端探测顺序与此一致）
+pub const PORT_CANDIDATES: [u16; 5] = [17872, 17873, 17874, 17875, 17876];
+
+/// 单次导入的 body 上限：10MB。带图长文的 HTML 也远够用，超了直接 413。
+const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
+
+/// token 持久化文件名（落 app data 目录）
+const TOKEN_FILE: &str = "extension_token.txt";
+
+/// 起来之后的通道信息，供设置页展示（get_extension_import_token）。
+/// 通道没起来时为空，命令据此报错。
+static ENDPOINT: OnceLock<ExtensionEndpoint> = OnceLock::new();
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionEndpoint {
+    pub token: String,
+    pub port: u16,
+}
+
+/// 插件送来的一篇网页正文。字段口径与前端 extensionImportService 一致（camelCase）。
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportPayload {
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+    pub html: String,
+    #[serde(default)]
+    pub site_name: Option<String>,
+    #[serde(default)]
+    pub captured_at: Option<i64>,
+}
+
+// ── 纯逻辑（可单测）────────────────────────────────────────────────────────
+
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// token 形状校验：64 位小写 hex。落盘文件被手改坏时按「没有 token」处理，重新生成。
+fn is_valid_token(token: &str) -> bool {
+    token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn generate_token() -> Result<String, String> {
+    let mut buf = [0u8; 32];
+    getrandom::getrandom(&mut buf).map_err(|e| format!("取随机数失败: {e}"))?;
+    Ok(to_hex(&buf))
+}
+
+/// 解析并校验 body：url / html 缺失或为空一律拒（前端那边还会再校一次，这里先挡住噪音）。
+fn parse_payload(body: &str) -> Result<ImportPayload, String> {
+    let payload: ImportPayload =
+        serde_json::from_str(body).map_err(|e| format!("JSON 不合法: {e}"))?;
+    if payload.url.trim().is_empty() {
+        return Err("缺少 url".into());
+    }
+    if payload.html.trim().is_empty() {
+        return Err("缺少 html".into());
+    }
+    Ok(payload)
+}
+
+/// 依次试候选端口，返回第一个绑上的 (server, port)；全被占用返回 None。
+pub fn bind_server(candidates: &[u16]) -> Option<(Server, u16)> {
+    for &port in candidates {
+        match Server::http(("127.0.0.1", port)) {
+            Ok(server) => return Some((server, port)),
+            Err(e) => eprintln!("[extension] 端口 {port} 绑定失败（{e}），试下一个"),
+        }
+    }
+    None
+}
+
+// ── 响应构造 ───────────────────────────────────────────────────────────────
+
+/// Chrome 插件的 fetch 走 CORS，预检与正式请求都要带这三个头。
+fn response_headers() -> Vec<Header> {
+    [
+        ("Content-Type", "application/json; charset=utf-8"),
+        ("Access-Control-Allow-Origin", "*"),
+        ("Access-Control-Allow-Headers", "Content-Type, X-Import-Token"),
+        ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
+    ]
+    .iter()
+    .filter_map(|(k, v)| Header::from_bytes(k.as_bytes(), v.as_bytes()).ok())
+    .collect()
+}
+
+fn json_response(status: u16, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    let data = body.as_bytes().to_vec();
+    let len = data.len();
+    Response::new(
+        StatusCode(status),
+        response_headers(),
+        std::io::Cursor::new(data),
+        Some(len),
+        None,
+    )
+}
+
+fn respond(request: Request, status: u16, body: &str) {
+    if let Err(e) = request.respond(json_response(status, body)) {
+        eprintln!("[extension] 响应写回失败: {e}");
+    }
+}
+
+// ── 服务 ───────────────────────────────────────────────────────────────────
+
+/// 启动本地接收通道（setup 里调一次）。任何一步失败都只打日志，不影响 app 启动。
+pub fn start(app: &AppHandle) {
+    let token = match load_or_create_token(app) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("[extension] token 准备失败，插件导入通道未启动: {e}");
+            return;
+        }
+    };
+    let (server, port) = match bind_server(&PORT_CANDIDATES) {
+        Some(x) => x,
+        None => {
+            eprintln!("[extension] 候选端口 {PORT_CANDIDATES:?} 全部不可用，插件导入通道未启动");
+            return;
+        }
+    };
+    let _ = ENDPOINT.set(ExtensionEndpoint {
+        token: token.clone(),
+        port,
+    });
+    println!("[extension] 插件导入通道已监听 127.0.0.1:{port}");
+
+    let app = app.clone();
+    std::thread::spawn(move || serve(server, app, token));
+}
+
+fn serve(server: Server, app: AppHandle, token: String) {
+    for request in server.incoming_requests() {
+        // 路径去掉 query 再匹配，避免插件带上 ?t=xxx 时路由落空
+        let path = request.url().split('?').next().unwrap_or("").to_string();
+        match (request.method().clone(), path.as_str()) {
+            (Method::Options, _) => respond(request, 204, ""),
+            (Method::Get, "/ping") => respond(request, 200, r#"{"ok":true,"app":"reading"}"#),
+            (Method::Post, "/import") => handle_import(request, &app, &token),
+            _ => respond(request, 404, r#"{"ok":false,"error":"NOT_FOUND"}"#),
+        }
+    }
+}
+
+fn handle_import(mut request: Request, app: &AppHandle, token: &str) {
+    let provided = request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("X-Import-Token"))
+        .map(|h| h.value.as_str().to_string())
+        .unwrap_or_default();
+    if provided != token {
+        respond(request, 401, r#"{"ok":false,"error":"BAD_TOKEN"}"#);
+        return;
+    }
+
+    if request.body_length().unwrap_or(0) > MAX_BODY_BYTES {
+        respond(request, 413, r#"{"ok":false,"error":"TOO_LARGE"}"#);
+        return;
+    }
+
+    let mut body = String::new();
+    // 多读 1 字节：Content-Length 缺失（分块传输）时靠这里兜住超限
+    if let Err(e) = request
+        .as_reader()
+        .take(MAX_BODY_BYTES as u64 + 1)
+        .read_to_string(&mut body)
+    {
+        respond(request, 400, r#"{"ok":false,"error":"BAD_BODY"}"#);
+        eprintln!("[extension] 读取 body 失败: {e}");
+        return;
+    }
+    if body.len() > MAX_BODY_BYTES {
+        respond(request, 413, r#"{"ok":false,"error":"TOO_LARGE"}"#);
+        return;
+    }
+
+    match parse_payload(&body) {
+        Ok(payload) => {
+            if let Err(e) = app.emit("extension-import", payload) {
+                eprintln!("[extension] 事件派发失败: {e}");
+                respond(request, 500, r#"{"ok":false,"error":"EMIT_FAILED"}"#);
+                return;
+            }
+            respond(request, 200, r#"{"ok":true}"#);
+        }
+        Err(e) => {
+            eprintln!("[extension] payload 无效: {e}");
+            respond(request, 400, r#"{"ok":false,"error":"BAD_PAYLOAD"}"#);
+        }
+    }
+}
+
+// ── token 持久化 ───────────────────────────────────────────────────────────
+
+fn load_or_create_token(app: &AppHandle) -> Result<String, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("取数据目录失败: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("建数据目录失败: {e}"))?;
+    let file = dir.join(TOKEN_FILE);
+
+    if let Ok(existing) = std::fs::read_to_string(&file) {
+        let existing = existing.trim().to_string();
+        if is_valid_token(&existing) {
+            return Ok(existing);
+        }
+    }
+
+    let token = generate_token()?;
+    std::fs::write(&file, &token).map_err(|e| format!("写 token 文件失败: {e}"))?;
+    Ok(token)
+}
+
+/// 设置页取「token + 实际监听端口」（JSON 字符串）。通道没起来时报错，由前端提示。
+#[tauri::command]
+pub fn get_extension_import_token() -> Result<String, String> {
+    let endpoint = ENDPOINT
+        .get()
+        .ok_or_else(|| "插件导入通道未启动".to_string())?;
+    serde_json::to_string(endpoint).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn generated_token_is_64_char_lowercase_hex() {
+        let token = generate_token().expect("生成 token");
+        assert_eq!(token.len(), 64);
+        assert!(is_valid_token(&token));
+        // 两次生成不应相同（随机源真的在工作）
+        assert_ne!(token, generate_token().unwrap());
+    }
+
+    #[test]
+    fn malformed_token_is_rejected() {
+        assert!(!is_valid_token(""));
+        assert!(!is_valid_token("abc"));
+        assert!(!is_valid_token(&"z".repeat(64)));
+        assert!(is_valid_token(&"a".repeat(64)));
+    }
+
+    #[test]
+    fn to_hex_pads_each_byte() {
+        assert_eq!(to_hex(&[0x00, 0x0f, 0xff]), "000fff");
+    }
+
+    #[test]
+    fn payload_without_url_or_html_is_rejected() {
+        assert!(parse_payload(r#"{"url":"https://a.com","html":"<p>x</p>"}"#).is_ok());
+        assert!(parse_payload(r#"{"url":"","html":"<p>x</p>"}"#).is_err());
+        assert!(parse_payload(r#"{"url":"https://a.com","html":"  "}"#).is_err());
+        assert!(parse_payload(r#"{"html":"<p>x</p>"}"#).is_err());
+        assert!(parse_payload("not json").is_err());
+    }
+
+    #[test]
+    fn payload_optional_fields_use_camel_case() {
+        let p = parse_payload(
+            r#"{"url":"https://a.com","title":"标题","html":"<p>x</p>","siteName":"少数派","capturedAt":123}"#,
+        )
+        .unwrap();
+        assert_eq!(p.site_name.as_deref(), Some("少数派"));
+        assert_eq!(p.captured_at, Some(123));
+    }
+
+    #[test]
+    fn bind_server_falls_through_to_next_candidate() {
+        // 先占住一个临时端口，再把它排在候选表首位
+        let occupied = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let busy_port = occupied.local_addr().unwrap().port();
+        let free_port = {
+            let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            l.local_addr().unwrap().port()
+        };
+
+        let (server, port) = bind_server(&[busy_port, free_port]).expect("应绑上第二个候选");
+        assert_eq!(port, free_port);
+        drop(server);
+
+        // 唯一候选被占用 → 放弃（不 panic，由调用方打日志）
+        assert!(bind_server(&[busy_port]).is_none());
+    }
+}

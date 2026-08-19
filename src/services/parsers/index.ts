@@ -9,6 +9,8 @@ const PARSERS: BookParser[] = [new EpubParser(), new PdfParser(), new MediaParse
 const articleParser = new ArticleParser();
 
 export function getParser(source: ParseSource): BookParser {
+  // 插件导入：正文已随 payload 到手，仍由 ArticleParser 落 format='article'
+  if (source.type === 'extension') return articleParser;
   // URL sources always use the article parser
   if (source.path.startsWith('http://') || source.path.startsWith('https://')) {
     return articleParser;
@@ -19,4 +21,4 @@ export function getParser(source: ParseSource): BookParser {
   return parser;
 }
 
-export type { BookParser, QuickParseResult, DeepParseResult, ParseSource } from './base';
+export type { BookParser, QuickParseResult, DeepParseResult, ParseSource, ExtensionPayload } from './base';
