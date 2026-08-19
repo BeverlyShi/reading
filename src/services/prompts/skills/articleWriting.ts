@@ -5,8 +5,9 @@
  * write_article 委托范围与写作指示，材料取样与执笔都在写作执行器里（articleDraftService 的
  * executeWriteArticle），这一段就是那次调用的 system prompt。长文与材料因此不进主对话。
  *
- * 由 ARTICLE_DRAFT_SYSTEM_PROMPT（阶段 5 的一次性草稿）升格而来：契约本身不变，
- * 只补上「写作指示」这一节——用户的风格/内容要求经 agent 转述进来，得有明确的对待方式。
+ * 由旧一次性草稿链路（大纲 2.0 阶段 5，已随 ArticleDraftPanel 下线）的系统提示词升格而来：
+ * 契约本身不变，只补上「写作指示」这一节——用户的风格/内容要求经 agent 转述进来，
+ * 得有明确的对待方式。
  */
 
 export const ARTICLE_WRITING_SKILL = `你在把一份研究大纲写成一篇文章。

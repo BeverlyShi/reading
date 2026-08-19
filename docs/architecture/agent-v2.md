@@ -1,5 +1,20 @@
 # Agent V2（单 Agent Loop）
 
+> **最后核实：2026-08-19（生成文章：write_article 工具 + 写作执行器 + skill 体系）** ·
+> 新增第十件模型工具 `write_article`（`tools.ts`，与大纲两件工具同 `policy.outlineAllowed`
+> 门控；刻意只有 islandId/instruction 两参数，topicId 由入口冻结、不给模型指向别的主题的旋钮；
+> 属 `ACTION_TOOLS` 写操作，`guards.ts` 的动作类去重文案按工具名分流）。执行体
+> `outlineTools.runWriteArticle` → `articleDraftService.executeWriteArticle`：确定性取材
+> （复用 `loadArticleDraftContext` 的 800/24000 材料预算）+ 一次流式生成，边生成边节流落库
+> `canvas_articles` 并经 `canvas/articleEvents` 广播 begin/delta/finish 供画布实时渲染；
+> 材料与长文不进主对话，工具只回一句回执。停止走 `abortArticleWrite(articleId)` 注册表。
+> **skill 体系起步**：`prompts/skills/` 统一存放工作流规范——`outlineExtraction`
+> （原 OUTLINE_WORKFLOW_SECTION 原文迁入，agentSystemPrompt 同名 re-export 导入面不变，
+> 运行位置=主 agent、仅提炼轮下发）与 `articleWriting`（写作规范，运行位置=写作执行器的
+> system prompt）。`agentSystemPrompt` 另有 ARTICLE_SECTION（主 agent 的生成文章使用规则：
+> 范围明确直调 / 不明确先 read_outline 确认 / 不把全文贴进对话），追加在 outlineWorkflow
+> 两档之后，无主题时整段缺席。进度标签见 `appEntry.ts` TOOL_LABELS。以下为历史核实记录。
+
 > 最后核实：2026-08-15（导入写操作安全改造：来源沙箱 / 动作类护栏 / 卡片留痕；此前为
 > 上下文架构改造：Context Compiler / 多 Session 数据层 / Task Scope
 > 沙箱 / Scoped Summary / 工具压缩落地后）· 本文是 `src/services/agentV2/` 的当前生产地图。
@@ -216,7 +231,10 @@ prompt 里那份展示书目：书目段只列眼前的几本，模型用 `find_
 | `fetch_url` | `webReadService.readWebpage` | `read_page` |
 | `read_conversation` | `persistence/conversationStore.loadMessagePage` | 不登记证据（回查自家会话记录） |
 | `read_evidence` | `persistence/toolTraceStore.loadToolTrace` | 不登记证据（只是回读自己拿过的东西） |
-| `import_to_bookshelf` | `chatImportService.importToBookshelf` | 不登记证据（**唯一的写操作**，见下节） |
+| `import_to_bookshelf` | `chatImportService.importToBookshelf` | 不登记证据（写操作，见下节） |
+| `read_outline` | `agent/outlineTools.runReadOutline`（大纲 2.0） | 不登记证据（读用户自己的大纲，不占检索预算） |
+| `submit_canvas_change_plan` | `agent/outlineTools.runSubmitChangePlan` → ChangeSet 执行器 | 不登记证据（写操作） |
+| `write_article` | `agent/outlineTools.runWriteArticle` → `articleDraftService.executeWriteArticle` | 不登记证据（写操作：产出物落 `canvas_articles`，长文不回主对话） |
 
 `read_evidence` **只在本轮真的压过东西之后**才由驱动器摆上来（`buildAgentTools(policy, {
 readEvidence: true })`）：一轮都没压就给它，只会诱导模型调一个没有任何回执可指的工具。
