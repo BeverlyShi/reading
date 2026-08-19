@@ -45,7 +45,7 @@
 | `hooks/useDetailDockState.ts` | ResizeObserver 自适应容器宽度（新，58 行）：DOCK_FULL=1028 / DOCK_TIGHT=770 阈值，输出三档 'full'|'tight'|'none' |
 | `canvasNodeSections.tsx` | 积木元数据/工厂 + SectionEditor + SectionBlock + 详情页阅读件 CanvasNodeReadContent / 可编辑件 CanvasNodeEditContent + AddSection（画布卡与详情页共用） |
 | `OutlineSidebar.tsx` + `canvasOutline.ts` | 大纲结论投影派生视图（BEV-268/295）；导航改版后由 `OutlineFloat`/`DetailOutlineRail` 复用；**variant='float'|'rail' 显示变体**（float 缺省 14px 缩进+徽章+单行截断、rail 12px 缩进+仅有子徽章(簇·N)+无子占位对齐+两行换行+字号 12px）以适配不同容器宽度；**受控 props `collapsedIds?`/`onToggleCollapse?`**（传入则用受控状态，缺省回退本地 state——保持 OutlineFloat 等旧调用方零改动） |
-| `ArticleDraftEntry.tsx` | 画布右上工具行的「生成文章」入口（左栏大纲下线后的唯一入口，仅主题镜头）：自包含零 props，自己读 store 投影 `buildSidebarOutline` 判可用性（`canDraftOutline`，空大纲置灰并给 `EMPTY_DRAFT_HINT`），点击开 `ArticleDraftPanel` 生成整纲草稿；单书镜头返回 null 不占位。 |
+| `ArticleDraftEntry.tsx` | 画布右上工具行的「生成文章」入口（左栏大纲下线后的唯一入口，仅主题镜头）：自包含零 props，自己读 store 投影 `buildSidebarOutline` 判可用性（`canDraftOutline`，空大纲置灰并给 `EMPTY_DRAFT_HINT`），点击 = 开助手面板 + 经 `canvasStore.requestAgentMessage` 以用户身份代发一句「基于当前画布内容帮我生成文章」（写作能力归 agent 的 `write_article`，按钮只是快捷方式，自己不发起生成）；单书镜头返回 null 不占位。 |
 | `OutlineFloat.tsx` | **已不挂载**（无调用方，文件暂留）：原大纲画布右上浮层壳——开关按钮 + 限高滚动容器内渲 `OutlineSidebar`，受控 open/onToggle，点外部（portal 关闭层）/Esc 均关。右上角那块空地现由「生成文章 + 框选」工具行占据 |
 | `canvas.css` | 画布专属样式（Tailwind 覆盖不到的 RF 内部元素）：边 hover 转钴蓝（!important 盖内联、限 .selectable）；节点布局位移 300ms 过渡（.dragging 禁用、reduced-motion 降级，PR2）；详情页滚条样式（`.detail-panel-scroll::-webkit-scrollbar` 8px 宽、--canvas-rule 色、hover --canvas-sum）；**BEV-333 脉冲**：`@keyframes canvas-orphan-in`（1.4s box-shadow 脉冲）+ `.canvas-orphan-flash` 类 + reduced-motion 降级；颜色只取 `--canvas-*` token |
 | `BookScopeRow.tsx` | 「本主题的书」单行（封面+进度+「阅读」「靶心」两独立按钮，分别调 openReader / toggleFocus，互不触发）；供 `TopicNavigator` 合并下拉复用 |

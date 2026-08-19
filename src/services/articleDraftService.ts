@@ -5,14 +5,13 @@
  * 核心表达、材料生成正文，范围内两端都在的语义关系只作论证与过渡的辅助。
  * 待整理区（PRD 5.7）与画布坐标（PRD 5.8）一律不进上下文。
  *
- * 结果是一次性草稿快照：流式吐给调用方，不落库、不反向改大纲、不成为新的内容事实源。
  * 上下文读取全部复用 outlineRead 的骨架档 / 详情档（材料的「新表优先、旧卡回退」双源口径
  * 在那里，只此一份）；超长大纲靠材料预算收口，见 MATERIAL_TOTAL_BUDGET。
  *
- * 生成文章收编为 agent 能力（批次B）后，本文件多了一位「写作执行器」executeWriteArticle：
+ * 生成文章收编为 agent 能力后，唯一的执笔入口是「写作执行器」executeWriteArticle：
  * 取材照旧（预算逻辑一字不改），但产出物边写边落 canvas_articles、过程走 articleEvents，
  * 且**绝不向上抛错**——它的调用方是工具层，失败要讲给模型听，不是砸运行时。
- * 旧的 generateArticleDraft（面板直连、不落库）保持原样，两条路并存到面板下线。
+ * 旧的面板直连生成（generateArticleDraft）随 ArticleDraftPanel 一并下线。
  */
 
 import { REL_LABEL_CN, type CanvasArticle } from './canvas/types';
@@ -29,7 +28,7 @@ import { ARTICLE_DRAFT_MAX_TOKENS } from './llm/models';
 import type { ChatOptions, ChatResult, LlmMessage, StreamHandlers } from './llm/types';
 import { isAbortError } from './llm/types';
 import {
-  ARTICLE_DRAFT_SYSTEM_PROMPT, buildArticleDraftUserPrompt,
+  buildArticleDraftUserPrompt,
   type DraftChapter, type DraftNode, type DraftRelation,
 } from './prompts/articleDraft';
 import { ARTICLE_WRITING_SKILL } from './prompts/skills/articleWriting';
@@ -155,56 +154,6 @@ export async function loadArticleDraftContext(
     materialsTruncated,
     nodeCount: ids.length,
   };
-}
-
-export interface ArticleDraftResult {
-  text: string;
-  /** 用户中途停止：已生成的半篇照样交给调用方（预览 / 复制都还算数）。 */
-  aborted: boolean;
-}
-
-/** 空范围的报错口径（入口本该置灰，这里兜底，绝不发空调用）。 */
-export class EmptyOutlineScopeError extends Error {
-  constructor() {
-    super('这个范围里还没有观点，先往大纲里加内容再生成草稿。');
-    this.name = 'EmptyOutlineScopeError';
-  }
-}
-
-/**
- * 生成文章草稿（流式）。onDelta 的形状照 llm/types 的 StreamHandlers，中断走 opts.signal：
- * abort 后不抛给调用方，而是把已累积的正文连同 aborted=true 返回。
- */
-export async function generateArticleDraft(
-  scope: ArticleDraftScope,
-  handlers: { onDelta?: (token: string, full: string) => void },
-  opts: { signal?: AbortSignal; deps?: ArticleDraftDeps } = {},
-): Promise<ArticleDraftResult> {
-  const deps = opts.deps ?? defaultDeps;
-  const context = await loadArticleDraftContext(scope, deps);
-  if (context.nodeCount === 0) throw new EmptyOutlineScopeError();
-
-  const messages: LlmMessage[] = [
-    { role: 'system', content: ARTICLE_DRAFT_SYSTEM_PROMPT },
-    { role: 'user', content: buildArticleDraftUserPrompt(context) },
-  ];
-
-  let full = '';
-  try {
-    const result = await deps.stream(
-      messages,
-      { onDelta: (token, acc) => { full = acc; handlers.onDelta?.(token, acc); } },
-      {
-        maxTokens: ARTICLE_DRAFT_MAX_TOKENS,
-        ...(opts.signal ? { signal: opts.signal } : {}),
-      },
-    );
-    return { text: result.content || full, aborted: false };
-  } catch (e) {
-    // 中止不是失败：半篇草稿照常返回，其他错误照抛给调用方上屏
-    if (isAbortError(e) || opts.signal?.aborted) return { text: full, aborted: true };
-    throw e;
-  }
 }
 
 // ── 写作执行器（write_article 的执行侧） ──────────────────────────────────────

@@ -37,6 +37,7 @@ export const useCanvasStore = create<CanvasStore>((set, get, api) => ({
   recentClusterId: null,
   pendingScrollMessageId: null,
   pendingFollowup: null,
+  pendingAgentMessage: null,
   pendingCitationJump: null,
   dedupRunning: 0,
   canvasNotice: null,
@@ -109,5 +110,5 @@ export const useCanvasStore = create<CanvasStore>((set, get, api) => ({
   ...createChangeMarksSlice(set, get, api),
   ...createArticlesSlice(set, get, api),
 
-  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, canvasNotice: null, pendingPlacementIds: new Set(), detailClusterId: null, activeClusterId: null, flashClusterIds: new Set(), changeMarkClusterIds: new Set(), latestOutlineChange: null, outlineAgentRunning: 0, articles: [] }),
+  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingAgentMessage: null, pendingCitationJump: null, dedupRunning: 0, canvasNotice: null, pendingPlacementIds: new Set(), detailClusterId: null, activeClusterId: null, flashClusterIds: new Set(), changeMarkClusterIds: new Set(), latestOutlineChange: null, outlineAgentRunning: 0, articles: [] }),
 }));

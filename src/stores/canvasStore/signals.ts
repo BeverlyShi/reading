@@ -5,6 +5,7 @@ type SignalsSlice = Pick<CanvasStore,
   | 'consumeFocus' | 'requestFocusCluster' | 'clearRecentCluster'
   | 'requestScrollToMessage' | 'consumeScrollToMessage'
   | 'requestFollowup' | 'consumeFollowup'
+  | 'requestAgentMessage' | 'consumeAgentMessage'
   | 'requestCitationJump' | 'consumeCitationJump'
   | 'beginDedup' | 'endDedup' | 'markPlacing' | 'unmarkPlacing'
   | 'showCanvasNotice' | 'dismissCanvasNotice'>;
@@ -20,6 +21,9 @@ export const createSignalsSlice: CanvasSlice<SignalsSlice> = (set) => ({
 
   requestFollowup: (nodeId, label) => set({ pendingFollowup: { nodeId, label } }),
   consumeFollowup: () => set({ pendingFollowup: null }),
+
+  requestAgentMessage: (text) => set({ pendingAgentMessage: { text } }),
+  consumeAgentMessage: () => set({ pendingAgentMessage: null }),
 
   requestCitationJump: (citation) => set({ pendingCitationJump: citation }),
   consumeCitationJump: () => set({ pendingCitationJump: null }),

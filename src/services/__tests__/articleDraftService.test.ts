@@ -1,15 +1,15 @@
 /**
- * articleDraftService.test.ts — 大纲 → 文章草稿（大纲 2.0 · 阶段 5）
+ * articleDraftService.test.ts — 大纲 → 文章
  *
  * 钉两件事：
  *   ① 上下文组装——章序 / 观点序 / 层级照大纲，材料双源（新表行与旧卡回退行都进），
  *      待整理区不进，范围外的语义关系被排除、范围内的每条只出现一次，超长走材料预算收口；
- *   ② 流式服务——拼装、中断（半篇照样交出去）、空范围不发调用。
+ *   ② 写作执行器——落库节流、终态、回执，以及「绝不上抛」。
  * 骨架档 / 详情档与 chatStream 全部走 deps 注入（同 outlineTools 测试的打桩口径）。
  */
 import { describe, it, expect, vi } from 'vitest';
 import {
-  ARTICLE_SAVE_INTERVAL_MS, EmptyOutlineScopeError, executeWriteArticle, generateArticleDraft,
+  ARTICLE_SAVE_INTERVAL_MS, executeWriteArticle,
   loadArticleDraftContext, MATERIAL_MAX_CHARS, MATERIAL_TOTAL_BUDGET,
   type ArticleDraftDeps, type WriteArticleDeps,
 } from '../articleDraftService';
@@ -126,69 +126,6 @@ describe('上下文组装', () => {
   });
 });
 
-describe('流式生成', () => {
-  const streamOf = (chunks: string[], opts: { abortAt?: number } = {}) =>
-    async (_messages: LlmMessage[], handlers: StreamHandlers, o: { signal?: AbortSignal }): Promise<ChatResult> => {
-      let full = '';
-      for (const [i, chunk] of chunks.entries()) {
-        if (opts.abortAt === i) throw new DOMException('Aborted', 'AbortError');
-        full += chunk;
-        handlers.onDelta?.(chunk, full);
-        void o;
-      }
-      return { content: full, finishReason: 'stop' };
-    };
-
-  it('逐段拼装：onDelta 累积值与返回正文一致', async () => {
-    const seen: string[] = [];
-    const result = await generateArticleDraft(
-      { topicId: 't1' },
-      { onDelta: token => seen.push(token) },
-      { deps: deps({ stream: streamOf(['## 睡眠债\n', '补觉救不回来。']) }) },
-    );
-
-    expect(seen).toEqual(['## 睡眠债\n', '补觉救不回来。']);
-    expect(result).toEqual({ text: '## 睡眠债\n补觉救不回来。', aborted: false });
-  });
-
-  it('中断：半篇草稿照样交出去，不上抛 AbortError', async () => {
-    const result = await generateArticleDraft(
-      { topicId: 't1' },
-      {},
-      { deps: deps({ stream: streamOf(['## 睡眠债\n', '这段不会到'], { abortAt: 1 }) }) },
-    );
-
-    expect(result).toEqual({ text: '## 睡眠债\n', aborted: true });
-  });
-
-  it('系统 prompt 与用户 prompt 各一条，长输出上限已给', async () => {
-    let sent: LlmMessage[] = [];
-    let maxTokens: number | undefined;
-    await generateArticleDraft({ topicId: 't1' }, {}, {
-      deps: deps({
-        stream: async (messages, _h, o) => {
-          sent = messages;
-          maxTokens = o.maxTokens;
-          return { content: '正文', finishReason: 'stop' };
-        },
-      }),
-    });
-
-    expect(sent.map(m => m.role)).toEqual(['system', 'user']);
-    expect(sent[0].content).toContain('结构只由大纲决定');
-    expect(sent[1].content).toContain('第一章：睡眠债');
-    expect(maxTokens).toBe(8192);
-  });
-
-  it('空范围：抛错且不发起模型调用', async () => {
-    const stream = vi.fn();
-    await expect(generateArticleDraft({ topicId: 't1', islandId: '不存在' }, {}, {
-      deps: deps({ stream }),
-    })).rejects.toBeInstanceOf(EmptyOutlineScopeError);
-    expect(stream).not.toHaveBeenCalled();
-  });
-});
-
 describe('写作执行器 executeWriteArticle', () => {
   const ARTICLE: CanvasArticle = {
     id: 'a1', topicId: 't1', islandId: '', title: '整份大纲', content: '',
@@ -238,8 +175,13 @@ describe('写作执行器 executeWriteArticle', () => {
 
   it('单章范围：标题与回执都用那一章的标题，写作指示进 user prompt', async () => {
     let sent: LlmMessage[] = [];
+    let maxTokens: number | undefined;
     const { injected } = writeDeps({
-      stream: async messages => { sent = messages; return { content: '正文', finishReason: 'stop' }; },
+      stream: async (messages, _h, o) => {
+        sent = messages;
+        maxTokens = o.maxTokens;
+        return { content: '正文', finishReason: 'stop' };
+      },
     });
 
     const receipt = await executeWriteArticle(
@@ -247,8 +189,11 @@ describe('写作执行器 executeWriteArticle', () => {
     );
 
     expect(receipt.scopeLabel).toBe('第二章：策略');
+    // 系统侧写作契约 + 用户侧取材各一条，长输出上限已给
+    expect(sent.map(m => m.role)).toEqual(['system', 'user']);
     expect(sent[0].content).toContain('写作指示');
     expect(sent[1].content).toContain('口语化一点');
+    expect(maxTokens).toBe(8192);
   });
 
   it('落库按秒节流：一秒内的增量只发事件不落库，跨过间隔才写一次', async () => {

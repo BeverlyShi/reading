@@ -37,6 +37,8 @@ export interface CanvasStore {
   pendingScrollMessageId: string | null;
   /** 待左栏对话发起「深入追问」的锚点（S5 BEV-132：画布节点「深入追问」→ 对话）。ChatPanel 消费后 consumeFollowup 清空 */
   pendingFollowup: { nodeId: string; label: string } | null;
+  /** 待 Agent 面板代发的一条用户消息（画布「生成文章」等快捷入口触发）。ChatPanel 消费后 consumeAgentMessage 清空 */
+  pendingAgentMessage: { text: string } | null;
   /** BEV-244：待嵌入阅读面板执行的「进原书这一处」引用跳转。ReaderPage ready 后消费并清空。 */
   pendingCitationJump: Citation | null;
   /** BEV-207：正在跑去重的并发数（>0 时画布顶部出「正在识别重复…」状态条）。自动/手动两条流程共用，用计数避免并发误关。 */
@@ -95,6 +97,10 @@ export interface CanvasStore {
   requestFollowup: (nodeId: string, label: string) => void;
   /** 消费追问信号：ChatPanel 接入锚点态后清空 */
   consumeFollowup: () => void;
+  /** 画布侧请求 Agent 面板以用户身份发一条消息（能力归 agent，画布按钮只是快捷方式） */
+  requestAgentMessage: (text: string) => void;
+  /** 消费代发信号：ChatPanel 发出（或因在飞的一轮而放弃）后清空 */
+  consumeAgentMessage: () => void;
   /** 请求嵌入阅读面板跳转到引用原文处（BEV-244 进原书这一处）。ReaderPage ready 后消费 */
   requestCitationJump: (citation: Citation) => void;
   /** 消费引用跳转信号：ReaderPage 跳转后清空 */
