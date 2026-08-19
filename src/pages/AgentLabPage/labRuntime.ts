@@ -1,17 +1,21 @@
 /**
- * AgentLabPage/labRuntime.ts — 【dev-only】Lab 跑一次生产 agent 循环的装配（纯模块，不依赖 React）
+ * AgentLabPage/labRuntime.ts — 【dev-only】Skill Lab 跑一次生产 agent 循环的装配（纯模块，不依赖 React）
  *
  * Lab 从「平行实现」改成「生产管线的观测壳」：循环、护栏、工具执行、出口校验、收尾链全部用
- * src/services/agentV2/ 下的生产模块，本文件只做三件事——
- *  1. 把 Lab 面板的输入装配成冻结任务包（生产口径下直接走生产的 buildAgentRunPlan，
- *     两侧同一个函数，装配不可能漂移；关掉生产口径才用面板直给的政策位另拼一份）；
+ * src/services/agentV2/ 下的生产模块，本文件只做四件事——
+ *  1. 把 Lab 面板的输入装配成冻结任务包（直接走生产的 buildAgentRunPlan，两侧同一个函数，
+ *     装配不可能漂移）；提炼试跑另有一条入口（buildLabExtractionPlan），把点击入口那份
+ *     提炼载荷与大纲上下文照生产口径冻进包里；
  *  2. 给工具执行器注入**内存版登记簿**：Lab 是实验台，不往真 DB 写研究会话，但别名分配语义
  *     必须与登记簿一致（同 candidateRef 幂等回原别名，新 candidateRef 取 MAX+1）——否则
  *     Lab 里看到的 src_N 与生产不是一回事，测评结论就不可迁移；
- *  3. 循环结束后接生产收尾链（finalizeAgentAnswer），让 Lab 看得到「模型写的引用 → 晋升 →
+ *  3. 提炼试跑时把写大纲那件工具换成**演练桩**：只跑校验与风险重算两步纯函数，不落库、
+ *     不执行，回执与真提交同形状——模型照常收尾，画布一个字节都不变；
+ *  4. 循环结束后接生产收尾链（finalizeAgentAnswer），让 Lab 看得到「模型写的引用 → 晋升 →
  *     用户看到的角标」这条链上每一环的损耗。
  *
- * 检索 / 联网 / 读页用的是真服务（productionToolRuntimeDeps 的那三项），只有登记簿是桩。
+ * 检索 / 联网 / 读页 / 读大纲用的是真服务（productionToolRuntimeDeps 的那几项），
+ * 只有登记簿与写大纲是桩。
  */
 
 import {
@@ -21,14 +25,13 @@ import {
   type AgentRunEvent,
   type AgentRunResult,
 } from '@/services/agentV2/agent/agentDriver';
-import {
-  assembleTaskPacket,
-  type AgentBookRef,
-  type AgentEnvironment,
-  type AgentQaPair,
-  type FrozenTaskPacket,
+import type {
+  AgentBookRef,
+  AgentOutlineContext,
+  AgentQaPair,
+  FrozenTaskPacket,
 } from '@/services/agentV2/agent/contextAssembly';
-import { AGENT_SYSTEM_PROMPT_TEMPLATE, buildAgentSystemPrompt } from '@/services/agentV2/agent/agentSystemPrompt';
+import { buildAgentSystemPrompt } from '@/services/agentV2/agent/agentSystemPrompt';
 import { buildAgentRunPlan, webAllowedFor, type AgentRunPlan } from '@/services/agentV2/agent/runPlan';
 import { DEFAULT_AGENT_LIMITS, type AgentLimits } from '@/services/agentV2/agent/limits';
 import { AGENT_MODEL_STREAM_CONFIG } from '@/services/agentV2/agent/modelConfig';
@@ -44,24 +47,56 @@ import {
   type SourceConstraint,
 } from '@/services/agentV2/protocol';
 import { formatCurrentDateLine } from '@/services/agentV2/currentDate';
+import {
+  OP_LABEL_CN, normalizeChangePlan, planIdOf,
+  type CanvasChangeOpType, type CanvasChangePlanOperation,
+} from '@/services/canvas/changePlan';
+import { recomputePlanRisk } from '@/services/canvas/changePlanRisk';
+import { refKindOf, validateChangePlan } from '@/services/canvas/changePlanValidate';
+import { loadOutlineSnapshot } from '@/services/canvas/changeSetStore';
+import type { ChangeOpOutcome, ChangePlanResult } from '@/services/canvas/changeSetExecutor';
+import type { OutlineDigest, OutlineSkeleton } from '@/services/canvas/outlineRead';
+
+/**
+ * 提炼试跑的演练模式。写大纲那件工具换成只算不写的桩，读大纲两件仍走真服务（只读，安全）。
+ */
+export interface LabOutlineDryRun {
+  /** Lab 合成对话的消息 id 全集（sourceMessageIds 验真的取值域，同生产 loadSessionMessageIds） */
+  sessionMessageIds: string[];
+}
 
 /**
  * Lab 的工具依赖：外部 IO 全走生产实现，只有登记簿三件套换成内存桩。三件必须整组替换——
  * 少替一件（历史上漏的是 upgradeCandidateSnapshot）就会落回真 SQLite，而 Lab 会话在库里
  * 没有行，读页升级失败后回落幂等短路，抓到的全文被丢掉。
+ *
+ * 给了演练模式再多替两件（写大纲 + 消息 id 全集）：**只替换、不新增键**，Lab 与生产的依赖
+ * 键集必须一直相等，否则「Lab 少接了一件工具」这种漏装配没有任何一处会报错。
  */
-export function buildLabToolDeps(registry: InMemoryRegistry): ToolRuntimeDeps {
-  return { ...productionToolRuntimeDeps, ...registry.toolDeps };
+export function buildLabToolDeps(
+  registry: InMemoryRegistry,
+  dryRun?: LabOutlineDryRun,
+): ToolRuntimeDeps {
+  const deps: ToolRuntimeDeps = { ...productionToolRuntimeDeps, ...registry.toolDeps };
+  if (!dryRun) return deps;
+  return {
+    ...deps,
+    submitChangePlan: input => dryRunSubmitChangePlan(input),
+    // Lab 的对话是合成的，库里没有对应的消息行；消息归属验真按「必过」处理（页面横幅照实说明）
+    loadSessionMessageIds: async () => dryRun.sessionMessageIds,
+  };
 }
 
 /**
- * 生产口径下被锁死的三个值。页面只读这里，对拍测试也只钉这里——同一个「生产值」在页面里
+ * 生产口径下被锁死的两个值。页面只读这里，对拍测试也只钉这里——同一个「生产值」在页面里
  * 再写一遍，改生产常量时就必然漏掉一处，而漏掉的那处不会报错，只会让 Lab 悄悄测的是别的东西。
+ *
+ * 整份模板下线（Lab 不再编辑 system prompt 模板，只调 skill 文本）之后这里不再冻结模板：
+ * 跑的恒是生产模板，没有第二种可能，留一位死配置只会让人以为它还有开关。
  */
 export const LAB_PRODUCTION_PARITY = {
   thinking: AGENT_MODEL_STREAM_CONFIG.thinking,
   limits: DEFAULT_AGENT_LIMITS,
-  promptTemplate: AGENT_SYSTEM_PROMPT_TEMPLATE,
 } as const;
 
 /**
@@ -125,7 +160,7 @@ function labScopePlan(books: AgentBookRef[], webAllowed: boolean) {
   };
 }
 
-/** 两种装配口径的共同输入 */
+/** 装配口径的共同输入 */
 export interface LabPlanInput {
   question: string;
   books: AgentBookRef[];
@@ -144,6 +179,8 @@ export function buildLabProductionPlan(
   input: LabPlanInput & {
     sourceConstraintMode: SourceConstraint['mode'];
     focus?: AgentFocus;
+    /** 大纲上下文（提炼试跑才有）：政策位 outlineAllowed / extractionTurn 由组装层从它派生 */
+    outline?: AgentOutlineContext;
   },
 ): AgentRunPlan {
   return buildAgentRunPlan({
@@ -155,52 +192,162 @@ export function buildLabProductionPlan(
     ...(input.lastQaPair ? { lastQaPair: input.lastQaPair } : {}),
     ...labScopePlan(input.books, webAllowedFor(input.sourceConstraintMode)),
     sourceConstraintMode: input.sourceConstraintMode,
+    ...(input.outline ? { outline: input.outline } : {}),
+    researchSessionId: input.researchSessionId,
+    conversationId: input.conversationId,
+  });
+}
+
+// ── 提炼试跑 ───────────────────────────────────────────────────────────────────
+
+/**
+ * Lab 合成的那条「被提炼的回答」的消息 id。生产里它是真消息行的 id（提炼载荷指着它，
+ * 变更计划的 sourceMessageIds 也抄它）；Lab 的对话是用户粘的一段文本，没有库内的行，
+ * 所以给一个固定的合成 id，让整条链上「谁是来源」这件事仍然说得通。
+ */
+export const LAB_SAMPLE_MESSAGE_ID = 'agent-lab:sample';
+
+export interface LabExtractionInput {
+  /** 目标研究主题（projects.id）：模型自报的一律不采信，工具执行器按它判 topic_mismatch */
+  topicId: string;
+  /** 主题名，只用于环境线索那一句（同生产 workspace 入口） */
+  topicName: string;
+  /** 用户粘进来的对话样本（要提炼的问答内容） */
+  sample: string;
+  books: AgentBookRef[];
+  /** 现场读到的大纲摘要 / 骨架；读不到即缺省（同生产 outlineContextFor 的降级口径） */
+  digest?: OutlineDigest;
+  skeleton?: OutlineSkeleton;
+  researchSessionId: string;
+  conversationId: string;
+}
+
+/**
+ * 提炼轮那条用户消息。措辞照生产入口（ChatPanel/extractionEntry.extractionEntryForMessage），
+ * 只把那 40 字摘要换成样本原文——生产那句里的摘要只为指认「哪一条」，正文靠会话历史与
+ * sourceMessageIds 回查得到，而 Lab 没有真会话，样本不嵌进这句话模型就看不到要提炼什么。
+ */
+export function labExtractionText(sample: string): string {
+  return `请把这条回答提炼到画布：「${sample.trim()}」`;
+}
+
+/**
+ * 提炼试跑的装配：走的还是 buildLabProductionPlan（同一个 buildAgentRunPlan），只是多冻一份
+ * 大纲上下文——`outlineAllowed` / `extractionTurn` 两个政策位都由组装层从它派生，Lab 不自己
+ * 摆开关（摆一个就等于在这里另立一套判据）。
+ *
+ * candidates 一律缺省：那是冻结时的向量召回，Lab 不跑它——「没找到相似观点」与「没查过」
+ * 是两件事，编一个空数组会被模型当成系统已经替它查过重（同 outlineContextFor 的注释）。
+ */
+export function buildLabExtractionPlan(input: LabExtractionInput): AgentRunPlan {
+  const outline: AgentOutlineContext = {
+    topicId: input.topicId,
+    ...(input.digest ? { digest: input.digest } : {}),
+    ...(input.skeleton ? { skeleton: input.skeleton } : {}),
+    // 点击入口冻结的提炼载荷，形状同 ChatPanel/extractionEntry 的 OutlineExtractionEntry
+    extraction: { topicId: input.topicId, sourceMessageIds: [LAB_SAMPLE_MESSAGE_ID] },
+  };
+  return buildLabProductionPlan({
+    question: labExtractionText(input.sample),
+    books: input.books,
+    // 生产的提炼入口都在主题工作台里点，环境线索照那一档来
+    ...(() => {
+      const focus = buildLabFocus({ kind: 'workspace', topicName: input.topicName, books: input.books });
+      return focus ? { focus } : {};
+    })(),
+    // 提炼轮没有来源约束（用户没在对话里显式说「只看书」），同生产缺省档
+    sourceConstraintMode: 'none',
+    outline,
     researchSessionId: input.researchSessionId,
     conversationId: input.conversationId,
   });
 }
 
 /**
- * 自由模式装配：两个政策位由面板直给（生产恒推 softBookPreference=false，这里能开着做对照
- * 测评），环境线索按单书阅读器口径伪造——生产的三态由 runPlan.environmentFromFocus 从冻结
- * 焦点派生，Lab 没有焦点，这里只保证 {{environment}} 不漏成字面量。
+ * 写大纲的演练桩：**只跑生产那两步纯函数**（校验 → 风险重算），不落 ChangeSet、不执行、
+ * 不碰画布，再把结果合成为与真提交同形状的回执。
+ *
+ * 为什么要走真校验而不是一律返回成功：提炼 skill 调不调得动这件工具、id 抄没抄对、版本号
+ * 填没填对，全靠驳回回执才看得见——桩一律放行的话，Lab 里跑得最漂亮的那份 skill 到了生产
+ * 会被整批驳回。快照走真库（只读），所以驳回的原因与生产逐字同源。
+ *
+ * 与生产的唯一差别是「写」这一步没发生：executed 里那些 createdId 是当场编的（真提交时
+ * 由执行器预分配后落库），本次运行里模型再拿它去 read_outline 是查不到的——页面顶部那条
+ * 常驻横幅说的就是这件事。
  */
-export function buildLabFreePlan(
-  input: LabPlanInput & { webAllowed: boolean; softBookPreference: boolean },
-): AgentRunPlan {
-  const packet = assembleTaskPacket({
-    question: input.question,
-    books: input.books,
-    libraryIndex: input.books,
-    environment: labEnvironment(input.books),
-    ...(input.lastQaPair ? { lastQaPair: input.lastQaPair } : {}),
-    ...labScopePlan(input.books, input.webAllowed),
-    policy: { webAllowed: input.webAllowed },
-    researchSessionId: input.researchSessionId,
-    conversationId: input.conversationId,
-  });
-  return { packet, softBookPreference: input.softBookPreference };
-}
+async function dryRunSubmitChangePlan(input: {
+  plan: Parameters<NonNullable<ToolRuntimeDeps['submitChangePlan']>>[0]['plan'];
+  sessionMessageIds: string[];
+}): Promise<ChangePlanResult> {
+  const plan = normalizeChangePlan(input.plan);
+  const planId = planIdOf(plan);
+  const snapshot = await loadOutlineSnapshot(plan.topicId);
+  // 消息归属按「必过」处理：Lab 的对话是合成的，计划圈的那几条本就不在库里，
+  // 拿它当驳回理由只会把每一次试跑都堵死在同一处，而那一处恰恰不是要测的东西
+  const sessionMessageIds = [...new Set([...input.sessionMessageIds, ...plan.sourceMessageIds])];
 
-/** 面板上只有「选中的书」这一个环境信号，按单书阅读器口径拼（只在自由模式生效） */
-export function labEnvironment(books: AgentBookRef[]): AgentEnvironment {
-  const book = books[0];
-  if (!book) return { kind: 'bookshelf' };
+  const validation = validateChangePlan(plan, snapshot, { sessionMessageIds });
+  if (!validation.ok) {
+    return {
+      planId,
+      status: 'rejected',
+      executed: [],
+      pending: [],
+      rejected: validation.rejections,
+      summary: `本次没有写入任何内容：计划被整批驳回（${validation.rejections.length} 处问题）。`,
+      outlineVersion: validation.currentVersion,
+      duplicate: false,
+    };
+  }
+
+  const risk = recomputePlanRisk(plan, snapshot, validation.refKinds);
+  const outcomes = plan.operations.map((operation, seq): ChangeOpOutcome => ({
+    seq,
+    op: operation.op,
+    risk: risk.ops[seq].risk,
+    reason: operation.reason,
+    riskNote: risk.ops[seq].note,
+    ...(operation.ref ? { ref: operation.ref } : {}),
+    // 新建类操作在真提交时会拿到预分配的真实 id；演练里当场编一个，回执形状才不缺一块
+    ...(refKindOf(operation.op) ? { createdId: crypto.randomUUID() } : {}),
+    ...(operation.targetId ? { targetId: operation.targetId } : {}),
+  }));
+  // 整批一个去向：任一高风险即全份转待确认（同 submitChangePlan 的 risk.overall 判据）
+  const awaiting = risk.overall === 'high';
   return {
-    kind: 'reader',
-    bookTitle: book.title,
-    bookId: book.bookId,
-    ...(book.author ? { author: book.author } : {}),
+    planId,
+    status: awaiting ? 'awaiting_confirm' : 'applied',
+    executed: awaiting ? [] : outcomes,
+    pending: awaiting ? outcomes : [],
+    rejected: [],
+    summary: dryRunSummary(plan.operations, awaiting),
+    outlineVersion: snapshot.outlineVersion,
+    duplicate: false,
   };
 }
 
+/** 变更摘要，措辞同 changeSetExecutor.summarize（那个是私有的，这里只能照抄同一套口径）。 */
+function dryRunSummary(operations: CanvasChangePlanOperation[], awaiting: boolean): string {
+  const counts = new Map<string, number>();
+  for (const operation of operations) {
+    counts.set(operation.op, (counts.get(operation.op) ?? 0) + 1);
+  }
+  const lines = [...counts.entries()].map(
+    ([opType, n]) => `${OP_LABEL_CN[opType as CanvasChangeOpType] ?? opType} ${n} 项`,
+  );
+  const head = awaiting ? '以下变更影响既有内容，等待确认' : '已更新大纲';
+  return [head, ...lines].join('\n');
+}
+
 export interface LabRunInput {
-  /** 已装配好的运行计划（生产口径 / 自由模式各自的装配函数产出） */
+  /** 已装配好的运行计划（buildLabProductionPlan / buildLabExtractionPlan 产出） */
   plan: AgentRunPlan;
-  /** 面板里当前生效的模板（生产口径下即生产模板本身） */
-  promptTemplate: string;
+  /** 跑的模板；缺省即生产模板本身（页面不再有模板编辑口，只有对拍测试显式传） */
+  promptTemplate?: string;
   /** 面板里当前生效的提炼纪律段；不给即用生产的那一段（同一条管道，Lab 才测得到纪律段改动） */
   promptOutlineSection?: string;
+  /** 提炼试跑的演练模式：写大纲只算不写（不给即写大纲走生产执行器） */
+  outlineDryRun?: LabOutlineDryRun;
   thinking: boolean;
   limits: AgentLimits;
   /** 收尾链的来源约束：与装配用的那一个同源，收口链才和生产判一样的 source_forbidden */
@@ -232,7 +379,7 @@ export async function runLabAgent(input: LabRunInput): Promise<LabRunOutput> {
   const systemPrompt = buildAgentSystemPrompt(packet, {
     currentDateLine: input.currentDateLine ?? formatCurrentDateLine(),
     softBookPreference,
-    template: input.promptTemplate,
+    ...(input.promptTemplate ? { template: input.promptTemplate } : {}),
     ...(input.promptOutlineSection ? { outlineSection: input.promptOutlineSection } : {}),
   });
 
@@ -248,8 +395,12 @@ export async function runLabAgent(input: LabRunInput): Promise<LabRunOutput> {
       libraryIndex: packet.libraryIndex,
       policy: packet.policy,
       importGrant: packet.importGrant,
+      // 同生产装配（appEntryV2Assembly.ts）：会话 id 与目标主题只能由接线层给，
+      // 少给 outlineTopicId，大纲三件工具一调就是 outline_unavailable
+      conversationId: packet.conversationId,
+      ...(packet.outline ? { outlineTopicId: packet.outline.topicId } : {}),
     },
-    buildLabToolDeps(registry),
+    buildLabToolDeps(registry, input.outlineDryRun),
   );
 
   const result = await runAgentLoop(packet, {
