@@ -45,7 +45,7 @@
       },
       "assetProtocol": {
         "enable": true,
-        "scope": []
+        "scope": ["$APPDATA/article_images/**"]
       }
     }
   },

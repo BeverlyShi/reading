@@ -4,6 +4,7 @@ use sqlx::{Acquire, Row};
 use tauri::State;
 use tauri_plugin_sql::{DbInstances, DbPool};
 
+mod article_images;
 mod extension_server;
 pub mod fts;
 mod preview;
@@ -1765,6 +1766,7 @@ pub fn run() {
             zhihu_fetch_run,
             zhihu_fetch_close,
             extension_server::get_extension_import_token,
+            article_images::download_article_image,
             transcribe::transcribe_media,
             transcribe::transcribe_remote,
             transcribe::write_transcript_cleanup,

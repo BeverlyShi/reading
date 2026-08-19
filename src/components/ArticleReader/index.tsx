@@ -9,6 +9,7 @@ import { THEME_COLORS } from '@/hooks/useEpub';
 import { isTauri } from '@/services/env';
 import { appFetch } from '@/services/httpClient';
 import { sanitizeArticleHtml } from '@/services/htmlSanitize';
+import { hasRemoteImages, localizeArticleImages } from '@/services/articleImageService';
 
 function plainTextToHtml(text: string): string {
   const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean);
@@ -63,6 +64,10 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
         // Plain text fallback: merge short lines into proper paragraphs
         const asHtml = raw.includes('<') ? raw : plainTextToHtml(raw);
         setHtml(sanitizeArticleHtml(asHtml));
+        // 图片本地化补跑：正文里还有外链图就再抓一次（幂等，改写结果下次打开生效）
+        if (hasRemoteImages(asHtml)) {
+          void localizeArticleImages(book.id, book.sourceUrl);
+        }
       }).catch(() => {
         if (!cancelled) setHtml('');
       }).finally(() => {
@@ -70,7 +75,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
       });
 
       return () => { cancelled = true; };
-    }, [book.id]);
+    }, [book.id, book.sourceUrl]);
 
     // ── Intercept link clicks → open in system browser ────────────────────────
     useEffect(() => {

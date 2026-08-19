@@ -190,6 +190,20 @@ export async function updateArticleContent(
   );
 }
 
+/**
+ * 只替换正文（图片本地化改写 src 用）。不动标题、不触发重索引——改的只是图片地址，
+ * 文本内容与旧索引一致。
+ */
+export async function updateArticleRawText(bookId: string, rawText: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute(
+    `INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)
+     ON CONFLICT(book_id) DO UPDATE SET raw_text = excluded.raw_text`,
+    [bookId, rawText],
+  );
+}
+
 export async function importBook(
   source: ParseSource,
   onStatsReady?: (bookId: string, totalChars: number) => void,

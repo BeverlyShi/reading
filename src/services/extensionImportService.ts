@@ -14,6 +14,7 @@ import { isTauri } from './env';
 import { findBookBySourceUrl, updateArticleContent } from './bookService';
 import { sanitizeArticleHtml } from './htmlSanitize';
 import { ensureBookIndexed, resetBookIndex } from './indexingService';
+import { localizeArticleImages } from './articleImageService';
 import { clampTitle } from '@/utils/titleUtils';
 import { useBookStore } from '@/stores/bookStore';
 import type { ExtensionPayload } from './parsers/base';
@@ -73,6 +74,8 @@ export async function handleExtensionImport(raw: unknown): Promise<ExtensionImpo
       return 'ignored';
     }
     console.log(`[extensionImport] 已新建《${result?.book?.title ?? payload.title}》`);
+    // 图片本地化 fire-and-forget：失败不影响导入，打开阅读器时还会补跑
+    if (result?.book?.id) void localizeArticleImages(result.book.id, payload.url);
     return 'created';
   }
 
@@ -85,6 +88,7 @@ export async function handleExtensionImport(raw: unknown): Promise<ExtensionImpo
   void ensureBookIndexed({ ...existing, title }).catch(err =>
     console.warn('[extensionImport] 重复导入后重索引异常:', err),
   );
+  void localizeArticleImages(existing.id, payload.url);
   console.log(`[extensionImport] 已更新《${title}》（同 URL 重存）`);
   return 'updated';
 }
