@@ -23,10 +23,6 @@ export interface ProviderInput {
   softBookPreference: boolean;
   /** 调用方直接给出的 system prompt（Lab 面板测评时传）；给出即不再套生产模板 */
   systemPromptOverride?: string;
-  /** Lab 面板的自定义模板；仅在没有 systemPromptOverride 时生效 */
-  systemPromptTemplate?: string;
-  /** Lab 面板的自定义提炼纪律段；同上，且「本轮有没有大纲工具」的门控不受它影响 */
-  systemPromptOutlineSection?: string;
 }
 
 /**
