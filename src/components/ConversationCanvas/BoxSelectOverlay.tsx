@@ -1,45 +1,52 @@
 /**
- * BoxSelectOverlay —— 框选的全部浮层 chrome（BEV-333 · 框选定稿 PR1）
+ * BoxSelectOverlay —— 框选的浮层 chrome（BEV-333 · 框选定稿 PR1）
  *
- * ① 右上「框选」按钮（一次性模式开关，武装态高亮 + 顶部提示条）；
+ * ① 武装态顶部提示条；
  * ② 拖框中的选框矩形（accent 描边 + 淡底）；
  * ③ 方案 A 贴边工具条（选区上沿居中）：已选计数 + 「成簇 / 删除 / 取消」。
+ * 「框选」按钮本身拆成 BoxSelectButton（无定位、纯视觉），由 CanvasInner 的右上工具行摆位。
  * 纯展示组件：状态与回调全部来自 useBoxSelect，经 CanvasInner 注入。
  */
 import { BoxSelect, FolderPlus, Trash2, X } from 'lucide-react';
 import type { BoxSelectResult } from './hooks/useBoxSelect';
 
+/** 右上工具行里的「框选」按钮（一次性模式开关）；定位交给容器，这里只管视觉。 */
+export function BoxSelectButton({ armed, setArmed }: {
+  armed: boolean;
+  setArmed: (v: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      title={armed ? '框选中：拖拽圈选，Esc 退出' : '框选（或按住 Shift 拖拽）'}
+      onClick={() => setArmed(!armed)}
+      className={
+        'flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium shadow-sm backdrop-blur transition-colors ' +
+        (armed
+          ? 'border-[var(--canvas-accent)] bg-[var(--canvas-accent)] text-white'
+          : 'border-[var(--canvas-node-bd)] bg-background/90 text-foreground hover:bg-accent')
+      }
+    >
+      <BoxSelect className="h-3.5 w-3.5" strokeWidth={1.75} /> 框选
+    </button>
+  );
+}
+
 export function BoxSelectOverlay(props: {
   enabled: boolean;
   armed: boolean;
-  setArmed: (v: boolean) => void;
   marquee: { x: number; y: number; w: number; h: number } | null;
   result: BoxSelectResult | null;
   clearResult: () => void;
   confirmFormCluster: () => void;
   confirmBatchDelete: () => void;
 }) {
-  const { enabled, armed, setArmed, marquee, result, clearResult, confirmFormCluster, confirmBatchDelete } = props;
+  const { enabled, armed, marquee, result, clearResult, confirmFormCluster, confirmBatchDelete } = props;
   if (!enabled) return null;
   const noteCount = result?.noteClusterIds.length ?? 0;
 
   return (
     <>
-      {/* 右上「框选」按钮：一次性模式（大纲药丸在 right-3，本按钮居其左） */}
-      <button
-        type="button"
-        title={armed ? '框选中：拖拽圈选，Esc 退出' : '框选（或按住 Shift 拖拽）'}
-        onClick={() => setArmed(!armed)}
-        className={
-          'absolute right-24 top-3 z-30 flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium shadow-sm backdrop-blur transition-colors ' +
-          (armed
-            ? 'border-[var(--canvas-accent)] bg-[var(--canvas-accent)] text-white'
-            : 'border-[var(--canvas-node-bd)] bg-background/90 text-foreground hover:bg-accent')
-        }
-      >
-        <BoxSelect className="h-3.5 w-3.5" strokeWidth={1.75} /> 框选
-      </button>
-
       {/* 武装态提示条 */}
       {armed && !marquee && (
         <div className="pointer-events-none absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-xl border border-[var(--canvas-node-bd)] bg-background/90 px-3.5 py-1.5 text-[13px] font-medium text-[var(--canvas-accent-title)] shadow-sm backdrop-blur">

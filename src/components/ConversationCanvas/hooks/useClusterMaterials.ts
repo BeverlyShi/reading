@@ -2,7 +2,7 @@
  * useClusterMaterials —— 画布卡片的材料取数（大纲 2.0 · 阶段 3b）
  *
  * 一次批量取本镜头全部材料（canvas_materials，内容是归纳后的短文本），按簇归集。
- * 两条内容源并存，取数口径与研究侧栏（OutlinePanel）逐字一致：
+ * 两条内容源并存：
  *  ① canvas_materials 有行 → 用它；
  *  ② 没有行的**存量旧卡** → 回退 `legacyMaterialsOf`（材料正文仍散在节点详情里）。
  * 阶段 5 删旧链路时不删这条回退：存量旧卡永远走它，没有迁移计划。

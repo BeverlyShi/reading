@@ -12,7 +12,6 @@ describe('BoxSelectOverlay · 方案 A 工具条', () => {
       <BoxSelectOverlay
         enabled
         armed={false}
-        setArmed={vi.fn()}
         marquee={null}
         result={{
           noteClusterIds: ['cluster-a', 'cluster-b'],
