@@ -94,6 +94,13 @@
   }
 }
 
+/* 生成文章：产出物范围框只是一层视觉说明，整个节点壳一律不接指针事件。
+   React Flow 只要接了 onNodeClick 就给每个节点壳写死 pointer-events:all，
+   而这个框罩住整座岛——不在这里关掉，岛头的改名 / pin / 章序按钮全会被它吞掉。 */
+.react-flow__node-articleScopeFrame {
+  pointer-events: none;
+}
+
 /* BEV-333 卡片拖动：原卡半透明（drag-src）+ 目标高亮（drop-target） */
 .canvas-drag-src {
   opacity: 0.35;

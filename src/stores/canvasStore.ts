@@ -9,6 +9,7 @@
 
 import { create } from 'zustand';
 import * as svc from '@/services/canvasService';
+import { loadArticles } from '@/services/canvas/articles';
 import type { CanvasStore } from './canvasStore/types';
 import { createSignalsSlice } from './canvasStore/signals';
 import { createEdgesSlice } from './canvasStore/edges';
@@ -19,6 +20,7 @@ import { createMergeSlice } from './canvasStore/merge';
 import { createStructureSlice } from './canvasStore/structure';
 import { createOutlineEditSlice } from './canvasStore/outlineEdit';
 import { createChangeMarksSlice } from './canvasStore/changeMarks';
+import { createArticlesSlice } from './canvasStore/articles';
 
 export type { CanvasStore } from './canvasStore/types';
 
@@ -47,6 +49,7 @@ export const useCanvasStore = create<CanvasStore>((set, get, api) => ({
   changeMarkClusterIds: new Set<string>(),
   latestOutlineChange: null,
   outlineAgentRunning: 0,
+  articles: [],
   loadScope: async (scope) => {
     const key = svc.scopeKey(scope);
     set({ loading: true, scope });
@@ -57,8 +60,10 @@ export const useCanvasStore = create<CanvasStore>((set, get, api) => ({
     if (get().pendingPlacementIds.size === 0) {
       await svc.deleteEmptyIslands(scope).catch(e => console.warn('[canvas] 清理空岛失败:', e));
     }
-    const [data, loadedIslands, mergeDups, pendingSuggestions] = await Promise.all([
+    // 产出物只有研究主题才有（生成文章的范围就是大纲）：book 镜头连读都不读，直接置空
+    const [data, loadedIslands, mergeDups, pendingSuggestions, articles] = await Promise.all([
       svc.loadScope(scope), svc.loadIslands(scope), svc.loadMergeDupBlocks(scope), svc.loadPendingSuggestions(scope),
+      scope.kind === 'project' ? loadArticles(scope.id) : Promise.resolve([]),
     ]);
     // 大纲 2.0：章节顺序事实源 = order_index。存量岛（order_index 为空）在此按现坐标序补写一次，
     // 补写后顺序与翻转前一模一样；幂等（全部已有值时零写入）。失败不阻断加载（顺序退回坐标兜底）。
@@ -67,7 +72,7 @@ export const useCanvasStore = create<CanvasStore>((set, get, api) => ({
     // 防止并发切换（切书/切项目）时旧数据覆盖：只有仍是当前 scope（按 scope 键比对）才写入
     const cur = get().scope;
     if (cur && svc.scopeKey(cur) === key) {
-      set({ clusters: data.clusters, islands, nodes: data.nodes, edges: data.edges, mergeDups, pendingSuggestions, loading: false });
+      set({ clusters: data.clusters, islands, nodes: data.nodes, edges: data.edges, mergeDups, pendingSuggestions, articles, loading: false });
       // 大纲 2.0：Agent 变更标记随镜头一起回来（跨会话可恢复的那一半——重开画布仍看得见）。
       // 不 await：标记是装饰，读它不该拖慢画布上屏。
       void get().refreshChangeMarks();
@@ -102,6 +107,7 @@ export const useCanvasStore = create<CanvasStore>((set, get, api) => ({
   ...createStructureSlice(set, get, api),
   ...createOutlineEditSlice(set, get, api),
   ...createChangeMarksSlice(set, get, api),
+  ...createArticlesSlice(set, get, api),
 
-  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, canvasNotice: null, pendingPlacementIds: new Set(), detailClusterId: null, activeClusterId: null, flashClusterIds: new Set(), changeMarkClusterIds: new Set(), latestOutlineChange: null, outlineAgentRunning: 0 }),
+  reset: () => set({ scope: null, clusters: [], islands: [], nodes: [], edges: [], mergeDups: {}, pendingSuggestions: [], pendingFocusClusterId: null, recentClusterId: null, pendingScrollMessageId: null, pendingFollowup: null, pendingCitationJump: null, dedupRunning: 0, canvasNotice: null, pendingPlacementIds: new Set(), detailClusterId: null, activeClusterId: null, flashClusterIds: new Set(), changeMarkClusterIds: new Set(), latestOutlineChange: null, outlineAgentRunning: 0, articles: [] }),
 }));

@@ -10,6 +10,8 @@ import { ClusterTitleNodeComp } from './HierarchyNodes';
 import { IslandRegionNodeComp } from './IslandRegionNode';
 import { TreeStationNode } from './TreeStationNode';
 import { EmptyClusterNodeComp } from './EmptyClusterNode';
+import { ArticleNodeComp } from './ArticleNode';
+import { ArticleScopeFrameNodeComp } from './ArticleScopeFrameNode';
 import { SpineElbowEdge } from './SpineElbowEdge';
 import type { HandleSide } from './canvasLayout';
 
@@ -25,6 +27,9 @@ export const NODE_TYPES: NodeTypes = {
   treeStation: TreeStationNode as NodeTypes[string],
   // BEV-333 空簇底板（右键新建簇：草稿命名态 + 0 成员空态）
   emptyCluster: EmptyClusterNodeComp as NodeTypes[string],
+  // 生成文章：产出物的范围框 + 产出物节点
+  articleScopeFrame: ArticleScopeFrameNodeComp as NodeTypes[string],
+  articleNode: ArticleNodeComp as NodeTypes[string],
 };
 
 export const EDGE_TYPES: EdgeTypes = {

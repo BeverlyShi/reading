@@ -3,7 +3,8 @@
  * 从 canvasStore.ts 拆出，供主文件与各域切片共用。
  */
 import type { StateCreator } from 'zustand';
-import type { CanvasCluster, CanvasIsland, CanvasNode, CanvasEdge, CanvasScope, ClusterNodeKind, MergeSuggestion, Section } from '@/services/canvasService';
+import type { CanvasArticle, CanvasCluster, CanvasIsland, CanvasNode, CanvasEdge, CanvasScope, ClusterNodeKind, MergeSuggestion, Section } from '@/services/canvasService';
+import type { ArticleWriteEvent } from '@/services/canvas/articleEvents';
 import type { LatestOutlineChange } from '@/services/canvas/changeMarks';
 import type { Citation } from '@/services/aiChatService';
 
@@ -62,6 +63,8 @@ export interface CanvasStore {
   latestOutlineChange: LatestOutlineChange | null;
   /** 大纲 2.0：正在跑的 Agent 提炼任务数（>0 时画布顶部出「Agent 正在整理大纲…」）。 */
   outlineAgentRunning: number;
+  /** 生成文章的产出物（write_article）：project 镜头随 loadScope 载入，book 镜头恒空。 */
+  articles: CanvasArticle[];
 
   /** 载入某个范围（book|project）的画布数据 */
   loadScope: (scope: CanvasScope) => Promise<void>;
@@ -220,6 +223,13 @@ export interface CanvasStore {
   /** Agent 提炼任务开始 / 结束（计数 ±1，驱动「Agent 正在整理大纲…」状态条）。 */
   beginOutlineAgentRun: () => void;
   endOutlineAgentRun: () => void;
+
+  // ── 生成文章 · 产出物（批次C）────────────────────────────────────────────────
+
+  /** 整批替换产出物（loadScope 载入 / 删除后重读）。 */
+  setArticles: (articles: CanvasArticle[]) => void;
+  /** 应用一条写作事件：begin upsert 该行、finish 更新终态；delta 不进 store（见切片注释）。 */
+  applyArticleEvent: (event: ArticleWriteEvent) => void;
 
   /** 清空内存（切书时用） */
   reset: () => void;
