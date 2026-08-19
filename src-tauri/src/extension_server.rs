@@ -94,13 +94,17 @@ pub fn bind_server(candidates: &[u16]) -> Option<(Server, u16)> {
 
 // ── 响应构造 ───────────────────────────────────────────────────────────────
 
-/// Chrome 插件的 fetch 走 CORS，预检与正式请求都要带这三个头。
+/// Chrome 插件的 fetch 走 CORS，预检与正式请求都要带这几个头。
+/// 最后一条是 Chrome 的 Private Network Access：公网页面向 127.0.0.1 发请求时，
+/// 预检不带这个头会被浏览器直接掐掉（插件 service worker 走 host_permissions 不受此限，
+/// 但页面上下文的请求要靠它）。
 fn response_headers() -> Vec<Header> {
     [
         ("Content-Type", "application/json; charset=utf-8"),
         ("Access-Control-Allow-Origin", "*"),
         ("Access-Control-Allow-Headers", "Content-Type, X-Import-Token"),
         ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
+        ("Access-Control-Allow-Private-Network", "true"),
     ]
     .iter()
     .filter_map(|(k, v)| Header::from_bytes(k.as_bytes(), v.as_bytes()).ok())
@@ -160,20 +164,34 @@ fn serve(server: Server, app: AppHandle, token: String) {
         match (request.method().clone(), path.as_str()) {
             (Method::Options, _) => respond(request, 204, ""),
             (Method::Get, "/ping") => respond(request, 200, r#"{"ok":true,"app":"reading"}"#),
+            (Method::Get, "/auth-check") => handle_auth_check(request, &token),
             (Method::Post, "/import") => handle_import(request, &app, &token),
             _ => respond(request, 404, r#"{"ok":false,"error":"NOT_FOUND"}"#),
         }
     }
 }
 
-fn handle_import(mut request: Request, app: &AppHandle, token: &str) {
-    let provided = request
+/// 取请求头里的 token（缺省当空串，等价于「错的 token」）
+fn provided_token(request: &Request) -> String {
+    request
         .headers()
         .iter()
         .find(|h| h.field.equiv("X-Import-Token"))
         .map(|h| h.value.as_str().to_string())
-        .unwrap_or_default();
-    if provided != token {
+        .unwrap_or_default()
+}
+
+/// 插件设置页的「测试连接」用：只回 token 对不对，不落任何数据。
+fn handle_auth_check(request: Request, token: &str) {
+    if provided_token(&request) == token {
+        respond(request, 200, r#"{"ok":true}"#);
+    } else {
+        respond(request, 401, r#"{"ok":false,"error":"BAD_TOKEN"}"#);
+    }
+}
+
+fn handle_import(mut request: Request, app: &AppHandle, token: &str) {
+    if provided_token(&request) != token {
         respond(request, 401, r#"{"ok":false,"error":"BAD_TOKEN"}"#);
         return;
     }
