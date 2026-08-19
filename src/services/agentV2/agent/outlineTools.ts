@@ -17,10 +17,14 @@ import { buildOutlineChangeCard } from '../../canvas/changeCard';
 import type { CanvasChangePlan, CanvasChangePlanOperation } from '../../canvas/changePlan';
 import { OP_LABEL_CN } from '../../canvas/changePlan';
 import type { OutlineNodeDetail, OutlineSkeleton } from '../../canvas/outlineRead';
+import type { WriteArticleReceipt } from '../../articleDraftService';
 import { READ_OUTLINE_MAX_NODES } from './tools';
 import type { ToolExecOutcome } from './types';
 
-/** 大纲工具的执行依赖：读两档大纲 + 提交计划 + 取本会话消息 id 全集（验真用）。 */
+/**
+ * 大纲工具的执行依赖：读两档大纲 + 提交计划 + 取本会话消息 id 全集（验真用），
+ * 外加把大纲写成文章的执行器（write_article）。
+ */
 export interface OutlineToolDeps {
   loadOutlineSkeleton?: (topicId: string) => Promise<OutlineSkeleton>;
   loadOutlineNodeDetails?: (topicId: string, nodeIds: string[]) => Promise<OutlineNodeDetail[]>;
@@ -31,6 +35,13 @@ export interface OutlineToolDeps {
   }) => Promise<ChangePlanResult>;
   /** 本会话的消息 id 全集（sourceMessageIds 验真的取值域），同 read_conversation 的数据源 */
   loadSessionMessageIds?: (conversationId: string) => Promise<string[]>;
+  /**
+   * 把范围内的大纲写成文章并落到画布（write_article 的执行器）。可选：没接线时工具如实说
+   * 本次不能生成文章，不抛错（同其余几件的口径）。
+   */
+  writeArticle?: (input: {
+    topicId: string; islandId?: string; instruction?: string;
+  }) => Promise<WriteArticleReceipt>;
 }
 
 export interface OutlineToolContext {
@@ -253,6 +264,64 @@ export async function runSubmitChangePlan(
     ...textOutcome(changePlanReceipt(result)),
     ...(card ? { outlineChange: card } : {}),
   };
+}
+
+// ── write_article ─────────────────────────────────────────────────────────────
+
+/**
+ * 把大纲写成文章。范围由 islandId 定（不传即整纲），主题恒取本轮冻结的那一个——
+ * schema 里压根没有 topicId 旋钮（见 tools.ts writeArticleTool）。
+ *
+ * 执行器不向上抛错，四种结局各自翻成一句给模型看的话：说清发生了什么、下一步该做什么、
+ * 以及**不要把文章内容复述进对话**（长文进对话就等于白省了这条委托链）。
+ */
+export async function runWriteArticle(
+  args: Record<string, unknown>,
+  ctx: OutlineToolContext,
+  deps: OutlineToolDeps,
+): Promise<ToolExecOutcome> {
+  const denied = checkTopic(args, ctx);
+  if (denied) return textOutcome(denied);
+  const topicId = ctx.topicId!;
+  if (!deps.writeArticle) {
+    return textOutcome(
+      'outline_unavailable：本次运行不能生成文章（未接入写作执行器）。不要重复尝试，'
+      + '请如实告诉用户这次没法生成文章。',
+    );
+  }
+
+  const islandId = asString(args.islandId).trim();
+  const instruction = asString(args.instruction).trim();
+  const receipt = await deps.writeArticle({
+    topicId,
+    ...(islandId ? { islandId } : {}),
+    ...(instruction ? { instruction } : {}),
+  });
+
+  switch (receipt.status) {
+    case 'empty_scope':
+      return textOutcome(
+        `这个范围里还没有观点，没有生成文章（范围：${receipt.scopeLabel}）。`
+        + '可能是 islandId 抄错了（重新读一次大纲骨架核对），也可能是这一章确实还没有内容——'
+        + '向用户如实说明，不要凭空写一篇。',
+      );
+    case 'aborted':
+      return textOutcome(
+        `用户中途停止了生成（范围：${receipt.scopeLabel}，已写出约 ${receipt.chars} 字）。`
+        + '已写出的部分保留在画布的文章节点上，如实告知即可，不要自动重来一次。',
+      );
+    case 'error':
+      return textOutcome(
+        `生成文章失败（范围：${receipt.scopeLabel}）：${receipt.errorMessage ?? '未知原因'}。`
+        + '把这个情况如实告诉用户，不要立即原样重试。',
+      );
+    default:
+      return textOutcome(
+        `文章已生成并落到画布（范围：${receipt.scopeLabel}，约 ${receipt.chars} 字）。`
+        + '画布上出现了产出物节点，用户点开即可阅读；同一范围再次生成会覆盖更新。'
+        + '向用户简短确认即可，不要复述文章内容。',
+      );
+  }
 }
 
 /**

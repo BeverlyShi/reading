@@ -236,6 +236,33 @@ export type MaterialRole = 'evidence' | 'example' | 'definition' | 'mechanism' |
 export const MATERIAL_ROLES: MaterialRole[] = ['evidence', 'example', 'definition', 'mechanism', 'step'];
 
 /**
+ * 文章产出物状态（write_article / v82）：generating 流式写作中 / done 正常收尾 /
+ * aborted 用户中止 / error 出错中断。后两态照样留行——写了一半的文章仍是产出物。
+ */
+export type CanvasArticleStatus = 'generating' | 'done' | 'aborted' | 'error';
+
+/**
+ * 生成文章的产出物（write_article / v82）：画布上的一个持久节点，不是一次性草稿。
+ * 一个范围（主题 + 章节）只对应一个产出物，重写即覆盖——id 与 createdAt 保持不变，
+ * 画布节点的身份不因重写而漂移（唯一约束在 DB 侧兜底，见 v82）。
+ */
+export interface CanvasArticle {
+  id: string;
+  /** 所属研究主题（projects.id），与 ChangeSet 同口径。 */
+  topicId: string;
+  /** 写作范围：''=整纲；否则为章节岛 id（canvas_islands.id）。 */
+  islandId: string;
+  title: string;
+  /** 全文 markdown；流式途中是写到当下的半成品。 */
+  content: string;
+  status: CanvasArticleStatus;
+  /** 用户这次写作提的额外要求；'' = 没提。 */
+  instruction: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/**
  * ChangeSet 状态（大纲 2.0 / v77）：pending 已落待执行 / applied 已写入 /
  * awaiting_confirm 高风险待确认（不另建表，就是这一档状态）/ rolled_back 已撤销。
  */

@@ -1,13 +1,18 @@
 /**
- * outlineTools.test.ts — submit_canvas_change_plan 的结构化透传（大纲 2.0 · 阶段 4）
+ * outlineTools.test.ts — 大纲工具执行体的出参纪律
  *
- * 回执文案是给模型看的，结果卡是给用户看的，两者同一次调用里各走各的通道（同 import 的
- * importedBooks 先例）。这里钉的就是那条旁路：什么时候带卡、带的是不是本次变更、
- * 以及骨架读挂了要照常给回执——写入已经发生，为了一张卡把工具报成失败是本末倒置。
+ * 上半场 submit_canvas_change_plan 的结构化透传（大纲 2.0 · 阶段 4）：回执文案是给模型看的，
+ * 结果卡是给用户看的，两者同一次调用里各走各的通道（同 import 的 importedBooks 先例）。
+ * 这里钉的就是那条旁路：什么时候带卡、带的是不是本次变更、以及骨架读挂了要照常给回执——
+ * 写入已经发生，为了一张卡把工具报成失败是本末倒置。
+ *
+ * 下半场 write_article（生成文章 批次B）：执行器不抛错，四种结局各翻成一句给模型看的话，
+ * 每句都要说清「下一步做什么」，且都不许把文章内容带进对话。
  */
 import { describe, it, expect, vi } from 'vitest';
-import { runSubmitChangePlan } from '../outlineTools';
+import { runSubmitChangePlan, runWriteArticle } from '../outlineTools';
 import type { OutlineToolDeps } from '../outlineTools';
+import type { WriteArticleReceipt } from '../../../articleDraftService';
 import type { ChangePlanResult } from '../../../canvas/changeSetExecutor';
 import type { OutlineSkeleton } from '../../../canvas/outlineRead';
 
@@ -113,5 +118,82 @@ describe('submit_canvas_change_plan 的结果卡透传', () => {
 
     expect(submit).not.toHaveBeenCalled();
     expect(outcome.outlineChange).toBeUndefined();
+  });
+});
+
+describe('write_article 的回执文案', () => {
+  const receipt = (over: Partial<WriteArticleReceipt> = {}): WriteArticleReceipt => ({
+    status: 'done', scopeLabel: '整份大纲', chars: 1800, ...over,
+  });
+  const depsFor = (r: WriteArticleReceipt): OutlineToolDeps => ({ writeArticle: async () => r });
+
+  it('没有目标研究主题：拒绝，且不惊动执行器', async () => {
+    const writeArticle = vi.fn();
+    const outcome = await runWriteArticle({}, {}, { writeArticle });
+
+    expect(outcome.toolMessageContent).toContain('outline_unavailable');
+    expect(outcome.toolMessageContent).toContain('不要重复尝试');
+    expect(writeArticle).not.toHaveBeenCalled();
+  });
+
+  it('未接入写作执行器：如实说不可用，不抛错', async () => {
+    const outcome = await runWriteArticle({}, CTX, {});
+
+    expect(outcome.toolMessageContent).toContain('未接入写作执行器');
+    expect(outcome.evidence).toEqual([]);
+  });
+
+  it('成功：报范围与字数，明说会覆盖、不要复述全文', async () => {
+    const outcome = await runWriteArticle({}, CTX, depsFor(receipt()));
+
+    expect(outcome.toolMessageContent).toContain('整份大纲');
+    expect(outcome.toolMessageContent).toContain('约 1800 字');
+    expect(outcome.toolMessageContent).toContain('覆盖更新');
+    expect(outcome.toolMessageContent).toContain('不要复述文章内容');
+  });
+
+  it('islandId 与写作指示原样透传，主题恒取本轮冻结的那一个', async () => {
+    const writeArticle = vi.fn(async () => receipt({ scopeLabel: '第二章：策略' }));
+    await runWriteArticle({ islandId: 'i2', instruction: '口语化一点' }, CTX, { writeArticle });
+
+    expect(writeArticle).toHaveBeenCalledWith({
+      topicId: 't1', islandId: 'i2', instruction: '口语化一点',
+    });
+  });
+
+  it('空的 islandId / instruction 不透传（不传即整纲、即没有额外要求）', async () => {
+    const writeArticle = vi.fn(async () => receipt());
+    await runWriteArticle({ islandId: '  ', instruction: '' }, CTX, { writeArticle });
+
+    expect(writeArticle).toHaveBeenCalledWith({ topicId: 't1' });
+  });
+
+  it('空范围：告诉模型可能抄错 id，或这一章还没内容', async () => {
+    const outcome = await runWriteArticle(
+      { islandId: 'i9' }, CTX, depsFor(receipt({ status: 'empty_scope', scopeLabel: '所选章节', chars: 0 })),
+    );
+
+    expect(outcome.toolMessageContent).toContain('还没有观点');
+    expect(outcome.toolMessageContent).toContain('核对');
+    expect(outcome.toolMessageContent).toContain('如实说明');
+  });
+
+  it('用户中途停止：半篇保留在画布上，不自动重来', async () => {
+    const outcome = await runWriteArticle(
+      {}, CTX, depsFor(receipt({ status: 'aborted', chars: 320 })),
+    );
+
+    expect(outcome.toolMessageContent).toContain('用户中途停止');
+    expect(outcome.toolMessageContent).toContain('保留在画布');
+    expect(outcome.toolMessageContent).toContain('不要自动重来');
+  });
+
+  it('失败：带上原因，并劝阻立即原样重试', async () => {
+    const outcome = await runWriteArticle(
+      {}, CTX, depsFor(receipt({ status: 'error', chars: 0, errorMessage: '模型超时' })),
+    );
+
+    expect(outcome.toolMessageContent).toContain('模型超时');
+    expect(outcome.toolMessageContent).toContain('不要立即原样重试');
   });
 });

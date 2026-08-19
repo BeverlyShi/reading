@@ -1,7 +1,7 @@
 /**
- * articleDraft.ts — 大纲侧「生成文章」入口的纯逻辑（大纲 2.0 · 阶段 5）
+ * articleDraft.ts — 「生成文章」入口与产出物阅读面板的纯逻辑
  *
- * 面板本身在 ArticleDraftPanel.tsx；这里只放能脱开 React 单测的三件事：
+ * 入口在 ArticleDraftEntry.tsx、阅读面板在 ArticleViewPanel.tsx；这里只放能脱开 React 单测的三件事：
  * 入口可用性（空章 / 空大纲不发起调用）、导出文件名、复制与下载 Markdown。
  * 复制的 clipboard 兜底口径同 ChatPanel 的复制回答，下载口径同 AgentLab 的导出 trace。
  */

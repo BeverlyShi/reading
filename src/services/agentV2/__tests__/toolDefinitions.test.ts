@@ -10,6 +10,7 @@ import {
   SEARCH_BOOK,
   SEARCH_WEB,
   SUBMIT_CANVAS_CHANGE_PLAN,
+  WRITE_ARTICLE,
 } from '../agent/tools';
 
 function schemas(policy: {
@@ -42,14 +43,23 @@ describe('buildAgentTools', () => {
       .toEqual([SEARCH_BOOK, FIND_BOOKS, READ_CONVERSATION, IMPORT_TO_BOOKSHELF]);
   });
 
-  it('有目标研究主题才下发大纲两件工具', () => {
+  it('有目标研究主题才下发大纲三件工具（含生成文章）', () => {
     const without = schemas({ webAllowed: true, multiBook: true }).map(tool => tool.function.name);
     expect(without).not.toContain(READ_OUTLINE);
     expect(without).not.toContain(SUBMIT_CANVAS_CHANGE_PLAN);
+    expect(without).not.toContain(WRITE_ARTICLE);
     const withOutline = schemas({ webAllowed: true, multiBook: true, outlineAllowed: true })
       .map(tool => tool.function.name);
     expect(withOutline).toContain(READ_OUTLINE);
     expect(withOutline).toContain(SUBMIT_CANVAS_CHANGE_PLAN);
+    expect(withOutline).toContain(WRITE_ARTICLE);
+  });
+
+  it('write_article 只有范围与写作指示两个旋钮，没有 topicId（目标主题由入口冻结）', () => {
+    const tool = schemas({ webAllowed: true, multiBook: true, outlineAllowed: true })
+      .find(item => item.function.name === WRITE_ARTICLE)!;
+    expect(Object.keys(tool.function.parameters.properties).sort()).toEqual(['instruction', 'islandId']);
+    expect(tool.function.parameters.required).toEqual([]);
   });
 
   it('只有多书任务才给 search_book 暴露 bookId 定向参数', () => {

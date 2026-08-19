@@ -10,7 +10,12 @@
  * 说明书在 tools.ts 的 schema 里，这里不重复描述参数（措辞漂移比缺失更糟）。
  */
 
+import { OUTLINE_WORKFLOW_SECTION } from '../../prompts/skills/outlineExtraction';
 import type { AgentBookRef, AgentEnvironment, FrozenTaskPacket } from './contextAssembly';
+
+// 提炼工作流已资产化到 prompts/skills（第一份 skill），这里原样 re-export：
+// Lab 面板的可编辑段与对拍测试都从本模块取它，导入面不因搬家而改变
+export { OUTLINE_WORKFLOW_SECTION };
 
 /** 模板占位符：由 resolveAgentPrompt 替换；未知占位符原样保留，不报错 */
 export interface AgentPromptVars {
@@ -81,41 +86,23 @@ const TOOL_LINES = {
     + '要往大纲里写东西之前先用它看结构',
   submitCanvasChangePlan: '- submit_canvas_change_plan：把本次提炼的全部改动打包成一份变更计划提交，'
     + '由系统校验、算风险并写入大纲',
+  writeArticle: '- write_article：把当前研究主题的大纲写成文章并落到画布，范围可以是整份大纲或其中一章',
 } as const;
 
 /**
- * 「提炼到大纲」段（PRD 13.12 第三处增量）。
+ * 「生成文章」段：主 agent 用 write_article 的规矩。
  *
- * 只写原则与时机，不写参数与操作类型——那些在工具 schema 里，模型填表时自然看到；
- * 风险分级也不写，系统会重算，写进来只会诱导它揣摩规则、自我审查。
- * 这一段只在**提炼轮**（点击「提炼到画布」入口，policy.extractionTurn）随请求发出：
- * 一千多字占静态提示词的一多半，普通问答里常驻纯属白烧，那一档改出 OUTLINE_BRIEF_SECTION。
- *
- * 导出是给 Lab 面板当第二个可编辑区（提炼质量要靠调这一段，不是调整份模板）：面板传
- * opts.outlineSection 覆盖的只是段落文本，「本轮有没有大纲工具」的门控仍在 buildAgentPromptVars。
+ * 不放 prompts/skills——那里是「一件工作怎么做」的规范（写作规范归写作执行器），这一段讲的是
+ * 「什么时候委托、委托前要问清什么、完成后怎么向用户交代」，属于主 agent 的工具使用规则。
+ * 范围与写作指示是它唯一要定的两件事：材料由系统按范围取，长文不进对话。
  */
-export const OUTLINE_WORKFLOW_SECTION = `
-提炼到大纲（本轮有研究主题时才适用）：
-1. 触发：只有用户明确要求「提炼到画布」「整理进大纲」或同义的写入行为时才提炼；
-2. 第一步——定位范围：先确认要提炼的是哪几个问答（QA）对。指代不清就用 read_conversation 回查；回查后仍不能唯一确认范围，就向用户确认，不要自行扩大或猜测。
-3. 第二步——提炼内容：只依据圈定范围提炼，先独立形成一棵候选树，再考虑如何落位到已有大纲。
-   - 结构最多四层：研究主题 → 章节 → 章节内的一级节点 → 二级节点。用能把结构讲清楚的最浅层级，层级之间是包含关系
-   - 根节点，也就是最父节点需要关注用户的提问，也就是用户的问题，根据用户的核心问题来定最根节点
-   - 节点可以是一句话也可以是一个短语，但是一定是一段内容的抽象。比如xxxx的机制、xxx对xxx产生的影响
-   - 材料是对所在节点的展开阐释，可以是具体的定义、机制、或者影响清单等
-   - 需要根据材料选择合适的呈现形态，有哪几种形态、怎么选、字段怎么填，见提交工具里材料内容字段的说明）
-   - 尚待进一步研究、目前不能形成结论的写成问题节点
-4. 第三步——融合已有大纲：当前主题已有大纲时，先用 read_outline 读取骨架再判断新内容如何融入；
-
-* 在判定已有大纲和候选大纲的关系时，先判断根节点和根节点之间的关系
-* 已有节点和候选节点间的关系主要有三种：独立、融合和父子。独立意味着两个节点讨论的话题完全不同、融合意味着两个节点在说同一个话题、父子意味着两个节点之间存在包含关系
-   * 如果已有大纲和候选大纲的根节点相互独立，则候选大纲作为整体创建为一个独立的节点系统
-   * 如果根结点讨论的是相同的话题，则需要判断候选大纲的子节点们和已有大纲子节点们之间的关系，关系同样有独立、融合和父子三种。如果节点要融合，并且是最子节点，则材料也要融合。如果候选节点变为了已有节点的父节点或者子节点，材料也要进行融合
-   * 如果发现已有节点和候选节点是父子关系（主要凭借节点标题和材料进行判断），则调整节点父子关系，同时对材料进行融合
-* 如果在判断候选节点和已有节点关系时，发现某个节点及其材料的内容是对某个节点材料的详细展开，可以将材料也升级为一个节点，然后修改已有的材料内容
-* 注意，如果将已有节点和候选进行融合，建立父子关系，一定要对材料进行融合！！所谓的材料融合并不是只直接添加材料就好了，而是将两个材料进行融合叙事
-
-• 5. 第四步—交付：本次全部改动一次性交给 submit_canvas_change_plan，每条写清理由，风险不用你判断（系统会重算）。被驳回就按原因修正后整份重提；结果照回执里的 summary 向用户汇报，有等待确认的如实说明还要用户点确认，一条都没写进去就明说本次没有写入任何内容，不得说成已完成。
+const ARTICLE_SECTION = `
+生成文章（本轮有研究主题时才适用）：
+- 范围明确（写整份大纲，或指名写某一章）就直接调 write_article，不必先展开节点详情；用户同时提了
+  风格或内容上的要求（「口语化一点」「重点展开第二章」），把它忠实转述进 instruction。
+- 范围不明确就先用 read_outline 读骨架，在对话里问清是写整纲还是写哪一章，得到答复再调，不要自己猜。
+- 生成完成后告诉用户画布上已经出现了文章节点、点开即可阅读，同一范围再生成一次会覆盖更新它；
+  **不要把文章内容贴进对话**，简短确认一句就够。
 `;
 
 /**
@@ -251,7 +238,7 @@ function toolListOf(packet: FrozenTaskPacket): string {
   // 判据与 buildAgentTools 同源：prompt 里介绍一件本轮没下发的工具，只会让模型去调它
   if (packet.policy.importAllowed) lines.push(TOOL_LINES.importToBookshelf);
   if (packet.policy.outlineAllowed) {
-    lines.push(TOOL_LINES.readOutline, TOOL_LINES.submitCanvasChangePlan);
+    lines.push(TOOL_LINES.readOutline, TOOL_LINES.submitCanvasChangePlan, TOOL_LINES.writeArticle);
   }
   return lines.join('\n');
 }
@@ -262,11 +249,16 @@ function toolListOf(packet: FrozenTaskPacket): string {
  *
  * 面板给的自定义纪律段替换的是**完整那一档**的文本（提炼质量就是靠调它做测评），
  * 门控与档位本身不受覆盖影响。
+ *
+ * 生成文章那一段跟着有主题的轮次走（提炼轮与普通轮都带上）：用户随时可能在主题里说
+ * 「把这份大纲写成文章」，而它只有三条规矩，不值得为它另开一个占位符与一档门控。
  */
 function outlineWorkflowOf(packet: FrozenTaskPacket, outlineSection?: string): string {
   if (!packet.policy.outlineAllowed) return '';
-  if (!packet.policy.extractionTurn) return OUTLINE_BRIEF_SECTION;
-  return outlineSection ?? OUTLINE_WORKFLOW_SECTION;
+  const outline = packet.policy.extractionTurn
+    ? outlineSection ?? OUTLINE_WORKFLOW_SECTION
+    : OUTLINE_BRIEF_SECTION;
+  return `${outline}${ARTICLE_SECTION}`;
 }
 
 export function buildAgentPromptVars(

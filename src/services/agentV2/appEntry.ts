@@ -80,6 +80,7 @@ import {
   SEARCH_BOOK,
   SEARCH_WEB,
   SUBMIT_CANVAS_CHANGE_PLAN,
+  WRITE_ARTICLE,
 } from './agent/tools';
 
 // ── FrozenTask 组装 ──────────────────────────────────────────────────────────
@@ -252,10 +253,14 @@ const TOOL_LABELS: Record<string, string> = {
   [IMPORT_TO_BOOKSHELF]: '正在导入',
   [READ_OUTLINE]: '正在整理大纲',
   [SUBMIT_CANVAS_CHANGE_PLAN]: '正在提交大纲变更',
+  [WRITE_ARTICLE]: '生成文章',
 };
 
-/** 大纲两件工具：同属「在用户的大纲上干活」，过程卡把它们归成同一类措辞。 */
-const OUTLINE_TOOLS: ReadonlySet<string> = new Set([READ_OUTLINE, SUBMIT_CANVAS_CHANGE_PLAN]);
+/**
+ * 大纲三件工具：同属「在用户的大纲上干活」，过程卡把它们归成同一类措辞。
+ * 生成文章一并归此——它同样不产证据，按「命中 N 条」去说等于每次都报「未获结果」。
+ */
+const OUTLINE_TOOLS: ReadonlySet<string> = new Set([READ_OUTLINE, SUBMIT_CANVAS_CHANGE_PLAN, WRITE_ARTICLE]);
 
 /**
  * 工具的语义类别：过程卡靠它选措辞（检索类说「N 次」，导入类说「N 项」，大纲类说「整理大纲」）。
@@ -291,15 +296,14 @@ export function progressEventFrom(event: AgentRuntimeEvent): AgentProgressEvent 
       if (event.tool === IMPORT_TO_BOOKSHELF) {
         return { kind: 'tool_finished', text: '导入处理完成', toolKind: 'import' };
       }
-      // 大纲两件同理：读大纲与提交计划都不产证据，「命中 N 条」对它们没有意义。
+      // 大纲三件同理：读大纲、提交计划、生成文章都不产证据，「命中 N 条」对它们没有意义。
       // 提交那一句只说「处理完成」——写没写进去要看回执（可能整批驳回或转待确认），
       // 过程卡在这里替它说成「已写入」就是一句用户看得见的谎
       if (OUTLINE_TOOLS.has(event.tool)) {
-        return {
-          kind: 'tool_finished',
-          text: event.tool === READ_OUTLINE ? '大纲结构已读取' : '大纲变更处理完成',
-          toolKind: 'outline',
-        };
+        const text = event.tool === READ_OUTLINE
+          ? '大纲结构已读取'
+          : event.tool === WRITE_ARTICLE ? '文章已生成' : '大纲变更处理完成';
+        return { kind: 'tool_finished', text, toolKind: 'outline' };
       }
       const ok = (event.status === 'ok' || event.status === 'empty') && !!event.hits;
       const text = event.summary

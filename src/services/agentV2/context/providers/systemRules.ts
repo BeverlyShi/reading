@@ -19,8 +19,6 @@ export const systemRulesProvider: ContextProvider = {
       ?? buildAgentSystemPrompt(input.packet, {
         currentDateLine: input.currentDateLine,
         softBookPreference: input.softBookPreference,
-        ...(input.systemPromptTemplate ? { template: input.systemPromptTemplate } : {}),
-        ...(input.systemPromptOutlineSection ? { outlineSection: input.systemPromptOutlineSection } : {}),
       });
     // 空 system 不产片段：宁可这轮没有 system 消息，也不发一条空的让 trace 看不出差别
     if (!text) return { sections: [] };

@@ -3,7 +3,8 @@
  * 从 canvasStore.ts 拆出，供主文件与各域切片共用。
  */
 import type { StateCreator } from 'zustand';
-import type { CanvasCluster, CanvasIsland, CanvasNode, CanvasEdge, CanvasScope, ClusterNodeKind, MergeSuggestion, Section } from '@/services/canvasService';
+import type { CanvasArticle, CanvasCluster, CanvasIsland, CanvasNode, CanvasEdge, CanvasScope, ClusterNodeKind, MergeSuggestion, Section } from '@/services/canvasService';
+import type { ArticleWriteEvent } from '@/services/canvas/articleEvents';
 import type { LatestOutlineChange } from '@/services/canvas/changeMarks';
 import type { Citation } from '@/services/aiChatService';
 
@@ -36,6 +37,8 @@ export interface CanvasStore {
   pendingScrollMessageId: string | null;
   /** 待左栏对话发起「深入追问」的锚点（S5 BEV-132：画布节点「深入追问」→ 对话）。ChatPanel 消费后 consumeFollowup 清空 */
   pendingFollowup: { nodeId: string; label: string } | null;
+  /** 待 Agent 面板代发的一条用户消息（画布「生成文章」等快捷入口触发）。ChatPanel 消费后 consumeAgentMessage 清空 */
+  pendingAgentMessage: { text: string } | null;
   /** BEV-244：待嵌入阅读面板执行的「进原书这一处」引用跳转。ReaderPage ready 后消费并清空。 */
   pendingCitationJump: Citation | null;
   /** BEV-207：正在跑去重的并发数（>0 时画布顶部出「正在识别重复…」状态条）。自动/手动两条流程共用，用计数避免并发误关。 */
@@ -62,6 +65,8 @@ export interface CanvasStore {
   latestOutlineChange: LatestOutlineChange | null;
   /** 大纲 2.0：正在跑的 Agent 提炼任务数（>0 时画布顶部出「Agent 正在整理大纲…」）。 */
   outlineAgentRunning: number;
+  /** 生成文章的产出物（write_article）：project 镜头随 loadScope 载入，book 镜头恒空。 */
+  articles: CanvasArticle[];
 
   /** 载入某个范围（book|project）的画布数据 */
   loadScope: (scope: CanvasScope) => Promise<void>;
@@ -92,6 +97,10 @@ export interface CanvasStore {
   requestFollowup: (nodeId: string, label: string) => void;
   /** 消费追问信号：ChatPanel 接入锚点态后清空 */
   consumeFollowup: () => void;
+  /** 画布侧请求 Agent 面板以用户身份发一条消息（能力归 agent，画布按钮只是快捷方式） */
+  requestAgentMessage: (text: string) => void;
+  /** 消费代发信号：ChatPanel 发出（或因在飞的一轮而放弃）后清空 */
+  consumeAgentMessage: () => void;
   /** 请求嵌入阅读面板跳转到引用原文处（BEV-244 进原书这一处）。ReaderPage ready 后消费 */
   requestCitationJump: (citation: Citation) => void;
   /** 消费引用跳转信号：ReaderPage 跳转后清空 */
@@ -220,6 +229,15 @@ export interface CanvasStore {
   /** Agent 提炼任务开始 / 结束（计数 ±1，驱动「Agent 正在整理大纲…」状态条）。 */
   beginOutlineAgentRun: () => void;
   endOutlineAgentRun: () => void;
+
+  // ── 生成文章 · 产出物（批次C）────────────────────────────────────────────────
+
+  /** 整批替换产出物（loadScope 载入 / 删除后重读）。 */
+  setArticles: (articles: CanvasArticle[]) => void;
+  /** 应用一条写作事件：begin upsert 该行、finish 更新终态；delta 不进 store（见切片注释）。 */
+  applyArticleEvent: (event: ArticleWriteEvent) => void;
+  /** 删一篇产出物（节点工具条入口）：生成中先中断写作，再硬删库行 + 同步内存。范围内的节点不受影响。 */
+  removeArticle: (articleId: string) => Promise<void>;
 
   /** 清空内存（切书时用） */
   reset: () => void;

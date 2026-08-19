@@ -5,12 +5,20 @@
  * 核心表达、材料生成正文，范围内两端都在的语义关系只作论证与过渡的辅助。
  * 待整理区（PRD 5.7）与画布坐标（PRD 5.8）一律不进上下文。
  *
- * 结果是一次性草稿快照：流式吐给调用方，不落库、不反向改大纲、不成为新的内容事实源。
  * 上下文读取全部复用 outlineRead 的骨架档 / 详情档（材料的「新表优先、旧卡回退」双源口径
  * 在那里，只此一份）；超长大纲靠材料预算收口，见 MATERIAL_TOTAL_BUDGET。
+ *
+ * 生成文章收编为 agent 能力后，唯一的执笔入口是「写作执行器」executeWriteArticle：
+ * 取材照旧（预算逻辑一字不改），但产出物边写边落 canvas_articles、过程走 articleEvents，
+ * 且**绝不向上抛错**——它的调用方是工具层，失败要讲给模型听，不是砸运行时。
+ * 旧的面板直连生成（generateArticleDraft）随 ArticleDraftPanel 一并下线。
  */
 
-import { REL_LABEL_CN } from './canvas/types';
+import { REL_LABEL_CN, type CanvasArticle } from './canvas/types';
+import {
+  beginArticleWrite, finishArticleWrite, updateArticleContent,
+} from './canvas/articles';
+import { emitArticleWrite, type ArticleWriteEvent } from './canvas/articleEvents';
 import {
   loadOutlineNodeDetails, loadOutlineSkeleton,
   type OutlineNodeDetail, type OutlineSkeleton, type OutlineSkeletonNode,
@@ -20,9 +28,10 @@ import { ARTICLE_DRAFT_MAX_TOKENS } from './llm/models';
 import type { ChatOptions, ChatResult, LlmMessage, StreamHandlers } from './llm/types';
 import { isAbortError } from './llm/types';
 import {
-  ARTICLE_DRAFT_SYSTEM_PROMPT, buildArticleDraftUserPrompt,
+  buildArticleDraftUserPrompt,
   type DraftChapter, type DraftNode, type DraftRelation,
 } from './prompts/articleDraft';
+import { ARTICLE_WRITING_SKILL } from './prompts/skills/articleWriting';
 
 /** 生成范围：给了 islandId 就是单章草稿，否则整纲。 */
 export interface ArticleDraftScope {
@@ -147,52 +156,188 @@ export async function loadArticleDraftContext(
   };
 }
 
-export interface ArticleDraftResult {
-  text: string;
-  /** 用户中途停止：已生成的半篇照样交给调用方（预览 / 复制都还算数）。 */
-  aborted: boolean;
+// ── 写作执行器（write_article 的执行侧） ──────────────────────────────────────
+
+/** 整纲范围的展示名：回执与产出物标题都用它（章节范围用章节标题）。 */
+const WHOLE_OUTLINE_LABEL = '整份大纲';
+
+/**
+ * 流式途中的落库间隔。事件按 token 发（内存里便宜），落库按秒节流：正文每来一个字就写一次
+ * SQLite，长文能写出几千次 UPDATE，而库里那份的用途是「中途崩了还留着」，秒级足够。
+ */
+export const ARTICLE_SAVE_INTERVAL_MS = 1000;
+
+export interface WriteArticleReceipt {
+  status: 'done' | 'aborted' | 'error' | 'empty_scope';
+  /** 「整份大纲」或章节标题 */
+  scopeLabel: string;
+  /** 最终字数 */
+  chars: number;
+  errorMessage?: string;
 }
 
-/** 空范围的报错口径（入口本该置灰，这里兜底，绝不发空调用）。 */
-export class EmptyOutlineScopeError extends Error {
-  constructor() {
-    super('这个范围里还没有观点，先往大纲里加内容再生成草稿。');
-    this.name = 'EmptyOutlineScopeError';
-  }
+/** 执行器依赖：取材与流式同 ArticleDraftDeps，另加产出物 CRUD、事件发射与时钟（单测全可注入）。 */
+export interface WriteArticleDeps extends ArticleDraftDeps {
+  /**
+   * 本次执笔的写作 skill（system prompt 原文）。缺省即生产那一份——Skill Lab 试跑改的就是
+   * 这一位，生产接线层（toolRuntime）一个字都不用传。
+   */
+  skillText: string;
+  beginWrite: (input: {
+    topicId: string; islandId?: string; title: string; instruction?: string;
+  }) => Promise<CanvasArticle>;
+  updateContent: (id: string, content: string) => Promise<void>;
+  finishWrite: (id: string, input: {
+    content: string; status: 'done' | 'aborted' | 'error';
+  }) => Promise<void>;
+  emit: (event: ArticleWriteEvent) => void;
+  /** 落库节流用的时钟 */
+  now: () => number;
+}
+
+const defaultWriteDeps: WriteArticleDeps = {
+  ...defaultDeps,
+  skillText: ARTICLE_WRITING_SKILL,
+  beginWrite: beginArticleWrite,
+  updateContent: updateArticleContent,
+  finishWrite: finishArticleWrite,
+  emit: emitArticleWrite,
+  now: () => Date.now(),
+};
+
+/**
+ * 正在写作的产出物 → 它的 AbortController。面板/节点上的「停止」按钮只拿得到 articleId
+ * （写作是 agent 在后台发起的，UI 侧没有那个 controller），所以注册表在这里。
+ * 收尾一律在 finally 里清，异常路径也不会留下已经死掉的 controller。
+ */
+const writingControllers = new Map<string, AbortController>();
+
+/** 停止某篇正在生成的文章；返回是否真的停了一篇（不在写作中即 false）。 */
+export function abortArticleWrite(articleId: string): boolean {
+  const controller = writingControllers.get(articleId);
+  if (!controller) return false;
+  controller.abort();
+  return true;
+}
+
+function errorMessageOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
 }
 
 /**
- * 生成文章草稿（流式）。onDelta 的形状照 llm/types 的 StreamHandlers，中断走 opts.signal：
- * abort 后不抛给调用方，而是把已累积的正文连同 aborted=true 返回。
+ * 写作执行器：确定性取材 → 落占位行 → 一次流式生成 → 边写边落库 → 终态收尾，返回一句回执。
+ *
+ * 三条纪律：
+ *  1. **不向上抛**：空范围、模型报错、库写不进去都翻成回执状态，由工具层讲给模型听；
+ *  2. 中断不是失败：半篇照常留在画布上，status='aborted'；
+ *  3. 长文与材料都不进主对话——回执里只有范围、字数与结局。
  */
-export async function generateArticleDraft(
-  scope: ArticleDraftScope,
-  handlers: { onDelta?: (token: string, full: string) => void },
-  opts: { signal?: AbortSignal; deps?: ArticleDraftDeps } = {},
-): Promise<ArticleDraftResult> {
-  const deps = opts.deps ?? defaultDeps;
-  const context = await loadArticleDraftContext(scope, deps);
-  if (context.nodeCount === 0) throw new EmptyOutlineScopeError();
+export async function executeWriteArticle(
+  input: { topicId: string; islandId?: string; instruction?: string },
+  deps: Partial<WriteArticleDeps> = {},
+): Promise<WriteArticleReceipt> {
+  const d: WriteArticleDeps = { ...defaultWriteDeps, ...deps };
+  const scope: ArticleDraftScope = {
+    topicId: input.topicId,
+    ...(input.islandId ? { islandId: input.islandId } : {}),
+  };
+  const instruction = input.instruction?.trim() ?? '';
+
+  let context: ArticleDraftContext;
+  try {
+    context = await loadArticleDraftContext(scope, d);
+  } catch (e) {
+    return {
+      status: 'error',
+      scopeLabel: input.islandId ? '所选章节' : WHOLE_OUTLINE_LABEL,
+      chars: 0,
+      errorMessage: errorMessageOf(e),
+    };
+  }
+  // 空范围不落任何行：画布上多一个永远空着的节点，比一句「这个范围里还没有观点」糟得多
+  if (context.nodeCount === 0) {
+    return {
+      status: 'empty_scope',
+      scopeLabel: input.islandId ? '所选章节' : WHOLE_OUTLINE_LABEL,
+      chars: 0,
+    };
+  }
+  const scopeLabel = input.islandId
+    ? context.chapters[0]?.title ?? '所选章节'
+    : WHOLE_OUTLINE_LABEL;
+
+  let article: CanvasArticle;
+  try {
+    article = await d.beginWrite({
+      topicId: input.topicId,
+      ...(input.islandId ? { islandId: input.islandId } : {}),
+      title: scopeLabel,
+      ...(instruction ? { instruction } : {}),
+    });
+  } catch (e) {
+    return { status: 'error', scopeLabel, chars: 0, errorMessage: errorMessageOf(e) };
+  }
+  d.emit({ type: 'begin', article });
 
   const messages: LlmMessage[] = [
-    { role: 'system', content: ARTICLE_DRAFT_SYSTEM_PROMPT },
-    { role: 'user', content: buildArticleDraftUserPrompt(context) },
+    { role: 'system', content: d.skillText },
+    { role: 'user', content: buildArticleDraftUserPrompt(context, { instruction }) },
   ];
 
+  const controller = new AbortController();
+  writingControllers.set(article.id, controller);
   let full = '';
+  let lastSavedAt = d.now();
+  // 节流落库串成一条链：并发的 UPDATE 会让后发的先落，正文倒退回更早的快照
+  let saving: Promise<void> = Promise.resolve();
+  const save = (content: string): void => {
+    saving = saving.then(() => d.updateContent(article.id, content))
+      .catch(e => { console.warn('[article] 写作途中落库失败:', e); });
+  };
+
+  let status: 'done' | 'aborted' | 'error' = 'done';
+  let errorMessage: string | undefined;
   try {
-    const result = await deps.stream(
+    const result = await d.stream(
       messages,
-      { onDelta: (token, acc) => { full = acc; handlers.onDelta?.(token, acc); } },
       {
-        maxTokens: ARTICLE_DRAFT_MAX_TOKENS,
-        ...(opts.signal ? { signal: opts.signal } : {}),
+        onDelta: (_token, acc) => {
+          full = acc;
+          d.emit({ type: 'delta', articleId: article.id, topicId: article.topicId, content: acc });
+          const at = d.now();
+          if (at - lastSavedAt >= ARTICLE_SAVE_INTERVAL_MS) {
+            lastSavedAt = at;
+            save(acc);
+          }
+        },
       },
+      { maxTokens: ARTICLE_DRAFT_MAX_TOKENS, signal: controller.signal },
     );
-    return { text: result.content || full, aborted: false };
+    full = result.content || full;
   } catch (e) {
-    // 中止不是失败：半篇草稿照常返回，其他错误照抛给调用方上屏
-    if (isAbortError(e) || opts.signal?.aborted) return { text: full, aborted: true };
-    throw e;
+    if (isAbortError(e) || controller.signal.aborted) {
+      status = 'aborted';
+    } else {
+      status = 'error';
+      errorMessage = errorMessageOf(e);
+    }
+  } finally {
+    writingControllers.delete(article.id);
   }
+
+  // 等节流那条链跑完再写终态：否则一次在途的 UPDATE 可能落在终态之后，把最终全文改回半篇
+  await saving;
+  try {
+    await d.finishWrite(article.id, { content: full, status });
+  } catch (e) {
+    console.warn('[article] 写作收尾落库失败:', e);
+  }
+  d.emit({ type: 'finish', articleId: article.id, topicId: article.topicId, status, content: full });
+
+  return {
+    status,
+    scopeLabel,
+    chars: full.length,
+    ...(errorMessage ? { errorMessage } : {}),
+  };
 }

@@ -1,18 +1,21 @@
 /**
- * articleDraftService.test.ts — 大纲 → 文章草稿（大纲 2.0 · 阶段 5）
+ * articleDraftService.test.ts — 大纲 → 文章
  *
  * 钉两件事：
  *   ① 上下文组装——章序 / 观点序 / 层级照大纲，材料双源（新表行与旧卡回退行都进），
  *      待整理区不进，范围外的语义关系被排除、范围内的每条只出现一次，超长走材料预算收口；
- *   ② 流式服务——拼装、中断（半篇照样交出去）、空范围不发调用。
+ *   ② 写作执行器——落库节流、终态、回执，以及「绝不上抛」。
  * 骨架档 / 详情档与 chatStream 全部走 deps 注入（同 outlineTools 测试的打桩口径）。
  */
 import { describe, it, expect, vi } from 'vitest';
 import {
-  EmptyOutlineScopeError, generateArticleDraft, loadArticleDraftContext,
-  MATERIAL_MAX_CHARS, MATERIAL_TOTAL_BUDGET, type ArticleDraftDeps,
+  ARTICLE_SAVE_INTERVAL_MS, executeWriteArticle,
+  loadArticleDraftContext, MATERIAL_MAX_CHARS, MATERIAL_TOTAL_BUDGET,
+  type ArticleDraftDeps, type WriteArticleDeps,
 } from '../articleDraftService';
 import { buildArticleDraftUserPrompt } from '../prompts/articleDraft';
+import type { ArticleWriteEvent } from '../canvas/articleEvents';
+import type { CanvasArticle } from '../canvas/types';
 import type { OutlineNodeDetail, OutlineSkeleton, OutlineSkeletonNode } from '../canvas/outlineRead';
 import type { ChatResult, LlmMessage, StreamHandlers } from '../llm/types';
 
@@ -123,65 +126,129 @@ describe('上下文组装', () => {
   });
 });
 
-describe('流式生成', () => {
-  const streamOf = (chunks: string[], opts: { abortAt?: number } = {}) =>
-    async (_messages: LlmMessage[], handlers: StreamHandlers, o: { signal?: AbortSignal }): Promise<ChatResult> => {
+describe('写作执行器 executeWriteArticle', () => {
+  const ARTICLE: CanvasArticle = {
+    id: 'a1', topicId: 't1', islandId: '', title: '整份大纲', content: '',
+    status: 'generating', instruction: '', createdAt: 1, updatedAt: 1,
+  };
+
+  /** 取材照旧走 deps()，产出物 CRUD / 事件 / 时钟全打桩：单测一行都不落库。 */
+  function writeDeps(over: Partial<WriteArticleDeps> = {}) {
+    const events: ArticleWriteEvent[] = [];
+    const saved: string[] = [];
+    const finished: Array<{ content: string; status: string }> = [];
+    const injected: Partial<WriteArticleDeps> = {
+      ...deps(),
+      beginWrite: async input => ({ ...ARTICLE, title: input.title, instruction: input.instruction ?? '' }),
+      updateContent: async (_id, content) => { saved.push(content); },
+      finishWrite: async (_id, input) => { finished.push(input); },
+      emit: event => { events.push(event); },
+      now: () => 0,
+      ...over,
+    };
+    return { injected, events, saved, finished };
+  }
+
+  const streamOf = (chunks: string[], opts: { throwAt?: number; error?: unknown } = {}) =>
+    async (_messages: LlmMessage[], handlers: StreamHandlers): Promise<ChatResult> => {
       let full = '';
       for (const [i, chunk] of chunks.entries()) {
-        if (opts.abortAt === i) throw new DOMException('Aborted', 'AbortError');
+        if (opts.throwAt === i) throw opts.error ?? new DOMException('Aborted', 'AbortError');
         full += chunk;
         handlers.onDelta?.(chunk, full);
-        void o;
       }
       return { content: full, finishReason: 'stop' };
     };
 
-  it('逐段拼装：onDelta 累积值与返回正文一致', async () => {
-    const seen: string[] = [];
-    const result = await generateArticleDraft(
-      { topicId: 't1' },
-      { onDelta: token => seen.push(token) },
-      { deps: deps({ stream: streamOf(['## 睡眠债\n', '补觉救不回来。']) }) },
-    );
-
-    expect(seen).toEqual(['## 睡眠债\n', '补觉救不回来。']);
-    expect(result).toEqual({ text: '## 睡眠债\n补觉救不回来。', aborted: false });
-  });
-
-  it('中断：半篇草稿照样交出去，不上抛 AbortError', async () => {
-    const result = await generateArticleDraft(
-      { topicId: 't1' },
-      {},
-      { deps: deps({ stream: streamOf(['## 睡眠债\n', '这段不会到'], { abortAt: 1 }) }) },
-    );
-
-    expect(result).toEqual({ text: '## 睡眠债\n', aborted: true });
-  });
-
-  it('系统 prompt 与用户 prompt 各一条，长输出上限已给', async () => {
-    let sent: LlmMessage[] = [];
-    let maxTokens: number | undefined;
-    await generateArticleDraft({ topicId: 't1' }, {}, {
-      deps: deps({
-        stream: async (messages, _h, o) => {
-          sent = messages;
-          maxTokens = o.maxTokens;
-          return { content: '正文', finishReason: 'stop' };
-        },
-      }),
+  it('顺利写完：begin → delta → finish 事件成序，终态 done，回执报字数', async () => {
+    const { injected, events, finished } = writeDeps({
+      stream: streamOf(['## 睡眠债\n', '补觉救不回来。']),
     });
 
+    const receipt = await executeWriteArticle({ topicId: 't1' }, injected);
+
+    expect(receipt).toEqual({ status: 'done', scopeLabel: '整份大纲', chars: 14 });
+    expect(events.map(e => e.type)).toEqual(['begin', 'delta', 'delta', 'finish']);
+    expect(events[2]).toMatchObject({ type: 'delta', articleId: 'a1', content: '## 睡眠债\n补觉救不回来。' });
+    expect(finished).toEqual([{ content: '## 睡眠债\n补觉救不回来。', status: 'done' }]);
+  });
+
+  it('单章范围：标题与回执都用那一章的标题，写作指示进 user prompt', async () => {
+    let sent: LlmMessage[] = [];
+    let maxTokens: number | undefined;
+    const { injected } = writeDeps({
+      stream: async (messages, _h, o) => {
+        sent = messages;
+        maxTokens = o.maxTokens;
+        return { content: '正文', finishReason: 'stop' };
+      },
+    });
+
+    const receipt = await executeWriteArticle(
+      { topicId: 't1', islandId: 'i2', instruction: '口语化一点' }, injected,
+    );
+
+    expect(receipt.scopeLabel).toBe('第二章：策略');
+    // 系统侧写作契约 + 用户侧取材各一条，长输出上限已给
     expect(sent.map(m => m.role)).toEqual(['system', 'user']);
-    expect(sent[0].content).toContain('结构只由大纲决定');
-    expect(sent[1].content).toContain('第一章：睡眠债');
+    expect(sent[0].content).toContain('写作指示');
+    expect(sent[1].content).toContain('口语化一点');
     expect(maxTokens).toBe(8192);
   });
 
-  it('空范围：抛错且不发起模型调用', async () => {
+  it('落库按秒节流：一秒内的增量只发事件不落库，跨过间隔才写一次', async () => {
+    let clock = 0;
+    const { injected, saved } = writeDeps({
+      now: () => clock,
+      stream: async (_m, handlers) => {
+        handlers.onDelta?.('一', '一');
+        clock += ARTICLE_SAVE_INTERVAL_MS;
+        handlers.onDelta?.('二', '一二');
+        handlers.onDelta?.('三', '一二三');
+        return { content: '一二三', finishReason: 'stop' };
+      },
+    });
+
+    await executeWriteArticle({ topicId: 't1' }, injected);
+
+    expect(saved).toEqual(['一二']);
+  });
+
+  it('空范围：不落任何行、不发起模型调用，直接 empty_scope', async () => {
     const stream = vi.fn();
-    await expect(generateArticleDraft({ topicId: 't1', islandId: '不存在' }, {}, {
-      deps: deps({ stream }),
-    })).rejects.toBeInstanceOf(EmptyOutlineScopeError);
+    const beginWrite = vi.fn();
+    const { injected, events } = writeDeps({ stream, beginWrite });
+
+    const receipt = await executeWriteArticle({ topicId: 't1', islandId: '不存在' }, injected);
+
+    expect(receipt).toEqual({ status: 'empty_scope', scopeLabel: '所选章节', chars: 0 });
     expect(stream).not.toHaveBeenCalled();
+    expect(beginWrite).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+  });
+
+  it('中断：半篇照常落库，终态 aborted，不上抛', async () => {
+    const { injected, finished, events } = writeDeps({
+      stream: streamOf(['## 睡眠债\n', '这段不会到'], { throwAt: 1 }),
+    });
+
+    const receipt = await executeWriteArticle({ topicId: 't1' }, injected);
+
+    expect(receipt).toEqual({ status: 'aborted', scopeLabel: '整份大纲', chars: 7 });
+    expect(finished).toEqual([{ content: '## 睡眠债\n', status: 'aborted' }]);
+    expect(events[events.length - 1]).toMatchObject({ type: 'finish', status: 'aborted' });
+  });
+
+  it('模型报错：落 error 终态并翻成回执，绝不上抛', async () => {
+    const { injected, finished } = writeDeps({
+      stream: streamOf(['开头', '这段不会到'], { throwAt: 1, error: new Error('模型超时') }),
+    });
+
+    const receipt = await executeWriteArticle({ topicId: 't1' }, injected);
+
+    expect(receipt).toEqual({
+      status: 'error', scopeLabel: '整份大纲', chars: 2, errorMessage: '模型超时',
+    });
+    expect(finished).toEqual([{ content: '开头', status: 'error' }]);
   });
 });

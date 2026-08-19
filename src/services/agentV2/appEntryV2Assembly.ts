@@ -12,9 +12,6 @@ import { withLlmTrace } from './traceLlm';
 import { createStreamingModelCaller, runAgentLoop } from './agent/agentDriver';
 import { AGENT_MODEL_STREAM_CONFIG } from './agent/modelConfig';
 import { createToolRuntime, productionToolRuntimeDeps } from './agent/toolRuntime';
-import {
-  activePromptRunOptions, getActivePromptOverride, recordLastRealRunPrompt,
-} from './agent/promptOverride';
 import { toolTraceStore } from './persistence';
 import type { AgentDriverService } from './services';
 
@@ -56,17 +53,9 @@ export function createProductionAgentDriver(): AgentDriverService {
         },
         { ...productionToolRuntimeDeps, readEvidenceListed: () => compacted },
       );
-      // Lab 面板「设为生效」的实验 prompt（dev-only）：每次运行现读，改完不用重启 app。
-      // 没有生效预设时这两个字段都不出现，走生产模板原样
-      const activePrompt = getActivePromptOverride();
+      // 生产恒用生产 prompt：Skill Lab 是试穿式的（编辑只影响它自己那次试跑），
+      // 定稿走 src/services/prompts/skills/ 的代码文件，没有第二条「推送到真实 app」的通道
       return runAgentLoop(input.packet, {
-        ...activePromptRunOptions(),
-        // 真实链路发出去的那一份留痕，供 Lab 面板只读回看；Lab 沙盒运行不记，不盖真实现场
-        onSystemPrompt: text => recordLastRealRunPrompt({
-          text,
-          at: Date.now(),
-          presetName: activePrompt?.presetName ?? null,
-        }),
         // streamKey 传研究会话 id：agent 循环每轮重放全部历史上下文，落盘只留新增尾部
         callModelStream: (messages, opts) => withLlmTrace(
           AGENT_LOOP_TRACE_LABEL,

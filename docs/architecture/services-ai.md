@@ -86,7 +86,8 @@
 
 ## Prompt 集中管理（`src/services/prompts/`）
 
-一服务一文件（chat / cardExtract / canvasExtract / relation / placement / dedup / clusterDedup / island / category / transcript / translation），只放字符串常量与 `buildXxx()` 模板函数；解析、容错、编排逻辑留在服务内。曾对外导出的符号（`buildSystemPrompt` / `defineTools` / `buildPlacementUser` / `ISLAND_MIN`/`MAX` / `_buildPrompt` / `EVIDENCE_EXTRACT_PROMPT` 等）由原服务 re-export，导入面不变。**改 prompt 措辞只动这个目录。** `chat.ts` 中 `EVIDENCE_EXTRACT_PROMPT`（BEV-313 D3）= 非流式摘录调用的 system prompt，引导模型从检索段落中逐字摘出支撑引文片段，遵循 `[段落 N]｜原文` 格式和 8 条上限。
+一服务一文件（chat / cardExtract / canvasExtract / relation / placement / dedup / clusterDedup / island / category / transcript / translation / articleDraft），只放字符串常量与 `buildXxx()` 模板函数；解析、容错、编排逻辑留在服务内。
+**`prompts/skills/` 子目录（2026-08-19 起）**：工作流规范提示词（skill）的统一存放处，与普通 prompt 的区别是「只在需要它的轮次才下发、不常驻上下文」——`outlineExtraction.ts`（提炼到大纲工作流，运行位置=主 agent、仅提炼轮下发，机制在 agentSystemPrompt.outlineWorkflowOf）、`articleWriting.ts`（文章写作规范，运行位置=写作执行器 `articleDraftService.executeWriteArticle` 的 system prompt）。曾对外导出的符号（`buildSystemPrompt` / `defineTools` / `buildPlacementUser` / `ISLAND_MIN`/`MAX` / `_buildPrompt` / `EVIDENCE_EXTRACT_PROMPT` 等）由原服务 re-export，导入面不变。**改 prompt 措辞只动这个目录。** `chat.ts` 中 `EVIDENCE_EXTRACT_PROMPT`（BEV-313 D3）= 非流式摘录调用的 system prompt，引导模型从检索段落中逐字摘出支撑引文片段，遵循 `[段落 N]｜原文` 格式和 8 条上限。
 
 ## 服务分组（src/services/）
 
@@ -98,6 +99,7 @@
 | Agent V2（**生产唯一链路；单 Agent Loop**） | `agentV2/appEntry.ts`（冻结问题/焦点并启动任务）、`agentV2/workflowMachine.ts` + `controller.ts`（仅 `agent_running` 执行态）、`agentV2/agent/`（system prompt、上下文组包、tool loop 与护栏）、`agentV2/agentAnswerActor.ts`（记忆召回、循环、引用晋升与答案渲染）、`agentV2/operation.ts` + `recovery.ts`（只按 agent operation 幂等恢复）、`agentV2/persistence/`、`agentV2/summary/` | 见下方「Agent V2 单循环上下文与持久化」节 + [agent-v2.md](agent-v2.md) |
 | 画布 AI | `cardExtractService.ts`（回复→统一卡片 {topic, conclusion, summary, blocks}，BEV-297；旧 Node 树契约已退役）、`canvasExtractService.ts`（回复→节点图）、`canvasRelationService.ts`（跨簇关系）、`canvasPlacementService.ts`（落位）、`canvasDedupService.ts` + `canvasClusterDedupService.ts`（去重）、`islandGroupingService.ts`（分岛） |
 | 画布落库 | `canvasService.ts`（类型 + CRUD，画布唯一 DB 层）、`projectService.ts` |
+| 生成文章（2026-08-19） | `articleDraftService.ts`（`loadArticleDraftContext` 确定性取材：章序→观点序→材料序先来先得，单条 800 字、全篇 24000 字预算；`executeWriteArticle` 写作执行器：取材 + articleWriting skill + 一次流式生成，节流落库 `canvas/articles.ts`、经 `canvas/articleEvents.ts` 广播供画布实时渲染，`abortArticleWrite` 停止注册表；旧一次性草稿函数已随 ArticleDraftPanel 下线）——agent 侧接线见 [agent-v2.md](agent-v2.md) write_article 行 |
 | 检索 | `semanticSearchService.ts`（query→向量→top-k，BEV-41；BEV-328 精排插入：单书 top30 经精排返回 topk、跨书每本 8 候选合并 ≤50 经精排返回；重排后命中接 rerankScore）、`rerankService.ts`（BEV-328：bge-reranker-v2-m3 精排服务、弱命中双条件判定 T_high=0.25/T_low=0.15、query 语言检测）、`aiChatTools.ts` 中 `filterLowRerank()`（BEV-328 低分过滤：去重后新段按 rerankScore < T_low=0.15 移除，防低质段喂模型）、`clusterEmbeddingService.ts`（簇向量懒回填） |
 | 导入流水线 | `indexingService.ts`（编排）、`sentenceExtractor.ts`、`chunkingService.ts`、`embeddingService.ts`、`bookAnalysisService.ts`、`deepParse/chapterExtractor.ts` |
 | 转写 | `transcriptionService.ts`（编排）、`transcriptIndexService.ts`（并入 RAG）、`transcriptReadService.ts`（读侧分块）、`transcriptExtractService.ts`（提炼上画布） |

@@ -29,35 +29,9 @@ import { useAgentShellStore } from '@/stores/agentShellStore';
 import { type CanvasScope } from '@/services/canvasService';
 import { addSourceBook, getProject, listProjects, type ProjectSummary } from '@/services/projectService';
 import { getPanelWidthByKey, savePanelWidthByKey } from '@/services/bookService';
-import { clearActivePromptOverride, getActivePromptOverride } from '@/services/agentV2/agent/promptOverride';
 
 /** 画布最小可操作宽度：阅读面板拖到这条底线后不能再宽 */
 const CANVAS_MIN = 320;
-
-/**
- * 【dev-only】提炼实验 prompt 生效中的提示胶囊。
- *
- * Lab 面板「设为生效」之后，真实提炼链路跑的就不再是生产 prompt 了——这件事必须在提炼发生的
- * 那一屏上看得见，否则几天后回来只会疑惑「模型怎么变了」。挂在顶栏下方，不挡画布操作。
- */
-function ActivePromptBanner() {
-  const [presetName, setPresetName] = useState<string | null>(
-    () => getActivePromptOverride()?.presetName ?? null,
-  );
-  if (!presetName) return null;
-  return (
-    <div className="flex shrink-0 items-center gap-2 border-b border-[#ead3ae] bg-[#fff4df] px-3 py-1 text-[11px] text-[#94601a]">
-      <span className="min-w-0 truncate">提炼实验 prompt 生效中：{presetName}</span>
-      <button
-        type="button"
-        onClick={() => { clearActivePromptOverride(); setPresetName(null); }}
-        className="ml-auto shrink-0 rounded border border-[#ead3ae] bg-card px-2 py-0.5 hover:bg-accent"
-      >
-        恢复默认
-      </button>
-    </div>
-  );
-}
 
 export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitchProject }: {
   /** 主题镜头：项目 id。缺省即「单书镜头」（BEV-212：未分类书进工作台）。 */
@@ -258,8 +232,6 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
         onToggleFocus={toggleFocus}
         onClearFocus={clearFocus}
       />
-
-      <ActivePromptBanner />
 
       {/* ── 两栏主体（助手是浮层，不占栏）── */}
       <div ref={bodyRef} className="flex flex-1 min-h-0 overflow-hidden">

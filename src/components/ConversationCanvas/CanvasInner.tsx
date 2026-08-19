@@ -28,6 +28,7 @@ import {
   useUpdateNodeInternals,
   useStoreApi,
   applyNodeChanges,
+  type Edge,
   type Node,
   type NodeMouseHandler,
   type EdgeMouseHandler,
@@ -64,6 +65,9 @@ import { useClusterCreation } from './hooks/useClusterCreation';
 import { useBoxSelect } from './hooks/useBoxSelect';
 import { BoxSelectButton, BoxSelectOverlay } from './BoxSelectOverlay';
 import { ArticleDraftEntry } from './ArticleDraftEntry';
+import { ArticleViewPanel } from './ArticleViewPanel';
+import { buildArticleOverlay } from './articleOverlay';
+import { onArticleWrite } from '@/services/canvas/articleEvents';
 import { useIslandLayout } from './hooks/useIslandLayout';
 import { useClusterMaterials } from './hooks/useClusterMaterials';
 import { useDetailMaterials } from './hooks/useDetailMaterials';
@@ -96,6 +100,10 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const dedupRunning = useCanvasStore(s => s.dedupRunning);
   // 大纲 2.0 阶段 4：新链路自己的运行信号（旧的「识别中 / 正在识别重复」由旧提炼链路驱动，新链路不碰）
   const outlineAgentRunning = useCanvasStore(s => s.outlineAgentRunning);
+  // 生成文章：本主题的产出物 + 写作事件入口（画布上的框/线/节点由它们驱动）
+  const articles = useCanvasStore(s => s.articles);
+  const applyArticleEvent = useCanvasStore(s => s.applyArticleEvent);
+  const removeArticle = useCanvasStore(s => s.removeArticle);
   const canvasNotice = useCanvasStore(s => s.canvasNotice);
   const showCanvasNotice = useCanvasStore(s => s.showCanvasNotice);
   const dismissCanvasNotice = useCanvasStore(s => s.dismissCanvasNotice);
@@ -136,6 +144,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const [selectedCard, setSelectedCard] = useState<CanvasCardSelection | null>(null);
   // 快捷键小抄（缩放药丸 ? 弹出）；Esc / 点空白统一关闭
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // 生成文章：正在阅读的产出物 id（null=面板关闭）
+  const [openArticleId, setOpenArticleId] = useState<string | null>(null);
   // 新簇加入后的短暂高亮（S3b）
   const [highlightClusterId, setHighlightClusterId] = useState<string | null>(null);
   // BEV-305：树形岛血缘高亮（悬停簇站点/卡片高亮整条祖先链）
@@ -198,6 +208,18 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     didInitialFitRef.current = false; // 换范围重置：新数据就绪后再自动适配一次
     loadScope(scope);
   }, [scope, loadScope]);
+
+  // 生成文章：写作过程广播 → store（begin 让占位节点当场出现、finish 翻终态）。
+  // delta 不透传：每 token 更新 store 会把整块画布拖着重渲，流式正文由阅读面板自订阅。
+  useEffect(() => {
+    if (scope.kind !== 'project') return;
+    return onArticleWrite(event => {
+      if (event.type === 'delta') return;
+      const topicId = event.type === 'begin' ? event.article.topicId : event.topicId;
+      if (topicId !== scope.id) return;
+      applyArticleEvent(event);
+    });
+  }, [scope, applyArticleEvent]);
 
   // 删簇二次确认状态机 + 跳过偏好（requestDeleteCluster / handleConfirmDelete / pending*）见 useDeleteCluster
   const {
@@ -491,6 +513,27 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     outlineMode: scope.kind === 'project', materialsByCluster, relationCountByCluster,
   });
 
+  // 生成文章：产出物叠加层（虚线范围框 → 连线 → 产出物节点）。显示条件与右上工具行同进同退，
+  // 且只在研究主题镜头出现——单书画布没有大纲，也就没有产出物。
+  const handleOpenArticle = useCallback((articleId: string) => setOpenArticleId(articleId), []);
+  // 删除不做二次确认：删的是产出物，重新生成一遍就有；正在写的那篇也照删（写作随之停止）
+  const handleDeleteArticle = useCallback((articleId: string) => {
+    setOpenArticleId(id => (id === articleId ? null : id));
+    void removeArticle(articleId);
+  }, [removeArticle]);
+  const articleOverlay = useMemo(() => {
+    const visible = islandMode && !inFocus && !curateMode && !detailClusterId && scope.kind === 'project';
+    if (!visible) return { nodes: [] as Node[], edges: [] as Edge[] };
+    const built = buildArticleOverlay(articles, islandLayout?.islands ?? []);
+    // 点击回调经 data 传入（同 CanvasNode 的 onXxx 惯例）；装配函数保持纯，不吃回调
+    return {
+      nodes: built.nodes.map(n => (n.type === 'articleNode'
+        ? { ...n, data: { ...n.data, onOpen: handleOpenArticle, onDelete: handleDeleteArticle } }
+        : n)),
+      edges: built.edges,
+    };
+  }, [islandMode, inFocus, curateMode, detailClusterId, scope.kind, articles, islandLayout, handleOpenArticle, handleDeleteArticle]);
+
   // BEV-333：卡片拖动落子回调——toast 文案按落点意图区分（排序≠归属，不能都说「移到 X 下」）
   const onApplyCardDrop = useCallback(async (plan: DropPlan, srcClusterId: string, dropTarget: DropTarget) => {
     // 弹出成独立岛（拖出岛盒子）：走独立 action + 8s 可撤销，不经通用落子执行器
@@ -667,6 +710,17 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     islandMode, islandLayout, outlineMode: scope.kind === 'project', pendingEdge, lineageIds,
   });
 
+  // 产出物叠加层并进最终交给 RF 的两个数组：叠加层不参与拖拽/受控同步（不可拖、不可选），
+  // 直接在末尾拼一份即可，不必混进 liveNodes 的同步链路。
+  const nodesForFlow = useMemo(
+    () => (articleOverlay.nodes.length > 0 ? [...liveNodes, ...articleOverlay.nodes] : liveNodes),
+    [liveNodes, articleOverlay.nodes],
+  );
+  const edgesForFlow = useMemo(
+    () => (articleOverlay.edges.length > 0 ? [...rfEdges, ...articleOverlay.edges] : rfEdges),
+    [rfEdges, articleOverlay.edges],
+  );
+
   // 排列后补翻边：排列不走拖拽路径（onNodeDragStop → flipEdgeAnchors），带显式锚点的手动边
   // 可能背面绕线。等两帧 rAF 让 RF 应用新位置量测后，对显式锚点边的端点补一次翻正——
   // 判定只翻「贴在正背面」的锚点，幂等无害；空锚点边每帧自动贴边，无需处理。
@@ -796,8 +850,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
       )}
       <CanvasErrorBoundary label="inner">
         <ReactFlow
-          nodes={liveNodes}
-          edges={rfEdges}
+          nodes={nodesForFlow}
+          edges={edgesForFlow}
           nodeTypes={NODE_TYPES}
           edgeTypes={EDGE_TYPES}
           onNodesChange={onNodesChange}
@@ -848,6 +902,15 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           <ArticleDraftEntry />
           <BoxSelectButton armed={boxSelect.armed} setArmed={boxSelect.setArmed} />
         </div>
+      )}
+
+      {/* 生成文章：产出物阅读面板（居中大模态），入口是画布上的产出物节点 */}
+      {openArticleId && (
+        <ArticleViewPanel
+          articleId={openArticleId}
+          open
+          onOpenChange={o => { if (!o) setOpenArticleId(null); }}
+        />
       )}
 
       {/* BEV-333 框选 PR1：选框 / 跟手菜单 */}

@@ -6,11 +6,12 @@
 
 ## 迁移
 
-`MIGRATIONS` 数组，**当前 v72**。定义已按版本段拆到 `src/services/db/schema/*`，由
+`MIGRATIONS` 数组，**当前 v82**。定义已按版本段拆到 `src/services/db/schema/*`，由
 `src/services/db/migrations.ts` 顺序拼接；`src/services/db.ts` 原样 re-export（历史 import 路径不变）。
 只追加新条目，禁止改已有版本。WAL 模式 + 忙重试。
 
-下面只摘录仍在影响当前架构的条目；v51–v69 的逐条说明写在 `db/schema/v36_v50.ts` 的行内注释里。
+下面只摘录仍在影响当前架构的条目；v51–v69 的逐条说明写在 `db/schema/v36_v50.ts` 的行内注释里，
+v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 
 - **v43**：`cluster_merged_sources` 表（简单消息→簇关联，v35 来源聚类）
 - **v44**：清理孤儿行（canvas_node_sources 悬空书册记录、cluster_merged_sources 悬空簇记录）；同步迁移 runner 事务化（BEGIN IMMEDIATE/COMMIT 包装无事务版本，防半迁移态）
@@ -28,6 +29,13 @@
 
   **两个档案的分工（重要）**：`agent_evidence` 是**引文档案**——只收被答案引用的内容（引用即晋升），承诺永久可追溯、逐字验真、`ev_N` 别名稳定，随会话级联删除，不做定期清理；`agent_tool_traces` 是**短命草稿纸**——收全量工具原文（含最后没被引用的那些），只承诺任务存续期内可回读，之后按「保留期限 24h + 总量上限 2000 行」双保险清掉。两者不合并、不互相兜底：把台账扩成全量缓存，等于让「这条证据支撑了答案」这句话失去意义；反过来，清理草稿纸也永远不会影响任何已发布答案的引用。
 
+- **v82**：生成文章产出物（2026-08-19）——新表 `canvas_articles`（`UNIQUE(topic_id, island_id)`，
+  `island_id=''` 表示整纲范围）：agent 的 `write_article` 工具经写作执行器流式成文后落库，
+  产出物是画布上的持久节点。「同一范围只对应一个产出物」的覆盖更新语义由唯一约束兜底
+  （覆盖复用保留原 id 与 created_at，画布节点身份稳定）。`status` 四态
+  generating/done/aborted/error。无外键（画布层惯例）；删主题的级联清理本期未接，
+  孤儿行按 topic_id 查不到即不会被读到，无害。CRUD 在 `src/services/canvas/articles.ts`。
+
 ## 现存表（按主题）
 
 | 主题 | 表 |
@@ -36,7 +44,7 @@
 | 语义分块/向量 | `sentences`、`chapter_chunks`、`paragraph_chunks`、`chunk_embeddings`（1024 维 float32 BLOB）、`cluster_embeddings` |
 | 对话/账本（V1） | `ai_conversations`（对话历史，bookId 为会话界）、`chat_evidence`（会话账本证据，v47）、`chat_evidence_conflicts`（会话账本冲突，v47） |
 | Agent V2 上下文层（v50 起，与 V1 隔离） | `agent_conversations`（**= Session**，v70 起带 `title`/`last_active_at`）、`agent_messages`（原始消息，`env` 标识主题/书/书架环境，v71 起带 `scope` 记本轮范围）、`agent_rolling_summaries`（滚动摘要，一 Session 一行）、`agent_tasks`（FrozenTask）、`agent_operations`（幂等 operation log；当前 recovery 只读取 `<taskId>:agent`）、`agent_research_sessions`、`agent_research_state`、`agent_evidence`（Evidence Ledger，引文档案）、`agent_tool_traces`（Tool Trace 缓存，v72，短命草稿纸）、`agent_terminal_states`；`agent_pending_decisions` 物理保留但为 **legacy/dead**，仅兼容历史 schema/清理，不再有生产读写 |
-| 画布 | `canvas_clusters`、`canvas_nodes`、`canvas_edges`（端点多态 node/cluster）、`canvas_islands`、`canvas_node_sources`、`canvas_layout` |
+| 画布 | `canvas_clusters`、`canvas_nodes`、`canvas_edges`（端点多态 node/cluster）、`canvas_islands`、`canvas_node_sources`、`canvas_layout`、`canvas_articles`（生成文章产出物，v82） |
 | 项目 | `projects`、`project_books`、`project_node_overrides`、`project_included_books`、`project_node_inclusions`、`synthesis_sources` |
 | 其他 | `topics`、`transcript_segments`（转写）、`mm_book_status`（处理状态）、`settings` |
 

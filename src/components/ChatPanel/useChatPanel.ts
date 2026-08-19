@@ -94,6 +94,8 @@ export function useChatPanel(props: {
   const loadScope = useCanvasStore(s => s.loadScope);
   const pendingFollowup = useCanvasStore(s => s.pendingFollowup);
   const consumeFollowup = useCanvasStore(s => s.consumeFollowup);
+  const pendingAgentMessage = useCanvasStore(s => s.pendingAgentMessage);
+  const consumeAgentMessage = useCanvasStore(s => s.consumeAgentMessage);
 
   // ── 提炼入口态（大纲 2.0 阶段 4）──
   // 目标研究主题：优先取研究范围里的主题 id（与 appEntry 冻结 focus.currentTopic 同一个值），
@@ -315,6 +317,20 @@ export function useChatPanel(props: {
     }
     void stream.sendChat(text, attachments);
   }, [convKey, stream]);
+
+  // 画布快捷入口（「生成文章」）代发的一条用户消息：走与手打完全相同的发送链路，
+  // 能力仍归 agent，按钮只是替用户把话说出来。
+  // 在飞的一轮里 sendChat 会被 isSendingRef 静默吞掉（输入框那边靠 isLoading 置灰兜底），
+  // 这里没有输入框可置灰，只能把信号消费掉并留一行痕，不弹错打断当前那一轮。
+  useEffect(() => {
+    if (!pendingAgentMessage) return;
+    consumeAgentMessage();
+    if (stream.isLoading) {
+      console.warn('[ChatPanel] 当前还有一轮回答在进行中，画布代发的消息已丢弃:', pendingAgentMessage.text);
+      return;
+    }
+    void handleSend(pendingAgentMessage.text);
+  }, [pendingAgentMessage, consumeAgentMessage, stream.isLoading, handleSend]);
 
   // ── 提炼入口（大纲 2.0 阶段 4）────────────────────────────────────────────────
   // 两个入口只差「范围谁来圈」（见 extractionEntry），组装完全部汇进同一条发送链路：

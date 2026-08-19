@@ -3,7 +3,7 @@
  */
 import type {
   CanvasCluster, CanvasIsland, CanvasNode, CanvasEdge,
-  CanvasMaterial, CanvasChangeSet, CanvasChangeOp,
+  CanvasMaterial, CanvasArticle, CanvasArticleStatus, CanvasChangeSet, CanvasChangeOp,
   EntitySource, EndpointKind, CanvasArchetype, RelationshipType, EdgeSource,
   ClusterNodeKind, IslandKind, MaterialRole, NodeOrigin,
   CanvasChangeSetStatus, CanvasChangeOpStatus, CanvasChangeRisk,
@@ -60,6 +60,12 @@ export interface MaterialRow {
   block_json?: string | null;
 }
 
+export interface ArticleRow {
+  id: string; topic_id: string; island_id: string;
+  title: string; content: string; status: string | null; instruction: string;
+  created_at: number; updated_at: number;
+}
+
 export interface ChangeSetRow {
   id: string; task_id: string | null; topic_id: string;
   status: string | null; based_on_version: number | null;
@@ -80,6 +86,7 @@ const toEndpointKind = (v: string | null): EndpointKind => (v === 'cluster' ? 'c
 //（与本文件其它容错收敛同纪律）。
 // 大纲 2.0 各枚举列的容错收敛（同上纪律：旧值/脏值一律回落安全默认，读取永不抛错）
 const MATERIAL_ROLES: MaterialRole[] = ['evidence', 'example', 'definition', 'mechanism', 'step'];
+const ARTICLE_STATUSES: CanvasArticleStatus[] = ['generating', 'done', 'aborted', 'error'];
 const CHANGE_SET_STATUSES: CanvasChangeSetStatus[] = ['pending', 'applied', 'awaiting_confirm', 'rolled_back'];
 const CHANGE_OP_STATUSES: CanvasChangeOpStatus[] = ['pending', 'applied', 'rejected', 'rolled_back'];
 const toClusterNodeKind = (v: string | null): ClusterNodeKind => (v === 'question' ? 'question' : 'claim');
@@ -88,6 +95,8 @@ const toMaterialRole = (v: string | null): MaterialRole | null =>
   MATERIAL_ROLES.includes(v as MaterialRole) ? (v as MaterialRole) : null;
 const toNodeOrigin = (v: string | null): NodeOrigin =>
   v === 'user' || v === 'user-edited' ? v : 'ai';
+const toArticleStatus = (v: string | null): CanvasArticleStatus =>
+  ARTICLE_STATUSES.includes(v as CanvasArticleStatus) ? (v as CanvasArticleStatus) : 'done';
 const toChangeSetStatus = (v: string | null): CanvasChangeSetStatus =>
   CHANGE_SET_STATUSES.includes(v as CanvasChangeSetStatus) ? (v as CanvasChangeSetStatus) : 'pending';
 const toChangeOpStatus = (v: string | null): CanvasChangeOpStatus =>
@@ -145,6 +154,12 @@ export const toMaterial = (r: MaterialRow): CanvasMaterial => ({
   block: materialBlockOf(r.block_json, r.content),
   role: toMaterialRole(r.role), sourceMessageId: r.source_message_id,
   origin: toNodeOrigin(r.origin), orderIndex: r.order_index ?? null, createdAt: r.created_at,
+});
+// 脏值回落 'done' 而非 'generating'：认不出的状态若当成写作中，画布节点会永远转圈
+export const toArticle = (r: ArticleRow): CanvasArticle => ({
+  id: r.id, topicId: r.topic_id, islandId: r.island_id,
+  title: r.title, content: r.content, status: toArticleStatus(r.status),
+  instruction: r.instruction, createdAt: r.created_at, updatedAt: r.updated_at,
 });
 export const toChangeSet = (r: ChangeSetRow): CanvasChangeSet => ({
   id: r.id, taskId: r.task_id, topicId: r.topic_id,

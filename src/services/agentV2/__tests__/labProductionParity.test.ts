@@ -25,10 +25,6 @@ import { createInMemoryRegistry } from '../testing/inMemoryRegistry';
 import { TASK_MODELS } from '../../llm/models';
 import type { AgentFocus } from '../protocol';
 import {
-  DEFAULT_PRESET_NAME,
-  getPreset,
-} from '@/pages/AgentLabPage/systemPrompt';
-import {
   LAB_PRODUCTION_PARITY,
   buildLabFocus,
   buildLabProductionPlan,
@@ -176,11 +172,10 @@ describe('请求对拍', () => {
       currentDateLine: FIXED_DATE_LINE,
     });
 
-    // Lab 侧：生产口径 + 默认预设（= 生产模板），模型注入同一份脚本
+    // Lab 侧：生产口径（模板缺省即生产模板本身），模型注入同一份脚本
     const labModel = scriptedModel(script);
     const labOutput = await runLabAgent({
       plan: buildLabProductionPlan(labPlanInput('none', focus)),
-      promptTemplate: getPreset(DEFAULT_PRESET_NAME)!.template,
       thinking: AGENT_MODEL_STREAM_CONFIG.thinking,
       limits: DEFAULT_AGENT_LIMITS,
       sourceConstraintMode: 'none',
@@ -261,14 +256,9 @@ describe('依赖完整性', () => {
 });
 
 describe('常量同源', () => {
-  it('默认预设的模板就是生产模板', () => {
-    expect(getPreset(DEFAULT_PRESET_NAME)!.template).toBe(AGENT_SYSTEM_PROMPT_TEMPLATE);
-  });
-
-  it('Lab 生产口径锁死的 limits / thinking / 模板就是生产值', () => {
+  it('Lab 生产口径锁死的 limits / thinking 就是生产值', () => {
     expect(LAB_PRODUCTION_PARITY.limits).toEqual(DEFAULT_AGENT_LIMITS);
     expect(LAB_PRODUCTION_PARITY.thinking).toBe(AGENT_MODEL_STREAM_CONFIG.thinking);
-    expect(LAB_PRODUCTION_PARITY.promptTemplate).toBe(AGENT_SYSTEM_PROMPT_TEMPLATE);
   });
 
   it('agentLab 与 agentResearch 是同一档模型', () => {

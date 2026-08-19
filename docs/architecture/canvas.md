@@ -1,5 +1,27 @@
 # 研究画布（ConversationCanvas）
 
+> **最后核实：2026-08-19（生成文章产出物：框 → 线 → 节点 + 居中模态面板）** · 「生成文章」
+> 收编为 agent 能力后，产出物成为画布一等公民：**数据**——`canvas_articles`（v82，
+> 见 data-model.md）经 `canvasStore/articles.ts` 切片进 store（`loadScope` project 镜头并行
+> 加载，book 镜头置空；`applyArticleEvent` 只吃 begin/finish，**delta 不进 store**——流式正文
+> 由面板直订 `canvas/articleEvents`，防整画布逐 token 重渲），CanvasInner 订阅事件按当前
+> topic 透传。**渲染**——纯函数 `articleOverlay.buildArticleOverlay(articles, islandBoxes)`
+> 装配「框 → 线 → 节点」：虚线范围框（`ArticleScopeFrameNode`，入选岛包围盒外扩 14px；
+> 单章圈对应岛、整纲包全部岛；节点壳 `pointer-events:none` 防吞岛头交互——RF 挂了
+> onNodeClick 就给每个节点壳写死 pointer-events:all，组件内层关不掉）、虚线 bezier 连线
+> （框底边中点 → 节点顶边，两端隐形 Handle 不挂会被 RF 静默丢边）、产出物节点
+> （`ArticleNode`，宽 248，挂框下 64px 水平居中，带范围小字「来源：整份大纲 / 章名」与
+> 状态行 生成中/已停止/失败；done 无状态行）；单章对应岛已删时退化为不画框、节点挂全岛
+> 包围盒下。显示条件同右上工具行（islandMode && !inFocus && !curateMode &&
+> !detailClusterId，project 镜头）。**面板**——`ArticleViewPanel` 居中大模态（约七成视口，
+> `w-[min(72vw,1100px)] h-[76vh]`）：generating 时直订事件流式渐显 + 停止
+> （`abortArticleWrite`），终态渲 content，复制 / 导出 .md 沿用 `articleDraft.ts` 辅助。
+> **入口**——`ArticleDraftEntry` 点击 = `agentShellStore.openPanel()` +
+> `canvasStore.requestAgentMessage(预设消息)`，`useChatPanel` 消费信号走 handleSend
+> （流式进行中只消费不发送）；旧 `ArticleDraftPanel` 独立生成链路删除
+> （`generateArticleDraft` / `ARTICLE_DRAFT_SYSTEM_PROMPT` 一并清退，取材函数
+> `loadArticleDraftContext` 留给写作执行器）。以下为历史核实记录。
+
 > **最后核实：2026-08-18（左栏大纲下线 · 画布右上工具行）** · 画布页左侧的「大纲」面板整体退役：`ResearchSidebar` 退化成纯阅读抽屉（没开书宽度 0、完全不占位，开书就是今天的单书镜头抽屉，不再渲 Tab 栏），`OutlinePanel.tsx` 及其单测删除，`OUTLINE_TAB_WIDTH` / `ResearchSidebarTab` 一并清掉，宽度口径两个纯函数（`isReaderTabActive` / `researchSidebarWidth`，画布「面板改宽不晃」补偿的唯一来源）简化为「开着阅读 = 阅读宽度，否则 0」。大纲独有能力里只保留「生成文章」，搬到**画布右上角工具行**（`absolute right-3 top-3` 容器，按序 `ArticleDraftEntry` + `BoxSelectButton`，显示条件同框选：`islandMode && !inFocus && !curateMode && !detailClusterId`，两个按钮同进同退）；`BoxSelectOverlay` 拆出无定位的具名导出 `BoxSelectButton`，自身只留提示条 / 选框 / 贴边工具条，原先为让位大纲药丸写死的 `right-24` 收敛掉。**本期移除的入口**：撤销 Agent 最近一次变更、大纲行点击定位——只砍 UI，`canvasStore` 的 `latestOutlineChange` / `undoLatestOutlineChange` / `changeMarks` 及其单测原样保留，以后恢复是接回去而不是重写。画布卡片形态与详情页 `DetailOutlineRail` 一概未动。以下为历史核实记录。
 
 > **最后核实：2026-08-16（大纲节点复用现成完整卡）** · 研究主题镜头不再按旧 `archetype` 或层级把任何大纲簇渲成 `clusterTitleNode`/子话题胶囊；`canvasTree.isCardStack(c, outlineMode)` 是单一判定，`useCanvasNodes`、`useIslandLayout`、`useCanvasEdges` 同时据此切到现有 `CanvasNode` 完整卡、完整卡估高和卡头连线端点。单书旧群岛继续保持「顶层 card 为完整卡、子簇为胶囊」的兼容口径。以下同日及更早核实记录均为历史背景。
@@ -45,7 +67,10 @@
 | `hooks/useDetailDockState.ts` | ResizeObserver 自适应容器宽度（新，58 行）：DOCK_FULL=1028 / DOCK_TIGHT=770 阈值，输出三档 'full'|'tight'|'none' |
 | `canvasNodeSections.tsx` | 积木元数据/工厂 + SectionEditor + SectionBlock + 详情页阅读件 CanvasNodeReadContent / 可编辑件 CanvasNodeEditContent + AddSection（画布卡与详情页共用） |
 | `OutlineSidebar.tsx` + `canvasOutline.ts` | 大纲结论投影派生视图（BEV-268/295）；导航改版后由 `OutlineFloat`/`DetailOutlineRail` 复用；**variant='float'|'rail' 显示变体**（float 缺省 14px 缩进+徽章+单行截断、rail 12px 缩进+仅有子徽章(簇·N)+无子占位对齐+两行换行+字号 12px）以适配不同容器宽度；**受控 props `collapsedIds?`/`onToggleCollapse?`**（传入则用受控状态，缺省回退本地 state——保持 OutlineFloat 等旧调用方零改动） |
-| `ArticleDraftEntry.tsx` | 画布右上工具行的「生成文章」入口（左栏大纲下线后的唯一入口，仅主题镜头）：自包含零 props，自己读 store 投影 `buildSidebarOutline` 判可用性（`canDraftOutline`，空大纲置灰并给 `EMPTY_DRAFT_HINT`），点击开 `ArticleDraftPanel` 生成整纲草稿；单书镜头返回 null 不占位。 |
+| `ArticleDraftEntry.tsx` | 画布右上工具行的「生成文章」入口（左栏大纲下线后的唯一入口，仅主题镜头）：自包含零 props，自己读 store 投影 `buildSidebarOutline` 判可用性（`canDraftOutline`，空大纲置灰并给 `EMPTY_DRAFT_HINT`），点击 = 开助手面板 + 经 `canvasStore.requestAgentMessage` 以用户身份代发一句「基于当前画布内容帮我生成文章」（写作能力归 agent 的 `write_article`，按钮只是快捷方式，自己不发起生成）；单书镜头返回 null 不占位。 |
+| `articleOverlay.ts` | 产出物叠加层纯逻辑（零 Hook，仿 canvasSpineAssembly）：`buildArticleOverlay(articles, islandBoxes)` 装配范围框 / 连线 / 产出物节点，含岛缺失退化路径；有单测 |
+| `ArticleScopeFrameNode.tsx` / `ArticleNode.tsx` | 产出物的框与节点（NODE_TYPES 注册 `articleScopeFrame` / `articleNode`）：虚线范围框（底边隐形 source handle、节点壳 pointer-events:none）；产出物卡片（顶边 target handle，FileText + 标题 + 范围小字 + 状态行，点击开阅读面板） |
+| `ArticleViewPanel.tsx` | 产出物阅读面板：居中大模态（约七成视口），generating 直订 articleEvents 流式渐显 / 停止，终态阅读 / 复制 / 导出 .md；内容源 = store 里那行 article |
 | `OutlineFloat.tsx` | **已不挂载**（无调用方，文件暂留）：原大纲画布右上浮层壳——开关按钮 + 限高滚动容器内渲 `OutlineSidebar`，受控 open/onToggle，点外部（portal 关闭层）/Esc 均关。右上角那块空地现由「生成文章 + 框选」工具行占据 |
 | `canvas.css` | 画布专属样式（Tailwind 覆盖不到的 RF 内部元素）：边 hover 转钴蓝（!important 盖内联、限 .selectable）；节点布局位移 300ms 过渡（.dragging 禁用、reduced-motion 降级，PR2）；详情页滚条样式（`.detail-panel-scroll::-webkit-scrollbar` 8px 宽、--canvas-rule 色、hover --canvas-sum）；**BEV-333 脉冲**：`@keyframes canvas-orphan-in`（1.4s box-shadow 脉冲）+ `.canvas-orphan-flash` 类 + reduced-motion 降级；颜色只取 `--canvas-*` token |
 | `BookScopeRow.tsx` | 「本主题的书」单行（封面+进度+「阅读」「靶心」两独立按钮，分别调 openReader / toggleFocus，互不触发）；供 `TopicNavigator` 合并下拉复用 |

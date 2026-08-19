@@ -11,7 +11,7 @@
 
 import {
   ACTION_TOOLS, FETCH_URL, IMPORT_TO_BOOKSHELF, READ_OUTLINE, SEARCH_BOOK, SEARCH_WEB,
-  SUBMIT_CANVAS_CHANGE_PLAN,
+  SUBMIT_CANVAS_CHANGE_PLAN, WRITE_ARTICLE,
 } from './tools';
 import { DEFAULT_AGENT_LIMITS, MAX_IMPORT_CALLS, type AgentLimits } from './limits';
 
@@ -165,7 +165,17 @@ export function createAgentGuards(
     // 动作类与取材类必须分开说。取材类那句「没拿到结果，换个措辞再试」对搜索是正确建议
     // （搜不到就该换关键词），但导入永远不产出证据别名，必然落进那一支——于是护栏实际在
     // 劝模型改个字段再写一次，而它照做的那次是真的又导了一遍。
+    // 动作类内部再按工具名分流：这一档的措辞要指着「重复执行会留下什么后果」说，而各件写工具
+    // 的后果各不相同（书架里多一条重复书 vs 画布上那篇文章被又覆盖一遍）
     if (ACTION_TOOLS.has(name)) {
+      if (name === WRITE_ARTICLE) {
+        return {
+          kind: 'dedup',
+          detail: '这个范围的文章刚才已经生成过了，结果见上一条同一调用的回执，画布上就是那一篇。'
+            + '不要重复生成，也不要改个字段再来一次——同范围重写只会把已经写好的那篇覆盖掉。'
+            + '用户要的是另一个范围就换 islandId，否则直接把上次的结果告诉用户。',
+        };
+      }
       return {
         kind: 'dedup',
         detail: '这次导入已经执行过了，结果见上一条同一调用的结果。'

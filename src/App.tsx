@@ -158,7 +158,7 @@ function App() {
                   icon={<FlaskConical className="h-[18px] w-[18px]" />}
                   active={activePage === 'agentLab'}
                   onClick={() => nav.reset({ page: 'agentLab' })}
-                  label="Agent Lab"
+                  label="Skill Lab"
                 />
               )}
             </div>

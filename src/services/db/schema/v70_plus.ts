@@ -199,4 +199,35 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       ALTER TABLE canvas_materials ADD COLUMN block_json TEXT;
     `,
   },
+  {
+    // v82: 生成文章的产出物落库（write_article 批次一）。文章不再是一次性的流式草稿——
+    //  它是画布上的一个持久节点，刷新、切主题、重开 app 都得还在。
+    //
+    //  island_id 是范围：''=整纲，非空=单章（章节岛 id）。用 NOT NULL DEFAULT '' 而不是可空列，
+    //  是因为 SQLite 的 UNIQUE 把每个 NULL 视作彼此不同——整纲那行会被放行成无数份。
+    //  UNIQUE(topic_id, island_id) 兜住「一个范围只对应一个产出物」：重写同一范围是**覆盖**
+    //  （保留原 id 与 created_at，画布节点的身份不变），不是新增一个节点。
+    //
+    //  status 四态：generating 流式写作中 / done 正常收尾 / aborted 用户中止 /
+    //  error 出错中断。中断态照样留行——写了一半的文章仍是产出物，用户该看得见、删得掉。
+    //
+    //  无外键（沿用 v34/v36/v75 的画布层口径：pool 连接下 PRAGMA foreign_keys 不可靠），
+    //  删主题的级联清理本期也不接：孤儿行无害——读取一律按 topic_id 走，主题没了就再也查不到它。
+    version: 82,
+    sql: `
+      CREATE TABLE IF NOT EXISTS canvas_articles (
+        id          TEXT    PRIMARY KEY,
+        topic_id    TEXT    NOT NULL,
+        island_id   TEXT    NOT NULL DEFAULT '',
+        title       TEXT    NOT NULL DEFAULT '',
+        content     TEXT    NOT NULL DEFAULT '',
+        status      TEXT    NOT NULL DEFAULT 'generating',
+        instruction TEXT    NOT NULL DEFAULT '',
+        created_at  INTEGER NOT NULL,
+        updated_at  INTEGER NOT NULL,
+        UNIQUE(topic_id, island_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_canvas_articles_topic ON canvas_articles(topic_id);
+    `,
+  },
 ];
