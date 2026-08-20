@@ -11,7 +11,13 @@
  *  2. **出参是给 Claude 看的纯数据**：字段名语义化、单条正文截断、条数有上限，
  *     不返回 app 内部对象（CanvasNode / NormalizedSearchResult 那些字段它读不懂也用不上）。
  *
- * 本批次四件工具全部只读，不改书库、不改画布。
+ * 另有一件对外不可见、对内绕不开的事：**id 名字空间翻译**。对外的入参沿用书架的说法
+ * （topic_id = 主题分类、book_id = 书），而画布数据一律挂在 projects 上（topics 只是分类
+ * 标签，靠 projects.source_topic_id 关联；一本书的卡片挂在这本书自己的项目下，见
+ * ensureBookProject）。所以取画布之前先把 topic/book 翻成 project，翻不到就如实说明——
+ * 直接拿 topic_id 当 scope 查只会一路查回空画布，而库里明明有数据。
+ *
+ * 本批次四件工具全部只读，不改书库、不改画布（翻译也只查不建，不会替用户建项目）。
  */
 
 import { invoke } from '@tauri-apps/api/core';
@@ -24,7 +30,7 @@ import { legacyMaterialsOf } from './canvas/outlineRead';
 import type { BookSearchInput } from './agentV2/research/tools/searchBooks';
 import type { NormalizedSearchResult } from './agentV2/protocol';
 import type { OutlineNodeDetail, OutlineSkeleton, OutlineSkeletonNode } from './canvas/outlineRead';
-import type { CanvasData, CanvasMaterial } from './canvas/types';
+import type { CanvasCluster, CanvasData, CanvasMaterial } from './canvas/types';
 import type { Book } from '@/types/book';
 
 /** 本批次对外暴露的工具名（薄桥的工具清单照它写） */
@@ -49,14 +55,25 @@ export class McpToolError extends Error {
   }
 }
 
+/** 项目摘要里翻译用得上的那几个字段（ProjectSummary 的子集，统计一个都用不上） */
+export interface McpProjectRef {
+  id: string;
+  name: string;
+  sourceTopicId: string | null;
+  sourceBookIds: string[];
+}
+
 /** 一次工具调用的执行依赖。生产接线见 productionMcpToolDeps，单测一律自己传桩 */
 export interface McpToolDeps {
   listBooks: () => Promise<Book[]>;
+  listProjects: () => Promise<McpProjectRef[]>;
   searchBooks: (input: BookSearchInput) => Promise<NormalizedSearchResult[]>;
   loadBookCanvas: (bookId: string) => Promise<CanvasData>;
+  loadProjectCanvas: (projectId: string) => Promise<CanvasData>;
   loadMaterials: (clusterIds: string[]) => Promise<CanvasMaterial[]>;
-  loadOutlineSkeleton: (topicId: string) => Promise<OutlineSkeleton>;
-  loadOutlineNodeDetails: (topicId: string, nodeIds: string[]) => Promise<OutlineNodeDetail[]>;
+  /** 注：这两件的「topicId」其实收的是**项目 id**（outlineRead 内部走 topicScope = project 镜头） */
+  loadOutlineSkeleton: (projectId: string) => Promise<OutlineSkeleton>;
+  loadOutlineNodeDetails: (projectId: string, nodeIds: string[]) => Promise<OutlineNodeDetail[]>;
   /** 把结局回传给 Rust，由它写回 HTTP 应答 */
   reportResult: (reply: McpToolReply) => Promise<void>;
 }
@@ -74,15 +91,18 @@ export interface McpToolReply {
  */
 export const productionMcpToolDeps: McpToolDeps = {
   listBooks: async () => (await import('./bookService')).getAllBooks(),
+  listProjects: async () => (await import('./projectService')).listProjects(),
   searchBooks: async input =>
     (await import('./agentV2/research/tools/searchBooks')).searchBooks(input),
   loadBookCanvas: async bookId => (await import('./canvas/read')).loadScope({ kind: 'book', id: bookId }),
+  loadProjectCanvas: async projectId =>
+    (await import('./canvas/read')).loadScope({ kind: 'project', id: projectId }),
   loadMaterials: async clusterIds =>
     (await import('./canvas/materials')).loadMaterialsByClusters(clusterIds),
-  loadOutlineSkeleton: async topicId =>
-    (await import('./canvas/outlineRead')).loadOutlineSkeleton(topicId),
-  loadOutlineNodeDetails: async (topicId, nodeIds) =>
-    (await import('./canvas/outlineRead')).loadOutlineNodeDetails(topicId, nodeIds),
+  loadOutlineSkeleton: async projectId =>
+    (await import('./canvas/outlineRead')).loadOutlineSkeleton(projectId),
+  loadOutlineNodeDetails: async (projectId, nodeIds) =>
+    (await import('./canvas/outlineRead')).loadOutlineNodeDetails(projectId, nodeIds),
   reportResult: async reply => {
     await invoke('mcp_tool_result', {
       id: reply.id,
@@ -127,6 +147,52 @@ function clip(text: string, max = TEXT_MAX_CHARS): string {
 function isoTime(ms: number | undefined): string | undefined {
   if (!ms || !Number.isFinite(ms)) return undefined;
   return new Date(ms).toISOString();
+}
+
+// ── id 名字空间翻译（topic / book → 承载画布的 project）────────────────────
+
+const EMPTY_CANVAS: CanvasData = { clusters: [], nodes: [], edges: [] };
+
+/**
+ * 主题 id → 画布项目：主题要先升级成研究项目才有画布，关联落在 projects.source_topic_id
+ * （同 TopicsView 的 projectMap 口径）。宽容一点：传进来的本就是项目 id 也认——两个名字空间
+ * 都叫「主题」，不该逼 Claude 猜自己手里那个 id 是哪一种。
+ */
+function resolveTopicProject(projects: McpProjectRef[], id: string): McpProjectRef | null {
+  return projects.find(project => project.id === id)
+    ?? projects.find(project => project.sourceTopicId === id)
+    ?? null;
+}
+
+/**
+ * 书 id → 画布项目：书架点开一本书走 ensureBookProject——「无主题 + 成员只有这一本」的
+ * 单成员项目就是这本书自己的画布，卡片全挂在那儿。没有单成员项目时退一步取任一把这本书
+ * 收作成员的项目（书被拉进多书研究项目的情形）。只查不建。
+ */
+function resolveBookProject(projects: McpProjectRef[], bookId: string): McpProjectRef | null {
+  const owning = projects.filter(project => project.sourceBookIds.includes(bookId));
+  return owning.find(project => project.sourceTopicId === null && project.sourceBookIds.length === 1)
+    ?? owning[0]
+    ?? null;
+}
+
+/**
+ * 这张卡算不算「这本书的」：book 锚簇看锚点，project 锚簇看来源书（BEV-207 来源固化）。
+ * 单成员项目整份就是这本书的画布，来源书没记全的老卡也一并算进来；多书项目则严格按来源书
+ * 挑，免得把别人的卡当成这本书的摘录端出去。
+ */
+function clusterOfBook(cluster: CanvasCluster, bookId: string, soleMember: boolean): boolean {
+  if (cluster.bookId === bookId || cluster.sourceBookId === bookId) return true;
+  return soleMember && cluster.projectId != null;
+}
+
+/** 按 id 去重合并（项目全景已含成员书的 book 锚簇，与 book 镜头的结果天然重叠） */
+function mergeById<T extends { id: string }>(...lists: T[][]): T[] {
+  const merged = new Map<string, T>();
+  for (const list of lists) {
+    for (const item of list) if (!merged.has(item.id)) merged.set(item.id, item);
+  }
+  return [...merged.values()];
 }
 
 // ── 四件只读工具 ───────────────────────────────────────────────────────────
@@ -243,14 +309,36 @@ function statementOf(title: string | null | undefined, labels: string[]): string
 
 /**
  * 读某本书的摘录：这本书画布上的卡片（观点 + 挂在它下面的材料原文）。
- * 取数走 loadScope('book') + loadMaterialsByClusters，与大纲详情档同一套读取口径；
+ * 取数走「这本书的项目镜头 ∪ book 镜头」+ loadMaterialsByClusters：整理成果基本都在项目那侧
+ * （project 锚簇），book 锚那侧只剩少量老节点，两边按簇 id 去重合并，一条都不丢。
  * 没有 canvas_materials 行的旧卡回退 legacyMaterialsOf（正文散在节点详情里）。
  */
 async function readExcerpts(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
   const bookId = requiredArg(args, 'book_id', 'bookId');
-  const canvas = await deps.loadBookCanvas(bookId);
+  const project = resolveBookProject(await deps.listProjects(), bookId);
+  const [bookCanvas, projectCanvas] = await Promise.all([
+    deps.loadBookCanvas(bookId),
+    project ? deps.loadProjectCanvas(project.id) : Promise.resolve(EMPTY_CANVAS),
+  ]);
+  const soleMember = project?.sourceBookIds.length === 1;
+  const canvas: CanvasData = {
+    clusters: mergeById(
+      projectCanvas.clusters.filter(cluster => clusterOfBook(cluster, bookId, soleMember)),
+      bookCanvas.clusters,
+    ),
+    nodes: mergeById(projectCanvas.nodes, bookCanvas.nodes),
+    edges: [],
+  };
+  const scope = project ? { project_id: project.id, project_name: project.name } : {};
   if (canvas.clusters.length === 0) {
-    return { book_id: bookId, cards: [], note: '这本书还没有整理过的卡片或摘录。' };
+    return {
+      book_id: bookId,
+      ...scope,
+      cards: [],
+      note: project
+        ? '这本书还没有整理过的卡片或摘录。'
+        : '这本书还没有画布（在 app 里打开它、整理出卡片之后才有内容可读）。',
+    };
   }
 
   const materials = await deps.loadMaterials(canvas.clusters.map(cluster => cluster.id));
@@ -283,6 +371,7 @@ async function readExcerpts(args: Record<string, unknown>, deps: McpToolDeps): P
 
   return {
     book_id: bookId,
+    ...scope,
     total_cards: canvas.clusters.length,
     ...(canvas.clusters.length > EXCERPT_CARDS_MAX ? { truncated: true } : {}),
     cards,
@@ -326,23 +415,36 @@ function outlineDetailView(detail: OutlineNodeDetail): unknown {
 /**
  * 读画布大纲：不传 node_ids 即骨架（章 → 观点 / 问题 → 材料数），传了就展开那几个节点的
  * 材料与关系。参数形态照 read_outline 的 schema：topic_id 必填、node_ids 单次有上限。
+ * 入参的 topic_id 先翻成承载画布的项目再取数（见文件头的 id 名字空间那段）。
  */
 async function readOutline(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
   const topicId = requiredArg(args, 'topic_id', 'topicId');
-  const nodeIds = asStringArray(args.node_ids ?? args.nodeIds).slice(0, READ_OUTLINE_MAX_NODES);
-  if (nodeIds.length > 0) {
-    const details = await deps.loadOutlineNodeDetails(topicId, nodeIds);
-    const missing = nodeIds.filter(id => !details.some(detail => detail.id === id));
+  const project = resolveTopicProject(await deps.listProjects(), topicId);
+  // 没画布不是错，是这个主题还没被整理过：回 ok + 说明，让 Claude 换个主题而不是反复重试
+  if (!project) {
     return {
       topic_id: topicId,
+      chapters: [],
+      inbox: [],
+      note: '这个主题还没有画布（主题要先在 app 里升级成研究项目、整理出卡片才有大纲）。',
+    };
+  }
+  const scope = { topic_id: topicId, project_id: project.id, project_name: project.name };
+
+  const nodeIds = asStringArray(args.node_ids ?? args.nodeIds).slice(0, READ_OUTLINE_MAX_NODES);
+  if (nodeIds.length > 0) {
+    const details = await deps.loadOutlineNodeDetails(project.id, nodeIds);
+    const missing = nodeIds.filter(id => !details.some(detail => detail.id === id));
+    return {
+      ...scope,
       nodes: details.map(outlineDetailView),
       ...(missing.length > 0 ? { not_found: missing } : {}),
     };
   }
 
-  const skeleton = await deps.loadOutlineSkeleton(topicId);
+  const skeleton = await deps.loadOutlineSkeleton(project.id);
   return {
-    topic_id: skeleton.topicId,
+    ...scope,
     outline_version: skeleton.outlineVersion,
     chapters: skeleton.chapters.map(chapter => ({
       id: chapter.id,

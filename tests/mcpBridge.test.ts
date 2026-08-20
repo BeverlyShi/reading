@@ -3,6 +3,7 @@
  *
  * 覆盖：
  *   - 四件只读工具的分发与出参形状（书目 / 跨书检索 / 某书摘录 / 画布大纲）
+ *   - id 名字空间翻译：topic / book → 承载画布的 project（有项目 / 没项目两侧都覆盖）
  *   - 结果回传：执行成功回 ok:true + result
  *   - 错误回传：参数缺失、未知工具都回 ok:false + 说明，不把异常抛给监听器
  *   - payload 不合法（缺 id / tool）时不回执、不炸
@@ -16,6 +17,7 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn().mockResolvedValue(() =
 import {
   executeMcpTool,
   handleMcpToolCall,
+  type McpProjectRef,
   type McpToolDeps,
   type McpToolReply,
 } from '../src/services/mcpBridgeService';
@@ -66,6 +68,15 @@ const cluster = (patch: Partial<CanvasCluster> = {}) => ({
 
 const emptyCanvas: CanvasData = { clusters: [], nodes: [], edges: [] };
 
+/**
+ * 库里的项目：t1 这个主题升级出的多书研究项目 + 「活着」这本书自己的单成员项目。
+ * 画布全挂在 projects 上，topics / books 的 id 都得先翻译过来才查得到东西。
+ */
+const projects: McpProjectRef[] = [
+  { id: 'p_topic', name: '活着研究', sourceTopicId: 't1', sourceBookIds: ['b1', 'b2'] },
+  { id: 'p_book', name: '活着', sourceTopicId: null, sourceBookIds: ['b1'] },
+];
+
 const skeleton: OutlineSkeleton = {
   topicId: 't1',
   outlineVersion: 7,
@@ -91,8 +102,10 @@ let reported: McpToolReply[] = [];
 function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
   return {
     listBooks: vi.fn().mockResolvedValue([book()]),
+    listProjects: vi.fn().mockResolvedValue(projects),
     searchBooks: vi.fn().mockResolvedValue([hit()]),
     loadBookCanvas: vi.fn().mockResolvedValue(emptyCanvas),
+    loadProjectCanvas: vi.fn().mockResolvedValue(emptyCanvas),
     loadMaterials: vi.fn().mockResolvedValue([]),
     loadOutlineSkeleton: vi.fn().mockResolvedValue(skeleton),
     loadOutlineNodeDetails: vi.fn().mockResolvedValue([detail]),
@@ -207,18 +220,83 @@ describe('read_excerpts', () => {
     expect(empty.note).toContain('还没有');
   });
 
+  it('卡片挂在这本书自己的项目下 → 翻译到该项目取数，与 book 锚的老卡合并去重', async () => {
+    const projectCanvas: CanvasData = {
+      clusters: [
+        cluster({ id: 'cl1', bookId: null, projectId: 'p_book', title: '苦难不是意义本身' }),
+        cluster({ id: 'cl2', bookId: 'b1', projectId: null, title: '重复的卡' }),
+      ],
+      nodes: [], edges: [],
+    };
+    const bookCanvas: CanvasData = {
+      clusters: [
+        cluster({ id: 'cl2', bookId: 'b1', projectId: null, title: '重复的卡' }),
+        cluster({ id: 'cl3', bookId: 'b1', projectId: null, title: '仅存的 book 锚老卡' }),
+      ],
+      nodes: [], edges: [],
+    };
+    const loadProjectCanvas = vi.fn().mockResolvedValue(projectCanvas);
+    const result = await executeMcpTool('read_excerpts', { book_id: 'b1' }, deps({
+      loadProjectCanvas,
+      loadBookCanvas: vi.fn().mockResolvedValue(bookCanvas),
+    })) as { project_id: string; total_cards: number; cards: Array<{ id: string }> };
+
+    // 单成员项目（p_book）胜出，而不是同样含这本书的多书项目 p_topic
+    expect(loadProjectCanvas).toHaveBeenCalledWith('p_book');
+    expect(result.project_id).toBe('p_book');
+    expect(result.total_cards).toBe(3);
+    expect(result.cards.map(c => c.id)).toEqual(['cl1', 'cl2', 'cl3']);
+  });
+
+  it('多书项目下只认来源是这本书的 project 锚卡', async () => {
+    const projectCanvas: CanvasData = {
+      clusters: [
+        cluster({ id: 'cl1', bookId: null, projectId: 'p_topic', sourceBookId: 'b2', title: '来自另一本书' }),
+        cluster({ id: 'cl2', bookId: null, projectId: 'p_topic', sourceBookId: 'b2x', title: '这本书的归纳' }),
+      ],
+      nodes: [], edges: [],
+    };
+    const result = await executeMcpTool('read_excerpts', { book_id: 'b2x' }, deps({
+      listProjects: vi.fn().mockResolvedValue([
+        { id: 'p_topic', name: '活着研究', sourceTopicId: 't1', sourceBookIds: ['b1', 'b2x'] },
+      ] satisfies McpProjectRef[]),
+      loadProjectCanvas: vi.fn().mockResolvedValue(projectCanvas),
+    })) as { project_id: string; cards: Array<{ id: string }> };
+
+    expect(result.project_id).toBe('p_topic');
+    expect(result.cards.map(c => c.id)).toEqual(['cl2']);
+  });
+
+  it('这本书还没有画布项目 → 不查项目镜头，回执带说明', async () => {
+    const loadProjectCanvas = vi.fn();
+    const result = await executeMcpTool('read_excerpts', { book_id: 'b9' }, deps({ loadProjectCanvas })) as {
+      project_id?: string; cards: unknown[]; note: string;
+    };
+
+    expect(loadProjectCanvas).not.toHaveBeenCalled();
+    expect(result.project_id).toBeUndefined();
+    expect(result.cards).toEqual([]);
+    expect(result.note).toContain('还没有画布');
+  });
+
   it('缺 book_id → 报错', async () => {
     await expect(executeMcpTool('read_excerpts', {}, deps())).rejects.toThrow('缺少 book_id 参数');
   });
 });
 
 describe('read_outline', () => {
-  it('不传 node_ids 走骨架', async () => {
-    const result = await executeMcpTool('read_outline', { topic_id: 't1' }, deps()) as {
+  it('不传 node_ids 走骨架，topic_id 先翻成承载画布的项目', async () => {
+    const loadOutlineSkeleton = vi.fn().mockResolvedValue(skeleton);
+    const result = await executeMcpTool('read_outline', { topic_id: 't1' }, deps({ loadOutlineSkeleton })) as {
+      topic_id: string;
+      project_id: string;
       outline_version: number;
       chapters: Array<{ title: string; nodes: Array<Record<string, unknown>> }>;
       inbox: unknown[];
     };
+    expect(loadOutlineSkeleton).toHaveBeenCalledWith('p_topic');
+    expect(result.topic_id).toBe('t1');
+    expect(result.project_id).toBe('p_topic');
     expect(result.outline_version).toBe(7);
     expect(result.chapters[0].nodes[0]).toMatchObject({
       id: 'cl1', text: '苦难不是意义本身', material_count: 2, relation_count: 1, user_edited: true,
@@ -234,9 +312,30 @@ describe('read_outline', () => {
       deps({ loadOutlineNodeDetails }),
     ) as { nodes: Array<Record<string, unknown>>; not_found: string[] };
 
-    expect(loadOutlineNodeDetails).toHaveBeenCalledWith('t1', ['cl1', 'missing']);
+    expect(loadOutlineNodeDetails).toHaveBeenCalledWith('p_topic', ['cl1', 'missing']);
     expect(result.nodes[0]).toMatchObject({ id: 'cl1', chapter: '第一章 活着的重量' });
     expect(result.not_found).toEqual(['missing']);
+  });
+
+  it('直接传项目 id 也认（两个名字空间都叫「主题」）', async () => {
+    const loadOutlineSkeleton = vi.fn().mockResolvedValue(skeleton);
+    const result = await executeMcpTool('read_outline', { topic_id: 'p_topic' }, deps({ loadOutlineSkeleton })) as
+      { project_id: string };
+    expect(loadOutlineSkeleton).toHaveBeenCalledWith('p_topic');
+    expect(result.project_id).toBe('p_topic');
+  });
+
+  it('这个主题还没升级出项目 → 不查画布，回 ok + 说明而不是报错', async () => {
+    const loadOutlineSkeleton = vi.fn();
+    const result = await executeMcpTool('read_outline', { topic_id: 't9' }, deps({ loadOutlineSkeleton })) as {
+      topic_id: string; chapters: unknown[]; inbox: unknown[]; note: string;
+    };
+
+    expect(loadOutlineSkeleton).not.toHaveBeenCalled();
+    expect(result.topic_id).toBe('t9');
+    expect(result.chapters).toEqual([]);
+    expect(result.inbox).toEqual([]);
+    expect(result.note).toContain('还没有画布');
   });
 });
 
