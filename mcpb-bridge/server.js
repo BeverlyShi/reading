@@ -1,0 +1,59 @@
+#!/usr/bin/env node
+/**
+ * server.js — Reading 的 MCP stdio 服务器入口（.mcpb 扩展的 entry_point）
+ *
+ * Claude 桌面版把本进程当成一个 MCP 服务器（stdio 通道），它调工具 → 本进程转发给
+ * 本机 Reading app 的 `POST /mcp/call` → 把应答原样交回去。转发细节全在 bridge.js。
+ *
+ * 两条纪律：
+ *  1. **stdout 只属于 MCP 协议**，任何日志一律走 stderr，否则会把协议流搅坏；
+ *  2. 工具结果不解析不加工，JSON.stringify 后当一段 text 回去。
+ *
+ * 配置来自 .mcpb 的 user_config（manifest 里映射成环境变量）：
+ *  READING_TOKEN — 必填，与浏览器插件同一个 token；READING_PORT — 可选，留空即自动探测。
+ */
+
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+
+import { BridgeError, TOOLS, createBridge } from './bridge.js';
+
+const log = message => process.stderr.write(`${message}\n`);
+
+const token = (process.env.READING_TOKEN ?? '').trim();
+const port = Number.parseInt(process.env.READING_PORT ?? '', 10);
+
+if (!token) {
+  // 不退出：退了 Claude 只会显示「扩展崩溃」，不如让工具调用回一句人话
+  log('[bridge] 未配置 token，工具调用会失败。请在扩展配置里填入 Reading 的插件 token。');
+}
+
+const bridge = createBridge({
+  token,
+  ...(Number.isFinite(port) ? { port } : {}),
+  log,
+});
+
+const server = new Server(
+  { name: 'reading-sby-mcp', version: '0.1.0' },
+  { capabilities: { tools: {} } },
+);
+
+server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
+
+server.setRequestHandler(CallToolRequestSchema, async request => {
+  const { name, arguments: args } = request.params;
+  try {
+    const result = await bridge.call(name, args ?? {});
+    return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+  } catch (e) {
+    // 一律走 isError 而不是抛出：模型能看到这句话并自己决定改参数重试还是告诉用户
+    const message = e instanceof BridgeError ? e.message : `调用 Reading 失败：${e?.message ?? e}`;
+    log(`[bridge] 工具「${name}」失败：${message}`);
+    return { content: [{ type: 'text', text: message }], isError: true };
+  }
+});
+
+await server.connect(new StdioServerTransport());
+log('[bridge] Reading MCP 桥已就绪（stdio）');

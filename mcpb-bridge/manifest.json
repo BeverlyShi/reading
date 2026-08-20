@@ -1,0 +1,54 @@
+{
+  "manifest_version": "0.3",
+  "name": "reading-sby-mcp",
+  "display_name": "Reading 书库",
+  "version": "0.1.0",
+  "description": "让 Claude 读到本机 Reading app 里的书库、摘录卡片与主题大纲",
+  "long_description": "这是一座薄桥：Claude 的工具调用经由它转发给本机运行的 Reading app（127.0.0.1，只走回环地址），由 app 执行后把结果原样带回。本批次提供四件只读工具——列书库、跨书语义检索、读某本书的摘录卡片、读主题画布大纲。使用前请保持 Reading app 处于运行状态，并在扩展配置里填入 app「设置 → API 设置」里的插件 token。",
+  "author": {
+    "name": "lime"
+  },
+  "license": "MIT",
+  "keywords": ["reading", "书库", "笔记", "检索"],
+  "server": {
+    "type": "node",
+    "entry_point": "server.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server.js"],
+      "env": {
+        "READING_TOKEN": "${user_config.token}",
+        "READING_PORT": "${user_config.port}"
+      }
+    }
+  },
+  "tools": [
+    { "name": "list_books", "description": "列出书库里的书（可按书名 / 作者过滤）" },
+    { "name": "search_library", "description": "跨书语义检索，返回相关的原文段落" },
+    { "name": "read_excerpts", "description": "读某本书画布上的观点卡片与原文摘录" },
+    { "name": "read_outline", "description": "读某个主题画布的大纲结构" }
+  ],
+  "compatibility": {
+    "platforms": ["darwin", "win32"],
+    "runtimes": {
+      "node": ">=18.0.0"
+    }
+  },
+  "user_config": {
+    "token": {
+      "type": "string",
+      "title": "Reading 插件 token",
+      "description": "在 Reading app 的「设置 → API 设置」里复制插件 token 粘贴到这里（与浏览器插件用的是同一个）",
+      "sensitive": true,
+      "required": true
+    },
+    "port": {
+      "type": "number",
+      "title": "端口（可选）",
+      "description": "留空即自动探测 17872-17876。只有你确知 app 监听在别的端口时才填",
+      "required": false,
+      "min": 1,
+      "max": 65535
+    }
+  }
+}

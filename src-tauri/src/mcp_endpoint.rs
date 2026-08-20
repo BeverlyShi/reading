@@ -1,0 +1,255 @@
+//! mcp_endpoint.rs — MCP 工具调用端点（MCP 接入批次 1）
+//!
+//! 外部那只 .mcpb 薄桥（Claude 桌面版的 MCP stdio 服务器）把工具调用翻译成一次
+//! `POST /mcp/call`，本模块负责把它变成一次前端执行并把结果原样带回去：
+//!   收请求 → 登记 (id → 回执通道) → emit `mcp-tool-call` → 阻塞等前端回执 → 写回 HTTP。
+//!
+//! 鉴权、体积上限、响应头全部复用 extension_server 那一套（同一个 token、同一组 CORS 头），
+//! 这里只加「等回执」这一件新事。
+//!
+//! 并发：extension_server::serve() 是单线程逐请求的 accept 循环，在循环里一等就是 120 秒
+//! 会把插件导入一起卡死，所以每次 /mcp/call 都整件事（含读 body）挪进独立线程。
+
+use std::collections::HashMap;
+use std::io::Read;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use tauri::{AppHandle, Emitter};
+use tiny_http::Request;
+
+use crate::extension_server::{provided_token, respond, MAX_BODY_BYTES};
+
+/// 等前端回执的上限。工具里最慢的是跨书语义检索（向量 + 精排），几十秒是常态；
+/// 超时只是「这一次不等了」，不代表前端那边一定失败。
+const CALL_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// 前端执行完一件工具后回传的结局（ok=false 时 error 是给模型看的一句话）
+pub struct ToolReply {
+    pub ok: bool,
+    pub result: Option<Value>,
+    pub error: Option<String>,
+}
+
+/// 在等回执的请求：id → 回执通道。超时的那条由等待方自己摘掉，回执迟到时静默丢弃。
+static PENDING: OnceLock<Mutex<HashMap<u64, Sender<ToolReply>>>> = OnceLock::new();
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+fn pending() -> &'static Mutex<HashMap<u64, Sender<ToolReply>>> {
+    PENDING.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+// ── 纯逻辑（可单测）────────────────────────────────────────────────────────
+
+/// 登记一次等待，返回 (请求 id, 回执通道)
+fn register_pending() -> (u64, Receiver<ToolReply>) {
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let (tx, rx) = channel();
+    pending().lock().unwrap().insert(id, tx);
+    (id, rx)
+}
+
+/// 摘掉一条等待（超时清理 / emit 失败回滚）
+fn take_pending(id: u64) -> Option<Sender<ToolReply>> {
+    pending().lock().unwrap().remove(&id)
+}
+
+/// 把回执送回等待方。找不到 id（已超时清理）返回 false，由调用方打日志后忽略。
+fn resolve_pending(id: u64, reply: ToolReply) -> bool {
+    match take_pending(id) {
+        Some(tx) => tx.send(reply).is_ok(),
+        None => false,
+    }
+}
+
+/// 解析请求体：tool 必须是非空字符串，args 缺省即空对象。
+fn parse_call(body: &str) -> Result<(String, Value), String> {
+    let parsed: Value = serde_json::from_str(body).map_err(|e| format!("JSON 不合法: {e}"))?;
+    let tool = parsed
+        .get("tool")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if tool.is_empty() {
+        return Err("缺少 tool".into());
+    }
+    let args = match parsed.get("args") {
+        None | Some(Value::Null) => json!({}),
+        Some(value) => value.clone(),
+    };
+    if !args.is_object() {
+        return Err("args 必须是 JSON 对象".into());
+    }
+    Ok((tool, args))
+}
+
+/// 回执 → HTTP body。ok 与 error 两条路的形状对外固定，薄桥只认这两种。
+fn reply_body(reply: &ToolReply) -> String {
+    let value = if reply.ok {
+        json!({ "ok": true, "result": reply.result.clone().unwrap_or(Value::Null) })
+    } else {
+        json!({
+            "ok": false,
+            "error": reply.error.clone().unwrap_or_else(|| "工具执行失败".into()),
+        })
+    };
+    value.to_string()
+}
+
+fn error_body(message: &str) -> String {
+    json!({ "ok": false, "error": message }).to_string()
+}
+
+// ── 请求处理 ───────────────────────────────────────────────────────────────
+
+/// emit 给前端的一次工具调用
+#[derive(Serialize, Clone)]
+struct ToolCallEvent {
+    id: u64,
+    tool: String,
+    args: Value,
+}
+
+/// serve() 的路由入口：不在 accept 循环里做任何事，直接把请求交给一条独立线程。
+pub fn handle_call(request: Request, app: &AppHandle, token: &str) {
+    let app = app.clone();
+    let token = token.to_string();
+    std::thread::spawn(move || run_call(request, &app, &token));
+}
+
+fn run_call(mut request: Request, app: &AppHandle, token: &str) {
+    if provided_token(&request) != token {
+        respond(request, 401, r#"{"ok":false,"error":"BAD_TOKEN"}"#);
+        return;
+    }
+    if request.body_length().unwrap_or(0) > MAX_BODY_BYTES {
+        respond(request, 413, r#"{"ok":false,"error":"TOO_LARGE"}"#);
+        return;
+    }
+
+    let mut body = String::new();
+    // 多读 1 字节的理由同 handle_import：Content-Length 缺失时靠这里兜住超限
+    if let Err(e) = request
+        .as_reader()
+        .take(MAX_BODY_BYTES as u64 + 1)
+        .read_to_string(&mut body)
+    {
+        eprintln!("[mcp] 读取 body 失败: {e}");
+        respond(request, 400, r#"{"ok":false,"error":"BAD_BODY"}"#);
+        return;
+    }
+    if body.len() > MAX_BODY_BYTES {
+        respond(request, 413, r#"{"ok":false,"error":"TOO_LARGE"}"#);
+        return;
+    }
+
+    let (tool, args) = match parse_call(&body) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("[mcp] 请求无效: {e}");
+            respond(request, 400, &error_body(&e));
+            return;
+        }
+    };
+
+    let (id, rx) = register_pending();
+    if let Err(e) = app.emit(
+        "mcp-tool-call",
+        ToolCallEvent {
+            id,
+            tool: tool.clone(),
+            args,
+        },
+    ) {
+        take_pending(id);
+        eprintln!("[mcp] 事件派发失败: {e}");
+        respond(request, 500, r#"{"ok":false,"error":"EMIT_FAILED"}"#);
+        return;
+    }
+
+    match rx.recv_timeout(CALL_TIMEOUT) {
+        Ok(reply) => respond(request, 200, &reply_body(&reply)),
+        Err(_) => {
+            // 迟到的回执没有去处，先摘掉登记再应答——不摘就会一直占着 map
+            take_pending(id);
+            eprintln!("[mcp] 工具「{tool}」等待前端回执超时（id={id}）");
+            respond(request, 200, &error_body("timeout"));
+        }
+    }
+}
+
+/// 前端执行完一件工具后回传结局。找不到 id（多半已超时清理）只打日志，不报错给前端——
+/// 那时 HTTP 那一侧早已应答完毕，前端再做什么都改变不了结果。
+#[tauri::command]
+pub fn mcp_tool_result(id: u64, ok: bool, result: Option<Value>, error: Option<String>) {
+    if !resolve_pending(id, ToolReply { ok, result, error }) {
+        eprintln!("[mcp] 回执无人接收（请求已超时或已应答）: id={id}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_call_requires_tool_and_object_args() {
+        let (tool, args) = parse_call(r#"{"tool":"list_books","args":{"query":"活着"}}"#).unwrap();
+        assert_eq!(tool, "list_books");
+        assert_eq!(args["query"], json!("活着"));
+
+        // args 缺省 / null 都按空对象处理
+        assert_eq!(parse_call(r#"{"tool":"list_books"}"#).unwrap().1, json!({}));
+        assert_eq!(
+            parse_call(r#"{"tool":"list_books","args":null}"#).unwrap().1,
+            json!({}),
+        );
+
+        assert!(parse_call(r#"{"args":{}}"#).is_err());
+        assert!(parse_call(r#"{"tool":"  "}"#).is_err());
+        assert!(parse_call(r#"{"tool":"x","args":[1]}"#).is_err());
+        assert!(parse_call("not json").is_err());
+    }
+
+    #[test]
+    fn reply_body_has_two_fixed_shapes() {
+        let ok = ToolReply { ok: true, result: Some(json!({ "books": [] })), error: None };
+        assert_eq!(reply_body(&ok), r#"{"ok":true,"result":{"books":[]}}"#);
+
+        let failed = ToolReply { ok: false, result: None, error: Some("没有这本书".into()) };
+        assert_eq!(reply_body(&failed), r#"{"error":"没有这本书","ok":false}"#);
+
+        // ok=true 但没给结果 → result 为 null，不塌成缺字段
+        let empty = ToolReply { ok: true, result: None, error: None };
+        assert_eq!(reply_body(&empty), r#"{"ok":true,"result":null}"#);
+    }
+
+    #[test]
+    fn pending_round_trip_delivers_reply() {
+        let (id, rx) = register_pending();
+        assert!(resolve_pending(id, ToolReply { ok: true, result: Some(json!(1)), error: None }));
+        let reply = rx.recv_timeout(Duration::from_secs(1)).expect("应收到回执");
+        assert!(reply.ok);
+        assert_eq!(reply.result, Some(json!(1)));
+        // 同一个 id 只兑付一次：回执迟到（或重复回传）时找不到通道
+        assert!(!resolve_pending(id, ToolReply { ok: true, result: None, error: None }));
+    }
+
+    #[test]
+    fn timeout_cleanup_makes_late_reply_a_noop() {
+        let (id, rx) = register_pending();
+        // 模拟超时路径：等待方摘掉登记后，前端再回传也不会有人接
+        assert!(take_pending(id).is_some());
+        assert!(!resolve_pending(id, ToolReply { ok: true, result: None, error: None }));
+        assert!(rx.recv_timeout(Duration::from_millis(10)).is_err());
+    }
+
+    #[test]
+    fn unknown_id_is_ignored() {
+        assert!(!resolve_pending(u64::MAX, ToolReply { ok: false, result: None, error: None }));
+    }
+}

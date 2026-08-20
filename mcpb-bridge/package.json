@@ -1,0 +1,15 @@
+{
+  "name": "reading-sby-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "把 Claude 桌面版的工具调用转发给本机 Reading app 的薄桥（MCP stdio 服务器）",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "test": "node smoke-test.mjs",
+    "pack": "npx -y @anthropic-ai/mcpb pack . reading-sby-mcp.mcpb"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.22.0"
+  }
+}
