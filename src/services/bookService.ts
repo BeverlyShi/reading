@@ -154,6 +154,56 @@ export async function getTopicBookDigests(topicId: string): Promise<BookDigest[]
   return rows.map(toDigest);
 }
 
+const BOOK_COLUMNS =
+  'id, file_path, title, author, language, cover_data, format, media_path, source_url, total_chars, toc, created_at, ai_summary, tags, topic_id, topic_source';
+
+/**
+ * 按来源 URL 查书（插件导入查重）：命中则走「更新已有条目」，不新建重复文章。
+ * 同一 URL 理论上只该有一条，防御性取最近一条。
+ */
+export async function findBookBySourceUrl(url: string): Promise<Book | null> {
+  if (!isTauri()) return null;
+  const db = await getDb();
+  const rows = await db.select<BookRow[]>(
+    `SELECT ${BOOK_COLUMNS} FROM books WHERE source_url = ? ORDER BY created_at DESC LIMIT 1`,
+    [url],
+  );
+  return rows.length > 0 ? toBook(rows[0]) : null;
+}
+
+/**
+ * 整篇替换文章正文与标题（插件导入同 URL 重存）。content_raw 以 book_id 为主键，
+ * 走 upsert；索引的清理与重跑由调用方负责（见 indexingService.resetBookIndex）。
+ */
+export async function updateArticleContent(
+  bookId: string,
+  title: string,
+  rawText: string,
+): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute('UPDATE books SET title = ? WHERE id = ?', [title, bookId]);
+  await db.execute(
+    `INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)
+     ON CONFLICT(book_id) DO UPDATE SET raw_text = excluded.raw_text`,
+    [bookId, rawText],
+  );
+}
+
+/**
+ * 只替换正文（图片本地化改写 src 用）。不动标题、不触发重索引——改的只是图片地址，
+ * 文本内容与旧索引一致。
+ */
+export async function updateArticleRawText(bookId: string, rawText: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute(
+    `INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)
+     ON CONFLICT(book_id) DO UPDATE SET raw_text = excluded.raw_text`,
+    [bookId, rawText],
+  );
+}
+
 export async function importBook(
   source: ParseSource,
   onStatsReady?: (bookId: string, totalChars: number) => void,

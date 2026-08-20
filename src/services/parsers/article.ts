@@ -1,7 +1,9 @@
 import { Readability } from '@mozilla/readability';
 import { appFetch } from '../httpClient';
 import { fetchZhihuAnswer, isZhihuAnswerUrl } from '../zhihuFetch';
-import type { BookParser, ParseSource, QuickParseResult, DeepParseResult } from './base';
+import { sanitizeArticleHtml } from '../htmlSanitize';
+import { clampTitle } from '@/utils/titleUtils';
+import type { BookParser, ExtensionPayload, ParseSource, QuickParseResult, DeepParseResult } from './base';
 
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 ' +
@@ -86,6 +88,12 @@ function preprocessWeChatDoc(doc: Document): void {
   }
 }
 
+/** 取 HTML 的纯文本长度（插件导入的字数统计，不落库只作展示） */
+function htmlTextLength(html: string): number {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  return (doc.body?.textContent ?? '').trim().length;
+}
+
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 const DRAFT_TAG_MAP: Record<string, string> = {
@@ -151,6 +159,8 @@ export class ArticleParser implements BookParser {
   readonly supportedExtensions = [] as const;
 
   async quickParse(source: ParseSource): Promise<QuickParseResult> {
+    // 插件导入：浏览器已在登录态下抽好正文，一律不再回网络抓（本路线的立身之本）
+    if (source.type === 'extension') return this.parseExtensionPayload(source.extensionPayload);
     const url = source.path;
     if (isZhihuAnswerUrl(url)) return this.parseZhihuAnswer(url);
     return isXTwitterUrl(url)
@@ -158,8 +168,29 @@ export class ArticleParser implements BookParser {
       : this.parseArticle(url);
   }
 
-  async deepParse(_source: ParseSource): Promise<DeepParseResult> {
+  async deepParse(source: ParseSource): Promise<DeepParseResult> {
+    // 插件导入：正文已在手，字数就地算（其余链接类文章沿用 0，字数由索引侧另行统计）
+    if (source.type === 'extension') {
+      return { totalChars: htmlTextLength(source.extensionPayload.html) };
+    }
     return { totalChars: 0 };
+  }
+
+  // ── 浏览器插件导入（插件导入批次 1）──────────────────────────────────────────
+
+  private parseExtensionPayload(payload: ExtensionPayload): QuickParseResult {
+    return {
+      // 正文可能整段被塞进 title（X 短内容尤甚，BEV-300），一律过 clampTitle
+      title: clampTitle(payload.title),
+      // 站点名比作者名更好认（同微信路径取公众号名的口径）
+      author: payload.siteName?.trim() ?? '',
+      language: 'zh',
+      coverData: null,
+      toc: [],
+      format: 'article',
+      // 入库侧一次把关：与 zhihuFetch 共用 htmlSanitize 的同一份白名单
+      rawText: sanitizeArticleHtml(payload.html),
+    };
   }
 
   // ── 知乎回答 via 隐藏 WebView（过 zse-ck 风控，读 js-initialData）──────────────

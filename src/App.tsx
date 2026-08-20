@@ -21,6 +21,7 @@ import { GlobalAgentLauncher } from '@/components/ChatPanel/GlobalAgentLauncher'
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { resumeUnfinishedAgentTasks } from '@/services/agentV2/appResume';
 import { setResumeToastHandler, type ResumeDelivery } from '@/services/agentV2/resumeDelivery';
+import { initExtensionImportListener } from '@/services/extensionImportService';
 import { toast } from 'sonner';
 
 // 临时：BEV-41 验收入口，仅开发环境显示，验收后连同 __DevSearchPage 一起删除
@@ -101,6 +102,10 @@ function App() {
     }
     return () => setResumeToastHandler(null);
   }, []);
+
+  // 浏览器插件导入：全局只挂一次监听（模块级防重，见 extensionImportService），
+  // 收到正文即走既有文章导入链路入库，与当前在哪一屏无关。
+  useEffect(() => { initExtensionImportListener(); }, []);
 
   // 书架打开一本书的那条路（ensure project → 画布工作台 + 阅读面板已打开）复用给
   // 助手浮层里的「对话内导入」书卡片：面板挂在导航栈外面，只能由这里回调注入。

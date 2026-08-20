@@ -18,6 +18,11 @@ export const PURIFY_CONFIG = {
   ],
   ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'class', 'id', 'target', 'rel', 'width', 'height', 'loading', 'referrerpolicy'],
   FORBID_TAGS: ['script', 'style', 'iframe', 'form', 'input', 'button', 'select', 'textarea'],
+  // 在 DOMPurify 默认协议白名单（http/https/mailto/tel/... ）基础上补 asset：图片本地化后
+  // convertFileSrc 产出的 src 在 macOS 上是 `asset://localhost/<路径>`（Windows 侧是
+  // `http://asset.localhost/...`，走 http 分支本就放行），不放行会被消毒成空图。
+  ALLOWED_URI_REGEXP:
+    /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|asset):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
 };
 
 // 微信图床（mmbiz.qpic.cn）防盗链：拒绝外站 Referer、放行无 Referer。

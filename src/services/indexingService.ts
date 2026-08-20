@@ -284,6 +284,38 @@ export async function runBackfill(bookId: string): Promise<void> {
 }
 
 /**
+ * 清掉一本书的全部索引产物并把状态退回未建（插件导入同 URL 重存：正文被整篇换掉，
+ * 旧 chunk 全部失效）。删除顺序与 Rust 的 write_chapter_phase1 一致：chunk_fts（FTS5
+ * 虚表，无 FK 级联，必须显式先删）→ sentences → paragraph_chunks → chapter_chunks；
+ * chunk_embeddings 挂 paragraph_chunks 的 FK CASCADE，随之而去。
+ *
+ * 状态退回 phase1_done=0 是关键一步——ensureBookIndexed 只在 phase1 未完成时才重跑分块，
+ * 不退回就等于「内容换了、索引还是旧的」。
+ */
+export async function resetBookIndex(bookId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  try {
+    await db.execute(
+      `DELETE FROM chunk_fts WHERE chunk_id IN (SELECT id FROM paragraph_chunks WHERE book_id = ?)`,
+      [bookId],
+    );
+  } catch (e) {
+    // 老库尚未迁移出 chunk_fts 时删不了，不该拖累主流程（与 Rust 侧同款护栏）
+    console.warn('[indexingService] 清 chunk_fts 失败，跳过:', e);
+  }
+  await db.execute('DELETE FROM sentences WHERE book_id = ?', [bookId]);
+  await db.execute('DELETE FROM paragraph_chunks WHERE book_id = ?', [bookId]);
+  await db.execute('DELETE FROM chapter_chunks WHERE book_id = ?', [bookId]);
+  await db.execute(
+    `UPDATE mm_book_status
+        SET phase1_done = 0, embedding_status = 'pending', embedding_model = NULL, updated_at = ?
+      WHERE book_id = ?`,
+    [Date.now(), bookId],
+  );
+}
+
+/**
  * phase1 完成后的收尾链路：先跑上下文注释，再补齐 embedding 并收敛状态终态。
  *
  * 顺序不可颠倒 —— runBackfill 用「context_text + text」向量化缺失 chunk，若抢在注释

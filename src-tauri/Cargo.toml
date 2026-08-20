@@ -47,6 +47,10 @@ sha1 = "0.11.0"
 # 与 tokio-tungstenite 同走 rustls，避免引入 OpenSSL。
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "multipart"] }
 jieba-rs = "0.10.3"
+# 浏览器插件导入（批次 1）：只绑 127.0.0.1 的本地接收通道。同步小库，单线程 accept 即可，
+# 不引重型 HTTP 框架；token 的 32 字节随机数走 getrandom（OS 熵源，无额外运行时）。
+tiny_http = "0.12"
+getrandom = "0.2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

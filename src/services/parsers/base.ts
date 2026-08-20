@@ -1,8 +1,20 @@
 import type { TocItem } from '@/types/book';
 
+/** 浏览器插件送来的一篇网页正文（Rust extension_server 原样转发，字段口径一致） */
+export interface ExtensionPayload {
+  url: string;
+  title: string;
+  html: string;
+  siteName?: string;
+  capturedAt?: number;
+}
+
 export type ParseSource =
   | { type: 'path'; path: string }
-  | { type: 'file'; file: File; path: string };
+  | { type: 'file'; file: File; path: string }
+  // 插件导入：正文由浏览器就地抽好随 payload 送达，parser 不再触网。
+  // path 仍是原文 URL——既有代码（查重、source_url 写入）都按 path 走，保持不变
+  | { type: 'extension'; path: string; extensionPayload: ExtensionPayload };
 
 export interface QuickParseResult {
   title: string;
