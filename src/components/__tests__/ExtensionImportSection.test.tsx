@@ -1,0 +1,38 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen } from '@testing-library/react';
+
+const invoke = vi.fn();
+vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: any[]) => invoke(...args) }));
+
+const isTauri = vi.fn(() => true);
+vi.mock('@/services/env', () => ({ isTauri: () => isTauri() }));
+
+import { ExtensionImportSection } from '@/components/ExtensionImportSection';
+
+describe('ExtensionImportSection', () => {
+  beforeEach(() => {
+    invoke.mockReset();
+    isTauri.mockReturnValue(true);
+  });
+
+  it('shows port and truncated token once the endpoint loads', async () => {
+    invoke.mockResolvedValue(JSON.stringify({ token: 'abcdefgh12345678', port: 17321 }));
+    render(<ExtensionImportSection />);
+    expect(await screen.findByText(':17321')).toBeInTheDocument();
+    expect(screen.getByText('abcdefgh……')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '复制' })).toBeInTheDocument();
+  });
+
+  it('shows an error hint when the command fails', async () => {
+    invoke.mockRejectedValue('端口全被占');
+    render(<ExtensionImportSection />);
+    expect(await screen.findByText(/连接信息不可用：端口全被占/)).toBeInTheDocument();
+  });
+
+  it('stays in loading state outside Tauri', () => {
+    isTauri.mockReturnValue(false);
+    render(<ExtensionImportSection />);
+    expect(screen.getByText('读取中……')).toBeInTheDocument();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+});

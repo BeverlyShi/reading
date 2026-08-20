@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ExtensionImportSection } from '@/components/ExtensionImportSection';
 import { getApiKey } from '@/services/translationService';
 import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
 import { getDashscopeKey, saveDashscopeKey } from '@/services/transcriptionService';
@@ -148,6 +149,11 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
               onChange={e => setBochaDraft(e.target.value)}
               placeholder="bocha-..."
             />
+          </div>
+
+          {/* 浏览器插件导入：只读展示 + 复制，不参与本弹窗的保存/取消 */}
+          <div className="pt-4 border-t">
+            <ExtensionImportSection />
           </div>
         </div>
 
