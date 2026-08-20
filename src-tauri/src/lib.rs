@@ -7,6 +7,7 @@ use tauri_plugin_sql::{DbInstances, DbPool};
 mod article_images;
 mod extension_server;
 pub mod fts;
+mod mcp_endpoint;
 mod preview;
 mod transcribe;
 mod vector;
@@ -1766,6 +1767,7 @@ pub fn run() {
             zhihu_fetch_run,
             zhihu_fetch_close,
             extension_server::get_extension_import_token,
+            mcp_endpoint::mcp_tool_result,
             article_images::download_article_image,
             transcribe::transcribe_media,
             transcribe::transcribe_remote,

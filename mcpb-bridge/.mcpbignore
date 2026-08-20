@@ -1,0 +1,6 @@
+# 不进 .mcpb 包的东西（打包产物本身、测试、本地配置）
+*.mcpb
+smoke-test.mjs
+package-lock.json
+.gitignore
+.mcpbignore

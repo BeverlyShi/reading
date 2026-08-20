@@ -21,7 +21,8 @@ use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 pub const PORT_CANDIDATES: [u16; 5] = [17872, 17873, 17874, 17875, 17876];
 
 /// 单次导入的 body 上限：10MB。带图长文的 HTML 也远够用，超了直接 413。
-const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
+/// MCP 工具调用（mcp_endpoint）沿用同一上限，不另立一套。
+pub(crate) const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
 
 /// token 持久化文件名（落 app data 目录）
 const TOKEN_FILE: &str = "extension_token.txt";
@@ -123,7 +124,7 @@ fn json_response(status: u16, body: &str) -> Response<std::io::Cursor<Vec<u8>>> 
     )
 }
 
-fn respond(request: Request, status: u16, body: &str) {
+pub(crate) fn respond(request: Request, status: u16, body: &str) {
     if let Err(e) = request.respond(json_response(status, body)) {
         eprintln!("[extension] 响应写回失败: {e}");
     }
@@ -166,13 +167,16 @@ fn serve(server: Server, app: AppHandle, token: String) {
             (Method::Get, "/ping") => respond(request, 200, r#"{"ok":true,"app":"reading"}"#),
             (Method::Get, "/auth-check") => handle_auth_check(request, &token),
             (Method::Post, "/import") => handle_import(request, &app, &token),
+            // MCP 工具调用要阻塞等前端回执（最长 120 秒），不能在这条单线程循环里等——
+            // handle_call 立刻把请求交给独立线程，本循环继续接下一条（插件导入不受影响）
+            (Method::Post, "/mcp/call") => crate::mcp_endpoint::handle_call(request, &app, &token),
             _ => respond(request, 404, r#"{"ok":false,"error":"NOT_FOUND"}"#),
         }
     }
 }
 
 /// 取请求头里的 token（缺省当空串，等价于「错的 token」）
-fn provided_token(request: &Request) -> String {
+pub(crate) fn provided_token(request: &Request) -> String {
     request
         .headers()
         .iter()
