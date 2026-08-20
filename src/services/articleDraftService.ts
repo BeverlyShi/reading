@@ -32,6 +32,7 @@ import {
   type DraftChapter, type DraftNode, type DraftRelation,
 } from './prompts/articleDraft';
 import { ARTICLE_WRITING_SKILL } from './prompts/skills/articleWriting';
+import { getActiveSkillOverride } from './prompts/skills/skillPresetStore';
 
 /** 生成范围：给了 islandId 就是单章草稿，否则整纲。 */
 export interface ArticleDraftScope {
@@ -179,8 +180,9 @@ export interface WriteArticleReceipt {
 /** 执行器依赖：取材与流式同 ArticleDraftDeps，另加产出物 CRUD、事件发射与时钟（单测全可注入）。 */
 export interface WriteArticleDeps extends ArticleDraftDeps {
   /**
-   * 本次执笔的写作 skill（system prompt 原文）。缺省即生产那一份——Skill Lab 试跑改的就是
-   * 这一位，生产接线层（toolRuntime）一个字都不用传。
+   * 本次执笔的写作 skill（system prompt 原文）。缺省即生产那一份（本机应用过 skill 覆盖时
+   * 是覆盖那一份，见 skillPresetStore）——Skill Lab 试跑改的就是这一位，生产接线层
+   * （toolRuntime）一个字都不用传。
    */
   skillText: string;
   beginWrite: (input: {
@@ -197,6 +199,8 @@ export interface WriteArticleDeps extends ArticleDraftDeps {
 
 const defaultWriteDeps: WriteArticleDeps = {
   ...defaultDeps,
+  // 占位：真正生效的那一份在 executeWriteArticle 里逐次解析（见 resolveSkillText），
+  // 因为覆盖随时可能在 Lab 里被应用/撤销，模块加载时取一次就永远是那一次的值
   skillText: ARTICLE_WRITING_SKILL,
   beginWrite: beginArticleWrite,
   updateContent: updateArticleContent,
@@ -224,6 +228,11 @@ function errorMessageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** 本次执笔用哪份 skill：本机生效的覆盖优先，没有就是代码里的生产版。 */
+function resolveSkillText(): string {
+  return getActiveSkillOverride('articleWriting')?.text ?? ARTICLE_WRITING_SKILL;
+}
+
 /**
  * 写作执行器：确定性取材 → 落占位行 → 一次流式生成 → 边写边落库 → 终态收尾，返回一句回执。
  *
@@ -236,7 +245,7 @@ export async function executeWriteArticle(
   input: { topicId: string; islandId?: string; instruction?: string },
   deps: Partial<WriteArticleDeps> = {},
 ): Promise<WriteArticleReceipt> {
-  const d: WriteArticleDeps = { ...defaultWriteDeps, ...deps };
+  const d: WriteArticleDeps = { ...defaultWriteDeps, skillText: resolveSkillText(), ...deps };
   const scope: ArticleDraftScope = {
     topicId: input.topicId,
     ...(input.islandId ? { islandId: input.islandId } : {}),

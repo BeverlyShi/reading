@@ -11,6 +11,7 @@
  */
 
 import { OUTLINE_WORKFLOW_SECTION } from '../../prompts/skills/outlineExtraction';
+import { getActiveSkillOverride } from '../../prompts/skills/skillPresetStore';
 import type { AgentBookRef, AgentEnvironment, FrozenTaskPacket } from './contextAssembly';
 
 // 提炼工作流已资产化到 prompts/skills（第一份 skill），这里原样 re-export：
@@ -250,13 +251,17 @@ function toolListOf(packet: FrozenTaskPacket): string {
  * 面板给的自定义纪律段替换的是**完整那一档**的文本（提炼质量就是靠调它做测评），
  * 门控与档位本身不受覆盖影响。
  *
+ * 完整那一档的文本有三层优先级：显式传入的 outlineSection（Lab 试跑，只影响这一次）
+ * > 本机生效中的 skill 覆盖（Lab 里【应用】过某个预设，见 skillPresetStore）> 代码常量。
+ * 覆盖必须在**每次调用时**读，不能在模块加载时取一次——应用完不刷新页面就得不到新文本。
+ *
  * 生成文章那一段跟着有主题的轮次走（提炼轮与普通轮都带上）：用户随时可能在主题里说
  * 「把这份大纲写成文章」，而它只有三条规矩，不值得为它另开一个占位符与一档门控。
  */
 function outlineWorkflowOf(packet: FrozenTaskPacket, outlineSection?: string): string {
   if (!packet.policy.outlineAllowed) return '';
   const outline = packet.policy.extractionTurn
-    ? outlineSection ?? OUTLINE_WORKFLOW_SECTION
+    ? outlineSection ?? getActiveSkillOverride('outlineExtraction')?.text ?? OUTLINE_WORKFLOW_SECTION
     : OUTLINE_BRIEF_SECTION;
   return `${outline}${ARTICLE_SECTION}`;
 }

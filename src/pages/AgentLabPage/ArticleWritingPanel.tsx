@@ -47,7 +47,7 @@ export function ArticleWritingPanel({ topics, topicId, onTopicChange, skeleton, 
   skeleton?: OutlineSkeleton;
   tauri: boolean;
 }) {
-  // 写作 skill：试穿式，只活在本次会话里（刷新即回生产版）
+  // 写作 skill：编辑框只活在本次会话里（刷新即回生产版），存成预设并【应用】才影响实际链路
   const [skillText, setSkillText] = useState(ARTICLE_WRITING_SKILL);
   const [islandId, setIslandId] = useState(WHOLE_OUTLINE);
   const [instruction, setInstruction] = useState('');
@@ -114,6 +114,7 @@ export function ArticleWritingPanel({ topics, topicId, onTopicChange, skeleton, 
     <>
       <SkillEditorPanel
         label="写作 skill（写作执行器那次调用的 system prompt）"
+        skillId="articleWriting"
         placeholderName="src/services/prompts/skills/articleWriting.ts"
         text={skillText}
         productionText={ARTICLE_WRITING_SKILL}

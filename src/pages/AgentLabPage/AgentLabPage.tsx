@@ -10,8 +10,8 @@
  * Lab 里问出来的东西逐字等于用户在生产里问出来的东西；关掉才是实验台，此时答案区顶部
  * 逐项列出偏离，防止拿着一份改过参数的结果当生产表现汇报。
  *
- * skill 文本本身是**试穿式**的（见 SkillEditorPanel）：编辑只影响本次试跑，定稿靠把文本
- * 写回 `src/services/prompts/skills/`。
+ * skill 文本的编辑默认是**试穿式**的（见 SkillEditorPanel）：只影响本次试跑；存成预设并
+ * 【应用】后才覆盖实际链路，定稿仍靠把文本写回 `src/services/prompts/skills/`。
  *
  * 写作 tab 单独一块（ArticleWritingPanel）：它不跑 agent 循环，直接跑生产写作执行器，
  * 顶部那几个 agent 参数与它无关；主题选择与大纲骨架两 tab 共用本页这一份状态。
@@ -423,6 +423,7 @@ export function AgentLabPage() {
           {/* 提炼 skill 文本 */}
           <SkillEditorPanel
             label={`提炼 skill（${'{{outlineWorkflow}}'} 注入；提炼轮才出完整这一段）`}
+            skillId="outlineExtraction"
             placeholderName="src/services/prompts/skills/outlineExtraction.ts"
             text={skillText}
             productionText={OUTLINE_WORKFLOW_SECTION}
