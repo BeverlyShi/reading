@@ -3,6 +3,7 @@
  *
  * 覆盖：
  *   - 四件只读工具的分发与出参形状（书目 / 跨书检索 / 某书摘录 / 画布大纲）
+ *   - 三件写入工具（导入文章 / 落卡到画布 / 生成文章）：成功路径、入参非法、已存在的 URL
  *   - id 名字空间翻译：topic / book → 承载画布的 project（有项目 / 没项目两侧都覆盖）
  *   - 结果回传：执行成功回 ok:true + result
  *   - 错误回传：参数缺失、未知工具都回 ok:false + 说明，不把异常抛给监听器
@@ -22,9 +23,13 @@ import {
   type McpToolReply,
 } from '../src/services/mcpBridgeService';
 import type { Book } from '../src/types/book';
-import type { CanvasCluster, CanvasData, CanvasMaterial, CanvasNode } from '../src/services/canvas/types';
+import type {
+  CanvasArticle, CanvasCluster, CanvasData, CanvasMaterial, CanvasNode,
+} from '../src/services/canvas/types';
 import type { NormalizedSearchResult } from '../src/services/agentV2/protocol';
 import type { OutlineNodeDetail, OutlineSkeleton } from '../src/services/canvas/outlineRead';
+import type { ChangePlanResult } from '../src/services/canvas/changeSetExecutor';
+import type { ChatImportOutcome } from '../src/services/chatImportService';
 
 function book(patch: Partial<Book> = {}): Book {
   return {
@@ -97,6 +102,49 @@ const detail: OutlineNodeDetail = {
   relations: [{ direction: 'out', type: 'supports', otherId: 'cl2', otherText: '活着即目的' }],
 };
 
+/** 导入编排层的结局（默认成功入库一篇文章） */
+function importOutcome(patch: Partial<ChatImportOutcome> = {}): ChatImportOutcome {
+  return {
+    source: 'https://x.com/a',
+    status: 'imported',
+    title: '如何阅读一本书',
+    bookId: 'b9',
+    format: 'article',
+    topicName: '阅读方法',
+    ...patch,
+  };
+}
+
+/** ChangeSet 执行器的回执（默认一条观点 + 一条材料全部直接写入） */
+function planResult(patch: Partial<ChangePlanResult> = {}): ChangePlanResult {
+  return {
+    planId: 'plan_1',
+    status: 'applied',
+    executed: [
+      { seq: 0, op: 'create_claim', risk: 'low', reason: '', riskNote: '', ref: 'mcp_c1', createdId: 'new_cl1' },
+      { seq: 1, op: 'append_material', risk: 'low', reason: '', riskNote: '', ref: 'mcp_m1', createdId: 'new_m1' },
+    ],
+    pending: [],
+    rejected: [],
+    summary: '已更新大纲\n新增观点 1 项\n补充材料 1 项',
+    outlineVersion: 8,
+    duplicate: false,
+    ...patch,
+  };
+}
+
+const article: CanvasArticle = {
+  id: 'art1',
+  topicId: 'p_topic',
+  islandId: '',
+  title: '整份大纲',
+  content: '一'.repeat(1200),
+  status: 'done',
+  instruction: '',
+  createdAt: 1,
+  updatedAt: 2,
+};
+
 let reported: McpToolReply[] = [];
 
 function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
@@ -109,6 +157,12 @@ function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
     loadMaterials: vi.fn().mockResolvedValue([]),
     loadOutlineSkeleton: vi.fn().mockResolvedValue(skeleton),
     loadOutlineNodeDetails: vi.fn().mockResolvedValue([detail]),
+    findBookBySourceUrl: vi.fn().mockResolvedValue(null),
+    importToBookshelf: vi.fn().mockResolvedValue([importOutcome()]),
+    ensureInboxIsland: vi.fn().mockResolvedValue({ id: 'inbox1' }),
+    submitChangePlan: vi.fn().mockResolvedValue(planResult()),
+    writeArticle: vi.fn().mockResolvedValue({ status: 'done', scopeLabel: '整份大纲', chars: 1200 }),
+    loadArticles: vi.fn().mockResolvedValue([article]),
     reportResult: vi.fn(async (reply: McpToolReply) => { reported.push(reply); }),
     ...patch,
   };
@@ -336,6 +390,130 @@ describe('read_outline', () => {
     expect(result.chapters).toEqual([]);
     expect(result.inbox).toEqual([]);
     expect(result.note).toContain('还没有画布');
+  });
+});
+
+describe('import_article', () => {
+  it('导入成功 → 报书 id、书名与归入的主题', async () => {
+    const importToBookshelf = vi.fn().mockResolvedValue([importOutcome()]);
+    const result = await executeMcpTool(
+      'import_article',
+      { url: 'https://x.com/a', topic_hint: '阅读' },
+      deps({ importToBookshelf }),
+    ) as { status: string; book_id: string; title: string; topic: string; topic_hint_note: string };
+
+    expect(importToBookshelf).toHaveBeenCalledWith([{ kind: 'url', value: 'https://x.com/a' }]);
+    expect(result).toMatchObject({
+      status: 'imported', book_id: 'b9', title: '如何阅读一本书', topic: '阅读方法',
+    });
+    // topic_hint 收下但不生效，出参里明说，不让 Claude 以为归类听它的
+    expect(result.topic_hint_note).toContain('未生效');
+  });
+
+  it('这个 URL 已经在书库里 → 报已有那本，不再导一遍', async () => {
+    const importToBookshelf = vi.fn();
+    const existing = book({ id: 'b7', title: '旧文章', topicId: 't1' });
+    const result = await executeMcpTool('import_article', { url: 'https://x.com/a' }, deps({
+      findBookBySourceUrl: vi.fn().mockResolvedValue(existing),
+      importToBookshelf,
+    })) as { status: string; book_id: string; title: string; topic_id: string };
+
+    expect(importToBookshelf).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: 'exists', book_id: 'b7', title: '旧文章', topic_id: 't1' });
+  });
+
+  it('缺 url / 不是网址 → 报错且不执行导入', async () => {
+    const importToBookshelf = vi.fn();
+    const d = deps({ importToBookshelf });
+    await expect(executeMcpTool('import_article', {}, d)).rejects.toThrow('缺少 url 参数');
+    await expect(executeMcpTool('import_article', { url: '/tmp/a.pdf' }, d)).rejects.toThrow(/http/);
+    expect(importToBookshelf).not.toHaveBeenCalled();
+  });
+});
+
+describe('distill_to_canvas', () => {
+  it('观点 + 摘录打包成一份变更计划，落到该主题画布的待整理区', async () => {
+    const submitChangePlan = vi.fn().mockResolvedValue(planResult());
+    const result = await executeMcpTool('distill_to_canvas', {
+      topic_id: 't1',
+      items: [{ statement: '苦难不是意义本身', excerpt: { text: '人是为活着本身而活着', source_book_id: 'b1' } }],
+    }, deps({ submitChangePlan })) as {
+      project_id: string; project_name: string; node_ids: string[]; material_count: number;
+    };
+
+    const { plan, sessionMessageIds } = submitChangePlan.mock.calls[0][0];
+    expect(plan.topicId).toBe('p_topic');
+    expect(plan.basedOnVersion).toBe(7); // 现读现填，不让外部抄一个可能过期的版本号
+    expect(plan.sourceMessageIds).toEqual([]);
+    expect(sessionMessageIds).toEqual([]);
+    expect(plan.operations[0]).toMatchObject({
+      op: 'create_claim', ref: 'mcp_c1', parentRef: 'inbox1', content: { text: '苦难不是意义本身' },
+    });
+    expect(plan.operations[1]).toMatchObject({
+      op: 'append_material',
+      parentRef: 'mcp_c1',
+      content: { role: 'evidence', block: { type: 'quote', content: '人是为活着本身而活着', source: '活着' } },
+    });
+    expect(result).toMatchObject({
+      project_id: 'p_topic', project_name: '活着研究', node_ids: ['new_cl1'], material_count: 1,
+    });
+  });
+
+  it('计划被整批驳回 → 回错误而不是报成写好了', async () => {
+    const submitChangePlan = vi.fn().mockResolvedValue(planResult({
+      status: 'rejected',
+      executed: [],
+      rejected: [{ seq: null, op: null, code: 'version_conflict', message: '大纲版本已过期' }],
+    }));
+    await expect(executeMcpTool(
+      'distill_to_canvas',
+      { topic_id: 't1', items: [{ statement: '一句观点' }] },
+      deps({ submitChangePlan }),
+    )).rejects.toThrow('大纲版本已过期');
+  });
+
+  it('缺 items / 主题没有画布 → 报错且一个字节都不写', async () => {
+    const submitChangePlan = vi.fn();
+    const d = deps({ submitChangePlan });
+    await expect(executeMcpTool('distill_to_canvas', { topic_id: 't1', items: [] }, d))
+      .rejects.toThrow('缺少 items 参数');
+    await expect(executeMcpTool('distill_to_canvas', { topic_id: 't1', items: [{ excerpt: { text: 'x' } }] }, d))
+      .rejects.toThrow('缺少 items 参数');
+    await expect(executeMcpTool('distill_to_canvas', { topic_id: 't9', items: [{ statement: '一句观点' }] }, d))
+      .rejects.toThrow('还没有画布');
+    expect(submitChangePlan).not.toHaveBeenCalled();
+  });
+});
+
+describe('write_article', () => {
+  it('生成成功 → 报文章节点 id、标题、字数与开头预览，不带全文', async () => {
+    const writeArticle = vi.fn().mockResolvedValue({ status: 'done', scopeLabel: '整份大纲', chars: 1200 });
+    const result = await executeMcpTool(
+      'write_article',
+      { topic_id: 't1', instructions: '口语化一点' },
+      deps({ writeArticle }),
+    ) as { article_id: string; title: string; chars: number; preview: string; project_name: string };
+
+    expect(writeArticle).toHaveBeenCalledWith({ topicId: 'p_topic', instruction: '口语化一点' });
+    expect(result).toMatchObject({ article_id: 'art1', title: '整份大纲', chars: 1200, project_name: '活着研究' });
+    expect(result.preview.length).toBe(501); // 500 字 + 省略号
+  });
+
+  it('范围里没有观点 → 回 empty_scope 说明，不编一篇出来', async () => {
+    const result = await executeMcpTool('write_article', { topic_id: 't1', island_id: 'is9' }, deps({
+      writeArticle: vi.fn().mockResolvedValue({ status: 'empty_scope', scopeLabel: '所选章节', chars: 0 }),
+    })) as { status: string; note: string };
+
+    expect(result.status).toBe('empty_scope');
+    expect(result.note).toContain('还没有观点');
+  });
+
+  it('缺 topic_id / 主题没有画布 → 报错且不发起生成', async () => {
+    const writeArticle = vi.fn();
+    const d = deps({ writeArticle });
+    await expect(executeMcpTool('write_article', {}, d)).rejects.toThrow('缺少 topic_id 参数');
+    await expect(executeMcpTool('write_article', { topic_id: 't9' }, d)).rejects.toThrow('还没有画布');
+    expect(writeArticle).not.toHaveBeenCalled();
   });
 });
 

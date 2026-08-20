@@ -9,7 +9,8 @@ interface ExtensionEndpoint {
 }
 
 /**
- * 浏览器插件导入的连接信息（端口 + token）。Rust 侧首启生成 token 并落盘，这里只读，
+ * 本机接入的连接信息（端口 + token），浏览器插件与 Claude 桌面版的 MCP 扩展共用同一个 token。
+ * Rust 侧首启生成 token 并落盘，这里只读，
  * 通道没起来（端口全被占）时命令报错，展示提示而不是空白。
  */
 export function ExtensionImportSection() {
@@ -54,7 +55,7 @@ export function ExtensionImportSection() {
             </button>
           </div>
           <p className="text-[11px] text-muted-foreground mt-1.5 leading-relaxed">
-            在 Chrome 里加载 extension/ 目录（安装步骤见 extension/README.md），把上面的 token 填进插件设置即可一键保存网页。
+            这个 token 供浏览器插件与 Claude 桌面版的 MCP 扩展连接本应用使用：插件见 extension/README.md，MCP 扩展见 docs/mcp桥安装指南.md，把上面的 token 填进对应的配置即可。
           </p>
         </>
       ) : (

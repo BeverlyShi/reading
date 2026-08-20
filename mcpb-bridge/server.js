@@ -36,7 +36,7 @@ const bridge = createBridge({
 });
 
 const server = new Server(
-  { name: 'reading-sby-mcp', version: '0.1.0' },
+  { name: 'reading-sby-mcp', version: '0.2.0' },
   { capabilities: { tools: {} } },
 );
 

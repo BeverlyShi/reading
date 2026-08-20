@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "reading-sby-mcp",
   "display_name": "Reading 书库",
-  "version": "0.1.0",
-  "description": "让 Claude 读到本机 Reading app 里的书库、摘录卡片与主题大纲",
-  "long_description": "这是一座薄桥：Claude 的工具调用经由它转发给本机运行的 Reading app（127.0.0.1，只走回环地址），由 app 执行后把结果原样带回。本批次提供四件只读工具——列书库、跨书语义检索、读某本书的摘录卡片、读主题画布大纲。使用前请保持 Reading app 处于运行状态，并在扩展配置里填入 app「设置 → API 设置」里的插件 token。",
+  "version": "0.2.0",
+  "description": "让 Claude 读到本机 Reading app 里的书库、摘录卡片与主题大纲，也能把文章导进书库、把观点落到画布",
+  "long_description": "这是一座薄桥：Claude 的工具调用经由它转发给本机运行的 Reading app（127.0.0.1，只走回环地址），由 app 执行后把结果原样带回。共七件工具：四件只读——列书库、跨书语义检索、读某本书的摘录卡片、读主题画布大纲；三件会写入你的数据——把网页导入书库、把观点落到主题画布的待整理区、基于画布生成文章。使用前请保持 Reading app 处于运行状态，并在扩展配置里填入 app「设置 → API 设置」里的插件 token。",
   "author": {
     "name": "lime"
   },
@@ -26,7 +26,10 @@
     { "name": "list_books", "description": "列出书库里的书（可按书名 / 作者过滤）" },
     { "name": "search_library", "description": "跨书语义检索，返回相关的原文段落" },
     { "name": "read_excerpts", "description": "读某本书画布上的观点卡片与原文摘录" },
-    { "name": "read_outline", "description": "读某个主题画布的大纲结构" }
+    { "name": "read_outline", "description": "读某个主题画布的大纲结构" },
+    { "name": "import_article", "description": "把网页链接导入书库（会写入数据）" },
+    { "name": "distill_to_canvas", "description": "把观点与摘录落到主题画布的待整理区（会写入数据）" },
+    { "name": "write_article", "description": "基于主题画布生成文章并落为画布节点（会写入数据）" }
   ],
   "compatibility": {
     "platforms": ["darwin", "win32"],

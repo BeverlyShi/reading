@@ -24,9 +24,15 @@ use tiny_http::Request;
 
 use crate::extension_server::{provided_token, respond, MAX_BODY_BYTES};
 
-/// 等前端回执的上限。工具里最慢的是跨书语义检索（向量 + 精排），几十秒是常态；
+/// 只读工具等前端回执的上限。最慢的是跨书语义检索（向量 + 精排），几十秒是常态；
 /// 超时只是「这一次不等了」，不代表前端那边一定失败。
 const CALL_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// 导入文章：解析 + 抓正文 + AI 归类 + 建索引，一篇长文几分钟是常态。
+const IMPORT_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// 生成文章：取材 + 一次长文流式生成，整纲范围十分钟才写完并不稀奇。
+const WRITE_ARTICLE_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// 前端执行完一件工具后回传的结局（ok=false 时 error 是给模型看的一句话）
 pub struct ToolReply {
@@ -63,6 +69,16 @@ fn resolve_pending(id: u64, reply: ToolReply) -> bool {
     match take_pending(id) {
         Some(tx) => tx.send(reply).is_ok(),
         None => false,
+    }
+}
+
+/// 这件工具最多等多久。按工具名分档而不是全局拉长：写工具真的要跑几分钟，而一次卡住的
+/// 只读调用不该跟着占住一条线程十分钟——超时的意义正是「这一次别再等了」。
+fn call_timeout(tool: &str) -> Duration {
+    match tool {
+        "import_article" => IMPORT_TIMEOUT,
+        "write_article" => WRITE_ARTICLE_TIMEOUT,
+        _ => CALL_TIMEOUT,
     }
 }
 
@@ -172,7 +188,7 @@ fn run_call(mut request: Request, app: &AppHandle, token: &str) {
         return;
     }
 
-    match rx.recv_timeout(CALL_TIMEOUT) {
+    match rx.recv_timeout(call_timeout(&tool)) {
         Ok(reply) => respond(request, 200, &reply_body(&reply)),
         Err(_) => {
             // 迟到的回执没有去处，先摘掉登记再应答——不摘就会一直占着 map
@@ -246,6 +262,16 @@ mod tests {
         assert!(take_pending(id).is_some());
         assert!(!resolve_pending(id, ToolReply { ok: true, result: None, error: None }));
         assert!(rx.recv_timeout(Duration::from_millis(10)).is_err());
+    }
+
+    #[test]
+    fn timeout_is_per_tool() {
+        // 只读四件维持 120 秒；两件慢写工具各自放宽，其余（含落卡）走默认档
+        assert_eq!(call_timeout("list_books"), CALL_TIMEOUT);
+        assert_eq!(call_timeout("read_outline"), CALL_TIMEOUT);
+        assert_eq!(call_timeout("distill_to_canvas"), CALL_TIMEOUT);
+        assert_eq!(call_timeout("import_article"), Duration::from_secs(300));
+        assert_eq!(call_timeout("write_article"), Duration::from_secs(600));
     }
 
     #[test]
