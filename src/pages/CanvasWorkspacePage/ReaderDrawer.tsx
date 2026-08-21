@@ -21,6 +21,9 @@ interface ReaderDrawerProps {
   transcriptReaderRef: React.RefObject<TranscriptReaderHandle | null>;
   /** 内容库侧栏收起中：阅读栏顶栏最左让开 macOS 红绿灯 */
   trafficLightInset?: boolean;
+  /** 放大态（阅读栏铺满主体）：顶栏那枚按钮据此在放大 / 缩小之间切图标 */
+  maximized: boolean;
+  onToggleMaximize: () => void;
   onClose: () => void;
 }
 
@@ -31,6 +34,8 @@ export function ReaderDrawer({
   allBooks,
   transcriptReaderRef,
   trafficLightInset,
+  maximized,
+  onToggleMaximize,
   onClose,
 }: ReaderDrawerProps) {
   if (!openBookId) return null;
@@ -44,6 +49,8 @@ export function ReaderDrawer({
           bookId={openBookId}
           initialSeekMs={pendingSeekMs}
           trafficLightInset={trafficLightInset}
+          maximized={maximized}
+          onToggleMaximize={onToggleMaximize}
           onClose={onClose}
           onExtractBlock={block => {
             const vb = allBooks.find(x => x.id === openBookId);
@@ -58,6 +65,8 @@ export function ReaderDrawer({
           bookId={openBookId}
           canvasScope={canvasScope}
           trafficLightInset={trafficLightInset}
+          maximized={maximized}
+          onToggleMaximize={onToggleMaximize}
           onClose={onClose}
         />
       )}

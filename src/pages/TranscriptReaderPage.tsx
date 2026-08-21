@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
-import { X, FileVideo, AlertTriangle, Sparkles } from 'lucide-react';
+import { X, FileVideo, AlertTriangle, Sparkles, Maximize2, Minimize2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useBookStore } from '@/stores/bookStore';
 import { useTranslationStore } from '@/stores/translationStore';
@@ -44,11 +44,17 @@ export function TranscriptReaderPage({
   onExtractBlock,
   initialSeekMs,
   trafficLightInset,
+  maximized,
+  onToggleMaximize,
   ref,
 }: {
   bookId: string;
   /** 关闭阅读栏 → 画布全宽 */
   onClose: () => void;
+  /** 放大态：阅读栏铺满主体、盖住画布 */
+  maximized?: boolean;
+  /** 顶栏放大 / 缩小 */
+  onToggleMaximize?: () => void;
   /** 内容库侧栏收起：顶栏最左让开 macOS overlay 标题栏的红绿灯 */
   trafficLightInset?: boolean;
   /** BEV-218①：把一个时间块提炼到画布（由工作台承载，单书阅读器/全屏可不传） */
@@ -280,6 +286,16 @@ export function TranscriptReaderPage({
       >
         <FileVideo className="h-4 w-4 shrink-0 text-type-video" />
         <span className="flex-1 truncate text-sm font-semibold">{book?.title ?? '转写'}</span>
+        {/* 放大 = 阅读栏铺满主体、盖住画布；再点一下缩回阅读栏 */}
+        {onToggleMaximize && (
+          <button
+            onClick={onToggleMaximize}
+            title={maximized ? '缩小' : '放大'}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            {maximized ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          </button>
+        )}
         {/* 右上「✕ 关闭」= 收起整条阅读栏（画布全宽） */}
         <button
           onClick={onClose}

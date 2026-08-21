@@ -20,6 +20,8 @@ export interface ReaderViewModel {
   bookId: string;
   trafficLightInset?: boolean;      // 内容库侧栏收起：顶栏最左让开 macOS 红绿灯
   onClose: () => void;              // 关闭阅读栏（画布全宽）
+  maximized: boolean;               // 放大态：阅读栏铺满主体、盖住画布
+  onToggleMaximize?: () => void;    // 顶栏放大 / 缩小
   chatCanvasScope?: CanvasScope;
   source: ParseSource | null;       // epub 打不开时 index 走「无法打开此书」兜底
 

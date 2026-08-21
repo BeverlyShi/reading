@@ -18,10 +18,11 @@ const {
 
 const READER_WIDTH = 460;
 
-function Harness({ readerOpen = true }: { readerOpen?: boolean }) {
+function Harness({ readerOpen = true, maximized = false }: { readerOpen?: boolean; maximized?: boolean }) {
   return (
     <ResearchSidebar
       readerOpen={readerOpen}
+      maximized={maximized}
       reader={<input aria-label="阅读位置" defaultValue="" />}
       readerWidth={READER_WIDTH}
       resizing={false}
@@ -45,6 +46,12 @@ describe('ResearchSidebar · 阅读抽屉', () => {
     const { container } = render(<Harness readerOpen={false} />);
     expect((container.firstElementChild as HTMLElement).style.width).toBe('0px');
     expect(screen.queryByLabelText('阅读位置')).toBeNull();
+  });
+
+  it('放大态：侧栏不占流内宽度，阅读内容仍挂着（改由 inset-0 那层铺满主体）', () => {
+    const { container } = render(<Harness maximized />);
+    expect((container.firstElementChild as HTMLElement).style.width).toBe('0px');
+    expect(screen.getByLabelText('阅读位置')).toBeTruthy();
   });
 
   it('大纲已下线：不渲 Tab 栏', () => {

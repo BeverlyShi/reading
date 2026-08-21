@@ -32,6 +32,8 @@ export interface UseReaderPageParams {
   /** 关闭阅读栏（画布全宽）。Esc 与顶栏 ✕ 共用。 */
   onClose: () => void;
   trafficLightInset?: boolean;
+  maximized?: boolean;
+  onToggleMaximize?: () => void;
 }
 
 /**
@@ -42,7 +44,9 @@ export interface UseReaderPageParams {
  * → useEpub → useBubbleActions/useCitationJump/useReaderReconcile（把 epub 句柄当入参传入）。
  * 打乱顺序会静默改变 effect 执行时序或触发 TDZ。
  */
-export function useReaderPage({ bookId, canvasScope: chatCanvasScope, onClose, trafficLightInset }: UseReaderPageParams): ReaderViewModel {
+export function useReaderPage({
+  bookId, canvasScope: chatCanvasScope, onClose, trafficLightInset, maximized, onToggleMaximize,
+}: UseReaderPageParams): ReaderViewModel {
   const book         = useBookStore(s => s.books.find(b => b.id === bookId));
   const saveProgress = useBookStore(s => s.saveProgress);
 
@@ -264,6 +268,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, onClose, t
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
   useKeyboardShortcuts({
     goNext, goPrev, onClose,
+    maximized, onExitMaximize: onToggleMaximize,
     tocOpen, setTocOpen,
     immersive, setImmersive,
     bubble, closeBubble,
@@ -276,6 +281,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, onClose, t
 
   return {
     book: book!, bookMissing: !book, bookId, trafficLightInset, onClose, chatCanvasScope, source,
+    maximized: !!maximized, onToggleMaximize,
     readerSettings, updateSettings,
     fontFamily, fontSize, theme, handleFontFamily, handleFontSize, handleTheme,
     settingsOpen, setSettingsOpen, apiKeyDraft, setApiKeyDraft, proxyTokenDraft, setProxyTokenDraft,

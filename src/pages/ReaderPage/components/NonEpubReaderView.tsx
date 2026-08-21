@@ -1,4 +1,4 @@
-import { Settings2, X } from 'lucide-react';
+import { Maximize2, Minimize2, Settings2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
@@ -56,6 +56,16 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
                 />
               </SheetContent>
             </Sheet>
+          )}
+          {/* 放大 = 阅读栏铺满主体、盖住画布；再点一下（或 Esc）缩回阅读栏 */}
+          {vm.onToggleMaximize && (
+            <Button
+              variant="ghost" size="icon" className="h-7 w-7"
+              onClick={vm.onToggleMaximize}
+              title={vm.maximized ? '缩小' : '放大'}
+            >
+              {vm.maximized ? <Minimize2 className="h-[15px] w-[15px]" /> : <Maximize2 className="h-[15px] w-[15px]" />}
+            </Button>
           )}
           {/* 「✕ 关闭」= 收起整条阅读栏（画布全宽） */}
           <Button variant="ghost" size="icon" className="h-7 w-7" onClick={vm.onClose} title="关闭阅读栏">

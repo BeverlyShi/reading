@@ -16,6 +16,10 @@ export function ReaderPage(props: {
   canvasScope?: CanvasScope;
   /** 关闭阅读栏 → 画布全宽（顶栏 ✕ 与 Esc 共用） */
   onClose: () => void;
+  /** 放大态：阅读栏铺满主体、盖住画布 */
+  maximized?: boolean;
+  /** 顶栏放大 / 缩小（Esc 在放大态也走它） */
+  onToggleMaximize?: () => void;
   /** 内容库侧栏收起：顶栏最左让开 macOS overlay 标题栏的红绿灯 */
   trafficLightInset?: boolean;
 }) {

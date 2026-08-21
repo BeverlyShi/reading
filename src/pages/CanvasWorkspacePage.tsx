@@ -63,6 +63,10 @@ export function CanvasWorkspacePage({
   // 阅读 / 聚焦状态与动作（画布导航改版·步骤 5：解耦读与聚焦）
   const { openBookId, readerOpen, focusBookId, pendingSeekMs, openReader, closeReader, focusBook } = useBookScope(initialBookId);
   const readerVisible = readerOpen && !!openBookId;
+  // 放大态：阅读栏铺满主体、盖住画布。会话内状态，不落库——关掉阅读栏即复位，
+  // 免得下次点书直接铺满、画布不见了让人摸不着头脑。
+  const [readerMaximized, setReaderMaximized] = useState(false);
+  const closeReaderPanel = useCallback(() => { setReaderMaximized(false); closeReader(); }, [closeReader]);
 
   // 侧栏点书：换书 / 再点一次同一本（readerSeq 变）→ 召回阅读栏并把画布聚焦挪过去。
   // 挂载时也会跑一次，与 useBookScope 的初值同值，幂等。
@@ -201,10 +205,12 @@ export function CanvasWorkspacePage({
   return (
     <div className="flex flex-col h-full bg-background text-foreground">
       {/* ── 两栏主体（顶栏已下线；助手是浮层，不占栏）── */}
-      <div ref={bodyRef} className="flex flex-1 min-h-0 overflow-hidden">
+      {/* relative：放大态的阅读栏以这层为定位基准铺满整个主体（见 ResearchSidebar 注释） */}
+      <div ref={bodyRef} className="relative flex flex-1 min-h-0 overflow-hidden">
         {/* 左：研究侧栏（阅读抽屉；没开书时宽度 0） */}
         <ResearchSidebar
           readerOpen={readerVisible}
+          maximized={readerMaximized}
           reader={(
             <ReaderDrawer
               openBookId={openBookId}
@@ -213,7 +219,9 @@ export function CanvasWorkspacePage({
               allBooks={allBooks}
               transcriptReaderRef={transcriptReaderRef}
               trafficLightInset={sidebarCollapsed}
-              onClose={closeReader}
+              maximized={readerMaximized}
+              onToggleMaximize={() => setReaderMaximized(v => !v)}
+              onClose={closeReaderPanel}
             />
           )}
           readerWidth={readerWidth}
@@ -241,7 +249,7 @@ export function CanvasWorkspacePage({
         >
           <ConversationCanvas
             scope={canvasScope}
-            readingPanelWidth={researchSidebarWidth(
+            readingPanelWidth={readerMaximized ? 0 : researchSidebarWidth(
               isReaderTabActive(readerVisible),
               clampReaderWidth(readerWidth),
             )}
