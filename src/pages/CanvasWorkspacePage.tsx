@@ -31,11 +31,20 @@ import { getPanelWidthByKey, savePanelWidthByKey } from '@/services/bookService'
 /** 画布最小可操作宽度：阅读面板拖到这条底线后不能再宽 */
 const CANVAS_MIN = 320;
 
-export function CanvasWorkspacePage({ projectId, initialBookId, onBack }: {
+export function CanvasWorkspacePage({
+  projectId, initialBookId, readerSeq, sidebarCollapsed, onBack,
+}: {
   /** 主题镜头：项目 id。缺省即「单书镜头」（BEV-212：未分类书进工作台）。 */
   projectId?: string;
   /** 单书入口：进入即打开这本书的阅读面板。单书镜头下它就是画布锚点书。 */
   initialBookId?: string;
+  /**
+   * 侧栏点书的序号（App 每点一次 +1）。同主题内换书不重挂本页（key 只跟 projectId），
+   * 靠它把「又点了一次」变成一次真实的 props 变化，好召回阅读栏——包括再点同一本。
+   */
+  readerSeq?: number;
+  /** 内容库侧栏收起中：阅读栏顶栏最左要让开 macOS overlay 标题栏的红绿灯 */
+  sidebarCollapsed?: boolean;
   /** 返回「来时那一屏」（评审决策 B）：由 App 导航栈承载 */
   onBack: () => void;
 }) {
@@ -52,8 +61,16 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack }: {
 
   const [project, setProject] = useState<ProjectSummary | null>(null);
   // 阅读 / 聚焦状态与动作（画布导航改版·步骤 5：解耦读与聚焦）
-  const { openBookId, readerOpen, focusBookId, pendingSeekMs, openReader, closeReader } = useBookScope(initialBookId);
+  const { openBookId, readerOpen, focusBookId, pendingSeekMs, openReader, closeReader, focusBook } = useBookScope(initialBookId);
   const readerVisible = readerOpen && !!openBookId;
+
+  // 侧栏点书：换书 / 再点一次同一本（readerSeq 变）→ 召回阅读栏并把画布聚焦挪过去。
+  // 挂载时也会跑一次，与 useBookScope 的初值同值，幂等。
+  useEffect(() => {
+    if (!initialBookId) return;
+    openReader(initialBookId);
+    focusBook(initialBookId);
+  }, [initialBookId, readerSeq, openReader, focusBook]);
   // BEV-218④：转写阅读器命令式句柄——AI 引用点「t:<ms>」时驱动播放器跳播（红线②：用时间）
   const transcriptReaderRef = useRef<TranscriptReaderHandle | null>(null);
   // 阅读面板宽度（用户可拖；落库持久化——进入载入、松手保存，按 readerWidthKey 分镜头）。
@@ -195,6 +212,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack }: {
               canvasScope={canvasScope}
               allBooks={allBooks}
               transcriptReaderRef={transcriptReaderRef}
+              trafficLightInset={sidebarCollapsed}
               onClose={closeReader}
             />
           )}

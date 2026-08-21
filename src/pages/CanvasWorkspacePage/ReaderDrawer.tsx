@@ -19,6 +19,8 @@ interface ReaderDrawerProps {
   canvasScope: CanvasScope;
   allBooks: Book[];
   transcriptReaderRef: React.RefObject<TranscriptReaderHandle | null>;
+  /** 内容库侧栏收起中：阅读栏顶栏最左让开 macOS 红绿灯 */
+  trafficLightInset?: boolean;
   onClose: () => void;
 }
 
@@ -28,6 +30,7 @@ export function ReaderDrawer({
   canvasScope,
   allBooks,
   transcriptReaderRef,
+  trafficLightInset,
   onClose,
 }: ReaderDrawerProps) {
   if (!openBookId) return null;
@@ -39,10 +42,9 @@ export function ReaderDrawer({
           key={openBookId}
           ref={transcriptReaderRef}
           bookId={openBookId}
-          embedded
           initialSeekMs={pendingSeekMs}
+          trafficLightInset={trafficLightInset}
           onClose={onClose}
-          onCloseSidebar={onClose}
           onExtractBlock={block => {
             const vb = allBooks.find(x => x.id === openBookId);
             void extractBlockToCanvas(canvasScope, openBookId, vb?.title ?? '视频', block)
@@ -54,10 +56,9 @@ export function ReaderDrawer({
         <ReaderPage
           key={openBookId}
           bookId={openBookId}
-          embedded
           canvasScope={canvasScope}
+          trafficLightInset={trafficLightInset}
           onClose={onClose}
-          onCloseSidebar={onClose}
         />
       )}
     </div>

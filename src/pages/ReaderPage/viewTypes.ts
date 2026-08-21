@@ -18,10 +18,8 @@ export interface ReaderViewModel {
   book: Book;                       // 仅当 bookMissing=false 时有效（index.tsx 已守卫）
   bookMissing: boolean;             // 书不存在：index 渲染「书籍不存在」兜底，不进任何视图
   bookId: string;
-  embedded?: boolean;
-  trafficLightInset?: boolean;      // 全屏 + 侧栏收起：顶栏最左让开 macOS 红绿灯
-  onClose: () => void;
-  onCloseSidebar?: () => void;
+  trafficLightInset?: boolean;      // 内容库侧栏收起：顶栏最左让开 macOS 红绿灯
+  onClose: () => void;              // 关闭阅读栏（画布全宽）
   chatCanvasScope?: CanvasScope;
   source: ParseSource | null;       // epub 打不开时 index 走「无法打开此书」兜底
 

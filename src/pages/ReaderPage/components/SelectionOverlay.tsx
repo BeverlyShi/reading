@@ -23,7 +23,7 @@ export function SelectionOverlay({ vm, sizeRef }: { vm: ReaderViewModel; sizeRef
           containerHeight={containerHeight}
           theme={vm.theme}
           onTranslate={vm.handleActionBarTranslate}
-          onInspire={vm.embedded ? undefined : () => vm.handleInspire(vm.bubble.selectedText)}
+          onInspire={() => vm.handleInspire(vm.bubble.selectedText)}
           onSave={vm.handleActionBarSave}
         />
       )}
