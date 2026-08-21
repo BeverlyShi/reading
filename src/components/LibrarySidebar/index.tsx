@@ -198,8 +198,8 @@ export function LibrarySidebar({
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<'topic' | 'book'>('topic');
-  // 展开态：只记「被收起」的组（缺省 = 展开），搜索中一律强制展开
-  const [closed, setClosed] = useState<Set<string>>(new Set());
+  // 展开态：只记「被展开」的组（缺省 = 收起），搜索中一律强制展开
+  const [opened, setOpened] = useState<Set<string>>(new Set());
   // 批2：原位编辑（改名的主题 / 新建主题行）、待确认的删除、拖拽中的书与悬停投放区
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -219,7 +219,7 @@ export function LibrarySidebar({
   useEffect(() => { void refreshProjects(); }, [refreshProjects]);
 
   const toggleGroup = useCallback((key: string) => {
-    setClosed(prev => {
+    setOpened(prev => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key); else next.add(key);
       return next;
@@ -378,7 +378,7 @@ export function LibrarySidebar({
   };
 
   const q = query.trim().toLowerCase();
-  const isOpen = useCallback((key: string) => !!q || !closed.has(key), [q, closed]);
+  const isOpen = useCallback((key: string) => !!q || opened.has(key), [q, opened]);
   const hit = (text: string) => text.toLowerCase().includes(q);
 
   // 主题树：主题名命中 → 整组；否则只留命中的书；都不命中 → 整组隐藏
