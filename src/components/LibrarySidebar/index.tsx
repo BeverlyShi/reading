@@ -15,18 +15,11 @@ import { ChevronRight, Folder, FolderOpen, Inbox, PanelLeftClose, Plus, Search, 
 import { useBookStore } from '@/stores/bookStore';
 import { getAllTopics } from '@/services/bookService';
 import { listProjects, promoteTopicToProject, type ProjectSummary } from '@/services/projectService';
-import { getPlaceholderColor, getReadingStatus } from '@/lib/cover';
+import { getPlaceholderColor } from '@/lib/cover';
 import { cn } from '@/lib/utils';
-import type { Book, ReadingStatus, Topic } from '@/types/book';
+import type { Book, Topic } from '@/types/book';
 
 const INBOX = '__inbox';
-
-/** 认知状态阶梯（需求1 §5）：本期先按现有三态映射，「已提炼」暂借 done 位 */
-const STATUS_DOT: Record<ReadingStatus, string> = {
-  unread: '#c4cbd8',
-  reading: '#8fa8ee',
-  done: 'var(--primary)',
-};
 
 interface LibrarySidebarProps {
   /** 收起态由外壳持有：整栏宽度收到 0，展开按钮浮在主舞台左上角（见 App） */
@@ -46,20 +39,11 @@ interface LibrarySidebarProps {
   onOpenBook: (bookId: string) => void;
 }
 
-function StatusDot({ book }: { book: Book }) {
-  // 未整理的书用空心点标「待分流」，不占状态阶梯（需求1 §5）
-  if (book.topicId == null) {
-    return <span className="w-[7px] h-[7px] rounded-full shrink-0 border border-dashed border-[#c4cbd8] bg-background" />;
-  }
-  return (
-    <span
-      className="w-[7px] h-[7px] rounded-full shrink-0"
-      style={{ backgroundColor: STATUS_DOT[getReadingStatus(book)] }}
-    />
-  );
-}
-
-/** 树里的书籍行：肘形连接线 + 状态圆点 + 书名 */
+/**
+ * 树里的书籍行：连线 + 书名。
+ * 连线几何跟着主题行走——主题行 px-2(8) + chevron(10) + gap(6) = 文件夹图标从 24 起、宽 16，
+ * 水平中心正好在 32px；竖线就落在这条中线上垂下，每行在垂直中心(15px)引出 8px 横枝到书名。
+ */
 function BookRow({ book, last, active, onClick }: {
   book: Book;
   last: boolean;
@@ -71,29 +55,25 @@ function BookRow({ book, last, active, onClick }: {
       onClick={onClick}
       title={book.title}
       className={cn(
-        'flex items-center gap-1.5 h-[30px] pl-2 pr-2 rounded-md cursor-pointer text-xs whitespace-nowrap overflow-hidden',
+        'relative flex items-center h-[30px] pl-11 pr-2 rounded-md cursor-pointer text-xs whitespace-nowrap overflow-hidden',
         active ? 'text-primary bg-primary/10 font-semibold' : 'text-muted-foreground hover:bg-muted',
       )}
     >
-      {/* 肘线：竖线 + 横枝；最后一行竖线只画到横枝处 */}
-      <span className="relative self-stretch shrink-0 w-3 ml-2.5">
-        <span
-          className="absolute left-0 top-0 w-px bg-border"
-          style={last ? { height: 15 } : { bottom: 0 }}
-        />
-        <span className="absolute left-0 top-[15px] w-2 h-px bg-border" />
-      </span>
-      <StatusDot book={book} />
+      {/* 最后一行的竖线只画到横枝处 */}
+      <span
+        className="absolute left-8 top-0 w-px bg-border"
+        style={last ? { height: 15 } : { bottom: 0 }}
+      />
+      <span className="absolute left-8 top-[15px] w-2 h-px bg-border" />
       <span className="truncate">《{book.title}》</span>
     </div>
   );
 }
 
-/** 主题行 / 未整理行：chevron + 文件夹图标 + 名称 + 数量徽标 */
-function GroupRow({ name, icon, count, active, open, onToggle, onClick }: {
+/** 主题行 / 未整理行：chevron + 文件夹图标 + 名称 */
+function GroupRow({ name, icon, active, open, onToggle, onClick }: {
   name: string;
   icon: React.ReactNode;
-  count: number;
   active: boolean;
   open: boolean;
   onToggle: () => void;
@@ -116,9 +96,6 @@ function GroupRow({ name, icon, count, active, open, onToggle, onClick }: {
       </button>
       <span className="w-4 h-4 shrink-0 flex items-center justify-center">{icon}</span>
       <span className="truncate">{name}</span>
-      <span className="ml-auto shrink-0 text-[11px] leading-4 px-1.5 rounded-lg bg-muted text-muted-foreground tabular-nums">
-        {count}
-      </span>
     </div>
   );
 }
@@ -182,7 +159,7 @@ export function LibrarySidebar({
     const rows = topics.map(topic => {
       const all = books.filter(b => b.topicId === topic.id);
       const nameHit = !q || hit(topic.name);
-      return { topic, all, books: nameHit ? all : all.filter(b => hit(b.title)), nameHit };
+      return { topic, books: nameHit ? all : all.filter(b => hit(b.title)), nameHit };
     });
     return rows.filter(r => !q || r.nameHit || r.books.length > 0);
   }, [topics, books, q]);
@@ -190,7 +167,7 @@ export function LibrarySidebar({
   const inbox = useMemo(() => {
     const all = books.filter(b => b.topicId == null);
     const nameHit = !q || hit('未整理');
-    return { all, books: nameHit ? all : all.filter(b => hit(b.title)), nameHit };
+    return { books: nameHit ? all : all.filter(b => hit(b.title)), nameHit };
   }, [books, q]);
 
   const flatBooks = useMemo(
@@ -272,7 +249,7 @@ export function LibrarySidebar({
       <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3">
         {mode === 'topic' ? (
           <>
-            {groups.map(({ topic, all, books: rows }) => {
+            {groups.map(({ topic, books: rows }) => {
               const active = activeTopicId === topic.id;
               return (
                 <div key={topic.id} className="mb-0.5">
@@ -281,7 +258,6 @@ export function LibrarySidebar({
                     icon={active
                       ? <FolderOpen className="h-4 w-4" style={{ color: getPlaceholderColor(topic.name) }} />
                       : <Folder className="h-4 w-4 text-muted-foreground/70" />}
-                    count={all.length}
                     active={active}
                     open={isOpen(topic.id)}
                     onToggle={() => toggleGroup(topic.id)}
@@ -306,7 +282,6 @@ export function LibrarySidebar({
                 <GroupRow
                   name="未整理"
                   icon={<Inbox className="h-4 w-4 text-muted-foreground/70" />}
-                  count={inbox.all.length}
                   active={false}
                   open={isOpen(INBOX)}
                   onToggle={() => toggleGroup(INBOX)}
@@ -340,13 +315,12 @@ export function LibrarySidebar({
                   onClick={() => onOpenBook(b.id)}
                   title={b.title}
                   className={cn(
-                    'flex items-center gap-1.5 h-[30px] px-2 rounded-md cursor-pointer text-xs whitespace-nowrap overflow-hidden',
+                    'flex items-center gap-2 h-[30px] px-2 rounded-md cursor-pointer text-xs whitespace-nowrap overflow-hidden',
                     activeBookId === b.id
                       ? 'text-primary bg-primary/10 font-semibold'
                       : 'text-foreground hover:bg-muted',
                   )}
                 >
-                  <StatusDot book={b} />
                   <span className="truncate">《{b.title}》</span>
                   <span className="ml-auto shrink-0 max-w-[86px] truncate text-[11px] text-muted-foreground">
                     {topicName}
