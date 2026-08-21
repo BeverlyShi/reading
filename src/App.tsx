@@ -124,7 +124,7 @@ function App() {
     if (view.page === 'reader') nav.replace(next); else nav.push(next);
   }, [nav, view.page]);
 
-  // 侧栏点主题 → 主题画布；同理，画布之间横跳用 replace（与 onSwitchProject 一致）
+  // 侧栏点主题 → 主题画布；同理，画布之间横跳用 replace（不入栈）
   const openTopicFromSidebar = useCallback((projectId: string) => {
     const next = { page: 'canvasWorkspace', projectId } as const;
     if (view.page === 'canvasWorkspace') nav.replace(next); else nav.push(next);
@@ -177,7 +177,6 @@ function App() {
                 projectId={view.projectId}
                 initialBookId={view.bookId}
                 onBack={nav.back}
-                onSwitchProject={pid => nav.replace({ page: 'canvasWorkspace', projectId: pid })}
               />
             )}
           </main>

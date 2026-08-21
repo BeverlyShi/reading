@@ -2,8 +2,8 @@
  * CanvasWorkspacePage — 画布主壳（BEV-190 / 阶段一）
  *
  * 入口：主题「深入研究」= 主题镜头（多书全景）；未分类书直接打开 = 单书镜头（BEV-212，阅读当主角）。
- * 布局：顶栏（返回 + 标题 + 助手开关）｜左 阅读面板（嵌入版 ReaderPage，可拖宽）
- *      ｜右 画布（主题镜头=多书概念全景 / 单书镜头=该书概念画布；书卡入口在顶部切换器）。
+ * 布局：左 阅读面板（嵌入版 ReaderPage，可拖宽）｜右 画布（主题镜头=多书概念全景 /
+ *      单书镜头=该书概念画布）。顶栏已下线，画布直接占满整屏高度。
  * 助手不再占一栏——升级为全局浮层（GlobalAgentDock），本页只负责发布环境与接住引用跳转。
  *
  * 挤压规则（评审决策 C）：阅读面板拖宽时优先压缩画布；画布保底 CANVAS_MIN 宽度，
@@ -13,8 +13,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { ConversationCanvas } from '@/components/ConversationCanvas';
-import { type NavBook, type OtherTheme } from '@/components/ConversationCanvas/TopicNavigator';
-import { WorkspaceTopBar } from '@/components/ConversationCanvas/WorkspaceTopBar';
 import { useBookScope } from './CanvasWorkspacePage/useBookScope';
 import { ReaderDrawer } from './CanvasWorkspacePage/ReaderDrawer';
 import {
@@ -27,21 +25,19 @@ import { useBookStore } from '@/stores/bookStore';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { type CanvasScope } from '@/services/canvasService';
-import { addSourceBook, getProject, listProjects, type ProjectSummary } from '@/services/projectService';
+import { addSourceBook, getProject, type ProjectSummary } from '@/services/projectService';
 import { getPanelWidthByKey, savePanelWidthByKey } from '@/services/bookService';
 
 /** 画布最小可操作宽度：阅读面板拖到这条底线后不能再宽 */
 const CANVAS_MIN = 320;
 
-export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitchProject }: {
+export function CanvasWorkspacePage({ projectId, initialBookId, onBack }: {
   /** 主题镜头：项目 id。缺省即「单书镜头」（BEV-212：未分类书进工作台）。 */
   projectId?: string;
   /** 单书入口：进入即打开这本书的阅读面板。单书镜头下它就是画布锚点书。 */
   initialBookId?: string;
   /** 返回「来时那一屏」（评审决策 B）：由 App 导航栈承载 */
   onBack: () => void;
-  /** BEV-236：顶栏面包屑「切换到其他主题」→ 横跳到另一主题画布（App 用 nav.replace 实现） */
-  onSwitchProject?: (projectId: string) => void;
 }) {
   // 单书镜头：无 projectId、仅有一本锚点书（initialBookId）。
   const isBookLens = !projectId;
@@ -56,7 +52,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
 
   const [project, setProject] = useState<ProjectSummary | null>(null);
   // 阅读 / 聚焦状态与动作（画布导航改版·步骤 5：解耦读与聚焦）
-  const { openBookId, readerOpen, focusBookId, pendingSeekMs, openReader, toggleFocus, clearFocus, closeReader } = useBookScope(initialBookId);
+  const { openBookId, readerOpen, focusBookId, pendingSeekMs, openReader, closeReader } = useBookScope(initialBookId);
   const readerVisible = readerOpen && !!openBookId;
   // BEV-218④：转写阅读器命令式句柄——AI 引用点「t:<ms>」时驱动播放器跳播（红线②：用时间）
   const transcriptReaderRef = useRef<TranscriptReaderHandle | null>(null);
@@ -67,8 +63,6 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   readerWidthRef.current = readerWidth;
   const [resizing, setResizing] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
-  // BEV-236：顶栏面包屑「切换到其他主题」下拉用——其他研究主题（已排除当前）
-  const [otherThemes, setOtherThemes] = useState<OtherTheme[]>([]);
 
   // 项目就位 + 成员名单跟随主题增量对账（书卡职责已并入顶部范围切换器，不再建画布内容节点）
   useEffect(() => {
@@ -100,24 +94,6 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
     // allBooks 就位时机不定：依赖它重跑成员对账（幂等，无副作用）
   }, [projectId, allBooks]);
 
-  // 载入「其他研究主题」（喂面包屑下拉的「切换到其他主题」；排除当前项目）
-  useEffect(() => {
-    if (!projectId) { setOtherThemes([]); return; }
-    let alive = true;
-    listProjects()
-      .then(ps => {
-        if (!alive) return;
-        setOtherThemes(ps
-          // BEV-246：散书 = 单成员、无主题的自动项目——不算「其他主题」，过滤掉避免淹没真主题列表
-          // （内容库呈现分层细化留 BEV-247）。保留多书研究项目与主题升级而来的项目。
-          .filter(p => p.kind === 'research' && p.id !== projectId
-            && (p.sourceBookIds.length >= 2 || p.sourceTopicId != null))
-          .map(p => ({ id: p.id, name: p.name, bookCount: p.stats.sourceCount })));
-      })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [projectId]);
-
   // 阅读面板宽度持久化：进入时载入上次拖定的宽度（按镜头分键；无记录则用默认）
   useEffect(() => {
     let alive = true;
@@ -135,14 +111,6 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   );
   // 主题工作台入口补索引：成员书可能缺向量（导入时无 key 或 EPUB 无 headless 环境）
   useScopeIndexBackfill(memberBooks);
-  // TopicNavigator 合并下拉「本主题的书」用：成员书转为 NavBook[]（含封面 + 进度）
-  const navBooks = useMemo<NavBook[]>(
-    () => memberBooks.map(b => ({
-      id: b.id, title: b.title, coverData: b.coverData ?? null,
-      progressPercent: b.progress?.progressPercent ?? 0,
-    })),
-    [memberBooks],
-  );
   // Agent 对话锚点书：优先正在阅读的书，否则首本成员书（项目级对话归 BEV-188 后续）
   const chatBook = useMemo(
     () => (openBookId ? allBooks.find(b => b.id === openBookId) : undefined) ?? memberBooks[0],
@@ -183,17 +151,14 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
     return Math.max(320, Math.min(w, max));
   }, []);
 
-  // 画布范围（BEV-231：可由顶部切换器切换）。初始（BEV-251 统一入口）：
+  // 画布范围。初始（BEV-251 统一入口）：
   //  有 projectId（含内容库点单本书——已 ensureBookProject）→ project 全景
   //  仅无 projectId 的纯散书兜底走 book 范围。
-  //  导航改版·步骤 5：不再在 openReader/toggleFocus 中改 scope（scope 与读/聚焦正交）。
+  //  导航改版·步骤 5：不再在 openReader 中改 scope（scope 与读/聚焦正交）。
   // memo：它要进 Agent 环境的 effect 依赖，每渲染换引用会让发布 effect 空跑
   const canvasScope = useMemo<CanvasScope>(() => (projectId
     ? { kind: 'project', id: projectId }
     : { kind: 'book', id: initialBookId ?? '' }), [projectId, initialBookId]);
-  // 顶栏标题：主题名或书名
-  const sidebarTopicName = project?.name
-    ?? (isBookLens ? (allBooks.find(x => x.id === initialBookId)?.title ?? '') : '');
 
   // 全局 Agent 环境：本页把「对话锚点书 / 研究范围 / 画布镜头 / 导入入口」交给浮层面板。
   // publishEnv 内部按值短路，故对象字面量每渲染换引用也不会让面板抖动。
@@ -218,22 +183,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
 
   return (
     <div className="flex flex-col h-full bg-background text-foreground">
-      {/* ── 顶栏：返回 + 主题标题 + 书聚焦 chip + Agent 开关（画布导航改版·步骤5）── */}
-      <WorkspaceTopBar
-        onBack={onBack}
-        title={sidebarTopicName}
-        isTopicLens={!isBookLens}
-        bookCount={memberBooks.length}
-        otherThemes={otherThemes}
-        onSwitchTheme={pid => onSwitchProject?.(pid)}
-        memberBooks={navBooks}
-        focusBookId={focusBookId}
-        onOpenReader={openReader}
-        onToggleFocus={toggleFocus}
-        onClearFocus={clearFocus}
-      />
-
-      {/* ── 两栏主体（助手是浮层，不占栏）── */}
+      {/* ── 两栏主体（顶栏已下线；助手是浮层，不占栏）── */}
       <div ref={bodyRef} className="flex flex-1 min-h-0 overflow-hidden">
         {/* 左：研究侧栏（阅读抽屉；没开书时宽度 0） */}
         <ResearchSidebar
