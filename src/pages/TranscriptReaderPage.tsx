@@ -9,6 +9,7 @@ import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'r
 import type { Ref } from 'react';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { X, FileVideo, AlertTriangle, Sparkles, ChevronLeft } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { useBookStore } from '@/stores/bookStore';
 import { useTranslationStore } from '@/stores/translationStore';
 import { isTauri } from '@/services/env';
@@ -44,6 +45,7 @@ export function TranscriptReaderPage({
   onCloseSidebar,
   onExtractBlock,
   initialSeekMs,
+  trafficLightInset,
   ref,
 }: {
   bookId: string;
@@ -51,6 +53,8 @@ export function TranscriptReaderPage({
   onClose: () => void;
   /** BEV-270：嵌入态右上「✕ 关闭」= 收起整条侧边栏 → 画布全宽（与 onClose 返回目录区分） */
   onCloseSidebar?: () => void;
+  /** 全屏态且侧栏收起：顶栏最左让开 macOS overlay 标题栏的红绿灯 */
+  trafficLightInset?: boolean;
   /** BEV-218①：把一个时间块提炼到画布（由工作台承载，单书阅读器/全屏可不传） */
   onExtractBlock?: (block: TranscriptBlock) => void;
   /** BEV-250：挂载时跳到的时刻（毫秒，「看原文·进原书这一处」）。优先于上次播放位置；空 = 沿用上次。 */
@@ -271,7 +275,14 @@ export function TranscriptReaderPage({
   return (
     <div ref={rootRef} className="relative flex h-full flex-col bg-background">
       {/* 顶栏 */}
-      <div className="flex items-center gap-2 border-b border-border/50 px-4 py-2.5">
+      <div
+        {...(embedded ? {} : { 'data-tauri-drag-region': true })}
+        className={cn(
+          'flex items-center gap-2 border-b border-border/50 pr-4 py-2.5',
+          // 侧栏收起时主舞台顶到窗口左上角，标题行要排到 macOS 红绿灯右侧
+          trafficLightInset ? 'pl-12' : 'pl-4',
+        )}
+      >
         {/* BEV-270：嵌入态返回键=左侧纯图标 ‹（返回目录树），与 EPUB/文章一致 */}
         {embedded && (
           <button

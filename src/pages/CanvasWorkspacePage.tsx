@@ -237,6 +237,9 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack }: {
             // 空状态 CTA：画布空着时给「打开研究助手」——助手是浮层，默认关着，这里就是它的入口之一
             onOpenAgent={openAgentPanel}
           />
+          {/* 隐形拖窗条：顶栏删除后这一屏没有可拖动窗口的地方，画布顶端留 16px 无样式拖拽区。
+              z-20 压过 React Flow、让开右上角 z-30 工具行（生成文章 / 框选照常可点） */}
+          <div data-tauri-drag-region className="absolute inset-x-0 top-0 z-20 h-4" />
         </div>
       </div>
     </div>

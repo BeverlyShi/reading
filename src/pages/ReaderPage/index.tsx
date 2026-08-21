@@ -17,6 +17,8 @@ export function ReaderPage(props: {
   onClose: () => void;
   /** BEV-270：嵌入态右上「✕ 关闭」= 收起整条侧边栏 → 画布全宽（与 onClose 返回目录区分） */
   onCloseSidebar?: () => void;
+  /** 全屏态且侧栏收起：顶栏最左让开 macOS overlay 标题栏的红绿灯 */
+  trafficLightInset?: boolean;
 }) {
   const vm = useReaderPage(props);
 

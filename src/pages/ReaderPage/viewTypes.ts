@@ -19,6 +19,7 @@ export interface ReaderViewModel {
   bookMissing: boolean;             // 书不存在：index 渲染「书籍不存在」兜底，不进任何视图
   bookId: string;
   embedded?: boolean;
+  trafficLightInset?: boolean;      // 全屏 + 侧栏收起：顶栏最左让开 macOS 红绿灯
   onClose: () => void;
   onCloseSidebar?: () => void;
   chatCanvasScope?: CanvasScope;

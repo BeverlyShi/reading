@@ -1,5 +1,6 @@
 import { ChevronLeft, Settings2, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
 import { SettingsContent } from '@/components/SettingsContent';
 import { PlainTextReader } from '@/components/PlainTextReader';
@@ -11,7 +12,7 @@ import type { ReaderViewProps } from '../viewTypes';
 
 /** PDF / 文章 / 纯文本分支。 */
 export function NonEpubReaderView({ vm }: ReaderViewProps) {
-  const { book, embedded } = vm;
+  const { book, embedded, trafficLightInset } = vm;
   // 研究助手开关：面板已是全局浮层，顶栏这枚按钮只切开合
   const toggleAgent = useAgentShellStore(s => s.togglePanel);
   const titleCenterNode = (
@@ -24,7 +25,11 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
       {/* ── Top bar ────────────────────────────────────────────────────── */}
       <div
         {...(embedded ? {} : { 'data-tauri-drag-region': true })}
-        className="h-11 flex items-center relative shrink-0 px-3 gap-2 select-none"
+        className={cn(
+          'h-11 flex items-center relative shrink-0 pr-3 gap-2 select-none',
+          // 侧栏收起时主舞台顶到窗口左上角，最左那枚按钮要排到 macOS 红绿灯右侧
+          trafficLightInset ? 'pl-12' : 'pl-3',
+        )}
       >
         {/* 返回书架：仅独立全屏阅读。嵌入画布时冗余（右上 ✕ 已可关阅读，且目录树已退役），故隐藏 */}
         {!embedded && (
