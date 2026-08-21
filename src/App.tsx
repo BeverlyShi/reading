@@ -1,19 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import './App.css';
-import { BookshelfPage } from './pages/BookshelfPage';
 import { CanvasWorkspacePage } from './pages/CanvasWorkspacePage';
 import { useNavigationStack } from './hooks/useNavigationStack';
 import { ReaderPage } from './pages/ReaderPage';
 import { TranscriptReaderPage } from './pages/TranscriptReaderPage';
 import { useBookStore } from './stores/bookStore';
 import { ensureBookProject } from './services/projectService';
-import { VocabularyPage } from './pages/VocabularyPage';
-import { DevSearchPage } from './pages/__DevSearchPage'; // 临时：BEV-41 验收，验收后删
-import { AgentLabPage } from './pages/AgentLabPage/AgentLabPage'; // dev-only：模型在环 agent 可观测 demo
+import { PanelLeftOpen } from 'lucide-react';
 import { Toaster } from '@/components/ui/sonner';
-import { Library, BookMarked, Search, FlaskConical, Settings } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
+import { ImportModal } from '@/components/ImportModal';
+import { LibrarySidebar } from '@/components/LibrarySidebar';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
 import { EvalPanel } from '@/components/dev/EvalPanel';
 import { GlobalAgentDock } from '@/components/ChatPanel/GlobalAgentDock';
@@ -25,59 +23,47 @@ import { initExtensionImportListener } from '@/services/extensionImportService';
 import { initMcpBridgeListener } from '@/services/mcpBridgeService';
 import { toast } from 'sonner';
 
-// 临时：BEV-41 验收入口，仅开发环境显示，验收后连同 __DevSearchPage 一起删除
-const DEV_SEARCH = import.meta.env.DEV;
-
+// 界面重构 · 批1：单界面壳——常驻内容库侧栏 + 主舞台。主舞台默认空白，
+// 点主题开主题画布、点书开阅读器；多 tab（书架/词库/检索验收/Skill Lab）整体退役。
 type AppView =
-  | { page: 'bookshelf'; lens?: 'list' | 'topics' }
+  | { page: 'home' }
   | { page: 'reader'; bookId: string }
   // BEV-190 / BEV-212：画布主壳。projectId 在 = 主题镜头（成员书全景）；projectId 缺、仅 bookId =
   // 单书镜头（未分类书也进工作台，阅读当主角 + 单书画布）。进出走导航栈，返回回「来时那一屏」（评审决策 B）
-  | { page: 'canvasWorkspace'; projectId?: string; bookId?: string }
-  | { page: 'vocabulary' }
-  | { page: 'devsearch' }
-  | { page: 'agentLab' };
+  | { page: 'canvasWorkspace'; projectId?: string; bookId?: string };
 
-type TabbedPage = 'bookshelf' | 'vocabulary' | 'devsearch' | 'agentLab';
+const SIDEBAR_COLLAPSED_KEY = 'librarySidebar.collapsed';
 
-function NavItem({
-  icon,
-  active,
-  onClick,
-  label,
-}: {
-  icon: React.ReactNode;
-  active: boolean;
-  onClick: () => void;
-  label: string;
-}) {
+/** 主舞台空白态：素净占位 + 导入入口。全局 Agent 环境沿用旧内容库页的 bookshelf 语义 */
+function HomeStage({ onImport }: { onImport: () => void }) {
+  useEffect(() => {
+    useAgentShellStore.getState().publishEnv({ kind: 'bookshelf' });
+    return () => useAgentShellStore.getState().clearEnv();
+  }, []);
   return (
-    <div className="relative w-full flex justify-center py-0.5">
-      {active && (
-        <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-6 rounded-r-full bg-brand" />
-      )}
-      <button
-        onClick={onClick}
-        aria-label={label}
-        className={cn(
-          'w-9 h-9 flex items-center justify-center rounded-lg transition-colors duration-150',
-          active
-            ? 'bg-sidebar-accent text-sidebar-accent-foreground'
-            : 'text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground'
-        )}
-      >
-        {icon}
-      </button>
+    <div data-tauri-drag-region className="flex h-full flex-col items-center justify-center gap-4 bg-background">
+      <p className="text-sm text-muted-foreground">从左侧选择一个主题进入画布，或点选一本书开始阅读</p>
+      <Button variant="outline" size="sm" onClick={onImport}>导入内容</Button>
     </div>
   );
 }
 
 function App() {
-  // 轻量导航栈（BEV-190 / P0-3）：reset=切根 Tab、push=进入新屏、replace=原屏换参、back=回来时那一屏。
-  // reader / canvasWorkspace 全程走栈：任何入口进入，返回都回「来时那一屏」（评审决策 B）。
-  const nav = useNavigationStack<AppView>({ page: 'bookshelf' });
+  // 轻量导航栈（BEV-190 / P0-3）：push=进入新屏、replace=原屏换参、back=回来时那一屏。
+  // 栈底恒为空白主舞台；reader / canvasWorkspace 全程走栈，返回都回「来时那一屏」（评审决策 B）。
+  const nav = useNavigationStack<AppView>({ page: 'home' });
   const view = nav.current;
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
+  // 导入面板：侧栏「＋」与空白态「导入内容」共用同一个实例
+  const [importOpen, setImportOpen] = useState(false);
+  // 侧栏收起态（跨会话记住）：收起后主舞台左侧只留一条容展开按钮的窄边
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1',
+  );
+  const collapseSidebar = useCallback((v: boolean) => {
+    setSidebarCollapsed(v);
+    localStorage.setItem(SIDEBAR_COLLAPSED_KEY, v ? '1' : '0');
+  }, []);
 
   // P2-7 断点恢复编排：应用起来后跑一次（模块级布尔防重入，见 appResume.ts），扫未落终态的
   // agent 任务续跑/弹回挂起决策卡。DB 就绪判断内置在 listUnfinishedTasks 的读降级语义里，
@@ -125,111 +111,79 @@ function App() {
     [openBookFromChat],
   );
 
-  const isTabbed =
-    view.page === 'bookshelf' ||
-    view.page === 'vocabulary' ||
-    view.page === 'devsearch' ||
-    view.page === 'agentLab';
+  // 侧栏点书 → 阅读器（只有主题才开画布，见需求1 决策 4）。
+  // transcript 未转写完成时无正文可读，沿用旧内容库的提示，不进空阅读器。
+  // 已经停在阅读器时换书 = 横跳（replace，不入栈），返回仍回来时那一屏。
+  const openBookFromSidebar = useCallback((bookId: string) => {
+    const book = useBookStore.getState().books.find(b => b.id === bookId);
+    if (book?.format === 'transcript' && !book.transcriptReady) {
+      toast('转写完成后即可阅读');
+      return;
+    }
+    const next = { page: 'reader', bookId } as const;
+    if (view.page === 'reader') nav.replace(next); else nav.push(next);
+  }, [nav, view.page]);
 
-  const activePage = isTabbed ? (view.page as TabbedPage) : null;
+  // 侧栏点主题 → 主题画布；同理，画布之间横跳用 replace（与 onSwitchProject 一致）
+  const openTopicFromSidebar = useCallback((projectId: string) => {
+    const next = { page: 'canvasWorkspace', projectId } as const;
+    if (view.page === 'canvasWorkspace') nav.replace(next); else nav.push(next);
+  }, [nav, view.page]);
 
   return (
     <>
       {/* 停靠让位层：Agent 吸附成侧栏时，正文整体被 --agent-dock-l / --agent-dock-r 挤窄（见 App.css）。
           悬浮球 / 面板 / Toaster / dev 组件都是 fixed，留在这层外面，不该吃这份 padding。 */}
       <div className="agent-dock-inset">
-      {isTabbed && (
-        <div className="flex flex-row h-screen bg-background select-none">
-          {/* Left sidebar */}
-          <nav className="w-[52px] h-full flex flex-col items-center pt-3 pb-3 shrink-0 border-r border-border/40 bg-sidebar">
-            <div className="flex flex-col items-center gap-0.5 w-full px-1.5">
-              <NavItem
-                icon={<Library className="h-[18px] w-[18px]" />}
-                active={activePage === 'bookshelf'}
-                onClick={() => nav.reset({ page: 'bookshelf' })}
-                label="书架"
-              />
-              <NavItem
-                icon={<BookMarked className="h-[18px] w-[18px]" />}
-                active={activePage === 'vocabulary'}
-                onClick={() => nav.reset({ page: 'vocabulary' })}
-                label="词库"
-              />
-              {DEV_SEARCH && (
-                <NavItem
-                  icon={<Search className="h-[18px] w-[18px]" />}
-                  active={activePage === 'devsearch'}
-                  onClick={() => nav.reset({ page: 'devsearch' })}
-                  label="检索验收"
-                />
-              )}
-              {import.meta.env.DEV && (
-                <NavItem
-                  icon={<FlaskConical className="h-[18px] w-[18px]" />}
-                  active={activePage === 'agentLab'}
-                  onClick={() => nav.reset({ page: 'agentLab' })}
-                  label="Skill Lab"
-                />
-              )}
+        <div className="flex flex-row h-screen bg-background">
+          {/* 常驻内容库侧栏：主题树 / 书籍列表 / 搜索 / 导入 / 收起 */}
+          <LibrarySidebar
+            collapsed={sidebarCollapsed}
+            onCollapse={() => collapseSidebar(true)}
+            activeProjectId={view.page === 'canvasWorkspace' ? view.projectId : undefined}
+            activeBookId={view.page === 'reader' ? view.bookId : undefined}
+            onImport={() => setImportOpen(true)}
+            onOpenSettings={() => setApiSettingsOpen(true)}
+            // 主题 → 主题画布（项目已由侧栏 ensure）。返回弹栈回来时那一屏（评审决策 B）
+            onOpenTopicCanvas={openTopicFromSidebar}
+            onOpenBook={openBookFromSidebar}
+            // 删掉的正是舞台上开着的书/主题：清栈回空白态（栈里还留着指向已删对象的旧屏，不能只 back）
+            onGoHome={() => nav.reset({ page: 'home' })}
+          />
+          {/* 收起后左上角浮出的展开按钮；主舞台让出一条 36px 窄边，免得压住各页自己的顶栏按钮 */}
+          {sidebarCollapsed && (
+            <div className="w-9 h-full shrink-0 pt-2 flex justify-center">
+              <button
+                onClick={() => collapseSidebar(false)}
+                title="展开侧栏"
+                className="w-7 h-7 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+              >
+                <PanelLeftOpen className="h-4 w-4" />
+              </button>
             </div>
-            <div className="mt-auto w-full px-1.5">
-              <NavItem
-                icon={<Settings className="h-[18px] w-[18px]" />}
-                active={apiSettingsOpen}
-                onClick={() => setApiSettingsOpen(true)}
-                label="API 设置"
-              />
-            </div>
-          </nav>
-          {/* Page content */}
-          <div className="flex-1 min-w-0 overflow-hidden">
-            {view.page === 'bookshelf' && (
-              <BookshelfPage
-                initialLens={view.lens}
-                // BEV-246：内容库开未分类书 → 先确保它「自己的」单成员主题项目，再进统一画布（project 镜头）。
-                // 散书 = 只含自己一本的主题；老节点经并入闸门实时显示，零迁移。返回弹栈回来时那一屏。
-                onOpenBook={openBookFromChat}
-                // BEV-190：主题「深入研究」→ 画布主壳（项目已由 TopicsView ensure）。
-                // 先把栈里的内容库屏标记为主题视图，返回时停回主题分组（决策 B：回来时那一屏）
-                onOpenTopicCanvas={projectId => {
-                  nav.replace({ page: 'bookshelf', lens: 'topics' });
-                  nav.push({ page: 'canvasWorkspace', projectId });
-                }}
-                // BEV-190 阶段二：点单本书 → 画布主壳 + 阅读面板已打开；返回停回来时的列表/主题视图
-                onOpenBookCanvas={(projectId, bookId, lens) => {
-                  nav.replace({ page: 'bookshelf', lens });
-                  nav.push({ page: 'canvasWorkspace', projectId, bookId });
-                }}
+          )}
+          {/* 主舞台：空白态 / 主题画布 / 阅读器 */}
+          <main className="flex-1 min-w-0 h-full overflow-hidden">
+            {view.page === 'home' && <HomeStage onImport={() => setImportOpen(true)} />}
+            {view.page === 'reader' && (
+              // BEV-217：阅读按格式分流——transcript 走转写阅读器，其余走 epub/pdf/article 阅读器
+              <FullReader bookId={view.bookId} onClose={nav.back} />
+            )}
+            {/* BEV-190 阶段一：主题 → 研究画布主壳。返回 = 弹栈回来时那一屏（评审决策 B） */}
+            {view.page === 'canvasWorkspace' && (
+              <CanvasWorkspacePage
+                // 切到其他主题用 nav.replace 换 projectId（横跳，不入栈）；key 跟随确保整树重挂、范围/阅读态重置
+                key={view.projectId ?? view.bookId ?? 'ws'}
+                projectId={view.projectId}
+                initialBookId={view.bookId}
+                onBack={nav.back}
+                onSwitchProject={pid => nav.replace({ page: 'canvasWorkspace', projectId: pid })}
               />
             )}
-            {view.page === 'vocabulary' && (
-              <VocabularyPage />
-            )}
-            {view.page === 'devsearch' && (
-              <DevSearchPage />
-            )}
-            {view.page === 'agentLab' && (
-              <AgentLabPage />
-            )}
-          </div>
+          </main>
         </div>
-      )}
-      {view.page === 'reader' && (
-        // BEV-217：全屏阅读按格式分流——transcript 走转写阅读器，其余走 epub/pdf/article 阅读器
-        <FullReader bookId={view.bookId} onClose={nav.back} />
-      )}
-      {/* BEV-190 阶段一：主题 → 研究画布主壳。返回 = 弹栈回来时那一屏（评审决策 B） */}
-      {view.page === 'canvasWorkspace' && (
-        <CanvasWorkspacePage
-          // 切到其他主题用 nav.replace 换 projectId（横跳，不入栈）；key 跟随确保整树重挂、范围/阅读态重置
-          key={view.projectId ?? view.bookId ?? 'ws'}
-          projectId={view.projectId}
-          initialBookId={view.bookId}
-          onBack={nav.back}
-          onSwitchProject={pid => nav.replace({ page: 'canvasWorkspace', projectId: pid })}
-        />
-      )}
       </div>
+      <ImportModal open={importOpen} onOpenChange={setImportOpen} />
       <ApiKeySettingsDialog open={apiSettingsOpen} onOpenChange={setApiSettingsOpen} />
       {/* 全局 Agent：书架 / 画布工作台 / 全屏阅读共用同一枚悬浮球与同一块浮层面板。
           内容常驻挂载（关闭只是隐藏），跑着的一轮问答不会因为换屏或关面板而丢。 */}

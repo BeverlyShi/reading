@@ -217,7 +217,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack, onSwitch
   useEffect(() => registerCitationJump(handleCitationJump), [registerCitationJump, handleCitationJump]);
 
   return (
-    <div className="flex flex-col h-screen bg-background text-foreground">
+    <div className="flex flex-col h-full bg-background text-foreground">
       {/* ── 顶栏：返回 + 主题标题 + 书聚焦 chip + Agent 开关（画布导航改版·步骤5）── */}
       <WorkspaceTopBar
         onBack={onBack}

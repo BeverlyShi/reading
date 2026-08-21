@@ -1,4 +1,3 @@
-import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import type { CanvasScope } from '@/services/canvasService';
 import { useReaderPage } from './useReaderPage';
@@ -24,7 +23,7 @@ export function ReaderPage(props: {
   // ── Edge cases ────────────────────────────────────────────────────────────
   if (vm.bookMissing) {
     return (
-      <div className={cn('flex items-center justify-center bg-background', vm.embedded ? 'h-full' : 'h-screen')}>
+      <div className="flex h-full items-center justify-center bg-background">
         <span className="text-muted-foreground text-sm">书籍不存在</span>
       </div>
     );
@@ -36,7 +35,7 @@ export function ReaderPage(props: {
 
   if (!vm.source) {
     return (
-      <div className="flex h-screen items-center justify-center bg-background">
+      <div className="flex h-full items-center justify-center bg-background">
         <div className="text-center space-y-2">
           <p className="text-sm text-muted-foreground">无法打开此书</p>
           <p className="text-xs text-muted-foreground/60">浏览器预览模式下，请在导入后立即打开</p>
