@@ -315,3 +315,169 @@
   background: color-mix(in srgb, var(--canvas-accent) 14%, transparent);
   pointer-events: none;
 }
+
+/* ── 组件方块（画布交互重构 · 批 2）────────────────────────────────────────────
+   卡片里的一格沙箱：iframe 不接指针事件（第一档纯展示，滚轮/点击穿透给卡片），
+   工具条 hover 才显形。 */
+.comp-block {
+  position: relative;
+  margin: 10px 0;
+  border: 1px solid var(--canvas-rule);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--canvas-node);
+}
+.comp-block-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: #fff;
+  pointer-events: none;
+}
+.comp-block-broken {
+  padding: 14px;
+  font-size: 12px;
+  color: var(--canvas-sum);
+  text-align: center;
+}
+.comp-block-bar {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.comp-block:hover .comp-block-bar {
+  opacity: 1;
+}
+.comp-block-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  width: 22px;
+  border-radius: 6px;
+  border: 1px solid var(--canvas-node-bd);
+  background: var(--canvas-node);
+  color: var(--canvas-sum);
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.comp-block-btn:hover {
+  color: var(--canvas-title);
+  background: color-mix(in srgb, var(--canvas-sum) 12%, transparent);
+}
+.comp-block-btn-danger:hover {
+  color: var(--destructive);
+}
+
+/* ── 组件库面板（画布交互重构 · 批 2）──────────────────────────────────────────
+   左栏是库，右栏是「粘贴 → 解析 → 预览 → 入库」的流水线。 */
+.comp-lib-grid {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 16px;
+  margin-top: 14px;
+  max-height: 62vh;
+}
+.comp-lib-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  padding-right: 4px;
+  border-right: 1px solid var(--border);
+}
+.comp-lib-empty {
+  padding: 12px 4px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  line-height: 1.6;
+}
+.comp-lib-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.comp-lib-row:hover {
+  background: var(--accent);
+}
+.comp-lib-row-ico {
+  color: var(--muted-foreground);
+}
+.comp-lib-row-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.comp-lib-row-name {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.comp-lib-row-sub {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.comp-lib-row-del {
+  opacity: 0;
+  color: var(--muted-foreground);
+  transition: opacity 120ms ease, color 120ms ease;
+}
+.comp-lib-row:hover .comp-lib-row-del {
+  opacity: 1;
+}
+.comp-lib-row-del:hover {
+  color: var(--destructive);
+}
+
+.comp-lib-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+.comp-lib-input {
+  height: 180px;
+  resize: none;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--background);
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  outline: none;
+}
+.comp-lib-input:focus {
+  border-color: var(--ring);
+}
+.comp-lib-error {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--destructive);
+}
+.comp-lib-preview {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.comp-lib-preview-label {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.comp-lib-preview-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: #fff;
+}

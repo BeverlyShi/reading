@@ -32,3 +32,6 @@ export * from './canvas/changeSetExecutor';
 export * from './canvas/outlineRead';
 // 画布交互重构 批1：写作卡片（画布上的文档流卡，与岛 / 簇共存）
 export * from './canvas/cardDocs';
+// 画布交互重构 批2：组件库（粘贴代码入库 → 卡片里当沙箱方块插入）
+export * from './canvas/componentManifest';
+export * from './canvas/componentLibrary';

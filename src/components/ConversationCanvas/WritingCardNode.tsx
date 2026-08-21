@@ -23,7 +23,11 @@ import TableCell from '@tiptap/extension-table-cell';
 import TableHeader from '@tiptap/extension-table-header';
 import { Trash2 } from 'lucide-react';
 import { useCanvasCardStore } from '@/stores/canvasCardStore';
+import { useComponentLibraryStore } from '@/stores/componentLibraryStore';
+import { defaultsOf, type CanvasComponent } from '@/services/canvasService';
 import { SlashMenu, createSlashMenuExtension, type SlashItem, type SlashMenuHandlers, type SlashMenuState } from './SlashMenu';
+import { COMP_BLOCK_NAME, createCompBlockExtension, type CompBlockHost } from './CompBlockNode';
+import { ComponentDataForm, type ComponentDataFormRequest } from './ComponentDataForm';
 
 export const WRITING_CARD_WIDTH = 380;
 export const WRITING_CARD_HEIGHT = 460;
@@ -80,6 +84,22 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
   const handlersRef = useRef<SlashMenuHandlers | null>(null);
   const slashExtRef = useRef(createSlashMenuExtension(handlersRef));
 
+  // 组件方块（批 2）：方块里的「编辑数据」要弹表单，而表单是 Dialog，活在编辑器之外，
+  // 所以方块经 hostRef 把请求交回卡片。表单打开期间用 compFormRef 拦住「点卡外退出编辑」——
+  // 否则填到一半编辑器就被收走，插入落不回原来的光标处。
+  const compHostRef = useRef<CompBlockHost | null>(null);
+  const compBlockExtRef = useRef(createCompBlockExtension(compHostRef));
+  const [compForm, setCompForm] = useState<ComponentDataFormRequest | null>(null);
+  const compFormRef = useRef<ComponentDataFormRequest | null>(null);
+  const openCompForm = useCallback((req: ComponentDataFormRequest | null) => {
+    compFormRef.current = req;
+    setCompForm(req);
+  }, []);
+
+  // 组件库是全局的、加载一次就够（store 内部合并在途请求），卡片挂载时顺手要一次：
+  // / 菜单读的是内存那份，没加载过就只能显示空态。
+  useEffect(() => { void useComponentLibraryStore.getState().loadComponents(); }, []);
+
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
@@ -94,6 +114,7 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
       TableHeader,
       TableCell,
       slashExtRef.current,
+      compBlockExtRef.current,
     ],
     content: parseDoc(initial?.docJson ?? ''),
     editable: false,
@@ -157,6 +178,8 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
     const onDown = (e: PointerEvent) => {
       const root = rootRef.current;
       if (!root) return;
+      // 数据表单开着时一律不退：表单是 portal 弹窗，点它就是「点卡外」，退了插入就没处落
+      if (compFormRef.current) return;
       const target = e.target as HTMLElement | null;
       if (target && (root.contains(target) || target.closest('[data-slash-index]'))) return;
       setEditing(false);
@@ -166,6 +189,18 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
     document.addEventListener('pointerdown', onDown, { capture: true });
     return () => document.removeEventListener('pointerdown', onDown, { capture: true });
   }, [editing, titleEditing, flushSave]);
+
+  /** 把组件插进文档：body / height / fields 全文进 attrs = 插入即快照（见 CompBlockNode）。 */
+  const insertCompBlock = useCallback((pos: number, comp: CanvasComponent, data: Record<string, string>) => {
+    if (!editor) return;
+    editor.chain().focus().insertContentAt(pos, {
+      type: COMP_BLOCK_NAME,
+      attrs: { compName: comp.name, height: comp.height, fields: comp.fields, body: comp.body, data },
+    }).run();
+  }, [editor]);
+
+  // 方块里的「编辑数据」：请求原样转给表单（onConfirm 就是方块自己的 updateAttributes）
+  compHostRef.current = { requestEditData: req => openCompForm(req) };
 
   // / 菜单的四个回调：↑↓ 移动选中、Enter 确认、Esc 关闭，其余按键放行给编辑器
   handlersRef.current = {
@@ -189,7 +224,8 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
       }
       if (event.key === 'Enter') {
         const item = cur.items[cur.index];
-        if (item) cur.command(item);
+        // 置灰的提示项（组件库为空）选中了也不做事，但按键照样吃掉：别让 Enter 漏成换行
+        if (item && !item.disabled) cur.command(item);
         return true;
       }
       if (event.key === 'Escape') {
@@ -198,9 +234,26 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
       }
       return false;
     },
+    // 选中组件项：先把触发文本（含 /）删掉，记下此刻的光标位置，再弹表单。
+    // 位置必须当场记：表单一开编辑器就失焦，等确认时读 selection 只会插到文末。
+    onPickComponent: (ed, range, comp) => {
+      ed.chain().focus().deleteRange(range).run();
+      const pos = ed.state.selection.from;
+      if (comp.fields.length === 0) {
+        insertCompBlock(pos, comp, {});
+        return;
+      }
+      openCompForm({
+        compName: comp.name,
+        fields: comp.fields,
+        data: defaultsOf(comp.fields),
+        onConfirm: data => insertCompBlock(pos, comp, data),
+      });
+    },
   };
 
   const handlePickSlashItem = useCallback((item: SlashItem) => {
+    if (item.disabled) return;
     slashRef.current?.command(item);
   }, []);
 
@@ -274,6 +327,12 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
       {slash && (
         <SlashMenu items={slash.items} index={slash.index} rect={slash.rect} onPick={handlePickSlashItem} />
       )}
+
+      {/* 组件方块的数据表单：插入前填一次，事后还能改（弹窗期间卡片不退编辑态，见上方 compFormRef） */}
+      <ComponentDataForm
+        request={compForm}
+        onClose={() => { openCompForm(null); editor?.commands.focus(); }}
+      />
     </div>
   );
 }

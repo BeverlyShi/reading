@@ -69,6 +69,7 @@ import { useClusterCreation } from './hooks/useClusterCreation';
 import { useBoxSelect } from './hooks/useBoxSelect';
 import { BoxSelectButton, BoxSelectOverlay } from './BoxSelectOverlay';
 import { ArticleDraftEntry } from './ArticleDraftEntry';
+import { ComponentLibraryEntry } from './ComponentLibraryPanel';
 import { ArticleViewPanel } from './ArticleViewPanel';
 import { buildArticleOverlay } from './articleOverlay';
 import { onArticleWrite } from '@/services/canvas/articleEvents';
@@ -991,10 +992,11 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
         </ReactFlow>
       </CanvasErrorBoundary>
 
-      {/* 右上工具行：生成文章 + 框选（同一组显示条件，同进同退） */}
+      {/* 右上工具行：生成文章 + 组件库 + 框选（同一组显示条件，同进同退） */}
       {islandMode && !inFocus && !curateMode && !detailClusterId && (
         <div className="absolute right-3 top-3 z-30 flex items-center gap-2">
           <ArticleDraftEntry />
+          <ComponentLibraryEntry />
           <BoxSelectButton armed={boxSelect.armed} setArmed={boxSelect.setArmed} />
         </div>
       )}

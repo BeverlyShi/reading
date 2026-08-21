@@ -261,4 +261,31 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_canvas_cards_scope ON canvas_cards(scope_kind, scope_id);
     `,
   },
+  {
+    // v84: 画布组件库（画布交互重构 · 批 2）。用户把 coding agent 产出的「说明书头 + 自包含
+    //  HTML/CSS/JS」整段粘进来，解析后入库，之后在卡片里经 / 菜单当沙箱方块插入。
+    //
+    //  刻意**不分 scope**：组件是资产，跟字体、模板一个性质——在这本书里攒的行程卡，换个主题
+    //  照样想用。加 scope 只会逼用户在每个范围里重新粘一遍。
+    //
+    //  fields_json 存说明书里声明的数据字段（[{key,label,default}]），body 存说明书之后的
+    //  组件体；source 是用户粘贴的原文（含说明书头），留着是为了「改组件」时能原样回填输入框——
+    //  从 body + 头重新拼一份出来会丢掉用户的排版与注释。
+    //
+    //  插入进卡片的方块是**快照**（body/fields 随 TipTap attrs 落进 canvas_cards.doc_json），
+    //  与本表没有引用关系：库里改了、删了，已插入的方块照常渲染。所以这里也不需要外键
+    //  （沿用 v34/v36/v75/v82/v83 的画布层口径：pool 连接下 PRAGMA foreign_keys 不可靠）。
+    version: 84,
+    sql: `
+      CREATE TABLE IF NOT EXISTS canvas_components (
+        id          TEXT    PRIMARY KEY,
+        name        TEXT    NOT NULL,
+        height      INTEGER NOT NULL DEFAULT 160,
+        fields_json TEXT    NOT NULL DEFAULT '[]',
+        body        TEXT    NOT NULL,
+        source      TEXT    NOT NULL,
+        created_at  INTEGER NOT NULL
+      );
+    `,
+  },
 ];
