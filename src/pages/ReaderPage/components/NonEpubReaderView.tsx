@@ -1,7 +1,6 @@
 import { ChevronLeft, Settings2, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
-import { cn } from '@/lib/utils';
 import { SettingsContent } from '@/components/SettingsContent';
 import { PlainTextReader } from '@/components/PlainTextReader';
 import { PdfReader } from '@/components/PdfReader';
@@ -20,7 +19,8 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
   );
 
   return (
-    <div className={cn('flex flex-col bg-background text-foreground', embedded ? 'h-full' : 'h-screen')}>
+    // 界面重构 · 批1：全屏态也渲染在侧栏右侧的主舞台里，尺寸一律撑满父容器
+    <div className="flex flex-col h-full bg-background text-foreground">
       {/* ── Top bar ────────────────────────────────────────────────────── */}
       <div
         {...(embedded ? {} : { 'data-tauri-drag-region': true })}
