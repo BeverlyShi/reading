@@ -147,6 +147,8 @@ function App() {
             // 主题 → 主题画布（项目已由侧栏 ensure）。返回弹栈回来时那一屏（评审决策 B）
             onOpenTopicCanvas={openTopicFromSidebar}
             onOpenBook={openBookFromSidebar}
+            // 删掉的正是舞台上开着的书/主题：清栈回空白态（栈里还留着指向已删对象的旧屏，不能只 back）
+            onGoHome={() => nav.reset({ page: 'home' })}
           />
           {/* 收起后左上角浮出的展开按钮；主舞台让出一条 36px 窄边，免得压住各页自己的顶栏按钮 */}
           {sidebarCollapsed && (
