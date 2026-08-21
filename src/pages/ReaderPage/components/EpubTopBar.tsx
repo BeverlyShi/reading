@@ -8,7 +8,7 @@ import type { ReaderViewProps } from '../viewTypes';
 
 /** EPUB 顶栏：返回 / 目录 / 研究助手 / 设置 / 关闭。 */
 export function EpubTopBar({ vm }: ReaderViewProps) {
-  const { embedded, theme, themeBg, themeFg, glassIconStyle } = vm;
+  const { embedded, trafficLightInset, theme, themeBg, themeFg, glassIconStyle } = vm;
   // 研究助手开关：面板已是全局浮层，顶栏这枚按钮只切开合
   const toggleAgent = useAgentShellStore(s => s.togglePanel);
   const titleCenterNode = (
@@ -19,8 +19,10 @@ export function EpubTopBar({ vm }: ReaderViewProps) {
     <div
       {...(embedded ? {} : { 'data-tauri-drag-region': true })}
       className={cn(
-        'h-11 flex items-center relative shrink-0 border-b border-border/40 px-3 gap-2 select-none',
+        'h-11 flex items-center relative shrink-0 border-b border-border/40 pr-3 gap-2 select-none',
         'transition-all duration-300 ease-in-out overflow-hidden',
+        // 侧栏收起时主舞台顶到窗口左上角，最左那枚按钮要排到 macOS 红绿灯右侧
+        trafficLightInset ? 'pl-12' : 'pl-3',
         theme === 'dark' && 'dark',
         vm.immersive && 'h-0 opacity-0 pointer-events-none'
       )}

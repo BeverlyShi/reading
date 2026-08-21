@@ -15,7 +15,9 @@
         "title": "reading-sby",
         "width": 1280,
         "height": 900,
-        "dragDropEnabled": true
+        "dragDropEnabled": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
       }
     ],
     "security": {

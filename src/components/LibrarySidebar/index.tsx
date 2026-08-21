@@ -441,8 +441,9 @@ export function LibrarySidebar({
         collapsed ? 'w-0 border-r-0' : 'w-60 border-r border-border',
       )}
     >
-      {/* 紧凑头部：产品名 + 导入 / 新建主题 / 收起 */}
-      <div data-tauri-drag-region className="flex items-center gap-2 px-3 pt-3 pb-2 shrink-0">
+      {/* 紧凑头部：产品名 + 导入 / 新建主题 / 收起。
+          pt-8 = 让开 macOS overlay 标题栏的红绿灯（窗口左上约 78×28，标题行紧贴其下方起排） */}
+      <div data-tauri-drag-region className="flex items-center gap-2 px-3 pt-8 pb-2 shrink-0">
         <div className="flex-1 min-w-0 text-base font-semibold truncate">深度阅读器</div>
         <IconAction label="导入内容" onClick={onImport}><BookPlus className="h-4 w-4" /></IconAction>
         <IconAction label="新建主题" onClick={startCreate}><FolderPlus className="h-4 w-4" /></IconAction>

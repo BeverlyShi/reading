@@ -32,6 +32,7 @@ export interface UseReaderPageParams {
   canvasScope?: CanvasScope;
   onClose: () => void;
   onCloseSidebar?: () => void;
+  trafficLightInset?: boolean;
 }
 
 /**
@@ -42,7 +43,7 @@ export interface UseReaderPageParams {
  * → useEpub → useBubbleActions/useCitationJump/useReaderReconcile（把 epub 句柄当入参传入）。
  * 打乱顺序会静默改变 effect 执行时序或触发 TDZ。
  */
-export function useReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, onClose, onCloseSidebar }: UseReaderPageParams): ReaderViewModel {
+export function useReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, onClose, onCloseSidebar, trafficLightInset }: UseReaderPageParams): ReaderViewModel {
   const book         = useBookStore(s => s.books.find(b => b.id === bookId));
   const saveProgress = useBookStore(s => s.saveProgress);
 
@@ -290,7 +291,7 @@ export function useReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, 
   });
 
   return {
-    book: book!, bookMissing: !book, bookId, embedded, onClose, onCloseSidebar, chatCanvasScope, source,
+    book: book!, bookMissing: !book, bookId, embedded, trafficLightInset, onClose, onCloseSidebar, chatCanvasScope, source,
     readerSettings, updateSettings,
     fontFamily, fontSize, theme, handleFontFamily, handleFontSize, handleTheme,
     settingsOpen, setSettingsOpen, apiKeyDraft, setApiKeyDraft, proxyTokenDraft, setProxyTokenDraft,

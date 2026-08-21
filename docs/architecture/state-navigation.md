@@ -34,7 +34,7 @@
 
 **全局（src/hooks/）**：`useEpub`（EPUB 生命周期）、`useBookImportPipeline`（语义索引流水线；phase1 防重由模块级 Set 托管，防 hook 重建后双跑）、`useChapterReadTimer`（阅读计时）、`useNonEpubProgress`（非 EPUB 进度）、`useKeyboardShortcuts`（全局快捷键，Escape 分层关闭）、`useNavigationStack`（导航栈，BEV-190）。
 
-**页面级（CanvasWorkspacePage）**：`useBookScope`（阅读/聚焦状态管理；openReader/toggleFocus/clearFocus/closeReader，步骤 5 解耦）、`useScopeIndexBackfill`（成员书补索引；导入时缺 key 或 EPUB 缺 headless 环境）。
+**页面级（CanvasWorkspacePage）**：`useBookScope`（阅读/聚焦状态管理；openReader/closeReader 两个动作，`focusBookId` 只由入口书定初值、无手动切换动作）、`useScopeIndexBackfill`（成员书补索引；导入时缺 key 或 EPUB 缺 headless 环境）。
 
 **页面级（ReaderPage，容器 hook 编排）**：`useReaderPage`（容器）+ `hooks/`：`useBubbleActions`、`useCitationJump`、`useCoverPhase`、`useReaderChrome`、`useReaderReconcile`、`useSaveProgress`。
 
@@ -47,7 +47,7 @@
 | AppView | 页面 | 说明 |
 |---|---|---|
 | `bookshelf` (lens: list/topics) | BookshelfPage | 内容库 |
-| `canvasWorkspace` (projectId/bookId) | CanvasWorkspacePage | 画布工作台（项目或单书镜头）。顶栏 = `WorkspaceTopBar`（返回 + 中间 `TopicNavigator`〔合并下拉：本主题的书〔阅读/靶心〕+ 切换其他主题；聚焦时旁挂「只看《X》✕」药丸〕 + Agent 开关）。布局 = **阅读抽屉（读时展开推窄画布）+ 画布 + Agent 栏**（无左侧常驻书脊坞）；大纲 = 主题镜头**只在子话题详情页内**给：`DetailOutlineRail` 三档停靠 rail（auto 响应容器宽度）；画布全览态不给任何大纲入口（左栏「大纲」Tab 与 `OutlineFloat` 浮层均已下线，2026-08-18；左栏退化成纯阅读抽屉，画布右上角改挂「生成文章 + 框选」工具行）。读/聚焦状态用 `useBookScope` hook 管理，openReader/toggleFocus 互不触发。`BookScopeMenu`、`BookSpineDock`、`CanvasScopePill`、左栏 `TopicSidebar` 均已退役 |
+| `canvasWorkspace` (projectId/bookId) | CanvasWorkspacePage | 画布工作台（项目或单书镜头）。**无顶栏**（`WorkspaceTopBar` 整条删除，2026-08-21）：返回内容库 / 切换主题 / 打开某本书一律走左侧常驻 `LibrarySidebar`。布局 = **阅读抽屉（读时展开推窄画布）+ 画布**（Agent 是全局浮层不占栏，也无左侧常驻书脊坞）；大纲 = 主题镜头**只在子话题详情页内**给：`DetailOutlineRail` 三档停靠 rail（auto 响应容器宽度）；画布全览态不给任何大纲入口（左栏「大纲」Tab 与 `OutlineFloat` 浮层均已下线，2026-08-18；左栏退化成纯阅读抽屉，画布右上角改挂「生成文章 + 框选」工具行）。阅读状态用 `useBookScope` hook 管理；`focusBookId`（画布淡化非聚焦来源 + Agent 情境）仍在，但只由 `initialBookId` 定初值，手动切换聚焦的靶心入口随顶栏一并退役。`WorkspaceTopBar`、`TopicNavigator`、`BookScopeRow`、`BookScopeMenu`、`BookSpineDock`、`CanvasScopePill`、左栏 `TopicSidebar` 均已退役 |
 | `reader` (bookId) | ReaderPage / TranscriptReaderPage | 按格式分流（BEV-217） |
 | `vocabulary` | VocabularyPage | 词库 |
 | `devsearch` | __DevSearchPage | 临时验收页（BEV-41，DEV only） |

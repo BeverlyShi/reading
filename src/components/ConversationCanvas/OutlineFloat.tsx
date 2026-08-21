@@ -22,7 +22,7 @@ interface OutlineFloatProps {
 }
 
 export function OutlineFloat({ open, onToggle }: OutlineFloatProps) {
-  // 关闭一致性（与 TopicNavigator 同一套约定）：Esc 关浮层。capture + preventDefault，
+  // 关闭一致性（画布浮层统一约定）：Esc 关浮层。capture + preventDefault，
   // 让画布 Esc 级联经 defaultPrevented 感知「已被浮层消费」。
   useEffect(() => {
     if (!open) return;
@@ -53,7 +53,7 @@ export function OutlineFloat({ open, onToggle }: OutlineFloatProps) {
 
       {open && (
         <>
-          {/* 点击外部关闭层：portal 到 body，避免被任何 transform 祖先改写包含块（TopicNavigator 同款教训）。
+          {/* 点击外部关闭层：portal 到 body，避免被任何 transform 祖先改写包含块（fixed 会缩进祖先盒子里）。
               z-20 < 本浮层容器 z-30 → 点浮层本体不受影响，点其余任意处关闭。 */}
           {createPortal(
             <div className="fixed inset-0 z-20" onClick={onToggle} />,

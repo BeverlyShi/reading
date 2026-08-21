@@ -124,7 +124,7 @@ function App() {
     if (view.page === 'reader') nav.replace(next); else nav.push(next);
   }, [nav, view.page]);
 
-  // 侧栏点主题 → 主题画布；同理，画布之间横跳用 replace（与 onSwitchProject 一致）
+  // 侧栏点主题 → 主题画布；同理，画布之间横跳用 replace（不入栈）
   const openTopicFromSidebar = useCallback((projectId: string) => {
     const next = { page: 'canvasWorkspace', projectId } as const;
     if (view.page === 'canvasWorkspace') nav.replace(next); else nav.push(next);
@@ -150,9 +150,10 @@ function App() {
             // 删掉的正是舞台上开着的书/主题：清栈回空白态（栈里还留着指向已删对象的旧屏，不能只 back）
             onGoHome={() => nav.reset({ page: 'home' })}
           />
-          {/* 收起后左上角浮出的展开按钮；主舞台让出一条 36px 窄边，免得压住各页自己的顶栏按钮 */}
+          {/* 收起后左上角浮出的展开按钮；主舞台让出一条 36px 窄边，免得压住各页自己的顶栏按钮。
+              pt-8 = 让开 macOS overlay 标题栏的红绿灯（窗口左上角，按钮排到它下方） */}
           {sidebarCollapsed && (
-            <div className="w-9 h-full shrink-0 pt-2 flex justify-center">
+            <div className="w-9 h-full shrink-0 pt-8 flex justify-center">
               <button
                 onClick={() => collapseSidebar(false)}
                 title="展开侧栏"
@@ -167,7 +168,7 @@ function App() {
             {view.page === 'home' && <HomeStage onImport={() => setImportOpen(true)} />}
             {view.page === 'reader' && (
               // BEV-217：阅读按格式分流——transcript 走转写阅读器，其余走 epub/pdf/article 阅读器
-              <FullReader bookId={view.bookId} onClose={nav.back} />
+              <FullReader bookId={view.bookId} onClose={nav.back} trafficLightInset={sidebarCollapsed} />
             )}
             {/* BEV-190 阶段一：主题 → 研究画布主壳。返回 = 弹栈回来时那一屏（评审决策 B） */}
             {view.page === 'canvasWorkspace' && (
@@ -177,7 +178,6 @@ function App() {
                 projectId={view.projectId}
                 initialBookId={view.bookId}
                 onBack={nav.back}
-                onSwitchProject={pid => nav.replace({ page: 'canvasWorkspace', projectId: pid })}
               />
             )}
           </main>
@@ -199,11 +199,16 @@ function App() {
 }
 
 /** 全屏阅读路由按内容格式分流（BEV-217）：transcript → 转写阅读器；其余 → 通用阅读器。 */
-function FullReader({ bookId, onClose }: { bookId: string; onClose: () => void }) {
+function FullReader({ bookId, onClose, trafficLightInset }: {
+  bookId: string;
+  onClose: () => void;
+  /** 侧栏收起时主舞台顶到窗口左上，顶栏最左的按钮要让开 overlay 标题栏的红绿灯 */
+  trafficLightInset?: boolean;
+}) {
   const isTranscript = useBookStore(s => s.books.find(b => b.id === bookId)?.format === 'transcript');
   return isTranscript
-    ? <TranscriptReaderPage bookId={bookId} onClose={onClose} />
-    : <ReaderPage bookId={bookId} onClose={onClose} />;
+    ? <TranscriptReaderPage bookId={bookId} onClose={onClose} trafficLightInset={trafficLightInset} />
+    : <ReaderPage bookId={bookId} onClose={onClose} trafficLightInset={trafficLightInset} />;
 }
 
 export default App;
