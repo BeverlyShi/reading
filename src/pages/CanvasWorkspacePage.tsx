@@ -18,6 +18,7 @@ import { ReaderDrawer } from './CanvasWorkspacePage/ReaderDrawer';
 import {
   ResearchSidebar, READER_TAB_WIDTH, isReaderTabActive, researchSidebarWidth,
 } from './CanvasWorkspacePage/ResearchSidebar';
+import { useReaderPlacement } from './CanvasWorkspacePage/useReaderPlacement';
 import { useScopeIndexBackfill } from '@/hooks/useScopeIndexBackfill';
 import type { TranscriptReaderHandle } from '@/pages/TranscriptReaderPage';
 import type { Citation, ResearchScope } from '@/services/aiChatService';
@@ -25,6 +26,7 @@ import { useBookStore } from '@/stores/bookStore';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { type CanvasScope } from '@/services/canvasService';
+import type { ReaderShell } from '@/types/reader';
 import { addSourceBook, getProject, type ProjectSummary } from '@/services/projectService';
 import { getPanelWidthByKey, savePanelWidthByKey } from '@/services/bookService';
 
@@ -84,6 +86,20 @@ export function CanvasWorkspacePage({
   readerWidthRef.current = readerWidth;
   const [resizing, setResizing] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
+  // 阅读栏摆放（贴边 / 浮窗）：几何、拖窗手势与持久化都在这个 hook 里，坐标系是画布主体容器
+  const place = useReaderPlacement(bodyRef);
+
+  // 阅读栏外壳能力打成一份交给阅读器：形态由摆放 hook 给，放大/关闭在本页，
+  // 两种阅读器（通用 / 转写）读的是同一份契约（ReaderShell）。
+  const readerShell = useMemo<ReaderShell>(() => ({
+    trafficLightInset: sidebarCollapsed,
+    maximized: readerMaximized,
+    floating: place.floating,
+    onToggleMaximize: () => setReaderMaximized(v => !v),
+    onDockBack: place.dockBack,
+    onHeaderMouseDown: place.onHeaderMouseDown,
+    onClose: closeReaderPanel,
+  }), [sidebarCollapsed, readerMaximized, place.floating, place.dockBack, place.onHeaderMouseDown, closeReaderPanel]);
 
   // 项目就位 + 成员名单跟随主题增量对账（书卡职责已并入顶部范围切换器，不再建画布内容节点）
   useEffect(() => {
@@ -211,6 +227,10 @@ export function CanvasWorkspacePage({
         <ResearchSidebar
           readerOpen={readerVisible}
           maximized={readerMaximized}
+          floating={place.floating}
+          float={place.placement.float}
+          dragging={place.dragging}
+          snapping={place.snapping}
           reader={(
             <ReaderDrawer
               openBookId={openBookId}
@@ -218,10 +238,7 @@ export function CanvasWorkspacePage({
               canvasScope={canvasScope}
               allBooks={allBooks}
               transcriptReaderRef={transcriptReaderRef}
-              trafficLightInset={sidebarCollapsed}
-              maximized={readerMaximized}
-              onToggleMaximize={() => setReaderMaximized(v => !v)}
-              onClose={closeReaderPanel}
+              shell={readerShell}
             />
           )}
           readerWidth={readerWidth}
@@ -235,6 +252,9 @@ export function CanvasWorkspacePage({
           }}
           onActiveChange={setResizing}
           clamp={clampReaderWidth}
+          onFloatResize={place.setFloatSize}
+          onFloatCommit={place.commitFloat}
+          onFloatReset={place.resetFloatSize}
         />
 
         {/* 右：画布（project 镜头；保底 CANVAS_MIN）。拖拽期间禁用指针事件，同理让事件回到 window */}
@@ -243,13 +263,13 @@ export function CanvasWorkspacePage({
             // BEV-226：画布列 = 下沉工作台。冷灰底(--canvas-bg) + 内阴影(--canvas-inset)
             // 让中栏读作「沉在两侧白色面板之下」，三栏一眼分出三种介质。
             'flex-1 relative overflow-hidden bg-[var(--canvas-bg)]',
-            resizing && 'pointer-events-none',
+            (resizing || place.dragging) && 'pointer-events-none',
           )}
           style={{ minWidth: CANVAS_MIN, boxShadow: 'var(--canvas-inset)' }}
         >
           <ConversationCanvas
             scope={canvasScope}
-            readingPanelWidth={readerMaximized ? 0 : researchSidebarWidth(
+            readingPanelWidth={readerMaximized || place.floating ? 0 : researchSidebarWidth(
               isReaderTabActive(readerVisible),
               clampReaderWidth(readerWidth),
             )}

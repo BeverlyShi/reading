@@ -1,5 +1,6 @@
 import { Button } from '@/components/ui/button';
 import type { CanvasScope } from '@/services/canvasService';
+import type { ReaderShell } from '@/types/reader';
 import { useReaderPage } from './useReaderPage';
 import { EpubReaderView } from './components/EpubReaderView';
 import { NonEpubReaderView } from './components/NonEpubReaderView';
@@ -14,14 +15,8 @@ export function ReaderPage(props: {
   bookId: string;
   /** 阅读栏所在画布的范围：主壳传 project 镜头，提炼落项目画布、不劫持全局范围 */
   canvasScope?: CanvasScope;
-  /** 关闭阅读栏 → 画布全宽（顶栏 ✕ 与 Esc 共用） */
-  onClose: () => void;
-  /** 放大态：阅读栏铺满主体、盖住画布 */
-  maximized?: boolean;
-  /** 顶栏放大 / 缩小（Esc 在放大态也走它） */
-  onToggleMaximize?: () => void;
-  /** 内容库侧栏收起：顶栏最左让开 macOS overlay 标题栏的红绿灯 */
-  trafficLightInset?: boolean;
+  /** 阅读栏外壳能力（形态 / 放大 / 拖窗把手 / 关闭）：状态在画布主壳那边 */
+  shell: ReaderShell;
 }) {
   const vm = useReaderPage(props);
 
@@ -44,7 +39,7 @@ export function ReaderPage(props: {
         <div className="text-center space-y-2">
           <p className="text-sm text-muted-foreground">无法打开此书</p>
           <p className="text-xs text-muted-foreground/60">浏览器预览模式下，请在导入后立即打开</p>
-          <Button variant="ghost" size="sm" className="mt-2" onClick={vm.onClose}>关闭</Button>
+          <Button variant="ghost" size="sm" className="mt-2" onClick={vm.shell.onClose}>关闭</Button>
         </div>
       </div>
     );

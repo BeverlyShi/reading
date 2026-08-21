@@ -19,6 +19,7 @@ import type { SelectionParams } from '@/types/translation';
 import { findActiveHref, findChapterLabel } from './helpers';
 import { buildGlass } from './glass';
 import type { ReaderViewModel } from './viewTypes';
+import type { ReaderShell } from '@/types/reader';
 import { useReaderChrome } from './hooks/useReaderChrome';
 import { useBubbleActions } from './hooks/useBubbleActions';
 import { useCitationJump } from './hooks/useCitationJump';
@@ -29,11 +30,8 @@ import { useSaveProgress } from './hooks/useSaveProgress';
 export interface UseReaderPageParams {
   bookId: string;
   canvasScope?: CanvasScope;
-  /** 关闭阅读栏（画布全宽）。Esc 与顶栏 ✕ 共用。 */
-  onClose: () => void;
-  trafficLightInset?: boolean;
-  maximized?: boolean;
-  onToggleMaximize?: () => void;
+  /** 阅读栏外壳能力（形态 / 放大 / 拖窗把手 / 关闭）：状态在画布主壳那边 */
+  shell: ReaderShell;
 }
 
 /**
@@ -44,9 +42,8 @@ export interface UseReaderPageParams {
  * → useEpub → useBubbleActions/useCitationJump/useReaderReconcile（把 epub 句柄当入参传入）。
  * 打乱顺序会静默改变 effect 执行时序或触发 TDZ。
  */
-export function useReaderPage({
-  bookId, canvasScope: chatCanvasScope, onClose, trafficLightInset, maximized, onToggleMaximize,
-}: UseReaderPageParams): ReaderViewModel {
+export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: UseReaderPageParams): ReaderViewModel {
+  const { onClose, maximized, onToggleMaximize } = shell;
   const book         = useBookStore(s => s.books.find(b => b.id === bookId));
   const saveProgress = useBookStore(s => s.saveProgress);
 
@@ -280,8 +277,7 @@ export function useReaderPage({
   });
 
   return {
-    book: book!, bookMissing: !book, bookId, trafficLightInset, onClose, chatCanvasScope, source,
-    maximized: !!maximized, onToggleMaximize,
+    book: book!, bookMissing: !book, bookId, shell, chatCanvasScope, source,
     readerSettings, updateSettings,
     fontFamily, fontSize, theme, handleFontFamily, handleFontSize, handleTheme,
     settingsOpen, setSettingsOpen, apiKeyDraft, setApiKeyDraft, proxyTokenDraft, setProxyTokenDraft,

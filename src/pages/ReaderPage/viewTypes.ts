@@ -3,7 +3,7 @@ import type { Book, ReaderSettings, ReaderTheme } from '@/types/book';
 import type { BubbleState, SelectionParams } from '@/types/translation';
 import type { CanvasScope } from '@/services/canvasService';
 import type { Citation } from '@/services/aiChatService';
-import type { ReaderHandle } from '@/types/reader';
+import type { ReaderHandle, ReaderShell } from '@/types/reader';
 import type { ParseSource } from '@/services/parsers/base';
 import type { EpubLocation } from '@/hooks/useEpub';
 import type { GlassBundle, ResizeOverlayStyle } from './glass';
@@ -18,10 +18,7 @@ export interface ReaderViewModel {
   book: Book;                       // 仅当 bookMissing=false 时有效（index.tsx 已守卫）
   bookMissing: boolean;             // 书不存在：index 渲染「书籍不存在」兜底，不进任何视图
   bookId: string;
-  trafficLightInset?: boolean;      // 内容库侧栏收起：顶栏最左让开 macOS 红绿灯
-  onClose: () => void;              // 关闭阅读栏（画布全宽）
-  maximized: boolean;               // 放大态：阅读栏铺满主体、盖住画布
-  onToggleMaximize?: () => void;    // 顶栏放大 / 缩小
+  shell: ReaderShell;               // 阅读栏外壳：形态 / 放大 / 拖窗把手 / 关闭
   chatCanvasScope?: CanvasScope;
   source: ParseSource | null;       // epub 打不开时 index 走「无法打开此书」兜底
 

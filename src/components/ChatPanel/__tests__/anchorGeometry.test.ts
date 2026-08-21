@@ -131,20 +131,21 @@ describe('浮窗高度区间', () => {
 });
 
 describe('snapSide', () => {
-  it('进左右边缘带才吸附，中间一律 null', () => {
-    expect(snapSide(0, VW)).toBe('left');
-    expect(snapSide(SNAP, VW)).toBe('left');
-    expect(snapSide(SNAP + 1, VW)).toBeNull();
-    expect(snapSide(VW / 2, VW)).toBeNull();
-    expect(snapSide(VW - SNAP - 1, VW)).toBeNull();
+  it('只有右边缘带吸附，其余一律 null', () => {
     expect(snapSide(VW - SNAP, VW)).toBe('right');
     expect(snapSide(VW, VW)).toBe('right');
+    expect(snapSide(VW - SNAP - 1, VW)).toBeNull();
+    expect(snapSide(VW / 2, VW)).toBeNull();
+  });
+
+  it('左边缘不再吸附：那条边留给阅读栏（阅读占左、Agent 停右）', () => {
+    expect(snapSide(0, VW)).toBeNull();
+    expect(snapSide(SNAP, VW)).toBeNull();
   });
 
   it('窄屏不给停靠', () => {
-    expect(snapSide(0, DOCK_MIN_VW - 1)).toBeNull();
     expect(snapSide(DOCK_MIN_VW - 1, DOCK_MIN_VW - 1)).toBeNull();
-    expect(snapSide(0, DOCK_MIN_VW)).toBe('left');
+    expect(snapSide(DOCK_MIN_VW, DOCK_MIN_VW)).toBe('right');
   });
 });
 

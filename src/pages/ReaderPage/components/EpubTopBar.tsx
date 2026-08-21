@@ -1,21 +1,28 @@
-import { List, Maximize2, Minimize2, Settings2, X } from 'lucide-react';
+import { List, Maximize2, Minimize2, PanelLeft, Settings2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
 import { SettingsContent } from '@/components/SettingsContent';
 import type { ReaderViewProps } from '../viewTypes';
 
-/** EPUB 顶栏：目录 / 标题 / 设置 / 放大缩小 / 关闭。 */
+/**
+ * EPUB 顶栏：目录 / 标题 / 贴回左栏 / 设置 / 放大缩小 / 关闭。
+ * 整条顶栏同时是拖窗把手（按下即拖，贴边态越过阈值就变浮窗；按钮上按下不触发，见 shell 注释）。
+ */
 export function EpubTopBar({ vm }: ReaderViewProps) {
-  const { trafficLightInset, theme, themeBg, themeFg, glassIconStyle } = vm;
+  const { shell, theme, themeBg, themeFg, glassIconStyle } = vm;
+  const { trafficLightInset } = shell;
   const titleCenterNode = (
     <span className="text-sm font-medium text-foreground/80 truncate max-w-[45%]">{vm.book.title}</span>
   );
 
   return (
     <div
+      onMouseDown={shell.onHeaderMouseDown}
       className={cn(
         'h-11 flex items-center relative shrink-0 border-b border-border/40 pr-3 gap-2 select-none',
+        // 顶栏是拖窗把手：放大态没得拖（已经铺满），光标就别装了
+        !shell.maximized && 'cursor-grab active:cursor-grabbing',
         'transition-all duration-300 ease-in-out overflow-hidden',
         // 侧栏收起时主舞台顶到窗口左上角，最左那枚按钮要排到 macOS 红绿灯右侧
         trafficLightInset ? 'pl-12' : 'pl-3',
@@ -40,6 +47,16 @@ export function EpubTopBar({ vm }: ReaderViewProps) {
       </div>
 
       <div className="absolute right-3 flex items-center gap-1">
+        {/* 浮窗态才给「贴回左栏」：拖到左边缘吸附是另一条路，这里是按钮那条 */}
+        {shell.floating && !shell.maximized && (
+          <Button
+            variant="ghost" size="icon" className="h-7 w-7" style={glassIconStyle}
+            onClick={shell.onDockBack}
+            title="贴回左栏"
+          >
+            <PanelLeft className="h-[15px] w-[15px]" />
+          </Button>
+        )}
         <Sheet
           open={vm.settingsOpen}
           onOpenChange={(open) => {
@@ -73,17 +90,15 @@ export function EpubTopBar({ vm }: ReaderViewProps) {
           </SheetContent>
         </Sheet>
         {/* 放大 = 阅读栏铺满主体、盖住画布；再点一下（或 Esc）缩回阅读栏 */}
-        {vm.onToggleMaximize && (
-          <Button
-            variant="ghost" size="icon" className="h-7 w-7" style={glassIconStyle}
-            onClick={vm.onToggleMaximize}
-            title={vm.maximized ? '缩小' : '放大'}
-          >
-            {vm.maximized ? <Minimize2 className="h-[15px] w-[15px]" /> : <Maximize2 className="h-[15px] w-[15px]" />}
-          </Button>
-        )}
+        <Button
+          variant="ghost" size="icon" className="h-7 w-7" style={glassIconStyle}
+          onClick={shell.onToggleMaximize}
+          title={shell.maximized ? '缩小' : '放大'}
+        >
+          {shell.maximized ? <Minimize2 className="h-[15px] w-[15px]" /> : <Maximize2 className="h-[15px] w-[15px]" />}
+        </Button>
         {/* 「✕ 关闭」= 收起整条阅读栏（画布全宽） */}
-        <Button variant="ghost" size="icon" className="h-7 w-7" style={glassIconStyle} onClick={vm.onClose} title="关闭阅读栏">
+        <Button variant="ghost" size="icon" className="h-7 w-7" style={glassIconStyle} onClick={shell.onClose} title="关闭阅读栏">
           <X className="h-4 w-4" />
         </Button>
       </div>

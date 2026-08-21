@@ -18,11 +18,22 @@ const {
 
 const READER_WIDTH = 460;
 
-function Harness({ readerOpen = true, maximized = false }: { readerOpen?: boolean; maximized?: boolean }) {
+const FLOAT = { x: 120, y: 60, w: 520, h: 640 };
+
+function Harness({ readerOpen = true, maximized = false, floating = false, snapping = false }: {
+  readerOpen?: boolean; maximized?: boolean; floating?: boolean; snapping?: boolean;
+}) {
   return (
     <ResearchSidebar
       readerOpen={readerOpen}
       maximized={maximized}
+      floating={floating}
+      float={FLOAT}
+      dragging={false}
+      snapping={snapping}
+      onFloatResize={vi.fn()}
+      onFloatCommit={vi.fn()}
+      onFloatReset={vi.fn()}
       reader={<input aria-label="阅读位置" defaultValue="" />}
       readerWidth={READER_WIDTH}
       resizing={false}
@@ -52,6 +63,29 @@ describe('ResearchSidebar · 阅读抽屉', () => {
     const { container } = render(<Harness maximized />);
     expect((container.firstElementChild as HTMLElement).style.width).toBe('0px');
     expect(screen.getByLabelText('阅读位置')).toBeTruthy();
+  });
+
+  it('浮窗态：侧栏不占流内宽度，阅读区按浮窗几何摆位', () => {
+    const { container } = render(<Harness floating />);
+    expect((container.firstElementChild as HTMLElement).style.width).toBe('0px');
+    const pane = container.querySelector('[style*="width: 520px"]') as HTMLElement;
+    expect(pane).toBeTruthy();
+    expect(pane.style.left).toBe(`${FLOAT.x}px`);
+    expect(pane.style.top).toBe(`${FLOAT.y}px`);
+    expect(pane.style.height).toBe(`${FLOAT.h}px`);
+  });
+
+  it('拖窗进左边缘带：渲染吸附幽灵栏，且与贴回去之后那条同宽', () => {
+    const { container } = render(<Harness floating snapping />);
+    const ghost = screen.getByText('松手贴回左栏');
+    expect(ghost).toBeTruthy();
+    expect((ghost as HTMLElement).style.width).toBe(`${READER_WIDTH}px`);
+    expect(container).toBeTruthy();
+  });
+
+  it('没在拖窗：不渲幽灵栏', () => {
+    render(<Harness floating />);
+    expect(screen.queryByText('松手贴回左栏')).toBeNull();
   });
 
   it('大纲已下线：不渲 Tab 栏', () => {

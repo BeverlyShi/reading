@@ -69,7 +69,9 @@ export function readPersistedAnchor(): AgentAnchor {
     if (!parsed || typeof parsed !== 'object') return defaultAnchor();
     const a = parsed as { mode?: unknown; x?: unknown; y?: unknown; side?: unknown };
     if (a.mode === 'dock' && (a.side === 'left' || a.side === 'right')) {
-      return { mode: 'dock', side: a.side };
+      // 存量的左停靠迁到右：左边那条边现在归阅读栏（阅读固定占左、Agent 只能停右），
+      // 两块面板都停左会当场互相盖住。停靠偏好本身保留，只是换一侧。
+      return { mode: 'dock', side: 'right' };
     }
     if (a.mode === 'float' && typeof a.x === 'number' && Number.isFinite(a.x)
         && typeof a.y === 'number' && Number.isFinite(a.y)) {

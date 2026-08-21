@@ -7,7 +7,9 @@
  * 两条几何直觉（照抄原型 prototypes/agent-anchor-dock-demo）：
  * - 面板永远朝屏幕内侧长：球在左半屏就向右长、右半屏向左长；上半屏向下长、下半屏向上长；
  *   `transformOrigin` 取球所在那个角，开合动画读起来就是「从球那儿长出来」。
- * - 拖到左右边缘带（SNAP）即预告停靠；窄于 DOCK_MIN_VW 的视口没有侧栏的立足之地，不给停靠。
+ * - 拖到右边缘带（SNAP）即预告停靠；窄于 DOCK_MIN_VW 的视口没有侧栏的立足之地，不给停靠。
+ *   左边缘不再吸附：左边那条留给阅读栏（阅读固定占左、Agent 只能停右，评审决策），
+ *   两块面板抢同一条边会互相盖住，索性从几何层面就分家。
  *
  * 宽和高都是用户可调的一维：`floatRect` 只负责摆位，尺寸一律由调用方（GlobalAgentDock）传进来。
  * 高度的合法区间见 maxFloatHeight / minFloatHeight——上限就是「面板长满了能有多高」，下限取其一半。
@@ -33,7 +35,7 @@ export const MARGIN = 12;
  * 顶栏底边线会横在面板上，拖动把手（标题栏）也被盖住点不到。顶边一律停在顶栏下沿 + MARGIN。
  */
 export const FLOAT_TOP_INSET = 44 + MARGIN;
-/** 左右吸附带宽度：拖动中指针进入即预告「松手停靠为侧栏」 */
+/** 吸附带宽度：拖动中指针进入即预告「松手停靠为侧栏」 */
 export const SNAP = 56;
 /** 超过此位移才算拖动——不到阈值仍算点击，「挪一下球」不能把面板顺手开了 */
 export const DRAG_THRESHOLD = 8;
@@ -104,10 +106,13 @@ export function floatRect(anchor: BallPoint, width: number, height: number, vw: 
   };
 }
 
-/** 拖动中的吸附判定：指针进左右边缘带即返回该侧，窄屏与中间区域返回 null */
+/**
+ * 拖动中的吸附判定：指针进右边缘带即停靠，窄屏与其余位置返回 null。
+ * 左边缘不吸附——那条边留给阅读栏（见文件头）。DockSide 仍保留 'left'：存量偏好要能读回来，
+ * 停靠渲染也照常支持，只是没有任何入口再产生它。
+ */
 export function snapSide(clientX: number, vw: number): DockSide | null {
   if (vw < DOCK_MIN_VW) return null;
-  if (clientX <= SNAP) return 'left';
   if (clientX >= vw - SNAP) return 'right';
   return null;
 }
