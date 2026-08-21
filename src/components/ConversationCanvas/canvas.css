@@ -110,3 +110,208 @@
   border-color: var(--canvas-accent) !important;
   box-shadow: 0 0 0 1px var(--canvas-accent), 0 0 0 2px color-mix(in srgb, var(--canvas-accent) 30%, transparent) !important;
 }
+
+/* ── 画布写作卡片（画布交互重构 · 批 1）────────────────────────────────────────
+   固定 380×460 的白卡，内部是 TipTap 文档流。两态：静止态只读、内容不滚（滚轮归画布）；
+   编辑态描边高亮、内容区可滚（nowheel 交给卡片）。颜色一律取 --canvas-* token，
+   暗色模式随 token 自动跟随。 */
+.writing-card {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--canvas-node-bd);
+  background: var(--canvas-node);
+  box-shadow: var(--canvas-shadow);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+.writing-card-editing {
+  border-color: var(--canvas-accent);
+  box-shadow: 0 0 0 1px var(--canvas-accent), var(--canvas-shadow-lg);
+}
+
+/* 卡头：整条都是拖拽手柄（不加 nodrag），所以给 grab 光标 */
+.writing-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--canvas-rule);
+  cursor: grab;
+}
+.writing-card:has(.writing-card-head:active) .writing-card-head {
+  cursor: grabbing;
+}
+.writing-card-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--canvas-title);
+}
+.writing-card-title-empty {
+  color: var(--canvas-sum);
+  font-weight: 500;
+}
+.writing-card-title-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--canvas-title);
+}
+/* 删除入口：hover 卡片才显形（同 NodeTools 的口径） */
+.writing-card-delete {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  width: 24px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  color: var(--canvas-sum);
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+.writing-card.group:hover .writing-card-delete {
+  opacity: 1;
+}
+.writing-card-delete:hover {
+  color: var(--destructive);
+  background: color-mix(in srgb, var(--canvas-sum) 12%, transparent);
+}
+
+/* 内容区：静止态不滚（滚轮归画布缩放），编辑态才滚 */
+.writing-card-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 10px 14px 16px;
+  cursor: text;
+}
+.writing-card-body-editing {
+  overflow-y: auto;
+}
+.writing-card-body::-webkit-scrollbar {
+  width: 8px;
+}
+.writing-card-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+.writing-card-body::-webkit-scrollbar-thumb {
+  background-color: var(--canvas-rule);
+  border-radius: 4px;
+}
+
+/* 底部渐隐：内容超高时的「下面还有」暗示，不接指针事件 */
+.writing-card-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 28px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--canvas-node));
+}
+
+/* ── TipTap 内容排版（scoped 到卡片内，不引 typography 插件）───────────────── */
+.writing-card .ProseMirror {
+  outline: none;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--canvas-title);
+}
+.writing-card .ProseMirror > * + * {
+  margin-top: 6px;
+}
+.writing-card .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: var(--canvas-sum);
+}
+.writing-card .ProseMirror h2 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  margin-top: 14px;
+}
+.writing-card .ProseMirror h3 {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  margin-top: 10px;
+}
+.writing-card .ProseMirror ul,
+.writing-card .ProseMirror ol {
+  padding-left: 20px;
+}
+.writing-card .ProseMirror ul {
+  list-style: disc;
+}
+.writing-card .ProseMirror ol {
+  list-style: decimal;
+}
+.writing-card .ProseMirror li > p {
+  margin: 0;
+}
+.writing-card .ProseMirror blockquote {
+  padding-left: 10px;
+  border-left: 3px solid var(--canvas-rule);
+  color: var(--canvas-sum);
+}
+.writing-card .ProseMirror hr {
+  border: none;
+  border-top: 1px solid var(--canvas-rule);
+  margin: 12px 0;
+}
+/* 待办清单：勾选框与文字同排，去掉列表符号 */
+.writing-card .ProseMirror ul[data-type='taskList'] {
+  list-style: none;
+  padding-left: 2px;
+}
+.writing-card .ProseMirror ul[data-type='taskList'] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.writing-card .ProseMirror ul[data-type='taskList'] li > label {
+  margin-top: 3px;
+  user-select: none;
+}
+.writing-card .ProseMirror ul[data-type='taskList'] li > div {
+  flex: 1;
+  min-width: 0;
+}
+/* 最简表格：只求能读能填，不做合并与格式 */
+.writing-card .ProseMirror table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.writing-card .ProseMirror th,
+.writing-card .ProseMirror td {
+  border: 1px solid var(--canvas-rule);
+  padding: 4px 6px;
+  vertical-align: top;
+}
+.writing-card .ProseMirror th {
+  background: color-mix(in srgb, var(--canvas-sum) 8%, transparent);
+  font-weight: 600;
+  text-align: left;
+}
+.writing-card .ProseMirror .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--canvas-accent) 14%, transparent);
+  pointer-events: none;
+}

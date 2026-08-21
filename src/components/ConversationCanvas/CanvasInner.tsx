@@ -40,8 +40,12 @@ import '@xyflow/react/dist/style.css';
 import './canvas.css';
 
 import { useCanvasStore } from '@/stores/canvasStore';
+import { useCanvasCardStore } from '@/stores/canvasCardStore';
 import { Button } from '@/components/ui/button';
-import { Plus, Sparkles } from 'lucide-react';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
+} from '@/components/ui/dialog';
+import { Plus, Sparkles, Trash2 } from 'lucide-react';
 import { CanvasErrorBoundary } from './CanvasErrorBoundary';
 import { SubtopicDetailPanel, collapseAllExceptPath } from './SubtopicDetailPanel';
 import { buildClusterForest } from './canvasTree';
@@ -77,6 +81,7 @@ import { useConnectLogic } from './hooks/useConnectLogic';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
 import { useCanvasNodes } from './hooks/useCanvasNodes';
 import { useCardDrag, type CardDragInfo } from './hooks/useCardDrag';
+import { WRITING_CARD_HEIGHT, WRITING_CARD_WIDTH } from './WritingCardNode';
 import type { DropPlan } from './canvasDragApplyPlan';
 import type { DropTarget } from './canvasDragResolve';
 import { expandIslandDragChanges } from './canvasDragSync';
@@ -112,7 +117,13 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // 节点弹出成独立岛（拖出岛盒子）+ 撤销
   const ejectClusterToNewIsland = useCanvasStore(s => s.ejectClusterToNewIsland);
   const undoEject = useCanvasStore(s => s.undoEject);
-  const { fitView, zoomIn, zoomOut } = useReactFlow();
+  // 画布交互重构 批1：写作卡片（独立 store，与簇/岛那套无共享状态）
+  const cards = useCanvasCardStore(s => s.cards);
+  const loadCards = useCanvasCardStore(s => s.loadCards);
+  const addCardAt = useCanvasCardStore(s => s.addCardAt);
+  const moveCard = useCanvasCardStore(s => s.moveCard);
+  const removeCard = useCanvasCardStore(s => s.removeCard);
+  const { fitView, zoomIn, zoomOut, screenToFlowPosition } = useReactFlow();
 
   // 统一范围（BEV-176 / B-2）：优先 scope，否则回退 book 镜头（向后兼容现有 bookId 调用方）。
   // 用 primitives 做 memo 依赖，避免父层 inline scope 对象每帧换身份触发重载。
@@ -156,6 +167,8 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   // S3：展开的富节点 id 集合（纯前端视图态、不落库；支持多开，展开浮起不参与布局位移）
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   // BEV-333：卡片拖动信息（拖动中状态、落点、幽灵位置等；供视觉层与状态机）——类型以 useCardDrag 的 CardDragInfo 为单一事实源
+  // 画布交互重构 批1：待确认删除的写作卡 id（null=没有待确认）
+  const [pendingDeleteCardId, setPendingDeleteCardId] = useState<string | null>(null);
   const [dragInfo, setDragInfo] = useState<CardDragInfo>({
     dragging: false,
     srcClusterId: null,
@@ -207,7 +220,9 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   useEffect(() => {
     didInitialFitRef.current = false; // 换范围重置：新数据就绪后再自动适配一次
     loadScope(scope);
-  }, [scope, loadScope]);
+    // 写作卡片自己一条加载线（独立 store，不并进 loadScope 的四表批量读）
+    void loadCards(scope);
+  }, [scope, loadScope, loadCards]);
 
   // 生成文章：写作过程广播 → store（begin 让占位节点当场出现、finish 翻终态）。
   // delta 不透传：每 token 更新 store 会把整块画布拖着重渲，流式正文由阅读面板自订阅。
@@ -624,7 +639,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   }, [isTreeScope, clusters, foldedNodes, updateClusterPosition]);
 
   // 数据 → React Flow 节点（群岛概览 / 钻入聚焦 / 游离节点；父子顺序契约在组装处集中保证）见 useCanvasNodes
-  const rfNodes = useCanvasNodes({
+  const rfBaseNodes = useCanvasNodes({
     foldedNodes, metaByPrimary, clusterBoxes, clusterById,
     islandLayout, topCountByIsland, cardCountByIsland, totalClusterCountByIsland, islandById,
     focusLayout, focusClusterId, inFocus, islandMode, curateMode, scope, onReadSource,
@@ -643,6 +658,51 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
     droptargetIslandId: dragInfo.droptargetIslandId,
     boxSelectedIslandIds: boxSelect.result?.islandIds ?? boxSelect.previewIslandIds,
   });
+
+  // 写作卡片 → RF 节点。data 里只放 cardId 与删除入口：正文与标题的事实源在卡片自己的
+  // 编辑器里（见 WritingCardNode），塞进 data 会让每次防抖落库都把内容灌回编辑器、光标跳回开头。
+  const handleRequestDeleteCard = useCallback((cardId: string) => setPendingDeleteCardId(cardId), []);
+  // 位置没变就复用上一轮的节点对象（同 useCanvasNodes 的 decorCacheRef 手法）：打字每 800ms
+  // 落一次库，cards 数组随之换身份——不缓存的话每次都造出新节点对象，xyflow 会清掉全画布的
+  // 测量值反复重测，卡片自己也会跟着白重渲一遍。
+  const cardNodeCacheRef = useRef(new Map<string, Node>());
+  const cardNodes = useMemo<Node[]>(() => {
+    const next = new Map<string, Node>();
+    const list = cards.map(card => {
+      const hit = cardNodeCacheRef.current.get(card.id);
+      if (hit && hit.position.x === card.x && hit.position.y === card.y) {
+        next.set(card.id, hit);
+        return hit;
+      }
+      const node: Node = {
+        id: `card:${card.id}`,
+        type: 'writingCard',
+        position: { x: card.x, y: card.y },
+        data: { cardId: card.id, onRequestDelete: handleRequestDeleteCard },
+        // 卡片是自成一体的写作区：不参与 RF 选中（选中态由自己的编辑态描边表达）、不接连线
+        selectable: false,
+        connectable: false,
+        style: { width: WRITING_CARD_WIDTH, height: WRITING_CARD_HEIGHT },
+        // 白屏防线同 useCanvasNodes 的 withInitialDims：卡片尺寸固定，直接给准值
+        initialWidth: WRITING_CARD_WIDTH,
+        initialHeight: WRITING_CARD_HEIGHT,
+        // 手动分层（见 zIndexMode="manual"）：簇底(0) < 连线(1) < 节点卡(2) < 写作卡(3) < 展开卡(1000)
+        zIndex: 3,
+      };
+      next.set(card.id, node);
+      return node;
+    });
+    cardNodeCacheRef.current = next;
+    return list;
+  }, [cards, handleRequestDeleteCard]);
+
+  // 加法式合并：卡片拼在既有节点之后，旧的三种渲染模式一行没动。放进 liveNodes 同步链
+  // （而不是像产出物叠加层那样直接拼到最终数组）是因为卡片要能拖——受控模式下不进这条链的
+  // 节点，每帧的 position change 会被 xyflow 静默丢弃。
+  const rfNodes = useMemo<Node[]>(
+    () => (cardNodes.length > 0 ? [...rfBaseNodes, ...cardNodes] : rfBaseNodes),
+    [rfBaseNodes, cardNodes],
+  );
 
   // 拖动跟手（受控模式必须接 onNodesChange，否则每帧 position change 被 xyflow 静默丢弃，
   // 直到松手落库、rfNodes 重建后才一次性补 300ms 缓动飘过去——详见
@@ -758,19 +818,46 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   const handleNodeDragStopWrapped: OnNodeDrag = useCallback((_e, node, nodes) => {
     wrapperRef.current?.classList.remove('canvas-dragging');
     draggingRef.current = false;
+    // 写作卡片走自己的落库（独立 store），不进簇/岛那条 onNodeDragStop 路径
+    if (node.type === 'writingCard') {
+      void moveCard(node.id.slice('card:'.length), node.position.x, node.position.y);
+      if (pendingSyncRef.current) {
+        pendingSyncRef.current = false;
+        setLiveNodes(rfNodesRef.current);
+      }
+      return;
+    }
     onNodeDragStop(_e, node, nodes);
     // 正常路径松手落库 → store 更新 → rfNodes 重建 → 上面的同步 effect 接管；这里兜底防漏同步。
     if (pendingSyncRef.current) {
       pendingSyncRef.current = false;
       setLiveNodes(rfNodesRef.current);
     }
-  }, [onNodeDragStop]);
+  }, [onNodeDragStop, moveCard]);
+
+  // 双击画布空白 = 在落点新建一张写作卡（zoomOnDoubleClick 早已关掉，双击手势本就空着）。
+  // 捕获阶段 + 只认 pane 本体：卡片/节点内的双击（改标题等）目标不是 pane，天然不受影响。
+  const handleDoubleClickCapture = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    if (curateMode) return;
+    const target = event.target as HTMLElement | null;
+    if (!target?.classList.contains('react-flow__pane')) return;
+    const pos = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+    void addCardAt(scope, pos.x, pos.y);
+  }, [curateMode, screenToFlowPosition, addCardAt, scope]);
+
+  // 删卡二次确认（同删簇口径：卡里可能写了不少字，误删不可撤销）
+  const handleConfirmDeleteCard = useCallback(() => {
+    const id = pendingDeleteCardId;
+    setPendingDeleteCardId(null);
+    if (id) void removeCard(id);
+  }, [pendingDeleteCardId, removeCard]);
 
   const proOptions = useMemo(() => ({ hideAttribution: true }), []);
 
   // 空画布：主 CTA 直接打开右侧研究助手（把路铺到底——原文案指向的 Agent 面板可能是收起的，
   // 用户照提示看过去是空的）；手动建节点降为次入口。框选加入态例外：即使空也进画布渲染，让「跳过这本」可用。
-  if (clusters.length === 0 && nodes.length === 0 && !loading && !curateMode) {
+  // 有写作卡就不是空画布：卡片是画布上的一等公民，只有一张卡也得进真画布渲染（否则双击建的卡看不见）
+  if (clusters.length === 0 && nodes.length === 0 && cards.length === 0 && !loading && !curateMode) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-4 px-6">
         <p className="text-sm text-muted-foreground/60 text-center leading-relaxed">
@@ -789,6 +876,14 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
             >
               或手动新建一个节点
             </button>
+            {/* 空画布上没有可双击的空白（这一屏不渲染 React Flow），写作卡片得另给一个入口 */}
+            <button
+              type="button"
+              onClick={() => { void addCardAt(scope, 0, 0); }}
+              className="text-xs text-muted-foreground transition-colors hover:text-foreground"
+            >
+              或直接写一张卡片
+            </button>
           </>
         ) : (
           <Button variant="outline" size="sm" className="rounded-lg gap-1.5" onClick={handleAddNode}>
@@ -800,7 +895,7 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
   }
 
   return (
-    <div ref={bindWrapperRef} className="relative w-full h-full">
+    <div ref={bindWrapperRef} className="relative w-full h-full" onDoubleClickCapture={handleDoubleClickCapture}>
       {/* 详情页（覆盖画布区）——进出进回归（2026-07-07 产品拍板）：就地展开经真机验证不适合文档级内容、
           浮动阅读面板方案亦被否，阅读收敛回本页。入口：卡头 chevron / 子簇胶囊 / 大纲点击 → setDetailClusterId。 */}
       {detailClusterId && detailView && (
@@ -912,6 +1007,31 @@ export function CanvasInner({ bookId, scope: scopeProp, curate, onReadSource, re
           onOpenChange={o => { if (!o) setOpenArticleId(null); }}
         />
       )}
+
+      {/* 画布交互重构 批1：删写作卡二次确认（卡里可能写了不少字，删了不可撤销） */}
+      <Dialog open={pendingDeleteCardId !== null} onOpenChange={open => { if (!open) setPendingDeleteCardId(null); }}>
+        <DialogContent showCloseButton={false} className="gap-0 rounded-2xl p-6 sm:max-w-[400px]">
+          <DialogHeader className="items-center gap-3 text-center">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
+                <Trash2 className="h-[18px] w-[18px]" />
+              </span>
+              <DialogTitle className="text-base font-semibold">删除这张卡片？</DialogTitle>
+            </div>
+            <DialogDescription className="text-center leading-relaxed">
+              卡片里写的内容会一起删掉，此操作不可撤销。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="mt-5 flex justify-center gap-3">
+            <Button variant="outline" size="lg" className="min-w-[96px] rounded-xl" onClick={() => setPendingDeleteCardId(null)}>
+              取消
+            </Button>
+            <Button variant="destructive" size="lg" className="min-w-[96px] rounded-xl" onClick={handleConfirmDeleteCard}>
+              删除
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* BEV-333 框选 PR1：选框 / 跟手菜单 */}
       <BoxSelectOverlay

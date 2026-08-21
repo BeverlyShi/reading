@@ -230,4 +230,35 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_canvas_articles_topic ON canvas_articles(topic_id);
     `,
   },
+  {
+    // v83: 画布写作卡片（画布交互重构 · 批 1）。卡片是画布上新的一等公民——一个子主题一张卡，
+    //  内部是 Notion 式文档流，用户直接在画布上写。与岛 / 簇 / 节点共存，不迁移存量数据：
+    //  这一批是产品方向验证，旧模型照旧跑，新卡片另起一张表，将来整体重构时删表即可退干净。
+    //
+    //  scope_kind + scope_id 与画布 CanvasScope 同口径（'project' | 'book'），不拆成两列
+    //  book_id / project_id 走 CHECK 锚点：卡片层不参与簇/节点那套锚点不变量，两列一个索引
+    //  就够读了，多态锚点的复杂度这里不值当。
+    //
+    //  doc_json 存 TipTap 的文档 JSON（editor.getJSON() 序列化），它是**事实源**；title 单独
+    //  成列而不塞进文档里，是因为卡头标题要能被列表 / 检索单独读到，不该为拿一个标题去解析整份文档。
+    //  两者都 NOT NULL DEFAULT ''：新卡建出来就是空白的，空串即「还没写」，读取侧按空文档降级。
+    //
+    //  无外键（沿用 v34/v36/v75/v82 的画布层口径：pool 连接下 PRAGMA foreign_keys 不可靠）；
+    //  删主题 / 删书的级联清理不接——孤儿行无害，读取一律按 scope 走，范围没了就再也查不到它。
+    version: 83,
+    sql: `
+      CREATE TABLE IF NOT EXISTS canvas_cards (
+        id         TEXT    PRIMARY KEY,
+        scope_kind TEXT    NOT NULL,
+        scope_id   TEXT    NOT NULL,
+        x          REAL    NOT NULL DEFAULT 0,
+        y          REAL    NOT NULL DEFAULT 0,
+        title      TEXT    NOT NULL DEFAULT '',
+        doc_json   TEXT    NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_canvas_cards_scope ON canvas_cards(scope_kind, scope_id);
+    `,
+  },
 ];
