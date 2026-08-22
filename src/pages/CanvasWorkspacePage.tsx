@@ -18,6 +18,7 @@ import { ReaderDrawer } from './CanvasWorkspacePage/ReaderDrawer';
 import {
   ResearchSidebar, READER_TAB_WIDTH, isReaderTabActive, researchSidebarWidth,
 } from './CanvasWorkspacePage/ResearchSidebar';
+import { useReaderPlacement } from './CanvasWorkspacePage/useReaderPlacement';
 import { useScopeIndexBackfill } from '@/hooks/useScopeIndexBackfill';
 import type { TranscriptReaderHandle } from '@/pages/TranscriptReaderPage';
 import type { Citation, ResearchScope } from '@/services/aiChatService';
@@ -25,17 +26,27 @@ import { useBookStore } from '@/stores/bookStore';
 import { useCanvasStore } from '@/stores/canvasStore';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { type CanvasScope } from '@/services/canvasService';
+import type { ReaderShell } from '@/types/reader';
 import { addSourceBook, getProject, type ProjectSummary } from '@/services/projectService';
 import { getPanelWidthByKey, savePanelWidthByKey } from '@/services/bookService';
 
 /** 画布最小可操作宽度：阅读面板拖到这条底线后不能再宽 */
 const CANVAS_MIN = 320;
 
-export function CanvasWorkspacePage({ projectId, initialBookId, onBack }: {
+export function CanvasWorkspacePage({
+  projectId, initialBookId, readerSeq, sidebarCollapsed, onBack,
+}: {
   /** 主题镜头：项目 id。缺省即「单书镜头」（BEV-212：未分类书进工作台）。 */
   projectId?: string;
   /** 单书入口：进入即打开这本书的阅读面板。单书镜头下它就是画布锚点书。 */
   initialBookId?: string;
+  /**
+   * 侧栏点书的序号（App 每点一次 +1）。同主题内换书不重挂本页（key 只跟 projectId），
+   * 靠它把「又点了一次」变成一次真实的 props 变化，好召回阅读栏——包括再点同一本。
+   */
+  readerSeq?: number;
+  /** 内容库侧栏收起中：阅读栏顶栏最左要让开 macOS overlay 标题栏的红绿灯 */
+  sidebarCollapsed?: boolean;
   /** 返回「来时那一屏」（评审决策 B）：由 App 导航栈承载 */
   onBack: () => void;
 }) {
@@ -52,8 +63,20 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack }: {
 
   const [project, setProject] = useState<ProjectSummary | null>(null);
   // 阅读 / 聚焦状态与动作（画布导航改版·步骤 5：解耦读与聚焦）
-  const { openBookId, readerOpen, focusBookId, pendingSeekMs, openReader, closeReader } = useBookScope(initialBookId);
+  const { openBookId, readerOpen, focusBookId, pendingSeekMs, openReader, closeReader, focusBook } = useBookScope(initialBookId);
   const readerVisible = readerOpen && !!openBookId;
+  // 放大态：阅读栏铺满主体、盖住画布。会话内状态，不落库——关掉阅读栏即复位，
+  // 免得下次点书直接铺满、画布不见了让人摸不着头脑。
+  const [readerMaximized, setReaderMaximized] = useState(false);
+  const closeReaderPanel = useCallback(() => { setReaderMaximized(false); closeReader(); }, [closeReader]);
+
+  // 侧栏点书：换书 / 再点一次同一本（readerSeq 变）→ 召回阅读栏并把画布聚焦挪过去。
+  // 挂载时也会跑一次，与 useBookScope 的初值同值，幂等。
+  useEffect(() => {
+    if (!initialBookId) return;
+    openReader(initialBookId);
+    focusBook(initialBookId);
+  }, [initialBookId, readerSeq, openReader, focusBook]);
   // BEV-218④：转写阅读器命令式句柄——AI 引用点「t:<ms>」时驱动播放器跳播（红线②：用时间）
   const transcriptReaderRef = useRef<TranscriptReaderHandle | null>(null);
   // 阅读面板宽度（用户可拖；落库持久化——进入载入、松手保存，按 readerWidthKey 分镜头）。
@@ -63,6 +86,20 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack }: {
   readerWidthRef.current = readerWidth;
   const [resizing, setResizing] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
+  // 阅读栏摆放（贴边 / 浮窗）：几何、拖窗手势与持久化都在这个 hook 里，坐标系是画布主体容器
+  const place = useReaderPlacement(bodyRef);
+
+  // 阅读栏外壳能力打成一份交给阅读器：形态由摆放 hook 给，放大/关闭在本页，
+  // 两种阅读器（通用 / 转写）读的是同一份契约（ReaderShell）。
+  const readerShell = useMemo<ReaderShell>(() => ({
+    trafficLightInset: sidebarCollapsed,
+    maximized: readerMaximized,
+    floating: place.floating,
+    onToggleMaximize: () => setReaderMaximized(v => !v),
+    onDockBack: place.dockBack,
+    onHeaderMouseDown: place.onHeaderMouseDown,
+    onClose: closeReaderPanel,
+  }), [sidebarCollapsed, readerMaximized, place.floating, place.dockBack, place.onHeaderMouseDown, closeReaderPanel]);
 
   // 项目就位 + 成员名单跟随主题增量对账（书卡职责已并入顶部范围切换器，不再建画布内容节点）
   useEffect(() => {
@@ -184,10 +221,16 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack }: {
   return (
     <div className="flex flex-col h-full bg-background text-foreground">
       {/* ── 两栏主体（顶栏已下线；助手是浮层，不占栏）── */}
-      <div ref={bodyRef} className="flex flex-1 min-h-0 overflow-hidden">
+      {/* relative：放大态的阅读栏以这层为定位基准铺满整个主体（见 ResearchSidebar 注释） */}
+      <div ref={bodyRef} className="relative flex flex-1 min-h-0 overflow-hidden">
         {/* 左：研究侧栏（阅读抽屉；没开书时宽度 0） */}
         <ResearchSidebar
           readerOpen={readerVisible}
+          maximized={readerMaximized}
+          floating={place.floating}
+          float={place.placement.float}
+          dragging={place.dragging}
+          snapping={place.snapping}
           reader={(
             <ReaderDrawer
               openBookId={openBookId}
@@ -195,7 +238,7 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack }: {
               canvasScope={canvasScope}
               allBooks={allBooks}
               transcriptReaderRef={transcriptReaderRef}
-              onClose={closeReader}
+              shell={readerShell}
             />
           )}
           readerWidth={readerWidth}
@@ -209,6 +252,9 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack }: {
           }}
           onActiveChange={setResizing}
           clamp={clampReaderWidth}
+          onFloatResize={place.setFloatSize}
+          onFloatCommit={place.commitFloat}
+          onFloatReset={place.resetFloatSize}
         />
 
         {/* 右：画布（project 镜头；保底 CANVAS_MIN）。拖拽期间禁用指针事件，同理让事件回到 window */}
@@ -217,13 +263,13 @@ export function CanvasWorkspacePage({ projectId, initialBookId, onBack }: {
             // BEV-226：画布列 = 下沉工作台。冷灰底(--canvas-bg) + 内阴影(--canvas-inset)
             // 让中栏读作「沉在两侧白色面板之下」，三栏一眼分出三种介质。
             'flex-1 relative overflow-hidden bg-[var(--canvas-bg)]',
-            resizing && 'pointer-events-none',
+            (resizing || place.dragging) && 'pointer-events-none',
           )}
           style={{ minWidth: CANVAS_MIN, boxShadow: 'var(--canvas-inset)' }}
         >
           <ConversationCanvas
             scope={canvasScope}
-            readingPanelWidth={researchSidebarWidth(
+            readingPanelWidth={readerMaximized || place.floating ? 0 : researchSidebarWidth(
               isReaderTabActive(readerVisible),
               clampReaderWidth(readerWidth),
             )}

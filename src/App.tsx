@@ -1,11 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import './App.css';
 import { CanvasWorkspacePage } from './pages/CanvasWorkspacePage';
 import { useNavigationStack } from './hooks/useNavigationStack';
-import { ReaderPage } from './pages/ReaderPage';
-import { TranscriptReaderPage } from './pages/TranscriptReaderPage';
 import { useBookStore } from './stores/bookStore';
-import { ensureBookProject } from './services/projectService';
+import { ensureBookProject, promoteTopicToProject } from './services/projectService';
 import { PanelLeftOpen } from 'lucide-react';
 import { Toaster } from '@/components/ui/sonner';
 import { Button } from '@/components/ui/button';
@@ -24,13 +22,13 @@ import { initMcpBridgeListener } from '@/services/mcpBridgeService';
 import { toast } from 'sonner';
 
 // 界面重构 · 批1：单界面壳——常驻内容库侧栏 + 主舞台。主舞台默认空白，
-// 点主题开主题画布、点书开阅读器；多 tab（书架/词库/检索验收/Skill Lab）整体退役。
+// 点主题开主题画布、点书开「主题画布 + 阅读栏」；多 tab（书架/词库/检索验收/Skill Lab）整体退役。
 type AppView =
   | { page: 'home' }
-  | { page: 'reader'; bookId: string }
   // BEV-190 / BEV-212：画布主壳。projectId 在 = 主题镜头（成员书全景）；projectId 缺、仅 bookId =
   // 单书镜头（未分类书也进工作台，阅读当主角 + 单书画布）。进出走导航栈，返回回「来时那一屏」（评审决策 B）
-  | { page: 'canvasWorkspace'; projectId?: string; bookId?: string };
+  // 阅读栏改版：独立整屏阅读路由已退役——书一律在画布工作台里以阅读栏形态打开。
+  | { page: 'canvasWorkspace'; projectId?: string; bookId?: string; readerSeq?: number };
 
 const SIDEBAR_COLLAPSED_KEY = 'librarySidebar.collapsed';
 
@@ -50,9 +48,11 @@ function HomeStage({ onImport }: { onImport: () => void }) {
 
 function App() {
   // 轻量导航栈（BEV-190 / P0-3）：push=进入新屏、replace=原屏换参、back=回来时那一屏。
-  // 栈底恒为空白主舞台；reader / canvasWorkspace 全程走栈，返回都回「来时那一屏」（评审决策 B）。
+  // 栈底恒为空白主舞台；canvasWorkspace 全程走栈，返回都回「来时那一屏」（评审决策 B）。
   const nav = useNavigationStack<AppView>({ page: 'home' });
   const view = nav.current;
+  // 点书序号（见 openBookFromSidebar）：只用来把「又点了一次同一本书」变成一次真实的 view 变化
+  const readerSeqRef = useRef(0);
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
   // 导入面板：侧栏「＋」与空白态「导入内容」共用同一个实例
   const [importOpen, setImportOpen] = useState(false);
@@ -111,17 +111,31 @@ function App() {
     [openBookFromChat],
   );
 
-  // 侧栏点书 → 阅读器（只有主题才开画布，见需求1 决策 4）。
+  // 侧栏点书 → 该书所属主题的画布 + 这本书的阅读栏（阅读栏改版：整屏阅读路由退役）。
+  // 书有主题 → 复用主题项目（与「点主题」落到同一个项目，不会另开一份）；未整理的散书 → 单书项目。
   // transcript 未转写完成时无正文可读，沿用旧内容库的提示，不进空阅读器。
-  // 已经停在阅读器时换书 = 横跳（replace，不入栈），返回仍回来时那一屏。
-  const openBookFromSidebar = useCallback((bookId: string) => {
+  // 已经停在画布工作台时换书 = 横跳（replace，不入栈），返回仍回来时那一屏。
+  const openBookFromSidebar = useCallback(async (bookId: string) => {
     const book = useBookStore.getState().books.find(b => b.id === bookId);
-    if (book?.format === 'transcript' && !book.transcriptReady) {
+    if (!book) return;
+    if (book.format === 'transcript' && !book.transcriptReady) {
       toast('转写完成后即可阅读');
       return;
     }
-    const next = { page: 'reader', bookId } as const;
-    if (view.page === 'reader') nav.replace(next); else nav.push(next);
+    try {
+      const projectId = book.topicId
+        ? (await promoteTopicToProject(book.topicId)).id
+        : await ensureBookProject(bookId, book.title);
+      // readerSeq：同一本书被再点一次（上次顺手把阅读栏关了）也得能重新召回——
+      // 参数一模一样的 replace 不会让画布壳感知到任何变化，故每次点书都递增一个序号。
+      readerSeqRef.current += 1;
+      const next = {
+        page: 'canvasWorkspace' as const, projectId, bookId, readerSeq: readerSeqRef.current,
+      };
+      if (view.page === 'canvasWorkspace') nav.replace(next); else nav.push(next);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '打开失败，请重试');
+    }
   }, [nav, view.page]);
 
   // 侧栏点主题 → 主题画布；同理，画布之间横跳用 replace（不入栈）
@@ -141,7 +155,7 @@ function App() {
             collapsed={sidebarCollapsed}
             onCollapse={() => collapseSidebar(true)}
             activeProjectId={view.page === 'canvasWorkspace' ? view.projectId : undefined}
-            activeBookId={view.page === 'reader' ? view.bookId : undefined}
+            activeBookId={view.page === 'canvasWorkspace' ? view.bookId : undefined}
             onImport={() => setImportOpen(true)}
             onOpenSettings={() => setApiSettingsOpen(true)}
             // 主题 → 主题画布（项目已由侧栏 ensure）。返回弹栈回来时那一屏（评审决策 B）
@@ -166,17 +180,16 @@ function App() {
           {/* 主舞台：空白态 / 主题画布 / 阅读器 */}
           <main className="flex-1 min-w-0 h-full overflow-hidden">
             {view.page === 'home' && <HomeStage onImport={() => setImportOpen(true)} />}
-            {view.page === 'reader' && (
-              // BEV-217：阅读按格式分流——transcript 走转写阅读器，其余走 epub/pdf/article 阅读器
-              <FullReader bookId={view.bookId} onClose={nav.back} trafficLightInset={sidebarCollapsed} />
-            )}
-            {/* BEV-190 阶段一：主题 → 研究画布主壳。返回 = 弹栈回来时那一屏（评审决策 B） */}
+            {/* BEV-190 阶段一：主题/书 → 研究画布主壳。返回 = 弹栈回来时那一屏（评审决策 B） */}
             {view.page === 'canvasWorkspace' && (
               <CanvasWorkspacePage
-                // 切到其他主题用 nav.replace 换 projectId（横跳，不入栈）；key 跟随确保整树重挂、范围/阅读态重置
+                // 切到其他主题用 nav.replace 换 projectId（横跳，不入栈）；key 跟随确保整树重挂、范围/阅读态重置。
+                // 同主题内换书刻意不进 key：画布不该为了换本书重挂一次（视口、加载全丢），改书走 readerSeq 信号。
                 key={view.projectId ?? view.bookId ?? 'ws'}
                 projectId={view.projectId}
                 initialBookId={view.bookId}
+                readerSeq={view.readerSeq}
+                sidebarCollapsed={sidebarCollapsed}
                 onBack={nav.back}
               />
             )}
@@ -196,19 +209,6 @@ function App() {
       {import.meta.env.DEV && <EvalPanel />}
     </>
   );
-}
-
-/** 全屏阅读路由按内容格式分流（BEV-217）：transcript → 转写阅读器；其余 → 通用阅读器。 */
-function FullReader({ bookId, onClose, trafficLightInset }: {
-  bookId: string;
-  onClose: () => void;
-  /** 侧栏收起时主舞台顶到窗口左上，顶栏最左的按钮要让开 overlay 标题栏的红绿灯 */
-  trafficLightInset?: boolean;
-}) {
-  const isTranscript = useBookStore(s => s.books.find(b => b.id === bookId)?.format === 'transcript');
-  return isTranscript
-    ? <TranscriptReaderPage bookId={bookId} onClose={onClose} trafficLightInset={trafficLightInset} />
-    : <ReaderPage bookId={bookId} onClose={onClose} trafficLightInset={trafficLightInset} />;
 }
 
 export default App;

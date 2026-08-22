@@ -22,6 +22,9 @@ interface UseKeyboardShortcutsInput {
   setImmersive: (v: boolean) => void;
   bubble: BubbleState;
   closeBubble: () => void;
+  /** 放大态（阅读栏铺满主体）：Esc 先缩小，别一步把阅读栏整个关掉 */
+  maximized?: boolean;
+  onExitMaximize?: () => void;
 }
 
 export function useKeyboardShortcuts({
@@ -29,13 +32,15 @@ export function useKeyboardShortcuts({
   tocOpen, setTocOpen,
   immersive, setImmersive,
   bubble, closeBubble,
+  maximized, onExitMaximize,
 }: UseKeyboardShortcutsInput) {
   const handleKey = useCallback((e: KeyboardEvent) => {
-    // Escape: close action bar / translation bubble → exit immersive → close TOC → exit reader
+    // Escape: close action bar / translation bubble → exit immersive → close TOC → 缩小 → exit reader
     if (e.key === 'Escape') {
       if (bubble.showActionBar || bubble.visible) { closeBubble(); return; }
       if (immersive) { setImmersive(false); return; }
       if (tocOpen) { setTocOpen(false); return; }
+      if (maximized && onExitMaximize) { onExitMaximize(); return; }
       onClose();
       return;
     }
@@ -62,7 +67,8 @@ export function useKeyboardShortcuts({
         if (e.shiftKey) goPrev(); else goNext();
         break;
     }
-  }, [goPrev, goNext, onClose, tocOpen, immersive, bubble.showActionBar, bubble.visible, closeBubble]);
+  }, [goPrev, goNext, onClose, tocOpen, immersive, bubble.showActionBar, bubble.visible, closeBubble,
+      maximized, onExitMaximize]);
 
   useEffect(() => {
     window.addEventListener('keydown', handleKey);

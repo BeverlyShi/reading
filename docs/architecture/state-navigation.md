@@ -48,12 +48,13 @@
 |---|---|---|
 | `bookshelf` (lens: list/topics) | BookshelfPage | 内容库 |
 | `canvasWorkspace` (projectId/bookId) | CanvasWorkspacePage | 画布工作台（项目或单书镜头）。**无顶栏**（`WorkspaceTopBar` 整条删除，2026-08-21）：返回内容库 / 切换主题 / 打开某本书一律走左侧常驻 `LibrarySidebar`。布局 = **阅读抽屉（读时展开推窄画布）+ 画布**（Agent 是全局浮层不占栏，也无左侧常驻书脊坞）；大纲 = 主题镜头**只在子话题详情页内**给：`DetailOutlineRail` 三档停靠 rail（auto 响应容器宽度）；画布全览态不给任何大纲入口（左栏「大纲」Tab 与 `OutlineFloat` 浮层均已下线，2026-08-18；左栏退化成纯阅读抽屉，画布右上角改挂「生成文章 + 框选」工具行）。阅读状态用 `useBookScope` hook 管理；`focusBookId`（画布淡化非聚焦来源 + Agent 情境）仍在，但只由 `initialBookId` 定初值，手动切换聚焦的靶心入口随顶栏一并退役。`WorkspaceTopBar`、`TopicNavigator`、`BookScopeRow`、`BookScopeMenu`、`BookSpineDock`、`CanvasScopePill`、左栏 `TopicSidebar` 均已退役 |
-| `reader` (bookId) | ReaderPage / TranscriptReaderPage | 按格式分流（BEV-217） |
+| ~~`reader` (bookId)~~ | — | **已退役（阅读栏改版，2026-08-22）**：整屏阅读路由删除，书一律在 `canvasWorkspace` 的阅读栏里打开（贴边 / 浮窗 / 放大三态，见 `reader.md`） |
 | `vocabulary` | VocabularyPage | 词库 |
 | `devsearch` | __DevSearchPage | 临时验收页（BEV-41，DEV only） |
 
 ## 导航约束（BEV-190 评审决策 B）
 
 - 返回永远回「来时那一屏」：`useNavigationStack` 的 push/back/replace；侧边栏 Tab 切换用 `reset()` 清栈。
-- 书架打开书/主题 → 先 ensure project → CanvasWorkspacePage，再从画布进 ReaderPage（嵌入或全屏）。
+- 侧栏点书/主题 → 先 ensure project（书有主题走 `promoteTopicToProject`，与点主题落到同一个项目；未整理的散书走 `ensureBookProject`）→ CanvasWorkspacePage，书本身以阅读栏形态打开。
+- 同主题内换书用 `replace` 且**不进 `key`**（画布不为换书重挂，视口与加载都留着），靠 view 上的 `readerSeq`（每点一次 +1）把「又点了一次同一本」变成一次真实 props 变化，好召回被关掉的阅读栏。
 - 跨面板通信一律走 canvasStore 的 pending 信号（set → consume），不用 props 钻透。

@@ -1,24 +1,22 @@
 import { Button } from '@/components/ui/button';
 import type { CanvasScope } from '@/services/canvasService';
+import type { ReaderShell } from '@/types/reader';
 import { useReaderPage } from './useReaderPage';
 import { EpubReaderView } from './components/EpubReaderView';
 import { NonEpubReaderView } from './components/NonEpubReaderView';
 
+/**
+ * 阅读器（EPUB / PDF / 文章 / 纯文本）。
+ *
+ * 阅读栏改版：独立整屏阅读路由已退役——本组件只在画布主壳 CanvasWorkspacePage 的
+ * 阅读栏里渲染，尺寸一律撑满父容器（h-full）。全局助手环境与引用跳转由主壳统一发布。
+ */
 export function ReaderPage(props: {
   bookId: string;
-  /**
-   * 嵌入模式（BEV-190 / 阶段一）：作为画布主壳 CanvasWorkspacePage 的右侧阅读面板渲染。
-   * 隐藏与画布主壳职责重叠的 UI；容器尺寸从 h-screen 改 h-full 适配父容器。
-   * onClose 在嵌入模式下 = 返回目录树（回左栏侧边栏）。
-   */
-  embedded?: boolean;
-  /** 嵌入模式下左栏对话的画布范围（BEV-190）：主壳传 project 镜头，提炼落项目画布、不劫持全局范围 */
+  /** 阅读栏所在画布的范围：主壳传 project 镜头，提炼落项目画布、不劫持全局范围 */
   canvasScope?: CanvasScope;
-  onClose: () => void;
-  /** BEV-270：嵌入态右上「✕ 关闭」= 收起整条侧边栏 → 画布全宽（与 onClose 返回目录区分） */
-  onCloseSidebar?: () => void;
-  /** 全屏态且侧栏收起：顶栏最左让开 macOS overlay 标题栏的红绿灯 */
-  trafficLightInset?: boolean;
+  /** 阅读栏外壳能力（形态 / 放大 / 拖窗把手 / 关闭）：状态在画布主壳那边 */
+  shell: ReaderShell;
 }) {
   const vm = useReaderPage(props);
 
@@ -41,7 +39,7 @@ export function ReaderPage(props: {
         <div className="text-center space-y-2">
           <p className="text-sm text-muted-foreground">无法打开此书</p>
           <p className="text-xs text-muted-foreground/60">浏览器预览模式下，请在导入后立即打开</p>
-          <Button variant="ghost" size="sm" className="mt-2" onClick={vm.onClose}>返回书架</Button>
+          <Button variant="ghost" size="sm" className="mt-2" onClick={vm.shell.onClose}>关闭</Button>
         </div>
       </div>
     );

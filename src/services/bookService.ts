@@ -545,6 +545,31 @@ export async function saveLibraryCollapsedTopics(ids: string[]): Promise<void> {
   );
 }
 
+// 阅读栏摆放偏好（阅读栏改版）：贴边 / 浮窗 + 浮窗几何，整份存一行 JSON。
+// 形态与位置跨会话记住——用户上次把阅读栏摆哪、多大，下次打开还在那儿。
+// 校验/夹取一律交给 readerPlacement.normalizePlacement（那边有容器尺寸，这里只管存取原样）。
+export async function getReaderPlacementRaw(): Promise<unknown> {
+  if (!isTauri()) return null;
+  const db = await getDb();
+  const rows = await db.select<Array<{ value: string }>>(
+    "SELECT value FROM settings WHERE key = 'reader_placement'"
+  );
+  try {
+    return rows[0]?.value ? JSON.parse(rows[0].value) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveReaderPlacementRaw(placement: unknown): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute(
+    "INSERT INTO settings (key, value) VALUES ('reader_placement', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    [JSON.stringify(placement)]
+  );
+}
+
 // ── 主题组织（BEV-159 / C）─────────────────────────────────────────────────
 // 三原则：来源标识（source 列）/ 手动优先（手动动作置 'user'，AI 永不覆盖）/ 轻重分工（主题只组织不研究）。
 

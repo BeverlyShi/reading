@@ -26,14 +26,17 @@ export interface UseBookScopeActions {
   openReader: (id: string, seekMs?: number) => void;
   /** 关阅读面板（不清聚焦，保留画布聚焦态） */
   closeReader: () => void;
+  /** 改画布聚焦（侧栏换书时跟着换：画布淡化其他来源，标出「正在读的是这本」） */
+  focusBook: (id: string | null) => void;
 }
 
 export function useBookScope(initialBookId?: string): UseBookScopeState & UseBookScopeActions {
   // 打开的书 id（null = 纯画布）。单书入口进入即打开（阶段二）
   const [openBookId, setOpenBookId] = useState<string | null>(initialBookId ?? null);
-  // 聚焦某书 = 收起其他来源。null = 看全部。
-  // 初值：内容库点单本书 / 单书镜头 → 进来即聚焦这本。挂载后不再变（手动切换入口已随顶栏下线）
-  const [focusBookId] = useState<string | null>(initialBookId ?? null);
+  // 聚焦某书 = 淡化其他来源。null = 看全部。
+  // 初值：内容库点单本书 / 单书镜头 → 进来即聚焦这本。
+  // 阅读栏改版：侧栏在同一主题里换书时跟着换（focusBook），没有别的手动切换入口。
+  const [focusBookId, setFocusBookId] = useState<string | null>(initialBookId ?? null);
   // 阅读面板「是否可见」与「读哪本」解耦——关掉只隐藏面板、不清空目标书
   const [readerOpen, setReaderOpen] = useState<boolean>(!!initialBookId);
   // 节点「看原文」打开转写阅读器时要跳到的时刻（毫秒）
@@ -60,5 +63,6 @@ export function useBookScope(initialBookId?: string): UseBookScopeState & UseBoo
     pendingSeekMs,
     openReader,
     closeReader,
+    focusBook: setFocusBookId,
   };
 }

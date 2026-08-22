@@ -30,7 +30,15 @@
 
 - **选区 → 翻译（两步触发，非一步）**：`mouseup` 快照 SelectionParams → 显示 **SelectionActionBar** → 用户点「翻译」→ DeepSeek API → 显示 **TranslationBubble** → 收藏则写 `translations` 表 + `addHighlight(cfiRange)`。打开书时高亮初始化走 `translationStore.loadBookTranslations(bookId)`（按书查询，不做全表 IO）。
 - **进度**：EPUB 用 CFI；非 EPUB 用 `page:N`/`para:N`；≥95% 自动记为 100%（完成态）。
-- **嵌入模式（BEV-190）**：ReaderPage 以 `embedded=true` 嵌入 CanvasWorkspacePage 右侧，隐藏自带 ChatPanel，`canvasScope` 限定对话范围。顶栏「返回」`<`（`EpubTopBar`/`NonEpubReaderView`）**仅独立全屏阅读渲染**——嵌入画布时冗余（右上 `✕` 已可关阅读、目录树/书脊坞已退役），故 `embedded` 下隐藏。
+- **阅读栏三态（阅读栏改版，2026-08-22）**：独立整屏阅读路由已退役，ReaderPage / TranscriptReaderPage 只在 CanvasWorkspacePage 的阅读栏里渲染（`embedded` 开关随之删除，尺寸一律 `h-full`）。三态由 `ResearchSidebar` 承载：
+  - **docked**：贴在内容库侧栏右边的一条，真实挤窄画布（默认；宽度持久化 `ws_reader_width_topic` / `ws_reader_width_book`）
+  - **float**：浮在画布上的一扇窗，拖顶栏移动、右/下/右下角三个手柄调大小；拖进左边缘带松手即贴回
+  - **maximized**：铺满画布主体（内容库侧栏保留），Esc 或再点一下缩回
+  三态一律**同一个 DOM 节点换 class/style，绝不换父节点**——换父会让 EPUB 的 iframe 重挂、丢阅读位置；后两态的定位基准上交给画布主体容器（`bodyRef`，relative），画布自身尺寸全程不变，React Flow 不会被压成 0 宽而乱视口。
+  - 形态与浮窗几何落库（settings 表 `reader_placement`），跨会话记住；几何纯函数在 `readerPlacement.ts`，状态与手势在 `useReaderPlacement.ts`。
+  - 顶栏「返回书架」与「研究助手 ✨」两枚按钮随整屏路由一并删除（前者无处可返，后者与右下角悬浮球重复）。顶栏本身是拖窗把手。
+  - **左右分家**：阅读栏停靠恒在左，全局 Agent 停靠只允许右（`snapSide` 不再认左边缘，存量「停左」偏好读回来时迁到右）。
+- **外壳契约 `ReaderShell`**（`src/types/reader.ts`）：形态 / 放大缩小 / 拖窗把手 / 关闭，两种阅读器共用同一份；阅读器不持有摆放状态，状态在画布主壳。
 
 ## 约束（改代码前必读）
 

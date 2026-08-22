@@ -19,6 +19,7 @@ import type { SelectionParams } from '@/types/translation';
 import { findActiveHref, findChapterLabel } from './helpers';
 import { buildGlass } from './glass';
 import type { ReaderViewModel } from './viewTypes';
+import type { ReaderShell } from '@/types/reader';
 import { useReaderChrome } from './hooks/useReaderChrome';
 import { useBubbleActions } from './hooks/useBubbleActions';
 import { useCitationJump } from './hooks/useCitationJump';
@@ -28,11 +29,9 @@ import { useSaveProgress } from './hooks/useSaveProgress';
 
 export interface UseReaderPageParams {
   bookId: string;
-  embedded?: boolean;
   canvasScope?: CanvasScope;
-  onClose: () => void;
-  onCloseSidebar?: () => void;
-  trafficLightInset?: boolean;
+  /** 阅读栏外壳能力（形态 / 放大 / 拖窗把手 / 关闭）：状态在画布主壳那边 */
+  shell: ReaderShell;
 }
 
 /**
@@ -43,7 +42,8 @@ export interface UseReaderPageParams {
  * → useEpub → useBubbleActions/useCitationJump/useReaderReconcile（把 epub 句柄当入参传入）。
  * 打乱顺序会静默改变 effect 执行时序或触发 TDZ。
  */
-export function useReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, onClose, onCloseSidebar, trafficLightInset }: UseReaderPageParams): ReaderViewModel {
+export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: UseReaderPageParams): ReaderViewModel {
+  const { onClose, maximized, onToggleMaximize } = shell;
   const book         = useBookStore(s => s.books.find(b => b.id === bookId));
   const saveProgress = useBookStore(s => s.saveProgress);
 
@@ -259,27 +259,13 @@ export function useReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, 
   // ── Save progress (debounced) ─────────────────────────────────────────────
   useSaveProgress({ location, bookId, chapterLabel, saveProgress });
 
-  // ── 全局助手环境（独立全屏阅读才发布；嵌入态由画布主壳统一发布）──────────────
-  const publishEnv = useAgentShellStore(s => s.publishEnv);
-  const clearEnv = useAgentShellStore(s => s.clearEnv);
-  const registerCitationJump = useAgentShellStore(s => s.registerCitationJump);
-  useEffect(() => {
-    if (embedded || !book) return;
-    publishEnv({ kind: 'reader', book, currentChapter: chapterLabel, canvasScope: chatCanvasScope });
-  }, [embedded, book, chapterLabel, chatCanvasScope, publishEnv]);
-  useEffect(() => {
-    if (embedded) return;
-    return () => clearEnv();
-  }, [embedded, clearEnv]);
-  // 引用跳转交回本页：跳到原文那一处并临时高亮
-  useEffect(() => {
-    if (embedded) return;
-    return registerCitationJump(handleCitationJump);
-  }, [embedded, registerCitationJump, handleCitationJump]);
+  // 全局助手环境（kind: 'workspace'）与引用跳转注册，一律由画布主壳
+  // CanvasWorkspacePage 统一发布——阅读器只在它里面以阅读栏形态出现，这里不再自己发一份。
 
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
   useKeyboardShortcuts({
     goNext, goPrev, onClose,
+    maximized, onExitMaximize: onToggleMaximize,
     tocOpen, setTocOpen,
     immersive, setImmersive,
     bubble, closeBubble,
@@ -291,7 +277,7 @@ export function useReaderPage({ bookId, embedded, canvasScope: chatCanvasScope, 
   });
 
   return {
-    book: book!, bookMissing: !book, bookId, embedded, trafficLightInset, onClose, onCloseSidebar, chatCanvasScope, source,
+    book: book!, bookMissing: !book, bookId, shell, chatCanvasScope, source,
     readerSettings, updateSettings,
     fontFamily, fontSize, theme, handleFontFamily, handleFontSize, handleTheme,
     settingsOpen, setSettingsOpen, apiKeyDraft, setApiKeyDraft, proxyTokenDraft, setProxyTokenDraft,

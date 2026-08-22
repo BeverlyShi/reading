@@ -7,8 +7,9 @@
  */
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { Ref } from 'react';
+import type { ReaderShell } from '@/types/reader';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
-import { X, FileVideo, AlertTriangle, Sparkles, ChevronLeft } from 'lucide-react';
+import { X, FileVideo, AlertTriangle, Sparkles, Maximize2, Minimize2, PanelLeft } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useBookStore } from '@/stores/bookStore';
 import { useTranslationStore } from '@/stores/translationStore';
@@ -40,21 +41,14 @@ export interface TranscriptReaderHandle {
 
 export function TranscriptReaderPage({
   bookId,
-  embedded,
-  onClose,
-  onCloseSidebar,
+  shell,
   onExtractBlock,
   initialSeekMs,
-  trafficLightInset,
   ref,
 }: {
   bookId: string;
-  embedded?: boolean;
-  onClose: () => void;
-  /** BEV-270：嵌入态右上「✕ 关闭」= 收起整条侧边栏 → 画布全宽（与 onClose 返回目录区分） */
-  onCloseSidebar?: () => void;
-  /** 全屏态且侧栏收起：顶栏最左让开 macOS overlay 标题栏的红绿灯 */
-  trafficLightInset?: boolean;
+  /** 阅读栏外壳能力（形态 / 放大 / 拖窗把手 / 关闭）：状态在画布主壳那边 */
+  shell: ReaderShell;
   /** BEV-218①：把一个时间块提炼到画布（由工作台承载，单书阅读器/全屏可不传） */
   onExtractBlock?: (block: TranscriptBlock) => void;
   /** BEV-250：挂载时跳到的时刻（毫秒，「看原文·进原书这一处」）。优先于上次播放位置；空 = 沿用上次。 */
@@ -274,31 +268,40 @@ export function TranscriptReaderPage({
 
   return (
     <div ref={rootRef} className="relative flex h-full flex-col bg-background">
-      {/* 顶栏 */}
+      {/* 顶栏（同时是拖窗把手：按下即拖，贴边态越过阈值就变浮窗） */}
       <div
-        {...(embedded ? {} : { 'data-tauri-drag-region': true })}
+        onMouseDown={shell.onHeaderMouseDown}
         className={cn(
-          'flex items-center gap-2 border-b border-border/50 pr-4 py-2.5',
+          'flex items-center gap-2 border-b border-border/50 pr-4 py-2.5 select-none',
+          !shell.maximized && 'cursor-grab active:cursor-grabbing',
           // 侧栏收起时主舞台顶到窗口左上角，标题行要排到 macOS 红绿灯右侧
-          trafficLightInset ? 'pl-12' : 'pl-4',
+          shell.trafficLightInset ? 'pl-12' : 'pl-4',
         )}
       >
-        {/* BEV-270：嵌入态返回键=左侧纯图标 ‹（返回目录树），与 EPUB/文章一致 */}
-        {embedded && (
-          <button
-            onClick={onClose}
-            title="返回目录"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-        )}
         <FileVideo className="h-4 w-4 shrink-0 text-type-video" />
         <span className="flex-1 truncate text-sm font-semibold">{book?.title ?? '转写'}</span>
-        {/* 右上「✕ 关闭」：嵌入态=收起整条侧边栏（画布全宽）；非嵌入=返回 */}
+        {/* 浮窗态才给「贴回左栏」：拖到左边缘吸附是另一条路，这里是按钮那条 */}
+        {shell.floating && !shell.maximized && (
+          <button
+            onClick={shell.onDockBack}
+            title="贴回左栏"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <PanelLeft className="h-4 w-4" />
+          </button>
+        )}
+        {/* 放大 = 阅读栏铺满主体、盖住画布；再点一下缩回阅读栏 */}
         <button
-          onClick={embedded ? (onCloseSidebar ?? onClose) : onClose}
-          title={embedded ? '关闭（收起侧边栏）' : '返回'}
+          onClick={shell.onToggleMaximize}
+          title={shell.maximized ? '缩小' : '放大'}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          {shell.maximized ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+        </button>
+        {/* 右上「✕ 关闭」= 收起整条阅读栏（画布全宽） */}
+        <button
+          onClick={shell.onClose}
+          title="关闭阅读栏"
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
           <X className="h-4 w-4" />
