@@ -12,6 +12,7 @@ import { TreeStationNode } from './TreeStationNode';
 import { EmptyClusterNodeComp } from './EmptyClusterNode';
 import { ArticleNodeComp } from './ArticleNode';
 import { ArticleScopeFrameNodeComp } from './ArticleScopeFrameNode';
+import { WritingCardNodeComp } from './WritingCardNode';
 import { SpineElbowEdge } from './SpineElbowEdge';
 import type { HandleSide } from './canvasLayout';
 
@@ -30,6 +31,8 @@ export const NODE_TYPES: NodeTypes = {
   // 生成文章：产出物的范围框 + 产出物节点
   articleScopeFrame: ArticleScopeFrameNodeComp as NodeTypes[string],
   articleNode: ArticleNodeComp as NodeTypes[string],
+  // 画布交互重构 批1：写作卡片（文档流卡，与岛/簇共存的新一等公民）
+  writingCard: WritingCardNodeComp as NodeTypes[string],
 };
 
 export const EDGE_TYPES: EdgeTypes = {

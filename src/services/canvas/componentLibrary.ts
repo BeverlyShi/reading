@@ -1,0 +1,95 @@
+/**
+ * canvas/componentLibrary.ts — 画布组件库（canvas_components / v84）读写。
+ *
+ * 库是全局的，不分 scope：组件是资产，跟字体一个性质，攒下来到处都能用（见 v84 注释）。
+ * 入库前先过 parseComponent——库里只允许存「解析得通」的组件，坏代码在门口就被挡下，
+ * 免得渲染侧每次插入都得再防一遍。
+ *
+ * 与卡片内已插入的组件方块没有引用关系：方块是插入那一刻的快照（body/fields 进 TipTap
+ * attrs），这里改了删了都影响不到它——这是产品拍板的口径，不是实现凑合。
+ */
+import { getDb } from '../db';
+import { isTauri } from '../env';
+import { execWithRetry } from './dbUtil';
+import { normalizeFields, parseComponent, type ComponentField } from './componentManifest';
+
+/** 库里的一个组件。fields 已是规范化后的数组（坏项在入库/读取两侧都被滤掉）。 */
+export interface CanvasComponent {
+  id: string;
+  name: string;
+  height: number;
+  fields: ComponentField[];
+  /** 说明书头之后的组件体（自包含 HTML+CSS+JS） */
+  body: string;
+  /** 用户粘贴的原文（含说明书头），改组件时原样回填 */
+  source: string;
+  createdAt: number;
+}
+
+interface ComponentRow {
+  id: string; name: string; height: number;
+  fields_json: string; body: string; source: string; created_at: number;
+}
+
+const toComponent = (r: ComponentRow): CanvasComponent => ({
+  id: r.id,
+  name: r.name,
+  height: r.height,
+  // 脏值当没声明字段（同 mappers 的容错纪律）：一个坏 JSON 不该让整个库读不出来
+  fields: parseFieldsJson(r.fields_json),
+  body: r.body,
+  source: r.source,
+  createdAt: r.created_at,
+});
+
+function parseFieldsJson(json: string): ComponentField[] {
+  try {
+    return normalizeFields(JSON.parse(json));
+  } catch {
+    return [];
+  }
+}
+
+/** 取全部组件（created_at 升序 = 先入库的排前面）。非 Tauri → 空。 */
+export async function listComponents(): Promise<CanvasComponent[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<ComponentRow[]>('SELECT * FROM canvas_components ORDER BY created_at');
+  return rows.map(toComponent);
+}
+
+/**
+ * 粘贴的原文 → 入库。解析失败**抛错**（与 parseComponent 返回结果对象相反）：
+ * 到了这一步已经是用户按下「入库」的确定动作，失败必须打断流程，不能悄悄存个半成品。
+ * 非 Tauri 环境不落库，但仍返回同形状的内存对象供调用方走完流程（同 createCardDoc 口径）。
+ */
+export async function addComponent(source: string): Promise<CanvasComponent> {
+  const parsed = parseComponent(source);
+  if (!parsed.ok) throw new Error(parsed.error);
+
+  const comp: CanvasComponent = {
+    id: crypto.randomUUID(),
+    name: parsed.manifest.name,
+    height: parsed.manifest.height,
+    fields: parsed.manifest.fields,
+    body: parsed.body,
+    source,
+    createdAt: Date.now(),
+  };
+  if (!isTauri()) return comp;
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `INSERT INTO canvas_components (id, name, height, fields_json, body, source, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [comp.id, comp.name, comp.height, JSON.stringify(comp.fields), comp.body, comp.source, comp.createdAt],
+  );
+  return comp;
+}
+
+/** 从库里硬删一个组件。已插入卡片的方块是快照，不受影响。 */
+export async function deleteComponent(id: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(db, 'DELETE FROM canvas_components WHERE id = ?', [id]);
+}

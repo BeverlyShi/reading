@@ -30,3 +30,8 @@ export * from './canvas/outlineOps';
 export * from './canvas/changeSetExecutor';
 // 大纲 2.0 阶段 3a：大纲读取（骨架 / 详情 / 轻量摘要），消费方是 Agent 的 read_outline 与冻结包
 export * from './canvas/outlineRead';
+// 画布交互重构 批1：写作卡片（画布上的文档流卡，与岛 / 簇共存）
+export * from './canvas/cardDocs';
+// 画布交互重构 批2：组件库（粘贴代码入库 → 卡片里当沙箱方块插入）
+export * from './canvas/componentManifest';
+export * from './canvas/componentLibrary';
