@@ -12,7 +12,7 @@
  */
 import { memo, useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import type { Node, NodeProps } from '@xyflow/react';
+import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import { EditorContent, useEditor, type JSONContent } from '@tiptap/react';
 import { NodeSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
@@ -23,7 +23,7 @@ import Table from '@tiptap/extension-table';
 import TableRow from '@tiptap/extension-table-row';
 import TableCell from '@tiptap/extension-table-cell';
 import TableHeader from '@tiptap/extension-table-header';
-import { Trash2 } from 'lucide-react';
+import { ArrowLeft, PanelRightClose, Pin, Trash2, X } from 'lucide-react';
 import { useCanvasCardStore } from '@/stores/canvasCardStore';
 import { useComponentLibraryStore } from '@/stores/componentLibraryStore';
 import type { Reveal } from '@/services/canvas/templateEngine';
@@ -44,6 +44,8 @@ export const WRITING_CARD_DOT_SIZE = 24;
 const SAVE_DEBOUNCE_MS = 800;
 /** 新建关联卡片时拿选中文字当标题，超过这个长度就截断（卡头一行放不下更多） */
 const REF_TITLE_MAX = 40;
+/** 平移到目标卡之后的高亮时长，与 canvas.css 的 writing-card-flash 动画对齐 */
+const FLASH_MS = 1200;
 
 export interface WritingCardNodeData {
   cardId: string;
@@ -67,7 +69,51 @@ export interface WritingCardNodeData {
    * 两端的 id 报上去，是弹出还是平移过去由画布层裁决（批 3）。悬空引用不会走到这里。
    */
   onRefClick?: (targetCardId: string, sourceCardId: string) => void;
+  /**
+   * 这张卡此刻是从引用弹出来的临时卡（批 3）：卡头换成「← 返回 / 钉到画布 / 关闭」三件套、
+   * 不给拖也不给删。没这个字段就是画布上一张正经卡片。
+   */
+  popup?: {
+    side: 'right' | 'left';
+    canBack: boolean;
+    onBack: () => void;
+    onPin: () => void;
+    onClose: () => void;
+  };
+  /** 有别的卡引用这张卡（画布层按反向索引算），才给「收起」入口——没有入引用收起就找不回来了 */
+  collapsible?: boolean;
+  onRequestCollapse?: (cardId: string) => void;
+  /**
+   * 刚从编辑态退出并存过盘（批 3）：孤儿卡的判定要等这一刻——引用是打字打出来的，
+   * 打到一半就弹窗会把输入打断。
+   */
+  onAfterEditExit?: (cardId: string) => void;
   [key: string]: unknown;
+}
+
+/**
+ * 两个藏起来的连接点：RF 没有 handle 就不渲染边，而引用连线的端点其实是按两张卡的矩形
+ * 现算的（见 RefEdge），handle 摆哪儿都不影响画面——所以缩成 1px、全透明、不接指针。
+ */
+const HIDDEN_HANDLE_STYLE = {
+  opacity: 0,
+  width: 1,
+  height: 1,
+  minWidth: 0,
+  minHeight: 0,
+  border: 0,
+  left: '50%',
+  top: '50%',
+  pointerEvents: 'none' as const,
+};
+
+function RefHandles() {
+  return (
+    <>
+      <Handle type="target" position={Position.Left} isConnectable={false} style={HIDDEN_HANDLE_STYLE} />
+      <Handle type="source" position={Position.Right} isConnectable={false} style={HIDDEN_HANDLE_STYLE} />
+    </>
+  );
 }
 export type WritingCardRFNode = Node<WritingCardNodeData, 'writingCard'>;
 
@@ -87,6 +133,7 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
   const saveCardContent = useCanvasCardStore(s => s.saveCardContent);
   const pendingEditCardId = useCanvasCardStore(s => s.pendingEditCardId);
   const consumePendingEdit = useCanvasCardStore(s => s.consumePendingEdit);
+  const flashCardId = useCanvasCardStore(s => s.flashCardId);
 
   // 初始内容只在挂载时读一次：之后事实源是编辑器自己。跟着 store 走会在每次防抖落库后
   // 把内容再灌回编辑器，光标当场跳回开头。
@@ -96,6 +143,8 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
   const [titleEditing, setTitleEditing] = useState(false);
   // 内容超出卡高 → 底部出渐隐，暗示「下面还有」
   const [overflowing, setOverflowing] = useState(false);
+  // 点引用平移过来之后闪一下：一次性信号，读到即消费（同 pendingEditCardId 的口径）
+  const [flashing, setFlashing] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
@@ -165,6 +214,8 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
     editorProps: { attributes: { class: 'writing-card-prose' } },
   });
 
+  const onAfterEditExit = data.onAfterEditExit;
+
   const flushSave = useCallback(() => {
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
@@ -217,7 +268,10 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
   const cardCount = useCanvasCardStore(s => s.cards.length);
   useEffect(() => { markDanglingRefs(); }, [cardCount, markDanglingRefs]);
 
-  // 卸载兜底：切范围 / 删卡时把没到点的那次防抖补上
+  // 卸载时只撤掉没到点的那次防抖，**不在这里补存**：useEffect 的 cleanup 顺序不保证，
+  // useEditor 自己的销毁可能先跑，这时候读 editor.getJSON() 拿到的是一具空壳。存盘的责任
+  // 因此前移到会导致卸载的那几条路径上（弹出卡的返回 / 钉住 / 关闭、点引用换卡），它们在
+  // 调回调之前先 flushSave 一次。
   useEffect(() => () => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
   }, []);
@@ -242,6 +296,15 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
     setEditing(true);
   }, [pendingEditCardId, cardId, consumePendingEdit]);
 
+  // 视口平移到这张卡之后闪一下描边：信号当场消费掉，动画时长由本地计时器管
+  useEffect(() => {
+    if (flashCardId !== cardId) return;
+    useCanvasCardStore.getState().setFlashCardId(null);
+    setFlashing(true);
+    const timer = setTimeout(() => setFlashing(false), FLASH_MS);
+    return () => clearTimeout(timer);
+  }, [flashCardId, cardId]);
+
   // 点卡外（画布空白 / 别的卡）退出编辑态并立刻存一次。用 pointerdown 捕获阶段：
   // 画布的 pane click 会先被 React Flow 拿去平移，等到 click 冒泡回来已经晚了一拍。
   useEffect(() => {
@@ -254,13 +317,16 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
       const target = e.target as HTMLElement | null;
       // / 菜单与选区工具条都 portal 在 body 上，点它们算「还在卡里」
       if (target && (root.contains(target) || target.closest('[data-slash-index], [data-card-ref-toolbar]'))) return;
+      const wasEditing = editing;
       setEditing(false);
       setTitleEditing(false);
       flushSave();
+      // 存过盘才报：画布层要拿这一刻的文档去判「有没有卡片成了孤儿」
+      if (wasEditing) onAfterEditExit?.(cardId);
     };
     document.addEventListener('pointerdown', onDown, { capture: true });
     return () => document.removeEventListener('pointerdown', onDown, { capture: true });
-  }, [editing, titleEditing, flushSave]);
+  }, [editing, titleEditing, flushSave, onAfterEditExit, cardId]);
 
   /** 把组件插进文档：body / height / fields 全文进 attrs = 插入即快照（见 CompBlockNode）。 */
   const insertCompBlock = useCallback((pos: number, comp: CanvasComponent, data: Record<string, string>) => {
@@ -342,11 +408,13 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
       e.stopPropagation();
       const targetId = refEl.getAttribute('data-card-ref');
       if (!targetId || !useCanvasCardStore.getState().cards.some(c => c.id === targetId)) return;
+      // 这一下可能把本卡整个换掉（弹出卡里点引用 = 原地换一张），先把防抖里那口气存了
+      flushSave();
       onRefClick?.(targetId, cardId);
       return;
     }
     if (!editing) setEditing(true);
-  }, [editing, cardId, onRefClick]);
+  }, [editing, cardId, onRefClick, flushSave]);
 
   /**
    * 选区工具条：编辑态下选中一段文字就浮出来。定位取 coordsAtPos 的屏幕坐标并 portal 到
@@ -400,11 +468,13 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
         editor.chain().focus().setTextSelection({ from, to })
           .setMark(CARD_REF_MARK, { cardId: card.id }).run();
         closeRefPicker();
+        // 同上：源卡自己就是弹出卡时，下一句会把它换走，刚打上的 mark 得先落库
+        flushSave();
         // addCardAt 已经把 pendingEditCardId 指向新卡：画布层弹出来即是编辑态，接着写
         onRefClick?.(card.id, cardId);
       },
     });
-  }, [editor, cardId, openRefPicker, closeRefPicker, onRefClick]);
+  }, [editor, cardId, openRefPicker, closeRefPicker, onRefClick, flushSave]);
 
   const handleTitleCommit = useCallback(() => {
     setTitleEditing(false);
@@ -435,31 +505,46 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
         {...hoverProps}
       >
         <span className="writing-card-dot-label">{title || '未命名卡片'}</span>
+        <RefHandles />
       </div>
     );
   }
 
   const collapsed = reveal === 'title';
+  const popup = data.popup;
 
   return (
     <div
       ref={rootRef}
-      className={`writing-card group${editing ? ' writing-card-editing' : ''}${collapsed ? ' writing-card-collapsed' : ''}`}
+      className={`writing-card group${editing ? ' writing-card-editing' : ''}${collapsed ? ' writing-card-collapsed' : ''}${popup ? ' writing-card-popup' : ''}${flashing ? ' writing-card-flash' : ''}`}
       style={{ width: WRITING_CARD_WIDTH, height: collapsed ? WRITING_CARD_TITLE_HEIGHT : WRITING_CARD_HEIGHT }}
       data-testid="writing-card"
+      {...(popup ? { 'data-card-popup': '' } : {})}
       {...hoverProps}
     >
       {/* 卡头：始终可拖动整张卡（不加 nodrag）。标题双击进编辑，与画布现有 EditableText 手感一致。
-          露出=title 时点卡头的空白处（标题与删除之外）= 把卡展回 full。 */}
+          露出=title 时点卡头的空白处（标题与按钮之外）= 把卡展回 full。
+          弹出卡例外：它的位置由源卡算出来，拖走了下一次弹出又回到原处，索性不给拖。 */}
       <div
-        className="writing-card-head"
+        className={`writing-card-head${popup ? ' nodrag' : ''}`}
         onClick={e => {
           if (!collapsed) return;
           const target = e.target as HTMLElement | null;
-          if (target?.closest('.writing-card-title, .writing-card-title-input, .writing-card-delete')) return;
+          if (target?.closest('.writing-card-title, .writing-card-title-input, .writing-card-head-btn')) return;
           data.onRequestReveal?.(cardId, 'full');
         }}
       >
+        {popup?.canBack && (
+          <button
+            type="button"
+            className="writing-card-head-btn writing-card-pop-btn nodrag"
+            title="返回上一张"
+            onPointerDown={e => e.stopPropagation()}
+            onClick={e => { e.stopPropagation(); flushSave(); popup.onBack(); }}
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+          </button>
+        )}
         {titleEditing ? (
           <input
             ref={titleRef}
@@ -484,16 +569,52 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
             {title || <span className="writing-card-title-empty">未命名卡片</span>}
           </div>
         )}
-        {data.onRequestDelete && (
-          <button
-            type="button"
-            className="writing-card-delete nodrag"
-            title="删除这张卡片"
-            onPointerDown={e => e.stopPropagation()}
-            onClick={e => { e.stopPropagation(); data.onRequestDelete?.(cardId); }}
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+        {popup ? (
+          <>
+            <button
+              type="button"
+              className="writing-card-head-btn writing-card-pop-btn nodrag"
+              title="钉到画布"
+              onPointerDown={e => e.stopPropagation()}
+              onClick={e => { e.stopPropagation(); flushSave(); popup.onPin(); }}
+            >
+              <Pin className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              className="writing-card-head-btn writing-card-pop-btn nodrag"
+              title="关闭"
+              onPointerDown={e => e.stopPropagation()}
+              onClick={e => { e.stopPropagation(); flushSave(); popup.onClose(); }}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </>
+        ) : (
+          <>
+            {data.collapsible && data.onRequestCollapse && (
+              <button
+                type="button"
+                className="writing-card-head-btn nodrag"
+                title="收起这张卡片（之后从引用处点开）"
+                onPointerDown={e => e.stopPropagation()}
+                onClick={e => { e.stopPropagation(); data.onRequestCollapse?.(cardId); }}
+              >
+                <PanelRightClose className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {data.onRequestDelete && (
+              <button
+                type="button"
+                className="writing-card-head-btn writing-card-delete nodrag"
+                title="删除这张卡片"
+                onPointerDown={e => e.stopPropagation()}
+                onClick={e => { e.stopPropagation(); data.onRequestDelete?.(cardId); }}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </>
         )}
       </div>
 
@@ -540,6 +661,8 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
 
       {/* 关联卡片选卡器：挑一张已有的卡，或就地新建一张收起的关联卡 */}
       <CardRefPicker request={refPicker} onClose={closeRefPicker} />
+
+      <RefHandles />
     </div>
   );
 }

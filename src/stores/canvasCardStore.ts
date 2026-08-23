@@ -38,6 +38,11 @@ interface CanvasCardStore {
   pendingEditCardId: string | null;
   /** 当前从引用点开的弹出卡；null = 没开 */
   refPopup: RefPopupState | null;
+  /**
+   * 要闪一下高亮的卡片 id（一次性信号）：点引用时目标卡本来就在画布上，视口平移过去之后
+   * 得让用户认出「就是这张」。卡片自己读到匹配就挂一下动画类，到点再清回 null。
+   */
+  flashCardId: string | null;
   loadCards: (scope: CanvasScope) => Promise<void>;
   addCardAt: (scope: CanvasScope, x: number, y: number, opts?: { collapsed?: boolean }) => Promise<CardDoc>;
   saveCardContent: (id: string, title: string, docJson: string) => Promise<void>;
@@ -51,6 +56,7 @@ interface CanvasCardStore {
   /** 「← 返回」：出栈回到上一张；栈空则关闭 */
   popRefPopup: () => void;
   closeRefPopup: () => void;
+  setFlashCardId: (id: string | null) => void;
   consumePendingEdit: () => void;
   reset: () => void;
 }
@@ -63,6 +69,7 @@ export const useCanvasCardStore = create<CanvasCardStore>((set, get) => ({
   loadedScopeKey: null,
   pendingEditCardId: null,
   refPopup: null,
+  flashCardId: null,
 
   loadCards: async (scope) => {
     const key = scopeKey(scope);
@@ -71,7 +78,7 @@ export const useCanvasCardStore = create<CanvasCardStore>((set, get) => ({
     // 防止并发切换（切书 / 切主题）时旧数据盖住新范围：只有最后一次发起的加载才允许写入。
     // 比 scopeKey 更严——同一范围连发两次也只认后一次的结果。
     if (seq !== loadSeq) return;
-    set({ cards, loadedScopeKey: key, pendingEditCardId: null, refPopup: null });
+    set({ cards, loadedScopeKey: key, pendingEditCardId: null, refPopup: null, flashCardId: null });
   },
 
   addCardAt: async (scope, x, y, opts) => {
@@ -147,10 +154,17 @@ export const useCanvasCardStore = create<CanvasCardStore>((set, get) => ({
     set({ refPopup: null });
   },
 
+  setFlashCardId: (id) => {
+    if (get().flashCardId === id) return;
+    set({ flashCardId: id });
+  },
+
   consumePendingEdit: () => {
     if (get().pendingEditCardId == null) return;
     set({ pendingEditCardId: null });
   },
 
-  reset: () => set({ cards: [], loadedScopeKey: null, pendingEditCardId: null, refPopup: null }),
+  reset: () => set({
+    cards: [], loadedScopeKey: null, pendingEditCardId: null, refPopup: null, flashCardId: null,
+  }),
 }));

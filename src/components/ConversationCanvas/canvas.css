@@ -77,8 +77,8 @@
   font-weight: 600;
   color: var(--canvas-title);
 }
-/* 删除入口：hover 卡片才显形（同 NodeTools 的口径） */
-.writing-card-delete {
+/* 卡头上的动作按钮（收起 / 删除 / 弹出卡三件套）：hover 卡片才显形（同 NodeTools 的口径） */
+.writing-card-head-btn {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -90,12 +90,46 @@
   opacity: 0;
   transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
 }
-.writing-card.group:hover .writing-card-delete {
+.writing-card.group:hover .writing-card-head-btn {
   opacity: 1;
+}
+.writing-card-head-btn:hover {
+  color: var(--canvas-title);
+  background: color-mix(in srgb, var(--canvas-sum) 12%, transparent);
 }
 .writing-card-delete:hover {
   color: var(--destructive);
-  background: color-mix(in srgb, var(--canvas-sum) 12%, transparent);
+}
+/* 弹出卡的三件套是这张卡此刻唯一的出口，不藏在 hover 后面 */
+.writing-card-pop-btn {
+  opacity: 1;
+}
+
+/* 弹出卡：从引用点开的临时卡片，用更重的描边与阴影把它和画布上的卡区分开 */
+.writing-card-popup {
+  border-color: var(--canvas-accent);
+  box-shadow: 0 0 0 1px var(--canvas-accent), var(--canvas-shadow-lg);
+}
+.writing-card-popup .writing-card-head {
+  cursor: default;
+}
+
+/* 点引用平移到目标卡之后的一次高亮：描边呼吸两下就收，1.2s 与 FLASH_MS 对齐 */
+.writing-card-flash {
+  animation: writing-card-flash 1200ms ease-in-out;
+}
+@keyframes writing-card-flash {
+  0%, 100% {
+    box-shadow: var(--canvas-shadow);
+  }
+  25%, 75% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--canvas-accent) 45%, transparent), var(--canvas-shadow-lg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .writing-card-flash {
+    animation: none;
+  }
 }
 
 /* 内容区：静止态不滚（滚轮归画布缩放），编辑态才滚 */

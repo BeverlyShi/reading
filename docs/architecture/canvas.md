@@ -9,12 +9,17 @@
 > 清退之后补进来的是**布局模板**（`canvas-layout-template` 分支批 1-3）：模板区域、槽位、
 > 槽内卡片三态，以及 v85 / v86 两张新表。方案全文见
 > `docs/画布布局模板-实施方案-20260823.md`。
+> 再往后是**卡片引用与关联卡**（`card-refs` 分支批 1-3）：卡片正文里能指向另一张卡，被引用的卡
+> 可以「收起」（v88 的 `collapsed` 列）只从引用处弹出，画布上第一次有了边——**从引用派生的只读
+> 连线**。方案全文见 `docs/卡片引用与关联卡-实施方案-20260823.md`。
 
 ## 定位
 
 研究主题画布 = **写作卡片的自由画布**。一张卡片是一个子主题的一篇短文（固定 380×460，内部是
-Notion 式文档流），双击空白就地开写。画布只负责摆放、缩放、增删，没有边、没有详情页，也没有任何
+Notion 式文档流），双击空白就地开写。画布只负责摆放、缩放、增删，没有详情页，也没有任何
 「AI 自动成图 / 自动分组 / 自动落位」的机制——内容一律由用户自己写，或从组件库插方块。
+画布上**唯一的一种边是从卡片正文里的引用派生出来的只读连线**：用户拖不出边，也删不掉边，
+删的只能是引用文字本身（见下方「卡片引用」）。
 
 画布上除自由卡片外还有第二种公民：**模板区域**。用户（将来是 agent）把一段模板代码粘进模板库，
 画布上就长出一块区域，区域内按模板的骨架摆好一排槽位，卡片放进槽位里由模板说了算摆在哪。
@@ -27,38 +32,44 @@ Notion 式文档流），双击空白就地开写。画布只负责摆放、缩�
 
 ## 在哪里
 
-`src/components/ConversationCanvas/`，共 19 个文件（含 `hooks/` 一个）：
+`src/components/ConversationCanvas/`，共 23 个文件（含 `hooks/` 一个）：
 
 | 文件 | 职责 |
 |---|---|
 | `index.tsx`（25 行） | 对外导出 + `ReactFlowProvider` 外壳；用 `scope.kind:scope.id` 作 key，切范围时整树重挂丢弃上一范围的视图态。外层再包一层 ErrorBoundary |
-| `CanvasInner.tsx`（594 行） | 唯一的编排组件：从 `canvasCardStore` + `canvasRegionStore` 取卡片与区域 → 装配 RF 节点（区域父节点 / 槽内子卡 / 自由卡）→ 接住双击建卡、拖动裁决与落库、删卡 / 删区域确认、露出切换、空态；内层再包一层 ErrorBoundary 紧贴 ReactFlow |
+| `CanvasInner.tsx`（806 行） | 唯一的编排组件：从 `canvasCardStore` + `canvasRegionStore` 取卡片与区域 → 装配 RF 节点（区域父节点 / 槽内子卡 / 自由卡）→ 接住双击建卡、拖动裁决与落库、删卡 / 删区域确认、露出切换、空态；内层再包一层 ErrorBoundary 紧贴 ReactFlow |
 | `CanvasErrorBoundary.tsx`（69 行） | class 组件错误边界：`componentDidCatch` 记日志，fallback 是居中卡片 + 「重新加载」按钮（重置状态触发重渲）。两层挂载（index 外壳 + 紧贴 ReactFlow） |
 | `CanvasZoomPill.tsx`（48 行） | 左下竖向视图药丸：放大 / 缩小 / 适应屏幕（BEV-226，替 RF 自带 Controls），颜色全取 `--canvas-*` |
-| `WritingCardNode.tsx`（405 行） | 写作卡片本体：TipTap 编辑器 + 静止/编辑两态 + 卡头标题与删除入口 + 防抖落库 + `/` 菜单与组件方块的宿主；槽内卡还多一层露出三态（`full`/`title`/`dot`）与 hover 上报。导出 `WRITING_CARD_WIDTH/HEIGHT`（380/460）、`WRITING_CARD_TITLE_HEIGHT`（48）、`WRITING_CARD_DOT_SIZE`（24） |
+| `WritingCardNode.tsx`（663 行） | 写作卡片本体：TipTap 编辑器 + 静止/编辑两态 + 卡头标题与删除入口 + 防抖落库 + `/` 菜单与组件方块的宿主；槽内卡还多一层露出三态（`full`/`title`/`dot`）与 hover 上报；引用那条线的宿主也在这里（点引用、选区工具条、选卡器、悬空引用退普通、弹出态的卡头三件套、两个隐藏 Handle）。导出 `WRITING_CARD_WIDTH/HEIGHT`（380/460）、`WRITING_CARD_TITLE_HEIGHT`（48）、`WRITING_CARD_DOT_SIZE`（24） |
 | `SlashMenu.tsx`（246 行） | `/` 方块菜单三合一：`SLASH_ITEMS`（九种基本方块）、`createSlashMenuExtension`（基于 `@tiptap/suggestion` 的扩展）、`SlashMenu` 浮层（portal 到 body 按屏幕坐标 fixed 定位） |
 | `CompBlockNode.tsx`（182 行） | 卡片里的组件方块：atom 块级 TipTap 节点，NodeView 渲沙箱 iframe（`sandbox="allow-scripts"` + `srcdoc`），hover 出「编辑数据 / 删除」工具条 |
 | `ComponentLibraryPanel.tsx`（170 行） | 组件库面板（Dialog）+ 具名导出 `ComponentLibraryEntry`（画布右上工具行那颗按钮）：粘贴代码 → 解析预览 → 入库 → 左栏列表增删 |
 | `ComponentDataForm.tsx`（74 行） | 组件方块的数据表单（Dialog）：按说明书 `fields` 弹一张表单手填，插入前填一次、事后还能改 |
-| `TemplateLibraryPanel.tsx`（361 行） | 模板库面板（Dialog）+ 具名导出 `TemplateLibraryEntry`（右上工具行那颗按钮）：左栏库列表、右栏代码框 + 「填入样例 ▾」+ 防抖解析预览（皮肤文档渲进 `sandbox=""` iframe 等比缩放）+ 入库 / 插到画布。传 `editingRegionId` 就变成「编辑区域代码」模式（应用到区域 / 存为模板） |
+| `CardRefMark.ts`（38 行） | 引用的 TipTap mark（`cardRef { cardId }`，`inclusive:false`）：`parseHTML` 认 `span[data-card-ref]`，`renderHTML` 出同形状的 span。**mark 自己不管点击**——editable=false 时 ProseMirror 不派发 `handleClick`，点击统一由卡片容器按 `closest('[data-card-ref]')` 处理 |
+| `CardRefPicker.tsx`（93 行） | 「关联卡片」选卡器（Dialog）：搜标题挑一张当前范围的已有卡，或「新建关联卡片」。只负责挑哪一张，不碰编辑器、不碰库 |
+| `RefEdge.tsx`（70 行） | 引用连线的边组件：floating edge，端点按两张卡此刻的矩形现算（`computeRefAnchors`）而不是吃 handle 位置；`getBezierPath` + `BaseEdge` + 末端一颗小圆点（不用箭头 marker，保持画面轻） |
+| `OrphanCardDialog.tsx`（61 行） | 孤儿卡对话框：一张收起的卡没有任何入引用了，当面问「放回画布 / 一并删除」。默认动作是放回——保住内容是这里的安全侧 |
+| `TemplateLibraryPanel.tsx`（350 行） | 模板库面板（Dialog）+ 具名导出 `TemplateLibraryEntry`（右上工具行那颗按钮）：左栏库列表、右栏代码框 + 「填入样例 ▾」+ 防抖解析预览（皮肤文档渲进 `sandbox=""` iframe 等比缩放）+ 入库 / 插到画布。传 `editingRegionId` 就变成「编辑区域代码」模式（应用到区域 / 存为模板） |
 | `LayoutRegionNode.tsx`（301 行） | 模板区域节点：标题条（唯一拖动手柄 `.tpl-region-head`，挂参数 / 编辑代码 / 删除区域 / grid 的加行加列）+ 皮肤 iframe + 槽位层（空槽建卡、标签双击改名、`SlotToolbar`）。槽位动作一律走 `slotOps` 纯函数 → `setSlots`。导出 `regionBoxSize`（外框 = 皮肤宽 + 图例栏宽） |
 | `RegionParamsPanel.tsx`（124 行） | 区域参数面板：按 manifest 的 `params` 声明生成 number 滑块 / boolean 开关 / select / text，改即重渲；数值型本地草稿 + 100ms 节流提交，免得拖滑块把 Worker 与 SQLite 打满 |
 | `SlotToolbar.tsx`（70 行） | 槽位 hover 工具条：按槽位模型出按钮（list 前插/后插/上移/下移，tree 加子/加兄弟/折叠，grid 只删），加通用的露出三选与「归位」。按钮不做事，动作原样交回区域节点 |
 | `canvasTokens.ts`（26 行） | `CANVAS_TOKEN_NAMES` 白名单 + `readCanvasTokens()`：把当前 `--canvas-*` 的计算值读出来喂给皮肤文档（独立文档继承不到应用的 `:root`） |
 | `slotOverlay.ts`（31 行） | 槽位的两个「此刻态」（拖动落点 `drop` / 指针停在哪张槽内卡 `hover`）的 context：`SlotOverlayContext` + `useSlotOverlay(regionId)` |
-| `constants.ts`（13 行） / `types.ts`（11 行） | `NODE_TYPES` 两项：`writingCard` + `layoutRegion` · `ConversationCanvasProps` 只有 `scope` + `readingPanelWidth` |
+| `constants.ts`（19 行） / `types.ts`（11 行） | `NODE_TYPES` 两项（`writingCard` + `layoutRegion`）+ `EDGE_TYPES` 一项（`refEdge`）· `ConversationCanvasProps` 只有 `scope` + `readingPanelWidth` |
 | `hooks/useReadingPanelCompensation.ts`（41 行） | BEV-211 翻书不晃：阅读栏宽度一变，按容器宽度变化量反向平移视口，把内容钉在原地 |
-| `canvas.css`（868 行） | 画布专属样式：节点位移过渡（`.canvas-dragging` 时全关）、`.writing-card*` 卡片外观与两态（含 `.writing-card-collapsed` / `.writing-card-dot`）、TipTap 内容排版（scoped 到卡内，不引 typography 插件）、`.comp-block*` 方块与工具条、`.tpl-lib-*` 模板库面板、`.tpl-region*` / `.tpl-slot*` / `.tpl-params*` 区域与槽位 |
+| `canvas.css`（927 行） | 画布专属样式：节点位移过渡（`.canvas-dragging` 时全关）、`.writing-card*` 卡片外观与两态（含 `.writing-card-collapsed` / `.writing-card-dot` / `.writing-card-popup` 弹出卡 / `.writing-card-flash` 平移后的一次高亮）、`.card-ref*` 引用文字与选区工具条、TipTap 内容排版（scoped 到卡内，不引 typography 插件）、`.comp-block*` 方块与工具条、`.tpl-lib-*` 模板库面板、`.tpl-region*` / `.tpl-slot*` / `.tpl-params*` 区域与槽位 |
 
 状态与落库：
 
 | 文件 | 职责 |
 |---|---|
-| `src/stores/canvasCardStore.ts`（87 行） | 卡片内存层：`cards` / `loadedScopeKey`（防切范围串场）/ `pendingEditCardId`（新建卡挂载即进编辑的一次性信号）；`loadCards` 用模块级 `loadSeq` 保证只有最后一次发起的加载能写回 |
+| `src/stores/canvasCardStore.ts`（170 行） | 卡片内存层：`cards` / `loadedScopeKey`（防切范围串场）/ `pendingEditCardId`（新建卡挂载即进编辑的一次性信号）/ `flashCardId`（平移到目标卡后闪一下的一次性信号）/ `refPopup`（此刻弹出的那张关联卡 + 返回栈）；`loadCards` 用模块级 `loadSeq` 保证只有最后一次发起的加载能写回。`setCardCollapsed` / `openRefPopup` / `replaceRefPopup` / `popRefPopup` / `closeRefPopup` 是引用那条线的全部动作 |
 | `src/stores/componentLibraryStore.ts`（50 行） | 组件库内存层：全局不分 scope，模块级 `inflight` 把多入口的并发加载合并成一次读库 |
 | `src/stores/canvasRegionStore.ts`（220 行） | 区域内存层：形状同卡片 store（`loadedScopeKey` + `loadSeq` 防串场），但每条区域还挂着**一次渲染结果**（`render`：manifest / placements / size / flat / skinDoc，或 `error`）——库里存的只是输入，骨架要跑用户代码才有。`setSlots` / `setParams` / `updateSource` 改完即 `rerender`，异步结果按每区域一份 `renderSeq` 丢弃过期的那次；token 由宿主经 `setTokensProvider` 注入，store 自己不读 DOM |
 | `src/stores/templateLibraryStore.ts`（47 行） | 模板库内存层：同 `componentLibraryStore`，全局不分 scope，模块级 `inflight` 合并并发加载 |
-| `src/services/canvas/cardDocs.ts`（110 行） | `canvas_cards`（v83）读写：list / create / **内容与位置分两个 UPDATE** / delete |
+| `src/services/canvas/cardDocs.ts`（138 行） | `canvas_cards`（v83 + v88 的 `collapsed`）读写：list / create / **内容、位置、收起态分开 UPDATE** / delete |
+| `src/services/canvas/cardRefs.ts`（126 行） | 引用关系的全部纯计算：`extractCardRefs`（扫一份 doc_json 里的 `cardRef` mark）、`buildRefIndex`（target → 引用它的 source 集合）、`deriveRefEdges`（两端都在画布上才画线）、`findOrphanCollapsed`（收起且无外部入引用）。按 docJson 字符串身份做缓存——打字落库不重扫全画布 |
+| `src/services/canvas/refEdgeGeometry.ts`（63 行） | 引用连线的端点几何（纯函数，连 `Position` 枚举都不引）：`computeRefAnchors` 按两张卡的矩形挑「离得最近的那两条边的中点」，水平分得开走左右、投影重叠才退化成上下 |
 | `src/services/canvas/componentManifest.ts`（112 行） | 组件代码契约的三件纯计算：`parseComponent` 解析说明书、`defaultsOf` 取默认值、`buildComponentSrcdoc` 拼沙箱文档。不碰库不碰 DOM，面板 / 方块 / 测试共用一份口径 |
 | `src/services/canvas/componentLibrary.ts`（95 行） | `canvas_components`（v84）读写；入库前先过 `parseComponent`，坏代码在门口挡下 |
 | `src/services/canvas/componentSample.ts`（55 行） | 组件库面板「填入样例」的内容，同时是解析器测试的正例输入 |
@@ -78,8 +89,9 @@ Notion 式文档流），双击空白就地开写。画布只负责摆放、缩�
 
 ## 数据模型
 
-画布不再有层级——**一个 scope 下就是一排平铺的卡片**，卡片之间没有任何关系；要成结构就往模板
-区域里放，结构由区域的 `slots_json` 记，卡片本身仍然只是卡片。
+画布不再有层级——**一个 scope 下就是一排平铺的卡片**；要成结构就往模板区域里放，结构由区域的
+`slots_json` 记，卡片本身仍然只是卡片。卡片之间唯一的关系是**引用**，而引用没有自己的表：它是
+正文里的一个 TipTap mark，活在 `doc_json` 里（见下方「卡片引用」）。
 
 **`canvas_cards`（v83）** — 一张卡：
 
@@ -89,7 +101,8 @@ Notion 式文档流），双击空白就地开写。画布只负责摆放、缩�
 | `scope_kind` / `scope_id` | 与 `CanvasScope` 同口径（`'book' \| 'project'`）。刻意**不拆成 `book_id`/`project_id` 走 CHECK 锚点**：卡片层不参与簇/节点那套多态锚点不变量，两列一个联合索引就够读 |
 | `x` / `y` | 画布坐标（REAL）。拖动松手单独写这两列 |
 | `title` | 卡头标题，单独成列而不塞进文档：列表 / 检索要能单独读到它，不该为拿一个标题去解析整份文档 |
-| `doc_json` | TipTap `editor.getJSON()` 的序列化原文，**事实源**。服务层只搬运不解析——文档结构属于编辑器 |
+| `doc_json` | TipTap `editor.getJSON()` 的序列化原文，**事实源**。服务层只搬运不解析——文档结构属于编辑器。卡片之间的引用（`cardRef` mark）也在这里面，没有引用表 |
+| `collapsed` | **v88**：收起态（0/1）。收起的卡在画布上没有节点、不参与连线，只能从引用它的卡里点开弹出。收起时不清 `x/y`（旧坐标留着无害，钉回画布时重写） |
 | `created_at` / `updated_at` | 列表按 `created_at` 升序 |
 
 `title` 与 `doc_json` 均 `NOT NULL DEFAULT ''`，空串即「还没写」，读取侧按空文档降级。无外键
@@ -193,8 +206,39 @@ type RawSlot = {
   （略大于面板 300ms 过渡）后关窗，窗口内的 `ResizeObserver` 回调按容器宽度差反向平移视口。
   容器同时给两处用：拖动标记类走 ref，观察者走 state（空画布→建第一张卡时容器才挂上，必须让
   观察者重新接一次）。
-- **zIndex 手动分层**：`zIndexMode="manual"`，区域 `zIndex: 1`、卡片 `zIndex: 3`（槽内卡盖在区域上）；
-  节点还给了 `initialWidth/Height` 准值作白屏防线，首帧就有盒子。
+- **zIndex 手动分层**：`zIndexMode="manual"`，区域 `zIndex: 1`、引用连线 `2`、卡片 `zIndex: 3`
+  （槽内卡盖在区域上）、弹出卡 `9`；节点还给了 `initialWidth/Height` 准值作白屏防线，首帧就有盒子。
+
+### 卡片引用与关联卡
+
+- **引用 = 正文里的一个 mark，没有引用表**：`cardRef { cardId }` 活在 `doc_json` 里，谁引用了谁由内存
+  里整批卡片现扫（`cardRefs.ts`，按 docJson 字符串身份缓存）。连线、孤儿判定、「能不能收起」全部
+  从这份反向索引派生。建表的代价是给编辑器里每次撤销 / 重做都配一份事务同步，远大于扫几十份 JSON。
+- **打引用**：编辑态选中一段文字 → 选区上方浮出「关联卡片」（已带 mark 时变「取消关联」）→
+  `CardRefPicker` 挑一张已有卡，或「新建关联卡片」（选中文字直接当新卡标题，新卡默认 `collapsed`）。
+  浮条与选卡器都活在编辑器之外，所以卡片的「点卡外退编辑」要放它们一马（`modalOpenRef` 守卫 +
+  `[data-card-ref-toolbar]` 白名单）；选区必须在开选卡器**之前**记下来，弹窗一开编辑器就失焦。
+- **点引用的两条路**（`CanvasInner.handleRefClick`）：目标卡**在画布上** → 不弹第二张（同一张卡不该
+  同时有两个身体），`setCenter` 平移过去 + 闪一下描边（`flashCardId` 一次性信号，卡片自己消费）；
+  目标卡**收起了** → 在源卡侧边弹出一张临时卡。悬空引用（目标卡已删）点了不做事——样式上它早就
+  退回普通文字了（只加 `.card-ref-dangling` 类，**不改写文档**：卡有可能是误删后又找回来的）。
+- **弹出卡**：一个临时 RF 节点（`type` 仍是 `writingCard`，`data.popup` 一开就换套卡头），完整复用
+  写作卡片（可编辑、防抖落库），落点是源卡侧边 24px、纵向对齐源卡顶边，右边放不下一整张就往左弹。
+  同一时刻只有一张：在弹出卡里再点引用是**原地换一张**（被换掉的压进返回栈，卡头出「← 返回」），
+  源卡始终不变，所以整条引用链都停在同一个位置，读起来像翻页。卡头不给拖（拖走了下次弹出又回原处）、
+  不给删，只有「← 返回 / 钉到画布 / 关闭」。关闭：点弹出卡之外的任何地方（`pointerdown` 捕获阶段），
+  放行引用文字本身（再点同一处由 store 的 toggle 关）、选区工具条、任何 Dialog。
+- **钉到画布 / 收起**：钉 = `setCardCollapsed(id, false, 弹出位置)`——弹出位置本来就在自由画布坐标系里，
+  原地落位，不进任何区域。收起 = 卡头 hover 出的按钮，**只有存在别的卡引用它时才渲染**（没有入引用，
+  收起了就再也点不开）；卡在槽里时先脱槽再收起（槽位留着一张看不见的卡，模板那边就永远排不进新卡）。
+- **连线**：`deriveRefEdges(cards)` 现算，两端都在画布上（都不 `collapsed`）才画，自引用不画。边是
+  `refEdge`（`selectable:false, focusable:false`），端点不吃 handle 位置而是按两张卡此刻的矩形现算
+  （floating edge，`computeRefAnchors`）——卡片上那两个 1px 全透明的 Handle 只是为了满足 RF「没有
+  handle 就不渲染边」的前置条件。用户拖不出边也删不掉边，**删的只能是引用文字本身**。
+- **孤儿卡**：收起了、又没有任何别的卡引用它——画布上没有节点，也没有入口点开，等于凭空消失。
+  判定时机只有两处：**退出编辑态并存过盘之后**（不是每 800ms 那次防抖——打字途中弹窗会打断输入）
+  与**删卡确认之后**（先按「删掉这张之后」的样子算孤儿，再 `removeCard`）。有孤儿就逐个弹
+  `OrphanCardDialog` 问「放回画布 / 一并删除」，放回的落点优先用它此刻显示的位置，否则视口中央。
 
 ### 布局模板
 
@@ -255,8 +299,10 @@ type RawSlot = {
 
 - **节点对象位置不变就复用缓存**（`cardNodeCacheRef`）：打字每 800ms 落一次库，`cards` 数组随之换
   身份；不缓存的话每轮都造出新节点对象，xyflow 会清掉全画布的测量值反复重测，卡片自己也跟着白重渲。
-- **卡片的 `data` 里只放 `cardId` 与删除回调**，正文与标题的事实源在卡片自己的编辑器里。塞进 `data`
-  会让每次防抖落库都把内容灌回编辑器、光标当场跳回开头。同理，卡片挂载时只从 store 读一次初始值。
+- **卡片的 `data` 里只放 `cardId`、几个布尔量与回调**，正文与标题的事实源在卡片自己的编辑器里。塞进
+  `data` 会让每次防抖落库都把内容灌回编辑器、光标当场跳回开头。同理，卡片挂载时只从 store 读一次
+  初始值。往 `data` 里加新字段（如 `collapsible`）必须同步加进节点缓存的比较条件，否则缓存永远命中、
+  新值送不进画布；回调则必须是稳定引用（`useCallback` + ref），否则缓存永远 miss。
 - **回调走 ref 而不是闭包**：编辑器只在挂载时创建一次，`/` 菜单 handlers 与组件方块 host 若直接传函数，
   首帧闭包会被永久钉死在插件里（后续 setState 全打在旧闭包上）。
 - **scope 用 primitives 做 memo 依赖**：父层 inline 的 scope 对象每帧换身份，直接进依赖数组会反复重载。
@@ -281,6 +327,9 @@ type RawSlot = {
 
 ## 待决项
 
+- **「收起的卡片」没有兜底列表入口**：收起卡只能从引用处点开，画布上没有一处能列出「这个范围里所有
+  收起的卡」；卡头也还没有反向引用入口（「谁引用了我」）。两条都留到引用那条线的第二批。
+- **引用连线只有一种样子**：没有标签、没有方向标注、没有端点编辑，同一对卡之间的多处引用只画一根线。
 - **点卡内容进编辑，光标恒落文末**（`editor.commands.focus('end')`），没有按点击位置定位。
 - **新建卡片不避让**：双击落点就是卡片左上角，与既有卡片重叠也不挪；空画布的按钮固定建在 (0,0)。
 - **媒体方块未做**：`/` 菜单只有文本族，图片 / 音频 / 视频的存储方案未定。
