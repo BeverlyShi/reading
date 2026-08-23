@@ -8,6 +8,7 @@
 export * from './db/index.js';
 export * from './db/node.js';
 export * from './commands/index.js';
+export * from './keychain/index.js';
 export * from './fts/index.js';
 export * from './vector/index.js';
 export * from './paths.js';
