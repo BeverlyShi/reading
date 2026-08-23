@@ -37,15 +37,16 @@ Notion 式文档流），双击空白就地开写。画布只负责摆放、缩�
 | 文件 | 职责 |
 |---|---|
 | `index.tsx`（25 行） | 对外导出 + `ReactFlowProvider` 外壳；用 `scope.kind:scope.id` 作 key，切范围时整树重挂丢弃上一范围的视图态。外层再包一层 ErrorBoundary |
-| `CanvasInner.tsx`（806 行） | 唯一的编排组件：从 `canvasCardStore` + `canvasRegionStore` 取卡片与区域 → 装配 RF 节点（区域父节点 / 槽内子卡 / 自由卡）→ 接住双击建卡、拖动裁决与落库、删卡 / 删区域确认、露出切换、空态；内层再包一层 ErrorBoundary 紧贴 ReactFlow |
+| `CanvasInner.tsx`（870 行） | 唯一的编排组件：从 `canvasCardStore` + `canvasRegionStore` 取卡片与区域 → 装配 RF 节点（区域父节点 / 槽内子卡 / 自由卡）→ 接住双击建卡、拖动裁决与落库、删卡 / 删区域确认、露出切换、空态；内层再包一层 ErrorBoundary 紧贴 ReactFlow |
 | `CanvasErrorBoundary.tsx`（69 行） | class 组件错误边界：`componentDidCatch` 记日志，fallback 是居中卡片 + 「重新加载」按钮（重置状态触发重渲）。两层挂载（index 外壳 + 紧贴 ReactFlow） |
 | `CanvasZoomPill.tsx`（48 行） | 左下竖向视图药丸：放大 / 缩小 / 适应屏幕（BEV-226，替 RF 自带 Controls），颜色全取 `--canvas-*` |
-| `WritingCardNode.tsx`（663 行） | 写作卡片本体：TipTap 编辑器 + 静止/编辑两态 + 卡头标题与删除入口 + 防抖落库 + `/` 菜单与组件方块的宿主；槽内卡还多一层露出三态（`full`/`title`/`dot`）与 hover 上报；引用那条线的宿主也在这里（点引用、选区工具条、选卡器、悬空引用退普通、弹出态的卡头三件套、两个隐藏 Handle）。导出 `WRITING_CARD_WIDTH/HEIGHT`（380/460）、`WRITING_CARD_TITLE_HEIGHT`（48）、`WRITING_CARD_DOT_SIZE`（24） |
+| `WritingCardNode.tsx`（847 行） | 写作卡片本体：TipTap 编辑器 + 静止/编辑两态 + 卡头标题与删除入口 + 防抖落库 + `/` 菜单与组件方块的宿主；槽内卡还多一层露出三态（`full`/`title`/`dot`）与 hover 上报；引用那条线的宿主也在这里（点引用、悬停浮条、选区工具条、选卡器、悬空引用退普通、弹出态的卡头三件套、两个隐藏 Handle）。导出 `WRITING_CARD_WIDTH/HEIGHT`（380/460）、`WRITING_CARD_TITLE_HEIGHT`（48）、`WRITING_CARD_DOT_SIZE`（24） |
 | `SlashMenu.tsx`（246 行） | `/` 方块菜单三合一：`SLASH_ITEMS`（九种基本方块）、`createSlashMenuExtension`（基于 `@tiptap/suggestion` 的扩展）、`SlashMenu` 浮层（portal 到 body 按屏幕坐标 fixed 定位） |
 | `CompBlockNode.tsx`（182 行） | 卡片里的组件方块：atom 块级 TipTap 节点，NodeView 渲沙箱 iframe（`sandbox="allow-scripts"` + `srcdoc`），hover 出「编辑数据 / 删除」工具条 |
 | `ComponentLibraryPanel.tsx`（170 行） | 组件库面板（Dialog）+ 具名导出 `ComponentLibraryEntry`（画布右上工具行那颗按钮）：粘贴代码 → 解析预览 → 入库 → 左栏列表增删 |
 | `ComponentDataForm.tsx`（74 行） | 组件方块的数据表单（Dialog）：按说明书 `fields` 弹一张表单手填，插入前填一次、事后还能改 |
-| `CardRefMark.ts`（38 行） | 引用的 TipTap mark（`cardRef { cardId }`，`inclusive:false`）：`parseHTML` 认 `span[data-card-ref]`，`renderHTML` 出同形状的 span。**mark 自己不管点击**——editable=false 时 ProseMirror 不派发 `handleClick`，点击统一由卡片容器按 `closest('[data-card-ref]')` 处理 |
+| `CardRefMark.ts`（74 行） | 引用的 TipTap mark（`cardRef { cardId }`，`inclusive:false`）：`parseHTML` 认 `span[data-card-ref]`，`renderHTML` 出同形状的 span。**mark 自己不管点击**——editable=false 时 ProseMirror 不派发 `handleClick`，点击统一由卡片容器按 `closest('[data-card-ref]')` 处理。另出 `cardRefRangeAt(doc, pos, cardId)`：由一个文档位置左右扩出「这一处」引用的范围（取消关联只拆手指底下那一处） |
+| `CardRefHoverTip.tsx`（51 行） | 引用文字的悬停浮条：`[目标卡标题] 打开 取消关联`，portal 到 body 按屏幕坐标 fixed，根上 `data-card-ref-tip` 供两处「点外面就收」的监听放行 |
 | `CardRefPicker.tsx`（93 行） | 「关联卡片」选卡器（Dialog）：搜标题挑一张当前范围的已有卡，或「新建关联卡片」。只负责挑哪一张，不碰编辑器、不碰库 |
 | `RefEdge.tsx`（70 行） | 引用连线的边组件：floating edge，端点按两张卡此刻的矩形现算（`computeRefAnchors`）而不是吃 handle 位置；`getBezierPath` + `BaseEdge` + 末端一颗小圆点（不用箭头 marker，保持画面轻） |
 | `OrphanCardDialog.tsx`（61 行） | 孤儿卡对话框：一张收起的卡没有任何入引用了，当面问「放回画布 / 一并删除」。默认动作是放回——保住内容是这里的安全侧 |
@@ -57,7 +58,7 @@ Notion 式文档流），双击空白就地开写。画布只负责摆放、缩�
 | `slotOverlay.ts`（31 行） | 槽位的两个「此刻态」（拖动落点 `drop` / 指针停在哪张槽内卡 `hover`）的 context：`SlotOverlayContext` + `useSlotOverlay(regionId)` |
 | `constants.ts`（19 行） / `types.ts`（11 行） | `NODE_TYPES` 两项（`writingCard` + `layoutRegion`）+ `EDGE_TYPES` 一项（`refEdge`）· `ConversationCanvasProps` 只有 `scope` + `readingPanelWidth` |
 | `hooks/useReadingPanelCompensation.ts`（41 行） | BEV-211 翻书不晃：阅读栏宽度一变，按容器宽度变化量反向平移视口，把内容钉在原地 |
-| `canvas.css`（927 行） | 画布专属样式：节点位移过渡（`.canvas-dragging` 时全关）、`.writing-card*` 卡片外观与两态（含 `.writing-card-collapsed` / `.writing-card-dot` / `.writing-card-popup` 弹出卡 / `.writing-card-flash` 平移后的一次高亮）、`.card-ref*` 引用文字与选区工具条、TipTap 内容排版（scoped 到卡内，不引 typography 插件）、`.comp-block*` 方块与工具条、`.tpl-lib-*` 模板库面板、`.tpl-region*` / `.tpl-slot*` / `.tpl-params*` 区域与槽位 |
+| `canvas.css`（979 行） | 画布专属样式：节点位移过渡（`.canvas-dragging` 时全关）、`.writing-card*` 卡片外观与两态（含 `.writing-card-collapsed` / `.writing-card-dot` / `.writing-card-popup` 弹出卡 / `.writing-card-flash` 平移后的一次高亮）、`.card-ref*` 引用文字与选区工具条、TipTap 内容排版（scoped 到卡内，不引 typography 插件）、`.comp-block*` 方块与工具条、`.tpl-lib-*` 模板库面板、`.tpl-region*` / `.tpl-slot*` / `.tpl-params*` 区域与槽位 |
 
 状态与落库：
 
@@ -176,11 +177,14 @@ type RawSlot = {
   「写一张卡片」按钮（判据是 `cards.length === 0 && loadedScopeKey === scopeKey(scope)`，
   否则首次加载会闪一下空态）。新建的卡经 `pendingEditCardId` 挂载即进编辑态。
 - **静止 / 编辑两态与滚轮裁决**（卡片的核心机制，全部围绕「滚轮归谁、拖动归谁」）：
-  静止态 `editable=false`、内容区 `overflow:hidden`、不加 `nowheel` → 滚轮归画布缩放，拖哪都是拖卡；
+  静止态 `editable=false`、内容区 `overflow:hidden`、不加 `nowheel` → 滚轮归画布缩放；
   编辑态 `editable=true`、`overflow-y:auto`、内容区加 `nowheel + nodrag` → 滚轮滚卡内、按住是选文字。
-  **卡头永远不加 `nodrag`**，任何时候都能拖着卡走。进：点内容区；出：`pointerdown` 捕获阶段判
-  「点在卡外」（用 pointerdown 而不是 click——画布的 pane click 会先被 RF 拿去平移），退出即
-  `flushSave` 存一次。
+- **正文只选字、拖卡只认卡头**：full 形态的卡片节点挂 `dragHandle='.writing-card-head'`，正文两态下
+  都能直接划选（还要在 CSS 里把 RF 给每个节点挂的 `user-select:none` 掀掉）；缩略形态（`title`/`dot`）
+  不挂——`dot` 的根本没有 `.writing-card-head`，指过去就成了拖不动的卡，而缩略形态本就没有正文可选。
+  进编辑：正文上 `pointerdown` → `pointerup` 位移 < 4px 且没留下选区才进（划选完松手也会冒一次
+  click，只认 click 会把选区当场吃掉）；出：`pointerdown` 捕获阶段判「点在卡外」（用 pointerdown
+  而不是 click——画布的 pane click 会先被 RF 拿去平移），退出即 `flushSave` 存一次。
 - **`/` 菜单**：九种基本方块（正文 / 小节标题 h2 / 子标题 h3 / 无序列表 / 有序列表 / 待办清单 /
   引文 / 表格 3×3 / 分割线，顺序即分组、不画分组标题），末尾追加「组件库」分组（每次唤起现算，
   入库/删除立刻生效；库为空时给一条置灰提示项，且只在空查询时出现）。浮层 portal 到 `document.body`
@@ -214,10 +218,18 @@ type RawSlot = {
 - **引用 = 正文里的一个 mark，没有引用表**：`cardRef { cardId }` 活在 `doc_json` 里，谁引用了谁由内存
   里整批卡片现扫（`cardRefs.ts`，按 docJson 字符串身份缓存）。连线、孤儿判定、「能不能收起」全部
   从这份反向索引派生。建表的代价是给编辑器里每次撤销 / 重做都配一份事务同步，远大于扫几十份 JSON。
-- **打引用**：编辑态选中一段文字 → 选区上方浮出「关联卡片」（已带 mark 时变「取消关联」）→
-  `CardRefPicker` 挑一张已有卡，或「新建关联卡片」（选中文字直接当新卡标题，新卡默认 `collapsed`）。
-  浮条与选卡器都活在编辑器之外，所以卡片的「点卡外退编辑」要放它们一马（`modalOpenRef` 守卫 +
-  `[data-card-ref-toolbar]` 白名单）；选区必须在开选卡器**之前**记下来，弹窗一开编辑器就失焦。
+- **打引用**：两态下划选一段正文 → 选区上方浮出「关联卡片」（只此一件事，打开 / 取消关联都在悬停
+  浮条上）→ `CardRefPicker` 挑一张已有卡，或「新建关联卡片」（选中文字直接当新卡标题，新卡默认
+  `collapsed`）。选区一律从 **DOM** 上读再用 `posAtDOM` 换算成文档位置：`editable=false` 时只看
+  编辑器自己那份 selection 就永远看不到静止态的划选。浮条与选卡器都活在编辑器之外，所以卡片的
+  「点卡外退编辑」要放它们一马（`modalOpenRef` 守卫 + `[data-card-ref-toolbar]` / `[data-card-ref-tip]`
+  白名单）；选区必须在开选卡器**之前**记下来，弹窗一开选区就没了。
+- **悬停浮条 / 取消关联**：指针停在一处（非悬空）引用上 300ms → 浮出 `[目标卡标题] 打开 取消关联`，
+  移进浮条不收、离开 200ms 后收。「取消关联」只拆掉手指底下那一处 mark（`posAtDOM` 定位 +
+  `cardRefRangeAt` 左右扩），**先 `flushSave` 再通知画布层**——画布层要按「这条引用已经没了」的文档
+  去数目标卡还剩几个入口。`CanvasInner.handleUnlinkRef` 善后：目标卡收起着且这是最后一条来自他卡的
+  入引用 → 当场 `setCardCollapsed(false, 源卡侧边)` 放回画布 + toast「已取消关联，卡片已放回画布」；
+  否则只是少一根线 + toast「已取消关联」。这条路径不进孤儿确认框（已经当场放回，扫不到它）。
 - **点引用的两条路**（`CanvasInner.handleRefClick`）：目标卡**在画布上** → 不弹第二张（同一张卡不该
   同时有两个身体），`setCenter` 平移过去 + 闪一下描边（`flashCardId` 一次性信号，卡片自己消费）；
   目标卡**收起了** → 在源卡侧边弹出一张临时卡。悬空引用（目标卡已删）点了不做事——样式上它早就
@@ -227,7 +239,7 @@ type RawSlot = {
   同一时刻只有一张：在弹出卡里再点引用是**原地换一张**（被换掉的压进返回栈，卡头出「← 返回」），
   源卡始终不变，所以整条引用链都停在同一个位置，读起来像翻页。卡头不给拖（拖走了下次弹出又回原处）、
   不给删，只有「← 返回 / 钉到画布 / 关闭」。关闭：点弹出卡之外的任何地方（`pointerdown` 捕获阶段），
-  放行引用文字本身（再点同一处由 store 的 toggle 关）、选区工具条、任何 Dialog。
+  放行引用文字本身（再点同一处由 store 的 toggle 关）、悬停浮条、选区工具条、任何 Dialog。
 - **钉到画布 / 收起**：钉 = `setCardCollapsed(id, false, 弹出位置)`——弹出位置本来就在自由画布坐标系里，
   原地落位，不进任何区域。收起 = 卡头 hover 出的按钮，**只有存在别的卡引用它时才渲染**（没有入引用，
   收起了就再也点不开）；卡在槽里时先脱槽再收起（槽位留着一张看不见的卡，模板那边就永远排不进新卡）。

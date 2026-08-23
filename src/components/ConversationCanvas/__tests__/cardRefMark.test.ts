@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { CARD_REF_MARK, extractCardRefs } from '@/services/canvas/cardRefs';
-import { CardRefMark } from '../CardRefMark';
+import { CardRefMark, cardRefRangeAt } from '../CardRefMark';
 
 const makeEditor = (content?: string) => new Editor({
   extensions: [StarterKit, CardRefMark],
@@ -58,6 +58,42 @@ describe('cardRef mark', () => {
 
     expect(editor.getText()).toBe('这段');
     expect(extractCardRefs(JSON.stringify(editor.getJSON()))).toEqual([]);
+    editor.destroy();
+  });
+});
+
+/**
+ * 悬停浮条的「取消关联」只拆手指底下那一处：范围由 cardRefRangeAt 从一个文档位置左右扩出来
+ * （批 4）。同一张卡在一句话里引用两回是常事，多拆一处就是把用户的关联抹了。
+ */
+describe('cardRefRangeAt', () => {
+  it('AC-同目标多处：只圈住位置所在的那一处', () => {
+    const editor = makeEditor(
+      '<p>甲<span data-card-ref="c1">前</span>乙<span data-card-ref="c1">后</span></p>',
+    );
+    const doc = editor.state.doc;
+
+    // 文档位置：1=甲, 2=前, 3=乙, 4=后
+    expect(cardRefRangeAt(doc, 2, 'c1')).toEqual({ from: 2, to: 3 });
+    expect(cardRefRangeAt(doc, 4, 'c1')).toEqual({ from: 4, to: 5 });
+    editor.destroy();
+  });
+
+  it('AC-跨 mark：被加粗切开的一处引用仍是完整一段', () => {
+    const editor = makeEditor(
+      '<p><span data-card-ref="c2">前<strong>粗</strong></span></p>',
+    );
+
+    expect(cardRefRangeAt(editor.state.doc, 1, 'c2')).toEqual({ from: 1, to: 3 });
+    editor.destroy();
+  });
+
+  it('AC-认不出：位置上没有这张卡的引用 → null', () => {
+    const editor = makeEditor('<p>甲<span data-card-ref="c3">乙</span></p>');
+    const doc = editor.state.doc;
+
+    expect(cardRefRangeAt(doc, 1, 'c3')).toBeNull();
+    expect(cardRefRangeAt(doc, 2, 'c4')).toBeNull();
     editor.destroy();
   });
 });

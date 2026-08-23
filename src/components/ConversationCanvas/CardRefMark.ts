@@ -12,6 +12,7 @@
  * 点击一律由卡片容器按 `closest('[data-card-ref]')` 处理（见 WritingCardNode）。
  */
 import { Mark, mergeAttributes } from '@tiptap/react';
+import type { Node as PMNode } from '@tiptap/pm/model';
 import { CARD_REF_MARK } from '@/services/canvas/cardRefs';
 
 export const CardRefMark = Mark.create({
@@ -36,3 +37,38 @@ export const CardRefMark = Mark.create({
     return ['span', mergeAttributes(HTMLAttributes, { class: 'card-ref' }), 0];
   },
 });
+
+/**
+ * 某个文档位置上那一处引用的覆盖范围（卡片引用与关联卡 · 批 4）。
+ *
+ * 同一张目标卡可以在一张卡里被引用好几处，悬停浮条上的「取消关联」只该拆掉手指底下那一处——
+ * 所以先用 `view.posAtDOM(span, 0)` 把 DOM 上的 span 换算成文档位置，再由这里沿着该位置
+ * 左右吃掉相邻的同 cardId 文本段（加粗之类的别的 mark 会把一段引用切成好几个 text 节点）。
+ * 位置落在别的地方（文档刚被改过、span 已经不在了）→ null，调用方当没点过。
+ */
+export function cardRefRangeAt(doc: PMNode, pos: number, cardId: string): { from: number; to: number } | null {
+  const at = Math.max(0, Math.min(pos, doc.content.size));
+  const $pos = doc.resolve(at);
+  const pieces: Array<{ from: number; to: number; ref: boolean }> = [];
+  let offset = $pos.start();
+  $pos.parent.forEach(child => {
+    const from = offset;
+    offset += child.nodeSize;
+    pieces.push({
+      from,
+      to: offset,
+      ref: child.marks.some(m => m.type.name === CARD_REF_MARK && m.attrs.cardId === cardId),
+    });
+  });
+
+  // 命中优先按「位置落在这段之内」算；正好压在两段交界上（引用的第一个字）时退一步认右边那段
+  let index = pieces.findIndex(p => p.ref && p.from <= at && at < p.to);
+  if (index < 0) index = pieces.findIndex(p => p.ref && p.from <= at && at <= p.to);
+  if (index < 0) return null;
+
+  let start = index;
+  let end = index;
+  while (start > 0 && pieces[start - 1].ref) start -= 1;
+  while (end < pieces.length - 1 && pieces[end + 1].ref) end += 1;
+  return { from: pieces[start].from, to: pieces[end].to };
+}

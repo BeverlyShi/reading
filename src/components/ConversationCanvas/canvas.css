@@ -132,13 +132,21 @@
   }
 }
 
-/* 内容区：静止态不滚（滚轮归画布缩放），编辑态才滚 */
+/* 内容区：静止态不滚（滚轮归画布缩放），编辑态才滚。
+   user-select 是掀 React Flow 的：它给每个节点挂了 user-select:none，不覆盖掉静止态
+   连一个字都划不动（批 4 起正文只选字、拖卡只认卡头）。 */
 .writing-card-body {
   flex: 1;
   min-height: 0;
   overflow: hidden;
   padding: 10px 14px 16px;
   cursor: text;
+  user-select: text;
+}
+/* 选中高亮：默认那层灰在卡面上几乎看不出来，换成主题色的一层薄底 */
+.writing-card-prose::selection,
+.writing-card-prose ::selection {
+  background: color-mix(in srgb, var(--canvas-accent) 28%, transparent);
 }
 .writing-card-body-editing {
   overflow-y: auto;
@@ -363,6 +371,50 @@
 }
 .card-ref-toolbar-btn:hover {
   background: color-mix(in srgb, var(--canvas-accent) 14%, transparent);
+}
+
+/* 悬停浮条（批 4）：指针停在引用文字上 300ms 浮出来，同选区工具条的定位口径
+   （fixed + 屏幕坐标 + portal 到 body）。看是哪张卡、打开它、或就地拆掉这条引用。 */
+.card-ref-tip {
+  position: fixed;
+  z-index: 60;
+  transform: translateY(calc(-100% - 6px));
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 3px 3px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--canvas-node-bd);
+  background: var(--canvas-node);
+  box-shadow: var(--canvas-shadow);
+}
+.card-ref-tip-title {
+  max-width: 160px;
+  margin-right: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--canvas-title);
+}
+.card-ref-tip-btn {
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--canvas-sum);
+  white-space: nowrap;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.card-ref-tip-btn:hover {
+  color: var(--canvas-title);
+  background: color-mix(in srgb, var(--canvas-accent) 14%, transparent);
+}
+.card-ref-tip-unlink:hover {
+  color: var(--destructive);
+  background: color-mix(in srgb, var(--destructive) 12%, transparent);
 }
 
 /* ── 组件库面板（画布交互重构 · 批 2）──────────────────────────────────────────

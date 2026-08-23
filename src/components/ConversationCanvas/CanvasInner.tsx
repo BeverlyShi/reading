@@ -39,6 +39,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
 import { Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { CanvasErrorBoundary } from './CanvasErrorBoundary';
 import { OrphanCardDialog } from './OrphanCardDialog';
 import { CanvasZoomPill } from './CanvasZoomPill';
@@ -227,6 +228,24 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   }, []);
 
   /**
+   * 弹出 / 放回画布落在源卡的哪一侧：右边放不下一整张卡就往左。两处共用（点引用弹出、
+   * 取消关联后把收起卡放回画布），别各算各的。
+   */
+  const sideBesideCard = useCallback((src: { x: number; y: number; w: number }): 'right' | 'left' => {
+    const rect = wrapperRef.current?.getBoundingClientRect();
+    const rightEdge = flowToScreenPosition({ x: src.x + src.w + POPUP_GAP + WRITING_CARD_WIDTH, y: src.y });
+    return rect && rightEdge.x > rect.right ? 'left' : 'right';
+  }, [flowToScreenPosition]);
+
+  /** 源卡侧边那个落点：纵向对齐源卡顶边，横向留一条 POPUP_GAP 的缝。 */
+  const spotBesideCard = useCallback((
+    src: { x: number; y: number; w: number }, side: 'right' | 'left',
+  ) => ({
+    x: side === 'right' ? src.x + src.w + POPUP_GAP : src.x - WRITING_CARD_WIDTH - POPUP_GAP,
+    y: src.y,
+  }), []);
+
+  /**
    * 点了一处引用。两条路，取决于目标卡此刻在不在画布上：
    *   在画布上 → 不弹第二张（同一张卡不该同时有两个身体），平移过去并闪一下描边；
    *   收起了   → 在源卡侧边弹出一张临时卡。在弹出卡里点引用是「原地换一张」（可 ← 返回）。
@@ -249,11 +268,37 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
     }
     const src = cardAbsBox(sourceCardId);
     if (!src) return;
-    const rect = wrapperRef.current?.getBoundingClientRect();
-    const rightEdge = flowToScreenPosition({ x: src.x + src.w + POPUP_GAP + WRITING_CARD_WIDTH, y: src.y });
-    const side = rect && rightEdge.x > rect.right ? 'left' : 'right';
-    store.openRefPopup({ cardId: targetCardId, sourceCardId, side });
-  }, [cardAbsBox, setCenter, getZoom, flowToScreenPosition]);
+    store.openRefPopup({ cardId: targetCardId, sourceCardId, side: sideBesideCard(src) });
+  }, [cardAbsBox, setCenter, getZoom, sideBesideCard]);
+
+  /**
+   * 悬停浮条上点了「取消关联」（批 4）。卡片那边已经把 mark 去掉并落过库，这里只管善后：
+   * 目标卡是收起的、且这条正是最后一个来自他卡的入口 → 当场放回源卡侧边（不然它就凭空
+   * 消失了）；本来就在画布上的，取消关联只是少一根线。这条路径不再走孤儿确认框——放回
+   * 已经当场做了，findOrphanCollapsed 也就扫不到它。
+   */
+  const handleUnlinkRef = useCallback((targetCardId: string, sourceCardId: string) => {
+    const store = useCanvasCardStore.getState();
+    const open = store.refPopup;
+    const popupAt = popupSpotRef.current;
+    // 拆的正是此刻弹出的那张：先收起弹出卡，别让它悬在画布上没有来路
+    if (open?.cardId === targetCardId) closeRefPopup();
+    const target = store.cards.find(c => c.id === targetCardId);
+    if (!target) return;
+    const sources = buildRefIndex(store.cards).get(targetCardId);
+    const stillLinked = !!sources && [...sources].some(id => id !== targetCardId);
+    if (!target.collapsed || stillLinked) {
+      toast.success('已取消关联');
+      return;
+    }
+    // 源卡自己就是此刻这张弹出卡时它没有画布节点，位置只能按弹出落点算（库里那份 x/y 是旧的）
+    const src = open?.cardId === sourceCardId && popupAt
+      ? { x: popupAt.x, y: popupAt.y, w: WRITING_CARD_WIDTH }
+      : cardAbsBox(sourceCardId);
+    const pos = src ? spotBesideCard(src, sideBesideCard(src)) : undefined;
+    void setCardCollapsed(targetCardId, false, pos);
+    toast.success('已取消关联，卡片已放回画布');
+  }, [cardAbsBox, sideBesideCard, spotBesideCard, setCardCollapsed, closeRefPopup]);
 
   /** 收起一张卡：它在槽里的话先脱槽——槽位留着一张看不见的卡，模板那边就永远排不进新卡了。 */
   const handleRequestCollapse = useCallback((cardId: string) => {
@@ -273,13 +318,10 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
     if (!target || !target.collapsed) return null;
     const src = cardAbsBox(refPopup.sourceCardId);
     if (!src) return null;
-    return {
-      x: refPopup.side === 'right' ? src.x + src.w + POPUP_GAP : src.x - WRITING_CARD_WIDTH - POPUP_GAP,
-      y: src.y,
-    };
+    return spotBesideCard(src, refPopup.side);
     // regions 是 cardAbsBox 隔着 getState 读的那份：区域一挪，槽里那张源卡的绝对坐标就变了
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 落点得跟着区域一起重算
-  }, [refPopup, cards, regions, cardAbsBox]);
+  }, [refPopup, cards, regions, cardAbsBox, spotBesideCard]);
   // 「钉到画布」要的是此刻这个落点，不能吃 useCallback 闭包里的旧值
   const popupSpotRef = useRef(popupSpot);
   popupSpotRef.current = popupSpot;
@@ -294,12 +336,14 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   }, [setCardCollapsed, closeRefPopup]);
 
   // 点弹出卡之外的地方就收起它（同卡片退编辑态的手法：pointerdown 捕获阶段，click 太晚一拍）。
-  // 三处放行：引用文字本身（再点同一处由 store 的 toggle 关）、选区工具条、任何 Dialog。
+  // 四处放行：引用文字本身（再点同一处由 store 的 toggle 关）、悬停浮条、选区工具条、任何 Dialog。
   useEffect(() => {
     if (!refPopup) return;
     const onDown = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest('[data-card-popup], [data-card-ref], [data-card-ref-toolbar], [role=dialog]')) return;
+      if (target?.closest(
+        '[data-card-popup], [data-card-ref], [data-card-ref-tip], [data-card-ref-toolbar], [role=dialog]',
+      )) return;
       closeRefPopup();
     };
     document.addEventListener('pointerdown', onDown, { capture: true });
@@ -394,10 +438,14 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         type: 'writingCard',
         position: { x, y },
         ...(parentId ? { parentId } : {}),
+        // 只有卡头能起拖（批 4）：正文得留给划选文字。缩略形态没有正文可选，整张照旧可拖
+        // ——dot 形态根本没有 .writing-card-head，指过去就成了拖不动的卡。
+        ...(reveal === 'full' ? { dragHandle: '.writing-card-head' } : {}),
         data: {
           cardId: card.id,
           onRequestDelete: handleRequestDeleteCard,
           onRefClick: handleRefClick,
+          onUnlinkRef: handleUnlinkRef,
           onAfterEditExit: handleAfterEditExit,
           collapsible,
           onRequestCollapse: handleRequestCollapse,
@@ -437,6 +485,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         data: {
           cardId: refPopup.cardId,
           onRefClick: handleRefClick,
+          onUnlinkRef: handleUnlinkRef,
           onAfterEditExit: handleAfterEditExit,
           popup: {
             side: refPopup.side,
@@ -473,7 +522,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
     cards, regions, slotCards, refIndex, refPopup, popupSpot,
     handleRequestDeleteCard, handleRequestDeleteRegion, handleRequestReveal,
     handleEditRegionCode, handleCardHover, handleRefClick, handleRequestCollapse,
-    handleAfterEditExit, handlePopupPin, popRefPopup, closeRefPopup,
+    handleUnlinkRef, handleAfterEditExit, handlePopupPin, popRefPopup, closeRefPopup,
   ]);
 
   // 引用连线：从卡片正文里的 mark 现算，两端都在画布上才画（收起卡没有节点）。
