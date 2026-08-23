@@ -516,7 +516,7 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
   return (
     <div
       ref={rootRef}
-      className={`writing-card group${editing ? ' writing-card-editing' : ''}${collapsed ? ' writing-card-collapsed' : ''}${popup ? ' writing-card-popup' : ''}${flashing ? ' writing-card-flash' : ''}`}
+      className={`writing-card group${editing ? ' writing-card-editing' : ''}${collapsed ? ' writing-card-collapsed' : ''}${popup ? ' writing-card-popup nodrag' : ''}${flashing ? ' writing-card-flash' : ''}`}
       style={{ width: WRITING_CARD_WIDTH, height: collapsed ? WRITING_CARD_TITLE_HEIGHT : WRITING_CARD_HEIGHT }}
       data-testid="writing-card"
       {...(popup ? { 'data-card-popup': '' } : {})}

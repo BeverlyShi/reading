@@ -446,7 +446,9 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
             onClose: closeRefPopup,
           },
         },
-        draggable: false,
+        // 不能三个都关：xyflow 对「不可拖 / 不可选 / 不可连」的节点直接给 pointer-events:none，
+        // 卡头的钉 / 关按钮会点穿到画布空白上去。保持 draggable，由卡片根元素整体挂 nodrag 兜住「不给拖」。
+        draggable: true,
         selectable: false,
         connectable: false,
         style: { width: WRITING_CARD_WIDTH, height: WRITING_CARD_HEIGHT },
