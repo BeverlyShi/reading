@@ -348,4 +348,31 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_canvas_regions_scope ON canvas_regions(scope_kind, scope_id);
     `,
   },
+  {
+    // v88: 写作卡片内嵌媒体块的登记表（写作卡片内嵌媒体块 · 批 1）。一行 = 一个落进
+    //  `$APPDATA/canvas_media/blocks/<id>.<ext>` 的文件，卡片正文里的 mediaBlock 方块只存 id，
+    //  路径与 MIME 现算——把 asset URL 写进 doc_json，换台机器就全断了。
+    //
+    //  去重口径是**单卡内按内容哈希**：同一张图在一张卡里插两次只存一份文件（UNIQUE(card_id, hash)
+    //  是这条纪律的硬保障），换张卡各存各的——跨卡共享一份文件就得引用计数，删卡时谁都不敢动手。
+    //
+    //  无外键（沿用 v34/v36/v75/v82/v83 的画布层口径：pool 连接下 PRAGMA foreign_keys 不可靠）：
+    //  卡删了留下的孤儿行由前端挂载时的 gcOrphanCardMedia 扫掉。
+    version: 88,
+    sql: `
+      CREATE TABLE IF NOT EXISTS canvas_card_media (
+        id         TEXT    PRIMARY KEY,
+        card_id    TEXT    NOT NULL,
+        hash       TEXT    NOT NULL,
+        kind       TEXT    NOT NULL,
+        ext        TEXT    NOT NULL,
+        mime       TEXT    NOT NULL DEFAULT '',
+        file_name  TEXT    NOT NULL DEFAULT '',
+        size       INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_canvas_card_media_dedup ON canvas_card_media(card_id, hash);
+      CREATE INDEX IF NOT EXISTS idx_canvas_card_media_card ON canvas_card_media(card_id);
+    `,
+  },
 ];

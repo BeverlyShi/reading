@@ -8,7 +8,9 @@
 > 历史记录段——那些段落讲的全是已经不存在的东西，留着只会误导。
 > 清退之后补进来的是**布局模板**（`canvas-layout-template` 分支批 1-3）：模板区域、槽位、
 > 槽内卡片三态，以及 v85 / v86 两张新表。方案全文见
-> `docs/画布布局模板-实施方案-20260823.md`。
+> `docs/画布布局模板-实施方案-20260823.md`。再往后是**卡内媒体块**（`canvas-media-blocks` 分支）：
+> `/` 菜单多出图片 / 音频 / 视频三项，文件落进 app 数据目录、登记在 v88 的 `canvas_card_media`，
+> 方案全文见 `docs/写作卡片内嵌媒体块-实施方案-20260823.md`。
 
 ## 定位
 
@@ -27,17 +29,18 @@ Notion 式文档流），双击空白就地开写。画布只负责摆放、缩�
 
 ## 在哪里
 
-`src/components/ConversationCanvas/`，共 19 个文件（含 `hooks/` 一个）：
+`src/components/ConversationCanvas/`，共 20 个文件（含 `hooks/` 一个）：
 
 | 文件 | 职责 |
 |---|---|
 | `index.tsx`（25 行） | 对外导出 + `ReactFlowProvider` 外壳；用 `scope.kind:scope.id` 作 key，切范围时整树重挂丢弃上一范围的视图态。外层再包一层 ErrorBoundary |
-| `CanvasInner.tsx`（594 行） | 唯一的编排组件：从 `canvasCardStore` + `canvasRegionStore` 取卡片与区域 → 装配 RF 节点（区域父节点 / 槽内子卡 / 自由卡）→ 接住双击建卡、拖动裁决与落库、删卡 / 删区域确认、露出切换、空态；内层再包一层 ErrorBoundary 紧贴 ReactFlow |
+| `CanvasInner.tsx`（598 行） | 唯一的编排组件：从 `canvasCardStore` + `canvasRegionStore` 取卡片与区域 → 装配 RF 节点（区域父节点 / 槽内子卡 / 自由卡）→ 接住双击建卡、拖动裁决与落库、删卡 / 删区域确认、露出切换、空态；挂载时另起一个 effect 扫一次媒体孤儿登记（`gcOrphanCardMedia`）。内层再包一层 ErrorBoundary 紧贴 ReactFlow |
 | `CanvasErrorBoundary.tsx`（69 行） | class 组件错误边界：`componentDidCatch` 记日志，fallback 是居中卡片 + 「重新加载」按钮（重置状态触发重渲）。两层挂载（index 外壳 + 紧贴 ReactFlow） |
 | `CanvasZoomPill.tsx`（48 行） | 左下竖向视图药丸：放大 / 缩小 / 适应屏幕（BEV-226，替 RF 自带 Controls），颜色全取 `--canvas-*` |
-| `WritingCardNode.tsx`（405 行） | 写作卡片本体：TipTap 编辑器 + 静止/编辑两态 + 卡头标题与删除入口 + 防抖落库 + `/` 菜单与组件方块的宿主；槽内卡还多一层露出三态（`full`/`title`/`dot`）与 hover 上报。导出 `WRITING_CARD_WIDTH/HEIGHT`（380/460）、`WRITING_CARD_TITLE_HEIGHT`（48）、`WRITING_CARD_DOT_SIZE`（24） |
-| `SlashMenu.tsx`（246 行） | `/` 方块菜单三合一：`SLASH_ITEMS`（九种基本方块）、`createSlashMenuExtension`（基于 `@tiptap/suggestion` 的扩展）、`SlashMenu` 浮层（portal 到 body 按屏幕坐标 fixed 定位） |
+| `WritingCardNode.tsx`（414 行） | 写作卡片本体：TipTap 编辑器 + 静止/编辑两态 + 卡头标题与删除入口 + 防抖落库 + `/` 菜单与组件 / 媒体方块的宿主（落库成功后顺手跑一次卡内媒体 GC）；槽内卡还多一层露出三态（`full`/`title`/`dot`）与 hover 上报。导出 `WRITING_CARD_WIDTH/HEIGHT`（380/460）、`WRITING_CARD_TITLE_HEIGHT`（48）、`WRITING_CARD_DOT_SIZE`（24） |
+| `SlashMenu.tsx`（261 行） | `/` 方块菜单三合一：`SLASH_ITEMS`（十二种基本方块，含图片 / 音频 / 视频三个媒体项）、`createSlashMenuExtension`（基于 `@tiptap/suggestion` 的扩展）、`SlashMenu` 浮层（portal 到 body 按屏幕坐标 fixed 定位） |
 | `CompBlockNode.tsx`（182 行） | 卡片里的组件方块：atom 块级 TipTap 节点，NodeView 渲沙箱 iframe（`sandbox="allow-scripts"` + `srcdoc`），hover 出「编辑数据 / 删除」工具条 |
+| `MediaBlockNode.tsx`（229 行） | 卡片里的媒体方块：atom 块级 TipTap 节点，attrs 只有 `mediaId`/`kind`/`ext`/`fileName`，NodeView 现算 asset URL 渲 `<img>` / 原生 `<audio controls>` / `<video controls>`（容器带 `nodrag nowheel`），hover 出「删除」。另导出 `insertMediaBlock(editor, kind, range)` 给 `/` 菜单调 |
 | `ComponentLibraryPanel.tsx`（170 行） | 组件库面板（Dialog）+ 具名导出 `ComponentLibraryEntry`（画布右上工具行那颗按钮）：粘贴代码 → 解析预览 → 入库 → 左栏列表增删 |
 | `ComponentDataForm.tsx`（74 行） | 组件方块的数据表单（Dialog）：按说明书 `fields` 弹一张表单手填，插入前填一次、事后还能改 |
 | `TemplateLibraryPanel.tsx`（361 行） | 模板库面板（Dialog）+ 具名导出 `TemplateLibraryEntry`（右上工具行那颗按钮）：左栏库列表、右栏代码框 + 「填入样例 ▾」+ 防抖解析预览（皮肤文档渲进 `sandbox=""` iframe 等比缩放）+ 入库 / 插到画布。传 `editingRegionId` 就变成「编辑区域代码」模式（应用到区域 / 存为模板） |
@@ -48,7 +51,7 @@ Notion 式文档流），双击空白就地开写。画布只负责摆放、缩�
 | `slotOverlay.ts`（31 行） | 槽位的两个「此刻态」（拖动落点 `drop` / 指针停在哪张槽内卡 `hover`）的 context：`SlotOverlayContext` + `useSlotOverlay(regionId)` |
 | `constants.ts`（13 行） / `types.ts`（11 行） | `NODE_TYPES` 两项：`writingCard` + `layoutRegion` · `ConversationCanvasProps` 只有 `scope` + `readingPanelWidth` |
 | `hooks/useReadingPanelCompensation.ts`（41 行） | BEV-211 翻书不晃：阅读栏宽度一变，按容器宽度变化量反向平移视口，把内容钉在原地 |
-| `canvas.css`（868 行） | 画布专属样式：节点位移过渡（`.canvas-dragging` 时全关）、`.writing-card*` 卡片外观与两态（含 `.writing-card-collapsed` / `.writing-card-dot`）、TipTap 内容排版（scoped 到卡内，不引 typography 插件）、`.comp-block*` 方块与工具条、`.tpl-lib-*` 模板库面板、`.tpl-region*` / `.tpl-slot*` / `.tpl-params*` 区域与槽位 |
+| `canvas.css`（895 行） | 画布专属样式：节点位移过渡（`.canvas-dragging` 时全关）、`.writing-card*` 卡片外观与两态（含 `.writing-card-collapsed` / `.writing-card-dot`）、TipTap 内容排版（scoped 到卡内，不引 typography 插件）、`.comp-block*` / `.media-block*` 方块与工具条、`.tpl-lib-*` 模板库面板、`.tpl-region*` / `.tpl-slot*` / `.tpl-params*` 区域与槽位 |
 
 状态与落库：
 
@@ -59,6 +62,7 @@ Notion 式文档流），双击空白就地开写。画布只负责摆放、缩�
 | `src/stores/canvasRegionStore.ts`（220 行） | 区域内存层：形状同卡片 store（`loadedScopeKey` + `loadSeq` 防串场），但每条区域还挂着**一次渲染结果**（`render`：manifest / placements / size / flat / skinDoc，或 `error`）——库里存的只是输入，骨架要跑用户代码才有。`setSlots` / `setParams` / `updateSource` 改完即 `rerender`，异步结果按每区域一份 `renderSeq` 丢弃过期的那次；token 由宿主经 `setTokensProvider` 注入，store 自己不读 DOM |
 | `src/stores/templateLibraryStore.ts`（47 行） | 模板库内存层：同 `componentLibraryStore`，全局不分 scope，模块级 `inflight` 合并并发加载 |
 | `src/services/canvas/cardDocs.ts`（110 行） | `canvas_cards`（v83）读写：list / create / **内容与位置分两个 UPDATE** / delete |
+| `src/services/canvas/cardMedia.ts`（256 行） | `canvas_card_media`（v88）的登记与回收：白名单 `kindOfExt`/`mimeOfExt`、`pickAndImportCardMedia`（弹选择器 → Rust 拷贝 → 登记，INSERT 失败回滚文件）、`cardMediaSrc`（asset URL，按 key 缓存）、`gcCardMedia` / `gcOrphanCardMedia` 两条回收、`collectMediaIds`（扫文档 JSON 收「还活着」的 mediaId） |
 | `src/services/canvas/componentManifest.ts`（112 行） | 组件代码契约的三件纯计算：`parseComponent` 解析说明书、`defaultsOf` 取默认值、`buildComponentSrcdoc` 拼沙箱文档。不碰库不碰 DOM，面板 / 方块 / 测试共用一份口径 |
 | `src/services/canvas/componentLibrary.ts`（95 行） | `canvas_components`（v84）读写；入库前先过 `parseComponent`，坏代码在门口挡下 |
 | `src/services/canvas/componentSample.ts`（55 行） | 组件库面板「填入样例」的内容，同时是解析器测试的正例输入 |
@@ -168,8 +172,9 @@ type RawSlot = {
   **卡头永远不加 `nodrag`**，任何时候都能拖着卡走。进：点内容区；出：`pointerdown` 捕获阶段判
   「点在卡外」（用 pointerdown 而不是 click——画布的 pane click 会先被 RF 拿去平移），退出即
   `flushSave` 存一次。
-- **`/` 菜单**：九种基本方块（正文 / 小节标题 h2 / 子标题 h3 / 无序列表 / 有序列表 / 待办清单 /
-  引文 / 表格 3×3 / 分割线，顺序即分组、不画分组标题），末尾追加「组件库」分组（每次唤起现算，
+- **`/` 菜单**：十二种基本方块（正文 / 小节标题 h2 / 子标题 h3 / 无序列表 / 有序列表 / 待办清单 /
+  引文 / **图片 / 音频 / 视频** / 表格 3×3 / 分割线，顺序即分组、不画分组标题；三个媒体项插在引文与
+  表格之间，和其余九项一样不带图标），末尾追加「组件库」分组（每次唤起现算，
   入库/删除立刻生效；库为空时给一条置灰提示项，且只在空查询时出现）。浮层 portal 到 `document.body`
   按 `clientRect` 的屏幕坐标 fixed 定位——跟着卡片渲会吃画布 transform，一缩放就糊。
   选中索引由卡片持有（↑↓ 在 suggestion 插件那侧被拦下，组件自己收不到）。
@@ -251,6 +256,32 @@ type RawSlot = {
 - **图例只在标题落库时重渲**：带 `secondary` 的模板要拿槽内卡的标题列目录，画布按「区域内所有卡标题
   拼成的签名」判变化，跟的是 store 里的标题（卡片打字每 800ms 才落一次库），不跟每一次按键。
 
+### 媒体块与登记表
+
+- **文件落进 app 数据目录，正文里只留一个 id**：`/` 菜单选图片 / 音频 / 视频 → 系统文件选择器 →
+  Rust 把文件拷进 `$APPDATA/canvas_media/blocks/<mediaId>.<ext>`（`mediaId` = `crypto.randomUUID()`）。
+  TipTap 的 `mediaBlock` 是 atom 块，attrs 只有 `mediaId` / `kind` / `ext` / `fileName`——**不存路径、
+  不存 asset URL**：那是运行时按 app 数据目录现算的（`convertFileSrc`，结果按 key 缓存），写进
+  `doc_json` 换台机器或换个 app 目录就全断。`tauri.conf.json` 的 `assetProtocol.scope` 因此放行
+  `$APPDATA/canvas_media/**`。
+- **插入是异步的**：文件选择器 + 拷贝 + 哈希跑完才知道 `mediaId`，所以 `insertMediaBlock` 命令本身
+  立刻返回 true，真正的插入落在 promise 里，位置用当场记下的快照 pos（用户等选择器时还能继续打字，
+  插入前要夹回文档尾防越界），插完在方块后补一个空段落让光标有处可落（同组件方块）。取消不插，
+  失败走 toast。
+- **`canvas_card_media`（v88）= 登记表**：`id`（即 mediaId）/ `card_id` / `hash`（sha1 hex）/ `kind` /
+  `ext` / `mime` / `file_name` / `size` / `created_at`，`UNIQUE(card_id, hash)` + 一条 `(card_id)` 索引。
+  **去重按内容哈希、范围是单张卡**：导入前把该卡已有的 hash 交给 Rust，命中就直接复用旧登记行、
+  一个字节都不拷；不同卡各存各的——一张卡里的文件不该因为别的卡删了就跟着消失。单文件上限
+  **500 MB**，超限在 Rust 侧就拒了，不拷。登记 INSERT 失败要把刚拷进去的文件删掉，别在数据目录里留垃圾。
+- **回收两条线，都是「先删行、再删文件」**（行删失败会让已不在正文里的块永远回不来；文件删失败只留个
+  孤儿文件，是可接受的损耗）：① `gcCardMedia`——卡片落库成功后拿 `collectMediaIds(json)` 当「还活着」
+  的名单，登记表里不在名单**且建立超过 10 分钟宽限期**的行才删。**宽限期是刚性的**：TipTap 一次撤销
+  就能把刚删的块还回来，立删等于撤销回来一个空壳。② `gcOrphanCardMedia`——`card_id` 已不在
+  `canvas_cards` 里的行（整张卡被删了），画布挂载时扫一次，吞错。两条在非 Tauri 环境直接返回 0。
+- **原生控件优先**：音视频用 `<audio controls>` / `<video controls>` 不自绘；媒体容器带 `nodrag nowheel`
+  ——否则按住进度条会变成拖走整张卡、滚轮会变成画布缩放。拿不到 URL（非桌面）渲「媒体不可用」、
+  `onError` 渲「文件缺失」，都只坏这一格而不是整张卡（同组件方块的容错口径）。
+
 ## 约束
 
 - **节点对象位置不变就复用缓存**（`cardNodeCacheRef`）：打字每 800ms 落一次库，`cards` 数组随之换
@@ -283,7 +314,9 @@ type RawSlot = {
 
 - **点卡内容进编辑，光标恒落文末**（`editor.commands.focus('end')`），没有按点击位置定位。
 - **新建卡片不避让**：双击落点就是卡片左上角，与既有卡片重叠也不挪；空画布的按钮固定建在 (0,0)。
-- **媒体方块未做**：`/` 菜单只有文本族，图片 / 音频 / 视频的存储方案未定。
+- **媒体块只做到「插入 + 播放」**：没有尺寸调节 / 对齐 / 题注，入口也只有 `/` 菜单的文件选择器
+  （拖进来、粘贴进来都不认）。去重范围钉死在单张卡，同一个文件插进两张卡就是两份；数据目录里若因
+  删文件失败留下孤儿文件，也没有一处「拿登记表反查全盘」的清理。
 - **组件方块 iframe `pointer-events:none` 的取舍**：换来「滚轮/点击穿透给卡片」的一致手感，代价是
   组件内部的按钮、输入一律点不动，数据只能从「编辑数据」表单单向流进去。要不要给某类组件开口子未定。
 - **agent / MCP 往画布写内容的能力随老系统一起下线**（`submit_canvas_change_plan` / `write_article`

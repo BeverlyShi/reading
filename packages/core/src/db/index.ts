@@ -4,4 +4,4 @@
  */
 export type { SqlExecutor, Migration } from './types.js';
 export { MIGRATIONS } from './migrations.js';
-export { migrate } from './migrate.js';
+export { migrate, parseCreateIfNotExistsStatements } from './migrate.js';

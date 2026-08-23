@@ -5,6 +5,7 @@ use tauri::State;
 use tauri_plugin_sql::{DbInstances, DbPool};
 
 mod article_images;
+mod canvas_media;
 mod extension_server;
 pub mod fts;
 mod mcp_endpoint;
@@ -1214,6 +1215,8 @@ pub fn run() {
             extension_server::get_extension_import_token,
             mcp_endpoint::mcp_tool_result,
             article_images::download_article_image,
+            canvas_media::import_card_media,
+            canvas_media::remove_card_media_file,
             transcribe::transcribe_media,
             transcribe::transcribe_remote,
             transcribe::write_transcript_cleanup,

@@ -103,4 +103,65 @@ export async function migrate(db: SqlExecutor): Promise<void> {
       current = m.version;
     }
   }
+
+  await healCreateDrift(db, current);
+}
+
+/**
+ * 从迁移 SQL 里解析出全部 `CREATE TABLE/INDEX IF NOT EXISTS` 语句，返回其中的建表名。
+ * 若 sql 中存在任何非该形态的语句（ALTER/INSERT/UPDATE 等），返回 null——
+ * 表示这批迁移不是「纯建表建索引」，重放不一定幂等，不参与漂移自愈。
+ */
+export function parseCreateIfNotExistsStatements(sql: string): { tables: string[] } | null {
+  const withoutComments = sql.replace(/--[^\n]*/g, '');
+  const statements = withoutComments
+    .split(';')
+    .map(s => s.trim())
+    .filter(s => s.length > 0);
+
+  if (statements.length === 0) return null;
+
+  const tables: string[] = [];
+  for (const stmt of statements) {
+    const table = /^CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([A-Za-z_][A-Za-z0-9_]*)\b/i.exec(stmt);
+    if (table) {
+      tables.push(table[1]);
+      continue;
+    }
+    const index =
+      /^CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+[A-Za-z_][A-Za-z0-9_]*\s+ON\s+[A-Za-z_][A-Za-z0-9_]*\b/i.exec(stmt);
+    if (!index) return null;
+  }
+  return { tables };
+}
+
+/**
+ * 结构漂移自愈：多条开发分支共用同一个开发库时，甲分支先把 schema_version 推到 N，
+ * 乙分支上的 v N 迁移就被主循环的 `m.version > current` 永远跳过——版本号说已经建了，
+ * 表其实从没建出来，运行时一路报 "no such table"。
+ *
+ * 只对**纯 CREATE ... IF NOT EXISTS** 的迁移做补建（整段重放天然幂等），发现建表目标里
+ * 有任何一张缺失就原样重放整段 sql（索引也一并补回来），版本号不动——版本本来就没错，
+ * 错的是表。带 ALTER/DML 的迁移不碰：重放不幂等，宁可让它照旧报错。
+ */
+async function healCreateDrift(db: SqlExecutor, current: number): Promise<void> {
+  for (const m of MIGRATIONS) {
+    if (m.version > current) continue;
+
+    const created = parseCreateIfNotExistsStatements(m.sql);
+    // tables 为空 = 这批只建索引，索引依附的表不归它管，交给建表那批去判
+    if (!created || created.tables.length === 0) continue;
+
+    const placeholders = created.tables.map(() => '?').join(', ');
+    const rows = await db.select<Array<{ name: string }>>(
+      `SELECT name FROM sqlite_master WHERE type='table' AND name IN (${placeholders})`,
+      created.tables,
+    );
+    const existing = new Set(rows.map(r => r.name));
+    const missing = created.tables.filter(t => !existing.has(t));
+    if (missing.length === 0) continue;
+
+    console.warn(`[migrate] v${m.version} 漂移自愈：补建表 ${missing.join(', ')}`);
+    await db.execute(m.sql);
+  }
 }
