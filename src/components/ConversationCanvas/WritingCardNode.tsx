@@ -24,6 +24,7 @@ import TableHeader from '@tiptap/extension-table-header';
 import { Trash2 } from 'lucide-react';
 import { useCanvasCardStore } from '@/stores/canvasCardStore';
 import { useComponentLibraryStore } from '@/stores/componentLibraryStore';
+import type { Reveal } from '@/services/canvas/templateEngine';
 import { defaultsOf, type CanvasComponent } from '@/services/canvasService';
 import { SlashMenu, createSlashMenuExtension, type SlashItem, type SlashMenuHandlers, type SlashMenuState } from './SlashMenu';
 import { COMP_BLOCK_NAME, createCompBlockExtension, type CompBlockHost } from './CompBlockNode';
@@ -31,6 +32,9 @@ import { ComponentDataForm, type ComponentDataFormRequest } from './ComponentDat
 
 export const WRITING_CARD_WIDTH = 380;
 export const WRITING_CARD_HEIGHT = 460;
+/** 露出=title 时只剩卡头；=dot 时收成一个圆点（与引擎的 CARD_METRICS 同口径） */
+export const WRITING_CARD_TITLE_HEIGHT = 48;
+export const WRITING_CARD_DOT_SIZE = 24;
 /** 打字防抖落库间隔：够长到不把 SQLite 打满，够短到切走前多半已经存过 */
 const SAVE_DEBOUNCE_MS = 800;
 
@@ -38,6 +42,19 @@ export interface WritingCardNodeData {
   cardId: string;
   /** 卡头 hover 出的删除入口（二次确认在画布层，同删簇口径） */
   onRequestDelete?: (cardId: string) => void;
+  /**
+   * 露出程度（模板区域的槽位说了算，自由卡片恒 full）：
+   * title 只渲卡头、dot 收成一个圆点，点一下就回到 full（写回 slots_json 的 reveal）。
+   */
+  reveal?: Reveal;
+  /** 这张卡此刻在某个槽位里（拖动 / 删除的裁决口径与自由卡片不同） */
+  inSlot?: boolean;
+  onRequestReveal?: (cardId: string, reveal: Reveal) => void;
+  /**
+   * 指针进出这张卡（只有槽内卡才接）：区域节点与卡片是两个 RF 节点，CSS :hover 隔着
+   * DOM 够不着——槽位工具条要跟着卡片 hover 走，只能由卡片把这一下报回画布再转给区域。
+   */
+  onHoverChange?: (cardId: string, hovering: boolean) => void;
   [key: string]: unknown;
 }
 export type WritingCardRFNode = Node<WritingCardNodeData, 'writingCard'>;
@@ -54,6 +71,7 @@ function parseDoc(docJson: string): JSONContent | undefined {
 
 function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
   const cardId = data.cardId;
+  const reveal: Reveal = data.reveal ?? 'full';
   const saveCardContent = useCanvasCardStore(s => s.saveCardContent);
   const pendingEditCardId = useCanvasCardStore(s => s.pendingEditCardId);
   const consumePendingEdit = useCanvasCardStore(s => s.consumePendingEdit);
@@ -164,6 +182,14 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
     if (editing) editor?.commands.focus('end');
   }, [editor, editing]);
 
+  // 编辑只在 full 态发生：被槽位收成标题 / 圆点时，先把没到点的那次防抖补上再退出
+  useEffect(() => {
+    if (reveal === 'full' || !editing) return;
+    setEditing(false);
+    setTitleEditing(false);
+    flushSave();
+  }, [reveal, editing, flushSave]);
+
   // 新建的卡挂载即进编辑（双击空白建卡 = 就地开始写），一次性信号用后即清
   useEffect(() => {
     if (pendingEditCardId !== cardId) return;
@@ -266,15 +292,51 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
     if (titleEditing) titleRef.current?.select();
   }, [titleEditing]);
 
+  const onHoverChange = data.onHoverChange;
+  const hoverProps = onHoverChange
+    ? {
+      onMouseEnter: () => onHoverChange(cardId, true),
+      onMouseLeave: () => onHoverChange(cardId, false),
+    }
+    : {};
+
+  // 露出=dot：整张卡收成一个圆点，hover 出标题，点一下回到 full（槽位的 reveal 随之写回）
+  if (reveal === 'dot') {
+    return (
+      <div
+        ref={rootRef}
+        className="writing-card-dot"
+        style={{ width: WRITING_CARD_DOT_SIZE, height: WRITING_CARD_DOT_SIZE }}
+        data-testid="writing-card-dot"
+        onClick={() => data.onRequestReveal?.(cardId, 'full')}
+        {...hoverProps}
+      >
+        <span className="writing-card-dot-label">{title || '未命名卡片'}</span>
+      </div>
+    );
+  }
+
+  const collapsed = reveal === 'title';
+
   return (
     <div
       ref={rootRef}
-      className={`writing-card group${editing ? ' writing-card-editing' : ''}`}
-      style={{ width: WRITING_CARD_WIDTH, height: WRITING_CARD_HEIGHT }}
+      className={`writing-card group${editing ? ' writing-card-editing' : ''}${collapsed ? ' writing-card-collapsed' : ''}`}
+      style={{ width: WRITING_CARD_WIDTH, height: collapsed ? WRITING_CARD_TITLE_HEIGHT : WRITING_CARD_HEIGHT }}
       data-testid="writing-card"
+      {...hoverProps}
     >
-      {/* 卡头：始终可拖动整张卡（不加 nodrag）。标题双击进编辑，与画布现有 EditableText 手感一致。 */}
-      <div className="writing-card-head">
+      {/* 卡头：始终可拖动整张卡（不加 nodrag）。标题双击进编辑，与画布现有 EditableText 手感一致。
+          露出=title 时点卡头的空白处（标题与删除之外）= 把卡展回 full。 */}
+      <div
+        className="writing-card-head"
+        onClick={e => {
+          if (!collapsed) return;
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('.writing-card-title, .writing-card-title-input, .writing-card-delete')) return;
+          data.onRequestReveal?.(cardId, 'full');
+        }}
+      >
         {titleEditing ? (
           <input
             ref={titleRef}
@@ -312,17 +374,20 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
         )}
       </div>
 
-      {/* 内容区：编辑态才给 nowheel（滚轮滚卡内）+ nodrag（按住是选文字，不是拖卡） */}
-      <div
-        ref={bodyRef}
-        className={`writing-card-body${editing ? ' nowheel nodrag writing-card-body-editing' : ''}`}
-        onClick={() => { if (!editing) setEditing(true); }}
-      >
-        <EditorContent editor={editor} />
-      </div>
+      {/* 内容区：编辑态才给 nowheel（滚轮滚卡内）+ nodrag（按住是选文字，不是拖卡）。
+          露出=title 时整块不渲——卡只剩 48px 的卡头，正文没有地方放。 */}
+      {!collapsed && (
+        <div
+          ref={bodyRef}
+          className={`writing-card-body${editing ? ' nowheel nodrag writing-card-body-editing' : ''}`}
+          onClick={() => { if (!editing) setEditing(true); }}
+        >
+          <EditorContent editor={editor} />
+        </div>
+      )}
 
       {/* 底部渐隐：只是「下面还有」的暗示，不接指针事件（否则挡住最后一行的点击） */}
-      {overflowing && <div className="writing-card-fade" />}
+      {overflowing && !collapsed && <div className="writing-card-fade" />}
 
       {slash && (
         <SlashMenu items={slash.items} index={slash.index} rect={slash.rect} onPick={handlePickSlashItem} />

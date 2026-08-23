@@ -68,6 +68,14 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
 
 `--canvas-*` 全套变量（18 个）定义在 `src/App.css`，画布内一切颜色必须取自它们，禁止混用全局灰或裸色号。
 
+布局模板的皮肤跑在独立的沙箱 iframe 里，继承不到应用的 `:root`，所以宿主把这套变量的当前值
+读出来注进皮肤文档（`ConversationCanvas/canvasTokens.ts` 的 `CANVAS_TOKEN_NAMES` 就是这份白名单）——
+模板代码里同样只准写 `var(--canvas-*)`，不写裸色号，深色模式才跟得上。区域与槽位的宿主外观也照此办理：
+**模板区域**用 1px 虚线 `--canvas-bd` + `color-mix(--canvas-node 45%)` 的浅底（是「一块地」而不是一张卡）；
+**空槽位**用 1.5px 虚线 `--canvas-bd`，hover / **拖动落点高亮**统一换成实线 `--canvas-accent`
++ `--canvas-accent-soft` 底（落点还额外套一圈 2px accent 描边）。危险动作（删区域 / 删槽位）沿用全局
+`--destructive`，是画布内唯一允许的非 `--canvas-*` 颜色。
+
 ## 2. 字体排印
 
 字体家族：界面 = 系统字体（默认无衬线）；token/数据/代码 = 系统等宽；阅读器正文 = 用户自选，不受本规范约束。
@@ -127,5 +135,5 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
 - ✅ 功能色/类型色 v1.1 定稿（PR #420）
 - ✅ 品牌色统一收官：`--primary` 与 `--ring` 切换为品牌钴蓝（浅 #3457D5 / 深 #6F8BFF，深色 primary 前景配深字）；全库 `text-primary`/`bg-primary` 等 90+ 处随变量自动生效
 - ✅ 3 处 violet 标签（「已钉住」「手动管理」「新」）归入品牌钴蓝淡色用法（`text-brand` + `bg-brand/10~12`）
-- ✅ 字号/圆角/字重存量漂移全量收敛（映射见 §2.1 / §3；例外保留：`rounded-[min(...)]` 动态表达式、`rounded-[inherit]`。原「画布岛屿领地 `rounded-[24px]`」的例外已随老画布退役消失，2026-08-23；画布现在的圆角是写作卡片 14px / 组件方块 10px，写在 `ConversationCanvas/canvas.css` 里）
+- ✅ 字号/圆角/字重存量漂移全量收敛（映射见 §2.1 / §3；例外保留：`rounded-[min(...)]` 动态表达式、`rounded-[inherit]`。原「画布岛屿领地 `rounded-[24px]`」的例外已随老画布退役消失，2026-08-23；画布现在的圆角是写作卡片 14px / 组件方块 10px / 模板区域 20px / 槽位框 14px，写在 `ConversationCanvas/canvas.css` 里）
 - ⏸ 深色模式逐屏走查（暂缓；但新变量的深色值必须同步写入 `.dark`，防止现状退化）
