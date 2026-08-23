@@ -1,0 +1,23 @@
+{
+  "name": "@reading/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "reading-mcp：Reading 的无头 MCP 服务（stdio）。app 关着也能列书、检索、读摘录。",
+  "bin": {
+    "reading-mcp": "./bin/reading-mcp.js"
+  },
+  "scripts": {
+    "smoke": "node smoke-test.mjs",
+    "tsc": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.22.0",
+    "@reading/core": "workspace:*",
+    "tsx": "^4.23.5"
+  },
+  "devDependencies": {
+    "@types/node": "^25.7.0",
+    "typescript": "~5.8.3"
+  }
+}
