@@ -152,9 +152,12 @@ async function importAndInsert(
       { type: 'paragraph' },
     ]).run();
   } catch (e) {
-    // 超限 / 格式不支持 / 非桌面端：都是用户能看懂的原因，直说
+    // 超限 / 格式不支持 / 非桌面端：都是用户能看懂的原因，直说。
+    // Tauri invoke 的拒绝值是**字符串**不是 Error，只认 Error 会把 Rust 侧的真实原因
+    // 吞成一句笼统文案（"no such table" 这类就再也看不见了）。
     console.warn('[mediaBlock] 媒体导入失败', e);
-    toast.error(e instanceof Error ? e.message : '媒体导入失败');
+    const msg = e instanceof Error ? e.message : typeof e === 'string' ? e : '媒体导入失败';
+    toast.error(msg.startsWith('媒体导入失败') ? msg : `媒体导入失败：${msg}`);
   }
 }
 
