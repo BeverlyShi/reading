@@ -1,8 +1,8 @@
 /**
  * testing/inMemoryRegistry.ts — 登记簿的内存替身（非生产）
  *
- * 一份实现供两个消费方：e2e 回归 harness（__tests__/agentPipelineHarness.ts）与 Agent Lab
- * 观测壳（pages/AgentLabPage/labRuntime.ts）。此前两边各写一份，Lab 那份漏了
+ * 供 e2e 回归 harness（__tests__/agentPipelineHarness.ts）使用（Agent Lab 观测壳已随老画布
+ * 系统退役，曾是第二个消费方）。此前两边各写一份，Lab 那份漏了
  * upgradeCandidateSnapshot——漏掉的那件恰好落回生产实现（真 SQLite），Lab 会话在库里没有行，
  * 读页升级必然失败并回落到 registerCandidate 的幂等短路，fetch_url 抓到的全文被静默丢弃。
  * 桩只要缺一件就是这种「表面能跑、语义悄悄换了一套」的失真，所以工厂只有一个。
