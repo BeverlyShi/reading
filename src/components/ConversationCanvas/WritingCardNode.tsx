@@ -26,8 +26,10 @@ import { useCanvasCardStore } from '@/stores/canvasCardStore';
 import { useComponentLibraryStore } from '@/stores/componentLibraryStore';
 import type { Reveal } from '@/services/canvas/templateEngine';
 import { defaultsOf, type CanvasComponent } from '@/services/canvasService';
+import { collectMediaIds, gcCardMedia } from '@/services/canvas/cardMedia';
 import { SlashMenu, createSlashMenuExtension, type SlashItem, type SlashMenuHandlers, type SlashMenuState } from './SlashMenu';
 import { COMP_BLOCK_NAME, createCompBlockExtension, type CompBlockHost } from './CompBlockNode';
+import { createMediaBlockExtension } from './MediaBlockNode';
 import { ComponentDataForm, type ComponentDataFormRequest } from './ComponentDataForm';
 
 export const WRITING_CARD_WIDTH = 380;
@@ -107,6 +109,8 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
   // 否则填到一半编辑器就被收走，插入落不回原来的光标处。
   const compHostRef = useRef<CompBlockHost | null>(null);
   const compBlockExtRef = useRef(createCompBlockExtension(compHostRef));
+  // 媒体方块：去重范围是「单张卡」，cardId 在建扩展时就钉死（编辑器只创建一次）
+  const mediaBlockExtRef = useRef(createMediaBlockExtension({ cardId }));
   const [compForm, setCompForm] = useState<ComponentDataFormRequest | null>(null);
   const compFormRef = useRef<ComponentDataFormRequest | null>(null);
   const openCompForm = useCallback((req: ComponentDataFormRequest | null) => {
@@ -133,6 +137,7 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
       TableCell,
       slashExtRef.current,
       compBlockExtRef.current,
+      mediaBlockExtRef.current,
     ],
     content: parseDoc(initial?.docJson ?? ''),
     editable: false,
@@ -146,7 +151,11 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
       saveTimerRef.current = null;
     }
     if (!editor) return;
-    void saveCardContent(cardId, titleValueRef.current, JSON.stringify(editor.getJSON()));
+    const json = JSON.stringify(editor.getJSON());
+    // 落库成功才回收媒体：正文里删掉的媒体块过了宽限期就连文件一起清（撤销还能救回来的那段时间不动）
+    void saveCardContent(cardId, titleValueRef.current, json)
+      .then(() => gcCardMedia(cardId, collectMediaIds(json)))
+      .catch(() => {});
   }, [editor, cardId, saveCardContent]);
 
   /** 量一次内容是否溢出（挂载后 + 每次改动后）：卡高固定，超了才有渐隐 */

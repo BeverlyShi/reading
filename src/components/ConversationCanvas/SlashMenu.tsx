@@ -2,7 +2,7 @@
  * SlashMenu.tsx — 写作卡片的「/ 方块菜单」（画布交互重构 · 批 1；批 2 接入组件库）
  *
  * 三件事装在一个文件里，因为它们是同一个东西的两半：
- *   ① SLASH_ITEMS：本批支持的方块清单（只做文本族——图片/音频/视频等媒体方块的存储方案未定）；
+ *   ① SLASH_ITEMS：内置方块清单（文本族 + 图片 / 音频 / 视频三个媒体方块）；
  *   ② createSlashMenuExtension：基于 @tiptap/suggestion 的 TipTap 扩展，负责「打了 /」这件事；
  *   ③ SlashMenu：浮层本体。
  *
@@ -20,6 +20,7 @@ import { Extension, type Editor, type Range } from '@tiptap/react';
 import Suggestion, { type SuggestionOptions } from '@tiptap/suggestion';
 import { useComponentLibraryStore } from '@/stores/componentLibraryStore';
 import { fieldsLabel, type CanvasComponent } from '@/services/canvasService';
+import { insertMediaBlock } from './MediaBlockNode';
 
 export interface SlashItem {
   id: string;
@@ -38,7 +39,7 @@ export interface SlashItem {
   group?: string;
 }
 
-/** 分组只体现在清单顺序上（基础 → 列表 → 内容 → 结构），不画分组标题——九项一屏看得完。 */
+/** 分组只体现在清单顺序上（基础 → 列表 → 内容 → 结构），不画分组标题——十几项一屏看得完。 */
 export const SLASH_ITEMS: SlashItem[] = [
   {
     id: 'paragraph', title: '正文', hint: '普通段落', keywords: ['zhengwen', 'text', 'p'],
@@ -67,6 +68,20 @@ export const SLASH_ITEMS: SlashItem[] = [
   {
     id: 'blockquote', title: '引文', hint: '引用别人的话', keywords: ['quote', 'yinwen', 'yinyong'],
     run: (editor, range) => editor.chain().focus().deleteRange(range).toggleBlockquote().run(),
+  },
+  // 三个媒体项不能就地 insertContent：得先弹系统文件选择器、拷完文件才知道 mediaId，
+  // 插入由 MediaBlockNode 的 insertMediaBlock 命令在导入回来后完成（见 MediaBlockNode.tsx）
+  {
+    id: 'image', title: '图片', hint: '插入本地图片', keywords: ['image', 'img', 'picture', 'photo', 'tupian', '照片'],
+    run: (editor, range) => insertMediaBlock(editor, 'image', range),
+  },
+  {
+    id: 'audio', title: '音频', hint: '插入本地音频', keywords: ['audio', 'sound', 'voice', 'yinpin', '声音', '录音'],
+    run: (editor, range) => insertMediaBlock(editor, 'audio', range),
+  },
+  {
+    id: 'video', title: '视频', hint: '插入本地视频', keywords: ['video', 'movie', 'clip', 'shipin', '影片'],
+    run: (editor, range) => insertMediaBlock(editor, 'video', range),
   },
   {
     id: 'table', title: '表格', hint: '3×3 起步，可加删行列', keywords: ['table', 'biaoge'],
