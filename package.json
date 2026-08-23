@@ -10,14 +10,15 @@
     "tauri": "tauri",
     "dev:branch": "bash scripts/dev-branch.sh",
     "sw": "bash scripts/dev-view.sh",
-    "test": "vitest run",
+    "test": "vitest run && pnpm --filter @reading/core test",
     "test:watch": "vitest",
     "eval:investment": "node scripts/run-investment-coverage-evals.mjs",
     "prepare": "git config core.hooksPath .githooks || true",
     "eval:platform": "node --import tsx/esm tools/eval-platform/server.mjs",
     "eval:ui": "vite --config tools/eval-platform/app/vite.config.ts",
     "eval:rag": "node --import tsx/esm scripts/rag-eval.mjs",
-    "agent:dashboard": "node scripts/agentMetricsDashboard.mjs"
+    "agent:dashboard": "node scripts/agentMetricsDashboard.mjs",
+    "tsc": "tsc --noEmit && pnpm --filter @reading/core exec tsc --noEmit"
   },
   "dependencies": {
     "@base-ui/react": "^1.4.1",
@@ -28,6 +29,7 @@
     "@mozilla/readability": "^0.6.0",
     "@radix-ui/react-collapsible": "^1.1.20",
     "@radix-ui/react-tabs": "^1.1.21",
+    "@reading/core": "workspace:*",
     "@tailwindcss/typography": "^0.5.19",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2.7.1",
