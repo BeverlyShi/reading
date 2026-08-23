@@ -1,0 +1,45 @@
+/**
+ * tools/args.ts — 工具入参归一与出参裁剪（从 mcpBridgeService.ts 搬）。
+ *
+ * 模型给的参数什么形状都有：数字写成字符串、snake_case 抄成 camelCase、该给数组给了单值。
+ * 归一在这一层做完，工具函数只面对干净的值。
+ */
+
+import { McpToolError } from './types.js';
+
+/** 单条正文上限：书内 chunk 最长千余字，2000 足够容下整段，又拦得住整本书被拖回去 */
+export const TEXT_MAX_CHARS = 2000;
+
+export function asString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+export function asStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map(asString).map(item => item.trim()).filter(Boolean);
+}
+
+/** 条数：认数字也认数字字符串，缺省/非数字取默认值，越界夹回 [1, max]（同 toolRuntime 的口径） */
+export function countArg(value: unknown, fallback: number, max: number): number {
+  const text = typeof value === 'number' ? value : asString(value).trim();
+  const raw = text === '' ? Number.NaN : Number(text);
+  if (!Number.isFinite(raw)) return fallback;
+  return Math.max(1, Math.min(Math.floor(raw), max));
+}
+
+/** 必填字符串参数：两种写法都收（薄桥用 snake_case，模型偶尔会抄成 camelCase） */
+export function requiredArg(args: Record<string, unknown>, snake: string, camel: string): string {
+  const value = asString(args[snake]).trim() || asString(args[camel]).trim();
+  if (!value) throw new McpToolError(`缺少 ${snake} 参数`);
+  return value;
+}
+
+export function clip(text: string, max = TEXT_MAX_CHARS): string {
+  const trimmed = text.trim();
+  return trimmed.length > max ? `${trimmed.slice(0, max)}…` : trimmed;
+}
+
+export function isoTime(ms: number | undefined): string | undefined {
+  if (!ms || !Number.isFinite(ms)) return undefined;
+  return new Date(ms).toISOString();
+}

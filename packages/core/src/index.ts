@@ -12,4 +12,6 @@ export * from './retrieval/index.js';
 export * from './keychain/index.js';
 export * from './fts/index.js';
 export * from './vector/index.js';
+export * from './refs.js';
+export * from './tools/index.js';
 export * from './paths.js';
