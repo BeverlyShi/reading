@@ -8,6 +8,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { SLASH_ITEMS, componentSlashItems, filterSlashItems } from '../SlashMenu';
+import { clampInsertPos } from '../MediaBlockNode';
 import type { CanvasComponent } from '@/services/canvas/componentLibrary';
 
 const comp = (id: string, name: string, fieldCount = 0): CanvasComponent => ({
@@ -50,5 +51,31 @@ describe('/ 菜单 · 组件库分组', () => {
   it('AC-过滤：搜得到组件名，搜的时候不再露空库提示', () => {
     expect(filterSlashItems('旅行', [comp('c1', '旅行行程')]).map(i => i.title)).toEqual(['旅行行程']);
     expect(filterSlashItems('biao', []).some(i => i.disabled)).toBe(false);
+  });
+});
+
+describe('/ 菜单 · 媒体三项', () => {
+  it('AC-顺序：图片 / 音频 / 视频排在引文之后、表格之前', () => {
+    const ids = SLASH_ITEMS.map(i => i.id);
+
+    expect(ids).toContain('image');
+    expect(ids).toContain('audio');
+    expect(ids).toContain('video');
+    expect(ids.slice(ids.indexOf('blockquote') + 1, ids.indexOf('table')))
+      .toEqual(['image', 'audio', 'video']);
+  });
+
+  it('AC-可搜：中英文关键词都能命中', () => {
+    expect(filterSlashItems('图片').map(i => i.id)).toEqual(['image']);
+    expect(filterSlashItems('photo').map(i => i.id)).toEqual(['image']);
+    expect(filterSlashItems('video').map(i => i.id)).toEqual(['video']);
+  });
+});
+
+describe('媒体方块 · 插入位置', () => {
+  it('AC-越界夹回：等文件选择器时文档被改短，插入点不能落在文档外', () => {
+    expect(clampInsertPos(120, 40)).toBe(40);
+    expect(clampInsertPos(12, 40)).toBe(12);
+    expect(clampInsertPos(-3, 40)).toBe(0);
   });
 });
