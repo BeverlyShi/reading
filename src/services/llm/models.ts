@@ -47,11 +47,8 @@ export type LlmTaskName =
   | 'materialMerge'   // 融合重写：两份同话题材料 → 一份整合材料（canvas/materialMerge）
   | 'articleDraft'    // 大纲 → 文章草稿（articleDraftService，大纲 2.0 阶段 5）：单次长输出，
                        // 用户直读、无自动重试也无下游校验，档位跟质量敏感那批走 pro
-  | 'relation'        // 跨簇关系判定（canvasRelationService）
-  | 'placement'       // 新簇落位（canvasPlacementService）
   | 'dedup'           // 卡片去重（canvasDedupService）
   | 'clusterDedup'    // 簇级去重分类（canvasClusterDedupService）
-  | 'island'          // 分岛聚类（islandGroupingService）
   | 'category'        // 主题分类（lightweightAiService）
   | 'translate'       // 选区翻译（translationService）
   | 'summary'         // Agent V2 滚动摘要（agentV2/summary，BEV-362：套 Schema，flash 足够）
@@ -92,11 +89,8 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   frameworkDims:   { provider: 'deepseek', model: FLASH },
   materialMerge:   { provider: 'deepseek', model: FLASH },
   articleDraft:    { provider: 'deepseek', model: PRO },
-  relation:        { provider: 'deepseek', model: PRO },
-  placement:       { provider: 'deepseek', model: PRO },
   dedup:           { provider: 'deepseek', model: PRO },
   clusterDedup:    { provider: 'deepseek', model: PRO },
-  island:          { provider: 'deepseek', model: PRO },
   category:        { provider: 'deepseek', model: PRO },
   translate:       { provider: 'deepseek', model: FLASH },
   summary:         { provider: 'deepseek', model: FLASH },

@@ -63,20 +63,19 @@ export function CanvasWorkspacePage({
 
   const [project, setProject] = useState<ProjectSummary | null>(null);
   // 阅读 / 聚焦状态与动作（画布导航改版·步骤 5：解耦读与聚焦）
-  const { openBookId, readerOpen, pendingSeekMs, openReader, closeReader, focusBook } = useBookScope(initialBookId);
+  const { openBookId, readerOpen, pendingSeekMs, openReader, closeReader } = useBookScope(initialBookId);
   const readerVisible = readerOpen && !!openBookId;
   // 放大态：阅读栏铺满主体、盖住画布。会话内状态，不落库——关掉阅读栏即复位，
   // 免得下次点书直接铺满、画布不见了让人摸不着头脑。
   const [readerMaximized, setReaderMaximized] = useState(false);
   const closeReaderPanel = useCallback(() => { setReaderMaximized(false); closeReader(); }, [closeReader]);
 
-  // 侧栏点书：换书 / 再点一次同一本（readerSeq 变）→ 召回阅读栏并把画布聚焦挪过去。
+  // 侧栏点书：换书 / 再点一次同一本（readerSeq 变）→ 召回阅读栏。
   // 挂载时也会跑一次，与 useBookScope 的初值同值，幂等。
   useEffect(() => {
     if (!initialBookId) return;
     openReader(initialBookId);
-    focusBook(initialBookId);
-  }, [initialBookId, readerSeq, openReader, focusBook]);
+  }, [initialBookId, readerSeq, openReader]);
   // BEV-218④：转写阅读器命令式句柄——AI 引用点「t:<ms>」时驱动播放器跳播（红线②：用时间）
   const transcriptReaderRef = useRef<TranscriptReaderHandle | null>(null);
   // 阅读面板宽度（用户可拖；落库持久化——进入载入、松手保存，按 readerWidthKey 分镜头）。

@@ -6,57 +6,38 @@ import { useActiveSessionId } from '@/hooks/useActiveSessionId';
 import { deleteAgentConversation } from '@/services/agentV2/appEntry';
 import { activeSessionId, setActiveSessionId } from '@/services/agentV2/session/activeSession';
 import { createSession } from '@/services/agentV2/persistence/sessionStore';
-import { loadSummarizedMessageIds } from '@/services/canvasService';
-import { useCanvasStore } from '@/stores/canvasStore';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { useAgentSessionUiStore } from '@/stores/agentSessionUiStore';
 import { deriveSessionTitle, shouldApplyStreamUpdate } from './sessionUiHelpers';
 import type { ChatAttachment } from './attachments';
 import type { Book } from '@/types/book';
-import type { CanvasScope } from '@/services/canvasService';
-import type { Anchor } from './types';
 import { environmentLabel, type ChatPhase } from './chatUtils';
 import { buildResearchTimeline, countTimelineTools, deriveResearchStage } from './researchTimeline';
 import { useChatScroll } from './hooks/useChatScroll';
 import { useChatStream } from './hooks/useChatStream';
 import { useResumeDelivery } from './hooks/useResumeDelivery';
-import { extractionEntryForDiscussion, extractionEntryForMessage, type OutlineExtractionEntry } from './extractionEntry';
-
-/** 旧提炼入口退役后留下的空实现（见 VM 返回处的注释）。 */
-const noop = (..._args: unknown[]) => {};
 
 /**
  * ChatPanel 容器编排 hook（对齐 #407 ReaderPage 拆分约定）。
- * 持有跨域共享 state/ref（messages/followAnchor/两个消息 ref），
+ * 持有跨域共享 state/ref（messages/消息 ref），
  * 组合 useChatStream → useChatScroll（用 stickRef 打断 stream↔scroll 环），
  * 收口 clearConversation / handleSend / 挂载与镜头 effect，返回视图所需 VM。
- *
- * 大纲 2.0 阶段 4 · 入口切换：「提炼到画布」与「总结讨论」改为发起一次 Agent 提炼任务
- * （extractionEntry 组装载荷 → sendChat → appEntry 冻结进 request）。旧的两段式落卡链路
- * （hooks/useCanvasExtract + extractFlow/landing/placement）仍留在仓库里但**不再被引用**：
- * 要切回旧行为，把下面 runExtraction / requestExtract / handleSummarize 三处换回
- * `const extract = useCanvasExtract({ bookId, bookCtx, canvasScope, messagesRef, anchorByMessageRef })`
- * 并把 VM 里的同名字段接回 extract.* 即可（阶段 5 删除旧链路后本行注释一并作废）。
  */
 export function useChatPanel(props: {
   initialContext: string | null;
-  /** 空主题（无成员书）下缺席——此时会话与画布都锚在项目上，见 bookCtx / canvasScope */
+  /** 空主题（无成员书）下缺席——此时会话锚在项目上，见 bookCtx */
   book?: Book;
   currentChapter: string;
-  canvasScope?: CanvasScope;
   /** 研究范围（多书主题情境）：喂给对话 Agent 做情境感知；缺省 = 单书旧行为 */
   researchScope?: ResearchScope;
 }) {
-  const { initialContext, book, currentChapter, canvasScope, researchScope } = props;
+  const { initialContext, book, currentChapter, researchScope } = props;
 
   // ── 跨域共享 state / ref ──
   const [messages, setMessages] = useState<AIChatMessage[]>([]);
   // 取「前一条提问」等用：避免 useCallback 闭包拿到旧 messages
   const messagesRef = useRef<AIChatMessage[]>([]);
   messagesRef.current = messages;
-  // S5 BEV-132：当前追问锚点（来自画布节点「深入追问」）；发送后绑定到对应回答消息上（仅内存）
-  const [followAnchor, setFollowAnchor] = useState<Anchor | null>(null);
-  const anchorByMessageRef = useRef<Map<string, Anchor>>(new Map());
   // 打断 stream↔scroll 环：sendChat 需要 stickToBottomNow，而它来自后调用的 useChatScroll
   const stickRef = useRef<() => void>(() => {});
   // BEV-141：删除当前会话的二次确认弹窗（多 Session 后语义从「删全部记录」收窄到「删这一个会话」）
@@ -65,8 +46,7 @@ export function useChatPanel(props: {
   const [hasEarlier, setHasEarlier] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
 
-  // 空主题下无锚点书：bookId 留空串，焦点冻结改由 scope.projectId 承担
-  //（focusFor 有 scope 时本就不冻结 currentBook）。会话键与浏览环境无关，见下方 convKey。
+  // 空主题下无锚点书：bookId 留空串。会话键与浏览环境无关，见下方 convKey。
   const bookId = book?.id ?? '';
   const bookCtx = useMemo<BookContext>(() => ({
     bookId,
@@ -90,28 +70,6 @@ export function useChatPanel(props: {
 
   // 全局运行态（悬浮球状态点同源）：面板可能关着，副标题据此与它保持一致
   const runState = useAgentShellStore(s => s.runState);
-  const loadCanvas = useCanvasStore(s => s.loadCanvas);
-  const loadScope = useCanvasStore(s => s.loadScope);
-  const pendingFollowup = useCanvasStore(s => s.pendingFollowup);
-  const consumeFollowup = useCanvasStore(s => s.consumeFollowup);
-  const pendingAgentMessage = useCanvasStore(s => s.pendingAgentMessage);
-  const consumeAgentMessage = useCanvasStore(s => s.consumeAgentMessage);
-
-  // ── 提炼入口态（大纲 2.0 阶段 4）──
-  // 目标研究主题：优先取研究范围里的主题 id（与 appEntry 冻结 focus.currentTopic 同一个值），
-  // 其次是画布镜头。两者都没有 = 纯单书 / 书架页，没有可写入的大纲 → 提炼入口整组降级
-  //（按钮照旧渲染，点了只回一句提示，不发无处落地的任务）。
-  const topicId = researchScope?.projectId ?? (canvasScope?.kind === 'project' ? canvasScope.id : null) ?? null;
-  // 正在提炼的那条回答（同一时间只允许一条，其余入口置灰）
-  const [landingMessageId, setLandingMessageId] = useState<string | null>(null);
-  const [summarizing, setSummarizing] = useState(false);
-  // 本会话内已发起过提炼的消息（历史里的「已提炼」由 MessageBubble 自己查库）
-  const [extractedIds, setExtractedIds] = useState<Set<string>>(new Set());
-  const [extractNotice, setExtractNotice] = useState<{ messageId: string; text: string } | null>(null);
-  // 新链路自己的运行信号（画布顶部「Agent 正在整理大纲…」）：旧链路的 dedupRunning /
-  // pendingPlacementIds / recentClusterId 一个都不碰，见 canvasStore/changeMarks 头注释。
-  const beginOutlineAgentRun = useCanvasStore(s => s.beginOutlineAgentRun);
-  const endOutlineAgentRun = useCanvasStore(s => s.endOutlineAgentRun);
 
   // ── 组合域 hook：stream → scroll ──
 
@@ -161,7 +119,7 @@ export function useChatPanel(props: {
 
   const stream = useChatStream({
     initialContext, bookCtx,
-    followAnchor, setFollowAnchor, anchorByMessageRef, setMessages: setMessagesGuarded, messagesRef,
+    setMessages: setMessagesGuarded, messagesRef,
     stickToBottomNow: () => stickRef.current(),
     onTurnStart: handleTurnStart,
     onTurnSettled: handleTurnSettled,
@@ -174,7 +132,6 @@ export function useChatPanel(props: {
     messages,
     isLoading: stream.isLoading,
     isSearching: stream.isSearching,
-    landingMessageId,
   });
   stickRef.current = scroll.stickToBottomNow;
 
@@ -213,41 +170,6 @@ export function useChatPanel(props: {
     }
   }, [convKey, loadingEarlier, scroll.scrollRef]);
 
-  // 载入画布数据（提炼后入库的簇）。BEV-190：主壳传入 project 镜头时载项目范围，不劫持回 book。
-  // 全局浮层化后面板在书架页也挂着：无镜头无书时不得触发任何画布加载（会把画布 store 清成空）。
-  useEffect(() => {
-    if (canvasScope) void loadScope(canvasScope);
-    else if (bookId) loadCanvas(bookId);
-  }, [bookId, canvasScope, loadCanvas, loadScope]);
-
-  // S5 BEV-132：响应画布节点「深入追问」→ 设为当前锚点（ChatInput 据此显示 chip 并聚焦）
-  useEffect(() => {
-    if (!pendingFollowup) return;
-    setFollowAnchor(pendingFollowup);
-    consumeFollowup();
-  }, [pendingFollowup, consumeFollowup]);
-
-  // 总结边界可视化：最后一条「已作为画布簇来源」的 AI 消息 id（分隔线渲在它之后），
-  // 与 runSummarize('since_last') 的圈定口径同源（loadSummarizedMessageIds 查 DB）。
-  // 依赖 messages.length 而非 messages 本体——流式逐 token 只改内容不改长度，避免逐 token 查库；
-  // extractedIds / summarizing 变化覆盖「提炼完成 / 总结完成」两类边界移动时机
-  //（撤销后的边界回退由撤销入口那边重载画布带出，不再进这条依赖）。
-  const [summaryBoundaryId, setSummaryBoundaryId] = useState<string | null>(null);
-  useEffect(() => {
-    let alive = true;
-    // 无镜头无书（书架页）：提炼动作整体不出，边界线自然也不查
-    if (!canvasScope && !bookId) { setSummaryBoundaryId(null); return; }
-    const aiMsgs = messagesRef.current.filter(m => m.role === 'assistant' && m.content.trim());
-    if (aiMsgs.length === 0) { setSummaryBoundaryId(null); return; }
-    loadSummarizedMessageIds(aiMsgs.map(m => m.id)).then(ids => {
-      if (!alive) return;
-      const last = [...aiMsgs].reverse().find(m => ids.has(m.id));
-      setSummaryBoundaryId(last?.id ?? null);
-    });
-    return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 刻意用 length 代替 messages 本体（见上注释）
-  }, [messages.length, extractedIds, summarizing, canvasScope, bookId]);
-
   // ── 跨域编排 ──
   // 新建会话（§3.2）：只在内存里起一个 id，**不写库**——首条消息发送时才 createSession。
   // 历史加载对不存在的会话返回空，自然落到空状态。
@@ -284,9 +206,6 @@ export function useChatPanel(props: {
 
     // 删的是当前会话（§3.5）：落点 = 最新一条会话；一条不剩就进临时新会话态
     setMessages([]);
-    setExtractedIds(new Set());
-    setExtractNotice(null);
-    setFollowAnchor(null);
     const next = sessions.find(s => s.id !== id);
     if (next) {
       const store = useAgentSessionUiStore.getState();
@@ -317,82 +236,6 @@ export function useChatPanel(props: {
     }
     void stream.sendChat(text, attachments);
   }, [convKey, stream]);
-
-  // 画布快捷入口（「生成文章」）代发的一条用户消息：走与手打完全相同的发送链路，
-  // 能力仍归 agent，按钮只是替用户把话说出来。
-  // 在飞的一轮里 sendChat 会被 isSendingRef 静默吞掉（输入框那边靠 isLoading 置灰兜底），
-  // 这里没有输入框可置灰，只能把信号消费掉并留一行痕，不弹错打断当前那一轮。
-  useEffect(() => {
-    if (!pendingAgentMessage) return;
-    consumeAgentMessage();
-    if (stream.isLoading) {
-      console.warn('[ChatPanel] 当前还有一轮回答在进行中，画布代发的消息已丢弃:', pendingAgentMessage.text);
-      return;
-    }
-    void handleSend(pendingAgentMessage.text);
-  }, [pendingAgentMessage, consumeAgentMessage, stream.isLoading, handleSend]);
-
-  // ── 提炼入口（大纲 2.0 阶段 4）────────────────────────────────────────────────
-  // 两个入口只差「范围谁来圈」（见 extractionEntry），组装完全部汇进同一条发送链路：
-  // sendChat 带 extraction → appEntry 冻结进 AgentRequest → 提炼任务在 Agent 循环里跑完。
-  // 期间画布顶部出「Agent 正在整理大纲…」，跑完重读镜头把新卡与绿标一并带上来。
-  const runExtraction = useCallback(async (entry: OutlineExtractionEntry) => {
-    beginOutlineAgentRun();
-    try {
-      await stream.sendChat(entry.text, [], { extraction: entry.extraction });
-    } finally {
-      endOutlineAgentRun();
-      // 大纲已经改了（写操作不因取消回滚）：无论成败都重读一次，重载顺带刷新变更标记。
-      // 没有 project 镜头就不必读——那种情况下 topicId 也取不到，本函数根本进不来。
-      if (canvasScope) {
-        await loadScope(canvasScope).catch(e => console.warn('[ChatPanel] 提炼后重载画布失败:', e));
-      }
-    }
-  }, [stream, beginOutlineAgentRun, endOutlineAgentRun, canvasScope, loadScope]);
-
-  // 单条回答的「提炼到画布」。同一时间只允许一条：新链路一轮对话就是一次任务，
-  // 现有架构只有一个 controller，并发第二轮会被 sendChat 静默吞掉，不如在入口挡住并说清楚。
-  const requestExtract = useCallback((message: AIChatMessage) => {
-    // 无研究主题（纯散书 / 书架页）时入口本就不渲染（canExtract），这里只是双保险
-    if (!topicId || landingMessageId || summarizing) return;
-    if (stream.isLoading) {
-      setExtractNotice({ messageId: message.id, text: '当前还有一轮回答在进行中，稍后再试' });
-      return;
-    }
-    setExtractNotice(null);
-    setLandingMessageId(message.id);
-    // 连提问一起给：模型据此才知道这条回答在回答什么（取不到就只给回答）
-    const list = messagesRef.current;
-    const idx = list.findIndex(m => m.id === message.id);
-    const prev = idx > 0 ? list[idx - 1] : undefined;
-    const questionId = prev?.role === 'user' ? prev.id : null;
-    void runExtraction(extractionEntryForMessage(topicId, message, questionId))
-      .then(() => setExtractedIds(prev2 => new Set(prev2).add(message.id)))
-      .catch(err => {
-        console.error('[ChatPanel] 发起提炼失败:', err);
-        setExtractNotice({ messageId: message.id, text: `提炼没发起成功${err instanceof Error ? `（${err.message}）` : ''}` });
-      })
-      .finally(() => setLandingMessageId(null));
-  }, [landingMessageId, summarizing, topicId, stream.isLoading, messagesRef, runExtraction]);
-
-  // 头部「总结讨论」= 用户说「总结我们刚才的讨论」（PRD 13.3）：不冻结消息范围，
-  // 上次总结以来的边界交给模型用 read_conversation 自己圈。
-  const handleSummarize = useCallback(async () => {
-    if (!topicId || summarizing || landingMessageId) return;
-    if (stream.isLoading) {
-      toast('当前还有一轮回答在进行中，稍后再试');
-      return;
-    }
-    setSummarizing(true);
-    try {
-      await runExtraction(extractionEntryForDiscussion(topicId));
-    } catch (err) {
-      console.error('[ChatPanel] 发起总结失败:', err);
-      toast(`总结没发起成功${err instanceof Error ? `（${err.message}）` : ''}`);
-    } finally {
-      setSummarizing(false);
-    }
-  }, [summarizing, landingMessageId, topicId, stream.isLoading, runExtraction]);
 
   // 「切了主题还没提问」的临时提示：当前浏览环境已经与时间线上最后一条留痕不同时，
   // 在消息流尾部预告一条同款分隔线。纯内存态、不落库——真正的分隔线由下一条用户消息的
@@ -435,10 +278,9 @@ export function useChatPanel(props: {
 
   return {
     // 数据 / 派生
-    messages, hasMessages, phase, researchToolCount, researchMode, summaryBoundaryId, resumedIds, envNotice,
+    messages, hasMessages, phase, researchToolCount, researchMode, resumedIds, envNotice,
     isLoading: streamingHere, isSearching: stream.isSearching,
     researchTimelines: stream.researchTimelines,
-    anchorByMessageRef, followAnchor, setFollowAnchor,
     // 发送 / 停止 / 重答
     contextText: stream.contextText, handleRemoveContext: stream.handleRemoveContext, handleSend,
     stopGenerating: stream.stopGenerating, regenerateLast: stream.regenerateLast,
@@ -447,20 +289,6 @@ export function useChatPanel(props: {
     handleScroll: scroll.handleScroll, jumpToBottom: scroll.jumpToBottom,
     // 更早历史分页
     hasEarlier, loadingEarlier, loadEarlier,
-    // 提炼 / 总结（新链路）。canExtract：没有研究主题就没有可写入的大纲，两个入口整组不出
-    landingMessageId, extractedIds, extractNotice, canExtract: !!topicId,
-    requestExtract, summarizing, handleSummarize,
-    // 旧链路留在视图契约里的四个入口（阶段 5 随 ChatPanel.tsx 的对应 UI 一起删）：
-    // 「撤销此次」已移到变更结果卡与大纲侧栏（ChangeSet 粒度），覆盖手改的事前确认由执行器的
-    // 风险判定接管（高风险 → 待确认卡），话题切换建议条依赖旧提炼的 embedding 链路。
-    // 三者在新链路下都不再有触发条件，这里给恒定空值让它们静默失效，而不是留半条会误导人的路。
-    extractUndo: null as { messageId: string } | null,
-    handleUndoExtract: noop,
-    suggestSummary: false,
-    setSuggestSummary: noop,
-    pendingReextract: null as AIChatMessage | null,
-    setPendingReextract: noop,
-    handleConfirmReextract: noop,
     // 多 Session
     convKey, runningElsewhere, showRunningPlaceholder, startTempSession, handleDeleteSession,
     // 弹窗
