@@ -1,11 +1,11 @@
 /**
- * migration.v88.test.ts — 写作卡片「收起」列的迁移冒烟（卡片引用与关联卡 · 批 1）
+ * migration.v88.test.ts — 写作卡片媒体登记表的迁移冒烟（写作卡片内嵌媒体块 · 批 1）
  *
  * 骨架同 migration.v84.test.ts：node:sqlite 直接驱动生产迁移代码。覆盖：
- *   AC-加列：canvas_cards 多出 collapsed 列。
- *   AC-默认 0：只给必填列插入的卡，收起位是 0（存量卡都在画布上）。
- *   AC-重放幂等：版本拨回 86 重跑 migrate()（v88 的 ADD COLUMN 会撞 duplicate column），
- *     版本回到最新、存量卡片行不变。
+ *   AC-建表：canvas_card_media 就位、列齐、可写可读。
+ *   AC-默认值：只给必填列也能插入（mime / file_name 空串、size 0）。
+ *   AC-单卡去重：同卡同 hash 插第二条被 UNIQUE 拦下；换张卡照插不误。
+ *   AC-重放幂等：版本拨回 87 重跑 migrate()，版本回到最新、存量行不变。
  */
 import { describe, it, expect } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
@@ -37,58 +37,65 @@ async function version(db: FakeDb): Promise<number> {
   return rows[0]?.version ?? -1;
 }
 
-async function insertCard(db: FakeDb, id: string, extra?: { collapsed: number }) {
-  if (extra) {
+const INSERT = `INSERT INTO canvas_card_media (id, card_id, hash, kind, ext, mime, file_name, size, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+describe('迁移 v88 · 写作卡片媒体登记表', () => {
+  it('AC-建表：列齐、可写可读', async () => {
+    const db = makeDb();
+    await mig(db);
+    expect(await version(db)).toBe(LATEST);
+
+    const cols = await db.select<Array<{ name: string }>>('PRAGMA table_info(canvas_card_media)');
+    expect(cols.map(c => c.name)).toEqual(
+      ['id', 'card_id', 'hash', 'kind', 'ext', 'mime', 'file_name', 'size', 'created_at'],
+    );
+
+    await db.execute(INSERT, ['m-1', 'card-1', 'abc123', 'image', 'png', 'image/png', '截图.png', 4096, 1000]);
+    const [row] = await db.select<Array<{ kind: string; ext: string; mime: string; size: number }>>(
+      'SELECT kind, ext, mime, size FROM canvas_card_media WHERE id = ?', ['m-1'],
+    );
+    expect(row).toEqual({ kind: 'image', ext: 'png', mime: 'image/png', size: 4096 });
+  });
+
+  it('AC-默认值：不给 mime / 文件名 / 大小也能插入', async () => {
+    const db = makeDb();
+    await mig(db);
+
     await db.execute(
-      `INSERT INTO canvas_cards (id, scope_kind, scope_id, x, y, title, doc_json, collapsed, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, 'book', 'bk-1', 10, 20, '术语', '', extra.collapsed, 1000, 1000],
+      'INSERT INTO canvas_card_media (id, card_id, hash, kind, ext, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      ['m-min', 'card-1', 'hash-min', 'audio', 'mp3', 1000],
     );
-    return;
-  }
-  await db.execute(
-    'INSERT INTO canvas_cards (id, scope_kind, scope_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-    [id, 'book', 'bk-1', 1000, 1000],
-  );
-}
-
-describe('迁移 v88 · 写作卡片收起列', () => {
-  it('AC-加列：canvas_cards 有 collapsed，可写可读', async () => {
-    const db = makeDb();
-    await mig(db);
-    expect(await version(db)).toBe(LATEST);
-
-    const cols = await db.select<Array<{ name: string }>>('PRAGMA table_info(canvas_cards)');
-    expect(cols.map(c => c.name)).toContain('collapsed');
-
-    await insertCard(db, 'card-1', { collapsed: 1 });
-    const [row] = await db.select<Array<{ collapsed: number }>>(
-      'SELECT collapsed FROM canvas_cards WHERE id = ?', ['card-1'],
+    const [row] = await db.select<Array<{ mime: string; file_name: string; size: number }>>(
+      'SELECT mime, file_name, size FROM canvas_card_media WHERE id = ?', ['m-min'],
     );
-    expect(row.collapsed).toBe(1);
+    expect(row).toEqual({ mime: '', file_name: '', size: 0 });
   });
 
-  it('AC-默认 0：不给收起位的卡默认在画布上', async () => {
+  it('AC-单卡去重：同卡同 hash 插不进第二条，换张卡照插', async () => {
     const db = makeDb();
     await mig(db);
 
-    await insertCard(db, 'card-min');
-    const [row] = await db.select<Array<{ collapsed: number }>>(
-      'SELECT collapsed FROM canvas_cards WHERE id = ?', ['card-min'],
-    );
-    expect(row.collapsed).toBe(0);
+    await db.execute(INSERT, ['m-a', 'card-1', 'same-hash', 'image', 'png', '', '', 0, 1000]);
+    await expect(
+      db.execute(INSERT, ['m-b', 'card-1', 'same-hash', 'image', 'png', '', '', 0, 1001]),
+    ).rejects.toThrow();
+
+    await db.execute(INSERT, ['m-c', 'card-2', 'same-hash', 'image', 'png', '', '', 0, 1002]);
+    const rows = await db.select<Array<{ id: string }>>('SELECT id FROM canvas_card_media ORDER BY id');
+    expect(rows.map(r => r.id)).toEqual(['m-a', 'm-c']);
   });
 
-  it('AC-重放幂等：版本拨回 86 重放 v88，版本回到最新、卡片行不变', async () => {
+  it('AC-重放幂等：版本拨回 87 重放 v88，版本回到最新、登记行不变', async () => {
     const db = makeDb();
     await mig(db);
-    await insertCard(db, 'card-replay', { collapsed: 1 });
-    const before = await db.select('SELECT * FROM canvas_cards ORDER BY id');
+    await db.execute(INSERT, ['m-replay', 'card-1', 'h', 'video', 'mp4', 'video/mp4', 'a.mp4', 99, 1000]);
+    const before = await db.select('SELECT * FROM canvas_card_media ORDER BY id');
 
-    await db.execute('UPDATE schema_version SET version = 86');
+    await db.execute('UPDATE schema_version SET version = 87');
     await mig(db);
 
     expect(await version(db)).toBe(LATEST);
-    expect(await db.select('SELECT * FROM canvas_cards ORDER BY id')).toEqual(before);
+    expect(await db.select('SELECT * FROM canvas_card_media ORDER BY id')).toEqual(before);
   });
 });

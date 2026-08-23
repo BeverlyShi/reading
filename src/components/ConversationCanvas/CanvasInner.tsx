@@ -30,6 +30,7 @@ import { useCanvasCardStore } from '@/stores/canvasCardStore';
 import { useCanvasRegionStore } from '@/stores/canvasRegionStore';
 import { scopeKey, type CanvasScope } from '@/services/canvasService';
 import { collectSlotCards, slotOps, type Reveal } from '@/services/canvas/templateEngine';
+import { gcOrphanCardMedia } from '@/services/canvas/cardMedia';
 import { buildRefIndex, deriveRefEdges, findOrphanCollapsed } from '@/services/canvas/cardRefs';
 import {
   classifyDrop, hitEmptySlot, sameSlotHit, type DropRegionBox, type SlotHit,
@@ -124,6 +125,9 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   useEffect(() => {
     useCanvasRegionStore.getState().setTokensProvider(readCanvasTokens);
   }, []);
+
+  // 卡整张删掉会留下媒体登记的孤儿行（删卡不经过卡片自己的 GC），画布挂载时扫一次
+  useEffect(() => { void gcOrphanCardMedia().catch(() => {}); }, []);
 
   // 画布自己负责载入：用户可能只开右栏画布、不开左栏对话，不能依赖别处已 load
   useEffect(() => {

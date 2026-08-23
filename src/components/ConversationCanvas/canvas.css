@@ -325,6 +325,56 @@
   color: var(--destructive);
 }
 
+/* ── 媒体方块（图片 / 音频 / 视频）────────────────────────────────────────────
+   与组件方块共用工具条样式（.comp-block-bar / .comp-block-btn），但媒体本体要能点：
+   原生控件的进度条、音量都得接指针事件，容器另加 nodrag nowheel（见 MediaBlockNode）。 */
+.media-block {
+  position: relative;
+  margin: 10px 0;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.media-block-selected {
+  outline: 2px solid color-mix(in srgb, var(--canvas-accent) 55%, transparent);
+  outline-offset: 1px;
+}
+.media-block:hover .media-block-bar {
+  opacity: 1;
+}
+.media-block-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+.media-block-video {
+  display: block;
+  max-width: 100%;
+  border-radius: 8px;
+  background: #000;
+}
+.media-block-audio {
+  display: block;
+  width: 100%;
+}
+.media-block-name {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--canvas-sum);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.media-block-hint {
+  padding: 14px;
+  border: 1px solid var(--canvas-rule);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--canvas-sum) 8%, transparent);
+  font-size: 12px;
+  color: var(--canvas-sum);
+  text-align: center;
+}
+
 /* ── 卡片引用（卡片引用与关联卡 · 批 2）──────────────────────────────────────
    引用是一段带 mark 的正文文字，样式做成「主题色 + 虚线下划线」：比链接轻，
    看得出可点，又不至于把一段话切得七零八落。

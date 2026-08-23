@@ -22,7 +22,7 @@ export interface CardDoc {
   title: string;
   /** TipTap editor.getJSON() 的序列化原文；'' = 空白卡。 */
   docJson: string;
-  /** 收起（v88）：不在画布上长节点，只能从引用它的卡里点开。x/y 保留旧值不清。 */
+  /** 收起（v89）：不在画布上长节点，只能从引用它的卡里点开。x/y 保留旧值不清。 */
   collapsed: boolean;
   createdAt: number;
   updatedAt: number;

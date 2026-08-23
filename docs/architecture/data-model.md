@@ -2,16 +2,17 @@
 
 > 最后核实：2026-08-23（老画布系统整体退役后）· 画布老表（岛/簇/节点/边/大纲/产出物那一族）
 > 前端代码已一行不读不写，表与迁移历史原样保留、只剩 Rust 级联清理会顺手清行；画布现在只用
-> `canvas_cards`（v83，v88 起多一列 `collapsed`）+ `canvas_components`（v84）+ 布局模板的
-> `canvas_templates`（v85）/ `canvas_regions`（v86），详见 [canvas.md](canvas.md)。
+> `canvas_cards`（v83，v89 起多一列 `collapsed`）+ `canvas_components`（v84）+ 布局模板的
+> `canvas_templates`（v85）/ `canvas_regions`（v86）+ 卡内媒体的 `canvas_card_media`（v88），
+> 详见 [canvas.md](canvas.md)。
 > Agent V2 每个任务只使用一个 `agent` operation；`agent_pending_decisions` 是 append-only 迁移历史
 > 保留的 legacy/dead 表，生产链路不再读写。
 > 下方迁移日志仍按当时落地事实记录，不因运行时代码删除而改写历史。
 
 ## 迁移
 
-`MIGRATIONS` 数组，**当前 v88**（v87 被并行分支占号，跳号无害——`migrate()` 按数组顺序执行
-`version > current` 的条目，不要求连续）。定义已按版本段拆到 `src/services/db/schema/*`，由
+`MIGRATIONS` 数组，**当前 v89**（v87 留给并行开发的画布媒体卡片分支，跳号无害——`migrate()` 按
+数组顺序执行 `version > current` 的条目，不要求连续）。定义已按版本段拆到 `src/services/db/schema/*`，由
 `src/services/db/migrations.ts` 顺序拼接；`src/services/db.ts` 原样 re-export（历史 import 路径不变）。
 只追加新条目，禁止改已有版本。WAL 模式 + 忙重试。
 
@@ -66,13 +67,22 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
   互相打架。**卡片归属哪个槽也只由这里记**（`RawSlot.cardId`），`canvas_cards` 一列没加；脱槽 /
   删槽 / 删区域时按最后一次渲染的绝对坐标把卡片 `x/y` 写回去，卡片释放为自由卡而不是被删掉。
   无外键（画布层惯例），不接删主题 / 删书级联。读写在 `src/services/canvas/regions.ts`。
-- **v88**：写作卡片的「收起」位（2026-08-23）——`canvas_cards` 加一列
+- **v88**：写作卡片内嵌媒体块（2026-08-23）——新表 `canvas_card_media`（`id` 即 mediaId / `card_id` /
+  `hash` sha1 hex / `kind` image|audio|video / `ext` / `mime` / `file_name` / `size` / `created_at`），
+  一条 `UNIQUE(card_id, hash)` + 一条 `(card_id)` 索引。这是一张**登记表**：真正的文件躺在
+  `$APPDATA/canvas_media/blocks/<mediaId>.<ext>`，卡片正文的 `mediaBlock` 方块只在 attrs 里存
+  `mediaId`/`kind`/`ext`/`fileName`，路径运行时现算（写进 `doc_json` 换台机器就全断）。
+  `UNIQUE(card_id, hash)` 兜的是**单卡内容去重**——同一张卡插两次同一个文件只存一份，不同卡各存各的。
+  无外键（画布层惯例），但**必须接回收**：文件是真实磁盘占用，孤儿行等于永远删不掉的空间
+  （两条 GC 见 canvas.md「媒体块与登记表」）。读写在 `src/services/canvas/cardMedia.ts`，
+  落盘 / 哈希 / 限长在 Rust `canvas_media.rs`。
+- **v89**：写作卡片的「收起」位（2026-08-23）——`canvas_cards` 加一列
   `collapsed INTEGER NOT NULL DEFAULT 0`。收起的卡不在画布上长节点、不参与连线，只能从引用它的
   卡里点开弹出（用来收纳「被反复引用但不值得占画布位置」的小卡）。收起时**不清 `x/y`**：旧坐标
   留着无害（没有节点就没人读），钉回画布时重写。**谁引用了谁没有引用表**——引用是 `doc_json` 里的
   TipTap mark，反向索引由内存里整批卡片现扫（`src/services/canvas/cardRefs.ts`）；加表等于给编辑器
-  里的每次撤销 / 重做都配一份事务同步，代价远大于扫一遍几十份 JSON。版本号从 86 跳到 88 是因为 87
-  被并行分支 `canvas-media-cards` 占着。
+  里的每次撤销 / 重做都配一份事务同步，代价远大于扫一遍几十份 JSON。版本号让到 89 是因为 87 被并行
+  分支 `canvas-media-cards` 占着、88 被卡内媒体块占着。
 
 ## 现存表（按主题）
 
@@ -82,7 +92,7 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 | 语义分块/向量 | `sentences`、`chapter_chunks`、`paragraph_chunks`、`chunk_embeddings`（1024 维 float32 BLOB）；`cluster_embeddings` **已退役**（观点召回随老画布下线，写入命令 `write_cluster_embeddings_batch` 与检索命令 `search_similar_clusters` 均已删除，只剩级联清理会清行） |
 | 对话/账本（V1） | `ai_conversations`（对话历史，bookId 为会话界）、`chat_evidence`（会话账本证据，v47）、`chat_evidence_conflicts`（会话账本冲突，v47） |
 | Agent V2 上下文层（v50 起，与 V1 隔离） | `agent_conversations`（**= Session**，v70 起带 `title`/`last_active_at`）、`agent_messages`（原始消息，`env` 标识主题/书/书架环境，v71 起带 `scope` 记本轮范围）、`agent_rolling_summaries`（滚动摘要，一 Session 一行）、`agent_tasks`（FrozenTask）、`agent_operations`（幂等 operation log；当前 recovery 只读取 `<taskId>:agent`）、`agent_research_sessions`、`agent_research_state`、`agent_evidence`（Evidence Ledger，引文档案）、`agent_tool_traces`（Tool Trace 缓存，v72，短命草稿纸）、`agent_terminal_states`；`agent_pending_decisions` 物理保留但为 **legacy/dead**，仅兼容历史 schema/清理，不再有生产读写 |
-| 画布（在用） | `canvas_cards`（写作卡片，v83；`collapsed` 列 v88）、`canvas_components`（组件库，v84）、`canvas_templates`（布局模板库，v85）、`canvas_regions`（画布上的模板区域，v86） |
+| 画布（在用） | `canvas_cards`（写作卡片，v83；`collapsed` 列 v89）、`canvas_components`（组件库，v84）、`canvas_templates`（布局模板库，v85）、`canvas_regions`（画布上的模板区域，v86）、`canvas_card_media`（卡内媒体登记，v88） |
 | 画布（**已退役**，见下） | `canvas_clusters`、`canvas_nodes`、`canvas_edges`、`canvas_islands`、`canvas_node_sources`、`canvas_layout`、`canvas_materials`、`canvas_change_sets`、`canvas_change_ops`、`canvas_merge_suggestions`、`canvas_articles`、`cluster_merged_sources`、`cluster_embeddings` |
 | 项目 | `projects`、`project_books`、`project_included_books`；`project_node_overrides`、`project_node_inclusions`、`synthesis_sources` 随老画布一并退役（只剩级联清理读写） |
 | 其他 | `topics`、`transcript_segments`（转写）、`mm_book_status`（处理状态）、`settings` |
@@ -99,7 +109,7 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 
 **废弃字段（BEV-297，停写不删列）**：`canvas_clusters.headline`/`loop_note`、`canvas_nodes.slot`/`order_index`、`canvas_clusters.archetype` 的 `'card'` 哨兵值——**整段已随老画布退役**，无代码再读它们，仅作历史记录保留。
 
-## Rust 命令（src-tauri/src/lib.rs 的 `invoke_handler`，共 22 个）
+## Rust 命令（src-tauri/src/lib.rs 的 `invoke_handler`，共 24 个）
 
 | 类别 | 命令 |
 |---|---|
@@ -110,6 +120,7 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 | 原子移动 | `move_book_to_topic`（BEV-298：books 更新 + 新旧项目成员同步，单事务；前端 `bookService.moveBookToTopic` 仅 invoke） |
 | 抓取/转写 | `zhihu_fetch_run` / `zhihu_fetch_close`、`transcribe::transcribe_media` / `transcribe_remote` / `write_transcript_cleanup` / `allow_media_file` |
 | 对外端口 | `extension_server::get_extension_import_token`（浏览器扩展导入 token）、`mcp_endpoint::mcp_tool_result`（MCP 薄桥：前端把工具执行结果回交 Rust 写回 HTTP 应答） |
+| 卡内媒体 | `canvas_media::import_card_media`（流式 sha1 + 500MB 限长 + 单卡 hash 命中就不拷 + 拷进 `$APPDATA/canvas_media/blocks/`）、`canvas_media::remove_card_media_file`（回收，文件不存在视为成功） |
 | 其他 | `article_images::download_article_image`（图片本地化，须自定义 Referer 故走 Rust）、`preview::preview_git_state` / `preview::preview_switch`（预览 app 切码，DEV） |
 
 **随老画布一并删除**（2026-08-23，不要再引用）：`fork_canvas_node` / `unfork_canvas_node` /
@@ -123,5 +134,5 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 
 - 双锚多态（book_id XOR project_id，CHECK 约束）——老画布表的口径；`canvas_cards`（v83）与 `canvas_regions`（v86）起不再套用，改用 `scope_kind + scope_id` 两列（见 canvas.md）。
 - 删除哲学：「内容随来源走，思考永远留下」——删书软删书锚画布行，项目锚研究产出不动。
-- **无外键表维护**（BEV-244/v32）：画布层一律不加 FK（pool 连接下 `PRAGMA foreign_keys` 不可靠），由应用层级联清理孤儿行；`canvas_node_sources`、`cluster_merged_sources`（v43）的清理现在只剩 Rust 级联删除那一侧（v44 一次性修复过存量孤儿）。`canvas_cards`/`canvas_components`/`canvas_templates`/`canvas_regions` 连级联清理都不接——读取一律按 scope / 全局走，孤儿行永远查不到，无害。
+- **无外键表维护**（BEV-244/v32）：画布层一律不加 FK（pool 连接下 `PRAGMA foreign_keys` 不可靠），由应用层级联清理孤儿行；`canvas_node_sources`、`cluster_merged_sources`（v43）的清理现在只剩 Rust 级联删除那一侧（v44 一次性修复过存量孤儿）。`canvas_cards`/`canvas_components`/`canvas_templates`/`canvas_regions` 连级联清理都不接——读取一律按 scope / 全局走，孤儿行永远查不到，无害。**`canvas_card_media`（v88）是这条口径里唯一的例外**：它挂着数据目录里的真实文件，孤儿行就是永远删不掉的磁盘占用，所以由前端 `gcOrphanCardMedia()` 在画布挂载时按 `card_id NOT IN (SELECT id FROM canvas_cards)` 对账清理。
 - **空岛回收**（2026-07-07，**已随老画布退役**）：`deleteCluster` 删簇后回查 `island_id` 连空岛一并硬删、`deleteEmptyIslands(scope)` 加载时自愈——这两条逻辑随 `canvasService` 老部分一起删除，仅作历史记录保留。

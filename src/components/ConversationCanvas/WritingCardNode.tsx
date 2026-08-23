@@ -34,8 +34,10 @@ import { useComponentLibraryStore } from '@/stores/componentLibraryStore';
 import type { Reveal } from '@/services/canvas/templateEngine';
 import { CARD_REF_MARK } from '@/services/canvas/cardRefs';
 import { defaultsOf, type CanvasComponent } from '@/services/canvasService';
+import { collectMediaIds, gcCardMedia } from '@/services/canvas/cardMedia';
 import { SlashMenu, createSlashMenuExtension, type SlashItem, type SlashMenuHandlers, type SlashMenuState } from './SlashMenu';
 import { COMP_BLOCK_NAME, createCompBlockExtension, type CompBlockHost } from './CompBlockNode';
+import { createMediaBlockExtension } from './MediaBlockNode';
 import { ComponentDataForm, type ComponentDataFormRequest } from './ComponentDataForm';
 import { CardRefMark, cardRefRangeAt } from './CardRefMark';
 import { CardRefHoverTip, type CardRefTipState } from './CardRefHoverTip';
@@ -189,6 +191,8 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
   // 所以方块经 hostRef 把请求交回卡片。
   const compHostRef = useRef<CompBlockHost | null>(null);
   const compBlockExtRef = useRef(createCompBlockExtension(compHostRef));
+  // 媒体方块：去重范围是「单张卡」，cardId 在建扩展时就钉死（编辑器只创建一次）
+  const mediaBlockExtRef = useRef(createMediaBlockExtension({ cardId }));
   const [compForm, setCompForm] = useState<ComponentDataFormRequest | null>(null);
   const openCompForm = useCallback((req: ComponentDataFormRequest | null) => {
     modalOpenRef.current.compForm = req !== null;
@@ -230,6 +234,7 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
       TableCell,
       slashExtRef.current,
       compBlockExtRef.current,
+      mediaBlockExtRef.current,
       CardRefMark,
     ],
     content: parseDoc(initial?.docJson ?? ''),
@@ -246,7 +251,11 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
       saveTimerRef.current = null;
     }
     if (!editor) return;
-    void saveCardContent(cardId, titleValueRef.current, JSON.stringify(editor.getJSON()));
+    const json = JSON.stringify(editor.getJSON());
+    // 落库成功才回收媒体：正文里删掉的媒体块过了宽限期就连文件一起清（撤销还能救回来的那段时间不动）
+    void saveCardContent(cardId, titleValueRef.current, json)
+      .then(() => gcCardMedia(cardId, collectMediaIds(json)))
+      .catch(() => {});
   }, [editor, cardId, saveCardContent]);
 
   /** 量一次内容是否溢出（挂载后 + 每次改动后）：卡高固定，超了才有渐隐 */

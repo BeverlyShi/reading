@@ -349,19 +349,46 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
     `,
   },
   {
-    // v88: 写作卡片的「收起」位（卡片引用与关联卡 · 批 1）。collapsed=1 的卡不在画布上长节点、
+    // v88: 写作卡片内嵌媒体块的登记表（写作卡片内嵌媒体块 · 批 1）。一行 = 一个落进
+    //  `$APPDATA/canvas_media/blocks/<id>.<ext>` 的文件，卡片正文里的 mediaBlock 方块只存 id，
+    //  路径与 MIME 现算——把 asset URL 写进 doc_json，换台机器就全断了。
+    //
+    //  去重口径是**单卡内按内容哈希**：同一张图在一张卡里插两次只存一份文件（UNIQUE(card_id, hash)
+    //  是这条纪律的硬保障），换张卡各存各的——跨卡共享一份文件就得引用计数，删卡时谁都不敢动手。
+    //
+    //  无外键（沿用 v34/v36/v75/v82/v83 的画布层口径：pool 连接下 PRAGMA foreign_keys 不可靠）：
+    //  卡删了留下的孤儿行由前端挂载时的 gcOrphanCardMedia 扫掉。
+    version: 88,
+    sql: `
+      CREATE TABLE IF NOT EXISTS canvas_card_media (
+        id         TEXT    PRIMARY KEY,
+        card_id    TEXT    NOT NULL,
+        hash       TEXT    NOT NULL,
+        kind       TEXT    NOT NULL,
+        ext        TEXT    NOT NULL,
+        mime       TEXT    NOT NULL DEFAULT '',
+        file_name  TEXT    NOT NULL DEFAULT '',
+        size       INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_canvas_card_media_dedup ON canvas_card_media(card_id, hash);
+      CREATE INDEX IF NOT EXISTS idx_canvas_card_media_card ON canvas_card_media(card_id);
+    `,
+  },
+  {
+    // v89: 写作卡片的「收起」位（卡片引用与关联卡 · 批 1）。collapsed=1 的卡不在画布上长节点、
     //  不参与连线，只能从引用它的卡里点开弹出——用来收纳那些「被反复引用但不值得占画布位置」的
     //  小卡（术语、片段、素材）。
     //
-    //  版本号从 86 直接跳到 88：87 被并行分支 canvas-media-cards 占着。migrate() 是按数组顺序
-    //  逐条执行 version > current 的迁移，不要求版本号连续，跳号无害（合入后两条线各自的版本
-    //  都只会被执行一次）。
+    //  版本号让到 89：87 被并行分支 canvas-media-cards 占着，88 被写作卡片内嵌媒体块占着（那条
+    //  已经合入 main，不能改号）。migrate() 是按数组顺序逐条执行 version > current 的迁移，不
+    //  要求版本号连续，跳号无害。
     //
     //  收起时**不清 x/y**：旧坐标留着无害（没有节点就没人读它），钉回画布时按当前视口重写。
     //  另：谁引用了谁没有单独的引用表——引用是 doc_json 里的 TipTap mark，反向索引由内存里
     //  整批卡片现扫（services/canvas/cardRefs.ts）。加表就等于给编辑器里的每次撤销/重做都配一份
     //  事务同步，代价远大于扫一遍几十份 JSON。
-    version: 88,
+    version: 89,
     sql: `ALTER TABLE canvas_cards ADD COLUMN collapsed INTEGER NOT NULL DEFAULT 0;`,
   },
 ];
