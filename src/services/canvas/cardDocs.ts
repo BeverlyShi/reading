@@ -22,6 +22,8 @@ export interface CardDoc {
   title: string;
   /** TipTap editor.getJSON() 的序列化原文；'' = 空白卡。 */
   docJson: string;
+  /** 收起（v88）：不在画布上长节点，只能从引用它的卡里点开。x/y 保留旧值不清。 */
+  collapsed: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -29,6 +31,7 @@ export interface CardDoc {
 interface CardDocRow {
   id: string; scope_kind: string; scope_id: string;
   x: number; y: number; title: string; doc_json: string;
+  collapsed: number;
   created_at: number; updated_at: number;
 }
 
@@ -40,6 +43,7 @@ const toCardDoc = (r: CardDocRow): CardDoc => ({
   y: r.y,
   title: r.title,
   docJson: r.doc_json,
+  collapsed: r.collapsed === 1,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
@@ -60,7 +64,9 @@ export async function listCardDocs(scope: CanvasScope): Promise<CardDoc[]> {
  * 不给默认标题（占位文案由 UI 层的 placeholder 承担，不落库）。
  * 非 Tauri 环境不落库，但仍返回同形状的内存对象供调用方走完流程（同 beginArticleWrite 口径）。
  */
-export async function createCardDoc(input: { scope: CanvasScope; x: number; y: number }): Promise<CardDoc> {
+export async function createCardDoc(
+  input: { scope: CanvasScope; x: number; y: number; collapsed?: boolean },
+): Promise<CardDoc> {
   const now = Date.now();
   const card: CardDoc = {
     id: crypto.randomUUID(),
@@ -69,6 +75,7 @@ export async function createCardDoc(input: { scope: CanvasScope; x: number; y: n
     y: input.y,
     title: '',
     docJson: '',
+    collapsed: input.collapsed ?? false,
     createdAt: now,
     updatedAt: now,
   };
@@ -76,9 +83,12 @@ export async function createCardDoc(input: { scope: CanvasScope; x: number; y: n
   const db = await getDb();
   await execWithRetry(
     db,
-    `INSERT INTO canvas_cards (id, scope_kind, scope_id, x, y, title, doc_json, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [card.id, card.scope.kind, card.scope.id, card.x, card.y, card.title, card.docJson, card.createdAt, card.updatedAt],
+    `INSERT INTO canvas_cards (id, scope_kind, scope_id, x, y, title, doc_json, collapsed, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      card.id, card.scope.kind, card.scope.id, card.x, card.y, card.title, card.docJson,
+      card.collapsed ? 1 : 0, card.createdAt, card.updatedAt,
+    ],
   );
   return card;
 }
@@ -100,6 +110,24 @@ export async function updateCardDocPosition(id: string, x: number, y: number): P
   await execWithRetry(
     db, 'UPDATE canvas_cards SET x = ?, y = ?, updated_at = ? WHERE id = ?', [x, y, Date.now(), id],
   );
+}
+
+/**
+ * 收起 / 钉回画布。给了 pos 就连坐标一起写：钉回画布是「在这个位置重新出现」，落位与状态
+ * 得是一次写入，分两条 UPDATE 会出现「已展开但还在旧坐标」的中间帧。
+ */
+export async function updateCardDocCollapsed(
+  id: string, collapsed: boolean, pos?: { x: number; y: number },
+): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  const sql = pos
+    ? 'UPDATE canvas_cards SET collapsed = ?, x = ?, y = ?, updated_at = ? WHERE id = ?'
+    : 'UPDATE canvas_cards SET collapsed = ?, updated_at = ? WHERE id = ?';
+  const params = pos
+    ? [collapsed ? 1 : 0, pos.x, pos.y, Date.now(), id]
+    : [collapsed ? 1 : 0, Date.now(), id];
+  await execWithRetry(db, sql, params);
 }
 
 /** 硬删一张卡（卡头删除入口，二次确认在 UI 层）。 */
