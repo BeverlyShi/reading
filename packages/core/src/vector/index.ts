@@ -150,6 +150,10 @@ export async function searchSimilarChunks(
 ): Promise<SearchResult> {
   if (queryEmbedding.length === 0) throw new Error('query_embedding 为空');
   if (topK <= 0) return { results: [], skipped: 0 };
+  // 传了章节范围但范围是空的 = 「可搜的章节一个都没有」，命中必然为零。
+  // 不能退化成不带过滤的全书检索——那会静默返回范围外的结果（Rust 侧走的是
+  // `IN ()` 直接 SQL 报错，两边都不会把它当成"不限章节"）。
+  if (chapterChunkIds != null && chapterChunkIds.length === 0) return { results: [], skipped: 0 };
 
   // 与 Rust 侧 serde 的 f64→f32 窄化对齐：前端传来的是 JSON number（f64），
   // 库里存的是 f32，先窄化再算，分数逐位一致。

@@ -168,6 +168,22 @@ describe('searchSimilarChunks', () => {
     db.close();
   });
 
+  it('chapterChunkIds 为空数组时返回零命中，不退化成全书检索', async () => {
+    // 「限定在这些章节里搜，而章节列表是空的」→ 可搜范围为空，命中必然为零。
+    // 退化成不带过滤的全书检索会静默返回范围外的结果（比报错更危险）。
+    const db = await setup();
+    await write(db, 'p1', [1, 0, 0]);
+
+    const r = await searchSimilarChunks(db, {
+      bookId: 'b1',
+      queryEmbedding: [1, 0, 0],
+      topK: 10,
+      chapterChunkIds: [],
+    });
+    expect(r.results).toEqual([]);
+    db.close();
+  });
+
   it('空 query 向量报错', async () => {
     const db = await setup();
     await expect(
