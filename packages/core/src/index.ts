@@ -5,4 +5,6 @@
  * 注意：本入口会拉起 `node:*`（db/node、keychain），浏览器侧请只 import 子路径
  * `@reading/core/db`（纯定义）。
  */
+export * from './db/index.js';
+export * from './db/node.js';
 export * from './paths.js';
