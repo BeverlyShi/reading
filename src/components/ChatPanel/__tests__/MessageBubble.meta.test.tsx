@@ -6,21 +6,6 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MessageBubble } from '../components/MessageBubble';
 import type { AIChatMessage } from '@/services/aiChatService';
 
-// canvasService 走 Tauri SQL，测试里只需要「这条回答没提炼过」
-vi.mock('@/services/canvasService', () => ({
-  isMessageExtracted: () => Promise.resolve(false),
-}));
-
-const BASE = {
-  onExtract: vi.fn(),
-  landing: false,
-  busy: false,
-  justExtracted: false,
-  canUndo: false,
-  onUndo: vi.fn(),
-  notice: null,
-};
-
 // 时间格式化按「是否当天」分叉，把 now 钉在 createdAt 同日，避免日期滚动后断言失效
 beforeAll(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 7, 11, 12, 0) });
@@ -39,13 +24,13 @@ const userMsg = (over: Partial<AIChatMessage> = {}): AIChatMessage => ({
 
 describe('MessageBubble · 用户消息 meta', () => {
   it('带环境时说明「当时浏览」', () => {
-    render(<MessageBubble message={userMsg({ env: '《活着》' })} {...BASE} />);
+    render(<MessageBubble message={userMsg({ env: '《活着》' })} />);
     expect(screen.getByText('你 · 当时浏览 《活着》')).toBeTruthy();
     expect(screen.getByText('10:24')).toBeTruthy();
   });
 
   it('历史消息没有环境时只出「你」+ 时间', () => {
-    render(<MessageBubble message={userMsg()} {...BASE} />);
+    render(<MessageBubble message={userMsg()} />);
     expect(screen.getByText('你')).toBeTruthy();
     expect(screen.getByText('10:24')).toBeTruthy();
   });
@@ -56,7 +41,7 @@ describe('MessageBubble · 在飞的空回答', () => {
 
   it('一字未出时只渲染研究卡，不撑空的正文容器', () => {
     const { container } = render(
-      <MessageBubble message={assistantMsg} {...BASE} streaming researchEvents={[]} />,
+      <MessageBubble message={assistantMsg} streaming researchEvents={[]} />,
     );
 
     expect(screen.getByText('理解问题')).toBeTruthy();
@@ -68,7 +53,6 @@ describe('MessageBubble · 在飞的空回答', () => {
     const { container } = render(
       <MessageBubble
         message={{ ...assistantMsg, content: '核心论点是……' }}
-        {...BASE}
         streaming
         researchEvents={[]}
       />,
@@ -99,7 +83,6 @@ describe('MessageBubble · 引文列表', () => {
             trust: 'trusted',
           }],
         }}
-        {...BASE}
       />,
     );
 
@@ -132,7 +115,6 @@ describe('MessageBubble · 引文列表', () => {
             trust: 'trusted',
           }],
         }}
-        {...BASE}
       />,
     );
 

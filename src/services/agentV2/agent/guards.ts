@@ -10,8 +10,7 @@
  */
 
 import {
-  ACTION_TOOLS, FETCH_URL, IMPORT_TO_BOOKSHELF, READ_OUTLINE, SEARCH_BOOK, SEARCH_WEB,
-  SUBMIT_CANVAS_CHANGE_PLAN, WRITE_ARTICLE,
+  ACTION_TOOLS, FETCH_URL, IMPORT_TO_BOOKSHELF, SEARCH_BOOK, SEARCH_WEB,
 } from './tools';
 import { DEFAULT_AGENT_LIMITS, MAX_IMPORT_CALLS, type AgentLimits } from './limits';
 
@@ -110,27 +109,8 @@ function aliasRangeOf(aliases: string[]): string {
 
 const CLOSURE_SUFFIX = '预算已尽，请基于现有证据作答，允许如实说找不到。';
 
-/**
- * 提炼任务的「最后一次提交机会」文案（PRD 13.8）：预算见底时，如果本轮明明在提炼、
- * 计划却一次都没提交过，硬收口等于把已经做完的判断全部丢掉——用户什么都没得到，
- * 而模型还得如实汇报「本次没有写入任何内容」。这一轮把工具留着，只留给提交。
- */
-const SUBMIT_LIFELINE = '这是本次任务的最后一次工具机会：你还没有提交过变更计划。'
-  + '如果本次提炼已经判断完，现在就调用 submit_canvas_change_plan 把计划一次性提交；'
-  + '还没判断完（或本来就不是提炼任务）就直接作答，不要再调别的工具——'
-  + '不提交就等于本次没有写入任何内容，之后必须如实这么说，不得描述成已完成。';
-
-export interface AgentGuardOptions {
-  /**
-   * 本轮是不是提炼任务（点击「提炼到画布」入口冻结了提炼载荷）。
-   * 对话入口没有这一位，改由「模型自己读过大纲」当判据（见 checkClosure）。
-   */
-  extractionTask?: boolean;
-}
-
 export function createAgentGuards(
   limits: AgentLimits = DEFAULT_AGENT_LIMITS,
-  options: AgentGuardOptions = {},
 ): AgentGuards {
   // dedupKey → 上次该调用登记下来的别名（重复调用时直接指回去，不重新执行）
   const seen = new Map<string, string[]>();
@@ -139,17 +119,8 @@ export function createAgentGuards(
   let importCalls = 0;
   let totalTokens = 0;
   let closureFired = false;
-  // 大纲两件工具的行踪：决定要不要给「最后一次提交机会」
-  let outlineRead = false;
-  let planSubmitted = false;
-  let lifelineUsed = false;
 
   function checkCall(name: string, argsJson: string): AgentGuardEvent | null {
-    // 写工具豁免精确去重（PRD 13.10）：重复提交必须放行到执行器，由它返回
-    // duplicate:true 的幂等回执（同一 planId 直接返回已存在的 ChangeSet，不重复执行）。
-    // 在护栏这一层拦下，模型看到的就是一句「你已经调过了」，而不是回执里的
-    // executed / pending / summary——它既没法照 summary 汇报，也无从知道那份计划到底写没写进去。
-    if (name === SUBMIT_CANVAS_CHANGE_PLAN) return null;
     // 导入的次数上限单独拦：**不进 checkClosure**——收口的语义是「基于已有证据作答」，
     // 为一次导入把整轮对话掐停是另一回事，而且收口只触发一次，混进去会挤掉真正的取材收口。
     // 判据按工具名而不是 ACTION_TOOLS：这条额度是导入自己的，第二件写工具不继承它
@@ -165,17 +136,7 @@ export function createAgentGuards(
     // 动作类与取材类必须分开说。取材类那句「没拿到结果，换个措辞再试」对搜索是正确建议
     // （搜不到就该换关键词），但导入永远不产出证据别名，必然落进那一支——于是护栏实际在
     // 劝模型改个字段再写一次，而它照做的那次是真的又导了一遍。
-    // 动作类内部再按工具名分流：这一档的措辞要指着「重复执行会留下什么后果」说，而各件写工具
-    // 的后果各不相同（书架里多一条重复书 vs 画布上那篇文章被又覆盖一遍）
     if (ACTION_TOOLS.has(name)) {
-      if (name === WRITE_ARTICLE) {
-        return {
-          kind: 'dedup',
-          detail: '这个范围的文章刚才已经生成过了，结果见上一条同一调用的回执，画布上就是那一篇。'
-            + '不要重复生成，也不要改个字段再来一次——同范围重写只会把已经写好的那篇覆盖掉。'
-            + '用户要的是另一个范围就换 islandId，否则直接把上次的结果告诉用户。',
-        };
-      }
       return {
         kind: 'dedup',
         detail: '这次导入已经执行过了，结果见上一条同一调用的结果。'
@@ -196,8 +157,6 @@ export function createAgentGuards(
     // 导入额度只数导入自己（第二件写工具不占这一池，它另有幂等回执兜底）
     else if (name === FETCH_URL) pageReads += 1;
     else if (name === IMPORT_TO_BOOKSHELF) importCalls += 1;
-    else if (name === READ_OUTLINE) outlineRead = true;
-    else if (name === SUBMIT_CANVAS_CHANGE_PLAN) planSubmitted = true;
   }
 
   function addTokens(tokens: number): void {
@@ -229,17 +188,6 @@ export function createAgentGuards(
       };
     }
     if (!event) return null;
-    // 给提交计划留最后一次机会（PRD 13.8）。三个条件缺一不可：
-    //  1. 本轮确实在提炼——点击入口冻结了载荷，或模型自己读过大纲（对话入口唯一可观测的信号）；
-    //  2. 一次都没提交过（提交过就没什么可救的了，重复提交只会拿回同一份幂等回执）；
-    //  3. 后面还有轮次——收口轮之后必须还能再收一次口，否则这一轮调完工具循环就到头，
-    //     答案是空的。round_exhausted 天然落在最后一轮，因此永远走不到这条豁免。
-    // 只给一次：救过一次仍不提交，就是它自己的选择，不能拿预算陪它反复试。
-    const extracting = (options.extractionTask ?? false) || outlineRead;
-    if (extracting && !planSubmitted && !lifelineUsed && round < limits.maxRounds) {
-      lifelineUsed = true;
-      return { ...event, detail: `${event.detail}\n${SUBMIT_LIFELINE}`, toolChoice: 'auto' };
-    }
     closureFired = true;
     return event;
   }

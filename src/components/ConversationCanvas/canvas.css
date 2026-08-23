@@ -3,25 +3,15 @@
  * 颜色一律取 --canvas-* token（design-spec §1.7），禁止裸色号。
  */
 
-/* 边 hover 反馈：命中区已由 edge.interactionWidth 扩到 14px，hover 时线体转钴蓝。
-   React Flow 把 edge.style 写成 path 的内联样式，必须 !important 才能覆盖；
-   限定 .selectable —— 群岛树枝/聚焦枝（selectable:false）不参与反馈。 */
-.react-flow__edge.selectable:hover .react-flow__edge-path {
-  stroke: var(--canvas-accent) !important;
-}
-
-/* 布局位移过渡（PR2）：整理 / 展开收起引发的 reflow 不再瞬移，用户能追踪卡片去向。
-   300ms 标准缓动（design-spec §6），只动 transform（性能红线）。
-   - 拖拽中禁用（RF 给被拖节点挂 .dragging）：跟手优先；
-   - 首挂载不动画（新 DOM 首帧即最终 transform，无起点可过渡）；
-   - 已知取舍：连线端点由 RF 状态直算、不随 CSS 过渡插值 → 动画期间边先行就位 ~300ms。 */
+/* 位移过渡：卡片位置变化不瞬移，用户能追踪去向。300ms 标准缓动（design-spec §6），
+   只动 transform（性能红线）。拖拽中禁用（RF 给被拖节点挂 .dragging，容器挂 canvas-dragging）：跟手优先。 */
 .react-flow__node {
   transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .react-flow__node.dragging {
   transition: none;
 }
-/* 拖动进行中：所有节点过渡关闭（拖岛/簇时成员节点无 .dragging，靠容器标记豁免），跟手优先 */
+/* 拖动进行中：所有节点过渡关闭，跟手优先 */
 .canvas-dragging .react-flow__node {
   transition: none;
 }
@@ -29,86 +19,6 @@
   .react-flow__node {
     transition: none;
   }
-}
-
-/* 详情页滚动条：细窄设计，混入画布色系。仅在主题镜头（detail-panel-scroll）应用，不污染全局。 */
-.detail-panel-scroll::-webkit-scrollbar {
-  width: 8px;
-}
-.detail-panel-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-.detail-panel-scroll::-webkit-scrollbar-thumb {
-  background-color: var(--canvas-rule);
-  border-radius: 4px;
-}
-.detail-panel-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: var(--canvas-sum);
-}
-
-/* BEV-333 解散脉冲：1.4s 单次 box-shadow 脉冲（accent 色） */
-@keyframes canvas-orphan-in {
-  0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--canvas-accent) 40%, transparent);
-  }
-  50% {
-    box-shadow: 0 0 0 12px color-mix(in srgb, var(--canvas-accent) 0%, transparent);
-  }
-  100% {
-    box-shadow: 0 0 0 12px color-mix(in srgb, var(--canvas-accent) 0%, transparent);
-  }
-}
-
-.canvas-orphan-flash {
-  animation: canvas-orphan-in 1.4s ease-out;
-  border-radius: 14px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .canvas-orphan-flash {
-    animation: none;
-  }
-}
-
-/* 大纲 2.0 卡片 hover（PRD 12.8）：上移 1px + 边框加深 + 阴影略增强。
-   位移走 transform（不改布局盒 → 不触发 React Flow 重测量）；阴影增强由卡壳的
-   hover:shadow-[var(--canvas-shadow-lg)] 承担，这里只管位移与边框。 */
-.canvas-card {
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.canvas-card:hover {
-  transform: translateY(-1px);
-}
-.canvas-card:hover .canvas-card-shell {
-  border-color: color-mix(in srgb, var(--canvas-sum) 30%, var(--canvas-node-bd));
-}
-.canvas-card-question:hover .canvas-card-shell {
-  border-color: color-mix(in srgb, var(--canvas-question-tx) 30%, var(--canvas-question-bd));
-}
-@media (prefers-reduced-motion: reduce) {
-  .canvas-card {
-    transition: none;
-  }
-  .canvas-card:hover {
-    transform: none;
-  }
-}
-
-/* 生成文章：产出物范围框只是一层视觉说明，整个节点壳一律不接指针事件。
-   React Flow 只要接了 onNodeClick 就给每个节点壳写死 pointer-events:all，
-   而这个框罩住整座岛——不在这里关掉，岛头的改名 / pin / 章序按钮全会被它吞掉。 */
-.react-flow__node-articleScopeFrame {
-  pointer-events: none;
-}
-
-/* BEV-333 卡片拖动：原卡半透明（drag-src）+ 目标高亮（drop-target） */
-.canvas-drag-src {
-  opacity: 0.35;
-}
-
-.canvas-drop-target {
-  border-color: var(--canvas-accent) !important;
-  box-shadow: 0 0 0 1px var(--canvas-accent), 0 0 0 2px color-mix(in srgb, var(--canvas-accent) 30%, transparent) !important;
 }
 
 /* ── 画布写作卡片（画布交互重构 · 批 1）────────────────────────────────────────

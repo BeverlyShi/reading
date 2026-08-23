@@ -19,17 +19,15 @@ export const PORT_CANDIDATES = [17872, 17873, 17874, 17875, 17876];
 const PING_TIMEOUT_MS = 1500;
 /**
  * 调用超时按工具分档，每档都比 Rust 侧（src-tauri/src/mcp_endpoint.rs 的 call_timeout：
- * 120 / 300 / 600 秒）多留 20 秒——超时要以 app 的 ok:false 形式回来，而不是薄桥先掐断：
+ * 120 / 300 秒）多留 20 秒——超时要以 app 的 ok:false 形式回来，而不是薄桥先掐断：
  * 前者能告诉用户「哪件工具超时了」，后者只剩一个断掉的连接。
  */
 const CALL_TIMEOUT_MS = 130_000;
 const IMPORT_TIMEOUT_MS = 320_000;
-const WRITE_ARTICLE_TIMEOUT_MS = 620_000;
 
 /** 某件工具该等多久。名字对不上的工具走默认档，交由 app 去报「未知工具」 */
 export function callTimeoutMs(tool) {
   if (tool === 'import_article') return IMPORT_TIMEOUT_MS;
-  if (tool === 'write_article') return WRITE_ARTICLE_TIMEOUT_MS;
   return CALL_TIMEOUT_MS;
 }
 
@@ -45,7 +43,7 @@ export class BridgeError extends Error {
 }
 
 /**
- * app 侧七件工具的清单：前四件只读，后三件**会真实写入用户的数据**。
+ * app 侧四件工具的清单：前三件只读，最后一件**会真实写入用户的数据**。
  * name / 入参形状必须与 mcpBridgeService.ts 的 MCP_TOOLS 及各执行函数一致。
  */
 export const TOOLS = [
@@ -53,8 +51,7 @@ export const TOOLS = [
     name: 'list_books',
     description:
       '列出用户书库里的书（书、PDF、导入的网页文章都在里面）。不传 query 时按导入时间倒序列最近的几本；'
-      + '传 query 就按标题 / 作者过滤。返回的 id 是后续 read_excerpts / search_library 的入参，'
-      + 'topic_id 是这本书对应的画布主题（read_outline 用）。'
+      + '传 query 就按标题 / 作者过滤。返回的 id 是后续 read_excerpts / search_library 的入参。'
       + '用户提到「我书架上的」「我读过的那本」时先用这件工具确认书和 id，不要凭书名猜。',
     inputSchema: {
       type: 'object',
@@ -87,35 +84,15 @@ export const TOOLS = [
   {
     name: 'read_excerpts',
     description:
-      '读某一本书的画布卡片：用户在这本书上整理出的观点，以及挂在每个观点下面的原文摘录。'
+      '读某一本书的写作卡片：用户在这本书的画布上写下的卡片（标题 + 正文）。'
       + '这是「用户自己怎么读这本书」的记录，与 search_library 的全文检索不同——'
-      + '想知道用户从这本书里提炼了什么、划了哪些段落时用它。book_id 原样抄自 list_books。',
+      + '想知道用户从这本书里写下了什么时用它。book_id 原样抄自 list_books。',
     inputSchema: {
       type: 'object',
       properties: {
         book_id: { type: 'string', description: '书的 id，原样抄自 list_books' },
       },
       required: ['book_id'],
-    },
-  },
-  {
-    name: 'read_outline',
-    description:
-      '读某个研究主题画布的大纲。不传 node_ids 时返回骨架：章节、每个观点的完整陈述句、问题句、'
-      + '层级与顺序、待整理区，以及每个节点的材料数与关系数（骨架不含材料正文，判断结构够用了）。'
-      + '需要某几个观点底下的材料原文或关系时，再传 node_ids 展开详情，一次最多 8 个。'
-      + 'topic_id 来自 list_books 返回的 topic_id 字段。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        topic_id: { type: 'string', description: '主题 id，原样抄自 list_books 的 topic_id 字段' },
-        node_ids: {
-          type: 'array',
-          description: '要展开详情的观点 / 问题 id，原样抄自骨架结果，一次最多 8 个；不传即读骨架',
-          items: { type: 'string' },
-        },
-      },
-      required: ['topic_id'],
     },
   },
   {
@@ -135,72 +112,6 @@ export const TOOLS = [
         },
       },
       required: ['url'],
-    },
-  },
-  {
-    name: 'distill_to_canvas',
-    description:
-      '把观点与对应的原文摘录落到某个主题画布上，**会真实写入数据**。卡片固定落在这个画布的'
-      + '**待整理区**，由用户自己在 app 里拖进章节——你看不见用户的章节编排意图，别替他决定放哪。'
-      + '每条观点的陈述必须来自用户确认过的内容或书里的原文，不要自己编写、也不要把你的推论'
-      + '当成用户的观点。一次最多 20 条，多了分几次提交。'
-      + 'topic_id 来自 list_books 的 topic_id 字段。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        topic_id: { type: 'string', description: '主题 id，原样抄自 list_books 的 topic_id 字段' },
-        items: {
-          type: 'array',
-          description: '要落的观点，一次最多 20 条',
-          items: {
-            type: 'object',
-            properties: {
-              statement: {
-                type: 'string',
-                description: '一句能独立成立的观点陈述（不是标题、不是问句），必填',
-              },
-              excerpt: {
-                type: 'object',
-                description: '这条观点的原文摘录，可选',
-                properties: {
-                  text: { type: 'string', description: '摘录正文，原样引用不要改写' },
-                  source_book_id: {
-                    type: 'string',
-                    description: '摘录出自哪本书，原样抄自 list_books / search_library 的书 id，可选',
-                  },
-                },
-                required: ['text'],
-              },
-            },
-            required: ['statement'],
-          },
-        },
-      },
-      required: ['topic_id', 'items'],
-    },
-  },
-  {
-    name: 'write_article',
-    description:
-      '基于某个主题画布上已有的观点与材料生成一篇文章，产出物落成画布上的文章节点，'
-      + '**会真实写入数据**；同一范围重复生成是覆盖更新，不会多出一篇。'
-      + '耗时可能数分钟。调用前先与用户确认写作范围（整个主题还是某一章）和写作要求，'
-      + '别自作主张地开写。不传 island_id 即整纲成文。'
-      + '返回的只有开头一段预览与文章 id，全文在 app 里看。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        topic_id: { type: 'string', description: '主题 id，原样抄自 list_books 的 topic_id 字段' },
-        island_id: {
-          type: 'string',
-          description: '只写某一章时给它的 id，原样抄自 read_outline 骨架里 chapters 的 id；不传即按整个主题成文',
-        },
-        instructions: {
-          type: 'string',
-          description: '用户对这篇文章的写作要求，可选，比如篇幅、读者、语气、要突出哪条线',
-        },
-      },
-      required: ['topic_id'],
     },
   },
 ];

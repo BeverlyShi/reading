@@ -23,7 +23,7 @@ import { useScopeIndexBackfill } from '@/hooks/useScopeIndexBackfill';
 import type { TranscriptReaderHandle } from '@/pages/TranscriptReaderPage';
 import type { Citation, ResearchScope } from '@/services/aiChatService';
 import { useBookStore } from '@/stores/bookStore';
-import { useCanvasStore } from '@/stores/canvasStore';
+import { useCitationJumpStore } from '@/stores/citationJumpStore';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { type CanvasScope } from '@/services/canvasService';
 import type { ReaderShell } from '@/types/reader';
@@ -59,24 +59,23 @@ export function CanvasWorkspacePage({
   const readerWidthKey = isBookLens ? 'ws_reader_width_book' : 'ws_reader_width_topic';
   const allBooks = useBookStore(s => s.books);
   // BEV-244：请求嵌入阅读面板执行「进原书这一处」引用跳转（store 信号，ReaderPage ready 后消费）
-  const requestCitationJump = useCanvasStore(s => s.requestCitationJump);
+  const requestCitationJump = useCitationJumpStore(s => s.requestCitationJump);
 
   const [project, setProject] = useState<ProjectSummary | null>(null);
   // 阅读 / 聚焦状态与动作（画布导航改版·步骤 5：解耦读与聚焦）
-  const { openBookId, readerOpen, focusBookId, pendingSeekMs, openReader, closeReader, focusBook } = useBookScope(initialBookId);
+  const { openBookId, readerOpen, pendingSeekMs, openReader, closeReader } = useBookScope(initialBookId);
   const readerVisible = readerOpen && !!openBookId;
   // 放大态：阅读栏铺满主体、盖住画布。会话内状态，不落库——关掉阅读栏即复位，
   // 免得下次点书直接铺满、画布不见了让人摸不着头脑。
   const [readerMaximized, setReaderMaximized] = useState(false);
   const closeReaderPanel = useCallback(() => { setReaderMaximized(false); closeReader(); }, [closeReader]);
 
-  // 侧栏点书：换书 / 再点一次同一本（readerSeq 变）→ 召回阅读栏并把画布聚焦挪过去。
+  // 侧栏点书：换书 / 再点一次同一本（readerSeq 变）→ 召回阅读栏。
   // 挂载时也会跑一次，与 useBookScope 的初值同值，幂等。
   useEffect(() => {
     if (!initialBookId) return;
     openReader(initialBookId);
-    focusBook(initialBookId);
-  }, [initialBookId, readerSeq, openReader, focusBook]);
+  }, [initialBookId, readerSeq, openReader]);
   // BEV-218④：转写阅读器命令式句柄——AI 引用点「t:<ms>」时驱动播放器跳播（红线②：用时间）
   const transcriptReaderRef = useRef<TranscriptReaderHandle | null>(null);
   // 阅读面板宽度（用户可拖；落库持久化——进入载入、松手保存，按 readerWidthKey 分镜头）。
@@ -200,7 +199,6 @@ export function CanvasWorkspacePage({
   // 全局 Agent 环境：本页把「对话锚点书 / 研究范围 / 画布镜头 / 导入入口」交给浮层面板。
   // publishEnv 内部按值短路，故对象字面量每渲染换引用也不会让面板抖动。
   const publishEnv = useAgentShellStore(s => s.publishEnv);
-  const openAgentPanel = useAgentShellStore(s => s.openPanel);
   const clearEnv = useAgentShellStore(s => s.clearEnv);
   const registerCitationJump = useAgentShellStore(s => s.registerCitationJump);
   useEffect(() => {
@@ -273,15 +271,6 @@ export function CanvasWorkspacePage({
               isReaderTabActive(readerVisible),
               clampReaderWidth(readerWidth),
             )}
-            onReadSource={(bid, seekMs) => {
-              // BEV-250：转写来源「看原文」带时间码——已开同一本 → 直接 seekTo；新开 → 经 initialSeekMs 挂载后跳。
-              const wasOpen = openBookId === bid && readerVisible;
-              openReader(bid, seekMs);
-              if (seekMs != null && wasOpen) transcriptReaderRef.current?.seekTo(seekMs);
-            }}
-            focusBookId={focusBookId}
-            // 空状态 CTA：画布空着时给「打开研究助手」——助手是浮层，默认关着，这里就是它的入口之一
-            onOpenAgent={openAgentPanel}
           />
           {/* 隐形拖窗条：顶栏删除后这一屏没有可拖动窗口的地方，画布顶端留 16px 无样式拖拽区。
               z-20 压过 React Flow、让开右上角 z-30 工具行（生成文章 / 框选照常可点） */}

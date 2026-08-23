@@ -181,7 +181,6 @@ export function ChatInput({
     t.length > max ? t.slice(0, max) + '...' : t;
 
   // BEV-144：占位提示只在草图生成完毕、且输入可交互时才切到「修正这张草图」——
-  // 点「提炼到画布」到草图出来之前（生成中，disabled）保持普通提问占位，不提前冒出修正提示。
   const effectivePlaceholder = correctionReady && !disabled
     ? '说一句修正这张草图，例如「神经炎症和海马体是并列的，别串成链」'
     : placeholder;

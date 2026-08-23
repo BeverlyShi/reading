@@ -29,8 +29,6 @@ import { TRANSCRIPT_RESULT_MAX_CHARS } from '../research/limits';
 import { MAX_IMPORT_SOURCES } from './limits';
 import { searchBooks as productionSearchBooks, type BookSearchInput } from '../research/tools/searchBooks';
 import { canonicalizeUrl } from '../research/tools/canonicalUrl';
-import * as canvasOutlineRead from '../../canvas/outlineRead';
-import * as changeSetExecutor from '../../canvas/changeSetExecutor';
 import { conversationStore, registryStore, toolTraceStore } from '../persistence';
 import type { CandidateSnapshotUpgrade } from '../persistence/registryAttemptStore';
 import type { MessagePage } from '../persistence/conversationStore';
@@ -44,15 +42,9 @@ import {
   IMPORT_TO_BOOKSHELF,
   READ_CONVERSATION,
   READ_EVIDENCE,
-  READ_OUTLINE,
   SEARCH_BOOK,
   SEARCH_WEB,
-  SUBMIT_CANVAS_CHANGE_PLAN,
-  WRITE_ARTICLE,
 } from './tools';
-import {
-  runReadOutline, runSubmitChangePlan, runWriteArticle, type OutlineToolDeps,
-} from './outlineTools';
 import {
   importDeniedLine,
   isImportGrantEmpty,
@@ -106,16 +98,11 @@ export interface ToolRuntimeInput {
    * 缺省即回查不可用，工具返回一句说明而不是抛错。
    */
   conversationId?: string;
-  /**
-   * 本轮的目标研究主题（大纲两件工具的作用对象，取自冻结包 outline.topicId）。
-   * 缺省即本轮没有主题——模型自报的 topicId 一律不采信，越界返回 topic_mismatch。
-   */
-  outlineTopicId?: string;
   /** 本轮任务 id：写工具按 (taskId, planId) 记账，崩溃重放才认得出「这次写入做过了」 */
   taskId?: string;
 }
 
-export interface ToolRuntimeDeps extends OutlineToolDeps {
+export interface ToolRuntimeDeps {
   searchBooks: (input: BookSearchInput) => Promise<NormalizedSearchResult[]>;
   webSearch: (
     query: string,
@@ -181,15 +168,6 @@ export const productionToolRuntimeDeps: ToolRuntimeDeps = {
   // 把整个 agent 模块（连同它的单测）拖上 pdfjs 的加载成本与 jsdom 缺 DOMMatrix 的坑
   importToBookshelf: async sources =>
     (await import('../../chatImportService')).importToBookshelf(sources),
-  loadOutlineSkeleton: topicId => canvasOutlineRead.loadOutlineSkeleton(topicId),
-  loadOutlineNodeDetails: (topicId, nodeIds) =>
-    canvasOutlineRead.loadOutlineNodeDetails(topicId, nodeIds),
-  submitChangePlan: input => changeSetExecutor.submitChangePlan(input),
-  loadSessionMessageIds: conversationId => conversationStore.loadMessageIds(conversationId),
-  // 动态 import 同 chatImportService 的理由：写作执行器挂着 llmClient 这条链，静态引进来会
-  // 让整个执行器模块（连同它的单测）在加载时就把模型客户端拖起来
-  writeArticle: async input =>
-    (await import('../../articleDraftService')).executeWriteArticle(input),
 };
 
 export interface ToolRuntime {
@@ -306,12 +284,6 @@ function importedCardOf(outcome: ChatImportOutcome): ImportedBookCard[] {
 
 export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps): ToolRuntime {
   const evidence: AgentEvidence[] = [];
-  // 大纲工具的上下文：主题 / 会话 / 任务三个 id 都由接线层给，模型一个都不许自己产
-  const outlineContext = {
-    ...(input.outlineTopicId ? { topicId: input.outlineTopicId } : {}),
-    ...(input.conversationId ? { conversationId: input.conversationId } : {}),
-    ...(input.taskId ? { taskId: input.taskId } : {}),
-  };
   // actionId 的 ordinal 位：驱动器不告诉执行器「这是本轮第几个调用」，用运行内单调计数占位，
   // 保证同轮同工具的不同调用各自认领一条 attempt（args 相同的重复调用由驱动器去重拦下）。
   let callOrdinal = 0;
@@ -754,11 +726,6 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
       case READ_EVIDENCE: return readEvidence(args);
       case READ_CONVERSATION: return readConversation(args);
       case IMPORT_TO_BOOKSHELF: return importToBookshelf(args);
-      // 大纲两件（大纲 2.0 阶段 3a）：执行体在 outlineTools.ts，这里只把上下文递过去
-      case READ_OUTLINE: return runReadOutline(args, outlineContext, deps);
-      case SUBMIT_CANVAS_CHANGE_PLAN: return runSubmitChangePlan(args, outlineContext, deps);
-      // 生成文章（批次B）：同大纲两件——不登记证据、不占检索预算，产出物落在画布上
-      case WRITE_ARTICLE: return runWriteArticle(args, outlineContext, deps);
       // 兜底文案按本轮真实可用的工具生成，不写死清单（理由见 tools.ts agentToolNames）；
       // read_evidence 是否已下发优先问接线层，没注入就退回「有没有回读依赖」这个近似信号
       default: return textOutcome(`未知工具「${name}」，未执行。只能调用 ${agentToolNames(
@@ -767,8 +734,6 @@ export function createToolRuntime(input: ToolRuntimeInput, deps: ToolRuntimeDeps
           // 没传政策（Lab 观测壳）时按沙箱现算，口径与 contextAssembly 派生 importAllowed 一致：
           // 兜底文案报一件本轮压根没下发的工具，模型就会去调它、再吃一个未知工具，来回空转
           importAllowed: input.policy?.importAllowed ?? !isImportGrantEmpty(input.importGrant),
-          // 同上：没传政策时按「有没有目标研究主题」现算，与 contextAssembly 的派生口径一致
-          outlineAllowed: input.policy?.outlineAllowed ?? Boolean(input.outlineTopicId),
         },
         { readEvidence: deps.readEvidenceListed?.() ?? !!deps.loadToolTrace },
       ).join(' / ')}。`);

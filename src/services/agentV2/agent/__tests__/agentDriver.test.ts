@@ -158,23 +158,6 @@ describe('runAgentLoop 终止与消息回填', () => {
     expect(JSON.stringify(sent).split(question)).toHaveLength(2);
   });
 
-  it('提炼轮走生产模板与生产纪律段', async () => {
-    const h = harness([answerResult('答案')]);
-    await runAgentLoop(
-      packetOf({
-        outline: {
-          topicId: 'p1',
-          digest: { topicId: 'p1', outlineVersion: 1, chapters: 0, claims: 0, questions: 0, inbox: 0 },
-          extraction: { topicId: 'p1', sourceMessageIds: ['m_1'] },
-        },
-      }),
-      { ...h.deps, systemPrompt: undefined },
-    );
-    const system = h.sentMessages[0][0];
-    expect(system.content).toContain('你是一个可以查阅用户书架与互联网的助理智能体');
-    expect(system.content).toContain('本次全部改动一次性交给 submit_canvas_change_plan');
-  });
-
   it('B2：召回记忆在起始消息里——摘要作 user 前缀段，近期轮次保持 user/assistant 交替', async () => {
     const h = harness([answerResult('答案')]);
     await runAgentLoop(

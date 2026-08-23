@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Sparkles, RotateCcw, Undo2, Copy, Check, RefreshCw } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Copy, Check, RefreshCw } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
@@ -8,43 +8,23 @@ import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import { cn } from '@/lib/utils';
 import type { AgentProgressEvent, AIChatMessage, Citation } from '@/services/aiChatService';
-import { isMessageExtracted } from '@/services/canvasService';
 import { injectCitationMarkers, formatMessageTime, CITATION_SANITIZE_SCHEMA } from '../chatUtils';
-import type { Anchor } from '../types';
 import { CitationList } from './CitationList';
 import { ResearchStageCard } from './ResearchStageCard';
 import { WebCitationPopover } from './WebCitationPopover';
 import { AttachmentChip } from './AttachmentChip';
 import { ImportedBookCards } from './ImportedBookCards';
-import { OutlineChangeCard } from './OutlineChangeCard';
 import { splitAttachmentBlock, type ChatAttachment } from '../attachments';
 
 /* ── Message bubble ── */
 
 export function MessageBubble({
-  message, anchor, onExtract, landing, busy, justExtracted, canUndo, onUndo, notice, onJumpToCitation,
-  canExtract = true, isLast = false, streaming = false, onRegenerate, researchEvents,
+  message, onJumpToCitation,
+  isLast = false, streaming = false, onRegenerate, researchEvents,
 }: {
   message: AIChatMessage;
-  /** 该回答绑定的追问锚点（来自画布节点「深入追问」）；带锚点 → 提炼时自动连锚点边 */
-  anchor?: Anchor;
-  onExtract: (message: AIChatMessage) => void;
-  /** BEV-174：该回答正在提炼落地中（状态行显示固定提示） */
-  landing: boolean;
-  /** BEV-174：有任一回答正在提炼落地（其它回答的提炼/重提/撤销按钮置灰） */
-  busy: boolean;
-  /** 本轮已提炼到画布 */
-  justExtracted: boolean;
-  /** BEV-174：该回答是最近一次提炼、且撤销令牌仍有效 → 显示「撤销此次」 */
-  canUndo: boolean;
-  /** 撤销此次（净删本次落地的新簇，必要时复原被覆盖的旧簇） */
-  onUndo: () => void;
-  /** 提炼提示（无结构 / 失败），仅来源回答展示 */
-  notice: string | null;
   /** BEV-155：点击引用角标 / 来源项 → 跳转原文片段 */
   onJumpToCitation?: (citation: Citation) => void;
-  /** 是否可提炼到画布：无画布镜头（书架页）时整组提炼动作不出 */
-  canExtract?: boolean;
   /** 该条是最后一条 AI 回答（只有它能「重新回答」） */
   isLast?: boolean;
   /** 该条正在流式生成中（动作条随之隐藏，交给底部生成指示器） */
@@ -94,17 +74,7 @@ export function MessageBubble({
     ? webCitations?.find(w => w.id === popoverState.id)
     : undefined;
 
-  // 历史提炼状态：该消息此前是否已入库（挂载时查一次）
-  const [historyExtracted, setHistoryExtracted] = useState(false);
-  useEffect(() => {
-    if (isUser || !canExtract) return;
-    let alive = true;
-    isMessageExtracted(message.id).then(done => { if (alive) setHistoryExtracted(done); });
-    return () => { alive = false; };
-  }, [isUser, canExtract, message.id]);
-
-  const extracted = justExtracted || historyExtracted;
-  // 流式生成中不出动作条（半截回答上的 提炼/复制 没有意义，状态交给底部生成指示器）
+  // 流式生成中不出动作条（半截回答上的复制没有意义，状态交给底部生成指示器）
   const canShowButton = !isUser && bodyText.trim().length > 0 && !streaming;
 
   // 复制回答正文（Tauri WKWebView 支持 navigator.clipboard；兜底走临时 textarea）
@@ -302,101 +272,30 @@ export function MessageBubble({
         <ImportedBookCards books={message.importedBooks} />
       )}
 
-      {/* Agent 大纲变更结果卡（PRD 八章）：同上放在正文容器之外——待确认那一档在回答吐字前
-          就该能点，而它的确认/撤销入口是这条对话里唯一的一个 */}
-      {!isUser && message.outlineChange && (
-        <OutlineChangeCard card={message.outlineChange} />
-      )}
-
-      {/* 动作条 / 状态行（仅 AI 消息）：常显、左对齐——提炼是产品核心闭环，不再藏 hover 后面 */}
+      {/* 动作条（仅 AI 消息）：常显、左对齐 */}
       {canShowButton && (
         <div className="flex items-center gap-1.5 mt-1.5 min-h-[24px]">
-          {canExtract && (landing ? (
-            // BEV-174：提炼落地中——状态行给固定提示，不再先出缩略草图
-            <span className="inline-flex items-center gap-1.5 text-xs text-primary min-w-0 max-w-full">
-              <Sparkles className="h-3 w-3 animate-pulse shrink-0" />
-              <span className="truncate">正在提炼…</span>
-            </span>
-          ) : extracted ? (
-            <span className="inline-flex items-center gap-2.5">
-              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground/60">
-                <Sparkles className="h-3 w-3" />
-                已提炼到画布
-              </span>
-              {/* BEV-174：撤销此次——落地后常显（非 hover），一键净删本次新增 */}
-              {canUndo && (
-                <button
-                  type="button"
-                  onClick={onUndo}
-                  disabled={busy}
-                  title="撤销此次提炼，从画布移除本次新增"
-                  className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-destructive transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                >
-                  <Undo2 className="h-3 w-3" />
-                  撤销此次
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => onExtract(message)}
-                disabled={busy}
-                title={busy ? '请等当前提炼完成' : '重新提炼，覆盖画布上已提取的内容'}
-                className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-              >
-                <RotateCcw className="h-3 w-3" />
-                重新提炼
-              </button>
-            </span>
-          ) : (
+          <button
+            type="button"
+            onClick={handleCopy}
+            title="复制回答"
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-foreground/[0.04] transition-colors"
+          >
+            {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
+            {copied ? '已复制' : '复制'}
+          </button>
+          {isLast && onRegenerate && (
             <button
               type="button"
-              onClick={() => onExtract(message)}
-              disabled={busy}
-              title={busy ? '请等当前提炼完成' : undefined}
-              className={cn(
-                'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                'disabled:opacity-30 disabled:cursor-not-allowed',
-                anchor
-                  ? 'bg-anchor/10 text-anchor hover:bg-anchor/15'
-                  : 'bg-[var(--canvas-accent-tint)] text-[var(--canvas-accent)] hover:bg-[var(--canvas-accent)]/15',
-              )}
+              onClick={onRegenerate}
+              title="重新回答（就地覆盖这条回答）"
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-foreground/[0.04] transition-colors"
             >
-              <Sparkles className="h-3 w-3" />
-              {anchor ? `提炼到画布 · 连到「${anchor.label}」` : '提炼到画布'}
+              <RefreshCw className="h-3 w-3" />
+              重新回答
             </button>
-          ))}
-          {/* 复制 / 重新回答：提炼进行中不出（避免与进度行挤在一起） */}
-          {!landing && (
-            <>
-              <button
-                type="button"
-                onClick={handleCopy}
-                title="复制回答"
-                className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-foreground/[0.04] transition-colors"
-              >
-                {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
-                {copied ? '已复制' : '复制'}
-              </button>
-              {isLast && !extracted && onRegenerate && (
-                <button
-                  type="button"
-                  onClick={onRegenerate}
-                  disabled={busy}
-                  title="重新回答（就地覆盖这条回答）"
-                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-foreground/[0.04] transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                >
-                  <RefreshCw className="h-3 w-3" />
-                  重新回答
-                </button>
-              )}
-            </>
           )}
         </div>
-      )}
-
-      {/* 提示（无结构 / 提炼失败） */}
-      {notice && (
-        <div className="text-[11px] text-destructive/80 mt-0.5">{notice}</div>
       )}
 
       {/* BEV-329 PR2：网页引用浮层 */}

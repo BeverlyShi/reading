@@ -4,7 +4,7 @@
  * 用 node:sqlite（真实 SQLite + 真实迁移链 v1–v21）驱动生产 projectService，覆盖：
  *   - v21：projects.is_deleted 列 + 部分唯一索引「一主题一项目」（仅约束活项目）。
  *   - promoteTopicToProject（新建 + 幂等 + 项目失活后可再升级）。
- *   - listProjects / getProjectStats 统计口径。
+ *   - listProjects / listProjectRefs / listProjectMemberBooks 的取数口径。
  * BEV-194：「项目」对用户下线后，createEmptyProject / 解散撤销（dissolve/restore）已移除；
  * 主题删除连带项目硬删由 Rust delete_topic_tests 覆盖。
  */
@@ -38,7 +38,7 @@ vi.mock('@tauri-apps/plugin-sql', async () => {
 
 import { getDb } from '../db';
 import {
-  promoteTopicToProject, listProjects, getProjectStats,
+  promoteTopicToProject, listProjects,
   listProjectRefs, listProjectMemberBooks,
 } from '../projectService';
 
@@ -53,18 +53,10 @@ async function seedBook(db: Db, id: string, topicId: string | null) {
     [id, `/${id}.epub`, id, 0, topicId],
   );
 }
-async function seedNode(db: Db, o: { id: string; bookId?: string | null; projectId?: string | null; source?: 'ai' | 'user'; derivedFrom?: string | null }) {
-  await db.execute(
-    `INSERT INTO canvas_nodes (id, book_id, project_id, label, node_source, position_x, position_y, position_locked, is_deleted, derived_from_node_id, created_at)
-     VALUES (?,?,?,?,?,0,0,0,0,?,0)`,
-    [o.id, o.bookId ?? null, o.projectId ?? null, o.id, o.source ?? 'ai', o.derivedFrom ?? null],
-  );
-}
-
 beforeEach(async () => {
   const db = await getDb();
-  for (const t of ['canvas_edges', 'canvas_nodes', 'canvas_clusters', 'canvas_layout',
-                   'project_node_overrides', 'project_books', 'synthesis_sources', 'projects', 'books', 'topics']) {
+  for (const t of ['project_node_overrides', 'project_books', 'synthesis_sources',
+                   'projects', 'books', 'topics']) {
     await db.execute(`DELETE FROM ${t}`);
   }
   invokeMock.mockReset();
@@ -119,37 +111,6 @@ describe('promoteTopicToProject（AC2 一主题一项目）', () => {
     await expect(
       db.execute('INSERT INTO projects (id, name, source_topic_id, is_deleted, created_at, updated_at) VALUES (?,?,?,0,?,?)', ['p2', 'B', 't1', 0, 0]),
     ).rejects.toThrow();
-  });
-});
-
-describe('getProjectStats / listProjects 统计口径', () => {
-  it('研究型：N 来源 / M 节点(成员live∪project锚) / K 归纳 / 手建 / 跨书连线 / 领地', async () => {
-    const db = await getDb();
-    await seedTopic(db, 't1', '主题一');
-    await seedBook(db, 'A', 't1');
-    const r = await promoteTopicToProject('t1'); // 项目挂书 A
-    const pid = r.id;
-    // 成员书 A 的 live 节点（BEV-160 策展模型：需纳入才计入全景口径；
-    // 此处节点在 promote 之后才 seed，故显式纳入，模拟「种子书整张纳入」的等价结果）
-    await seedNode(db, { id: 'a1', bookId: 'A' });
-    await seedNode(db, { id: 'a2', bookId: 'A' });
-    await db.execute(
-      `INSERT INTO project_node_inclusions (project_id, book_id, target_kind, target_id, added_at) VALUES (?,?, 'node', ?, 0), (?,?, 'node', ?, 0)`,
-      [pid, 'A', 'a1', pid, 'A', 'a2'],
-    );
-    // project 锚产出
-    await seedNode(db, { id: 'synth1', projectId: pid, source: 'ai' });
-    await seedNode(db, { id: 'user1', projectId: pid, source: 'user' });
-    await db.execute('INSERT INTO canvas_clusters (id, project_id, cluster_source, position_x, position_y, position_locked, is_deleted, created_at) VALUES (?,?,?,0,0,0,0,0)', ['terr', pid, 'ai']);
-    await db.execute('INSERT INTO canvas_edges (id, project_id, source_node_id, target_node_id, source_kind, target_kind, edge_source, is_deleted, created_at) VALUES (?,?,?,?,?,?,?,0,0)', ['cross', pid, 'a1', 'synth1', 'node', 'node', 'user']);
-
-    const stats = await getProjectStats(pid);
-    expect(stats.sourceCount).toBe(1);
-    expect(stats.nodeCount).toBe(4);       // a1,a2,synth1,user1
-    expect(stats.synthCount).toBe(1);
-    expect(stats.userNodeCount).toBe(1);
-    expect(stats.crossEdgeCount).toBe(1);
-    expect(stats.territoryCount).toBe(1);
   });
 });
 

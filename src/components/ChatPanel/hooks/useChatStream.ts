@@ -10,12 +10,11 @@ import {
 } from '@/services/aiChatService';
 import type { WebCitation } from '@/services/citationLocator';
 import { sendMessageV2 } from '@/services/agentV2/appEntry';
-import type { AgentExtraction, ImportedBookCard, OutlineChangeCard } from '@/services/agentV2/protocol';
+import type { ImportedBookCard, OutlineChangeCard } from '@/services/agentV2/protocol';
 import { useActiveSessionId } from '@/hooks/useActiveSessionId';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { environmentLabel } from '../chatUtils';
 import { attachmentBlock, type ChatAttachment } from '../attachments';
-import type { Anchor } from '../types';
 
 /**
  * 发送 / 流式域（从 ChatPanel 外提）：引用上下文、正常问答发送、
@@ -36,9 +35,6 @@ function setRunState(state: 'idle' | 'running' | 'done') {
 export function useChatStream(deps: {
   initialContext: string | null;
   bookCtx: BookContext;
-  followAnchor: Anchor | null;
-  setFollowAnchor: Dispatch<SetStateAction<Anchor | null>>;
-  anchorByMessageRef: React.MutableRefObject<Map<string, Anchor>>;
   setMessages: Dispatch<SetStateAction<AIChatMessage[]>>;
   /** 当前消息列表 ref（regenerateLast 取「最后一轮问答」用，避免闭包旧值） */
   messagesRef: React.MutableRefObject<AIChatMessage[]>;
@@ -53,7 +49,7 @@ export function useChatStream(deps: {
   onTurnStart?: (sessionId: string) => void;
   onTurnSettled?: (sessionId: string) => void;
 }) {
-  const { initialContext, bookCtx, followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, messagesRef, stickToBottomNow, onTurnStart, onTurnSettled } = deps;
+  const { initialContext, bookCtx, setMessages, messagesRef, stickToBottomNow, onTurnStart, onTurnSettled } = deps;
 
   // BEV-368：统一会话键——历史落库/回灌按会话键，不再按 book.id；
   // 多 Session 后这个键就是当前选中的 Session id（与 agent 侧 conversationId 同源）
@@ -84,9 +80,7 @@ export function useChatStream(deps: {
   // 落库 user turn 并写进 request.userMessageId（探测环据此过滤 recentTurns 里的当前问题）；
   // 「重新回答」复用上一轮的同一对 user/assistant id，配合 saveMessage 按 id upsert，
   // 避免每次重出都在 agent_messages 里新增一对消息。
-  // extraction：点击「提炼到画布」/「总结讨论」冻结的提炼载荷（大纲 2.0 · PRD 13.3）。
-  // 普通提问不给——那条路上范围由模型自己圈。
-  const runTurn = useCallback(async (assistantId: string, history: AIChatMessage[], userContent: string, userMessageId: string, extraction?: AgentExtraction) => {
+  const runTurn = useCallback(async (assistantId: string, history: AIChatMessage[], userContent: string, userMessageId: string) => {
     setIsLoading(true);
     setRunState('running');
     // 本轮归属：闭包捕获此刻的 convKey，切走后落库与回调仍指向发起会话
@@ -231,12 +225,11 @@ export function useChatStream(deps: {
     await sendMessageV2(bookCtx, history, userContent, callbacks, {
       signal: controller.signal,
       turnIds: { user: userMessageId, assistant: assistantId },
-      ...(extraction ? { extraction } : {}),
     });
   }, [convKey, bookCtx, setMessages, stickToBottomNow, onTurnStart, onTurnSettled]);
 
   // ── 正常问答发送 ──────────────────────────────────────────────────────────
-  const sendChat = useCallback(async (text: string, attachments: ChatAttachment[] = [], opts?: { extraction?: AgentExtraction }) => {
+  const sendChat = useCallback(async (text: string, attachments: ChatAttachment[] = []) => {
     if (isSendingRef.current) return;
     isSendingRef.current = true;
 
@@ -245,10 +238,6 @@ export function useChatStream(deps: {
 
     const ctx = contextText;
     setContextText(null);
-
-    // S5：发送时锁定锚点，绑定到本轮 AI 回答；随即清空锚点态（一次追问只绑一条回答）
-    const anchor = followAnchor;
-    setFollowAnchor(null);
 
     // 用户消息入列 + 持久化。附件说明块与 [引用] 同列进正文（见 attachments.ts）：
     // 模型据此拿到文件路径，落库与历史回放也白拿一份，不必为附件另开一张表。
@@ -269,8 +258,6 @@ export function useChatStream(deps: {
 
     // AI 回复占位（流式逐字填入）
     const assistantId = crypto.randomUUID();
-    // 带锚点的回答：记下 messageId → 锚点，供该条「提炼到画布」时自动连锚点边
-    if (anchor) anchorByMessageRef.current.set(assistantId, anchor);
     const assistantMsg: AIChatMessage = { id: assistantId, role: 'assistant', content: '', createdAt: Date.now() };
     setMessages(prev => [...prev, assistantMsg]);
     setIsLoading(true);
@@ -281,8 +268,8 @@ export function useChatStream(deps: {
 
     // 发送前的 history 不含刚加的 userMsg（V2 记忆由仓库层加载，history 仅保留签名兼容）
     const historySnapshot = await loadHistory(convKey);
-    await runTurn(assistantId, historySnapshot, userMsg.content, userMsg.id, opts?.extraction);
-  }, [contextText, convKey, followAnchor, setFollowAnchor, anchorByMessageRef, setMessages, stickToBottomNow, runTurn]);
+    await runTurn(assistantId, historySnapshot, userMsg.content, userMsg.id);
+  }, [contextText, convKey, setMessages, stickToBottomNow, runTurn]);
 
   // ── 软停止：截停当前进行中的一轮 ─────────────────────────────────────────
   const stopGenerating = useCallback(() => {

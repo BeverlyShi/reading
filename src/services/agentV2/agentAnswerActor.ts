@@ -15,7 +15,6 @@ import {
   assertFinalAnswer,
   parseRef,
   type AgentBlocked,
-  type AgentExtraction,
   type ConversationTurn,
   type FinalAnswer,
   type FrozenTask,
@@ -28,17 +27,9 @@ import { registryStore, conversationStore, summaryStore, toolTraceStore } from '
 import { closeAgentSession, ensureAgentSession } from './agent/agentSession';
 import type {
   AgentBookRef,
-  AgentOutlineContext,
   AgentQaPair,
   AgentRecalledMemories,
 } from './agent/contextAssembly';
-import {
-  recallSimilarClaims, type ClaimEmbedSource, type ClaimRecallHit,
-} from '../canvas/claimEmbedding';
-import {
-  loadOutlineDigest, loadOutlineSkeleton,
-  type OutlineSkeleton, type OutlineSkeletonNode,
-} from '../canvas/outlineRead';
 import { buildAgentRunPlan, webAllowedFor } from './agent/runPlan';
 import { LIBRARY_LIST_LIMIT } from './agent/agentSystemPrompt';
 import { isSummaryUsable, trimRecentTurns } from './context/conversationMemory';
@@ -142,100 +133,6 @@ async function booksFor(
     libraryIndex,
     libraryOmitted: Math.max(0, libraryIndex.length - LIBRARY_LIST_LIMIT),
   };
-}
-
-/**
- * 大纲上下文的唯一取数点（PRD 13.5 / 13.9）：Provider 与工具 schema 都零 IO，原材料必须先
- * 冻进任务包，重放同一个 operation 时才拿得到同一份大纲事实。
- *
- * 目标主题优先取点击入口冻结的 extraction.topicId，其次是焦点里的当前研究主题——用户人在
- * 主题工作台里说「提炼进大纲」，指的就是他面前这个主题；两者都没有即本轮没有大纲可写
- * （policy.outlineAllowed 随之为 false，两件工具不下发）。
- *
- * 骨架只在点击入口预载（第三层）：意图已明确，省掉一轮 read_outline；对话入口不预载，
- * 普通问答白读一遍整份大纲是纯浪费。
- *
- * 读失败一律降级为缺省，不上抛：那一行提示随之消失（模型改为自己调 read_outline），
- * 好过为一次读库失败把一轮提问打断。
- */
-async function outlineContextFor(task: FrozenTask): Promise<AgentOutlineContext | undefined> {
-  const extraction = task.request.extraction;
-  const focusTopic = task.request.focus?.currentTopic;
-  const topicId = extraction?.topicId
-    ?? (focusTopic ? parseRef(focusTopic.ref)?.id : undefined);
-  if (!topicId) return undefined;
-  const [digest, skeleton] = await Promise.all([
-    loadOutlineDigest(topicId).catch((e: unknown) => {
-      console.warn('[agentV2] 大纲摘要读取失败（本轮不给存在性提示）:', e);
-      return undefined;
-    }),
-    extraction
-      ? loadOutlineSkeleton(topicId).catch((e: unknown) => {
-          console.warn('[agentV2] 大纲骨架预载失败（模型改为自行 read_outline）:', e);
-          return undefined;
-        })
-      : Promise.resolve(undefined),
-  ]);
-  const candidates = extraction && skeleton
-    ? await candidateClaimsFor(task.request.conversationId, extraction, skeleton)
-    : undefined;
-  return {
-    topicId,
-    ...(digest ? { digest } : {}),
-    ...(skeleton ? { skeleton } : {}),
-    ...(candidates && candidates.length > 0 ? { candidates } : {}),
-    ...(extraction ? { extraction } : {}),
-  };
-}
-
-/**
- * 候选观点召回的 query 上限（字符）。来源消息是一整轮问答，全文喂给 embedding 既贵又稀释——
- * 判断「这段讨论说的是不是大纲里已有的那个判断」靠的是开头几段的主张，不是末尾的展开。
- */
-const CANDIDATE_QUERY_MAX_CHARS = 1500;
-
-/** 骨架里的全部观点（含各级子观点）；问题节点不进池：候选提示问的是「要不要并入这个观点」。 */
-function claimPoolOf(skeleton: OutlineSkeleton): ClaimEmbedSource[] {
-  const pool: ClaimEmbedSource[] = [];
-  const walk = (node: OutlineSkeletonNode) => {
-    if (node.kind !== 'question' && node.text.trim()) pool.push({ id: node.id, text: node.text });
-    for (const child of node.children ?? []) walk(child);
-  };
-  for (const chapter of skeleton.chapters) chapter.nodes.forEach(walk);
-  skeleton.inbox.forEach(walk);
-  return pool;
-}
-
-/**
- * 点击入口的候选观点（PRD 13.5）：拿用户点的那几条消息作 query，在骨架的观点池里向量召回
- * Top-N，冻进任务包供 outlinePreload 渲染。**只在冻结时做一次**，与骨架同一时机——循环内
- * 每轮重算既拿不到新信息，又会让重放的 prompt 与第一次不同。
- *
- * 失败 / 不可用 / 无命中一律返回空：召回是注意力辅助，模型自己读骨架比对是兜底路径，
- * 为一次向量服务不可用把提炼打断是本末倒置。
- */
-async function candidateClaimsFor(
-  conversationId: string,
-  extraction: AgentExtraction,
-  skeleton: OutlineSkeleton,
-): Promise<ClaimRecallHit[]> {
-  const pool = claimPoolOf(skeleton);
-  if (pool.length === 0) return [];
-  try {
-    const messages = await conversationStore.loadMessagesByIds(
-      conversationId, extraction.sourceMessageIds,
-    );
-    const query = messages
-      .map(message => message.content.trim())
-      .filter(Boolean)
-      .join('\n')
-      .slice(0, CANDIDATE_QUERY_MAX_CHARS);
-    if (!query) return [];
-    return (await recallSimilarClaims(query, pool)) ?? [];
-  } catch (e) {
-    console.warn('[agentV2] 候选观点召回失败（模型改为自行比对骨架）:', e);
-    return [];
-  }
 }
 
 /**
@@ -373,15 +270,13 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
         conversationId: task.request.conversationId,
         contract: task.contract,
       });
-      // 取书 / 取记忆 / 取大纲互不相干，并行跑；沙箱冻结排在取书之后——它吃的正是全量书目
+      // 取书与取记忆互不相干，并行跑；沙箱冻结排在取书之后——它吃的正是全量书目
       const [
         { books, libraryIndex, libraryOmitted },
         { memories, lastQaPair },
-        outline,
       ] = await Promise.all([
         booksFor(task),
         recalledMemoriesFor(task, session.researchSessionId),
-        outlineContextFor(task),
       ]);
       // 沙箱冻结仍自己走一个幂等 operation：它要查一遍项目表，而主题成员随时可能被用户改动，
       // 重放时重查很可能拿到另一份成员映射——同一 operationId 必须拿到同一个范围，
@@ -415,7 +310,6 @@ export function createAgentAnswerActor(services: AgentWorkflowServices) {
         // 批次 A 之前落库的解析结果没有这一位，重放读回来即 undefined——照缺省不展开处理
         ...(scope.topicMemberBooks ? { topicMemberBooks: scope.topicMemberBooks } : {}),
         sourceConstraintMode: task.contract.sourceConstraint.mode,
-        ...(outline ? { outline } : {}),
         researchSessionId: session.researchSessionId,
         conversationId: task.request.conversationId,
         taskId: task.taskId,

@@ -46,15 +46,11 @@ export function createProductionAgentDriver(): AgentDriverService {
           importGrant: input.packet.importGrant,
           // read_conversation 回查的是本会话自己的消息表，会话 id 只能由接线层给
           conversationId: input.packet.conversationId,
-          // 大纲两件工具的作用对象：目标主题由入口冻结，模型自报的一律不采信（topic_mismatch）
-          ...(input.packet.outline ? { outlineTopicId: input.packet.outline.topicId } : {}),
           // 写工具按 (taskId, planId) 记账，崩溃重放才认得出「这次写入已经做过了」
           ...(input.packet.taskId ? { taskId: input.packet.taskId } : {}),
         },
         { ...productionToolRuntimeDeps, readEvidenceListed: () => compacted },
       );
-      // 生产恒用生产 prompt：Skill Lab 是试穿式的（编辑只影响它自己那次试跑），
-      // 定稿走 src/services/prompts/skills/ 的代码文件，没有第二条「推送到真实 app」的通道
       return runAgentLoop(input.packet, {
         // streamKey 传研究会话 id：agent 循环每轮重放全部历史上下文，落盘只留新增尾部
         callModelStream: (messages, opts) => withLlmTrace(

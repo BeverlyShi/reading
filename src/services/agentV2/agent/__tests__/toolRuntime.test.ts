@@ -105,7 +105,7 @@ function makeHarness(over: {
     currentTurnIndex: () => 0,
     searchableBookIds: ['b1'],
     bookTitles: new Map([['b1', '活着']]),
-    policy: { webAllowed: true, multiBook: true, importAllowed: true, outlineAllowed: false, extractionTurn: false },
+    policy: { webAllowed: true, multiBook: true, importAllowed: true },
     // 导入来源白名单。这一组用例关心的是「结局怎么翻成给模型看的话」，白名单本身有独立的
     // describe，所以默认放行这些 fixture 用到的来源
     importGrant: {
@@ -119,24 +119,24 @@ function makeHarness(over: {
 
 describe('buildAgentTools 政策过滤', () => {
   it('webAllowed=false 时只留 search_book（会话回查与导入不受来源政策管辖）', () => {
-    expect(toolNames(buildAgentTools({ webAllowed: false, multiBook: true, importAllowed: true, outlineAllowed: false })))
+    expect(toolNames(buildAgentTools({ webAllowed: false, multiBook: true, importAllowed: true })))
       .toEqual(['search_book', 'find_books', 'read_conversation', 'import_to_bookshelf']);
   });
 
   it('webAllowed=true 时联网两件齐全', () => {
-    expect(toolNames(buildAgentTools({ webAllowed: true, multiBook: false, importAllowed: true, outlineAllowed: false })))
+    expect(toolNames(buildAgentTools({ webAllowed: true, multiBook: false, importAllowed: true })))
       .toEqual(['search_book', 'find_books', 'search_web', 'fetch_url', 'read_conversation', 'import_to_bookshelf']);
   });
 
   it('单书场景 search_book 不暴露 bookId 参数', () => {
     expect(Object.keys(bookParams(buildAgentTools(
-      { webAllowed: true, multiBook: false, importAllowed: true, outlineAllowed: false },
+      { webAllowed: true, multiBook: false, importAllowed: true },
     )))).toEqual(['query']);
   });
 
   it('多书场景 search_book 暴露 bookId 参数', () => {
     expect(Object.keys(bookParams(buildAgentTools(
-      { webAllowed: true, multiBook: true, importAllowed: true, outlineAllowed: false },
+      { webAllowed: true, multiBook: true, importAllowed: true },
     )))).toEqual(['query', 'bookId']);
   });
 
@@ -146,12 +146,9 @@ describe('buildAgentTools 政策过滤', () => {
         // importAllowed 也是下发判据的一维：两处判据一旦分叉，兜底文案就会报一件本轮
         // 没下发的工具（或漏报一件在下发的），模型据此空调一轮
         for (const importAllowed of [true, false]) {
-          // outlineAllowed 同理：大纲两件工具的下发判据也必须两处一致
-          for (const outlineAllowed of [true, false]) {
-            const policy = { webAllowed, multiBook: true, importAllowed, outlineAllowed };
-            expect(agentToolNames(policy, { readEvidence }))
-              .toEqual(toolNames(buildAgentTools(policy, { readEvidence })));
-          }
+          const policy = { webAllowed, multiBook: true, importAllowed };
+          expect(agentToolNames(policy, { readEvidence }))
+            .toEqual(toolNames(buildAgentTools(policy, { readEvidence })));
         }
       }
     }
@@ -422,7 +419,7 @@ describe('fetch_url', () => {
 describe('webAllowed=false 的执行拦截', () => {
   function bookOnlyHarness() {
     return makeHarness({
-      input: { policy: { webAllowed: false, multiBook: false, importAllowed: true, outlineAllowed: false, extractionTurn: false } },
+      input: { policy: { webAllowed: false, multiBook: false, importAllowed: true } },
       deps: {
         webSearch: vi.fn(async () => ({ results: [webHit()], isWeakHit: false, unavailable: false })),
         readWebpage: vi.fn(async () => ({ content: '页面正文。', truncated: false })),
@@ -452,7 +449,7 @@ describe('webAllowed=false 的执行拦截', () => {
 
   it('书内检索不受影响', async () => {
     const h = makeHarness({
-      input: { policy: { webAllowed: false, multiBook: false, importAllowed: true, outlineAllowed: false, extractionTurn: false } },
+      input: { policy: { webAllowed: false, multiBook: false, importAllowed: true } },
       deps: { searchBooks: vi.fn(async () => [bookHit()]) },
     });
     const outcome = await h.runtime.executeTool('search_book', JSON.stringify({ query: '福贵' }));
@@ -491,7 +488,7 @@ describe('协议错误与证据表', () => {
       .not.toContain('read_evidence');
 
     // 政策关掉联网时联网工具也不该出现在清单里
-    const bookOnly = makeHarness({ input: { policy: { webAllowed: false, multiBook: true, importAllowed: true, outlineAllowed: false, extractionTurn: false } } });
+    const bookOnly = makeHarness({ input: { policy: { webAllowed: false, multiBook: true, importAllowed: true } } });
     const bookOnlyText = (await bookOnly.runtime.executeTool('search_novel', '{}')).toolMessageContent;
     expect(bookOnlyText).toContain('search_book');
     expect(bookOnlyText).not.toContain('search_web');
