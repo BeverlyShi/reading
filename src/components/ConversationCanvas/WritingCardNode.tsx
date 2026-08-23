@@ -50,6 +50,11 @@ export interface WritingCardNodeData {
   /** 这张卡此刻在某个槽位里（拖动 / 删除的裁决口径与自由卡片不同） */
   inSlot?: boolean;
   onRequestReveal?: (cardId: string, reveal: Reveal) => void;
+  /**
+   * 指针进出这张卡（只有槽内卡才接）：区域节点与卡片是两个 RF 节点，CSS :hover 隔着
+   * DOM 够不着——槽位工具条要跟着卡片 hover 走，只能由卡片把这一下报回画布再转给区域。
+   */
+  onHoverChange?: (cardId: string, hovering: boolean) => void;
   [key: string]: unknown;
 }
 export type WritingCardRFNode = Node<WritingCardNodeData, 'writingCard'>;
@@ -287,6 +292,14 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
     if (titleEditing) titleRef.current?.select();
   }, [titleEditing]);
 
+  const onHoverChange = data.onHoverChange;
+  const hoverProps = onHoverChange
+    ? {
+      onMouseEnter: () => onHoverChange(cardId, true),
+      onMouseLeave: () => onHoverChange(cardId, false),
+    }
+    : {};
+
   // 露出=dot：整张卡收成一个圆点，hover 出标题，点一下回到 full（槽位的 reveal 随之写回）
   if (reveal === 'dot') {
     return (
@@ -296,6 +309,7 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
         style={{ width: WRITING_CARD_DOT_SIZE, height: WRITING_CARD_DOT_SIZE }}
         data-testid="writing-card-dot"
         onClick={() => data.onRequestReveal?.(cardId, 'full')}
+        {...hoverProps}
       >
         <span className="writing-card-dot-label">{title || '未命名卡片'}</span>
       </div>
@@ -310,6 +324,7 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
       className={`writing-card group${editing ? ' writing-card-editing' : ''}${collapsed ? ' writing-card-collapsed' : ''}`}
       style={{ width: WRITING_CARD_WIDTH, height: collapsed ? WRITING_CARD_TITLE_HEIGHT : WRITING_CARD_HEIGHT }}
       data-testid="writing-card"
+      {...hoverProps}
     >
       {/* 卡头：始终可拖动整张卡（不加 nodrag）。标题双击进编辑，与画布现有 EditableText 手感一致。
           露出=title 时点卡头的空白处（标题与删除之外）= 把卡展回 full。 */}

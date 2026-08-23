@@ -11,6 +11,7 @@ export type SlotAction =
   | 'ins-before' | 'ins-after' | 'up' | 'down'
   | 'add-child' | 'add-sibling' | 'collapse'
   | 'reveal-full' | 'reveal-title' | 'reveal-dot'
+  | 'reset-offset'
   | 'del';
 
 const REVEAL_ACTS: Array<{ act: SlotAction; reveal: Reveal; text: string; title: string }> = [
@@ -19,9 +20,13 @@ const REVEAL_ACTS: Array<{ act: SlotAction; reveal: Reveal; text: string; title:
   { act: 'reveal-dot', reveal: 'dot', text: '点', title: '收成一个圆点' },
 ];
 
-export function SlotToolbar({ model, slot, onAct }: {
+export function SlotToolbar({ model, slot, hasOffset, shown, onAct }: {
   model: SlotModel;
   slot: FlatSlot;
+  /** 槽里的卡被拖偏过：多给一个「归位」按钮把偏移抹平 */
+  hasOffset?: boolean;
+  /** 槽里有卡时 hover 归卡片管（卡片是另一个 RF 节点，CSS :hover 够不着），由宿主点名显示 */
+  shown?: boolean;
   onAct: (act: SlotAction) => void;
 }) {
   // 工具条压在画布上：按下就别让 React Flow 拿去拖节点 / 平移画布
@@ -39,7 +44,7 @@ export function SlotToolbar({ model, slot, onAct }: {
   );
 
   return (
-    <div className="tpl-slot-bar">
+    <div className={`tpl-slot-bar${shown ? ' shown' : ''}`}>
       {model === 'list' && (
         <>
           {btn('ins-before', '前插')}
@@ -57,6 +62,7 @@ export function SlotToolbar({ model, slot, onAct }: {
       )}
       <span className="tpl-slot-bar-sep" />
       {REVEAL_ACTS.map(r => btn(r.act, r.text, { title: r.title, active: slot.reveal === r.reveal }))}
+      {hasOffset && btn('reset-offset', '归位', { title: '把这张卡挪回槽位原点' })}
       <span className="tpl-slot-bar-sep" />
       {btn('del', model === 'tree' && slot.hasChildren ? '删子树' : '删除', { danger: true })}
     </div>

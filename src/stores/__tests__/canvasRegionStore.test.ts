@@ -9,7 +9,7 @@
  *   AC-改参数：站距调大 → 相邻站点的间距跟着变。
  *   AC-加载：读库后逐块补渲染。
  *   AC-坏骨架：layout 抛错 → error 上屏、render 清空，区域本身还在。
- *   AC-换代码：槽位模型不同一律抛错，不许原地换。
+ *   AC-换代码：同模型原地换骨架（槽位一个不动、参数只对账），模型不同一律抛错。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { CanvasRegion, CreateRegionInput } from '@/services/canvas/regions';
@@ -75,6 +75,24 @@ const BROKEN = `({
   },
   skin: function () { return '<i></i>'; }
 })`;
+
+/** 同为 list 的两版代码：参数一进一出，用来验「换代码只对账参数、不动槽位」 */
+const LIST_A = `({
+  name: '甲版', slotModel: 'list',
+  params: {
+    spacing: { type: 'number', label: '站距', min: 100, max: 900, value: 300 },
+    zig: { type: 'boolean', label: '交错', value: true }
+  },
+  initialSlots: [{ label: '一' }, { label: '二' }],
+  layout: function (slots, p) {
+    return { placements: slots.map(function (s, i) { return { slotId: s.id, x: 0, y: i * p.spacing, w: 380, h: 460 }; }) };
+  },
+  skin: function () { return '<i>甲</i>'; }
+})`;
+const LIST_B = LIST_A
+  .replace('甲版', '乙版')
+  .replace("zig: { type: 'boolean', label: '交错', value: true }", "hue: { type: 'text', label: '色', value: '蓝' }")
+  .replace('<i>甲</i>', '<i>乙</i>');
 
 const store = () => useCanvasRegionStore.getState();
 const regionAt = (i: number) => store().regions[i];
@@ -161,6 +179,26 @@ describe('换代码与删除', () => {
 
     expect(regionAt(0).source).toBe(TIMELINE);
     expect(regionAt(0).slotModel).toBe('list');
+  });
+
+  it('AC-换代码：同模型原地换骨架——槽位一个不动，参数只对账', async () => {
+    const region = await store().addRegionFromSource(PRJ, LIST_A, { x: 0, y: 0 });
+    // 先把这块区域「用起来」：调过参数、槽里放了卡
+    await store().setParams(region.id, { ...region.params, spacing: 640 });
+    await store().setSlots(region.id, slotOps.setCard(region.slots, region.slots[0].id, 'card-1'));
+    const slotsBefore = regionAt(0).slots;
+
+    await store().updateSource(region.id, LIST_B);
+
+    const after = regionAt(0);
+    expect(after.name).toBe('乙版');
+    expect(after.slots).toEqual(slotsBefore);
+    // 调过的值留着、新代码没声明的丢掉、新声明的补缺省
+    expect(after.params).toEqual({ spacing: 640, hue: '蓝' });
+    expect(after.render?.skinDoc).toContain('<i>乙</i>');
+    expect(after.render?.placements[1].y).toBe(640);
+    expect(rows.get(region.id)!.source).toBe(LIST_B);
+    expect(rows.get(region.id)!.params).toEqual({ spacing: 640, hue: '蓝' });
   });
 
   it('AC-删除：内存与库里都不剩', async () => {

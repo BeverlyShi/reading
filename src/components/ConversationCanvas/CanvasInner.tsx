@@ -7,6 +7,10 @@
  *
  * 本组件负责把两个 store 装配成 React Flow 节点，并接住这些事：双击空白建卡、拖动落库、
  * 删卡 / 删区域二次确认、槽位露出程度切换。视图控件见 ./CanvasZoomPill。
+ *
+ * 拖动松手的裁决（批 3）全在 settleCardDrop 一处：入槽 / 换槽 / 记槽内偏移 / 脱槽四选一，
+ * 几何判定是纯函数（services/canvas/slotDrop.ts），这里只负责把「此刻的盒子」喂进去、
+ * 把结果写回 store。拖动中一次库也不落、一次 rerender 也不跑。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
@@ -25,6 +29,9 @@ import { useCanvasCardStore } from '@/stores/canvasCardStore';
 import { useCanvasRegionStore } from '@/stores/canvasRegionStore';
 import { scopeKey, type CanvasScope } from '@/services/canvasService';
 import { collectSlotCards, slotOps, type Reveal } from '@/services/canvas/templateEngine';
+import {
+  classifyDrop, hitEmptySlot, sameSlotHit, type DropRegionBox, type SlotHit,
+} from '@/services/canvas/slotDrop';
 import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
@@ -33,7 +40,7 @@ import { Trash2 } from 'lucide-react';
 import { CanvasErrorBoundary } from './CanvasErrorBoundary';
 import { CanvasZoomPill } from './CanvasZoomPill';
 import { ComponentLibraryEntry } from './ComponentLibraryPanel';
-import { TemplateLibraryEntry } from './TemplateLibraryPanel';
+import { TemplateLibraryEntry, TemplateLibraryPanel } from './TemplateLibraryPanel';
 import { useReadingPanelCompensation } from './hooks/useReadingPanelCompensation';
 import {
   WRITING_CARD_DOT_SIZE, WRITING_CARD_HEIGHT, WRITING_CARD_TITLE_HEIGHT, WRITING_CARD_WIDTH,
@@ -42,10 +49,17 @@ import {
 import { regionBoxSize } from './LayoutRegionNode';
 import { readCanvasTokens } from './canvasTokens';
 import { NODE_TYPES } from './constants';
+import { SLOT_OVERLAY_EMPTY, SlotOverlayContext, type SlotOverlayValue } from './slotOverlay';
 import type { ConversationCanvasProps } from './types';
 
 const FIT_VIEW_OPTIONS = { padding: 0.2 };
 const PRO_OPTIONS = { hideAttribution: true };
+
+/** 卡片的盒子只由露出程度决定（模板不决定卡片大小，只决定放哪）。 */
+function cardSizeOf(reveal: Reveal): { w: number; h: number } {
+  if (reveal === 'dot') return { w: WRITING_CARD_DOT_SIZE, h: WRITING_CARD_DOT_SIZE };
+  return { w: WRITING_CARD_WIDTH, h: reveal === 'title' ? WRITING_CARD_TITLE_HEIGHT : WRITING_CARD_HEIGHT };
+}
 
 /** 一张卡此刻落在哪个槽位里：位置（相对区域）与露出程度都由模板的这一轮渲染决定。 */
 interface SlotCardSpot {
@@ -78,6 +92,8 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
 
   const [pendingDeleteCardId, setPendingDeleteCardId] = useState<string | null>(null);
   const [pendingDeleteRegionId, setPendingDeleteRegionId] = useState<string | null>(null);
+  // 标题条「编辑代码」打开的模板库面板（编辑区域模式），面板开关归画布持有
+  const [editRegionId, setEditRegionId] = useState<string | null>(null);
 
   // 容器同时给两处用：拖动标记类走 ref，ResizeObserver 走 state（空画布→建第一张卡时
   // 容器才挂上，必须让观察者重新接一次）。
@@ -128,8 +144,46 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   const slotCardsRef = useRef(slotCards);
   slotCardsRef.current = slotCards;
 
+  // 落点裁决只认盒子：区域的绝对位置 + 外框尺寸（含图例栏，用户眼里那才是「区域边界」）
+  // + 这一轮 layout 摆出来的槽位框。
+  const dropRegions = useMemo<DropRegionBox[]>(() => regions.flatMap(region => {
+    const render = region.render;
+    if (!render) return [];
+    const box = regionBoxSize(render.size, render.manifest.hasSecondary);
+    return [{
+      regionId: region.id,
+      x: region.x,
+      y: region.y,
+      w: box.w,
+      h: box.h,
+      slots: render.placements.map(p => ({
+        slotId: p.slotId,
+        x: p.x,
+        y: p.y,
+        w: p.w,
+        h: p.h,
+        filled: !!slotOps.findSlot(region.slots, p.slotId)?.cardId,
+      })),
+    }];
+  }), [regions]);
+  const dropRegionsRef = useRef(dropRegions);
+  dropRegionsRef.current = dropRegions;
+
+  // 拖动落点高亮 / 槽内卡 hover：都是此刻态，走 context 直达区域节点，不碰 RF 节点对象
+  // （拖动期间 liveNodes 停止同步，改 data 根本送不进画布）。
+  const [slotOverlay, setSlotOverlay] = useState<SlotOverlayValue>(SLOT_OVERLAY_EMPTY);
+  const dropHitRef = useRef<SlotHit | null>(null);
+
   const handleRequestDeleteCard = useCallback((cardId: string) => setPendingDeleteCardId(cardId), []);
   const handleRequestDeleteRegion = useCallback((regionId: string) => setPendingDeleteRegionId(regionId), []);
+  const handleEditRegionCode = useCallback((regionId: string) => setEditRegionId(regionId), []);
+
+  /** 槽内卡片报进出：指针停在哪张卡上，就只给那张卡所在的槽位显示工具条。 */
+  const handleCardHover = useCallback((cardId: string, hovering: boolean) => {
+    const spot = hovering ? slotCardsRef.current.get(cardId) : undefined;
+    const next = spot ? { regionId: spot.regionId, slotId: spot.slotId } : null;
+    setSlotOverlay(o => (sameSlotHit(o.hover, next) ? o : { ...o, hover: next }));
+  }, []);
 
   /** 卡片自己请求换露出程度（点圆点 / 点收起的卡头）：写回槽位的 reveal，重跑一次 layout。 */
   const handleRequestReveal = useCallback((cardId: string, reveal: Reveal) => {
@@ -162,7 +216,11 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         position: { x: region.x, y: region.y },
         // 只有标题条能拖：区域体上还盖着槽位框与卡片，整块都可拖会把点击全吃掉
         dragHandle: '.tpl-region-head',
-        data: { regionId: region.id, onRequestDelete: handleRequestDeleteRegion },
+        data: {
+          regionId: region.id,
+          onRequestDelete: handleRequestDeleteRegion,
+          onEditCode: handleEditRegionCode,
+        },
         selectable: false,
         connectable: false,
         style: { width: box.w, height: box.h },
@@ -185,9 +243,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
       const parentId = spot ? `region:${spot.regionId}` : undefined;
       const x = spot ? spot.x : card.x;
       const y = spot ? spot.y : card.y;
-      const width = reveal === 'dot' ? WRITING_CARD_DOT_SIZE : WRITING_CARD_WIDTH;
-      const height = reveal === 'dot' ? WRITING_CARD_DOT_SIZE
-        : reveal === 'title' ? WRITING_CARD_TITLE_HEIGHT : WRITING_CARD_HEIGHT;
+      const { w: width, h: height } = cardSizeOf(reveal);
 
       const hit = cardNodeCacheRef.current.get(card.id);
       if (hit && hit.position.x === x && hit.position.y === y && hit.parentId === parentId
@@ -203,7 +259,9 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         data: {
           cardId: card.id,
           onRequestDelete: handleRequestDeleteCard,
-          ...(spot ? { reveal, inSlot: true, onRequestReveal: handleRequestReveal } : {}),
+          ...(spot
+            ? { reveal, inSlot: true, onRequestReveal: handleRequestReveal, onHoverChange: handleCardHover }
+            : {}),
         },
         // 卡片是自成一体的写作区：不参与 RF 选中（选中态由自己的编辑态描边表达）、不接连线
         selectable: false,
@@ -226,7 +284,11 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
       ...cardNodes.filter(n => n.parentId),
       ...cardNodes.filter(n => !n.parentId),
     ];
-  }, [cards, regions, slotCards, handleRequestDeleteCard, handleRequestDeleteRegion, handleRequestReveal]);
+  }, [
+    cards, regions, slotCards,
+    handleRequestDeleteCard, handleRequestDeleteRegion, handleRequestReveal,
+    handleEditRegionCode, handleCardHover,
+  ]);
 
   // 拖动跟手（受控模式必须接 onNodesChange，否则每帧 position change 被 xyflow 静默丢弃，
   // 直到松手落库、rfNodes 重建后才一次性补 300ms 缓动飘过去——详见
@@ -254,26 +316,102 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
     draggingRef.current = true;
   }, []);
 
+  /** 卡片中心此刻的画布绝对坐标（槽内卡的 position 是相对区域的，得先加回区域原点）。 */
+  const cardCenterOf = useCallback((node: Node, cardId: string): { x: number; y: number } => {
+    const spot = slotCardsRef.current.get(cardId);
+    const origin = spot
+      ? useCanvasRegionStore.getState().regions.find(r => r.id === spot.regionId)
+      : undefined;
+    const size = cardSizeOf(spot?.reveal ?? 'full');
+    return {
+      x: node.position.x + (origin?.x ?? 0) + size.w / 2,
+      y: node.position.y + (origin?.y ?? 0) + size.h / 2,
+    };
+  }, []);
+
+  // 拖动中只做一件事：卡片中心压在哪个空槽上就把那个槽点亮。命中没变就一个 state 也不动，
+  // 免得每一帧都惊动区域节点（重渲染 = 拖动掉帧）。
+  const handleNodeDrag: OnNodeDrag = useCallback((_e, node) => {
+    if (!node.id.startsWith('card:')) return;
+    const cardId = node.id.slice('card:'.length);
+    const hit = hitEmptySlot(dropRegionsRef.current, cardCenterOf(node, cardId));
+    if (sameSlotHit(hit, dropHitRef.current)) return;
+    dropHitRef.current = hit;
+    setSlotOverlay(o => ({ ...o, drop: hit }));
+  }, [cardCenterOf]);
+
+  /**
+   * 松手裁决（返回是否落了库；没落库的得把节点弹回上一轮位置）：
+   *   压在别的空槽上 → 入槽 / 换槽（跨区域时两块区域各写各的槽位）
+   *   还在本区域里   → 记一段槽内偏移，位置不弹回，重排后仍在这儿
+   *   离区域 60px 外 → 脱槽：槽位腾空、卡片写回绝对坐标变自由卡
+   */
+  const settleCardDrop = useCallback((node: Node, cardId: string): boolean => {
+    const hit = hitEmptySlot(dropRegionsRef.current, cardCenterOf(node, cardId));
+    const spot = slotCardsRef.current.get(cardId);
+    const regionOf = (id: string) => useCanvasRegionStore.getState().regions.find(r => r.id === id);
+
+    if (!spot) {
+      if (!hit) {
+        void moveCard(cardId, node.position.x, node.position.y);
+        return true;
+      }
+      const target = regionOf(hit.regionId);
+      if (!target) return false;
+      void setSlots(target.id, slotOps.setCard(target.slots, hit.slotId, cardId));
+      return true;
+    }
+
+    const region = regionOf(spot.regionId);
+    const placement = region?.render?.placements.find(p => p.slotId === spot.slotId);
+    if (!region || !region.render || !placement) return false;
+
+    if (hit && !sameSlotHit(hit, { regionId: spot.regionId, slotId: spot.slotId })) {
+      // setCard(..., null) 顺手把偏移抹平：换了槽就该从新槽的原点重新算
+      if (hit.regionId === region.id) {
+        void setSlots(region.id, slotOps.setCard(slotOps.setCard(region.slots, spot.slotId, null), hit.slotId, cardId));
+        return true;
+      }
+      const target = regionOf(hit.regionId);
+      if (!target) return false;
+      void setSlots(region.id, slotOps.setCard(region.slots, spot.slotId, null));
+      void setSlots(target.id, slotOps.setCard(target.slots, hit.slotId, cardId));
+      return true;
+    }
+
+    const rel = node.position;
+    const box = regionBoxSize(region.render.size, region.render.manifest.hasSecondary);
+    if (classifyDrop(box, rel, placement) === 'detach') {
+      void setSlots(region.id, slotOps.setCard(region.slots, spot.slotId, null));
+      void moveCard(cardId, region.x + rel.x, region.y + rel.y);
+      return true;
+    }
+    void setSlots(region.id, slotOps.setOffset(region.slots, spot.slotId, {
+      dx: Math.round(rel.x - placement.x),
+      dy: Math.round(rel.y - placement.y),
+    }));
+    return true;
+  }, [cardCenterOf, moveCard, setSlots]);
+
   const handleNodeDragStop: OnNodeDrag = useCallback((_e, node) => {
     wrapperRef.current?.classList.remove('canvas-dragging');
     draggingRef.current = false;
+
+    let settled = true;
     if (node.id.startsWith('region:')) {
       void moveRegion(node.id.slice('region:'.length), node.position.x, node.position.y);
     } else {
-      const cardId = node.id.slice('card:'.length);
-      if (slotCardsRef.current.has(cardId)) {
-        // 槽内卡片的位置归模板管：本批一律弹回 placement（槽内偏移与脱槽是批 3 的事）
-        setLiveNodes(rfNodesRef.current);
-      } else {
-        void moveCard(cardId, node.position.x, node.position.y);
-      }
+      settled = settleCardDrop(node, node.id.slice('card:'.length));
     }
-    // 松手落库 → store 更新 → rfNodes 重建 → 上面的同步 effect 接管；这里兜底防漏同步。
-    if (pendingSyncRef.current) {
-      pendingSyncRef.current = false;
-      setLiveNodes(rfNodesRef.current);
-    }
-  }, [moveCard, moveRegion]);
+
+    // 落点高亮与 hover 一起清：这一拖很可能刚换了槽位归属，卡片那边不会再补一次 mouseleave
+    dropHitRef.current = null;
+    setSlotOverlay(o => (o.drop || o.hover ? SLOT_OVERLAY_EMPTY : o));
+    // 落库 → store 更新 → rfNodes 重建 → 上面的同步 effect 接管；没落库的（区域 / 槽位对不上）
+    // 就地弹回上一轮，免得 liveNodes 停在半路。
+    pendingSyncRef.current = false;
+    if (!settled) setLiveNodes(rfNodesRef.current);
+  }, [moveRegion, settleCardDrop]);
 
   // 槽内卡片的标题变了 → 带图例（secondary）的模板要重跑一次。跟的是 store 里的标题，
   // 也就是**落库那一刻**（卡片打字每 800ms 才落一次），不跟每一次按键。
@@ -358,26 +496,31 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   return (
     <div ref={bindWrapperRef} className="relative w-full h-full" onDoubleClickCapture={handleDoubleClickCapture}>
       <CanvasErrorBoundary label="inner">
-        <ReactFlow
-          nodes={liveNodes}
-          nodeTypes={NODE_TYPES}
-          onNodesChange={onNodesChange}
-          onNodeDragStart={handleNodeDragStart}
-          onNodeDragStop={handleNodeDragStop}
-          fitView
-          fitViewOptions={FIT_VIEW_OPTIONS}
-          nodesDraggable
-          // 删除走自定义二次确认弹窗，禁用 React Flow 自带删除键（避免删了画布却没删库）
-          deleteKeyCode={null}
-          minZoom={0.2}
-          maxZoom={2}
-          // 关掉「双击缩放」：双击手势全部让位给「双击空白建卡」与卡内的双击进编辑，
-          // 否则双击卡片标题会被 React Flow 抢去放大，编辑触发不了。缩放仍可用滚轮/按钮。
-          zoomOnDoubleClick={false}
-          proOptions={PRO_OPTIONS}
-          zIndexMode="manual"
-        >
-        </ReactFlow>
+        {/* 槽位的此刻态（落点高亮 / hover 的那张槽内卡）直达区域节点：RF 的节点组件就渲在
+            ReactFlow 的子树里，context 穿得过去，节点对象一个字不用改 */}
+        <SlotOverlayContext.Provider value={slotOverlay}>
+          <ReactFlow
+            nodes={liveNodes}
+            nodeTypes={NODE_TYPES}
+            onNodesChange={onNodesChange}
+            onNodeDragStart={handleNodeDragStart}
+            onNodeDrag={handleNodeDrag}
+            onNodeDragStop={handleNodeDragStop}
+            fitView
+            fitViewOptions={FIT_VIEW_OPTIONS}
+            nodesDraggable
+            // 删除走自定义二次确认弹窗，禁用 React Flow 自带删除键（避免删了画布却没删库）
+            deleteKeyCode={null}
+            minZoom={0.2}
+            maxZoom={2}
+            // 关掉「双击缩放」：双击手势全部让位给「双击空白建卡」与卡内的双击进编辑，
+            // 否则双击卡片标题会被 React Flow 抢去放大，编辑触发不了。缩放仍可用滚轮/按钮。
+            zoomOnDoubleClick={false}
+            proOptions={PRO_OPTIONS}
+            zIndexMode="manual"
+          >
+          </ReactFlow>
+        </SlotOverlayContext.Provider>
       </CanvasErrorBoundary>
 
       {/* 右上工具行：组件库 / 模板库 */}
@@ -385,6 +528,15 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         <ComponentLibraryEntry />
         <TemplateLibraryEntry scope={scope} getInsertPoint={getInsertPoint} />
       </div>
+
+      {/* 区域标题条「编辑代码」：同一个模板库面板，开成「编辑这块区域」的模式 */}
+      <TemplateLibraryPanel
+        open={editRegionId !== null}
+        onOpenChange={open => { if (!open) setEditRegionId(null); }}
+        scope={scope}
+        getInsertPoint={getInsertPoint}
+        editingRegionId={editRegionId ?? undefined}
+      />
 
       <CanvasZoomPill zoomIn={zoomIn} zoomOut={zoomOut} fitView={fitView} />
 

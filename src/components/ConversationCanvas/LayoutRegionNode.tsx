@@ -19,6 +19,7 @@ import {
 } from '@/services/canvas/templateEngine';
 import { RegionParamsPanel } from './RegionParamsPanel';
 import { SlotToolbar, type SlotAction } from './SlotToolbar';
+import { useSlotOverlay } from './slotOverlay';
 
 const MODEL_LABEL: Record<SlotModel, string> = { list: '列表', tree: '树', grid: '格子' };
 /** 骨架跑不出来时区域的兜底尺寸：只剩标题条与一行红字，得有个盒子接着 */
@@ -28,6 +29,8 @@ export interface LayoutRegionNodeData {
   regionId: string;
   /** 删区域的二次确认在画布层（同删卡口径） */
   onRequestDelete?: (regionId: string) => void;
+  /** 「编辑代码」= 请画布把模板库面板开成「编辑这块区域」的模式 */
+  onEditCode?: (regionId: string) => void;
   [key: string]: unknown;
 }
 export type LayoutRegionRFNode = Node<LayoutRegionNodeData, 'layoutRegion'>;
@@ -48,6 +51,9 @@ function LayoutRegionNodeInner({ data }: NodeProps<LayoutRegionRFNode>) {
   const addCardAt = useCanvasCardStore(s => s.addCardAt);
   const saveCardContent = useCanvasCardStore(s => s.saveCardContent);
   const moveCard = useCanvasCardStore(s => s.moveCard);
+
+  // 落点高亮与「哪张槽内卡正被 hover」都是画布那边的此刻态（见 slotOverlay）
+  const { dropSlotId, hoverSlotId } = useSlotOverlay(regionId);
 
   const [paramsOpen, setParamsOpen] = useState(false);
   const [labelEditId, setLabelEditId] = useState<string | null>(null);
@@ -117,6 +123,7 @@ function LayoutRegionNodeInner({ data }: NodeProps<LayoutRegionRFNode>) {
       case 'reveal-full': apply(slotOps.setReveal(slots, slotId, 'full')); break;
       case 'reveal-title': apply(slotOps.setReveal(slots, slotId, 'title')); break;
       case 'reveal-dot': apply(slotOps.setReveal(slots, slotId, 'dot')); break;
+      case 'reset-offset': apply(slotOps.setOffset(slots, slotId, { dx: 0, dy: 0 })); break;
       case 'del': {
         // 格子模型：一格至少留一个槽位，删最后一个只把卡清出去，格子还在（同 demo 口径）
         const target = slotOps.findSlot(slots, slotId);
@@ -176,7 +183,7 @@ function LayoutRegionNodeInner({ data }: NodeProps<LayoutRegionRFNode>) {
           </>
         )}
         <HeadButton text="参数" active={paramsOpen} onClick={() => setParamsOpen(v => !v)} />
-        <HeadButton text="编辑代码" disabled title="下一批开放" onClick={() => {}} />
+        <HeadButton text="编辑代码" onClick={() => data.onEditCode?.(region.id)} />
         <HeadButton text="删除区域" danger onClick={() => data.onRequestDelete?.(region.id)} />
       </div>
 
@@ -206,10 +213,13 @@ function LayoutRegionNodeInner({ data }: NodeProps<LayoutRegionRFNode>) {
           const slot = flatById.get(placement.slotId);
           if (!slot) return null;
           const editing = labelEditId === slot.id;
+          const raw = slotOps.findSlot(region.slots, slot.id);
+          const hasOffset = !!raw?.offset && (raw.offset.dx !== 0 || raw.offset.dy !== 0);
+          const hovered = hoverSlotId === slot.id;
           return (
             <div
               key={slot.id}
-              className={`tpl-slot${slot.hasCard ? ' filled' : ' empty'}`}
+              className={`tpl-slot${slot.hasCard ? ' filled' : ' empty'}${dropSlotId === slot.id ? ' drop-target' : ''}${hovered ? ' hovered' : ''}`}
               style={{ left: placement.x, top: placement.y, width: placement.w, height: placement.h }}
             >
               {editing ? (
@@ -251,7 +261,13 @@ function LayoutRegionNodeInner({ data }: NodeProps<LayoutRegionRFNode>) {
                 </button>
               )}
 
-              <SlotToolbar model={region.slotModel} slot={slot} onAct={act => handleSlotAct(slot.id, act)} />
+              <SlotToolbar
+                model={region.slotModel}
+                slot={slot}
+                hasOffset={hasOffset}
+                shown={hovered}
+                onAct={act => handleSlotAct(slot.id, act)}
+              />
             </div>
           );
         })}

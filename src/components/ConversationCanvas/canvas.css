@@ -647,6 +647,18 @@
 .tpl-slot {
   position: absolute;
 }
+/* 拖动中的落点：卡片中心压在这个空槽上，松手就入槽 */
+.tpl-slot.drop-target .tpl-slot-add {
+  border-style: solid;
+  border-color: var(--canvas-accent);
+  background: var(--canvas-accent-soft);
+  color: var(--canvas-accent);
+}
+.tpl-slot.drop-target {
+  border-radius: 14px;
+  box-shadow: 0 0 0 2px var(--canvas-accent);
+}
+
 /* 有卡的槽只占个位：卡片是盖在上面的 RF 子节点，这里再渲一次就是两张卡 */
 .tpl-slot-hold {
   position: absolute;
@@ -695,7 +707,8 @@
   transition: opacity 120ms ease;
 }
 .tpl-region:hover .tpl-slot-label,
-.tpl-slot:hover .tpl-slot-label {
+.tpl-slot:hover .tpl-slot-label,
+.tpl-slot.hovered .tpl-slot-label {
   opacity: 0.85;
 }
 .tpl-slot-label-input {
@@ -724,9 +737,11 @@
   transition: opacity 120ms ease;
   z-index: 5;
 }
-.tpl-region:hover .tpl-slot-bar,
-.tpl-slot:hover .tpl-slot-bar,
-.tpl-slot-bar:hover {
+/* 空槽的工具条跟着自己的 :hover；有卡的槽 hover 归卡片（另一个 RF 节点，CSS 够不着），
+   由卡片把 hover 报回画布、画布点名 .shown（见 slotOverlay）——不再「指针进区域就全体淡入」。 */
+.tpl-slot.empty:hover .tpl-slot-bar,
+.tpl-slot-bar:hover,
+.tpl-slot-bar.shown {
   opacity: 1;
   pointer-events: auto;
 }

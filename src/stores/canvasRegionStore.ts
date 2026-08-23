@@ -125,9 +125,12 @@ export const useCanvasRegionStore = create<CanvasRegionStore>((set, get) => ({
     if (manifest.slotModel !== region.slotModel) {
       throw new Error(`这段代码的槽位模型是「${manifest.slotModel}」，与当前区域的「${region.slotModel}」不同，只能插成一块新区域`);
     }
-    patch(set, id, r => ({ ...r, source, name: manifest.name }));
+    // 槽位与卡片一个不动，参数只做对账：新代码没声明的键丢掉，新声明的键补上缺省值
+    const params = reconcileParams(region.params, manifest);
+    patch(set, id, r => ({ ...r, source, name: manifest.name, params }));
     await get().rerender(id);
     await updateRegionSource(id, source, manifest.name, manifest.slotModel);
+    await updateRegionParams(id, params);
   },
 
   removeRegion: async (id) => {
@@ -188,6 +191,19 @@ type SetState = (fn: (s: CanvasRegionStore) => Partial<CanvasRegionStore>) => vo
 /** 只换命中的那一条，其余保持原身份（画布按身份判断要不要重建 RF 节点）。 */
 function patch(set: SetState, id: string, fn: (r: RegionState) => RegionState): void {
   set(s => ({ regions: s.regions.map(r => (r.id === id ? fn(r) : r)) }));
+}
+
+/**
+ * 换代码时的参数对账：用户调过的值优先留着（类型对得上才算数），新代码没声明的键丢掉。
+ * 「改个皮肤颜色」这类小改动就不会把调好的站距、交错开关一并打回缺省。
+ */
+function reconcileParams(current: ParamValues, manifest: TemplateManifest): ParamValues {
+  const out = defaultParams(manifest);
+  Object.keys(out).forEach(key => {
+    const kept = current[key];
+    if (kept !== undefined && typeof kept === typeof out[key]) out[key] = kept;
+  });
+  return out;
 }
 
 /** grid 模型的初始格数从 initialSlots 的 cell 推，其余模型恒 1×1。 */
