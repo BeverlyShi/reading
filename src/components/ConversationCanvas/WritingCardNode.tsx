@@ -10,9 +10,11 @@
  *           按住拖是选文字（不再拖走整张卡）。卡头永远不加 nodrag，任何时候都能拖着卡走。
  * 进出：点内容区进编辑，点卡外（含画布空白）出编辑并立刻存一次。
  */
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { createPortal } from 'react-dom';
 import type { Node, NodeProps } from '@xyflow/react';
 import { EditorContent, useEditor, type JSONContent } from '@tiptap/react';
+import { NodeSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
 import TaskList from '@tiptap/extension-task-list';
@@ -25,10 +27,13 @@ import { Trash2 } from 'lucide-react';
 import { useCanvasCardStore } from '@/stores/canvasCardStore';
 import { useComponentLibraryStore } from '@/stores/componentLibraryStore';
 import type { Reveal } from '@/services/canvas/templateEngine';
+import { CARD_REF_MARK } from '@/services/canvas/cardRefs';
 import { defaultsOf, type CanvasComponent } from '@/services/canvasService';
 import { SlashMenu, createSlashMenuExtension, type SlashItem, type SlashMenuHandlers, type SlashMenuState } from './SlashMenu';
 import { COMP_BLOCK_NAME, createCompBlockExtension, type CompBlockHost } from './CompBlockNode';
 import { ComponentDataForm, type ComponentDataFormRequest } from './ComponentDataForm';
+import { CardRefMark } from './CardRefMark';
+import { CardRefPicker, type CardRefPickRequest } from './CardRefPicker';
 
 export const WRITING_CARD_WIDTH = 380;
 export const WRITING_CARD_HEIGHT = 460;
@@ -37,6 +42,8 @@ export const WRITING_CARD_TITLE_HEIGHT = 48;
 export const WRITING_CARD_DOT_SIZE = 24;
 /** 打字防抖落库间隔：够长到不把 SQLite 打满，够短到切走前多半已经存过 */
 const SAVE_DEBOUNCE_MS = 800;
+/** 新建关联卡片时拿选中文字当标题，超过这个长度就截断（卡头一行放不下更多） */
+const REF_TITLE_MAX = 40;
 
 export interface WritingCardNodeData {
   cardId: string;
@@ -55,6 +62,11 @@ export interface WritingCardNodeData {
    * DOM 够不着——槽位工具条要跟着卡片 hover 走，只能由卡片把这一下报回画布再转给区域。
    */
   onHoverChange?: (cardId: string, hovering: boolean) => void;
+  /**
+   * 点了正文里的一处卡片引用（卡片引用与关联卡 · 批 2）：卡片只负责认出「点的是引用」并把
+   * 两端的 id 报上去，是弹出还是平移过去由画布层裁决（批 3）。悬空引用不会走到这里。
+   */
+  onRefClick?: (targetCardId: string, sourceCardId: string) => void;
   [key: string]: unknown;
 }
 export type WritingCardRFNode = Node<WritingCardNodeData, 'writingCard'>;
@@ -102,17 +114,29 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
   const handlersRef = useRef<SlashMenuHandlers | null>(null);
   const slashExtRef = useRef(createSlashMenuExtension(handlersRef));
 
+  // 弹窗守卫：组件数据表单 / 关联卡片选卡器都是 Dialog（portal 到编辑器之外），点它们就是
+  // 「点卡外」。任一开着期间都不许退编辑态——否则填 / 挑到一半编辑器就被收走，插入与 mark
+  // 都落不回原来的位置。用 ref 而不是 state：pointerdown 监听读的必须是此刻的值。
+  const modalOpenRef = useRef({ compForm: false, refPicker: false });
+  const anyModalOpen = () => modalOpenRef.current.compForm || modalOpenRef.current.refPicker;
+
   // 组件方块（批 2）：方块里的「编辑数据」要弹表单，而表单是 Dialog，活在编辑器之外，
-  // 所以方块经 hostRef 把请求交回卡片。表单打开期间用 compFormRef 拦住「点卡外退出编辑」——
-  // 否则填到一半编辑器就被收走，插入落不回原来的光标处。
+  // 所以方块经 hostRef 把请求交回卡片。
   const compHostRef = useRef<CompBlockHost | null>(null);
   const compBlockExtRef = useRef(createCompBlockExtension(compHostRef));
   const [compForm, setCompForm] = useState<ComponentDataFormRequest | null>(null);
-  const compFormRef = useRef<ComponentDataFormRequest | null>(null);
   const openCompForm = useCallback((req: ComponentDataFormRequest | null) => {
-    compFormRef.current = req;
+    modalOpenRef.current.compForm = req !== null;
     setCompForm(req);
   }, []);
+
+  // 关联卡片选卡器 + 选区工具条（卡片引用 · 批 2）
+  const [refPicker, setRefPicker] = useState<CardRefPickRequest | null>(null);
+  const openRefPicker = useCallback((req: CardRefPickRequest | null) => {
+    modalOpenRef.current.refPicker = req !== null;
+    setRefPicker(req);
+  }, []);
+  const [refToolbar, setRefToolbar] = useState<{ left: number; top: number; active: boolean } | null>(null);
 
   // 组件库是全局的、加载一次就够（store 内部合并在途请求），卡片挂载时顺手要一次：
   // / 菜单读的是内存那份，没加载过就只能显示空态。
@@ -133,6 +157,7 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
       TableCell,
       slashExtRef.current,
       compBlockExtRef.current,
+      CardRefMark,
     ],
     content: parseDoc(initial?.docJson ?? ''),
     editable: false,
@@ -155,6 +180,20 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
     if (el) setOverflowing(el.scrollHeight - el.clientHeight > 4);
   }, []);
 
+  /**
+   * 悬空引用（指向已被删掉的卡）退回普通文字：只改 DOM 上的一个类，**不改写文档**——
+   * 卡有可能是误删后又找回来的，把 mark 抹掉就再也回不来了。
+   */
+  const markDanglingRefs = useCallback(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const alive = new Set(useCanvasCardStore.getState().cards.map(c => c.id));
+    el.querySelectorAll<HTMLElement>('[data-card-ref]').forEach(span => {
+      const id = span.getAttribute('data-card-ref');
+      span.classList.toggle('card-ref-dangling', !id || !alive.has(id));
+    });
+  }, []);
+
   const scheduleSave = useCallback(() => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
@@ -166,11 +205,17 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
   // onUpdate 用订阅而不是 useEditor 的 onUpdate 选项：后者也会被闭包钉死在首帧
   useEffect(() => {
     if (!editor) return;
-    const onUpdate = () => { scheduleSave(); measureOverflow(); };
+    const onUpdate = () => { scheduleSave(); measureOverflow(); markDanglingRefs(); };
     editor.on('update', onUpdate);
     measureOverflow();
+    markDanglingRefs();
     return () => { editor.off('update', onUpdate); };
-  }, [editor, scheduleSave, measureOverflow]);
+  }, [editor, scheduleSave, measureOverflow, markDanglingRefs]);
+
+  // 别处删了卡：只订阅张数（订阅整个 cards 数组会让每次打字落库都重渲染这张卡），
+  // 张数一变就重扫一遍——被指向的卡刚被删掉，引用要当场退成普通文字。
+  const cardCount = useCanvasCardStore(s => s.cards.length);
+  useEffect(() => { markDanglingRefs(); }, [cardCount, markDanglingRefs]);
 
   // 卸载兜底：切范围 / 删卡时把没到点的那次防抖补上
   useEffect(() => () => {
@@ -204,10 +249,11 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
     const onDown = (e: PointerEvent) => {
       const root = rootRef.current;
       if (!root) return;
-      // 数据表单开着时一律不退：表单是 portal 弹窗，点它就是「点卡外」，退了插入就没处落
-      if (compFormRef.current) return;
+      // 弹窗开着时一律不退（见 modalOpenRef）
+      if (anyModalOpen()) return;
       const target = e.target as HTMLElement | null;
-      if (target && (root.contains(target) || target.closest('[data-slash-index]'))) return;
+      // / 菜单与选区工具条都 portal 在 body 上，点它们算「还在卡里」
+      if (target && (root.contains(target) || target.closest('[data-slash-index], [data-card-ref-toolbar]'))) return;
       setEditing(false);
       setTitleEditing(false);
       flushSave();
@@ -282,6 +328,83 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
     if (item.disabled) return;
     slashRef.current?.command(item);
   }, []);
+
+  // ── 卡片引用（卡片引用与关联卡 · 批 2）──────────────────────────────────────
+  const onRefClick = data.onRefClick;
+
+  /**
+   * 内容区点击：先看点的是不是一处引用。引用即链接——静止态点它是打开目标卡（**不进编辑态**），
+   * 编辑态点它同样是打开。悬空引用（目标卡已被删）此刻长得就是普通文字，点了不做事。
+   */
+  const handleBodyClick = useCallback((e: ReactMouseEvent<HTMLDivElement>) => {
+    const refEl = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-card-ref]');
+    if (refEl) {
+      e.stopPropagation();
+      const targetId = refEl.getAttribute('data-card-ref');
+      if (!targetId || !useCanvasCardStore.getState().cards.some(c => c.id === targetId)) return;
+      onRefClick?.(targetId, cardId);
+      return;
+    }
+    if (!editing) setEditing(true);
+  }, [editing, cardId, onRefClick]);
+
+  /**
+   * 选区工具条：编辑态下选中一段文字就浮出来。定位取 coordsAtPos 的屏幕坐标并 portal 到
+   * body，同 SlashMenu 的理由——浮层不能跟着画布 transform 一起缩。失焦 / 退编辑即隐藏。
+   */
+  useEffect(() => {
+    if (!editor || !editing) { setRefToolbar(null); return; }
+    const sync = () => {
+      const sel = editor.state.selection;
+      if (sel.empty || sel instanceof NodeSelection) { setRefToolbar(null); return; }
+      const start = editor.view.coordsAtPos(sel.from);
+      setRefToolbar({ left: Math.max(8, start.left), top: start.top, active: editor.isActive(CARD_REF_MARK) });
+    };
+    const hide = () => setRefToolbar(null);
+    editor.on('selectionUpdate', sync);
+    editor.on('blur', hide);
+    sync();
+    return () => { editor.off('selectionUpdate', sync); editor.off('blur', hide); };
+  }, [editor, editing]);
+
+  const closeRefPicker = useCallback(() => {
+    openRefPicker(null);
+    editor?.commands.focus();
+  }, [openRefPicker, editor]);
+
+  const handleRefToolbarClick = useCallback(() => {
+    if (!editor) return;
+    if (editor.isActive(CARD_REF_MARK)) {
+      editor.chain().focus().unsetMark(CARD_REF_MARK).run();
+      return;
+    }
+    // 选区必须当场记下：选卡器一开编辑器就失焦，等挑完再读 selection 已经不是这一段了
+    const { from, to } = editor.state.selection;
+    const selectedText = editor.state.doc.textBetween(from, to, ' ');
+    openRefPicker({
+      sourceCardId: cardId,
+      selectedText,
+      onPick: targetId => {
+        // 目标卡状态不变：本来在画布上的仍在画布上（立刻多一根线），收起的仍收起
+        editor.chain().focus().setTextSelection({ from, to })
+          .setMark(CARD_REF_MARK, { cardId: targetId }).run();
+        closeRefPicker();
+      },
+      onCreate: async () => {
+        const store = useCanvasCardStore.getState();
+        const src = store.cards.find(c => c.id === cardId);
+        if (!src) { closeRefPicker(); return; }
+        // 新卡默认收起：它是这段文字的注脚，不该一建出来就占画布位置（坐标先随源卡，钉回画布时重写）
+        const card = await store.addCardAt(src.scope, src.x, src.y, { collapsed: true });
+        await store.saveCardContent(card.id, selectedText.trim().slice(0, REF_TITLE_MAX), '');
+        editor.chain().focus().setTextSelection({ from, to })
+          .setMark(CARD_REF_MARK, { cardId: card.id }).run();
+        closeRefPicker();
+        // addCardAt 已经把 pendingEditCardId 指向新卡：画布层弹出来即是编辑态，接着写
+        onRefClick?.(card.id, cardId);
+      },
+    });
+  }, [editor, cardId, openRefPicker, closeRefPicker, onRefClick]);
 
   const handleTitleCommit = useCallback(() => {
     setTitleEditing(false);
@@ -380,7 +503,7 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
         <div
           ref={bodyRef}
           className={`writing-card-body${editing ? ' nowheel nodrag writing-card-body-editing' : ''}`}
-          onClick={() => { if (!editing) setEditing(true); }}
+          onClick={handleBodyClick}
         >
           <EditorContent editor={editor} />
         </div>
@@ -393,11 +516,30 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
         <SlashMenu items={slash.items} index={slash.index} rect={slash.rect} onPick={handlePickSlashItem} />
       )}
 
-      {/* 组件方块的数据表单：插入前填一次，事后还能改（弹窗期间卡片不退编辑态，见上方 compFormRef） */}
+      {/* 选区工具条：portal 到 body 免得跟着画布缩放；mousedown 不能让编辑器失焦，
+          否则选区当场没了、按钮点了个空。data-card-ref-toolbar 让「点卡外退编辑」放它一马。 */}
+      {refToolbar && !collapsed && createPortal(
+        <div
+          className="card-ref-toolbar"
+          data-card-ref-toolbar
+          style={{ left: refToolbar.left, top: refToolbar.top }}
+          onMouseDown={e => e.preventDefault()}
+        >
+          <button type="button" className="card-ref-toolbar-btn" onClick={handleRefToolbarClick}>
+            {refToolbar.active ? '取消关联' : '关联卡片'}
+          </button>
+        </div>,
+        document.body,
+      )}
+
+      {/* 组件方块的数据表单：插入前填一次，事后还能改（弹窗期间卡片不退编辑态，见上方 modalOpenRef） */}
       <ComponentDataForm
         request={compForm}
         onClose={() => { openCompForm(null); editor?.commands.focus(); }}
       />
+
+      {/* 关联卡片选卡器：挑一张已有的卡，或就地新建一张收起的关联卡 */}
+      <CardRefPicker request={refPicker} onClose={closeRefPicker} />
     </div>
   );
 }

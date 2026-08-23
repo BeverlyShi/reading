@@ -283,6 +283,54 @@
   color: var(--destructive);
 }
 
+/* ── 卡片引用（卡片引用与关联卡 · 批 2）──────────────────────────────────────
+   引用是一段带 mark 的正文文字，样式做成「主题色 + 虚线下划线」：比链接轻，
+   看得出可点，又不至于把一段话切得七零八落。
+   悬空引用（目标卡已被删）整块退回普通文字——不改文档，只换个类，卡找回来样式就回来。 */
+.writing-card-prose .card-ref {
+  color: var(--canvas-accent);
+  border-bottom: 1px dashed color-mix(in srgb, var(--canvas-accent) 55%, transparent);
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.writing-card-prose .card-ref:hover {
+  background: color-mix(in srgb, var(--canvas-accent) 12%, transparent);
+}
+.writing-card-prose .card-ref.card-ref-dangling {
+  color: inherit;
+  border-bottom: none;
+  cursor: text;
+}
+.writing-card-prose .card-ref.card-ref-dangling:hover {
+  background: transparent;
+}
+
+/* 选区工具条：portal 在 body 上、按屏幕坐标 fixed 定位（不吃画布 transform），
+   z-index 与 / 菜单同级。定位点是选区起点，自己往上抬一行。 */
+.card-ref-toolbar {
+  position: fixed;
+  z-index: 60;
+  transform: translateY(calc(-100% - 6px));
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--canvas-node-bd);
+  background: var(--canvas-node);
+  box-shadow: var(--canvas-shadow);
+}
+.card-ref-toolbar-btn {
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--canvas-title);
+  transition: background-color 120ms ease;
+}
+.card-ref-toolbar-btn:hover {
+  background: color-mix(in srgb, var(--canvas-accent) 14%, transparent);
+}
+
 /* ── 组件库面板（画布交互重构 · 批 2）──────────────────────────────────────────
    左栏是库，右栏是「粘贴 → 解析 → 预览 → 入库」的流水线。 */
 .comp-lib-grid {
