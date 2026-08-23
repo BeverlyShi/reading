@@ -1,12 +1,15 @@
 # 数据库结构与 Rust 命令
 
-> 最后核实：2026-08-12（上下文架构改造 v70–v72 落地后）· Agent V2 当前每个任务只使用一个 `agent`
-> operation；`agent_pending_decisions` 是 append-only 迁移历史保留的 legacy/dead 表，生产链路不再读写。
+> 最后核实：2026-08-23（老画布系统整体退役后）· 画布老表（岛/簇/节点/边/大纲/产出物那一族）
+> 前端代码已一行不读不写，表与迁移历史原样保留、只剩 Rust 级联清理会顺手清行；画布现在只用
+> `canvas_cards`（v83）+ `canvas_components`（v84），详见 [canvas.md](canvas.md)。
+> Agent V2 每个任务只使用一个 `agent` operation；`agent_pending_decisions` 是 append-only 迁移历史
+> 保留的 legacy/dead 表，生产链路不再读写。
 > 下方迁移日志仍按当时落地事实记录，不因运行时代码删除而改写历史。
 
 ## 迁移
 
-`MIGRATIONS` 数组，**当前 v82**。定义已按版本段拆到 `src/services/db/schema/*`，由
+`MIGRATIONS` 数组，**当前 v84**。定义已按版本段拆到 `src/services/db/schema/*`，由
 `src/services/db/migrations.ts` 顺序拼接；`src/services/db.ts` 原样 re-export（历史 import 路径不变）。
 只追加新条目，禁止改已有版本。WAL 模式 + 忙重试。
 
@@ -35,34 +38,59 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
   （覆盖复用保留原 id 与 created_at，画布节点身份稳定）。`status` 四态
   generating/done/aborted/error。无外键（画布层惯例）；删主题的级联清理本期未接，
   孤儿行按 topic_id 查不到即不会被读到，无害。CRUD 在 `src/services/canvas/articles.ts`。
+  **（2026-08-23 已退役：`write_article` 工具与产出物渲染整套删除，`canvas/articles.ts` 一并删除，
+  表与本条迁移原样留着。）**
+- **v83**：画布写作卡片（2026-08-22）——新表 `canvas_cards`：`scope_kind + scope_id`（与
+  `CanvasScope` 同口径，不走 book/project 双列 CHECK 锚点）+ `x/y` + `title` + `doc_json`
+  （TipTap 文档 JSON 原文，事实源）+ 时间戳，一条 `(scope_kind, scope_id)` 联合索引。无外键、
+  不接删主题/删书级联——读取一律按 scope 走，范围没了孤儿行就再也查不到。
+  读写在 `src/services/canvas/cardDocs.ts`。**2026-08-23 起这是画布唯一的内容表。**
+- **v84**：画布组件库（2026-08-22）——新表 `canvas_components`（`name` / `height` /
+  `fields_json` / `body` / `source` / `created_at`）。**刻意不分 scope**：组件是资产，跟字体、
+  模板一个性质，加 scope 只会逼用户在每个范围里重新粘一遍。已插入卡片的方块是插入那一刻的**快照**
+  （body/fields 随 TipTap attrs 落进 `canvas_cards.doc_json`），与本表无引用关系，故也不需要外键。
+  读写在 `src/services/canvas/componentLibrary.ts`。
 
 ## 现存表（按主题）
 
 | 主题 | 表 |
 |---|---|
 | 书与阅读 | `books`、`reading_progress`（渐被取代）、`chapter_read_status`、`content_raw`、`translations`、`daily_reading_stats` |
-| 语义分块/向量 | `sentences`、`chapter_chunks`、`paragraph_chunks`、`chunk_embeddings`（1024 维 float32 BLOB）、`cluster_embeddings` |
+| 语义分块/向量 | `sentences`、`chapter_chunks`、`paragraph_chunks`、`chunk_embeddings`（1024 维 float32 BLOB）；`cluster_embeddings` **已退役**（观点召回随老画布下线，写入命令 `write_cluster_embeddings_batch` 与检索命令 `search_similar_clusters` 均已删除，只剩级联清理会清行） |
 | 对话/账本（V1） | `ai_conversations`（对话历史，bookId 为会话界）、`chat_evidence`（会话账本证据，v47）、`chat_evidence_conflicts`（会话账本冲突，v47） |
 | Agent V2 上下文层（v50 起，与 V1 隔离） | `agent_conversations`（**= Session**，v70 起带 `title`/`last_active_at`）、`agent_messages`（原始消息，`env` 标识主题/书/书架环境，v71 起带 `scope` 记本轮范围）、`agent_rolling_summaries`（滚动摘要，一 Session 一行）、`agent_tasks`（FrozenTask）、`agent_operations`（幂等 operation log；当前 recovery 只读取 `<taskId>:agent`）、`agent_research_sessions`、`agent_research_state`、`agent_evidence`（Evidence Ledger，引文档案）、`agent_tool_traces`（Tool Trace 缓存，v72，短命草稿纸）、`agent_terminal_states`；`agent_pending_decisions` 物理保留但为 **legacy/dead**，仅兼容历史 schema/清理，不再有生产读写 |
-| 画布 | `canvas_clusters`、`canvas_nodes`、`canvas_edges`（端点多态 node/cluster）、`canvas_islands`、`canvas_node_sources`、`canvas_layout`、`canvas_articles`（生成文章产出物，v82） |
-| 项目 | `projects`、`project_books`、`project_node_overrides`、`project_included_books`、`project_node_inclusions`、`synthesis_sources` |
+| 画布（在用） | `canvas_cards`（写作卡片，v83）、`canvas_components`（组件库，v84） |
+| 画布（**已退役**，见下） | `canvas_clusters`、`canvas_nodes`、`canvas_edges`、`canvas_islands`、`canvas_node_sources`、`canvas_layout`、`canvas_materials`、`canvas_change_sets`、`canvas_change_ops`、`canvas_merge_suggestions`、`canvas_articles`、`cluster_merged_sources`、`cluster_embeddings` |
+| 项目 | `projects`、`project_books`、`project_included_books`；`project_node_overrides`、`project_node_inclusions`、`synthesis_sources` 随老画布一并退役（只剩级联清理读写） |
 | 其他 | `topics`、`transcript_segments`（转写）、`mm_book_status`（处理状态）、`settings` |
+
+**已退役表的口径（2026-08-23）**：老画布系统整体删除后，上面这一族表**结构与迁移历史原样保留、
+前端一行不读不写**。保留而不删的理由有三：① 迁移数组只追加不改写，删表得再写一条破坏性迁移，
+风险远大于收益；② 存量用户库里还躺着几年的思考产物，将来若要按新模型迁移，源数据必须还在；
+③ 老迁移条目的单测（`migration.v60/v74_v78/v81` 等）直接建这些表验证，删表等于连历史验证一起废掉。
+唯一还会碰它们的是 **Rust 的删书 / 删主题级联清理**（`delete_book_with_degrade` /
+`delete_topic_with_degrade`）——顺手清行，免得删了书还留一堆永远查不到的孤儿。
+新代码**禁止**再读写这一族表；要在画布上放内容，走 `canvas_cards`。
 
 **已删除**（不要再引用）：V1/V2 脑图表（mind_map_*、mm_nodes、node_sentences）、全部 KG 表（kg_*、book_kg_*，BEV-265/v35 删）。
 
-**废弃字段（BEV-297，停写不删列）**：`canvas_clusters.headline`/`loop_note`（结论改存 node.label、回环改存积木 loop）与 `canvas_nodes.slot`/`order_index`（AI 落卡不再写；整合重写仍用 order_index 排保留板块）。`canvas_clusters.archetype` 新增哨兵值 `'card'` = 统一卡片模型簇（零迁移，复用现有列）；`canvas_nodes.detail_json` 的 sections 每块带写入层分配的 `id`。
+**废弃字段（BEV-297，停写不删列）**：`canvas_clusters.headline`/`loop_note`、`canvas_nodes.slot`/`order_index`、`canvas_clusters.archetype` 的 `'card'` 哨兵值——**整段已随老画布退役**，无代码再读它们，仅作历史记录保留。
 
-## Rust 命令（src-tauri/src/lib.rs，共 18 个）
+## Rust 命令（src-tauri/src/lib.rs 的 `invoke_handler`，共 22 个）
 
 | 类别 | 命令 |
 |---|---|
 | Keychain | `get_api_key` / `set_api_key`（provider: deepseek / siliconflow-proxy / dashscope） |
-| 批量写 | `write_chapter_phase1`（3 表原子）、`write_chunk_embeddings_batch`、`write_cluster_embeddings_batch` |
-| 向量检索 | `search_similar_chunks`、`search_similar_clusters`（cosine，Rust 侧计算） |
-| 画布派生 | `fork_canvas_node` / `unfork_canvas_node` |
-| 级联删除 | `delete_book_with_degrade`（书锚软删、project 锚产出存活）、`delete_topic_with_degrade`（硬删研究层，书回未分类） |
+| 批量写 | `write_chapter_phase1`（3 表原子）、`write_chunk_embeddings_batch`、`update_chunk_contexts_batch`、`backfill_chunk_fts` |
+| 检索 | `search_similar_chunks`（cosine，Rust 侧计算）、`search_chunks_fts` |
+| 级联删除 | `delete_book_with_degrade`（书锚软删、project 锚产出存活）、`delete_topic_with_degrade`（硬删研究层，书回未分类）——**老画布表的行也只在这两条里被清理**（见上「已退役表的口径」） |
 | 原子移动 | `move_book_to_topic`（BEV-298：books 更新 + 新旧项目成员同步，单事务；前端 `bookService.moveBookToTopic` 仅 invoke） |
-| 抓取/转写 | `zhihu_fetch_run` / `zhihu_fetch_close`、`transcribe_media` / `transcribe_remote` / `write_transcript_cleanup` / `allow_media_file` |
+| 抓取/转写 | `zhihu_fetch_run` / `zhihu_fetch_close`、`transcribe::transcribe_media` / `transcribe_remote` / `write_transcript_cleanup` / `allow_media_file` |
+| 对外端口 | `extension_server::get_extension_import_token`（浏览器扩展导入 token）、`mcp_endpoint::mcp_tool_result`（MCP 薄桥：前端把工具执行结果回交 Rust 写回 HTTP 应答） |
+| 其他 | `article_images::download_article_image`（图片本地化，须自定义 Referer 故走 Rust）、`preview::preview_git_state` / `preview::preview_switch`（预览 app 切码，DEV） |
+
+**随老画布一并删除**（2026-08-23，不要再引用）：`fork_canvas_node` / `unfork_canvas_node` /
+`apply_outline_change_op` / `write_cluster_embeddings_batch` / `search_similar_clusters`。
 
 ## 前端 SQL vs Rust 的分界
 
@@ -70,7 +98,7 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 
 ## 设计原则
 
-- 双锚多态（book_id XOR project_id，CHECK 约束）。
+- 双锚多态（book_id XOR project_id，CHECK 约束）——老画布表的口径；`canvas_cards`（v83）起不再套用，改用 `scope_kind + scope_id` 两列（见 canvas.md）。
 - 删除哲学：「内容随来源走，思考永远留下」——删书软删书锚画布行，项目锚研究产出不动。
-- **无外键表维护**（BEV-244/v32）：`canvas_node_sources` 遵循画布层惯例不加 FK，由应用层级联清理孤儿行。`cluster_merged_sources`（v43）同样无 FK，删簇时前端 `canvasService` + 后端 Rust 命令均需显式清理（v44 一次性修复存量孤儿）。
-- **空岛回收**（2026-07-07）：`canvas_islands` 无 FK 到簇，删簇不会自动清岛。`deleteCluster` 删簇后按 `island_id` 回查，该岛再无存活成员（`COUNT(island_id=? AND is_deleted=0)=0`）即连岛硬删——否则删掉岛里最后一张卡会剩「0 簇」空壳岛（重新提炼覆盖 / 手动删卡 / same_as 并入删候选皆走 deleteCluster）。存量老图 / 早期竞态遗留的空壳由 `deleteEmptyIslands(scope)` 在 `loadScope` 加载时自愈（落位判定中让路）。**注意口径**：岛↔簇从属只由 `cluster.island_id` 定义、与簇锚点无关（项目镜头下簇恒 book 锚、`project_id` 为 NULL），故 `deleteEmptyIslands` 子查询按 `island_id` 找成员、**不得**再按镜头列过滤簇。
+- **无外键表维护**（BEV-244/v32）：画布层一律不加 FK（pool 连接下 `PRAGMA foreign_keys` 不可靠），由应用层级联清理孤儿行；`canvas_node_sources`、`cluster_merged_sources`（v43）的清理现在只剩 Rust 级联删除那一侧（v44 一次性修复过存量孤儿）。`canvas_cards`/`canvas_components` 连级联清理都不接——读取一律按 scope / 全局走，孤儿行永远查不到，无害。
+- **空岛回收**（2026-07-07，**已随老画布退役**）：`deleteCluster` 删簇后回查 `island_id` 连空岛一并硬删、`deleteEmptyIslands(scope)` 加载时自愈——这两条逻辑随 `canvasService` 老部分一起删除，仅作历史记录保留。

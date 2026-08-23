@@ -5,8 +5,8 @@
  * 在哪（x/y）、叫什么（title）、写了什么（docJson = TipTap 文档 JSON 原文）、什么时候动过。
  * 文档 JSON 在这一层只搬运不解析——它的结构属于编辑器，服务层过早固化只会绑死编辑器演进。
  *
- * 命名用 CardDoc 而非 Card：画布里「卡片」一词已被结论卡 / 内容卡（CanvasNode、cardExpanded）
- * 占用，两者不是一回事，名字上先分开，免得后续重构时混着读。
+ * 命名用 CardDoc 而非 Card：起名时画布里「卡片」一词还被老结论卡占用（该系统已于 2026-08-23
+ * 退役），名字沿用不改，避免无谓的改名噪音。
  */
 import { getDb } from '../db';
 import { isTauri } from '../env';
