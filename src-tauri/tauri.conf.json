@@ -47,7 +47,7 @@
       },
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/article_images/**"]
+        "scope": ["$APPDATA/article_images/**", "$APPDATA/canvas_media/**"]
       }
     }
   },
