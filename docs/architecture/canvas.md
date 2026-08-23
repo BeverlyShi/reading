@@ -1,39 +1,54 @@
 # 研究画布（ConversationCanvas）
 
-> **最后核实：2026-08-23（老画布系统整体退役，画布只剩写作卡片）** · 「岛 island → 簇 cluster
+> **最后核实：2026-08-23（老画布系统整体退役 + 布局模板落地）** · 「岛 island → 簇 cluster
 > → 节点 node → 大纲 → 文章产出物」那一整套已从代码里整体删除：`canvasStore` 全组切片、提炼 /
 > 落位 / 关系 / 分岛 / 去重服务、结论卡 / 群岛 / 树形干支 / 大纲 rail / 产出物叠加层等组件、
 > agent 的 `read_outline`/`submit_canvas_change_plan`/`write_article` 三件工具，一并清退。
 > 历史实现见 git（`main..canvas-purge` 的三批清退提交），本文只写现状，不再保留逐次核实的
 > 历史记录段——那些段落讲的全是已经不存在的东西，留着只会误导。
+> 清退之后补进来的是**布局模板**（`canvas-layout-template` 分支批 1-3）：模板区域、槽位、
+> 槽内卡片三态，以及 v85 / v86 两张新表。方案全文见
+> `docs/画布布局模板-实施方案-20260823.md`。
 
 ## 定位
 
 研究主题画布 = **写作卡片的自由画布**。一张卡片是一个子主题的一篇短文（固定 380×460，内部是
-Notion 式文档流），双击空白就地开写。画布只负责摆放、缩放、增删，没有边、没有分组框、没有详情页，
-也没有任何「AI 自动成图 / 自动分组 / 自动落位」的机制——内容一律由用户自己写，或从组件库插方块。
+Notion 式文档流），双击空白就地开写。画布只负责摆放、缩放、增删，没有边、没有详情页，也没有任何
+「AI 自动成图 / 自动分组 / 自动落位」的机制——内容一律由用户自己写，或从组件库插方块。
+
+画布上除自由卡片外还有第二种公民：**模板区域**。用户（将来是 agent）把一段模板代码粘进模板库，
+画布上就长出一块区域，区域内按模板的骨架摆好一排槽位，卡片放进槽位里由模板说了算摆在哪。
+两条口径贯穿始终：**编辑区域改的是槽位数据不是模板代码**（增删 / 排序 / 加子 / 扩格 / 露出 /
+偏移全部只改 `slots_json` 再重跑一次 layout），以及**插入即快照**（区域存的是代码原文的拷贝，
+库里改了删了都影响不到已插入的区域，同组件方块）。
 
 入口在 `CanvasWorkspacePage`（`AppView='canvasWorkspace'`，project 或 book 镜头），以
 `<ConversationCanvas scope readingPanelWidth />` 挂在右栏。
 
 ## 在哪里
 
-`src/components/ConversationCanvas/`，共 11 个文件（含 `hooks/` 一个）：
+`src/components/ConversationCanvas/`，共 19 个文件（含 `hooks/` 一个）：
 
 | 文件 | 职责 |
 |---|---|
 | `index.tsx`（25 行） | 对外导出 + `ReactFlowProvider` 外壳；用 `scope.kind:scope.id` 作 key，切范围时整树重挂丢弃上一范围的视图态。外层再包一层 ErrorBoundary |
-| `CanvasInner.tsx`（233 行） | 唯一的编排组件：从 `canvasCardStore` 取卡片 → 装配 RF 节点 → 接住双击建卡 / 拖动落库 / 删卡确认 / 空态四件事；内层再包一层 ErrorBoundary 紧贴 ReactFlow |
+| `CanvasInner.tsx`（594 行） | 唯一的编排组件：从 `canvasCardStore` + `canvasRegionStore` 取卡片与区域 → 装配 RF 节点（区域父节点 / 槽内子卡 / 自由卡）→ 接住双击建卡、拖动裁决与落库、删卡 / 删区域确认、露出切换、空态；内层再包一层 ErrorBoundary 紧贴 ReactFlow |
 | `CanvasErrorBoundary.tsx`（69 行） | class 组件错误边界：`componentDidCatch` 记日志，fallback 是居中卡片 + 「重新加载」按钮（重置状态触发重渲）。两层挂载（index 外壳 + 紧贴 ReactFlow） |
 | `CanvasZoomPill.tsx`（48 行） | 左下竖向视图药丸：放大 / 缩小 / 适应屏幕（BEV-226，替 RF 自带 Controls），颜色全取 `--canvas-*` |
-| `WritingCardNode.tsx`（340 行） | 写作卡片本体：TipTap 编辑器 + 静止/编辑两态 + 卡头标题与删除入口 + 防抖落库 + `/` 菜单与组件方块的宿主。导出 `WRITING_CARD_WIDTH/HEIGHT`（380/460） |
+| `WritingCardNode.tsx`（405 行） | 写作卡片本体：TipTap 编辑器 + 静止/编辑两态 + 卡头标题与删除入口 + 防抖落库 + `/` 菜单与组件方块的宿主；槽内卡还多一层露出三态（`full`/`title`/`dot`）与 hover 上报。导出 `WRITING_CARD_WIDTH/HEIGHT`（380/460）、`WRITING_CARD_TITLE_HEIGHT`（48）、`WRITING_CARD_DOT_SIZE`（24） |
 | `SlashMenu.tsx`（246 行） | `/` 方块菜单三合一：`SLASH_ITEMS`（九种基本方块）、`createSlashMenuExtension`（基于 `@tiptap/suggestion` 的扩展）、`SlashMenu` 浮层（portal 到 body 按屏幕坐标 fixed 定位） |
 | `CompBlockNode.tsx`（182 行） | 卡片里的组件方块：atom 块级 TipTap 节点，NodeView 渲沙箱 iframe（`sandbox="allow-scripts"` + `srcdoc`），hover 出「编辑数据 / 删除」工具条 |
 | `ComponentLibraryPanel.tsx`（170 行） | 组件库面板（Dialog）+ 具名导出 `ComponentLibraryEntry`（画布右上工具行那颗按钮）：粘贴代码 → 解析预览 → 入库 → 左栏列表增删 |
 | `ComponentDataForm.tsx`（74 行） | 组件方块的数据表单（Dialog）：按说明书 `fields` 弹一张表单手填，插入前填一次、事后还能改 |
-| `constants.ts`（10 行） / `types.ts`（11 行） | `NODE_TYPES` 只有 `writingCard` 一项 · `ConversationCanvasProps` 只有 `scope` + `readingPanelWidth` |
+| `TemplateLibraryPanel.tsx`（361 行） | 模板库面板（Dialog）+ 具名导出 `TemplateLibraryEntry`（右上工具行那颗按钮）：左栏库列表、右栏代码框 + 「填入样例 ▾」+ 防抖解析预览（皮肤文档渲进 `sandbox=""` iframe 等比缩放）+ 入库 / 插到画布。传 `editingRegionId` 就变成「编辑区域代码」模式（应用到区域 / 存为模板） |
+| `LayoutRegionNode.tsx`（301 行） | 模板区域节点：标题条（唯一拖动手柄 `.tpl-region-head`，挂参数 / 编辑代码 / 删除区域 / grid 的加行加列）+ 皮肤 iframe + 槽位层（空槽建卡、标签双击改名、`SlotToolbar`）。槽位动作一律走 `slotOps` 纯函数 → `setSlots`。导出 `regionBoxSize`（外框 = 皮肤宽 + 图例栏宽） |
+| `RegionParamsPanel.tsx`（124 行） | 区域参数面板：按 manifest 的 `params` 声明生成 number 滑块 / boolean 开关 / select / text，改即重渲；数值型本地草稿 + 100ms 节流提交，免得拖滑块把 Worker 与 SQLite 打满 |
+| `SlotToolbar.tsx`（70 行） | 槽位 hover 工具条：按槽位模型出按钮（list 前插/后插/上移/下移，tree 加子/加兄弟/折叠，grid 只删），加通用的露出三选与「归位」。按钮不做事，动作原样交回区域节点 |
+| `canvasTokens.ts`（26 行） | `CANVAS_TOKEN_NAMES` 白名单 + `readCanvasTokens()`：把当前 `--canvas-*` 的计算值读出来喂给皮肤文档（独立文档继承不到应用的 `:root`） |
+| `slotOverlay.ts`（31 行） | 槽位的两个「此刻态」（拖动落点 `drop` / 指针停在哪张槽内卡 `hover`）的 context：`SlotOverlayContext` + `useSlotOverlay(regionId)` |
+| `constants.ts`（13 行） / `types.ts`（11 行） | `NODE_TYPES` 两项：`writingCard` + `layoutRegion` · `ConversationCanvasProps` 只有 `scope` + `readingPanelWidth` |
 | `hooks/useReadingPanelCompensation.ts`（41 行） | BEV-211 翻书不晃：阅读栏宽度一变，按容器宽度变化量反向平移视口，把内容钉在原地 |
-| `canvas.css`（393 行） | 画布专属样式：节点位移过渡（`.canvas-dragging` 时全关）、`.writing-card*` 卡片外观与两态、TipTap 内容排版（scoped 到卡内，不引 typography 插件）、`.comp-block*` 方块与工具条 |
+| `canvas.css`（868 行） | 画布专属样式：节点位移过渡（`.canvas-dragging` 时全关）、`.writing-card*` 卡片外观与两态（含 `.writing-card-collapsed` / `.writing-card-dot`）、TipTap 内容排版（scoped 到卡内，不引 typography 插件）、`.comp-block*` 方块与工具条、`.tpl-lib-*` 模板库面板、`.tpl-region*` / `.tpl-slot*` / `.tpl-params*` 区域与槽位 |
 
 状态与落库：
 
@@ -41,10 +56,19 @@ Notion 式文档流），双击空白就地开写。画布只负责摆放、缩�
 |---|---|
 | `src/stores/canvasCardStore.ts`（87 行） | 卡片内存层：`cards` / `loadedScopeKey`（防切范围串场）/ `pendingEditCardId`（新建卡挂载即进编辑的一次性信号）；`loadCards` 用模块级 `loadSeq` 保证只有最后一次发起的加载能写回 |
 | `src/stores/componentLibraryStore.ts`（50 行） | 组件库内存层：全局不分 scope，模块级 `inflight` 把多入口的并发加载合并成一次读库 |
+| `src/stores/canvasRegionStore.ts`（220 行） | 区域内存层：形状同卡片 store（`loadedScopeKey` + `loadSeq` 防串场），但每条区域还挂着**一次渲染结果**（`render`：manifest / placements / size / flat / skinDoc，或 `error`）——库里存的只是输入，骨架要跑用户代码才有。`setSlots` / `setParams` / `updateSource` 改完即 `rerender`，异步结果按每区域一份 `renderSeq` 丢弃过期的那次；token 由宿主经 `setTokensProvider` 注入，store 自己不读 DOM |
+| `src/stores/templateLibraryStore.ts`（47 行） | 模板库内存层：同 `componentLibraryStore`，全局不分 scope，模块级 `inflight` 合并并发加载 |
 | `src/services/canvas/cardDocs.ts`（110 行） | `canvas_cards`（v83）读写：list / create / **内容与位置分两个 UPDATE** / delete |
 | `src/services/canvas/componentManifest.ts`（112 行） | 组件代码契约的三件纯计算：`parseComponent` 解析说明书、`defaultsOf` 取默认值、`buildComponentSrcdoc` 拼沙箱文档。不碰库不碰 DOM，面板 / 方块 / 测试共用一份口径 |
 | `src/services/canvas/componentLibrary.ts`（95 行） | `canvas_components`（v84）读写；入库前先过 `parseComponent`，坏代码在门口挡下 |
 | `src/services/canvas/componentSample.ts`（55 行） | 组件库面板「填入样例」的内容，同时是解析器测试的正例输入 |
+| `src/services/canvas/templateEngine.ts`（689 行） | 模板契约的全部纯计算：`evaluateTemplate`（`new Function` 求值 + 校验 → manifest + 函数引用）、`seedSlots`、`flattenSlots`、`runLayout`、`buildSkinDoc`、`renderTemplate`（一次跑完的总入口）、`defaultParams`、`collectSlotCards`、`slotOps`（对 `RawSlot[]` 的十几种纯操作）。导出常量 `CARD_METRICS`（380/460/48/24）与 `SECONDARY_W`（240）。**不 import 任何组件文件**——这份代码要能原样搬进 Worker |
+| `src/services/canvas/templateWorker.ts`（34 行） | Worker 入口：收 `{ kind:'manifest'\|'render' }`，调引擎，JSON 进 JSON 出；用户代码写成死循环也只卡住这一个线程 |
+| `src/services/canvas/templateRuntime.ts`（78 行） | 主线程桥：`getManifest(code)` / `render(code, input)` 返 Promise，请求带 id 配对；Worker 懒建、起不来（jsdom / 打包姿势）就退回主线程直调引擎，Worker 崩了则在途请求全 reject 并重建 |
+| `src/services/canvas/templateSamples.ts`（291 行） | 三个预设模板代码（时间轴 list / 大纲树 tree / 四象限 grid），面板「填入样例」的内容，同时是引擎测试的正例 |
+| `src/services/canvas/templateLibrary.ts`（75 行） | `canvas_templates`（v85）读写：`listTemplates` / `addTemplate`（入库前先 `evaluateTemplate`，坏代码在门口挡下）/ `deleteTemplate` |
+| `src/services/canvas/regions.ts`（192 行） | `canvas_regions`（v86）读写：`listRegions` / `createRegion` / `updateRegionSlots` / `updateRegionParams` / `moveRegion` / `updateRegionSource` / `deleteRegion`——**按「改了什么」分开写**，拖一下区域不该把正调着的参数覆盖回去 |
+| `src/services/canvas/slotDrop.ts`（83 行） | 拖动落点的几何裁决（纯函数、不碰 RF 与 DOM）：`hitEmptySlot`（卡片中心压在哪个空槽上）、`classifyDrop`（`stay` / `detach`，阈值 `DETACH_THRESHOLD=60`）、`sameSlotHit` |
 | `src/services/canvas/dbUtil.ts`（48 行） | 落库基础设施：`SCOPE_COL` 运行时列名白名单、`execWithRetry`（SQLITE_BUSY 退避重试 + CHECK 违例转友好错误）、`assertExactlyOneAnchor` |
 | `src/services/canvas/types.ts`（13 行） | `CanvasScope` / `ScopeKind` / `scopeKey` |
 | `src/services/canvasService.ts`（16 行） | barrel，只做再导出，保持历史 import 路径 `./canvasService` 不变 |
@@ -54,7 +78,8 @@ Notion 式文档流），双击空白就地开写。画布只负责摆放、缩�
 
 ## 数据模型
 
-画布不再有层级——**一个 scope 下就是一排平铺的卡片**，卡片之间没有任何关系。
+画布不再有层级——**一个 scope 下就是一排平铺的卡片**，卡片之间没有任何关系；要成结构就往模板
+区域里放，结构由区域的 `slots_json` 记，卡片本身仍然只是卡片。
 
 **`canvas_cards`（v83）** — 一张卡：
 
@@ -75,6 +100,50 @@ Notion 式文档流），双击空白就地开写。画布只负责摆放、缩�
 `fields_json`（`[{key,label,default}]`）/ `body`（说明书之后的组件体）/ `source`（用户粘贴的原文，
 改组件时原样回填）/ `created_at`。**刻意不分 scope**：组件是资产，跟字体、模板一个性质，
 加 scope 只会逼用户在每个范围里重新粘一遍。
+
+**`canvas_templates`（v85）** — 库里的一个布局模板：
+
+| 列 | 说明 |
+|---|---|
+| `id` | UUID |
+| `name` / `slot_model` | 解析自代码的冗余列，左栏列表要显示；不想为列个名字把每行代码都求值一遍 |
+| `source` | 用户粘贴的代码原文，**唯一事实源**（`params` / `layout` / `skin` 是函数，落不了库，用时现求值） |
+| `created_at` | 列表按它升序 |
+
+同 `canvas_components` **刻意不分 scope**：模板是资产，这本书里攒的四象限换个主题照用。
+
+**`canvas_regions`（v86）** — 画布上的一块模板区域：
+
+| 列 | 说明 |
+|---|---|
+| `id` | UUID |
+| `scope_kind` / `scope_id` | 与 `canvas_cards` 同口径；一条 `(scope_kind, scope_id)` 索引 |
+| `name` / `slot_model` | 冗余自代码，标题条与裁决直接读 |
+| `source` | 模板代码的**快照**，与 v85 的库记录没有引用关系 |
+| `x` / `y` | 区域左上角的画布坐标（REAL），拖标题条松手单独写 |
+| `params_json` | `{ key: value }` 当前参数值；缺省回落代码里声明的 `value` |
+| `slots_json` | 槽位数据，**原始树 / 列表**（`RawSlot[]`）而不是拍平后的结果 |
+| `rows` / `cols` | grid 模型的格数（「加一行 / 加一列」加出来的，其余模型恒 1/1） |
+| `created_at` / `updated_at` | 列表按 `created_at` 升序 |
+
+`slots_json` 的元素形状（`RawSlot`，定义在 `templateEngine.ts`）：
+
+```ts
+type RawSlot = {
+  id: string; label: string;
+  cardId?: string | null;                // 槽里放的卡（canvas_cards.id）
+  offset?: { dx: number; dy: number };   // 槽内偏移（拖偏后钉住）
+  reveal?: 'full' | 'title' | 'dot';     // 用户手动覆盖；缺省用模板的 reveal(slot)
+  collapsed?: boolean;                   // tree
+  children?: RawSlot[];                  // tree
+  cell?: { row: number; col: number };   // grid
+};
+```
+
+**`canvas_cards` 一列没加**：卡片归属哪个槽只由 `slots_json` 的 `cardId` 决定，卡在槽里时它自己的
+`x/y` 不再有意义（位置每次由 layout 现算）。脱槽、删槽、删区域时按最后一次渲染的绝对坐标写回 `x/y`，
+卡片**释放为自由卡而不是被删掉**——用户写下的字不该跟着一块骨架一起消失。拍平结果与 placement
+一律不落库：那是每次渲染现算的，存下来只会在模板改版后互相打架。
 
 **scope 锚点**：`book` 镜头 = 单书画布，`project` 镜头 = 主题画布。同一本书的卡片可能两边都有
 （早期卡落在 book 锚，现在从主题进来的落在 project 锚），MCP 的 `read_excerpts` 因此两边都读、
@@ -124,8 +193,63 @@ Notion 式文档流），双击空白就地开写。画布只负责摆放、缩�
   （略大于面板 300ms 过渡）后关窗，窗口内的 `ResizeObserver` 回调按容器宽度差反向平移视口。
   容器同时给两处用：拖动标记类走 ref，观察者走 state（空画布→建第一张卡时容器才挂上，必须让
   观察者重新接一次）。
-- **zIndex 手动分层**：`zIndexMode="manual"`，卡片一律 `zIndex: 3`；节点还给了 `initialWidth/Height`
-  准值作白屏防线，首帧就有盒子。
+- **zIndex 手动分层**：`zIndexMode="manual"`，区域 `zIndex: 1`、卡片 `zIndex: 3`（槽内卡盖在区域上）；
+  节点还给了 `initialWidth/Height` 准值作白屏防线，首帧就有盒子。
+
+### 布局模板
+
+- **模板契约**：一段模板代码求值出一个对象（全文见 `docs/画布布局模板-实施方案-20260823.md` 第二节）：
+  `name`、`slotModel`（`'list' | 'tree' | 'grid'`，必填）、`params`（可选，宿主据此生成参数面板：
+  `number` / `boolean` / `select` / `text`）、`region`（可选最小尺寸）、`initialSlots`（可选种子槽位）、
+  `layout(slots, params, region)`（必填纯函数，返回 `{ placements, size?, extras? }`）、
+  `skin(slots, placements, params, region, extras)`（必填，返回 HTML）、`chrome(slot, placement, index)`
+  （可选外衣）、`secondary(slots)`（可选图例栏）、`reveal(slot)`（可选默认露出程度）。
+  `layout` 收到的是**拍平后**的槽位（`FlatSlot`：`id/label/depth/parentId/index/order/cell/collapsed/
+  hasChildren/reveal/title/hasCard`），`region` 里的 `cardW/cardH/titleH/dotSize` 恒为 `CARD_METRICS`——
+  **模板不决定卡片多大，只决定放哪**。校验只卡三条：`slotModel` 认得、`layout` / `skin` 是函数。
+- **代码在 Worker 里跑，皮肤在 iframe 里显**：求值（`new Function`）正常路径只发生在
+  `templateWorker.ts` 里（没有 DOM、没有主线程引用，死循环也只卡自己），JSON 进 JSON 出；
+  Worker 起不来时 `templateRuntime` 才退回主线程直调引擎——那是下策，不是常态。Worker 把
+  skin + chrome + secondary 拼成
+  一份完整 HTML 文档（`buildSkinDoc`），主线程原样塞进 `sandbox=""`（**不给脚本**，比组件方块还紧）
+  + `pointer-events:none` 的 iframe。皮肤里写 `var(--canvas-accent)` 能生效是因为宿主把
+  `readCanvasTokens()` 读到的值注进了文档的 `:root`；这些值落在 `<style>` 里，所以**必须过白名单**
+  （`SAFE_TOKEN`），一个 `</style>` 就能从变量值里闭合出标签来。`srcdoc` 同样走 JS property 赋值。
+- **区域 = RF 父节点，槽内卡 = `parentId` 子节点**：区域节点 `type:'layoutRegion'`、
+  `dragHandle='.tpl-region-head'`（只有标题条能拖——区域体上盖着槽位框与卡片，整块可拖会把点击全吃掉），
+  `style` 的宽高来自 `regionBoxSize`（皮肤宽 + 有图例才加的 240px）。槽内卡的 `position` 就是
+  `placement + offset`（相对区域），拖区域时卡片自动跟着走，编辑 / 落库 / 删除逻辑全复用同一个
+  `WritingCardNode`。装配时**父节点必须排在子节点前面**（`@xyflow/react` 12 的硬要求）。
+- **槽位工具条**：`SlotToolbar` 按 `slotModel` 出按钮，任何一个动作都是同一条链路——
+  `slotOps.xxx(slots, ...)` 纯函数算出新的 `RawSlot[]` → `setSlots` → 落库 + 重跑 layout，
+  模板代码一个字不改。空槽的工具条跟着自己的 CSS `:hover`；有卡的槽 hover 归卡片管（卡片是另一个
+  RF 节点，CSS `:hover` 隔着 DOM 够不着），由卡片把指针进出报回画布、画布再点名 `.shown`。
+- **露出三态**：`full`（380×460 整张卡）/ `title`（只剩 48px 卡头）/ `dot`（24px 圆点，hover 出标题）。
+  默认值由模板的 `reveal(slot)` 给（如大纲树 `depth >= 2` 只露标题），用户在工具条上手动选的写进
+  `slots_json` 的 `reveal` 覆盖它。点圆点、点收起卡头的空白处即回 `full`；卡片被收起时若正在编辑，
+  退出编辑态并补一次 `flushSave`（编辑只在 `full` 态发生）。
+- **参数面板**：标题条「参数」开一个浮层，控件由 manifest 的 `params` 声明生成，改一下就重渲一次
+  （所见即所得才调得动）。数值型走本地草稿 + 100ms 节流提交；点区域外收起（捕获阶段 `pointerdown`，
+  同卡片退编辑态的口径）。
+- **拖动裁决四选一**（松手时在 `settleCardDrop` 一处判完）：卡片中心压在别的**空槽**上 → 入槽 / 换槽
+  （跨区域时两块区域各写各的槽位）；还在本区域里 → 记一段槽内 `offset`，位置不弹回；卡片中心离区域
+  边界超过 60px（`DETACH_THRESHOLD`）→ 脱槽，槽位腾空、卡片写回绝对坐标变自由卡；自由卡没压中任何
+  空槽 → 老口径的 `moveCard`。几何判定全在 `slotDrop.ts` 的纯函数里，画布只负责把「此刻的盒子」喂
+  进去。脱槽边界取的是区域**外框**（含图例栏）——用户眼里那才是区域的边。
+- **落点高亮走 context 而不是节点 data**：拖动中命中的空槽要点亮、hover 的槽要出工具条，这两个都是
+  「此刻态」，落库没有意义，塞进 RF 节点的 `data` 更不行——拖动期间 `liveNodes` 本就停止同步
+  （见上面的跟手机制），改 `data` 根本送不进画布。所以走 `SlotOverlayContext`：画布持有值，区域节点
+  用 `useSlotOverlay(regionId)` 直接读，节点对象一个字不动。拖动中命中没变就一个 state 也不改，
+  免得每帧惊动区域节点。
+- **「编辑代码」原地换骨架**：标题条的入口把模板库面板开成「编辑区域」模式（代码框回填 `source`），
+  「应用到区域」→ `updateSource`：`slotModel` 相同才允许（不同就是槽位数据形状对不上，红字挡住并
+  露出「插到画布」当退路），槽位与卡片一个不动，**参数只做对账**——用户调过的值类型对得上就留着，
+  新代码没声明的键丢掉。同一个面板上还有「存为模板」，把这份代码顺手存进库。
+- **「插到画布」只认右栏那段代码**：点左栏的模板 = 把它的代码填进右栏，所以「库里选中的」与「刚粘进来
+  还没入库的」是同一条路径，插入即快照。落点：首块放视口中央（往上让 260px 让标题条进视野），
+  已有区域时排到最右那块的右侧 + 80px——两块区域叠在一起谁也看不清。
+- **图例只在标题落库时重渲**：带 `secondary` 的模板要拿槽内卡的标题列目录，画布按「区域内所有卡标题
+  拼成的签名」判变化，跟的是 store 里的标题（卡片打字每 800ms 才落一次库），不跟每一次按键。
 
 ## 约束
 
@@ -142,6 +266,18 @@ Notion 式文档流），双击空白就地开写。画布只负责摆放、缩�
 - 颜色只取 `--canvas-*` token（见 design-spec §1.7），禁止混用全局灰或裸色号。
 - 「坏值当没有」的容错纪律贯穿三层：`doc_json` 解析失败当空文档、`fields_json` 脏值当没声明字段、
   `scope_kind` 脏值回落 `book`、快照里没有组件体时只坏那一格（`comp-block-broken`）而不是整张卡崩掉。
+  模板这条线同理：`params_json` / `slots_json` 解析不出来当空（`{}` / `[]`）、坏的参数声明当没声明、
+  `chrome()` / `secondary()` 抛错当没有（装饰塌了不该连骨架一起不显示），但 `layout()` / `skin()`
+  抛错要**上报**——那是区域的主体，只能显示成标题条下方一行红字，改回参数或代码就能救回来。
+- **`templateEngine.ts` 不许 import 任何组件文件**：它要能原样搬进 Worker 跑。所以卡片尺寸这类常量
+  在引擎里自带一份（`CARD_METRICS`），组件那侧的 `WRITING_CARD_*` 与它对齐但不互相依赖。
+- **`canvasRegionStore` 不读 DOM**：皮肤要的 `--canvas-*` 值由画布经 `setTokensProvider(readCanvasTokens)`
+  装进去，没装就是空对象（测试环境即此路），store 里一行 `document` 也没有。
+- **渲染是异步的，结果按 seq 丢**：每块区域一份 `renderSeq`，连着拖参数滑块时先发的请求可能后回来，
+  只有最后一次发起的能写回 `render`。
+- **区域内部的 z-index 压不过卡片节点**：卡片是 RF 的兄弟节点（`zIndex: 3`），区域内部再怎么调层级
+  也盖不住它。所以槽位工具条与标签一律放在**槽位上沿之外**（`top:-26px` / `-24px`），标题条同理浮在
+  区域上沿之外——把 chrome 放进槽位框里必被卡片盖住。
 
 ## 待决项
 
@@ -151,4 +287,16 @@ Notion 式文档流），双击空白就地开写。画布只负责摆放、缩�
 - **组件方块 iframe `pointer-events:none` 的取舍**：换来「滚轮/点击穿透给卡片」的一致手感，代价是
   组件内部的按钮、输入一律点不动，数据只能从「编辑数据」表单单向流进去。要不要给某类组件开口子未定。
 - **agent / MCP 往画布写内容的能力随老系统一起下线**（`submit_canvas_change_plan` / `write_article`
-  已删），待按写作卡片模型重做：写一张卡、往某张卡里追加一段，都还没有对应的工具。
+  已删），待按写作卡片模型重做：写一张卡、往某张卡里追加一段，都还没有对应的工具。**「写模板代码」
+  同样待接**：模板库的代码框本就是为 agent 留的入口，agent 接进来只是多一个往框里写代码的角色，
+  契约一个字不用改。
+- **弯曲路径 + 沿线拖圆点还没做**：契约已经能承载（路径当 `params` 存、每站给一个比例 `t`），
+  缺的是宿主侧「在皮肤上拖控制点」的交互。
+- **槽位还不能是「一小块自由区」**：现在一个槽只放一张卡，放不下「这一格里随便摆三张」。
+- **皮肤与骨架没解耦**：`layout` 与 `skin` 绑在同一段代码里，换个配色也得整段改；拆开之后才谈得上
+  「同一套骨架换皮肤」。
+- **模板不能分享**：库是本机的，导出 / 导入 / 分享一段模板都没有入口。
+- **槽位工具条没有 portal 到 viewport 层**：靠「摆在槽位外沿」躲卡片，区域边缘的槽位工具条可能被相邻
+  卡片压住一角。真解法是像 `/` 菜单那样 portal 出去按屏幕坐标定位。
+- **`ComponentLibraryPanel` 与 `TemplateLibraryPanel` 的左栏 CSS 几乎重复**（`.comp-lib-*` 与
+  `.tpl-lib-*` 两套写法一致），可以合成一套「资产库面板」的样式，本期没动。
