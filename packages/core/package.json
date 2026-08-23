@@ -19,7 +19,8 @@
     "./paths": "./src/paths.ts",
     "./refs": "./src/refs.ts",
     "./tools": "./src/tools/index.ts",
-    "./tools/*": "./src/tools/*.ts"
+    "./tools/*": "./src/tools/*.ts",
+    "./node": "./src/node/index.ts"
   },
   "scripts": {
     "test": "vitest run",
