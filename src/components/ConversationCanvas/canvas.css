@@ -391,3 +391,153 @@
   border: 0;
   background: #fff;
 }
+
+/* ============ 模板库面板（画布布局模板 · 批 1） ============
+   骨架同组件库面板（.comp-lib-*），多一个「填入样例」下拉与等比缩放的皮肤预览框。 */
+.tpl-lib-grid {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 16px;
+  margin-top: 14px;
+  max-height: 62vh;
+}
+.tpl-lib-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  padding-right: 4px;
+  border-right: 1px solid var(--border);
+}
+.tpl-lib-empty {
+  padding: 12px 4px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  line-height: 1.6;
+}
+.tpl-lib-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.tpl-lib-row:hover {
+  background: var(--accent);
+}
+.tpl-lib-row-ico {
+  color: var(--muted-foreground);
+}
+.tpl-lib-row-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.tpl-lib-row-name {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tpl-lib-row-sub {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.tpl-lib-row-del {
+  opacity: 0;
+  color: var(--muted-foreground);
+  transition: opacity 120ms ease, color 120ms ease;
+}
+.tpl-lib-row:hover .tpl-lib-row-del {
+  opacity: 1;
+}
+.tpl-lib-row-del:hover {
+  color: var(--destructive);
+}
+
+.tpl-lib-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+.tpl-lib-input {
+  height: 200px;
+  resize: none;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--background);
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  outline: none;
+}
+.tpl-lib-input:focus {
+  border-color: var(--ring);
+}
+.tpl-lib-samples {
+  position: relative;
+}
+.tpl-lib-menu {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 150px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--popover);
+  box-shadow: var(--canvas-shadow);
+}
+.tpl-lib-menu-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  text-align: left;
+}
+.tpl-lib-menu-item:hover {
+  background: var(--accent);
+}
+.tpl-lib-menu-sub {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.tpl-lib-error {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--destructive);
+}
+.tpl-lib-preview {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.tpl-lib-preview-label {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.tpl-lib-preview-box {
+  position: relative;
+  overflow: hidden;
+  background: var(--canvas-bg);
+}
+/* 预览只看不点：皮肤文档里没有可交互的东西，误点也不该让 iframe 抢焦点 */
+.tpl-lib-preview-frame {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: none;
+}

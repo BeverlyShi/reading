@@ -288,4 +288,26 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       );
     `,
   },
+  {
+    // v85: 画布布局模板库（画布布局模板 · 批 1）。用户把模板代码整段粘进模板库面板，解析
+    //  通过后入库，之后从库里「插到画布」长出一块模板区域。
+    //
+    //  与 v84 组件库同口径，**不分 scope**：模板是资产，这本书里攒的四象限，换个主题照用。
+    //
+    //  只拆出 name / slot_model 两列做冗余（左栏列表要显示，不想为了列个名字把每行代码都
+    //  求值一遍）；params / layout / skin 这些函数没法落库，一律留在 source 里，用时现求值。
+    //
+    //  插到画布上的区域存的是 source 的**快照**（canvas_regions.source），与本表没有引用
+    //  关系：库里改了、删了，画布上已有的区域照常渲染（同组件方块的快照口径）。
+    version: 85,
+    sql: `
+      CREATE TABLE IF NOT EXISTS canvas_templates (
+        id         TEXT    PRIMARY KEY,
+        name       TEXT    NOT NULL DEFAULT '',
+        slot_model TEXT    NOT NULL DEFAULT 'list',
+        source     TEXT    NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+      );
+    `,
+  },
 ];

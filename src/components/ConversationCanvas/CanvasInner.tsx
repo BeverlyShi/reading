@@ -28,6 +28,7 @@ import { Trash2 } from 'lucide-react';
 import { CanvasErrorBoundary } from './CanvasErrorBoundary';
 import { CanvasZoomPill } from './CanvasZoomPill';
 import { ComponentLibraryEntry } from './ComponentLibraryPanel';
+import { TemplateLibraryEntry } from './TemplateLibraryPanel';
 import { useReadingPanelCompensation } from './hooks/useReadingPanelCompensation';
 import { WRITING_CARD_HEIGHT, WRITING_CARD_WIDTH } from './WritingCardNode';
 import { NODE_TYPES } from './constants';
@@ -197,9 +198,10 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         </ReactFlow>
       </CanvasErrorBoundary>
 
-      {/* 右上工具行：组件库 */}
+      {/* 右上工具行：组件库 / 模板库 */}
       <div className="absolute right-3 top-3 z-30 flex items-center gap-2">
         <ComponentLibraryEntry />
+        <TemplateLibraryEntry />
       </div>
 
       <CanvasZoomPill zoomIn={zoomIn} zoomOut={zoomOut} fitView={fitView} />
