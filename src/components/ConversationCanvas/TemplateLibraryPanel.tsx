@@ -71,7 +71,6 @@ export function TemplateLibraryPanel({ open, onOpenChange, scope, getInsertPoint
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState('');
-  const [samplesOpen, setSamplesOpen] = useState(false);
   const [boxW, setBoxW] = useState(0);
   const frameRef = useRef<HTMLIFrameElement>(null);
 
@@ -233,27 +232,17 @@ export function TemplateLibraryPanel({ open, onOpenChange, scope, getInsertPoint
             />
             <div className="flex items-center gap-2">
               <div className="tpl-lib-samples">
-                <Button
-                  variant="outline" size="sm" className="rounded-lg"
-                  onClick={() => setSamplesOpen(v => !v)}
-                >
-                  填入样例 ▾
-                </Button>
-                {samplesOpen && (
-                  <div className="tpl-lib-menu">
-                    {TEMPLATE_SAMPLES.map(s => (
-                      <button
-                        key={s.key}
-                        type="button"
-                        className="tpl-lib-menu-item"
-                        onClick={() => { setSource(s.source); setSamplesOpen(false); }}
-                      >
-                        {s.name}
-                        <span className="tpl-lib-menu-sub">{MODEL_LABEL[s.slotModel]}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <span className="tpl-lib-samples-label">填入样例</span>
+                {TEMPLATE_SAMPLES.map(s => (
+                  <Button
+                    key={s.key}
+                    variant="outline" size="sm" className="rounded-lg"
+                    title={`${s.name} · ${MODEL_LABEL[s.slotModel]}`}
+                    onClick={() => setSource(s.source)}
+                  >
+                    {s.name}
+                  </Button>
+                ))}
               </div>
               {editingRegionId ? (
                 <>
