@@ -4,8 +4,8 @@
  * 方案见 docs/agent-v2-retrieval-trace-issues-20260806.md §8.9 P1-3b。
  */
 import { describe, it, expect, vi } from 'vitest';
-import { searchAcrossBooksCore, searchSimilarChunksCore } from '../pipeline';
-import type { ChunkRow, RetrievalCandidate, RetrievalPipelineTrace, RetrievalPorts } from '../ports';
+import { searchAcrossBooksCore, searchSimilarChunksCore } from '../pipeline.js';
+import type { ChunkRow, RetrievalCandidate, RetrievalPipelineTrace, RetrievalPorts } from '../ports.js';
 
 function chunkRow(id: string, bookId: string): ChunkRow {
   return {

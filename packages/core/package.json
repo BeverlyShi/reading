@@ -13,6 +13,8 @@
     "./fts": "./src/fts/index.ts",
     "./vector": "./src/vector/index.ts",
     "./commands": "./src/commands/index.ts",
+    "./retrieval": "./src/retrieval/index.ts",
+    "./retrieval/*": "./src/retrieval/*.ts",
     "./keychain": "./src/keychain/index.ts",
     "./paths": "./src/paths.ts"
   },

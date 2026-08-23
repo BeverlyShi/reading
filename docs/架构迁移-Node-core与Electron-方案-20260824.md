@@ -26,7 +26,7 @@ packages/core        @reading/core   纯 Node/TS，零原生依赖为目标
   fts/ vector/       jieba 分词 + FTS5 检索、向量 BLOB 编解码 + cosine 检索（原 fts.rs / vector.rs）
   commands/          原 Rust 多表事务命令（write_chapter_phase1 / delete_book_with_degrade / move_book_to_topic …）
   keychain/          macOS 钥匙串（service 名 "reading-sby" 与 Rust 一致，用户已存的 Key 无缝沿用）
-  transcribe/ images/ 转写管线（afconvert + 百炼 paraformer-v2）、文章图片本地化
+  transcribe/ images/ 转写管线（afconvert + 百炼 paraformer-v2）、文章图片本地化、画布媒体落盘（canvas_media）
   tools/             MCP 工具定义：纯函数 + schema + 给模型看的描述，**不带 MCP/DSH 痕迹**
   server/            本地 HTTP：浏览器插件接收端（/import）+ MCP Streamable HTTP（/mcp）
 packages/mcp         reading-mcp：stdio 入口（npx 一句话安装）；.mcpb / dsh-plugin-reading 只是它的封装
@@ -112,7 +112,7 @@ import 面），必要时可并行两个 worktree；默认顺序执行，减少�
 - `@napi-rs/keyring`：`getApiKey(provider)`（无条目返回 `''`）、`setApiKey(provider, key)`（空 key = 删除）；service 名 `reading-sby`，account = provider——**必须与 Rust 相同**，否则用户的 Key 丢失。单测只测空 key 路径/参数映射（不要在 CI 真写钥匙串；用可注入的 Entry 工厂）。
 
 ### 4.8 不在批 1
-transcribe、article_images、extension_server、mcp_endpoint、preview、zhihu_fetch（批 2/4）；前端任何行为改动；Rust 代码删除。
+transcribe、article_images、canvas_media、extension_server、mcp_endpoint、preview、zhihu_fetch（批 2/4）；前端任何行为改动；Rust 代码删除。
 
 ### 4.9 验收
 - worktree 内 `pnpm tsc --noEmit` 与 `pnpm test` 全绿（worktree 无 .env ≈ CI）。
@@ -120,11 +120,77 @@ transcribe、article_images、extension_server、mcp_endpoint、preview、zhihu_
 - `src/` 改动只有 `services/db.ts`、`services/db/migrations.ts` 的 re-export 与（若需要）tsconfig/vite alias。
 - Tauri app 仍可 `pnpm tauri dev` 正常起（不必全量回归）。
 
-## 5. 批 2 概要（开工前再细化）
-- `packages/mcp`：`@modelcontextprotocol/sdk` stdio server，工具清单/描述从 `mcpBridgeService.MCP_TOOLS` 搬到 `core/tools`（成为唯一定义，前端 mcpBridgeService 改 import）。
-- `core/tools/listBooks / searchLibrary / readExcerpts`：从 `mcpBridgeService.ts` + `semanticSearchService.ts` + `embeddingService.ts`（query 向量化：SiliconFlow 代理，Key 走 keychain）+ `rerankService.ts` 移植为 Node 可跑；SQL 与前端同口径，结果结构一致。
-- `import_article` 无头策略：探测 17872-17876 + token → 转发；否则报「请先打开 Reading app」。
-- 验收：Claude Code `claude mcp add reading -- node <repo>/packages/mcp/bin/reading-mcp.js`，app 关着跑三件工具；与 app 内 MCP 结果对比。
+## 5. 批 2 详细方案（无头 MCP）
+
+分支 `node-core-batch2`（基于 `node-core-batch1`），worktree `.claude/worktrees/node-core-batch2`。
+
+开工前的现状盘点结论（决定了本批的形状）：
+- 三件只读工具**没有任何浏览器/WebView 依赖**（无 DOM/window/localStorage/convertFileSrc/Tauri event），可无头化。
+- `mcpBridgeService.ts` 早已是**依赖注入**结构：`McpToolDeps`（listBooks / listProjects / searchBooks /
+  loadCardDocs / findBookBySourceUrl / importToBookshelf / reportResult）+ `productionMcpToolDeps`。
+  工具语义层与取数实现天然分离，搬起来不用动结构。
+- `src/services/retrieval/`（963 行：pipeline / rrf / neighbors / lexicalQuery / ports / constants）
+  **零 Tauri、零 db、零 import.meta 依赖**，是已经端口化的纯逻辑内核，`searchSimilarChunksCore(ports, …)`
+  的全部 IO 都经 `RetrievalPorts` 注入。**这是本批最大的便利：检索算法一行不用重写。**
+
+### 5.1 检索内核下沉
+- `git mv src/services/retrieval/` → `packages/core/src/retrieval/`；前端 `src/services/retrieval/`
+  留 re-export 壳（import 点多，改壳比改调用面安全）。`__tests__` 一并迁移。
+- 前端 `semanticSearchService.buildPorts()` 保持不动（仍走 Tauri invoke），只改 import 来源。
+
+### 5.2 core/tools —— 工具定义的唯一来源
+- `core/tools/types.ts`：`McpToolDeps` / `McpToolReply` / 各工具入参出参类型（从 mcpBridgeService 搬）。
+- `core/tools/defs.ts`：每件工具的 `name` / `description` / `inputSchema`。**当前唯一的完整定义在
+  `mcpb-bridge/bridge.js` 的 `TOOLS`，把它搬到这里成为唯一来源**，bridge.js 改为从这里读
+  （薄桥本身留到批 6 再删）。描述文案一字不改——那是按「给模型看」打磨过的资产。
+- `core/tools/listBooks.ts` / `searchLibrary.ts` / `readExcerpts.ts`：从 `mcpBridgeService.ts`
+  搬工具语义层（参数归一 `asString`/`asStringArray`/`countArg` + 三个工具函数），**签名保持
+  `(args, deps)`**。前端 `mcpBridgeService.ts` 改成 import core 的实现 + 保留自己的
+  `productionMcpToolDeps`（Tauri 取数）与 Rust 回执逻辑，**前端行为零变化**。
+
+### 5.3 Node 侧取数实现（core/node/）
+- `core/node/deps.ts`：`createNodeToolDeps(db: SqlExecutor)` 实现 `listBooks` / `listProjects` /
+  `loadCardDocs`——对照 `bookService.getAllBooks` / `projectService.listProjects` /
+  `canvas/cardDocs.listCardDocs` 的 SQL 逐条搬（读 books / reading_progress / transcript_segments /
+  projects / canvas_cards）。`findBookBySourceUrl` 一并实现（import_article 查重要用）。
+- `core/node/http.ts`：SiliconFlow 调用（**不复用前端 embeddingService/rerankService**——它们吃
+  `import.meta.env`，Node 里没有）：
+  - `embedQuery(text)`：POST `${url}/v1/embeddings`，`{model:'BAAI/bge-m3', input, encoding_format:'float'}`，
+    按 `data[].index` 排序取 embedding；重试 3 次、退避 500×2^n。
+  - `rerankDocuments(query, docs)`：POST `${url}/v1/rerank`，`{model, query, documents}`，
+    按 `results[].index` 对齐分数。
+  - URL 取值顺序：`READING_EMBEDDING_PROXY_URL` → `VITE_EMBEDDING_PROXY_URL` → 缺失则报人话错误。
+    Key 走批 1 的 `core/keychain`（provider `siliconflow-proxy`），**兜底读 settings 表的历史行**
+    （与 apiKeyStore 的懒迁移口径一致，但无头侧只读不回写）。
+- `core/node/retrievalPorts.ts`：`createNodeRetrievalPorts(db)` → `RetrievalPorts`
+  - `vectorSearch` / `ftsSearch` → 批 1 的 `core/vector`、`core/fts`（同一份 SQL 与算法）
+  - `loadChunksByIds` / `loadAllChunksOfBook` / `getBookIndexedChars` / `getBookLanguage` → SQL，
+    对照 `semanticSearchService` 里同名函数
+  - `embedQuery` / `rerank` → 上面的 http.ts
+- `core/node/searchBooks.ts`：MCP 版跨书检索，产出与前端 `NormalizedSearchResult` **同结构**。
+  只做「多书召回 → `searchSimilarChunksCore` → 合并排序 → 截断」，**不带 agentV2 的 trace /
+  coverage / resultRef / 证据别名**（那些是 app 内 agent 的账本机制，对外 MCP 不需要）。
+  阈值常量从 `core/retrieval/constants` 取，与 app 同源。
+
+### 5.4 packages/mcp
+- `@modelcontextprotocol/sdk` 的 stdio server（形状照抄 `mcpb-bridge/server.js`：stdout 只属于协议、
+  日志一律 stderr、错误走 `isError` 而非抛出）。
+- 启动即 `openAppDb()`（批 1），工具清单从 `core/tools/defs` 读，三件只读工具直接本地执行。
+- `import_article`：探测 17872–17876 + token（`core/paths.extensionTokenPath()`）→ 命中则转发
+  `POST /mcp/call` 给在跑的 app；否则返回人话「Reading app 未运行，import_article 需要 app 在前台
+  完成解析与索引，请先打开 app」。
+- `bin/reading-mcp.js`（`#!/usr/bin/env node`，`bin` 字段挂 `reading-mcp`）。
+
+### 5.5 验收
+- **app 关着**：`claude mcp add reading -- node <worktree>/packages/mcp/bin/reading-mcp.js`，
+  在 Claude Code 里跑通 list_books / search_library / read_excerpts。
+- **一致性**：同一个 query 在无头侧与 app 内 MCP 各跑一次，命中的 chunk id 与排序应一致
+  （embedding 与 rerank 是同模型同参数，允许浮点末位差异；**若排序不一致必须查明原因**）。
+- `pnpm tsc --noEmit` + `pnpm test` 全绿；前端 MCP 链路行为零变化（原有 mcpBridge 测试不改自过）。
+
+### 5.6 不在批 2
+Electron、前端 platform 层、写入类工具（distill_to_canvas / write_article 已随老画布退役，
+不恢复）、`.mcpb` 改造与 npm 发布（批 6）。
 
 ## 6. 开放问题
 - npm 公开发布 `reading-mcp`（仓库私有、包可公开）还是只走 .mcpb/本地路径？批 6 前决定。

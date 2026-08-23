@@ -8,8 +8,8 @@
  * 下面 realTracePoolRanks 的名次全部取自那次 trace 的 retrieval_pipeline.pool 实录。
  */
 import { describe, it, expect, vi } from 'vitest';
-import { orderForDegradedFallback, searchAcrossBooksCore, searchSimilarChunksCore } from '../pipeline';
-import type { ChunkRow, RetrievalCandidate, RetrievalHit, RetrievalPorts } from '../ports';
+import { orderForDegradedFallback, searchAcrossBooksCore, searchSimilarChunksCore } from '../pipeline.js';
+import type { ChunkRow, RetrievalCandidate, RetrievalHit, RetrievalPorts } from '../ports.js';
 
 function chunkRow(id: string): ChunkRow {
   return {
