@@ -504,6 +504,22 @@ function toRegionInput(
   };
 }
 
+/**
+ * 走一遍原始槽位树，收出「哪个槽里放着哪张卡」（含折叠子树里的）。
+ * 宿主装配节点、算 cardTitles、删区域时释放卡片都从这里拿名单。
+ */
+export function collectSlotCards(raw: RawSlot[]): Array<{ slotId: string; cardId: string }> {
+  const out: Array<{ slotId: string; cardId: string }> = [];
+  const walk = (list: RawSlot[]) => {
+    list.forEach(s => {
+      if (s.cardId) out.push({ slotId: s.id, cardId: s.cardId });
+      if (s.children) walk(s.children);
+    });
+  };
+  walk(raw);
+  return out;
+}
+
 // ---------------------------------------------------------------- 槽位操作
 
 /**

@@ -310,4 +310,42 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       );
     `,
   },
+  {
+    // v86: 画布上的模板区域（画布布局模板 · 批 2）。一条 = 画布上实际长出来的一块区域：
+    //  模板代码的**快照** + 当前参数 + 槽位数据 + 落点。
+    //
+    //  scope_kind + scope_id 与 canvas_cards（v83）同口径：区域是某块画布上的东西，跟着
+    //  范围走；库（v85）是全局资产，两者不共用一张表也不设外键——插入即快照，库里改了删了
+    //  都影响不到已插入的区域。
+    //
+    //  slots_json 存的是**原始树 / 列表**（RawSlot[]，tree 用 children 串），不是拍平后的
+    //  结果：拍平与布局是每次渲染现算的，把算出来的东西落库只会在模板改版后互相打架。
+    //  卡片归属哪个槽也只由这里记（cardId），canvas_cards 一列没加——卡在槽里时它自己的
+    //  x/y 不再有意义，脱槽 / 删区域时再按最后一次渲染的绝对坐标写回去。
+    //
+    //  rows / cols 只有 grid 模型用得上（其余恒 1/1）：格数是用户「加一行 / 加一列」加出来的，
+    //  推不出来也不该从槽位反推——空行空列反推就没了。
+    //
+    //  无外键（沿用 v34/v36/v75/v82/v83 的画布层口径：pool 连接下 PRAGMA foreign_keys 不可靠）。
+    version: 86,
+    sql: `
+      CREATE TABLE IF NOT EXISTS canvas_regions (
+        id          TEXT    PRIMARY KEY,
+        scope_kind  TEXT    NOT NULL,
+        scope_id    TEXT    NOT NULL,
+        name        TEXT    NOT NULL DEFAULT '',
+        slot_model  TEXT    NOT NULL DEFAULT 'list',
+        source      TEXT    NOT NULL DEFAULT '',
+        x           REAL    NOT NULL DEFAULT 0,
+        y           REAL    NOT NULL DEFAULT 0,
+        params_json TEXT    NOT NULL DEFAULT '{}',
+        slots_json  TEXT    NOT NULL DEFAULT '[]',
+        rows        INTEGER NOT NULL DEFAULT 1,
+        cols        INTEGER NOT NULL DEFAULT 1,
+        created_at  INTEGER NOT NULL,
+        updated_at  INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_canvas_regions_scope ON canvas_regions(scope_kind, scope_id);
+    `,
+  },
 ];

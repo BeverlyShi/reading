@@ -541,3 +541,313 @@
   background: transparent;
   pointer-events: none;
 }
+
+/* ============ 画布上的模板区域（画布布局模板 · 批 2） ============
+   区域 = RF 父节点，槽内卡片是它的子节点（另渲，不在本层）。三层结构：
+   标题条（唯一拖动手柄）/ 皮肤 iframe（只看不点）/ 槽位层（空槽建卡 + hover 工具条）。 */
+.tpl-region {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border: 1px dashed var(--canvas-bd);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--canvas-node) 45%, transparent);
+}
+
+/* 标题条浮在区域上沿之外：区域内部的每一寸都归模板与槽位，别让 chrome 占地方 */
+.tpl-region-head {
+  position: absolute;
+  left: -1px;
+  top: -40px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 12px;
+  border: 1px solid var(--canvas-node-bd);
+  border-radius: 999px;
+  background: var(--canvas-node);
+  box-shadow: var(--canvas-shadow);
+  white-space: nowrap;
+  cursor: grab;
+  user-select: none;
+}
+.tpl-region-head:active {
+  cursor: grabbing;
+}
+.tpl-region-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--canvas-title);
+}
+.tpl-region-tag {
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: var(--canvas-accent-soft);
+  color: var(--canvas-accent);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+.tpl-region-btn {
+  padding: 3px 8px;
+  border: 1px solid var(--canvas-node-bd);
+  border-radius: 7px;
+  background: var(--canvas-node);
+  color: var(--canvas-sum);
+  font-size: 11px;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+.tpl-region-btn:hover:not(:disabled) {
+  border-color: var(--canvas-accent);
+  background: var(--canvas-accent-soft);
+  color: var(--canvas-accent);
+}
+.tpl-region-btn.active {
+  border-color: var(--canvas-accent);
+  background: var(--canvas-accent-soft);
+  color: var(--canvas-accent);
+}
+.tpl-region-btn.danger:hover {
+  border-color: var(--destructive);
+  background: color-mix(in srgb, var(--destructive) 8%, transparent);
+  color: var(--destructive);
+}
+.tpl-region-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* 模板代码抛错：区域还在，标题条下方一行红字说清哪儿坏了 */
+.tpl-region-error {
+  position: absolute;
+  left: 0;
+  top: 8px;
+  right: 0;
+  padding: 0 14px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--destructive);
+}
+
+/* 皮肤层：模板产的文档，只看不点（点击 / 滚轮一律归画布） */
+.tpl-region-skin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: none;
+}
+
+.tpl-slot-layer {
+  position: absolute;
+  inset: 0;
+}
+.tpl-slot {
+  position: absolute;
+}
+/* 有卡的槽只占个位：卡片是盖在上面的 RF 子节点，这里再渲一次就是两张卡 */
+.tpl-slot-hold {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.tpl-slot-add {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--canvas-bd);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--canvas-node) 55%, transparent);
+  color: var(--canvas-sum);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+.tpl-slot-add:hover {
+  border-color: var(--canvas-accent);
+  background: var(--canvas-accent-soft);
+  color: var(--canvas-accent);
+}
+
+/* 槽位标签：模板自己的 chrome 在皮肤里，这一条是宿主给的改名入口，平时隐着 */
+.tpl-slot-label,
+.tpl-slot-label-input {
+  position: absolute;
+  left: 0;
+  top: -24px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tpl-slot-label {
+  background: var(--canvas-chip-bg);
+  color: var(--canvas-chip-tx);
+  opacity: 0;
+  cursor: text;
+  transition: opacity 120ms ease;
+}
+.tpl-region:hover .tpl-slot-label,
+.tpl-slot:hover .tpl-slot-label {
+  opacity: 0.85;
+}
+.tpl-slot-label-input {
+  border: 1px solid var(--canvas-accent);
+  background: var(--canvas-node);
+  color: var(--canvas-body);
+  outline: none;
+}
+
+/* 槽位工具条：贴在槽位上沿之外，免得被盖在上面的卡片挡住 */
+.tpl-slot-bar {
+  position: absolute;
+  right: 0;
+  top: -26px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--canvas-node-bd);
+  border-radius: 9px;
+  background: var(--canvas-node);
+  box-shadow: var(--canvas-shadow);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+  z-index: 5;
+}
+.tpl-region:hover .tpl-slot-bar,
+.tpl-slot:hover .tpl-slot-bar,
+.tpl-slot-bar:hover {
+  opacity: 1;
+  pointer-events: auto;
+}
+.tpl-slot-bar button {
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--canvas-sum);
+  font-size: 11px;
+  cursor: pointer;
+}
+.tpl-slot-bar button:hover {
+  background: var(--canvas-accent-soft);
+  color: var(--canvas-accent);
+}
+.tpl-slot-bar button.active {
+  background: var(--canvas-accent-soft);
+  color: var(--canvas-accent);
+}
+.tpl-slot-bar button.danger:hover {
+  background: color-mix(in srgb, var(--destructive) 9%, transparent);
+  color: var(--destructive);
+}
+.tpl-slot-bar-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--canvas-rule);
+}
+
+/* 参数面板：挂在标题条下方，改一下就重跑一次 layout */
+.tpl-params {
+  position: absolute;
+  left: 0;
+  top: 4px;
+  z-index: 6;
+  width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--canvas-node-bd);
+  border-radius: 12px;
+  background: var(--canvas-node);
+  box-shadow: var(--canvas-shadow-lg);
+}
+.tpl-params-empty {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--canvas-sum);
+}
+.tpl-param-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.tpl-param-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--canvas-sum);
+}
+.tpl-param-value {
+  color: var(--canvas-accent);
+  font-variant-numeric: tabular-nums;
+}
+.tpl-param-range {
+  width: 100%;
+  accent-color: var(--canvas-accent);
+}
+.tpl-param-switch {
+  align-self: flex-start;
+  accent-color: var(--canvas-accent);
+}
+.tpl-param-select,
+.tpl-param-text {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--canvas-node-bd);
+  border-radius: 8px;
+  background: var(--canvas-node);
+  color: var(--canvas-body);
+  font-size: 12px;
+  outline: none;
+}
+.tpl-param-select:focus,
+.tpl-param-text:focus {
+  border-color: var(--canvas-accent);
+}
+
+/* ============ 卡片的露出三态（槽位说了算） ============ */
+/* 露出=title：只剩卡头，底边不再需要分隔线 */
+.writing-card-collapsed .writing-card-head {
+  border-bottom: 0;
+}
+/* 露出=dot：整张卡收成一个圆点，hover 出标题 */
+.writing-card-dot {
+  position: relative;
+  border-radius: 50%;
+  background: var(--canvas-accent);
+  border: 3px solid var(--canvas-node);
+  box-shadow: var(--canvas-shadow);
+  cursor: pointer;
+}
+.writing-card-dot-label {
+  position: absolute;
+  left: 26px;
+  top: -2px;
+  padding: 2px 8px;
+  border: 1px solid var(--canvas-node-bd);
+  border-radius: 8px;
+  background: var(--canvas-node);
+  color: var(--canvas-body);
+  font-size: 12px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.writing-card-dot:hover .writing-card-dot-label {
+  opacity: 1;
+}
