@@ -1,126 +1,154 @@
 # 研究画布（ConversationCanvas）
 
-> **最后核实：2026-08-19（生成文章产出物：框 → 线 → 节点 + 居中模态面板）** · 「生成文章」
-> 收编为 agent 能力后，产出物成为画布一等公民：**数据**——`canvas_articles`（v82，
-> 见 data-model.md）经 `canvasStore/articles.ts` 切片进 store（`loadScope` project 镜头并行
-> 加载，book 镜头置空；`applyArticleEvent` 只吃 begin/finish，**delta 不进 store**——流式正文
-> 由面板直订 `canvas/articleEvents`，防整画布逐 token 重渲），CanvasInner 订阅事件按当前
-> topic 透传。**渲染**——纯函数 `articleOverlay.buildArticleOverlay(articles, islandBoxes)`
-> 装配「框 → 线 → 节点」：虚线范围框（`ArticleScopeFrameNode`，入选岛包围盒外扩 14px；
-> 单章圈对应岛、整纲包全部岛；节点壳 `pointer-events:none` 防吞岛头交互——RF 挂了
-> onNodeClick 就给每个节点壳写死 pointer-events:all，组件内层关不掉）、虚线 bezier 连线
-> （框底边中点 → 节点顶边，两端隐形 Handle 不挂会被 RF 静默丢边）、产出物节点
-> （`ArticleNode`，宽 248，挂框下 64px 水平居中，带范围小字「来源：整份大纲 / 章名」与
-> 状态行 生成中/已停止/失败；done 无状态行）；单章对应岛已删时退化为不画框、节点挂全岛
-> 包围盒下。显示条件同右上工具行（islandMode && !inFocus && !curateMode &&
-> !detailClusterId，project 镜头）。**面板**——`ArticleViewPanel` 居中大模态（约七成视口，
-> `w-[min(72vw,1100px)] h-[76vh]`）：generating 时直订事件流式渐显 + 停止
-> （`abortArticleWrite`），终态渲 content，复制 / 导出 .md 沿用 `articleDraft.ts` 辅助。
-> **入口**——`ArticleDraftEntry` 点击 = `agentShellStore.openPanel()` +
-> `canvasStore.requestAgentMessage(预设消息)`，`useChatPanel` 消费信号走 handleSend
-> （流式进行中只消费不发送）；旧 `ArticleDraftPanel` 独立生成链路删除
-> （`generateArticleDraft` / `ARTICLE_DRAFT_SYSTEM_PROMPT` 一并清退，取材函数
-> `loadArticleDraftContext` 留给写作执行器）。以下为历史核实记录。
+> **最后核实：2026-08-23（老画布系统整体退役，画布只剩写作卡片）** · 「岛 island → 簇 cluster
+> → 节点 node → 大纲 → 文章产出物」那一整套已从代码里整体删除：`canvasStore` 全组切片、提炼 /
+> 落位 / 关系 / 分岛 / 去重服务、结论卡 / 群岛 / 树形干支 / 大纲 rail / 产出物叠加层等组件、
+> agent 的 `read_outline`/`submit_canvas_change_plan`/`write_article` 三件工具，一并清退。
+> 历史实现见 git（`main..canvas-purge` 的三批清退提交），本文只写现状，不再保留逐次核实的
+> 历史记录段——那些段落讲的全是已经不存在的东西，留着只会误导。
 
-> **最后核实：2026-08-18（左栏大纲下线 · 画布右上工具行）** · 画布页左侧的「大纲」面板整体退役：`ResearchSidebar` 退化成纯阅读抽屉（没开书宽度 0、完全不占位，开书就是今天的单书镜头抽屉，不再渲 Tab 栏），`OutlinePanel.tsx` 及其单测删除，`OUTLINE_TAB_WIDTH` / `ResearchSidebarTab` 一并清掉，宽度口径两个纯函数（`isReaderTabActive` / `researchSidebarWidth`，画布「面板改宽不晃」补偿的唯一来源）简化为「开着阅读 = 阅读宽度，否则 0」。大纲独有能力里只保留「生成文章」，搬到**画布右上角工具行**（`absolute right-3 top-3` 容器，按序 `ArticleDraftEntry` + `BoxSelectButton`，显示条件同框选：`islandMode && !inFocus && !curateMode && !detailClusterId`，两个按钮同进同退）；`BoxSelectOverlay` 拆出无定位的具名导出 `BoxSelectButton`，自身只留提示条 / 选框 / 贴边工具条，原先为让位大纲药丸写死的 `right-24` 收敛掉。**本期移除的入口**：撤销 Agent 最近一次变更、大纲行点击定位——只砍 UI，`canvasStore` 的 `latestOutlineChange` / `undoLatestOutlineChange` / `changeMarks` 及其单测原样保留，以后恢复是接回去而不是重写。画布卡片形态与详情页 `DetailOutlineRail` 一概未动。以下为历史核实记录。
+## 定位
 
-> **最后核实：2026-08-16（大纲节点复用现成完整卡）** · 研究主题镜头不再按旧 `archetype` 或层级把任何大纲簇渲成 `clusterTitleNode`/子话题胶囊；`canvasTree.isCardStack(c, outlineMode)` 是单一判定，`useCanvasNodes`、`useIslandLayout`、`useCanvasEdges` 同时据此切到现有 `CanvasNode` 完整卡、完整卡估高和卡头连线端点。单书旧群岛继续保持「顶层 card 为完整卡、子簇为胶囊」的兼容口径。以下同日及更早核实记录均为历史背景。
+研究主题画布 = **写作卡片的自由画布**。一张卡片是一个子主题的一篇短文（固定 380×460，内部是
+Notion 式文档流），双击空白就地开写。画布只负责摆放、缩放、增删，没有边、没有分组框、没有详情页，
+也没有任何「AI 自动成图 / 自动分组 / 自动落位」的机制——内容一律由用户自己写，或从组件库插方块。
 
-> **最后核实：2026-08-16（大纲交互收敛）** · 研究主题镜头以现有岛/卡片作为大纲的主要编辑面：章节岛头显示独立于空间坐标的章序，并提供显式上移/下移；正式章节隐藏旧「解散簇」和空岛删除动作，画布右键菜单隐藏会重建章节的「整理 · 重新分组」。固定研究侧栏的 `OutlinePanel` 降为只读目录，只保留折叠、画布定位、整纲/单章文章生成、Agent 最近变更与撤销；改名、新增、结构移动、材料与关系展开统一回到画布岛和卡片，数据仍直接读取同一份 island/cluster/material/edge，不新增同步层。章节岛内布局按结构分成两态：纯一级观点固定为完整卡片单列且不生成站点/连线，出现父子观点才复用树形干支脉络；旧书籍群岛的纯一级双列平铺保持不变。以下为历史核实记录。
-
-> **最后核实：2026-07-27（框选方案 A + 子节点四向连线）** · `useBoxSelect` 在拖框过程中复用最终命中规则实时高亮预选项，松手后工具条锚定选中项包围盒上沿中点并做画布边缘钳位；`BoxSelectOverlay` 改为横向「已选 N 项 / 成簇 / 删除 / 取消」贴边工具条（2026-08-18 起「框选」按钮拆为无定位的 `BoxSelectButton`，摆位交给画布右上工具行）。一次性按钮、Shift+拖拽、Esc 退出，以及「节点相交、簇完整包含」的业务语义保持不变。WKWebView 手势裁决补双保险：Hook 在捕获阶段阻断 d3-zoom 使用的兼容 `mousedown`（覆盖按钮与 Shift 两入口），按钮武装态同时令 React Flow `panOnDrag=false`，防止框选与画布平移并跑。`ConclusionCardNode` 的胶囊态与展开态复用 `EdgeHandles`，所有层级均可从四边拉用户连线；`useConnectLogic` 把 RF 展示 id `clu:<id>` 还原为数据库簇 id，`useCanvasEdges` 再把簇边映射回当前可见胶囊，树枝专用 `t-/s-` 把手保持独立。以下为历史核实记录。
->
-> 最后核实：2026-07-14（画布优化：视觉/交互五连修） · 本批新增：**① 子级站点描边修复**——TreeStationNode 子级圆圈 `border: '2px solid'` 简写写在 borderColor 之后把描边色重置为 currentColor（近黑），并入 `border: '2px solid var(--canvas-accent)'` 恢复品牌蓝；**② 支线电梯井画法**——新增 `SpineElbowEdge.tsx`（自定义 RF 边，路径 `M sx,sy C sx,(sy+ty)/2 sx,ty tx,ty`：父站点垂直落下→子站点行高水平拐入，同父多子共用垂直干道），`constants.ts` 增 EDGE_TYPES 注册、CanvasInner 挂 edgeTypes、buildSpineEdges 树枝边 type='spineElbow' 替换默认 bezier 扇形（主干 straight 不变）；**③ 树镜头卡片右缘对齐**——layoutSpineTree 早已按深度算 effectiveWidth（box.w − depth×38，下限 220）但折叠卡头渲染分支漏传，useCanvasNodes 补 `width: cr.w`，深层卡右缘齐线；岛底板圆角 24→28（IslandRegionNode）。原型的非对称内边距（上18/左右20/下22）评估后不做——ISLAND_PAD=20 跨镜头共用，2px 级差异不值得引入树镜头专属偏移；**④ 主干线按岛分组**——buildSpineEdges 的主干配对原以全局顶层簇混排相邻相连，两岛并存时岛边界处必现跨岛长线；改为按 islandId 分组后组内相连；**⑤ 拖动追手滞后修复**——canvas.css 的 `.react-flow__node{transition:transform 300ms}` 只豁免被抓节点（.dragging），拖岛/簇时成员节点每帧吃缓动；拖动起止用 wrapperRef classList 切换 `canvas-dragging` 容器类全局关过渡（DOM 直改不触发重渲），整理/展开位移动画保留。交互决议：节点拖动维持「卡缝插入+卡面成为子级」现行方案（方案B），A/B 对比原型（插入线定层级 vs 悬停武装）见 artifact 34a7f399，方案A 暂不引入。
->
-> 前批核实：2026-07-13（晚，BEV-333 v2 收尾） · 本批新增：**① 画布公民统一（游离节点退役）**——「节点」=单卡簇（archetype 'card'）+隐形单簇岛，与解散产物同构；v48 迁移把存量游离节点原位包壳（坐标转岛、project 镜头坐标取自 canvas_layout），三个生产入口（createNodeAt〔右键/空态/把手拖出〕、transcriptExtract 提炼）改产 store.createNoteIsland；旧游离通道整拆（freeNodes 渲染分支、BEV-178 框选成簇全家〔成簇 chip/Enter 快捷键/待成簇框 PendingClusterBox/store formCluster/addNode/selectedFreeIds〕）。**② 右键新建簇**——「建了就在」：菜单项即刻落库（空簇+专属单簇岛，store.createEmptyCluster），岛名 autoEditIslandId 自动进入命名、不命名不消失；空簇可视本体=岛底板（0 卡岛恒显形、岛头 0 卡时解散位换删除 icon→useIslandLayout.handleDeleteEmptyIsland、空的单簇岛「岛名即簇名」同步）；EmptyClusterNode=底板内虚线 CTA（建首成员 handleAddFirstNode 即实体化）；岛体恢复 RF 拖动（draggable，onNodeDragStop islandRegion 分支落库+隐式固定）。**③ 岛归属铁律**——island_id 只有顶层簇持有：canvasDragApplyPlan 三分支（child/insert/promote）落子后新父非空即清 island_id、后代残留顺手治愈（旧实现同岛跳过/跨岛盖目标岛会造「既是子簇又是某岛顶层」双重身份→幽灵跨岛树枝边）；存量由 v49 迁移洗净。**④ 框选（定稿 2026-07-12 全量）**——useBoxSelect（一次性模式：右上按钮武装/Shift+拖拽同流程，wrapper 捕获阶段起框〔卡上方可起框，卡交互让位〕；判定：节点=单簇有卡岛相交即选、簇=多簇/空簇岛整块圈进；RF 原生 Shift 框选停用 selectionKeyCode=null，策展 selectionOnDrag 不受影响）+ BoxSelectOverlay（按钮/选框/跟手菜单）；成簇=store.formIslandFromNotes（新岛「新分组」收编 N 单卡簇、sortKey=框选空间序、岛名进入命名）；批量删除=store.batchDeleteIslands/restoreBatchDelete（canvasBatchDelete.ts 纯逻辑快照〔岛/簇含子簇父前子后/卡/边去重〕，删除=快照全簇倒序逐删〔deleteCluster 不级联〕，8s toast 撤销全量复原〔恢复时边按首簇去重防裸 INSERT 主键冲突〕）。**⑤ 拖动手势裁决修复**——卡片自定义拖动（useCardDrag）的抓取面（卡头 pill 标题行/子簇胶囊行）挂 nopan，防 React Flow 画布平移抢手势（draggable:false 节点无 nopan、d3-zoom 与自定义状态机并行启动平移赢=拖卡变拖画布）。**⑥ 单簇岛 hover 显形不渲标题/计数**（与卡标题必然重复），只露操作按钮。 · 前批：**白屏二次根修（React Flow 测量层，真机复现定案）**（真因链：受控模式下每轮重建 rfNodes 对象 → adoptUserNodes 以 userNode.measured(=undefined) 重建内部节点、清掉已测尺寸 → 全部节点每轮短暂回到「未测量=visibility:hidden」等 ResizeObserver 补测；一旦补测通知丢失（真机：新建节点同帧 ResizeObserver loop 报错+容器高度抖动），全员永久隐身=画布空白、fitView 静默 no-op、零 JS 报错。修复两层：① useCanvasNodes 组装出口 `withInitialDims` 给全部节点注入 initialWidth/initialHeight（优先 style 数值尺寸，否则按 type 兜底表 INITIAL_DIM_FALLBACK）→ nodeHasDimensions 恒真、隐身态机制性消失，估算值仅影响未测量首帧；② CanvasInner 测量看门狗：useNodesInitialized 为假且节点非空超 500ms → useUpdateNodeInternals 强制补测自愈（触发时打 [画布自愈] 日志）。排查方法论：DOM 现场诊断全员 visibility:hidden 是铁证，配合 error-log sink（BEV-349）远程读真机报错） · **子簇胶囊 hover 工具条**（NodeTools〔看原文/深入追问/删除〕从 CanvasNode.tsx 下沉 canvasNodePrimitives.tsx 共享，CanvasNode 顶部原样再导出；ConclusionCardNode 胶囊分支外包 `group relative` 容器挂同款工具条〔胶囊自身 overflow-hidden 会裁掉 bottom-full 浮层〕；语义对齐完整卡：看原文=onReadOrigin(clusterId)、深入追问=onAskFollowup(items[0].id)、删除=onDeleteNodeRow〔原 hover ✕ 收编、删除入口唯一化〕） · 前序：**画布白屏根修**（聚焦滚动劫持：EditableText autoEdit 的 focus() 令浏览器悄悄滚动 overflow:hidden 的 RF 容器、内容整体滚出可视区且零报错——一期「挪动簇白屏」同型病根。修复=focus({preventScroll:true}) + CanvasInner 白屏防线：wrapper 捕获阶段对 .react-flow 各层原生滚动一律归零，RF 层永远不该有原生滚动，卡内 overflow-auto 合法滚动不受影响）· 同日：**拖动真机返工**（BEV-333：①旧 RF 拖动路径退役——「拖岛移动+隐式固定」「遗留 clusterTitleNode pill 拖动换岛」两分支删除，islandRegion/遗留 pill 均 draggable:false，结构改动统一走 useCardDrag；②4 真 bug 修——岛 drop 高亮 id 比对补 'island:' 前缀（原永不生效，隐形岛显形同废）、child 落子目标折叠时 DropPlan.expandClusterId 自动展开（卡不许消失进折叠子树）、blank 落位扣抓取偏移（卡左上角不再跳到指针处）、toast 按落点意图分文案（成为子级/排到之前之后/提为顶层，原「排序」误报「已移到 X 下」）；③合成未分组区排除出落点几何，防 promote 把 '__unassigned__' 假 id 写库）· 前序：**卡片拖动落子**（BEV-333 Commit B UI接线+执行）· 前序：**簇解散 + ErrorBoundary + 节点删除**（BEV-333 Commit A纯逻辑）· 前轮：**单簇岛底板隐形化**（totalClusterCount===1 时底板/岛头默认不可见、hover 淡入虚线框显形，占位与交互不变）· 前轮：**空岛回收 fix（修「对一条回答提炼到画布后，画布上残留其它 0 簇空白岛」）**：岛无 FK 到簇，删簇从不清岛 → 删掉岛里最后一张卡就剩永久「0 簇」空壳岛（重新提炼覆盖 / 手动删卡 / same_as 并入删候选皆漏）。三层修复——① `canvasService.deleteCluster` 删簇后按 island_id 回查、该岛再无存活成员即连岛硬删（根治，覆盖 store `removeCluster` 与 `mergeClusterInto` 删候选两条路径）；② `canvasStore.removeCluster` 内存镜像同规则移除空岛；③ 新增 `canvasService.deleteEmptyIslands(scope)`，`loadScope` 加载前自愈存量孤儿空岛（落位判定中让路，防误删刚建未挂簇的新岛）。**口径**：岛↔簇从属只由 `cluster.island_id` 定，与簇锚点无关（项目镜头簇恒 book 锚），deleteEmptyIslands 子查询不得按镜头列过滤簇。（真实 DB 副本验证：4 个孤儿空岛清净、6 个非空岛与 10 簇零误伤） · 前轮（2026-07-08 真机返工二轮）：**树形干支脉络视觉对齐（BEV-305）**——单行 pill 40px 高、顶层簇间距 10px、子簇间距 8px、深度缩进 38px（宽度右边缘对齐）；站点三档视觉（一级 22px 实心钴蓝圆 + SVG 向下箭头、子级 20px 白底 2px 钴蓝圆框、叶级 10px 点带 55% 钴蓝圆框）；**站点列内置 STATION_COL=32**（22px 站点 + 10px 与卡间距）、**pill 坐标改 x=STATION_COL+depth*DEPTH_INDENT**、**站点圆心改 x=depth*DEPTH_INDENT+11**；树枝边指向子簇站点（t-left anchor）而非卡头；岛头文案改「N 簇 · M 卡」展示簇数与成员数总和；折叠簇的「+N」徽章右对齐显示隐藏后代数；布局算法修复（最后一行间距按实际深度级别，不固定顶层间距）；**卡头估高改单行定高 40px**（CanvasNode pill 视觉统一）；**槽位兜底 96→40**（树形岛 cardSizeOf）；**站点 zIndex=3**（与卡片同层）；**卡头 pill 标题色改 --canvas-body**（深墨色）。核心改动：①canvasSpine.ts：新增 STATION_COL=32、pill x=STATION_COL+depth*DEPTH_INDENT、stationX=depth*DEPTH_INDENT+11。②canvasLayout.ts：新增 CARD_HEAD_PILL=40（卡头单行定高）、estimateCanvasNodeSize 'card' 卡头折叠态返 {w: CARD_NODE_W, h: CARD_HEAD_PILL}。③useIslandLayout.ts：cardSizeOf 'card' 分支槽位兜底 96→40。④canvasSpineAssembly.ts：buildStationNodes 节点加 zIndex: 3。⑤CanvasNode.tsx：卡头 pill 标题色 --canvas-accent-title→--canvas-body。⑥__tests__/canvasSpineAssembly.test.ts：站点坐标和断言按新公式更新、zIndex 验证。⑦CanvasNode.tsx 卡头：单行 pill（整容器可点打开详情页，用 setTimeout 延迟法避免与双击改名冲突）。⑧ConclusionCardNode.tsx capsule 分支：单行 40px、移除右向箭头、「+N」徽章右对齐。⑨TreeStationNode.tsx 完全重构：depth 分支渲站点样式与周边数据流。⑩canvasSpineAssembly.ts：buildSpineEdges 改 2 参数（无 headByCluKey 重定向，直接指向站点）。⑪useIslandLayout.ts：cardSizeOf **子簇判断前置**（'card'/遗留 archetype 子簇否则落进 archetype 估高分支拿旧完整卡尺寸→站点圆点低 13px/槽位虚高），恒返 {w: CARD_NODE_W, h: CARD_HEAD_PILL}——名义宽给满、按深度收窄在 layoutSpineTree（effectiveWidth=box.w-depth*38，layoutInteriorSpine 用 spine.widths 落到块宽，子簇右缘与母簇对齐）。⑫IslandRegionNode.tsx：显示「N 簇 · M 卡」、**cardCountByIsland 在 useIslandLayout 与 topCountByIsland 同源计算**（按 clustersByIsland 岛归属统计全部簇成员、含折叠簇，单趟预聚合），经 CanvasInner 穿线给 useCanvasNodes；岛内边距 ISLAND_PAD 28→20、岛圆角 rounded-[24px]（design-spec 例外清单同步）。⑬canvasIslands.test.ts：更新断言（树枝边 target 指向 station 而非 card head）。⑭**islandCollapse 强制集合退役**（合并前评审抓的真 bug）：旧「全部子簇进 collapsedClusters」会把「点子簇站点展开孙簇」永远压回折叠（spine 布局按 collapsed||集合判定），≥3 层嵌套失效——折叠唯一事实源自此=cluster.collapsed（v46 列，站点点击切换）；islandCollapse.collapsedClusters 恒空集。⑮CanvasNode 220ms 单击定时器补卸载清理；胶囊 hiddenDescendants=0 JSX 漏渲裸「0」修复（显式 >0 判断）。 · 前轮树形干支脉络（BEV-305 PR1）：岛内多级簇渲成树形布局——每个有子簇的顶层/子簇左侧圆形站点（22px/20px），parent→child 贝塞尔边、一级站点主干直线边，展开/折叠子树（持久化到库），悬停簇卡高亮整条祖先链；折叠簇渲「+N」后代计数徽章（ConclusionCardNode 胶囊分支 + CanvasNode 卡头）；纯逻辑层 canvasSpineAssembly.ts 承载 buildStationNodes/buildSpineEdges/collectLineage/applyLineageHighlightToEdge；useCanvasNodes/useCanvasEdges 仅薄接线（≤25 行增长）；CanvasInner 添加 lineageIds state + onNodeMouseEnter/Leave 处理器；canvas_clusters 表 v46 迁移加 collapsed 列（回填按 island_id 分组，勿按 book/project——那是画布镜头非岛）。真机返工要点：①TreeStationNode 须带四向隐形 Handle（t-/s- + 朝向），否则边被 RF 静默丢弃；②'card' 簇树枝边端点必须经 cardHeadByCluKey 重定向到卡头 + 换 CanvasNode 把手 id（'left'），与旧平铺逻辑同口径；③边 type 只允许缺省(default bezier)或内置名——'bezier' 不是合法 type，未知 type 边同样被丢弃（有单测把关）；④站点圆心=min(估算盒高/2, 33)对齐卡头中心（boxSizeOf 是估算高，直接取半会下坠）、叶簇小圆点按 10px 回退半径；⑤主干边不因顶层簇 collapsed 断链、按 sortKey 排序。血缘高亮已全接线（边+卡+站点）。 · 前轮：**子簇胶囊视觉改进（两行结构显示父簇关系）**：ConclusionCardNode capsule 分支改为纵向堆叠（flex-col justify-center），第一行渲「↳ 父簇名」10px 灰字归属小行（仅 isChild && parentTitle 时出现），第二行保留原有「主题 + 右向箭头」（data.parentTitle 现成由 useCanvasNodes 传入），定高 66px 布局不动 + **详情页大纲停靠栏宽度调整（full 档 232→288px，阈值 972→1028）+ rail 恢复层级缩进(12px/级) + 簇·N 徽章 + 无子占位对齐 + 收展状态提升防丢失** + 子话题详情页改版（feat/canvas-detail-toc-dock） + 复审返工修复 + 真机验收修复**：核心改动①去顶部栏（返回 + 标题 + ✕），改为浮动药丸（左上「← 返回画布」、右上「大纲」仅主题镜头）；②标题下沉为页内大标题（徽章+22px+12px灰提示行，滚动区内、卡片之上）；③大纲三档停靠（新 hook `useDetailDockState` 按容器宽度自适应、新组件 `DetailOutlineRail` 承载三态：full/tight 的停靠 rail 无 chrome 直接排灰底、none 降级为 absolute in page 浮层+中央提示药丸）；④单书镜头零改变（左侧子树列保留）；⑤CanvasWorkspacePage 拆自动弹浮层 effect，条件改为 `detailClusterId == null` 时才渲 OutlineFloat。返工修复：①useDetailPanel.ts 的 Esc 监听加 `!e.defaultPrevented` 检查（与浮层 capture+preventDefault 级联协调）；②DetailOutlineRail 降级浮层改为 absolute in page（right-4 top-16）而非 portal to body，仅点外关闭层 portal；③拆 tocOpen → tocOpen（rail 收合）+ overlayOpen（浮层），「大纲」药丸按档位处理；④「点选即关」effect 收在 SubtopicDetailPanel（`currentId` 变化 → `setOverlayOpen(false)`，**只关不开**——初版返工把它写成 DetailOutlineRail 里依赖 dockState 的 toggle，档位切到 none 时会自动弹浮层盖卡，复审二轮改掉）；⑤rail 顶部加 pt-14 让位药丸；⑥tight 档间距收紧 gap-11→gap-[26px]；⑦药丸图标换 ListTree 的 lucide 图标（去 emoji）。真机验收修复：①OutlineSidebar 加 `variant='float'|'rail'` prop（默认 float，float 态原样、rail 态隐徽章、标题 line-clamp-2、箭头仅有子时渲、字号 12px 缩小），TreeRow 传递 variant 并根据它调整渲（缩进/字号/徽章/箭头）；②滚动结构改为外层整页滚（主题镜头时 overflow-y-auto，237 行 div 加 `detail-panel-scroll` class）、rail sticky top-0 self-start 跟随、顶部 pt-14 统一到两列组（239 行）而非分散正文列+rail；③canvas.css 新增 `.detail-panel-scroll::-webkit-scrollbar` 细滚条（宽 8px、--canvas-rule 色、hover --canvas-sum）；④**DetailOutlineRail 恒为纯受控视图，无任何自动开/关浮层的 effect**（真机修复轮曾第三次误引入 currentId+overlayOpen 依赖的 toggle effect——浮层点开即被立刻关掉，合并前复审删除；「点选即关」唯一实现是 SubtopicDetailPanel 的 `setOverlayOpen(false)` on currentId，只关不开）。 · 前一轮：**详情页「添加内容」整卡变空白修复（fix/card-member-fork-blank）**：根因 = 主题镜头页内编辑书锚 card 节点走 BEV-172 fork，副本 `clusterId=null` 而 card 渲染全按簇成员过滤 → 整卡内容消失且落库不愈；修法 = updateNodeContent 的卡类豁免把 `'card'` 哨兵一并纳入（`sectionArch != null` 即就地编辑原书节点）；removeNode 的 exclude 豁免**有意维持排除 'card'**（删除穿透原书破坏性大，项目内隐藏语义自洽），两处口径自此不同（见 archetype 条目）。 · 前前轮：**详情页「进出进」回归 · 第一步（产品拍板：就地展开与浮动阅读面板两方案真机验证均不成立，阅读收敛回详情页——文档级内容需要整列宽度，深读本就是模式切换）**：①三入口统一 `setDetailClusterId`——卡头 chevron（useCanvasNodes card 分支 `handleOpenDetail(c.id)`）、子簇胶囊（恒胶囊，含遗留 isChild 分支）、大纲点击（OutlineSidebar handleNavigate 撤掉「就地展开+聚焦」回 setDetailClusterId）；`useDetailPanel`/`SubtopicDetailPanel` 整套复活（原「已退役暂留」注释作废）。②**就地展开退役**：`isCardStack` 单点判定去掉 cardExpanded 分支（子簇恒胶囊）；card 卡堆渲染/估高（cardSizeOf）恒按折叠、islandCollapse 全部子簇折叠——cardExpanded 列废弃不删，存量 true 不再影响渲染；岛尺寸不再动态暴涨（岛间重叠矛盾消失，PR3 避让不再需要）。遗留顶层 8 版式完整卡保留自身收展（存量不折腾）。③**第二步·页内编辑（同日完成）**：`canvasNodeSections` 新增 `CanvasNodeEditContent`（详情页可编辑件，与画布卡同一套编辑语言：字段双击 EditableText、积木 SectionEditor 就地增删改、底部 AddSection 加块，onSave 对齐 onSaveNode 契约）；`AddSection` 自 CanvasNode 搬入 canvasNodeSections（画布卡与详情页共用，防循环依赖）；SubtopicDetailPanel 新 props `onSaveNode`/`onSaveClusterTitle`（缺省只读→策展模式），顶栏标题双击改名；CanvasInner 传 handleSaveNodeInline/handleSaveClusterTitle。'card' 簇编辑面完整回归。 · 同分支底下：**画布交互/视觉改版 PR2（布局与数据批次，feat/canvas-ux-p2）**：①**岛间横向优先装箱**（`packIslands`）：行宽由「每行 ≈ √n 个」方形目标改为按目标宽高比 2.4 从自动岛总面积推算——横向铺满才换行，修「岛从上往下排成一条」；纯函数确定性不变，pin/已落位岛照旧作固定障碍。**只影响新建岛与整理后重排**（岛一旦落位即 fixed，存量画布不动）。②**岛内两列流式**（`layoutInterior`）：根块 ≥4 且全为窄块（宽 ≤ CARD_NODE_W，无横向子簇树）→ 贪心分两列（放较矮列、保输入顺序），列/行间距 16；含宽树块的岛维持单列竖排（gap 仍 TREE_GAP.row）。③**布局位移 300ms 过渡**（canvas.css `.react-flow__node` transition transform，标准缓动）：整理/展开收起 reflow 不再瞬移；`.dragging` 禁用、reduced-motion 降级；已知取舍：RF 连线由状态直算不随 CSS 过渡插值，动画期间边先行就位。④**整理可撤销**：canvasStore 新增 `restoreIslandSnapshot(islands, assignments)`（删整理新建岛 → 按快照原样重建旧岛〔id/名/位置/锁不变〕→ 恢复顶层簇归属 → loadScope 重读）；`useIslandLayout.handleRegroup(silent?)` 整理前快照、成功后弹 8s「撤销」toast；冷启动兜底自动建岛 silent 不弹。⑤**群岛分支展开卡 z 抬升 1000**（验收反馈修复）：原群岛装配分支所有卡恒 z=3、「展开抬 1000」只存在于聚焦/游离分支 → 岛间重叠时邻岛胶囊盖在展开卡上；现 card 卡堆（expanded）与遗留结论卡（cardExpanded）两处补齐同约定。注意这只医「压脸」不医「重叠」——岛位置冻结 vs 岛尺寸动态增长的结构矛盾（长高的岛压住下方冻结岛）留 PR3「岛间避让+收起回弹」解决。 · **Agent 面板（ChatPanel）交互/视觉重设计**（回合骨架/容器分层/动作显性化/规范收敛，详见「对话 → 落卡」一节 ChatPanel 条目）· 前一轮：**PR1（低风险批次，feat/canvas-ux-p1，已合并 #427）**：①**浮层关闭一致性**——TopicNavigator 关闭层 `createPortal` 到 body（根因：顶栏居中容器 `-translate-x-1/2` 的 transform 把 fixed 后代包含块改写为自身，「全屏」关闭层实际只有顶栏中间一小条）+ Esc 关闭；OutlineFloat 补同款点外关闭层 + Esc；两者 capture 阶段 `preventDefault`，画布 Esc 级联经 `defaultPrevented` 让行。②**Esc 逐级退出**（useCanvasKeyboard 新增，级联逻辑在 CanvasInner.handleEscape）：快捷键小抄 → 右键菜单 → 改关系选择器 → 边信息卡 → 框选选中集 → 节点/簇选中；删簇 Dialog 开着时让 Radix 自理。③**顶部「框选/整理」工具条退场**：boxSelectMode 删除（框选=Shift+拖拽 RF 默认、平拖恒平移）；「整理」下沉右键菜单（新建节点/整理·重新分组/回到全览 + 尾部提示行）；框选 ≥2 游离节点浮出底部中央「成簇 ⏎」chip；缩放药丸尾部 ? 弹快捷键小抄（状态 shortcutsOpen 归 CanvasInner）。④**视觉收敛**：岛轮廓 2px 虚线+4% 底 → 1px 实线(accent 16% 混入)+7% 底、岛名 14px semibold；`rounded-[14px]` 任意值收敛 rounded-xl；簇标题 12→13px、遗留结论卡卡头 11→13px；关系边/簇线加 `interactionWidth: 14`、label 底改卡片底+描边、圆角 8；新增 `canvas.css`（边 hover 转钴蓝，RF 内联样式须 !important，限定 .selectable）。⑤**空状态**CTA 按 Agent 面板状态切换（验收反馈）：面板开着（默认态）→「新建节点」；用户手动收起 → 才给主 CTA「打开研究助手」（新 prop `onOpenAgent` 三层透传，CanvasWorkspacePage 仅在 `!agentOpen` 时传入，缺省即回退新建节点分支）。⑥**拖岛=隐式固定**：onNodeDragStop 岛分支落库恒 `positionLocked=true` + sonner action toast「撤销固定」（原「拖动≠钉住」会被下次整理打散）。PR2（横向装箱/岛内两列/布局动画/整理撤销）另批。 · 上一轮：**退役详情页「进出进」——改为就地展开 + 大纲点击聚焦**：①canvas 点子簇胶囊由「开 SubtopicDetailPanel 详情页」改回「就地展开」(`onToggleExpand`→`cardExpanded=true`→`isCardStack` 渲成卡片堆，邻居不动)；②左栏「大纲」点节点由「开详情页」改为「就地展开该簇 + 画布平移聚焦定位」(OutlineSidebar `handleNavigate`：`setClusterExpanded(true)` + 新增 store 动作 `requestFocusCluster` 置 `pendingFocusClusterId` + `setActiveClusterId`)；③`useCanvasViewport` 可读聚焦 effect 修 'card' 簇不飞的两处：**放行守卫**（`islandLayout.pos.has(id)` 即视为已摆放——群岛簇 DB 常 0,0 未锁定，原守卫误判「未摆放」直接 return、镜头永不飞）+ **坐标回退**（`getNode(clusterId)` 取不到→用 `islandLayout.pos.get(cluNodeId(id))`）；OutlineSidebar `handleNavigate` 先 `await setClusterExpanded` 再 `requestFocusCluster`，飞到「展开后」的卡中心。两入口都不再 `setDetailClusterId` → `detailClusterId` 恒 null、`SubtopicDetailPanel` 不再渲染（组件与 useDetailPanel 暂留承载 activeClusterId 同步，待大纲改造清理）。 · **画布导航改版步骤 5 + 合并改版**（读/聚焦解耦 useBookScope〔openReader/toggleFocus/clearFocus/closeReader〕；顶栏「主题切换」与「书聚焦 chip」两下拉合并进单个 `TopicNavigator`〔上段本主题的书含阅读/靶心、下段切换其他主题；聚焦时旁挂「只看《X》✕」药丸〕；`BookSpineDock`/`CanvasScopePill`/`BookScopeMenu` 退役、书行抽 `BookScopeRow`；删画布左上「主题·研究」浮标；CanvasWorkspacePage 瘦身 436→292，抽 ReaderDrawer/AgentPanel）**合并 main**：对话 Agent 跨书检索二期（多书无 focus 默认跨书作答 + citation.bookId 跳对书）+ 研究范围情境一期（CanvasWorkspacePage 组装 researchScope → AgentPanel → ChatPanel → bookCtx.scope）+ 'card' 子簇恢复 BEV-295 胶囊下钻 + 详情面板统一卡片（isCardStack）+ BEV-297 全部集成 + 修空岛竞态 + 修簇撑出岛外/竖排重叠 + card 卡头改渲话题标题(cluster.title)、折叠隐藏摘要 + 卡头统一胶囊（方案A：钴蓝淡描边、CARD_NODE_W 340、标题 14px） · 活跃开发区（ConversationCanvas 热区）
+入口在 `CanvasWorkspacePage`（`AppView='canvasWorkspace'`，project 或 book 镜头），以
+`<ConversationCanvas scope readingPanelWidth />` 挂在右栏。
 
 ## 在哪里
 
-入口 `src/pages/CanvasWorkspacePage.tsx`（左阅读面板 + 中画布 + 右 ChatPanel）；阅读/聚焦状态由 `useBookScope` hook（`src/pages/CanvasWorkspacePage/useBookScope.ts`）管理。
-
-> **画布工作台外层叠加（页面壳，零改 ConversationCanvas 内部）**：
-> - **顶栏整条已删除**（2026-08-21）：`WorkspaceTopBar` / `TopicNavigator` / `BookScopeRow` 三个组件一并退役。返回内容库、切换主题、打开某本书**全部走左侧常驻内容库侧栏**（`LibrarySidebar`）；画布自此从窗口顶端直接铺满，页面壳只剩「阅读抽屉 + 画布」两栏
-> - `OutlineFloat`（**已不挂载**，2026-08-18）：原画布列右上开关 + 浮层，内渲复用 `OutlineSidebar`。大纲导航现由详情页内 `DetailOutlineRail` 独家承载；画布右上角改放「生成文章 + 框选」工具行
-> 
-> **读/聚焦**：`useBookScope` 提供 `openReader(id, seekMs?)`（仅改阅读态）/ `closeReader()`，两者与聚焦正交。`focusBookId` **仍在**，但随顶栏下线只剩一条来路——进入工作台时按入口书（`initialBookId`：内容库点单本书 / 单书镜头）定初值，挂载后不再变，手动切换聚焦的动作（原 `toggleFocus` / `clearFocus`）与其唯一入口（顶栏靶心与「只看《X》✕」药丸）一起删除。聚焦效果本体仍是 `useCanvasData` 的 `dimOpacity`（其他来源降 0.32），另供 Agent 派生「用户此刻在读的书」。**大纲**：主题镜头不自动弹浮层（effect 已删），改由详情页内 `DetailOutlineRail` 三档停靠提供导航（原 BEV-268 左栏 `leftTab` 双 tab 已退役）。
-
-画布本体 `src/components/ConversationCanvas/`（基于 @xyflow/react）：
+`src/components/ConversationCanvas/`，共 11 个文件（含 `hooks/` 一个）：
 
 | 文件 | 职责 |
 |---|---|
-| `index.tsx` | 仅 ReactFlowProvider 外壳 + 对外导出（25 行）。外层 ErrorBoundary 包装。切换范围时以 scope key 整树重挂 |
-| `CanvasErrorBoundary.tsx` | 渲染错误边界（class 组件，~50 行）：componentDidCatch 记日志、fallback 居中卡片 + 「重新加载」按钮；两层挂载（index 外壳 + CanvasInner 紧贴 ReactFlow） |
-| `CanvasInner.tsx` | 编排组件（~560 行）：store 选择器 + 视图态 + 12 个子 hook 布线 + 点击/框选/成簇处理 + 主 JSX（详情面板/面包屑/header chip/ErrorBoundary-ReactFlow/浮层）；内层 ErrorBoundary 包装 ReactFlow |
-| `CanvasOverlays.tsx` | ReactFlow 之上的浮层 chrome（纯展示、props 注入）：缩放药丸（含 ? 快捷键小抄）/成簇 chip/去重条/curate 条/右键菜单（新建节点·整理·回到全览）/边信息卡/关系选择器/删簇弹窗。原「框选/整理」工具条已退场（PR1） |
-| `constants.ts` / `types.ts` | NODE_TYPES/reanchor/UNASSIGNED_ISLAND · Props/CuratePicks |
-| `hooks/` | 按领域拆分的 12 个单职能 hook（下表） |
-| `ConclusionCardNode.tsx` | 结论卡（新式节点聚合，~1040 行，目录内最大文件）：8 种版式、递归子卡、编辑模式 ✎（BEV-294 PR6）；**子簇胶囊（capsule 分支）**：两行纵向堆叠（flex-col justify-center）——第一行「↳ 父簇名」10px 灰字归属行（仅 isChild && parentTitle，显示父子关系），第二行原有「主题 + 右向箭头」（交互/选中/样式不变），定高 66px 布局未动；**BEV-305**：胶囊加「+N」隐藏后代计数徽章（hiddenDescendants > 0）；**BEV-333 节点删除**：胶囊 hover 出 ✕（nodrag/nopan+stopPropagation，onDeleteNodeRow(clusterId)） |
-| `CanvasNode.tsx` / `ClusterGroupNode.tsx` | 要点节点 / 簇包围盒 |
-| `TreeStationNode.tsx` | 树形干支脉络站点圆形节点（BEV-305）：一级 22px 实心圆、子级 20px、叶簇 10px 空心圆；点击切换 collapsed 态；白色 chevron down（collapsed 时旋转 -90°）；不可拖不可选 |
-| `canvasSpineAssembly.ts` | 树形干支脉络纯逻辑层（BEV-305，<250 行）：buildStationNodes()（生成 treeStation 节点对象）/ buildSpineEdges()（生成 parent→child 树枝边〔type=spineElbow 电梯井曲线〕 + 一级站点主干边〔按 islandId 分组组内相连〕）/ collectLineage()（沿 parentClusterId 收祖先链）/ applyLineageHighlightToEdge()（应用高亮样式）；零 Hook、零副作用，便于单测复用 |
-| `SpineElbowEdge.tsx` | 树形支线自定义 RF 边（<30 行）：电梯井 elbow 路径（父站点垂直落下→子行水平拐入），经 constants.ts 的 EDGE_TYPES 注册（type='spineElbow'），style 透传保血缘高亮 |
-| `IslandRegionNode.tsx` + `canvasIslands.ts` | 群岛分组软轮廓与装箱（BEV-271/272）；PR2：岛间横向优先（宽高比 2.4 推行宽）+ 岛内窄块 ≥4 分两列；研究主题镜头中岛即正式章节，岛头显示 `orderIndex` 派生章序并提供显式上/下移，章序不随空间坐标变化；正式章节隐藏旧解散/空岛删除动作，单书群岛继续保留 BEV-333 解散能力。 |
-| `HierarchyNodes.tsx` + `canvasTree.ts` + `SubtopicDetailPanel.tsx` | 多级簇树与详情页（BEV-259/295；进出进回归后为唯一阅读/编辑容器——onSaveNode/onSaveClusterTitle 传入即页内可编辑）；详情页改版：去顶栏、标题下沉、浮动药丸两颗、集成 DetailOutlineRail 三档停靠（**317 行，暂超 300 建议线**）；主题镜头外层整页滚（overflow-y-auto detail-panel-scroll 237 行 div）、正文列去 overflow、rail sticky 跟随、顶部 pt-14 统一两列组 239 行；tight 档间距 26px；**大纲收展状态由 SubtopicDetailPanel 统一持有**（`outlineCollapsedIds` state + `toggleOutlineCollapse` 回调），传给 DetailOutlineRail，档位切换/浮层与 rail 切换时共享，tocOpen 开合不再丢状态 |
-| `DetailOutlineRail.tsx` | 话题详情页大纲 rail（新，109 行）：纯受控视图（currentId/tocOpen/overlayOpen props，currentId 变时自关浮层），三档响应式停靠——**full 档 288px / tight 档 204px** / none 转浮层 288px。full/tight 时 sticky rail 无 chrome 排灰底（width 过渡 280ms 缓动）内渲 `<OutlineSidebar variant="rail" />`，none 时 absolute in page 浮层（right-4 top-16，不 portal；仅点外关闭层 portal 到 body）+ 中央提示药丸；Esc 关浮层（capture+preventDefault）；**新增可选 props `collapsedIds`/`onToggleCollapse` 二层透传给两处 OutlineSidebar**（档位切换/浮层与 rail 切换时共享状态，防 tocOpen 切换导致状态丢失） |
-| `hooks/useDetailDockState.ts` | ResizeObserver 自适应容器宽度（新，58 行）：DOCK_FULL=1028 / DOCK_TIGHT=770 阈值，输出三档 'full'|'tight'|'none' |
-| `canvasNodeSections.tsx` | 积木元数据/工厂 + SectionEditor + SectionBlock + 详情页阅读件 CanvasNodeReadContent / 可编辑件 CanvasNodeEditContent + AddSection（画布卡与详情页共用） |
-| `OutlineSidebar.tsx` + `canvasOutline.ts` | 大纲结论投影派生视图（BEV-268/295）；导航改版后由 `OutlineFloat`/`DetailOutlineRail` 复用；**variant='float'|'rail' 显示变体**（float 缺省 14px 缩进+徽章+单行截断、rail 12px 缩进+仅有子徽章(簇·N)+无子占位对齐+两行换行+字号 12px）以适配不同容器宽度；**受控 props `collapsedIds?`/`onToggleCollapse?`**（传入则用受控状态，缺省回退本地 state——保持 OutlineFloat 等旧调用方零改动） |
-| `ArticleDraftEntry.tsx` | 画布右上工具行的「生成文章」入口（左栏大纲下线后的唯一入口，仅主题镜头）：自包含零 props，自己读 store 投影 `buildSidebarOutline` 判可用性（`canDraftOutline`，空大纲置灰并给 `EMPTY_DRAFT_HINT`），点击 = 开助手面板 + 经 `canvasStore.requestAgentMessage` 以用户身份代发一句「基于当前画布内容帮我生成文章」（写作能力归 agent 的 `write_article`，按钮只是快捷方式，自己不发起生成）；单书镜头返回 null 不占位。 |
-| `articleOverlay.ts` | 产出物叠加层纯逻辑（零 Hook，仿 canvasSpineAssembly）：`buildArticleOverlay(articles, islandBoxes)` 装配范围框 / 连线 / 产出物节点，含岛缺失退化路径；有单测 |
-| `ArticleScopeFrameNode.tsx` / `ArticleNode.tsx` | 产出物的框与节点（NODE_TYPES 注册 `articleScopeFrame` / `articleNode`）：虚线范围框（底边隐形 source handle、节点壳 pointer-events:none）；产出物卡片（顶边 target handle，FileText + 标题 + 范围小字 + 状态行，点击开阅读面板） |
-| `ArticleViewPanel.tsx` | 产出物阅读面板：居中大模态（约七成视口），generating 直订 articleEvents 流式渐显 / 停止，终态阅读 / 复制 / 导出 .md；内容源 = store 里那行 article |
-| `OutlineFloat.tsx` | **已不挂载**（无调用方，文件暂留）：原大纲画布右上浮层壳——开关按钮 + 限高滚动容器内渲 `OutlineSidebar`，受控 open/onToggle，点外部（portal 关闭层）/Esc 均关。右上角那块空地现由「生成文章 + 框选」工具行占据 |
-| `canvas.css` | 画布专属样式（Tailwind 覆盖不到的 RF 内部元素）：边 hover 转钴蓝（!important 盖内联、限 .selectable）；节点布局位移 300ms 过渡（.dragging 禁用、reduced-motion 降级，PR2）；详情页滚条样式（`.detail-panel-scroll::-webkit-scrollbar` 8px 宽、--canvas-rule 色、hover --canvas-sum）；**BEV-333 脉冲**：`@keyframes canvas-orphan-in`（1.4s box-shadow 脉冲）+ `.canvas-orphan-flash` 类 + reduced-motion 降级；颜色只取 `--canvas-*` token |
-| `RelationPicker.tsx` / `CanvasInfoCard.tsx` | 已有边「改关系」选择器（拉线判不到关系时的回退弹窗已移除，BEV-297）/ 节点边浮层信息卡 |
-| `canvasLayout.ts` / `canvasMergeView.ts` | 几何工具 / 软合并去重渲染（BEV-202） |
+| `index.tsx`（25 行） | 对外导出 + `ReactFlowProvider` 外壳；用 `scope.kind:scope.id` 作 key，切范围时整树重挂丢弃上一范围的视图态。外层再包一层 ErrorBoundary |
+| `CanvasInner.tsx`（233 行） | 唯一的编排组件：从 `canvasCardStore` 取卡片 → 装配 RF 节点 → 接住双击建卡 / 拖动落库 / 删卡确认 / 空态四件事；内层再包一层 ErrorBoundary 紧贴 ReactFlow |
+| `CanvasErrorBoundary.tsx`（69 行） | class 组件错误边界：`componentDidCatch` 记日志，fallback 是居中卡片 + 「重新加载」按钮（重置状态触发重渲）。两层挂载（index 外壳 + 紧贴 ReactFlow） |
+| `CanvasZoomPill.tsx`（48 行） | 左下竖向视图药丸：放大 / 缩小 / 适应屏幕（BEV-226，替 RF 自带 Controls），颜色全取 `--canvas-*` |
+| `WritingCardNode.tsx`（340 行） | 写作卡片本体：TipTap 编辑器 + 静止/编辑两态 + 卡头标题与删除入口 + 防抖落库 + `/` 菜单与组件方块的宿主。导出 `WRITING_CARD_WIDTH/HEIGHT`（380/460） |
+| `SlashMenu.tsx`（246 行） | `/` 方块菜单三合一：`SLASH_ITEMS`（九种基本方块）、`createSlashMenuExtension`（基于 `@tiptap/suggestion` 的扩展）、`SlashMenu` 浮层（portal 到 body 按屏幕坐标 fixed 定位） |
+| `CompBlockNode.tsx`（182 行） | 卡片里的组件方块：atom 块级 TipTap 节点，NodeView 渲沙箱 iframe（`sandbox="allow-scripts"` + `srcdoc`），hover 出「编辑数据 / 删除」工具条 |
+| `ComponentLibraryPanel.tsx`（170 行） | 组件库面板（Dialog）+ 具名导出 `ComponentLibraryEntry`（画布右上工具行那颗按钮）：粘贴代码 → 解析预览 → 入库 → 左栏列表增删 |
+| `ComponentDataForm.tsx`（74 行） | 组件方块的数据表单（Dialog）：按说明书 `fields` 弹一张表单手填，插入前填一次、事后还能改 |
+| `constants.ts`（10 行） / `types.ts`（11 行） | `NODE_TYPES` 只有 `writingCard` 一项 · `ConversationCanvasProps` 只有 `scope` + `readingPanelWidth` |
+| `hooks/useReadingPanelCompensation.ts`（41 行） | BEV-211 翻书不晃：阅读栏宽度一变，按容器宽度变化量反向平移视口，把内容钉在原地 |
+| `canvas.css`（393 行） | 画布专属样式：节点位移过渡（`.canvas-dragging` 时全关）、`.writing-card*` 卡片外观与两态、TipTap 内容排版（scoped 到卡内，不引 typography 插件）、`.comp-block*` 方块与工具条 |
 
-### hooks/ 子 hook（CanvasInner 布线，改画布逻辑先定位到对应 hook）
+状态与落库：
 
-结构重构、零行为改动。CanvasInner 只保留 store 选择器、视图态、点击/框选处理与主 JSX，重逻辑下沉到 hook。
-
-| hook | 职责 |
+| 文件 | 职责 |
 |---|---|
-| `useCanvasData` | 派生表：nodeById/clusterById、BEV-204 合并折叠视图、BEV-260 来源调色板 + 聚焦降透明 |
-| `useCanvasNodes` | rfNodes：群岛概览 / 钻入聚焦 / 游离节点三模式装配；**两层 memo**（第一层 baseNodes 结构装配仅依赖数据，第二层 rfNodes 轻量应用选中/高亮状态浅拷贝），避免每次选择变化都全量重算。**两层字段契约**：第二层按 `data.clusterId` 做「选簇→联动亮」比对，第一层只给 card 簇成员与群岛簇 pill 装配该字段（聚焦子节点/子簇 pill/游离节点不装配、不因选簇而亮）；比对须判 `clusterId != null`，防未选中时 `null === null` 全亮。**父子顺序契约集中在组装处** |
-| `useCanvasEdges` | rfEdges + nodeCenterById/resolveHandles（空锚点实时算朝向，建 clusterId→nodes Map 去 O(N×C) 平方复杂度）+ flipEdgeAnchors 翻边（失败 toast 用户可感知）；概览放行可见 'card' 成员关系边及可见簇端点的用户边，簇数据库 id 映射到 `clu:` 胶囊；'card' 父子树枝边端点重定向到卡头节点 |
-| `useConnectLogic` | onConnect（RF `clu:` 展示 id 归一化后执行 RAG 判关系 / 簇朴素线；判不到关系/出错/跨书直接落无关系普通线，不弹选择器）+ onConnectEnd 拖出建点 + 删改边 + 两态（pendingEdge/editRelEdgeId） |
-| `useCanvasViewport` | 首帧 fitView / 可读聚焦镜头 / 高亮 / BEV-211 面板改宽补偿 + onNodeDragStop 拖拽落库（仅剩 clusterGroup/canvasNode 两分支；**旧「拖岛移动+隐式 pin」「拖 clusterTitleNode pill 换岛」已随 BEV-333 退役**——islandRegion 与遗留 pill 均 draggable:false，结构改动统一走 useCardDrag；图钉按钮固定岛位功能保留） |
-| `useIslandLayout` | BEV-274 群岛聚集/装箱/pin/落位/整理 + regrouping 态。PR2：`handleRegroup(silent?)` 整理前快照岛行+顶层簇归属 → 撤销 toast 调 store `restoreIslandSnapshot` 回滚。**冷启动兜底分岛 effect**（老平铺画布首进群岛才批量建岛）：守卫加 `pendingPlacementIds.size > 0 → 让路`——否则落第一张卡时「岛数仍 0、已有顶层簇」会与落位链抢建同名岛、剩一个 0 簇空壳 |
-| `useCardEditing` | 结论卡/节点编辑落库（保存失败/节点被删 toast 用户可感知）+ 新建（createNodeAt / 卡内保存 / 删节点 / 改簇名） |
-| `useDetailPanel` | 详情页（**进出进回归，复活**）：handleOpenDetail/detailView/Esc 关闭/activeClusterId 同步；入口=卡头 chevron+子簇胶囊+大纲点击；detailView 对 'card' 簇出 cardNodes（CanvasNodeReadContent 只读渲染）、遗留 8 版式出 ConclusionCard readerData |
-| `useDeleteCluster` | 删簇二次确认状态机 + 跳过偏好（requestDeleteCluster / handleConfirmDelete） |
-| `useSourceNavigation` | 溯源/看原文/追问（handleReadOrigin / handleAskFollowup / handleJumpToSource） |
-| `useFocusCluster` | BEV-260 钻入聚焦 focusClusterId + focusLayout（**仅 pill 点击触发**：clusterTitleNode → setFocusClusterId；'card' 胶囊不走此路，改就地展开）|
-| `useCanvasKeyboard` | Del/Backspace 删簇删节点、Enter 成簇、Esc 逐级退出（级联在 CanvasInner.handleEscape；defaultPrevented 与画布内各浮层协调） |
-| `useCardDrag` | BEV-333 卡片拖动状态机（idle→pressed→dragging，8px 阈值；rAF 节流落点判定；Esc capture 取消；常驻 capture click 拦截防拖后误开详情）。几何=全画布簇卡矩形+子树块包围盒（**排除合成未分组区**）；游离卡记抓取偏移、blank 落位扣偏移；落子经 `canvasDragResolve`（三带 25/50/25、禁区防循环）→ `canvasDragApplyPlan`（reparent 只动根/跨岛全员改岛/中值法 sortKey/目标折叠带 expandClusterId）→ store `applyCardDrop` 执行+loadScope；toast 文案在 CanvasInner 按 dropTarget.kind 区分。入口=CanvasNode 卡头 / ConclusionCardNode 胶囊 pointerdown；遗留 8 版式卡不参与 |
+| `src/stores/canvasCardStore.ts`（87 行） | 卡片内存层：`cards` / `loadedScopeKey`（防切范围串场）/ `pendingEditCardId`（新建卡挂载即进编辑的一次性信号）；`loadCards` 用模块级 `loadSeq` 保证只有最后一次发起的加载能写回 |
+| `src/stores/componentLibraryStore.ts`（50 行） | 组件库内存层：全局不分 scope，模块级 `inflight` 把多入口的并发加载合并成一次读库 |
+| `src/services/canvas/cardDocs.ts`（110 行） | `canvas_cards`（v83）读写：list / create / **内容与位置分两个 UPDATE** / delete |
+| `src/services/canvas/componentManifest.ts`（112 行） | 组件代码契约的三件纯计算：`parseComponent` 解析说明书、`defaultsOf` 取默认值、`buildComponentSrcdoc` 拼沙箱文档。不碰库不碰 DOM，面板 / 方块 / 测试共用一份口径 |
+| `src/services/canvas/componentLibrary.ts`（95 行） | `canvas_components`（v84）读写；入库前先过 `parseComponent`，坏代码在门口挡下 |
+| `src/services/canvas/componentSample.ts`（55 行） | 组件库面板「填入样例」的内容，同时是解析器测试的正例输入 |
+| `src/services/canvas/dbUtil.ts`（48 行） | 落库基础设施：`SCOPE_COL` 运行时列名白名单、`execWithRetry`（SQLITE_BUSY 退避重试 + CHECK 违例转友好错误）、`assertExactlyOneAnchor` |
+| `src/services/canvas/types.ts`（13 行） | `CanvasScope` / `ScopeKind` / `scopeKey` |
+| `src/services/canvasService.ts`（16 行） | barrel，只做再导出，保持历史 import 路径 `./canvasService` 不变 |
 
-> 工程约束：本目录配 `eslint.config.js`（仅 `react-hooks/exhaustive-deps`，scope 限本目录）作拆分门禁——
-> tsc 抓不到 useCallback/useMemo 依赖数组抄漏（陈旧闭包），改 hook 后须 `pnpm exec eslint` 无新 "missing dependency"。
-> 穿 hook 边界的稳定 useState setter 显式列入消费方依赖数组（恒稳定 → 行为不变）。
+跨面板信号不再走画布：对话里点引用跳原文由独立的 `src/stores/citationJumpStore.ts` 承担
+（原 `canvasStore` 的 pending 信号族随 store 一起删除）。
 
 ## 数据模型
 
-层级：**岛 island → 簇 cluster（=一张结论卡，可多级）→ 节点 node（卡内要点行）→ detail_json（sections + 递归 subCard，最多 3 层）**。类型定义集中在 `src/services/canvasService.ts`（CanvasCluster / CanvasNode / CanvasEdge / CanvasIsland / NodeDetail / NodeSubCard / CanvasArchetype / NodeOrigin）。表见 [data-model.md](data-model.md)。
+画布不再有层级——**一个 scope 下就是一排平铺的卡片**，卡片之间没有任何关系。
 
-- 锚点多态：`book_id XOR project_id` 恰一个非空（单书画布 vs 项目全景）。按镜头拼列名的 SQL 一律取自 `canvasService` 模块级 `SCOPE_COL` 运行时映射表（闭合 as const，非纯类型注解），禁止改为动态来源。
-- **archetype（BEV-297 起）**：AI 落卡恒写哨兵 `'card'`（统一卡片模型：簇=纯容器，一卡一节点，成员节点渲 CanvasNode）；7 个版式值全部为遗留（不再生成，存量照常渲染）；null = 旧图簇。**`'card'` 簇节点在项目镜头的 BEV-172 口径（详情页空白页修复后两处「有意不同」）**：**编辑不 fork、就地落原书节点**（canvasStore.updateNodeContent 豁免含 'card'——fork 副本 `clusterId=null`，而 card 渲染全按簇成员过滤，fork 一次 = 整卡内容凭空消失且落库不愈）；**删除仍走 exclude**（removeNode 豁免仍排除 'card'：项目内隐藏、原书不动、可撤销——删除穿透原书破坏性更大）。
-- **'card' 簇渲染（BEV-297 / PR3）**：群岛模式装配分支在 `useCanvasNodes`（排在遗留 conclusionCard 分支之前）——成员节点按 orderIndex 竖排渲 CanvasNode；展开/折叠走簇级 `cardExpanded`（与结论卡同一持久化开关）；布局槽位由 `useIslandLayout.cardSizeOf` 的 'card' 分支经 `canvasLayout.estimateCanvasNodeSize`（逐块保守估高）计算；单节点卡删节点=删簇（走确认）。**卡头渲「话题标题」而非结论（短标题卡口径）**：`useCanvasNodes` 只给**卡头**（orderIndex 最小成员）装 `cardTitle=cluster.title`＋`onSaveCardTitle`（双击改标题落 `updateClusterTitle`，不写结论 `label`）；`CanvasNode` 据 `data.cardTitle != null` 判定卡头——卡头渲 `cardTitle`（多行、静止态 `line-clamp-3`）、**折叠态隐藏摘要**（`showSummary=!isCard||expanded`），展开态才显示「摘要＋积木」；**结论(`node.label`)不再上卡**，仅详情面板可见。多成员卡的非卡头（整合保留的用户板块）不装 `cardTitle` → 维持旧渲染（结论头＋常驻摘要）。**卡头视觉（方案A 统一胶囊）**：card 分支去圆点、去左钴蓝色轴，改钴蓝淡描边（`color-mix(accent 22%, node-bd)` 内联）、圆角 14px、标题 14px、chevron 用钴蓝；宽度由 248/272 统一加宽到 **340**（`CARD_NODE_W`，折叠/展开同宽免跳宽；存量节点仍 248/272）。子话题胶囊（`ConclusionCardNode` capsule 分支）同步去「子话题」`ChildBadge`、圆角对齐 14px、字色转 body，与卡头成同一套胶囊语言（展开态完整子卡 `data.isChild` 处的徽章保留）。**估高对应双口径**（`estimateCanvasNodeSize(node, expanded, title?)`）：传 `title`（卡头）→ 折叠只按话题标题行数（封 3 行）、无摘要，展开加摘要＋积木；缺 `title`（非卡头/存量）→ 旧口径复用 `estimateCollapsedSize`（结论标题多行＋摘要）＋展开积木。卡头/岛装箱/竖排堆叠三处共用同一 `estimateCanvasNodeSize`，卡变矮时几何一致（连线走 `islandLayout.pos`，随之跟上）。父子 'card' 簇以群岛树枝边相连：卡片堆无 `clu:` 容器节点，`useCanvasEdges` 把树枝边端点重定向到卡头节点、把手换 CanvasNode 的 'right'/'left'（下方兜底翻 'bottom'/'top'）。**'card' 子簇（子话题）折叠态渲胶囊**（点击 → **就地展开** `onToggleExpand`→`cardExpanded=true`→`isCardStack` 变真 → 渲成卡片堆、邻居随岛布局reflow 不动；再点卡头 chevron 收回胶囊）：是否渲卡片堆由 `canvasTree.isCardStack()` 单点判定——渲染（useCanvasNodes）、布局占位（cardSizeOf）、连线端点（cardHeadByCluKey/cardMemberIds）三处共用，改判定只改这一处。**大纲点击**该子簇 → `setClusterExpanded(true)` + `requestFocusCluster`（画布平移聚焦到展开态，见 useCanvasViewport 可读聚焦 effect 的 'card' 坐标回退）。已知留白：落位「识别中」loading 不在卡上显示。
-- **大纲完整卡覆盖口径（2026-08-16）**：研究主题下所有 `archetype='card'` 簇（含任意父子深度）和 `archetype IS NULL` 的存量大纲簇，统一渲现有 `CanvasNode` 完整卡；不得再为大纲节点新增 pill 样式。单书旧群岛不套用这一覆盖口径。
-- **提炼落卡（BEV-297）**：`cardExtractService` 输出 `{topic, conclusion, summary, blocks}`；落库 topic→cluster.title、conclusion→node.label、summary+blocks→detail_json；cluster.headline/loopNote 与 node.slot/order_index 停止写入（废弃不删列）。撞卡 same_as 整合重写产出同一契约，target 簇整合后升级为 'card' 模型（用户痕迹板块顺延保留；遗留 subCard 内容在 CanvasNode 下不展示，仅存库）。
-- 来源记账 `NodeOrigin: 'ai' | 'user' | 'user-edited'`。
-- **块 id（BEV-297）**：每块积木 Section 有可选 `id`，由写入层统一补发——所有 detail_json 落库必须经 `canvasService.serializeNodeDetail()`（内部 `ensureSectionIds`），禁止手写 `JSON.stringify(detail)`。读取侧不补 id（存量 JSON 无 id 合法）；`validateSection` 白名单放行合法 id，其余未知字段照旧剥除。
-- **timeline.loop（BEV-297）**：`SectionTimeline` 可选 `loop` 字段 = 链末回环说明；`CanvasNode.tsx` 只读/编辑态均渲染（`TimelineLoopNote`）。
+**`canvas_cards`（v83）** — 一张卡：
 
-## 关键数据流
+| 列 | 说明 |
+|---|---|
+| `id` | UUID |
+| `scope_kind` / `scope_id` | 与 `CanvasScope` 同口径（`'book' \| 'project'`）。刻意**不拆成 `book_id`/`project_id` 走 CHECK 锚点**：卡片层不参与簇/节点那套多态锚点不变量，两列一个联合索引就够读 |
+| `x` / `y` | 画布坐标（REAL）。拖动松手单独写这两列 |
+| `title` | 卡头标题，单独成列而不塞进文档：列表 / 检索要能单独读到它，不该为拿一个标题去解析整份文档 |
+| `doc_json` | TipTap `editor.getJSON()` 的序列化原文，**事实源**。服务层只搬运不解析——文档结构属于编辑器 |
+| `created_at` / `updated_at` | 列表按 `created_at` 升序 |
 
-- **对话 → 落卡**：卡片对象在调用方（`useCanvasExtract`）经 `cardExtractService`（`extractCard`/`extractCards`，DeepSeek 提炼统一卡片 {conclusion, summary, blocks}，BEV-297）先提炼好，再由 `ChatPanel/landing.ts landCard()` 直接 `canvasStore.addCluster`（原子写 cluster+单节点）落库并聚焦新卡；`landCard()` 本身不调 extract。删旧簇经 `snapshotAndRemoveStale()`（landGraph/landCard 共用）：**单次** getState 读取，同一份 stale 清单既构撤销快照也做删除（消除两次读取间集合变化 → 撤销恢复错误集合的窗口）；快照取第一个旧簇、删除清全部同源旧簇，单簇删除失败不中断流程（无跨调用事务）。**自动分岛只发生在多卡批量总结流程**（`useCanvasExtract` 里 `landCards()` + 逐一 `placeCandidateCluster()` 之后调 `regroupIslands()`），单卡 `landCard()` 不触发分岛。
-  - ChatPanel 已由单文件拆为目录（对齐 ReaderPage）：外壳 `ChatPanel.tsx` + 容器 `useChatPanel.ts` + 域 hook `hooks/useChatStream|useChatScroll|useCanvasExtract` + 纯逻辑模块 `landing.ts`（landGraph/landCard/landCards 内部并发容错）、`placement.ts`（placeCandidateCluster 落位四态，注入 patchUndo 回调；判定后用最新 store 复核候选在场——「撤销此次」抢先删簇时放弃落位，BEV-298）。改落卡/落位/总结逻辑进 `useCanvasExtract` + 这两个模块。**Agent 面板重设计（2026-07-07）**：①回合骨架——用户消息改钴蓝淡底气泡（`canvas-accent-tint`、rounded-2xl、≤85% 宽，替代原「右侧细竖线」方案1；AI 保持全宽静默文档流），用户引文 chip 移到气泡外、点击展开全文；②容器分层——`AgentPanel` 恢复左发丝线、`WorkspaceTopBar` 加底部发丝线、面板标题改「研究助手」（与顶栏开关统一）+ 底部发丝线，面板三段左右内边距统一 16px；③动作显性化——回答动作条常显左对齐（「提炼到画布」淡底主按钮 + 复制 + 重新回答〔仅最后一条 assistant、未提炼时；就地清空复用同一消息 id 重跑，落库靠 `saveMessage` 按 id upsert〕），生成指示器 `GeneratingIndicator`（极光胶囊+「停止」）isLoading 全程可见——**软停止**在 `useChatStream`（llm 链路无 AbortSignal，UI 层截停：半截非空落库、为空移除占位，迟到的 onDone/onError 按截停标记丢弃），总结边界分隔线「上次已提炼到画布」（`useChatPanel.summaryBoundaryId`，与 `runSummarize('since_last')` 同源 `loadSummarizedMessageIds`）；④规范收敛——ChatInput 三处 `#3a7afe`→`--brand`、AuroraPill 改 §1.6 极光四色/12px/4s、确认弹窗 `#e5484d`→`--danger` 描边幽灵按钮、引用角标 20px 命中区、来源改书目 chips 常显（`CitationList`）；⑤情境文案——`chatUtils.chatPlaceholder/buildSuggestedPrompts` 随 `researchScope` 切口径，空状态抽 `ChatEmptyState`（主题引导+建议问题 chips 点击即发）；**无 scope（ReaderPage 单书）全部走旧文案旧行为，零回归**。
-  - **对话 Agent 研究范围情境 + 跨书检索**：`CanvasWorkspacePage` 组装 `researchScope`（主题名 + 成员书单 + `focusBookId`=正打开在读的书）→ `ChatPanel` prop → `useChatPanel` 塞进 `bookCtx.scope` → `aiChatService`。多书主题下 Agent 据此路由：有 focus 锚定在读那本、无 focus【默认跨全主题检索、综合作答、逐条标出处书】、模型传 `book` 参数则收窄到某一本（二期，详见 [services-ai.md](services-ai.md) 对话 Agent 行）。跨书回答的引用带出处书 `citation.bookId`，`handleCitationJump` 据此打开【正确】那本书再经 `pendingCitationJump` 跳转高亮。
-- **画布 → 对话/原文**：全部经 canvasStore 的 pending 信号（`pendingFollowup` 追问、`pendingCitationJump` 看原文跳 CFI、`pendingScrollMessageId` 滚到消息等），生产者 set、消费者 consume。
-- **删除**：簇软删（is_deleted）+ 级联；节点/边硬删。**空岛回收**：删簇（`deleteCluster`）后该簇原属岛若再无存活成员即连岛一并硬删；`removeCluster` 内存同步移除；存量孤儿空岛由 `deleteEmptyIslands` 在 `loadScope` 加载时自愈（详见 [data-model.md](data-model.md) 空岛回收）。**节点删除（BEV-333，hover ✕）**：入口=子簇胶囊 hover ✕ + card 卡头工具条（单节点卡路由 `onDeleteNodeRow`，多成员卡头/成员行维持旧 `onDeleteNode`）；语义=只删该 cluster（含成员 node/牵涉边），**直接子簇不陪葬**——提为岛顶层（parent 置 null、island_id 显式写实、sortKey 沉到顶层 orderKey 最大值之后，orderKey 兜底 createdAt 同 canvasTree 口径）+ 落位脉冲；无确认弹窗，toast 8s 撤销（`canvasNodeDelete.ts` 快照：整簇行+成员+牵涉边+子簇状态，`insertCluster` 复活，缺失子簇跳过部分恢复）；失败路径不给撤销（防半删除后复活插入冲突），error toast + loadScope 对齐。与 Del/Backspace 选中删除（requestDeleteCluster 二次确认）双路径并存，后者待后续统一。
+`title` 与 `doc_json` 均 `NOT NULL DEFAULT ''`，空串即「还没写」，读取侧按空文档降级。无外键
+（画布层惯例：pool 连接下 `PRAGMA foreign_keys` 不可靠）；删主题 / 删书的级联清理不接——孤儿行
+无害，读取一律按 scope 走，范围没了就再也查不到它。
+
+**`canvas_components`（v84）** — 库里的一个组件：`id` / `name` / `height` /
+`fields_json`（`[{key,label,default}]`）/ `body`（说明书之后的组件体）/ `source`（用户粘贴的原文，
+改组件时原样回填）/ `created_at`。**刻意不分 scope**：组件是资产，跟字体、模板一个性质，
+加 scope 只会逼用户在每个范围里重新粘一遍。
+
+**scope 锚点**：`book` 镜头 = 单书画布，`project` 镜头 = 主题画布。同一本书的卡片可能两边都有
+（早期卡落在 book 锚，现在从主题进来的落在 project 锚），MCP 的 `read_excerpts` 因此两边都读、
+按 id 去重合并。
+
+**老表已退役**：`canvas_clusters` / `canvas_nodes` / `canvas_edges` / `canvas_islands` /
+`canvas_articles` / `canvas_materials` / `canvas_change_sets` / `canvas_node_sources` /
+`canvas_merge_suggestions` / `cluster_embeddings` / `cluster_merged_sources` / `synthesis_sources`
+**迁移历史与表结构原样保留、前端代码一行不读不写**；只有 Rust 的删书 / 删主题级联清理还会顺手
+清这些表的行（见 data-model.md）。迁移只追加不改写，所以老迁移条目与它们的单测都留着。
+
+## 关键交互
+
+- **双击空白建卡**：`onDoubleClickCapture` 在捕获阶段只认 `react-flow__pane` 本体（卡内的双击目标
+  不是 pane，天然不受影响）→ `screenToFlowPosition` 换算落点 → `addCardAt`。`zoomOnDoubleClick`
+  关掉：双击手势全部让位给建卡与卡内进编辑，否则双击卡头标题会被 RF 抢去放大。空画布另给一个
+  「写一张卡片」按钮（判据是 `cards.length === 0 && loadedScopeKey === scopeKey(scope)`，
+  否则首次加载会闪一下空态）。新建的卡经 `pendingEditCardId` 挂载即进编辑态。
+- **静止 / 编辑两态与滚轮裁决**（卡片的核心机制，全部围绕「滚轮归谁、拖动归谁」）：
+  静止态 `editable=false`、内容区 `overflow:hidden`、不加 `nowheel` → 滚轮归画布缩放，拖哪都是拖卡；
+  编辑态 `editable=true`、`overflow-y:auto`、内容区加 `nowheel + nodrag` → 滚轮滚卡内、按住是选文字。
+  **卡头永远不加 `nodrag`**，任何时候都能拖着卡走。进：点内容区；出：`pointerdown` 捕获阶段判
+  「点在卡外」（用 pointerdown 而不是 click——画布的 pane click 会先被 RF 拿去平移），退出即
+  `flushSave` 存一次。
+- **`/` 菜单**：九种基本方块（正文 / 小节标题 h2 / 子标题 h3 / 无序列表 / 有序列表 / 待办清单 /
+  引文 / 表格 3×3 / 分割线，顺序即分组、不画分组标题），末尾追加「组件库」分组（每次唤起现算，
+  入库/删除立刻生效；库为空时给一条置灰提示项，且只在空查询时出现）。浮层 portal 到 `document.body`
+  按 `clientRect` 的屏幕坐标 fixed 定位——跟着卡片渲会吃画布 transform，一缩放就糊。
+  选中索引由卡片持有（↑↓ 在 suggestion 插件那侧被拦下，组件自己收不到）。
+- **组件契约与沙箱**：一段组件 = `<!--@component {json} -->` 说明书头 + 自包含 HTML/CSS/JS 组件体。
+  说明书声明 `name` / `height` / `fields`；数据经 `window.DATA` 注入 iframe（拼 srcdoc 时把 JSON 里的
+  `</` 打断成 `<\/`，否则数据里出现 `</script>` 就是一个注入口子）。iframe 只给 `allow-scripts`，
+  且 `pointer-events:none`——第一档纯展示，点击/滚轮一律穿透给卡片。
+  `srcdoc` 用 JS property 赋值而非 React `srcDoc` 属性：属性写法在 React 复用 DOM 节点时不保证重载。
+- **插入即快照**：`body` / `height` / `fields` 全文进 TipTap attrs，随 `doc_json` 一起落库。库里改了、
+  删了都影响不到已插入的方块——用户写下的东西不该被别处的编辑波及。代价是同一组件插十次存十份代码，
+  组件体本就是几 KB 量级，这个交换划算。
+- **落库时机**：正文/标题打字防抖 800ms（`SAVE_DEBOUNCE_MS`），退出编辑与卸载各补一次 flush；
+  位置在 `onNodeDragStop` 单独写。两者分开写 SQL：拖动不该把编辑器里的半句话顺手覆盖回去。
+- **拖动跟手**：受控模式必须接 `onNodesChange`，否则每帧 position change 被 xyflow 静默丢弃，直到
+  松手落库、节点重建才一次性补 300ms 缓动飘过去。本地 `liveNodes` 是 RF 的受控源，`rfNodes` 变化经
+  effect 同步，拖动进行中（`draggingRef`）暂缓同步防落库回流把卡弹回原位，松手时兜底补一次。
+  拖动期间给容器挂 `canvas-dragging` 类，CSS 全局关节点过渡。
+- **删卡二次确认**：卡头 hover 出 ✕ → `CanvasInner` 的 Dialog 确认 → `removeCard` 硬删。
+  RF 自带删除键禁用（`deleteKeyCode={null}`），避免删了画布却没删库。
+- **阅读栏宽度补偿**：`useReadingPanelCompensation` 用 `useLayoutEffect` 在首帧前立起标志、360ms
+  （略大于面板 300ms 过渡）后关窗，窗口内的 `ResizeObserver` 回调按容器宽度差反向平移视口。
+  容器同时给两处用：拖动标记类走 ref，观察者走 state（空画布→建第一张卡时容器才挂上，必须让
+  观察者重新接一次）。
+- **zIndex 手动分层**：`zIndexMode="manual"`，卡片一律 `zIndex: 3`；节点还给了 `initialWidth/Height`
+  准值作白屏防线，首帧就有盒子。
 
 ## 约束
 
-- 编辑模式规则（BEV-294 PR6）：卡头 ✎ 切换；就地改文字；＋同级插板块 / ＋子级选版式生成子卡（灰占位直接填写，延迟落库，未填即撤）。
-- 岛名 `title_locked`：用户手改后自动分组不再覆盖。
-- 数据演进只用 ADD COLUMN，兼容旧 detail_json。
+- **节点对象位置不变就复用缓存**（`cardNodeCacheRef`）：打字每 800ms 落一次库，`cards` 数组随之换
+  身份；不缓存的话每轮都造出新节点对象，xyflow 会清掉全画布的测量值反复重测，卡片自己也跟着白重渲。
+- **卡片的 `data` 里只放 `cardId` 与删除回调**，正文与标题的事实源在卡片自己的编辑器里。塞进 `data`
+  会让每次防抖落库都把内容灌回编辑器、光标当场跳回开头。同理，卡片挂载时只从 store 读一次初始值。
+- **回调走 ref 而不是闭包**：编辑器只在挂载时创建一次，`/` 菜单 handlers 与组件方块 host 若直接传函数，
+  首帧闭包会被永久钉死在插件里（后续 setState 全打在旧闭包上）。
+- **scope 用 primitives 做 memo 依赖**：父层 inline 的 scope 对象每帧换身份，直接进依赖数组会反复重载。
+- **eslint 门禁仍在**：根 `eslint.config.js` 里那条规则作用域就是 `src/components/ConversationCanvas/**`
+  （`react-hooks/exhaustive-deps` warn + `rules-of-hooks` error）。tsc 抓不到依赖数组抄漏（陈旧闭包），
+  改这个目录后须 `pnpm exec eslint` 确认没有新的 "missing dependency"。
+- 颜色只取 `--canvas-*` token（见 design-spec §1.7），禁止混用全局灰或裸色号。
+- 「坏值当没有」的容错纪律贯穿三层：`doc_json` 解析失败当空文档、`fields_json` 脏值当没声明字段、
+  `scope_kind` 脏值回落 `book`、快照里没有组件体时只坏那一格（`comp-block-broken`）而不是整张卡崩掉。
+
+## 待决项
+
+- **点卡内容进编辑，光标恒落文末**（`editor.commands.focus('end')`），没有按点击位置定位。
+- **新建卡片不避让**：双击落点就是卡片左上角，与既有卡片重叠也不挪；空画布的按钮固定建在 (0,0)。
+- **媒体方块未做**：`/` 菜单只有文本族，图片 / 音频 / 视频的存储方案未定。
+- **组件方块 iframe `pointer-events:none` 的取舍**：换来「滚轮/点击穿透给卡片」的一致手感，代价是
+  组件内部的按钮、输入一律点不动，数据只能从「编辑数据」表单单向流进去。要不要给某类组件开口子未定。
+- **agent / MCP 往画布写内容的能力随老系统一起下线**（`submit_canvas_change_plan` / `write_article`
+  已删），待按写作卡片模型重做：写一张卡、往某张卡里追加一段，都还没有对应的工具。

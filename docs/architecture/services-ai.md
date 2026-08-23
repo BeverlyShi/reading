@@ -1,19 +1,22 @@
 # 服务层与 AI 链路
 
-> 最后核实：2026-08-12 · Agent V2 当前生产链为用户问题直入单 Agent tool loop；system prompt
-> 不含当前问题，上下文为滚动摘要 + 近期原文 + 末尾 user 消息；恢复只读取 agent operation。
+> 最后核实：2026-08-23（老画布系统整体退役后）· 画布 AI 那一族服务（提炼落卡 / 关系判定 /
+> 落位 / 去重 / 分岛 / 生成文章）连同 `prompts/skills/` 已整体删除，画布不再有任何 AI 链路；
+> `canvasService` 退化成写作卡片 + 组件库的落库层（见 [canvas.md](canvas.md)）。
+> Agent V2 生产链仍为用户问题直入单 Agent tool loop；system prompt 不含当前问题，上下文为
+> 滚动摘要 + 近期原文 + 末尾 user 消息；恢复只读取 agent operation。
 > V1 探测/研究/作答链及旧监控记录仅作为下文明确标注的历史资料保留。
 
 ## AI 服务商（3 家，Key 全部走 Keychain）
 
 | 服务商 | 用途 | Key provider | 入口 |
 |---|---|---|---|
-| DeepSeek | 对话、翻译、提炼、归类、去重、关系判定、落位、分岛、转写清洗 | `deepseek` | **`llm/llmClient`（11 个调用点唯一入口）**，Key 内部走 `apiKeyStore` |
+| DeepSeek | 对话（Agent V2）、翻译、主题归类、切块上下文标注、滚动摘要、转写清洗 | `deepseek` | **`llm/llmClient`（9 个非测试调用点，唯一入口）**，Key 内部走 `apiKeyStore` |
 | SiliconFlow | 向量化 BAAI/bge-m3（1024 维，经 `VITE_EMBEDDING_PROXY_URL` 代理） | `siliconflow-proxy` | `embeddingService`（不走 llm 层：embedding 接口形态不同） |
 | Dashscope（阿里百炼） | 音视频转写 ASR + 说话人分离 | `dashscope` | `transcriptionService`（Rust invoke，不走 llm 层） |
 
 - **Key 存取统一走 `apiKeyStore.ts`（BEV-298 P0）**：保存只写 Keychain（dev 构建保留 SQLite settings 兜底）；读取时对历史明文行做一次性懒迁移（回写 Keychain 成功后删行）。`translationService.getApiKey` 保留为兼容薄封装（部分服务仍用它预检 Key 后经 `opts.apiKey` 透传），**禁止再直接读写 settings 表存 Key**。
-- 容错哲学：无 Key 静默跳过（llm 层抛 `NoApiKeyError`，调用方识别后走各自的静默/兜底口径）；向量化失败退回全文检索；LLM 分组/落位失败用词面兜底；对话/落卡失败经重试后明确报错（不静默）。
+- 容错哲学：无 Key 静默跳过（llm 层抛 `NoApiKeyError`，调用方识别后走各自的静默/兜底口径）；向量化失败退回全文检索；对话失败经重试后明确报错（不静默）。
 
 ## 联网检索链路（BEV-329 一期，工具层 + 账本 + 出口守门）
 
@@ -58,7 +61,7 @@
 ## LLM 统一适配层（`src/services/llm/`，业务调 LLM 的唯一入口）
 
 ```
-业务服务（11 个调用点）
+业务服务（9 个非测试调用点）
   → llmClient.chatComplete / chatStream（唯一入口；Key、报错口径、流式降级都在这层；BEV-343：signal 透传）
   → dsmlGuard.ts（DSML 泄漏总闸门：模型把工具标记写进正文时——非流式抢救转正为
     toolCalls / 流式逐 token 暂扣截留（24 字符窗），乱码绝不透出业务层；线上多次复现的根治点）
@@ -80,32 +83,60 @@
 - **UI 收尾**：`useChatStream` 停止按钮 → `stopRef.current()` 设 `stopped=true` + 调 `controller.abort()` → 底层 LLM 请求立即中止（包括流式正文期），onToken/onError 按 `stopped` 标志丢弃或不调，最后 onDone 补半截落库逻辑不变。runTurn 内本地 const controller 让闭包捕获本轮实例，防旧轮 stop 误杀新轮（关键：若 ref 持有，旧轮 stop 迟到触发会误 abort 新轮的 controller）。
 
 - **接新服务商 = 写 1 个 `providers/xxx.ts` 适配器 + 改 `models.ts` 映射，业务服务零改动**；按功能混搭服务商（如对话 A 家、提炼 B 家）也只改 models.ts。
-- 任务→模型现状：`chat` / `translate` / `transcriptClean` → v4-flash；`research` → v4-pro（BEV-308 D1：研究环多跳需更强判断）；`canvasExtract` / `cardExtract` / `relation` / `placement` / `dedup` / `clusterDedup` / `island` → v4-pro；`category` → v4-pro（BEV-189：flash 语义判断过松）。
+- 任务→模型现状（`LlmTaskName` 共 12 档）：`chat` / `evidenceSufficiencyJudge` / `answerComposer` / `translate` / `summary` / `transcriptClean` / `chunkContext` / `agentResearch` → v4-flash；`research` / `researcher` / `category` / `evalJudge` → v4-pro。**2026-08-23 随老画布删除的档位**：`cardExtract` / `cardExtractLead` / `frameworkDims` / `materialMerge` / `articleDraft` / `dedup` / `clusterDedup` / `relation` / `placement` / `island` / `agentLab`（连同各自的 max_tokens 常量）。
 - DeepSeek 适配器兜住的坑：thinking 开启时不传 temperature；`errorLabel` 保持既有报错口径（`DeepSeek <status>: …`）；thinking 模式下 tool 回路必须把 `reasoning_content` 原样传回（parseResponse 已捕获、ChatResult.reasoningContent 透出，assistant 回灌消息带 `reasoning_content` 字段，否则 DeepSeek 400）。**对话（chat）恒传 `thinking:false`**——v4-flash 服务端默认开思考，漏传曾致线上 400（2026-07-05）。
 - 本轮重构收口的历史欠账：2 份手写 SSE 解析（aiChat / canvasExtract）删除；6 处 `appFetch` 裸调（relation / placement / dedup / clusterDedup / island / translation）自动获得超时+重试；`deepseek-chat`（2026-07-24 弃用）两处残留（转写清洗 / 翻译）已换 v4-flash。
 
 ## Prompt 集中管理（`src/services/prompts/`）
 
-一服务一文件（chat / cardExtract / canvasExtract / relation / placement / dedup / clusterDedup / island / category / transcript / translation / articleDraft），只放字符串常量与 `buildXxx()` 模板函数；解析、容错、编排逻辑留在服务内。
-**`prompts/skills/` 子目录（2026-08-19 起）**：工作流规范提示词（skill）的统一存放处，与普通 prompt 的区别是「只在需要它的轮次才下发、不常驻上下文」——`outlineExtraction.ts`（提炼到大纲工作流，运行位置=主 agent、仅提炼轮下发，机制在 agentSystemPrompt.outlineWorkflowOf）、`articleWriting.ts`（文章写作规范，运行位置=写作执行器 `articleDraftService.executeWriteArticle` 的 system prompt）。曾对外导出的符号（`buildSystemPrompt` / `defineTools` / `buildPlacementUser` / `ISLAND_MIN`/`MAX` / `_buildPrompt` / `EVIDENCE_EXTRACT_PROMPT` 等）由原服务 re-export，导入面不变。**改 prompt 措辞只动这个目录。** `chat.ts` 中 `EVIDENCE_EXTRACT_PROMPT`（BEV-313 D3）= 非流式摘录调用的 system prompt，引导模型从检索段落中逐字摘出支撑引文片段，遵循 `[段落 N]｜原文` 格式和 8 条上限。
+一服务一文件，只放字符串常量与 `buildXxx()` 模板函数；解析、容错、编排逻辑留在服务内。
+**2026-08-23 起只剩 3 个文件**：`category.ts` / `transcript.ts` / `translation.ts`——画布那一族
+（cardExtract / canvasExtract / relation / placement / dedup / clusterDedup / island / articleDraft）
+与 `prompts/skills/` 子目录（skill 预设机制：`outlineExtraction` / `articleWriting` / `skillPresetStore`）
+随老画布系统一并删除。Agent V2 的 system prompt 不在这里，在 `agentV2/agent/agentSystemPrompt.ts`。**改 prompt 措辞只动这个目录。**（历史：拆分时曾把 `buildSystemPrompt` / `defineTools` / `buildPlacementUser` / `ISLAND_MIN`/`MAX` / `EVIDENCE_EXTRACT_PROMPT` 等符号由原服务 re-export 保持导入面不变——这些符号与它们的服务现已全部删除。）
 
 ## 服务分组（src/services/）
 
 | 组 | 文件 | 一行职责 |
 |---|---|---|
 | LLM 适配层 | `llm/llmClient.ts`（唯一入口）、`llm/dsmlGuard.ts`（DSML 泄漏拦截/抢救/流式过滤）、`llm/models.ts`（任务→模型）、`llm/providers/deepseek.ts`、`llm/sse.ts`、`llm/types.ts` | 见上节 |
-| Prompt | `prompts/`（11 个文件，一服务一文件） | 见上节 |
+| Prompt | `prompts/`（3 个文件，一服务一文件） | 见上节 |
 | 对话 Agent（V1，**BEV-379 已退役删除**） | `aiChatService.ts` 现仅剩共享类型（Citation/CitationCandidate/AIChatMessage/BookContext/ResearchScope/SendMessageCallbacks，UI 与 V2 入口共用）+ 引用标记解析纯函数（parseCitationMarkers/parseEvidenceMarkers/parseWebMarkers/citationKey，历史消息角标渲染与评测判官仍在用）+ `aiChatStore.ts` re-export；原主循环编排与 `aiChatPhases/`（探测轮/研究环/作答环/证据账本/守门打回等）已随 BEV-379 整体删除，不再是生产路径。 | 生产链路已统一为 Agent V2（`agentV2/appEntry.sendMessageV2`），`useChatStream.ts` 只调它，无运行时开关。V1 两相位 ReAct 研究环（探测/研究/作答、E/W 证据账本、守门打回等）的历史设计细节已随代码删除，不再展开；等价能力见下方「Agent V2」行与 [agent-v2.md](agent-v2.md)。 |
 | Agent V2（**生产唯一链路；单 Agent Loop**） | `agentV2/appEntry.ts`（冻结问题/焦点并启动任务）、`agentV2/workflowMachine.ts` + `controller.ts`（仅 `agent_running` 执行态）、`agentV2/agent/`（system prompt、上下文组包、tool loop 与护栏）、`agentV2/agentAnswerActor.ts`（记忆召回、循环、引用晋升与答案渲染）、`agentV2/operation.ts` + `recovery.ts`（只按 agent operation 幂等恢复）、`agentV2/persistence/`、`agentV2/summary/` | 见下方「Agent V2 单循环上下文与持久化」节 + [agent-v2.md](agent-v2.md) |
-| 画布 AI | `cardExtractService.ts`（回复→统一卡片 {topic, conclusion, summary, blocks}，BEV-297；旧 Node 树契约已退役）、`canvasExtractService.ts`（回复→节点图）、`canvasRelationService.ts`（跨簇关系）、`canvasPlacementService.ts`（落位）、`canvasDedupService.ts` + `canvasClusterDedupService.ts`（去重）、`islandGroupingService.ts`（分岛） |
-| 画布落库 | `canvasService.ts`（类型 + CRUD，画布唯一 DB 层）、`projectService.ts` |
-| 生成文章（2026-08-19） | `articleDraftService.ts`（`loadArticleDraftContext` 确定性取材：章序→观点序→材料序先来先得，单条 800 字、全篇 24000 字预算；`executeWriteArticle` 写作执行器：取材 + articleWriting skill + 一次流式生成，节流落库 `canvas/articles.ts`、经 `canvas/articleEvents.ts` 广播供画布实时渲染，`abortArticleWrite` 停止注册表；旧一次性草稿函数已随 ArticleDraftPanel 下线）——agent 侧接线见 [agent-v2.md](agent-v2.md) write_article 行 |
+| 画布 AI | **整组已删除（2026-08-23）**：`cardExtractService`（提炼落卡）、`canvasExtractService`（回复→节点图）、`canvasRelationService`（跨簇关系）、`canvasPlacementService`（落位）、`canvasDedupService` + `canvasClusterDedupService`（去重）、`islandGroupingService`（分岛）。画布现在没有任何 AI 链路，内容一律由用户自己写 |
+| 画布落库 | `canvasService.ts`（barrel，再导出 `canvas/*`：`types` / `cardDocs` / `componentManifest` / `componentLibrary`）、`projectService.ts`（项目 CRUD + `ensureBookProject` / `promoteTopicToProject`）；详见 [canvas.md](canvas.md) |
+| 生成文章 | **已删除（2026-08-23）**：`articleDraftService.ts`（取材 + 写作执行器 `executeWriteArticle`）、`canvas/articles.ts`、`canvas/articleEvents.ts` 与 agent 的 `write_article` 工具整条链路随老画布退役 |
 | 检索 | `semanticSearchService.ts`（query→向量→top-k，BEV-41；BEV-328 精排插入：单书 top30 经精排返回 topk、跨书每本 8 候选合并 ≤50 经精排返回；重排后命中接 rerankScore）、`rerankService.ts`（BEV-328：bge-reranker-v2-m3 精排服务、弱命中双条件判定 T_high=0.25/T_low=0.15、query 语言检测）、`aiChatTools.ts` 中 `filterLowRerank()`（BEV-328 低分过滤：去重后新段按 rerankScore < T_low=0.15 移除，防低质段喂模型）、`clusterEmbeddingService.ts`（簇向量懒回填） |
 | 导入流水线 | `indexingService.ts`（编排）、`sentenceExtractor.ts`、`chunkingService.ts`、`embeddingService.ts`、`bookAnalysisService.ts`、`deepParse/chapterExtractor.ts` |
-| 转写 | `transcriptionService.ts`（编排）、`transcriptIndexService.ts`（并入 RAG）、`transcriptReadService.ts`（读侧分块）、`transcriptExtractService.ts`（提炼上画布） |
-| 内容获取 | `bookService.ts`、`parsers/`、`fileService.ts`、`zhihuFetch.ts`、`podcast/`、`contentRawService.ts` |
+| 转写 | `transcriptionService.ts`（编排）、`transcriptIndexService.ts`（并入 RAG）、`transcriptReadService.ts`（读侧分块）；`transcriptExtractService.ts`（提炼上画布）**已随老画布删除** |
+| 内容获取 | `bookService.ts`、`parsers/`、`fileService.ts`、`zhihuFetch.ts`、`podcast/`、`contentRawService.ts`、`articleImageService.ts`（正文外链图片本地化，下载走 Rust） |
+| 对外接入 | `mcpBridgeService.ts`（MCP 薄桥的前端执行端）、`chatImportService.ts`（导入编排，agent 与 MCP 共用）、`extensionImportService.ts`（浏览器扩展导入） |
 | 翻译/定位 | `translationService.ts`（翻译 + Key 兼容封装，**仍存活**）、`citationLocator.ts`（引用→句级 CFI，BEV-155；逐字校验门 BEV-304：验真 + 信任分档） |
 | 工具 | `httpClient.ts`、`aiHttp.ts`（AI 请求重试/超时，BEV-298）、`apiKeyStore.ts`（Key 统一存取，BEV-298）、`jsonParse.ts`（LLM JSON 容错）、`env.ts`（isTauri）、`readingStatsService.ts`、`lightweightAiService.ts` |
+
+## MCP 对外工具（`mcpBridgeService.ts`，共 4 件）
+
+Rust 侧 `mcp_endpoint` 收到薄桥的 `POST /mcp/call` 后只做「校验 token + 转发 + 等回执」，工具真正的
+执行落在这个前端服务里：按工具名分发 → 复用 agent 那几件工具的取数链路 → 结果 invoke 回 Rust
+（`mcp_tool_result`）写回 HTTP 应答。两条纪律：**取数一律复用既有链路**（不为 MCP 另写一套查询，
+两套迟早漂移）；**出参是给 Claude 看的纯数据**（字段名语义化、单条正文截断、条数有上限，不返回
+app 内部对象）。
+
+| 工具 | 读/写 | 底层 |
+|---|---|---|
+| `list_books` | 只读 | `bookService` 书目（可按书名 / 作者过滤） |
+| `search_library` | 只读 | `research/tools/searchBooks`（同 agent 的 `search_book`） |
+| `read_excerpts` | 只读 | `canvas/cardDocs.listCardDocs`——读该书画布上的**写作卡片纯文本**，最多 50 张 |
+| `import_article` | **写** | `chatImportService.importToBookshelf`（同 agent 的 `import_to_bookshelf`；先查重，`topic_hint` 收下但不生效并在出参里明说） |
+
+**`read_excerpts` 的口径（2026-08-23 随老画布退役重写）**：原先读的是画布岛/簇/节点那套结构化提炼，
+现在读写作卡片——`doc_json` 递归取 `text` 拼成纯文本、块级节点收尾补换行，单卡截断、最多 50 张。
+取数前有一步**对外不可见、对内绕不开的 id 名字空间翻译**：对外入参沿用书架的说法（`book_id` = 书），
+而卡片挂在 projects 上（一本书的卡片挂在这本书自己的项目下，见 `ensureBookProject`），所以先把 book
+翻成 project，**book 锚与 project 锚两边都读、按 id 去重合并**（早期卡落在 book 锚），翻不到就如实说明。
+
+**随老画布退役的三件写入工具**（2026-08-23 删除，工具数 7 → 4）：往画布写内容的那三件随岛/簇/节点
+模型一起下线，待按写作卡片模型重做。用户侧的安装说明见 `docs/mcp桥安装指南.md`（已是 4 件的口径）。
 
 ## 流完轻量清理与 suffix 双变体（V1 历史，BEV-313 D4）
 

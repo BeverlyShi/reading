@@ -102,7 +102,7 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
 | 小按钮、输入框、下拉项 | md |
 | 普通按钮、菜单、小卡片 | lg |
 | 卡片、弹层、面板 | xl |
-| 大容器、画布结论卡、对话气泡 | 2xl |
+| 大容器、对话气泡 | 2xl |
 
 存量任意值收敛：9/10→lg，5→sm，8→md，12/14→xl，16→2xl。
 
@@ -112,7 +112,7 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
 
 ## 5. 阴影与层级
 
-四层：0 平面（只用边框）/ 1 `shadow-sm` 静止卡片 / 2 `shadow-md` 悬停浮起、拖拽 / 3 `shadow-lg~xl` 弹层菜单对话框。画布内例外：结论卡用 `--canvas-shadow`（静止）/ `--canvas-shadow-lg`（选中拖拽）。
+四层：0 平面（只用边框）/ 1 `shadow-sm` 静止卡片 / 2 `shadow-md` 悬停浮起、拖拽 / 3 `shadow-lg~xl` 弹层菜单对话框。画布内例外：写作卡片静止用 `--canvas-shadow`，编辑态叠 `--canvas-shadow-lg` + 1px `--canvas-accent` 描边。
 
 ## 6. 动效
 
@@ -127,5 +127,5 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
 - ✅ 功能色/类型色 v1.1 定稿（PR #420）
 - ✅ 品牌色统一收官：`--primary` 与 `--ring` 切换为品牌钴蓝（浅 #3457D5 / 深 #6F8BFF，深色 primary 前景配深字）；全库 `text-primary`/`bg-primary` 等 90+ 处随变量自动生效
 - ✅ 3 处 violet 标签（「已钉住」「手动管理」「新」）归入品牌钴蓝淡色用法（`text-brand` + `bg-brand/10~12`）
-- ✅ 字号/圆角/字重存量漂移全量收敛（映射见 §2.1 / §3；例外保留：`rounded-[min(...)]` 动态表达式 5 处、`rounded-[inherit]`、画布岛屿领地 `rounded-[24px]` 1 处——原 28px，BEV-305 真机验收「显肿」收一档，2026-07-08）
+- ✅ 字号/圆角/字重存量漂移全量收敛（映射见 §2.1 / §3；例外保留：`rounded-[min(...)]` 动态表达式、`rounded-[inherit]`。原「画布岛屿领地 `rounded-[24px]`」的例外已随老画布退役消失，2026-08-23；画布现在的圆角是写作卡片 14px / 组件方块 10px，写在 `ConversationCanvas/canvas.css` 里）
 - ⏸ 深色模式逐屏走查（暂缓；但新变量的深色值必须同步写入 `.dark`，防止现状退化）
