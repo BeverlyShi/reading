@@ -1,20 +1,34 @@
 /**
- * canvasBatchDelete.ts — 框选批量删除纯逻辑（零 React 依赖，可单测）
+ * canvasStore/_legacyDragPlan.ts — 临时过渡：老画布（岛/簇/节点）留在 store 里的拖动落子
+ * 与批量删除快照所需的类型与纯函数。
  *
- * 处理「框选批量删除」功能：收集将被删除的全部岛及其内容（簇/子簇/卡/边），
- * 构建快照供撤销复原。
+ * 原文件是 components/ConversationCanvas/canvasDragApplyPlan.ts 与 canvasBatchDelete.ts，
+ * 随画布目录清理（批 1）删除；structure.ts 反向依赖它们，故把最小必要部分搬进 store 目录，
+ * 让 store 自洽。批 2 随 canvasStore 整体删除。
  */
-
 import { clusterOrder } from '@/services/canvas/order';
 import type { CanvasCluster, CanvasEdge, CanvasIsland, CanvasNode } from '@/services/canvasService';
 
+/** 拖动落子执行计划（原 canvasDragApplyPlan.ts）。 */
+export interface DropPlan {
+  /** 重新指定父簇 */
+  reparent: Array<{ clusterId: string; parentClusterId: string | null }>;
+  /** 跨岛时重新指定岛 */
+  reassignIsland: Array<{ clusterId: string; islandId: string | null }>;
+  /** 调整排序键 */
+  sortKeys: Array<{ clusterId: string; sortKey: number }>;
+  /** 源是单簇岛且落进别的簇时删源岛 */
+  deleteSourceIslandId: string | null;
+  /** 游离卡落空白时的移动目标位置 */
+  moveIslandTo: { islandId: string; x: number; y: number } | null;
+  /** 岛内普通簇拖出岛盒子 → 弹出成独立岛（落点坐标） */
+  ejectToNewIsland?: { clusterId: string; x: number; y: number } | null;
+  /** 落为子级且目标簇处于折叠态时自动展开 */
+  expandClusterId?: string | null;
+}
+
 /**
- * 快照接口：包含将被删除的岛及其全部内容（簇/节点/边）。
- * 用于快照撤销，须保留：
- * - 全部岛及其完整信息
- * - 全部簇及其完整信息（含子簇，父在前子在后）
- * - 全部节点
- * - 全部边
+ * 快照接口（原 canvasBatchDelete.ts）：包含将被删除的岛及其全部内容（簇/节点/边）。
  */
 export interface BatchDeleteSnapshot {
   /** 被删除的全部岛 */
@@ -40,7 +54,6 @@ function collectClustersByIsland(
 ): CanvasCluster[] {
   const result: CanvasCluster[] = [];
 
-  // 顶层簇：islandId 匹配且无 parent
   const topLevel = clusters.filter(c => c.islandId === islandId && !c.parentClusterId)
     .sort(clusterOrder);
 
@@ -48,18 +61,13 @@ function collectClustersByIsland(
     if (visited.has(cluster.id)) continue;
     visited.add(cluster.id);
     result.push(cluster);
-
-    // 递归子簇
-    const children = collectChildClusters(cluster.id, clusters, visited);
-    result.push(...children);
+    result.push(...collectChildClusters(cluster.id, clusters, visited));
   }
 
   return result;
 }
 
-/**
- * 递归收集某簇的所有直接和间接子簇（DFS pre-order）。
- */
+/** 递归收集某簇的所有直接和间接子簇（DFS pre-order）。 */
 function collectChildClusters(
   parentId: string,
   clusters: CanvasCluster[],
@@ -73,10 +81,7 @@ function collectChildClusters(
     if (visited.has(child.id)) continue;
     visited.add(child.id);
     result.push(child);
-
-    // 继续递归该子簇的子簇
-    const grandchildren = collectChildClusters(child.id, clusters, visited);
-    result.push(...grandchildren);
+    result.push(...collectChildClusters(child.id, clusters, visited));
   }
 
   return result;
@@ -84,10 +89,6 @@ function collectChildClusters(
 
 /**
  * 构建批量删除快照：从选中的岛 id 集合出发，收集全部被删内容。
- *
- * @param islandIds 被删除的岛 id 集合
- * @param state 当前画布 state（islands, clusters, nodes, edges）
- * @returns 快照对象
  */
 export function collectBatchDeleteSnapshot(
   islandIds: string[],
@@ -97,13 +98,9 @@ export function collectBatchDeleteSnapshot(
 
   // 1) 收集将被删的岛
   const islands: CanvasIsland[] = [];
-  const deletedIslandIds = new Set<string>();
   for (const id of islandIds) {
     const island = islandMap.get(id);
-    if (island) {
-      islands.push(island);
-      deletedIslandIds.add(id);
-    }
+    if (island) islands.push(island);
   }
 
   // 2) 收集全部被删簇（从各岛沿 islandId）
@@ -149,16 +146,8 @@ export function collectBatchDeleteSnapshot(
   // 5) 逐个顶层簇待删（按拍平序）
   const topLevelClusterIds: string[] = [];
   for (const cluster of clusters) {
-    if (!cluster.parentClusterId) {
-      topLevelClusterIds.push(cluster.id);
-    }
+    if (!cluster.parentClusterId) topLevelClusterIds.push(cluster.id);
   }
 
-  return {
-    islands,
-    clusters,
-    nodes,
-    edges,
-    topLevelClusterIds,
-  };
+  return { islands, clusters, nodes, edges, topLevelClusterIds };
 }

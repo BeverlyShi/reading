@@ -3,7 +3,7 @@ import type { RefObject } from 'react';
 import type { Book } from '@/types/book';
 import type { Citation } from '@/services/aiChatService';
 import type { ReaderHandle } from '@/types/reader';
-import { useCanvasStore } from '@/stores/canvasStore';
+import { useCitationJumpStore } from '@/stores/citationJumpStore';
 
 /**
  * BEV-155：回答原文引用跳转（方案 2：高亮匹配到的句子，可跨多句）。
@@ -56,8 +56,8 @@ export function useCitationJump(params: {
 
   // BEV-244：消费工作台/画布发来的「进原书这一处」引用跳转信号。
   // ReaderPage 重挂后再消费 → 切书/召回阅读面板的时序天然对齐（epub 等 rendition ready）；消费即清空，避免重复触发。
-  const pendingCitationJump = useCanvasStore(s => s.pendingCitationJump);
-  const consumeCitationJump = useCanvasStore(s => s.consumeCitationJump);
+  const pendingCitationJump = useCitationJumpStore(s => s.pendingCitationJump);
+  const consumeCitationJump = useCitationJumpStore(s => s.consumeCitationJump);
   useEffect(() => {
     if (!pendingCitationJump) return;
     if (book?.format === 'epub' && !ready) return; // epub 需等渲染就绪再跳

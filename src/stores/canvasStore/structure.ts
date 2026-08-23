@@ -4,8 +4,8 @@ import type { CanvasCluster } from '@/services/canvasService';
 import { orderIslandClusters, buildScatterPositions, buildDisbandSnapshot, planRestore } from '../canvasDisband';
 import { buildNodeDeleteSnapshot, planChildPromotion, planDeleteRestore, type NodeDeleteSnapshot } from '../canvasNodeDelete';
 import { buildEjectSnapshot, collectSubtreeIds, type EjectSnapshot } from '../canvasEject';
-import type { DropPlan } from '@/components/ConversationCanvas/canvasDragApplyPlan';
-import { collectBatchDeleteSnapshot, type BatchDeleteSnapshot } from '@/components/ConversationCanvas/canvasBatchDelete';
+import type { DropPlan } from './_legacyDragPlan';
+import { collectBatchDeleteSnapshot, type BatchDeleteSnapshot } from './_legacyDragPlan';
 import type { CanvasSlice, CanvasStore } from './types';
 
 type StructureSlice = Pick<CanvasStore,
