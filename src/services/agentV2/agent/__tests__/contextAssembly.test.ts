@@ -5,8 +5,7 @@ import { describe, it, expect } from 'vitest';
 
 import { assembleTaskPacket } from '../contextAssembly';
 import {
-  AGENT_SYSTEM_PROMPT_TEMPLATE, OUTLINE_BRIEF_SECTION, OUTLINE_WORKFLOW_SECTION,
-  buildAgentSystemPrompt, resolveAgentPrompt,
+  AGENT_SYSTEM_PROMPT_TEMPLATE, buildAgentSystemPrompt, resolveAgentPrompt,
 } from '../agentSystemPrompt';
 
 const BASE = {
@@ -98,33 +97,15 @@ describe('assembleTaskPacket', () => {
 
   it('单书会话 multiBook=false，webAllowed 缺省为真', () => {
     const packet = assembleTaskPacket(BASE);
-    expect(packet.policy).toEqual({
-      webAllowed: true, multiBook: false, importAllowed: false, outlineAllowed: false,
-      extractionTurn: false,
-    });
+    expect(packet.policy).toEqual({ webAllowed: true, multiBook: false, importAllowed: false });
     // 不传召回记忆 = 无摘要 + 空轮次（Lab / 单测路径行为不变）
     expect(packet.recalledMemories).toEqual({ recentTurns: [] });
   });
 
-  it('有目标研究主题才派生 outlineAllowed，大纲上下文与 taskId 原样冻进包里', () => {
-    const bare = assembleTaskPacket(BASE);
-    expect(bare.policy.outlineAllowed).toBe(false);
-    expect(bare.policy.extractionTurn).toBe(false);
-    expect(bare.outline).toBeUndefined();
-    // Lab 观测壳 / 单测没有真任务：taskId 缺省即空串，写工具据此不归属任何任务
-    expect(bare.taskId).toBe('');
-
-    const outline = {
-      topicId: 'p1',
-      digest: { topicId: 'p1', outlineVersion: 2, chapters: 1, claims: 3, questions: 0, inbox: 0 },
-      extraction: { topicId: 'p1', sourceMessageIds: ['m_1', 'm_2'] },
-    };
-    const packet = assembleTaskPacket({ ...BASE, outline, taskId: 'task_1' });
-    expect(packet.policy.outlineAllowed).toBe(true);
-    // 冻了提炼载荷 = 提炼轮；只有主题没有载荷的那档见下面 prompt 的三档断言
-    expect(packet.policy.extractionTurn).toBe(true);
-    expect(packet.outline).toEqual(outline);
-    expect(packet.taskId).toBe('task_1');
+  it('taskId 原样冻进包里，不给即空串', () => {
+    // 单测没有真任务：taskId 缺省即空串，写工具据此不归属任何任务
+    expect(assembleTaskPacket(BASE).taskId).toBe('');
+    expect(assembleTaskPacket({ ...BASE, taskId: 'task_1' }).taskId).toBe('task_1');
   });
 
   it('召回记忆：空内容轮次丢弃、内容 trim、不给摘要即无摘要', () => {
@@ -212,78 +193,6 @@ describe('buildAgentSystemPrompt', () => {
     expect(hard).not.toContain('- search_web：');
   });
 
-  it('提炼轮才出完整纪律段；opts.outlineSection 替换的是段落内容', () => {
-    const outlinePacket = assembleTaskPacket({
-      ...BASE,
-      outline: {
-        topicId: 'p1',
-        digest: { topicId: 'p1', outlineVersion: 1, chapters: 0, claims: 0, questions: 0, inbox: 0 },
-        extraction: { topicId: 'p1', sourceMessageIds: ['m_1'] },
-      },
-    });
-    const production = buildAgentSystemPrompt(outlinePacket, {
-      currentDateLine: 'D',
-      softBookPreference: false,
-    });
-    expect(production).toContain(OUTLINE_WORKFLOW_SECTION.trim());
-    expect(production).toContain('哪几个问答（QA）对');
-    expect(production).toContain('结构最多四层');
-    expect(production).toContain('根据用户的核心问题来定最根节点');
-    expect(production).toContain('一定要对材料进行融合');
-    expect(production).toContain('本次全部改动一次性交给 submit_canvas_change_plan');
-    expect(production).not.toContain('观点是能独立成立的完整判断句');
-    // 提炼轮不再另出短句版，两档互斥
-    expect(production).not.toContain(OUTLINE_BRIEF_SECTION.trim());
-
-    const overridden = buildAgentSystemPrompt(outlinePacket, {
-      currentDateLine: 'D',
-      softBookPreference: false,
-      outlineSection: '\n提炼纪律（实验版）：能不写就不写。\n',
-    });
-    expect(overridden).toContain('提炼纪律（实验版）：能不写就不写。');
-    expect(overridden).not.toContain('宁可重复，不可错合');
-  });
-
-  it('普通轮（有主题、没点提炼入口）只出短句版，完整工作流不常驻', () => {
-    const packet = assembleTaskPacket({
-      ...BASE,
-      outline: {
-        topicId: 'p1',
-        digest: { topicId: 'p1', outlineVersion: 1, chapters: 0, claims: 0, questions: 0, inbox: 0 },
-      },
-    });
-    const prompt = buildAgentSystemPrompt(packet, { currentDateLine: 'D', softBookPreference: false });
-    expect(prompt).toContain(OUTLINE_BRIEF_SECTION.trim());
-    expect(prompt).not.toContain(OUTLINE_WORKFLOW_SECTION.trim());
-    expect(prompt).not.toContain('哪几个问答（QA）对');
-    expect(prompt).not.toContain('结构最多四层');
-    // 工具照旧下发：普通轮用户临时要求改大纲，两件工具必须在场
-    expect(prompt).toContain('- read_outline：');
-    expect(prompt).toContain('- submit_canvas_change_plan：');
-    // 生成文章不分档：有主题的轮次都带上它的三条规矩与那一行工具介绍
-    expect(prompt).toContain('- write_article：');
-    expect(prompt).toContain('生成文章（本轮有研究主题时才适用）');
-  });
-
-  it('没有研究主题：生成文章那一段与 write_article 一并缺席', () => {
-    const prompt = buildAgentSystemPrompt(
-      assembleTaskPacket(BASE), { currentDateLine: 'D', softBookPreference: false },
-    );
-    expect(prompt).not.toContain('write_article');
-    expect(prompt).not.toContain('生成文章（本轮有研究主题时才适用）');
-  });
-
-  it('outlineAllowed=false 时两档都缺席，自定义纪律段也不例外（门控不受覆盖影响）', () => {
-    const prompt = buildAgentSystemPrompt(assembleTaskPacket(BASE), {
-      currentDateLine: 'D',
-      softBookPreference: false,
-      outlineSection: '提炼纪律（实验版）：能不写就不写。',
-    });
-    expect(prompt).not.toContain('提炼纪律（实验版）');
-    expect(prompt).not.toContain('提炼到大纲');
-    expect(prompt).not.toContain('大纲写入');
-  });
-
   it('resolveAgentPrompt 未知占位符原样保留', () => {
     const out = resolveAgentPrompt('{{currentDate}} / {{unknown}}', {
       currentDate: 'D',
@@ -291,7 +200,6 @@ describe('buildAgentSystemPrompt', () => {
       libraryContext: '',
       bookContext: '',
       toolList: '',
-      outlineWorkflow: '',
       sourcePreference: '',
       resolvedQuestion: '',
     });

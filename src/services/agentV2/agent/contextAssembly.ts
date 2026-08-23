@@ -14,9 +14,7 @@
  */
 
 import { sliceByCodePoints } from '../tokens';
-import type { AgentExtraction, RetrievalGrant, RollingSummaryState, TaskScope } from '../protocol';
-import type { ClaimRecallHit } from '../../canvas/claimEmbedding';
-import type { OutlineDigest, OutlineSkeleton } from '../../canvas/outlineRead';
+import type { RetrievalGrant, RollingSummaryState, TaskScope } from '../protocol';
 import { collectImportGrant, isImportGrantEmpty, type ImportGrant } from './importGrant';
 import type { AgentToolPolicy } from './types';
 
@@ -110,32 +108,6 @@ export interface AgentEnvironment {
   openBookTitle?: string;
 }
 
-/**
- * 大纲上下文（大纲 2.0 · PRD 13.5）：三层供给里前两层的**原材料**，取数在接线层
- * （agentAnswerActor 冻结时读一次），Provider 与工具 schema 只消费它，绝不自己去查库。
- *
- * 分成三块是因为它们的成本与时机完全不同：
- *  - `digest` 每轮都要（环境线索那一行），只有几个计数；
- *  - `skeleton` 只在点击入口预载（意图已明确，省掉一轮 read_outline）；对话入口不预载，
- *    由模型自己判断要不要读——普通问答白读一遍大纲是纯浪费；
- *  - `extraction` 是点击入口冻结的载荷（来源消息、用户补充要求）。
- */
-export interface AgentOutlineContext {
-  /** 目标研究主题（projects.id）。没有主题的会话整个 outline 段缺省。 */
-  topicId: string;
-  /** 轻量存在性摘要；取数失败即缺省（那一行提示随之消失，不编一个假数） */
-  digest?: OutlineDigest;
-  /** 点击入口预载的骨架；对话入口恒缺省 */
-  skeleton?: OutlineSkeleton;
-  /**
-   * 与来源消息语义最接近的既有观点（冻结时向量召回，只在点击入口）。召回不可用 / 无命中
-   * 即缺省——「没找到相似观点」与「没查过」是两件事，前者会被模型当成系统已经替它查过重。
-   */
-  candidates?: ClaimRecallHit[];
-  /** 点击「提炼到画布」时冻结的载荷 */
-  extraction?: AgentExtraction;
-}
-
 export interface FrozenTaskPacket {
   /** 本轮用户问题；以 user message 注入，不混入 system prompt */
   question: string;
@@ -187,14 +159,9 @@ export interface FrozenTaskPacket {
    */
   searchableBookIds: string[];
   bookTitles: Map<string, string>;
-  /** 大纲上下文；没有目标研究主题时缺省（policy.outlineAllowed 同步为 false） */
-  outline?: AgentOutlineContext;
   researchSessionId: string;
   conversationId: string;
-  /**
-   * 本轮任务 id。写工具要它：ChangeSet 按 (taskId, planId) 记账，崩溃重放才认得出
-   * 「这次写入已经做过了」。缺省（Lab 观测壳 / 单测）即不归属任何任务。
-   */
+  /** 本轮任务 id。缺省（部分单测）即不归属任何任务。 */
   taskId: string;
 }
 
@@ -224,11 +191,9 @@ export interface AssembleTaskPacketInput {
   topicMemberBooks?: Record<string, string[]>;
   /** 显式 book_only 等政策决策由接线层给出，本模块不推断 */
   policy?: Pick<AgentToolPolicy, 'webAllowed'>;
-  /** 大纲上下文（接线层读好传入）；不给即本轮没有研究主题 */
-  outline?: AgentOutlineContext;
   researchSessionId: string;
   conversationId: string;
-  /** 本轮任务 id；缺省即空串（Lab 观测壳与部分单测没有真任务） */
+  /** 本轮任务 id；缺省即空串（部分单测没有真任务） */
   taskId?: string;
 }
 
@@ -340,17 +305,10 @@ export function assembleTaskPacket(input: AssembleTaskPacketInput): FrozenTaskPa
       // 同 multiBook：政策位由沙箱派生，不由调用方声明。没有可导入的东西却把工具摆出去，
       // 模型只能凭空编一个来源，而那正是 import_denied 要拦的事——不如不给
       importAllowed: !isImportGrantEmpty(importGrant),
-      // 同上：有没有目标研究主题决定这两件工具有没有作用对象。纯书 / 书架页会话给了
-      // read_outline，模型只能编一个 topicId 出来
-      outlineAllowed: Boolean(input.outline?.topicId),
-      // 提炼轮的判据就是「点击入口冻结了提炼载荷」，与 agentDriver 记 extractionTask 同源。
-      // 它只切 prompt 里那段工作流的详略，工具下发仍看 outlineAllowed
-      extractionTurn: Boolean(input.outline?.extraction),
     },
     importGrant,
     searchableBookIds: allowedBookIds,
     bookTitles,
-    ...(input.outline?.topicId ? { outline: input.outline } : {}),
     researchSessionId: input.researchSessionId,
     conversationId: input.conversationId,
     taskId: input.taskId ?? '',

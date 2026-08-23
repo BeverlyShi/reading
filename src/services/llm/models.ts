@@ -57,10 +57,8 @@ export type LlmTaskName =
                        // 第三步：套模板短输出，flash 足够，靠 DeepSeek 前缀缓存控成本）
   | 'evalJudge'       // 覆盖集评测判官（investmentCoverageJudge，A4：判分独立于生产链路，
                        // 上 pro 档换取判分与人工判断的一致性，不随生产链路的降档决策联动）
-  | 'agentLab'        // dev-only Agent Lab 可观测 demo（AgentLabPage）：验证 flash 驱动
-                       // 真 agent 循环（模型自主发 tool_use）的能力，不接生产链路
   | 'agentResearch';  // Agent V2 生产 agent 循环（agentV2/agent/agentDriver）：检索与成文
-                       // 合并成一次循环，逐轮流式；档位与 agentLab 一致（flash）
+                       // 合并成一次循环，逐轮流式（flash）
 
 export interface TaskModel {
   provider: 'deepseek';
@@ -97,7 +95,6 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   transcriptClean: { provider: 'deepseek', model: FLASH },
   chunkContext:    { provider: 'deepseek', model: FLASH },
   evalJudge:       { provider: 'deepseek', model: PRO },
-  agentLab:        { provider: 'deepseek', model: FLASH },
   agentResearch:   { provider: 'deepseek', model: FLASH },
 };
 

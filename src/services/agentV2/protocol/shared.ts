@@ -103,23 +103,6 @@ export interface AgentFocus {
   openBook?: RefLabel;
 }
 
-/**
- * 点击「提炼到画布」时冻结的提炼载荷（大纲 2.0 · PRD 13.3 点击入口）。
- *
- * 点击行为本身就是明确意图，不必再调模型判断「用户是不是想提炼」，所以目标主题与消息范围
- * 在任务创建那一刻就定死，随 request JSON 落库（同 focus 先例，无需 DB 迁移）。
- * 对话入口**没有**这个载荷：那条路上「这句话是不是提炼请求」要到模型读完才知道，
- * 时序上冻不住，范围由模型在循环内自己圈（见 PRD 13.3）。
- */
-export interface AgentExtraction {
-  /** 目标研究主题（projects.id）。 */
-  topicId: string;
-  /** 要提炼的消息 id（用户点的那条回答，通常连同它的提问）。 */
-  sourceMessageIds: string[];
-  /** 用户在入口处补充的要求（可选，如「只要方法论那部分」）。 */
-  note?: string;
-}
-
 export interface AgentRequest {
   schemaVersion: AgentSchemaVersion;
   requestId: string;
@@ -146,11 +129,6 @@ export interface AgentRequest {
    * 随 request JSON 落库,无需 DB 迁移(同 focus 字段先例)。缺省(undefined)视为用户任务。
    */
   origin?: 'eval';
-  /**
-   * 点击「提炼到画布」冻结的提炼载荷（大纲 2.0）。随 request JSON 落库，无需 DB 迁移。
-   * 缺省 = 对话入口或普通提问，范围由模型自己圈定。
-   */
-  extraction?: AgentExtraction;
 }
 
 export interface TaskContract {

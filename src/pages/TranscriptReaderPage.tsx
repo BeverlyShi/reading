@@ -9,7 +9,7 @@ import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'r
 import type { Ref } from 'react';
 import type { ReaderShell } from '@/types/reader';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
-import { X, FileVideo, AlertTriangle, Sparkles, Maximize2, Minimize2, PanelLeft } from 'lucide-react';
+import { X, FileVideo, AlertTriangle, Maximize2, Minimize2, PanelLeft } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useBookStore } from '@/stores/bookStore';
 import { useTranslationStore } from '@/stores/translationStore';
@@ -42,15 +42,12 @@ export interface TranscriptReaderHandle {
 export function TranscriptReaderPage({
   bookId,
   shell,
-  onExtractBlock,
   initialSeekMs,
   ref,
 }: {
   bookId: string;
   /** 阅读栏外壳能力（形态 / 放大 / 拖窗把手 / 关闭）：状态在画布主壳那边 */
   shell: ReaderShell;
-  /** BEV-218①：把一个时间块提炼到画布（由工作台承载，单书阅读器/全屏可不传） */
-  onExtractBlock?: (block: TranscriptBlock) => void;
   /** BEV-250：挂载时跳到的时刻（毫秒，「看原文·进原书这一处」）。优先于上次播放位置；空 = 沿用上次。 */
   initialSeekMs?: number | null;
   /** BEV-218④：命令式跳播句柄（React 19 ref prop；工作台 AI 引用点句跳播用） */
@@ -376,17 +373,6 @@ export function TranscriptReaderPage({
                 >
                   {formatTimecode(b.startMs)}
                 </button>
-                {/* BEV-218①：提炼到画布（hover 出现，由工作台承载） */}
-                {onExtractBlock && (
-                  <button
-                    onClick={e => { e.stopPropagation(); onExtractBlock(b); }}
-                    title="提炼到画布"
-                    className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-md bg-background/80 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground opacity-0 shadow-sm transition-opacity hover:text-progress group-hover:opacity-100"
-                  >
-                    <Sparkles className="h-3 w-3" />
-                    提炼
-                  </button>
-                )}
                 <p className="font-serif text-[16.5px] leading-[1.95] text-foreground">{b.text}</p>
               </div>
             ))}

@@ -10,7 +10,7 @@ import {
 } from '@/services/aiChatService';
 import type { WebCitation } from '@/services/citationLocator';
 import { sendMessageV2 } from '@/services/agentV2/appEntry';
-import type { AgentExtraction, ImportedBookCard, OutlineChangeCard } from '@/services/agentV2/protocol';
+import type { ImportedBookCard, OutlineChangeCard } from '@/services/agentV2/protocol';
 import { useActiveSessionId } from '@/hooks/useActiveSessionId';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { environmentLabel } from '../chatUtils';
@@ -80,9 +80,7 @@ export function useChatStream(deps: {
   // 落库 user turn 并写进 request.userMessageId（探测环据此过滤 recentTurns 里的当前问题）；
   // 「重新回答」复用上一轮的同一对 user/assistant id，配合 saveMessage 按 id upsert，
   // 避免每次重出都在 agent_messages 里新增一对消息。
-  // extraction：点击「提炼到画布」/「总结讨论」冻结的提炼载荷（大纲 2.0 · PRD 13.3）。
-  // 普通提问不给——那条路上范围由模型自己圈。
-  const runTurn = useCallback(async (assistantId: string, history: AIChatMessage[], userContent: string, userMessageId: string, extraction?: AgentExtraction) => {
+  const runTurn = useCallback(async (assistantId: string, history: AIChatMessage[], userContent: string, userMessageId: string) => {
     setIsLoading(true);
     setRunState('running');
     // 本轮归属：闭包捕获此刻的 convKey，切走后落库与回调仍指向发起会话
@@ -227,12 +225,11 @@ export function useChatStream(deps: {
     await sendMessageV2(bookCtx, history, userContent, callbacks, {
       signal: controller.signal,
       turnIds: { user: userMessageId, assistant: assistantId },
-      ...(extraction ? { extraction } : {}),
     });
   }, [convKey, bookCtx, setMessages, stickToBottomNow, onTurnStart, onTurnSettled]);
 
   // ── 正常问答发送 ──────────────────────────────────────────────────────────
-  const sendChat = useCallback(async (text: string, attachments: ChatAttachment[] = [], opts?: { extraction?: AgentExtraction }) => {
+  const sendChat = useCallback(async (text: string, attachments: ChatAttachment[] = []) => {
     if (isSendingRef.current) return;
     isSendingRef.current = true;
 
@@ -271,7 +268,7 @@ export function useChatStream(deps: {
 
     // 发送前的 history 不含刚加的 userMsg（V2 记忆由仓库层加载，history 仅保留签名兼容）
     const historySnapshot = await loadHistory(convKey);
-    await runTurn(assistantId, historySnapshot, userMsg.content, userMsg.id, opts?.extraction);
+    await runTurn(assistantId, historySnapshot, userMsg.content, userMsg.id);
   }, [contextText, convKey, setMessages, stickToBottomNow, runTurn]);
 
   // ── 软停止：截停当前进行中的一轮 ─────────────────────────────────────────

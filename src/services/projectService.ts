@@ -1,11 +1,10 @@
 /**
  * projectService.ts — 学习项目（projects）落库层（BEV-176 / B-2）
  *
- * 负责 projects / project_books 的读写与「项目层产出」统计。
+ * 负责 projects / project_books 的读写。
  * 沿用项目惯例：前端通过 @tauri-apps/plugin-sql 直接读写，isTauri() 守卫。
  *
- * 数据模型来自 A（BEV-157，v20）：projects / project_books / canvas_* 锚点 book XOR project；
- * 软删列 is_deleted（projects 的 is_deleted 由本期 v21 追加）。
+ * 数据模型来自 A（BEV-157，v20）：projects / project_books；软删列 is_deleted。
  *
  * BEV-194：「主题即研究」概念合并后，「项目」对用户不可见、projects 仅作画布幕后载体；
  * 项目级解散/撤销（dissolve/restore）下线，主题删除时由 Rust delete_topic_with_degrade 一并清理。
@@ -21,33 +20,12 @@ type DbLike = Awaited<ReturnType<typeof getDb>>;
 /** 研究型（挂主题，有来源书）/ 空项目（自顶向下，无主题） */
 export type ProjectKind = 'research' | 'empty';
 
-/** 项目层产出统计（卡片副标题 + 影响预览共用） */
-export interface ProjectStats {
-  /** N 来源：成员书数 */
-  sourceCount: number;
-  /** M 节点：项目全景里的 live 节点总数（成员书 live ∪ project 锚，减 override），与 loadProjectScope 口径一致 */
-  nodeCount: number;
-  /** K 归纳：project 锚 AI 节点（住综合区） */
-  synthCount: number;
-  /** 手建/派生：project 锚 user 节点（含双击改过断 live 的派生副本） */
-  userNodeCount: number;
-  /** 跨书连线：project 锚边 */
-  crossEdgeCount: number;
-  /** 领地/综合区：project 锚簇 */
-  territoryCount: number;
-  /** 空项目「未接地」：project 锚、无书溯源的发散节点（MVP 口径，G 后续校准） */
-  ungrounded: number;
-  /** 空项目「已接地」：MVP 暂记 0，待 G（BEV-163）接地流程落地后校准 */
-  grounded: number;
-}
-
 export interface ProjectSummary {
   id: string;
   name: string;
   kind: ProjectKind;
   sourceTopicId: string | null;
   sourceBookIds: string[];
-  stats: ProjectStats;
   /** 大纲乐观并发版本号（大纲 2.0 / v78）：Agent 按它提交计划，对不上整批驳回。 */
   outlineVersion: number;
 }
@@ -79,48 +57,9 @@ async function execWithRetry(db: DbLike, sql: string, params: unknown[], retries
   }
 }
 
-async function count(db: DbLike, sql: string, params: unknown[]): Promise<number> {
-  const rows = await db.select<Array<{ n: number }>>(sql, params);
-  return rows[0]?.n ?? 0;
-}
-
-// M 节点纳入判定（BEV-160 决策2）：project 锚 OR（成员书 且 被策展纳入）的节点。
-// 与 loadProjectScope 的 node 过滤完全一致（成员关系 AND 纳入），避免「卡片计数」与「全景实际可见」漂移。
-const INCLUDED_NODE_FILTER =
-  `(project_id = ? OR (book_id IN (SELECT book_id FROM project_books WHERE project_id = ?)
-      AND id IN (SELECT target_id FROM project_node_inclusions WHERE project_id = ? AND target_kind = 'node')))`;
-
-// ── 统计 ──────────────────────────────────────────────────────────────────────
-
-/** 项目层产出统计。全部 is_deleted=0 过滤。 */
-export async function getProjectStats(projectId: string): Promise<ProjectStats> {
-  const empty: ProjectStats = {
-    sourceCount: 0, nodeCount: 0, synthCount: 0, userNodeCount: 0,
-    crossEdgeCount: 0, territoryCount: 0, ungrounded: 0, grounded: 0,
-  };
-  if (!isTauri()) return empty;
-  const db = await getDb();
-  const [sourceCount, nodeCount, synthCount, userNodeCount, crossEdgeCount, territoryCount, ungrounded] =
-    await Promise.all([
-      count(db, 'SELECT COUNT(*) AS n FROM project_books WHERE project_id = ?', [projectId]),
-      // M 节点：与 loadProjectScope 的 node 过滤同口径（project 锚 ∪（成员 且 纳入），减 override）
-      count(db,
-        `SELECT COUNT(*) AS n FROM canvas_nodes WHERE is_deleted = 0 AND node_type != 'content' AND ${INCLUDED_NODE_FILTER}
-           AND id NOT IN (SELECT original_node_id FROM project_node_overrides WHERE project_id = ?)`,
-        [projectId, projectId, projectId, projectId]),
-      count(db, `SELECT COUNT(*) AS n FROM canvas_nodes WHERE is_deleted = 0 AND project_id = ? AND node_source = 'ai'`, [projectId]),
-      count(db, `SELECT COUNT(*) AS n FROM canvas_nodes WHERE is_deleted = 0 AND node_type != 'content' AND project_id = ? AND node_source = 'user'`, [projectId]),
-      count(db, 'SELECT COUNT(*) AS n FROM canvas_edges WHERE is_deleted = 0 AND project_id = ?', [projectId]),
-      count(db, 'SELECT COUNT(*) AS n FROM canvas_clusters WHERE is_deleted = 0 AND project_id = ?', [projectId]),
-      // 未接地（空项目卡）：project 锚、无书溯源的节点（MVP 口径）
-      count(db, `SELECT COUNT(*) AS n FROM canvas_nodes WHERE is_deleted = 0 AND node_type != 'content' AND project_id = ? AND derived_from_node_id IS NULL AND node_source = 'user'`, [projectId]),
-    ]);
-  return { sourceCount, nodeCount, synthCount, userNodeCount, crossEdgeCount, territoryCount, ungrounded, grounded: 0 };
-}
-
 // ── 列表 ──────────────────────────────────────────────────────────────────────
 
-/** 活项目列表（is_deleted=0）+ 每项统计。kind 由 source_topic_id 推导：挂主题=研究型。 */
+/** 活项目列表（is_deleted=0）。kind 由成员书推导：有来源书=研究型。 */
 export async function listProjects(): Promise<ProjectSummary[]> {
   if (!isTauri()) return [];
   const db = await getDb();
@@ -129,7 +68,6 @@ export async function listProjects(): Promise<ProjectSummary[]> {
   );
   return Promise.all(rows.map(async row => {
     const sourceBookIds = await getProjectBookIds(row.id);
-    const stats = await getProjectStats(row.id);
     return {
       id: row.id,
       name: row.name,
@@ -137,7 +75,6 @@ export async function listProjects(): Promise<ProjectSummary[]> {
       kind: (sourceBookIds.length > 0 ? 'research' : 'empty') as ProjectKind,
       sourceTopicId: row.source_topic_id,
       sourceBookIds,
-      stats,
       outlineVersion: row.outline_version ?? 0,
     };
   }));
@@ -145,8 +82,7 @@ export async function listProjects(): Promise<ProjectSummary[]> {
 
 /**
  * 活项目的 id + 名，一条 SELECT（agentV2 范围解析的取值域用）。
- * 不走 listProjects：那份每个项目还要跑七条 COUNT 凑统计，而这里只需要认出「有哪些主题、
- * 它们叫什么」，统计一个字都用不上——那是提问热路径上纯白烧的扇出。
+ * 不走 listProjects：那份还要逐项目查成员书，而这里只需要认出「有哪些主题、它们叫什么」。
  */
 export async function listProjectRefs(): Promise<Array<{ id: string; name: string }>> {
   if (!isTauri()) return [];
@@ -187,14 +123,12 @@ export async function getProject(projectId: string): Promise<ProjectSummary | nu
   if (rows.length === 0) return null;
   const row = rows[0];
   const sourceBookIds = await getProjectBookIds(row.id);
-  const stats = await getProjectStats(row.id);
   return {
     id: row.id,
     name: row.name,
     kind: sourceBookIds.length > 0 ? 'research' : 'empty',
     sourceTopicId: row.source_topic_id,
     sourceBookIds,
-    stats,
     outlineVersion: row.outline_version ?? 0,
   };
 }
@@ -239,8 +173,6 @@ export async function createProjectFromBook(bookId: string, bookTitle: string): 
     'INSERT OR IGNORE INTO project_books (project_id, book_id, added_at) VALUES (?, ?, ?)',
     [id, bookId, now],
   );
-  // 注：节点不在此自动导入。进项目默认空画布、手动「导入书籍节点」（BEV-160 评审 2026-06-10 改）。
-  // 自底向上「展开研究」要把当前这本带进来，由调用方（ReaderPage.handleJoinProject）显式 includeAllOfBook。
   return { id, name, created: true };
 }
 
@@ -303,13 +235,11 @@ export async function promoteTopicToProject(topicId: string): Promise<PromoteRes
       'INSERT OR IGNORE INTO project_books (project_id, book_id, added_at) VALUES (?, ?, ?)',
       [id, b.id, now],
     );
-    // 不自动导入节点：主题升级后画布默认空白，由用户在画布「导入书籍节点」逐本整本导入
-    // （BEV-160 评审 2026-06-10：进项目空画布起步）。成员关系仍灌入（决定可导入候选 + 接地）。
   }
   return { id, name, created: true };
 }
 
-// ── 成员书 / 策展纳入（BEV-160 / D · 决策2）─────────────────────────────────────────
+// ── 成员书 ────────────────────────────────────────────────────────────────────
 
 /** 把一本书加入项目成员层（加书弹窗选定后）。幂等。 */
 export async function addSourceBook(projectId: string, bookId: string): Promise<void> {
@@ -322,80 +252,3 @@ export async function addSourceBook(projectId: string, bookId: string): Promise<
   );
 }
 
-/** 已导入（有纳入记录）的书 id 列表——「导入书籍节点」按钮的候选过滤 + 全导入置灰判定用。 */
-export async function listImportedBookIds(projectId: string): Promise<string[]> {
-  if (!isTauri()) return [];
-  const db = await getDb();
-  const rows = await db.select<Array<{ book_id: string }>>(
-    'SELECT DISTINCT book_id FROM project_node_inclusions WHERE project_id = ?',
-    [projectId],
-  );
-  return rows.map(r => r.book_id);
-}
-
-/** 整张纳入一本书的所有 live 节点 + 簇（导入书籍节点 / 展开研究带入当前书用）。 */
-export async function includeAllOfBook(projectId: string, bookId: string): Promise<void> {
-  if (!isTauri()) return;
-  const db = await getDb();
-  const now = Date.now();
-  await execWithRetry(
-    db,
-    `INSERT OR IGNORE INTO project_node_inclusions (project_id, book_id, target_kind, target_id, added_at)
-       SELECT ?, book_id, 'node', id, ? FROM canvas_nodes WHERE book_id = ? AND is_deleted = 0`,
-    [projectId, now, bookId],
-  );
-  await execWithRetry(
-    db,
-    `INSERT OR IGNORE INTO project_node_inclusions (project_id, book_id, target_kind, target_id, added_at)
-       SELECT ?, book_id, 'cluster', id, ? FROM canvas_clusters WHERE book_id = ? AND is_deleted = 0`,
-    [projectId, now, bookId],
-  );
-}
-
-/**
- * 框选加入（AC1）：把用户在某书画布框选的节点/簇纳入项目全景，并保持簇完整性——
- *   选了簇 → 连带其 live 子节点；选了带簇的节点 → 连带其簇（保证全景里有父容器渲染）。
- */
-export async function includeNodes(
-  projectId: string,
-  bookId: string,
-  picks: { nodeIds: string[]; clusterIds: string[] },
-): Promise<void> {
-  if (!isTauri()) return;
-  const db = await getDb();
-  const now = Date.now();
-  const nodeIds = new Set(picks.nodeIds);
-  const clusterIds = new Set(picks.clusterIds);
-
-  if (clusterIds.size) {
-    const ph = [...clusterIds].map(() => '?').join(',');
-    const children = await db.select<Array<{ id: string }>>(
-      `SELECT id FROM canvas_nodes WHERE is_deleted = 0 AND cluster_id IN (${ph})`, [...clusterIds],
-    );
-    children.forEach(r => nodeIds.add(r.id));
-  }
-  if (nodeIds.size) {
-    const ph = [...nodeIds].map(() => '?').join(',');
-    const parents = await db.select<Array<{ cluster_id: string | null }>>(
-      `SELECT DISTINCT cluster_id FROM canvas_nodes WHERE id IN (${ph}) AND cluster_id IS NOT NULL`, [...nodeIds],
-    );
-    parents.forEach(r => { if (r.cluster_id) clusterIds.add(r.cluster_id); });
-  }
-
-  for (const id of nodeIds) {
-    await execWithRetry(
-      db,
-      `INSERT OR IGNORE INTO project_node_inclusions (project_id, book_id, target_kind, target_id, added_at)
-         VALUES (?, ?, 'node', ?, ?)`,
-      [projectId, bookId, id, now],
-    );
-  }
-  for (const id of clusterIds) {
-    await execWithRetry(
-      db,
-      `INSERT OR IGNORE INTO project_node_inclusions (project_id, book_id, target_kind, target_id, added_at)
-         VALUES (?, ?, 'cluster', ?, ?)`,
-      [projectId, bookId, id, now],
-    );
-  }
-}

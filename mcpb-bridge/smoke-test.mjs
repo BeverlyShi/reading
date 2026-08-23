@@ -28,50 +28,28 @@ function fakeFetch(handler) {
   return { impl, calls };
 }
 
-test('工具清单与 app 侧的七件工具一致', () => {
+test('工具清单与 app 侧的四件工具一致', () => {
   assert.deepEqual(TOOLS.map(t => t.name), [
     'list_books',
     'search_library',
     'read_excerpts',
-    'read_outline',
     'import_article',
-    'distill_to_canvas',
-    'write_article',
   ]);
-  // 必填参数不能漏：app 侧缺 query / book_id / topic_id / url / items 会直接报错
+  // 必填参数不能漏：app 侧缺 query / book_id / url 会直接报错
   const required = Object.fromEntries(TOOLS.map(t => [t.name, t.inputSchema.required ?? []]));
   assert.deepEqual(required.search_library, ['query']);
   assert.deepEqual(required.read_excerpts, ['book_id']);
-  assert.deepEqual(required.read_outline, ['topic_id']);
   assert.deepEqual(required.list_books, []);
   assert.deepEqual(required.import_article, ['url']);
-  assert.deepEqual(required.distill_to_canvas, ['topic_id', 'items']);
-  assert.deepEqual(required.write_article, ['topic_id']);
 });
 
-test('写入工具的入参形状：items 的 statement 必填、write_article 的可选项齐全', () => {
-  const byName = Object.fromEntries(TOOLS.map(t => [t.name, t.inputSchema]));
-  const item = byName.distill_to_canvas.properties.items.items;
-  assert.deepEqual(item.required, ['statement']);
-  assert.deepEqual(item.properties.excerpt.required, ['text']);
-  assert.ok('source_book_id' in item.properties.excerpt.properties);
-  // 上限 20 条与 app 侧 DISTILL_ITEMS_MAX 一致，写在描述里给模型看
-  assert.match(byName.distill_to_canvas.properties.items.description, /20/);
-  assert.deepEqual(
-    Object.keys(byName.write_article.properties),
-    ['topic_id', 'island_id', 'instructions'],
-  );
-  // 三件写入工具都要在描述里点明会写数据，否则模型会当成只读工具随手调
-  for (const name of ['import_article', 'distill_to_canvas', 'write_article']) {
-    assert.match(TOOLS.find(t => t.name === name).description, /写入/);
-  }
+test('唯一的写入工具在描述里点明会写数据，否则模型会当成只读工具随手调', () => {
+  assert.match(TOOLS.find(t => t.name === 'import_article').description, /写入/);
 });
 
 test('调用超时按工具分档，各档比 Rust 侧多 20 秒', () => {
   assert.equal(callTimeoutMs('import_article'), 320_000);
-  assert.equal(callTimeoutMs('write_article'), 620_000);
   assert.equal(callTimeoutMs('list_books'), 130_000);
-  assert.equal(callTimeoutMs('distill_to_canvas'), 130_000);
   assert.equal(callTimeoutMs('未知工具'), 130_000);
 });
 
@@ -83,10 +61,6 @@ test('超时错误里报的是这件工具那一档的秒数', async () => {
   });
 
   const bridge = createBridge({ token: 'tk', fetchImpl: impl });
-  await assert.rejects(
-    () => bridge.call('write_article', { topic_id: 't1' }),
-    e => e instanceof BridgeError && e.message.includes('超过 620 秒'),
-  );
   await assert.rejects(
     () => bridge.call('import_article', { url: 'https://example.com' }),
     e => e instanceof BridgeError && e.message.includes('超过 320 秒'),

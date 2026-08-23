@@ -31,9 +31,6 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(120);
 /// 导入文章：解析 + 抓正文 + AI 归类 + 建索引，一篇长文几分钟是常态。
 const IMPORT_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// 生成文章：取材 + 一次长文流式生成，整纲范围十分钟才写完并不稀奇。
-const WRITE_ARTICLE_TIMEOUT: Duration = Duration::from_secs(600);
-
 /// 前端执行完一件工具后回传的结局（ok=false 时 error 是给模型看的一句话）
 pub struct ToolReply {
     pub ok: bool,
@@ -77,7 +74,6 @@ fn resolve_pending(id: u64, reply: ToolReply) -> bool {
 fn call_timeout(tool: &str) -> Duration {
     match tool {
         "import_article" => IMPORT_TIMEOUT,
-        "write_article" => WRITE_ARTICLE_TIMEOUT,
         _ => CALL_TIMEOUT,
     }
 }
@@ -266,12 +262,11 @@ mod tests {
 
     #[test]
     fn timeout_is_per_tool() {
-        // 只读四件维持 120 秒；两件慢写工具各自放宽，其余（含落卡）走默认档
+        // 只读三件维持 120 秒；唯一的慢写工具放宽到 300 秒，其余走默认档
         assert_eq!(call_timeout("list_books"), CALL_TIMEOUT);
-        assert_eq!(call_timeout("read_outline"), CALL_TIMEOUT);
-        assert_eq!(call_timeout("distill_to_canvas"), CALL_TIMEOUT);
+        assert_eq!(call_timeout("search_library"), CALL_TIMEOUT);
+        assert_eq!(call_timeout("read_excerpts"), CALL_TIMEOUT);
         assert_eq!(call_timeout("import_article"), Duration::from_secs(300));
-        assert_eq!(call_timeout("write_article"), Duration::from_secs(600));
     }
 
     #[test]

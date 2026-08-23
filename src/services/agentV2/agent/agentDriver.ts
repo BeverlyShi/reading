@@ -180,7 +180,7 @@ export async function runAgentLoop(
   const limits = deps.limits ?? DEFAULT_AGENT_LIMITS;
   const now = deps.now ?? (() => Date.now());
   // 点击「提炼到画布」入口冻结了提炼载荷：护栏据此在预算见底时给提交计划留最后一次机会
-  const guards = createAgentGuards(limits, { extractionTask: !!packet.outline?.extraction });
+  const guards = createAgentGuards(limits);
 
   // 起始上下文与工具清单一次编译成型，驱动器自己不拼任何一段（方案 §4.4）
   const compiled = await compileAgentContext({
