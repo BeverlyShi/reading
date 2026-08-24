@@ -5,9 +5,9 @@
  * 工具真正的执行落在这里：按工具名分发 → 复用 agent 那几件工具的取数链路 → 把结果
  * invoke 回 Rust（`mcp_tool_result`），由 Rust 写回 HTTP 应答。
  *
- * 四件只读工具的**语义层已迁到 `@reading/core/tools`**（无头 MCP 与 app 共用同一份实现，
- * 见 packages/mcp）；本文件只剩三件事：生产取数依赖（Tauri 链路）、唯一的写工具
- * import_article、以及回执回传给 Rust。
+ * 工具的**语义层已迁到 `@reading/core/tools`**（无头 MCP 与 app 共用同一份实现，
+ * 见 packages/mcp）；本文件只剩三件事：生产取数依赖（Tauri 链路）、写工具 import_article
+ * 的实现、以及回执回传给 Rust。
  *
  * 两条纪律不变：
  *  1. **取数一律复用既有链路**（find_books 的 matchBooks、search_book 的 searchBooks、
@@ -15,9 +15,10 @@
  *  2. **出参是给 Claude 看的纯数据**：字段名语义化、单条正文截断、条数有上限，
  *     不返回 app 内部对象（CardDoc / NormalizedSearchResult 那些字段它读不懂也用不上）。
  *
- * 四件只读工具不改书库、不改画布（book → project 的翻译也只查不建，不会替用户建项目）；
- * 唯一的写工具 import_article 也不自己实现，走 chatImportService.importToBookshelf——
- * app 内 agent 调的就是这条链路，MCP 这一侧只做「id 翻译 + 参数归一 + 出参精简」。
+ * 只读工具不改书库、不改画布（book → project 的翻译也只查不建，不会替用户建项目）；
+ * 两件写工具也都不自己实现：import_article 走 chatImportService.importToBookshelf，
+ * revise_outline 走 core 命令层的 writeOutlineRevision + 画布投影钩子——
+ * app 内既有的链路是什么，MCP 这一侧就用什么，只做「id 翻译 + 参数归一 + 出参精简」。
  */
 
 import { invoke } from '@tauri-apps/api/core';
@@ -28,9 +29,12 @@ import {
   asString,
   browseLibrary,
   readExcerpts,
+  readOutline,
   readSourceContext,
   requiredArg,
+  reviseOutline,
   searchLibrary,
+  type McpOutlineWriteDeps,
   type McpToolDeps as CoreMcpToolDeps,
   type McpToolReply,
 } from '@reading/core/tools';
@@ -47,7 +51,7 @@ export const MCP_TOOLS = CORE_MCP_TOOLS;
  * 一次工具调用的执行依赖：core 那份（三件只读工具的取数）+ app 独有的导入与回执。
  * 生产接线见 productionMcpToolDeps，单测一律自己传桩。
  */
-export interface McpToolDeps extends CoreMcpToolDeps {
+export interface McpToolDeps extends CoreMcpToolDeps, McpOutlineWriteDeps {
   /** 导入书架的编排层（解析 → 归类 → 超时转后台 → 建索引），同 agent 的 import_to_bookshelf */
   importToBookshelf: (sources: ChatImportSource[]) => Promise<ChatImportOutcome[]>;
   /** 把结局回传给 Rust，由它写回 HTTP 应答 */
@@ -70,6 +74,23 @@ export const productionMcpToolDeps: McpToolDeps = {
     (await import('./agentV2/research/tools/searchBooks')).searchBooks(input),
   loadCardDocs: async scope => (await import('./canvas/cardDocs')).listCardDocs(scope),
   findBookBySourceUrl: async url => (await import('./bookService')).findBookBySourceUrl(url),
+  // 大纲读写走 core 的命令层（校验与落库只有那一份实现）；这里给的是 app 自己的 db 连接，
+  // 于是 add material 的 chunk_id 出处由命令层现查《书名》· 章节。author 定死 'agent'——
+  // 这条路径只有 MCP 会走，用户手动编辑将来走另一个入口。
+  readOutline: async topicId =>
+    (await import('@reading/core/commands/outline')).readOutlineTree(
+      await (await import('./db')).getDb(),
+      topicId,
+    ),
+  writeOutline: async (topicId, ops, note) =>
+    (await import('@reading/core/commands/outline')).writeOutlineRevision(
+      await (await import('./db')).getDb(),
+      topicId,
+      ops,
+      note,
+      'agent',
+    ),
+  projectOutline: async topicId => (await import('./outline/projectionHook')).projectOutline(topicId),
   importToBookshelf: async sources =>
     (await import('./chatImportService')).importToBookshelf(sources),
   reportResult: async reply => {
@@ -82,7 +103,7 @@ export const productionMcpToolDeps: McpToolDeps = {
   },
 };
 
-// ── 一件写入工具 ───────────────────────────────────────────────────────────
+// ── 导入文章（另一件写入工具 revise_outline 的语义层在 core，这里只接依赖） ──────
 
 /**
  * 按 URL 导入一篇文章 / 一期播客进书库。编排全在 chatImportService（解析、AI 归类、8 秒超时
@@ -179,7 +200,11 @@ export async function executeMcpTool(
     case 'search_library': return searchLibrary(args, deps);
     case 'read_source_context': return readSourceContext(args, deps);
     case 'read_excerpts': return readExcerpts(args, deps);
+    case 'read_outline': return readOutline(args, deps);
     case 'import_article': return importArticle(args, deps);
+    // 大纲写入只在这一侧执行：无头 MCP 把 revise_outline 转发过来（appBridge），
+    // 写完由工具层调投影钩子把画布重渲——画布对外部改库不响应
+    case 'revise_outline': return reviseOutline(args, deps);
     default:
       throw new McpToolError(`未知工具「${tool}」，可用工具：${MCP_TOOLS.join(' / ')}。`);
   }

@@ -119,5 +119,312 @@ export const TOOLS = [
         "url"
       ]
     }
+  },
+  {
+    "name": "read_outline",
+    "description": "读一个主题现在的大纲：议题 / 观点 / 材料三层结构、每个节点的 id 与属性、观点之间的链接、最新版本信息。纯查表，不做检索，也不改任何东西。\n\n**大纲是什么**\n\n一个主题至多一份大纲，它是这个主题「已经想明白的东西」的唯一事实来源；画布上的分区与卡片只是它的投影，由 app 自动渲染，不需要你摆位置。三层定死，宁浅勿深：\n\n- 一级 **议题**（issue）：短语，圈定讨论范围，本身不主张任何事（如「衰退的成因」）。\n- 二级 **观点**（claim）：完整陈述句，可被证实或推翻（如「本轮衰退主因在需求侧」）。可带**内容体** `body`（长篇展开的正文）与**确信度**。\n- 三级 **材料**（material）：证据（原文引文、数据、整理出来的对比），必须带出处。\n\n层级由父节点决定，没有「层级」这个字段：挂根下就是议题，挂议题下就是观点，挂观点下就是材料，材料下面不能再挂东西。\n\n**什么时候用**\n\n- **每次修订之前必读**：不看现状就改，你会重复已有的议题、把该挪的节点又建一遍，或者引用一个不存在的 id。\n- 用户问「这个主题我们整理到哪儿了」「都有哪些观点」「哪些还存疑」「这个说法的依据是什么」。\n- 想知道某个观点底下挂着哪些材料、哪两个观点被标了冲突。\n\n**什么时候不要用**：想在书的正文里找答案时——那是 search_library 的活；大纲只装已经整理进来的东西。\n\n**参数**\n\n- `topic_id`（必填）：**原样**抄自 browse_library 的主题总览。不是 book_id，也不能自己拼。\n\n**返回**\n\n- `topic` / `topic_id` —— 这份大纲属于哪个主题。\n- `version` —— 最新版本：`seq`（版本号）、`note`（那一版的人话说明）、`author`（`agent` = 你改的 / `user` = 用户改的 / `rollback` = 一次回滚）。\n- `counts` —— 议题 / 观点 / 材料 / 链接各有多少，一眼看出这份大纲的规模。\n- `outline` —— 嵌套的三层结构。**每个节点都带 `node_id`**：修订时引用节点靠的就是它，原样抄给 revise_outline，不要自己编。\n  - 议题：`node_id` / `text` / `attrs`（投影属性，其中 `attrs.template` 是这个议题在画布上用哪个模板）/ `claims`。\n  - 观点：`node_id` / `text` / `confidence` / `body`（内容体，没写就没有这个字段）/ `attrs` / `materials`。\n  - 材料：`node_id` / `text`（引文快照）/ `source_label`（人话出处）/ `source_chunk_id`（有它说明这条材料锚在库内原文上，用户点得回原文；没有则是自由文本出处）。\n- `confidence` 三态，照字面理解：`confirmed` 已证实 / `doubtful` 存疑 / `pending` 待查（新建的观点默认待查）。\n- `links` —— 观点之间的链接，每条带两端的 `a_node_id` / `b_node_id`（附上两端文本便于阅读）、`kind`（`conflict` 冲突 / `contrast` 对比）与 `note`。\n\n主题还没有大纲时，`outline` 是空数组并附一句说明——那不是错误，用 revise_outline 从零建起来即可（第一条 op 就是往根下加议题）。\n\n**和别的工具怎么衔接**\n\nbrowse_library 拿到 `topic_id` → read_outline 看现状 → search_library / read_source_context 找证据（材料的库内锚就是 search_library 命中里的 `chunk_id`）→ revise_outline 提交这一轮修订。改大纲**只有** revise_outline 一个入口，本工具只读。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "topic_id": {
+          "type": "string",
+          "description": "主题 id，原样抄自 browse_library 的主题总览"
+        }
+      },
+      "required": [
+        "topic_id"
+      ]
+    }
+  },
+  {
+    "name": "revise_outline",
+    "description": "修订一个主题的大纲：提交一串原语 + 一句人话说明 = 一个版本。**会真实写入用户的数据**，且直接生效（不做逐条预览确认，安全感来自版本历史与整版回滚）。写完 app 会把大纲重新投影到画布，渲染不是一件工具，不用再调别的东西。\n\n**动手之前（三条纪律）**\n\n1. **先 read_outline 看现状。** 节点 id 全在那儿；凭空编 id 一定失败，不看现状就改一定会重复建东西。\n2. **增量修订，不要推倒重来。** 能挪（`move`）、能改（`update`）、能合并（`merge`）就不要删了重建。`remove` 会连整棵子树一起带走，别拿它当「重写」的第一步。\n3. **议题必须互斥。** 新东西优先挂进已有议题；发现两个议题讲的是一回事，用 `merge` 合并；一个议题里明显装了两件事，用 `split` 拆开。议题重叠不靠画布补救，就靠你在这里维护。\n\n**材料分流：讨论产出往哪儿放**\n\n大纲总结的是人机讨论的成果，所以先分清这一句话是什么，再决定它落在哪一层：\n\n| 讨论里产出的东西 | 放哪儿 |\n|---|---|\n| 结论、判断（本身是完整陈述句，能被支持或推翻） | 二级 · **观点**：`add` 到某个议题下 |\n| 对某个观点的仔细展开、长篇论述 | 那个观点的**内容体** `body`：`update` 它，**不要**新建节点 |\n| 证据性产出（引文、数据、对比计算、整理出的时间线） | 三级 · **材料**：`add` 到观点下，出处用自由文本 `label`（如「2026-08-24 与 AI 讨论中的整理」） |\n\n材料层的准入标准不是「是不是引文」，而是「**是不是支撑这个观点的、可溯源的证据**」。把聊天记录往材料层堆，证据层就废了。\n\n**参数**\n\n- `topic_id`（必填）：原样抄自 browse_library 或 read_outline。\n- `note`（必填）：一句人话说明这一版干了什么，例如「新增议题『政策工具』，挪入 3 个观点，2 条与现有观点冲突已标存疑」。它会进版本历史，用户回滚时靠它认版本——别写「更新大纲」这种废话。\n- `ops`（必填）：原语数组，**整批原子**——有一条不合法，整批都不生效，返回的中文报错会说清是第几条、错在哪。改正后把整批重发一次。\n\n**八个原语**\n\n- `add` —— `{op:'add', parent_id, text, after_id?, body?, attrs?, source?, temp_id?}`。加节点。`parent_id: null` = 加议题，挂议题下 = 观点，挂观点下 = 材料；**层级由 parent_id 推出，没有 kind 字段**。`after_id` 指定插在同层某个节点后面，缺省排末尾。材料必须带 `source`。新建观点的确信度一律是「待查」，要改用 `update`。`temp_id` 给这个还没落库的新节点起个临时名字，同一批后面的 op 就能拿它当 `parent_id` / `node_id`——一次调用里建起整棵子树靠的就是它。\n- `remove` —— `{op:'remove', node_id}`。删节点，**连同整棵子树**和它身上的链接。没有二次确认。\n- `update` —— `{op:'update', node_id, text?, body?, confidence?, attrs?}`。只改内容不动位置。`body` 与 `confidence` 只有观点能用；`attrs` 与原有的**浅合并**（只传要改的那个键）。**材料的出处锚不可改**：传 `source` / `source_label` 会直接报错，锚错了只能删掉重加（防「引文还在、出处漂移」）。\n- `move` —— `{op:'move', node_id, new_parent_id?, after_id?}`。同层调顺序，或同层换父（观点换议题、材料换观点）。**不能跨层变身**：把观点挪到根下（它会变成议题）直接报错。「观点升格为议题」是 `add` + `move` + `remove` 的组合拳。\n- `merge` —— `{op:'merge', into_node_id, from_node_id, new_text?}`。把 from 并进 into：子节点与链接归拢去重，from 消失，文本可顺手重写。只能合并**同层**的议题或观点，**材料不能合并**（两段引文合不成一段，多余的直接删）。\n- `split` —— `{op:'split', node_id, into:[{text, child_ids:[…]},{text, child_ids:[…]}]}`。拆成恰好两份，原有子节点由你分配，**不重不漏**。只能拆议题或观点；节点身上还挂着链接时要先 `unlink`（拆完该连哪一半得你说了算）。\n- `link` —— `{op:'link', a, b, kind:'conflict'|'contrast', note?}`。只能连**观点↔观点**，不能自链，同一对观点同类型只能有一条。标出冲突时顺手把两边的 `confidence` 都 `update` 成 `doubtful`。\n- `unlink` —— `{op:'unlink', a, b, kind}`。断掉一条链接。\n\n**材料的出处（两种形态，二选一）**\n\n- `source: {chunk_id: '…'}` —— 库内锚。`chunk_id` **原样抄自 search_library 的命中**（或 read_source_context 返回的那个）。出处文字（《书名》· 章节）由 app 自动生成，用户在大纲上点它能跳回原文高亮。id 抄错查不到会报错。\n- `source: {label: '…'}` —— 自由文本出处：网页链接、别处看到的话、你在这次讨论里整理出来的分析。只记录、不跳转。库外证据用它，不要为了凑一个 chunk_id 把它塞进正文。\n\n出处一旦落定就不可修改，见上面 `update` 那条。\n\n**确信度与链接**\n\n- 确信度只在观点上：`pending` 待查（默认）/ `doubtful` 存疑 / `confirmed` 已证实。找到扎实材料就升级它，遇到反证就降级它——大纲因此是一块研究进度板，而不是一堆静态笔记。\n- 链接只有 `conflict`（冲突 / 反驳）和 `contrast`（对比 / 相关）两种，且只在观点之间。**没有「支持」链接**：材料挂在观点下面本身就是支持。\n- 两个议题看着对立，是建模信号而不是链接需求：把它们重组成同一个议题下的两个对立观点（`merge` + `move`），别去连议题。\n\n**画布投影：选模板也走这件工具**\n\n一级议题 = 画布上的一个分区，用哪个模板由该议题的投影属性 `attrs.template` 决定：`{op:'update', node_id:'on_…', attrs:{template:'grid'}}`。目前先统一用 `grid`（网格，兜底模板），模板清单随后扩充。模板要额外属性时（比如时间轴要时间），同样用 `update` 把属性补到对应节点的 `attrs` 上——**缺属性就补属性，不要为了省事换模板**。\n\n**返回**\n\n`version`（这次记下的版本号）、`applied_ops`（应用了几条）、`note`、`counts`（修订后议题 / 观点 / 材料 / 链接各有多少）和一句确认。失败时返回中文原因，此时一条都没落库。\n\n**和别的工具怎么衔接**\n\nread_outline 看现状 → search_library / read_source_context 找证据并拿到 `chunk_id` → revise_outline 提交这一轮修订。修订完想确认落成了什么样，再 read_outline 一次。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "topic_id": {
+          "type": "string",
+          "description": "要修订的主题 id，原样抄自 browse_library / read_outline"
+        },
+        "note": {
+          "type": "string",
+          "description": "这一版干了什么的一句人话说明，必填；进版本历史，用户回滚时靠它认版本"
+        },
+        "ops": {
+          "type": "array",
+          "description": "这一批原语，整批原子：有一条不合法整批都不生效",
+          "items": {
+            "type": "object",
+            "description": "一条大纲原语，八选一；各字段语义见工具描述",
+            "oneOf": [
+              {
+                "type": "object",
+                "title": "add",
+                "description": "加节点：parent_id 为 null 加议题，挂议题下即观点，挂观点下即材料（层级由父推出，不传 kind）",
+                "properties": {
+                  "op": {
+                    "const": "add"
+                  },
+                  "parent_id": {
+                    "description": "父节点 id；null = 加一级议题"
+                  },
+                  "after_id": {
+                    "description": "插在同层这个节点后面；缺省即排末尾"
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "议题短语 / 观点陈述句 / 材料引文"
+                  },
+                  "body": {
+                    "type": "string",
+                    "description": "内容体正文，仅观点可带"
+                  },
+                  "attrs": {
+                    "type": "object",
+                    "description": "投影属性（议题的 template 在这里）"
+                  },
+                  "source": {
+                    "type": "object",
+                    "description": "材料的出处，必填且二选一：{chunk_id} 库内锚 / {label} 自由出处",
+                    "properties": {
+                      "chunk_id": {
+                        "type": "string",
+                        "description": "原样抄自 search_library 的命中"
+                      },
+                      "label": {
+                        "type": "string",
+                        "description": "自由文本出处，如「2026-08-24 与 AI 讨论中的整理」"
+                      }
+                    }
+                  },
+                  "temp_id": {
+                    "type": "string",
+                    "description": "给这个新节点起的临时名字，同批后续 op 可引用它"
+                  }
+                },
+                "required": [
+                  "op",
+                  "parent_id",
+                  "text"
+                ]
+              },
+              {
+                "type": "object",
+                "title": "remove",
+                "description": "删节点：连同整棵子树与它身上的链接一起删",
+                "properties": {
+                  "op": {
+                    "const": "remove"
+                  },
+                  "node_id": {
+                    "description": "节点 id（抄自 read_outline），或同批 add 起的 temp_id"
+                  }
+                },
+                "required": [
+                  "op",
+                  "node_id"
+                ]
+              },
+              {
+                "type": "object",
+                "title": "update",
+                "description": "改内容不动位置；材料的出处锚不可改（传 source 会报错）",
+                "properties": {
+                  "op": {
+                    "const": "update"
+                  },
+                  "node_id": {
+                    "description": "节点 id（抄自 read_outline），或同批 add 起的 temp_id"
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "改写后的文本"
+                  },
+                  "body": {
+                    "description": "内容体正文，仅观点；传 null 清空"
+                  },
+                  "confidence": {
+                    "type": "string",
+                    "enum": [
+                      "confirmed",
+                      "doubtful",
+                      "pending"
+                    ],
+                    "description": "确信度，仅观点"
+                  },
+                  "attrs": {
+                    "type": "object",
+                    "description": "投影属性，与原有的浅合并"
+                  }
+                },
+                "required": [
+                  "op",
+                  "node_id"
+                ]
+              },
+              {
+                "type": "object",
+                "title": "move",
+                "description": "同层调顺序或同层换父（观点换议题、材料换观点）；不能跨层变身",
+                "properties": {
+                  "op": {
+                    "const": "move"
+                  },
+                  "node_id": {
+                    "description": "节点 id（抄自 read_outline），或同批 add 起的 temp_id"
+                  },
+                  "new_parent_id": {
+                    "description": "新父节点；缺省 = 不换父"
+                  },
+                  "after_id": {
+                    "description": "排在同层这个节点后面"
+                  }
+                },
+                "required": [
+                  "op",
+                  "node_id"
+                ]
+              },
+              {
+                "type": "object",
+                "title": "merge",
+                "description": "把 from 并进 into（子节点与链接归拢去重）；仅议题 / 观点，材料不能合并",
+                "properties": {
+                  "op": {
+                    "const": "merge"
+                  },
+                  "into_node_id": {
+                    "description": "节点 id（抄自 read_outline），或同批 add 起的 temp_id"
+                  },
+                  "from_node_id": {
+                    "description": "节点 id（抄自 read_outline），或同批 add 起的 temp_id"
+                  },
+                  "new_text": {
+                    "type": "string",
+                    "description": "合并后的新文本，可选"
+                  }
+                },
+                "required": [
+                  "op",
+                  "into_node_id",
+                  "from_node_id"
+                ]
+              },
+              {
+                "type": "object",
+                "title": "split",
+                "description": "拆成恰好两份，原有子节点由发起方分配（不重不漏）；仅议题 / 观点",
+                "properties": {
+                  "op": {
+                    "const": "split"
+                  },
+                  "node_id": {
+                    "description": "节点 id（抄自 read_outline），或同批 add 起的 temp_id"
+                  },
+                  "into": {
+                    "type": "array",
+                    "description": "恰好两项",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string",
+                          "description": "拆出来这一份的文本"
+                        },
+                        "child_ids": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "分到这一份的子节点 id"
+                        }
+                      },
+                      "required": [
+                        "text",
+                        "child_ids"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "op",
+                  "node_id",
+                  "into"
+                ]
+              },
+              {
+                "type": "object",
+                "title": "link",
+                "description": "给两个观点拉一条链接（只在观点↔观点之间）",
+                "properties": {
+                  "op": {
+                    "const": "link"
+                  },
+                  "a": {
+                    "description": "节点 id（抄自 read_outline），或同批 add 起的 temp_id"
+                  },
+                  "b": {
+                    "description": "节点 id（抄自 read_outline），或同批 add 起的 temp_id"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "conflict",
+                      "contrast"
+                    ],
+                    "description": "conflict 冲突 / contrast 对比"
+                  },
+                  "note": {
+                    "type": "string",
+                    "description": "一句说明，画布上即连线标注"
+                  }
+                },
+                "required": [
+                  "op",
+                  "a",
+                  "b",
+                  "kind"
+                ]
+              },
+              {
+                "type": "object",
+                "title": "unlink",
+                "description": "断掉一条链接",
+                "properties": {
+                  "op": {
+                    "const": "unlink"
+                  },
+                  "a": {
+                    "description": "节点 id（抄自 read_outline），或同批 add 起的 temp_id"
+                  },
+                  "b": {
+                    "description": "节点 id（抄自 read_outline），或同批 add 起的 temp_id"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "conflict",
+                      "contrast"
+                    ],
+                    "description": "要断的那种链接"
+                  }
+                },
+                "required": [
+                  "op",
+                  "a",
+                  "b",
+                  "kind"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "topic_id",
+        "note",
+        "ops"
+      ]
+    }
   }
 ];
