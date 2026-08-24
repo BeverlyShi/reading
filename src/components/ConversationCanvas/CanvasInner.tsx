@@ -18,6 +18,7 @@ import {
   ReactFlow,
   useReactFlow,
   applyNodeChanges,
+  type Edge,
   type Node,
   type OnNodeDrag,
   type OnNodesChange,
@@ -30,6 +31,7 @@ import { useCanvasRegionStore } from '@/stores/canvasRegionStore';
 import { scopeKey, type CanvasScope } from '@/services/canvasService';
 import { collectSlotCards, slotOps, type Reveal } from '@/services/canvas/templateEngine';
 import { gcOrphanCardMedia } from '@/services/canvas/cardMedia';
+import { buildRefIndex, deriveRefEdges, findOrphanCollapsed } from '@/services/canvas/cardRefs';
 import {
   classifyDrop, hitEmptySlot, sameSlotHit, type DropRegionBox, type SlotHit,
 } from '@/services/canvas/slotDrop';
@@ -38,7 +40,9 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
 import { Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { CanvasErrorBoundary } from './CanvasErrorBoundary';
+import { OrphanCardDialog } from './OrphanCardDialog';
 import { CanvasZoomPill } from './CanvasZoomPill';
 import { ComponentLibraryEntry } from './ComponentLibraryPanel';
 import { TemplateLibraryEntry, TemplateLibraryPanel } from './TemplateLibraryPanel';
@@ -49,12 +53,14 @@ import {
 } from './WritingCardNode';
 import { regionBoxSize } from './LayoutRegionNode';
 import { readCanvasTokens } from './canvasTokens';
-import { NODE_TYPES } from './constants';
+import { EDGE_TYPES, NODE_TYPES } from './constants';
 import { SLOT_OVERLAY_EMPTY, SlotOverlayContext, type SlotOverlayValue } from './slotOverlay';
 import type { ConversationCanvasProps } from './types';
 
 const FIT_VIEW_OPTIONS = { padding: 0.2 };
 const PRO_OPTIONS = { hideAttribution: true };
+/** 弹出卡与源卡之间留的缝：够看出是两张卡，又还连得起来 */
+const POPUP_GAP = 24;
 
 /** 卡片的盒子只由露出程度决定（模板不决定卡片大小，只决定放哪）。 */
 function cardSizeOf(reveal: Reveal): { w: number; h: number } {
@@ -78,13 +84,19 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   const addCardAt = useCanvasCardStore(s => s.addCardAt);
   const moveCard = useCanvasCardStore(s => s.moveCard);
   const removeCard = useCanvasCardStore(s => s.removeCard);
+  const setCardCollapsed = useCanvasCardStore(s => s.setCardCollapsed);
+  const refPopup = useCanvasCardStore(s => s.refPopup);
+  const popRefPopup = useCanvasCardStore(s => s.popRefPopup);
+  const closeRefPopup = useCanvasCardStore(s => s.closeRefPopup);
   const regions = useCanvasRegionStore(s => s.regions);
   const loadRegions = useCanvasRegionStore(s => s.loadRegions);
   const moveRegion = useCanvasRegionStore(s => s.moveRegion);
   const removeRegion = useCanvasRegionStore(s => s.removeRegion);
   const setSlots = useCanvasRegionStore(s => s.setSlots);
   const rerenderRegion = useCanvasRegionStore(s => s.rerender);
-  const { fitView, zoomIn, zoomOut, screenToFlowPosition } = useReactFlow();
+  const {
+    fitView, zoomIn, zoomOut, screenToFlowPosition, flowToScreenPosition, setCenter, getZoom,
+  } = useReactFlow();
 
   // 用 primitives 做 memo 依赖，避免父层 inline scope 对象每帧换身份触发重载
   const scopeKind = scopeProp.kind;
@@ -92,6 +104,8 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   const scope = useMemo<CanvasScope>(() => ({ kind: scopeKind, id: scopeId }), [scopeKind, scopeId]);
 
   const [pendingDeleteCardId, setPendingDeleteCardId] = useState<string | null>(null);
+  // 待处理的孤儿卡（收起了又没人引用）：逐个弹窗问「放回画布还是一并删除」
+  const [orphanQueue, setOrphanQueue] = useState<string[]>([]);
   const [pendingDeleteRegionId, setPendingDeleteRegionId] = useState<string | null>(null);
   // 标题条「编辑代码」打开的模板库面板（编辑区域模式），面板开关归画布持有
   const [editRegionId, setEditRegionId] = useState<string | null>(null);
@@ -198,10 +212,173 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
     void setSlots(region.id, slotOps.setReveal(region.slots, spot.slotId, reveal));
   }, [setSlots]);
 
+  // ── 卡片引用（卡片引用与关联卡 · 批 3）────────────────────────────────────────
+  // 谁被谁引用：连线、「收起」入口、孤儿判定共用同一份反向索引（按 docJson 字符串缓存，
+  // 打字落库不会把全画布的文档重扫一遍）。
+  const refIndex = useMemo(() => buildRefIndex(cards), [cards]);
+
+  /** 一张卡此刻的绝对盒子（槽内卡的 position 相对区域，得先加回区域原点）；卡不在画布上 → null。 */
+  const cardAbsBox = useCallback((cardId: string): { x: number; y: number; w: number; h: number } | null => {
+    const spot = slotCardsRef.current.get(cardId);
+    if (spot) {
+      const region = useCanvasRegionStore.getState().regions.find(r => r.id === spot.regionId);
+      const size = cardSizeOf(spot.reveal);
+      return { x: spot.x + (region?.x ?? 0), y: spot.y + (region?.y ?? 0), w: size.w, h: size.h };
+    }
+    const card = useCanvasCardStore.getState().cards.find(c => c.id === cardId);
+    if (!card) return null;
+    const size = cardSizeOf('full');
+    return { x: card.x, y: card.y, w: size.w, h: size.h };
+  }, []);
+
+  /**
+   * 弹出 / 放回画布落在源卡的哪一侧：右边放不下一整张卡就往左。两处共用（点引用弹出、
+   * 取消关联后把收起卡放回画布），别各算各的。
+   */
+  const sideBesideCard = useCallback((src: { x: number; y: number; w: number }): 'right' | 'left' => {
+    const rect = wrapperRef.current?.getBoundingClientRect();
+    const rightEdge = flowToScreenPosition({ x: src.x + src.w + POPUP_GAP + WRITING_CARD_WIDTH, y: src.y });
+    return rect && rightEdge.x > rect.right ? 'left' : 'right';
+  }, [flowToScreenPosition]);
+
+  /** 源卡侧边那个落点：纵向对齐源卡顶边，横向留一条 POPUP_GAP 的缝。 */
+  const spotBesideCard = useCallback((
+    src: { x: number; y: number; w: number }, side: 'right' | 'left',
+  ) => ({
+    x: side === 'right' ? src.x + src.w + POPUP_GAP : src.x - WRITING_CARD_WIDTH - POPUP_GAP,
+    y: src.y,
+  }), []);
+
+  /**
+   * 点了一处引用。两条路，取决于目标卡此刻在不在画布上：
+   *   在画布上 → 不弹第二张（同一张卡不该同时有两个身体），平移过去并闪一下描边；
+   *   收起了   → 在源卡侧边弹出一张临时卡。在弹出卡里点引用是「原地换一张」（可 ← 返回）。
+   * 左右朝向按「右边还放不放得下一整张卡」现算：放不下就往左弹。
+   */
+  const handleRefClick = useCallback((targetCardId: string, sourceCardId: string) => {
+    const store = useCanvasCardStore.getState();
+    const target = store.cards.find(c => c.id === targetCardId);
+    if (!target) return;
+    if (!target.collapsed) {
+      const box = cardAbsBox(targetCardId);
+      if (box) setCenter(box.x + box.w / 2, box.y + box.h / 2, { zoom: getZoom(), duration: 400 });
+      store.setFlashCardId(targetCardId);
+      return;
+    }
+    const open = store.refPopup;
+    if (open && open.cardId === sourceCardId) {
+      store.replaceRefPopup(targetCardId);
+      return;
+    }
+    const src = cardAbsBox(sourceCardId);
+    if (!src) return;
+    store.openRefPopup({ cardId: targetCardId, sourceCardId, side: sideBesideCard(src) });
+  }, [cardAbsBox, setCenter, getZoom, sideBesideCard]);
+
+  /**
+   * 悬停浮条上点了「取消关联」（批 4）。卡片那边已经把 mark 去掉并落过库，这里只管善后：
+   * 目标卡是收起的、且这条正是最后一个来自他卡的入口 → 当场放回源卡侧边（不然它就凭空
+   * 消失了）；本来就在画布上的，取消关联只是少一根线。这条路径不再走孤儿确认框——放回
+   * 已经当场做了，findOrphanCollapsed 也就扫不到它。
+   */
+  const handleUnlinkRef = useCallback((targetCardId: string, sourceCardId: string) => {
+    const store = useCanvasCardStore.getState();
+    const open = store.refPopup;
+    const popupAt = popupSpotRef.current;
+    // 拆的正是此刻弹出的那张：先收起弹出卡，别让它悬在画布上没有来路
+    if (open?.cardId === targetCardId) closeRefPopup();
+    const target = store.cards.find(c => c.id === targetCardId);
+    if (!target) return;
+    const sources = buildRefIndex(store.cards).get(targetCardId);
+    const stillLinked = !!sources && [...sources].some(id => id !== targetCardId);
+    if (!target.collapsed || stillLinked) {
+      toast.success('已取消关联');
+      return;
+    }
+    // 源卡自己就是此刻这张弹出卡时它没有画布节点，位置只能按弹出落点算（库里那份 x/y 是旧的）
+    const src = open?.cardId === sourceCardId && popupAt
+      ? { x: popupAt.x, y: popupAt.y, w: WRITING_CARD_WIDTH }
+      : cardAbsBox(sourceCardId);
+    const pos = src ? spotBesideCard(src, sideBesideCard(src)) : undefined;
+    void setCardCollapsed(targetCardId, false, pos);
+    toast.success('已取消关联，卡片已放回画布');
+  }, [cardAbsBox, sideBesideCard, spotBesideCard, setCardCollapsed, closeRefPopup]);
+
+  /** 收起一张卡：它在槽里的话先脱槽——槽位留着一张看不见的卡，模板那边就永远排不进新卡了。 */
+  const handleRequestCollapse = useCallback((cardId: string) => {
+    const spot = slotCardsRef.current.get(cardId);
+    if (spot) {
+      const region = useCanvasRegionStore.getState().regions.find(r => r.id === spot.regionId);
+      if (region) void setSlots(region.id, slotOps.setCard(region.slots, spot.slotId, null));
+    }
+    void setCardCollapsed(cardId, true);
+  }, [setSlots, setCardCollapsed]);
+
+  // 弹出卡的落点：源卡侧边 24px、纵向对齐源卡顶边。换卡（replaceRefPopup）时源卡不变，
+  // 所以整条引用链上的弹出卡都停在同一个位置，读起来像翻页而不是满画布乱跳。
+  const popupSpot = useMemo(() => {
+    if (!refPopup) return null;
+    const target = cards.find(c => c.id === refPopup.cardId);
+    if (!target || !target.collapsed) return null;
+    const src = cardAbsBox(refPopup.sourceCardId);
+    if (!src) return null;
+    return spotBesideCard(src, refPopup.side);
+    // regions 是 cardAbsBox 隔着 getState 读的那份：区域一挪，槽里那张源卡的绝对坐标就变了
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 落点得跟着区域一起重算
+  }, [refPopup, cards, regions, cardAbsBox, spotBesideCard]);
+  // 「钉到画布」要的是此刻这个落点，不能吃 useCallback 闭包里的旧值
+  const popupSpotRef = useRef(popupSpot);
+  popupSpotRef.current = popupSpot;
+
+  /** 钉到画布：弹出位置本来就在自由画布坐标系里，原地落位即可（不进任何区域）。 */
+  const handlePopupPin = useCallback(() => {
+    const open = useCanvasCardStore.getState().refPopup;
+    const pos = popupSpotRef.current;
+    if (!open || !pos) return;
+    void setCardCollapsed(open.cardId, false, pos);
+    closeRefPopup();
+  }, [setCardCollapsed, closeRefPopup]);
+
+  // 点弹出卡之外的地方就收起它（同卡片退编辑态的手法：pointerdown 捕获阶段，click 太晚一拍）。
+  // 四处放行：引用文字本身（再点同一处由 store 的 toggle 关）、悬停浮条、选区工具条、任何 Dialog。
+  useEffect(() => {
+    if (!refPopup) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest(
+        '[data-card-popup], [data-card-ref], [data-card-ref-tip], [data-card-ref-toolbar], [role=dialog]',
+      )) return;
+      closeRefPopup();
+    };
+    document.addEventListener('pointerdown', onDown, { capture: true });
+    return () => document.removeEventListener('pointerdown', onDown, { capture: true });
+  }, [refPopup, closeRefPopup]);
+
+  // 孤儿卡的落点兜底：孤儿正好是此刻弹出的那张时，「放回画布」就落在它此刻显示的位置
+  const orphanRestoreRef = useRef<{ id: string; pos: { x: number; y: number } } | null>(null);
+
+  /** 有卡成了孤儿就排队问一句。弹出的那张正好成了孤儿 → 先关弹出，别让对话框背后压着同一张卡。 */
+  const queueOrphans = useCallback((ids: string[]) => {
+    if (ids.length === 0) return;
+    const open = useCanvasCardStore.getState().refPopup;
+    orphanRestoreRef.current = open && ids.includes(open.cardId) && popupSpotRef.current
+      ? { id: open.cardId, pos: popupSpotRef.current }
+      : null;
+    if (open && ids.includes(open.cardId)) closeRefPopup();
+    setOrphanQueue(ids);
+  }, [closeRefPopup]);
+
+  // 孤儿判定跟的是「退出编辑态并存过盘」这一刻，不是每 800 毫秒那次防抖：引用是打字打出来的，
+  // 打到一半跳个弹窗就把人的输入打断了。
+  const handleAfterEditExit = useCallback(() => {
+    queueOrphans(findOrphanCollapsed(useCanvasCardStore.getState().cards));
+  }, [queueOrphans]);
+
   // 位置没变就复用上一轮的节点对象：打字每 800ms 落一次库，cards 数组随之换身份——不缓存的话
   // 每次都造出新节点对象，xyflow 会清掉全画布的测量值反复重测，卡片自己也会跟着白重渲一遍。
   const cardNodeCacheRef = useRef(new Map<string, Node>());
   const regionNodeCacheRef = useRef(new Map<string, Node>());
+  const popupNodeCacheRef = useRef<{ sig: string; node: Node } | null>(null);
   const rfNodes = useMemo<Node[]>(() => {
     // 区域父节点。data 里只放 regionId：区域的事实源在 store，节点对象只是个壳。
     const nextRegions = new Map<string, Node>();
@@ -240,18 +417,23 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
 
     // 写作卡片。data 里只放 cardId、露出程度与回调：正文与标题的事实源在卡片自己的编辑器里
     // （见 WritingCardNode），塞进 data 会让每次防抖落库都把内容灌回编辑器、光标跳回开头。
+    // 收起的卡（collapsed）没有节点——它只能从引用处弹出来。
     const nextCards = new Map<string, Node>();
-    const cardNodes = cards.map(card => {
+    const cardNodes = cards.filter(card => !card.collapsed).map(card => {
       const spot = slotCards.get(card.id);
       const reveal: Reveal = spot?.reveal ?? 'full';
       const parentId = spot ? `region:${spot.regionId}` : undefined;
       const x = spot ? spot.x : card.x;
       const y = spot ? spot.y : card.y;
       const { w: width, h: height } = cardSizeOf(reveal);
+      // 有别的卡引用它才给「收起」入口：没有入引用，收起了就再也点不开
+      const sources = refIndex.get(card.id);
+      const collapsible = !!sources && [...sources].some(id => id !== card.id);
 
       const hit = cardNodeCacheRef.current.get(card.id);
       if (hit && hit.position.x === x && hit.position.y === y && hit.parentId === parentId
-        && (hit.data as WritingCardNodeData).reveal === (spot ? reveal : undefined)) {
+        && (hit.data as WritingCardNodeData).reveal === (spot ? reveal : undefined)
+        && (hit.data as WritingCardNodeData).collapsible === collapsible) {
         nextCards.set(card.id, hit);
         return hit;
       }
@@ -260,9 +442,17 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         type: 'writingCard',
         position: { x, y },
         ...(parentId ? { parentId } : {}),
+        // 只有卡头能起拖（批 4）：正文得留给划选文字。缩略形态没有正文可选，整张照旧可拖
+        // ——dot 形态根本没有 .writing-card-head，指过去就成了拖不动的卡。
+        ...(reveal === 'full' ? { dragHandle: '.writing-card-head' } : {}),
         data: {
           cardId: card.id,
           onRequestDelete: handleRequestDeleteCard,
+          onRefClick: handleRefClick,
+          onUnlinkRef: handleUnlinkRef,
+          onAfterEditExit: handleAfterEditExit,
+          collapsible,
+          onRequestCollapse: handleRequestCollapse,
           ...(spot
             ? { reveal, inSlot: true, onRequestReveal: handleRequestReveal, onHoverChange: handleCardHover }
             : {}),
@@ -282,17 +472,75 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
     });
     cardNodeCacheRef.current = nextCards;
 
+    // 弹出卡：一个临时节点，不落库、不可拖、不进任何区域，盖在所有卡片之上。它一定是张
+    // 收起的卡（popupSpot 已经判过），所以不会和上面的 cardNodes 撞 id。同卡片节点一样按
+    // 签名复用上一轮的对象——正在弹出的这张多半就是用户正在写的那张，每 800ms 落一次库不该
+    // 顺手把它重渲一遍。
+    const popupSig = refPopup && popupSpot
+      ? `${refPopup.cardId}|${refPopup.side}|${refPopup.stack.length}|${popupSpot.x}|${popupSpot.y}`
+      : null;
+    let popupNode: Node | null = null;
+    if (refPopup && popupSpot && popupSig) {
+      const hit = popupNodeCacheRef.current;
+      popupNode = hit?.sig === popupSig ? hit.node : {
+        id: `card:${refPopup.cardId}`,
+        type: 'writingCard',
+        position: popupSpot,
+        data: {
+          cardId: refPopup.cardId,
+          onRefClick: handleRefClick,
+          onUnlinkRef: handleUnlinkRef,
+          onAfterEditExit: handleAfterEditExit,
+          popup: {
+            side: refPopup.side,
+            canBack: refPopup.stack.length > 0,
+            onBack: popRefPopup,
+            onPin: handlePopupPin,
+            onClose: closeRefPopup,
+          },
+        },
+        // 不能三个都关：xyflow 对「不可拖 / 不可选 / 不可连」的节点直接给 pointer-events:none，
+        // 卡头的钉 / 关按钮会点穿到画布空白上去。保持 draggable，由卡片根元素整体挂 nodrag 兜住「不给拖」。
+        draggable: true,
+        selectable: false,
+        connectable: false,
+        style: { width: WRITING_CARD_WIDTH, height: WRITING_CARD_HEIGHT },
+        initialWidth: WRITING_CARD_WIDTH,
+        initialHeight: WRITING_CARD_HEIGHT,
+        // 手动分层（见 zIndexMode="manual"）：弹出卡压在所有卡片之上
+        zIndex: 9,
+      };
+      popupNodeCacheRef.current = { sig: popupSig, node: popupNode };
+    } else {
+      popupNodeCacheRef.current = null;
+    }
+
     // 父节点必须排在子节点前面（@xyflow/react 12 的硬要求）
     return [
       ...regionNodes,
       ...cardNodes.filter(n => n.parentId),
       ...cardNodes.filter(n => !n.parentId),
+      ...(popupNode ? [popupNode] : []),
     ];
   }, [
-    cards, regions, slotCards,
+    cards, regions, slotCards, refIndex, refPopup, popupSpot,
     handleRequestDeleteCard, handleRequestDeleteRegion, handleRequestReveal,
-    handleEditRegionCode, handleCardHover,
+    handleEditRegionCode, handleCardHover, handleRefClick, handleRequestCollapse,
+    handleUnlinkRef, handleAfterEditExit, handlePopupPin, popRefPopup, closeRefPopup,
   ]);
+
+  // 引用连线：从卡片正文里的 mark 现算，两端都在画布上才画（收起卡没有节点）。
+  // 边不参与选中与聚焦——用户删不掉线，删的只能是引用文字本身。
+  const rfEdges = useMemo<Edge[]>(() => deriveRefEdges(cards).map(e => ({
+    id: `ref:${e.source}:${e.target}`,
+    source: `card:${e.source}`,
+    target: `card:${e.target}`,
+    type: 'refEdge',
+    selectable: false,
+    focusable: false,
+    // 手动分层：区域（1）之上、卡片（3）之下
+    zIndex: 2,
+  })), [cards]);
 
   // 拖动跟手（受控模式必须接 onNodesChange，否则每帧 position change 被 xyflow 静默丢弃，
   // 直到松手落库、rfNodes 重建后才一次性补 300ms 缓动飘过去——详见
@@ -457,8 +705,27 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   const handleConfirmDeleteCard = useCallback(() => {
     const id = pendingDeleteCardId;
     setPendingDeleteCardId(null);
-    if (id) void removeCard(id);
-  }, [pendingDeleteCardId, removeCard]);
+    if (!id) return;
+    // 孤儿要按「删掉这张之后」的样子算：删的这张可能是某张收起卡唯一的入口
+    const orphans = findOrphanCollapsed(
+      useCanvasCardStore.getState().cards.filter(c => c.id !== id),
+    );
+    void removeCard(id);
+    queueOrphans(orphans);
+  }, [pendingDeleteCardId, removeCard, queueOrphans]);
+
+  /** 孤儿「放回画布」：能落回它此刻显示的位置就落回去，否则摆到视口中央。 */
+  const handleRestoreOrphan = useCallback((cardId: string) => {
+    const remembered = orphanRestoreRef.current;
+    const pos = remembered?.id === cardId ? remembered.pos : getInsertPoint();
+    void setCardCollapsed(cardId, false, pos);
+    setOrphanQueue(q => q.filter(id => id !== cardId));
+  }, [getInsertPoint, setCardCollapsed]);
+
+  const handleDeleteOrphan = useCallback((cardId: string) => {
+    void removeCard(cardId);
+    setOrphanQueue(q => q.filter(id => id !== cardId));
+  }, [removeCard]);
 
   // 删区域：槽里的卡片按最后一次渲染的绝对坐标释放成自由卡，不跟着区域一起删
   const handleConfirmDeleteRegion = useCallback(() => {
@@ -505,7 +772,9 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         <SlotOverlayContext.Provider value={slotOverlay}>
           <ReactFlow
             nodes={liveNodes}
+            edges={rfEdges}
             nodeTypes={NODE_TYPES}
+            edgeTypes={EDGE_TYPES}
             onNodesChange={onNodesChange}
             onNodeDragStart={handleNodeDragStart}
             onNodeDrag={handleNodeDrag}
@@ -568,6 +837,13 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* 孤儿卡：收起了又没人引用它，当面问一句放回还是删掉（多个孤儿逐个弹） */}
+      <OrphanCardDialog
+        cardId={orphanQueue[0] ?? null}
+        onRestore={handleRestoreOrphan}
+        onDelete={handleDeleteOrphan}
+      />
 
       {/* 删模板区域二次确认（同删卡的样式；卡片不跟着删，落回画布上） */}
       <Dialog open={pendingDeleteRegionId !== null} onOpenChange={open => { if (!open) setPendingDeleteRegionId(null); }}>
