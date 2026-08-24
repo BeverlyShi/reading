@@ -5,12 +5,12 @@
  * （canvas_cards + slots_json）。写大纲的地方（目前只有 revise_outline）写完调这里一次，
  * 由它对账式地把画布补齐并让画布 store 当帧重渲。
  *
- * 批 2 只立这个桩：接口先定下来，写路径就不必等投影器齐活；投影器本体是批 3 的活。
+ * 这一层只剩「谁来调」这一件事，对账本体在 projector.ts；投影器动态 import——它牵着画布的
+ * 两个 store 与模板引擎，MCP 那条链路不该在加载阶段就把它们一起拖起来（同 mcpBridgeService
+ * 生产依赖的口径）。
  */
 
-/** 把某个主题的大纲投影到画布。批 3 前是 no-op——大纲写入本身已经生效，只是画布还没跟上。 */
+/** 把某个主题的大纲投影到画布。抛错由调用方翻成「内容已保存、画布没跟上」的提示。 */
 export async function projectOutline(topicId: string): Promise<void> {
-  // TODO(批 3)：接 outline/projector.ts —— issue↔region 对账（按 attrs.template 选模板、
-  // 新分区放最右、已有分区位置不动）、claim↔card 生成 doc_json 与归槽，写完通知画布 store。
-  void topicId;
+  await (await import('./projector')).projectOutline(topicId);
 }
