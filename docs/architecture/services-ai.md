@@ -124,8 +124,9 @@ app 内部对象）。
 
 | 工具 | 读/写 | 底层 |
 |---|---|---|
-| `list_books` | 只读 | `bookService` 书目（可按书名 / 作者过滤） |
-| `search_library` | 只读 | `research/tools/searchBooks`（同 agent 的 `search_book`） |
+| `browse_library` | 只读 | `bookService` 书目 + 主题 + `bookAnalysisService` 索引状态（主题总览 / 按主题或书名过滤，取代原 `list_books`） |
+| `search_library` | 只读 | `research/tools/searchBooks`（同 agent 的 `search_book`）；可传 `topic_id` 展开主题范围，出参带 `chunk_id`，范围内有书没索引好会在结果开头给警告 |
+| `read_source_context` | 只读 | `readSectionService` 的段落块取数——按 `chunk_id` 取同章相邻块 / 整章，命中块用 `>>> <<<` 标出 |
 | `read_excerpts` | 只读 | `canvas/cardDocs.listCardDocs`——读该书画布上的**写作卡片纯文本**，最多 50 张 |
 | `import_article` | **写** | `chatImportService.importToBookshelf`（同 agent 的 `import_to_bookshelf`；先查重，`topic_hint` 收下但不生效并在出参里明说） |
 

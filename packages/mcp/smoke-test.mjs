@@ -40,10 +40,14 @@ const call = async (name, args) => {
 const tools = await client.listTools();
 console.log('工具清单:', tools.tools.map(t => t.name).join(', '));
 
-const books = await call('list_books', { limit: 5 });
-console.log(`书库共 ${books.total} 本，本次返回 ${books.books.length} 本：`);
+const overview = await call('browse_library', {});
+console.log(`书库共 ${overview.total_books} 本，主题 ${overview.topics.length} 个，未归类 ${overview.uncategorized_books} 本：`);
+for (const t of overview.topics) {
+  console.log(`  ${t.topic_id} | ${t.name} | ${t.books} 本 | ${t.source}`);
+}
+const books = { books: overview.recent_books };
 for (const b of books.books) {
-  console.log(`  ${b.id} | 《${b.title}》${b.author ? `（${b.author}）` : ''} | ${b.type} | ${b.imported_at ?? '-'}`);
+  console.log(`  ${b.book_id} | 《${b.title}》${b.author ? `（${b.author}）` : ''} | ${b.type} | ${b.topic ?? '未归类'} | ${b.index_status}`);
 }
 
 const query = process.argv[2] ?? '这本书讲了什么';
@@ -51,12 +55,22 @@ const search = await call('search_library', { query, limit: 3 });
 if (search) {
   console.log(`query「${search.query}」检索了 ${search.searched_books} 本，命中 ${search.passages.length} 段：`);
   for (const p of search.passages) {
-    console.log(`  #${p.rank} ${p.book_title}${p.chapter ? ` · ${p.chapter}` : ''} | quotable=${p.quotable}`);
+    console.log(`  #${p.rank} ${p.book_title}${p.chapter ? ` · ${p.chapter}` : ''} | chunk=${p.chunk_id} | quotable=${p.quotable}`);
     console.log(`     ${p.text.slice(0, 80).replace(/\s+/g, ' ')}…`);
+  }
+  if (search.warning) console.log(`  warning: ${search.warning}`);
+
+  const chunkId = search.passages[0]?.chunk_id;
+  if (chunkId) {
+    const context = await call('read_source_context', { chunk_id: chunkId });
+    if (context) {
+      console.log(`《${context.book_title}》${context.chapter ? ` · ${context.chapter}` : ''} ${context.position}`);
+      console.log(`  ${context.text.slice(0, 160).replace(/\s+/g, ' ')}…${context.truncated ? '（已截断）' : ''}`);
+    }
   }
 }
 
-const bookId = process.argv[3] ?? books.books[0]?.id;
+const bookId = process.argv[3] ?? books.books[0]?.book_id;
 if (bookId) {
   const excerpts = await call('read_excerpts', { book_id: bookId });
   if (excerpts) {

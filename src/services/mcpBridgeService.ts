@@ -5,7 +5,7 @@
  * 工具真正的执行落在这里：按工具名分发 → 复用 agent 那几件工具的取数链路 → 把结果
  * invoke 回 Rust（`mcp_tool_result`），由 Rust 写回 HTTP 应答。
  *
- * 三件只读工具的**语义层已迁到 `@reading/core/tools`**（无头 MCP 与 app 共用同一份实现，
+ * 四件只读工具的**语义层已迁到 `@reading/core/tools`**（无头 MCP 与 app 共用同一份实现，
  * 见 packages/mcp）；本文件只剩三件事：生产取数依赖（Tauri 链路）、唯一的写工具
  * import_article、以及回执回传给 Rust。
  *
@@ -15,7 +15,7 @@
  *  2. **出参是给 Claude 看的纯数据**：字段名语义化、单条正文截断、条数有上限，
  *     不返回 app 内部对象（CardDoc / NormalizedSearchResult 那些字段它读不懂也用不上）。
  *
- * 三件只读工具不改书库、不改画布（book → project 的翻译也只查不建，不会替用户建项目）；
+ * 四件只读工具不改书库、不改画布（book → project 的翻译也只查不建，不会替用户建项目）；
  * 唯一的写工具 import_article 也不自己实现，走 chatImportService.importToBookshelf——
  * app 内 agent 调的就是这条链路，MCP 这一侧只做「id 翻译 + 参数归一 + 出参精简」。
  */
@@ -26,8 +26,9 @@ import {
   MCP_TOOLS as CORE_MCP_TOOLS,
   McpToolError,
   asString,
-  listBooks,
+  browseLibrary,
   readExcerpts,
+  readSourceContext,
   requiredArg,
   searchLibrary,
   type McpToolDeps as CoreMcpToolDeps,
@@ -59,6 +60,11 @@ export interface McpToolDeps extends CoreMcpToolDeps {
  */
 export const productionMcpToolDeps: McpToolDeps = {
   listBooks: async () => (await import('./bookService')).getAllBooks(),
+  listTopics: async () => (await import('./bookService')).getAllTopics(),
+  listIndexStatus: async () => (await import('./bookAnalysisService')).listBookIndexStatus(),
+  findChunk: async chunkId => (await import('./readSectionService')).findParagraphChunk(chunkId),
+  listChapterChunks: async chapterChunkId =>
+    (await import('./readSectionService')).listChapterParagraphChunks(chapterChunkId),
   listProjects: async () => (await import('./projectService')).listProjects(),
   searchBooks: async input =>
     (await import('./agentV2/research/tools/searchBooks')).searchBooks(input),
@@ -111,7 +117,7 @@ async function importArticle(args: Record<string, unknown>, deps: McpToolDeps): 
   }
 
   const [outcome] = await deps.importToBookshelf([{ kind: 'url', value: url }]);
-  if (!outcome) throw new McpToolError('导入没有返回结果，这一条是否入库未知。请用 list_books 查证后再向用户交代。');
+  if (!outcome) throw new McpToolError('导入没有返回结果，这一条是否入库未知。请用 browse_library 查证后再向用户交代。');
   const base = {
     url,
     title: outcome.title,
@@ -148,7 +154,7 @@ async function importArticle(args: Record<string, unknown>, deps: McpToolDeps): 
         ...base,
         status: 'background',
         note: '内容较大，没能在导入工具的等待窗口内导完，已转入后台继续导入。'
-          + '过一会儿用 list_books 查它是否入库，不要假装它已经导好了。',
+          + '过一会儿用 browse_library 查它是否入库，不要假装它已经导好了。',
       };
     default:
       return {
@@ -169,8 +175,9 @@ export async function executeMcpTool(
   deps: McpToolDeps = productionMcpToolDeps,
 ): Promise<unknown> {
   switch (tool) {
-    case 'list_books': return listBooks(args, deps);
+    case 'browse_library': return browseLibrary(args, deps);
     case 'search_library': return searchLibrary(args, deps);
+    case 'read_source_context': return readSourceContext(args, deps);
     case 'read_excerpts': return readExcerpts(args, deps);
     case 'import_article': return importArticle(args, deps);
     default:
