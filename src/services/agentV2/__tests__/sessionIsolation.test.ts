@@ -58,6 +58,16 @@ function makeDb() {
     async select<T>(sql: string, params: unknown[] = []): Promise<T> {
       return sqlite.prepare(sql).all(...(params as never[])) as T;
     },
+    async executeBatchAtomic(statements: Array<{ sql: string; params: unknown[] }>) {
+      sqlite.exec('BEGIN');
+      try {
+        for (const st of statements) sqlite.prepare(st.sql).run(...(st.params as never[]));
+        sqlite.exec('COMMIT');
+      } catch (e) {
+        sqlite.exec('ROLLBACK');
+        throw e;
+      }
+    },
   };
 }
 

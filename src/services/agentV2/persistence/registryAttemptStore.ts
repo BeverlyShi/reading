@@ -382,14 +382,15 @@ export async function candidatesByAction(
 }
 
 /**
- * alias 分配的实现取舍（评审已知的两条路都不理想，选相对最稳的一条）：
- *  - 「先占位插入再回填 alias_ordinal」需要一个哨兵值站住 UNIQUE(session, alias_ordinal)，
- *    多一次 UPDATE、且哨兵值本身要占一个真实 ordinal，反而更复杂；
- *  - 真正的显式事务（BEGIN IMMEDIATE...COMMIT）在 tauri-plugin-sql 的连接池模型下
- *    不保证同一逻辑事务落在同一物理连接上（v13_v20.ts 的 v19 注释已踩过这个坑）；
- *  - 故取「重试式插入」：SELECT MAX+1 → INSERT，撞 UNIQUE(session, alias_ordinal) 就重取
- *    MAX 再插，有限次退避重试。candidate_ref 是稳定业务键，重放先查一次直接短路，
- *    真正进入重试循环的只有并发首次登记这一种情况。
+ * alias 分配的实现取舍：
+ *  - alias 分配折进 INSERT 单语句（VALUES 里带 `(SELECT COALESCE(MAX(alias_ordinal),0)+1 …)`
+ *    标量子查询）。SQLite 的写语句从执行一开始就持有写锁、整条语句原子，「读 MAX → 写」
+ *    这段竞态从结构上就不存在了，原来的有限次重试循环随之删除。
+ *  - 为什么不走 db.executeBatchAtomic：批接口只收写语句、无法回读，而这里需要的"事务"
+ *    本质是「读 MAX + 写」，折成单语句比批更强也更简单；executeBatchAtomic 服务真正的
+ *    多写语句批（见 conversationStore.deleteConversation）。
+ *  - 历史：原来的重试式插入是当年 tauri-plugin-sql 连接池不保证事务落在同一物理连接
+ *    （v13_v20.ts 的 v19 注释）下的回避方案，不是这段逻辑本来的形状。
  */
 export async function registerCandidate(
   record: Omit<SearchCandidateRecord, 'aliasOrdinal'>,
@@ -400,66 +401,49 @@ export async function registerCandidate(
   const existing = await candidateByRef(record.researchSessionId, record.candidateRef);
   if (existing) return existing;
 
-  const MAX_ATTEMPTS = 5;
-  let lastError: unknown;
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    const rows = await db.select<Array<{ next: number }>>(
-      `SELECT COALESCE(MAX(alias_ordinal), 0) + 1 AS next
-         FROM agent_search_candidates WHERE research_session_id = ?`,
-      [record.researchSessionId],
-    );
-    const next = rows[0]?.next ?? 1;
-    try {
-      await db.execute(
-        `INSERT INTO agent_search_candidates
-           (candidate_ref, action_id, research_session_id, source_type, citable, result_id,
-            snippet, source_facts, alias_ordinal, created_at, origin, context_note)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(candidate_ref) DO NOTHING`,
-        [
-          record.candidateRef,
-          record.actionId,
-          record.researchSessionId,
-          record.sourceType,
-          record.citable ? 1 : 0,
-          record.resultId ?? null,
-          record.snippet,
-          JSON.stringify(record.sourceFacts),
-          next,
-          Date.now(),
-          record.origin ?? null,
-          record.contextNote ?? null,
-        ],
-      );
-      const after = await candidateByRef(record.researchSessionId, record.candidateRef);
-      if (after) return after;
-      // B2-b：scoped 查询查不到，先做一次**无谓词**回查——candidate_ref 同样是 32 位 FNV
-      // 派生，这个 ref 可能已被别的会话占用（ON CONFLICT(candidate_ref) 静默吞掉了本次
-      // 插入）。命中且会话不同即碰撞，显式抛错，不让别名指向他会话的材料。
-      const collided = await db.select<Array<{ research_session_id: string }>>(
-        'SELECT research_session_id FROM agent_search_candidates WHERE candidate_ref = ?',
-        [record.candidateRef],
-      );
-      const owner = collided[0]?.research_session_id;
-      if (owner && owner !== record.researchSessionId) {
-        throw new CandidateRefCollisionError(record.candidateRef, {
-          existingSessionId: owner,
-          incomingSessionId: record.researchSessionId,
-        });
-      }
-      // ON CONFLICT(candidate_ref) 没触发（这个 ref 本就不存在）却也没查到行——
-      // 说明真正撞车的是 UNIQUE(session, alias_ordinal)，但这条路径下 SQLite 会直接抛错，
-      // 走不到这里；留这个分支只是防御性收尾，不静默吞掉异常。
-      throw new Error(`registerCandidate: insert 后未查到候选 ${record.candidateRef}`);
-    } catch (e) {
-      // 碰撞不是"并发抢 alias"那类可重试的失败：重试多少次这个 ref 都还是别人的，直接上抛
-      if (e instanceof CandidateRefCollisionError) throw e;
-      lastError = e;
-    }
+  await db.execute(
+    `INSERT INTO agent_search_candidates
+       (candidate_ref, action_id, research_session_id, source_type, citable, result_id,
+        snippet, source_facts, alias_ordinal, created_at, origin, context_note)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?,
+             (SELECT COALESCE(MAX(alias_ordinal), 0) + 1
+                FROM agent_search_candidates WHERE research_session_id = ?),
+             ?, ?, ?)
+     ON CONFLICT(candidate_ref) DO NOTHING`,
+    [
+      record.candidateRef,
+      record.actionId,
+      record.researchSessionId,
+      record.sourceType,
+      record.citable ? 1 : 0,
+      record.resultId ?? null,
+      record.snippet,
+      JSON.stringify(record.sourceFacts),
+      record.researchSessionId,
+      Date.now(),
+      record.origin ?? null,
+      record.contextNote ?? null,
+    ],
+  );
+  const after = await candidateByRef(record.researchSessionId, record.candidateRef);
+  if (after) return after;
+  // B2-b：scoped 查询查不到，先做一次**无谓词**回查——candidate_ref 同样是 32 位 FNV
+  // 派生，这个 ref 可能已被别的会话占用（ON CONFLICT(candidate_ref) 静默吞掉了本次
+  // 插入）。命中且会话不同即碰撞，显式抛错，不让别名指向他会话的材料。
+  const collided = await db.select<Array<{ research_session_id: string }>>(
+    'SELECT research_session_id FROM agent_search_candidates WHERE candidate_ref = ?',
+    [record.candidateRef],
+  );
+  const owner = collided[0]?.research_session_id;
+  if (owner && owner !== record.researchSessionId) {
+    throw new CandidateRefCollisionError(record.candidateRef, {
+      existingSessionId: owner,
+      incomingSessionId: record.researchSessionId,
+    });
   }
-  throw lastError instanceof Error
-    ? lastError
-    : new Error(`registerCandidate: alias 分配重试耗尽 (${record.candidateRef})`);
+  // ON CONFLICT(candidate_ref) 没触发（这个 ref 本就不存在）却也没查到行——alias 竞态
+  // 已被单语句折叠消除，这条路走不到；留这个分支纯属防御性收尾，不静默吞掉异常。
+  throw new Error(`registerCandidate: insert 后未查到候选 ${record.candidateRef}`);
 }
 
 /** upgradeCandidateSnapshot 允许改写的三列：快照本身，不含身份与别名 */
