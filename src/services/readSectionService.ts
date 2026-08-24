@@ -272,3 +272,60 @@ function formatSegments(
     truncated,
   };
 }
+
+// ── 单块 / 整章取数（MCP read_source_context 的取数口）────────────────────────
+
+/** 一个段落块 + 它所属章的标题。形状与 core 的 McpChunk 一致（结构化类型直接满足） */
+export interface ParagraphChunkRef {
+  id: string;
+  bookId: string;
+  chapterChunkId: string;
+  seq: number;
+  text: string;
+  chapterTitle?: string;
+}
+
+interface ParagraphChunkRow {
+  id: string;
+  book_id: string;
+  chapter_chunk_id: string;
+  seq: number;
+  text: string;
+  chapter_title: string | null;
+}
+
+const PARAGRAPH_CHUNK_SELECT =
+  `SELECT p.id, p.book_id, p.chapter_chunk_id, p.seq, p.text, c.chapter_title
+     FROM paragraph_chunks p
+     LEFT JOIN chapter_chunks c ON c.id = p.chapter_chunk_id`;
+
+function toParagraphChunkRef(row: ParagraphChunkRow): ParagraphChunkRef {
+  return {
+    id: row.id,
+    bookId: row.book_id,
+    chapterChunkId: row.chapter_chunk_id,
+    seq: row.seq,
+    text: row.text,
+    ...(row.chapter_title ? { chapterTitle: row.chapter_title } : {}),
+  };
+}
+
+/** 按 id 取一个段落块；库里没有这个 id 时返回 null（调用方据此报错，不静默给空） */
+export async function findParagraphChunk(chunkId: string): Promise<ParagraphChunkRef | null> {
+  const db = await getDb();
+  const rows = await db.select<ParagraphChunkRow[]>(
+    `${PARAGRAPH_CHUNK_SELECT} WHERE p.id = $1`,
+    [chunkId],
+  );
+  return rows.length > 0 ? toParagraphChunkRef(rows[0]) : null;
+}
+
+/** 同一章的全部段落块，按 seq 升序 = 原文顺序 */
+export async function listChapterParagraphChunks(chapterChunkId: string): Promise<ParagraphChunkRef[]> {
+  const db = await getDb();
+  const rows = await db.select<ParagraphChunkRow[]>(
+    `${PARAGRAPH_CHUNK_SELECT} WHERE p.chapter_chunk_id = $1 ORDER BY p.seq ASC`,
+    [chapterChunkId],
+  );
+  return rows.map(toParagraphChunkRef);
+}

@@ -18,6 +18,7 @@
     "eval:ui": "vite --config tools/eval-platform/app/vite.config.ts",
     "eval:rag": "node --import tsx/esm scripts/rag-eval.mjs",
     "agent:dashboard": "node scripts/agentMetricsDashboard.mjs",
+    "gen:mcp-defs": "node --import tsx/esm scripts/gen-mcp-defs.mjs",
     "tsc": "tsc --noEmit && pnpm --filter @reading/core exec tsc --noEmit && pnpm --filter @reading/mcp exec tsc --noEmit"
   },
   "dependencies": {

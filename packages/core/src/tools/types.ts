@@ -26,6 +26,37 @@ export interface McpBook {
   topicId?: string | null;
 }
 
+/** 主题：browse_library 的总览行（books.topic_id 指向它） */
+export interface McpTopic {
+  id: string;
+  name: string;
+  summary?: string;
+  /** 'ai' = AI 按正文自动聚出来的，'user' = 用户手动建的（AI 永不覆盖，见 v21 迁移） */
+  source: 'ai' | 'user';
+}
+
+/**
+ * 一本书的索引进度（mm_book_status 的两列，原样透出不翻译）。
+ * 翻成人话的那一步在 indexState()——两侧宿主取数口径一致，翻译只写一遍。
+ */
+export interface McpBookIndexStatus {
+  bookId: string;
+  /** mm_book_status.embedding_status：'pending' | 'done' | 'partial' | 'skipped'（列是自由文本，不枚举） */
+  embeddingStatus: string;
+  /** mm_book_status.phase1_done：分块是否跑完（没分块就没有向量可搜） */
+  chunked: boolean;
+}
+
+/** 一个段落块（paragraph_chunks 一行 + JOIN 来的章节标题），read_source_context 的取值域 */
+export interface McpChunk {
+  id: string;
+  bookId: string;
+  chapterChunkId: string;
+  seq: number;
+  text: string;
+  chapterTitle?: string;
+}
+
 /** 项目摘要里翻译用得上的那几个字段（ProjectSummary 的子集，统计一个都用不上） */
 export interface McpProjectRef {
   id: string;
@@ -57,6 +88,12 @@ export interface McpSearchResult {
     bookRef: string;
     bookTitle: string;
     chapterTitle?: string;
+    /**
+     * 命中的 paragraph_chunks.id。**必填**：出参里原样透出，read_source_context 只认它。
+     * 曾经是可选的，无头侧的 searchBooks 漏填也没人发现（工具层用 `?:` 把字段静默省掉了），
+     * 结果 MCP 每条命中都没有 chunk_id、上下文接力整条断掉。可选性就是这个 bug 的藏身处。
+     */
+    chunkId: string;
   };
 }
 
@@ -79,6 +116,14 @@ export interface McpSearchInput {
  */
 export interface McpToolDeps {
   listBooks: () => Promise<McpBook[]>;
+  /** 全部主题（browse_library 的总览，books.topic_id 的取值域） */
+  listTopics: () => Promise<McpTopic[]>;
+  /** 全部书的索引进度（browse_library 的三态与 search_library 的未就绪警告都读它） */
+  listIndexStatus: () => Promise<McpBookIndexStatus[]>;
+  /** 按 id 取一个段落块；库里没有这个 id 时返回 null（read_source_context 据此报错） */
+  findChunk: (chunkId: string) => Promise<McpChunk | null>;
+  /** 同一章的全部段落块（按 seq 升序 = 原文顺序） */
+  listChapterChunks: (chapterChunkId: string) => Promise<McpChunk[]>;
   listProjects: () => Promise<McpProjectRef[]>;
   searchBooks: (input: McpSearchInput) => Promise<McpSearchResult[]>;
   /** 某个画布范围下的写作卡片（read_excerpts 的取数口，同 app 内画布用的那一份） */

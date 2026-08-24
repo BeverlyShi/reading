@@ -127,6 +127,31 @@ export async function getBookIndexStates(
   return states;
 }
 
+/** 一本书的索引进度原始状态（形状与 core 的 McpBookIndexStatus 一致，结构化类型直接满足） */
+export interface BookIndexStatusRow {
+  bookId: string;
+  embeddingStatus: string;
+  chunked: boolean;
+}
+
+/**
+ * 全库的索引进度（MCP browse_library / search_library 的取数口）。
+ * 这里只透出原始状态不翻译：翻成「可搜 / 索引构建中 / 索引失败」的那把尺子在
+ * core 的 tools/indexState.ts，app 与无头 MCP 共用同一份，两侧口径不会漂。
+ */
+export async function listBookIndexStatus(): Promise<BookIndexStatusRow[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<Record<string, unknown>[]>(
+    'SELECT book_id, embedding_status, phase1_done FROM mm_book_status',
+  );
+  return rows.map(row => ({
+    bookId: row.book_id as string,
+    embeddingStatus: (row.embedding_status as string | null) ?? 'pending',
+    chunked: Boolean(row.phase1_done),
+  }));
+}
+
 /** 标记阶段一（分块）完成 */
 export async function markPhase1Done(bookId: string): Promise<void> {
   if (!isTauri()) return;

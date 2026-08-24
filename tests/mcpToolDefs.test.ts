@@ -2,8 +2,9 @@
  * 工具清单只有一份来源（`@reading/core/tools` 的 defs.ts）。
  *
  * mcpb-bridge 是独立打包的纯 JS 包（`mcpb pack` 只收自己目录下的文件），没法直接 import
- * core 的 TS 源码，故它保留了一份字面副本。本测试把两边钉死：改了 core 忘了同步薄桥，
- * 或反过来只改薄桥，CI 立刻红。薄桥随批 6 的 .mcpb 改造删除后，本测试一并删掉。
+ * core 的 TS 源码，故它带一份由 `pnpm gen:mcp-defs` 生成的副本。本测试把两边钉死：改了
+ * core（或工具描述的 md）忘了重新生成，CI 立刻红。薄桥随批 6 的 .mcpb 改造删除后，本测试
+ * 一并删掉。
  */
 
 import { describe, it, expect } from 'vitest';
@@ -18,11 +19,23 @@ describe('MCP 工具定义', () => {
   });
 
   it('工具名清单与只读子集与实现对得上', () => {
-    expect(MCP_TOOLS).toEqual(['list_books', 'search_library', 'read_excerpts', 'import_article']);
-    expect(READONLY_MCP_TOOLS).toEqual(['list_books', 'search_library', 'read_excerpts']);
+    expect(MCP_TOOLS).toEqual([
+      'browse_library', 'search_library', 'read_source_context', 'read_excerpts', 'import_article',
+    ]);
+    expect(READONLY_MCP_TOOLS).toEqual([
+      'browse_library', 'search_library', 'read_source_context', 'read_excerpts',
+    ]);
   });
 
   it('唯一的写入工具在描述里点明会写数据，否则模型会当成只读工具随手调', () => {
     expect(TOOLS.find(tool => tool.name === 'import_article')!.description).toMatch(/写入/);
+  });
+
+  it('每件工具都有描述，三件主力工具的描述来自 docs/*.md（当提示词写的那份）', () => {
+    for (const tool of TOOLS) expect(tool.description.length).toBeGreaterThan(50);
+    // md 那三份写得开，长度上与手写的一行描述明显不是一个量级
+    for (const name of ['browse_library', 'search_library', 'read_source_context']) {
+      expect(TOOLS.find(tool => tool.name === name)!.description.length).toBeGreaterThan(400);
+    }
   });
 });

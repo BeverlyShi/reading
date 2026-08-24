@@ -7,6 +7,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   resolve: {
     alias: {
+      // 与 vite.config.ts 同一条理由（见那边的注释）：@reading/core 一律解析到当前检出
+      // 自己的 packages/core。测试也吃这一条——否则 worktree 里跑的是主仓库 main 的 core，
+      // 「在 worktree 内跑 pnpm test 约等于跑 CI」就不成立了。
+      '@reading/core': path.resolve(__dirname, './packages/core/src'),
       '@': path.resolve(__dirname, './src'),
     },
   },

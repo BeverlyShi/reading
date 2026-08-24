@@ -2,7 +2,7 @@
  * MCP 工具调用 · app 侧执行端（MCP 接入批次 1）
  *
  * 覆盖：
- *   - 三件只读工具的分发与出参形状（书目 / 跨书检索 / 某书摘录）
+ *   - 只读工具的分发与出参形状（逛书库 / 跨书检索 / 某书摘录）
  *   - 一件写入工具（导入文章）：成功路径、入参非法、已存在的 URL
  *   - id 名字空间翻译：book → 承载画布的 project（有项目 / 没项目两侧都覆盖）
  *   - 结果回传：执行成功回 ok:true + result
@@ -111,6 +111,13 @@ let reported: McpToolReply[] = [];
 function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
   return {
     listBooks: vi.fn().mockResolvedValue([book()]),
+    listTopics: vi.fn().mockResolvedValue([{ id: 't1', name: '余华', source: 'ai' }]),
+    listIndexStatus: vi.fn().mockResolvedValue([
+      { bookId: 'b1', embeddingStatus: 'done', chunked: true },
+      { bookId: 'b2', embeddingStatus: 'done', chunked: true },
+    ]),
+    findChunk: vi.fn().mockResolvedValue(null),
+    listChapterChunks: vi.fn().mockResolvedValue([]),
     listProjects: vi.fn().mockResolvedValue(projects),
     searchBooks: vi.fn().mockResolvedValue([hit()]),
     loadCardDocs: vi.fn().mockResolvedValue([]),
@@ -123,34 +130,40 @@ function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
 
 beforeEach(() => { reported = []; });
 
-describe('list_books', () => {
-  it('不带 query 时按导入时间倒序，字段对外语义化', async () => {
+describe('browse_library', () => {
+  it('不带参数时给主题总览 + 最近导入的书，字段对外语义化', async () => {
     const books = [
       book({ id: 'b1', createdAt: 100 }),
       book({ id: 'b2', title: '许三观卖血记', createdAt: 300, format: 'article', sourceUrl: 'https://x.com/a' }),
     ];
-    const result = await executeMcpTool('list_books', {}, deps({
+    const result = await executeMcpTool('browse_library', {}, deps({
       listBooks: vi.fn().mockResolvedValue(books),
-    })) as { total: number; books: Array<Record<string, unknown>> };
+    })) as {
+      total_books: number;
+      topics: Array<Record<string, unknown>>;
+      recent_books: Array<Record<string, unknown>>;
+    };
 
-    expect(result.total).toBe(2);
-    expect(result.books.map(b => b.id)).toEqual(['b2', 'b1']);
-    expect(result.books[0]).toMatchObject({
+    expect(result.total_books).toBe(2);
+    expect(result.topics).toEqual([{ topic_id: 't1', name: '余华', books: 0, source: 'ai' }]);
+    expect(result.recent_books.map(b => b.book_id)).toEqual(['b2', 'b1']);
+    expect(result.recent_books[0]).toMatchObject({
       title: '许三观卖血记',
       type: 'article',
       source_url: 'https://x.com/a',
+      index_status: '可搜',
     });
-    expect(result.books[0].imported_at).toBe(new Date(300).toISOString());
+    expect(result.recent_books[0].imported_at).toBe(new Date(300).toISOString());
   });
 
   it('带 query 时走 find_books 的匹配口径，limit 夹在上限内', async () => {
     const books = [book({ id: 'b1', title: '活着' }), book({ id: 'b2', title: '许三观卖血记' })];
-    const result = await executeMcpTool('list_books', { query: '余华 活着', limit: 999 }, deps({
+    const result = await executeMcpTool('browse_library', { query: '余华 活着', limit: 999 }, deps({
       listBooks: vi.fn().mockResolvedValue(books),
-    })) as { matched: number; books: Array<{ id: string }> };
+    })) as { matched: number; books: Array<{ book_id: string }> };
 
     expect(result.matched).toBe(1);
-    expect(result.books[0].id).toBe('b1');
+    expect(result.books[0].book_id).toBe('b1');
   });
 });
 
@@ -169,6 +182,8 @@ describe('search_library', () => {
     expect(result.searched_books).toBe(1);
     expect(result.passages[0]).toMatchObject({
       rank: 1,
+      // chunk_id 原样透出：read_source_context 靠它接力，断了模型就读不到上下文
+      chunk_id: 'c1',
       book_id: 'b1',
       book_title: '活着',
       chapter: '第三章',
@@ -193,7 +208,7 @@ describe('search_library', () => {
     const searchBooks = vi.fn();
     await expect(
       executeMcpTool('search_library', { query: 'q', book_ids: ['zzz'] }, deps({ searchBooks })),
-    ).rejects.toThrow(/list_books/);
+    ).rejects.toThrow(/browse_library/);
     expect(searchBooks).not.toHaveBeenCalled();
   });
 });
@@ -271,6 +286,28 @@ describe('read_excerpts', () => {
   });
 });
 
+describe('read_source_context', () => {
+  it('按 chunk_id 取同章相邻块，命中块被标出来', async () => {
+    const chunks = [0, 1, 2].map(seq => ({
+      id: `c${seq}`, bookId: 'b1', chapterChunkId: 'ch1', seq, text: `第${seq}块`, chapterTitle: '第三章',
+    }));
+    const result = await executeMcpTool('read_source_context', { chunk_id: 'c1' }, deps({
+      findChunk: vi.fn(async (id: string) => chunks.find(c => c.id === id) ?? null),
+      listChapterChunks: vi.fn().mockResolvedValue(chunks),
+    })) as { book_title: string; chapter: string; position: string; text: string };
+
+    expect(result.book_title).toBe('活着');
+    expect(result.chapter).toBe('第三章');
+    expect(result.position).toContain('命中块为第 2 块');
+    expect(result.text).toBe('第0块\n\n>>>\n第1块\n<<<\n\n第2块');
+  });
+
+  it('chunk_id 查不到 → 报错并指回 search_library', async () => {
+    await expect(executeMcpTool('read_source_context', { chunk_id: 'zzz' }, deps()))
+      .rejects.toThrow(/search_library/);
+  });
+});
+
 describe('import_article', () => {
   it('导入成功 → 报书 id、书名与归入的主题', async () => {
     const importToBookshelf = vi.fn().mockResolvedValue([importOutcome()]);
@@ -312,28 +349,28 @@ describe('import_article', () => {
 describe('handleMcpToolCall · 回执', () => {
   it('执行成功 → ok:true + result', async () => {
     const d = deps();
-    await handleMcpToolCall({ id: 3, tool: 'list_books', args: {} }, d);
+    await handleMcpToolCall({ id: 3, tool: 'browse_library', args: {} }, d);
     expect(reported).toHaveLength(1);
     expect(reported[0].id).toBe(3);
     expect(reported[0].ok).toBe(true);
-    expect((reported[0].result as { total: number }).total).toBe(1);
+    expect((reported[0].result as { total_books: number }).total_books).toBe(1);
   });
 
   it('工具抛错 → ok:false + 错误信息，不往外抛', async () => {
     const d = deps({ listBooks: vi.fn().mockRejectedValue(new Error('数据库炸了')) });
-    await handleMcpToolCall({ id: 4, tool: 'list_books', args: {} }, d);
+    await handleMcpToolCall({ id: 4, tool: 'browse_library', args: {} }, d);
     expect(reported[0]).toMatchObject({ id: 4, ok: false, error: '数据库炸了' });
   });
 
   it('未知工具 → ok:false，并列出可用工具', async () => {
     await handleMcpToolCall({ id: 5, tool: 'delete_everything', args: {} }, deps());
     expect(reported[0].ok).toBe(false);
-    expect(reported[0].error).toContain('list_books');
+    expect(reported[0].error).toContain('browse_library');
   });
 
   it('payload 缺 id / tool → 忽略，不回执', async () => {
     const d = deps();
-    await handleMcpToolCall({ tool: 'list_books' }, d);
+    await handleMcpToolCall({ tool: 'browse_library' }, d);
     await handleMcpToolCall({ id: 1 }, d);
     await handleMcpToolCall(null, d);
     expect(reported).toHaveLength(0);

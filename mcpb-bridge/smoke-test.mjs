@@ -28,18 +28,20 @@ function fakeFetch(handler) {
   return { impl, calls };
 }
 
-test('工具清单与 app 侧的四件工具一致', () => {
+test('工具清单与 app 侧的五件工具一致', () => {
   assert.deepEqual(TOOLS.map(t => t.name), [
-    'list_books',
+    'browse_library',
     'search_library',
+    'read_source_context',
     'read_excerpts',
     'import_article',
   ]);
-  // 必填参数不能漏：app 侧缺 query / book_id / url 会直接报错
+  // 必填参数不能漏：app 侧缺 query / chunk_id / book_id / url 会直接报错
   const required = Object.fromEntries(TOOLS.map(t => [t.name, t.inputSchema.required ?? []]));
   assert.deepEqual(required.search_library, ['query']);
+  assert.deepEqual(required.read_source_context, ['chunk_id']);
   assert.deepEqual(required.read_excerpts, ['book_id']);
-  assert.deepEqual(required.list_books, []);
+  assert.deepEqual(required.browse_library, []);
   assert.deepEqual(required.import_article, ['url']);
 });
 
@@ -49,7 +51,7 @@ test('唯一的写入工具在描述里点明会写数据，否则模型会当�
 
 test('调用超时按工具分档，各档比 Rust 侧多 20 秒', () => {
   assert.equal(callTimeoutMs('import_article'), 320_000);
-  assert.equal(callTimeoutMs('list_books'), 130_000);
+  assert.equal(callTimeoutMs('browse_library'), 130_000);
   assert.equal(callTimeoutMs('未知工具'), 130_000);
 });
 
@@ -66,7 +68,7 @@ test('超时错误里报的是这件工具那一档的秒数', async () => {
     e => e instanceof BridgeError && e.message.includes('超过 320 秒'),
   );
   await assert.rejects(
-    () => bridge.call('list_books', {}),
+    () => bridge.call('browse_library', {}),
     e => e instanceof BridgeError && e.message.includes('超过 130 秒'),
   );
 });
@@ -82,17 +84,17 @@ test('调用先探端口，再 POST /mcp/call（带 token 头与 {tool,args} bod
   });
 
   const bridge = createBridge({ token: 'tk', fetchImpl: impl });
-  const result = await bridge.call('list_books', { query: '活着' });
+  const result = await bridge.call('browse_library', { query: '活着' });
 
   assert.deepEqual(result, { books: [] });
   const post = calls.at(-1);
   assert.equal(post.url, `http://127.0.0.1:${PORT_CANDIDATES[1]}/mcp/call`);
   assert.equal(post.init.method, 'POST');
   assert.equal(post.init.headers['X-Import-Token'], 'tk');
-  assert.deepEqual(JSON.parse(post.init.body), { tool: 'list_books', args: { query: '活着' } });
+  assert.deepEqual(JSON.parse(post.init.body), { tool: 'browse_library', args: { query: '活着' } });
   // 端口缓存住了：第二次调用不再重探
   const pings = calls.filter(c => c.url.endsWith('/ping')).length;
-  await bridge.call('list_books', {});
+  await bridge.call('browse_library', {});
   assert.equal(calls.filter(c => c.url.endsWith('/ping')).length, pings);
 });
 
@@ -117,7 +119,7 @@ test('401 给出「token 不对」的人话，且不当成网络故障重探', a
 
   const bridge = createBridge({ token: 'wrong', fetchImpl: impl });
   await assert.rejects(
-    () => bridge.call('list_books', {}),
+    () => bridge.call('browse_library', {}),
     e => e instanceof BridgeError && e.message.includes('token 不对'),
   );
   assert.equal(calls.filter(c => c.url.endsWith('/mcp/call')).length, 1);
@@ -129,7 +131,7 @@ test('app 没开：候选端口全不通 → 一句可执行的错误', async ()
   });
   const bridge = createBridge({ token: 'tk', fetchImpl: impl });
   await assert.rejects(
-    () => bridge.call('list_books', {}),
+    () => bridge.call('browse_library', {}),
     e => e instanceof BridgeError && e.message.includes('连不上 Reading'),
   );
 });
@@ -145,12 +147,12 @@ test('app 换了端口：连接被拒后重探一次并重试', async () => {
   });
 
   const bridge = createBridge({ token: 'tk', fetchImpl: impl });
-  await bridge.call('list_books', {});
+  await bridge.call('browse_library', {});
   assert.equal(bridge.port, PORT_CANDIDATES[0]);
 
   // app 重启，落到了下一个候选端口
   alive = PORT_CANDIDATES[2];
-  const result = await bridge.call('list_books', {});
+  const result = await bridge.call('browse_library', {});
   assert.equal(result, 'ok');
   assert.equal(bridge.port, PORT_CANDIDATES[2]);
   assert.equal(calls.filter(c => c.url.endsWith('/mcp/call')).length, 3); // 首次 + 失败一次 + 重试
@@ -161,6 +163,6 @@ test('配了固定端口就只认它，不再遍历候选表', async () => {
     url.endsWith('/ping') ? jsonResponse(200, { ok: true }) : jsonResponse(200, { ok: true, result: 1 }));
 
   const bridge = createBridge({ token: 'tk', port: 20000, fetchImpl: impl });
-  await bridge.call('list_books', {});
+  await bridge.call('browse_library', {});
   assert.ok(calls.every(c => c.url.includes(':20000')));
 });
