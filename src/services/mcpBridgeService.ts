@@ -38,6 +38,7 @@ import {
   type McpToolDeps as CoreMcpToolDeps,
   type McpToolReply,
 } from '@reading/core/tools';
+import type { OutlineOp, OutlineSnapshot } from '@reading/core/outline';
 import { isTauri } from './env';
 import type { ChatImportOutcome, ChatImportSource } from './chatImportService';
 
@@ -56,6 +57,39 @@ export interface McpToolDeps extends CoreMcpToolDeps, McpOutlineWriteDeps {
   importToBookshelf: (sources: ChatImportSource[]) => Promise<ChatImportOutcome[]>;
   /** 把结局回传给 Rust，由它写回 HTTP 应答 */
   reportResult: (reply: McpToolReply) => Promise<void>;
+}
+
+/** 版本号撞车（outline_versions 的 (topic_id, seq) UNIQUE）——两次修订挨太近才会遇上。 */
+function isSeqConflict(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : String(e);
+  return /UNIQUE constraint failed|constraint failed|\b2067\b/i.test(msg);
+}
+
+/**
+ * 落一版大纲修订：**事务外**算好整批语句，再交给 Rust 在单条连接的真事务里一次跑完
+ * （app 的 db 是连接池，前端逐条发事务语句会把自己锁死，见 db.executeBatchAtomic）。
+ *
+ * 读快照与落库之间隔着一小段时间，seq 撞车就重读重算再试一次；再撞就照实报错，
+ * 这一版一行都没落库。
+ */
+async function writeOutlineAtomically(
+  topicId: string,
+  ops: OutlineOp[],
+  note: string,
+): Promise<{ seq: number; snapshot: OutlineSnapshot }> {
+  const { prepareOutlineRevision } = await import('@reading/core/commands/outline');
+  const { executeBatchAtomic, getDb } = await import('./db');
+  const db = await getDb();
+
+  for (let attempt = 0; ; attempt++) {
+    const prepared = await prepareOutlineRevision(db, topicId, ops, note, 'agent');
+    try {
+      await executeBatchAtomic(prepared.statements);
+      return { seq: prepared.seq, snapshot: prepared.snapshot };
+    } catch (e) {
+      if (attempt > 0 || !isSeqConflict(e)) throw e;
+    }
+  }
 }
 
 /**
@@ -83,13 +117,7 @@ export const productionMcpToolDeps: McpToolDeps = {
       topicId,
     ),
   writeOutline: async (topicId, ops, note) => {
-    const revision = await (await import('@reading/core/commands/outline')).writeOutlineRevision(
-      await (await import('./db')).getDb(),
-      topicId,
-      ops,
-      note,
-      'agent',
-    );
+    const revision = await writeOutlineAtomically(topicId, ops, note);
     // 大纲页正开着这个主题就让它自己重读一遍（没开着的话这声招呼落地无声）
     (await import('./outline/outlineEvents')).emitOutlineChanged(topicId);
     return revision;

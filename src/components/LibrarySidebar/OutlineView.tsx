@@ -17,11 +17,11 @@ import {
   ChevronLeft, ChevronRight, History, Link2, RefreshCw, RotateCcw,
 } from 'lucide-react';
 import {
-  listOutlineVersions, readOutlineTree, rollbackOutline,
+  listOutlineVersions, prepareOutlineRollback, readOutlineTree,
   type OutlineVersionMeta,
 } from '@reading/core/commands/outline';
 import type { OutlineSnapshot } from '@reading/core/outline';
-import { getDb } from '@/services/db';
+import { executeBatchAtomic, getDb } from '@/services/db';
 import { isTauri } from '@/services/env';
 import { onOutlineChanged } from '@/services/outline/outlineEvents';
 import { projectOutline } from '@/services/outline/projectionHook';
@@ -208,7 +208,9 @@ export function OutlineView({ topicId, topicName, onBack }: {
   const doRollback = useCallback(async (targetSeq: number) => {
     try {
       const db = await getDb();
-      await rollbackOutline(db, topicId, targetSeq);
+      // 语句在事务外算好，落库交给 Rust 的原子批执行（前端 db 是连接池，见 executeBatchAtomic）
+      const prepared = await prepareOutlineRollback(db, topicId, targetSeq);
+      await executeBatchAtomic(prepared.statements);
       toast.success(`已回滚到版本 ${targetSeq}`);
       // 大纲退回去了，画布得跟着退：投影失败不算回滚失败，照实说
       await projectOutline(topicId).catch(() => {

@@ -327,6 +327,69 @@ async fn write_chunk_embeddings_batch(
     tx.commit().await.map_err(|e| e.to_string())
 }
 
+/// 一条待执行的写语句（前端 db.executeBatchAtomic 攒好的清单里的一项）。
+#[derive(Deserialize)]
+struct BatchStatement {
+    sql: String,
+    #[serde(default)]
+    params: Vec<serde_json::Value>,
+}
+
+/// JSON 值 → SQLite 绑定值。整数保留成整数（plugin-sql 一律按 f64 绑，会把 INTEGER 列
+/// 写成 REAL 再靠列亲和性转回来），浮点按 f64，数组 / 对象不接（业务侧的 JSON 列都是
+/// 前端先 stringify 过的字符串）。
+fn bind_json_value<'q>(
+    query: sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>>,
+    value: &'q serde_json::Value,
+) -> Result<sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>>, String> {
+    Ok(match value {
+        serde_json::Value::Null => query.bind(None::<String>),
+        serde_json::Value::Bool(b) => query.bind(i64::from(*b)),
+        serde_json::Value::String(s) => query.bind(s.as_str()),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                query.bind(i)
+            } else {
+                query.bind(n.as_f64().unwrap_or_default())
+            }
+        }
+        _ => return Err("参数只支持 null / 数字 / 字符串，数组与对象请先序列化成字符串".into()),
+    })
+}
+
+/// 一批写语句在**单条连接的真事务**里跑完：全成才提交，任一条失败整批回滚。
+///
+/// 为什么不能在前端拿 plugin-sql 的 db 逐条 `BEGIN IMMEDIATE` / 语句 / `COMMIT`：那边每次
+/// execute 都从连接池另取一条连接，BEGIN 在 A 连接上握着写锁，后面的语句落到 B 连接反被自己
+/// 挡住，5 秒后报 "database is locked"，且 A 会带着未提交的事务回池。大纲修订是 app 侧唯一的
+/// 多语句写，故给它一条走 Rust 的原子通道。
+#[tauri::command]
+async fn db_execute_batch(
+    db_instances: State<'_, DbInstances>,
+    statements: Vec<BatchStatement>,
+) -> Result<(), String> {
+    let instances = db_instances.0.read().await;
+    let db = instances
+        .get(DB_KEY)
+        .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
+
+    let DbPool::Sqlite(pool) = db;
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+
+    for (i, st) in statements.iter().enumerate() {
+        let mut query = sqlx::query(&st.sql);
+        for param in &st.params {
+            query = bind_json_value(query, param).map_err(|msg| format!("第 {} 条语句：{msg}", i + 1))?;
+        }
+        query
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| format!("第 {} 条语句失败：{e}", i + 1))?;
+    }
+
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
 /// 单条检索命中：chunk 主键 + cosine 相似度。前端据 chunk_id 回填 paragraph_chunks。
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1203,6 +1266,7 @@ pub fn run() {
             set_api_key,
             write_chapter_phase1,
             write_chunk_embeddings_batch,
+            db_execute_batch,
             search_similar_chunks,
             search_chunks_fts,
             backfill_chunk_fts,

@@ -4,6 +4,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   listOutlineVersions,
+  prepareOutlineRevision,
+  prepareOutlineRollback,
   readOutlineTree,
   rollbackOutline,
   writeOutlineRevision,
@@ -190,6 +192,52 @@ describe('writeOutlineRevision', () => {
     );
     expect(await count(db, "SELECT COUNT(*) AS n FROM outline_nodes WHERE topic_id='t1'")).toBe(0);
     expect(await count(db, "SELECT COUNT(*) AS n FROM outline_links WHERE topic_id='t1'")).toBe(0);
+    db.close();
+  });
+});
+
+describe('prepareOutlineRevision / prepareOutlineRollback', () => {
+  it('只算不写：语句清单里版本行排最前，一行都没落库', async () => {
+    const db = await setup();
+    const prepared = await prepareOutlineRevision(db, 't1', seedOps, '起个头', 'agent');
+
+    expect(prepared.seq).toBe(1);
+    expect(prepared.snapshot.nodes).toHaveLength(3);
+    // (topic_id, seq) 的 UNIQUE 当乐观锁：撞车要在写任何一行大纲之前就败掉
+    expect(prepared.statements[0].sql).toContain('INSERT INTO outline_versions');
+    expect(prepared.statements.map(s => s.sql.trim().split(/\s+/).slice(0, 3).join(' '))).toEqual([
+      'INSERT INTO outline_versions',
+      'DELETE FROM outline_links',
+      'DELETE FROM outline_nodes',
+      'INSERT INTO outline_nodes',
+      'INSERT INTO outline_nodes',
+      'INSERT INTO outline_nodes',
+    ]);
+    expect(await count(db, "SELECT COUNT(*) AS n FROM outline_nodes WHERE topic_id='t1'")).toBe(0);
+    expect(await count(db, "SELECT COUNT(*) AS n FROM outline_versions WHERE topic_id='t1'")).toBe(0);
+    db.close();
+  });
+
+  it('回滚同款：拿到的是下一版的语句清单，执行完等价于 rollbackOutline', async () => {
+    const db = await setup();
+    const first = await writeOutlineRevision(db, 't1', seedOps, '起个头', 'agent');
+    await writeOutlineRevision(
+      db,
+      't1',
+      [{ op: 'remove', node_id: textOf(first.snapshot, '观点乙') }],
+      '删掉观点乙',
+      'agent'
+    );
+
+    const prepared = await prepareOutlineRollback(db, 't1', 1);
+    expect(prepared.seq).toBe(3);
+    expect(prepared.statements[0].sql).toContain('INSERT INTO outline_versions');
+    expect(await count(db, "SELECT COUNT(*) AS n FROM outline_nodes WHERE topic_id='t1'")).toBe(2);
+
+    for (const s of prepared.statements) await db.execute(s.sql, s.params);
+    const tree = await readOutlineTree(db, 't1');
+    expect(tree.snapshot.nodes).toHaveLength(3);
+    expect(tree.latestVersion).toMatchObject({ seq: 3, author: 'rollback', note: '回滚到版本 1' });
     db.close();
   });
 });

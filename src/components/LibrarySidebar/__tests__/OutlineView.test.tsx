@@ -28,7 +28,7 @@ const snapshot: OutlineSnapshot = {
 };
 
 vi.mock('@/services/env', () => ({ isTauri: () => true }));
-vi.mock('@/services/db', () => ({ getDb: async () => ({}) }));
+vi.mock('@/services/db', () => ({ getDb: async () => ({}), executeBatchAtomic: vi.fn() }));
 vi.mock('@reading/core/commands/outline', () => ({
   readOutlineTree: async () => ({
     snapshot,
@@ -38,7 +38,7 @@ vi.mock('@reading/core/commands/outline', () => ({
     { seq: 3, note: '第三轮提炼', author: 'agent', createdAt: Date.now() },
     { seq: 2, note: '第二轮提炼', author: 'agent', createdAt: Date.now() - 60_000 },
   ],
-  rollbackOutline: vi.fn(),
+  prepareOutlineRollback: vi.fn(),
 }));
 
 const { OutlineView } = await import('../OutlineView');
@@ -64,7 +64,7 @@ describe('OutlineView', () => {
     vi.doMock('@reading/core/commands/outline', () => ({
       readOutlineTree: async () => ({ snapshot: { nodes: [], links: [] }, latestVersion: null }),
       listOutlineVersions: async () => [],
-      rollbackOutline: vi.fn(),
+      prepareOutlineRollback: vi.fn(),
     }));
     const { OutlineView: Empty } = await import('../OutlineView');
     render(<Empty topicId="t1" topicName="拖延症" onBack={() => {}} />);
