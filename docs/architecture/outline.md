@@ -65,8 +65,8 @@
 
 ## MCP 两件工具
 
-工具的语义层在 `packages/core/src/tools/`，**描述即文档**：`docs/read_outline.md` /
-`docs/revise_outline.md` 的正文就是发给模型的 description，`toolDocs.test.ts` 是防漂移闸。
+工具的语义层在 `packages/core/src/tools/`；发给模型的 description 与 inputSchema 都写在
+`tools/defs.ts` 里对应工具那一条上（那份定义即唯一来源）。
 
 - **`read_outline`（只读，双路都能跑）**：平表 → 三层嵌套的 JSON，每个节点把 `node_id` 摆最前面
   （修订时引用节点全靠它，藏起来 agent 就只能瞎编）。主题还没有大纲时返回空 `outline` + 一句
@@ -127,7 +127,7 @@ revise_outline（core/tools）
 | `packages/core/src/outline/ops.ts`（474 行） | **规则唯一源**：8 原语的校验与应用，快照进快照出的纯函数，整批原子、报错说人话 |
 | `packages/core/src/outline/serialize.ts`（175 行） | 快照 ↔ 库行 / JSON 的形状转换，解析一律容错（脏一行不该让整份读不出来） |
 | `packages/core/src/commands/outline.ts`（329 行） | 读写命令：`readOutlineTree` / `listOutlineVersions` / `writeOutlineRevision`（整主题重写 + 记一版）/ `rollbackOutline` |
-| `packages/core/src/tools/readOutline.ts` / `reviseOutline.ts` | 两件工具的语义层（+ `tools/docs/*.md` 的描述与漂移闸测试） |
+| `packages/core/src/tools/readOutline.ts` / `reviseOutline.ts` | 两件工具的语义层（描述与 schema 在 `tools/defs.ts`） |
 | `packages/mcp/src/server.ts` / `appBridge.ts` | 无头侧：`read_outline` 本进程执行，`revise_outline` 转发给在跑的 app |
 | `src/services/mcpBridgeService.ts` | app 侧接线：大纲读写依赖 → core 命令层 + 投影钩子 + `outline:changed` 广播 |
 | `src/services/outline/projector.ts`（260 行） | 大纲 → 画布的对账式投影（议题↔分区 / 观点↔卡 / 材料↔引文块） |
