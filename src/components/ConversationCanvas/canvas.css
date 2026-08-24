@@ -375,6 +375,23 @@
   text-align: center;
 }
 
+/* ── 材料出处（提炼到画布 · 批 3）────────────────────────────────────────────
+   大纲材料的出处行：比卡片引用更收一档（灰字 + 点状下划线），它是注脚不是正文的一部分；
+   点它跳回原书那一处。只读卡上的正文光标保持默认——点哪儿都进不了编辑态，别给「能改」的暗示。 */
+.writing-card-prose .source-ref {
+  color: var(--canvas-sum);
+  border-bottom: 1px dotted color-mix(in srgb, var(--canvas-sum) 55%, transparent);
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+.writing-card-prose .source-ref:hover {
+  color: var(--canvas-accent);
+}
+.writing-card-readonly .writing-card-body,
+.writing-card-readonly .writing-card-title {
+  cursor: default;
+}
+
 /* ── 卡片引用（卡片引用与关联卡 · 批 2）──────────────────────────────────────
    引用是一段带 mark 的正文文字，样式做成「主题色 + 虚线下划线」：比链接轻，
    看得出可点，又不至于把一段话切得七零八落。

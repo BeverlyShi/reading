@@ -1,9 +1,9 @@
 /**
  * appBridge.ts — 转发给「正在跑的 Reading app」。
  *
- * 只有 import_article 走这里：导入要抓正文、要 AI 归类、要建索引，那整条编排在 app 内
- * （chatImportService），无头进程复制一份既不现实也会立刻漂移。三件只读工具一律本地执行，
- * 不碰这一层。
+ * 只有两件写工具走这里：import_article 要抓正文、AI 归类、建索引（chatImportService）；
+ * revise_outline 写完要触发画布投影，而画布对外部改库不响应，必须由渲染进程自己写。两条编排
+ * 都在 app 内，无头进程复制一份既不现实也会立刻漂移。只读工具一律本地执行，不碰这一层。
  *
  * 端口与鉴权与浏览器插件完全一致：候选表 17872-17876（同 src-tauri/src/extension_server.rs
  * 的 PORT_CANDIDATES），token 读 app data 目录下的 extension_token.txt，请求头 X-Import-Token。
@@ -22,11 +22,33 @@ const PING_TIMEOUT_MS = 1500;
  * 超时要以 app 的 ok:false 形式回来，而不是这一侧先掐断：前者能说清「哪件工具超时了」。
  */
 const IMPORT_TIMEOUT_MS = 320_000;
+/** 其余转发工具的等待窗口：同理比 Rust 侧的 CALL_TIMEOUT（120 秒）多留 20 秒 */
+const CALL_TIMEOUT_MS = 140_000;
 
-export const APP_NOT_RUNNING =
-  'Reading app 没在运行，import_article 用不了：导入要由 app 抓取正文、判定主题并建立索引，'
-  + '这些都在 app 内完成。请先打开 Reading app 再重试。'
-  + '（list_books / search_library / read_excerpts 不受影响，app 关着也能用。）';
+function timeoutFor(tool: string): number {
+  return tool === 'import_article' ? IMPORT_TIMEOUT_MS : CALL_TIMEOUT_MS;
+}
+
+/** app 没开时说的那句话：只读工具照常可用这件事要点明，否则模型会以为整套工具都废了 */
+const READONLY_STILL_WORKS =
+  '（browse_library / search_library / read_source_context / read_excerpts / read_outline 不受影响，app 关着也能用。）';
+
+const NOT_RUNNING: Record<string, string> = {
+  import_article:
+    'Reading app 没在运行，import_article 用不了：导入要由 app 抓取正文、判定主题并建立索引，'
+    + '这些都在 app 内完成。请先打开 Reading app 再重试。'
+    + READONLY_STILL_WORKS,
+  revise_outline:
+    '修订大纲需要 Reading app 正在运行：大纲写入与画布重渲都由 app 完成，本次修订**一条都没生效**。'
+    + '请先打开 Reading app 再把这批 ops 原样重发一次。'
+    + READONLY_STILL_WORKS,
+};
+
+export function appNotRunning(tool: string): string {
+  return NOT_RUNNING[tool]
+    ?? `Reading app 没在运行，工具「${tool}」用不了：它要由 app 执行。请先打开 Reading app 再重试。`
+    + READONLY_STILL_WORKS;
+}
 
 /** app 那侧能给用户/模型看的失败（token 不对、工具自己报错），区别于底层网络异常 */
 export class AppBridgeError extends Error {
@@ -69,7 +91,7 @@ async function readToken(): Promise<string> {
  */
 export async function callApp(tool: string, args: Record<string, unknown>): Promise<unknown> {
   const port = await discoverApp();
-  if (port === null) throw new AppBridgeError(APP_NOT_RUNNING);
+  if (port === null) throw new AppBridgeError(appNotRunning(tool));
 
   const token = await readToken();
   if (!token) {
@@ -79,22 +101,23 @@ export async function callApp(tool: string, args: Record<string, unknown>): Prom
     );
   }
 
+  const timeout = timeoutFor(tool);
   let res: Response;
   try {
     res = await fetch(`http://127.0.0.1:${port}/mcp/call`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Import-Token': token },
       body: JSON.stringify({ tool, args }),
-      signal: AbortSignal.timeout(IMPORT_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeout),
     });
   } catch (e) {
     const name = (e as { name?: string })?.name;
     if (name === 'TimeoutError' || name === 'AbortError') {
       throw new AppBridgeError(
-        `工具「${tool}」等待 Reading 应答超时（超过 ${IMPORT_TIMEOUT_MS / 1000} 秒）。`,
+        `工具「${tool}」等待 Reading 应答超时（超过 ${timeout / 1000} 秒）。`,
       );
     }
-    throw new AppBridgeError(APP_NOT_RUNNING);
+    throw new AppBridgeError(appNotRunning(tool));
   }
 
   if (res.status === 401) {

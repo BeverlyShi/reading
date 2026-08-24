@@ -106,6 +106,9 @@ function importOutcome(patch: Partial<ChatImportOutcome> = {}): ChatImportOutcom
   };
 }
 
+/** 大纲的空快照：读写两件工具的默认桩都从它起步（真正的结构语义在 core 的单测里） */
+const emptyOutline = { nodes: [], links: [] };
+
 let reported: McpToolReply[] = [];
 
 function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
@@ -122,6 +125,9 @@ function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
     searchBooks: vi.fn().mockResolvedValue([hit()]),
     loadCardDocs: vi.fn().mockResolvedValue([]),
     findBookBySourceUrl: vi.fn().mockResolvedValue(null),
+    readOutline: vi.fn().mockResolvedValue({ snapshot: emptyOutline, latestVersion: null }),
+    writeOutline: vi.fn().mockResolvedValue({ seq: 1, snapshot: emptyOutline }),
+    projectOutline: vi.fn().mockResolvedValue(undefined),
     importToBookshelf: vi.fn().mockResolvedValue([importOutcome()]),
     reportResult: vi.fn(async (reply: McpToolReply) => { reported.push(reply); }),
     ...patch,
@@ -343,6 +349,45 @@ describe('import_article', () => {
     await expect(executeMcpTool('import_article', {}, d)).rejects.toThrow('缺少 url 参数');
     await expect(executeMcpTool('import_article', { url: '/tmp/a.pdf' }, d)).rejects.toThrow(/http/);
     expect(importToBookshelf).not.toHaveBeenCalled();
+  });
+});
+
+describe('read_outline / revise_outline · 分发冒烟', () => {
+  it('read_outline 按 topic_id 取大纲，主题名从 topics 来', async () => {
+    const readOutline = vi.fn().mockResolvedValue({ snapshot: emptyOutline, latestVersion: null });
+    const result = await executeMcpTool('read_outline', { topic_id: 't1' }, deps({ readOutline })) as {
+      topic: string; outline: unknown[]; note: string;
+    };
+
+    expect(readOutline).toHaveBeenCalledWith('t1');
+    expect(result.topic).toBe('余华');
+    // 还没有大纲不是错误，出参里指路 revise_outline
+    expect(result.outline).toEqual([]);
+    expect(result.note).toContain('revise_outline');
+  });
+
+  it('revise_outline 写完调投影钩子，出参带版本号', async () => {
+    const writeOutline = vi.fn().mockResolvedValue({ seq: 4, snapshot: emptyOutline });
+    const projectOutline = vi.fn().mockResolvedValue(undefined);
+    const ops = [{ op: 'add', parent_id: null, text: '衰退的成因' }];
+    const result = await executeMcpTool(
+      'revise_outline',
+      { topic_id: 't1', note: '起个头', ops },
+      deps({ writeOutline, projectOutline }),
+    ) as { version: number; applied_ops: number };
+
+    expect(writeOutline).toHaveBeenCalledWith('t1', ops, '起个头');
+    expect(projectOutline).toHaveBeenCalledWith('t1');
+    expect(result).toMatchObject({ version: 4, applied_ops: 1 });
+  });
+
+  it('缺 note / ops 非法 → 报错且不写库', async () => {
+    const writeOutline = vi.fn();
+    const d = deps({ writeOutline });
+    await expect(executeMcpTool('revise_outline', { topic_id: 't1', ops: [] }, d)).rejects.toThrow(/note/);
+    await expect(executeMcpTool('revise_outline', { topic_id: 't1', note: 'x', ops: [] }, d))
+      .rejects.toThrow(/非空/);
+    expect(writeOutline).not.toHaveBeenCalled();
   });
 });
 

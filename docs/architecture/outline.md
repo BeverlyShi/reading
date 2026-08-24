@@ -1,0 +1,151 @@
+# 主题大纲（Outline）
+
+> **最后核实：2026-08-24（大纲 V1 落地：v90 数据层 + MCP 两件工具 + 画布投影 + 大纲页）** ·
+> 本文是索引：数据模型的逐列说明在 [data-model.md](data-model.md)（v90 条目），画布那一侧的
+> 投影口径在 [canvas.md](canvas.md)「大纲投影」。这里只讲整条线怎么串起来。
+> 注意与老画布系统里那个「大纲」区分：那一套（岛/簇/节点/大纲 rail/`apply_outline_change_op`）
+> 2026-08-23 已整体退役，与这里的三表毫无关系。
+
+## 定位
+
+**一个主题至多一份大纲，它是这个主题「已经想明白的东西」的唯一事实源。** 画布上的分区与卡片只是
+它的一次投影，用户不必摆位置；大纲页只是它的一个只读视图。
+
+三层定死，宁浅勿深（层级不由调用方指定，**由父节点推出**）：
+
+- 一级 **议题**（issue）：短语，圈定讨论范围，本身不主张任何事（如「衰退的成因」）。
+- 二级 **观点**（claim）：完整陈述句，可被证实或推翻。可带**内容体** `body` 与**确信度**
+  （`confirmed` 已证实 / `doubtful` 存疑 / `pending` 待查）。
+- 三级 **材料**（material）：证据（原文引文、数据、对比），必须带出处；库内锚（`chunk_id`）的
+  材料点得回原文。材料下面不能再挂东西。
+
+观点之间还有一层横向关系：**链接**（`conflict` 冲突 / `contrast` 对比），无向。
+
+**V1 的写入口只有 agent**（MCP 的 `revise_outline`）。用户这一侧只读 + 一个回滚——「agent 直改
+不审批」的安全绳。
+
+## 数据模型（v90 三表）
+
+| 表 | 是什么 |
+|---|---|
+| `outline_nodes` | 一个节点。`parent_id` 自引用定层级，`position` 定同层顺序，`attrs_json` 放投影属性（议题的 `attrs.template` 点名画布模板），`canvas_region_id` / `canvas_card_id` 是投影映射 |
+| `outline_links` | 观点之间的一条链接。规范序 `a_node_id < b_node_id` + `UNIQUE(a,b,kind)` 防重 |
+| `outline_versions` | 一次修订 = 一版：`seq` / `note`（人话说明）/ `author`（agent·user·rollback）/ `ops_json` + **全量 `snapshot_json`** |
+
+逐列说明与「为什么这么定」见 [data-model.md](data-model.md) 的 v90 条目。三条要点：
+
+- **纯函数是唯一的规则源**：校验与应用都在 `packages/core/src/outline/ops.ts`，命令层只做持久化。
+  谁来写（app 渲染进程 / 测试 / 将来别的入口）都是同一套规则，工具层**不许再抄一份校验**。
+- **写入是整主题重写**：读快照 → 应用原语 → DELETE 该主题三表的行 → 按新快照重插 → 记一版，
+  单事务。换来「库里的状态永远等于最后一版快照」这条硬保证。
+- **整批原子**：一批 ops 里有一条不合法，整批拒绝、一行不落库，报错说人话中文——那些话会原样
+  回给 agent 看，它得据此改正重发。
+
+## 8 个原语
+
+| op | 语义 |
+|---|---|
+| `add` | 加一个节点。`parent_id: null` = 加议题，否则 kind 由父推出；`after_id` 定插在同层哪一条后面；材料必须带 `source`（`{chunk_id}` 库内锚 / `{label}` 自由出处）；`temp_id` 供同批后续 op 引用这个还没落库的新节点 |
+| `remove` | 删一个节点，**级联整棵子树 + 相关链接** |
+| `update` | 改 `text` / `body` / `confidence` / `attrs`（attrs 浅合并）。出处四个字段一律挡回去——锚点落定就不许改，换出处只能删了重加 |
+| `move` | 换父或调同层顺序（`new_parent_id` 缺省 = 不换父） |
+| `merge` | 两条并一条：`from` 的子节点与链接归入 `into`，`from` 自身删除 |
+| `split` | 一条拆两条：`into` 恰好两项，原子节点的分配**不重不漏** |
+| `link` / `unlink` | 观点之间加/去一条 `conflict` \| `contrast` 链接 |
+
+每次应用后同层 `position` 重排为 `0..n-1`——顺序是画布槽位顺序的唯一来源。
+
+## 版本与回滚
+
+**每版存全量快照而非逆操作**：大纲规模小（几十节点），回滚就退化成「恢复那一版的快照 + 记一个
+`author='rollback'` 的新版本」，绕开逆原语的复杂度，历史也永远只增不改。
+
+回滚有一处刻意的例外：**画布映射两列按节点 id 保留当下的值**，不跟着快照退回去——投影是画布那边的
+事实，不该被一次内容回滚牵连着推倒重画。回滚之后必须**重投影一次**画布才跟着退（大纲页做了）。
+
+## MCP 两件工具
+
+工具的语义层在 `packages/core/src/tools/`，**描述即文档**：`docs/read_outline.md` /
+`docs/revise_outline.md` 的正文就是发给模型的 description，`toolDocs.test.ts` 是防漂移闸。
+
+- **`read_outline`（只读，双路都能跑）**：平表 → 三层嵌套的 JSON，每个节点把 `node_id` 摆最前面
+  （修订时引用节点全靠它，藏起来 agent 就只能瞎编）。主题还没有大纲时返回空 `outline` + 一句
+  「这不是错误，用 revise_outline 从零建」——**空大纲不是失败**。两条路：无头的 reading-mcp
+  在本进程直开 SQLite 执行（app 关着也能读，见 `packages/mcp/src/server.ts`），app 在跑时经薄桥
+  进来的走 `src/services/mcpBridgeService.ts`，共用同一份实现。
+- **`revise_outline`（写，只在 app 里执行）**：一批 ops + 一句人话 `note` = 一版。无头侧**不执行**，
+  只把调用转发给正在跑的 app（`packages/mcp/src/appBridge.ts` → Rust `mcp_endpoint` → 渲染进程），
+  因为写完要当帧重渲画布，而画布对外部改库不响应。app 没在跑就如实说一句人话，并点明
+  「只读工具不受影响」——这句话不说清楚，模型会以为整套工具都废了。
+  工具层只做三件事：ops 归一（模型偶尔把整个数组塞成 JSON 字符串）、拦掉一眼就不合法的形状、
+  把落库时的中文报错原样带回去；**深校验一律不在这里做**。
+  投影失败不算这一版失败：内容在库里，出参多一句 `projection_warning`。
+
+## 投影链路
+
+```
+revise_outline（core/tools）
+  → deps.writeOutline  → commands/outline.writeOutlineRevision（落库 + 记一版）
+                       → outlineEvents.emitOutlineChanged（大纲页正开着就自己重读）
+  → deps.projectOutline → outline/projectionHook（动态 import，别把画布 store 拖进 MCP 加载链）
+                       → outline/projector.projectOutline（对账）
+                       → canvasCardStore / canvasRegionStore（只在正开着同一范围时重载）
+```
+
+对账口径（幂等、尊重用户手工调整、`@outline-template` 认领记号、只读卡、材料跳原文）全部写在
+[canvas.md](canvas.md)「大纲投影」，不在这里重复。一句话：**议题 ↔ 分区、观点 ↔ 槽里的卡、
+材料 ↔ 卡内引文块**，投影器每次比对现状增删改，同一份大纲投十次画布还是那一份。
+
+三段内置模板（`outlineTemplates.ts`，不进模板库，由议题 `attrs.template` 点名，取不到就回落 grid）：
+
+| key | 用途 | 吃哪些属性 |
+|---|---|---|
+| `grid` | 兜底：按观点顺序铺格子 | 不消费任何属性 |
+| `timeline` | 时间轴 | 观点的 `attrs.time` → 槽位 label |
+| `quadrant` | 四象限 | 观点的 `attrs.x_value` / `attrs.y_value` → 槽位 label；议题级的轴标签 → 分区参数 |
+
+翻译规则由每个模板自己声明（`labelFrom` / `paramsFrom`），**投影器不认得任何一个具体模板**。
+
+## 大纲页
+
+- **入口两个**：左栏主题行 hover 出的大纲按钮，与右键菜单「查看大纲」。点进去整栏切成
+  `mode='outline'`（同「主题树 ↔ 书籍列表」的切法，带返回）。侧栏整体宽度可拖（240~480px，记本地）。
+- **只读**：人看，改走 agent。所以页面上一个编辑入口都没有，唯一的写操作是**版本回滚**（底部版本
+  历史折叠区 → 二次确认 → 回滚 → 重投影 → 重读）。
+- 内容自上而下：主题名 + 最新版本一行小字 → 议题（可折叠，缺省全展开）/ 观点（确信度符号、
+  链接记号、点开看材料）两级树 → 版本历史。材料的 chunk 锚出处可点，跳原文走的是**画布那条同款
+  链路**（`resolveSourceCitation` → `agentShellStore.citationJump`，没注册才退 `citationJumpStore`）。
+- **数据靠自己重读**：进来读一次 + 手动刷新按钮 + 听 `outline:changed` 窗口事件（agent 刚写完同一个
+  主题就重读）。V1 不做实时订阅，漏掉一次不影响正确性——刷新按钮兜底。
+
+## 关键文件
+
+| 文件 | 职责 |
+|---|---|
+| `packages/core/src/db/schema/v70_plus.ts` | v90 三表的建表 SQL（迁移只追加不改写） |
+| `packages/core/src/outline/types.ts`（181 行） | 快照与 8 原语的类型。原语侧用 snake_case（就是 agent 发来的 JSON），快照侧 camelCase |
+| `packages/core/src/outline/ops.ts`（474 行） | **规则唯一源**：8 原语的校验与应用，快照进快照出的纯函数，整批原子、报错说人话 |
+| `packages/core/src/outline/serialize.ts`（175 行） | 快照 ↔ 库行 / JSON 的形状转换，解析一律容错（脏一行不该让整份读不出来） |
+| `packages/core/src/commands/outline.ts`（329 行） | 读写命令：`readOutlineTree` / `listOutlineVersions` / `writeOutlineRevision`（整主题重写 + 记一版）/ `rollbackOutline` |
+| `packages/core/src/tools/readOutline.ts` / `reviseOutline.ts` | 两件工具的语义层（+ `tools/docs/*.md` 的描述与漂移闸测试） |
+| `packages/mcp/src/server.ts` / `appBridge.ts` | 无头侧：`read_outline` 本进程执行，`revise_outline` 转发给在跑的 app |
+| `src/services/mcpBridgeService.ts` | app 侧接线：大纲读写依赖 → core 命令层 + 投影钩子 + `outline:changed` 广播 |
+| `src/services/outline/projector.ts`（260 行） | 大纲 → 画布的对账式投影（议题↔分区 / 观点↔卡 / 材料↔引文块） |
+| `src/services/outline/projectionHook.ts` | 「谁来调投影」这一件事；动态 import 投影器 |
+| `src/services/outline/outlineTemplates.ts`（299 行） | 三段内置模板代码 + `@outline-template` 认领记号 + 属性→label/params 的翻译规则 |
+| `src/services/outline/cardContent.ts`（100 行） | 观点 + 材料 → 卡片正文的 TipTap 文档 JSON（纯函数；出处行打 `sourceRef` mark） |
+| `src/services/outline/outlineCards.ts` / `sourceJump.ts` | 「这张卡是大纲投出来的吗」（只读判据）/ chunk_id → 可跳转的 Citation |
+| `src/services/outline/outlineEvents.ts` | `outline:changed` 窗口事件的收发 |
+| `src/services/outline/outlineViewModel.ts`（120 行） | 快照 → 大纲页那棵树的纯函数（链接按两端双向挂） |
+| `src/components/LibrarySidebar/OutlineView.tsx`（368 行） | 大纲页本体（只读树 + 版本历史 + 回滚） |
+| `src/components/ConversationCanvas/SourceRefMark.ts` | 材料出处的 TipTap mark（点击由卡片容器认，见 canvas.md） |
+
+## 待决项
+
+- **用户改不了大纲**：V1 只读 + 回滚，页面上没有增删改任何节点的入口（`author='user'` 这条路留着
+  但没人走）。改一个错别字也得让 agent 改。
+- **投影是单向的**：画布上把卡拖出槽视为「领养」，之后它与大纲再无关系；「在画布上改了想同步回
+  大纲」没有任何通道。
+- **版本历史只给最近 20 版**，再往前得去库里翻；也没有版本间的 diff 视图（回滚全靠 `note` 认版本）。
+- **模板只有三段内置的**，agent 不能自己写一段模板代码给某个议题用（模板库那条路径还没接进来）。
+- **大纲没有跨主题视图**：一个主题一份，主题之间的观点冲突看不见。

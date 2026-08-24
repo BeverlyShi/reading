@@ -22,17 +22,21 @@ function doc(name: string): string {
   return text;
 }
 
-/** JSON Schema 的极简子集：工具入参只用得上对象 + 字符串/数字/布尔/字符串数组。 */
+/**
+ * JSON Schema 的极简子集：工具入参绝大多数只用得上对象 + 字符串/数字/布尔/字符串数组。
+ * 例外只有大纲原语（revise_outline 的 ops）——那是「对象数组 + 八选一」，items 里直接挂
+ * 原始 JSON Schema，不为一处特例把整个子集类型化。
+ */
+export interface McpToolProperty {
+  /** 省略 = 不限类型（可为 null 的字段这么写，比 type: ['string','null'] 兼容性好） */
+  type?: 'string' | 'number' | 'boolean' | 'array' | 'object';
+  description: string;
+  items?: Record<string, unknown>;
+}
+
 export interface McpToolSchema {
   type: 'object';
-  properties: Record<
-    string,
-    {
-      type: 'string' | 'number' | 'boolean' | 'array';
-      description: string;
-      items?: { type: 'string' };
-    }
-  >;
+  properties: Record<string, McpToolProperty>;
   required?: string[];
 }
 
@@ -43,11 +47,127 @@ export interface McpToolDef {
 }
 
 /**
- * 对外五件工具：前四件只读（无头侧本地执行），最后一件**会真实写入用户的数据**
- * （无头侧转发给在跑的 app，见 packages/mcp）。
+ * 一条大纲原语的 schema。**够用即可**：这里只挡形状，真正的规则（层级由父推出、出处锚不可
+ * 改、merge/split 只在议题/观点之间、temp_id 引用……）由 outline/ops.ts 校验，报错是中文的，
+ * 模型据此改正重发。规则写两份必然漂移，所以这里不抄。
+ *
+ * 可为 null 的字段（parent_id / after_id / new_parent_id）刻意不写 type——写死 string 会让
+ * 「挂到根下 = parent_id: null」这种合法写法在严格的客户端那侧被拦掉。
+ */
+function outlineOp(
+  op: string,
+  description: string,
+  properties: Record<string, unknown>,
+  required: string[],
+): Record<string, unknown> {
+  return {
+    type: 'object',
+    title: op,
+    description,
+    properties: { op: { const: op }, ...properties },
+    required: ['op', ...required],
+  };
+}
+
+const NODE_REF = { description: '节点 id（抄自 read_outline），或同批 add 起的 temp_id' };
+
+const OUTLINE_OP_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  description: '一条大纲原语，八选一；各字段语义见工具描述',
+  oneOf: [
+    outlineOp(
+      'add',
+      '加节点：parent_id 为 null 加议题，挂议题下即观点，挂观点下即材料（层级由父推出，不传 kind）',
+      {
+        parent_id: { description: '父节点 id；null = 加一级议题' },
+        after_id: { description: '插在同层这个节点后面；缺省即排末尾' },
+        text: { type: 'string', description: '议题短语 / 观点陈述句 / 材料引文' },
+        body: { type: 'string', description: '内容体正文，仅观点可带' },
+        attrs: { type: 'object', description: '投影属性（议题的 template 在这里）' },
+        source: {
+          type: 'object',
+          description: '材料的出处，必填且二选一：{chunk_id} 库内锚 / {label} 自由出处',
+          properties: {
+            chunk_id: { type: 'string', description: '原样抄自 search_library 的命中' },
+            label: { type: 'string', description: '自由文本出处，如「2026-08-24 与 AI 讨论中的整理」' },
+          },
+        },
+        temp_id: { type: 'string', description: '给这个新节点起的临时名字，同批后续 op 可引用它' },
+      },
+      ['parent_id', 'text'],
+    ),
+    outlineOp('remove', '删节点：连同整棵子树与它身上的链接一起删', { node_id: NODE_REF }, ['node_id']),
+    outlineOp(
+      'update',
+      '改内容不动位置；材料的出处锚不可改（传 source 会报错）',
+      {
+        node_id: NODE_REF,
+        text: { type: 'string', description: '改写后的文本' },
+        body: { description: '内容体正文，仅观点；传 null 清空' },
+        confidence: { type: 'string', enum: ['confirmed', 'doubtful', 'pending'], description: '确信度，仅观点' },
+        attrs: { type: 'object', description: '投影属性，与原有的浅合并' },
+      },
+      ['node_id'],
+    ),
+    outlineOp(
+      'move',
+      '同层调顺序或同层换父（观点换议题、材料换观点）；不能跨层变身',
+      { node_id: NODE_REF, new_parent_id: { description: '新父节点；缺省 = 不换父' }, after_id: { description: '排在同层这个节点后面' } },
+      ['node_id'],
+    ),
+    outlineOp(
+      'merge',
+      '把 from 并进 into（子节点与链接归拢去重）；仅议题 / 观点，材料不能合并',
+      { into_node_id: NODE_REF, from_node_id: NODE_REF, new_text: { type: 'string', description: '合并后的新文本，可选' } },
+      ['into_node_id', 'from_node_id'],
+    ),
+    outlineOp(
+      'split',
+      '拆成恰好两份，原有子节点由发起方分配（不重不漏）；仅议题 / 观点',
+      {
+        node_id: NODE_REF,
+        into: {
+          type: 'array',
+          description: '恰好两项',
+          items: {
+            type: 'object',
+            properties: {
+              text: { type: 'string', description: '拆出来这一份的文本' },
+              child_ids: { type: 'array', items: { type: 'string' }, description: '分到这一份的子节点 id' },
+            },
+            required: ['text', 'child_ids'],
+          },
+        },
+      },
+      ['node_id', 'into'],
+    ),
+    outlineOp(
+      'link',
+      '给两个观点拉一条链接（只在观点↔观点之间）',
+      {
+        a: NODE_REF,
+        b: NODE_REF,
+        kind: { type: 'string', enum: ['conflict', 'contrast'], description: 'conflict 冲突 / contrast 对比' },
+        note: { type: 'string', description: '一句说明，画布上即连线标注' },
+      },
+      ['a', 'b', 'kind'],
+    ),
+    outlineOp(
+      'unlink',
+      '断掉一条链接',
+      { a: NODE_REF, b: NODE_REF, kind: { type: 'string', enum: ['conflict', 'contrast'], description: '要断的那种链接' } },
+      ['a', 'b', 'kind'],
+    ),
+  ],
+};
+
+/**
+ * 对外七件工具：五件只读（无头侧本地执行），import_article 与 revise_outline
+ * **会真实写入用户的数据**（无头侧转发给在跑的 app，见 packages/mcp）。
  *
  * 顺序即用法顺序：browse_library 找到书 / 主题 → search_library 在正文里检索 →
- * read_source_context 读命中处的上下文 → read_excerpts 读用户自己写的卡片。
+ * read_source_context 读命中处的上下文 → read_excerpts 读用户自己写的卡片；
+ * 找到料之后 read_outline 看这个主题整理到哪儿了 → revise_outline 把这一轮想清楚的东西砌进去。
  */
 export const TOOLS: McpToolDef[] = [
   {
@@ -131,15 +251,47 @@ export const TOOLS: McpToolDef[] = [
       required: ['url'],
     },
   },
+  {
+    name: 'read_outline',
+    description: doc('read_outline'),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        topic_id: { type: 'string', description: '主题 id，原样抄自 browse_library 的主题总览' },
+      },
+      required: ['topic_id'],
+    },
+  },
+  {
+    name: 'revise_outline',
+    description: doc('revise_outline'),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        topic_id: { type: 'string', description: '要修订的主题 id，原样抄自 browse_library / read_outline' },
+        note: {
+          type: 'string',
+          description: '这一版干了什么的一句人话说明，必填；进版本历史，用户回滚时靠它认版本',
+        },
+        ops: {
+          type: 'array',
+          description: '这一批原语，整批原子：有一条不合法整批都不生效',
+          items: OUTLINE_OP_SCHEMA,
+        },
+      },
+      required: ['topic_id', 'note', 'ops'],
+    },
+  },
 ];
 
 /** 工具名清单（分发时的白名单与错误文案用） */
 export const MCP_TOOLS = TOOLS.map(tool => tool.name) as readonly string[];
 
-/** 四件只读工具：无头侧（app 关着）也能本地执行的那几件 */
+/** 五件只读工具：无头侧（app 关着）也能本地执行的那几件 */
 export const READONLY_MCP_TOOLS = [
   'browse_library',
   'search_library',
   'read_source_context',
   'read_excerpts',
+  'read_outline',
 ] as const;

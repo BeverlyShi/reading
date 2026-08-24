@@ -391,4 +391,61 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
     version: 89,
     sql: `ALTER TABLE canvas_cards ADD COLUMN collapsed INTEGER NOT NULL DEFAULT 0;`,
   },
+  {
+    // v90: 主题大纲三表（提炼到画布 · 批 1）。一主题至多一份大纲，三层定死：
+    //  一级议题(issue) / 二级观点(claim) / 三级材料(material)——层级由父节点推出，
+    //  kind 只是冗余存储便于查询，权威判断在 src/outline 的纯函数里。
+    //
+    //  parent_id 自引用 FK CASCADE 只是最后一道兜底：命令层写入走「整主题 DELETE + 重插」，
+    //  子树级联删在纯函数里就算完了（pool 连接下 PRAGMA foreign_keys 不可靠，见 v34/v86 口径）。
+    //  source_chunk_id 刻意不设 FK：书删了锚失效，但材料自带 source_label 快照，仍然自足。
+    //
+    //  outline_versions 每版存**全量快照**而非逆操作：大纲规模小（几十节点），回滚=恢复快照
+    //  并记一个新版本（author='rollback'），绕开逆原语的复杂度。
+    version: 90,
+    sql: `
+      CREATE TABLE IF NOT EXISTS outline_nodes (
+        id               TEXT    PRIMARY KEY,
+        topic_id         TEXT    NOT NULL,
+        parent_id        TEXT    NULL REFERENCES outline_nodes(id) ON DELETE CASCADE,
+        kind             TEXT    NOT NULL,
+        position         INTEGER NOT NULL DEFAULT 0,
+        text             TEXT    NOT NULL DEFAULT '',
+        body             TEXT    NULL,
+        confidence       TEXT    NULL,
+        attrs_json       TEXT    NOT NULL DEFAULT '{}',
+        source_kind      TEXT    NULL,
+        source_chunk_id  TEXT    NULL,
+        source_label     TEXT    NOT NULL DEFAULT '',
+        canvas_region_id TEXT    NULL,
+        canvas_card_id   TEXT    NULL,
+        created_at       INTEGER NOT NULL,
+        updated_at       INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_outline_nodes_topic ON outline_nodes(topic_id);
+      CREATE INDEX IF NOT EXISTS idx_outline_nodes_parent ON outline_nodes(parent_id);
+      CREATE TABLE IF NOT EXISTS outline_links (
+        id         TEXT    PRIMARY KEY,
+        topic_id   TEXT    NOT NULL,
+        a_node_id  TEXT    NOT NULL REFERENCES outline_nodes(id) ON DELETE CASCADE,
+        b_node_id  TEXT    NOT NULL REFERENCES outline_nodes(id) ON DELETE CASCADE,
+        kind       TEXT    NOT NULL,
+        note       TEXT    NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_outline_links_topic ON outline_links(topic_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_outline_links_pair ON outline_links(a_node_id, b_node_id, kind);
+      CREATE TABLE IF NOT EXISTS outline_versions (
+        id            TEXT    PRIMARY KEY,
+        topic_id      TEXT    NOT NULL,
+        seq           INTEGER NOT NULL,
+        note          TEXT    NOT NULL DEFAULT '',
+        author        TEXT    NOT NULL,
+        ops_json      TEXT    NOT NULL DEFAULT '[]',
+        snapshot_json TEXT    NOT NULL,
+        created_at    INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_outline_versions_seq ON outline_versions(topic_id, seq);
+    `,
+  },
 ];

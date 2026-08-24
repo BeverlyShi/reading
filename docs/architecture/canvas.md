@@ -1,6 +1,7 @@
 # 研究画布（ConversationCanvas）
 
-> **最后核实：2026-08-23（老画布系统整体退役 + 布局模板落地）** · 「岛 island → 簇 cluster
+> **最后核实：2026-08-24（大纲投影接入；2026-08-23 老画布系统整体退役 + 布局模板落地）** ·
+> 「岛 island → 簇 cluster
 > → 节点 node → 大纲 → 文章产出物」那一整套已从代码里整体删除：`canvasStore` 全组切片、提炼 /
 > 落位 / 关系 / 分岛 / 去重服务、结论卡 / 群岛 / 树形干支 / 大纲 rail / 产出物叠加层等组件、
 > agent 的 `read_outline`/`submit_canvas_change_plan`/`write_article` 三件工具，一并清退。
@@ -14,6 +15,10 @@
 > 与之并行的是**卡片引用与关联卡**（`card-refs` 分支批 1-3）：卡片正文里能指向另一张卡，被引用的卡
 > 可以「收起」（v89 的 `collapsed` 列）只从引用处弹出，画布上第一次有了边——**从引用派生的只读
 > 连线**。方案全文见 `docs/卡片引用与关联卡-实施方案-20260823.md`。
+> 最新一批是**大纲投影**（`outline-v1` 分支）：主题大纲（v90 三表）成了唯一事实源，一级议题投成
+> 一块模板分区、二级观点投成槽里的一张**只读卡**、三级材料投成卡内的引文块，写入口只有 agent 的
+> `revise_outline`。画布这一侧的口径见下方「大纲投影」，数据层 / MCP 两件工具 / 大纲页见
+> [outline.md](outline.md)。
 
 ## 定位
 
@@ -34,7 +39,7 @@ Notion 式文档流），双击空白就地开写。画布只负责摆放、缩�
 
 ## 在哪里
 
-`src/components/ConversationCanvas/`，共 25 个文件（含 `hooks/` 一个）：
+`src/components/ConversationCanvas/`，共 26 个文件（含 `hooks/` 一个）：
 
 | 文件 | 职责 |
 |---|---|
@@ -49,6 +54,7 @@ Notion 式文档流），双击空白就地开写。画布只负责摆放、缩�
 | `ComponentLibraryPanel.tsx`（170 行） | 组件库面板（Dialog）+ 具名导出 `ComponentLibraryEntry`（画布右上工具行那颗按钮）：粘贴代码 → 解析预览 → 入库 → 左栏列表增删 |
 | `ComponentDataForm.tsx`（74 行） | 组件方块的数据表单（Dialog）：按说明书 `fields` 弹一张表单手填，插入前填一次、事后还能改 |
 | `CardRefMark.ts`（74 行） | 引用的 TipTap mark（`cardRef { cardId }`，`inclusive:false`）：`parseHTML` 认 `span[data-card-ref]`，`renderHTML` 出同形状的 span。**mark 自己不管点击**——editable=false 时 ProseMirror 不派发 `handleClick`，点击统一由卡片容器按 `closest('[data-card-ref]')` 处理。另出 `cardRefRangeAt(doc, pos, cardId)`：由一个文档位置左右扩出「这一处」引用的范围（取消关联只拆手指底下那一处） |
+| `SourceRefMark.ts`（36 行） | 材料出处的 TipTap mark（`sourceRef { chunkId }`，`inclusive:false`）：`parseHTML` 认 `span[data-source-ref]`，`renderHTML` 出同形状的 span。形制照 `CardRefMark`，**同样不管点击**——点击由卡片容器按 `closest('[data-source-ref]')` 认出来交画布层跳原文。mark 名取自 `cardContent.SOURCE_REF_MARK`，生成器与编辑器共用一个常量 |
 | `CardRefHoverTip.tsx`（51 行） | 引用文字的悬停浮条：`[目标卡标题] 打开 取消关联`，portal 到 body 按屏幕坐标 fixed，根上 `data-card-ref-tip` 供两处「点外面就收」的监听放行 |
 | `CardRefPicker.tsx`（93 行） | 「关联卡片」选卡器（Dialog）：搜标题挑一张当前范围的已有卡，或「新建关联卡片」。只负责挑哪一张，不碰编辑器、不碰库 |
 | `RefEdge.tsx`（70 行） | 引用连线的边组件：floating edge，端点按两张卡此刻的矩形现算（`computeRefAnchors`）而不是吃 handle 位置；`getBezierPath` + `BaseEdge` + 末端一颗小圆点（不用箭头 marker，保持画面轻） |
@@ -337,6 +343,38 @@ type RawSlot = {
 - **原生控件优先**：音视频用 `<audio controls>` / `<video controls>` 不自绘；媒体容器带 `nodrag nowheel`
   ——否则按住进度条会变成拖走整张卡、滚轮会变成画布缩放。拿不到 URL（非桌面）渲「媒体不可用」、
   `onError` 渲「文件缺失」，都只坏这一格而不是整张卡（同组件方块的容错口径）。
+
+### 大纲投影
+
+- **对账（reconcile）而不是重建**：`src/services/outline/projector.ts` 每次拿「大纲此刻的样子」跟
+  「画布此刻的样子」比，缺的补、变的改、没了的删，所以幂等——同一份大纲投十次，画布还是那一份。
+  三层各投一处：一级议题 → 一块模板分区（`canvas_regions`，模板由议题 `attrs.template` 点名，
+  代码取自内置的 `outlineTemplates.ts` 三段而非模板库）、二级观点 → 分区槽位里的一张卡
+  （`canvas_cards`，正文由 `cardContent.ts` 从观点 `body` + 材料引文现生成）、三级材料 → 卡内的
+  引文块。**映射两列记在 `outline_nodes` 上**（`canvas_region_id` / `canvas_card_id`，v90），画布这
+  一侧一列没加。触发只有一条：`revise_outline` 落库后经 `projectionHook`（动态 import，MCP 那条链路
+  不该在加载阶段就把画布两个 store 与模板引擎一起拖起来）调它，落完库再看画布 store 是不是正开着
+  同一个范围——是就重载一遍当帧跟上，不是就只落库。
+- **用户在画布上的手工调整不被下一次修订抹掉**：分区一旦建出来**位置就不再动**（拖到哪儿是哪儿，
+  新分区只在建的时候排到最右那块的右侧 + 80）；槽位 id 用观点自己的节点 id，所以槽内卡拖出来的
+  `offset` 与手动选的露出程度都跟着观点留着；参数只在**换了模板**时才打回缺省，否则留用户调过的值，
+  只让议题上明写的属性覆盖对应那几个键。槽位顺序恒等于观点的 `position` 顺序——顺序要变，改大纲。
+- **认领记号 `@outline-template`**：三段内置模板的代码原文里都带这一句注释，`isOutlineRegionSource`
+  按它认「这块分区是大纲投出来的」。议题在大纲里删了，就连这块分区一起收走；用户自己从模板库插的
+  分区一个不碰。观点没了则**删卡**——与「删卡释放为自由卡」的既有口径不同：大纲卡是投影产物，留一张
+  没人认领、下次投影又不会更新的卡比删掉更让人困惑。用户把卡从槽里拖出来变成自由卡视为**领养**
+  （投影只收「投影前还在槽里」的那些），此后不再跟着大纲走。
+- **大纲卡只读**：内容归大纲管，V1 的编辑入口只有 agent，用户改了字下次投影也会盖回去，不如从一开始
+  就不给进编辑态（标题双击也拦掉，`title` 改成一句「这张卡由大纲生成，改内容请让 agent 改大纲」）。
+  卡头照旧可拖，正文照旧可划选、可点引用与出处。**判据不落在 `canvas_cards` 上**（不为一个派生事实
+  加列）：画布按范围反查一次 `outline_nodes.canvas_card_id`（`outlineCards.listOutlineCardIds`，
+  book 镜头恒为空集），卡片张数一变就重查——投影加卡 / 删卡都会改张数，只改正文则不影响这份名单。
+- **材料出处点得回原文**：出处行上打一个 `sourceRef { chunkId }` mark（见上表 `SourceRefMark.ts`），
+  `CanvasInner.handleSourceRefClick` 把 chunk 翻成一条 Citation（`sourceJump.resolveSourceCitation`：
+  句级 CFI 优先，拿不到句子退回段落 `cfi_start`），优先交 `agentShellStore.citationJump`——页面注册的
+  那个处理器一并管「召回阅读面板」；没注册（画布被单独用在别处）才退到
+  `citationJumpStore.requestCitationJump` 只发跳转信号。chunk 没了（书删了 / 索引重建过）当面
+  toast「出处已失效」，**不静默失败**——不说话会让人以为是点歪了。
 
 ## 约束
 

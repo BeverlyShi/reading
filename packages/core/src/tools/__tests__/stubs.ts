@@ -51,6 +51,7 @@ export function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
     loadCardDocs: async () => [],
     findBookBySourceUrl: async () => null,
     searchBooks: async () => [],
+    readOutline: async () => ({ snapshot: { nodes: [], links: [] }, latestVersion: null }),
     ...patch,
   };
 }

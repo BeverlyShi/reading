@@ -28,7 +28,11 @@ import './canvas.css';
 
 import { useCanvasCardStore } from '@/stores/canvasCardStore';
 import { useCanvasRegionStore } from '@/stores/canvasRegionStore';
+import { useAgentShellStore } from '@/stores/agentShellStore';
+import { useCitationJumpStore } from '@/stores/citationJumpStore';
 import { scopeKey, type CanvasScope } from '@/services/canvasService';
+import { listOutlineCardIds } from '@/services/outline/outlineCards';
+import { resolveSourceCitation } from '@/services/outline/sourceJump';
 import { collectSlotCards, slotOps, type Reveal } from '@/services/canvas/templateEngine';
 import { gcOrphanCardMedia } from '@/services/canvas/cardMedia';
 import { buildRefIndex, deriveRefEdges, findOrphanCollapsed } from '@/services/canvas/cardRefs';
@@ -67,6 +71,12 @@ function cardSizeOf(reveal: Reveal): { w: number; h: number } {
   if (reveal === 'dot') return { w: WRITING_CARD_DOT_SIZE, h: WRITING_CARD_DOT_SIZE };
   return { w: WRITING_CARD_WIDTH, h: reveal === 'title' ? WRITING_CARD_TITLE_HEIGHT : WRITING_CARD_HEIGHT };
 }
+
+/** 空集常量：没有大纲投影卡时不必每帧造一个新 Set（它进 rfNodes 的依赖）。 */
+const NO_OUTLINE_CARDS: ReadonlySet<string> = new Set<string>();
+
+const sameIdSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
+  a.size === b.size && [...a].every(id => b.has(id));
 
 /** 一张卡此刻落在哪个槽位里：位置（相对区域）与露出程度都由模板的这一轮渲染决定。 */
 interface SlotCardSpot {
@@ -211,6 +221,38 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
     if (!region) return;
     void setSlots(region.id, slotOps.setReveal(region.slots, spot.slotId, reveal));
   }, [setSlots]);
+
+  // ── 大纲投影（提炼到画布 · 批 3）──────────────────────────────────────────────
+  // 哪些卡是大纲投出来的（只读）：判据在 outline_nodes 的映射列，画布按范围反查一次。
+  // 张数一变就重查——投影加卡 / 删卡都会改张数，而只改正文不影响这份名单。
+  const [outlineCardIds, setOutlineCardIds] = useState<ReadonlySet<string>>(NO_OUTLINE_CARDS);
+  useEffect(() => {
+    let alive = true;
+    void listOutlineCardIds(scope)
+      .then(ids => {
+        if (alive) setOutlineCardIds(prev => (sameIdSet(prev, ids) ? prev : ids));
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [scope, cards.length]);
+
+  /**
+   * 点了一条材料的出处：翻成一条 Citation 走对话那条现成链路（打开原书 + 跳到那一句并高亮）。
+   * chunk 没了（书删了 / 索引重建过）就当面说一句，不跳——静默失败会让人以为是点歪了。
+   */
+  const handleSourceRefClick = useCallback((chunkId: string) => {
+    void (async () => {
+      const citation = await resolveSourceCitation(chunkId).catch(() => null);
+      if (!citation) {
+        toast.error('出处已失效：这条材料指向的原文找不到了');
+        return;
+      }
+      // 页面注册的那个处理器一并管「召回阅读面板」；没注册（画布被单独用在别处）只发跳转信号
+      const jump = useAgentShellStore.getState().citationJump;
+      if (jump) jump(citation);
+      else useCitationJumpStore.getState().requestCitationJump(citation);
+    })();
+  }, []);
 
   // ── 卡片引用（卡片引用与关联卡 · 批 3）────────────────────────────────────────
   // 谁被谁引用：连线、「收起」入口、孤儿判定共用同一份反向索引（按 docJson 字符串缓存，
@@ -429,11 +471,14 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
       // 有别的卡引用它才给「收起」入口：没有入引用，收起了就再也点不开
       const sources = refIndex.get(card.id);
       const collapsible = !!sources && [...sources].some(id => id !== card.id);
+      // 大纲投影卡只读：内容归大纲管，编辑入口在 agent 那边（见 outlineCards）
+      const readOnly = outlineCardIds.has(card.id);
 
       const hit = cardNodeCacheRef.current.get(card.id);
       if (hit && hit.position.x === x && hit.position.y === y && hit.parentId === parentId
         && (hit.data as WritingCardNodeData).reveal === (spot ? reveal : undefined)
-        && (hit.data as WritingCardNodeData).collapsible === collapsible) {
+        && (hit.data as WritingCardNodeData).collapsible === collapsible
+        && !!(hit.data as WritingCardNodeData).readOnly === readOnly) {
         nextCards.set(card.id, hit);
         return hit;
       }
@@ -450,9 +495,11 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
           onRequestDelete: handleRequestDeleteCard,
           onRefClick: handleRefClick,
           onUnlinkRef: handleUnlinkRef,
+          onSourceRefClick: handleSourceRefClick,
           onAfterEditExit: handleAfterEditExit,
           collapsible,
           onRequestCollapse: handleRequestCollapse,
+          ...(readOnly ? { readOnly: true } : {}),
           ...(spot
             ? { reveal, inSlot: true, onRequestReveal: handleRequestReveal, onHoverChange: handleCardHover }
             : {}),
@@ -490,6 +537,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
           cardId: refPopup.cardId,
           onRefClick: handleRefClick,
           onUnlinkRef: handleUnlinkRef,
+          onSourceRefClick: handleSourceRefClick,
           onAfterEditExit: handleAfterEditExit,
           popup: {
             side: refPopup.side,
@@ -523,10 +571,11 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
       ...(popupNode ? [popupNode] : []),
     ];
   }, [
-    cards, regions, slotCards, refIndex, refPopup, popupSpot,
+    cards, regions, slotCards, refIndex, refPopup, popupSpot, outlineCardIds,
     handleRequestDeleteCard, handleRequestDeleteRegion, handleRequestReveal,
     handleEditRegionCode, handleCardHover, handleRefClick, handleRequestCollapse,
-    handleUnlinkRef, handleAfterEditExit, handlePopupPin, popRefPopup, closeRefPopup,
+    handleUnlinkRef, handleAfterEditExit, handleSourceRefClick, handlePopupPin,
+    popRefPopup, closeRefPopup,
   ]);
 
   // 引用连线：从卡片正文里的 mark 现算，两端都在画布上才画（收起卡没有节点）。
