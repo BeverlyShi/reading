@@ -38,7 +38,38 @@ const CHUNK_SELECT =
   + ' LEFT JOIN chapter_chunks c ON p.chapter_chunk_id = c.id'
   + ' LEFT JOIN books b ON p.book_id = b.id';
 
-export function createNodeRetrievalPorts(db: SqlExecutor, http: NodeHttp): RetrievalPorts {
+/**
+ * 检索端口 + 一个失败探针。
+ *
+ * 检索核心遇 embed 失败会**静默降级**成「没有语义召回」——在 app 里这是对的（不打断阅读），
+ * 但对外部模型是灾难：它拿到的「命中 0 段」与「这个库里真没有」长得一模一样，会直接
+ * 把结论说死。所以这里把最后一次 embed 失败记下来，由 searchBooks 在零命中时翻出来，
+ * 变成一句模型能看懂、能自我纠正的错误。
+ */
+export interface NodeRetrievalPorts {
+  ports: RetrievalPorts;
+  /** 取走并清空「上一次 embed 失败」（有值即代表本轮语义检索没真正跑成） */
+  takeEmbedFailure: () => Error | null;
+}
+
+export function createNodeRetrievalPortsWithProbe(db: SqlExecutor, http: NodeHttp): NodeRetrievalPorts {
+  let embedFailure: Error | null = null;
+  const ports = createNodeRetrievalPorts(db, http, e => { embedFailure = e; });
+  return {
+    ports,
+    takeEmbedFailure: () => {
+      const e = embedFailure;
+      embedFailure = null;
+      return e;
+    },
+  };
+}
+
+export function createNodeRetrievalPorts(
+  db: SqlExecutor,
+  http: NodeHttp,
+  onEmbedFailure?: (e: Error) => void,
+): RetrievalPorts {
   // 会话级缓存，同前端（索引字数与语言在一次进程生命周期内不变）
   const indexedCharsCache = new Map<string, number>();
   const languageCache = new Map<string, string | null>();
@@ -129,7 +160,14 @@ export function createNodeRetrievalPorts(db: SqlExecutor, http: NodeHttp): Retri
       }
     },
 
-    embedQuery: text => http.embedQuery(text),
+    embedQuery: async text => {
+      try {
+        return await http.embedQuery(text);
+      } catch (e) {
+        onEmbedFailure?.(e instanceof Error ? e : new Error(String(e)));
+        throw e; // 仍然抛：检索核心照旧降级，只是这次上层知道降级过
+      }
+    },
     rerank: (query, documents) => http.rerank(query, documents),
   };
 }

@@ -32,13 +32,15 @@ function backoffMs(attempt: number): number {
  * 代理地址。`READING_*` 是无头侧的正名，`VITE_*` 兜底是为了让开发机上已有的 .env
  * 直接可用（同一个值，前端构建期读它，Node 运行期也读它）。
  */
+export const DEFAULT_EMBEDDING_PROXY_URL = 'https://api.siliconflow.cn';
+
 export function resolveProxyUrl(): string {
-  const url = (process.env.READING_EMBEDDING_PROXY_URL ?? process.env.VITE_EMBEDDING_PROXY_URL ?? '').trim();
-  if (!url) {
-    throw new Error(
-      '未配置 embedding 代理地址：请设置环境变量 READING_EMBEDDING_PROXY_URL（无此地址无法做语义检索）。',
-    );
-  }
+  // 默认值 = 前端 .env 里的同一个值（这个名字有历史包袱，实为直连硅基流动官方 API）。
+  // 给默认值是为了「零配置可用」：MCP 客户端启动 server 时不会把用户 shell 的环境变量
+  // 透传进来（SDK 只继承一小撮安全变量），要求用户在每个客户端的配置里手写 env，
+  // 与「一句话安装」直接冲突。要走自建代理的人再用环境变量覆盖。
+  const url = (process.env.READING_EMBEDDING_PROXY_URL ?? process.env.VITE_EMBEDDING_PROXY_URL ?? '').trim()
+    || DEFAULT_EMBEDDING_PROXY_URL;
   return url.replace(/\/+$/, '');
 }
 

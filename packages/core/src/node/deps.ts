@@ -12,7 +12,7 @@
  */
 
 import { createNodeHttp, resolveApiKey } from './http.js';
-import { createNodeRetrievalPorts } from './retrievalPorts.js';
+import { createNodeRetrievalPortsWithProbe } from './retrievalPorts.js';
 import { createNodeSearchBooks } from './searchBooks.js';
 import type { SqlExecutor } from '../db/types.js';
 import type { McpBook, McpCanvasScope, McpCardDoc, McpProjectRef, McpToolDeps } from '../tools/types.js';
@@ -99,8 +99,12 @@ export async function listCardDocsFromDb(db: SqlExecutor, scope: McpCanvasScope)
 /** 无头侧的一整套工具依赖：三件只读工具全部本地执行，不需要 app 在跑。 */
 export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
   const http = createNodeHttp(db);
-  const ports = createNodeRetrievalPorts(db, http);
-  const searchBooks = createNodeSearchBooks(ports, async () => Boolean(await resolveApiKey(db)));
+  const { ports, takeEmbedFailure } = createNodeRetrievalPortsWithProbe(db, http);
+  const searchBooks = createNodeSearchBooks(
+    ports,
+    async () => Boolean(await resolveApiKey(db)),
+    takeEmbedFailure,
+  );
 
   return {
     listBooks: () => listBooksFromDb(db),

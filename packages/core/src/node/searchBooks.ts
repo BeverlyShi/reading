@@ -34,6 +34,7 @@ export type NodeSearchBooks = (input: McpSearchInput) => Promise<McpSearchResult
 export function createNodeSearchBooks(
   ports: RetrievalPorts,
   hasKey: () => Promise<boolean>,
+  takeEmbedFailure: () => Error | null = () => null,
 ): NodeSearchBooks {
   return async input => {
     const bookIds = input.searchableBookIds;
@@ -72,6 +73,16 @@ export function createNodeSearchBooks(
         },
       });
     }
+    // 零命中要分清是「书里真没有」还是「语义检索压根没跑成」：后者必须说出来，
+    // 否则模型会拿着一个假的空结果把结论说死。
+    const failure = takeEmbedFailure();
+    if (results.length === 0 && failure) {
+      throw new McpToolError(
+        `语义检索没能跑起来（${failure.message}），本次没有真正检索书库。`
+        + '这不代表书里没有相关内容——请把这个情况告诉用户，不要按「没找到」作答。',
+      );
+    }
+
     return results;
   };
 }
