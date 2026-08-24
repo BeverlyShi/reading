@@ -23,7 +23,9 @@ export default defineConfig({
     },
     // .claude/worktrees/ 下可能挂着其他会话的 git worktree（含各自的 src/ 副本），
     // vitest 默认会把它们的测试一并收进来，造成「本仓库测试失败」的误报。
-    exclude: ['**/node_modules/**', '**/dist/**', '.claude/**'],
+    // packages/* 是 workspace 包，各自带 vitest（node 环境 + 自己的 include），
+    // 由 root package.json 的 test 脚本串起来跑；这里排除掉，免得在 jsdom 环境里重跑一遍。
+    exclude: ['**/node_modules/**', '**/dist/**', '.claude/**', 'packages/**'],
     // 8GB 内存的机器扛不住默认的满核并行（每个 fork worker 数百 MB，
     // 叠加 Codex/ChatGPT 等常驻应用会打爆 swap 导致全机卡顿），限到 2 个。
     maxWorkers: 2,

@@ -1,0 +1,33 @@
+{
+  "name": "@reading/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Reading 的无 UI 内核：数据层 + 检索 + 多表事务命令，桌面壳与 MCP 共用同一份实现。",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./db": "./src/db/index.ts",
+    "./db/node": "./src/db/node.ts",
+    "./fts": "./src/fts/index.ts",
+    "./vector": "./src/vector/index.ts",
+    "./commands": "./src/commands/index.ts",
+    "./keychain": "./src/keychain/index.ts",
+    "./paths": "./src/paths.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "tsc": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@napi-rs/keyring": "^1.2.0",
+    "@node-rs/jieba": "^2.0.2"
+  },
+  "devDependencies": {
+    "@types/node": "^25.7.0",
+    "tsx": "^4.23.5",
+    "typescript": "~5.8.3",
+    "vitest": "^4.1.7"
+  }
+}

@@ -21,7 +21,9 @@
     "noFallthroughCasesInSwitch": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@reading/core": ["./packages/core/src/index.ts"],
+      "@reading/core/*": ["./packages/core/src/*"]
     }
   },
   "include": ["src", "tools/eval-platform/app"],

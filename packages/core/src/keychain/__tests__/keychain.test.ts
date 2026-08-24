@@ -1,0 +1,80 @@
+/**
+ * 钥匙串读写：只验参数映射与空 key 语义，**不碰真实钥匙串**（CI 上没有，也不该写）。
+ * service/account 口径一旦漂移，用户已存的 Key 就读不出来，故单列一条断言盯死。
+ */
+import { describe, it, expect, afterEach } from 'vitest';
+import {
+  KEYRING_SERVICE,
+  getApiKey,
+  setApiKey,
+  setEntryFactory,
+  type KeychainEntry,
+} from '../index.js';
+
+interface Call {
+  service: string;
+  account: string;
+}
+
+function fakeStore(initial: Record<string, string> = {}) {
+  const store = new Map(Object.entries(initial));
+  const calls: Call[] = [];
+  setEntryFactory((service, account): KeychainEntry => {
+    calls.push({ service, account });
+    const key = `${service}::${account}`;
+    return {
+      getPassword: () => store.get(key) ?? null,
+      setPassword: (password: string) => {
+        store.set(key, password);
+      },
+      deletePassword: () => store.delete(key),
+    };
+  });
+  return { store, calls };
+}
+
+afterEach(() => setEntryFactory(null));
+
+describe('keychain', () => {
+  it('service 名与 account 口径与 Rust 版一致（service=reading-sby，account=provider）', () => {
+    const { calls } = fakeStore();
+    getApiKey('siliconflow');
+    expect(KEYRING_SERVICE).toBe('reading-sby');
+    expect(calls[0]).toEqual({ service: 'reading-sby', account: 'siliconflow' });
+  });
+
+  it('无条目时返回空串', () => {
+    fakeStore();
+    expect(getApiKey('siliconflow')).toBe('');
+  });
+
+  it('写入后能读回', () => {
+    fakeStore();
+    setApiKey('siliconflow', 'sk-123');
+    expect(getApiKey('siliconflow')).toBe('sk-123');
+  });
+
+  it('空 key 表示删除条目', () => {
+    const { store } = fakeStore();
+    setApiKey('siliconflow', 'sk-123');
+    setApiKey('siliconflow', '');
+    expect(store.size).toBe(0);
+    expect(getApiKey('siliconflow')).toBe('');
+  });
+
+  it('删除不存在的条目不报错', () => {
+    fakeStore();
+    expect(() => setApiKey('never-set', '')).not.toThrow();
+  });
+
+  it('NoEntry 以外的错误原样抛出', () => {
+    setEntryFactory(() => ({
+      getPassword: () => {
+        throw new Error('keychain locked');
+      },
+      setPassword: () => {},
+      deletePassword: () => true,
+    }));
+    expect(() => getApiKey('siliconflow')).toThrow(/keychain locked/);
+  });
+});
