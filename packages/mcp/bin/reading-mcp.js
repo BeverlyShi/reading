@@ -7,6 +7,12 @@
  * `node .../bin/reading-mcp.js` 的命令。
  */
 import { register } from 'tsx/esm/api';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// tsx 从 cwd 向上找 tsconfig：若 MCP 客户端以别的检出为工作目录启动（如主仓库根），
+// 会命中那份 tsconfig 的 @reading/core 别名，把 core 解析到别的检出。钉死 cwd 到本包。
+process.chdir(dirname(fileURLToPath(import.meta.url)));
 
 register();
 await import('../src/server.ts');
