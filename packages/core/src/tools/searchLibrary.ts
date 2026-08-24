@@ -1,9 +1,13 @@
 /**
  * tools/searchLibrary.ts — search_library 的工具语义层（从 mcpBridgeService.ts 搬）。
+ *
+ * 三件事在这一层做完：**范围**（主题 / 点名的书 / 全库）、**索引就绪度**（没建好的书说出来，
+ * 不让模型把「还没索引」当成「书里没有」）、**出参裁剪**（含 chunk_id，read_source_context 靠它接力）。
  */
 
 import { bookRef, parseRef } from '../refs.js';
-import { asStringArray, clip, countArg, requiredArg } from './args.js';
+import { asString, asStringArray, clip, countArg, requiredArg } from './args.js';
+import { INDEX_STATE_LABEL, indexStateMap } from './indexState.js';
 import { McpToolError, type McpToolDeps } from './types.js';
 
 /** 检索段落的默认 / 最大条数 */
@@ -25,12 +29,40 @@ export async function searchLibrary(
   const books = await deps.listBooks();
   const titles = new Map(books.map(book => [book.id, book.title]));
 
+  // 范围：topic_id 展开成该主题下的所有书，与点名的 book_ids 取并集；都不传即全库
+  const topicId = asString(args.topic_id ?? args.topicId).trim();
   const requested = asStringArray(args.book_ids ?? args.bookIds);
-  const bookIds = requested.length > 0 ? requested.filter(id => titles.has(id)) : [...titles.keys()];
-  if (requested.length > 0 && bookIds.length === 0) {
-    throw new McpToolError('book_ids 里没有一个是书库里的书，未执行检索。先用 list_books 拿到正确的 id。');
+  const scope = new Set<string>();
+  if (topicId) {
+    for (const book of books) if (book.topicId === topicId) scope.add(book.id);
+    if (scope.size === 0) {
+      throw new McpToolError(
+        `主题「${topicId}」下没有书，或这个 topic_id 不对，未执行检索。先用 browse_library 确认主题。`,
+      );
+    }
   }
-  if (bookIds.length === 0) throw new McpToolError('书库里还没有书，无法检索。');
+  for (const id of requested) if (titles.has(id)) scope.add(id);
+  if (requested.length > 0 && scope.size === 0) {
+    throw new McpToolError('book_ids 里没有一个是书库里的书，未执行检索。先用 browse_library 拿到正确的 id。');
+  }
+  const inScope = scope.size > 0 ? [...scope] : [...titles.keys()];
+  if (inScope.length === 0) throw new McpToolError('书库里还没有书，无法检索。');
+
+  // 索引没建好的书搜不出任何内容。静默跳过等于让模型拿一个残缺的结果当全部，必须说出来。
+  const states = indexStateMap(await deps.listIndexStatus());
+  const notReady = inScope.filter(id => (states.get(id) ?? 'indexing') !== 'searchable');
+  const warning = notReady.length > 0
+    ? `注意：${notReady
+      .map(id => `《${titles.get(id) ?? id}》${INDEX_STATE_LABEL[states.get(id) ?? 'indexing']}`)
+      .join('、')}，本次结果不含它们的内容。`
+    : '';
+  const bookIds = inScope.filter(id => !notReady.includes(id));
+  if (bookIds.length === 0) {
+    // 一本就绪的书都没有：给空 passages 会被读成「书里没有」，所以本次不检索，直接把话说清楚
+    throw new McpToolError(
+      `${warning}本次没有执行检索——这不代表书里没有相关内容，等索引建好再搜，或如实告诉用户。`,
+    );
+  }
 
   searchOrdinal += 1;
   const results = await deps.searchBooks({
@@ -54,6 +86,7 @@ export async function searchLibrary(
       const parsed = parseRef(book.bookRef);
       return {
         rank: index + 1,
+        ...(book.chunkId ? { chunk_id: book.chunkId } : {}),
         book_id: parsed?.id ?? book.bookRef,
         book_title: book.bookTitle,
         ...(book.chapterTitle ? { chapter: book.chapterTitle } : {}),
@@ -63,5 +96,11 @@ export async function searchLibrary(
       };
     });
 
-  return { query, searched_books: bookIds.length, passages };
+  // 警告排在最前：这一条要先被读到，才不会拿着残缺的范围下结论
+  return {
+    ...(warning ? { warning } : {}),
+    query,
+    searched_books: bookIds.length,
+    passages,
+  };
 }
