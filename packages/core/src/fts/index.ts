@@ -97,6 +97,9 @@ export async function searchChunksFts(
     .map(t => `"${t.replace(/"/g, '""')}"`)
     .join(' OR ');
 
+  // 传了章节范围但范围是空的 = 「可搜的章节一个都没有」，命中必然为零（同 searchSimilarChunks）。
+  if (chapterChunkIds != null && chapterChunkIds.length === 0) return { results: [] };
+
   let sql = 'SELECT chunk_id, bm25(chunk_fts) AS rank FROM chunk_fts WHERE book_id = ?';
   const params: unknown[] = [bookId];
   sql += ' AND chunk_fts MATCH ?';

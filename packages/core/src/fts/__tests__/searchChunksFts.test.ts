@@ -104,6 +104,20 @@ describe('searchChunksFts', () => {
     db.close();
   });
 
+  it('chapterChunkIds 为空数组时返回零命中，不退化成全书检索', async () => {
+    // 同 searchSimilarChunks：可搜范围为空 → 零命中，不能当成"不限章节"。
+    const db = await seeded();
+
+    const r = await searchChunksFts(db, {
+      bookId: 'b1',
+      query: 'CUDA',
+      topK: 10,
+      chapterChunkIds: [],
+    });
+    expect(r.results).toEqual([]);
+    db.close();
+  });
+
   it('写入侧与查询侧共用同一份分词口径', async () => {
     const db = await seeded();
     const rows = await db.select<Array<{ tokens: string }>>(
