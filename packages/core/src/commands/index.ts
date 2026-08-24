@@ -7,6 +7,9 @@
 import type { SqlExecutor } from '../db/types.js';
 import { chunkFtsTableExists, ftsTokenize, stripBookTitlePrefix } from '../fts/index.js';
 
+// 大纲三表的读写命令自成一段（v90），在这里并进 commands 的门面
+export * from './outline.js';
+
 function nowMs(): number {
   return Date.now();
 }
