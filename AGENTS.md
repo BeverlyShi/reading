@@ -87,7 +87,7 @@ This file provides guidance to AI coding agents (Claude Code, Codex, …) when w
 - 需要长期生效的结论，写进本文件或 `docs/architecture/`，而不是留在对话里。
 
 **收尾自检（文档同步）**
-开发收尾时，用本次改动的文件清单（`git diff --name-only`）对照 `docs/architecture/` 的分区映射（reader / canvas / bookshelf-import / services-ai / agent-v2 / data-model / state-navigation / build-release）。判断标准只有一条：**这次改动是否让对应文档里的某句陈述变成了错的**（模块职责变了、流程/状态机变了、契约或 schema 变了、「未实现/未接线」变成了「已实现」）。是 → 更新那份文档并刷新「最后核实」头；只是修 bug、文档陈述依然成立 → 不动文档。这些文档是后续会话替代源码通读的依据，过期文档比没有文档更糟——它会让后续会话带着错误的地图干活。
+开发收尾时，用本次改动的文件清单（`git diff --name-only`）对照 `docs/architecture/` 的分区映射（reader / canvas / bookshelf-import / services-ai / agent-v2 / data-model / design-spec / state-navigation / build-release）。判断标准只有一条：**这次改动是否让对应文档里的某句陈述变成了错的**（模块职责变了、流程/状态机变了、契约或 schema 变了、「未实现/未接线」变成了「已实现」）。是 → 更新那份文档并刷新「最后核实」头；只是修 bug、文档陈述依然成立 → 不动文档。这些文档是后续会话替代源码通读的依据，过期文档比没有文档更糟——它会让后续会话带着错误的地图干活。
 
 ## Project Overview
 
@@ -227,4 +227,4 @@ API keys are stored in **macOS Keychain** (Rust `keyring` crate with `apple-nati
 
 The original MVP (EPUB import, bookshelf, paginated reader, CFI progress, settings, translation bubble, highlight persistence, keyboard shortcuts) all shipped. For what exists today and what is still open, see **Project Overview** above — it is the only roadmap list in this file; don't reintroduce a second one here.
 
-Per-area detail lives in `docs/architecture/` (`reader.md`, `canvas.md`, `bookshelf-import.md`, `services-ai.md`, `agent-v2.md`, `data-model.md`, `state-navigation.md`, `build-release.md`); each carries its own "最后核实" date.
+Per-area detail lives in `docs/architecture/` (`reader.md`, `canvas.md`, `bookshelf-import.md`, `services-ai.md`, `agent-v2.md`, `data-model.md`, `design-spec.md`, `state-navigation.md`, `build-release.md`); each carries its own "最后核实" date.
