@@ -13,7 +13,7 @@
  */
 
 import type { ConversationTurn, MemoryScope } from '../protocol';
-import { agentDb, requireAgentDb, isoToMs, msToIso } from './agentDb';
+import { agentDb, requireAgentDb, batchExecutor, isoToMs, msToIso } from './agentDb';
 
 export interface AgentConversationRow {
   id: string;
@@ -39,6 +39,8 @@ export async function createConversation(conv: AgentConversationRow): Promise<vo
  * 设计内路径，若不失效，后续探测会一直注入描述已被推翻内容的摘要（发现7修正判据：
  * 只按「id 撞库」判定过宽——「重新回答」等路径会用同一 id 幂等重写完全相同的内容，
  * 这本质是空操作，不该连带触发全会话摘要失效）。
+ * 覆盖改内容时那两条写同成败（走原子批）：半途失败留下的「消息已改、摘要没失效」正是
+ * 上文警告的旧摘要注入源。
  */
 export async function saveMessage(
   conversationId: string,
@@ -54,20 +56,25 @@ export async function saveMessage(
     [id],
   );
   // env 撞 id 时用 COALESCE 保底：「重新回答」等幂等重写不带 env，直接覆盖会把已有留痕抹掉
-  await db.execute(
-    `INSERT INTO agent_messages (id, conversation_id, role, content, created_at, env)
+  const upsert = {
+    sql: `INSERT INTO agent_messages (id, conversation_id, role, content, created_at, env)
      VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET content = excluded.content,
                                    env = COALESCE(excluded.env, agent_messages.env)`,
-    [id, conversationId, role, content, isoToMs(createdAt), env ?? null],
-  );
+    params: [id, conversationId, role, content, isoToMs(createdAt), env ?? null] as unknown[],
+  };
   const contentChanged = existing.length > 0 && existing[0].content !== content;
   if (contentChanged) {
-    await db.execute(
-      `UPDATE agent_rolling_summaries SET status = 'stale', updated_at = ?
+    await batchExecutor(db)([
+      upsert,
+      {
+        sql: `UPDATE agent_rolling_summaries SET status = 'stale', updated_at = ?
         WHERE conversation_id = ?`,
-      [Date.now(), conversationId],
-    );
+        params: [Date.now(), conversationId],
+      },
+    ]);
+  } else {
+    await db.execute(upsert.sql, upsert.params);
   }
   return id;
 }
@@ -315,39 +322,30 @@ export async function loadMessageScopes(
  * 含 task 侧数据（operations / pending_decisions / terminal_states 只有 task_id，
  * 无 conversation 外键，靠子查询定位），否则删会话后它们会永久成为孤儿。
  * 已提炼到画布的产物（canvas_*）不在本表、天然保留，来源标记降级由画布层负责。
+ * 全部删除在一个 Rust 单连接真事务里跑（db.executeBatchAtomic），任一条失败整体回滚，
+ * 「删一半留孤儿」不再可能；顺序仍须子 → 父，因为事务内后续语句的子查询依赖父行还在。
  */
 export async function deleteConversation(conversationId: string): Promise<void> {
   const db = await requireAgentDb('deleteConversation');
   const taskFilter = '(SELECT task_id FROM agent_tasks WHERE conversation_id = ?)';
-  const byTask = [
+  const sessionFilter =
+    '(SELECT research_session_id FROM agent_research_sessions WHERE conversation_id = ?)';
+  const statements = [
     `DELETE FROM agent_terminal_states   WHERE task_id IN ${taskFilter}`,
     `DELETE FROM agent_pending_decisions WHERE task_id IN ${taskFilter}`,
     `DELETE FROM agent_operations        WHERE task_id IN ${taskFilter}`,
-  ];
-  for (const sql of byTask) await db.execute(sql, [conversationId]);
-
-  const sessionFilter =
-    '(SELECT research_session_id FROM agent_research_sessions WHERE conversation_id = ?)';
-  await db.execute(
     `DELETE FROM agent_research_state WHERE research_session_id IN ${sessionFilter}`,
-    [conversationId],
-  );
-  // Tool Trace 缓存（v72）：按 research_session_id 存、刻意没建外键，级联删不到它。
-  // 不在这里删，用户点完「清空对话」之后，这轮 agent 读过的每一页网页与书内片段的全文
-  // 还躺在磁盘上，要等 24 小时或 2000 行上限才被清掉——同一条「删了就是删了」的口径不能这里破。
-  // 必须排在 agent_research_sessions 之前：父行一删，上面那个子查询就查不到会话了。
-  await db.execute(
+    // Tool Trace 缓存（v72）：按 research_session_id 存、刻意没建外键，级联删不到它。
+    // 不在这里删，用户点完「清空对话」之后，这轮 agent 读过的每一页网页与书内片段的全文
+    // 还躺在磁盘上，要等 24 小时或 2000 行上限才被清掉——同一条「删了就是删了」的口径不能这里破。
+    // 必须排在 agent_research_sessions 之前：父行一删，上面那个子查询就查不到会话了。
     `DELETE FROM agent_tool_traces WHERE research_session_id IN ${sessionFilter}`,
-    [conversationId],
-  );
-
-  const byConversation = [
     'DELETE FROM agent_evidence            WHERE conversation_id = ?',
     'DELETE FROM agent_research_sessions   WHERE conversation_id = ?',
     'DELETE FROM agent_rolling_summaries   WHERE conversation_id = ?',
     'DELETE FROM agent_messages            WHERE conversation_id = ?',
     'DELETE FROM agent_tasks               WHERE conversation_id = ?',
     'DELETE FROM agent_conversations       WHERE id = ?',
-  ];
-  for (const sql of byConversation) await db.execute(sql, [conversationId]);
+  ].map(sql => ({ sql, params: [conversationId] as unknown[] }));
+  await batchExecutor(db)(statements);
 }

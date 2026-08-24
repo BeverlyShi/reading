@@ -7,7 +7,7 @@
  *    幂等层的全部价值就是持久性，静默 no-op 会让重复任务与重复模型调用无法察觉。
  */
 
-import { getDb } from '../../db';
+import { getDb, executeBatchAtomic } from '../../db';
 import { isTauri } from '../../env';
 
 type SqlDb = Awaited<ReturnType<typeof getDb>>;
@@ -31,6 +31,24 @@ export async function requireAgentDb(operation: string): Promise<SqlDb> {
   const db = await agentDb();
   if (!db) throw new AgentPersistenceUnavailableError(operation);
   return db;
+}
+
+/** 一条待原子执行的写语句（对齐 db.executeBatchAtomic 的入参形状） */
+export interface AgentBatchStatement {
+  sql: string;
+  params: unknown[];
+}
+
+/**
+ * 取「一批写语句原子执行」的执行器：生产（Tauri）走 Rust 单连接真事务
+ * （db.executeBatchAtomic，全成才提交、任一条失败整批回滚）；测试后端（node:sqlite）
+ * 在 db 句柄上自带同名 executeBatchAtomic（BEGIN…COMMIT），据此注入。
+ */
+export function batchExecutor(db: SqlDb): (statements: AgentBatchStatement[]) => Promise<void> {
+  const own = (db as unknown as {
+    executeBatchAtomic?: (statements: AgentBatchStatement[]) => Promise<void>;
+  }).executeBatchAtomic;
+  return own ? own.bind(db) : executeBatchAtomic;
 }
 
 /** ISO 字符串 → epoch ms（供排序列）；非法输入回退当前时刻 */
