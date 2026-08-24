@@ -30,6 +30,16 @@ export default defineConfig(async () => ({
   },
   resolve: {
     alias: {
+      // workspace 包必须解析到**当前这份检出**自己的 packages/core，不能走 node_modules。
+      // 原因：worktree / 预览目录的 node_modules 是整体软链回主仓库的，而主仓库的
+      // node_modules/@reading/core 是相对软链 ../../packages/core——顺着链走回去，拿到的
+      // 是主仓库 main 的 core，于是分支上新加的导出在浏览器里报 "does not provide an
+      // export named ..."。别名按 __dirname 定位，检出在哪就用哪一份；主仓库自己跑时
+      // 指向的仍是它自己的 packages/core，解析结果不变。
+      //
+      // 前缀别名同时覆盖裸包名与子路径（@reading/core/tools 等），目标即 package.json
+      // exports 的落点：子目录走 index.ts，单文件（paths / refs）由扩展名补全解析。
+      "@reading/core": path.resolve(__dirname, "./packages/core/src"),
       "@": path.resolve(__dirname, "./src"),
     },
   },
