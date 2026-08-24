@@ -27,6 +27,21 @@ export function countArg(value: unknown, fallback: number, max: number): number 
   return Math.max(1, Math.min(Math.floor(raw), max));
 }
 
+/** 跨度：与 countArg 同口径，只是下限放到 0（前后各取 0 块 = 只要命中块本身，是个合法要求） */
+export function spanArg(value: unknown, fallback: number, max: number): number {
+  const text = typeof value === 'number' ? value : asString(value).trim();
+  const raw = text === '' ? Number.NaN : Number(text);
+  if (!Number.isFinite(raw)) return fallback;
+  return Math.max(0, Math.min(Math.floor(raw), max));
+}
+
+/** 布尔参数：JSON 的 true 之外，模型也会给 'true' / 1 / 'yes'，都当真 */
+export function boolArg(value: unknown): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value === 1;
+  return ['true', '1', 'yes'].includes(asString(value).trim().toLowerCase());
+}
+
 /** 必填字符串参数：两种写法都收（薄桥用 snake_case，模型偶尔会抄成 camelCase） */
 export function requiredArg(args: Record<string, unknown>, snake: string, camel: string): string {
   const value = asString(args[snake]).trim() || asString(args[camel]).trim();
