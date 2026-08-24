@@ -87,6 +87,27 @@ async function selectLatestVersion(
     : null;
 }
 
+/**
+ * 版本历史（倒序，只给元信息）。快照体积随大纲长，列表页一条都用不上，
+ * 所以这条查询刻意不带 snapshot_json——要快照的是回滚，它按 seq 现查一条。
+ */
+export async function listOutlineVersions(
+  db: SqlExecutor,
+  topicId: string,
+  limit = 20
+): Promise<OutlineVersionMeta[]> {
+  const rows = await db.select<Array<{ seq: number; note: string; author: string; created_at: number }>>(
+    'SELECT seq, note, author, created_at FROM outline_versions WHERE topic_id = ? ORDER BY seq DESC LIMIT ?',
+    [topicId, limit]
+  );
+  return rows.map(row => ({
+    seq: Number(row.seq),
+    note: row.note,
+    author: row.author,
+    createdAt: Number(row.created_at),
+  }));
+}
+
 /** 读一个主题的整份大纲：快照（节点+链接）+ 最新版本的元信息。 */
 export async function readOutlineTree(db: SqlExecutor, topicId: string): Promise<OutlineTree> {
   return {

@@ -2,7 +2,12 @@
  * 大纲三表（v90）的库级 round-trip：读、写一版、回滚。
  */
 import { describe, it, expect } from 'vitest';
-import { readOutlineTree, rollbackOutline, writeOutlineRevision } from '../outline.js';
+import {
+  listOutlineVersions,
+  readOutlineTree,
+  rollbackOutline,
+  writeOutlineRevision,
+} from '../outline.js';
 import {
   count,
   makeMigratedDb,
@@ -185,6 +190,23 @@ describe('writeOutlineRevision', () => {
     );
     expect(await count(db, "SELECT COUNT(*) AS n FROM outline_nodes WHERE topic_id='t1'")).toBe(0);
     expect(await count(db, "SELECT COUNT(*) AS n FROM outline_links WHERE topic_id='t1'")).toBe(0);
+    db.close();
+  });
+});
+
+describe('listOutlineVersions', () => {
+  it('倒序给近几版的元信息，只认本主题', async () => {
+    const db = await setup();
+    await seedTopic(db, 't2');
+    await writeOutlineRevision(db, 't1', seedOps, '起个头', 'agent');
+    await writeOutlineRevision(db, 't1', [{ op: 'add', parent_id: null, text: '结果' }], '再加一议题', 'agent');
+    await writeOutlineRevision(db, 't2', seedOps, '别的主题', 'agent');
+
+    const versions = await listOutlineVersions(db, 't1');
+    expect(versions.map(v => v.seq)).toEqual([2, 1]);
+    expect(versions[0]).toMatchObject({ note: '再加一议题', author: 'agent' });
+    expect(versions[0].createdAt).toBeGreaterThan(0);
+    expect(await listOutlineVersions(db, 't1', 1)).toHaveLength(1);
     db.close();
   });
 });

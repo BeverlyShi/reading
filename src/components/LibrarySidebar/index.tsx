@@ -10,12 +10,16 @@
  *
  * 批2 的管理能力（全部走服务层 + store，组件不碰库）：主题右键重命名/删除、书籍右键删除、
  * 拖书换主题、头部新建主题。删掉「正开着的那本书 / 那个主题」时把主舞台推回空白态。
+ *
+ * 大纲页（批4）：主题行 hover 的大纲按钮与右键「查看大纲」两个入口，把整栏切成 mode='outline'
+ * （同「主题树 ↔ 书籍列表」的切法），本体在 OutlineView。整栏宽度可拖（240~480px，记在本地）。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
-  BookPlus, ChevronRight, Folder, FolderOpen, FolderPlus, Inbox, PanelLeftClose, Search, Settings,
+  BookPlus, ChevronRight, Folder, FolderOpen, FolderPlus, Inbox, ListTree, PanelLeftClose, Search,
+  Settings,
 } from 'lucide-react';
 import { useBookStore } from '@/stores/bookStore';
 import { createTopic, deleteTopic, getAllTopics, moveBookToTopic, renameTopic } from '@/services/bookService';
@@ -25,11 +29,21 @@ import {
 } from '@/components/ui/context-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ConfirmDeleteDialog } from './ConfirmDeleteDialog';
+import { OutlineView } from './OutlineView';
 import { getPlaceholderColor } from '@/lib/cover';
 import { cn } from '@/lib/utils';
 import type { Book, Topic } from '@/types/book';
 
 const INBOX = '__inbox';
+
+/** 整栏宽度：默认 240（旧的 w-60），上限 480——再宽就该考虑主舞台够不够用了 */
+const WIDTH_KEY = 'sidebar.width';
+const WIDTH_MIN = 240;
+const WIDTH_MAX = 480;
+
+function clampWidth(px: number): number {
+  return Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, Math.round(px)));
+}
 
 /** 待确认的破坏性操作（删主题 / 删书共用一枚确认弹窗） */
 type Pending =
@@ -124,8 +138,11 @@ function BookRow({ book, last, active, dragging, onClick, onPointerDown }: {
   );
 }
 
-/** 主题行 / 未整理行：chevron + 文件夹图标 + 名称（改名时名称原位换成输入框；同时是拖拽投放区） */
-function GroupRow({ name, icon, active, open, dropZone, dragOver, editing, onToggle, onClick, onRename, onRenameCancel }: {
+/**
+ * 主题行 / 未整理行：chevron + 文件夹图标 + 名称（改名时名称原位换成输入框；同时是拖拽投放区）。
+ * 给了 onOutline 的行在 hover 时右端浮出大纲按钮（改名中不出，免得挤掉输入框）。
+ */
+function GroupRow({ name, icon, active, open, dropZone, dragOver, editing, onToggle, onClick, onRename, onRenameCancel, onOutline }: {
   name: string;
   icon: React.ReactNode;
   active: boolean;
@@ -137,6 +154,7 @@ function GroupRow({ name, icon, active, open, dropZone, dragOver, editing, onTog
   onClick?: () => void;
   onRename?: (name: string) => void;
   onRenameCancel?: () => void;
+  onOutline?: () => void;
 }) {
   return (
     <div
@@ -144,7 +162,7 @@ function GroupRow({ name, icon, active, open, dropZone, dragOver, editing, onTog
       title={name}
       data-drop-zone={dropZone}
       className={cn(
-        'flex items-center gap-1.5 h-[30px] px-2 rounded-md cursor-pointer text-[13px] whitespace-nowrap overflow-hidden',
+        'group flex items-center gap-1.5 h-[30px] px-2 rounded-md cursor-pointer text-[13px] whitespace-nowrap overflow-hidden',
         active ? 'text-primary bg-primary/10 font-semibold' : 'text-foreground hover:bg-muted',
         dragOver && 'bg-primary/10 ring-1 ring-primary',
       )}
@@ -159,6 +177,15 @@ function GroupRow({ name, icon, active, open, dropZone, dragOver, editing, onTog
       {editing && onRename && onRenameCancel
         ? <InlineNameInput defaultValue={name} onCommit={onRename} onCancel={onRenameCancel} />
         : <span className="truncate">{name}</span>}
+      {onOutline && !editing && (
+        <button
+          onClick={e => { e.stopPropagation(); onOutline(); }}
+          title="查看大纲"
+          className="ml-auto shrink-0 w-5 h-5 flex items-center justify-center rounded text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-background hover:text-foreground"
+        >
+          <ListTree className="h-3.5 w-3.5" />
+        </button>
+      )}
     </div>
   );
 }
@@ -197,7 +224,9 @@ export function LibrarySidebar({
   const [topics, setTopics] = useState<Topic[]>([]);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [query, setQuery] = useState('');
-  const [mode, setMode] = useState<'topic' | 'book'>('topic');
+  const [mode, setMode] = useState<'topic' | 'book' | 'outline'>('topic');
+  // 大纲页看的是哪个主题（名字从 topics 现取，改过名也跟着变）
+  const [outlineTopicId, setOutlineTopicId] = useState<string | null>(null);
   // 展开态：只记「被展开」的组（缺省 = 收起），搜索中一律强制展开
   const [opened, setOpened] = useState<Set<string>>(new Set());
   // 批2：原位编辑（改名的主题 / 新建主题行）、待确认的删除、拖拽中的书与悬停投放区
@@ -206,6 +235,9 @@ export function LibrarySidebar({
   const [pending, setPending] = useState<Pending | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
+  // 批4：整栏宽度（跨会话记住）与「正在拖右缘」——拖的时候把宽度过渡关掉，否则跟手感全无
+  const [width, setWidth] = useState(() => clampWidth(Number(localStorage.getItem(WIDTH_KEY)) || WIDTH_MIN));
+  const [resizing, setResizing] = useState(false);
 
   useEffect(() => { void loadBooks(); }, [loadBooks]);
 
@@ -241,6 +273,37 @@ export function LibrarySidebar({
       toast.error(e instanceof Error ? e.message : '打开主题失败，请重试');
     }
   }, [refreshProjects, onOpenTopicCanvas]);
+
+  const openOutline = useCallback((topicId: string) => {
+    setOutlineTopicId(topicId);
+    setMode('outline');
+  }, []);
+
+  // ── 拖右缘调宽 ──────────────────────────────────────────────────────────
+  // 和拖书换主题同一套指针事件（Tauri 原生拖放接管了 HTML5 DnD，见下方注释）。
+  // 宽度落 localStorage，与收起态（外壳持有）各记各的。
+  const beginResize = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    setResizing(true);
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+    let latest = width;
+    const move = (ev: PointerEvent) => {
+      latest = clampWidth(ev.clientX);
+      setWidth(latest);
+    };
+    const finish = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', finish);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+      setResizing(false);
+      localStorage.setItem(WIDTH_KEY, String(latest));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', finish);
+  };
 
   // ── 主题管理（改名 / 新建 / 删除）────────────────────────────────────────
   // 改名只改 topics.name：主题升级出的 project 名是升级那一刻的快照，旧链路（TopicsView）
@@ -284,12 +347,14 @@ export function LibrarySidebar({
       await deleteTopic(topic.id);
       refreshTopics();
       await refreshProjects();
+      // 大纲页正看着这个主题：它没了，退回主题树
+      if (outlineTopicId === topic.id) { setOutlineTopicId(null); setMode('topic'); }
       if (wasActive) onGoHome();
       toast.success(`已删除主题「${topic.name}」`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '删除主题失败，请重试');
     }
-  }, [books, activeTopicId, removeBook, refreshTopics, refreshProjects, onGoHome]);
+  }, [books, activeTopicId, outlineTopicId, removeBook, refreshTopics, refreshProjects, onGoHome]);
 
   const doDeleteBook = useCallback(async (book: Book) => {
     const wasActive = activeBookId === book.id;
@@ -436,9 +501,12 @@ export function LibrarySidebar({
 
   return (
     <aside
+      style={{ width: collapsed ? 0 : width }}
       className={cn(
-        'h-full shrink-0 flex flex-col overflow-hidden bg-background select-none transition-[width] duration-200',
-        collapsed ? 'w-0 border-r-0' : 'w-60 border-r border-border',
+        'relative h-full shrink-0 flex flex-col overflow-hidden bg-background select-none',
+        collapsed ? 'border-r-0' : 'border-r border-border',
+        // 拖右缘时不走过渡，否则宽度追着指针慢半拍
+        !resizing && 'transition-[width] duration-200',
       )}
     >
       {/* 紧凑头部：产品名 + 导入 / 新建主题 / 收起。
@@ -450,150 +518,174 @@ export function LibrarySidebar({
         <IconAction label="收起侧栏" onClick={onCollapse}><PanelLeftClose className="h-4 w-4" /></IconAction>
       </div>
 
-      {/* 搜索：实时按标题过滤主题与书籍 */}
-      <div className="relative px-3 pb-2 shrink-0">
-        <Search className="absolute left-[21px] top-[9px] h-3.5 w-3.5 text-muted-foreground/70 pointer-events-none" />
-        <input
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          placeholder="搜索…"
-          className="w-full h-8 rounded-lg bg-muted pl-[30px] pr-2.5 text-[13px] outline-none focus:ring-2 focus:ring-primary/20 placeholder:text-muted-foreground/70"
+      {mode === 'outline' && outlineTopicId ? (
+        <OutlineView
+          topicId={outlineTopicId}
+          topicName={topics.find(t => t.id === outlineTopicId)?.name ?? '主题'}
+          onBack={() => { setMode('topic'); setOutlineTopicId(null); }}
         />
-      </div>
+      ) : (
+        <>
+        {/* 搜索：实时按标题过滤主题与书籍 */}
+        <div className="relative px-3 pb-2 shrink-0">
+          <Search className="absolute left-[21px] top-[9px] h-3.5 w-3.5 text-muted-foreground/70 pointer-events-none" />
+          <input
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="搜索…"
+            className="w-full h-8 rounded-lg bg-muted pl-[30px] pr-2.5 text-[13px] outline-none focus:ring-2 focus:ring-primary/20 placeholder:text-muted-foreground/70"
+          />
+        </div>
 
-      {/* 分段切换：主题树 / 书籍扁平列表 */}
-      <div className="flex gap-0.5 mx-3 mb-2 p-0.5 rounded-lg bg-muted shrink-0">
-        {([
-          { value: 'topic', label: '主题' },
-          { value: 'book', label: '书籍' },
-        ] as const).map(opt => (
-          <button
-            key={opt.value}
-            onClick={() => setMode(opt.value)}
-            className={cn(
-              'flex-1 min-w-0 h-[26px] rounded-md text-xs border transition-colors',
-              mode === opt.value
-                ? 'bg-background border-border text-foreground font-semibold shadow-sm'
-                : 'border-transparent text-muted-foreground hover:text-foreground',
-            )}
-          >
-            {opt.label}
-          </button>
-        ))}
-      </div>
+        {/* 分段切换：主题树 / 书籍扁平列表 */}
+        <div className="flex gap-0.5 mx-3 mb-2 p-0.5 rounded-lg bg-muted shrink-0">
+          {([
+            { value: 'topic', label: '主题' },
+            { value: 'book', label: '书籍' },
+          ] as const).map(opt => (
+            <button
+              key={opt.value}
+              onClick={() => setMode(opt.value)}
+              className={cn(
+                'flex-1 min-w-0 h-[26px] rounded-md text-xs border transition-colors',
+                mode === opt.value
+                  ? 'bg-background border-border text-foreground font-semibold shadow-sm'
+                  : 'border-transparent text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3">
-        {mode === 'topic' ? (
-          <>
-            {/* 新建主题：树顶插一行原位编辑（Enter 建、Esc/空名撤） */}
-            {creating && (
-              <div className="mb-0.5 flex items-center gap-1.5 h-[30px] px-2 rounded-md text-[13px]">
-                <span className="w-2.5 h-2.5 shrink-0" />
-                <span className="w-4 h-4 shrink-0 flex items-center justify-center">
-                  <Folder className="h-4 w-4 text-muted-foreground/70" />
-                </span>
-                <InlineNameInput
-                  placeholder="新主题"
-                  onCommit={name => void handleCreate(name)}
-                  onCancel={() => setCreating(false)}
-                />
-              </div>
-            )}
-
-            {groups.map(({ topic, books: rows }) => {
-              const active = activeTopicId === topic.id;
-              return (
-                <div key={topic.id} className="mb-0.5">
-                  <ContextMenu>
-                    <ContextMenuTrigger>
-                      <GroupRow
-                        name={topic.name}
-                        icon={active
-                          ? <FolderOpen className="h-4 w-4" style={{ color: getPlaceholderColor(topic.name) }} />
-                          : <Folder className="h-4 w-4 text-muted-foreground/70" />}
-                        active={active}
-                        open={isOpen(topic.id)}
-                        dropZone={topic.id}
-                        dragOver={dragOver === topic.id}
-                        editing={renamingId === topic.id}
-                        onToggle={() => toggleGroup(topic.id)}
-                        onClick={() => void openTopic(topic.id)}
-                        onRename={name => void handleRename(topic, name)}
-                        onRenameCancel={() => setRenamingId(null)}
-                      />
-                    </ContextMenuTrigger>
-                    <ContextMenuContent className="w-32">
-                      <ContextMenuItem onClick={() => setRenamingId(topic.id)}>重命名</ContextMenuItem>
-                      <ContextMenuSeparator />
-                      <ContextMenuItem
-                        className="text-destructive focus:text-destructive"
-                        onClick={() => setPending({
-                          kind: 'topic',
-                          topic,
-                          count: books.filter(b => b.topicId === topic.id).length,
-                        })}
-                      >
-                        删除
-                      </ContextMenuItem>
-                    </ContextMenuContent>
-                  </ContextMenu>
-                  {isOpen(topic.id) && rows.map((b, i) => treeBookRow(b, i === rows.length - 1))}
-                </div>
-              );
-            })}
-
-            {/* 未整理（收件箱）：topicId 为空的书兜底，永远排在最后 */}
-            {showInbox && (
-              <div className="mt-2 pt-2 border-t border-dashed border-border">
-                <GroupRow
-                  name="未整理"
-                  icon={<Inbox className="h-4 w-4 text-muted-foreground/70" />}
-                  active={false}
-                  open={isOpen(INBOX)}
-                  dropZone={INBOX}
-                  dragOver={dragOver === INBOX}
-                  onToggle={() => toggleGroup(INBOX)}
-                />
-                {isOpen(INBOX) && (
-                  inbox.books.length === 0
-                    ? <EmptyHint text="收件箱已清空" />
-                    : inbox.books.map((b, i) => treeBookRow(b, i === inbox.books.length - 1))
-                )}
-              </div>
-            )}
-
-            {treeEmpty && <EmptyHint text="无匹配" />}
-          </>
-        ) : (
-          flatBooks.length === 0
-            ? <EmptyHint text="无匹配" />
-            : flatBooks.map(b => {
-              const topicName = topics.find(t => t.id === b.topicId)?.name ?? '未整理';
-              return withBookMenu(b, (
-                <div
-                  onClick={clickBook(b.id)}
-                  title={b.title}
-                  className={cn(
-                    'flex items-center gap-2 h-[30px] px-2 rounded-md cursor-pointer text-xs whitespace-nowrap overflow-hidden',
-                    activeBookId === b.id
-                      ? 'text-primary bg-primary/10 font-semibold'
-                      : 'text-foreground hover:bg-muted',
-                  )}
-                >
-                  <span className="truncate">《{b.title}》</span>
-                  <span className="ml-auto shrink-0 max-w-[86px] truncate text-[11px] text-muted-foreground">
-                    {topicName}
+        <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3">
+          {mode === 'topic' ? (
+            <>
+              {/* 新建主题：树顶插一行原位编辑（Enter 建、Esc/空名撤） */}
+              {creating && (
+                <div className="mb-0.5 flex items-center gap-1.5 h-[30px] px-2 rounded-md text-[13px]">
+                  <span className="w-2.5 h-2.5 shrink-0" />
+                  <span className="w-4 h-4 shrink-0 flex items-center justify-center">
+                    <Folder className="h-4 w-4 text-muted-foreground/70" />
                   </span>
+                  <InlineNameInput
+                    placeholder="新主题"
+                    onCommit={name => void handleCreate(name)}
+                    onCancel={() => setCreating(false)}
+                  />
                 </div>
-              ));
-            })
-        )}
-      </div>
+              )}
+
+              {groups.map(({ topic, books: rows }) => {
+                const active = activeTopicId === topic.id;
+                return (
+                  <div key={topic.id} className="mb-0.5">
+                    <ContextMenu>
+                      <ContextMenuTrigger>
+                        <GroupRow
+                          name={topic.name}
+                          icon={active
+                            ? <FolderOpen className="h-4 w-4" style={{ color: getPlaceholderColor(topic.name) }} />
+                            : <Folder className="h-4 w-4 text-muted-foreground/70" />}
+                          active={active}
+                          open={isOpen(topic.id)}
+                          dropZone={topic.id}
+                          dragOver={dragOver === topic.id}
+                          editing={renamingId === topic.id}
+                          onToggle={() => toggleGroup(topic.id)}
+                          onClick={() => void openTopic(topic.id)}
+                          onRename={name => void handleRename(topic, name)}
+                          onRenameCancel={() => setRenamingId(null)}
+                          onOutline={() => openOutline(topic.id)}
+                        />
+                      </ContextMenuTrigger>
+                      <ContextMenuContent className="w-32">
+                        <ContextMenuItem onClick={() => openOutline(topic.id)}>查看大纲</ContextMenuItem>
+                        <ContextMenuItem onClick={() => setRenamingId(topic.id)}>重命名</ContextMenuItem>
+                        <ContextMenuSeparator />
+                        <ContextMenuItem
+                          className="text-destructive focus:text-destructive"
+                          onClick={() => setPending({
+                            kind: 'topic',
+                            topic,
+                            count: books.filter(b => b.topicId === topic.id).length,
+                          })}
+                        >
+                          删除
+                        </ContextMenuItem>
+                      </ContextMenuContent>
+                    </ContextMenu>
+                    {isOpen(topic.id) && rows.map((b, i) => treeBookRow(b, i === rows.length - 1))}
+                  </div>
+                );
+              })}
+
+              {/* 未整理（收件箱）：topicId 为空的书兜底，永远排在最后 */}
+              {showInbox && (
+                <div className="mt-2 pt-2 border-t border-dashed border-border">
+                  <GroupRow
+                    name="未整理"
+                    icon={<Inbox className="h-4 w-4 text-muted-foreground/70" />}
+                    active={false}
+                    open={isOpen(INBOX)}
+                    dropZone={INBOX}
+                    dragOver={dragOver === INBOX}
+                    onToggle={() => toggleGroup(INBOX)}
+                  />
+                  {isOpen(INBOX) && (
+                    inbox.books.length === 0
+                      ? <EmptyHint text="收件箱已清空" />
+                      : inbox.books.map((b, i) => treeBookRow(b, i === inbox.books.length - 1))
+                  )}
+                </div>
+              )}
+
+              {treeEmpty && <EmptyHint text="无匹配" />}
+            </>
+          ) : (
+            flatBooks.length === 0
+              ? <EmptyHint text="无匹配" />
+              : flatBooks.map(b => {
+                const topicName = topics.find(t => t.id === b.topicId)?.name ?? '未整理';
+                return withBookMenu(b, (
+                  <div
+                    onClick={clickBook(b.id)}
+                    title={b.title}
+                    className={cn(
+                      'flex items-center gap-2 h-[30px] px-2 rounded-md cursor-pointer text-xs whitespace-nowrap overflow-hidden',
+                      activeBookId === b.id
+                        ? 'text-primary bg-primary/10 font-semibold'
+                        : 'text-foreground hover:bg-muted',
+                    )}
+                  >
+                    <span className="truncate">《{b.title}》</span>
+                    <span className="ml-auto shrink-0 max-w-[86px] truncate text-[11px] text-muted-foreground">
+                      {topicName}
+                    </span>
+                  </div>
+                ));
+              })
+          )}
+        </div>
+        </>
+      )}
 
       {/* 底部条：设置（从头部迁下来）；右侧留白待放 MCP 状态 */}
       <div className="h-9 shrink-0 flex items-center px-2 border-t border-border">
         <IconAction label="API 设置" onClick={onOpenSettings}><Settings className="h-4 w-4" /></IconAction>
       </div>
+
+      {/* 右缘调宽手柄：收起态没有可拖的宽度，不渲染 */}
+      {!collapsed && (
+        <div
+          onPointerDown={beginResize}
+          title="拖动调整宽度"
+          className={cn(
+            'absolute inset-y-0 right-0 w-1 cursor-col-resize hover:bg-primary/30',
+            resizing && 'bg-primary/30',
+          )}
+        />
+      )}
 
       <ConfirmDeleteDialog
         open={pending !== null}

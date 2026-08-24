@@ -82,14 +82,18 @@ export const productionMcpToolDeps: McpToolDeps = {
       await (await import('./db')).getDb(),
       topicId,
     ),
-  writeOutline: async (topicId, ops, note) =>
-    (await import('@reading/core/commands/outline')).writeOutlineRevision(
+  writeOutline: async (topicId, ops, note) => {
+    const revision = await (await import('@reading/core/commands/outline')).writeOutlineRevision(
       await (await import('./db')).getDb(),
       topicId,
       ops,
       note,
       'agent',
-    ),
+    );
+    // 大纲页正开着这个主题就让它自己重读一遍（没开着的话这声招呼落地无声）
+    (await import('./outline/outlineEvents')).emitOutlineChanged(topicId);
+    return revision;
+  },
   projectOutline: async topicId => (await import('./outline/projectionHook')).projectOutline(topicId),
   importToBookshelf: async sources =>
     (await import('./chatImportService')).importToBookshelf(sources),
