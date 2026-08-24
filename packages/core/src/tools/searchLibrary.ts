@@ -84,9 +84,17 @@ export async function searchLibrary(
     .map((result, index) => {
       const book = result.book!;
       const parsed = parseRef(book.bookRef);
+      // 缺 chunk_id 是取数接线的 bug（宿主没把段落 id 带出来），不是数据的正常形态：
+      // 静默省掉字段只会让模型拿着一堆读不了上下文的命中干瞪眼，宁可当场炸出来。
+      if (!book.chunkId) {
+        throw new Error(
+          `检索命中缺 chunk_id（《${book.bookTitle}》），取数接线有问题：`
+          + 'searchBooks 必须把 paragraph_chunks.id 带进 book.chunkId。',
+        );
+      }
       return {
         rank: index + 1,
-        ...(book.chunkId ? { chunk_id: book.chunkId } : {}),
+        chunk_id: book.chunkId,
         book_id: parsed?.id ?? book.bookRef,
         book_title: book.bookTitle,
         ...(book.chapterTitle ? { chapter: book.chapterTitle } : {}),

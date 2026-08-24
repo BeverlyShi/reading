@@ -69,6 +69,8 @@ export function createNodeSearchBooks(
         book: {
           bookRef: bookRef(chunk.bookId),
           bookTitle,
+          // 段落块 id 必须带出：read_source_context 只认它，丢了这一个字段整条接力就断
+          chunkId: chunk.id,
           ...(hit.chunk.chapterTitle ? { chapterTitle: hit.chunk.chapterTitle } : {}),
         },
       });

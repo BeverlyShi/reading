@@ -88,8 +88,12 @@ export interface McpSearchResult {
     bookRef: string;
     bookTitle: string;
     chapterTitle?: string;
-    /** 命中的 paragraph_chunks.id：出参里原样透出，read_source_context 靠它读上下文 */
-    chunkId?: string;
+    /**
+     * 命中的 paragraph_chunks.id。**必填**：出参里原样透出，read_source_context 只认它。
+     * 曾经是可选的，无头侧的 searchBooks 漏填也没人发现（工具层用 `?:` 把字段静默省掉了），
+     * 结果 MCP 每条命中都没有 chunk_id、上下文接力整条断掉。可选性就是这个 bug 的藏身处。
+     */
+    chunkId: string;
   };
 }
 
