@@ -45,8 +45,9 @@ describe('迁移 v83 · 画布写作卡片表', () => {
     expect(await version(db)).toBe(LATEST);
 
     const cols = await db.select<Array<{ name: string }>>('PRAGMA table_info(canvas_cards)');
+    // collapsed 是 v89 后加的（migration.v89.test.ts）：这里跑的是整条迁移链，列表得带上它
     expect(cols.map(c => c.name)).toEqual(
-      ['id', 'scope_kind', 'scope_id', 'x', 'y', 'title', 'doc_json', 'created_at', 'updated_at'],
+      ['id', 'scope_kind', 'scope_id', 'x', 'y', 'title', 'doc_json', 'created_at', 'updated_at', 'collapsed'],
     );
 
     await db.execute(

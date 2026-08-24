@@ -6,7 +6,7 @@
  * 从没建出来，运行时一路 "no such table: canvas_card_media"。
  *
  * 骨架同 migration.v88.test.ts：node:sqlite 直接驱动生产迁移代码。覆盖：
- *   AC-自愈：版本人为设成 88 且一张表都没有 → migrate() 把表和两条索引补回来，版本仍 88。
+ *   AC-自愈：版本人为设成最新且一张表都没有 → migrate() 把表和两条索引补回来，版本不动。
  *   AC-不空转：正常迁移出来的库再跑一次，不触发任何补建（无「漂移自愈」告警）。
  *   AC-解析器不越界：混有 ALTER / INSERT 的迁移返回 null，不参与自愈。
  *   AC-解析器识别：CREATE TABLE + CREATE [UNIQUE] INDEX 的批次解析出建表名。
@@ -16,6 +16,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { MIGRATIONS, migrate, parseCreateIfNotExistsStatements } from '../db';
 
 const LATEST = MIGRATIONS[MIGRATIONS.length - 1].version;
+// 建 canvas_card_media 的那条迁移未必是最后一条（并行分支的迁移会排在它后面），
+// 自愈告警报的是那一条的版本号，按 sql 现找而不是写死
+const MEDIA_VERSION = MIGRATIONS.find(m => m.sql.includes('canvas_card_media'))!.version;
 
 function makeDb() {
   const sqlite = new DatabaseSync(':memory:');
@@ -54,7 +57,7 @@ describe('纯建表迁移的结构漂移自愈', () => {
     warn.mockRestore();
 
     expect(await version(db)).toBe(LATEST);
-    expect(healed.some(msg => msg.includes(`v${LATEST} 漂移自愈`))).toBe(true);
+    expect(healed.some(msg => msg.includes(`v${MEDIA_VERSION} 漂移自愈`))).toBe(true);
 
     const cols = await db.select<Array<{ name: string }>>('PRAGMA table_info(canvas_card_media)');
     expect(cols.map(c => c.name)).toEqual(

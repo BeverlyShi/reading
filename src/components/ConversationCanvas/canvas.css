@@ -77,8 +77,8 @@
   font-weight: 600;
   color: var(--canvas-title);
 }
-/* 删除入口：hover 卡片才显形（同 NodeTools 的口径） */
-.writing-card-delete {
+/* 卡头上的动作按钮（收起 / 删除 / 弹出卡三件套）：hover 卡片才显形（同 NodeTools 的口径） */
+.writing-card-head-btn {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -90,21 +90,63 @@
   opacity: 0;
   transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
 }
-.writing-card.group:hover .writing-card-delete {
+.writing-card.group:hover .writing-card-head-btn {
   opacity: 1;
+}
+.writing-card-head-btn:hover {
+  color: var(--canvas-title);
+  background: color-mix(in srgb, var(--canvas-sum) 12%, transparent);
 }
 .writing-card-delete:hover {
   color: var(--destructive);
-  background: color-mix(in srgb, var(--canvas-sum) 12%, transparent);
+}
+/* 弹出卡的三件套是这张卡此刻唯一的出口，不藏在 hover 后面 */
+.writing-card-pop-btn {
+  opacity: 1;
 }
 
-/* 内容区：静止态不滚（滚轮归画布缩放），编辑态才滚 */
+/* 弹出卡：从引用点开的临时卡片，用更重的描边与阴影把它和画布上的卡区分开 */
+.writing-card-popup {
+  border-color: var(--canvas-accent);
+  box-shadow: 0 0 0 1px var(--canvas-accent), var(--canvas-shadow-lg);
+}
+.writing-card-popup .writing-card-head {
+  cursor: default;
+}
+
+/* 点引用平移到目标卡之后的一次高亮：描边呼吸两下就收，1.2s 与 FLASH_MS 对齐 */
+.writing-card-flash {
+  animation: writing-card-flash 1200ms ease-in-out;
+}
+@keyframes writing-card-flash {
+  0%, 100% {
+    box-shadow: var(--canvas-shadow);
+  }
+  25%, 75% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--canvas-accent) 45%, transparent), var(--canvas-shadow-lg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .writing-card-flash {
+    animation: none;
+  }
+}
+
+/* 内容区：静止态不滚（滚轮归画布缩放），编辑态才滚。
+   user-select 是掀 React Flow 的：它给每个节点挂了 user-select:none，不覆盖掉静止态
+   连一个字都划不动（批 4 起正文只选字、拖卡只认卡头）。 */
 .writing-card-body {
   flex: 1;
   min-height: 0;
   overflow: hidden;
   padding: 10px 14px 16px;
   cursor: text;
+  user-select: text;
+}
+/* 选中高亮：默认那层灰在卡面上几乎看不出来，换成主题色的一层薄底 */
+.writing-card-prose::selection,
+.writing-card-prose ::selection {
+  background: color-mix(in srgb, var(--canvas-accent) 28%, transparent);
 }
 .writing-card-body-editing {
   overflow-y: auto;
@@ -331,6 +373,98 @@
   font-size: 12px;
   color: var(--canvas-sum);
   text-align: center;
+}
+
+/* ── 卡片引用（卡片引用与关联卡 · 批 2）──────────────────────────────────────
+   引用是一段带 mark 的正文文字，样式做成「主题色 + 虚线下划线」：比链接轻，
+   看得出可点，又不至于把一段话切得七零八落。
+   悬空引用（目标卡已被删）整块退回普通文字——不改文档，只换个类，卡找回来样式就回来。 */
+.writing-card-prose .card-ref {
+  color: var(--canvas-accent);
+  border-bottom: 1px dashed color-mix(in srgb, var(--canvas-accent) 55%, transparent);
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.writing-card-prose .card-ref:hover {
+  background: color-mix(in srgb, var(--canvas-accent) 12%, transparent);
+}
+.writing-card-prose .card-ref.card-ref-dangling {
+  color: inherit;
+  border-bottom: none;
+  cursor: text;
+}
+.writing-card-prose .card-ref.card-ref-dangling:hover {
+  background: transparent;
+}
+
+/* 选区工具条：portal 在 body 上、按屏幕坐标 fixed 定位（不吃画布 transform），
+   z-index 与 / 菜单同级。定位点是选区起点，自己往上抬一行。 */
+.card-ref-toolbar {
+  position: fixed;
+  z-index: 60;
+  transform: translateY(calc(-100% - 6px));
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--canvas-node-bd);
+  background: var(--canvas-node);
+  box-shadow: var(--canvas-shadow);
+}
+.card-ref-toolbar-btn {
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--canvas-title);
+  transition: background-color 120ms ease;
+}
+.card-ref-toolbar-btn:hover {
+  background: color-mix(in srgb, var(--canvas-accent) 14%, transparent);
+}
+
+/* 悬停浮条（批 4）：指针停在引用文字上 300ms 浮出来，同选区工具条的定位口径
+   （fixed + 屏幕坐标 + portal 到 body）。看是哪张卡、打开它、或就地拆掉这条引用。 */
+.card-ref-tip {
+  position: fixed;
+  z-index: 60;
+  transform: translateY(calc(-100% - 6px));
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 3px 3px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--canvas-node-bd);
+  background: var(--canvas-node);
+  box-shadow: var(--canvas-shadow);
+}
+.card-ref-tip-title {
+  max-width: 160px;
+  margin-right: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--canvas-title);
+}
+.card-ref-tip-btn {
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--canvas-sum);
+  white-space: nowrap;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.card-ref-tip-btn:hover {
+  color: var(--canvas-title);
+  background: color-mix(in srgb, var(--canvas-accent) 14%, transparent);
+}
+.card-ref-tip-unlink:hover {
+  color: var(--destructive);
+  background: color-mix(in srgb, var(--destructive) 12%, transparent);
 }
 
 /* ── 组件库面板（画布交互重构 · 批 2）──────────────────────────────────────────
