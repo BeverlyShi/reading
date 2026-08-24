@@ -44,7 +44,9 @@ export class BridgeError extends Error {
 
 /**
  * app 侧四件工具的清单：前三件只读，最后一件**会真实写入用户的数据**。
- * name / 入参形状必须与 mcpBridgeService.ts 的 MCP_TOOLS 及各执行函数一致。
+ * name / 入参形状必须与 core 的 tools/defs.ts 逐字一致（唯一来源在那边，由
+ * tests/mcpToolDefs.test.ts 钉死）；薄桥是独立打包的纯 JS 包，没法 import TS 源码，
+ * 故此处保留一份字面副本，随批 6 的 .mcpb 改造一并删除。
  */
 export const TOOLS = [
   {

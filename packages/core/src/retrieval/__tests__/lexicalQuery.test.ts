@@ -3,7 +3,7 @@
  * （方案见 docs/agent-v2-retrieval-trace-issues-20260806.md §8.8）。
  */
 import { describe, it, expect } from 'vitest';
-import { deriveLexicalQuery, ENGLISH_LEXICAL_STOPWORDS } from '../lexicalQuery';
+import { deriveLexicalQuery, ENGLISH_LEXICAL_STOPWORDS } from '../lexicalQuery.js';
 
 describe('deriveLexicalQuery', () => {
   it('英文书：移除功能词，保留原始大小写与顺序（方案示例）', () => {

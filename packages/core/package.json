@@ -13,8 +13,14 @@
     "./fts": "./src/fts/index.ts",
     "./vector": "./src/vector/index.ts",
     "./commands": "./src/commands/index.ts",
+    "./retrieval": "./src/retrieval/index.ts",
+    "./retrieval/*": "./src/retrieval/*.ts",
     "./keychain": "./src/keychain/index.ts",
-    "./paths": "./src/paths.ts"
+    "./paths": "./src/paths.ts",
+    "./refs": "./src/refs.ts",
+    "./tools": "./src/tools/index.ts",
+    "./tools/*": "./src/tools/*.ts",
+    "./node": "./src/node/index.ts"
   },
   "scripts": {
     "test": "vitest run",

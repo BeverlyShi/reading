@@ -23,6 +23,7 @@ import {
   type SearchAttemptRecord,
   type SearchCandidateRecord,
 } from '../protocol';
+import { matchBooks, FIND_BOOKS_MAX_HITS } from '@reading/core/tools';
 import { actionIdFor, fnv1a } from '../research/actionId';
 import { attemptFingerprint } from '../research/queryFingerprint';
 import { TRANSCRIPT_RESULT_MAX_CHARS } from '../research/limits';
@@ -211,31 +212,11 @@ function pageLimit(value: unknown, fallback: number, max: number): number {
   return Math.max(1, Math.min(Math.floor(raw), max));
 }
 
-/** find_books 单次最多列几本：书架可能有几百本，全列回去等于把被截断的清单原样灌回上下文 */
-const FIND_BOOKS_MAX_HITS = 10;
-
 /**
- * 书名/作者关键词 → 命中的书。纯函数，导出供单测。
- *
- * 两档匹配而不是一档：模型多半会把它记得的整串抄进来（「余华 活着」「许三观 卖血」），
- * 全词命中（AND）最准，所以先按 AND 找；一个词写错就整体落空，那时降级到任一词命中（OR）
- * 再试一次——查书目查空是最难自救的失败（模型只能凭空猜书名），宁可多给几条让它自己挑。
+ * 书名/作者关键词 → 命中的书。实现已迁到 `@reading/core/tools`（find_books 与对外 MCP 的
+ * list_books 用的是同一把尺子，只留一份），此处保留导出供既有 import 点与单测沿用。
  */
-export function matchBooks(query: string, books: readonly AgentBookRef[]): AgentBookRef[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [];
-  const haystack = (book: AgentBookRef) => `${book.title} ${book.author ?? ''}`.toLowerCase();
-  const all = books.filter(book => {
-    const text = haystack(book);
-    return words.some(word => text.includes(word));
-  });
-  const and = all.filter(book => {
-    const text = haystack(book);
-    return words.every(word => text.includes(word));
-  });
-  const hits = and.length > 0 ? and : all;
-  return hits.slice(0, FIND_BOOKS_MAX_HITS);
-}
+export { matchBooks, FIND_BOOKS_MAX_HITS };
 
 /** 一条导入结局 → 给模型看的一行。导出供单测直接钉措辞 */
 export function importOutcomeLine(outcome: ChatImportOutcome): string {

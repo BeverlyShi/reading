@@ -11,9 +11,9 @@
  */
 import { describe, it, expect } from 'vitest';
 
-import { searchAcrossBooksCore } from '../pipeline';
-import { DIRECT_READ_MAX_FANOUT_BOOKS } from '../constants';
-import type { ChunkRow, RetrievalPorts } from '../ports';
+import { searchAcrossBooksCore } from '../pipeline.js';
+import { DIRECT_READ_MAX_FANOUT_BOOKS } from '../constants.js';
+import type { ChunkRow, RetrievalPorts } from '../ports.js';
 
 /** 每本短书 3 个 chunk，直读时会全部原样返回 */
 function chunksOf(bookId: string): ChunkRow[] {

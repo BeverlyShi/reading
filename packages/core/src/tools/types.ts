@@ -1,0 +1,95 @@
+/**
+ * tools/types.ts — 工具语义层的入参出参与执行依赖（从 src/services/mcpBridgeService.ts 搬）。
+ *
+ * 这里的取数类型刻意只声明**工具真正读到的那几个字段**，不照抄 app 内的 Book / CardDoc /
+ * NormalizedSearchResult：core 不该认识前端的领域模型，而前端那几个类型是这几个的超集，
+ * 结构化类型让 productionMcpToolDeps 原样满足本接口，无需任何适配代码。
+ */
+
+/** 参数不合法 / 前提不满足：回执走 ok:false，由 Claude 自己改参数重试，不是运行时故障 */
+export class McpToolError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'McpToolError';
+  }
+}
+
+/** 书目：list_books 的出参与 search_library 的取值域，只用得上这几个字段 */
+export interface McpBook {
+  id: string;
+  title: string;
+  author?: string;
+  /** 'epub' | 'pdf' | 'article' | 'transcript' …（core 不枚举，出参原样透出） */
+  format: string;
+  sourceUrl?: string;
+  createdAt?: number;
+  topicId?: string | null;
+}
+
+/** 项目摘要里翻译用得上的那几个字段（ProjectSummary 的子集，统计一个都用不上） */
+export interface McpProjectRef {
+  id: string;
+  name: string;
+  sourceTopicId: string | null;
+  sourceBookIds: string[];
+}
+
+/** 画布范围：书镜头 / 项目镜头（同 app 内 CanvasScope） */
+export interface McpCanvasScope {
+  kind: 'book' | 'project';
+  id: string;
+}
+
+/** 画布写作卡片（CardDoc 的子集）。docJson 为 TipTap 文档 JSON 原文 */
+export interface McpCardDoc {
+  id: string;
+  title: string;
+  docJson: string;
+  updatedAt?: number;
+}
+
+/** 一条检索命中（NormalizedSearchResult 的子集，只取工具出参要用的字段） */
+export interface McpSearchResult {
+  snippet: string;
+  /** 没有可定位 CFI 的命中不能当出处引用（同 agent 侧 citable 的口径） */
+  citable: boolean;
+  book?: {
+    bookRef: string;
+    bookTitle: string;
+    chapterTitle?: string;
+  };
+}
+
+/** 跨书检索入参（BookSearchInput 的子集，形状与 agentV2 的 SearchAction 对齐） */
+export interface McpSearchInput {
+  action: {
+    actionId: string;
+    questionId: string;
+    source: 'book';
+    query: string;
+    targetRefs: string[];
+  };
+  searchableBookIds: string[];
+  bookTitles: Map<string, string>;
+}
+
+/**
+ * 三件只读工具的执行依赖。app 内的生产接线见 mcpBridgeService.productionMcpToolDeps，
+ * 无头侧见 core/node/deps.ts 的 createNodeToolDeps，单测一律自己传桩。
+ */
+export interface McpToolDeps {
+  listBooks: () => Promise<McpBook[]>;
+  listProjects: () => Promise<McpProjectRef[]>;
+  searchBooks: (input: McpSearchInput) => Promise<McpSearchResult[]>;
+  /** 某个画布范围下的写作卡片（read_excerpts 的取数口，同 app 内画布用的那一份） */
+  loadCardDocs: (scope: McpCanvasScope) => Promise<McpCardDoc[]>;
+  /** 按来源 URL 查已在架的书（import_article 先查重，命中就不再导一遍） */
+  findBookBySourceUrl: (url: string) => Promise<McpBook | null>;
+}
+
+export interface McpToolReply {
+  id: number;
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+}
