@@ -577,10 +577,15 @@ export async function getAllTopics(): Promise<Topic[]> {
   if (!isTauri()) return [];
   const db = await getDb();
   // 创建时间倒序：新建的主题永远出现在主题视图最上面（验收反馈）
-  const rows = await db.select<Array<{ id: string; name: string; source: string | null }>>(
-    'SELECT id, name, source FROM topics ORDER BY created_at DESC',
+  const rows = await db.select<Array<{ id: string; name: string; summary: string | null; source: string | null }>>(
+    'SELECT id, name, summary, source FROM topics ORDER BY created_at DESC',
   );
-  return rows.map(r => ({ id: r.id, name: r.name, source: r.source === 'user' ? 'user' : 'ai' }));
+  return rows.map(r => ({
+    id: r.id,
+    name: r.name,
+    source: r.source === 'user' ? 'user' : 'ai',
+    ...(r.summary ? { summary: r.summary } : {}),
+  }));
 }
 
 /** 新建用户主题（source='user'，AI 永不解散/改名）。同名主题已存在时报错。 */

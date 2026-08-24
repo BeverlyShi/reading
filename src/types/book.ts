@@ -48,6 +48,8 @@ export interface Topic {
   id: string;
   name: string;
   source: TopicSource;
+  /** 主题摘要（AI 归类时写入，可能为空）。主题视图不展示，MCP 的 browse_library 要用 */
+  summary?: string;
 }
 
 // ── Reader settings ────────────────────────────────────────────────────────
