@@ -14,6 +14,8 @@
  * 用户代码抛错一律包成带中文说明的 Error 往外扔，由面板 / 区域标题条显示；
  * chrome() / secondary() 是装饰，抛错只当没有，不打断整次渲染。
  */
+import type { JsonObject } from '@reading/core/presentation';
+import { normalizeJsonObject } from './types';
 
 /** 卡片固定尺寸：模板只决定卡片放哪，不决定卡片多大（产品拍板口径）。 */
 export const CARD_METRICS = { cardW: 380, cardH: 460, titleH: 48, dotSize: 24 } as const;
@@ -36,6 +38,8 @@ const REVEALS: Reveal[] = ['full', 'title', 'dot'];
 export interface RawSlot {
   id: string;
   label: string;
+  /** 模板的结构化槽位数据（时间值、分组、坐标等）。 */
+  data?: JsonObject;
   cardId?: string | null;
   offset?: { dx: number; dy: number };
   reveal?: Reveal;
@@ -58,6 +62,7 @@ export interface FlatSlot {
   reveal: Reveal;
   title: string;
   hasCard: boolean;
+  data: JsonObject;
 }
 
 /** layout() 回的一项。side 之外还允许模板自带字段（皮肤自己认）。 */
@@ -83,7 +88,8 @@ export interface ParamDecl {
   options?: string[];
 }
 
-export type ParamValues = Record<string, ParamValue>;
+/** 区域参数是 Catalog 验证后的 JSON；参数面板声明的控件仍只编辑标量值。 */
+export type ParamValues = JsonObject;
 
 /** 喂给 layout() / skin() 的 region 形参。cardW/cardH/titleH/dotSize 恒为 CARD_METRICS。 */
 export interface RegionInput {
@@ -244,6 +250,9 @@ function normalizeSeeds(raw: unknown): RawSlot[] {
     return [{
       id: '',
       label: typeof s.label === 'string' ? s.label : '',
+      ...(s.data && typeof s.data === 'object' && !Array.isArray(s.data)
+        ? { data: normalizeJsonObject(s.data) }
+        : {}),
       ...(cell ? { cell: { row: num(cell.row, 0), col: num(cell.col, 0) } } : {}),
       ...(Array.isArray(s.children) ? { children: normalizeSeeds(s.children) } : {}),
       ...(isReveal(s.reveal) ? { reveal: s.reveal } : {}),
@@ -304,6 +313,7 @@ export function flattenSlots(
         reveal: 'full',
         title: slot.cardId ? cardTitles[slot.cardId] ?? '' : '',
         hasCard: !!slot.cardId,
+        data: normalizeJsonObject(slot.data),
       };
       flat.reveal = effReveal(slot, flat);
       out.push(flat);
@@ -588,6 +598,10 @@ export const slotOps = {
     return withLocate(raw, slotId, hit => { hit.list[hit.index].label = label; });
   },
 
+  setData(raw: RawSlot[], slotId: string, data: JsonObject): RawSlot[] {
+    return withLocate(raw, slotId, hit => { hit.list[hit.index].data = normalizeJsonObject(data); });
+  },
+
   /** null = 撤掉手动覆盖，回落模板的 reveal()。 */
   setReveal(raw: RawSlot[], slotId: string, reveal: Reveal | null): RawSlot[] {
     return withLocate(raw, slotId, hit => {
@@ -666,6 +680,7 @@ function cloneSlots(list: RawSlot[]): RawSlot[] {
     ...s,
     ...(s.offset ? { offset: { ...s.offset } } : {}),
     ...(s.cell ? { cell: { ...s.cell } } : {}),
+    ...(s.data ? { data: normalizeJsonObject(s.data) } : {}),
     ...(s.children ? { children: cloneSlots(s.children) } : {}),
   }));
 }

@@ -15,29 +15,26 @@
  * 解析失败一律返回 { ok: false, error }（中文原话直接给用户看），不抛异常：
  * 「粘错了一段代码」是家常便饭，不该走异常通道。
  */
+import {
+  DEFAULT_PRESENTATION_COMPONENT_HEIGHT,
+  normalizePresentationComponentFields,
+  normalizePresentationJsonObject,
+  parsePresentationComponentSource,
+  type JsonObject,
+  type PresentationComponentField,
+  type PresentationComponentManifest,
+} from '@reading/core/presentation';
 
 /** 说明书声明的一个数据字段：插入组件时按它弹表单，值经 window.DATA 注入沙箱。 */
-export interface ComponentField {
-  key: string;
-  label: string;
-  default: string;
-}
-
-export interface ComponentManifest {
-  name: string;
-  /** 方块高度（px）。说明书没给或给了非正数 → 回落 DEFAULT_COMPONENT_HEIGHT。 */
-  height: number;
-  fields: ComponentField[];
-}
+export type ComponentField = PresentationComponentField;
+export type ComponentManifest = PresentationComponentManifest;
 
 export type ParseComponentResult =
   | { ok: true; manifest: ComponentManifest; body: string }
   | { ok: false; error: string };
 
 /** 说明书没声明高度时的兜底：约等于三四行内容，够看出组件长什么样。 */
-export const DEFAULT_COMPONENT_HEIGHT = 160;
-
-const HEADER_RE = /<!--\s*@component([\s\S]*?)-->/;
+export const DEFAULT_COMPONENT_HEIGHT = DEFAULT_PRESENTATION_COMPONENT_HEIGHT;
 
 /**
  * 解析一段组件代码 → 说明书 + 组件体。
@@ -45,48 +42,12 @@ const HEADER_RE = /<!--\s*@component([\s\S]*?)-->/;
  * 缺了就没法用的（说明书头、name、组件体）才报错。
  */
 export function parseComponent(source: string): ParseComponentResult {
-  const text = String(source ?? '');
-  const m = HEADER_RE.exec(text);
-  if (!m) return { ok: false, error: '没有找到说明书头：代码开头需要 <!--@component … --> 注释块。' };
-
-  let meta: unknown;
-  try {
-    meta = JSON.parse(m[1]);
-  } catch (err) {
-    return { ok: false, error: `说明书 JSON 解析失败 — ${err instanceof Error ? err.message : String(err)}` };
-  }
-  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
-    return { ok: false, error: '说明书必须是一个 JSON 对象。' };
-  }
-
-  const raw = meta as Record<string, unknown>;
-  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
-  if (!name) return { ok: false, error: '说明书缺少 name（组件名）。' };
-
-  const height = Number(raw.height) > 0 ? Math.round(Number(raw.height)) : DEFAULT_COMPONENT_HEIGHT;
-  const fields = normalizeFields(raw.fields);
-
-  const body = text.slice(m.index + m[0].length);
-  if (!body.trim()) return { ok: false, error: '说明书之后没有组件本体代码。' };
-
-  return { ok: true, manifest: { name, height, fields }, body };
+  return parsePresentationComponentSource(source);
 }
 
 /** fields 不是数组 → 当没声明；单项没有 key 就整项丢掉（没有 key 就没法注入数据，留着是坑）。 */
 export function normalizeFields(input: unknown): ComponentField[] {
-  if (!Array.isArray(input)) return [];
-  const out: ComponentField[] = [];
-  for (const item of input) {
-    if (!item || typeof item !== 'object') continue;
-    const f = item as Record<string, unknown>;
-    if (typeof f.key !== 'string' || !f.key) continue;
-    out.push({
-      key: f.key,
-      label: f.label == null ? f.key : String(f.label),
-      default: f.default == null ? '' : String(f.default),
-    });
-  }
-  return out;
+  return normalizePresentationComponentFields(input);
 }
 
 /** 字段默认值 → 一份初始数据（插入时表单的预填值，也是库里预览用的值）。 */
@@ -101,8 +62,8 @@ export function defaultsOf(fields: ComponentField[]): Record<string, string> {
  * JSON 里的 `</` 必须打断成 `<\/`——否则数据里出现 `</script>` 会把注入脚本提前闭合，
  * 后半段当场变成页面内容（不只是显示错乱，是一个注入口子）。
  */
-export function buildComponentSrcdoc(body: string, data: Record<string, string>): string {
-  const json = JSON.stringify(data ?? {}).replace(/<\//g, '<\\/');
+export function buildComponentSrcdoc(body: string, data: JsonObject): string {
+  const json = JSON.stringify(normalizePresentationJsonObject(data)).replace(/<\//g, '<\\/');
   return `<style>body{margin:0}</style><script>window.DATA = ${json};</script>${body}`;
 }
 

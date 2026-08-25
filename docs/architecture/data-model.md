@@ -1,12 +1,12 @@
 # 数据库结构与 Rust 命令
 
-> 最后核实：2026-08-25（大纲材料出处改为可选，运行时移除确信度）· 画布老表（岛/簇/节点/边/大纲/产出物那一族）
+> 最后核实：2026-08-25（当前 v91：大纲智能呈现三张元数据表已接线）· 画布老表（岛/簇/节点/边/大纲/产出物那一族）
 > 前端代码已一行不读不写，表与迁移历史原样保留、只剩 Rust 级联清理会顺手清行；画布现在只用
 > `canvas_cards`（v83，v89 起多一列 `collapsed`）+ `canvas_components`（v84）+ 布局模板的
 > `canvas_templates`（v85）/ `canvas_regions`（v86）+ 卡内媒体的 `canvas_card_media`（v88），
 > 详见 [canvas.md](canvas.md)。
 > 主题大纲是 v90 新起的三表（`outline_nodes` / `outline_links` / `outline_versions`），与画布老表
-> 那一族的「大纲」没有任何关系——那一族早已退役，这一族是唯一事实源、画布只是它的投影，
+> 那一族的「大纲」没有任何关系；v91 再用三张 presentation 表记录画布托管关系、AI 基线和锁，
 > 详见 [outline.md](outline.md)。
 > Agent V2 每个任务只使用一个 `agent` operation；`agent_pending_decisions` 是 append-only 迁移历史
 > 保留的 legacy/dead 表，生产链路不再读写。
@@ -14,7 +14,7 @@
 
 ## 迁移
 
-`MIGRATIONS` 数组，**当前 v90**（v87 留给并行开发的画布媒体卡片分支，跳号无害——`migrate()` 按
+`MIGRATIONS` 数组，**当前 v91**（v87 留给并行开发的画布媒体卡片分支，跳号无害——`migrate()` 按
 数组顺序执行 `version > current` 的条目，不要求连续）。定义已按版本段拆到 `packages/core/src/db/schema/*`，由
 `packages/core/src/db/migrations.ts` 顺序拼接；`src/services/db/migrations.ts` 与 `src/services/db.ts`
 只剩对 `@reading/core/db` 的再导出（历史 import 路径不变）。
@@ -89,7 +89,7 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
   分支 `canvas-media-cards` 占着、88 被卡内媒体块占着。
 - **v90**：主题大纲三表（2026-08-24）——`outline_nodes` / `outline_links` / `outline_versions`
   （定义在 `packages/core/src/db/schema/v70_plus.ts`）。**一主题至多一份大纲**，它是这个主题
-  「已经想明白的东西」的唯一事实源，画布上的分区与卡片只是它的一次投影（见 [outline.md](outline.md)
+  「已经想明白的东西」的语义事实源，画布视觉状态由 v91 presentation 表另行管理（见 [outline.md](outline.md)
   与 [canvas.md](canvas.md)）。
   - `outline_nodes`：`id`（`on_` 前缀）/ `topic_id` / `parent_id`（自引用）/ `kind` / `position`
     （同层排序，每次应用后重排 0..n-1）/ `text` / `body`（仅观点）/ `attrs_json`（投影属性，议题的
@@ -111,9 +111,21 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
     快照 + 记一个 author='rollback' 的新版本」，绕开逆原语的复杂度。
   写入口径是**整主题重写**（读快照 → 纯函数应用原语 → DELETE 三表中该主题的行 → 按新快照重插 →
   记一版，单事务；`created_at` 按节点 id 从旧行带过来）：大纲规模小，全量重写换来「库里的状态永远
-  等于最后一版快照」这条硬保证。投影映射两列由投影器另行 UPDATE 写回，**回滚时按节点 id 保留当下
-  的映射**而不是跟着快照退回去——投影是画布那边的事实，不该被一次内容回滚牵连着推倒重画。
+  等于最后一版快照」这条硬保证。兼容映射两列由 `present_outline` 原子应用时同步，**回滚时按节点 id
+  保留当下的映射**而不是跟着快照退回去；v91 bindings 才是托管关系事实源。
   读写在 `packages/core/src/commands/outline.ts`。
+- **v91**：大纲智能呈现元数据三表（2026-08-25）——画布正文、区域和坐标仍由 v83 / v86 表保存，
+  本迁移只保存呈现版本、托管绑定、锁和 AI 最近一次成功写入的属性基线：
+  - `canvas_presentations`：以 `topic_id` 为主键，记录 `version`、最近 `plan_id` / hash、对应大纲版本、
+    最近说明、Catalog 版本和更新时间。版本只在整批成功应用后增加。
+  - `canvas_presentation_bindings`：以 `(entity_type, entity_id)` 为主键，绑定 region / card / block 与
+    `outline_node_ids_json`；block 额外保存父卡、稳定 `plan_block_key`、`content_mode` 和最后大纲版本。
+    这是对象是否由大纲呈现管理的事实源；`outline_nodes.canvas_*_id` 仅是旧路径的快速映射。
+  - `canvas_presentation_aspects`：以 `(entity_type, entity_id, aspect)` 为主键，按 title / layout /
+    presentation / content / component_data / lifecycle 保存独立锁、`last_ai_hash` 与 `last_ai_value_json`。
+  当前值和 `user_modified` 在读取时由画布事实值与 AI 基线比较，不要求用户每次编辑同步元数据。
+  三表都延续画布层无 FK 的口径；`present_outline` 经 Rust 原子 batch + CAS 保证冲突、版本或行数不符时
+  整批零写入。
 
 ## 现存表（按主题）
 
@@ -123,7 +135,7 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 | 语义分块/向量 | `sentences`、`chapter_chunks`、`paragraph_chunks`、`chunk_embeddings`（1024 维 float32 BLOB）；`cluster_embeddings` **已退役**（观点召回随老画布下线，写入命令 `write_cluster_embeddings_batch` 与检索命令 `search_similar_clusters` 均已删除，只剩级联清理会清行） |
 | 对话/账本（V1） | `ai_conversations`（对话历史，bookId 为会话界）、`chat_evidence`（会话账本证据，v47）、`chat_evidence_conflicts`（会话账本冲突，v47） |
 | Agent V2 上下文层（v50 起，与 V1 隔离） | `agent_conversations`（**= Session**，v70 起带 `title`/`last_active_at`）、`agent_messages`（原始消息，`env` 标识主题/书/书架环境，v71 起带 `scope` 记本轮范围）、`agent_rolling_summaries`（滚动摘要，一 Session 一行）、`agent_tasks`（FrozenTask）、`agent_operations`（幂等 operation log；当前 recovery 只读取 `<taskId>:agent`）、`agent_research_sessions`、`agent_research_state`、`agent_evidence`（Evidence Ledger，引文档案）、`agent_tool_traces`（Tool Trace 缓存，v72，短命草稿纸）、`agent_terminal_states`；`agent_pending_decisions` 物理保留但为 **legacy/dead**，仅兼容历史 schema/清理，不再有生产读写 |
-| 画布（在用） | `canvas_cards`（写作卡片，v83；`collapsed` 列 v89）、`canvas_components`（组件库，v84）、`canvas_templates`（布局模板库，v85）、`canvas_regions`（画布上的模板区域，v86）、`canvas_card_media`（卡内媒体登记，v88） |
+| 画布（在用） | `canvas_cards`（写作卡片，v83；`collapsed` 列 v89）、`canvas_components`（组件库，v84）、`canvas_templates`（布局模板库，v85）、`canvas_regions`（画布上的模板区域，v86）、`canvas_card_media`（卡内媒体登记，v88）、`canvas_presentations` / `canvas_presentation_bindings` / `canvas_presentation_aspects`（大纲呈现元数据，v91） |
 | 画布（**已退役**，见下） | `canvas_clusters`、`canvas_nodes`、`canvas_edges`、`canvas_islands`、`canvas_node_sources`、`canvas_layout`、`canvas_materials`、`canvas_change_sets`、`canvas_change_ops`、`canvas_merge_suggestions`、`canvas_articles`、`cluster_merged_sources`、`cluster_embeddings` |
 | 主题大纲（v90） | `outline_nodes`（议题/观点/材料三层，带画布投影映射两列）、`outline_links`（观点间的冲突/对比）、`outline_versions`（快照式版本，回滚 = 恢复快照） |
 | 项目 | `projects`、`project_books`、`project_included_books`；`project_node_overrides`、`project_node_inclusions`、`synthesis_sources` 随老画布一并退役（只剩级联清理读写） |

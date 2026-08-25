@@ -17,6 +17,29 @@ import { createNodeHttp, resolveApiKey } from './http.js';
 import { createNodeRetrievalPortsWithProbe } from './retrievalPorts.js';
 import { createNodeSearchBooks } from './searchBooks.js';
 import type { SqlExecutor } from '../db/types.js';
+import {
+  PRESENTATION_SCHEMA_VERSION,
+  aspectState,
+  blockComponentData,
+  blockComponentRef,
+  blockContentValue,
+  blockPresentationValue,
+  blockType,
+  buildCanvasPresentationState,
+  buildPresentationCatalog,
+  builtinTemplateRefFromSource,
+  cardPresentationSummary,
+  componentDescriptorFromSource,
+  countUserBlocks,
+  findGeneratedBlocks,
+  parsePresentationDocument,
+  type BlockPresentationState,
+  type CardPresentationState,
+  type JsonObject,
+  type JsonValue,
+  type PresentationInspection,
+  type RegionPresentationState,
+} from '../presentation/index.js';
 import type {
   McpBook,
   McpBookIndexStatus,
@@ -179,7 +202,243 @@ export async function listCardDocsFromDb(db: SqlExecutor, scope: McpCanvasScope)
   }));
 }
 
-/** 无头侧的一整套工具依赖：五件只读工具全部本地执行，不需要 app 在跑。 */
+interface PresentationBindingRow {
+  topic_id: string;
+  entity_type: 'region' | 'card' | 'block';
+  entity_id: string;
+  parent_entity_id: string | null;
+  outline_node_ids_json: string;
+  plan_block_key: string | null;
+  content_mode: 'auto' | 'overridden' | 'suppressed' | 'detached' | null;
+  last_outline_version: number;
+}
+
+interface PresentationAspectRow {
+  entity_type: 'region' | 'card' | 'block';
+  entity_id: string;
+  aspect: string;
+  locked: number;
+  last_ai_hash: string | null;
+  last_ai_value_json: string | null;
+}
+
+interface PresentationRegionRow {
+  id: string;
+  name: string;
+  source: string;
+  x: number;
+  y: number;
+  params_json: string;
+  slots_json: string;
+  rows: number;
+  cols: number;
+}
+
+interface PresentationCardRow {
+  id: string;
+  x: number;
+  y: number;
+  title: string;
+  doc_json: string;
+  collapsed: number;
+}
+
+interface PresentationSlot {
+  id: string;
+  data?: JsonObject;
+  cardId?: string;
+  offset?: JsonObject;
+  reveal?: string;
+  children?: PresentationSlot[];
+}
+
+function parseJson<T>(raw: string, fallback: T): T {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function aspectKey(entityType: string, entityId: string, aspect: string): string {
+  return `${entityType}:${entityId}:${aspect}`;
+}
+
+function collectSlotCards(
+  slots: PresentationSlot[],
+  regionId: string,
+  result: Map<string, { regionId: string; slot: PresentationSlot }>,
+) {
+  for (const slot of slots) {
+    if (slot.cardId) result.set(slot.cardId, { regionId, slot });
+    if (slot.children) collectSlotCards(slot.children, regionId, result);
+  }
+}
+
+/** 无头侧只读重建；没有承载项目时返回空 state，绝不隐式创建项目。 */
+export async function inspectCanvasPresentationFromDb(
+  db: SqlExecutor,
+  topicId: string,
+): Promise<PresentationInspection> {
+  const [versions, presentations, projects, bindings, aspects, components] = await Promise.all([
+    db.select<Array<{ seq: number }>>(
+      'SELECT seq FROM outline_versions WHERE topic_id = ? ORDER BY seq DESC LIMIT 1', [topicId],
+    ),
+    db.select<Array<{ version: number }>>(
+      'SELECT version FROM canvas_presentations WHERE topic_id = ?', [topicId],
+    ),
+    db.select<Array<{ id: string }>>(
+      'SELECT id FROM projects WHERE source_topic_id = ? AND is_deleted = 0 LIMIT 1', [topicId],
+    ),
+    db.select<PresentationBindingRow[]>(
+      'SELECT * FROM canvas_presentation_bindings WHERE topic_id = ? ORDER BY created_at', [topicId],
+    ),
+    db.select<PresentationAspectRow[]>(
+      `SELECT a.* FROM canvas_presentation_aspects a
+       JOIN canvas_presentation_bindings b
+         ON b.entity_type = a.entity_type AND b.entity_id = a.entity_id
+       WHERE b.topic_id = ?`, [topicId],
+    ),
+    db.select<Array<{ id: string; source: string }>>(
+      'SELECT id, source FROM canvas_components ORDER BY created_at',
+    ),
+  ]);
+  const projectId = projects[0]?.id ?? null;
+  const [regions, cards] = projectId ? await Promise.all([
+    db.select<PresentationRegionRow[]>(
+      `SELECT id, name, source, x, y, params_json, slots_json, rows, cols
+       FROM canvas_regions WHERE scope_kind = 'project' AND scope_id = ? ORDER BY created_at`,
+      [projectId],
+    ),
+    db.select<PresentationCardRow[]>(
+      `SELECT id, x, y, title, doc_json, collapsed
+       FROM canvas_cards WHERE scope_kind = 'project' AND scope_id = ? ORDER BY created_at`,
+      [projectId],
+    ),
+  ]) : [[], []] as [PresentationRegionRow[], PresentationCardRow[]];
+
+  const bindingByEntity = new Map(bindings.map(row => [`${row.entity_type}:${row.entity_id}`, row]));
+  const aspectByKey = new Map(aspects.map(row => [aspectKey(row.entity_type, row.entity_id, row.aspect), row]));
+  const slotCards = new Map<string, { regionId: string; slot: PresentationSlot }>();
+  const slotsByRegion = new Map(regions.map(region => {
+    const parsed = parseJson<unknown>(region.slots_json, []);
+    const slots = Array.isArray(parsed) ? parsed as PresentationSlot[] : [];
+    collectSlotCards(slots, region.id, slotCards);
+    return [region.id, slots] as const;
+  }));
+  const docs = new Map(cards.map(card => [card.id, parsePresentationDocument(card.doc_json)]));
+
+  const regionState: RegionPresentationState[] = regions.map(region => {
+    const binding = bindingByEntity.get(`region:${region.id}`);
+    const template = builtinTemplateRefFromSource(region.source);
+    return {
+      region_id: region.id,
+      issue_id: binding ? parseJson<string[]>(binding.outline_node_ids_json, [])[0] ?? null : null,
+      template,
+      layout_state: aspectState({
+        x: region.x, y: region.y, slots: slotsByRegion.get(region.id) ?? [],
+        rows: region.rows, cols: region.cols,
+      } as unknown as JsonValue, aspectByKey.get(aspectKey('region', region.id, 'layout'))),
+      presentation_state: aspectState({
+        name: region.name,
+        template,
+        params: parseJson<JsonValue>(region.params_json, {}),
+      } as unknown as JsonValue, aspectByKey.get(aspectKey('region', region.id, 'presentation'))),
+    };
+  });
+
+  const cardState: CardPresentationState[] = cards.map(card => {
+    const binding = bindingByEntity.get(`card:${card.id}`);
+    const document = docs.get(card.id) ?? parsePresentationDocument('');
+    const generated = findGeneratedBlocks(document);
+    const slot = slotCards.get(card.id);
+    return {
+      card_id: card.id,
+      claim_id: binding ? parseJson<string[]>(binding.outline_node_ids_json, [])[0] ?? null : null,
+      region_id: slot?.regionId ?? null,
+      title_state: aspectState(card.title, aspectByKey.get(aspectKey('card', card.id, 'title'))),
+      layout_state: aspectState({
+        x: card.x, y: card.y, collapsed: card.collapsed === 1,
+        region_id: slot?.regionId ?? null, slot_data: slot?.slot.data ?? {},
+        offset: slot?.slot.offset ?? null, reveal: slot?.slot.reveal ?? null,
+      }, aspectByKey.get(aspectKey('card', card.id, 'layout'))),
+      presentation_state: aspectState(
+        cardPresentationSummary(card.doc_json),
+        aspectByKey.get(aspectKey('card', card.id, 'presentation')),
+      ),
+      generated_block_count: generated.size,
+      user_block_count: countUserBlocks(document),
+      component_block_count: [...generated.values()].filter(node => node.type === 'compBlock').length,
+      estimated_chars: JSON.stringify(document).length,
+    };
+  });
+
+  const cardIds = new Set(cards.map(card => card.id));
+  const blockState: BlockPresentationState[] = bindings
+    .filter(binding => binding.entity_type === 'block' && binding.parent_entity_id && cardIds.has(binding.parent_entity_id))
+    .map(binding => {
+      const document = docs.get(binding.parent_entity_id!) ?? parsePresentationDocument('');
+      const node = findGeneratedBlocks(document).get(binding.entity_id) ?? null;
+      const content = aspectState(
+        blockContentValue(node), aspectByKey.get(aspectKey('block', binding.entity_id, 'content')),
+      );
+      return {
+        block_id: binding.entity_id,
+        card_id: binding.parent_entity_id!,
+        plan_block_key: binding.plan_block_key,
+        outline_node_ids: parseJson<string[]>(binding.outline_node_ids_json, []),
+        block_type: blockType(node),
+        component: blockComponentRef(node),
+        content_mode: !node ? 'suppressed' : content.user_modified
+          ? 'overridden' : binding.content_mode ?? 'auto',
+        content_state: content,
+        presentation_state: aspectState(
+          blockPresentationValue(node),
+          aspectByKey.get(aspectKey('block', binding.entity_id, 'presentation')),
+        ),
+        component_data_state: node?.type === 'compBlock'
+          ? aspectState(
+              blockComponentData(node) ?? {},
+              aspectByKey.get(aspectKey('block', binding.entity_id, 'component_data')),
+            )
+          : null,
+        last_generated_hash: aspectByKey.get(aspectKey('block', binding.entity_id, 'content'))?.last_ai_hash ?? null,
+        last_outline_version: binding.last_outline_version,
+      };
+    });
+
+  const managedRegions = new Set(bindings.filter(row => row.entity_type === 'region').map(row => row.entity_id));
+  const managedCards = new Set(bindings.filter(row => row.entity_type === 'card').map(row => row.entity_id));
+  const outlineVersion = Number(versions[0]?.seq ?? 0);
+  return {
+    schema_version: PRESENTATION_SCHEMA_VERSION,
+    topic_id: topicId,
+    outline_version: outlineVersion,
+    catalog: buildPresentationCatalog(components.flatMap(component => {
+      const descriptor = componentDescriptorFromSource(component.id, component.source);
+      return descriptor ? [descriptor] : [];
+    })),
+    state: buildCanvasPresentationState({
+      topic_id: topicId,
+      outline_version: outlineVersion,
+      presentation_version: presentations[0]?.version ?? null,
+      is_empty: regions.length === 0 && cards.length === 0,
+      regions: regionState,
+      cards: cardState,
+      blocks: blockState,
+      unmanaged_summary: {
+        free_regions: regions.filter(row => !managedRegions.has(row.id)).length,
+        free_cards: cards.filter(row => !managedCards.has(row.id)).length,
+        user_blocks: cards.reduce(
+          (sum, card) => sum + countUserBlocks(docs.get(card.id) ?? parsePresentationDocument('')),
+          0,
+        ),
+      },
+    }),
+  };
+}
+
+/** 无头侧的一整套工具依赖：六件只读工具全部本地执行，不需要 app 在跑。 */
 export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
   const http = createNodeHttp(db);
   const { ports, takeEmbedFailure } = createNodeRetrievalPortsWithProbe(db, http);
@@ -200,6 +459,7 @@ export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
     findBookBySourceUrl: url => findBookBySourceUrlFromDb(db, url),
     // 大纲只读：命令层的 readOutlineTree 与 app 侧走的是同一份实现（写路径不在这儿，见 appBridge）
     readOutline: topicId => readOutlineTree(db, topicId),
+    inspectCanvasPresentation: topicId => inspectCanvasPresentationFromDb(db, topicId),
     searchBooks,
   };
 }

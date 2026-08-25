@@ -1,9 +1,8 @@
 /**
  * appBridge.ts — 转发给「正在跑的 Reading app」。
  *
- * 只有两件写工具走这里：import_article 要抓正文、AI 归类、建索引（chatImportService）；
- * revise_outline 写完要触发画布投影，而画布对外部改库不响应，必须由渲染进程自己写。两条编排
- * 都在 app 内，无头进程复制一份既不现实也会立刻漂移。只读工具一律本地执行，不碰这一层。
+ * 三件写工具走这里：import_article、revise_outline 与 present_outline 的写入编排都在 app 内。
+ * 无头进程复制一份既不现实也会立刻漂移。只读工具一律本地执行，不碰这一层。
  *
  * 端口与鉴权与浏览器插件完全一致：候选表 17872-17876（同 src-tauri/src/extension_server.rs
  * 的 PORT_CANDIDATES），token 读 app data 目录下的 extension_token.txt，请求头 X-Import-Token。
@@ -31,7 +30,8 @@ function timeoutFor(tool: string): number {
 
 /** app 没开时说的那句话：只读工具照常可用这件事要点明，否则模型会以为整套工具都废了 */
 const READONLY_STILL_WORKS =
-  '（browse_library / search_library / read_source_context / read_excerpts / read_outline 不受影响，app 关着也能用。）';
+  '（browse_library / search_library / read_source_context / read_excerpts / read_outline / '
+  + 'inspect_canvas_presentation 不受影响，app 关着也能用。）';
 
 const NOT_RUNNING: Record<string, string> = {
   import_article:
@@ -39,8 +39,12 @@ const NOT_RUNNING: Record<string, string> = {
     + '这些都在 app 内完成。请先打开 Reading app 再重试。'
     + READONLY_STILL_WORKS,
   revise_outline:
-    '修订大纲需要 Reading app 正在运行：大纲写入与画布重渲都由 app 完成，本次修订**一条都没生效**。'
+    '修订大纲需要 Reading app 正在运行：大纲写入由 app 完成，本次修订**一条都没生效**。'
     + '请先打开 Reading app 再把这批 ops 原样重发一次。'
+    + READONLY_STILL_WORKS,
+  present_outline:
+    '呈现大纲需要 Reading app 正在运行：画布校验与原子写入都由 app 完成，本次方案**没有产生任何写入**。'
+    + '请先打开 Reading app，再把同一份 plan 原样重发一次。'
     + READONLY_STILL_WORKS,
 };
 

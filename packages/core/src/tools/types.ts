@@ -7,6 +7,11 @@
  */
 
 import type { OutlineOp, OutlineSnapshot } from '../outline/types.js';
+import type {
+  PresentationApplyResult,
+  PresentationInspection,
+  PresentOutlineRequest,
+} from '../presentation/types.js';
 
 /** 参数不合法 / 前提不满足：回执走 ok:false，由 Claude 自己改参数重试，不是运行时故障 */
 export class McpToolError extends Error {
@@ -122,7 +127,7 @@ export interface McpOutlineTree {
 }
 
 /**
- * 三件只读工具的执行依赖。app 内的生产接线见 mcpBridgeService.productionMcpToolDeps，
+ * 六件只读工具的执行依赖。app 内的生产接线见 mcpBridgeService.productionMcpToolDeps，
  * 无头侧见 core/node/deps.ts 的 createNodeToolDeps，单测一律自己传桩。
  */
 export interface McpToolDeps {
@@ -143,6 +148,8 @@ export interface McpToolDeps {
   findBookBySourceUrl: (url: string) => Promise<McpBook | null>;
   /** 某个主题的整份大纲（read_outline 的取数口）；主题还没有大纲时给一份空快照 */
   readOutline: (topicId: string) => Promise<McpOutlineTree>;
+  /** 从持久化数据重建 Catalog 与受管理画布状态；只读且不得创建项目。 */
+  inspectCanvasPresentation: (topicId: string) => Promise<PresentationInspection>;
 }
 
 /**
@@ -157,8 +164,11 @@ export interface McpOutlineWriteDeps {
     ops: OutlineOp[],
     note: string,
   ) => Promise<{ seq: number; snapshot: OutlineSnapshot }>;
-  /** 写完把大纲投影到画布（批 3 前是 no-op） */
-  projectOutline: (topicId: string) => Promise<void>;
+}
+
+/** 画布呈现写入只在 app 渲染进程执行，无头 MCP 只负责转发。 */
+export interface McpPresentationWriteDeps {
+  applyOutlinePresentation: (request: PresentOutlineRequest) => Promise<PresentationApplyResult>;
 }
 
 export interface McpToolReply {

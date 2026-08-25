@@ -15,10 +15,8 @@
  *  2. **出参是给 Claude 看的纯数据**：字段名语义化、单条正文截断、条数有上限，
  *     不返回 app 内部对象（CardDoc / NormalizedSearchResult 那些字段它读不懂也用不上）。
  *
- * 只读工具不改书库、不改画布（book → project 的翻译也只查不建，不会替用户建项目）；
- * 两件写工具也都不自己实现：import_article 走 chatImportService.importToBookshelf，
- * revise_outline 走 core 命令层的 writeOutlineRevision + 画布投影钩子——
- * app 内既有的链路是什么，MCP 这一侧就用什么，只做「id 翻译 + 参数归一 + 出参精简」。
+ * 只读工具不改书库、不改画布（inspect 也不会替用户建项目）；写工具复用 app 内既有
+ * 的导入、大纲修订与画布原子应用链路，本文件只做分发与依赖接线。
  */
 
 import { invoke } from '@tauri-apps/api/core';
@@ -28,6 +26,8 @@ import {
   McpToolError,
   asString,
   browseLibrary,
+  inspectCanvasPresentation,
+  presentOutline,
   readExcerpts,
   readOutline,
   readSourceContext,
@@ -35,6 +35,7 @@ import {
   reviseOutline,
   searchLibrary,
   type McpOutlineWriteDeps,
+  type McpPresentationWriteDeps,
   type McpToolDeps as CoreMcpToolDeps,
   type McpToolReply,
 } from '@reading/core/tools';
@@ -49,10 +50,10 @@ export type { McpProjectRef, McpToolReply } from '@reading/core/tools';
 export const MCP_TOOLS = CORE_MCP_TOOLS;
 
 /**
- * 一次工具调用的执行依赖：core 那份（三件只读工具的取数）+ app 独有的导入与回执。
+ * 一次工具调用的执行依赖：core 的六件只读工具 + app 独有的三件写工具与回执。
  * 生产接线见 productionMcpToolDeps，单测一律自己传桩。
  */
-export interface McpToolDeps extends CoreMcpToolDeps, McpOutlineWriteDeps {
+export interface McpToolDeps extends CoreMcpToolDeps, McpOutlineWriteDeps, McpPresentationWriteDeps {
   /** 导入书架的编排层（解析 → 归类 → 超时转后台 → 建索引），同 agent 的 import_to_bookshelf */
   importToBookshelf: (sources: ChatImportSource[]) => Promise<ChatImportOutcome[]>;
   /** 把结局回传给 Rust，由它写回 HTTP 应答 */
@@ -122,7 +123,10 @@ export const productionMcpToolDeps: McpToolDeps = {
     (await import('./outline/outlineEvents')).emitOutlineChanged(topicId);
     return revision;
   },
-  projectOutline: async topicId => (await import('./outline/projectionHook')).projectOutline(topicId),
+  inspectCanvasPresentation: async topicId =>
+    (await import('./presentation')).inspectCanvasPresentation(topicId),
+  applyOutlinePresentation: async request =>
+    (await import('./presentation')).applyOutlinePresentation(request),
   importToBookshelf: async sources =>
     (await import('./chatImportService')).importToBookshelf(sources),
   reportResult: async reply => {
@@ -233,10 +237,11 @@ export async function executeMcpTool(
     case 'read_source_context': return readSourceContext(args, deps);
     case 'read_excerpts': return readExcerpts(args, deps);
     case 'read_outline': return readOutline(args, deps);
+    case 'inspect_canvas_presentation': return inspectCanvasPresentation(args, deps);
     case 'import_article': return importArticle(args, deps);
-    // 大纲写入只在这一侧执行：无头 MCP 把 revise_outline 转发过来（appBridge），
-    // 写完由工具层调投影钩子把画布重渲——画布对外部改库不响应
+    // 三件写入工具只在这一侧执行：无头 MCP 通过 appBridge 转发。
     case 'revise_outline': return reviseOutline(args, deps);
+    case 'present_outline': return presentOutline(args, deps);
     default:
       throw new McpToolError(`未知工具「${tool}」，可用工具：${MCP_TOOLS.join(' / ')}。`);
   }

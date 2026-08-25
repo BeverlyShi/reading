@@ -20,6 +20,8 @@ import {
 import { RegionParamsPanel } from './RegionParamsPanel';
 import { SlotToolbar, type SlotAction } from './SlotToolbar';
 import { useSlotOverlay } from './slotOverlay';
+import { PresentationLockMenu } from './PresentationLockMenu';
+import type { PresentationLockAspect } from '@/services/presentation/locks';
 
 const MODEL_LABEL: Record<SlotModel, string> = { list: '列表', tree: '树', grid: '格子' };
 /** 骨架跑不出来时区域的兜底尺寸：只剩标题条与一行红字，得有个盒子接着 */
@@ -31,6 +33,13 @@ export interface LayoutRegionNodeData {
   onRequestDelete?: (regionId: string) => void;
   /** 「编辑代码」= 请画布把模板库面板开成「编辑这块区域」的模式 */
   onEditCode?: (regionId: string) => void;
+  presentationLocks?: { layout?: boolean; presentation?: boolean };
+  onPresentationLockChange?: (
+    regionId: string,
+    aspect: PresentationLockAspect,
+    expected: boolean,
+    locked: boolean,
+  ) => void | Promise<void>;
   [key: string]: unknown;
 }
 export type LayoutRegionRFNode = Node<LayoutRegionNodeData, 'layoutRegion'>;
@@ -181,6 +190,14 @@ function LayoutRegionNodeInner({ data }: NodeProps<LayoutRegionRFNode>) {
               }}
             />
           </>
+        )}
+        {data.presentationLocks && data.onPresentationLockChange && (
+          <PresentationLockMenu
+            {...data.presentationLocks}
+            variant="region"
+            onChange={(aspect, expected, locked) =>
+              data.onPresentationLockChange?.(region.id, aspect, expected, locked)}
+          />
         )}
         <HeadButton text="参数" active={paramsOpen} onClick={() => setParamsOpen(v => !v)} />
         <HeadButton text="编辑代码" onClick={() => data.onEditCode?.(region.id)} />

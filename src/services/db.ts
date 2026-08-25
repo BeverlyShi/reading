@@ -8,6 +8,13 @@ import { migrate } from '@reading/core/db';
 export { MIGRATIONS, migrate, parseCreateIfNotExistsStatements } from '@reading/core/db';
 export type { SqlExecutor } from '@reading/core/db';
 
+export interface BatchStatement {
+  sql: string;
+  params: unknown[];
+  /** CAS 断言：该语句必须恰好影响此行数，否则 Rust 侧回滚整批。缺省保持历史行为。 */
+  expected_rows?: number;
+}
+
 let initPromise: Promise<Database> | null = null;
 
 export function getDb(): Promise<Database> {
@@ -38,7 +45,7 @@ export function getDb(): Promise<Database> {
  * 多语句写一律走这里：调用方在事务外把语句算好（见 core 的 prepareOutlineRevision）。
  */
 export async function executeBatchAtomic(
-  statements: Array<{ sql: string; params: unknown[] }>
+  statements: BatchStatement[]
 ): Promise<void> {
   await invoke('db_execute_batch', { statements });
 }

@@ -448,4 +448,73 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       CREATE UNIQUE INDEX IF NOT EXISTS idx_outline_versions_seq ON outline_versions(topic_id, seq);
     `,
   },
+  {
+    // v91: 大纲可视化呈现元数据。画布正文、区域和坐标仍由 canvas_cards / canvas_regions
+    // 保存；这三张表只记录呈现版本、受管理对象绑定，以及 AI 最近一次成功写入的属性基线。
+    // 当前值与 user_modified 在读取时计算，避免画布每次编辑都同步两份事实源。
+    //
+    // 不给 canvas_* / topics 加 FK：延续 v83/v86 的画布口径，pool 连接下 foreign_keys
+    // 不能作为可靠清理机制。多态 entity_id 也无法用单一 FK 表达，删除与降级由命令层同批处理。
+    version: 91,
+    sql: `
+      CREATE TABLE IF NOT EXISTS canvas_presentations (
+        topic_id        TEXT    PRIMARY KEY,
+        version         INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
+        last_plan_id    TEXT    NULL,
+        last_plan_hash  TEXT    NULL,
+        outline_version INTEGER NOT NULL CHECK (outline_version >= 1),
+        last_note       TEXT    NOT NULL,
+        catalog_version INTEGER NOT NULL CHECK (catalog_version >= 1),
+        updated_at      INTEGER NOT NULL CHECK (updated_at >= 0)
+      );
+
+      CREATE TABLE IF NOT EXISTS canvas_presentation_bindings (
+        topic_id             TEXT    NOT NULL,
+        entity_type          TEXT    NOT NULL CHECK (entity_type IN ('region', 'card', 'block')),
+        entity_id            TEXT    NOT NULL,
+        parent_entity_id     TEXT    NULL,
+        outline_node_ids_json TEXT   NOT NULL DEFAULT '[]'
+          CHECK (json_valid(outline_node_ids_json) AND json_type(outline_node_ids_json) = 'array'),
+        plan_block_key       TEXT    NULL,
+        content_mode         TEXT    NULL
+          CHECK (content_mode IS NULL OR content_mode IN ('auto', 'overridden', 'suppressed', 'detached')),
+        last_outline_version INTEGER NOT NULL CHECK (last_outline_version >= 1),
+        created_at           INTEGER NOT NULL CHECK (created_at >= 0),
+        updated_at           INTEGER NOT NULL CHECK (updated_at >= 0),
+        PRIMARY KEY (entity_type, entity_id),
+        CHECK (
+          (entity_type = 'region' AND parent_entity_id IS NULL
+            AND plan_block_key IS NULL AND content_mode IS NULL
+            AND json_array_length(outline_node_ids_json) = 1)
+          OR
+          (entity_type = 'card' AND parent_entity_id IS NOT NULL
+            AND plan_block_key IS NULL AND content_mode IS NULL
+            AND json_array_length(outline_node_ids_json) = 1)
+          OR
+          (entity_type = 'block' AND parent_entity_id IS NOT NULL
+            AND plan_block_key IS NOT NULL AND content_mode IS NOT NULL)
+        )
+      );
+      CREATE INDEX IF NOT EXISTS idx_canvas_presentation_bindings_topic
+        ON canvas_presentation_bindings(topic_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_canvas_presentation_bindings_block_key
+        ON canvas_presentation_bindings(topic_id, parent_entity_id, plan_block_key)
+        WHERE entity_type = 'block';
+
+      CREATE TABLE IF NOT EXISTS canvas_presentation_aspects (
+        entity_type       TEXT    NOT NULL CHECK (entity_type IN ('region', 'card', 'block')),
+        entity_id         TEXT    NOT NULL,
+        aspect            TEXT    NOT NULL
+          CHECK (aspect IN ('title', 'layout', 'presentation', 'content', 'component_data', 'lifecycle')),
+        locked            INTEGER NOT NULL DEFAULT 0 CHECK (locked IN (0, 1)),
+        last_ai_hash      TEXT    NULL,
+        last_ai_value_json TEXT   NULL
+          CHECK (last_ai_value_json IS NULL OR json_valid(last_ai_value_json)),
+        updated_at        INTEGER NOT NULL CHECK (updated_at >= 0),
+        PRIMARY KEY (entity_type, entity_id, aspect)
+      );
+      CREATE INDEX IF NOT EXISTS idx_canvas_presentation_aspects_entity
+        ON canvas_presentation_aspects(entity_type, entity_id);
+    `,
+  },
 ];

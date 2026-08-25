@@ -1,6 +1,6 @@
 # Agent V2（单 Agent Loop）
 
-> **最后核实：2026-08-23（画布相关能力整体退役，agent 只剩对话问答）** ·
+> **最后核实：2026-08-25（内置 Agent V2 与外部 Reading MCP / 项目级 Skill 边界复核）** ·
 > 随老画布系统清退，agent 侧一并删除：三件画布/大纲工具（`read_outline` /
 > `submit_canvas_change_plan` / `write_article`）与执行体 `agent/outlineTools.ts`、写作执行器
 > `articleDraftService`、大纲上下文装配（outlineHint / outlinePreload provider、claimEmbedding
@@ -8,9 +8,12 @@
 > （`pages/AgentLabPage`）、`policy.outlineAllowed` 门控与 `agentSystemPrompt` 的
 > outlineWorkflow / ARTICLE_SECTION 两段。**模型工具由 10 件减为 7 件**（见下「单 Agent Loop」表）。
 > ChatPanel 侧同步删掉「提炼到画布 / 总结讨论 / 大纲变更卡 / 画布追问锚点」，只剩问答 + 引用跳转
-> （走 `citationJumpStore`）+ 研究阶段进度卡。以下为历史核实记录。
+> （走 `citationJumpStore`）+ 研究阶段进度卡。新增的外部 Reading MCP 有 9 件工具（6 件只读），其中
+> `read_outline` / `revise_outline` / `inspect_canvas_presentation` / `present_outline` 及项目级
+> `.agents/skills/reading-outline-to-canvas` 都服务外部 Codex/MCP 工作流；内置 Agent V2 不扫描该 Skill，
+> 也不通过 MCP 调用这些工具。以下为历史核实记录。
 
-> 最后核实：2026-08-15（导入写操作安全改造：来源沙箱 / 动作类护栏 / 卡片留痕；此前为
+> 历史核实：2026-08-15（导入写操作安全改造：来源沙箱 / 动作类护栏 / 卡片留痕；此前为
 > 上下文架构改造：Context Compiler / 多 Session 数据层 / Task Scope
 > 沙箱 / Scoped Summary / 工具压缩落地后）· 本文是 `src/services/agentV2/` 的当前生产地图。
 > 改 Agent V2 前先读本文，再按「阅读指引」精准读源码。

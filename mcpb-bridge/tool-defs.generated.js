@@ -122,7 +122,7 @@ export const TOOLS = [
   },
   {
     "name": "read_outline",
-    "description": "读一个主题现在的大纲：议题 / 观点 / 材料三层结构、每个节点的 id 与属性、观点之间的链接、最新版本信息。纯查表，不做检索，也不改任何东西。\n\n**大纲是什么**\n\n一个主题最多一份大纲，是这个主题的关键性总结；画布上的分区与卡片只是它的投影，由 app 自动渲染，不需要你摆位置。三层定死，宁浅勿深：\n\n- 一级 **议题**（issue）：简短精悍的短语或者句子，是对内容的关键性概括或总结。\n- 二级 **观点**（claim）：仅次于议题的总结性内容，是一个完整的句子，是对一部分内容的概括——**一句话说完（30 字上下，一行能读完）**。观点和观点之间要有区分性；如果一句话已经完整表达了讨论内容，下面可以没有材料。\n- 三级 **材料**（material）：对观点的可选展开，是**可见的人机对话中已经形成的具体阐释**——可以是一个机制、一个步骤、一份数据、一个例子或一个清单。只有可见对话本身已经展开、且能比观点多总结出信息时才创建；否则该观点的材料数量就是 0。绝不能为了让观点拥有材料而重新检索、引用原文或扩写。出处只是可选元数据，不是材料本身。\n\n层级由父节点决定，没有「层级」这个字段：挂根下就是议题，挂议题下就是观点，挂观点下就是材料，材料下面不能再挂东西。\n\n**什么时候用**\n\n- **每次修订之前必读**：不看现状就改，你会重复已有的议题、把该挪的节点又建一遍，或者引用一个不存在的 id。\n- 用户问「这个主题我们整理到哪儿了」「都有哪些观点」「哪些还存疑」「这个说法的依据是什么」。\n- 想知道某个观点底下挂着哪些材料、哪两个观点被标了冲突。\n\n**什么时候不要用**：想在书的正文里找答案时——那是 search_library 的活；大纲只装已经整理进来的东西。\n\n**返回**\n\n- `topic` / `topic_id` —— 这份大纲属于哪个主题。\n- `version` —— 最新版本：`seq`（版本号）、`note`（那一版的人话说明）、`author`（`agent` = 你改的 / `user` = 用户改的 / `rollback` = 一次回滚）。\n- `counts` —— 议题 / 观点 / 材料 / 链接各有多少，一眼看出这份大纲的规模。\n- `outline` —— 嵌套的三层结构。**每个节点都带 `node_id`**：修订时引用节点靠的就是它，原样抄给 revise_outline，不要自己编。\n  - 议题：`node_id` / `text` / `attrs`（投影属性，其中 `attrs.template` 是这个议题在画布上用哪个模板）/ `claims`。\n  - 观点：`node_id` / `text` / `attrs` / `materials`。\n  - 材料：`node_id` / `text`（对观点的具体展开）/ `source_label`（可为空的人话出处）/ `source_chunk_id`（有它说明这条材料锚在库内原文上，用户点得回原文）。\n- `links` —— 观点之间的链接，每条带两端的 `a_node_id` / `b_node_id`（附上两端文本便于阅读）、`kind`（`conflict` 冲突 / `contrast` 对比）与 `note`。\n\n主题还没有大纲时，`outline` 是空数组并附一句说明——那不是错误，用 revise_outline 从零建起来即可（第一条 op 就是往根下加议题）。\n\n**和别的工具怎么衔接**\n\nbrowse_library 拿到 `topic_id` → read_outline 看现状 → revise_outline 提交这一轮可见讨论已经形成的内容。只有用户明确要求继续查证或补充依据时，才用 search_library / read_source_context 找资料；不要为了给材料凑内容或出处而重新检索。隐藏思考、搜索命中和工具返回里有、但可见回答没说的内容，不属于可沉淀内容。改大纲**只有** revise_outline 一个入口，本工具只读。",
+    "description": "读一个主题现在的大纲：议题 / 观点 / 材料三层结构、每个节点的 id 与属性、观点之间的链接、最新版本信息。纯查表，不做检索，也不改任何东西。\n\n**大纲是什么**\n\n一个主题最多一份大纲，是这个主题的关键性总结；画布呈现是独立的视觉状态，需要通过 inspect_canvas_presentation 与 present_outline 显式规划和更新。三层定死，宁浅勿深：\n\n- 一级 **议题**（issue）：简短精悍的短语或者句子，是对内容的关键性概括或总结。\n- 二级 **观点**（claim）：仅次于议题的总结性内容，是一个完整的句子，是对一部分内容的概括——**一句话说完（30 字上下，一行能读完）**。观点和观点之间要有区分性；如果一句话已经完整表达了讨论内容，下面可以没有材料。\n- 三级 **材料**（material）：对观点的可选展开，是**可见的人机对话中已经形成的具体阐释**——可以是一个机制、一个步骤、一份数据、一个例子或一个清单。只有可见对话本身已经展开、且能比观点多总结出信息时才创建；否则该观点的材料数量就是 0。绝不能为了让观点拥有材料而重新检索、引用原文或扩写。出处只是可选元数据，不是材料本身。\n\n层级由父节点决定，没有「层级」这个字段：挂根下就是议题，挂议题下就是观点，挂观点下就是材料，材料下面不能再挂东西。\n\n**什么时候用**\n\n- **每次修订之前必读**：不看现状就改，你会重复已有的议题、把该挪的节点又建一遍，或者引用一个不存在的 id。\n- 用户问「这个主题我们整理到哪儿了」「都有哪些观点」「哪些还存疑」「这个说法的依据是什么」。\n- 想知道某个观点底下挂着哪些材料、哪两个观点被标了冲突。\n\n**什么时候不要用**：想在书的正文里找答案时——那是 search_library 的活；大纲只装已经整理进来的东西。\n\n**返回**\n\n- `topic` / `topic_id` —— 这份大纲属于哪个主题。\n- `version` —— 最新版本：`seq`（版本号）、`note`（那一版的人话说明）、`author`（`agent` = 你改的 / `user` = 用户改的 / `rollback` = 一次回滚）。\n- `counts` —— 议题 / 观点 / 材料 / 链接各有多少，一眼看出这份大纲的规模。\n- `outline` —— 嵌套的三层结构。**每个节点都带 `node_id`**：修订时引用节点靠的就是它，原样抄给 revise_outline，不要自己编。\n  - 议题：`node_id` / `text` / `attrs` / `claims`。\n  - 观点：`node_id` / `text` / `attrs` / `materials`。\n  - 材料：`node_id` / `text`（对观点的具体展开）/ `source_label`（可为空的人话出处）/ `source_chunk_id`（有它说明这条材料锚在库内原文上，用户点得回原文）。\n- `links` —— 观点之间的链接，每条带两端的 `a_node_id` / `b_node_id`（附上两端文本便于阅读）、`kind`（`conflict` 冲突 / `contrast` 对比）与 `note`。\n\n主题还没有大纲时，`outline` 是空数组并附一句说明——那不是错误，用 revise_outline 从零建起来即可（第一条 op 就是往根下加议题）。\n\n**和别的工具怎么衔接**\n\nbrowse_library 拿到 `topic_id` → read_outline 看现状 → revise_outline 提交这一轮可见讨论已经形成的内容。只有用户明确要求继续查证或补充依据时，才用 search_library / read_source_context 找资料；不要为了给材料凑内容或出处而重新检索。隐藏思考、搜索命中和工具返回里有、但可见回答没说的内容，不属于可沉淀内容。改大纲**只有** revise_outline 一个入口，本工具只读。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -138,7 +138,7 @@ export const TOOLS = [
   },
   {
     "name": "revise_outline",
-    "description": "修订一个主题的大纲：提交一串原语 + 一句人话说明 = 一个版本。**会真实写入用户的数据**，且直接生效（不做逐条预览确认，安全感来自版本历史与整版回滚）。写完 app 会把大纲重新投影到画布，渲染不是一件工具，不用再调别的东西。\n\n**什么时候用**：从零创建大纲（read_outline 返回空大纲不是错误，第一批 ops 从往根下加议题开始，`parent_id: null`），以及把这轮讨论已经表达的内容对照现状增量沉淀时，调用该工具。改之前先 read_outline 看现状，把候选逐条对照现状再决定 ops。\n\n**沉淀回答时的硬边界（优先级最高）**\n\n用户说「把上面的回答沉淀到大纲」时，**唯一内容来源是用户所指的那段可见回答**。隐藏思考、搜索命中、工具返回和没有展示给用户的原文，即使你已经看过，也一律不能拿来补全大纲；除非用户另行明确要求继续研究或补充依据。\n\n- 可见回答只表达了结论，没有进一步解释 → 只创建观点，材料数量为 0；不要创建空字符串材料。\n- 可见回答展开了解释但没有引文或出处 → 可以把解释总结成材料，但**不要传 `source`，也不要添加任何原文引用**。\n- 可见回答既展开了解释又明确包含引文或出处 → 材料仍应以解释性总结为正文；`source` 也只是可选元数据，不是必填项。\n- 禁止为了让材料「比观点更充分」而继续检索、从工具结果挑原文、补数据或扩写回答没有讲过的机制。\n\n**禁止示例**：观点「HPA 轴紊乱与大脑胰岛素抵抗改变多巴胺代谢，诱发焦虑与抑郁样行为」在可见回答中没有继续展开，却创建材料「【机制】“……”【后果】“……” 出处：《The Busy Brain Cure》……」。正确做法是保留观点，**不创建任何材料 op**。同样禁止把材料写成「【机制】+ 原文引用」「【后果】+ 原文引用」「出处：+ 引用」这类引用拼贴。\n\n**动手之前（三条纪律）**\n\n1. **先 read_outline 看现状。** 节点 id 全在那儿；凭空编 id 一定失败，不看现状就改一定会重复建东西。\n2. **增量修订，不要推倒重来。** 能挪（`move`）、能改（`update`）、能合并（`merge`）就不要删了重建。`remove` 会连整棵子树一起带走，别拿它当「重写」的第一步。\n3. **议题必须互斥。** 新东西优先挂进已有议题；发现两个议题讲的是一回事，用 `merge` 合并；一个议题里明显装了两件事，用 `split` 拆开。议题重叠不靠画布补救，就靠你在这里维护。\n\n**大纲是由三层构成的，具体体现为**\n\n- 一级 **议题**（issue）：简短精悍的短语或者句子，是对内容的关键性概括或总结。\n- 二级 **观点**（claim）：仅次于议题的总结性内容，是一个完整的句子，是对一部分内容的概括——**一句话说完（30 字上下，一行能读完）**。观点和观点之间要有区分性；如果一句话已经完整表达了讨论内容，下面可以没有材料。\n- 三级 **材料**（material）：对观点的可选展开，是**可见的人机对话中已经形成的具体阐释**——可以是一个机制、一个步骤、一份数据、一个例子或一个清单。只有可见回答确实展开时才创建；没有展开就让材料数量为 0。材料是解释性总结，不是引用容器，不能为凑结构而照搬原文、补数据或制造出处。\n\n层级由父节点决定，没有「层级」字段：挂根下就是议题，挂议题下就是观点，挂观点下就是材料，材料下面不能再挂东西。\n\n**八个原语**\n\n- `add` —— `{op:'add', parent_id, text, after_id?, attrs?, source?, temp_id?}`。加节点。`parent_id: null` = 加议题，挂议题下 = 观点，挂观点下 = 材料；**层级由 parent_id 推出，没有 kind 字段**。`after_id` 指定插在同层某个节点后面，缺省排末尾。材料的 `source` 可选；被沉淀的可见内容没有引文或出处时必须省略。`temp_id` 给这个还没落库的新节点起个临时名字，同一批后面的 op 就能拿它当 `parent_id` / `node_id`——一次调用里建起整棵子树靠的就是它。\n- `remove` —— `{op:'remove', node_id}`。删节点，**连同整棵子树**和它身上的链接。没有二次确认。\n- `update` —— `{op:'update', node_id, text?, attrs?}`。只改内容不动位置。`attrs` 与原有的**浅合并**（只传要改的那个键）。**材料的出处一旦落定不可改**：改出处只能把这条材料删掉重加（防「正文还在、出处漂移」）。\n- `move` —— `{op:'move', node_id, new_parent_id?, after_id?}`。同层调顺序，或同层换父（观点换议题、材料换观点）。**不能跨层变身**：把观点挪到根下（它会变成议题）直接报错。「观点升格为议题」要按顺序组合：先 `add` 新议题和它下面的观点，把原观点的材料 `move` 到新观点下，**最后**才 `remove` 原观点——`remove` 连子树一起删，材料不先挪走就没了。\n- `merge` —— `{op:'merge', into_node_id, from_node_id, new_text?}`。把 from 并进 into：子节点与链接归拢去重，from 消失，文本可顺手重写。只能合并**同类**节点——议题并议题、观点并观点，可以跨父（把两个议题下讲同一件事的观点并到一起是常规操作）；**材料不能合并**（每条材料聚焦一件事，重复的直接删）。\n- `split` —— `{op:'split', node_id, into:[{text, child_ids:[…]},{text, child_ids:[…]}]}`。拆成恰好两份，原有子节点由你分配，**不重不漏**。只能拆议题或观点；节点身上还挂着链接时要先 `unlink`（拆完该连哪一半得你说了算）。两半各复制一份原节点的 `attrs`。\n- `link` —— `{op:'link', a, b, kind:'conflict'|'contrast', note?}`。只能连**观点↔观点**，不能自链，同一对观点同类型只能有一条。\n- `unlink` —— `{op:'unlink', a, b, kind}`。断掉一条链接。\n\n**材料的可选出处（可见内容已带明确出处时才考虑，二选一）**\n\n- `source: {chunk_id: '…'}` —— 库内锚。`chunk_id` **原样抄自 search_library 的命中**（或 read_source_context 返回的那个）。出处文字（《书名》· 章节）由 app 自动生成，用户在大纲上点它能跳回原文高亮。id 抄错查不到会报错。\n- `source: {label: '…'}` —— 自由文本出处：网页链接、访谈名称或其他明确的外部资料。只记录、不跳转。库外依据用它，不要为了凑一个 chunk_id 把它塞进正文。\n\n出处一旦落定就不可修改，见上面 `update` 那条。没有明确出处就省略 `source`，不要填写「本次讨论」之类的占位文字，也不要为了找到出处而重新检索。即使有出处，材料正文也应是讨论中已有的解释性总结，不能退化成标签加长段引文。\n\n**观点链接**\n\n- 链接只有 `conflict`（冲突 / 反驳）和 `contrast`（对比 / 相关）两种，且只在观点之间。**没有「支持」链接**：材料挂在观点下面就是对它的展开。\n- 两个议题看着对立，是建模信号而不是链接需求：把它们重组成同一个议题下的两个对立观点（`merge` + `move`），别去连议题。\n\n**画布投影：选模板也走这件工具**\n\n一级议题 = 画布上的一个分区，观点 = 分区里的一张卡片，材料 = 卡片里的可选展开正文；有出处时再附出处行。用哪个模板由该议题的投影属性 `attrs.template` 决定：`{op:'update', node_id:'on_…', attrs:{template:'timeline'}}`。三个模板：\n\n- `grid` —— 网格，**缺省与兜底**。不消费任何属性，观点按顺序铺格子。看不出这组观点有什么共同维度时就用它，别硬凑。\n- `timeline` —— 时间轴。消费**观点**的 `attrs.time`：同一个时间的观点排成一条竖泳道，泳道按时间从左到右（两边都是数字就按数字比，否则按字符串比），**没写 time 的观点排在最右一道「未定时」**。这组观点讲的是「先后 / 演变」时用它，`time` 写成可比较的形式（`'1776'`、`'2019-03'`、`'第三阶段'`），同一批里保持同一种写法。\n- `quadrant` —— 四象限。消费**观点**的 `attrs.x_value` 与 `attrs.y_value`（两个数，随便什么量纲，投影时按这一批的最小 / 最大归一化摆位；纵轴朝上），以及**议题**的 `attrs.axis_x` / `attrs.axis_y` 两个轴名。**两个值缺一个就当没给，那条观点摆正中央**。这组观点能按两个维度铺开时才用它，轴名要写清楚（`{op:'update', node_id:'议题', attrs:{template:'quadrant', axis_x:'成本', axis_y:'效果'}}`）。\n\n模板要额外属性时，同样用 `update` 把属性补到对应节点的 `attrs` 上——**缺属性就补属性，不要为了省事换模板**；反过来，属性凑不齐、也没法诚实地估出来，就老实退回 `grid`，别编一个时间或坐标。属性与模板可以在同一批 ops 里一起给。\n\n分区的位置、卡片在槽里的偏移都是**用户的**：投影只补内容、不重排已经存在的分区，所以你反复修订同一份大纲不会把用户摆好的画布推倒重来。\n\n**返回**\n\n`version`（这次记下的版本号）、`applied_ops`（应用了几条）、`note`、`counts`（修订后议题 / 观点 / 材料 / 链接各有多少）和一句确认。失败时返回中文原因，此时一条都没落库。\n\n**和别的工具怎么衔接**\n\nread_outline 看现状 → revise_outline 提交这一轮可见讨论已经形成的内容。只有用户明确要求继续查证或补充依据时，才用 search_library / read_source_context；不要为了凑材料或 source 而检索，也不要把隐藏思考或工具结果中未展示给用户的内容沉淀进去。修订完想确认落成了什么样，再 read_outline 一次。",
+    "description": "修订一个主题的语义大纲：提交一串原语 + 一句人话说明 = 一个版本。**会真实写入用户的数据**，且直接生效（不做逐条预览确认，安全感来自版本历史与整版回滚）。本工具不选择模板、不修改卡片正文，也不更新画布；需要呈现时继续调用 inspect_canvas_presentation 和 present_outline。\n\n**什么时候用**：从零创建大纲（read_outline 返回空大纲不是错误，第一批 ops 从往根下加议题开始，`parent_id: null`），以及把这轮讨论已经表达的内容对照现状增量沉淀时，调用该工具。改之前先 read_outline 看现状，把候选逐条对照现状再决定 ops。\n\n**沉淀回答时的硬边界（优先级最高）**\n\n用户说「把上面的回答沉淀到大纲」时，**唯一内容来源是用户所指的那段可见回答**。隐藏思考、搜索命中、工具返回和没有展示给用户的原文，即使你已经看过，也一律不能拿来补全大纲；除非用户另行明确要求继续研究或补充依据。\n\n- 可见回答只表达了结论，没有进一步解释 → 只创建观点，材料数量为 0；不要创建空字符串材料。\n- 可见回答展开了解释但没有引文或出处 → 可以把解释总结成材料，但**不要传 `source`，也不要添加任何原文引用**。\n- 可见回答既展开了解释又明确包含引文或出处 → 材料仍应以解释性总结为正文；`source` 也只是可选元数据，不是必填项。\n- 禁止为了让材料「比观点更充分」而继续检索、从工具结果挑原文、补数据或扩写回答没有讲过的机制。\n\n**禁止示例**：观点「HPA 轴紊乱与大脑胰岛素抵抗改变多巴胺代谢，诱发焦虑与抑郁样行为」在可见回答中没有继续展开，却创建材料「【机制】“……”【后果】“……” 出处：《The Busy Brain Cure》……」。正确做法是保留观点，**不创建任何材料 op**。同样禁止把材料写成「【机制】+ 原文引用」「【后果】+ 原文引用」「出处：+ 引用」这类引用拼贴。\n\n**动手之前（三条纪律）**\n\n1. **先 read_outline 看现状。** 节点 id 全在那儿；凭空编 id 一定失败，不看现状就改一定会重复建东西。\n2. **增量修订，不要推倒重来。** 能挪（`move`）、能改（`update`）、能合并（`merge`）就不要删了重建。`remove` 会连整棵子树一起带走，别拿它当「重写」的第一步。\n3. **议题必须互斥。** 新东西优先挂进已有议题；发现两个议题讲的是一回事，用 `merge` 合并；一个议题里明显装了两件事，用 `split` 拆开。议题重叠不靠画布补救，就靠你在这里维护。\n\n**大纲是由三层构成的，具体体现为**\n\n- 一级 **议题**（issue）：简短精悍的短语或者句子，是对内容的关键性概括或总结。\n- 二级 **观点**（claim）：仅次于议题的总结性内容，是一个完整的句子，是对一部分内容的概括——**一句话说完（30 字上下，一行能读完）**。观点和观点之间要有区分性；如果一句话已经完整表达了讨论内容，下面可以没有材料。\n- 三级 **材料**（material）：对观点的可选展开，是**可见的人机对话中已经形成的具体阐释**——可以是一个机制、一个步骤、一份数据、一个例子或一个清单。只有可见回答确实展开时才创建；没有展开就让材料数量为 0。材料是解释性总结，不是引用容器，不能为凑结构而照搬原文、补数据或制造出处。\n\n层级由父节点决定，没有「层级」字段：挂根下就是议题，挂议题下就是观点，挂观点下就是材料，材料下面不能再挂东西。\n\n**八个原语**\n\n- `add` —— `{op:'add', parent_id, text, after_id?, attrs?, source?, temp_id?}`。加节点。`parent_id: null` = 加议题，挂议题下 = 观点，挂观点下 = 材料；**层级由 parent_id 推出，没有 kind 字段**。`after_id` 指定插在同层某个节点后面，缺省排末尾。材料的 `source` 可选；被沉淀的可见内容没有引文或出处时必须省略。`temp_id` 给这个还没落库的新节点起个临时名字，同一批后面的 op 就能拿它当 `parent_id` / `node_id`——一次调用里建起整棵子树靠的就是它。\n- `remove` —— `{op:'remove', node_id}`。删节点，**连同整棵子树**和它身上的链接。没有二次确认。\n- `update` —— `{op:'update', node_id, text?, attrs?}`。只改内容不动位置。`attrs` 与原有的**浅合并**（只传要改的那个键）。**材料的出处一旦落定不可改**：改出处只能把这条材料删掉重加（防「正文还在、出处漂移」）。\n- `move` —— `{op:'move', node_id, new_parent_id?, after_id?}`。同层调顺序，或同层换父（观点换议题、材料换观点）。**不能跨层变身**：把观点挪到根下（它会变成议题）直接报错。「观点升格为议题」要按顺序组合：先 `add` 新议题和它下面的观点，把原观点的材料 `move` 到新观点下，**最后**才 `remove` 原观点——`remove` 连子树一起删，材料不先挪走就没了。\n- `merge` —— `{op:'merge', into_node_id, from_node_id, new_text?}`。把 from 并进 into：子节点与链接归拢去重，from 消失，文本可顺手重写。只能合并**同类**节点——议题并议题、观点并观点，可以跨父（把两个议题下讲同一件事的观点并到一起是常规操作）；**材料不能合并**（每条材料聚焦一件事，重复的直接删）。\n- `split` —— `{op:'split', node_id, into:[{text, child_ids:[…]},{text, child_ids:[…]}]}`。拆成恰好两份，原有子节点由你分配，**不重不漏**。只能拆议题或观点；节点身上还挂着链接时要先 `unlink`（拆完该连哪一半得你说了算）。两半各复制一份原节点的 `attrs`。\n- `link` —— `{op:'link', a, b, kind:'conflict'|'contrast', note?}`。只能连**观点↔观点**，不能自链，同一对观点同类型只能有一条。\n- `unlink` —— `{op:'unlink', a, b, kind}`。断掉一条链接。\n\n**材料的可选出处（可见内容已带明确出处时才考虑，二选一）**\n\n- `source: {chunk_id: '…'}` —— 库内锚。`chunk_id` **原样抄自 search_library 的命中**（或 read_source_context 返回的那个）。出处文字（《书名》· 章节）由 app 自动生成，用户在大纲上点它能跳回原文高亮。id 抄错查不到会报错。\n- `source: {label: '…'}` —— 自由文本出处：网页链接、访谈名称或其他明确的外部资料。只记录、不跳转。库外依据用它，不要为了凑一个 chunk_id 把它塞进正文。\n\n出处一旦落定就不可修改，见上面 `update` 那条。没有明确出处就省略 `source`，不要填写「本次讨论」之类的占位文字，也不要为了找到出处而重新检索。即使有出处，材料正文也应是讨论中已有的解释性总结，不能退化成标签加长段引文。\n\n**观点链接**\n\n- 链接只有 `conflict`（冲突 / 反驳）和 `contrast`（对比 / 相关）两种，且只在观点之间。**没有「支持」链接**：材料挂在观点下面就是对它的展开。\n- 两个议题看着对立，是建模信号而不是链接需求：把它们重组成同一个议题下的两个对立观点（`merge` + `move`），别去连议题。\n\n**返回**\n\n`version`（这次记下的版本号）、`applied_ops`（应用了几条）、`note`、`counts`（修订后议题 / 观点 / 材料 / 链接各有多少）和一句确认。失败时返回中文原因，此时一条都没落库。\n\n**和别的工具怎么衔接**\n\nread_outline 看现状 → revise_outline 提交这一轮可见讨论已经形成的内容。只有用户明确要求继续查证或补充依据时，才用 search_library / read_source_context；不要为了凑材料或 source 而检索，也不要把隐藏思考或工具结果中未展示给用户的内容沉淀进去。修订后如需刷新画布，重新 read_outline，再依次调用 inspect_canvas_presentation 和 present_outline。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -177,7 +177,7 @@ export const TOOLS = [
                   },
                   "attrs": {
                     "type": "object",
-                    "description": "投影属性（议题的 template 在这里）"
+                    "description": "节点的语义扩展属性；不要在这里选择画布模板"
                   },
                   "source": {
                     "type": "object",
@@ -238,7 +238,7 @@ export const TOOLS = [
                   },
                   "attrs": {
                     "type": "object",
-                    "description": "投影属性，与原有的浅合并"
+                    "description": "节点的语义扩展属性，与原有值浅合并"
                   }
                 },
                 "required": [
@@ -409,6 +409,633 @@ export const TOOLS = [
         "note",
         "ops"
       ]
+    }
+  },
+  {
+    "name": "inspect_canvas_presentation",
+    "description": "读取一个主题当前的画布呈现状态，以及 AI 此刻可以使用的模板、组件和卡片基础块能力。只读，不修改大纲或画布。\n\n**什么时候用**\n\n- 准备将已有大纲呈现到画布时。\n- revise_outline 成功后，需要更新已有画布时。\n- present_outline 提示大纲、Catalog 或画布版本已经变化时。\n\n调用前先用 read_outline 取得最新语义大纲。本工具返回 PresentationInspection，其中包含 outline_version、动态 PresentationCatalog 和 CanvasPresentationState。画布为空时 state.is_empty=true，这是正常结果；主题尚无项目时也只返回空状态，不创建项目。\n\n**什么时候不要用**\n\n- 读取议题、观点或材料正文时，用 read_outline。\n- 修改语义大纲时，用 revise_outline。\n- 写入画布时，用 present_outline。\n\nCatalog 只列当前真实可用的资产，不得猜测未返回的模板、组件、参数或数据字段。State 只给受管理对象的保护状态和用户自由内容数量，不返回自由内容全文。这里的风险信息用于预判，最终冲突以 present_outline 提交时的最新检查为准。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "topic_id": {
+          "type": "string",
+          "description": "主题 id，必填；原样抄自 browse_library 或 read_outline，不能传 book_id"
+        }
+      },
+      "required": [
+        "topic_id"
+      ]
+    }
+  },
+  {
+    "name": "present_outline",
+    "description": "把一个确定版本的大纲可视化方案应用到主题画布。**会真实写入用户的数据**；写入前会校验大纲、Catalog 和画布版本，以及模板、槽位、组件数据和用户冲突。\n\n调用前必须依次取得最新 read_outline 与 inspect_canvas_presentation，并严格使用它们返回的版本和资产 id 生成完整 PresentationPlan。不要用本工具修改大纲、用户自由内容、已 detached 内容或绝对画布坐标。\n\n返回 status=applied 表示整份方案已原子写入；status=needs_decision 表示存在用户修改或锁定冲突，本次零写入，应向用户展示全部冲突并用原 plan_id 和完整裁定重试；status=rejected 表示方案或版本无效，本次同样零写入。needs_decision 与 rejected 都是可读取的正常结构结果，不是 MCP 运行错误。\n\n只有用户在当前指令中对精确 target_path 明确授权时才能传 preauthorized_overwrites；不得替用户选择 accept_ai，也不得把宽泛授权扩展到整张画布。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "topic_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1
+        },
+        "plan": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "const": 1
+            },
+            "plan_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "topic_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "outline_version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "base_presentation_version": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "catalog_version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "issues": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "issue_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "template": {
+                    "type": "object",
+                    "properties": {
+                      "asset": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "const": "template"
+                          },
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "version": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "id",
+                          "version"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "params": {
+                        "type": "object"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "confidence": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    },
+                    "required": [
+                      "asset",
+                      "params",
+                      "reason",
+                      "confidence"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "claims": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "claim_id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "slot_data": {
+                          "type": "object"
+                        },
+                        "blocks": {
+                          "type": "array",
+                          "items": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "text": {
+                                    "type": "string"
+                                  },
+                                  "outline_node_ids": {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  },
+                                  "type": {
+                                    "const": "paragraph"
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "type",
+                                  "text",
+                                  "outline_node_ids"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "text": {
+                                    "type": "string"
+                                  },
+                                  "outline_node_ids": {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  },
+                                  "type": {
+                                    "enum": [
+                                      "heading2",
+                                      "heading3"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "type",
+                                  "text",
+                                  "outline_node_ids"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "type": {
+                                    "enum": [
+                                      "bullet_list",
+                                      "ordered_list"
+                                    ]
+                                  },
+                                  "outline_node_ids": {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  },
+                                  "items": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "text": {
+                                          "type": "string"
+                                        },
+                                        "outline_node_ids": {
+                                          "type": "array",
+                                          "minItems": 1,
+                                          "items": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "text",
+                                        "outline_node_ids"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "type",
+                                  "outline_node_ids",
+                                  "items"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "type": {
+                                    "const": "task_list"
+                                  },
+                                  "outline_node_ids": {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  },
+                                  "items": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "text": {
+                                          "type": "string"
+                                        },
+                                        "checked": {
+                                          "type": "boolean"
+                                        },
+                                        "outline_node_ids": {
+                                          "type": "array",
+                                          "minItems": 1,
+                                          "items": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "text",
+                                        "outline_node_ids"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "type",
+                                  "outline_node_ids",
+                                  "items"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "text": {
+                                    "type": "string"
+                                  },
+                                  "outline_node_ids": {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  },
+                                  "type": {
+                                    "const": "blockquote"
+                                  },
+                                  "source_label": {
+                                    "type": "string"
+                                  },
+                                  "source_chunk_id": {
+                                    "oneOf": [
+                                      {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "type",
+                                  "text",
+                                  "outline_node_ids",
+                                  "source_label",
+                                  "source_chunk_id"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "type": {
+                                    "const": "table"
+                                  },
+                                  "outline_node_ids": {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  },
+                                  "columns": {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "rows": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "cells": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "outline_node_ids": {
+                                          "type": "array",
+                                          "minItems": 1,
+                                          "items": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "cells",
+                                        "outline_node_ids"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "type",
+                                  "outline_node_ids",
+                                  "columns",
+                                  "rows"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "type": {
+                                    "const": "divider"
+                                  },
+                                  "outline_node_ids": {
+                                    "type": "array",
+                                    "maxItems": 0
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "type",
+                                  "outline_node_ids"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "type": {
+                                    "const": "component"
+                                  },
+                                  "outline_node_ids": {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  },
+                                  "component": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "const": "component"
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "version": {
+                                        "type": "integer",
+                                        "minimum": 1
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "id",
+                                      "version"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "data": {
+                                    "type": "object"
+                                  },
+                                  "reason": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "type",
+                                  "outline_node_ids",
+                                  "component",
+                                  "data",
+                                  "reason"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "claim_id",
+                        "slot_data",
+                        "blocks"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "issue_id",
+                  "template",
+                  "claims"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "schema_version",
+            "plan_id",
+            "topic_id",
+            "outline_version",
+            "base_presentation_version",
+            "catalog_version",
+            "issues"
+          ],
+          "additionalProperties": false
+        },
+        "policy": {
+          "type": "object",
+          "properties": {
+            "preauthorized_overwrites": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "target_path": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "target_path",
+                  "reason"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "conflict_resolutions": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "conflict_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "resolution": {
+                        "enum": [
+                          "keep_user",
+                          "accept_ai"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "conflict_id",
+                      "resolution"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "conflict_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "resolution": {
+                        "const": "manual_merge"
+                      },
+                      "merged_value": {
+                        "type": [
+                          "null",
+                          "boolean",
+                          "number",
+                          "string",
+                          "array",
+                          "object"
+                        ],
+                        "x-json-value": true
+                      }
+                    },
+                    "required": [
+                      "conflict_id",
+                      "resolution",
+                      "merged_value"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "preauthorized_overwrites",
+            "conflict_resolutions"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema_version",
+        "topic_id",
+        "note",
+        "plan",
+        "policy"
+      ],
+      "additionalProperties": false
     }
   }
 ];

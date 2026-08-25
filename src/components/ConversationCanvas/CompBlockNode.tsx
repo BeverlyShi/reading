@@ -19,9 +19,11 @@ import {
   Node, mergeAttributes, NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps,
 } from '@tiptap/react';
 import { Pencil, Trash2 } from 'lucide-react';
+import type { JsonObject } from '@reading/core/presentation';
 import {
   DEFAULT_COMPONENT_HEIGHT, buildComponentSrcdoc, normalizeFields, type ComponentField,
 } from '@/services/canvas/componentManifest';
+import { normalizeJsonObject } from '@/services/canvas/types';
 
 export const COMP_BLOCK_NAME = 'compBlock';
 
@@ -29,8 +31,8 @@ export const COMP_BLOCK_NAME = 'compBlock';
 export interface CompBlockEditRequest {
   compName: string;
   fields: ComponentField[];
-  data: Record<string, string>;
-  onConfirm: (data: Record<string, string>) => void;
+  data: JsonObject;
+  onConfirm: (data: JsonObject) => void;
 }
 
 export interface CompBlockHost {
@@ -40,11 +42,8 @@ export interface CompBlockHost {
 export type CompBlockHostRef = { current: CompBlockHost | null };
 
 /** attrs 里的东西可能来自旧文档 / 坏 JSON，读的时候一律兜一层（同画布层「坏值当没有」纪律）。 */
-function readData(value: unknown): Record<string, string> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = v == null ? '' : String(v);
-  return out;
+export function readComponentData(value: unknown): JsonObject {
+  return normalizeJsonObject(value);
 }
 
 function CompBlockView({ node, extension, updateAttributes, deleteNode }: NodeViewProps) {
@@ -53,7 +52,7 @@ function CompBlockView({ node, extension, updateAttributes, deleteNode }: NodeVi
   const body = String(node.attrs.body ?? '');
   const height = Number(node.attrs.height) > 0 ? Number(node.attrs.height) : DEFAULT_COMPONENT_HEIGHT;
   const fields = normalizeFields(node.attrs.fields);
-  const data = readData(node.attrs.data);
+  const data = readComponentData(node.attrs.data);
   // 依赖用序列化后的字符串：data 是对象，每次渲染都是新身份，直接进依赖数组会每帧重灌 iframe
   const dataKey = JSON.stringify(data);
 
@@ -62,7 +61,7 @@ function CompBlockView({ node, extension, updateAttributes, deleteNode }: NodeVi
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
-    frame.srcdoc = buildComponentSrcdoc(body, JSON.parse(dataKey) as Record<string, string>);
+    frame.srcdoc = buildComponentSrcdoc(body, JSON.parse(dataKey) as JsonObject);
   }, [body, dataKey]);
 
   const host = (extension.options as { hostRef?: CompBlockHostRef }).hostRef;
@@ -151,8 +150,8 @@ export function createCompBlockExtension(hostRef: CompBlockHostRef) {
           renderHTML: attrs => ({ 'data-comp-body': String(attrs.body ?? '') }),
         },
         data: {
-          default: {} as Record<string, string>,
-          parseHTML: el => readData(safeJson(el.getAttribute('data-comp-data'))),
+          default: {} as JsonObject,
+          parseHTML: el => readComponentData(safeJson(el.getAttribute('data-comp-data'))),
           renderHTML: attrs => ({ 'data-comp-data': JSON.stringify(attrs.data ?? {}) }),
         },
       };

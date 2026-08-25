@@ -1,8 +1,8 @@
 /**
  * revise_outline：一串原语 + 一句人话说明 = 一个版本。
  *
- * 覆盖：正常提交（写入 + 投影钩子 + 出参）、note 必填、ops 形状归一与拦截、
- * 落库报错原样带回（agent 自纠错全靠这句话）、投影失败不把已写成的版本说成失败。
+ * 覆盖：正常提交与出参、note 必填、ops 形状归一与拦截、
+ * 落库报错原样带回（agent 自纠错全靠这句话）。
  */
 
 import { describe, it, expect, vi } from 'vitest';
@@ -32,7 +32,6 @@ function writeDeps(patch: Partial<McpToolDeps & McpOutlineWriteDeps> = {}) {
   return {
     ...deps({ listTopics: async () => [topic({ id: 't1', name: '衰退研究' })] }),
     writeOutline: vi.fn(async () => ({ seq: 3, snapshot })),
-    projectOutline: vi.fn(async () => {}),
     ...patch,
   } as McpToolDeps & McpOutlineWriteDeps;
 }
@@ -40,7 +39,7 @@ function writeDeps(patch: Partial<McpToolDeps & McpOutlineWriteDeps> = {}) {
 const ops: OutlineOp[] = [{ op: 'add', parent_id: null, text: '衰退的成因' }];
 
 describe('revise_outline', () => {
-  it('提交一批 → 落库、触发画布投影、回版本号与修订后的规模', async () => {
+  it('提交一批 → 只落大纲，回版本号、规模与显式呈现指引', async () => {
     const d = writeDeps();
     const result = await reviseOutline({ topic_id: 't1', note: '起个头', ops }, d) as {
       version: number; applied_ops: number; note: string; topic: string;
@@ -48,10 +47,11 @@ describe('revise_outline', () => {
     };
 
     expect(d.writeOutline).toHaveBeenCalledWith('t1', ops, '起个头');
-    expect(d.projectOutline).toHaveBeenCalledWith('t1');
     expect(result).toMatchObject({ version: 3, applied_ops: 1, note: '起个头', topic: '衰退研究' });
     expect(result.counts).toMatchObject({ issues: 1, claims: 1 });
     expect(result.confirmation).toContain('第 3 版');
+    expect(result.confirmation).toContain('inspect_canvas_presentation');
+    expect(result.confirmation).toContain('present_outline');
   });
 
   it('note 是必填的人话说明，缺了就不写库', async () => {
@@ -91,16 +91,6 @@ describe('revise_outline', () => {
       .rejects.toThrow(/只能在同一层内移动/);
     await expect(reviseOutline({ topic_id: 't1', note: 'x', ops }, d))
       .rejects.toThrow(/一条都没落库/);
-    expect(d.projectOutline).not.toHaveBeenCalled();
-  });
-
-  it('投影失败不算这一版失败：内容已经在库里，只是画布没跟上', async () => {
-    const d = writeDeps({ projectOutline: vi.fn(async () => { throw new Error('画布挂了'); }) });
-    const result = await reviseOutline({ topic_id: 't1', note: '起个头', ops }, d) as {
-      version: number; projection_warning: string;
-    };
-    expect(result.version).toBe(3);
-    expect(result.projection_warning).toContain('画布挂了');
   });
 
   it('topic_id 抄错 → 报错且不写库', async () => {

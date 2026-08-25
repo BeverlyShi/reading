@@ -1,0 +1,102 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BUILTIN_CARD_CONTENT_CAPABILITIES,
+  BUILTIN_TEMPLATE_DESCRIPTORS,
+  PRESENTATION_CATALOG_VERSION,
+  buildPresentationCatalog,
+} from '../catalog.js';
+import type { ComponentDescriptor } from '../types.js';
+
+const component = (id: string): ComponentDescriptor => ({
+  id, version: 1, name: id, origin: 'user', description: '测试组件',
+  accepted_material_kinds: ['metric'], use_when: ['有数值'], avoid_when: ['无数值'],
+  input_schema: { type: 'object', properties: {} }, constraints: {},
+  examples: [{ description: '示例', data: {} }], fallback_renderer: 'paragraph',
+});
+
+describe('presentation catalog', () => {
+  it('无组件 Catalog 版本是由资产稳定计算的正整数', () => {
+    expect(PRESENTATION_CATALOG_VERSION).toBeGreaterThan(0);
+    expect(PRESENTATION_CATALOG_VERSION).toBe(buildPresentationCatalog().catalog_version);
+    expect(BUILTIN_TEMPLATE_DESCRIPTORS.map(template => template.id)).toEqual([
+      'general',
+      'chronology',
+      'comparison',
+      'hierarchy',
+      'matrix',
+      'process',
+      'spatial',
+    ]);
+  });
+
+  it('所有专用模板都有可解析的 general 兜底', () => {
+    const ids = new Set(BUILTIN_TEMPLATE_DESCRIPTORS.map(template => template.id));
+    for (const template of BUILTIN_TEMPLATE_DESCRIPTORS) {
+      if (template.id === 'general') {
+        expect(template.fallback_template_id).toBeNull();
+      } else {
+        expect(template.fallback_template_id).toBe('general');
+        expect(ids.has(template.fallback_template_id as string)).toBe(true);
+      }
+    }
+  });
+
+  it('构建器输出可供无头 MCP 直接读取的完整 Catalog', () => {
+    const catalog = buildPresentationCatalog();
+    expect(catalog).toMatchObject({
+      schema_version: 1,
+      catalog_version: PRESENTATION_CATALOG_VERSION,
+      templates: BUILTIN_TEMPLATE_DESCRIPTORS,
+      components: [],
+      card_capabilities: BUILTIN_CARD_CONTENT_CAPABILITIES,
+    });
+  });
+
+  it('组件描述变化会改变版本，输入顺序不会', () => {
+    const first = buildPresentationCatalog([component('a'), component('b')]);
+    const reordered = buildPresentationCatalog([component('b'), component('a')]);
+    const changed = buildPresentationCatalog([
+      component('a'), { ...component('b'), description: '发生变化' },
+    ]);
+    expect(first.catalog_version).toBe(reordered.catalog_version);
+    expect(changed.catalog_version).not.toBe(first.catalog_version);
+  });
+
+  it('调用方修改构建结果不会污染后续 Catalog', () => {
+    const first = buildPresentationCatalog();
+    first.templates[0].name = '被调用方修改';
+    first.card_capabilities.supported_blocks[0].label = '被调用方修改';
+
+    const second = buildPresentationCatalog();
+    expect(second.templates[0].name).toBe('通用布局');
+    expect(second.card_capabilities.supported_blocks[0].label).toBe('正文');
+  });
+
+  it('媒体块只报告现有资产能力，不允许 AI 自动插入', () => {
+    const media = BUILTIN_CARD_CONTENT_CAPABILITIES.supported_blocks.filter(block =>
+      ['image', 'audio', 'video'].includes(block.type),
+    );
+    expect(media).toHaveLength(3);
+    expect(media.every(block => !block.ai_insertable && block.requires_existing_asset)).toBe(true);
+  });
+
+  it('卡片组件不报告 iframe 内交互能力', () => {
+    expect(BUILTIN_CARD_CONTENT_CAPABILITIES.constraints.interactive_components).toBe(false);
+  });
+
+  it('comparison 的列头由槽位分组派生，区域参数只接受可编辑的轴名', () => {
+    const comparison = BUILTIN_TEMPLATE_DESCRIPTORS.find(template => template.id === 'comparison')!;
+    expect(comparison.params_schema).toEqual({
+      type: 'object',
+      properties: { axis_label: { type: 'string' } },
+      additionalProperties: false,
+    });
+    expect(comparison.constraints.required_features).toEqual([
+      { key: 'comparison_group', min_coverage: 1 },
+    ]);
+    expect(comparison.slot_data_schema).toMatchObject({
+      required: ['comparison_group'],
+      properties: { comparison_group: { type: 'string', minLength: 1 } },
+    });
+  });
+});

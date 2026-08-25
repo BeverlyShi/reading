@@ -8,7 +8,7 @@
  * 只有两个整份粒度的写操作——版本回滚与整份删除，都是「agent 直改不审批」的安全绳。
  *
  * 数据：进来读一次 + 手动刷新按钮；另外听 outlineEvents，agent 刚写完同一个主题就自己重读
- * （没听到也不影响正确性，刷新按钮兜底）。回滚/删除后必须重投影一次，画布才跟着退回去。
+ * （没听到也不影响正确性，刷新按钮兜底）。大纲只管理语义，回滚/删除不隐式修改画布。
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -24,7 +24,6 @@ import type { OutlineSnapshot } from '@reading/core/outline';
 import { executeBatchAtomic, getDb } from '@/services/db';
 import { isTauri } from '@/services/env';
 import { onOutlineChanged } from '@/services/outline/outlineEvents';
-import { projectOutline } from '@/services/outline/projectionHook';
 import { resolveSourceCitation } from '@/services/outline/sourceJump';
 import {
   bodyPreview, buildOutlineView, LINK_KIND_LABELS, truncate,
@@ -210,25 +209,18 @@ export function OutlineView({ topicId, topicName, onBack }: {
       const prepared = await prepareOutlineRollback(db, topicId, targetSeq);
       await executeBatchAtomic(prepared.statements);
       toast.success(`已回滚到版本 ${targetSeq}`);
-      // 大纲退回去了，画布得跟着退：投影失败不算回滚失败，照实说
-      await projectOutline(topicId).catch(() => {
-        toast.warning('大纲已回滚，画布没跟上，稍后可再改一次触发重画');
-      });
       await load();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '回滚失败，请重试');
     }
   }, [topicId, load]);
 
-  /** 整份删除：三表一起清（含版本历史），画布上由大纲生成的分区随投影一并收走。不可回滚。 */
+  /** 整份删除：只清大纲三表（含版本历史），不隐式修改画布。不可回滚。 */
   const doDelete = useCallback(async () => {
     try {
       // 纯拼语句，同回滚那条一样交给 Rust 的原子批执行（前端 db 是连接池）
       await executeBatchAtomic(outlineDeletionStatements(topicId));
       toast.success('大纲已删除');
-      await projectOutline(topicId).catch(() => {
-        toast.warning('大纲已删除，画布上的分区没收干净，稍后可再触发一次投影');
-      });
       await load();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '删除失败，请重试');
@@ -362,7 +354,7 @@ export function OutlineView({ topicId, topicName, onBack }: {
       <ConfirmDeleteDialog
         open={deleteOpen}
         title="删除整份大纲？"
-        description={`「${topicName}」的议题、观点、材料与全部版本历史都会删掉，画布上由大纲生成的分区随之收走。删除之后无法回滚找回，下次让 agent 整理会从空白重新建起。`}
+        description={`「${topicName}」的议题、观点、材料与全部版本历史都会删掉，画布现有内容不会随之修改。删除之后无法回滚找回，下次让 agent 整理会从空白重新建起。`}
         onOpenChange={setDeleteOpen}
         onConfirm={() => { setDeleteOpen(false); void doDelete(); }}
       />
@@ -378,7 +370,7 @@ export function OutlineView({ topicId, topicName, onBack }: {
               <DialogTitle className="text-base font-semibold">回滚到版本 {pendingSeq}？</DialogTitle>
             </div>
             <DialogDescription className="text-center leading-relaxed">
-              大纲会整份退回那一版，画布随后重画。这次回滚本身也会记成一个新版本，回滚之后还能再退。
+              大纲会整份退回那一版，画布现有内容不会随之修改。这次回滚本身也会记成一个新版本，回滚之后还能再退。
             </DialogDescription>
           </DialogHeader>
           <div className="mt-6 flex justify-center gap-3">

@@ -1,299 +1,225 @@
 /**
- * outline/outlineTemplates.ts — 大纲投影用的内置布局模板（提炼到画布 · 批 3）
+ * 大纲可视化的内置运行时模板。Catalog 里的 AI 说明由 `@reading/core/presentation`
+ * 统一管理；这里只保留可被 templateEngine 求值、布局和渲染的 source。
  *
- * 存法与模板库完全一致：**一段求值出模板对象的代码原文**（见 templateEngine 的契约），
- * 建分区时整段快照进 `canvas_regions.source`——库里改了删了都影响不到已经投出去的分区。
- * 差别只在来路：这三段不进模板库，由 agent 在议题的 `attrs.template` 上点名，投影器现取。
- *
- * 模板只看得见槽位的 `label`（layout 收到的是 FlatSlot），所以「观点的属性」要经由
- * 投影器翻成 label 才到得了模板手里：时间轴吃 `attrs.time`、四象限吃 `attrs.x_value` /
- * `attrs.y_value`（写成 `x,y`），议题级的轴标签则翻成分区参数。这一层的翻译规则由每个
- * 模板自己声明（labelFrom / paramsFrom），投影器不认得任何一个具体模板。
- *
- * 三条硬约束（与模板契约一致）：layout 必须确定性（不许 Math.random / Date.now）、
- * 颜色只用 `--canvas-*` token（皮肤文档的值由宿主注入，且过 SAFE_TOKEN 白名单）、
- * 卡片尺寸一律取 region.cardW/cardH/titleH/dotSize。
+ * 旧的 grid / timeline / quadrant 名称继续解析，分别映射到 general / chronology /
+ * matrix 的同一份运行时资产。
  */
+import {
+  builtinTemplateRefFromSource,
+  type JsonObject,
+  type TemplateIntent,
+} from '@reading/core/presentation';
 import type { ParamValues, SlotModel } from '@/services/canvas/templateEngine';
 
-/** 认领记号：分区代码里有这一句就是「大纲投出来的分区」（议题删了要连它一起收走）。 */
 export const OUTLINE_TEMPLATE_TAG = '@outline-template';
 
-export type OutlineTemplateKey = 'grid' | 'timeline' | 'quadrant';
+export type CanonicalOutlineTemplateKey = TemplateIntent;
+export type LegacyOutlineTemplateKey = 'grid' | 'timeline' | 'quadrant';
+export type OutlineTemplateKey = CanonicalOutlineTemplateKey | LegacyOutlineTemplateKey;
 
-/** HTML 转义（模板代码是自包含的，各自带一份）。 */
-const ESC = `function esc(v) {
-    return String(v == null ? '' : v)
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  }`;
-
-const GRID = `({
-  // ${OUTLINE_TEMPLATE_TAG} grid
-  name: '大纲 · 网格',
-  slotModel: 'list',
+const GENERAL = `({
+  // ${OUTLINE_TEMPLATE_TAG} general
+  name: '通用网格', slotModel: 'list',
   params: {
-    cols: { type: 'number', label: '每行几张', min: 1, max: 6, step: 1, value: 3 },
-    gap:  { type: 'number', label: '卡片间距', min: 24, max: 160, step: 8, value: 48 }
+    direction: { type: 'select', label: '方向', options: ['horizontal', 'vertical'], value: 'horizontal' },
+    density: { type: 'select', label: '密度', options: ['compact', 'comfortable'], value: 'comfortable' }
   },
   region: { w: 1400, h: 700 },
-
-  // 骨架：按观点顺序从左到右、从上到下铺格子（兜底模板，不消费任何属性）
+  initialSlots: [{ label: '观点一' }, { label: '观点二' }, { label: '观点三' }],
   layout: function (slots, p, region) {
-    var padX = 56, top = 84;
-    var cols = Math.max(1, Math.round(p.cols));
-    var stepX = region.cardW + p.gap;
-    var stepY = region.cardH + p.gap;
-    var placements = [];
+    var left = 56, top = 84, gap = p.density === 'compact' ? 28 : 56;
+    var cols = p.direction === 'vertical' ? 1 : 3, dx = region.cardW + gap, dy = region.cardH + gap, placements = [];
     for (var i = 0; i < slots.length; i++) {
-      var s = slots[i];
-      var w = s.reveal === 'dot' ? region.dotSize : region.cardW;
+      var s = slots[i], w = s.reveal === 'dot' ? region.dotSize : region.cardW;
       var h = s.reveal === 'dot' ? region.dotSize : (s.reveal === 'title' ? region.titleH : region.cardH);
-      placements.push({
-        slotId: s.id,
-        x: padX + (i % cols) * stepX,
-        y: top + Math.floor(i / cols) * stepY,
-        w: w, h: h
-      });
+      placements.push({ slotId: s.id, x: left + (i % cols) * dx, y: top + Math.floor(i / cols) * dy, w: w, h: h });
     }
-    var rows = Math.max(1, Math.ceil(slots.length / cols));
-    return {
-      placements: placements,
-      size: { w: padX * 2 + cols * stepX - p.gap, h: top + rows * stepY },
-      extras: { padX: padX, top: top }
-    };
+    return { placements: placements, size: { w: left * 2 + Math.min(cols, Math.max(1, slots.length)) * dx, h: top + Math.max(1, Math.ceil(slots.length / cols)) * dy }, extras: { left: left, top: top } };
   },
-
-  // 皮肤：一块底板把这堆观点圈成「一个议题」
   skin: function (slots, placements, p, region, ex) {
-    var x = ex.padX - 24, y = ex.top - 44;
-    var w = Math.max(0, region.w - x * 2), h = Math.max(0, region.h - y - 24);
-    return '<div style="position:absolute;left:' + x + 'px;top:' + y + 'px;width:' + w + 'px;height:' + h + 'px;'
-      + 'border:1px solid var(--canvas-node-bd);border-radius:20px;background:var(--canvas-node);opacity:0.5"></div>';
+    return '<div style="position:absolute;left:' + (ex.left - 24) + 'px;top:' + (ex.top - 44) + 'px;width:' + Math.max(0, region.w - ex.left) + 'px;height:' + Math.max(0, region.h - ex.top + 20) + 'px;border:1px solid var(--canvas-node-bd);border-radius:20px;background:var(--canvas-node);opacity:.5"></div>';
   }
 })`;
 
-const TIMELINE = `({
-  // ${OUTLINE_TEMPLATE_TAG} timeline
-  name: '大纲 · 时间轴',
-  slotModel: 'list',
+const CHRONOLOGY = `({
+  // ${OUTLINE_TEMPLATE_TAG} chronology
+  name: '时间轴', slotModel: 'list',
   params: {
-    laneGap: { type: 'number', label: '泳道间距', min: 40, max: 240, step: 10, value: 80 },
-    rowGap:  { type: 'number', label: '同期间距', min: 24, max: 160, step: 8,  value: 40 }
+    direction: { type: 'select', label: '方向', options: ['horizontal', 'vertical'], value: 'horizontal' },
+    axis_label: { type: 'text', label: '时间轴名称', value: '' }
   },
-  region: { w: 1400, h: 900 },
-
-  // 骨架：同一个时间的观点排成一条竖泳道，泳道按时间从左到右；没给时间的排在最右一道
+  region: { w: 1500, h: 760 },
+  initialSlots: [{ label: '2024', data: { time_value: '2024', time_label: '2024' } }, { label: '2025', data: { time_value: '2025', time_label: '2025' } }],
   layout: function (slots, p, region) {
-    var lanes = [], index = {};
-    for (var i = 0; i < slots.length; i++) {
-      var key = (slots[i].label || '').trim();
-      var at = index['k' + key];
-      if (at === undefined) { at = lanes.length; index['k' + key] = at; lanes.push({ key: key, items: [] }); }
-      lanes[at].items.push(slots[i]);
+    function time(s) { var v = s.data && s.data.time_value; return v == null || v === '' ? String(s.label || '') : String(v); }
+    function label(s) { var v = s.data && s.data.time_label; return v == null || v === '' ? time(s) : String(v); }
+    var ordered = slots.slice().sort(function (a, b) { var av = time(a), bv = time(b); if (!av) return 1; if (!bv) return -1; return av < bv ? -1 : (av > bv ? 1 : a.order - b.order); });
+    var left = 80, top = 150, placements = [], ticks = [];
+    for (var i = 0; i < ordered.length; i++) {
+      var s = ordered[i], w = s.reveal === 'dot' ? region.dotSize : region.cardW;
+      var h = s.reveal === 'dot' ? region.dotSize : (s.reveal === 'title' ? region.titleH : region.cardH);
+      var x = p.direction === 'vertical' ? left + 80 : left + i * (region.cardW + 80);
+      var y = p.direction === 'vertical' ? top + i * (region.cardH + 80) : top;
+      placements.push({ slotId: s.id, x: x, y: y, w: w, h: h });
+      ticks.push({ x: x + w / 2, y: y - 52, label: label(s) || '未定时' });
     }
-    // 两边都是数字按数字比，否则按字符串比；没时间的一律垫底（稳定、不依赖 locale）
-    lanes.sort(function (a, b) {
-      if (!a.key && !b.key) return 0;
-      if (!a.key) return 1;
-      if (!b.key) return -1;
-      var na = Number(a.key), nb = Number(b.key);
-      if (!isNaN(na) && !isNaN(nb)) return na === nb ? 0 : (na < nb ? -1 : 1);
-      if (a.key === b.key) return 0;
-      return a.key < b.key ? -1 : 1;
-    });
-
-    var left = 80, top = 170;
-    var placements = [], ticks = [];
-    var bottom = top;
-    for (var l = 0; l < lanes.length; l++) {
-      var x = left + l * (region.cardW + p.laneGap);
-      var y = top;
-      for (var j = 0; j < lanes[l].items.length; j++) {
-        var s = lanes[l].items[j];
-        var w = s.reveal === 'dot' ? region.dotSize : region.cardW;
-        var h = s.reveal === 'dot' ? region.dotSize : (s.reveal === 'title' ? region.titleH : region.cardH);
-        placements.push({ slotId: s.id, x: x, y: y, w: w, h: h, lane: l });
-        y += h + p.rowGap;
-      }
-      if (y > bottom) bottom = y;
-      ticks.push({ x: x + region.cardW / 2, label: lanes[l].key || '未定时', undated: !lanes[l].key });
-    }
-    var right = lanes.length > 0 ? left + lanes.length * (region.cardW + p.laneGap) - p.laneGap : left + region.cardW;
-    return {
-      placements: placements,
-      size: { w: right + 60, h: bottom + 40 },
-      extras: { ticks: ticks, axisY: top - 62, x0: left - 40, x1: right + 20 }
-    };
+    return { placements: placements, extras: { ticks: ticks, vertical: p.direction === 'vertical', left: left, top: top } };
   },
-
-  // 皮肤：一条横轴 + 每道一个刻度与时间标签
   skin: function (slots, placements, p, region, ex) {
-    ${ESC}
-    var s = '<svg width="' + region.w + '" height="' + region.h + '" style="position:absolute;left:0;top:0">';
-    s += '<line x1="' + ex.x0 + '" y1="' + ex.axisY + '" x2="' + ex.x1 + '" y2="' + ex.axisY + '"';
-    s += ' style="stroke:var(--canvas-edge);stroke-width:2;stroke-linecap:round"/>';
-    for (var i = 0; i < ex.ticks.length; i++) {
-      var t = ex.ticks[i];
-      s += '<line x1="' + t.x + '" y1="' + ex.axisY + '" x2="' + t.x + '" y2="' + (ex.axisY + 22) + '"';
-      s += ' style="stroke:var(--canvas-edge);stroke-width:1.5"/>';
-      s += '<circle cx="' + t.x + '" cy="' + ex.axisY + '" r="6"';
-      s += ' style="fill:' + (t.undated ? 'var(--canvas-node)' : 'var(--canvas-accent)') + ';stroke:var(--canvas-edge);stroke-width:1.5"/>';
-      s += '<text x="' + t.x + '" y="' + (ex.axisY - 16) + '" text-anchor="middle"';
-      s += ' style="fill:var(--canvas-title);font-size:12px;font-weight:600">' + esc(t.label) + '</text>';
-    }
+    function esc(v) { return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+    var s = '<svg width="' + region.w + '" height="' + region.h + '">';
+    if (ex.vertical) s += '<line x1="' + (ex.left + 40) + '" y1="60" x2="' + (ex.left + 40) + '" y2="' + (region.h - 30) + '" style="stroke:var(--canvas-edge);stroke-width:2"/>';
+    else s += '<line x1="40" y1="' + (ex.top - 38) + '" x2="' + (region.w - 40) + '" y2="' + (ex.top - 38) + '" style="stroke:var(--canvas-edge);stroke-width:2"/>';
+    for (var i = 0; i < ex.ticks.length; i++) { var t = ex.ticks[i]; s += '<circle cx="' + t.x + '" cy="' + (t.y + 14) + '" r="6" style="fill:var(--canvas-accent)"/><text x="' + t.x + '" y="' + t.y + '" text-anchor="middle" style="fill:var(--canvas-title);font-size:12px;font-weight:600">' + esc(t.label) + '</text>'; }
     return s + '</svg>';
   }
 })`;
 
-const QUADRANT = `({
-  // ${OUTLINE_TEMPLATE_TAG} quadrant
-  name: '大纲 · 四象限',
-  slotModel: 'list',
+const COMPARISON = `({
+  // ${OUTLINE_TEMPLATE_TAG} comparison
+  name: '并列对比', slotModel: 'list',
   params: {
-    axisX:  { type: 'text',   label: '横轴',   value: '横轴' },
-    axisY:  { type: 'text',   label: '纵轴',   value: '纵轴' },
-    planeW: { type: 'number', label: '平面宽', min: 900, max: 2400, step: 40, value: 1400 },
-    planeH: { type: 'number', label: '平面高', min: 700, max: 2000, step: 40, value: 1100 }
+    axis_label: { type: 'text', label: '对比维度', value: '' }
+  },
+  region: { w: 1500, h: 1000 },
+  initialSlots: [{ label: 'A', data: { comparison_group: 'A', order: 0 } }, { label: 'B', data: { comparison_group: 'B', order: 0 } }],
+  layout: function (slots, p, region) {
+    var groups = [], indexes = {}, placements = [], heads = [];
+    for (var i = 0; i < slots.length; i++) { var g = String(slots[i].data && slots[i].data.comparison_group || '其他'); if (indexes[g] === undefined) { indexes[g] = groups.length; groups.push({ name: g, items: [] }); } groups[indexes[g]].items.push(slots[i]); }
+    for (var q = 0; q < groups.length; q++) groups[q].items.sort(function (a, b) { return Number(a.data && a.data.order || 0) - Number(b.data && b.data.order || 0) || a.order - b.order; });
+    var left = 60, top = 120, bottom = top;
+    for (var c = 0; c < groups.length; c++) { var x = left + c * (region.cardW + 80), y = top; heads.push({ x: x + region.cardW / 2, name: groups[c].name }); for (var j = 0; j < groups[c].items.length; j++) { var item = groups[c].items[j], w = item.reveal === 'dot' ? region.dotSize : region.cardW, h = item.reveal === 'dot' ? region.dotSize : (item.reveal === 'title' ? region.titleH : region.cardH); placements.push({ slotId: item.id, x: x, y: y, w: w, h: h }); y += h + 40; } bottom = Math.max(bottom, y); }
+    return { placements: placements, size: { w: left * 2 + Math.max(1, groups.length) * (region.cardW + 80), h: bottom + 40 }, extras: { heads: heads } };
+  },
+  skin: function (slots, placements, p, region, ex) { function esc(v) { return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;'); } var s = '<svg width="' + region.w + '" height="' + region.h + '">'; for (var i = 0; i < ex.heads.length; i++) { var h = ex.heads[i]; s += '<text x="' + h.x + '" y="54" text-anchor="middle" style="fill:var(--canvas-title);font-size:15px;font-weight:700">' + esc(h.name) + '</text><line x1="' + (h.x - region.cardW / 2) + '" y1="72" x2="' + (h.x + region.cardW / 2) + '" y2="72" style="stroke:var(--canvas-edge)"/>'; } return s + '</svg>'; }
+})`;
+
+const HIERARCHY = `({
+  // ${OUTLINE_TEMPLATE_TAG} hierarchy
+  name: '层级树', slotModel: 'tree',
+  params: {
+    direction: { type: 'select', label: '方向', options: ['top_down', 'left_right'], value: 'left_right' }
+  },
+  region: { w: 1500, h: 1000 },
+  initialSlots: [{ label: '根节点', children: [{ label: '子节点一' }, { label: '子节点二' }] }],
+  layout: function (slots, p, region) {
+    function nw(s) { return s.reveal === 'dot' ? region.dotSize : region.cardW; } function nh(s) { return s.reveal === 'dot' ? region.dotSize : (s.reveal === 'title' ? region.titleH : region.cardH); }
+    var kids = {}, pos = {}, cursor = 40; for (var i = 0; i < slots.length; i++) { var k = slots[i].parentId || 'root'; (kids[k] = kids[k] || []).push(slots[i]); }
+    function place(s) { var cs = kids[s.id] || [], y; if (!cs.length) { y = cursor; cursor += nh(s) + 44; } else { var ys = []; for (var j = 0; j < cs.length; j++) ys.push(place(cs[j])); y = (ys[0] + nh(cs[0]) / 2 + ys[ys.length - 1] + nh(cs[cs.length - 1]) / 2) / 2 - nh(s) / 2; cursor = Math.max(cursor, y + nh(s) + 44); } pos[s.id] = Math.max(40, y); return pos[s.id]; }
+    var roots = kids.root || []; for (var r = 0; r < roots.length; r++) place(roots[r]);
+    var placements = [], byId = {}; for (var m = 0; m < slots.length; m++) { var it = slots[m], horizontal = p.direction !== 'top_down', pl = { slotId: it.id, x: horizontal ? 40 + it.depth * 460 : Math.round(pos[it.id] || 40), y: horizontal ? Math.round(pos[it.id] || 40) : 40 + it.depth * 540, w: nw(it), h: nh(it) }; placements.push(pl); byId[it.id] = pl; }
+    var edges = []; for (var n = 0; n < slots.length; n++) { var child = slots[n]; if (!child.parentId) continue; var a = byId[child.parentId], b = byId[child.id]; if (a && b) edges.push({ x1: a.x + a.w, y1: a.y + a.h / 2, x2: b.x, y2: b.y + b.h / 2 }); }
+    return { placements: placements, extras: { edges: edges } };
+  },
+  skin: function (slots, placements, p, region, ex) { var s = '<svg width="' + region.w + '" height="' + region.h + '">'; for (var i = 0; i < ex.edges.length; i++) { var e = ex.edges[i], c = (e.x2 - e.x1) * .5; s += '<path d="M' + e.x1 + ' ' + e.y1 + ' C' + (e.x1 + c) + ' ' + e.y1 + ',' + (e.x2 - c) + ' ' + e.y2 + ',' + e.x2 + ' ' + e.y2 + '" style="fill:none;stroke:var(--canvas-edge);stroke-width:1.8"/>'; } return s + '</svg>'; },
+  reveal: function (slot) { return slot.depth >= 2 ? 'title' : 'full'; }
+})`;
+
+const MATRIX = `({
+  // ${OUTLINE_TEMPLATE_TAG} matrix
+  name: '二维矩阵', slotModel: 'list',
+  params: {
+    x_axis_label: { type: 'text', label: '横轴', value: '横轴' },
+    y_axis_label: { type: 'text', label: '纵轴', value: '纵轴' }
+  },
+  region: { w: 1540, h: 1260 },
+  initialSlots: [{ data: { x: 0, y: 0 } }, { data: { x: 1, y: 1 } }],
+  layout: function (slots, p, region) {
+    var left = 80, top = 70, planeW = 1400, planeH = 1080, placements = [], used = {};
+    for (var i = 0; i < slots.length; i++) { var s = slots[i], x = Number(s.data && s.data.x), y = Number(s.data && s.data.y); x = isFinite(x) ? Math.max(0, Math.min(1, x)) : .5; y = isFinite(y) ? Math.max(0, Math.min(1, y)) : .5; var w = s.reveal === 'dot' ? region.dotSize : region.cardW, h = s.reveal === 'dot' ? region.dotSize : (s.reveal === 'title' ? region.titleH : region.cardH), px = left + Math.round(x * (planeW - region.cardW)), py = top + Math.round((1 - y) * (planeH - region.cardH)), key = px + ':' + py, at = used[key] || 0; used[key] = at + 1; placements.push({ slotId: s.id, x: px + at * 24, y: py + at * 24, w: w, h: h }); }
+    return { placements: placements, extras: { left: left, top: top, w: planeW, h: planeH } };
+  },
+  skin: function (slots, placements, p, region, ex) { function esc(v) { return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;'); } var cx = ex.left + ex.w / 2, cy = ex.top + ex.h / 2; return '<svg width="' + region.w + '" height="' + region.h + '"><rect x="' + ex.left + '" y="' + ex.top + '" width="' + ex.w + '" height="' + ex.h + '" rx="18" style="fill:var(--canvas-node);fill-opacity:.5;stroke:var(--canvas-node-bd)"/><line x1="' + ex.left + '" y1="' + cy + '" x2="' + (ex.left + ex.w) + '" y2="' + cy + '" style="stroke:var(--canvas-edge)"/><line x1="' + cx + '" y1="' + ex.top + '" x2="' + cx + '" y2="' + (ex.top + ex.h) + '" style="stroke:var(--canvas-edge)"/><text x="' + (ex.left + ex.w) + '" y="' + (cy - 12) + '" text-anchor="end" style="fill:var(--canvas-title);font-size:12px">' + esc(p.x_axis_label) + ' →</text><text x="' + (cx + 12) + '" y="' + (ex.top + 20) + '" style="fill:var(--canvas-title);font-size:12px">' + esc(p.y_axis_label) + ' ↑</text></svg>'; }
+})`;
+
+const PROCESS = `({
+  // ${OUTLINE_TEMPLATE_TAG} process
+  name: '流程', slotModel: 'list',
+  params: {
+    direction: { type: 'select', label: '方向', options: ['horizontal', 'vertical'], value: 'horizontal' }
+  },
+  region: { w: 1600, h: 760 },
+  initialSlots: [{ label: '步骤一', data: { step: 1 } }, { label: '步骤二', data: { step: 2 } }, { label: '步骤三', data: { step: 3 } }],
+  layout: function (slots, p, region) { var ordered = slots.slice().sort(function (a, b) { var av = Number(a.data && a.data.step), bv = Number(b.data && b.data.step); if (!isFinite(av)) av = a.order; if (!isFinite(bv)) bv = b.order; return av - bv || a.order - b.order; }), placements = [], arrows = [], left = 70, top = 100, gap = 90; for (var i = 0; i < ordered.length; i++) { var s = ordered[i], w = s.reveal === 'dot' ? region.dotSize : region.cardW, h = s.reveal === 'dot' ? region.dotSize : (s.reveal === 'title' ? region.titleH : region.cardH), x = p.direction === 'vertical' ? left : left + i * (region.cardW + gap), y = p.direction === 'vertical' ? top + i * (region.cardH + gap) : top; placements.push({ slotId: s.id, x: x, y: y, w: w, h: h }); if (i) { var prev = placements[i - 1]; arrows.push(p.direction === 'vertical' ? { x1: prev.x + prev.w / 2, y1: prev.y + prev.h, x2: x + w / 2, y2: y } : { x1: prev.x + prev.w, y1: prev.y + prev.h / 2, x2: x, y2: y + h / 2 }); } } return { placements: placements, extras: { arrows: arrows } }; },
+  skin: function (slots, placements, p, region, ex) { var s = '<svg width="' + region.w + '" height="' + region.h + '"><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" style="fill:var(--canvas-edge)"/></marker></defs>'; for (var i = 0; i < ex.arrows.length; i++) { var a = ex.arrows[i]; s += '<line x1="' + a.x1 + '" y1="' + a.y1 + '" x2="' + a.x2 + '" y2="' + a.y2 + '" style="stroke:var(--canvas-edge);stroke-width:2" marker-end="url(#arrow)"/>'; } return s + '</svg>'; }
+})`;
+
+const SPATIAL = `({
+  // ${OUTLINE_TEMPLATE_TAG} spatial
+  name: '空间布局', slotModel: 'list',
+  params: {
+    coordinate_label: { type: 'text', label: '空间名称', value: '' }
   },
   region: { w: 1560, h: 1280 },
-
-  // 骨架：槽位标签写着 'x,y' 两维度值，按全体的最小 / 最大归一化摆进平面；
-  // 缺值（标签空 / 解析不出两个数）一律摆正中央。同一落点的叠卡按顺序错开一点，免得完全重合。
-  layout: function (slots, p, region) {
-    var left = 90, top = 80;
-    var vals = [];
-    var i, s, parts, x, y;
-    for (i = 0; i < slots.length; i++) {
-      parts = String(slots[i].label || '').split(',');
-      x = parts.length === 2 ? Number(parts[0]) : NaN;
-      y = parts.length === 2 ? Number(parts[1]) : NaN;
-      vals.push({ x: isNaN(x) ? null : x, y: isNaN(y) ? null : y });
-    }
-    function span(key) {
-      var lo = null, hi = null;
-      for (var k = 0; k < vals.length; k++) {
-        var v = vals[k][key];
-        if (v === null) continue;
-        if (lo === null || v < lo) lo = v;
-        if (hi === null || v > hi) hi = v;
-      }
-      return { lo: lo, hi: hi };
-    }
-    var sx = span('x'), sy = span('y');
-    function norm(v, sp) {
-      if (v === null || sp.lo === null || sp.hi === null || sp.hi === sp.lo) return 0.5;
-      return (v - sp.lo) / (sp.hi - sp.lo);
-    }
-
-    var innerW = Math.max(0, p.planeW - region.cardW);
-    var innerH = Math.max(0, p.planeH - region.cardH);
-    var placements = [], used = {};
-    for (i = 0; i < slots.length; i++) {
-      s = slots[i];
-      var w = s.reveal === 'dot' ? region.dotSize : region.cardW;
-      var h = s.reveal === 'dot' ? region.dotSize : (s.reveal === 'title' ? region.titleH : region.cardH);
-      var px = left + Math.round(norm(vals[i].x, sx) * innerW);
-      // 纵轴朝上：值越大越靠顶
-      var py = top + Math.round((1 - norm(vals[i].y, sy)) * innerH);
-      var key = px + ':' + py;
-      var n = used[key] || 0; used[key] = n + 1;
-      placements.push({ slotId: s.id, x: px + n * 26, y: py + n * 26, w: w, h: h });
-    }
-    return {
-      placements: placements,
-      size: { w: left + p.planeW + 60, h: top + p.planeH + 80 },
-      extras: { left: left, top: top, w: p.planeW, h: p.planeH }
-    };
-  },
-
-  // 皮肤：外框 + 十字轴 + 两条轴标题
-  skin: function (slots, placements, p, region, ex) {
-    ${ESC}
-    var cx = ex.left + ex.w / 2, cy = ex.top + ex.h / 2;
-    var s = '<svg width="' + region.w + '" height="' + region.h + '" style="position:absolute;left:0;top:0">';
-    s += '<rect x="' + ex.left + '" y="' + ex.top + '" width="' + ex.w + '" height="' + ex.h + '" rx="18"';
-    s += ' style="fill:var(--canvas-node);fill-opacity:0.5;stroke:var(--canvas-node-bd);stroke-width:1.5"/>';
-    s += '<line x1="' + ex.left + '" y1="' + cy + '" x2="' + (ex.left + ex.w) + '" y2="' + cy + '"';
-    s += ' style="stroke:var(--canvas-edge);stroke-width:1.6"/>';
-    s += '<line x1="' + cx + '" y1="' + ex.top + '" x2="' + cx + '" y2="' + (ex.top + ex.h) + '"';
-    s += ' style="stroke:var(--canvas-edge);stroke-width:1.6"/>';
-    s += '<text x="' + (ex.left + ex.w) + '" y="' + (cy - 12) + '" text-anchor="end"';
-    s += ' style="fill:var(--canvas-title);font-size:12px;font-weight:600">' + esc(p.axisX) + ' →</text>';
-    s += '<text x="' + (cx + 12) + '" y="' + (ex.top + 20) + '"';
-    s += ' style="fill:var(--canvas-title);font-size:12px;font-weight:600">' + esc(p.axisY) + ' ↑</text>';
-    return s + '</svg>';
-  }
+  initialSlots: [{ data: { x: 0, y: 0 } }, { data: { x: 1, y: 1 } }],
+  layout: function (slots, p, region) { var left = 90, top = 80, planeW = 1400, planeH = 1100, placements = [], used = {}; for (var n = 0; n < slots.length; n++) { var item = slots[n], x = Number(item.data && item.data.x), y = Number(item.data && item.data.y); if (!isFinite(x) || !isFinite(y)) { var parts = String(item.label || '').split(','); x = Number(parts[0]); y = Number(parts[1]); } x = isFinite(x) ? Math.max(0, Math.min(1, x)) : .5; y = isFinite(y) ? Math.max(0, Math.min(1, y)) : .5; var w = item.reveal === 'dot' ? region.dotSize : region.cardW, h = item.reveal === 'dot' ? region.dotSize : (item.reveal === 'title' ? region.titleH : region.cardH), px = left + Math.round(x * Math.max(0, planeW - region.cardW)), py = top + Math.round(y * Math.max(0, planeH - region.cardH)), key = px + ':' + py, at = used[key] || 0; used[key] = at + 1; placements.push({ slotId: item.id, x: px + at * 24, y: py + at * 24, w: w, h: h }); } return { placements: placements, size: { w: left + planeW + 60, h: top + planeH + 80 }, extras: { left: left, top: top, w: planeW, h: planeH } }; },
+  skin: function (slots, placements, p, region, ex) { function esc(v) { return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;'); } var s = '<svg width="' + region.w + '" height="' + region.h + '"><rect x="' + ex.left + '" y="' + ex.top + '" width="' + ex.w + '" height="' + ex.h + '" rx="18" style="fill:var(--canvas-node);fill-opacity:.35;stroke:var(--canvas-node-bd);stroke-dasharray:8 6"/>'; if (p.coordinate_label) s += '<text x="' + (ex.left + 16) + '" y="' + (ex.top + 28) + '" style="fill:var(--canvas-title);font-size:13px;font-weight:600">' + esc(p.coordinate_label) + '</text>'; return s + '</svg>'; }
 })`;
 
-/** 一个内置模板：代码原文 + 「大纲属性怎么翻成模板认得的东西」两条规则。 */
 export interface OutlineTemplateSpec {
   key: OutlineTemplateKey;
+  canonicalKey: CanonicalOutlineTemplateKey;
   name: string;
   slotModel: SlotModel;
   source: string;
-  /** 观点的 attrs → 槽位标签（模板消费属性的唯一通道）。不消费属性的模板恒返回空串。 */
   labelFrom: (attrs: Record<string, unknown>) => string;
-  /** 议题的 attrs → 分区参数覆盖（只认自己声明的键，其余走模板缺省 / 用户调过的值）。 */
+  dataFrom: (attrs: Record<string, unknown>) => JsonObject;
   paramsFrom: (attrs: Record<string, unknown>) => ParamValues;
 }
 
-const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
-const numeric = (v: unknown): number | null => {
-  if (typeof v === 'number' && Number.isFinite(v)) return v;
-  if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v);
+const text = (value: unknown): string => (
+  typeof value === 'string' ? value.trim() : typeof value === 'number' && Number.isFinite(value) ? String(value) : ''
+);
+const number = (value: unknown): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() && Number.isFinite(Number(value))) return Number(value);
   return null;
 };
+const emptyData = (): JsonObject => ({});
+const emptyParams = (): ParamValues => ({});
+
+const canonical: Record<CanonicalOutlineTemplateKey, OutlineTemplateSpec> = {
+  general: { key: 'general', canonicalKey: 'general', name: '通用网格', slotModel: 'list', source: GENERAL, labelFrom: () => '', dataFrom: emptyData, paramsFrom: emptyParams },
+  chronology: { key: 'chronology', canonicalKey: 'chronology', name: '时间轴', slotModel: 'list', source: CHRONOLOGY, labelFrom: attrs => text(attrs.time_value ?? attrs.time), dataFrom: attrs => { const value = text(attrs.time_value ?? attrs.time); const label = text(attrs.time_label); return { ...(value ? { time_value: value } : {}), ...(label ? { time_label: label } : {}) }; }, paramsFrom: emptyParams },
+  comparison: { key: 'comparison', canonicalKey: 'comparison', name: '并列对比', slotModel: 'list', source: COMPARISON, labelFrom: attrs => text(attrs.comparison_group ?? attrs.group), dataFrom: attrs => { const group = text(attrs.comparison_group ?? attrs.group); const order = number(attrs.order); return { ...(group ? { comparison_group: group } : {}), ...(order === null ? {} : { order }) }; }, paramsFrom: emptyParams },
+  hierarchy: { key: 'hierarchy', canonicalKey: 'hierarchy', name: '层级树', slotModel: 'tree', source: HIERARCHY, labelFrom: () => '', dataFrom: attrs => { const depth = number(attrs.depth); const parent = text(attrs.parent_claim_id); const order = number(attrs.order); return { ...(depth === null ? {} : { depth }), parent_claim_id: parent || null, ...(order === null ? {} : { order }) }; }, paramsFrom: emptyParams },
+  matrix: { key: 'matrix', canonicalKey: 'matrix', name: '二维矩阵', slotModel: 'list', source: MATRIX, labelFrom: attrs => { const x = number(attrs.x_value ?? attrs.x), y = number(attrs.y_value ?? attrs.y); return x === null || y === null ? '' : `${x},${y}`; }, dataFrom: attrs => { const x = number(attrs.x_value ?? attrs.x); const y = number(attrs.y_value ?? attrs.y); return { ...(x === null ? {} : { x }), ...(y === null ? {} : { y }) }; }, paramsFrom: attrs => ({ ...(text(attrs.axis_x) ? { x_axis_label: text(attrs.axis_x) } : {}), ...(text(attrs.axis_y) ? { y_axis_label: text(attrs.axis_y) } : {}) }) },
+  process: { key: 'process', canonicalKey: 'process', name: '流程', slotModel: 'list', source: PROCESS, labelFrom: () => '', dataFrom: attrs => { const step = number(attrs.step ?? attrs.order); const label = text(attrs.phase_label); return { ...(step === null ? {} : { step }), ...(label ? { phase_label: label } : {}) }; }, paramsFrom: emptyParams },
+  spatial: { key: 'spatial', canonicalKey: 'spatial', name: '空间布局', slotModel: 'list', source: SPATIAL, labelFrom: attrs => { const x = number(attrs.x_value ?? attrs.x), y = number(attrs.y_value ?? attrs.y); return x === null || y === null ? '' : `${x},${y}`; }, dataFrom: attrs => { const x = number(attrs.x_value ?? attrs.x), y = number(attrs.y_value ?? attrs.y); return { ...(x === null ? {} : { x }), ...(y === null ? {} : { y }), ...(text(attrs.location_label) ? { location_label: text(attrs.location_label) } : {}) }; }, paramsFrom: attrs => ({ ...(text(attrs.coordinate_label) ? { coordinate_label: text(attrs.coordinate_label) } : {}) }) },
+};
+
+const legacy = (key: LegacyOutlineTemplateKey, spec: OutlineTemplateSpec): OutlineTemplateSpec => ({ ...spec, key });
 
 export const OUTLINE_TEMPLATES: Record<OutlineTemplateKey, OutlineTemplateSpec> = {
-  grid: {
-    key: 'grid',
-    name: '大纲 · 网格',
-    slotModel: 'list',
-    source: GRID,
-    labelFrom: () => '',
-    paramsFrom: () => ({}),
-  },
-  timeline: {
-    key: 'timeline',
-    name: '大纲 · 时间轴',
-    slotModel: 'list',
-    source: TIMELINE,
-    // 时间原样当标签：排序与分道在模板里做（数字按数字比、缺时间垫底）
-    labelFrom: attrs => text(attrs.time),
-    paramsFrom: () => ({}),
-  },
+  ...canonical,
+  grid: legacy('grid', canonical.general),
+  timeline: legacy('timeline', canonical.chronology),
   quadrant: {
-    key: 'quadrant',
-    name: '大纲 · 四象限',
-    slotModel: 'list',
-    source: QUADRANT,
-    // 两维度值写成 'x,y'；缺一个就整条当没给（模板据此摆到正中央）
-    labelFrom: attrs => {
-      const x = numeric(attrs.x_value);
-      const y = numeric(attrs.y_value);
-      return x === null || y === null ? '' : `${x},${y}`;
-    },
-    paramsFrom: attrs => {
-      const params: ParamValues = {};
-      const axisX = text(attrs.axis_x);
-      const axisY = text(attrs.axis_y);
-      if (axisX) params.axisX = axisX;
-      if (axisY) params.axisY = axisY;
-      return params;
-    },
+    ...legacy('quadrant', canonical.matrix),
+    paramsFrom: attrs => ({
+      ...(text(attrs.axis_x) ? { axisX: text(attrs.axis_x) } : {}),
+      ...(text(attrs.axis_y) ? { axisY: text(attrs.axis_y) } : {}),
+    }),
   },
 };
 
-/** 议题的 attrs.template → 模板。没写 / 不认得的名字一律回落网格（兜底模板，不挑属性）。 */
+/** Catalog/UI 只遍历这七项，避免把兼容别名当成额外模板。 */
+export const BUILTIN_OUTLINE_TEMPLATES: OutlineTemplateSpec[] = [
+  canonical.general,
+  canonical.chronology,
+  canonical.comparison,
+  canonical.hierarchy,
+  canonical.matrix,
+  canonical.process,
+  canonical.spatial,
+];
+
 export function resolveOutlineTemplate(name: unknown): OutlineTemplateSpec {
   const key = typeof name === 'string' ? name.trim().toLowerCase() : '';
   return OUTLINE_TEMPLATES[key as OutlineTemplateKey] ?? OUTLINE_TEMPLATES.grid;
 }
 
-/**
- * 这块分区是不是大纲投出来的。议题一删，对应的分区也该收走，可那时映射已经随节点一起没了——
- * 只能从代码快照上的认领记号认。用户在「编辑代码」里把记号删了，就等于把这块分区领养走了。
- */
 export function isOutlineRegionSource(source: string): boolean {
-  return source.includes(OUTLINE_TEMPLATE_TAG);
+  return builtinTemplateRefFromSource(source) !== null;
 }

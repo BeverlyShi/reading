@@ -2,7 +2,7 @@
  * smoke-test.mjs — 对着**真实用户库**跑一遍只读工具（node smoke-test.mjs）。
  *
  * 不是单测（那些在 packages/core 里，跑内存库）：这一份验的是「app 关着的时候，
- * reading-mcp 从 stdio 连上来能不能真的把书、段落、卡片、大纲取回去」——库路径、迁移、
+ * reading-mcp 从 stdio 连上来能不能真的把书、段落、卡片、大纲和画布状态取回去」——库路径、迁移、
  * 钥匙串、检索链路全都是真的。**只读，不写任何东西。**
  *
  * search_library 需要网络与向量化 Key；取不到时它会返回一句人话错误，本脚本原样打印
@@ -58,6 +58,7 @@ const callForError = async (name, args) => {
 
 const tools = await client.listTools();
 console.log('工具清单:', tools.tools.map(t => t.name).join(', '));
+if (tools.tools.length !== 9) throw new Error(`工具数量应为 9，实际为 ${tools.tools.length}`);
 
 const overview = await call('browse_library', {});
 console.log(`书库共 ${overview.total_books} 本，主题 ${overview.topics.length} 个，未归类 ${overview.uncategorized_books} 本：`);
@@ -116,6 +117,13 @@ if (topicId) {
       console.log(`  ${issue.node_id} | ${issue.text}（${issue.claims.length} 个观点）`);
       for (const claim of issue.claims.slice(0, 2)) {
         console.log(`    ${claim.node_id} | ${claim.text.slice(0, 60)} | 材料 ${claim.materials.length} 条`);
+      }
+    }
+    if (outline.outline.length > 0) {
+      const presentation = await call('inspect_canvas_presentation', { topic_id: topicId });
+      if (presentation) {
+        console.log(`  画布版本：${presentation.state.presentation_version ?? '尚未呈现'} | 空画布：${presentation.state.is_empty}`);
+        console.log(`  可用模板 ${presentation.catalog.templates.length} / 组件 ${presentation.catalog.components.length}`);
       }
     }
   }

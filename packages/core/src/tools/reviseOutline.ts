@@ -86,15 +86,6 @@ export async function reviseOutline(
     );
   }
 
-  // 投影失败不能把已经写成的这一版说成失败：内容在库里，只是画布这一帧没跟上
-  let projectionNote: string | null = null;
-  try {
-    await deps.projectOutline(topicId);
-  } catch (e) {
-    projectionNote = `大纲已保存，但画布投影这一步出了问题：${e instanceof Error ? e.message : String(e)}。`
-      + '内容没丢，如实告诉用户，让他在 app 里重开一次这个主题的画布。';
-  }
-
   return {
     topic_id: topicId,
     topic: topicName,
@@ -103,7 +94,6 @@ export async function reviseOutline(
     note,
     counts: countOutline(revision.snapshot),
     confirmation: `已把 ${ops.length} 条修订应用到主题「${topicName}」的大纲，记为第 ${revision.seq} 版。`
-      + '画布会按新的大纲自动重渲，不需要再调别的工具。',
-    ...(projectionNote ? { projection_warning: projectionNote } : {}),
+      + '本工具只修改语义大纲；如需更新画布，请继续调用 inspect_canvas_presentation 和 present_outline。',
   };
 }

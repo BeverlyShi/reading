@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { getManifest, render } from '../canvas/templateRuntime';
 import { TEMPLATE_SAMPLES } from '../canvas/templateSamples';
 
-const timeline = TEMPLATE_SAMPLES[0].source;
+const timeline = TEMPLATE_SAMPLES.find(sample => sample.key === 'timeline')!.source;
 
 describe('模板运行时（无 Worker 回退）', () => {
   it('AC-前提：jsdom 里确实没有 Worker，走的就是回退路径', () => {
