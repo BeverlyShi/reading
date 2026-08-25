@@ -215,8 +215,16 @@ type RawSlot = {
   松手落库、节点重建才一次性补 300ms 缓动飘过去。本地 `liveNodes` 是 RF 的受控源，`rfNodes` 变化经
   effect 同步，拖动进行中（`draggingRef`）暂缓同步防落库回流把卡弹回原位，松手时兜底补一次。
   拖动期间给容器挂 `canvas-dragging` 类，CSS 全局关节点过渡。
-- **删卡二次确认**：卡头 hover 出 ✕ → `CanvasInner` 的 Dialog 确认 → `removeCard` 硬删。
+- **删除一律不弹窗，靠撤销兜底**：卡头 ✕、区域标题条「删除区域」、框选操作条三个入口全部收在
+  `CanvasInner` 的 `runDelete` 一处，走 `services/canvas/batchDelete`（单删 = 只有一个成员的批量删）：
+  删前拍一份快照压进内存撤销栈，Ctrl/⌘+Z 按原 id 放回来。顺带统一了三件事——失去全部入口的收起卡
+  连带删、被删卡片占着的槽位腾空、被删区域里没选中的卡释放成自由卡。
   RF 自带删除键禁用（`deleteKeyCode={null}`），避免删了画布却没删库。
+- **框选**：两条触发路径——按住 Shift 拖拽（从画布空白起手：卡片挂 `nokey`，卡内的 Shift+拖仍归
+  编辑器选字），或右上角「框选」开关（开着时左键拖即画框，平移让给中键 / 右键）。碰到就算选中
+  （`SelectionMode.Partial`），卡片与区域一视同仁，底部中间浮出操作条。选中态的事实源是画布自己的
+  `selectedIds` 而非 RF 内部：`onNodesChange` 里加了一道闸，**只认框选手势期间的「选中」**——写作卡
+  点进去是写字，点一下 / 拖一下不该让它进选中态；取消选中（点空白、Esc）任何时候都放行。
 - **阅读栏宽度补偿**：`useReadingPanelCompensation` 用 `useLayoutEffect` 在首帧前立起标志、360ms
   （略大于面板 300ms 过渡）后关窗，窗口内的 `ResizeObserver` 回调按容器宽度差反向平移视口。
   容器同时给两处用：拖动标记类走 ref，观察者走 state（空画布→建第一张卡时容器才挂上，必须让

@@ -107,7 +107,20 @@ export async function createRegion(scope: CanvasScope, input: CreateRegionInput)
     createdAt: now,
     updatedAt: now,
   };
-  if (!isTauri()) return region;
+  await insertRegionRow(region);
+  return region;
+}
+
+/**
+ * 按原样重新落一块区域（撤销删除专用，见 canvas/batchDelete）：id、代码、参数、槽位分配、
+ * 时间戳一个不变。骨架是运行时产物，恢复后由 store 现跑一遍，不进这一层。
+ */
+export async function restoreRegion(region: CanvasRegion): Promise<void> {
+  await insertRegionRow(region);
+}
+
+async function insertRegionRow(region: CanvasRegion): Promise<void> {
+  if (!isTauri()) return;
   const db = await getDb();
   await execWithRetry(
     db,
@@ -120,7 +133,6 @@ export async function createRegion(scope: CanvasScope, input: CreateRegionInput)
       region.rows, region.cols, region.createdAt, region.updatedAt,
     ],
   );
-  return region;
 }
 
 /** 槽位增删 / 排序 / 折叠 / 入槽出槽，以及 grid 加行加列（格数跟着一起写）。 */
@@ -169,7 +181,7 @@ export async function updateRegionSource(id: string, source: string, name: strin
   );
 }
 
-/** 硬删一块区域（二次确认在 UI 层）。槽里的卡片由调用方先释放成自由卡，这里不碰 canvas_cards。 */
+/** 硬删一块区域（不弹二次确认，撤销靠 canvas/batchDelete 的快照）。槽里的卡片由调用方先释放成自由卡，这里不碰 canvas_cards。 */
 export async function deleteRegion(id: string): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();

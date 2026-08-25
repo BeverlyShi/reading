@@ -27,7 +27,7 @@ const FALLBACK_SIZE = { w: 480, h: 160 };
 
 export interface LayoutRegionNodeData {
   regionId: string;
-  /** 删区域的二次确认在画布层（同删卡口径） */
+  /** 点了就删，不弹窗（同删卡口径）：槽里的卡释放成自由卡，撤销由画布层的删除栈兜底 */
   onRequestDelete?: (regionId: string) => void;
   /** 「编辑代码」= 请画布把模板库面板开成「编辑这块区域」的模式 */
   onEditCode?: (regionId: string) => void;
