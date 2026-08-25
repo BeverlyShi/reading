@@ -1,17 +1,20 @@
 # 数据库结构与 Rust 命令
 
-> 最后核实：2026-08-23（老画布系统整体退役后）· 画布老表（岛/簇/节点/边/大纲/产出物那一族）
+> 最后核实：2026-08-24（大纲三表落地）· 画布老表（岛/簇/节点/边/大纲/产出物那一族）
 > 前端代码已一行不读不写，表与迁移历史原样保留、只剩 Rust 级联清理会顺手清行；画布现在只用
 > `canvas_cards`（v83，v89 起多一列 `collapsed`）+ `canvas_components`（v84）+ 布局模板的
 > `canvas_templates`（v85）/ `canvas_regions`（v86）+ 卡内媒体的 `canvas_card_media`（v88），
 > 详见 [canvas.md](canvas.md)。
+> 主题大纲是 v90 新起的三表（`outline_nodes` / `outline_links` / `outline_versions`），与画布老表
+> 那一族的「大纲」没有任何关系——那一族早已退役，这一族是唯一事实源、画布只是它的投影，
+> 详见 [outline.md](outline.md)。
 > Agent V2 每个任务只使用一个 `agent` operation；`agent_pending_decisions` 是 append-only 迁移历史
 > 保留的 legacy/dead 表，生产链路不再读写。
 > 下方迁移日志仍按当时落地事实记录，不因运行时代码删除而改写历史。
 
 ## 迁移
 
-`MIGRATIONS` 数组，**当前 v89**（v87 留给并行开发的画布媒体卡片分支，跳号无害——`migrate()` 按
+`MIGRATIONS` 数组，**当前 v90**（v87 留给并行开发的画布媒体卡片分支，跳号无害——`migrate()` 按
 数组顺序执行 `version > current` 的条目，不要求连续）。定义已按版本段拆到 `packages/core/src/db/schema/*`，由
 `packages/core/src/db/migrations.ts` 顺序拼接；`src/services/db/migrations.ts` 与 `src/services/db.ts`
 只剩对 `@reading/core/db` 的再导出（历史 import 路径不变）。
@@ -84,6 +87,31 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
   TipTap mark，反向索引由内存里整批卡片现扫（`src/services/canvas/cardRefs.ts`）；加表等于给编辑器
   里的每次撤销 / 重做都配一份事务同步，代价远大于扫一遍几十份 JSON。版本号让到 89 是因为 87 被并行
   分支 `canvas-media-cards` 占着、88 被卡内媒体块占着。
+- **v90**：主题大纲三表（2026-08-24）——`outline_nodes` / `outline_links` / `outline_versions`
+  （定义在 `packages/core/src/db/schema/v70_plus.ts`）。**一主题至多一份大纲**，它是这个主题
+  「已经想明白的东西」的唯一事实源，画布上的分区与卡片只是它的一次投影（见 [outline.md](outline.md)
+  与 [canvas.md](canvas.md)）。
+  - `outline_nodes`：`id`（`on_` 前缀）/ `topic_id` / `parent_id`（自引用）/ `kind` / `position`
+    （同层排序，每次应用后重排 0..n-1）/ `text` / `body`（仅观点）/ `confidence`（仅观点，
+    confirmed·doubtful·pending）/ `attrs_json`（投影属性，议题的 `attrs.template` 点名画布模板）/
+    `source_kind` + `source_chunk_id` + `source_label`（仅材料）/ `canvas_region_id` +
+    `canvas_card_id`（投影映射）/ 时间戳，两条索引（`topic_id`、`parent_id`）。**三层定死**：
+    根下必是议题、议题下必是观点、观点下必是材料，材料下不能再挂——层级由父节点推出，
+    `kind` 只是冗余存储便于查询，权威判断在 `packages/core/src/outline/ops.ts` 的纯函数里。
+    `parent_id` 的 FK CASCADE 只是最后一道兜底（写入走「整主题 DELETE + 重插」，子树级联删在纯函数
+    里就算完了；pool 连接下 `PRAGMA foreign_keys` 本就不可靠，同 v34/v86 口径）。
+    `source_chunk_id` **刻意不设 FK**：书删了锚失效，但材料自带 `source_label` 快照，仍然自足。
+  - `outline_links`：观点之间的横向关系（`kind` = conflict 冲突 / contrast 对比 + `note`），无向、
+    规范序 `a_node_id < b_node_id`，一条 `UNIQUE(a_node_id, b_node_id, kind)` 防重。
+  - `outline_versions`：一次修订 = 一版，存 `seq`（主题内递增，`UNIQUE(topic_id, seq)`）/ `note`
+    （人话说明，用户回滚时靠它认版本）/ `author`（agent / user / rollback）/ `ops_json` +
+    `snapshot_json`。**每版存全量快照而非逆操作**：大纲规模小（几十节点），回滚退化成「恢复那一版
+    快照 + 记一个 author='rollback' 的新版本」，绕开逆原语的复杂度。
+  写入口径是**整主题重写**（读快照 → 纯函数应用原语 → DELETE 三表中该主题的行 → 按新快照重插 →
+  记一版，单事务；`created_at` 按节点 id 从旧行带过来）：大纲规模小，全量重写换来「库里的状态永远
+  等于最后一版快照」这条硬保证。投影映射两列由投影器另行 UPDATE 写回，**回滚时按节点 id 保留当下
+  的映射**而不是跟着快照退回去——投影是画布那边的事实，不该被一次内容回滚牵连着推倒重画。
+  读写在 `packages/core/src/commands/outline.ts`。
 
 ## 现存表（按主题）
 
@@ -95,6 +123,7 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 | Agent V2 上下文层（v50 起，与 V1 隔离） | `agent_conversations`（**= Session**，v70 起带 `title`/`last_active_at`）、`agent_messages`（原始消息，`env` 标识主题/书/书架环境，v71 起带 `scope` 记本轮范围）、`agent_rolling_summaries`（滚动摘要，一 Session 一行）、`agent_tasks`（FrozenTask）、`agent_operations`（幂等 operation log；当前 recovery 只读取 `<taskId>:agent`）、`agent_research_sessions`、`agent_research_state`、`agent_evidence`（Evidence Ledger，引文档案）、`agent_tool_traces`（Tool Trace 缓存，v72，短命草稿纸）、`agent_terminal_states`；`agent_pending_decisions` 物理保留但为 **legacy/dead**，仅兼容历史 schema/清理，不再有生产读写 |
 | 画布（在用） | `canvas_cards`（写作卡片，v83；`collapsed` 列 v89）、`canvas_components`（组件库，v84）、`canvas_templates`（布局模板库，v85）、`canvas_regions`（画布上的模板区域，v86）、`canvas_card_media`（卡内媒体登记，v88） |
 | 画布（**已退役**，见下） | `canvas_clusters`、`canvas_nodes`、`canvas_edges`、`canvas_islands`、`canvas_node_sources`、`canvas_layout`、`canvas_materials`、`canvas_change_sets`、`canvas_change_ops`、`canvas_merge_suggestions`、`canvas_articles`、`cluster_merged_sources`、`cluster_embeddings` |
+| 主题大纲（v90） | `outline_nodes`（议题/观点/材料三层，带画布投影映射两列）、`outline_links`（观点间的冲突/对比）、`outline_versions`（快照式版本，回滚 = 恢复快照） |
 | 项目 | `projects`、`project_books`、`project_included_books`；`project_node_overrides`、`project_node_inclusions`、`synthesis_sources` 随老画布一并退役（只剩级联清理读写） |
 | 其他 | `topics`、`transcript_segments`（转写）、`mm_book_status`（处理状态）、`settings` |
 

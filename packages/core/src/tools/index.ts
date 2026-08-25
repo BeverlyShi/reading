@@ -14,3 +14,5 @@ export { browseLibrary } from './browseLibrary.js';
 export { searchLibrary } from './searchLibrary.js';
 export { readSourceContext } from './readSourceContext.js';
 export { readExcerpts, resolveBookProject, docPlainText } from './readExcerpts.js';
+export { readOutline, countOutline } from './readOutline.js';
+export { reviseOutline } from './reviseOutline.js';

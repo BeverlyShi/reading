@@ -21,20 +21,31 @@ describe('MCP 工具定义', () => {
   it('工具名清单与只读子集与实现对得上', () => {
     expect(MCP_TOOLS).toEqual([
       'browse_library', 'search_library', 'read_source_context', 'read_excerpts', 'import_article',
+      'read_outline', 'revise_outline',
     ]);
     expect(READONLY_MCP_TOOLS).toEqual([
-      'browse_library', 'search_library', 'read_source_context', 'read_excerpts',
+      'browse_library', 'search_library', 'read_source_context', 'read_excerpts', 'read_outline',
     ]);
   });
 
-  it('唯一的写入工具在描述里点明会写数据，否则模型会当成只读工具随手调', () => {
-    expect(TOOLS.find(tool => tool.name === 'import_article')!.description).toMatch(/写入/);
+  it('两件写入工具在描述里点明会写数据，否则模型会当成只读工具随手调', () => {
+    for (const name of ['import_article', 'revise_outline']) {
+      expect(TOOLS.find(tool => tool.name === name)!.description).toMatch(/写入/);
+    }
   });
 
-  it('每件工具都有描述，三件主力工具的描述来自 docs/*.md（当提示词写的那份）', () => {
+  it('revise_outline 的 ops 给了八个原语的 oneOf，模型不用猜每条原语长什么样', () => {
+    const ops = TOOLS.find(tool => tool.name === 'revise_outline')!.inputSchema.properties.ops;
+    const variants = (ops.items as { oneOf: Array<{ title: string }> }).oneOf;
+    expect(variants.map(v => v.title)).toEqual([
+      'add', 'remove', 'update', 'move', 'merge', 'split', 'link', 'unlink',
+    ]);
+  });
+
+  it('每件工具都有描述，主力工具的描述来自 docs/*.md（当提示词写的那份）', () => {
     for (const tool of TOOLS) expect(tool.description.length).toBeGreaterThan(50);
-    // md 那三份写得开，长度上与手写的一行描述明显不是一个量级
-    for (const name of ['browse_library', 'search_library', 'read_source_context']) {
+    // md 那几份写得开，长度上与手写的一行描述明显不是一个量级
+    for (const name of ['browse_library', 'search_library', 'read_source_context', 'read_outline', 'revise_outline']) {
       expect(TOOLS.find(tool => tool.name === name)!.description.length).toBeGreaterThan(400);
     }
   });

@@ -12,6 +12,7 @@
  * 用不上的字段多扫两张表。
  */
 
+import { readOutlineTree } from '../commands/outline.js';
 import { createNodeHttp, resolveApiKey } from './http.js';
 import { createNodeRetrievalPortsWithProbe } from './retrievalPorts.js';
 import { createNodeSearchBooks } from './searchBooks.js';
@@ -178,7 +179,7 @@ export async function listCardDocsFromDb(db: SqlExecutor, scope: McpCanvasScope)
   }));
 }
 
-/** 无头侧的一整套工具依赖：四件只读工具全部本地执行，不需要 app 在跑。 */
+/** 无头侧的一整套工具依赖：五件只读工具全部本地执行，不需要 app 在跑。 */
 export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
   const http = createNodeHttp(db);
   const { ports, takeEmbedFailure } = createNodeRetrievalPortsWithProbe(db, http);
@@ -197,6 +198,8 @@ export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
     listProjects: () => listProjectsFromDb(db),
     loadCardDocs: scope => listCardDocsFromDb(db, scope),
     findBookBySourceUrl: url => findBookBySourceUrlFromDb(db, url),
+    // 大纲只读：命令层的 readOutlineTree 与 app 侧走的是同一份实现（写路径不在这儿，见 appBridge）
+    readOutline: topicId => readOutlineTree(db, topicId),
     searchBooks,
   };
 }

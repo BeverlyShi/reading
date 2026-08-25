@@ -1,4 +1,5 @@
 import Database from '@tauri-apps/plugin-sql';
+import { invoke } from '@tauri-apps/api/core';
 import { migrate } from '@reading/core/db';
 
 // 迁移定义与推进器已随数据层整体迁入 packages/core（桌面壳与无头 MCP 共用同一份），
@@ -27,4 +28,17 @@ export function getDb(): Promise<Database> {
       });
   }
   return initPromise;
+}
+
+/**
+ * 一批写语句原子执行（Rust 侧在单条连接的真事务里跑完，全成才提交）。
+ *
+ * plugin-sql 的 db 每次 execute 都从连接池另取连接，所以「BEGIN IMMEDIATE + 若干语句 +
+ * COMMIT」逐条发出去根本不在同一条连接上，写锁把自己挡死（database is locked）。需要真事务的
+ * 多语句写一律走这里：调用方在事务外把语句算好（见 core 的 prepareOutlineRevision）。
+ */
+export async function executeBatchAtomic(
+  statements: Array<{ sql: string; params: unknown[] }>
+): Promise<void> {
+  await invoke('db_execute_batch', { statements });
 }
