@@ -35,6 +35,7 @@ import {
   type NormalizedSearchResult,
   type SearchAction,
 } from '../../protocol';
+import { hitToSearchResult } from '@reading/core/tools';
 import { traceRetrieval, traceRetrievalPipeline } from '../../../aiChatTrace';
 import { BOOK_SEARCH_TOP_K, NOTE_MAX_CHARS_PER_CANDIDATE } from '../limits';
 import { sliceByCodePoints } from '../../tokens';
@@ -259,7 +260,10 @@ function toResult(
   opts: ResultOptions,
 ): NormalizedSearchResult {
   const { chunk } = hit;
-  const bookTitle = bookTitles.get(chunk.bookId) ?? chunk.bookId;
+  // 与无头侧共用的那几个字段（bookRef/bookTitle/chapterTitle/chunkId/citable）一律取自共享映射，
+  // 不在这里再手搬一遍——两侧各搬一份时任一侧漏字段都无声（见 core 的 hitToSearchResult.ts）
+  const shared = hitToSearchResult(hit, bookTitles);
+  const bookTitle = shared.book.bookTitle;
   const snippet = opts.origin === 'structural_neighbor'
     ? excerptWithBudget(chunk.text, ADJACENT_CANDIDATE_SNIPPET_CHARS, action.query)
     : excerptForRank(chunk.text, opts.rank, action.query);
@@ -271,20 +275,17 @@ function toResult(
     actionId: action.actionId,
     questionId: action.questionId,
     source: 'book',
-    title: hit.chapterTitle ? `${bookTitle} · ${hit.chapterTitle}` : bookTitle,
+    title: shared.book.chapterTitle ? `${bookTitle} · ${shared.book.chapterTitle}` : bookTitle,
     snippet,
     snippetSourceChars: chunk.text.length,
     // 缺 cfiStart 的 chunk 拼不出合法 BookEvidence.locator，只能供判断不能当证据
-    citable: Boolean(chunk.cfiStart),
+    citable: shared.citable,
     book: {
-      bookRef: bookRef(chunk.bookId),
-      bookTitle,
-      ...(hit.chapterTitle ? { chapterTitle: hit.chapterTitle } : {}),
+      ...shared.book,
       // 阶段 5（§3.7）：命中所属章节的稳定 ref，Coverage Policy 据此判定遍历单元状态。
       // href 未随命中带出（旧桩/无章节结构）时不设置——宁可判为「不归属任何单元」，
       // 也不用章节标题这种人类可读串充当主键。
       ...(hit.chapterHref ? { coverageUnitRef: chapterRef(chunk.bookId, hit.chapterHref) } : {}),
-      chunkId: chunk.id,
       text: chunk.text,
       ...(chunk.cfiStart ? { cfiStart: chunk.cfiStart } : {}),
       ...(chunk.cfiEnd ? { cfiEnd: chunk.cfiEnd } : {}),
