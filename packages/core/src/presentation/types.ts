@@ -121,12 +121,19 @@ export interface CardContentCapabilities {
   };
 }
 
+/** 库里存在但进不了 Catalog 的组件：说明书不全的老组件仍能在 UI 里用，AI 不能用。 */
+export interface ExcludedComponentNote {
+  name: string;
+  reason: string;
+}
+
 export interface PresentationCatalog {
   schema_version: number;
   catalog_version: number;
   templates: TemplateDescriptor[];
   components: ComponentDescriptor[];
   card_capabilities: CardContentCapabilities;
+  excluded_components?: ExcludedComponentNote[];
 }
 
 export interface ManagedAspectState {

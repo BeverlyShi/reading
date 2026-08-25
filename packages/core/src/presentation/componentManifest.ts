@@ -135,6 +135,9 @@ export function parsePresentationComponentSource(source: string): ParsePresentat
   };
 }
 
+/** 说明书不全的组件被 Catalog 丢弃时给出的统一理由，供 AI 判断为什么用不了它。 */
+export const COMPONENT_EXCLUDED_REASON = '组件说明书不完整，缺少 AI 使用所需字段，当前不可用于呈现方案';
+
 export function componentDescriptorFromManifest(
   id: string,
   manifest: PresentationComponentManifest | null | undefined,

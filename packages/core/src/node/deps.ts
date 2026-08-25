@@ -29,12 +29,16 @@ import {
   buildPresentationCatalog,
   builtinTemplateRefFromSource,
   cardPresentationSummary,
-  componentDescriptorFromSource,
+  COMPONENT_EXCLUDED_REASON,
+  componentDescriptorFromManifest,
   countUserBlocks,
   findGeneratedBlocks,
+  parsePresentationComponentSource,
   parsePresentationDocument,
   type BlockPresentationState,
   type CardPresentationState,
+  type ComponentDescriptor,
+  type ExcludedComponentNote,
   type JsonObject,
   type JsonValue,
   type PresentationInspection,
@@ -410,14 +414,26 @@ export async function inspectCanvasPresentationFromDb(
   const managedRegions = new Set(bindings.filter(row => row.entity_type === 'region').map(row => row.entity_id));
   const managedCards = new Set(bindings.filter(row => row.entity_type === 'card').map(row => row.entity_id));
   const outlineVersion = Number(versions[0]?.seq ?? 0);
+  const componentDescriptors: ComponentDescriptor[] = [];
+  const excludedComponents: ExcludedComponentNote[] = [];
+  for (const component of components) {
+    const parsed = parsePresentationComponentSource(component.source);
+    const descriptor = parsed.ok
+      ? componentDescriptorFromManifest(component.id, parsed.manifest)
+      : null;
+    if (descriptor) componentDescriptors.push(descriptor);
+    else {
+      excludedComponents.push({
+        name: parsed.ok ? parsed.manifest.name : component.id,
+        reason: COMPONENT_EXCLUDED_REASON,
+      });
+    }
+  }
   return {
     schema_version: PRESENTATION_SCHEMA_VERSION,
     topic_id: topicId,
     outline_version: outlineVersion,
-    catalog: buildPresentationCatalog(components.flatMap(component => {
-      const descriptor = componentDescriptorFromSource(component.id, component.source);
-      return descriptor ? [descriptor] : [];
-    })),
+    catalog: buildPresentationCatalog(componentDescriptors, excludedComponents),
     state: buildCanvasPresentationState({
       topic_id: topicId,
       outline_version: outlineVersion,

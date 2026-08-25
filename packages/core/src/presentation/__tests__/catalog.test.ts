@@ -52,6 +52,14 @@ describe('presentation catalog', () => {
     });
   });
 
+  it('被排除的组件单列一份，且不参与版本计算', () => {
+    const excluded = [{ name: '旅行行程', reason: '说明书不完整' }];
+    expect(buildPresentationCatalog().excluded_components).toBeUndefined();
+    const catalog = buildPresentationCatalog([component('a')], excluded);
+    expect(catalog.excluded_components).toEqual(excluded);
+    expect(catalog.catalog_version).toBe(buildPresentationCatalog([component('a')]).catalog_version);
+  });
+
   it('组件描述变化会改变版本，输入顺序不会', () => {
     const first = buildPresentationCatalog([component('a'), component('b')]);
     const reordered = buildPresentationCatalog([component('b'), component('a')]);

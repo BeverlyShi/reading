@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BUILTIN_TEMPLATE_DESCRIPTORS,
+  COMPONENT_EXCLUDED_REASON,
   componentDescriptorFromSource,
   parsePresentationComponentSource,
 } from '@reading/core/presentation';
@@ -74,6 +75,10 @@ describe('Presentation Catalog · 桌面资产适配', () => {
     const catalog = buildCanvasPresentationCatalog([legacy, ready]);
     expect(catalog.templates).toHaveLength(7);
     expect(catalog.components.map(item => item.id)).toEqual(['ready']);
+    expect(catalog.excluded_components).toEqual([
+      { name: '旧组件', reason: COMPONENT_EXCLUDED_REASON },
+    ]);
+    expect(buildCanvasPresentationCatalog([ready]).excluded_components).toBeUndefined();
     expect(catalog.card_capabilities.supported_blocks.map(block => block.type)).toContain('component');
   });
 });

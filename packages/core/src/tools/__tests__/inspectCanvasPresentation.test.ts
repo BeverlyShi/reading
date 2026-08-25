@@ -48,12 +48,38 @@ describe('inspect_canvas_presentation', () => {
     });
   });
 
-  it('主题不存在或还没有大纲时不把状态猜成空画布', async () => {
+  it('主题不存在时不把状态猜成空画布', async () => {
     await expect(inspectCanvasPresentation({ topic_id: 'missing' }, deps()))
       .rejects.toThrow(/browse_library/);
-    await expect(inspectCanvasPresentation({ topic_id: 't1' }, deps({
+  });
+
+  it('主题还没有大纲时照样返回画布真实状态，只加 outline_missing 标记', async () => {
+    const result = await inspectCanvasPresentation({ topic_id: 't1' }, deps({
       listTopics: async () => [topic({ id: 't1' })],
-    }))).rejects.toThrow(/还没有大纲/);
+    }));
+    expect(result).toMatchObject({ outline_missing: true });
+    expect(result.note).toMatch(/revise_outline/);
+  });
+
+  it('无大纲但画布上有卡片时，卡片数量照常可见', async () => {
+    const baseInspect = deps().inspectCanvasPresentation;
+    const result = await inspectCanvasPresentation({ topic_id: 't1' }, deps({
+      listTopics: async () => [topic({ id: 't1' })],
+      inspectCanvasPresentation: async topicId => {
+        const value = await baseInspect(topicId);
+        return {
+          ...value,
+          state: {
+            ...value.state,
+            is_empty: false,
+            unmanaged_summary: { free_regions: 0, free_cards: 9, user_blocks: 12 },
+          },
+        };
+      },
+    }));
+    expect(result.outline_missing).toBe(true);
+    expect(result.state.unmanaged_summary.free_cards).toBe(9);
+    expect(result.state.is_empty).toBe(false);
   });
 
   it('底层读取失败时给人话错误', async () => {

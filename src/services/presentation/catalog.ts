@@ -2,8 +2,10 @@
 import {
   BUILTIN_TEMPLATE_DESCRIPTORS,
   buildPresentationCatalog,
+  COMPONENT_EXCLUDED_REASON,
   componentDescriptorFromManifest,
   type ComponentDescriptor,
+  type ExcludedComponentNote,
   type PresentationCatalog,
 } from '@reading/core/presentation';
 import { listComponents, type CanvasComponent } from '@/services/canvas/componentLibrary';
@@ -31,12 +33,19 @@ export function toComponentDescriptor(component: CanvasComponent): ComponentDesc
 }
 
 export function buildCanvasPresentationCatalog(components: CanvasComponent[]): PresentationCatalog {
-  return buildPresentationCatalog(
-    components.flatMap(component => {
-      const descriptor = toComponentDescriptor(component);
-      return descriptor ? [descriptor] : [];
-    }),
-  );
+  const descriptors: ComponentDescriptor[] = [];
+  const excluded: ExcludedComponentNote[] = [];
+  for (const component of components) {
+    const descriptor = toComponentDescriptor(component);
+    if (descriptor) descriptors.push(descriptor);
+    else {
+      excluded.push({
+        name: component.manifest?.name || component.name || component.id,
+        reason: COMPONENT_EXCLUDED_REASON,
+      });
+    }
+  }
+  return buildPresentationCatalog(descriptors, excluded);
 }
 
 export async function readCanvasPresentationCatalog(): Promise<PresentationCatalog> {

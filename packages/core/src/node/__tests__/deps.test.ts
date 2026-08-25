@@ -14,6 +14,7 @@ import {
   listTopicsFromDb,
   inspectCanvasPresentationFromDb,
 } from '../deps.js';
+import { COMPONENT_EXCLUDED_REASON } from '../../presentation/index.js';
 import {
   makeMigratedDb,
   seedBook,
@@ -160,6 +161,23 @@ describe('inspectCanvasPresentationFromDb', () => {
       id: 'metric', accepted_material_kinds: ['metric'], fallback_renderer: 'paragraph',
     });
     expect(await db.select<Array<{ id: string }>>('SELECT id FROM projects')).toEqual([]);
+    db.close();
+  });
+
+  it('说明书不全的组件不进 Catalog，但在 excluded_components 里留一条记录', async () => {
+    const db = await makeMigratedDb();
+    await seedTopic(db, 't1');
+    await db.execute(
+      `INSERT INTO canvas_components (id, name, height, fields_json, body, source, created_at)
+       VALUES ('trip', '旅行行程', 160, '[]', '<div></div>', ?, 1)`,
+      ['<!--@component {"name":"旅行行程"} --><div></div>'],
+    );
+
+    const result = await inspectCanvasPresentationFromDb(db, 't1');
+    expect(result.catalog.components).toEqual([]);
+    expect(result.catalog.excluded_components).toEqual([
+      { name: '旅行行程', reason: COMPONENT_EXCLUDED_REASON },
+    ]);
     db.close();
   });
 

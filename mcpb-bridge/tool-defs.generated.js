@@ -413,7 +413,7 @@ export const TOOLS = [
   },
   {
     "name": "inspect_canvas_presentation",
-    "description": "读取一个主题当前的画布呈现状态，以及 AI 此刻可以使用的模板、组件和卡片基础块能力。只读，不修改大纲或画布。\n\n**什么时候用**\n\n- 准备将已有大纲呈现到画布时。\n- revise_outline 成功后，需要更新已有画布时。\n- present_outline 提示大纲、Catalog 或画布版本已经变化时。\n\n调用前先用 read_outline 取得最新语义大纲。本工具返回 PresentationInspection，其中包含 outline_version、动态 PresentationCatalog 和 CanvasPresentationState。画布为空时 state.is_empty=true，这是正常结果；主题尚无项目时也只返回空状态，不创建项目。\n\n**什么时候不要用**\n\n- 读取议题、观点或材料正文时，用 read_outline。\n- 修改语义大纲时，用 revise_outline。\n- 写入画布时，用 present_outline。\n\nCatalog 只列当前真实可用的资产，不得猜测未返回的模板、组件、参数或数据字段。State 只给受管理对象的保护状态和用户自由内容数量，不返回自由内容全文。这里的风险信息用于预判，最终冲突以 present_outline 提交时的最新检查为准。",
+    "description": "读取一个主题当前的画布呈现状态，以及 AI 此刻可以使用的模板、组件和卡片基础块能力。只读，不修改大纲或画布。\n\n**什么时候用**\n\n- 准备将已有大纲呈现到画布时。\n- revise_outline 成功后，需要更新已有画布时。\n- present_outline 提示大纲、Catalog 或画布版本已经变化时。\n\n只有接下来准备生成呈现方案（要调 present_outline）时，才需要先用 read_outline 取最新大纲；只是查看画布状态、可用模板或组件，不必先调 read_outline——本工具返回的 outline_version 已足够判断画布和大纲是否同步。\n\n本工具返回 PresentationInspection，其中包含 outline_version、动态 PresentationCatalog 和 CanvasPresentationState。画布为空时 state.is_empty=true，这是正常结果；主题尚无项目时也只返回空状态，不创建项目。主题尚无大纲时同样正常返回画布状态，并带 outline_missing=true 标记，此时画布上的内容都是用户自由内容，要往画布铺大纲得先用 revise_outline 建大纲。\n\n**什么时候不要用**\n\n- 读取议题、观点或材料正文时，用 read_outline。\n- 修改语义大纲时，用 revise_outline。\n- 写入画布时，用 present_outline。\n\nCatalog 只列当前真实可用的资产，不得猜测未返回的模板、组件、参数或数据字段；excluded_components 列的是库里存在但说明书不全、当前不可用的组件，不要把它们写进呈现方案。State 只给受管理对象的保护状态和用户自由内容数量，不返回自由内容全文。这里的风险信息用于预判，最终冲突以 present_outline 提交时的最新检查为准。",
     "inputSchema": {
       "type": "object",
       "properties": {
