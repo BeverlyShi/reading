@@ -1044,3 +1044,29 @@
 .writing-card-dot:hover .writing-card-dot-label {
   opacity: 1;
 }
+
+/* ============ 框选与批量删除（画布框选 · 批 1） ============
+   选中态是一圈实线描边，与编辑态的发光描边分工：一张卡可以同时「正在写」和「被框中」，
+   叠加时以选中描边为准（写在后面，压过 .writing-card-editing 那条）。 */
+.react-flow__node.selected .writing-card,
+.react-flow__node.selected .writing-card-dot {
+  border-color: var(--canvas-accent);
+  box-shadow: 0 0 0 2px var(--canvas-accent), var(--canvas-shadow);
+}
+.react-flow__node.selected .tpl-region {
+  border-style: solid;
+  border-color: var(--canvas-accent);
+  box-shadow: 0 0 0 2px var(--canvas-accent);
+}
+
+/* 拖出来的那个框：RF 自带蓝底蓝边，换成画布主题色 */
+.react-flow__selection {
+  background: color-mix(in srgb, var(--canvas-accent) 12%, transparent);
+  border: 1px solid var(--canvas-accent);
+}
+
+/* 框完之后 RF 会在选中范围上盖一层可拖的透明框（整批位移用）。这里不要它：
+   群移不走 onNodeDragStop，位置落不了库，下一次同步又会弹回去；盖着还挡住底下卡片的点击。 */
+.react-flow__nodesselection-rect {
+  display: none;
+}

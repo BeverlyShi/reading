@@ -14,7 +14,7 @@
  */
 import { create } from 'zustand';
 import {
-  createRegion, deleteRegion, listRegions, moveRegion as moveRegionRow,
+  createRegion, deleteRegion, listRegions, moveRegion as moveRegionRow, restoreRegion,
   updateRegionParams, updateRegionSlots, updateRegionSource,
   type CanvasRegion,
 } from '@/services/canvas/regions';
@@ -54,6 +54,8 @@ interface CanvasRegionStore {
   moveRegion: (id: string, x: number, y: number) => Promise<void>;
   updateSource: (id: string, source: string) => Promise<void>;
   removeRegion: (id: string) => Promise<void>;
+  /** 撤销删除：把整行按原 id 放回内存与库里，骨架现跑一遍（见 services/canvas/batchDelete） */
+  restoreRegions: (regions: CanvasRegion[]) => Promise<void>;
   rerender: (id: string) => Promise<void>;
   reset: () => void;
 }
@@ -137,6 +139,17 @@ export const useCanvasRegionStore = create<CanvasRegionStore>((set, get) => ({
     renderSeq.delete(id);
     set(s => ({ regions: s.regions.filter(r => r.id !== id) }));
     await deleteRegion(id);
+  },
+
+  restoreRegions: async (regions) => {
+    const known = new Set(get().regions.map(r => r.id));
+    const back = regions.filter(r => !known.has(r.id));
+    if (back.length === 0) return;
+    // 按 createdAt 排回原位（同 listRegions 的 ORDER BY created_at）
+    set(s => ({ regions: [...s.regions, ...back].sort((a, b) => a.createdAt - b.createdAt) }));
+    for (const region of back) await restoreRegion(region);
+    // 骨架是运行时产物，库里没有：恢复出来的区域得现跑一遍才有槽位
+    await Promise.all(back.map(r => get().rerender(r.id)));
   },
 
   rerender: async (id) => {

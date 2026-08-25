@@ -63,7 +63,7 @@ const CLICK_SLOP = 4;
 
 export interface WritingCardNodeData {
   cardId: string;
-  /** 卡头 hover 出的删除入口（二次确认在画布层，同删簇口径） */
+  /** 卡头 hover 出的删除入口（点了就删，不弹窗；撤销由画布层的删除栈兜底） */
   onRequestDelete?: (cardId: string) => void;
   /**
    * 露出程度（模板区域的槽位说了算，自由卡片恒 full）：
@@ -707,10 +707,12 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
   const collapsed = reveal === 'title';
   const popup = data.popup;
 
+  // nokey：框选（Shift+拖拽）不从卡片身上起手——那儿的 Shift+拖是「把选区拉长几个字」，归编辑器。
+  // 框要从画布空白处开始拉（框住卡片照旧算数，几何判定不看这个类）。
   return (
     <div
       ref={rootRef}
-      className={`writing-card group${editing ? ' writing-card-editing' : ''}${collapsed ? ' writing-card-collapsed' : ''}${popup ? ' writing-card-popup nodrag' : ''}${flashing ? ' writing-card-flash' : ''}${readOnly ? ' writing-card-readonly' : ''}`}
+      className={`writing-card group nokey${editing ? ' writing-card-editing' : ''}${collapsed ? ' writing-card-collapsed' : ''}${popup ? ' writing-card-popup nodrag' : ''}${flashing ? ' writing-card-flash' : ''}${readOnly ? ' writing-card-readonly' : ''}`}
       style={{ width: WRITING_CARD_WIDTH, height: collapsed ? WRITING_CARD_TITLE_HEIGHT : WRITING_CARD_HEIGHT }}
       data-testid="writing-card"
       {...(popup ? { 'data-card-popup': '' } : {})}

@@ -10,8 +10,8 @@
  */
 import { create } from 'zustand';
 import {
-  createCardDoc, deleteCardDoc, listCardDocs, updateCardDocCollapsed, updateCardDocContent,
-  updateCardDocPosition, type CardDoc,
+  createCardDoc, deleteCardDoc, listCardDocs, restoreCardDoc, updateCardDocCollapsed,
+  updateCardDocContent, updateCardDocPosition, type CardDoc,
 } from '@/services/canvas/cardDocs';
 import { scopeKey, type CanvasScope } from '@/services/canvasService';
 
@@ -49,6 +49,8 @@ interface CanvasCardStore {
   moveCard: (id: string, x: number, y: number) => Promise<void>;
   setCardCollapsed: (id: string, collapsed: boolean, pos?: { x: number; y: number }) => Promise<void>;
   removeCard: (id: string) => Promise<void>;
+  /** 撤销删除：把整份文档按原 id 放回内存与库里（见 services/canvas/batchDelete） */
+  restoreCards: (cards: CardDoc[]) => Promise<void>;
   /** 开一张弹出卡；对着已经开着的同一张卡再点 = 关掉（同一引用文字的 toggle） */
   openRefPopup: (input: { cardId: string; sourceCardId: string; side: 'right' | 'left' }) => void;
   /** 弹出卡里点了另一个引用：当前这张压栈，原地换成新的一张 */
@@ -120,6 +122,15 @@ export const useCanvasCardStore = create<CanvasCardStore>((set, get) => ({
         : s.refPopup,
     }));
     await deleteCardDoc(id);
+  },
+
+  restoreCards: async (cards) => {
+    const known = new Set(get().cards.map(c => c.id));
+    const back = cards.filter(c => !known.has(c.id));
+    if (back.length === 0) return;
+    // 按 createdAt 排回原位：内存这份的次序对齐库里的 ORDER BY created_at
+    set(s => ({ cards: [...s.cards, ...back].sort((a, b) => a.createdAt - b.createdAt) }));
+    for (const card of back) await restoreCardDoc(card);
   },
 
   openRefPopup: ({ cardId, sourceCardId, side }) => {

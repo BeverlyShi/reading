@@ -6,7 +6,11 @@
  * 区域的槽位里——落在槽里时它是区域节点的 `parentId` 子节点，位置由模板的 layout 说了算。
  *
  * 本组件负责把两个 store 装配成 React Flow 节点，并接住这些事：双击空白建卡、拖动落库、
- * 删卡 / 删区域二次确认、槽位露出程度切换。视图控件见 ./CanvasZoomPill。
+ * 框选与删除、槽位露出程度切换。视图控件见 ./CanvasZoomPill。
+ *
+ * 删除一律不弹二次确认，三个入口（卡头删除按钮 / 区域标题条「删除区域」/ 框选操作条）
+ * 全部收在 runDelete 一处，走 services/canvas/batchDelete：连带孤儿、腾空槽位、快照入栈，
+ * 误删了按 Ctrl/⌘+Z 原样回来。
  *
  * 拖动松手的裁决（批 3）全在 settleCardDrop 一处：入槽 / 换槽 / 记槽内偏移 / 脱槽四选一，
  * 几何判定是纯函数（services/canvas/slotDrop.ts），这里只负责把「此刻的盒子」喂进去、
@@ -16,10 +20,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   ReactFlow,
+  SelectionMode,
   useReactFlow,
   applyNodeChanges,
   type Edge,
   type Node,
+  type NodeChange,
   type OnNodeDrag,
   type OnNodesChange,
 } from '@xyflow/react';
@@ -36,18 +42,17 @@ import { resolveSourceCitation } from '@/services/outline/sourceJump';
 import { collectSlotCards, slotOps, type Reveal } from '@/services/canvas/templateEngine';
 import { gcOrphanCardMedia } from '@/services/canvas/cardMedia';
 import { buildRefIndex, deriveRefEdges, findOrphanCollapsed } from '@/services/canvas/cardRefs';
+import { canUndoDelete, clearDeleteUndo, deleteSelection, undoLastDelete } from '@/services/canvas/batchDelete';
 import {
   classifyDrop, hitEmptySlot, sameSlotHit, type DropRegionBox, type SlotHit,
 } from '@/services/canvas/slotDrop';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
-} from '@/components/ui/dialog';
-import { Trash2 } from 'lucide-react';
+import { SquareDashedMousePointer } from 'lucide-react';
 import { toast } from 'sonner';
 import { CanvasErrorBoundary } from './CanvasErrorBoundary';
 import { OrphanCardDialog } from './OrphanCardDialog';
 import { CanvasZoomPill } from './CanvasZoomPill';
+import { SelectionActionBar } from './SelectionActionBar';
 import { ComponentLibraryEntry } from './ComponentLibraryPanel';
 import { TemplateLibraryEntry, TemplateLibraryPanel } from './TemplateLibraryPanel';
 import { useReadingPanelCompensation } from './hooks/useReadingPanelCompensation';
@@ -74,9 +79,29 @@ function cardSizeOf(reveal: Reveal): { w: number; h: number } {
 
 /** 空集常量：没有大纲投影卡时不必每帧造一个新 Set（它进 rfNodes 的依赖）。 */
 const NO_OUTLINE_CARDS: ReadonlySet<string> = new Set<string>();
+/** 同上，没选中任何东西时复用同一个空集。 */
+const NO_SELECTION: ReadonlySet<string> = new Set<string>();
+/** 框选模式下的平移手势：左键让位给画框，中键 / 右键仍可平移（空格键平移是 RF 自带的）。 */
+const PAN_BUTTONS: number[] = [1, 2];
 
 const sameIdSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
   a.size === b.size && [...a].every(id => b.has(id));
+
+/** 选中态挂在节点对象上（RF 据此加 .selected 类）；没选中就原样返回，不动身份。 */
+const withSelection = (nodes: Node[], ids: ReadonlySet<string>): Node[] =>
+  (ids.size === 0 ? nodes : nodes.map(n => (ids.has(n.id) ? { ...n, selected: true } : n)));
+
+/** 「1 张卡片、2 个区域」：数量为 0 的那一半不出现（删除 / 撤销的提示语共用）。 */
+const countLabel = (cards: number, regions: number): string => [
+  ...(cards > 0 ? [`${cards} 张卡片`] : []),
+  ...(regions > 0 ? [`${regions} 个区域`] : []),
+].join('、');
+
+/** 焦点在输入框 / 卡片正文里：快捷键一律放行，让编辑器自己的撤销先管。 */
+const isEditingTarget = (target: EventTarget | null): boolean => {
+  const el = target as HTMLElement | null;
+  return !!el?.closest?.('input, textarea, [contenteditable="true"], [contenteditable=""]');
+};
 
 /** 一张卡此刻落在哪个槽位里：位置（相对区域）与露出程度都由模板的这一轮渲染决定。 */
 interface SlotCardSpot {
@@ -101,7 +126,6 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   const regions = useCanvasRegionStore(s => s.regions);
   const loadRegions = useCanvasRegionStore(s => s.loadRegions);
   const moveRegion = useCanvasRegionStore(s => s.moveRegion);
-  const removeRegion = useCanvasRegionStore(s => s.removeRegion);
   const setSlots = useCanvasRegionStore(s => s.setSlots);
   const rerenderRegion = useCanvasRegionStore(s => s.rerender);
   const {
@@ -113,10 +137,12 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   const scopeId = scopeProp.id;
   const scope = useMemo<CanvasScope>(() => ({ kind: scopeKind, id: scopeId }), [scopeKind, scopeId]);
 
-  const [pendingDeleteCardId, setPendingDeleteCardId] = useState<string | null>(null);
   // 待处理的孤儿卡（收起了又没人引用）：逐个弹窗问「放回画布还是一并删除」
   const [orphanQueue, setOrphanQueue] = useState<string[]>([]);
-  const [pendingDeleteRegionId, setPendingDeleteRegionId] = useState<string | null>(null);
+  // 框选开关：开着时左键拖拽即画框（平移让给中 / 右键），关着时按住 Shift 拖拽也能画框
+  const [boxSelectMode, setBoxSelectMode] = useState(false);
+  // 此刻被框住的节点 id（`card:xx` / `region:xx`）——选中态的事实源在这儿，不在 RF 内部
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(NO_SELECTION);
   // 标题条「编辑代码」打开的模板库面板（编辑区域模式），面板开关归画布持有
   const [editRegionId, setEditRegionId] = useState<string | null>(null);
 
@@ -202,8 +228,21 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   const [slotOverlay, setSlotOverlay] = useState<SlotOverlayValue>(SLOT_OVERLAY_EMPTY);
   const dropHitRef = useRef<SlotHit | null>(null);
 
-  const handleRequestDeleteCard = useCallback((cardId: string) => setPendingDeleteCardId(cardId), []);
-  const handleRequestDeleteRegion = useCallback((regionId: string) => setPendingDeleteRegionId(regionId), []);
+  /**
+   * 删掉这一批。画布上所有删除入口（卡头的删除按钮、区域标题条的「删除区域」、框选操作条）
+   * 都收在这一条路上：一律不弹二次确认，兜底的是 Ctrl/⌘+Z 撤销（见 services/canvas/batchDelete）。
+   * 单删也走批量那条路，于是槽位腾空、孤儿连带、撤销快照三件事不必各写一遍。
+   */
+  const runDelete = useCallback((cardIds: string[], regionIds: string[]) => {
+    if (cardIds.length === 0 && regionIds.length === 0) return;
+    void deleteSelection({ cardIds, regionIds }).then(snapshot => {
+      if (!snapshot) return;
+      toast.success(`已删除${countLabel(snapshot.cards.length, snapshot.regions.length)}，Ctrl/⌘+Z 可撤销`);
+    });
+  }, []);
+
+  const handleRequestDeleteCard = useCallback((cardId: string) => runDelete([cardId], []), [runDelete]);
+  const handleRequestDeleteRegion = useCallback((regionId: string) => runDelete([], [regionId]), [runDelete]);
   const handleEditRegionCode = useCallback((regionId: string) => setEditRegionId(regionId), []);
 
   /** 槽内卡片报进出：指针停在哪张卡上，就只给那张卡所在的槽位显示工具条。 */
@@ -444,7 +483,8 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
           onRequestDelete: handleRequestDeleteRegion,
           onEditCode: handleEditRegionCode,
         },
-        selectable: false,
+        // 可被框选（点 / 拖不会选中，见 onNodesChange 那道闸）
+        selectable: true,
         connectable: false,
         style: { width: box.w, height: box.h },
         initialWidth: box.w,
@@ -504,8 +544,9 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
             ? { reveal, inSlot: true, onRequestReveal: handleRequestReveal, onHoverChange: handleCardHover }
             : {}),
         },
-        // 卡片是自成一体的写作区：不参与 RF 选中（选中态由自己的编辑态描边表达）、不接连线
-        selectable: false,
+        // 卡片是自成一体的写作区：点进去是写字，不是选中它——但框选要能框住（批量删除 · 批 1），
+        // 所以 selectable 开着，「点 / 拖不算选中」那道闸在 onNodesChange 里
+        selectable: true,
         connectable: false,
         style: { width, height },
         // 白屏防线：卡片尺寸固定，直接给准值，首帧就有盒子
@@ -602,14 +643,58 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   const rfNodesRef = useRef(rfNodes);
   rfNodesRef.current = rfNodes;
 
+  // 框选（画布框选 · 批 1）：选中态的事实源是 selectedIds，rfNodes 重建后照着它重新挂一遍
+  // ——不然打字每 800ms 落一次库就会把用户框好的那批选中悄悄清掉。
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
+  // 框选手势进行中（onSelectionStart → onSelectionEnd）：只有这期间的「选中」才算数
+  const boxSelectingRef = useRef(false);
+
   useEffect(() => {
     if (draggingRef.current) { pendingSyncRef.current = true; return; }
-    setLiveNodes(rfNodes);
+    setLiveNodes(withSelection(rfNodes, selectedIdsRef.current));
   }, [rfNodes]);
 
+  /**
+   * 受控模式下 RF 的选中也是走 change 送进来的，于是这里顺手做一道闸：
+   * **只认框选手势产生的「选中」**。点一下卡片、拖一下卡片 RF 都会来选中它，可写作卡是个写字的
+   * 地方，点进去写字不该冒出一条「已选中 1 张卡片」的操作条。取消选中（点空白、Esc）任何时候都放行。
+   */
   const onNodesChange: OnNodesChange = useCallback(changes => {
-    setLiveNodes(nds => applyNodeChanges(changes, nds));
+    const kept = changes.filter(c => c.type !== 'select' || !c.selected || boxSelectingRef.current);
+    if (kept.length === 0) return;
+    const selects = kept.filter((c): c is Extract<NodeChange, { type: 'select' }> => c.type === 'select');
+    if (selects.length > 0) {
+      setSelectedIds(prev => {
+        const next = new Set(prev);
+        selects.forEach(c => { if (c.selected) next.add(c.id); else next.delete(c.id); });
+        return sameIdSet(prev, next) ? prev : next;
+      });
+    }
+    setLiveNodes(nds => applyNodeChanges(kept, nds));
   }, []);
+
+  /** 取消选择：自己这份与节点上那份一起清（Esc、点空白、删完之后都走这儿）。 */
+  const clearSelection = useCallback(() => {
+    setSelectedIds(prev => (prev.size === 0 ? prev : NO_SELECTION));
+    setLiveNodes(nds => (nds.some(n => n.selected) ? nds.map(n => (n.selected ? { ...n, selected: false } : n)) : nds));
+  }, []);
+
+  const handleSelectionStart = useCallback(() => { boxSelectingRef.current = true; }, []);
+  const handleSelectionEnd = useCallback(() => { boxSelectingRef.current = false; }, []);
+
+  // 选中的都是些什么：id 带着 `card:` / `region:` 前缀，这儿一次剥干净
+  const selection = useMemo(() => {
+    const cardIds: string[] = [];
+    const regionIds: string[] = [];
+    selectedIds.forEach(id => {
+      if (id.startsWith('card:')) cardIds.push(id.slice('card:'.length));
+      else if (id.startsWith('region:')) regionIds.push(id.slice('region:'.length));
+    });
+    return { cardIds, regionIds };
+  }, [selectedIds]);
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
 
   // 拖动期间关闭节点位移过渡：给容器挂 canvas-dragging 标记类，CSS 全局关过渡，跟手优先。
   const handleNodeDragStart: OnNodeDrag = useCallback(() => {
@@ -711,7 +796,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
     // 落库 → store 更新 → rfNodes 重建 → 上面的同步 effect 接管；没落库的（区域 / 槽位对不上）
     // 就地弹回上一轮，免得 liveNodes 停在半路。
     pendingSyncRef.current = false;
-    if (!settled) setLiveNodes(rfNodesRef.current);
+    if (!settled) setLiveNodes(withSelection(rfNodesRef.current, selectedIdsRef.current));
   }, [moveRegion, settleCardDrop]);
 
   // 槽内卡片的标题变了 → 带图例（secondary）的模板要重跑一次。跟的是 store 里的标题，
@@ -750,19 +835,6 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
     return screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
   }, [screenToFlowPosition]);
 
-  // 删卡二次确认：卡里可能写了不少字，误删不可撤销
-  const handleConfirmDeleteCard = useCallback(() => {
-    const id = pendingDeleteCardId;
-    setPendingDeleteCardId(null);
-    if (!id) return;
-    // 孤儿要按「删掉这张之后」的样子算：删的这张可能是某张收起卡唯一的入口
-    const orphans = findOrphanCollapsed(
-      useCanvasCardStore.getState().cards.filter(c => c.id !== id),
-    );
-    void removeCard(id);
-    queueOrphans(orphans);
-  }, [pendingDeleteCardId, removeCard, queueOrphans]);
-
   /** 孤儿「放回画布」：能落回它此刻显示的位置就落回去，否则摆到视口中央。 */
   const handleRestoreOrphan = useCallback((cardId: string) => {
     const remembered = orphanRestoreRef.current;
@@ -776,26 +848,38 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
     setOrphanQueue(q => q.filter(id => id !== cardId));
   }, [removeCard]);
 
-  // 删区域：槽里的卡片按最后一次渲染的绝对坐标释放成自由卡，不跟着区域一起删
-  const handleConfirmDeleteRegion = useCallback(() => {
-    const id = pendingDeleteRegionId;
-    setPendingDeleteRegionId(null);
-    if (!id) return;
-    const region = useCanvasRegionStore.getState().regions.find(r => r.id === id);
-    if (region) {
-      const placements = region.render?.placements ?? [];
-      collectSlotCards(region.slots).forEach(({ slotId, cardId }) => {
-        const placement = placements.find(p => p.slotId === slotId);
-        const offset = slotOps.findSlot(region.slots, slotId)?.offset;
-        void moveCard(
-          cardId,
-          region.x + (placement?.x ?? 0) + (offset?.dx ?? 0),
-          region.y + (placement?.y ?? 0) + (offset?.dy ?? 0),
-        );
-      });
-    }
-    void removeRegion(id);
-  }, [pendingDeleteRegionId, moveCard, removeRegion]);
+  // ── 删除与撤销（画布框选 · 批 1）──────────────────────────────────────────────
+  // 撤销栈只在内存里，且不跨范围：换书 / 换主题就清掉，免得把别处的卡撤回到这块画布上。
+  useEffect(() => { clearDeleteUndo(); }, [scope]);
+
+  /** 删掉框住的这一批（操作条上的「删除」）。 */
+  const handleDeleteSelection = useCallback(() => {
+    const { cardIds, regionIds } = selectionRef.current;
+    clearSelection();
+    runDelete(cardIds, regionIds);
+  }, [clearSelection, runDelete]);
+
+  const handleUndoDelete = useCallback(() => {
+    if (!canUndoDelete()) return;
+    void undoLastDelete().then(snapshot => {
+      if (!snapshot) return;
+      toast.success(`已撤销删除，恢复${countLabel(snapshot.cards.length, snapshot.regions.length)}`);
+    });
+  }, []);
+
+  // Esc 取消选择；Ctrl/⌘+Z 撤销上一次批量删除。焦点在卡片正文 / 输入框里时一概不拦，
+  // 那里的撤销归编辑器自己（不然打字打到一半按撤销，回滚的是整张卡）。
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { clearSelection(); return; }
+      const undoKey = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z';
+      if (!undoKey || isEditingTarget(e.target)) return;
+      e.preventDefault();
+      handleUndoDelete();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [clearSelection, handleUndoDelete]);
 
   // 空画布：给一个直接开写的入口。loadedScopeKey 对上才算「确实是空的」，
   // 否则首次加载那一瞬间会闪一下空态。
@@ -828,10 +912,18 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
             onNodeDragStart={handleNodeDragStart}
             onNodeDrag={handleNodeDrag}
             onNodeDragStop={handleNodeDragStop}
+            onSelectionStart={handleSelectionStart}
+            onSelectionEnd={handleSelectionEnd}
             fitView
             fitViewOptions={FIT_VIEW_OPTIONS}
             nodesDraggable
-            // 删除走自定义二次确认弹窗，禁用 React Flow 自带删除键（避免删了画布却没删库）
+            // 框选（批量删除 · 批 1）：碰到就算选中（Partial），两条触发路径——
+            // 按住 Shift 拖拽随时能画框；开了框选开关则左键拖拽即画框，平移让给中 / 右键。
+            selectionMode={SelectionMode.Partial}
+            selectionKeyCode="Shift"
+            selectionOnDrag={boxSelectMode}
+            panOnDrag={boxSelectMode ? PAN_BUTTONS : true}
+            // 删除走卡头 / 标题条 / 框选操作条那三个入口，禁用 React Flow 自带删除键（避免删了画布却没删库）
             deleteKeyCode={null}
             minZoom={0.2}
             maxZoom={2}
@@ -845,11 +937,31 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         </SlotOverlayContext.Provider>
       </CanvasErrorBoundary>
 
-      {/* 右上工具行：组件库 / 模板库 */}
+      {/* 右上工具行：框选开关 / 组件库 / 模板库 */}
       <div className="absolute right-3 top-3 z-30 flex items-center gap-2">
+        <button
+          type="button"
+          data-testid="box-select-toggle"
+          title={boxSelectMode ? '退出框选（拖拽恢复平移）' : '框选：拖拽画框选中卡片与区域（平移改用中键 / 右键）'}
+          aria-pressed={boxSelectMode}
+          onClick={() => setBoxSelectMode(v => !v)}
+          className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium shadow-sm backdrop-blur transition-colors ${boxSelectMode
+            ? 'border-[var(--canvas-accent)] bg-[var(--canvas-accent-tint)] text-[var(--canvas-accent-title)]'
+            : 'border-[var(--canvas-node-bd)] bg-background/90 text-foreground hover:bg-accent'}`}
+        >
+          <SquareDashedMousePointer className="h-3.5 w-3.5" strokeWidth={1.75} /> 框选
+        </button>
         <ComponentLibraryEntry />
         <TemplateLibraryEntry scope={scope} getInsertPoint={getInsertPoint} />
       </div>
+
+      {/* 框选出来的一批：底部中间浮条（删除不弹二次确认，Ctrl/⌘+Z 撤销兜底） */}
+      <SelectionActionBar
+        cardCount={selection.cardIds.length}
+        regionCount={selection.regionIds.length}
+        onDelete={handleDeleteSelection}
+        onClear={clearSelection}
+      />
 
       {/* 区域标题条「编辑代码」：同一个模板库面板，开成「编辑这块区域」的模式 */}
       <TemplateLibraryPanel
@@ -862,62 +974,14 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
 
       <CanvasZoomPill zoomIn={zoomIn} zoomOut={zoomOut} fitView={fitView} />
 
-      {/* 删写作卡二次确认（卡里可能写了不少字，删了不可撤销） */}
-      <Dialog open={pendingDeleteCardId !== null} onOpenChange={open => { if (!open) setPendingDeleteCardId(null); }}>
-        <DialogContent showCloseButton={false} className="gap-0 rounded-2xl p-6 sm:max-w-[400px]">
-          <DialogHeader className="items-center gap-3 text-center">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
-                <Trash2 className="h-[18px] w-[18px]" />
-              </span>
-              <DialogTitle className="text-base font-semibold">删除这张卡片？</DialogTitle>
-            </div>
-            <DialogDescription className="text-center leading-relaxed">
-              卡片里写的内容会一起删掉，此操作不可撤销。
-            </DialogDescription>
-          </DialogHeader>
-          <div className="mt-5 flex justify-center gap-3">
-            <Button variant="outline" size="lg" className="min-w-[96px] rounded-xl" onClick={() => setPendingDeleteCardId(null)}>
-              取消
-            </Button>
-            <Button variant="destructive" size="lg" className="min-w-[96px] rounded-xl" onClick={handleConfirmDeleteCard}>
-              删除
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* 孤儿卡：收起了又没人引用它，当面问一句放回还是删掉（多个孤儿逐个弹） */}
+      {/* 孤儿卡：**编辑正文**把最后一处引用删掉了，那张收起卡就没有入口了，当面问一句放回还是
+          删掉（多个孤儿逐个弹）。删卡 / 删区域那条路不经过这里——那边的孤儿跟着一起删，
+          由撤销兜底（见 services/canvas/batchDelete）。 */}
       <OrphanCardDialog
         cardId={orphanQueue[0] ?? null}
         onRestore={handleRestoreOrphan}
         onDelete={handleDeleteOrphan}
       />
-
-      {/* 删模板区域二次确认（同删卡的样式；卡片不跟着删，落回画布上） */}
-      <Dialog open={pendingDeleteRegionId !== null} onOpenChange={open => { if (!open) setPendingDeleteRegionId(null); }}>
-        <DialogContent showCloseButton={false} className="gap-0 rounded-2xl p-6 sm:max-w-[400px]">
-          <DialogHeader className="items-center gap-3 text-center">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
-                <Trash2 className="h-[18px] w-[18px]" />
-              </span>
-              <DialogTitle className="text-base font-semibold">删除这个模板区域？</DialogTitle>
-            </div>
-            <DialogDescription className="text-center leading-relaxed">
-              里面的卡片会留在画布上。
-            </DialogDescription>
-          </DialogHeader>
-          <div className="mt-5 flex justify-center gap-3">
-            <Button variant="outline" size="lg" className="min-w-[96px] rounded-xl" onClick={() => setPendingDeleteRegionId(null)}>
-              取消
-            </Button>
-            <Button variant="destructive" size="lg" className="min-w-[96px] rounded-xl" onClick={handleConfirmDeleteRegion}>
-              删除
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
