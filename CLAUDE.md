@@ -60,6 +60,10 @@ worktree 开发目录里天然没有 `.env`（gitignore，纯净检出），所�
 - `pnpm test` — 跑全部单元测试（vitest）
 - `pnpm tsc --noEmit` — 类型检查
 - `pnpm dev:branch <分支>` — 开一个 worktree 开发分支
+  - worktree 里**不要直接 `pnpm add`**（node_modules 是软链接主仓库的，会报
+    ERR_PNPM_UNEXPECTED_VIRTUAL_STORE，绕过去装也只该落在 worktree 本地）。装新依赖的
+    正确姿势：回主仓库 `pnpm add --filter @reading/<包> <依赖>`，再重跑
+    `pnpm dev:branch <分支>` 重建软链。
 - `pnpm sw <分支>` — 切换预览 app 正在跑的代码（分支/主仓库间切换）
 
 ## 架构文档

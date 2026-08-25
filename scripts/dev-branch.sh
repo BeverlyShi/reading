@@ -44,6 +44,13 @@ fi
 # 整目录软链后它会按主仓库的物理位置解析回 main 检出的 core，worktree 里
 # core 新增的导出 tsc 就看不到（vite/vitest 有别名兜底，tsc 没有）。
 # 所以逐项软链，其中 @reading/* 指回本 worktree 自己的 packages/<名>。
+# 同理所有 @scope 目录（@node-rs/@types/…）都不能整目录软链：它们是真实目录，
+# 整目录软链会让所有 worktree 共享主仓库的物理目录，worktree 里跑 pnpm add
+# （或手工改链）会按 worktree 的目录深度重写里面的相对软链并写穿回主仓库，
+# 把主仓库和其他 worktree 一起搞坏。所以 scope 目录在 worktree 里建真实目录，
+# 内容逐项用绝对路径软链，worktree 里的改动只落在自己身上。
+# 给 worktree 装新依赖的正确姿势：回主仓库 pnpm add --filter @reading/<包>，
+# 再重跑 pnpm dev:branch <分支> 重建软链（.dev-branch-linked 标记会触发重建）。
 for PKG_NM in "$ROOT"/packages/*/node_modules; do
   [ -d "$PKG_NM" ] || continue
   PKG_DIR="$(basename "$(dirname "$PKG_NM")")"
@@ -66,15 +73,15 @@ for PKG_NM in "$ROOT"/packages/*/node_modules; do
   for ENTRY in "$PKG_NM"/.bin "$PKG_NM"/*; do
     { [ -e "$ENTRY" ] || [ -L "$ENTRY" ]; } || continue
     NAME="$(basename "$ENTRY")"
-    if [ "$NAME" = "@reading" ]; then
-      mkdir -p "$WT_NM/@reading"
+    if [ ! -L "$ENTRY" ] && [ -d "$ENTRY" ] && [ "${NAME#@}" != "$NAME" ]; then
+      mkdir -p "$WT_NM/$NAME"
       for SUB in "$ENTRY"/*; do
         { [ -e "$SUB" ] || [ -L "$SUB" ]; } || continue
         SUBNAME="$(basename "$SUB")"
-        if [ -d "$WT_DIR/packages/$SUBNAME" ]; then
-          ln -s "$WT_DIR/packages/$SUBNAME" "$WT_NM/@reading/$SUBNAME"
+        if [ "$NAME" = "@reading" ] && [ -d "$WT_DIR/packages/$SUBNAME" ]; then
+          ln -s "$WT_DIR/packages/$SUBNAME" "$WT_NM/$NAME/$SUBNAME"
         else
-          ln -s "$SUB" "$WT_NM/@reading/$SUBNAME"
+          ln -s "$SUB" "$WT_NM/$NAME/$SUBNAME"
         fi
       done
     else
