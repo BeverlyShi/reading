@@ -19,6 +19,7 @@ const books = [
 const topics = [
   topic({ id: 't1', name: '余华', summary: '同一个作者的几本', source: 'user' }),
   topic({ id: 't2', name: '空主题' }),
+  topic({ id: 't3', name: '压力管理与神经健康' }),
 ];
 
 const library = (patch = {}) => deps({
@@ -45,6 +46,7 @@ describe('browse_library', () => {
     expect(result.topics).toEqual([
       { topic_id: 't1', name: '余华', summary: '同一个作者的几本', books: 2, source: 'user' },
       { topic_id: 't2', name: '空主题', books: 0, source: 'ai' },
+      { topic_id: 't3', name: '压力管理与神经健康', books: 0, source: 'ai' },
     ]);
     expect(result.uncategorized_books).toBe(1);
     // 最近导入的排前面
@@ -86,5 +88,70 @@ describe('browse_library', () => {
 
   it('topic_id 不存在 → 报错并指路，不静默给空书单', async () => {
     await expect(browseLibrary({ topic_id: 'nope' }, library())).rejects.toThrow(/browse_library/);
+  });
+});
+
+describe('browse_library 的主题名检索', () => {
+  // 't3 压力管理与神经健康' 下放一本书，用来看透传回来的是不是这个主题的书单
+  const withStress = () => library({
+    listBooks: async () => [
+      ...books,
+      book({ id: 'b4', title: '为什么斑马不得胃溃疡', createdAt: 400, topicId: 't3' }),
+    ],
+  });
+
+  it('query 部分命中主题名 → matched_topics 带上 topic_id 与书数', async () => {
+    const result = await browseLibrary({ query: '压力管理' }, withStress()) as {
+      query: string;
+      matched_topics: Array<Record<string, unknown>>;
+    };
+
+    expect(result.query).toBe('压力管理');
+    expect(result.matched_topics).toEqual([
+      { topic_id: 't3', name: '压力管理与神经健康', books: 1 },
+    ]);
+  });
+
+  it('只命中唯一主题、书名 / 作者零命中 → 直接摊开该主题的书单', async () => {
+    const result = await browseLibrary({ query: '压力管理' }, withStress()) as {
+      topic_id: string; topic_name: string; matched: number;
+      books: Array<{ book_id: string; topic: string | null }>;
+    };
+
+    expect(result.topic_id).toBe('t3');
+    expect(result.topic_name).toBe('压力管理与神经健康');
+    expect(result.matched).toBe(1);
+    expect(result.books[0]).toMatchObject({ book_id: 'b4', topic: '压力管理与神经健康' });
+  });
+
+  it('主题名和书同时命中 → 照旧给书，只把主题挂在 matched_topics 上，不透传', async () => {
+    const result = await browseLibrary({ query: '余华' }, library()) as {
+      topic_id?: string;
+      matched: number;
+      books: Array<{ book_id: string }>;
+      matched_topics: Array<Record<string, unknown>>;
+    };
+
+    expect(result.topic_id).toBeUndefined();
+    expect(result.matched).toBe(1);
+    expect(result.books.map(b => b.book_id)).toEqual(['b1']);
+    expect(result.matched_topics).toEqual([{ topic_id: 't1', name: '余华', books: 2 }]);
+  });
+
+  it('一个主题名都没撞上 → 不返回 matched_topics 字段', async () => {
+    const result = await browseLibrary({ query: '未归类' }, library()) as
+      Record<string, unknown>;
+
+    expect(result).not.toHaveProperty('matched_topics');
+    expect(result.matched).toBe(1);
+  });
+
+  it('query 与 topic_id 同传 → 仍是主题内按书名过滤，不做主题名匹配', async () => {
+    const result = await browseLibrary({ topic_id: 't1', query: '余华' }, library()) as
+      Record<string, unknown> & { books: Array<{ book_id: string }> };
+
+    expect(result).not.toHaveProperty('matched_topics');
+    expect(result.topic_id).toBe('t1');
+    expect(result.books.map(b => b.book_id)).toEqual(['b1']);
   });
 });
