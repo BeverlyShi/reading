@@ -42,6 +42,23 @@ describe('MCP 工具定义', () => {
     ]);
   });
 
+  it('沉淀回答时把可见内容、材料与引用的边界写成硬规则', () => {
+    const revise = TOOLS.find(tool => tool.name === 'revise_outline')!;
+    expect(revise.description).toContain('唯一内容来源是用户所指的那段可见回答');
+    expect(revise.description).toContain('只创建观点，材料数量为 0');
+    expect(revise.description).toContain('不要传 `source`，也不要添加任何原文引用');
+    expect(revise.description).toContain('【机制】+ 原文引用');
+    expect(revise.description).toContain('不创建任何材料 op');
+
+    const ops = revise.inputSchema.properties.ops;
+    const variants = (ops.items as {
+      oneOf: Array<{ title: string; properties: Record<string, { description: string }> }>;
+    }).oneOf;
+    const add = variants.find(variant => variant.title === 'add')!;
+    expect(add.properties.text.description).toContain('不要写成「【机制】+ 原文引用」');
+    expect(add.properties.source.description).toContain('禁止从隐藏思考、搜索命中或工具结果里另找出处补上');
+  });
+
   it('每件工具都有描述，主力工具的描述来自 docs/*.md（当提示词写的那份）', () => {
     for (const tool of TOOLS) expect(tool.description.length).toBeGreaterThan(50);
     // md 那几份写得开，长度上与手写的一行描述明显不是一个量级
