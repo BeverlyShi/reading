@@ -76,6 +76,26 @@ describe('OutlineView', () => {
     ));
   });
 
+  it('回滚只写大纲事务，不再触发旧画布投影', async () => {
+    const { executeBatchAtomic } = await import('@/services/db');
+    const { prepareOutlineRollback } = await import('@reading/core/commands/outline');
+    const { projectOutline } = await import('@/services/outline/projectionHook');
+    vi.mocked(prepareOutlineRollback).mockResolvedValue({
+      statements: [{ sql: 'ROLLBACK-OUTLINE', params: ['t1', 2] }],
+      snapshot: { nodes: [], links: [] },
+      seq: 4,
+    });
+    render(<OutlineView topicId="t1" topicName="拖延症" onBack={() => {}} />);
+
+    fireEvent.click(await screen.findByText('版本历史'));
+    fireEvent.click(await screen.findByTitle('回滚到此版'));
+    fireEvent.click(await screen.findByRole('button', { name: '回滚' }));
+    await waitFor(() => expect(executeBatchAtomic).toHaveBeenCalledWith(
+      [{ sql: 'ROLLBACK-OUTLINE', params: ['t1', 2] }],
+    ));
+    expect(projectOutline).not.toHaveBeenCalled();
+  });
+
   it('空大纲给的是「让 agent 用 revise_outline 创建」的提示，且不摆删除键', async () => {
     vi.resetModules();
     vi.doMock('@reading/core/commands/outline', () => ({

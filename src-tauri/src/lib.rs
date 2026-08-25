@@ -333,6 +333,9 @@ struct BatchStatement {
     sql: String,
     #[serde(default)]
     params: Vec<serde_json::Value>,
+    /// CAS 断言；缺省时保持历史的「只要 SQL 成功即继续」语义。
+    #[serde(default)]
+    expected_rows: Option<u64>,
 }
 
 /// JSON 值 → SQLite 绑定值。整数保留成整数（plugin-sql 一律按 f64 绑，会把 INTEGER 列
@@ -357,12 +360,44 @@ fn bind_json_value<'q>(
     })
 }
 
-/// 一批写语句在**单条连接的真事务**里跑完：全成才提交，任一条失败整批回滚。
+/// 一批写语句在**单条连接的真事务**里跑完：全成才提交，任一条失败或 CAS 未命中则整批回滚。
 ///
 /// 为什么不能在前端拿 plugin-sql 的 db 逐条 `BEGIN IMMEDIATE` / 语句 / `COMMIT`：那边每次
 /// execute 都从连接池另取一条连接，BEGIN 在 A 连接上握着写锁，后面的语句落到 B 连接反被自己
 /// 挡住，5 秒后报 "database is locked"，且 A 会带着未提交的事务回池。大纲修订是 app 侧唯一的
 /// 多语句写，故给它一条走 Rust 的原子通道。
+async fn execute_batch_in_pool(
+    pool: &sqlx::SqlitePool,
+    statements: &[BatchStatement],
+) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+
+    for (i, st) in statements.iter().enumerate() {
+        let mut query = sqlx::query(&st.sql);
+        for param in &st.params {
+            query = bind_json_value(query, param).map_err(|msg| format!("第 {} 条语句：{msg}", i + 1))?;
+        }
+        let result = query
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| format!("第 {} 条语句失败：{e}", i + 1))?;
+        if let Some(expected) = st.expected_rows {
+            let actual = result.rows_affected();
+            if actual != expected {
+                tx.rollback()
+                    .await
+                    .map_err(|e| format!("第 {} 条语句 CAS 未命中且回滚失败：{e}", i + 1))?;
+                return Err(format!(
+                    "第 {} 条语句 CAS 未命中：预期影响 {} 行，实际影响 {} 行",
+                    i + 1, expected, actual
+                ));
+            }
+        }
+    }
+
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn db_execute_batch(
     db_instances: State<'_, DbInstances>,
@@ -374,20 +409,96 @@ async fn db_execute_batch(
         .ok_or_else(|| format!("Database not loaded: {DB_KEY}"))?;
 
     let DbPool::Sqlite(pool) = db;
-    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    execute_batch_in_pool(pool, &statements).await
+}
 
-    for (i, st) in statements.iter().enumerate() {
-        let mut query = sqlx::query(&st.sql);
-        for param in &st.params {
-            query = bind_json_value(query, param).map_err(|msg| format!("第 {} 条语句：{msg}", i + 1))?;
-        }
-        query
-            .execute(&mut *tx)
+#[cfg(test)]
+mod execute_batch_tests {
+    use super::*;
+    use serde_json::json;
+    use sqlx::sqlite::SqlitePoolOptions;
+    use sqlx::Row;
+
+    async fn setup() -> sqlx::SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
             .await
-            .map_err(|e| format!("第 {} 条语句失败：{e}", i + 1))?;
+            .unwrap();
+        sqlx::query("CREATE TABLE values_for_cas (id TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO values_for_cas (id, value) VALUES ('existing', 1)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool
     }
 
-    tx.commit().await.map_err(|e| e.to_string())
+    async fn value(pool: &sqlx::SqlitePool, id: &str) -> Option<i64> {
+        sqlx::query("SELECT value FROM values_for_cas WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+            .unwrap()
+            .map(|row| row.get("value"))
+    }
+
+    #[tokio::test]
+    async fn expected_rows_match_commits_entire_batch() {
+        let pool = setup().await;
+        let statements = vec![
+            BatchStatement {
+                sql: "UPDATE values_for_cas SET value = ? WHERE id = ? AND value = ?".into(),
+                params: vec![json!(2), json!("existing"), json!(1)],
+                expected_rows: Some(1),
+            },
+            BatchStatement {
+                sql: "INSERT INTO values_for_cas (id, value) VALUES (?, ?)".into(),
+                params: vec![json!("created"), json!(3)],
+                expected_rows: Some(1),
+            },
+        ];
+
+        execute_batch_in_pool(&pool, &statements).await.unwrap();
+        assert_eq!(value(&pool, "existing").await, Some(2));
+        assert_eq!(value(&pool, "created").await, Some(3));
+    }
+
+    #[tokio::test]
+    async fn expected_rows_mismatch_rolls_back_prior_statements() {
+        let pool = setup().await;
+        let statements = vec![
+            BatchStatement {
+                sql: "UPDATE values_for_cas SET value = ? WHERE id = ?".into(),
+                params: vec![json!(2), json!("existing")],
+                expected_rows: Some(1),
+            },
+            BatchStatement {
+                sql: "UPDATE values_for_cas SET value = ? WHERE id = ? AND value = ?".into(),
+                params: vec![json!(3), json!("existing"), json!(999)],
+                expected_rows: Some(1),
+            },
+        ];
+
+        let error = execute_batch_in_pool(&pool, &statements).await.unwrap_err();
+        assert!(error.contains("第 2 条语句 CAS 未命中"));
+        assert_eq!(value(&pool, "existing").await, Some(1));
+    }
+
+    #[tokio::test]
+    async fn omitted_expected_rows_keeps_legacy_behavior() {
+        let pool = setup().await;
+        let statement: BatchStatement = serde_json::from_value(json!({
+            "sql": "UPDATE values_for_cas SET value = 5 WHERE id = 'missing'",
+            "params": []
+        })).unwrap();
+        assert_eq!(statement.expected_rows, None);
+
+        execute_batch_in_pool(&pool, &[statement]).await.unwrap();
+        assert_eq!(value(&pool, "existing").await, Some(1));
+    }
 }
 
 /// 单条检索命中：chunk 主键 + cosine 相似度。前端据 chunk_id 回填 paragraph_chunks。
@@ -2075,4 +2186,3 @@ mod move_book_tests {
         assert_eq!(count(&pool, "SELECT COUNT(*) AS n FROM books WHERE id='b1' AND topic_id='T2'").await, 1);
     }
 }
-

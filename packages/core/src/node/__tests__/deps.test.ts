@@ -12,6 +12,7 @@ import {
   listIndexStatusFromDb,
   listProjectsFromDb,
   listTopicsFromDb,
+  inspectCanvasPresentationFromDb,
 } from '../deps.js';
 import {
   makeMigratedDb,
@@ -121,6 +122,66 @@ describe('listTopicsFromDb', () => {
     expect(topics[0]).toEqual({ id: 't2', name: '手动主题', summary: '两句摘要', source: 'user' });
     expect(topics[1].source).toBe('ai');
     expect(topics[1].summary).toBeUndefined();
+    db.close();
+  });
+});
+
+describe('inspectCanvasPresentationFromDb', () => {
+  it('主题没有项目时返回空 state、不创建项目，并与 App 共用组件说明解析', async () => {
+    const db = await makeMigratedDb();
+    await seedTopic(db, 't1');
+    await db.execute(
+      `INSERT INTO outline_versions
+       (id, topic_id, seq, note, author, ops_json, snapshot_json, created_at)
+       VALUES ('ov1', 't1', 3, '已有大纲', 'agent', '[]', '{"nodes":[],"links":[]}', 1)`,
+    );
+    const source = `<!--@component {
+      "name":"指标卡","description":"展示单项指标", "accepted_material_kinds":["metric"],
+      "use_when":["有指标"],"avoid_when":["没有数值"],
+      "input_schema":{"type":"object","properties":{"value":{"type":"number"}},"required":["value"]},
+      "examples":[{"description":"分数","data":{"value":8.5}}],"fallback_renderer":"paragraph"
+    } --><div></div>`;
+    await db.execute(
+      `INSERT INTO canvas_components (id, name, height, fields_json, body, source, created_at)
+       VALUES ('metric', '指标卡', 160, '[]', '<div></div>', ?, 1)`,
+      [source],
+    );
+
+    const result = await inspectCanvasPresentationFromDb(db, 't1');
+    expect(result.outline_version).toBe(3);
+    expect(result.state).toMatchObject({
+      presentation_version: null,
+      is_empty: true,
+      regions: [], cards: [], blocks: [],
+      unmanaged_summary: { free_regions: 0, free_cards: 0, user_blocks: 0 },
+    });
+    expect(result.catalog.templates).toHaveLength(7);
+    expect(result.catalog.components[0]).toMatchObject({
+      id: 'metric', accepted_material_kinds: ['metric'], fallback_renderer: 'paragraph',
+    });
+    expect(await db.select<Array<{ id: string }>>('SELECT id FROM projects')).toEqual([]);
+    db.close();
+  });
+
+  it('不凭可伪造的 @outline-template tag 认领内置模板', async () => {
+    const db = await makeMigratedDb();
+    await seedTopic(db, 't1');
+    await seedProject(db, 'p1', 't1');
+    await db.execute(
+      `INSERT INTO outline_versions
+       (id, topic_id, seq, note, author, ops_json, snapshot_json, created_at)
+       VALUES ('ov1', 't1', 1, '大纲', 'agent', '[]', '{"nodes":[],"links":[]}', 1)`,
+    );
+    await db.execute(
+      `INSERT INTO canvas_regions
+       (id, scope_kind, scope_id, name, slot_model, source, x, y, params_json, slots_json,
+        rows, cols, created_at, updated_at)
+       VALUES ('r1', 'project', 'p1', '伪造模板', 'list', ?, 0, 0, '{}', '[]', 1, 1, 1, 1)`,
+      ['// @outline-template general\n({ name: "伪造" })'],
+    );
+
+    const result = await inspectCanvasPresentationFromDb(db, 't1');
+    expect(result.state.regions[0].template).toBeNull();
     db.close();
   });
 });

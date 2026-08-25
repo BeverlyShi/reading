@@ -11,7 +11,9 @@
 import { getDb } from '../db';
 import { isTauri } from '../env';
 import { execWithRetry } from './dbUtil';
-import { normalizeFields, parseComponent, type ComponentField } from './componentManifest';
+import {
+  normalizeFields, parseComponent, type ComponentField, type ComponentManifest,
+} from './componentManifest';
 
 /** 库里的一个组件。fields 已是规范化后的数组（坏项在入库/读取两侧都被滤掉）。 */
 export interface CanvasComponent {
@@ -19,6 +21,8 @@ export interface CanvasComponent {
   name: string;
   height: number;
   fields: ComponentField[];
+  /** AI 说明书保留在 source 中，读取时重新解析，不修改旧表结构。 */
+  manifest?: ComponentManifest | null;
   /** 说明书头之后的组件体（自包含 HTML+CSS+JS） */
   body: string;
   /** 用户粘贴的原文（含说明书头），改组件时原样回填 */
@@ -37,6 +41,7 @@ const toComponent = (r: ComponentRow): CanvasComponent => ({
   height: r.height,
   // 脏值当没声明字段（同 mappers 的容错纪律）：一个坏 JSON 不该让整个库读不出来
   fields: parseFieldsJson(r.fields_json),
+  manifest: parseStoredManifest(r.source),
   body: r.body,
   source: r.source,
   createdAt: r.created_at,
@@ -48,6 +53,11 @@ function parseFieldsJson(json: string): ComponentField[] {
   } catch {
     return [];
   }
+}
+
+function parseStoredManifest(source: string) {
+  const parsed = parseComponent(source);
+  return parsed.ok ? parsed.manifest : null;
 }
 
 /** 取全部组件（created_at 升序 = 先入库的排前面）。非 Tauri → 空。 */
@@ -72,6 +82,7 @@ export async function addComponent(source: string): Promise<CanvasComponent> {
     name: parsed.manifest.name,
     height: parsed.manifest.height,
     fields: parsed.manifest.fields,
+    manifest: parsed.manifest,
     body: parsed.body,
     source,
     createdAt: Date.now(),

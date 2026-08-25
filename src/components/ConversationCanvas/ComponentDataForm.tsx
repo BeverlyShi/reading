@@ -10,13 +10,35 @@
 import { useEffect, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import type { JsonObject, JsonValue } from '@reading/core/presentation';
 import type { ComponentField } from '@/services/canvas/componentManifest';
+import { normalizeJsonObject } from '@/services/canvas/types';
 
 export interface ComponentDataFormRequest {
   compName: string;
   fields: ComponentField[];
-  data: Record<string, string>;
-  onConfirm: (data: Record<string, string>) => void;
+  data: JsonObject;
+  onConfirm: (data: JsonObject) => void;
+}
+
+/** 表单只编辑说明书已知的标量字段；未知嵌套数据不进输入框，也不会被确认动作删掉。 */
+export function componentFormValues(fields: ComponentField[], data: JsonObject): Record<string, string> {
+  const values: Record<string, string> = {};
+  fields.forEach(field => {
+    values[field.key] = scalarText(data[field.key], field.default);
+  });
+  return values;
+}
+
+export function mergeComponentFormValues(data: JsonObject, values: Record<string, string>): JsonObject {
+  return normalizeJsonObject({ ...data, ...values });
+}
+
+function scalarText(value: JsonValue | undefined, fallback: string): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (value === null) return '';
+  return fallback;
 }
 
 export function ComponentDataForm({ request, onClose }: {
@@ -28,14 +50,12 @@ export function ComponentDataForm({ request, onClose }: {
   // 每次换一份请求（插入新组件 / 编辑另一个方块）都重新预填，不留上一次的残值
   useEffect(() => {
     if (!request) return;
-    const next: Record<string, string> = {};
-    for (const f of request.fields) next[f.key] = request.data[f.key] ?? f.default;
-    setValues(next);
+    setValues(componentFormValues(request.fields, request.data));
   }, [request]);
 
   const submit = () => {
     if (!request) return;
-    request.onConfirm(values);
+    request.onConfirm(mergeComponentFormValues(request.data, values));
     onClose();
   };
 

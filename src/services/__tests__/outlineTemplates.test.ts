@@ -10,7 +10,12 @@
  */
 import { describe, it, expect } from 'vitest';
 import { renderTemplate, type RawSlot } from '../canvas/templateEngine';
-import { OUTLINE_TEMPLATES, resolveOutlineTemplate } from '../outline/outlineTemplates';
+import {
+  BUILTIN_OUTLINE_TEMPLATES,
+  OUTLINE_TEMPLATES,
+  isOutlineRegionSource,
+  resolveOutlineTemplate,
+} from '../outline/outlineTemplates';
 
 const slotsOf = (labels: string[]): RawSlot[] =>
   labels.map((label, i) => ({ id: `s${i}`, label, cardId: `c${i}` }));
@@ -19,9 +24,9 @@ const xOf = (placements: Array<{ slotId: string; x: number; y: number }>, id: st
   placements.find(p => p.slotId === id)!;
 
 describe('内置模板 · 确定性', () => {
-  it('AC-确定性：三个模板同输入跑两次，placements 完全一致', () => {
+  it('AC-确定性：七个模板同输入跑两次，placements 完全一致', () => {
     const slots = slotsOf(['2019', '2019', '']);
-    (['grid', 'timeline', 'quadrant'] as const).forEach(key => {
+    (['general', 'chronology', 'comparison', 'hierarchy', 'matrix', 'process', 'spatial'] as const).forEach(key => {
       const source = OUTLINE_TEMPLATES[key].source;
       const a = renderTemplate(source, { rawSlots: slots });
       const b = renderTemplate(source, { rawSlots: slots });
@@ -29,25 +34,31 @@ describe('内置模板 · 确定性', () => {
       expect(a.size).toEqual(b.size);
     });
   });
+
+  it('AC-资产识别：七个真实 source 都能识别，只有 tag 的改写模板不能冒充内置资产', () => {
+    BUILTIN_OUTLINE_TEMPLATES.forEach(template => {
+      expect(isOutlineRegionSource(template.source)).toBe(true);
+    });
+    expect(isOutlineRegionSource('// @outline-template general\n({ name: "伪造" })')).toBe(false);
+    expect(isOutlineRegionSource(
+      OUTLINE_TEMPLATES.general.source.replace("name: '通用网格'", "name: '改写网格'"),
+    )).toBe(false);
+  });
 });
 
 describe('时间轴', () => {
   const source = OUTLINE_TEMPLATES.timeline.source;
 
-  it('AC-泳道：同一时间并成一道，时间从左到右，没时间的排最右', () => {
+  it('AC-时序：时间从左到右，没时间的排最右', () => {
     // 故意乱序给：1990 / 1980 / 没时间 / 1980
     const { placements } = renderTemplate(source, {
       rawSlots: slotsOf(['1990', '1980', '', '1980']),
     });
 
     const early = xOf(placements, 's1');
-    const same = xOf(placements, 's3');
     const late = xOf(placements, 's0');
     const undated = xOf(placements, 's2');
 
-    // 同一时间同一道（同 x、不同 y）
-    expect(same.x).toBe(early.x);
-    expect(same.y).toBeGreaterThan(early.y);
     // 1980 在 1990 左边，没时间的垫底排最右
     expect(early.x).toBeLessThan(late.x);
     expect(late.x).toBeLessThan(undated.x);
@@ -64,7 +75,11 @@ describe('四象限', () => {
   const source = OUTLINE_TEMPLATES.quadrant.source;
 
   it('AC-归一化：极值摆两角（纵轴朝上），缺值的摆正中央', () => {
-    const { placements } = renderTemplate(source, { rawSlots: slotsOf(['0,0', '10,10', '']) });
+    const { placements } = renderTemplate(source, { rawSlots: [
+      { id: 's0', label: '', cardId: 'c0', data: { x: 0, y: 0 } },
+      { id: 's1', label: '', cardId: 'c1', data: { x: 1, y: 1 } },
+      { id: 's2', label: '', cardId: 'c2', data: {} },
+    ] });
 
     const lowLeft = xOf(placements, 's0');
     const topRight = xOf(placements, 's1');
@@ -80,7 +95,7 @@ describe('四象限', () => {
   it('AC-轴名：参数里的轴名进皮肤', () => {
     const { skinDoc } = renderTemplate(source, {
       rawSlots: slotsOf(['1,1']),
-      params: { axisX: '成本', axisY: '效果' },
+      params: { x_axis_label: '成本', y_axis_label: '效果' },
     });
     expect(skinDoc).toContain('成本');
     expect(skinDoc).toContain('效果');
@@ -91,12 +106,28 @@ describe('网格', () => {
   it('AC-换行：每行 cols 张，第 cols+1 张落到下一行', () => {
     const { placements } = renderTemplate(OUTLINE_TEMPLATES.grid.source, {
       rawSlots: slotsOf(['', '', '']),
-      params: { cols: 2 },
+      params: { direction: 'vertical' },
     });
 
-    expect(xOf(placements, 's1').y).toBe(xOf(placements, 's0').y);
-    expect(xOf(placements, 's2').y).toBeGreaterThan(xOf(placements, 's0').y);
-    expect(xOf(placements, 's2').x).toBe(xOf(placements, 's0').x);
+    expect(xOf(placements, 's1').x).toBe(xOf(placements, 's0').x);
+    expect(xOf(placements, 's1').y).toBeGreaterThan(xOf(placements, 's0').y);
+  });
+});
+
+describe('并列对比', () => {
+  it('AC-列头：直接使用槽位 comparison_group，不接受隐藏 group_labels 覆盖', () => {
+    const { skinDoc } = renderTemplate(OUTLINE_TEMPLATES.comparison.source, {
+      rawSlots: [
+        { id: 's0', label: '', cardId: 'c0', data: { comparison_group: '方案甲', order: 0 } },
+        { id: 's1', label: '', cardId: 'c1', data: { comparison_group: '方案乙', order: 0 } },
+      ],
+      params: { group_labels: ['错误甲', '错误乙'], axis_label: '成本' },
+    });
+
+    expect(skinDoc).toContain('方案甲');
+    expect(skinDoc).toContain('方案乙');
+    expect(skinDoc).not.toContain('错误甲');
+    expect(skinDoc).not.toContain('错误乙');
   });
 });
 

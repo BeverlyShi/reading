@@ -110,7 +110,7 @@ describe('插到画布', () => {
     expect(region.slotModel).toBe('list');
     expect(region.slots.length).toBeGreaterThan(0);
     expect(region.slots.every(s => !!s.id)).toBe(true);
-    expect(region.params.spacing).toBeTypeOf('number');
+    expect(region.params.direction).toBe('horizontal');
 
     const rendered = regionAt(0);
     expect(rendered.error).toBeUndefined();
@@ -145,18 +145,19 @@ describe('编辑槽位与参数', () => {
     expect(rows.get(region.id)!.slots.map(s => s.id)).toContain('new-slot');
   });
 
-  it('AC-改参数：站距调大，相邻站点拉开', async () => {
+  it('AC-改参数：时间轴改为纵向，相邻站点改为纵向排列', async () => {
     const region = await store().addRegionFromSource(PRJ, TIMELINE, { x: 0, y: 0 });
     const gapOf = () => {
       const ps = regionAt(0).render!.placements;
       return Math.abs(ps[1].y - ps[0].y) + Math.abs(ps[1].x - ps[0].x);
     };
-    const before = gapOf();
+    expect(regionAt(0).render!.placements[1].y).toBe(regionAt(0).render!.placements[0].y);
 
-    await store().setParams(region.id, { ...region.params, spacing: Number(region.params.spacing) + 120 });
+    await store().setParams(region.id, { ...region.params, direction: 'vertical' });
 
-    expect(gapOf()).toBeGreaterThan(before);
-    expect(rows.get(region.id)!.params.spacing).toBe(Number(region.params.spacing) + 120);
+    expect(gapOf()).toBeGreaterThan(0);
+    expect(regionAt(0).render!.placements[1].y).toBeGreaterThan(regionAt(0).render!.placements[0].y);
+    expect(rows.get(region.id)!.params.direction).toBe('vertical');
   });
 
   it('AC-坏骨架：layout 抛错 → 红字上屏、render 清空，区域还在', async () => {

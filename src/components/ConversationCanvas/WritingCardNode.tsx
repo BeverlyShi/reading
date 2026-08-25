@@ -29,6 +29,7 @@ import TableRow from '@tiptap/extension-table-row';
 import TableCell from '@tiptap/extension-table-cell';
 import TableHeader from '@tiptap/extension-table-header';
 import { ArrowLeft, PanelRightClose, Pin, Trash2, X } from 'lucide-react';
+import type { JsonObject } from '@reading/core/presentation';
 import { useCanvasCardStore } from '@/stores/canvasCardStore';
 import { useComponentLibraryStore } from '@/stores/componentLibraryStore';
 import type { Reveal } from '@/services/canvas/templateEngine';
@@ -43,6 +44,8 @@ import { CardRefMark, cardRefRangeAt } from './CardRefMark';
 import { SourceRefMark } from './SourceRefMark';
 import { CardRefHoverTip, type CardRefTipState } from './CardRefHoverTip';
 import { CardRefPicker, type CardRefPickRequest } from './CardRefPicker';
+import { PresentationBlockMetadata } from './presentationBlockExtension';
+import { PresentationLockMenu } from './PresentationLockMenu';
 
 export const WRITING_CARD_WIDTH = 380;
 export const WRITING_CARD_HEIGHT = 460;
@@ -107,11 +110,15 @@ export interface WritingCardNodeData {
    * 打到一半就弹窗会把输入打断。
    */
   onAfterEditExit?: (cardId: string) => void;
-  /**
-   * 只读卡（提炼到画布 · 批 3）：内容由大纲投影生成，进不了编辑态（正文与标题的编辑入口
-   * 一并拦掉），卡头照旧可拖。用户在这里改了字下一次投影也会盖回去，不如不给改。
-   */
+  /** 旧画布数据兼容字段；生成卡现已允许用户编辑，不再用它拦截正文或标题。 */
   readOnly?: boolean;
+  presentationLocks?: { layout?: boolean; presentation?: boolean };
+  onPresentationLockChange?: (
+    cardId: string,
+    aspect: import('@/services/presentation/locks').PresentationLockAspect,
+    expected: boolean,
+    locked: boolean,
+  ) => void | Promise<void>;
   /**
    * 点了正文里的一处材料出处（`sourceRef` mark）：卡片只认出「点的是出处」并把 chunk 报上去，
    * 打开哪本书、跳到哪一句由画布层裁决（chunk 失效时提示，不跳）。
@@ -159,7 +166,6 @@ function parseDoc(docJson: string): JSONContent | undefined {
 function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
   const cardId = data.cardId;
   const reveal: Reveal = data.reveal ?? 'full';
-  const readOnly = !!data.readOnly;
   const saveCardContent = useCanvasCardStore(s => s.saveCardContent);
   const pendingEditCardId = useCanvasCardStore(s => s.pendingEditCardId);
   const consumePendingEdit = useCanvasCardStore(s => s.consumePendingEdit);
@@ -237,6 +243,7 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
         // 只留两级标题：卡片是子主题里的一篇短文，三级以上的层级在这个尺寸里没有意义
         heading: { levels: [2, 3] },
       }),
+      PresentationBlockMetadata,
       Placeholder.configure({ placeholder: '输入 / 唤起方块菜单' }),
       TaskList,
       TaskItem.configure({ nested: false }),
@@ -378,7 +385,7 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
   }, [editing, titleEditing, flushSave, onAfterEditExit, cardId]);
 
   /** 把组件插进文档：body / height / fields 全文进 attrs = 插入即快照（见 CompBlockNode）。 */
-  const insertCompBlock = useCallback((pos: number, comp: CanvasComponent, data: Record<string, string>) => {
+  const insertCompBlock = useCallback((pos: number, comp: CanvasComponent, data: JsonObject) => {
     if (!editor) return;
     editor.chain().focus().insertContentAt(pos, {
       type: COMP_BLOCK_NAME,
@@ -487,15 +494,14 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
   const handleBodyPointerUp = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
     const start = pressPointRef.current;
     pressPointRef.current = null;
-    // 只读卡（大纲投影）没有编辑态：正文照旧可划选、可点引用与出处，就是进不去
-    if (editing || readOnly || !start) return;
+    if (editing || !start) return;
     const refEl = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-card-ref]');
     if (refEl && !refEl.classList.contains('card-ref-dangling')) return;
     if (Math.abs(e.clientX - start.x) > CLICK_SLOP || Math.abs(e.clientY - start.y) > CLICK_SLOP) return;
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed) return;
     setEditing(true);
-  }, [editing, readOnly]);
+  }, [editing]);
 
   // 悬停浮条的三个计时器动作：出（300ms）、收（200ms）、留住（指针从文字挪进浮条的路上）
   const cancelTipShow = useCallback(() => {
@@ -712,7 +718,7 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
   return (
     <div
       ref={rootRef}
-      className={`writing-card group nokey${editing ? ' writing-card-editing' : ''}${collapsed ? ' writing-card-collapsed' : ''}${popup ? ' writing-card-popup nodrag' : ''}${flashing ? ' writing-card-flash' : ''}${readOnly ? ' writing-card-readonly' : ''}`}
+      className={`writing-card group nokey${editing ? ' writing-card-editing' : ''}${collapsed ? ' writing-card-collapsed' : ''}${popup ? ' writing-card-popup nodrag' : ''}${flashing ? ' writing-card-flash' : ''}`}
       style={{ width: WRITING_CARD_WIDTH, height: collapsed ? WRITING_CARD_TITLE_HEIGHT : WRITING_CARD_HEIGHT }}
       data-testid="writing-card"
       {...(popup ? { 'data-card-popup': '' } : {})}
@@ -759,8 +765,8 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
         ) : (
           <div
             className="writing-card-title"
-            onDoubleClick={() => { if (!readOnly) setTitleEditing(true); }}
-            title={readOnly ? '这张卡由大纲生成，改内容请让 agent 改大纲' : '双击改标题'}
+            onDoubleClick={() => setTitleEditing(true)}
+            title="双击改标题"
           >
             {title || <span className="writing-card-title-empty">未命名卡片</span>}
           </div>
@@ -788,6 +794,13 @@ function WritingCardNodeInner({ data }: NodeProps<WritingCardRFNode>) {
           </>
         ) : (
           <>
+            {data.presentationLocks && data.onPresentationLockChange && (
+              <PresentationLockMenu
+                {...data.presentationLocks}
+                onChange={(aspect, expected, locked) =>
+                  data.onPresentationLockChange?.(cardId, aspect, expected, locked)}
+              />
+            )}
             {data.collapsible && data.onRequestCollapse && (
               <button
                 type="button"

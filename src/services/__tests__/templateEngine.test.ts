@@ -33,22 +33,21 @@ describe('模板求值', () => {
     const timeline = evaluateTemplate(sample('timeline').source).manifest;
     expect(timeline.name).toBe('时间轴');
     expect(timeline.slotModel).toBe('list');
-    expect(timeline.initialSlots).toHaveLength(4);
-    expect(timeline.hasChrome).toBe(true);
-    expect(timeline.hasSecondary).toBe(true);
+    expect(timeline.initialSlots).toHaveLength(2);
+    expect(timeline.initialSlots[0].data).toEqual({ time_value: '2024', time_label: '2024' });
+    expect(timeline.hasChrome).toBe(false);
+    expect(timeline.hasSecondary).toBe(false);
     expect(timeline.hasReveal).toBe(false);
-    expect(defaultParams(timeline).zigzag).toBe(true);
+    expect(defaultParams(timeline).direction).toBe('horizontal');
 
     const tree = evaluateTemplate(sample('tree').source).manifest;
     expect(tree.slotModel).toBe('tree');
     expect(tree.hasReveal).toBe(true);
-    expect(tree.initialSlots[0].children).toHaveLength(3);
+    expect(tree.initialSlots[0].children).toHaveLength(2);
 
     const grid = evaluateTemplate(sample('grid').source).manifest;
-    expect(grid.slotModel).toBe('grid');
-    expect(grid.initialSlots.map(s => s.cell)).toEqual([
-      { row: 0, col: 0 }, { row: 0, col: 1 }, { row: 1, col: 0 }, { row: 1, col: 1 },
-    ]);
+    expect(grid.slotModel).toBe('list');
+    expect(grid.initialSlots).toHaveLength(3);
   });
 
   it('AC-坏代码：语法错 / 缺 layout / slotModel 不认，都抛中文错', () => {
@@ -68,10 +67,11 @@ describe('槽位拍平', () => {
   const module = evaluateTemplate(sample('tree').source);
 
   it('AC-拍平：depth / parentId / order 正确，折叠的子树整棵不下发', () => {
-    const raw = seedSlots(module.manifest.initialSlots, counter('s'));
+    const raw = seedSlots([{
+      id: '', label: '根', children: [{ id: '', label: '子', children: [{ id: '', label: '孙' }] }, { id: '', label: '子二' }],
+    }], counter('s'));
     const full = flattenSlots(raw, 'tree', module);
-    // 1 根 + 3 章 + 6 叶
-    expect(full).toHaveLength(10);
+    expect(full).toHaveLength(4);
     expect(full[0]).toMatchObject({ depth: 0, parentId: null, index: 0, order: 0, hasChildren: true });
     expect(full[1]).toMatchObject({ depth: 1, parentId: full[0].id, index: 0 });
     expect(full[2]).toMatchObject({ depth: 2, parentId: full[1].id, hasChildren: false });
@@ -80,13 +80,15 @@ describe('槽位拍平', () => {
     expect(full[0].reveal).toBe('full');
 
     const folded = flattenSlots(slotOps.toggleCollapse(raw, full[1].id), 'tree', module);
-    expect(folded).toHaveLength(8);
+    expect(folded).toHaveLength(3);
     expect(folded.map(s => s.id)).not.toContain(full[2].id);
     expect(folded.find(s => s.id === full[1].id)).toMatchObject({ collapsed: true, hasChildren: true });
   });
 
   it('AC-拍平：槽里有卡时带上 hasCard 与卡片标题，用户手动 reveal 压过模板默认', () => {
-    let raw = seedSlots(module.manifest.initialSlots, counter('s'));
+    let raw = seedSlots([{
+      id: '', label: '根', children: [{ id: '', label: '子', children: [{ id: '', label: '孙' }] }],
+    }], counter('s'));
     const leafId = flattenSlots(raw, 'tree', module)[2].id;
     raw = slotOps.setCard(raw, leafId, 'card-9');
     raw = slotOps.setReveal(raw, leafId, 'dot');
@@ -101,6 +103,21 @@ describe('槽位拍平', () => {
     const flat = flattenSlots(raw, 'list', list);
     expect(flat).toHaveLength(1);
     expect(flat[0]).toMatchObject({ depth: 0, hasChildren: false });
+  });
+
+  it('AC-槽位数据：嵌套 JSON 经种子、拍平和克隆后保留，不与原值共享引用', () => {
+    const list = evaluateTemplate(sample('timeline').source);
+    const seeded = seedSlots([{
+      id: '',
+      label: '节点',
+      data: { point: { x: 0.25, y: 0.75 }, tags: ['a', 'b'] },
+    }], counter('s'));
+    const flat = flattenSlots(seeded, 'list', list);
+    expect(flat[0].data).toEqual({ point: { x: 0.25, y: 0.75 }, tags: ['a', 'b'] });
+
+    const changed = slotOps.setData(seeded, seeded[0].id, { point: { x: 1, y: 0 } });
+    expect(changed[0].data).toEqual({ point: { x: 1, y: 0 } });
+    expect(seeded[0].data).toEqual({ point: { x: 0.25, y: 0.75 }, tags: ['a', 'b'] });
   });
 });
 
@@ -178,19 +195,18 @@ describe('皮肤文档', () => {
 describe('整段渲染', () => {
   it('AC-总入口：不给槽位就用 initialSlots 现搭一套，皮肤文档带上外衣与图例', () => {
     const res = renderTemplate(sample('timeline').source, { tokens: { '--canvas-accent': '#3457d5' } });
-    expect(res.flat).toHaveLength(4);
-    expect(res.placements).toHaveLength(4);
+    expect(res.flat).toHaveLength(2);
+    expect(res.placements).toHaveLength(2);
     expect(res.skinDoc).toContain('--canvas-accent:#3457d5;');
-    expect(res.skinDoc).toContain('tpl-chrome');
-    expect(res.skinDoc).toContain('tpl-secondary');
+    expect(res.skinDoc).toContain('<svg');
     expect(res.size.w).toBeGreaterThan(0);
   });
 
-  it('AC-参数：传进来的参数压过声明里的默认值', () => {
-    const flat = (spacing: number) => renderTemplate(sample('timeline').source, { params: { spacing, zigzag: false } });
-    const tight = flat(200);
-    const loose = flat(800);
-    expect(loose.placements[3].y - loose.placements[0].y).toBeGreaterThan(tight.placements[3].y - tight.placements[0].y);
+  it('AC-参数：传进来的方向压过声明里的默认值', () => {
+    const horizontal = renderTemplate(sample('timeline').source, { params: { direction: 'horizontal' } });
+    const vertical = renderTemplate(sample('timeline').source, { params: { direction: 'vertical' } });
+    expect(horizontal.placements[1].y).toBe(horizontal.placements[0].y);
+    expect(vertical.placements[1].y).toBeGreaterThan(vertical.placements[0].y);
   });
 });
 
@@ -237,7 +253,15 @@ describe('槽位操作', () => {
   });
 
   it('AC-grid：加一行 / 加一列后，新格子都有槽位盖住', () => {
-    const module = evaluateTemplate(sample('grid').source);
+    const module = evaluateTemplate(`({
+      name: '测试格子', slotModel: 'grid',
+      initialSlots: [
+        { cell: { row: 0, col: 0 } }, { cell: { row: 0, col: 1 } },
+        { cell: { row: 1, col: 0 } }, { cell: { row: 1, col: 1 } }
+      ],
+      layout: function (slots, p, region) { return { placements: slots.map(function (s) { return { slotId: s.id, x: s.cell.col * region.cardW, y: s.cell.row * region.cardH, w: region.cardW, h: region.cardH }; }) }; },
+      skin: function () { return ''; }
+    })`);
     const raw = seedSlots(module.manifest.initialSlots, counter('s'));
 
     const rowAdded = slotOps.addRow(raw, 2, 2, counter('r'));

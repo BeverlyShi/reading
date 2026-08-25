@@ -27,6 +27,13 @@ import type { CardDoc } from '../src/services/canvas/cardDocs';
 import type { CanvasScope } from '../src/services/canvas/types';
 import type { NormalizedSearchResult } from '../src/services/agentV2/protocol';
 import type { ChatImportOutcome } from '../src/services/chatImportService';
+import {
+  PRESENTATION_SCHEMA_VERSION,
+  buildCanvasPresentationState,
+  buildPresentationCatalog,
+  type PresentationApplyResult,
+  type PresentOutlineRequest,
+} from '@reading/core/presentation';
 
 function book(patch: Partial<Book> = {}): Book {
   return {
@@ -126,8 +133,27 @@ function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
     loadCardDocs: vi.fn().mockResolvedValue([]),
     findBookBySourceUrl: vi.fn().mockResolvedValue(null),
     readOutline: vi.fn().mockResolvedValue({ snapshot: emptyOutline, latestVersion: null }),
+    inspectCanvasPresentation: vi.fn().mockImplementation(async (topicId: string) => ({
+      schema_version: PRESENTATION_SCHEMA_VERSION,
+      topic_id: topicId,
+      outline_version: 1,
+      catalog: buildPresentationCatalog(),
+      state: buildCanvasPresentationState({
+        topic_id: topicId, outline_version: 1, presentation_version: null, is_empty: true,
+        regions: [], cards: [], blocks: [],
+        unmanaged_summary: { free_regions: 0, free_cards: 0, user_blocks: 0 },
+      }),
+    })),
     writeOutline: vi.fn().mockResolvedValue({ seq: 1, snapshot: emptyOutline }),
-    projectOutline: vi.fn().mockResolvedValue(undefined),
+    applyOutlinePresentation: vi.fn().mockImplementation(async (request: PresentOutlineRequest) => ({
+      schema_version: PRESENTATION_SCHEMA_VERSION,
+      plan_id: request.plan.plan_id,
+      topic_id: request.topic_id,
+      outline_version: request.plan.outline_version,
+      presentation_version: null,
+      status: 'needs_decision',
+      conflicts: [], created: [], updated: [], preserved: [], removed: [], skipped: [], warnings: [],
+    } satisfies PresentationApplyResult)),
     importToBookshelf: vi.fn().mockResolvedValue([importOutcome()]),
     reportResult: vi.fn(async (reply: McpToolReply) => { reported.push(reply); }),
     ...patch,
@@ -352,7 +378,7 @@ describe('import_article', () => {
   });
 });
 
-describe('read_outline / revise_outline · 分发冒烟', () => {
+describe('outline / presentation · 分发冒烟', () => {
   it('read_outline 按 topic_id 取大纲，主题名从 topics 来', async () => {
     const readOutline = vi.fn().mockResolvedValue({ snapshot: emptyOutline, latestVersion: null });
     const result = await executeMcpTool('read_outline', { topic_id: 't1' }, deps({ readOutline })) as {
@@ -366,19 +392,18 @@ describe('read_outline / revise_outline · 分发冒烟', () => {
     expect(result.note).toContain('revise_outline');
   });
 
-  it('revise_outline 写完调投影钩子，出参带版本号', async () => {
+  it('revise_outline 只写大纲，出参指向显式呈现工具', async () => {
     const writeOutline = vi.fn().mockResolvedValue({ seq: 4, snapshot: emptyOutline });
-    const projectOutline = vi.fn().mockResolvedValue(undefined);
     const ops = [{ op: 'add', parent_id: null, text: '衰退的成因' }];
     const result = await executeMcpTool(
       'revise_outline',
       { topic_id: 't1', note: '起个头', ops },
-      deps({ writeOutline, projectOutline }),
-    ) as { version: number; applied_ops: number };
+      deps({ writeOutline }),
+    ) as { version: number; applied_ops: number; confirmation: string };
 
     expect(writeOutline).toHaveBeenCalledWith('t1', ops, '起个头');
-    expect(projectOutline).toHaveBeenCalledWith('t1');
     expect(result).toMatchObject({ version: 4, applied_ops: 1 });
+    expect(result.confirmation).toContain('present_outline');
   });
 
   it('缺 note / ops 非法 → 报错且不写库', async () => {
@@ -388,6 +413,39 @@ describe('read_outline / revise_outline · 分发冒烟', () => {
     await expect(executeMcpTool('revise_outline', { topic_id: 't1', note: 'x', ops: [] }, d))
       .rejects.toThrow(/非空/);
     expect(writeOutline).not.toHaveBeenCalled();
+  });
+
+  it('inspect_canvas_presentation 走 app 状态端口，present_outline 的 needs_decision 正常透传', async () => {
+    const readOutline = vi.fn().mockResolvedValue({
+      snapshot: {
+        nodes: [{ id: 'issue1', topicId: 't1', parentId: null, kind: 'issue', position: 0, text: '议题' }],
+        links: [],
+      },
+      latestVersion: { seq: 1, note: '创建', author: 'agent', createdAt: 1 },
+    });
+    const inspect = vi.fn().mockImplementation(deps().inspectCanvasPresentation);
+    const inspected = await executeMcpTool(
+      'inspect_canvas_presentation', { topic_id: 't1' }, deps({ readOutline, inspectCanvasPresentation: inspect }),
+    ) as { state: { is_empty: boolean } };
+    expect(inspect).toHaveBeenCalledWith('t1');
+    expect(inspected.state.is_empty).toBe(true);
+
+    const request: PresentOutlineRequest = {
+      schema_version: 1,
+      topic_id: 't1',
+      note: '首次呈现',
+      plan: {
+        schema_version: 1, plan_id: 'plan1', topic_id: 't1', outline_version: 1,
+        base_presentation_version: null, catalog_version: 1, issues: [],
+      },
+      policy: { preauthorized_overwrites: [], conflict_resolutions: [] },
+    };
+    const apply = vi.fn().mockImplementation(deps().applyOutlinePresentation);
+    const result = await executeMcpTool('present_outline', request, deps({ applyOutlinePresentation: apply })) as {
+      status: string;
+    };
+    expect(apply).toHaveBeenCalledWith(request);
+    expect(result.status).toBe('needs_decision');
   });
 });
 

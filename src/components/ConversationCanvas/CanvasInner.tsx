@@ -37,12 +37,19 @@ import { useCanvasRegionStore } from '@/stores/canvasRegionStore';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { useCitationJumpStore } from '@/stores/citationJumpStore';
 import { scopeKey, type CanvasScope } from '@/services/canvasService';
-import { listOutlineCardIds } from '@/services/outline/outlineCards';
 import { resolveSourceCitation } from '@/services/outline/sourceJump';
 import { collectSlotCards, slotOps, type Reveal } from '@/services/canvas/templateEngine';
 import { gcOrphanCardMedia } from '@/services/canvas/cardMedia';
 import { buildRefIndex, deriveRefEdges, findOrphanCollapsed } from '@/services/canvas/cardRefs';
 import { canUndoDelete, clearDeleteUndo, deleteSelection, undoLastDelete } from '@/services/canvas/batchDelete';
+import {
+  loadPresentationLocks,
+  setPresentationLock,
+  subscribePresentationChanged,
+  type PresentationEntityLocks,
+  type PresentationLockAspect,
+  type PresentationLockEntityType,
+} from '@/services/presentation/locks';
 import {
   classifyDrop, hitEmptySlot, sameSlotHit, type DropRegionBox, type SlotHit,
 } from '@/services/canvas/slotDrop';
@@ -68,6 +75,7 @@ import type { ConversationCanvasProps } from './types';
 
 const FIT_VIEW_OPTIONS = { padding: 0.2 };
 const PRO_OPTIONS = { hideAttribution: true };
+const NO_PRESENTATION_LOCKS = new Map<string, PresentationEntityLocks>();
 /** 弹出卡与源卡之间留的缝：够看出是两张卡，又还连得起来 */
 const POPUP_GAP = 24;
 
@@ -77,8 +85,6 @@ function cardSizeOf(reveal: Reveal): { w: number; h: number } {
   return { w: WRITING_CARD_WIDTH, h: reveal === 'title' ? WRITING_CARD_TITLE_HEIGHT : WRITING_CARD_HEIGHT };
 }
 
-/** 空集常量：没有大纲投影卡时不必每帧造一个新 Set（它进 rfNodes 的依赖）。 */
-const NO_OUTLINE_CARDS: ReadonlySet<string> = new Set<string>();
 /** 同上，没选中任何东西时复用同一个空集。 */
 const NO_SELECTION: ReadonlySet<string> = new Set<string>();
 /** 框选模式下的平移手势：左键让位给画框，中键 / 右键仍可平移（空格键平移是 RF 自带的）。 */
@@ -145,6 +151,59 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(NO_SELECTION);
   // 标题条「编辑代码」打开的模板库面板（编辑区域模式），面板开关归画布持有
   const [editRegionId, setEditRegionId] = useState<string | null>(null);
+  const [presentationLockState, setPresentationLockState] = useState<{
+    scopeKey: string | null;
+    values: Map<string, PresentationEntityLocks>;
+  }>({ scopeKey: null, values: NO_PRESENTATION_LOCKS });
+  const lockLoadSeq = useRef(0);
+  const currentScopeKey = scopeKey(scope);
+  const presentationLocks = presentationLockState.scopeKey === currentScopeKey
+    ? presentationLockState.values : NO_PRESENTATION_LOCKS;
+
+  const reloadPresentationLocks = useCallback(async () => {
+    const seq = ++lockLoadSeq.current;
+    if (scope.kind !== 'project') {
+      setPresentationLockState({ scopeKey: scopeKey(scope), values: NO_PRESENTATION_LOCKS });
+      return;
+    }
+    const rows = await loadPresentationLocks(scope);
+    if (seq !== lockLoadSeq.current) return;
+    setPresentationLockState({
+      scopeKey: scopeKey(scope),
+      values: new Map(rows.map(row => [`${row.entityType}:${row.entityId}`, row])),
+    });
+  }, [scope]);
+
+  useEffect(() => {
+    setPresentationLockState({ scopeKey: null, values: NO_PRESENTATION_LOCKS });
+    void reloadPresentationLocks().catch(() => {
+      if (scope.kind === 'project') toast.error('读取 AI 呈现锁失败');
+    });
+    const unsubscribe = subscribePresentationChanged(detail => {
+      if (scope.kind === 'project' && detail.projectId === scope.id) {
+        void reloadPresentationLocks().catch(() => toast.error('刷新 AI 呈现锁失败'));
+      }
+    });
+    return () => {
+      lockLoadSeq.current += 1;
+      unsubscribe();
+    };
+  }, [scope, reloadPresentationLocks]);
+
+  const handlePresentationLockChange = useCallback(async (
+    entityType: PresentationLockEntityType,
+    entityId: string,
+    aspect: PresentationLockAspect,
+    expected: boolean,
+    locked: boolean,
+  ) => {
+    try {
+      await setPresentationLock({ scope, entityType, entityId, aspect, expectedLocked: expected, locked });
+    } catch {
+      await reloadPresentationLocks().catch(() => undefined);
+      toast.error('锁状态已变化，请重试');
+    }
+  }, [scope, reloadPresentationLocks]);
 
   // 容器同时给两处用：拖动标记类走 ref，ResizeObserver 走 state（空画布→建第一张卡时
   // 容器才挂上，必须让观察者重新接一次）。
@@ -260,20 +319,6 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
     if (!region) return;
     void setSlots(region.id, slotOps.setReveal(region.slots, spot.slotId, reveal));
   }, [setSlots]);
-
-  // ── 大纲投影（提炼到画布 · 批 3）──────────────────────────────────────────────
-  // 哪些卡是大纲投出来的（只读）：判据在 outline_nodes 的映射列，画布按范围反查一次。
-  // 张数一变就重查——投影加卡 / 删卡都会改张数，而只改正文不影响这份名单。
-  const [outlineCardIds, setOutlineCardIds] = useState<ReadonlySet<string>>(NO_OUTLINE_CARDS);
-  useEffect(() => {
-    let alive = true;
-    void listOutlineCardIds(scope)
-      .then(ids => {
-        if (alive) setOutlineCardIds(prev => (sameIdSet(prev, ids) ? prev : ids));
-      })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [scope, cards.length]);
 
   /**
    * 点了一条材料的出处：翻成一条 Citation 走对话那条现成链路（打开原书 + 跳到那一句并高亮）。
@@ -464,11 +509,14 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
     // 区域父节点。data 里只放 regionId：区域的事实源在 store，节点对象只是个壳。
     const nextRegions = new Map<string, Node>();
     const regionNodes = regions.map(region => {
+      const locks = presentationLocks.get(`region:${region.id}`);
       const box = regionBoxSize(region.render?.size, !!region.render?.manifest.hasSecondary);
       const hit = regionNodeCacheRef.current.get(region.id);
       const style = hit?.style as { width?: number; height?: number } | undefined;
       if (hit && hit.position.x === region.x && hit.position.y === region.y
-        && style?.width === box.w && style?.height === box.h) {
+        && style?.width === box.w && style?.height === box.h
+        && (hit.data as import('./LayoutRegionNode').LayoutRegionNodeData).presentationLocks?.layout === locks?.layout
+        && (hit.data as import('./LayoutRegionNode').LayoutRegionNodeData).presentationLocks?.presentation === locks?.presentation) {
         nextRegions.set(region.id, hit);
         return hit;
       }
@@ -482,6 +530,12 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
           regionId: region.id,
           onRequestDelete: handleRequestDeleteRegion,
           onEditCode: handleEditRegionCode,
+          ...(locks ? {
+            presentationLocks: { layout: locks.layout, presentation: locks.presentation },
+            onPresentationLockChange: (
+              id: string, aspect: PresentationLockAspect, expected: boolean, locked: boolean,
+            ) => handlePresentationLockChange('region', id, aspect, expected, locked),
+          } : {}),
         },
         // 可被框选（点 / 拖不会选中，见 onNodesChange 那道闸）
         selectable: true,
@@ -502,6 +556,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
     // 收起的卡（collapsed）没有节点——它只能从引用处弹出来。
     const nextCards = new Map<string, Node>();
     const cardNodes = cards.filter(card => !card.collapsed).map(card => {
+      const locks = presentationLocks.get(`card:${card.id}`);
       const spot = slotCards.get(card.id);
       const reveal: Reveal = spot?.reveal ?? 'full';
       const parentId = spot ? `region:${spot.regionId}` : undefined;
@@ -511,14 +566,12 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
       // 有别的卡引用它才给「收起」入口：没有入引用，收起了就再也点不开
       const sources = refIndex.get(card.id);
       const collapsible = !!sources && [...sources].some(id => id !== card.id);
-      // 大纲投影卡只读：内容归大纲管，编辑入口在 agent 那边（见 outlineCards）
-      const readOnly = outlineCardIds.has(card.id);
-
       const hit = cardNodeCacheRef.current.get(card.id);
       if (hit && hit.position.x === x && hit.position.y === y && hit.parentId === parentId
         && (hit.data as WritingCardNodeData).reveal === (spot ? reveal : undefined)
         && (hit.data as WritingCardNodeData).collapsible === collapsible
-        && !!(hit.data as WritingCardNodeData).readOnly === readOnly) {
+        && (hit.data as WritingCardNodeData).presentationLocks?.layout === locks?.layout
+        && (hit.data as WritingCardNodeData).presentationLocks?.presentation === locks?.presentation) {
         nextCards.set(card.id, hit);
         return hit;
       }
@@ -539,7 +592,12 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
           onAfterEditExit: handleAfterEditExit,
           collapsible,
           onRequestCollapse: handleRequestCollapse,
-          ...(readOnly ? { readOnly: true } : {}),
+          ...(locks ? {
+            presentationLocks: { layout: locks.layout, presentation: locks.presentation },
+            onPresentationLockChange: (
+              id: string, aspect: PresentationLockAspect, expected: boolean, locked: boolean,
+            ) => handlePresentationLockChange('card', id, aspect, expected, locked),
+          } : {}),
           ...(spot
             ? { reveal, inSlot: true, onRequestReveal: handleRequestReveal, onHoverChange: handleCardHover }
             : {}),
@@ -612,11 +670,11 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
       ...(popupNode ? [popupNode] : []),
     ];
   }, [
-    cards, regions, slotCards, refIndex, refPopup, popupSpot, outlineCardIds,
+    cards, regions, slotCards, refIndex, refPopup, popupSpot,
     handleRequestDeleteCard, handleRequestDeleteRegion, handleRequestReveal,
     handleEditRegionCode, handleCardHover, handleRefClick, handleRequestCollapse,
     handleUnlinkRef, handleAfterEditExit, handleSourceRefClick, handlePopupPin,
-    popRefPopup, closeRefPopup,
+    popRefPopup, closeRefPopup, presentationLocks, handlePresentationLockChange,
   ]);
 
   // 引用连线：从卡片正文里的 mark 现算，两端都在画布上才画（收起卡没有节点）。

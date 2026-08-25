@@ -46,8 +46,8 @@ describe('模板入库', () => {
   it('AC-入库：名字与槽位模型拆成列，代码原文留底', async () => {
     const tpl = await addTemplate(GRID);
 
-    expect(tpl.name).toBe('四象限');
-    expect(tpl.slotModel).toBe('grid');
+    expect(tpl.name).toBe('通用网格');
+    expect(tpl.slotModel).toBe('list');
     expect(tpl.source).toBe(GRID);
 
     const [row] = await listTemplates();

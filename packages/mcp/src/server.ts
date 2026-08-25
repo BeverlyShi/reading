@@ -3,8 +3,8 @@
  *
  * 与被它取代的薄桥（mcpb-bridge）的根本差别：**工具在本进程里执行**，直接开用户的
  * SQLite 库（WAL，与 app 同时开着也安全），app 关着照样能逛书库、检索、读上下文与摘录、
- * 读大纲。只有两件写工具仍需 app 在跑：import_article 要抓正文、AI 归类、建索引；
- * revise_outline 写完要当帧重渲画布，两条编排都在 app 内（见 appBridge.ts）。
+ * 读大纲和检查画布。三件写工具仍需 app 在跑：import_article、revise_outline 与
+ * present_outline 的写入编排都在 app 内（见 appBridge.ts）。
  *
  * 两条纪律照抄薄桥：
  *  1. **stdout 只属于 MCP 协议**，任何日志一律走 stderr，否则会把协议流搅坏；
@@ -21,6 +21,7 @@ import { createNodeToolDeps } from '@reading/core/node';
 import {
   TOOLS,
   browseLibrary,
+  inspectCanvasPresentation,
   readExcerpts,
   readOutline,
   readSourceContext,
@@ -49,9 +50,11 @@ async function execute(tool: string, args: Record<string, unknown>): Promise<unk
     case 'read_source_context': return readSourceContext(args, deps);
     case 'read_excerpts': return readExcerpts(args, deps);
     case 'read_outline': return readOutline(args, deps);
-    // 两件写工具：转发给在跑的 app，没开就如实说（见 appBridge.ts）
+    case 'inspect_canvas_presentation': return inspectCanvasPresentation(args, deps);
+    // 三件写工具：转发给在跑的 app，没开就如实说（见 appBridge.ts）
     case 'import_article': return callApp(tool, args);
     case 'revise_outline': return callApp(tool, args);
+    case 'present_outline': return callApp(tool, args);
     default:
       throw new Error(`未知工具「${tool}」，可用工具：${MCP_TOOLS.join(' / ')}。`);
   }

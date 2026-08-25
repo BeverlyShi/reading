@@ -16,3 +16,5 @@ export { readSourceContext } from './readSourceContext.js';
 export { readExcerpts, resolveBookProject, docPlainText } from './readExcerpts.js';
 export { readOutline, countOutline } from './readOutline.js';
 export { reviseOutline } from './reviseOutline.js';
+export { inspectCanvasPresentation } from './inspectCanvasPresentation.js';
+export { presentOutline } from './presentOutline.js';

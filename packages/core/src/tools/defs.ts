@@ -12,22 +12,26 @@
  * 删除），它的副本由 `pnpm gen:mcp-defs` 从本文件派生，由 tests/mcpToolDefs.test.ts 钉死两边一致。
  */
 
-/**
- * JSON Schema 的极简子集：工具入参绝大多数只用得上对象 + 字符串/数字/布尔/字符串数组。
- * 例外只有大纲原语（revise_outline 的 ops）——那是「对象数组 + 八选一」，items 里直接挂
- * 原始 JSON Schema，不为一处特例把整个子集类型化。
- */
-export interface McpToolProperty {
-  /** 省略 = 不限类型（可为 null 的字段这么写，比 type: ['string','null'] 兼容性好） */
-  type?: 'string' | 'number' | 'boolean' | 'array' | 'object';
-  description: string;
-  items?: Record<string, unknown>;
+import { PRESENT_OUTLINE_REQUEST_SCHEMA } from '../presentation/schemas.js';
+
+/** MCP 工具会暴露完整的嵌套对象、联合类型和约束，因此 Schema 必须递归表达。 */
+export interface McpJsonSchema {
+  type?: string | string[];
+  description?: string;
+  properties?: Record<string, McpJsonSchema>;
+  items?: McpJsonSchema;
+  required?: string[];
+  oneOf?: McpJsonSchema[];
+  anyOf?: McpJsonSchema[];
+  allOf?: McpJsonSchema[];
+  enum?: unknown[];
+  const?: unknown;
+  [key: string]: unknown;
 }
 
-export interface McpToolSchema {
+export interface McpToolSchema extends McpJsonSchema {
   type: 'object';
-  properties: Record<string, McpToolProperty>;
-  required?: string[];
+  properties: Record<string, McpJsonSchema>;
 }
 
 export interface McpToolDef {
@@ -77,7 +81,7 @@ const OUTLINE_OP_SCHEMA: Record<string, unknown> = {
             '议题短语 / 观点一句话 / 材料正文。材料只总结可见对话中已经展开的解释；'
             + '不要写成「【机制】+ 原文引用」「【后果】+ 原文引用」「出处：+ 引用」等引用拼贴',
         },
-        attrs: { type: 'object', description: '投影属性（议题的 template 在这里）' },
+        attrs: { type: 'object', description: '节点的语义扩展属性；不要在这里选择画布模板' },
         source: {
           type: 'object',
           description:
@@ -100,7 +104,7 @@ const OUTLINE_OP_SCHEMA: Record<string, unknown> = {
       {
         node_id: NODE_REF,
         text: { type: 'string', description: '改写后的文本' },
-        attrs: { type: 'object', description: '投影属性，与原有的浅合并' },
+        attrs: { type: 'object', description: '节点的语义扩展属性，与原有值浅合并' },
       },
       ['node_id'],
     ),
@@ -157,12 +161,12 @@ const OUTLINE_OP_SCHEMA: Record<string, unknown> = {
 };
 
 /**
- * 对外七件工具：五件只读（无头侧本地执行），import_article 与 revise_outline
+ * 对外九件工具：六件只读（无头侧本地执行），import_article、revise_outline 与 present_outline
  * **会真实写入用户的数据**（无头侧转发给在跑的 app，见 packages/mcp）。
  *
  * 顺序即用法顺序：browse_library 找到书 / 主题 → search_library 在正文里检索 →
  * read_source_context 读命中处的上下文 → read_excerpts 读用户自己写的卡片；
- * 找到料之后 read_outline 看这个主题整理到哪儿了 → revise_outline 把这一轮想清楚的东西砌进去。
+ * 找到料之后 read_outline 看现状 → revise_outline 修订语义 → inspect/present 显式更新画布。
  */
 export const TOOLS: McpToolDef[] = [
   {
@@ -340,7 +344,7 @@ browse_library 确认书 / 主题 → search_library 检索拿到 \`chunk_id\` �
 
 **大纲是什么**
 
-一个主题最多一份大纲，是这个主题的关键性总结；画布上的分区与卡片只是它的投影，由 app 自动渲染，不需要你摆位置。三层定死，宁浅勿深：
+一个主题最多一份大纲，是这个主题的关键性总结；画布呈现是独立的视觉状态，需要通过 inspect_canvas_presentation 与 present_outline 显式规划和更新。三层定死，宁浅勿深：
 
 - 一级 **议题**（issue）：简短精悍的短语或者句子，是对内容的关键性概括或总结。
 - 二级 **观点**（claim）：仅次于议题的总结性内容，是一个完整的句子，是对一部分内容的概括——**一句话说完（30 字上下，一行能读完）**。观点和观点之间要有区分性；如果一句话已经完整表达了讨论内容，下面可以没有材料。
@@ -362,7 +366,7 @@ browse_library 确认书 / 主题 → search_library 检索拿到 \`chunk_id\` �
 - \`version\` —— 最新版本：\`seq\`（版本号）、\`note\`（那一版的人话说明）、\`author\`（\`agent\` = 你改的 / \`user\` = 用户改的 / \`rollback\` = 一次回滚）。
 - \`counts\` —— 议题 / 观点 / 材料 / 链接各有多少，一眼看出这份大纲的规模。
 - \`outline\` —— 嵌套的三层结构。**每个节点都带 \`node_id\`**：修订时引用节点靠的就是它，原样抄给 revise_outline，不要自己编。
-  - 议题：\`node_id\` / \`text\` / \`attrs\`（投影属性，其中 \`attrs.template\` 是这个议题在画布上用哪个模板）/ \`claims\`。
+  - 议题：\`node_id\` / \`text\` / \`attrs\` / \`claims\`。
   - 观点：\`node_id\` / \`text\` / \`attrs\` / \`materials\`。
   - 材料：\`node_id\` / \`text\`（对观点的具体展开）/ \`source_label\`（可为空的人话出处）/ \`source_chunk_id\`（有它说明这条材料锚在库内原文上，用户点得回原文）。
 - \`links\` —— 观点之间的链接，每条带两端的 \`a_node_id\` / \`b_node_id\`（附上两端文本便于阅读）、\`kind\`（\`conflict\` 冲突 / \`contrast\` 对比）与 \`note\`。
@@ -385,7 +389,7 @@ browse_library 拿到 \`topic_id\` → read_outline 看现状 → revise_outline
   },
   {
     name: 'revise_outline',
-    description: `修订一个主题的大纲：提交一串原语 + 一句人话说明 = 一个版本。**会真实写入用户的数据**，且直接生效（不做逐条预览确认，安全感来自版本历史与整版回滚）。写完 app 会把大纲重新投影到画布，渲染不是一件工具，不用再调别的东西。
+    description: `修订一个主题的语义大纲：提交一串原语 + 一句人话说明 = 一个版本。**会真实写入用户的数据**，且直接生效（不做逐条预览确认，安全感来自版本历史与整版回滚）。本工具不选择模板、不修改卡片正文，也不更新画布；需要呈现时继续调用 inspect_canvas_presentation 和 present_outline。
 
 **什么时候用**：从零创建大纲（read_outline 返回空大纲不是错误，第一批 ops 从往根下加议题开始，\`parent_id: null\`），以及把这轮讨论已经表达的内容对照现状增量沉淀时，调用该工具。改之前先 read_outline 看现状，把候选逐条对照现状再决定 ops。
 
@@ -437,25 +441,13 @@ browse_library 拿到 \`topic_id\` → read_outline 看现状 → revise_outline
 - 链接只有 \`conflict\`（冲突 / 反驳）和 \`contrast\`（对比 / 相关）两种，且只在观点之间。**没有「支持」链接**：材料挂在观点下面就是对它的展开。
 - 两个议题看着对立，是建模信号而不是链接需求：把它们重组成同一个议题下的两个对立观点（\`merge\` + \`move\`），别去连议题。
 
-**画布投影：选模板也走这件工具**
-
-一级议题 = 画布上的一个分区，观点 = 分区里的一张卡片，材料 = 卡片里的可选展开正文；有出处时再附出处行。用哪个模板由该议题的投影属性 \`attrs.template\` 决定：\`{op:'update', node_id:'on_…', attrs:{template:'timeline'}}\`。三个模板：
-
-- \`grid\` —— 网格，**缺省与兜底**。不消费任何属性，观点按顺序铺格子。看不出这组观点有什么共同维度时就用它，别硬凑。
-- \`timeline\` —— 时间轴。消费**观点**的 \`attrs.time\`：同一个时间的观点排成一条竖泳道，泳道按时间从左到右（两边都是数字就按数字比，否则按字符串比），**没写 time 的观点排在最右一道「未定时」**。这组观点讲的是「先后 / 演变」时用它，\`time\` 写成可比较的形式（\`'1776'\`、\`'2019-03'\`、\`'第三阶段'\`），同一批里保持同一种写法。
-- \`quadrant\` —— 四象限。消费**观点**的 \`attrs.x_value\` 与 \`attrs.y_value\`（两个数，随便什么量纲，投影时按这一批的最小 / 最大归一化摆位；纵轴朝上），以及**议题**的 \`attrs.axis_x\` / \`attrs.axis_y\` 两个轴名。**两个值缺一个就当没给，那条观点摆正中央**。这组观点能按两个维度铺开时才用它，轴名要写清楚（\`{op:'update', node_id:'议题', attrs:{template:'quadrant', axis_x:'成本', axis_y:'效果'}}\`）。
-
-模板要额外属性时，同样用 \`update\` 把属性补到对应节点的 \`attrs\` 上——**缺属性就补属性，不要为了省事换模板**；反过来，属性凑不齐、也没法诚实地估出来，就老实退回 \`grid\`，别编一个时间或坐标。属性与模板可以在同一批 ops 里一起给。
-
-分区的位置、卡片在槽里的偏移都是**用户的**：投影只补内容、不重排已经存在的分区，所以你反复修订同一份大纲不会把用户摆好的画布推倒重来。
-
 **返回**
 
 \`version\`（这次记下的版本号）、\`applied_ops\`（应用了几条）、\`note\`、\`counts\`（修订后议题 / 观点 / 材料 / 链接各有多少）和一句确认。失败时返回中文原因，此时一条都没落库。
 
 **和别的工具怎么衔接**
 
-read_outline 看现状 → revise_outline 提交这一轮可见讨论已经形成的内容。只有用户明确要求继续查证或补充依据时，才用 search_library / read_source_context；不要为了凑材料或 source 而检索，也不要把隐藏思考或工具结果中未展示给用户的内容沉淀进去。修订完想确认落成了什么样，再 read_outline 一次。`,
+read_outline 看现状 → revise_outline 提交这一轮可见讨论已经形成的内容。只有用户明确要求继续查证或补充依据时，才用 search_library / read_source_context；不要为了凑材料或 source 而检索，也不要把隐藏思考或工具结果中未展示给用户的内容沉淀进去。修订后如需刷新画布，重新 read_outline，再依次调用 inspect_canvas_presentation 和 present_outline。`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -481,16 +473,59 @@ read_outline 看现状 → revise_outline 提交这一轮可见讨论已经形�
       required: ['topic_id', 'note', 'ops'],
     },
   },
+  {
+    name: 'inspect_canvas_presentation',
+    description: `读取一个主题当前的画布呈现状态，以及 AI 此刻可以使用的模板、组件和卡片基础块能力。只读，不修改大纲或画布。
+
+**什么时候用**
+
+- 准备将已有大纲呈现到画布时。
+- revise_outline 成功后，需要更新已有画布时。
+- present_outline 提示大纲、Catalog 或画布版本已经变化时。
+
+调用前先用 read_outline 取得最新语义大纲。本工具返回 PresentationInspection，其中包含 outline_version、动态 PresentationCatalog 和 CanvasPresentationState。画布为空时 state.is_empty=true，这是正常结果；主题尚无项目时也只返回空状态，不创建项目。
+
+**什么时候不要用**
+
+- 读取议题、观点或材料正文时，用 read_outline。
+- 修改语义大纲时，用 revise_outline。
+- 写入画布时，用 present_outline。
+
+Catalog 只列当前真实可用的资产，不得猜测未返回的模板、组件、参数或数据字段。State 只给受管理对象的保护状态和用户自由内容数量，不返回自由内容全文。这里的风险信息用于预判，最终冲突以 present_outline 提交时的最新检查为准。`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        topic_id: {
+          type: 'string',
+          description: '主题 id，必填；原样抄自 browse_library 或 read_outline，不能传 book_id',
+        },
+      },
+      required: ['topic_id'],
+    },
+  },
+  {
+    name: 'present_outline',
+    description: `把一个确定版本的大纲可视化方案应用到主题画布。**会真实写入用户的数据**；写入前会校验大纲、Catalog 和画布版本，以及模板、槽位、组件数据和用户冲突。
+
+调用前必须依次取得最新 read_outline 与 inspect_canvas_presentation，并严格使用它们返回的版本和资产 id 生成完整 PresentationPlan。不要用本工具修改大纲、用户自由内容、已 detached 内容或绝对画布坐标。
+
+返回 status=applied 表示整份方案已原子写入；status=needs_decision 表示存在用户修改或锁定冲突，本次零写入，应向用户展示全部冲突并用原 plan_id 和完整裁定重试；status=rejected 表示方案或版本无效，本次同样零写入。needs_decision 与 rejected 都是可读取的正常结构结果，不是 MCP 运行错误。
+
+只有用户在当前指令中对精确 target_path 明确授权时才能传 preauthorized_overwrites；不得替用户选择 accept_ai，也不得把宽泛授权扩展到整张画布。`,
+    // 与运行时结构校验共用同一对象，不在工具层重写 PresentationPlan Schema。
+    inputSchema: PRESENT_OUTLINE_REQUEST_SCHEMA as McpToolSchema,
+  },
 ];
 
 /** 工具名清单（分发时的白名单与错误文案用） */
 export const MCP_TOOLS = TOOLS.map(tool => tool.name) as readonly string[];
 
-/** 五件只读工具：无头侧（app 关着）也能本地执行的那几件 */
+/** 六件只读工具：无头侧（app 关着）也能本地执行的那几件 */
 export const READONLY_MCP_TOOLS = [
   'browse_library',
   'search_library',
   'read_source_context',
   'read_excerpts',
   'read_outline',
+  'inspect_canvas_presentation',
 ] as const;

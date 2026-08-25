@@ -10,6 +10,7 @@
 import { describe, it, expect } from 'vitest';
 
 import { TOOLS, MCP_TOOLS, READONLY_MCP_TOOLS } from '@reading/core/tools';
+import { PRESENT_OUTLINE_REQUEST_SCHEMA } from '@reading/core/presentation';
 // @ts-expect-error mcpb-bridge 是纯 JS 包，没有类型声明（批 6 会随薄桥一起删）
 import { TOOLS as BRIDGE_TOOLS } from '../mcpb-bridge/bridge.js';
 
@@ -21,17 +22,34 @@ describe('MCP 工具定义', () => {
   it('工具名清单与只读子集与实现对得上', () => {
     expect(MCP_TOOLS).toEqual([
       'browse_library', 'search_library', 'read_source_context', 'read_excerpts', 'import_article',
-      'read_outline', 'revise_outline',
+      'read_outline', 'revise_outline', 'inspect_canvas_presentation', 'present_outline',
     ]);
     expect(READONLY_MCP_TOOLS).toEqual([
       'browse_library', 'search_library', 'read_source_context', 'read_excerpts', 'read_outline',
+      'inspect_canvas_presentation',
     ]);
   });
 
-  it('两件写入工具在描述里点明会写数据，否则模型会当成只读工具随手调', () => {
-    for (const name of ['import_article', 'revise_outline']) {
+  it('三件写入工具在描述里点明会写数据，否则模型会当成只读工具随手调', () => {
+    for (const name of ['import_article', 'revise_outline', 'present_outline']) {
       expect(TOOLS.find(tool => tool.name === name)!.description).toMatch(/写入/);
     }
+  });
+
+  it('present_outline 直接复用共同契约的完整递归 Schema', () => {
+    expect(TOOLS.find(tool => tool.name === 'present_outline')!.inputSchema)
+      .toBe(PRESENT_OUTLINE_REQUEST_SCHEMA);
+    const plan = TOOLS.find(tool => tool.name === 'present_outline')!.inputSchema.properties.plan;
+    expect(plan.properties?.issues.items?.properties?.claims.items?.properties?.blocks.items?.oneOf)
+      .toHaveLength(8);
+  });
+
+  it('revise_outline 只修订语义大纲，并指向显式检查与呈现', () => {
+    const description = TOOLS.find(tool => tool.name === 'revise_outline')!.description;
+    expect(description).toContain('不更新画布');
+    expect(description).toContain('inspect_canvas_presentation');
+    expect(description).toContain('present_outline');
+    expect(description).not.toContain('画布会按新的大纲自动重渲');
   });
 
   it('revise_outline 的 ops 给了八个原语的 oneOf，模型不用猜每条原语长什么样', () => {

@@ -1,6 +1,6 @@
 # 研究画布（ConversationCanvas）
 
-> **最后核实：2026-08-25（大纲材料改为普通展开段落；2026-08-23 老画布系统整体退役 + 布局模板落地）** ·
+> **最后核实：2026-08-25（显式大纲呈现、v91 元数据、七类模板与可编辑生成卡接线）** ·
 > 「岛 island → 簇 cluster
 > → 节点 node → 大纲 → 文章产出物」那一整套已从代码里整体删除：`canvasStore` 全组切片、提炼 /
 > 落位 / 关系 / 分岛 / 去重服务、结论卡 / 群岛 / 树形干支 / 大纲 rail / 产出物叠加层等组件、
@@ -15,20 +15,21 @@
 > 与之并行的是**卡片引用与关联卡**（`card-refs` 分支批 1-3）：卡片正文里能指向另一张卡，被引用的卡
 > 可以「收起」（v89 的 `collapsed` 列）只从引用处弹出，画布上第一次有了边——**从引用派生的只读
 > 连线**。方案全文见 `docs/卡片引用与关联卡-实施方案-20260823.md`。
-> 最新一批是**大纲投影**（`outline-v1` 分支）：主题大纲（v90 三表）成了唯一事实源，一级议题投成
-> 一块模板分区、二级观点投成槽里的一张**只读卡**、三级材料投成卡内的展开段落，写入口只有 agent 的
-> `revise_outline`。画布这一侧的口径见下方「大纲投影」，数据层 / MCP 两件工具 / 大纲页见
+> 最新一批是**大纲智能呈现**：主题大纲（v90 三表）管理语义，v91 三表记录画布呈现版本、托管绑定、
+> AI 基线与锁；`revise_outline` 只修订大纲，外部 Codex 经 inspect / present 显式呈现。生成卡可编辑，
+> 与用户修改重叠的更新以原子冲突裁定保护。画布侧口径见下方「大纲智能呈现」，数据层 / MCP 工具 / 大纲页见
 > [outline.md](outline.md)。
 
 ## 定位
 
-研究主题画布 = **写作卡片的自由画布**。一张卡片是一个子主题的一篇短文（固定 380×460，内部是
-Notion 式文档流），双击空白就地开写。画布只负责摆放、缩放、增删，没有详情页，也没有任何
-「AI 自动成图 / 自动分组 / 自动落位」的机制——内容一律由用户自己写，或从组件库插方块。
+研究主题画布 = **写作卡片的自由画布 + 可显式调用的 AI 呈现层**。一张卡片是一个子主题的一篇短文
+（固定 380×460，内部是 Notion 式文档流），双击空白就地开写。用户可以自由摆放、缩放、增删；外部
+Codex 也可以在读取真实 Catalog 和当前状态后，通过 `present_outline` 原子创建或增量更新托管内容。
 画布上**唯一的一种边是从卡片正文里的引用派生出来的只读连线**：用户拖不出边，也删不掉边，
 删的只能是引用文字本身（见下方「卡片引用」）。
 
-画布上除自由卡片外还有第二种公民：**模板区域**。用户（将来是 agent）把一段模板代码粘进模板库，
+画布上除自由卡片外还有第二种公民：**模板区域**。用户可以把模板代码粘进模板库，AI 只能选 Catalog
+中说明完整且真实可执行的模板，
 画布上就长出一块区域，区域内按模板的骨架摆好一排槽位，卡片放进槽位里由模板说了算摆在哪。
 两条口径贯穿始终：**编辑区域改的是槽位数据不是模板代码**（增删 / 排序 / 加子 / 扩格 / 露出 /
 偏移全部只改 `slots_json` 再重跑一次 layout），以及**插入即快照**（区域存的是代码原文的拷贝，
@@ -48,6 +49,7 @@ Notion 式文档流），双击空白就地开写。画布只负责摆放、缩�
 | `CanvasErrorBoundary.tsx`（69 行） | class 组件错误边界：`componentDidCatch` 记日志，fallback 是居中卡片 + 「重新加载」按钮（重置状态触发重渲）。两层挂载（index 外壳 + 紧贴 ReactFlow） |
 | `CanvasZoomPill.tsx`（48 行） | 左下竖向视图药丸：放大 / 缩小 / 适应屏幕（BEV-226，替 RF 自带 Controls），颜色全取 `--canvas-*` |
 | `WritingCardNode.tsx`（856 行） | 写作卡片本体：TipTap 编辑器 + 静止/编辑两态 + 卡头标题与删除入口 + 防抖落库 + `/` 菜单与组件 / 媒体方块的宿主（落库成功后顺手跑一次卡内媒体 GC）；槽内卡还多一层露出三态（`full`/`title`/`dot`）与 hover 上报；引用那条线的宿主也在这里（点引用、悬停浮条、选区工具条、选卡器、悬空引用退普通、弹出态的卡头三件套、两个隐藏 Handle）。导出 `WRITING_CARD_WIDTH/HEIGHT`（380/460）、`WRITING_CARD_TITLE_HEIGHT`（48）、`WRITING_CARD_DOT_SIZE`（24） |
+| `presentationBlockExtension.ts` | 给 TipTap 顶层基础块与 `compBlock` 注册稳定呈现元数据属性；旧用户块无这些属性仍可正常读写 |
 | `SlashMenu.tsx`（261 行） | `/` 方块菜单三合一：`SLASH_ITEMS`（十二种基本方块，含图片 / 音频 / 视频三个媒体项）、`createSlashMenuExtension`（基于 `@tiptap/suggestion` 的扩展）、`SlashMenu` 浮层（portal 到 body 按屏幕坐标 fixed 定位） |
 | `CompBlockNode.tsx`（182 行） | 卡片里的组件方块：atom 块级 TipTap 节点，NodeView 渲沙箱 iframe（`sandbox="allow-scripts"` + `srcdoc`），hover 出「编辑数据 / 删除」工具条 |
 | `MediaBlockNode.tsx`（229 行） | 卡片里的媒体方块：atom 块级 TipTap 节点，attrs 只有 `mediaId`/`kind`/`ext`/`fileName`，NodeView 现算 asset URL 渲 `<img>` / 原生 `<audio controls>` / `<video controls>`（容器带 `nodrag nowheel`），hover 出「删除」。另导出 `insertMediaBlock(editor, kind, range)` 给 `/` 菜单调 |
@@ -81,19 +83,20 @@ Notion 式文档流），双击空白就地开写。画布只负责摆放、缩�
 | `src/services/canvas/cardMedia.ts`（256 行） | `canvas_card_media`（v88）的登记与回收：白名单 `kindOfExt`/`mimeOfExt`、`pickAndImportCardMedia`（弹选择器 → Rust 拷贝 → 登记，INSERT 失败回滚文件）、`cardMediaSrc`（asset URL，按 key 缓存）、`gcCardMedia` / `gcOrphanCardMedia` 两条回收、`collectMediaIds`（扫文档 JSON 收「还活着」的 mediaId） |
 | `src/services/canvas/cardRefs.ts`（126 行） | 引用关系的全部纯计算：`extractCardRefs`（扫一份 doc_json 里的 `cardRef` mark）、`buildRefIndex`（target → 引用它的 source 集合）、`deriveRefEdges`（两端都在画布上才画线）、`findOrphanCollapsed`（收起且无外部入引用）。按 docJson 字符串身份做缓存——打字落库不重扫全画布 |
 | `src/services/canvas/refEdgeGeometry.ts`（63 行） | 引用连线的端点几何（纯函数，连 `Position` 枚举都不引）：`computeRefAnchors` 按两张卡的矩形挑「离得最近的那两条边的中点」，水平分得开走左右、投影重叠才退化成上下 |
-| `src/services/canvas/componentManifest.ts`（112 行） | 组件代码契约的三件纯计算：`parseComponent` 解析说明书、`defaultsOf` 取默认值、`buildComponentSrcdoc` 拼沙箱文档。不碰库不碰 DOM，面板 / 方块 / 测试共用一份口径 |
+| `src/services/canvas/componentManifest.ts` | 复用 core 的组件说明解析与 AI 完整性判断，并提供 App 侧默认值 / iframe 文档兼容适配 |
 | `src/services/canvas/componentLibrary.ts`（95 行） | `canvas_components`（v84）读写；入库前先过 `parseComponent`，坏代码在门口挡下 |
 | `src/services/canvas/componentSample.ts`（55 行） | 组件库面板「填入样例」的内容，同时是解析器测试的正例输入 |
 | `src/services/canvas/templateEngine.ts`（689 行） | 模板契约的全部纯计算：`evaluateTemplate`（`new Function` 求值 + 校验 → manifest + 函数引用）、`seedSlots`、`flattenSlots`、`runLayout`、`buildSkinDoc`、`renderTemplate`（一次跑完的总入口）、`defaultParams`、`collectSlotCards`、`slotOps`（对 `RawSlot[]` 的十几种纯操作）。导出常量 `CARD_METRICS`（380/460/48/24）与 `SECONDARY_W`（240）。**不 import 任何组件文件**——这份代码要能原样搬进 Worker |
 | `src/services/canvas/templateWorker.ts`（34 行） | Worker 入口：收 `{ kind:'manifest'\|'render' }`，调引擎，JSON 进 JSON 出；用户代码写成死循环也只卡住这一个线程 |
 | `src/services/canvas/templateRuntime.ts`（78 行） | 主线程桥：`getManifest(code)` / `render(code, input)` 返 Promise，请求带 id 配对；Worker 懒建、起不来（jsdom / 打包姿势）就退回主线程直调引擎，Worker 崩了则在途请求全 reject 并重建 |
-| `src/services/canvas/templateSamples.ts`（291 行） | 三个预设模板代码（时间轴 list / 大纲树 tree / 四象限 grid），面板「填入样例」的内容，同时是引擎测试的正例 |
+| `src/services/canvas/templateSamples.ts` | 七类内置模板资产，面板「填入样例」与 Catalog 对应的真实运行时来源 |
 | `src/services/canvas/templateLibrary.ts`（75 行） | `canvas_templates`（v85）读写：`listTemplates` / `addTemplate`（入库前先 `evaluateTemplate`，坏代码在门口挡下）/ `deleteTemplate` |
 | `src/services/canvas/regions.ts`（192 行） | `canvas_regions`（v86）读写：`listRegions` / `createRegion` / `updateRegionSlots` / `updateRegionParams` / `moveRegion` / `updateRegionSource` / `deleteRegion`——**按「改了什么」分开写**，拖一下区域不该把正调着的参数覆盖回去 |
 | `src/services/canvas/slotDrop.ts`（83 行） | 拖动落点的几何裁决（纯函数、不碰 RF 与 DOM）：`hitEmptySlot`（卡片中心压在哪个空槽上）、`classifyDrop`（`stay` / `detach`，阈值 `DETACH_THRESHOLD=60`）、`sameSlotHit` |
 | `src/services/canvas/dbUtil.ts`（48 行） | 落库基础设施：`SCOPE_COL` 运行时列名白名单、`execWithRetry`（SQLITE_BUSY 退避重试 + CHECK 违例转友好错误）、`assertExactlyOneAnchor` |
 | `src/services/canvas/types.ts`（13 行） | `CanvasScope` / `ScopeKind` / `scopeKey` |
 | `src/services/canvasService.ts`（16 行） | barrel，只做再导出，保持历史 import 路径 `./canvasService` 不变 |
+| `src/services/presentation/` | Catalog 适配、呈现状态读取、稳定块对账与跨表原子应用 |
 
 跨面板信号不再走画布：对话里点引用跳原文由独立的 `src/stores/citationJumpStore.ts` 承担
 （原 `canvasStore` 的 pending 信号族随 store 一起删除）。
@@ -168,6 +171,11 @@ type RawSlot = {
 `x/y` 不再有意义（位置每次由 layout 现算）。脱槽、删槽、删区域时按最后一次渲染的绝对坐标写回 `x/y`，
 卡片**释放为自由卡而不是被删掉**——用户写下的字不该跟着一块骨架一起消失。拍平结果与 placement
 一律不落库：那是每次渲染现算的，存下来只会在模板改版后互相打架。
+
+**呈现元数据（v91）**：`canvas_presentations` 记录主题级呈现版本、最近 Plan 和 Catalog 版本；
+`canvas_presentation_bindings` 记录 region / card / block 与大纲节点、Plan block key 的托管绑定；
+`canvas_presentation_aspects` 按 title / layout / presentation / content / component_data 保存锁和最近 AI
+基线。当前值与 `user_modified` 在读取时计算，避免用户每次编辑再同步一份事实源。
 
 **scope 锚点**：`book` 镜头 = 单书画布，`project` 镜头 = 主题画布。同一本书的卡片可能两边都有
 （早期卡落在 book 锚，现在从主题进来的落在 project 锚），MCP 的 `read_excerpts` 因此两边都读、
@@ -352,37 +360,29 @@ type RawSlot = {
   ——否则按住进度条会变成拖走整张卡、滚轮会变成画布缩放。拿不到 URL（非桌面）渲「媒体不可用」、
   `onError` 渲「文件缺失」，都只坏这一格而不是整张卡（同组件方块的容错口径）。
 
-### 大纲投影
+### 大纲智能呈现
 
-- **对账（reconcile）而不是重建**：`src/services/outline/projector.ts` 每次拿「大纲此刻的样子」跟
-  「画布此刻的样子」比，缺的补、变的改、没了的删，所以幂等——同一份大纲投十次，画布还是那一份。
-  三层各投一处：一级议题 → 一块模板分区（`canvas_regions`，模板由议题 `attrs.template` 点名，
-  代码取自内置的 `outlineTemplates.ts` 三段而非模板库）、二级观点 → 分区槽位里的一张卡
-  （`canvas_cards`，正文由 `cardContent.ts` 从观点 `body` + 材料现生成）、三级材料 → 卡内的普通展开
-  段落（有出处时另附出处行）。**映射两列记在 `outline_nodes` 上**（`canvas_region_id` / `canvas_card_id`，v90），画布这
-  一侧一列没加。触发只有一条：`revise_outline` 落库后经 `projectionHook`（动态 import，MCP 那条链路
-  不该在加载阶段就把画布两个 store 与模板引擎一起拖起来）调它，落完库再看画布 store 是不是正开着
-  同一个范围——是就重载一遍当帧跟上，不是就只落库。
-- **用户在画布上的手工调整不被下一次修订抹掉**：分区一旦建出来**位置就不再动**（拖到哪儿是哪儿，
-  新分区只在建的时候排到最右那块的右侧 + 80）；槽位 id 用观点自己的节点 id，所以槽内卡拖出来的
-  `offset` 与手动选的露出程度都跟着观点留着；参数只在**换了模板**时才打回缺省，否则留用户调过的值，
-  只让议题上明写的属性覆盖对应那几个键。槽位顺序恒等于观点的 `position` 顺序——顺序要变，改大纲。
-- **认领记号 `@outline-template`**：三段内置模板的代码原文里都带这一句注释，`isOutlineRegionSource`
-  按它认「这块分区是大纲投出来的」。议题在大纲里删了，就连这块分区一起收走；用户自己从模板库插的
-  分区一个不碰。观点没了则**删卡**——与「删卡释放为自由卡」的既有口径不同：大纲卡是投影产物，留一张
-  没人认领、下次投影又不会更新的卡比删掉更让人困惑。用户把卡从槽里拖出来变成自由卡视为**领养**
-  （投影只收「投影前还在槽里」的那些），此后不再跟着大纲走。
-- **大纲卡只读**：内容归大纲管，V1 的编辑入口只有 agent，用户改了字下次投影也会盖回去，不如从一开始
-  就不给进编辑态（标题双击也拦掉，`title` 改成一句「这张卡由大纲生成，改内容请让 agent 改大纲」）。
-  卡头照旧可拖，正文照旧可划选、可点引用与出处。**判据不落在 `canvas_cards` 上**（不为一个派生事实
-  加列）：画布按范围反查一次 `outline_nodes.canvas_card_id`（`outlineCards.listOutlineCardIds`，
-  book 镜头恒为空集），卡片张数一变就重查——投影加卡 / 删卡都会改张数，只改正文则不影响这份名单。
-- **材料出处点得回原文**：出处行上打一个 `sourceRef { chunkId }` mark（见上表 `SourceRefMark.ts`），
-  `CanvasInner.handleSourceRefClick` 把 chunk 翻成一条 Citation（`sourceJump.resolveSourceCitation`：
-  句级 CFI 优先，拿不到句子退回段落 `cfi_start`），优先交 `agentShellStore.citationJump`——页面注册的
-  那个处理器一并管「召回阅读面板」；没注册（画布被单独用在别处）才退到
-  `citationJumpStore.requestCitationJump` 只发跳转信号。chunk 没了（书删了 / 索引重建过）当面
-  toast「出处已失效」，**不静默失败**——不说话会让人以为是点歪了。
+- **职责拆分**：`revise_outline` 只修订 v90 语义大纲；外部 Codex 先用 `read_outline` 取得完整大纲，
+  再调用只读的 `inspect_canvas_presentation` 取得大纲版本、Catalog、画布状态和锁，然后提交完整 `PresentationPlan` 给
+  `present_outline`。对外 MCP 当前共 9 件工具，其中 6 件只读；项目级
+  `.agents/skills/reading-outline-to-canvas` 只指导外部工作流，Reading 内置 Agent V2 不加载它。
+- **语义映射**：一级议题 → 区域，二级观点 → 卡片标题，三级材料 → 卡片内的基础富文本块或组件块。
+  `general`、`chronology`、`comparison`、`hierarchy`、`matrix`、`process`、`spatial` 七类内置模板都
+  有真实 `evaluate` / `render` 运行时；专用模板约束不满足时程序返回 `rejected`，由 AI 按 Catalog
+  声明的 `general` fallback 重新规划，程序不静默改 Plan。
+- **增量与稳定身份**：v91 binding 记录 region / card / block 的托管关系；生成的 TipTap 顶层块带
+  `presentationBlockId`、`presentationBlockKey` 和 `outlineNodeIds`，组件块再带组件 ID / 版本。
+  用户自己新增的块没有 `presentationBlockId`，对账器不会认领或覆盖。重复应用同一 Plan 幂等。
+- **卡片允许编辑**：大纲生成卡片不再整卡只读，标题和正文都能正常编辑。用户修改会由当前值与最近
+  AI 基线比较出来，并按 title / layout / presentation / content / component_data 分别保护；布局锁与
+  呈现锁也各自独立。
+- **冲突零写入**：Plan 与用户修改或锁重叠时返回稳定的 `needs_decision`，整批不产生部分写入。只有用户
+  在当前指令中对精确目标预先授权，或根据返回冲突明确裁定后，才可覆盖对应属性；若提交前版本变化，
+  CAS 使整批回滚并要求重新检查。
+- **旧投影已脱离生产链路**：`src/services/outline/projector.ts` / `projectionHook.ts` 仍留在仓库供历史
+  测试直接覆盖，但 OutlineView 回滚 / 删除和 `revise_outline` 都不再调用它们。
+- **材料出处仍可跳原文**：带 `sourceRef { chunkId }` 的块由 `CanvasInner.handleSourceRefClick` 解析成
+  Citation；chunk 已失效时提示用户而不是静默失败。
 
 ## 约束
 
@@ -426,10 +426,8 @@ type RawSlot = {
   删文件失败留下孤儿文件，也没有一处「拿登记表反查全盘」的清理。
 - **组件方块 iframe `pointer-events:none` 的取舍**：换来「滚轮/点击穿透给卡片」的一致手感，代价是
   组件内部的按钮、输入一律点不动，数据只能从「编辑数据」表单单向流进去。要不要给某类组件开口子未定。
-- **agent / MCP 往画布写内容的能力随老系统一起下线**（`submit_canvas_change_plan` / `write_article`
-  已删），待按写作卡片模型重做：写一张卡、往某张卡里追加一段，都还没有对应的工具。**「写模板代码」
-  同样待接**：模板库的代码框本就是为 agent 留的入口，agent 接进来只是多一个往框里写代码的角色，
-  契约一个字不用改。
+- **AI 只能选择既有资产**：`present_outline` 可以用 Catalog 中真实可执行的模板和组件呈现大纲，不能
+  创建或修改模板 / 组件代码；资产创作仍只走用户界面的库编辑入口。
 - **弯曲路径 + 沿线拖圆点还没做**：契约已经能承载（路径当 `params` 存、每站给一个比例 `t`），
   缺的是宿主侧「在皮肤上拖控制点」的交互。
 - **槽位还不能是「一小块自由区」**：现在一个槽只放一张卡，放不下「这一格里随便摆三张」。
