@@ -38,6 +38,16 @@ if [ ! -e "$WT_DIR/node_modules" ]; then
   echo "▶ 软链 node_modules ← 主仓库"
   ln -s "$ROOT/node_modules" "$WT_DIR/node_modules"
 fi
+# 子包各自的 node_modules（pnpm 按包安装依赖）也要接上，否则 worktree 里跑
+# `pnpm --filter @reading/xx exec tsc` 找不到 jieba/keyring 这类子包依赖
+for PKG_NM in "$ROOT"/packages/*/node_modules; do
+  [ -d "$PKG_NM" ] || continue
+  PKG_DIR="$(basename "$(dirname "$PKG_NM")")"
+  if [ -d "$WT_DIR/packages/$PKG_DIR" ] && [ ! -e "$WT_DIR/packages/$PKG_DIR/node_modules" ]; then
+    echo "▶ 软链 packages/$PKG_DIR/node_modules ← 主仓库"
+    ln -s "$PKG_NM" "$WT_DIR/packages/$PKG_DIR/node_modules"
+  fi
+done
 
 echo "▶ 启动 Tauri dev @ ${SAFE}（共享编译缓存已自动生效）"
 cd "$WT_DIR"
