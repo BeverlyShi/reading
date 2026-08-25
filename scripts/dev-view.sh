@@ -110,6 +110,9 @@ if ! cmp -s "$ROOT/pnpm-lock.yaml" "$WT_DIR/pnpm-lock.yaml"; then
   echo "⚠ 该分支的 pnpm-lock.yaml 与主仓库不同：若报缺依赖，先在主仓库 pnpm install 再重试"
 fi
 
+# reading-mcp 是 DSH 宿主级常驻子进程，切码只换磁盘不换内存——杀掉它，DSH 会自动重拉新代码
+pkill -f 'reading-mcp\.js' 2>/dev/null && echo "▶ 已重启 reading-mcp（DSH 自动重拉新进程）" || true
+
 # 预览 app 已在跑（1420 被占）→ 代码已切好，HMR 会自动刷新，直接结束
 if lsof -nP -iTCP:1420 -sTCP:LISTEN >/dev/null 2>&1; then
   echo "✓ 已切到 ${BRANCH}，预览 app 会自动热更新，无需重启"
