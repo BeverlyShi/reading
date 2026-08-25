@@ -377,24 +377,19 @@ describe('outline presentation atomic apply', () => {
     await writeOutlineRevision(db, TOPIC_ID, [
       { op: 'remove', node_id: issueId },
     ], '删除大纲议题', 'agent');
+    // 整主题重写当场就把指向已删节点的绑定清干净了（commands/presentationCleanup.ts），
+    // 所以这次空方案没有可退休的托管对象：卡片和区域原样留在画布上，降级成普通卡片/区域。
+    expect(await db.select<unknown[]>('SELECT entity_id FROM canvas_presentation_bindings')).toHaveLength(0);
     const retireAll = request('plan-5', 4, '不再呈现');
     retireAll.plan.outline_version = 2;
     retireAll.plan.issues = [];
-    const retireConflicts = await applyOutlinePresentation(retireAll);
-    expect(retireConflicts.status).toBe('needs_decision');
-    retireAll.policy.conflict_resolutions = retireConflicts.conflicts.map(conflict => ({
-      conflict_id: conflict.conflict_id,
-      resolution: 'accept_ai',
-    }));
     const retired = await applyOutlinePresentation(retireAll);
     expect(retired.status).toBe('applied');
-    expect(retired.removed.some(entry => entry.entity_type === 'region')).toBe(true);
-    expect(retired.preserved.some(entry => entry.entity_type === 'card')).toBe(true);
+    expect(retired.removed).toEqual([]);
     const remainingCards = await db.select<Array<{ doc_json: string }>>('SELECT doc_json FROM canvas_cards');
     expect(remainingCards).toHaveLength(1);
     expect(remainingCards[0].doc_json).toContain('用户自由内容');
-    expect(await db.select<unknown[]>('SELECT id FROM canvas_regions')).toHaveLength(0);
-    expect(await db.select<unknown[]>('SELECT entity_id FROM canvas_presentation_bindings')).toHaveLength(0);
+    expect(await db.select<unknown[]>('SELECT id FROM canvas_regions')).toHaveLength(1);
 
     await writeOutlineRevision(db, TOPIC_ID, [
       { op: 'add', parent_id: null, text: '新议题' },
@@ -406,7 +401,7 @@ describe('outline presentation atomic apply', () => {
     expect(harness.atomicCalls).toBe(writesBeforeStaleReplay);
   });
 
-  it('新 Plan 中消失的纯 AI 卡片和区域可安全删除并返回 removed', async () => {
+  it('大纲节点被整份删掉时绑定当场清空，画布上的卡片与区域原样保留', async () => {
     const topicId = 'presentation-pure-ai';
     const db = await getDb();
     await db.execute(
@@ -450,16 +445,19 @@ describe('outline presentation atomic apply', () => {
         issues: [],
       },
     };
+    // 大纲一删，绑定就跟着重写那一批走了；卡片是用户内容，画布上原样留着
+    expect(await db.select<unknown[]>(
+      'SELECT entity_id FROM canvas_presentation_bindings WHERE topic_id = ?',
+      [topicId],
+    )).toHaveLength(0);
     const result = await applyOutlinePresentation(retire);
     expect(result.conflicts).toEqual([]);
     expect(result.status).toBe('applied');
-    expect(result.removed.map(entry => entry.entity_type)).toEqual(
-      expect.arrayContaining(['card', 'region']),
-    );
+    expect(result.removed).toEqual([]);
     expect(await db.select<unknown[]>(
       "SELECT id FROM canvas_cards WHERE scope_id IN (SELECT id FROM projects WHERE source_topic_id = ?)",
       [topicId],
-    )).toHaveLength(0);
+    )).toHaveLength(1);
   });
 
   it('区域呈现、区域布局、卡片标题和卡片布局可独立裁定', async () => {
@@ -898,5 +896,45 @@ describe('outline presentation atomic apply', () => {
     expect(await modified.db.select(
       "SELECT entity_id FROM canvas_presentation_bindings WHERE entity_type = 'card' AND entity_id = 'legacy-card-1'",
     )).toEqual([]);
+  });
+
+  it('应用前清掉上一份大纲留下的孤儿绑定，卡片本身不动', async () => {
+    const topicId = 'presentation-orphan';
+    const { db, makeRequest } = await createSimpleTopic(topicId);
+    // 上一版大纲被整份重写后留下的残迹：绑定指着早已不存在的节点，卡片却还在画布上
+    await db.execute(
+      `INSERT INTO canvas_cards (id, scope_kind, scope_id, title, doc_json, created_at, updated_at)
+       VALUES ('orphan-card', 'project', 'orphan-project', '旧卡', '{}', 1, 1)`,
+    );
+    await db.execute(
+      `INSERT INTO canvas_presentation_bindings
+        (topic_id, entity_type, entity_id, parent_entity_id, outline_node_ids_json,
+         plan_block_key, content_mode, last_outline_version, created_at, updated_at)
+       VALUES (?, 'card', 'orphan-card', 'orphan-region', '["gone-claim"]', NULL, NULL, 1, 1, 1)`,
+      [topicId],
+    );
+    await db.execute(
+      `INSERT INTO canvas_presentation_bindings
+        (topic_id, entity_type, entity_id, parent_entity_id, outline_node_ids_json,
+         plan_block_key, content_mode, last_outline_version, created_at, updated_at)
+       VALUES (?, 'block', 'orphan-block', 'orphan-card', '[]', 'main', 'auto', 1, 1, 1)`,
+      [topicId],
+    );
+    await db.execute(
+      `INSERT INTO canvas_presentation_aspects
+        (entity_type, entity_id, aspect, locked, last_ai_hash, last_ai_value_json, updated_at)
+       VALUES ('card', 'orphan-card', 'title', 1, 'h', '"旧卡"', 1)`,
+    );
+
+    expect((await applyOutlinePresentation(makeRequest('orphan-1', null))).status).toBe('applied');
+
+    expect(await db.select(
+      "SELECT entity_id FROM canvas_presentation_bindings WHERE entity_id LIKE 'orphan-%'",
+    )).toEqual([]);
+    expect(await db.select(
+      "SELECT entity_id FROM canvas_presentation_aspects WHERE entity_id = 'orphan-card'",
+    )).toEqual([]);
+    expect(await db.select("SELECT title FROM canvas_cards WHERE id = 'orphan-card'"))
+      .toEqual([{ title: '旧卡' }]);
   });
 });

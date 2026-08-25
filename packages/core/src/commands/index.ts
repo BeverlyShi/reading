@@ -9,6 +9,8 @@ import { chunkFtsTableExists, ftsTokenize, stripBookTitlePrefix } from '../fts/i
 
 // 大纲三表的读写命令自成一段（v90），在这里并进 commands 的门面
 export * from './outline.js';
+// 画布呈现元数据（v91）的孤儿清理，跟着大纲重写走
+export * from './presentationCleanup.js';
 
 function nowMs(): number {
   return Date.now();

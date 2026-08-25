@@ -41,7 +41,7 @@ vi.mock('@reading/core/commands/outline', () => ({
   ],
   prepareOutlineRollback: vi.fn(),
   // 真正的语句由 core 的库级测试盯，这里只验「按钮 → 确认 → 原子批执行」这条线接上了
-  outlineDeletionStatements: (topicId: string) => [{ sql: 'DELETE-ALL', params: [topicId] }],
+  prepareOutlineDeletion: async (_db: unknown, topicId: string) => [{ sql: 'DELETE-ALL', params: [topicId] }],
 }));
 
 const { OutlineView } = await import('../OutlineView');
@@ -102,7 +102,7 @@ describe('OutlineView', () => {
       readOutlineTree: async () => ({ snapshot: { nodes: [], links: [] }, latestVersion: null }),
       listOutlineVersions: async () => [],
       prepareOutlineRollback: vi.fn(),
-      outlineDeletionStatements: vi.fn(),
+      prepareOutlineDeletion: vi.fn(),
     }));
     const { OutlineView: Empty } = await import('../OutlineView');
     render(<Empty topicId="t1" topicName="拖延症" onBack={() => {}} />);

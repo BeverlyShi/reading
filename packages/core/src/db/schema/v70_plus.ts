@@ -517,4 +517,45 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
         ON canvas_presentation_aspects(entity_type, entity_id);
     `,
   },
+  {
+    // v92: 洗掉 v91 三表里的存量孤儿。绑定行只用字符串记住大纲节点与画布实体，没有 FK
+    // 兜着（见 v91 注释），而 revise_outline 是整主题重写——大纲被推倒重来一次，旧节点 id
+    // 全废，绑定与属性基线却原样留着。实测一个主题下积了 76 条孤儿绑定 + 170 条孤儿基线。
+    //
+    // 只删呈现元数据：canvas_cards / canvas_regions 一行不动（卡片是用户内容，节点没了它
+    // 降级成普通卡片），canvas_presentations 的总账行也不动（version 还要给冲突检测计数）。
+    //
+    // 判据与命令层（commands/presentationCleanup.ts）同一套，保守取「引用的节点一个都不在」
+    // 才算孤儿：部分节点还在的留给下一次 present_outline 修正，空数组的块级绑定本就不挂节点。
+    // a) 里 json_each 是表值函数，引用外层列必须写全限定名，否则 SQLite 认不出这是相关子查询。
+    version: 92,
+    sql: `
+      DELETE FROM canvas_presentation_bindings
+      WHERE json_array_length(outline_node_ids_json) > 0
+        AND NOT EXISTS (
+          SELECT 1 FROM json_each(canvas_presentation_bindings.outline_node_ids_json) je
+          JOIN outline_nodes n ON n.id = je.value
+        );
+
+      DELETE FROM canvas_presentation_bindings
+      WHERE (entity_type = 'region' AND entity_id NOT IN (SELECT id FROM canvas_regions))
+         OR (entity_type = 'card'   AND entity_id NOT IN (SELECT id FROM canvas_cards))
+         OR (entity_type = 'block'  AND parent_entity_id NOT IN (SELECT id FROM canvas_cards));
+
+      DELETE FROM canvas_presentation_bindings
+      WHERE entity_type = 'block'
+        AND NOT EXISTS (
+          SELECT 1 FROM canvas_presentation_bindings p
+          WHERE p.entity_type = 'card'
+            AND p.entity_id = canvas_presentation_bindings.parent_entity_id
+        );
+
+      DELETE FROM canvas_presentation_aspects
+      WHERE NOT EXISTS (
+        SELECT 1 FROM canvas_presentation_bindings b
+        WHERE b.entity_type = canvas_presentation_aspects.entity_type
+          AND b.entity_id = canvas_presentation_aspects.entity_id
+      );
+    `,
+  },
 ];

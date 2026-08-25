@@ -21,6 +21,7 @@ import {
   type PresentOutlineRequest,
 } from '@reading/core/presentation';
 import { readOutlineTree } from '@reading/core/commands/outline';
+import { planPresentationCleanup } from '@reading/core/commands/presentationCleanup';
 import type { OutlineSnapshot } from '@reading/core/outline';
 import { executeBatchAtomic, getDb, type BatchStatement } from '@/services/db';
 import { scopeKey } from '@/services/canvasService';
@@ -1157,7 +1158,7 @@ export async function applyOutlinePresentation(
   }
   const request = structural.value;
   const db = await getDb();
-  const [snapshot, catalog, outlineTree, componentRows, topicRows, bookRows] = await Promise.all([
+  const [loaded, catalog, outlineTree, componentRows, topicRows, bookRows] = await Promise.all([
     loadPresentationSnapshot(request.topic_id, db),
     readCanvasPresentationCatalog(),
     readOutlineTree(db, request.topic_id),
@@ -1165,6 +1166,20 @@ export async function applyOutlinePresentation(
     db.select<Array<{ name: string }>>('SELECT name FROM topics WHERE id = ?', [request.topic_id]),
     db.select<Array<{ id: string }>>('SELECT id FROM books WHERE topic_id = ?', [request.topic_id]),
   ]);
+
+  // 应用之前先兜底清扫：上一次 present_outline 半途失败、或大纲被整份重写过，都会在三表里
+  // 留下指向不存在节点的绑定。清理语句排在这一批的最前面，内存里的快照也同步剔掉这些行——
+  // 拿孤儿去做 diff 和冲突判断，只会把用户根本看不见的东西算成冲突。
+  const cleanup = planPresentationCleanup(
+    loaded.bindings,
+    new Set(outlineTree.snapshot.nodes.map(node => node.id)),
+  );
+  const orphanKeys = new Set(cleanup.removed.map(row => `${row.entityType}:${row.entityId}`));
+  const snapshot: PresentationSnapshot = orphanKeys.size === 0 ? loaded : {
+    ...loaded,
+    bindings: loaded.bindings.filter(row => !orphanKeys.has(`${row.entity_type}:${row.entity_id}`)),
+    aspects: loaded.aspects.filter(row => !orphanKeys.has(`${row.entity_type}:${row.entity_id}`)),
+  };
 
   const contextErrors = validatePlanAgainstContext(
     request, snapshot, outlineTree.snapshot, catalog, false,
@@ -1256,7 +1271,7 @@ export async function applyOutlinePresentation(
   const now = Date.now();
   const projectId = snapshot.projectId
     ?? stablePresentationId('project', request.topic_id);
-  const statements: BatchStatement[] = [];
+  const statements: BatchStatement[] = [...cleanup.statements];
   const created: PresentationApplyItem[] = [];
   const updated: PresentationApplyItem[] = [];
   const preserved: PresentationApplyItem[] = [];

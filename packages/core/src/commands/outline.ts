@@ -18,6 +18,7 @@ import {
   type OutlineNodeRow,
 } from '../outline/serialize.js';
 import type { OutlineOp, OutlineSnapshot } from '../outline/types.js';
+import { preparePresentationCleanupStatements } from './presentationCleanup.js';
 
 /** 在单事务里跑一段逻辑：失败 ROLLBACK 并原样抛出（与 commands/index.ts 同口径）。 */
 async function inTransaction<T>(db: SqlExecutor, fn: () => Promise<T>): Promise<T> {
@@ -216,6 +217,14 @@ function snapshotStatements(
   return statements;
 }
 
+/**
+ * 一次重写之后还活着的节点 id。整主题重写会作废没进新快照的旧 id，画布呈现元数据里指向
+ * 它们的绑定就成了孤儿——这个集合就是清理的判据（见 commands/presentationCleanup.ts）。
+ */
+function liveNodeIds(snapshot: OutlineSnapshot): Set<string> {
+  return new Set(snapshot.nodes.map(n => n.id));
+}
+
 /** 下一个版本号（每主题自增，从 1 起）。 */
 async function nextSeq(db: SqlExecutor, topicId: string): Promise<number> {
   const rows = await db.select<Array<{ m: number | null }>>(
@@ -307,12 +316,14 @@ export async function prepareOutlineRevision(
 
   const createdAt = await selectNodeCreatedAt(db, topicId);
   const seq = await nextSeq(db, topicId);
+  const cleanup = await preparePresentationCleanupStatements(db, topicId, liveNodeIds(applied.snapshot));
   return {
     seq,
     snapshot: applied.snapshot,
     statements: [
       versionStatement(topicId, seq, note, author, JSON.stringify(ops), applied.snapshot, now),
       ...snapshotStatements(topicId, applied.snapshot, now, createdAt),
+      ...cleanup,
     ],
   };
 }
@@ -377,12 +388,14 @@ export async function prepareOutlineRollback(
 
   const createdAt = await selectNodeCreatedAt(db, topicId);
   const seq = await nextSeq(db, topicId);
+  const cleanup = await preparePresentationCleanupStatements(db, topicId, liveNodeIds(snapshot));
   return {
     seq,
     snapshot,
     statements: [
       versionStatement(topicId, seq, `回滚到版本 ${targetSeq}`, 'rollback', '[]', snapshot, now),
       ...snapshotStatements(topicId, snapshot, now, createdAt),
+      ...cleanup,
     ],
   };
 }
@@ -416,7 +429,21 @@ export function outlineDeletionStatements(topicId: string): OutlineStatement[] {
   ];
 }
 
+/**
+ * 删大纲的完整语句清单：三表的行 + 该主题全部呈现绑定/属性基线（大纲没了，节点一个不剩，
+ * 绑定全是孤儿）。要查库算孤儿所以是异步的，`outlineDeletionStatements` 那条同步版留着不动，
+ * 给只想清三表、不碰画布的调用方用。
+ */
+export async function prepareOutlineDeletion(
+  db: SqlExecutor,
+  topicId: string
+): Promise<OutlineStatement[]> {
+  const cleanup = await preparePresentationCleanupStatements(db, topicId, new Set<string>());
+  return [...outlineDeletionStatements(topicId), ...cleanup];
+}
+
 /** 彻底删除一个主题的大纲（单连接宿主直接用；app 走语句清单 + 原子批执行）。 */
 export async function deleteOutline(db: SqlExecutor, topicId: string): Promise<void> {
-  await inTransaction(db, () => runStatements(db, outlineDeletionStatements(topicId)));
+  const statements = await prepareOutlineDeletion(db, topicId);
+  await inTransaction(db, () => runStatements(db, statements));
 }
