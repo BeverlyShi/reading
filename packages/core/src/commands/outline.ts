@@ -401,3 +401,23 @@ export async function rollbackOutline(
   await inTransaction(db, () => runStatements(db, prepared.statements));
   return { seq: prepared.seq, snapshot: prepared.snapshot };
 }
+
+/**
+ * 彻底删除一个主题的大纲该写哪些语句：三表的行一起清掉（节点、链接、**全部版本历史**）。
+ *
+ * 与「清空内容再记一版」不是一回事——版本历史本身也没了，**回滚找不回来**，所以调用方必须先
+ * 跟用户二次确认。删完这个主题回到「从没有过大纲」，下一次修订从 v1 重新起步。
+ * 纯拼语句、不碰库；连接池宿主（app）拿去走一次原子批执行，见 PreparedOutlineRevision 的注释。
+ */
+export function outlineDeletionStatements(topicId: string): OutlineStatement[] {
+  return [
+    { sql: 'DELETE FROM outline_versions WHERE topic_id = ?', params: [topicId] },
+    { sql: 'DELETE FROM outline_links WHERE topic_id = ?', params: [topicId] },
+    { sql: 'DELETE FROM outline_nodes WHERE topic_id = ?', params: [topicId] },
+  ];
+}
+
+/** 彻底删除一个主题的大纲（单连接宿主直接用；app 走语句清单 + 原子批执行）。 */
+export async function deleteOutline(db: SqlExecutor, topicId: string): Promise<void> {
+  await inTransaction(db, () => runStatements(db, outlineDeletionStatements(topicId)));
+}

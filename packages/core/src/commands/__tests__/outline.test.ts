@@ -3,6 +3,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
+  deleteOutline,
   listOutlineVersions,
   prepareOutlineRevision,
   prepareOutlineRollback,
@@ -306,6 +307,55 @@ describe('rollbackOutline', () => {
     const db = await setup();
     await writeOutlineRevision(db, 't1', seedOps, '起个头', 'agent');
     await expect(rollbackOutline(db, 't1', 9)).rejects.toThrow(/找不到版本 9/);
+    db.close();
+  });
+});
+
+describe('deleteOutline', () => {
+  it('三表一起清空（含版本历史），删完等于从没有过大纲', async () => {
+    const db = await setup();
+    const first = await writeOutlineRevision(db, 't1', seedOps, '起个头', 'agent');
+    await writeOutlineRevision(
+      db,
+      't1',
+      [
+        {
+          op: 'link',
+          a: textOf(first.snapshot, '观点甲'),
+          b: textOf(first.snapshot, '观点乙'),
+          kind: 'conflict',
+          note: '互斥',
+        },
+      ],
+      '标一处冲突',
+      'agent'
+    );
+
+    await deleteOutline(db, 't1');
+
+    expect(await count(db, "SELECT COUNT(*) AS n FROM outline_nodes WHERE topic_id='t1'")).toBe(0);
+    expect(await count(db, "SELECT COUNT(*) AS n FROM outline_links WHERE topic_id='t1'")).toBe(0);
+    expect(await count(db, "SELECT COUNT(*) AS n FROM outline_versions WHERE topic_id='t1'")).toBe(0);
+
+    const tree = await readOutlineTree(db, 't1');
+    expect(tree.snapshot.nodes).toHaveLength(0);
+    expect(tree.latestVersion).toBeNull();
+    db.close();
+  });
+
+  it('版本号从 v1 重新起步，别的主题不受牵连', async () => {
+    const db = await setup();
+    await seedTopic(db, 't2');
+    await writeOutlineRevision(db, 't1', seedOps, '起个头', 'agent');
+    await writeOutlineRevision(db, 't2', seedOps, '另一个主题', 'agent');
+
+    await deleteOutline(db, 't1');
+
+    expect(await count(db, "SELECT COUNT(*) AS n FROM outline_nodes WHERE topic_id='t2'")).toBe(3);
+    expect(await count(db, "SELECT COUNT(*) AS n FROM outline_versions WHERE topic_id='t2'")).toBe(1);
+
+    const again = await writeOutlineRevision(db, 't1', seedOps, '重新建起', 'agent');
+    expect(again.seq).toBe(1);
     db.close();
   });
 });

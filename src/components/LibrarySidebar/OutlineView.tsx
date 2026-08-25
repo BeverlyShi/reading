@@ -4,20 +4,20 @@
  * 侧栏整体切成这一屏（同「主题树 ↔ 书籍列表」的切法，带返回），内容自上而下：
  * 主题名与最新版本一行小字 → 议题/观点两级树 → 底部版本历史折叠区。
  *
- * **V1 只读**：人看，改走 agent（Claude/DSH 里的 revise_outline）。所以这里一个编辑入口都没有，
- * 唯一的写操作是版本回滚——「agent 直改不审批」的安全绳。
+ * **V1 只读**：人看，改走 agent（Claude/DSH 里的 revise_outline）。所以这里没有逐条编辑入口，
+ * 只有两个整份粒度的写操作——版本回滚与整份删除，都是「agent 直改不审批」的安全绳。
  *
  * 数据：进来读一次 + 手动刷新按钮；另外听 outlineEvents，agent 刚写完同一个主题就自己重读
- * （没听到也不影响正确性，刷新按钮兜底）。回滚后必须重投影一次，画布才跟着退回去。
+ * （没听到也不影响正确性，刷新按钮兜底）。回滚/删除后必须重投影一次，画布才跟着退回去。
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import {
-  ChevronLeft, ChevronRight, History, Link2, RefreshCw, RotateCcw,
+  ChevronLeft, ChevronRight, History, Link2, RefreshCw, RotateCcw, Trash2,
 } from 'lucide-react';
 import {
-  listOutlineVersions, prepareOutlineRollback, readOutlineTree,
+  listOutlineVersions, outlineDeletionStatements, prepareOutlineRollback, readOutlineTree,
   type OutlineVersionMeta,
 } from '@reading/core/commands/outline';
 import type { OutlineSnapshot } from '@reading/core/outline';
@@ -33,6 +33,7 @@ import {
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { useCitationJumpStore } from '@/stores/citationJumpStore';
 import { relativeTime } from '@/components/ChatPanel/sessionUiHelpers';
+import { ConfirmDeleteDialog } from './ConfirmDeleteDialog';
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
@@ -151,6 +152,7 @@ export function OutlineView({ topicId, topicName, onBack }: {
   const [openLinks, setOpenLinks] = useState<Set<string>>(new Set());
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pendingSeq, setPendingSeq] = useState<number | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   const load = useCallback(async () => {
     if (!isTauri()) { setLoading(false); return; }
@@ -222,11 +224,28 @@ export function OutlineView({ topicId, topicName, onBack }: {
     }
   }, [topicId, load]);
 
+  /** 整份删除：三表一起清（含版本历史），画布上由大纲生成的分区随投影一并收走。不可回滚。 */
+  const doDelete = useCallback(async () => {
+    try {
+      // 纯拼语句，同回滚那条一样交给 Rust 的原子批执行（前端 db 是连接池）
+      await executeBatchAtomic(outlineDeletionStatements(topicId));
+      toast.success('大纲已删除');
+      await projectOutline(topicId).catch(() => {
+        toast.warning('大纲已删除，画布上的分区没收干净，稍后可再触发一次投影');
+      });
+      await load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '删除失败，请重试');
+    }
+  }, [topicId, load]);
+
   const empty = !loading && !failed && issues.length === 0;
+  /** 没大纲也没版本历史时不摆删除键——没有可删的东西，摆着只会误点 */
+  const deletable = issues.length > 0 || data.versions.length > 0;
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
-      {/* 顶部：返回 + 主题名 + 刷新 */}
+      {/* 顶部：返回 + 主题名 + 删除 + 刷新 */}
       <div className="flex items-center gap-1 px-2 shrink-0">
         <button
           onClick={onBack}
@@ -238,6 +257,15 @@ export function OutlineView({ topicId, topicName, onBack }: {
         <div className="flex-1 min-w-0 text-[13px] font-semibold truncate" title={topicName}>
           {topicName}
         </div>
+        {deletable && (
+          <button
+            onClick={() => setDeleteOpen(true)}
+            title="删除整份大纲"
+            className="w-6 h-6 shrink-0 flex items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        )}
         <button
           onClick={() => void load()}
           title="刷新"
@@ -333,6 +361,15 @@ export function OutlineView({ topicId, topicName, onBack }: {
           </div>
         )}
       </div>
+
+      {/* 删除确认：这一下连版本历史一起没，找不回来，文案得把话说死 */}
+      <ConfirmDeleteDialog
+        open={deleteOpen}
+        title="删除整份大纲？"
+        description={`「${topicName}」的议题、观点、材料与全部版本历史都会删掉，画布上由大纲生成的分区随之收走。删除之后无法回滚找回，下次让 agent 整理会从空白重新建起。`}
+        onOpenChange={setDeleteOpen}
+        onConfirm={() => { setDeleteOpen(false); void doDelete(); }}
+      />
 
       {/* 回滚确认：形态照 ConfirmDeleteDialog（图标徽章 + 居中文案 + 两键），但不是删除，主键走常规色 */}
       <Dialog open={pendingSeq !== null} onOpenChange={v => { if (!v) setPendingSeq(null); }}>

@@ -21,8 +21,8 @@
 
 观点之间还有一层横向关系：**链接**（`conflict` 冲突 / `contrast` 对比），无向。
 
-**V1 的写入口只有 agent**（MCP 的 `revise_outline`）。用户这一侧只读 + 一个回滚——「agent 直改
-不审批」的安全绳。
+**V1 的写入口只有 agent**（MCP 的 `revise_outline`）。用户这一侧只读，加两个整份粒度的操作——
+版本回滚与整份删除，都是「agent 直改不审批」的安全绳。
 
 ## 数据模型（v90 三表）
 
@@ -62,6 +62,10 @@
 
 回滚有一处刻意的例外：**画布映射两列按节点 id 保留当下的值**，不跟着快照退回去——投影是画布那边的
 事实，不该被一次内容回滚牵连着推倒重画。回滚之后必须**重投影一次**画布才跟着退（大纲页做了）。
+
+**整份删除是唯一不留痕的写操作**（`deleteOutline` / `outlineDeletionStatements`）：三表的行一起清掉，
+**版本历史也一起没**，所以回滚找不回来——它不是「清空内容记一版」，而是让这个主题回到「从没有过
+大纲」，下一次修订从 v1 重新起步。安全感全靠页面上的二次确认，删完同样要重投影一次收走画布分区。
 
 ## MCP 两件工具
 
@@ -110,8 +114,9 @@ revise_outline（core/tools）
 
 - **入口两个**：左栏主题行 hover 出的大纲按钮，与右键菜单「查看大纲」。点进去整栏切成
   `mode='outline'`（同「主题树 ↔ 书籍列表」的切法，带返回）。侧栏整体宽度可拖（240~480px，记本地）。
-- **只读**：人看，改走 agent。所以页面上一个编辑入口都没有，唯一的写操作是**版本回滚**（底部版本
-  历史折叠区 → 二次确认 → 回滚 → 重投影 → 重读）。
+- **只读**：人看，改走 agent。所以页面上没有逐条编辑入口，写操作只有两个整份粒度的：**版本回滚**
+  （底部版本历史折叠区 → 二次确认 → 回滚 → 重投影 → 重读）与**整份删除**（顶部主题名旁的垃圾桶
+  → 红色二次确认 → 清三表 → 重投影 → 重读）。没有大纲也没有版本历史时不摆删除键。
 - 内容自上而下：主题名 + 最新版本一行小字 → 议题（可折叠，缺省全展开）/ 观点（确信度符号、
   链接记号、点开看材料）两级树 → 版本历史。材料的 chunk 锚出处可点，跳原文走的是**画布那条同款
   链路**（`resolveSourceCitation` → `agentShellStore.citationJump`，没注册才退 `citationJumpStore`）。
@@ -126,7 +131,7 @@ revise_outline（core/tools）
 | `packages/core/src/outline/types.ts`（181 行） | 快照与 8 原语的类型。原语侧用 snake_case（就是 agent 发来的 JSON），快照侧 camelCase |
 | `packages/core/src/outline/ops.ts`（474 行） | **规则唯一源**：8 原语的校验与应用，快照进快照出的纯函数，整批原子、报错说人话 |
 | `packages/core/src/outline/serialize.ts`（175 行） | 快照 ↔ 库行 / JSON 的形状转换，解析一律容错（脏一行不该让整份读不出来） |
-| `packages/core/src/commands/outline.ts`（329 行） | 读写命令：`readOutlineTree` / `listOutlineVersions` / `writeOutlineRevision`（整主题重写 + 记一版）/ `rollbackOutline` |
+| `packages/core/src/commands/outline.ts`（423 行） | 读写命令：`readOutlineTree` / `listOutlineVersions` / `writeOutlineRevision`（整主题重写 + 记一版）/ `rollbackOutline` / `deleteOutline`（三表清空，不留版本） |
 | `packages/core/src/tools/readOutline.ts` / `reviseOutline.ts` | 两件工具的语义层（描述与 schema 在 `tools/defs.ts`） |
 | `packages/mcp/src/server.ts` / `appBridge.ts` | 无头侧：`read_outline` 本进程执行，`revise_outline` 转发给在跑的 app |
 | `src/services/mcpBridgeService.ts` | app 侧接线：大纲读写依赖 → core 命令层 + 投影钩子 + `outline:changed` 广播 |
@@ -137,13 +142,13 @@ revise_outline（core/tools）
 | `src/services/outline/outlineCards.ts` / `sourceJump.ts` | 「这张卡是大纲投出来的吗」（只读判据）/ chunk_id → 可跳转的 Citation |
 | `src/services/outline/outlineEvents.ts` | `outline:changed` 窗口事件的收发 |
 | `src/services/outline/outlineViewModel.ts`（120 行） | 快照 → 大纲页那棵树的纯函数（链接按两端双向挂） |
-| `src/components/LibrarySidebar/OutlineView.tsx`（368 行） | 大纲页本体（只读树 + 版本历史 + 回滚） |
+| `src/components/LibrarySidebar/OutlineView.tsx`（407 行） | 大纲页本体（只读树 + 版本历史 + 回滚 + 整份删除） |
 | `src/components/ConversationCanvas/SourceRefMark.ts` | 材料出处的 TipTap mark（点击由卡片容器认，见 canvas.md） |
 
 ## 待决项
 
-- **用户改不了大纲**：V1 只读 + 回滚，页面上没有增删改任何节点的入口（`author='user'` 这条路留着
-  但没人走）。改一个错别字也得让 agent 改。
+- **用户改不了大纲**：V1 只读 + 回滚 + 整份删除，页面上没有增删改**单个节点**的入口
+  （`author='user'` 这条路留着但没人走）。改一个错别字也得让 agent 改，要么就整份删了重来。
 - **投影是单向的**：画布上把卡拖出槽视为「领养」，之后它与大纲再无关系；「在画布上改了想同步回
   大纲」没有任何通道。
 - **版本历史只给最近 20 版**，再往前得去库里翻；也没有版本间的 diff 视图（回滚全靠 `note` 认版本）。

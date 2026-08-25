@@ -29,6 +29,7 @@ const snapshot: OutlineSnapshot = {
 
 vi.mock('@/services/env', () => ({ isTauri: () => true }));
 vi.mock('@/services/db', () => ({ getDb: async () => ({}), executeBatchAtomic: vi.fn() }));
+vi.mock('@/services/outline/projectionHook', () => ({ projectOutline: vi.fn(async () => {}) }));
 vi.mock('@reading/core/commands/outline', () => ({
   readOutlineTree: async () => ({
     snapshot,
@@ -39,6 +40,8 @@ vi.mock('@reading/core/commands/outline', () => ({
     { seq: 2, note: '第二轮提炼', author: 'agent', createdAt: Date.now() - 60_000 },
   ],
   prepareOutlineRollback: vi.fn(),
+  // 真正的语句由 core 的库级测试盯，这里只验「按钮 → 确认 → 原子批执行」这条线接上了
+  outlineDeletionStatements: (topicId: string) => [{ sql: 'DELETE-ALL', params: [topicId] }],
 }));
 
 const { OutlineView } = await import('../OutlineView');
@@ -59,15 +62,32 @@ describe('OutlineView', () => {
     expect(screen.getByText('展开说说')).toBeTruthy();
   });
 
-  it('空大纲给的是「让 agent 用 revise_outline 创建」的提示', async () => {
+  it('点删除并二次确认后，整份删除走原子批执行', async () => {
+    const { executeBatchAtomic } = await import('@/services/db');
+    render(<OutlineView topicId="t1" topicName="拖延症" onBack={() => {}} />);
+
+    fireEvent.click(await screen.findByTitle('删除整份大纲'));
+    // 确认弹窗把「连版本历史一起、找不回来」说清楚了才算数
+    expect(await screen.findByText('删除整份大纲？')).toBeTruthy();
+    expect(screen.getByText(/全部版本历史/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    await waitFor(() => expect(executeBatchAtomic).toHaveBeenCalledWith(
+      [{ sql: 'DELETE-ALL', params: ['t1'] }],
+    ));
+  });
+
+  it('空大纲给的是「让 agent 用 revise_outline 创建」的提示，且不摆删除键', async () => {
     vi.resetModules();
     vi.doMock('@reading/core/commands/outline', () => ({
       readOutlineTree: async () => ({ snapshot: { nodes: [], links: [] }, latestVersion: null }),
       listOutlineVersions: async () => [],
       prepareOutlineRollback: vi.fn(),
+      outlineDeletionStatements: vi.fn(),
     }));
     const { OutlineView: Empty } = await import('../OutlineView');
     render(<Empty topicId="t1" topicName="拖延症" onBack={() => {}} />);
     expect(await screen.findByText(/revise_outline/)).toBeTruthy();
+    expect(screen.queryByTitle('删除整份大纲')).toBeNull();
   });
 });
