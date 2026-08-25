@@ -531,7 +531,7 @@ Catalog 只列当前真实可用的资产，不得猜测未返回的模板、组
 
 返回 status=applied 表示整份方案已原子写入；status=needs_decision 表示存在用户修改或锁定冲突，本次零写入，应向用户展示全部冲突并用原 plan_id 和完整裁定重试；status=rejected 表示方案或版本无效，本次同样零写入。needs_decision 与 rejected 都是可读取的正常结构结果，不是 MCP 运行错误。
 
-只有用户在当前指令中对精确 target_path 明确授权时才能传 preauthorized_overwrites；不得替用户选择 accept_ai，也不得把宽泛授权扩展到整张画布。`,
+只有用户在当前指令中对精确 target_path 明确授权时才能传 preauthorized_overwrites；不得替用户选择 accept_ai，也不得把宽泛授权扩展到整张画布。用户显式锁定的切面（conflict_kind=locked）不接受 preauthorized_overwrites，预授权对它无效；只能在 needs_decision 后由用户逐条裁定。`,
     // 与运行时结构校验共用同一对象，不在工具层重写 PresentationPlan Schema。
     inputSchema: PRESENT_OUTLINE_REQUEST_SCHEMA as McpToolSchema,
   },
