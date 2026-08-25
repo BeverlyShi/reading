@@ -531,8 +531,12 @@ function resolvePolicy(
     decisions.set(conflict.target_path, resolution);
   }
   const authorized = new Set(request.policy.preauthorized_overwrites.map(row => row.target_path));
-  const unresolved = conflicts.filter(conflict =>
-    !authorized.has(conflict.target_path) && !decisions.has(conflict.target_path));
+  const unresolved = conflicts.filter(conflict => {
+    if (decisions.has(conflict.target_path)) return false;
+    // 显式锁不可被预授权覆盖，只能由用户逐条裁定
+    if (conflict.conflict_kind === 'locked') return true;
+    return !authorized.has(conflict.target_path);
+  });
   return { unresolved, decisions };
 }
 

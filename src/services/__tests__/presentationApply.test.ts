@@ -629,6 +629,53 @@ describe('outline presentation atomic apply', () => {
     expect(result.conflicts).toEqual([]);
   });
 
+  it('locked 冲突不接受 preauthorized_overwrites 放行，逐条裁定仍可用', async () => {
+    const { db, makeRequest } = await createSimpleTopic('presentation-lock-preauth');
+    expect((await applyOutlinePresentation(makeRequest('lock-preauth-1', null))).status).toBe('applied');
+    const [project] = await db.select<Array<{ id: string }>>(
+      "SELECT id FROM projects WHERE source_topic_id = 'presentation-lock-preauth'",
+    );
+    const scope = { kind: 'project', id: project.id } as const;
+    const card = (await loadPresentationLocks(scope)).find(row => row.entityType === 'card')!;
+    await setPresentationLock({
+      scope, entityType: 'card', entityId: card.entityId,
+      aspect: 'presentation', expectedLocked: false, locked: true,
+    });
+
+    const structural = makeRequest('lock-preauth-2', 1);
+    structural.plan.issues[0].claims[0].blocks[0] = {
+      key: 'main', type: 'heading2', text: '结构变化',
+      outline_node_ids: [structural.plan.issues[0].claims[0].claim_id],
+    };
+    const blocked = await applyOutlinePresentation(structural);
+    expect(blocked.status).toBe('needs_decision');
+    expect(blocked.conflicts.some(row => row.conflict_kind === 'locked')).toBe(true);
+
+    const preauth = makeRequest('lock-preauth-3', 1);
+    preauth.plan.issues[0].claims[0].blocks[0] = {
+      key: 'main', type: 'heading2', text: '结构变化',
+      outline_node_ids: [preauth.plan.issues[0].claims[0].claim_id],
+    };
+    preauth.policy.preauthorized_overwrites = blocked.conflicts.map(row => ({
+      target_path: row.target_path, reason: '预授权尝试绕锁',
+    }));
+    const bypass = await applyOutlinePresentation(preauth);
+    expect(bypass.status).toBe('needs_decision');
+    expect(bypass.conflicts.length).toBeGreaterThan(0);
+    expect(bypass.conflicts.every(row => row.conflict_kind === 'locked')).toBe(true);
+    expect((await loadPresentationLocks(scope)).find(row => row.entityId === card.entityId)?.presentation).toBe(true);
+    const [untouched] = await db.select<Array<{ doc_json: string }>>(
+      'SELECT doc_json FROM canvas_cards WHERE id = ?', [card.entityId],
+    );
+    expect(JSON.parse(untouched.doc_json).content[0].type).toBe('paragraph');
+
+    preauth.policy.conflict_resolutions = bypass.conflicts.map(row => ({
+      conflict_id: row.conflict_id, resolution: 'accept_ai',
+    }));
+    expect((await applyOutlinePresentation(preauth)).status).toBe('applied');
+    expect((await loadPresentationLocks(scope)).find(row => row.entityId === card.entityId)?.presentation).toBe(true);
+  });
+
   it('区域布局/呈现锁与卡片布局锁分别生成 locked 冲突且批准后不解锁', async () => {
     const topicId = 'presentation-layout-locks';
     const db = await getDb();
