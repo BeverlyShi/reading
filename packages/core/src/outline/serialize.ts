@@ -6,7 +6,6 @@
  * 宁可显示得不完整也不能因为一行脏数据整份读不出来。
  */
 import type {
-  OutlineConfidence,
   OutlineKind,
   OutlineLink,
   OutlineLinkKind,
@@ -24,7 +23,6 @@ export interface OutlineNodeRow {
   position: number;
   text: string;
   body: string | null;
-  confidence: string | null;
   attrs_json: string;
   source_kind: string | null;
   source_chunk_id: string | null;
@@ -44,7 +42,6 @@ export interface OutlineLinkRow {
 }
 
 const KINDS: OutlineKind[] = ['issue', 'claim', 'material'];
-const CONFIDENCES: OutlineConfidence[] = ['confirmed', 'doubtful', 'pending'];
 
 function parseAttrs(raw: unknown): Record<string, unknown> {
   if (typeof raw !== 'string' || raw.trim() === '') return {};
@@ -60,10 +57,6 @@ function parseAttrs(raw: unknown): Record<string, unknown> {
 
 export function nodeFromRow(row: OutlineNodeRow): OutlineNode {
   const kind = (KINDS as string[]).includes(row.kind) ? (row.kind as OutlineKind) : 'issue';
-  const confidence =
-    row.confidence && (CONFIDENCES as string[]).includes(row.confidence)
-      ? (row.confidence as OutlineConfidence)
-      : null;
   return {
     id: row.id,
     topicId: row.topic_id,
@@ -72,7 +65,6 @@ export function nodeFromRow(row: OutlineNodeRow): OutlineNode {
     position: Number(row.position ?? 0),
     text: row.text ?? '',
     body: row.body ?? null,
-    confidence,
     attrs: parseAttrs(row.attrs_json),
     sourceKind: row.source_kind === 'chunk' || row.source_kind === 'free'
       ? (row.source_kind as OutlineSourceKind)
@@ -93,7 +85,6 @@ export function nodeToRow(node: OutlineNode): OutlineNodeRow {
     position: node.position,
     text: node.text,
     body: node.body,
-    confidence: node.confidence,
     attrs_json: JSON.stringify(node.attrs ?? {}),
     source_kind: node.sourceKind,
     source_chunk_id: node.sourceChunkId,
@@ -161,8 +152,16 @@ export function parseSnapshotJson(json: string): OutlineSnapshot {
     const parsed: unknown = JSON.parse(json);
     if (!parsed || typeof parsed !== 'object') return emptySnapshot();
     const obj = parsed as { nodes?: unknown; links?: unknown };
+    const nodes = Array.isArray(obj.nodes)
+      ? obj.nodes.map(raw => {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw as OutlineNode;
+        const node = { ...(raw as Record<string, unknown>) };
+        delete node.confidence;
+        return node as unknown as OutlineNode;
+      })
+      : [];
     return {
-      nodes: Array.isArray(obj.nodes) ? (obj.nodes as OutlineNode[]) : [],
+      nodes,
       links: Array.isArray(obj.links) ? (obj.links as OutlineLink[]) : [],
     };
   } catch {

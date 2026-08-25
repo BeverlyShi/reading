@@ -1,7 +1,7 @@
 /**
  * outline/types.ts — 大纲的快照与原语类型。
  *
- * 大纲三层定死：一级议题(issue，短语) / 二级观点(claim，陈述句) / 三级材料(material，引文带出处)。
+ * 大纲三层定死：一级议题(issue，短语) / 二级观点(claim，陈述句) / 三级材料(material，展开阐释)。
  * 层级不由调用方指定，而是**由父节点推出**：根下必是 issue、issue 下必是 claim、claim 下必是
  * material、material 下不能再有东西。
  *
@@ -11,7 +11,6 @@
  */
 
 export type OutlineKind = 'issue' | 'claim' | 'material';
-export type OutlineConfidence = 'confirmed' | 'doubtful' | 'pending';
 export type OutlineLinkKind = 'conflict' | 'contrast';
 /** 材料的出处种类：'chunk'=库内原文锚，'free'=自由文本出处。 */
 export type OutlineSourceKind = 'chunk' | 'free';
@@ -24,12 +23,10 @@ export interface OutlineNode {
   kind: OutlineKind;
   /** 同层排序，每次应用后重排为 0..n-1 */
   position: number;
-  /** 议题短语 / 观点句 / 材料引文 */
+  /** 议题短语 / 观点句 / 材料正文 */
   text: string;
   /** 卡片内容体（纯文本，空行分段），仅 claim */
   body: string | null;
-  /** 仅 claim，默认 'pending' */
-  confidence: OutlineConfidence | null;
   /** 投影属性开放键值对；issue 的模板选择存 attrs.template */
   attrs: Record<string, unknown>;
   sourceKind: OutlineSourceKind | null;
@@ -58,7 +55,7 @@ export interface OutlineSnapshot {
   links: OutlineLink[];
 }
 
-/** 材料的出处：库内锚或自由文本二选一。 */
+/** 材料的可选出处：库内锚或自由文本二选一。 */
 export type OutlineSourceInput = { chunk_id: string } | { label: string };
 
 export interface OutlineAddOp {
@@ -71,7 +68,7 @@ export interface OutlineAddOp {
   /** 仅 claim */
   body?: string | null;
   attrs?: Record<string, unknown>;
-  /** 仅 material，且必填 */
+  /** 仅 material；有明确出处时才传 */
   source?: OutlineSourceInput;
   /** 供同批后续 op 引用这个还没落库的新节点 */
   temp_id?: string;
@@ -89,8 +86,6 @@ export interface OutlineUpdateOp {
   text?: string;
   /** 仅 claim */
   body?: string | null;
-  /** 仅 claim */
-  confidence?: OutlineConfidence;
   /** 与原 attrs 浅合并 */
   attrs?: Record<string, unknown>;
   // 下面四个不是能改的字段，声明出来只为在运行时把它们挡回去并给人话报错

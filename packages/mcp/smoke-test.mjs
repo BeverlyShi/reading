@@ -115,7 +115,7 @@ if (topicId) {
     for (const issue of outline.outline.slice(0, 3)) {
       console.log(`  ${issue.node_id} | ${issue.text}（${issue.claims.length} 个观点）`);
       for (const claim of issue.claims.slice(0, 2)) {
-        console.log(`    ${claim.node_id} | ${claim.confidence} | ${claim.text.slice(0, 60)} | 材料 ${claim.materials.length} 条`);
+        console.log(`    ${claim.node_id} | ${claim.text.slice(0, 60)} | 材料 ${claim.materials.length} 条`);
       }
     }
   }

@@ -3,9 +3,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import type { OutlineNode, OutlineSnapshot } from '@reading/core/outline';
-import {
-  bodyPreview, buildOutlineView, confidenceOf, truncate,
-} from '@/services/outline/outlineViewModel';
+import { bodyPreview, buildOutlineView, truncate } from '@/services/outline/outlineViewModel';
 
 function node(over: Partial<OutlineNode> & Pick<OutlineNode, 'id' | 'kind' | 'text'>): OutlineNode {
   return {
@@ -13,7 +11,6 @@ function node(over: Partial<OutlineNode> & Pick<OutlineNode, 'id' | 'kind' | 'te
     parentId: null,
     position: 0,
     body: null,
-    confidence: null,
     attrs: {},
     sourceKind: null,
     sourceChunkId: null,
@@ -28,10 +25,10 @@ const snapshot: OutlineSnapshot = {
   nodes: [
     node({ id: 'i2', kind: 'issue', text: '影响', position: 1 }),
     node({ id: 'i1', kind: 'issue', text: '原因', position: 0 }),
-    node({ id: 'c2', kind: 'claim', text: '观点乙', parentId: 'i1', position: 1, confidence: 'doubtful' }),
+    node({ id: 'c2', kind: 'claim', text: '观点乙', parentId: 'i1', position: 1 }),
     node({
       id: 'c1', kind: 'claim', text: '观点甲', parentId: 'i1', position: 0,
-      confidence: 'confirmed', body: '第一段\n\n第二段',
+      body: '第一段\n\n第二段',
     }),
     node({
       id: 'm1', kind: 'material', text: '一段引文', parentId: 'c1', position: 0,
@@ -71,12 +68,7 @@ describe('buildOutlineView', () => {
   });
 });
 
-describe('确信度与截断', () => {
-  it('confidence 缺省按待查算', () => {
-    expect(confidenceOf({ confidence: null })).toBe('pending');
-    expect(confidenceOf({ confidence: 'doubtful' })).toBe('doubtful');
-  });
-
+describe('截断', () => {
   it('truncate 超长才加省略号，bodyPreview 只取第一段', () => {
     expect(truncate('一二三四五', 3)).toBe('一二三…');
     expect(truncate(' 一二三 ', 3)).toBe('一二三');

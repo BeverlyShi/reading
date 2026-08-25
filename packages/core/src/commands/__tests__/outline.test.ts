@@ -66,7 +66,6 @@ describe('writeOutlineRevision', () => {
     const tree = await readOutlineTree(db, 't1');
     expect(tree.snapshot.nodes.map(n => n.text)).toEqual(['原因', '观点甲', '观点乙']);
     expect(tree.snapshot.nodes.find(n => n.text === '观点甲')?.kind).toBe('claim');
-    expect(tree.snapshot.nodes.find(n => n.text === '观点甲')?.confidence).toBe('pending');
     expect(tree.latestVersion).toMatchObject({ seq: 1, note: '起个头', author: 'agent' });
     expect(snapshot.nodes).toHaveLength(3);
     db.close();
@@ -78,8 +77,8 @@ describe('writeOutlineRevision', () => {
     const second = await writeOutlineRevision(
       db,
       't1',
-      [{ op: 'update', node_id: textOf(first.snapshot, '观点甲'), confidence: 'confirmed' }],
-      '定了一个观点',
+      [{ op: 'update', node_id: textOf(first.snapshot, '观点甲'), text: '观点甲改' }],
+      '改写一个观点',
       'user'
     );
     expect(second.seq).toBe(2);

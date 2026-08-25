@@ -1,5 +1,5 @@
 /**
- * 大纲页的渲染冒烟：读一份快照 → 议题/观点/确信度上屏，点观点展开材料。
+ * 大纲页的渲染冒烟：读一份快照 → 议题/观点上屏，点观点展开材料。
  * 库与环境判定都打桩（jsdom 里没有 Tauri）。
  */
 import { describe, it, expect, vi } from 'vitest';
@@ -10,17 +10,17 @@ const snapshot: OutlineSnapshot = {
   nodes: [
     {
       id: 'i1', topicId: 't1', parentId: null, kind: 'issue', position: 0, text: '为什么会这样',
-      body: null, confidence: null, attrs: {}, sourceKind: null, sourceChunkId: null,
+      body: null, attrs: {}, sourceKind: null, sourceChunkId: null,
       sourceLabel: '', canvasRegionId: null, canvasCardId: null,
     },
     {
       id: 'c1', topicId: 't1', parentId: 'i1', kind: 'claim', position: 0, text: '结论是甲',
-      body: '展开说说', confidence: 'confirmed', attrs: {}, sourceKind: null, sourceChunkId: null,
+      body: '展开说说', attrs: {}, sourceKind: null, sourceChunkId: null,
       sourceLabel: '', canvasRegionId: null, canvasCardId: null,
     },
     {
       id: 'm1', topicId: 't1', parentId: 'c1', kind: 'material', position: 0, text: '一段引文',
-      body: null, confidence: null, attrs: {}, sourceKind: 'chunk', sourceChunkId: 'pc_1',
+      body: null, attrs: {}, sourceKind: 'chunk', sourceChunkId: 'pc_1',
       sourceLabel: '《书》· 第一章', canvasRegionId: null, canvasCardId: null,
     },
   ],
@@ -53,8 +53,7 @@ describe('OutlineView', () => {
     expect(await screen.findByText('为什么会这样')).toBeTruthy();
     expect(screen.getByText('v3·第三轮提炼')).toBeTruthy();
     const claim = screen.getByText('结论是甲');
-    // 确信度标记与观点同一行
-    expect(claim.parentElement?.textContent).toContain('✓');
+    expect(claim.parentElement?.textContent).not.toContain('✓');
 
     fireEvent.click(claim);
     await waitFor(() => expect(screen.getByText('一段引文')).toBeTruthy());

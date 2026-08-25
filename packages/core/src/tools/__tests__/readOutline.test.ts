@@ -32,7 +32,6 @@ interface ReadResult {
     claims: Array<{
       node_id: string;
       text: string;
-      confidence: string;
       body?: string;
       materials: Array<{ node_id: string; text: string; source_label: string; source_chunk_id?: string }>;
     }>;
@@ -66,6 +65,7 @@ const seedOps: OutlineOp[] = [
   { op: 'add', parent_id: 'i1', text: '主因在供给侧', temp_id: 'c2' },
   { op: 'add', parent_id: 'c1', text: '引文一段', source: { chunk_id: 'p1' } },
   { op: 'add', parent_id: 'c1', text: '我整理的对比', source: { label: '2026-08-24 讨论中的整理' } },
+  { op: 'add', parent_id: 'c1', text: '没有外部出处的机制说明' },
   { op: 'link', a: 'c1', b: 'c2', kind: 'conflict', note: '两说互斥' },
 ];
 
@@ -78,7 +78,7 @@ describe('read_outline', () => {
 
     expect(result.topic).toBe('衰退研究');
     expect(result.version).toMatchObject({ seq: 1, note: '起个头', author: 'agent' });
-    expect(result.counts).toEqual({ issues: 1, claims: 2, materials: 2, links: 1 });
+    expect(result.counts).toEqual({ issues: 1, claims: 2, materials: 3, links: 1 });
 
     const issue = result.outline[0];
     expect(issue.node_id).toMatch(/^on_/);
@@ -86,7 +86,6 @@ describe('read_outline', () => {
     expect(issue.claims.map(c => c.text)).toEqual(['主因在需求侧', '主因在供给侧']);
 
     const claim = issue.claims[0];
-    expect(claim.confidence).toBe('pending');
     expect(claim.body).toBe('展开说明');
     // 库内锚给 chunk_id（能跳原文），自由出处只有 source_label
     expect(claim.materials[0]).toMatchObject({
@@ -94,6 +93,10 @@ describe('read_outline', () => {
     });
     expect(claim.materials[1].source_chunk_id).toBeUndefined();
     expect(claim.materials[1].source_label).toBe('2026-08-24 讨论中的整理');
+    expect(claim.materials[2]).toMatchObject({
+      text: '没有外部出处的机制说明', source_label: '',
+    });
+    expect(claim.materials[2].source_chunk_id).toBeUndefined();
 
     // 没写 body / attrs 的观点不带那两个字段：空壳只会让模型多判断一次
     expect(issue.claims[1].body).toBeUndefined();

@@ -22,7 +22,6 @@ interface MaterialOut {
 interface ClaimOut {
   node_id: string;
   text: string;
-  confidence: string;
   body?: string;
   attrs?: Record<string, unknown>;
   materials: MaterialOut[];
@@ -59,7 +58,6 @@ function toClaim(snapshot: OutlineSnapshot, node: OutlineNode): ClaimOut {
   return {
     node_id: node.id,
     text: node.text,
-    confidence: node.confidence ?? 'pending',
     // body 不截断：agent 要据此改写内容体，截一半会让它把用户写下的东西改没
     ...(node.body ? { body: node.body } : {}),
     ...attrsOf(node),
@@ -142,7 +140,8 @@ export async function readOutline(
       links: [],
       counts: countOutline(tree.snapshot),
       note: `主题「${topicName}」还没有大纲。这不是错误——用 revise_outline 从零建：`
-        + '第一条 op 是 {op:"add", parent_id:null, text:"议题短语"}，再往议题下挂观点、往观点下挂材料。',
+        + '第一条 op 是 {op:"add", parent_id:null, text:"议题短语"}，再往议题下挂观点；'
+        + '讨论确有进一步展开时才往观点下挂材料。',
     };
   }
 
@@ -153,7 +152,6 @@ export async function readOutline(
     counts: countOutline(tree.snapshot),
     outline: childrenOf(tree.snapshot, null).map(node => toIssue(tree.snapshot, node)),
     links: toLinks(tree),
-    note: '每个节点的 node_id 就是修订时引用它的凭据，原样抄给 revise_outline，不要自己编。'
-      + 'confidence：confirmed 已证实 / doubtful 存疑 / pending 待查。',
+    note: '每个节点的 node_id 就是修订时引用它的凭据，原样抄给 revise_outline，不要自己编。',
   };
 }

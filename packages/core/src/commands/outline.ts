@@ -61,7 +61,7 @@ export type ChunkLabelResolver = (chunkId: string) => { label: string } | null;
 
 async function selectSnapshot(db: SqlExecutor, topicId: string): Promise<OutlineSnapshot> {
   const nodes = await db.select<OutlineNodeRow[]>(
-    `SELECT id, topic_id, parent_id, kind, position, text, body, confidence, attrs_json,
+    `SELECT id, topic_id, parent_id, kind, position, text, body, attrs_json,
             source_kind, source_chunk_id, source_label, canvas_region_id, canvas_card_id
        FROM outline_nodes WHERE topic_id = ? ORDER BY position ASC`,
     [topicId]
@@ -183,10 +183,10 @@ function snapshotStatements(
   for (const n of rows.nodes) {
     statements.push({
       sql: `INSERT INTO outline_nodes
-          (id, topic_id, parent_id, kind, position, text, body, confidence, attrs_json,
+          (id, topic_id, parent_id, kind, position, text, body, attrs_json,
            source_kind, source_chunk_id, source_label, canvas_region_id, canvas_card_id,
            created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       params: [
         n.id,
         topicId,
@@ -195,7 +195,6 @@ function snapshotStatements(
         n.position,
         n.text,
         n.body,
-        n.confidence,
         n.attrs_json,
         n.source_kind,
         n.source_chunk_id,

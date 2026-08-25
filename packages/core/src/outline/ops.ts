@@ -175,11 +175,8 @@ function applyAdd(state: WorkState, op: OutlineAddOp): void {
   let sourceKind: OutlineNode['sourceKind'] = null;
   let sourceChunkId: string | null = null;
   let sourceLabel = '';
-  if (kind === 'material') {
+  if (kind === 'material' && op.source) {
     const source = op.source;
-    if (!source) {
-      fail('材料必须带出处：source 里给 chunk_id（库内原文）或 label（自由出处）');
-    }
     if ('chunk_id' in source) {
       const chunkId = requireText(source.chunk_id, '出处的 chunk_id');
       const resolved = state.ctx.resolveChunkLabel?.(chunkId) ?? null;
@@ -191,7 +188,7 @@ function applyAdd(state: WorkState, op: OutlineAddOp): void {
       sourceKind = 'free';
       sourceLabel = requireText(source.label, '出处的 label');
     }
-  } else if (op.source) {
+  } else if (kind !== 'material' && op.source) {
     fail(`只有材料能带出处，${KIND_LABEL[kind]}不行`);
   }
 
@@ -203,7 +200,6 @@ function applyAdd(state: WorkState, op: OutlineAddOp): void {
     position: positionAfter(state, parent?.id ?? null, op.after_id),
     text,
     body: kind === 'claim' ? op.body ?? null : null,
-    confidence: kind === 'claim' ? 'pending' : null,
     attrs: { ...(op.attrs ?? {}) },
     sourceKind,
     sourceChunkId,
@@ -236,13 +232,6 @@ function applyUpdate(state: WorkState, op: OutlineUpdateOp): void {
   if (op.body !== undefined) {
     if (node.kind !== 'claim') fail(`只有观点能带 body，${KIND_LABEL[node.kind]}不行`);
     node.body = op.body;
-  }
-  if (op.confidence !== undefined) {
-    if (node.kind !== 'claim') fail(`只有观点有确信度，${KIND_LABEL[node.kind]}不行`);
-    if (!['confirmed', 'doubtful', 'pending'].includes(op.confidence)) {
-      fail(`确信度只能是 confirmed / doubtful / pending，收到 ${String(op.confidence)}`);
-    }
-    node.confidence = op.confidence;
   }
   // attrs 浅合并：agent 通常只发改动的那个键（比如 issue 的 template），整体替换会把别的键抹掉
   if (op.attrs !== undefined) node.attrs = { ...node.attrs, ...op.attrs };
@@ -357,7 +346,6 @@ function applySplit(state: WorkState, op: OutlineSplitOp): void {
       position: basePosition + i * 0.25,
       text: part.text,
       body: null,
-      confidence: node.kind === 'claim' ? 'pending' : null,
       // attrs 跟着走：issue 的模板选择在这里，丢了投影就得重选
       attrs: { ...node.attrs },
       sourceKind: null,

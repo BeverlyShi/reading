@@ -3,7 +3,7 @@
  *
  * 纯函数，无桩件。覆盖：
  *   AC-分段：body 按空行分段，段内换行走 hardBreak。
- *   AC-材料：一条材料一个引文块，块里是引文 + 出处行。
+ *   AC-材料：材料是普通阐释正文，出处另起一行且可选。
  *   AC-出处两态：chunk 锚的出处行带 sourceRef mark（画布点得动），自由出处是纯文字。
  *   AC-空卡：什么都没有也要是一份合法文档（一个空段落）。
  */
@@ -24,6 +24,13 @@ const freeMaterial: MaterialContent = {
   sourceLabel: 'https://example.com/ep-12',
 };
 
+const unsourcedMaterial: MaterialContent = {
+  text: '这是讨论中形成的具体机制说明。',
+  sourceKind: null,
+  sourceChunkId: null,
+  sourceLabel: '',
+};
+
 describe('buildClaimDoc', () => {
   it('AC-分段：空行分段，段内换行成 hardBreak', () => {
     const doc = buildClaimDoc({ text: '观点句', body: '第一段\n还在第一段\n\n第二段' }, []);
@@ -41,24 +48,33 @@ describe('buildClaimDoc', () => {
     expect(doc.content?.[1].content?.[0]).toEqual({ type: 'text', text: '第二段' });
   });
 
-  it('AC-材料：一条一个引文块，正文在前、材料在后', () => {
+  it('AC-材料：正文和材料都是普通段落，材料出处另起一行', () => {
     const doc = buildClaimDoc({ text: '观点句', body: '正文' }, [chunkMaterial, freeMaterial]);
 
-    expect(doc.content?.map(n => n.type)).toEqual(['paragraph', 'blockquote', 'blockquote']);
-    const quote = doc.content?.[1];
-    expect(quote?.content?.[0].content?.[0].text).toBe('习惯是复利的。');
-    expect(quote?.content?.[1].content?.[0].text).toBe('出处：《掌控习惯》· 第一章');
+    expect(doc.content?.map(n => n.type)).toEqual([
+      'paragraph', 'paragraph', 'paragraph', 'paragraph', 'paragraph',
+    ]);
+    expect(doc.content?.[1].content?.[0].text).toBe('习惯是复利的。');
+    expect(doc.content?.[2].content?.[0].text).toBe('出处：《掌控习惯》· 第一章');
   });
 
   it('AC-出处两态：库内锚打 sourceRef，自由出处是纯文字', () => {
     const doc = buildClaimDoc({ text: '观点句', body: null }, [chunkMaterial, freeMaterial]);
 
-    const anchored = doc.content?.[0].content?.[1].content?.[0];
+    const anchored = doc.content?.[1].content?.[0];
     expect(anchored?.marks).toEqual([{ type: SOURCE_REF_MARK, attrs: { chunkId: 'pc-1' } }]);
 
-    const free = doc.content?.[1].content?.[1].content?.[0];
+    const free = doc.content?.[3].content?.[0];
     expect(free?.marks).toBeUndefined();
     expect(free?.text).toBe('出处：https://example.com/ep-12');
+  });
+
+  it('AC-无出处材料：只生成阐释正文，不补空出处行', () => {
+    const doc = buildClaimDoc({ text: '观点句', body: null }, [unsourcedMaterial]);
+    expect(doc.content).toEqual([{
+      type: 'paragraph',
+      content: [{ type: 'text', text: '这是讨论中形成的具体机制说明。' }],
+    }]);
   });
 
   it('AC-空卡：没正文没材料也是一份合法文档', () => {

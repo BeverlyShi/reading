@@ -27,7 +27,7 @@ import { onOutlineChanged } from '@/services/outline/outlineEvents';
 import { projectOutline } from '@/services/outline/projectionHook';
 import { resolveSourceCitation } from '@/services/outline/sourceJump';
 import {
-  bodyPreview, buildOutlineView, CONFIDENCE_MARKS, LINK_KIND_LABELS, truncate,
+  bodyPreview, buildOutlineView, LINK_KIND_LABELS, truncate,
   type OutlineClaimView, type OutlineMaterialView,
 } from '@/services/outline/outlineViewModel';
 import { useAgentShellStore } from '@/stores/agentShellStore';
@@ -53,7 +53,7 @@ interface OutlineData {
 
 const EMPTY_DATA: OutlineData = { snapshot: EMPTY_SNAPSHOT, latest: null, versions: [] };
 
-/** 一条材料：引文首行 + 出处（chunk 锚的出处可点，跳回阅读器原文）。 */
+/** 一条材料：观点的展开阐释 + 可选出处（chunk 锚可点回阅读器原文）。 */
 function MaterialRow({ material, onJump }: {
   material: OutlineMaterialView;
   onJump: (chunkId: string) => void;
@@ -61,7 +61,7 @@ function MaterialRow({ material, onJump }: {
   const anchored = material.sourceKind === 'chunk' && !!material.sourceChunkId;
   return (
     <div className="pl-6 pr-2 py-1 text-[11px] leading-relaxed text-muted-foreground">
-      <div className="line-clamp-2 text-foreground/70">{material.text}</div>
+      <div className="whitespace-pre-wrap text-foreground/70">{material.text}</div>
       {material.sourceLabel && (
         anchored
           ? (
@@ -79,7 +79,7 @@ function MaterialRow({ material, onJump }: {
   );
 }
 
-/** 一条观点：确信度标记 + 观点句（+ 链接记号）；点整行原地展开 body 预览与材料。 */
+/** 一条观点：观点句（+ 链接记号）；点整行原地展开 body 预览与材料。 */
 function ClaimRow({ claim, expanded, linksOpen, onToggle, onToggleLinks, onJump }: {
   claim: OutlineClaimView;
   expanded: boolean;
@@ -88,7 +88,6 @@ function ClaimRow({ claim, expanded, linksOpen, onToggle, onToggleLinks, onJump 
   onToggleLinks: () => void;
   onJump: (chunkId: string) => void;
 }) {
-  const mark = CONFIDENCE_MARKS[claim.confidence];
   const preview = expanded ? bodyPreview(claim.body) : '';
   return (
     <div className="pl-5">
@@ -97,9 +96,6 @@ function ClaimRow({ claim, expanded, linksOpen, onToggle, onToggleLinks, onJump 
         title={claim.text}
         className="flex items-start gap-1.5 min-h-[26px] px-2 py-1 rounded-md cursor-pointer text-xs text-foreground hover:bg-muted"
       >
-        <span className={cn('shrink-0 leading-5 w-3 text-center', mark.className)} title={mark.label}>
-          {mark.symbol}
-        </span>
         <span className="flex-1 min-w-0 leading-5">{claim.text}</span>
         {claim.links.length > 0 && (
           <button

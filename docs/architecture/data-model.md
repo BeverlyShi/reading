@@ -1,6 +1,6 @@
 # 数据库结构与 Rust 命令
 
-> 最后核实：2026-08-24（大纲三表落地）· 画布老表（岛/簇/节点/边/大纲/产出物那一族）
+> 最后核实：2026-08-25（大纲材料出处改为可选，运行时移除确信度）· 画布老表（岛/簇/节点/边/大纲/产出物那一族）
 > 前端代码已一行不读不写，表与迁移历史原样保留、只剩 Rust 级联清理会顺手清行；画布现在只用
 > `canvas_cards`（v83，v89 起多一列 `collapsed`）+ `canvas_components`（v84）+ 布局模板的
 > `canvas_templates`（v85）/ `canvas_regions`（v86）+ 卡内媒体的 `canvas_card_media`（v88），
@@ -92,15 +92,17 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
   「已经想明白的东西」的唯一事实源，画布上的分区与卡片只是它的一次投影（见 [outline.md](outline.md)
   与 [canvas.md](canvas.md)）。
   - `outline_nodes`：`id`（`on_` 前缀）/ `topic_id` / `parent_id`（自引用）/ `kind` / `position`
-    （同层排序，每次应用后重排 0..n-1）/ `text` / `body`（仅观点）/ `confidence`（仅观点，
-    confirmed·doubtful·pending）/ `attrs_json`（投影属性，议题的 `attrs.template` 点名画布模板）/
-    `source_kind` + `source_chunk_id` + `source_label`（仅材料）/ `canvas_region_id` +
+    （同层排序，每次应用后重排 0..n-1）/ `text` / `body`（仅观点）/ `attrs_json`（投影属性，议题的
+    `attrs.template` 点名画布模板）/ `source_kind` + `source_chunk_id` + `source_label`（仅材料、均可空）/
+    `canvas_region_id` +
     `canvas_card_id`（投影映射）/ 时间戳，两条索引（`topic_id`、`parent_id`）。**三层定死**：
     根下必是议题、议题下必是观点、观点下必是材料，材料下不能再挂——层级由父节点推出，
     `kind` 只是冗余存储便于查询，权威判断在 `packages/core/src/outline/ops.ts` 的纯函数里。
     `parent_id` 的 FK CASCADE 只是最后一道兜底（写入走「整主题 DELETE + 重插」，子树级联删在纯函数
     里就算完了；pool 连接下 `PRAGMA foreign_keys` 本就不可靠，同 v34/v86 口径）。
-    `source_chunk_id` **刻意不设 FK**：书删了锚失效，但材料自带 `source_label` 快照，仍然自足。
+    v90 建表时留下的 `confidence` nullable 列现为兼容旧库的死列：运行时不再读取或写入，旧版本快照里的
+    同名字段也在解析时丢弃；不为删除一列重建整表。`source_chunk_id` **刻意不设 FK**：书删了锚失效，
+    有来源的材料仍靠 `source_label` 快照自足；没有来源的讨论总结则三列都为空。
   - `outline_links`：观点之间的横向关系（`kind` = conflict 冲突 / contrast 对比 + `note`），无向、
     规范序 `a_node_id < b_node_id`，一条 `UNIQUE(a_node_id, b_node_id, kind)` 防重。
   - `outline_versions`：一次修订 = 一版，存 `seq`（主题内递增，`UNIQUE(topic_id, seq)`）/ `note`

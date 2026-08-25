@@ -128,7 +128,7 @@ describe('投影建物', () => {
     expect(cards).toHaveLength(2);
     const card = cards.find(c => c.id === regions[0].slots[0].cardId)!;
     expect(card.title).toBe('21 天是被误传的');
-    // 正文 = body 分段 + 材料引文块（连出处一起）
+    // 正文 = body 分段 + 材料展开（有出处时另附出处行）
     expect(card.docJson).toContain('第一段');
     expect(card.docJson).toContain('整形外科医生的观察');
     expect(card.docJson).toContain('《心理控制术》');

@@ -16,12 +16,12 @@ const snapshot: OutlineSnapshot = {
   nodes: [
     {
       id: 'on_1', topicId: 't1', parentId: null, kind: 'issue', position: 0, text: '衰退的成因',
-      body: null, confidence: null, attrs: {}, sourceKind: null, sourceChunkId: null,
+      body: null, attrs: {}, sourceKind: null, sourceChunkId: null,
       sourceLabel: '', canvasRegionId: null, canvasCardId: null,
     },
     {
       id: 'on_2', topicId: 't1', parentId: 'on_1', kind: 'claim', position: 0, text: '主因在需求侧',
-      body: null, confidence: 'pending', attrs: {}, sourceKind: null, sourceChunkId: null,
+      body: null, attrs: {}, sourceKind: null, sourceChunkId: null,
       sourceLabel: '', canvasRegionId: null, canvasCardId: null,
     },
   ],

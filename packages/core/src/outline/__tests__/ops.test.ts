@@ -69,13 +69,6 @@ describe('add', () => {
     expect(byText(s, '引文一').kind).toBe('material');
   });
 
-  it('观点默认确信度 pending，议题/材料不带确信度', () => {
-    const s = fixture();
-    expect(byText(s, '观点甲').confidence).toBe('pending');
-    expect(byText(s, '原因').confidence).toBeNull();
-    expect(byText(s, '引文一').confidence).toBeNull();
-  });
-
   it('temp_id 可被同批后续 op 引用（新议题下直接挂新观点）', () => {
     const s = fixture();
     expect(byText(s, '观点甲').parentId).toBe(byText(s, '原因').id);
@@ -105,12 +98,14 @@ describe('add', () => {
     expect(node.sourceLabel).toBe('《测试书》· 第二章');
   });
 
-  it('材料没带出处被拒', () => {
+  it('材料可以不带出处', () => {
     const base = fixture();
     const claim = byText(base, '观点甲').id;
-    expect(rejected(base, [{ op: 'add', parent_id: claim, text: '裸引文' }])).toContain(
-      '材料必须带出处'
-    );
+    const s = ok(base, [{ op: 'add', parent_id: claim, text: '具体机制说明' }]);
+    const material = byText(s, '具体机制说明');
+    expect(material.sourceKind).toBeNull();
+    expect(material.sourceChunkId).toBeNull();
+    expect(material.sourceLabel).toBe('');
   });
 
   it('chunk_id 查不到出处被拒', () => {
@@ -160,14 +155,14 @@ describe('remove', () => {
 });
 
 describe('update', () => {
-  it('改 text / body / confidence / attrs（attrs 与原值浅合并）', () => {
+  it('改 text / body / attrs（attrs 与原值浅合并）', () => {
     const start = fixture();
     const claimId = byText(start, '观点甲').id;
     const issueId = byText(start, '原因').id;
     const s = ok(start, [
       { op: 'update', node_id: issueId, attrs: { template: 'grid' } },
       { op: 'update', node_id: issueId, attrs: { skin: 'plain' } },
-      { op: 'update', node_id: claimId, text: '观点甲改', body: '正文', confidence: 'confirmed' },
+      { op: 'update', node_id: claimId, text: '观点甲改', body: '正文' },
     ]);
     expect(s.nodes.find(n => n.id === issueId)?.attrs).toEqual({
       template: 'grid',
@@ -176,7 +171,6 @@ describe('update', () => {
     const claim = s.nodes.find(n => n.id === claimId) as OutlineNode;
     expect(claim.text).toBe('观点甲改');
     expect(claim.body).toBe('正文');
-    expect(claim.confidence).toBe('confirmed');
   });
 
   it('改出处锚点被拒', () => {
@@ -190,14 +184,11 @@ describe('update', () => {
     ).toContain('出处锚点不可改');
   });
 
-  it('body / confidence 只认观点', () => {
+  it('body 只认观点', () => {
     const start = fixture();
     const issue = byText(start, '原因').id;
     expect(rejected(start, [{ op: 'update', node_id: issue, body: '正文' }])).toContain(
       '只有观点能带 body'
-    );
-    expect(rejected(start, [{ op: 'update', node_id: issue, confidence: 'confirmed' }])).toContain(
-      '只有观点有确信度'
     );
   });
 });

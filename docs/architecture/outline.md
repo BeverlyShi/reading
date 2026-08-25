@@ -1,6 +1,6 @@
 # 主题大纲（Outline）
 
-> **最后核实：2026-08-24（大纲 V1 落地：v90 数据层 + MCP 两件工具 + 画布投影 + 大纲页）** ·
+> **最后核实：2026-08-25（材料改为可选展开、出处可选、移除确信度语义）** ·
 > 本文是索引：数据模型的逐列说明在 [data-model.md](data-model.md)（v90 条目），画布那一侧的
 > 投影口径在 [canvas.md](canvas.md)「大纲投影」。这里只讲整条线怎么串起来。
 > 注意与老画布系统里那个「大纲」区分：那一套（岛/簇/节点/大纲 rail/`apply_outline_change_op`）
@@ -14,10 +14,10 @@
 三层定死，宁浅勿深（层级不由调用方指定，**由父节点推出**）：
 
 - 一级 **议题**（issue）：短语，圈定讨论范围，本身不主张任何事（如「衰退的成因」）。
-- 二级 **观点**（claim）：完整陈述句，可被证实或推翻。可带**内容体** `body` 与**确信度**
-  （`confirmed` 已证实 / `doubtful` 存疑 / `pending` 待查）。
-- 三级 **材料**（material）：证据（原文引文、数据、对比），必须带出处；库内锚（`chunk_id`）的
-  材料点得回原文。材料下面不能再挂东西。
+- 二级 **观点**（claim）：独立可读的完整陈述句。讨论到结论为止时，观点下面可以没有材料。
+- 三级 **材料**（material）：人机讨论中已经形成的可选展开（机制、步骤、数据、例子、清单）；必须比
+  观点多提供信息，讨论没有展开就不创建。出处是可选元数据，库内锚（`chunk_id`）存在时可点回原文。
+  材料下面不能再挂东西。
 
 观点之间还有一层横向关系：**链接**（`conflict` 冲突 / `contrast` 对比），无向。
 
@@ -45,9 +45,9 @@
 
 | op | 语义 |
 |---|---|
-| `add` | 加一个节点。`parent_id: null` = 加议题，否则 kind 由父推出；`after_id` 定插在同层哪一条后面；材料必须带 `source`（`{chunk_id}` 库内锚 / `{label}` 自由出处）；`temp_id` 供同批后续 op 引用这个还没落库的新节点 |
+| `add` | 加一个节点。`parent_id: null` = 加议题，否则 kind 由父推出；`after_id` 定插在同层哪一条后面；材料的 `source` 可选（有明确出处时给 `{chunk_id}` 库内锚或 `{label}` 自由出处）；`temp_id` 供同批后续 op 引用这个还没落库的新节点 |
 | `remove` | 删一个节点，**级联整棵子树 + 相关链接** |
-| `update` | 改 `text` / `body` / `confidence` / `attrs`（attrs 浅合并）。出处四个字段一律挡回去——锚点落定就不许改，换出处只能删了重加 |
+| `update` | 改 `text` / `body` / `attrs`（attrs 浅合并）。出处四个字段一律挡回去——锚点落定就不许改，换出处只能删了重加 |
 | `move` | 换父或调同层顺序（`new_parent_id` 缺省 = 不换父） |
 | `merge` | 两条并一条：`from` 的子节点与链接归入 `into`，`from` 自身删除 |
 | `split` | 一条拆两条：`into` 恰好两项，原子节点的分配**不重不漏** |
@@ -98,7 +98,7 @@ revise_outline（core/tools）
 
 对账口径（幂等、尊重用户手工调整、`@outline-template` 认领记号、只读卡、材料跳原文）全部写在
 [canvas.md](canvas.md)「大纲投影」，不在这里重复。一句话：**议题 ↔ 分区、观点 ↔ 槽里的卡、
-材料 ↔ 卡内引文块**，投影器每次比对现状增删改，同一份大纲投十次画布还是那一份。
+材料 ↔ 卡内展开段落（有出处时附出处行）**，投影器每次比对现状增删改，同一份大纲投十次画布还是那一份。
 
 三段内置模板（`outlineTemplates.ts`，不进模板库，由议题 `attrs.template` 点名，取不到就回落 grid）：
 
@@ -117,8 +117,8 @@ revise_outline（core/tools）
 - **只读**：人看，改走 agent。所以页面上没有逐条编辑入口，写操作只有两个整份粒度的：**版本回滚**
   （底部版本历史折叠区 → 二次确认 → 回滚 → 重投影 → 重读）与**整份删除**（顶部主题名旁的垃圾桶
   → 红色二次确认 → 清三表 → 重投影 → 重读）。没有大纲也没有版本历史时不摆删除键。
-- 内容自上而下：主题名 + 最新版本一行小字 → 议题（可折叠，缺省全展开）/ 观点（确信度符号、
-  链接记号、点开看材料）两级树 → 版本历史。材料的 chunk 锚出处可点，跳原文走的是**画布那条同款
+- 内容自上而下：主题名 + 最新版本一行小字 → 议题（可折叠，缺省全展开）/ 观点（链接记号、点开看
+  可选材料）两级树 → 版本历史。材料正文完整展示；有 chunk 锚时出处可点，跳原文走的是**画布那条同款
   链路**（`resolveSourceCitation` → `agentShellStore.citationJump`，没注册才退 `citationJumpStore`）。
 - **数据靠自己重读**：进来读一次 + 手动刷新按钮 + 听 `outline:changed` 窗口事件（agent 刚写完同一个
   主题就重读）。V1 不做实时订阅，漏掉一次不影响正确性——刷新按钮兜底。
@@ -135,7 +135,7 @@ revise_outline（core/tools）
 | `packages/core/src/tools/readOutline.ts` / `reviseOutline.ts` | 两件工具的语义层（描述与 schema 在 `tools/defs.ts`） |
 | `packages/mcp/src/server.ts` / `appBridge.ts` | 无头侧：`read_outline` 本进程执行，`revise_outline` 转发给在跑的 app |
 | `src/services/mcpBridgeService.ts` | app 侧接线：大纲读写依赖 → core 命令层 + 投影钩子 + `outline:changed` 广播 |
-| `src/services/outline/projector.ts`（260 行） | 大纲 → 画布的对账式投影（议题↔分区 / 观点↔卡 / 材料↔引文块） |
+| `src/services/outline/projector.ts`（260 行） | 大纲 → 画布的对账式投影（议题↔分区 / 观点↔卡 / 材料↔展开段落） |
 | `src/services/outline/projectionHook.ts` | 「谁来调投影」这一件事；动态 import 投影器 |
 | `src/services/outline/outlineTemplates.ts`（299 行） | 三段内置模板代码 + `@outline-template` 认领记号 + 属性→label/params 的翻译规则 |
 | `src/services/outline/cardContent.ts`（100 行） | 观点 + 材料 → 卡片正文的 TipTap 文档 JSON（纯函数；出处行打 `sourceRef` mark） |

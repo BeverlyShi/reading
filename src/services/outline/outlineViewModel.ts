@@ -9,7 +9,7 @@
  * 节点 id 双向索引一遍；对端节点已经不在快照里（理论上删节点会连带删链接，防一手）就跳过。
  */
 import type {
-  OutlineConfidence, OutlineLinkKind, OutlineNode, OutlineSnapshot, OutlineSourceKind,
+  OutlineLinkKind, OutlineNode, OutlineSnapshot, OutlineSourceKind,
 } from '@reading/core/outline';
 
 export interface OutlineMaterialView {
@@ -32,7 +32,6 @@ export interface OutlineClaimView {
   id: string;
   text: string;
   body: string | null;
-  confidence: OutlineConfidence;
   materials: OutlineMaterialView[];
   links: OutlineLinkView[];
 }
@@ -41,22 +40,6 @@ export interface OutlineIssueView {
   id: string;
   text: string;
   claims: OutlineClaimView[];
-}
-
-/** 确信度三态的人话与视觉：符号 + 说明 + 颜色（沿用库里已有的语义色，不新造）。 */
-export const CONFIDENCE_MARKS: Record<OutlineConfidence, {
-  symbol: string;
-  label: string;
-  className: string;
-}> = {
-  confirmed: { symbol: '✓', label: '已证实', className: 'text-green-600' },
-  doubtful: { symbol: '?', label: '存疑', className: 'text-amber-600 dark:text-amber-400' },
-  pending: { symbol: '○', label: '待查', className: 'text-muted-foreground/70' },
-};
-
-/** confidence 缺省（老数据 / 非 claim 节点）一律按「待查」看。 */
-export function confidenceOf(node: Pick<OutlineNode, 'confidence'>): OutlineConfidence {
-  return node.confidence ?? 'pending';
 }
 
 export const LINK_KIND_LABELS: Record<OutlineLinkKind, string> = {
@@ -106,7 +89,6 @@ export function buildOutlineView(snapshot: OutlineSnapshot): OutlineIssueView[] 
         id: claim.id,
         text: claim.text,
         body: claim.body,
-        confidence: confidenceOf(claim),
         materials: childrenOf(claim.id, 'material').map(m => ({
           id: m.id,
           text: m.text,

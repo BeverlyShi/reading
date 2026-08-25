@@ -2,8 +2,8 @@
  * outline/cardContent.ts — 观点 → 写作卡片正文（提炼到画布 · 批 3）
  *
  * 大纲是事实源，卡片正文是它的投影：一条观点（claim）连同挂在它下面的材料，摊成一份
- * TipTap 文档 JSON。正文 = body 按空行分段；材料 = 一条一个引文块（blockquote），块内
- * 第一段是引文原话、第二段是出处行。库内锚的材料在出处行上打一个 `sourceRef` mark，
+ * TipTap 文档 JSON。正文 = body 按空行分段；材料 = 对观点的展开阐释，后面可带出处行。
+ * 库内锚的材料在出处行上打一个 `sourceRef` mark，
  * 画布点它就跳回原书那一处（见 SourceRefMark / CanvasInner.handleSourceRefClick）；
  * 自由出处只是一行普通文字。
  *
@@ -62,15 +62,14 @@ function bodyParagraphs(body: string | null): DocNode[] {
 }
 
 /**
- * 一条材料 → 一个引文块。出处行两种：
+ * 一条材料 → 普通正文段落 + 可选出处行。出处行两种：
  *   chunk 锚 → 打 sourceRef mark，画布上点得动（chunk 没了就是一行普通文字，见画布层的失效提示）；
- *   自由出处 → 纯文字。出处快照是空的（理论上不该发生）就只留引文，不给一行空的「出处：」。
+ *   自由出处 → 纯文字。没有出处就只保留展开正文。
  */
-function materialBlock(material: MaterialContent): DocNode {
-  const quote = material.text.trim();
+function materialParagraphs(material: MaterialContent): DocNode[] {
+  const text = material.text.trim();
   const label = material.sourceLabel.trim();
-  const content: DocNode[] = [];
-  if (quote) content.push(paragraph(quote));
+  const content = bodyParagraphs(text);
   if (label) {
     const anchored = material.sourceKind === 'chunk' && !!material.sourceChunkId;
     content.push(paragraph(
@@ -78,8 +77,7 @@ function materialBlock(material: MaterialContent): DocNode {
       anchored ? [{ type: SOURCE_REF_MARK, attrs: { chunkId: material.sourceChunkId } }] : undefined,
     ));
   }
-  if (content.length === 0) content.push({ type: 'paragraph' });
-  return { type: 'blockquote', content };
+  return content;
 }
 
 /**
@@ -89,7 +87,7 @@ function materialBlock(material: MaterialContent): DocNode {
 export function buildClaimDoc(claim: ClaimContent, materials: MaterialContent[]): DocNode {
   const content: DocNode[] = [
     ...bodyParagraphs(claim.body),
-    ...materials.map(materialBlock),
+    ...materials.flatMap(materialParagraphs),
   ];
   return { type: 'doc', content: content.length > 0 ? content : [{ type: 'paragraph' }] };
 }
