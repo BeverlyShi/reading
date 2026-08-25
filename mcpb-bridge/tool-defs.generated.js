@@ -6,7 +6,7 @@
 export const TOOLS = [
   {
     "name": "browse_library",
-    "description": "检索目前内容库里面有哪些主题，以及主题下面有哪些书籍。\n\n**什么时候用**\n\n1. 用户询问「有哪些书」「有哪些主题」这种问题时，使用该工具。\n2. 需要先确定 book_id 或者 topic_id 当别的工具参数时，先从这里拿 id。\n3. 想知道对应书籍的索引状态时。\n\n**什么时候不要用**：这件工具按书名 / 作者找**书**，不搜书的内容。想在正文里找答案、找某个说法出自哪儿，用 search_library。\n\n参数都可选、可组合；一个参数都不传 = 主题总览：每个主题的 id、名称、摘要、这个主题下有几本书、主题是 AI 自动聚出来的（`source: ai`）还是用户自己建的（`source: user`），外加最近导入的几本书。第一次问「库里有什么」就这么调。\n\n**返回**\n\n主题总览：`topics`（每项含 `topic_id` / `name` / `summary` / `books` / `source`）、`uncategorized_books`（还没归类的书数）、`recent_books`（最近导入的几本）、`total_books`。\n\n列书：`books`，每本含 `book_id`、`title`、`author`、`type`、`topic`（主题名，未归类为 null）、`imported_at`、`index_status`。\n\n`index_status` 只有三种取值，照字面意思理解，别自己发挥：\n\n- `可搜` —— 索引已建好，search_library 能检索到这本书的内容。\n- `索引构建中` —— 还在建（刚导入的书要等一会儿）。这本书现在搜不到内容，不代表书里没有。\n- `索引失败` —— 建索引出错了，这本书暂时搜不到；如实告诉用户，让他在 app 里重建索引。\n\n**和别的工具怎么衔接**\n\nbrowse_library 拿到 `topic_id` / `book_id` → search_library 在这个范围里检索正文 → 拿命中的 `chunk_id` 去 read_source_context 读上下文。想看用户自己在某本书上写的卡片，用 read_excerpts。",
+    "description": "检索目前内容库里面有哪些主题，以及主题下面有哪些书籍。\n\n**什么时候用**\n\n1. 用户询问「有哪些书」「有哪些主题」这种问题时，使用该工具。\n2. 需要先确定 book_id 或者 topic_id 当别的工具参数时，先从这里拿 id。\n3. 想知道对应书籍的索引状态时。\n\n**什么时候不要用**：这件工具按书名 / 作者找**书**，不搜书的内容。想在正文里找答案、找某个说法出自哪儿，用 search_library。search_library 的命中里已经带书名和 book_id，不需要再用本工具复核是哪本书。用户问某本书的**内容**时，也不要把本工具和 search_library 并行各调一次「顺便确认书在不在」——直接 search，书不存在时命中自然为空。\n\n参数都可选、可组合；一个参数都不传 = 主题总览：每个主题的 id、名称、摘要、这个主题下有几本书、主题是 AI 自动聚出来的（`source: ai`）还是用户自己建的（`source: user`），外加最近导入的几本书。第一次问「库里有什么」就这么调。\n\n知道主题名想拿 topic_id 或列该主题的书时，直接传 query（如 query: \"压力管理与神经健康\"），不必先拉主题总览。\n\n**返回**\n\n主题总览：`topics`（每项含 `topic_id` / `name` / `summary` / `books` / `source`）、`uncategorized_books`（还没归类的书数）、`recent_books`（最近导入的几本）、`total_books`。\n\n列书：`books`，每本含 `book_id`、`title`、`author`、`type`、`topic`（主题名，未归类为 null）、`imported_at`、`index_status`。\n\n`index_status` 只有三种取值，照字面意思理解，别自己发挥：\n\n- `可搜` —— 索引已建好，search_library 能检索到这本书的内容。\n- `索引构建中` —— 还在建（刚导入的书要等一会儿）。这本书现在搜不到内容，不代表书里没有。\n- `索引失败` —— 建索引出错了，这本书暂时搜不到；如实告诉用户，让他在 app 里重建索引。\n\n**和别的工具怎么衔接**\n\nbrowse_library 拿到 `topic_id` / `book_id` → search_library 在这个范围里检索正文 → 拿命中的 `chunk_id` 去 read_source_context 读上下文。想看用户自己在某本书上写的卡片，用 read_excerpts。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -16,7 +16,7 @@ export const TOOLS = [
         },
         "query": {
           "type": "string",
-          "description": "按书名 / 作者过滤，如「余华」「活着」，可选；只过滤书目，不搜正文"
+          "description": "按主题名 / 书名 / 作者过滤，如「压力管理」「余华」「活着」，可选；命中主题时返回 matched_topics（含 topic_id），只命中唯一主题时直接返回该主题下的书单；只过滤书目与主题，不搜正文"
         },
         "limit": {
           "type": "number",
@@ -27,7 +27,7 @@ export const TOOLS = [
   },
   {
     "name": "search_library",
-    "description": "在用户书库的**正文**里做语义检索，返回最相关的原文段落（含书名、章节、能不能当出处引用）。\n\n**什么时候用**\n\n- 回答「书里怎么说的」「这个观点出自哪儿」这类问题的主力工具：**先检索拿到原文再回答，不要凭印象转述**。\n- 用户问某个主题下的书都怎么讲某件事时，传 `topic_id` 一次搜完整个主题，不用逐本搜。\n\n**什么时候不要用**：想确认是哪本书、哪个主题，或者想知道库里有什么，用 browse_library——那件工具按书名 / 作者找书，这件工具只管正文内容。\n\n两个范围参数（`topic_id` / `book_ids`）都不传 = 全库检索。\n\n**返回**\n\n`passages` 数组，每条含：\n\n- `rank` —— 相关性名次。\n- `chunk_id` —— 这段原文在库里的 id。**要读这段的上下文就把它原样交给 read_source_context**，别自己拼、别猜。\n- `book_id` / `book_title` / `chapter` —— 这段出自哪本书的哪一章。\n- `text` —— 段落原文（过长会截断）。引用时照抄原文，不要改写成自己的话再说成是书里写的。\n- `quotable` —— 为 false 时这段定位不到原文位置，可以用来判断，但不要当作出处引用给用户。\n\n范围里有书的索引还没建好时，返回结果**开头**会有一段 `warning`，列出是哪几本书、什么状态。看到它就要照实转告用户「这几本这次没搜」，不要把结果当成全库的结论。范围内所有书都没就绪时，本次不会执行检索，工具直接报出这段警告——那不是「书里没有」。\n\n**和别的工具怎么衔接**\n\nbrowse_library 确认主题 / 书 → search_library 检索正文 → 命中不够完整、需要前因后果时，拿 `chunk_id` 调 read_source_context 往前后读。",
+    "description": "在用户书库的**正文**里做语义检索，返回最相关的原文段落（含书名、章节、能不能当出处引用）。\n\n**什么时候用**\n\n- 回答「书里怎么说的」「这个观点出自哪儿」这类问题的主力工具：**先检索拿到原文再回答，不要凭印象转述**。用户点名某本书问内容时也直接用本工具，**不要同时并行调用 browse_library 去找那本书**——命中自带 `book_id` / `book_title`，一次检索就够。\n- 用户问某个主题下的书都怎么讲某件事时，传 `topic_id` 一次搜完整个主题，不用逐本搜。\n\n**什么时候不要用**：想确认是哪本书、哪个主题，或者想知道库里有什么，用 browse_library——那件工具按书名 / 作者找书，这件工具只管正文内容。\n\n两个范围参数（`topic_id` / `book_ids`）都不传 = 全库检索。\n\n**返回**\n\n`passages` 数组，每条含：\n\n- `rank` —— 相关性名次。\n- `chunk_id` —— 这段原文在库里的 id。**要读这段的上下文就把它原样交给 read_source_context**，别自己拼、别猜。\n- `book_id` / `book_title` / `chapter` —— 这段出自哪本书的哪一章。\n- `text` —— 段落原文（过长会截断）。引用时照抄原文，不要改写成自己的话再说成是书里写的。\n- `quotable` —— 为 false 时这段定位不到原文位置，可以用来判断，但不要当作出处引用给用户。\n\n范围里有书的索引还没建好时，返回结果**开头**会有一段 `warning`，列出是哪几本书、什么状态。看到它就要照实转告用户「这几本这次没搜」，不要把结果当成全库的结论。范围内所有书都没就绪时，本次不会执行检索，工具直接报出这段警告——那不是「书里没有」。\n\n**和别的工具怎么衔接**\n\nbrowse_library 确认主题 / 书 → search_library 检索正文 → 命中不够完整、需要前因后果时，拿 `chunk_id` 调 read_source_context 往前后读。命中结果已含 `book_id` / `book_title` / `chapter`，**确认是哪本书不需要再调 browse_library**——不要为了核对书目而回头调用它。",
     "inputSchema": {
       "type": "object",
       "properties": {

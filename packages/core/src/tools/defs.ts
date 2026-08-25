@@ -179,9 +179,11 @@ export const TOOLS: McpToolDef[] = [
 2. 需要先确定 book_id 或者 topic_id 当别的工具参数时，先从这里拿 id。
 3. 想知道对应书籍的索引状态时。
 
-**什么时候不要用**：这件工具按书名 / 作者找**书**，不搜书的内容。想在正文里找答案、找某个说法出自哪儿，用 search_library。
+**什么时候不要用**：这件工具按书名 / 作者找**书**，不搜书的内容。想在正文里找答案、找某个说法出自哪儿，用 search_library。search_library 的命中里已经带书名和 book_id，不需要再用本工具复核是哪本书。用户问某本书的**内容**时，也不要把本工具和 search_library 并行各调一次「顺便确认书在不在」——直接 search，书不存在时命中自然为空。
 
 参数都可选、可组合；一个参数都不传 = 主题总览：每个主题的 id、名称、摘要、这个主题下有几本书、主题是 AI 自动聚出来的（\`source: ai\`）还是用户自己建的（\`source: user\`），外加最近导入的几本书。第一次问「库里有什么」就这么调。
+
+知道主题名想拿 topic_id 或列该主题的书时，直接传 query（如 query: "压力管理与神经健康"），不必先拉主题总览。
 
 **返回**
 
@@ -202,7 +204,13 @@ browse_library 拿到 \`topic_id\` / \`book_id\` → search_library 在这个范
       type: 'object',
       properties: {
         topic_id: { type: 'string', description: '只列这个主题下的书，可选；id 原样抄自本工具的主题总览' },
-        query: { type: 'string', description: '按书名 / 作者过滤，如「余华」「活着」，可选；只过滤书目，不搜正文' },
+        query: {
+          type: 'string',
+          description:
+            '按主题名 / 书名 / 作者过滤，如「压力管理」「余华」「活着」，可选；'
+            + '命中主题时返回 matched_topics（含 topic_id），只命中唯一主题时直接返回该主题下的书单；'
+            + '只过滤书目与主题，不搜正文',
+        },
         limit: { type: 'number', description: '返回条数上限，默认 20，最多 50' },
       },
     },
@@ -213,7 +221,7 @@ browse_library 拿到 \`topic_id\` / \`book_id\` → search_library 在这个范
 
 **什么时候用**
 
-- 回答「书里怎么说的」「这个观点出自哪儿」这类问题的主力工具：**先检索拿到原文再回答，不要凭印象转述**。
+- 回答「书里怎么说的」「这个观点出自哪儿」这类问题的主力工具：**先检索拿到原文再回答，不要凭印象转述**。用户点名某本书问内容时也直接用本工具，**不要同时并行调用 browse_library 去找那本书**——命中自带 \`book_id\` / \`book_title\`，一次检索就够。
 - 用户问某个主题下的书都怎么讲某件事时，传 \`topic_id\` 一次搜完整个主题，不用逐本搜。
 
 **什么时候不要用**：想确认是哪本书、哪个主题，或者想知道库里有什么，用 browse_library——那件工具按书名 / 作者找书，这件工具只管正文内容。
@@ -234,7 +242,7 @@ browse_library 拿到 \`topic_id\` / \`book_id\` → search_library 在这个范
 
 **和别的工具怎么衔接**
 
-browse_library 确认主题 / 书 → search_library 检索正文 → 命中不够完整、需要前因后果时，拿 \`chunk_id\` 调 read_source_context 往前后读。`,
+browse_library 确认主题 / 书 → search_library 检索正文 → 命中不够完整、需要前因后果时，拿 \`chunk_id\` 调 read_source_context 往前后读。命中结果已含 \`book_id\` / \`book_title\` / \`chapter\`，**确认是哪本书不需要再调 browse_library**——不要为了核对书目而回头调用它。`,
     inputSchema: {
       type: 'object',
       properties: {
