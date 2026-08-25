@@ -15,7 +15,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Button } from '@/components/ui/button';
 import { useComponentLibraryStore } from '@/stores/componentLibraryStore';
 import {
-  buildComponentSrcdoc, defaultsOf, fieldsLabel, parseComponent,
+  buildComponentSrcdoc, defaultsOf, fieldsLabel, findRemoteRefs, parseComponent,
   type ComponentManifest,
 } from '@/services/canvas/componentManifest';
 import { SAMPLE_COMPONENT } from '@/services/canvas/componentSample';
@@ -88,6 +88,12 @@ export function ComponentLibraryPanel({ open, onOpenChange }: {
                 <span className="comp-lib-row-meta">
                   <span className="comp-lib-row-name">{c.name}</span>
                   <span className="comp-lib-row-sub">{fieldsLabel(c.fields.length)}</span>
+                  {/* 沙箱已禁网：早年攒下的组件若引了 CDN 资源，会静默少一块，先给一句话 */}
+                  {findRemoteRefs(c.body).length > 0 && (
+                    <span className="comp-lib-row-warn" title="组件沙箱不允许联网，远程脚本 / 图片 / 字体不会加载">
+                      含远程资源，已被禁网，可能显示不完整
+                    </span>
+                  )}
                 </span>
                 <button
                   type="button"

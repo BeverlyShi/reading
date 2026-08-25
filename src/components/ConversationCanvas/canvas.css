@@ -537,6 +537,13 @@
   font-size: 11px;
   color: var(--muted-foreground);
 }
+.comp-lib-row-warn {
+  font-size: 11px;
+  color: var(--destructive);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .comp-lib-row-del {
   opacity: 0;
   color: var(--muted-foreground);

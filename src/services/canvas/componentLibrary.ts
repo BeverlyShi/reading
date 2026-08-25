@@ -12,7 +12,7 @@ import { getDb } from '../db';
 import { isTauri } from '../env';
 import { execWithRetry } from './dbUtil';
 import {
-  normalizeFields, parseComponent, type ComponentField, type ComponentManifest,
+  hasDynamicImport, normalizeFields, parseComponent, type ComponentField, type ComponentManifest,
 } from './componentManifest';
 
 /** 库里的一个组件。fields 已是规范化后的数组（坏项在入库/读取两侧都被滤掉）。 */
@@ -76,6 +76,8 @@ export async function listComponents(): Promise<CanvasComponent[]> {
 export async function addComponent(source: string): Promise<CanvasComponent> {
   const parsed = parseComponent(source);
   if (!parsed.ok) throw new Error(parsed.error);
+  // 沙箱的 CSP 已经拦了远程加载，这里再挡一道源码：动态 import 是 CSP 之外的最后一个网络口子
+  if (hasDynamicImport(parsed.body)) throw new Error('组件代码不允许动态加载外部模块（import() / importScripts）');
 
   const comp: CanvasComponent = {
     id: crypto.randomUUID(),

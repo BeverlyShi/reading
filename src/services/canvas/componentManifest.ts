@@ -58,13 +58,56 @@ export function defaultsOf(fields: ComponentField[]): Record<string, string> {
 }
 
 /**
+ * 组件沙箱的内容安全策略：组件自带的内联 script / style 照跑，但**一根网线都不给**——
+ * 远程 script、img、fetch、WebSocket 全部被拦。`sandbox="allow-scripts"` 管不了网络，
+ * 这条 CSP 才是禁网那一道。图片 / 字体只放 data: URI（自包含组件本来就该内嵌）。
+ *
+ * meta 形式的 CSP 只在 <head> 里生效，所以 srcdoc 必须是完整文档，不能再是裸片段。
+ */
+const COMPONENT_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+
+/**
  * 拼沙箱文档：数据以 window.DATA 注入，组件体原样跟在后面。
  * JSON 里的 `</` 必须打断成 `<\/`——否则数据里出现 `</script>` 会把注入脚本提前闭合，
  * 后半段当场变成页面内容（不只是显示错乱，是一个注入口子）。
  */
 export function buildComponentSrcdoc(body: string, data: JsonObject): string {
   const json = JSON.stringify(normalizePresentationJsonObject(data)).replace(/<\//g, '<\\/');
-  return `<style>body{margin:0}</style><script>window.DATA = ${json};</script>${body}`;
+  return `<!doctype html><html><head>`
+    + `<meta http-equiv="Content-Security-Policy" content="${COMPONENT_CSP}">`
+    + `<style>body{margin:0}</style>`
+    + `<script>window.DATA = ${json};</script>`
+    + `</head><body>${body}</body></html>`;
+}
+
+/**
+ * 动态 `import("https://…")` 与 `importScripts` 是删全局变量删不掉的网络通道，只能在
+ * 代码进门时按源码拦。判据故意做成粗的子串匹配：字符串字面量里恰好写了这两个词也一律拒，
+ * 宁可误伤——组件 / 模板是自包含代码，本来就不该出现这两个词。
+ */
+export function hasDynamicImport(code: string): boolean {
+  return code.includes('importScripts') || code.includes('import(');
+}
+
+/** 远程引用的匹配：`https://x`、`http://x`、以及协议相对的 `//x`（前面不是 `:` 或 `/`）。 */
+const REMOTE_REF = /(?:https?:)?\/\/[a-zA-Z0-9.-]+(?::\d+)?[^\s"'`)<>]*/g;
+
+/**
+ * 找出组件体里的远程资源引用（禁网后这些东西加载不出来，得在库里给用户一句提示）。
+ * 返回去重后的原文 URL 列表；纯文本里的 `//` 注释、`data:` 与相对路径都不算。
+ */
+export function findRemoteRefs(body: string): string[] {
+  const found = new Set<string>();
+  for (const match of body.matchAll(REMOTE_REF)) {
+    const url = match[0];
+    // 协议相对形式要求前一个字符不是 `:`（那是 https:// 已经匹配过的那一段）也不是 `/`（注释）
+    const prev = body[(match.index ?? 0) - 1];
+    if (!url.startsWith('http') && (prev === ':' || prev === '/')) continue;
+    // `//domain` 至少得像个域名（有点），否则是行注释或路径
+    if (!url.startsWith('http') && !/^\/\/[a-zA-Z0-9-]+\.[a-zA-Z]/.test(url)) continue;
+    found.add(url);
+  }
+  return [...found];
 }
 
 /** 列表里的副行文案：「3 个数据字段」/「无数据字段」。 */
