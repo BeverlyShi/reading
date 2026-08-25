@@ -1,7 +1,7 @@
 /**
  * read_outline：把库里的平表大纲摊成模型能读的嵌套结构。
  *
- * 覆盖：三层嵌套与 node_id 暴露、材料的两种出处、链接带两端文本、空大纲的引路话术、
+ * 覆盖：三层嵌套与 node_id 暴露、材料的两种出处、观点自带的出处、链接带两端文本、空大纲的引路话术、
  * topic_id 抄错时的报错，以及**无头路径的取数正确性**（真库 round-trip：写一版再读回来）。
  */
 
@@ -33,6 +33,8 @@ interface ReadResult {
       node_id: string;
       text: string;
       body?: string;
+      source_label?: string;
+      source_chunk_id?: string;
       materials: Array<{ node_id: string; text: string; source_label: string; source_chunk_id?: string }>;
     }>;
   }>;
@@ -101,6 +103,34 @@ describe('read_outline', () => {
     // 没写 body / attrs 的观点不带那两个字段：空壳只会让模型多判断一次
     expect(issue.claims[1].body).toBeUndefined();
     expect(issue.claims[1]).not.toHaveProperty('attrs');
+    db.close();
+  });
+
+  it('观点自己带出处时出参给 source_label / source_chunk_id，没有出处就整个不出这两个字段', async () => {
+    const db = await setup();
+    await writeOutlineRevision(
+      db,
+      't1',
+      [
+        { op: 'add', parent_id: null, text: '衰退的成因', temp_id: 'i1' },
+        { op: 'add', parent_id: 'i1', text: '一句话说完的结论', source: { chunk_id: 'p1' } },
+        { op: 'add', parent_id: 'i1', text: '库外依据的结论', source: { label: '2026 年的一场访谈' } },
+        { op: 'add', parent_id: 'i1', text: '没有出处的结论' },
+      ],
+      '观点直接挂出处',
+      'agent',
+    );
+
+    const result = await readOutline({ topic_id: 't1' }, dbDeps(db)) as ReadResult;
+    const [anchored, free, plain] = result.outline[0].claims;
+
+    // 锚在库内原文上的观点：出处文字由 app 生成，chunk_id 原样带出去供跳转
+    expect(anchored).toMatchObject({ source_label: '《b1》 · 第一章', source_chunk_id: 'p1' });
+    expect(anchored.materials).toEqual([]);
+    expect(free.source_label).toBe('2026 年的一场访谈');
+    expect(free.source_chunk_id).toBeUndefined();
+    expect(plain).not.toHaveProperty('source_label');
+    expect(plain).not.toHaveProperty('source_chunk_id');
     db.close();
   });
 

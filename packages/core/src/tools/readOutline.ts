@@ -24,6 +24,8 @@ interface ClaimOut {
   text: string;
   body?: string;
   attrs?: Record<string, unknown>;
+  source_label?: string;
+  source_chunk_id?: string;
   materials: MaterialOut[];
 }
 
@@ -61,6 +63,9 @@ function toClaim(snapshot: OutlineSnapshot, node: OutlineNode): ClaimOut {
     // body 不截断：agent 要据此改写内容体，截一半会让它把用户写下的东西改没
     ...(node.body ? { body: node.body } : {}),
     ...attrsOf(node),
+    // 观点的出处是可选的（材料那边一定出参），空的整个字段不出：省得模型判断它是不是空壳
+    ...(node.sourceLabel ? { source_label: node.sourceLabel } : {}),
+    ...(node.sourceChunkId ? { source_chunk_id: node.sourceChunkId } : {}),
     materials: childrenOf(snapshot, node.id).map(toMaterial),
   };
 }
