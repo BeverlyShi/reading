@@ -9,6 +9,7 @@ export * from './defs.js';
 export * from './args.js';
 export * from './matchBooks.js';
 export * from './indexState.js';
+export { hitToSearchResult, type SearchHitLike, type McpSearchResultWithBook } from './hitToSearchResult.js';
 export { browseLibrary } from './browseLibrary.js';
 export { searchLibrary } from './searchLibrary.js';
 export { readSourceContext } from './readSourceContext.js';

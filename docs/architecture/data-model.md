@@ -15,8 +15,9 @@
 ## 迁移
 
 `MIGRATIONS` 数组，**当前 v90**（v87 留给并行开发的画布媒体卡片分支，跳号无害——`migrate()` 按
-数组顺序执行 `version > current` 的条目，不要求连续）。定义已按版本段拆到 `src/services/db/schema/*`，由
-`src/services/db/migrations.ts` 顺序拼接；`src/services/db.ts` 原样 re-export（历史 import 路径不变）。
+数组顺序执行 `version > current` 的条目，不要求连续）。定义已按版本段拆到 `packages/core/src/db/schema/*`，由
+`packages/core/src/db/migrations.ts` 顺序拼接；`src/services/db/migrations.ts` 与 `src/services/db.ts`
+只剩对 `@reading/core/db` 的再导出（历史 import 路径不变）。
 只追加新条目，禁止改已有版本。WAL 模式 + 忙重试。
 
 下面只摘录仍在影响当前架构的条目；v51–v69 的逐条说明写在 `db/schema/v36_v50.ts` 的行内注释里，

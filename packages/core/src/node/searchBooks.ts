@@ -14,7 +14,7 @@ import {
   searchAcrossBooksCore,
   searchSimilarChunksCore,
 } from '../retrieval/pipeline.js';
-import { bookRef } from '../refs.js';
+import { hitToSearchResult } from '../tools/hitToSearchResult.js';
 import { McpToolError, type McpSearchInput, type McpSearchResult } from '../tools/types.js';
 import type { RetrievalPorts } from '../retrieval/ports.js';
 
@@ -61,19 +61,7 @@ export function createNodeSearchBooks(
       const key = `${chunk.bookId}#${chunk.id}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const bookTitle = input.bookTitles.get(chunk.bookId) ?? chunk.bookId;
-      results.push({
-        snippet: chunk.text,
-        // 缺 cfiStart 的 chunk 定位不到原文，只能供判断不能当出处（同 app 侧 citable 口径）
-        citable: Boolean(chunk.cfiStart),
-        book: {
-          bookRef: bookRef(chunk.bookId),
-          bookTitle,
-          // 段落块 id 必须带出：read_source_context 只认它，丢了这一个字段整条接力就断
-          chunkId: chunk.id,
-          ...(hit.chunk.chapterTitle ? { chapterTitle: hit.chunk.chapterTitle } : {}),
-        },
-      });
+      results.push(hitToSearchResult(hit, input.bookTitles));
     }
     // 零命中要分清是「书里真没有」还是「语义检索压根没跑成」：后者必须说出来，
     // 否则模型会拿着一个假的空结果把结论说死。
