@@ -61,6 +61,50 @@ else
   exit 1
 fi
 
+# 子包各自的 node_modules（pnpm 按包安装依赖）也要接上——DSH 的 reading MCP
+# 直接跑 _preview/packages/mcp 的源码，缺包级依赖会起不来。做法与 dev-branch.sh
+# 相同：不能整目录软链（@reading/core 会解析回主仓库的 core，源码配错对；scope
+# 真实目录整链还会被写穿，见 PR#604），逐项软链且 @reading/* 指回本 worktree。
+# 放在 checkout 之后跑，每次 sw 按目标分支现有的包重建。
+for PKG_NM in "$ROOT"/packages/*/node_modules; do
+  [ -d "$PKG_NM" ] || continue
+  PKG_DIR="$(basename "$(dirname "$PKG_NM")")"
+  [ -d "$WT_DIR/packages/$PKG_DIR" ] || continue
+  WT_NM="$WT_DIR/packages/$PKG_DIR/node_modules"
+
+  if [ -L "$WT_NM" ]; then
+    rm "$WT_NM" # 整目录软链 → 升级为逐项软链
+  elif [ -d "$WT_NM" ]; then
+    if [ -f "$WT_NM/.dev-branch-linked" ]; then
+      rm -rf "$WT_NM" # 上次逐项软链的产物 → 重建，吃到主仓库后来新增的依赖
+    else
+      continue # 真实 pnpm install 过的目录，不碰
+    fi
+  fi
+
+  echo "▶ 逐项软链 packages/$PKG_DIR/node_modules ← 主仓库（@reading/* 指向本 worktree）"
+  mkdir -p "$WT_NM"
+  touch "$WT_NM/.dev-branch-linked"
+  for ENTRY in "$PKG_NM"/.bin "$PKG_NM"/*; do
+    { [ -e "$ENTRY" ] || [ -L "$ENTRY" ]; } || continue
+    NAME="$(basename "$ENTRY")"
+    if [ ! -L "$ENTRY" ] && [ -d "$ENTRY" ] && [ "${NAME#@}" != "$NAME" ]; then
+      mkdir -p "$WT_NM/$NAME"
+      for SUB in "$ENTRY"/*; do
+        { [ -e "$SUB" ] || [ -L "$SUB" ]; } || continue
+        SUBNAME="$(basename "$SUB")"
+        if [ "$NAME" = "@reading" ] && [ -d "$WT_DIR/packages/$SUBNAME" ]; then
+          ln -s "$WT_DIR/packages/$SUBNAME" "$WT_NM/$NAME/$SUBNAME"
+        else
+          ln -s "$SUB" "$WT_NM/$NAME/$SUBNAME"
+        fi
+      done
+    else
+      ln -s "$ENTRY" "$WT_NM/$NAME"
+    fi
+  done
+done
+
 # node_modules 与主仓库共享，分支依赖有差异时提醒
 if ! cmp -s "$ROOT/pnpm-lock.yaml" "$WT_DIR/pnpm-lock.yaml"; then
   echo "⚠ 该分支的 pnpm-lock.yaml 与主仓库不同：若报缺依赖，先在主仓库 pnpm install 再重试"
