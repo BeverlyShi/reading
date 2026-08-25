@@ -10,6 +10,8 @@ import { isTauri } from '@/services/env';
 import { appFetch } from '@/services/httpClient';
 import { sanitizeArticleHtml } from '@/services/htmlSanitize';
 import { hasRemoteImages, localizeArticleImages } from '@/services/articleImageService';
+import { hasMathDelimiters, renderMathIn } from '@/services/mathRender';
+import 'katex/dist/katex.min.css';
 
 function plainTextToHtml(text: string): string {
   const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean);
@@ -131,6 +133,14 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
         cancelled = true;
         objectUrls.forEach(u => URL.revokeObjectURL(u));
       };
+    }, [html]);
+
+    // ── 数学公式：正文里的裸 LaTeX 现场渲染成 KaTeX ────────────────────────────────
+    // 只改行内内容，不增删 p/h/li 这些块级节点，所以排在段落索引之前跑也不影响 para:N。
+    useEffect(() => {
+      const el = articleRef.current;
+      if (!el || !html || !hasMathDelimiters(html)) return;
+      renderMathIn(el);
     }, [html]);
 
     // ── IntersectionObserver: track current paragraph + total count ───────────
@@ -264,6 +274,12 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
             outline: 2px solid rgba(253, 224, 71, 0.7);
             outline-offset: 2px;
             transition: background-color 0.3s ease-out, outline-color 0.3s ease-out;
+          }
+          /* 长块级公式自己横向滚动，别把 720px 的正文撑破 */
+          article .katex-display {
+            overflow-x: auto;
+            overflow-y: hidden;
+            padding: 2px 0;
           }
         `}</style>
       </div>
