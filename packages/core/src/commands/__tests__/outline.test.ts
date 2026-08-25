@@ -358,3 +358,79 @@ describe('deleteOutline', () => {
     db.close();
   });
 });
+
+describe('重写时顺带清画布呈现元数据', () => {
+  /** 一套 v91 绑定：议题区域、观点卡、卡下的块，各带一条属性基线。 */
+  async function seedBindings(db: TestDb, issueId: string, claimId: string, materialId: string) {
+    const rows: Array<['region' | 'card' | 'block', string, string | null, string]> = [
+      ['region', 'region-1', null, issueId],
+      ['card', 'card-1', 'region-1', claimId],
+      ['block', 'block-1', 'card-1', materialId],
+    ];
+    for (const [entityType, entityId, parentId, nodeId] of rows) {
+      await db.execute(
+        `INSERT INTO canvas_presentation_bindings
+          (topic_id, entity_type, entity_id, parent_entity_id, outline_node_ids_json,
+           plan_block_key, content_mode, last_outline_version, created_at, updated_at)
+         VALUES ('t1', ?, ?, ?, ?, ?, ?, 1, 0, 0)`,
+        [
+          entityType, entityId, parentId, JSON.stringify([nodeId]),
+          entityType === 'block' ? 'main' : null,
+          entityType === 'block' ? 'auto' : null,
+        ]
+      );
+      await db.execute(
+        `INSERT INTO canvas_presentation_aspects
+          (entity_type, entity_id, aspect, locked, last_ai_hash, last_ai_value_json, updated_at)
+         VALUES (?, ?, 'title', 0, 'h', '"v"', 0)`,
+        [entityType, entityId]
+      );
+    }
+  }
+
+  it('旧节点没进新快照时绑定被级联清掉，引用仍存活节点的绑定保留', async () => {
+    const db = await setup();
+    const first = await writeOutlineRevision(db, 't1', seedOps, '起个头', 'agent');
+    const issueId = textOf(first.snapshot, '原因');
+    const claimId = textOf(first.snapshot, '观点甲');
+    await writeOutlineRevision(
+      db,
+      't1',
+      [{ op: 'add', parent_id: claimId, text: '材料一' }],
+      '补材料',
+      'agent'
+    );
+    const materialId = textOf((await readOutlineTree(db, 't1')).snapshot, '材料一');
+    await seedBindings(db, issueId, claimId, materialId);
+
+    // 观点甲连同它的材料被删：card/block 绑定成孤儿，议题区域的绑定还指着活着的节点
+    await writeOutlineRevision(db, 't1', [{ op: 'remove', node_id: claimId }], '推倒重来', 'agent');
+
+    const bindings = await db.select<Array<{ entity_id: string }>>(
+      'SELECT entity_id FROM canvas_presentation_bindings ORDER BY entity_id'
+    );
+    expect(bindings.map(row => row.entity_id)).toEqual(['region-1']);
+    const aspects = await db.select<Array<{ entity_id: string }>>(
+      'SELECT entity_id FROM canvas_presentation_aspects ORDER BY entity_id'
+    );
+    expect(aspects.map(row => row.entity_id)).toEqual(['region-1']);
+    db.close();
+  });
+
+  it('删整份大纲时该主题的绑定与基线一并清空', async () => {
+    const db = await setup();
+    const first = await writeOutlineRevision(db, 't1', seedOps, '起个头', 'agent');
+    await seedBindings(
+      db,
+      textOf(first.snapshot, '原因'),
+      textOf(first.snapshot, '观点甲'),
+      textOf(first.snapshot, '观点乙')
+    );
+
+    await deleteOutline(db, 't1');
+
+    expect(await count(db, 'SELECT COUNT(*) AS n FROM canvas_presentation_bindings')).toBe(0);
+    expect(await count(db, 'SELECT COUNT(*) AS n FROM canvas_presentation_aspects')).toBe(0);
+    db.close();
+  });
+});

@@ -17,7 +17,7 @@ import {
   ChevronLeft, ChevronRight, History, Link2, RefreshCw, RotateCcw, Trash2,
 } from 'lucide-react';
 import {
-  listOutlineVersions, outlineDeletionStatements, prepareOutlineRollback, readOutlineTree,
+  listOutlineVersions, prepareOutlineDeletion, prepareOutlineRollback, readOutlineTree,
   type OutlineVersionMeta,
 } from '@reading/core/commands/outline';
 import type { OutlineSnapshot } from '@reading/core/outline';
@@ -215,11 +215,12 @@ export function OutlineView({ topicId, topicName, onBack }: {
     }
   }, [topicId, load]);
 
-  /** 整份删除：只清大纲三表（含版本历史），不隐式修改画布。不可回滚。 */
+  /** 整份删除：清大纲三表（含版本历史）+ 随之全成孤儿的画布呈现绑定，卡片本身不动。不可回滚。 */
   const doDelete = useCallback(async () => {
     try {
-      // 纯拼语句，同回滚那条一样交给 Rust 的原子批执行（前端 db 是连接池）
-      await executeBatchAtomic(outlineDeletionStatements(topicId));
+      // 语句在事务外算好，同回滚那条一样交给 Rust 的原子批执行（前端 db 是连接池）
+      const db = await getDb();
+      await executeBatchAtomic(await prepareOutlineDeletion(db, topicId));
       toast.success('大纲已删除');
       await load();
     } catch (e) {

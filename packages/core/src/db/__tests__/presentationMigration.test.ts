@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { latestSchemaVersion } from '../node.js';
-import { makeMigratedDb } from '../../testing/db.js';
+import { migrate } from '../migrate.js';
+import { count, makeMigratedDb, type TestDb } from '../../testing/db.js';
 
 describe('presentation migration v91', () => {
   it('迁移头推进到 v91 并创建三张元数据表', async () => {
     const db = await makeMigratedDb();
-    expect(latestSchemaVersion()).toBe(91);
+    expect(latestSchemaVersion()).toBe(92);
 
     const tables = await db.select<Array<{ name: string }>>(
       `SELECT name FROM sqlite_master
@@ -93,6 +94,110 @@ describe('presentation migration v91', () => {
          VALUES ('topic-1', 'block', 'block-1', 'card-1', '[]', 'key-1', 'invalid', 1, 0, 0)`,
       ),
     ).rejects.toThrow();
+    db.close();
+  });
+});
+
+/** 造一份 v91 时代的库存：健康的一套 + 各类孤儿，然后把版本拨回 91 让 v92 重跑一遍。 */
+async function seedOrphans(): Promise<TestDb> {
+  const db = await makeMigratedDb();
+  const binding = async (
+    entityType: 'region' | 'card' | 'block',
+    entityId: string,
+    parentId: string | null,
+    nodeIds: string,
+  ) => db.execute(
+    `INSERT INTO canvas_presentation_bindings
+      (topic_id, entity_type, entity_id, parent_entity_id, outline_node_ids_json,
+       plan_block_key, content_mode, last_outline_version, created_at, updated_at)
+     VALUES ('t1', ?, ?, ?, ?, ?, ?, 1, 0, 0)`,
+    [
+      entityType, entityId, parentId, nodeIds,
+      entityType === 'block' ? `key-${entityId}` : null,
+      entityType === 'block' ? 'auto' : null,
+    ],
+  );
+  const aspect = async (entityType: string, entityId: string) => db.execute(
+    `INSERT INTO canvas_presentation_aspects
+      (entity_type, entity_id, aspect, locked, last_ai_hash, last_ai_value_json, updated_at)
+     VALUES (?, ?, 'title', 0, 'h', '"v"', 0)`,
+    [entityType, entityId],
+  );
+
+  for (const id of ['node-issue', 'node-claim', 'node-material']) {
+    await db.execute(
+      `INSERT INTO outline_nodes (id, topic_id, kind, position, text, created_at, updated_at)
+       VALUES (?, 't1', 'issue', 0, '', 0, 0)`,
+      [id],
+    );
+  }
+  await db.execute(
+    `INSERT INTO canvas_regions (id, scope_kind, scope_id, created_at, updated_at)
+     VALUES ('region-live', 'project', 'p1', 0, 0)`,
+  );
+  for (const id of ['card-live', 'card-dead-node']) {
+    await db.execute(
+      `INSERT INTO canvas_cards (id, scope_kind, scope_id, created_at, updated_at)
+       VALUES (?, 'project', 'p1', 0, 0)`,
+      [id],
+    );
+  }
+  await db.execute(
+    `INSERT INTO canvas_presentations
+      (topic_id, version, outline_version, last_note, catalog_version, updated_at)
+     VALUES ('t1', 3, 1, '上一次呈现', 1, 0)`,
+  );
+
+  // 健康的一套：节点、区域、卡片都还在
+  await binding('region', 'region-live', null, '["node-issue"]');
+  await binding('card', 'card-live', 'region-live', '["node-claim"]');
+  await binding('block', 'block-live', 'card-live', '["node-material"]');
+  await aspect('region', 'region-live');
+  await aspect('card', 'card-live');
+  await aspect('block', 'block-live');
+  // 节点孤儿：大纲被整份重写，卡片还在画布上，但引用的节点一个都不在了
+  await binding('card', 'card-dead-node', 'region-live', '["node-gone"]');
+  await aspect('card', 'card-dead-node');
+  // 实体孤儿：画布区域已被用户删掉，绑定还指着活节点
+  await binding('region', 'region-missing', null, '["node-issue"]');
+  await aspect('region', 'region-missing');
+  // 级联孤儿：块自己引用着活节点、父卡片也还在画布上，但父卡的 card 绑定已被上面清掉
+  await binding('block', 'block-orphan-parent', 'card-dead-node', '["node-material"]');
+  await aspect('block', 'block-orphan-parent');
+  // 悬空基线：压根没有对应绑定
+  await aspect('card', 'card-never-bound');
+
+  await db.execute('UPDATE schema_version SET version = 91');
+  return db;
+}
+
+describe('presentation migration v92', () => {
+  it('洗掉节点孤儿、实体孤儿、级联块与悬空基线，健康的一套原样保留', async () => {
+    const db = await seedOrphans();
+
+    await migrate(db);
+
+    const bindings = await db.select<Array<{ entity_id: string }>>(
+      'SELECT entity_id FROM canvas_presentation_bindings ORDER BY entity_id',
+    );
+    expect(bindings.map(row => row.entity_id)).toEqual(['block-live', 'card-live', 'region-live']);
+    const aspects = await db.select<Array<{ entity_id: string }>>(
+      'SELECT entity_id FROM canvas_presentation_aspects ORDER BY entity_id',
+    );
+    expect(aspects.map(row => row.entity_id)).toEqual(['block-live', 'card-live', 'region-live']);
+    db.close();
+  });
+
+  it('只动呈现元数据：卡片、区域和呈现总账一行不少', async () => {
+    const db = await seedOrphans();
+
+    await migrate(db);
+
+    expect(await count(db, 'SELECT COUNT(*) AS n FROM canvas_cards')).toBe(2);
+    expect(await count(db, 'SELECT COUNT(*) AS n FROM canvas_regions')).toBe(1);
+    expect(await db.select("SELECT version FROM canvas_presentations WHERE topic_id = 't1'"))
+      .toEqual([{ version: 3 }]);
+    expect(await count(db, 'SELECT COUNT(*) AS n FROM outline_nodes')).toBe(3);
     db.close();
   });
 });
