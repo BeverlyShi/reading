@@ -3,6 +3,7 @@ import type {
   CardBlockType,
   CardContentCapabilities,
   ComponentDescriptor,
+  ExcludedComponentNote,
   JsonSchema,
   PresentationCatalog,
   TemplateDescriptor,
@@ -313,6 +314,7 @@ export const PRESENTATION_CATALOG_VERSION = computePresentationCatalogVersion(
 
 export function buildPresentationCatalog(
   components: ComponentDescriptor[] = [],
+  excludedComponents: ExcludedComponentNote[] = [],
 ): PresentationCatalog {
   const templates = cloneCatalogData(BUILTIN_TEMPLATE_DESCRIPTORS);
   const normalizedComponents = cloneCatalogData(components);
@@ -326,5 +328,7 @@ export function buildPresentationCatalog(
     templates,
     components: normalizedComponents,
     card_capabilities: cardCapabilities,
+    ...(excludedComponents.length
+      ? { excluded_components: cloneCatalogData(excludedComponents) } : {}),
   };
 }
