@@ -175,7 +175,11 @@ function applyAdd(state: WorkState, op: OutlineAddOp): void {
   let sourceKind: OutlineNode['sourceKind'] = null;
   let sourceChunkId: string | null = null;
   let sourceLabel = '';
-  if (kind === 'material' && op.source) {
+  if (op.source) {
+    // 观点也能带出处：一句结论直接锚在库内原文上，不必为了留住锚点包一层复读式材料
+    if (kind !== 'material' && kind !== 'claim') {
+      fail(`只有观点和材料能带出处，${KIND_LABEL[kind]}不行`);
+    }
     const source = op.source;
     if ('chunk_id' in source) {
       const chunkId = requireText(source.chunk_id, '出处的 chunk_id');
@@ -188,8 +192,6 @@ function applyAdd(state: WorkState, op: OutlineAddOp): void {
       sourceKind = 'free';
       sourceLabel = requireText(source.label, '出处的 label');
     }
-  } else if (kind !== 'material' && op.source) {
-    fail(`只有材料能带出处，${KIND_LABEL[kind]}不行`);
   }
 
   const node: OutlineNode = {
@@ -302,6 +304,14 @@ function applyMerge(state: WorkState, op: OutlineMergeOp): void {
   }
   state.links = deduped;
 
+  // 出处继承：into 自己有锚点就留自己的（出处落定后不可改，合并也不例外），into 没有
+  // 而 from 有，就把 from 的接过来——from 马上就消失了，不接这一下锚点就白白丢了
+  if (!into.sourceKind && from.sourceKind) {
+    into.sourceKind = from.sourceKind;
+    into.sourceChunkId = from.sourceChunkId;
+    into.sourceLabel = from.sourceLabel;
+  }
+
   if (op.new_text !== undefined) into.text = requireText(op.new_text, 'new_text');
   state.nodes = state.nodes.filter(n => n.id !== from.id);
 }
@@ -348,6 +358,8 @@ function applySplit(state: WorkState, op: OutlineSplitOp): void {
       body: null,
       // attrs 跟着走：issue 的模板选择在这里，丢了投影就得重选
       attrs: { ...node.attrs },
+      // 出处不跟着走：两半都是全新的说法，原节点的锚点未必还锚得住哪一半，
+      // 要留就由发起方给存下来的那一半重新 add
       sourceKind: null,
       sourceChunkId: null,
       sourceLabel: '',

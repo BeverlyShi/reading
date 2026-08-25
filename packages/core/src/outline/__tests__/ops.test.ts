@@ -119,12 +119,38 @@ describe('add', () => {
     expect(r.errors?.join('')).toContain('找不到原文片段');
   });
 
-  it('议题下直接挂材料（带出处）被拒——那一层只能是观点', () => {
+  it('观点也能带出处：chunk_id 解析成人话出处', () => {
     const base = fixture();
     const issue = byText(base, '原因').id;
+    const s = ok(
+      base,
+      [{ op: 'add', parent_id: issue, text: '一句话说完的观点', source: { chunk_id: 'p2' } }],
+      { p2: '《测试书》· 第三章' }
+    );
+    const claim = byText(s, '一句话说完的观点');
+    expect(claim.kind).toBe('claim');
+    expect(claim.sourceKind).toBe('chunk');
+    expect(claim.sourceChunkId).toBe('p2');
+    expect(claim.sourceLabel).toBe('《测试书》· 第三章');
+  });
+
+  it('观点带自由出处 label', () => {
+    const base = fixture();
+    const issue = byText(base, '原因').id;
+    const s = ok(base, [
+      { op: 'add', parent_id: issue, text: '带自由出处的观点', source: { label: '某访谈' } },
+    ]);
+    const claim = byText(s, '带自由出处的观点');
+    expect(claim.sourceKind).toBe('free');
+    expect(claim.sourceChunkId).toBeNull();
+    expect(claim.sourceLabel).toBe('某访谈');
+  });
+
+  it('议题带出处被拒——只有观点和材料能带', () => {
+    const base = fixture();
     expect(
-      rejected(base, [{ op: 'add', parent_id: issue, text: '引文', source: { label: '某书' } }])
-    ).toContain('只有材料能带出处');
+      rejected(base, [{ op: 'add', parent_id: null, text: '新议题', source: { label: '某书' } }])
+    ).toContain('只有观点和材料能带出处');
   });
 
   it('材料下面不能再加东西', () => {
@@ -181,6 +207,11 @@ describe('update', () => {
     );
     expect(
       rejected(start, [{ op: 'update', node_id: material, source: { chunk_id: 'p9' } }])
+    ).toContain('出处锚点不可改');
+    // 观点也能带出处了，但同样改不得
+    const claim = byText(start, '观点甲').id;
+    expect(
+      rejected(start, [{ op: 'update', node_id: claim, source: { label: '换个出处' } }])
     ).toContain('出处锚点不可改');
   });
 
@@ -260,6 +291,36 @@ describe('merge', () => {
     expect(s.links.filter(l => l.kind === 'contrast')).toHaveLength(1);
   });
 
+  it('into 没有出处时继承 from 的（锚点不白丢）', () => {
+    const start = fixture();
+    const issue = byText(start, '原因').id;
+    const withSourced = ok(start, [
+      { op: 'add', parent_id: issue, text: '带出处的观点', source: { label: '《某书》第三章' } },
+    ]);
+    const c1 = byText(withSourced, '观点甲').id;
+    const s = ok(withSourced, [
+      { op: 'merge', into_node_id: c1, from_node_id: byText(withSourced, '带出处的观点').id },
+    ]);
+    const into = s.nodes.find(n => n.id === c1) as OutlineNode;
+    expect(into.sourceKind).toBe('free');
+    expect(into.sourceLabel).toBe('《某书》第三章');
+  });
+
+  it('into 已有出处时保留自己的，丢掉 from 的', () => {
+    const start = fixture();
+    const issue = byText(start, '原因').id;
+    const both = ok(start, [
+      { op: 'add', parent_id: issue, text: '观点丙', source: { label: 'into 的出处' } },
+      { op: 'add', parent_id: issue, text: '观点丁', source: { label: 'from 的出处' } },
+    ]);
+    const intoId = byText(both, '观点丙').id;
+    const s = ok(both, [
+      { op: 'merge', into_node_id: intoId, from_node_id: byText(both, '观点丁').id },
+    ]);
+    const into = s.nodes.find(n => n.id === intoId) as OutlineNode;
+    expect(into.sourceLabel).toBe('into 的出处');
+  });
+
   it('材料不能合并、跨层不能合并', () => {
     const start = fixture();
     const material = byText(start, '引文一').id;
@@ -301,6 +362,32 @@ describe('split', () => {
     expect(children(s, null).map(n => n.text)).toEqual(['直接原因', '间接原因', '影响']);
     expect(children(s, byText(s, '直接原因').id).map(n => n.text)).toEqual(['观点甲']);
     expect(children(s, byText(s, '间接原因').id).map(n => n.text)).toEqual(['观点乙']);
+  });
+
+  it('拆出来的两半都是全新节点，不继承原节点的出处', () => {
+    const start = fixture();
+    const sourced = ok(start, [
+      {
+        op: 'add',
+        parent_id: byText(start, '原因').id,
+        text: '带出处的观点',
+        source: { label: '《某书》第三章' },
+      },
+    ]);
+    const s = ok(sourced, [
+      {
+        op: 'split',
+        node_id: byText(sourced, '带出处的观点').id,
+        into: [
+          { text: '拆出的甲', child_ids: [] },
+          { text: '拆出的乙', child_ids: [] },
+        ],
+      },
+    ]);
+    for (const text of ['拆出的甲', '拆出的乙']) {
+      expect(byText(s, text).sourceKind).toBeNull();
+      expect(byText(s, text).sourceLabel).toBe('');
+    }
   });
 
   it('子节点分配缺漏 / 重复被拒', () => {
