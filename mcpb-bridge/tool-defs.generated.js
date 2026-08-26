@@ -429,7 +429,7 @@ export const TOOLS = [
   },
   {
     "name": "present_outline",
-    "description": "把一个确定版本的大纲可视化方案应用到主题画布。**会真实写入用户的数据**；写入前会校验大纲、Catalog 和画布版本，以及模板、槽位、组件数据和用户冲突。\n\n调用前必须依次取得最新 read_outline 与 inspect_canvas_presentation，并严格使用它们返回的版本和资产 id 生成完整 PresentationPlan。不要用本工具修改大纲、用户自由内容、已 detached 内容或绝对画布坐标。\n\n返回 status=applied 表示整份方案已原子写入；status=needs_decision 表示存在用户修改或锁定冲突，本次零写入，应向用户展示全部冲突并用原 plan_id 和完整裁定重试；status=rejected 表示方案或版本无效，本次同样零写入。needs_decision 与 rejected 都是可读取的正常结构结果，不是 MCP 运行错误。\n\n只有用户在当前指令中对精确 target_path 明确授权时才能传 preauthorized_overwrites；不得替用户选择 accept_ai，也不得把宽泛授权扩展到整张画布。",
+    "description": "把一个确定版本的大纲可视化方案应用到主题画布。**会真实写入用户的数据**；写入前会校验大纲、Catalog 和画布版本，以及模板、槽位、组件数据和用户冲突。\n\n调用前必须依次取得最新 read_outline 与 inspect_canvas_presentation，并严格使用它们返回的版本和资产 id 生成完整 PresentationPlan。不要用本工具修改大纲、用户自由内容、已 detached 内容或绝对画布坐标。\n\n返回 status=applied 表示整份方案已原子写入；status=needs_decision 表示存在用户修改或锁定冲突，本次零写入，应向用户展示全部冲突并用原 plan_id 和完整裁定重试；status=rejected 表示方案或版本无效，本次同样零写入。needs_decision 与 rejected 都是可读取的正常结构结果，不是 MCP 运行错误。\n\n只有用户在当前指令中对精确 target_path 明确授权时才能传 preauthorized_overwrites；不得替用户选择 accept_ai，也不得把宽泛授权扩展到整张画布。用户显式锁定的切面（conflict_kind=locked）不接受 preauthorized_overwrites，预授权对它无效；只能在 needs_decision 后由用户逐条裁定。",
     "inputSchema": {
       "type": "object",
       "properties": {
