@@ -910,10 +910,12 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   // 撤销栈只在内存里，且不跨范围：换书 / 换主题就清掉，免得把别处的卡撤回到这块画布上。
   useEffect(() => { clearDeleteUndo(); }, [scope]);
 
-  /** 删掉框住的这一批（操作条上的「删除」）。 */
+  /** 删掉框住的这一批（操作条上的「删除」/ Delete 键）。删完顺手退出框选模式，拖拽恢复平移。 */
   const handleDeleteSelection = useCallback(() => {
     const { cardIds, regionIds } = selectionRef.current;
+    if (cardIds.length + regionIds.length === 0) return;
     clearSelection();
+    setBoxSelectMode(false);
     runDelete(cardIds, regionIds);
   }, [clearSelection, runDelete]);
 
@@ -925,19 +927,28 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
     });
   }, []);
 
-  // Esc 取消选择；Ctrl/⌘+Z 撤销上一次批量删除。焦点在卡片正文 / 输入框里时一概不拦，
-  // 那里的撤销归编辑器自己（不然打字打到一半按撤销，回滚的是整张卡）。
+  // Esc 取消选择；Delete / Backspace 删掉框住的这批；Ctrl/⌘+Z 撤销上一次批量删除。
+  // 焦点在卡片正文 / 输入框里时一概不拦，那里的退格与撤销归编辑器自己
+  //（不然打字打到一半按退格，删掉的是整张卡）。
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { clearSelection(); return; }
+      if (isEditingTarget(e.target)) return;
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        const { cardIds, regionIds } = selectionRef.current;
+        if (cardIds.length + regionIds.length === 0) return;
+        e.preventDefault();
+        handleDeleteSelection();
+        return;
+      }
       const undoKey = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z';
-      if (!undoKey || isEditingTarget(e.target)) return;
+      if (!undoKey) return;
       e.preventDefault();
       handleUndoDelete();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [clearSelection, handleUndoDelete]);
+  }, [clearSelection, handleDeleteSelection, handleUndoDelete]);
 
   // 空画布：给一个直接开写的入口。loadedScopeKey 对上才算「确实是空的」，
   // 否则首次加载那一瞬间会闪一下空态。

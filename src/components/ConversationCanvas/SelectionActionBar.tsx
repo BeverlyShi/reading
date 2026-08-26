@@ -29,7 +29,7 @@ export function SelectionActionBar({ cardCount, regionCount, onDelete, onClear }
       <button
         type="button"
         onClick={onDelete}
-        title="删除选中的卡片与区域（Ctrl/⌘+Z 可撤销）"
+        title="删除选中的卡片与区域（Delete 键；Ctrl/⌘+Z 可撤销）"
         className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--canvas-sum)] transition-colors hover:bg-[color-mix(in_srgb,var(--destructive)_10%,transparent)] hover:text-[var(--destructive)]"
       >
         <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} /> 删除
