@@ -15,6 +15,7 @@ import type {
 } from '../types.js';
 import {
   PRESENTATION_SCHEMA_VERSION,
+  aspectState,
   buildCanvasPresentationState,
   buildPresentationCatalog,
 } from '../../presentation/index.js';
@@ -67,6 +68,7 @@ export function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
         outline_version: 1,
         presentation_version: null,
         is_empty: true,
+        style_state: aspectState(null),
         regions: [], cards: [], blocks: [],
         unmanaged_summary: { free_regions: 0, free_cards: 0, user_blocks: 0 },
       }),

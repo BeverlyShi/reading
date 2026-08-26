@@ -112,6 +112,11 @@ export interface WritingCardNodeData {
   onAfterEditExit?: (cardId: string) => void;
   /** 旧画布数据兼容字段；生成卡现已允许用户编辑，不再用它拦截正文或标题。 */
   readOnly?: boolean;
+  /**
+   * 此刻这批样式预设覆盖的签名（画布资产 V2.1 · 批 3）：所在区域的覆盖值写在节点的 style 上
+   * （RF 的节点 DOM 平铺，卡片继承不到区域节点），这个字段只给画布层判断节点要不要重建。
+   */
+  styleSignature?: string;
   presentationLocks?: { layout?: boolean; presentation?: boolean };
   onPresentationLockChange?: (
     cardId: string,

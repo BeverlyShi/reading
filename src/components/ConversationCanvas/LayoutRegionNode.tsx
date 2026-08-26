@@ -33,6 +33,11 @@ export interface LayoutRegionNodeData {
   onRequestDelete?: (regionId: string) => void;
   /** 「编辑代码」= 请画布把模板库面板开成「编辑这块区域」的模式 */
   onEditCode?: (regionId: string) => void;
+  /**
+   * 此刻这批样式预设覆盖的签名（画布资产 V2.1 · 批 3）：覆盖值本身写在节点的 style 上，
+   * 这个字段只是给画布层判断「要不要重建节点对象」用的。
+   */
+  styleSignature?: string;
   presentationLocks?: { layout?: boolean; presentation?: boolean };
   onPresentationLockChange?: (
     regionId: string,

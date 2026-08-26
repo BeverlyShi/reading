@@ -21,6 +21,7 @@ export interface CanvasPresentationStateInput {
   outline_version: number;
   presentation_version: number | null;
   is_empty: boolean;
+  style_state: ManagedAspectState;
   regions: RegionPresentationState[];
   cards: CardPresentationState[];
   blocks: BlockPresentationState[];

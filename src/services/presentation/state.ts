@@ -33,6 +33,7 @@ export interface PresentationRow {
   outline_version: number;
   last_note: string;
   catalog_version: number;
+  canvas_style_json: string | null;
   updated_at: number;
 }
 
@@ -44,13 +45,14 @@ export interface BindingRow {
   outline_node_ids_json: string;
   plan_block_key: string | null;
   content_mode: 'auto' | 'overridden' | 'suppressed' | 'detached' | null;
+  style_ref_json: string | null;
   last_outline_version: number;
   created_at: number;
   updated_at: number;
 }
 
 export interface AspectRow {
-  entity_type: 'region' | 'card' | 'block';
+  entity_type: 'canvas' | 'region' | 'card' | 'block';
   entity_id: string;
   aspect: string;
   locked: number;
@@ -121,7 +123,7 @@ export async function loadPresentationSnapshot(
   db?: DbLike,
 ): Promise<PresentationSnapshot> {
   const database = db ?? await getDb();
-  const [versions, presentations, projects, bindings, aspects] = await Promise.all([
+  const [versions, presentations, projects, bindings, aspects, canvasAspects] = await Promise.all([
     database.select<Array<{ seq: number }>>(
       'SELECT seq FROM outline_versions WHERE topic_id = ? ORDER BY seq DESC LIMIT 1',
       [topicId],
@@ -140,6 +142,12 @@ export async function loadPresentationSnapshot(
        JOIN canvas_presentation_bindings b
          ON b.entity_type = a.entity_type AND b.entity_id = a.entity_id
        WHERE b.topic_id = ?`,
+      [topicId],
+    ),
+    // 画布级受管理属性没有绑定行，上面的 JOIN 取不到，单独读一次
+    database.select<AspectRow[]>(
+      `SELECT * FROM canvas_presentation_aspects
+       WHERE entity_type = 'canvas' AND entity_id = ?`,
       [topicId],
     ),
   ]);
@@ -167,7 +175,7 @@ export async function loadPresentationSnapshot(
     regions,
     cards,
     bindings,
-    aspects,
+    aspects: [...aspects, ...canvasAspects],
     documents: new Map(cards.map(card => [card.id, parsePresentationDocument(card.doc_json)])),
   };
 }
@@ -212,6 +220,10 @@ export function snapshotToState(snapshot: PresentationSnapshot): CanvasPresentat
       presentation_state: aspectState(
         presentation,
         aspectByKey.get(aspectKey('region', region.id, 'presentation')),
+      ),
+      style_state: aspectState(
+        binding?.style_ref_json ? parseJson<JsonValue>(binding.style_ref_json, null) : null,
+        aspectByKey.get(aspectKey('region', region.id, 'style')),
       ),
     };
   });
@@ -292,6 +304,11 @@ export function snapshotToState(snapshot: PresentationSnapshot): CanvasPresentat
     outline_version: snapshot.outlineVersion,
     presentation_version: snapshot.presentation?.version ?? null,
     is_empty: snapshot.regions.length === 0 && snapshot.cards.length === 0,
+    style_state: aspectState(
+      snapshot.presentation?.canvas_style_json
+        ? parseJson<JsonValue>(snapshot.presentation.canvas_style_json, null) : null,
+      aspectByKey.get(aspectKey('canvas', snapshot.topicId, 'style')),
+    ),
     regions,
     cards,
     blocks,

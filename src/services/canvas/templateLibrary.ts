@@ -19,11 +19,15 @@ export interface CanvasTemplate {
   slotModel: SlotModel;
   /** 用户粘贴的代码原文 */
   source: string;
+  /** 发布次数：同 id 每发布一版 +1（v96）。旧版本由已插入区域的 source 快照持有。 */
+  version: number;
+  origin: 'builtin' | 'user';
   createdAt: number;
 }
 
 interface TemplateRow {
   id: string; name: string; slot_model: string; source: string; created_at: number;
+  version: number; origin: string;
 }
 
 const toTemplate = (r: TemplateRow): CanvasTemplate => ({
@@ -31,6 +35,8 @@ const toTemplate = (r: TemplateRow): CanvasTemplate => ({
   name: r.name,
   slotModel: r.slot_model as SlotModel,
   source: r.source,
+  version: Number(r.version) || 1,
+  origin: r.origin === 'builtin' ? 'builtin' : 'user',
   createdAt: r.created_at,
 });
 
@@ -55,13 +61,16 @@ export async function addTemplate(source: string): Promise<CanvasTemplate> {
     name: manifest.name,
     slotModel: manifest.slotModel,
     source,
+    version: 1,
+    origin: 'user',
     createdAt: Date.now(),
   };
   if (!isTauri()) return tpl;
   const db = await getDb();
   await execWithRetry(
     db,
-    'INSERT INTO canvas_templates (id, name, slot_model, source, created_at) VALUES (?, ?, ?, ?, ?)',
+    `INSERT INTO canvas_templates (id, name, slot_model, source, created_at, version, origin)
+     VALUES (?, ?, ?, ?, ?, 1, 'user')`,
     [tpl.id, tpl.name, tpl.slotModel, tpl.source, tpl.createdAt],
   );
   return tpl;

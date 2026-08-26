@@ -14,7 +14,7 @@ import {
   listTopicsFromDb,
   inspectCanvasPresentationFromDb,
 } from '../deps.js';
-import { COMPONENT_EXCLUDED_REASON } from '../../presentation/index.js';
+import { COMPONENT_EXCLUDED_REASON, presentationHash } from '../../presentation/index.js';
 import {
   makeMigratedDb,
   seedBook,
@@ -200,6 +200,49 @@ describe('inspectCanvasPresentationFromDb', () => {
 
     const result = await inspectCanvasPresentationFromDb(db, 't1');
     expect(result.state.regions[0].template).toBeNull();
+    db.close();
+  });
+
+  it('样式还没被 AI 碰过时，画布级与区域级都返回未锁定的默认受管理状态', async () => {
+    const db = await makeMigratedDb();
+    await seedTopic(db, 't1');
+    await seedProject(db, 'p1', 't1');
+    await db.execute(
+      `INSERT INTO canvas_regions
+       (id, scope_kind, scope_id, name, slot_model, source, x, y, params_json, slots_json,
+        rows, cols, created_at, updated_at)
+       VALUES ('r1', 'project', 'p1', '区域', 'list', '', 0, 0, '{}', '[]', 1, 1, 1, 1)`,
+    );
+
+    const result = await inspectCanvasPresentationFromDb(db, 't1');
+    const untouched = {
+      user_modified: false, locked: false, current_hash: presentationHash(null), last_ai_hash: null,
+    };
+    expect(result.state.style_state).toEqual(untouched);
+    expect(result.state.regions[0].style_state).toEqual(untouched);
+    expect(result.catalog.style_presets).toEqual([]);
+    db.close();
+  });
+
+  it('只有已发布的样式预设进 Catalog，同一预设的每个版本各列一条', async () => {
+    const db = await makeMigratedDb();
+    await seedTopic(db, 't1');
+    const preset = (id: string, version: number, status: string) => db.execute(
+      `INSERT INTO canvas_style_presets
+        (id, version, name, description, tokens_json, origin, status, created_at)
+       VALUES (?, ?, '暖调', '偏暖的纸感', '{"--canvas-bg":"#fff8f0"}', 'user', ?, 0)`,
+      [id, version, status],
+    );
+    await preset('warm', 1, 'published');
+    await preset('warm', 2, 'published');
+    await preset('cold', 1, 'retired');
+
+    const result = await inspectCanvasPresentationFromDb(db, 't1');
+    expect(result.catalog.style_presets.map(item => `${item.id}:${item.version}`))
+      .toEqual(['warm:1', 'warm:2']);
+    expect(result.catalog.style_presets[0]).toMatchObject({
+      name: '暖调', origin: 'user', tokens: { '--canvas-bg': '#fff8f0' },
+    });
     db.close();
   });
 });

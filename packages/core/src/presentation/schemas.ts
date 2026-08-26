@@ -27,7 +27,7 @@ function objectSchema(
   };
 }
 
-function assetRef(kind: 'template' | 'component'): JsonSchema {
+function assetRef(kind: 'template' | 'component' | 'style_preset'): JsonSchema {
   return objectSchema(
     {
       kind: { const: kind },
@@ -37,6 +37,11 @@ function assetRef(kind: 'template' | 'component'): JsonSchema {
     ['kind', 'id', 'version'],
   );
 }
+
+/** 样式引用三态：缺省（字段不出现）= 不表态；null = 清除该级样式；对象 = 换成这个预设。 */
+const stylePresetRefOrNull: JsonSchema = {
+  oneOf: [assetRef('style_preset'), { type: 'null' }],
+};
 
 const textBlockProperties = {
   key: nonEmptyString,
@@ -191,6 +196,7 @@ const issuePlan = objectSchema(
       ['asset', 'params', 'reason', 'confidence'],
     ),
     claims: { type: 'array', items: claimPlan },
+    style: stylePresetRefOrNull,
   },
   ['issue_id', 'template', 'claims'],
 );
@@ -205,6 +211,7 @@ export const PRESENTATION_PLAN_SCHEMA: JsonSchema = objectSchema(
       oneOf: [{ type: 'integer', minimum: 0 }, { type: 'null' }],
     },
     catalog_version: version,
+    canvas_style: stylePresetRefOrNull,
     issues: { type: 'array', items: issuePlan },
   },
   [

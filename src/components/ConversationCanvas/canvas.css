@@ -30,10 +30,10 @@
   flex-direction: column;
   position: relative;
   overflow: hidden;
-  border-radius: 14px;
-  border: 1px solid var(--canvas-node-bd);
+  border-radius: var(--canvas-radius-card);
+  border: var(--canvas-bw) solid var(--canvas-node-bd);
   background: var(--canvas-node);
-  box-shadow: var(--canvas-shadow);
+  box-shadow: var(--canvas-shadow-card);
   transition: border-color 160ms ease, box-shadow 160ms ease;
 }
 .writing-card-editing {
@@ -45,9 +45,9 @@
 .writing-card-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--canvas-gap);
   padding: 10px 12px 8px;
-  border-bottom: 1px solid var(--canvas-rule);
+  border-bottom: var(--canvas-bw) solid var(--canvas-rule);
   cursor: grab;
 }
 .writing-card:has(.writing-card-head:active) .writing-card-head {
@@ -59,8 +59,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
-  font-weight: 600;
+  font-family: var(--canvas-font-title);
+  font-size: var(--canvas-fs-title);
+  font-weight: var(--canvas-fw-title);
   color: var(--canvas-title);
 }
 .writing-card-title-empty {
@@ -73,8 +74,9 @@
   border: none;
   outline: none;
   background: transparent;
-  font-size: 14px;
-  font-weight: 600;
+  font-family: var(--canvas-font-title);
+  font-size: var(--canvas-fs-title);
+  font-weight: var(--canvas-fw-title);
   color: var(--canvas-title);
 }
 /* 卡头上的动作按钮（收起 / 删除 / 弹出卡三件套）：hover 卡片才显形（同 NodeTools 的口径） */
@@ -120,7 +122,7 @@
 }
 @keyframes writing-card-flash {
   0%, 100% {
-    box-shadow: var(--canvas-shadow);
+    box-shadow: var(--canvas-shadow-card);
   }
   25%, 75% {
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--canvas-accent) 45%, transparent), var(--canvas-shadow-lg);
@@ -139,7 +141,7 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  padding: 10px 14px 16px;
+  padding: var(--canvas-pad-card);
   cursor: text;
   user-select: text;
 }
@@ -176,8 +178,9 @@
 /* ── TipTap 内容排版（scoped 到卡片内，不引 typography 插件）───────────────── */
 .writing-card .ProseMirror {
   outline: none;
-  font-size: 13px;
-  line-height: 1.7;
+  font-family: var(--canvas-font-body);
+  font-size: var(--canvas-fs-body);
+  line-height: var(--canvas-lh-body);
   color: var(--canvas-title);
 }
 .writing-card .ProseMirror > * + * {
@@ -274,7 +277,7 @@
 .comp-block {
   position: relative;
   margin: 10px 0;
-  border: 1px solid var(--canvas-rule);
+  border: var(--canvas-bw) solid var(--canvas-rule);
   border-radius: 10px;
   overflow: hidden;
   background: var(--canvas-node);
@@ -287,8 +290,8 @@
   pointer-events: none;
 }
 .comp-block-broken {
-  padding: 14px;
-  font-size: 12px;
+  padding: var(--canvas-pad-block);
+  font-size: var(--canvas-fs-sum);
   color: var(--canvas-sum);
   text-align: center;
 }
@@ -366,11 +369,11 @@
   white-space: nowrap;
 }
 .media-block-hint {
-  padding: 14px;
-  border: 1px solid var(--canvas-rule);
+  padding: var(--canvas-pad-block);
+  border: var(--canvas-bw) solid var(--canvas-rule);
   border-radius: 10px;
   background: color-mix(in srgb, var(--canvas-sum) 8%, transparent);
-  font-size: 12px;
+  font-size: var(--canvas-fs-sum);
   color: var(--canvas-sum);
   text-align: center;
 }
@@ -536,6 +539,13 @@
 .comp-lib-row-sub {
   font-size: 11px;
   color: var(--muted-foreground);
+}
+.comp-lib-row-warn {
+  font-size: 11px;
+  color: var(--destructive);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .comp-lib-row-del {
   opacity: 0;
@@ -720,6 +730,278 @@
   pointer-events: none;
 }
 
+/* ── 资产审核面板（画布资产 V2.2 · 批 6）────────────────────────────────────
+   左栏是待裁定的草稿队列，右栏是「预览 → 批准 / 要求修改 / 放弃」。 */
+.asset-review-grid {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 16px;
+  margin-top: 14px;
+  max-height: 62vh;
+}
+.asset-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  padding-right: 4px;
+  border-right: 1px solid var(--border);
+}
+.asset-review-empty {
+  padding: 12px 4px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  line-height: 1.6;
+}
+.asset-review-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.asset-review-row:hover {
+  background: var(--accent);
+}
+.asset-review-row.picked {
+  background: var(--accent);
+}
+.asset-review-row-ico {
+  color: var(--muted-foreground);
+}
+.asset-review-row-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.asset-review-row-name {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.asset-review-row-sub {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.asset-review-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+.asset-review-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.asset-review-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.asset-review-sub {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.asset-review-tip {
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--canvas-accent-title);
+  background: var(--canvas-accent-tint);
+}
+.asset-review-preview {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.asset-review-preview-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.asset-review-preview-label {
+  margin-right: 2px;
+}
+.asset-review-tier {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.asset-review-tier:hover {
+  background: var(--accent);
+}
+.asset-review-tier.picked {
+  border-color: var(--canvas-accent);
+  color: var(--canvas-accent-title);
+  background: var(--canvas-accent-tint);
+}
+.asset-review-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+}
+.asset-review-preview-box {
+  position: relative;
+  overflow: hidden;
+  background: var(--canvas-bg);
+}
+/* 预览只看不点：皮肤文档里没有可交互的东西，误点也不该让 iframe 抢焦点 */
+.asset-review-skin-frame {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: none;
+}
+.asset-review-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.asset-review-issue {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--destructive);
+}
+.asset-review-issue-kind {
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  color: var(--muted-foreground);
+  background: var(--accent);
+}
+.asset-review-source > summary {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.asset-review-source > pre {
+  margin-top: 6px;
+  max-height: 200px;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: var(--muted);
+}
+.asset-review-error {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--destructive);
+}
+.asset-review-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.asset-review-note {
+  min-height: 72px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  resize: vertical;
+  background: transparent;
+}
+.asset-review-note:focus {
+  outline: none;
+  border-color: var(--canvas-accent);
+}
+/* 角标：待审数量，画布工具行上一眼可见 */
+.asset-review-badge {
+  position: absolute;
+  right: -5px;
+  top: -5px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--primary-foreground);
+  background: var(--canvas-accent);
+}
+
+/* ── 我的资产面板（画布资产 V2.2 · 批 7）──────────────────────────────────
+   列表 / 详情两栏复用 .asset-review-* 那套，这里只补筛选行、token 清单与历史版本。 */
+.asset-manager-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+.asset-manager-tokens {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.asset-manager-token {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+.asset-manager-swatch {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.asset-manager-token-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.asset-manager-token-value {
+  color: var(--muted-foreground);
+}
+.asset-manager-versions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.asset-manager-version {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.asset-manager-name {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 12px;
+  background: transparent;
+}
+.asset-manager-name:focus {
+  outline: none;
+  border-color: var(--canvas-accent);
+}
+
 /* ============ 画布上的模板区域（画布布局模板 · 批 2） ============
    区域 = RF 父节点，槽内卡片是它的子节点（另渲，不在本层）。三层结构：
    标题条（唯一拖动手柄）/ 皮肤 iframe（只看不点）/ 槽位层（空槽建卡 + hover 工具条）。 */
@@ -727,7 +1009,7 @@
   position: relative;
   width: 100%;
   height: 100%;
-  border: 1px dashed var(--canvas-bd);
+  border: var(--canvas-bw) dashed var(--canvas-bd);
   border-radius: 20px;
   background: color-mix(in srgb, var(--canvas-node) 45%, transparent);
 }
@@ -741,10 +1023,10 @@
   align-items: center;
   gap: 6px;
   padding: 5px 8px 5px 12px;
-  border: 1px solid var(--canvas-node-bd);
-  border-radius: 999px;
+  border: var(--canvas-bw) solid var(--canvas-node-bd);
+  border-radius: var(--canvas-radius-chip);
   background: var(--canvas-node);
-  box-shadow: var(--canvas-shadow);
+  box-shadow: var(--canvas-shadow-card);
   white-space: nowrap;
   cursor: grab;
   user-select: none;
@@ -753,13 +1035,14 @@
   cursor: grabbing;
 }
 .tpl-region-name {
-  font-size: 13px;
-  font-weight: 600;
+  font-family: var(--canvas-font-title);
+  font-size: var(--canvas-fs-body);
+  font-weight: var(--canvas-fw-title);
   color: var(--canvas-title);
 }
 .tpl-region-tag {
   padding: 3px 7px;
-  border-radius: 999px;
+  border-radius: var(--canvas-radius-chip);
   background: var(--canvas-accent-soft);
   color: var(--canvas-accent);
   font-size: 10px;
@@ -833,7 +1116,7 @@
   color: var(--canvas-accent);
 }
 .tpl-slot.drop-target {
-  border-radius: 14px;
+  border-radius: var(--canvas-radius-card);
   box-shadow: 0 0 0 2px var(--canvas-accent);
 }
 
@@ -849,7 +1132,7 @@
   display: grid;
   place-items: center;
   border: 1.5px dashed var(--canvas-bd);
-  border-radius: 14px;
+  border-radius: var(--canvas-radius-card);
   background: color-mix(in srgb, var(--canvas-node) 55%, transparent);
   color: var(--canvas-sum);
   font-size: 12.5px;
@@ -870,8 +1153,8 @@
   top: -24px;
   max-width: 100%;
   padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
+  border-radius: var(--canvas-radius-chip);
+  font-size: var(--canvas-fs-chip);
   line-height: 1.5;
   white-space: nowrap;
   overflow: hidden;

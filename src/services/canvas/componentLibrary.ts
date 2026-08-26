@@ -12,7 +12,7 @@ import { getDb } from '../db';
 import { isTauri } from '../env';
 import { execWithRetry } from './dbUtil';
 import {
-  normalizeFields, parseComponent, type ComponentField, type ComponentManifest,
+  hasDynamicImport, normalizeFields, parseComponent, type ComponentField, type ComponentManifest,
 } from './componentManifest';
 
 /** 库里的一个组件。fields 已是规范化后的数组（坏项在入库/读取两侧都被滤掉）。 */
@@ -27,12 +27,16 @@ export interface CanvasComponent {
   body: string;
   /** 用户粘贴的原文（含说明书头），改组件时原样回填 */
   source: string;
+  /** 发布次数：同 id 每发布一版 +1（v96）。旧版本由已插入方块的快照持有，库里不留行。 */
+  version: number;
+  origin: 'builtin' | 'user';
   createdAt: number;
 }
 
 interface ComponentRow {
   id: string; name: string; height: number;
   fields_json: string; body: string; source: string; created_at: number;
+  version: number; origin: string;
 }
 
 const toComponent = (r: ComponentRow): CanvasComponent => ({
@@ -44,6 +48,8 @@ const toComponent = (r: ComponentRow): CanvasComponent => ({
   manifest: parseStoredManifest(r.source),
   body: r.body,
   source: r.source,
+  version: Number(r.version) || 1,
+  origin: r.origin === 'builtin' ? 'builtin' : 'user',
   createdAt: r.created_at,
 });
 
@@ -76,6 +82,8 @@ export async function listComponents(): Promise<CanvasComponent[]> {
 export async function addComponent(source: string): Promise<CanvasComponent> {
   const parsed = parseComponent(source);
   if (!parsed.ok) throw new Error(parsed.error);
+  // 沙箱的 CSP 已经拦了远程加载，这里再挡一道源码：动态 import 是 CSP 之外的最后一个网络口子
+  if (hasDynamicImport(parsed.body)) throw new Error('组件代码不允许动态加载外部模块（import() / importScripts）');
 
   const comp: CanvasComponent = {
     id: crypto.randomUUID(),
@@ -85,14 +93,17 @@ export async function addComponent(source: string): Promise<CanvasComponent> {
     manifest: parsed.manifest,
     body: parsed.body,
     source,
+    version: 1,
+    origin: 'user',
     createdAt: Date.now(),
   };
   if (!isTauri()) return comp;
   const db = await getDb();
   await execWithRetry(
     db,
-    `INSERT INTO canvas_components (id, name, height, fields_json, body, source, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO canvas_components
+       (id, name, height, fields_json, body, source, created_at, version, origin)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'user')`,
     [comp.id, comp.name, comp.height, JSON.stringify(comp.fields), comp.body, comp.source, comp.createdAt],
   );
   return comp;

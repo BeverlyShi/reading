@@ -6,7 +6,8 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  DEFAULT_COMPONENT_HEIGHT, buildComponentSrcdoc, defaultsOf, fieldsLabel, parseComponent,
+  DEFAULT_COMPONENT_HEIGHT, buildComponentSrcdoc, defaultsOf, fieldsLabel, findRemoteRefs,
+  hasDynamicImport, parseComponent,
 } from '../canvas/componentManifest';
 import { SAMPLE_COMPONENT } from '../canvas/componentSample';
 
@@ -105,6 +106,63 @@ describe('沙箱文档与小工具', () => {
 
     expect(html).not.toContain('</script><img');
     expect(html).toContain('<\\/script>');
+  });
+
+  it('AC-禁网：srcdoc 是完整文档，head 里带禁网 CSP', () => {
+    const html = buildComponentSrcdoc('<div></div>', {});
+
+    // meta CSP 只在 head 里生效，所以必须是完整文档结构而不是裸片段
+    expect(html.startsWith('<!doctype html><html><head>')).toBe(true);
+    expect(html).toContain('<meta http-equiv="Content-Security-Policy"');
+    expect(html).toContain("default-src 'none'");
+    expect(html).toContain("script-src 'unsafe-inline'");
+    expect(html).toContain('img-src data:');
+    // 组件体落在 body 里，注入脚本落在 head 里
+    expect(html).toContain('<body><div></div></body></html>');
+  });
+
+  it('AC-token：宿主的 --canvas-* 注进 :root，脏值与坏名字被挡在外面', () => {
+    const html = buildComponentSrcdoc('<div></div>', {}, {
+      '--canvas-accent': '#3457d5',
+      '--canvas-shadow-card': '0 1px 2px rgba(30,41,80,.05), 0 8px 22px rgba(30,41,80,.08)',
+      '--canvas-font-body': 'system-ui, -apple-system, "PingFang SC", sans-serif',
+      '--canvas-evil': 'red;}body{background:red',
+      '--canvas-remote': 'url(https://evil.example/x.png)',
+      'canvas-no-dashes': '#fff',
+    });
+
+    expect(html).toContain('<style>:root{');
+    expect(html).toContain('--canvas-accent:#3457d5;');
+    expect(html).toContain('--canvas-shadow-card:0 1px 2px rgba(30,41,80,.05), 0 8px 22px rgba(30,41,80,.08);');
+    expect(html).toContain('--canvas-font-body:system-ui, -apple-system, "PingFang SC", sans-serif;');
+    expect(html).not.toContain('--canvas-evil');
+    expect(html).not.toContain('--canvas-remote');
+    expect(html).not.toContain('canvas-no-dashes');
+    // CSP meta 仍在最前，token 样式跟在它后面
+    expect(html.indexOf('Content-Security-Policy')).toBeLessThan(html.indexOf(':root{'));
+  });
+
+  it('AC-token 缺席：没有可用 token 就不写这个 style 标签', () => {
+    expect(buildComponentSrcdoc('<div></div>', {})).not.toContain(':root{');
+    expect(buildComponentSrcdoc('<div></div>', {}, { '--canvas-evil': '</style>' })).not.toContain(':root{');
+  });
+
+  it('AC-源码检查：动态 import / importScripts 一律算数', () => {
+    expect(hasDynamicImport('var m = import("https://evil.example.com/x.js")')).toBe(true);
+    expect(hasDynamicImport('importScripts("//cdn.example.com/a.js")')).toBe(true);
+    expect(hasDynamicImport('<div>正常组件</div><script>window.DATA</script>')).toBe(false);
+  });
+
+  it('AC-远程引用：http / https / 协议相对都认，data 与相对路径不认', () => {
+    expect(findRemoteRefs('<img src="https://cdn.example.com/a.png">')).toEqual(['https://cdn.example.com/a.png']);
+    expect(findRemoteRefs('<script src="http://a.cn/x.js"></script>')).toEqual(['http://a.cn/x.js']);
+    expect(findRemoteRefs('<link href="//fonts.example.com/f.css">')).toEqual(['//fonts.example.com/f.css']);
+    // 同一个 URL 出现两次只报一条
+    expect(findRemoteRefs('a https://x.example.com/1 b https://x.example.com/1')).toHaveLength(1);
+
+    expect(findRemoteRefs('<img src="data:image/png;base64,AAA">')).toEqual([]);
+    expect(findRemoteRefs('<img src="./local.png"><a href="/x/y">相对路径</a>')).toEqual([]);
+    expect(findRemoteRefs('// 这是一行注释\nvar a = 1;')).toEqual([]);
   });
 
   it('AC-默认值与副行文案', () => {

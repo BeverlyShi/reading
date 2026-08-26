@@ -8,6 +8,7 @@ import {
 import { evaluateTemplate, renderTemplate } from '../canvas/templateEngine';
 import { parseComponent } from '../canvas/componentManifest';
 import type { CanvasComponent } from '../canvas/componentLibrary';
+import type { CanvasTemplate } from '../canvas/templateLibrary';
 import {
   buildCanvasPresentationCatalog, getBuiltinTemplateRuntime, missingBuiltinTemplateRuntimes, toComponentDescriptor,
 } from '../presentation/catalog';
@@ -37,6 +38,8 @@ function component(id: string, source: string): CanvasComponent {
     manifest: parsed.manifest,
     body: parsed.body,
     source,
+    version: 1,
+    origin: 'user',
     createdAt: 1,
   };
 }
@@ -80,5 +83,24 @@ describe('Presentation Catalog · 桌面资产适配', () => {
     ]);
     expect(buildCanvasPresentationCatalog([ready]).excluded_components).toBeUndefined();
     expect(catalog.card_capabilities.supported_blocks.map(block => block.type)).toContain('component');
+  });
+
+  it('组件的 version / origin 从库里那两列读，不再一律写死 1', () => {
+    const republished: CanvasComponent = { ...component('ready', AI_READY_COMPONENT), version: 3 };
+    expect(toComponentDescriptor(republished)).toMatchObject({ version: 3, origin: 'user' });
+  });
+
+  it('用户模板进 Catalog，排在七个内置之后', () => {
+    const template: CanvasTemplate = {
+      id: 'tpl-1', name: '我的双栏', slotModel: 'list', source: '({})',
+      version: 2, origin: 'user', createdAt: 1,
+    };
+    const catalog = buildCanvasPresentationCatalog([], [], [template]);
+    expect(catalog.templates.map(item => item.id)).toEqual([
+      'general', 'chronology', 'comparison', 'hierarchy', 'matrix', 'process', 'spatial', 'tpl-1',
+    ]);
+    expect(catalog.templates[7]).toMatchObject({
+      name: '我的双栏', version: 2, origin: 'user', fallback_template_id: 'general',
+    });
   });
 });

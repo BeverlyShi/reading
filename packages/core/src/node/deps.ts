@@ -35,6 +35,8 @@ import {
   findGeneratedBlocks,
   parsePresentationComponentSource,
   parsePresentationDocument,
+  stylePresetDescriptorFromRow,
+  userTemplateDescriptorFromRow,
   type BlockPresentationState,
   type CardPresentationState,
   type ComponentDescriptor,
@@ -43,6 +45,8 @@ import {
   type JsonValue,
   type PresentationInspection,
   type RegionPresentationState,
+  type StylePresetRow,
+  type UserTemplateRow,
 } from '../presentation/index.js';
 import type {
   McpBook,
@@ -214,11 +218,12 @@ interface PresentationBindingRow {
   outline_node_ids_json: string;
   plan_block_key: string | null;
   content_mode: 'auto' | 'overridden' | 'suppressed' | 'detached' | null;
+  style_ref_json: string | null;
   last_outline_version: number;
 }
 
 interface PresentationAspectRow {
-  entity_type: 'region' | 'card' | 'block';
+  entity_type: 'canvas' | 'region' | 'card' | 'block';
   entity_id: string;
   aspect: string;
   locked: number;
@@ -284,12 +289,15 @@ export async function inspectCanvasPresentationFromDb(
   db: SqlExecutor,
   topicId: string,
 ): Promise<PresentationInspection> {
-  const [versions, presentations, projects, bindings, aspects, components] = await Promise.all([
+  const [
+    versions, presentations, projects, bindings, aspects, canvasAspects, components, stylePresets,
+    userTemplates,
+  ] = await Promise.all([
     db.select<Array<{ seq: number }>>(
       'SELECT seq FROM outline_versions WHERE topic_id = ? ORDER BY seq DESC LIMIT 1', [topicId],
     ),
-    db.select<Array<{ version: number }>>(
-      'SELECT version FROM canvas_presentations WHERE topic_id = ?', [topicId],
+    db.select<Array<{ version: number; canvas_style_json: string | null }>>(
+      'SELECT version, canvas_style_json FROM canvas_presentations WHERE topic_id = ?', [topicId],
     ),
     db.select<Array<{ id: string }>>(
       'SELECT id FROM projects WHERE source_topic_id = ? AND is_deleted = 0 LIMIT 1', [topicId],
@@ -303,8 +311,20 @@ export async function inspectCanvasPresentationFromDb(
          ON b.entity_type = a.entity_type AND b.entity_id = a.entity_id
        WHERE b.topic_id = ?`, [topicId],
     ),
-    db.select<Array<{ id: string; source: string }>>(
-      'SELECT id, source FROM canvas_components ORDER BY created_at',
+    // 画布级受管理属性没有绑定行（整块画布不是被绑定的实体），上面的 JOIN 取不到，单独读一次
+    db.select<PresentationAspectRow[]>(
+      `SELECT * FROM canvas_presentation_aspects
+       WHERE entity_type = 'canvas' AND entity_id = ?`, [topicId],
+    ),
+    db.select<Array<{ id: string; source: string; version: number; origin: string }>>(
+      'SELECT id, source, version, origin FROM canvas_components ORDER BY created_at',
+    ),
+    db.select<StylePresetRow[]>(
+      `SELECT id, version, name, description, tokens_json, origin
+       FROM canvas_style_presets WHERE status = 'published' ORDER BY id, version`,
+    ),
+    db.select<UserTemplateRow[]>(
+      'SELECT id, name, version, origin FROM canvas_templates ORDER BY created_at',
     ),
   ]);
   const projectId = projects[0]?.id ?? null;
@@ -322,7 +342,8 @@ export async function inspectCanvasPresentationFromDb(
   ]) : [[], []] as [PresentationRegionRow[], PresentationCardRow[]];
 
   const bindingByEntity = new Map(bindings.map(row => [`${row.entity_type}:${row.entity_id}`, row]));
-  const aspectByKey = new Map(aspects.map(row => [aspectKey(row.entity_type, row.entity_id, row.aspect), row]));
+  const aspectByKey = new Map([...aspects, ...canvasAspects].map(row =>
+    [aspectKey(row.entity_type, row.entity_id, row.aspect), row]));
   const slotCards = new Map<string, { regionId: string; slot: PresentationSlot }>();
   const slotsByRegion = new Map(regions.map(region => {
     const parsed = parseJson<unknown>(region.slots_json, []);
@@ -348,6 +369,10 @@ export async function inspectCanvasPresentationFromDb(
         template,
         params: parseJson<JsonValue>(region.params_json, {}),
       } as unknown as JsonValue, aspectByKey.get(aspectKey('region', region.id, 'presentation'))),
+      style_state: aspectState(
+        binding?.style_ref_json ? parseJson<JsonValue>(binding.style_ref_json, null) : null,
+        aspectByKey.get(aspectKey('region', region.id, 'style')),
+      ),
     };
   });
 
@@ -419,7 +444,10 @@ export async function inspectCanvasPresentationFromDb(
   for (const component of components) {
     const parsed = parsePresentationComponentSource(component.source);
     const descriptor = parsed.ok
-      ? componentDescriptorFromManifest(component.id, parsed.manifest)
+      ? componentDescriptorFromManifest(
+          component.id, parsed.manifest,
+          component.origin === 'builtin' ? 'builtin' : 'user', component.version,
+        )
       : null;
     if (descriptor) componentDescriptors.push(descriptor);
     else {
@@ -433,12 +461,22 @@ export async function inspectCanvasPresentationFromDb(
     schema_version: PRESENTATION_SCHEMA_VERSION,
     topic_id: topicId,
     outline_version: outlineVersion,
-    catalog: buildPresentationCatalog(componentDescriptors, excludedComponents),
+    catalog: buildPresentationCatalog(
+      componentDescriptors,
+      excludedComponents,
+      stylePresets.map(stylePresetDescriptorFromRow),
+      userTemplates.map(userTemplateDescriptorFromRow),
+    ),
     state: buildCanvasPresentationState({
       topic_id: topicId,
       outline_version: outlineVersion,
       presentation_version: presentations[0]?.version ?? null,
       is_empty: regions.length === 0 && cards.length === 0,
+      style_state: aspectState(
+        presentations[0]?.canvas_style_json
+          ? parseJson<JsonValue>(presentations[0].canvas_style_json, null) : null,
+        aspectByKey.get(aspectKey('canvas', topicId, 'style')),
+      ),
       regions: regionState,
       cards: cardState,
       blocks: blockState,

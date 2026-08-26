@@ -558,4 +558,117 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       );
     `,
   },
+  {
+    // v93: 样式预设与资产草稿（画布资产 V2.1 · 批 2）。
+    //
+    //  canvas_style_presets 一行 = 一个**不可变版本**：预设就是一组画布 token 的覆盖值
+    //  （不含可执行代码），改一次就是同 id 的新版本行，旧版本原样留着——画布上已经引用了
+    //  旧版本的区域不该因为库里改了名字就换个样子。status 只做「还能不能被新方案选中」的
+    //  开关（retired 的版本不进 Catalog），不删行。
+    //
+    //  canvas_asset_drafts 是四个创作工具的落脚点：AI 先写草稿、校验、预览，用户确认后才
+    //  发布成正式资产。V2.1 只开放 asset_kind='style_preset'（不需要审批），approval_token
+    //  留给 V2.2 的代码资产闸门。两张表都不设外键（沿用画布层口径）。
+    //
+    //  应用状态与受管理状态的改动拆到 v94 / v95：migrate() 的「重放幂等」保护只认整批都是
+    //  ALTER TABLE ADD COLUMN，漂移自愈只认整批都是 CREATE IF NOT EXISTS（见 v70 注释），
+    //  混在一批里两道保护都失效，所以这里只留纯建表。
+    version: 93,
+    sql: `
+      CREATE TABLE IF NOT EXISTS canvas_style_presets (
+        id          TEXT    NOT NULL,
+        version     INTEGER NOT NULL CHECK (version >= 1),
+        name        TEXT    NOT NULL,
+        description TEXT    NOT NULL DEFAULT '',
+        tokens_json TEXT    NOT NULL DEFAULT '{}'
+          CHECK (json_valid(tokens_json) AND json_type(tokens_json) = 'object'),
+        origin      TEXT    NOT NULL DEFAULT 'user' CHECK (origin IN ('builtin', 'user')),
+        status      TEXT    NOT NULL DEFAULT 'published' CHECK (status IN ('published', 'retired')),
+        created_at  INTEGER NOT NULL CHECK (created_at >= 0),
+        PRIMARY KEY (id, version)
+      );
+
+      CREATE TABLE IF NOT EXISTS canvas_asset_drafts (
+        draft_id        TEXT    PRIMARY KEY,
+        asset_kind      TEXT    NOT NULL
+          CHECK (asset_kind IN ('style_preset', 'template', 'component')),
+        asset_id        TEXT    NOT NULL,
+        payload_json    TEXT    NOT NULL CHECK (json_valid(payload_json)),
+        content_hash    TEXT    NOT NULL,
+        status          TEXT    NOT NULL
+          CHECK (status IN ('draft', 'validated', 'previewed', 'needs_user_review', 'published', 'rejected')),
+        validation_json TEXT    NULL
+          CHECK (validation_json IS NULL OR json_valid(validation_json)),
+        approval_token  TEXT    NULL,
+        created_at      INTEGER NOT NULL CHECK (created_at >= 0),
+        updated_at      INTEGER NOT NULL CHECK (updated_at >= 0)
+      );
+      CREATE INDEX IF NOT EXISTS idx_canvas_asset_drafts_asset
+        ON canvas_asset_drafts(asset_kind, asset_id);
+    `,
+  },
+  {
+    // v94: 样式引用的落点（画布资产 V2.1 · 批 2）。画布级一份、区域级一份，都存资产引用
+    //  （{kind,id,version}）而不是 token 值本身——预设改版后画布上引用的仍是那个确定版本。
+    //  NULL = 该级没有样式，逐级向上继承到主题默认。
+    //
+    //  只放 ALTER TABLE ADD COLUMN，好让 migrate() 的重放幂等窄验证兜得住（见 v70 注释）。
+    version: 94,
+    sql: `
+      ALTER TABLE canvas_presentations ADD COLUMN canvas_style_json TEXT NULL;
+      ALTER TABLE canvas_presentation_bindings ADD COLUMN style_ref_json TEXT NULL;
+    `,
+  },
+  {
+    // v95: 放宽 canvas_presentation_aspects 的两处 CHECK（画布资产 V2.1 · 批 2）。
+    //  entity_type 增 'canvas'（entity_id = topic_id）——整块画布是唯一一个没有绑定行的
+    //  受管理对象；aspect 增 'style'，画布级与区域级样式共用同一套锁定/基线机制。
+    //
+    //  SQLite 改不了 CHECK，只能整表重建。表里只有元数据（锁位与 AI 基线），照搬即可。
+    //  整段天然幂等：重放一次就是再重建一次，与拨回版本号重跑的场景兼容。
+    version: 95,
+    sql: `
+      DROP TABLE IF EXISTS canvas_presentation_aspects_v95;
+      CREATE TABLE canvas_presentation_aspects_v95 (
+        entity_type       TEXT    NOT NULL CHECK (entity_type IN ('canvas', 'region', 'card', 'block')),
+        entity_id         TEXT    NOT NULL,
+        aspect            TEXT    NOT NULL
+          CHECK (aspect IN ('title', 'layout', 'presentation', 'content', 'component_data', 'style', 'lifecycle')),
+        locked            INTEGER NOT NULL DEFAULT 0 CHECK (locked IN (0, 1)),
+        last_ai_hash      TEXT    NULL,
+        last_ai_value_json TEXT   NULL
+          CHECK (last_ai_value_json IS NULL OR json_valid(last_ai_value_json)),
+        updated_at        INTEGER NOT NULL CHECK (updated_at >= 0),
+        PRIMARY KEY (entity_type, entity_id, aspect)
+      );
+      INSERT INTO canvas_presentation_aspects_v95
+        (entity_type, entity_id, aspect, locked, last_ai_hash, last_ai_value_json, updated_at)
+      SELECT entity_type, entity_id, aspect, locked, last_ai_hash, last_ai_value_json, updated_at
+        FROM canvas_presentation_aspects;
+      DROP TABLE canvas_presentation_aspects;
+      ALTER TABLE canvas_presentation_aspects_v95 RENAME TO canvas_presentation_aspects;
+      CREATE INDEX IF NOT EXISTS idx_canvas_presentation_aspects_entity
+        ON canvas_presentation_aspects(entity_type, entity_id);
+    `,
+  },
+  {
+    // v96: 代码资产版本化（画布资产 V2.2 · 批 5）。组件库与模板库各加 version / origin，
+    //  存量行吃 DEFAULT（version=1、origin='user'）——库里现有的都是用户自己粘进来的。
+    //
+    //  与 canvas_style_presets 的「一版一行」**不同**：这两张表主键仍是 id，发布新版本
+    //  是原地更新那一行的 body / source 并把 version +1，不新增行。理由是画布上已插入的
+    //  组件方块与模板区域存的都是插入那一刻的**源码快照**（compBlock attrs /
+    //  canvas_regions.source），旧版本天然被快照持有，库里不必再留一份；而组件库 / 模板库
+    //  面板与 CRUD 全按「一个 id 一行」工作，改成复合主键要连带重做整套面板，不划算。
+    //  Catalog 因此始终只暴露每个 id 的最新版本。
+    //
+    //  只放 ALTER TABLE ADD COLUMN，好让 migrate() 的重放幂等窄验证兜得住（见 v70 注释）。
+    version: 96,
+    sql: `
+      ALTER TABLE canvas_components ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE canvas_components ADD COLUMN origin TEXT NOT NULL DEFAULT 'user';
+      ALTER TABLE canvas_templates ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE canvas_templates ADD COLUMN origin TEXT NOT NULL DEFAULT 'user';
+    `,
+  },
 ];
