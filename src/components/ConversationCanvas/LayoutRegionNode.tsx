@@ -31,8 +31,6 @@ export interface LayoutRegionNodeData {
   regionId: string;
   /** 点了就删，不弹窗（同删卡口径）：槽里的卡释放成自由卡，撤销由画布层的删除栈兜底 */
   onRequestDelete?: (regionId: string) => void;
-  /** 「编辑代码」= 请画布把模板库面板开成「编辑这块区域」的模式 */
-  onEditCode?: (regionId: string) => void;
   /**
    * 此刻这批样式预设覆盖的签名（画布资产 V2.1 · 批 3）：覆盖值本身写在节点的 style 上，
    * 这个字段只是给画布层判断「要不要重建节点对象」用的。
@@ -205,7 +203,6 @@ function LayoutRegionNodeInner({ data }: NodeProps<LayoutRegionRFNode>) {
           />
         )}
         <HeadButton text="参数" active={paramsOpen} onClick={() => setParamsOpen(v => !v)} />
-        <HeadButton text="编辑代码" onClick={() => data.onEditCode?.(region.id)} />
         <HeadButton text="删除区域" danger onClick={() => data.onRequestDelete?.(region.id)} />
       </div>
 

@@ -66,9 +66,6 @@ import { CanvasZoomPill } from './CanvasZoomPill';
 import { SelectionActionBar } from './SelectionActionBar';
 import { StylePreviewBar } from './StylePreviewBar';
 import { AssetManagerEntry } from './AssetManagerPanel';
-import { AssetReviewEntry } from './AssetReviewPanel';
-import { ComponentLibraryEntry } from './ComponentLibraryPanel';
-import { TemplateLibraryEntry, TemplateLibraryPanel } from './TemplateLibraryPanel';
 import { useReadingPanelCompensation } from './hooks/useReadingPanelCompensation';
 import {
   WRITING_CARD_DOT_SIZE, WRITING_CARD_HEIGHT, WRITING_CARD_TITLE_HEIGHT, WRITING_CARD_WIDTH,
@@ -158,8 +155,6 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   const [boxSelectMode, setBoxSelectMode] = useState(false);
   // 此刻被框住的节点 id（`card:xx` / `region:xx`）——选中态的事实源在这儿，不在 RF 内部
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(NO_SELECTION);
-  // 标题条「编辑代码」打开的模板库面板（编辑区域模式），面板开关归画布持有
-  const [editRegionId, setEditRegionId] = useState<string | null>(null);
   const [presentationLockState, setPresentationLockState] = useState<{
     scopeKey: string | null;
     values: Map<string, PresentationEntityLocks>;
@@ -351,7 +346,6 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
 
   const handleRequestDeleteCard = useCallback((cardId: string) => runDelete([cardId], []), [runDelete]);
   const handleRequestDeleteRegion = useCallback((regionId: string) => runDelete([], [regionId]), [runDelete]);
-  const handleEditRegionCode = useCallback((regionId: string) => setEditRegionId(regionId), []);
 
   /** 槽内卡片报进出：指针停在哪张卡上，就只给那张卡所在的槽位显示工具条。 */
   const handleCardHover = useCallback((cardId: string, hovering: boolean) => {
@@ -586,7 +580,6 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
           regionId: region.id,
           styleSignature,
           onRequestDelete: handleRequestDeleteRegion,
-          onEditCode: handleEditRegionCode,
           ...(locks ? {
             presentationLocks: { layout: locks.layout, presentation: locks.presentation },
             onPresentationLockChange: (
@@ -731,7 +724,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   }, [
     cards, regions, slotCards, refIndex, refPopup, popupSpot,
     handleRequestDeleteCard, handleRequestDeleteRegion, handleRequestReveal,
-    handleEditRegionCode, handleCardHover, handleRefClick, handleRequestCollapse,
+    handleCardHover, handleRefClick, handleRequestCollapse,
     handleUnlinkRef, handleAfterEditExit, handleSourceRefClick, handlePopupPin,
     popRefPopup, closeRefPopup, presentationLocks, handlePresentationLockChange,
     regionStyleTokens, styleSignature,
@@ -1073,7 +1066,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         </SlotOverlayContext.Provider>
       </CanvasErrorBoundary>
 
-      {/* 右上工具行：框选开关 / 组件库 / 模板库 / 资产审核 / 我的资产 */}
+      {/* 右上工具行：框选开关 / 我的资产（风格 · 组件 · 模板 · 审核四合一） */}
       <div className="absolute right-3 top-3 z-30 flex items-center gap-2">
         <button
           type="button"
@@ -1087,10 +1080,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         >
           <SquareDashedMousePointer className="h-3.5 w-3.5" strokeWidth={1.75} /> 框选
         </button>
-        <ComponentLibraryEntry />
-        <TemplateLibraryEntry scope={scope} getInsertPoint={getInsertPoint} />
-        <AssetReviewEntry />
-        <AssetManagerEntry />
+        <AssetManagerEntry scope={scope} getInsertPoint={getInsertPoint} />
       </div>
 
       {/* 顶部中间：AI 正在预览一份样式预设草稿（不落库，随时退得出去） */}
@@ -1104,15 +1094,6 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         regionCount={selection.regionIds.length}
         onDelete={handleDeleteSelection}
         onClear={clearSelection}
-      />
-
-      {/* 区域标题条「编辑代码」：同一个模板库面板，开成「编辑这块区域」的模式 */}
-      <TemplateLibraryPanel
-        open={editRegionId !== null}
-        onOpenChange={open => { if (!open) setEditRegionId(null); }}
-        scope={scope}
-        getInsertPoint={getInsertPoint}
-        editingRegionId={editRegionId ?? undefined}
       />
 
       <CanvasZoomPill zoomIn={zoomIn} zoomOut={zoomOut} fitView={fitView} />
