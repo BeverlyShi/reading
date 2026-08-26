@@ -125,6 +125,24 @@
   --canvas-th: #f4f6fb;
   --canvas-shadow: 0 1px 2px rgba(30,41,80,.05), 0 8px 22px rgba(30,41,80,.08);
   --canvas-shadow-lg: 0 2px 6px rgba(30,41,80,.08), 0 14px 34px rgba(30,41,80,.12);
+  /* 画布设计 token（画布资产 V2.1 · 批 1）：字体 / 字号 / 密度 / 圆角 / 阴影 / 边框宽。
+     值 = 卡片与区域现在的渲染口径，样式预设只覆盖这些变量，不改结构。亮暗两套只有阴影不同，
+     其余重复一遍是为了「一个主题一份完整取值」，改暗色不必回头翻亮色。 */
+  --canvas-font-body: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --canvas-font-title: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --canvas-fs-title: 14px;
+  --canvas-fs-sum: 12px;
+  --canvas-fs-body: 13px;
+  --canvas-fs-chip: 11px;
+  --canvas-lh-body: 1.7;
+  --canvas-fw-title: 600;
+  --canvas-pad-card: 10px 14px 16px;
+  --canvas-pad-block: 14px;
+  --canvas-gap: 8px;
+  --canvas-radius-card: 14px;
+  --canvas-radius-chip: 999px;
+  --canvas-shadow-card: 0 1px 2px rgba(30,41,80,.05), 0 8px 22px rgba(30,41,80,.08);
+  --canvas-bw: 1px;
   /* BEV-226：画布「下沉工作台」内阴影——只压顶部、向下渐隐（负 spread 收住左右/底），
      不再画整圈描边，避免画布左右出现竖向接缝/暗带；两侧分隔交给面板自身的 border。 */
   --canvas-inset: inset 0 6px 13px -7px rgba(30,41,80,.16);
@@ -210,6 +228,22 @@
   --canvas-th: #161d2e;
   --canvas-shadow: 0 1px 2px rgba(0,0,0,.4), 0 10px 26px rgba(0,0,0,.5);
   --canvas-shadow-lg: 0 2px 8px rgba(0,0,0,.5), 0 16px 38px rgba(0,0,0,.6);
+  /* 画布设计 token（暗色）：排版与密度同亮色，只有卡片阴影按深底加重 */
+  --canvas-font-body: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --canvas-font-title: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --canvas-fs-title: 14px;
+  --canvas-fs-sum: 12px;
+  --canvas-fs-body: 13px;
+  --canvas-fs-chip: 11px;
+  --canvas-lh-body: 1.7;
+  --canvas-fw-title: 600;
+  --canvas-pad-card: 10px 14px 16px;
+  --canvas-pad-block: 14px;
+  --canvas-gap: 8px;
+  --canvas-radius-card: 14px;
+  --canvas-radius-chip: 999px;
+  --canvas-shadow-card: 0 1px 2px rgba(0,0,0,.4), 0 10px 26px rgba(0,0,0,.5);
+  --canvas-bw: 1px;
   /* BEV-226：暗色同样只压顶部，靠更重的顶部内阴影表达凹陷，无侧边带 */
   --canvas-inset: inset 0 7px 16px -8px rgba(0,0,0,.7);
   /* BEV-226：暗色下主题领地用极淡高光面浮起 */

@@ -19,6 +19,7 @@ import {
   type ComponentManifest,
 } from '@/services/canvas/componentManifest';
 import { SAMPLE_COMPONENT } from '@/services/canvas/componentSample';
+import { readCanvasTokens } from './canvasTokens';
 
 interface Draft {
   manifest: ComponentManifest;
@@ -47,7 +48,7 @@ export function ComponentLibraryPanel({ open, onOpenChange }: {
   useEffect(() => {
     const frame = previewRef.current;
     if (!frame || !draft) return;
-    frame.srcdoc = buildComponentSrcdoc(draft.body, defaultsOf(draft.manifest.fields));
+    frame.srcdoc = buildComponentSrcdoc(draft.body, defaultsOf(draft.manifest.fields), readCanvasTokens());
   }, [draft]);
 
   const resetDraft = () => { setDraft(null); setError(''); };

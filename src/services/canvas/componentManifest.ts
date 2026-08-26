@@ -24,6 +24,7 @@ import {
   type PresentationComponentField,
   type PresentationComponentManifest,
 } from '@reading/core/presentation';
+import { canvasTokenDecls } from './tokenSafety';
 
 /** 说明书声明的一个数据字段：插入组件时按它弹表单，值经 window.DATA 注入沙箱。 */
 export type ComponentField = PresentationComponentField;
@@ -70,11 +71,17 @@ const COMPONENT_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src
  * 拼沙箱文档：数据以 window.DATA 注入，组件体原样跟在后面。
  * JSON 里的 `</` 必须打断成 `<\/`——否则数据里出现 `</script>` 会把注入脚本提前闭合，
  * 后半段当场变成页面内容（不只是显示错乱，是一个注入口子）。
+ *
+ * tokens 是宿主此刻的 --canvas-* 取值：组件文档继承不到应用的 :root，不送进来它就只能写死
+ * 颜色字号（画布资产 V2.1 · 批 1）。值过 sanitizeCanvasTokens 那道闸门——它落在 `<style>`
+ * 里，一个 `</style>` 就能从变量值里闭合出标签来。一条都没留下就不写这个 style 标签。
  */
-export function buildComponentSrcdoc(body: string, data: JsonObject): string {
+export function buildComponentSrcdoc(body: string, data: JsonObject, tokens: Record<string, string> = {}): string {
   const json = JSON.stringify(normalizePresentationJsonObject(data)).replace(/<\//g, '<\\/');
+  const vars = canvasTokenDecls(tokens);
   return `<!doctype html><html><head>`
     + `<meta http-equiv="Content-Security-Policy" content="${COMPONENT_CSP}">`
+    + (vars ? `<style>:root{${vars}}</style>` : '')
     + `<style>body{margin:0}</style>`
     + `<script>window.DATA = ${json};</script>`
     + `</head><body>${body}</body></html>`;

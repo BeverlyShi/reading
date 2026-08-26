@@ -30,10 +30,10 @@
   flex-direction: column;
   position: relative;
   overflow: hidden;
-  border-radius: 14px;
-  border: 1px solid var(--canvas-node-bd);
+  border-radius: var(--canvas-radius-card);
+  border: var(--canvas-bw) solid var(--canvas-node-bd);
   background: var(--canvas-node);
-  box-shadow: var(--canvas-shadow);
+  box-shadow: var(--canvas-shadow-card);
   transition: border-color 160ms ease, box-shadow 160ms ease;
 }
 .writing-card-editing {
@@ -45,9 +45,9 @@
 .writing-card-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--canvas-gap);
   padding: 10px 12px 8px;
-  border-bottom: 1px solid var(--canvas-rule);
+  border-bottom: var(--canvas-bw) solid var(--canvas-rule);
   cursor: grab;
 }
 .writing-card:has(.writing-card-head:active) .writing-card-head {
@@ -59,8 +59,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
-  font-weight: 600;
+  font-family: var(--canvas-font-title);
+  font-size: var(--canvas-fs-title);
+  font-weight: var(--canvas-fw-title);
   color: var(--canvas-title);
 }
 .writing-card-title-empty {
@@ -73,8 +74,9 @@
   border: none;
   outline: none;
   background: transparent;
-  font-size: 14px;
-  font-weight: 600;
+  font-family: var(--canvas-font-title);
+  font-size: var(--canvas-fs-title);
+  font-weight: var(--canvas-fw-title);
   color: var(--canvas-title);
 }
 /* 卡头上的动作按钮（收起 / 删除 / 弹出卡三件套）：hover 卡片才显形（同 NodeTools 的口径） */
@@ -120,7 +122,7 @@
 }
 @keyframes writing-card-flash {
   0%, 100% {
-    box-shadow: var(--canvas-shadow);
+    box-shadow: var(--canvas-shadow-card);
   }
   25%, 75% {
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--canvas-accent) 45%, transparent), var(--canvas-shadow-lg);
@@ -139,7 +141,7 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  padding: 10px 14px 16px;
+  padding: var(--canvas-pad-card);
   cursor: text;
   user-select: text;
 }
@@ -176,8 +178,9 @@
 /* ── TipTap 内容排版（scoped 到卡片内，不引 typography 插件）───────────────── */
 .writing-card .ProseMirror {
   outline: none;
-  font-size: 13px;
-  line-height: 1.7;
+  font-family: var(--canvas-font-body);
+  font-size: var(--canvas-fs-body);
+  line-height: var(--canvas-lh-body);
   color: var(--canvas-title);
 }
 .writing-card .ProseMirror > * + * {
@@ -274,7 +277,7 @@
 .comp-block {
   position: relative;
   margin: 10px 0;
-  border: 1px solid var(--canvas-rule);
+  border: var(--canvas-bw) solid var(--canvas-rule);
   border-radius: 10px;
   overflow: hidden;
   background: var(--canvas-node);
@@ -287,8 +290,8 @@
   pointer-events: none;
 }
 .comp-block-broken {
-  padding: 14px;
-  font-size: 12px;
+  padding: var(--canvas-pad-block);
+  font-size: var(--canvas-fs-sum);
   color: var(--canvas-sum);
   text-align: center;
 }
@@ -366,11 +369,11 @@
   white-space: nowrap;
 }
 .media-block-hint {
-  padding: 14px;
-  border: 1px solid var(--canvas-rule);
+  padding: var(--canvas-pad-block);
+  border: var(--canvas-bw) solid var(--canvas-rule);
   border-radius: 10px;
   background: color-mix(in srgb, var(--canvas-sum) 8%, transparent);
-  font-size: 12px;
+  font-size: var(--canvas-fs-sum);
   color: var(--canvas-sum);
   text-align: center;
 }
@@ -734,7 +737,7 @@
   position: relative;
   width: 100%;
   height: 100%;
-  border: 1px dashed var(--canvas-bd);
+  border: var(--canvas-bw) dashed var(--canvas-bd);
   border-radius: 20px;
   background: color-mix(in srgb, var(--canvas-node) 45%, transparent);
 }
@@ -748,10 +751,10 @@
   align-items: center;
   gap: 6px;
   padding: 5px 8px 5px 12px;
-  border: 1px solid var(--canvas-node-bd);
-  border-radius: 999px;
+  border: var(--canvas-bw) solid var(--canvas-node-bd);
+  border-radius: var(--canvas-radius-chip);
   background: var(--canvas-node);
-  box-shadow: var(--canvas-shadow);
+  box-shadow: var(--canvas-shadow-card);
   white-space: nowrap;
   cursor: grab;
   user-select: none;
@@ -760,13 +763,14 @@
   cursor: grabbing;
 }
 .tpl-region-name {
-  font-size: 13px;
-  font-weight: 600;
+  font-family: var(--canvas-font-title);
+  font-size: var(--canvas-fs-body);
+  font-weight: var(--canvas-fw-title);
   color: var(--canvas-title);
 }
 .tpl-region-tag {
   padding: 3px 7px;
-  border-radius: 999px;
+  border-radius: var(--canvas-radius-chip);
   background: var(--canvas-accent-soft);
   color: var(--canvas-accent);
   font-size: 10px;
@@ -840,7 +844,7 @@
   color: var(--canvas-accent);
 }
 .tpl-slot.drop-target {
-  border-radius: 14px;
+  border-radius: var(--canvas-radius-card);
   box-shadow: 0 0 0 2px var(--canvas-accent);
 }
 
@@ -856,7 +860,7 @@
   display: grid;
   place-items: center;
   border: 1.5px dashed var(--canvas-bd);
-  border-radius: 14px;
+  border-radius: var(--canvas-radius-card);
   background: color-mix(in srgb, var(--canvas-node) 55%, transparent);
   color: var(--canvas-sum);
   font-size: 12.5px;
@@ -877,8 +881,8 @@
   top: -24px;
   max-width: 100%;
   padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
+  border-radius: var(--canvas-radius-chip);
+  font-size: var(--canvas-fs-chip);
   line-height: 1.5;
   white-space: nowrap;
   overflow: hidden;

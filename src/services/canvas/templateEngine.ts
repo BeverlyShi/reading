@@ -16,6 +16,7 @@
  */
 import type { JsonObject } from '@reading/core/presentation';
 import { normalizeJsonObject } from './types';
+import { canvasTokenDecls } from './tokenSafety';
 
 /** 卡片固定尺寸：模板只决定卡片放哪，不决定卡片多大（产品拍板口径）。 */
 export const CARD_METRICS = { cardW: 380, cardH: 460, titleH: 48, dotSize: 24 } as const;
@@ -408,10 +409,7 @@ export interface SkinDocInput {
  * 它落在 `<style>` 里，一个 `</style>` 就能从 CSS 变量值里闭合出标签来。
  */
 export function buildSkinDoc({ skinHtml, chromes = [], secondaryHtml = '', size, tokens = {} }: SkinDocInput): string {
-  const vars = Object.entries(tokens)
-    .filter(([name, value]) => /^--[a-zA-Z0-9-]+$/.test(name) && typeof value === 'string' && SAFE_TOKEN.test(value))
-    .map(([name, value]) => `${name}:${value.trim()};`)
-    .join('');
+  const vars = canvasTokenDecls(tokens);
 
   const chromeHtml = chromes
     .filter(c => c.html)
@@ -427,10 +425,10 @@ export function buildSkinDoc({ skinHtml, chromes = [], secondaryHtml = '', size,
 <style>
 :root{${vars}}
 *{box-sizing:border-box}
-body{margin:0;width:${size.w + (secondaryHtml ? SECONDARY_W : 0)}px;height:${size.h}px;background:transparent;color:var(--canvas-body);font:13px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+body{margin:0;width:${size.w + (secondaryHtml ? SECONDARY_W : 0)}px;height:${size.h}px;background:transparent;color:var(--canvas-body);font-family:var(--canvas-font-body,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif);font-size:var(--canvas-fs-body,13px);line-height:1.6}
 .tpl-skin{position:absolute;left:0;top:0;width:${size.w}px;height:${size.h}px}
 .tpl-chrome{position:absolute}
-.tpl-secondary{position:absolute;top:0;overflow:hidden;padding:14px 16px;border-left:1px solid var(--canvas-bd);color:var(--canvas-sum);font-size:12px}
+.tpl-secondary{position:absolute;top:0;overflow:hidden;padding:14px 16px;border-left:var(--canvas-bw,1px) solid var(--canvas-bd);color:var(--canvas-sum);font-size:var(--canvas-fs-sum,12px)}
 .tpl-secondary ol,.tpl-secondary ul{margin:0;padding-left:18px}
 .tpl-secondary li{margin-bottom:6px;line-height:1.5}
 </style>
@@ -445,9 +443,6 @@ body{margin:0;width:${size.w + (secondaryHtml ? SECONDARY_W : 0)}px;height:${siz
  * meta CSP 只在 <head> 里生效，所以皮肤文档是完整 HTML 而不是裸片段。
  */
 const SKIN_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
-
-/** CSS 变量值白名单：颜色 / 数字 / 函数写法够用，够不着 `<` `>` `"` 这些能闭合标签的字符。 */
-const SAFE_TOKEN = /^[#a-zA-Z0-9(),.%\s-]+$/;
 
 // ---------------------------------------------------------------- 总入口
 
