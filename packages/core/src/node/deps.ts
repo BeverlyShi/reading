@@ -36,6 +36,7 @@ import {
   parsePresentationComponentSource,
   parsePresentationDocument,
   stylePresetDescriptorFromRow,
+  userTemplateDescriptorFromRow,
   type BlockPresentationState,
   type CardPresentationState,
   type ComponentDescriptor,
@@ -45,6 +46,7 @@ import {
   type PresentationInspection,
   type RegionPresentationState,
   type StylePresetRow,
+  type UserTemplateRow,
 } from '../presentation/index.js';
 import type {
   McpBook,
@@ -289,6 +291,7 @@ export async function inspectCanvasPresentationFromDb(
 ): Promise<PresentationInspection> {
   const [
     versions, presentations, projects, bindings, aspects, canvasAspects, components, stylePresets,
+    userTemplates,
   ] = await Promise.all([
     db.select<Array<{ seq: number }>>(
       'SELECT seq FROM outline_versions WHERE topic_id = ? ORDER BY seq DESC LIMIT 1', [topicId],
@@ -313,12 +316,15 @@ export async function inspectCanvasPresentationFromDb(
       `SELECT * FROM canvas_presentation_aspects
        WHERE entity_type = 'canvas' AND entity_id = ?`, [topicId],
     ),
-    db.select<Array<{ id: string; source: string }>>(
-      'SELECT id, source FROM canvas_components ORDER BY created_at',
+    db.select<Array<{ id: string; source: string; version: number; origin: string }>>(
+      'SELECT id, source, version, origin FROM canvas_components ORDER BY created_at',
     ),
     db.select<StylePresetRow[]>(
       `SELECT id, version, name, description, tokens_json, origin
        FROM canvas_style_presets WHERE status = 'published' ORDER BY id, version`,
+    ),
+    db.select<UserTemplateRow[]>(
+      'SELECT id, name, version, origin FROM canvas_templates ORDER BY created_at',
     ),
   ]);
   const projectId = projects[0]?.id ?? null;
@@ -438,7 +444,10 @@ export async function inspectCanvasPresentationFromDb(
   for (const component of components) {
     const parsed = parsePresentationComponentSource(component.source);
     const descriptor = parsed.ok
-      ? componentDescriptorFromManifest(component.id, parsed.manifest)
+      ? componentDescriptorFromManifest(
+          component.id, parsed.manifest,
+          component.origin === 'builtin' ? 'builtin' : 'user', component.version,
+        )
       : null;
     if (descriptor) componentDescriptors.push(descriptor);
     else {
@@ -456,6 +465,7 @@ export async function inspectCanvasPresentationFromDb(
       componentDescriptors,
       excludedComponents,
       stylePresets.map(stylePresetDescriptorFromRow),
+      userTemplates.map(userTemplateDescriptorFromRow),
     ),
     state: buildCanvasPresentationState({
       topic_id: topicId,

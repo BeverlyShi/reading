@@ -45,7 +45,10 @@ describe('迁移 v85 · 画布模板库表', () => {
     expect(await version(db)).toBe(LATEST);
 
     const cols = await db.select<Array<{ name: string }>>('PRAGMA table_info(canvas_templates)');
-    expect(cols.map(c => c.name)).toEqual(['id', 'name', 'slot_model', 'source', 'created_at']);
+    // version / origin 是 v96 加的：存量行吃 DEFAULT（1 / 'user'）
+    expect(cols.map(c => c.name)).toEqual(
+      ['id', 'name', 'slot_model', 'source', 'created_at', 'version', 'origin'],
+    );
 
     await db.execute(
       'INSERT INTO canvas_templates (id, name, slot_model, source, created_at) VALUES (?, ?, ?, ?, ?)',

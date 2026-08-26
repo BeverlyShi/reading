@@ -37,16 +37,22 @@ describe('MCP 工具定义', () => {
     }
   });
 
-  it('资产创作三件套写清生命周期与 V2.1 的边界', () => {
+  it('资产创作三件套写清生命周期与两类资产的分岔', () => {
     const byName = (name: string) => TOOLS.find(tool => tool.name === name)!;
-    // 只开放样式预设，代码资产要等 V2.2——不写明模型会拿 template/component 硬试
-    expect(byName('upsert_canvas_asset_draft').description).toContain('V2.2');
     expect(byName('upsert_canvas_asset_draft').inputSchema.properties.asset_kind.enum)
       .toEqual(['style_preset', 'template', 'component']);
-    // 预览不落库、可退出；发布不等于应用，要回到 present_outline 才生效
+    // 两种 payload 形状写在同一份说明里，模型才不会拿 tokens 去传代码
+    expect(byName('upsert_canvas_asset_draft').inputSchema.properties.payload.properties.code)
+      .toBeDefined();
+    expect(byName('upsert_canvas_asset_draft').description).toContain('禁网');
+    // 预览不落库、可退出；代码资产要送审
     expect(byName('preview_canvas_asset_draft').description).toContain('不落库');
+    expect(byName('preview_canvas_asset_draft').description).toContain('inspect_canvas_asset_review');
+    // 发布不等于应用，要回到 present_outline 才生效；代码资产的闸门是 approval_token
     expect(byName('publish_canvas_asset').description).toContain('发布 ≠ 应用');
     expect(byName('publish_canvas_asset').description).toContain('present_outline');
+    expect(byName('publish_canvas_asset').inputSchema.properties.approval_token).toBeDefined();
+    expect(byName('publish_canvas_asset').inputSchema.required).toEqual(['draft_id']);
   });
 
   it('present_outline 直接复用共同契约的完整递归 Schema', () => {

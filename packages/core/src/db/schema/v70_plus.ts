@@ -651,4 +651,24 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
         ON canvas_presentation_aspects(entity_type, entity_id);
     `,
   },
+  {
+    // v96: 代码资产版本化（画布资产 V2.2 · 批 5）。组件库与模板库各加 version / origin，
+    //  存量行吃 DEFAULT（version=1、origin='user'）——库里现有的都是用户自己粘进来的。
+    //
+    //  与 canvas_style_presets 的「一版一行」**不同**：这两张表主键仍是 id，发布新版本
+    //  是原地更新那一行的 body / source 并把 version +1，不新增行。理由是画布上已插入的
+    //  组件方块与模板区域存的都是插入那一刻的**源码快照**（compBlock attrs /
+    //  canvas_regions.source），旧版本天然被快照持有，库里不必再留一份；而组件库 / 模板库
+    //  面板与 CRUD 全按「一个 id 一行」工作，改成复合主键要连带重做整套面板，不划算。
+    //  Catalog 因此始终只暴露每个 id 的最新版本。
+    //
+    //  只放 ALTER TABLE ADD COLUMN，好让 migrate() 的重放幂等窄验证兜得住（见 v70 注释）。
+    version: 96,
+    sql: `
+      ALTER TABLE canvas_components ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE canvas_components ADD COLUMN origin TEXT NOT NULL DEFAULT 'user';
+      ALTER TABLE canvas_templates ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE canvas_templates ADD COLUMN origin TEXT NOT NULL DEFAULT 'user';
+    `,
+  },
 ];

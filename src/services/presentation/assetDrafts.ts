@@ -1,33 +1,49 @@
 /**
- * assetDrafts.ts — 三件资产创作工具的实现主体（画布资产 V2.1 · 批 4）
+ * assetDrafts.ts — 三件资产创作工具的实现主体（画布资产 V2.1 · 批 4；V2.2 · 批 5 扩到代码资产）
  *
- * 生命周期是四步：**草稿 → 预览 → 用户在对话里点头 → 发布**。三件工具各占一步，
- * 落脚点都是 canvas_asset_drafts；发布那一步才写 canvas_style_presets。
+ * 生命周期是四步：**草稿 → 预览 → 用户点头 → 发布**。三件工具各占一步，落脚点都是
+ * canvas_asset_drafts；发布那一步才写正式资产表。
  *
- * V2.1 只开放 asset_kind='style_preset'——它只是一组画布 CSS 变量的覆盖值，不含可执行
- * 代码，所以豁免 approval_token（V2.2 的代码资产要过审批面板才发得出去）。template /
- * component 三件工具一律拒绝，宁可让模型撞一句明确的中文，也别让它以为写进去了。
+ * 两类资产在「用户怎么点头」这一步分道：
+ *  - **style_preset**（一组画布 CSS 变量的覆盖值，不含可执行代码）：预览直接套到画布上，
+ *    用户在对话里说「就它了」即可发布，豁免 approval_token；
+ *  - **template / component**（代码资产，要在沙箱里真跑）：预览只做校验与试渲染冒烟，
+ *    随即置 needs_user_review 交给 App 的审核面板，用户批准后草稿上才会有 approval_token，
+ *    publish 必须带着它、且与草稿的 content_hash 对得上。
  *
  * 三条纪律：
- *  1. **校验只有一份口径**：键落在 CANVAS_TOKEN_NAMES 白名单内、值过沙箱安全校验，
- *     两条都走 services/canvas/tokenSafety，与皮肤 / 组件 iframe 同源；
- *  2. **发布 ≠ 应用**：这里只往资产库里加一个不可变版本，画布换不换它由 present_outline
- *     的 canvas_style / style 引用说了算；
- *  3. **预览不落库**：只改内存里的 canvasStyleStore，用户点「退出预览」或换一次预览即恢复。
+ *  1. **校验只有一份口径**：样式走 services/canvas/tokenSafety（与皮肤 / 组件 iframe 同源），
+ *     代码走 parseComponent / hasDynamicImport / findRemoteRefs / evaluateTemplate（与组件库、
+ *     模板库入库时同一道闸门），这里不另写一套判据；
+ *  2. **发布 ≠ 应用**：只往资产库里加一个版本，用不用它是 present_outline / 用户的事；
+ *  3. **发布前重跑校验**：草稿表可能被直改，进正式表之前一律再验一遍，hash 对不上就拒。
  */
 import { McpToolError, asString, requiredArg } from '@reading/core/tools';
 import { presentationHash } from '@reading/core/presentation';
 import type { JsonValue } from '@reading/core/presentation';
+import {
+  buildComponentSrcdoc, defaultsOf, findRemoteRefs, hasDynamicImport, parseComponent,
+} from '@/services/canvas/componentManifest';
+import { evaluateTemplate, renderTemplate } from '@/services/canvas/templateEngine';
 import { CANVAS_TOKEN_NAMES, isSafeCanvasTokenValue, pickCanvasTokens } from '@/services/canvas/tokenSafety';
 import { execWithRetry } from '@/services/canvas/dbUtil';
 import { executeBatchAtomic, getDb } from '@/services/db';
 import { useCanvasRegionStore } from '@/stores/canvasRegionStore';
 import { useCanvasStyleStore } from '@/stores/canvasStyleStore';
 
-/** 一条结构问题：形状同 core 的 PresentationValidationIssue，模型据此逐条改正。 */
+/** 三种资产种类，与 canvas_asset_drafts.asset_kind 的 CHECK 同表。 */
+export type CanvasAssetKind = 'style_preset' | 'template' | 'component';
+
+/**
+ * 一条问题：形状同 core 的 PresentationValidationIssue，多一个 kind 说清是哪一类拦下的。
+ *  - schema：结构 / 契约不全（缺 name、说明书头解析不通、白名单外的变量名）
+ *  - security：沙箱红线（不安全的 CSS 值、动态 import、远程引用）
+ *  - runtime：代码跑不起来（模板求值抛错、试渲染失败）
+ */
 export interface AssetDraftIssue {
   path: string;
   code: string;
+  kind: 'schema' | 'security' | 'runtime';
   message: string;
 }
 
@@ -43,6 +59,14 @@ interface StylePresetPayload {
   tokens: Record<string, string>;
 }
 
+/** 代码资产草稿的 payload：code 是整段资产源码（组件含说明书头，模板是模板源码）。 */
+interface CodeAssetPayload {
+  name: string;
+  code: string;
+}
+
+type DraftPayload = StylePresetPayload | CodeAssetPayload;
+
 interface DraftRow {
   draft_id: string;
   asset_kind: string;
@@ -50,35 +74,48 @@ interface DraftRow {
   payload_json: string;
   content_hash: string;
   status: string;
+  approval_token: string | null;
 }
 
 const TOKEN_NAME_HINT = CANVAS_TOKEN_NAMES.join(' / ');
 
-/** 只有校验过的草稿才发得出去：没校验的东西不进资产库。 */
-const PUBLISHABLE_STATUS = ['validated', 'previewed'];
+const ASSET_KINDS: CanvasAssetKind[] = ['style_preset', 'template', 'component'];
 
-function requireStylePresetKind(kind: string): void {
-  if (kind === 'style_preset') return;
-  if (kind === 'template' || kind === 'component') {
-    throw new McpToolError(
-      `代码资产创作 V2.2 开放：asset_kind='${kind}' 现在还不能创作，本次没有任何写入。`
-      + '当前只能创作样式预设（asset_kind=\'style_preset\'）。',
-    );
-  }
+/** 只有校验过的草稿才发得出去：没校验的东西不进资产库。代码资产还要多过审核那一关。 */
+const PUBLISHABLE_STATUS: Record<CanvasAssetKind, string[]> = {
+  style_preset: ['validated', 'previewed'],
+  template: ['validated', 'previewed', 'needs_user_review'],
+  component: ['validated', 'previewed', 'needs_user_review'],
+};
+
+const REVIEW_NOTE = '已提交 App 审核面板，用户裁定后用 inspect_canvas_asset_review 查询结果';
+
+function readKind(raw: string): CanvasAssetKind {
+  const kind = raw.trim();
+  if ((ASSET_KINDS as string[]).includes(kind)) return kind as CanvasAssetKind;
   throw new McpToolError(
-    `asset_kind 只接受 'style_preset'（收到「${kind || '空'}」）；`
-    + 'template / component 这类代码资产的创作 V2.2 才开放。',
+    `asset_kind 只接受 'style_preset' / 'template' / 'component'（收到「${kind || '空'}」）。`,
   );
 }
 
+function isCodeAsset(kind: CanvasAssetKind): boolean {
+  return kind === 'template' || kind === 'component';
+}
+
+const KIND_LABEL: Record<CanvasAssetKind, string> = {
+  style_preset: '样式预设', template: '模板', component: '组件',
+};
+
+// ── 归一与校验 ───────────────────────────────────────────────────────────────
+
+function asRecord(raw: unknown): Record<string, unknown> {
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+}
+
 /** payload 归一：非对象、非字符串值一律当没给，交给校验去报。 */
-function readPayload(raw: unknown): StylePresetPayload {
-  const object = raw && typeof raw === 'object' && !Array.isArray(raw)
-    ? raw as Record<string, unknown>
-    : {};
-  const tokensRaw = object.tokens && typeof object.tokens === 'object' && !Array.isArray(object.tokens)
-    ? object.tokens as Record<string, unknown>
-    : {};
+function readStylePayload(raw: unknown): StylePresetPayload {
+  const object = asRecord(raw);
+  const tokensRaw = asRecord(object.tokens);
   const tokens: Record<string, string> = {};
   for (const [name, value] of Object.entries(tokensRaw)) {
     tokens[name] = typeof value === 'string' ? value.trim() : String(value ?? '');
@@ -90,54 +127,136 @@ function readPayload(raw: unknown): StylePresetPayload {
   };
 }
 
+/** 代码资产的 payload：name 可不给（从说明书 / 模板声明里取），code 原样保留不 trim 内部。 */
+function readCodePayload(raw: unknown): CodeAssetPayload {
+  const object = asRecord(raw);
+  return {
+    name: asString(object.name).trim(),
+    code: asString(object.code),
+  };
+}
+
+function readPayload(kind: CanvasAssetKind, raw: unknown): DraftPayload {
+  return kind === 'style_preset' ? readStylePayload(raw) : readCodePayload(raw);
+}
+
+const issue = (
+  path: string, code: string, kind: AssetDraftIssue['kind'], message: string,
+): AssetDraftIssue => ({ path, code, kind, message });
+
 /**
  * 结构校验：名字非空、至少覆盖一个变量、键在白名单内、值过沙箱安全校验。
  * 违规项逐条列明（模型只有知道是哪个键错了才改得动），且不会被采纳。
  */
-function validateStylePreset(payload: StylePresetPayload): AssetDraftValidation {
+function validateStylePreset(payload: StylePresetPayload): AssetDraftIssue[] {
   const issues: AssetDraftIssue[] = [];
   if (!payload.name) {
-    issues.push({ path: 'payload.name', code: 'empty_name', message: '预设名不能为空' });
+    issues.push(issue('payload.name', 'empty_name', 'schema', '预设名不能为空'));
   }
   const names = Object.keys(payload.tokens);
   if (names.length === 0) {
-    issues.push({
-      path: 'payload.tokens',
-      code: 'empty_tokens',
-      message: `至少要覆盖一个画布变量，可用的键：${TOKEN_NAME_HINT}`,
-    });
+    issues.push(issue(
+      'payload.tokens', 'empty_tokens', 'schema',
+      `至少要覆盖一个画布变量，可用的键：${TOKEN_NAME_HINT}`,
+    ));
   }
   const allowed = new Set<string>(CANVAS_TOKEN_NAMES);
   for (const name of names) {
     if (!allowed.has(name)) {
-      issues.push({
-        path: `payload.tokens.${name}`,
-        code: 'unknown_token',
-        message: `不是画布 token 白名单里的变量名，这一条不会生效；可用的键：${TOKEN_NAME_HINT}`,
-      });
+      issues.push(issue(
+        `payload.tokens.${name}`, 'unknown_token', 'schema',
+        `不是画布 token 白名单里的变量名，这一条不会生效；可用的键：${TOKEN_NAME_HINT}`,
+      ));
       continue;
     }
     if (!isSafeCanvasTokenValue(payload.tokens[name])) {
-      issues.push({
-        path: `payload.tokens.${name}`,
-        code: 'unsafe_value',
-        message: '值不安全或为空：只能是颜色 / 数字 / 单位 / 字体族这类纯 CSS 值，'
-          + '不能出现 `;` `{}` `@` `\\` 或 `url(`',
-      });
+      issues.push(issue(
+        `payload.tokens.${name}`, 'unsafe_value', 'security',
+        '值不安全或为空：只能是颜色 / 数字 / 单位 / 字体族这类纯 CSS 值，'
+        + '不能出现 `;` `{}` `@` `\\` 或 `url(`',
+      ));
     }
   }
+  return issues;
+}
+
+/**
+ * 组件校验：说明书解析得通（与组件库入库同一道 parseComponent）+ 没有动态 import +
+ * 没有远程引用。后两条是沙箱红线：iframe 的 CSP 已经把网线拔了，代码里还写着远程地址，
+ * 到了画布上就是一块加载不出来的空白，不如在门口说清楚。
+ */
+function validateComponentCode(code: string): AssetDraftIssue[] {
+  const issues: AssetDraftIssue[] = [];
+  if (!code.trim()) {
+    return [issue('payload.code', 'empty_code', 'schema', '组件代码不能为空')];
+  }
+  const parsed = parseComponent(code);
+  if (!parsed.ok) {
+    issues.push(issue('payload.code', 'invalid_manifest', 'schema', parsed.error));
+  }
+  if (hasDynamicImport(code)) {
+    issues.push(issue(
+      'payload.code', 'dynamic_import', 'security',
+      '组件代码不允许动态加载外部模块（import() / importScripts）：组件沙箱禁网，'
+      + '这条通道也一并封死，把依赖内联进代码里',
+    ));
+  }
+  const remote = findRemoteRefs(parsed.ok ? parsed.body : code);
+  if (remote.length) {
+    issues.push(issue(
+      'payload.code', 'remote_ref', 'security',
+      `组件代码里有远程引用（${remote.slice(0, 3).join('、')}${remote.length > 3 ? ' 等' : ''}）：`
+      + '沙箱禁网，这些资源加载不出来。把图片 / 字体转成 data: URI 内联，或删掉这些引用',
+    ));
+  }
+  return issues;
+}
+
+/**
+ * 模板校验：走 evaluateTemplate——它同时管契约（slotModel / layout / skin 齐全）和红线
+ * （禁动态加载）。抛错就是不合格，原样把中文说明带回给模型。
+ */
+function validateTemplateCode(code: string): AssetDraftIssue[] {
+  if (!code.trim()) {
+    return [issue('payload.code', 'empty_code', 'schema', '模板代码不能为空')];
+  }
+  if (hasDynamicImport(code)) {
+    return [issue(
+      'payload.code', 'dynamic_import', 'security',
+      '模板代码不允许动态加载外部模块（import() / importScripts）：模板在禁网的 Worker 里求值，'
+      + '这条通道也一并封死',
+    )];
+  }
+  try {
+    evaluateTemplate(code);
+  } catch (error) {
+    return [issue('payload.code', 'evaluate_failed', 'runtime', message(error))];
+  }
+  return [];
+}
+
+function validateDraft(kind: CanvasAssetKind, payload: DraftPayload): AssetDraftValidation {
+  const issues = kind === 'style_preset'
+    ? validateStylePreset(payload as StylePresetPayload)
+    : kind === 'component'
+      ? validateComponentCode((payload as CodeAssetPayload).code)
+      : validateTemplateCode((payload as CodeAssetPayload).code);
   return { valid: issues.length === 0, issues };
 }
 
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /** content_hash 与画布呈现同一套规范化哈希（canonical 会把键排好序，这里直接喂对象）。 */
-function payloadHash(payload: StylePresetPayload): string {
+function payloadHash(payload: DraftPayload): string {
   return presentationHash(payload as unknown as JsonValue);
 }
 
 async function findDraft(draftId: string): Promise<DraftRow> {
   const db = await getDb();
   const rows = await db.select<DraftRow[]>(
-    `SELECT draft_id, asset_kind, asset_id, payload_json, content_hash, status
+    `SELECT draft_id, asset_kind, asset_id, payload_json, content_hash, status, approval_token
      FROM canvas_asset_drafts WHERE draft_id = ?`,
     [draftId],
   );
@@ -157,19 +276,26 @@ async function rerenderLoadedRegions(): Promise<void> {
 // ── upsert_canvas_asset_draft ────────────────────────────────────────────────
 
 /**
- * 建 / 改一份草稿。校验通过直接置 validated（可以去预览或发布），不通过留在 draft 并把
- * 违规项原样带回——同一个 draft_id 改到通过为止，不必每改一次都新建。
+ * 建 / 改一份草稿。校验通过直接置 validated（可以去预览），不通过留在 draft 并把违规项
+ * 原样带回——同一个 draft_id 改到通过为止，不必每改一次都新建。
+ *
+ * 改一次内容就把 approval_token 清空：token 是「用户批准的是**这一版**」的凭证，
+ * 内容一变它就不再作数，得重走一遍审核面板。
  */
 export async function upsertCanvasAssetDraft(args: Record<string, unknown>): Promise<unknown> {
-  const kind = asString(args.asset_kind ?? args.assetKind).trim();
-  requireStylePresetKind(kind);
+  const kind = readKind(asString(args.asset_kind ?? args.assetKind));
 
   const draftId = asString(args.draft_id ?? args.draftId).trim();
   const existing = draftId ? await findDraft(draftId) : null;
-  if (existing) requireStylePresetKind(existing.asset_kind);
+  if (existing && existing.asset_kind !== kind) {
+    throw new McpToolError(
+      `草稿「${draftId}」是 ${KIND_LABEL[readKind(existing.asset_kind)]}草稿，`
+      + `不能改成 ${KIND_LABEL[kind]}：换种类就新建一份草稿（不传 draft_id）。本次没有写入。`,
+    );
+  }
 
-  const payload = readPayload(args.payload);
-  const validation = validateStylePreset(payload);
+  const payload = readPayload(kind, args.payload);
+  const validation = validateDraft(kind, payload);
   const assetId = asString(args.asset_id ?? args.assetId).trim()
     || existing?.asset_id
     || crypto.randomUUID();
@@ -183,7 +309,8 @@ export async function upsertCanvasAssetDraft(args: Record<string, unknown>): Pro
     await execWithRetry(
       db,
       `UPDATE canvas_asset_drafts
-       SET asset_id = ?, payload_json = ?, content_hash = ?, status = ?, validation_json = ?, updated_at = ?
+       SET asset_id = ?, payload_json = ?, content_hash = ?, status = ?, validation_json = ?,
+           approval_token = NULL, updated_at = ?
        WHERE draft_id = ?`,
       [assetId, JSON.stringify(payload), contentHash, status, JSON.stringify(validation), now, id],
     );
@@ -193,30 +320,34 @@ export async function upsertCanvasAssetDraft(args: Record<string, unknown>): Pro
       `INSERT INTO canvas_asset_drafts
         (draft_id, asset_kind, asset_id, payload_json, content_hash, status, validation_json,
          approval_token, created_at, updated_at)
-       VALUES (?, 'style_preset', ?, ?, ?, ?, ?, NULL, ?, ?)`,
-      [id, assetId, JSON.stringify(payload), contentHash, status, JSON.stringify(validation), now, now],
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+      [id, kind, assetId, JSON.stringify(payload), contentHash, status,
+        JSON.stringify(validation), now, now],
     );
   }
 
   return {
     draft_id: id,
-    asset_kind: 'style_preset',
+    asset_kind: kind,
     asset_id: assetId,
     status,
     content_hash: contentHash,
     validation,
-    note: validation.valid
-      ? '草稿已校验通过。下一步用 preview_canvas_asset_draft 让用户在画布上看一眼，'
-        + '他点头之后再 publish_canvas_asset。'
-      : '草稿有问题，本次没有校验通过：按 validation.issues 逐条改正，用同一个 draft_id 再调一次。'
-        + '列出来的违规项即使发布也不会生效。',
+    note: !validation.valid
+      ? '草稿有问题，本次没有校验通过：按 validation.issues 逐条改正，用同一个 draft_id 再调一次。'
+        + '列出来的违规项即使发布也不会生效。'
+      : isCodeAsset(kind)
+        ? '草稿已通过校验。下一步用 preview_canvas_asset_draft 做试渲染并提交审核面板，'
+          + '用户批准后才拿得到 approval_token，publish_canvas_asset 要带着它。'
+        : '草稿已校验通过。下一步用 preview_canvas_asset_draft 让用户在画布上看一眼，'
+          + '他点头之后再 publish_canvas_asset。',
   };
 }
 
 // ── preview_canvas_asset_draft ───────────────────────────────────────────────
 
 /**
- * 临时把草稿的 token 套到正开着的画布上：只改内存（canvasStyleStore 的预览层），
+ * 临时把样式草稿的 token 套到正开着的画布上：只改内存（canvasStyleStore 的预览层），
  * 库里的画布样式一个字不动，用户点「退出预览」即恢复。
  *
  * 合并层级：主题 ⊕ 画布级预设 ⊕ **预览覆盖** ⊕ 区域级预设——预览压过画布级、不压区域级，
@@ -225,12 +356,14 @@ export async function upsertCanvasAssetDraft(args: Record<string, unknown>): Pro
 export async function previewCanvasAssetDraft(args: Record<string, unknown>): Promise<unknown> {
   const draftId = requiredArg(args, 'draft_id', 'draftId');
   const draft = await findDraft(draftId);
-  requireStylePresetKind(draft.asset_kind);
+  const kind = readKind(draft.asset_kind);
 
-  const payload = readPayload(JSON.parse(draft.payload_json) as unknown);
-  const validation = validateStylePreset(payload);
+  const payload = readPayload(kind, JSON.parse(draft.payload_json) as unknown);
+  const validation = validateDraft(kind, payload);
   const now = Date.now();
   const db = await getDb();
+
+  if (isCodeAsset(kind)) return previewCodeAsset(draft, kind, payload as CodeAssetPayload, validation);
 
   if (!validation.valid) {
     await execWithRetry(
@@ -240,6 +373,7 @@ export async function previewCanvasAssetDraft(args: Record<string, unknown>): Pr
     );
     return {
       draft_id: draftId,
+      asset_kind: kind,
       status: 'draft',
       validation,
       preview_applied: false,
@@ -247,9 +381,10 @@ export async function previewCanvasAssetDraft(args: Record<string, unknown>): Pr
     };
   }
 
+  const stylePayload = payload as StylePresetPayload;
   const styleStore = useCanvasStyleStore.getState();
   const opened = styleStore.loadedScopeKey !== null;
-  styleStore.setPreview(payload.name, pickCanvasTokens(payload.tokens));
+  styleStore.setPreview(stylePayload.name, pickCanvasTokens(stylePayload.tokens));
   await rerenderLoadedRegions();
 
   await execWithRetry(
@@ -260,6 +395,7 @@ export async function previewCanvasAssetDraft(args: Record<string, unknown>): Pr
 
   return {
     draft_id: draftId,
+    asset_kind: kind,
     status: 'previewed',
     validation,
     preview_applied: opened,
@@ -270,32 +406,123 @@ export async function previewCanvasAssetDraft(args: Record<string, unknown>): Pr
   };
 }
 
+/**
+ * 代码资产的预览 = **试渲染冒烟 + 送审**：组件拼一次沙箱 srcdoc、模板按自带的样例槽位跑一次
+ * 完整布局（同模板库面板的预览路径），跑得通才算过。跑通之后草稿置 needs_user_review——
+ * 代码要在用户机器上真执行，这一关只能由人裁定，模型自己说了不算。
+ */
+async function previewCodeAsset(
+  draft: DraftRow,
+  kind: CanvasAssetKind,
+  payload: CodeAssetPayload,
+  validation: AssetDraftValidation,
+): Promise<unknown> {
+  const issues = [...validation.issues];
+  if (!issues.length) issues.push(...smokeRender(kind, payload.code));
+  const result: AssetDraftValidation = { valid: issues.length === 0, issues };
+  const status = result.valid ? 'needs_user_review' : 'draft';
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    'UPDATE canvas_asset_drafts SET status = ?, validation_json = ?, updated_at = ? WHERE draft_id = ?',
+    [status, JSON.stringify(result), Date.now(), draft.draft_id],
+  );
+
+  return {
+    draft_id: draft.draft_id,
+    asset_kind: kind,
+    status,
+    validation: result,
+    message: result.valid
+      ? REVIEW_NOTE
+      : `${KIND_LABEL[kind]}草稿没通过校验或试渲染，本次没有送审：按 validation.issues 改完，`
+        + '用同一个 draft_id 重新 upsert 再预览。',
+  };
+}
+
+/** 试渲染：组件拼得出沙箱文档即算过；模板要真跑一遍 layout + skin。 */
+function smokeRender(kind: CanvasAssetKind, code: string): AssetDraftIssue[] {
+  try {
+    if (kind === 'component') {
+      const parsed = parseComponent(code);
+      if (!parsed.ok) return [issue('payload.code', 'invalid_manifest', 'schema', parsed.error)];
+      buildComponentSrcdoc(parsed.body, defaultsOf(parsed.manifest.fields));
+    } else {
+      renderTemplate(code);
+    }
+  } catch (error) {
+    return [issue('payload.code', 'render_failed', 'runtime', `试渲染失败：${message(error)}`)];
+  }
+  return [];
+}
+
 // ── publish_canvas_asset ─────────────────────────────────────────────────────
 
 /**
- * 发布：往 canvas_style_presets 加一个**不可变版本**（同 id 现有最大版本 +1，无则 1），
- * 草稿置 published。样式预设豁免 approval_token——用户在对话里点头就是这道闸。
+ * 发布。样式预设往 canvas_style_presets 加一个**不可变版本**（同 id 现有最大版本 +1），
+ * 代码资产则原地更新 canvas_components / canvas_templates 那一行并把 version +1
+ * （旧版本由画布上已插入的快照持有，见 v96 注释）。草稿一律置 published。
+ *
+ * 代码资产必须带 approval_token：它是用户在审核面板上批准**这一版内容**的凭证，
+ * 缺了、对不上、或草稿在批准之后被改过，都直接拒，且一行都不写。
  */
 export async function publishCanvasAsset(args: Record<string, unknown>): Promise<unknown> {
   const draftId = requiredArg(args, 'draft_id', 'draftId');
   const draft = await findDraft(draftId);
-  requireStylePresetKind(draft.asset_kind);
-  if (!PUBLISHABLE_STATUS.includes(draft.status)) {
+  const kind = readKind(draft.asset_kind);
+  if (!PUBLISHABLE_STATUS[kind].includes(draft.status)) {
     throw new McpToolError(
       `草稿「${draftId}」当前状态是 ${draft.status}，还不能发布：`
       + '先用 upsert_canvas_asset_draft 改到校验通过（validated），或用 preview_canvas_asset_draft 预览一次。本次没有写入。',
     );
   }
 
-  const payload = readPayload(JSON.parse(draft.payload_json) as unknown);
-  const validation = validateStylePreset(payload);
+  const payload = readPayload(kind, JSON.parse(draft.payload_json) as unknown);
+  // 草稿表可能被直改：进正式表之前一律重验一遍，并核对内容与登记的哈希是否还对得上
+  const validation = validateDraft(kind, payload);
   if (!validation.valid) {
     throw new McpToolError(
       '草稿的内容没通过校验，本次没有发布：'
-      + validation.issues.map(issue => `${issue.path} ${issue.message}`).join('；'),
+      + validation.issues.map(item => `${item.path} ${item.message}`).join('；'),
     );
   }
+  const contentHash = payloadHash(payload);
 
+  if (isCodeAsset(kind)) {
+    requireApproval(args, draft, contentHash);
+    return publishCodeAsset(draft, kind, payload as CodeAssetPayload, validation);
+  }
+  return publishStylePreset(draft, payload as StylePresetPayload, validation);
+}
+
+/** 审批闸门：token 必须在草稿上、必须原样对上、且草稿内容与登记的哈希没变过。 */
+function requireApproval(
+  args: Record<string, unknown>, draft: DraftRow, contentHash: string,
+): void {
+  const token = asString(args.approval_token ?? args.approvalToken).trim();
+  if (!token) {
+    throw new McpToolError(
+      '代码资产必须带 approval_token 才能发布，本次没有写入：先用 preview_canvas_asset_draft 送审，'
+      + `${REVIEW_NOTE}，批准后返回里会给出 approval_token。`,
+    );
+  }
+  if (!draft.approval_token || draft.approval_token !== token) {
+    throw new McpToolError(
+      `approval_token 与草稿「${draft.draft_id}」对不上，本次没有写入：`
+      + 'token 只能来自用户在审核面板上的批准，不能自己编。用 inspect_canvas_asset_review 查这份草稿的裁定结果。',
+    );
+  }
+  if (draft.content_hash !== contentHash) {
+    throw new McpToolError(
+      `草稿「${draft.draft_id}」的内容在批准之后被改过（content_hash 对不上），本次没有写入：`
+      + '重新 preview_canvas_asset_draft 送审，让用户看着改后的这一版再批一次。',
+    );
+  }
+}
+
+async function publishStylePreset(
+  draft: DraftRow, payload: StylePresetPayload, validation: AssetDraftValidation,
+): Promise<unknown> {
   const db = await getDb();
   const rows = await db.select<Array<{ max_version: number | null }>>(
     'SELECT MAX(version) AS max_version FROM canvas_style_presets WHERE id = ?',
@@ -315,11 +542,7 @@ export async function publishCanvasAsset(args: Record<string, unknown>): Promise
       ],
       expected_rows: 1,
     },
-    {
-      sql: 'UPDATE canvas_asset_drafts SET status = ?, validation_json = ?, updated_at = ? WHERE draft_id = ?',
-      params: ['published', JSON.stringify(validation), now, draftId],
-      expected_rows: 1,
-    },
+    draftPublishedStatement(draft.draft_id, validation, now),
   ]);
 
   // 发布收掉预览：库里已经有正式版本了，画布上不该继续挂着那条临时浮条
@@ -330,9 +553,106 @@ export async function publishCanvasAsset(args: Record<string, unknown>): Promise
     id: draft.asset_id,
     version,
     name: payload.name,
+    asset_kind: 'style_preset',
     status: 'published',
     note: '发布 ≠ 应用：画布不会自动换上它。要真的应用，重新调 inspect_canvas_presentation 拿最新 '
       + 'catalog_version，再用 present_outline 的 plan.canvas_style（整块画布）或 '
       + 'plan.issues[].style（单块区域）引用 {kind:\'style_preset\', id, version}。',
+  };
+}
+
+async function publishCodeAsset(
+  draft: DraftRow, kind: CanvasAssetKind, payload: CodeAssetPayload, validation: AssetDraftValidation,
+): Promise<unknown> {
+  const table = kind === 'component' ? 'canvas_components' : 'canvas_templates';
+  const db = await getDb();
+  const rows = await db.select<Array<{ version: number }>>(
+    `SELECT version FROM ${table} WHERE id = ?`, [draft.asset_id],
+  );
+  const existing = rows[0];
+  const version = existing ? Number(existing.version) + 1 : 1;
+  const now = Date.now();
+
+  const assetStatement = kind === 'component'
+    ? componentStatement(draft.asset_id, payload, Boolean(existing), version, now)
+    : templateStatement(draft.asset_id, payload, Boolean(existing), version, now);
+  await executeBatchAtomic([assetStatement.statement, draftPublishedStatement(draft.draft_id, validation, now)]);
+
+  return {
+    id: draft.asset_id,
+    version,
+    name: assetStatement.name,
+    asset_kind: kind,
+    status: 'published',
+    note: kind === 'component'
+      ? '发布 ≠ 应用：卡片上不会自动多出这个组件。要用它，重新调 inspect_canvas_presentation 拿最新 '
+        + 'catalog_version，再用 present_outline 在内容块里引用 {kind:\'component\', id, version}。'
+      : '发布 ≠ 应用：画布上不会自动长出这块布局。用户模板目前只能由用户自己在模板库面板插到画布上，'
+        + 'present_outline 的 template 仍只接受七个内置模板。',
+  };
+}
+
+function componentStatement(
+  id: string, payload: CodeAssetPayload, exists: boolean, version: number, now: number,
+) {
+  const parsed = parseComponent(payload.code);
+  if (!parsed.ok) throw new McpToolError(`组件代码解析失败，本次没有写入：${parsed.error}`);
+  const name = payload.name || parsed.manifest.name;
+  const fields = JSON.stringify(parsed.manifest.fields);
+  return {
+    name,
+    statement: exists
+      ? {
+          sql: `UPDATE canvas_components
+                SET name = ?, height = ?, fields_json = ?, body = ?, source = ?, version = ?
+                WHERE id = ?`,
+          params: [name, parsed.manifest.height, fields, parsed.body, payload.code, version, id],
+          expected_rows: 1,
+        }
+      : {
+          sql: `INSERT INTO canvas_components
+                  (id, name, height, fields_json, body, source, created_at, version, origin)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'user')`,
+          params: [id, name, parsed.manifest.height, fields, parsed.body, payload.code, now],
+          expected_rows: 1,
+        },
+  };
+}
+
+function templateStatement(
+  id: string, payload: CodeAssetPayload, exists: boolean, version: number, now: number,
+) {
+  let manifest;
+  try {
+    manifest = evaluateTemplate(payload.code).manifest;
+  } catch (error) {
+    throw new McpToolError(`模板代码求值失败，本次没有写入：${message(error)}`);
+  }
+  const name = payload.name || manifest.name;
+  return {
+    name,
+    statement: exists
+      ? {
+          sql: 'UPDATE canvas_templates SET name = ?, slot_model = ?, source = ?, version = ? WHERE id = ?',
+          params: [name, manifest.slotModel, payload.code, version, id],
+          expected_rows: 1,
+        }
+      : {
+          sql: `INSERT INTO canvas_templates (id, name, slot_model, source, created_at, version, origin)
+                VALUES (?, ?, ?, ?, ?, 1, 'user')`,
+          params: [id, name, manifest.slotModel, payload.code, now],
+          expected_rows: 1,
+        },
+  };
+}
+
+/** 发布后草稿收尾：置 published 并把 token 作废（一份批准只兑一次）。 */
+function draftPublishedStatement(draftId: string, validation: AssetDraftValidation, now: number) {
+  return {
+    sql: `UPDATE canvas_asset_drafts
+          SET status = ?, validation_json = ?, approval_token = NULL, updated_at = ?
+          WHERE draft_id = ?`,
+    params: ['published', JSON.stringify(validation), now, draftId],
+    expected_rows: 1,
   };
 }

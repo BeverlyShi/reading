@@ -18,6 +18,8 @@ const comp = (id: string, name: string, fieldCount = 0): CanvasComponent => ({
   fields: Array.from({ length: fieldCount }, (_, i) => ({ key: `k${i}`, label: `字段${i}`, default: '' })),
   body: '<div></div>',
   source: '',
+  version: 1,
+  origin: 'user',
   createdAt: 0,
 });
 

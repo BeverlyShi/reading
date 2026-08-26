@@ -193,6 +193,7 @@ describe('presentation state and card reconciliation', () => {
         if (sql.includes('FROM canvas_presentation_aspects')) return snapshot.aspects as T;
         if (sql.includes('FROM canvas_style_presets')) return [] as T;
         if (sql.includes('FROM canvas_components')) return [] as T;
+        if (sql.includes('FROM canvas_templates')) return [] as T;
         if (sql.includes('FROM canvas_regions')) return [] as T;
         if (sql.includes('FROM canvas_cards')) return snapshot.cards as T;
         throw new Error(`未覆盖 SQL：${sql}`);

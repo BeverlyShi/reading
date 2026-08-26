@@ -142,6 +142,7 @@ export function componentDescriptorFromManifest(
   id: string,
   manifest: PresentationComponentManifest | null | undefined,
   origin: ComponentDescriptor['origin'] = 'user',
+  version = 1,
 ): ComponentDescriptor | null {
   if (!manifest?.description
     || !manifest.acceptedMaterialKinds?.length
@@ -153,7 +154,7 @@ export function componentDescriptorFromManifest(
     || !manifest.fallbackRenderer) return null;
   return {
     id,
-    version: 1,
+    version: Number(version) || 1,
     name: manifest.name,
     origin,
     description: manifest.description,
@@ -171,9 +172,10 @@ export function componentDescriptorFromSource(
   id: string,
   source: string,
   origin: ComponentDescriptor['origin'] = 'user',
+  version = 1,
 ): ComponentDescriptor | null {
   const parsed = parsePresentationComponentSource(source);
-  return parsed.ok ? componentDescriptorFromManifest(id, parsed.manifest, origin) : null;
+  return parsed.ok ? componentDescriptorFromManifest(id, parsed.manifest, origin, version) : null;
 }
 
 function normalizeConstraints(value: unknown): ComponentDescriptor['constraints'] {

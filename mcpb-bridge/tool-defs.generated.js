@@ -1098,7 +1098,7 @@ export const TOOLS = [
   },
   {
     "name": "upsert_canvas_asset_draft",
-    "description": "新建或修改一份**画布资产草稿**。当前只开放样式预设（asset_kind='style_preset'）。\n\n资产的生命周期是四步：**草稿 → 预览 → 用户点头 → 发布**。本工具只做第一步，只写草稿表，画布上一个像素都不会变。\n\n**什么时候用**\n\n- 用户说「换个暖一点的配色」「字再大些」「这版太挤了」，而 inspect_canvas_presentation 返回的 `catalog.style_presets` 里没有合用的现成预设——那就自己造一个。\n- 用户看完预览要改：把上次返回的 `draft_id` 原样传回来，在同一份草稿上改，别每改一次就新建一份。\n\n**样式预设是什么**：一组画布 CSS 变量的覆盖值，**不含任何可执行代码**，改的是观感不是结构。键必须落在画布 token 白名单内——照着 `catalog.style_presets` 里现有预设用过的键名写，别自己发明变量名。值只能是颜色 / 字号 / 字体族 / 行高 / 间距 / 圆角 / 阴影这类纯 CSS 值，不能出现 `;`、`{}`、`@` 或 `url(`。白名单外的键与不安全的值会在 `validation.issues` 里逐条列出，且不会被采纳。\n\n**参数怎么传**\n\n- `asset_kind`：当前只接受 `'style_preset'`。`'template'` / `'component'` 这类代码资产的创作要等 V2.2 开放，现在传会直接报错。\n- `draft_id`：改一份已有草稿时传（上一次调用返回的那个）；不传就是新建。\n- `asset_id`：想给**已有预设**发一个新版本时传它的 id（版本号在发布时自动递增）；不传就是造一个全新预设。\n- `payload.name`：预设名，非空，用户在对话里就靠它认这份预设。\n- `payload.description`：一句话说清风格意图与适用场合——将来选不选它，靠的就是这句。\n- `payload.tokens`：变量覆盖表，键是 `--canvas-*` 变量名，值是 CSS 值。\n\n**返回**：`draft_id` / `asset_kind` / `asset_id` / `status` / `content_hash` / `validation`。`status='validated'` = 结构校验通过，可以去预览或发布；`status='draft'` = 有问题，看 `validation.issues` 改完用同一个 `draft_id` 再调一次。\n\n**和别的工具怎么衔接**：inspect_canvas_presentation 看现有预设 → 本工具写草稿 → preview_canvas_asset_draft 让用户看一眼 → 用户点头 → publish_canvas_asset。",
+    "description": "新建或修改一份**画布资产草稿**：样式预设（`style_preset`）、布局模板（`template`）或卡片组件（`component`）。\n\n资产的生命周期是四步：**草稿 → 预览 → 用户点头 → 发布**。本工具只做第一步，只写草稿表，画布上一个像素都不会变。\n\n**什么时候用**\n\n- 用户说「换个暖一点的配色」「字再大些」「这版太挤了」，而 inspect_canvas_presentation 返回的 `catalog.style_presets` 里没有合用的现成预设——那就自己造一个。\n- 用户要一种现有组件表达不了的呈现（比如一张对比条形图），`catalog.components` 里没有对得上的，就写一个新组件。\n- 用户看完预览要改：把上次返回的 `draft_id` 原样传回来，在同一份草稿上改，别每改一次就新建一份。**改一次内容，之前拿到的 approval_token 就作废**，代码资产要重新送审。\n\n**两类资产，两种 payload**\n\n- `asset_kind='style_preset'` → `payload = { name, description, tokens }`。样式预设是一组画布 CSS 变量的覆盖值，**不含任何可执行代码**，改的是观感不是结构。键必须落在画布 token 白名单内——照着 `catalog.style_presets` 里现有预设用过的键名写，别自己发明变量名。值只能是颜色 / 字号 / 字体族 / 行高 / 间距 / 圆角 / 阴影这类纯 CSS 值，不能出现 `;`、`{}`、`@` 或 `url(`。\n- `asset_kind='template'` / `'component'` → `payload = { name?, code }`，`code` 是**整段资产源码**。组件是「`<!--@component {...} -->` 说明书头 + 自包含 HTML/CSS/JS」一整个字符串；模板是求值得出 `({ name, slotModel, layout, skin })` 的模板源码。`name` 不传就取源码里声明的那个。\n\n**代码资产的红线**（违反即校验不过，`validation.issues` 里 `kind='security'`）：沙箱**禁网**——不许出现 `import()` / `importScripts`，不许引用任何 `http(s)://` 或 `//` 开头的远程地址。图片、字体一律内联成 `data:` URI，依赖直接写进代码里。\n\n**返回**：`draft_id` / `asset_kind` / `asset_id` / `status` / `content_hash` / `validation`。`status='validated'` = 校验通过，去预览；`status='draft'` = 有问题，看 `validation.issues`（每条含 `kind`：`schema` 结构不全 / `security` 触了沙箱红线 / `runtime` 代码跑不起来）改完用同一个 `draft_id` 再调一次。\n\n**和别的工具怎么衔接**：样式预设 → 本工具 → preview（画布上临时套用）→ 用户在对话里点头 → publish。代码资产 → 本工具 → preview（试渲染并送审）→ 用户在 App 审核面板裁定 → inspect_canvas_asset_review 拿 approval_token → publish 带上它。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1109,40 +1109,40 @@ export const TOOLS = [
             "template",
             "component"
           ],
-          "description": "资产种类，必填；当前只接受 'style_preset'，另两种是 V2.2 才开放的代码资产"
+          "description": "资产种类，必填；决定 payload 的形状（预设是 tokens，代码资产是 code）"
         },
         "draft_id": {
           "type": "string",
-          "description": "要修改的草稿 id，可选；原样抄自本工具上一次的返回，不传就是新建一份草稿"
+          "description": "要修改的草稿 id，可选；原样抄自本工具上一次的返回，不传就是新建一份草稿。换种类必须新建"
         },
         "asset_id": {
           "type": "string",
-          "description": "要更新的已有资产 id，可选；抄自 inspect_canvas_presentation 里那条预设的 id，发布时会在它的最大版本号上 +1。不传 = 造一个全新预设"
+          "description": "要更新的已有资产 id，可选；抄自 inspect_canvas_presentation 里那条资产的 id，发布时版本号自动 +1。不传 = 造一个全新资产"
         },
         "payload": {
           "type": "object",
-          "description": "样式预设的内容",
+          "description": "资产内容：style_preset 传 name/description/tokens；template / component 传 code（可带 name）",
           "properties": {
             "name": {
               "type": "string",
-              "description": "预设名，非空"
+              "description": "资产名；样式预设必填，代码资产不传就取源码里声明的名字"
             },
             "description": {
               "type": "string",
-              "description": "一句话说清这个风格的意图与适用场合"
+              "description": "样式预设用：一句话说清这个风格的意图与适用场合"
             },
             "tokens": {
               "type": "object",
-              "description": "画布变量覆盖表：键是 `--canvas-*` 变量名（必须在白名单内），值是纯 CSS 值；白名单外的键与不安全的值会被列进 validation.issues 且不采纳",
+              "description": "样式预设用：画布变量覆盖表，键是 `--canvas-*` 变量名（必须在白名单内），值是纯 CSS 值；白名单外的键与不安全的值会被列进 validation.issues 且不采纳",
               "additionalProperties": {
                 "type": "string"
               }
+            },
+            "code": {
+              "type": "string",
+              "description": "代码资产用：整段资产源码。组件 = 说明书头 + 自包含 HTML/CSS/JS；模板 = 求值得出 ({ name, slotModel, layout, skin }) 的源码。禁动态 import、禁任何远程地址"
             }
-          },
-          "required": [
-            "name",
-            "tokens"
-          ]
+          }
         }
       },
       "required": [
@@ -1153,7 +1153,7 @@ export const TOOLS = [
   },
   {
     "name": "preview_canvas_asset_draft",
-    "description": "把一份样式预设草稿**临时**套到用户正开着的画布上，让他先看一眼。\n\n**不落库、可退出**：画布上会浮出一条「样式预览：<预设名>」，用户点「退出预览」就恢复原样；再预览一份别的、或者发布一份预设，也会顶掉当前这次预览。库里的画布样式一个字都不动。\n\n样式预设**没有审批面板**：它只是一组 CSS 变量值，不含可执行代码，用户在对话里说「就它了」就可以 publish_canvas_asset。但别替用户做这个决定，也别跳过预览直接发布——预设改的是整块画布的观感，值得先看一眼再定。\n\n本工具会把草稿重新校验一遍：有问题就把 `status` 打回 `'draft'` 并在 `validation.issues` 里列明，此时不会套到画布上，改完草稿再来。\n\n用户此刻没开着画布视图不算失败：预览状态已经记下，返回里会说明「打开画布即可见」。\n\n**返回**：`draft_id` / `status`（`'previewed'` = 已套上）/ `validation` / `preview_applied`（有没有当场套到正在看的那块画布上）/ `note`。",
+    "description": "让用户看一眼草稿。两类资产走两条路，都会先把草稿重新校验一遍——有问题就把 `status` 打回 `'draft'` 并在 `validation.issues` 里列明，此时既不套画布也不送审，改完草稿再来。\n\n**样式预设**：**临时**套到用户正开着的画布上。不落库、可退出——画布上会浮出一条「样式预览：<预设名>」，用户点「退出预览」就恢复原样；再预览一份别的、或者发布一份预设，也会顶掉当前这次预览。用户此刻没开着画布视图不算失败，返回里会说明「打开画布即可见」。样式预设没有审批面板，用户在对话里说「就它了」就可以 publish_canvas_asset——但别替他做这个决定，也别跳过预览直接发布。\n\n**代码资产（template / component）**：先做一次**试渲染冒烟**（组件拼一次沙箱文档，模板按自带样例槽位跑一遍 layout + skin），跑得通才把草稿置 `'needs_user_review'` 并**提交 App 的资产审核面板**。代码要在用户机器上真执行，这一关只能由人裁定：用户在面板里预览、切测试数据、按「批准 / 要求修改 / 放弃」。别催、别替他决定，用 inspect_canvas_asset_review 查裁定结果，批准了才拿得到 `approval_token`。\n\n**返回**：`draft_id` / `asset_kind` / `status` / `validation`；样式预设另有 `preview_applied`（有没有当场套到正在看的那块画布上）与 `note`，代码资产另有 `message`。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1169,13 +1169,17 @@ export const TOOLS = [
   },
   {
     "name": "publish_canvas_asset",
-    "description": "把一份已经校验（或已经预览过）的样式预设草稿正式发布成用户资产库里的一个版本。**会真实写入用户的数据**。\n\n样式预设**不需要审批 token**——但前提是**用户在对话里明确同意了这一份**。用户没点头就别调这件工具，也不要拿「他刚才说想换风格」当授权。\n\n**版本规则**：同一个资产 id 每发布一次就多一个版本（第一次是 1，之后逐次 +1）。旧版本不可变、原样留着：画布上已经引用旧版本的地方不会因为这次发布而变样。\n\n**发布 ≠ 应用**：发布只是把预设放进资产库，画布不会自动换上它。要真的应用，发布后重新调 inspect_canvas_presentation 拿到新的 `catalog_version` 和这条预设的 `{id, version}`，再用 present_outline 在 `plan.canvas_style`（整块画布）或 `plan.issues[].style`（单块区域）里显式引用——那一步才会写画布。\n\n草稿状态不是 `validated` / `previewed` 时会直接报错（没校验过的东西不发布）；`asset_kind` 不是 `'style_preset'` 同样报错，代码资产的发布要等 V2.2。\n\n**返回**：`id` / `version` / `name` / `status` / `note`。",
+    "description": "把一份已经校验、并且用户已经点头的草稿正式发布进资产库。**会真实写入用户的数据**。\n\n**谁来点这个头**\n\n- **样式预设**：不需要 `approval_token`，但前提是**用户在对话里明确同意了这一份**。他没点头就别调这件工具，也不要拿「他刚才说想换风格」当授权。\n- **代码资产（template / component）**：必须带 `approval_token`——用户在 App 资产审核面板上批准这一版时生成的凭证。token 缺失、对不上、或草稿在批准之后又被改过（`content_hash` 变了），一律拒绝且零写入。token 不能自己编，只能从 inspect_canvas_asset_review 拿。\n\n**版本规则**：同一个资产 id 每发布一次版本号 +1（第一次是 1）。样式预设每个版本单独留一行，永不可变；代码资产是把库里那一行更新成新版本——画布上已经插入的组件方块与模板区域存的是插入那一刻的源码快照，不会因为这次发布而变样。\n\n**发布 ≠ 应用**：发布只是把资产放进库里，画布不会自动用上它。要真的应用，发布后重新调 inspect_canvas_presentation 拿到新的 `catalog_version` 和这条资产的 `{id, version}`，再用 present_outline 显式引用：样式预设走 `plan.canvas_style` / `plan.issues[].style`，组件走内容块的 `component`。**用户模板目前不能由 present_outline 选用**，只能由用户自己在模板库面板插到画布上。\n\n草稿状态不对（没校验过、或代码资产还没送审）会直接报错，本次零写入。发布前还会把草稿内容重验一遍，坏内容进不了资产库。\n\n**返回**：`id` / `version` / `name` / `asset_kind` / `status` / `note`。",
     "inputSchema": {
       "type": "object",
       "properties": {
         "draft_id": {
           "type": "string",
           "description": "草稿 id，必填；原样抄自 upsert_canvas_asset_draft 的返回"
+        },
+        "approval_token": {
+          "type": "string",
+          "description": "审批凭证；template / component 必填，样式预设不需要。原样抄自 inspect_canvas_asset_review 里用户批准这份草稿后给出的 token，不能自己构造"
         }
       },
       "required": [

@@ -311,6 +311,40 @@ export function stylePresetDescriptorFromRow(row: StylePresetRow): StylePresetDe
   };
 }
 
+export interface UserTemplateRow {
+  id: string;
+  name: string;
+  version: number;
+  origin: string;
+}
+
+/**
+ * canvas_templates 的一行 → Catalog 描述符。
+ *
+ * 模板源码里只有 `name / slotModel / params / region / initialSlots` 这些**渲染**用的声明，
+ * 没有一个字段说得清「什么时候该选它」——那些得求值整段代码才拿得到，而且求值本身就是
+ * 在跑用户代码，无头侧不做。所以描述符一律给保守缺省：intents / use_when / avoid_when 全空、
+ * 不声明任何槽位数据要求、fallback 回内置通用布局。用户模板因此只会在被明确点名时用到，
+ * 不参与 AI 的自动挑选。补齐选择依据要等模板 Manifest 格式落地（V2.2 后续打磨）。
+ */
+export function userTemplateDescriptorFromRow(row: UserTemplateRow): TemplateDescriptor {
+  const name = row.name?.trim() || row.id;
+  return {
+    id: row.id,
+    version: Number(row.version) || 1,
+    name,
+    origin: row.origin === 'builtin' ? 'builtin' : 'user',
+    description: name,
+    intents: [],
+    use_when: [],
+    avoid_when: [],
+    constraints: {},
+    params_schema: emptyObjectSchema,
+    slot_data_schema: emptyObjectSchema,
+    fallback_template_id: 'general',
+  };
+}
+
 function cloneCatalogData<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
@@ -352,8 +386,9 @@ export function buildPresentationCatalog(
   components: ComponentDescriptor[] = [],
   excludedComponents: ExcludedComponentNote[] = [],
   stylePresets: StylePresetDescriptor[] = [],
+  userTemplates: TemplateDescriptor[] = [],
 ): PresentationCatalog {
-  const templates = cloneCatalogData(BUILTIN_TEMPLATE_DESCRIPTORS);
+  const templates = cloneCatalogData([...BUILTIN_TEMPLATE_DESCRIPTORS, ...userTemplates]);
   const normalizedComponents = cloneCatalogData(components);
   const normalizedStylePresets = cloneCatalogData(stylePresets);
   const cardCapabilities = cloneCatalogData(BUILTIN_CARD_CONTENT_CAPABILITIES);

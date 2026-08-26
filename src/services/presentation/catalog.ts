@@ -5,13 +5,16 @@ import {
   COMPONENT_EXCLUDED_REASON,
   componentDescriptorFromManifest,
   stylePresetDescriptorFromRow,
+  userTemplateDescriptorFromRow,
   type ComponentDescriptor,
   type ExcludedComponentNote,
   type PresentationCatalog,
   type StylePresetDescriptor,
   type StylePresetRow,
+  type TemplateDescriptor,
 } from '@reading/core/presentation';
 import { listComponents, type CanvasComponent } from '@/services/canvas/componentLibrary';
+import { listTemplates, type CanvasTemplate } from '@/services/canvas/templateLibrary';
 import { getDb } from '@/services/db';
 import { isTauri } from '@/services/env';
 import {
@@ -34,7 +37,19 @@ export function getBuiltinTemplateRuntime(id: string): OutlineTemplateSpec | nul
  * 只有自然语言选择规则、数据 Schema、正例和降级方案都齐全才进 Catalog。
  */
 export function toComponentDescriptor(component: CanvasComponent): ComponentDescriptor | null {
-  return componentDescriptorFromManifest(component.id, component.manifest);
+  return componentDescriptorFromManifest(
+    component.id, component.manifest, component.origin, component.version,
+  );
+}
+
+/** 用户模板的选择依据（intents / use_when）暂时给不出，描述符一律保守缺省，见 core 侧注释。 */
+export function toUserTemplateDescriptor(template: CanvasTemplate): TemplateDescriptor {
+  return userTemplateDescriptorFromRow({
+    id: template.id,
+    name: template.name,
+    version: template.version,
+    origin: template.origin,
+  });
 }
 
 /** AI 要精确到版本地引用，所以每个已发布版本都单独列一条，不只列最新版。 */
@@ -51,6 +66,7 @@ export async function listPublishedStylePresets(): Promise<StylePresetDescriptor
 export function buildCanvasPresentationCatalog(
   components: CanvasComponent[],
   stylePresets: StylePresetDescriptor[] = [],
+  templates: CanvasTemplate[] = [],
 ): PresentationCatalog {
   const descriptors: ComponentDescriptor[] = [];
   const excluded: ExcludedComponentNote[] = [];
@@ -64,15 +80,18 @@ export function buildCanvasPresentationCatalog(
       });
     }
   }
-  return buildPresentationCatalog(descriptors, excluded, stylePresets);
+  return buildPresentationCatalog(
+    descriptors, excluded, stylePresets, templates.map(toUserTemplateDescriptor),
+  );
 }
 
 export async function readCanvasPresentationCatalog(): Promise<PresentationCatalog> {
-  const [components, stylePresets] = await Promise.all([
+  const [components, stylePresets, templates] = await Promise.all([
     listComponents(),
     listPublishedStylePresets(),
+    listTemplates(),
   ]);
-  return buildCanvasPresentationCatalog(components, stylePresets);
+  return buildCanvasPresentationCatalog(components, stylePresets, templates);
 }
 
 /** 测试/启动自检用：Catalog 给 AI 的每个内置 id 都必须有真实运行时资产。 */

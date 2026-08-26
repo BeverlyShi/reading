@@ -6,7 +6,7 @@ import { count, makeMigratedDb, type TestDb } from '../../testing/db.js';
 describe('presentation migration v91', () => {
   it('迁移头推进到 v91 并创建三张元数据表', async () => {
     const db = await makeMigratedDb();
-    expect(latestSchemaVersion()).toBe(95);
+    expect(latestSchemaVersion()).toBe(96);
 
     const tables = await db.select<Array<{ name: string }>>(
       `SELECT name FROM sqlite_master
@@ -245,7 +245,7 @@ describe('presentation migration v93–v95', () => {
 
     await migrate(db);
 
-    expect(latestSchemaVersion()).toBe(95);
+    expect(latestSchemaVersion()).toBe(96);
     expect(await db.select(
       `SELECT locked, last_ai_hash, last_ai_value_json, updated_at
        FROM canvas_presentation_aspects WHERE entity_id = 'card-1'`,
@@ -258,6 +258,49 @@ describe('presentation migration v93–v95', () => {
     expect(await db.select(
       "SELECT canvas_style_json FROM canvas_presentations WHERE topic_id = 't1'",
     )).toEqual([{ canvas_style_json: '{"kind":"style_preset","id":"warm","version":1}' }]);
+    db.close();
+  });
+});
+
+describe('presentation migration v96', () => {
+  it('组件表与模板表加出 version / origin，存量行吃 DEFAULT', async () => {
+    const db = await makeMigratedDb();
+    // 造两条 v96 之前就在库里的资产（不写新列）
+    await db.execute(
+      `INSERT INTO canvas_components (id, name, height, fields_json, body, source, created_at)
+       VALUES ('comp-old', '老组件', 200, '[]', '<div></div>', '<!--@component-->', 0)`,
+    );
+    await db.execute(
+      `INSERT INTO canvas_templates (id, name, slot_model, source, created_at)
+       VALUES ('tpl-old', '老模板', 'list', '({})', 0)`,
+    );
+
+    expect(await db.select('SELECT version, origin FROM canvas_components'))
+      .toEqual([{ version: 1, origin: 'user' }]);
+    expect(await db.select('SELECT version, origin FROM canvas_templates'))
+      .toEqual([{ version: 1, origin: 'user' }]);
+
+    // 发布新版本 = 原地 +1，不新增行（主键仍是 id）
+    await db.execute("UPDATE canvas_components SET version = version + 1 WHERE id = 'comp-old'");
+    expect(await count(db, 'SELECT COUNT(*) AS n FROM canvas_components')).toBe(1);
+    expect(await db.select("SELECT version FROM canvas_components WHERE id = 'comp-old'"))
+      .toEqual([{ version: 2 }]);
+    db.close();
+  });
+
+  it('版本被拨回后重放这批 ADD COLUMN：列已存在视为幂等，数据原样', async () => {
+    const db = await makeMigratedDb();
+    await db.execute(
+      `INSERT INTO canvas_templates (id, name, slot_model, source, created_at, version)
+       VALUES ('tpl-1', '模板', 'grid', '({})', 5, 3)`,
+    );
+    await db.execute('UPDATE schema_version SET version = 95');
+
+    await migrate(db);
+
+    expect(latestSchemaVersion()).toBe(96);
+    expect(await db.select("SELECT version, origin FROM canvas_templates WHERE id = 'tpl-1'"))
+      .toEqual([{ version: 3, origin: 'user' }]);
     db.close();
   });
 });

@@ -5,6 +5,7 @@ import {
   PRESENTATION_CATALOG_VERSION,
   buildPresentationCatalog,
   stylePresetDescriptorFromRow,
+  userTemplateDescriptorFromRow,
 } from '../catalog.js';
 import type { ComponentDescriptor, StylePresetDescriptor } from '../types.js';
 
@@ -45,6 +46,26 @@ describe('presentation catalog', () => {
         expect(ids.has(template.fallback_template_id as string)).toBe(true);
       }
     }
+  });
+
+  it('用户模板排在七个内置之后，版本与来源从库里那两列读', () => {
+    const descriptor = userTemplateDescriptorFromRow({
+      id: 'tpl-1', name: '  我的双栏  ', version: 3, origin: 'user',
+    });
+    // 模板源码里没有「什么时候该选它」的声明，描述符只能保守缺省（见 catalog.ts 注释）
+    expect(descriptor).toMatchObject({
+      id: 'tpl-1', version: 3, name: '我的双栏', origin: 'user', description: '我的双栏',
+      intents: [], use_when: [], avoid_when: [], constraints: {}, fallback_template_id: 'general',
+    });
+
+    const catalog = buildPresentationCatalog([], [], [], [descriptor]);
+    expect(catalog.templates).toHaveLength(8);
+    expect(catalog.templates[7]).toEqual(descriptor);
+    expect(catalog.catalog_version).not.toBe(PRESENTATION_CATALOG_VERSION);
+    // 版本换一个就是另一份 Catalog
+    expect(buildPresentationCatalog([], [], [], [
+      userTemplateDescriptorFromRow({ id: 'tpl-1', name: '我的双栏', version: 4, origin: 'user' }),
+    ]).catalog_version).not.toBe(catalog.catalog_version);
   });
 
   it('构建器输出可供无头 MCP 直接读取的完整 Catalog', () => {

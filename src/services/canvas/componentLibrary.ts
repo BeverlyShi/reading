@@ -27,12 +27,16 @@ export interface CanvasComponent {
   body: string;
   /** 用户粘贴的原文（含说明书头），改组件时原样回填 */
   source: string;
+  /** 发布次数：同 id 每发布一版 +1（v96）。旧版本由已插入方块的快照持有，库里不留行。 */
+  version: number;
+  origin: 'builtin' | 'user';
   createdAt: number;
 }
 
 interface ComponentRow {
   id: string; name: string; height: number;
   fields_json: string; body: string; source: string; created_at: number;
+  version: number; origin: string;
 }
 
 const toComponent = (r: ComponentRow): CanvasComponent => ({
@@ -44,6 +48,8 @@ const toComponent = (r: ComponentRow): CanvasComponent => ({
   manifest: parseStoredManifest(r.source),
   body: r.body,
   source: r.source,
+  version: Number(r.version) || 1,
+  origin: r.origin === 'builtin' ? 'builtin' : 'user',
   createdAt: r.created_at,
 });
 
@@ -87,14 +93,17 @@ export async function addComponent(source: string): Promise<CanvasComponent> {
     manifest: parsed.manifest,
     body: parsed.body,
     source,
+    version: 1,
+    origin: 'user',
     createdAt: Date.now(),
   };
   if (!isTauri()) return comp;
   const db = await getDb();
   await execWithRetry(
     db,
-    `INSERT INTO canvas_components (id, name, height, fields_json, body, source, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO canvas_components
+       (id, name, height, fields_json, body, source, created_at, version, origin)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'user')`,
     [comp.id, comp.name, comp.height, JSON.stringify(comp.fields), comp.body, comp.source, comp.createdAt],
   );
   return comp;
