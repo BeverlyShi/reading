@@ -7,6 +7,10 @@
  *
  * 谁消费：画布容器与卡片/区域节点把它写成内联 CSS 变量（宿主 DOM 那层走级联），
  * 皮肤 iframe 与组件 iframe 在拼 srcdoc 时把它合并进 `:root{}`（沙箱继承不到宿主的级联）。
+ *
+ * 另有一层**预览覆盖**（批 4）：AI 造出一份样式预设草稿后先在画布上临时套一下，不落库，
+ * 用户点「退出预览」或发布 / 换一次预览即消失。它压在画布级之上、区域级之下——预览的是
+ * 一份画布级预设，不该把用户特意给某块区域设的覆盖也顶掉。
  */
 import { create } from 'zustand';
 import { resolveCanvasStyleTokensForProject } from '@/services/presentation/styleResolver';
@@ -14,31 +18,47 @@ import { scopeKey, type CanvasScope } from '@/services/canvasService';
 
 const NO_TOKENS: Record<string, string> = {};
 
+/** 此刻正在预览的那份草稿：名字给浮条显示，token 只活在内存里 */
+export interface CanvasStylePreview {
+  name: string;
+  tokens: Record<string, string>;
+}
+
 interface CanvasStyleStore {
   /** 画布级覆盖 */
   canvas: Record<string, string>;
   /** 区域 id → 该区域的覆盖 */
   regions: Map<string, Record<string, string>>;
+  /** 临时预览覆盖（不落库）；null = 没在预览 */
+  preview: CanvasStylePreview | null;
   /** 当前这份解析结果属于哪个范围；null = 还没解析过 */
   loadedScopeKey: string | null;
   /** 内容签名：画布层用它判断要不要重建节点对象 */
   signature: string;
   loadStyles: (scope: CanvasScope) => Promise<void>;
+  /** 套上一次预览：新的顶掉旧的 */
+  setPreview: (name: string, tokens: Record<string, string>) => void;
+  clearPreview: () => void;
   reset: () => void;
 }
 
 /** 同 canvasRegionStore：只有最后一次发起的解析能写回结果 */
 let loadSeq = 0;
 
-function signatureOf(canvas: Record<string, string>, regions: Map<string, Record<string, string>>): string {
-  const parts = [JSON.stringify(canvas)];
+function signatureOf(
+  canvas: Record<string, string>,
+  regions: Map<string, Record<string, string>>,
+  preview: CanvasStylePreview | null,
+): string {
+  const parts = [JSON.stringify(canvas), `preview:${JSON.stringify(preview)}`];
   [...regions.keys()].sort().forEach(id => parts.push(`${id}:${JSON.stringify(regions.get(id))}`));
   return parts.join('|');
 }
 
-export const useCanvasStyleStore = create<CanvasStyleStore>(set => ({
+export const useCanvasStyleStore = create<CanvasStyleStore>((set, get) => ({
   canvas: NO_TOKENS,
   regions: new Map(),
+  preview: null,
   loadedScopeKey: null,
   signature: '',
 
@@ -52,19 +72,32 @@ export const useCanvasStyleStore = create<CanvasStyleStore>(set => ({
     if (seq !== loadSeq) return;
     const canvas = resolved?.canvas ?? NO_TOKENS;
     const regions = resolved?.regions ?? new Map<string, Record<string, string>>();
-    set({ canvas, regions, loadedScopeKey: key, signature: signatureOf(canvas, regions) });
+    const { preview } = get();
+    set({ canvas, regions, loadedScopeKey: key, signature: signatureOf(canvas, regions, preview) });
+  },
+
+  setPreview: (name, tokens) => {
+    const preview: CanvasStylePreview = { name, tokens };
+    const { canvas, regions } = get();
+    set({ preview, signature: signatureOf(canvas, regions, preview) });
+  },
+
+  clearPreview: () => {
+    if (!get().preview) return;
+    const { canvas, regions } = get();
+    set({ preview: null, signature: signatureOf(canvas, regions, null) });
   },
 
   reset: () => {
     loadSeq += 1;
-    set({ canvas: NO_TOKENS, regions: new Map(), loadedScopeKey: null, signature: '' });
+    set({ canvas: NO_TOKENS, regions: new Map(), preview: null, loadedScopeKey: null, signature: '' });
   },
 }));
 
-/** 某块区域此刻的合并覆盖：画布级打底，区域级压在上面。 */
+/** 某块区域此刻的合并覆盖：画布级打底，预览压在中间，区域级最后落笔。 */
 export function canvasStyleTokensFor(regionId?: string | null): Record<string, string> {
-  const { canvas, regions } = useCanvasStyleStore.getState();
+  const { canvas, regions, preview } = useCanvasStyleStore.getState();
   const region = regionId ? regions.get(regionId) : undefined;
-  if (!region) return canvas;
-  return { ...canvas, ...region };
+  if (!region && !preview) return canvas;
+  return { ...canvas, ...preview?.tokens, ...region };
 }

@@ -64,6 +64,7 @@ import { CanvasErrorBoundary } from './CanvasErrorBoundary';
 import { OrphanCardDialog } from './OrphanCardDialog';
 import { CanvasZoomPill } from './CanvasZoomPill';
 import { SelectionActionBar } from './SelectionActionBar';
+import { StylePreviewBar } from './StylePreviewBar';
 import { ComponentLibraryEntry } from './ComponentLibraryPanel';
 import { TemplateLibraryEntry, TemplateLibraryPanel } from './TemplateLibraryPanel';
 import { useReadingPanelCompensation } from './hooks/useReadingPanelCompensation';
@@ -218,6 +219,23 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   const canvasStyleTokens = useCanvasStyleStore(s => s.canvas);
   const regionStyleTokens = useCanvasStyleStore(s => s.regions);
   const styleSignature = useCanvasStyleStore(s => s.signature);
+  const stylePreview = useCanvasStyleStore(s => s.preview);
+
+  // 容器上的内联变量 = 画布级预设 ⊕ 预览覆盖（批 4）。区域级那层写在各自节点上，
+  // 靠 DOM 级联天然压过这里——预览不该顶掉用户特意给某块区域设的覆盖。
+  const containerStyleTokens = useMemo(
+    () => ({ ...canvasStyleTokens, ...stylePreview?.tokens }),
+    [canvasStyleTokens, stylePreview],
+  );
+
+  // 退出预览：清掉内存里的覆盖，皮肤 iframe 得重拼一次 srcdoc 才跟着恢复
+  const handleExitStylePreview = useCallback(() => {
+    useCanvasStyleStore.getState().clearPreview();
+    const regionStore = useCanvasRegionStore.getState();
+    if (regionStore.loadedScopeKey !== scopeKey(scope)) return;
+    void Promise.all(regionStore.regions.map(region => regionStore.rerender(region.id)))
+      .catch(() => undefined);
+  }, [scope]);
 
   const handlePresentationLockChange = useCallback(async (
     entityType: PresentationLockEntityType,
@@ -1001,7 +1019,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
     <div
       ref={bindWrapperRef}
       className="relative w-full h-full"
-      style={canvasStyleTokens as CSSProperties}
+      style={containerStyleTokens as CSSProperties}
       onDoubleClickCapture={handleDoubleClickCapture}
     >
       <CanvasErrorBoundary label="inner">
@@ -1059,6 +1077,11 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         <ComponentLibraryEntry />
         <TemplateLibraryEntry scope={scope} getInsertPoint={getInsertPoint} />
       </div>
+
+      {/* 顶部中间：AI 正在预览一份样式预设草稿（不落库，随时退得出去） */}
+      {stylePreview && (
+        <StylePreviewBar name={stylePreview.name} onExit={handleExitStylePreview} />
+      )}
 
       {/* 框选出来的一批：底部中间浮条（删除不弹二次确认，Ctrl/⌘+Z 撤销兜底） */}
       <SelectionActionBar

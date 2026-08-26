@@ -23,6 +23,7 @@ describe('MCP 工具定义', () => {
     expect(MCP_TOOLS).toEqual([
       'browse_library', 'search_library', 'read_source_context', 'read_excerpts', 'import_article',
       'read_outline', 'revise_outline', 'inspect_canvas_presentation', 'present_outline',
+      'upsert_canvas_asset_draft', 'preview_canvas_asset_draft', 'publish_canvas_asset',
     ]);
     expect(READONLY_MCP_TOOLS).toEqual([
       'browse_library', 'search_library', 'read_source_context', 'read_excerpts', 'read_outline',
@@ -31,9 +32,21 @@ describe('MCP 工具定义', () => {
   });
 
   it('三件写入工具在描述里点明会写数据，否则模型会当成只读工具随手调', () => {
-    for (const name of ['import_article', 'revise_outline', 'present_outline']) {
+    for (const name of ['import_article', 'revise_outline', 'present_outline', 'publish_canvas_asset']) {
       expect(TOOLS.find(tool => tool.name === name)!.description).toMatch(/写入/);
     }
+  });
+
+  it('资产创作三件套写清生命周期与 V2.1 的边界', () => {
+    const byName = (name: string) => TOOLS.find(tool => tool.name === name)!;
+    // 只开放样式预设，代码资产要等 V2.2——不写明模型会拿 template/component 硬试
+    expect(byName('upsert_canvas_asset_draft').description).toContain('V2.2');
+    expect(byName('upsert_canvas_asset_draft').inputSchema.properties.asset_kind.enum)
+      .toEqual(['style_preset', 'template', 'component']);
+    // 预览不落库、可退出；发布不等于应用，要回到 present_outline 才生效
+    expect(byName('preview_canvas_asset_draft').description).toContain('不落库');
+    expect(byName('publish_canvas_asset').description).toContain('发布 ≠ 应用');
+    expect(byName('publish_canvas_asset').description).toContain('present_outline');
   });
 
   it('present_outline 直接复用共同契约的完整递归 Schema', () => {

@@ -174,8 +174,8 @@ export const useCanvasRegionStore = create<CanvasRegionStore>((set, get) => ({
         params: region.params,
         regionInput: { rows: region.rows, cols: region.cols },
         cardTitles,
-        // 三层合并：主题 token（宿主 DOM 现读）→ 画布级预设 → 本区域的预设。皮肤是独立文档，
-        // 继承不到宿主那两层内联变量，只能在这里合好了送进去。
+        // 逐层合并：主题 token（宿主 DOM 现读）→ 画布级预设 → 预览覆盖 → 本区域的预设。
+        // 皮肤是独立文档，继承不到宿主那几层内联变量，只能在这里合好了送进去。
         tokens: { ...tokensProvider(), ...canvasStyleTokensFor(id) },
       });
       if (renderSeq.get(id) !== seq) return;

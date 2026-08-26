@@ -60,7 +60,7 @@ function CompBlockView({ node, extension, updateAttributes, deleteNode }: NodeVi
   // token 同理：沙箱继承不到应用的 :root，得把宿主此刻的取值送进去；序列化成 key 一并进依赖，
   // 主题一换值就变，srcdoc 跟着重建（画布资产 V2.1 · 批 1）。样式预设的覆盖是写在画布容器 /
   // 卡片节点上的内联变量（批 3），所以真正要送进去的是**从自己这个元素上读到的**计算值——
-  // 那已经是「主题 ⊕ 画布预设 ⊕ 区域预设」合并之后的结果；这里的 key 只作重建信号。
+  // 那已经是「主题 ⊕ 画布预设 ⊕ 预览覆盖 ⊕ 区域预设」合并之后的结果；这里的 key 只作重建信号。
   const tokenKey = JSON.stringify(readCanvasTokens());
   const styleSignature = useCanvasStyleStore(s => s.signature);
 

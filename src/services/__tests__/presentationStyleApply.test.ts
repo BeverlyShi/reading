@@ -252,6 +252,40 @@ describe('present_outline 的样式应用链路', () => {
     expect((await aspectRow('canvas', topic.topicId)).locked).toBe(1);
   });
 
+  it('样式的 locked 冲突同样不吃 preauthorized_overwrites：只能逐条裁定', async () => {
+    const topic = await createTopic('style-lock-preauth');
+    const first = topic.make('style-preauth-1', null);
+    first.plan.canvas_style = { ...WARM };
+    expect((await applyOutlinePresentation(first)).status).toBe('applied');
+
+    const db = await getDb();
+    await db.execute(
+      `UPDATE canvas_presentation_aspects SET locked = 1
+       WHERE entity_type = 'canvas' AND entity_id = ? AND aspect = 'style'`,
+      [topic.topicId],
+    );
+
+    const preauth = topic.make('style-preauth-2', 1);
+    preauth.plan.canvas_style = { ...COOL };
+    preauth.policy.preauthorized_overwrites = [
+      { target_path: 'canvas.style', reason: '预授权尝试绕锁' },
+    ];
+    const writes = harness.atomicCalls;
+    const bypass = await applyOutlinePresentation(preauth);
+    expect(bypass.status).toBe('needs_decision');
+    expect(bypass.conflicts.every(row => row.conflict_kind === 'locked')).toBe(true);
+    expect(harness.atomicCalls).toBe(writes);
+    expect(JSON.parse(await canvasStyleJson(topic.topicId) ?? 'null')).toEqual({ ...WARM });
+
+    // 逐条裁定仍然走得通，且裁定不解锁
+    preauth.policy.conflict_resolutions = bypass.conflicts.map(row => ({
+      conflict_id: row.conflict_id, resolution: 'accept_ai' as const,
+    }));
+    expect((await applyOutlinePresentation(preauth)).status).toBe('applied');
+    expect(JSON.parse(await canvasStyleJson(topic.topicId) ?? 'null')).toEqual({ ...COOL });
+    expect((await aspectRow('canvas', topic.topicId)).locked).toBe(1);
+  });
+
   it('区域级样式：写进绑定行、缺省不动、锁定要裁定，且不影响画布级', async () => {
     const topic = await createTopic('style-region');
     const first = topic.make('region-1', null);

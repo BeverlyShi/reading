@@ -161,12 +161,13 @@ const OUTLINE_OP_SCHEMA: Record<string, unknown> = {
 };
 
 /**
- * 对外九件工具：六件只读（无头侧本地执行），import_article、revise_outline 与 present_outline
- * **会真实写入用户的数据**（无头侧转发给在跑的 app，见 packages/mcp）。
+ * 对外十二件工具：六件只读（无头侧本地执行），其余**会真实写入用户的数据**（无头侧转发给
+ * 在跑的 app，见 packages/mcp）。
  *
  * 顺序即用法顺序：browse_library 找到书 / 主题 → search_library 在正文里检索 →
  * read_source_context 读命中处的上下文 → read_excerpts 读用户自己写的卡片；
- * 找到料之后 read_outline 看现状 → revise_outline 修订语义 → inspect/present 显式更新画布。
+ * 找到料之后 read_outline 看现状 → revise_outline 修订语义 → inspect/present 显式更新画布；
+ * 现成资产不够用时，upsert/preview/publish 三件把一份新的样式预设造出来再回到 present_outline。
  */
 export const TOOLS: McpToolDef[] = [
   {
@@ -534,6 +535,108 @@ Catalog 只列当前真实可用的资产，不得猜测未返回的模板、组
 只有用户在当前指令中对精确 target_path 明确授权时才能传 preauthorized_overwrites；不得替用户选择 accept_ai，也不得把宽泛授权扩展到整张画布。用户显式锁定的切面（conflict_kind=locked）不接受 preauthorized_overwrites，预授权对它无效；只能在 needs_decision 后由用户逐条裁定。`,
     // 与运行时结构校验共用同一对象，不在工具层重写 PresentationPlan Schema。
     inputSchema: PRESENT_OUTLINE_REQUEST_SCHEMA as McpToolSchema,
+  },
+  {
+    name: 'upsert_canvas_asset_draft',
+    description: `新建或修改一份**画布资产草稿**。当前只开放样式预设（asset_kind='style_preset'）。
+
+资产的生命周期是四步：**草稿 → 预览 → 用户点头 → 发布**。本工具只做第一步，只写草稿表，画布上一个像素都不会变。
+
+**什么时候用**
+
+- 用户说「换个暖一点的配色」「字再大些」「这版太挤了」，而 inspect_canvas_presentation 返回的 \`catalog.style_presets\` 里没有合用的现成预设——那就自己造一个。
+- 用户看完预览要改：把上次返回的 \`draft_id\` 原样传回来，在同一份草稿上改，别每改一次就新建一份。
+
+**样式预设是什么**：一组画布 CSS 变量的覆盖值，**不含任何可执行代码**，改的是观感不是结构。键必须落在画布 token 白名单内——照着 \`catalog.style_presets\` 里现有预设用过的键名写，别自己发明变量名。值只能是颜色 / 字号 / 字体族 / 行高 / 间距 / 圆角 / 阴影这类纯 CSS 值，不能出现 \`;\`、\`{}\`、\`@\` 或 \`url(\`。白名单外的键与不安全的值会在 \`validation.issues\` 里逐条列出，且不会被采纳。
+
+**参数怎么传**
+
+- \`asset_kind\`：当前只接受 \`'style_preset'\`。\`'template'\` / \`'component'\` 这类代码资产的创作要等 V2.2 开放，现在传会直接报错。
+- \`draft_id\`：改一份已有草稿时传（上一次调用返回的那个）；不传就是新建。
+- \`asset_id\`：想给**已有预设**发一个新版本时传它的 id（版本号在发布时自动递增）；不传就是造一个全新预设。
+- \`payload.name\`：预设名，非空，用户在对话里就靠它认这份预设。
+- \`payload.description\`：一句话说清风格意图与适用场合——将来选不选它，靠的就是这句。
+- \`payload.tokens\`：变量覆盖表，键是 \`--canvas-*\` 变量名，值是 CSS 值。
+
+**返回**：\`draft_id\` / \`asset_kind\` / \`asset_id\` / \`status\` / \`content_hash\` / \`validation\`。\`status='validated'\` = 结构校验通过，可以去预览或发布；\`status='draft'\` = 有问题，看 \`validation.issues\` 改完用同一个 \`draft_id\` 再调一次。
+
+**和别的工具怎么衔接**：inspect_canvas_presentation 看现有预设 → 本工具写草稿 → preview_canvas_asset_draft 让用户看一眼 → 用户点头 → publish_canvas_asset。`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        asset_kind: {
+          type: 'string',
+          enum: ['style_preset', 'template', 'component'],
+          description: "资产种类，必填；当前只接受 'style_preset'，另两种是 V2.2 才开放的代码资产",
+        },
+        draft_id: { type: 'string', description: '要修改的草稿 id，可选；原样抄自本工具上一次的返回，不传就是新建一份草稿' },
+        asset_id: {
+          type: 'string',
+          description:
+            '要更新的已有资产 id，可选；抄自 inspect_canvas_presentation 里那条预设的 id，'
+            + '发布时会在它的最大版本号上 +1。不传 = 造一个全新预设',
+        },
+        payload: {
+          type: 'object',
+          description: '样式预设的内容',
+          properties: {
+            name: { type: 'string', description: '预设名，非空' },
+            description: { type: 'string', description: '一句话说清这个风格的意图与适用场合' },
+            tokens: {
+              type: 'object',
+              description:
+                '画布变量覆盖表：键是 `--canvas-*` 变量名（必须在白名单内），值是纯 CSS 值；'
+                + '白名单外的键与不安全的值会被列进 validation.issues 且不采纳',
+              additionalProperties: { type: 'string' },
+            },
+          },
+          required: ['name', 'tokens'],
+        },
+      },
+      required: ['asset_kind', 'payload'],
+    },
+  },
+  {
+    name: 'preview_canvas_asset_draft',
+    description: `把一份样式预设草稿**临时**套到用户正开着的画布上，让他先看一眼。
+
+**不落库、可退出**：画布上会浮出一条「样式预览：<预设名>」，用户点「退出预览」就恢复原样；再预览一份别的、或者发布一份预设，也会顶掉当前这次预览。库里的画布样式一个字都不动。
+
+样式预设**没有审批面板**：它只是一组 CSS 变量值，不含可执行代码，用户在对话里说「就它了」就可以 publish_canvas_asset。但别替用户做这个决定，也别跳过预览直接发布——预设改的是整块画布的观感，值得先看一眼再定。
+
+本工具会把草稿重新校验一遍：有问题就把 \`status\` 打回 \`'draft'\` 并在 \`validation.issues\` 里列明，此时不会套到画布上，改完草稿再来。
+
+用户此刻没开着画布视图不算失败：预览状态已经记下，返回里会说明「打开画布即可见」。
+
+**返回**：\`draft_id\` / \`status\`（\`'previewed'\` = 已套上）/ \`validation\` / \`preview_applied\`（有没有当场套到正在看的那块画布上）/ \`note\`。`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        draft_id: { type: 'string', description: '草稿 id，必填；原样抄自 upsert_canvas_asset_draft 的返回' },
+      },
+      required: ['draft_id'],
+    },
+  },
+  {
+    name: 'publish_canvas_asset',
+    description: `把一份已经校验（或已经预览过）的样式预设草稿正式发布成用户资产库里的一个版本。**会真实写入用户的数据**。
+
+样式预设**不需要审批 token**——但前提是**用户在对话里明确同意了这一份**。用户没点头就别调这件工具，也不要拿「他刚才说想换风格」当授权。
+
+**版本规则**：同一个资产 id 每发布一次就多一个版本（第一次是 1，之后逐次 +1）。旧版本不可变、原样留着：画布上已经引用旧版本的地方不会因为这次发布而变样。
+
+**发布 ≠ 应用**：发布只是把预设放进资产库，画布不会自动换上它。要真的应用，发布后重新调 inspect_canvas_presentation 拿到新的 \`catalog_version\` 和这条预设的 \`{id, version}\`，再用 present_outline 在 \`plan.canvas_style\`（整块画布）或 \`plan.issues[].style\`（单块区域）里显式引用——那一步才会写画布。
+
+草稿状态不是 \`validated\` / \`previewed\` 时会直接报错（没校验过的东西不发布）；\`asset_kind\` 不是 \`'style_preset'\` 同样报错，代码资产的发布要等 V2.2。
+
+**返回**：\`id\` / \`version\` / \`name\` / \`status\` / \`note\`。`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        draft_id: { type: 'string', description: '草稿 id，必填；原样抄自 upsert_canvas_asset_draft 的返回' },
+      },
+      required: ['draft_id'],
+    },
   },
 ];
 
