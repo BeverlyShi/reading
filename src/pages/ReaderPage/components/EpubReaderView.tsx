@@ -1,5 +1,4 @@
 import type { CSSProperties } from 'react';
-import { cn } from '@/lib/utils';
 import { TocPanel } from '@/components/TocPanel';
 import { EpubTopBar } from './EpubTopBar';
 import { EpubReaderArea } from './EpubReaderArea';
@@ -7,12 +6,12 @@ import type { ReaderViewProps } from '../viewTypes';
 
 /** EPUB 外壳：装配顶栏 / 目录浮层 / 阅读区。 */
 export function EpubReaderView({ vm }: ReaderViewProps) {
-  const { book, theme, themeBg, themeFg } = vm;
+  const { book, themeBg, themeFg } = vm;
 
   return (
     <div
       // 界面重构 · 批1：全屏态也渲染在侧栏右侧的主舞台里，尺寸一律撑满父容器
-      className={cn('flex flex-col h-full', theme === 'dark' && 'dark')}
+      className="flex flex-col h-full"
       style={{
         '--background': themeBg,
         '--foreground': themeFg,

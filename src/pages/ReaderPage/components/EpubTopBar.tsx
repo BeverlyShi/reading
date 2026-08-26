@@ -10,7 +10,7 @@ import type { ReaderViewProps } from '../viewTypes';
  * 整条顶栏同时是拖窗把手（按下即拖，贴边态越过阈值就变浮窗；按钮上按下不触发，见 shell 注释）。
  */
 export function EpubTopBar({ vm }: ReaderViewProps) {
-  const { shell, theme, themeBg, themeFg, glassIconStyle } = vm;
+  const { shell, themeBg, themeFg, glassIconStyle } = vm;
   const { trafficLightInset } = shell;
   const titleCenterNode = (
     <span className="text-sm font-medium text-foreground/80 truncate max-w-[45%]">{vm.book.title}</span>
@@ -26,7 +26,6 @@ export function EpubTopBar({ vm }: ReaderViewProps) {
         'transition-all duration-300 ease-in-out overflow-hidden',
         // 侧栏收起时主舞台顶到窗口左上角，最左那枚按钮要排到 macOS 红绿灯右侧
         trafficLightInset ? 'pl-12' : 'pl-3',
-        theme === 'dark' && 'dark',
         vm.immersive && 'h-0 opacity-0 pointer-events-none'
       )}
       style={{ backgroundColor: themeBg }}
@@ -70,18 +69,16 @@ export function EpubTopBar({ vm }: ReaderViewProps) {
             </Button>
           } />
           <SheetContent
-            className={cn('backdrop-blur-2xl', theme === 'dark' && 'dark')}
+            className="backdrop-blur-2xl"
             style={{ backgroundColor: `${themeBg}dd`, color: themeFg }}
           >
             <SettingsContent
               fontFamily={vm.fontFamily}
               fontSize={vm.fontSize}
-              theme={theme}
               apiKeyDraft={vm.apiKeyDraft}
               proxyTokenDraft={vm.proxyTokenDraft}
               onFontFamily={vm.handleFontFamily}
               onFontSize={vm.handleFontSize}
-              onTheme={vm.handleTheme}
               onApiKeyDraft={vm.setApiKeyDraft}
               onSaveApiKey={vm.handleSaveApiKey}
               onProxyTokenDraft={vm.setProxyTokenDraft}

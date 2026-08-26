@@ -7,7 +7,7 @@ import { clampTitle } from '@/utils/titleUtils';
 import { enqueueLightweightAi, stripHtml, type LightweightAiResult } from './lightweightAiService';
 import { isPodcastUrl, isUnsupportedPodcastUrl, resolvePodcastEpisode } from './podcast';
 import type { ParseSource } from './parsers/base';
-import type { Book, BookProgress, ReaderSettings, ReaderTheme, Topic, TopicSource } from '@/types/book';
+import type { Book, BookProgress, ReaderSettings, Topic, TopicSource } from '@/types/book';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
 
 // ── DB row shapes ──────────────────────────────────────────────────────────
@@ -433,13 +433,12 @@ export async function getReaderSettings(): Promise<ReaderSettings> {
   if (!isTauri()) return { ...READER_SETTINGS_DEFAULTS };
   const db = await getDb();
   const rows = await db.select<Array<{ key: string; value: string }>>(
-    "SELECT key, value FROM settings WHERE key IN ('reader_font_family', 'reader_font_size', 'reader_theme')"
+    "SELECT key, value FROM settings WHERE key IN ('reader_font_family', 'reader_font_size')"
   );
   const map = Object.fromEntries(rows.map(r => [r.key, r.value]));
   return {
     fontFamily: map['reader_font_family'] ?? READER_SETTINGS_DEFAULTS.fontFamily,
     fontSize:   map['reader_font_size'] ? Number(map['reader_font_size']) : READER_SETTINGS_DEFAULTS.fontSize,
-    theme:      (map['reader_theme'] as ReaderTheme) ?? READER_SETTINGS_DEFAULTS.theme,
   };
 }
 
@@ -449,7 +448,6 @@ export async function saveReaderSettings(patch: Partial<ReaderSettings>): Promis
   const pairs: [string, string][] = [];
   if (patch.fontFamily !== undefined) pairs.push(['reader_font_family', patch.fontFamily]);
   if (patch.fontSize   !== undefined) pairs.push(['reader_font_size',   String(patch.fontSize)]);
-  if (patch.theme      !== undefined) pairs.push(['reader_theme',       patch.theme]);
   for (const [k, v] of pairs) {
     await db.execute(
       "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",

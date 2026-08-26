@@ -21,12 +21,10 @@ describe('SettingsContent', () => {
   const defaultProps = {
     fontFamily: 'serif',
     fontSize: 16,
-    theme: 'light' as const,
     apiKeyDraft: '',
     proxyTokenDraft: '',
     onFontFamily: vi.fn(),
     onFontSize: vi.fn(),
-    onTheme: vi.fn(),
     onApiKeyDraft: vi.fn(),
     onSaveApiKey: vi.fn(),
     onProxyTokenDraft: vi.fn(),
@@ -42,14 +40,6 @@ describe('SettingsContent', () => {
   it('renders font size options', () => {
     render(<SettingsContent {...defaultProps} />);
     expect(screen.getByText('字号')).toBeInTheDocument();
-  });
-
-  it('renders theme options', () => {
-    render(<SettingsContent {...defaultProps} />);
-    expect(screen.getByText('主题')).toBeInTheDocument();
-    expect(screen.getByText('浅色')).toBeInTheDocument();
-    expect(screen.getByText('暖色')).toBeInTheDocument();
-    expect(screen.getByText('深色')).toBeInTheDocument();
   });
 
   it('renders API Key input', () => {
@@ -72,13 +62,6 @@ describe('SettingsContent', () => {
     const sizeBtn = screen.getAllByRole('button', { name: /^\d+$/ })[0];
     fireEvent.click(sizeBtn);
     expect(onFontSize).toHaveBeenCalled();
-  });
-
-  it('calls onTheme when clicking a theme', () => {
-    const onTheme = vi.fn();
-    render(<SettingsContent {...defaultProps} onTheme={onTheme} />);
-    fireEvent.click(screen.getByRole('button', { name: /深色/ }));
-    expect(onTheme).toHaveBeenCalledWith('dark');
   });
 
   it('calls onSaveApiKey when save button is clicked', () => {

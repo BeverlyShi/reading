@@ -2,8 +2,6 @@
 @import "tw-animate-css";
 @plugin "@tailwindcss/typography";
 
-@custom-variant dark (&:is(.dark *));
-
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -126,8 +124,7 @@
   --canvas-shadow: 0 1px 2px rgba(30,41,80,.05), 0 8px 22px rgba(30,41,80,.08);
   --canvas-shadow-lg: 0 2px 6px rgba(30,41,80,.08), 0 14px 34px rgba(30,41,80,.12);
   /* 画布设计 token（画布资产 V2.1 · 批 1）：字体 / 字号 / 密度 / 圆角 / 阴影 / 边框宽。
-     值 = 卡片与区域现在的渲染口径，样式预设只覆盖这些变量，不改结构。亮暗两套只有阴影不同，
-     其余重复一遍是为了「一个主题一份完整取值」，改暗色不必回头翻亮色。 */
+     值 = 卡片与区域现在的渲染口径，样式预设只覆盖这些变量，不改结构。 */
   --canvas-font-body: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   --canvas-font-title: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   --canvas-fs-title: 14px;
@@ -154,106 +151,6 @@
   --canvas-question-tx: #754b17;
   /* 全局 Agent 浮层面板阴影：比画布卡片更远更散，读作「浮在整个应用之上」而非贴在某一栏里 */
   --agent-panel-shadow: 0 18px 50px rgba(30,41,80,.18);
-}
-
-.dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  /* 品牌色统一收官：暗色 primary 用提亮钴蓝，前景配深字保证对比 */
-  --primary: #6F8BFF;
-  --primary-foreground: oklch(0.145 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: #F5758F;
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: #6F8BFF;
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
-  /* 暗色下提亮，保证虚线边/chip 在深色背景上可读 */
-  --anchor: oklch(0.72 0.16 277);
-
-  /* 设计规范 v1.1：品牌色（深色提亮） */
-  --brand: #6F8BFF;
-
-  /* 设计规范 v1.1：功能色（深色） */
-  --success: #3DD6A0;
-  --warning: #E5B454;
-  --danger: #F5758F;
-  --progress: #6F8BFF;
-
-  /* 设计规范 v1.1：内容类型色（深色） */
-  --type-epub: #8FA0C9;
-  --type-pdf: #E0A175;
-  --type-article: #A89DF2;
-  --type-video: #5FC5BD;
-
-  /* 对话画布配色（BEV-144 · 方案 3 Slate+Cobalt；暗色） */
-  --canvas-bg: #080b14;
-  --canvas-bd: #1a2236;
-  --canvas-dot: #151d2e;
-  --canvas-node: #101521;
-  --canvas-node-bd: #212a41;
-  --canvas-title: #e7ebf4;
-  --canvas-sum: #909bb3;
-  --canvas-edge: #384361;
-  --canvas-handle: #384361;
-  --canvas-accent: #6f8bff;
-  --canvas-accent-title: #9db0ff;
-  --canvas-accent-tint: #141c33;
-  --canvas-accent-soft: #121a2c;
-  --canvas-body: #c2cad9;
-  --canvas-chip-bg: #1b2336;
-  --canvas-chip-tx: #97a3bd;
-  --canvas-rule: #1b2336;
-  --canvas-th: #161d2e;
-  --canvas-shadow: 0 1px 2px rgba(0,0,0,.4), 0 10px 26px rgba(0,0,0,.5);
-  --canvas-shadow-lg: 0 2px 8px rgba(0,0,0,.5), 0 16px 38px rgba(0,0,0,.6);
-  /* 画布设计 token（暗色）：排版与密度同亮色，只有卡片阴影按深底加重 */
-  --canvas-font-body: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-  --canvas-font-title: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-  --canvas-fs-title: 14px;
-  --canvas-fs-sum: 12px;
-  --canvas-fs-body: 13px;
-  --canvas-fs-chip: 11px;
-  --canvas-lh-body: 1.7;
-  --canvas-fw-title: 600;
-  --canvas-pad-card: 10px 14px 16px;
-  --canvas-pad-block: 14px;
-  --canvas-gap: 8px;
-  --canvas-radius-card: 14px;
-  --canvas-radius-chip: 999px;
-  --canvas-shadow-card: 0 1px 2px rgba(0,0,0,.4), 0 10px 26px rgba(0,0,0,.5);
-  --canvas-bw: 1px;
-  /* BEV-226：暗色同样只压顶部，靠更重的顶部内阴影表达凹陷，无侧边带 */
-  --canvas-inset: inset 0 7px 16px -8px rgba(0,0,0,.7);
-  /* BEV-226：暗色下主题领地用极淡高光面浮起 */
-  --canvas-cluster-bg: rgba(255,255,255,.04);
-  /* 大纲 2.0：暗色下问题用同色系深底浅字，饱和度同样压住 */
-  --canvas-question-bg: #241c10;
-  --canvas-question-bd: #55401f;
-  --canvas-question-tx: #e0bd86;
-  /* 暗色下同一枚浮层阴影要更实才压得住深底 */
-  --agent-panel-shadow: 0 18px 50px rgba(0,0,0,.55);
 }
 
 /* translateX is % of the element's own width, not the container.
