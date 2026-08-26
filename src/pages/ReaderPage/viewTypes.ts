@@ -1,5 +1,5 @@
 import type { CSSProperties, Dispatch, RefObject, SetStateAction } from 'react';
-import type { Book, ReaderSettings, ReaderTheme } from '@/types/book';
+import type { Book, ReaderSettings } from '@/types/book';
 import type { BubbleState, SelectionParams } from '@/types/translation';
 import type { CanvasScope } from '@/services/canvasService';
 import type { Citation } from '@/services/aiChatService';
@@ -29,10 +29,8 @@ export interface ReaderViewModel {
   // ── epub 实时渲染值 + 设置处理（epub 分支设置面板用）─────────────────────
   fontFamily: string;
   fontSize: number;
-  theme: ReaderTheme;
   handleFontFamily: (v: string) => void;
   handleFontSize: (n: number) => void;
-  handleTheme: (t: ReaderTheme) => void;
 
   // ── 设置抽屉 + API Key 草稿 ───────────────────────────────────────────────
   settingsOpen: boolean;

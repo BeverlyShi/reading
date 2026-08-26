@@ -49,7 +49,7 @@ export function ExtensionImportSection() {
                   toast.error('复制失败，请手动选取');
                 }
               }}
-              className="h-7 px-2 rounded-md text-xs shrink-0 bg-primary text-primary-foreground dark:bg-white/10 dark:text-foreground dark:border dark:border-white/20"
+              className="h-7 px-2 rounded-md text-xs shrink-0 bg-primary text-primary-foreground"
             >
               复制
             </button>

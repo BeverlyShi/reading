@@ -54,12 +54,9 @@ export interface Topic {
 
 // ── Reader settings ────────────────────────────────────────────────────────
 
-export type ReaderTheme = 'light' | 'warm' | 'dark';
-
 export interface ReaderSettings {
   fontFamily: string;
   fontSize: number;
-  theme: ReaderTheme;
 }
 
 export const READER_FONTS = [
@@ -74,5 +71,4 @@ export const READER_FONT_SIZES = [12, 14, 16, 18, 20, 22, 24] as const;
 export const READER_SETTINGS_DEFAULTS: ReaderSettings = {
   fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
   fontSize: 16,
-  theme: 'light',
 };

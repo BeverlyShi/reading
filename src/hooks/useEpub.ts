@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import ePub from 'epubjs';
 import type { ParseSource } from '@/services/parsers/base';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
-import type { ReaderTheme } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
 import { attachSelectionListeners } from './epub/selection/attachSelectionListeners';
 
@@ -22,7 +21,6 @@ export interface UseEpubResult {
   location: EpubLocation | null;
   fontFamily: string;
   fontSize: number;
-  theme: ReaderTheme;
   prev: () => Promise<void>;
   next: () => Promise<void>;
   display: (target: string) => Promise<void>;
@@ -38,7 +36,6 @@ export interface UseEpubResult {
   displayToCfi: (cfiRange: string) => Promise<void>;
   setFontFamily: (family: string) => void;
   setFontSize: (size: number) => void;
-  setTheme: (theme: ReaderTheme) => void;
   addHighlight: (cfiRange: string, id: string) => void;
   removeHighlight: (cfiRange: string) => void;
   getBook: () => any;
@@ -64,16 +61,13 @@ export interface UseEpubResult {
 }
 
 
-const THEME_COLORS: Record<ReaderTheme, { bg: string; fg: string }> = {
-  light: { bg: '#ffffff', fg: '#1a1a1a' },
-  warm:  { bg: '#f8f4e8', fg: '#2c2416' },
-  dark:  { bg: '#1c1c1e', fg: '#d4d4d4' },
-};
+/** 阅读区底色/字色：只有一套浅色值（App 不做深色模式）。 */
+const READER_BG = '#ffffff';
+const READER_FG = '#1a1a1a';
 
-function applyStyles(rendition: any, theme: ReaderTheme, fontSize: number, fontFamily: string) {
-  const { bg, fg } = THEME_COLORS[theme];
-  rendition.themes.override('background', bg);
-  rendition.themes.override('color', fg);
+function applyStyles(rendition: any, fontSize: number, fontFamily: string) {
+  rendition.themes.override('background', READER_BG);
+  rendition.themes.override('color', READER_FG);
   rendition.themes.override('font-family', fontFamily);
   rendition.themes.override('box-sizing', 'border-box');
   rendition.themes.override('line-height', '1.8');
@@ -125,14 +119,12 @@ export function useEpub(
   // Keep refs in sync so callbacks always see current values without re-creating
   const fontFamilyRef = useRef(initialFontFamily ?? READER_SETTINGS_DEFAULTS.fontFamily);
   const fontSizeRef   = useRef(READER_SETTINGS_DEFAULTS.fontSize);
-  const themeRef      = useRef<ReaderTheme>(READER_SETTINGS_DEFAULTS.theme);
 
   const [ready,    setReady]    = useState(false);
   const [error,    setError]    = useState<string | null>(null);
   const [location, setLocation] = useState<EpubLocation | null>(null);
   const [fontFamily, setFontFamilyState] = useState(initialFontFamily ?? READER_SETTINGS_DEFAULTS.fontFamily);
   const [fontSize,   setFontSizeState]   = useState(READER_SETTINGS_DEFAULTS.fontSize);
-  const [theme,      setThemeState]      = useState<ReaderTheme>(READER_SETTINGS_DEFAULTS.theme);
 
   // ── 独立的 ResizeObserver useEffect ──────────────────────────────
   // 完全脱离 async init() 流程，只依赖 ready 状态。
@@ -213,7 +205,7 @@ export function useEpub(
         });
         renditionRef.current = rendition;
 
-        applyStyles(rendition, themeRef.current, fontSizeRef.current, fontFamilyRef.current);
+        applyStyles(rendition, fontSizeRef.current, fontFamilyRef.current);
 
         // Selection arbiter instance (assigned when the rendered event attaches
         // listeners). Used by the click handler to guard against misidentifying
@@ -700,7 +692,7 @@ export function useEpub(
     setFontFamilyState(family);
     const rendition = renditionRef.current;
     if (!rendition) return;
-    applyStyles(rendition, themeRef.current, fontSizeRef.current, family);
+    applyStyles(rendition, fontSizeRef.current, family);
     reflowAfterStyle();
   }, [reflowAfterStyle]);
 
@@ -709,16 +701,7 @@ export function useEpub(
     setFontSizeState(size);
     const rendition = renditionRef.current;
     if (!rendition) return;
-    applyStyles(rendition, themeRef.current, size, fontFamilyRef.current);
-    reflowAfterStyle();
-  }, [reflowAfterStyle]);
-
-  const setTheme = useCallback((t: ReaderTheme) => {
-    themeRef.current = t;
-    setThemeState(t);
-    const rendition = renditionRef.current;
-    if (!rendition) return;
-    applyStyles(rendition, t, fontSizeRef.current, fontFamilyRef.current);
+    applyStyles(rendition, size, fontFamilyRef.current);
     reflowAfterStyle();
   }, [reflowAfterStyle]);
 
@@ -790,9 +773,9 @@ export function useEpub(
 
   return {
     containerRef, ready, error, location,
-    fontFamily, fontSize, theme,
+    fontFamily, fontSize,
     prev, next, display, displayToAnchor, displayToCfi,
-    setFontFamily, setFontSize, setTheme,
+    setFontFamily, setFontSize,
     addHighlight, removeHighlight,
     getBook,
     setResizePaused, reflowNow,
@@ -800,4 +783,4 @@ export function useEpub(
   };
 }
 
-export { THEME_COLORS };
+export { READER_BG, READER_FG };

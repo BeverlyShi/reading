@@ -53,12 +53,10 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
                 <SettingsContent
                   fontFamily={vm.readerSettings.fontFamily}
                   fontSize={vm.readerSettings.fontSize}
-                  theme={vm.readerSettings.theme}
                   apiKeyDraft={vm.apiKeyDraft}
                   proxyTokenDraft={vm.proxyTokenDraft}
                   onFontFamily={f => vm.updateSettings({ fontFamily: f })}
                   onFontSize={s => vm.updateSettings({ fontSize: s })}
-                  onTheme={t => vm.updateSettings({ theme: t })}
                   onApiKeyDraft={vm.setApiKeyDraft}
                   onSaveApiKey={vm.handleSaveApiKey}
                   onProxyTokenDraft={vm.setProxyTokenDraft}

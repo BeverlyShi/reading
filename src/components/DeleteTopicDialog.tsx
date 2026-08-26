@@ -59,7 +59,7 @@ export function DeleteTopicDialog({
           <Button
             variant="destructive"
             size="lg"
-            className="min-w-[96px] rounded-xl bg-destructive text-white hover:bg-destructive/90 dark:bg-destructive dark:hover:bg-destructive/90"
+            className="min-w-[96px] rounded-xl bg-destructive text-white hover:bg-destructive/90"
             onClick={onConfirm}
           >
             删除主题

@@ -140,8 +140,6 @@ export function TranscriptReaderPage({
     }
   }, [bubble.selectedText, bubble.contextSentence, apiKey, setBubble]);
 
-  const theme = typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'dark' : 'light';
-
   const [blocks, setBlocks] = useState<TranscriptBlock[] | null>(null);
   const [curIdx, setCurIdx] = useState(-1);
   const [mediaError, setMediaError] = useState(false);
@@ -306,7 +304,7 @@ export function TranscriptReaderPage({
       </div>
 
       {/* 播放器 */}
-      <div className="border-b border-border/50 bg-black/[0.02] p-3 dark:bg-white/[0.02]">
+      <div className="border-b border-border/50 bg-black/[0.02] p-3">
         {mediaError || !mediaUrl ? (
           <div className="flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2.5 text-[13px] text-warning">
             <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -351,7 +349,7 @@ export function TranscriptReaderPage({
                 className={
                   'group relative mb-2.5 cursor-pointer rounded-xl px-3.5 py-3 transition-colors ' +
                   (i === curIdx
-                    ? 'bg-warning/10 shadow-[inset_0_0_0_1px_var(--warning)] dark:bg-warning/10 dark:shadow-[inset_0_0_0_1px_var(--warning)/40]'
+                    ? 'bg-warning/10 shadow-[inset_0_0_0_1px_var(--warning)]'
                     : 'hover:bg-muted/50')
                 }
               >
@@ -366,7 +364,7 @@ export function TranscriptReaderPage({
                   className={
                     'mb-1.5 inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums transition-colors ' +
                     (i === curIdx
-                      ? 'bg-white text-warning dark:bg-warning/20 dark:text-warning'
+                      ? 'bg-white text-warning'
                       : 'bg-muted text-muted-foreground group-hover:bg-progress/15 group-hover:text-progress')
                   }
                   title="跳到这一刻"
@@ -388,7 +386,6 @@ export function TranscriptReaderPage({
           yBottom={bubble.yBottom}
           containerWidth={rootRef.current?.offsetWidth ?? 0}
           containerHeight={rootRef.current?.offsetHeight ?? 0}
-          theme={theme}
           onTranslate={handleActionBarTranslate}
           onSave={handleActionBarSave}
         />

@@ -157,7 +157,7 @@ export function MessageBubble({
             {bodyText && <span className="block whitespace-pre-wrap">{bodyText}</span>}
           </>
         ) : (
-          <div className="prose prose-sm prose-neutral dark:prose-invert max-w-none
+          <div className="prose prose-sm prose-neutral max-w-none
                           [&>p]:my-1 [&>ul]:my-1 [&>ol]:my-1 [&>ul]:pl-4 [&>ol]:pl-4
                           [&>p:first-child]:mt-0 [&>p:last-child]:mb-0
                           [&>h2]:mt-4 [&>h2]:mb-1.5 [&>h3]:mt-4 [&>h3]:mb-1.5 [&>h4]:mt-3 [&>h4]:mb-1">
