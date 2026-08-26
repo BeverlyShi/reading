@@ -6,7 +6,7 @@ import { count, makeMigratedDb, type TestDb } from '../../testing/db.js';
 describe('presentation migration v91', () => {
   it('迁移头推进到 v91 并创建三张元数据表', async () => {
     const db = await makeMigratedDb();
-    expect(latestSchemaVersion()).toBe(96);
+    expect(latestSchemaVersion()).toBe(97);
 
     const tables = await db.select<Array<{ name: string }>>(
       `SELECT name FROM sqlite_master
@@ -245,7 +245,7 @@ describe('presentation migration v93–v95', () => {
 
     await migrate(db);
 
-    expect(latestSchemaVersion()).toBe(96);
+    expect(latestSchemaVersion()).toBe(97);
     expect(await db.select(
       `SELECT locked, last_ai_hash, last_ai_value_json, updated_at
        FROM canvas_presentation_aspects WHERE entity_id = 'card-1'`,
@@ -298,9 +298,51 @@ describe('presentation migration v96', () => {
 
     await migrate(db);
 
-    expect(latestSchemaVersion()).toBe(96);
+    expect(latestSchemaVersion()).toBe(97);
     expect(await db.select("SELECT version, origin FROM canvas_templates WHERE id = 'tpl-1'"))
       .toEqual([{ version: 3, origin: 'user' }]);
+    db.close();
+  });
+});
+
+describe('presentation migration v97', () => {
+  it('组件表与模板表加出 status，存量行吃 DEFAULT published', async () => {
+    const db = await makeMigratedDb();
+    await db.execute(
+      `INSERT INTO canvas_components (id, name, height, fields_json, body, source, created_at)
+       VALUES ('comp-old', '老组件', 200, '[]', '<div></div>', '<!--@component-->', 0)`,
+    );
+    await db.execute(
+      `INSERT INTO canvas_templates (id, name, slot_model, source, created_at)
+       VALUES ('tpl-old', '老模板', 'list', '({})', 0)`,
+    );
+    expect(await db.select('SELECT status FROM canvas_components'))
+      .toEqual([{ status: 'published' }]);
+    expect(await db.select('SELECT status FROM canvas_templates'))
+      .toEqual([{ status: 'published' }]);
+
+    // 软删 = 改一列，行还在（画布上已插入的快照本来就不看这张表）
+    await db.execute("UPDATE canvas_templates SET status = 'retired' WHERE id = 'tpl-old'");
+    expect(await count(db, 'SELECT COUNT(*) AS n FROM canvas_templates')).toBe(1);
+    expect(await count(
+      db, "SELECT COUNT(*) AS n FROM canvas_templates WHERE status = 'published'",
+    )).toBe(0);
+    db.close();
+  });
+
+  it('版本被拨回后重放这批 ADD COLUMN：列已存在视为幂等，软删状态原样', async () => {
+    const db = await makeMigratedDb();
+    await db.execute(
+      `INSERT INTO canvas_components (id, name, height, fields_json, body, source, created_at, status)
+       VALUES ('comp-1', '组件', 200, '[]', '<div></div>', '<!--@component-->', 5, 'retired')`,
+    );
+    await db.execute('UPDATE schema_version SET version = 96');
+
+    await migrate(db);
+
+    expect(latestSchemaVersion()).toBe(97);
+    expect(await db.select("SELECT status FROM canvas_components WHERE id = 'comp-1'"))
+      .toEqual([{ status: 'retired' }]);
     db.close();
   });
 });

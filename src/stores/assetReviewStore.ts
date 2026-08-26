@@ -1,8 +1,8 @@
 /**
- * assetReviewStore.ts — 待审代码资产的内存层（画布资产 V2.2 · 批 6）
+ * assetReviewStore.ts — 待审资产的内存层（画布资产 V2.2 · 批 6）
  *
- * 代码资产（模板 / 组件）要在用户机器上真执行，AI 说了不算：preview_canvas_asset_draft
- * 把草稿置成 needs_user_review 之后，就只剩「等用户在面板上裁定」这一步。这份 store 是
+ * AI 生成的资产一律由用户过目：preview_canvas_asset_draft 把草稿置成 needs_user_review
+ * 之后（三类资产同此一道闸门），就只剩「等用户在面板上裁定」这一步。这份 store 是
  * 那道闸门的 UI 状态：待审清单 + 面板开关。
  *
  * 面板由谁唤起：送审那一刻（services/presentation/assetDrafts）直接 openForReview()，

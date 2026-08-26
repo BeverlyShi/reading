@@ -19,6 +19,8 @@ const DRAFT: AssetReviewDraft = {
   code: `<!--@component
 {"name":"进度条","height":120,"fields":[{"key":"pct","label":"百分比","default":"60"}]}
 --><div class="bar"></div>`,
+  tokens: {},
+  description: '',
   contentHash: 'fnv1a32:abcdef12',
   updatedAt: 1_700_000_000_000,
   validation: { valid: true, issues: [] },

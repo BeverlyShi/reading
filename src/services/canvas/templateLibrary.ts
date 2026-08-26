@@ -40,11 +40,13 @@ const toTemplate = (r: TemplateRow): CanvasTemplate => ({
   createdAt: r.created_at,
 });
 
-/** 取全部模板（created_at 升序 = 先入库的排前面）。非 Tauri → 空。 */
+/** 取全部在册模板（created_at 升序 = 先入库的排前面）。软删掉的不在其中。非 Tauri → 空。 */
 export async function listTemplates(): Promise<CanvasTemplate[]> {
   if (!isTauri()) return [];
   const db = await getDb();
-  const rows = await db.select<TemplateRow[]>('SELECT * FROM canvas_templates ORDER BY created_at');
+  const rows = await db.select<TemplateRow[]>(
+    "SELECT * FROM canvas_templates WHERE status = 'published' ORDER BY created_at",
+  );
   return rows.map(toTemplate);
 }
 
@@ -76,9 +78,19 @@ export async function addTemplate(source: string): Promise<CanvasTemplate> {
   return tpl;
 }
 
-/** 从库里硬删一个模板。画布上已插入的区域是快照，不受影响。 */
+/**
+ * 删一个模板：置 status='retired'，行留着（v97）。画布上已插入的区域是快照，不受影响。
+ * 删除只是「以后别再选它了」，「我的资产」面板里还能把它恢复回来。
+ */
 export async function deleteTemplate(id: string): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
-  await execWithRetry(db, 'DELETE FROM canvas_templates WHERE id = ?', [id]);
+  await execWithRetry(db, "UPDATE canvas_templates SET status = 'retired' WHERE id = ?", [id]);
+}
+
+/** 撤销删除：把软删掉的那一行放回在册。 */
+export async function restoreTemplate(id: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(db, "UPDATE canvas_templates SET status = 'published' WHERE id = ?", [id]);
 }

@@ -6,15 +6,15 @@
  * 看清「我这台机器上到底有些什么」。
  *
  * 两条纪律：
- *  1. **删除不追已应用的画布**。样式预设置 status='retired'（已套用的画布按 (id,version)
- *     取值，不过滤 status，照常渲染）；模板 / 组件沿用库里那两个删除函数——插到画布上的是
- *     source 快照，与库记录早就没有引用关系。删除只是「以后别再选它了」。
+ *  1. **删除不追已应用的画布**。三类资产一律软删，置 status='retired'（样式预设已套用的画布
+ *     按 (id,version) 取值，不过滤 status；模板 / 组件插到画布上的是 source 快照，与库记录
+ *     早就没有引用关系）。删除只是「以后别再选它了」，随时可以 restoreCanvasAsset 收回来。
  *  2. **改名不产生新版本**。名字不参与任何内容哈希（草稿的 content_hash 只管审批绑定，
  *     发布后的资产靠 (id, version) 认身份），所以改名就是原地改一列。样式预设一个 id 下所有
  *     版本一起改：同一份资产在目录里不该有两个名字。
  */
-import { deleteComponent } from '@/services/canvas/componentLibrary';
-import { deleteTemplate } from '@/services/canvas/templateLibrary';
+import { deleteComponent, restoreComponent } from '@/services/canvas/componentLibrary';
+import { deleteTemplate, restoreTemplate } from '@/services/canvas/templateLibrary';
 import { execWithRetry } from '@/services/canvas/dbUtil';
 import { getDb } from '@/services/db';
 import { isTauri } from '@/services/env';
@@ -59,7 +59,8 @@ interface StylePresetRow {
 }
 
 interface CodeAssetRow {
-  id: string; name: string; source: string; version: number; origin: string; created_at: number;
+  id: string; name: string; source: string; version: number; origin: string;
+  status: string; created_at: number;
 }
 
 interface DraftRow {
@@ -119,6 +120,7 @@ function foldStylePresets(rows: StylePresetRow[]): AssetInventoryItem[] {
 }
 
 function toCodeItem(kind: 'template' | 'component', row: CodeAssetRow): AssetInventoryItem {
+  const published = row.status !== 'retired';
   return {
     key: `${kind}:${row.id}`,
     kind,
@@ -126,8 +128,8 @@ function toCodeItem(kind: 'template' | 'component', row: CodeAssetRow): AssetInv
     draftId: null,
     name: row.name,
     version: Number(row.version) || 1,
-    status: 'published',
-    published: true,
+    status: published ? 'published' : 'retired',
+    published,
     updatedAt: Number(row.created_at),
     source: row.source,
     tokens: {},
@@ -165,7 +167,8 @@ function toDraftItem(row: DraftRow): AssetInventoryItem {
 
 /**
  * 全部个人资产：已发布的三类 + 还没发出去的草稿（published 的草稿不再列——它已经在资产
- * 那一行里了）。内置模板不进这个列表，那是代码里的东西，用户删不掉也改不了名。
+ * 那一行里了）。软删掉的也在列表里（标成 retired，可以恢复），只是别处的库面板与 Catalog
+ * 选不到它。内置模板不进这个列表，那是代码里的东西，用户删不掉也改不了名。
  */
 export async function listCanvasAssets(): Promise<AssetInventoryItem[]> {
   if (!isTauri()) return [];
@@ -176,11 +179,11 @@ export async function listCanvasAssets(): Promise<AssetInventoryItem[]> {
        FROM canvas_style_presets ORDER BY id, version`,
     ),
     db.select<CodeAssetRow[]>(
-      `SELECT id, name, source, version, origin, created_at FROM canvas_templates
+      `SELECT id, name, source, version, origin, status, created_at FROM canvas_templates
        WHERE origin = 'user' ORDER BY created_at`,
     ),
     db.select<CodeAssetRow[]>(
-      `SELECT id, name, source, version, origin, created_at FROM canvas_components
+      `SELECT id, name, source, version, origin, status, created_at FROM canvas_components
        WHERE origin = 'user' ORDER BY created_at`,
     ),
     db.select<DraftRow[]>(
@@ -213,8 +216,8 @@ export async function renameCanvasAsset(item: AssetInventoryItem, name: string):
 }
 
 /**
- * 删除。样式预设走 retired（已套用它的画布照常渲染，只是以后选不到了），
- * 模板 / 组件沿用库里那两个删除函数，草稿直接删行。
+ * 删除。三类已发布资产一律置 retired（已套用它的画布照常渲染，只是以后选不到了），
+ * 模板 / 组件走库里那两个删除函数；草稿没有「以后」可言，直接删行。
  */
 export async function deleteCanvasAsset(item: AssetInventoryItem): Promise<void> {
   if (!isTauri()) return;
@@ -231,4 +234,22 @@ export async function deleteCanvasAsset(item: AssetInventoryItem): Promise<void>
   }
   if (item.kind === 'component') await deleteComponent(item.id);
   else await deleteTemplate(item.id);
+}
+
+/**
+ * 恢复：把软删掉的资产放回在册。样式预设同 id 的全部版本一起放回（删的时候也是一起退的）。
+ * 草稿删除即销行，没有东西可恢复。
+ */
+export async function restoreCanvasAsset(item: AssetInventoryItem): Promise<void> {
+  if (item.draftId) throw new Error('草稿删掉就没了，恢复不回来');
+  if (!isTauri()) return;
+  if (item.kind === 'style_preset') {
+    const db = await getDb();
+    await execWithRetry(
+      db, "UPDATE canvas_style_presets SET status = 'published' WHERE id = ?", [item.id],
+    );
+    return;
+  }
+  if (item.kind === 'component') await restoreComponent(item.id);
+  else await restoreTemplate(item.id);
 }
