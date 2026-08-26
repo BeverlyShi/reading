@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { useEpub, THEME_COLORS } from '@/hooks/useEpub';
-import type { ReaderTheme } from '@/types/book';
+import { useEpub, READER_BG, READER_FG } from '@/hooks/useEpub';
 import { useBookStore, getBookSource } from '@/stores/bookStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useTranslationStore } from '@/stores/translationStore';
@@ -128,9 +127,9 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: U
 
   const {
     containerRef, ready, error, location,
-    fontFamily, fontSize, theme,
+    fontFamily, fontSize,
     prev, next, displayToAnchor, displayToCfi,
-    setFontFamily, setFontSize, setTheme,
+    setFontFamily, setFontSize,
     addHighlight, removeHighlight, getBook,
     reflowNow,
   } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble);
@@ -186,7 +185,6 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: U
     if (!settingsLoaded || !ready) return;
     setFontFamily(readerSettings.fontFamily);
     setFontSize(readerSettings.fontSize);
-    setTheme(readerSettings.theme);
   // Only run when settings finish loading for the first time
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settingsLoaded, ready]);
@@ -224,10 +222,6 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: U
     updateSettings({ fontSize: size });
   }, [setFontSize, updateSettings]);
 
-  const handleTheme = useCallback((t: ReaderTheme) => {
-    setTheme(t);
-    updateSettings({ theme: t });
-  }, [setTheme, updateSettings]);
   const handleSaveApiKey = useCallback(() => {
     setApiKey(apiKeyDraft);
     setTimeout(() => setSettingsOpen(false), 1000);
@@ -242,11 +236,11 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: U
 
   const activeHref   = location && book ? findActiveHref(book.toc ?? [], location.href) : null;
   const chapterLabel = location && book ? findChapterLabel(book.toc ?? [], location.href) : '';
-  const themeBg      = THEME_COLORS[theme].bg;
-  const themeFg      = THEME_COLORS[theme].fg;
+  const themeBg      = READER_BG;
+  const themeFg      = READER_FG;
 
-  // ── Glass token（三主题共享，方案 C：主题色融合玻璃）────────────────────────
-  const { glass, glassIconStyle, glassBarStyle, resizeOverlay } = buildGlass(theme);
+  // ── Glass token（方案 C：主题色融合玻璃）──────────────────────────────────
+  const { glass, glassIconStyle, glassBarStyle, resizeOverlay } = buildGlass();
 
   // 已读章节计时（必须在 activeHref 声明之后；落库供阅读统计使用）
   const { onLocationChange } = useChapterReadTimer(activeHref, book?.id ?? null);
@@ -279,7 +273,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: U
   return {
     book: book!, bookMissing: !book, bookId, shell, chatCanvasScope, source,
     readerSettings, updateSettings,
-    fontFamily, fontSize, theme, handleFontFamily, handleFontSize, handleTheme,
+    fontFamily, fontSize, handleFontFamily, handleFontSize,
     settingsOpen, setSettingsOpen, apiKeyDraft, setApiKeyDraft, proxyTokenDraft, setProxyTokenDraft,
     handleSaveApiKey, handleSaveProxyToken,
     tocOpen, setTocOpen, activeHref, displayToAnchor,

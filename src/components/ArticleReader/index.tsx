@@ -5,7 +5,7 @@ import { parsePosition, formatParaPosition } from '@/types/reader';
 import type { ReaderHandle } from '@/types/reader';
 import type { Book, ReaderSettings } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
-import { THEME_COLORS } from '@/hooks/useEpub';
+import { READER_BG, READER_FG } from '@/hooks/useEpub';
 import { isTauri } from '@/services/env';
 import { appFetch } from '@/services/httpClient';
 import { sanitizeArticleHtml } from '@/services/htmlSanitize';
@@ -233,8 +233,8 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
     useEffect(() => () => { if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current); }, []);
 
     // ── Derive theme colors ───────────────────────────────────────────────────
-    const themeBg = THEME_COLORS[settings.theme].bg;
-    const themeFg = THEME_COLORS[settings.theme].fg;
+    const themeBg = READER_BG;
+    const themeFg = READER_FG;
 
     if (loading) {
       return (

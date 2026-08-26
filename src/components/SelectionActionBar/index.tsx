@@ -12,7 +12,6 @@
 
 import { Languages, Bookmark, Loader2, Sparkles } from 'lucide-react';
 import { ABOVE_GAP, BELOW_GAP, TOP_MARGIN } from '@/lib/bubblePosition';
-import type { ReaderTheme } from '@/types/book';
 
 const ACTION_BAR_W = 192;
 const ACTION_BAR_H = 36;
@@ -23,7 +22,6 @@ interface SelectionActionBarProps {
   yBottom: number;
   containerWidth: number;
   containerHeight?: number; // 保留以便未来扩展，当前仅用 containerWidth 做水平钳位
-  theme: ReaderTheme;
   isTranslating?: boolean;
   onTranslate: () => void;
   /** 缺省 = 隐藏灵感按钮（BEV-190 嵌入模式：阅读面板内无对话栏，接通研究助手留阶段三） */
@@ -34,7 +32,6 @@ interface SelectionActionBarProps {
 export function SelectionActionBar({
   x, y, yBottom,
   containerWidth,
-  theme,
   isTranslating = false,
   onTranslate,
   onInspire,
@@ -55,8 +52,6 @@ export function SelectionActionBar({
   // 向上显示时：从略低处淡入；向下显示时：从略高处淡入
   const animationName = showBelow ? 'actionBarInBelow' : 'actionBarInAbove';
 
-  const isDark = theme === 'dark';
-
   const glassStyle: React.CSSProperties = {
     position: 'absolute',
     left: clampedX,
@@ -70,10 +65,8 @@ export function SelectionActionBar({
     overflow: 'hidden',
     backdropFilter: 'blur(12px) saturate(180%)',
     WebkitBackdropFilter: 'blur(12px) saturate(180%)',
-    background: isDark ? 'rgba(30,30,32,0.75)' : 'rgba(255,255,255,0.72)',
-    border: isDark
-      ? '1px solid rgba(255,255,255,0.12)'
-      : '1px solid rgba(255,255,255,0.45)',
+    background: 'rgba(255,255,255,0.72)',
+    border: '1px solid rgba(255,255,255,0.45)',
     boxShadow: '0 4px 24px rgba(0,0,0,0.12), 0 1px 4px rgba(0,0,0,0.08)',
     zIndex: 30,
     animation: `${animationName} 150ms ease-out forwards`,
@@ -92,7 +85,7 @@ export function SelectionActionBar({
     cursor: disabled ? 'default' : 'pointer',
     opacity: disabled ? 0.4 : 1,
     pointerEvents: disabled ? 'none' : 'auto',
-    color: isDark ? 'rgba(220,220,220,0.9)' : 'rgba(30,30,30,0.85)',
+    color: 'rgba(30,30,30,0.85)',
     transition: 'background 120ms ease',
     flexShrink: 0,
   });
@@ -107,7 +100,7 @@ export function SelectionActionBar({
   const dividerStyle: React.CSSProperties = {
     width: 1,
     height: 20,
-    background: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)',
+    background: 'rgba(0,0,0,0.08)',
     flexShrink: 0,
   };
 
@@ -140,9 +133,7 @@ export function SelectionActionBar({
           onClick={onTranslate}
           onMouseEnter={e => {
             if (!isTranslating)
-              (e.currentTarget as HTMLElement).style.background = isDark
-                ? 'rgba(255,255,255,0.08)'
-                : 'rgba(0,0,0,0.05)';
+              (e.currentTarget as HTMLElement).style.background = 'rgba(0,0,0,0.05)';
           }}
           onMouseLeave={e => {
             (e.currentTarget as HTMLElement).style.background = 'transparent';
@@ -167,9 +158,7 @@ export function SelectionActionBar({
               onClick={onInspire}
               onMouseEnter={e => {
                 if (!isTranslating)
-                  (e.currentTarget as HTMLElement).style.background = isDark
-                    ? 'rgba(255,255,255,0.08)'
-                    : 'rgba(0,0,0,0.05)';
+                  (e.currentTarget as HTMLElement).style.background = 'rgba(0,0,0,0.05)';
               }}
               onMouseLeave={e => {
                 (e.currentTarget as HTMLElement).style.background = 'transparent';
@@ -191,9 +180,7 @@ export function SelectionActionBar({
           onClick={onSave}
           onMouseEnter={e => {
             if (!isTranslating)
-              (e.currentTarget as HTMLElement).style.background = isDark
-                ? 'rgba(255,255,255,0.08)'
-                : 'rgba(0,0,0,0.05)';
+              (e.currentTarget as HTMLElement).style.background = 'rgba(0,0,0,0.05)';
           }}
           onMouseLeave={e => {
             (e.currentTarget as HTMLElement).style.background = 'transparent';

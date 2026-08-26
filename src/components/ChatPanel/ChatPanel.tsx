@@ -124,7 +124,7 @@ export function ChatPanel({ onHeaderMouseDown, onUndock }: ChatPanelProps = {}) 
           {summaryHealth.degraded && (
             <span
               title={`长对话摘要连续 ${summaryHealth.consecutiveFailures} 次生成失败，早期对话内容暂不注入。最后错误：${summaryHealth.lastError ?? '详见控制台/trace'}`}
-              className="inline-flex items-center gap-1 shrink-0 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-600 dark:text-amber-400 select-none"
+              className="inline-flex items-center gap-1 shrink-0 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-600 select-none"
             >
               <TriangleAlert className="h-3 w-3" />
               记忆降级

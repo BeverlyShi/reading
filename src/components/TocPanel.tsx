@@ -68,7 +68,7 @@ export function TocPanel({ toc, activeHref, onSelect, onClose }: TocPanelProps) 
       data-wheel-passthrough
       className={cn(
         'fixed left-2 top-[46px] z-30 w-[300px] flex flex-col',
-        'rounded-2xl border border-white/20 dark:border-white/10 shadow-2xl overflow-hidden',
+        'rounded-2xl border border-white/20 shadow-2xl overflow-hidden',
         'bg-background/55 backdrop-blur-2xl backdrop-saturate-150',
         'animate-in fade-in slide-in-from-top-2 duration-150 ease-out',
       )}
