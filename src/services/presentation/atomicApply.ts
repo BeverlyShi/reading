@@ -59,9 +59,15 @@ import {
 } from './state';
 import {
   getBuiltinTemplateRuntime,
-  readCanvasPresentationCatalog,
+  readCanvasPresentationContext,
+  resolveTemplateRuntimes,
 } from './catalog';
+import type { CanvasTemplate } from '@/services/canvas/templateLibrary';
+import type { OutlineTemplateSpec } from '@/services/outline/outlineTemplates';
 import { emitPresentationChanged } from './locks';
+
+/** Plan 点名的模板 id → 运行时（内置七件 + 已发布的用户模板），求值不通的进 failures。 */
+type TemplateRuntimes = Awaited<ReturnType<typeof resolveTemplateRuntimes>>;
 
 interface Proposal {
   path: string;
@@ -108,7 +114,7 @@ interface DesiredRegion {
   id: string;
   binding?: BindingRow;
   row?: RegionRow;
-  runtime: NonNullable<ReturnType<typeof getBuiltinTemplateRuntime>>;
+  runtime: OutlineTemplateSpec;
   params: JsonObject;
   cards: DesiredCard[];
   currentPresentation: JsonValue;
@@ -334,11 +340,16 @@ function buildSlots(
   return roots;
 }
 
-function currentTemplateId(source: string): string | null {
+/**
+ * 区域行里存的是**插入那一刻的 source 快照**，回头认它是哪个模板只能拿源码比对。用户模板
+ * 发布新版本会原地改写源码（v96），老快照因此认不回来——那正好是「这块布局跟库里那版不是
+ * 同一个东西」，当成没有模板 id 处理即可。
+ */
+function currentTemplateId(source: string, userTemplates: CanvasTemplate[]): string | null {
   for (const id of ['general', 'chronology', 'comparison', 'hierarchy', 'matrix', 'process', 'spatial']) {
     if (getBuiltinTemplateRuntime(id)?.source === source) return id;
   }
-  return null;
+  return userTemplates.find(template => template.source === source)?.id ?? null;
 }
 
 function validatePlanAgainstContext(
@@ -346,6 +357,7 @@ function validatePlanAgainstContext(
   snapshot: PresentationSnapshot,
   outline: OutlineSnapshot,
   catalog: PresentationCatalog,
+  templates: TemplateRuntimes,
   checkPresentationVersion = true,
 ): PresentationError[] {
   const problems: PresentationError[] = [];
@@ -434,9 +446,19 @@ function validatePlanAgainstContext(
     }
     const template = catalog.templates.find(asset =>
       asset.id === issuePlan.template.asset.id && asset.version === issuePlan.template.asset.version);
-    if (!template || !getBuiltinTemplateRuntime(issuePlan.template.asset.id)) {
+    const runtimeFailure = templates.failures.get(issuePlan.template.asset.id);
+    if (!template || (!templates.runtimes.has(issuePlan.template.asset.id) && !runtimeFailure)) {
       problems.push(resultError(
-        'unknown_template', `模板不存在或版本不匹配：${issuePlan.template.asset.id}`,
+        'unknown_template',
+        `模板不存在或版本不匹配：${issuePlan.template.asset.id}`
+        + '（用户模板发布新版本后版本号会变，请重新 inspect_canvas_presentation 拿最新目录）',
+        `$.plan.issues[${issueIndex}].template.asset`, [issue.id],
+      ));
+    } else if (runtimeFailure) {
+      // 模板在目录里，但那段源码现在跑不起来：整份 plan 拒掉，不悄悄换成别的布局
+      problems.push(resultError(
+        'template_runtime_failed',
+        `模板代码求值失败，本次一行都没写：${issuePlan.template.asset.id} — ${runtimeFailure}`,
         `$.plan.issues[${issueIndex}].template.asset`, [issue.id],
       ));
     } else {
@@ -829,6 +851,8 @@ async function buildDesired(
   snapshot: PresentationSnapshot,
   outline: OutlineSnapshot,
   components: Map<string, ComponentSnapshot>,
+  templates: TemplateRuntimes,
+  userTemplates: CanvasTemplate[],
 ): Promise<{ regions: DesiredRegion[]; proposals: Proposal[] }> {
   const regions: DesiredRegion[] = [];
   const proposals: Proposal[] = [];
@@ -845,7 +869,7 @@ async function buildDesired(
       ?? (issue.canvasRegionId && regionRows.has(issue.canvasRegionId) ? issue.canvasRegionId : null)
       ?? stablePresentationId('region', request.topic_id, issue.id);
     const regionRow = regionRows.get(regionId);
-    const runtime = getBuiltinTemplateRuntime(issuePlan.template.asset.id)!;
+    const runtime = templates.runtimes.get(issuePlan.template.asset.id)!;
     const currentRegionSlots = regionRow
       ? parseJson<RawSlot[]>(regionRow.slots_json, []) : [];
     const cards: DesiredCard[] = [];
@@ -996,7 +1020,7 @@ async function buildDesired(
     const slots = buildSlots(runtime, cards, currentRegionSlots);
     const currentPresentation = regionRow ? {
       name: regionRow.name,
-      template: currentTemplateId(regionRow.source),
+      template: currentTemplateId(regionRow.source, userTemplates),
       params: parseJson<JsonObject>(regionRow.params_json, {}),
     } as unknown as JsonValue : null;
     const proposedPresentation = {
@@ -1086,6 +1110,7 @@ function componentSnapshots(rows: ComponentRow[]): Map<string, ComponentSnapshot
 function buildRetirementPlan(
   snapshot: PresentationSnapshot,
   desired: DesiredRegion[],
+  userTemplates: CanvasTemplate[],
 ): RetirementPlan {
   const proposals: Proposal[] = [];
   const aspectMap = aspects(snapshot);
@@ -1182,7 +1207,7 @@ function buildRetirementPlan(
     const issueId = bindingSourceIds(binding)[0] ?? binding.entity_id;
     const presentation = {
       name: row.name,
-      template: currentTemplateId(row.source),
+      template: currentTemplateId(row.source, userTemplates),
       params: parseJson<JsonObject>(row.params_json, {}),
     } as unknown as JsonValue;
     const layout = {
@@ -1257,9 +1282,9 @@ export async function applyOutlinePresentation(
   }
   const request = structural.value;
   const db = await getDb();
-  const [loaded, catalog, outlineTree, componentRows, topicRows, bookRows] = await Promise.all([
+  const [loaded, context, outlineTree, componentRows, topicRows, bookRows] = await Promise.all([
     loadPresentationSnapshot(request.topic_id, db),
-    readCanvasPresentationCatalog(),
+    readCanvasPresentationContext(),
     readOutlineTree(db, request.topic_id),
     db.select<ComponentRow[]>('SELECT id, name, height, fields_json, body FROM canvas_components'),
     db.select<Array<{ name: string }>>('SELECT name FROM topics WHERE id = ?', [request.topic_id]),
@@ -1280,8 +1305,15 @@ export async function applyOutlinePresentation(
     aspects: loaded.aspects.filter(row => !orphanKeys.has(`${row.entity_type}:${row.entity_id}`)),
   };
 
+  // 模板运行时要先解析出来：用户模板的源码得在沙箱里求一次值，跑不通的整份 plan 就拒了
+  const { catalog, templates: userTemplates } = context;
+  const templateRuntimes = await resolveTemplateRuntimes(
+    request.plan.issues.map(issuePlan => issuePlan.template.asset.id),
+    userTemplates,
+  );
+
   const contextErrors = validatePlanAgainstContext(
-    request, snapshot, outlineTree.snapshot, catalog, false,
+    request, snapshot, outlineTree.snapshot, catalog, templateRuntimes, false,
   );
   if (contextErrors.length) {
     return emptyResult(request, 'rejected', snapshot.presentation?.version ?? null, contextErrors);
@@ -1334,8 +1366,10 @@ export async function applyOutlinePresentation(
     snapshot,
     outlineTree.snapshot,
     componentSnapshots(componentRows),
+    templateRuntimes,
+    userTemplates,
   );
-  const retirement = buildRetirementPlan(snapshot, desired.regions);
+  const retirement = buildRetirementPlan(snapshot, desired.regions, userTemplates);
   const canvasStyle = buildCanvasStyleProposal(request, snapshot);
   const conflicts = [
     ...(canvasStyle ? [canvasStyle] : []),
@@ -1484,7 +1518,7 @@ export async function applyOutlinePresentation(
     collectSlots(finalSlots, region.id, finalSlotByCard);
     const finalTemplateId = typeof finalPresentation.template === 'string'
       ? finalPresentation.template : region.runtime.canonicalKey;
-    const finalRuntime = getBuiltinTemplateRuntime(finalTemplateId);
+    const finalRuntime = templateRuntimes.runtimes.get(finalTemplateId) ?? null;
     if (!presentationDecision.keep && !finalRuntime) {
       return emptyResult(request, 'rejected', snapshot.presentation?.version ?? null, [
         resultError('invalid_manual_merge', '区域呈现引用了未知模板', targetPath('region', region.issueId, 'presentation')),

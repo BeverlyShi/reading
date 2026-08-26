@@ -557,6 +557,8 @@ Catalog 只列当前真实可用的资产，不得猜测未返回的模板、组
 
 **返回**：\`draft_id\` / \`asset_kind\` / \`asset_id\` / \`status\` / \`content_hash\` / \`validation\`。\`status='validated'\` = 校验通过，去预览；\`status='draft'\` = 有问题，看 \`validation.issues\`（每条含 \`kind\`：\`schema\` 结构不全 / \`security\` 触了沙箱红线 / \`runtime\` 代码跑不起来）改完用同一个 \`draft_id\` 再调一次。
 
+\`validation.warnings\` 不拦人，但要看：出现 \`duplicate_asset\` 说明这份内容与某个**已发布资产一模一样**——先跟用户确认是不是直接复用那一份，别在资产库里堆两个一样的东西。
+
 **和别的工具怎么衔接**：样式预设 → 本工具 → preview（画布上临时套用）→ 用户在对话里点头 → publish。代码资产 → 本工具 → preview（试渲染并送审）→ 用户在 App 审核面板裁定 → inspect_canvas_asset_review 拿 approval_token → publish 带上它。`,
     inputSchema: {
       type: 'object',

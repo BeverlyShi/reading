@@ -87,6 +87,7 @@ interface DraftReply {
   validation: {
     valid: boolean;
     issues: Array<{ path: string; code: string; kind: string; message: string }>;
+    warnings?: Array<{ code: string; message: string }>;
   };
 }
 
@@ -598,5 +599,48 @@ describe('三件工具的边界', () => {
     const draft = await upsert({ name: '照发不误', description: '', tokens: WARM_TOKENS });
     const published = await publishCanvasAsset({ draft_id: draft.draft_id }) as PublishReply;
     expect(published.status).toBe('published');
+  });
+});
+
+describe('内容判重（批 7）', () => {
+  const UNIQUE_TOKENS = { '--canvas-accent': '#0b7285', '--canvas-fs-body': '17px' };
+
+  it('样式预设：token 一模一样就提醒复用，名字与说明不算内容', async () => {
+    const first = await upsert({ name: '青色', description: '偏冷', tokens: UNIQUE_TOKENS });
+    expect(first.validation.warnings).toBeUndefined();
+    const published = await publishCanvasAsset({ draft_id: first.draft_id }) as PublishReply;
+
+    const same = await upsert({ name: '青色（另存）', description: '换个说明', tokens: UNIQUE_TOKENS });
+    expect(same.validation.valid).toBe(true);
+    expect(same.validation.warnings?.[0].code).toBe('duplicate_asset');
+    expect(same.validation.warnings?.[0].message)
+      .toContain(`id=${published.id}, v${published.version}`);
+    // 不阻断：草稿照样进 validated
+    expect(same.status).toBe('validated');
+
+    const other = await upsert({
+      name: '不一样', description: '', tokens: { ...UNIQUE_TOKENS, '--canvas-fs-body': '18px' },
+    });
+    expect(other.validation.warnings).toBeUndefined();
+  });
+
+  it('代码资产：改缩进和换行不算换了个东西，改内容就不再命中', async () => {
+    const db = await getDb();
+    await db.execute(
+      `INSERT INTO canvas_templates (id, name, slot_model, source, created_at, version, origin)
+       VALUES ('dup-tpl', '两列', 'list', ?, 1, 3, 'user')`,
+      [TEMPLATE_CODE],
+    );
+
+    const same = await upsertCode('template', `\r\n${TEMPLATE_CODE.replace(/\n/g, '\r\n')}\r\n  `);
+    expect(same.validation.valid).toBe(true);
+    expect(same.validation.warnings?.[0].message).toContain('id=dup-tpl, v3');
+
+    const changed = await upsertCode('template', TEMPLATE_CODE.replace("name: '两列'", "name: '三列'"));
+    expect(changed.validation.warnings).toBeUndefined();
+
+    // 组件与模板各查各的表，不会互相命中
+    const component = await upsertCode('component', COMPONENT_CODE);
+    expect(component.validation.warnings).toBeUndefined();
   });
 });

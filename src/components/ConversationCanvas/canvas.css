@@ -941,6 +941,67 @@
   background: var(--canvas-accent);
 }
 
+/* ── 我的资产面板（画布资产 V2.2 · 批 7）──────────────────────────────────
+   列表 / 详情两栏复用 .asset-review-* 那套，这里只补筛选行、token 清单与历史版本。 */
+.asset-manager-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+.asset-manager-tokens {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.asset-manager-token {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+.asset-manager-swatch {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.asset-manager-token-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.asset-manager-token-value {
+  color: var(--muted-foreground);
+}
+.asset-manager-versions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.asset-manager-version {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.asset-manager-name {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 12px;
+  background: transparent;
+}
+.asset-manager-name:focus {
+  outline: none;
+  border-color: var(--canvas-accent);
+}
+
 /* ============ 画布上的模板区域（画布布局模板 · 批 2） ============
    区域 = RF 父节点，槽内卡片是它的子节点（另渲，不在本层）。三层结构：
    标题条（唯一拖动手柄）/ 皮肤 iframe（只看不点）/ 槽位层（空槽建卡 + hover 工具条）。 */

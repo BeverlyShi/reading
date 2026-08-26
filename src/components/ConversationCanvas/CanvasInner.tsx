@@ -65,6 +65,7 @@ import { OrphanCardDialog } from './OrphanCardDialog';
 import { CanvasZoomPill } from './CanvasZoomPill';
 import { SelectionActionBar } from './SelectionActionBar';
 import { StylePreviewBar } from './StylePreviewBar';
+import { AssetManagerEntry } from './AssetManagerPanel';
 import { AssetReviewEntry } from './AssetReviewPanel';
 import { ComponentLibraryEntry } from './ComponentLibraryPanel';
 import { TemplateLibraryEntry, TemplateLibraryPanel } from './TemplateLibraryPanel';
@@ -1061,7 +1062,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         </SlotOverlayContext.Provider>
       </CanvasErrorBoundary>
 
-      {/* 右上工具行：框选开关 / 组件库 / 模板库 */}
+      {/* 右上工具行：框选开关 / 组件库 / 模板库 / 资产审核 / 我的资产 */}
       <div className="absolute right-3 top-3 z-30 flex items-center gap-2">
         <button
           type="button"
@@ -1078,6 +1079,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         <ComponentLibraryEntry />
         <TemplateLibraryEntry scope={scope} getInsertPoint={getInsertPoint} />
         <AssetReviewEntry />
+        <AssetManagerEntry />
       </div>
 
       {/* 顶部中间：AI 正在预览一份样式预设草稿（不落库，随时退得出去） */}

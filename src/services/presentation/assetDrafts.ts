@@ -48,9 +48,17 @@ export interface AssetDraftIssue {
   message: string;
 }
 
+/** 不拦人的提醒（目前只有一条：内容与已发布资产完全一致）。 */
+export interface AssetDraftWarning {
+  code: string;
+  message: string;
+}
+
 export interface AssetDraftValidation {
   valid: boolean;
   issues: AssetDraftIssue[];
+  /** 没有提醒时整个字段都不出现，别让模型对着空数组多想 */
+  warnings?: AssetDraftWarning[];
 }
 
 /** 用户在审核面板上的裁定；跟着 validation_json 一起存（见 readValidation）。 */
@@ -270,6 +278,70 @@ function payloadHash(payload: DraftPayload): string {
   return presentationHash(payload as unknown as JsonValue);
 }
 
+/**
+ * 判重用的「内容哈希」，与 content_hash 是两回事：
+ *  - 样式预设只看**生效的那批 token**（白名单外的键根本不生效），名字与说明不算内容；
+ *  - 代码资产看归一后的源码（统一换行 + 去首尾空白），改个缩进不算换了个东西。
+ */
+function sourceHash(kind: CanvasAssetKind, payload: DraftPayload): string {
+  if (kind === 'style_preset') {
+    return presentationHash(
+      pickCanvasTokens((payload as StylePresetPayload).tokens) as unknown as JsonValue,
+    );
+  }
+  return presentationHash(normalizeCode((payload as CodeAssetPayload).code));
+}
+
+function normalizeCode(code: string): string {
+  return code.replace(/\r\n?/g, '\n').trim();
+}
+
+interface PublishedAsset { id: string; version: number; name: string }
+
+/**
+ * 找一份内容完全一致的已发布资产。命中不拦人——用户可能就是要复制一份改名字——但要说出来：
+ * 资产库里躺着两份一模一样的东西，之后谁也说不清该用哪个。
+ */
+async function findDuplicateAsset(
+  kind: CanvasAssetKind, payload: DraftPayload,
+): Promise<PublishedAsset | null> {
+  const hash = sourceHash(kind, payload);
+  const db = await getDb();
+  if (kind === 'style_preset') {
+    const rows = await db.select<Array<PublishedAsset & { tokens_json: string }>>(
+      `SELECT id, version, name, tokens_json FROM canvas_style_presets
+       WHERE status = 'published' ORDER BY id, version`,
+    );
+    for (const row of rows) {
+      let tokens: Record<string, string> = {};
+      try {
+        tokens = pickCanvasTokens(JSON.parse(row.tokens_json) as Record<string, string>);
+      } catch {
+        continue;
+      }
+      if (presentationHash(tokens as unknown as JsonValue) === hash) {
+        return { id: row.id, version: row.version, name: row.name };
+      }
+    }
+    return null;
+  }
+  const table = kind === 'component' ? 'canvas_components' : 'canvas_templates';
+  const rows = await db.select<Array<PublishedAsset & { source: string }>>(
+    `SELECT id, version, name, source FROM ${table} ORDER BY created_at`,
+  );
+  const row = rows.find(item => presentationHash(normalizeCode(item.source ?? '')) === hash);
+  return row ? { id: row.id, version: row.version, name: row.name } : null;
+}
+
+function duplicateWarning(kind: CanvasAssetKind, asset: PublishedAsset): AssetDraftWarning {
+  return {
+    code: 'duplicate_asset',
+    message: `与已有${KIND_LABEL[kind]}「${asset.name}」（id=${asset.id}, v${asset.version}）`
+      + '内容完全一致，建议直接复用那一份而不是新建：资产库里躺着两份一样的东西，'
+      + '之后谁也说不清该用哪个。确实要另存一份就照常往下走。',
+  };
+}
+
 const DRAFT_COLUMNS = `draft_id, asset_kind, asset_id, payload_json, content_hash, status,
   validation_json, approval_token, updated_at`;
 
@@ -292,6 +364,8 @@ function readValidation(raw: string | null): StoredValidation {
     return {
       valid: Boolean(parsed?.valid),
       issues: Array.isArray(parsed?.issues) ? parsed.issues : [],
+      ...(Array.isArray(parsed?.warnings) && parsed.warnings.length
+        ? { warnings: parsed.warnings } : {}),
       ...(parsed?.review ? { review: parsed.review } : {}),
     };
   } catch {
@@ -330,6 +404,9 @@ export async function upsertCanvasAssetDraft(args: Record<string, unknown>): Pro
 
   const payload = readPayload(kind, args.payload);
   const validation = validateDraft(kind, payload);
+  // 判重只在建 / 改草稿这一步做：越早说越省事，发布那一步再提醒已经晚了
+  const duplicate = validation.valid ? await findDuplicateAsset(kind, payload) : null;
+  if (duplicate) validation.warnings = [duplicateWarning(kind, duplicate)];
   const assetId = asString(args.asset_id ?? args.assetId).trim()
     || existing?.asset_id
     || crypto.randomUUID();
@@ -367,14 +444,15 @@ export async function upsertCanvasAssetDraft(args: Record<string, unknown>): Pro
     status,
     content_hash: contentHash,
     validation,
-    note: !validation.valid
-      ? '草稿有问题，本次没有校验通过：按 validation.issues 逐条改正，用同一个 draft_id 再调一次。'
-        + '列出来的违规项即使发布也不会生效。'
-      : isCodeAsset(kind)
-        ? '草稿已通过校验。下一步用 preview_canvas_asset_draft 做试渲染并提交审核面板，'
-          + '用户批准后才拿得到 approval_token，publish_canvas_asset 要带着它。'
-        : '草稿已校验通过。下一步用 preview_canvas_asset_draft 让用户在画布上看一眼，'
-          + '他点头之后再 publish_canvas_asset。',
+    note: (duplicate ? `${duplicateWarning(kind, duplicate).message}\n` : '')
+      + (!validation.valid
+        ? '草稿有问题，本次没有校验通过：按 validation.issues 逐条改正，用同一个 draft_id 再调一次。'
+          + '列出来的违规项即使发布也不会生效。'
+        : isCodeAsset(kind)
+          ? '草稿已通过校验。下一步用 preview_canvas_asset_draft 做试渲染并提交审核面板，'
+            + '用户批准后才拿得到 approval_token，publish_canvas_asset 要带着它。'
+          : '草稿已校验通过。下一步用 preview_canvas_asset_draft 让用户在画布上看一眼，'
+            + '他点头之后再 publish_canvas_asset。'),
   };
 }
 
@@ -623,8 +701,9 @@ async function publishCodeAsset(
     note: kind === 'component'
       ? '发布 ≠ 应用：卡片上不会自动多出这个组件。要用它，重新调 inspect_canvas_presentation 拿最新 '
         + 'catalog_version，再用 present_outline 在内容块里引用 {kind:\'component\', id, version}。'
-      : '发布 ≠ 应用：画布上不会自动长出这块布局。用户模板目前只能由用户自己在模板库面板插到画布上，'
-        + 'present_outline 的 template 仍只接受七个内置模板。',
+      : '发布 ≠ 应用：画布上不会自动长出这块布局。要用它，重新调 inspect_canvas_presentation 拿最新 '
+        + 'catalog_version，再用 present_outline 在议题上引用 {kind:\'template\', id, version}。'
+        + '用户模板没有槽位数据契约，slot_data 给空对象即可。',
   };
 }
 
