@@ -8,8 +8,10 @@ export type JsonValue =
 export type JsonObject = { [key: string]: JsonValue };
 export type JsonSchema = Record<string, unknown>;
 
+export type PresentationAssetKind = 'template' | 'component' | 'style_preset';
+
 export interface PresentationAssetRef<
-  K extends 'template' | 'component' = 'template' | 'component',
+  K extends PresentationAssetKind = PresentationAssetKind,
 > {
   kind: K;
   id: string;
@@ -96,6 +98,19 @@ export interface ComponentDescriptor {
   fallback_renderer: StandardBlockType;
 }
 
+/**
+ * 一组画布 token 的覆盖值，不带任何可执行代码：键必须落在 CANVAS token 白名单里，
+ * 值过统一的安全校验。同 id 的新版本是一整行新记录，旧版本不可变。
+ */
+export interface StylePresetDescriptor {
+  id: string;
+  version: number;
+  name: string;
+  origin: 'builtin' | 'user';
+  description: string;
+  tokens: Record<string, string>;
+}
+
 export type ComponentData = JsonObject;
 
 export type CardBlockType =
@@ -132,6 +147,7 @@ export interface PresentationCatalog {
   catalog_version: number;
   templates: TemplateDescriptor[];
   components: ComponentDescriptor[];
+  style_presets: StylePresetDescriptor[];
   card_capabilities: CardContentCapabilities;
   excluded_components?: ExcludedComponentNote[];
 }
@@ -149,6 +165,8 @@ export interface RegionPresentationState {
   template: PresentationAssetRef<'template'> | null;
   layout_state: ManagedAspectState;
   presentation_state: ManagedAspectState;
+  /** 区域级样式覆盖的受管理状态；当前值 = 该区域绑定上的 style 引用（没有则为 null）。 */
+  style_state: ManagedAspectState;
 }
 
 export interface CardPresentationState {
@@ -187,6 +205,8 @@ export interface CanvasPresentationState {
   outline_version: number;
   presentation_version: number | null;
   is_empty: boolean;
+  /** 画布级样式的受管理状态；当前值 = 整块画布当前的 style 引用（没有则为 null）。 */
+  style_state: ManagedAspectState;
   regions: RegionPresentationState[];
   cards: CardPresentationState[];
   blocks: BlockPresentationState[];
@@ -274,6 +294,8 @@ export interface IssuePresentationPlan {
     confidence: number;
   };
   claims: ClaimPresentationPlan[];
+  /** 区域级样式覆盖：缺省 = 不表态，保持现状；显式 null = 清除本区域样式，回到画布级。 */
+  style?: PresentationAssetRef<'style_preset'> | null;
 }
 
 export interface PresentationPlan {
@@ -283,6 +305,8 @@ export interface PresentationPlan {
   outline_version: number;
   base_presentation_version: number | null;
   catalog_version: number;
+  /** 画布级样式：缺省 = 不表态，保持现状；显式 null = 清除画布样式，回到主题默认。 */
+  canvas_style?: PresentationAssetRef<'style_preset'> | null;
   issues: IssuePresentationPlan[];
 }
 
@@ -319,6 +343,7 @@ export type PresentationConflictKind =
   | 'presentation'
   | 'template'
   | 'component_data'
+  | 'style'
   | 'locked';
 
 export interface PresentationConflict {

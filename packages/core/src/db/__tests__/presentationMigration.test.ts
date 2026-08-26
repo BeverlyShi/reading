@@ -6,7 +6,7 @@ import { count, makeMigratedDb, type TestDb } from '../../testing/db.js';
 describe('presentation migration v91', () => {
   it('迁移头推进到 v91 并创建三张元数据表', async () => {
     const db = await makeMigratedDb();
-    expect(latestSchemaVersion()).toBe(92);
+    expect(latestSchemaVersion()).toBe(95);
 
     const tables = await db.select<Array<{ name: string }>>(
       `SELECT name FROM sqlite_master
@@ -170,6 +170,97 @@ async function seedOrphans(): Promise<TestDb> {
   await db.execute('UPDATE schema_version SET version = 91');
   return db;
 }
+
+describe('presentation migration v93–v95', () => {
+  it('新库建出样式预设表、草稿表与两处样式引用列', async () => {
+    const db = await makeMigratedDb();
+
+    const tables = await db.select<Array<{ name: string }>>(
+      `SELECT name FROM sqlite_master
+       WHERE type = 'table' AND name IN ('canvas_style_presets', 'canvas_asset_drafts')
+       ORDER BY name`,
+    );
+    expect(tables.map(row => row.name)).toEqual(['canvas_asset_drafts', 'canvas_style_presets']);
+
+    const presentationColumns = await db.select<Array<{ name: string }>>(
+      'PRAGMA table_info(canvas_presentations)',
+    );
+    expect(presentationColumns.map(row => row.name)).toContain('canvas_style_json');
+    const bindingColumns = await db.select<Array<{ name: string }>>(
+      'PRAGMA table_info(canvas_presentation_bindings)',
+    );
+    expect(bindingColumns.map(row => row.name)).toContain('style_ref_json');
+    db.close();
+  });
+
+  it('同一预设的多个版本各占一行，重复版本与非法 status 被拒', async () => {
+    const db = await makeMigratedDb();
+    const insert = (version: number, status = 'published') => db.execute(
+      `INSERT INTO canvas_style_presets
+        (id, version, name, description, tokens_json, origin, status, created_at)
+       VALUES ('warm', ?, '暖调', '偏暖的纸感', '{"--canvas-bg":"#fff8f0"}', 'user', ?, 0)`,
+      [version, status],
+    );
+
+    await insert(1);
+    await insert(2);
+    expect(await count(db, 'SELECT COUNT(*) AS n FROM canvas_style_presets')).toBe(2);
+    await expect(insert(2)).rejects.toThrow();
+    await expect(insert(3, 'draft')).rejects.toThrow();
+    await expect(db.execute(
+      `INSERT INTO canvas_style_presets
+        (id, version, name, description, tokens_json, origin, status, created_at)
+       VALUES ('bad', 1, '坏的', '', 'not-json', 'user', 'published', 0)`,
+    )).rejects.toThrow();
+    db.close();
+  });
+
+  it('受管理属性表接受画布级样式与区域级样式，未知面仍被拒', async () => {
+    const db = await makeMigratedDb();
+    const aspect = (entityType: string, entityId: string, name: string) => db.execute(
+      `INSERT INTO canvas_presentation_aspects
+        (entity_type, entity_id, aspect, locked, last_ai_hash, last_ai_value_json, updated_at)
+       VALUES (?, ?, ?, 0, 'h', 'null', 0)`,
+      [entityType, entityId, name],
+    );
+
+    await aspect('canvas', 'topic-1', 'style');
+    await aspect('region', 'region-1', 'style');
+    expect(await count(
+      db, "SELECT COUNT(*) AS n FROM canvas_presentation_aspects WHERE aspect = 'style'",
+    )).toBe(2);
+    await expect(aspect('canvas', 'topic-1', 'unknown')).rejects.toThrow();
+    await expect(aspect('slot', 'slot-1', 'style')).rejects.toThrow();
+    db.close();
+  });
+
+  it('旧库重放这三批：存量基线原样保留，新表新列照样可用', async () => {
+    const db = await makeMigratedDb();
+    await db.execute(
+      `INSERT INTO canvas_presentation_aspects
+        (entity_type, entity_id, aspect, locked, last_ai_hash, last_ai_value_json, updated_at)
+       VALUES ('card', 'card-1', 'title', 1, 'hash-1', '"标题"', 7)`,
+    );
+    await db.execute('UPDATE schema_version SET version = 92');
+
+    await migrate(db);
+
+    expect(latestSchemaVersion()).toBe(95);
+    expect(await db.select(
+      `SELECT locked, last_ai_hash, last_ai_value_json, updated_at
+       FROM canvas_presentation_aspects WHERE entity_id = 'card-1'`,
+    )).toEqual([{ locked: 1, last_ai_hash: 'hash-1', last_ai_value_json: '"标题"', updated_at: 7 }]);
+    await db.execute(
+      `INSERT INTO canvas_presentations
+        (topic_id, version, outline_version, last_note, catalog_version, canvas_style_json, updated_at)
+       VALUES ('t1', 1, 1, '呈现', 1, '{"kind":"style_preset","id":"warm","version":1}', 0)`,
+    );
+    expect(await db.select(
+      "SELECT canvas_style_json FROM canvas_presentations WHERE topic_id = 't1'",
+    )).toEqual([{ canvas_style_json: '{"kind":"style_preset","id":"warm","version":1}' }]);
+    db.close();
+  });
+});
 
 describe('presentation migration v92', () => {
   it('洗掉节点孤儿、实体孤儿、级联块与悬空基线，健康的一套原样保留', async () => {

@@ -140,17 +140,17 @@ describe('presentation state and card reconciliation', () => {
         {
           topic_id: 'topic-1', entity_type: 'card', entity_id: 'card-1', parent_entity_id: 'region-1',
           outline_node_ids_json: '["claim-1"]', plan_block_key: null, content_mode: null,
-          last_outline_version: 2, created_at: 1, updated_at: 1,
+          style_ref_json: null, last_outline_version: 2, created_at: 1, updated_at: 1,
         },
         {
           topic_id: 'topic-1', entity_type: 'block', entity_id: 'block-1', parent_entity_id: 'card-1',
           outline_node_ids_json: '["material-1"]', plan_block_key: 'metric', content_mode: 'auto',
-          last_outline_version: 2, created_at: 1, updated_at: 1,
+          style_ref_json: null, last_outline_version: 2, created_at: 1, updated_at: 1,
         },
         {
           topic_id: 'topic-1', entity_type: 'block', entity_id: 'block-2', parent_entity_id: 'card-1',
           outline_node_ids_json: '["material-2"]', plan_block_key: 'explanation', content_mode: 'auto',
-          last_outline_version: 2, created_at: 1, updated_at: 1,
+          style_ref_json: null, last_outline_version: 2, created_at: 1, updated_at: 1,
         },
       ],
       aspects: [
@@ -189,7 +189,9 @@ describe('presentation state and card reconciliation', () => {
         if (sql.includes('FROM canvas_presentations')) return [] as T;
         if (sql.includes('FROM projects')) return [{ id: 'project-1' }] as T;
         if (sql.includes('FROM canvas_presentation_bindings')) return snapshot.bindings as T;
+        if (sql.includes("entity_type = 'canvas'")) return [] as T;
         if (sql.includes('FROM canvas_presentation_aspects')) return snapshot.aspects as T;
+        if (sql.includes('FROM canvas_style_presets')) return [] as T;
         if (sql.includes('FROM canvas_components')) return [] as T;
         if (sql.includes('FROM canvas_regions')) return [] as T;
         if (sql.includes('FROM canvas_cards')) return snapshot.cards as T;

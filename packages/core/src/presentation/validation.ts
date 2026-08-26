@@ -5,6 +5,8 @@ import type {
   JsonObject,
   JsonSchema,
   PresentOutlineRequest,
+  PresentationPlan,
+  StylePresetDescriptor,
   TemplateDescriptor,
 } from './types.js';
 
@@ -225,6 +227,33 @@ export function validateTemplateConstraints(
       ));
     }
   }
+  return problems;
+}
+
+/**
+ * 方案里引用的样式预设必须在 Catalog 里精确到版本地存在。
+ * 缺省（字段不出现）与显式 null 都不算引用，直接放行——那是「不表态」和「清除」。
+ */
+export function validateStylePresetRefs(
+  plan: PresentationPlan,
+  stylePresets: StylePresetDescriptor[],
+  path = '$.plan',
+): PresentationValidationIssue[] {
+  const known = new Set(stylePresets.map(preset => `${preset.id}:${preset.version}`));
+  const problems: PresentationValidationIssue[] = [];
+  const check = (ref: PresentationPlan['canvas_style'], refPath: string) => {
+    if (!ref) return;
+    if (!known.has(`${ref.id}:${ref.version}`)) {
+      problems.push(issue(
+        refPath, 'unknown_style_preset',
+        `样式预设不存在或版本不匹配：${ref.id}`,
+      ));
+    }
+  };
+  check(plan.canvas_style, `${path}.canvas_style`);
+  plan.issues.forEach((issuePlan, index) => {
+    check(issuePlan.style, `${path}.issues[${index}].style`);
+  });
   return problems;
 }
 

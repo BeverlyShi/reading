@@ -4,11 +4,16 @@ import {
   buildPresentationCatalog,
   COMPONENT_EXCLUDED_REASON,
   componentDescriptorFromManifest,
+  stylePresetDescriptorFromRow,
   type ComponentDescriptor,
   type ExcludedComponentNote,
   type PresentationCatalog,
+  type StylePresetDescriptor,
+  type StylePresetRow,
 } from '@reading/core/presentation';
 import { listComponents, type CanvasComponent } from '@/services/canvas/componentLibrary';
+import { getDb } from '@/services/db';
+import { isTauri } from '@/services/env';
 import {
   BUILTIN_OUTLINE_TEMPLATES,
   type CanonicalOutlineTemplateKey,
@@ -32,7 +37,21 @@ export function toComponentDescriptor(component: CanvasComponent): ComponentDesc
   return componentDescriptorFromManifest(component.id, component.manifest);
 }
 
-export function buildCanvasPresentationCatalog(components: CanvasComponent[]): PresentationCatalog {
+/** AI 要精确到版本地引用，所以每个已发布版本都单独列一条，不只列最新版。 */
+export async function listPublishedStylePresets(): Promise<StylePresetDescriptor[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<StylePresetRow[]>(
+    `SELECT id, version, name, description, tokens_json, origin
+     FROM canvas_style_presets WHERE status = 'published' ORDER BY id, version`,
+  );
+  return rows.map(stylePresetDescriptorFromRow);
+}
+
+export function buildCanvasPresentationCatalog(
+  components: CanvasComponent[],
+  stylePresets: StylePresetDescriptor[] = [],
+): PresentationCatalog {
   const descriptors: ComponentDescriptor[] = [];
   const excluded: ExcludedComponentNote[] = [];
   for (const component of components) {
@@ -45,11 +64,15 @@ export function buildCanvasPresentationCatalog(components: CanvasComponent[]): P
       });
     }
   }
-  return buildPresentationCatalog(descriptors, excluded);
+  return buildPresentationCatalog(descriptors, excluded, stylePresets);
 }
 
 export async function readCanvasPresentationCatalog(): Promise<PresentationCatalog> {
-  return buildCanvasPresentationCatalog(await listComponents());
+  const [components, stylePresets] = await Promise.all([
+    listComponents(),
+    listPublishedStylePresets(),
+  ]);
+  return buildCanvasPresentationCatalog(components, stylePresets);
 }
 
 /** 测试/启动自检用：Catalog 给 AI 的每个内置 id 都必须有真实运行时资产。 */

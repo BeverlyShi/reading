@@ -6,6 +6,7 @@ import type {
   ExcludedComponentNote,
   JsonSchema,
   PresentationCatalog,
+  StylePresetDescriptor,
   TemplateDescriptor,
 } from './types.js';
 
@@ -277,6 +278,39 @@ export const BUILTIN_CARD_CONTENT_CAPABILITIES: CardContentCapabilities = {
   },
 };
 
+export interface StylePresetRow {
+  id: string;
+  version: number;
+  name: string;
+  description: string;
+  tokens_json: string;
+  origin: string;
+}
+
+/** canvas_style_presets 的一行 → Catalog 描述符；两侧（app / 无头）共用同一套解析。 */
+export function stylePresetDescriptorFromRow(row: StylePresetRow): StylePresetDescriptor {
+  let tokens: Record<string, string> = {};
+  try {
+    const parsed = JSON.parse(row.tokens_json) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      tokens = Object.fromEntries(
+        Object.entries(parsed as Record<string, unknown>)
+          .filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+      );
+    }
+  } catch {
+    tokens = {};
+  }
+  return {
+    id: row.id,
+    version: Number(row.version),
+    name: row.name,
+    origin: row.origin === 'builtin' ? 'builtin' : 'user',
+    description: row.description ?? '',
+    tokens,
+  };
+}
+
 function cloneCatalogData<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
@@ -293,10 +327,12 @@ function canonical(value: unknown): string {
 export function computePresentationCatalogVersion(
   templates: TemplateDescriptor[],
   components: ComponentDescriptor[],
+  stylePresets: StylePresetDescriptor[] = [],
 ): number {
   const normalized = {
     templates: [...templates].sort((a, b) => `${a.id}:${a.version}`.localeCompare(`${b.id}:${b.version}`)),
     components: [...components].sort((a, b) => `${a.id}:${a.version}`.localeCompare(`${b.id}:${b.version}`)),
+    style_presets: [...stylePresets].sort((a, b) => `${a.id}:${a.version}`.localeCompare(`${b.id}:${b.version}`)),
   };
   const input = canonical(normalized);
   let hash = 0x811c9dc5;
@@ -315,18 +351,22 @@ export const PRESENTATION_CATALOG_VERSION = computePresentationCatalogVersion(
 export function buildPresentationCatalog(
   components: ComponentDescriptor[] = [],
   excludedComponents: ExcludedComponentNote[] = [],
+  stylePresets: StylePresetDescriptor[] = [],
 ): PresentationCatalog {
   const templates = cloneCatalogData(BUILTIN_TEMPLATE_DESCRIPTORS);
   const normalizedComponents = cloneCatalogData(components);
+  const normalizedStylePresets = cloneCatalogData(stylePresets);
   const cardCapabilities = cloneCatalogData(BUILTIN_CARD_CONTENT_CAPABILITIES);
   return {
     schema_version: PRESENTATION_SCHEMA_VERSION,
     catalog_version: computePresentationCatalogVersion(
       templates,
       normalizedComponents,
+      normalizedStylePresets,
     ),
     templates,
     components: normalizedComponents,
+    style_presets: normalizedStylePresets,
     card_capabilities: cardCapabilities,
     ...(excludedComponents.length
       ? { excluded_components: cloneCatalogData(excludedComponents) } : {}),

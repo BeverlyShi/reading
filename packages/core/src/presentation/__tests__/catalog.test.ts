@@ -4,14 +4,20 @@ import {
   BUILTIN_TEMPLATE_DESCRIPTORS,
   PRESENTATION_CATALOG_VERSION,
   buildPresentationCatalog,
+  stylePresetDescriptorFromRow,
 } from '../catalog.js';
-import type { ComponentDescriptor } from '../types.js';
+import type { ComponentDescriptor, StylePresetDescriptor } from '../types.js';
 
 const component = (id: string): ComponentDescriptor => ({
   id, version: 1, name: id, origin: 'user', description: '测试组件',
   accepted_material_kinds: ['metric'], use_when: ['有数值'], avoid_when: ['无数值'],
   input_schema: { type: 'object', properties: {} }, constraints: {},
   examples: [{ description: '示例', data: {} }], fallback_renderer: 'paragraph',
+});
+
+const preset = (id: string, version = 1): StylePresetDescriptor => ({
+  id, version, name: id, origin: 'user', description: '测试预设',
+  tokens: { '--canvas-bg': '#fff8f0' },
 });
 
 describe('presentation catalog', () => {
@@ -48,8 +54,34 @@ describe('presentation catalog', () => {
       catalog_version: PRESENTATION_CATALOG_VERSION,
       templates: BUILTIN_TEMPLATE_DESCRIPTORS,
       components: [],
+      style_presets: [],
       card_capabilities: BUILTIN_CARD_CONTENT_CAPABILITIES,
     });
+  });
+
+  it('样式预设逐版本进 Catalog，描述变化改版本、输入顺序不改', () => {
+    const catalog = buildPresentationCatalog([], [], [preset('warm', 2), preset('warm', 1)]);
+    expect(catalog.style_presets.map(item => `${item.id}:${item.version}`))
+      .toEqual(['warm:2', 'warm:1']);
+    expect(catalog.catalog_version).not.toBe(PRESENTATION_CATALOG_VERSION);
+    expect(catalog.catalog_version).toBe(
+      buildPresentationCatalog([], [], [preset('warm', 1), preset('warm', 2)]).catalog_version,
+    );
+    expect(buildPresentationCatalog([], [], [{ ...preset('warm'), description: '变了' }]).catalog_version)
+      .not.toBe(buildPresentationCatalog([], [], [preset('warm')]).catalog_version);
+  });
+
+  it('预设行解析只收字符串 token，坏 JSON 退化成空表', () => {
+    expect(stylePresetDescriptorFromRow({
+      id: 'warm', version: 2, name: '暖调', description: '偏暖',
+      tokens_json: '{"--canvas-bg":"#fff","--canvas-gap":12}', origin: 'builtin',
+    })).toEqual({
+      id: 'warm', version: 2, name: '暖调', origin: 'builtin', description: '偏暖',
+      tokens: { '--canvas-bg': '#fff' },
+    });
+    expect(stylePresetDescriptorFromRow({
+      id: 'bad', version: 1, name: '坏的', description: '', tokens_json: '[', origin: 'x',
+    })).toMatchObject({ origin: 'user', tokens: {} });
   });
 
   it('被排除的组件单列一份，且不参与版本计算', () => {

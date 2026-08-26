@@ -9,12 +9,14 @@ import {
   validateComponentConstraints,
   validatePresentationStructure,
   validatePresentOutlineRequest,
+  validateStylePresetRefs,
   validateTemplateConstraints,
 } from '../validation.js';
 import type {
   ClaimPresentationPlan,
   ComponentDescriptor,
   JsonObject,
+  PresentationPlan,
   TemplateDescriptor,
 } from '../types.js';
 
@@ -267,6 +269,53 @@ describe('validatePresentOutlineRequest', () => {
         path: '$.plan.issues[0].claims[0].blocks[0].rows[0].cells',
         code: 'table_width',
       }),
+    ]);
+  });
+});
+
+describe('style preset refs', () => {
+  const styled = (
+    canvasStyle: unknown,
+    issueStyle: unknown,
+  ): Record<string, unknown> => {
+    const input = request([block('paragraph', { text: '正文' })]);
+    const plan = input.plan as Record<string, unknown>;
+    if (canvasStyle !== undefined) plan.canvas_style = canvasStyle;
+    if (issueStyle !== undefined) {
+      (plan.issues as Array<Record<string, unknown>>)[0].style = issueStyle;
+    }
+    return input;
+  };
+  const ref = { kind: 'style_preset', id: 'warm', version: 1 };
+
+  it.each([
+    ['缺省', undefined, undefined],
+    ['显式 null', null, null],
+    ['具体引用', ref, ref],
+  ])('画布级与区域级样式的%s都是合法结构', (_name, canvasStyle, issueStyle) => {
+    expect(validatePresentOutlineRequest(styled(canvasStyle, issueStyle)).valid).toBe(true);
+  });
+
+  it('样式引用必须带 kind/id/version，写错种类会被结构校验挡下', () => {
+    const result = validatePresentOutlineRequest(styled({ kind: 'template', id: 'warm', version: 1 }, undefined));
+    expect(result.valid).toBe(false);
+    expect(result.issues.some(problem => problem.path === '$.plan.canvas_style')).toBe(true);
+  });
+
+  it('引用 Catalog 里没有的预设或版本会被逐条点名，缺省与 null 放行', () => {
+    const plan = (input: Record<string, unknown>) => input.plan as PresentationPlan;
+    const catalog = [{
+      id: 'warm', version: 1, name: '暖调', origin: 'user' as const,
+      description: '偏暖', tokens: {},
+    }];
+    expect(validateStylePresetRefs(plan(styled(ref, ref)), catalog)).toEqual([]);
+    expect(validateStylePresetRefs(plan(styled(null, undefined)), catalog)).toEqual([]);
+    expect(validateStylePresetRefs(
+      plan(styled({ ...ref, version: 2 }, { ...ref, id: 'cold' })),
+      catalog,
+    )).toEqual([
+      expect.objectContaining({ path: '$.plan.canvas_style', code: 'unknown_style_preset' }),
+      expect.objectContaining({ path: '$.plan.issues[0].style', code: 'unknown_style_preset' }),
     ]);
   });
 });
