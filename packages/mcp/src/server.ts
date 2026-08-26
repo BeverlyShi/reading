@@ -58,6 +58,8 @@ async function execute(tool: string, args: Record<string, unknown>): Promise<unk
     case 'upsert_canvas_asset_draft': return callApp(tool, args);
     case 'preview_canvas_asset_draft': return callApp(tool, args);
     case 'publish_canvas_asset': return callApp(tool, args);
+    // 只读，但草稿的审核状态归 app 那一侧管（面板在那儿），一并转发
+    case 'inspect_canvas_asset_review': return callApp(tool, args);
     default:
       throw new Error(`未知工具「${tool}」，可用工具：${MCP_TOOLS.join(' / ')}。`);
   }

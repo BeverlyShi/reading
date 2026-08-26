@@ -242,14 +242,16 @@ export async function executeMcpTool(
     // 写入工具只在这一侧执行：无头 MCP 通过 appBridge 转发。
     case 'revise_outline': return reviseOutline(args, deps);
     case 'present_outline': return presentOutline(args, deps);
-    // 三件资产创作工具（画布资产 V2.1 · 批 4）：语义层没进 core——预览要动 app 内存里的
-    // 画布状态，无头侧没有画布可预览，整条链路本来就只在这一侧成立。
+    // 四件资产工具（画布资产 V2.1 · 批 4，审核查询是 V2.2 · 批 6）：语义层没进 core——
+    // 预览要动 app 内存里的画布状态、审核面板也在这一侧，整条链路本来就只在这里成立。
     case 'upsert_canvas_asset_draft':
       return (await import('./presentation/assetDrafts')).upsertCanvasAssetDraft(args);
     case 'preview_canvas_asset_draft':
       return (await import('./presentation/assetDrafts')).previewCanvasAssetDraft(args);
     case 'publish_canvas_asset':
       return (await import('./presentation/assetDrafts')).publishCanvasAsset(args);
+    case 'inspect_canvas_asset_review':
+      return (await import('./presentation/assetDrafts')).inspectCanvasAssetReview(args);
     default:
       throw new McpToolError(`未知工具「${tool}」，可用工具：${MCP_TOOLS.join(' / ')}。`);
   }

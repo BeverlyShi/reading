@@ -28,6 +28,7 @@ import { evaluateTemplate, renderTemplate } from '@/services/canvas/templateEngi
 import { CANVAS_TOKEN_NAMES, isSafeCanvasTokenValue, pickCanvasTokens } from '@/services/canvas/tokenSafety';
 import { execWithRetry } from '@/services/canvas/dbUtil';
 import { executeBatchAtomic, getDb } from '@/services/db';
+import { useAssetReviewStore } from '@/stores/assetReviewStore';
 import { useCanvasRegionStore } from '@/stores/canvasRegionStore';
 import { useCanvasStyleStore } from '@/stores/canvasStyleStore';
 
@@ -52,6 +53,20 @@ export interface AssetDraftValidation {
   issues: AssetDraftIssue[];
 }
 
+/** 用户在审核面板上的裁定；跟着 validation_json 一起存（见 readValidation）。 */
+export type ReviewDecision = 'approve' | 'request_changes' | 'reject';
+
+export interface AssetDraftReview {
+  decision: ReviewDecision;
+  note: string;
+  at: number;
+}
+
+/** 落库的那份 JSON：校验结果 + 最近一次裁定（没裁定过就没有 review 字段）。 */
+interface StoredValidation extends AssetDraftValidation {
+  review?: AssetDraftReview;
+}
+
 /** 样式预设草稿的 payload：落库前先归一（trim + 只留字符串值的 token）。 */
 interface StylePresetPayload {
   name: string;
@@ -74,7 +89,9 @@ interface DraftRow {
   payload_json: string;
   content_hash: string;
   status: string;
+  validation_json: string | null;
   approval_token: string | null;
+  updated_at: number;
 }
 
 const TOKEN_NAME_HINT = CANVAS_TOKEN_NAMES.join(' / ');
@@ -253,16 +270,33 @@ function payloadHash(payload: DraftPayload): string {
   return presentationHash(payload as unknown as JsonValue);
 }
 
+const DRAFT_COLUMNS = `draft_id, asset_kind, asset_id, payload_json, content_hash, status,
+  validation_json, approval_token, updated_at`;
+
 async function findDraft(draftId: string): Promise<DraftRow> {
   const db = await getDb();
   const rows = await db.select<DraftRow[]>(
-    `SELECT draft_id, asset_kind, asset_id, payload_json, content_hash, status, approval_token
-     FROM canvas_asset_drafts WHERE draft_id = ?`,
+    `SELECT ${DRAFT_COLUMNS} FROM canvas_asset_drafts WHERE draft_id = ?`,
     [draftId],
   );
   const row = rows[0];
   if (!row) throw new McpToolError(`找不到草稿「${draftId}」：id 可能抄错或已被清理，重新 upsert 一份。`);
   return row;
+}
+
+/** 库里那份 validation_json：坏了 / 没有就当「没校验过也没裁定过」，不让面板炸在一行脏数据上。 */
+function readValidation(raw: string | null): StoredValidation {
+  if (!raw) return { valid: false, issues: [] };
+  try {
+    const parsed = JSON.parse(raw) as StoredValidation;
+    return {
+      valid: Boolean(parsed?.valid),
+      issues: Array.isArray(parsed?.issues) ? parsed.issues : [],
+      ...(parsed?.review ? { review: parsed.review } : {}),
+    };
+  } catch {
+    return { valid: false, issues: [] };
+  }
 }
 
 /** 预设换了值以后皮肤 iframe 得重拼一次 srcdoc（宿主那层内联变量走级联，不用管）。 */
@@ -427,6 +461,8 @@ async function previewCodeAsset(
     'UPDATE canvas_asset_drafts SET status = ?, validation_json = ?, updated_at = ? WHERE draft_id = ?',
     [status, JSON.stringify(result), Date.now(), draft.draft_id],
   );
+  // 送审即把审核面板拉到用户面前（他没开着画布视图的话，面板会在下次打开画布时浮出来）
+  if (result.valid) await useAssetReviewStore.getState().openForReview();
 
   return {
     draft_id: draft.draft_id,
@@ -654,5 +690,170 @@ function draftPublishedStatement(draftId: string, validation: AssetDraftValidati
           WHERE draft_id = ?`,
     params: ['published', JSON.stringify(validation), now, draftId],
     expected_rows: 1,
+  };
+}
+
+// ── 审核面板的数据通路（画布资产 V2.2 · 批 6）────────────────────────────────
+
+/** 一条待审草稿，喂给 App 的资产审核面板（App 侧口径用 camelCase，工具返回才用蛇形）。 */
+export interface AssetReviewDraft {
+  draftId: string;
+  assetKind: CanvasAssetKind;
+  assetId: string;
+  /** 显示名：payload 没给就从说明书 / 模板声明里取，取不出就「未命名」 */
+  name: string;
+  code: string;
+  contentHash: string;
+  updatedAt: number;
+  validation: AssetDraftValidation;
+}
+
+const REVIEW_STATUS: Record<ReviewDecision, string> = {
+  approve: 'needs_user_review',   // 批准不改状态：token 在，publish 即可过闸
+  request_changes: 'draft',
+  reject: 'rejected',
+};
+
+/** 名字从源码里取：解析不通就退回 payload.name，再不行给个占位（面板要有东西显示）。 */
+function displayName(kind: CanvasAssetKind, payload: CodeAssetPayload): string {
+  if (payload.name) return payload.name;
+  try {
+    if (kind === 'component') {
+      const parsed = parseComponent(payload.code);
+      return parsed.ok ? parsed.manifest.name : '未命名组件';
+    }
+    return evaluateTemplate(payload.code).manifest.name || '未命名模板';
+  } catch {
+    return kind === 'component' ? '未命名组件' : '未命名模板';
+  }
+}
+
+/**
+ * 待用户裁定的草稿（只有代码资产走到这一步，样式预设在对话里点头）。
+ * 已经批准过的（票据还挂在草稿上，等 AI 去发布）不再算「待裁定」，从队列里退出。
+ */
+export async function listDraftsForReview(): Promise<AssetReviewDraft[]> {
+  const db = await getDb();
+  const rows = await db.select<DraftRow[]>(
+    `SELECT ${DRAFT_COLUMNS} FROM canvas_asset_drafts
+     WHERE status = 'needs_user_review' AND approval_token IS NULL
+     ORDER BY updated_at DESC`,
+  );
+  return rows.map(row => {
+    const kind = readKind(row.asset_kind);
+    const payload = readCodePayload(JSON.parse(row.payload_json) as unknown);
+    const stored = readValidation(row.validation_json);
+    return {
+      draftId: row.draft_id,
+      assetKind: kind,
+      assetId: row.asset_id,
+      name: displayName(kind, payload),
+      code: payload.code,
+      contentHash: row.content_hash,
+      updatedAt: Number(row.updated_at),
+      validation: { valid: stored.valid, issues: stored.issues },
+    };
+  });
+}
+
+/**
+ * 随机 32 字节的批准凭证。它只是「用户看过并批准了**这一版**」的一次性票据：
+ * 改一次草稿（upsert）或兑现一次（publish 成功）都会把它抹掉。
+ */
+function mintApprovalToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * 用户在审核面板上的三种裁定，落到草稿行上：
+ *  - approve：签发 approval_token，状态仍是 needs_user_review——发布是 AI 拿着 token 去做的事，
+ *    这里只发票据，不替它发布；
+ *  - request_changes：打回 draft，意见存进 validation_json 的 review 字段，AI 用
+ *    inspect_canvas_asset_review 查得到；
+ *  - reject：置 rejected，终态，同一份草稿不再送审。
+ */
+export async function resolveDraftReview(
+  draftId: string, decision: ReviewDecision, note = '',
+): Promise<{ status: string; approvalToken: string | null }> {
+  const draft = await findDraft(draftId);
+  if (draft.status !== 'needs_user_review') {
+    throw new McpToolError(
+      `草稿「${draftId}」当前状态是 ${draft.status}，不在待审队列里，本次没有裁定。`,
+    );
+  }
+  const now = Date.now();
+  const status = REVIEW_STATUS[decision];
+  const approvalToken = decision === 'approve' ? mintApprovalToken() : null;
+  const stored = readValidation(draft.validation_json);
+  const validation: StoredValidation = {
+    valid: stored.valid,
+    issues: stored.issues,
+    review: { decision, note: note.trim(), at: now },
+  };
+
+  const db = await getDb();
+  await execWithRetry(
+    db,
+    `UPDATE canvas_asset_drafts
+     SET status = ?, approval_token = ?, validation_json = ?, updated_at = ?
+     WHERE draft_id = ?`,
+    [status, approvalToken, JSON.stringify(validation), now, draftId],
+  );
+  return { status, approvalToken };
+}
+
+// ── inspect_canvas_asset_review ──────────────────────────────────────────────
+
+/** 一句话说清「现在轮到谁动」——模型只看这一句决定下一步做什么。 */
+function reviewNote(kind: CanvasAssetKind, status: string, hasToken: boolean, review?: AssetDraftReview): string {
+  if (kind === 'style_preset') {
+    return '样式预设不走审核面板：用户在对话里说「就它了」就可以 publish_canvas_asset，别替他点这个头。';
+  }
+  if (hasToken) {
+    return '用户已批准这一版：把 approval_token 原样带进 publish_canvas_asset 即可发布。'
+      + 'token 一次性——发布成功或再改一次草稿它就作废。';
+  }
+  switch (status) {
+    case 'needs_user_review':
+      return '已送审，用户还没裁定。别催也别反复轮询：先去做别的，隔一会儿再查一次。';
+    case 'draft':
+      return review?.decision === 'request_changes'
+        ? '用户要求修改：按 review_note 改完，用同一个 draft_id 重新 upsert_canvas_asset_draft，'
+          + '再 preview_canvas_asset_draft 送审一次。'
+        : '这份草稿还没送审（或没通过校验）：先按 validation.issues 改好，再 preview_canvas_asset_draft。';
+    case 'rejected':
+      return '用户放弃了这份草稿，这是终态。别把同一份内容再送审一次，除非他改口要你重做。';
+    case 'published':
+      return '这份草稿已经发布过了，token 也已兑现。要再改就新建一份草稿。';
+    default:
+      return '这份草稿还没送审：先 preview_canvas_asset_draft 做试渲染并提交审核面板。';
+  }
+}
+
+/**
+ * 查一份草稿的审核结果。代码资产送审之后，模型靠它知道用户批没批、有没有留意见，
+ * 批准了才拿得到 approval_token（token 只在这里发得出来，publish 认它）。
+ */
+export async function inspectCanvasAssetReview(args: Record<string, unknown>): Promise<unknown> {
+  const draftId = requiredArg(args, 'draft_id', 'draftId');
+  const draft = await findDraft(draftId);
+  const kind = readKind(draft.asset_kind);
+  const stored = readValidation(draft.validation_json);
+  const review = stored.review;
+  const hasToken = Boolean(draft.approval_token);
+
+  return {
+    draft_id: draft.draft_id,
+    asset_kind: kind,
+    asset_id: draft.asset_id,
+    status: draft.status,
+    content_hash: draft.content_hash,
+    has_approval_token: hasToken,
+    ...(hasToken ? { approval_token: draft.approval_token } : {}),
+    ...(review ? { review_decision: review.decision } : {}),
+    ...(review?.note ? { review_note: review.note } : {}),
+    validation: { valid: stored.valid, issues: stored.issues },
+    note: reviewNote(kind, draft.status, hasToken, review),
   };
 }

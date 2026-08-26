@@ -24,6 +24,7 @@ describe('MCP 工具定义', () => {
       'browse_library', 'search_library', 'read_source_context', 'read_excerpts', 'import_article',
       'read_outline', 'revise_outline', 'inspect_canvas_presentation', 'present_outline',
       'upsert_canvas_asset_draft', 'preview_canvas_asset_draft', 'publish_canvas_asset',
+      'inspect_canvas_asset_review',
     ]);
     expect(READONLY_MCP_TOOLS).toEqual([
       'browse_library', 'search_library', 'read_source_context', 'read_excerpts', 'read_outline',
@@ -37,7 +38,7 @@ describe('MCP 工具定义', () => {
     }
   });
 
-  it('资产创作三件套写清生命周期与两类资产的分岔', () => {
+  it('资产四件工具写清生命周期、两类资产的分岔与审批闸门', () => {
     const byName = (name: string) => TOOLS.find(tool => tool.name === name)!;
     expect(byName('upsert_canvas_asset_draft').inputSchema.properties.asset_kind.enum)
       .toEqual(['style_preset', 'template', 'component']);
@@ -53,6 +54,12 @@ describe('MCP 工具定义', () => {
     expect(byName('publish_canvas_asset').description).toContain('present_outline');
     expect(byName('publish_canvas_asset').inputSchema.properties.approval_token).toBeDefined();
     expect(byName('publish_canvas_asset').inputSchema.required).toEqual(['draft_id']);
+    // 审核查询：四种结局都写明，且点住「凭证一次性」与「别当轮询用」
+    const review = byName('inspect_canvas_asset_review').description;
+    expect(review).toContain('别把它当轮询用');
+    expect(review).toContain('一次性');
+    expect(review).toContain('rejected');
+    expect(byName('inspect_canvas_asset_review').inputSchema.required).toEqual(['draft_id']);
   });
 
   it('present_outline 直接复用共同契约的完整递归 Schema', () => {

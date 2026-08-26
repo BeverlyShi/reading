@@ -68,8 +68,11 @@ vi.mock('@tauri-apps/plugin-sql', async () => {
 
 import { getDb } from '../db';
 import {
+  inspectCanvasAssetReview,
+  listDraftsForReview,
   previewCanvasAssetDraft,
   publishCanvasAsset,
+  resolveDraftReview,
   upsertCanvasAssetDraft,
 } from '../presentation/assetDrafts';
 import { useCanvasStyleStore } from '@/stores/canvasStyleStore';
@@ -128,12 +131,16 @@ async function upsertCode(
   return await upsertCanvasAssetDraft({ asset_kind: kind, payload: { code }, ...extra }) as DraftReply;
 }
 
-/** 批 6 的审核面板还没实装，这里直接把用户批准的结果写进草稿行（token 只有面板发得出）。 */
-async function approve(draftId: string, token: string): Promise<void> {
-  const db = await getDb();
-  await db.execute(
-    'UPDATE canvas_asset_drafts SET approval_token = ? WHERE draft_id = ?', [token, draftId],
-  );
+/** 走面板那条真路子批准一份草稿，拿回它签发的一次性凭证。 */
+async function approve(draftId: string): Promise<string> {
+  const { approvalToken } = await resolveDraftReview(draftId, 'approve');
+  return approvalToken!;
+}
+
+/** 送审 + 批准：代码资产发布前的固定前置 */
+async function submitAndApprove(draftId: string): Promise<string> {
+  await previewCanvasAssetDraft({ draft_id: draftId });
+  return await approve(draftId);
 }
 
 async function count(sql: string): Promise<number> {
@@ -407,13 +414,13 @@ describe('代码资产 · 送审与发布', () => {
       .rejects.toThrow('对不上');
 
     // 批准之后有人直接改了草稿内容：token 还在，content_hash 已经对不上
-    await approve(draft.draft_id, 'token-真的');
+    const token = await approve(draft.draft_id);
     const db = await getDb();
     await db.execute(
       'UPDATE canvas_asset_drafts SET payload_json = ? WHERE draft_id = ?',
       [JSON.stringify({ name: '', code: `${COMPONENT_CODE}<!-- 偷改 -->` }), draft.draft_id],
     );
-    await expect(publishCanvasAsset({ draft_id: draft.draft_id, approval_token: 'token-真的' }))
+    await expect(publishCanvasAsset({ draft_id: draft.draft_id, approval_token: token }))
       .rejects.toThrow('批准之后被改过');
 
     expect(await count('SELECT COUNT(*) AS n FROM canvas_components')).toBe(0);
@@ -421,10 +428,9 @@ describe('代码资产 · 送审与发布', () => {
 
   it('带对的 token → 组件进库，同 asset_id 再发一次是原地 version+1', async () => {
     const first = await upsertCode('component', COMPONENT_CODE);
-    await previewCanvasAssetDraft({ draft_id: first.draft_id });
-    await approve(first.draft_id, 'token-1');
+    const token = await submitAndApprove(first.draft_id);
     const published = await publishCanvasAsset({
-      draft_id: first.draft_id, approval_token: 'token-1',
+      draft_id: first.draft_id, approval_token: token,
     }) as PublishReply;
     expect(published).toMatchObject({ id: first.asset_id, version: 1, name: '进度条', status: 'published' });
     expect(await draftStatus(first.draft_id)).toBe('published');
@@ -444,10 +450,9 @@ describe('代码资产 · 送审与发布', () => {
     const second = await upsertCode(
       'component', COMPONENT_CODE.replace('进度条', '进度条 II'), { asset_id: first.asset_id },
     );
-    await previewCanvasAssetDraft({ draft_id: second.draft_id });
-    await approve(second.draft_id, 'token-2');
+    const secondToken = await submitAndApprove(second.draft_id);
     const again = await publishCanvasAsset({
-      draft_id: second.draft_id, approval_token: 'token-2',
+      draft_id: second.draft_id, approval_token: secondToken,
     }) as PublishReply;
     expect(again).toMatchObject({ id: first.asset_id, version: 2, name: '进度条 II' });
     // 代码资产是原地更新那一行，不像样式预设那样一版一行
@@ -456,10 +461,9 @@ describe('代码资产 · 送审与发布', () => {
 
   it('模板发布进 canvas_templates，slot_model 从源码声明里取', async () => {
     const draft = await upsertCode('template', TEMPLATE_CODE);
-    await previewCanvasAssetDraft({ draft_id: draft.draft_id });
-    await approve(draft.draft_id, 'token-tpl');
+    const token = await submitAndApprove(draft.draft_id);
     const published = await publishCanvasAsset({
-      draft_id: draft.draft_id, approval_token: 'token-tpl',
+      draft_id: draft.draft_id, approval_token: token,
     }) as PublishReply;
     expect(published).toMatchObject({ version: 1, name: '两列' });
 
@@ -472,11 +476,108 @@ describe('代码资产 · 送审与发布', () => {
 
   it('改一次草稿内容，之前那份批准就作废', async () => {
     const draft = await upsertCode('component', COMPONENT_CODE);
-    await approve(draft.draft_id, 'token-旧');
+    const token = await submitAndApprove(draft.draft_id);
     await upsertCode('component', `${COMPONENT_CODE}<!-- 又改了 -->`, { draft_id: draft.draft_id });
     expect(await draftToken(draft.draft_id)).toBeNull();
-    await expect(publishCanvasAsset({ draft_id: draft.draft_id, approval_token: 'token-旧' }))
+    await expect(publishCanvasAsset({ draft_id: draft.draft_id, approval_token: token }))
       .rejects.toThrow('对不上');
+  });
+});
+
+describe('审批闸门 · 面板裁定与 inspect_canvas_asset_review', () => {
+  it('批准 → 签发一次性凭证，inspect 查得到，publish 带着它就过闸', async () => {
+    const draft = await upsertCode('component', COMPONENT_CODE.replace('进度条', '待审进度条'));
+    await previewCanvasAssetDraft({ draft_id: draft.draft_id });
+
+    // 送审后、裁定前：队列里有它，inspect 说「还在等」
+    const queue = await listDraftsForReview();
+    expect(queue.map(item => item.draftId)).toContain(draft.draft_id);
+    expect(queue.find(item => item.draftId === draft.draft_id)).toMatchObject({
+      assetKind: 'component', name: '待审进度条', contentHash: draft.content_hash,
+    });
+    const pending = await inspectCanvasAssetReview({ draft_id: draft.draft_id }) as Record<string, unknown>;
+    expect(pending).toMatchObject({ status: 'needs_user_review', has_approval_token: false });
+    expect(pending.approval_token).toBeUndefined();
+    expect(pending.note).toContain('还没裁定');
+
+    const { status, approvalToken } = await resolveDraftReview(draft.draft_id, 'approve');
+    // 批准不改状态：票据在手，publish 即可过闸
+    expect(status).toBe('needs_user_review');
+    expect(approvalToken).toMatch(/^[0-9a-f]{64}$/);
+    // 已裁定的退出待审队列，面板上不再挂着
+    expect((await listDraftsForReview()).map(item => item.draftId)).not.toContain(draft.draft_id);
+
+    const approved = await inspectCanvasAssetReview({ draft_id: draft.draft_id }) as Record<string, unknown>;
+    expect(approved).toMatchObject({
+      status: 'needs_user_review', has_approval_token: true, approval_token: approvalToken,
+      review_decision: 'approve',
+    });
+
+    const published = await publishCanvasAsset({
+      draft_id: draft.draft_id, approval_token: approved.approval_token as string,
+    }) as PublishReply;
+    expect(published).toMatchObject({ name: '待审进度条', status: 'published' });
+    // 兑现即作废
+    expect(await draftToken(draft.draft_id)).toBeNull();
+    const spent = await inspectCanvasAssetReview({ draft_id: draft.draft_id }) as Record<string, unknown>;
+    expect(spent).toMatchObject({ status: 'published', has_approval_token: false });
+    expect(spent.note).toContain('已经发布过');
+  });
+
+  it('批准之后又改了草稿 → 凭证清空，publish 被拒', async () => {
+    const draft = await upsertCode('component', COMPONENT_CODE);
+    const token = await submitAndApprove(draft.draft_id);
+    await upsertCode('component', `${COMPONENT_CODE}<!-- 批准后又改 -->`, { draft_id: draft.draft_id });
+
+    const after = await inspectCanvasAssetReview({ draft_id: draft.draft_id }) as Record<string, unknown>;
+    expect(after).toMatchObject({ status: 'validated', has_approval_token: false });
+    await expect(publishCanvasAsset({ draft_id: draft.draft_id, approval_token: token }))
+      .rejects.toThrow('对不上');
+  });
+
+  it('要求修改 → 打回 draft，意见原话查得到', async () => {
+    const draft = await upsertCode('template', TEMPLATE_CODE);
+    await previewCanvasAssetDraft({ draft_id: draft.draft_id });
+    const { status } = await resolveDraftReview(draft.draft_id, 'request_changes', '  两列太挤，改成三列  ');
+    expect(status).toBe('draft');
+    expect(await draftStatus(draft.draft_id)).toBe('draft');
+    expect(await draftToken(draft.draft_id)).toBeNull();
+
+    const result = await inspectCanvasAssetReview({ draft_id: draft.draft_id }) as Record<string, unknown>;
+    expect(result).toMatchObject({
+      status: 'draft', has_approval_token: false,
+      review_decision: 'request_changes', review_note: '两列太挤，改成三列',
+    });
+    expect(result.note).toContain('review_note');
+    expect((await listDraftsForReview()).map(item => item.draftId)).not.toContain(draft.draft_id);
+  });
+
+  it('放弃 → rejected 是终态，发不出去也不能再裁定一次', async () => {
+    const draft = await upsertCode('component', COMPONENT_CODE);
+    await previewCanvasAssetDraft({ draft_id: draft.draft_id });
+    await resolveDraftReview(draft.draft_id, 'reject', '这个我不需要');
+    expect(await draftStatus(draft.draft_id)).toBe('rejected');
+
+    const result = await inspectCanvasAssetReview({ draft_id: draft.draft_id }) as Record<string, unknown>;
+    expect(result).toMatchObject({ status: 'rejected', review_decision: 'reject', review_note: '这个我不需要' });
+    expect(result.note).toContain('终态');
+
+    await expect(publishCanvasAsset({ draft_id: draft.draft_id })).rejects.toThrow('还不能发布');
+    await expect(resolveDraftReview(draft.draft_id, 'approve')).rejects.toThrow('不在待审队列');
+  });
+
+  it('没送审的草稿不能被裁定；样式预设根本不走这条路', async () => {
+    const code = await upsertCode('component', COMPONENT_CODE);
+    await expect(resolveDraftReview(code.draft_id, 'approve')).rejects.toThrow('不在待审队列');
+
+    const preset = await upsert({ name: '不走审批', description: '', tokens: WARM_TOKENS });
+    const result = await inspectCanvasAssetReview({ draft_id: preset.draft_id }) as Record<string, unknown>;
+    expect(result).toMatchObject({ asset_kind: 'style_preset', has_approval_token: false });
+    expect(result.note).toContain('不走审核面板');
+  });
+
+  it('草稿 id 不存在 → 报错指回 upsert', async () => {
+    await expect(inspectCanvasAssetReview({ draft_id: '查无此稿' })).rejects.toThrow('找不到草稿');
   });
 });
 

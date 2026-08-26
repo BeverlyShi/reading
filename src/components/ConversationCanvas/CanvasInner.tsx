@@ -65,6 +65,7 @@ import { OrphanCardDialog } from './OrphanCardDialog';
 import { CanvasZoomPill } from './CanvasZoomPill';
 import { SelectionActionBar } from './SelectionActionBar';
 import { StylePreviewBar } from './StylePreviewBar';
+import { AssetReviewEntry } from './AssetReviewPanel';
 import { ComponentLibraryEntry } from './ComponentLibraryPanel';
 import { TemplateLibraryEntry, TemplateLibraryPanel } from './TemplateLibraryPanel';
 import { useReadingPanelCompensation } from './hooks/useReadingPanelCompensation';
@@ -1076,6 +1077,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         </button>
         <ComponentLibraryEntry />
         <TemplateLibraryEntry scope={scope} getInsertPoint={getInsertPoint} />
+        <AssetReviewEntry />
       </div>
 
       {/* 顶部中间：AI 正在预览一份样式预设草稿（不落库，随时退得出去） */}

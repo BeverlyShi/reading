@@ -645,6 +645,30 @@ Catalog 只列当前真实可用的资产，不得猜测未返回的模板、组
       required: ['draft_id'],
     },
   },
+  {
+    name: 'inspect_canvas_asset_review',
+    description: `查一份代码资产草稿的**审核结果**：用户批了没有、有没有留下修改意见、批准的话凭证是什么。只读，不写任何数据。
+
+**什么时候用**：preview_canvas_asset_draft 把模板 / 组件草稿送进 App 的资产审核面板之后。代码要在用户自己的机器上真跑，这一关只能由人裁定——他在面板里预览、切测试数据（少量 / 典型 / 超量）、再按「批准发布 / 要求修改 / 放弃」。
+
+**别把它当轮询用**：用户不会秒回。送审之后就去做别的事，或者干脆告诉他「造好了，面板里看一眼」，隔一会儿再查一次。反复空转地查只是浪费他的时间。
+
+**四种结局，看 \`status\` 与 \`has_approval_token\`**
+
+- \`has_approval_token=true\`：用户批准了这一版，返回里的 \`approval_token\` 原样带进 publish_canvas_asset 就能发布。凭证**一次性**：发布成功、或你再改一次草稿内容，它立刻作废。
+- \`status='needs_user_review'\` 且没有 token：还在等他裁定。
+- \`status='draft'\` 且 \`review_decision='request_changes'\`：他要求修改，\`review_note\` 是他的原话。照着改，用同一个 \`draft_id\` 重新 upsert，再 preview 送审一次。
+- \`status='rejected'\`：他放弃了这份草稿，终态。别把同一份内容再送一次，除非他改口。
+
+**返回**：\`draft_id\` / \`asset_kind\` / \`asset_id\` / \`status\` / \`content_hash\` / \`has_approval_token\`，批准后另有 \`approval_token\`，裁定过另有 \`review_decision\` 与 \`review_note\`，外加 \`validation\`（送审时那次校验的结果）与一句 \`note\`（说清此刻该轮到谁动）。`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        draft_id: { type: 'string', description: '草稿 id，必填；原样抄自 upsert_canvas_asset_draft 的返回' },
+      },
+      required: ['draft_id'],
+    },
+  },
 ];
 
 /** 工具名清单（分发时的白名单与错误文案用） */
