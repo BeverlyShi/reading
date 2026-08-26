@@ -37,7 +37,7 @@ import './canvas.css';
 
 import { useCanvasCardStore } from '@/stores/canvasCardStore';
 import { useCanvasRegionStore } from '@/stores/canvasRegionStore';
-import { useCanvasStyleStore } from '@/stores/canvasStyleStore';
+import { useCanvasStyleStore, useCanvasStyleVars } from '@/stores/canvasStyleStore';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { useCitationJumpStore } from '@/stores/citationJumpStore';
 import { scopeKey, type CanvasScope } from '@/services/canvasService';
@@ -213,17 +213,13 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
     });
   }, [scope, reloadCanvasStyles]);
 
-  const canvasStyleTokens = useCanvasStyleStore(s => s.canvas);
   const regionStyleTokens = useCanvasStyleStore(s => s.regions);
   const styleSignature = useCanvasStyleStore(s => s.signature);
   const stylePreview = useCanvasStyleStore(s => s.preview);
 
-  // 容器上的内联变量 = 画布级预设 ⊕ 预览覆盖（批 4）。区域级那层写在各自节点上，
-  // 靠 DOM 级联天然压过这里——预览不该顶掉用户特意给某块区域设的覆盖。
-  const containerStyleTokens = useMemo(
-    () => ({ ...canvasStyleTokens, ...stylePreview?.tokens }),
-    [canvasStyleTokens, stylePreview],
-  );
+  // 容器上的内联变量 = 画布级预设 ⊕ 预览覆盖（批 4）。同一份还注在外面那层工作台列上
+  // （见 CanvasWorkspacePage），画布底色才跟着预设一起变。
+  const containerStyleTokens = useCanvasStyleVars();
 
   // 退出预览：清掉内存里的覆盖，皮肤 iframe 得重拼一次 srcdoc 才跟着恢复
   const handleExitStylePreview = useCallback(() => {

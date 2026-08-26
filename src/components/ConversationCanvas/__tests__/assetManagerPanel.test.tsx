@@ -3,14 +3,16 @@
  *
  * 面板是 assetInventory 与 assetDrafts 的界面，这里钉住合并之后那几件事：四个 tab 各摆各的
  * 一类资产、删除按两下并置成「已退役」后能恢复、待审的卡片能跳到审核 tab、三个裁定原样交给
- * resolveDraftReview。库那两层的口径分别在 services/__tests__/canvasAssetInventory.test.ts
+ * resolveDraftReview，以及审核那栏的交互式预览（模板就地增减槽位、长文本、风格预设的迷你
+ * 画布）。库那两层的口径分别在 services/__tests__/canvasAssetInventory.test.ts
  * 与 canvasAssetDrafts.test.ts 里验。
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AssetManagerPanel, buildTestData } from '../AssetManagerPanel';
+import { AssetManagerPanel, buildPreviewData } from '../AssetManagerPanel';
 import { useAssetReviewStore } from '@/stores/assetReviewStore';
+import { TEMPLATE_SAMPLES } from '@/services/canvas/templateSamples';
 import type { AssetInventoryItem } from '@/services/presentation/assetInventory';
 import type { AssetReviewDraft } from '@/services/presentation/assetDrafts';
 
@@ -68,6 +70,19 @@ const REVIEW_DRAFT: AssetReviewDraft = {
   contentHash: 'fnv1a32:abcdef12',
   updatedAt: 1_700_000_000_000,
   validation: { valid: true, issues: [] },
+};
+
+/** 时间轴（list 模型，自带两个样例槽位）：拿真模板跑预览，不另造一份假的 */
+const TIMELINE_CODE = TEMPLATE_SAMPLES.find(s => s.key === 'timeline')!.source;
+
+const TEMPLATE_DRAFT: AssetReviewDraft = {
+  ...REVIEW_DRAFT, draftId: 'd-2', assetKind: 'template', assetId: 'asset-2',
+  name: '时间轴', code: TIMELINE_CODE,
+};
+
+const STYLE_DRAFT: AssetReviewDraft = {
+  ...REVIEW_DRAFT, draftId: 'd-3', assetKind: 'style_preset', assetId: 'asset-3',
+  name: '暖色', code: '', tokens: { '--canvas-bg': '#f4ece1', '--canvas-node': '#fffaf3' },
 };
 
 const inventory = vi.hoisted(() => ({
@@ -169,13 +184,15 @@ describe('审核 tab', () => {
     useAssetReviewStore.setState({ tab: 'review' });
   });
 
-  it('把待审草稿连同三档测试数据摆到用户面前', async () => {
+  it('组件按默认数据渲染一份，只多一个长文本开关', async () => {
     render(<AssetManagerPanel open onOpenChange={vi.fn()} />);
     await waitFor(() => expect(screen.getAllByText('进度条').length).toBeGreaterThan(0));
     expect(screen.getByText(/内容 abcdef12/)).toBeInTheDocument();
-    for (const label of ['少量', '典型', '超量']) {
-      expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
-    }
+    expect(screen.getByText('组件为原子块，按默认数据渲染')).toBeInTheDocument();
+    const long = screen.getByTestId('asset-review-longtext');
+    expect(long).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(long);
+    expect(long).toHaveAttribute('aria-checked', 'true');
   });
 
   it('批准发布 = 请求签发凭证，不代发布', async () => {
@@ -197,25 +214,76 @@ describe('审核 tab', () => {
   });
 });
 
-describe('三档测试数据', () => {
+describe('审核 tab · 模板的交互式预览', () => {
+  beforeEach(() => {
+    useAssetReviewStore.setState({ tab: 'review' });
+    drafts.listDraftsForReview.mockResolvedValue([TEMPLATE_DRAFT]);
+  });
+
+  it('加一条 / 减一条改的是槽位数，最少留一条', async () => {
+    render(<AssetManagerPanel open onOpenChange={vi.fn()} />);
+    // 时间轴自带两个样例槽位
+    await waitFor(() => expect(screen.getByTestId('asset-review-slot-count')).toHaveTextContent('当前 2 条'));
+
+    fireEvent.click(screen.getByTestId('asset-review-slot-plus'));
+    expect(screen.getByTestId('asset-review-slot-count')).toHaveTextContent('当前 3 条');
+
+    fireEvent.click(screen.getByTestId('asset-review-slot-minus'));
+    fireEvent.click(screen.getByTestId('asset-review-slot-minus'));
+    expect(screen.getByTestId('asset-review-slot-count')).toHaveTextContent('当前 1 条');
+    // 到底了：再减就没得看了
+    expect(screen.getByTestId('asset-review-slot-minus')).toBeDisabled();
+  });
+
+  it('加到上限就不给再加了', async () => {
+    render(<AssetManagerPanel open onOpenChange={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId('asset-review-slot-plus')).toBeEnabled());
+    for (let i = 0; i < 10; i++) fireEvent.click(screen.getByTestId('asset-review-slot-plus'));
+    expect(screen.getByTestId('asset-review-slot-count')).toHaveTextContent('当前 12 条');
+    expect(screen.getByTestId('asset-review-slot-plus')).toBeDisabled();
+  });
+
+  it('长文本开关照样在模板这栏', async () => {
+    render(<AssetManagerPanel open onOpenChange={vi.fn()} />);
+    const long = await screen.findByTestId('asset-review-longtext');
+    fireEvent.click(long);
+    expect(long).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('asset-review-slot-count')).toHaveTextContent('当前 2 条');
+  });
+});
+
+describe('审核 tab · 风格预设的迷你画布', () => {
+  beforeEach(() => {
+    useAssetReviewStore.setState({ tab: 'review' });
+    drafts.listDraftsForReview.mockResolvedValue([STYLE_DRAFT]);
+  });
+
+  it('预设的 token 写成预览容器的内联变量，「对比原样式」摘掉这一层', async () => {
+    render(<AssetManagerPanel open onOpenChange={vi.fn()} />);
+    const mini = await screen.findByTestId('asset-mini-canvas');
+    expect(mini.style.getPropertyValue('--canvas-bg')).toBe('#f4ece1');
+    expect(mini.style.getPropertyValue('--canvas-node')).toBe('#fffaf3');
+
+    fireEvent.click(screen.getByTestId('asset-review-style-compare'));
+    expect(screen.getByTestId('asset-mini-canvas').style.getPropertyValue('--canvas-bg')).toBe('');
+  });
+});
+
+describe('组件预览数据', () => {
   const fields = [
     { key: 'title', label: '标题', default: '季度复盘' },
-    { key: 'items', label: '条目', default: '[{"t":"一"},{"t":"二"}]' },
+    { key: 'items', label: '条目', default: '["一","二"]' },
   ];
 
-  it('典型档就是说明书里的默认值', () => {
-    expect(buildTestData(fields, 'typical')).toEqual({ title: '季度复盘', items: fields[1].default });
+  it('默认就是说明书里的默认值', () => {
+    expect(buildPreviewData(fields, false)).toEqual({ title: '季度复盘', items: fields[1].default });
   });
 
-  it('少量档掏空文本、只留一条列表项', () => {
-    const data = buildTestData(fields, 'sparse');
-    expect(data.title).toBe('');
-    expect(JSON.parse(data.items)).toEqual([{ t: '一' }]);
-  });
-
-  it('超量档把文本拉长、列表撑满', () => {
-    const data = buildTestData(fields, 'heavy');
+  it('开了长文本把文本字段与列表里的文本一起换掉', () => {
+    const data = buildPreviewData(fields, true);
     expect(data.title.length).toBeGreaterThan('季度复盘'.length * 4);
-    expect(JSON.parse(data.items)).toHaveLength(12);
+    const items = JSON.parse(data.items) as string[];
+    expect(items).toHaveLength(2);
+    expect(items[0]).toBe(data.title);
   });
 });

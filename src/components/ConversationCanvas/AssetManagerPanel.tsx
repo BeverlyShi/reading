@@ -12,8 +12,12 @@
  *
  * 预览走的还是资产真正上画布那一套：组件拼沙箱 srcdoc（禁网 CSP 同 CompBlockNode），
  * 模板跑一遍 layout + skin，样式预设把生效的变量摆成色板 + 一块样例卡。
+ *
+ * 审核那一栏的预览是**可交互**的（批 3）：模板能就地加 / 减条目（走画布上真实的 slotOps，
+ * 只改内存不落库），组件按说明书默认值渲染，两者都能一键塞长文看布局破不破；样式预设摆一块
+ * 迷你画布——底色、卡片、标题、正文全走预设注进来的变量，能与原样式来回对比。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Package } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -29,8 +33,10 @@ import {
 import {
   buildComponentSrcdoc, defaultsOf, parseComponent, type ComponentField,
 } from '@/services/canvas/componentManifest';
-import { SECONDARY_W } from '@/services/canvas/templateEngine';
-import { render } from '@/services/canvas/templateRuntime';
+import {
+  SECONDARY_W, seedSlots, slotOps, type RawSlot, type SlotModel,
+} from '@/services/canvas/templateEngine';
+import { getManifest, render } from '@/services/canvas/templateRuntime';
 import type { CanvasScope } from '@/services/canvas/types';
 import { readCanvasTokens } from './canvasTokens';
 
@@ -41,21 +47,24 @@ const CARD_PREVIEW_H = 120;
 /** 「去审核」跳过去之后高亮多久 */
 const FLASH_MS = 1600;
 
-/** 超量档：长文本重复几遍、列表撑到几项 */
-const HEAVY_REPEAT = 8;
-const HEAVY_ITEMS = 12;
-
 /** 新区域摆在视口中央时，从中心往上让出多少（让标题条与前几个槽位一起进视野） */
 const INSERT_TOP_LIFT = 260;
 /** 已有区域时，新区域摆在最右那块的右侧留多少间距 */
 const INSERT_GAP = 80;
 
-type DataTier = 'sparse' | 'typical' | 'heavy';
+/** 「填长文本」塞的那段假文：长到足以把没做换行 / 截断的布局撑破 */
+const LONG_TEXT = '这一条特意写得很长，用来看看排版会不会被撑破：'
+  + '当一段中文没有空格可断、又恰好落在窄槽位里时，溢出、重叠、把相邻的方块顶走都可能发生，'
+  + '所以审核时值得先按这个开关看一眼再决定要不要放行。';
 
-const TIERS: Array<{ key: DataTier; label: string; hint: string }> = [
-  { key: 'sparse', label: '少量', hint: '字段几乎为空：看数据不全时会不会塌成一片空白' },
-  { key: 'typical', label: '典型', hint: '说明书里声明的默认值' },
-  { key: 'heavy', label: '超量', hint: '文本拉长、列表撑满：看会不会溢出方块' },
+/** 预览里槽位最多加到多少条（再多也说明不了别的问题，只会把预览框撑得看不清） */
+const MAX_PREVIEW_SLOTS = 12;
+
+/** 样式预设的迷你画布里摆的那几张假卡（同 demo 的三张：结论 / 数据 / 下一步） */
+const MINI_CARDS = [
+  { tag: '结论', title: '论点：工具面板要少而准', body: '四个入口合并成一个，用户不必记住哪个功能藏在哪块。' },
+  { tag: '数据', title: '证据：入口使用分布', body: '组件库与模板库的列表功能与「我的资产」完全重叠。' },
+  { tag: '下一步', title: '行动：统一审核入口', body: '所有 AI 生成资产在同一处过目，通过即发布。' },
 ];
 
 const TABS: Array<{ key: AssetPanelTab; label: string; hint: string }> = [
@@ -100,7 +109,7 @@ function statusLabel(item: AssetInventoryItem): string {
   return STATUS_LABEL[item.status] ?? item.status;
 }
 
-/** 默认值本身是个 JSON 数组的字段（列表类组件常见）单独伸缩，其余按纯文本处理 */
+/** 默认值本身是个 JSON 数组的字段（列表类组件常见）逐项换文，其余按纯文本处理 */
 function parseList(raw: string): unknown[] | null {
   const text = raw.trim();
   if (!text.startsWith('[')) return null;
@@ -112,25 +121,80 @@ function parseList(raw: string): unknown[] | null {
   }
 }
 
-function tierValue(raw: string, tier: DataTier): string {
-  if (tier === 'typical') return raw;
+function longValue(raw: string): string {
   const list = parseList(raw);
   if (list) {
-    if (tier === 'sparse') return JSON.stringify(list.slice(0, 1));
-    const many: unknown[] = [];
-    while (many.length < HEAVY_ITEMS) many.push(...list);
-    return JSON.stringify(many.slice(0, HEAVY_ITEMS));
+    return JSON.stringify(list.map(item => (typeof item === 'string' ? LONG_TEXT : item)));
   }
-  if (tier === 'sparse') return '';
-  return raw ? Array.from({ length: HEAVY_REPEAT }, () => raw).join(' ') : '';
+  return raw ? LONG_TEXT : raw;
 }
 
-/** 三档测试数据都从说明书的 fields 与它们的默认值生成，不凭空发明字段。 */
-export function buildTestData(fields: ComponentField[], tier: DataTier): Record<string, string> {
-  if (tier === 'typical') return defaultsOf(fields);
-  const data: Record<string, string> = {};
-  for (const field of fields) data[field.key] = tierValue(field.default, tier);
-  return data;
+/** 组件的预览数据：默认值就是说明书里写的那份，开了长文本才把文本字段换掉。 */
+export function buildPreviewData(fields: ComponentField[], longText: boolean): Record<string, string> {
+  const data = defaultsOf(fields);
+  if (!longText) return data;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(data)) out[key] = longValue(value);
+  return out;
+}
+
+/** 预览里新槽位的 id：只在这份内存数组里有意义，与库里的槽位不相干 */
+let previewSlotSeq = 0;
+const nextPreviewSlotId = () => `p${++previewSlotSeq}`;
+
+/** 连子树一起数：树型模板加的是顶层同级，但「几条」说的是整棵树。 */
+function countSlots(raw: RawSlot[]): number {
+  return raw.reduce((n, slot) => n + 1 + (slot.children ? countSlots(slot.children) : 0), 0);
+}
+
+function allSlotIds(raw: RawSlot[]): string[] {
+  return raw.flatMap(slot => [slot.id, ...(slot.children ? allSlotIds(slot.children) : [])]);
+}
+
+/** grid 的行列数不单独存，跟 toRegionInput 一样按槽位的 cell 推。 */
+function gridSize(raw: RawSlot[]): { rows: number; cols: number } {
+  let rows = 1;
+  let cols = 1;
+  raw.forEach(slot => {
+    if (!slot.cell) return;
+    rows = Math.max(rows, slot.cell.row + 1);
+    cols = Math.max(cols, slot.cell.col + 1);
+  });
+  return { rows, cols };
+}
+
+/** 加一条：列表 / 树追加同级到末尾，网格加一整行——都走画布上那套 slotOps。 */
+function addPreviewSlot(raw: RawSlot[], model: SlotModel): RawSlot[] {
+  if (model === 'grid') {
+    const { rows, cols } = gridSize(raw);
+    return slotOps.addRow(raw, rows, cols, nextPreviewSlotId).slots;
+  }
+  const last = raw[raw.length - 1];
+  if (!last) return raw;
+  return model === 'tree'
+    ? slotOps.addSibling(raw, last.id, nextPreviewSlotId)
+    : slotOps.insertAfter(raw, last.id, nextPreviewSlotId);
+}
+
+/** 减一条：网格退掉最后一行，其余删末尾那条（树型连子树一起走，同画布上的删除）。 */
+function removePreviewSlot(raw: RawSlot[], model: SlotModel): RawSlot[] {
+  if (model === 'grid') {
+    const { rows } = gridSize(raw);
+    return raw
+      .filter(slot => slot.cell?.row === rows - 1)
+      .reduce((acc, slot) => slotOps.remove(acc, slot.id), raw);
+  }
+  const last = raw[raw.length - 1];
+  return last ? slotOps.remove(raw, last.id) : raw;
+}
+
+/** 最少留一条：网格按行算，其余按顶层条目算 */
+function canRemovePreviewSlot(raw: RawSlot[], model: SlotModel): boolean {
+  return model === 'grid' ? gridSize(raw).rows > 1 : raw.length > 1;
+}
+
+function fillLongLabels(raw: RawSlot[]): RawSlot[] {
+  return allSlotIds(raw).reduce((acc, id) => slotOps.setLabel(acc, id, LONG_TEXT), raw);
 }
 
 export function AssetManagerPanel({ open, onOpenChange, scope, getInsertPoint }: {
@@ -520,7 +584,8 @@ function DraftReview({ draft, onResolved }: {
   draft: AssetReviewDraft;
   onResolved: (decision: ReviewDecision) => void;
 }) {
-  const [tier, setTier] = useState<DataTier>('typical');
+  // 长文本开关模板与组件共用一个：审核时问的是同一件事——布局撑不撑得住
+  const [longText, setLongText] = useState(false);
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -551,8 +616,8 @@ function DraftReview({ draft, onResolved }: {
       {draft.assetKind === 'style_preset'
         ? <StylePresetReviewPreview draft={draft} />
         : draft.assetKind === 'component'
-          ? <ComponentReviewPreview draft={draft} tier={tier} onTier={setTier} />
-          : <TemplateReviewPreview draft={draft} />}
+          ? <ComponentReviewPreview draft={draft} longText={longText} onLongText={setLongText} />
+          : <TemplateReviewPreview draft={draft} longText={longText} onLongText={setLongText} />}
 
       {draft.validation.issues.length > 0 && (
         <div className="asset-review-issues">
@@ -630,14 +695,41 @@ function DraftReview({ draft, onResolved }: {
 }
 
 /**
- * 风格预设的审核预览：先给基础版——色板 + 意图说明，够看清「这份预设把哪几个颜色改成了什么」。
- * TODO（批 3）：换成迷你画布的全局所见即所得（画布底色 / 卡片 / 标题 / 正文一起跟着预设变）。
+ * 风格预设的审核预览：一块迷你画布。预设的 token 作为内联变量写在预览容器上，里面的底色、
+ * 卡片、标题、正文、边框全走 `var(--canvas-*)`——预设没覆盖到的那些自然回落当前默认值，
+ * 所见即所得的口径与画布上一致（画布那层注在工作台列上，见 CanvasWorkspacePage）。
+ * 「对比原样式」= 把这层变量摘掉，同一块预览立刻退回默认值。
  */
 function StylePresetReviewPreview({ draft }: { draft: AssetReviewDraft }) {
+  const [applied, setApplied] = useState(true);
   return (
     <div className="asset-review-preview">
       <div className="asset-review-preview-bar">
-        <span className="asset-review-preview-label">风格预览 · 生效的画布变量</span>
+        <span className="asset-review-preview-label">全局所见即所得 · 画布底色与卡片一起跟着预设变</span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={!applied}
+          data-testid="asset-review-style-compare"
+          className={`asset-review-pill${applied ? '' : ' on'}`}
+          title="摘掉这份预设，看同一块预览的原样式"
+          onClick={() => setApplied(v => !v)}
+        >
+          对比原样式
+        </button>
+      </div>
+      <div
+        className="asset-mini-canvas"
+        data-testid="asset-mini-canvas"
+        style={(applied ? draft.tokens : {}) as CSSProperties}
+      >
+        {MINI_CARDS.map(card => (
+          <div key={card.tag} className="asset-mini-card">
+            <span className="asset-mini-tag">{card.tag}</span>
+            <span className="asset-mini-title">{card.title}</span>
+            <span className="asset-mini-body">{card.body}</span>
+          </div>
+        ))}
       </div>
       <div className="asset-style-review">
         {draft.description && <div className="asset-review-sub">{draft.description}</div>}
@@ -715,8 +807,15 @@ function ComponentPreview({ code, height }: { code: string; height: number }) {
   );
 }
 
-/** 模板预览：按模板自带的样例槽位跑一遍布局，等比缩进框里（外面那圈框由调用方给） */
-function TemplateSkinBox({ code, height }: { code: string; height: number }) {
+/**
+ * 模板预览：跑一遍布局，等比缩进框里（外面那圈框由调用方给）。
+ * rawSlots 缺省即模板自带的样例槽位；审核那栏传的是用户就地增减过的那一份。
+ */
+function TemplateSkinBox({ code, height, rawSlots }: {
+  code: string;
+  height: number;
+  rawSlots?: RawSlot[];
+}) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [skin, setSkin] = useState<{ doc: string; w: number; h: number } | null>(null);
   const [error, setError] = useState('');
@@ -728,7 +827,7 @@ function TemplateSkinBox({ code, height }: { code: string; height: number }) {
 
   useEffect(() => {
     let cancelled = false;
-    render(code, { tokens: readCanvasTokens() })
+    render(code, { tokens: readCanvasTokens(), ...(rawSlots ? { rawSlots } : {}) })
       .then(res => {
         if (cancelled) return;
         setError('');
@@ -744,7 +843,7 @@ function TemplateSkinBox({ code, height }: { code: string; height: number }) {
         setError(err instanceof Error ? err.message : String(err));
       });
     return () => { cancelled = true; };
-  }, [code]);
+  }, [code, rawSlots]);
 
   useEffect(() => {
     const frame = frameRef.current;
@@ -769,17 +868,36 @@ function TemplateSkinBox({ code, height }: { code: string; height: number }) {
   );
 }
 
-/** 组件的审核预览：真沙箱、真数据，切一次档就重拼一次 srcdoc */
-function ComponentReviewPreview({ draft, tier, onTier }: {
+/** 「填长文本」开关：模板与组件共用一个（问的是同一件事——布局撑不撑得住） */
+function LongTextSwitch({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      data-testid="asset-review-longtext"
+      className={`asset-review-pill${on ? ' on' : ''}`}
+      title="塞一段超长中文，看排版会不会被撑破"
+      onClick={onToggle}
+    >
+      填长文本
+    </button>
+  );
+}
+
+/** 组件的审核预览：原子块没有档位可切，按说明书的默认值渲染一份，只多一个长文本开关 */
+function ComponentReviewPreview({ draft, longText, onLongText }: {
   draft: AssetReviewDraft;
-  tier: DataTier;
-  onTier: (tier: DataTier) => void;
+  longText: boolean;
+  onLongText: (on: boolean) => void;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const parsed = useMemo(() => parseComponent(draft.code), [draft.code]);
   const srcdoc = useMemo(() => (parsed.ok
-    ? buildComponentSrcdoc(parsed.body, buildTestData(parsed.manifest.fields, tier), readCanvasTokens())
-    : ''), [parsed, tier]);
+    ? buildComponentSrcdoc(
+      parsed.body, buildPreviewData(parsed.manifest.fields, longText), readCanvasTokens(),
+    )
+    : ''), [parsed, longText]);
 
   useEffect(() => {
     const frame = frameRef.current;
@@ -793,18 +911,8 @@ function ComponentReviewPreview({ draft, tier, onTier }: {
   return (
     <div className="asset-review-preview">
       <div className="asset-review-preview-bar">
-        <span className="asset-review-preview-label">测试数据</span>
-        {TIERS.map(item => (
-          <button
-            key={item.key}
-            type="button"
-            className={`asset-review-tier${tier === item.key ? ' picked' : ''}`}
-            title={item.hint}
-            onClick={() => onTier(item.key)}
-          >
-            {item.label}
-          </button>
-        ))}
+        <span className="asset-review-preview-label">组件为原子块，按默认数据渲染</span>
+        <LongTextSwitch on={longText} onToggle={() => onLongText(!longText)} />
       </div>
       <iframe
         ref={frameRef}
@@ -818,16 +926,72 @@ function ComponentReviewPreview({ draft, tier, onTier }: {
   );
 }
 
-/** 模板的审核预览：按模板自带的样例槽位跑一遍完整布局，等比缩进框里 */
-function TemplateReviewPreview({ draft }: { draft: AssetReviewDraft }) {
+/**
+ * 模板的审核预览：从说明书的 initialSlots 现搭一套槽位，跑一遍完整布局。加 / 减一条走的是
+ * 画布上真实的那套 slotOps（列表与树追加同级到末尾，网格按行增减），只改内存里这份数组，
+ * 不落库——审的是「这个模板伸缩起来会不会散架」。
+ */
+function TemplateReviewPreview({ draft, longText, onLongText }: {
+  draft: AssetReviewDraft;
+  longText: boolean;
+  onLongText: (on: boolean) => void;
+}) {
+  const [slots, setSlots] = useState<RawSlot[]>([]);
+  const [model, setModel] = useState<SlotModel>('list');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    getManifest(draft.code)
+      .then(manifest => {
+        if (cancelled) return;
+        setModel(manifest.slotModel);
+        setSlots(seedSlots(manifest.initialSlots, nextPreviewSlotId));
+        setError('');
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : String(err));
+      });
+    return () => { cancelled = true; };
+  }, [draft.code]);
+
+  // 长文本只改渲染用的那一份：关掉开关立刻回到模板自带的标签
+  const shownSlots = useMemo(() => (longText ? fillLongLabels(slots) : slots), [slots, longText]);
+  const count = countSlots(slots);
+
+  if (error) {
+    return <div className="asset-review-error">这段模板代码跑不起来，没法预览：{error}</div>;
+  }
+
   return (
     <div className="asset-review-preview">
       <div className="asset-review-preview-bar">
-        <span className="asset-review-preview-label">
-          骨架预览（模板自带的样例槽位，槽里没有卡片）
+        <span className="asset-review-preview-label">骨架预览 · 增减条目走画布上真实的槽位操作</span>
+        <button
+          type="button"
+          data-testid="asset-review-slot-minus"
+          className="asset-review-pill"
+          disabled={!canRemovePreviewSlot(slots, model)}
+          onClick={() => setSlots(removePreviewSlot(slots, model))}
+        >
+          － 减一条
+        </button>
+        <button
+          type="button"
+          data-testid="asset-review-slot-plus"
+          className="asset-review-pill"
+          disabled={count >= MAX_PREVIEW_SLOTS || slots.length === 0}
+          onClick={() => setSlots(addPreviewSlot(slots, model))}
+        >
+          ＋ 加一条
+        </button>
+        <span className="asset-review-preview-label" data-testid="asset-review-slot-count">
+          当前 {count} 条
         </span>
+        <LongTextSwitch on={longText} onToggle={() => onLongText(!longText)} />
       </div>
-      <TemplateSkinBox code={draft.code} height={PREVIEW_H} />
+      <TemplateSkinBox code={draft.code} height={PREVIEW_H} rawSlots={shownSlots} />
     </div>
   );
 }

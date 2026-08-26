@@ -590,17 +590,21 @@
 .asset-review-preview-label {
   margin-right: 2px;
 }
-.asset-review-tier {
+/* 预览条上的小按钮：加 / 减一条、填长文本、对比原样式，开着的那个高亮 */
+.asset-review-pill {
   padding: 2px 8px;
   border: 1px solid var(--border);
   border-radius: 999px;
   font-size: 11px;
   color: var(--muted-foreground);
 }
-.asset-review-tier:hover {
+.asset-review-pill:hover:not(:disabled) {
   background: var(--accent);
 }
-.asset-review-tier.picked {
+.asset-review-pill:disabled {
+  opacity: .45;
+}
+.asset-review-pill.on {
   border-color: var(--canvas-accent);
   color: var(--canvas-accent-title);
   background: var(--canvas-accent-tint);
@@ -877,6 +881,49 @@
   flex-direction: column;
   gap: 8px;
   padding: 10px;
+}
+
+/* 风格预设的审核预览 = 一块迷你画布：这里的每一条声明都读 --canvas-*，
+   预设的 token 由容器上的内联变量注入，没覆盖到的自然回落 :root 的默认值。 */
+.asset-mini-canvas {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  padding: 16px;
+  background-color: var(--canvas-bg);
+  background-image: radial-gradient(circle, var(--canvas-dot) 1px, transparent 1px);
+  background-size: 18px 18px;
+  font-family: var(--canvas-font-body);
+}
+.asset-mini-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 120px;
+  padding: 10px 12px;
+  border: var(--canvas-bw) solid var(--canvas-node-bd);
+  border-radius: var(--canvas-radius-card);
+  color: var(--canvas-body);
+  background: var(--canvas-node);
+  box-shadow: var(--canvas-shadow-card);
+}
+.asset-mini-tag {
+  align-self: flex-start;
+  padding: 1px 7px;
+  border-radius: var(--canvas-radius-chip);
+  font-size: var(--canvas-fs-chip);
+  color: var(--canvas-chip-tx);
+  background: var(--canvas-chip-bg);
+}
+.asset-mini-title {
+  font-family: var(--canvas-font-title);
+  font-size: var(--canvas-fs-title);
+  font-weight: var(--canvas-fw-title);
+  color: var(--canvas-title);
+}
+.asset-mini-body {
+  font-size: var(--canvas-fs-body);
+  line-height: var(--canvas-lh-body);
 }
 .asset-manager-name {
   flex: 1;
