@@ -5,13 +5,16 @@
  * （见 services/presentation/styleResolver）。解析结果放内存：画布装载时解一次，
  * present_outline 应用完再解一次（canvas:presentation-changed 事件带着这一下）。
  *
- * 谁消费：画布容器与卡片/区域节点把它写成内联 CSS 变量（宿主 DOM 那层走级联），
+ * 谁消费：**画布所在的那一列**与卡片/区域节点把它写成内联 CSS 变量（宿主 DOM 那层走级联），
  * 皮肤 iframe 与组件 iframe 在拼 srcdoc 时把它合并进 `:root{}`（沙箱继承不到宿主的级联）。
+ * 注在工作区那一层而不是画布容器上：画布的底色（`--canvas-bg`）画在工作台列上，只注到
+ * 容器里的话预设换了卡片、画布底色纹丝不动，风格会割成两截（画布资产 V2 · 批 3）。
  *
  * 另有一层**预览覆盖**（批 4）：AI 造出一份样式预设草稿后先在画布上临时套一下，不落库，
  * 用户点「退出预览」或发布 / 换一次预览即消失。它压在画布级之上、区域级之下——预览的是
  * 一份画布级预设，不该把用户特意给某块区域设的覆盖也顶掉。
  */
+import { useMemo } from 'react';
 import { create } from 'zustand';
 import { resolveCanvasStyleTokensForProject } from '@/services/presentation/styleResolver';
 import { scopeKey, type CanvasScope } from '@/services/canvasService';
@@ -93,6 +96,17 @@ export const useCanvasStyleStore = create<CanvasStyleStore>((set, get) => ({
     set({ canvas: NO_TOKENS, regions: new Map(), preview: null, loadedScopeKey: null, signature: '' });
   },
 }));
+
+/**
+ * 画布级此刻生效的内联变量：画布预设 ⊕ 预览覆盖。区域级那层写在各自的节点上，
+ * 靠 DOM 级联天然压过这里——预览不该顶掉用户特意给某块区域设的覆盖。
+ * 工作区列与画布容器共用这一份，退出预览 / 清掉预设即回落 `:root` 的默认值。
+ */
+export function useCanvasStyleVars(): Record<string, string> {
+  const canvas = useCanvasStyleStore(s => s.canvas);
+  const preview = useCanvasStyleStore(s => s.preview);
+  return useMemo(() => ({ ...canvas, ...preview?.tokens }), [canvas, preview]);
+}
 
 /** 某块区域此刻的合并覆盖：画布级打底，预览压在中间，区域级最后落笔。 */
 export function canvasStyleTokensFor(regionId?: string | null): Record<string, string> {

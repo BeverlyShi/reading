@@ -10,7 +10,7 @@
  * 到底后阅读面板不能继续拖宽。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { cn } from '@/lib/utils';
 import { ConversationCanvas } from '@/components/ConversationCanvas';
 import { useBookScope } from './CanvasWorkspacePage/useBookScope';
@@ -25,6 +25,7 @@ import type { Citation, ResearchScope } from '@/services/aiChatService';
 import { useBookStore } from '@/stores/bookStore';
 import { useCitationJumpStore } from '@/stores/citationJumpStore';
 import { useAgentShellStore } from '@/stores/agentShellStore';
+import { useCanvasStyleVars } from '@/stores/canvasStyleStore';
 import { type CanvasScope } from '@/services/canvasService';
 import type { ReaderShell } from '@/types/reader';
 import { addSourceBook, getProject, type ProjectSummary } from '@/services/projectService';
@@ -87,6 +88,8 @@ export function CanvasWorkspacePage({
   const bodyRef = useRef<HTMLDivElement>(null);
   // 阅读栏摆放（贴边 / 浮窗）：几何、拖窗手势与持久化都在这个 hook 里，坐标系是画布主体容器
   const place = useReaderPlacement(bodyRef);
+  // 画布样式预设 ⊕ 预览覆盖：注在画布那一列上（token 由画布自己装载，本页只消费）
+  const canvasStyleVars = useCanvasStyleVars();
 
   // 阅读栏外壳能力打成一份交给阅读器：形态由摆放 hook 给，放大/关闭在本页，
   // 两种阅读器（通用 / 转写）读的是同一份契约（ReaderShell）。
@@ -263,7 +266,9 @@ export function CanvasWorkspacePage({
             'flex-1 relative overflow-hidden bg-[var(--canvas-bg)]',
             (resizing || place.dragging) && 'pointer-events-none',
           )}
-          style={{ minWidth: CANVAS_MIN, boxShadow: 'var(--canvas-inset)' }}
+          // 样式预设 / 预览的 token 注在这一层：底色画在工作台列上，只注到画布容器里
+          // 就只有卡片跟着变、画布底色不动。没有预设时这里是空对象，回落 :root 的默认值。
+          style={{ ...canvasStyleVars, minWidth: CANVAS_MIN, boxShadow: 'var(--canvas-inset)' } as CSSProperties}
         >
           <ConversationCanvas
             scope={canvasScope}

@@ -317,14 +317,16 @@ export async function inspectCanvasPresentationFromDb(
        WHERE entity_type = 'canvas' AND entity_id = ?`, [topicId],
     ),
     db.select<Array<{ id: string; source: string; version: number; origin: string }>>(
-      'SELECT id, source, version, origin FROM canvas_components ORDER BY created_at',
+      `SELECT id, source, version, origin FROM canvas_components
+       WHERE status = 'published' ORDER BY created_at`,
     ),
     db.select<StylePresetRow[]>(
       `SELECT id, version, name, description, tokens_json, origin
        FROM canvas_style_presets WHERE status = 'published' ORDER BY id, version`,
     ),
     db.select<UserTemplateRow[]>(
-      'SELECT id, name, version, origin FROM canvas_templates ORDER BY created_at',
+      `SELECT id, name, version, origin FROM canvas_templates
+       WHERE status = 'published' ORDER BY created_at`,
     ),
   ]);
   const projectId = projects[0]?.id ?? null;

@@ -4,7 +4,8 @@
  * 骨架同 canvasAssetDrafts.test.ts：node:sqlite 驱动**生产代码**跑真实迁移链。覆盖：
  *   AC-列表：三类已发布资产 + 未发布草稿都在，样式预设折成一行、历史版本挂 versions；
  *   AC-改名：原地改名不产生新版本，样式预设同 id 全部版本一起改；草稿不给改名；
- *   AC-删除：样式预设 retired（行还在，已应用的画布照常取得到值）、模板硬删、草稿删行。
+ *   AC-删除：三类资产一律 retired（行还在，已应用的画布照常取得到值）、草稿删行；
+ *     软删掉的模板从库面板消失但「我的资产」里还在，恢复后回到库面板。
  */
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -65,8 +66,10 @@ vi.mock('@tauri-apps/plugin-sql', async () => {
 
 import { getDb } from '../db';
 import {
-  deleteCanvasAsset, listCanvasAssets, renameCanvasAsset, type AssetInventoryItem,
+  deleteCanvasAsset, listCanvasAssets, renameCanvasAsset, restoreCanvasAsset,
+  type AssetInventoryItem,
 } from '../presentation/assetInventory';
+import { listTemplates } from '../canvas/templateLibrary';
 
 const TEMPLATE_SOURCE = "({ name: '两列', slotModel: 'list',"
   + ' layout: function () { return { placements: [], size: { w: 1, h: 1 }, extras: {} }; },'
@@ -169,11 +172,32 @@ describe('deleteCanvasAsset', () => {
     expect(await pick('style_preset:warm')).toMatchObject({ status: 'retired', published: false });
   });
 
-  it('模板硬删、草稿删行', async () => {
+  it('模板软删：库面板里选不到了，「我的资产」里还在且能恢复', async () => {
+    expect((await listTemplates()).map(row => row.id)).toContain('tpl-1');
+
     await deleteCanvasAsset(await pick('template:tpl-1'));
-    await deleteCanvasAsset(await pick('draft:d-1'));
+    expect(await pick('template:tpl-1')).toMatchObject({ status: 'retired', published: false });
+    // 库面板 / Catalog 那条路只取在册的
+    expect((await listTemplates()).map(row => row.id)).not.toContain('tpl-1');
+
+    await restoreCanvasAsset(await pick('template:tpl-1'));
+    expect(await pick('template:tpl-1')).toMatchObject({ status: 'published', published: true });
+    expect((await listTemplates()).map(row => row.id)).toContain('tpl-1');
+  });
+
+  it('样式预设恢复：同 id 全部版本一起放回在册', async () => {
+    await restoreCanvasAsset(await pick('style_preset:warm'));
+    const db = await getDb();
+    expect(await db.select(
+      "SELECT version, status FROM canvas_style_presets WHERE id = 'warm' ORDER BY version",
+    )).toEqual([{ version: 1, status: 'published' }, { version: 2, status: 'published' }]);
+  });
+
+  it('草稿删行，删掉就恢复不回来', async () => {
+    const draft = await pick('draft:d-1');
+    await expect(restoreCanvasAsset(draft)).rejects.toThrow('恢复不回来');
+    await deleteCanvasAsset(draft);
     const keys = (await listCanvasAssets()).map(row => row.key);
-    expect(keys).not.toContain('template:tpl-1');
     expect(keys).not.toContain('draft:d-1');
     expect(keys).toContain('component:comp-1');
   });

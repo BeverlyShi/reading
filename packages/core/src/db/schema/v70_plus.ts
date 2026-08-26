@@ -671,4 +671,17 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       ALTER TABLE canvas_templates ADD COLUMN origin TEXT NOT NULL DEFAULT 'user';
     `,
   },
+  {
+    // v97: 代码资产也软删（画布可视化迭代 · 批 1）。组件库与模板库各加 status，存量行吃
+    //  DEFAULT 'published'，删除从此与样式预设同一口径：置 'retired' 就是「以后别再选它了」，
+    //  行留着。画布上已插入的组件方块与模板区域存的是源码快照，本来就不看这张表；留着行是为了
+    //  「恢复」还有东西可恢复。库面板与 Catalog 一律只列 published，「我的资产」列表两种都列。
+    //
+    //  只放 ALTER TABLE ADD COLUMN，好让 migrate() 的重放幂等窄验证兜得住（见 v70 注释）。
+    version: 97,
+    sql: `
+      ALTER TABLE canvas_components ADD COLUMN status TEXT NOT NULL DEFAULT 'published';
+      ALTER TABLE canvas_templates ADD COLUMN status TEXT NOT NULL DEFAULT 'published';
+    `,
+  },
 ];

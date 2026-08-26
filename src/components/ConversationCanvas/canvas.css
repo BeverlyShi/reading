@@ -487,250 +487,7 @@
   background: color-mix(in srgb, var(--destructive) 12%, transparent);
 }
 
-/* ── 组件库面板（画布交互重构 · 批 2）──────────────────────────────────────────
-   左栏是库，右栏是「粘贴 → 解析 → 预览 → 入库」的流水线。 */
-.comp-lib-grid {
-  display: grid;
-  grid-template-columns: 220px 1fr;
-  gap: 16px;
-  margin-top: 14px;
-  max-height: 62vh;
-}
-.comp-lib-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow-y: auto;
-  padding-right: 4px;
-  border-right: 1px solid var(--border);
-}
-.comp-lib-empty {
-  padding: 12px 4px;
-  font-size: 12px;
-  color: var(--muted-foreground);
-  line-height: 1.6;
-}
-.comp-lib-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: 8px;
-}
-.comp-lib-row:hover {
-  background: var(--accent);
-}
-.comp-lib-row-ico {
-  color: var(--muted-foreground);
-}
-.comp-lib-row-meta {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1;
-}
-.comp-lib-row-name {
-  font-size: 13px;
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.comp-lib-row-sub {
-  font-size: 11px;
-  color: var(--muted-foreground);
-}
-.comp-lib-row-warn {
-  font-size: 11px;
-  color: var(--destructive);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.comp-lib-row-del {
-  opacity: 0;
-  color: var(--muted-foreground);
-  transition: opacity 120ms ease, color 120ms ease;
-}
-.comp-lib-row:hover .comp-lib-row-del {
-  opacity: 1;
-}
-.comp-lib-row-del:hover {
-  color: var(--destructive);
-}
-
-.comp-lib-editor {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  overflow-y: auto;
-}
-.comp-lib-input {
-  height: 180px;
-  resize: none;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--background);
-  padding: 10px 12px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  line-height: 1.6;
-  outline: none;
-}
-.comp-lib-input:focus {
-  border-color: var(--ring);
-}
-.comp-lib-error {
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--destructive);
-}
-.comp-lib-preview {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  overflow: hidden;
-}
-.comp-lib-preview-label {
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
-  font-size: 11px;
-  color: var(--muted-foreground);
-}
-.comp-lib-preview-frame {
-  display: block;
-  width: 100%;
-  border: 0;
-  background: #fff;
-}
-
-/* ============ 模板库面板（画布布局模板 · 批 1） ============
-   骨架同组件库面板（.comp-lib-*），多一个「填入样例」下拉与等比缩放的皮肤预览框。 */
-.tpl-lib-grid {
-  display: grid;
-  grid-template-columns: 220px 1fr;
-  gap: 16px;
-  margin-top: 14px;
-  max-height: 62vh;
-}
-.tpl-lib-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow-y: auto;
-  padding-right: 4px;
-  border-right: 1px solid var(--border);
-}
-.tpl-lib-empty {
-  padding: 12px 4px;
-  font-size: 12px;
-  color: var(--muted-foreground);
-  line-height: 1.6;
-}
-.tpl-lib-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: 8px;
-}
-.tpl-lib-row:hover {
-  background: var(--accent);
-}
-.tpl-lib-row-ico {
-  color: var(--muted-foreground);
-}
-.tpl-lib-row-meta {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1;
-}
-.tpl-lib-row-name {
-  font-size: 13px;
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.tpl-lib-row-sub {
-  font-size: 11px;
-  color: var(--muted-foreground);
-}
-.tpl-lib-row-del {
-  opacity: 0;
-  color: var(--muted-foreground);
-  transition: opacity 120ms ease, color 120ms ease;
-}
-.tpl-lib-row:hover .tpl-lib-row-del {
-  opacity: 1;
-}
-.tpl-lib-row-del:hover {
-  color: var(--destructive);
-}
-
-.tpl-lib-editor {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  overflow-y: auto;
-}
-.tpl-lib-input {
-  height: 200px;
-  resize: none;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--background);
-  padding: 10px 12px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  line-height: 1.6;
-  outline: none;
-}
-.tpl-lib-input:focus {
-  border-color: var(--ring);
-}
-.tpl-lib-samples {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.tpl-lib-samples-label {
-  font-size: 12px;
-  color: var(--muted-foreground);
-  margin-right: 2px;
-}
-.tpl-lib-error {
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--destructive);
-}
-.tpl-lib-preview {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  overflow: hidden;
-}
-.tpl-lib-preview-label {
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
-  font-size: 11px;
-  color: var(--muted-foreground);
-}
-.tpl-lib-preview-box {
-  position: relative;
-  overflow: hidden;
-  background: var(--canvas-bg);
-}
-/* 预览只看不点：皮肤文档里没有可交互的东西，误点也不该让 iframe 抢焦点 */
-.tpl-lib-preview-frame {
-  position: absolute;
-  left: 0;
-  top: 0;
-  border: 0;
-  background: transparent;
-  pointer-events: none;
-}
-
-/* ── 资产审核面板（画布资产 V2.2 · 批 6）────────────────────────────────────
+/* ── 我的资产面板 · 审核 tab（画布资产 V2.2 · 批 6）──────────────────────────
    左栏是待裁定的草稿队列，右栏是「预览 → 批准 / 要求修改 / 放弃」。 */
 .asset-review-grid {
   display: grid;
@@ -767,8 +524,9 @@
 .asset-review-row.picked {
   background: var(--accent);
 }
-.asset-review-row-ico {
-  color: var(--muted-foreground);
+/* 资产卡「去审核」跳过来的那一条：闪一下，让用户看见自己落在哪儿 */
+.asset-review-row.flash {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--canvas-accent) 45%, transparent);
 }
 .asset-review-row-meta {
   display: flex;
@@ -832,17 +590,21 @@
 .asset-review-preview-label {
   margin-right: 2px;
 }
-.asset-review-tier {
+/* 预览条上的小按钮：加 / 减一条、填长文本、对比原样式，开着的那个高亮 */
+.asset-review-pill {
   padding: 2px 8px;
   border: 1px solid var(--border);
   border-radius: 999px;
   font-size: 11px;
   color: var(--muted-foreground);
 }
-.asset-review-tier:hover {
+.asset-review-pill:hover:not(:disabled) {
   background: var(--accent);
 }
-.asset-review-tier.picked {
+.asset-review-pill:disabled {
+  opacity: .45;
+}
+.asset-review-pill.on {
   border-color: var(--canvas-accent);
   color: var(--canvas-accent-title);
   background: var(--canvas-accent-tint);
@@ -941,52 +703,227 @@
   background: var(--canvas-accent);
 }
 
-/* ── 我的资产面板（画布资产 V2.2 · 批 7）──────────────────────────────────
-   列表 / 详情两栏复用 .asset-review-* 那套，这里只补筛选行、token 清单与历史版本。 */
-.asset-manager-filters {
+/* ── 我的资产面板 · 资产 tab（画布资产 V2 · 面板合并）────────────────────────
+   一行 tab + 一片资产卡网格。卡片形态：名字 + 状态徽标 + 缩略预览 + 悬停才露出的操作。 */
+.asset-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  margin-top: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.asset-tab {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 12px;
+  padding: 6px 12px;
+  border-bottom: 2px solid transparent;
+  font-size: 13px;
+  color: var(--muted-foreground);
 }
-.asset-manager-tokens {
+.asset-tab:hover {
+  color: var(--foreground);
+}
+.asset-tab.picked {
+  font-weight: 600;
+  color: var(--canvas-accent-title);
+  border-bottom-color: var(--canvas-accent);
+}
+/* 待审数量：tab 上的小红点，一眼看见「有几件等着我」 */
+.asset-tab-dot {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  color: var(--primary-foreground);
+  background: var(--destructive);
+}
+
+.asset-grid-wrap {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
+  gap: 10px;
+  margin-top: 14px;
+  max-height: 62vh;
+  overflow-y: auto;
+}
+.asset-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+.asset-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
   border: 1px solid var(--border);
   border-radius: 10px;
 }
-.asset-manager-token {
+.asset-card:hover {
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--canvas-sum) 12%, transparent);
+}
+/* 已退役 / 已放弃：留在列表里但整张压暗，跟在册的分得开 */
+.asset-card.dim {
+  opacity: 0.55;
+}
+.asset-card-top {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 11px;
 }
-.asset-manager-swatch {
-  width: 14px;
-  height: 14px;
-  flex: none;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-}
-.asset-manager-token-name {
+.asset-card-name {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
 }
-.asset-manager-token-value {
+.asset-card-meta {
+  font-size: 11px;
+  line-height: 1.6;
   color: var(--muted-foreground);
 }
-.asset-manager-versions {
+.asset-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.asset-card-spacer {
+  flex: 1;
+}
+/* 删除 / 改名这类破坏性或次要操作平时藏着，鼠标停到卡上（或正在二次确认）才露出来 */
+.asset-card-hover-only {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.asset-card:hover .asset-card-hover-only,
+.asset-card.confirming .asset-card-hover-only,
+.asset-card-hover-only:focus-visible {
+  opacity: 1;
+}
+.asset-card-danger {
+  color: var(--destructive);
+}
+.asset-card-confirm {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-}
-.asset-manager-version {
-  font-size: 11px;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.6;
   color: var(--muted-foreground);
+  background: var(--muted);
+}
+/* 卡里的缩略预览：组件按原高渲染，框子裁掉多出来的部分（只看不点） */
+.asset-card-preview {
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* 状态徽标：已发布绿 / 待审核橙 / 退役与放弃灰 / 其余中性 */
+.asset-badge {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 17px;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  background: var(--muted);
+}
+.asset-badge.ok {
+  color: #1a7f4b;
+  background: #e6f4ec;
+}
+.asset-badge.pending {
+  color: #b25e09;
+  background: #fdf1e0;
+}
+
+/* 风格预设的预览：色板 + 一块吃着预设变量的样例卡 */
+.asset-style-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.asset-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.asset-swatch {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+.asset-style-sample {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.asset-style-sample-title {
+  display: block;
+  margin-bottom: 2px;
+  font-weight: 700;
+}
+.asset-style-review {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+
+/* 风格预设的审核预览 = 一块迷你画布：这里的每一条声明都读 --canvas-*，
+   预设的 token 由容器上的内联变量注入，没覆盖到的自然回落 :root 的默认值。 */
+.asset-mini-canvas {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  padding: 16px;
+  background-color: var(--canvas-bg);
+  background-image: radial-gradient(circle, var(--canvas-dot) 1px, transparent 1px);
+  background-size: 18px 18px;
+  font-family: var(--canvas-font-body);
+}
+.asset-mini-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 120px;
+  padding: 10px 12px;
+  border: var(--canvas-bw) solid var(--canvas-node-bd);
+  border-radius: var(--canvas-radius-card);
+  color: var(--canvas-body);
+  background: var(--canvas-node);
+  box-shadow: var(--canvas-shadow-card);
+}
+.asset-mini-tag {
+  align-self: flex-start;
+  padding: 1px 7px;
+  border-radius: var(--canvas-radius-chip);
+  font-size: var(--canvas-fs-chip);
+  color: var(--canvas-chip-tx);
+  background: var(--canvas-chip-bg);
+}
+.asset-mini-title {
+  font-family: var(--canvas-font-title);
+  font-size: var(--canvas-fs-title);
+  font-weight: var(--canvas-fw-title);
+  color: var(--canvas-title);
+}
+.asset-mini-body {
+  font-size: var(--canvas-fs-body);
+  line-height: var(--canvas-lh-body);
 }
 .asset-manager-name {
   flex: 1;

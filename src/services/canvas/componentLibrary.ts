@@ -66,11 +66,13 @@ function parseStoredManifest(source: string) {
   return parsed.ok ? parsed.manifest : null;
 }
 
-/** 取全部组件（created_at 升序 = 先入库的排前面）。非 Tauri → 空。 */
+/** 取全部在册组件（created_at 升序 = 先入库的排前面）。软删掉的不在其中。非 Tauri → 空。 */
 export async function listComponents(): Promise<CanvasComponent[]> {
   if (!isTauri()) return [];
   const db = await getDb();
-  const rows = await db.select<ComponentRow[]>('SELECT * FROM canvas_components ORDER BY created_at');
+  const rows = await db.select<ComponentRow[]>(
+    "SELECT * FROM canvas_components WHERE status = 'published' ORDER BY created_at",
+  );
   return rows.map(toComponent);
 }
 
@@ -109,9 +111,19 @@ export async function addComponent(source: string): Promise<CanvasComponent> {
   return comp;
 }
 
-/** 从库里硬删一个组件。已插入卡片的方块是快照，不受影响。 */
+/**
+ * 删一个组件：置 status='retired'，行留着（v97）。已插入卡片的方块是快照，不受影响。
+ * 删除只是「以后别再选它了」，「我的资产」面板里还能把它恢复回来。
+ */
 export async function deleteComponent(id: string): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
-  await execWithRetry(db, 'DELETE FROM canvas_components WHERE id = ?', [id]);
+  await execWithRetry(db, "UPDATE canvas_components SET status = 'retired' WHERE id = ?", [id]);
+}
+
+/** 撤销删除：把软删掉的那一行放回在册。 */
+export async function restoreComponent(id: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await execWithRetry(db, "UPDATE canvas_components SET status = 'published' WHERE id = ?", [id]);
 }

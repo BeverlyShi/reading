@@ -28,8 +28,9 @@ Codex 也可以在读取真实 Catalog 和当前状态后，通过 `present_outl
 画布上**唯一的一种边是从卡片正文里的引用派生出来的只读连线**：用户拖不出边，也删不掉边，
 删的只能是引用文字本身（见下方「卡片引用」）。
 
-画布上除自由卡片外还有第二种公民：**模板区域**。用户可以把模板代码粘进模板库，AI 只能选 Catalog
-中说明完整且真实可执行的模板，
+画布上除自由卡片外还有第二种公民：**模板区域**。模板、卡片组件与样式预设统称**画布资产**，
+都由 AI 造出草稿、经「我的资产」面板的审核队列裁定后入库（见下方「我的资产与资产审核」）；
+`present_outline` 只能选 Catalog 中说明完整且真实可执行的模板，
 画布上就长出一块区域，区域内按模板的骨架摆好一排槽位，卡片放进槽位里由模板说了算摆在哪。
 两条口径贯穿始终：**编辑区域改的是槽位数据不是模板代码**（增删 / 排序 / 加子 / 扩格 / 露出 /
 偏移全部只改 `slots_json` 再重跑一次 layout），以及**插入即快照**（区域存的是代码原文的拷贝，
@@ -40,7 +41,7 @@ Codex 也可以在读取真实 Catalog 和当前状态后，通过 `present_outl
 
 ## 在哪里
 
-`src/components/ConversationCanvas/`，共 26 个文件（含 `hooks/` 一个）：
+`src/components/ConversationCanvas/`，共 29 个文件（含 `hooks/` 一个）：
 
 | 文件 | 职责 |
 |---|---|
@@ -53,7 +54,7 @@ Codex 也可以在读取真实 Catalog 和当前状态后，通过 `present_outl
 | `SlashMenu.tsx`（261 行） | `/` 方块菜单三合一：`SLASH_ITEMS`（十二种基本方块，含图片 / 音频 / 视频三个媒体项）、`createSlashMenuExtension`（基于 `@tiptap/suggestion` 的扩展）、`SlashMenu` 浮层（portal 到 body 按屏幕坐标 fixed 定位） |
 | `CompBlockNode.tsx`（182 行） | 卡片里的组件方块：atom 块级 TipTap 节点，NodeView 渲沙箱 iframe（`sandbox="allow-scripts"` + `srcdoc`），hover 出「编辑数据 / 删除」工具条 |
 | `MediaBlockNode.tsx`（229 行） | 卡片里的媒体方块：atom 块级 TipTap 节点，attrs 只有 `mediaId`/`kind`/`ext`/`fileName`，NodeView 现算 asset URL 渲 `<img>` / 原生 `<audio controls>` / `<video controls>`（容器带 `nodrag nowheel`），hover 出「删除」。另导出 `insertMediaBlock(editor, kind, range)` 给 `/` 菜单调 |
-| `ComponentLibraryPanel.tsx`（170 行） | 组件库面板（Dialog）+ 具名导出 `ComponentLibraryEntry`（画布右上工具行那颗按钮）：粘贴代码 → 解析预览 → 入库 → 左栏列表增删 |
+| `AssetManagerPanel.tsx`（约 700 行） | 「我的资产」面板（Dialog）+ 具名导出 `AssetManagerEntry`（画布右上工具行那颗按钮，带待审角标）：四个 tab（风格 / 卡片组件 / 模板 / 审核），前三个是资产目录（预览、改名、删除、恢复，模板还能应用到画布），末一个是 AI 送审队列与三个裁定 + 交互式预览。开关状态放 `assetReviewStore`，送审那一刻能从 services 侧把面板掀开 |
 | `ComponentDataForm.tsx`（74 行） | 组件方块的数据表单（Dialog）：按说明书 `fields` 弹一张表单手填，插入前填一次、事后还能改 |
 | `CardRefMark.ts`（74 行） | 引用的 TipTap mark（`cardRef { cardId }`，`inclusive:false`）：`parseHTML` 认 `span[data-card-ref]`，`renderHTML` 出同形状的 span。**mark 自己不管点击**——editable=false 时 ProseMirror 不派发 `handleClick`，点击统一由卡片容器按 `closest('[data-card-ref]')` 处理。另出 `cardRefRangeAt(doc, pos, cardId)`：由一个文档位置左右扩出「这一处」引用的范围（取消关联只拆手指底下那一处） |
 | `SourceRefMark.ts`（36 行） | 材料出处的 TipTap mark（`sourceRef { chunkId }`，`inclusive:false`）：`parseHTML` 认 `span[data-source-ref]`，`renderHTML` 出同形状的 span。形制照 `CardRefMark`，**同样不管点击**——点击由卡片容器按 `closest('[data-source-ref]')` 认出来交画布层跳原文。mark 名取自 `cardContent.SOURCE_REF_MARK`，生成器与编辑器共用一个常量 |
@@ -61,7 +62,7 @@ Codex 也可以在读取真实 Catalog 和当前状态后，通过 `present_outl
 | `CardRefPicker.tsx`（93 行） | 「关联卡片」选卡器（Dialog）：搜标题挑一张当前范围的已有卡，或「新建关联卡片」。只负责挑哪一张，不碰编辑器、不碰库 |
 | `RefEdge.tsx`（70 行） | 引用连线的边组件：floating edge，端点按两张卡此刻的矩形现算（`computeRefAnchors`）而不是吃 handle 位置；`getBezierPath` + `BaseEdge` + 末端一颗小圆点（不用箭头 marker，保持画面轻） |
 | `OrphanCardDialog.tsx`（61 行） | 孤儿卡对话框：一张收起的卡没有任何入引用了，当面问「放回画布 / 一并删除」。默认动作是放回——保住内容是这里的安全侧 |
-| `TemplateLibraryPanel.tsx`（350 行） | 模板库面板（Dialog）+ 具名导出 `TemplateLibraryEntry`（右上工具行那颗按钮）：左栏库列表、右栏代码框 + 「填入样例 ▾」+ 防抖解析预览（皮肤文档渲进 `sandbox=""` iframe 等比缩放）+ 入库 / 插到画布。传 `editingRegionId` 就变成「编辑区域代码」模式（应用到区域 / 存为模板） |
+| `StylePreviewBar.tsx` | 样式预设的预览浮条：AI 造出草稿后先在画布上临时套一下，浮条给「退出预览」（覆盖只在内存里，见 `canvasStyleStore`） |
 | `LayoutRegionNode.tsx`（301 行） | 模板区域节点：标题条（唯一拖动手柄 `.tpl-region-head`，挂参数 / 编辑代码 / 删除区域 / grid 的加行加列）+ 皮肤 iframe + 槽位层（空槽建卡、标签双击改名、`SlotToolbar`）。槽位动作一律走 `slotOps` 纯函数 → `setSlots`。导出 `regionBoxSize`（外框 = 皮肤宽 + 图例栏宽） |
 | `RegionParamsPanel.tsx`（124 行） | 区域参数面板：按 manifest 的 `params` 声明生成 number 滑块 / boolean 开关 / select / text，改即重渲；数值型本地草稿 + 100ms 节流提交，免得拖滑块把 Worker 与 SQLite 打满 |
 | `SlotToolbar.tsx`（70 行） | 槽位 hover 工具条：按槽位模型出按钮（list 前插/后插/上移/下移，tree 加子/加兄弟/折叠，grid 只删），加通用的露出三选与「归位」。按钮不做事，动作原样交回区域节点 |
@@ -69,7 +70,7 @@ Codex 也可以在读取真实 Catalog 和当前状态后，通过 `present_outl
 | `slotOverlay.ts`（31 行） | 槽位的两个「此刻态」（拖动落点 `drop` / 指针停在哪张槽内卡 `hover`）的 context：`SlotOverlayContext` + `useSlotOverlay(regionId)` |
 | `constants.ts`（19 行） / `types.ts`（11 行） | `NODE_TYPES` 两项（`writingCard` + `layoutRegion`）+ `EDGE_TYPES` 一项（`refEdge`）· `ConversationCanvasProps` 只有 `scope` + `readingPanelWidth` |
 | `hooks/useReadingPanelCompensation.ts`（41 行） | BEV-211 翻书不晃：阅读栏宽度一变，按容器宽度变化量反向平移视口，把内容钉在原地 |
-| `canvas.css`（1029 行） | 画布专属样式：节点位移过渡（`.canvas-dragging` 时全关）、`.writing-card*` 卡片外观与两态（含 `.writing-card-collapsed` / `.writing-card-dot` / `.writing-card-popup` 弹出卡 / `.writing-card-flash` 平移后的一次高亮）、`.card-ref*` 引用文字与选区工具条 / 悬停浮条、TipTap 内容排版（scoped 到卡内，不引 typography 插件）、`.comp-block*` / `.media-block*` 方块与工具条、`.tpl-lib-*` 模板库面板、`.tpl-region*` / `.tpl-slot*` / `.tpl-params*` 区域与槽位 |
+| `canvas.css`（1029 行） | 画布专属样式：节点位移过渡（`.canvas-dragging` 时全关）、`.writing-card*` 卡片外观与两态（含 `.writing-card-collapsed` / `.writing-card-dot` / `.writing-card-popup` 弹出卡 / `.writing-card-flash` 平移后的一次高亮）、`.card-ref*` 引用文字与选区工具条 / 悬停浮条、TipTap 内容排版（scoped 到卡内，不引 typography 插件）、`.comp-block*` / `.media-block*` 方块与工具条、`.asset-*` 我的资产面板（tab / 资产卡 / 审核栏 / 迷你画布）、`.tpl-region*` / `.tpl-slot*` / `.tpl-params*` 区域与槽位 |
 
 状态与落库：
 
@@ -78,25 +79,26 @@ Codex 也可以在读取真实 Catalog 和当前状态后，通过 `present_outl
 | `src/stores/canvasCardStore.ts`（170 行） | 卡片内存层：`cards` / `loadedScopeKey`（防切范围串场）/ `pendingEditCardId`（新建卡挂载即进编辑的一次性信号）/ `flashCardId`（平移到目标卡后闪一下的一次性信号）/ `refPopup`（此刻弹出的那张关联卡 + 返回栈）；`loadCards` 用模块级 `loadSeq` 保证只有最后一次发起的加载能写回。`setCardCollapsed` / `openRefPopup` / `replaceRefPopup` / `popRefPopup` / `closeRefPopup` 是引用那条线的全部动作 |
 | `src/stores/componentLibraryStore.ts`（50 行） | 组件库内存层：全局不分 scope，模块级 `inflight` 把多入口的并发加载合并成一次读库 |
 | `src/stores/canvasRegionStore.ts`（220 行） | 区域内存层：形状同卡片 store（`loadedScopeKey` + `loadSeq` 防串场），但每条区域还挂着**一次渲染结果**（`render`：manifest / placements / size / flat / skinDoc，或 `error`）——库里存的只是输入，骨架要跑用户代码才有。`setSlots` / `setParams` / `updateSource` 改完即 `rerender`，异步结果按每区域一份 `renderSeq` 丢弃过期的那次；token 由宿主经 `setTokensProvider` 注入，store 自己不读 DOM |
-| `src/stores/templateLibraryStore.ts`（47 行） | 模板库内存层：同 `componentLibraryStore`，全局不分 scope，模块级 `inflight` 合并并发加载 |
+| `src/stores/assetReviewStore.ts` | 「我的资产」面板的外壳态：开关、当前 tab、待审草稿队列（`refresh` 读 `listDraftsForReview`，角标数就是它）。放 store 是因为送审那一刻要从 services 侧掀开面板并切到审核 tab |
+| `src/stores/canvasStyleStore.ts` | 画布此刻生效的样式预设覆盖：画布级一份、每块区域各一份，外加一层不落库的**预览**覆盖（压在画布级之上、区域级之下）。`useCanvasStyleVars()` 给出「画布级 ⊕ 预览」那一份，由**工作台那一列**与画布容器写成内联变量 |
 | `src/services/canvas/cardDocs.ts`（138 行） | `canvas_cards`（v83 + v89 的 `collapsed`）读写：list / create / **内容、位置、收起态分开 UPDATE** / delete |
 | `src/services/canvas/cardMedia.ts`（256 行） | `canvas_card_media`（v88）的登记与回收：白名单 `kindOfExt`/`mimeOfExt`、`pickAndImportCardMedia`（弹选择器 → Rust 拷贝 → 登记，INSERT 失败回滚文件）、`cardMediaSrc`（asset URL，按 key 缓存）、`gcCardMedia` / `gcOrphanCardMedia` 两条回收、`collectMediaIds`（扫文档 JSON 收「还活着」的 mediaId） |
 | `src/services/canvas/cardRefs.ts`（126 行） | 引用关系的全部纯计算：`extractCardRefs`（扫一份 doc_json 里的 `cardRef` mark）、`buildRefIndex`（target → 引用它的 source 集合）、`deriveRefEdges`（两端都在画布上才画线）、`findOrphanCollapsed`（收起且无外部入引用）。按 docJson 字符串身份做缓存——打字落库不重扫全画布 |
 | `src/services/canvas/refEdgeGeometry.ts`（63 行） | 引用连线的端点几何（纯函数，连 `Position` 枚举都不引）：`computeRefAnchors` 按两张卡的矩形挑「离得最近的那两条边的中点」，水平分得开走左右、投影重叠才退化成上下 |
 | `src/services/canvas/componentManifest.ts` | 复用 core 的组件说明解析与 AI 完整性判断，并提供 App 侧默认值 / iframe 文档兼容适配 |
 | `src/services/canvas/componentLibrary.ts`（95 行） | `canvas_components`（v84）读写；入库前先过 `parseComponent`，坏代码在门口挡下 |
-| `src/services/canvas/componentSample.ts`（55 行） | 组件库面板「填入样例」的内容，同时是解析器测试的正例输入 |
+| `src/services/canvas/componentSample.ts`（55 行） | 一段样例组件，如今只作解析器测试的正例输入（面板不再有「填入样例」入口） |
 | `src/services/canvas/templateEngine.ts`（689 行） | 模板契约的全部纯计算：`evaluateTemplate`（`new Function` 求值 + 校验 → manifest + 函数引用）、`seedSlots`、`flattenSlots`、`runLayout`、`buildSkinDoc`、`renderTemplate`（一次跑完的总入口）、`defaultParams`、`collectSlotCards`、`slotOps`（对 `RawSlot[]` 的十几种纯操作）。导出常量 `CARD_METRICS`（380/460/48/24）与 `SECONDARY_W`（240）。**不 import 任何组件文件**——这份代码要能原样搬进 Worker |
 | `src/services/canvas/templateWorker.ts`（34 行） | Worker 入口：收 `{ kind:'manifest'\|'render' }`，调引擎，JSON 进 JSON 出；用户代码写成死循环也只卡住这一个线程 |
 | `src/services/canvas/templateRuntime.ts`（78 行） | 主线程桥：`getManifest(code)` / `render(code, input)` 返 Promise，请求带 id 配对；Worker 懒建、起不来（jsdom / 打包姿势）就退回主线程直调引擎，Worker 崩了则在途请求全 reject 并重建 |
-| `src/services/canvas/templateSamples.ts` | 七类内置模板资产，面板「填入样例」与 Catalog 对应的真实运行时来源 |
+| `src/services/canvas/templateSamples.ts` | 七类内置模板资产，Catalog 对应的真实运行时来源 |
 | `src/services/canvas/templateLibrary.ts`（75 行） | `canvas_templates`（v85）读写：`listTemplates` / `addTemplate`（入库前先 `evaluateTemplate`，坏代码在门口挡下）/ `deleteTemplate` |
 | `src/services/canvas/regions.ts`（192 行） | `canvas_regions`（v86）读写：`listRegions` / `createRegion` / `updateRegionSlots` / `updateRegionParams` / `moveRegion` / `updateRegionSource` / `deleteRegion`——**按「改了什么」分开写**，拖一下区域不该把正调着的参数覆盖回去 |
 | `src/services/canvas/slotDrop.ts`（83 行） | 拖动落点的几何裁决（纯函数、不碰 RF 与 DOM）：`hitEmptySlot`（卡片中心压在哪个空槽上）、`classifyDrop`（`stay` / `detach`，阈值 `DETACH_THRESHOLD=60`）、`sameSlotHit` |
 | `src/services/canvas/dbUtil.ts`（48 行） | 落库基础设施：`SCOPE_COL` 运行时列名白名单、`execWithRetry`（SQLITE_BUSY 退避重试 + CHECK 违例转友好错误）、`assertExactlyOneAnchor` |
 | `src/services/canvas/types.ts`（13 行） | `CanvasScope` / `ScopeKind` / `scopeKey` |
 | `src/services/canvasService.ts`（16 行） | barrel，只做再导出，保持历史 import 路径 `./canvasService` 不变 |
-| `src/services/presentation/` | Catalog 适配、呈现状态读取、稳定块对账与跨表原子应用 |
+| `src/services/presentation/` | Catalog 适配、呈现状态读取、稳定块对账与跨表原子应用；另有资产那两层——`assetInventory.ts`（三类资产的统一目录：列举 / 改名 / 软删 / 恢复）与 `assetDrafts.ts`（AI 送审的草稿队列与三个裁定，批准只签一次性 `approval_token`，发布仍由 AI 拿着凭证回来做） |
 
 跨面板信号不再走画布：对话里点引用跳原文由独立的 `src/stores/citationJumpStore.ts` 承担
 （原 `canvasStore` 的 pending 信号族随 store 一起删除）。
@@ -324,15 +326,36 @@ type RawSlot = {
   （见上面的跟手机制），改 `data` 根本送不进画布。所以走 `SlotOverlayContext`：画布持有值，区域节点
   用 `useSlotOverlay(regionId)` 直接读，节点对象一个字不动。拖动中命中没变就一个 state 也不改，
   免得每帧惊动区域节点。
-- **「编辑代码」原地换骨架**：标题条的入口把模板库面板开成「编辑区域」模式（代码框回填 `source`），
-  「应用到区域」→ `updateSource`：`slotModel` 相同才允许（不同就是槽位数据形状对不上，红字挡住并
-  露出「插到画布」当退路），槽位与卡片一个不动，**参数只做对账**——用户调过的值类型对得上就留着，
-  新代码没声明的键丢掉。同一个面板上还有「存为模板」，把这份代码顺手存进库。
-- **「插到画布」只认右栏那段代码**：点左栏的模板 = 把它的代码填进右栏，所以「库里选中的」与「刚粘进来
-  还没入库的」是同一条路径，插入即快照。落点：首块放视口中央（往上让 260px 让标题条进视野），
-  已有区域时排到最右那块的右侧 + 80px——两块区域叠在一起谁也看不清。
+- **上画布只有一个入口**：「我的资产」面板模板 tab 上那颗「应用」，插入即快照。落点：首块放视口
+  中央（往上让 260px 让标题条进视野），已有区域时排到最右那块的右侧 + 80px——两块区域叠在一起谁也
+  看不清。手改区域代码的入口已随老面板一起下线，模板要改就让 AI 重造一份送审。
 - **图例只在标题落库时重渲**：带 `secondary` 的模板要拿槽内卡的标题列目录，画布按「区域内所有卡标题
   拼成的签名」判变化，跟的是 store 里的标题（卡片打字每 800ms 才落一次库），不跟每一次按键。
+
+### 我的资产与资产审核
+
+- **一个面板四个 tab**：画布右上工具行原来摆着四颗按钮（组件库 / 模板库 / 资产审核 / 我的资产），
+  做的是同一件事的四个切面，现已合成一个「我的资产」面板：**风格 / 卡片组件 / 模板 / 审核**。
+  前三个是资产目录（预览 + 改名 + 删除 / 恢复，模板还多一颗「应用」），第四个是待审队列，
+  角标就是队列长度。
+- **三类资产走同一条审核链**：AI 造出草稿 → 送审 → 面板里裁定「批准发布 / 要求修改 / 放弃」。
+  样式预设过去可以直接落库，现在与模板、组件同口径一起排队。**批准只签一次性 `approval_token`，
+  面板自己不发布**——发布是 AI 拿着凭证回来做的事，草稿内容再改一个字就得重新送审。
+- **删除是软删**：三类资产一律置 `status='retired'`，卡片压暗留在原地并把「删除」换成「恢复」。
+  画布上已经用着它的地方一个像素都不会变（模板 / 组件插入即快照，样式预设按 `(id, version)` 取值），
+  删除只表示「以后别再选它了」。改名同理不产生新版本。
+- **审核那栏的预览是可交互的**（不再有少量 / 典型 / 超量三档假数据）：模板按 manifest 的
+  `initialSlots` 现搭一套槽位，「＋加一条 / －减一条」走的是画布上真实的 `slotOps`（列表与树追加
+  同级到末尾，网格按行增减；最少 1 条、最多 12 条），改完重跑一次 layout，**只改内存不落库**；
+  组件按说明书默认值渲染一份（原子块没有档位可切）；两者共用一个「填长文本」开关，塞一段超长中文
+  看布局撑不撑得住。样式预设则摆一块**迷你画布**——底色、卡片、标题、正文、边框全走
+  `var(--canvas-*)`，预设的 token 作为内联变量注在预览容器上，没覆盖到的自然回落当前默认值，
+  「对比原样式」把这层变量摘掉即可前后对照。
+- **画布背景跟着预设一起变**：`--canvas-bg` 画在**工作台那一列**上（`CanvasWorkspacePage` 右栏），
+  只把 token 注进画布容器的话，套预设时卡片变了、画布底色纹丝不动，风格会割成两截。所以
+  `useCanvasStyleVars()`（画布级预设 ⊕ 预览覆盖）由那一列与画布容器一起写成内联变量；没有预设时
+  是空对象，回落 `App.css` 的 `:root` 默认值，退出预览即恢复。区域级覆盖仍写在各自节点上，
+  靠 DOM 级联压过画布级。
 
 ### 媒体块与登记表
 
@@ -426,15 +449,16 @@ type RawSlot = {
   删文件失败留下孤儿文件，也没有一处「拿登记表反查全盘」的清理。
 - **组件方块 iframe `pointer-events:none` 的取舍**：换来「滚轮/点击穿透给卡片」的一致手感，代价是
   组件内部的按钮、输入一律点不动，数据只能从「编辑数据」表单单向流进去。要不要给某类组件开口子未定。
-- **AI 只能选择既有资产**：`present_outline` 可以用 Catalog 中真实可执行的模板和组件呈现大纲，不能
-  创建或修改模板 / 组件代码；资产创作仍只走用户界面的库编辑入口。
+- **`present_outline` 只能选既有资产**：它可以用 Catalog 中真实可执行的模板和组件呈现大纲，不能
+  在同一次调用里创建或修改资产；造新资产走的是另一条路——AI 送审、用户在「我的资产」面板裁定。
 - **弯曲路径 + 沿线拖圆点还没做**：契约已经能承载（路径当 `params` 存、每站给一个比例 `t`），
   缺的是宿主侧「在皮肤上拖控制点」的交互。
 - **槽位还不能是「一小块自由区」**：现在一个槽只放一张卡，放不下「这一格里随便摆三张」。
 - **皮肤与骨架没解耦**：`layout` 与 `skin` 绑在同一段代码里，换个配色也得整段改；拆开之后才谈得上
   「同一套骨架换皮肤」。
-- **模板不能分享**：库是本机的，导出 / 导入 / 分享一段模板都没有入口。
+- **资产不能分享**：库是本机的，导出 / 导入 / 分享一份模板或组件都没有入口。
 - **槽位工具条没有 portal 到 viewport 层**：靠「摆在槽位外沿」躲卡片，区域边缘的槽位工具条可能被相邻
   卡片压住一角。真解法是像 `/` 菜单那样 portal 出去按屏幕坐标定位。
-- **`ComponentLibraryPanel` 与 `TemplateLibraryPanel` 的左栏 CSS 几乎重复**（`.comp-lib-*` 与
-  `.tpl-lib-*` 两套写法一致），可以合成一套「资产库面板」的样式，本期没动。
+- **审核预览的长文本对内置模板看不出效果**：七类内置模板的 `skin()` 都只画骨架、不渲槽位标签
+  （标签显示在宿主的槽位层，预览里没有），所以「填长文本」实际只影响 `layout()` 拿到的输入；
+  对自己渲标签的 AI 自制模板才看得见。要真看清得把宿主的槽位层也搬进预览。

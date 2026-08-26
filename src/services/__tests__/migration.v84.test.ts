@@ -45,9 +45,10 @@ describe('迁移 v84 · 画布组件库表', () => {
     expect(await version(db)).toBe(LATEST);
 
     const cols = await db.select<Array<{ name: string }>>('PRAGMA table_info(canvas_components)');
-    // version / origin 是 v96 加的：存量行吃 DEFAULT（1 / 'user'）
+    // version / origin 是 v96 加的、status 是 v97 加的：存量行吃 DEFAULT（1 / 'user' / 'published'）
     expect(cols.map(c => c.name)).toEqual(
-      ['id', 'name', 'height', 'fields_json', 'body', 'source', 'created_at', 'version', 'origin'],
+      ['id', 'name', 'height', 'fields_json', 'body', 'source', 'created_at',
+        'version', 'origin', 'status'],
     );
 
     await db.execute(

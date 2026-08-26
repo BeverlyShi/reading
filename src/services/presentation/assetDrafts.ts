@@ -4,12 +4,13 @@
  * 生命周期是四步：**草稿 → 预览 → 用户点头 → 发布**。三件工具各占一步，落脚点都是
  * canvas_asset_drafts；发布那一步才写正式资产表。
  *
- * 两类资产在「用户怎么点头」这一步分道：
+ * **三类资产同走一道审核闸门**：预览之后一律置 needs_user_review 交给 App 的审核面板，
+ * 用户批准后草稿上才会有 approval_token，publish 必须带着它、且与草稿的 content_hash 对得上。
+ * 两类资产只在「预览是什么」这一步分道：
  *  - **style_preset**（一组画布 CSS 变量的覆盖值，不含可执行代码）：预览直接套到画布上，
- *    用户在对话里说「就它了」即可发布，豁免 approval_token；
+ *    用户能当场看见效果，同时这份草稿进审核队列；
  *  - **template / component**（代码资产，要在沙箱里真跑）：预览只做校验与试渲染冒烟，
- *    随即置 needs_user_review 交给 App 的审核面板，用户批准后草稿上才会有 approval_token，
- *    publish 必须带着它、且与草稿的 content_hash 对得上。
+ *    跑得通才送审。
  *
  * 三条纪律：
  *  1. **校验只有一份口径**：样式走 services/canvas/tokenSafety（与皮肤 / 组件 iframe 同源），
@@ -106,9 +107,13 @@ const TOKEN_NAME_HINT = CANVAS_TOKEN_NAMES.join(' / ');
 
 const ASSET_KINDS: CanvasAssetKind[] = ['style_preset', 'template', 'component'];
 
-/** 只有校验过的草稿才发得出去：没校验的东西不进资产库。代码资产还要多过审核那一关。 */
+/**
+ * 只有校验过的草稿才发得出去：没校验的东西不进资产库。三类资产口径一致——状态这一关之外
+ * 还要过 requireApproval，实际能发的只有「送审并被批准过」的那一份。
+ * previewed 是 v2.1 时样式预设的旧状态，留在清单里只为兼容库里的存量行。
+ */
 const PUBLISHABLE_STATUS: Record<CanvasAssetKind, string[]> = {
-  style_preset: ['validated', 'previewed'],
+  style_preset: ['validated', 'previewed', 'needs_user_review'],
   template: ['validated', 'previewed', 'needs_user_review'],
   component: ['validated', 'previewed', 'needs_user_review'],
 };
@@ -452,7 +457,8 @@ export async function upsertCanvasAssetDraft(args: Record<string, unknown>): Pro
           ? '草稿已通过校验。下一步用 preview_canvas_asset_draft 做试渲染并提交审核面板，'
             + '用户批准后才拿得到 approval_token，publish_canvas_asset 要带着它。'
           : '草稿已校验通过。下一步用 preview_canvas_asset_draft 让用户在画布上看一眼，'
-            + '他点头之后再 publish_canvas_asset。'),
+            + '同时这份草稿会进审核面板；用户批准后才拿得到 approval_token，'
+            + 'publish_canvas_asset 要带着它。'),
   };
 }
 
@@ -460,7 +466,8 @@ export async function upsertCanvasAssetDraft(args: Record<string, unknown>): Pro
 
 /**
  * 临时把样式草稿的 token 套到正开着的画布上：只改内存（canvasStyleStore 的预览层），
- * 库里的画布样式一个字不动，用户点「退出预览」即恢复。
+ * 库里的画布样式一个字不动，用户点「退出预览」即恢复。套完随即送审——AI 生成的资产一律
+ * 由用户在面板上过目一遍，样式预设也不例外，画布上那一眼是给他做判断的依据，不是批准本身。
  *
  * 合并层级：主题 ⊕ 画布级预设 ⊕ **预览覆盖** ⊕ 区域级预设——预览压过画布级、不压区域级，
  * 与「预览的是一份画布级预设」这个语义一致。
@@ -502,19 +509,20 @@ export async function previewCanvasAssetDraft(args: Record<string, unknown>): Pr
   await execWithRetry(
     db,
     'UPDATE canvas_asset_drafts SET status = ?, validation_json = ?, updated_at = ? WHERE draft_id = ?',
-    ['previewed', JSON.stringify(validation), now, draftId],
+    ['needs_user_review', JSON.stringify(validation), now, draftId],
   );
+  await useAssetReviewStore.getState().openForReview();
 
   return {
     draft_id: draftId,
     asset_kind: kind,
-    status: 'previewed',
+    status: 'needs_user_review',
     validation,
     preview_applied: opened,
     note: (opened
       ? '已在用户正开着的画布上临时套用，画布上浮出了「退出预览」的入口，不落库。'
       : '用户此刻没开着画布视图，预览状态已记录，打开画布即可见。')
-      + '样式预设无需审批，用户在对话里确认后即可 publish_canvas_asset。',
+      + REVIEW_NOTE,
   };
 }
 
@@ -577,7 +585,7 @@ function smokeRender(kind: CanvasAssetKind, code: string): AssetDraftIssue[] {
  * 代码资产则原地更新 canvas_components / canvas_templates 那一行并把 version +1
  * （旧版本由画布上已插入的快照持有，见 v96 注释）。草稿一律置 published。
  *
- * 代码资产必须带 approval_token：它是用户在审核面板上批准**这一版内容**的凭证，
+ * 三类资产一律要带 approval_token：它是用户在审核面板上批准**这一版内容**的凭证，
  * 缺了、对不上、或草稿在批准之后被改过，都直接拒，且一行都不写。
  */
 export async function publishCanvasAsset(args: Record<string, unknown>): Promise<unknown> {
@@ -601,9 +609,9 @@ export async function publishCanvasAsset(args: Record<string, unknown>): Promise
     );
   }
   const contentHash = payloadHash(payload);
+  requireApproval(args, draft, contentHash);
 
   if (isCodeAsset(kind)) {
-    requireApproval(args, draft, contentHash);
     return publishCodeAsset(draft, kind, payload as CodeAssetPayload, validation);
   }
   return publishStylePreset(draft, payload as StylePresetPayload, validation);
@@ -616,7 +624,7 @@ function requireApproval(
   const token = asString(args.approval_token ?? args.approvalToken).trim();
   if (!token) {
     throw new McpToolError(
-      '代码资产必须带 approval_token 才能发布，本次没有写入：先用 preview_canvas_asset_draft 送审，'
+      '发布必须带 approval_token，本次没有写入：先用 preview_canvas_asset_draft 送审，'
       + `${REVIEW_NOTE}，批准后返回里会给出 approval_token。`,
     );
   }
@@ -781,7 +789,12 @@ export interface AssetReviewDraft {
   assetId: string;
   /** 显示名：payload 没给就从说明书 / 模板声明里取，取不出就「未命名」 */
   name: string;
+  /** 代码资产的源码；样式预设恒为空串 */
   code: string;
+  /** 样式预设生效的那批 token；代码资产恒为空对象 */
+  tokens: Record<string, string>;
+  /** 样式预设的意图说明；代码资产恒为空串 */
+  description: string;
   contentHash: string;
   updatedAt: number;
   validation: AssetDraftValidation;
@@ -808,7 +821,7 @@ function displayName(kind: CanvasAssetKind, payload: CodeAssetPayload): string {
 }
 
 /**
- * 待用户裁定的草稿（只有代码资产走到这一步，样式预设在对话里点头）。
+ * 待用户裁定的草稿，三类资产都在里面（AI 生成的东西一律过目一遍，样式预设也不例外）。
  * 已经批准过的（票据还挂在草稿上，等 AI 去发布）不再算「待裁定」，从队列里退出。
  */
 export async function listDraftsForReview(): Promise<AssetReviewDraft[]> {
@@ -820,17 +833,33 @@ export async function listDraftsForReview(): Promise<AssetReviewDraft[]> {
   );
   return rows.map(row => {
     const kind = readKind(row.asset_kind);
-    const payload = readCodePayload(JSON.parse(row.payload_json) as unknown);
+    const raw = JSON.parse(row.payload_json) as unknown;
     const stored = readValidation(row.validation_json);
-    return {
+    const common = {
       draftId: row.draft_id,
       assetKind: kind,
       assetId: row.asset_id,
-      name: displayName(kind, payload),
-      code: payload.code,
       contentHash: row.content_hash,
       updatedAt: Number(row.updated_at),
       validation: { valid: stored.valid, issues: stored.issues },
+    };
+    if (kind === 'style_preset') {
+      const payload = readStylePayload(raw);
+      return {
+        ...common,
+        name: payload.name || '未命名预设',
+        code: '',
+        tokens: pickCanvasTokens(payload.tokens),
+        description: payload.description,
+      };
+    }
+    const payload = readCodePayload(raw);
+    return {
+      ...common,
+      name: displayName(kind, payload),
+      code: payload.code,
+      tokens: {},
+      description: '',
     };
   });
 }
@@ -885,10 +914,7 @@ export async function resolveDraftReview(
 // ── inspect_canvas_asset_review ──────────────────────────────────────────────
 
 /** 一句话说清「现在轮到谁动」——模型只看这一句决定下一步做什么。 */
-function reviewNote(kind: CanvasAssetKind, status: string, hasToken: boolean, review?: AssetDraftReview): string {
-  if (kind === 'style_preset') {
-    return '样式预设不走审核面板：用户在对话里说「就它了」就可以 publish_canvas_asset，别替他点这个头。';
-  }
+function reviewNote(status: string, hasToken: boolean, review?: AssetDraftReview): string {
   if (hasToken) {
     return '用户已批准这一版：把 approval_token 原样带进 publish_canvas_asset 即可发布。'
       + 'token 一次性——发布成功或再改一次草稿它就作废。';
@@ -900,18 +926,18 @@ function reviewNote(kind: CanvasAssetKind, status: string, hasToken: boolean, re
       return review?.decision === 'request_changes'
         ? '用户要求修改：按 review_note 改完，用同一个 draft_id 重新 upsert_canvas_asset_draft，'
           + '再 preview_canvas_asset_draft 送审一次。'
-        : '这份草稿还没送审（或没通过校验）：先按 validation.issues 改好，再 preview_canvas_asset_draft。';
+        : '这份草稿还没送审（或没通过校验）：先按 validation.issues 改好，再 preview_canvas_asset_draft 送审。';
     case 'rejected':
       return '用户放弃了这份草稿，这是终态。别把同一份内容再送审一次，除非他改口要你重做。';
     case 'published':
       return '这份草稿已经发布过了，token 也已兑现。要再改就新建一份草稿。';
     default:
-      return '这份草稿还没送审：先 preview_canvas_asset_draft 做试渲染并提交审核面板。';
+      return '这份草稿还没送审：先 preview_canvas_asset_draft 让用户看一眼并提交审核面板。';
   }
 }
 
 /**
- * 查一份草稿的审核结果。代码资产送审之后，模型靠它知道用户批没批、有没有留意见，
+ * 查一份草稿的审核结果。送审之后，模型靠它知道用户批没批、有没有留意见，
  * 批准了才拿得到 approval_token（token 只在这里发得出来，publish 认它）。
  */
 export async function inspectCanvasAssetReview(args: Record<string, unknown>): Promise<unknown> {
@@ -933,6 +959,6 @@ export async function inspectCanvasAssetReview(args: Record<string, unknown>): P
     ...(review ? { review_decision: review.decision } : {}),
     ...(review?.note ? { review_note: review.note } : {}),
     validation: { valid: stored.valid, issues: stored.issues },
-    note: reviewNote(kind, draft.status, hasToken, review),
+    note: reviewNote(draft.status, hasToken, review),
   };
 }
