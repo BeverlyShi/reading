@@ -10,7 +10,8 @@
  * （连着拖参数滑块时，先发的请求可能后回来）。
  *
  * 渲染要把宿主的 --canvas-* 变量值注进皮肤文档，但 store 不碰 DOM：由调用方（画布）经
- * setTokensProvider 装一个取值函数，没装就是空对象（测试环境即此路）。
+ * setTokensProvider 装一个取值函数，没装就是空对象（测试环境即此路）。样式预设的覆盖值
+ * （画布资产 V2.1 · 批 3）不走 DOM，直接从 canvasStyleStore 取，压在主题 token 之上。
  */
 import { create } from 'zustand';
 import {
@@ -25,6 +26,7 @@ import {
 import { getManifest, render } from '@/services/canvas/templateRuntime';
 import { scopeKey, type CanvasScope } from '@/services/canvasService';
 import { useCanvasCardStore } from './canvasCardStore';
+import { canvasStyleTokensFor } from './canvasStyleStore';
 
 /** 一次渲染的产物：区域节点按它摆槽位、摆皮肤、定尺寸。 */
 export interface RegionRender {
@@ -172,7 +174,9 @@ export const useCanvasRegionStore = create<CanvasRegionStore>((set, get) => ({
         params: region.params,
         regionInput: { rows: region.rows, cols: region.cols },
         cardTitles,
-        tokens: tokensProvider(),
+        // 三层合并：主题 token（宿主 DOM 现读）→ 画布级预设 → 本区域的预设。皮肤是独立文档，
+        // 继承不到宿主那两层内联变量，只能在这里合好了送进去。
+        tokens: { ...tokensProvider(), ...canvasStyleTokensFor(id) },
       });
       if (renderSeq.get(id) !== seq) return;
       patch(set, id, r => ({

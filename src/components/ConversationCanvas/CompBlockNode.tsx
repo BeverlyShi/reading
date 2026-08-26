@@ -24,6 +24,7 @@ import {
   DEFAULT_COMPONENT_HEIGHT, buildComponentSrcdoc, normalizeFields, type ComponentField,
 } from '@/services/canvas/componentManifest';
 import { normalizeJsonObject } from '@/services/canvas/types';
+import { useCanvasStyleStore } from '@/stores/canvasStyleStore';
 import { readCanvasTokens } from './canvasTokens';
 
 export const COMP_BLOCK_NAME = 'compBlock';
@@ -57,8 +58,11 @@ function CompBlockView({ node, extension, updateAttributes, deleteNode }: NodeVi
   // 依赖用序列化后的字符串：data 是对象，每次渲染都是新身份，直接进依赖数组会每帧重灌 iframe
   const dataKey = JSON.stringify(data);
   // token 同理：沙箱继承不到应用的 :root，得把宿主此刻的取值送进去；序列化成 key 一并进依赖，
-  // 主题一换值就变，srcdoc 跟着重建（画布资产 V2.1 · 批 1）
+  // 主题一换值就变，srcdoc 跟着重建（画布资产 V2.1 · 批 1）。样式预设的覆盖是写在画布容器 /
+  // 卡片节点上的内联变量（批 3），所以真正要送进去的是**从自己这个元素上读到的**计算值——
+  // 那已经是「主题 ⊕ 画布预设 ⊕ 区域预设」合并之后的结果；这里的 key 只作重建信号。
   const tokenKey = JSON.stringify(readCanvasTokens());
+  const styleSignature = useCanvasStyleStore(s => s.signature);
 
   // srcdoc 用 JS property 赋值而不是 React 的 srcDoc 属性：属性写法在 React 复用 DOM 节点时
   // 不保证触发重新加载，方块换了数据却还显示旧内容。
@@ -68,9 +72,9 @@ function CompBlockView({ node, extension, updateAttributes, deleteNode }: NodeVi
     frame.srcdoc = buildComponentSrcdoc(
       body,
       JSON.parse(dataKey) as JsonObject,
-      JSON.parse(tokenKey) as Record<string, string>,
+      readCanvasTokens(frame),
     );
-  }, [body, dataKey, tokenKey]);
+  }, [body, dataKey, tokenKey, styleSignature]);
 
   const host = (extension.options as { hostRef?: CompBlockHostRef }).hostRef;
 

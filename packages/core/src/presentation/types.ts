@@ -357,7 +357,11 @@ export interface PresentationConflict {
   allowed_resolutions: PresentationConflictResolution[];
 }
 
-export type PresentationEntityType = 'region' | 'card' | 'block';
+/**
+ * 回执条目的实体口径比绑定表宽一级：画布级样式没有绑定行（entity_id = topic_id），
+ * 但它同样是一次 apply 里可被创建/更新的东西，得能在回执里报出来。
+ */
+export type PresentationEntityType = 'canvas' | 'region' | 'card' | 'block';
 
 export interface PresentationApplyItem {
   entity_type: PresentationEntityType;

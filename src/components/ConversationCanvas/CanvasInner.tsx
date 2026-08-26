@@ -17,7 +17,10 @@
  * 把结果写回 store。拖动中一次库也不落、一次 rerender 也不跑。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import {
+  useCallback, useEffect, useMemo, useRef, useState,
+  type CSSProperties, type MouseEvent as ReactMouseEvent,
+} from 'react';
 import {
   ReactFlow,
   SelectionMode,
@@ -34,6 +37,7 @@ import './canvas.css';
 
 import { useCanvasCardStore } from '@/stores/canvasCardStore';
 import { useCanvasRegionStore } from '@/stores/canvasRegionStore';
+import { useCanvasStyleStore } from '@/stores/canvasStyleStore';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { useCitationJumpStore } from '@/stores/citationJumpStore';
 import { scopeKey, type CanvasScope } from '@/services/canvasService';
@@ -76,6 +80,8 @@ import type { ConversationCanvasProps } from './types';
 const FIT_VIEW_OPTIONS = { padding: 0.2 };
 const PRO_OPTIONS = { hideAttribution: true };
 const NO_PRESENTATION_LOCKS = new Map<string, PresentationEntityLocks>();
+/** 没有样式覆盖时复用同一个空对象（进节点 style 的展开项，别每轮造新的）。 */
+const EMPTY_STYLE_TOKENS: Record<string, string> = {};
 /** 弹出卡与源卡之间留的缝：够看出是两张卡，又还连得起来 */
 const POPUP_GAP = 24;
 
@@ -189,6 +195,29 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
       unsubscribe();
     };
   }, [scope, reloadPresentationLocks]);
+
+  // 样式预设（画布资产 V2.1 · 批 3）：库里存的是引用，token 得现解析一次。装载时解一遍，
+  // present_outline 应用完再解一遍——解完还要把区域重渲一次，皮肤 iframe 的 :root 才跟着换。
+  const reloadCanvasStyles = useCallback(async () => {
+    await useCanvasStyleStore.getState().loadStyles(scope);
+    const regionStore = useCanvasRegionStore.getState();
+    if (regionStore.loadedScopeKey !== scopeKey(scope)) return;
+    await Promise.all(regionStore.regions.map(region => regionStore.rerender(region.id)));
+  }, [scope]);
+
+  useEffect(() => {
+    useCanvasStyleStore.getState().reset();
+    void reloadCanvasStyles().catch(() => undefined);
+    return subscribePresentationChanged(detail => {
+      if (scope.kind === 'project' && detail.projectId === scope.id) {
+        void reloadCanvasStyles().catch(() => undefined);
+      }
+    });
+  }, [scope, reloadCanvasStyles]);
+
+  const canvasStyleTokens = useCanvasStyleStore(s => s.canvas);
+  const regionStyleTokens = useCanvasStyleStore(s => s.regions);
+  const styleSignature = useCanvasStyleStore(s => s.signature);
 
   const handlePresentationLockChange = useCallback(async (
     entityType: PresentationLockEntityType,
@@ -506,6 +535,12 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   const regionNodeCacheRef = useRef(new Map<string, Node>());
   const popupNodeCacheRef = useRef<{ sig: string; node: Node } | null>(null);
   const rfNodes = useMemo<Node[]>(() => {
+    // 区域级样式覆盖写成节点上的内联 CSS 变量。React Flow 的节点 DOM 是平铺的（槽内卡片不
+    // 嵌在区域节点里），所以「区域里的卡片」这层级联得由这里逐张卡片写上去，卡内的内容块
+    // 才继承得到；画布级那层写在最外层容器上，走真正的 DOM 级联。
+    const regionVars = (regionId?: string | null): Record<string, string> =>
+      (regionId ? regionStyleTokens.get(regionId) : undefined) ?? EMPTY_STYLE_TOKENS;
+
     // 区域父节点。data 里只放 regionId：区域的事实源在 store，节点对象只是个壳。
     const nextRegions = new Map<string, Node>();
     const regionNodes = regions.map(region => {
@@ -515,6 +550,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
       const style = hit?.style as { width?: number; height?: number } | undefined;
       if (hit && hit.position.x === region.x && hit.position.y === region.y
         && style?.width === box.w && style?.height === box.h
+        && (hit.data as import('./LayoutRegionNode').LayoutRegionNodeData).styleSignature === styleSignature
         && (hit.data as import('./LayoutRegionNode').LayoutRegionNodeData).presentationLocks?.layout === locks?.layout
         && (hit.data as import('./LayoutRegionNode').LayoutRegionNodeData).presentationLocks?.presentation === locks?.presentation) {
         nextRegions.set(region.id, hit);
@@ -528,6 +564,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         dragHandle: '.tpl-region-head',
         data: {
           regionId: region.id,
+          styleSignature,
           onRequestDelete: handleRequestDeleteRegion,
           onEditCode: handleEditRegionCode,
           ...(locks ? {
@@ -540,7 +577,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         // 可被框选（点 / 拖不会选中，见 onNodesChange 那道闸）
         selectable: true,
         connectable: false,
-        style: { width: box.w, height: box.h },
+        style: { width: box.w, height: box.h, ...regionVars(region.id) },
         initialWidth: box.w,
         initialHeight: box.h,
         // 手动分层（见 zIndexMode="manual"）：区域在卡片底下
@@ -568,6 +605,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
       const collapsible = !!sources && [...sources].some(id => id !== card.id);
       const hit = cardNodeCacheRef.current.get(card.id);
       if (hit && hit.position.x === x && hit.position.y === y && hit.parentId === parentId
+        && (hit.data as WritingCardNodeData).styleSignature === styleSignature
         && (hit.data as WritingCardNodeData).reveal === (spot ? reveal : undefined)
         && (hit.data as WritingCardNodeData).collapsible === collapsible
         && (hit.data as WritingCardNodeData).presentationLocks?.layout === locks?.layout
@@ -585,6 +623,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         ...(reveal === 'full' ? { dragHandle: '.writing-card-head' } : {}),
         data: {
           cardId: card.id,
+          styleSignature,
           onRequestDelete: handleRequestDeleteCard,
           onRefClick: handleRefClick,
           onUnlinkRef: handleUnlinkRef,
@@ -606,7 +645,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
         // 所以 selectable 开着，「点 / 拖不算选中」那道闸在 onNodesChange 里
         selectable: true,
         connectable: false,
-        style: { width, height },
+        style: { width, height, ...regionVars(spot?.regionId) },
         // 白屏防线：卡片尺寸固定，直接给准值，首帧就有盒子
         initialWidth: width,
         initialHeight: height,
@@ -675,6 +714,7 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
     handleEditRegionCode, handleCardHover, handleRefClick, handleRequestCollapse,
     handleUnlinkRef, handleAfterEditExit, handleSourceRefClick, handlePopupPin,
     popRefPopup, closeRefPopup, presentationLocks, handlePresentationLockChange,
+    regionStyleTokens, styleSignature,
   ]);
 
   // 引用连线：从卡片正文里的 mark 现算，两端都在画布上才画（收起卡没有节点）。
@@ -956,7 +996,14 @@ export function CanvasInner({ scope: scopeProp, readingPanelWidth = 0 }: Convers
   }
 
   return (
-    <div ref={bindWrapperRef} className="relative w-full h-full" onDoubleClickCapture={handleDoubleClickCapture}>
+    // 画布级样式预设写成容器上的内联变量：容器里的一切（卡片、区域、工具行）走 CSS 级联
+    // 就吃到了，区域级那层再压在各自的节点上（见 rfNodes）。
+    <div
+      ref={bindWrapperRef}
+      className="relative w-full h-full"
+      style={canvasStyleTokens as CSSProperties}
+      onDoubleClickCapture={handleDoubleClickCapture}
+    >
       <CanvasErrorBoundary label="inner">
         {/* 槽位的此刻态（落点高亮 / hover 的那张槽内卡）直达区域节点：RF 的节点组件就渲在
             ReactFlow 的子树里，context 穿得过去，节点对象一个字不用改 */}
