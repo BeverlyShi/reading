@@ -5,11 +5,12 @@
  * 树来自 wikiStore（扁平数组，层级由 relPath 表达），这里按目录逐层折出来；
  * 展开态是本地 state（不跨会话记），点文件交父级开 wiki 页。
  * 播种出来的四个分类目录行尾有「＋」新建页面：名字自动补 .md，建完刷新树并打开。
+ * 文件也可能被外部 agent 直接写进磁盘，所以标题栏留了手动刷新，且窗口重新聚焦时自动重列一次。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronRight, FileText, Folder, FolderOpen, FolderPlus, Plus } from 'lucide-react';
+import { ChevronRight, FileText, Folder, FolderOpen, FolderPlus, Plus, RefreshCw } from 'lucide-react';
 import { useWikiStore } from '@/stores/wikiStore';
 import {
   createFile, sortWikiTree, validateWikiRel, WIKI_SECTION_DIRS, type WikiEntry,
@@ -28,7 +29,21 @@ export function WikiSection({ activeRel, onOpenPage }: {
   const refreshTree = useWikiStore(s => s.refreshTree);
   const [opened, setOpened] = useState<Set<string>>(new Set());
 
+  const lastRefreshAt = useRef(0);
+
   useEffect(() => { void loadRoot(); }, [loadRoot]);
+
+  // 窗口重新聚焦 = 用户刚从外部工具切回来，顺手重列一次树（2 秒内不重复刷）
+  useEffect(() => {
+    const onFocus = () => {
+      const now = Date.now();
+      if (now - lastRefreshAt.current < 2000) return;
+      lastRefreshAt.current = now;
+      void refreshTree();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refreshTree]);
 
   // relPath 的父目录 → 子项。根下的项挂在 '' 上。
   const childrenOf = useMemo(() => {
@@ -50,6 +65,11 @@ export function WikiSection({ activeRel, onOpenPage }: {
       toast.error(e instanceof Error ? e.message : '选择目录失败，请重试');
     }
   }, [chooseRoot]);
+
+  const refresh = useCallback(async () => {
+    lastRefreshAt.current = Date.now();
+    await refreshTree();
+  }, [refreshTree]);
 
   const toggle = useCallback((rel: string) => {
     setOpened(prev => {
@@ -140,13 +160,22 @@ export function WikiSection({ activeRel, onOpenPage }: {
       <div className="group flex items-center gap-1.5 h-[24px] px-2 text-[11px] font-semibold tracking-wide text-muted-foreground/70">
         <span className="truncate">WIKI</span>
         {root && (
-          <button
-            onClick={() => void pick()}
-            title={`重新选择 Wiki 目录（当前：${root}）`}
-            className="ml-auto shrink-0 w-5 h-5 flex items-center justify-center rounded text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-background hover:text-foreground"
-          >
-            <FolderPlus className="h-3.5 w-3.5" />
-          </button>
+          <>
+            <button
+              onClick={() => void refresh()}
+              title="刷新文件树（外部新建的文件在这里拉进来）"
+              className="ml-auto shrink-0 w-5 h-5 flex items-center justify-center rounded text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-background hover:text-foreground"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={() => void pick()}
+              title={`重新选择 Wiki 目录（当前：${root}）`}
+              className="shrink-0 w-5 h-5 flex items-center justify-center rounded text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-background hover:text-foreground"
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+            </button>
+          </>
         )}
       </div>
       {root

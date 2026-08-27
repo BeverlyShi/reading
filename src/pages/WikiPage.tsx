@@ -4,9 +4,10 @@
  * 一屏两态：预览（react-markdown，与对话气泡同一套渲染配置）与编辑（纯 textarea）。
  * 保存走 wikiService.writeFile，Rust 侧顺手提交一次 git。MVP 不做删除/重命名/富文本。
  * 有未保存改动时离开（返回 / 换文件）弹一次确认，确认后丢弃。
+ * 文件可能被外部 agent 改写，所以窗口重新聚焦时重读一次——但只在没有未保存改动时，绝不覆盖手上的编辑。
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { ChevronLeft, Eye, Pencil, Save } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
@@ -29,6 +30,7 @@ export function WikiPage({ rel, onBack }: {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const lastFocusReadAt = useRef(0);
 
   const dirty = editing && draft !== content;
 
@@ -58,6 +60,22 @@ export function WikiPage({ rel, onBack }: {
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [root, rel]);
+
+  // 窗口重新聚焦时重读磁盘（2 秒内不重复读）：外部 agent 刚改完的内容切回来就能看见。
+  // 有未保存改动 / 正在保存时直接不挂监听，手上的草稿永远优先。
+  useEffect(() => {
+    if (!root || dirty || saving) return;
+    const onFocus = () => {
+      const now = Date.now();
+      if (now - lastFocusReadAt.current < 2000) return;
+      lastFocusReadAt.current = now;
+      readFile(root, rel)
+        .then(text => { setContent(text); setDraft(text); })
+        .catch(() => { /* 文件可能刚被外部删掉/改名，静默留住当前内容即可 */ });
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [root, rel, dirty, saving]);
 
   const save = useCallback(async () => {
     if (!root || saving) return;
