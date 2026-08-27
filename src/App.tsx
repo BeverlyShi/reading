@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import './App.css';
 import { CanvasWorkspacePage } from './pages/CanvasWorkspacePage';
+import { WikiPage } from './pages/WikiPage';
 import { useNavigationStack } from './hooks/useNavigationStack';
 import { useBookStore } from './stores/bookStore';
+import { useWikiStore } from './stores/wikiStore';
 import { ensureBookProject, promoteTopicToProject } from './services/projectService';
 import { PanelLeftOpen } from 'lucide-react';
 import { Toaster } from '@/components/ui/sonner';
@@ -28,7 +30,10 @@ type AppView =
   // BEV-190 / BEV-212：画布主壳。projectId 在 = 主题镜头（成员书全景）；projectId 缺、仅 bookId =
   // 单书镜头（未分类书也进工作台，阅读当主角 + 单书画布）。进出走导航栈，返回回「来时那一屏」（评审决策 B）
   // 阅读栏改版：独立整屏阅读路由已退役——书一律在画布工作台里以阅读栏形态打开。
-  | { page: 'canvasWorkspace'; projectId?: string; bookId?: string; readerSeq?: number };
+  | { page: 'canvasWorkspace'; projectId?: string; bookId?: string; readerSeq?: number }
+  // wiki 区域 · 批1：自选磁盘目录里的一页 markdown（rel = 相对 wiki 根的路径）。
+  // 同样走导航栈：从哪进来返回哪去。
+  | { page: 'wiki'; rel: string };
 
 const SIDEBAR_COLLAPSED_KEY = 'librarySidebar.collapsed';
 
@@ -144,6 +149,17 @@ function App() {
     if (view.page === 'canvasWorkspace') nav.replace(next); else nav.push(next);
   }, [nav, view.page]);
 
+  // 侧栏点 wiki 文件 → wiki 页；wiki 页之间换文件同属横跳（replace，不入栈）。
+  // 正编辑着没保存就换文件：确认一次再丢（页面自己的返回按钮同款确认，见 WikiPage）
+  const openWikiFromSidebar = useCallback((rel: string) => {
+    if (view.page === 'wiki') {
+      if (useWikiStore.getState().dirty && !window.confirm('有未保存的修改，确定离开吗？')) return;
+      nav.replace({ page: 'wiki', rel });
+    } else {
+      nav.push({ page: 'wiki', rel });
+    }
+  }, [nav, view.page]);
+
   return (
     <>
       {/* 停靠让位层：Agent 吸附成侧栏时，正文整体被 --agent-dock-l / --agent-dock-r 挤窄（见 App.css）。
@@ -161,6 +177,8 @@ function App() {
             // 主题 → 主题画布（项目已由侧栏 ensure）。返回弹栈回来时那一屏（评审决策 B）
             onOpenTopicCanvas={openTopicFromSidebar}
             onOpenBook={openBookFromSidebar}
+            activeWikiRel={view.page === 'wiki' ? view.rel : undefined}
+            onOpenWikiPage={openWikiFromSidebar}
             // 删掉的正是舞台上开着的书/主题：清栈回空白态（栈里还留着指向已删对象的旧屏，不能只 back）
             onGoHome={() => nav.reset({ page: 'home' })}
           />
@@ -192,6 +210,10 @@ function App() {
                 sidebarCollapsed={sidebarCollapsed}
                 onBack={nav.back}
               />
+            )}
+            {/* wiki 区域 · 批1：一页 markdown 的阅读/编辑。key 跟随 rel，换文件整页重挂 */}
+            {view.page === 'wiki' && (
+              <WikiPage key={view.rel} rel={view.rel} onBack={nav.back} />
             )}
           </main>
         </div>

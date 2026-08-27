@@ -12,6 +12,7 @@ mod mcp_endpoint;
 mod preview;
 mod transcribe;
 mod vector;
+mod wiki;
 
 const KEYRING_SERVICE: &str = "reading-sby";
 pub(crate) const DB_KEY: &str = "sqlite:reading-sby.db";
@@ -1397,7 +1398,12 @@ pub fn run() {
             transcribe::write_transcript_cleanup,
             transcribe::allow_media_file,
             preview::preview_git_state,
-            preview::preview_switch
+            preview::preview_switch,
+            wiki::wiki_seed,
+            wiki::wiki_list_tree,
+            wiki::wiki_read_file,
+            wiki::wiki_write_file,
+            wiki::wiki_create_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

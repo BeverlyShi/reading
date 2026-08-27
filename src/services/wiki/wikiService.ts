@@ -1,0 +1,119 @@
+/**
+ * wikiService — wiki 区域的服务层（wiki 区域 · 批 1）
+ *
+ * wiki 根是用户自选的磁盘目录（真实 markdown 文件 + git），所有磁盘操作都走 Rust 命令
+ * （见 src-tauri/src/wiki.rs）；这边只做「根目录持久化 + 命令薄封装 + 两个纯函数」。
+ * 根目录记在既有 settings 表（key: wiki_root），与其他偏好同一条通道。
+ */
+
+import { getDb } from '@/services/db';
+import { isTauri } from '@/services/env';
+
+export interface WikiEntry {
+  relPath: string;
+  name: string;
+  isDir: boolean;
+}
+
+const ROOT_KEY = 'wiki_root';
+
+/** 骨架里的四个固定页：排序时按这个顺序置顶（overview 是入口，CLAUDE.md 是规范层垫底） */
+export const WIKI_PINNED_FILES = ['overview.md', 'index.md', 'log.md', 'CLAUDE.md'];
+
+/** 播种出来的四个分类目录：侧栏在它们行尾给「新建页面」入口 */
+export const WIKI_SECTION_DIRS = ['concepts', 'entities', 'sources', 'analyses'];
+
+// ── 纯函数（可单测）────────────────────────────────────────────────────────
+
+/**
+ * rel 合法性：非空、非绝对路径、不含 `..`/`.` 段、只允许 .md。
+ * 与 Rust 侧 check_rel_shape 同一份口径——这里挡在前面只为早给提示，真正的守卫在 Rust。
+ */
+export function validateWikiRel(rel: string): boolean {
+  if (!rel || rel.trim() === '') return false;
+  if (rel.startsWith('/') || rel.startsWith('\\')) return false;
+  if (/^[A-Za-z]:/.test(rel)) return false;
+  if (!rel.toLowerCase().endsWith('.md')) return false;
+  const segs = rel.split('/');
+  return segs.every(s => s !== '' && s !== '.' && s !== '..' && !s.includes('\\'));
+}
+
+/**
+ * 树排序：目录在前，其次固定页按 WIKI_PINNED_FILES 的顺序，其余按名称（中文按 zh 排）。
+ * 目录之间、普通文件之间都按名称排。
+ */
+export function sortWikiTree(entries: WikiEntry[]): WikiEntry[] {
+  const rank = (e: WikiEntry) => {
+    if (e.isDir) return 0;
+    const i = WIKI_PINNED_FILES.indexOf(e.name);
+    return i === -1 ? 2 : 1;
+  };
+  return entries.slice().sort((a, b) => {
+    const ra = rank(a), rb = rank(b);
+    if (ra !== rb) return ra - rb;
+    if (ra === 1) return WIKI_PINNED_FILES.indexOf(a.name) - WIKI_PINNED_FILES.indexOf(b.name);
+    return a.name.localeCompare(b.name, 'zh');
+  });
+}
+
+// ── 根目录（settings 表）──────────────────────────────────────────────────
+
+export async function getWikiRoot(): Promise<string | null> {
+  if (!isTauri()) return null;
+  const db = await getDb();
+  const rows = await db.select<Array<{ value: string }>>(
+    'SELECT value FROM settings WHERE key = ?',
+    [ROOT_KEY],
+  );
+  return rows[0]?.value || null;
+}
+
+export async function setWikiRoot(path: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    [ROOT_KEY, path],
+  );
+}
+
+/** 弹目录选择器 → 记住根 → 幂等播种骨架。用户取消返回 null。 */
+export async function pickWikiRoot(): Promise<string | null> {
+  if (!isTauri()) throw new Error('wiki 仅桌面版支持');
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const picked = await open({ directory: true, multiple: false });
+  if (!picked) return null;
+  const root = Array.isArray(picked) ? picked[0] : picked;
+  if (!root) return null;
+  await setWikiRoot(root);
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('wiki_seed', { root });
+  return root;
+}
+
+// ── 磁盘操作（Rust 命令薄封装）─────────────────────────────────────────────
+
+export async function listTree(root: string): Promise<WikiEntry[]> {
+  if (!isTauri()) return [];
+  const { invoke } = await import('@tauri-apps/api/core');
+  return await invoke<WikiEntry[]>('wiki_list_tree', { root });
+}
+
+export async function readFile(root: string, rel: string): Promise<string> {
+  if (!validateWikiRel(rel)) throw new Error('wiki 路径非法');
+  const { invoke } = await import('@tauri-apps/api/core');
+  return await invoke<string>('wiki_read_file', { root, rel });
+}
+
+/** 写入后 Rust 侧自动提交一次 git（失败静默降级，不影响写入） */
+export async function writeFile(root: string, rel: string, content: string): Promise<void> {
+  if (!validateWikiRel(rel)) throw new Error('wiki 路径非法');
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('wiki_write_file', { root, rel, content });
+}
+
+export async function createFile(root: string, rel: string, content: string): Promise<void> {
+  if (!validateWikiRel(rel)) throw new Error('wiki 路径非法');
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('wiki_create_file', { root, rel, content });
+}
