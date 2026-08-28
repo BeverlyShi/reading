@@ -30,6 +30,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ConfirmDeleteDialog } from './ConfirmDeleteDialog';
 import { OutlineView } from './OutlineView';
+import { WikiSection } from './WikiSection';
 import { getPlaceholderColor } from '@/lib/cover';
 import { cn } from '@/lib/utils';
 import type { Book, Topic } from '@/types/book';
@@ -66,6 +67,10 @@ interface LibrarySidebarProps {
   onOpenTopicCanvas: (projectId: string) => void;
   /** 书 → 阅读器 */
   onOpenBook: (bookId: string) => void;
+  /** wiki 页 → wiki 阅读/编辑页 */
+  onOpenWikiPage: (rel: string) => void;
+  /** 当前主舞台停在哪一页 wiki（用于 wiki 行高亮） */
+  activeWikiRel?: string;
   /** 删掉的正是主舞台开着的书/主题时，把舞台推回空白态 */
   onGoHome: () => void;
 }
@@ -214,8 +219,8 @@ function IconAction({ label, onClick, children }: {
 }
 
 export function LibrarySidebar({
-  collapsed, onCollapse, activeProjectId, activeBookId,
-  onImport, onOpenSettings, onOpenTopicCanvas, onOpenBook, onGoHome,
+  collapsed, onCollapse, activeProjectId, activeBookId, activeWikiRel,
+  onImport, onOpenSettings, onOpenTopicCanvas, onOpenBook, onOpenWikiPage, onGoHome,
 }: LibrarySidebarProps) {
   const books = useBookStore(s => s.books);
   const loadBooks = useBookStore(s => s.loadBooks);
@@ -666,6 +671,10 @@ export function LibrarySidebar({
                 ));
               })
           )}
+
+          {/* WIKI 分组（wiki 区域 · 批1）：自选磁盘目录里的 markdown 文件树，与书架各走各的数据面。
+              主题/书籍两个视图下都在，永远排在最后 */}
+          <WikiSection activeRel={activeWikiRel} onOpenPage={onOpenWikiPage} />
         </div>
         </>
       )}
