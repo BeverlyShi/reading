@@ -5,16 +5,62 @@
  * 批 2 会把这一屏升级成「问题 / 论据 / 来源」三列视图，这版只做能进得去的清单。
  */
 
-import { useEffect } from 'react';
-import { MessageCircleQuestion } from 'lucide-react';
+import { useCallback, useEffect } from 'react';
+import { toast } from 'sonner';
+import { MessageCircleQuestion, Plus } from 'lucide-react';
 import { useAgentShellStore } from '@/stores/agentShellStore';
+import { useWikiStore } from '@/stores/wikiStore';
+import { createFile, seedWiki } from '@/services/wiki/wikiService';
 import { WikiRootPrompt, filesUnder, pageTitle, useWikiTree } from '@/components/wiki/WikiTabShared';
 
 const QUESTIONS_DIR = 'questions';
 
+/** 文件名里不能出现的字符：路径分隔符与各平台保留符号 */
+const ILLEGAL_TITLE_CHARS = /[/\\:*?"<>|]/;
+
+/** 新问题页的初始正文：frontmatter 口径见 wiki 根的 CLAUDE.md */
+function questionTemplate(): string {
+  const d = new Date();
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return `---
+status: 未解答
+created_at: ${today}
+relations:
+  parent: []
+  children: []
+  related: []
+  depends_on: []
+  conflicts_with: []
+---
+
+`;
+}
+
 export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => void }) {
   const { root, tree } = useWikiTree();
+  const refreshTree = useWikiStore(s => s.refreshTree);
   const questions = filesUnder(tree, QUESTIONS_DIR);
+
+  // 新建 = 在 questions/ 下落一个带 frontmatter 的空页，随即进编辑页写正文
+  const createQuestion = useCallback(async () => {
+    if (!root) return;
+    const title = window.prompt('新问题的标题')?.trim();
+    if (!title) return;
+    if (ILLEGAL_TITLE_CHARS.test(title) || title.startsWith('.')) {
+      toast.error('标题不能包含 / \\ : * ? " < > | ，也不能以 . 开头');
+      return;
+    }
+    const rel = `${QUESTIONS_DIR}/${title}.md`;
+    try {
+      // 老 wiki 根可能还没有 questions/：先补播一次骨架（幂等，不动存量）
+      await seedWiki(root);
+      await createFile(root, rel, questionTemplate());
+      await refreshTree();
+      onOpenPage(rel);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '新建问题失败，请重试');
+    }
+  }, [root, refreshTree, onOpenPage]);
 
   // 全局 Agent 环境：没有锚点书、没有画布镜头，与旧书架页同一档（提炼类动作整体不出）
   useEffect(() => {
@@ -27,6 +73,15 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
       {/* pt-8 让开 macOS overlay 标题栏的红绿灯（导航收起时窗口按钮会压到正文这一侧） */}
       <div data-tauri-drag-region className="px-6 pt-8 pb-3 shrink-0 flex items-center gap-3">
         <h1 className="text-base font-bold flex-1">问题</h1>
+        {root && (
+          <button
+            onClick={() => void createQuestion()}
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-primary text-primary-foreground text-[13px] font-semibold hover:bg-primary/90 transition-colors"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            新建问题
+          </button>
+        )}
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto px-6 pb-10">

@@ -17,11 +17,8 @@ export interface WikiEntry {
 
 const ROOT_KEY = 'wiki_root';
 
-/** 骨架里的四个固定页：排序时按这个顺序置顶（overview 是入口，CLAUDE.md 是规范层垫底） */
-export const WIKI_PINNED_FILES = ['overview.md', 'index.md', 'log.md', 'CLAUDE.md'];
-
-/** 播种出来的四个分类目录：侧栏在它们行尾给「新建页面」入口 */
-export const WIKI_SECTION_DIRS = ['concepts', 'entities', 'sources', 'analyses'];
+/** 骨架里的两个固定页：排序时按这个顺序置顶（CLAUDE.md 是规范层，垫底） */
+export const WIKI_PINNED_FILES = ['log.md', 'CLAUDE.md'];
 
 // ── 纯函数（可单测）────────────────────────────────────────────────────────
 
@@ -77,6 +74,16 @@ export async function setWikiRoot(path: string): Promise<void> {
   );
 }
 
+/**
+ * 幂等播种骨架：缺的目录与固定页补上，已存在的一概不动。
+ * 选目录时播一次，新建页面前也补播一次——老 wiki 根缺 questions/ 时能自愈。
+ */
+export async function seedWiki(root: string): Promise<void> {
+  if (!isTauri()) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('wiki_seed', { root });
+}
+
 /** 弹目录选择器 → 记住根 → 幂等播种骨架。用户取消返回 null。 */
 export async function pickWikiRoot(): Promise<string | null> {
   if (!isTauri()) throw new Error('wiki 仅桌面版支持');
@@ -86,8 +93,7 @@ export async function pickWikiRoot(): Promise<string | null> {
   const root = Array.isArray(picked) ? picked[0] : picked;
   if (!root) return null;
   await setWikiRoot(root);
-  const { invoke } = await import('@tauri-apps/api/core');
-  await invoke('wiki_seed', { root });
+  await seedWiki(root);
   return root;
 }
 
