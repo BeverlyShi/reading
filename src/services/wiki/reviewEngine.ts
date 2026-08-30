@@ -1,0 +1,232 @@
+/**
+ * reviewEngine — 逐条审查外部 agent 的改动（问题导向知识库 · 批 4a）
+ *
+ * 语义（方向别搞反）：磁盘上的文件**已经是新版本**，agent 直接写，没有暂存区。
+ *   · ✓ 保留 = 认可这条改动 → 快照向当前内容靠拢（acceptChange 产出新快照），磁盘文件不动。
+ *   · ✗ 撤销 = 拒绝这条改动 → 那一段回滚成快照里的版本（revertChange 产出新的文件全文，
+ *     写盘由调用方做）。
+ * 两个方向都往「快照 == 当前内容」收敛，条目处理完页面自然变已审查——没有整页确认按钮。
+ * 唯一的整页动作是 markReviewed：从未审查过的页面（没有快照）没东西可逐条比，用户点「我看过了」
+ * 就把当前全文存成第一份快照。
+ *
+ * 每处理一条，调用方重新 diff 刷新列表：id 只保证同一轮内稳定。
+ * DB 访问复用 pageAttribution 的 ports（同一张 wiki_page_state 表，v98 的两列就是给这里留的）。
+ */
+
+import type { WikiPageType } from './wikiIndex';
+import {
+  blockTextsEqual,
+  insertBlock,
+  joinBlocks,
+  removeBlock,
+  replaceBlock,
+  splitBlocks,
+  type ReviewBlockDoc,
+} from './reviewBlocks';
+import { diffBlocks, type ReviewChange } from './reviewDiff';
+import {
+  createPageAttributionPorts,
+  hashContent,
+  type PageAttributionPorts,
+} from './pageAttribution';
+
+/** 审查用的 DB 口子与归属是同一套 */
+export type ReviewPorts = PageAttributionPorts;
+export const createReviewPorts = createPageAttributionPorts;
+
+/** 一页的审查状态：从未审查 / 已审查 / 有未审查改动 */
+export type PageReviewState = 'never' | 'clean' | 'dirty';
+
+export interface ReviewRow {
+  rel: string;
+  reviewSnapshot: string | null;
+  reviewedAt: number | null;
+}
+
+/** 参与审查的三类页面：来源页是导入产物、log 与 CLAUDE.md 不是知识页，都不进审查 */
+export const REVIEWABLE_PAGE_TYPES: WikiPageType[] = ['question', 'concept', 'entity'];
+
+export function isReviewable(type: WikiPageType): boolean {
+  return REVIEWABLE_PAGE_TYPES.includes(type);
+}
+
+// ── 状态判定 ──────────────────────────────────────────────────────────────
+
+/**
+ * 三态：没有快照 → never；快照与当前内容一致 → clean；否则 dirty。
+ * 「一致」放宽到块级——只差空行数量这种纯空白改动不该让页面卡在 dirty 却一条都点不了。
+ */
+export function pageReviewState(
+  row: { reviewSnapshot: string | null } | null | undefined,
+  currentContent: string,
+): PageReviewState {
+  const snapshot = row?.reviewSnapshot;
+  if (snapshot === null || snapshot === undefined) return 'never';
+  if (snapshot === currentContent) return 'clean';
+  return diffContentChanges(snapshot, currentContent).length === 0 ? 'clean' : 'dirty';
+}
+
+function diffContentChanges(snapshot: string, current: string): ReviewChange[] {
+  return diffBlocks(splitBlocks(snapshot).blocks, splitBlocks(current).blocks);
+}
+
+/** 列出一页待审查的条目；从未审查的页面不出条目（走 markReviewed） */
+export function listChanges(
+  row: { reviewSnapshot: string | null } | null | undefined,
+  currentContent: string,
+): ReviewChange[] {
+  const snapshot = row?.reviewSnapshot;
+  if (snapshot === null || snapshot === undefined) return [];
+  return diffContentChanges(snapshot, currentContent);
+}
+
+// ── 逐条应用 ──────────────────────────────────────────────────────────────
+
+/**
+ * 处理完这一条之后两边块序列就一样了 → 直接返回对方全文。
+ * 块间空白（空行多少、文末换行）不参与 diff，只有整份取过来才能逐字节收敛。
+ */
+function settle(doc: ReviewBlockDoc, target: ReviewBlockDoc, targetText: string): string {
+  return blockTextsEqual(doc.blocks, target.blocks) ? targetText : joinBlocks(doc);
+}
+
+/**
+ * ✓ 保留：把这条改动应用到快照上，产出新快照。磁盘文件不动。
+ * id 找不到（页面在这中间又被改写了）就原样返回，调用方重算列表即可。
+ */
+export function acceptChange(snapshot: string, current: string, changeId: string): string {
+  const snapDoc = splitBlocks(snapshot);
+  const curDoc = splitBlocks(current);
+  const change = diffBlocks(snapDoc.blocks, curDoc.blocks).find(c => c.id === changeId);
+  if (!change) return snapshot;
+
+  let next: ReviewBlockDoc;
+  if (change.kind === 'rewritten') {
+    next = replaceBlock(snapDoc, change.snapshotIndex, curDoc.blocks[change.anchorIndex]);
+  } else if (change.kind === 'added') {
+    next = insertBlock(snapDoc, change.snapshotIndex, curDoc.blocks[change.anchorIndex]);
+  } else {
+    next = removeBlock(snapDoc, change.snapshotIndex);
+  }
+  return settle(next, curDoc, current);
+}
+
+/**
+ * ✗ 撤销：把这一段回滚成快照里的版本，产出新的文件全文（写盘由调用方做）。
+ */
+export function revertChange(current: string, snapshot: string, changeId: string): string {
+  const snapDoc = splitBlocks(snapshot);
+  const curDoc = splitBlocks(current);
+  const change = diffBlocks(snapDoc.blocks, curDoc.blocks).find(c => c.id === changeId);
+  if (!change) return current;
+
+  let next: ReviewBlockDoc;
+  if (change.kind === 'rewritten') {
+    next = replaceBlock(curDoc, change.anchorIndex, snapDoc.blocks[change.snapshotIndex]);
+  } else if (change.kind === 'added') {
+    next = removeBlock(curDoc, change.anchorIndex);
+  } else {
+    next = insertBlock(curDoc, change.anchorIndex, snapDoc.blocks[change.snapshotIndex]);
+  }
+  return settle(next, snapDoc, snapshot);
+}
+
+// ── 汇总（纯内存，不走 SQL 聚合） ────────────────────────────────────────
+
+export interface ReviewPageInput {
+  rel: string;
+  type: WikiPageType;
+  content: string;
+}
+
+/** 可审查页面的状态表：rel → 三态。不参与审查的类型直接不出现 */
+export function collectReviewStates(
+  pages: ReviewPageInput[],
+  rows: Map<string, ReviewRow>,
+): Map<string, PageReviewState> {
+  const states = new Map<string, PageReviewState>();
+  for (const page of pages) {
+    if (!isReviewable(page.type)) continue;
+    states.set(page.rel, pageReviewState(rows.get(page.rel) ?? null, page.content));
+  }
+  return states;
+}
+
+/** 顶部入口的「N 个页面有未审查改动」 */
+export function countDirtyPages(pages: ReviewPageInput[], rows: Map<string, ReviewRow>): number {
+  let count = 0;
+  for (const state of collectReviewStates(pages, rows).values()) {
+    if (state === 'dirty') count++;
+  }
+  return count;
+}
+
+// ── DB 层 ────────────────────────────────────────────────────────────────
+
+interface RawReviewRow {
+  rel: string;
+  review_snapshot: string | null;
+  reviewed_at: number | null;
+}
+
+function toReviewRow(raw: RawReviewRow): ReviewRow {
+  return { rel: raw.rel, reviewSnapshot: raw.review_snapshot, reviewedAt: raw.reviewed_at };
+}
+
+/** 一页的审查行；库里没有这一页就是 null（= 从未审查） */
+export async function getReviewRow(
+  root: string,
+  rel: string,
+  ports: ReviewPorts = createReviewPorts(),
+): Promise<ReviewRow | null> {
+  const rows = await ports.select<RawReviewRow[]>(
+    'SELECT rel, review_snapshot, reviewed_at FROM wiki_page_state WHERE root = ? AND rel = ?',
+    [root, rel],
+  );
+  return rows.length > 0 ? toReviewRow(rows[0]) : null;
+}
+
+/** 当前根下全部审查行，rel → 行。汇总统计拿它当输入 */
+export async function loadReviewRows(
+  root: string,
+  ports: ReviewPorts = createReviewPorts(),
+): Promise<Map<string, ReviewRow>> {
+  const rows = await ports.select<RawReviewRow[]>(
+    'SELECT rel, review_snapshot, reviewed_at FROM wiki_page_state WHERE root = ?',
+    [root],
+  );
+  return new Map(rows.map(raw => [raw.rel, toReviewRow(raw)]));
+}
+
+/**
+ * 落一份快照。行不存在时补建（指纹按快照算，编辑者标位留空——那是 reconcile 的事）；
+ * 已有行只动 review_snapshot / reviewed_at，不碰指纹与标位。
+ */
+export async function saveSnapshot(
+  root: string,
+  rel: string,
+  snapshot: string,
+  reviewedAt: number = Date.now(),
+  ports: ReviewPorts = createReviewPorts(),
+): Promise<void> {
+  const hash = await hashContent(snapshot);
+  await ports.executeBatch([{
+    sql: `INSERT INTO wiki_page_state (root, rel, last_seen_hash, edited_by_user, edited_by_ai, review_snapshot, reviewed_at, updated_at)
+          VALUES (?, ?, ?, 0, 0, ?, ?, ?)
+          ON CONFLICT(root, rel) DO UPDATE SET
+            review_snapshot = excluded.review_snapshot,
+            reviewed_at = excluded.reviewed_at,
+            updated_at = excluded.updated_at`,
+    params: [root, rel, hash, snapshot, reviewedAt, reviewedAt],
+  }]);
+}
+
+/** 「我看过了」：从未审查的页面把当前全文存成第一份快照，之后的改动才有得比 */
+export async function markReviewed(
+  root: string,
+  rel: string,
+  content: string,
+  ports: ReviewPorts = createReviewPorts(),
+): Promise<void> {
+  await saveSnapshot(root, rel, content, Date.now(), ports);
+}
