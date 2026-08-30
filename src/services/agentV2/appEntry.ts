@@ -291,15 +291,6 @@ export function progressEventFrom(event: AgentRuntimeEvent): AgentProgressEvent 
         books: event.books,
         processed: event.processed,
       };
-    case 'outline_changed':
-      // 文案只报「有没有等确认的」这一件事：改了什么由结果卡自己说，措辞不在这里重复一遍
-      return {
-        kind: 'outline_changed',
-        text: event.change.status === 'awaiting_confirm'
-          ? `${event.change.items.length} 项变更等待确认`
-          : `已更新大纲 ${event.change.items.length} 项`,
-        outlineChange: event.change,
-      };
     case 'research_forced_closure':
       return { kind: 'forced_closure', text: '整理已有材料，准备作答' };
     case 'research_answer_pending':

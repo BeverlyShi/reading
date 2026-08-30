@@ -3,6 +3,7 @@
  *
  * 覆盖：
  *   - 只读工具的分发与出参形状（逛书库 / 跨书检索 / 某书摘录）
+ *   - 大纲 / 画布呈现四件工具已退役：落到「未知工具」
  *   - 一件写入工具（导入文章）：成功路径、入参非法、已存在的 URL
  *   - id 名字空间翻译：book → 承载画布的 project（有项目 / 没项目两侧都覆盖）
  *   - 结果回传：执行成功回 ok:true + result
@@ -31,8 +32,6 @@ import {
   PRESENTATION_SCHEMA_VERSION,
   buildCanvasPresentationState,
   buildPresentationCatalog,
-  type PresentationApplyResult,
-  type PresentOutlineRequest,
 } from '@reading/core/presentation';
 
 function book(patch: Partial<Book> = {}): Book {
@@ -113,7 +112,7 @@ function importOutcome(patch: Partial<ChatImportOutcome> = {}): ChatImportOutcom
   };
 }
 
-/** 大纲的空快照：读写两件工具的默认桩都从它起步（真正的结构语义在 core 的单测里） */
+/** 大纲的空快照：core 的 McpToolDeps 还留着 readOutline 这个形状，桩从它起步 */
 const emptyOutline = { nodes: [], links: [] };
 
 let reported: McpToolReply[] = [];
@@ -144,16 +143,6 @@ function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
         unmanaged_summary: { free_regions: 0, free_cards: 0, user_blocks: 0 },
       }),
     })),
-    writeOutline: vi.fn().mockResolvedValue({ seq: 1, snapshot: emptyOutline }),
-    applyOutlinePresentation: vi.fn().mockImplementation(async (request: PresentOutlineRequest) => ({
-      schema_version: PRESENTATION_SCHEMA_VERSION,
-      plan_id: request.plan.plan_id,
-      topic_id: request.topic_id,
-      outline_version: request.plan.outline_version,
-      presentation_version: null,
-      status: 'needs_decision',
-      conflicts: [], created: [], updated: [], preserved: [], removed: [], skipped: [], warnings: [],
-    } satisfies PresentationApplyResult)),
     importToBookshelf: vi.fn().mockResolvedValue([importOutcome()]),
     reportResult: vi.fn(async (reply: McpToolReply) => { reported.push(reply); }),
     ...patch,
@@ -378,74 +367,23 @@ describe('import_article', () => {
   });
 });
 
-describe('outline / presentation · 分发冒烟', () => {
-  it('read_outline 按 topic_id 取大纲，主题名从 topics 来', async () => {
-    const readOutline = vi.fn().mockResolvedValue({ snapshot: emptyOutline, latestVersion: null });
-    const result = await executeMcpTool('read_outline', { topic_id: 't1' }, deps({ readOutline })) as {
-      topic: string; outline: unknown[]; note: string;
-    };
+describe('大纲 / 画布呈现 · 已退役（知识库改造 · 批0b-1）', () => {
+  // 四件工具在 app 侧全部下线：分发表里没有它们，落到 default 分支报「未知工具」。
+  // core 的工具定义与无头侧的清理属于批0b-2，所以这里只钉 app 桥的行为。
+  it.each(['read_outline', 'revise_outline', 'present_outline', 'inspect_canvas_presentation'])(
+    '%s → 未知工具',
+    async tool => {
+      await expect(executeMcpTool(tool, { topic_id: 't1' }, deps())).rejects.toThrow(/未知工具/);
+    },
+  );
 
-    expect(readOutline).toHaveBeenCalledWith('t1');
-    expect(result.topic).toBe('余华');
-    // 还没有大纲不是错误，出参里指路 revise_outline
-    expect(result.outline).toEqual([]);
-    expect(result.note).toContain('revise_outline');
-  });
-
-  it('revise_outline 只写大纲，出参指向显式呈现工具', async () => {
-    const writeOutline = vi.fn().mockResolvedValue({ seq: 4, snapshot: emptyOutline });
-    const ops = [{ op: 'add', parent_id: null, text: '衰退的成因' }];
-    const result = await executeMcpTool(
-      'revise_outline',
-      { topic_id: 't1', note: '起个头', ops },
-      deps({ writeOutline }),
-    ) as { version: number; applied_ops: number; confirmation: string };
-
-    expect(writeOutline).toHaveBeenCalledWith('t1', ops, '起个头');
-    expect(result).toMatchObject({ version: 4, applied_ops: 1 });
-    expect(result.confirmation).toContain('present_outline');
-  });
-
-  it('缺 note / ops 非法 → 报错且不写库', async () => {
-    const writeOutline = vi.fn();
-    const d = deps({ writeOutline });
-    await expect(executeMcpTool('revise_outline', { topic_id: 't1', ops: [] }, d)).rejects.toThrow(/note/);
-    await expect(executeMcpTool('revise_outline', { topic_id: 't1', note: 'x', ops: [] }, d))
-      .rejects.toThrow(/非空/);
-    expect(writeOutline).not.toHaveBeenCalled();
-  });
-
-  it('inspect_canvas_presentation 走 app 状态端口，present_outline 的 needs_decision 正常透传', async () => {
-    const readOutline = vi.fn().mockResolvedValue({
-      snapshot: {
-        nodes: [{ id: 'issue1', topicId: 't1', parentId: null, kind: 'issue', position: 0, text: '议题' }],
-        links: [],
-      },
-      latestVersion: { seq: 1, note: '创建', author: 'agent', createdAt: 1 },
-    });
-    const inspect = vi.fn().mockImplementation(deps().inspectCanvasPresentation);
-    const inspected = await executeMcpTool(
-      'inspect_canvas_presentation', { topic_id: 't1' }, deps({ readOutline, inspectCanvasPresentation: inspect }),
-    ) as { state: { is_empty: boolean } };
-    expect(inspect).toHaveBeenCalledWith('t1');
-    expect(inspected.state.is_empty).toBe(true);
-
-    const request: PresentOutlineRequest = {
-      schema_version: 1,
-      topic_id: 't1',
-      note: '首次呈现',
-      plan: {
-        schema_version: 1, plan_id: 'plan1', topic_id: 't1', outline_version: 1,
-        base_presentation_version: null, catalog_version: 1, issues: [],
-      },
-      policy: { preauthorized_overwrites: [], conflict_resolutions: [] },
-    };
-    const apply = vi.fn().mockImplementation(deps().applyOutlinePresentation);
-    const result = await executeMcpTool('present_outline', request, deps({ applyOutlinePresentation: apply })) as {
-      status: string;
-    };
-    expect(apply).toHaveBeenCalledWith(request);
-    expect(result.status).toBe('needs_decision');
+  it('四件画布资产工具同样下线', async () => {
+    for (const tool of [
+      'upsert_canvas_asset_draft', 'preview_canvas_asset_draft',
+      'publish_canvas_asset', 'inspect_canvas_asset_review',
+    ]) {
+      await expect(executeMcpTool(tool, {}, deps())).rejects.toThrow(/未知工具/);
+    }
   });
 });
 

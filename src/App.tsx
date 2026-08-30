@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import './App.css';
-import { CanvasWorkspacePage } from './pages/CanvasWorkspacePage';
 import { FullScreenReaderPage } from './pages/FullScreenReaderPage';
 import { WikiPage } from './pages/WikiPage';
 import { useNavigationStack } from './hooks/useNavigationStack';
@@ -24,13 +23,9 @@ import { initMcpBridgeListener } from '@/services/mcpBridgeService';
 import { toast } from 'sonner';
 
 // 界面重构 · 批1：单界面壳——常驻内容库侧栏 + 主舞台。主舞台默认空白，
-// 点主题开主题画布、点书开「主题画布 + 阅读栏」；多 tab（书架/词库/检索验收/Skill Lab）整体退役。
+// 点书开整屏阅读、点 wiki 文件开 wiki 页；多 tab（书架/词库/检索验收/Skill Lab）整体退役。
 type AppView =
   | { page: 'home' }
-  // BEV-190 / BEV-212：画布主壳。projectId 在 = 主题镜头（成员书全景）；projectId 缺、仅 bookId =
-  // 单书镜头（未分类书也进工作台，阅读当主角 + 单书画布）。进出走导航栈，返回回「来时那一屏」（评审决策 B）
-  // 批0a 起点书走整屏阅读，本屏只由「点主题」进入；画布内的阅读栏本身保持原样。
-  | { page: 'canvasWorkspace'; projectId?: string; bookId?: string; readerSeq?: number }
   // 知识库改造 · 批0a：整屏阅读。点书不再寄生在画布的阅读栏里，阅读自己就是一屏。
   | { page: 'reader'; bookId: string }
   // wiki 区域 · 批1：自选磁盘目录里的一页 markdown（rel = 相对 wiki 根的路径）。
@@ -47,7 +42,7 @@ function HomeStage({ onImport }: { onImport: () => void }) {
   }, []);
   return (
     <div data-tauri-drag-region className="flex h-full flex-col items-center justify-center gap-4 bg-background">
-      <p className="text-sm text-muted-foreground">从左侧选择一个主题进入画布，或点选一本书开始阅读</p>
+      <p className="text-sm text-muted-foreground">点选左侧一本书开始阅读</p>
       <Button variant="outline" size="sm" onClick={onImport}>导入内容</Button>
     </div>
   );
@@ -55,7 +50,7 @@ function HomeStage({ onImport }: { onImport: () => void }) {
 
 function App() {
   // 轻量导航栈（BEV-190 / P0-3）：push=进入新屏、replace=原屏换参、back=回来时那一屏。
-  // 栈底恒为空白主舞台；canvasWorkspace 全程走栈，返回都回「来时那一屏」（评审决策 B）。
+  // 栈底恒为空白主舞台；阅读屏/wiki 页全程走栈，返回都回「来时那一屏」（评审决策 B）。
   const nav = useNavigationStack<AppView>({ page: 'home' });
   const view = nav.current;
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
@@ -127,12 +122,6 @@ function App() {
     if (view.page === 'reader') nav.replace(next); else nav.push(next);
   }, [nav, view.page]);
 
-  // 侧栏点主题 → 主题画布；同理，画布之间横跳用 replace（不入栈）
-  const openTopicFromSidebar = useCallback((projectId: string) => {
-    const next = { page: 'canvasWorkspace', projectId } as const;
-    if (view.page === 'canvasWorkspace') nav.replace(next); else nav.push(next);
-  }, [nav, view.page]);
-
   // 侧栏点 wiki 文件 → wiki 页；wiki 页之间换文件同属横跳（replace，不入栈）。
   // 正编辑着没保存就换文件：确认一次再丢（页面自己的返回按钮同款确认，见 WikiPage）
   const openWikiFromSidebar = useCallback((rel: string) => {
@@ -154,12 +143,9 @@ function App() {
           <LibrarySidebar
             collapsed={sidebarCollapsed}
             onCollapse={() => collapseSidebar(true)}
-            activeProjectId={view.page === 'canvasWorkspace' ? view.projectId : undefined}
-            activeBookId={view.page === 'reader' ? view.bookId : view.page === 'canvasWorkspace' ? view.bookId : undefined}
+            activeBookId={view.page === 'reader' ? view.bookId : undefined}
             onImport={() => setImportOpen(true)}
             onOpenSettings={() => setApiSettingsOpen(true)}
-            // 主题 → 主题画布（项目已由侧栏 ensure）。返回弹栈回来时那一屏（评审决策 B）
-            onOpenTopicCanvas={openTopicFromSidebar}
             onOpenBook={openBookFromSidebar}
             activeWikiRel={view.page === 'wiki' ? view.rel : undefined}
             onOpenWikiPage={openWikiFromSidebar}
@@ -179,22 +165,9 @@ function App() {
               </button>
             </div>
           )}
-          {/* 主舞台：空白态 / 主题画布 / 阅读器 */}
+          {/* 主舞台：空白态 / 阅读器 / wiki 页 */}
           <main className="flex-1 min-w-0 h-full overflow-hidden">
             {view.page === 'home' && <HomeStage onImport={() => setImportOpen(true)} />}
-            {/* BEV-190 阶段一：主题/书 → 研究画布主壳。返回 = 弹栈回来时那一屏（评审决策 B） */}
-            {view.page === 'canvasWorkspace' && (
-              <CanvasWorkspacePage
-                // 切到其他主题用 nav.replace 换 projectId（横跳，不入栈）；key 跟随确保整树重挂、范围/阅读态重置。
-                // 同主题内换书刻意不进 key：画布不该为了换本书重挂一次（视口、加载全丢），改书走 readerSeq 信号。
-                key={view.projectId ?? view.bookId ?? 'ws'}
-                projectId={view.projectId}
-                initialBookId={view.bookId}
-                readerSeq={view.readerSeq}
-                sidebarCollapsed={sidebarCollapsed}
-                onBack={nav.back}
-              />
-            )}
             {/* 知识库改造 · 批0a：整屏阅读。key 跟随 bookId，换书整页重挂 */}
             {view.page === 'reader' && (
               <FullScreenReaderPage
@@ -213,7 +186,7 @@ function App() {
       </div>
       <ImportModal open={importOpen} onOpenChange={setImportOpen} />
       <ApiKeySettingsDialog open={apiSettingsOpen} onOpenChange={setApiSettingsOpen} />
-      {/* 全局 Agent：书架 / 画布工作台 / 全屏阅读共用同一枚悬浮球与同一块浮层面板。
+      {/* 全局 Agent：空白主舞台 / 全屏阅读 / wiki 页共用同一枚悬浮球与同一块浮层面板。
           内容常驻挂载（关闭只是隐藏），跑着的一轮问答不会因为换屏或关面板而丢。 */}
       <GlobalAgentDock />
       <GlobalAgentLauncher />

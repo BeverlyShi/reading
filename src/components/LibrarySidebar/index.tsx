@@ -3,35 +3,29 @@
  *
  * 内容库不再是一个 tab 页，而是常驻左栏：主题树 / 书籍扁平列表、搜索、导入、收起。
  * 数据全部来自既有通道（bookStore + bookService.getAllTopics + projectService），不新开数据面。
- * - 点主题名 → 先 ensure 该主题的项目（promoteTopicToProject，一主题一项目幂等），再交父级开画布；
- *   与内容库旧版「深入研究」同一条链路。
+ * - 点主题名 → 展开/收起该主题（主题本身不再是一屏）。
  * - 点书名 → 交父级开阅读器。
  * - 收起态由外壳（App）持有并持久化：整栏宽度收到 0，展开按钮浮在主舞台左上角。
  *
  * 批2 的管理能力（全部走服务层 + store，组件不碰库）：主题右键重命名/删除、书籍右键删除、
  * 拖书换主题、头部新建主题。删掉「正开着的那本书 / 那个主题」时把主舞台推回空白态。
  *
- * 大纲页（批4）：主题行 hover 的大纲按钮与右键「查看大纲」两个入口，把整栏切成 mode='outline'
- * （同「主题树 ↔ 书籍列表」的切法），本体在 OutlineView。整栏宽度可拖（240~480px，记在本地）。
+ * 整栏宽度可拖（240~480px，记在本地）。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
-  BookPlus, ChevronRight, Folder, FolderOpen, FolderPlus, Inbox, ListTree, PanelLeftClose, Search,
-  Settings,
+  BookPlus, ChevronRight, Folder, FolderPlus, Inbox, PanelLeftClose, Search, Settings,
 } from 'lucide-react';
 import { useBookStore } from '@/stores/bookStore';
 import { createTopic, deleteTopic, getAllTopics, moveBookToTopic, renameTopic } from '@/services/bookService';
-import { listProjects, promoteTopicToProject, type ProjectSummary } from '@/services/projectService';
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ConfirmDeleteDialog } from './ConfirmDeleteDialog';
-import { OutlineView } from './OutlineView';
 import { WikiSection } from './WikiSection';
-import { getPlaceholderColor } from '@/lib/cover';
 import { cn } from '@/lib/utils';
 import type { Book, Topic } from '@/types/book';
 
@@ -55,16 +49,12 @@ interface LibrarySidebarProps {
   /** 收起态由外壳持有：整栏宽度收到 0，展开按钮浮在主舞台左上角（见 App） */
   collapsed: boolean;
   onCollapse: () => void;
-  /** 当前主舞台停在哪个项目画布（用于主题行高亮） */
-  activeProjectId?: string;
   /** 当前主舞台停在哪本书的阅读器（用于书籍行高亮） */
   activeBookId?: string;
   /** ＋：打开导入面板（弹窗挂在 App，两个入口共用一个实例） */
   onImport: () => void;
   /** API 设置入口（旧 52px 导航栏退役后迁到这里） */
   onOpenSettings: () => void;
-  /** 主题 → 主题画布（项目已 ensure） */
-  onOpenTopicCanvas: (projectId: string) => void;
   /** 书 → 阅读器 */
   onOpenBook: (bookId: string) => void;
   /** wiki 页 → wiki 阅读/编辑页 */
@@ -145,30 +135,26 @@ function BookRow({ book, last, active, dragging, onClick, onPointerDown }: {
 
 /**
  * 主题行 / 未整理行：chevron + 文件夹图标 + 名称（改名时名称原位换成输入框；同时是拖拽投放区）。
- * 给了 onOutline 的行在 hover 时右端浮出大纲按钮（改名中不出，免得挤掉输入框）。
  */
-function GroupRow({ name, icon, active, open, dropZone, dragOver, editing, onToggle, onClick, onRename, onRenameCancel, onOutline }: {
+function GroupRow({ name, icon, open, dropZone, dragOver, editing, onToggle, onRename, onRenameCancel }: {
   name: string;
   icon: React.ReactNode;
-  active: boolean;
   open: boolean;
   dropZone: string;
   dragOver: boolean;
   editing?: boolean;
   onToggle: () => void;
-  onClick?: () => void;
   onRename?: (name: string) => void;
   onRenameCancel?: () => void;
-  onOutline?: () => void;
 }) {
   return (
     <div
-      onClick={editing ? undefined : (onClick ?? onToggle)}
+      onClick={editing ? undefined : onToggle}
       title={name}
       data-drop-zone={dropZone}
       className={cn(
         'group flex items-center gap-1.5 h-[30px] px-2 rounded-md cursor-pointer text-[13px] whitespace-nowrap overflow-hidden',
-        active ? 'text-primary bg-primary/10 font-semibold' : 'text-foreground hover:bg-muted',
+        'text-foreground hover:bg-muted',
         dragOver && 'bg-primary/10 ring-1 ring-primary',
       )}
     >
@@ -182,15 +168,6 @@ function GroupRow({ name, icon, active, open, dropZone, dragOver, editing, onTog
       {editing && onRename && onRenameCancel
         ? <InlineNameInput defaultValue={name} onCommit={onRename} onCancel={onRenameCancel} />
         : <span className="truncate">{name}</span>}
-      {onOutline && !editing && (
-        <button
-          onClick={e => { e.stopPropagation(); onOutline(); }}
-          title="查看大纲"
-          className="ml-auto shrink-0 w-5 h-5 flex items-center justify-center rounded text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-background hover:text-foreground"
-        >
-          <ListTree className="h-3.5 w-3.5" />
-        </button>
-      )}
     </div>
   );
 }
@@ -219,19 +196,16 @@ function IconAction({ label, onClick, children }: {
 }
 
 export function LibrarySidebar({
-  collapsed, onCollapse, activeProjectId, activeBookId, activeWikiRel,
-  onImport, onOpenSettings, onOpenTopicCanvas, onOpenBook, onOpenWikiPage, onGoHome,
+  collapsed, onCollapse, activeBookId, activeWikiRel,
+  onImport, onOpenSettings, onOpenBook, onOpenWikiPage, onGoHome,
 }: LibrarySidebarProps) {
   const books = useBookStore(s => s.books);
   const loadBooks = useBookStore(s => s.loadBooks);
   const removeBook = useBookStore(s => s.removeBook);
   const patchBook = useBookStore(s => s.patchBook);
   const [topics, setTopics] = useState<Topic[]>([]);
-  const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [query, setQuery] = useState('');
-  const [mode, setMode] = useState<'topic' | 'book' | 'outline'>('topic');
-  // 大纲页看的是哪个主题（名字从 topics 现取，改过名也跟着变）
-  const [outlineTopicId, setOutlineTopicId] = useState<string | null>(null);
+  const [mode, setMode] = useState<'topic' | 'book'>('topic');
   // 展开态：只记「被展开」的组（缺省 = 收起），搜索中一律强制展开
   const [opened, setOpened] = useState<Set<string>>(new Set());
   // 批2：原位编辑（改名的主题 / 新建主题行）、待确认的删除、拖拽中的书与悬停投放区
@@ -250,38 +224,12 @@ export function LibrarySidebar({
   // 主题随书变化刷新（导入后 AI 聚类可能长出新主题）
   useEffect(() => { refreshTopics(); }, [books, refreshTopics]);
 
-  const refreshProjects = useCallback(async () => {
-    setProjects(await listProjects().catch(() => []));
-  }, []);
-  useEffect(() => { void refreshProjects(); }, [refreshProjects]);
-
   const toggleGroup = useCallback((key: string) => {
     setOpened(prev => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key); else next.add(key);
       return next;
     });
-  }, []);
-
-  // 当前画布对应哪个主题：projectId → sourceTopicId（主题行高亮）
-  const activeTopicId = useMemo(() => {
-    if (!activeProjectId) return null;
-    return projects.find(p => p.id === activeProjectId)?.sourceTopicId ?? null;
-  }, [projects, activeProjectId]);
-
-  const openTopic = useCallback(async (topicId: string) => {
-    try {
-      const r = await promoteTopicToProject(topicId);
-      await refreshProjects();
-      onOpenTopicCanvas(r.id);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : '打开主题失败，请重试');
-    }
-  }, [refreshProjects, onOpenTopicCanvas]);
-
-  const openOutline = useCallback((topicId: string) => {
-    setOutlineTopicId(topicId);
-    setMode('outline');
   }, []);
 
   // ── 拖右缘调宽 ──────────────────────────────────────────────────────────
@@ -346,20 +294,15 @@ export function LibrarySidebar({
   // 删主题 = 连书一起删（书走 removeBook，摘录/划线等子表由服务层连带清理），再删主题记录
   const doDeleteTopic = useCallback(async (topic: Topic) => {
     const victims = books.filter(b => b.topicId === topic.id);
-    const wasActive = activeTopicId === topic.id;
     try {
       for (const b of victims) await removeBook(b.id);
       await deleteTopic(topic.id);
       refreshTopics();
-      await refreshProjects();
-      // 大纲页正看着这个主题：它没了，退回主题树
-      if (outlineTopicId === topic.id) { setOutlineTopicId(null); setMode('topic'); }
-      if (wasActive) onGoHome();
       toast.success(`已删除主题「${topic.name}」`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '删除主题失败，请重试');
     }
-  }, [books, activeTopicId, outlineTopicId, removeBook, refreshTopics, refreshProjects, onGoHome]);
+  }, [books, removeBook, refreshTopics]);
 
   const doDeleteBook = useCallback(async (book: Book) => {
     const wasActive = activeBookId === book.id;
@@ -523,15 +466,7 @@ export function LibrarySidebar({
         <IconAction label="收起侧栏" onClick={onCollapse}><PanelLeftClose className="h-4 w-4" /></IconAction>
       </div>
 
-      {mode === 'outline' && outlineTopicId ? (
-        <OutlineView
-          topicId={outlineTopicId}
-          topicName={topics.find(t => t.id === outlineTopicId)?.name ?? '主题'}
-          onBack={() => { setMode('topic'); setOutlineTopicId(null); }}
-        />
-      ) : (
-        <>
-        {/* 搜索：实时按标题过滤主题与书籍 */}
+      {/* 搜索：实时按标题过滤主题与书籍 */}
         <div className="relative px-3 pb-2 shrink-0">
           <Search className="absolute left-[21px] top-[9px] h-3.5 w-3.5 text-muted-foreground/70 pointer-events-none" />
           <input
@@ -582,30 +517,23 @@ export function LibrarySidebar({
               )}
 
               {groups.map(({ topic, books: rows }) => {
-                const active = activeTopicId === topic.id;
                 return (
                   <div key={topic.id} className="mb-0.5">
                     <ContextMenu>
                       <ContextMenuTrigger>
                         <GroupRow
                           name={topic.name}
-                          icon={active
-                            ? <FolderOpen className="h-4 w-4" style={{ color: getPlaceholderColor(topic.name) }} />
-                            : <Folder className="h-4 w-4 text-muted-foreground/70" />}
-                          active={active}
+                          icon={<Folder className="h-4 w-4 text-muted-foreground/70" />}
                           open={isOpen(topic.id)}
                           dropZone={topic.id}
                           dragOver={dragOver === topic.id}
                           editing={renamingId === topic.id}
                           onToggle={() => toggleGroup(topic.id)}
-                          onClick={() => void openTopic(topic.id)}
                           onRename={name => void handleRename(topic, name)}
                           onRenameCancel={() => setRenamingId(null)}
-                          onOutline={() => openOutline(topic.id)}
                         />
                       </ContextMenuTrigger>
                       <ContextMenuContent className="w-32">
-                        <ContextMenuItem onClick={() => openOutline(topic.id)}>查看大纲</ContextMenuItem>
                         <ContextMenuItem onClick={() => setRenamingId(topic.id)}>重命名</ContextMenuItem>
                         <ContextMenuSeparator />
                         <ContextMenuItem
@@ -631,7 +559,6 @@ export function LibrarySidebar({
                   <GroupRow
                     name="未整理"
                     icon={<Inbox className="h-4 w-4 text-muted-foreground/70" />}
-                    active={false}
                     open={isOpen(INBOX)}
                     dropZone={INBOX}
                     dragOver={dragOver === INBOX}
@@ -676,8 +603,6 @@ export function LibrarySidebar({
               主题/书籍两个视图下都在，永远排在最后 */}
           <WikiSection activeRel={activeWikiRel} onOpenPage={onOpenWikiPage} />
         </div>
-        </>
-      )}
 
       {/* 底部条：设置（从头部迁下来）；右侧留白待放 MCP 状态 */}
       <div className="h-9 shrink-0 flex items-center px-2 border-t border-border">
