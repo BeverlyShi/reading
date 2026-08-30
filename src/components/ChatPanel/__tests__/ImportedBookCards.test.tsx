@@ -84,6 +84,6 @@ describe('ImportedBookCards · 宽度约束', () => {
   it('没有主题时不渲染 chip（转写中的书还没有主题）', () => {
     render(<ImportedBookCards books={[card({ status: 'transcribing', topicName: undefined })]} />);
     expect(screen.queryByText('AI 编程与工具')).toBeNull();
-    expect(screen.getByText('正在转写中，完成后自动归类')).toBeTruthy();
+    expect(screen.getByText('正在转写中')).toBeTruthy();
   });
 });

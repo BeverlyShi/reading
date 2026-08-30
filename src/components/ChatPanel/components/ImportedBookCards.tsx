@@ -17,7 +17,7 @@ function coverOf(format: string) {
 
 /** 卡片副行：说清这本书此刻在做什么（建索引 / 转写 / 早就在架上） */
 function subtitleOf(book: ImportedBookCard): { text: string; spinning: boolean } | null {
-  if (book.status === 'transcribing') return { text: '正在转写中，完成后自动归类', spinning: true };
+  if (book.status === 'transcribing') return { text: '正在转写中', spinning: true };
   if (book.status === 'imported') return { text: '正在建立索引中', spinning: true };
   if (book.importedAgo) return { text: book.importedAgo, spinning: false };
   return null;
