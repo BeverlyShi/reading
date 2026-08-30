@@ -2,7 +2,9 @@
  * canvas/types.ts — 画布范围（scope）的类型与键（从 canvasService.ts 拆出）
  * 纯类型 + 常量，无运行时依赖，供 canvas/* 子模块与所有消费方引用。
  */
-import type { JsonObject, JsonValue } from '@reading/core/presentation';
+/** 落库边界只认 JSON（原在 @reading/core/presentation，那份随大纲呈现一起退役） */
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+export type JsonObject = { [key: string]: JsonValue };
 
 /**
  * 画布范围（BEV-157 / A-3）：一面画布锚定在「一本书」或「一个项目」。

@@ -2,16 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { appNotRunning } from '../packages/mcp/src/appBridge';
 
 describe('reading-mcp App bridge 错误文案', () => {
-  it('present_outline 说清零写入、重试方式和仍可用的只读工具', () => {
-    const message = appNotRunning('present_outline');
-    expect(message).toContain('没有产生任何写入');
-    expect(message).toContain('同一份 plan');
-    expect(message).toContain('inspect_canvas_presentation');
+  it('import_article 说清为什么要 app 在跑，以及重试方式', () => {
+    const message = appNotRunning('import_article');
+    expect(message).toContain('抓取正文');
+    expect(message).toContain('再重试');
   });
 
-  it('revise_outline 不再声称会触发画布重渲', () => {
-    const message = appNotRunning('revise_outline');
-    expect(message).toContain('一条都没生效');
-    expect(message).not.toContain('画布重渲');
+  it('兜底文案点明只读工具照常可用，模型才不会以为整套工具都废了', () => {
+    const message = appNotRunning('import_article');
+    expect(message).toContain('browse_library');
+    expect(message).toContain('app 关着也能用');
+    // 大纲与画布呈现已退役，文案里不该再提它们
+    expect(message).not.toContain('read_outline');
+    expect(message).not.toContain('inspect_canvas_presentation');
   });
 });

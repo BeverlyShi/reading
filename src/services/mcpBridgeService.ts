@@ -9,9 +9,9 @@
  * 见 packages/mcp）；本文件只剩三件事：生产取数依赖（Tauri 链路）、写工具 import_article
  * 的实现、以及回执回传给 Rust。
  *
- * 知识库改造 · 批0b-1：大纲与画布呈现整体退役，read_outline / revise_outline /
- * present_outline / inspect_canvas_presentation 与四件画布资产工具在这一侧全部下线
- * （core 那份工具定义与无头侧的清理属于批0b-2）。
+ * 知识库改造 · 批0b：大纲与画布呈现整体退役，read_outline / revise_outline /
+ * present_outline / inspect_canvas_presentation 与四件画布资产工具整条线已删（含 core
+ * 那份工具定义与无头侧的接线）。
  *
  * 两条纪律不变：
  *  1. **取数一律复用既有链路**（find_books 的 matchBooks、search_book 的 searchBooks、
@@ -57,9 +57,6 @@ export interface McpToolDeps extends CoreMcpToolDeps {
   reportResult: (reply: McpToolReply) => Promise<void>;
 }
 
-/** 大纲/画布呈现退役后，残留依赖成员被误调时给出的说法 */
-const RETIRED_NOTE = '大纲与画布呈现功能已下线，这条链路不再可用。';
-
 /**
  * 生产依赖。取数模块一律动态 import：bookService 挂着 pdfjs、searchBooks 挂着向量检索与精排，
  * 静态引进来会让本模块（以及 App 启动时的监听注册）在加载阶段就把那两条重链拖起来。
@@ -76,10 +73,6 @@ export const productionMcpToolDeps: McpToolDeps = {
     (await import('./agentV2/research/tools/searchBooks')).searchBooks(input),
   loadCardDocs: async scope => (await import('./canvas/cardDocs')).listCardDocs(scope),
   findBookBySourceUrl: async url => (await import('./bookService')).findBookBySourceUrl(url),
-  // 大纲与画布呈现的取数口随两条线一起退役：分发表里已经没有对应工具，这两个成员只是
-  // core 的 McpToolDeps 还留着的形状，等批0b-2 从 core 摘掉后一并删。
-  readOutline: async () => { throw new McpToolError(RETIRED_NOTE); },
-  inspectCanvasPresentation: async () => { throw new McpToolError(RETIRED_NOTE); },
   importToBookshelf: async sources =>
     (await import('./chatImportService')).importToBookshelf(sources),
   reportResult: async reply => {

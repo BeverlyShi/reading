@@ -253,8 +253,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: U
   // ── Save progress (debounced) ─────────────────────────────────────────────
   useSaveProgress({ location, bookId, chapterLabel, saveProgress });
 
-  // 全局助手环境（kind: 'workspace'）与引用跳转注册，一律由画布主壳
-  // CanvasWorkspacePage 统一发布——阅读器只在它里面以阅读栏形态出现，这里不再自己发一份。
+  // 全局助手环境与引用跳转注册由承载页（FullScreenReaderPage）发布，这里不再自己发一份。
 
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
   useKeyboardShortcuts({

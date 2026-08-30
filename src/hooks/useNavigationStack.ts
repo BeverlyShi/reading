@@ -3,7 +3,7 @@
  *
  * 原则（评审决策 B）：「返回」永远回到来时那一屏，而不是某个固定页面。
  * 栈记录 [{page, params}]：push 进入新屏、back 弹回上一屏、reset 切根（侧边栏 Tab）。
- * 阶段一先承载 CanvasWorkspacePage 的进出；ReaderPage 旧 `from` 参数在阶段四清理时并入。
+ * 目前承载整屏阅读（FullScreenReaderPage）与 wiki 页的进出，见 App.tsx。
  */
 
 import { useCallback, useState } from 'react';

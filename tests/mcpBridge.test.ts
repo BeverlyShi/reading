@@ -3,7 +3,7 @@
  *
  * 覆盖：
  *   - 只读工具的分发与出参形状（逛书库 / 跨书检索 / 某书摘录）
- *   - 大纲 / 画布呈现四件工具已退役：落到「未知工具」
+ *   - 大纲 / 画布呈现相关工具已退役：落到「未知工具」
  *   - 一件写入工具（导入文章）：成功路径、入参非法、已存在的 URL
  *   - id 名字空间翻译：book → 承载画布的 project（有项目 / 没项目两侧都覆盖）
  *   - 结果回传：执行成功回 ok:true + result
@@ -28,11 +28,6 @@ import type { CardDoc } from '../src/services/canvas/cardDocs';
 import type { CanvasScope } from '../src/services/canvas/types';
 import type { NormalizedSearchResult } from '../src/services/agentV2/protocol';
 import type { ChatImportOutcome } from '../src/services/chatImportService';
-import {
-  PRESENTATION_SCHEMA_VERSION,
-  buildCanvasPresentationState,
-  buildPresentationCatalog,
-} from '@reading/core/presentation';
 
 function book(patch: Partial<Book> = {}): Book {
   return {
@@ -112,9 +107,6 @@ function importOutcome(patch: Partial<ChatImportOutcome> = {}): ChatImportOutcom
   };
 }
 
-/** 大纲的空快照：core 的 McpToolDeps 还留着 readOutline 这个形状，桩从它起步 */
-const emptyOutline = { nodes: [], links: [] };
-
 let reported: McpToolReply[] = [];
 
 function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
@@ -131,18 +123,6 @@ function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
     searchBooks: vi.fn().mockResolvedValue([hit()]),
     loadCardDocs: vi.fn().mockResolvedValue([]),
     findBookBySourceUrl: vi.fn().mockResolvedValue(null),
-    readOutline: vi.fn().mockResolvedValue({ snapshot: emptyOutline, latestVersion: null }),
-    inspectCanvasPresentation: vi.fn().mockImplementation(async (topicId: string) => ({
-      schema_version: PRESENTATION_SCHEMA_VERSION,
-      topic_id: topicId,
-      outline_version: 1,
-      catalog: buildPresentationCatalog(),
-      state: buildCanvasPresentationState({
-        topic_id: topicId, outline_version: 1, presentation_version: null, is_empty: true,
-        regions: [], cards: [], blocks: [],
-        unmanaged_summary: { free_regions: 0, free_cards: 0, user_blocks: 0 },
-      }),
-    })),
     importToBookshelf: vi.fn().mockResolvedValue([importOutcome()]),
     reportResult: vi.fn(async (reply: McpToolReply) => { reported.push(reply); }),
     ...patch,
@@ -367,9 +347,8 @@ describe('import_article', () => {
   });
 });
 
-describe('大纲 / 画布呈现 · 已退役（知识库改造 · 批0b-1）', () => {
-  // 四件工具在 app 侧全部下线：分发表里没有它们，落到 default 分支报「未知工具」。
-  // core 的工具定义与无头侧的清理属于批0b-2，所以这里只钉 app 桥的行为。
+describe('大纲 / 画布呈现 · 已退役（知识库改造 · 批0b）', () => {
+  // 这几件工具整条线下线：core 的定义已删，分发表里也没有它们，落到 default 分支报「未知工具」。
   it.each(['read_outline', 'revise_outline', 'present_outline', 'inspect_canvas_presentation'])(
     '%s → 未知工具',
     async tool => {

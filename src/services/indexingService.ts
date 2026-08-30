@@ -9,8 +9,7 @@
  *
  * 触发点（BEV-301：EPUB 现已支持 headless）：
  * 1. 导入完成即索引（bookStore.ts）— PDF/Article/EPUB 皆可
- * 2. 主题工作台入口补齐（useScopeIndexBackfill）— 补齐缺向量
- * 3. 阅读器打开兜底（useBookImportPipeline）— PDF/Article 无需，EPUB 低成本兜底
+ * 2. 阅读器打开兜底（useBookImportPipeline）— PDF/Article 无需，EPUB 低成本兜底
  *
  * BEV-377 第二步：runBackfill 一进入即先补齐该书 chunk_fts（BM25 索引，与 embedding 补齐
  * 互不依赖、不受其提前 return 影响），覆盖「分块写入时 chunk_fts 表尚未迁移到位」的老库

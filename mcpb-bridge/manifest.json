@@ -27,9 +27,7 @@
     { "name": "search_library", "description": "跨书语义检索，返回相关的原文段落" },
     { "name": "read_source_context", "description": "读某段命中原文在章里的上下文" },
     { "name": "read_excerpts", "description": "读某本书画布上的写作卡片" },
-    { "name": "import_article", "description": "把网页链接导入书库（会写入数据）" },
-    { "name": "read_outline", "description": "读某个主题的大纲：议题 / 观点 / 材料三层结构与链接" },
-    { "name": "revise_outline", "description": "提交一批原语修订大纲，记一个版本（会写入数据）" }
+    { "name": "import_article", "description": "把网页链接导入书库（会写入数据）" }
   ],
   "compatibility": {
     "platforms": ["darwin", "win32"],

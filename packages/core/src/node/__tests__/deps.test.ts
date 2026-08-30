@@ -12,9 +12,7 @@ import {
   listIndexStatusFromDb,
   listProjectsFromDb,
   listTopicsFromDb,
-  inspectCanvasPresentationFromDb,
 } from '../deps.js';
-import { COMPONENT_EXCLUDED_REASON, presentationHash } from '../../presentation/index.js';
 import {
   makeMigratedDb,
   seedBook,
@@ -123,126 +121,6 @@ describe('listTopicsFromDb', () => {
     expect(topics[0]).toEqual({ id: 't2', name: '手动主题', summary: '两句摘要', source: 'user' });
     expect(topics[1].source).toBe('ai');
     expect(topics[1].summary).toBeUndefined();
-    db.close();
-  });
-});
-
-describe('inspectCanvasPresentationFromDb', () => {
-  it('主题没有项目时返回空 state、不创建项目，并与 App 共用组件说明解析', async () => {
-    const db = await makeMigratedDb();
-    await seedTopic(db, 't1');
-    await db.execute(
-      `INSERT INTO outline_versions
-       (id, topic_id, seq, note, author, ops_json, snapshot_json, created_at)
-       VALUES ('ov1', 't1', 3, '已有大纲', 'agent', '[]', '{"nodes":[],"links":[]}', 1)`,
-    );
-    const source = `<!--@component {
-      "name":"指标卡","description":"展示单项指标", "accepted_material_kinds":["metric"],
-      "use_when":["有指标"],"avoid_when":["没有数值"],
-      "input_schema":{"type":"object","properties":{"value":{"type":"number"}},"required":["value"]},
-      "examples":[{"description":"分数","data":{"value":8.5}}],"fallback_renderer":"paragraph"
-    } --><div></div>`;
-    await db.execute(
-      `INSERT INTO canvas_components (id, name, height, fields_json, body, source, created_at)
-       VALUES ('metric', '指标卡', 160, '[]', '<div></div>', ?, 1)`,
-      [source],
-    );
-
-    const result = await inspectCanvasPresentationFromDb(db, 't1');
-    expect(result.outline_version).toBe(3);
-    expect(result.state).toMatchObject({
-      presentation_version: null,
-      is_empty: true,
-      regions: [], cards: [], blocks: [],
-      unmanaged_summary: { free_regions: 0, free_cards: 0, user_blocks: 0 },
-    });
-    expect(result.catalog.templates).toHaveLength(7);
-    expect(result.catalog.components[0]).toMatchObject({
-      id: 'metric', accepted_material_kinds: ['metric'], fallback_renderer: 'paragraph',
-    });
-    expect(await db.select<Array<{ id: string }>>('SELECT id FROM projects')).toEqual([]);
-    db.close();
-  });
-
-  it('说明书不全的组件不进 Catalog，但在 excluded_components 里留一条记录', async () => {
-    const db = await makeMigratedDb();
-    await seedTopic(db, 't1');
-    await db.execute(
-      `INSERT INTO canvas_components (id, name, height, fields_json, body, source, created_at)
-       VALUES ('trip', '旅行行程', 160, '[]', '<div></div>', ?, 1)`,
-      ['<!--@component {"name":"旅行行程"} --><div></div>'],
-    );
-
-    const result = await inspectCanvasPresentationFromDb(db, 't1');
-    expect(result.catalog.components).toEqual([]);
-    expect(result.catalog.excluded_components).toEqual([
-      { name: '旅行行程', reason: COMPONENT_EXCLUDED_REASON },
-    ]);
-    db.close();
-  });
-
-  it('不凭可伪造的 @outline-template tag 认领内置模板', async () => {
-    const db = await makeMigratedDb();
-    await seedTopic(db, 't1');
-    await seedProject(db, 'p1', 't1');
-    await db.execute(
-      `INSERT INTO outline_versions
-       (id, topic_id, seq, note, author, ops_json, snapshot_json, created_at)
-       VALUES ('ov1', 't1', 1, '大纲', 'agent', '[]', '{"nodes":[],"links":[]}', 1)`,
-    );
-    await db.execute(
-      `INSERT INTO canvas_regions
-       (id, scope_kind, scope_id, name, slot_model, source, x, y, params_json, slots_json,
-        rows, cols, created_at, updated_at)
-       VALUES ('r1', 'project', 'p1', '伪造模板', 'list', ?, 0, 0, '{}', '[]', 1, 1, 1, 1)`,
-      ['// @outline-template general\n({ name: "伪造" })'],
-    );
-
-    const result = await inspectCanvasPresentationFromDb(db, 't1');
-    expect(result.state.regions[0].template).toBeNull();
-    db.close();
-  });
-
-  it('样式还没被 AI 碰过时，画布级与区域级都返回未锁定的默认受管理状态', async () => {
-    const db = await makeMigratedDb();
-    await seedTopic(db, 't1');
-    await seedProject(db, 'p1', 't1');
-    await db.execute(
-      `INSERT INTO canvas_regions
-       (id, scope_kind, scope_id, name, slot_model, source, x, y, params_json, slots_json,
-        rows, cols, created_at, updated_at)
-       VALUES ('r1', 'project', 'p1', '区域', 'list', '', 0, 0, '{}', '[]', 1, 1, 1, 1)`,
-    );
-
-    const result = await inspectCanvasPresentationFromDb(db, 't1');
-    const untouched = {
-      user_modified: false, locked: false, current_hash: presentationHash(null), last_ai_hash: null,
-    };
-    expect(result.state.style_state).toEqual(untouched);
-    expect(result.state.regions[0].style_state).toEqual(untouched);
-    expect(result.catalog.style_presets).toEqual([]);
-    db.close();
-  });
-
-  it('只有已发布的样式预设进 Catalog，同一预设的每个版本各列一条', async () => {
-    const db = await makeMigratedDb();
-    await seedTopic(db, 't1');
-    const preset = (id: string, version: number, status: string) => db.execute(
-      `INSERT INTO canvas_style_presets
-        (id, version, name, description, tokens_json, origin, status, created_at)
-       VALUES (?, ?, '暖调', '偏暖的纸感', '{"--canvas-bg":"#fff8f0"}', 'user', ?, 0)`,
-      [id, version, status],
-    );
-    await preset('warm', 1, 'published');
-    await preset('warm', 2, 'published');
-    await preset('cold', 1, 'retired');
-
-    const result = await inspectCanvasPresentationFromDb(db, 't1');
-    expect(result.catalog.style_presets.map(item => `${item.id}:${item.version}`))
-      .toEqual(['warm:1', 'warm:2']);
-    expect(result.catalog.style_presets[0]).toMatchObject({
-      name: '暖调', origin: 'user', tokens: { '--canvas-bg': '#fff8f0' },
-    });
     db.close();
   });
 });
