@@ -1403,6 +1403,7 @@ pub fn run() {
             wiki::wiki_list_tree,
             wiki::wiki_read_file,
             wiki::wiki_write_file,
+            wiki::wiki_commit,
             wiki::wiki_create_file,
             wiki::wiki_read_image
         ])
