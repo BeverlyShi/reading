@@ -3,9 +3,12 @@
  *
  * wiki 根 `questions/` 下的问题页，按状态分未解答 / 部分回答 / 已回答三列（见 QuestionColumns），
  * 点卡片进 WikiPage 读/改。
+ *
+ * 三列上方是审查入口（批 4b）：全库有未审查改动的页面在这里报数，覆盖问题/概念/实体三类
+ * （不止问题页）；一个都没有时整条不占位。
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Plus } from 'lucide-react';
 import { useAgentShellStore } from '@/stores/agentShellStore';
@@ -16,6 +19,7 @@ import { createFile, seedWiki } from '@/services/wiki/wikiService';
 import { InputDialog } from '@/components/InputDialog';
 import { WikiRootPrompt, useWikiTree } from '@/components/wiki/WikiTabShared';
 import { QuestionColumns } from '@/components/wiki/QuestionColumns';
+import { ReviewBanner } from '@/components/wiki/ReviewAnnotation';
 
 const QUESTIONS_DIR = 'questions';
 
@@ -44,9 +48,17 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
   const { root } = useWikiTree();
   const refreshTree = useWikiStore(s => s.refreshTree);
   // 清单吃全库索引的问题组（页头与链接后面几屏都要用，读一遍到底）
-  const { index, attribution, refresh: refreshIndex } = useWikiIndex();
+  const { index, attribution, reviewStates, refresh: refreshIndex } = useWikiIndex();
   const questions = index.byType.question;
   const [creating, setCreating] = useState(false);
+
+  const dirtyPages = useMemo(
+    () => [...reviewStates]
+      .filter(([, state]) => state === 'dirty')
+      .map(([rel]) => index.byRel.get(rel))
+      .filter((p): p is NonNullable<typeof p> => p !== undefined),
+    [reviewStates, index],
+  );
 
   // 新建 = 在 questions/ 下落一个带 frontmatter 的空页，随即进编辑页写正文。
   // 标题非法或落盘失败返回 false，弹窗留着不关，用户改一改就能重试。
@@ -97,11 +109,21 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
       </div>
 
       {/* 三列各自滚，整屏不滚：状态之间的对比要一眼看全 */}
-      <div className="flex-1 min-h-0 px-6 pb-6">
+      <div className="flex-1 min-h-0 px-6 pb-6 flex flex-col">
         {!root ? (
           <WikiRootPrompt hint="问题页是磁盘上的 markdown 文件，选一个目录当 wiki 根，这里就会列出 questions/ 下的问题。" />
         ) : (
-          <QuestionColumns questions={questions} attribution={attribution} onOpen={onOpenPage} />
+          <>
+            <ReviewBanner pages={dirtyPages} onOpenPage={onOpenPage} />
+            <div className="flex-1 min-h-0">
+              <QuestionColumns
+                questions={questions}
+                attribution={attribution}
+                reviewStates={reviewStates}
+                onOpen={onOpenPage}
+              />
+            </div>
+          </>
         )}
       </div>
 

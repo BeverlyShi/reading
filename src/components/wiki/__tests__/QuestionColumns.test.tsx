@@ -79,6 +79,30 @@ describe('QuestionColumns', () => {
     expect(screen.queryByTitle('你编辑过')).toBeNull();
   });
 
+  it('审查三态点：三态各出各的色与提示，没算出来的卡片不出点', () => {
+    const reviewStates = new Map<string, 'never' | 'dirty' | 'clean'>([
+      ['questions/久期是什么.md', 'never'],
+      ['questions/估值只看盈利吗.md', 'dirty'],
+      ['questions/通胀怎么传导.md', 'clean'],
+    ]);
+    render(<QuestionColumns questions={pages} reviewStates={reviewStates} onOpen={vi.fn()} />);
+
+    const card = (title: string) => screen.getByText(title).parentElement!;
+    expect(within(card('久期是什么')).getByTitle('从未审查').className).toContain('bg-neutral-300');
+    expect(within(card('估值只看盈利吗')).getByTitle('有未审查改动').className).toContain('bg-warning');
+    expect(within(card('通胀怎么传导')).getByTitle('已审查').className).toContain('bg-success');
+    // 利率那张没有状态：三枚提示各只有一处
+    expect(screen.queryAllByTitle('从未审查')).toHaveLength(1);
+    expect(within(card('利率如何影响估值')).queryByTitle(/审查/)).toBeNull();
+  });
+
+  it('没有审查状态的清单静默，一枚点都不出', () => {
+    render(<QuestionColumns questions={pages} reviewStates={new Map()} onOpen={vi.fn()} />);
+    expect(screen.queryByTitle('从未审查')).toBeNull();
+    expect(screen.queryByTitle('有未审查改动')).toBeNull();
+    expect(screen.queryByTitle('已审查')).toBeNull();
+  });
+
   it('点卡片带 rel 回调', () => {
     const onOpen = vi.fn();
     render(<QuestionColumns questions={pages} onOpen={onOpen} />);

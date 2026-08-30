@@ -165,7 +165,13 @@ export function WikiPage({ rel, onBack, onOpenPage }: {
             className="w-full h-full resize-none bg-background px-6 py-5 font-mono text-[13px] leading-relaxed text-foreground outline-none"
           />
         ) : (
-          <WikiReadingView rel={rel} content={content} onOpenPage={onOpenPage} />
+          <WikiReadingView
+            rel={rel}
+            content={content}
+            onOpenPage={onOpenPage}
+            // 审查里「撤销一条改动」会改写磁盘文件，新全文直接顶上来，省一次回读
+            onContentChange={next => { setContent(next); setDraft(next); }}
+          />
         )}
       </div>
     </div>

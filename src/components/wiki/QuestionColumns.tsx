@@ -5,20 +5,23 @@
  * 这里只是同一批问题的三种归堆，拖动会让人误以为能改状态。
  * 卡片标题完整折行不截断——问题本身就是一句话，截断了等于没写。
  *
- * 卡片底部左边是编辑者头像组（批 2d），右边是时间；审查三态点的槽位留给批 4。
- * 没有归属记录的页面左边什么都不出。
+ * 卡片底部左边是编辑者头像组（批 2d），右边是创建时间，时间左侧一枚审查三态点（批 4b）。
+ * 没有归属记录 / 审查状态还没算出来的页面，对应那一处什么都不出。
  */
 
 import { groupQuestionsByStatus, formatMonthDay } from '@/services/wiki/pageView';
 import type { PageEditors, WikiAttribution } from '@/services/wiki/pageAttribution';
+import type { PageReviewState } from '@/services/wiki/reviewEngine';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { EditorAvatars } from './EditorAvatars';
-import { STATUS_DOT } from './wikiVisuals';
+import { REVIEW_DOT, REVIEW_LABEL, STATUS_DOT } from './wikiVisuals';
 
-export function QuestionCard({ page, editors, onOpen }: {
+export function QuestionCard({ page, editors, reviewState, onOpen }: {
   page: WikiPage;
   /** 这一页被谁编辑过；没有记录就不传 */
   editors?: PageEditors;
+  /** 审查三态；还没算出来就不传，卡片上不出那枚点 */
+  reviewState?: PageReviewState;
   onOpen: (rel: string) => void;
 }) {
   const created = formatMonthDay(page.createdAt);
@@ -31,10 +34,16 @@ export function QuestionCard({ page, editors, onOpen }: {
     >
       <div className="text-[13px] font-semibold leading-snug break-words">{page.title}</div>
       <div className="mt-2 flex items-center gap-2 min-h-[20px]">
-        {/* 左：编辑者头像组；右：创建时间。审查三态点的位置留给批 4 */}
+        {/* 左：编辑者头像组；右：审查三态点 + 创建时间 */}
         <div className="flex-1 min-w-0">
           <EditorAvatars editors={editors} />
         </div>
+        {reviewState && (
+          <span
+            title={REVIEW_LABEL[reviewState]}
+            className={`shrink-0 w-1.5 h-1.5 rounded-full ${REVIEW_DOT[reviewState]}`}
+          />
+        )}
         {created && (
           <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{created}创建</span>
         )}
@@ -43,10 +52,12 @@ export function QuestionCard({ page, editors, onOpen }: {
   );
 }
 
-export function QuestionColumns({ questions, attribution, onOpen }: {
+export function QuestionColumns({ questions, attribution, reviewStates, onOpen }: {
   questions: WikiPage[];
   /** rel → 编辑者；对账没跑完就是空 Map，卡片上不出头像 */
   attribution?: WikiAttribution;
+  /** rel → 审查三态；没算完就是空 Map，卡片上不出三态点 */
+  reviewStates?: Map<string, PageReviewState>;
   onOpen: (rel: string) => void;
 }) {
   const columns = groupQuestionsByStatus(questions);
@@ -69,6 +80,7 @@ export function QuestionColumns({ questions, attribution, onOpen }: {
                   key={page.rel}
                   page={page}
                   editors={attribution?.get(page.rel)}
+                  reviewState={reviewStates?.get(page.rel)}
                   onOpen={onOpen}
                 />
               ))

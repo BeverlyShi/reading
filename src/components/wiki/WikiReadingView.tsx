@@ -1,14 +1,18 @@
 /**
- * WikiReadingView — wiki 页面阅读态的版面（问题导向知识库 · 批 2b）
+ * WikiReadingView — wiki 页面阅读态的版面（问题导向知识库 · 批 2b，审查态批 4b）
  *
  * 版面按页面类型分化：问题页左右两栏（正文 + 元信息），来源/概念/实体三类共用单栏版面，
  * 索引之外的页（log.md / CLAUDE.md / 四目录外）退回纯正文。
  * 四类页面一律先剥 frontmatter 再渲染——页头是给 agent 看的，不该出现在正文里。
  *
+ * 参与审查的三类页（问题/概念/实体）多两件事：顶部一条 bar（从未审查 / 有未审查改动）与
+ * 元信息区的三态行；有未审查改动时正文不再整体一个 WikiMarkdown，改成逐块渲染、在每条改动
+ * 的锚点插一枚批注块（见 ReviewAnnotation / usePageReview）。来源页与索引外的页不出任何审查元素。
+ *
  * 编辑态不归这里管（WikiPage 仍是整文件 textarea，含页头）。
  */
 
-import { useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import {
@@ -21,38 +25,84 @@ import {
   type WikiNameIndex,
 } from '@/services/wiki/pageView';
 import type { PageEditors } from '@/services/wiki/pageAttribution';
-import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
+import type { ReviewChange } from '@/services/wiki/reviewDiff';
+import { splitBlocks } from '@/services/wiki/reviewBlocks';
+import type { WikiIndex, WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { EditorAvatars, editorsLabel } from './EditorAvatars';
 import { RelationGraph } from './RelationGraph';
+import { ReviewAnnotation, ReviewDirtyBar, ReviewNeverBar, ReviewStateLine } from './ReviewAnnotation';
+import { usePageReview } from './usePageReview';
 import { WikiMarkdown } from './WikiMarkdown';
 import { STATUS_DOT, TYPE_META } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage }: {
+export function WikiReadingView({ rel, content, onOpenPage, onContentChange }: {
   rel: string;
   /** 磁盘原文（含页头），渲染前在这里剥 */
   content: string;
   onOpenPage: (rel: string) => void;
+  /** 撤销一条改动会改写磁盘文件，新全文由它交回给外层（阅读态自己不持有正文） */
+  onContentChange?: (next: string) => void;
 }) {
   const { index, attribution } = useWikiIndex();
   const names = useMemo(() => buildNameIndex(index), [index]);
   const body = useMemo(() => splitFrontmatter(content).body, [content]);
   const page = index.byRel.get(rel) ?? null;
+  const review = usePageReview(rel, content, page?.type, onContentChange);
+  // 打开有未审查改动的页面时批注默认展开；换页重新展开
+  const [annotationsOpen, setAnnotationsOpen] = useState(true);
+  useEffect(() => { setAnnotationsOpen(true); }, [rel]);
+
+  const annotated = review.state === 'dirty' && annotationsOpen;
+  const bodyNode = (
+    <ReviewBody
+      content={content}
+      body={body}
+      names={names}
+      fromType={page?.type}
+      rel={rel}
+      changes={annotated ? review.changes : []}
+      busy={review.busy}
+      onAccept={review.accept}
+      onRevert={review.revert}
+      onOpenPage={onOpenPage}
+    />
+  );
+  const reviewBar = review.state === 'never'
+    ? <ReviewNeverBar busy={review.busy} onMarkSeen={review.markSeen} />
+    : review.state === 'dirty'
+      ? <ReviewDirtyBar count={review.changes.length} open={annotationsOpen} onToggle={() => setAnnotationsOpen(v => !v)} />
+      : null;
+  const reviewLine = review.state
+    ? <ReviewStateLine state={review.state} remaining={review.changes.length} />
+    : null;
 
   if (page?.type === 'question') {
     return (
       <QuestionLayout
         page={page}
-        body={body}
+        body={bodyNode}
         index={index}
         names={names}
         editors={attribution?.get(rel)}
+        reviewBar={reviewBar}
+        reviewLine={reviewLine}
         onOpenPage={onOpenPage}
       />
     );
   }
   if (page) {
-    return <MaterialLayout page={page} body={body} index={index} names={names} onOpenPage={onOpenPage} />;
+    return (
+      <MaterialLayout
+        page={page}
+        body={bodyNode}
+        index={index}
+        names={names}
+        reviewBar={reviewBar}
+        reviewLine={reviewLine}
+        onOpenPage={onOpenPage}
+      />
+    );
   }
   return (
     <div className="h-full overflow-y-auto px-6 py-5">
@@ -63,15 +113,77 @@ export function WikiReadingView({ rel, content, onOpenPage }: {
   );
 }
 
+/**
+ * 正文：没有待审查条目时就是原来那一整块 WikiMarkdown；有条目时按 reviewBlocks 的切法逐块渲染，
+ * 在每条改动的 anchorIndex 前插一枚批注块。页头那一块不渲染（frontmatter 永远不进正文），
+ * 但它的改动作为「页面元信息已更新」贴在最顶上。
+ */
+function ReviewBody({ content, body, names, fromType, rel, changes, busy, onAccept, onRevert, onOpenPage }: {
+  content: string;
+  body: string;
+  names: WikiNameIndex;
+  fromType?: WikiPageType;
+  rel: string;
+  changes: ReviewChange[];
+  busy: boolean;
+  onAccept: (changeId: string) => void;
+  onRevert: (changeId: string) => void;
+  onOpenPage: (rel: string) => void;
+}) {
+  const annotated = changes.length > 0;
+  const blocks = useMemo(() => (annotated ? splitBlocks(content).blocks : []), [annotated, content]);
+
+  if (!annotated) {
+    return <WikiMarkdown body={body} names={names} fromType={fromType} rel={rel} onOpenPage={onOpenPage} />;
+  }
+
+  const byAnchor = new Map<number, ReviewChange[]>();
+  const frontmatterChanges: ReviewChange[] = [];
+  for (const change of changes) {
+    if (change.isFrontmatter) { frontmatterChanges.push(change); continue; }
+    const at = Math.min(Math.max(change.anchorIndex, 0), blocks.length);
+    byAnchor.set(at, [...(byAnchor.get(at) ?? []), change]);
+  }
+
+  const annotation = (change: ReviewChange) => (
+    <ReviewAnnotation
+      key={change.id}
+      change={change}
+      busy={busy}
+      onAccept={() => onAccept(change.id)}
+      onRevert={() => onRevert(change.id)}
+    />
+  );
+
+  return (
+    <div>
+      {frontmatterChanges.map(annotation)}
+      {blocks.map((block, i) => (
+        <Fragment key={i}>
+          {(byAnchor.get(i) ?? []).map(annotation)}
+          {block.kind !== 'frontmatter' && (
+            <WikiMarkdown body={block.text} names={names} fromType={fromType} rel={rel} onOpenPage={onOpenPage} />
+          )}
+        </Fragment>
+      ))}
+      {/* 锚在文末之后的（末尾被删掉的那些段）挂在最后 */}
+      {(byAnchor.get(blocks.length) ?? []).map(annotation)}
+    </div>
+  );
+}
+
 // ── 问题页：左正文 + 右元信息 ──────────────────────────────────────────────
 
-function QuestionLayout({ page, body, index, names, editors, onOpenPage }: {
+function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage }: {
   page: WikiPage;
-  body: string;
+  body: ReactNode;
   index: WikiIndex;
   names: WikiNameIndex;
   /** 这一页被谁编辑过；没有记录就不出那一行 */
   editors?: PageEditors;
+  /** 审查态的顶部条与三态行；不参与审查的页面传 null */
+  reviewBar: ReactNode;
+  reviewLine: ReactNode;
   onOpenPage: (rel: string) => void;
 }) {
   const conflicts = useMemo(() => conflictPages(page, index, names), [page, index, names]);
@@ -85,8 +197,9 @@ function QuestionLayout({ page, body, index, names, editors, onOpenPage }: {
         {/* 窄窗口（<1024px）右栏落到正文下方 */}
         <div className="mt-5 flex flex-col lg:flex-row gap-8">
           <div className="flex-1 min-w-0">
+            {reviewBar}
             {conflicts.length > 0 && <ConflictBanner pages={conflicts} onOpenPage={onOpenPage} />}
-            <WikiMarkdown body={body} names={names} fromType={page.type} rel={page.rel} onOpenPage={onOpenPage} />
+            {body}
           </div>
           <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
             <RelationGraph page={page} index={index} onOpenPage={onOpenPage} />
@@ -94,7 +207,8 @@ function QuestionLayout({ page, body, index, names, editors, onOpenPage }: {
               <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
               <span className="text-[12px] text-muted-foreground">{page.status}</span>
             </div>
-            {/* 审查三态行留槽（批 4）：数据没到之前不出那一行 */}
+            {/* 审查三态行：审查行没读到之前不出那一行 */}
+            {reviewLine}
             {editorsText && (
               <div className="flex items-center gap-2">
                 <EditorAvatars editors={editors} />
@@ -203,11 +317,14 @@ function ConflictBanner({ pages, onOpenPage }: {
 
 // ── 来源 / 概念 / 实体：共用单栏版面 ───────────────────────────────────────
 
-function MaterialLayout({ page, body, index, names, onOpenPage }: {
+function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpenPage }: {
   page: WikiPage;
-  body: string;
+  body: ReactNode;
   index: WikiIndex;
   names: WikiNameIndex;
+  /** 审查态的顶部条与三态行；来源页传 null，整块不出 */
+  reviewBar: ReactNode;
+  reviewLine: ReactNode;
   onOpenPage: (rel: string) => void;
 }) {
   const type = TYPE_META[page.type];
@@ -224,8 +341,10 @@ function MaterialLayout({ page, body, index, names, onOpenPage }: {
         {page.type === 'source' && page.bookId && (
           <div className="mt-1 text-[12px] text-muted-foreground">对应书籍已关联</div>
         )}
+        {reviewLine && <div className="mt-2">{reviewLine}</div>}
         <div className="mt-5">
-          <WikiMarkdown body={body} names={names} fromType={page.type} rel={page.rel} onOpenPage={onOpenPage} />
+          {reviewBar}
+          {body}
         </div>
         {/* 单栏版面没有右栏，关系图落在正文之后（问题页在右栏，同一个组件） */}
         <div className="mt-6">
