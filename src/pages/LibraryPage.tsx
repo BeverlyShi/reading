@@ -4,7 +4,7 @@
  * 两级：一级是主题文件夹网格（「未整理」固定占一格），二级是主题内的书目网格。
  * 一级头部管导入与新建主题（旧侧栏的两个图标搬到这里），主题卡的 ⋯ 菜单管重命名/删除；
  * 二级有面包屑与排序（添加时间 / 标题），书卡的动作见 BookCard。
- * 数据全部走既有通道（bookStore + bookService），wiki 那侧只读来源页索引（sourceIndex）。
+ * 数据全部走既有通道（bookStore + bookService），wiki 那侧只读全库索引的 bookIdToSource。
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -16,9 +16,9 @@ import { InputDialog } from '@/components/InputDialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiStore } from '@/stores/wikiStore';
+import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { createTopic, deleteTopic, getAllTopics, moveBookToTopic, renameTopic } from '@/services/bookService';
-import { buildSourceIndex } from '@/services/wiki/sourceIndex';
 import { cn } from '@/lib/utils';
 import type { Book, Topic } from '@/types/book';
 
@@ -52,16 +52,14 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
   const loadBooks = useBookStore(s => s.loadBooks);
   const removeBook = useBookStore(s => s.removeBook);
   const patchBook = useBookStore(s => s.patchBook);
-  const wikiRoot = useWikiStore(s => s.root);
-  const wikiTree = useWikiStore(s => s.tree);
   const loadWikiRoot = useWikiStore(s => s.loadRoot);
+  // 书 → 来源页：全库索引里的 bookIdToSource，wiki 根变化 / 窗口聚焦时跟着重建
+  const { index: wikiIndex } = useWikiIndex();
   const [topics, setTopics] = useState<Topic[]>([]);
   const [sortBy, setSortBy] = useState<SortOption>('created');
   const [sortOpen, setSortOpen] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [nameEdit, setNameEdit] = useState<NameEdit | null>(null);
-  // 书 → 来源页：进书库时惰性建一次，wiki 树重列后跟着重建
-  const [sourceIndex, setSourceIndex] = useState<Map<string, string>>(new Map());
 
   useEffect(() => { void loadBooks(); }, [loadBooks]);
   useEffect(() => { void loadWikiRoot(); }, [loadWikiRoot]);
@@ -75,15 +73,6 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
   const refreshTopics = useCallback(() => { getAllTopics().then(setTopics).catch(() => {}); }, []);
   // 主题随书变化刷新（导入后 AI 聚类可能长出新主题）
   useEffect(() => { refreshTopics(); }, [books, refreshTopics]);
-
-  useEffect(() => {
-    if (!wikiRoot) { setSourceIndex(new Map()); return; }
-    let alive = true;
-    buildSourceIndex(wikiRoot, wikiTree)
-      .then(index => { if (alive) setSourceIndex(index); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [wikiRoot, wikiTree]);
 
   // ── 主题管理 ────────────────────────────────────────────────────────────
   // 主题名走 InputDialog 要（WKWebView 不支持 window.prompt）；失败时弹窗留着可重试
@@ -269,7 +258,7 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
                 key={book.id}
                 book={book}
                 topics={topics}
-                sourceRel={sourceIndex.get(book.id) ?? null}
+                sourceRel={wikiIndex.bookIdToSource.get(book.id) ?? null}
                 onRead={onOpenBook}
                 onOpenSummary={onOpenWikiPage}
                 onMoveToTopic={(id, target) => void handleMoveToTopic(id, target)}

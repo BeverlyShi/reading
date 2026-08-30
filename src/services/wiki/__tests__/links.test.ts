@@ -1,0 +1,58 @@
+import { describe, it, expect } from 'vitest';
+import { extractLinks, normalizeLinkTarget, stripCode } from '../links';
+
+describe('normalizeLinkTarget', () => {
+  it('去目录、去扩展名、去锚点与显示文字', () => {
+    expect(normalizeLinkTarget('[[注意力机制]]')).toBe('注意力机制');
+    expect(normalizeLinkTarget('../sources/深度学习.md')).toBe('深度学习');
+    expect(normalizeLinkTarget('概念.md#定义')).toBe('概念');
+    expect(normalizeLinkTarget('页面|显示名')).toBe('页面');
+    expect(normalizeLinkTarget('sources/a%20b.md')).toBe('a b');
+  });
+});
+
+describe('extractLinks', () => {
+  it('两种写法都认，按出现顺序', () => {
+    const links = extractLinks('先看 [[问题一]]，再看 [来源](../sources/某本书.md)。');
+    expect(links).toEqual(['问题一', '某本书']);
+  });
+
+  it('重复链接去重', () => {
+    expect(extractLinks('[[A]] [[A]] [x](./A.md)')).toEqual(['A']);
+  });
+
+  it('围栏代码块里的不算', () => {
+    const body = [
+      '正文 [[真链接]]',
+      '```md',
+      '[[假链接]]',
+      '[也是假的](../sources/x.md)',
+      '```',
+      '尾巴',
+    ].join('\n');
+    expect(extractLinks(body)).toEqual(['真链接']);
+  });
+
+  it('未闭合的围栏一路吃到文末', () => {
+    expect(extractLinks('[[真]]\n```\n[[假]]\n还是假的 [[假二]]')).toEqual(['真']);
+  });
+
+  it('行内反引号里的不算', () => {
+    expect(extractLinks('写法是 `[[文件名]]`，例子见 [[真实页]]')).toEqual(['真实页']);
+  });
+
+  it('外链、绝对路径、非 .md 链接都跳过', () => {
+    const body = '[站外](https://example.com/a.md) [绝对](/etc/x.md) [图](./a.png) [锚](#节)';
+    expect(extractLinks(body)).toEqual([]);
+  });
+
+  it('没有链接时是空数组', () => {
+    expect(extractLinks('干干净净的一段话')).toEqual([]);
+  });
+});
+
+describe('stripCode', () => {
+  it('保留非代码行的原文', () => {
+    expect(stripCode('a\n```\nb\n```\nc')).toBe('a\n\n\n\nc');
+  });
+});

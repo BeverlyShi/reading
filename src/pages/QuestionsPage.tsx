@@ -10,9 +10,10 @@ import { toast } from 'sonner';
 import { MessageCircleQuestion, Plus } from 'lucide-react';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { useWikiStore } from '@/stores/wikiStore';
+import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { createFile, seedWiki } from '@/services/wiki/wikiService';
 import { InputDialog } from '@/components/InputDialog';
-import { WikiRootPrompt, filesUnder, pageTitle, useWikiTree } from '@/components/wiki/WikiTabShared';
+import { WikiRootPrompt, useWikiTree } from '@/components/wiki/WikiTabShared';
 
 const QUESTIONS_DIR = 'questions';
 
@@ -38,9 +39,11 @@ relations:
 }
 
 export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => void }) {
-  const { root, tree } = useWikiTree();
+  const { root } = useWikiTree();
   const refreshTree = useWikiStore(s => s.refreshTree);
-  const questions = filesUnder(tree, QUESTIONS_DIR);
+  // 清单吃全库索引的问题组（页头与链接后面几屏都要用，读一遍到底）
+  const { index, refresh: refreshIndex } = useWikiIndex();
+  const questions = index.byType.question;
   const [creating, setCreating] = useState(false);
 
   // 新建 = 在 questions/ 下落一个带 frontmatter 的空页，随即进编辑页写正文。
@@ -57,13 +60,14 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
       await seedWiki(root);
       await createFile(root, rel, questionTemplate());
       await refreshTree();
+      await refreshIndex();
       onOpenPage(rel);
       return true;
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '新建问题失败，请重试');
       return false;
     }
-  }, [root, refreshTree, onOpenPage]);
+  }, [root, refreshTree, refreshIndex, onOpenPage]);
 
   // 全局 Agent 环境：没有锚点书、没有画布镜头，与旧书架页同一档（提炼类动作整体不出）
   useEffect(() => {
@@ -99,16 +103,16 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
           </div>
         ) : (
           <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))' }}>
-            {questions.map(entry => (
+            {questions.map(page => (
               <div
-                key={entry.relPath}
-                onClick={() => onOpenPage(entry.relPath)}
-                title={entry.relPath}
+                key={page.rel}
+                onClick={() => onOpenPage(page.rel)}
+                title={page.rel}
                 className="group cursor-pointer flex items-start gap-3 rounded-xl border border-border bg-card px-4 py-3.5 hover:border-primary/30 hover:bg-muted/40 transition-colors"
               >
                 <MessageCircleQuestion className="h-4 w-4 mt-0.5 shrink-0 text-muted-foreground/70 group-hover:text-primary" />
                 <span className="min-w-0 text-[13px] font-semibold leading-snug line-clamp-2">
-                  {pageTitle(entry)}
+                  {page.title}
                 </span>
               </div>
             ))}
