@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import './App.css';
 import { CanvasWorkspacePage } from './pages/CanvasWorkspacePage';
+import { FullScreenReaderPage } from './pages/FullScreenReaderPage';
 import { WikiPage } from './pages/WikiPage';
 import { useNavigationStack } from './hooks/useNavigationStack';
 import { useBookStore } from './stores/bookStore';
 import { useWikiStore } from './stores/wikiStore';
-import { ensureBookProject, promoteTopicToProject } from './services/projectService';
 import { PanelLeftOpen } from 'lucide-react';
 import { Toaster } from '@/components/ui/sonner';
 import { Button } from '@/components/ui/button';
@@ -29,8 +29,10 @@ type AppView =
   | { page: 'home' }
   // BEV-190 / BEV-212：画布主壳。projectId 在 = 主题镜头（成员书全景）；projectId 缺、仅 bookId =
   // 单书镜头（未分类书也进工作台，阅读当主角 + 单书画布）。进出走导航栈，返回回「来时那一屏」（评审决策 B）
-  // 阅读栏改版：独立整屏阅读路由已退役——书一律在画布工作台里以阅读栏形态打开。
+  // 批0a 起点书走整屏阅读，本屏只由「点主题」进入；画布内的阅读栏本身保持原样。
   | { page: 'canvasWorkspace'; projectId?: string; bookId?: string; readerSeq?: number }
+  // 知识库改造 · 批0a：整屏阅读。点书不再寄生在画布的阅读栏里，阅读自己就是一屏。
+  | { page: 'reader'; bookId: string }
   // wiki 区域 · 批1：自选磁盘目录里的一页 markdown（rel = 相对 wiki 根的路径）。
   // 同样走导航栈：从哪进来返回哪去。
   | { page: 'wiki'; rel: string };
@@ -56,8 +58,6 @@ function App() {
   // 栈底恒为空白主舞台；canvasWorkspace 全程走栈，返回都回「来时那一屏」（评审决策 B）。
   const nav = useNavigationStack<AppView>({ page: 'home' });
   const view = nav.current;
-  // 点书序号（见 openBookFromSidebar）：只用来把「又点了一次同一本书」变成一次真实的 view 变化
-  const readerSeqRef = useRef(0);
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
   // 导入面板：侧栏「＋」与空白态「导入内容」共用同一个实例
   const [importOpen, setImportOpen] = useState(false);
@@ -103,44 +103,28 @@ function App() {
   // 收到调用即执行对应工具并把结果回传 Rust，由它写回薄桥的 HTTP 应答。
   useEffect(() => { initMcpBridgeListener(); }, []);
 
-  // 书架打开一本书的那条路（ensure project → 画布工作台 + 阅读面板已打开）复用给
-  // 助手浮层里的「对话内导入」书卡片：面板挂在导航栈外面，只能由这里回调注入。
-  const openBookFromChat = useCallback(async (bookId: string) => {
-    const title = useBookStore.getState().books.find(b => b.id === bookId)?.title ?? '';
-    const projectId = await ensureBookProject(bookId, title);
-    nav.push({ page: 'canvasWorkspace', projectId, bookId });
+  // 助手浮层里的「对话内导入」书卡片开书：面板挂在导航栈外面，只能由这里回调注入。
+  const openBookFromChat = useCallback((bookId: string) => {
+    nav.push({ page: 'reader', bookId });
   }, [nav]);
 
   useEffect(
-    () => useAgentShellStore.getState().registerBookOpen(id => { void openBookFromChat(id); }),
+    () => useAgentShellStore.getState().registerBookOpen(openBookFromChat),
     [openBookFromChat],
   );
 
-  // 侧栏点书 → 该书所属主题的画布 + 这本书的阅读栏（阅读栏改版：整屏阅读路由退役）。
-  // 书有主题 → 复用主题项目（与「点主题」落到同一个项目，不会另开一份）；未整理的散书 → 单书项目。
+  // 侧栏点书 → 整屏阅读（知识库改造 · 批0a：阅读不再寄生在画布的阅读栏里，也就不用为开书 ensure 项目）。
   // transcript 未转写完成时无正文可读，沿用旧内容库的提示，不进空阅读器。
-  // 已经停在画布工作台时换书 = 横跳（replace，不入栈），返回仍回来时那一屏。
-  const openBookFromSidebar = useCallback(async (bookId: string) => {
+  // 已经停在阅读屏时换书 = 横跳（replace，不入栈），返回仍回来时那一屏。
+  const openBookFromSidebar = useCallback((bookId: string) => {
     const book = useBookStore.getState().books.find(b => b.id === bookId);
     if (!book) return;
     if (book.format === 'transcript' && !book.transcriptReady) {
       toast('转写完成后即可阅读');
       return;
     }
-    try {
-      const projectId = book.topicId
-        ? (await promoteTopicToProject(book.topicId)).id
-        : await ensureBookProject(bookId, book.title);
-      // readerSeq：同一本书被再点一次（上次顺手把阅读栏关了）也得能重新召回——
-      // 参数一模一样的 replace 不会让画布壳感知到任何变化，故每次点书都递增一个序号。
-      readerSeqRef.current += 1;
-      const next = {
-        page: 'canvasWorkspace' as const, projectId, bookId, readerSeq: readerSeqRef.current,
-      };
-      if (view.page === 'canvasWorkspace') nav.replace(next); else nav.push(next);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : '打开失败，请重试');
-    }
+    const next = { page: 'reader', bookId } as const;
+    if (view.page === 'reader') nav.replace(next); else nav.push(next);
   }, [nav, view.page]);
 
   // 侧栏点主题 → 主题画布；同理，画布之间横跳用 replace（不入栈）
@@ -171,7 +155,7 @@ function App() {
             collapsed={sidebarCollapsed}
             onCollapse={() => collapseSidebar(true)}
             activeProjectId={view.page === 'canvasWorkspace' ? view.projectId : undefined}
-            activeBookId={view.page === 'canvasWorkspace' ? view.bookId : undefined}
+            activeBookId={view.page === 'reader' ? view.bookId : view.page === 'canvasWorkspace' ? view.bookId : undefined}
             onImport={() => setImportOpen(true)}
             onOpenSettings={() => setApiSettingsOpen(true)}
             // 主题 → 主题画布（项目已由侧栏 ensure）。返回弹栈回来时那一屏（评审决策 B）
@@ -210,6 +194,10 @@ function App() {
                 sidebarCollapsed={sidebarCollapsed}
                 onBack={nav.back}
               />
+            )}
+            {/* 知识库改造 · 批0a：整屏阅读。key 跟随 bookId，换书整页重挂 */}
+            {view.page === 'reader' && (
+              <FullScreenReaderPage key={view.bookId} bookId={view.bookId} onBack={nav.back} />
             )}
             {/* wiki 区域 · 批1：一页 markdown 的阅读/编辑。key 跟随 rel，换文件整页重挂 */}
             {view.page === 'wiki' && (
