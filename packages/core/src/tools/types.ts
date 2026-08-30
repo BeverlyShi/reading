@@ -6,13 +6,6 @@
  * 结构化类型让 productionMcpToolDeps 原样满足本接口，无需任何适配代码。
  */
 
-import type { OutlineOp, OutlineSnapshot } from '../outline/types.js';
-import type {
-  PresentationApplyResult,
-  PresentationInspection,
-  PresentOutlineRequest,
-} from '../presentation/types.js';
-
 /** 参数不合法 / 前提不满足：回执走 ok:false，由 Claude 自己改参数重试，不是运行时故障 */
 export class McpToolError extends Error {
   constructor(message: string) {
@@ -118,16 +111,7 @@ export interface McpSearchInput {
 }
 
 /**
- * 一个主题的整份大纲（commands/outline.readOutlineTree 的返回，结构化兼容）。
- * 这里只声明 read_outline 用得上的形状，不从 commands 里 import——工具层不该认识命令层。
- */
-export interface McpOutlineTree {
-  snapshot: OutlineSnapshot;
-  latestVersion: { seq: number; note: string; author: string; createdAt: number } | null;
-}
-
-/**
- * 六件只读工具的执行依赖。app 内的生产接线见 mcpBridgeService.productionMcpToolDeps，
+ * 四件只读工具的执行依赖。app 内的生产接线见 mcpBridgeService.productionMcpToolDeps，
  * 无头侧见 core/node/deps.ts 的 createNodeToolDeps，单测一律自己传桩。
  */
 export interface McpToolDeps {
@@ -146,29 +130,6 @@ export interface McpToolDeps {
   loadCardDocs: (scope: McpCanvasScope) => Promise<McpCardDoc[]>;
   /** 按来源 URL 查已在架的书（import_article 先查重，命中就不再导一遍） */
   findBookBySourceUrl: (url: string) => Promise<McpBook | null>;
-  /** 某个主题的整份大纲（read_outline 的取数口）；主题还没有大纲时给一份空快照 */
-  readOutline: (topicId: string) => Promise<McpOutlineTree>;
-  /** 从持久化数据重建 Catalog 与受管理画布状态；只读且不得创建项目。 */
-  inspectCanvasPresentation: (topicId: string) => Promise<PresentationInspection>;
-}
-
-/**
- * 大纲写入的执行依赖：**只有 app 侧接线**。写一律发生在渲染进程（无头侧把 revise_outline
- * 转发过去，见 packages/mcp/appBridge），所以它不进 McpToolDeps，与 import_article 的
- * importToBookshelf 同一档待遇。
- */
-export interface McpOutlineWriteDeps {
-  /** 应用一批原语并记一个版本（app 侧接 commands/outline.writeOutlineRevision，author='agent'） */
-  writeOutline: (
-    topicId: string,
-    ops: OutlineOp[],
-    note: string,
-  ) => Promise<{ seq: number; snapshot: OutlineSnapshot }>;
-}
-
-/** 画布呈现写入只在 app 渲染进程执行，无头 MCP 只负责转发。 */
-export interface McpPresentationWriteDeps {
-  applyOutlinePresentation: (request: PresentOutlineRequest) => Promise<PresentationApplyResult>;
 }
 
 export interface McpToolReply {

@@ -299,8 +299,6 @@ function describe(event: AgentRuntimeEvent): string | null {
       return `[研究环] 强制收口（换收口工具集）${event.reason ? ` · reason=${event.reason}` : ''}`;
     case 'books_imported':
       return `[导入] ${event.books.length} 条落地 · ${event.books.map(b => b.title).join('、')}`;
-    case 'outline_changed':
-      return `[大纲] ${event.change.status} · ${event.change.items.length} 项 · plan=${event.change.planId}`;
     case 'research_answer_pending':
       return `[研究环] submit_answer 已受理 · coverage=${event.coverage}`;
     case 'research_turn_violation':

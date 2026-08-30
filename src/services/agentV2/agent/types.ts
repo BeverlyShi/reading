@@ -18,17 +18,12 @@ export interface AgentEvidence {
   sourceFacts: Record<string, unknown>;
 }
 
-import type { ImportedBookCard, OutlineChangeCard } from '../protocol';
+import type { ImportedBookCard } from '../protocol';
 
 /** 单次工具执行的结果：回灌给模型的 tool 消息内容 + 本次新登记的证据 */
 export interface ToolExecOutcome {
   toolMessageContent: string;
   evidence: AgentEvidence[];
-  /**
-   * submit_canvas_change_plan 专有：本次变更的结果卡载荷（其余工具恒缺省）。
-   * 整批驳回不带——那一档没有可展示、可操作的变更，由模型在对话里自己解释。
-   */
-  outlineChange?: OutlineChangeCard;
   /** import_to_bookshelf 专有：本次落地的书，供对话内渲染书卡片（其余工具恒缺省） */
   importedBooks?: ImportedBookCard[];
   /**

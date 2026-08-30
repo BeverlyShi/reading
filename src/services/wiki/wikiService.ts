@@ -13,15 +13,14 @@ export interface WikiEntry {
   relPath: string;
   name: string;
   isDir: boolean;
+  /** 文件修改时间（毫秒）；目录与取不到时间戳的文件为空 */
+  mtimeMs?: number | null;
 }
 
 const ROOT_KEY = 'wiki_root';
 
-/** 骨架里的四个固定页：排序时按这个顺序置顶（overview 是入口，CLAUDE.md 是规范层垫底） */
-export const WIKI_PINNED_FILES = ['overview.md', 'index.md', 'log.md', 'CLAUDE.md'];
-
-/** 播种出来的四个分类目录：侧栏在它们行尾给「新建页面」入口 */
-export const WIKI_SECTION_DIRS = ['concepts', 'entities', 'sources', 'analyses'];
+/** 骨架里的两个固定页：排序时按这个顺序置顶（CLAUDE.md 是规范层，垫底） */
+export const WIKI_PINNED_FILES = ['log.md', 'CLAUDE.md'];
 
 // ── 纯函数（可单测）────────────────────────────────────────────────────────
 
@@ -77,6 +76,16 @@ export async function setWikiRoot(path: string): Promise<void> {
   );
 }
 
+/**
+ * 幂等播种骨架：缺的目录与固定页补上，已存在的一概不动。
+ * 选目录时播一次，新建页面前也补播一次——老 wiki 根缺 questions/ 时能自愈。
+ */
+export async function seedWiki(root: string): Promise<void> {
+  if (!isTauri()) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('wiki_seed', { root });
+}
+
 /** 弹目录选择器 → 记住根 → 幂等播种骨架。用户取消返回 null。 */
 export async function pickWikiRoot(): Promise<string | null> {
   if (!isTauri()) throw new Error('wiki 仅桌面版支持');
@@ -86,8 +95,7 @@ export async function pickWikiRoot(): Promise<string | null> {
   const root = Array.isArray(picked) ? picked[0] : picked;
   if (!root) return null;
   await setWikiRoot(root);
-  const { invoke } = await import('@tauri-apps/api/core');
-  await invoke('wiki_seed', { root });
+  await seedWiki(root);
   return root;
 }
 
@@ -110,6 +118,17 @@ export async function writeFile(root: string, rel: string, content: string): Pro
   if (!validateWikiRel(rel)) throw new Error('wiki 路径非法');
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('wiki_write_file', { root, rel, content });
+}
+
+/**
+ * 正文里的本地图片：Rust 读盘 → base64 → data URL。
+ * 不走 asset 协议——它的白名单是编译期静态的，覆不住用户运行时自选的 wiki 根（见 wiki.rs 文件头）。
+ * 格式白名单与 10MB 上限在 Rust 侧，这里只做薄封装。
+ */
+export async function readImage(root: string, rel: string): Promise<string> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  const img = await invoke<{ mime: string; data: string }>('wiki_read_image', { root, rel });
+  return `data:${img.mime};base64,${img.data}`;
 }
 
 export async function createFile(root: string, rel: string, content: string): Promise<void> {

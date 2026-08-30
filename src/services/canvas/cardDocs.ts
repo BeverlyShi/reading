@@ -84,7 +84,7 @@ export async function createCardDoc(
 }
 
 /**
- * 按原样重新落一张卡（撤销删除专用，见 canvas/batchDelete）：id、正文、坐标、时间戳一个不变。
+ * 按原样重新落一张卡（撤销删除专用）：id、正文、坐标、时间戳一个不变。
  * 与 createCardDoc 共用同一条 INSERT——撤销恢复出来的卡必须和原来那张一模一样，不能是「新建了一张像它的卡」。
  */
 export async function restoreCardDoc(card: CardDoc): Promise<void> {
@@ -142,7 +142,7 @@ export async function updateCardDocCollapsed(
   await execWithRetry(db, sql, params);
 }
 
-/** 硬删一张卡（删除入口不弹二次确认，撤销靠 canvas/batchDelete 的快照）。 */
+/** 硬删一张卡（删除入口不弹二次确认，撤销靠调用方留的快照走 restoreCardDoc）。 */
 export async function deleteCardDoc(id: string): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();

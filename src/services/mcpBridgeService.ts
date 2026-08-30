@@ -9,14 +9,18 @@
  * 见 packages/mcp）；本文件只剩三件事：生产取数依赖（Tauri 链路）、写工具 import_article
  * 的实现、以及回执回传给 Rust。
  *
+ * 知识库改造 · 批0b：大纲与画布呈现整体退役，read_outline / revise_outline /
+ * present_outline / inspect_canvas_presentation 与四件画布资产工具整条线已删（含 core
+ * 那份工具定义与无头侧的接线）。
+ *
  * 两条纪律不变：
  *  1. **取数一律复用既有链路**（find_books 的 matchBooks、search_book 的 searchBooks、
  *     画布卡片的 listCardDocs），不为 MCP 另写一套查询——两套查询迟早漂移；
  *  2. **出参是给 Claude 看的纯数据**：字段名语义化、单条正文截断、条数有上限，
  *     不返回 app 内部对象（CardDoc / NormalizedSearchResult 那些字段它读不懂也用不上）。
  *
- * 只读工具不改书库、不改画布（inspect 也不会替用户建项目）；写工具复用 app 内既有
- * 的导入、大纲修订与画布原子应用链路，本文件只做分发与依赖接线。
+ * 只读工具不改书库；唯一的写工具 import_article 复用 app 内既有的导入链路，
+ * 本文件只做分发与依赖接线。
  */
 
 import { invoke } from '@tauri-apps/api/core';
@@ -26,20 +30,13 @@ import {
   McpToolError,
   asString,
   browseLibrary,
-  inspectCanvasPresentation,
-  presentOutline,
   readExcerpts,
-  readOutline,
   readSourceContext,
   requiredArg,
-  reviseOutline,
   searchLibrary,
-  type McpOutlineWriteDeps,
-  type McpPresentationWriteDeps,
   type McpToolDeps as CoreMcpToolDeps,
   type McpToolReply,
 } from '@reading/core/tools';
-import type { OutlineOp, OutlineSnapshot } from '@reading/core/outline';
 import { isTauri } from './env';
 import type { ChatImportOutcome, ChatImportSource } from './chatImportService';
 
@@ -50,47 +47,14 @@ export type { McpProjectRef, McpToolReply } from '@reading/core/tools';
 export const MCP_TOOLS = CORE_MCP_TOOLS;
 
 /**
- * 一次工具调用的执行依赖：core 的六件只读工具 + app 独有的三件写工具与回执。
+ * 一次工具调用的执行依赖：core 的只读工具 + app 独有的 import_article 与回执。
  * 生产接线见 productionMcpToolDeps，单测一律自己传桩。
  */
-export interface McpToolDeps extends CoreMcpToolDeps, McpOutlineWriteDeps, McpPresentationWriteDeps {
+export interface McpToolDeps extends CoreMcpToolDeps {
   /** 导入书架的编排层（解析 → 归类 → 超时转后台 → 建索引），同 agent 的 import_to_bookshelf */
   importToBookshelf: (sources: ChatImportSource[]) => Promise<ChatImportOutcome[]>;
   /** 把结局回传给 Rust，由它写回 HTTP 应答 */
   reportResult: (reply: McpToolReply) => Promise<void>;
-}
-
-/** 版本号撞车（outline_versions 的 (topic_id, seq) UNIQUE）——两次修订挨太近才会遇上。 */
-function isSeqConflict(e: unknown): boolean {
-  const msg = e instanceof Error ? e.message : String(e);
-  return /UNIQUE constraint failed|constraint failed|\b2067\b/i.test(msg);
-}
-
-/**
- * 落一版大纲修订：**事务外**算好整批语句，再交给 Rust 在单条连接的真事务里一次跑完
- * （app 的 db 是连接池，前端逐条发事务语句会把自己锁死，见 db.executeBatchAtomic）。
- *
- * 读快照与落库之间隔着一小段时间，seq 撞车就重读重算再试一次；再撞就照实报错，
- * 这一版一行都没落库。
- */
-async function writeOutlineAtomically(
-  topicId: string,
-  ops: OutlineOp[],
-  note: string,
-): Promise<{ seq: number; snapshot: OutlineSnapshot }> {
-  const { prepareOutlineRevision } = await import('@reading/core/commands/outline');
-  const { executeBatchAtomic, getDb } = await import('./db');
-  const db = await getDb();
-
-  for (let attempt = 0; ; attempt++) {
-    const prepared = await prepareOutlineRevision(db, topicId, ops, note, 'agent');
-    try {
-      await executeBatchAtomic(prepared.statements);
-      return { seq: prepared.seq, snapshot: prepared.snapshot };
-    } catch (e) {
-      if (attempt > 0 || !isSeqConflict(e)) throw e;
-    }
-  }
 }
 
 /**
@@ -109,24 +73,6 @@ export const productionMcpToolDeps: McpToolDeps = {
     (await import('./agentV2/research/tools/searchBooks')).searchBooks(input),
   loadCardDocs: async scope => (await import('./canvas/cardDocs')).listCardDocs(scope),
   findBookBySourceUrl: async url => (await import('./bookService')).findBookBySourceUrl(url),
-  // 大纲读写走 core 的命令层（校验与落库只有那一份实现）；这里给的是 app 自己的 db 连接，
-  // 于是 add material 的 chunk_id 出处由命令层现查《书名》· 章节。author 定死 'agent'——
-  // 这条路径只有 MCP 会走，用户手动编辑将来走另一个入口。
-  readOutline: async topicId =>
-    (await import('@reading/core/commands/outline')).readOutlineTree(
-      await (await import('./db')).getDb(),
-      topicId,
-    ),
-  writeOutline: async (topicId, ops, note) => {
-    const revision = await writeOutlineAtomically(topicId, ops, note);
-    // 大纲页正开着这个主题就让它自己重读一遍（没开着的话这声招呼落地无声）
-    (await import('./outline/outlineEvents')).emitOutlineChanged(topicId);
-    return revision;
-  },
-  inspectCanvasPresentation: async topicId =>
-    (await import('./presentation')).inspectCanvasPresentation(topicId),
-  applyOutlinePresentation: async request =>
-    (await import('./presentation')).applyOutlinePresentation(request),
   importToBookshelf: async sources =>
     (await import('./chatImportService')).importToBookshelf(sources),
   reportResult: async reply => {
@@ -139,7 +85,7 @@ export const productionMcpToolDeps: McpToolDeps = {
   },
 };
 
-// ── 导入文章（另一件写入工具 revise_outline 的语义层在 core，这里只接依赖） ──────
+// ── 导入文章（本侧唯一的写入工具） ──────────────────────────────────────────
 
 /**
  * 按 URL 导入一篇文章 / 一期播客进书库。编排全在 chatImportService（解析、AI 归类、8 秒超时
@@ -188,9 +134,7 @@ async function importArticle(args: Record<string, unknown>, deps: McpToolDeps): 
         status: 'imported',
         topic: outcome.topicName ?? null,
         ...(outcome.summary ? { summary: outcome.summary } : {}),
-        note: outcome.topicName
-          ? '导入成功，索引正在后台建立中（刚导入的书要过一会儿才检索得到）。'
-          : 'AI 没能判断主题，这本暂时留在未归类；索引正在后台建立中。',
+        note: '导入成功，这本落在「未整理」——导入不再自动归类，主题由用户自己在书架里定。',
       };
     case 'duplicate':
       return {
@@ -204,7 +148,7 @@ async function importArticle(args: Record<string, unknown>, deps: McpToolDeps): 
       return {
         ...base,
         status: 'transcribing',
-        note: '已导入，正在转写中——转写完成后才会自动归类，现在还没有主题，别编一个。',
+        note: '已导入，正在转写中——转写完成前读不到正文，也没有主题，别编一个。',
       };
     case 'background':
       return {
@@ -236,22 +180,8 @@ export async function executeMcpTool(
     case 'search_library': return searchLibrary(args, deps);
     case 'read_source_context': return readSourceContext(args, deps);
     case 'read_excerpts': return readExcerpts(args, deps);
-    case 'read_outline': return readOutline(args, deps);
-    case 'inspect_canvas_presentation': return inspectCanvasPresentation(args, deps);
-    case 'import_article': return importArticle(args, deps);
     // 写入工具只在这一侧执行：无头 MCP 通过 appBridge 转发。
-    case 'revise_outline': return reviseOutline(args, deps);
-    case 'present_outline': return presentOutline(args, deps);
-    // 四件资产工具（画布资产 V2.1 · 批 4，审核查询是 V2.2 · 批 6）：语义层没进 core——
-    // 预览要动 app 内存里的画布状态、审核面板也在这一侧，整条链路本来就只在这里成立。
-    case 'upsert_canvas_asset_draft':
-      return (await import('./presentation/assetDrafts')).upsertCanvasAssetDraft(args);
-    case 'preview_canvas_asset_draft':
-      return (await import('./presentation/assetDrafts')).previewCanvasAssetDraft(args);
-    case 'publish_canvas_asset':
-      return (await import('./presentation/assetDrafts')).publishCanvasAsset(args);
-    case 'inspect_canvas_asset_review':
-      return (await import('./presentation/assetDrafts')).inspectCanvasAssetReview(args);
+    case 'import_article': return importArticle(args, deps);
     default:
       throw new McpToolError(`未知工具「${tool}」，可用工具：${MCP_TOOLS.join(' / ')}。`);
   }

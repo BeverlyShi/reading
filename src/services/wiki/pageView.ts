@@ -1,0 +1,217 @@
+/**
+ * pageView — 页面视图要的派生计算（问题导向知识库 · 批 2b）
+ *
+ * 索引只管「每页是什么 + 链到谁 + 被谁链」，屏上要的东西（三列归类、矛盾对象、
+ * 相关概念、正文里的可跳转链接）都是从索引现算的。这里全是纯函数，UI 只负责画。
+ *
+ * 链接解析口径与 wikiIndex 建索引时一致：按名字找页，同目录优先，其次按
+ * questions → sources → concepts → entities 取第一个。
+ */
+
+import { QUESTION_STATUSES, type QuestionStatus } from './frontmatter';
+import { normalizeLinkTarget } from './links';
+import { PAGE_TYPE_ORDER, type WikiIndex, type WikiPage, type WikiPageType } from './wikiIndex';
+
+/** 正文预处理后，应用内链接与悬空链接各自的 href 前缀（渲染期靠它认出来） */
+export const WIKI_LINK_SCHEME = 'wiki:';
+export const WIKI_DANGLING_SCHEME = 'wiki-dangling:';
+
+const WIKI_LINK = /\[\[([^[\]]+)\]\]/g;
+const PROTOCOL = /^[A-Za-z][A-Za-z0-9+.-]*:/;
+
+// ── 名字 → 页面 ────────────────────────────────────────────────────────────
+
+export type WikiNameIndex = Map<string, WikiPage[]>;
+
+/** 规范化名字 → 候选页（按类型顺序排好），一次算好给整页的链接复用 */
+export function buildNameIndex(index: WikiIndex): WikiNameIndex {
+  const names: WikiNameIndex = new Map();
+  for (const page of index.byRel.values()) {
+    const key = normalizeLinkTarget(page.title);
+    const bucket = names.get(key);
+    if (bucket) bucket.push(page);
+    else names.set(key, [page]);
+  }
+  for (const bucket of names.values()) {
+    bucket.sort((a, b) => {
+      const ta = PAGE_TYPE_ORDER.indexOf(a.type);
+      const tb = PAGE_TYPE_ORDER.indexOf(b.type);
+      return ta !== tb ? ta - tb : a.rel.localeCompare(b.rel);
+    });
+  }
+  return names;
+}
+
+/** 按名字取页；fromType 给的话同目录优先。找不到返回 null（= 悬空） */
+export function resolveName(names: WikiNameIndex, name: string, fromType?: WikiPageType): WikiPage | null {
+  const bucket = names.get(normalizeLinkTarget(name));
+  if (!bucket || bucket.length === 0) return null;
+  return bucket.find(p => p.type === fromType) ?? bucket[0];
+}
+
+// ── 问题三列 ──────────────────────────────────────────────────────────────
+
+export interface QuestionColumn {
+  status: QuestionStatus;
+  pages: WikiPage[];
+}
+
+/**
+ * 按状态分三列，列顺序固定为未解答 / 部分回答 / 已回答。
+ * status 缺失或非法在解析器里已经归到未解答，这里不再兜。
+ */
+export function groupQuestionsByStatus(pages: WikiPage[]): QuestionColumn[] {
+  return QUESTION_STATUSES.map(status => ({
+    status,
+    pages: pages.filter(p => p.status === status),
+  }));
+}
+
+// ── 单页的关系派生 ─────────────────────────────────────────────────────────
+
+function dedupePages(pages: Array<WikiPage | null>, self: string): WikiPage[] {
+  const out: WikiPage[] = [];
+  const seen = new Set<string>();
+  for (const p of pages) {
+    if (!p || p.rel === self || seen.has(p.rel)) continue;
+    seen.add(p.rel);
+    out.push(p);
+  }
+  return out;
+}
+
+/**
+ * 与本页存在未裁决冲突的页面：本页 conflicts_with 指出去的，
+ * 加上入链里反过来声明与本页冲突的（冲突是双向的，只写一边也要能看见）。
+ */
+export function conflictPages(page: WikiPage, index: WikiIndex, names: WikiNameIndex): WikiPage[] {
+  const out: Array<WikiPage | null> = page.relations.conflictsWith.map(n => resolveName(names, n, page.type));
+  for (const rel of index.backlinks.get(page.rel) ?? []) {
+    const from = index.byRel.get(rel);
+    if (!from) continue;
+    const hits = from.relations.conflictsWith.some(n => resolveName(names, n, from.type)?.rel === page.rel);
+    if (hits) out.push(from);
+  }
+  return dedupePages(out, page.rel).sort((a, b) => a.title.localeCompare(b.title, 'zh'));
+}
+
+/** 相关概念：relations.related + 出链 + 入链里所有概念页的去重集合 */
+export function relatedConceptPages(page: WikiPage, index: WikiIndex, names: WikiNameIndex): WikiPage[] {
+  const candidates: Array<WikiPage | null> = [
+    ...page.relations.related.map(n => resolveName(names, n, page.type)),
+    ...page.outLinks.map(rel => index.byRel.get(rel) ?? null),
+    ...(index.backlinks.get(page.rel) ?? []).map(rel => index.byRel.get(rel) ?? null),
+  ];
+  return dedupePages(candidates.filter(p => p?.type === 'concept'), page.rel)
+    .sort((a, b) => a.title.localeCompare(b.title, 'zh'));
+}
+
+/** merged_from 的每一条：能解析到页面的给页面（做成跳转），解析不到只留名字 */
+export function mergedFromEntries(page: WikiPage, names: WikiNameIndex): Array<{ name: string; page: WikiPage | null }> {
+  return page.mergedFrom.map(name => ({ name, page: resolveName(names, name, page.type) }));
+}
+
+// ── 展示零件 ──────────────────────────────────────────────────────────────
+
+/** `2026-08-30` → `8月30日`；解析不出日期返回 null（那就整条不显示） */
+export function formatMonthDay(value: string | null): string | null {
+  if (!value) return null;
+  const m = /^\s*\d{4}[-/](\d{1,2})[-/](\d{1,2})/.exec(value);
+  if (!m) return null;
+  const month = Number(m[1]);
+  const day = Number(m[2]);
+  if (!month || month > 12 || !day || day > 31) return null;
+  return `${month}月${day}日`;
+}
+
+/** 毫秒时间戳 → `8月30日`；空值或非法时间返回 null（那就退回创建日） */
+export function formatMonthDayFromMs(ms: number | null | undefined): string | null {
+  if (!ms || !Number.isFinite(ms) || ms <= 0) return null;
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+// ── 正文链接 ──────────────────────────────────────────────────────────────
+
+/**
+ * 渲染前把 `[[名]]` 换成带内部 scheme 的 markdown 链接，交给 react-markdown 的
+ * 链接渲染去拦。代码块与行内反引号里的一律不动（那是字面量）。
+ */
+export function preprocessWikiLinks(body: string, names: WikiNameIndex, fromType?: WikiPageType): string {
+  let fence: string | null = null;
+  return body.split(/\r?\n/).map(line => {
+    const m = /^[ \t]*(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (m && m[1][0] === fence[0] && m[1].length >= fence.length) fence = null;
+      return line;
+    }
+    if (m) { fence = m[1]; return line; }
+    // 奇数段是行内代码，原样留着
+    return line.split(/(`+[^`\n]*`+)/).map((seg, i) => (
+      i % 2 === 1 ? seg : seg.replace(WIKI_LINK, (_all, raw: string) => {
+        const pipe = raw.indexOf('|');
+        const label = (pipe === -1 ? raw : raw.slice(pipe + 1)).trim() || raw.trim();
+        const hit = resolveName(names, raw, fromType);
+        const href = hit
+          ? WIKI_LINK_SCHEME + encodeURIComponent(hit.rel)
+          : WIKI_DANGLING_SCHEME + encodeURIComponent(normalizeLinkTarget(raw));
+        return `[${label}](${href})`;
+      })
+    )).join('');
+  }).join('\n');
+}
+
+export type WikiHref =
+  | { kind: 'page'; rel: string }
+  | { kind: 'dangling' }
+  | { kind: 'external' };
+
+/**
+ * 渲染期认链接：内部 scheme 直接还原成 rel，相对路径的 .md 现场解析，
+ * 其余（http(s)、mailto、锚点、绝对路径）当外链维持现状。
+ */
+export function classifyHref(href: string | undefined, names: WikiNameIndex, fromType?: WikiPageType): WikiHref {
+  const raw = (href ?? '').trim();
+  if (!raw) return { kind: 'external' };
+  const decode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
+  if (raw.startsWith(WIKI_LINK_SCHEME)) return { kind: 'page', rel: decode(raw.slice(WIKI_LINK_SCHEME.length)) };
+  if (raw.startsWith(WIKI_DANGLING_SCHEME)) return { kind: 'dangling' };
+  if (raw.startsWith('#') || raw.startsWith('/') || PROTOCOL.test(raw)) return { kind: 'external' };
+  const path = raw.split('#')[0];
+  if (!/\.md$/i.test(path)) return { kind: 'external' };
+  const hit = resolveName(names, path, fromType);
+  return hit ? { kind: 'page', rel: hit.rel } : { kind: 'dangling' };
+}
+
+// ── 正文图片 ──────────────────────────────────────────────────────────────
+
+export type WikiImageSrc =
+  | { kind: 'external' }
+  | { kind: 'local'; rel: string }
+  | { kind: 'invalid' };
+
+/**
+ * 正文图片的 src 归类：带协议的（http(s)、data 等）原样交给 <img>；其余按当前页所在目录
+ * 解析成 wiki 根下的 rel（`/` 开头视为根相对），交给 Rust 读盘转 data URL。
+ * 归一化后仍跑出根外（`../` 过多）的一律判非法，不去试。
+ */
+export function classifyImageSrc(src: string | undefined, pageRel: string): WikiImageSrc {
+  const raw = (src ?? '').trim();
+  if (!raw) return { kind: 'invalid' };
+  if (PROTOCOL.test(raw) || raw.startsWith('//')) return { kind: 'external' };
+
+  const dir = raw.startsWith('/') ? [] : pageRel.split('/').slice(0, -1);
+  const segs = [...dir, ...raw.replace(/^\//, '').split('/')];
+  const out: string[] = [];
+  for (const seg of segs) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') {
+      if (out.length === 0) return { kind: 'invalid' };
+      out.pop();
+      continue;
+    }
+    out.push(seg);
+  }
+  return out.length > 0 ? { kind: 'local', rel: out.join('/') } : { kind: 'invalid' };
+}

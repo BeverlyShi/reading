@@ -13,90 +13,130 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
 use serde::Serialize;
 
 /// 树里的一行：目录或 .md 文件。rel_path 一律用 `/` 分隔，前端拿它当 key 与路由参数。
+/// mtime_ms 是文件的修改时间（毫秒）；目录不给，取不到时间戳的文件也不给。
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WikiEntry {
     pub rel_path: String,
     pub name: String,
     pub is_dir: bool,
+    pub mtime_ms: Option<u64>,
 }
 
-/// 骨架里的四个固定页与四个分类目录（播种幂等：已存在的一概不覆盖）。
+/// 正文图片的一次读取结果：前端拼成 `data:{mime};base64,{data}`。
+#[derive(Serialize)]
+pub struct WikiImageData {
+    pub mime: String,
+    pub data: String,
+}
+
+/// 骨架里的两个固定页与四个分类目录（播种幂等：已存在的一概不覆盖）。
+/// 索引与总览由应用即时计算，不再落成文件；分析写进问题页，不再有 analyses/。
 /// CLAUDE.md 是这个 wiki 的规范层，写给未来操作该目录的 agent 看。
-const SEED_FILES: &[(&str, &str)] = &[
-    ("overview.md", SEED_OVERVIEW),
-    ("index.md", SEED_INDEX),
-    ("log.md", SEED_LOG),
-    ("CLAUDE.md", SEED_CLAUDE),
-];
-const SEED_DIRS: &[&str] = &["concepts", "entities", "sources", "analyses"];
-
-const SEED_OVERVIEW: &str = r##"# Overview
-
-（这里是整个知识库的综合概览，由 AI 在收录素材后维护。尚无内容。）
-"##;
-
-const SEED_INDEX: &str = r##"# Index
-
-按类别组织的内容目录。每个页面一行：链接 + 单行摘要。
-
-## Concepts
-
-## Entities
-
-## Sources
-
-## Analyses
-"##;
+const SEED_FILES: &[(&str, &str)] = &[("log.md", SEED_LOG), ("CLAUDE.md", SEED_CLAUDE)];
+const SEED_DIRS: &[&str] = &["questions", "sources", "concepts", "entities"];
 
 const SEED_LOG: &str = r##"# Log
 
 仅追加的操作日志。格式：`## [YYYY-MM-DD] 操作类型 | 标题`，不得修改或删除已有条目。
 "##;
 
-const SEED_CLAUDE: &str = r##"# Wiki 维护规范
+const SEED_CLAUDE: &str = r##"# Wiki 维护规范（schema 层）
 
-本目录是一个由 AI 增量维护、由人审查的知识库（LLM Wiki 模式）。你（agent）是 wiki 的主要写作者，用户是审稿人。
+本目录是「问题导向知识库」。你（agent）是主要写入者，人负责审查。规范随实践演进——发现不合用时，与用户确认后直接修订本文件。
 
-## 三层架构
+## 三层结构
 
-1. **原始素材（raw）**：存放在阅读 app 中，不在本目录。你只读，永不修改。
-2. **Wiki 层（本目录）**：由你创建和维护的 markdown 文件。
-3. **规范层（本文件）**：定义结构与工作流，人机共同演化；修改本文件须经用户同意。
+- **raw 原料**：应用书库（sqlite），只读、不可变。任何结论都要能回到原件核对。
+- **wiki 知识**：本目录的 markdown 文件，agent 主写、人审查。
+- **schema 规范**：本文件。
 
-## 目录约定
+## 目录约定（页面类型由目录决定，不设 type 字段）
 
-- `overview.md` — 全库综合概览
-- `index.md` — 内容导向目录：按类别组织，每页一行「链接 + 单行摘要」，每次增删页面必须同步更新
-- `log.md` — 时间导向日志：仅追加，格式 `## [YYYY-MM-DD] 操作类型 | 标题`，永不修改已有条目
-- `concepts/` — 概念页，一个概念一页
-- `entities/` — 实体页（人、组织、产品、事件），一个实体一页
-- `sources/` — 素材摘要页，每份收录的原始素材一页
-- `analyses/` — 对比、综合、问答归档页
+- `questions/` 问题页：正文只写「当前回答」——多来源编译后的结论，会被新素材反复重写。所有问题页平铺，层级只写进 frontmatter 的 relations，不建子目录。
+- `sources/` 来源页：一篇素材（书/文章/播客）的摘要——它回答了哪些问题、关键内容、与已有页面的矛盾、提出但没答的问题。写一次即定稿，不随新素材重写。
+- `concepts/` 概念页：各来源对这个概念的说法及其分歧（不是给一个定义）。
+- `entities/` 实体页：你的素材说了这个实体什么（不做百科条目）。
+- `log.md` 收录时间线，只追加，不修改历史条目。
+- `CLAUDE.md` 本文件。
 
-文件名用小写短横线命名（如 `attention-mechanism.md`）。页面之间用相对路径 markdown 链接互连；交叉链接与内容同等重要。
+不设 `analyses/`、`index.md`、`overview.md`——分析写进问题页正文；索引与总览由应用即时计算。
 
-## 收录工作流（单份素材）
+## frontmatter 口径（应用解析器按此读取，务必遵守）
 
-1. 通读素材，在 `sources/` 下写一页摘要（含来源信息）。
-2. 创建或更新相关的 concepts/entities 页；创建前先检索是否已有近似页面，**宁可更新旧页，不建重复页**。
-3. 更新 `index.md` 相应类别。
-4. 在 `log.md` 追加一条记录。
-5. 素材间矛盾不要静默取舍：在相关页面中明确标出矛盾及各自来源。
+所有页面：
+
+```yaml
+---
+status: 未解答            # 仅问题页必填：未解答 / 部分回答 / 已回答
+created_at: 2026-08-30    # 创建日期
+merged_from: []           # 仅发生过合并时填：被吞并页面的文件名列表
+relations:
+  parent: []
+  children: []
+  related: []
+  depends_on: []
+  conflicts_with: []
+---
+```
+
+来源页额外必填一项：`book_id: <应用书库中对应书籍的 id>`——它是书与来源页互跳的唯一接缝，缺了应用里「看摘要」与「回原文」都断。这个 id 是应用书库的内部 id（不是书名），用 MCP 工具 `list_books` 查询，或在应用书库的书卡 ⋯ 菜单里点「复制书籍 ID」获取。
+
+不要写 raised_by / closed_by / type 等字段。
+
+## 排版能力（应用阅读态支持，可直接写进正文）
+
+- 公式：行内 `$E=mc^2$`，独立成块 `$$ ... $$`。
+- 容器块四种，`:::` 包裹，可嵌套（外层多一个冒号）：
+
+```
+::::grid{cols=2}      # 分栏，cols 缺省 2、上限 4，窄屏自动单列
+:::card               # 卡片：边框圆角
+**支撑来源** [[某本书]]
+:::
+:::note               # 提示块：浅色底 + 左边框
+需要复核的地方
+:::
+::::
+
+:::excerpt            # 摘录：引文样式，原文照抄时用
+「原文片段」
+:::
+```
+
+- 图片写 wiki 目录内的相对路径（如 `../assets/图.png`），支持 png/jpg/gif/webp/svg，单张不超过 10MB。
+- 图片文件必须放在本 wiki 目录内（建议放根下 `assets/`）：正文用 `![说明](/assets/xxx.png)`（根相对）或页面相对路径引用；wiki 目录之外的绝对路径不支持，写了也显示不出来。
+
+## 链接
+
+页面互连一律用 `[[文件名]]`（不带目录、不带扩展名）；正文中的关键论断尽量链接到支撑它的来源页。父子关系要同时出现在正文链接与 relations 里。
+
+## 收录工作流
+
+1. 读素材（从应用书库取原文）。
+2. 写/更新 `sources/` 来源页（含 book_id）。
+3. 更新命中的问题页「当前回答」；来源之间打架时，把矛盾写在问题页正文最上方，不擅自裁决。
+4. 更新涉及的概念/实体页。
+5. 在 `log.md` 追加一行收录记录。
+6. 出现新的未解答问题就建新问题页（status: 未解答）。
 
 ## 铁律
 
-- 永不修改原始素材。
-- 用户手工编辑过的内容是修正，重新生成时不得静默还原；若新素材与用户修正冲突，标注出来交用户裁决。
-- 不确定的推断必须标注来源；无来源的论断不写。
-- 不复制易变的状态值（日期、计数、版本号）作为事实陈述，指向来源。
+- 直接写文件即可，应用会感知变化并让用户逐条审查；被用户撤销的改写不要原样重写。
+- 不改 raw；引用原文标注出处，不整段复制。
+- 宁可留下未解答问题，不编造回答。
 "##;
 
 /// 列树深度上限：wiki 只有「根 + 分类目录 + 少量子层」的形状，兜住误选到家目录时的失控递归。
 const MAX_DEPTH: usize = 8;
+
+/// 正文图片的大小上限：base64 走 IPC 会再胀三分之一，10MB 已经远超正文配图的合理体量。
+const IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 
 // ── 路径安全 ──────────────────────────────────────────────────────────────
 
@@ -256,12 +296,21 @@ fn walk(dir: &Path, prefix: &str, depth: usize, out: &mut Vec<WikiEntry>) {
         };
         let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
         if is_dir {
-            out.push(WikiEntry { rel_path: rel_path.clone(), name, is_dir: true });
+            out.push(WikiEntry { rel_path: rel_path.clone(), name, is_dir: true, mtime_ms: None });
             walk(&entry.path(), &rel_path, depth + 1, out);
         } else if name.to_ascii_lowercase().ends_with(".md") {
-            out.push(WikiEntry { rel_path, name, is_dir: false });
+            let mtime_ms = mtime_millis(&entry.path());
+            out.push(WikiEntry { rel_path, name, is_dir: false, mtime_ms });
         }
     }
+}
+
+/// 文件修改时间（毫秒）。平台不支持、时间早于纪元或读不到元数据一律 None——
+/// 前端拿不到就退回「创建日」，不是错误。
+fn mtime_millis(path: &Path) -> Option<u64> {
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    let since_epoch = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(since_epoch.as_millis() as u64)
 }
 
 #[tauri::command]
@@ -293,6 +342,43 @@ pub fn wiki_create_file(root: String, rel: String, content: String) -> Result<()
     Ok(())
 }
 
+/// 正文里的本地图片：读盘 → base64，前端拼成 data URL 塞进 <img>。
+/// 不走 asset 协议——它的 scope 是编译期静态白名单，覆不住用户运行时自选的 wiki 根（见文件头）。
+/// 路径守卫与 .md 那几个命令同一条（safe_join），只是放行非 .md、另按扩展名白名单收口。
+#[tauri::command]
+pub fn wiki_read_image(root: String, rel: String) -> Result<WikiImageData, String> {
+    let mime = image_mime(&rel).ok_or_else(|| format!("不支持的图片格式: {rel}"))?;
+    let path = safe_join(&root, &rel, false)?;
+    let meta = fs::metadata(&path).map_err(|e| format!("读取 {rel} 失败: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("{rel} 不是文件"));
+    }
+    if meta.len() > IMAGE_MAX_BYTES {
+        return Err(format!("图片超过 10MB: {rel}"));
+    }
+    let bytes = fs::read(&path).map_err(|e| format!("读取 {rel} 失败: {e}"))?;
+    Ok(WikiImageData {
+        mime: mime.to_string(),
+        data: BASE64.encode(bytes),
+    })
+}
+
+/// 图片扩展名白名单 → mime。名单之外一律拒，不去猜内容。
+fn image_mime(rel: &str) -> Option<&'static str> {
+    let ext = Path::new(rel)
+        .extension()?
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "svg" => Some("image/svg+xml"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,6 +407,39 @@ mod tests {
         assert!(safe_join(&r, "../escape.md", true).is_err());
         let ok = safe_join(&r, "concepts/a.md", true).unwrap();
         assert!(ok.starts_with(fs::canonicalize(&root).unwrap()));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn image_mime_whitelist() {
+        assert_eq!(image_mime("assets/a.PNG"), Some("image/png"));
+        assert_eq!(image_mime("a.jpg"), Some("image/jpeg"));
+        assert_eq!(image_mime("a.jpeg"), Some("image/jpeg"));
+        assert_eq!(image_mime("a.gif"), Some("image/gif"));
+        assert_eq!(image_mime("a.webp"), Some("image/webp"));
+        assert_eq!(image_mime("a.svg"), Some("image/svg+xml"));
+        assert_eq!(image_mime("a.pdf"), None);
+        assert_eq!(image_mime("a"), None);
+    }
+
+    #[test]
+    fn read_image_guards_and_encodes() {
+        let root = std::env::temp_dir().join(format!("wiki-img-test-{}", std::process::id()));
+        fs::create_dir_all(root.join("assets")).unwrap();
+        let r = root.to_string_lossy().to_string();
+        fs::write(root.join("assets/a.png"), b"\x89PNG\r\n").unwrap();
+
+        let img = wiki_read_image(r.clone(), "assets/a.png".into()).unwrap();
+        assert_eq!(img.mime, "image/png");
+        assert_eq!(BASE64.decode(img.data).unwrap(), b"\x89PNG\r\n");
+
+        assert!(wiki_read_image(r.clone(), "../a.png".into()).is_err());
+        assert!(wiki_read_image(r.clone(), "/etc/hosts.png".into()).is_err());
+        assert!(wiki_read_image(r.clone(), "assets/a.exe".into()).is_err());
+        // 扩展名对但落点是目录
+        fs::create_dir_all(root.join("assets/dir.png")).unwrap();
+        assert!(wiki_read_image(r.clone(), "assets/dir.png".into()).is_err());
+        assert!(wiki_read_image(r, "assets/missing.png".into()).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -113,21 +113,6 @@ describe('progressEventFrom', () => {
     });
   });
 
-  it('outline_changed → 结构化卡片原样透传，文案只报「等确认」还是「已更新」', () => {
-    const change = {
-      planId: 'plan_x', topicId: 't1', status: 'awaiting_confirm' as const,
-      groups: [{ label: '移动节点', count: 1 }],
-      items: [{ seq: 0, label: '移动节点', risk: 'high' as const, target: '一条观点', reason: '归到策略章' }],
-    };
-    const event: AgentRuntimeEvent = { ...baseEvent('outline_changed'), change };
-    expect(progressEventFrom(event)).toEqual({
-      kind: 'outline_changed', text: '1 项变更等待确认', outlineChange: change,
-    });
-    expect(progressEventFrom({
-      ...baseEvent('outline_changed'), change: { ...change, status: 'applied' as const },
-    })).toMatchObject({ kind: 'outline_changed', text: '已更新大纲 1 项' });
-  });
-
   it('research_forced_closure → forced_closure 固定文案', () => {
     const event: AgentRuntimeEvent = baseEvent('research_forced_closure') as AgentRuntimeEvent;
     expect(progressEventFrom(event)).toEqual({ kind: 'forced_closure', text: '整理已有材料，准备作答' });

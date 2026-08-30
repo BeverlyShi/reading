@@ -1,8 +1,14 @@
 import { defineConfig } from 'vitest/config';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'url';
 import path from 'path';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+// 与 vite.config.ts 同一条别名（理由见那边）：wiki 的公式样式必须引 rehype-katex 自己那份 katex。
+const katexCssForRehype = createRequire(
+  createRequire(import.meta.url).resolve('rehype-katex'),
+).resolve('katex/dist/katex.min.css');
 
 export default defineConfig({
   resolve: {
@@ -12,6 +18,7 @@ export default defineConfig({
       // 「在 worktree 内跑 pnpm test 约等于跑 CI」就不成立了。
       '@reading/core': path.resolve(__dirname, './packages/core/src'),
       '@': path.resolve(__dirname, './src'),
+      'katex-rehype.css': katexCssForRehype,
     },
   },
   test: {

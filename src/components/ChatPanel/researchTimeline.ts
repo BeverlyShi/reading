@@ -87,16 +87,15 @@ export function countTimelineTools(rounds: ResearchTimelineRound[]): number {
 /* ── 三阶段研究卡：六类事件 → 理解问题 / 检索证据 / 组织回答 ────────────────── */
 
 export type ResearchStageStatus = 'pending' | 'active' | 'complete';
-export type ResearchStageKey = 'understand' | 'retrieve' | 'import' | 'extract' | 'compose';
+export type ResearchStageKey = 'understand' | 'retrieve' | 'import' | 'compose';
 
 /**
  * 这一轮到底在干什么，决定整张卡的措辞：
  *  - research：只调了检索类工具（含一件工具都没调）——历史行为，措辞一字不改
  *  - import：只调了导入工具——「研究/检索」全套说法都不对题，换成导入口径
- *  - extract：只调了大纲两件工具——这一轮是在整理大纲，不是在检索也不是在导入
  *  - mixed：不止一类——标题中性，中间几步各按各的类型分别计数
  */
-export type ResearchStageMode = 'research' | 'import' | 'extract' | 'mixed';
+export type ResearchStageMode = 'research' | 'import' | 'mixed';
 
 export interface ResearchStage {
   key: ResearchStageKey;
@@ -119,8 +118,6 @@ export interface ResearchStageView {
   toolCount: number;
   /** 导入处理过的条目数（含失败 / 转后台 / 重复） */
   importCount: number;
-  /** 大纲两件工具的调用次数（读大纲 + 提交计划），不占检索计数 */
-  outlineCount: number;
   /** 完成后的卡首行文案（「研究完成 · 2 次检索」/「已完成 · 导入 3 项」/「已完成」） */
   doneText: string;
   /** 检索阶段正在做/刚做完的事（active 行右侧） */
@@ -131,10 +128,9 @@ export interface ResearchStageView {
 
 /** 四种口径下的步骤名。research 一列与改造前逐字相同 */
 const STAGE_LABEL: Record<ResearchStageMode, Record<ResearchStageKey, string>> = {
-  research: { understand: '理解问题', retrieve: '检索证据', import: '导入内容', extract: '整理大纲', compose: '组织回答' },
-  import:   { understand: '理解请求', retrieve: '检索证据', import: '导入内容', extract: '整理大纲', compose: '汇总结果' },
-  extract:  { understand: '理解请求', retrieve: '检索证据', import: '导入内容', extract: '整理大纲', compose: '汇总结果' },
-  mixed:    { understand: '理解请求', retrieve: '检索证据', import: '导入内容', extract: '整理大纲', compose: '组织回答' },
+  research: { understand: '理解问题', retrieve: '检索证据', import: '导入内容', compose: '组织回答' },
+  import:   { understand: '理解请求', retrieve: '检索证据', import: '导入内容', compose: '汇总结果' },
+  mixed:    { understand: '理解请求', retrieve: '检索证据', import: '导入内容', compose: '组织回答' },
 };
 
 const RANK: Record<ResearchStageStatus, number> = { pending: 0, active: 1, complete: 2 };
@@ -164,9 +160,8 @@ export function deriveResearchStage(
   let toolCount = 0;
   let importCalls = 0;
   let importCount = 0;
-  let outlineCount = 0;
   // 最后一次工具调用属于哪一类：决定 currentText 挂在中间的哪一行
-  let currentKind: 'retrieval' | 'import' | 'outline' = 'retrieval';
+  let currentKind: 'retrieval' | 'import' = 'retrieval';
 
   for (const event of events) {
     switch (event.kind) {
@@ -189,7 +184,6 @@ export function deriveResearchStage(
         understand = 'complete';
         retrieve = promote(retrieve, 'active');
         if (event.toolKind === 'import') importCalls++;
-        else if (event.toolKind === 'outline') outlineCount++;
         else toolCount++;
         currentKind = event.toolKind ?? 'retrieval';
         currentText = event.text;
@@ -223,10 +217,8 @@ export function deriveResearchStage(
 
   // 口径：本轮出现过的工具类别只有一类就按那一类说话，不止一类 → mixed；
   // 一件工具都没调仍是 research（历史行为：那也是一次普通问答）
-  const kinds = [toolCount > 0, importCalls > 0, outlineCount > 0].filter(Boolean).length;
-  const mode: ResearchStageMode = kinds > 1
-    ? 'mixed'
-    : importCalls > 0 ? 'import' : (outlineCount > 0 ? 'extract' : 'research');
+  const kinds = [toolCount > 0, importCalls > 0].filter(Boolean).length;
+  const mode: ResearchStageMode = kinds > 1 ? 'mixed' : (importCalls > 0 ? 'import' : 'research');
   const label = STAGE_LABEL[mode];
 
   // 中间步骤：哪一类真的发生过就出哪一行（research 恒出检索行——那一轮没调工具时，
@@ -251,16 +243,6 @@ export function deriveResearchStage(
       ...(currentKind === 'import' && currentText ? { activeText: currentText } : {}),
     });
   }
-  if (outlineCount > 0) {
-    middle.push({
-      key: 'extract',
-      label: label.extract,
-      status: retrieve,
-      countText: `· ${outlineCount} 次`,
-      ...(currentKind === 'outline' && currentText ? { activeText: currentText } : {}),
-    });
-  }
-
   return {
     mode,
     stages: [
@@ -272,22 +254,15 @@ export function deriveResearchStage(
     round,
     toolCount,
     importCount,
-    outlineCount,
     doneText: doneTextOf(mode, toolCount, importCount),
     currentText,
     guardText,
   };
 }
 
-/**
- * 完成后的卡首行。research 一支与改造前逐字相同。
- *
- * extract 一支只说「整理大纲」，不报改了几条：写没写进去要看变更回执（可能整批驳回或
- * 转为待确认），过程卡在这里替它报一个数字，就成了一句用户看得见的谎（PRD 13.8）。
- */
+/** 完成后的卡首行。research 一支与改造前逐字相同。 */
 function doneTextOf(mode: ResearchStageMode, toolCount: number, importCount: number): string {
   if (mode === 'research') return `研究完成 · ${toolCount} 次检索`;
   if (mode === 'import') return `已完成 · 导入 ${importCount} 项`;
-  if (mode === 'extract') return '已完成 · 整理大纲';
   return '已完成';
 }

@@ -13,12 +13,6 @@ import type {
   McpToolDeps,
   McpTopic,
 } from '../types.js';
-import {
-  PRESENTATION_SCHEMA_VERSION,
-  aspectState,
-  buildCanvasPresentationState,
-  buildPresentationCatalog,
-} from '../../presentation/index.js';
 
 export function book(patch: Partial<McpBook> & { id: string }): McpBook {
   return { title: patch.id, format: 'epub', createdAt: 0, topicId: null, ...patch };
@@ -57,22 +51,6 @@ export function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
     loadCardDocs: async () => [],
     findBookBySourceUrl: async () => null,
     searchBooks: async () => [],
-    readOutline: async () => ({ snapshot: { nodes: [], links: [] }, latestVersion: null }),
-    inspectCanvasPresentation: async topicId => ({
-      schema_version: PRESENTATION_SCHEMA_VERSION,
-      topic_id: topicId,
-      outline_version: 1,
-      catalog: buildPresentationCatalog(),
-      state: buildCanvasPresentationState({
-        topic_id: topicId,
-        outline_version: 1,
-        presentation_version: null,
-        is_empty: true,
-        style_state: aspectState(null),
-        regions: [], cards: [], blocks: [],
-        unmanaged_summary: { free_regions: 0, free_cards: 0, user_blocks: 0 },
-      }),
-    }),
     ...patch,
   };
 }

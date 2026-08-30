@@ -1,0 +1,143 @@
+/**
+ * usePageReview — 一页的审查态与三个动作（问题导向知识库 · 批 4b）
+ *
+ * 方向别搞反（口径见 reviewEngine 文件头）：
+ *   · ✓ 保留 → acceptChange 得新快照 → saveSnapshot 落库，**磁盘文件一个字都不动**；
+ *   · ✗ 撤销 → revertChange 得新全文 → writeFile 写盘 → markUserEdit 推指纹（否则下一轮
+ *     对账会把用户的回滚当成 AI 改的）→ 把新全文交回给页面。
+ * 每处理一条重算 diff 刷新批注；快照与当前内容收敛到一致时顺手把快照对齐到当前全文，
+ * 三态自动翻绿——没有整页确认按钮。
+ *
+ * 不参与审查的页面（来源页、索引之外的页）整块静默：state 恒为 null，什么都不出。
+ */
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
+import { markUserEdit } from '@/services/wiki/pageAttribution';
+import type { ReviewChange } from '@/services/wiki/reviewDiff';
+import {
+  acceptChange,
+  getReviewRow,
+  isReviewable,
+  listChanges,
+  markReviewed,
+  pageReviewState,
+  revertChange,
+  saveSnapshot,
+  type PageReviewState,
+  type ReviewRow,
+} from '@/services/wiki/reviewEngine';
+import { writeFile } from '@/services/wiki/wikiService';
+import type { WikiPageType } from '@/services/wiki/wikiIndex';
+import { useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { useWikiStore } from '@/stores/wikiStore';
+
+export interface PageReview {
+  /** null = 这一页不参与审查，或审查行还没读到 */
+  state: PageReviewState | null;
+  changes: ReviewChange[];
+  busy: boolean;
+  accept: (changeId: string) => void;
+  revert: (changeId: string) => void;
+  markSeen: () => void;
+}
+
+/** 处理到只差块间空白时直接把快照对齐到当前全文：逐字节一致，reviewedAt 也跟着推到现在 */
+function settleSnapshot(snapshot: string, current: string): string {
+  return pageReviewState({ reviewSnapshot: snapshot }, current) === 'clean' ? current : snapshot;
+}
+
+export function usePageReview(
+  rel: string,
+  content: string,
+  type: WikiPageType | undefined,
+  onContentChange?: (next: string) => void,
+): PageReview {
+  const root = useWikiStore(s => s.root);
+  const setReviewState = useWikiIndexStore(s => s.setReviewState);
+  const reviewable = type !== undefined && isReviewable(type);
+  // undefined = 还没读到审查行（区别于 null = 库里没有这一页 = 从未审查）
+  const [row, setRow] = useState<ReviewRow | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setRow(undefined);
+    if (!root || !reviewable) return;
+    let alive = true;
+    getReviewRow(root, rel)
+      .then(r => { if (alive) setRow(r); })
+      .catch(() => { /* 读不到审查行就整块静默，正文照常看 */ });
+    return () => { alive = false; };
+  }, [root, rel, reviewable]);
+
+  const state = useMemo(
+    () => (row === undefined ? null : pageReviewState(row, content)),
+    [row, content],
+  );
+  const changes = useMemo(
+    () => (row === undefined ? [] : listChanges(row, content)),
+    [row, content],
+  );
+
+  /** 一次动作之后：记下新快照，并把这一页的三态推给全库徽标 */
+  const applySnapshot = useCallback((snapshot: string, current: string) => {
+    setRow({ rel, reviewSnapshot: snapshot, reviewedAt: Date.now() });
+    setReviewState(rel, pageReviewState({ reviewSnapshot: snapshot }, current));
+  }, [rel, setReviewState]);
+
+  const accept = useCallback((changeId: string) => {
+    const snapshot = row?.reviewSnapshot;
+    if (!root || busy || snapshot === null || snapshot === undefined) return;
+    setBusy(true);
+    void (async () => {
+      try {
+        const next = settleSnapshot(acceptChange(snapshot, content, changeId), content);
+        await saveSnapshot(root, rel, next);
+        applySnapshot(next, content);
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : '保留失败，请重试');
+      } finally {
+        setBusy(false);
+      }
+    })();
+  }, [root, rel, content, row, busy, applySnapshot]);
+
+  const revert = useCallback((changeId: string) => {
+    const snapshot = row?.reviewSnapshot;
+    if (!root || busy || snapshot === null || snapshot === undefined) return;
+    setBusy(true);
+    void (async () => {
+      try {
+        const next = revertChange(content, snapshot, changeId);
+        await writeFile(root, rel, next);
+        // 指纹要赶在下一轮对账之前推到刚写下去的这一版，否则回滚会被当成 AI 改的
+        await markUserEdit(root, rel, next).catch(() => { /* 归属记不上不影响回滚 */ });
+        const settled = settleSnapshot(snapshot, next);
+        if (settled !== snapshot) await saveSnapshot(root, rel, settled);
+        applySnapshot(settled, next);
+        onContentChange?.(next);
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : '撤销失败，请重试');
+      } finally {
+        setBusy(false);
+      }
+    })();
+  }, [root, rel, content, row, busy, applySnapshot, onContentChange]);
+
+  const markSeen = useCallback(() => {
+    if (!root || busy) return;
+    setBusy(true);
+    void (async () => {
+      try {
+        await markReviewed(root, rel, content);
+        applySnapshot(content, content);
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : '标记失败，请重试');
+      } finally {
+        setBusy(false);
+      }
+    })();
+  }, [root, rel, content, busy, applySnapshot]);
+
+  return { state, changes, busy, accept, revert, markSeen };
+}

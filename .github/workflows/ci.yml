@@ -36,10 +36,5 @@ jobs:
       - name: 类型检查
         run: pnpm tsc --noEmit
 
-      # 范围与 eslint.config.js 一致：ConversationCanvas 拆分门禁（rules-of-hooks 为 error）。
-      # 全库无 ESLint 是有意为之，勿擅自扩大范围——见 eslint.config.js 头注。
-      - name: ESLint 门禁
-        run: pnpm exec eslint 'src/components/ConversationCanvas/**/*.{ts,tsx}'
-
       - name: 单元测试
         run: pnpm test

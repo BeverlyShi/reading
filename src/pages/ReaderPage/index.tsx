@@ -8,8 +8,8 @@ import { NonEpubReaderView } from './components/NonEpubReaderView';
 /**
  * 阅读器（EPUB / PDF / 文章 / 纯文本）。
  *
- * 阅读栏改版：独立整屏阅读路由已退役——本组件只在画布主壳 CanvasWorkspacePage 的
- * 阅读栏里渲染，尺寸一律撑满父容器（h-full）。全局助手环境与引用跳转由主壳统一发布。
+ * 画布退役后只剩整屏一条路径：本组件由 FullScreenReaderPage 渲染，尺寸一律撑满父容器
+ * （h-full），摆放状态不归自己管（只认传进来的 ReaderShell）。
  */
 export function ReaderPage(props: {
   bookId: string;

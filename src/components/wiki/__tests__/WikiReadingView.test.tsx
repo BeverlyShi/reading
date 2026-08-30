@@ -1,0 +1,284 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+
+import type { WikiAttribution } from '@/services/wiki/pageAttribution';
+import { buildWikiIndex, emptyWikiIndex, type WikiIndex, type WikiIndexPorts } from '@/services/wiki/wikiIndex';
+import { useWikiStore } from '@/stores/wikiStore';
+import type { WikiEntry } from '@/services/wiki/wikiService';
+
+// 索引与归属由测试直接喂，不走 store（store 会去碰 Tauri 命令）
+const state = vi.hoisted(() => ({
+  index: null as unknown as WikiIndex,
+  attribution: new Map() as WikiAttribution,
+  setReviewState: vi.fn(),
+}));
+vi.mock('@/stores/wikiIndexStore', () => ({
+  useWikiIndex: () => ({
+    index: state.index,
+    loading: false,
+    warnings: [],
+    attribution: state.attribution,
+    reviewStates: new Map(),
+    refresh: vi.fn(),
+  }),
+  useWikiIndexStore: (selector: (s: { setReviewState: unknown }) => unknown) =>
+    selector({ setReviewState: state.setReviewState }),
+}));
+
+// 审查的 DB 与写盘全部拦下来：这几条断言的就是「谁被调了、谁没被调」
+const review = vi.hoisted(() => ({
+  getReviewRow: vi.fn(),
+  saveSnapshot: vi.fn(),
+  markReviewed: vi.fn(),
+  writeFile: vi.fn(),
+  markUserEdit: vi.fn(),
+}));
+vi.mock('@/services/wiki/reviewEngine', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/services/wiki/reviewEngine')>()),
+  getReviewRow: review.getReviewRow,
+  saveSnapshot: review.saveSnapshot,
+  markReviewed: review.markReviewed,
+}));
+vi.mock('@/services/wiki/wikiService', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/services/wiki/wikiService')>()),
+  writeFile: review.writeFile,
+}));
+vi.mock('@/services/wiki/pageAttribution', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/services/wiki/pageAttribution')>()),
+  markUserEdit: review.markUserEdit,
+}));
+
+const { WikiReadingView } = await import('@/components/wiki/WikiReadingView');
+
+function memoryPorts(files: Record<string, string>, mtimes: Record<string, number> = {}): WikiIndexPorts {
+  const tree: WikiEntry[] = Object.keys(files).map(rel => ({
+    relPath: rel, name: rel.split('/').pop()!, isDir: false, mtimeMs: mtimes[rel] ?? null,
+  }));
+  return { listTree: async () => tree, readFile: async (rel: string) => files[rel] ?? '' };
+}
+
+const FILES: Record<string, string> = {
+  'questions/利率如何影响估值.md': [
+    '---',
+    'status: 部分回答',
+    'created_at: 2026-08-03',
+    'merged_from:',
+    '  - 利率与估值',
+    'relations:',
+    '  related:',
+    '    - 折现率',
+    '  conflicts_with:',
+    '    - 估值只看盈利',
+    '---',
+    '',
+    '正文提到 [[折现率]] 与 [[压根没有的页]]。',
+  ].join('\n'),
+  'questions/估值只看盈利.md': '---\nstatus: 未解答\n---\n\n无。\n',
+  'concepts/折现率.md': '---\ncreated_at: 2026-06-06\n---\n\n概念正文。\n',
+  'entities/利率与估值.md': '---\n---\n\n实体正文。\n',
+  'sources/某本书.md': '---\nbook_id: bk-1\n---\n\n来源正文。\n',
+};
+
+describe('WikiReadingView', () => {
+  beforeEach(async () => {
+    state.index = await buildWikiIndex(memoryPorts(FILES));
+    state.attribution = new Map();
+    vi.clearAllMocks();
+    // 默认没有 root：审查整块不启动，原有的版面用例不受影响
+    useWikiStore.setState({ root: null });
+    review.getReviewRow.mockResolvedValue(null);
+    review.saveSnapshot.mockResolvedValue(undefined);
+    review.markReviewed.mockResolvedValue(undefined);
+    review.writeFile.mockResolvedValue(undefined);
+    review.markUserEdit.mockResolvedValue(undefined);
+  });
+
+  const open = (rel: string) => {
+    const onOpenPage = vi.fn();
+    render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={onOpenPage} />);
+    return { onOpenPage };
+  };
+
+  it('问题页：页头出标题/创建时间/合并自，右栏出状态与相关概念', () => {
+    const { onOpenPage } = open('questions/利率如何影响估值.md');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('利率如何影响估值');
+    expect(screen.getByText('8月3日创建')).toBeTruthy();
+    expect(screen.getByText(/合并自/)).toBeTruthy();
+    expect(screen.getByText('部分回答')).toBeTruthy();
+    expect(screen.getByText('相关概念')).toBeTruthy();
+    expect(screen.getByText('局部关系图')).toBeTruthy();
+    // 同名的还有正文里那条链接，这里点右栏的 chip
+    fireEvent.click(screen.getAllByTitle('concepts/折现率.md').find(el => el.tagName === 'BUTTON')!);
+    expect(onOpenPage).toHaveBeenCalledWith('concepts/折现率.md');
+  });
+
+  it('frontmatter 不泄露到正文', () => {
+    open('questions/利率如何影响估值.md');
+    expect(screen.queryByText(/created_at/)).toBeNull();
+    expect(screen.queryByText(/conflicts_with/)).toBeNull();
+  });
+
+  it('矛盾提示条按冲突数出现，展开后能跳到冲突页', () => {
+    const { onOpenPage } = open('questions/利率如何影响估值.md');
+    fireEvent.click(screen.getByText('与 1 个页面存在未裁决冲突'));
+    fireEvent.click(screen.getByTitle('questions/估值只看盈利.md'));
+    expect(onOpenPage).toHaveBeenCalledWith('questions/估值只看盈利.md');
+  });
+
+  it('入链方向的冲突同样出提示条', () => {
+    open('questions/估值只看盈利.md');
+    expect(screen.getByText('与 1 个页面存在未裁决冲突')).toBeTruthy();
+  });
+
+  it('没有冲突的页面不出提示条', () => {
+    open('concepts/折现率.md');
+    expect(screen.queryByText(/未裁决冲突/)).toBeNull();
+  });
+
+  it('正文里的 [[名]]：解析到的可点，悬空的不可点', () => {
+    const { onOpenPage } = open('questions/利率如何影响估值.md');
+    const link = screen.getAllByText('折现率').find(el => el.tagName === 'A')!;
+    fireEvent.click(link);
+    expect(onOpenPage).toHaveBeenCalledWith('concepts/折现率.md');
+    const dangling = screen.getByText('压根没有的页');
+    expect(dangling.tagName).toBe('SPAN');
+  });
+
+  it('来源页：出类型标识与书籍关联说明，关系图落在正文之后且不带视角切换', () => {
+    open('sources/某本书.md');
+    expect(screen.getByText('来源')).toBeTruthy();
+    expect(screen.getByText('对应书籍已关联')).toBeTruthy();
+    expect(screen.getByText('局部关系图')).toBeTruthy();
+    expect(screen.queryByText('文章')).toBeNull();
+  });
+
+  it('右栏编辑者行：三态各出各的文案与头像', () => {
+    const rel = 'questions/利率如何影响估值.md';
+    state.attribution = new Map([[rel, { user: false, ai: true }]]);
+    const { unmount } = render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+    expect(screen.getByText('AI 编辑')).toBeTruthy();
+    expect(screen.getByTitle('AI 编辑')).toBeTruthy();
+    unmount();
+
+    state.attribution = new Map([[rel, { user: true, ai: false }]]);
+    const second = render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+    expect(screen.getByText('你编辑过')).toBeTruthy();
+    second.unmount();
+
+    state.attribution = new Map([[rel, { user: true, ai: true }]]);
+    render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+    expect(screen.getByText('你与 AI 都编辑过')).toBeTruthy();
+    expect(screen.getByTitle('你编辑过')).toBeTruthy();
+    expect(screen.getByTitle('AI 编辑')).toBeTruthy();
+  });
+
+  it('没有归属记录的页面：编辑者行整条不出', () => {
+    open('questions/利率如何影响估值.md');
+    expect(screen.queryByText(/编辑/)).toBeNull();
+  });
+
+  it('页头时间：有 mtime 报更新日，没有才退回创建日', async () => {
+    const rel = 'questions/利率如何影响估值.md';
+    state.index = await buildWikiIndex(memoryPorts(FILES, { [rel]: new Date(2026, 7, 28, 10, 0).getTime() }));
+    render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+    expect(screen.getByText('8月28日更新')).toBeTruthy();
+    expect(screen.queryByText('8月3日创建')).toBeNull();
+  });
+
+  // ── 审查态（批 4b）──────────────────────────────────────────────────────
+
+  describe('审查', () => {
+    const REL = 'questions/估值只看盈利.md';
+    const CURRENT = FILES[REL];
+    const SNAPSHOT = '---\nstatus: 未解答\n---\n\n旧答案。\n';
+
+    const openWithRow = async (row: unknown, rel = REL, content = CURRENT) => {
+      useWikiStore.setState({ root: '/wiki' });
+      review.getReviewRow.mockResolvedValue(row);
+      const onContentChange = vi.fn();
+      render(<WikiReadingView rel={rel} content={content} onOpenPage={vi.fn()} onContentChange={onContentChange} />);
+      return { onContentChange };
+    };
+
+    it('有未审查改动：批注块默认展开，原来/现在与两枚按钮都在', async () => {
+      await openWithRow({ rel: REL, reviewSnapshot: SNAPSHOT, reviewedAt: 1 });
+      expect(await screen.findByText('这段被改写了')).toBeTruthy();
+      expect(screen.getByText('旧答案。')).toBeTruthy();
+      expect(screen.getAllByText('无。').length).toBeGreaterThan(0); // 批注里的「现在」+ 正文那一块
+      expect(screen.getByText('✓ 保留')).toBeTruthy();
+      expect(screen.getByText('✗ 撤销')).toBeTruthy();
+      expect(screen.getByText('有 1 条未审查改动')).toBeTruthy();
+      expect(screen.getByText('有未审查改动 · 还剩 1 条')).toBeTruthy();
+    });
+
+    it('✓ 保留：只落快照，磁盘文件一个字不动', async () => {
+      await openWithRow({ rel: REL, reviewSnapshot: SNAPSHOT, reviewedAt: 1 });
+      fireEvent.click(await screen.findByText('✓ 保留'));
+      await waitFor(() => expect(review.saveSnapshot).toHaveBeenCalledWith('/wiki', REL, CURRENT));
+      expect(review.writeFile).not.toHaveBeenCalled();
+      expect(review.markUserEdit).not.toHaveBeenCalled();
+    });
+
+    it('✗ 撤销：回滚全文写盘并推指纹，新全文交回外层', async () => {
+      const { onContentChange } = await openWithRow({ rel: REL, reviewSnapshot: SNAPSHOT, reviewedAt: 1 });
+      fireEvent.click(await screen.findByText('✗ 撤销'));
+      await waitFor(() => expect(onContentChange).toHaveBeenCalledWith(SNAPSHOT));
+      expect(review.writeFile).toHaveBeenCalledWith('/wiki', REL, SNAPSHOT);
+      expect(review.markUserEdit).toHaveBeenCalledWith('/wiki', REL, SNAPSHOT);
+    });
+
+    it('条目处理完自动转已审查：批注消失，全程没有整页「标记已审查」按钮', async () => {
+      await openWithRow({ rel: REL, reviewSnapshot: SNAPSHOT, reviewedAt: 1 });
+      expect(screen.queryByText(/标记已审查/)).toBeNull();
+      fireEvent.click(await screen.findByText('✓ 保留'));
+      await waitFor(() => expect(screen.getByText('已审查')).toBeTruthy());
+      expect(screen.queryByText('✓ 保留')).toBeNull();
+      expect(screen.queryByText('这段被改写了')).toBeNull();
+      expect(screen.queryByText(/未审查改动/)).toBeNull();
+      expect(screen.queryByText(/标记已审查/)).toBeNull();
+    });
+
+    it('页面元信息的改动：标签是「页面元信息已更新」，old/new 默认折叠', async () => {
+      await openWithRow({ rel: REL, reviewSnapshot: '---\nstatus: 部分回答\n---\n\n无。\n' });
+      expect(await screen.findByText('页面元信息已更新')).toBeTruthy();
+      expect(screen.queryByText(/status: 部分回答/)).toBeNull();
+      fireEvent.click(screen.getByText('展开'));
+      expect(screen.getByText(/status: 部分回答/)).toBeTruthy();
+    });
+
+    it('从未审查页：顶部 bar 的「我看过了」把当前全文存成第一份快照', async () => {
+      await openWithRow(null);
+      expect(await screen.findByText('此页从未审查')).toBeTruthy();
+      expect(screen.queryByText('✓ 保留')).toBeNull();
+      fireEvent.click(screen.getByText('我看过了'));
+      await waitFor(() => expect(review.markReviewed).toHaveBeenCalledWith('/wiki', REL, CURRENT));
+      await waitFor(() => expect(screen.queryByText('此页从未审查')).toBeNull());
+      expect(screen.getByText('已审查')).toBeTruthy();
+    });
+
+    it('来源页不进审查：一个审查元素都不出，连审查行都不读', async () => {
+      const rel = 'sources/某本书.md';
+      await openWithRow({ rel, reviewSnapshot: '---\nbook_id: bk-1\n---\n\n旧的来源正文。\n' }, rel, FILES[rel]);
+      expect(await screen.findByText('来源')).toBeTruthy();
+      expect(screen.queryByText('此页从未审查')).toBeNull();
+      expect(screen.queryByText(/未审查改动/)).toBeNull();
+      expect(screen.queryByText('已审查')).toBeNull();
+      expect(screen.queryByText('✓ 保留')).toBeNull();
+      expect(review.getReviewRow).not.toHaveBeenCalled();
+    });
+
+    it('概念页同样出三态行', async () => {
+      const rel = 'concepts/折现率.md';
+      await openWithRow(null, rel, FILES[rel]);
+      expect(await screen.findByText('从未审查')).toBeTruthy();
+    });
+  });
+
+  it('索引之外的页（CLAUDE.md）退回纯正文', () => {
+    state.index = emptyWikiIndex();
+    const onOpenPage = vi.fn();
+    render(<WikiReadingView rel="CLAUDE.md" content={'---\nx: 1\n---\n\n# 规范正文\n'} onOpenPage={onOpenPage} />);
+    expect(screen.getByText('规范正文')).toBeTruthy();
+    expect(screen.queryByText(/x: 1/)).toBeNull();
+  });
+});
