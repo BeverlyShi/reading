@@ -1,0 +1,114 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+
+import { buildWikiIndex, emptyWikiIndex, type WikiIndex, type WikiIndexPorts } from '@/services/wiki/wikiIndex';
+import type { WikiEntry } from '@/services/wiki/wikiService';
+
+// 索引由测试直接喂，不走 store（store 会去碰 Tauri 命令）
+const state = vi.hoisted(() => ({ index: null as unknown as WikiIndex }));
+vi.mock('@/stores/wikiIndexStore', () => ({
+  useWikiIndex: () => ({ index: state.index, loading: false, warnings: [], refresh: vi.fn() }),
+}));
+
+const { WikiReadingView } = await import('@/components/wiki/WikiReadingView');
+
+function memoryPorts(files: Record<string, string>): WikiIndexPorts {
+  const tree: WikiEntry[] = Object.keys(files).map(rel => ({
+    relPath: rel, name: rel.split('/').pop()!, isDir: false,
+  }));
+  return { listTree: async () => tree, readFile: async (rel: string) => files[rel] ?? '' };
+}
+
+const FILES: Record<string, string> = {
+  'questions/利率如何影响估值.md': [
+    '---',
+    'status: 部分回答',
+    'created_at: 2026-08-03',
+    'merged_from:',
+    '  - 利率与估值',
+    'relations:',
+    '  related:',
+    '    - 折现率',
+    '  conflicts_with:',
+    '    - 估值只看盈利',
+    '---',
+    '',
+    '正文提到 [[折现率]] 与 [[压根没有的页]]。',
+  ].join('\n'),
+  'questions/估值只看盈利.md': '---\nstatus: 未解答\n---\n\n无。\n',
+  'concepts/折现率.md': '---\ncreated_at: 2026-06-06\n---\n\n概念正文。\n',
+  'entities/利率与估值.md': '---\n---\n\n实体正文。\n',
+  'sources/某本书.md': '---\nbook_id: bk-1\n---\n\n来源正文。\n',
+};
+
+describe('WikiReadingView', () => {
+  beforeEach(async () => {
+    state.index = await buildWikiIndex(memoryPorts(FILES));
+  });
+
+  const open = (rel: string) => {
+    const onOpenPage = vi.fn();
+    render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={onOpenPage} />);
+    return { onOpenPage };
+  };
+
+  it('问题页：页头出标题/创建时间/合并自，右栏出状态与相关概念', () => {
+    const { onOpenPage } = open('questions/利率如何影响估值.md');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('利率如何影响估值');
+    expect(screen.getByText('8月3日创建')).toBeTruthy();
+    expect(screen.getByText(/合并自/)).toBeTruthy();
+    expect(screen.getByText('部分回答')).toBeTruthy();
+    expect(screen.getByText('相关概念')).toBeTruthy();
+    expect(screen.getByText('局部关系图')).toBeTruthy();
+    // 同名的还有正文里那条链接，这里点右栏的 chip
+    fireEvent.click(screen.getAllByTitle('concepts/折现率.md').find(el => el.tagName === 'BUTTON')!);
+    expect(onOpenPage).toHaveBeenCalledWith('concepts/折现率.md');
+  });
+
+  it('frontmatter 不泄露到正文', () => {
+    open('questions/利率如何影响估值.md');
+    expect(screen.queryByText(/created_at/)).toBeNull();
+    expect(screen.queryByText(/conflicts_with/)).toBeNull();
+  });
+
+  it('矛盾提示条按冲突数出现，展开后能跳到冲突页', () => {
+    const { onOpenPage } = open('questions/利率如何影响估值.md');
+    fireEvent.click(screen.getByText('与 1 个页面存在未裁决冲突'));
+    fireEvent.click(screen.getByTitle('questions/估值只看盈利.md'));
+    expect(onOpenPage).toHaveBeenCalledWith('questions/估值只看盈利.md');
+  });
+
+  it('入链方向的冲突同样出提示条', () => {
+    open('questions/估值只看盈利.md');
+    expect(screen.getByText('与 1 个页面存在未裁决冲突')).toBeTruthy();
+  });
+
+  it('没有冲突的页面不出提示条', () => {
+    open('concepts/折现率.md');
+    expect(screen.queryByText(/未裁决冲突/)).toBeNull();
+  });
+
+  it('正文里的 [[名]]：解析到的可点，悬空的不可点', () => {
+    const { onOpenPage } = open('questions/利率如何影响估值.md');
+    const link = screen.getAllByText('折现率').find(el => el.tagName === 'A')!;
+    fireEvent.click(link);
+    expect(onOpenPage).toHaveBeenCalledWith('concepts/折现率.md');
+    const dangling = screen.getByText('压根没有的页');
+    expect(dangling.tagName).toBe('SPAN');
+  });
+
+  it('来源页：出类型标识与书籍关联说明，单栏无右栏占位图', () => {
+    open('sources/某本书.md');
+    expect(screen.getByText('来源')).toBeTruthy();
+    expect(screen.getByText('对应书籍已关联')).toBeTruthy();
+    expect(screen.queryByText('局部关系图')).toBeNull();
+  });
+
+  it('索引之外的页（CLAUDE.md）退回纯正文', () => {
+    state.index = emptyWikiIndex();
+    const onOpenPage = vi.fn();
+    render(<WikiReadingView rel="CLAUDE.md" content={'---\nx: 1\n---\n\n# 规范正文\n'} onOpenPage={onOpenPage} />);
+    expect(screen.getByText('规范正文')).toBeTruthy();
+    expect(screen.queryByText(/x: 1/)).toBeNull();
+  });
+});

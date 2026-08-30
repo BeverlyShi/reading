@@ -1,19 +1,20 @@
 /**
- * QuestionsPage — 问题 tab（问题导向知识库 · 批 1a，过渡版）
+ * QuestionsPage — 问题 tab（问题导向知识库 · 批 2b）
  *
- * 列出 wiki 根 `questions/` 下的问题页，点开进 WikiPage 读/改。
- * 批 2 会把这一屏升级成「问题 / 论据 / 来源」三列视图，这版只做能进得去的清单。
+ * wiki 根 `questions/` 下的问题页，按状态分未解答 / 部分回答 / 已回答三列（见 QuestionColumns），
+ * 点卡片进 WikiPage 读/改。
  */
 
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { MessageCircleQuestion, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { createFile, seedWiki } from '@/services/wiki/wikiService';
 import { InputDialog } from '@/components/InputDialog';
 import { WikiRootPrompt, useWikiTree } from '@/components/wiki/WikiTabShared';
+import { QuestionColumns } from '@/components/wiki/QuestionColumns';
 
 const QUESTIONS_DIR = 'questions';
 
@@ -91,32 +92,12 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
         )}
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-6 pb-10">
+      {/* 三列各自滚，整屏不滚：状态之间的对比要一眼看全 */}
+      <div className="flex-1 min-h-0 px-6 pb-6">
         {!root ? (
           <WikiRootPrompt hint="问题页是磁盘上的 markdown 文件，选一个目录当 wiki 根，这里就会列出 questions/ 下的问题。" />
-        ) : questions.length === 0 ? (
-          <div className="max-w-[420px] rounded-2xl border border-dashed border-border p-6 flex flex-col items-start gap-2">
-            <div className="text-sm font-semibold">还没有问题页</div>
-            <p className="text-[13px] leading-relaxed text-muted-foreground">
-              在 wiki 根的 questions/ 目录下新建 markdown，一个问题一页，这里就会列出来。
-            </p>
-          </div>
         ) : (
-          <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))' }}>
-            {questions.map(page => (
-              <div
-                key={page.rel}
-                onClick={() => onOpenPage(page.rel)}
-                title={page.rel}
-                className="group cursor-pointer flex items-start gap-3 rounded-xl border border-border bg-card px-4 py-3.5 hover:border-primary/30 hover:bg-muted/40 transition-colors"
-              >
-                <MessageCircleQuestion className="h-4 w-4 mt-0.5 shrink-0 text-muted-foreground/70 group-hover:text-primary" />
-                <span className="min-w-0 text-[13px] font-semibold leading-snug line-clamp-2">
-                  {page.title}
-                </span>
-              </div>
-            ))}
-          </div>
+          <QuestionColumns questions={questions} onOpen={onOpenPage} />
         )}
       </div>
 

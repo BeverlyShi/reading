@@ -1,27 +1,26 @@
 /**
- * WikiPage — wiki 页面的阅读与编辑（wiki 区域 · 批 1）
+ * WikiPage — wiki 页面的阅读与编辑（wiki 区域 · 批 1，版面见批 2b）
  *
- * 一屏两态：预览（react-markdown，与对话气泡同一套渲染配置）与编辑（纯 textarea）。
- * 保存走 wikiService.writeFile，Rust 侧顺手提交一次 git。MVP 不做删除/重命名/富文本。
- * 有未保存改动时离开（返回 / 换文件）弹一次确认，确认后丢弃。
+ * 一屏两态：阅读（按页面类型分化的版面，见 WikiReadingView）与编辑（纯 textarea，
+ * 改的是含页头的整份文件）。保存走 wikiService.writeFile，Rust 侧顺手提交一次 git。
+ * MVP 不做删除/重命名/富文本。有未保存改动时离开（返回 / 换文件）弹一次确认，确认后丢弃。
  * 文件可能被外部 agent 改写，所以窗口重新聚焦时重读一次——但只在没有未保存改动时，绝不覆盖手上的编辑。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { ChevronLeft, Eye, Pencil, Save } from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
-import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough/parseOnly';
 import { readFile, writeFile } from '@/services/wiki/wikiService';
 import { useWikiStore } from '@/stores/wikiStore';
+import { WikiReadingView } from '@/components/wiki/WikiReadingView';
 import { confirmDialog } from '@/lib/nativeDialog';
 import { cn } from '@/lib/utils';
 
-export function WikiPage({ rel, onBack }: {
+export function WikiPage({ rel, onBack, onOpenPage }: {
   rel: string;
   onBack: () => void;
+  /** 正文里的 wiki 链接、元信息里的关联页都走它跳转 */
+  onOpenPage: (rel: string) => void;
 }) {
   const root = useWikiStore(s => s.root);
   const setDirty = useWikiStore(s => s.setDirty);
@@ -162,43 +161,7 @@ export function WikiPage({ rel, onBack }: {
             className="w-full h-full resize-none bg-background px-6 py-5 font-mono text-[13px] leading-relaxed text-foreground outline-none"
           />
         ) : (
-          <div className="h-full overflow-y-auto px-6 py-5">
-            <div className="prose prose-sm prose-neutral max-w-[720px] mx-auto
-                            [&>ul]:pl-4 [&>ol]:pl-4">
-              {/* 渲染配置与对话气泡同源（见 MessageBubble）：cjk-friendly 两枚必须排在 gfm 之后，
-                  否则 `**「小标题」**` 紧贴汉字时强调不生效，裸显成一串星号。
-                  wiki 内容是本地文件、不含模型输出的原始 HTML，故不挂 rehypeRaw/sanitize。 */}
-              <ReactMarkdown
-                remarkPlugins={[remarkGfm, remarkCjkFriendly, remarkCjkFriendlyGfmStrikethrough]}
-                components={{
-                  code: ({ children }) => (
-                    <code className="bg-muted rounded px-1 py-0.5 text-[12px] font-mono">{children}</code>
-                  ),
-                  pre: ({ children }) => (
-                    <pre className="not-prose my-3 overflow-x-auto rounded-lg border border-border/70 bg-foreground/[0.04] px-3 py-2.5 text-[12px] leading-relaxed text-foreground/85 font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
-                      {children}
-                    </pre>
-                  ),
-                  table: ({ children }) => (
-                    <div className="not-prose my-3 overflow-hidden rounded-lg border border-border/70">
-                      <div className="overflow-x-auto">
-                        <table className="w-full border-collapse text-[13px]">{children}</table>
-                      </div>
-                    </div>
-                  ),
-                  thead: ({ children }) => <thead className="bg-foreground/[0.04]">{children}</thead>,
-                  th: ({ children }) => (
-                    <th className="text-left font-semibold text-foreground px-3 py-2 border-b border-border whitespace-nowrap">{children}</th>
-                  ),
-                  td: ({ children }) => (
-                    <td className="px-3 py-2 border-b border-border/50 align-top">{children}</td>
-                  ),
-                }}
-              >
-                {content}
-              </ReactMarkdown>
-            </div>
-          </div>
+          <WikiReadingView rel={rel} content={content} onOpenPage={onOpenPage} />
         )}
       </div>
     </div>

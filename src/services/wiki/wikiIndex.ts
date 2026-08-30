@@ -24,6 +24,9 @@ const DIR_TYPES: Array<[string, WikiPageType]> = [
   ['entities', 'entity'],
 ];
 
+/** 重名裁决用的类型优先级——建索引与视图层解析链接共用同一份顺序 */
+export const PAGE_TYPE_ORDER: WikiPageType[] = DIR_TYPES.map(([, t]) => t);
+
 const IGNORED_NAMES = ['log.md', 'CLAUDE.md'];
 
 export interface WikiPage {

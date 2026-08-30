@@ -193,7 +193,12 @@ function App() {
             )}
             {/* wiki 区域 · 批1：一页 markdown 的阅读/编辑。key 跟随 rel，换文件整页重挂 */}
             {view.page === 'wiki' && (
-              <WikiPage key={view.rel} rel={view.rel} onBack={nav.back} />
+              <WikiPage
+                key={view.rel}
+                rel={view.rel}
+                onBack={nav.back}
+                onOpenPage={rel => void openWikiPage(rel)}
+              />
             )}
           </main>
         </div>
