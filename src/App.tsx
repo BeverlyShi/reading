@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import './App.css';
 import { FullScreenReaderPage } from './pages/FullScreenReaderPage';
 import { WikiPage } from './pages/WikiPage';
+import { QuestionsPage } from './pages/QuestionsPage';
+import { LibraryPage } from './pages/LibraryPage';
+import { MaterialsPage } from './pages/MaterialsPage';
 import { useNavigationStack } from './hooks/useNavigationStack';
 import { useBookStore } from './stores/bookStore';
 import { useWikiStore } from './stores/wikiStore';
-import { PanelLeftOpen } from 'lucide-react';
 import { Toaster } from '@/components/ui/sonner';
-import { Button } from '@/components/ui/button';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 import { ImportModal } from '@/components/ImportModal';
-import { LibrarySidebar } from '@/components/LibrarySidebar';
+import { NavRail, type TabKey } from '@/components/NavRail';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
 import { EvalPanel } from '@/components/dev/EvalPanel';
 import { GlobalAgentDock } from '@/components/ChatPanel/GlobalAgentDock';
@@ -22,10 +23,11 @@ import { initExtensionImportListener } from '@/services/extensionImportService';
 import { initMcpBridgeListener } from '@/services/mcpBridgeService';
 import { toast } from 'sonner';
 
-// 界面重构 · 批1：单界面壳——常驻内容库侧栏 + 主舞台。主舞台默认空白，
-// 点书开整屏阅读、点 wiki 文件开 wiki 页；多 tab（书架/词库/检索验收/Skill Lab）整体退役。
+// 问题导向知识库 · 批1a：三 tab 应用壳——左栏纯导航（问题/书库/资料），内容全在正文区展开。
+// 详情页（整屏阅读 / wiki 页）同样走导航栈，返回回来时那一屏。
 type AppView =
-  | { page: 'home' }
+  // tab 主视图；library 可带 topicId 进二级（string = 某主题，null = 未整理，缺省 = 一级）
+  | { page: 'tab'; tab: TabKey; topicId?: string | null }
   // 知识库改造 · 批0a：整屏阅读。点书不再寄生在画布的阅读栏里，阅读自己就是一屏。
   | { page: 'reader'; bookId: string }
   // wiki 区域 · 批1：自选磁盘目录里的一页 markdown（rel = 相对 wiki 根的路径）。
@@ -34,29 +36,16 @@ type AppView =
 
 const SIDEBAR_COLLAPSED_KEY = 'librarySidebar.collapsed';
 
-/** 主舞台空白态：素净占位 + 导入入口。全局 Agent 环境沿用旧内容库页的 bookshelf 语义 */
-function HomeStage({ onImport }: { onImport: () => void }) {
-  useEffect(() => {
-    useAgentShellStore.getState().publishEnv({ kind: 'bookshelf' });
-    return () => useAgentShellStore.getState().clearEnv();
-  }, []);
-  return (
-    <div data-tauri-drag-region className="flex h-full flex-col items-center justify-center gap-4 bg-background">
-      <p className="text-sm text-muted-foreground">点选左侧一本书开始阅读</p>
-      <Button variant="outline" size="sm" onClick={onImport}>导入内容</Button>
-    </div>
-  );
-}
-
 function App() {
   // 轻量导航栈（BEV-190 / P0-3）：push=进入新屏、replace=原屏换参、back=回来时那一屏。
-  // 栈底恒为空白主舞台；阅读屏/wiki 页全程走栈，返回都回「来时那一屏」（评审决策 B）。
-  const nav = useNavigationStack<AppView>({ page: 'home' });
+  // 栈底恒为问题 tab；tab 之间横跳走 replace（不压栈），阅读屏/wiki 页 push 进来，
+  // 返回都回「来时那一屏」（评审决策 B）。
+  const nav = useNavigationStack<AppView>({ page: 'tab', tab: 'questions' });
   const view = nav.current;
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
   // 导入面板：侧栏「＋」与空白态「导入内容」共用同一个实例
   const [importOpen, setImportOpen] = useState(false);
-  // 侧栏收起态（跨会话记住）：收起后主舞台左侧只留一条容展开按钮的窄边
+  // 导航栏收起态（跨会话记住）：收起后只剩一条 56px 的图标栏
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1',
   );
@@ -108,7 +97,16 @@ function App() {
     [openBookFromChat],
   );
 
-  // 侧栏点书 → 整屏阅读（知识库改造 · 批0a：阅读不再寄生在画布的阅读栏里，也就不用为开书 ensure 项目）。
+  // 导航栏高亮：停在阅读/wiki 详情时取栈里最近的那个 tab（从哪个 tab 进来的就亮哪个）
+  const activeTab = useMemo<TabKey>(() => {
+    for (let i = nav.stack.length - 1; i >= 0; i--) {
+      const v = nav.stack[i];
+      if (v.page === 'tab') return v.tab;
+    }
+    return 'questions';
+  }, [nav.stack]);
+
+  // 书库点书 → 整屏阅读（知识库改造 · 批0a：阅读不再寄生在画布的阅读栏里，也就不用为开书 ensure 项目）。
   // transcript 未转写完成时无正文可读，沿用旧内容库的提示，不进空阅读器。
   // 已经停在阅读屏时换书 = 横跳（replace，不入栈），返回仍回来时那一屏。
   const openBookFromSidebar = useCallback((bookId: string) => {
@@ -122,9 +120,9 @@ function App() {
     if (view.page === 'reader') nav.replace(next); else nav.push(next);
   }, [nav, view.page]);
 
-  // 侧栏点 wiki 文件 → wiki 页；wiki 页之间换文件同属横跳（replace，不入栈）。
+  // tab 页点 wiki 文件 → wiki 页；wiki 页之间换文件同属横跳（replace，不入栈）。
   // 正编辑着没保存就换文件：确认一次再丢（页面自己的返回按钮同款确认，见 WikiPage）
-  const openWikiFromSidebar = useCallback((rel: string) => {
+  const openWikiPage = useCallback((rel: string) => {
     if (view.page === 'wiki') {
       if (useWikiStore.getState().dirty && !window.confirm('有未保存的修改，确定离开吗？')) return;
       nav.replace({ page: 'wiki', rel });
@@ -133,41 +131,55 @@ function App() {
     }
   }, [nav, view.page]);
 
+  // 切 tab = 横跳（replace，不压栈）：从详情页切走同样只换当前这一屏。
+  // 再点一次当前 tab 回到它的一级（书库二级的 topicId 一并丢掉）。
+  const selectTab = useCallback((tab: TabKey) => {
+    if (view.page === 'wiki'
+      && useWikiStore.getState().dirty
+      && !window.confirm('有未保存的修改，确定离开吗？')) return;
+    nav.replace({ page: 'tab', tab });
+  }, [nav, view.page]);
+
+  // 书库一级 ↔ 二级：同一个 tab 内换参，走 replace
+  const openLibraryTopic = useCallback((topicId: string | null) => {
+    nav.replace({ page: 'tab', tab: 'library', topicId });
+  }, [nav]);
+
+  // 稳定引用：书库把它发布进 Agent 环境（每渲染换一个新函数会让环境反复重发）
+  const openImport = useCallback(() => setImportOpen(true), []);
+
   return (
     <>
       {/* 停靠让位层：Agent 吸附成侧栏时，正文整体被 --agent-dock-l / --agent-dock-r 挤窄（见 App.css）。
           悬浮球 / 面板 / Toaster / dev 组件都是 fixed，留在这层外面，不该吃这份 padding。 */}
       <div className="agent-dock-inset">
         <div className="flex flex-row h-screen bg-background">
-          {/* 常驻内容库侧栏：主题树 / 书籍列表 / 搜索 / 导入 / 收起 */}
-          <LibrarySidebar
+          {/* 左栏纯导航：问题 / 书库 / 资料 + 收起 + 设置 */}
+          <NavRail
             collapsed={sidebarCollapsed}
-            onCollapse={() => collapseSidebar(true)}
-            activeBookId={view.page === 'reader' ? view.bookId : undefined}
-            onImport={() => setImportOpen(true)}
+            onToggleCollapse={() => collapseSidebar(!sidebarCollapsed)}
+            active={activeTab}
+            onSelect={selectTab}
             onOpenSettings={() => setApiSettingsOpen(true)}
-            onOpenBook={openBookFromSidebar}
-            activeWikiRel={view.page === 'wiki' ? view.rel : undefined}
-            onOpenWikiPage={openWikiFromSidebar}
-            // 删掉的正是舞台上开着的书/主题：清栈回空白态（栈里还留着指向已删对象的旧屏，不能只 back）
-            onGoHome={() => nav.reset({ page: 'home' })}
           />
-          {/* 收起后左上角浮出的展开按钮；主舞台让出一条 36px 窄边，免得压住各页自己的顶栏按钮。
-              pt-8 = 让开 macOS overlay 标题栏的红绿灯（窗口左上角，按钮排到它下方） */}
-          {sidebarCollapsed && (
-            <div className="w-9 h-full shrink-0 pt-8 flex justify-center">
-              <button
-                onClick={() => collapseSidebar(false)}
-                title="展开侧栏"
-                className="w-7 h-7 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-              >
-                <PanelLeftOpen className="h-4 w-4" />
-              </button>
-            </div>
-          )}
-          {/* 主舞台：空白态 / 阅读器 / wiki 页 */}
+          {/* 正文区：三个 tab / 阅读器 / wiki 页 */}
           <main className="flex-1 min-w-0 h-full overflow-hidden">
-            {view.page === 'home' && <HomeStage onImport={() => setImportOpen(true)} />}
+            {view.page === 'tab' && view.tab === 'questions' && (
+              <QuestionsPage onOpenPage={openWikiPage} />
+            )}
+            {view.page === 'tab' && view.tab === 'library' && (
+              <LibraryPage
+                topicId={view.topicId}
+                onOpenTopic={openLibraryTopic}
+                onBackToTopics={() => nav.replace({ page: 'tab', tab: 'library' })}
+                onOpenBook={openBookFromSidebar}
+                onOpenWikiPage={openWikiPage}
+                onImport={openImport}
+              />
+            )}
+            {view.page === 'tab' && view.tab === 'materials' && (
+              <MaterialsPage onOpenPage={openWikiPage} />
+            )}
             {/* 知识库改造 · 批0a：整屏阅读。key 跟随 bookId，换书整页重挂 */}
             {view.page === 'reader' && (
               <FullScreenReaderPage

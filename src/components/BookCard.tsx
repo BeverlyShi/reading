@@ -1,114 +1,158 @@
-import { Badge } from "@/components/ui/badge";
-import { Progress } from "@/components/ui/progress";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
-import { Book } from "@/types/book";
-import { getPlaceholderColor, getStatusLabel } from "@/lib/cover";
-import { BookOpen, Play } from "lucide-react";
+/**
+ * BookCard — 书库二级（主题内书目网格）的书卡（问题导向知识库 · 批 1a）
+ *
+ * 竖版封面 + 标题/作者/「格式 · 添加时间」。封面缺席时用标题色块兜底（getPlaceholderColor）。
+ * hover 出两个动作：「阅读」进整屏阅读；「看摘要」跳这本书在 wiki 里的来源页——没有来源页
+ * （或没设 wiki 根）时是禁用态。⋯ 菜单管「移动到主题…」与「移除」。
+ */
 
-interface BookCardProps {
-  book: Book;
-  onOpen: (id: string) => void;
-  onEdit: (id: string) => void;
-  onRemove: (id: string) => void;
-  onReanalyze?: (id: string) => void;
+import { useState } from 'react';
+import { BookOpen, FileText, MoreHorizontal } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { getPlaceholderColor } from '@/lib/cover';
+import { cn } from '@/lib/utils';
+import type { Book, Topic } from '@/types/book';
+
+const FORMAT_LABELS: Record<Book['format'], string> = {
+  epub: 'EPUB',
+  pdf: 'PDF',
+  article: '文章',
+  transcript: '音视频',
+};
+
+/** 添加时间只到「几月几号」——书卡上不需要更精确 */
+function shortDate(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
-export function BookCard({ book, onOpen, onEdit, onRemove, onReanalyze }: BookCardProps) {
-  const statusLabel = getStatusLabel(book);
-  const bgColor = getPlaceholderColor(book.title);
+export function BookCard({ book, topics, sourceRel, onRead, onOpenSummary, onMoveToTopic, onRemove }: {
+  book: Book;
+  topics: Topic[];
+  /** 该书在 wiki 里的来源页 rel；null = 还没有，「看摘要」禁用 */
+  sourceRel: string | null;
+  onRead: (id: string) => void;
+  onOpenSummary: (rel: string) => void;
+  onMoveToTopic: (bookId: string, topicId: string | null) => void;
+  onRemove: (book: Book) => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const pick = (topicId: string | null) => {
+    setMenuOpen(false);
+    onMoveToTopic(book.id, topicId);
+  };
 
   return (
-    <ContextMenu>
-      <ContextMenuTrigger
-        className="group cursor-pointer flex flex-col gap-2"
-        onClick={() => onOpen(book.id)}
+    <div className="group flex flex-col gap-2">
+      <div
+        onClick={() => onRead(book.id)}
+        className="relative aspect-[2/3] rounded-lg overflow-hidden bg-muted cursor-pointer"
       >
-        <div className="relative aspect-[2/3] rounded-lg overflow-hidden bg-muted">
-          {book.coverData ? (
-            <img
-              src={book.coverData}
-              alt={book.title}
-              className="w-full h-full object-cover"
-            />
-          ) : (
-            <div
-              className="w-full h-full flex flex-col items-center justify-center px-3 gap-1.5"
-              style={{ backgroundColor: bgColor }}
-            >
-              <span className="text-white text-sm font-medium text-center leading-snug line-clamp-3">
-                {book.title}
-              </span>
-              <span className="text-white/50 text-xs text-center truncate w-full">
-                {book.author || "未知作者"}
-              </span>
-            </div>
-          )}
-
-          <Badge
-            variant="secondary"
-            className="absolute top-2 right-2 text-[10px] px-1.5 h-[18px] uppercase font-mono"
+        {book.coverData ? (
+          <img src={book.coverData} alt={book.title} className="w-full h-full object-cover" />
+        ) : (
+          <div
+            className="w-full h-full flex items-center justify-center"
+            style={{ backgroundColor: getPlaceholderColor(book.title) }}
           >
-            {book.format}
-          </Badge>
-
-          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-            <div className="rounded-full bg-white/20 backdrop-blur-sm p-2.5">
-              <Play className="h-5 w-5 text-white fill-white" />
-            </div>
+            <span className="text-white text-3xl font-bold select-none">{book.title[0]}</span>
           </div>
-        </div>
-
-        <div className="flex flex-col gap-1 px-0.5">
-          <p className="font-semibold text-sm leading-tight truncate">
-            {book.title}
-          </p>
-          <p className="text-xs text-muted-foreground truncate">
-            {book.author || "未知作者"}
-          </p>
-          <div className="flex items-center gap-2 mt-0.5">
-            <Progress
-              value={book.progress?.progressPercent ?? 0}
-              className="h-[3px] flex-1"
-            />
-            <span className="text-[11px] text-muted-foreground tabular-nums">
-              {book.progress?.progressPercent ?? 0}%
-            </span>
-          </div>
-          <p className="text-[11px] text-muted-foreground/60">{statusLabel}</p>
-        </div>
-      </ContextMenuTrigger>
-
-      <ContextMenuContent className="w-44">
-        <ContextMenuItem onClick={() => onOpen(book.id)}>
-          <BookOpen className="mr-2 h-3.5 w-3.5" />
-          继续阅读
-        </ContextMenuItem>
-        <ContextMenuItem onClick={() => onEdit(book.id)}>
-          编辑书籍信息
-        </ContextMenuItem>
-        <ContextMenuItem>在 Finder 中显示</ContextMenuItem>
-        {onReanalyze && (
-          <>
-            <ContextMenuSeparator />
-            <ContextMenuItem onClick={() => onReanalyze(book.id)}>
-              重新分析主题和摘要
-            </ContextMenuItem>
-          </>
         )}
-        <ContextMenuSeparator />
-        <ContextMenuItem
-          className="text-destructive focus:text-destructive"
-          onClick={() => onRemove(book.id)}
+
+        {/* hover 遮罩：阅读 / 看摘要 */}
+        <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-2">
+          <button
+            onClick={e => { e.stopPropagation(); onRead(book.id); }}
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white text-[13px] font-semibold text-foreground hover:bg-white/90 transition-colors"
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            阅读
+          </button>
+          <button
+            onClick={e => {
+              e.stopPropagation();
+              if (sourceRel) onOpenSummary(sourceRel);
+            }}
+            disabled={!sourceRel}
+            title={sourceRel ? '打开这本书的来源页' : '这本书还没有来源页'}
+            className={cn(
+              'inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] font-semibold transition-colors',
+              sourceRel
+                ? 'bg-white/20 text-white hover:bg-white/30'
+                : 'bg-white/10 text-white/50 cursor-not-allowed',
+            )}
+          >
+            <FileText className="h-3.5 w-3.5" />
+            {sourceRel ? '看摘要' : '暂无摘要'}
+          </button>
+        </div>
+
+        {/* ⋯ 菜单：移动到主题 / 移除 */}
+        <div
+          onClick={e => e.stopPropagation()}
+          className={cn(
+            'absolute top-1.5 right-1.5 transition-opacity',
+            menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+          )}
         >
-          从书架移除
-        </ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
+          <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+            <PopoverTrigger
+              title="更多"
+              className="w-6 h-6 flex items-center justify-center rounded-md bg-background/85 text-muted-foreground hover:text-foreground transition-colors"
+            >
+              <MoreHorizontal className="h-3.5 w-3.5" />
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-44 p-1.5">
+              <p className="px-2 py-1 text-[11px] text-muted-foreground">移动到主题…</p>
+              <div className="max-h-52 overflow-y-auto">
+                {topics.map(t => (
+                  <button
+                    key={t.id}
+                    onClick={() => pick(t.id)}
+                    disabled={(book.topicId ?? null) === t.id}
+                    className={cn(
+                      'w-full text-left px-2 py-1.5 rounded-md text-[13px] truncate transition-colors',
+                      (book.topicId ?? null) === t.id
+                        ? 'text-muted-foreground/50 cursor-default'
+                        : 'text-foreground hover:bg-muted',
+                    )}
+                  >
+                    {t.name}
+                  </button>
+                ))}
+                <button
+                  onClick={() => pick(null)}
+                  disabled={(book.topicId ?? null) === null}
+                  className={cn(
+                    'w-full text-left px-2 py-1.5 rounded-md text-[13px] truncate transition-colors',
+                    (book.topicId ?? null) === null
+                      ? 'text-muted-foreground/50 cursor-default'
+                      : 'text-foreground hover:bg-muted',
+                  )}
+                >
+                  未整理
+                </button>
+              </div>
+              <div className="my-1 h-px bg-border" />
+              <button
+                onClick={() => { setMenuOpen(false); onRemove(book); }}
+                className="w-full text-left px-2 py-1.5 rounded-md text-[13px] text-destructive hover:bg-destructive/10 transition-colors"
+              >
+                移除
+              </button>
+            </PopoverContent>
+          </Popover>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-0.5 px-0.5">
+        <p className="text-[13px] font-semibold leading-snug line-clamp-2" title={book.title}>{book.title}</p>
+        <p className="text-xs text-muted-foreground truncate">{book.author || '未知作者'}</p>
+        <p className="text-[11px] text-muted-foreground/70">
+          {FORMAT_LABELS[book.format]} · {shortDate(book.createdAt)}
+        </p>
+      </div>
+    </div>
   );
 }

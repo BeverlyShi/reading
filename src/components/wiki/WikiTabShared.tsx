@@ -1,0 +1,80 @@
+/**
+ * WikiTabShared — 问题 / 资料两个 tab 共用的 wiki 零件（问题导向知识库 · 批 1a）
+ *
+ * 两个 tab 都直接读 wikiStore 的扁平树：挂载时 loadRoot，窗口重新聚焦时重列一次
+ * （文件常被外部 agent 直接写进磁盘，逻辑从退役的 WikiSection 搬来）。
+ * 未设 wiki 根时统一出「选择 wiki 目录」引导卡片。
+ */
+
+import { useCallback, useEffect, useRef } from 'react';
+import { toast } from 'sonner';
+import { FolderPlus } from 'lucide-react';
+import { useWikiStore } from '@/stores/wikiStore';
+import type { WikiEntry } from '@/services/wiki/wikiService';
+
+/** wiki 根 + 文件树（含聚焦自动重列）。两个 tab 共用同一份 store 状态。 */
+export function useWikiTree() {
+  const root = useWikiStore(s => s.root);
+  const tree = useWikiStore(s => s.tree);
+  const loadRoot = useWikiStore(s => s.loadRoot);
+  const refreshTree = useWikiStore(s => s.refreshTree);
+  const lastRefreshAt = useRef(0);
+
+  useEffect(() => { void loadRoot(); }, [loadRoot]);
+
+  // 窗口重新聚焦 = 用户刚从外部工具切回来，顺手重列一次树（2 秒内不重复刷）
+  useEffect(() => {
+    const onFocus = () => {
+      const now = Date.now();
+      if (now - lastRefreshAt.current < 2000) return;
+      lastRefreshAt.current = now;
+      void refreshTree();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refreshTree]);
+
+  return { root, tree };
+}
+
+/** 某个目录下直接挂着的 .md 文件（不递归子目录），按名称排。目录不存在就是空数组 */
+export function filesUnder(tree: WikiEntry[], dir: string): WikiEntry[] {
+  const prefix = `${dir}/`;
+  return tree
+    .filter(e => !e.isDir
+      && e.relPath.startsWith(prefix)
+      && !e.relPath.slice(prefix.length).includes('/')
+      && e.relPath.toLowerCase().endsWith('.md'))
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+}
+
+/** 文件名去扩展名——列表上不必看见 .md */
+export function pageTitle(entry: WikiEntry): string {
+  return entry.name.replace(/\.md$/i, '');
+}
+
+/** 未设 wiki 根时的引导卡片：选定目录后 store 自动重列树，本页跟着出内容 */
+export function WikiRootPrompt({ hint }: { hint: string }) {
+  const chooseRoot = useWikiStore(s => s.chooseRoot);
+  const pick = useCallback(async () => {
+    try {
+      await chooseRoot();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '选择目录失败，请重试');
+    }
+  }, [chooseRoot]);
+
+  return (
+    <div className="max-w-[420px] rounded-2xl border border-dashed border-border p-6 flex flex-col items-start gap-3">
+      <div className="text-sm font-semibold">还没有选择 wiki 目录</div>
+      <p className="text-[13px] leading-relaxed text-muted-foreground">{hint}</p>
+      <button
+        onClick={() => void pick()}
+        className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-primary text-primary-foreground text-[13px] font-semibold hover:bg-primary/90 transition-colors"
+      >
+        <FolderPlus className="h-3.5 w-3.5" />
+        选择 wiki 目录
+      </button>
+    </div>
+  );
+}

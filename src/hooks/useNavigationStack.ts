@@ -22,6 +22,8 @@ export function useNavigationStack<T>(initial: T) {
   return {
     current: stack[stack.length - 1],
     canBack: stack.length > 1,
+    /** 整条栈：外壳要从里面取「最近的那个 tab」给导航栏高亮（见 App） */
+    stack,
     push, back, replace, reset,
   };
 }
