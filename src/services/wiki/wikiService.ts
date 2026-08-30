@@ -19,8 +19,8 @@ export interface WikiEntry {
 
 const ROOT_KEY = 'wiki_root';
 
-/** 骨架里的两个固定页：排序时按这个顺序置顶（CLAUDE.md 是规范层，垫底） */
-export const WIKI_PINNED_FILES = ['log.md', 'CLAUDE.md'];
+/** 骨架里的固定页：排序时置顶（CLAUDE.md 是规范层，排在目录之后、其余文件之前） */
+export const WIKI_PINNED_FILES = ['CLAUDE.md'];
 
 // ── 纯函数（可单测）────────────────────────────────────────────────────────
 

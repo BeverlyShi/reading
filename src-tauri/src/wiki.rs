@@ -35,16 +35,11 @@ pub struct WikiImageData {
     pub data: String,
 }
 
-/// 骨架里的两个固定页与四个分类目录（播种幂等：已存在的一概不覆盖）。
+/// 骨架里的固定页与四个分类目录（播种幂等：已存在的一概不覆盖）。
 /// 索引与总览由应用即时计算，不再落成文件；分析写进问题页，不再有 analyses/。
 /// CLAUDE.md 是这个 wiki 的规范层，写给未来操作该目录的 agent 看。
-const SEED_FILES: &[(&str, &str)] = &[("log.md", SEED_LOG), ("CLAUDE.md", SEED_CLAUDE)];
+const SEED_FILES: &[(&str, &str)] = &[("CLAUDE.md", SEED_CLAUDE)];
 const SEED_DIRS: &[&str] = &["questions", "sources", "concepts", "entities"];
-
-const SEED_LOG: &str = r##"# Log
-
-仅追加的操作日志。格式：`## [YYYY-MM-DD] 操作类型 | 标题`，不得修改或删除已有条目。
-"##;
 
 const SEED_CLAUDE: &str = r##"# Wiki 维护规范（schema 层）
 
@@ -62,7 +57,6 @@ const SEED_CLAUDE: &str = r##"# Wiki 维护规范（schema 层）
 - `sources/` 来源页：一篇素材（书/文章/播客）的摘要——它回答了哪些问题、关键内容、与已有页面的矛盾、提出但没答的问题。写一次即定稿，不随新素材重写。
 - `concepts/` 概念页：各来源对这个概念的说法及其分歧（不是给一个定义）。
 - `entities/` 实体页：你的素材说了这个实体什么（不做百科条目）。
-- `log.md` 收录时间线，只追加，不修改历史条目。
 - `CLAUDE.md` 本文件。
 
 不设 `analyses/`、`index.md`、`overview.md`——分析写进问题页正文；索引与总览由应用即时计算。
@@ -122,8 +116,7 @@ relations:
 2. 写/更新 `sources/` 来源页（含 book_id）。
 3. 更新命中的问题页「当前回答」；来源之间打架时，把矛盾写在问题页正文最上方，不擅自裁决。
 4. 更新涉及的概念/实体页。
-5. 在 `log.md` 追加一行收录记录。
-6. 出现新的未解答问题就建新问题页（status: 未解答）。
+5. 出现新的未解答问题就建新问题页（status: 未解答）。
 
 ## 铁律
 

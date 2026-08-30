@@ -5,7 +5,7 @@
  * 解析页头与正文链接，算出「每页是什么 + 链到谁 + 被谁链」。零新增存储，纯内存，
  * 每次 refresh 全量重建（页面数量级几百，重建比增量维护便宜也不会漂）。
  *
- * 页面类型由目录决定；`log.md`、`CLAUDE.md` 与四目录之外的一切（含旧口径遗留的
+ * 页面类型由目录决定；`CLAUDE.md` 与四目录之外的一切（含旧口径遗留的
  * `analyses/`）一律忽略，不报错。IO 走注入的 ports，测试直接喂内存数据（参照
  * packages/core 的 retrieval ports 风格）。
  */
@@ -27,7 +27,7 @@ const DIR_TYPES: Array<[string, WikiPageType]> = [
 /** 重名裁决用的类型优先级——建索引与视图层解析链接共用同一份顺序 */
 export const PAGE_TYPE_ORDER: WikiPageType[] = DIR_TYPES.map(([, t]) => t);
 
-const IGNORED_NAMES = ['log.md', 'CLAUDE.md'];
+const IGNORED_NAMES = ['CLAUDE.md'];
 
 export interface WikiPage {
   rel: string;

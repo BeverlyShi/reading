@@ -40,7 +40,7 @@ describe('validateWikiRel', () => {
 });
 
 describe('sortWikiTree', () => {
-  it('目录在前、固定页按 log/CLAUDE 顺序置顶、其余按名称', () => {
+  it('目录在前、CLAUDE.md 置顶、其余按名称（残留 log.md 只是普通文件）', () => {
     const sorted = sortWikiTree([
       file('zeta.md'),
       file('CLAUDE.md'),
@@ -51,8 +51,8 @@ describe('sortWikiTree', () => {
     ]);
     expect(sorted.map(e => e.name)).toEqual([
       'questions', 'sources',
-      'log.md', 'CLAUDE.md',
-      'alpha.md', 'zeta.md',
+      'CLAUDE.md',
+      'alpha.md', 'log.md', 'zeta.md',
     ]);
   });
 

@@ -32,7 +32,7 @@ describe('pageTypeOf', () => {
     expect(pageTypeOf('entities/d.md')).toBe('entity');
   });
 
-  it('固定页与目录外的一切忽略', () => {
+  it('固定页与目录外的一切忽略（含残留 log.md）', () => {
     expect(pageTypeOf('log.md')).toBeNull();
     expect(pageTypeOf('CLAUDE.md')).toBeNull();
     expect(pageTypeOf('analyses/旧口径.md')).toBeNull();
