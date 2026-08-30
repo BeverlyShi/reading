@@ -18,12 +18,14 @@ use base64::Engine;
 use serde::Serialize;
 
 /// 树里的一行：目录或 .md 文件。rel_path 一律用 `/` 分隔，前端拿它当 key 与路由参数。
+/// mtime_ms 是文件的修改时间（毫秒）；目录不给，取不到时间戳的文件也不给。
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WikiEntry {
     pub rel_path: String,
     pub name: String,
     pub is_dir: bool,
+    pub mtime_ms: Option<u64>,
 }
 
 /// 正文图片的一次读取结果：前端拼成 `data:{mime};base64,{data}`。
@@ -293,12 +295,21 @@ fn walk(dir: &Path, prefix: &str, depth: usize, out: &mut Vec<WikiEntry>) {
         };
         let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
         if is_dir {
-            out.push(WikiEntry { rel_path: rel_path.clone(), name, is_dir: true });
+            out.push(WikiEntry { rel_path: rel_path.clone(), name, is_dir: true, mtime_ms: None });
             walk(&entry.path(), &rel_path, depth + 1, out);
         } else if name.to_ascii_lowercase().ends_with(".md") {
-            out.push(WikiEntry { rel_path, name, is_dir: false });
+            let mtime_ms = mtime_millis(&entry.path());
+            out.push(WikiEntry { rel_path, name, is_dir: false, mtime_ms });
         }
     }
+}
+
+/// 文件修改时间（毫秒）。平台不支持、时间早于纪元或读不到元数据一律 None——
+/// 前端拿不到就退回「创建日」，不是错误。
+fn mtime_millis(path: &Path) -> Option<u64> {
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    let since_epoch = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(since_epoch.as_millis() as u64)
 }
 
 #[tauri::command]

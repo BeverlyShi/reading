@@ -36,6 +36,8 @@ export interface WikiPage {
   title: string;
   status: QuestionStatus;
   createdAt: string | null;
+  /** 文件修改时间（毫秒），来自列树；取不到就只剩 createdAt 可显示 */
+  mtimeMs: number | null;
   mergedFrom: string[];
   relations: WikiRelations;
   bookId: string | null;
@@ -101,15 +103,15 @@ export async function buildWikiIndex(ports: WikiIndexPorts): Promise<WikiIndex> 
 
   const texts = await Promise.all(files.map(async f => {
     try {
-      return { rel: f.relPath, text: await ports.readFile(f.relPath) };
+      return { rel: f.relPath, mtimeMs: f.mtimeMs ?? null, text: await ports.readFile(f.relPath) };
     } catch {
-      return { rel: f.relPath, text: null };
+      return { rel: f.relPath, mtimeMs: f.mtimeMs ?? null, text: null };
     }
   }));
 
   // 第一遍：解析每页的页头与链接名（链接此时还是名字，全库齐了才能解析成 rel）
   const rawLinks = new Map<string, string[]>();
-  for (const { rel, text } of texts) {
+  for (const { rel, mtimeMs, text } of texts) {
     if (text === null) {
       index.warnings.push(`${rel}: 读取失败，已跳过`);
       continue;
@@ -123,6 +125,7 @@ export async function buildWikiIndex(ports: WikiIndexPorts): Promise<WikiIndex> 
       title: titleOf(rel),
       status: parsed.meta.status,
       createdAt: parsed.meta.createdAt,
+      mtimeMs,
       mergedFrom: parsed.meta.mergedFrom,
       relations: parsed.meta.relations,
       bookId: parsed.meta.bookId,

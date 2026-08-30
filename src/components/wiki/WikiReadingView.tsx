@@ -15,12 +15,15 @@ import {
   buildNameIndex,
   conflictPages,
   formatMonthDay,
+  formatMonthDayFromMs,
   mergedFromEntries,
   relatedConceptPages,
   type WikiNameIndex,
 } from '@/services/wiki/pageView';
+import type { PageEditors } from '@/services/wiki/pageAttribution';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
+import { EditorAvatars, editorsLabel } from './EditorAvatars';
 import { WikiMarkdown } from './WikiMarkdown';
 import { STATUS_DOT, TYPE_META } from './wikiVisuals';
 
@@ -30,13 +33,22 @@ export function WikiReadingView({ rel, content, onOpenPage }: {
   content: string;
   onOpenPage: (rel: string) => void;
 }) {
-  const { index } = useWikiIndex();
+  const { index, attribution } = useWikiIndex();
   const names = useMemo(() => buildNameIndex(index), [index]);
   const body = useMemo(() => splitFrontmatter(content).body, [content]);
   const page = index.byRel.get(rel) ?? null;
 
   if (page?.type === 'question') {
-    return <QuestionLayout page={page} body={body} index={index} names={names} onOpenPage={onOpenPage} />;
+    return (
+      <QuestionLayout
+        page={page}
+        body={body}
+        index={index}
+        names={names}
+        editors={attribution?.get(rel)}
+        onOpenPage={onOpenPage}
+      />
+    );
   }
   if (page) {
     return <MaterialLayout page={page} body={body} names={names} onOpenPage={onOpenPage} />;
@@ -52,15 +64,18 @@ export function WikiReadingView({ rel, content, onOpenPage }: {
 
 // ── 问题页：左正文 + 右元信息 ──────────────────────────────────────────────
 
-function QuestionLayout({ page, body, index, names, onOpenPage }: {
+function QuestionLayout({ page, body, index, names, editors, onOpenPage }: {
   page: WikiPage;
   body: string;
   index: WikiIndex;
   names: WikiNameIndex;
+  /** 这一页被谁编辑过；没有记录就不出那一行 */
+  editors?: PageEditors;
   onOpenPage: (rel: string) => void;
 }) {
   const conflicts = useMemo(() => conflictPages(page, index, names), [page, index, names]);
   const concepts = useMemo(() => relatedConceptPages(page, index, names), [page, index, names]);
+  const editorsText = editors ? editorsLabel(editors) : null;
 
   return (
     <div className="h-full overflow-y-auto px-6 py-5">
@@ -81,7 +96,13 @@ function QuestionLayout({ page, body, index, names, onOpenPage }: {
               <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
               <span className="text-[12px] text-muted-foreground">{page.status}</span>
             </div>
-            {/* 编辑者行留槽（批 2d）、审查三态行留槽（批 4）：数据没到之前不出这两行 */}
+            {/* 审查三态行留槽（批 4）：数据没到之前不出那一行 */}
+            {editorsText && (
+              <div className="flex items-center gap-2">
+                <EditorAvatars editors={editors} />
+                <span className="text-[12px] text-muted-foreground">{editorsText}</span>
+              </div>
+            )}
             {concepts.length > 0 && (
               <div>
                 <div className="text-[12px] font-semibold text-muted-foreground mb-2">相关概念</div>
@@ -106,19 +127,25 @@ function QuestionLayout({ page, body, index, names, onOpenPage }: {
   );
 }
 
-/** 页头：标题 + 时间 + 合并来源。时间口径见批 2b 说明——树里暂无 mtime，先显示创建日 */
+/**
+ * 页头：标题 + 时间 + 合并来源。时间优先报文件修改时间（页面被外部 agent 反复重写，
+ * 「什么时候更新的」比「什么时候建的」有用），列树给不出 mtime 才退回 frontmatter 的创建日。
+ */
 function PageHeader({ page, names, onOpenPage }: {
   page: WikiPage;
   names: WikiNameIndex;
   onOpenPage: (rel: string) => void;
 }) {
+  const updated = formatMonthDayFromMs(page.mtimeMs);
   const created = formatMonthDay(page.createdAt);
   const merged = mergedFromEntries(page, names);
 
   return (
     <div>
       <h1 className="text-xl font-bold leading-snug break-words">{page.title}</h1>
-      {created && <div className="mt-1.5 text-[12px] text-muted-foreground tabular-nums">{created}创建</div>}
+      {updated
+        ? <div className="mt-1.5 text-[12px] text-muted-foreground tabular-nums">{updated}更新</div>
+        : created && <div className="mt-1.5 text-[12px] text-muted-foreground tabular-nums">{created}创建</div>}
       {merged.length > 0 && (
         <div className="mt-1 text-[12px] text-muted-foreground">
           合并自：

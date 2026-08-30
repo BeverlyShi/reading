@@ -1,20 +1,26 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 
+import type { WikiAttribution } from '@/services/wiki/pageAttribution';
 import { buildWikiIndex, emptyWikiIndex, type WikiIndex, type WikiIndexPorts } from '@/services/wiki/wikiIndex';
 import type { WikiEntry } from '@/services/wiki/wikiService';
 
-// 索引由测试直接喂，不走 store（store 会去碰 Tauri 命令）
-const state = vi.hoisted(() => ({ index: null as unknown as WikiIndex }));
+// 索引与归属由测试直接喂，不走 store（store 会去碰 Tauri 命令）
+const state = vi.hoisted(() => ({
+  index: null as unknown as WikiIndex,
+  attribution: new Map() as WikiAttribution,
+}));
 vi.mock('@/stores/wikiIndexStore', () => ({
-  useWikiIndex: () => ({ index: state.index, loading: false, warnings: [], refresh: vi.fn() }),
+  useWikiIndex: () => ({
+    index: state.index, loading: false, warnings: [], attribution: state.attribution, refresh: vi.fn(),
+  }),
 }));
 
 const { WikiReadingView } = await import('@/components/wiki/WikiReadingView');
 
-function memoryPorts(files: Record<string, string>): WikiIndexPorts {
+function memoryPorts(files: Record<string, string>, mtimes: Record<string, number> = {}): WikiIndexPorts {
   const tree: WikiEntry[] = Object.keys(files).map(rel => ({
-    relPath: rel, name: rel.split('/').pop()!, isDir: false,
+    relPath: rel, name: rel.split('/').pop()!, isDir: false, mtimeMs: mtimes[rel] ?? null,
   }));
   return { listTree: async () => tree, readFile: async (rel: string) => files[rel] ?? '' };
 }
@@ -44,6 +50,7 @@ const FILES: Record<string, string> = {
 describe('WikiReadingView', () => {
   beforeEach(async () => {
     state.index = await buildWikiIndex(memoryPorts(FILES));
+    state.attribution = new Map();
   });
 
   const open = (rel: string) => {
@@ -102,6 +109,39 @@ describe('WikiReadingView', () => {
     expect(screen.getByText('来源')).toBeTruthy();
     expect(screen.getByText('对应书籍已关联')).toBeTruthy();
     expect(screen.queryByText('局部关系图')).toBeNull();
+  });
+
+  it('右栏编辑者行：三态各出各的文案与头像', () => {
+    const rel = 'questions/利率如何影响估值.md';
+    state.attribution = new Map([[rel, { user: false, ai: true }]]);
+    const { unmount } = render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+    expect(screen.getByText('AI 编辑')).toBeTruthy();
+    expect(screen.getByTitle('AI 编辑')).toBeTruthy();
+    unmount();
+
+    state.attribution = new Map([[rel, { user: true, ai: false }]]);
+    const second = render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+    expect(screen.getByText('你编辑过')).toBeTruthy();
+    second.unmount();
+
+    state.attribution = new Map([[rel, { user: true, ai: true }]]);
+    render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+    expect(screen.getByText('你与 AI 都编辑过')).toBeTruthy();
+    expect(screen.getByTitle('你编辑过')).toBeTruthy();
+    expect(screen.getByTitle('AI 编辑')).toBeTruthy();
+  });
+
+  it('没有归属记录的页面：编辑者行整条不出', () => {
+    open('questions/利率如何影响估值.md');
+    expect(screen.queryByText(/编辑/)).toBeNull();
+  });
+
+  it('页头时间：有 mtime 报更新日，没有才退回创建日', async () => {
+    const rel = 'questions/利率如何影响估值.md';
+    state.index = await buildWikiIndex(memoryPorts(FILES, { [rel]: new Date(2026, 7, 28, 10, 0).getTime() }));
+    render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+    expect(screen.getByText('8月28日更新')).toBeTruthy();
+    expect(screen.queryByText('8月3日创建')).toBeNull();
   });
 
   it('索引之外的页（CLAUDE.md）退回纯正文', () => {

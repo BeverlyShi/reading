@@ -7,6 +7,7 @@ import {
   classifyImageSrc,
   conflictPages,
   formatMonthDay,
+  formatMonthDayFromMs,
   groupQuestionsByStatus,
   mergedFromEntries,
   preprocessWikiLinks,
@@ -143,6 +144,13 @@ describe('formatMonthDay', () => {
     expect(formatMonthDay('2026/12/25 10:00')).toBe('12月25日');
     expect(formatMonthDay('上周')).toBeNull();
     expect(formatMonthDay(null)).toBeNull();
+  });
+
+  it('毫秒时间戳同样转中文月日，空值返回 null', () => {
+    expect(formatMonthDayFromMs(new Date(2026, 7, 28, 10, 0).getTime())).toBe('8月28日');
+    expect(formatMonthDayFromMs(null)).toBeNull();
+    expect(formatMonthDayFromMs(undefined)).toBeNull();
+    expect(formatMonthDayFromMs(0)).toBeNull();
   });
 });
 

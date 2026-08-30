@@ -12,6 +12,7 @@ function question(title: string, status: QuestionStatus, createdAt: string | nul
     title,
     status,
     createdAt,
+    mtimeMs: null,
     mergedFrom: [],
     relations: emptyRelations(),
     bookId: null,
@@ -53,6 +54,29 @@ describe('QuestionColumns', () => {
     render(<QuestionColumns questions={[question('孤零零', '未解答')]} onOpen={vi.fn()} />);
     expect(screen.getByText('还没有部分回答的问题')).toBeTruthy();
     expect(screen.getByText('还没有已回答的问题')).toBeTruthy();
+  });
+
+  it('编辑者头像组三态：只 AI / 只用户 / 两者都有', () => {
+    const attribution = new Map([
+      ['questions/久期是什么.md', { user: false, ai: true }],
+      ['questions/估值只看盈利吗.md', { user: true, ai: false }],
+      ['questions/通胀怎么传导.md', { user: true, ai: true }],
+    ]);
+    render(<QuestionColumns questions={pages} attribution={attribution} onOpen={vi.fn()} />);
+
+    const card = (title: string) => screen.getByText(title).parentElement!;
+    expect(within(card('久期是什么')).queryAllByTitle('AI 编辑')).toHaveLength(1);
+    expect(within(card('久期是什么')).queryAllByTitle('你编辑过')).toHaveLength(0);
+    expect(within(card('估值只看盈利吗')).queryAllByTitle('你编辑过')).toHaveLength(1);
+    expect(within(card('估值只看盈利吗')).queryAllByTitle('AI 编辑')).toHaveLength(0);
+    expect(within(card('通胀怎么传导')).queryAllByTitle('你编辑过')).toHaveLength(1);
+    expect(within(card('通胀怎么传导')).queryAllByTitle('AI 编辑')).toHaveLength(1);
+  });
+
+  it('没有归属记录的卡片静默，不出头像', () => {
+    render(<QuestionColumns questions={pages} attribution={new Map()} onOpen={vi.fn()} />);
+    expect(screen.queryByTitle('AI 编辑')).toBeNull();
+    expect(screen.queryByTitle('你编辑过')).toBeNull();
   });
 
   it('点卡片带 rel 回调', () => {

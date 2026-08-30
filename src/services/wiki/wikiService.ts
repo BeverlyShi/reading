@@ -13,6 +13,8 @@ export interface WikiEntry {
   relPath: string;
   name: string;
   isDir: boolean;
+  /** 文件修改时间（毫秒）；目录与取不到时间戳的文件为空 */
+  mtimeMs?: number | null;
 }
 
 const ROOT_KEY = 'wiki_root';

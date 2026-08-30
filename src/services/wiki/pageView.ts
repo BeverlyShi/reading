@@ -124,6 +124,14 @@ export function formatMonthDay(value: string | null): string | null {
   return `${month}月${day}日`;
 }
 
+/** 毫秒时间戳 → `8月30日`；空值或非法时间返回 null（那就退回创建日） */
+export function formatMonthDayFromMs(ms: number | null | undefined): string | null {
+  if (!ms || !Number.isFinite(ms) || ms <= 0) return null;
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
 // ── 正文链接 ──────────────────────────────────────────────────────────────
 
 /**

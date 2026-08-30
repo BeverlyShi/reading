@@ -684,4 +684,30 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       ALTER TABLE canvas_templates ADD COLUMN status TEXT NOT NULL DEFAULT 'published';
     `,
   },
+  {
+    // v98: wiki 页面的编辑者归属与审查快照（问题导向知识库 · 批 2d）。wiki 文件在磁盘上，
+    //  主要写入者是外部 agent，应用只是观察者——「这一页被谁编辑过」没有任何权威来源，只能靠
+    //  应用自己记一份内容指纹反推：应用内保存时打「用户」标并同步指纹；扫描时发现指纹变了而
+    //  又不是应用刚存的，那就是外部 agent 写的，记「AI」。两个标位只加不减（编辑过就是编辑过）。
+    //
+    //  主键 (root, rel)：wiki 根是用户运行时自选的目录，换根就是另一套页面，rel 会撞。
+    //  review_snapshot / reviewed_at 是批 4 审查要的「上次审查时全文」，本批只建列不写。
+    //  页面从磁盘消失时不删行——审查历史还要用。
+    //
+    //  纯 CREATE TABLE IF NOT EXISTS，吃得到 healCreateDrift 的结构漂移自愈（见 migrate.ts）。
+    version: 98,
+    sql: `
+      CREATE TABLE IF NOT EXISTS wiki_page_state (
+        root            TEXT    NOT NULL,
+        rel             TEXT    NOT NULL,
+        last_seen_hash  TEXT    NOT NULL,
+        edited_by_user  INTEGER NOT NULL DEFAULT 0,
+        edited_by_ai    INTEGER NOT NULL DEFAULT 0,
+        review_snapshot TEXT    NULL,
+        reviewed_at     INTEGER NULL,
+        updated_at      INTEGER NOT NULL,
+        PRIMARY KEY (root, rel)
+      );
+    `,
+  },
 ];

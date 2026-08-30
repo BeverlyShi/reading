@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { ChevronLeft, Eye, Pencil, Save } from 'lucide-react';
+import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { readFile, writeFile } from '@/services/wiki/wikiService';
 import { useWikiStore } from '@/stores/wikiStore';
 import { WikiReadingView } from '@/components/wiki/WikiReadingView';
@@ -82,6 +83,9 @@ export function WikiPage({ rel, onBack, onOpenPage }: {
     setSaving(true);
     try {
       await writeFile(root, rel, draft);
+      // 先落归属再让任何一次扫描发生：指纹得赶在 reconcile 前推到刚写下去的这一版，
+      // 否则自己的保存会被对账当成外部 agent 改的（见 pageAttribution）
+      await markUserEdit(root, rel, draft).catch(() => { /* 归属记不上不影响保存 */ });
       setContent(draft);
       setEditing(false);
       toast.success('已保存');

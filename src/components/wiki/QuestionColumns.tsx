@@ -5,24 +5,20 @@
  * 这里只是同一批问题的三种归堆，拖动会让人误以为能改状态。
  * 卡片标题完整折行不截断——问题本身就是一句话，截断了等于没写。
  *
- * 卡片底部两个槽位是给后面几批留的：编辑者头像组（批 2d）、审查三态点（批 4）。
- * 数据没到之前不渲染，接口先留着。
+ * 卡片底部左边是编辑者头像组（批 2d），右边是时间；审查三态点的槽位留给批 4。
+ * 没有归属记录的页面左边什么都不出。
  */
 
 import { groupQuestionsByStatus, formatMonthDay } from '@/services/wiki/pageView';
+import type { PageEditors, WikiAttribution } from '@/services/wiki/pageAttribution';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
+import { EditorAvatars } from './EditorAvatars';
 import { STATUS_DOT } from './wikiVisuals';
 
-/** 编辑者（批 2d 接数据；这一批一律不传） */
-export interface QuestionEditor {
-  id: string;
-  name: string;
-}
-
-export function QuestionCard({ page, onOpen }: {
+export function QuestionCard({ page, editors, onOpen }: {
   page: WikiPage;
-  /** 批 2d 才有数据，这一批只留接口不渲染 */
-  editors?: QuestionEditor[];
+  /** 这一页被谁编辑过；没有记录就不传 */
+  editors?: PageEditors;
   onOpen: (rel: string) => void;
 }) {
   const created = formatMonthDay(page.createdAt);
@@ -34,9 +30,11 @@ export function QuestionCard({ page, onOpen }: {
       className="cursor-pointer rounded-xl border border-border bg-card px-3.5 py-3 hover:border-primary/30 hover:bg-muted/40 transition-colors"
     >
       <div className="text-[13px] font-semibold leading-snug break-words">{page.title}</div>
-      <div className="mt-2 flex items-center gap-2 min-h-[16px]">
-        {/* 左：编辑者头像组（批 2d）；右：创建时间 */}
-        <div className="flex-1 min-w-0" />
+      <div className="mt-2 flex items-center gap-2 min-h-[20px]">
+        {/* 左：编辑者头像组；右：创建时间。审查三态点的位置留给批 4 */}
+        <div className="flex-1 min-w-0">
+          <EditorAvatars editors={editors} />
+        </div>
         {created && (
           <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{created}创建</span>
         )}
@@ -45,8 +43,10 @@ export function QuestionCard({ page, onOpen }: {
   );
 }
 
-export function QuestionColumns({ questions, onOpen }: {
+export function QuestionColumns({ questions, attribution, onOpen }: {
   questions: WikiPage[];
+  /** rel → 编辑者；对账没跑完就是空 Map，卡片上不出头像 */
+  attribution?: WikiAttribution;
   onOpen: (rel: string) => void;
 }) {
   const columns = groupQuestionsByStatus(questions);
@@ -65,7 +65,12 @@ export function QuestionColumns({ questions, onOpen }: {
               <div className="px-1 py-2 text-[12px] text-muted-foreground/70">还没有{col.status}的问题</div>
             ) : (
               col.pages.map(page => (
-                <QuestionCard key={page.rel} page={page} onOpen={onOpen} />
+                <QuestionCard
+                  key={page.rel}
+                  page={page}
+                  editors={attribution?.get(page.rel)}
+                  onOpen={onOpen}
+                />
               ))
             )}
           </div>

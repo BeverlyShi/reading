@@ -11,6 +11,7 @@ import { Plus } from 'lucide-react';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
+import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { createFile, seedWiki } from '@/services/wiki/wikiService';
 import { InputDialog } from '@/components/InputDialog';
 import { WikiRootPrompt, useWikiTree } from '@/components/wiki/WikiTabShared';
@@ -43,7 +44,7 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
   const { root } = useWikiTree();
   const refreshTree = useWikiStore(s => s.refreshTree);
   // 清单吃全库索引的问题组（页头与链接后面几屏都要用，读一遍到底）
-  const { index, refresh: refreshIndex } = useWikiIndex();
+  const { index, attribution, refresh: refreshIndex } = useWikiIndex();
   const questions = index.byType.question;
   const [creating, setCreating] = useState(false);
 
@@ -56,10 +57,13 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
       return false;
     }
     const rel = `${QUESTIONS_DIR}/${title}.md`;
+    const content = questionTemplate();
     try {
       // 老 wiki 根可能还没有 questions/：先补播一次骨架（幂等，不动存量）
       await seedWiki(root);
-      await createFile(root, rel, questionTemplate());
+      await createFile(root, rel, content);
+      // 归属要赶在索引刷新（内含对账）之前落库，否则新建的页会被对账当成 AI 凭空写出来的
+      await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
       await refreshTree();
       await refreshIndex();
       onOpenPage(rel);
@@ -97,7 +101,7 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
         {!root ? (
           <WikiRootPrompt hint="问题页是磁盘上的 markdown 文件，选一个目录当 wiki 根，这里就会列出 questions/ 下的问题。" />
         ) : (
-          <QuestionColumns questions={questions} onOpen={onOpenPage} />
+          <QuestionColumns questions={questions} attribution={attribution} onOpen={onOpenPage} />
         )}
       </div>
 
