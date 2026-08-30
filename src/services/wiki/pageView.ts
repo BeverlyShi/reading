@@ -175,3 +175,35 @@ export function classifyHref(href: string | undefined, names: WikiNameIndex, fro
   const hit = resolveName(names, path, fromType);
   return hit ? { kind: 'page', rel: hit.rel } : { kind: 'dangling' };
 }
+
+// ── 正文图片 ──────────────────────────────────────────────────────────────
+
+export type WikiImageSrc =
+  | { kind: 'external' }
+  | { kind: 'local'; rel: string }
+  | { kind: 'invalid' };
+
+/**
+ * 正文图片的 src 归类：带协议的（http(s)、data 等）原样交给 <img>；其余按当前页所在目录
+ * 解析成 wiki 根下的 rel（`/` 开头视为根相对），交给 Rust 读盘转 data URL。
+ * 归一化后仍跑出根外（`../` 过多）的一律判非法，不去试。
+ */
+export function classifyImageSrc(src: string | undefined, pageRel: string): WikiImageSrc {
+  const raw = (src ?? '').trim();
+  if (!raw) return { kind: 'invalid' };
+  if (PROTOCOL.test(raw) || raw.startsWith('//')) return { kind: 'external' };
+
+  const dir = raw.startsWith('/') ? [] : pageRel.split('/').slice(0, -1);
+  const segs = [...dir, ...raw.replace(/^\//, '').split('/')];
+  const out: string[] = [];
+  for (const seg of segs) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') {
+      if (out.length === 0) return { kind: 'invalid' };
+      out.pop();
+      continue;
+    }
+    out.push(seg);
+  }
+  return out.length > 0 ? { kind: 'local', rel: out.join('/') } : { kind: 'invalid' };
+}

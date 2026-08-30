@@ -13,6 +13,8 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
 use serde::Serialize;
 
 /// 树里的一行：目录或 .md 文件。rel_path 一律用 `/` 分隔，前端拿它当 key 与路由参数。
@@ -22,6 +24,13 @@ pub struct WikiEntry {
     pub rel_path: String,
     pub name: String,
     pub is_dir: bool,
+}
+
+/// 正文图片的一次读取结果：前端拼成 `data:{mime};base64,{data}`。
+#[derive(Serialize)]
+pub struct WikiImageData {
+    pub mime: String,
+    pub data: String,
 }
 
 /// 骨架里的两个固定页与四个分类目录（播种幂等：已存在的一概不覆盖）。
@@ -78,6 +87,28 @@ relations:
 
 不要写 raised_by / closed_by / type 等字段。
 
+## 排版能力（应用阅读态支持，可直接写进正文）
+
+- 公式：行内 `$E=mc^2$`，独立成块 `$$ ... $$`。
+- 容器块四种，`:::` 包裹，可嵌套（外层多一个冒号）：
+
+```
+::::grid{cols=2}      # 分栏，cols 缺省 2、上限 4，窄屏自动单列
+:::card               # 卡片：边框圆角
+**支撑来源** [[某本书]]
+:::
+:::note               # 提示块：浅色底 + 左边框
+需要复核的地方
+:::
+::::
+
+:::excerpt            # 摘录：引文样式，原文照抄时用
+「原文片段」
+:::
+```
+
+- 图片写 wiki 目录内的相对路径（如 `../assets/图.png`），支持 png/jpg/gif/webp/svg，单张不超过 10MB。
+
 ## 链接
 
 页面互连一律用 `[[文件名]]`（不带目录、不带扩展名）；正文中的关键论断尽量链接到支撑它的来源页。父子关系要同时出现在正文链接与 relations 里。
@@ -100,6 +131,9 @@ relations:
 
 /// 列树深度上限：wiki 只有「根 + 分类目录 + 少量子层」的形状，兜住误选到家目录时的失控递归。
 const MAX_DEPTH: usize = 8;
+
+/// 正文图片的大小上限：base64 走 IPC 会再胀三分之一，10MB 已经远超正文配图的合理体量。
+const IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 
 // ── 路径安全 ──────────────────────────────────────────────────────────────
 
@@ -296,6 +330,43 @@ pub fn wiki_create_file(root: String, rel: String, content: String) -> Result<()
     Ok(())
 }
 
+/// 正文里的本地图片：读盘 → base64，前端拼成 data URL 塞进 <img>。
+/// 不走 asset 协议——它的 scope 是编译期静态白名单，覆不住用户运行时自选的 wiki 根（见文件头）。
+/// 路径守卫与 .md 那几个命令同一条（safe_join），只是放行非 .md、另按扩展名白名单收口。
+#[tauri::command]
+pub fn wiki_read_image(root: String, rel: String) -> Result<WikiImageData, String> {
+    let mime = image_mime(&rel).ok_or_else(|| format!("不支持的图片格式: {rel}"))?;
+    let path = safe_join(&root, &rel, false)?;
+    let meta = fs::metadata(&path).map_err(|e| format!("读取 {rel} 失败: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("{rel} 不是文件"));
+    }
+    if meta.len() > IMAGE_MAX_BYTES {
+        return Err(format!("图片超过 10MB: {rel}"));
+    }
+    let bytes = fs::read(&path).map_err(|e| format!("读取 {rel} 失败: {e}"))?;
+    Ok(WikiImageData {
+        mime: mime.to_string(),
+        data: BASE64.encode(bytes),
+    })
+}
+
+/// 图片扩展名白名单 → mime。名单之外一律拒，不去猜内容。
+fn image_mime(rel: &str) -> Option<&'static str> {
+    let ext = Path::new(rel)
+        .extension()?
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "svg" => Some("image/svg+xml"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,6 +395,39 @@ mod tests {
         assert!(safe_join(&r, "../escape.md", true).is_err());
         let ok = safe_join(&r, "concepts/a.md", true).unwrap();
         assert!(ok.starts_with(fs::canonicalize(&root).unwrap()));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn image_mime_whitelist() {
+        assert_eq!(image_mime("assets/a.PNG"), Some("image/png"));
+        assert_eq!(image_mime("a.jpg"), Some("image/jpeg"));
+        assert_eq!(image_mime("a.jpeg"), Some("image/jpeg"));
+        assert_eq!(image_mime("a.gif"), Some("image/gif"));
+        assert_eq!(image_mime("a.webp"), Some("image/webp"));
+        assert_eq!(image_mime("a.svg"), Some("image/svg+xml"));
+        assert_eq!(image_mime("a.pdf"), None);
+        assert_eq!(image_mime("a"), None);
+    }
+
+    #[test]
+    fn read_image_guards_and_encodes() {
+        let root = std::env::temp_dir().join(format!("wiki-img-test-{}", std::process::id()));
+        fs::create_dir_all(root.join("assets")).unwrap();
+        let r = root.to_string_lossy().to_string();
+        fs::write(root.join("assets/a.png"), b"\x89PNG\r\n").unwrap();
+
+        let img = wiki_read_image(r.clone(), "assets/a.png".into()).unwrap();
+        assert_eq!(img.mime, "image/png");
+        assert_eq!(BASE64.decode(img.data).unwrap(), b"\x89PNG\r\n");
+
+        assert!(wiki_read_image(r.clone(), "../a.png".into()).is_err());
+        assert!(wiki_read_image(r.clone(), "/etc/hosts.png".into()).is_err());
+        assert!(wiki_read_image(r.clone(), "assets/a.exe".into()).is_err());
+        // 扩展名对但落点是目录
+        fs::create_dir_all(root.join("assets/dir.png")).unwrap();
+        assert!(wiki_read_image(r.clone(), "assets/dir.png".into()).is_err());
+        assert!(wiki_read_image(r, "assets/missing.png".into()).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 }

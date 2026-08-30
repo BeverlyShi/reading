@@ -118,6 +118,17 @@ export async function writeFile(root: string, rel: string, content: string): Pro
   await invoke('wiki_write_file', { root, rel, content });
 }
 
+/**
+ * 正文里的本地图片：Rust 读盘 → base64 → data URL。
+ * 不走 asset 协议——它的白名单是编译期静态的，覆不住用户运行时自选的 wiki 根（见 wiki.rs 文件头）。
+ * 格式白名单与 10MB 上限在 Rust 侧，这里只做薄封装。
+ */
+export async function readImage(root: string, rel: string): Promise<string> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  const img = await invoke<{ mime: string; data: string }>('wiki_read_image', { root, rel });
+  return `data:${img.mime};base64,${img.data}`;
+}
+
 export async function createFile(root: string, rel: string, content: string): Promise<void> {
   if (!validateWikiRel(rel)) throw new Error('wiki 路径非法');
   const { invoke } = await import('@tauri-apps/api/core');

@@ -4,6 +4,7 @@ import type { WikiEntry } from '../wikiService';
 import {
   buildNameIndex,
   classifyHref,
+  classifyImageSrc,
   conflictPages,
   formatMonthDay,
   groupQuestionsByStatus,
@@ -184,5 +185,25 @@ describe('classifyHref', () => {
     expect(classifyHref('https://example.com', names)).toEqual({ kind: 'external' });
     expect(classifyHref('#锚点', names)).toEqual({ kind: 'external' });
     expect(classifyHref('/abs/path.md', names)).toEqual({ kind: 'external' });
+  });
+});
+
+describe('classifyImageSrc', () => {
+  it('相对路径按当前页所在目录解析，`/` 开头按根解析', () => {
+    expect(classifyImageSrc('assets/a.png', 'questions/q.md')).toEqual({ kind: 'local', rel: 'questions/assets/a.png' });
+    expect(classifyImageSrc('./a.png', 'questions/q.md')).toEqual({ kind: 'local', rel: 'questions/a.png' });
+    expect(classifyImageSrc('../assets/a.png', 'questions/q.md')).toEqual({ kind: 'local', rel: 'assets/a.png' });
+    expect(classifyImageSrc('/assets/a.png', 'questions/q.md')).toEqual({ kind: 'local', rel: 'assets/a.png' });
+  });
+
+  it('带协议的原样交给浏览器', () => {
+    expect(classifyImageSrc('https://example.com/a.png', 'questions/q.md')).toEqual({ kind: 'external' });
+    expect(classifyImageSrc('data:image/png;base64,AAA', 'questions/q.md')).toEqual({ kind: 'external' });
+  });
+
+  it('跑出 wiki 根之外或空 src 一律判非法', () => {
+    expect(classifyImageSrc('../../a.png', 'questions/q.md')).toEqual({ kind: 'invalid' });
+    expect(classifyImageSrc('', 'questions/q.md')).toEqual({ kind: 'invalid' });
+    expect(classifyImageSrc(undefined, 'questions/q.md')).toEqual({ kind: 'invalid' });
   });
 });

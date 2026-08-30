@@ -1,8 +1,18 @@
 import path from "path";
+import { createRequire } from "node:module";
 import { execSync } from "node:child_process";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+
+// wiki 公式的样式：顶层 katex 是 0.18（内部类名都带 katex- 前缀），而 rehype-katex 7 自带的是
+// katex 0.16（类名不带前缀）——直接 `import "katex/dist/katex.min.css"` 引到的是 0.18 那份，
+// 与 rehype-katex 渲染出来的 markup 对不上，公式会散架。这里顺着 rehype-katex 自己的解析链
+// 定位它那份 CSS，源码里用别名 `katex-rehype.css` 引（vitest.config.ts 有同一条）。
+const katexCssForRehype = (() => {
+  const req = createRequire(path.join(__dirname, "vite.config.ts"));
+  return createRequire(req.resolve("rehype-katex")).resolve("katex/dist/katex.min.css");
+})();
 
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
@@ -41,6 +51,7 @@ export default defineConfig(async () => ({
       // exports 的落点：子目录走 index.ts，单文件（paths / refs）由扩展名补全解析。
       "@reading/core": path.resolve(__dirname, "./packages/core/src"),
       "@": path.resolve(__dirname, "./src"),
+      "katex-rehype.css": katexCssForRehype,
     },
   },
 

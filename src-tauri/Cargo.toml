@@ -51,6 +51,9 @@ jieba-rs = "0.10.3"
 # 不引重型 HTTP 框架；token 的 32 字节随机数走 getrandom（OS 熵源，无额外运行时）。
 tiny_http = "0.12"
 getrandom = "0.2"
+# wiki 正文里的本地图片经 IPC 回前端要先转 base64（wiki 根是运行时自选目录，asset 协议的
+# 静态白名单覆不住，见 src/wiki.rs）
+base64 = "0.22"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

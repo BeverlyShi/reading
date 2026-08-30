@@ -44,7 +44,7 @@ export function WikiReadingView({ rel, content, onOpenPage }: {
   return (
     <div className="h-full overflow-y-auto px-6 py-5">
       <div className="max-w-[720px] mx-auto">
-        <WikiMarkdown body={body} names={names} onOpenPage={onOpenPage} />
+        <WikiMarkdown body={body} names={names} rel={rel} onOpenPage={onOpenPage} />
       </div>
     </div>
   );
@@ -70,7 +70,7 @@ function QuestionLayout({ page, body, index, names, onOpenPage }: {
         <div className="mt-5 flex flex-col lg:flex-row gap-8">
           <div className="flex-1 min-w-0">
             {conflicts.length > 0 && <ConflictBanner pages={conflicts} onOpenPage={onOpenPage} />}
-            <WikiMarkdown body={body} names={names} fromType={page.type} onOpenPage={onOpenPage} />
+            <WikiMarkdown body={body} names={names} fromType={page.type} rel={page.rel} onOpenPage={onOpenPage} />
           </div>
           <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
             {/* 局部关系图本体属批 3，这一批只占位，尺寸先按 370×300 留着 */}
@@ -199,7 +199,7 @@ function MaterialLayout({ page, body, names, onOpenPage }: {
           <div className="mt-1 text-[12px] text-muted-foreground">对应书籍已关联</div>
         )}
         <div className="mt-5">
-          <WikiMarkdown body={body} names={names} fromType={page.type} onOpenPage={onOpenPage} />
+          <WikiMarkdown body={body} names={names} fromType={page.type} rel={page.rel} onOpenPage={onOpenPage} />
         </div>
       </div>
     </div>
