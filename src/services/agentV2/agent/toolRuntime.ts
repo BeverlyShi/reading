@@ -225,9 +225,9 @@ export function importOutcomeLine(outcome: ChatImportOutcome): string {
     case 'imported': {
       const topic = outcome.topicName
         ? `已归入主题「${outcome.topicName}」${outcome.topicIsNew ? '（本次新建的主题）' : ''}`
-        : 'AI 没能判断主题，暂时留在未归类';
+        : '已落在「未整理」——导入不再自动归类，主题由用户自己在书架里定，别替他编一个';
       const summary = outcome.summary ? `。摘要：${outcome.summary}` : '';
-      return `${title}：导入成功，${topic}，索引正在后台建立中${summary}`;
+      return `${title}：导入成功，${topic}${summary}`;
     }
     case 'background':
       return `${title}：文件较大，8 秒内没导完，已转入后台继续导入。`
@@ -238,7 +238,7 @@ export function importOutcomeLine(outcome: ChatImportOutcome): string {
       return `${title}：已经在书架里了（${when}${topic}），本次跳过，不是错误`;
     }
     case 'transcribing':
-      return `${title}：已导入，正在转写中——转写完成后才会自动归类，现在还没有主题，别编一个`;
+      return `${title}：已导入，正在转写中——转写完成前读不到正文，也没有主题，别编一个`;
     case 'failed':
       return `${outcome.title}：导入失败（${outcome.errorCode ?? 'PARSE_FAILED'}）——${outcome.reason ?? '未知原因'}`;
     default:

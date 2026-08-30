@@ -1,14 +1,12 @@
 /**
- * BEV-62 — bookService 触发时机集成测试（G7）
+ * bookService 导入链路集成测试（原 BEV-62 G7）
  *
- * 覆盖验收标准：
- *   AC1 — 三种格式在正确时机调用 enqueueLightweightAi
- *       - EPUB：deepParse 完成后入队，种子文本 = seedText
- *       - PDF：deepParse 完成后入队，种子文本 = rawText 前 1500 字
- *       - Article：quickParse 完成后立即入队，种子文本 = rawText 全文
- *   AC4 — onLightweightAiDone 回调被正确传递
+ * 导入不再自动分类（问题导向知识库改造）：书一律落「未整理」，归类由用户手动做。
+ * 这个文件因此从「钉住 enqueueLightweightAi 的触发时机」翻面为钉住两件事——
+ *   1. 三种格式（article / pdf / epub）与扫描版 PDF 都不再触发 enqueueLightweightAi；
+ *   2. deepParse 本身照常跑：正文进 content_raw、字数回写、扫描版错误码照旧上报。
  *
- * 通过 mock lightweightAiService 模块捕获 enqueueLightweightAi 的调用参数。
+ * 通过 mock lightweightAiService 模块观察 enqueueLightweightAi 是否被调用。
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -63,71 +61,44 @@ const BASE_PARSE = {
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// G7 — bookService.importBook 触发时机（AC1 / AC4）
+// bookService.importBook：不再自动分类 + deepParse 照常
 // ═══════════════════════════════════════════════════════════════════════════════
 
-describe('G7 — bookService.importBook: enqueueLightweightAi 触发时机', () => {
+describe('bookService.importBook: 导入不再触发自动分类', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     dbSelect.mockResolvedValue([]); // 无重复书
   });
 
-  it('AC1 — Article：quickParse 完成后立即入队（不等 deepParse）', async () => {
+  it('Article：正文进 content_raw，但不入分类队列', async () => {
     mockQuickParse.mockResolvedValue({
       ...BASE_PARSE, title: '测试文章', format: 'article',
-      rawText: '这是文章全文内容，用于种子文本。',
+      rawText: '这是文章全文内容。',
     });
     mockDeepParse.mockResolvedValue({ totalChars: 0 });
 
-    await importBook(pathSource('https://example.com/article'));
-
-    // importBook 同步返回时，Article 已入队
-    expect(mockEnqueue).toHaveBeenCalledOnce();
-    const [bookId, seedText] = mockEnqueue.mock.calls[0] as [string, string];
-    expect(typeof bookId).toBe('string');
-    expect(seedText).toBe('这是文章全文内容，用于种子文本。');
-  });
-
-  it('AC1 — Article：quickParse 无 rawText 时不入队', async () => {
-    mockQuickParse.mockResolvedValue({
-      ...BASE_PARSE, title: '测试文章', format: 'article',
-      // rawText 未设置
-    });
-    mockDeepParse.mockResolvedValue({ totalChars: 0 });
-
-    await importBook(pathSource('https://example.com/article'));
+    const book = await importBook(pathSource('https://example.com/article'));
+    await flushAsync(15);
 
     expect(mockEnqueue).not.toHaveBeenCalled();
+    expect(book.topicId).toBeNull();
+    const rawInsert = dbExecute.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO content_raw'));
+    expect(rawInsert?.[1]?.[1]).toBe('这是文章全文内容。');
   });
 
-  it('AC1 — PDF：quickParse 后不立即入队，deepParse 完成后才入队', async () => {
-    mockQuickParse.mockResolvedValue({
-      ...BASE_PARSE, title: 'PDF 书', format: 'pdf',
-    });
+  it('PDF：deepParse 完成后回写字数与正文，仍不入分类队列', async () => {
+    mockQuickParse.mockResolvedValue({ ...BASE_PARSE, title: 'PDF 书', format: 'pdf' });
     mockDeepParse.mockResolvedValue({ totalChars: 10000, rawText: 'X'.repeat(3000) });
 
     await importBook(pathSource('/docs/book.pdf'));
+    await flushAsync(15);
 
-    // importBook 返回时 deepParse 尚未完成（fire-and-forget）
     expect(mockEnqueue).not.toHaveBeenCalled();
-
-    await flushAsync(15);
-
-    expect(mockEnqueue).toHaveBeenCalledOnce();
+    expect(dbExecute.mock.calls.some(([sql]) => String(sql).includes('UPDATE books SET total_chars'))).toBe(true);
+    expect(dbExecute.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO content_raw'))).toBe(true);
   });
 
-  it('AC1 — PDF（BEV-189）：种子文本带书名/作者前缀 + rawText 前 1500 字', async () => {
-    mockQuickParse.mockResolvedValue({ ...BASE_PARSE, title: 'PDF', format: 'pdf' });
-    mockDeepParse.mockResolvedValue({ totalChars: 10000, rawText: 'Y'.repeat(3000) });
-
-    await importBook(pathSource('/docs/book.pdf'));
-    await flushAsync(15);
-
-    const [, seedText] = mockEnqueue.mock.calls[0] as [string, string];
-    expect(seedText).toBe(`书名：PDF\n作者：作者\n正文节选：\n${'Y'.repeat(1500)}`);
-  });
-
-  it('AC1 — EPUB（BEV-189 一段式）：quickParse 不入队，deepParse 完成后用「目录+前言」联合种子入队', async () => {
+  it('EPUB：目录 + 前言都齐也不入分类队列', async () => {
     mockQuickParse.mockResolvedValue({
       ...BASE_PARSE, title: 'EPUB 书', format: 'epub',
       seedText: '书名：EPUB 书\n作者：作者\n目录：引言、第一章、第二章',
@@ -135,66 +106,32 @@ describe('G7 — bookService.importBook: enqueueLightweightAi 触发时机', () 
     mockDeepParse.mockResolvedValue({ totalChars: 50000, introText: '这是前言正文内容。' });
 
     await importBook(pathSource('/books/novel.epub'));
-
-    // 一段式：importBook 同步返回时不入队
-    expect(mockEnqueue).not.toHaveBeenCalled();
-
-    await flushAsync(15);
-
-    expect(mockEnqueue).toHaveBeenCalledOnce();
-    const [, seedText] = mockEnqueue.mock.calls[0] as [string, string];
-    expect(seedText).toContain('书名：EPUB 书');
-    expect(seedText).toContain('章节内容：这是前言正文内容。');
-  });
-
-  it('EPUB quickParse 无 seedText（纯空书）时不入队', async () => {
-    mockQuickParse.mockResolvedValue({ ...BASE_PARSE, title: 'EPUB', format: 'epub' }); // 无 seedText
-    mockDeepParse.mockResolvedValue({ totalChars: 50000 });
-
-    await importBook(pathSource('/books/novel.epub'));
     await flushAsync(15);
 
     expect(mockEnqueue).not.toHaveBeenCalled();
   });
 
-  it('EPUB 无 introText 时：退化为仅目录种子文本，仍只入队一次', async () => {
-    mockQuickParse.mockResolvedValue({
-      ...BASE_PARSE, title: 'EPUB', format: 'epub',
-      seedText: '书名：EPUB\n目录：第一章',
-    });
-    mockDeepParse.mockResolvedValue({ totalChars: 50000, seedText: '第一章正文…' });
-
-    await importBook(pathSource('/books/novel.epub'));
-    await flushAsync(15);
-
-    expect(mockEnqueue).toHaveBeenCalledOnce();
-    const [, seedText] = mockEnqueue.mock.calls[0] as [string, string];
-    expect(seedText).toBe('书名：EPUB\n目录：第一章');
-  });
-
-  it('扫描版 PDF（BEV-189 分支B）：书名低信息量 → 不入队，留未归类', async () => {
-    mockQuickParse.mockResolvedValue({ ...BASE_PARSE, title: '扫描件_2024', format: 'pdf' });
-    mockDeepParse.mockResolvedValue({ totalChars: 0, scanError: 'SCANNED_PDF' });
-
-    await importBook(pathSource('/docs/scanned.pdf'));
-    await flushAsync(15);
-
-    expect(mockEnqueue).not.toHaveBeenCalled();
-  });
-
-  it('扫描版 PDF（BEV-189 分支A）：书名有意义 → 用书名兜底种子入队', async () => {
+  it('扫描版 PDF：书名有无信息量都不入队，只按老口径报错误码', async () => {
     mockQuickParse.mockResolvedValue({ ...BASE_PARSE, title: '万历十五年', format: 'pdf' });
     mockDeepParse.mockResolvedValue({ totalChars: 0, scanError: 'SCANNED_PDF' });
 
-    await importBook(pathSource('/docs/wanli.pdf'));
+    const onErr = vi.fn();
+    await importBook(pathSource('/docs/wanli.pdf'), undefined, onErr);
     await flushAsync(15);
 
-    expect(mockEnqueue).toHaveBeenCalledOnce();
-    const [, seedText] = mockEnqueue.mock.calls[0] as [string, string];
-    expect(seedText).toBe('书名：万历十五年\n作者：作者\n（注：该书为扫描版 PDF，无可提取文字）');
+    expect(mockEnqueue).not.toHaveBeenCalled();
+    expect(onErr).toHaveBeenCalledWith(expect.any(String), 'SCANNED_PDF');
+
+    onErr.mockClear();
+    mockQuickParse.mockResolvedValue({ ...BASE_PARSE, title: '扫描件_2024', format: 'pdf' });
+    await importBook(pathSource('/docs/scanned.pdf'), undefined, onErr);
+    await flushAsync(15);
+
+    expect(mockEnqueue).not.toHaveBeenCalled();
+    expect(onErr).toHaveBeenCalledWith(expect.any(String), 'SCANNED_PDF_LOW_INFO');
   });
 
-  it('AC4 — onLightweightAiDone 作为第三个参数被传入 enqueueLightweightAi', async () => {
+  it('传了归类回调也不会被调用——链路上已没有触发点', async () => {
     mockQuickParse.mockResolvedValue({
       ...BASE_PARSE, title: '文章', format: 'article',
       rawText: '文章正文',
@@ -203,29 +140,9 @@ describe('G7 — bookService.importBook: enqueueLightweightAi 触发时机', () 
 
     const onAiDone = vi.fn();
     await importBook(pathSource('https://example.com/post'), undefined, undefined, onAiDone);
+    await flushAsync(15);
 
-    const [,, callback] = mockEnqueue.mock.calls[0] as [string, string, unknown];
-    expect(typeof callback).toBe('function');
-  });
-
-  it('AC4 — onLightweightAiDone 被触发时调用 patchBook（模拟回调执行）', async () => {
-    mockQuickParse.mockResolvedValue({
-      ...BASE_PARSE, title: '文章', format: 'article',
-      rawText: '文章正文',
-    });
-    mockDeepParse.mockResolvedValue({ totalChars: 0 });
-
-    const onAiDone = vi.fn();
-    await importBook(pathSource('https://example.com/post'), undefined, undefined, onAiDone);
-
-    // 手动触发 callback（模拟 AI 完成），验证 onAiDone 被正确调用
-    const [bookId,, callback] = mockEnqueue.mock.calls[0] as [string, string, Function];
-    callback(bookId, { aiSummary: '摘要', tags: ['t'], topicId: 'tid' });
-
-    expect(onAiDone).toHaveBeenCalledWith(bookId, {
-      aiSummary: '摘要',
-      tags: ['t'],
-      topicId: 'tid',
-    });
+    expect(mockEnqueue).not.toHaveBeenCalled();
+    expect(onAiDone).not.toHaveBeenCalled();
   });
 });

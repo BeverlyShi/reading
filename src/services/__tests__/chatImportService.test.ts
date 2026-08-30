@@ -2,7 +2,8 @@
  * chatImportService.test.ts — 对话内导入的编排（决策 8/9/13/14/16）
  *
  * 依赖全部注入桩：不碰真 DB、不弹真 toast、不跑真解析。这一层只该保证四件事——
- * 逐条串行、等到 AI 归类再回话、8 秒超时转后台并在后台完成时提示、任何失败都翻成结构化结局。
+ * 逐条串行、导入完成即回话（不等归类，一律落「未整理」）、8 秒超时转后台并在后台完成时提示、
+ * 任何失败都翻成结构化结局。
  */
 import { describe, it, expect, vi } from 'vitest';
 
@@ -67,7 +68,7 @@ function deps(over: Partial<ChatImportDeps> = {}): Partial<ChatImportDeps> {
 }
 
 describe('importToBookshelf', () => {
-  it('导入成功带回书名、主题与摘要（决策 5）', async () => {
+  it('导入成功带回书名，主题一律为空——导入不再自动分类', async () => {
     const [outcome] = await importToBookshelf(
       [{ kind: 'file', value: '/tmp/深度工作.pdf' }],
       { deps: deps() },
@@ -77,9 +78,9 @@ describe('importToBookshelf', () => {
       title: '深度工作',
       bookId: 'b1',
       format: 'pdf',
-      topicName: '注意力与专注',
-      summary: '讲专注力的书',
+      topicName: null,
     });
+    expect(outcome.summary).toBeUndefined();
   });
 
   it('多条按给出顺序串行导入（决策 16）', async () => {
@@ -200,14 +201,13 @@ describe('importToBookshelf', () => {
     release?.();
     // 让后台队列跑完（第一条 → 第二条）
     await new Promise(resolve => setTimeout(resolve, 20));
-    expect(notify).toHaveBeenCalledWith('《系统架构设计》导入完成，已归入主题「工程与系统」');
+    expect(notify).toHaveBeenCalledWith('《系统架构设计》已导入，落在未整理');
   });
 
-  it('AI 归类迟迟不回时不干等，落成「未归类」而不是卡住', async () => {
+  it('没有归类回调也照样立刻回话，不卡住', async () => {
     const [outcome] = await importToBookshelf(
       [{ kind: 'file', value: '/tmp/x.pdf' }],
       {
-        classifyCapMs: 10,
         deps: deps({
           importBooks: vi.fn(async () => [{ filePath: '/tmp/x.pdf', book: book() }]),
         }),
@@ -248,12 +248,10 @@ describe('文案', () => {
   });
 
   it('backgroundDoneText 四态各有说法', () => {
-    expect(backgroundDoneText({ source: 's', status: 'imported', title: 'A', topicName: 'T' }))
-      .toBe('《A》导入完成，已归入主题「T」');
     expect(backgroundDoneText({ source: 's', status: 'imported', title: 'A', topicName: null }))
-      .toBe('《A》导入完成');
+      .toBe('《A》已导入，落在未整理');
     expect(backgroundDoneText({ source: 's', status: 'transcribing', title: 'A' }))
-      .toBe('《A》已导入，正在转写中，完成后自动归类');
+      .toBe('《A》已导入，正在转写中');
     expect(backgroundDoneText({ source: 's', status: 'failed', title: 'A', reason: '抓不到正文' }))
       .toBe('《A》导入失败：抓不到正文');
   });

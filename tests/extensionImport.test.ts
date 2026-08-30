@@ -5,7 +5,7 @@
  *   - ArticleParser 的 extension 分支：title 走 clampTitle、正文过 htmlSanitize、format='article'
  *   - getParser 把 extension 来源路由到 ArticleParser
  *   - payload 校验：缺 url / 缺 html / 非字符串一律忽略
- *   - 查重分支：source_url 未命中走 importBooks 新建，命中走「更新 + 重索引」
+ *   - 查重分支：source_url 未命中走 importBooks 新建，命中走「只更新正文与标题」
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -135,7 +135,7 @@ describe('handleExtensionImport · 查重分支', () => {
     mockImportBooks.mockResolvedValue([{ filePath: 'x', book: { id: 'b1', title: '标题' } }]);
   });
 
-  it('source_url 未命中 → 走 importBooks 新建（归类/索引由既有链路接手）', async () => {
+  it('source_url 未命中 → 走 importBooks 新建（落库由既有链路接手）', async () => {
     mockFindBookBySourceUrl.mockResolvedValue(null);
 
     const outcome = await handleExtensionImport(payload({ siteName: '少数派', capturedAt: 1 }));
@@ -149,7 +149,7 @@ describe('handleExtensionImport · 查重分支', () => {
     expect(mockUpdateArticleContent).not.toHaveBeenCalled();
   });
 
-  it('source_url 命中 → 更新正文与标题、清旧索引后重索引，不新建', async () => {
+  it('source_url 命中 → 更新正文与标题，不新建、不碰索引（写侧触发已断）', async () => {
     mockFindBookBySourceUrl.mockResolvedValue({ id: 'b9', title: '旧标题', format: 'article' });
 
     const outcome = await handleExtensionImport(
@@ -164,8 +164,9 @@ describe('handleExtensionImport · 查重分支', () => {
     expect(html).toContain('<p>新正文</p>');
     expect(html).not.toContain('script');
     expect(mockPatchBook).toHaveBeenCalledWith('b9', { title: '新标题' });
-    expect(mockResetBookIndex).toHaveBeenCalledWith('b9');
-    expect(mockEnsureBookIndexed).toHaveBeenCalledWith(expect.objectContaining({ id: 'b9', title: '新标题' }));
+    // 旧索引留着变陈旧也不删（resetBookIndex 会删数据），更不重跑索引
+    expect(mockResetBookIndex).not.toHaveBeenCalled();
+    expect(mockEnsureBookIndexed).not.toHaveBeenCalled();
   });
 
   it('新建失败（解析/落库报错）不抛给事件回调，落 ignored', async () => {

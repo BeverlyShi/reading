@@ -2,9 +2,7 @@ import { create } from 'zustand';
 import * as svc from '@/services/bookService';
 import { isTauri } from '@/services/env';
 import { startTranscription, startPodcastTranscription, type TranscribeProgress } from '@/services/transcriptionService';
-import { indexTranscriptForRag } from '@/services/transcriptIndexService';
-import { ensureBookIndexed } from '@/services/indexingService';
-import { enqueueLightweightAi, getSeedTextForBook, type LightweightAiResult } from '@/services/lightweightAiService';
+import type { LightweightAiResult } from '@/services/lightweightAiService';
 import type { LightweightAiCallback } from '@/services/bookService';
 import { deriveProgress, type TranscribeView } from '@/stores/transcribeProgress';
 import type { ParseSource } from '@/services/parsers/base';
@@ -136,23 +134,10 @@ export const useBookStore = create<BookStore>((set, get) => ({
         if (source.type === 'file') {
           browserFileCache.set(book.id, source.file);
         }
-        // 文本三格式导入后都会触发 AI 分类（article 在 quickParse 后、epub/pdf 在 deepParse 后），
-        // 一律进「分类中」名单——暂存区显示极光呼吸，不落未归类（BEV-189 验收修复）。
-        // transcript（视频/音频，BEV-214）本阶段不触发 AI、无回调，故不进「分类中」——否则极光呼吸永不消除。
-        // 其「解析中 → AI 归类」生命周期另由 BEV-216 实现。
-        const isTranscript = book.format === 'transcript';
-        set(s => ({
-          books: [book, ...s.books],
-          classifyingIds: isTranscript
-            ? s.classifyingIds
-            : new Set(s.classifyingIds).add(book.id),
-        }));
-        // transcript（BEV-216）：后台跑「转写 → AI 归类」全流程，不阻塞导入返回。
-        if (isTranscript) void get().runTranscription(book);
-        // 导入完成即索引（BEV-301 EPUB 无头索引）：PDF/Article/EPUB 可立刻分块
-        if ((book.format === 'pdf' || book.format === 'article' || book.format === 'epub') && isTauri()) {
-          void ensureBookIndexed(book).catch(err => console.warn('[indexing] 导入后补索引异常:', err));
-        }
+        // 导入不再自动分类：书直接进列表、落「未整理」，不进「分类中」暂存区
+        set(s => ({ books: [book, ...s.books] }));
+        // transcript（BEV-216）：后台跑转写，不阻塞导入返回。
+        if (book.format === 'transcript') void get().runTranscription(book);
         results.push({ filePath: source.path, book });
       } catch (err) {
         console.error('[importBooks] 导入失败:', source.path, err);
@@ -309,14 +294,7 @@ export const useBookStore = create<BookStore>((set, get) => ({
         return { transcribingIds: next, transcribeProgress: prog };
       });
       get().patchBook(id, { transcriptReady: true });
-      // 接 AI 归类（复用 BEV-189）：把转写文本喂分类器，进「分类中」极光呼吸
-      const seed = await getSeedTextForBook(id, 'transcript').catch(() => '');
-      if (seed.trim()) {
-        set(s => ({ classifyingIds: new Set(s.classifyingIds).add(id) }));
-        enqueueLightweightAi(id, seed, (bid, data) => get().applyClassifyResult(bid, data));
-      }
-      // BEV-218③：并入 RAG 管线（后台、不阻塞）——AI 面板可检索/引用转写时间块
-      void indexTranscriptForRag(id).catch(err => console.warn('[transcript index]', err));
+      // 转写完成即结束：不再接 AI 归类，也不再并入 RAG 管线
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error('[transcription]', err);
