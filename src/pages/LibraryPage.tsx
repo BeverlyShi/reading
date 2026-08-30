@@ -12,6 +12,7 @@ import { toast } from 'sonner';
 import { ArrowUpDown, BookPlus, ChevronLeft, Folder, FolderPlus, Inbox, MoreHorizontal } from 'lucide-react';
 import { BookCard } from '@/components/BookCard';
 import { ConfirmDeleteDialog } from '@/components/ConfirmDeleteDialog';
+import { InputDialog } from '@/components/InputDialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -33,6 +34,11 @@ type Pending =
   | { kind: 'topic'; topic: Topic; count: number }
   | { kind: 'book'; book: Book };
 
+/** 待输入的主题名（新建 / 重命名共用一枚输入弹窗） */
+type NameEdit =
+  | { kind: 'create' }
+  | { kind: 'rename'; topic: Topic };
+
 export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, onOpenWikiPage, onImport }: {
   /** undefined = 一级（主题网格）；string = 某主题；null = 未整理 */
   topicId?: string | null;
@@ -53,6 +59,7 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
   const [sortBy, setSortBy] = useState<SortOption>('created');
   const [sortOpen, setSortOpen] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
+  const [nameEdit, setNameEdit] = useState<NameEdit | null>(null);
   // 书 → 来源页：进书库时惰性建一次，wiki 树重列后跟着重建
   const [sourceIndex, setSourceIndex] = useState<Map<string, string>>(new Map());
 
@@ -79,31 +86,34 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
   }, [wikiRoot, wikiTree]);
 
   // ── 主题管理 ────────────────────────────────────────────────────────────
-  const handleCreateTopic = useCallback(async () => {
-    const name = window.prompt('新建主题', '')?.trim();
-    if (!name) return;
-    try {
-      const topic = await createTopic(name);
-      refreshTopics();
-      toast.success(`已新建主题「${topic.name}」· 把内容移进来吧`);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : '新建主题失败，请重试');
+  // 主题名走 InputDialog 要（WKWebView 不支持 window.prompt）；失败时弹窗留着可重试
+  const handleSubmitName = useCallback(async (name: string): Promise<boolean> => {
+    if (!nameEdit) return true;
+    if (nameEdit.kind === 'create') {
+      try {
+        const topic = await createTopic(name);
+        refreshTopics();
+        toast.success(`已新建主题「${topic.name}」· 把内容移进来吧`);
+        return true;
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : '新建主题失败，请重试');
+        return false;
+      }
     }
-  }, [refreshTopics]);
-
-  const handleRenameTopic = useCallback(async (topic: Topic) => {
-    const name = window.prompt('重命名主题', topic.name)?.trim();
-    if (!name || name === topic.name) return;
+    const topic = nameEdit.topic;
+    if (name === topic.name) return true;
     try {
       await renameTopic(topic.id, name);
       refreshTopics();
       toast.success(topic.source === 'ai'
         ? `已改名为「${name}」· 此主题转为手动管理`
         : `已改名为「${name}」`);
+      return true;
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '改名失败，请重试');
+      return false;
     }
-  }, [refreshTopics]);
+  }, [nameEdit, refreshTopics]);
 
   // 删主题走服务层的降级逻辑：书回未整理并交还 AI，主题的派生数据由 Rust 侧一并清理
   const doDeleteTopic = useCallback(async (topic: Topic) => {
@@ -210,7 +220,7 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
               导入
             </button>
             <button
-              onClick={() => void handleCreateTopic()}
+              onClick={() => setNameEdit({ kind: 'create' })}
               className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-border text-[13px] font-semibold text-muted-foreground hover:text-foreground transition-colors"
             >
               <FolderPlus className="h-3.5 w-3.5" />
@@ -229,7 +239,7 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
                 name={topic.name}
                 count={books.filter(b => b.topicId === topic.id).length}
                 onOpen={() => onOpenTopic(topic.id)}
-                onRename={() => void handleRenameTopic(topic)}
+                onRename={() => setNameEdit({ kind: 'rename', topic })}
                 onDelete={() => setPending({
                   kind: 'topic',
                   topic,
@@ -269,6 +279,15 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
           </div>
         )}
       </div>
+
+      <InputDialog
+        open={nameEdit !== null}
+        title={nameEdit?.kind === 'rename' ? '重命名主题' : '新建主题'}
+        placeholder="主题名"
+        defaultValue={nameEdit?.kind === 'rename' ? nameEdit.topic.name : ''}
+        onSubmit={name => { void handleSubmitName(name).then(ok => { if (ok) setNameEdit(null); }); }}
+        onCancel={() => setNameEdit(null)}
+      />
 
       <ConfirmDeleteDialog
         open={pending !== null}

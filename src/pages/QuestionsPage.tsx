@@ -5,12 +5,13 @@
  * 批 2 会把这一屏升级成「问题 / 论据 / 来源」三列视图，这版只做能进得去的清单。
  */
 
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { MessageCircleQuestion, Plus } from 'lucide-react';
 import { useAgentShellStore } from '@/stores/agentShellStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { createFile, seedWiki } from '@/services/wiki/wikiService';
+import { InputDialog } from '@/components/InputDialog';
 import { WikiRootPrompt, filesUnder, pageTitle, useWikiTree } from '@/components/wiki/WikiTabShared';
 
 const QUESTIONS_DIR = 'questions';
@@ -40,15 +41,15 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
   const { root, tree } = useWikiTree();
   const refreshTree = useWikiStore(s => s.refreshTree);
   const questions = filesUnder(tree, QUESTIONS_DIR);
+  const [creating, setCreating] = useState(false);
 
-  // 新建 = 在 questions/ 下落一个带 frontmatter 的空页，随即进编辑页写正文
-  const createQuestion = useCallback(async () => {
-    if (!root) return;
-    const title = window.prompt('新问题的标题')?.trim();
-    if (!title) return;
+  // 新建 = 在 questions/ 下落一个带 frontmatter 的空页，随即进编辑页写正文。
+  // 标题非法或落盘失败返回 false，弹窗留着不关，用户改一改就能重试。
+  const createQuestion = useCallback(async (title: string): Promise<boolean> => {
+    if (!root) return false;
     if (ILLEGAL_TITLE_CHARS.test(title) || title.startsWith('.')) {
       toast.error('标题不能包含 / \\ : * ? " < > | ，也不能以 . 开头');
-      return;
+      return false;
     }
     const rel = `${QUESTIONS_DIR}/${title}.md`;
     try {
@@ -57,8 +58,10 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
       await createFile(root, rel, questionTemplate());
       await refreshTree();
       onOpenPage(rel);
+      return true;
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '新建问题失败，请重试');
+      return false;
     }
   }, [root, refreshTree, onOpenPage]);
 
@@ -75,7 +78,7 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
         <h1 className="text-base font-bold flex-1">问题</h1>
         {root && (
           <button
-            onClick={() => void createQuestion()}
+            onClick={() => setCreating(true)}
             className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-primary text-primary-foreground text-[13px] font-semibold hover:bg-primary/90 transition-colors"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -112,6 +115,15 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
           </div>
         )}
       </div>
+
+      {/* WKWebView 不支持 window.prompt，标题一律走这枚弹窗要（见 InputDialog） */}
+      <InputDialog
+        open={creating}
+        title="新问题的标题"
+        placeholder="想弄清楚的那个问题"
+        onSubmit={title => { void createQuestion(title).then(ok => { if (ok) setCreating(false); }); }}
+        onCancel={() => setCreating(false)}
+      />
     </div>
   );
 }

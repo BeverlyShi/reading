@@ -16,6 +16,7 @@ import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
 import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough/parseOnly';
 import { readFile, writeFile } from '@/services/wiki/wikiService';
 import { useWikiStore } from '@/stores/wikiStore';
+import { confirmDialog } from '@/lib/nativeDialog';
 import { cn } from '@/lib/utils';
 
 export function WikiPage({ rel, onBack }: {
@@ -92,14 +93,15 @@ export function WikiPage({ rel, onBack }: {
     }
   }, [root, rel, draft, saving]);
 
-  const back = useCallback(() => {
-    if (dirty && !window.confirm('有未保存的修改，确定离开吗？')) return;
+  // 确认框走 confirmDialog：WKWebView 的 window.confirm 永远返回假，会把用户卡在页面里
+  const back = useCallback(async () => {
+    if (dirty && !await confirmDialog('有未保存的修改，确定离开吗？')) return;
     onBack();
   }, [dirty, onBack]);
 
-  const toggleEdit = useCallback(() => {
+  const toggleEdit = useCallback(async () => {
     if (editing) {
-      if (dirty && !window.confirm('有未保存的修改，确定放弃吗？')) return;
+      if (dirty && !await confirmDialog('有未保存的修改，确定放弃吗？')) return;
       setDraft(content);
       setEditing(false);
     } else {
@@ -116,7 +118,7 @@ export function WikiPage({ rel, onBack }: {
         className="flex items-center gap-2 h-12 shrink-0 px-3 pt-4 border-b border-border"
       >
         <button
-          onClick={back}
+          onClick={() => void back()}
           title="返回"
           className="w-7 h-7 shrink-0 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
         >
@@ -124,7 +126,7 @@ export function WikiPage({ rel, onBack }: {
         </button>
         <div className="flex-1 min-w-0 text-sm font-semibold truncate" title={rel}>{rel}</div>
         <button
-          onClick={toggleEdit}
+          onClick={() => void toggleEdit()}
           title={editing ? '预览' : '编辑'}
           className="h-7 px-2 shrink-0 inline-flex items-center gap-1 rounded-md text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
         >

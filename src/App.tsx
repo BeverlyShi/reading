@@ -21,6 +21,7 @@ import { resumeUnfinishedAgentTasks } from '@/services/agentV2/appResume';
 import { setResumeToastHandler, type ResumeDelivery } from '@/services/agentV2/resumeDelivery';
 import { initExtensionImportListener } from '@/services/extensionImportService';
 import { initMcpBridgeListener } from '@/services/mcpBridgeService';
+import { confirmDialog } from '@/lib/nativeDialog';
 import { toast } from 'sonner';
 
 // 问题导向知识库 · 批1a：三 tab 应用壳——左栏纯导航（问题/书库/资料），内容全在正文区展开。
@@ -121,10 +122,11 @@ function App() {
   }, [nav, view.page]);
 
   // tab 页点 wiki 文件 → wiki 页；wiki 页之间换文件同属横跳（replace，不入栈）。
-  // 正编辑着没保存就换文件：确认一次再丢（页面自己的返回按钮同款确认，见 WikiPage）
-  const openWikiPage = useCallback((rel: string) => {
+  // 正编辑着没保存就换文件：确认一次再丢（页面自己的返回按钮同款确认，见 WikiPage）。
+  // 确认框走 confirmDialog（WKWebView 的 window.confirm 永远返回假，会把用户卡在页面里）。
+  const openWikiPage = useCallback(async (rel: string) => {
     if (view.page === 'wiki') {
-      if (useWikiStore.getState().dirty && !window.confirm('有未保存的修改，确定离开吗？')) return;
+      if (useWikiStore.getState().dirty && !await confirmDialog('有未保存的修改，确定离开吗？')) return;
       nav.replace({ page: 'wiki', rel });
     } else {
       nav.push({ page: 'wiki', rel });
@@ -133,10 +135,10 @@ function App() {
 
   // 切 tab = 横跳（replace，不压栈）：从详情页切走同样只换当前这一屏。
   // 再点一次当前 tab 回到它的一级（书库二级的 topicId 一并丢掉）。
-  const selectTab = useCallback((tab: TabKey) => {
+  const selectTab = useCallback(async (tab: TabKey) => {
     if (view.page === 'wiki'
       && useWikiStore.getState().dirty
-      && !window.confirm('有未保存的修改，确定离开吗？')) return;
+      && !await confirmDialog('有未保存的修改，确定离开吗？')) return;
     nav.replace({ page: 'tab', tab });
   }, [nav, view.page]);
 
@@ -159,13 +161,13 @@ function App() {
             collapsed={sidebarCollapsed}
             onToggleCollapse={() => collapseSidebar(!sidebarCollapsed)}
             active={activeTab}
-            onSelect={selectTab}
+            onSelect={tab => void selectTab(tab)}
             onOpenSettings={() => setApiSettingsOpen(true)}
           />
           {/* 正文区：三个 tab / 阅读器 / wiki 页 */}
           <main className="flex-1 min-w-0 h-full overflow-hidden">
             {view.page === 'tab' && view.tab === 'questions' && (
-              <QuestionsPage onOpenPage={openWikiPage} />
+              <QuestionsPage onOpenPage={rel => void openWikiPage(rel)} />
             )}
             {view.page === 'tab' && view.tab === 'library' && (
               <LibraryPage
@@ -173,12 +175,12 @@ function App() {
                 onOpenTopic={openLibraryTopic}
                 onBackToTopics={() => nav.replace({ page: 'tab', tab: 'library' })}
                 onOpenBook={openBookFromSidebar}
-                onOpenWikiPage={openWikiPage}
+                onOpenWikiPage={rel => void openWikiPage(rel)}
                 onImport={openImport}
               />
             )}
             {view.page === 'tab' && view.tab === 'materials' && (
-              <MaterialsPage onOpenPage={openWikiPage} />
+              <MaterialsPage onOpenPage={rel => void openWikiPage(rel)} />
             )}
             {/* 知识库改造 · 批0a：整屏阅读。key 跟随 bookId，换书整页重挂 */}
             {view.page === 'reader' && (
