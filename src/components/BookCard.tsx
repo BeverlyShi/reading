@@ -3,11 +3,12 @@
  *
  * 竖版封面 + 标题/作者/「格式 · 添加时间」。封面缺席时用标题色块兜底（getPlaceholderColor）。
  * hover 出两个动作：「阅读」进整屏阅读；「看摘要」跳这本书在 wiki 里的来源页——没有来源页
- * （或没设 wiki 根）时是禁用态。⋯ 菜单管「移动到主题…」与「移除」。
+ * （或没设 wiki 根）时是禁用态。⋯ 菜单管「移动到主题…」「复制书籍 ID」与「移除」。
  */
 
 import { useState } from 'react';
-import { BookOpen, FileText, MoreHorizontal } from 'lucide-react';
+import { BookOpen, Copy, FileText, MoreHorizontal } from 'lucide-react';
+import { toast } from 'sonner';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { getPlaceholderColor } from '@/lib/cover';
 import { cn } from '@/lib/utils';
@@ -41,6 +42,30 @@ export function BookCard({ book, topics, sourceRel, onRead, onOpenSummary, onMov
   const pick = (topicId: string | null) => {
     setMenuOpen(false);
     onMoveToTopic(book.id, topicId);
+  };
+
+  // 复制书籍 id——写来源页 frontmatter 的 book_id 时要用（Tauri WKWebView 支持
+  // navigator.clipboard；兜底走临时 textarea，同 MessageBubble）
+  const copyId = async () => {
+    setMenuOpen(false);
+    try {
+      await navigator.clipboard.writeText(book.id);
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = book.id;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      } catch {
+        toast.error('复制失败，请手动记录书籍 ID');
+        return;
+      }
+    }
+    toast.success('已复制书籍 ID');
   };
 
   return (
@@ -134,6 +159,15 @@ export function BookCard({ book, topics, sourceRel, onRead, onOpenSummary, onMov
                   未整理
                 </button>
               </div>
+              <div className="my-1 h-px bg-border" />
+              <button
+                onClick={copyId}
+                title="写来源页 frontmatter 的 book_id 时用"
+                className="w-full flex items-center gap-1.5 text-left px-2 py-1.5 rounded-md text-[13px] text-foreground hover:bg-muted transition-colors"
+              >
+                <Copy className="h-3.5 w-3.5 shrink-0" />
+                复制书籍 ID
+              </button>
               <div className="my-1 h-px bg-border" />
               <button
                 onClick={() => { setMenuOpen(false); onRemove(book); }}
