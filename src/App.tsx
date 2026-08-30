@@ -197,7 +197,12 @@ function App() {
             )}
             {/* 知识库改造 · 批0a：整屏阅读。key 跟随 bookId，换书整页重挂 */}
             {view.page === 'reader' && (
-              <FullScreenReaderPage key={view.bookId} bookId={view.bookId} onBack={nav.back} />
+              <FullScreenReaderPage
+                key={view.bookId}
+                bookId={view.bookId}
+                sidebarCollapsed={sidebarCollapsed}
+                onBack={nav.back}
+              />
             )}
             {/* wiki 区域 · 批1：一页 markdown 的阅读/编辑。key 跟随 rel，换文件整页重挂 */}
             {view.page === 'wiki' && (
