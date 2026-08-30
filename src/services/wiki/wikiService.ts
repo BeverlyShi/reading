@@ -136,3 +136,10 @@ export async function createFile(root: string, rel: string, content: string): Pr
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('wiki_create_file', { root, rel, content });
 }
+
+/** 删除页面并提交一次 git（Rust 侧 git 失败静默降级） */
+export async function deleteFile(root: string, rel: string): Promise<void> {
+  if (!validateWikiRel(rel)) throw new Error('wiki 路径非法');
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('wiki_delete_file', { root, rel });
+}

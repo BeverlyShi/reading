@@ -356,6 +356,19 @@ pub fn wiki_create_file(root: String, rel: String, content: String) -> Result<()
     Ok(())
 }
 
+/// 删除页面：只允许 .md（safe_join 保证），文件必须存在。删除后提交一次 git。
+#[tauri::command]
+pub fn wiki_delete_file(root: String, rel: String) -> Result<(), String> {
+    let path = safe_join(&root, &rel, true)?;
+    if !path.exists() {
+        return Err(format!("{rel} 不存在"));
+    }
+    fs::remove_file(&path).map_err(|e| format!("删除 {rel} 失败: {e}"))?;
+    let root_c = canonical_root(&root)?;
+    git_commit(&root_c, &format!("wiki: 删除 {rel}"));
+    Ok(())
+}
+
 /// 正文里的本地图片：读盘 → base64，前端拼成 data URL 塞进 <img>。
 /// 不走 asset 协议——它的 scope 是编译期静态白名单，覆不住用户运行时自选的 wiki 根（见文件头）。
 /// 路径守卫与 .md 那几个命令同一条（safe_join），只是放行非 .md、另按扩展名白名单收口。

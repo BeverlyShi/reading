@@ -15,7 +15,10 @@ import { useAgentShellStore } from '@/stores/agentShellStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
-import { createFile, seedWiki } from '@/services/wiki/wikiService';
+import { setQuestionStatus, type QuestionStatus } from '@/services/wiki/frontmatter';
+import type { WikiPage } from '@/services/wiki/wikiIndex';
+import { createFile, deleteFile, readFile, seedWiki, writeFile } from '@/services/wiki/wikiService';
+import { ConfirmDeleteDialog } from '@/components/ConfirmDeleteDialog';
 import { InputDialog } from '@/components/InputDialog';
 import { WikiRootPrompt, useWikiTree } from '@/components/wiki/WikiTabShared';
 import { QuestionColumns } from '@/components/wiki/QuestionColumns';
@@ -51,6 +54,8 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
   const { index, attribution, reviewStates, refresh: refreshIndex } = useWikiIndex();
   const questions = index.byType.question;
   const [creating, setCreating] = useState(false);
+  /** 待确认删除的问题页；非空即弹二次确认 */
+  const [pending, setPending] = useState<WikiPage | null>(null);
 
   const dirtyPages = useMemo(
     () => [...reviewStates]
@@ -85,6 +90,35 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
       return false;
     }
   }, [root, refreshTree, refreshIndex, onOpenPage]);
+
+  // 删除 = 删磁盘上的 markdown（wiki 根的 git 历史里还留着），指向它的链接会变悬空
+  const doDelete = useCallback(async (page: WikiPage) => {
+    if (!root) return;
+    try {
+      await deleteFile(root, page.rel);
+      await refreshTree();
+      await refreshIndex();
+      toast.success(`已删除「${page.title}」`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '删除问题失败，请重试');
+    }
+  }, [root, refreshTree, refreshIndex]);
+
+  // 拖到别的列 = 人工改这一页 frontmatter 的 status（纠偏 AI 的判定）。
+  // 归属与 createQuestion 同一口径：自己改的要记成人工编辑，否则对账会当成 AI 写的。
+  const handleMoveStatus = useCallback(async (rel: string, status: QuestionStatus) => {
+    if (!root) return;
+    try {
+      const text = await readFile(root, rel);
+      const next = setQuestionStatus(text, status);
+      await writeFile(root, rel, next);
+      await markUserEdit(root, rel, next).catch(() => { /* 归属记不上不影响改状态 */ });
+      await refreshIndex();
+      toast.success(`已标记为「${status}」`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '改状态失败，请重试');
+    }
+  }, [root, refreshIndex]);
 
   // 全局 Agent 环境：没有锚点书、没有画布镜头，与旧书架页同一档（提炼类动作整体不出）
   useEffect(() => {
@@ -121,6 +155,8 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
                 attribution={attribution}
                 reviewStates={reviewStates}
                 onOpen={onOpenPage}
+                onDelete={setPending}
+                onMoveStatus={(rel, status) => { void handleMoveStatus(rel, status); }}
               />
             </div>
           </>
@@ -134,6 +170,14 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
         placeholder="想弄清楚的那个问题"
         onSubmit={title => { void createQuestion(title).then(ok => { if (ok) setCreating(false); }); }}
         onCancel={() => setCreating(false)}
+      />
+
+      <ConfirmDeleteDialog
+        open={pending !== null}
+        title={`删除问题「${pending?.title ?? ''}」？`}
+        description="会删除磁盘上的 markdown 文件（wiki 根的 git 历史里可找回），其他页面里指向它的链接会失效。"
+        onOpenChange={v => { if (!v) setPending(null); }}
+        onConfirm={() => { const p = pending; setPending(null); if (p) void doDelete(p); }}
       />
     </div>
   );

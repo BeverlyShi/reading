@@ -35,7 +35,7 @@ describe('QuestionColumns', () => {
   ];
 
   it('三列固定顺序，卡片按状态落列并显示计数', () => {
-    render(<QuestionColumns questions={pages} onOpen={vi.fn()} />);
+    render(<QuestionColumns questions={pages} onOpen={vi.fn()} onDelete={vi.fn()} onMoveStatus={vi.fn()} />);
     expect(within(column('未解答')).getByText('久期是什么')).toBeTruthy();
     expect(within(column('未解答')).getByText('估值只看盈利吗')).toBeTruthy();
     expect(within(column('未解答')).getByText('2')).toBeTruthy();
@@ -44,14 +44,14 @@ describe('QuestionColumns', () => {
   });
 
   it('有创建日期才显示时间，缺失就整条不出', () => {
-    render(<QuestionColumns questions={pages} onOpen={vi.fn()} />);
+    render(<QuestionColumns questions={pages} onOpen={vi.fn()} onDelete={vi.fn()} onMoveStatus={vi.fn()} />);
     expect(screen.getByText('8月3日创建')).toBeTruthy();
     expect(within(column('未解答')).queryByText(/创建$/)).toBeTruthy(); // 估值那张有日期
     expect(screen.queryByText('null创建')).toBeNull();
   });
 
   it('空列出轻空态，不放占位框', () => {
-    render(<QuestionColumns questions={[question('孤零零', '未解答')]} onOpen={vi.fn()} />);
+    render(<QuestionColumns questions={[question('孤零零', '未解答')]} onOpen={vi.fn()} onDelete={vi.fn()} onMoveStatus={vi.fn()} />);
     expect(screen.getByText('还没有部分回答的问题')).toBeTruthy();
     expect(screen.getByText('还没有已回答的问题')).toBeTruthy();
   });
@@ -62,7 +62,7 @@ describe('QuestionColumns', () => {
       ['questions/估值只看盈利吗.md', { user: true, ai: false }],
       ['questions/通胀怎么传导.md', { user: true, ai: true }],
     ]);
-    render(<QuestionColumns questions={pages} attribution={attribution} onOpen={vi.fn()} />);
+    render(<QuestionColumns questions={pages} attribution={attribution} onOpen={vi.fn()} onDelete={vi.fn()} onMoveStatus={vi.fn()} />);
 
     const card = (title: string) => screen.getByText(title).parentElement!;
     expect(within(card('久期是什么')).queryAllByTitle('AI 编辑')).toHaveLength(1);
@@ -74,7 +74,7 @@ describe('QuestionColumns', () => {
   });
 
   it('没有归属记录的卡片静默，不出头像', () => {
-    render(<QuestionColumns questions={pages} attribution={new Map()} onOpen={vi.fn()} />);
+    render(<QuestionColumns questions={pages} attribution={new Map()} onOpen={vi.fn()} onDelete={vi.fn()} onMoveStatus={vi.fn()} />);
     expect(screen.queryByTitle('AI 编辑')).toBeNull();
     expect(screen.queryByTitle('你编辑过')).toBeNull();
   });
@@ -85,7 +85,7 @@ describe('QuestionColumns', () => {
       ['questions/估值只看盈利吗.md', 'dirty'],
       ['questions/通胀怎么传导.md', 'clean'],
     ]);
-    render(<QuestionColumns questions={pages} reviewStates={reviewStates} onOpen={vi.fn()} />);
+    render(<QuestionColumns questions={pages} reviewStates={reviewStates} onOpen={vi.fn()} onDelete={vi.fn()} onMoveStatus={vi.fn()} />);
 
     const card = (title: string) => screen.getByText(title).parentElement!;
     expect(within(card('久期是什么')).getByTitle('从未审查').className).toContain('bg-neutral-300');
@@ -97,7 +97,7 @@ describe('QuestionColumns', () => {
   });
 
   it('没有审查状态的清单静默，一枚点都不出', () => {
-    render(<QuestionColumns questions={pages} reviewStates={new Map()} onOpen={vi.fn()} />);
+    render(<QuestionColumns questions={pages} reviewStates={new Map()} onOpen={vi.fn()} onDelete={vi.fn()} onMoveStatus={vi.fn()} />);
     expect(screen.queryByTitle('从未审查')).toBeNull();
     expect(screen.queryByTitle('有未审查改动')).toBeNull();
     expect(screen.queryByTitle('已审查')).toBeNull();
@@ -105,7 +105,7 @@ describe('QuestionColumns', () => {
 
   it('点卡片带 rel 回调', () => {
     const onOpen = vi.fn();
-    render(<QuestionColumns questions={pages} onOpen={onOpen} />);
+    render(<QuestionColumns questions={pages} onOpen={onOpen} onDelete={vi.fn()} onMoveStatus={vi.fn()} />);
     fireEvent.click(screen.getByText('利率如何影响估值'));
     expect(onOpen).toHaveBeenCalledWith('questions/利率如何影响估值.md');
   });

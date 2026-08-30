@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parsePage, splitFrontmatter } from '../frontmatter';
+import { parsePage, setQuestionStatus, splitFrontmatter } from '../frontmatter';
 
 const FULL = `---
 status: 部分回答
@@ -112,5 +112,52 @@ describe('splitFrontmatter — 围栏', () => {
     const { meta, body } = parsePage('---\nstatus: 已回答\n---\n正文\n\n---\n\n后半段');
     expect(meta.status).toBe('已回答');
     expect(body).toContain('后半段');
+  });
+});
+
+describe('setQuestionStatus — 定点回写', () => {
+  it('替换已有 status 行，页头其余内容与正文一字不动', () => {
+    const next = setQuestionStatus(FULL, '已回答');
+    expect(next).toContain('status: 已回答');
+    expect(next).not.toContain('status: 部分回答');
+    expect(next).toBe(FULL.replace('status: 部分回答', 'status: 已回答'));
+    expect(parsePage(next).meta.status).toBe('已回答');
+  });
+
+  it('页头缺 status 时补在首行', () => {
+    const src = '---\ncreated_at: 2026-08-31\n---\n\n正文';
+    const next = setQuestionStatus(src, '部分回答');
+    expect(next).toBe('---\nstatus: 部分回答\ncreated_at: 2026-08-31\n---\n\n正文');
+    expect(parsePage(next).meta.createdAt).toBe('2026-08-31');
+  });
+
+  it('整篇没有页头时在文件头补一个', () => {
+    const next = setQuestionStatus('# 标题\n\n正文', '已回答');
+    expect(next).toBe('---\nstatus: 已回答\n---\n\n# 标题\n\n正文');
+    expect(parsePage(next).body).toContain('# 标题');
+  });
+
+  it('围栏未闭合按无页头处理，原文整体留作正文', () => {
+    const next = setQuestionStatus('---\nstatus: 已回答\n正文没有闭合', '未解答');
+    expect(next.startsWith('---\nstatus: 未解答\n---\n\n')).toBe(true);
+    expect(parsePage(next).meta.status).toBe('未解答');
+  });
+
+  it('键与冒号之间的多余空格也算 status 行', () => {
+    const next = setQuestionStatus('---\nstatus  : 未解答\n---\n正文', '已回答');
+    expect(next).toBe('---\nstatus: 已回答\n---\n正文');
+  });
+
+  it('缩进的 status 不是顶层键，不误改（新的补在首行）', () => {
+    const src = '---\nrelations:\n  status: 未解答\n---\n正文';
+    const next = setQuestionStatus(src, '已回答');
+    expect(next).toBe('---\nstatus: 已回答\nrelations:\n  status: 未解答\n---\n正文');
+    expect(parsePage(next).meta.status).toBe('已回答');
+  });
+
+  it('CRLF 与末尾无换行都原样保留', () => {
+    expect(setQuestionStatus('---\r\nstatus: 未解答\r\n---\r\n正文', '已回答'))
+      .toBe('---\r\nstatus: 已回答\r\n---\r\n正文');
+    expect(setQuestionStatus('---\nstatus: 未解答\n---', '已回答')).toBe('---\nstatus: 已回答\n---');
   });
 });
