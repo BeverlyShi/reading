@@ -104,11 +104,12 @@ describe('WikiReadingView', () => {
     expect(dangling.tagName).toBe('SPAN');
   });
 
-  it('来源页：出类型标识与书籍关联说明，单栏无右栏占位图', () => {
+  it('来源页：出类型标识与书籍关联说明，关系图落在正文之后且不带视角切换', () => {
     open('sources/某本书.md');
     expect(screen.getByText('来源')).toBeTruthy();
     expect(screen.getByText('对应书籍已关联')).toBeTruthy();
-    expect(screen.queryByText('局部关系图')).toBeNull();
+    expect(screen.getByText('局部关系图')).toBeTruthy();
+    expect(screen.queryByText('文章')).toBeNull();
   });
 
   it('右栏编辑者行：三态各出各的文案与头像', () => {

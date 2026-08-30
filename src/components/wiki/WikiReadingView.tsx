@@ -24,6 +24,7 @@ import type { PageEditors } from '@/services/wiki/pageAttribution';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { EditorAvatars, editorsLabel } from './EditorAvatars';
+import { RelationGraph } from './RelationGraph';
 import { WikiMarkdown } from './WikiMarkdown';
 import { STATUS_DOT, TYPE_META } from './wikiVisuals';
 
@@ -51,7 +52,7 @@ export function WikiReadingView({ rel, content, onOpenPage }: {
     );
   }
   if (page) {
-    return <MaterialLayout page={page} body={body} names={names} onOpenPage={onOpenPage} />;
+    return <MaterialLayout page={page} body={body} index={index} names={names} onOpenPage={onOpenPage} />;
   }
   return (
     <div className="h-full overflow-y-auto px-6 py-5">
@@ -88,10 +89,7 @@ function QuestionLayout({ page, body, index, names, editors, onOpenPage }: {
             <WikiMarkdown body={body} names={names} fromType={page.type} rel={page.rel} onOpenPage={onOpenPage} />
           </div>
           <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
-            {/* 局部关系图本体属批 3，这一批只占位，尺寸先按 370×300 留着 */}
-            <div className="h-[300px] max-w-[370px] rounded-xl border border-dashed border-border bg-muted/30 flex items-center justify-center text-[12px] text-muted-foreground/70">
-              局部关系图
-            </div>
+            <RelationGraph page={page} index={index} onOpenPage={onOpenPage} />
             <div className="flex items-center gap-2">
               <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
               <span className="text-[12px] text-muted-foreground">{page.status}</span>
@@ -205,9 +203,10 @@ function ConflictBanner({ pages, onOpenPage }: {
 
 // ── 来源 / 概念 / 实体：共用单栏版面 ───────────────────────────────────────
 
-function MaterialLayout({ page, body, names, onOpenPage }: {
+function MaterialLayout({ page, body, index, names, onOpenPage }: {
   page: WikiPage;
   body: string;
+  index: WikiIndex;
   names: WikiNameIndex;
   onOpenPage: (rel: string) => void;
 }) {
@@ -227,6 +226,10 @@ function MaterialLayout({ page, body, names, onOpenPage }: {
         )}
         <div className="mt-5">
           <WikiMarkdown body={body} names={names} fromType={page.type} rel={page.rel} onOpenPage={onOpenPage} />
+        </div>
+        {/* 单栏版面没有右栏，关系图落在正文之后（问题页在右栏，同一个组件） */}
+        <div className="mt-6">
+          <RelationGraph page={page} index={index} onOpenPage={onOpenPage} />
         </div>
       </div>
     </div>
