@@ -4,7 +4,7 @@
  * 定位：**不重写导入**，只在书架那条既有管线（bookStore.importBooks → bookService.importBook）
  * 外面套三件对话特有的事——
  *  1. 串行跑多条（决策 16），逐条聚合成「给模型看的结构化结果」；
- *  2. 等一小会儿 AI 归类结果再回话（决策 5：回复里要报主题名），超时就转后台（决策 14）；
+ *  2. 导入完成立刻回话——导入不再自动分类，书一律落「未整理」，没有主题可等；超时转后台（决策 14）；
  *  3. 后台跑完用 toast 兜底告知（决策 14），不往对话里补消息。
  *
  * 绝不抛错：每条 source 的失败都翻成结构化 outcome，由 toolRuntime 转成模型能读的文案（决策 9）。
@@ -24,12 +24,6 @@ import type { Book } from '@/types/book';
 /** 工具整体最多等这么久，超时未完成的条目转后台继续（决策 14：5~8 秒） */
 export const IMPORT_TOOL_TIMEOUT_MS = 8_000;
 
-/**
- * 单本书等 AI 归类的硬上限。归类可能永远不回调（没配 key、扫描版低信息量书、EPUB 无种子文本），
- * 没有这个盖子后台那条 promise 就永远悬着，toast 也永远不来。
- */
-const CLASSIFY_WAIT_CAP_MS = 90_000;
-
 export type ChatImportStatus = 'imported' | 'background' | 'duplicate' | 'transcribing' | 'failed';
 
 /** 模型给的一条待导入来源：URL 或本地绝对路径（桌面端拖拽/选文件拿到的都是真实路径） */
@@ -47,7 +41,7 @@ export interface ChatImportOutcome {
   title: string;
   bookId?: string;
   format?: Book['format'];
-  /** null = AI 没能归类（落未归类）；undefined = 本次还轮不到归类（转写中 / 后台中） */
+  /** null = 没有主题（导入一律落「未整理」）；undefined = 本次还轮不到主题（转写中 / 后台中） */
   topicName?: string | null;
   topicIsNew?: boolean;
   summary?: string;
@@ -89,6 +83,7 @@ export const productionChatImportDeps: ChatImportDeps = {
 export interface ImportToBookshelfOptions {
   deps?: Partial<ChatImportDeps>;
   timeoutMs?: number;
+  /** 已废弃：导入不再等 AI 归类，留着只为不破坏既有调用方 */
   classifyCapMs?: number;
 }
 
@@ -119,11 +114,9 @@ export function backgroundDoneText(outcome: ChatImportOutcome): string {
   const title = `《${outcome.title}》`;
   switch (outcome.status) {
     case 'imported':
-      return outcome.topicName
-        ? `${title}导入完成，已归入主题「${outcome.topicName}」`
-        : `${title}导入完成`;
+      return `${title}已导入，落在未整理`;
     case 'transcribing':
-      return `${title}已导入，正在转写中，完成后自动归类`;
+      return `${title}已导入，正在转写中`;
     case 'duplicate':
       return `${title}已经在书架里了`;
     case 'failed':
@@ -141,7 +134,6 @@ export async function importToBookshelf(
 ): Promise<ChatImportOutcome[]> {
   const deps: ChatImportDeps = { ...productionChatImportDeps, ...options.deps };
   const timeoutMs = options.timeoutMs ?? IMPORT_TOOL_TIMEOUT_MS;
-  const classifyCapMs = options.classifyCapMs ?? CLASSIFY_WAIT_CAP_MS;
 
   if (items.length === 0) return [];
   if (!deps.isDesktop()) {
@@ -154,33 +146,10 @@ export async function importToBookshelf(
     }));
   }
 
-  // 归类结果的等待簿：importBooks 的回调把结果投递到这里，runOne 在旁边等自己那本
-  const classified = new Map<string, LightweightAiResult>();
-  const waiters = new Map<string, (result: LightweightAiResult) => void>();
-  const onClassified = (bookId: string, result: LightweightAiResult) => {
-    classified.set(bookId, result);
-    waiters.get(bookId)?.(result);
-  };
-
-  const waitClassification = (bookId: string): Promise<LightweightAiResult | null> => {
-    const done = classified.get(bookId);
-    if (done) return Promise.resolve(done);
-    return new Promise(resolve => {
-      const timer = setTimeout(() => { waiters.delete(bookId); resolve(null); }, classifyCapMs);
-      waiters.set(bookId, result => {
-        clearTimeout(timer);
-        waiters.delete(bookId);
-        resolve(result);
-      });
-    });
-  };
-
   async function runOne(item: ChatImportSource): Promise<ChatImportOutcome> {
     const base = { source: item.value, title: displayName(item) };
     const [result] = await deps.importBooks(
       [{ type: 'path', path: item.value } satisfies ParseSource],
-      undefined,
-      onClassified,
     );
 
     if (!result) {
@@ -212,17 +181,14 @@ export async function importToBookshelf(
       return { ...base, status: 'transcribing', title: book.title, bookId: book.id, format: book.format };
     }
 
-    const ai = await waitClassification(book.id);
-    const topicName = ai?.topicName ?? null;
+    // 导入不再自动分类：不等归类结果，直接回执「落在未整理」（topicName=null）
     return {
       ...base,
       status: 'imported',
       title: book.title,
       bookId: book.id,
       format: book.format,
-      topicName,
-      ...(ai?.topicIsNew ? { topicIsNew: true } : {}),
-      ...(ai?.aiSummary ? { summary: ai.aiSummary } : {}),
+      topicName: null,
     };
   }
 

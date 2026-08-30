@@ -4,7 +4,7 @@ import { getDb } from './db';
 import { getParser } from './parsers';
 import { getFileName } from './fileService';
 import { clampTitle } from '@/utils/titleUtils';
-import { enqueueLightweightAi, stripHtml, type LightweightAiResult } from './lightweightAiService';
+import type { LightweightAiResult } from './lightweightAiService';
 import { isPodcastUrl, isUnsupportedPodcastUrl, resolvePodcastEpisode } from './podcast';
 import type { ParseSource } from './parsers/base';
 import type { Book, BookProgress, ReaderSettings, Topic, TopicSource } from '@/types/book';
@@ -208,7 +208,8 @@ export async function importBook(
   source: ParseSource,
   onStatsReady?: (bookId: string, totalChars: number) => void,
   onDeepParseError?: (bookId: string, error: string) => void,
-  onLightweightAiDone?: LightweightAiCallback,
+  /** 保留形参占位：导入不再自动分类，回调无人触发（归类改为用户在书架手动进行） */
+  _onLightweightAiDone?: LightweightAiCallback,
 ): Promise<Book> {
   const filePath = source.path;
 
@@ -256,78 +257,33 @@ export async function importBook(
        parsed.coverData, parsed.format, parsed.mediaPath ?? null, JSON.stringify(parsed.toc), now, sourceUrl]
     );
 
-    // ── 轻量 AI 触发策略（BEV-189 一段式）──────────────────────────────────
-    // Article：quickParse 即有完整正文，立即触发
-    // EPUB / PDF：等 deepParse 完成后用更丰富的种子文本一次性触发，用户只看到最终分类
+    // 导入不再自动分类：书一律落 topic_id=NULL（书架「未整理」），归类由用户手动进行。
+    // deepParse 照常跑——它服务的是阅读与正文落库，与归类无关。
     if (parsed.rawText) {
       await db.execute(
         'INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)',
         [id, parsed.rawText],
       ).catch(err => console.warn('[content_raw article]', err));
-      // BEV-189 验收修复：文章 rawText 是原始 HTML，喂给 AI 前剥掉标签（content_raw 仍存原始 HTML）
-      const articleSeed = parsed.rawText.startsWith('<') ? stripHtml(parsed.rawText) : parsed.rawText;
-      console.log(`[importBook] 触发轻量 AI（article），种子文本 ${articleSeed.length} 字（已剥 HTML）`);
-      enqueueLightweightAi(id, articleSeed, onLightweightAiDone);
     }
 
-    const author = parsed.author;
     parser.deepParse(source).then(async result => {
       if (result.scanError === 'SCANNED_PDF') {
-        // BEV-189 扫描版两分支：书名有意义 → 用书名兜底触发 AI（分类中状态保持到 AI 回调）；
-        // 低信息量 → 不触发 AI，用独立错误码告知上层「不会再有 AI 回调」，立刻落未归类
-        if (isLowInfoTitle(title)) {
-          console.log(`[importBook] 扫描版 PDF 书名信息量不足（"${title}"），不触发 AI，留在未归类`);
-          onDeepParseError?.(id, 'SCANNED_PDF_LOW_INFO');
-          return;
-        }
-        onDeepParseError?.(id, 'SCANNED_PDF');
-        const seed = [
-          `书名：${title}`,
-          ...(author ? [`作者：${author}`] : []),
-          '（注：该书为扫描版 PDF，无可提取文字）',
-        ].join('\n');
-        console.log('[importBook] 触发轻量 AI（扫描版 PDF 书名兜底）');
-        enqueueLightweightAi(id, seed, onLightweightAiDone);
+        // 扫描版两分支的错误码保留：SCANNED_PDF 上层弹「无文字层」提示，低信息量书名不弹
+        onDeepParseError?.(id, isLowInfoTitle(title) ? 'SCANNED_PDF_LOW_INFO' : 'SCANNED_PDF');
         return;
       }
       const db = await getDb();
       await db.execute('UPDATE books SET total_chars = ? WHERE id = ?', [result.totalChars, id]);
       if (result.rawText) {
-        // PDF：deepParse 完成后才有正文；种子文本带书名/作者上下文（BEV-189）
+        // PDF：deepParse 完成后才有正文
         await db.execute(
           'INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)',
           [id, result.rawText],
         ).catch(err => console.warn('[content_raw pdf]', err));
-        const seed = [
-          `书名：${title}`,
-          ...(author ? [`作者：${author}`] : []),
-          '正文节选：',
-          result.rawText.slice(0, 1500),
-        ].join('\n');
-        console.log(`[importBook] 触发轻量 AI（pdf deepParse），种子文本 ${seed.length} 字`);
-        enqueueLightweightAi(id, seed, onLightweightAiDone);
-      } else if (parsed.format === 'epub') {
-        // EPUB 一段式：种子文本 = 书名+作者+目录（quickParse）+ 前言/序言正文（deepParse）
-        const base = parsed.seedText ?? '';
-        const seed = result.introText
-          ? `${base}\n\n章节内容：${result.introText}`
-          : base || result.seedText || '';
-        if (seed) {
-          console.log(`[importBook] 触发轻量 AI（epub 一段式），种子文本 ${seed.length} 字，含前言=${!!result.introText}`);
-          enqueueLightweightAi(id, seed, onLightweightAiDone);
-        } else {
-          console.warn('[importBook] EPUB 无可用种子文本，跳过轻量 AI');
-          onDeepParseError?.(id, 'AI_SKIPPED');
-        }
-      } else if (parsed.format === 'article' && !parsed.rawText) {
-        // 文章无正文（quickParse 未触发 AI）——告知上层解除「分类中」
-        onDeepParseError?.(id, 'AI_SKIPPED');
       }
       onStatsReady?.(id, result.totalChars);
     }).catch(err => {
       console.warn('[deepParse]', err);
-      // epub/pdf 的 AI 依赖 deepParse，解析失败则不会再有 AI 回调；article 的 AI 已在 quickParse 触发
-      if (parsed.format !== 'article') onDeepParseError?.(id, 'AI_SKIPPED');
     });
   } else {
     parser.deepParse(source).then(result => {

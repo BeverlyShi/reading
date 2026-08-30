@@ -188,9 +188,7 @@ async function importArticle(args: Record<string, unknown>, deps: McpToolDeps): 
         status: 'imported',
         topic: outcome.topicName ?? null,
         ...(outcome.summary ? { summary: outcome.summary } : {}),
-        note: outcome.topicName
-          ? '导入成功，索引正在后台建立中（刚导入的书要过一会儿才检索得到）。'
-          : 'AI 没能判断主题，这本暂时留在未归类；索引正在后台建立中。',
+        note: '导入成功，这本落在「未整理」——导入不再自动归类，主题由用户自己在书架里定。',
       };
     case 'duplicate':
       return {
@@ -204,7 +202,7 @@ async function importArticle(args: Record<string, unknown>, deps: McpToolDeps): 
       return {
         ...base,
         status: 'transcribing',
-        note: '已导入，正在转写中——转写完成后才会自动归类，现在还没有主题，别编一个。',
+        note: '已导入，正在转写中——转写完成前读不到正文，也没有主题，别编一个。',
       };
     case 'background':
       return {

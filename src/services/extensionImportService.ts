@@ -3,17 +3,16 @@
  *
  * Rust 侧 extension_server 只做「收 + 校验 token + 转发」，入库全部落在这里，走的是
  * 既有文章导入链路（bookStore.importBooks → bookService.importBook → ArticleParser），
- * 消毒、title 净化、AI 归类、语义索引因此自动衔接，本文件不新增任何旁路。
+ * 消毒与 title 净化因此自动衔接，本文件不新增任何旁路。
  *
  * 同 URL 重复导入按产品口径「更新已有条目，不新建」：查 books.source_url 命中即整篇
- * 替换正文与标题，并清掉旧索引重跑（见 indexingService.resetBookIndex）。
+ * 替换正文与标题。
  */
 
 import { listen } from '@tauri-apps/api/event';
 import { isTauri } from './env';
 import { findBookBySourceUrl, updateArticleContent } from './bookService';
 import { sanitizeArticleHtml } from './htmlSanitize';
-import { ensureBookIndexed, resetBookIndex } from './indexingService';
 import { localizeArticleImages } from './articleImageService';
 import { clampTitle } from '@/utils/titleUtils';
 import { useBookStore } from '@/stores/bookStore';
@@ -65,7 +64,7 @@ export async function handleExtensionImport(raw: unknown): Promise<ExtensionImpo
   const existing = await findBookBySourceUrl(payload.url);
 
   if (!existing) {
-    // 新建：整条链路由 importBooks 负责（落库 → 归类动效 → 索引触发），此处不旁路
+    // 新建：整条链路由 importBooks 负责（落库 → 进书架「未整理」），此处不旁路
     const [result] = await useBookStore.getState().importBooks([
       { type: 'extension', path: payload.url, extensionPayload: payload },
     ]);
@@ -79,15 +78,11 @@ export async function handleExtensionImport(raw: unknown): Promise<ExtensionImpo
     return 'created';
   }
 
-  // 命中同 URL：整篇替换正文 + 标题，旧索引作废重跑
+  // 命中同 URL：整篇替换正文 + 标题。索引不动——写侧触发已断，旧索引留着变陈旧也不删数据
   const title = clampTitle(payload.title || existing.title);
   const html = sanitizeArticleHtml(payload.html);
   await updateArticleContent(existing.id, title, html);
   useBookStore.getState().patchBook(existing.id, { title });
-  await resetBookIndex(existing.id);
-  void ensureBookIndexed({ ...existing, title }).catch(err =>
-    console.warn('[extensionImport] 重复导入后重索引异常:', err),
-  );
   void localizeArticleImages(existing.id, payload.url);
   console.log(`[extensionImport] 已更新《${title}》（同 URL 重存）`);
   return 'updated';
