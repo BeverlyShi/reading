@@ -109,16 +109,31 @@ export function ReviewNeverBar({ busy, onMarkSeen }: { busy: boolean; onMarkSeen
   );
 }
 
-/** 有未审查改动的页面顶部那条：报数 + 收起/展开批注（打开页面默认展开） */
-export function ReviewDirtyBar({ count, open, onToggle }: {
+/**
+ * 有未审查改动的页面顶部那条：报数 + 全部保留 + 收起/展开批注（打开页面默认展开）。
+ *
+ * 有待审查改动时正文是只读的（先审查再写），所以这里给一个「全部保留」一键清空——
+ * 只想改个错别字的时候不必逐条点。
+ */
+export function ReviewDirtyBar({ count, open, onToggle, busy, onAcceptAll }: {
   count: number;
   open: boolean;
   onToggle: () => void;
+  busy: boolean;
+  onAcceptAll: () => void;
 }) {
   return (
     <div className="mb-4 flex items-center gap-2 rounded-xl border border-warning/30 bg-warning/10 px-3.5 py-2">
       <span className={`w-1.5 h-1.5 shrink-0 rounded-full ${REVIEW_DOT.dirty}`} />
-      <span className="flex-1 text-[13px] text-foreground">有 {count} 条未审查改动</span>
+      <span className="flex-1 text-[13px] text-foreground">有 {count} 条未审查改动 · 审查完才能编辑</span>
+      <button
+        onClick={onAcceptAll}
+        disabled={busy}
+        title="全部当作已审查，磁盘内容一个字不动"
+        className="h-6 px-2 shrink-0 inline-flex items-center rounded-md text-[12px] text-foreground/80 hover:bg-muted hover:text-foreground disabled:opacity-50 transition-colors"
+      >
+        全部保留
+      </button>
       <button
         onClick={onToggle}
         className="h-6 px-2 shrink-0 inline-flex items-center gap-0.5 rounded-md text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"

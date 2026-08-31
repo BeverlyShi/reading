@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
@@ -49,6 +50,25 @@ vi.mock('@/services/wiki/pageAttribution', async importOriginal => ({
 }));
 
 const { WikiReadingView } = await import('@/components/wiki/WikiReadingView');
+const { usePageReview } = await import('@/components/wiki/usePageReview');
+
+/**
+ * 与 WikiPage 同构的外壳：审查态在外层持有再传进来（保存要和审查快照在同一次渲染里一起变，
+ * 理由见 WikiPage 文件头）。这些用例断言的仍是审查流程本身，只是驱动点跟着生产代码挪了。
+ */
+function Harness({ rel, content, onOpenPage, onContentChange }: {
+  rel: string;
+  content: string;
+  onOpenPage: (rel: string) => void;
+  onContentChange?: (next: string) => void;
+}) {
+  const [text, setText] = useState(content);
+  const review = usePageReview(rel, text, state.index.byRel.get(rel)?.type, next => {
+    setText(next);
+    onContentChange?.(next);
+  });
+  return <WikiReadingView rel={rel} content={text} onOpenPage={onOpenPage} review={review} />;
+}
 
 function memoryPorts(files: Record<string, string>, mtimes: Record<string, number> = {}): WikiIndexPorts {
   const tree: WikiEntry[] = Object.keys(files).map(rel => ({
@@ -79,6 +99,18 @@ const FILES: Record<string, string> = {
   'sources/某本书.md': '---\nbook_id: bk-1\n---\n\n来源正文。\n',
 };
 
+/** 模拟「用户自己存盘」：内容换成新版本，同时按生产代码的做法推一次审查快照 */
+function UserSaveHarness({ rel, initial, saved }: { rel: string; initial: string; saved: string }) {
+  const [text, setText] = useState(initial);
+  const review = usePageReview(rel, text, state.index.byRel.get(rel)?.type);
+  return (
+    <div>
+      <button onClick={() => { setText(saved); review.noteUserSave(saved); }}>模拟存盘</button>
+      <WikiReadingView rel={rel} content={text} onOpenPage={vi.fn()} review={review} />
+    </div>
+  );
+}
+
 describe('WikiReadingView', () => {
   beforeEach(async () => {
     state.index = await buildWikiIndex(memoryPorts(FILES));
@@ -95,7 +127,7 @@ describe('WikiReadingView', () => {
 
   const open = (rel: string) => {
     const onOpenPage = vi.fn();
-    render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={onOpenPage} />);
+    render(<Harness rel={rel} content={FILES[rel]} onOpenPage={onOpenPage} />);
     return { onOpenPage };
   };
 
@@ -155,18 +187,18 @@ describe('WikiReadingView', () => {
   it('右栏编辑者行：三态各出各的文案与头像', () => {
     const rel = 'questions/利率如何影响估值.md';
     state.attribution = new Map([[rel, { user: false, ai: true }]]);
-    const { unmount } = render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+    const { unmount } = render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
     expect(screen.getByText('AI 编辑')).toBeTruthy();
     expect(screen.getByTitle('AI 编辑')).toBeTruthy();
     unmount();
 
     state.attribution = new Map([[rel, { user: true, ai: false }]]);
-    const second = render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+    const second = render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
     expect(screen.getByText('你编辑过')).toBeTruthy();
     second.unmount();
 
     state.attribution = new Map([[rel, { user: true, ai: true }]]);
-    render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+    render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
     expect(screen.getByText('你与 AI 都编辑过')).toBeTruthy();
     expect(screen.getByTitle('你编辑过')).toBeTruthy();
     expect(screen.getByTitle('AI 编辑')).toBeTruthy();
@@ -180,7 +212,7 @@ describe('WikiReadingView', () => {
   it('页头时间：有 mtime 报更新日，没有才退回创建日', async () => {
     const rel = 'questions/利率如何影响估值.md';
     state.index = await buildWikiIndex(memoryPorts(FILES, { [rel]: new Date(2026, 7, 28, 10, 0).getTime() }));
-    render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+    render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
     expect(screen.getByText('8月28日更新')).toBeTruthy();
     expect(screen.queryByText('8月3日创建')).toBeNull();
   });
@@ -196,7 +228,7 @@ describe('WikiReadingView', () => {
       useWikiStore.setState({ root: '/wiki' });
       review.getReviewRow.mockResolvedValue(row);
       const onContentChange = vi.fn();
-      render(<WikiReadingView rel={rel} content={content} onOpenPage={vi.fn()} onContentChange={onContentChange} />);
+      render(<Harness rel={rel} content={content} onOpenPage={vi.fn()} onContentChange={onContentChange} />);
       return { onContentChange };
     };
 
@@ -207,7 +239,7 @@ describe('WikiReadingView', () => {
       expect(screen.getAllByText('无。').length).toBeGreaterThan(0); // 批注里的「现在」+ 正文那一块
       expect(screen.getByText('✓ 保留')).toBeTruthy();
       expect(screen.getByText('✗ 撤销')).toBeTruthy();
-      expect(screen.getByText('有 1 条未审查改动')).toBeTruthy();
+      expect(screen.getByText(/有 1 条未审查改动/)).toBeTruthy();
       expect(screen.getByText('有未审查改动 · 还剩 1 条')).toBeTruthy();
     });
 
@@ -256,6 +288,36 @@ describe('WikiReadingView', () => {
       expect(screen.getByText('已审查')).toBeTruthy();
     });
 
+    it('用户自己存盘不进审查流：快照跟着推进，不冒批注', async () => {
+      // 已经审查过（有快照）的页面，用户自己改一段再存
+      useWikiStore.setState({ root: '/wiki' });
+      review.getReviewRow.mockResolvedValue({ rel: REL, reviewSnapshot: SNAPSHOT, reviewedAt: 1 });
+      const saved = SNAPSHOT.replace('无。', '无。用户自己加的一句');
+      render(<UserSaveHarness rel={REL} initial={SNAPSHOT} saved={saved} />);
+
+      await waitFor(() => expect(review.getReviewRow).toHaveBeenCalled());
+      fireEvent.click(screen.getByText('模拟存盘'));
+
+      // 快照被推到刚存的这一版
+      await waitFor(() => expect(review.saveSnapshot).toHaveBeenCalledWith('/wiki', REL, saved));
+      // 自己写的字不该被列成待审查条目
+      expect(screen.queryByText(/未审查改动/)).toBeNull();
+      expect(screen.queryByText('✓ 保留')).toBeNull();
+    });
+
+    it('从未审查的页面，用户存盘不会把它变成已审查', async () => {
+      useWikiStore.setState({ root: '/wiki' });
+      review.getReviewRow.mockResolvedValue(null);
+      const saved = SNAPSHOT.replace('无。', '无。改了一点');
+      render(<UserSaveHarness rel={REL} initial={SNAPSHOT} saved={saved} />);
+
+      await waitFor(() => expect(review.getReviewRow).toHaveBeenCalled());
+      fireEvent.click(screen.getByText('模拟存盘'));
+
+      await waitFor(() => expect(screen.getByText('此页从未审查')).toBeTruthy());
+      expect(review.saveSnapshot).not.toHaveBeenCalled();
+    });
+
     it('来源页不进审查：一个审查元素都不出，连审查行都不读', async () => {
       const rel = 'sources/某本书.md';
       await openWithRow({ rel, reviewSnapshot: '---\nbook_id: bk-1\n---\n\n旧的来源正文。\n' }, rel, FILES[rel]);
@@ -277,7 +339,7 @@ describe('WikiReadingView', () => {
   it('索引之外的页（CLAUDE.md）退回纯正文', () => {
     state.index = emptyWikiIndex();
     const onOpenPage = vi.fn();
-    render(<WikiReadingView rel="CLAUDE.md" content={'---\nx: 1\n---\n\n# 规范正文\n'} onOpenPage={onOpenPage} />);
+    render(<Harness rel="CLAUDE.md" content={'---\nx: 1\n---\n\n# 规范正文\n'} onOpenPage={onOpenPage} />);
     expect(screen.getByText('规范正文')).toBeTruthy();
     expect(screen.queryByText(/x: 1/)).toBeNull();
   });
