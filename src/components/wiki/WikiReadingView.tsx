@@ -9,7 +9,9 @@
  * 元信息区的三态行；有未审查改动时正文不再整体一个 WikiMarkdown，改成逐块渲染、在每条改动
  * 的锚点插一枚批注块（见 ReviewAnnotation / usePageReview）。来源页与索引外的页不出任何审查元素。
  *
- * 编辑态不归这里管（WikiPage 仍是整文件 textarea，含页头）。
+ * 批 3 起没有「编辑态」了：正文位置直接放常驻编辑器（由 WikiPage 传 editor 进来），
+ * 版面、页头、关系图、审查条一概照旧。唯一例外是有未审查改动时——那一刻的任务是审查
+ * agent 改了什么，正文退回逐块只读渲染 + 批注，审查完再回到可编辑。
  */
 
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -36,13 +38,15 @@ import { usePageReview } from './usePageReview';
 import { WikiMarkdown } from './WikiMarkdown';
 import { STATUS_DOT, TYPE_META } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onContentChange }: {
+export function WikiReadingView({ rel, content, onOpenPage, onContentChange, editor }: {
   rel: string;
   /** 磁盘原文（含页头），渲染前在这里剥 */
   content: string;
   onOpenPage: (rel: string) => void;
   /** 撤销一条改动会改写磁盘文件，新全文由它交回给外层（阅读态自己不持有正文） */
   onContentChange?: (next: string) => void;
+  /** 常驻编辑器（批 3）。给了就用它当正文；没给（或正在审查）退回只读渲染 */
+  editor?: ReactNode;
 }) {
   const { index, attribution } = useWikiIndex();
   const names = useMemo(() => buildNameIndex(index), [index]);
@@ -58,6 +62,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onContentChange }: {
     <ReviewBody
       content={content}
       body={body}
+      editor={editor}
       names={names}
       fromType={page?.type}
       rel={rel}
@@ -107,20 +112,23 @@ export function WikiReadingView({ rel, content, onOpenPage, onContentChange }: {
   return (
     <div className="h-full overflow-y-auto px-6 py-5">
       <div className="max-w-[720px] mx-auto">
-        <WikiMarkdown body={body} names={names} rel={rel} onOpenPage={onOpenPage} />
+        {editor ?? <WikiMarkdown body={body} names={names} rel={rel} onOpenPage={onOpenPage} />}
       </div>
     </div>
   );
 }
 
 /**
- * 正文：没有待审查条目时就是原来那一整块 WikiMarkdown；有条目时按 reviewBlocks 的切法逐块渲染，
+ * 正文：没有待审查条目时就是常驻编辑器（批 3 之前是一整块 WikiMarkdown）；有条目时按
+ * reviewBlocks 的切法逐块渲染——审查期间正文只读，
  * 在每条改动的 anchorIndex 前插一枚批注块。页头那一块不渲染（frontmatter 永远不进正文），
  * 但它的改动作为「页面元信息已更新」贴在最顶上。
  */
-function ReviewBody({ content, body, names, fromType, rel, changes, busy, onAccept, onRevert, onOpenPage }: {
+function ReviewBody({ content, body, editor, names, fromType, rel, changes, busy, onAccept, onRevert, onOpenPage }: {
   content: string;
   body: string;
+  /** 常驻编辑器：没有待审查条目时正文就是它 */
+  editor?: ReactNode;
   names: WikiNameIndex;
   fromType?: WikiPageType;
   rel: string;
@@ -134,7 +142,8 @@ function ReviewBody({ content, body, names, fromType, rel, changes, busy, onAcce
   const blocks = useMemo(() => (annotated ? splitBlocks(content).blocks : []), [annotated, content]);
 
   if (!annotated) {
-    return <WikiMarkdown body={body} names={names} fromType={fromType} rel={rel} onOpenPage={onOpenPage} />;
+    // 有编辑器就用编辑器：正文本身即可编辑，没有「进入编辑」这一步
+    return editor ?? <WikiMarkdown body={body} names={names} fromType={fromType} rel={rel} onOpenPage={onOpenPage} />;
   }
 
   const byAnchor = new Map<number, ReviewChange[]>();

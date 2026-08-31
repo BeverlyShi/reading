@@ -6,9 +6,10 @@
  * 批 2a 起公式、容器块、`[[链接]]`、图片都按阅读态同款样式渲染（见 wikiEditorExtensions）；
  * 认不出的语法仍以源码块的样子待着，能改、能删、存回去一个字节不差（见往返测试）。
  * 批 2b 起输入 `[[` 弹页面补全（见 wikiLinkSuggestion）。
+ * 批 3 起页面打开就是这个编辑器，所以不抢光标——点哪儿光标落哪儿，只想读的人不会被打扰。
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { Placeholder } from '@tiptap/extensions';
 import { docToMarkdown, markdownToDoc } from '@/services/wiki/markdownRoundtrip';
@@ -57,11 +58,6 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage }:
     },
     onUpdate: ({ editor: instance }) => onChange(docToMarkdown(instance.getJSON())),
   });
-
-  // 进编辑态就把光标放进去，省一次点击
-  useEffect(() => {
-    editor?.commands.focus('start');
-  }, [editor]);
 
   return (
     <div className="h-full overflow-y-auto px-6 py-5">
