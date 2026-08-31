@@ -113,11 +113,27 @@ export async function readFile(root: string, rel: string): Promise<string> {
   return await invoke<string>('wiki_read_file', { root, rel });
 }
 
-/** 写入后 Rust 侧自动提交一次 git（失败静默降级，不影响写入） */
-export async function writeFile(root: string, rel: string, content: string): Promise<void> {
+/**
+ * 写入后 Rust 侧自动提交一次 git（失败静默降级，不影响写入）。
+ *
+ * `commit: false` 只落盘不提交——编辑器的自动保存靠它：敲字期间频繁落盘保命，
+ * 提交留到停笔／离开页面时由 commitWiki 收尾，一次编辑会话因此只留一个提交。
+ */
+export async function writeFile(
+  root: string,
+  rel: string,
+  content: string,
+  opts?: { commit?: boolean },
+): Promise<void> {
   if (!validateWikiRel(rel)) throw new Error('wiki 路径非法');
   const { invoke } = await import('@tauri-apps/api/core');
-  await invoke('wiki_write_file', { root, rel, content });
+  await invoke('wiki_write_file', { root, rel, content, commit: opts?.commit ?? true });
+}
+
+/** 单独提交一次工作区：把 writeFile(commit:false) 攒下的改动收进一个 git 提交 */
+export async function commitWiki(root: string, rel?: string): Promise<void> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('wiki_commit', { root, rel: rel ?? null });
 }
 
 /**

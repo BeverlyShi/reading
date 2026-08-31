@@ -340,13 +340,37 @@ pub fn wiki_read_file(root: String, rel: String) -> Result<String, String> {
     fs::read_to_string(&path).map_err(|e| format!("读取 {rel} 失败: {e}"))
 }
 
-/// 写入并提交一次。git 失败不影响写入结果（见 git_commit）。
+/// 写入，默认顺手提交一次。git 失败不影响写入结果（见 git_commit）。
+///
+/// `commit: false` 只落盘不提交，给编辑器的自动保存用：连续敲字每秒都要写盘保命，
+/// 但一次编辑会话该只留一个提交，提交由前端在停笔后单独调 `wiki_commit` 触发。
+/// 不传（None）= 提交，老调用方行为不变。
 #[tauri::command]
-pub fn wiki_write_file(root: String, rel: String, content: String) -> Result<(), String> {
+pub fn wiki_write_file(
+    root: String,
+    rel: String,
+    content: String,
+    commit: Option<bool>,
+) -> Result<(), String> {
     let path = safe_join(&root, &rel, true)?;
     fs::write(&path, content).map_err(|e| format!("写入 {rel} 失败: {e}"))?;
+    if commit.unwrap_or(true) {
+        let root_c = canonical_root(&root)?;
+        git_commit(&root_c, &format!("wiki: 更新 {rel}"));
+    }
+    Ok(())
+}
+
+/// 单独提交一次工作区（`git add -A` 是全量的，落盘了还没提交的内容一并进去）。
+/// 供自动保存在停笔／离开页面时收尾用。没有待提交内容时是一次空转，不是错误。
+#[tauri::command]
+pub fn wiki_commit(root: String, rel: Option<String>) -> Result<(), String> {
     let root_c = canonical_root(&root)?;
-    git_commit(&root_c, &format!("wiki: 更新 {rel}"));
+    let message = match rel.as_deref() {
+        Some(r) if !r.is_empty() => format!("wiki: 更新 {r}"),
+        _ => "wiki: 更新".to_string(),
+    };
+    git_commit(&root_c, &message);
     Ok(())
 }
 

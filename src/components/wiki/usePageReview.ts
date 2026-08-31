@@ -8,6 +8,10 @@
  * 每处理一条重算 diff 刷新批注；快照与当前内容收敛到一致时顺手把快照对齐到当前全文，
  * 三态自动翻绿——没有整页确认按钮。
  *
+ * 审查只针对**应用外面**改的内容（Claude Code / MCP 那条路）。用户自己在编辑器里写的
+ * 不进审查流——落盘后由 noteUserSave 把快照一并推到新内容，否则纯内容比对会把用户
+ * 自己敲的字列成待审查条目（审查引擎不看是谁改的，见 reviewEngine）。
+ *
  * 不参与审查的页面（来源页、索引之外的页）整块静默：state 恒为 null，什么都不出。
  */
 
@@ -40,6 +44,8 @@ export interface PageReview {
   accept: (changeId: string) => void;
   revert: (changeId: string) => void;
   markSeen: () => void;
+  /** 用户自己存了盘：把快照一并推到这一版，自己的改动不进审查流 */
+  noteUserSave: (content: string) => void;
 }
 
 /** 处理到只差块间空白时直接把快照对齐到当前全文：逐字节一致，reviewedAt 也跟着推到现在 */
@@ -124,6 +130,23 @@ export function usePageReview(
     })();
   }, [root, rel, content, row, busy, applySnapshot, onContentChange]);
 
+  /**
+   * 用户自己存盘之后调：把快照推到刚写下去的这一版。
+   *
+   * 只在这一页**已经审查过**（有快照）时才推——从未审查的页面保持 never，
+   * 不能因为用户改了个错别字就把整页当成已审查。
+   * 有待审查改动时正文是只读的，所以这里不会把 AI 的改动顺手吞掉。
+   */
+  const noteUserSave = useCallback((next: string) => {
+    if (!root) return;
+    const snapshot = row?.reviewSnapshot;
+    if (snapshot === null || snapshot === undefined) return;
+    // 先同步推本地行：content 与 row 在同一次渲染里一起变，
+    // 否则中间会闪一帧 dirty，正文被切成只读批注视图、编辑器连同光标一起没了
+    applySnapshot(next, next);
+    void saveSnapshot(root, rel, next).catch(() => { /* 落库失败下次保存再推 */ });
+  }, [root, rel, row, applySnapshot]);
+
   const markSeen = useCallback(() => {
     if (!root || busy) return;
     setBusy(true);
@@ -139,5 +162,5 @@ export function usePageReview(
     })();
   }, [root, rel, content, busy, applySnapshot]);
 
-  return { state, changes, busy, accept, revert, markSeen };
+  return { state, changes, busy, accept, revert, markSeen, noteUserSave };
 }
