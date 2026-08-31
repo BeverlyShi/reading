@@ -116,36 +116,29 @@ describe('buildLocalGraph · 关系强弱', () => {
   });
 });
 
-describe('buildLocalGraph · 视角', () => {
+describe('buildLocalGraph · 不分视角', () => {
   const FILES: Record<string, string> = {
     'questions/中心.md': page('relations:\n  parent:\n    - 上级问题\n  related:\n    - 平行问题',
-      '正文引了 [[某本书]] 与 [[概念A]]。'),
+      '正文引了 [[某本书]]、[[概念A]] 与 [[实体乙]]。'),
     'questions/上级问题.md': page(''),
     'questions/平行问题.md': page(''),
     'sources/某本书.md': page(''),
     'sources/另一本书.md': page('', '这本书答了 [[中心]]。'),
     'concepts/概念A.md': page(''),
+    'entities/实体乙.md': page(''),
   };
 
-  it('问题视角只留问题邻居', async () => {
-    const index = await build(FILES);
-    const graph = buildLocalGraph(index, 'questions/中心.md', 'question');
-    expect(titles(graph.incoming)).toEqual(['上级问题']);
-    expect(titles(graph.outgoing)).toEqual(['平行问题']);
-  });
-
-  it('文章视角只留来源，且全部归到出链侧', async () => {
-    const index = await build(FILES);
-    const graph = buildLocalGraph(index, 'questions/中心.md', 'article');
-    expect(graph.incoming).toEqual([]);
-    expect(titles(graph.outgoing).sort()).toEqual(['另一本书', '某本书']);
-  });
-
-  it('不传视角画全部类型邻居', async () => {
+  it('问题页画全部四种类型的邻居', async () => {
     const index = await build(FILES);
     const graph = buildLocalGraph(index, 'questions/中心.md');
     expect(titles(graph.incoming).sort()).toEqual(['上级问题', '另一本书']);
-    expect(titles(graph.outgoing).sort()).toEqual(['平行问题', '某本书', '概念A'].sort());
+    expect(titles(graph.outgoing).sort()).toEqual(['平行问题', '实体乙', '概念A', '某本书'].sort());
+  });
+
+  it('来源页同样画全部邻居', async () => {
+    const index = await build(FILES);
+    const graph = buildLocalGraph(index, 'sources/另一本书.md');
+    expect(titles(graph.outgoing)).toEqual(['中心']);
   });
 });
 
