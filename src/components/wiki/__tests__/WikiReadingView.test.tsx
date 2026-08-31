@@ -43,6 +43,9 @@ vi.mock('@/services/wiki/wikiService', async importOriginal => ({
   ...(await importOriginal<typeof import('@/services/wiki/wikiService')>()),
   writeFile: review.writeFile,
 }));
+// 来源页背后的书名走 DB（Tauri），测试里桩掉
+const books = vi.hoisted(() => ({ getBookDigests: vi.fn() }));
+vi.mock('@/services/bookService', () => ({ getBookDigests: books.getBookDigests }));
 vi.mock('@/services/wiki/pageAttribution', async importOriginal => ({
   ...(await importOriginal<typeof import('@/services/wiki/pageAttribution')>()),
   markUserEdit: review.markUserEdit,
@@ -91,12 +94,14 @@ describe('WikiReadingView', () => {
     review.markReviewed.mockResolvedValue(undefined);
     review.writeFile.mockResolvedValue(undefined);
     review.markUserEdit.mockResolvedValue(undefined);
+    books.getBookDigests.mockResolvedValue([{ id: 'bk-1', title: '某本书原文', topicId: null }]);
   });
 
   const open = (rel: string) => {
     const onOpenPage = vi.fn();
-    render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={onOpenPage} />);
-    return { onOpenPage };
+    const onOpenBook = vi.fn();
+    render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />);
+    return { onOpenPage, onOpenBook };
   };
 
   it('问题页：页头出标题/创建时间/合并自，右栏出状态与相关概念', () => {
@@ -144,29 +149,37 @@ describe('WikiReadingView', () => {
     expect(dangling.tagName).toBe('SPAN');
   });
 
-  it('来源页：出类型标识与书籍关联说明，关系图落在正文之后且不带视角切换', () => {
-    open('sources/某本书.md');
+  it('来源页：出类型标识与可点的「回原文」，关系图落在正文之后且不带视角切换', async () => {
+    const { onOpenBook } = open('sources/某本书.md');
     expect(screen.getByText('来源')).toBeTruthy();
-    expect(screen.getByText('对应书籍已关联')).toBeTruthy();
+    fireEvent.click(await screen.findByText('回原文：某本书原文'));
+    expect(onOpenBook).toHaveBeenCalledWith('bk-1');
     expect(screen.getByText('局部关系图')).toBeTruthy();
     expect(screen.queryByText('文章')).toBeNull();
+  });
+
+  it('来源页：书已不在书库时「回原文」退成灰态文字', async () => {
+    books.getBookDigests.mockResolvedValue([]);
+    open('sources/某本书.md');
+    expect(await screen.findByText('原文已不在书库')).toBeTruthy();
+    expect(screen.queryByText(/回原文/)).toBeNull();
   });
 
   it('右栏编辑者行：三态各出各的文案与头像', () => {
     const rel = 'questions/利率如何影响估值.md';
     state.attribution = new Map([[rel, { user: false, ai: true }]]);
-    const { unmount } = render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+    const { unmount } = render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} onOpenBook={vi.fn()} />);
     expect(screen.getByText('AI 编辑')).toBeTruthy();
     expect(screen.getByTitle('AI 编辑')).toBeTruthy();
     unmount();
 
     state.attribution = new Map([[rel, { user: true, ai: false }]]);
-    const second = render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+    const second = render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} onOpenBook={vi.fn()} />);
     expect(screen.getByText('你编辑过')).toBeTruthy();
     second.unmount();
 
     state.attribution = new Map([[rel, { user: true, ai: true }]]);
-    render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+    render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} onOpenBook={vi.fn()} />);
     expect(screen.getByText('你与 AI 都编辑过')).toBeTruthy();
     expect(screen.getByTitle('你编辑过')).toBeTruthy();
     expect(screen.getByTitle('AI 编辑')).toBeTruthy();
@@ -180,7 +193,7 @@ describe('WikiReadingView', () => {
   it('页头时间：有 mtime 报更新日，没有才退回创建日', async () => {
     const rel = 'questions/利率如何影响估值.md';
     state.index = await buildWikiIndex(memoryPorts(FILES, { [rel]: new Date(2026, 7, 28, 10, 0).getTime() }));
-    render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+    render(<WikiReadingView rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} onOpenBook={vi.fn()} />);
     expect(screen.getByText('8月28日更新')).toBeTruthy();
     expect(screen.queryByText('8月3日创建')).toBeNull();
   });
@@ -196,7 +209,7 @@ describe('WikiReadingView', () => {
       useWikiStore.setState({ root: '/wiki' });
       review.getReviewRow.mockResolvedValue(row);
       const onContentChange = vi.fn();
-      render(<WikiReadingView rel={rel} content={content} onOpenPage={vi.fn()} onContentChange={onContentChange} />);
+      render(<WikiReadingView rel={rel} content={content} onOpenPage={vi.fn()} onOpenBook={vi.fn()} onContentChange={onContentChange} />);
       return { onContentChange };
     };
 
@@ -277,7 +290,7 @@ describe('WikiReadingView', () => {
   it('索引之外的页（CLAUDE.md）退回纯正文', () => {
     state.index = emptyWikiIndex();
     const onOpenPage = vi.fn();
-    render(<WikiReadingView rel="CLAUDE.md" content={'---\nx: 1\n---\n\n# 规范正文\n'} onOpenPage={onOpenPage} />);
+    render(<WikiReadingView rel="CLAUDE.md" content={'---\nx: 1\n---\n\n# 规范正文\n'} onOpenPage={onOpenPage} onOpenBook={vi.fn()} />);
     expect(screen.getByText('规范正文')).toBeTruthy();
     expect(screen.queryByText(/x: 1/)).toBeNull();
   });

@@ -198,6 +198,7 @@ function App() {
                 rel={view.rel}
                 onBack={nav.back}
                 onOpenPage={rel => void openWikiPage(rel)}
+                onOpenBook={openBookFromSidebar}
               />
             )}
           </main>

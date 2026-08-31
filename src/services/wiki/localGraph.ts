@@ -17,9 +17,6 @@ import type { WikiIndex, WikiPage } from './wikiIndex';
 /** 边的五种类型；父子把 parent/children 两个方向合成一种（方向由分区表达，边不画箭头） */
 export type RelationKind = 'parent' | 'related' | 'depends' | 'conflict' | 'link';
 
-/** 问题页专用的两种视角：问题视角只看问题邻居，文章视角只看来源 */
-export type GraphPerspective = 'question' | 'article';
-
 export interface LocalGraphNode {
   page: WikiPage;
   kind: RelationKind;
@@ -88,9 +85,9 @@ function compareNodes(a: LocalGraphNode, b: LocalGraphNode): number {
 
 /**
  * 当前页的一跳邻域。页面不在索引里、或压根没有邻居，都返回空图（不报错，UI 出空态）。
- * perspective 只有问题页传：question 留问题邻居，article 留来源邻居并全部归到出链侧。
+ * 四类页面同一口径：邻居是什么类型都上图——链条（原文 — 来源 — 问题 — 概念/实体）要完整可见。
  */
-export function buildLocalGraph(index: WikiIndex, rel: string, perspective?: GraphPerspective): LocalGraph {
+export function buildLocalGraph(index: WikiIndex, rel: string): LocalGraph {
   const center = index.byRel.get(rel);
   if (!center) return emptyLocalGraph();
   const names = buildNameIndex(index);
@@ -139,17 +136,8 @@ export function buildLocalGraph(index: WikiIndex, rel: string, perspective?: Gra
     return out.sort(compareNodes);
   };
 
-  let inNodes = toNodes(incoming);
-  let outNodes = toNodes(outgoing);
-
-  if (perspective === 'question') {
-    inNodes = inNodes.filter(n => n.page.type === 'question');
-    outNodes = outNodes.filter(n => n.page.type === 'question');
-  } else if (perspective === 'article') {
-    // 文章视角只关心「哪些来源支撑了这个问题」，方向没有意义，一律归到出链侧
-    outNodes = [...inNodes, ...outNodes].filter(n => n.page.type === 'source').sort(compareNodes);
-    inNodes = [];
-  }
+  const inNodes = toNodes(incoming);
+  const outNodes = toNodes(outgoing);
 
   return {
     incoming: inNodes.slice(0, GRAPH_MAX_PER_SIDE),

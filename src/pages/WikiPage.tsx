@@ -17,11 +17,13 @@ import { WikiReadingView } from '@/components/wiki/WikiReadingView';
 import { confirmDialog } from '@/lib/nativeDialog';
 import { cn } from '@/lib/utils';
 
-export function WikiPage({ rel, onBack, onOpenPage }: {
+export function WikiPage({ rel, onBack, onOpenPage, onOpenBook }: {
   rel: string;
   onBack: () => void;
   /** 正文里的 wiki 链接、元信息里的关联页都走它跳转 */
   onOpenPage: (rel: string) => void;
+  /** 来源页背后的书：页头「回原文」与关系图上的书籍 chip 走它开整屏阅读页 */
+  onOpenBook: (bookId: string) => void;
 }) {
   const root = useWikiStore(s => s.root);
   const setDirty = useWikiStore(s => s.setDirty);
@@ -169,6 +171,7 @@ export function WikiPage({ rel, onBack, onOpenPage }: {
             rel={rel}
             content={content}
             onOpenPage={onOpenPage}
+            onOpenBook={onOpenBook}
             // 审查里「撤销一条改动」会改写磁盘文件，新全文直接顶上来，省一次回读
             onContentChange={next => { setContent(next); setDraft(next); }}
           />

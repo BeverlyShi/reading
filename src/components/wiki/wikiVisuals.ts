@@ -37,3 +37,17 @@ export const TYPE_META: Record<WikiPageType, { label: string; dot: string }> = {
   concept: { label: '概念', dot: 'bg-type-article' },
   entity: { label: '实体', dot: 'bg-type-video' },
 };
+
+/**
+ * 关系图里挂在来源节点下的「原文书籍」chip：书是书库里的真实原文，不是 wiki 页面类型，
+ * 所以不进 TYPE_META。视觉上明显弱于页面节点——它是节点的随行标注，不是同级节点。
+ */
+export const BOOK_CHIP = {
+  /** 书名还没查回来时的占位 */
+  label: '原文',
+  /** 书已从书库删掉：灰态、不可点 */
+  missingLabel: '原文（已不在书库）',
+  base: 'inline-flex items-center gap-1 max-w-full rounded-md border border-dashed border-border bg-muted/30 px-1.5 text-muted-foreground',
+  interactive: 'hover:border-primary/40 hover:text-primary transition-colors',
+  missing: 'opacity-60 cursor-default',
+};

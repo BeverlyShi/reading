@@ -13,7 +13,7 @@
  */
 
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
+import { AlertTriangle, Book, ChevronDown, ChevronRight } from 'lucide-react';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import {
   buildNameIndex,
@@ -32,15 +32,18 @@ import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { EditorAvatars, editorsLabel } from './EditorAvatars';
 import { RelationGraph } from './RelationGraph';
 import { ReviewAnnotation, ReviewDirtyBar, ReviewNeverBar, ReviewStateLine } from './ReviewAnnotation';
+import { useBookTitles } from './useBookTitles';
 import { usePageReview } from './usePageReview';
 import { WikiMarkdown } from './WikiMarkdown';
 import { STATUS_DOT, TYPE_META } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onContentChange }: {
+export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onContentChange }: {
   rel: string;
   /** 磁盘原文（含页头），渲染前在这里剥 */
   content: string;
   onOpenPage: (rel: string) => void;
+  /** 来源页背后的真实原文：页头的「回原文」与关系图上的书籍 chip 都走它开整屏阅读页 */
+  onOpenBook: (bookId: string) => void;
   /** 撤销一条改动会改写磁盘文件，新全文由它交回给外层（阅读态自己不持有正文） */
   onContentChange?: (next: string) => void;
 }) {
@@ -88,6 +91,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onContentChange }: {
         reviewBar={reviewBar}
         reviewLine={reviewLine}
         onOpenPage={onOpenPage}
+        onOpenBook={onOpenBook}
       />
     );
   }
@@ -101,6 +105,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onContentChange }: {
         reviewBar={reviewBar}
         reviewLine={reviewLine}
         onOpenPage={onOpenPage}
+        onOpenBook={onOpenBook}
       />
     );
   }
@@ -174,7 +179,7 @@ function ReviewBody({ content, body, names, fromType, rel, changes, busy, onAcce
 
 // ── 问题页：左正文 + 右元信息 ──────────────────────────────────────────────
 
-function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage }: {
+function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook }: {
   page: WikiPage;
   body: ReactNode;
   index: WikiIndex;
@@ -185,6 +190,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
   reviewBar: ReactNode;
   reviewLine: ReactNode;
   onOpenPage: (rel: string) => void;
+  onOpenBook: (bookId: string) => void;
 }) {
   const conflicts = useMemo(() => conflictPages(page, index, names), [page, index, names]);
   const concepts = useMemo(() => relatedConceptPages(page, index, names), [page, index, names]);
@@ -202,7 +208,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
             {body}
           </div>
           <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
-            <RelationGraph page={page} index={index} onOpenPage={onOpenPage} />
+            <RelationGraph page={page} index={index} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
             <div className="flex items-center gap-2">
               <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
               <span className="text-[12px] text-muted-foreground">{page.status}</span>
@@ -317,7 +323,7 @@ function ConflictBanner({ pages, onOpenPage }: {
 
 // ── 来源 / 概念 / 实体：共用单栏版面 ───────────────────────────────────────
 
-function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpenPage }: {
+function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpenPage, onOpenBook }: {
   page: WikiPage;
   body: ReactNode;
   index: WikiIndex;
@@ -326,6 +332,7 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
   reviewBar: ReactNode;
   reviewLine: ReactNode;
   onOpenPage: (rel: string) => void;
+  onOpenBook: (bookId: string) => void;
 }) {
   const type = TYPE_META[page.type];
 
@@ -337,9 +344,8 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
           <span className="text-[12px] text-muted-foreground">{type.label}</span>
         </div>
         <PageHeader page={page} names={names} onOpenPage={onOpenPage} />
-        {/* 反向跳回书籍已明确延后，这里只说明「关联着」这件事 */}
         {page.type === 'source' && page.bookId && (
-          <div className="mt-1 text-[12px] text-muted-foreground">对应书籍已关联</div>
+          <BookBacklink bookId={page.bookId} onOpenBook={onOpenBook} />
         )}
         {reviewLine && <div className="mt-2">{reviewLine}</div>}
         <div className="mt-5">
@@ -348,9 +354,34 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
         </div>
         {/* 单栏版面没有右栏，关系图落在正文之后（问题页在右栏，同一个组件） */}
         <div className="mt-6">
-          <RelationGraph page={page} index={index} onOpenPage={onOpenPage} />
+          <RelationGraph page={page} index={index} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * 来源页页头的「回原文」：这一页是从书库里那本原文提炼出来的，一键跳回去读。
+ * 书已被删掉（查得到 id 查不到书）就退成灰态文字，不给点。
+ */
+function BookBacklink({ bookId, onOpenBook }: {
+  bookId: string;
+  onOpenBook: (bookId: string) => void;
+}) {
+  const books = useBookTitles([bookId]);
+  const title = books.titles.get(bookId);
+
+  if (books.loaded && !title) {
+    return <div className="mt-1 text-[12px] text-muted-foreground/70">原文已不在书库</div>;
+  }
+  return (
+    <button
+      onClick={() => onOpenBook(bookId)}
+      className="mt-1 inline-flex items-center gap-1 text-[12px] text-primary hover:underline"
+    >
+      <Book className="h-3 w-3" />
+      回原文{title ? `：${title}` : ''}
+    </button>
   );
 }
