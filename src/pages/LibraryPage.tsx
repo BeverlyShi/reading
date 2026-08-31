@@ -4,11 +4,12 @@
  * 两级：一级是主题文件夹网格（「未整理」固定占一格），二级是主题内的书目网格。
  * 一级头部管导入与新建主题（旧侧栏的两个图标搬到这里），主题卡的 ⋯ 菜单管重命名/删除；
  * 二级有面包屑与排序（添加时间 / 标题），书卡的动作见 BookCard。换主题除了书卡的 ⋯ 菜单，
- * 还有一条拖拽路径：按住书卡拖起，头部下方滑出「移动到」投放栏，松手落在主题 chip 上即移入。
+ * 还有一条拖拽路径：按住书卡拖起，整页立刻切回一级分类页，文件夹本身就是投放目标，
+ * 松手落在某个文件夹上即移入并停留在一级页；落在空处或按 Esc 算取消，弹回原来那个主题。
  * 数据全部走既有通道（bookStore + bookService），wiki 那侧只读全库索引的 bookIdToSource。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { ArrowUpDown, BookPlus, ChevronLeft, Folder, FolderPlus, Inbox, MoreHorizontal } from 'lucide-react';
 import { BookCard } from '@/components/BookCard';
@@ -27,7 +28,7 @@ import type { Book, Topic } from '@/types/book';
 
 type SortOption = 'created' | 'title';
 
-/** 投放栏里「未整理」那格的 drop id——真实 topic id 是 uuid，不会撞上 */
+/** 一级页「未整理」那格的 drop id——真实 topic id 是 uuid，不会撞上 */
 const INBOX_DROP_ID = '__inbox__';
 
 const SORT_OPTIONS: Array<{ value: SortOption; label: string }> = [
@@ -162,11 +163,21 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
       : b.createdAt - a.createdAt);
   }, [books, inTopic, topicId, sortBy]);
 
-  // 拖书换主题：投放目标就是下面那条「移动到」栏的 chip，落点交给 handleMoveToTopic
+  // 从哪个主题拖起的：按下那一刻就记住，切页后一级页要靠它置灰原主题、取消时要靠它弹回去
+  const dragOriginRef = useRef<string | null | undefined>(undefined);
+
+  // 拖书换主题：拖起即切回一级分类页，投放目标就是那些文件夹，落点交给 handleMoveToTopic
   const { dragging, hoverDropId, startDrag, wasDragged } = useCardDrag({
+    onDragStart: () => onBackToTopics(),
     onDrop: (dropId, bookId) => {
       const target = dropId === INBOX_DROP_ID ? null : dropId;
       void handleMoveToTopic(bookId, target);
+      // 停留在一级分类页，不回原主题
+    },
+    // 没投中就弹回原来那个主题
+    onCancel: () => {
+      const origin = dragOriginRef.current;
+      if (origin !== undefined) onOpenTopic(origin);
     },
   });
   const draggingBook = dragging ? books.find(b => b.id === dragging.key) ?? null : null;
@@ -215,7 +226,9 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
           </>
         ) : (
           <>
-            <h1 className="text-base font-bold flex-1">书库</h1>
+            <h1 className="text-base font-bold">书库</h1>
+            {dragging && <span className="text-xs font-semibold text-primary">松手放进文件夹</span>}
+            <div className="flex-1" />
             <button
               onClick={onImport}
               className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-primary text-primary-foreground text-[13px] font-semibold hover:bg-primary/90 transition-colors"
@@ -234,31 +247,6 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
         )}
       </div>
 
-      {/* 「移动到」投放栏：拖起书卡才滑出，落点是各主题与「未整理」，当前所在处置灰 */}
-      {inTopic && dragging && (
-        <div className="mx-6 mb-1 shrink-0 flex items-center gap-2.5 overflow-x-auto rounded-xl border border-border/60 bg-muted/40 px-3 py-2.5 animate-in fade-in-0 slide-in-from-top-1 duration-150">
-          <span className="shrink-0 text-xs font-semibold text-muted-foreground">移动到</span>
-          {topics.map(t => (
-            <MoveChip
-              key={t.id}
-              dropId={topicId === t.id ? null : t.id}
-              icon={<Folder className="h-[15px] w-[15px] shrink-0" />}
-              name={t.name}
-              meta={topicId === t.id ? '当前' : `${books.filter(b => b.topicId === t.id).length} 项`}
-              active={hoverDropId === t.id}
-            />
-          ))}
-          <MoveChip
-            dropId={topicId === null ? null : INBOX_DROP_ID}
-            icon={<Inbox className="h-[15px] w-[15px] shrink-0" />}
-            name="未整理"
-            meta={topicId === null ? '当前' : `${inboxCount} 项`}
-            active={hoverDropId === INBOX_DROP_ID}
-            className="ml-auto"
-          />
-        </div>
-      )}
-
       <div className="flex-1 min-h-0 overflow-y-auto px-6 pb-10">
         {!inTopic ? (
           <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' }}>
@@ -267,7 +255,11 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
                 key={topic.id}
                 name={topic.name}
                 count={books.filter(b => b.topicId === topic.id).length}
-                onOpen={() => onOpenTopic(topic.id)}
+                dropId={dragging && dragOriginRef.current !== topic.id ? topic.id : undefined}
+                active={hoverDropId === topic.id}
+                origin={!!dragging && dragOriginRef.current === topic.id}
+                dragActive={!!dragging}
+                onOpen={() => { if (!wasDragged()) onOpenTopic(topic.id); }}
                 onRename={() => setNameEdit({ kind: 'rename', topic })}
                 onDelete={() => setPending({
                   kind: 'topic',
@@ -281,7 +273,11 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
               name="未整理"
               icon={<Inbox className="h-5 w-5 shrink-0 text-muted-foreground/70" />}
               count={inboxCount}
-              onOpen={() => onOpenTopic(null)}
+              dropId={dragging && dragOriginRef.current !== null ? INBOX_DROP_ID : undefined}
+              active={hoverDropId === INBOX_DROP_ID}
+              origin={!!dragging && dragOriginRef.current === null}
+              dragActive={!!dragging}
+              onOpen={() => { if (!wasDragged()) onOpenTopic(null); }}
             />
           </div>
         ) : shelfBooks.length === 0 ? (
@@ -294,22 +290,18 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
         ) : (
           <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>
             {shelfBooks.map(book => (
-              <div
+              <BookCard
                 key={book.id}
-                className={cn('transition-opacity', dragging?.key === book.id && 'opacity-40')}
-              >
-                <BookCard
-                  book={book}
-                  topics={topics}
-                  sourceRel={wikiIndex.bookIdToSource.get(book.id) ?? null}
-                  onRead={onOpenBook}
-                  onOpenSummary={onOpenWikiPage}
-                  onMoveToTopic={(id, target) => void handleMoveToTopic(id, target)}
-                  onRemove={b => setPending({ kind: 'book', book: b })}
-                  onPointerDown={e => startDrag(e, book.id)}
-                  onClickCapture={e => { if (wasDragged()) { e.preventDefault(); e.stopPropagation(); } }}
-                />
-              </div>
+                book={book}
+                topics={topics}
+                sourceRel={wikiIndex.bookIdToSource.get(book.id) ?? null}
+                onRead={onOpenBook}
+                onOpenSummary={onOpenWikiPage}
+                onMoveToTopic={(id, target) => void handleMoveToTopic(id, target)}
+                onRemove={b => setPending({ kind: 'book', book: b })}
+                onPointerDown={e => { dragOriginRef.current = topicId ?? null; startDrag(e, book.id); }}
+                onClickCapture={e => { if (wasDragged()) { e.preventDefault(); e.stopPropagation(); } }}
+              />
             ))}
           </div>
         )}
@@ -366,38 +358,18 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
   );
 }
 
-/** 「移动到」栏的一格；dropId 为 null = 书现在就在这儿，置灰不收投放 */
-function MoveChip({ dropId, icon, name, meta, active, className }: {
-  dropId: string | null;
-  icon: React.ReactNode;
-  name: string;
-  meta: string;
-  active: boolean;
-  className?: string;
-}) {
-  return (
-    <div
-      data-drop-id={dropId ?? undefined}
-      title={name}
-      className={cn(
-        'shrink-0 flex items-center gap-2 h-10 px-3.5 rounded-[10px] border-[1.5px] border-dashed border-border bg-background text-[13px] font-semibold transition-colors',
-        dropId === null && 'border-solid bg-muted text-muted-foreground/60',
-        dropId !== null && active && 'border-solid border-primary bg-primary/10 text-primary',
-        className,
-      )}
-    >
-      {icon}
-      <span className="max-w-[140px] truncate">{name}</span>
-      <span className="text-[11px] font-normal text-muted-foreground tabular-nums">{meta}</span>
-    </div>
-  );
-}
-
-/** 主题文件夹卡：名称 + 内容数；带 ⋯ 菜单的才可重命名/删除（「未整理」不给） */
-function TopicFolder({ name, count, icon, onOpen, onRename, onDelete }: {
+/**
+ * 主题文件夹卡：名称 + 内容数；带 ⋯ 菜单的才可重命名/删除（「未整理」不给）。
+ * 拖书时它同时是投放目标：dropId 有值才收投放，origin = 书本来就在这儿（置灰不可投）。
+ */
+function TopicFolder({ name, count, icon, dropId, active, origin, dragActive, onOpen, onRename, onDelete }: {
   name: string;
   count: number;
   icon?: React.ReactNode;
+  dropId?: string;
+  active?: boolean;
+  origin?: boolean;
+  dragActive?: boolean;
   onOpen: () => void;
   onRename?: () => void;
   onDelete?: () => void;
@@ -405,16 +377,24 @@ function TopicFolder({ name, count, icon, onOpen, onRename, onDelete }: {
   const [menuOpen, setMenuOpen] = useState(false);
   return (
     <div
+      data-drop-id={dropId}
       onClick={onOpen}
       title={name}
-      className="group relative cursor-pointer flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-3.5 hover:border-primary/30 hover:bg-muted/40 transition-colors"
+      className={cn(
+        'group relative cursor-pointer flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-3.5 hover:border-primary/30 hover:bg-muted/40 transition-colors',
+        origin && 'bg-muted text-muted-foreground/60',
+        dropId && active && 'border-primary bg-primary/5',
+      )}
     >
       {icon ?? <Folder className="h-5 w-5 shrink-0 text-muted-foreground/70" />}
       <div className="min-w-0 flex-1">
         <div className="truncate text-[13px] font-semibold">{name}</div>
-        <div className="text-[11px] text-muted-foreground tabular-nums">{count} 项</div>
+        <div className="text-[11px] text-muted-foreground tabular-nums">
+          {origin ? '书现在就在这儿' : `${count} 项`}
+        </div>
       </div>
-      {onRename && onDelete && (
+      {/* 拖动中不给 ⋯：悬停弹出的按钮会挡住投放命中 */}
+      {!dragActive && onRename && onDelete && (
         <div
           onClick={e => e.stopPropagation()}
           className={cn('shrink-0 transition-opacity', menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100')}

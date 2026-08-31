@@ -22,9 +22,13 @@ export interface CardDragState {
 
 const DEFAULT_THRESHOLD = 6;
 
-export function useCardDrag({ onDrop, threshold = DEFAULT_THRESHOLD }: {
+export function useCardDrag({ onDrop, onDragStart, onCancel: onCancelDrag, threshold = DEFAULT_THRESHOLD }: {
   /** 松手时命中了投放目标才回调；同区/取消都不会进来 */
   onDrop: (dropId: string, dragKey: string) => void;
+  /** 位移越过阈值、正式判定为拖动的那一刻（此时还没命中任何投放目标） */
+  onDragStart?: (dragKey: string) => void;
+  /** 真的拖起过、但最终没落在投放目标上（Esc / 目标外松手 / pointercancel） */
+  onCancel?: (dragKey: string) => void;
   threshold?: number;
 }) {
   const [dragging, setDragging] = useState<CardDragState | null>(null);
@@ -33,8 +37,8 @@ export function useCardDrag({ onDrop, threshold = DEFAULT_THRESHOLD }: {
   const draggedRef = useRef(false);
   const hoverRef = useRef<string | null>(null);
   const start = useRef({ x: 0, y: 0, key: '' });
-  const latest = useRef({ onDrop, threshold });
-  latest.current = { onDrop, threshold };
+  const latest = useRef({ onDrop, onDragStart, onCancelDrag, threshold });
+  latest.current = { onDrop, onDragStart, onCancelDrag, threshold };
 
   const finish = useRef((commit: boolean) => {
     window.removeEventListener('pointermove', onMove.current);
@@ -49,6 +53,7 @@ export function useCardDrag({ onDrop, threshold = DEFAULT_THRESHOLD }: {
     setHoverDropId(null);
     setDragging(null);
     if (commit && draggedRef.current && drop) latest.current.onDrop(drop, key);
+    else if (draggedRef.current) latest.current.onCancelDrag?.(key);
   });
 
   const onMove = useRef((e: PointerEvent) => {
@@ -59,6 +64,7 @@ export function useCardDrag({ onDrop, threshold = DEFAULT_THRESHOLD }: {
       draggedRef.current = true;
       document.body.style.userSelect = 'none';
       document.body.style.cursor = 'grabbing';
+      latest.current.onDragStart?.(s.key);
     }
     setDragging({ key: s.key, x: e.clientX, y: e.clientY });
     const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-drop-id]');
