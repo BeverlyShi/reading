@@ -28,31 +28,30 @@ import {
 } from '@/services/wiki/pageView';
 import type { PageEditors } from '@/services/wiki/pageAttribution';
 import type { ReviewChange } from '@/services/wiki/reviewDiff';
+import type { PageReview } from './usePageReview';
 import { splitBlocks } from '@/services/wiki/reviewBlocks';
 import type { WikiIndex, WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { EditorAvatars, editorsLabel } from './EditorAvatars';
 import { RelationGraph } from './RelationGraph';
 import { ReviewAnnotation, ReviewDirtyBar, ReviewNeverBar, ReviewStateLine } from './ReviewAnnotation';
-import { usePageReview } from './usePageReview';
 import { WikiMarkdown } from './WikiMarkdown';
 import { STATUS_DOT, TYPE_META } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onContentChange, editor }: {
+export function WikiReadingView({ rel, content, onOpenPage, review, editor }: {
   rel: string;
   /** 磁盘原文（含页头），渲染前在这里剥 */
   content: string;
   onOpenPage: (rel: string) => void;
-  /** 撤销一条改动会改写磁盘文件，新全文由它交回给外层（阅读态自己不持有正文） */
-  onContentChange?: (next: string) => void;
-  /** 常驻编辑器（批 3）。给了就用它当正文；没给（或正在审查）退回只读渲染 */
+  /** 审查态由外层（WikiPage）持有——保存与审查得在同一次渲染里一起变，见那边的说明 */
+  review: PageReview;
+  /** 常驻编辑器（批 3）。给了就用它当正文；没给（有待审查改动）退回只读渲染 */
   editor?: ReactNode;
 }) {
   const { index, attribution } = useWikiIndex();
   const names = useMemo(() => buildNameIndex(index), [index]);
   const body = useMemo(() => splitFrontmatter(content).body, [content]);
   const page = index.byRel.get(rel) ?? null;
-  const review = usePageReview(rel, content, page?.type, onContentChange);
   // 打开有未审查改动的页面时批注默认展开；换页重新展开
   const [annotationsOpen, setAnnotationsOpen] = useState(true);
   useEffect(() => { setAnnotationsOpen(true); }, [rel]);
@@ -76,7 +75,16 @@ export function WikiReadingView({ rel, content, onOpenPage, onContentChange, edi
   const reviewBar = review.state === 'never'
     ? <ReviewNeverBar busy={review.busy} onMarkSeen={review.markSeen} />
     : review.state === 'dirty'
-      ? <ReviewDirtyBar count={review.changes.length} open={annotationsOpen} onToggle={() => setAnnotationsOpen(v => !v)} />
+      ? (
+        <ReviewDirtyBar
+          count={review.changes.length}
+          open={annotationsOpen}
+          onToggle={() => setAnnotationsOpen(v => !v)}
+          busy={review.busy}
+          // 全部保留 = 快照对齐到当前全文：磁盘一个字不动，批注清空，正文随即恢复可写
+          onAcceptAll={review.markSeen}
+        />
+      )
       : null;
   const reviewLine = review.state
     ? <ReviewStateLine state={review.state} remaining={review.changes.length} />

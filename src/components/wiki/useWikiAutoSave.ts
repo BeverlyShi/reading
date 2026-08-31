@@ -5,6 +5,7 @@
  * ① 停笔 800ms 落盘（`commit:false`），敲字期间也不会丢内容；
  * ② 落盘后再静置 6s 才 git 提交，一次连续写作因此只留一个提交，而不是每秒一个。
  * 换页面、窗口失焦、组件卸载都会 flush：先把欠着的盘落了，再把欠着的提交补上。
+ * `paused` 只压住闹钟不压住记账——暂缓期间的内容照样记在 pendingWrite 里，flush 写得出去。
  *
  * 待落盘/待提交都记在 ref 里，且带着当时的 root+rel——换页面时 flush 的是**上一页**，
  * 拿当前 props 会把上一页的正文写进新页面。
@@ -27,15 +28,20 @@ interface PendingWrite {
   text: string;
 }
 
-export function useWikiAutoSave({ root, rel, text, baseline, enabled, onSaved }: {
+export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, onSaved }: {
   root: string | null;
   rel: string;
   /** 当前该落盘的整份文件内容（页头+正文+文末空白） */
   text: string;
   /** 磁盘上已知的那一版；与 text 相同就没事可做 */
   baseline: string;
-  /** 关掉时一切不动（读取中、出错、审查态） */
+  /** 关掉时一切不动（读取中、出错、有待审查改动） */
   enabled: boolean;
+  /**
+   * 暂缓落盘（`[[` 补全菜单开着这种时刻），但内容照记——
+   * flush 仍会把它写出去，所以暂缓不等于丢改动。
+   */
+  paused?: boolean;
   /** 落盘成功后把新基线交回外层，dirty 随之归零 */
   onSaved: (text: string) => void;
 }): { state: WikiSaveState; flush: () => Promise<void> } {
@@ -91,14 +97,16 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, onSaved }:
   // 内容变了就排一次落盘；期间继续敲字只是把闹钟往后推
   useEffect(() => {
     if (!enabled || !root || text === baseline) return;
+    // 先记下来再看要不要排闹钟：暂缓期间内容一样记着，flush 时照样写得出去
     pendingWrite.current = { root, rel, text };
     setState('pending');
+    if (paused) return;
     if (writeTimer.current) clearTimeout(writeTimer.current);
     writeTimer.current = setTimeout(() => { void doWrite(); }, WRITE_DELAY_MS);
     return () => {
       if (writeTimer.current) { clearTimeout(writeTimer.current); writeTimer.current = null; }
     };
-  }, [enabled, root, rel, text, baseline, doWrite]);
+  }, [enabled, paused, root, rel, text, baseline, doWrite]);
 
   // 换页面/卸载：把欠着的活干完再走。pendingWrite 里带着**当时那一页**的 root+rel，
   // 所以这里 flush 的一定是上一页，不会把上一页的正文写进新页面。

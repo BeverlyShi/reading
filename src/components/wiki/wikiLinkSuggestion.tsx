@@ -70,7 +70,11 @@ function SuggestionList({ items, active, onPick }: {
   );
 }
 
-export function createWikiLinkSuggestion(getPages: () => WikiPage[]) {
+export function createWikiLinkSuggestion(
+  getPages: () => WikiPage[],
+  /** 菜单开/关：外层据此暂缓自动保存，免得半截的 `[[` 进 git */
+  onActiveChange: (active: boolean) => void = () => {},
+) {
   return Extension.create({
     name: 'wikiLinkSuggestion',
 
@@ -96,6 +100,7 @@ export function createWikiLinkSuggestion(getPages: () => WikiPage[]) {
         container?.remove();
         root = null;
         container = null;
+        onActiveChange(false);
       };
 
       return [
@@ -128,6 +133,7 @@ export function createWikiLinkSuggestion(getPages: () => WikiPage[]) {
               container.style.zIndex = '50';
               document.body.appendChild(container);
               root = createRoot(container);
+              onActiveChange(true);
               draw();
               place(props.clientRect?.());
             },

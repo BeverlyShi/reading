@@ -8,6 +8,11 @@
  * 保存也没有按钮：停笔 800ms 落盘、再静置 6s 提交一次 git（见 useWikiAutoSave），
  * 换页面/失焦/卸载前 flush。顶栏只报状态，不请用户点。
  *
+ * 审查在这一层持有（不在 WikiReadingView 里）：保存要把审查快照一并推进，两者必须在同一次
+ * 渲染里一起变——否则中间会闪一帧「有未审查改动」，正文被切成只读批注视图，编辑器连同光标
+ * 一起没了。审查只针对应用外面改的内容，用户自己写的从不进审查流（见 usePageReview）。
+ * 反过来，真有待审查的改动时正文只读：先审查再写，免得两边的改动混在一起。
+ *
  * 页头（frontmatter）与文件末尾的空白永远由这里逐字节原样拼回——磁盘 markdown 是唯一
  * 事实源，没编辑过的字节不许动。文件可能被外部 agent 改写，所以窗口重新聚焦时重读一次，
  * 但手上还有没落盘的改动时不重读。
@@ -22,6 +27,7 @@ import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { WikiEditor } from '@/components/wiki/WikiEditor';
 import { WikiReadingView } from '@/components/wiki/WikiReadingView';
+import { usePageReview } from '@/components/wiki/usePageReview';
 import { useWikiAutoSave, type WikiSaveState } from '@/components/wiki/useWikiAutoSave';
 import { cn } from '@/lib/utils';
 
@@ -64,6 +70,8 @@ export function WikiPage({ rel, onBack, onOpenPage }: {
   // 编辑器只在挂载时吃一次正文，换页面/换模式/外部改写都靠这个 key 重建
   const [editorKey, setEditorKey] = useState(0);
   const [loading, setLoading] = useState(true);
+  /** `[[` 补全菜单开着：这期间不落盘 */
+  const [suggesting, setSuggesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const lastFocusReadAt = useRef(0);
 
@@ -73,14 +81,30 @@ export function WikiPage({ rel, onBack, onOpenPage }: {
   const composed = head + draft.replace(/\s+$/, '') + tail;
   const unsaved = !loading && !error && composed !== content;
 
+  /** 撤销一条 AI 改动会改写磁盘文件，新全文直接顶上来，省一次回读 */
+  const applyExternalContent = useCallback((next: string) => {
+    setContent(next);
+    setDraft(splitEditable(next).body);
+    setEditorKey(k => k + 1);
+  }, []);
+
+  const review = usePageReview(rel, content, pageType, applyExternalContent);
+  // 有待审查改动 = 先审查再写：正文只读，处理完（或点「全部保留」）自动恢复
+  const editable = review.state !== 'dirty';
+
   const { state: saveState } = useWikiAutoSave({
     root,
     rel,
     text: composed,
     baseline: content,
-    enabled: !loading && !error,
-    // 落盘成功后基线跟上，dirty 归零；正文本身不动（屏幕上就是它）
-    onSaved: setContent,
+    enabled: !loading && !error && editable,
+    // 补全菜单开着时先别落盘：半截的 `[[` 没必要进 git（内容仍记着，flush 不会丢）
+    paused: suggesting,
+    onSaved: useCallback((text: string) => {
+      // 基线跟上，dirty 归零；同时把审查快照推到这一版——自己写的不该变成待审查条目
+      setContent(text);
+      review.noteUserSave(text);
+    }, [review]),
   });
 
   // 只有真的存失败了才算「有未保存的修改」——那时才该拦导航。
@@ -153,6 +177,7 @@ export function WikiPage({ rel, onBack, onOpenPage }: {
       rel={rel}
       fromType={pageType}
       onOpenPage={onOpenPage}
+      onSuggestingChange={setSuggesting}
     />
   );
 
@@ -204,6 +229,8 @@ export function WikiPage({ rel, onBack, onOpenPage }: {
           <textarea
             value={draft}
             onChange={e => setDraft(e.target.value)}
+            // 源码模式是逃生口，但一样守「先审查再写」
+            readOnly={!editable}
             spellCheck={false}
             className="w-full h-full resize-none bg-background px-6 py-5 font-mono text-[13px] leading-relaxed text-foreground outline-none"
           />
@@ -212,13 +239,8 @@ export function WikiPage({ rel, onBack, onOpenPage }: {
             rel={rel}
             content={content}
             onOpenPage={onOpenPage}
-            editor={editor}
-            // 审查里「撤销一条改动」会改写磁盘文件，新全文直接顶上来，省一次回读
-            onContentChange={next => {
-              setContent(next);
-              setDraft(splitEditable(next).body);
-              setEditorKey(k => k + 1);
-            }}
+            review={review}
+            editor={editable ? editor : undefined}
           />
         )}
       </div>

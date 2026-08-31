@@ -19,7 +19,7 @@ import { wikiEditorExtensions } from './wikiEditorExtensions';
 import { createWikiLinkSuggestion } from './wikiLinkSuggestion';
 import { WikiEditorProvider } from './wikiEditorContext';
 
-export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage }: {
+export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, onSuggestingChange }: {
   /** 初始正文（已剥掉 frontmatter）。换页面/换编辑模式时由 key 强制重建，不做受控同步 */
   body: string;
   /** 每次改动回调一次最新正文 markdown，外壳拿它判断脏与保存 */
@@ -29,6 +29,8 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage }:
   rel: string;
   fromType?: WikiPageType;
   onOpenPage: (rel: string) => void;
+  /** `[[` 补全菜单开/关：外层据此暂缓自动保存 */
+  onSuggestingChange?: (active: boolean) => void;
 }) {
   // 初始文档只在挂载时转一次：body 会随着编辑回流（外壳拿它当草稿），不冻住就是每次按键白转一遍
   const [initialDoc] = useState(() => markdownToDoc(body));
@@ -41,7 +43,12 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage }:
   // 定死在扩展里就会补全到过期的页面名
   const pagesRef = useRef<WikiPage[]>([]);
   pagesRef.current = useMemo(() => [...names.values()].flat(), [names]);
-  const [suggestion] = useState(() => createWikiLinkSuggestion(() => pagesRef.current));
+  const suggestingRef = useRef(onSuggestingChange);
+  suggestingRef.current = onSuggestingChange;
+  const [suggestion] = useState(() => createWikiLinkSuggestion(
+    () => pagesRef.current,
+    active => suggestingRef.current?.(active),
+  ));
 
   const editor = useEditor({
     extensions: [
