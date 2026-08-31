@@ -16,6 +16,8 @@ import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import { readFile, writeFile } from '@/services/wiki/wikiService';
 import { useWikiStore } from '@/stores/wikiStore';
+import { useWikiIndex } from '@/stores/wikiIndexStore';
+import { buildNameIndex } from '@/services/wiki/pageView';
 import { WikiEditor } from '@/components/wiki/WikiEditor';
 import { WikiReadingView } from '@/components/wiki/WikiReadingView';
 import { confirmDialog } from '@/lib/nativeDialog';
@@ -39,6 +41,10 @@ export function WikiPage({ rel, onBack, onOpenPage }: {
   onOpenPage: (rel: string) => void;
 }) {
   const root = useWikiStore(s => s.root);
+  // 编辑器的 NodeView 要靠它认 `[[链接]]`：与阅读态同一份索引，两态判断口径一致
+  const { index } = useWikiIndex();
+  const names = useMemo(() => buildNameIndex(index), [index]);
+  const pageType = index.byRel.get(rel)?.type;
   const setDirty = useWikiStore(s => s.setDirty);
   const [content, setContent] = useState('');
   /** 正文草稿（不含页头、不含文末空白） */
@@ -213,7 +219,15 @@ export function WikiPage({ rel, onBack, onOpenPage }: {
             className="w-full h-full resize-none bg-background px-6 py-5 font-mono text-[13px] leading-relaxed text-foreground outline-none"
           />
         ) : editing ? (
-          <WikiEditor key={editorKey} body={draft} onChange={setDraft} />
+          <WikiEditor
+            key={editorKey}
+            body={draft}
+            onChange={setDraft}
+            names={names}
+            rel={rel}
+            fromType={pageType}
+            onOpenPage={onOpenPage}
+          />
         ) : (
           <WikiReadingView
             rel={rel}

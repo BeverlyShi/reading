@@ -23,6 +23,7 @@ import { MarkdownManager } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
 import { ListItem, TaskItem, TaskList, getListMarker } from '@tiptap/extension-list';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
+import { WIKI_BLOCK_NAMES } from '@/services/wiki/remarkWikiBlocks';
 
 // @tiptap/markdown 序列化文本节点时无条件做两件我们担不起的事：HTML 实体编码（`<` → `&lt;`）
 // 和反斜杠转义（`snake_case` → `snake\_case`）。两者都没有开关，方法本身还是 private，
@@ -112,11 +113,13 @@ const WikiRawBlock = Node.create({
     name: 'wikiRawBlock',
     level: 'block',
     start: (src: string) => {
-      const m = /^(:::|\$\$)/m.exec(src);
+      const m = /^:::/m.exec(src);
       return m ? m.index : -1;
     },
+    // 公式归 mathBlock、认得的容器块归 wikiContainer（都排在本节点之前）；
+    // 这里只兜底剩下的——名字不认识的 `:::xxx`，原样留着不吞。
     tokenize: (src: string) => {
-      const text = matchContainer(src) ?? matchBlockMath(src);
+      const text = matchContainer(src);
       if (!text) return;
       // raw 要连上块尾的换行，marked 靠它推进游标
       const tail = /^[ \t]*\n?/.exec(src.slice(text.length))?.[0] ?? '';
@@ -166,12 +169,13 @@ const WikiRawInline = Node.create({
   markdownTokenizer: {
     name: 'wikiRawInline',
     level: 'inline',
+    // 行内公式归 mathInline、`[[链接]]` 归 wikiLink，这里只剩转义与 HTML 实体
     start: (src: string) => {
-      const m = /\$|\[\[|\\|&/.exec(src);
+      const m = /\\|&/.exec(src);
       return m ? m.index : -1;
     },
     tokenize: (src: string) => {
-      const raw = matchInlineMath(src) ?? matchWikiLink(src) ?? matchLiteralEntity(src);
+      const raw = matchLiteralEntity(src);
       if (!raw) return;
       return { type: 'wikiRawInline', raw, text: raw };
     },
@@ -196,6 +200,309 @@ const WikiRawHtml = Extension.create({
       ? { type: 'wikiRawInline', attrs: { raw } }
       : { type: 'wikiRawBlock', content: [{ type: 'text', text: raw }] };
   },
+});
+
+// ── wiki 链接 ─────────────────────────────────────────────────────────────
+
+/** 拆 `[[页面|别名]]`：竖线可无。名字与别名都去掉首尾空白，原文另存不受影响 */
+function parseWikiLinkParts(raw: string): { target: string; alias: string | null } {
+  const inner = raw.slice(2, -2);
+  const bar = inner.indexOf('|');
+  if (bar === -1) return { target: inner.trim(), alias: null };
+  return { target: inner.slice(0, bar).trim(), alias: inner.slice(bar + 1).trim() };
+}
+
+/**
+ * `[[页面]]` / `[[页面|别名]]`：原子节点，序列化只吐原文 `raw`——target/alias 仅供
+ * NodeView 显示与跳转用，绝不参与反拼（用户写的空格、大小写都得原样留着）。
+ */
+export const WikiLink = Node.create({
+  name: 'wikiLink',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+
+  addAttributes() {
+    return {
+      raw: {
+        default: '',
+        parseHTML: element => element.getAttribute('data-raw') ?? element.textContent ?? '',
+        renderHTML: attributes => ({ 'data-raw': String(attributes.raw ?? '') }),
+      },
+      target: { default: '' },
+      alias: { default: null },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'span[data-wiki-link]' }];
+  },
+
+  renderHTML({ node, HTMLAttributes }) {
+    return [
+      'span',
+      mergeAttributes(HTMLAttributes, { 'data-wiki-link': '' }),
+      String(node.attrs.raw ?? ''),
+    ];
+  },
+
+  markdownTokenizer: {
+    name: 'wikiLink',
+    level: 'inline',
+    start: (src: string) => {
+      const m = /\[\[/.exec(src);
+      return m ? m.index : -1;
+    },
+    tokenize: (src: string) => {
+      const raw = matchWikiLink(src);
+      if (!raw) return;
+      return { type: 'wikiLink', raw, text: raw };
+    },
+  },
+
+  parseMarkdown: token => {
+    const raw = token.raw ?? '';
+    const { target, alias } = parseWikiLinkParts(raw);
+    return { type: 'wikiLink', attrs: { raw, target, alias } };
+  },
+
+  renderMarkdown: (node: JSONContent) => String(node.attrs?.raw ?? ''),
+});
+
+// ── 容器块 ────────────────────────────────────────────────────────────────
+
+/** 拆开围栏：`:::grid{cols=2}` → fence `:::`、name `grid`、attrsRaw `{cols=2}` */
+const CONTAINER_HEAD = /^(:{3,})([A-Za-z][\w-]*)(\{[^}]*\})?[ \t]*$/;
+
+function parseContainerParts(
+  block: string,
+): { fence: string; name: string; attrsRaw: string; inner: string } | null {
+  const lines = block.split('\n');
+  const head = CONTAINER_HEAD.exec(lines[0]);
+  if (!head) return null;
+  // 末行是闭围栏（matchContainer 保证配对），中间就是内容
+  return {
+    fence: head[1],
+    name: head[2],
+    attrsRaw: head[3] ?? '',
+    inner: lines.slice(1, -1).join('\n'),
+  };
+}
+
+/**
+ * 比较用的归一形状：逐行去掉行尾空白，再削掉内容首尾的空行。
+ * 只用来判断「内部有没有被编辑过」，不参与输出。
+ */
+function normalizeContainerSource(src: string): string {
+  const lines = src.split('\n').map(line => line.replace(/[ \t]+$/, ''));
+  while (lines.length && lines[0].trim() === '') lines.shift();
+  while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
+  return lines.join('\n');
+}
+
+/**
+ * 容器块 `:::card` / `:::note` / `:::excerpt` / `:::grid{cols=2}`：内部内容可编辑，
+ * 所以是有 content 的节点（不是原子），子内容递归走同一套解析——嵌套（grid 里放 card）
+ * 因此天然成立。名字不认识的 `:::xxx` 不认领，落回 wikiRawBlock 原样留着。
+ *
+ * 序列化与表格同一套保真策略：内部没改过就吐原文，改过才按规范形状重拼。
+ */
+export const WikiContainer = Node.create({
+  name: 'wikiContainer',
+  group: 'block',
+  content: 'block+',
+  defining: true,
+
+  addAttributes() {
+    return {
+      name: { default: 'card' },
+      attrsRaw: { default: '' },
+      // 原始围栏宽度：`::::` 写法的块编辑后不该被削成 `:::`
+      fence: { default: ':::' },
+      // 整块原文，内部没被改过时照它原样写回
+      raw: { default: null, rendered: false },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'div[data-wiki-block]' }];
+  },
+
+  renderHTML({ node, HTMLAttributes }) {
+    return [
+      'div',
+      mergeAttributes(HTMLAttributes, { 'data-wiki-block': String(node.attrs.name ?? '') }),
+      0,
+    ];
+  },
+
+  markdownTokenizer: {
+    name: 'wikiContainer',
+    level: 'block',
+    start: (src: string) => {
+      const m = /^:::/m.exec(src);
+      return m ? m.index : -1;
+    },
+    tokenize: (src: string, _tokens, lexer) => {
+      const text = matchContainer(src);
+      if (!text) return;
+      const parts = parseContainerParts(text);
+      // 认不出名字的交给 wikiRawBlock 原样保管
+      if (!parts || !(WIKI_BLOCK_NAMES as readonly string[]).includes(parts.name)) return;
+      const tail = /^[ \t]*\n?/.exec(src.slice(text.length))?.[0] ?? '';
+      return {
+        type: 'wikiContainer',
+        raw: text + tail,
+        text,
+        // 内部内容递归走 lexer：嵌套容器、列表、表格、公式都按原样规则各自认领
+        tokens: lexer.blockTokens(parts.inner),
+        wikiName: parts.name,
+        wikiAttrsRaw: parts.attrsRaw,
+        wikiFence: parts.fence,
+        wikiSource: text,
+      } as unknown as MarkdownToken;
+    },
+  },
+
+  parseMarkdown: (token, helpers) => {
+    const t = token as unknown as Record<string, unknown>;
+    const children = helpers.parseChildren((token.tokens ?? []) as MarkdownToken[]);
+    return {
+      type: 'wikiContainer',
+      attrs: {
+        name: String(t.wikiName ?? 'card'),
+        attrsRaw: String(t.wikiAttrsRaw ?? ''),
+        fence: String(t.wikiFence ?? ':::'),
+        raw: String(t.wikiSource ?? ''),
+      },
+      // content 是 block+，空容器也得给一个落脚的空段落
+      content: children.length > 0 ? children : [{ type: 'paragraph' }],
+    };
+  },
+
+  renderMarkdown: (node: JSONContent, helpers) => {
+    const attrs = node.attrs ?? {};
+    const fence = String(attrs.fence ?? ':::');
+    // 块之间要空行隔开（renderChildren 默认无缝拼接，标题和段落会粘成一行）
+    const inner = helpers.renderChildren(node.content ?? [], '\n\n');
+    const canonical = `${fence}${String(attrs.name ?? '')}${String(attrs.attrsRaw ?? '')}\n${inner}\n${fence}`;
+    const raw = attrs.raw;
+    if (
+      typeof raw === 'string'
+      && raw
+      && normalizeContainerSource(raw) === normalizeContainerSource(canonical)
+    ) {
+      return raw;
+    }
+    return canonical;
+  },
+});
+
+// ── 数学公式 ──────────────────────────────────────────────────────────────
+
+/**
+ * 行内公式 `$...$`：原子节点，只存原文。序列化直接吐 `raw`——保真不靠反拼。
+ * 富渲染（KaTeX）与双击改源码都在 NodeView 里（见 wikiEditorExtensions），
+ * 这一层保持纯净：转换层不碰 React，往返测试才不用拖起编辑器。
+ */
+export const MathInline = Node.create({
+  name: 'mathInline',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+
+  addAttributes() {
+    return {
+      raw: {
+        default: '',
+        parseHTML: element => element.getAttribute('data-raw') ?? element.textContent ?? '',
+        renderHTML: attributes => ({ 'data-raw': String(attributes.raw ?? '') }),
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'span[data-wiki-math-inline]' }];
+  },
+
+  renderHTML({ node, HTMLAttributes }) {
+    return [
+      'span',
+      mergeAttributes(HTMLAttributes, { 'data-wiki-math-inline': '' }),
+      String(node.attrs.raw ?? ''),
+    ];
+  },
+
+  markdownTokenizer: {
+    name: 'mathInline',
+    level: 'inline',
+    start: (src: string) => {
+      const m = /\$/.exec(src);
+      return m ? m.index : -1;
+    },
+    tokenize: (src: string) => {
+      const raw = matchInlineMath(src);
+      if (!raw) return;
+      return { type: 'mathInline', raw, text: raw };
+    },
+  },
+
+  parseMarkdown: token => ({ type: 'mathInline', attrs: { raw: token.raw ?? '' } }),
+
+  renderMarkdown: (node: JSONContent) => String(node.attrs?.raw ?? ''),
+});
+
+/** 块级公式 `$$...$$`：同上，只是自成一块 */
+export const MathBlock = Node.create({
+  name: 'mathBlock',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  draggable: true,
+
+  addAttributes() {
+    return {
+      raw: {
+        default: '',
+        parseHTML: element => element.getAttribute('data-raw') ?? element.textContent ?? '',
+        renderHTML: attributes => ({ 'data-raw': String(attributes.raw ?? '') }),
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'div[data-wiki-math-block]' }];
+  },
+
+  renderHTML({ node, HTMLAttributes }) {
+    return [
+      'div',
+      mergeAttributes(HTMLAttributes, { 'data-wiki-math-block': '' }),
+      String(node.attrs.raw ?? ''),
+    ];
+  },
+
+  markdownTokenizer: {
+    name: 'mathBlock',
+    level: 'block',
+    start: (src: string) => {
+      const m = /^\$\$/m.exec(src);
+      return m ? m.index : -1;
+    },
+    tokenize: (src: string) => {
+      const text = matchBlockMath(src);
+      if (!text) return;
+      // 连上块尾换行，marked 靠它推进游标（同 wikiRawBlock）
+      const tail = /^[ \t]*\n?/.exec(src.slice(text.length))?.[0] ?? '';
+      return { type: 'mathBlock', raw: text + tail, text };
+    },
+  },
+
+  parseMarkdown: token => ({ type: 'mathBlock', attrs: { raw: token.text ?? token.raw ?? '' } }),
+
+  renderMarkdown: (node: JSONContent) => String(node.attrs?.raw ?? ''),
 });
 
 // ── 列表 ──────────────────────────────────────────────────────────────────
@@ -239,7 +546,7 @@ const WikiListItem = ListItem.extend({
  * StarterKit 不带图片节点，缺了它 `![图](a.png)` 会在解析时整个丢掉。
  * 批 1 只求进出无损，本地图片的真实预览（要走 Rust 读盘，见 WikiMarkdown）留给批 2。
  */
-const WikiImage = Node.create({
+export const WikiImage = Node.create({
   name: 'image',
   group: 'inline',
   inline: true,
@@ -410,6 +717,12 @@ export const wikiMarkdownExtensions = [
   WikiRawBlock,
   WikiRawInline,
   WikiRawHtml,
+  // 注意顺序反直觉：marked 的 use() 是 unshift 注册的，**排在后面的先被尝试**。
+  // 容器块要抢在 wikiRawBlock（认所有 `:::`，兜底未知名字）之前认领，所以必须排它后面。
+  WikiContainer,
+  MathBlock,
+  MathInline,
+  WikiLink,
 ];
 
 let manager: MarkdownManager | null = null;

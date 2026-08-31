@@ -5,10 +5,10 @@
  * ① 页头（frontmatter）在传进来之前就被剥掉，永远不泄露到正文；
  * ② `[[名]]` 与相对路径的 .md 链接解析成应用内跳转，解析不到的悬空链接渲染成灰字不可点；
  * ③ 公式（`$...$` / `$$...$$`）、四种容器块（grid/card/note/excerpt）、wiki 目录内的本地图片。
- * 编辑态不吃这套（仍是整文件 textarea）。
+ * 容器块样式与图片组件抽到了 wikiBlockStyles / WikiInlineImage，编辑态的 NodeView 共用同一份。
  */
 
-import { useEffect, useMemo, useState, type ImgHTMLAttributes } from 'react';
+import { useMemo } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -20,32 +20,16 @@ import {
   WIKI_DANGLING_SCHEME,
   WIKI_LINK_SCHEME,
   classifyHref,
-  classifyImageSrc,
   preprocessWikiLinks,
   type WikiNameIndex,
 } from '@/services/wiki/pageView';
 import { remarkWikiBlocks } from '@/services/wiki/remarkWikiBlocks';
-import { readImage } from '@/services/wiki/wikiService';
+import { BLOCK_CLASS, gridClass } from './wikiBlockStyles';
+import { WikiInlineImage } from './WikiInlineImage';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
-import { useWikiStore } from '@/stores/wikiStore';
 // 顶层 katex 是 0.18（内部类名全带 katex- 前缀），rehype-katex 7 自带的是 0.16，两者 markup
 // 与样式对不上。别名固定指向 rehype-katex 实际解析到的那一份 CSS，见 vite/vitest config。
 import 'katex-rehype.css';
-
-/** 容器块的样式：结构由 remarkWikiBlocks 产出（data-wiki-block），这里只管画 */
-const BLOCK_CLASS: Record<string, string> = {
-  card: 'rounded-xl border border-border bg-card px-3.5 py-3 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
-  note: 'my-3 rounded-r-lg border-l-2 border-primary/60 bg-muted/40 px-3.5 py-2.5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
-  excerpt: 'my-3 border-l-2 border-border pl-3.5 font-serif italic text-foreground/75 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
-};
-
-/** grid 列数 → 列类。窄屏（<640px）一律退化单列，720px 正文里两三列并排已经很挤 */
-const GRID_COLS: Record<string, string> = {
-  '1': 'grid-cols-1',
-  '2': 'grid-cols-1 sm:grid-cols-2',
-  '3': 'grid-cols-1 sm:grid-cols-3',
-  '4': 'grid-cols-1 sm:grid-cols-4',
-};
 
 export function WikiMarkdown({ body, names, fromType, rel, onOpenPage }: {
   /** 已剥掉 frontmatter 的正文 */
@@ -110,8 +94,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage }: {
             const attrs = props as Record<string, string | undefined>;
             const block = attrs['data-wiki-block'];
             if (block === 'grid') {
-              const cols = GRID_COLS[attrs['data-cols'] ?? '2'] ?? GRID_COLS['2'];
-              return <div className={`my-3 grid gap-3 ${cols}`}>{children}</div>;
+              return <div className={gridClass(attrs['data-cols'])}>{children}</div>;
             }
             if (block && BLOCK_CLASS[block]) {
               return <div className={BLOCK_CLASS[block]}>{children}</div>;
@@ -119,7 +102,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage }: {
             return <div {...props}>{children}</div>;
           },
           img: ({ node: _node, src, alt, ...rest }) => (
-            <WikiImage src={typeof src === 'string' ? src : undefined} alt={alt} pageRel={rel} {...rest} />
+            <WikiInlineImage src={typeof src === 'string' ? src : undefined} alt={alt} pageRel={rel} {...rest} />
           ),
           code: ({ children }) => (
             <code className="bg-muted rounded px-1 py-0.5 text-[12px] font-mono">{children}</code>
@@ -149,51 +132,4 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage }: {
       </ReactMarkdown>
     </div>
   );
-}
-
-/**
- * 正文图片：外链原样交给浏览器，wiki 目录内的相对路径走 Rust 读盘转 data URL
- * （asset 白名单是编译期静态的，覆不住运行时自选的 wiki 根）。
- * 读盘期间占位，读失败也占位——正文不该因为一张图缺失而塌掉。
- */
-function WikiImage({ src, alt, pageRel, ...rest }: {
-  src?: string;
-  alt?: string;
-  pageRel?: string;
-} & ImgHTMLAttributes<HTMLImageElement>) {
-  const root = useWikiStore(s => s.root);
-  const target = useMemo(() => classifyImageSrc(src, pageRel ?? ''), [src, pageRel]);
-  const [dataUrl, setDataUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    if (target.kind !== 'local') return;
-    if (!root) { setFailed(true); return; }
-    let alive = true;
-    setDataUrl(null);
-    setFailed(false);
-    readImage(root, target.rel)
-      .then(url => { if (alive) setDataUrl(url); })
-      .catch(() => { if (alive) setFailed(true); });
-    return () => { alive = false; };
-  }, [root, target]);
-
-  if (target.kind === 'external') {
-    return <img src={src} alt={alt ?? ''} className="max-w-full rounded-lg" {...rest} />;
-  }
-  if (target.kind === 'invalid' || failed) {
-    return (
-      <span className="inline-flex items-center rounded-lg border border-dashed border-border px-2.5 py-1 text-[12px] text-muted-foreground">
-        图片无法显示{alt ? `：${alt}` : ''}
-      </span>
-    );
-  }
-  if (!dataUrl) {
-    return (
-      <span className="inline-flex items-center rounded-lg border border-dashed border-border/70 px-2.5 py-1 text-[12px] text-muted-foreground/70">
-        图片加载中…
-      </span>
-    );
-  }
-  return <img src={dataUrl} alt={alt ?? ''} title={target.rel} className="max-w-full rounded-lg" {...rest} />;
 }

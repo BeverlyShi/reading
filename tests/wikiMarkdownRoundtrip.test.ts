@@ -237,3 +237,119 @@ describe('编辑器 schema', () => {
     }
   });
 });
+
+// ── 批 2a：语法各自归位 ───────────────────────────────────────────────────
+// 保真测试只能证明「进出一致」，证明不了「是谁认领的」——公式若仍落在原样节点里，
+// 字节照样对得上，但编辑器里就没有 KaTeX 渲染。所以这里直接钉节点类型。
+
+/** 深度收集文档里出现过的节点类型 */
+function nodeTypes(doc: JSONContent): string[] {
+  const out: string[] = [];
+  const walk = (node: JSONContent) => {
+    if (node.type) out.push(node.type);
+    (node.content ?? []).forEach(walk);
+  };
+  walk(doc);
+  return out;
+}
+
+describe('批 2a · 语法归位', () => {
+  it('行内公式归 mathInline', () => {
+    const types = nodeTypes(markdownToDoc('质能方程 $E=mc^2$ 如上'));
+    expect(types).toContain('mathInline');
+    expect(types).not.toContain('wikiRawInline');
+  });
+
+  it('块级公式归 mathBlock', () => {
+    const types = nodeTypes(markdownToDoc('$$\n\\int_0^1 x\\,\\mathrm{d}x\n$$'));
+    expect(types).toContain('mathBlock');
+    expect(types).not.toContain('wikiRawBlock');
+  });
+
+  it('美元符号不算公式，不进公式节点', () => {
+    expect(nodeTypes(markdownToDoc('价格 $100 和 $200 之间'))).not.toContain('mathInline');
+  });
+
+  it('四种容器块归 wikiContainer，内部是可编辑的正常节点', () => {
+    for (const name of ['card', 'note', 'excerpt', 'grid']) {
+      const types = nodeTypes(markdownToDoc(`:::${name}\n内容一段\n:::`));
+      expect(types).toContain('wikiContainer');
+      // 内部内容是真的段落节点（不是一坨原样文本），才能在编辑器里逐字改
+      expect(types).toContain('paragraph');
+      expect(types).not.toContain('wikiRawBlock');
+    }
+  });
+
+  it('wiki 链接归 wikiLink，且拆出跳转用的页面名与别名', () => {
+    const doc = markdownToDoc('见 [[某页面]] 与 [[某页面|别名]]');
+    const types = nodeTypes(doc);
+    expect(types).toContain('wikiLink');
+    expect(types).not.toContain('wikiRawInline');
+    const links = (doc.content?.[0].content ?? []).filter(n => n.type === 'wikiLink');
+    expect(links[0].attrs).toMatchObject({ target: '某页面', alias: null });
+    expect(links[1].attrs).toMatchObject({ target: '某页面', alias: '别名' });
+  });
+
+  it('转义与 HTML 实体仍归原样节点', () => {
+    expect(nodeTypes(markdownToDoc('手写 \\[ 与 &amp; 实体'))).toContain('wikiRawInline');
+  });
+
+  it('认不出名字的容器块落回原样节点，不被吞掉', () => {
+    const types = nodeTypes(markdownToDoc(':::unknown\n内容\n:::'));
+    expect(types).toContain('wikiRawBlock');
+    expect(types).not.toContain('wikiContainer');
+  });
+
+  it('嵌套容器块各自成节点', () => {
+    const src = ':::grid{cols=2}\n:::card\n甲\n:::\n\n:::card\n乙\n:::\n:::';
+    const types = nodeTypes(markdownToDoc(src));
+    expect(types.filter(t => t === 'wikiContainer')).toHaveLength(3);
+  });
+});
+
+describe('批 2a · 容器块往返保真', () => {
+  it('带属性的 grid', () => {
+    keepsBytes(':::grid{cols=3}\n甲\n:::');
+  });
+
+  it('嵌套容器块', () => {
+    keepsBytes(':::grid{cols=2}\n:::card\n甲\n:::\n\n:::card\n乙\n:::\n:::');
+  });
+
+  it('内部含列表与表格', () => {
+    keepsBytes(':::card\n- 甲\n- 乙\n:::');
+    keepsBytes(':::note\n| 表头 | 值 |\n| --- | --- |\n| 甲 | 1 |\n:::');
+  });
+
+  it('内部含公式与 wiki 链接', () => {
+    keepsBytes(':::note\n行内 $a^2$ 与 [[某页面]] 都在容器里\n:::');
+    keepsBytes(':::card\n$$\nE=mc^2\n$$\n:::');
+  });
+
+  it('内部含多段与标题', () => {
+    keepsBytes(':::excerpt\n### 小标题\n\n第一段\n\n第二段\n:::');
+  });
+
+  it('四个以上冒号的围栏宽度不被削', () => {
+    keepsBytes('::::card\n内容\n::::');
+  });
+
+  it('容器块前后有正文', () => {
+    keepsBytes('前言\n\n:::card\n内容\n:::\n\n后记');
+  });
+
+  it('改过内部内容的容器块按规范形状写回，围栏与属性不丢', () => {
+    const doc = markdownToDoc(':::grid{cols=2}\n原内容\n:::');
+    const container = (doc.content ?? [])[0];
+    // 模拟用户在编辑器里改了容器内部
+    container.content = [{ type: 'paragraph', content: [{ type: 'text', text: '改后内容' }] }];
+    const out = docToMarkdown(doc);
+    expect(out).toBe(':::grid{cols=2}\n改后内容\n:::');
+  });
+
+  it('第二趟往返稳定', () => {
+    const src = ':::grid{cols=2}\n:::card\n甲 $x^2$\n:::\n:::';
+    const once = roundtripMarkdown(src);
+    expect(roundtripMarkdown(once)).toBe(once);
+  });
+});

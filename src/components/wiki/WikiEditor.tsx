@@ -1,29 +1,42 @@
 /**
- * WikiEditor — wiki 正文的所见即所得编辑（wiki 编辑器 · 批 1）
+ * WikiEditor — wiki 正文的所见即所得编辑（wiki 编辑器 · 批 1，富渲染批 2a）
  *
  * 编辑的是剥掉页头的正文，进出都走 markdownRoundtrip 那一个出入口：磁盘 markdown 仍是唯一
  * 事实源，编辑器只是它的一个视图。版面照阅读态（WikiMarkdown）的 prose 抄一份，两态长得基本一样。
- * 批 1 不做斜杠菜单、`[[` 补全，也不给容器块/公式做富渲染——它们以源码块的样子待着，
- * 能改、能删、存回去一个字节不差（见 wikiMarkdownRoundtrip 测试）。
+ * 批 2a 起公式、容器块、`[[链接]]`、图片都按阅读态同款样式渲染（见 wikiEditorExtensions）；
+ * 认不出的语法仍以源码块的样子待着，能改、能删、存回去一个字节不差（见往返测试）。
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { Placeholder } from '@tiptap/extensions';
-import { docToMarkdown, markdownToDoc, wikiMarkdownExtensions } from '@/services/wiki/markdownRoundtrip';
+import { docToMarkdown, markdownToDoc } from '@/services/wiki/markdownRoundtrip';
+import type { WikiNameIndex } from '@/services/wiki/pageView';
+import type { WikiPageType } from '@/services/wiki/wikiIndex';
+import { wikiEditorExtensions } from './wikiEditorExtensions';
+import { WikiEditorProvider } from './wikiEditorContext';
 
-export function WikiEditor({ body, onChange }: {
+export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage }: {
   /** 初始正文（已剥掉 frontmatter）。换页面/换编辑模式时由 key 强制重建，不做受控同步 */
   body: string;
   /** 每次改动回调一次最新正文 markdown，外壳拿它判断脏与保存 */
   onChange: (markdown: string) => void;
+  /** 下面四项喂给 NodeView：`[[链接]]` 判存在与跳转、图片按当前页目录解析相对路径 */
+  names: WikiNameIndex;
+  rel: string;
+  fromType?: WikiPageType;
+  onOpenPage: (rel: string) => void;
 }) {
   // 初始文档只在挂载时转一次：body 会随着编辑回流（外壳拿它当草稿），不冻住就是每次按键白转一遍
   const [initialDoc] = useState(() => markdownToDoc(body));
+  const context = useMemo(
+    () => ({ names, rel, fromType, onOpenPage }),
+    [names, rel, fromType, onOpenPage],
+  );
 
   const editor = useEditor({
     extensions: [
-      ...wikiMarkdownExtensions,
+      ...wikiEditorExtensions,
       Placeholder.configure({ placeholder: '写点什么…' }),
     ],
     content: initialDoc,
@@ -44,7 +57,10 @@ export function WikiEditor({ body, onChange }: {
   return (
     <div className="h-full overflow-y-auto px-6 py-5">
       <div className="max-w-[720px] mx-auto">
-        <EditorContent editor={editor} />
+        {/* NodeView 走 portal 挂在这棵树上，context 因此能继承下去 */}
+        <WikiEditorProvider value={context}>
+          <EditorContent editor={editor} />
+        </WikiEditorProvider>
       </div>
     </div>
   );
