@@ -221,6 +221,46 @@ export function toWikiMeta(data: Record<string, YamlValue>): { meta: WikiMeta; w
   return { meta, warnings };
 }
 
+// ── 定点回写 ──────────────────────────────────────────────────────────────
+
+/** 拆成「行内容 + 行尾符」，重新拼起来与原文逐字节一致（不归一 CRLF） */
+function splitLines(text: string): Array<{ content: string; eol: string }> {
+  const parts = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  return parts.map(p => {
+    const m = /\r?\n$/.exec(p);
+    return m ? { content: p.slice(0, m.index), eol: m[0] } : { content: p, eol: '' };
+  });
+}
+
+/**
+ * 改问题页的 status：只动 `status:` 那一行，页头其余内容与正文逐字节保留
+ * （不重新序列化 YAML——页头是 agent 写的，重排会把注释、空行、字段顺序全洗掉）。
+ *
+ * 顶层键的判定口径与 parseYamlSubset 一致（顶格才算），所以嵌在 `relations:` 底下的
+ * 缩进 `status:` 不会被误改；这种页按「没有 status」处理，在页头首行补一条。
+ */
+export function setQuestionStatus(text: string, status: QuestionStatus): string {
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const clean = bom ? text.slice(1) : text;
+  const lines = splitLines(clean);
+
+  const opened = lines[0]?.content.trim() === '---';
+  const end = opened ? lines.findIndex((l, i) => i > 0 && FENCE.test(l.content.trim())) : -1;
+  // 没有页头 / 围栏没闭合：整篇当正文，头上补一个只含 status 的页头
+  if (end === -1) return `${bom}---\nstatus: ${status}\n---\n\n${clean}`;
+
+  const eol = lines[0].eol || '\n';
+  const at = lines.findIndex((l, i) => {
+    if (i === 0 || i >= end) return false;
+    if (indentOf(l.content) !== 0) return false;
+    return TOP_KEY.exec(l.content)?.[1] === 'status';
+  });
+  if (at === -1) lines.splice(1, 0, { content: `status: ${status}`, eol });
+  else lines[at] = { content: `status: ${status}`, eol: lines[at].eol || eol };
+
+  return bom + lines.map(l => l.content + l.eol).join('');
+}
+
 /** 整文件 → 页头 + 正文。任何输入都有结果，读不出来就是一份默认 meta。 */
 export function parsePage(text: string): ParsedPage {
   const { block, body, warnings } = splitFrontmatter(text);

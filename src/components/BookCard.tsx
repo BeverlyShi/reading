@@ -4,6 +4,7 @@
  * 竖版封面 + 标题/作者/「格式 · 添加时间」。封面缺席时用标题色块兜底（getPlaceholderColor）。
  * hover 出两个动作：「阅读」进整屏阅读；「看摘要」跳这本书在 wiki 里的来源页——没有来源页
  * （或没设 wiki 根）时是禁用态。⋯ 菜单管「移动到主题…」「复制书籍 ID」与「移除」。
+ * 换主题另有一条拖拽路径（与 ⋯ 菜单并存）：封面上按住拖走，手势由调用方的 useCardDrag 接。
  */
 
 import { useState } from 'react';
@@ -27,7 +28,7 @@ function shortDate(ts: number): string {
   return `${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
-export function BookCard({ book, topics, sourceRel, onRead, onOpenSummary, onMoveToTopic, onRemove }: {
+export function BookCard({ book, topics, sourceRel, onRead, onOpenSummary, onMoveToTopic, onRemove, onPointerDown, onClickCapture }: {
   book: Book;
   topics: Topic[];
   /** 该书在 wiki 里的来源页 rel；null = 还没有，「看摘要」禁用 */
@@ -36,6 +37,10 @@ export function BookCard({ book, topics, sourceRel, onRead, onOpenSummary, onMov
   onOpenSummary: (rel: string) => void;
   onMoveToTopic: (bookId: string, topicId: string | null) => void;
   onRemove: (book: Book) => void;
+  /** 拖拽手势入口；单卡片单独用时可以不传 */
+  onPointerDown?: (e: React.PointerEvent) => void;
+  /** 拖起后吞掉紧随的 click，别把拖动当点击打开阅读 */
+  onClickCapture?: (e: React.MouseEvent) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -71,6 +76,8 @@ export function BookCard({ book, topics, sourceRel, onRead, onOpenSummary, onMov
   return (
     <div className="group flex flex-col gap-2">
       <div
+        onPointerDown={onPointerDown}
+        onClickCapture={onClickCapture}
         onClick={() => onRead(book.id)}
         className="relative aspect-[2/3] rounded-lg overflow-hidden bg-muted cursor-pointer"
       >
@@ -88,6 +95,7 @@ export function BookCard({ book, topics, sourceRel, onRead, onOpenSummary, onMov
         {/* hover 遮罩：阅读 / 看摘要 */}
         <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-2">
           <button
+            onPointerDown={e => e.stopPropagation()}
             onClick={e => { e.stopPropagation(); onRead(book.id); }}
             className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white text-[13px] font-semibold text-foreground hover:bg-white/90 transition-colors"
           >
@@ -95,6 +103,7 @@ export function BookCard({ book, topics, sourceRel, onRead, onOpenSummary, onMov
             阅读
           </button>
           <button
+            onPointerDown={e => e.stopPropagation()}
             onClick={e => {
               e.stopPropagation();
               if (sourceRel) onOpenSummary(sourceRel);
@@ -115,6 +124,7 @@ export function BookCard({ book, topics, sourceRel, onRead, onOpenSummary, onMov
 
         {/* ⋯ 菜单：移动到主题 / 移除 */}
         <div
+          onPointerDown={e => e.stopPropagation()}
           onClick={e => e.stopPropagation()}
           className={cn(
             'absolute top-1.5 right-1.5 transition-opacity',
