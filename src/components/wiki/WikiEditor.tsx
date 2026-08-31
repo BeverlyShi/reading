@@ -5,15 +5,17 @@
  * 事实源，编辑器只是它的一个视图。版面照阅读态（WikiMarkdown）的 prose 抄一份，两态长得基本一样。
  * 批 2a 起公式、容器块、`[[链接]]`、图片都按阅读态同款样式渲染（见 wikiEditorExtensions）；
  * 认不出的语法仍以源码块的样子待着，能改、能删、存回去一个字节不差（见往返测试）。
+ * 批 2b 起输入 `[[` 弹页面补全（见 wikiLinkSuggestion）。
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { Placeholder } from '@tiptap/extensions';
 import { docToMarkdown, markdownToDoc } from '@/services/wiki/markdownRoundtrip';
 import type { WikiNameIndex } from '@/services/wiki/pageView';
-import type { WikiPageType } from '@/services/wiki/wikiIndex';
+import type { WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
 import { wikiEditorExtensions } from './wikiEditorExtensions';
+import { createWikiLinkSuggestion } from './wikiLinkSuggestion';
 import { WikiEditorProvider } from './wikiEditorContext';
 
 export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage }: {
@@ -34,9 +36,16 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage }:
     [names, rel, fromType, onOpenPage],
   );
 
+  // 补全的候选页现取：编辑器挂载一次用到底，而索引会随后台重建刷新，
+  // 定死在扩展里就会补全到过期的页面名
+  const pagesRef = useRef<WikiPage[]>([]);
+  pagesRef.current = useMemo(() => [...names.values()].flat(), [names]);
+  const [suggestion] = useState(() => createWikiLinkSuggestion(() => pagesRef.current));
+
   const editor = useEditor({
     extensions: [
       ...wikiEditorExtensions,
+      suggestion,
       Placeholder.configure({ placeholder: '写点什么…' }),
     ],
     content: initialDoc,
