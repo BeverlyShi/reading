@@ -176,7 +176,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
     }
 
     return (
-      <div ref={scrollRef} className="h-full overflow-y-auto bg-neutral-200 px-4 py-2">
+      <div ref={scrollRef} className="h-full overflow-y-auto bg-muted px-4 py-2">
         {isScanned && (
           <div className="mb-2 flex items-center gap-2 rounded-md bg-warning/10 border border-warning/30 px-3 py-2 text-xs text-warning">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
