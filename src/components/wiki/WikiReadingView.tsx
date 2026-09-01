@@ -9,6 +9,9 @@
  * 元信息区的三态行；有未审查改动时正文不再整体一个 WikiMarkdown，改成逐块渲染、在每条改动
  * 的锚点插一枚批注块（见 ReviewAnnotation / usePageReview）。来源页与索引外的页不出任何审查元素。
  *
+ * 版面本身（栏区 + 常驻右栏）由 WikiPageShell 出：两类版面只负责给它页头、正文、右栏附加内容，
+ * 关系图与预览栏的多栏并置在外壳里，两类页面因此同一套行为。
+ *
  * 批 3 起没有「编辑态」了：正文位置直接放常驻编辑器（由 WikiPage 传 editor 进来），
  * 版面、页头、关系图、审查条一概照旧。唯一例外是有未审查改动时——那一刻的任务是审查
  * agent 改了什么，正文退回逐块只读渲染 + 批注，审查完再回到可编辑。
@@ -33,10 +36,10 @@ import { splitBlocks } from '@/services/wiki/reviewBlocks';
 import type { WikiIndex, WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { EditorAvatars, editorsLabel } from './EditorAvatars';
-import { RelationGraph } from './RelationGraph';
 import { ReviewAnnotation, ReviewDirtyBar, ReviewNeverBar, ReviewStateLine } from './ReviewAnnotation';
 import { useBookTitles } from './useBookTitles';
 import { WikiMarkdown } from './WikiMarkdown';
+import { WikiPageShell } from './WikiPageShell';
 import { STATUS_DOT, TYPE_META } from './wikiVisuals';
 
 export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, editor }: {
@@ -60,7 +63,8 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
   useEffect(() => { setAnnotationsOpen(true); }, [rel]);
 
   const annotated = review.state === 'dirty' && annotationsOpen;
-  const bodyNode = (
+  // 正文里的链接点开预览栏还是整页跳转，由外壳（宽屏与否）说了算，所以正文按需渲染
+  const renderBody = (openLink: (rel: string) => void) => (
     <ReviewBody
       content={content}
       body={body}
@@ -72,7 +76,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
       busy={review.busy}
       onAccept={review.accept}
       onRevert={review.revert}
-      onOpenPage={onOpenPage}
+      onOpenPage={openLink}
     />
   );
   const reviewBar = review.state === 'never'
@@ -97,7 +101,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
     return (
       <QuestionLayout
         page={page}
-        body={bodyNode}
+        body={renderBody}
         index={index}
         names={names}
         editors={attribution?.get(rel)}
@@ -112,7 +116,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
     return (
       <MaterialLayout
         page={page}
-        body={bodyNode}
+        body={renderBody}
         index={index}
         names={names}
         reviewBar={reviewBar}
@@ -198,7 +202,8 @@ function ReviewBody({ content, body, editor, names, fromType, rel, changes, busy
 
 function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook }: {
   page: WikiPage;
-  body: ReactNode;
+  /** 正文按外壳给的链接处理器渲染（宽屏开预览栏，窄屏整页跳转） */
+  body: (onOpenPage: (rel: string) => void) => ReactNode;
   index: WikiIndex;
   names: WikiNameIndex;
   /** 这一页被谁编辑过；没有记录就不出那一行 */
@@ -214,51 +219,54 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
   const editorsText = editors ? editorsLabel(editors) : null;
 
   return (
-    <div className="h-full overflow-y-auto px-6 py-5">
-      <div className="max-w-[1180px] mx-auto">
-        <PageHeader page={page} names={names} onOpenPage={onOpenPage} />
-        {/* 窄窗口（<1024px）右栏落到正文下方 */}
-        <div className="mt-5 flex flex-col lg:flex-row gap-8">
-          <div className="flex-1 min-w-0">
-            {reviewBar}
-            {conflicts.length > 0 && <ConflictBanner pages={conflicts} onOpenPage={onOpenPage} />}
-            {body}
+    <WikiPageShell
+      page={page}
+      index={index}
+      names={names}
+      onOpenPage={onOpenPage}
+      onOpenBook={onOpenBook}
+      header={<PageHeader page={page} names={names} onOpenPage={onOpenPage} />}
+      body={openLink => (
+        <>
+          {reviewBar}
+          {conflicts.length > 0 && <ConflictBanner pages={conflicts} onOpenPage={onOpenPage} />}
+          {body(openLink)}
+        </>
+      )}
+      aside={
+        <>
+          <div className="flex items-center gap-2">
+            <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
+            <span className="text-[12px] text-muted-foreground">{page.status}</span>
           </div>
-          <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
-            <RelationGraph page={page} index={index} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
+          {/* 审查三态行：审查行没读到之前不出那一行 */}
+          {reviewLine}
+          {editorsText && (
             <div className="flex items-center gap-2">
-              <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
-              <span className="text-[12px] text-muted-foreground">{page.status}</span>
+              <EditorAvatars editors={editors} />
+              <span className="text-[12px] text-muted-foreground">{editorsText}</span>
             </div>
-            {/* 审查三态行：审查行没读到之前不出那一行 */}
-            {reviewLine}
-            {editorsText && (
-              <div className="flex items-center gap-2">
-                <EditorAvatars editors={editors} />
-                <span className="text-[12px] text-muted-foreground">{editorsText}</span>
+          )}
+          {concepts.length > 0 && (
+            <div>
+              <div className="text-[12px] font-semibold text-muted-foreground mb-2">相关概念</div>
+              <div className="flex flex-wrap gap-1.5">
+                {concepts.map(c => (
+                  <button
+                    key={c.rel}
+                    onClick={() => onOpenPage(c.rel)}
+                    title={c.rel}
+                    className="h-6 px-2 rounded-full bg-muted text-[12px] text-foreground/80 hover:bg-muted/70 transition-colors"
+                  >
+                    {c.title}
+                  </button>
+                ))}
               </div>
-            )}
-            {concepts.length > 0 && (
-              <div>
-                <div className="text-[12px] font-semibold text-muted-foreground mb-2">相关概念</div>
-                <div className="flex flex-wrap gap-1.5">
-                  {concepts.map(c => (
-                    <button
-                      key={c.rel}
-                      onClick={() => onOpenPage(c.rel)}
-                      title={c.rel}
-                      className="h-6 px-2 rounded-full bg-muted text-[12px] text-foreground/80 hover:bg-muted/70 transition-colors"
-                    >
-                      {c.title}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </aside>
-        </div>
-      </div>
-    </div>
+            </div>
+          )}
+        </>
+      }
+    />
   );
 }
 
@@ -342,7 +350,8 @@ function ConflictBanner({ pages, onOpenPage }: {
 
 function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpenPage, onOpenBook }: {
   page: WikiPage;
-  body: ReactNode;
+  /** 同 QuestionLayout：链接怎么开由外壳决定 */
+  body: (onOpenPage: (rel: string) => void) => ReactNode;
   index: WikiIndex;
   names: WikiNameIndex;
   /** 审查态的顶部条与三态行；来源页传 null，整块不出 */
@@ -354,32 +363,33 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
   const type = TYPE_META[page.type];
 
   return (
-    <div className="h-full overflow-y-auto px-6 py-5">
-      <div className="max-w-[1180px] mx-auto">
-        <div className="flex items-center gap-2 mb-2">
-          <span className={`w-1.5 h-1.5 rounded-full ${type.dot}`} />
-          <span className="text-[12px] text-muted-foreground">{type.label}</span>
-        </div>
-        <PageHeader page={page} names={names} onOpenPage={onOpenPage} />
-        {page.type === 'source' && page.bookId && (
-          <BookBacklink bookId={page.bookId} onOpenBook={onOpenBook} />
-        )}
-        {reviewLine && <div className="mt-2">{reviewLine}</div>}
-        {/* 关系图与问题页同一位置（右上角）；窄窗口（<1024px）右栏落到正文下方 */}
-        <div className="mt-5 flex flex-col lg:flex-row gap-8">
-          <div className="flex-1 min-w-0">
-            {/* 正文照旧守着阅读宽度，右栏只是贴在它边上 */}
-            <div className="max-w-[720px]">
-              {reviewBar}
-              {body}
-            </div>
+    <WikiPageShell
+      page={page}
+      index={index}
+      names={names}
+      onOpenPage={onOpenPage}
+      onOpenBook={onOpenBook}
+      header={
+        <>
+          <div className="flex items-center gap-2 mb-2">
+            <span className={`w-1.5 h-1.5 rounded-full ${type.dot}`} />
+            <span className="text-[12px] text-muted-foreground">{type.label}</span>
           </div>
-          <aside className="w-full lg:w-[400px] shrink-0">
-            <RelationGraph page={page} index={index} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
-          </aside>
+          <PageHeader page={page} names={names} onOpenPage={onOpenPage} />
+          {page.type === 'source' && page.bookId && (
+            <BookBacklink bookId={page.bookId} onOpenBook={onOpenBook} />
+          )}
+          {reviewLine && <div className="mt-2">{reviewLine}</div>}
+        </>
+      }
+      body={openLink => (
+        // 正文照旧守着阅读宽度
+        <div className="max-w-[720px]">
+          {reviewBar}
+          {body(openLink)}
         </div>
-      </div>
-    </div>
+      )}
+    />
   );
 }
 
