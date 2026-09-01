@@ -11,9 +11,8 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 
-/** 主栏 / 预览栏宽度与栏间距：CSS 与滚动计算共用同一组常量，别各写各的 */
-export const MAIN_W = 760;
-export const PEEK_W = 440;
+/** 栏宽与栏间距：多栏模式下主栏与预览栏等宽，CSS 与滚动计算共用同一组常量，别各写各的 */
+export const COL_W = 480;
 export const GAP = 16;
 
 /** 多栏并置只在宽屏成立，窄屏保持上下堆叠的老版面 */
@@ -34,6 +33,15 @@ export interface PeekColumnsApi {
   stripRef: RefObject<HTMLDivElement | null>;
 }
 
+/**
+ * 第 index 个预览栏滚到左边时的 scrollLeft：等宽之后所有栏一个节拍，
+ * 前面隔着的是主栏加 index 个预览栏，各占 COL_W + GAP。栏区左侧那份 px-6 不算进来，
+ * 定位后正好留作左边距。
+ */
+export function peekScrollLeft(index: number): number {
+  return (index + 1) * (COL_W + GAP);
+}
+
 function matchWide(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
   return window.matchMedia(WIDE_QUERY).matches;
@@ -51,7 +59,7 @@ export function usePeekColumns(): PeekColumnsApi {
     const strip = stripRef.current;
     // jsdom 没有 Element.scrollTo
     if (!strip || typeof strip.scrollTo !== 'function') return;
-    strip.scrollTo({ left: MAIN_W + GAP + index * (PEEK_W + GAP) - GAP, behavior: 'smooth' });
+    strip.scrollTo({ left: peekScrollLeft(index), behavior: 'smooth' });
   }, []);
 
   const openPeek = useCallback((rel: string) => {

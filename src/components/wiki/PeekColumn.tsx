@@ -15,7 +15,7 @@ import { useWikiStore } from '@/stores/wikiStore';
 import { cn } from '@/lib/utils';
 import { ColumnFrame } from './ColumnFrame';
 import { WikiMarkdown } from './WikiMarkdown';
-import { PEEK_W } from './usePeekColumns';
+import { COL_W } from './usePeekColumns';
 import { TYPE_META } from './wikiVisuals';
 
 type Load = { state: 'loading' } | { state: 'error' } | { state: 'ready'; body: string };
@@ -51,7 +51,7 @@ export function PeekColumn({ rel, page, names, pinned, onClose, onTogglePin, onO
 
   return (
     <ColumnFrame
-      width={PEEK_W}
+      width={COL_W}
       dataPeek={rel}
       dot={type?.dot}
       title={page?.title ?? rel}

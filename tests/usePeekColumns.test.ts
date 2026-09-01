@@ -1,12 +1,12 @@
 /**
  * usePeekColumns.test.ts — wiki 多栏并置的栏状态（局部关系图 · 预览栏）
  *
- * 钉四件事：同一页不会被开成两栏、关栏顺手把「固定」清掉（否则关了还占着固定名额）、
- * 「关闭全部」留下固定的那几栏、窄屏整套不启用。
+ * 钉五件事：同一页不会被开成两栏、关栏顺手把「固定」清掉（否则关了还占着固定名额）、
+ * 「关闭全部」留下固定的那几栏、窄屏整套不启用、滚动定位按等宽的栏算。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { usePeekColumns } from '@/components/wiki/usePeekColumns';
+import { COL_W, GAP, peekScrollLeft, usePeekColumns } from '@/components/wiki/usePeekColumns';
 
 const original = window.matchMedia;
 
@@ -66,6 +66,13 @@ describe('预览栏', () => {
     act(() => { result.current.closeAll(); });
     expect(result.current.open).toEqual(['b.md']);
     expect(result.current.pinned.has('b.md')).toBe(true);
+  });
+
+  it('滚动定位按等宽的栏算：第 i 栏前面是主栏加 i 个预览栏', () => {
+    expect(peekScrollLeft(0)).toBe(COL_W + GAP);
+    expect(peekScrollLeft(2)).toBe(3 * (COL_W + GAP));
+    // 相邻两栏正好差一个栏宽加一个间距
+    expect(peekScrollLeft(3) - peekScrollLeft(2)).toBe(COL_W + GAP);
   });
 
   it('Esc 关掉最右侧一个没固定的栏', () => {

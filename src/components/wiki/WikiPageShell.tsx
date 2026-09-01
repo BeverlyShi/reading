@@ -1,9 +1,11 @@
 /**
- * WikiPageShell — wiki 阅读态的外壳（局部关系图 · 多栏并置）
+ * WikiPageShell — wiki 阅读态的外壳（局部关系图 · 单页 / 多栏两态）
  *
- * 版面从「正文 + in-flow 右栏」改成三块：左边是横向滚动的栏区（主栏恒定 760，右侧按需追加
- * 只读预览栏），最右是常驻右栏（局部关系图 + 状态/编辑者/相关概念这些元信息）。
- * 点关系图节点不再整页跳转，而是在栏区追加一栏——主栏宽度不随开栏变化，正文不会跟着抖。
+ * 宽屏两态，由「开了几栏」决定，切换是结构变化不是动画：
+ * ① 单页模式（一栏没开）：主栏没有卡片外壳，完整页头 + 720 正文，就是今天读一页的观感；
+ * ② 多栏模式（开了栏）：切进工作台形态，主栏与预览栏一律 COL_W 等宽、都套栏卡片，
+ *    原页面不再有特权，正文填满栏宽。
+ * 两态里局部关系图都钉在最右同一个位置——点节点那一刻，鼠标底下的东西不能搬家。
  *
  * 窄屏（<1024px）不启用多栏：退回今天的上下堆叠版面，节点点击照旧整页跳转。
  */
@@ -17,16 +19,16 @@ import { ColumnFrame } from './ColumnFrame';
 import { PeekColumn } from './PeekColumn';
 import { PeekContext } from './peekContext';
 import { RelationGraph } from './RelationGraph';
-import { GAP, MAIN_W, usePeekColumns } from './usePeekColumns';
+import { COL_W, GAP, usePeekColumns } from './usePeekColumns';
 import { TYPE_META } from './wikiVisuals';
 
 export function WikiPageShell({ page, title, meta, header, body, aside, index, names, onOpenPage, onOpenBook }: {
   page: WikiPage;
-  /** 页面标题：宽屏进主栏的栏头（栏头出了标题，正文里就不再来一个 h1） */
+  /** 页面标题：多栏模式进主栏的栏头（栏头出了标题，正文里就不再来一个 h1） */
   title: string;
-  /** 页头里除大标题之外的部分（时间、合并自、类型行这些）；宽屏排在栏头下方 */
+  /** 页头里除大标题之外的部分（时间、合并自、类型行这些）；多栏模式排在栏头下方 */
   meta?: ReactNode;
-  /** 窄屏的完整页头（含 h1）；窄屏不走栏头，页头照旧整块渲染 */
+  /** 完整页头（含 h1）：单页模式与窄屏都不走栏头，页头整块渲染 */
   header: ReactNode;
   /**
    * 正文那一列（审查条、冲突条、正文本身）。给的是渲染函数不是节点：正文里的 wiki 链接
@@ -43,6 +45,8 @@ export function WikiPageShell({ page, title, meta, header, body, aside, index, n
 }) {
   const peek = usePeekColumns();
   const openRels = new Set(peek.open);
+  // 开了栏就进多栏模式：一栏都没开时主栏不套卡片，读一页还是读一页
+  const multi = peek.open.length > 0;
 
   // 窄屏：一栏都不开，版面与多栏改造之前一致
   if (!peek.enabled) {
@@ -67,7 +71,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, index, n
       {/* 栏区子树都能拿到开栏函数：主栏正文里的常驻编辑器由 WikiPage 构造，只能靠 context 接 */}
       <PeekContext.Provider value={peek.openPeek}>
         <div className="flex-1 min-w-0 flex flex-col">
-          {peek.open.length > 0 && (
+          {multi && (
             <ColumnBar
               open={peek.open}
               index={index}
@@ -76,18 +80,24 @@ export function WikiPageShell({ page, title, meta, header, body, aside, index, n
             />
           )}
           <div ref={peek.stripRef} className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden">
-            <div className="h-full flex px-6 py-5" style={{ gap: GAP }}>
-              {/* 主栏宽度恒定：开不开栏都不该让正文缩水。外壳与预览栏同构，一排卡片长一个样 */}
+            {/* 单页模式内边距归主栏自己（跟着正文一起滚），多栏模式才由栏区统一留边 */}
+            <div className={cn('h-full flex', multi && 'px-6 py-5')} style={{ gap: GAP }}>
+              {/*
+                两态共用这一棵子树，只换类名与出不出栏头：主栏正文里的常驻编辑器
+                位置不变，开第一栏时才不会被卸载重建（见 ColumnFrame 的说明）。
+                单页模式出完整页头（含 h1）、正文守 720；多栏模式标题归栏头，正文填满栏宽。
+              */}
               <ColumnFrame
-                width={MAIN_W}
+                bare={!multi}
+                width={COL_W}
                 dot={TYPE_META[page.type].dot}
                 title={title}
                 titleHint={page.rel}
-                bodyClassName="px-6 pt-4 pb-6"
+                bodyClassName={multi ? 'px-6 pt-4 pb-6' : 'px-6 py-5'}
                 actions={<span className="shrink-0 text-[11px] text-muted-foreground">可编辑</span>}
               >
-                {meta}
-                <div className="mt-5 max-w-[720px]">{body(peek.openPeek)}</div>
+                {multi ? meta : header}
+                <div className={cn('mt-5', !multi && 'max-w-[720px]')}>{body(peek.openPeek)}</div>
               </ColumnFrame>
               {peek.open.map(rel => (
                 <PeekColumn
