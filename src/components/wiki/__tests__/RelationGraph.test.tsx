@@ -40,11 +40,14 @@ async function renderGraph(files: Record<string, string> = FILES, rel = CENTER) 
   const index: WikiIndex = await buildWikiIndex(memoryPorts(files));
   const onOpenPage = vi.fn();
   const onOpenBook = vi.fn();
-  render(
+  const view = render(
     <RelationGraph page={index.byRel.get(rel)!} index={index} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />,
   );
-  return { onOpenPage, onOpenBook };
+  return { onOpenPage, onOpenBook, container: view.container };
 }
+
+/** 节点外壳（挂淡化 class 的那层） */
+const shell = (title: string) => screen.getAllByText(title)[0].closest('[data-node]') as HTMLElement;
 
 describe('RelationGraph', () => {
   beforeEach(() => {
@@ -52,15 +55,26 @@ describe('RelationGraph', () => {
     books.getBookDigests.mockResolvedValue([{ id: 'bk-1', title: '某本书原文', topicId: null }]);
   });
 
-  it('紧凑版：出入链分区各出标签与节点，连线层存在', async () => {
+  it('放射状：中心 + 邻居环绕，没有入链/出链分区', async () => {
     await renderGraph();
     expect(screen.getByText('局部关系图')).toBeTruthy();
-    expect(screen.getByText('入链')).toBeTruthy();
-    expect(screen.getByText('出链')).toBeTruthy();
+    expect(screen.queryByText('入链')).toBeNull();
+    expect(screen.queryByText('出链')).toBeNull();
     expect(screen.getByText('中心问题')).toBeTruthy();
     expect(screen.getByText('上级问题')).toBeTruthy();
     expect(screen.getByText('平行问题')).toBeTruthy();
     expect(screen.getAllByTestId('relation-graph-edges').length).toBeGreaterThan(0);
+  });
+
+  it('两侧邻居合成一份：同一页只出一个节点，留更强的那种关系', async () => {
+    // 上级问题既是本页的 parent（入链侧），又被本页正文链到（出链侧）
+    const files = {
+      ...FILES,
+      [CENTER]: page('relations:\n  parent:\n    - 上级问题', '正文也引了 [[上级问题]]。'),
+    };
+    await renderGraph(files);
+    expect(screen.getAllByText('上级问题').length).toBe(1);
+    expect(screen.getAllByTitle('questions/上级问题.md · 父子').length).toBe(1);
   });
 
   it('点节点跳转', async () => {
@@ -69,17 +83,42 @@ describe('RelationGraph', () => {
     expect(onOpenPage).toHaveBeenCalledWith('questions/上级问题.md');
   });
 
-  it('问题页不分视角：没有切换控件，概念与来源邻居同图可见', async () => {
+  it('问题页两个视图：默认只出问题邻居，切到素材才出来源与概念', async () => {
     await renderGraph();
-    expect(screen.queryByText('文章')).toBeNull();
+    expect(screen.getByText('上级问题')).toBeTruthy();
+    expect(screen.getByText('平行问题')).toBeTruthy();
+    expect(screen.queryByText('概念A')).toBeNull();
+    expect(screen.queryByText('某本书')).toBeNull();
+
+    fireEvent.click(screen.getByText('素材'));
     expect(screen.getByText('概念A')).toBeTruthy();
     expect(screen.getByText('某本书')).toBeTruthy();
-    expect(screen.getByText('上级问题')).toBeTruthy();
+    expect(screen.queryByText('上级问题')).toBeNull();
+  });
+
+  it('非问题页：单视图不过滤，没有切换控件', async () => {
+    await renderGraph(FILES, 'concepts/概念A.md');
+    expect(screen.queryByText('素材')).toBeNull();
+    expect(screen.getByText('中心问题')).toBeTruthy();
+  });
+
+  it('hover 邻居：其余节点淡化，线上浮出关系文字', async () => {
+    await renderGraph();
+    const hovered = shell('平行问题');
+    fireEvent.mouseEnter(hovered);
+    expect(hovered.className).not.toContain('opacity-25');
+    expect(shell('上级问题').className).toContain('opacity-25');
+    expect(screen.getByText('related')).toBeTruthy();
+
+    fireEvent.mouseLeave(hovered);
+    expect(shell('上级问题').className).not.toContain('opacity-25');
+    expect(screen.queryByText('related')).toBeNull();
   });
 
   it('来源节点下挂原文 chip：点它开书，不跳来源页', async () => {
     const { onOpenPage, onOpenBook } = await renderGraph();
     expect(books.getBookDigests).toHaveBeenCalledWith(expect.arrayContaining(['bk-1', 'bk-gone']));
+    fireEvent.click(screen.getByText('素材'));
     const chip = await screen.findByText('某本书原文');
     fireEvent.click(chip);
     expect(onOpenBook).toHaveBeenCalledWith('bk-1');
@@ -88,6 +127,7 @@ describe('RelationGraph', () => {
 
   it('书已不在书库：chip 出灰态，不可点', async () => {
     const { onOpenBook } = await renderGraph();
+    fireEvent.click(screen.getByText('素材'));
     const chip = await screen.findByText('原文（已不在书库）');
     expect(chip.closest('button')).toBeNull();
     fireEvent.click(chip);
@@ -106,14 +146,13 @@ describe('RelationGraph', () => {
     expect(books.getBookDigests).not.toHaveBeenCalled();
   });
 
-  it('超 12 个才出「还有 N 个」，点开是列表', async () => {
+  it('超上限才出「还有 N 个」，点开是列表', async () => {
     const files: Record<string, string> = { [CENTER]: page('') };
     for (let i = 0; i < 14; i++) {
       files[`questions/引用${String(i).padStart(2, '0')}.md`] = page('', '链到 [[中心问题]]。');
     }
     const { onOpenPage } = await renderGraph(files);
-    const more = screen.getByText('还有 2 个 · 展开为列表');
-    fireEvent.click(more);
+    fireEvent.click(screen.getByText('还有 2 个 · 展开为列表'));
     fireEvent.click(screen.getByTitle('questions/引用13.md'));
     expect(onOpenPage).toHaveBeenCalledWith('questions/引用13.md');
   });
@@ -128,13 +167,11 @@ describe('RelationGraph', () => {
     expect(screen.getByText('暂无关联页面')).toBeTruthy();
   });
 
-  it('放大版：三列 + 图例，Esc 可关', async () => {
+  it('放大版：出图例，Esc 可关', async () => {
     await renderGraph();
-    // 先等书名落位：chip 的占位文案与图例的「原文」同字，同时在场会撞
-    await screen.findByText('某本书原文');
     fireEvent.click(screen.getByLabelText('放大关系图'));
-    // 三列的列标签 + 图例（5 种线型 + 4 类节点色 + 原文）
-    expect(screen.getAllByText('入链').length).toBe(2);
+    // 「问题」视图下没有来源节点，图例的「原文」不会与 chip 占位文案撞
+    expect(screen.getByText(/以「中心问题」为中心的一跳邻域/)).toBeTruthy();
     expect(screen.getByText('父子')).toBeTruthy();
     expect(screen.getByText('conflicts_with')).toBeTruthy();
     expect(screen.getByText('实体')).toBeTruthy();
@@ -143,16 +180,27 @@ describe('RelationGraph', () => {
     expect(screen.queryByText(/以「中心问题」为中心的一跳邻域/)).toBeNull();
   });
 
+  it('放大版跟随当前视图：切素材后浮层里也是素材邻居', async () => {
+    await renderGraph();
+    fireEvent.click(screen.getByText('素材'));
+    fireEvent.click(screen.getByLabelText('放大关系图'));
+    // 卡片与浮层各一份
+    expect(screen.getAllByText('概念A').length).toBe(2);
+    expect(screen.queryByText('上级问题')).toBeNull();
+  });
+
   it('放大版点节点：跳转并关闭浮层', async () => {
     const { onOpenPage } = await renderGraph();
     fireEvent.click(screen.getByLabelText('放大关系图'));
-    fireEvent.click(screen.getByTitle('questions/上级问题.md · 父子'));
+    const nodes = screen.getAllByTitle('questions/上级问题.md · 父子');
+    fireEvent.click(nodes[nodes.length - 1]);
     expect(onOpenPage).toHaveBeenCalledWith('questions/上级问题.md');
     expect(screen.queryByText(/以「中心问题」为中心的一跳邻域/)).toBeNull();
   });
 
   it('放大版点原文 chip：开书并关闭浮层', async () => {
     const { onOpenBook, onOpenPage } = await renderGraph();
+    fireEvent.click(screen.getByText('素材'));
     fireEvent.click(screen.getByLabelText('放大关系图'));
     const chips = await screen.findAllByText('某本书原文');
     fireEvent.click(chips[chips.length - 1]);

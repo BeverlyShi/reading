@@ -2,11 +2,14 @@
  * RelationGraph — 局部关系图（问题导向知识库 · 批 3）
  *
  * 以当前页为中心的一跳邻域，图本身就是导航：点节点即跳转。
- * 不引图布局库——分区是固定的（紧凑版上中下三层、放大版左中右三列），
- * 节点交给 flex 排，只有连线需要坐标：布局落地后量一遍节点位置，画到 SVG overlay 上，
- * 容器尺寸变了（窗口拉伸、列表展开）由 ResizeObserver 重量一次。
+ * 不引图布局库——中心节点居中、邻居分上下两排环绕，节点交给 flex 排，只有连线需要坐标：
+ * 布局落地后量一遍节点位置，画到 SVG overlay 上，容器尺寸变了（窗口拉伸、列表展开）
+ * 由 ResizeObserver 重量一次。
  *
- * 边不画箭头——方向由分区表达（入链在上/左，出链在下/右）。
+ * 方向不上图：数据层分入链/出链，画的时候合成一份邻居（同页两侧都有就留更强的关系）。
+ * 关系类型分三层表达——平时看线的颜色与虚实，悬停节点浮出关系文字，点节点跳转。
+ *
+ * 问题页分两个视图（问题 / 素材），其余三类页面单视图不过滤。
  *
  * 图不分视角：四类页面同一口径画完整一跳邻域，链条（原文 — 来源 — 问题 — 概念/实体）
  * 要一眼看全。链条最上游那截「书库里的真实原文」不是 wiki 页面，所以不当节点画，
@@ -37,10 +40,33 @@ const EDGE_STYLE: Record<RelationKind, { stroke: string; width: number; dash?: s
   link: { stroke: 'var(--canvas-handle)', width: 1 },
 };
 
+/** 合并两侧邻居时取最强的一种关系：与 localGraph 里的强弱口径同一套 */
+const KIND_RANK: Record<RelationKind, number> = {
+  conflict: 0,
+  parent: 1,
+  depends: 2,
+  related: 3,
+  link: 4,
+};
+
 const CENTER_KEY = '__center__';
 const TYPE_ORDER: WikiPageType[] = ['question', 'source', 'concept', 'entity'];
 
-const nodeKey = (side: 'in' | 'out', rel: string) => `${side}:${rel}`;
+/** 问题页的两个视图：问题↔问题，或问题牵出的素材（来源/概念/实体） */
+type GraphView = 'question' | 'material';
+
+const VIEW_LABEL: Record<GraphView, string> = { question: '问题', material: '素材' };
+const VIEW_TYPES: Record<GraphView, WikiPageType[]> = {
+  question: ['question'],
+  material: ['source', 'concept', 'entity'],
+};
+
+interface Neighbors {
+  /** 上图的邻居 */
+  nodes: LocalGraphNode[];
+  /** 超上限被折起来的，出「还有 N 个」 */
+  hidden: LocalGraphNode[];
+}
 
 export function RelationGraph({ page, index, onOpenPage, onOpenBook }: {
   page: WikiPage;
@@ -50,37 +76,55 @@ export function RelationGraph({ page, index, onOpenPage, onOpenBook }: {
   onOpenBook: (bookId: string) => void;
 }) {
   const [zoomed, setZoomed] = useState(false);
+  const [view, setView] = useState<GraphView>('question');
   const graph = useMemo(() => buildLocalGraph(index, page.rel), [index, page.rel]);
   const books = useBookTitles(graphBookIds(graph, page));
-  const empty = graph.incoming.length === 0 && graph.outgoing.length === 0;
+  const merged = useMemo(() => mergeNeighbors(graph), [graph]);
+  // 问题页两个视图，其余三类页面不过滤
+  const switchable = page.type === 'question';
+  const shown = useMemo(
+    () => (switchable ? filterByView(merged, view) : merged),
+    [merged, switchable, view],
+  );
 
   return (
     <>
       <div className="w-full max-w-[400px] rounded-xl border border-border bg-card p-3.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[13px] font-semibold">局部关系图</span>
-          <button
-            onClick={() => setZoomed(true)}
-            title="放大关系图"
-            aria-label="放大关系图"
-            className="w-6 h-6 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted transition-colors"
-          >
-            <Maximize2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
-        {empty ? (
-          <div className="h-[120px] flex items-center justify-center text-[12px] text-muted-foreground/70">
-            暂无关联页面
+          <div className="flex items-center gap-1.5">
+            {switchable && <ViewSwitch view={view} onChange={setView} />}
+            <button
+              onClick={() => setZoomed(true)}
+              title="放大关系图"
+              aria-label="放大关系图"
+              className="w-6 h-6 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted transition-colors"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
           </div>
+        </div>
+        {isEmpty(shown) ? (
+          <EmptyHint className="h-[120px]" />
         ) : (
-          <CompactCanvas graph={graph} center={page} books={books} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
+          <GraphCanvas
+            variant="compact"
+            neighbors={shown}
+            center={page}
+            books={books}
+            onOpenPage={onOpenPage}
+            onOpenBook={onOpenBook}
+          />
         )}
       </div>
       {zoomed && (
         <ZoomLayer
-          graph={graph}
+          neighbors={shown}
           center={page}
           books={books}
+          view={view}
+          onChangeView={setView}
+          switchable={switchable}
           onClose={() => setZoomed(false)}
           onOpenPage={rel => { setZoomed(false); onOpenPage(rel); }}
           onOpenBook={bookId => { setZoomed(false); onOpenBook(bookId); }}
@@ -90,7 +134,7 @@ export function RelationGraph({ page, index, onOpenPage, onOpenBook }: {
   );
 }
 
-/** 这一屏图里出现过的书：中心页自己 + 两侧的来源邻居 */
+/** 这一屏图里出现过的书：中心页自己 + 邻居里的来源页 */
 function graphBookIds(graph: LocalGraph, center: WikiPage): string[] {
   const ids: string[] = [];
   const take = (page: WikiPage) => { if (page.type === 'source' && page.bookId) ids.push(page.bookId); };
@@ -99,89 +143,172 @@ function graphBookIds(graph: LocalGraph, center: WikiPage): string[] {
   return ids;
 }
 
-// ── 紧凑版：上中下三层 ────────────────────────────────────────────────────
+/** 数据层分两侧，图上不分方向：按 rel 合成一份，同页两侧都占的留更强的那种关系 */
+function mergeNeighbors(graph: LocalGraph): Neighbors {
+  const dedupe = (list: LocalGraphNode[], skip?: Map<string, LocalGraphNode>) => {
+    const picked = new Map<string, LocalGraphNode>();
+    for (const n of list) {
+      if (skip?.has(n.page.rel)) continue;
+      const prev = picked.get(n.page.rel);
+      if (!prev || KIND_RANK[n.kind] < KIND_RANK[prev.kind]) picked.set(n.page.rel, n);
+    }
+    return picked;
+  };
+  const visible = dedupe([...graph.incoming, ...graph.outgoing]);
+  const hidden = dedupe([...graph.hiddenIn, ...graph.hiddenOut], visible);
+  return {
+    nodes: [...visible.values()].sort(compareNodes),
+    hidden: [...hidden.values()].sort(compareNodes),
+  };
+}
 
-function CompactCanvas({ graph, center, books, onOpenPage, onOpenBook }: {
-  graph: LocalGraph;
+function compareNodes(a: LocalGraphNode, b: LocalGraphNode): number {
+  const ra = KIND_RANK[a.kind];
+  const rb = KIND_RANK[b.kind];
+  return ra !== rb ? ra - rb : a.page.title.localeCompare(b.page.title, 'zh');
+}
+
+function filterByView(neighbors: Neighbors, view: GraphView): Neighbors {
+  const keep = (n: LocalGraphNode) => VIEW_TYPES[view].includes(n.page.type);
+  return { nodes: neighbors.nodes.filter(keep), hidden: neighbors.hidden.filter(keep) };
+}
+
+const isEmpty = (n: Neighbors) => n.nodes.length === 0 && n.hidden.length === 0;
+
+function EmptyHint({ className }: { className?: string }) {
+  return (
+    <div className={cn('flex items-center justify-center text-[12px] text-muted-foreground/70', className)}>
+      暂无关联页面
+    </div>
+  );
+}
+
+/** 问题页头上的小分段控件：两个视图共用一份状态，放大浮层跟着切 */
+function ViewSwitch({ view, onChange }: { view: GraphView; onChange: (v: GraphView) => void }) {
+  return (
+    <div className="inline-flex items-center rounded-lg bg-muted p-0.5">
+      {(Object.keys(VIEW_LABEL) as GraphView[]).map(v => (
+        <button
+          key={v}
+          onClick={() => onChange(v)}
+          aria-pressed={view === v}
+          className={cn(
+            'h-5 px-2 rounded-md text-[11px] transition-colors',
+            view === v ? 'bg-card font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+          )}
+        >
+          {VIEW_LABEL[v]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// ── 画布：中心居中 + 邻居上下环绕 ─────────────────────────────────────────
+
+type Variant = 'compact' | 'zoom';
+
+/** 两种尺寸只差在字号盒子，结构与交互完全同一套 */
+const VARIANT: Record<Variant, {
+  wrap: string;
+  row: string;
+  node: string;
+  center: string;
+  dot: string;
+  chip: 'sm' | 'md';
+}> = {
+  compact: {
+    wrap: 'min-h-[300px] mt-2.5 gap-3',
+    row: 'gap-1.5',
+    node: 'w-[110px] h-7 px-2 text-[11px] rounded-lg',
+    center: 'w-[180px] h-9 px-2.5 text-[11px] rounded-lg',
+    dot: 'w-1.5 h-1.5',
+    chip: 'sm',
+  },
+  zoom: {
+    wrap: 'min-h-full gap-8',
+    row: 'gap-3',
+    node: 'w-[190px] h-9 px-3 text-[12.5px] rounded-[9px]',
+    center: 'w-[280px] h-12 px-4 text-[14px] rounded-[10px]',
+    dot: 'w-2 h-2',
+    chip: 'md',
+  },
+};
+
+function GraphCanvas({ variant, neighbors, center, books, onOpenPage, onOpenBook }: {
+  variant: Variant;
+  neighbors: Neighbors;
   center: WikiPage;
   books: BookTitles;
   onOpenPage: (rel: string) => void;
   onOpenBook: (bookId: string) => void;
 }) {
-  const [openSide, setOpenSide] = useState<'in' | 'out' | null>(null);
-  const specs = useMemo(() => edgeSpecs(graph), [graph]);
-  const { containerRef, setNodeRef, size, paths } = useEdgeLayout(specs, 'vertical');
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [openMore, setOpenMore] = useState(false);
+  const { containerRef, setNodeRef, size, paths } = useEdgeLayout(neighbors.nodes);
+  const style = VARIANT[variant];
   const centerType = TYPE_META[center.type];
+  // 上下两排环绕中心：交替分配，两排数量与关系强弱都均衡
+  const top = neighbors.nodes.filter((_, i) => i % 2 === 0);
+  const bottom = neighbors.nodes.filter((_, i) => i % 2 === 1);
+
+  const row = (nodes: LocalGraphNode[], side: 'top' | 'bottom') => (
+    nodes.length > 0 && (
+      <div className={cn('relative flex flex-wrap justify-center', side === 'top' ? 'items-end' : 'items-start', style.row)}>
+        {nodes.map(n => (
+          <GraphNode
+            key={n.page.rel}
+            node={n}
+            style={style}
+            refFor={setNodeRef(n.page.rel)}
+            dimmed={hovered !== null && hovered !== n.page.rel}
+            onHover={setHovered}
+            books={books}
+            onOpenPage={onOpenPage}
+            onOpenBook={onOpenBook}
+          />
+        ))}
+      </div>
+    )
+  );
 
   return (
-    <div ref={containerRef} className="relative mt-2.5 min-h-[300px] flex flex-col justify-center gap-3">
-      <EdgeLayer size={size} paths={paths} />
-      {graph.incoming.length > 0 && (
-        <div className="relative">
-          <div className="text-[10px] text-muted-foreground/70 mb-1">入链</div>
-          <div className="flex flex-wrap justify-center gap-1.5">
-            {graph.incoming.map(n => (
-              <GraphNode
-                key={n.page.rel}
-                node={n}
-                refFor={setNodeRef(nodeKey('in', n.page.rel))}
-                books={books}
-                onOpenPage={onOpenPage}
-                onOpenBook={onOpenBook}
-              />
-            ))}
-          </div>
-          <MoreRow
-            nodes={graph.hiddenIn}
-            open={openSide === 'in'}
-            onToggle={() => setOpenSide(s => (s === 'in' ? null : 'in'))}
-            onOpenPage={onOpenPage}
-          />
-        </div>
-      )}
+    <div ref={containerRef} className={cn('relative flex flex-col justify-center', style.wrap)}>
+      <EdgeLayer size={size} paths={paths} hovered={hovered} />
+      {row(top, 'top')}
       <div className="relative flex justify-center">
         <div className="flex flex-col items-center gap-1">
           <div
             ref={setNodeRef(CENTER_KEY)}
             title={center.rel}
-            className="w-[180px] h-9 px-2.5 flex items-center gap-1.5 rounded-lg border-[1.5px] border-border bg-card text-[11px] font-semibold shadow-sm"
+            className={cn(
+              'flex items-center gap-1.5 border-[1.5px] border-border bg-card font-semibold shadow-sm',
+              style.center,
+            )}
           >
-            <span className={`w-1.5 h-1.5 rounded-[2px] shrink-0 ${centerType.dot}`} />
+            <span className={cn('rounded-[2px] shrink-0', style.dot, centerType.dot)} />
             <span className="flex-1 min-w-0 truncate text-left">{center.title}</span>
           </div>
-          <BookChip page={center} books={books} onOpenBook={onOpenBook} />
+          <BookChip page={center} books={books} onOpenBook={onOpenBook} size={style.chip} />
         </div>
       </div>
-      {graph.outgoing.length > 0 && (
-        <div className="relative">
-          <div className="text-[10px] text-muted-foreground/70 mb-1">出链</div>
-          <div className="flex flex-wrap justify-center gap-1.5">
-            {graph.outgoing.map(n => (
-              <GraphNode
-                key={n.page.rel}
-                node={n}
-                refFor={setNodeRef(nodeKey('out', n.page.rel))}
-                books={books}
-                onOpenPage={onOpenPage}
-                onOpenBook={onOpenBook}
-              />
-            ))}
-          </div>
-          <MoreRow
-            nodes={graph.hiddenOut}
-            open={openSide === 'out'}
-            onToggle={() => setOpenSide(s => (s === 'out' ? null : 'out'))}
-            onOpenPage={onOpenPage}
-          />
-        </div>
-      )}
+      {row(bottom, 'bottom')}
+      <MoreRow
+        nodes={neighbors.hidden}
+        open={openMore}
+        onToggle={() => setOpenMore(v => !v)}
+        onOpenPage={onOpenPage}
+      />
     </div>
   );
 }
 
-function GraphNode({ node, refFor, books, onOpenPage, onOpenBook }: {
+function GraphNode({ node, style, refFor, dimmed, onHover, books, onOpenPage, onOpenBook }: {
   node: LocalGraphNode;
+  style: (typeof VARIANT)[Variant];
   refFor: (el: HTMLElement | null) => void;
+  dimmed: boolean;
+  onHover: (rel: string | null) => void;
   books: BookTitles;
   onOpenPage: (rel: string) => void;
   onOpenBook: (bookId: string) => void;
@@ -189,17 +316,25 @@ function GraphNode({ node, refFor, books, onOpenPage, onOpenBook }: {
   const type = TYPE_META[node.page.type];
   return (
     // chip 是节点的兄弟不是子元素：button 里不能再套 button（HTML 非法，点 chip 也会点到节点）
-    <div className="flex flex-col items-center gap-1">
+    <div
+      data-node={node.page.rel}
+      onMouseEnter={() => onHover(node.page.rel)}
+      onMouseLeave={() => onHover(null)}
+      className={cn('flex flex-col items-center gap-1 transition-opacity', dimmed && 'opacity-25')}
+    >
       <button
         ref={refFor}
         onClick={() => onOpenPage(node.page.rel)}
-        title={`${node.page.title} · ${RELATION_KIND_LABEL[node.kind]}`}
-        className="relative w-[110px] h-7 px-2 flex items-center gap-1.5 rounded-lg border border-border bg-card text-[11px] text-foreground/80 hover:border-primary/40 hover:bg-muted/40 transition-colors"
+        title={`${node.page.rel} · ${RELATION_KIND_LABEL[node.kind]}`}
+        className={cn(
+          'relative flex items-center gap-1.5 border border-border bg-card text-foreground/80 hover:border-primary/40 hover:bg-muted/40 transition-colors',
+          style.node,
+        )}
       >
-        <span className={`w-1.5 h-1.5 rounded-[2px] shrink-0 ${type.dot}`} />
+        <span className={cn('rounded-[2px] shrink-0', style.dot, type.dot)} />
         <span className="flex-1 min-w-0 truncate text-left">{node.page.title}</span>
       </button>
-      <BookChip page={node.page} books={books} onOpenBook={onOpenBook} />
+      <BookChip page={node.page} books={books} onOpenBook={onOpenBook} size={style.chip} />
     </div>
   );
 }
@@ -218,7 +353,7 @@ function BookChip({ page, books, onOpenBook, size = 'sm' }: {
   const bookId = page.bookId;
   const title = books.titles.get(bookId);
   const missing = books.loaded && !title;
-  const box = cn(BOOK_CHIP.base, size === 'sm' ? 'h-4 max-w-[110px] text-[9.5px]' : 'h-5 max-w-[300px] text-[11px]');
+  const box = cn(BOOK_CHIP.base, size === 'sm' ? 'h-4 max-w-[110px] text-[9.5px]' : 'h-5 max-w-[190px] text-[11px]');
   const icon = size === 'sm' ? 'h-2.5 w-2.5' : 'h-3 w-3';
 
   if (missing) {
@@ -241,7 +376,7 @@ function BookChip({ page, books, onOpenBook, size = 'sm' }: {
   );
 }
 
-/** 超上限那部分：区末一行，点开是纯列表（在卡内滚动，不往图里塞节点） */
+/** 超上限那部分：图末一行，点开是纯列表（在卡内滚动，不往图里塞节点） */
 function MoreRow({ nodes, open, onToggle, onOpenPage }: {
   nodes: LocalGraphNode[];
   open: boolean;
@@ -250,7 +385,7 @@ function MoreRow({ nodes, open, onToggle, onOpenPage }: {
 }) {
   if (nodes.length === 0) return null;
   return (
-    <div className="relative mt-1.5">
+    <div className="relative mt-1.5 mx-auto w-full max-w-[400px]">
       <button
         onClick={onToggle}
         className="w-full h-6 rounded-lg border border-dashed border-border text-[11px] text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors"
@@ -275,20 +410,19 @@ function MoreRow({ nodes, open, onToggle, onOpenPage }: {
   );
 }
 
-// ── 放大版：全屏遮罩 + 左中右三列 ─────────────────────────────────────────
+// ── 放大版：全屏遮罩 + 固定尺寸浮层 ───────────────────────────────────────
 
-function ZoomLayer({ graph, center, books, onClose, onOpenPage, onOpenBook }: {
-  graph: LocalGraph;
+function ZoomLayer({ neighbors, center, books, view, onChangeView, switchable, onClose, onOpenPage, onOpenBook }: {
+  neighbors: Neighbors;
   center: WikiPage;
   books: BookTitles;
+  view: GraphView;
+  onChangeView: (v: GraphView) => void;
+  switchable: boolean;
   onClose: () => void;
   onOpenPage: (rel: string) => void;
   onOpenBook: (bookId: string) => void;
 }) {
-  const specs = useMemo(() => edgeSpecs(graph), [graph]);
-  const { containerRef, setNodeRef, size, paths } = useEdgeLayout(specs, 'horizontal');
-  const centerType = TYPE_META[center.type];
-
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -296,18 +430,21 @@ function ZoomLayer({ graph, center, books, onClose, onOpenPage, onOpenBook }: {
   }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/35 flex items-start justify-center p-8 overflow-y-auto" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-8" onClick={onClose}>
+      {/* 尺寸固定，不随邻居多少变高：图区域自适应，撑不下就在里面滚 */}
       <div
-        className="w-full max-w-[1200px] rounded-xl bg-background p-6 shadow-2xl"
+        className="w-[min(1200px,92vw)] h-[min(720px,82vh)] flex flex-col rounded-xl bg-background p-6 shadow-2xl"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-start gap-6">
           <div className="flex-1 min-w-0">
             <div className="text-[16px] font-bold leading-snug">局部关系图</div>
             <div className="mt-1 text-[12px] text-muted-foreground">
-              以「{center.title}」为中心的一跳邻域 · {graph.incoming.length} 个入链 · {graph.outgoing.length} 个出链。不画箭头——入链在左、出链在右。
+              以「{center.title}」为中心的一跳邻域 · {neighbors.nodes.length} 个关联页面。
+              悬停节点看关系类型，点节点跳过去。
             </div>
           </div>
+          {switchable && <ViewSwitch view={view} onChange={onChangeView} />}
           <button
             onClick={onClose}
             title="关闭"
@@ -318,89 +455,25 @@ function ZoomLayer({ graph, center, books, onClose, onOpenPage, onOpenBook }: {
           </button>
         </div>
 
-        <div
-          ref={containerRef}
-          className="relative mt-3.5 rounded-xl border border-border bg-card px-5 py-5 grid grid-cols-[300px_minmax(0,1fr)_300px] gap-x-8"
-        >
-          <EdgeLayer size={size} paths={paths} />
-          <div className="relative text-[11px] font-semibold text-muted-foreground/70">入链</div>
-          <div />
-          <div className="relative text-right text-[11px] font-semibold text-muted-foreground/70">出链</div>
-
-          <div className="flex flex-col justify-center gap-2.5 pt-2">
-            {graph.incoming.map(n => (
-              <ZoomNode
-                key={n.page.rel}
-                node={n}
-                refFor={setNodeRef(nodeKey('in', n.page.rel))}
-                books={books}
-                onOpenPage={onOpenPage}
-                onOpenBook={onOpenBook}
-              />
-            ))}
-            <HiddenHint count={graph.hiddenIn.length} />
-          </div>
-          <div className="relative flex items-center justify-center">
-            <div className="flex flex-col items-center gap-1.5">
-              <div
-                ref={setNodeRef(CENTER_KEY)}
-                title={center.rel}
-                className="w-[300px] min-h-[60px] px-4 py-2 flex items-center gap-2.5 rounded-[10px] border-[1.5px] border-border bg-card text-[14px] font-semibold shadow-sm"
-              >
-                <span className={`w-2 h-2 rounded-[2px] shrink-0 ${centerType.dot}`} />
-                <span className="flex-1 min-w-0 break-words text-left">{center.title}</span>
-              </div>
-              <BookChip page={center} books={books} onOpenBook={onOpenBook} size="md" />
-            </div>
-          </div>
-          <div className="flex flex-col justify-center gap-2.5 pt-2">
-            {graph.outgoing.map(n => (
-              <ZoomNode
-                key={n.page.rel}
-                node={n}
-                refFor={setNodeRef(nodeKey('out', n.page.rel))}
-                books={books}
-                onOpenPage={onOpenPage}
-                onOpenBook={onOpenBook}
-              />
-            ))}
-            <HiddenHint count={graph.hiddenOut.length} />
-          </div>
+        <div className="mt-3.5 flex-1 min-h-0 overflow-auto rounded-xl border border-border bg-card px-5 py-5">
+          {isEmpty(neighbors) ? (
+            <EmptyHint className="h-full" />
+          ) : (
+            <GraphCanvas
+              variant="zoom"
+              neighbors={neighbors}
+              center={center}
+              books={books}
+              onOpenPage={onOpenPage}
+              onOpenBook={onOpenBook}
+            />
+          )}
         </div>
 
         <Legend />
       </div>
     </div>
   );
-}
-
-function ZoomNode({ node, refFor, books, onOpenPage, onOpenBook }: {
-  node: LocalGraphNode;
-  refFor: (el: HTMLElement | null) => void;
-  books: BookTitles;
-  onOpenPage: (rel: string) => void;
-  onOpenBook: (bookId: string) => void;
-}) {
-  const type = TYPE_META[node.page.type];
-  return (
-    <div className="flex flex-col items-start gap-1.5">
-      <button
-        ref={refFor}
-        onClick={() => onOpenPage(node.page.rel)}
-        title={`${node.page.rel} · ${RELATION_KIND_LABEL[node.kind]}`}
-        className="relative w-[300px] h-11 px-3 flex items-center gap-2.5 rounded-[9px] border border-border bg-card text-[12.5px] text-foreground/80 hover:border-primary/40 hover:bg-muted/40 transition-colors"
-      >
-        <span className={`w-2 h-2 rounded-[2px] shrink-0 ${type.dot}`} />
-        <span className="flex-1 min-w-0 truncate text-left">{node.page.title}</span>
-      </button>
-      <BookChip page={node.page} books={books} onOpenBook={onOpenBook} size="md" />
-    </div>
-  );
-}
-
-function HiddenHint({ count }: { count: number }) {
-  if (count === 0) return null;
-  return <div className="relative text-center text-[11px] text-muted-foreground/70">还有 {count} 个未显示</div>;
 }
 
 function Legend() {
@@ -443,43 +516,51 @@ function Legend() {
 interface EdgeSpec {
   key: string;
   kind: RelationKind;
-  side: 'in' | 'out';
 }
 
-interface EdgePath {
-  key: string;
-  kind: RelationKind;
+interface EdgePath extends EdgeSpec {
   d: string;
+  /** 弧的中点，悬停时那块关系文字贴这儿 */
+  mid: { x: number; y: number };
 }
 
-function edgeSpecs(graph: LocalGraph): EdgeSpec[] {
-  return [
-    ...graph.incoming.map(n => ({ key: nodeKey('in', n.page.rel), kind: n.kind, side: 'in' as const })),
-    ...graph.outgoing.map(n => ({ key: nodeKey('out', n.page.rel), kind: n.kind, side: 'out' as const })),
-  ];
-}
-
-function EdgeLayer({ size, paths }: { size: { w: number; h: number }; paths: EdgePath[] }) {
+function EdgeLayer({ size, paths, hovered }: {
+  size: { w: number; h: number };
+  paths: EdgePath[];
+  hovered: string | null;
+}) {
   return (
-    <svg
-      width={size.w}
-      height={size.h}
-      className="absolute inset-0 pointer-events-none"
-      aria-hidden="true"
-      data-testid="relation-graph-edges"
-    >
-      {paths.map(p => {
-        const style = EDGE_STYLE[p.kind];
-        return (
-          <path
-            key={p.key}
-            d={p.d}
-            fill="none"
-            style={{ stroke: style.stroke, strokeWidth: style.width, strokeDasharray: style.dash }}
-          />
-        );
-      })}
-    </svg>
+    <>
+      <svg
+        width={size.w}
+        height={size.h}
+        className="absolute inset-0 pointer-events-none"
+        aria-hidden="true"
+        data-testid="relation-graph-edges"
+      >
+        {paths.map(p => {
+          const style = EDGE_STYLE[p.kind];
+          return (
+            <path
+              key={p.key}
+              d={p.d}
+              fill="none"
+              opacity={hovered !== null && hovered !== p.key ? 0.25 : 1}
+              style={{ stroke: style.stroke, strokeWidth: style.width, strokeDasharray: style.dash }}
+            />
+          );
+        })}
+      </svg>
+      {paths.map(p => (hovered === p.key ? (
+        <span
+          key={p.key}
+          style={{ left: p.mid.x, top: p.mid.y }}
+          className="absolute z-10 -translate-x-1/2 -translate-y-1/2 pointer-events-none rounded-md border border-border bg-card px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground shadow-sm"
+        >
+          {RELATION_KIND_LABEL[p.kind]}
+        </span>
+      ) : null))}
+    </>
   );
 }
 
@@ -487,11 +568,12 @@ function EdgeLayer({ size, paths }: { size: { w: number; h: number }; paths: Edg
  * 量出每条边的两个端点。节点由 flex 排版，位置只有布局落地后才知道，所以在 layout effect 里
  * 量一遍；容器尺寸变化（窗口拉伸、列表展开顶高）由 ResizeObserver 触发重量。
  */
-function useEdgeLayout(specs: EdgeSpec[], orientation: 'vertical' | 'horizontal') {
+function useEdgeLayout(nodes: LocalGraphNode[]) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const nodesRef = useRef(new Map<string, HTMLElement>());
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [paths, setPaths] = useState<EdgePath[]>([]);
+  const specs = useMemo<EdgeSpec[]>(() => nodes.map(n => ({ key: n.page.rel, kind: n.kind })), [nodes]);
 
   const setNodeRef = useCallback((key: string) => (el: HTMLElement | null) => {
     if (el) nodesRef.current.set(key, el);
@@ -510,17 +592,10 @@ function useEdgeLayout(specs: EdgeSpec[], orientation: 'vertical' | 'horizontal'
     for (const spec of specs) {
       const el = nodesRef.current.get(spec.key);
       if (!el) continue;
-      const rect = el.getBoundingClientRect();
-      next.push({
-        key: spec.key,
-        kind: spec.kind,
-        d: orientation === 'vertical'
-          ? verticalPath(rect, center, box, spec.side)
-          : horizontalPath(rect, center, box, spec.side),
-      });
+      next.push({ ...spec, ...radialArc(el.getBoundingClientRect(), center, box) });
     }
     setPaths(next);
-  }, [specs, orientation]);
+  }, [specs]);
 
   useLayoutEffect(() => { measure(); }, [measure]);
 
@@ -544,22 +619,28 @@ function useEdgeLayout(specs: EdgeSpec[], orientation: 'vertical' | 'horizontal'
 
 const round = (n: number) => Math.round(n * 10) / 10;
 
-/** 紧凑版：入链从节点底边接到中心顶边，出链反过来 */
-function verticalPath(rect: DOMRect, center: DOMRect, box: DOMRect, side: 'in' | 'out'): string {
-  const nx = round(rect.left + rect.width / 2 - box.left);
-  const cx = round(center.left + center.width / 2 - box.left);
-  const ny = round((side === 'in' ? rect.bottom : rect.top) - box.top);
-  const cy = round((side === 'in' ? center.top : center.bottom) - box.top);
-  const [x0, y0, x1, y1] = side === 'in' ? [nx, ny, cx, cy] : [cx, cy, nx, ny];
-  return `M${x0},${y0} C${x0},${y0 + 18} ${x1},${y1 - 18} ${x1},${y1}`;
-}
+/**
+ * 中心到邻居的单段二次贝塞尔弧：从中心朝向该节点那条边出发，接到节点朝向中心的那条边，
+ * 控制点自中点向外侧偏一点——弧朝外弯，一圈线才不会在中心挤成一团。
+ */
+function radialArc(rect: DOMRect, center: DOMRect, box: DOMRect): { d: string; mid: { x: number; y: number } } {
+  const above = rect.top + rect.height / 2 < center.top + center.height / 2;
+  const x0 = center.left + center.width / 2 - box.left;
+  const y0 = (above ? center.top : center.bottom) - box.top;
+  const x1 = rect.left + rect.width / 2 - box.left;
+  const y1 = (above ? rect.bottom : rect.top) - box.top;
 
-/** 放大版：入链从左列节点右边接到中心左边，出链从中心右边接到右列节点左边 */
-function horizontalPath(rect: DOMRect, center: DOMRect, box: DOMRect, side: 'in' | 'out'): string {
-  const nx = round((side === 'in' ? rect.right : rect.left) - box.left);
-  const ny = round(rect.top + rect.height / 2 - box.top);
-  const cx = round((side === 'in' ? center.left : center.right) - box.left);
-  const cy = round(center.top + center.height / 2 - box.top);
-  const [x0, y0, x1, y1] = side === 'in' ? [nx, ny, cx, cy] : [cx, cy, nx, ny];
-  return `M${x0},${y0} C${x0 + 88},${y0} ${x1 - 88},${y1} ${x1},${y1}`;
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const len = Math.hypot(dx, dy) || 1;
+  const bow = Math.min(len * 0.18, 44) * (dx >= 0 ? 1 : -1);
+  const qx = (x0 + x1) / 2 + (-dy / len) * bow;
+  const qy = (y0 + y1) / 2 + (dx / len) * bow;
+  // 二次贝塞尔 t=0.5 的点
+  const mid = { x: round((x0 + 2 * qx + x1) / 4), y: round((y0 + 2 * qy + y1) / 4) };
+
+  return {
+    d: `M${round(x0)},${round(y0)} Q${round(qx)},${round(qy)} ${round(x1)},${round(y1)}`,
+    mid,
+  };
 }
