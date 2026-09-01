@@ -39,7 +39,9 @@ export function ReaderPage(props: {
         <div className="text-center space-y-2">
           <p className="text-sm text-muted-foreground">无法打开此书</p>
           <p className="text-xs text-muted-foreground/60">浏览器预览模式下，请在导入后立即打开</p>
-          <Button variant="ghost" size="sm" className="mt-2" onClick={vm.shell.onClose}>关闭</Button>
+          <Button variant="ghost" size="sm" className="mt-2" onClick={vm.shell.onClose}>
+            {vm.shell.closeLabel === 'back' ? '返回' : '关闭'}
+          </Button>
         </div>
       </div>
     );

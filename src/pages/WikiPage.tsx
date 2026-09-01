@@ -61,7 +61,7 @@ export function WikiPage({ rel, onBack, onOpenPage, onOpenBook }: {
   const root = useWikiStore(s => s.root);
   const setDirty = useWikiStore(s => s.setDirty);
   // 编辑器的 NodeView 要靠它认 `[[链接]]`：与阅读态同一份索引，两态判断口径一致
-  const { index } = useWikiIndex();
+  const { index, refreshSoon } = useWikiIndex();
   const names = useMemo(() => buildNameIndex(index), [index]);
   const pageType = index.byRel.get(rel)?.type;
 
@@ -106,7 +106,9 @@ export function WikiPage({ rel, onBack, onOpenPage, onOpenBook }: {
       // 基线跟上，dirty 归零；同时把审查快照推到这一版——自己写的不该变成待审查条目
       setContent(text);
       review.noteUserSave(text);
-    }, [review]),
+      // 正文里新写的 `[[链接]]` 得让全库索引看见，关系图才跟得上；攒一下再重建，不跟着每次落盘扫盘
+      refreshSoon();
+    }, [review, refreshSoon]),
   });
 
   // 只有真的存失败了才算「有未保存的修改」——那时才该拦导航。
