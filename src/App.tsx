@@ -30,7 +30,9 @@ type AppView =
   // tab 主视图；library 可带 topicId 进二级（string = 某主题，null = 未整理，缺省 = 一级）
   | { page: 'tab'; tab: TabKey; topicId?: string | null }
   // 知识库改造 · 批0a：整屏阅读。点书不再寄生在画布的阅读栏里，阅读自己就是一屏。
-  | { page: 'reader'; bookId: string }
+  // topicId = 从哪个主题点进来的（string = 某主题，null = 未整理，缺省 = 无主题上下文），
+  // 顶栏面包屑「书库 / 主题名 / 书名」靠它回跳。
+  | { page: 'reader'; bookId: string; topicId?: string | null }
   // wiki 区域 · 批1：自选磁盘目录里的一页 markdown（rel = 相对 wiki 根的路径）。
   // 同样走导航栈：从哪进来返回哪去。
   | { page: 'wiki'; rel: string };
@@ -110,6 +112,8 @@ function App() {
   // 书库点书 → 整屏阅读（知识库改造 · 批0a：阅读不再寄生在画布的阅读栏里，也就不用为开书 ensure 项目）。
   // transcript 未转写完成时无正文可读，沿用旧内容库的提示，不进空阅读器。
   // 已经停在阅读屏时换书 = 横跳（replace，不入栈），返回仍回来时那一屏。
+  // 主题上下文顺手带进阅读屏（顶栏面包屑用）：从书库二级点进来的带那个主题，
+  // 阅读屏内换书沿用当前这本的主题，别的入口（侧栏 / 助手 / wiki）没有上下文。
   const openBookFromSidebar = useCallback((bookId: string) => {
     const book = useBookStore.getState().books.find(b => b.id === bookId);
     if (!book) return;
@@ -117,9 +121,12 @@ function App() {
       toast('转写完成后即可阅读');
       return;
     }
-    const next = { page: 'reader', bookId } as const;
+    const topicId = view.page === 'reader' ? view.topicId
+      : view.page === 'tab' && view.tab === 'library' ? view.topicId
+      : undefined;
+    const next = { page: 'reader', bookId, topicId } as const;
     if (view.page === 'reader') nav.replace(next); else nav.push(next);
-  }, [nav, view.page]);
+  }, [nav, view]);
 
   // tab 页点 wiki 文件 → wiki 页；wiki 页之间换文件同属横跳（replace，不入栈）。
   // 正编辑着没保存就换文件：确认一次再丢（页面自己的返回按钮同款确认，见 WikiPage）。
@@ -145,6 +152,15 @@ function App() {
   // 书库一级 ↔ 二级：同一个 tab 内换参，走 replace
   const openLibraryTopic = useCallback((topicId: string | null) => {
     nav.replace({ page: 'tab', tab: 'library', topicId });
+  }, [nav]);
+
+  // 阅读屏顶栏面包屑：点「书库」回一级、点主题名回那个主题页。面包屑是「跳到那一层」，
+  // 不是「弹回来时那一屏」，所以切根（reset）——阅读屏连同它上面的层一起离开。
+  const openLibraryRootFromReader = useCallback(() => {
+    nav.reset({ page: 'tab', tab: 'library' });
+  }, [nav]);
+  const openLibraryTopicFromReader = useCallback((topicId: string | null) => {
+    nav.reset({ page: 'tab', tab: 'library', topicId });
   }, [nav]);
 
   // 稳定引用：书库把它发布进 Agent 环境（每渲染换一个新函数会让环境反复重发）
@@ -187,8 +203,11 @@ function App() {
               <FullScreenReaderPage
                 key={view.bookId}
                 bookId={view.bookId}
+                topicId={view.topicId}
                 sidebarCollapsed={sidebarCollapsed}
                 onBack={nav.back}
+                onOpenLibraryRoot={openLibraryRootFromReader}
+                onOpenLibraryTopic={openLibraryTopicFromReader}
               />
             )}
             {/* wiki 区域 · 批1：一页 markdown 的阅读/编辑。key 跟随 rel，换文件整页重挂 */}

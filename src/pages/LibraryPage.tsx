@@ -11,8 +11,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ArrowUpDown, BookPlus, ChevronLeft, Folder, FolderPlus, Inbox, MoreHorizontal } from 'lucide-react';
+import { ArrowUpDown, BookPlus, Folder, FolderPlus, Inbox, MoreHorizontal } from 'lucide-react';
 import { BookCard } from '@/components/BookCard';
+import { Breadcrumb } from '@/components/Breadcrumb';
 import { ConfirmDeleteDialog } from '@/components/ConfirmDeleteDialog';
 import { InputDialog } from '@/components/InputDialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -188,18 +189,14 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
       <div data-tauri-drag-region className="px-6 pt-8 pb-3 shrink-0 flex items-center gap-3">
         {inTopic ? (
           <>
-            <button
-              onClick={onBackToTopics}
-              className="flex items-center gap-1 h-8 px-2 -ml-2 rounded-md text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-            >
-              <ChevronLeft className="h-4 w-4" />
-              书库
-            </button>
-            <span className="text-muted-foreground/50">/</span>
-            <h1 className="text-base font-bold min-w-0 truncate">
-              {topicId === null ? '未整理' : currentTopic?.name ?? '主题'}
-            </h1>
-            <span className="text-xs text-muted-foreground/60 tabular-nums">{shelfBooks.length} 项</span>
+            <Breadcrumb
+              onBack={onBackToTopics}
+              items={[
+                { label: '书库', onClick: onBackToTopics },
+                { label: topicId === null ? '未整理' : currentTopic?.name ?? '主题' },
+              ]}
+              suffix={<span className="text-xs text-muted-foreground/60 tabular-nums">{shelfBooks.length} 项</span>}
+            />
 
             <Popover open={sortOpen} onOpenChange={setSortOpen}>
               <PopoverTrigger className="ml-auto flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[13px] font-semibold text-muted-foreground hover:text-foreground transition-colors">

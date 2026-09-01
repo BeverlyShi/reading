@@ -9,8 +9,9 @@ import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'r
 import type { Ref } from 'react';
 import type { ReaderShell } from '@/types/reader';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
-import { X, FileVideo, AlertTriangle, Maximize2, Minimize2, PanelLeft } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Breadcrumb } from '@/components/Breadcrumb';
 import { useBookStore } from '@/stores/bookStore';
 import { useTranslationStore } from '@/stores/translationStore';
 import { isTauri } from '@/services/env';
@@ -45,7 +46,7 @@ export function TranscriptReaderPage({
   ref,
 }: {
   bookId: string;
-  /** 阅读栏外壳能力（形态 / 放大 / 拖窗把手 / 关闭）：状态在画布主壳那边 */
+  /** 阅读器外壳能力（顶栏面包屑 / 返回）：上下文在承载页那边 */
   shell: ReaderShell;
   /** BEV-250：挂载时跳到的时刻（毫秒，「看原文·进原书这一处」）。优先于上次播放位置；空 = 沿用上次。 */
   initialSeekMs?: number | null;
@@ -260,44 +261,15 @@ export function TranscriptReaderPage({
 
   return (
     <div ref={rootRef} className="relative flex h-full flex-col bg-background">
-      {/* 顶栏（同时是拖窗把手：按下即拖，贴边态越过阈值就变浮窗） */}
+      {/* 顶栏：面包屑（书库 / 主题名 / 书名）+ 返回，右侧无设置 */}
       <div
-        onMouseDown={shell.onHeaderMouseDown}
         className={cn(
           'flex items-center gap-2 border-b border-border/50 pr-4 py-2.5 select-none',
-          !shell.maximized && 'cursor-grab active:cursor-grabbing',
           // 侧栏收起时主舞台顶到窗口左上角，标题行要排到 macOS 红绿灯右侧
           shell.trafficLightInset ? 'pl-12' : 'pl-4',
         )}
       >
-        <FileVideo className="h-4 w-4 shrink-0 text-type-video" />
-        <span className="flex-1 truncate text-sm font-semibold">{book?.title ?? '转写'}</span>
-        {/* 浮窗态才给「贴回左栏」：拖到左边缘吸附是另一条路，这里是按钮那条 */}
-        {shell.floating && !shell.maximized && (
-          <button
-            onClick={shell.onDockBack}
-            title="贴回左栏"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <PanelLeft className="h-4 w-4" />
-          </button>
-        )}
-        {/* 放大 = 阅读栏铺满主体、盖住画布；再点一下缩回阅读栏 */}
-        <button
-          onClick={shell.onToggleMaximize}
-          title={shell.maximized ? '缩小' : '放大'}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        >
-          {shell.maximized ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-        </button>
-        {/* 右上「✕ 关闭」= 收起整条阅读栏（画布全宽） */}
-        <button
-          onClick={shell.onClose}
-          title="关闭阅读栏"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <Breadcrumb items={shell.breadcrumb} onBack={shell.onClose} className="flex-1" />
       </div>
 
       {/* 播放器 */}

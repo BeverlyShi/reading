@@ -9,13 +9,13 @@ import { NonEpubReaderView } from './components/NonEpubReaderView';
  * 阅读器（EPUB / PDF / 文章 / 纯文本）。
  *
  * 画布退役后只剩整屏一条路径：本组件由 FullScreenReaderPage 渲染，尺寸一律撑满父容器
- * （h-full），摆放状态不归自己管（只认传进来的 ReaderShell）。
+ * （h-full），顶栏面包屑与返回不归自己管（只认传进来的 ReaderShell）。
  */
 export function ReaderPage(props: {
   bookId: string;
   /** 阅读栏所在画布的范围：主壳传 project 镜头，提炼落项目画布、不劫持全局范围 */
   canvasScope?: CanvasScope;
-  /** 阅读栏外壳能力（形态 / 放大 / 拖窗把手 / 关闭）：状态在画布主壳那边 */
+  /** 阅读器外壳能力（顶栏面包屑 / 返回）：上下文在承载页那边 */
   shell: ReaderShell;
 }) {
   const vm = useReaderPage(props);
@@ -39,7 +39,7 @@ export function ReaderPage(props: {
         <div className="text-center space-y-2">
           <p className="text-sm text-muted-foreground">无法打开此书</p>
           <p className="text-xs text-muted-foreground/60">浏览器预览模式下，请在导入后立即打开</p>
-          <Button variant="ghost" size="sm" className="mt-2" onClick={vm.shell.onClose}>关闭</Button>
+          <Button variant="ghost" size="sm" className="mt-2" onClick={vm.shell.onClose}>返回</Button>
         </div>
       </div>
     );
