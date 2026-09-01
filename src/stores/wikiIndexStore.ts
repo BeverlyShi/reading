@@ -29,6 +29,8 @@ interface WikiIndexStore {
   /** rel → 审查三态；只含 question/concept/entity 三类，算完之前是空的 */
   reviewStates: Map<string, PageReviewState>;
   refresh: () => Promise<void>;
+  /** 攒一会儿再重建：自动保存那种连发的触发点走这条，免得每敲几个字就全量扫一遍盘 */
+  refreshSoon: () => void;
   /** 单页局部更新：保留/撤销/我看过了 之后徽标要马上跟着变，不必等下一次全量重建 */
   setReviewState: (rel: string, state: PageReviewState) => void;
 }
@@ -36,12 +38,26 @@ interface WikiIndexStore {
 /** 并发/迟到的重建结果按序号丢弃，避免旧结果盖掉新索引 */
 let buildSeq = 0;
 
-export const useWikiIndexStore = create<WikiIndexStore>((set) => ({
+/** refreshSoon 的合并窗口：停笔落盘后再等这么久，期间又存了就从头计时 */
+const REFRESH_SOON_DELAY = 1500;
+let soonTimer: ReturnType<typeof setTimeout> | null = null;
+
+export const useWikiIndexStore = create<WikiIndexStore>((set, get) => ({
   index: emptyWikiIndex(),
   loading: false,
   warnings: [],
   attribution: new Map(),
   reviewStates: new Map(),
+
+  refreshSoon: () => {
+    if (soonTimer) clearTimeout(soonTimer);
+    soonTimer = setTimeout(() => {
+      soonTimer = null;
+      // 正在重建的那一趟读的是改动落盘前的盘面，等它跑完再排一轮，别跟它抢
+      if (get().loading) { get().refreshSoon(); return; }
+      void get().refresh();
+    }, REFRESH_SOON_DELAY);
+  },
 
   setReviewState: (rel, state) => set(s => {
     const next = new Map(s.reviewStates);
@@ -98,6 +114,7 @@ export const useWikiIndexStore = create<WikiIndexStore>((set) => ({
 /**
  * 索引消费口：根变化时重建，窗口重新聚焦时也重建一次（2 秒内不重复刷，
  * 与 WikiTabShared 的 useWikiTree 同一套节流口径）。
+ * 页面自己写盘的改动不必等失焦：落盘后调 refreshSoon()，攒一下再重建。
  */
 export function useWikiIndex() {
   const index = useWikiIndexStore(s => s.index);
@@ -106,6 +123,7 @@ export function useWikiIndex() {
   const attribution = useWikiIndexStore(s => s.attribution);
   const reviewStates = useWikiIndexStore(s => s.reviewStates);
   const refresh = useWikiIndexStore(s => s.refresh);
+  const refreshSoon = useWikiIndexStore(s => s.refreshSoon);
   const root = useWikiStore(s => s.root);
   const lastRefreshAt = useRef(0);
 
@@ -125,5 +143,5 @@ export function useWikiIndex() {
     return () => window.removeEventListener('focus', onFocus);
   }, [refresh]);
 
-  return { index, loading, warnings, attribution, reviewStates, refresh };
+  return { index, loading, warnings, attribution, reviewStates, refresh, refreshSoon };
 }
