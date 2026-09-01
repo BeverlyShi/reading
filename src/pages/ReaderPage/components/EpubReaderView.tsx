@@ -1,12 +1,22 @@
-import type { CSSProperties } from 'react';
+import { useEffect, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { TocPanel } from '@/components/TocPanel';
-import { EpubTopBar } from './EpubTopBar';
+import { useAppTopBarStore } from '@/stores/appTopBarStore';
+import { EpubTopBarActions } from './EpubTopBarActions';
 import { EpubReaderArea } from './EpubReaderArea';
 import type { ReaderViewProps } from '../viewTypes';
 
-/** EPUB 外壳：装配顶栏 / 目录浮层 / 阅读区。 */
+/** EPUB 外壳：装配目录浮层与阅读区；顶栏是 App 那条常驻的，本视图只往它右侧投放动作。 */
 export function EpubReaderView({ vm }: ReaderViewProps) {
   const { book, themeBg, themeFg } = vm;
+  const topBarSlot = useAppTopBarStore(s => s.actionsSlot);
+  const setImmersive = useAppTopBarStore(s => s.setImmersive);
+
+  // 沉浸阅读：统一顶栏跟着收起，离开本视图恢复
+  useEffect(() => {
+    setImmersive(vm.immersive);
+    return () => setImmersive(false);
+  }, [vm.immersive, setImmersive]);
 
   return (
     <div
@@ -19,10 +29,10 @@ export function EpubReaderView({ vm }: ReaderViewProps) {
       } as CSSProperties}
       onMouseDown={() => { if (vm.bubble.visible || vm.bubble.showActionBar) vm.closeBubble(); }}
     >
-      {/* ── Title bar ──────────────────────────────────────────────────── */}
-      <EpubTopBar vm={vm} />
+      {/* 顶栏动作：目录 + 设置，投进 App 统一顶栏的动作区 */}
+      {topBarSlot && createPortal(<EpubTopBarActions vm={vm} />, topBarSlot)}
 
-      {/* TOC 悬浮面板：贴顶 popover，锚定左上角 ≡ 触发按钮下方 */}
+      {/* TOC 悬浮面板：贴顶 popover，跟着 ≡ 按钮落在右上角 */}
       {vm.tocOpen && (
         <TocPanel
           toc={book.toc ?? []}

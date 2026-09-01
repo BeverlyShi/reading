@@ -29,7 +29,7 @@ import { useSaveProgress } from './hooks/useSaveProgress';
 export interface UseReaderPageParams {
   bookId: string;
   canvasScope?: CanvasScope;
-  /** 阅读栏外壳能力（形态 / 放大 / 拖窗把手 / 关闭）：状态在画布主壳那边 */
+  /** 阅读器外壳能力（离开这一屏）：上下文在承载页那边 */
   shell: ReaderShell;
 }
 
@@ -42,7 +42,7 @@ export interface UseReaderPageParams {
  * 打乱顺序会静默改变 effect 执行时序或触发 TDZ。
  */
 export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: UseReaderPageParams): ReaderViewModel {
-  const { onClose, maximized, onToggleMaximize } = shell;
+  const { onClose } = shell;
   const book         = useBookStore(s => s.books.find(b => b.id === bookId));
   const saveProgress = useBookStore(s => s.saveProgress);
 
@@ -258,7 +258,6 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: U
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
   useKeyboardShortcuts({
     goNext, goPrev, onClose,
-    maximized, onExitMaximize: onToggleMaximize,
     tocOpen, setTocOpen,
     immersive, setImmersive,
     bubble, closeBubble,

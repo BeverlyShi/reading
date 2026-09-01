@@ -35,28 +35,11 @@ export function formatParaPosition(para: number): string {
 }
 
 /**
- * 阅读器外壳能力：形态、放大缩小、拖窗把手——ReaderPage 与 TranscriptReaderPage 同款。
- * 阅读器自己不持有摆放状态，只把这几件事转成按钮和把手；状态在承载页
- * （FullScreenReaderPage）那边。
+ * 阅读器外壳能力——ReaderPage 与 TranscriptReaderPage 同款。
+ * 顶栏（面包屑 / 返回钮 / 红绿灯让位）已收归 App 的统一顶栏（见 AppTopBar），
+ * 阅读器这边只剩「怎么离开这一屏」这一件事：Esc 与打不开书时的兜底返回都走它。
  */
 export interface ReaderShell {
-  /** 内容库侧栏收起：顶栏最左让开 macOS overlay 标题栏的红绿灯 */
-  trafficLightInset?: boolean;
-  /** 放大态：阅读栏铺满画布主体 */
-  maximized: boolean;
-  /** 浮窗态：阅读栏浮在画布上（顶栏据此给「贴回左栏」） */
-  floating: boolean;
-  /** 放大 / 缩小 */
-  onToggleMaximize: () => void;
-  /** 浮窗贴回左栏（拖到左边缘吸附是另一条路，这里是按钮那条） */
-  onDockBack: () => void;
-  /** 顶栏 = 拖窗把手：按下开始拖，贴边态越过阈值即转浮窗 */
-  onHeaderMouseDown: (e: React.MouseEvent) => void;
-  /** 关闭阅读栏 → 画布全宽（顶栏 ✕ 与 Esc 共用） */
+  /** 返回来时那一屏 */
   onClose: () => void;
-  /**
-   * 关闭键的表达：'close'（默认）= ✕「关闭阅读栏」；'back' = ← 「返回」。
-   * 整屏阅读没有「收起阅读栏」的语义，onClose 就是弹栈回来时那一屏，顶栏也得这么说。
-   */
-  closeLabel?: 'close' | 'back';
 }

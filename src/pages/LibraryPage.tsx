@@ -2,16 +2,18 @@
  * LibraryPage — 书库 tab（问题导向知识库 · 批 1a）
  *
  * 两级：一级是主题文件夹网格（「未整理」固定占一格），二级是主题内的书目网格。
- * 一级头部管导入与新建主题（旧侧栏的两个图标搬到这里），主题卡的 ⋯ 菜单管重命名/删除；
- * 二级有面包屑与排序（添加时间 / 标题），书卡的动作见 BookCard。换主题除了书卡的 ⋯ 菜单，
+ * 本页不自带头部——面包屑与右侧动作都落在 App 的统一顶栏上（见 AppTopBar）：一级注入导入
+ * 与新建主题，二级注入排序（添加时间 / 标题），主题卡的 ⋯ 菜单管重命名/删除；
+ * 书卡的动作见 BookCard。换主题除了书卡的 ⋯ 菜单，
  * 还有一条拖拽路径：按住书卡拖起，整页立刻切回一级分类页，文件夹本身就是投放目标，
  * 松手落在某个文件夹上即移入并停留在一级页；落在空处或按 Esc 算取消，弹回原来那个主题。
  * 数据全部走既有通道（bookStore + bookService），wiki 那侧只读全库索引的 bookIdToSource。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
-import { ArrowUpDown, BookPlus, ChevronLeft, Folder, FolderPlus, Inbox, MoreHorizontal } from 'lucide-react';
+import { ArrowUpDown, BookPlus, Folder, FolderPlus, Inbox, MoreHorizontal } from 'lucide-react';
 import { BookCard } from '@/components/BookCard';
 import { ConfirmDeleteDialog } from '@/components/ConfirmDeleteDialog';
 import { InputDialog } from '@/components/InputDialog';
@@ -21,6 +23,7 @@ import { useBookStore } from '@/stores/bookStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { useAgentShellStore } from '@/stores/agentShellStore';
+import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { createTopic, deleteTopic, getAllTopics, moveBookToTopic, renameTopic } from '@/services/bookService';
 import { getPlaceholderColor } from '@/lib/cover';
 import { cn } from '@/lib/utils';
@@ -152,7 +155,6 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
   // ── 视图数据 ────────────────────────────────────────────────────────────
   const inboxCount = useMemo(() => books.filter(b => b.topicId == null).length, [books]);
 
-  const currentTopic = topicId ? topics.find(t => t.id === topicId) ?? null : null;
   const inTopic = topicId !== undefined;
 
   const shelfBooks = useMemo(() => {
@@ -182,53 +184,39 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
   });
   const draggingBook = dragging ? books.find(b => b.id === dragging.key) ?? null : null;
 
+  // 顶栏右侧动作：一级给导入/新建主题，二级给排序。挂点在 App 的统一顶栏上，
+  // portal 过去——本页卸载时 React 自己收走，不留残影。
+  const topBarSlot = useAppTopBarStore(s => s.actionsSlot);
+
   return (
     <div className="flex flex-col h-full bg-background">
-      {/* pt-8 让开 macOS overlay 标题栏的红绿灯 */}
-      <div data-tauri-drag-region className="px-6 pt-8 pb-3 shrink-0 flex items-center gap-3">
-        {inTopic ? (
-          <>
-            <button
-              onClick={onBackToTopics}
-              className="flex items-center gap-1 h-8 px-2 -ml-2 rounded-md text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-            >
-              <ChevronLeft className="h-4 w-4" />
-              书库
-            </button>
-            <span className="text-muted-foreground/50">/</span>
-            <h1 className="text-base font-bold min-w-0 truncate">
-              {topicId === null ? '未整理' : currentTopic?.name ?? '主题'}
-            </h1>
-            <span className="text-xs text-muted-foreground/60 tabular-nums">{shelfBooks.length} 项</span>
-
-            <Popover open={sortOpen} onOpenChange={setSortOpen}>
-              <PopoverTrigger className="ml-auto flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[13px] font-semibold text-muted-foreground hover:text-foreground transition-colors">
-                <ArrowUpDown className="h-3.5 w-3.5" />
-                {SORT_OPTIONS.find(o => o.value === sortBy)?.label}
-              </PopoverTrigger>
-              <PopoverContent align="end" className="w-36 p-1.5">
-                {SORT_OPTIONS.map(opt => (
-                  <button
-                    key={opt.value}
-                    onClick={() => { setSortBy(opt.value); setSortOpen(false); }}
-                    className={cn(
-                      'w-full text-left px-2 py-1.5 rounded-md text-[13px] transition-colors',
-                      sortBy === opt.value
-                        ? 'bg-primary/10 text-primary font-semibold'
-                        : 'text-foreground hover:bg-muted',
-                    )}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </PopoverContent>
-            </Popover>
-          </>
+      {topBarSlot && createPortal(
+        inTopic ? (
+          <Popover open={sortOpen} onOpenChange={setSortOpen}>
+            <PopoverTrigger className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[13px] font-semibold text-muted-foreground hover:text-foreground transition-colors">
+              <ArrowUpDown className="h-3.5 w-3.5" />
+              {SORT_OPTIONS.find(o => o.value === sortBy)?.label}
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-36 p-1.5">
+              {SORT_OPTIONS.map(opt => (
+                <button
+                  key={opt.value}
+                  onClick={() => { setSortBy(opt.value); setSortOpen(false); }}
+                  className={cn(
+                    'w-full text-left px-2 py-1.5 rounded-md text-[13px] transition-colors',
+                    sortBy === opt.value
+                      ? 'bg-primary/10 text-primary font-semibold'
+                      : 'text-foreground hover:bg-muted',
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </PopoverContent>
+          </Popover>
         ) : (
           <>
-            <h1 className="text-base font-bold">书库</h1>
-            {dragging && <span className="text-xs font-semibold text-primary">松手放进文件夹</span>}
-            <div className="flex-1" />
+            {dragging && <span className="mr-1 text-xs font-semibold text-primary">松手放进文件夹</span>}
             <button
               onClick={onImport}
               className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-primary text-primary-foreground text-[13px] font-semibold hover:bg-primary/90 transition-colors"
@@ -244,10 +232,11 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
               新建主题
             </button>
           </>
-        )}
-      </div>
+        ),
+        topBarSlot,
+      )}
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-6 pb-10">
+      <div className="flex-1 min-h-0 overflow-y-auto px-6 pt-4 pb-10">
         {!inTopic ? (
           <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' }}>
             {topics.map(topic => (
