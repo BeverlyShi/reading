@@ -18,7 +18,7 @@ export const STATUS_DOT: Record<QuestionStatus, string> = {
 
 /** 审查三态色点（批 4b）：从未审查=中性灰，有未审查改动=待处理暖金，已审查=成功绿 */
 export const REVIEW_DOT: Record<PageReviewState, string> = {
-  never: 'bg-neutral-300',
+  never: 'bg-muted-foreground/40',
   dirty: 'bg-warning',
   clean: 'bg-success',
 };

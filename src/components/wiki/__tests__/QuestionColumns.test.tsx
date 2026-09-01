@@ -90,7 +90,7 @@ describe('QuestionColumns', () => {
     render(<QuestionColumns questions={pages} reviewStates={reviewStates} onOpen={vi.fn()} onDelete={vi.fn()} onMoveStatus={vi.fn()} />);
 
     const card = (title: string) => screen.getByText(title).parentElement!;
-    expect(within(card('久期是什么')).getByTitle('从未审查').className).toContain('bg-neutral-300');
+    expect(within(card('久期是什么')).getByTitle('从未审查').className).toContain('bg-muted-foreground/40');
     expect(within(card('估值只看盈利吗')).getByTitle('有未审查改动').className).toContain('bg-warning');
     expect(within(card('通胀怎么传导')).getByTitle('已审查').className).toContain('bg-success');
     // 利率那张没有状态：三枚提示各只有一处
