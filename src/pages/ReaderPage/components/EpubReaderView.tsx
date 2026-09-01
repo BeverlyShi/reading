@@ -22,7 +22,7 @@ export function EpubReaderView({ vm }: ReaderViewProps) {
       {/* ── Title bar ──────────────────────────────────────────────────── */}
       <EpubTopBar vm={vm} />
 
-      {/* TOC 悬浮面板：贴顶 popover，锚定左上角 ≡ 触发按钮下方 */}
+      {/* TOC 悬浮面板：贴顶 popover，位置固定在左上角（≡ 按钮已挪到顶栏右侧，面板位置照旧） */}
       {vm.tocOpen && (
         <TocPanel
           toc={book.toc ?? []}

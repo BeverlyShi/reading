@@ -188,6 +188,7 @@ function App() {
             {view.page === 'tab' && view.tab === 'library' && (
               <LibraryPage
                 topicId={view.topicId}
+                sidebarCollapsed={sidebarCollapsed}
                 onOpenTopic={openLibraryTopic}
                 onBackToTopics={() => nav.replace({ page: 'tab', tab: 'library' })}
                 onOpenBook={openBookFromSidebar}

@@ -2,7 +2,7 @@ import { Settings2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
-import { Breadcrumb } from '@/components/Breadcrumb';
+import { Breadcrumb, breadcrumbHeaderPl } from '@/components/Breadcrumb';
 import { SettingsContent } from '@/components/SettingsContent';
 import { PlainTextReader } from '@/components/PlainTextReader';
 import { PdfReader } from '@/components/PdfReader';
@@ -22,8 +22,8 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
       <div
         className={cn(
           'h-11 flex items-center shrink-0 pr-3 gap-2 select-none',
-          // 侧栏收起时主舞台顶到窗口左上角，最左那枚按钮要排到 macOS 红绿灯右侧
-          trafficLightInset ? 'pl-12' : 'pl-3',
+          // 侧栏收起时主舞台顶到窗口左上角，面包屑要排到 macOS 红绿灯右侧
+          breadcrumbHeaderPl(trafficLightInset),
         )}
       >
         <Breadcrumb items={shell.breadcrumb} onBack={shell.onClose} className="flex-1" />

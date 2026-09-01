@@ -11,7 +11,7 @@ import type { ReaderShell } from '@/types/reader';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { AlertTriangle } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { Breadcrumb } from '@/components/Breadcrumb';
+import { Breadcrumb, breadcrumbHeaderPl } from '@/components/Breadcrumb';
 import { useBookStore } from '@/stores/bookStore';
 import { useTranslationStore } from '@/stores/translationStore';
 import { isTauri } from '@/services/env';
@@ -264,9 +264,9 @@ export function TranscriptReaderPage({
       {/* 顶栏：面包屑（书库 / 主题名 / 书名）+ 返回，右侧无设置 */}
       <div
         className={cn(
-          'flex items-center gap-2 border-b border-border/50 pr-4 py-2.5 select-none',
-          // 侧栏收起时主舞台顶到窗口左上角，标题行要排到 macOS 红绿灯右侧
-          shell.trafficLightInset ? 'pl-12' : 'pl-4',
+          'h-11 flex items-center shrink-0 gap-2 border-b border-border/50 pr-3 select-none',
+          // 侧栏收起时主舞台顶到窗口左上角，面包屑要排到 macOS 红绿灯右侧
+          breadcrumbHeaderPl(shell.trafficLightInset),
         )}
       >
         <Breadcrumb items={shell.breadcrumb} onBack={shell.onClose} className="flex-1" />

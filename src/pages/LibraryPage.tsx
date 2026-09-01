@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { ArrowUpDown, BookPlus, Folder, FolderPlus, Inbox, MoreHorizontal } from 'lucide-react';
 import { BookCard } from '@/components/BookCard';
-import { Breadcrumb } from '@/components/Breadcrumb';
+import { Breadcrumb, breadcrumbHeaderPl } from '@/components/Breadcrumb';
 import { ConfirmDeleteDialog } from '@/components/ConfirmDeleteDialog';
 import { InputDialog } from '@/components/InputDialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -47,9 +47,11 @@ type NameEdit =
   | { kind: 'create' }
   | { kind: 'rename'; topic: Topic };
 
-export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, onOpenWikiPage, onImport }: {
+export function LibraryPage({ topicId, sidebarCollapsed, onOpenTopic, onBackToTopics, onOpenBook, onOpenWikiPage, onImport }: {
   /** undefined = 一级（主题网格）；string = 某主题；null = 未整理 */
   topicId?: string | null;
+  /** 内容库侧栏收起：头部要让开 macOS overlay 标题栏的红绿灯，与阅读器顶栏同一套规则 */
+  sidebarCollapsed: boolean;
   onOpenTopic: (topicId: string | null) => void;
   onBackToTopics: () => void;
   onOpenBook: (bookId: string) => void;
@@ -185,17 +187,24 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
 
   return (
     <div className="flex flex-col h-full bg-background">
-      {/* pt-8 让开 macOS overlay 标题栏的红绿灯 */}
-      <div data-tauri-drag-region className="px-6 pt-8 pb-3 shrink-0 flex items-center gap-3">
+      {/* pt-8 让开 macOS overlay 标题栏的红绿灯；左内边距与阅读器顶栏共用 breadcrumbHeaderPl */}
+      <div
+        data-tauri-drag-region
+        className={cn(
+          'pr-6 pt-8 pb-3 shrink-0 flex items-center gap-3',
+          breadcrumbHeaderPl(sidebarCollapsed),
+        )}
+      >
         {inTopic ? (
           <>
             <Breadcrumb
+              className="flex-1"
               onBack={onBackToTopics}
               items={[
                 { label: '书库', onClick: onBackToTopics },
                 { label: topicId === null ? '未整理' : currentTopic?.name ?? '主题' },
               ]}
-              suffix={<span className="text-xs text-muted-foreground/60 tabular-nums">{shelfBooks.length} 项</span>}
+              suffix={<span className="shrink-0 text-xs text-muted-foreground/60 tabular-nums">{shelfBooks.length} 项</span>}
             />
 
             <Popover open={sortOpen} onOpenChange={setSortOpen}>
