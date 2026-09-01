@@ -9,7 +9,7 @@ import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'r
 import type { Ref } from 'react';
 import type { ReaderShell } from '@/types/reader';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
-import { X, FileVideo, AlertTriangle, Maximize2, Minimize2, PanelLeft } from 'lucide-react';
+import { X, ArrowLeft, FileVideo, AlertTriangle, Maximize2, Minimize2, PanelLeft } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useBookStore } from '@/stores/bookStore';
 import { useTranslationStore } from '@/stores/translationStore';
@@ -290,14 +290,25 @@ export function TranscriptReaderPage({
         >
           {shell.maximized ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
         </button>
-        {/* 右上「✕ 关闭」= 收起整条阅读栏（画布全宽） */}
-        <button
-          onClick={shell.onClose}
-          title="关闭阅读栏"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        {/* 右上「✕ 关闭」= 收起整条阅读栏（画布全宽）；整屏阅读走 back 表达，说清楚是「返回」 */}
+        {shell.closeLabel === 'back' ? (
+          <button
+            onClick={shell.onClose}
+            title="返回"
+            className="flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            返回
+          </button>
+        ) : (
+          <button
+            onClick={shell.onClose}
+            title="关闭阅读栏"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
       </div>
 
       {/* 播放器 */}

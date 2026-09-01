@@ -54,4 +54,9 @@ export interface ReaderShell {
   onHeaderMouseDown: (e: React.MouseEvent) => void;
   /** 关闭阅读栏 → 画布全宽（顶栏 ✕ 与 Esc 共用） */
   onClose: () => void;
+  /**
+   * 关闭键的表达：'close'（默认）= ✕「关闭阅读栏」；'back' = ← 「返回」。
+   * 整屏阅读没有「收起阅读栏」的语义，onClose 就是弹栈回来时那一屏，顶栏也得这么说。
+   */
+  closeLabel?: 'close' | 'back';
 }

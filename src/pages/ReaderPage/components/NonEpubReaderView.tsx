@@ -1,4 +1,4 @@
-import { Maximize2, Minimize2, PanelLeft, Settings2, X } from 'lucide-react';
+import { ArrowLeft, Maximize2, Minimize2, PanelLeft, Settings2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
@@ -73,10 +73,17 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
           >
             {shell.maximized ? <Minimize2 className="h-[15px] w-[15px]" /> : <Maximize2 className="h-[15px] w-[15px]" />}
           </Button>
-          {/* 「✕ 关闭」= 收起整条阅读栏（画布全宽） */}
-          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={shell.onClose} title="关闭阅读栏">
-            <X className="h-4 w-4" />
-          </Button>
+          {/* 「✕ 关闭」= 收起整条阅读栏（画布全宽）；整屏阅读走 back 表达，说清楚是「返回」 */}
+          {shell.closeLabel === 'back' ? (
+            <Button variant="ghost" size="sm" className="h-7 gap-1 px-2" onClick={shell.onClose} title="返回">
+              <ArrowLeft className="h-4 w-4" />
+              返回
+            </Button>
+          ) : (
+            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={shell.onClose} title="关闭阅读栏">
+              <X className="h-4 w-4" />
+            </Button>
+          )}
         </div>
       </div>
 
