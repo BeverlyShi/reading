@@ -374,6 +374,19 @@ pub fn wiki_commit(root: String, rel: Option<String>) -> Result<(), String> {
     Ok(())
 }
 
+/// 建一个根下的子目录（幂等，已存在就什么都不做）。
+/// 新建页面前用来兜住「目录还不在」——wiki_create_file 要求父目录已存在，而输出文档
+/// 落在骨架之外的 `输出/`，不由播种负责。目录名只收单段普通名字，`..`/多段一律拒。
+#[tauri::command]
+pub fn wiki_ensure_dir(root: String, dir: String) -> Result<(), String> {
+    check_rel_shape(&dir)?;
+    if dir.contains('/') || dir.contains('\\') {
+        return Err("只支持根下的一级目录".into());
+    }
+    let root_c = canonical_root(&root)?;
+    fs::create_dir_all(root_c.join(&dir)).map_err(|e| format!("创建 {dir} 失败: {e}"))
+}
+
 /// 新建页面：父目录须已存在（safe_join 保证），重名直接报错，不覆盖既有内容。
 #[tauri::command]
 pub fn wiki_create_file(root: String, rel: String, content: String) -> Result<(), String> {
@@ -465,6 +478,23 @@ mod tests {
         assert!(safe_join(&r, "../escape.md", true).is_err());
         let ok = safe_join(&r, "concepts/a.md", true).unwrap();
         assert!(ok.starts_with(fs::canonicalize(&root).unwrap()));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ensure_dir_is_idempotent_and_single_segment() {
+        let root = std::env::temp_dir().join(format!("wiki-dir-test-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let r = root.to_string_lossy().to_string();
+
+        assert!(wiki_ensure_dir(r.clone(), "输出".into()).is_ok());
+        assert!(root.join("输出").is_dir());
+        // 再来一次仍是 ok（幂等）
+        assert!(wiki_ensure_dir(r.clone(), "输出".into()).is_ok());
+
+        assert!(wiki_ensure_dir(r.clone(), "a/b".into()).is_err());
+        assert!(wiki_ensure_dir(r.clone(), "..".into()).is_err());
+        assert!(wiki_ensure_dir(r, "".into()).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 

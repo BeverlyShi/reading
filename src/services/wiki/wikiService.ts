@@ -147,6 +147,16 @@ export async function readImage(root: string, rel: string): Promise<string> {
   return `data:${img.mime};base64,${img.data}`;
 }
 
+/**
+ * 建一个根下的一级子目录（幂等）。createFile 要求父目录已存在，而骨架之外的目录
+ * （如输出文档的 `输出/`）不由播种负责，新建前先补一次。
+ */
+export async function ensureDir(root: string, dir: string): Promise<void> {
+  if (!isTauri()) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('wiki_ensure_dir', { root, dir });
+}
+
 export async function createFile(root: string, rel: string, content: string): Promise<void> {
   if (!validateWikiRel(rel)) throw new Error('wiki 路径非法');
   const { invoke } = await import('@tauri-apps/api/core');
