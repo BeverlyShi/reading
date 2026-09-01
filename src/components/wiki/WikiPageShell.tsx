@@ -14,6 +14,7 @@ import type { WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
 import { PeekColumn } from './PeekColumn';
+import { PeekContext } from './peekContext';
 import { RelationGraph } from './RelationGraph';
 import { GAP, MAIN_W, usePeekColumns } from './usePeekColumns';
 
@@ -57,38 +58,41 @@ export function WikiPageShell({ page, header, body, aside, index, names, onOpenP
 
   return (
     <div className="h-full flex">
-      <div className="flex-1 min-w-0 flex flex-col">
-        {peek.open.length > 0 && (
-          <ColumnBar
-            open={peek.open}
-            index={index}
-            onFocus={peek.focusColumn}
-            onCloseAll={peek.closeAll}
-          />
-        )}
-        <div ref={peek.stripRef} className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden">
-          <div className="h-full flex px-6 py-5" style={{ gap: GAP }}>
-            {/* 主栏宽度恒定：开不开栏都不该让正文缩水 */}
-            <div style={{ width: MAIN_W }} className="shrink-0 h-full overflow-y-auto">
-              {header}
-              <div className="mt-5 max-w-[720px]">{body(peek.openPeek)}</div>
+      {/* 栏区子树都能拿到开栏函数：主栏正文里的常驻编辑器由 WikiPage 构造，只能靠 context 接 */}
+      <PeekContext.Provider value={peek.openPeek}>
+        <div className="flex-1 min-w-0 flex flex-col">
+          {peek.open.length > 0 && (
+            <ColumnBar
+              open={peek.open}
+              index={index}
+              onFocus={peek.focusColumn}
+              onCloseAll={peek.closeAll}
+            />
+          )}
+          <div ref={peek.stripRef} className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden">
+            <div className="h-full flex px-6 py-5" style={{ gap: GAP }}>
+              {/* 主栏宽度恒定：开不开栏都不该让正文缩水 */}
+              <div style={{ width: MAIN_W }} className="shrink-0 h-full overflow-y-auto">
+                {header}
+                <div className="mt-5 max-w-[720px]">{body(peek.openPeek)}</div>
+              </div>
+              {peek.open.map(rel => (
+                <PeekColumn
+                  key={rel}
+                  rel={rel}
+                  page={index.byRel.get(rel)}
+                  names={names}
+                  pinned={peek.pinned.has(rel)}
+                  onClose={() => peek.closePeek(rel)}
+                  onTogglePin={() => peek.togglePin(rel)}
+                  onOpenPage={() => onOpenPage(rel)}
+                  onOpenPeek={peek.openPeek}
+                />
+              ))}
             </div>
-            {peek.open.map(rel => (
-              <PeekColumn
-                key={rel}
-                rel={rel}
-                page={index.byRel.get(rel)}
-                names={names}
-                pinned={peek.pinned.has(rel)}
-                onClose={() => peek.closePeek(rel)}
-                onTogglePin={() => peek.togglePin(rel)}
-                onOpenPage={() => onOpenPage(rel)}
-                onOpenPeek={peek.openPeek}
-              />
-            ))}
           </div>
         </div>
-      </div>
+      </PeekContext.Provider>
       <aside className="w-[400px] shrink-0 h-full overflow-y-auto border-l border-border px-4 py-5 space-y-4">
         <RelationGraph
           page={page}

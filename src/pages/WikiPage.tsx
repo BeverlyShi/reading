@@ -18,7 +18,7 @@
  * 但手上还有没落盘的改动时不重读。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { ChevronLeft, Code2, Eye } from 'lucide-react';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import { buildNameIndex } from '@/services/wiki/pageView';
@@ -28,6 +28,7 @@ import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { WikiEditor } from '@/components/wiki/WikiEditor';
 import { WikiReadingView } from '@/components/wiki/WikiReadingView';
 import { usePageReview } from '@/components/wiki/usePageReview';
+import { useOpenPeekOrNavigate } from '@/components/wiki/peekContext';
 import { useWikiAutoSave, type WikiSaveState } from '@/components/wiki/useWikiAutoSave';
 import { cn } from '@/lib/utils';
 
@@ -40,6 +41,16 @@ function splitEditable(text: string): { head: string; body: string; tail: string
   const head = text.slice(0, text.length - body.length);
   const tail = /\s*$/.exec(body)?.[0] ?? '';
   return { head, body: body.slice(0, body.length - tail.length), tail };
+}
+
+/**
+ * 编辑器外面这一薄层只为拿到「开预览栏」：节点在 WikiPage 里构造，却渲染在 WikiPageShell 的
+ * 栏区子树里，context 只有站在那个位置才读得到。于是正文里的 `[[链接]]` 宽屏点开一栏（与
+ * 只读态一致），窄屏（外壳不给 provider）照旧整页跳转。
+ */
+function EditorSlot({ onOpenPage, ...rest }: ComponentProps<typeof WikiEditor>) {
+  const openLink = useOpenPeekOrNavigate(onOpenPage);
+  return <WikiEditor {...rest} onOpenPage={openLink} />;
 }
 
 /** 顶栏那行状态：只报，不请用户动手 */
@@ -173,7 +184,7 @@ export function WikiPage({ rel, onBack, onOpenPage, onOpenBook }: {
   }, []);
 
   const editor = (
-    <WikiEditor
+    <EditorSlot
       key={`${rel}:${editorKey}`}
       body={draft}
       onChange={setDraft}
