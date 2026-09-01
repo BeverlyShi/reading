@@ -18,6 +18,8 @@ function question(title: string, status: QuestionStatus, createdAt: string | nul
     bookId: null,
     outLinks: [],
     danglingLinks: [],
+    linkNames: [],
+    parseWarnings: [],
   };
 }
 

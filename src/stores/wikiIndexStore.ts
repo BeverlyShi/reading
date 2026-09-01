@@ -3,17 +3,26 @@ import { create } from 'zustand';
 import { reconcile, type WikiAttribution } from '@/services/wiki/pageAttribution';
 import {
   collectReviewStates,
+  getReviewRow,
   isReviewable,
   loadReviewRows,
+  pageReviewState,
   type PageReviewState,
 } from '@/services/wiki/reviewEngine';
-import { buildWikiIndex, createWikiIndexPorts, emptyWikiIndex, type WikiIndex } from '@/services/wiki/wikiIndex';
+import {
+  buildWikiIndex,
+  createWikiIndexPorts,
+  emptyWikiIndex,
+  updateWikiIndexPage,
+  type WikiIndex,
+} from '@/services/wiki/wikiIndex';
 import { useWikiStore } from './wikiStore';
 
 /**
  * wikiIndexStore — 全库索引的内存态（问题导向知识库 · 批 2a）
  *
  * 索引全量重建，根变化或用户从外部工具切回来时重来一次（wiki 文件常被外部 agent 直接改）。
+ * 自己在编辑器里存的那一页走单页增量（只重读这一页），全量刷新留作外部改动的兜底。
  * 只存内存，不落库；页面通过 useWikiIndex() 消费。
  *
  * 重建这一趟顺手把编辑者归属对账了（批 2d）：正文本来就要全读一遍，对账只是多比一次指纹。
@@ -31,6 +40,8 @@ interface WikiIndexStore {
   refresh: () => Promise<void>;
   /** 攒一会儿再重建：自动保存那种连发的触发点走这条，免得每敲几个字就全量扫一遍盘 */
   refreshSoon: () => void;
+  /** 攒一会儿再只重读这一页：自己编辑保存走这条，其余页复用上一轮的解析产物 */
+  updatePageSoon: (rel: string) => void;
   /** 单页局部更新：保留/撤销/我看过了 之后徽标要马上跟着变，不必等下一次全量重建 */
   setReviewState: (rel: string, state: PageReviewState) => void;
 }
@@ -38,11 +49,82 @@ interface WikiIndexStore {
 /** 并发/迟到的重建结果按序号丢弃，避免旧结果盖掉新索引 */
 let buildSeq = 0;
 
-/** refreshSoon 的合并窗口：停笔落盘后再等这么久，期间又存了就从头计时 */
+/** refreshSoon / updatePageSoon 共用的合并窗口：停笔落盘后再等这么久，期间又存了就从头计时 */
 const REFRESH_SOON_DELAY = 1500;
 let soonTimer: ReturnType<typeof setTimeout> | null = null;
+/** 窗口里攒下的活：'all' = 全量重建，Set = 这几页各走增量。全量一旦攒上就盖过单页 */
+let pending: 'all' | Set<string> | null = null;
+/** 攒这批活时的根。根变了旧账作废——增量吃的是上一个根的索引 */
+let pendingRoot: string | null = null;
+/** 成功全量建过一次，才有底可供增量改 */
+let built = false;
 
-export const useWikiIndexStore = create<WikiIndexStore>((set, get) => ({
+/**
+ * 仅测试用：模块级的窗口状态跨用例会残留，测试拿它回到干净起点。
+ */
+export function __resetWikiIndexScheduling() {
+  if (soonTimer) clearTimeout(soonTimer);
+  soonTimer = null;
+  pending = null;
+  pendingRoot = null;
+  built = false;
+}
+
+/** 攒活时记下根，根一换就把旧账丢掉重来 */
+function notePendingRoot(root: string | null) {
+  if (pendingRoot !== root) pending = null;
+  pendingRoot = root;
+}
+
+function armSoonTimer() {
+  if (soonTimer) clearTimeout(soonTimer);
+  soonTimer = setTimeout(() => {
+    soonTimer = null;
+    // 正在重建的那一趟读的是改动落盘前的盘面，等它跑完再排一轮，别跟它抢
+    if (useWikiIndexStore.getState().loading) { armSoonTimer(); return; }
+    const job = pending;
+    pending = null;
+    if (!job) return;
+    const root = useWikiStore.getState().root;
+    // 没有底、或根已经不是攒活时那个 → 增量无从谈起，全量重来
+    if (job === 'all' || !built || root !== pendingRoot || !root) { void useWikiIndexStore.getState().refresh(); return; }
+    for (const rel of job) void updateOnePage(root, rel);
+  }, REFRESH_SOON_DELAY);
+}
+
+/**
+ * 单页增量：只重读这一页，装配段照旧跑全套，得到的索引与全量重建等价。
+ * 归属与审查三态只对这一页跟一下，其余页维持上一轮结果。
+ */
+async function updateOnePage(root: string, rel: string) {
+  const seq = buildSeq;
+  let text: string;
+  try {
+    text = await createWikiIndexPorts(root).readFile(rel);
+  } catch {
+    // 读不到多半是被改名/删掉了，这种结构性变化只有全量认得
+    void useWikiIndexStore.getState().refresh();
+    return;
+  }
+  const store = useWikiIndexStore.getState();
+  if (store.loading) return; // 有全量在跑，它读的盘面更新，让它盖
+
+  const next = updateWikiIndexPage(store.index, rel, text, Date.now());
+  useWikiIndexStore.setState({ index: next, warnings: next.warnings });
+
+  void reconcile(root, [{ rel, content: text }])
+    .then(attribution => { if (seq === buildSeq) useWikiIndexStore.setState({ attribution }); })
+    .catch(() => { /* 归属只是锦上添花，对账失败就维持现状 */ });
+
+  const type = next.byRel.get(rel)?.type;
+  if (type && isReviewable(type)) {
+    void getReviewRow(root, rel)
+      .then(row => useWikiIndexStore.getState().setReviewState(rel, pageReviewState(row, text)))
+      .catch(() => { /* 读不到审查行就维持原徽标 */ });
+  }
+}
+
+export const useWikiIndexStore = create<WikiIndexStore>(set => ({
   index: emptyWikiIndex(),
   loading: false,
   warnings: [],
@@ -50,13 +132,18 @@ export const useWikiIndexStore = create<WikiIndexStore>((set, get) => ({
   reviewStates: new Map(),
 
   refreshSoon: () => {
-    if (soonTimer) clearTimeout(soonTimer);
-    soonTimer = setTimeout(() => {
-      soonTimer = null;
-      // 正在重建的那一趟读的是改动落盘前的盘面，等它跑完再排一轮，别跟它抢
-      if (get().loading) { get().refreshSoon(); return; }
-      void get().refresh();
-    }, REFRESH_SOON_DELAY);
+    notePendingRoot(useWikiStore.getState().root);
+    pending = 'all';
+    armSoonTimer();
+  },
+
+  updatePageSoon: (rel) => {
+    notePendingRoot(useWikiStore.getState().root);
+    if (pending !== 'all') {
+      if (pending) pending.add(rel);
+      else pending = new Set([rel]);
+    }
+    armSoonTimer();
   },
 
   setReviewState: (rel, state) => set(s => {
@@ -93,6 +180,7 @@ export const useWikiIndexStore = create<WikiIndexStore>((set, get) => ({
     if (seq !== buildSeq) return; // 已有更新的一次重建在跑
     if (!index) { set({ loading: false }); return; }
     set({ index, warnings: index.warnings, loading: false });
+    built = true; // 有底了，之后的单页保存可以走增量
 
     // 归属对账落库，不挡索引上屏；迟到的结果同样按序号丢弃
     const pages = [...texts].map(([rel, content]) => ({ rel, content }));
@@ -113,8 +201,8 @@ export const useWikiIndexStore = create<WikiIndexStore>((set, get) => ({
 
 /**
  * 索引消费口：根变化时重建，窗口重新聚焦时也重建一次（2 秒内不重复刷，
- * 与 WikiTabShared 的 useWikiTree 同一套节流口径）。
- * 页面自己写盘的改动不必等失焦：落盘后调 refreshSoon()，攒一下再重建。
+ * 与 WikiTabShared 的 useWikiTree 同一套节流口径）——外部工具直接改盘全靠这一趟兜底。
+ * 页面自己写盘的改动不必等失焦：落盘后调 updatePageSoon(rel)，攒一下只重读这一页。
  */
 export function useWikiIndex() {
   const index = useWikiIndexStore(s => s.index);
@@ -124,6 +212,7 @@ export function useWikiIndex() {
   const reviewStates = useWikiIndexStore(s => s.reviewStates);
   const refresh = useWikiIndexStore(s => s.refresh);
   const refreshSoon = useWikiIndexStore(s => s.refreshSoon);
+  const updatePageSoon = useWikiIndexStore(s => s.updatePageSoon);
   const root = useWikiStore(s => s.root);
   const lastRefreshAt = useRef(0);
 
@@ -143,5 +232,5 @@ export function useWikiIndex() {
     return () => window.removeEventListener('focus', onFocus);
   }, [refresh]);
 
-  return { index, loading, warnings, attribution, reviewStates, refresh, refreshSoon };
+  return { index, loading, warnings, attribution, reviewStates, refresh, refreshSoon, updatePageSoon };
 }
