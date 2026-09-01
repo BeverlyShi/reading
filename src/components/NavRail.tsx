@@ -1,22 +1,23 @@
 /**
- * NavRail — 三 tab 应用壳的左侧导航栏（问题导向知识库 · 批 1a）
+ * NavRail — 四 tab 应用壳的左侧导航栏（问题导向知识库 · 批 1a，输出 tab 见输出批 1）
  *
- * 左栏退回纯导航：问题 / 书库 / 资料三项，内容全部在正文区展开——没有计数、没有分类、
+ * 左栏退回纯导航：问题 / 书库 / 资料 / 输出四项，内容全部在正文区展开——没有计数、没有分类、
  * 没有搜索框，也不再可拖调宽。展开 200px（图标+名字）/ 收起 56px（只图标，hover 出名字），
  * 收起态由外壳（App）持有并落 localStorage。
  * 顶部品牌区、底部设置入口从退役的 LibrarySidebar 原样搬过来。
  */
 
-import { FolderOpen, Library, MessageCircleQuestion, PanelLeftClose, PanelLeftOpen, Settings } from 'lucide-react';
+import { FolderOpen, Library, MessageCircleQuestion, PanelLeftClose, PanelLeftOpen, PenLine, Settings } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
-export type TabKey = 'questions' | 'library' | 'materials';
+export type TabKey = 'questions' | 'library' | 'materials' | 'output';
 
 const TABS: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { key: 'questions', label: '问题', icon: MessageCircleQuestion },
   { key: 'library', label: '书库', icon: Library },
   { key: 'materials', label: '资料', icon: FolderOpen },
+  { key: 'output', label: '输出', icon: PenLine },
 ];
 
 export function NavRail({ collapsed, onToggleCollapse, active, onSelect, onOpenSettings }: {
