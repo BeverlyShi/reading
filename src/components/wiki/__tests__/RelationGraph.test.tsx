@@ -120,6 +120,16 @@ describe('RelationGraph', () => {
     expect(screen.queryByText('related')).toBeNull();
   });
 
+  it('hover 正文链接的邻居：只淡化与出标题卡，线上不浮关系文字', async () => {
+    await renderGraph();
+    fireEvent.click(screen.getByText('素材'));
+    const hovered = shell('概念A');
+    fireEvent.mouseEnter(hovered);
+    expect(shell('某本书').className).toContain('opacity-25');
+    expect(tooltips()).toEqual(['概念A']);
+    expect(screen.queryByText('正文链接')).toBeNull();
+  });
+
   it('hover 节点：浮出完整标题的 tooltip，移开即收', async () => {
     await renderGraph();
     expect(tooltips()).toEqual([]);
