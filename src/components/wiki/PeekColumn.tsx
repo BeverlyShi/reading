@@ -13,6 +13,7 @@ import { readFile } from '@/services/wiki/wikiService';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { useWikiStore } from '@/stores/wikiStore';
 import { cn } from '@/lib/utils';
+import { ColumnFrame } from './ColumnFrame';
 import { WikiMarkdown } from './WikiMarkdown';
 import { PEEK_W } from './usePeekColumns';
 import { TYPE_META } from './wikiVisuals';
@@ -49,54 +50,51 @@ export function PeekColumn({ rel, page, names, pinned, onClose, onTogglePin, onO
   const updated = page ? formatMonthDayFromMs(page.mtimeMs) : null;
 
   return (
-    <section
-      data-peek={rel}
-      style={{ width: PEEK_W }}
-      className={cn(
-        'shrink-0 h-full flex flex-col rounded-xl border bg-card overflow-hidden',
-        pinned ? 'border-primary shadow-sm' : 'border-border',
-      )}
+    <ColumnFrame
+      width={PEEK_W}
+      dataPeek={rel}
+      dot={type?.dot}
+      title={page?.title ?? rel}
+      titleHint={rel}
+      accent={pinned}
+      bodyClassName="px-4 pt-3.5 pb-5"
+      actions={
+        <>
+          <HeadButton label="在本页打开" onClick={onOpenPage}>
+            <ExternalLink className="h-3.5 w-3.5" />
+          </HeadButton>
+          <HeadButton label={pinned ? '取消固定' : '固定'} active={pinned} onClick={onTogglePin}>
+            <Pin className="h-3.5 w-3.5" />
+          </HeadButton>
+          <HeadButton label="关闭" onClick={onClose}>
+            <X className="h-3.5 w-3.5" />
+          </HeadButton>
+        </>
+      }
     >
-      <div className="h-[38px] shrink-0 flex items-center gap-2 px-3 border-b border-border">
-        {type && <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', type.dot)} />}
-        <span className="flex-1 min-w-0 truncate text-[13px] font-semibold" title={rel}>
-          {page?.title ?? rel}
-        </span>
-        <HeadButton label="在本页打开" onClick={onOpenPage}>
-          <ExternalLink className="h-3.5 w-3.5" />
-        </HeadButton>
-        <HeadButton label={pinned ? '取消固定' : '固定'} active={pinned} onClick={onTogglePin}>
-          <Pin className="h-3.5 w-3.5" />
-        </HeadButton>
-        <HeadButton label="关闭" onClick={onClose}>
-          <X className="h-3.5 w-3.5" />
-        </HeadButton>
-      </div>
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 pt-3.5 pb-5">
-        {!page ? (
-          <div className="text-[12px] text-muted-foreground">库中没有这个页面</div>
-        ) : (
-          <>
-            <div className="text-[12px] text-muted-foreground">
-              {type?.label} · 只读{updated ? ` · ${updated}更新` : ''}
-            </div>
-            <div className="mt-3">
-              {load.state === 'loading' && <div className="text-[12px] text-muted-foreground">加载中…</div>}
-              {load.state === 'error' && <div className="text-[12px] text-danger">读取失败</div>}
-              {load.state === 'ready' && (
-                <WikiMarkdown
-                  body={load.body}
-                  names={names}
-                  fromType={page.type}
-                  rel={rel}
-                  onOpenPage={onOpenPeek}
-                />
-              )}
-            </div>
-          </>
-        )}
-      </div>
-    </section>
+      {!page ? (
+        <div className="text-[12px] text-muted-foreground">库中没有这个页面</div>
+      ) : (
+        <>
+          <div className="text-[12px] text-muted-foreground">
+            {type?.label} · 只读{updated ? ` · ${updated}更新` : ''}
+          </div>
+          <div className="mt-3">
+            {load.state === 'loading' && <div className="text-[12px] text-muted-foreground">加载中…</div>}
+            {load.state === 'error' && <div className="text-[12px] text-danger">读取失败</div>}
+            {load.state === 'ready' && (
+              <WikiMarkdown
+                body={load.body}
+                names={names}
+                fromType={page.type}
+                rel={rel}
+                onOpenPage={onOpenPeek}
+              />
+            )}
+          </div>
+        </>
+      )}
+    </ColumnFrame>
   );
 }
 

@@ -225,6 +225,8 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
       names={names}
       onOpenPage={onOpenPage}
       onOpenBook={onOpenBook}
+      title={page.title}
+      meta={<PageMeta page={page} names={names} onOpenPage={onOpenPage} />}
       header={<PageHeader page={page} names={names} onOpenPage={onOpenPage} />}
       body={openLink => (
         <>
@@ -271,10 +273,26 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
 }
 
 /**
- * 页头：标题 + 时间 + 合并来源。时间优先报文件修改时间（页面被外部 agent 反复重写，
- * 「什么时候更新的」比「什么时候建的」有用），列树给不出 mtime 才退回 frontmatter 的创建日。
+ * 页头：标题 + 元信息。窄屏用它整块出页头；宽屏的标题归主栏栏头，正文里只留 PageMeta。
  */
 function PageHeader({ page, names, onOpenPage }: {
+  page: WikiPage;
+  names: WikiNameIndex;
+  onOpenPage: (rel: string) => void;
+}) {
+  return (
+    <div>
+      <h1 className="text-xl font-bold leading-snug break-words">{page.title}</h1>
+      <PageMeta page={page} names={names} onOpenPage={onOpenPage} />
+    </div>
+  );
+}
+
+/**
+ * 页头的元信息部分：时间 + 合并来源。时间优先报文件修改时间（页面被外部 agent 反复重写，
+ * 「什么时候更新的」比「什么时候建的」有用），列树给不出 mtime 才退回 frontmatter 的创建日。
+ */
+function PageMeta({ page, names, onOpenPage }: {
   page: WikiPage;
   names: WikiNameIndex;
   onOpenPage: (rel: string) => void;
@@ -284,8 +302,7 @@ function PageHeader({ page, names, onOpenPage }: {
   const merged = mergedFromEntries(page, names);
 
   return (
-    <div>
-      <h1 className="text-xl font-bold leading-snug break-words">{page.title}</h1>
+    <>
       {updated
         ? <div className="mt-1.5 text-[12px] text-muted-foreground tabular-nums">{updated}更新</div>
         : created && <div className="mt-1.5 text-[12px] text-muted-foreground tabular-nums">{created}创建</div>}
@@ -307,7 +324,7 @@ function PageHeader({ page, names, onOpenPage }: {
           ))}
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -361,6 +378,21 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
   onOpenBook: (bookId: string) => void;
 }) {
   const type = TYPE_META[page.type];
+  // 页头的标题上下两截：宽屏标题归栏头，只出这两截；窄屏中间夹一个完整 PageHeader
+  const typeLine = (
+    <div className="flex items-center gap-2 mb-2">
+      <span className={`w-1.5 h-1.5 rounded-full ${type.dot}`} />
+      <span className="text-[12px] text-muted-foreground">{type.label}</span>
+    </div>
+  );
+  const headerFoot = (
+    <>
+      {page.type === 'source' && page.bookId && (
+        <BookBacklink bookId={page.bookId} onOpenBook={onOpenBook} />
+      )}
+      {reviewLine && <div className="mt-2">{reviewLine}</div>}
+    </>
+  );
 
   return (
     <WikiPageShell
@@ -369,17 +401,19 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
       names={names}
       onOpenPage={onOpenPage}
       onOpenBook={onOpenBook}
+      title={page.title}
+      meta={
+        <>
+          {typeLine}
+          <PageMeta page={page} names={names} onOpenPage={onOpenPage} />
+          {headerFoot}
+        </>
+      }
       header={
         <>
-          <div className="flex items-center gap-2 mb-2">
-            <span className={`w-1.5 h-1.5 rounded-full ${type.dot}`} />
-            <span className="text-[12px] text-muted-foreground">{type.label}</span>
-          </div>
+          {typeLine}
           <PageHeader page={page} names={names} onOpenPage={onOpenPage} />
-          {page.type === 'source' && page.bookId && (
-            <BookBacklink bookId={page.bookId} onOpenBook={onOpenBook} />
-          )}
-          {reviewLine && <div className="mt-2">{reviewLine}</div>}
+          {headerFoot}
         </>
       }
       body={openLink => (

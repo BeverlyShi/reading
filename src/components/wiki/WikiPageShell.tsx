@@ -13,14 +13,20 @@ import { X } from 'lucide-react';
 import type { WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
+import { ColumnFrame } from './ColumnFrame';
 import { PeekColumn } from './PeekColumn';
 import { PeekContext } from './peekContext';
 import { RelationGraph } from './RelationGraph';
 import { GAP, MAIN_W, usePeekColumns } from './usePeekColumns';
+import { TYPE_META } from './wikiVisuals';
 
-export function WikiPageShell({ page, header, body, aside, index, names, onOpenPage, onOpenBook }: {
+export function WikiPageShell({ page, title, meta, header, body, aside, index, names, onOpenPage, onOpenBook }: {
   page: WikiPage;
-  /** 页头（标题、时间、类型标识这些）；多栏时留在主栏里 */
+  /** 页面标题：宽屏进主栏的栏头（栏头出了标题，正文里就不再来一个 h1） */
+  title: string;
+  /** 页头里除大标题之外的部分（时间、合并自、类型行这些）；宽屏排在栏头下方 */
+  meta?: ReactNode;
+  /** 窄屏的完整页头（含 h1）；窄屏不走栏头，页头照旧整块渲染 */
   header: ReactNode;
   /**
    * 正文那一列（审查条、冲突条、正文本身）。给的是渲染函数不是节点：正文里的 wiki 链接
@@ -71,11 +77,18 @@ export function WikiPageShell({ page, header, body, aside, index, names, onOpenP
           )}
           <div ref={peek.stripRef} className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden">
             <div className="h-full flex px-6 py-5" style={{ gap: GAP }}>
-              {/* 主栏宽度恒定：开不开栏都不该让正文缩水 */}
-              <div style={{ width: MAIN_W }} className="shrink-0 h-full overflow-y-auto">
-                {header}
+              {/* 主栏宽度恒定：开不开栏都不该让正文缩水。外壳与预览栏同构，一排卡片长一个样 */}
+              <ColumnFrame
+                width={MAIN_W}
+                dot={TYPE_META[page.type].dot}
+                title={title}
+                titleHint={page.rel}
+                bodyClassName="px-6 pt-4 pb-6"
+                actions={<span className="shrink-0 text-[11px] text-muted-foreground">可编辑</span>}
+              >
+                {meta}
                 <div className="mt-5 max-w-[720px]">{body(peek.openPeek)}</div>
-              </div>
+              </ColumnFrame>
               {peek.open.map(rel => (
                 <PeekColumn
                   key={rel}
