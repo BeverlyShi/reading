@@ -133,17 +133,17 @@ function App() {
     if (view.page === 'reader') nav.replace(next); else nav.push(next);
   }, [nav, view]);
 
-  // tab 页点 wiki 文件 → wiki 页；wiki 页之间换文件同属横跳（replace，不入栈）。
+  // tab 页点 wiki 文件 → wiki 页；wiki 页之间换文件（关系图跳转）也压栈，
+  // 这样返回回到跳转前那一页，而不是一路弹回问题主页。点向当前页的节点则原地不动。
   // 正编辑着没保存就换文件：确认一次再丢（页面自己的返回按钮同款确认，见 WikiPage）。
   // 确认框走 confirmDialog（WKWebView 的 window.confirm 永远返回假，会把用户卡在页面里）。
   const openWikiPage = useCallback(async (rel: string) => {
     if (view.page === 'wiki') {
+      if (view.rel === rel) return;
       if (useWikiStore.getState().dirty && !await confirmDialog('有未保存的修改，确定离开吗？')) return;
-      nav.replace({ page: 'wiki', rel });
-    } else {
-      nav.push({ page: 'wiki', rel });
     }
-  }, [nav, view.page]);
+    nav.push({ page: 'wiki', rel });
+  }, [nav, view]);
 
   // 输出清单点文档 → 编辑页；编辑页里改名换了文件路径也走这里（replace，不入栈）。
   // 自动保存最多让改动在盘外待 800ms，离开不必确认（存失败才拦，见 selectTab 的 dirty）。
