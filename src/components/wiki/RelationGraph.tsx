@@ -69,9 +69,11 @@ interface Neighbors {
   hidden: LocalGraphNode[];
 }
 
-export function RelationGraph({ page, index, onOpenPage, onOpenBook }: {
+export function RelationGraph({ page, index, openRels, onOpenPage, onOpenBook }: {
   page: WikiPage;
   index: WikiIndex;
+  /** 已在右侧开着预览栏的页面：这些节点与连到它们的边在图上高亮。不传＝没有多栏 */
+  openRels?: Set<string>;
   onOpenPage: (rel: string) => void;
   /** 点来源节点下的原文 chip：开整屏阅读页 */
   onOpenBook: (bookId: string) => void;
@@ -113,6 +115,7 @@ export function RelationGraph({ page, index, onOpenPage, onOpenBook }: {
             neighbors={shown}
             center={page}
             books={books}
+            openRels={openRels}
             onOpenPage={onOpenPage}
             onOpenBook={onOpenBook}
           />
@@ -123,6 +126,7 @@ export function RelationGraph({ page, index, onOpenPage, onOpenBook }: {
           neighbors={shown}
           center={page}
           books={books}
+          openRels={openRels}
           view={view}
           onChangeView={setView}
           switchable={switchable}
@@ -240,11 +244,12 @@ const VARIANT: Record<Variant, {
   },
 };
 
-function GraphCanvas({ variant, neighbors, center, books, onOpenPage, onOpenBook }: {
+function GraphCanvas({ variant, neighbors, center, books, openRels, onOpenPage, onOpenBook }: {
   variant: Variant;
   neighbors: Neighbors;
   center: WikiPage;
   books: BookTitles;
+  openRels?: Set<string>;
   onOpenPage: (rel: string) => void;
   onOpenBook: (bookId: string) => void;
 }) {
@@ -274,6 +279,7 @@ function GraphCanvas({ variant, neighbors, center, books, onOpenPage, onOpenBook
             refFor={setNodeRef(n.page.rel)}
             dimmed={focused !== null && focused !== n.page.rel}
             hovered={hovered === n.page.rel}
+            opened={openRels?.has(n.page.rel) ?? false}
             onHover={setHovered}
             books={books}
             onOpenPage={onOpenPage}
@@ -286,7 +292,7 @@ function GraphCanvas({ variant, neighbors, center, books, onOpenPage, onOpenBook
 
   return (
     <div ref={containerRef} className={cn('relative flex flex-col justify-center', style.wrap)}>
-      <EdgeLayer size={size} paths={paths} hovered={focused} />
+      <EdgeLayer size={size} paths={paths} hovered={focused} openRels={openRels} />
       {row(top, 'top')}
       <div className="relative flex justify-center">
         <div className="flex flex-col items-center gap-1">
@@ -317,12 +323,14 @@ function GraphCanvas({ variant, neighbors, center, books, onOpenPage, onOpenBook
   );
 }
 
-function GraphNode({ node, style, refFor, dimmed, hovered, onHover, books, onOpenPage, onOpenBook }: {
+function GraphNode({ node, style, refFor, dimmed, hovered, opened, onHover, books, onOpenPage, onOpenBook }: {
   node: LocalGraphNode;
   style: (typeof VARIANT)[Variant];
   refFor: (el: HTMLElement | null) => void;
   dimmed: boolean;
   hovered: boolean;
+  /** 右侧开着这一页的预览栏：节点高亮，图上一眼看出手里摊着哪几页 */
+  opened: boolean;
   onHover: (rel: string | null) => void;
   books: BookTitles;
   onOpenPage: (rel: string) => void;
@@ -342,7 +350,10 @@ function GraphNode({ node, style, refFor, dimmed, hovered, onHover, books, onOpe
         ref={refFor}
         onClick={() => onOpenPage(node.page.rel)}
         className={cn(
-          'relative flex items-center gap-1.5 border border-border bg-card text-foreground/80 hover:border-primary/40 hover:bg-muted/40 transition-colors',
+          'relative flex items-center gap-1.5 border text-foreground/80 transition-colors',
+          opened
+            ? 'border-primary bg-primary/[0.06]'
+            : 'border-border bg-card hover:border-primary/40 hover:bg-muted/40',
           style.node,
         )}
       >
@@ -459,10 +470,11 @@ function MoreRow({ nodes, open, onToggle, onOpenPage }: {
 
 // ── 放大版：全屏遮罩 + 固定尺寸浮层 ───────────────────────────────────────
 
-function ZoomLayer({ neighbors, center, books, view, onChangeView, switchable, onClose, onOpenPage, onOpenBook }: {
+function ZoomLayer({ neighbors, center, books, openRels, view, onChangeView, switchable, onClose, onOpenPage, onOpenBook }: {
   neighbors: Neighbors;
   center: WikiPage;
   books: BookTitles;
+  openRels?: Set<string>;
   view: GraphView;
   onChangeView: (v: GraphView) => void;
   switchable: boolean;
@@ -511,6 +523,7 @@ function ZoomLayer({ neighbors, center, books, view, onChangeView, switchable, o
               neighbors={neighbors}
               center={center}
               books={books}
+              openRels={openRels}
               onOpenPage={onOpenPage}
               onOpenBook={onOpenBook}
             />
@@ -571,10 +584,11 @@ interface EdgePath extends EdgeSpec {
   mid: { x: number; y: number };
 }
 
-function EdgeLayer({ size, paths, hovered }: {
+function EdgeLayer({ size, paths, hovered, openRels }: {
   size: { w: number; h: number };
   paths: EdgePath[];
   hovered: string | null;
+  openRels?: Set<string>;
 }) {
   return (
     <>
@@ -587,13 +601,19 @@ function EdgeLayer({ size, paths, hovered }: {
       >
         {paths.map(p => {
           const style = EDGE_STYLE[p.kind];
+          // 开着预览栏的那几条边改主色加粗：线型（虚实）仍按关系类型留着
+          const opened = openRels?.has(p.key) ?? false;
           return (
             <path
               key={p.key}
               d={p.d}
               fill="none"
               opacity={hovered !== null && hovered !== p.key ? 0.25 : 1}
-              style={{ stroke: style.stroke, strokeWidth: style.width, strokeDasharray: style.dash }}
+              style={{
+                stroke: opened ? 'var(--primary)' : style.stroke,
+                strokeWidth: opened ? 1.5 : style.width,
+                strokeDasharray: style.dash,
+              }}
             />
           );
         })}
