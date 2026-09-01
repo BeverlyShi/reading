@@ -29,7 +29,7 @@ import { useSaveProgress } from './hooks/useSaveProgress';
 export interface UseReaderPageParams {
   bookId: string;
   canvasScope?: CanvasScope;
-  /** 阅读器外壳能力（顶栏面包屑 / 返回）：上下文在承载页那边 */
+  /** 阅读器外壳能力（离开这一屏）：上下文在承载页那边 */
   shell: ReaderShell;
 }
 

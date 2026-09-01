@@ -1,5 +1,5 @@
 /**
- * Breadcrumb — 书库页与阅读器顶栏共用的面包屑
+ * Breadcrumb — App 统一顶栏（AppTopBar）里的面包屑
  *
  * 形状：「‹ 返回 | 书库 / 主题名 / 当前项 附注」。前面各段可点即跳，最后一项是当前所在处
  * （粗体、不可点）。字号、分隔符、段间距全部由本组件定死，使用方只给 flex 约束，不再各自
@@ -17,16 +17,6 @@ export interface BreadcrumbItem {
   label: string;
   /** 缺省 = 不可点（最后一项恒不可点） */
   onClick?: () => void;
-}
-
-/**
- * 面包屑所在头部的左内边距：书库页与三种阅读器顶栏共用同一套值、同一套红绿灯让位规则，
- * 保证「‹」在两屏的 x 起点严格一致（返回钮的负左边距把图标顶到这个位置上）。
- *
- * @param trafficLightInset 主舞台顶到了窗口左上角（内容库侧栏收起），要让开 macOS 红绿灯
- */
-export function breadcrumbHeaderPl(trafficLightInset?: boolean) {
-  return trafficLightInset ? 'pl-12' : 'pl-6';
 }
 
 export function Breadcrumb({ items, onBack, suffix, className }: {

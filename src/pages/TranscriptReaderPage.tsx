@@ -7,11 +7,8 @@
  */
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { Ref } from 'react';
-import type { ReaderShell } from '@/types/reader';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { AlertTriangle } from 'lucide-react';
-import { cn } from '@/lib/utils';
-import { Breadcrumb, breadcrumbHeaderPl } from '@/components/Breadcrumb';
 import { useBookStore } from '@/stores/bookStore';
 import { useTranslationStore } from '@/stores/translationStore';
 import { isTauri } from '@/services/env';
@@ -41,13 +38,10 @@ export interface TranscriptReaderHandle {
 
 export function TranscriptReaderPage({
   bookId,
-  shell,
   initialSeekMs,
   ref,
 }: {
   bookId: string;
-  /** 阅读器外壳能力（顶栏面包屑 / 返回）：上下文在承载页那边 */
-  shell: ReaderShell;
   /** BEV-250：挂载时跳到的时刻（毫秒，「看原文·进原书这一处」）。优先于上次播放位置；空 = 沿用上次。 */
   initialSeekMs?: number | null;
   /** BEV-218④：命令式跳播句柄（React 19 ref prop；工作台 AI 引用点句跳播用） */
@@ -261,16 +255,7 @@ export function TranscriptReaderPage({
 
   return (
     <div ref={rootRef} className="relative flex h-full flex-col bg-background">
-      {/* 顶栏：面包屑（书库 / 主题名 / 书名）+ 返回，右侧无设置 */}
-      <div
-        className={cn(
-          'h-11 flex items-center shrink-0 gap-2 border-b border-border/50 pr-3 select-none',
-          // 侧栏收起时主舞台顶到窗口左上角，面包屑要排到 macOS 红绿灯右侧
-          breadcrumbHeaderPl(shell.trafficLightInset),
-        )}
-      >
-        <Breadcrumb items={shell.breadcrumb} onBack={shell.onClose} className="flex-1" />
-      </div>
+      {/* 顶栏归 App 统一那条（见 AppTopBar），本页右侧无动作可注入 */}
 
       {/* 播放器 */}
       <div className="border-b border-border/50 bg-black/[0.02] p-3">

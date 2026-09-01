@@ -1,59 +1,48 @@
+import { createPortal } from 'react-dom';
 import { Settings2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
 import { Sheet, SheetTrigger, SheetContent } from '@/components/ui/sheet';
-import { Breadcrumb, breadcrumbHeaderPl } from '@/components/Breadcrumb';
 import { SettingsContent } from '@/components/SettingsContent';
 import { PlainTextReader } from '@/components/PlainTextReader';
 import { PdfReader } from '@/components/PdfReader';
 import { ArticleReader } from '@/components/ArticleReader';
+import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { SelectionOverlay } from './SelectionOverlay';
 import type { ReaderViewProps } from '../viewTypes';
 
-/** PDF / 文章 / 纯文本分支。 */
+/** PDF / 文章 / 纯文本分支。顶栏是 App 那条常驻的，本视图只有文章会往它右侧投一枚设置。 */
 export function NonEpubReaderView({ vm }: ReaderViewProps) {
-  const { book, shell } = vm;
-  const { trafficLightInset } = shell;
+  const { book } = vm;
+  const topBarSlot = useAppTopBarStore(s => s.actionsSlot);
 
   return (
     // 阅读栏：尺寸一律撑满父容器
     <div className="flex flex-col h-full bg-background text-foreground">
-      {/* ── Top bar：面包屑（书库 / 主题名 / 书名）+ 设置 ───────────────── */}
-      <div
-        className={cn(
-          'h-11 flex items-center shrink-0 pr-3 gap-2 select-none',
-          // 侧栏收起时主舞台顶到窗口左上角，面包屑要排到 macOS 红绿灯右侧
-          breadcrumbHeaderPl(trafficLightInset),
-        )}
-      >
-        <Breadcrumb items={shell.breadcrumb} onBack={shell.onClose} className="flex-1" />
-        <div className="flex items-center gap-1 shrink-0">
-          {/* 文章的字体 / 字号设置。整屏阅读路由退役后这是唯一入口，故阅读栏里也给。 */}
-          {book.format === 'article' && (
-            <Sheet open={vm.settingsOpen} onOpenChange={vm.setSettingsOpen}>
-              <SheetTrigger render={
-                <Button variant="ghost" size="icon" className="h-7 w-7">
-                  <Settings2 className="h-[15px] w-[15px]" />
-                </Button>
-              } />
-              <SheetContent>
-                <SettingsContent
-                  fontFamily={vm.readerSettings.fontFamily}
-                  fontSize={vm.readerSettings.fontSize}
-                  apiKeyDraft={vm.apiKeyDraft}
-                  proxyTokenDraft={vm.proxyTokenDraft}
-                  onFontFamily={f => vm.updateSettings({ fontFamily: f })}
-                  onFontSize={s => vm.updateSettings({ fontSize: s })}
-                  onApiKeyDraft={vm.setApiKeyDraft}
-                  onSaveApiKey={vm.handleSaveApiKey}
-                  onProxyTokenDraft={vm.setProxyTokenDraft}
-                  onSaveProxyToken={vm.handleSaveProxyToken}
-                />
-              </SheetContent>
-            </Sheet>
-          )}
-        </div>
-      </div>
+      {/* 文章的字体 / 字号设置。整屏阅读路由退役后这是唯一入口，故顶栏里也给。 */}
+      {topBarSlot && book.format === 'article' && createPortal(
+        <Sheet open={vm.settingsOpen} onOpenChange={vm.setSettingsOpen}>
+          <SheetTrigger render={
+            <Button variant="ghost" size="icon" className="h-7 w-7">
+              <Settings2 className="h-[15px] w-[15px]" />
+            </Button>
+          } />
+          <SheetContent>
+            <SettingsContent
+              fontFamily={vm.readerSettings.fontFamily}
+              fontSize={vm.readerSettings.fontSize}
+              apiKeyDraft={vm.apiKeyDraft}
+              proxyTokenDraft={vm.proxyTokenDraft}
+              onFontFamily={f => vm.updateSettings({ fontFamily: f })}
+              onFontSize={s => vm.updateSettings({ fontSize: s })}
+              onApiKeyDraft={vm.setApiKeyDraft}
+              onSaveApiKey={vm.handleSaveApiKey}
+              onProxyTokenDraft={vm.setProxyTokenDraft}
+              onSaveProxyToken={vm.handleSaveProxyToken}
+            />
+          </SheetContent>
+        </Sheet>,
+        topBarSlot,
+      )}
 
       {/* ── Content area ───────────────────────────────────────────────── */}
       <div ref={vm.contentAreaRef} className="relative flex flex-1 min-h-0 overflow-hidden">

@@ -12,6 +12,7 @@ import { Toaster } from '@/components/ui/sonner';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 import { ImportModal } from '@/components/ImportModal';
 import { NavRail, type TabKey } from '@/components/NavRail';
+import { AppTopBar } from '@/components/AppTopBar';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
 import { EvalPanel } from '@/components/dev/EvalPanel';
 import { GlobalAgentDock } from '@/components/ChatPanel/GlobalAgentDock';
@@ -166,6 +167,11 @@ function App() {
   // 稳定引用：书库把它发布进 Agent 环境（每渲染换一个新函数会让环境反复重发）
   const openImport = useCallback(() => setImportOpen(true), []);
 
+  // 书库二级回一级（面包屑与书库页共用同一个动作）
+  const backToLibraryRoot = useCallback(() => {
+    nav.replace({ page: 'tab', tab: 'library' });
+  }, [nav]);
+
   return (
     <>
       {/* 停靠让位层：Agent 吸附成侧栏时，正文整体被 --agent-dock-l / --agent-dock-r 挤窄（见 App.css）。
@@ -180,47 +186,67 @@ function App() {
             onSelect={tab => void selectTab(tab)}
             onOpenSettings={() => setApiSettingsOpen(true)}
           />
-          {/* 正文区：三个 tab / 阅读器 / wiki 页 */}
-          <main className="flex-1 min-w-0 h-full overflow-hidden">
-            {view.page === 'tab' && view.tab === 'questions' && (
-              <QuestionsPage onOpenPage={rel => void openWikiPage(rel)} />
-            )}
-            {view.page === 'tab' && view.tab === 'library' && (
-              <LibraryPage
+          {/* 正文区：统一顶栏（书库/阅读）+ 三个 tab / 阅读器 / wiki 页 */}
+          <main className="flex-1 min-w-0 h-full overflow-hidden flex flex-col">
+            {/* 书库/阅读共用这一条顶栏：两个分支渲染的是同一个组件、同一个位置，切页不重建，
+                面包屑位置零跳动。别的屏（问题/资料/wiki）自带头部，这里不挂。
+                trafficLightInset：导航栏展开时主舞台被它推开，红绿灯压不到顶栏，不用让 */}
+            {view.page === 'reader' ? (
+              <AppTopBar
+                scene="reader"
                 topicId={view.topicId}
-                sidebarCollapsed={sidebarCollapsed}
-                onOpenTopic={openLibraryTopic}
-                onBackToTopics={() => nav.replace({ page: 'tab', tab: 'library' })}
-                onOpenBook={openBookFromSidebar}
-                onOpenWikiPage={rel => void openWikiPage(rel)}
-                onImport={openImport}
-              />
-            )}
-            {view.page === 'tab' && view.tab === 'materials' && (
-              <MaterialsPage onOpenPage={rel => void openWikiPage(rel)} />
-            )}
-            {/* 知识库改造 · 批0a：整屏阅读。key 跟随 bookId，换书整页重挂 */}
-            {view.page === 'reader' && (
-              <FullScreenReaderPage
-                key={view.bookId}
                 bookId={view.bookId}
-                topicId={view.topicId}
-                sidebarCollapsed={sidebarCollapsed}
+                trafficLightInset={sidebarCollapsed}
                 onBack={nav.back}
                 onOpenLibraryRoot={openLibraryRootFromReader}
                 onOpenLibraryTopic={openLibraryTopicFromReader}
               />
-            )}
-            {/* wiki 区域 · 批1：一页 markdown 的阅读/编辑。key 跟随 rel，换文件整页重挂 */}
-            {view.page === 'wiki' && (
-              <WikiPage
-                key={view.rel}
-                rel={view.rel}
-                onBack={nav.back}
-                onOpenPage={rel => void openWikiPage(rel)}
-                onOpenBook={openBookFromSidebar}
+            ) : view.page === 'tab' && view.tab === 'library' ? (
+              <AppTopBar
+                scene="library"
+                topicId={view.topicId}
+                trafficLightInset={sidebarCollapsed}
+                onBack={view.topicId !== undefined ? backToLibraryRoot : undefined}
+                onOpenLibraryRoot={backToLibraryRoot}
+                onOpenLibraryTopic={openLibraryTopic}
               />
-            )}
+            ) : null}
+            <div className="flex-1 min-h-0 overflow-hidden">
+              {view.page === 'tab' && view.tab === 'questions' && (
+                <QuestionsPage onOpenPage={rel => void openWikiPage(rel)} />
+              )}
+              {view.page === 'tab' && view.tab === 'library' && (
+                <LibraryPage
+                  topicId={view.topicId}
+                  onOpenTopic={openLibraryTopic}
+                  onBackToTopics={backToLibraryRoot}
+                  onOpenBook={openBookFromSidebar}
+                  onOpenWikiPage={rel => void openWikiPage(rel)}
+                  onImport={openImport}
+                />
+              )}
+              {view.page === 'tab' && view.tab === 'materials' && (
+                <MaterialsPage onOpenPage={rel => void openWikiPage(rel)} />
+              )}
+              {/* 知识库改造 · 批0a：整屏阅读。key 跟随 bookId，换书整页重挂 */}
+              {view.page === 'reader' && (
+                <FullScreenReaderPage
+                  key={view.bookId}
+                  bookId={view.bookId}
+                  onBack={nav.back}
+                />
+              )}
+              {/* wiki 区域 · 批1：一页 markdown 的阅读/编辑。key 跟随 rel，换文件整页重挂 */}
+              {view.page === 'wiki' && (
+                <WikiPage
+                  key={view.rel}
+                  rel={view.rel}
+                  onBack={nav.back}
+                  onOpenPage={rel => void openWikiPage(rel)}
+                  onOpenBook={openBookFromSidebar}
+                />
+              )}
+            </div>
           </main>
         </div>
       </div>
