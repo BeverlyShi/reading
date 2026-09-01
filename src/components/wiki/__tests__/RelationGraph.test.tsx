@@ -49,6 +49,11 @@ async function renderGraph(files: Record<string, string> = FILES, rel = CENTER) 
 /** 节点外壳（挂淡化 class 的那层） */
 const shell = (title: string) => screen.getAllByText(title)[0].closest('[data-node]') as HTMLElement;
 
+/** 同一页在图上的所有节点外壳（紧凑卡 + 放大浮层各一份） */
+const shells = (rel: string) => [...document.querySelectorAll(`[data-node="${rel}"]`)] as HTMLElement[];
+
+const tooltips = () => screen.queryAllByTestId('graph-tooltip').map(el => el.textContent);
+
 describe('RelationGraph', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -74,7 +79,7 @@ describe('RelationGraph', () => {
     };
     await renderGraph(files);
     expect(screen.getAllByText('上级问题').length).toBe(1);
-    expect(screen.getAllByTitle('questions/上级问题.md · 父子').length).toBe(1);
+    expect(shells('questions/上级问题.md').length).toBe(1);
   });
 
   it('点节点跳转', async () => {
@@ -113,6 +118,29 @@ describe('RelationGraph', () => {
     fireEvent.mouseLeave(hovered);
     expect(shell('上级问题').className).not.toContain('opacity-25');
     expect(screen.queryByText('related')).toBeNull();
+  });
+
+  it('hover 节点：浮出完整标题的 tooltip，移开即收', async () => {
+    await renderGraph();
+    expect(tooltips()).toEqual([]);
+
+    const hovered = shell('平行问题');
+    fireEvent.mouseEnter(hovered);
+    expect(tooltips()).toEqual(['平行问题']);
+
+    fireEvent.mouseLeave(hovered);
+    expect(tooltips()).toEqual([]);
+  });
+
+  it('hover 中心节点：只出标题卡，邻居不淡化', async () => {
+    await renderGraph();
+    const center = screen.getByText('中心问题').parentElement as HTMLElement;
+    fireEvent.mouseEnter(center);
+    expect(tooltips()).toEqual(['中心问题']);
+    expect(shell('上级问题').className).not.toContain('opacity-25');
+
+    fireEvent.mouseLeave(center);
+    expect(tooltips()).toEqual([]);
   });
 
   it('来源节点下挂原文 chip：点它开书，不跳来源页', async () => {
@@ -192,8 +220,8 @@ describe('RelationGraph', () => {
   it('放大版点节点：跳转并关闭浮层', async () => {
     const { onOpenPage } = await renderGraph();
     fireEvent.click(screen.getByLabelText('放大关系图'));
-    const nodes = screen.getAllByTitle('questions/上级问题.md · 父子');
-    fireEvent.click(nodes[nodes.length - 1]);
+    const nodes = shells('questions/上级问题.md');
+    fireEvent.click(nodes[nodes.length - 1].querySelector('button')!);
     expect(onOpenPage).toHaveBeenCalledWith('questions/上级问题.md');
     expect(screen.queryByText(/以「中心问题」为中心的一跳邻域/)).toBeNull();
   });

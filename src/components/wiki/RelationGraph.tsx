@@ -8,6 +8,7 @@
  *
  * 方向不上图：数据层分入链/出链，画的时候合成一份邻居（同页两侧都有就留更强的关系）。
  * 关系类型分三层表达——平时看线的颜色与虚实，悬停节点浮出关系文字，点节点跳转。
+ * 节点自己的完整标题走自绘 tooltip（原生 title 出得慢、样式不受控、还只出路径）。
  *
  * 问题页分两个视图（问题 / 素材），其余三类页面单视图不过滤。
  *
@@ -216,6 +217,8 @@ const VARIANT: Record<Variant, {
   center: string;
   dot: string;
   chip: 'sm' | 'md';
+  /** 顶排上方留白：tooltip 往上浮，放大版外面是 overflow-auto，不留白会被裁 */
+  topPad: string;
 }> = {
   compact: {
     wrap: 'min-h-[300px] mt-2.5 gap-3',
@@ -224,6 +227,7 @@ const VARIANT: Record<Variant, {
     center: 'w-[180px] h-9 px-2.5 text-[11px] rounded-lg',
     dot: 'w-1.5 h-1.5',
     chip: 'sm',
+    topPad: '',
   },
   zoom: {
     wrap: 'min-h-full gap-8',
@@ -232,6 +236,7 @@ const VARIANT: Record<Variant, {
     center: 'w-[280px] h-12 px-4 text-[14px] rounded-[10px]',
     dot: 'w-2 h-2',
     chip: 'md',
+    topPad: 'pt-10',
   },
 };
 
@@ -245,6 +250,8 @@ function GraphCanvas({ variant, neighbors, center, books, onOpenPage, onOpenBook
 }) {
   const [hovered, setHovered] = useState<string | null>(null);
   const [openMore, setOpenMore] = useState(false);
+  // 中心节点走同一份 hover 状态（只出标题卡），但它不参与淡化与连线高亮
+  const focused = hovered === CENTER_KEY ? null : hovered;
   const { containerRef, setNodeRef, size, paths } = useEdgeLayout(neighbors.nodes);
   const style = VARIANT[variant];
   const centerType = TYPE_META[center.type];
@@ -254,14 +261,19 @@ function GraphCanvas({ variant, neighbors, center, books, onOpenPage, onOpenBook
 
   const row = (nodes: LocalGraphNode[], side: 'top' | 'bottom') => (
     nodes.length > 0 && (
-      <div className={cn('relative flex flex-wrap justify-center', side === 'top' ? 'items-end' : 'items-start', style.row)}>
+      <div className={cn(
+        'relative flex flex-wrap justify-center',
+        side === 'top' ? cn('items-end', style.topPad) : 'items-start',
+        style.row,
+      )}>
         {nodes.map(n => (
           <GraphNode
             key={n.page.rel}
             node={n}
             style={style}
             refFor={setNodeRef(n.page.rel)}
-            dimmed={hovered !== null && hovered !== n.page.rel}
+            dimmed={focused !== null && focused !== n.page.rel}
+            hovered={hovered === n.page.rel}
             onHover={setHovered}
             books={books}
             onOpenPage={onOpenPage}
@@ -274,20 +286,22 @@ function GraphCanvas({ variant, neighbors, center, books, onOpenPage, onOpenBook
 
   return (
     <div ref={containerRef} className={cn('relative flex flex-col justify-center', style.wrap)}>
-      <EdgeLayer size={size} paths={paths} hovered={hovered} />
+      <EdgeLayer size={size} paths={paths} hovered={focused} />
       {row(top, 'top')}
       <div className="relative flex justify-center">
         <div className="flex flex-col items-center gap-1">
           <div
             ref={setNodeRef(CENTER_KEY)}
-            title={center.rel}
+            onMouseEnter={() => setHovered(CENTER_KEY)}
+            onMouseLeave={() => setHovered(null)}
             className={cn(
-              'flex items-center gap-1.5 border-[1.5px] border-border bg-card font-semibold shadow-sm',
+              'relative flex items-center gap-1.5 border-[1.5px] border-border bg-card font-semibold shadow-sm',
               style.center,
             )}
           >
             <span className={cn('rounded-[2px] shrink-0', style.dot, centerType.dot)} />
             <span className="flex-1 min-w-0 truncate text-left">{center.title}</span>
+            <NodeTooltip text={center.title} show={hovered === CENTER_KEY} />
           </div>
           <BookChip page={center} books={books} onOpenBook={onOpenBook} size={style.chip} />
         </div>
@@ -303,11 +317,12 @@ function GraphCanvas({ variant, neighbors, center, books, onOpenPage, onOpenBook
   );
 }
 
-function GraphNode({ node, style, refFor, dimmed, onHover, books, onOpenPage, onOpenBook }: {
+function GraphNode({ node, style, refFor, dimmed, hovered, onHover, books, onOpenPage, onOpenBook }: {
   node: LocalGraphNode;
   style: (typeof VARIANT)[Variant];
   refFor: (el: HTMLElement | null) => void;
   dimmed: boolean;
+  hovered: boolean;
   onHover: (rel: string | null) => void;
   books: BookTitles;
   onOpenPage: (rel: string) => void;
@@ -320,12 +335,12 @@ function GraphNode({ node, style, refFor, dimmed, onHover, books, onOpenPage, on
       data-node={node.page.rel}
       onMouseEnter={() => onHover(node.page.rel)}
       onMouseLeave={() => onHover(null)}
-      className={cn('flex flex-col items-center gap-1 transition-opacity', dimmed && 'opacity-25')}
+      className={cn('relative flex flex-col items-center gap-1 transition-opacity', dimmed && 'opacity-25')}
     >
+      <NodeTooltip text={node.page.title} show={hovered} />
       <button
         ref={refFor}
         onClick={() => onOpenPage(node.page.rel)}
-        title={`${node.page.rel} · ${RELATION_KIND_LABEL[node.kind]}`}
         className={cn(
           'relative flex items-center gap-1.5 border border-border bg-card text-foreground/80 hover:border-primary/40 hover:bg-muted/40 transition-colors',
           style.node,
@@ -340,6 +355,31 @@ function GraphNode({ node, style, refFor, dimmed, onHover, books, onOpenPage, on
 }
 
 /**
+ * 悬停浮出的标题卡：节点框里的标题是截断的，完整标题在这儿给全（换行，不再截）。
+ * 跟着节点的 hover 状态出没，纯展示不吃鼠标；父级须是 relative。
+ */
+function NodeTooltip({ text, show, side = 'top' }: {
+  text: string;
+  show: boolean;
+  side?: 'top' | 'bottom';
+}) {
+  if (!show) return null;
+  return (
+    <span
+      role="tooltip"
+      data-testid="graph-tooltip"
+      className={cn(
+        'absolute left-1/2 z-30 -translate-x-1/2 w-max max-w-[280px] rounded-md bg-foreground px-2 py-1',
+        'text-xs leading-snug text-background shadow-md pointer-events-none animate-in fade-in-0 duration-100',
+        side === 'top' ? 'bottom-full mb-1.5' : 'top-full mt-1.5',
+      )}
+    >
+      {text}
+    </span>
+  );
+}
+
+/**
  * 来源节点的随行标注：书库里那本真实原文。不接 SVG 连线系统——它贴着所属节点，
  * 视觉成组就够了。书名没查回来先出「原文」占位；书已被删掉出灰态，不给点。
  */
@@ -349,6 +389,7 @@ function BookChip({ page, books, onOpenBook, size = 'sm' }: {
   onOpenBook: (bookId: string) => void;
   size?: 'sm' | 'md';
 }) {
+  const [hovered, setHovered] = useState(false);
   if (page.type !== 'source' || !page.bookId) return null;
   const bookId = page.bookId;
   const title = books.titles.get(bookId);
@@ -356,23 +397,29 @@ function BookChip({ page, books, onOpenBook, size = 'sm' }: {
   const box = cn(BOOK_CHIP.base, size === 'sm' ? 'h-4 max-w-[110px] text-[9.5px]' : 'h-5 max-w-[190px] text-[11px]');
   const icon = size === 'sm' ? 'h-2.5 w-2.5' : 'h-3 w-3';
 
-  if (missing) {
-    return (
-      <span className={cn(box, BOOK_CHIP.missing)}>
-        <Book className={`shrink-0 ${icon}`} />
-        <span className="truncate">{BOOK_CHIP.missingLabel}</span>
-      </span>
-    );
-  }
   return (
-    <button
-      onClick={() => onOpenBook(bookId)}
-      title={`打开原文：${title ?? BOOK_CHIP.label}`}
-      className={cn(box, BOOK_CHIP.interactive)}
+    <span
+      className="relative inline-flex"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
     >
-      <Book className={`shrink-0 ${icon}`} />
-      <span className="truncate">{title ?? BOOK_CHIP.label}</span>
-    </button>
+      {missing ? (
+        <span className={cn(box, BOOK_CHIP.missing)}>
+          <Book className={`shrink-0 ${icon}`} />
+          <span className="truncate">{BOOK_CHIP.missingLabel}</span>
+        </span>
+      ) : (
+        <button onClick={() => onOpenBook(bookId)} className={cn(box, BOOK_CHIP.interactive)}>
+          <Book className={`shrink-0 ${icon}`} />
+          <span className="truncate">{title ?? BOOK_CHIP.label}</span>
+        </button>
+      )}
+      <NodeTooltip
+        text={missing ? BOOK_CHIP.missingLabel : (title ?? BOOK_CHIP.label)}
+        show={hovered}
+        side="bottom"
+      />
+    </span>
   );
 }
 
