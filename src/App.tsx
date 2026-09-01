@@ -5,6 +5,8 @@ import { WikiPage } from './pages/WikiPage';
 import { QuestionsPage } from './pages/QuestionsPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { MaterialsPage } from './pages/MaterialsPage';
+import { OutputPage } from './pages/OutputPage';
+import { OutputDocPage } from './pages/OutputDocPage';
 import { useNavigationStack } from './hooks/useNavigationStack';
 import { useBookStore } from './stores/bookStore';
 import { useWikiStore } from './stores/wikiStore';
@@ -25,8 +27,8 @@ import { initMcpBridgeListener } from '@/services/mcpBridgeService';
 import { confirmDialog } from '@/lib/nativeDialog';
 import { toast } from 'sonner';
 
-// 问题导向知识库 · 批1a：三 tab 应用壳——左栏纯导航（问题/书库/资料），内容全在正文区展开。
-// 详情页（整屏阅读 / wiki 页）同样走导航栈，返回回来时那一屏。
+// 问题导向知识库 · 批1a：四 tab 应用壳——左栏纯导航（问题/书库/资料/输出），内容全在正文区展开。
+// 详情页（整屏阅读 / wiki 页 / 输出文档）同样走导航栈，返回回来时那一屏。
 type AppView =
   // tab 主视图；library 可带 topicId 进二级（string = 某主题，null = 未整理，缺省 = 一级）
   | { page: 'tab'; tab: TabKey; topicId?: string | null }
@@ -36,7 +38,9 @@ type AppView =
   | { page: 'reader'; bookId: string; topicId?: string | null }
   // wiki 区域 · 批1：自选磁盘目录里的一页 markdown（rel = 相对 wiki 根的路径）。
   // 同样走导航栈：从哪进来返回哪去。
-  | { page: 'wiki'; rel: string };
+  | { page: 'wiki'; rel: string }
+  // 输出 tab · 批1：一篇自己写的文档，同样是 wiki 根里的 markdown（`输出/` 下）。
+  | { page: 'outputDoc'; rel: string };
 
 const SIDEBAR_COLLAPSED_KEY = 'librarySidebar.collapsed';
 
@@ -141,10 +145,17 @@ function App() {
     }
   }, [nav, view.page]);
 
+  // 输出清单点文档 → 编辑页；编辑页里改名换了文件路径也走这里（replace，不入栈）。
+  // 自动保存最多让改动在盘外待 800ms，离开不必确认（存失败才拦，见 selectTab 的 dirty）。
+  const openOutputDoc = useCallback((rel: string) => {
+    const next = { page: 'outputDoc', rel } as const;
+    if (view.page === 'outputDoc') nav.replace(next); else nav.push(next);
+  }, [nav, view.page]);
+
   // 切 tab = 横跳（replace，不压栈）：从详情页切走同样只换当前这一屏。
   // 再点一次当前 tab 回到它的一级（书库二级的 topicId 一并丢掉）。
   const selectTab = useCallback(async (tab: TabKey) => {
-    if (view.page === 'wiki'
+    if ((view.page === 'wiki' || view.page === 'outputDoc')
       && useWikiStore.getState().dirty
       && !await confirmDialog('有未保存的修改，确定离开吗？')) return;
     nav.replace({ page: 'tab', tab });
@@ -228,6 +239,9 @@ function App() {
               {view.page === 'tab' && view.tab === 'materials' && (
                 <MaterialsPage onOpenPage={rel => void openWikiPage(rel)} />
               )}
+              {view.page === 'tab' && view.tab === 'output' && (
+                <OutputPage onOpenDoc={openOutputDoc} />
+              )}
               {/* 知识库改造 · 批0a：整屏阅读。key 跟随 bookId，换书整页重挂 */}
               {view.page === 'reader' && (
                 <FullScreenReaderPage
@@ -244,6 +258,15 @@ function App() {
                   onBack={nav.back}
                   onOpenPage={rel => void openWikiPage(rel)}
                   onOpenBook={openBookFromSidebar}
+                />
+              )}
+              {/* 输出 tab · 批1：一篇输出文档的块编辑器。key 跟随 rel，换文档整页重挂 */}
+              {view.page === 'outputDoc' && (
+                <OutputDocPage
+                  key={view.rel}
+                  rel={view.rel}
+                  onBack={nav.back}
+                  onRenamed={openOutputDoc}
                 />
               )}
             </div>

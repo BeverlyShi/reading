@@ -2,8 +2,11 @@
  * wikiIndex — 全库内存索引（问题导向知识库 · 批 2a）
  *
  * 把 wiki 根四个目录（questions / sources / concepts / entities）下的 .md 全读一遍，
- * 解析页头与正文链接，算出「每页是什么 + 链到谁 + 被谁链」。零新增存储，纯内存，
- * 每次 refresh 全量重建（页面数量级几百，重建比增量维护便宜也不会漂）。
+ * 解析页头与正文链接，算出「每页是什么 + 链到谁 + 被谁链」。零新增存储，纯内存。
+ *
+ * 贵的只有扫盘：装配（重名裁决、出入链、警告）几百页也就毫秒级。所以拆成两段——
+ * 全量重建读全库后装配，编辑保存只重读那一页、其余页复用上一轮的解析产物再装配一次。
+ * 装配段共用，两条路径算出的索引一模一样，不会各自漂。
  *
  * 页面类型由目录决定；`CLAUDE.md` 与四目录之外的一切（含旧口径遗留的
  * `analyses/`）一律忽略，不报错。IO 走注入的 ports，测试直接喂内存数据（参照
@@ -45,6 +48,10 @@ export interface WikiPage {
   outLinks: string[];
   /** 正文里链到但库中找不到的名字（保留原名） */
   danglingLinks: string[];
+  /** 正文链接的原始名字（含悬空的），给增量重建留的解析产物，免得为别的页再读一次盘 */
+  linkNames: string[];
+  /** 该页页头解析出的警告（不带 rel 前缀），同样是给增量重建留的 */
+  parseWarnings: string[];
 }
 
 export interface WikiIndex {
@@ -54,6 +61,8 @@ export interface WikiIndex {
   backlinks: Map<string, string[]>;
   bookIdToSource: Map<string, string>;
   warnings: string[];
+  /** 本轮读取失败被跳过的页；增量重建要把它们原样传下去，警告才不会凭空消失 */
+  readFailures: string[];
 }
 
 /** 索引要的两件 IO——产品侧接 Tauri 命令，测试侧喂内存数据 */
@@ -69,6 +78,7 @@ export function emptyWikiIndex(): WikiIndex {
     backlinks: new Map(),
     bookIdToSource: new Map(),
     warnings: [],
+    readFailures: [],
   };
 }
 
@@ -94,47 +104,78 @@ function titleOf(rel: string): string {
 }
 
 /**
- * 全量重建索引。读失败的单个文件跳过并留 warning，不影响其余页面。
+ * 一页的解析产物：读盘＋解析这一步的全部输出，装配段只吃它。
+ * 读失败的页也占一格（failed），因为它要出警告、且增量重建时得原样传下去。
  */
-export async function buildWikiIndex(ports: WikiIndexPorts): Promise<WikiIndex> {
+type PageSeed =
+  | { rel: string; failed: true }
+  | {
+      rel: string;
+      failed?: false;
+      type: WikiPageType;
+      title: string;
+      status: QuestionStatus;
+      createdAt: string | null;
+      mtimeMs: number | null;
+      mergedFrom: string[];
+      relations: WikiRelations;
+      bookId: string | null;
+      linkNames: string[];
+      parseWarnings: string[];
+    };
+
+function seedFromText(rel: string, text: string, mtimeMs: number | null): PageSeed {
+  const parsed = parsePage(text);
+  return {
+    rel,
+    type: pageTypeOf(rel)!,
+    title: titleOf(rel),
+    status: parsed.meta.status,
+    createdAt: parsed.meta.createdAt,
+    mtimeMs,
+    mergedFrom: parsed.meta.mergedFrom,
+    relations: parsed.meta.relations,
+    bookId: parsed.meta.bookId,
+    linkNames: extractLinks(parsed.body),
+    parseWarnings: parsed.warnings,
+  };
+}
+
+/**
+ * 装配段：seed 列表（树序）→ 索引。纯内存、几百页也是毫秒级，
+ * 所以全量与单页增量共用这一段，两条路径的语义不会漂。
+ */
+function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
   const index = emptyWikiIndex();
-  const tree = await ports.listTree().catch(() => [] as WikiEntry[]);
-  const files = tree.filter(e => !e.isDir && pageTypeOf(e.relPath) !== null);
 
-  const texts = await Promise.all(files.map(async f => {
-    try {
-      return { rel: f.relPath, mtimeMs: f.mtimeMs ?? null, text: await ports.readFile(f.relPath) };
-    } catch {
-      return { rel: f.relPath, mtimeMs: f.mtimeMs ?? null, text: null };
-    }
-  }));
-
-  // 第一遍：解析每页的页头与链接名（链接此时还是名字，全库齐了才能解析成 rel）
+  // 第一遍：落页对象与链接名（链接此时还是名字，全库齐了才能解析成 rel）
   const rawLinks = new Map<string, string[]>();
-  for (const { rel, mtimeMs, text } of texts) {
-    if (text === null) {
-      index.warnings.push(`${rel}: 读取失败，已跳过`);
+  for (const seed of seeds) {
+    if (seed.failed) {
+      index.readFailures.push(seed.rel);
+      index.warnings.push(`${seed.rel}: 读取失败，已跳过`);
       continue;
     }
-    const type = pageTypeOf(rel)!;
-    const parsed = parsePage(text);
-    for (const w of parsed.warnings) index.warnings.push(`${rel}: ${w}`);
+    const { rel, type } = seed;
+    for (const w of seed.parseWarnings) index.warnings.push(`${rel}: ${w}`);
     const page: WikiPage = {
       rel,
       type,
-      title: titleOf(rel),
-      status: parsed.meta.status,
-      createdAt: parsed.meta.createdAt,
-      mtimeMs,
-      mergedFrom: parsed.meta.mergedFrom,
-      relations: parsed.meta.relations,
-      bookId: parsed.meta.bookId,
+      title: seed.title,
+      status: seed.status,
+      createdAt: seed.createdAt,
+      mtimeMs: seed.mtimeMs,
+      mergedFrom: seed.mergedFrom,
+      relations: seed.relations,
+      bookId: seed.bookId,
       outLinks: [],
       danglingLinks: [],
+      linkNames: seed.linkNames,
+      parseWarnings: seed.parseWarnings,
     };
     index.byRel.set(rel, page);
     index.byType[type].push(page);
-    rawLinks.set(rel, extractLinks(parsed.body));
+    rawLinks.set(rel, seed.linkNames);
     if (page.type === 'source' && page.bookId && !index.bookIdToSource.has(page.bookId)) {
       index.bookIdToSource.set(page.bookId, rel);
     }
@@ -207,4 +248,67 @@ export async function buildWikiIndex(ports: WikiIndexPorts): Promise<WikiIndex> 
   }
 
   return index;
+}
+
+/**
+ * 全量重建索引。读失败的单个文件跳过并留 warning，不影响其余页面。
+ */
+export async function buildWikiIndex(ports: WikiIndexPorts): Promise<WikiIndex> {
+  const tree = await ports.listTree().catch(() => [] as WikiEntry[]);
+  const files = tree.filter(e => !e.isDir && pageTypeOf(e.relPath) !== null);
+
+  const texts = await Promise.all(files.map(async f => {
+    try {
+      return { rel: f.relPath, mtimeMs: f.mtimeMs ?? null, text: await ports.readFile(f.relPath) };
+    } catch {
+      return { rel: f.relPath, mtimeMs: f.mtimeMs ?? null, text: null };
+    }
+  }));
+
+  return assembleWikiIndex(texts.map(({ rel, mtimeMs, text }) =>
+    text === null ? { rel, failed: true } : seedFromText(rel, text, mtimeMs)));
+}
+
+/**
+ * 单页增量重建：只有这一页重新解析，其余页复用上一轮的解析产物，再走一遍装配段。
+ * 编辑保存后走这条，省掉全量扫盘；外部工具直接改盘仍由 focus 时的全量刷新兜底。
+ */
+export function updateWikiIndexPage(
+  prev: WikiIndex,
+  rel: string,
+  text: string,
+  mtimeMs: number | null,
+): WikiIndex {
+  if (pageTypeOf(rel) === null) return prev;
+
+  const seeds: PageSeed[] = [];
+  let replaced = false;
+  for (const page of prev.byRel.values()) {
+    if (page.rel === rel) {
+      seeds.push(seedFromText(rel, text, mtimeMs));
+      replaced = true;
+    } else {
+      seeds.push({
+        rel: page.rel,
+        type: page.type,
+        title: page.title,
+        status: page.status,
+        createdAt: page.createdAt,
+        mtimeMs: page.mtimeMs,
+        mergedFrom: page.mergedFrom,
+        relations: page.relations,
+        bookId: page.bookId,
+        linkNames: page.linkNames,
+        parseWarnings: page.parseWarnings,
+      });
+    }
+  }
+  // 读失败的页在上一轮没有页对象，树序无从恢复，只能补在末尾：
+  // 它们的警告位置因此可能与全量重建不同，仅此而已，索引内容不受影响
+  for (const failed of prev.readFailures) {
+    if (failed !== rel) seeds.push({ rel: failed, failed: true });
+  }
+  if (!replaced) seeds.push(seedFromText(rel, text, mtimeMs));
+
+  return assembleWikiIndex(seeds);
 }

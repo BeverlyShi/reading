@@ -1,0 +1,173 @@
+/**
+ * OutputDocPage — 一篇输出文档的编辑页（输出 tab · 批 1）
+ *
+ * 版面照 WikiPage：顶栏返回 + 标题 + 保存状态，正文是常驻编辑器，没有编辑/保存按钮。
+ * 区别有两处：正文用 BlockNote 块编辑器（自由创作，不受 wiki 页头约束），标题就是文件名，
+ * 在顶栏直接改（回车/失焦提交，重名冲突就还原并提示）。
+ *
+ * 保存复用 useWikiAutoSave：输出文档也在 wiki 根里，落盘与 git 提交本来就该走同一条路
+ * （停笔 800ms 落盘、再静置 6s 提交）。改名前先 flush——欠着的落盘要落在旧文件上，
+ * 否则改完名它会把旧文件重新写出来。
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronLeft } from 'lucide-react';
+import { toast } from 'sonner';
+import { useWikiStore } from '@/stores/wikiStore';
+import { outputTitle, readOutputDoc, renameOutputDoc, validateOutputTitle } from '@/services/output/outputService';
+import { OutputEditor } from '@/components/output/OutputEditor';
+import { useWikiAutoSave, type WikiSaveState } from '@/components/wiki/useWikiAutoSave';
+import { cn } from '@/lib/utils';
+
+/** 顶栏那行状态：只报，不请用户动手 */
+const SAVE_LABEL: Record<WikiSaveState, string> = {
+  saved: '已保存',
+  pending: '未保存',
+  saving: '保存中',
+  error: '保存失败',
+};
+
+export function OutputDocPage({ rel, onBack, onRenamed }: {
+  rel: string;
+  onBack: () => void;
+  /** 改名换了文件路径：外壳要把当前这一屏的 rel 换掉 */
+  onRenamed: (nextRel: string) => void;
+}) {
+  const root = useWikiStore(s => s.root);
+  const setDirty = useWikiStore(s => s.setDirty);
+  const refreshTree = useWikiStore(s => s.refreshTree);
+
+  /** 磁盘上已知的那一版 */
+  const [content, setContent] = useState('');
+  /** 编辑器里的正文（markdown） */
+  const [draft, setDraft] = useState('');
+  const [title, setTitle] = useState(() => outputTitle(rel));
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  // 编辑器只在挂载时吃一次正文，换文档/重读靠这个 key 重建
+  const [editorKey, setEditorKey] = useState(0);
+
+  const { state: saveState, flush } = useWikiAutoSave({
+    root,
+    rel,
+    text: draft,
+    baseline: content,
+    enabled: !loading && !error,
+    onSaved: useCallback((text: string) => setContent(text), []),
+  });
+
+  // 只有真的存失败了才算「有未保存的修改」——那时才该拦导航（与 WikiPage 同一口径）
+  useEffect(() => {
+    setDirty(saveState === 'error');
+    return () => setDirty(false);
+  }, [saveState, setDirty]);
+
+  useEffect(() => {
+    let alive = true;
+    if (!root) { setLoading(false); setError('尚未选择 Wiki 目录'); return; }
+    setLoading(true);
+    setError(null);
+    readOutputDoc(root, rel)
+      .then(text => {
+        if (!alive) return;
+        setContent(text);
+        setDraft(text);
+        setTitle(outputTitle(rel));
+        setEditorKey(k => k + 1);
+      })
+      .catch((e: unknown) => {
+        if (!alive) return;
+        setError(e instanceof Error ? e.message : '读取失败');
+      })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [root, rel]);
+
+  // 改名 = 新名字建一份 + 删旧的（见 outputService）。非法或重名都还原标题，不动磁盘。
+  const commitTitle = useCallback(async () => {
+    const next = title.trim();
+    const current = outputTitle(rel);
+    if (!root || next === current) { setTitle(current); return; }
+    const reason = validateOutputTitle(next);
+    if (reason) {
+      toast.error(reason);
+      setTitle(current);
+      return;
+    }
+    setRenaming(true);
+    try {
+      // 欠着的落盘要落在旧文件上，否则改完名它会把旧文件重新写出来
+      await flush();
+      const nextRel = await renameOutputDoc(root, rel, next);
+      await refreshTree();
+      onRenamed(nextRel);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '改名失败，可能已有同名文档');
+      setTitle(current);
+    } finally {
+      setRenaming(false);
+    }
+  }, [title, rel, root, flush, refreshTree, onRenamed]);
+
+  const titleInput = useRef<HTMLInputElement>(null);
+
+  return (
+    <div className="flex flex-col h-full bg-background">
+      {/* 顶栏：返回 + 标题（可改） + 保存状态。pt-4 让开 macOS overlay 标题栏那条 */}
+      <div
+        data-tauri-drag-region
+        className="flex items-center gap-2 h-12 shrink-0 px-3 pt-4 border-b border-border"
+      >
+        <button
+          onClick={onBack}
+          title="返回"
+          className="w-7 h-7 shrink-0 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+        <input
+          ref={titleInput}
+          value={title}
+          disabled={renaming}
+          onChange={e => setTitle(e.target.value)}
+          onBlur={() => void commitTitle()}
+          onKeyDown={e => {
+            if (e.key === 'Enter') titleInput.current?.blur();
+            if (e.key === 'Escape') { setTitle(outputTitle(rel)); titleInput.current?.blur(); }
+          }}
+          title="文档标题就是文件名，改了会重命名磁盘文件"
+          className="flex-1 min-w-0 h-7 px-1.5 rounded-md bg-transparent text-sm font-semibold outline-none hover:bg-muted focus:bg-muted transition-colors"
+        />
+        <span
+          title="自动保存：停笔即落盘，稍后记入 git"
+          className={cn(
+            'shrink-0 text-[12px] tabular-nums transition-colors',
+            saveState === 'error' ? 'text-danger' : 'text-muted-foreground/70',
+          )}
+        >
+          {SAVE_LABEL[saveState]}
+        </span>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-hidden">
+        {loading ? (
+          <div className="h-full flex items-center justify-center text-sm text-muted-foreground">读取中…</div>
+        ) : error ? (
+          <div className="h-full flex items-center justify-center text-sm text-muted-foreground">{error}</div>
+        ) : (
+          <div className="h-full overflow-y-auto px-6 py-5">
+            <div className="max-w-[720px] mx-auto">
+              <OutputEditor
+                key={`${rel}:${editorKey}`}
+                markdown={content}
+                onChange={setDraft}
+                onError={setError}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

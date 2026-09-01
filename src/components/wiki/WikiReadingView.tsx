@@ -1,7 +1,7 @@
 /**
  * WikiReadingView — wiki 页面阅读态的版面（问题导向知识库 · 批 2b，审查态批 4b）
  *
- * 版面按页面类型分化：问题页左右两栏（正文 + 元信息），来源/概念/实体三类共用单栏版面，
+ * 版面按页面类型分化：问题页左右两栏（正文 + 元信息），来源/概念/实体三类同样两栏（正文 + 关系图），
  * 索引之外的页（CLAUDE.md / 四目录外）退回纯正文。
  * 四类页面一律先剥 frontmatter 再渲染——页头是给 agent 看的，不该出现在正文里。
  *
@@ -338,7 +338,7 @@ function ConflictBanner({ pages, onOpenPage }: {
   );
 }
 
-// ── 来源 / 概念 / 实体：共用单栏版面 ───────────────────────────────────────
+// ── 来源 / 概念 / 实体：共用双栏版面（正文 + 右栏关系图，与问题页同形态）────────
 
 function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpenPage, onOpenBook }: {
   page: WikiPage;
@@ -355,7 +355,7 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
 
   return (
     <div className="h-full overflow-y-auto px-6 py-5">
-      <div className="max-w-[720px] mx-auto">
+      <div className="max-w-[1180px] mx-auto">
         <div className="flex items-center gap-2 mb-2">
           <span className={`w-1.5 h-1.5 rounded-full ${type.dot}`} />
           <span className="text-[12px] text-muted-foreground">{type.label}</span>
@@ -365,13 +365,18 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
           <BookBacklink bookId={page.bookId} onOpenBook={onOpenBook} />
         )}
         {reviewLine && <div className="mt-2">{reviewLine}</div>}
-        <div className="mt-5">
-          {reviewBar}
-          {body}
-        </div>
-        {/* 单栏版面没有右栏，关系图落在正文之后（问题页在右栏，同一个组件） */}
-        <div className="mt-6">
-          <RelationGraph page={page} index={index} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
+        {/* 关系图与问题页同一位置（右上角）；窄窗口（<1024px）右栏落到正文下方 */}
+        <div className="mt-5 flex flex-col lg:flex-row gap-8">
+          <div className="flex-1 min-w-0">
+            {/* 正文照旧守着阅读宽度，右栏只是贴在它边上 */}
+            <div className="max-w-[720px]">
+              {reviewBar}
+              {body}
+            </div>
+          </div>
+          <aside className="w-full lg:w-[400px] shrink-0">
+            <RelationGraph page={page} index={index} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
+          </aside>
         </div>
       </div>
     </div>

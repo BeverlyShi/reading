@@ -141,8 +141,10 @@ describe('WikiReadingView', () => {
   const open = (rel: string) => {
     const onOpenPage = vi.fn();
     const onOpenBook = vi.fn();
-    render(<Harness rel={rel} content={FILES[rel]} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />);
-    return { onOpenPage, onOpenBook };
+    const { container } = render(
+      <Harness rel={rel} content={FILES[rel]} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />,
+    );
+    return { onOpenPage, onOpenBook, container };
   };
 
   it('问题页：页头出标题/创建时间/合并自，右栏出状态与相关概念', () => {
@@ -190,13 +192,17 @@ describe('WikiReadingView', () => {
     expect(dangling.tagName).toBe('SPAN');
   });
 
-  it('来源页：出类型标识与可点的「回原文」，关系图落在正文之后且不带视角切换', async () => {
-    const { onOpenBook } = open('sources/某本书.md');
+  it('来源页：出类型标识与可点的「回原文」，关系图落在右栏且不带视图切换', async () => {
+    const { onOpenBook, container } = open('sources/某本书.md');
     expect(screen.getByText('来源')).toBeTruthy();
     fireEvent.click(await screen.findByText('回原文：某本书原文'));
     expect(onOpenBook).toHaveBeenCalledWith('bk-1');
-    expect(screen.getByText('局部关系图')).toBeTruthy();
-    expect(screen.queryByText('文章')).toBeNull();
+    // 与问题页同形态：关系图在右栏 aside 里，不再挂在正文之后
+    const aside = container.querySelector('aside')!;
+    expect(aside.textContent).toContain('局部关系图');
+    expect(aside.className).toContain('lg:w-[400px]');
+    // 非问题页单视图：没有「问题/素材」切换
+    expect(screen.queryByText('素材')).toBeNull();
   });
 
   it('来源页：书已不在书库时「回原文」退成灰态文字', async () => {

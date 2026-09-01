@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildWikiIndex, pageTypeOf, type WikiIndexPorts } from '../wikiIndex';
+import { buildWikiIndex, pageTypeOf, updateWikiIndexPage, type WikiIndex, type WikiIndexPorts } from '../wikiIndex';
 import type { WikiEntry } from '../wikiService';
 
 /** 内存 ports：喂一张 rel → 文件内容的表，不碰 Tauri */
@@ -139,5 +139,156 @@ describe('buildWikiIndex', () => {
     expect(index.byRel.size).toBe(0);
     expect(index.byType.question).toEqual([]);
     expect(index.warnings).toEqual([]);
+  });
+});
+
+/**
+ * updateWikiIndexPage 的验收标准只有一条：改一页后的增量结果与「照新盘面全量重建一遍」
+ * 一字不差。所以每个用例都跑两条路径比对，而不是各自钉几个字段。
+ */
+describe('updateWikiIndexPage', () => {
+  /** 索引压成可比较的普通结构（Map 与页对象直接 toEqual 会连引用一起较真） */
+  function shape(index: WikiIndex) {
+    return {
+      pages: [...index.byRel.values()].map(p => ({ ...p })),
+      byType: Object.fromEntries(
+        Object.entries(index.byType).map(([type, list]) => [type, list.map(p => p.title)]),
+      ),
+      backlinks: [...index.backlinks],
+      bookIdToSource: [...index.bookIdToSource],
+      warnings: index.warnings,
+    };
+  }
+
+  /** 建 S1 的索引 → 增量改一页；同时按 S2 全量建一遍，两边对齐 mtimeMs（都是 null） */
+  async function bothWays(files: Record<string, string>, rel: string, text: string) {
+    const prev = await buildWikiIndex(memoryPorts(files));
+    const incremental = updateWikiIndexPage(prev, rel, text, null);
+    const full = await buildWikiIndex(memoryPorts({ ...files, [rel]: text }));
+    return { prev, incremental, full };
+  }
+
+  it('正文加链接：目标多出一条入链', async () => {
+    const { incremental, full } = await bothWays({
+      'questions/问题.md': page('status: 未解答', '还没引用什么'),
+      'sources/某本书.md': page('book_id: bk-1'),
+    }, 'questions/问题.md', page('status: 未解答', '见 [[某本书]]'));
+
+    expect(incremental.byRel.get('questions/问题.md')!.outLinks).toEqual(['sources/某本书.md']);
+    expect(incremental.backlinks.get('sources/某本书.md')).toEqual(['questions/问题.md']);
+    expect(shape(incremental)).toEqual(shape(full));
+  });
+
+  it('正文删链接：入链只剩别人那条，顺序照旧', async () => {
+    const { incremental, full } = await bothWays({
+      'questions/甲.md': page('', '见 [[某本书]]'),
+      'questions/乙.md': page('', '也见 [[某本书]]'),
+      'sources/某本书.md': page('book_id: bk-1'),
+    }, 'questions/甲.md', page('', '不提了'));
+
+    expect(incremental.byRel.get('questions/甲.md')!.outLinks).toEqual([]);
+    expect(incremental.backlinks.get('sources/某本书.md')).toEqual(['questions/乙.md']);
+    expect(shape(incremental)).toEqual(shape(full));
+  });
+
+  it('链到不存在的页 → 悬空；改回去悬空消失', async () => {
+    const files = { 'questions/问题.md': page('', '正文') };
+    const added = await bothWays(files, 'questions/问题.md', page('', '见 [[还没写的页]]'));
+    expect(added.incremental.byRel.get('questions/问题.md')!.danglingLinks).toEqual(['还没写的页']);
+    expect(shape(added.incremental)).toEqual(shape(added.full));
+
+    const removed = await bothWays(
+      { 'questions/问题.md': page('', '见 [[还没写的页]]') },
+      'questions/问题.md',
+      page('', '正文'),
+    );
+    expect(removed.incremental.byRel.get('questions/问题.md')!.danglingLinks).toEqual([]);
+    expect(shape(removed.incremental)).toEqual(shape(removed.full));
+  });
+
+  it('frontmatter relations 增删：目标入链跟着变', async () => {
+    const files = {
+      'questions/父问题.md': page(''),
+      'questions/子问题.md': page(''),
+    };
+    const added = await bothWays(files, 'questions/子问题.md', page('relations:\n  parent:\n    - 父问题.md'));
+    expect(added.incremental.backlinks.get('questions/父问题.md')).toEqual(['questions/子问题.md']);
+    expect(shape(added.incremental)).toEqual(shape(added.full));
+
+    const removed = await bothWays(
+      { ...files, 'questions/子问题.md': page('relations:\n  parent:\n    - 父问题.md') },
+      'questions/子问题.md',
+      page(''),
+    );
+    expect(removed.incremental.backlinks.has('questions/父问题.md')).toBe(false);
+    expect(shape(removed.incremental)).toEqual(shape(removed.full));
+  });
+
+  it('跨目录重名警告随唯一一处链接的增删出现和消失', async () => {
+    const files = {
+      'concepts/重名.md': page(''),
+      'sources/重名.md': page(''),
+      'questions/发问页.md': page('', '正文'),
+    };
+    const added = await bothWays(files, 'questions/发问页.md', page('', '看 [[重名]]'));
+    expect(added.incremental.warnings.join()).toContain('跨目录重名');
+    expect(shape(added.incremental)).toEqual(shape(added.full));
+
+    const removed = await bothWays(
+      { ...files, 'questions/发问页.md': page('', '看 [[重名]]') },
+      'questions/发问页.md',
+      page('', '正文'),
+    );
+    expect(removed.incremental.warnings).toEqual([]);
+    expect(shape(removed.incremental)).toEqual(shape(removed.full));
+  });
+
+  it('来源页改 book_id：认领关系换绑', async () => {
+    const { incremental, full } = await bothWays({
+      'sources/甲书.md': page('book_id: bk-1'),
+      'sources/乙书.md': page('book_id: bk-2'),
+    }, 'sources/甲书.md', page('book_id: bk-9'));
+
+    expect(incremental.bookIdToSource.get('bk-9')).toBe('sources/甲书.md');
+    expect(incremental.bookIdToSource.has('bk-1')).toBe(false);
+    expect(shape(incremental)).toEqual(shape(full));
+  });
+
+  it('页头改动（status / created_at）落到页对象上', async () => {
+    const { incremental, full } = await bothWays({
+      'questions/问题.md': page('status: 未解答'),
+    }, 'questions/问题.md', page('status: 已回答\ncreated_at: 2026-08-30'));
+
+    const q = incremental.byRel.get('questions/问题.md')!;
+    expect(q.status).toBe('已回答');
+    expect(q.createdAt).toBe('2026-08-30');
+    expect(shape(incremental)).toEqual(shape(full));
+  });
+
+  it('新页：插进索引，其余照旧', async () => {
+    const files = { 'questions/问题.md': page('', '见 [[新概念]]') };
+    const { incremental, full } = await bothWays(files, 'concepts/新概念.md', page('', '正文'));
+
+    expect(incremental.byRel.has('concepts/新概念.md')).toBe(true);
+    expect(incremental.byRel.get('questions/问题.md')!.outLinks).toEqual(['concepts/新概念.md']);
+    // 新页排在末尾，警告顺序与全量可能不同，别的都得一致
+    expect({ ...shape(incremental), warnings: [...incremental.warnings].sort() })
+      .toEqual({ ...shape(full), warnings: [...full.warnings].sort() });
+  });
+
+  it('四目录之外的 rel 原样返回，不重建', async () => {
+    const prev = await buildWikiIndex(memoryPorts({ 'questions/问题.md': page('') }));
+    expect(updateWikiIndexPage(prev, 'log.md', '# Log', null)).toBe(prev);
+  });
+
+  it('旧索引不被改动，新旧不共享页对象', async () => {
+    const { prev, incremental } = await bothWays({
+      'questions/问题.md': page('', '正文'),
+      'concepts/概念.md': page(''),
+    }, 'questions/问题.md', page('', '见 [[概念]]'));
+
+    expect(prev.byRel.get('questions/问题.md')!.outLinks).toEqual([]);
+    expect(prev.backlinks.has('concepts/概念.md')).toBe(false);
+    expect(incremental.byRel.get('concepts/概念.md')).not.toBe(prev.byRel.get('concepts/概念.md'));
   });
 });

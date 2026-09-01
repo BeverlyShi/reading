@@ -1404,6 +1404,7 @@ pub fn run() {
             wiki::wiki_read_file,
             wiki::wiki_write_file,
             wiki::wiki_commit,
+            wiki::wiki_ensure_dir,
             wiki::wiki_create_file,
             wiki::wiki_delete_file,
             wiki::wiki_read_image

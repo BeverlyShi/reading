@@ -25,6 +25,8 @@ function page(title: string, type: WikiPageType): WikiPage {
     bookId: null,
     outLinks: [],
     danglingLinks: [],
+    linkNames: [],
+    parseWarnings: [],
   };
 }
 
