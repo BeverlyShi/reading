@@ -2,7 +2,7 @@
  * NavRail — 四 tab 应用壳的左侧导航栏（问题导向知识库 · 批 1a，输出 tab 见输出批 1）
  *
  * 左栏退回纯导航：问题 / 书库 / 资料 / 输出四项，内容全部在正文区展开——没有计数、没有分类、
- * 没有搜索框，也不再可拖调宽。展开 200px（图标+名字）/ 收起 56px（只图标，hover 出名字），
+ * 没有搜索框，也不再可拖调宽。展开 200px（图标+名字）/ 收起 80px（只图标，hover 出名字），
  * 收起态由外壳（App）持有并落 localStorage。
  * 顶部品牌区、底部设置入口从退役的 LibrarySidebar 原样搬过来。
  */
@@ -30,10 +30,11 @@ export function NavRail({ collapsed, onToggleCollapse, active, onSelect, onOpenS
 }) {
   return (
     <aside
-      style={{ width: collapsed ? 56 : 200 }}
+      style={{ width: collapsed ? 80 : 200 }}
       className="h-full shrink-0 flex flex-col overflow-hidden border-r border-border bg-background select-none transition-[width] duration-200"
     >
-      {/* 品牌区：pt-8 让开 macOS overlay 标题栏的红绿灯（窗口左上约 78×28） */}
+      {/* 品牌区：pt-8 让开 macOS overlay 标题栏的红绿灯（窗口左上约 78×28）；
+          折叠态宽 80 也是为此——把红绿灯整个装进侧边栏，不压到右侧分割线 */}
       <div
         data-tauri-drag-region
         className={cn('flex items-center gap-2 pt-8 pb-2 shrink-0', collapsed ? 'px-2 justify-center' : 'px-3')}
