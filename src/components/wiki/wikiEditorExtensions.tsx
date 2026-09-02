@@ -42,10 +42,27 @@ function wrapMath(latex: string, display: boolean): string {
   return display ? '$$\n' + latex + '\n$$' : '$' + latex + '$';
 }
 
+/**
+ * 斜杠菜单插进来的空公式要直接进源码编辑态。NodeView 的编辑态是组件内部状态，外面够不着，
+ * 所以用一次性的信号搭桥：插入前置位，NodeView 挂载时取走。超时自动作废，免得插入没成功
+ * 时把信号留给下一个（比如打开页面时解析出来的）公式，凭空抢走光标。
+ */
+let pendingMathEdit = 0;
+
+export function requestMathBlockEdit() {
+  pendingMathEdit = Date.now();
+}
+
+function consumeMathBlockEdit(): boolean {
+  if (!pendingMathEdit || Date.now() - pendingMathEdit > 1000) return false;
+  pendingMathEdit = 0;
+  return true;
+}
+
 function MathView({ node, updateAttributes, selected, display }: NodeViewProps & { display: boolean }) {
   const raw = String(node.attrs.raw ?? '');
   const latex = stripMathDelimiters(raw, display);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(() => display && consumeMathBlockEdit());
   const [draft, setDraft] = useState(latex);
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
