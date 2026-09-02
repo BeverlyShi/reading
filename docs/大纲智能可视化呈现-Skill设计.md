@@ -1,5 +1,10 @@
 # 大纲智能可视化呈现：Skill 写作设计
 
+> **⚠️ 本方案所属大纲线已退役，仅作历史记录**：产品方向 2026-08-28 转向以 wiki 为中心的线性页面，
+> 大纲线整体退役；相关代码（`read_outline` / `revise_outline` / `inspect_canvas_presentation` /
+> `present_outline` 等工具与 outline / presentation 全部实现）已于 2026-08-30 从仓库删除。
+> 本文内容不再反映现状，现状见 [docs/architecture/outline.md](architecture/outline.md)（退役记录）。
+
 > 状态：已落地，与实际 Skill 同步  
 > 日期：2026-08-25  
 > 关联需求：[大纲智能可视化呈现需求评审稿](大纲智能可视化呈现-产品需求评审.md)  
