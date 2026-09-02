@@ -20,10 +20,10 @@ describe('MCP 工具定义', () => {
 
   it('工具名清单与只读子集与实现对得上', () => {
     expect(MCP_TOOLS).toEqual([
-      'browse_library', 'search_library', 'read_source_context', 'read_excerpts', 'import_article',
+      'browse_library', 'search_library', 'read_source_context', 'import_article',
     ]);
     expect(READONLY_MCP_TOOLS).toEqual([
-      'browse_library', 'search_library', 'read_source_context', 'read_excerpts',
+      'browse_library', 'search_library', 'read_source_context',
     ]);
   });
 

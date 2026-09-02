@@ -90,18 +90,6 @@ if (search) {
   }
 }
 
-const bookId = process.argv[3] ?? books.books[0]?.book_id;
-if (bookId) {
-  const excerpts = await call('read_excerpts', { book_id: bookId });
-  if (excerpts) {
-    console.log(`book_id=${bookId} ${excerpts.project_name ? `（项目「${excerpts.project_name}」）` : '（未找到承载画布的项目）'}`);
-    console.log(`卡片 ${excerpts.total_cards ?? 0} 张：${excerpts.note ?? ''}`);
-    for (const c of (excerpts.cards ?? []).slice(0, 3)) {
-      console.log(`  ${c.id} | ${c.title} | ${c.text.slice(0, 60).replace(/\s+/g, ' ')}…`);
-    }
-  }
-}
-
 // ── 大纲两件工具 ────────────────────────────────────────────────────────────
 // 库里绝大多数主题还没整理过大纲，read_outline 对它们要给一份空大纲 + 一句「还没有大纲」，
 // 而不是把「查不到」当异常抛出来——那会让模型以为这个主题坏了。

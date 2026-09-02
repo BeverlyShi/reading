@@ -2,7 +2,7 @@
  * server.ts — reading-mcp：Reading 的无头 MCP 服务（stdio）。
  *
  * 与被它取代的薄桥（mcpb-bridge）的根本差别：**工具在本进程里执行**，直接开用户的
- * SQLite 库（WAL，与 app 同时开着也安全），app 关着照样能逛书库、检索、读上下文与摘录。
+ * SQLite 库（WAL，与 app 同时开着也安全），app 关着照样能逛书库、检索、读上下文。
  * 唯一的写工具 import_article 仍需 app 在跑：抓取正文、归类与建索引都在 app 内
  * （见 appBridge.ts）。
  *
@@ -21,7 +21,6 @@ import { createNodeToolDeps } from '@reading/core/node';
 import {
   TOOLS,
   browseLibrary,
-  readExcerpts,
   readSourceContext,
   searchLibrary,
   MCP_TOOLS,
@@ -46,7 +45,6 @@ async function execute(tool: string, args: Record<string, unknown>): Promise<unk
     case 'browse_library': return browseLibrary(args, deps);
     case 'search_library': return searchLibrary(args, deps);
     case 'read_source_context': return readSourceContext(args, deps);
-    case 'read_excerpts': return readExcerpts(args, deps);
     // 唯一的写工具：转发给在跑的 app，没开就如实说（见 appBridge.ts）
     case 'import_article': return callApp(tool, args);
     default:

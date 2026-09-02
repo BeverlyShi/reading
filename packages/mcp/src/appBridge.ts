@@ -30,7 +30,7 @@ function timeoutFor(tool: string): number {
 
 /** app 没开时说的那句话：只读工具照常可用这件事要点明，否则模型会以为整套工具都废了 */
 const READONLY_STILL_WORKS =
-  '（browse_library / search_library / read_source_context / read_excerpts '
+  '（browse_library / search_library / read_source_context '
   + '不受影响，app 关着也能用。）';
 
 const NOT_RUNNING: Record<string, string> = {

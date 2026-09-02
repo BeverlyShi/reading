@@ -8,5 +8,5 @@
  */
 
 export * from './canvas/types';
-// 写作卡片（画布上的文档流卡）：画布退役后只剩 read_excerpts 一条读路径
+// 写作卡片（画布上的文档流卡）
 export * from './canvas/cardDocs';

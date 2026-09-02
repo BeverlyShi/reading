@@ -14,10 +14,10 @@
  * 那份工具定义与无头侧的接线）。
  *
  * 两条纪律不变：
- *  1. **取数一律复用既有链路**（find_books 的 matchBooks、search_book 的 searchBooks、
- *     画布卡片的 listCardDocs），不为 MCP 另写一套查询——两套查询迟早漂移；
+ *  1. **取数一律复用既有链路**（find_books 的 matchBooks、search_book 的 searchBooks），
+ *     不为 MCP 另写一套查询——两套查询迟早漂移；
  *  2. **出参是给 Claude 看的纯数据**：字段名语义化、单条正文截断、条数有上限，
- *     不返回 app 内部对象（CardDoc / NormalizedSearchResult 那些字段它读不懂也用不上）。
+ *     不返回 app 内部对象（NormalizedSearchResult 那些字段它读不懂也用不上）。
  *
  * 只读工具不改书库；唯一的写工具 import_article 复用 app 内既有的导入链路，
  * 本文件只做分发与依赖接线。
@@ -30,7 +30,6 @@ import {
   McpToolError,
   asString,
   browseLibrary,
-  readExcerpts,
   readSourceContext,
   requiredArg,
   searchLibrary,
@@ -41,7 +40,7 @@ import { isTauri } from './env';
 import type { ChatImportOutcome, ChatImportSource } from './chatImportService';
 
 export { McpToolError };
-export type { McpProjectRef, McpToolReply } from '@reading/core/tools';
+export type { McpToolReply } from '@reading/core/tools';
 
 /** 本批次对外暴露的工具名（薄桥的工具清单照它写） */
 export const MCP_TOOLS = CORE_MCP_TOOLS;
@@ -68,10 +67,8 @@ export const productionMcpToolDeps: McpToolDeps = {
   findChunk: async chunkId => (await import('./readSectionService')).findParagraphChunk(chunkId),
   listChapterChunks: async chapterChunkId =>
     (await import('./readSectionService')).listChapterParagraphChunks(chapterChunkId),
-  listProjects: async () => (await import('./projectService')).listProjects(),
   searchBooks: async input =>
     (await import('./agentV2/research/tools/searchBooks')).searchBooks(input),
-  loadCardDocs: async scope => (await import('./canvas/cardDocs')).listCardDocs(scope),
   findBookBySourceUrl: async url => (await import('./bookService')).findBookBySourceUrl(url),
   importToBookshelf: async sources =>
     (await import('./chatImportService')).importToBookshelf(sources),
@@ -179,7 +176,6 @@ export async function executeMcpTool(
     case 'browse_library': return browseLibrary(args, deps);
     case 'search_library': return searchLibrary(args, deps);
     case 'read_source_context': return readSourceContext(args, deps);
-    case 'read_excerpts': return readExcerpts(args, deps);
     // 写入工具只在这一侧执行：无头 MCP 通过 appBridge 转发。
     case 'import_article': return importArticle(args, deps);
     default:

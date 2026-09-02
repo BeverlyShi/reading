@@ -39,12 +39,11 @@ export interface McpToolDef {
 }
 
 /**
- * 对外五件工具：四件只读（无头侧本地执行），import_article **会真实写入用户的数据**
+ * 对外四件工具：三件只读（无头侧本地执行），import_article **会真实写入用户的数据**
  * （无头侧转发给在跑的 app，见 packages/mcp）。
  *
  * 顺序即用法顺序：browse_library 找到书 / 主题 → search_library 在正文里检索 →
- * read_source_context 读命中处的上下文 → read_excerpts 读用户自己写的卡片；
- * 库里没有的内容用 import_article 导进来。
+ * read_source_context 读命中处的上下文；库里没有的内容用 import_article 导进来。
  */
 export const TOOLS: McpToolDef[] = [
   {
@@ -77,7 +76,7 @@ export const TOOLS: McpToolDef[] = [
 
 **和别的工具怎么衔接**
 
-browse_library 拿到 \`topic_id\` / \`book_id\` → search_library 在这个范围里检索正文 → 拿命中的 \`chunk_id\` 去 read_source_context 读上下文。想看用户自己在某本书上写的卡片，用 read_excerpts。`,
+browse_library 拿到 \`topic_id\` / \`book_id\` → search_library 在这个范围里检索正文 → 拿命中的 \`chunk_id\` 去 read_source_context 读上下文。`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -191,20 +190,6 @@ browse_library 确认书 / 主题 → search_library 检索拿到 \`chunk_id\` �
     },
   },
   {
-    name: 'read_excerpts',
-    description:
-      '读某一本书的写作卡片：用户在这本书的画布上写下的卡片（标题 + 正文）。'
-      + '这是「用户自己怎么读这本书」的记录，与 search_library 的全文检索不同——'
-      + '想知道用户从这本书里写下了什么时用它。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        book_id: { type: 'string', description: '书的 id，必填；原样抄自 browse_library' },
-      },
-      required: ['book_id'],
-    },
-  },
-  {
     name: 'import_article',
     description:
       '把一个网页链接导入用户的书库，**会真实写入数据**：app 抓取正文入库，再由 app 内的 AI 按正文'
@@ -229,10 +214,9 @@ browse_library 确认书 / 主题 → search_library 检索拿到 \`chunk_id\` �
 /** 工具名清单（分发时的白名单与错误文案用） */
 export const MCP_TOOLS = TOOLS.map(tool => tool.name) as readonly string[];
 
-/** 四件只读工具：无头侧（app 关着）也能本地执行的那几件 */
+/** 三件只读工具：无头侧（app 关着）也能本地执行的那几件 */
 export const READONLY_MCP_TOOLS = [
   'browse_library',
   'search_library',
   'read_source_context',
-  'read_excerpts',
 ] as const;

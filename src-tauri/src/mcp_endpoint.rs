@@ -263,9 +263,9 @@ mod tests {
     #[test]
     fn timeout_is_per_tool() {
         // 只读三件维持 120 秒；唯一的慢写工具放宽到 300 秒，其余走默认档
-        assert_eq!(call_timeout("list_books"), CALL_TIMEOUT);
+        assert_eq!(call_timeout("browse_library"), CALL_TIMEOUT);
         assert_eq!(call_timeout("search_library"), CALL_TIMEOUT);
-        assert_eq!(call_timeout("read_excerpts"), CALL_TIMEOUT);
+        assert_eq!(call_timeout("read_source_context"), CALL_TIMEOUT);
         assert_eq!(call_timeout("import_article"), Duration::from_secs(300));
     }
 

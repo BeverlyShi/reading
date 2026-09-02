@@ -6,7 +6,7 @@
 export const TOOLS = [
   {
     "name": "browse_library",
-    "description": "检索目前内容库里面有哪些主题，以及主题下面有哪些书籍。\n\n**什么时候用**\n\n1. 用户询问「有哪些书」「有哪些主题」这种问题时，使用该工具。\n2. 需要先确定 book_id 或者 topic_id 当别的工具参数时，先从这里拿 id。\n3. 想知道对应书籍的索引状态时。\n\n**什么时候不要用**：这件工具按书名 / 作者找**书**，不搜书的内容。想在正文里找答案、找某个说法出自哪儿，用 search_library。search_library 的命中里已经带书名和 book_id，不需要再用本工具复核是哪本书。用户问某本书的**内容**时，也不要把本工具和 search_library 并行各调一次「顺便确认书在不在」——直接 search，书不存在时命中自然为空。\n\n参数都可选、可组合；一个参数都不传 = 主题总览：每个主题的 id、名称、摘要、这个主题下有几本书、主题是 AI 自动聚出来的（`source: ai`）还是用户自己建的（`source: user`），外加最近导入的几本书。第一次问「库里有什么」就这么调。\n\n知道主题名想拿 topic_id 或列该主题的书时，直接传 query（如 query: \"压力管理与神经健康\"），不必先拉主题总览。\n\n**返回**\n\n主题总览：`topics`（每项含 `topic_id` / `name` / `summary` / `books` / `source`）、`uncategorized_books`（还没归类的书数）、`recent_books`（最近导入的几本）、`total_books`。\n\n列书：`books`，每本含 `book_id`、`title`、`author`、`type`、`topic`（主题名，未归类为 null）、`imported_at`、`index_status`。\n\n`index_status` 只有三种取值，照字面意思理解，别自己发挥：\n\n- `可搜` —— 索引已建好，search_library 能检索到这本书的内容。\n- `索引构建中` —— 还在建（刚导入的书要等一会儿）。这本书现在搜不到内容，不代表书里没有。\n- `索引失败` —— 建索引出错了，这本书暂时搜不到；如实告诉用户，让他在 app 里重建索引。\n\n**和别的工具怎么衔接**\n\nbrowse_library 拿到 `topic_id` / `book_id` → search_library 在这个范围里检索正文 → 拿命中的 `chunk_id` 去 read_source_context 读上下文。想看用户自己在某本书上写的卡片，用 read_excerpts。",
+    "description": "检索目前内容库里面有哪些主题，以及主题下面有哪些书籍。\n\n**什么时候用**\n\n1. 用户询问「有哪些书」「有哪些主题」这种问题时，使用该工具。\n2. 需要先确定 book_id 或者 topic_id 当别的工具参数时，先从这里拿 id。\n3. 想知道对应书籍的索引状态时。\n\n**什么时候不要用**：这件工具按书名 / 作者找**书**，不搜书的内容。想在正文里找答案、找某个说法出自哪儿，用 search_library。search_library 的命中里已经带书名和 book_id，不需要再用本工具复核是哪本书。用户问某本书的**内容**时，也不要把本工具和 search_library 并行各调一次「顺便确认书在不在」——直接 search，书不存在时命中自然为空。\n\n参数都可选、可组合；一个参数都不传 = 主题总览：每个主题的 id、名称、摘要、这个主题下有几本书、主题是 AI 自动聚出来的（`source: ai`）还是用户自己建的（`source: user`），外加最近导入的几本书。第一次问「库里有什么」就这么调。\n\n知道主题名想拿 topic_id 或列该主题的书时，直接传 query（如 query: \"压力管理与神经健康\"），不必先拉主题总览。\n\n**返回**\n\n主题总览：`topics`（每项含 `topic_id` / `name` / `summary` / `books` / `source`）、`uncategorized_books`（还没归类的书数）、`recent_books`（最近导入的几本）、`total_books`。\n\n列书：`books`，每本含 `book_id`、`title`、`author`、`type`、`topic`（主题名，未归类为 null）、`imported_at`、`index_status`。\n\n`index_status` 只有三种取值，照字面意思理解，别自己发挥：\n\n- `可搜` —— 索引已建好，search_library 能检索到这本书的内容。\n- `索引构建中` —— 还在建（刚导入的书要等一会儿）。这本书现在搜不到内容，不代表书里没有。\n- `索引失败` —— 建索引出错了，这本书暂时搜不到；如实告诉用户，让他在 app 里重建索引。\n\n**和别的工具怎么衔接**\n\nbrowse_library 拿到 `topic_id` / `book_id` → search_library 在这个范围里检索正文 → 拿命中的 `chunk_id` 去 read_source_context 读上下文。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -81,22 +81,6 @@ export const TOOLS = [
       },
       "required": [
         "chunk_id"
-      ]
-    }
-  },
-  {
-    "name": "read_excerpts",
-    "description": "读某一本书的写作卡片：用户在这本书的画布上写下的卡片（标题 + 正文）。这是「用户自己怎么读这本书」的记录，与 search_library 的全文检索不同——想知道用户从这本书里写下了什么时用它。",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "book_id": {
-          "type": "string",
-          "description": "书的 id，必填；原样抄自 browse_library"
-        }
-      },
-      "required": [
-        "book_id"
       ]
     }
   },

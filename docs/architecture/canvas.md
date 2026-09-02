@@ -180,8 +180,8 @@ type RawSlot = {
 基线。当前值与 `user_modified` 在读取时计算，避免用户每次编辑再同步一份事实源。
 
 **scope 锚点**：`book` 镜头 = 单书画布，`project` 镜头 = 主题画布。同一本书的卡片可能两边都有
-（早期卡落在 book 锚，现在从主题进来的落在 project 锚），MCP 的 `read_excerpts` 因此两边都读、
-按 id 去重合并。
+（早期卡落在 book 锚，现在从主题进来的落在 project 锚）。曾经读这两个锚的 MCP `read_excerpts`
+已随画布冻结退役删除（2026-09-02）。
 
 **老表已退役**：`canvas_clusters` / `canvas_nodes` / `canvas_edges` / `canvas_islands` /
 `canvas_articles` / `canvas_materials` / `canvas_change_sets` / `canvas_node_sources` /

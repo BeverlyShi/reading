@@ -28,19 +28,17 @@ function fakeFetch(handler) {
   return { impl, calls };
 }
 
-test('工具清单与 app 侧的五件工具一致', () => {
+test('工具清单与 app 侧的四件工具一致', () => {
   assert.deepEqual(TOOLS.map(t => t.name), [
     'browse_library',
     'search_library',
     'read_source_context',
-    'read_excerpts',
     'import_article',
   ]);
-  // 必填参数不能漏：app 侧缺 query / chunk_id / book_id / url 会直接报错
+  // 必填参数不能漏：app 侧缺 query / chunk_id / url 会直接报错
   const required = Object.fromEntries(TOOLS.map(t => [t.name, t.inputSchema.required ?? []]));
   assert.deepEqual(required.search_library, ['query']);
   assert.deepEqual(required.read_source_context, ['chunk_id']);
-  assert.deepEqual(required.read_excerpts, ['book_id']);
   assert.deepEqual(required.browse_library, []);
   assert.deepEqual(required.import_article, ['url']);
 });
@@ -102,12 +100,12 @@ test('ok:false 原样翻成 BridgeError，正文就是 app 给的那句话', asy
   const { impl } = fakeFetch(async url =>
     url.endsWith('/ping')
       ? jsonResponse(200, { ok: true })
-      : jsonResponse(200, { ok: false, error: '缺少 book_id 参数' }));
+      : jsonResponse(200, { ok: false, error: '缺少 chunk_id 参数' }));
 
   const bridge = createBridge({ token: 'tk', fetchImpl: impl });
   await assert.rejects(
-    () => bridge.call('read_excerpts', {}),
-    e => e instanceof BridgeError && e.message === '缺少 book_id 参数',
+    () => bridge.call('read_source_context', {}),
+    e => e instanceof BridgeError && e.message === '缺少 chunk_id 参数',
   );
 });
 

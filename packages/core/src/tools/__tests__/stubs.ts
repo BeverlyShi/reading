@@ -47,8 +47,6 @@ export function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
     listIndexStatus: async () => [],
     findChunk: async () => null,
     listChapterChunks: async () => [],
-    listProjects: async () => [],
-    loadCardDocs: async () => [],
     findBookBySourceUrl: async () => null,
     searchBooks: async () => [],
     ...patch,

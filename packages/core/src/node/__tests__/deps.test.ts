@@ -1,23 +1,20 @@
 /**
- * 无头侧取数（core/node/deps.ts）：SQL 与前端 bookService / projectService / cardDocs
- * 同口径——列、排序、null 处理三样对上，MCP 在 app 关着时给出的结果才与 app 内一致。
+ * 无头侧取数（core/node/deps.ts）：SQL 与前端 bookService 同口径——列、排序、null 处理
+ * 三样对上，MCP 在 app 关着时给出的结果才与 app 内一致。
  */
 import { describe, it, expect } from 'vitest';
 import {
   findBookBySourceUrlFromDb,
   findChunkFromDb,
   listBooksFromDb,
-  listCardDocsFromDb,
   listChapterChunksFromDb,
   listIndexStatusFromDb,
-  listProjectsFromDb,
   listTopicsFromDb,
 } from '../deps.js';
 import {
   makeMigratedDb,
   seedBook,
   seedChapterChunk,
-  seedProject,
   seedTopic,
   type TestDb,
 } from '../../testing/db.js';
@@ -66,44 +63,6 @@ describe('findBookBySourceUrlFromDb', () => {
 
     expect((await findBookBySourceUrlFromDb(db, 'https://x.test/a'))?.id).toBe('new');
     expect(await findBookBySourceUrlFromDb(db, 'https://x.test/b')).toBeNull();
-    db.close();
-  });
-});
-
-describe('listProjectsFromDb', () => {
-  it('只列活项目，成员书按 added_at 升序', async () => {
-    const db = await makeMigratedDb();
-    await seedTopic(db, 't1');
-    await seedBook(db, 'b1');
-    await seedBook(db, 'b2');
-    await seedProject(db, 'p1', 't1');
-    await seedProject(db, 'p2', 't1', 1);
-    await db.execute('INSERT INTO project_books (project_id, book_id, added_at) VALUES (?, ?, ?)', ['p1', 'b2', 20]);
-    await db.execute('INSERT INTO project_books (project_id, book_id, added_at) VALUES (?, ?, ?)', ['p1', 'b1', 10]);
-
-    const projects = await listProjectsFromDb(db);
-    expect(projects.map(p => p.id)).toEqual(['p1']);
-    expect(projects[0].sourceBookIds).toEqual(['b1', 'b2']);
-    expect(projects[0].sourceTopicId).toBe('t1');
-    db.close();
-  });
-});
-
-describe('listCardDocsFromDb', () => {
-  it('按范围取卡片，created_at 升序', async () => {
-    const db = await makeMigratedDb();
-    const insert = async (id: string, kind: string, scopeId: string, createdAt: number) => {
-      await db.execute(
-        'INSERT INTO canvas_cards (id, scope_kind, scope_id, x, y, title, doc_json, created_at, updated_at) VALUES (?, ?, ?, 0, 0, ?, ?, ?, ?)',
-        [id, kind, scopeId, `标题${id}`, '{}', createdAt, createdAt],
-      );
-    };
-    await insert('c2', 'book', 'b1', 20);
-    await insert('c1', 'book', 'b1', 10);
-    await insert('c3', 'project', 'p1', 30);
-
-    expect((await listCardDocsFromDb(db, { kind: 'book', id: 'b1' })).map(c => c.id)).toEqual(['c1', 'c2']);
-    expect((await listCardDocsFromDb(db, { kind: 'project', id: 'p1' })).map(c => c.id)).toEqual(['c3']);
     db.close();
   });
 });

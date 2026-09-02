@@ -127,17 +127,14 @@ app 内部对象）。
 | `browse_library` | 只读 | `bookService` 书目 + 主题 + `bookAnalysisService` 索引状态（主题总览 / 按主题或书名过滤，取代原 `list_books`） |
 | `search_library` | 只读 | `research/tools/searchBooks`（同 agent 的 `search_book`）；可传 `topic_id` 展开主题范围，出参带 `chunk_id`，范围内有书没索引好会在结果开头给警告 |
 | `read_source_context` | 只读 | `readSectionService` 的段落块取数——按 `chunk_id` 取同章相邻块 / 整章，命中块用 `>>> <<<` 标出 |
-| `read_excerpts` | 只读 | `canvas/cardDocs.listCardDocs`——读该书画布上的**写作卡片纯文本**，最多 50 张 |
 | `import_article` | **写** | `chatImportService.importToBookshelf`（同 agent 的 `import_to_bookshelf`；先查重，`topic_hint` 收下但不生效并在出参里明说） |
 
-**`read_excerpts` 的口径（2026-08-23 随老画布退役重写）**：原先读的是画布岛/簇/节点那套结构化提炼，
-现在读写作卡片——`doc_json` 递归取 `text` 拼成纯文本、块级节点收尾补换行，单卡截断、最多 50 张。
-取数前有一步**对外不可见、对内绕不开的 id 名字空间翻译**：对外入参沿用书架的说法（`book_id` = 书），
-而卡片挂在 projects 上（一本书的卡片挂在这本书自己的项目下，见 `ensureBookProject`），所以先把 book
-翻成 project，**book 锚与 project 锚两边都读、按 id 去重合并**（早期卡落在 book 锚），翻不到就如实说明。
+**`read_excerpts` 已删除**（2026-09-02，工具数 5 → 4）：它读的是画布写作卡片，画布整条线冻结退役后
+这件工具是死重，连同 `core/tools/readExcerpts.ts`、`McpToolDeps` 的 `listProjects` / `loadCardDocs`
+两个取数口与无头侧的实现一并删掉（`projects` / `canvas_cards` 表原样保留，不写迁移）。
 
 **随老画布退役的三件写入工具**（2026-08-23 删除，工具数 7 → 4）：往画布写内容的那三件随岛/簇/节点
-模型一起下线，待按写作卡片模型重做。用户侧的安装说明见 `docs/mcp桥安装指南.md`（已是 4 件的口径）。
+模型一起下线。用户侧的安装说明见 `docs/mcp桥安装指南.md`。
 
 ## 流完轻量清理与 suffix 双变体（V1 历史，BEV-313 D4）
 

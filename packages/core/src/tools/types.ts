@@ -1,7 +1,7 @@
 /**
  * tools/types.ts — 工具语义层的入参出参与执行依赖（从 src/services/mcpBridgeService.ts 搬）。
  *
- * 这里的取数类型刻意只声明**工具真正读到的那几个字段**，不照抄 app 内的 Book / CardDoc /
+ * 这里的取数类型刻意只声明**工具真正读到的那几个字段**，不照抄 app 内的 Book /
  * NormalizedSearchResult：core 不该认识前端的领域模型，而前端那几个类型是这几个的超集，
  * 结构化类型让 productionMcpToolDeps 原样满足本接口，无需任何适配代码。
  */
@@ -57,28 +57,6 @@ export interface McpChunk {
   chapterTitle?: string;
 }
 
-/** 项目摘要里翻译用得上的那几个字段（ProjectSummary 的子集，统计一个都用不上） */
-export interface McpProjectRef {
-  id: string;
-  name: string;
-  sourceTopicId: string | null;
-  sourceBookIds: string[];
-}
-
-/** 画布范围：书镜头 / 项目镜头（同 app 内 CanvasScope） */
-export interface McpCanvasScope {
-  kind: 'book' | 'project';
-  id: string;
-}
-
-/** 画布写作卡片（CardDoc 的子集）。docJson 为 TipTap 文档 JSON 原文 */
-export interface McpCardDoc {
-  id: string;
-  title: string;
-  docJson: string;
-  updatedAt?: number;
-}
-
 /** 一条检索命中（NormalizedSearchResult 的子集，只取工具出参要用的字段） */
 export interface McpSearchResult {
   snippet: string;
@@ -111,7 +89,7 @@ export interface McpSearchInput {
 }
 
 /**
- * 四件只读工具的执行依赖。app 内的生产接线见 mcpBridgeService.productionMcpToolDeps，
+ * 三件只读工具的执行依赖。app 内的生产接线见 mcpBridgeService.productionMcpToolDeps，
  * 无头侧见 core/node/deps.ts 的 createNodeToolDeps，单测一律自己传桩。
  */
 export interface McpToolDeps {
@@ -124,10 +102,7 @@ export interface McpToolDeps {
   findChunk: (chunkId: string) => Promise<McpChunk | null>;
   /** 同一章的全部段落块（按 seq 升序 = 原文顺序） */
   listChapterChunks: (chapterChunkId: string) => Promise<McpChunk[]>;
-  listProjects: () => Promise<McpProjectRef[]>;
   searchBooks: (input: McpSearchInput) => Promise<McpSearchResult[]>;
-  /** 某个画布范围下的写作卡片（read_excerpts 的取数口，同 app 内画布用的那一份） */
-  loadCardDocs: (scope: McpCanvasScope) => Promise<McpCardDoc[]>;
   /** 按来源 URL 查已在架的书（import_article 先查重，命中就不再导一遍） */
   findBookBySourceUrl: (url: string) => Promise<McpBook | null>;
 }
