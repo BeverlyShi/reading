@@ -14,6 +14,7 @@
  * 测试直接喂内存数据（参照 packages/core 的 retrieval ports 风格）。
  */
 
+import { stripBlockId } from './blockIds';
 import { parsePage, type QuestionStatus, type WikiRelations } from './frontmatter';
 import { extractLinks, normalizeLinkTarget } from './links';
 import { listTree, readFile, type WikiEntry } from './wikiService';
@@ -52,6 +53,8 @@ export interface WikiPage {
   mergedFrom: string[];
   relations: WikiRelations;
   bookId: string | null;
+  /** 正文首段的一行摘要（已去掉链接语法与行内标记，最多 SUMMARY_MAX 字）；没有正文就是空串 */
+  summary: string;
   /** 正文链接里解析成功的目标（rel） */
   outLinks: string[];
   /** 正文里链到但库中找不到的名字（保留原名） */
@@ -133,9 +136,37 @@ type PageSeed =
       mergedFrom: string[];
       relations: WikiRelations;
       bookId: string | null;
+      summary: string;
       linkNames: string[];
       parseWarnings: string[];
     };
+
+/** 摘要长度：列表里一行放得下的量，超出截断（不补省略号，UI 自己截） */
+const SUMMARY_MAX = 80;
+
+/** 不像正文的行：空行、标题、列表项、围栏、图片、分隔线——摘要从第一行正文取 */
+const SUMMARY_SKIP = /^(?:#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t]|:{3}|```|---|!\[)/;
+
+/**
+ * 正文首段的一行摘要：跳过不像正文的行，把链接语法换成看得懂的字。
+ * 只给列表里那一行灰字用，不求精确——渲染不了的语法宁可丢掉也不显示原始标记。
+ */
+function summaryFromBody(body: string): string {
+  for (const raw of body.split(/\r?\n/)) {
+    const line = stripBlockId(raw.trim()).trim();
+    if (!line || SUMMARY_SKIP.test(line)) continue;
+    const text = line
+      // `[[页|别名]]` 显示别名，`[[页#^id]]` / `[[页]]` 显示页名
+      .replace(/\[\[([^[\]]+)\]\]/g, (_, inner: string) => {
+        const [target, alias] = inner.split('|');
+        return (alias ?? target.replace(/#.*$/, '')).trim();
+      })
+      .replace(/[*`]/g, '')
+      .trim();
+    if (text) return text.slice(0, SUMMARY_MAX);
+  }
+  return '';
+}
 
 function seedFromText(rel: string, text: string, mtimeMs: number | null): PageSeed {
   const parsed = parsePage(text);
@@ -149,6 +180,7 @@ function seedFromText(rel: string, text: string, mtimeMs: number | null): PageSe
     mergedFrom: parsed.meta.mergedFrom,
     relations: parsed.meta.relations,
     bookId: parsed.meta.bookId,
+    summary: summaryFromBody(parsed.body),
     linkNames: extractLinks(parsed.body),
     parseWarnings: parsed.warnings,
   };
@@ -181,6 +213,7 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
       mergedFrom: seed.mergedFrom,
       relations: seed.relations,
       bookId: seed.bookId,
+      summary: seed.summary,
       outLinks: [],
       danglingLinks: [],
       linkNames: seed.linkNames,
@@ -311,6 +344,7 @@ export function updateWikiIndexPage(
         mergedFrom: page.mergedFrom,
         relations: page.relations,
         bookId: page.bookId,
+        summary: page.summary,
         linkNames: page.linkNames,
         parseWarnings: page.parseWarnings,
       });

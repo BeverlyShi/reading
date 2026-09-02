@@ -274,6 +274,7 @@ function App() {
                   onRenamed={openOutputDoc}
                   onOpenPage={rel => void openWikiPage(rel)}
                   onOpenBook={openBookFromSidebar}
+                  onBrowse={() => void selectTab('questions')}
                 />
               )}
             </div>

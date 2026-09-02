@@ -338,3 +338,36 @@ describe('updateWikiIndexPage', () => {
     expect(incremental.byRel.get('concepts/概念.md')).not.toBe(prev.byRel.get('concepts/概念.md'));
   });
 });
+
+describe('buildWikiIndex · 一行摘要', () => {
+  const summaryOf = (index: WikiIndex) => index.byRel.get('concepts/概念.md')!.summary;
+
+  it('取正文第一段，链接换成看得懂的字', async () => {
+    const index = await buildWikiIndex(memoryPorts({
+      'concepts/概念.md': page('', '这是**第一段**，讲的是 [[另一个概念|别名]] 与 [[某本书#^k3f9a2]]。 ^ab12cd'),
+      'concepts/另一个概念.md': page(''),
+    }));
+    expect(summaryOf(index)).toBe('这是第一段，讲的是 别名 与 某本书。');
+  });
+
+  it('跳过标题、列表、图片与围栏，取第一行像正文的', async () => {
+    const index = await buildWikiIndex(memoryPorts({
+      'concepts/概念.md': page('', [
+        '## 小标题',
+        '',
+        '- 列表项不算',
+        '![图](./a.png)',
+        ':::note',
+        '真正的第一段在这里。',
+      ].join('\n')),
+    }));
+    expect(summaryOf(index)).toBe('真正的第一段在这里。');
+  });
+
+  it('没有正文就是空串，改一页后摘要跟着变', async () => {
+    const index = await buildWikiIndex(memoryPorts({ 'concepts/概念.md': page('', '# 只有标题') }));
+    expect(summaryOf(index)).toBe('');
+    const next = updateWikiIndexPage(index, 'concepts/概念.md', page('', '补了一句正文。'), null);
+    expect(summaryOf(next)).toBe('补了一句正文。');
+  });
+});

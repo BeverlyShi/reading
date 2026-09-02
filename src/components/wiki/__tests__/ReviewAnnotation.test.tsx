@@ -23,6 +23,7 @@ function page(title: string, type: WikiPageType): WikiPage {
     mergedFrom: [],
     relations: emptyRelations(),
     bookId: null,
+    summary: '',
     outLinks: [],
     danglingLinks: [],
     linkNames: [],

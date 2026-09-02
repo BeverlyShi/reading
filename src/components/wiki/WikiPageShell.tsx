@@ -10,7 +10,7 @@
  * 窄屏（<1024px）不启用多栏：退回今天的上下堆叠版面，节点点击照旧整页跳转。
  *
  * 输出页也走这只外壳（页头 meta / header 都给 null——标题与保存状态在它自己的顶栏里），
- * 正文位置换成输出编辑器，多栏并置与右侧关系图因此与 wiki 页一模一样。
+ * 正文位置换成输出编辑器，多栏并置因此与 wiki 页一模一样；右栏则由 sidebar 整个换成线索面板。
  */
 
 import { type ReactNode } from 'react';
@@ -25,7 +25,7 @@ import { RelationGraph } from './RelationGraph';
 import { COL_W, GAP, usePeekColumns } from './usePeekColumns';
 import { typeDotClass } from './wikiVisuals';
 
-export function WikiPageShell({ page, title, meta, header, body, aside, index, names, onOpenPage, onOpenBook }: {
+export function WikiPageShell({ page, title, meta, header, body, aside, sidebar, index, names, onOpenPage, onOpenBook }: {
   page: WikiPage;
   /** 页面标题：多栏模式进主栏的栏头（栏头出了标题，正文里就不再来一个 h1） */
   title: string;
@@ -40,6 +40,11 @@ export function WikiPageShell({ page, title, meta, header, body, aside, index, n
   body: (onOpenPage: OpenPeek) => ReactNode;
   /** 常驻右栏里关系图之外的内容；没有就不出 */
   aside?: ReactNode;
+  /**
+   * 整个换掉右栏（输出页的线索面板）：给了就不出关系图与 aside，三种版面一视同仁。
+   * 与 body 同理是渲染函数——面板里点页面在多栏态要开预览栏，窄屏要整页跳转。
+   */
+  sidebar?: (openPage: OpenPeek, openRels: Set<string>) => ReactNode;
   index: WikiIndex;
   names: WikiNameIndex;
   /** 正式跳转：只读栏的「在本页打开」与窄屏下的节点点击走它 */
@@ -60,8 +65,12 @@ export function WikiPageShell({ page, title, meta, header, body, aside, index, n
           <div className={cn('flex flex-col lg:flex-row gap-8', header && 'mt-5')}>
             <div className="flex-1 min-w-0">{body(onOpenPage)}</div>
             <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
-              <RelationGraph page={page} index={index} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
-              {aside}
+              {sidebar ? sidebar(onOpenPage, new Set()) : (
+                <>
+                  <RelationGraph page={page} index={index} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
+                  {aside}
+                </>
+              )}
             </aside>
           </div>
         </div>
@@ -128,14 +137,18 @@ export function WikiPageShell({ page, title, meta, header, body, aside, index, n
         </div>
       </PeekContext.Provider>
       <aside className="w-[400px] shrink-0 h-full overflow-y-auto border-l border-border px-4 py-5 space-y-4">
-        <RelationGraph
-          page={page}
-          index={index}
-          openRels={openRels}
-          onOpenPage={peek.openPeek}
-          onOpenBook={onOpenBook}
-        />
-        {aside}
+        {sidebar ? sidebar(peek.openPeek, openRels) : (
+          <>
+            <RelationGraph
+              page={page}
+              index={index}
+              openRels={openRels}
+              onOpenPage={peek.openPeek}
+              onOpenBook={onOpenBook}
+            />
+            {aside}
+          </>
+        )}
       </aside>
     </div>
   );

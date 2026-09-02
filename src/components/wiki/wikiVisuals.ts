@@ -6,6 +6,7 @@
  */
 
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
+import type { RelationKind } from '@/services/wiki/localGraph';
 import type { PageReviewState } from '@/services/wiki/reviewEngine';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
 
@@ -62,3 +63,19 @@ export const BOOK_CHIP = {
   interactive: 'hover:border-primary/40 hover:text-primary transition-colors',
   missing: 'opacity-60 cursor-default',
 };
+
+/** 五种线型：色值取画布同一套中性灰蓝，冲突用功能色 danger。关系图与线索面板共用 */
+export const EDGE_STYLE: Record<RelationKind, { stroke: string; width: number; dash?: string }> = {
+  parent: { stroke: 'var(--canvas-sum)', width: 2 },
+  related: { stroke: 'var(--canvas-edge)', width: 1 },
+  depends: { stroke: 'var(--canvas-edge)', width: 1, dash: '5 4' },
+  conflict: { stroke: 'var(--danger)', width: 1.5 },
+  link: { stroke: 'var(--canvas-handle)', width: 1 },
+};
+
+/**
+ * 一端是输出页的边：不分关系类型，一律主色虚线。
+ * 「这条线通向我自己写的东西」比「这是哪种关系」更该一眼看出来——输出页只会以正文链接
+ * 相连，原本的五种线型在这儿也分不出名堂。
+ */
+export const OUTPUT_EDGE_STYLE = { stroke: 'var(--primary)', width: 1, dash: '2 3' };

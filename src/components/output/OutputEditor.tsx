@@ -11,13 +11,13 @@
  * 编辑器只在挂载时吃一次内容，换文档靠外层换 key 重建（与 WikiEditor 同一套做法）。
  */
 
-import { useMemo } from 'react';
+import { useMemo, type Ref } from 'react';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
-import { WikiEditor } from '@/components/wiki/WikiEditor';
+import { WikiEditor, type WikiEditorHandle } from '@/components/wiki/WikiEditor';
 import type { OpenPeek } from '@/components/wiki/peekContext';
 
-export function OutputEditor({ markdown, onChange, rel, onOpenPage, onSuggestingChange }: {
+export function OutputEditor({ markdown, onChange, rel, onOpenPage, onSuggestingChange, editorRef, onCursorLinks }: {
   /** 挂载时的初始正文（markdown）；之后的变化由外层换 key 重建来接 */
   markdown: string;
   /** 每次改动后的整份 markdown */
@@ -28,6 +28,10 @@ export function OutputEditor({ markdown, onChange, rel, onOpenPage, onSuggesting
   onOpenPage: OpenPeek;
   /** `[[` 补全菜单开/关：外层据此暂缓自动保存 */
   onSuggestingChange?: (active: boolean) => void;
+  /** 线索面板的「引用」按钮要往光标处插 `[[页面]]`，句柄从这儿透出去 */
+  editorRef?: Ref<WikiEditorHandle>;
+  /** 光标所在段落引用到了哪几页：线索面板据此跟着光标换焦点 */
+  onCursorLinks?: (rels: string[]) => void;
 }) {
   // 与 wiki 同一份索引：`[[链接]]` 判存在、补全候选都按全库口径来
   const { index } = useWikiIndex();
@@ -43,6 +47,8 @@ export function OutputEditor({ markdown, onChange, rel, onOpenPage, onSuggesting
       onOpenPage={onOpenPage}
       onSuggestingChange={onSuggestingChange}
       kind="output"
+      editorRef={editorRef}
+      onCursorLinks={onCursorLinks}
     />
   );
 }

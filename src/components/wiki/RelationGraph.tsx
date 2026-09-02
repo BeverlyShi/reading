@@ -31,16 +31,7 @@ import {
 import type { WikiIndex, WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
 import { useBookTitles, type BookTitles } from './useBookTitles';
-import { BOOK_CHIP, TYPE_META } from './wikiVisuals';
-
-/** 五种线型：色值取画布同一套中性灰蓝，冲突用功能色 danger */
-const EDGE_STYLE: Record<RelationKind, { stroke: string; width: number; dash?: string }> = {
-  parent: { stroke: 'var(--canvas-sum)', width: 2 },
-  related: { stroke: 'var(--canvas-edge)', width: 1 },
-  depends: { stroke: 'var(--canvas-edge)', width: 1, dash: '5 4' },
-  conflict: { stroke: 'var(--danger)', width: 1.5 },
-  link: { stroke: 'var(--canvas-handle)', width: 1 },
-};
+import { BOOK_CHIP, EDGE_STYLE, OUTPUT_EDGE_STYLE, TYPE_META } from './wikiVisuals';
 
 /** 合并两侧邻居时取最强的一种关系：与 localGraph 里的强弱口径同一套 */
 const KIND_RANK: Record<RelationKind, number> = {
@@ -50,13 +41,6 @@ const KIND_RANK: Record<RelationKind, number> = {
   related: 3,
   link: 4,
 };
-
-/**
- * 一端是输出页的边：不分关系类型，一律主色虚线。
- * 「这条线通向我自己写的东西」比「这是哪种关系」更该一眼看出来——输出页只会以正文链接
- * 相连，原本的五种线型在这儿也分不出名堂。
- */
-const OUTPUT_EDGE_STYLE = { stroke: 'var(--primary)', width: 1, dash: '2 3' };
 
 const CENTER_KEY = '__center__';
 const TYPE_ORDER: WikiPageType[] = ['question', 'source', 'concept', 'entity', 'output'];
