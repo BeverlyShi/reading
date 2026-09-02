@@ -353,3 +353,67 @@ describe('批 2a · 容器块往返保真', () => {
     expect(roundtripMarkdown(once)).toBe(once);
   });
 });
+
+describe('段落引用 · 块 id 与出处角标', () => {
+  it('段落末尾的块 id 原样进出', () => {
+    keepsBytes('这是一段话。 ^k3f9a2');
+  });
+
+  it('标题末尾的块 id 原样进出', () => {
+    keepsBytes('## 二级标题 ^ab12cd');
+  });
+
+  it('块 id 存成属性，不留在正文里', () => {
+    const doc = markdownToDoc('这是一段话。 ^k3f9a2');
+    const paragraph = (doc.content ?? [])[0];
+    expect(paragraph.attrs?.blockId).toBe('k3f9a2');
+    expect(paragraph.content).toEqual([{ type: 'text', text: '这是一段话。' }]);
+  });
+
+  it('标题的块 id 同样存成属性，标题文字里不留尾巴', () => {
+    const doc = markdownToDoc('## 二级标题 ^ab12cd');
+    const heading = (doc.content ?? [])[0];
+    expect(heading.attrs).toMatchObject({ level: 2, blockId: 'ab12cd' });
+    expect(heading.content).toEqual([{ type: 'text', text: '二级标题' }]);
+  });
+
+  it('没有块 id 的段落不受影响', () => {
+    keepsBytes('普通段落，末尾没有 id。');
+    expect(markdownToDoc('普通段落').content?.[0].attrs?.blockId ?? null).toBeNull();
+  });
+
+  it('列表项里的 ` ^id` 是字面量，不当块 id 认', () => {
+    const item = (markdownToDoc('- 列表项 ^ab12cd').content ?? [])[0].content?.[0].content?.[0];
+    expect(item?.attrs?.blockId ?? null).toBeNull();
+    expect(item?.content).toEqual([{ type: 'text', text: '列表项 ^ab12cd' }]);
+    keepsBytes('- 列表项 ^ab12cd');
+    keepsBytes('1. 有序项 ^ab12cd');
+  });
+
+  it('引用块里的块 id 往返一字不差', () => {
+    keepsBytes('> 引用 ^ab12cd');
+  });
+
+  it('出处角标 `[[页面#^块id]]` 拆得出块 id，序列化仍是原文', () => {
+    const doc = markdownToDoc('句尾[[折现率#^k3f9a2]]');
+    const link = (doc.content ?? [])[0].content?.[1];
+    expect(link?.attrs).toMatchObject({ target: '折现率', alias: null, blockId: 'k3f9a2' });
+    keepsBytes('句尾[[折现率#^k3f9a2]]');
+  });
+
+  it('带别名的出处角标同样拆得出', () => {
+    const doc = markdownToDoc('句尾[[折现率#^k3f9a2|别称]]');
+    const link = (doc.content ?? [])[0].content?.[1];
+    expect(link?.attrs).toMatchObject({ target: '折现率', alias: '别称', blockId: 'k3f9a2' });
+    keepsBytes('句尾[[折现率#^k3f9a2|别称]]');
+  });
+
+  it('普通 `[[链接]]` 没有块 id', () => {
+    const doc = markdownToDoc('见[[折现率]]');
+    expect((doc.content ?? [])[0].content?.[1]?.attrs?.blockId ?? null).toBeNull();
+  });
+
+  it('一段话既带出处角标又带自己的块 id', () => {
+    keepsBytes('引来的一句话[[折现率#^k3f9a2]] ^zz9911');
+  });
+});

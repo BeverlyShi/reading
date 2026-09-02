@@ -172,6 +172,21 @@ describe('preprocessWikiLinks', () => {
     const src = ['```md', '[[折现率]]', '```', '行内 `[[折现率]]` 不算'].join('\n');
     expect(preprocessWikiLinks(src, names)).toBe(src);
   });
+
+  it('块 id 不进显示，列表项里的原样留着（段落引用 · 形态二）', async () => {
+    const names = buildNameIndex(await fixture());
+    expect(preprocessWikiLinks('这是一段话。 ^k3f9a2', names)).toBe('这是一段话。');
+    expect(preprocessWikiLinks('- 列表项 ^k3f9a2', names)).toBe('- 列表项 ^k3f9a2');
+  });
+
+  it('出处角标换成全篇顺序的序号，块 id 挂在 href 上', async () => {
+    const names = buildNameIndex(await fixture());
+    const out = preprocessWikiLinks('甲[[折现率#^k3f9a2]]。乙[[折现率#^ab12cd]]。', names);
+    expect(out).toBe(
+      `甲[1](wiki:${encodeURIComponent('concepts/折现率.md')}#^k3f9a2)。`
+      + `乙[2](wiki:${encodeURIComponent('concepts/折现率.md')}#^ab12cd)。`,
+    );
+  });
 });
 
 describe('classifyHref', () => {
@@ -180,6 +195,13 @@ describe('classifyHref', () => {
     expect(classifyHref(`wiki:${encodeURIComponent('concepts/折现率.md')}`, names))
       .toEqual({ kind: 'page', rel: 'concepts/折现率.md' });
     expect(classifyHref('wiki-dangling:x', names)).toEqual({ kind: 'dangling' });
+  });
+
+  it('带块 id 的出处角标：rel 照旧解析，块 id 单独给出来', async () => {
+    const names = buildNameIndex(await fixture());
+    expect(classifyHref(`wiki:${encodeURIComponent('concepts/折现率.md')}#^k3f9a2`, names))
+      .toEqual({ kind: 'page', rel: 'concepts/折现率.md', blockId: 'k3f9a2' });
+    expect(classifyHref('wiki-dangling:x#^k3f9a2', names)).toEqual({ kind: 'dangling', blockId: 'k3f9a2' });
   });
 
   it('相对路径 .md 现场解析，解析不到算悬空', async () => {

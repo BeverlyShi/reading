@@ -11,6 +11,7 @@
 import { createContext, useContext } from 'react';
 import type { WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
+import type { OpenPeek } from './peekContext';
 
 export interface WikiEditorContextValue {
   /** 页面名索引：判断 `[[名]]` 指向的页面存不存在 */
@@ -19,7 +20,8 @@ export interface WikiEditorContextValue {
   rel: string;
   /** 当前页面类型：同名页按类型择优（与阅读态同口径） */
   fromType?: WikiPageType;
-  onOpenPage: (rel: string) => void;
+  /** 点 `[[链接]]` 跳过去；出处角标另带 blockId，要求打开后滚到那一段 */
+  onOpenPage: OpenPeek;
 }
 
 const EMPTY: WikiEditorContextValue = {

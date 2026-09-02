@@ -15,6 +15,7 @@ import { useMemo } from 'react';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { WikiEditor } from '@/components/wiki/WikiEditor';
+import type { OpenPeek } from '@/components/wiki/peekContext';
 
 export function OutputEditor({ markdown, onChange, rel, onOpenPage, onSuggestingChange }: {
   /** 挂载时的初始正文（markdown）；之后的变化由外层换 key 重建来接 */
@@ -24,7 +25,7 @@ export function OutputEditor({ markdown, onChange, rel, onOpenPage, onSuggesting
   /** 当前文档路径：喂给 NodeView 按文档目录解析图片的相对路径 */
   rel: string;
   /** 点正文里的 `[[链接]]`：宽屏开预览栏，窄屏整页跳转（由外壳决定给哪个） */
-  onOpenPage: (rel: string) => void;
+  onOpenPage: OpenPeek;
   /** `[[` 补全菜单开/关：外层据此暂缓自动保存 */
   onSuggestingChange?: (active: boolean) => void;
 }) {

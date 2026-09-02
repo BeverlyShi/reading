@@ -17,11 +17,17 @@ import {
   ReactNodeViewRenderer,
   type NodeViewProps,
 } from '@tiptap/react';
+import { findBlockText } from '@/services/wiki/blockIds';
 import { resolveName } from '@/services/wiki/pageView';
 import { wikiMarkdownExtensions } from '@/services/wiki/markdownRoundtrip';
+import { readFile } from '@/services/wiki/wikiService';
+import { useWikiStore } from '@/stores/wikiStore';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
 import { BLOCK_CLASS, gridClass } from './wikiBlockStyles';
 import { WikiInlineImage } from './WikiInlineImage';
 import { useWikiEditorContext } from './wikiEditorContext';
+import { typeDotClass } from './wikiVisuals';
 // 顶层 katex 0.18 自己那份 CSS：类名都带 katex- 前缀，与阅读态引的 rehype-katex 0.16
 // 那份（类名不带前缀）选择器不重叠，两份同时加载互不干扰。
 import 'katex/dist/katex.min.css';
@@ -147,7 +153,12 @@ function ContainerView({ node }: NodeViewProps) {
 
 // ── wiki 链接 ─────────────────────────────────────────────────────────────
 
-function WikiLinkView({ node, selected }: NodeViewProps) {
+/** wikiLink 有两副面孔：普通 `[[链接]]` 与带块 id 的出处角标（段落引用 · 形态二） */
+function WikiLinkView(props: NodeViewProps) {
+  return props.node.attrs.blockId ? <CitationView {...props} /> : <PlainLinkView {...props} />;
+}
+
+function PlainLinkView({ node, selected }: NodeViewProps) {
   const { names, fromType, onOpenPage } = useWikiEditorContext();
   const target = String(node.attrs.target ?? '');
   const alias = node.attrs.alias == null ? null : String(node.attrs.alias);
@@ -172,6 +183,147 @@ function WikiLinkView({ node, selected }: NodeViewProps) {
           {label}
         </span>
       )}
+    </NodeViewWrapper>
+  );
+}
+
+// ── 出处角标 ──────────────────────────────────────────────────────────────
+
+/**
+ * 悬停浮层里的源段落预览要回头读一次源页面。同一页上多个角标共用一次读盘，
+ * 缓存 30 秒过期——预览栏里改了源页面，等一会儿再看就是新的。
+ */
+const PREVIEW_TTL = 30_000;
+const previewCache = new Map<string, { at: number; text: Promise<string> }>();
+
+function readPageMarkdown(root: string, rel: string): Promise<string> {
+  const key = `${root}\u0000${rel}`;
+  const hit = previewCache.get(key);
+  if (hit && Date.now() - hit.at < PREVIEW_TTL) return hit.text;
+  const text = readFile(root, rel);
+  // 读失败不留在缓存里，下次悬停重试
+  text.catch(() => { previewCache.delete(key); });
+  previewCache.set(key, { at: Date.now(), text });
+  return text;
+}
+
+type SourceState =
+  | { kind: 'loading' }
+  | { kind: 'text'; text: string }
+  /** 页面还在，那一段被删了 */
+  | { kind: 'gone' };
+
+/** 本篇里第几个出处角标：按文档顺序现算，前面增删角标要跟着重排 */
+function useCitationSeq(props: NodeViewProps): number {
+  const { editor, getPos } = props;
+  const posRef = useRef(getPos);
+  posRef.current = getPos;
+  const [seq, setSeq] = useState(1);
+
+  useEffect(() => {
+    const update = () => {
+      const self = posRef.current?.();
+      if (self == null) return;
+      let n = 0;
+      let mine = 0;
+      editor.state.doc.descendants((child, at) => {
+        if (child.type.name !== 'wikiLink' || !child.attrs.blockId) return true;
+        n += 1;
+        if (at === self) mine = n;
+        return false;
+      });
+      if (mine > 0) setSeq(mine);
+    };
+    update();
+    editor.on('update', update);
+    return () => { editor.off('update', update); };
+  }, [editor]);
+
+  return seq;
+}
+
+/**
+ * 出处角标：正文里只是一个上标序号，悬停才出浮层（来源页名 + 源段落预览 + 两个动作）。
+ * 源页面不在索引里、或那一段已被删掉，角标画成灰的——出处失效要看得见，但不吞正文。
+ */
+function CitationView(props: NodeViewProps) {
+  const { node, selected, deleteNode } = props;
+  const { names, fromType, onOpenPage } = useWikiEditorContext();
+  const root = useWikiStore(s => s.root);
+  const target = String(node.attrs.target ?? '');
+  const blockId = String(node.attrs.blockId ?? '');
+  const page = useMemo(() => resolveName(names, target, fromType), [names, target, fromType]);
+  const seq = useCitationSeq(props);
+  const [open, setOpen] = useState(false);
+  const [source, setSource] = useState<SourceState>({ kind: 'loading' });
+
+  // 读盘只在真的要看的时候发生：正文里可能有几十个角标，不能开页面就全读一遍
+  useEffect(() => {
+    if (!open || !page || !root) return;
+    let alive = true;
+    setSource({ kind: 'loading' });
+    readPageMarkdown(root, page.rel)
+      .then(markdown => {
+        if (!alive) return;
+        const text = findBlockText(markdown, blockId);
+        setSource(text ? { kind: 'text', text } : { kind: 'gone' });
+      })
+      .catch(() => { if (alive) setSource({ kind: 'gone' }); });
+    return () => { alive = false; };
+  }, [open, page, root, blockId]);
+
+  const stale = !page || source.kind === 'gone';
+
+  return (
+    <NodeViewWrapper as="span" className={`inline ${selected ? SELECTED_RING : ''}`}>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger
+          nativeButton={false}
+          openOnHover
+          delay={300}
+          render={<sup />}
+          contentEditable={false}
+          title={page ? page.rel : '来源页面不存在'}
+          // 编辑器里点原子节点默认是选中它，这里拦下来只留浮层
+          onMouseDown={(e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); }}
+          className={cn(
+            'mx-px align-super text-[10px] cursor-pointer tabular-nums',
+            stale ? 'text-muted-foreground/60' : 'text-primary',
+          )}
+        >
+          {seq}
+        </PopoverTrigger>
+        <PopoverContent align="start" side="bottom" className="w-[280px] p-2.5">
+          <div className="flex items-center gap-1.5 text-[12px] text-foreground">
+            {page && <span className={typeDotClass(page.type)} />}
+            <span className="min-w-0 truncate">{page ? page.title : target}</span>
+          </div>
+          <div className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground line-clamp-3 whitespace-pre-wrap">
+            {!page ? '来源页面不存在'
+              : source.kind === 'loading' ? '读取中…'
+              : source.kind === 'gone' ? '来源段落已删除'
+              : source.text}
+          </div>
+          <div className="mt-2 flex items-center gap-1.5">
+            {page && (
+              <button
+                onMouseDown={e => e.preventDefault()}
+                onClick={() => { setOpen(false); onOpenPage(page.rel, { blockId }); }}
+                className="h-6 px-2 rounded-md text-[12px] text-primary hover:bg-muted transition-colors"
+              >
+                打开来源
+              </button>
+            )}
+            <button
+              onMouseDown={e => e.preventDefault()}
+              onClick={() => { setOpen(false); deleteNode(); }}
+              className="h-6 px-2 rounded-md text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+            >
+              去掉出处
+            </button>
+          </div>
+        </PopoverContent>
+      </Popover>
     </NodeViewWrapper>
   );
 }

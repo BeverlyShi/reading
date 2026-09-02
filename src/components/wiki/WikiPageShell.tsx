@@ -20,7 +20,7 @@ import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
 import { ColumnFrame } from './ColumnFrame';
 import { PeekColumn } from './PeekColumn';
-import { PeekContext } from './peekContext';
+import { PeekContext, type OpenPeek } from './peekContext';
 import { RelationGraph } from './RelationGraph';
 import { COL_W, GAP, usePeekColumns } from './usePeekColumns';
 import { typeDotClass } from './wikiVisuals';
@@ -37,7 +37,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, index, n
    * 正文那一列（审查条、冲突条、正文本身）。给的是渲染函数不是节点：正文里的 wiki 链接
    * 宽屏要开预览栏、窄屏要整页跳转，处理器只有外壳知道。
    */
-  body: (onOpenPage: (rel: string) => void) => ReactNode;
+  body: (onOpenPage: OpenPeek) => ReactNode;
   /** 常驻右栏里关系图之外的内容；没有就不出 */
   aside?: ReactNode;
   index: WikiIndex;
@@ -112,6 +112,10 @@ export function WikiPageShell({ page, title, meta, header, body, aside, index, n
                   page={index.byRel.get(rel)}
                   names={names}
                   pinned={peek.pinned.has(rel)}
+                  // 出处角标点「打开来源」：这一栏开出来后滚到那一段并高亮
+                  locate={peek.anchor?.rel === rel
+                    ? { blockId: peek.anchor.blockId, seq: peek.anchor.seq }
+                    : undefined}
                   onClose={() => peek.closePeek(rel)}
                   onTogglePin={() => peek.togglePin(rel)}
                   onOpenPage={() => onOpenPage(rel)}

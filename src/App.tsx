@@ -134,7 +134,8 @@ function App() {
     if (view.page === 'reader') nav.replace(next); else nav.push(next);
   }, [nav, view]);
 
-  // 输出清单点文档 → 编辑页；编辑页里改名换了文件路径也走这里（replace，不入栈）。
+  // 输出清单点文档 → 编辑页；编辑页里改名换了文件路径也走这里（replace，不入栈）——
+  // 改名换的是同一篇的路径，不该在返回栈里多出一层「改名前的那一篇」。
   // 自动保存最多让改动在盘外待 800ms，离开不必确认（存失败才拦，见 selectTab 的 dirty）。
   const openOutputDoc = useCallback((rel: string) => {
     const next = { page: 'outputDoc', rel } as const;
@@ -152,9 +153,9 @@ function App() {
       if (view.rel === rel) return;
       if (useWikiStore.getState().dirty && !await confirmDialog('有未保存的修改，确定离开吗？')) return;
     }
-    if (isOutputRel(rel)) { openOutputDoc(rel); return; }
-    nav.push({ page: 'wiki', rel });
-  }, [nav, view, openOutputDoc]);
+    // 输出页之间换文件与 wiki 页同款：压栈，返回能回到上一篇（改名才是 replace，见 openOutputDoc）
+    nav.push(isOutputRel(rel) ? { page: 'outputDoc', rel } : { page: 'wiki', rel });
+  }, [nav, view]);
 
   // 切 tab = 横跳（replace，不压栈）：从详情页切走同样只换当前这一屏。
   // 再点一次当前 tab 回到它的一级（书库二级的 topicId 一并丢掉）。
