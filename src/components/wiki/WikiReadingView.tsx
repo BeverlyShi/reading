@@ -7,7 +7,7 @@
  *
  * 参与审查的三类页（问题/概念/实体）多两件事：顶部一条 bar（从未审查 / 有未审查改动）与
  * 元信息区的三态行；有未审查改动时正文不再整体一个 WikiMarkdown，改成逐块渲染、在每条改动
- * 的锚点插一枚批注块（见 ReviewAnnotation / usePageReview）。来源页与索引外的页不出任何审查元素。
+ * 的锚点插一枚批注块（见 ReviewBody / usePageReview）。来源页与索引外的页不出任何审查元素。
  *
  * 版面本身（栏区 + 常驻右栏）由 WikiPageShell 出：两类版面只负责给它页头、正文、右栏附加内容，
  * 关系图与预览栏的多栏并置在外壳里，两类页面因此同一套行为。
@@ -17,7 +17,7 @@
  * agent 改了什么，正文退回逐块只读渲染 + 批注，审查完再回到可编辑。
  */
 
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, Book, ChevronDown, ChevronRight } from 'lucide-react';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import {
@@ -30,13 +30,12 @@ import {
   type WikiNameIndex,
 } from '@/services/wiki/pageView';
 import type { PageEditors } from '@/services/wiki/pageAttribution';
-import type { ReviewChange } from '@/services/wiki/reviewDiff';
 import type { PageReview } from './usePageReview';
-import { splitBlocks } from '@/services/wiki/reviewBlocks';
-import type { WikiIndex, WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
+import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { EditorAvatars, editorsLabel } from './EditorAvatars';
-import { ReviewAnnotation, ReviewDirtyBar, ReviewNeverBar, ReviewStateLine } from './ReviewAnnotation';
+import { ReviewBody } from './ReviewBody';
+import { ReviewDirtyBar, ReviewNeverBar, ReviewStateLine } from './ReviewAnnotation';
 import { useBookTitles } from './useBookTitles';
 import { WikiMarkdown } from './WikiMarkdown';
 import { WikiPageShell } from './WikiPageShell';
@@ -131,69 +130,6 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
       <div className="max-w-[720px] mx-auto">
         {editor ?? <WikiMarkdown body={body} names={names} rel={rel} onOpenPage={onOpenPage} />}
       </div>
-    </div>
-  );
-}
-
-/**
- * 正文：没有待审查条目时就是常驻编辑器（批 3 之前是一整块 WikiMarkdown）；有条目时按
- * reviewBlocks 的切法逐块渲染——审查期间正文只读，
- * 在每条改动的 anchorIndex 前插一枚批注块。页头那一块不渲染（frontmatter 永远不进正文），
- * 但它的改动作为「页面元信息已更新」贴在最顶上。
- */
-function ReviewBody({ content, body, editor, names, fromType, rel, changes, busy, onAccept, onRevert, onOpenPage }: {
-  content: string;
-  body: string;
-  /** 常驻编辑器：没有待审查条目时正文就是它 */
-  editor?: ReactNode;
-  names: WikiNameIndex;
-  fromType?: WikiPageType;
-  rel: string;
-  changes: ReviewChange[];
-  busy: boolean;
-  onAccept: (changeId: string) => void;
-  onRevert: (changeId: string) => void;
-  onOpenPage: (rel: string) => void;
-}) {
-  const annotated = changes.length > 0;
-  const blocks = useMemo(() => (annotated ? splitBlocks(content).blocks : []), [annotated, content]);
-
-  if (!annotated) {
-    // 有编辑器就用编辑器：正文本身即可编辑，没有「进入编辑」这一步
-    return editor ?? <WikiMarkdown body={body} names={names} fromType={fromType} rel={rel} onOpenPage={onOpenPage} />;
-  }
-
-  const byAnchor = new Map<number, ReviewChange[]>();
-  const frontmatterChanges: ReviewChange[] = [];
-  for (const change of changes) {
-    if (change.isFrontmatter) { frontmatterChanges.push(change); continue; }
-    const at = Math.min(Math.max(change.anchorIndex, 0), blocks.length);
-    byAnchor.set(at, [...(byAnchor.get(at) ?? []), change]);
-  }
-
-  const annotation = (change: ReviewChange) => (
-    <ReviewAnnotation
-      key={change.id}
-      change={change}
-      busy={busy}
-      onAccept={() => onAccept(change.id)}
-      onRevert={() => onRevert(change.id)}
-    />
-  );
-
-  return (
-    <div>
-      {frontmatterChanges.map(annotation)}
-      {blocks.map((block, i) => (
-        <Fragment key={i}>
-          {(byAnchor.get(i) ?? []).map(annotation)}
-          {block.kind !== 'frontmatter' && (
-            <WikiMarkdown body={block.text} names={names} fromType={fromType} rel={rel} onOpenPage={onOpenPage} />
-          )}
-        </Fragment>
-      ))}
-      {/* 锚在文末之后的（末尾被删掉的那些段）挂在最后 */}
-      {(byAnchor.get(blocks.length) ?? []).map(annotation)}
     </div>
   );
 }
