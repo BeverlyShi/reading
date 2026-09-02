@@ -21,7 +21,6 @@ import type { ReaderViewModel } from './viewTypes';
 import type { ReaderShell } from '@/types/reader';
 import { useReaderChrome } from './hooks/useReaderChrome';
 import { useBubbleActions } from './hooks/useBubbleActions';
-import { useCitationJump } from './hooks/useCitationJump';
 import { useReaderReconcile } from './hooks/useReaderReconcile';
 import { useCoverPhase } from './hooks/useCoverPhase';
 import { useSaveProgress } from './hooks/useSaveProgress';
@@ -38,7 +37,7 @@ export interface UseReaderPageParams {
  *
  * 硬纪律：子 hook 的调用顺序严格照抄原单文件自上而下的顺序，且围绕 useEpub 的「进出参数环」——
  * useReaderChrome（产出 handleIframeMouseMove/toggleImmersive）→ 定义 handleSelected/handleBlankClick
- * → useEpub → useBubbleActions/useCitationJump/useReaderReconcile（把 epub 句柄当入参传入）。
+ * → useEpub → useBubbleActions/useReaderReconcile（把 epub 句柄当入参传入）。
  * 打乱顺序会静默改变 effect 执行时序或触发 TDZ。
  */
 export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: UseReaderPageParams): ReaderViewModel {
@@ -128,9 +127,9 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: U
   const {
     containerRef, ready, error, location,
     fontFamily, fontSize,
-    prev, next, displayToAnchor, displayToCfi,
+    prev, next, displayToAnchor,
     setFontFamily, setFontSize,
-    addHighlight, removeHighlight, getBook,
+    addHighlight, getBook,
     reflowNow,
   } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble);
 
@@ -202,11 +201,6 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: U
     useAgentShellStore.getState().openPanel();
   }, [setBubble]);
 
-  // ── BEV-155 / BEV-244：引用跳转（依赖 useEpub 产出，须在其后）──────────────
-  const { handleCitationJump } = useCitationJump({
-    book, ready, displayToCfi, addHighlight, removeHighlight, nonEpubReaderRef,
-  });
-
   // ── Settings sheet / TOC 开合（先声明，供下方 handleSaveApiKey 引用）────────
   const [tocOpen, setTocOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -276,7 +270,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: U
     handleSaveApiKey, handleSaveProxyToken,
     tocOpen, setTocOpen, activeHref, displayToAnchor,
     chapterLabel,
-    resizing, setResizing, handleInspire, handleCitationJump,
+    resizing, setResizing, handleInspire,
     containerRef, ready, error, location, goNext, goPrev, themeBg, themeFg, coverPhase, isResizing, immersive,
     navVisible, showNav, scheduleHide,
     leftBtnVisible, rightBtnVisible, showLeftBtn, hideLeftBtn, showRightBtn, hideRightBtn,
