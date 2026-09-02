@@ -83,7 +83,8 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
   无外键（画布层惯例），但当时**必须接回收**：文件是真实磁盘占用，孤儿行等于永远删不掉的空间。
   读写与两条 GC（`src/services/canvas/cardMedia.ts`）**已随 2026-08-30 画布退役删除，本表无读写方**
   ——存量登记行与数据目录里的文件都原样留着，不再有 GC 跑；Rust 侧 `canvas_media.rs` 两条命令
-  （落盘 / 哈希 / 限长、删文件）仍注册着但无调用方。
+  （落盘 / 哈希 / 限长、删文件）**已于 2026-09-02 摘除**（模块删除 + `lib.rs` 注销），
+  `$APPDATA/canvas_media/blocks/` 下的存量文件不动。
 - **v89**：写作卡片的「收起」位（2026-08-23 建，**2026-08-30 画布退役后无读写方**）——`canvas_cards`
   加一列 `collapsed INTEGER NOT NULL DEFAULT 0`。收起的卡不在画布上长节点、不参与连线，只能从引用它的
   卡里点开弹出（用来收纳「被反复引用但不值得占画布位置」的小卡）。收起时**不清 `x/y`**：旧坐标
@@ -175,11 +176,13 @@ v83–v91 各条目（历史口径）。
 | 原子移动 | `move_book_to_topic`（BEV-298：books 更新 + 新旧项目成员同步，单事务；前端 `bookService.moveBookToTopic` 仅 invoke） |
 | 抓取/转写 | `zhihu_fetch_run` / `zhihu_fetch_close`、`transcribe::transcribe_media` / `transcribe_remote` / `write_transcript_cleanup` / `allow_media_file` |
 | 对外端口 | `extension_server::get_extension_import_token`（浏览器扩展导入 token）、`mcp_endpoint::mcp_tool_result`（MCP 薄桥：前端把工具执行结果回交 Rust 写回 HTTP 应答） |
-| 卡内媒体（**已无调用方**，随 2026-08-30 画布退役） | `canvas_media::import_card_media`（流式 sha1 + 500MB 限长 + 单卡 hash 命中就不拷 + 拷进 `$APPDATA/canvas_media/blocks/`）、`canvas_media::remove_card_media_file`（回收，文件不存在视为成功）——命令仍注册着，前端调用侧已删除 |
 | 其他 | `article_images::download_article_image`（图片本地化，须自定义 Referer 故走 Rust）、`preview::preview_git_state` / `preview::preview_switch`（预览 app 切码，DEV） |
 
 **随老画布一并删除**（2026-08-23，不要再引用）：`fork_canvas_node` / `unfork_canvas_node` /
 `apply_outline_change_op` / `write_cluster_embeddings_batch` / `search_similar_clusters`。
+**卡内媒体两条命令**（`canvas_media::import_card_media` / `canvas_media::remove_card_media_file`）
+在画布退役后无调用方，2026-09-02 连同 `src-tauri/src/canvas_media.rs` 整个模块一并摘除；
+`$APPDATA/canvas_media/blocks/` 下的存量文件与 `assetProtocol.scope` 里的那一项保持原样。
 
 ## 前端 SQL vs Rust 的分界
 
@@ -189,5 +192,5 @@ v83–v91 各条目（历史口径）。
 
 - 双锚多态（book_id XOR project_id，CHECK 约束）——老画布表的口径；`canvas_cards`（v83）与 `canvas_regions`（v86）起不再套用，改用 `scope_kind + scope_id` 两列（见 canvas.md）。
 - 删除哲学：「内容随来源走，思考永远留下」——删书软删书锚画布行，项目锚研究产出不动。
-- **无外键表维护**（BEV-244/v32）：画布层一律不加 FK（pool 连接下 `PRAGMA foreign_keys` 不可靠），由应用层级联清理孤儿行；`canvas_node_sources`、`cluster_merged_sources`（v43）的清理现在只剩 Rust 级联删除那一侧（v44 一次性修复过存量孤儿）。`canvas_cards`/`canvas_components`/`canvas_templates`/`canvas_regions` 连级联清理都不接——读取一律按 scope / 全局走，孤儿行永远查不到，无害。**`canvas_card_media`（v88）曾是这条口径里唯一的例外**：它挂着数据目录里的真实文件，孤儿行就是永远删不掉的磁盘占用，所以由前端 `gcOrphanCardMedia()` 在画布挂载时按 `card_id NOT IN (SELECT id FROM canvas_cards)` 对账清理——**该 GC 随 2026-08-30 画布退役一并删除，存量登记行与文件原样留着**。
+- **无外键表维护**（BEV-244/v32）：画布层一律不加 FK（pool 连接下 `PRAGMA foreign_keys` 不可靠），由应用层级联清理孤儿行；`canvas_node_sources`、`cluster_merged_sources`（v43）的清理现在只剩 Rust 级联删除那一侧（v44 一次性修复过存量孤儿）。`canvas_cards`/`canvas_components`/`canvas_templates`/`canvas_regions` 连级联清理都不接——读取一律按 scope / 全局走，孤儿行永远查不到，无害。**`canvas_card_media`（v88）曾是这条口径里唯一的例外**：它挂着数据目录里的真实文件，孤儿行就是永远删不掉的磁盘占用，所以由前端 `gcOrphanCardMedia()` 在画布挂载时按 `card_id NOT IN (SELECT id FROM canvas_cards)` 对账清理——**该 GC 随 2026-08-30 画布退役一并删除（落盘侧的两条 Rust 命令 2026-09-02 也已摘除），存量登记行与文件原样留着**。
 - **空岛回收**（2026-07-07，**已随老画布退役**）：`deleteCluster` 删簇后回查 `island_id` 连空岛一并硬删、`deleteEmptyIslands(scope)` 加载时自愈——这两条逻辑随 `canvasService` 老部分一起删除，仅作历史记录保留。
