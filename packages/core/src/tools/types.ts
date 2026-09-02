@@ -14,7 +14,7 @@ export class McpToolError extends Error {
   }
 }
 
-/** 书目：list_books 的出参与 search_library 的取值域，只用得上这几个字段 */
+/** 书目：browse_library 的出参与 search_library 的取值域，只用得上这几个字段 */
 export interface McpBook {
   id: string;
   title: string;
@@ -24,6 +24,8 @@ export interface McpBook {
   sourceUrl?: string;
   createdAt?: number;
   topicId?: string | null;
+  /** 只对 format === 'transcript' 有意义：转写句已落库 = 转写完成（同书架卡片的口径） */
+  transcriptReady?: boolean;
 }
 
 /** 主题：browse_library 的总览行（books.topic_id 指向它） */
@@ -89,15 +91,24 @@ export interface McpSearchInput {
 }
 
 /**
- * 三件只读工具的执行依赖。app 内的生产接线见 mcpBridgeService.productionMcpToolDeps，
+ * 只读工具的执行依赖。app 内的生产接线见 mcpBridgeService.productionMcpToolDeps，
  * 无头侧见 core/node/deps.ts 的 createNodeToolDeps，单测一律自己传桩。
+ *
+ * findChunk / listChapterChunks / listIndexStatus / searchBooks 只服务已下架的
+ * search_library / read_source_context，等 RAG 恢复后跟着一起重新上架。
  */
 export interface McpToolDeps {
   listBooks: () => Promise<McpBook[]>;
   /** 全部主题（browse_library 的总览，books.topic_id 的取值域） */
   listTopics: () => Promise<McpTopic[]>;
-  /** 全部书的索引进度（browse_library 的三态与 search_library 的未就绪警告都读它） */
+  /** 全部书的索引进度（search_library 的未就绪警告读它） */
   listIndexStatus: () => Promise<McpBookIndexStatus[]>;
+  /**
+   * 一本书的纯文本正文（content_raw.raw_text；转写类回落 transcript_segments）。
+   * browse_library 第 3 档直接读它，**不走 paragraph_chunks / 索引**——索引没建好也读得到。
+   * 没有正文时返回空串（转写中、或 EPUB 这类没存纯文本的格式）。
+   */
+  getBookRawText: (bookId: string) => Promise<string>;
   /** 按 id 取一个段落块；库里没有这个 id 时返回 null（read_source_context 据此报错） */
   findChunk: (chunkId: string) => Promise<McpChunk | null>;
   /** 同一章的全部段落块（按 seq 升序 = 原文顺序） */

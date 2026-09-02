@@ -28,17 +28,13 @@ function fakeFetch(handler) {
   return { impl, calls };
 }
 
-test('工具清单与 app 侧的四件工具一致', () => {
+test('工具清单与 app 侧的两件工具一致', () => {
   assert.deepEqual(TOOLS.map(t => t.name), [
     'browse_library',
-    'search_library',
-    'read_source_context',
     'import_article',
   ]);
-  // 必填参数不能漏：app 侧缺 query / chunk_id / url 会直接报错
+  // 必填参数不能漏：browse_library 三档全靠可选参数区分，import_article 缺 url 会直接报错
   const required = Object.fromEntries(TOOLS.map(t => [t.name, t.inputSchema.required ?? []]));
-  assert.deepEqual(required.search_library, ['query']);
-  assert.deepEqual(required.read_source_context, ['chunk_id']);
   assert.deepEqual(required.browse_library, []);
   assert.deepEqual(required.import_article, ['url']);
 });
@@ -78,18 +74,18 @@ test('调用先探端口，再 POST /mcp/call（带 token 头与 {tool,args} bod
         ? jsonResponse(200, { ok: true })
         : Promise.reject(new TypeError('fetch failed'));
     }
-    return jsonResponse(200, { ok: true, result: { books: [] } });
+    return jsonResponse(200, { ok: true, result: { topics: [], total_books: 0 } });
   });
 
   const bridge = createBridge({ token: 'tk', fetchImpl: impl });
-  const result = await bridge.call('browse_library', { query: '活着' });
+  const result = await bridge.call('browse_library', {});
 
-  assert.deepEqual(result, { books: [] });
+  assert.deepEqual(result, { topics: [], total_books: 0 });
   const post = calls.at(-1);
   assert.equal(post.url, `http://127.0.0.1:${PORT_CANDIDATES[1]}/mcp/call`);
   assert.equal(post.init.method, 'POST');
   assert.equal(post.init.headers['X-Import-Token'], 'tk');
-  assert.deepEqual(JSON.parse(post.init.body), { tool: 'browse_library', args: { query: '活着' } });
+  assert.deepEqual(JSON.parse(post.init.body), { tool: 'browse_library', args: {} });
   // 端口缓存住了：第二次调用不再重探
   const pings = calls.filter(c => c.url.endsWith('/ping')).length;
   await bridge.call('browse_library', {});
@@ -100,12 +96,12 @@ test('ok:false 原样翻成 BridgeError，正文就是 app 给的那句话', asy
   const { impl } = fakeFetch(async url =>
     url.endsWith('/ping')
       ? jsonResponse(200, { ok: true })
-      : jsonResponse(200, { ok: false, error: '缺少 chunk_id 参数' }));
+      : jsonResponse(200, { ok: false, error: '没有 id 为「x」的书' }));
 
   const bridge = createBridge({ token: 'tk', fetchImpl: impl });
   await assert.rejects(
-    () => bridge.call('read_source_context', {}),
-    e => e instanceof BridgeError && e.message === '缺少 chunk_id 参数',
+    () => bridge.call('browse_library', { book_id: 'x' }),
+    e => e instanceof BridgeError && e.message === '没有 id 为「x」的书',
   );
 });
 

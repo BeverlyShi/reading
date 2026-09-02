@@ -18,24 +18,32 @@ describe('MCP 工具定义', () => {
     expect(BRIDGE_TOOLS).toEqual(TOOLS);
   });
 
-  it('工具名清单与只读子集与实现对得上', () => {
-    expect(MCP_TOOLS).toEqual([
-      'browse_library', 'search_library', 'read_source_context', 'import_article',
-    ]);
-    expect(READONLY_MCP_TOOLS).toEqual([
-      'browse_library', 'search_library', 'read_source_context',
-    ]);
+  it('对外只剩两件工具：一个读入口 + 一个写入口', () => {
+    expect(MCP_TOOLS).toEqual(['browse_library', 'import_article']);
+    expect(READONLY_MCP_TOOLS).toEqual(['browse_library']);
+  });
+
+  it('下架的 search_library / read_source_context 不在清单里（实现仍留在 core）', () => {
+    expect(MCP_TOOLS).not.toContain('search_library');
+    expect(MCP_TOOLS).not.toContain('read_source_context');
+  });
+
+  it('browse_library 的 schema 把三档参数都摆出来，import_article 不再收 topic_hint', () => {
+    const browse = TOOLS.find(tool => tool.name === 'browse_library')!;
+    expect(Object.keys(browse.inputSchema.properties).sort())
+      .toEqual(['book_id', 'max_chars', 'offset', 'topic_id']);
+
+    const importArticle = TOOLS.find(tool => tool.name === 'import_article')!;
+    expect(Object.keys(importArticle.inputSchema.properties)).toEqual(['url']);
   });
 
   it('写入工具在描述里点明会写数据，否则模型会当成只读工具随手调', () => {
     expect(TOOLS.find(tool => tool.name === 'import_article')!.description).toMatch(/写入/);
   });
 
-  it('每件工具都有描述，主力工具的描述来自 docs/*.md（当提示词写的那份）', () => {
+  it('每件工具都有描述，读入口那份要把三档用法写开', () => {
     for (const tool of TOOLS) expect(tool.description.length).toBeGreaterThan(50);
-    // md 那几份写得开，长度上与手写的一行描述明显不是一个量级
-    for (const name of ['browse_library', 'search_library', 'read_source_context']) {
-      expect(TOOLS.find(tool => tool.name === name)!.description.length).toBeGreaterThan(400);
-    }
+    expect(TOOLS.find(tool => tool.name === 'browse_library')!.description.length)
+      .toBeGreaterThan(400);
   });
 });

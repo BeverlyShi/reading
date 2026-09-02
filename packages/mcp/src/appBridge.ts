@@ -28,21 +28,21 @@ function timeoutFor(tool: string): number {
   return tool === 'import_article' ? IMPORT_TIMEOUT_MS : CALL_TIMEOUT_MS;
 }
 
-/** app 没开时说的那句话：只读工具照常可用这件事要点明，否则模型会以为整套工具都废了 */
+/** app 没开时说的那句话：书库浏览照常可用这件事要点明，否则模型会以为整套工具都废了 */
 const READONLY_STILL_WORKS =
-  '（browse_library / search_library / read_source_context '
-  + '不受影响，app 关着也能用。）';
+  '（书库浏览 browse_library 不受影响，app 关着也能用。）';
 
 const NOT_RUNNING: Record<string, string> = {
   import_article:
-    'Reading app 没在运行，import_article 用不了：导入要由 app 抓取正文、判定主题并建立索引，'
-    + '这些都在 app 内完成。请先打开 Reading app 再重试。'
+    'Reading app 未在运行，import_article 用不了：导入要由 app 抓取正文、解析入库，'
+    + '这些都只能在 app 内完成。请让用户打开 Reading app 后重试。'
     + READONLY_STILL_WORKS,
 };
 
 export function appNotRunning(tool: string): string {
   return NOT_RUNNING[tool]
-    ?? `Reading app 没在运行，工具「${tool}」用不了：它要由 app 执行。请先打开 Reading app 再重试。`
+    ?? `Reading app 未在运行，工具「${tool}」用不了：它要由 app 执行。`
+    + '请让用户打开 Reading app 后重试。'
     + READONLY_STILL_WORKS;
 }
 

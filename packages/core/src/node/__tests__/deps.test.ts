@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 import {
   findBookBySourceUrlFromDb,
   findChunkFromDb,
+  getBookRawTextFromDb,
   listBooksFromDb,
   listChapterChunksFromDb,
   listIndexStatusFromDb,
@@ -48,9 +49,46 @@ describe('listBooksFromDb', () => {
     const books = await listBooksFromDb(db);
     expect(books.map(b => b.id)).toEqual(['b2', 'b1']);
     expect(books[0]).toEqual({
-      id: 'b2', title: '新书', format: 'epub', sourceUrl: 'https://x.test/a', createdAt: 200, topicId: null,
+      id: 'b2', title: '新书', format: 'epub', sourceUrl: 'https://x.test/a', createdAt: 200,
+      topicId: null, transcriptReady: false,
     });
     expect(books[1].author).toBe('余华');
+    db.close();
+  });
+
+  it('落了转写句的书 transcriptReady 为真（browse_library 的「转写中」看它）', async () => {
+    const db = await makeMigratedDb();
+    await book(db, 'b1', { format: 'transcript' });
+    await book(db, 'b2', { format: 'transcript' });
+    await db.execute(
+      "INSERT INTO transcript_segments (book_id, idx, start_ms, end_ms, text) VALUES ('b1', 0, 0, 100, '第一句')",
+    );
+
+    const ready = Object.fromEntries(
+      (await listBooksFromDb(db)).map(b => [b.id, b.transcriptReady]),
+    );
+    expect(ready).toEqual({ b1: true, b2: false });
+    db.close();
+  });
+});
+
+describe('getBookRawTextFromDb', () => {
+  it('先读 content_raw；转写类没有 content_raw 时回落逐句转写', async () => {
+    const db = await makeMigratedDb();
+    await book(db, 'b1', { format: 'article' });
+    await book(db, 'b2', { format: 'transcript' });
+    await db.execute("INSERT INTO content_raw (book_id, raw_text) VALUES ('b1', '<p>正文</p>')");
+    await db.execute(
+      "INSERT INTO transcript_segments (book_id, idx, start_ms, end_ms, text, clean_text) VALUES ('b2', 1, 0, 1, '原句二', '清洗句二')",
+    );
+    await db.execute(
+      "INSERT INTO transcript_segments (book_id, idx, start_ms, end_ms, text) VALUES ('b2', 0, 0, 1, '原句一')",
+    );
+
+    expect(await getBookRawTextFromDb(db, 'b1')).toBe('<p>正文</p>');
+    // 有 clean_text 用它，按 idx 升序拼
+    expect(await getBookRawTextFromDb(db, 'b2')).toBe('原句一\n清洗句二');
+    expect(await getBookRawTextFromDb(db, '不存在')).toBe('');
     db.close();
   });
 });

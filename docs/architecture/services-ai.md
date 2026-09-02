@@ -114,7 +114,7 @@
 | 翻译/定位 | `translationService.ts`（翻译 + Key 兼容封装，**仍存活**）、`citationLocator.ts`（引用→句级 CFI，BEV-155；逐字校验门 BEV-304：验真 + 信任分档） |
 | 工具 | `httpClient.ts`、`aiHttp.ts`（AI 请求重试/超时，BEV-298）、`apiKeyStore.ts`（Key 统一存取，BEV-298）、`jsonParse.ts`（LLM JSON 容错）、`env.ts`（isTauri）、`readingStatsService.ts`、`lightweightAiService.ts` |
 
-## MCP 对外工具（`mcpBridgeService.ts`，共 4 件）
+## MCP 对外工具（`mcpBridgeService.ts`，共 2 件）
 
 Rust 侧 `mcp_endpoint` 收到薄桥的 `POST /mcp/call` 后只做「校验 token + 转发 + 等回执」，工具真正的
 执行落在这个前端服务里：按工具名分发 → 复用 agent 那几件工具的取数链路 → 结果 invoke 回 Rust
@@ -124,10 +124,14 @@ app 内部对象）。
 
 | 工具 | 读/写 | 底层 |
 |---|---|---|
-| `browse_library` | 只读 | `bookService` 书目 + 主题 + `bookAnalysisService` 索引状态（主题总览 / 按主题或书名过滤，取代原 `list_books`） |
-| `search_library` | 只读 | `research/tools/searchBooks`（同 agent 的 `search_book`）；可传 `topic_id` 展开主题范围，出参带 `chunk_id`，范围内有书没索引好会在结果开头给警告 |
-| `read_source_context` | 只读 | `readSectionService` 的段落块取数——按 `chunk_id` 取同章相邻块 / 整章，命中块用 `>>> <<<` 标出 |
-| `import_article` | **写** | `chatImportService.importToBookshelf`（同 agent 的 `import_to_bookshelf`；先查重，`topic_hint` 收下但不生效并在出参里明说） |
+| `browse_library` | 只读 | 唯一读入口，**三档钻取**：不传参 = 主题总览（每个主题的 `topic_id` / 名称 / 书数 + `uncategorized` 未归类档 + `total_books`）；传 `topic_id` = 该主题书单（`book_id` / 标题 / 作者 / `source_url` / `imported_at` / `status`，特殊值 `uncategorized` 列未归类）；传 `book_id` = **直接读 `content_raw.raw_text`**（转写类回落 `transcript_segments`），HTML 剥成纯文本后按 `offset` / `max_chars`（默认 20000、上限 50000）分页，出参带 `total_chars` / `has_more` / `next_offset`。两个 id 同传时 `book_id` 优先。不走 `paragraph_chunks` 与索引，所以 RAG 断了照样读得到正文 |
+| `import_article` | **写** | 唯一写入口，`chatImportService.importToBookshelf`（同 agent 的 `import_to_bookshelf`；先按 `source_url` 查重）。定位收窄为「Claude 自己 fetch 不到的链接 + 要转写的视频/播客」。出参只有 `url` / `title` / `book_id` / `status`（+ 失败时 `error_code` / `reason`）：不再回正文、摘要与主题，要读内容拿 `book_id` 走 `browse_library` 第 3 档；`exists` 一律带上已有那本的 `book_id`；`failed` 的 `reason` 里写清下一步（抓不下来 → 建议用户在 app 内用浏览器插件导入） |
+
+**工具收敛到 2 件**（2026-09-02，4 → 2）：`search_library` / `read_source_context` **从对外清单下架，
+但代码不删**——它们建在索引产物上，而 RAG 写侧已断，新书搜出来一片空。`core/tools/searchLibrary.ts`、
+`readSourceContext.ts`、它们的取数口（`searchBooks` / `findChunk` / `listChapterChunks` /
+`listIndexStatus`）与单测全部留在原地，两处实现文件顶部有下架注释；恢复 RAG 后加回 `defs.ts` 的定义
+与两侧分发各一行即可重新上架。同批 `import_article` 删掉 `topic_hint` 入参。
 
 **`read_excerpts` 已删除**（2026-09-02，工具数 5 → 4）：它读的是画布写作卡片，画布整条线冻结退役后
 这件工具是死重，连同 `core/tools/readExcerpts.ts`、`McpToolDeps` 的 `listProjects` / `loadCardDocs`

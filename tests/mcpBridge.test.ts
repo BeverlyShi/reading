@@ -2,9 +2,9 @@
  * MCP 工具调用 · app 侧执行端（MCP 接入批次 1）
  *
  * 覆盖：
- *   - 只读工具的分发与出参形状（逛书库 / 跨书检索 / 读命中上下文）
- *   - 大纲 / 画布相关工具已退役：落到「未知工具」
- *   - 一件写入工具（导入文章）：成功路径、入参非法、已存在的 URL
+ *   - 唯一读工具 browse_library 的分发与三档出参形状
+ *   - 大纲 / 画布相关工具已退役、search_library / read_source_context 已下架：落到「未知工具」
+ *   - 唯一写工具 import_article：成功路径、入参非法、已存在的 URL、失败带下一步
  *   - 结果回传：执行成功回 ok:true + result
  *   - 错误回传：参数缺失、未知工具都回 ok:false + 说明，不把异常抛给监听器
  *   - payload 不合法（缺 id / tool）时不回执、不炸
@@ -81,6 +81,7 @@ function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
       { bookId: 'b1', embeddingStatus: 'done', chunked: true },
       { bookId: 'b2', embeddingStatus: 'done', chunked: true },
     ]),
+    getBookRawText: vi.fn().mockResolvedValue('<p>正文第一段</p>'),
     findChunk: vi.fn().mockResolvedValue(null),
     listChapterChunks: vi.fn().mockResolvedValue([]),
     searchBooks: vi.fn().mockResolvedValue([hit()]),
@@ -94,7 +95,7 @@ function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
 beforeEach(() => { reported = []; });
 
 describe('browse_library', () => {
-  it('不带参数时给主题总览 + 最近导入的书，字段对外语义化', async () => {
+  it('不带参数时给主题总览 + 未归类那一档，字段对外语义化', async () => {
     const books = [
       book({ id: 'b1', createdAt: 100 }),
       book({ id: 'b2', title: '许三观卖血记', createdAt: 300, format: 'article', sourceUrl: 'https://x.com/a' }),
@@ -104,127 +105,108 @@ describe('browse_library', () => {
     })) as {
       total_books: number;
       topics: Array<Record<string, unknown>>;
-      recent_books: Array<Record<string, unknown>>;
+      uncategorized: Record<string, unknown>;
     };
 
     expect(result.total_books).toBe(2);
-    expect(result.topics).toEqual([{ topic_id: 't1', name: '余华', books: 0, source: 'ai' }]);
-    expect(result.recent_books.map(b => b.book_id)).toEqual(['b2', 'b1']);
-    expect(result.recent_books[0]).toMatchObject({
-      title: '许三观卖血记',
-      type: 'article',
-      source_url: 'https://x.com/a',
-      index_status: '可搜',
-    });
-    expect(result.recent_books[0].imported_at).toBe(new Date(300).toISOString());
+    expect(result.topics).toEqual([{ topic_id: 't1', name: '余华', books: 0 }]);
+    expect(result.uncategorized).toMatchObject({ topic_id: 'uncategorized', books: 2 });
   });
 
-  it('带 query 时走 find_books 的匹配口径，limit 夹在上限内', async () => {
-    const books = [book({ id: 'b1', title: '活着' }), book({ id: 'b2', title: '许三观卖血记' })];
-    const result = await executeMcpTool('browse_library', { query: '余华 活着', limit: 999 }, deps({
-      listBooks: vi.fn().mockResolvedValue(books),
-    })) as { matched: number; books: Array<{ book_id: string }> };
+  it('传 topic_id 列书单，传 book_id 直接给原文（不碰索引）', async () => {
+    const books = [
+      book({ id: 'b1', title: '活着', topicId: 't1' }),
+      book({ id: 'b2', title: '许三观卖血记', format: 'article', sourceUrl: 'https://x.com/a' }),
+    ];
+    const d = deps({ listBooks: vi.fn().mockResolvedValue(books) });
 
-    expect(result.matched).toBe(1);
-    expect(result.books[0].book_id).toBe('b1');
-  });
-});
-
-describe('search_library', () => {
-  it('把书库全集喂给检索执行体，出参含书名、章节、名次', async () => {
-    const searchBooks = vi.fn().mockResolvedValue([hit()]);
-    const result = await executeMcpTool('search_library', { query: '活着的意义' }, deps({ searchBooks })) as {
-      searched_books: number;
-      passages: Array<Record<string, unknown>>;
+    const list = await executeMcpTool('browse_library', { topic_id: 't1' }, d) as {
+      book_count: number; books: Array<{ book_id: string; status: string }>;
     };
+    expect(list.book_count).toBe(1);
+    expect(list.books[0]).toMatchObject({ book_id: 'b1', status: '正常' });
 
-    const input = searchBooks.mock.calls[0][0];
-    expect(input.action.query).toBe('活着的意义');
-    expect(input.action.targetRefs).toEqual(['book:b1']);
-    expect(input.searchableBookIds).toEqual(['b1']);
-    expect(result.searched_books).toBe(1);
-    expect(result.passages[0]).toMatchObject({
-      rank: 1,
-      // chunk_id 原样透出：read_source_context 靠它接力，断了模型就读不到上下文
-      chunk_id: 'c1',
-      book_id: 'b1',
-      book_title: '活着',
-      chapter: '第三章',
-      quotable: true,
-    });
-  });
-
-  it('限定 book_ids 时只搜这几本，单条正文超长截断', async () => {
-    const long = 'あ'.repeat(3000);
-    const searchBooks = vi.fn().mockResolvedValue([hit({ snippet: long })]);
-    const result = await executeMcpTool(
-      'search_library',
-      { query: 'q', book_ids: ['b1', 'nope'] },
-      deps({ searchBooks }),
-    ) as { passages: Array<{ text: string }> };
-
-    expect(searchBooks.mock.calls[0][0].searchableBookIds).toEqual(['b1']);
-    expect(result.passages[0].text.length).toBe(2001); // 2000 字 + 省略号
-  });
-
-  it('book_ids 全部不在书库里 → 报错而不是全库乱搜', async () => {
-    const searchBooks = vi.fn();
-    await expect(
-      executeMcpTool('search_library', { query: 'q', book_ids: ['zzz'] }, deps({ searchBooks })),
-    ).rejects.toThrow(/browse_library/);
-    expect(searchBooks).not.toHaveBeenCalled();
+    const raw = await executeMcpTool('browse_library', { book_id: 'b2' }, d) as {
+      text: string; has_more: boolean; total_chars: number;
+    };
+    expect(raw.text).toBe('正文第一段');
+    expect(raw.total_chars).toBe(5);
+    expect(raw.has_more).toBe(false);
   });
 });
 
-describe('read_source_context', () => {
-  it('按 chunk_id 取同章相邻块，命中块被标出来', async () => {
-    const chunks = [0, 1, 2].map(seq => ({
-      id: `c${seq}`, bookId: 'b1', chapterChunkId: 'ch1', seq, text: `第${seq}块`, chapterTitle: '第三章',
-    }));
-    const result = await executeMcpTool('read_source_context', { chunk_id: 'c1' }, deps({
-      findChunk: vi.fn(async (id: string) => chunks.find(c => c.id === id) ?? null),
-      listChapterChunks: vi.fn().mockResolvedValue(chunks),
-    })) as { book_title: string; chapter: string; position: string; text: string };
-
-    expect(result.book_title).toBe('活着');
-    expect(result.chapter).toBe('第三章');
-    expect(result.position).toContain('命中块为第 2 块');
-    expect(result.text).toBe('第0块\n\n>>>\n第1块\n<<<\n\n第2块');
-  });
-
-  it('chunk_id 查不到 → 报错并指回 search_library', async () => {
-    await expect(executeMcpTool('read_source_context', { chunk_id: 'zzz' }, deps()))
-      .rejects.toThrow(/search_library/);
-  });
-});
 
 describe('import_article', () => {
-  it('导入成功 → 报书 id、书名与归入的主题', async () => {
-    const importToBookshelf = vi.fn().mockResolvedValue([importOutcome()]);
+  it('导入成功 → 只报 url / 书名 / book_id / status，不带正文与主题', async () => {
+    const importToBookshelf = vi.fn().mockResolvedValue([importOutcome({ summary: '一段摘要' })]);
     const result = await executeMcpTool(
       'import_article',
-      { url: 'https://x.com/a', topic_hint: '阅读' },
+      { url: 'https://x.com/a' },
       deps({ importToBookshelf }),
-    ) as { status: string; book_id: string; title: string; topic: string; topic_hint_note: string };
+    ) as Record<string, unknown>;
 
     expect(importToBookshelf).toHaveBeenCalledWith([{ kind: 'url', value: 'https://x.com/a' }]);
     expect(result).toMatchObject({
-      status: 'imported', book_id: 'b9', title: '如何阅读一本书', topic: '阅读方法',
+      url: 'https://x.com/a', status: 'imported', book_id: 'b9', title: '如何阅读一本书',
     });
-    // topic_hint 收下但不生效，出参里明说，不让 Claude 以为归类听它的
-    expect(result.topic_hint_note).toContain('未生效');
+    expect(result).not.toHaveProperty('topic');
+    expect(result).not.toHaveProperty('summary');
+    expect(result.note).toContain('browse_library');
   });
 
-  it('这个 URL 已经在书库里 → 报已有那本，不再导一遍', async () => {
+  it('topic_hint 已下线：传了也只当没传，不再有 topic_hint_note', async () => {
+    const result = await executeMcpTool(
+      'import_article',
+      { url: 'https://x.com/a', topic_hint: '阅读' },
+      deps(),
+    ) as Record<string, unknown>;
+
+    expect(result).not.toHaveProperty('topic_hint_note');
+  });
+
+  it('这个 URL 已经在书库里 → 报已有那本的 book_id，不再导一遍', async () => {
     const importToBookshelf = vi.fn();
     const existing = book({ id: 'b7', title: '旧文章', topicId: 't1' });
     const result = await executeMcpTool('import_article', { url: 'https://x.com/a' }, deps({
       findBookBySourceUrl: vi.fn().mockResolvedValue(existing),
       importToBookshelf,
-    })) as { status: string; book_id: string; title: string; topic_id: string };
+    })) as { status: string; book_id: string; title: string; note: string };
 
     expect(importToBookshelf).not.toHaveBeenCalled();
-    expect(result).toMatchObject({ status: 'exists', book_id: 'b7', title: '旧文章', topic_id: 't1' });
+    expect(result).toMatchObject({ status: 'exists', book_id: 'b7', title: '旧文章' });
+    expect(result.note).toContain('browse_library');
+  });
+
+  it('导入链路自己判重（duplicate）→ 同样带上 book_id 与「多久以前导的」', async () => {
+    const result = await executeMcpTool('import_article', { url: 'https://x.com/a' }, deps({
+      importToBookshelf: vi.fn().mockResolvedValue([
+        importOutcome({ status: 'duplicate', bookId: 'b8', importedAgo: '3 天前' }),
+      ]),
+    })) as { status: string; book_id: string; imported_ago: string };
+
+    expect(result).toMatchObject({ status: 'exists', book_id: 'b8', imported_ago: '3 天前' });
+  });
+
+  it('转写 / 后台中 → 带 book_id 并让模型过一会儿再查', async () => {
+    const transcribing = await executeMcpTool('import_article', { url: 'https://x.com/a' }, deps({
+      importToBookshelf: vi.fn().mockResolvedValue([importOutcome({ status: 'transcribing' })]),
+    })) as { status: string; book_id: string; note: string };
+
+    expect(transcribing).toMatchObject({ status: 'transcribing', book_id: 'b9' });
+    expect(transcribing.note).toContain('browse_library');
+  });
+
+  it('抓取失败 → error_code + reason，reason 里给下一步动作', async () => {
+    const result = await executeMcpTool('import_article', { url: 'https://x.com/a' }, deps({
+      importToBookshelf: vi.fn().mockResolvedValue([
+        importOutcome({ status: 'failed', bookId: undefined, errorCode: 'FETCH_FAILED', reason: '抓取失败' }),
+      ]),
+    })) as { status: string; error_code: string; reason: string };
+
+    expect(result.status).toBe('failed');
+    expect(result.error_code).toBe('FETCH_FAILED');
+    expect(result.reason).toContain('抓取失败');
+    expect(result.reason).toContain('浏览器插件');
   });
 
   it('缺 url / 不是网址 → 报错且不执行导入', async () => {
@@ -236,12 +218,19 @@ describe('import_article', () => {
   });
 });
 
-describe('大纲 / 画布呈现 · 已退役（知识库改造 · 批0b）', () => {
+describe('已退役 / 已下架的工具都落到「未知工具」', () => {
   // 这几件工具整条线下线：core 的定义已删，分发表里也没有它们，落到 default 分支报「未知工具」。
   it.each(['read_outline', 'revise_outline', 'present_outline', 'inspect_canvas_presentation'])(
     '%s → 未知工具',
     async tool => {
       await expect(executeMcpTool(tool, { topic_id: 't1' }, deps())).rejects.toThrow(/未知工具/);
+    },
+  );
+
+  it.each(['search_library', 'read_source_context'])(
+    '%s 已从对外清单下架（core 里的实现还在，等 RAG 恢复）→ 未知工具',
+    async tool => {
+      await expect(executeMcpTool(tool, { query: 'q' }, deps())).rejects.toThrow(/未知工具/);
     },
   );
 

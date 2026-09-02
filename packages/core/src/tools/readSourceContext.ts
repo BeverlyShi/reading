@@ -1,6 +1,9 @@
 /**
  * tools/readSourceContext.ts — read_source_context 的工具语义层。
  *
+ * **已从 MCP 对外清单下架**（2026-09-02）：它接在 search_library 的命中后面，那件工具下架
+ * 后没有 chunk_id 的来源。实现与单测原样留着，等 RAG 恢复后随 search_library 一并上架。
+ *
  * 检索命中的是一个段落块（约千余字），单看常常缺前提缺主语。这件工具把命中块放回它在
  * 章里的位置：同章按 seq 相邻的块按原文顺序拼回来，命中块用 `>>>` / `<<<` 标出来。
  *

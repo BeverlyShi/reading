@@ -23,9 +23,7 @@
     }
   },
   "tools": [
-    { "name": "browse_library", "description": "逛书库：主题总览、某主题下的书、按书名 / 作者找书" },
-    { "name": "search_library", "description": "跨书语义检索，返回相关的原文段落" },
-    { "name": "read_source_context", "description": "读某段命中原文在章里的上下文" },
+    { "name": "browse_library", "description": "逛书库：主题总览、某主题下的书、读某本书的原文" },
     { "name": "import_article", "description": "把网页链接导入书库（会写入数据）" }
   ],
   "compatibility": {
