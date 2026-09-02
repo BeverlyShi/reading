@@ -1,0 +1,205 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    *,*::before,*::after{box-sizing:border-box}
+    body{margin:0;background:#fff;color:#252525;font-size:13px;line-height:1.6;-webkit-font-smoothing:antialiased;
+      font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif}
+    a{color:#3457D5;text-decoration:none}
+    a:hover{color:#2743B5}
+    .mut{color:#8a8a8a}
+    .cap{font-size:11px;color:#8a8a8a}
+    .foot{font-size:12px;color:#8a8a8a}
+    /* wiki 类型点：四类页面圆点，输出页是方块 */
+    .dot{display:inline-block;width:6px;height:6px;border-radius:9999px;flex:none}
+    .dot.sq{border-radius:2px}
+    .dot.hollow{background:transparent!important;border:1.5px solid currentColor;width:7px;height:7px}
+    /* 正文里的 wiki 链接 */
+    .wl{color:#3457D5;border-bottom:1px solid rgba(52,87,213,.3);padding-bottom:1px;white-space:nowrap}
+    .wl>i{display:inline-block;width:5px;height:5px;border-radius:9999px;margin-right:3px;vertical-align:1px}
+    .wl.out>i{border-radius:2px}
+    /* 出处角标（脚注样式） */
+    .cite{display:inline-flex;align-items:center;gap:2px;margin-left:2px;padding:0 4px;border-radius:6px;
+      background:rgba(52,87,213,.1);color:#3457D5;font-size:10px;line-height:14px;font-variant-numeric:tabular-nums;
+      position:relative;top:-5px}
+    .cite>i{display:inline-block;width:4px;height:4px;border-radius:9999px}
+    /* 引用块：沿用 wiki excerpt 块的左竖线 + 衬线斜体，底部补一行出处 */
+    .quote{margin:14px 0;border-left:2px solid #e5e5e5;padding-left:14px}
+    .quote p{margin:0;font-family:"Songti SC",Georgia,"Times New Roman",serif;font-style:italic;color:rgba(37,37,37,.75)}
+    .qsrc{display:flex;align-items:center;gap:5px;margin-top:7px;font-size:11px;color:#8a8a8a}
+    .card{background:#fff;border:1px solid #e5e5e5;border-radius:14px}
+    .pop{background:#fff;border:1px solid #e5e5e5;border-radius:10px;box-shadow:0 10px 24px rgba(20,26,45,.12),0 2px 6px rgba(20,26,45,.06)}
+    .row{display:flex;align-items:center}
+    .lbl{position:absolute;left:0;top:-30px;font-size:11px;color:#8a8a8a;letter-spacing:.02em}
+    /* 画板标题条：场景编号 + 状态名 */
+    .ab{height:100%;padding:22px 24px;background:#f7f7f7}
+    .abt{display:flex;align-items:baseline;gap:8px;margin-bottom:16px}
+    .abt b{font-size:11px;font-weight:600;color:#3457D5;letter-spacing:.04em}
+    .abt span{font-size:11px;color:#8a8a8a}
+    .sub{font-size:11px;color:#8a8a8a;margin:0 0 8px}
+    .btn{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:8px;font-size:12px;border:1px solid #e5e5e5;background:#fff;color:#252525}
+    .btn.pri{background:rgba(52,87,213,.1);border-color:transparent;color:#3457D5}
+    /* 线索面板：面板骨架 + 关系图节点（实心=已引用 / 空心=一跳外未引用） */
+    .pn{width:400px;flex:none;border-left:1px solid #e5e5e5;padding:20px 16px;display:flex;flex-direction:column;gap:12px;background:#fff}
+    .pnh{display:flex;align-items:center;gap:8px}
+    .pnh>b{flex:1;font-size:13px;font-weight:600}
+    .gn{position:absolute;display:flex;align-items:center;gap:5px;height:26px;padding:0 9px;border-radius:8px;font-size:12px;white-space:nowrap;overflow:hidden}
+    .gn.solid{background:#EEF1FD;border:1px solid #3457D5;color:#252525;font-weight:500}
+    .gn.hollow{background:#fff;border:1px dashed #cdd5e6;color:#8a8a8a}
+    .gn.ring{box-shadow:0 0 0 3px rgba(52,87,213,.12);border-style:solid;border-color:#3457D5;color:#252525}
+    .rel{padding:0 6px;border-radius:9999px;background:#f7f7f7;color:#8a8a8a;font-size:10px;line-height:16px;flex:none}
+    .rel.cf{background:rgba(213,52,87,.1);color:#D53457}
+    .nb{padding:9px 10px;border:1px solid #e5e5e5;border-radius:10px;background:#fff;position:relative}
+    .legend{display:flex;align-items:center;gap:14px;margin-bottom:10px}
+    .legend span{font-size:10px;color:#8a8a8a}
+    .frame{height:100%;display:flex;flex-direction:column;background:#fff}
+    .frame>.hd{flex:none;padding:15px 20px 12px;background:#f7f7f7;border-bottom:1px solid #e5e5e5}
+    .frame>.hd .abt{margin:0}
+
+  .rail{width:200px;flex:none;display:flex;flex-direction:column;border-right:1px solid #e5e5e5}
+  .navi{display:flex;align-items:center;gap:8px;height:36px;padding:0 10px;border-radius:10px;color:#8a8a8a;font-size:13px}
+  .navi.on{background:#EEF1FD;color:#2743B5;font-weight:500}
+  .navi svg{width:16px;height:16px;flex:none}
+  .top{height:44px;flex:none;display:flex;align-items:center;gap:6px;padding:0 12px 0 24px;border-bottom:1px solid rgba(229,229,229,.5)}
+  .rel{padding:0 6px;border-radius:9999px;background:#f7f7f7;color:#8a8a8a;font-size:10px;line-height:16px;flex:none}
+  .rel.cf{background:rgba(213,52,87,.1);color:#D53457}
+  .nb{padding:9px 10px;border:1px solid #e5e5e5;border-radius:10px;background:#fff}
+  /* 关系图节点：已引用=实心（品牌淡底+实边+实点），未引用=空心（白底虚边+灰字+环形点） */
+  .gn{position:absolute;display:flex;align-items:center;gap:5px;height:26px;padding:0 9px;border-radius:8px;font-size:12px}
+  .gn.solid{background:#EEF1FD;border:1px solid #3457D5;color:#252525;font-weight:500}
+  .gn.solid.focus{height:28px;box-shadow:0 0 0 3px rgba(52,87,213,.12)}
+  .gn.hollow{background:#fff;border:1px dashed #cdd5e6;color:#8a8a8a}
+  </style>
+</helmet>
+<div style="width:1624px;height:980px;display:flex;background:#fff;overflow:hidden">
+
+  <!-- 左：导航栏 200（NavRail 实测宽度） -->
+  <div class="rail">
+    <div style="display:flex;align-items:center;gap:8px;padding:32px 12px 8px">
+      <div style="flex:1;min-width:0;font-size:16px;font-weight:600">深度阅读器</div>
+      <svg viewBox="0 0 16 16" fill="none" stroke="#8a8a8a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px"><rect x="2" y="2.8" width="12" height="10.4" rx="1.6"/><path d="M6.2 2.8v10.4M11.6 6.4 9.9 8l1.7 1.6"/></svg>
+    </div>
+    <div style="flex:1;display:flex;flex-direction:column;gap:4px;padding:8px">
+      <div class="navi"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 2.5h2v11h-2zM7 2.5h2v11H7zM11.2 3l1.9 10.4"/></svg><span>书架</span></div>
+      <div class="navi"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.2C7 3.3 5.6 2.9 3 3v9c2.6-.1 4 .3 5 1.2 1-.9 2.4-1.3 5-1.2V3c-2.6-.1-4 .3-5 1.2zM8 4.2v9"/></svg><span>阅读</span></div>
+      <div class="navi"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="3.6" r="1.7"/><circle cx="3.6" cy="12.4" r="1.7"/><circle cx="12.4" cy="12.4" r="1.7"/><path d="M6.9 5.1 4.7 10.9M9.1 5.1l2.2 5.8M5.3 12.4h5.4"/></svg><span>知识库</span></div>
+      <div class="navi on"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13.5h11M3.6 10.6 10.8 3.4a1.45 1.45 0 0 1 2.1 2.1l-7.2 7.2-2.7.6z"/></svg><span>输出</span></div>
+    </div>
+    <div style="height:36px;flex:none;display:flex;align-items:center;padding:0 12px;border-top:1px solid #e5e5e5">
+      <svg viewBox="0 0 16 16" fill="none" stroke="#8a8a8a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.8M8 12.4v1.8M14.2 8h-1.8M3.6 8H1.8M12.4 3.6l-1.3 1.3M4.9 11.1l-1.3 1.3M12.4 12.4l-1.3-1.3M4.9 4.9 3.6 3.6"/></svg>
+    </div>
+  </div>
+
+  <!-- 中：输出页正文 1024（单栏态，正文守 720） -->
+  <div style="flex:1;min-width:0;display:flex;flex-direction:column">
+    <div class="top">
+      <span class="foot">输出</span>
+      <svg viewBox="0 0 16 16" fill="none" stroke="#8a8a8a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="width:13px;height:13px"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
+      <span style="font-size:12px">为什么“多读”不等于“读懂”</span>
+      <span style="flex:1"></span>
+      <span class="cap">已保存</span>
+    </div>
+
+    <div style="flex:1;min-height:0;padding:20px 24px">
+      <div style="max-width:720px">
+        <h1 style="margin:0;font-size:20px;font-weight:700;line-height:1.35">为什么“多读”不等于“读懂”</h1>
+        <div class="row" style="gap:5px;margin-top:6px">
+          <span class="dot sq" style="background:#3457D5"></span>
+          <span class="cap">输出 · 已保存 · 9月2日更新</span>
+        </div>
+
+        <div style="margin-top:20px;font-size:14px;line-height:1.7">
+          <p style="margin:0 0 14px">重读一段话时那种越来越顺的感觉，很容易被当成理解在加深。但顺畅本身不是理解的证据——它只说明这段文字对你变熟了。</p>
+
+          <!-- 场景 2a·形态一：整段复制粘贴 → 引用块，底部一行出处可点 -->
+          <div class="quote">
+            <p>学生普遍认为反复阅读是最有效的学习方法，而实验一再显示：在同样的时间里，把一半时间挪去做自测的那一组，一周后的保留率高出近一倍。</p>
+            <div class="qsrc">
+              <span class="dot" style="background:#6879A6"></span>
+              <span>出自<a href="#">《认知天性》·第三章 摘要</a> · 第 2 段</span>
+            </div>
+          </div>
+
+          <!-- 场景 2a·形态二：句内引用 → 正文 + 出处角标；正文里的 wiki 链接带类型点 -->
+          <p style="margin:0 0 14px">真正把知识从“看过”推到“能用”的是<span class="wl"><i style="background:#7E6FE3"></i>提取练习</span>——不是把答案再看一遍，而是先把它从脑子里拉出来<span class="cite"><i style="background:#6879A6"></i>1</span>。这也是<span class="wl"><i style="background:#C88A0A"></i>重读一本书能提升理解吗？</span>这个问题下目前最稳的一条结论。</p>
+
+          <p style="margin:0">熟悉感和掌握感之所以会被混淆，是因为两者在当下的主观体验几乎一样<span class="cite"><i style="background:#7E6FE3"></i>2</span>。<span style="display:inline-block;width:1.5px;height:17px;background:#3457D5;vertical-align:-3px"></span></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 右：线索面板 400（沿用 wiki 右栏的 400px / border-l） -->
+  <aside style="width:400px;flex:none;border-left:1px solid #e5e5e5;padding:20px 16px;display:flex;flex-direction:column;gap:12px">
+    <div class="row" style="gap:8px">
+      <div style="flex:1;font-size:13px;font-weight:600">线索</div>
+      <span class="cap">已引用 3 页</span>
+    </div>
+
+    <div class="card" style="padding:14px">
+      <div class="row" style="gap:14px;margin-bottom:10px">
+        <span class="row" style="gap:5px"><span style="width:9px;height:9px;border-radius:3px;background:#EEF1FD;border:1px solid #3457D5"></span><span style="font-size:10px;color:#8a8a8a">已引用</span></span>
+        <span class="row" style="gap:5px"><span style="width:9px;height:9px;border-radius:3px;background:#fff;border:1px dashed #cdd5e6"></span><span style="font-size:10px;color:#8a8a8a">一跳外 · 未引用</span></span>
+      </div>
+
+      <div style="position:relative;width:336px;height:300px">
+        <svg viewBox="0 0 336 300" style="position:absolute;inset:0;width:336px;height:300px">
+          <line x1="164" y1="138" x2="56" y2="43" stroke="#D53457" stroke-width="1.5"/>
+          <line x1="164" y1="138" x2="278" y2="43" stroke="#697489" stroke-width="2"/>
+          <line x1="164" y1="138" x2="286" y2="139" stroke="#a5b1c7" stroke-width="1" stroke-dasharray="5 4"/>
+          <line x1="164" y1="138" x2="62" y2="225" stroke="#a5b1c7" stroke-width="1"/>
+          <line x1="164" y1="138" x2="155" y2="261" stroke="#cdd5e6" stroke-width="1"/>
+          <line x1="164" y1="138" x2="217" y2="261" stroke="#cdd5e6" stroke-width="1"/>
+          <text x="104" y="86" font-size="10" fill="#D53457" text-anchor="middle">冲突</text>
+        </svg>
+
+        <div class="gn hollow" style="left:4px;top:30px;width:104px;color:#8a8a8a"><span class="dot hollow" style="color:#7E6FE3"></span>流畅性错觉</div>
+        <div class="gn hollow" style="left:232px;top:30px;width:92px"><span class="dot hollow" style="color:#7E6FE3"></span>测试效应</div>
+        <div class="gn solid focus" style="left:112px;top:124px;width:104px"><span class="dot" style="background:#7E6FE3"></span>提取练习</div>
+        <div class="gn hollow" style="left:240px;top:126px;width:92px"><span class="dot hollow" style="color:#7E6FE3"></span>记忆巩固</div>
+        <div class="gn hollow" style="left:16px;top:212px;width:92px"><span class="dot hollow" style="color:#7E6FE3"></span>间隔重复</div>
+
+        <!-- 其他已引用节点收起成小点：不展开邻居，避免图爆炸 -->
+        <div style="position:absolute;left:148px;top:254px;width:14px;height:14px;border-radius:9999px;background:#EEF1FD;border:1px solid #3457D5"></div>
+        <div style="position:absolute;left:210px;top:254px;width:14px;height:14px;border-radius:9999px;background:#EEF1FD;border:1px solid #3457D5"></div>
+        <div style="position:absolute;left:96px;top:272px;width:120px;text-align:center;font-size:10px;color:#8a8a8a">重读一本书…</div>
+        <div style="position:absolute;left:172px;top:272px;width:96px;text-align:center;font-size:10px;color:#8a8a8a">认知天性·三</div>
+      </div>
+    </div>
+
+    <div class="row" style="gap:6px;padding:0 2px">
+      <span class="dot" style="background:#7E6FE3"></span>
+      <span style="font-size:12px;font-weight:500">聚焦 · 提取练习</span>
+      <span style="flex:1"></span>
+      <span class="cap">4 个未引用邻居</span>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <div class="nb">
+        <div class="row" style="gap:6px"><span class="dot" style="background:#7E6FE3"></span><span style="font-weight:500">流畅性错觉</span><span class="cap">概念</span><span style="flex:1"></span><span class="rel cf">冲突</span></div>
+        <div class="cap" style="margin-top:3px">重读带来的熟悉感被当成掌握，正是提取练习要对抗的东西。</div>
+      </div>
+      <div class="nb">
+        <div class="row" style="gap:6px"><span class="dot" style="background:#7E6FE3"></span><span style="font-weight:500">测试效应</span><span class="cap">概念</span><span style="flex:1"></span><span class="rel">父级</span></div>
+        <div class="cap" style="margin-top:3px">提取练习在实验文献里的正式名字，范围更大。</div>
+      </div>
+      <div class="nb">
+        <div class="row" style="gap:6px"><span class="dot" style="background:#7E6FE3"></span><span style="font-weight:500">记忆巩固</span><span class="cap">概念</span><span style="flex:1"></span><span class="rel">依赖</span></div>
+        <div class="cap" style="margin-top:3px">提取之所以有效，依赖每次提取都会重写记忆痕迹。</div>
+      </div>
+      <div class="nb">
+        <div class="row" style="gap:6px"><span class="dot" style="background:#7E6FE3"></span><span style="font-weight:500">间隔重复</span><span class="cap">概念</span><span style="flex:1"></span><span class="rel">相关</span></div>
+        <div class="cap" style="margin-top:3px">把提取拉开时间间隔，两者在实践里常被一起使用。</div>
+      </div>
+    </div>
+  </aside>
+</div>
+</x-dc>
+</body>
+</html>
