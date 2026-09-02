@@ -75,6 +75,18 @@ describe('预览栏', () => {
     expect(peekScrollLeft(3) - peekScrollLeft(2)).toBe(COL_W + GAP);
   });
 
+  it('定位锚点用完就清，同一段再点还能滚（seq 自增）', () => {
+    const { result } = renderHook(() => usePeekColumns());
+    act(() => { result.current.openPeek('concepts/折现率.md', { blockId: 'k3f9a2' }); });
+    expect(result.current.anchor).toMatchObject({ rel: 'concepts/折现率.md', blockId: 'k3f9a2' });
+    const seq = result.current.anchor?.seq ?? 0;
+    act(() => { result.current.clearAnchor(); });
+    expect(result.current.anchor).toBeNull();
+    // 同一栏同一段再点一次：锚点重新出现，seq 变了才会再滚一趟
+    act(() => { result.current.openPeek('concepts/折现率.md', { blockId: 'k3f9a2' }); });
+    expect(result.current.anchor?.seq).toBe(seq + 1);
+  });
+
   it('Esc 关掉最右侧一个没固定的栏', () => {
     const { result } = renderHook(() => usePeekColumns());
     act(() => { result.current.openPeek('a.md'); });

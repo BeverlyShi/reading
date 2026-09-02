@@ -35,6 +35,8 @@ export interface PeekColumnsApi {
   openPeek: OpenPeek;
   /** 最近一次「打开来源」要定位的段落；没有就是 null */
   anchor: PeekAnchor | null;
+  /** 定位完（或重试到底也没找着）就清掉，免得那一栏重建时又滚一次旧锚点 */
+  clearAnchor: () => void;
   closePeek: (rel: string) => void;
   togglePin: (rel: string) => void;
   /** 只关未固定的栏 */
@@ -85,6 +87,8 @@ export function usePeekColumns(): PeekColumnsApi {
     if (existing !== -1) { focusColumn(existing); return; }
     setOpen(prev => (prev.includes(rel) ? prev : [...prev, rel]));
   }, [open, focusColumn]);
+
+  const clearAnchor = useCallback(() => { setAnchor(null); }, []);
 
   const closePeek = useCallback((rel: string) => {
     setOpen(prev => prev.filter(r => r !== rel));
@@ -147,5 +151,8 @@ export function usePeekColumns(): PeekColumnsApi {
     return () => window.removeEventListener('keydown', onKey);
   }, [enabled, pinned]);
 
-  return { open, pinned, enabled, openPeek, closePeek, togglePin, closeAll, focusColumn, anchor, stripRef };
+  return {
+    open, pinned, enabled, openPeek, closePeek, togglePin, closeAll, focusColumn,
+    anchor, clearAnchor, stripRef,
+  };
 }

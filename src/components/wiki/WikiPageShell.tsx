@@ -116,6 +116,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, index, n
                   locate={peek.anchor?.rel === rel
                     ? { blockId: peek.anchor.blockId, seq: peek.anchor.seq }
                     : undefined}
+                  onLocated={peek.clearAnchor}
                   onClose={() => peek.closePeek(rel)}
                   onTogglePin={() => peek.togglePin(rel)}
                   onOpenPage={() => onOpenPage(rel)}

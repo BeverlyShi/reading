@@ -390,8 +390,19 @@ describe('段落引用 · 块 id 与出处角标', () => {
     keepsBytes('1. 有序项 ^ab12cd');
   });
 
-  it('引用块里的块 id 往返一字不差', () => {
+  it('引用块里的 ` ^id` 是字面量，不当块 id 认', () => {
+    const doc = markdownToDoc('> 引用 ^ab12cd');
+    const paragraph = (doc.content ?? [])[0].content?.[0];
+    expect(paragraph?.type).toBe('paragraph');
+    expect(paragraph?.attrs?.blockId ?? null).toBeNull();
+    expect(paragraph?.content).toEqual([{ type: 'text', text: '引用 ^ab12cd' }]);
     keepsBytes('> 引用 ^ab12cd');
+  });
+
+  it('引用块的 ` ^id` 不影响顶层块自己的 id', () => {
+    const doc = markdownToDoc('> 引用 ^ab12cd\n\n顶层段落 ^k3f9a2');
+    expect((doc.content ?? [])[1].attrs?.blockId).toBe('k3f9a2');
+    keepsBytes('> 引用 ^ab12cd\n\n顶层段落 ^k3f9a2');
   });
 
   it('出处角标 `[[页面#^块id]]` 拆得出块 id，序列化仍是原文', () => {

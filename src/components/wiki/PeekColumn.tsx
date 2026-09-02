@@ -22,7 +22,7 @@ import { WikiEditor } from './WikiEditor';
 import { COL_W } from './usePeekColumns';
 import { TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function PeekColumn({ rel, page, names, pinned, onClose, onTogglePin, onOpenPage, onOpenPeek, locate }: {
+export function PeekColumn({ rel, page, names, pinned, onClose, onTogglePin, onOpenPage, onOpenPeek, locate, onLocated }: {
   rel: string;
   /** 不在索引里（悬空）时为 undefined */
   page: WikiPage | undefined;
@@ -36,6 +36,8 @@ export function PeekColumn({ rel, page, names, pinned, onClose, onTogglePin, onO
   onOpenPeek: OpenPeek;
   /** 从出处角标过来的定位：编辑器建好后滚到这一段并高亮 */
   locate?: { blockId: string; seq: number };
+  /** 定位完回调一次：锚点用完就清，这一栏之后重建（存盘重载、审查完）才不会又滚一遍 */
+  onLocated?: () => void;
 }) {
   const doc = useWikiDocument(rel);
   const { content, draft, setDraft, loading, error, editorKey, editable, review, saveState } = doc;
@@ -113,6 +115,7 @@ export function PeekColumn({ rel, page, names, pinned, onClose, onTogglePin, onO
                       onOpenPage={onOpenPeek}
                       onSuggestingChange={doc.setSuggesting}
                       locate={locate}
+                      onLocated={onLocated}
                       // 输出页的 `/` 菜单多一项「标题 1」：它的一级标题归正文，不像 wiki 页归页头
                       kind={page.type === 'output' ? 'output' : 'wiki'}
                     />

@@ -155,7 +155,7 @@ function scrollToBlock(editor: Editor, blockId: string): boolean {
   return true;
 }
 
-export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, onSuggestingChange, kind = 'wiki', locate }: {
+export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, onSuggestingChange, kind = 'wiki', locate, onLocated }: {
   /** 初始正文（已剥掉 frontmatter）。换页面/换编辑模式时由 key 强制重建，不做受控同步 */
   body: string;
   /** 每次改动回调一次最新正文 markdown，外壳拿它判断脏与保存 */
@@ -171,6 +171,8 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
   kind?: SlashKind;
   /** 从出处角标点「打开来源」过来：滚到这个块并高亮。seq 每次点都变，同一段点两次也要再滚一趟 */
   locate?: { blockId: string; seq: number };
+  /** 定位完（或重试到底也没找着）回调一次：上层据此清掉锚点，编辑器重建时才不会又滚一遍 */
+  onLocated?: () => void;
 }) {
   // 初始文档只在挂载时转一次：body 会随着编辑回流（外壳拿它当草稿），不冻住就是每次按键白转一遍
   const [initialDoc] = useState(() => markdownToDoc(body));
@@ -223,12 +225,14 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
 
   // 定位过来的那一刻编辑器可能刚挂载、NodeView 还没画完，找不到就再试几次
   const locateKey = locate ? `${locate.blockId}:${locate.seq}` : '';
+  const locatedRef = useRef(onLocated);
+  locatedRef.current = onLocated;
   useEffect(() => {
     if (!editor || !locate) return;
     let tries = 0;
     let timer = 0;
     const tick = () => {
-      if (scrollToBlock(editor, locate.blockId) || tries >= 3) return;
+      if (scrollToBlock(editor, locate.blockId) || tries >= 3) { locatedRef.current?.(); return; }
       tries += 1;
       timer = window.setTimeout(tick, 200);
     };

@@ -749,6 +749,36 @@ function takeBlockId(node: JSONContent): JSONContent {
   };
 }
 
+/**
+ * 解析的逆操作：把属性上的 id 还回正文末尾。给非顶层块用——那里的 ` ^id` 是字面量，
+ * 不该被当成块 id（见 markdownToDoc 的后处理）。
+ */
+function giveBackBlockId(node: JSONContent): JSONContent {
+  const id = node.attrs?.blockId;
+  // 只管段落与标题：wikiLink 上也有个 blockId，那是角标指向的目标，与这里无关
+  if ((node.type !== 'paragraph' && node.type !== 'heading') || typeof id !== 'string' || !id) return node;
+  const attrs = { ...node.attrs, blockId: null };
+  const content = node.content ?? [];
+  const last = content[content.length - 1];
+  if (last?.type === 'text' && typeof last.text === 'string') {
+    return { ...node, attrs, content: [...content.slice(0, -1), { ...last, text: `${last.text} ^${id}` }] };
+  }
+  // 剥空了的那种（整段就是个 ` ^id`）：补回一个文本节点
+  return { ...node, attrs, content: [...content, { type: 'text', text: ` ^${id}` }] };
+}
+
+/**
+ * 块 id 只认顶层的段落与标题（与 blockIds 的 isBlockIdLine 同一口径：引用块、列表、
+ * 容器、表格里的 ` ^id` 都是字面量）。可解析走的是 paragraph/heading 自己的 parseMarkdown，
+ * 那里看不见父级，只能等整篇解析完再把非顶层那些还原回正文。depth 1 是文档的直接子节点。
+ */
+function unnestBlockIds(node: JSONContent, depth: number): JSONContent {
+  const out = depth > 1 ? giveBackBlockId(node) : node;
+  const content = out.content;
+  if (!Array.isArray(content) || content.length === 0) return out;
+  return { ...out, content: content.map(child => unnestBlockIds(child, depth + 1)) };
+}
+
 /** 序列化：有 id 就补回块末。空块不补——那一行本来什么都没有，凭空多个 `^id` 更糟 */
 function putBlockId(out: string, node: JSONContent): string {
   const id = node.attrs?.blockId;
@@ -835,7 +865,7 @@ function getManager(): MarkdownManager {
 
 /** markdown → 编辑器文档（正文，不含 frontmatter） */
 export function markdownToDoc(markdown: string): JSONContent {
-  return getManager().parse(markdown);
+  return unnestBlockIds(getManager().parse(markdown), 0);
 }
 
 /**
