@@ -21,6 +21,7 @@ import type { ReaderViewModel } from './viewTypes';
 import type { ReaderShell } from '@/types/reader';
 import { useReaderChrome } from './hooks/useReaderChrome';
 import { useBubbleActions } from './hooks/useBubbleActions';
+import { useCitationJump } from './hooks/useCitationJump';
 import { useReaderReconcile } from './hooks/useReaderReconcile';
 import { useCoverPhase } from './hooks/useCoverPhase';
 import { useSaveProgress } from './hooks/useSaveProgress';
@@ -37,7 +38,7 @@ export interface UseReaderPageParams {
  *
  * 硬纪律：子 hook 的调用顺序严格照抄原单文件自上而下的顺序，且围绕 useEpub 的「进出参数环」——
  * useReaderChrome（产出 handleIframeMouseMove/toggleImmersive）→ 定义 handleSelected/handleBlankClick
- * → useEpub → useBubbleActions/useReaderReconcile（把 epub 句柄当入参传入）。
+ * → useEpub → useBubbleActions/useCitationJump/useReaderReconcile（把 epub 句柄当入参传入）。
  * 打乱顺序会静默改变 effect 执行时序或触发 TDZ。
  */
 export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: UseReaderPageParams): ReaderViewModel {
@@ -127,15 +128,19 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: U
   const {
     containerRef, ready, error, location,
     fontFamily, fontSize,
-    prev, next, displayToAnchor,
+    prev, next, displayToAnchor, displayToCfi,
     setFontFamily, setFontSize,
-    addHighlight, getBook,
+    addHighlight, removeHighlight, getBook,
     reflowNow,
   } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble);
 
   // ── Selection bubble actions（依赖 useEpub 产出的 addHighlight，须在其后）──
   const { handleActionBarTranslate, handleActionBarSave, handleSaveTranslation, handleRetryTranslation } =
     useBubbleActions({ book, bubble, apiKey, addHighlight });
+
+  // ── 引用跳转（BEV-155，依赖 useEpub 产出，须在其后）────────────────────────
+  // hook 内部把跳转能力注册进 agentShellStore，供助手浮层的引用点击回跳原文。
+  useCitationJump({ book, displayToCfi, addHighlight, removeHighlight, nonEpubReaderRef });
 
   // ── Unified page-turn state machine ──────────────────────────────────────
   // Page-turn inputs (click buttons, keyboard) funnel through
@@ -247,7 +252,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: U
   // ── Save progress (debounced) ─────────────────────────────────────────────
   useSaveProgress({ location, bookId, chapterLabel, saveProgress });
 
-  // 全局助手环境与引用跳转注册由承载页（FullScreenReaderPage）发布，这里不再自己发一份。
+  // 全局助手环境由承载页（FullScreenReaderPage）发布，这里不再自己发一份；引用跳转的注册在 useCitationJump 里。
 
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
   useKeyboardShortcuts({

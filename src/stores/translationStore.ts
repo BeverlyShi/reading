@@ -21,8 +21,6 @@ interface TranslationStore {
   bubble: BubbleState;
   apiKey: string;
 
-  /** 加载全部翻译记录（词库页用；阅读器初始化用 loadBookTranslations，避免全表 IO） */
-  loadAllTranslations: () => Promise<void>;
   /** 按书加载翻译并合并进单一数据源（阅读器打开时用，只查本书的行） */
   loadBookTranslations: (bookId: string) => Promise<void>;
   save: (params: Parameters<typeof svc.saveTranslation>[0]) => Promise<Translation>;
@@ -39,11 +37,6 @@ export const useTranslationStore = create<TranslationStore>((set) => ({
   allTranslations: [],
   bubble: { ...BUBBLE_INIT },
   apiKey: '',
-
-  loadAllTranslations: async () => {
-    const allTranslations = await svc.getAllTranslations();
-    set({ allTranslations });
-  },
 
   loadBookTranslations: async (bookId) => {
     const rows = await svc.getBookTranslations(bookId);
