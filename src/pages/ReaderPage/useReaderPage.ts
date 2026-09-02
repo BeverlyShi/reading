@@ -138,6 +138,10 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: U
   const { handleActionBarTranslate, handleActionBarSave, handleSaveTranslation, handleRetryTranslation } =
     useBubbleActions({ book, bubble, apiKey, addHighlight });
 
+  // ── 引用跳转（BEV-155，依赖 useEpub 产出，须在其后）────────────────────────
+  // hook 内部把跳转能力注册进 agentShellStore，供助手浮层的引用点击回跳原文。
+  useCitationJump({ book, displayToCfi, addHighlight, removeHighlight, nonEpubReaderRef });
+
   // ── Unified page-turn state machine ──────────────────────────────────────
   // Page-turn inputs (click buttons, keyboard) funnel through
   // goNext / goPrev.  While a navigation is in flight, further calls are
@@ -202,11 +206,6 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: U
     useAgentShellStore.getState().openPanel();
   }, [setBubble]);
 
-  // ── BEV-155 / BEV-244：引用跳转（依赖 useEpub 产出，须在其后）──────────────
-  const { handleCitationJump } = useCitationJump({
-    book, ready, displayToCfi, addHighlight, removeHighlight, nonEpubReaderRef,
-  });
-
   // ── Settings sheet / TOC 开合（先声明，供下方 handleSaveApiKey 引用）────────
   const [tocOpen, setTocOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -253,7 +252,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: U
   // ── Save progress (debounced) ─────────────────────────────────────────────
   useSaveProgress({ location, bookId, chapterLabel, saveProgress });
 
-  // 全局助手环境与引用跳转注册由承载页（FullScreenReaderPage）发布，这里不再自己发一份。
+  // 全局助手环境由承载页（FullScreenReaderPage）发布，这里不再自己发一份；引用跳转的注册在 useCitationJump 里。
 
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
   useKeyboardShortcuts({
@@ -276,7 +275,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: U
     handleSaveApiKey, handleSaveProxyToken,
     tocOpen, setTocOpen, activeHref, displayToAnchor,
     chapterLabel,
-    resizing, setResizing, handleInspire, handleCitationJump,
+    resizing, setResizing, handleInspire,
     containerRef, ready, error, location, goNext, goPrev, themeBg, themeFg, coverPhase, isResizing, immersive,
     navVisible, showNav, scheduleHide,
     leftBtnVisible, rightBtnVisible, showLeftBtn, hideLeftBtn, showRightBtn, hideRightBtn,

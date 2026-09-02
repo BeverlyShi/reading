@@ -206,13 +206,12 @@ function App() {
           <main className="flex-1 min-w-0 h-full overflow-hidden flex flex-col">
             {/* 书库/阅读共用这一条顶栏：两个分支渲染的是同一个组件、同一个位置，切页不重建，
                 面包屑位置零跳动。别的屏（问题/资料/wiki）自带头部，这里不挂。
-                trafficLightInset：导航栏展开时主舞台被它推开，红绿灯压不到顶栏，不用让 */}
+                红绿灯不论导航栏展开还是收起都落在侧边栏里，顶栏不用给它让位 */}
             {view.page === 'reader' ? (
               <AppTopBar
                 scene="reader"
                 topicId={view.topicId}
                 bookId={view.bookId}
-                trafficLightInset={sidebarCollapsed}
                 onBack={nav.back}
                 onOpenLibraryRoot={openLibraryRootFromReader}
                 onOpenLibraryTopic={openLibraryTopicFromReader}
@@ -221,7 +220,6 @@ function App() {
               <AppTopBar
                 scene="library"
                 topicId={view.topicId}
-                trafficLightInset={sidebarCollapsed}
                 onBack={view.topicId !== undefined ? backToLibraryRoot : undefined}
                 onOpenLibraryRoot={backToLibraryRoot}
                 onOpenLibraryTopic={openLibraryTopic}

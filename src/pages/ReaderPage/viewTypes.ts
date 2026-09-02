@@ -2,7 +2,6 @@ import type { CSSProperties, Dispatch, RefObject, SetStateAction } from 'react';
 import type { Book, ReaderSettings } from '@/types/book';
 import type { BubbleState, SelectionParams } from '@/types/translation';
 import type { CanvasScope } from '@/services/canvasService';
-import type { Citation } from '@/services/aiChatService';
 import type { ReaderHandle, ReaderShell } from '@/types/reader';
 import type { ParseSource } from '@/services/parsers/base';
 import type { EpubLocation } from '@/hooks/useEpub';
@@ -56,7 +55,6 @@ export interface ReaderViewModel {
   setResizing: (v: boolean) => void;
   /** 选中文字 →「启发」：把原文送进助手输入框并打开浮层 */
   handleInspire: (text?: string) => void;
-  handleCitationJump: (citation: Citation) => Promise<void>;
 
   // ── epub 视图状态 ─────────────────────────────────────────────────────────
   containerRef: RefObject<HTMLDivElement | null>;

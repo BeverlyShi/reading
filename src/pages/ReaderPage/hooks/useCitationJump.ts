@@ -3,22 +3,22 @@ import type { RefObject } from 'react';
 import type { Book } from '@/types/book';
 import type { Citation } from '@/services/aiChatService';
 import type { ReaderHandle } from '@/types/reader';
-import { useCitationJumpStore } from '@/stores/citationJumpStore';
+import { useAgentShellStore } from '@/stores/agentShellStore';
 
 /**
- * BEV-155：回答原文引用跳转（方案 2：高亮匹配到的句子，可跨多句）。
- * BEV-244：消费工作台/画布发来的「进原书这一处」引用跳转信号。
+ * BEV-155：回答原文引用跳转（方案 2：高亮匹配到的句子，可跨多句），并把该能力注册进
+ * agentShellStore——助手浮层挂在页面栈外面，ChatPanel 的引用点击只能靠这条回调线找回原文。
+ * （原先同文件里 BEV-244「消费工作台/画布发来的跳转信号」那半已随画布退役连同 citationJumpStore 删除。）
  * 依赖 useEpub 产出的 displayToCfi/addHighlight/removeHighlight——须在 useEpub **之后**调用。
  */
 export function useCitationJump(params: {
   book: Book | undefined;
-  ready: boolean;
   displayToCfi: (cfiRange: string) => Promise<void>;
   addHighlight: (cfiRange: string, id: string) => void;
   removeHighlight: (cfiRange: string) => void;
   nonEpubReaderRef: RefObject<ReaderHandle | null>;
 }) {
-  const { book, ready, displayToCfi, addHighlight, removeHighlight, nonEpubReaderRef } = params;
+  const { book, displayToCfi, addHighlight, removeHighlight, nonEpubReaderRef } = params;
 
   // 当前引用高亮的句子 CFI 列表（含 3s 自动淡出计时器）。再次跳转/超时会先清掉上一处。
   const citationHlRef = useRef<{ cfis: string[]; timer: ReturnType<typeof setTimeout> } | null>(null);
@@ -54,16 +54,10 @@ export function useCitationJump(params: {
     }
   }, [book?.format, displayToCfi, addHighlight, removeHighlight, clearCitationHighlight, nonEpubReaderRef]);
 
-  // BEV-244：消费工作台/画布发来的「进原书这一处」引用跳转信号。
-  // ReaderPage 重挂后再消费 → 切书/召回阅读面板的时序天然对齐（epub 等 rendition ready）；消费即清空，避免重复触发。
-  const pendingCitationJump = useCitationJumpStore(s => s.pendingCitationJump);
-  const consumeCitationJump = useCitationJumpStore(s => s.consumeCitationJump);
-  useEffect(() => {
-    if (!pendingCitationJump) return;
-    if (book?.format === 'epub' && !ready) return; // epub 需等渲染就绪再跳
-    void handleCitationJump(pendingCitationJump);
-    consumeCitationJump();
-  }, [ready, pendingCitationJump, book?.format, handleCitationJump, consumeCitationJump]);
+  // 把跳转能力挂到全局助手外壳上：注册返回的注销函数直接当 cleanup（注销是幂等的，
+  // 新页面已注册时旧页面的注销不会把它顶掉，见 agentShellStore.registerCitationJump）。
+  const registerCitationJump = useAgentShellStore(s => s.registerCitationJump);
+  useEffect(() => registerCitationJump(handleCitationJump), [registerCitationJump, handleCitationJump]);
 
   return { handleCitationJump };
 }
