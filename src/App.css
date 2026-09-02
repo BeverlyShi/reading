@@ -2,10 +2,6 @@
 @import "tw-animate-css";
 @plugin "@tailwindcss/typography";
 
-/* 输出文档编辑器（BlockNote 的 shadcn 皮肤）把 Tailwind 工具类写在自己的 dist 里，
-   而 Tailwind 4 默认不扫 node_modules——不显式指进去，它的菜单/工具条就是一堆裸元素。 */
-@source "../node_modules/@blocknote/shadcn/dist/blocknote-shadcn.js";
-
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);

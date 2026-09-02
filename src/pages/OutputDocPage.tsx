@@ -2,7 +2,7 @@
  * OutputDocPage — 一篇输出文档的编辑页（输出 tab · 批 1）
  *
  * 版面照 WikiPage：顶栏返回 + 标题 + 保存状态，正文是常驻编辑器，没有编辑/保存按钮。
- * 区别有两处：正文用 BlockNote 块编辑器（自由创作，不受 wiki 页头约束），标题就是文件名，
+ * 区别有两处：正文是整份文件（没有 wiki 页头那套约束，自由创作），标题就是文件名，
  * 在顶栏直接改（回车/失焦提交，重名冲突就还原并提示）。
  *
  * 保存复用 useWikiAutoSave：输出文档也在 wiki 根里，落盘与 git 提交本来就该走同一条路
@@ -45,6 +45,8 @@ export function OutputDocPage({ rel, onBack, onRenamed }: {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
+  /** `[[` 补全菜单开着：这期间不落盘 */
+  const [suggesting, setSuggesting] = useState(false);
   // 编辑器只在挂载时吃一次正文，换文档/重读靠这个 key 重建
   const [editorKey, setEditorKey] = useState(0);
 
@@ -54,6 +56,8 @@ export function OutputDocPage({ rel, onBack, onRenamed }: {
     text: draft,
     baseline: content,
     enabled: !loading && !error,
+    // 补全菜单开着时先别落盘：半截的 `[[` 没必要进 git（内容仍记着，flush 不会丢）
+    paused: suggesting,
     onSaved: useCallback((text: string) => setContent(text), []),
   });
 
@@ -156,16 +160,13 @@ export function OutputDocPage({ rel, onBack, onRenamed }: {
         ) : error ? (
           <div className="h-full flex items-center justify-center text-sm text-muted-foreground">{error}</div>
         ) : (
-          <div className="h-full overflow-y-auto px-6 py-5">
-            <div className="max-w-[720px] mx-auto">
-              <OutputEditor
-                key={`${rel}:${editorKey}`}
-                markdown={content}
-                onChange={setDraft}
-                onError={setError}
-              />
-            </div>
-          </div>
+          <OutputEditor
+            key={`${rel}:${editorKey}`}
+            markdown={content}
+            onChange={setDraft}
+            rel={rel}
+            onSuggestingChange={setSuggesting}
+          />
         )}
       </div>
     </div>
