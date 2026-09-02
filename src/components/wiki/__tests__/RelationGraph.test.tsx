@@ -250,9 +250,10 @@ describe('RelationGraph', () => {
       expect(primary[0].style.strokeDasharray).toBe('2 3');
     });
 
-    it('问题页的素材视图里出得来', async () => {
+    it('问题页两个视图里都出得来', async () => {
       await renderGraph(OUTPUT_FILES);
-      expect(screen.queryByText('一篇文章')).toBeNull();
+      // 默认停在「问题」视图，「我把这个问题写进哪篇了」在这里就得看见
+      expect(screen.getByText('一篇文章')).toBeTruthy();
       fireEvent.click(screen.getByText('素材'));
       expect(screen.getByText('一篇文章')).toBeTruthy();
     });

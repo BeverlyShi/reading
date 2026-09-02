@@ -10,7 +10,7 @@
  * 关系类型分三层表达——平时看线的颜色与虚实，悬停节点浮出关系文字（正文链接不浮），点节点跳转。
  * 节点自己的完整标题走自绘 tooltip（原生 title 出得慢、样式不受控、还只出路径）。
  *
- * 问题页分两个视图（问题 / 素材），其余页面单视图不过滤；输出文档归素材侧。
+ * 问题页分两个视图（问题 / 素材），其余页面单视图不过滤；输出文档两个视图都出。
  * 输出页在图上另有身份：方角节点 + 主色虚线边——「谁引用了我写的东西」得一眼看出来。
  *
  * 图不分视角：四类页面同一口径画完整一跳邻域，链条（原文 — 来源 — 问题 — 概念/实体）
@@ -45,13 +45,14 @@ const KIND_RANK: Record<RelationKind, number> = {
 const CENTER_KEY = '__center__';
 const TYPE_ORDER: WikiPageType[] = ['question', 'source', 'concept', 'entity', 'output'];
 
-/** 问题页的两个视图：问题↔问题，或问题牵出的素材（来源/概念/实体） */
+/** 问题页的两个视图：问题↔问题，或问题牵出的素材（来源/概念/实体）；输出两边都在 */
 type GraphView = 'question' | 'material';
 
 const VIEW_LABEL: Record<GraphView, string> = { question: '问题', material: '素材' };
 const VIEW_TYPES: Record<GraphView, WikiPageType[]> = {
-  question: ['question'],
-  // 输出归素材侧：引用这个问题的输出文档，和来源/概念/实体一样是它牵出来的东西
+  // 输出两个视图都出：它不是素材、是这个问题的下游产物，「我把它写进哪几篇了」不该藏在
+  // 某一个视图后面——问题页默认停在「问题」视图，只归素材侧的话用户永远看不到它。
+  question: ['question', 'output'],
   material: ['source', 'concept', 'entity', 'output'],
 };
 

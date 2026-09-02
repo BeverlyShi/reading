@@ -389,14 +389,24 @@ describe('WikiReadingView', () => {
       expect(screen.queryByText(/篇输出引用/)).toBeNull();
     });
 
-    it('来源页不出这一行（它看的是背后的原文）', async () => {
+    it('来源页同样出这一行（四类页面一视同仁）', async () => {
       state.index = await buildWikiIndex(memoryPorts({
         ...FILES,
         '输出/文章1.md': '正文引了 [[某本书]]。\n',
       }));
       const rel = 'sources/某本书.md';
       render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
-      expect(screen.queryByText(/篇输出引用/)).toBeNull();
+      expect(screen.getByText('被 1 篇输出引用')).toBeTruthy();
+    });
+
+    it('问题页右栏也出这一行', async () => {
+      state.index = await buildWikiIndex(memoryPorts({
+        ...FILES,
+        '输出/文章1.md': '正文引了 [[利率如何影响估值]]。\n',
+      }));
+      const rel = 'questions/利率如何影响估值.md';
+      render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+      expect(screen.getByText('被 1 篇输出引用')).toBeTruthy();
     });
   });
 
