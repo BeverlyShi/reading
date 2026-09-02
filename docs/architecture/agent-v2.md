@@ -8,7 +8,8 @@
 > （`pages/AgentLabPage`）、`policy.outlineAllowed` 门控与 `agentSystemPrompt` 的
 > outlineWorkflow / ARTICLE_SECTION 两段。**模型工具由 10 件减为 7 件**（见下「单 Agent Loop」表）。
 > ChatPanel 侧同步删掉「提炼到画布 / 总结讨论 / 大纲变更卡 / 画布追问锚点」，只剩问答 + 引用跳转
-> （走 `citationJumpStore`）+ 研究阶段进度卡。新增的外部 Reading MCP 有 9 件工具（6 件只读），其中
+> （走 `agentShellStore.citationJump` 回调；同名的 `citationJumpStore` 已于 2026-09-02 删除，
+> 页面侧注册方随画布/大纲退役消失，当前无人注册）+ 研究阶段进度卡。新增的外部 Reading MCP 有 9 件工具（6 件只读），其中
 > `read_outline` / `revise_outline` / `inspect_canvas_presentation` / `present_outline` 及项目级
 > `.agents/skills/reading-outline-to-canvas` 都服务外部 Codex/MCP 工作流；内置 Agent V2 不扫描该 Skill，
 > 也不通过 MCP 调用这些工具。以下为历史核实记录。

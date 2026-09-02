@@ -5,6 +5,11 @@
 > `CanvasWorkspacePage`、`ConversationCanvas` 及其 hooks）已全部删除，退役记录见 [canvas.md](canvas.md)
 > 与 [outline.md](outline.md)。更早依据：应用外壳错误捕获机制（BEV-349）。
 >
+> 2026-09-02 补清：`citationJumpStore` 与 `ReaderPage/hooks/useCitationJump` 一并删除——写方
+> （`requestCitationJump`）与消费方（`registerCitationJump` 的页面侧注册）都随画布/大纲退役消失，
+> 信号永远收不到、跳转回调也无人接。`agentShellStore.citationJump` 回调字段是另一条链路（ChatPanel
+> 读它决定引用能不能点），保留但当前无页面注册。
+>
 > ⚠️ 本文余下内容按四 tab 应用壳（问题 / 书库 / 资料 / 输出）尚未逐节重写，只清掉了对已删代码的
 > 现在时描述——新增的 wiki / 输出线状态未收录。
 
@@ -30,18 +35,20 @@
 | Store | 管什么 | 主要消费者 |
 |---|---|---|
 | `bookStore.ts` | **全局中枢**：书籍库存、导入、AI 分类动效、转写全流程（BEV-189/216；applyClassifyResult 合并多 set 调用 + patch 前实时判钉住、动效 timer 模块级管理；runTranscription 带 15 分钟无进度看门狗，BEV-298；转写成功/失败均**单次 set 原子清理** transcribingIds+transcribeProgress，无中间态；transcribeProgress 细粒度订阅于 ContentCard 内部） | 所有页面 |
-| `citationJumpStore.ts` | 对话点引用 → 跳原文 CFI 的 pending 信号（set → consume），原 `canvasStore` 信号族的唯一幸存者 | 画布退役后暂无消费者 |
 | `agentShellStore.ts` / `agentSessionUiStore.ts` | 全局助手浮层的开合与摆放 / 会话切换的 UI 态 | GlobalAgentDock、SessionSwitcher |
-| `translationStore.ts` | **单源化改造**：allTranslations 唯一数据源（去双数组同步）；bookTranslations 改为使用侧派生。加载分两口：词库页 `loadAllTranslations`（全表）、阅读器 `loadBookTranslations(bookId)`（按书查询后**合并**进单源，不做全表 IO） | ReaderPage、TranscriptReaderPage、VocabularyPage |
+| `appTopBarStore.ts` | App 级常驻顶栏与页面之间的细通道：右侧动作区挂载点（页面 createPortal 投按钮进来）+ 沉浸阅读时整条收起 | AppTopBar、LibraryPage、ReaderPage 视图 |
+| `wikiStore.ts` | wiki 区域的根目录与扁平文件树（层级由 relPath 表达）+ 当前页 dirty 标记 | App、LibraryPage、wiki/输出各页与其 hooks |
+| `wikiIndexStore.ts` | 全库索引的内存态（不落库）：全量重建 + 单页增量，顺带编辑者归属对账与审查三态 | LibraryPage、WikiReadingView、OutputEditor、usePageReview |
+| `translationStore.ts` | **单源化改造**：allTranslations 唯一数据源（去双数组同步）；bookTranslations 改为使用侧派生。加载分两口：`loadAllTranslations`（全表，随词库页删除后暂无消费者）、阅读器 `loadBookTranslations(bookId)`（按书查询后**合并**进单源，不做全表 IO） | ReaderPage、TranscriptReaderPage |
 | `settingsStore.ts` | 阅读器设置（字体/字号/主题） | ReaderPage |
 | `panelWidthStore.ts` | 左右面板宽度持久化 | ReaderPage |
 | `transcribeProgress.ts` | 转写进度「视图态」派生（BEV-216）：Rust 事件 → 卡片可显示进度 | LibraryPage、转写流程 |
 
 ## Hooks（分层）
 
-**全局（src/hooks/）**：`useEpub`（EPUB 生命周期）、`useBookImportPipeline`（语义索引流水线；phase1 防重由模块级 Set 托管，防 hook 重建后双跑）、`useChapterReadTimer`（阅读计时）、`useNonEpubProgress`（非 EPUB 进度）、`useKeyboardShortcuts`（全局快捷键，Escape 分层关闭）、`useNavigationStack`（导航栈，BEV-190）。
+**全局（src/hooks/）**：`useEpub`（EPUB 生命周期）、`useBookImportPipeline`（语义索引流水线；phase1 防重由模块级 Set 托管，防 hook 重建后双跑）、`useChapterReadTimer`（阅读计时）、`useNonEpubProgress`（非 EPUB 进度）、`useKeyboardShortcuts`（全局快捷键，Escape 分层关闭）、`useNavigationStack`（导航栈，BEV-190）、`useActiveSessionId`（订阅服务层的当前 Session id，UI 只订阅不持有）、`useAgentAnchorDrag`（拖动全局 Agent 锚点，悬浮球与面板标题栏共用一份手势；不足阈值不算拖动，不吞点击）、`useCardDrag`（卡片拖到投放区的通用手势，投放目标靠 DOM 上的 `data-drop-id` 命中；问题三列改状态、书库归主题共用）。
 
-**页面级（ReaderPage，容器 hook 编排）**：`useReaderPage`（容器）+ `hooks/`：`useBubbleActions`、`useCitationJump`、`useCoverPhase`、`useReaderChrome`、`useReaderReconcile`、`useSaveProgress`。
+**页面级（ReaderPage，容器 hook 编排）**：`useReaderPage`（容器）+ `hooks/`：`useBubbleActions`、`useCoverPhase`、`useReaderChrome`、`useReaderReconcile`、`useSaveProgress`。
 
 **组件级（ChatPanel，容器 hook 编排）**：`useChatPanel`（容器）+ `hooks/`：`useChatStream`、`useChatScroll`、`useResumeDelivery`、`useSummaryHealth`（`useCanvasExtract` 随「提炼到画布」一并删除）。跨面板情境 `researchScope`（主题名 + 成员书单 + `focusBookId`）的字段与消费侧（`agentShellStore.env` → ChatPanel → `useChatPanel`）仍在，但组装它的 `CanvasWorkspacePage` 已随画布退役删除，当前无页面写入。
 
@@ -53,7 +60,7 @@
 | `reader` (bookId, topicId?) | FullScreenReaderPage | 整屏阅读；`topicId` 供顶栏面包屑「书库 / 主题名 / 书名」回跳 |
 | `wiki` (rel) | WikiPage | wiki 根里的一页 markdown（rel = 相对 wiki 根的路径） |
 | `outputDoc` (rel) | OutputDocPage | 自己写的一篇文档（wiki 根 `输出/` 下的 markdown） |
-| ~~`bookshelf`~~ / ~~`canvasWorkspace`~~ / ~~`vocabulary`~~ / ~~`devsearch`~~ | — | **已退役**：画布工作台整条路由随画布线退役（2026-08-30）删除，连同 `CanvasWorkspacePage` / `ConversationCanvas` / 大纲 rail / 大纲浮层 / 生成文章入口等（见 [canvas.md](canvas.md)、[outline.md](outline.md)）；内容库改为 `tab: library`；词库与 devsearch 页文件仍在但已无路由挂载 |
+| ~~`bookshelf`~~ / ~~`canvasWorkspace`~~ / ~~`vocabulary`~~ / ~~`devsearch`~~ | — | **已退役**：画布工作台整条路由随画布线退役（2026-08-30）删除，连同 `CanvasWorkspacePage` / `ConversationCanvas` / 大纲 rail / 大纲浮层 / 生成文章入口等（见 [canvas.md](canvas.md)、[outline.md](outline.md)）；内容库改为 `tab: library`；`VocabularyPage` / `__DevSearchPage` 两个无路由挂载的页文件已于 2026-09-02 删除 |
 
 ## 导航约束（BEV-190 评审决策 B）
 
