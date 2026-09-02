@@ -5,10 +5,10 @@
 > `CanvasWorkspacePage`、`ConversationCanvas` 及其 hooks）已全部删除，退役记录见 [canvas.md](canvas.md)
 > 与 [outline.md](outline.md)。更早依据：应用外壳错误捕获机制（BEV-349）。
 >
-> 2026-09-02 补清：`citationJumpStore` 与 `ReaderPage/hooks/useCitationJump` 一并删除——写方
-> （`requestCitationJump`）与消费方（`registerCitationJump` 的页面侧注册）都随画布/大纲退役消失，
-> 信号永远收不到、跳转回调也无人接。`agentShellStore.citationJump` 回调字段是另一条链路（ChatPanel
-> 读它决定引用能不能点），保留但当前无页面注册。
+> 2026-09-02 补清：`citationJumpStore` 删除——写方（`requestCitationJump`）随画布/大纲退役消失，
+> 信号永远收不到。`agentShellStore.citationJump` 回调字段是另一条链路（ChatPanel 读它决定引用能
+> 不能点），由 ReaderPage 的 `ReaderPage/hooks/useCitationJump` 注册；转写页（`TranscriptReaderPage`）
+> 不走 ReaderPage，不在这条线的覆盖范围内。
 >
 > ⚠️ 本文余下内容按四 tab 应用壳（问题 / 书库 / 资料 / 输出）尚未逐节重写，只清掉了对已删代码的
 > 现在时描述——新增的 wiki / 输出线状态未收录。
@@ -39,7 +39,7 @@
 | `appTopBarStore.ts` | App 级常驻顶栏与页面之间的细通道：右侧动作区挂载点（页面 createPortal 投按钮进来）+ 沉浸阅读时整条收起 | AppTopBar、LibraryPage、ReaderPage 视图 |
 | `wikiStore.ts` | wiki 区域的根目录与扁平文件树（层级由 relPath 表达）+ 当前页 dirty 标记 | App、LibraryPage、wiki/输出各页与其 hooks |
 | `wikiIndexStore.ts` | 全库索引的内存态（不落库）：全量重建 + 单页增量，顺带编辑者归属对账与审查三态 | LibraryPage、WikiReadingView、OutputEditor、usePageReview |
-| `translationStore.ts` | **单源化改造**：allTranslations 唯一数据源（去双数组同步）；bookTranslations 改为使用侧派生。加载分两口：`loadAllTranslations`（全表，随词库页删除后暂无消费者）、阅读器 `loadBookTranslations(bookId)`（按书查询后**合并**进单源，不做全表 IO） | ReaderPage、TranscriptReaderPage |
+| `translationStore.ts` | **单源化改造**：allTranslations 唯一数据源（去双数组同步）；bookTranslations 改为使用侧派生。只留阅读器一口加载：`loadBookTranslations(bookId)`（按书查询后**合并**进单源，不做全表 IO；全表口 `loadAllTranslations` 随词库页删除后已一并摘除） | ReaderPage、TranscriptReaderPage |
 | `settingsStore.ts` | 阅读器设置（字体/字号/主题） | ReaderPage |
 | `panelWidthStore.ts` | 左右面板宽度持久化 | ReaderPage |
 | `transcribeProgress.ts` | 转写进度「视图态」派生（BEV-216）：Rust 事件 → 卡片可显示进度 | LibraryPage、转写流程 |
