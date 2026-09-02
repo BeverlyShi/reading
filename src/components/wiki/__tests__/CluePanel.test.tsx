@@ -41,17 +41,20 @@ async function renderPanel(files: Record<string, string> = FILES, cursorRels?: s
   const onOpenPage = vi.fn();
   const onCite = vi.fn();
   const onBrowse = vi.fn();
-  render(
+  const panel = (rels?: string[]) => (
     <CluePanel
       outputRel={OUT}
       index={index}
       onOpenPage={onOpenPage}
       onCite={onCite}
       onBrowse={onBrowse}
-      cursorRels={cursorRels}
-    />,
+      cursorRels={rels}
+    />
   );
-  return { onOpenPage, onCite, onBrowse };
+  const view = render(panel(cursorRels));
+  // 光标挪到别的段落：重渲染换一套 cursorRels
+  const moveCursor = (rels: string[]) => view.rerender(panel(rels));
+  return { onOpenPage, onCite, onBrowse, moveCursor };
 }
 
 /** 图上的某个节点（按钮本身） */
@@ -75,6 +78,12 @@ describe('CluePanel', () => {
     expect(screen.getAllByText('对立概念')).toHaveLength(2);
   });
 
+  it('输出文档自己不出现在线索里', async () => {
+    await renderPanel();
+    // 这篇输出引用了核心概念，反过来它也是核心概念的邻居，但线索里不该看见自己
+    expect(screen.queryByText('文章')).toBeNull();
+  });
+
   it('点已引用那一排的小点：换焦点', async () => {
     await renderPanel();
     fireEvent.click(screen.getByTitle('配角概念'));
@@ -94,6 +103,21 @@ describe('CluePanel', () => {
   it('光标停在哪一段，焦点就跟到哪一页', async () => {
     await renderPanel(FILES, [SIDE]);
     expect(screen.getByText('配角概念 的关联')).toBeTruthy();
+  });
+
+  it('点过之后光标没挪窝：手动焦点说了算', async () => {
+    await renderPanel(FILES, ['concepts/核心概念.md']);
+    fireEvent.click(screen.getByTitle('配角概念'));
+    expect(screen.getByText('配角概念 的关联')).toBeTruthy();
+  });
+
+  it('光标挪到别的段落：无引用的保持不动，有引用的重新接管', async () => {
+    const { moveCursor } = await renderPanel(FILES, ['concepts/核心概念.md']);
+    fireEvent.click(screen.getByTitle('配角概念'));
+    moveCursor([]);
+    expect(screen.getByText('配角概念 的关联')).toBeTruthy();
+    moveCursor(['concepts/核心概念.md']);
+    expect(screen.getByText('核心概念 的关联')).toBeTruthy();
   });
 
   it('列表里的「引用」把那一页交给正文', async () => {

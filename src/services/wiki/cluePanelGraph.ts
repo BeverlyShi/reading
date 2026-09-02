@@ -82,11 +82,20 @@ function compare(a: ClueNeighbor, b: ClueNeighbor): number {
 /**
  * 一页的全部邻居（不分方向、被截掉的那部分也算），按关系强弱再按标题排，取前 perNode 个。
  * 同一页两侧都占的只留更强的那种关系。
+ *
+ * exclude 是正在写的这篇输出：它引用了谁，谁的邻居里就有它，但线索面板不该把自己当线索。
+ * 先剔再截断，免得白占一个名额。
  */
-export function neighborsOf(index: WikiIndex, rel: string, perNode = CLUE_PER_NODE): ClueNeighbor[] {
+export function neighborsOf(
+  index: WikiIndex,
+  rel: string,
+  perNode = CLUE_PER_NODE,
+  exclude?: string,
+): ClueNeighbor[] {
   const graph = buildLocalGraph(index, rel);
   const picked = new Map<string, ClueNeighbor>();
   for (const n of [...graph.incoming, ...graph.outgoing, ...graph.hiddenIn, ...graph.hiddenOut]) {
+    if (n.page.rel === exclude) continue;
     const prev = picked.get(n.page.rel);
     if (!prev || KIND_RANK[n.kind] < KIND_RANK[prev.kind]) picked.set(n.page.rel, n);
   }
@@ -108,12 +117,14 @@ interface Placed {
  * 列内自上而下排、每个孩子群以父节点的 y 为中心铺开，撞上前一个就整体往下推，
  * 所以同一列相邻两点的 y 至少差 ROW。焦点那一列只有它自己，居中对齐第二列。
  * 已引用但没长在树上的页面不进 nodes——它们在面板顶部那排小点里。
+ * exclude（正在写的这篇输出）不作为任何人的邻居出现。
  */
 export function buildClueGraph(
   index: WikiIndex,
   cited: string[],
   state: ClueState,
   size: { w: number },
+  exclude: string,
 ): ClueGraph {
   const citedSet = new Set(cited);
   const focusRel = state.focus && index.byRel.has(state.focus) ? state.focus : (cited[0] ?? null);
@@ -133,7 +144,8 @@ export function buildClueGraph(
     let cursor = -Infinity;
     for (const parent of frontier) {
       if (level > 0 && !grown.has(parent.page.rel)) continue;
-      const children = neighborsOf(index, parent.page.rel).filter(n => !placed.has(n.page.rel));
+      const children = neighborsOf(index, parent.page.rel, CLUE_PER_NODE, exclude)
+        .filter(n => !placed.has(n.page.rel));
       if (children.length === 0) continue;
       let y = parent.y - ((children.length - 1) * ROW) / 2;
       if (y < cursor + ROW) y = cursor + ROW;
@@ -208,7 +220,13 @@ export interface ClueListItem extends ClueNeighbor {
 /**
  * 焦点节点的全部邻居（不截断，列表自己分页），冲突排最前——那是最该被看见的线索。
  */
-export function focusList(index: WikiIndex, focus: string | null, cited: Set<string>): ClueListItem[] {
+export function focusList(
+  index: WikiIndex,
+  focus: string | null,
+  cited: Set<string>,
+  exclude: string,
+): ClueListItem[] {
   if (!focus) return [];
-  return neighborsOf(index, focus, Infinity).map(n => ({ ...n, cited: cited.has(n.page.rel) }));
+  return neighborsOf(index, focus, Infinity, exclude)
+    .map(n => ({ ...n, cited: cited.has(n.page.rel) }));
 }

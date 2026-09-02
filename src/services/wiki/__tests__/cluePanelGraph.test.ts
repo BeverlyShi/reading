@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   buildClueGraph,
   citedRels,
+  CLUE_PER_NODE,
   focusList,
   neighborsOf,
   NODE_H,
@@ -77,6 +78,13 @@ describe('neighborsOf', () => {
     expect(neighbors[0].kind).toBe('conflict');
   });
 
+  it('exclude 的那一页不算邻居', async () => {
+    const index = await build();
+    // 输出引用了核心概念，所以核心概念的邻居里本来有这篇输出
+    expect(titles(neighborsOf(index, CORE))).toContain('文章');
+    expect(titles(neighborsOf(index, CORE, CLUE_PER_NODE, OUT))).not.toContain('文章');
+  });
+
   it('超过 perNode 就截断，留最强的几个', async () => {
     const index = await build();
     const neighbors = neighborsOf(index, CORE, 2);
@@ -90,7 +98,7 @@ describe('buildClueGraph', () => {
 
   it('焦点在 level 0，它的邻居在 level 1', async () => {
     const index = await build();
-    const graph = buildClueGraph(index, citedRels(index, OUT), state(CORE), size);
+    const graph = buildClueGraph(index, citedRels(index, OUT), state(CORE), size, OUT);
     expect(nodeOf(graph, '核心概念').level).toBe(0);
     expect(nodeOf(graph, '核心概念').focused).toBe(true);
     expect(nodeOf(graph, '对立概念').level).toBe(1);
@@ -102,13 +110,13 @@ describe('buildClueGraph', () => {
 
   it('没给焦点就取第一个已引用页', async () => {
     const index = await build();
-    const graph = buildClueGraph(index, citedRels(index, OUT), state(null), size);
+    const graph = buildClueGraph(index, citedRels(index, OUT), state(null), size, OUT);
     expect(nodeOf(graph, '核心概念').focused).toBe(true);
   });
 
   it('点开的候选再长一列，同一页只出现一次', async () => {
     const index = await build();
-    const graph = buildClueGraph(index, citedRels(index, OUT), state(CORE, [CONFLICT]), size);
+    const graph = buildClueGraph(index, citedRels(index, OUT), state(CORE, [CONFLICT]), size, OUT);
     expect(nodeOf(graph, '对立概念').expanded).toBe(true);
     expect(nodeOf(graph, '远方概念').level).toBe(2);
     // 对立概念的邻居里也有核心概念，但它已经在 level 0 占过位了
@@ -117,7 +125,7 @@ describe('buildClueGraph', () => {
 
   it('生长路径上的边打 onPath，旁支不打', async () => {
     const index = await build();
-    const graph = buildClueGraph(index, citedRels(index, OUT), state(CORE, [CONFLICT]), size);
+    const graph = buildClueGraph(index, citedRels(index, OUT), state(CORE, [CONFLICT]), size, OUT);
     const edge = (to: string) => graph.edges.find(e => e.to === nodeOf(graph, to).page.rel)!;
     expect(edge('对立概念').onPath).toBe(true);
     expect(edge('对立概念').kind).toBe('conflict');
@@ -127,7 +135,7 @@ describe('buildClueGraph', () => {
 
   it('同一列的节点上下不重叠，高度盖得住最低的那个', async () => {
     const index = await build();
-    const graph = buildClueGraph(index, citedRels(index, OUT), state(CORE, [CONFLICT]), size);
+    const graph = buildClueGraph(index, citedRels(index, OUT), state(CORE, [CONFLICT]), size, OUT);
     for (const level of [1, 2]) {
       const ys = graph.nodes.filter(n => n.level === level).map(n => n.y).sort((a, b) => a - b);
       for (let i = 1; i < ys.length; i += 1) expect(ys[i] - ys[i - 1]).toBeGreaterThanOrEqual(ROW);
@@ -138,9 +146,15 @@ describe('buildClueGraph', () => {
     expect(nodeOf(graph, '远方概念').x).toBeGreaterThan(nodeOf(graph, '对立概念').x);
   });
 
+  it('正在写的这篇输出不出现在图里', async () => {
+    const index = await build();
+    const graph = buildClueGraph(index, citedRels(index, OUT), state(CORE), size, OUT);
+    expect(graph.nodes.map(n => n.page.rel)).not.toContain(OUT);
+  });
+
   it('一页都还没引用：空图', async () => {
     const index = await build();
-    const graph = buildClueGraph(index, [], state(null), size);
+    const graph = buildClueGraph(index, [], state(null), size, OUT);
     expect(graph.nodes).toEqual([]);
     expect(graph.edges).toEqual([]);
   });
@@ -150,16 +164,18 @@ describe('focusList', () => {
   it('冲突排最前，已引用的标出来', async () => {
     const index = await build();
     const cited = new Set(citedRels(index, OUT));
-    const list = focusList(index, CORE, cited);
+    const list = focusList(index, CORE, cited, OUT);
     expect(list[0].page.title).toBe('对立概念');
     expect(list[0].kind).toBe('conflict');
     expect(list.every(item => item.cited === cited.has(item.page.rel))).toBe(true);
     // 不截断：核心概念的邻居一个不少
-    expect(list.length).toBe(neighborsOf(index, CORE, Infinity).length);
+    expect(list.length).toBe(neighborsOf(index, CORE, Infinity, OUT).length);
+    // 正在写的这篇输出不算线索
+    expect(list.map(item => item.page.rel)).not.toContain(OUT);
   });
 
   it('没有焦点就是空列表', async () => {
     const index: WikiIndex = await build();
-    expect(focusList(index, null, new Set())).toEqual([]);
+    expect(focusList(index, null, new Set(), OUT)).toEqual([]);
   });
 });

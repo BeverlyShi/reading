@@ -5,8 +5,9 @@
  * 下半是聚焦节点的邻居列表。已引用的节点实心，候选空心；点候选就往右再长一跳，
  * 走过的路径垫一层主色光晕。图与列表都不自己算关系，数据全在 cluePanelGraph（纯函数）。
  *
- * 焦点跟着光标走：光标所在段落引用了谁就聚焦谁，移到没有引用的段落则保持上一次手动聚焦
- * ——写着写着面板不会突然空掉。这一批不接 AI，浮现的完全是索引里的结构关系。
+ * 焦点跟着光标走：光标所在段落引用了谁就聚焦谁，移到没有引用的段落则保持上一次的焦点
+ * ——写着写着面板不会突然空掉。手动点过之后光标得先动到别的段落才重新接管，不然刚点开的
+ * 线索会被光标一把拽回去。这一批不接 AI，浮现的完全是索引里的结构关系。
  */
 
 import { useEffect, useMemo, useState } from 'react';
@@ -40,6 +41,11 @@ function dotClass(page: WikiPage, size: string): string {
   return cn(size, 'shrink-0', meta.dot, meta.square ? 'rounded-[2px]' : 'rounded-full');
 }
 
+/** 面板自己的状态：图那部分交给 ClueState，再加一个手动点击时的光标快照 */
+interface PanelState extends ClueState {
+  cursorKey: string | null;
+}
+
 export function CluePanel({ outputRel, index, openRels, onOpenPage, onCite, onBrowse, cursorRels }: {
   outputRel: string;
   index: WikiIndex;
@@ -53,25 +59,38 @@ export function CluePanel({ outputRel, index, openRels, onOpenPage, onCite, onBr
   /** 正文光标所在段落里引用到的页面；空数组＝那一段没有引用 */
   cursorRels?: string[];
 }) {
-  const [state, setState] = useState<ClueState>({ focus: null, grown: [] });
+  // cursorKey：手动点击那一刻的光标快照，光标变成别的值之前不让它抢走焦点
+  const [state, setState] = useState<PanelState>({ focus: null, grown: [], cursorKey: null });
   // 换一篇文档 = 换一套线索，手动聚焦与生长都不该跟过去
-  useEffect(() => { setState({ focus: null, grown: [] }); }, [outputRel]);
+  useEffect(() => { setState({ focus: null, grown: [], cursorKey: null }); }, [outputRel]);
 
   const cited = useMemo(() => citedRels(index, outputRel), [index, outputRel]);
   const citedSet = useMemo(() => new Set(cited), [cited]);
 
-  // 手动焦点被删/被取消引用了就退回第一个已引用页；光标落在有引用的段落时它说了算
+  const cursorKey = (cursorRels ?? []).join(',');
+  // 光标一挪窝快照就作废：从此又轮到光标说了算
+  useEffect(() => {
+    setState(s => (s.cursorKey !== null && s.cursorKey !== cursorKey ? { ...s, cursorKey: null } : s));
+  }, [cursorKey]);
+  // 手动焦点被删/被取消引用了就退回第一个已引用页
   const manual = state.focus && citedSet.has(state.focus) ? state.focus : (cited[0] ?? null);
-  const focus = cursorRels?.find(rel => citedSet.has(rel)) ?? manual;
+  // 光标只在「点击之后又挪过窝」时说了算；挪到没有引用的段落则维持原焦点，不清空
+  const followed = state.cursorKey === cursorKey
+    ? undefined
+    : cursorRels?.find(rel => citedSet.has(rel));
+  const focus = followed ?? manual;
 
   const graph = useMemo(
-    () => buildClueGraph(index, cited, { focus, grown: state.grown }, { w: GRAPH_W }),
-    [index, cited, focus, state.grown],
+    () => buildClueGraph(index, cited, { focus, grown: state.grown }, { w: GRAPH_W }, outputRel),
+    [index, cited, focus, state.grown, outputRel],
   );
-  const list = useMemo(() => focusList(index, focus, citedSet), [index, focus, citedSet]);
+  const list = useMemo(
+    () => focusList(index, focus, citedSet, outputRel),
+    [index, focus, citedSet, outputRel],
+  );
   const focusPage = focus ? index.byRel.get(focus) : undefined;
 
-  const setFocus = (rel: string) => setState({ focus: rel, grown: [] });
+  const setFocus = (rel: string) => setState({ focus: rel, grown: [], cursorKey });
 
   // 收起一个节点 = 连它长出来的那一支一起收：重算到没有掉出图的生长节点为止
   const toggleGrown = (rel: string) => setState(s => {
@@ -79,7 +98,8 @@ export function CluePanel({ outputRel, index, openRels, onOpenPage, onCite, onBr
     let grown = s.grown.filter(r => r !== rel);
     for (;;) {
       const placed = new Set(
-        buildClueGraph(index, cited, { focus, grown }, { w: GRAPH_W }).nodes.map(n => n.page.rel),
+        buildClueGraph(index, cited, { focus, grown }, { w: GRAPH_W }, outputRel)
+          .nodes.map(n => n.page.rel),
       );
       const next = grown.filter(r => placed.has(r));
       if (next.length === grown.length) return { ...s, grown };
