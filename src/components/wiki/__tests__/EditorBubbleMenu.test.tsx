@@ -1,0 +1,105 @@
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
+import { useEffect } from 'react';
+import { EditorContent, useEditor, type Editor } from '@tiptap/react';
+
+import { EditorBubbleMenu, bubbleItems } from '@/components/wiki/EditorBubbleMenu';
+import { wikiEditorExtensions } from '@/components/wiki/wikiEditorExtensions';
+
+// jsdom 不排版，ProseMirror 的坐标计算与浮层定位都要这几样
+const rects = () => [] as unknown as DOMRectList;
+const rect = () => new DOMRect(0, 0, 0, 0);
+Range.prototype.getClientRects = rects;
+Range.prototype.getBoundingClientRect = rect;
+Element.prototype.getClientRects = rects;
+(Text.prototype as unknown as { getClientRects: () => DOMRectList }).getClientRects = rects;
+
+function Harness({ editable, suppressed, onReady }: {
+  editable: boolean;
+  suppressed: boolean;
+  onReady: (editor: Editor) => void;
+}) {
+  const editor = useEditor({
+    extensions: wikiEditorExtensions,
+    content: '<p>hello world</p>',
+    editable,
+  });
+  useEffect(() => { if (editor) onReady(editor); }, [editor, onReady]);
+
+  return (
+    <>
+      <EditorBubbleMenu editor={editor} kind="wiki" suppressed={suppressed} />
+      <EditorContent editor={editor} />
+    </>
+  );
+}
+
+async function mount({ editable = true, suppressed = false } = {}) {
+  let editor: Editor | null = null;
+  const onReady = vi.fn((instance: Editor) => { editor = instance; });
+  await act(async () => { render(<Harness editable={editable} suppressed={suppressed} onReady={onReady} />); });
+  return editor as unknown as Editor;
+}
+
+/** 选中 "hello"：气泡菜单要浮出来的那个场景 */
+async function selectWord(editor: Editor) {
+  await act(async () => { editor.chain().focus().setTextSelection({ from: 1, to: 6 }).run(); });
+}
+
+const boldButton = () => screen.queryByRole('button', { name: '加粗' });
+
+describe('EditorBubbleMenu', () => {
+  it('选区为空时不出', async () => {
+    const editor = await mount();
+    await act(async () => { editor.chain().focus().setTextSelection(3).run(); });
+    await act(async () => { await new Promise(r => setTimeout(r, 400)); });
+    expect(boldButton()).toBeNull();
+  });
+
+  it('选中一段就浮出加粗/斜体/链接三项', async () => {
+    const editor = await mount();
+    await selectWord(editor);
+    await waitFor(() => expect(boldButton()).not.toBeNull());
+    expect(screen.getByRole('button', { name: '斜体' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '链接' })).toBeInTheDocument();
+  });
+
+  it('只读态不出', async () => {
+    const editor = await mount({ editable: false });
+    await selectWord(editor);
+    await act(async () => { await new Promise(r => setTimeout(r, 400)); });
+    expect(boldButton()).toBeNull();
+  });
+
+  it('补全或斜杠菜单开着时不出', async () => {
+    const editor = await mount({ suppressed: true });
+    await selectWord(editor);
+    await act(async () => { await new Promise(r => setTimeout(r, 400)); });
+    expect(boldButton()).toBeNull();
+  });
+
+  it('点加粗就加粗，激活态跟着亮', async () => {
+    const editor = await mount();
+    await selectWord(editor);
+    await waitFor(() => expect(boldButton()).not.toBeNull());
+    expect(boldButton()).toHaveAttribute('aria-pressed', 'false');
+
+    await act(async () => { fireEvent.click(boldButton()!); });
+    expect(editor.isActive('bold')).toBe(true);
+    await waitFor(() => expect(boldButton()).toHaveAttribute('aria-pressed', 'true'));
+  });
+
+  it('点链接就把选中的字当查询词打回去，交给 `[[` 补全接管', async () => {
+    const editor = await mount();
+    await selectWord(editor);
+    await waitFor(() => expect(boldButton()).not.toBeNull());
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '链接' })); });
+    expect(editor.state.doc.textContent).toBe('[[hello world');
+  });
+
+  it('输出文档多一项「补出处」，wiki 正文仍是三项', () => {
+    expect(bubbleItems('wiki').map(i => i.id)).toEqual(['bold', 'italic', 'wikiLink']);
+    expect(bubbleItems('output').map(i => i.id)).toEqual(['bold', 'italic', 'wikiLink', 'citeParagraph']);
+  });
+});

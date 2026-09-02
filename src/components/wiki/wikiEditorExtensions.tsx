@@ -17,9 +17,11 @@ import {
   ReactNodeViewRenderer,
   type NodeViewProps,
 } from '@tiptap/react';
-import { findBlockText } from '@/services/wiki/blockIds';
-import { resolveName } from '@/services/wiki/pageView';
+import { findBlockIndex, findBlockText } from '@/services/wiki/blockIds';
+import { resolveName, resolveRel } from '@/services/wiki/pageView';
 import { wikiMarkdownExtensions } from '@/services/wiki/markdownRoundtrip';
+import { pageTitleFromRel, parseExcerptSource } from '@/services/wiki/refClipboard';
+import { parseBlockAttrs } from '@/services/wiki/remarkWikiBlocks';
 import { readFile } from '@/services/wiki/wikiService';
 import { useWikiStore } from '@/stores/wikiStore';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -136,18 +138,81 @@ function MathView({ node, updateAttributes, selected, display }: NodeViewProps &
 
 /** 从 `{cols=2}` 里抠列数；没写就交给 gridClass 兜默认 */
 function gridCols(attrsRaw: string): string | null {
-  return /cols\s*=\s*"?(\d+)"?/.exec(attrsRaw)?.[1] ?? null;
+  return parseBlockAttrs(attrsRaw).cols ?? null;
 }
 
 function ContainerView({ node }: NodeViewProps) {
   const name = String(node.attrs.name ?? 'card');
   const attrsRaw = String(node.attrs.attrsRaw ?? '');
   const className = name === 'grid' ? gridClass(gridCols(attrsRaw)) : (BLOCK_CLASS[name] ?? '');
+  // 带出处的 `:::excerpt` 就是引用块（段落引用 · 形态一）；手写的普通摘录块没有这两项属性
+  const source = name === 'excerpt' ? parseExcerptSource(attrsRaw) : null;
 
   return (
     <NodeViewWrapper className={className}>
       <NodeViewContent />
+      {source && <ExcerptSourceLine rel={source.rel} blockId={source.blockId} />}
     </NodeViewWrapper>
+  );
+}
+
+/**
+ * 引用块底部那行「出自《页面名》· 第 N 段」：出处是围栏属性，不在正文里，所以由这里画。
+ * 第几段现读源页面算（findBlockIndex），读盘与角标浮层共用同一份 30 秒缓存——同一页上
+ * 好几个引用块只读一次。失效表现与出处角标同口径：源页面不在了整行灰掉不可点，
+ * 源段落被删了只灰掉、不吞正文。
+ */
+function ExcerptSourceLine({ rel, blockId }: { rel: string; blockId: string }) {
+  const { names, onOpenPage } = useWikiEditorContext();
+  const root = useWikiStore(s => s.root);
+  const page = useMemo(() => resolveRel(names, rel), [names, rel]);
+  /** 第几段；null = 还在读，或那一段已经没了（后者由 gone 区分） */
+  const [seq, setSeq] = useState<number | null>(null);
+  const [gone, setGone] = useState(false);
+
+  useEffect(() => {
+    if (!page || !root) return;
+    let alive = true;
+    readPageMarkdown(root, page.rel)
+      .then(markdown => {
+        if (!alive) return;
+        const index = findBlockIndex(markdown, blockId);
+        setSeq(index);
+        setGone(index === null);
+      })
+      .catch(() => { if (alive) setGone(true); });
+    return () => { alive = false; };
+  }, [page, root, blockId]);
+
+  const stale = !page || gone;
+
+  return (
+    <div
+      contentEditable={false}
+      title={!page ? '来源页面不存在' : gone ? '来源段落已删除' : page.rel}
+      className={cn(
+        'mt-2 flex items-center gap-1.5 font-sans not-italic text-[11px]',
+        stale ? 'text-muted-foreground/60' : 'text-muted-foreground',
+      )}
+    >
+      {page && <span className={typeDotClass(page.type)} />}
+      <span className="min-w-0 truncate">
+        出自
+        {page ? (
+          <span
+            // 编辑器里点内容默认是挪光标，这里拦下来改成开栏定位
+            onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
+            onClick={() => onOpenPage(page.rel, { blockId })}
+            className="text-primary cursor-pointer hover:underline"
+          >
+            《{page.title}》
+          </span>
+        ) : (
+          <span>《{pageTitleFromRel(rel)}》</span>
+        )}
+        {seq !== null && ` · 第 ${seq} 段`}
+      </span>
+    </div>
   );
 }
 
@@ -205,6 +270,16 @@ function readPageMarkdown(root: string, rel: string): Promise<string> {
   text.catch(() => { previewCache.delete(key); });
   previewCache.set(key, { at: Date.now(), text });
   return text;
+}
+
+/**
+ * 把这一页的缓存丢掉。刚给源页面打完块 id 就得丢一次——否则「第 N 段」还会读到缓存里
+ * 那份没有 id 的旧正文，引用块要灰上半分钟才自己好。
+ */
+export function forgetPageMarkdown(rel: string): void {
+  for (const key of [...previewCache.keys()]) {
+    if (key.endsWith(`\u0000${rel}`)) previewCache.delete(key);
+  }
 }
 
 type SourceState =
@@ -287,8 +362,9 @@ function CitationView(props: NodeViewProps) {
           // 编辑器里点原子节点默认是选中它，这里拦下来只留浮层
           onMouseDown={(e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); }}
           className={cn(
-            'mx-px align-super text-[10px] cursor-pointer tabular-nums',
-            stale ? 'text-muted-foreground/60' : 'text-primary',
+            'mx-px align-super text-[10px] cursor-pointer tabular-nums rounded-sm px-1',
+            'hover:outline-2 hover:outline hover:outline-primary/25 hover:outline-offset-1',
+            stale ? 'bg-muted text-muted-foreground/60' : 'bg-primary/10 text-primary',
           )}
         >
           {seq}
@@ -298,7 +374,7 @@ function CitationView(props: NodeViewProps) {
             {page && <span className={typeDotClass(page.type)} />}
             <span className="min-w-0 truncate">{page ? page.title : target}</span>
           </div>
-          <div className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground line-clamp-3 whitespace-pre-wrap">
+          <div className="mt-1.5 border-l-2 border-border pl-3.5 text-[12px] leading-relaxed text-muted-foreground line-clamp-3 whitespace-pre-wrap">
             {!page ? '来源页面不存在'
               : source.kind === 'loading' ? '读取中…'
               : source.kind === 'gone' ? '来源段落已删除'

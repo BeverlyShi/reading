@@ -109,6 +109,9 @@ export function createWikiLinkSuggestion(
           char: '[[',
           // 页面名里有空格是常态，不能一遇空格就收
           allowSpaces: true,
+          // 中文正文没有词间空格，而默认前缀规则（只放行空格与块首）会把句中的 `[[` 全挡掉，
+          // 这个入口在中文写作里等于废的。关掉前缀限制：句子中间打 `[[` 也能唤起补全。
+          allowedPrefixes: null,
           items: ({ query }) => matchPages(getPages(), query),
 
           // 直接落成 wikiLink 节点：raw 是磁盘上真正写下去的那串字符

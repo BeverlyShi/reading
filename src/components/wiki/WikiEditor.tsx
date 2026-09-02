@@ -8,15 +8,18 @@
  * 批 2b 起输入 `[[` 弹页面补全（见 wikiLinkSuggestion），行首输入 `/` 弹块菜单（见 slashMenu）。
  * 批 3 起页面打开就是这个编辑器，所以不抢光标——点哪儿光标落哪儿，只想读的人不会被打扰。
  *
- * 段落引用（形态二）在这里接两头：复制时给源段落补块 id 并往剪贴板多塞一份私有数据，
- * 粘到输出页时按它给每段句尾补出处角标（编解码与追加角标的纯函数都在 refClipboard）。
+ * 段落引用在这里接两头：复制时给源段落补块 id 并往剪贴板多塞一份私有数据，粘到输出页时按
+ * 复制的粒度分两种形态落地——整段/多段成引用块，段内一小句成正文 + 句尾角标（判定与造节点
+ * 的纯函数都在 refClipboard）。手上没有原文时还有第三条路：`/` 菜单的「引用段落」与气泡菜单的
+ * 「补出处」都弹同一只段落搜索器（CiteParagraphPicker），前者落引用块、后者只在句尾添角标。
+ * 弹层归这里持有（局部 state），菜单项只发一声请求——不为一个弹层另起全局通道。
  */
 
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import { EditorContent, useEditor, type Editor, type JSONContent } from '@tiptap/react';
 import { Placeholder } from '@tiptap/extensions';
 import { Fragment, Slice } from '@tiptap/pm/model';
-import type { EditorState } from '@tiptap/pm/state';
+import { TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { toast } from 'sonner';
 import { newBlockId } from '@/services/wiki/blockIds';
@@ -24,8 +27,11 @@ import { docToMarkdown, markdownToDoc } from '@/services/wiki/markdownRoundtrip'
 import {
   REF_CLIPBOARD_MIME,
   appendCitations,
+  citationNode,
   decodeRefPayload,
   encodeRefPayload,
+  excerptBlock,
+  isWholeBlockCopy,
   pageTitleFromRel,
   type RefBlock,
 } from '@/services/wiki/refClipboard';
@@ -34,6 +40,9 @@ import type { WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
 import { wikiEditorExtensions } from './wikiEditorExtensions';
 import { createWikiLinkSuggestion } from './wikiLinkSuggestion';
 import { createSlashMenu, type SlashKind } from './slashMenu';
+import { EditorBubbleMenu } from './EditorBubbleMenu';
+import { CiteParagraphPicker, type CiteMode } from './CiteParagraphPicker';
+import { excerptFromTarget, registerWikiEditor, type CiteTarget } from './citeSource';
 import type { OpenPeek } from './peekContext';
 import { WikiEditorProvider } from './wikiEditorContext';
 
@@ -115,6 +124,32 @@ function handleRefCopy(view: EditorView, event: ClipboardEvent, rel: string): bo
   return true;
 }
 
+/**
+ * 引用块落下之后把光标放到块**外面**：默认落点在块里，而引用块又常常是文末最后一个节点，
+ * 光标留在里面就出不来，接着往下写只能改摘录。块后面没有能落光标的段落就补一个空的。
+ */
+function placeCursorAfterBlock(tr: Transaction): void {
+  const $from = tr.selection.$from;
+  if ($from.depth === 0) return;
+  const after = $from.after(1);
+  if (!tr.doc.resolve(after).nodeAfter?.isTextblock) {
+    const paragraph = tr.doc.type.schema.nodes.paragraph;
+    if (paragraph) tr.insert(after, paragraph.create());
+  }
+  tr.setSelection(TextSelection.near(tr.doc.resolve(after), 1));
+}
+
+/**
+ * 引用块整块插入：两端都不许敞开（敞开会把块里第一段并进当前段落），插完光标落到块之后。
+ * 粘贴与「引用段落」两条路都走这里（导出供测试钉住落点）。
+ */
+export function insertExcerpt(view: EditorView, node: JSONContent): void {
+  const content = Fragment.fromJSON(view.state.schema, [node]);
+  const tr = view.state.tr.replaceSelection(new Slice(content, 0, 0));
+  placeCursorAfterBlock(tr);
+  view.dispatch(tr.scrollIntoView());
+}
+
 /** 粘贴：只有输出页接管，且必须是从别的页面复制来的带出处内容，否则走默认粘贴 */
 function handleRefPaste(
   view: EditorView,
@@ -129,10 +164,15 @@ function handleRefPaste(
   const nodes = (slice.content.toJSON() as JSONContent[] | null) ?? [];
   if (nodes.length === 0) return false;
 
-  const content = Fragment.fromJSON(view.state.schema, appendCitations(nodes, payload));
-  view.dispatch(
-    view.state.tr.replaceSelection(new Slice(content, slice.openStart, slice.openEnd)).scrollIntoView(),
-  );
+  // 整段/多段复制落成引用块（形态一），句内一小句仍是正文 + 句尾角标（形态二）
+  if (isWholeBlockCopy(nodes, payload)) {
+    insertExcerpt(view, excerptBlock(nodes, payload));
+  } else {
+    const content = Fragment.fromJSON(view.state.schema, appendCitations(nodes, payload));
+    view.dispatch(
+      view.state.tr.replaceSelection(new Slice(content, slice.openStart, slice.openEnd)).scrollIntoView(),
+    );
+  }
   toast('已带出处', { duration: 1500 });
   return true;
 }
@@ -213,9 +253,15 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
   pagesRef.current = useMemo(() => [...names.values()].flat(), [names]);
   const suggestingRef = useRef(onSuggestingChange);
   suggestingRef.current = onSuggestingChange;
+  // 同一个信号两处用：外层据此暂缓自动保存，选中文字的气泡菜单据此让位（两个弹层不叠一起）
+  const [suggesting, setSuggesting] = useState(false);
+  const notifySuggesting = (active: boolean) => {
+    setSuggesting(active);
+    suggestingRef.current?.(active);
+  };
   const [suggestion] = useState(() => createWikiLinkSuggestion(
     () => pagesRef.current,
-    active => suggestingRef.current?.(active),
+    notifySuggesting,
   ));
 
   // 同样现取：kind 变了不该把编辑器连同文档一起重建
@@ -223,9 +269,21 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
   kindRef.current = kind;
   const relRef = useRef(rel);
   relRef.current = rel;
+  // 「引用段落」的搜索器：斜杠菜单与气泡菜单共用这一只，选完段落按 mode 各落各的形态。
+  // 菜单项发得出请求全靠 instanceRef：它在编辑器建好之前就存在，菜单挂载时的闭包也拿得到最新实例
+  const instanceRef = useRef<Editor | null>(null);
+  const [cite, setCite] = useState<{ mode: CiteMode; to: number } | null>(null);
+  const requestCite = (mode: CiteMode) => {
+    const instance = instanceRef.current;
+    if (!instance) return;
+    // 选区末尾先记下来：弹层一开焦点就不在正文里了，角标要补在原来那一句的末尾
+    setCite({ mode, to: instance.state.selection.to });
+  };
+
   const [slashMenu] = useState(() => createSlashMenu({
     getKind: () => kindRef.current,
-    onActiveChange: active => suggestingRef.current?.(active),
+    onActiveChange: notifySuggesting,
+    onCiteParagraph: () => requestCite('block'),
   }));
 
   // 下面几项都现取：换了索引/回调不该把编辑器连同文档一起重建
@@ -272,8 +330,30 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
     onUpdate: ({ editor: instance }) => onChange(docToMarkdown(instance.getJSON())),
     onSelectionUpdate: ({ editor: instance }) => reportCursorLinks(instance),
   });
+  instanceRef.current = editor;
 
-  // 插的是不带出处的普通链接：出处只由复制粘贴产生（见 handleRefPaste）
+  // 别处（输出页的「引用段落」）要给这一页的某一段现打块 id 时得先找到这只编辑器：
+  // 直接写盘会被这里的自动保存原样冲掉（见 citeSource）
+  useEffect(() => {
+    if (!editor) return;
+    return registerWikiEditor(rel, editor);
+  }, [editor, rel]);
+
+  /** 搜索器挑完了：引用块整块落下，角标只添在选区末尾（选中的字一个都不改） */
+  const insertCite = (target: CiteTarget) => {
+    const instance = instanceRef.current;
+    const request = cite;
+    setCite(null);
+    if (!instance || !request) return;
+    if (request.mode === 'inline') {
+      instance.chain().focus().insertContentAt(request.to, citationNode(target.title, target.blockId)).run();
+      return;
+    }
+    insertExcerpt(instance.view, excerptFromTarget(target));
+    instance.commands.focus();
+  };
+
+  // 插的是不带出处的普通链接：出处只由粘贴与「引用段落」产生（见 handleRefPaste / insertCite）
   useImperativeHandle(editorRef, () => ({
     insertWikiLink: (title: string) => {
       if (!editor) return;
@@ -313,7 +393,22 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
       <div className="max-w-[720px] mx-auto">
         {/* NodeView 走 portal 挂在这棵树上，context 因此能继承下去 */}
         <WikiEditorProvider value={context}>
+          <EditorBubbleMenu
+            editor={editor}
+            kind={kind}
+            suppressed={suggesting || cite !== null}
+            onCiteParagraph={() => requestCite('inline')}
+          />
           <EditorContent editor={editor} />
+          {cite && (
+            <CiteParagraphPicker
+              pages={pagesRef.current}
+              currentRel={rel}
+              mode={cite.mode}
+              onCancel={() => setCite(null)}
+              onPick={insertCite}
+            />
+          )}
         </WikiEditorProvider>
       </div>
     </div>

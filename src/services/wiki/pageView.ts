@@ -52,6 +52,18 @@ export function resolveName(names: WikiNameIndex, name: string, fromType?: WikiP
   return bucket.find(p => p.type === fromType) ?? bucket[0];
 }
 
+/**
+ * 按 rel 取页；没有就是 null（页面被删/改名了）。引用块的出处存的是 rel 而不是页面名——
+ * 同名页不必再择优，直接就是那一页。名字索引里已经有全部页面，不为它再建一张表。
+ */
+export function resolveRel(names: WikiNameIndex, rel: string): WikiPage | null {
+  for (const bucket of names.values()) {
+    const hit = bucket.find(p => p.rel === rel);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 // ── 问题三列 ──────────────────────────────────────────────────────────────
 
 export interface QuestionColumn {

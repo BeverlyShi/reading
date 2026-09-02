@@ -1,15 +1,18 @@
 /**
- * refClipboard — 带出处的复制/粘贴（段落引用 · 形态二）
+ * refClipboard — 带出处的复制/粘贴（段落引用）
  *
  * 在 wiki 页选中一段复制时，除了正常的 html/纯文本，剪贴板上还多一份私有数据：
- * 这几段各自出自哪一页的哪个块 id。粘贴到输出页时按它给每段句尾补一个出处角标
- * （`[[页面#^块id]]`，磁盘上就是 Obsidian 的块引用写法）。
+ * 这几段各自出自哪一页的哪个块 id。粘到输出页时按复制的粒度落成两种形态：
+ * ① 整段/多段复制 → 引用块 `:::excerpt{src=… block=…}`，出处走围栏属性，底部那行由 NodeView 画；
+ * ② 段内一小句 → 普通正文 + 句尾出处角标 `[[页面#^块id]]`（磁盘上就是 Obsidian 的块引用写法）。
+ * 两者指的是同一个东西（源页面 + 块 id），只是一个挂在块上、一个挂在行内。
  *
  * 私有数据只在应用内流通：外部程序拿不到它，粘出去的仍是普通文字。
- * 这里全是纯函数（编解码 + 给块追加角标），编辑器只负责把剪贴板事件接进来。
+ * 这里全是纯函数（编解码 + 形态判定 + 造节点），编辑器只负责把剪贴板事件接进来。
  */
 
 import type { JSONContent } from '@tiptap/react';
+import { formatBlockAttrs, parseBlockAttrs } from './remarkWikiBlocks';
 
 /** 私有剪贴板格式：只有本应用认得，外部粘贴不受影响 */
 export const REF_CLIPBOARD_MIME = 'application/x-reading-ref';
@@ -95,4 +98,60 @@ export function appendCitations(nodes: JSONContent[], payload: RefPayload): JSON
   nodes.forEach((node, i) => { if (canCite(node)) last = i; });
   if (last === -1) return nodes;
   return nodes.map((node, i) => (i === last ? withCitation(node, payload.title, payload.blocks[0].blockId) : node));
+}
+
+// ── 形态一：引用块 ────────────────────────────────────────────────────────
+
+/** 引用块围栏上的两个属性名：源页面 rel 与源块 id */
+const EXCERPT_SRC = 'src';
+const EXCERPT_BLOCK = 'block';
+
+/** 节点的纯文本（含嵌套）：与源块的 textContent 同口径，判定形态时两边比的就是它 */
+function nodeText(node: JSONContent): string {
+  if (typeof node.text === 'string') return node.text;
+  return (node.content ?? []).map(nodeText).join('');
+}
+
+/**
+ * 粘进来的是不是「整段/多段」：块数与来源块数一一对应，且每块的文字与源块一字不差。
+ *
+ * 判据不能用 slice 的 openStart/openEnd——整段全选与句内选一小句拿到的都是 1/1
+ * （两种选区的两端都落在段落内部），分不开。按文字比才分得开，代价是源页面在复制与粘贴
+ * 之间被改过会退回形态二，那是「宁可少标」的一侧，可以接受。
+ */
+export function isWholeBlockCopy(nodes: JSONContent[], payload: RefPayload): boolean {
+  if (nodes.length === 0 || nodes.length !== payload.blocks.length) return false;
+  return nodes.every((node, i) => nodeText(node).trim() === payload.blocks[i].text.trim());
+}
+
+/** 引用块的围栏属性：`{src=概念/提取练习.md block=k3f9a2}` */
+export function excerptAttrsRaw(rel: string, blockId: string): string {
+  return formatBlockAttrs({ [EXCERPT_SRC]: rel, [EXCERPT_BLOCK]: blockId });
+}
+
+/** 反向：从围栏属性里读出处。两项缺一就不是引用块（普通 `:::excerpt` 照旧） */
+export function parseExcerptSource(attrsRaw: string | null | undefined): { rel: string; blockId: string } | null {
+  const attrs = parseBlockAttrs(attrsRaw);
+  const rel = attrs[EXCERPT_SRC];
+  const blockId = attrs[EXCERPT_BLOCK];
+  return rel && blockId ? { rel, blockId } : null;
+}
+
+/**
+ * 把整段摘录裹成引用块：出处只作为围栏属性存在，不落成正文文字——
+ * 用户改摘录内容改不坏出处，序列化也不会把那行小字写进 markdown。
+ * 多段一起复制时出处记第一段（一个引用块只指一处），其余段落照样在块里。
+ */
+export function excerptBlock(nodes: JSONContent[], payload: RefPayload): JSONContent {
+  return {
+    type: 'wikiContainer',
+    attrs: {
+      name: 'excerpt',
+      attrsRaw: excerptAttrsRaw(payload.rel, payload.blocks[0].blockId),
+      fence: ':::',
+      // 没有原文可保真，序列化按规范形状拼（见 markdownRoundtrip 的 WikiContainer）
+      raw: null,
+    },
+    content: nodes,
+  };
 }

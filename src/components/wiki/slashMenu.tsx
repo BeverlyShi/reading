@@ -36,6 +36,14 @@ import { requestMathBlockEdit } from './wikiEditorExtensions';
 /** 菜单出现在哪种编辑器里：个别项只给其中一种 */
 export type SlashKind = 'wiki' | 'output';
 
+/**
+ * 菜单项要用到的、编辑器之外的东西。目前只有一件：「引用段落」得弹段落搜索器，
+ * 而弹层归 WikiEditor 持有（局部 state），菜单项自己弹不出来，只能发一声请求。
+ */
+export interface SlashContext {
+  requestCite: () => void;
+}
+
 export interface SlashItem {
   id: string;
   title: string;
@@ -47,7 +55,7 @@ export interface SlashItem {
   keywords: string[];
   /** 不写就是两种编辑器都给 */
   kinds?: SlashKind[];
-  run: (editor: Editor, range: Range) => void;
+  run: (editor: Editor, range: Range, ctx: SlashContext) => void;
 }
 
 /** 每项都先把 `/查询词` 删掉再落内容，不然会剩一截命令文本在正文里 */
@@ -186,6 +194,18 @@ const SLASH_ITEMS: SlashItem[] = [
         .insertContent({ type: 'mathBlock', attrs: { raw: EMPTY_MATH_BLOCK } })
         .run();
     },
+  },
+  {
+    id: 'citeParagraph',
+    title: '引用段落',
+    description: '从别的页面挑一段，插入时自动带出处',
+    group: '关联',
+    icon: Quote,
+    keywords: ['引用段落', '引用', '出处', '摘录', 'cite', 'quote', 'yydl', 'cc'],
+    // 粘贴接管本来就只在输出页，这个入口跟着一样
+    kinds: ['output'],
+    // 先把 `/查询词` 删掉再弹搜索器：选完段落时光标要落在这里
+    run: (editor, range, ctx) => { chain(editor, range).run(); ctx.requestCite(); },
   },
   {
     id: 'wikiLink',
@@ -351,11 +371,13 @@ export function allowSlashAt(state: EditorState, from: number): boolean {
   return /^\s?$/.test(state.doc.textBetween(from - 1, from, '\n', '\n'));
 }
 
-export function createSlashMenu({ getKind, onActiveChange = () => {} }: {
+export function createSlashMenu({ getKind, onActiveChange = () => {}, onCiteParagraph = () => {} }: {
   /** 现取而不是配置时定死：编辑器挂载一次用到底 */
   getKind: () => SlashKind;
   /** 菜单开/关：外层据此暂缓自动保存，免得半截的 `/` 命令进 git */
   onActiveChange?: (active: boolean) => void;
+  /** 「引用段落」被选中：弹层在 WikiEditor 那边，这里只把请求转出去 */
+  onCiteParagraph?: () => void;
 }) {
   return Extension.create({
     name: 'slashMenu',
@@ -398,7 +420,8 @@ export function createSlashMenu({ getKind, onActiveChange = () => {} }: {
           allow: ({ state, range }) => allowSlashAt(state, range.from),
           items: ({ query }) => filterSlashItems(query, getKind()),
 
-          command: ({ editor, range, props: item }) => item.run(editor, range),
+          command: ({ editor, range, props: item }) =>
+            item.run(editor, range, { requestCite: onCiteParagraph }),
 
           render: () => ({
             onStart: props => {

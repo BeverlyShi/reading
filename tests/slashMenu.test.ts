@@ -11,12 +11,15 @@ import { wikiEditorExtensions } from '@/components/wiki/wikiEditorExtensions';
 import { docToMarkdown } from '@/services/wiki/markdownRoundtrip';
 
 describe('/ 菜单候选', () => {
-  it('空查询给全部，输出文档比 wiki 页面多「标题 1」', () => {
+  it('空查询给全部，输出文档比 wiki 页面多「标题 1」与「引用段落」', () => {
     const wiki = filterSlashItems('', 'wiki').map(i => i.id);
     const output = filterSlashItems('', 'output').map(i => i.id);
-    expect(output).toContain('heading1');
-    expect(wiki).not.toContain('heading1');
-    expect(output.filter(id => id !== 'heading1')).toEqual(wiki);
+    const onlyOutput = ['heading1', 'citeParagraph'];
+    for (const id of onlyOutput) {
+      expect(output).toContain(id);
+      expect(wiki).not.toContain(id);
+    }
+    expect(output.filter(id => !onlyOutput.includes(id))).toEqual(wiki);
   });
 
   it('英文缩写命中标题', () => {
@@ -55,7 +58,7 @@ function runItem(id: string, typed: string): string {
   });
   try {
     const { from } = editor.state.selection;
-    item.run(editor, { from, to: from });
+    item.run(editor, { from, to: from }, { requestCite: () => {} });
     return docToMarkdown(editor.getJSON());
   } finally {
     editor.destroy();
