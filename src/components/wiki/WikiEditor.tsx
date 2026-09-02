@@ -5,7 +5,7 @@
  * 事实源，编辑器只是它的一个视图。版面照阅读态（WikiMarkdown）的 prose 抄一份，两态长得基本一样。
  * 批 2a 起公式、容器块、`[[链接]]`、图片都按阅读态同款样式渲染（见 wikiEditorExtensions）；
  * 认不出的语法仍以源码块的样子待着，能改、能删、存回去一个字节不差（见往返测试）。
- * 批 2b 起输入 `[[` 弹页面补全（见 wikiLinkSuggestion）。
+ * 批 2b 起输入 `[[` 弹页面补全（见 wikiLinkSuggestion），行首输入 `/` 弹块菜单（见 slashMenu）。
  * 批 3 起页面打开就是这个编辑器，所以不抢光标——点哪儿光标落哪儿，只想读的人不会被打扰。
  */
 
@@ -17,9 +17,10 @@ import type { WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
 import { wikiEditorExtensions } from './wikiEditorExtensions';
 import { createWikiLinkSuggestion } from './wikiLinkSuggestion';
+import { createSlashMenu, type SlashKind } from './slashMenu';
 import { WikiEditorProvider } from './wikiEditorContext';
 
-export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, onSuggestingChange }: {
+export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, onSuggestingChange, kind = 'wiki' }: {
   /** 初始正文（已剥掉 frontmatter）。换页面/换编辑模式时由 key 强制重建，不做受控同步 */
   body: string;
   /** 每次改动回调一次最新正文 markdown，外壳拿它判断脏与保存 */
@@ -29,8 +30,10 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
   rel: string;
   fromType?: WikiPageType;
   onOpenPage: (rel: string) => void;
-  /** `[[` 补全菜单开/关：外层据此暂缓自动保存 */
+  /** `[[` 补全与 `/` 菜单开/关：外层据此暂缓自动保存 */
   onSuggestingChange?: (active: boolean) => void;
+  /** 编辑的是 wiki 正文还是输出文档：只影响 `/` 菜单给哪几项 */
+  kind?: SlashKind;
 }) {
   // 初始文档只在挂载时转一次：body 会随着编辑回流（外壳拿它当草稿），不冻住就是每次按键白转一遍
   const [initialDoc] = useState(() => markdownToDoc(body));
@@ -50,10 +53,19 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
     active => suggestingRef.current?.(active),
   ));
 
+  // 同样现取：kind 变了不该把编辑器连同文档一起重建
+  const kindRef = useRef(kind);
+  kindRef.current = kind;
+  const [slashMenu] = useState(() => createSlashMenu({
+    getKind: () => kindRef.current,
+    onActiveChange: active => suggestingRef.current?.(active),
+  }));
+
   const editor = useEditor({
     extensions: [
       ...wikiEditorExtensions,
       suggestion,
+      slashMenu,
       Placeholder.configure({ placeholder: '写点什么…' }),
     ],
     content: initialDoc,

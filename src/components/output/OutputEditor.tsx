@@ -5,6 +5,8 @@
  * 磁盘上仍是一份 markdown，认不出的语法原样待着，存回去一个字节不差。
  * `[[链接]]` 的补全在这里同样可用（候选来自 wiki 索引），但点击暂不跳转——输出 tab 还没有
  * 打开 wiki 页面的去处，等后续批次接上导航。
+ * `/` 块菜单也是共用的（见 slashMenu），只有「标题 1」是输出文档独有的一项——wiki 页面的
+ * 一级标题由页头的页面名承担。
  *
  * 编辑器只在挂载时吃一次内容，换文档靠外层换 key 重建（与 WikiEditor 同一套做法）。
  */
@@ -39,6 +41,7 @@ export function OutputEditor({ markdown, onChange, rel, onSuggestingChange }: {
       rel={rel}
       onOpenPage={noop}
       onSuggestingChange={onSuggestingChange}
+      kind="output"
     />
   );
 }
