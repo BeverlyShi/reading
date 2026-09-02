@@ -20,7 +20,6 @@ export function AppTopBar({
   scene,
   topicId,
   bookId,
-  trafficLightInset,
   onBack,
   onOpenLibraryRoot,
   onOpenLibraryTopic,
@@ -31,8 +30,6 @@ export function AppTopBar({
   topicId?: string | null;
   /** scene = reader 时的当前这本书 */
   bookId?: string;
-  /** 主舞台顶到了窗口左上角（导航栏收起），面包屑要排到 macOS 红绿灯右侧 */
-  trafficLightInset: boolean;
   /** 返回钮：书库二级回一级、阅读弹栈回来时那一屏；书库一级没有上一层，不给 */
   onBack?: () => void;
   onOpenLibraryRoot: () => void;
@@ -85,8 +82,7 @@ export function AppTopBar({
       data-tauri-drag-region
       className={cn(
         'h-11 flex items-center shrink-0 gap-2 pr-3 select-none border-b border-border/50',
-        'transition-all duration-300 ease-in-out overflow-hidden',
-        trafficLightInset ? 'pl-12' : 'pl-6',
+        'transition-all duration-300 ease-in-out overflow-hidden pl-6',
         // 沉浸阅读：整条收起
         immersive && 'h-0 opacity-0 pointer-events-none',
       )}
