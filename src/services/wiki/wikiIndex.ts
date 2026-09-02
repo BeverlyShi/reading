@@ -1,30 +1,39 @@
 /**
  * wikiIndex — 全库内存索引（问题导向知识库 · 批 2a）
  *
- * 把 wiki 根四个目录（questions / sources / concepts / entities）下的 .md 全读一遍，
+ * 把 wiki 根五个目录（questions / sources / concepts / entities / 输出）下的 .md 全读一遍，
  * 解析页头与正文链接，算出「每页是什么 + 链到谁 + 被谁链」。零新增存储，纯内存。
  *
  * 贵的只有扫盘：装配（重名裁决、出入链、警告）几百页也就毫秒级。所以拆成两段——
  * 全量重建读全库后装配，编辑保存只重读那一页、其余页复用上一轮的解析产物再装配一次。
  * 装配段共用，两条路径算出的索引一模一样，不会各自漂。
  *
- * 页面类型由目录决定；`CLAUDE.md` 与四目录之外的一切（含旧口径遗留的
- * `analyses/`）一律忽略，不报错。IO 走注入的 ports，测试直接喂内存数据（参照
- * packages/core 的 retrieval ports 风格）。
+ * 页面类型由目录决定；`CLAUDE.md` 与五目录之外的一切（含旧口径遗留的
+ * `analyses/`）一律忽略，不报错。输出文档（`输出/`）是第五类页面：一样能被 `[[ ]]` 链接、
+ * 一样进关系图，只是不走审查，重名裁决也排在四类骨架页之后。IO 走注入的 ports，
+ * 测试直接喂内存数据（参照 packages/core 的 retrieval ports 风格）。
  */
 
+import { stripBlockId } from './blockIds';
 import { parsePage, type QuestionStatus, type WikiRelations } from './frontmatter';
 import { extractLinks, normalizeLinkTarget } from './links';
 import { listTree, readFile, type WikiEntry } from './wikiService';
 
-export type WikiPageType = 'question' | 'source' | 'concept' | 'entity';
+export type WikiPageType = 'question' | 'source' | 'concept' | 'entity' | 'output';
 
-/** 目录 → 页面类型；数组顺序同时是跨目录重名时的裁决顺序 */
+/** 输出文档所在目录（相对 wiki 根）；常量落在这儿，outputService 从这里取，免得两边互相 import */
+export const OUTPUT_DIR = '输出';
+
+/**
+ * 目录 → 页面类型；数组顺序同时是跨目录重名时的裁决顺序。
+ * 输出排最后：输出文档与骨架页同名时，链接指向骨架页那一边。
+ */
 const DIR_TYPES: Array<[string, WikiPageType]> = [
   ['questions', 'question'],
   ['sources', 'source'],
   ['concepts', 'concept'],
   ['entities', 'entity'],
+  [OUTPUT_DIR, 'output'],
 ];
 
 /** 重名裁决用的类型优先级——建索引与视图层解析链接共用同一份顺序 */
@@ -44,6 +53,8 @@ export interface WikiPage {
   mergedFrom: string[];
   relations: WikiRelations;
   bookId: string | null;
+  /** 正文首段的一行摘要（已去掉链接语法与行内标记，最多 SUMMARY_MAX 字）；没有正文就是空串 */
+  summary: string;
   /** 正文链接里解析成功的目标（rel） */
   outLinks: string[];
   /** 正文里链到但库中找不到的名字（保留原名） */
@@ -74,7 +85,7 @@ export interface WikiIndexPorts {
 export function emptyWikiIndex(): WikiIndex {
   return {
     byRel: new Map(),
-    byType: { question: [], source: [], concept: [], entity: [] },
+    byType: { question: [], source: [], concept: [], entity: [], output: [] },
     backlinks: new Map(),
     bookIdToSource: new Map(),
     warnings: [],
@@ -90,12 +101,17 @@ export function createWikiIndexPorts(root: string): WikiIndexPorts {
   };
 }
 
-/** 四目录之内的 .md 才进索引；固定页与目录外的一切忽略 */
+/**
+ * 五目录之内的 .md 才进索引；固定页与目录外的一切忽略。
+ * 骨架四目录连子目录一起认，`输出/` 只认直接挂着的文件（与 isOutputRel 同一口径）。
+ */
 export function pageTypeOf(rel: string): WikiPageType | null {
   if (!rel.toLowerCase().endsWith('.md')) return null;
-  const name = rel.split('/').pop() ?? '';
+  const segs = rel.split('/');
+  const name = segs[segs.length - 1];
   if (IGNORED_NAMES.includes(name)) return null;
-  const dir = rel.split('/')[0];
+  const dir = segs[0];
+  if (dir === OUTPUT_DIR) return segs.length === 2 ? 'output' : null;
   return DIR_TYPES.find(([d]) => d === dir)?.[1] ?? null;
 }
 
@@ -120,9 +136,37 @@ type PageSeed =
       mergedFrom: string[];
       relations: WikiRelations;
       bookId: string | null;
+      summary: string;
       linkNames: string[];
       parseWarnings: string[];
     };
+
+/** 摘要长度：列表里一行放得下的量，超出截断（不补省略号，UI 自己截） */
+const SUMMARY_MAX = 80;
+
+/** 不像正文的行：空行、标题、列表项、围栏、图片、分隔线——摘要从第一行正文取 */
+const SUMMARY_SKIP = /^(?:#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t]|:{3}|```|---|!\[)/;
+
+/**
+ * 正文首段的一行摘要：跳过不像正文的行，把链接语法换成看得懂的字。
+ * 只给列表里那一行灰字用，不求精确——渲染不了的语法宁可丢掉也不显示原始标记。
+ */
+function summaryFromBody(body: string): string {
+  for (const raw of body.split(/\r?\n/)) {
+    const line = stripBlockId(raw.trim()).trim();
+    if (!line || SUMMARY_SKIP.test(line)) continue;
+    const text = line
+      // `[[页|别名]]` 显示别名，`[[页#^id]]` / `[[页]]` 显示页名
+      .replace(/\[\[([^[\]]+)\]\]/g, (_, inner: string) => {
+        const [target, alias] = inner.split('|');
+        return (alias ?? target.replace(/#.*$/, '')).trim();
+      })
+      .replace(/[*`]/g, '')
+      .trim();
+    if (text) return text.slice(0, SUMMARY_MAX);
+  }
+  return '';
+}
 
 function seedFromText(rel: string, text: string, mtimeMs: number | null): PageSeed {
   const parsed = parsePage(text);
@@ -136,6 +180,7 @@ function seedFromText(rel: string, text: string, mtimeMs: number | null): PageSe
     mergedFrom: parsed.meta.mergedFrom,
     relations: parsed.meta.relations,
     bookId: parsed.meta.bookId,
+    summary: summaryFromBody(parsed.body),
     linkNames: extractLinks(parsed.body),
     parseWarnings: parsed.warnings,
   };
@@ -168,6 +213,7 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
       mergedFrom: seed.mergedFrom,
       relations: seed.relations,
       bookId: seed.bookId,
+      summary: seed.summary,
       outLinks: [],
       danglingLinks: [],
       linkNames: seed.linkNames,
@@ -185,7 +231,7 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
     list.sort((a, b) => a.title.localeCompare(b.title, 'zh'));
   }
 
-  // 第二遍：名字 → rel。同目录优先，其次按 questions→sources→concepts→entities 取第一个。
+  // 第二遍：名字 → rel。同目录优先，其次按 questions→sources→concepts→entities→输出 取第一个。
   const byName = new Map<string, WikiPage[]>();
   for (const page of index.byRel.values()) {
     const bucket = byName.get(page.title);
@@ -298,6 +344,7 @@ export function updateWikiIndexPage(
         mergedFrom: page.mergedFrom,
         relations: page.relations,
         bookId: page.bookId,
+        summary: page.summary,
         linkNames: page.linkNames,
         parseWarnings: page.parseWarnings,
       });

@@ -5,7 +5,8 @@
  * 而预览栏本身由 WikiPageShell 渲染、外壳又由版面用——三者互相 import 会绕成一圈。
  */
 
-import { Fragment, useMemo, type ReactNode } from 'react';
+import { Fragment, useCallback, useMemo, type ReactNode } from 'react';
+import { toast } from 'sonner';
 import type { WikiNameIndex } from '@/services/wiki/pageView';
 import type { ReviewChange } from '@/services/wiki/reviewDiff';
 import { splitBlocks } from '@/services/wiki/reviewBlocks';
@@ -37,6 +38,15 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
   const annotated = changes.length > 0;
   const blocks = useMemo(() => (annotated ? splitBlocks(content).blocks : []), [annotated, content]);
 
+  // 「粘贴自动带出处」靠复制那一刻由 WikiEditor 往源段落写一个块 id（handleRefCopy，
+  // 只在 view.editable 时写）。审查态的正文是逐块只读渲染、根本没挂编辑器，块 id 写不进去，
+  // 于是复制出去的只是纯文本、粘到输出页拿不到出处。机制不改，但也不能让用户在毫不知情的
+  // 情况下丢引用——所以在复制那一刻直说一句。只提示，不拦截：普通复制照常。
+  const warnNoRef = useCallback(() => {
+    if (!window.getSelection()?.toString().trim()) return;
+    toast('这页有未审查改动，审查完才能带出处引用', { duration: 2500 });
+  }, []);
+
   if (!annotated) {
     // 有编辑器就用编辑器：正文本身即可编辑，没有「进入编辑」这一步
     return editor ?? <WikiMarkdown body={body} names={names} fromType={fromType} rel={rel} onOpenPage={onOpenPage} />;
@@ -61,7 +71,7 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
   );
 
   return (
-    <div>
+    <div onCopy={warnNoRef}>
       {frontmatterChanges.map(annotation)}
       {blocks.map((block, i) => (
         <Fragment key={i}>

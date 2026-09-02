@@ -1,0 +1,250 @@
+<style>
+    .np{position:absolute;display:flex;align-items:center;gap:5px;height:30px;padding:0 8px;border-radius:9px;
+      font-size:12px;white-space:nowrap;cursor:pointer;transition:box-shadow .12s}
+    .np .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+    .np.solid{background:#EEF1FD;border:1px solid #3457D5;color:#252525;font-weight:500}
+    .np.hollow{background:#fff;border:1px dashed #cdd5e6;color:#8a8a8a}
+    .np.out{background:#3457D5;border:1px solid #3457D5;color:#fff;border-radius:6px;font-weight:500}
+    .np.cfn{border-color:#D53457;color:#D53457}
+    .np.ring{box-shadow:0 0 0 3px rgba(52,87,213,.14)}
+    .np.open{background:#fff;border-style:solid;border-color:#3457D5;color:#252525;font-weight:500}
+    .np:hover{box-shadow:0 0 0 3px rgba(52,87,213,.14);z-index:8}
+    .plus{margin-left:auto;font-size:10px;line-height:15px;padding:0 5px;border-radius:9999px;background:#f2f2f2;color:#8a8a8a;flex:none}
+    .np.solid .plus{background:rgba(52,87,213,.12);color:#3457D5}
+    .np.cfn .plus{background:rgba(213,52,87,.1);color:#D53457}
+    .hov{position:absolute;top:29px;z-index:9;padding-top:6px;display:none;cursor:default}
+    .np:hover .hov{display:block}
+    .hov .in{display:flex;flex-direction:column;gap:7px;width:236px;padding:10px 11px;white-space:normal}
+    .ed{fill:none;stroke:#a5b1c7;stroke-width:1}
+    .ed.dash{stroke:#cdd5e6;stroke-dasharray:5 4}
+    .ed.cf{stroke:#D53457;stroke-width:1.4}
+    .ed.halo{stroke:rgba(52,87,213,.18);stroke-width:7;stroke-linecap:round}
+    .crumb{display:flex;align-items:center;gap:4px;flex-wrap:wrap;font-size:11px;color:#8a8a8a;min-height:20px}
+    .crumb .c{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:9999px;background:#f2f2f2;cursor:pointer;max-width:170px}
+    .crumb .c>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .crumb .c.on{background:rgba(52,87,213,.12);color:#3457D5;box-shadow:0 0 0 3px rgba(52,87,213,.10)}
+</style>
+<div class="frame">
+  <div class="hd"><div class="abt"><b>方案 A · 支线</b><span>列式树：根在左向右长一列，同一时间只展开一条支线，其余显示 +N</span></div></div>
+  <div class="body">
+
+    <!--DOC-->
+
+    <aside class="pn" style="{{pnStyle}}">
+      <div class="pnh">
+        <b>线索</b>
+        <button class="{{swCls}}" onClick="{{toggle}}">跟随光标<i></i></button>
+      </div>
+
+      <div class="crumb">
+        <sc-for list="{{crumbs}}" as="c" hint-placeholder-count="1">
+          <span style="display:flex;align-items:center;gap:4px">
+            <sc-if value="{{c.sep}}" hint-placeholder-val="{{false}}"><span style="color:#c9c9c9">›</span></sc-if>
+            <span class="{{c.cls}}" onClick="{{c.click}}"><span class="dot" style="{{c.dot}}"></span><span>{{c.name}}</span></span>
+          </span>
+        </sc-for>
+      </div>
+
+      <div class="card" style="padding:12px">
+        <div class="legend">
+          <span><i class="lgs"></i>已引用</span>
+          <span><i class="lgh"></i>未引用邻居</span>
+          <span><i class="lgg"></i>走过的路径</span>
+        </div>
+
+        <div style="{{treeStyle}}">
+          <svg viewBox="{{vb}}" style="{{svgStyle}}">
+            <sc-for list="{{edges}}" as="e" hint-placeholder-count="5"><path class="{{e.cls}}" d="{{e.d}}"></path></sc-for>
+          </svg>
+
+          <div class="{{rootCls}}" style="{{rootStyle}}">
+            <span class="dot" style="{{rootDot}}"></span><span class="nm">{{rootShort}}</span>
+            <span class="hov" style="left:0"><span class="pop in">
+              <span style="display:flex;align-items:center;gap:6px"><span class="dot" style="{{rootDot}}"></span><b style="font-size:12px">{{rootFull}}</b></span>
+              <span style="font-size:11px;color:#5c5c5c;line-height:1.55">{{rootSum}}</span>
+            </span></span>
+          </div>
+
+          <sc-for list="{{col1}}" as="n" hint-placeholder-count="4">
+            <div class="{{n.cls}}" style="{{n.style}}" onClick="{{n.click}}">
+              <span class="dot" style="{{n.dot}}"></span><span class="nm">{{n.short}}</span>
+              <sc-if value="{{n.showPlus}}" hint-placeholder-val="{{true}}"><span class="plus">{{n.plusLabel}}</span></sc-if>
+              <span class="hov" style="{{n.hovPos}}"><span class="pop in">
+                <span style="display:flex;align-items:center;gap:6px"><span class="dot" style="{{n.dot}}"></span><b style="font-size:12px;line-height:1.35">{{n.full}}</b></span>
+                <span style="display:flex;align-items:center;gap:6px"><span class="cap">{{n.type}}</span><span class="{{n.relCls}}">{{n.rel}}</span><span class="cap">{{n.nbLine}}</span></span>
+                <span style="font-size:11px;color:#5c5c5c;line-height:1.55">{{n.sum}}</span>
+                <span style="display:flex;gap:6px">
+                  <button class="btn pri" onClick="{{n.cite}}">引用</button>
+                  <button class="btn" onClick="{{n.open}}">打开</button>
+                </span>
+              </span></span>
+            </div>
+          </sc-for>
+
+          <sc-for list="{{col2}}" as="n" hint-placeholder-count="4">
+            <div class="{{n.cls}}" style="{{n.style}}" onClick="{{n.click}}">
+              <span class="dot" style="{{n.dot}}"></span><span class="nm">{{n.short}}</span>
+              <sc-if value="{{n.showPlus}}" hint-placeholder-val="{{true}}"><span class="plus">{{n.plusLabel}}</span></sc-if>
+              <span class="hov" style="{{n.hovPos}}"><span class="pop in">
+                <span style="display:flex;align-items:center;gap:6px"><span class="dot" style="{{n.dot}}"></span><b style="font-size:12px;line-height:1.35">{{n.full}}</b></span>
+                <span style="display:flex;align-items:center;gap:6px"><span class="cap">{{n.type}}</span><span class="{{n.relCls}}">{{n.rel}}</span><span class="cap">{{n.nbLine}}</span></span>
+                <span style="font-size:11px;color:#5c5c5c;line-height:1.55">{{n.sum}}</span>
+                <span style="display:flex;gap:6px">
+                  <button class="btn pri" onClick="{{n.cite}}">引用</button>
+                  <button class="btn" onClick="{{n.open}}">打开</button>
+                  <button class="btn" onClick="{{n.drill}}">以它为中心</button>
+                </span>
+              </span></span>
+            </div>
+          </sc-for>
+
+          <sc-if value="{{hasMore}}" hint-placeholder-val="{{true}}">
+            <div style="{{moreStyle}}">{{moreLabel}}</div>
+          </sc-if>
+        </div>
+
+        <div class="cap" style="margin-top:9px;line-height:1.6">点实心节点＝展开它这一支；点空心邻居＝以它为中心继续往外长。</div>
+      </div>
+
+      <div class="rc">
+        <div class="t"><span class="dot" style="{{f.dotStyle}}"></span><b>{{f.name}}</b></div>
+        <div class="row" style="gap:6px"><span class="cap">{{f.type}}</span><span class="cap">·</span><span class="cap">{{f.stateText}}</span><span style="flex:1"></span><span class="cap">{{f.nbLine}}</span></div>
+        <div class="s">{{f.sum}}</div>
+        <sc-if value="{{f.hasQuote}}" hint-placeholder-val="{{true}}"><div class="q">{{f.quote}}</div></sc-if>
+        <div class="rels">
+          <sc-for list="{{f.rels}}" as="r" hint-placeholder-count="4"><span class="{{r.cls}}">{{r.rel}} · {{r.name}}</span></sc-for>
+        </div>
+        <div class="acts">
+          <button class="btn pri" onClick="{{f.cite}}">引用进正文</button>
+          <button class="btn" onClick="{{f.open}}">打开页面</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+<script data-dc-script data-props='{"panelW":{"editor":"range","default":344,"min":300,"max":360,"step":4,"unit":"px","section":"布局"},"$preview":{"width":900,"height":880}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+/*GRAPH*/
+    this.state = { cursor: 1, follow: true, stack: ['root'], expand: 'q1', focus: 'q1', ins: {}, toast: null, opened: null };
+  }
+/*HELPERS*/
+
+  edge(x1, y1, x2, y2, cls) {
+    var d = 'M' + x1 + ',' + y1 + ' C' + ((x1 + x2) / 2) + ',' + y1 + ' ' + ((x1 + x2) / 2) + ',' + y2 + ' ' + x2 + ',' + y2;
+    return { d: d, cls: cls };
+  }
+  relClass(rel) { return rel === '冲突' ? 'rel cf' : 'rel'; }
+  edgeClass(rel) {
+    if (rel === '冲突') return 'ed cf';
+    if (rel === '相关' || rel === '别名') return 'ed dash';
+    return 'ed';
+  }
+
+  renderVals() {
+    var self = this, st = this.state;
+    var pw = this.props.panelW ?? 344;
+    var treeW = pw - 32 - 24;
+    var col1X = 16, gut = 6;
+    var colW = Math.floor((treeW - col1X - 16) / 2);
+    var col2X = col1X + colW + 16, top = 58, rowH = 40;
+    var maxC = Math.max(4, Math.floor((colW - 34) / 12));
+
+    var rootId = st.stack[st.stack.length - 1];
+    var rootG = this.G[rootId];
+    var kids = (rootG.nb || []).slice(0, 4);
+    var expandIdx = -1;
+    kids.forEach(function (p, i) { if (p[0] === st.expand) expandIdx = i; });
+
+    var edges = [];
+    var col1 = kids.map(function (p, k) {
+      var id = p[0], g = self.G[id], y = top + rowH * k + 15;
+      var cited = self.isCited(id) || rootId !== 'root';
+      var on = expandIdx === k;
+      var cls = 'np ' + (self.isCited(id) ? 'solid' : 'hollow') + (on ? ' open' : '') + (self.onCursor(id) ? ' ring' : '');
+      if (on) edges.push({ cls: 'ed halo', d: 'M' + gut + ',30 L' + gut + ',' + y + ' L' + col1X + ',' + y });
+      edges.push({ cls: self.edgeClass(p[1]), d: 'M' + gut + ',30 L' + gut + ',' + y + ' L' + col1X + ',' + y });
+      var r = self.recall(id);
+      return {
+        short: self.clip(g.n, maxC), full: g.n, type: g.t, sum: g.s, dot: self.dotOf(id),
+        rel: p[1], relCls: self.relClass(p[1]),
+        nbLine: (g.nb || []).length + ' 个邻居',
+        cls: cls, style: 'left:' + col1X + 'px;top:' + (top + rowH * k) + 'px;width:' + colW + 'px',
+        hovPos: 'left:-16px',
+        showPlus: !on && (g.nb || []).length > 0, plusLabel: '+' + (g.nb || []).length,
+        click: function () { self.setState({ expand: id, focus: id, toast: null, opened: null }); },
+        cite: r.cite, open: r.open
+      };
+    });
+
+    var col2 = [], hasMore = false, moreLabel = '', moreStyle = '';
+    if (expandIdx >= 0) {
+      var pid = kids[expandIdx][0];
+      var nbs = this.G[pid].nb || [];
+      var ey = top + rowH * expandIdx + 15;
+      col2 = nbs.slice(0, 4).map(function (p, j) {
+        var id = p[0], g = self.G[id], y2 = top + rowH * j + 15;
+        var cf = p[1] === '冲突';
+        edges.push(self.edge(col1X + colW, ey, col2X, y2, self.edgeClass(p[1])));
+        var cls = 'np ' + (self.isCited(id) ? 'solid' : 'hollow') + (cf ? ' cfn' : '') + (self.onCursor(id) ? ' ring' : '');
+        var r = self.recall(id);
+        return {
+          short: self.clip(g.n, cf ? Math.max(3, maxC - 2) : maxC), full: g.n, type: g.t, sum: g.s, dot: self.dotOf(id),
+          rel: p[1], relCls: self.relClass(p[1]),
+          nbLine: (g.nb || []).length + ' 个邻居',
+          cls: cls, style: 'left:' + col2X + 'px;top:' + (top + rowH * j) + 'px;width:' + colW + 'px',
+          hovPos: 'right:0',
+          showPlus: cf, plusLabel: '冲突',
+          click: function () { self.setState({ focus: id, toast: null, opened: null }); },
+          cite: r.cite, open: r.open,
+          drill: function (e) {
+            self.stop(e);
+            self.setState({ stack: st.stack.concat([id]), expand: null, focus: id, toast: null, opened: null });
+          }
+        };
+      });
+      if (nbs.length > 4) {
+        hasMore = true;
+        moreLabel = '还有 ' + (nbs.length - 4) + ' 个邻居 · 悬停展开';
+        moreStyle = 'position:absolute;left:' + col2X + 'px;top:' + (top + rowH * 4) + 'px;width:' + colW +
+          'px;height:22px;display:flex;align-items:center;justify-content:center;border:1px dashed #e0e0e0;border-radius:9999px;font-size:10px;color:#8a8a8a';
+      }
+    }
+
+    var crumbs = st.stack.map(function (id, i) {
+      return {
+        name: self.clip(self.G[id].n, 9), dot: self.dotOf(id), sep: i > 0,
+        cls: i === st.stack.length - 1 ? 'c on' : 'c',
+        click: function () { self.setState({ stack: st.stack.slice(0, i + 1), expand: null, focus: id, toast: null, opened: null }); }
+      };
+    });
+
+    var f = this.recall(st.focus);
+    f.nbLine = f.nbCount + ' 个邻居';
+
+    return {
+      pnStyle: 'width:' + pw + 'px',
+      swCls: st.follow ? 'sw' : 'sw off',
+      toggle: function () { self.toggleFollow(); },
+      s0: this.paraStyle(0), s1: this.paraStyle(1), s2: this.paraStyle(2),
+      r0: this.railStyle(0), r1: this.railStyle(1), r2: this.railStyle(2),
+      c0: st.cursor === 0, c1: st.cursor === 1, c2: st.cursor === 2,
+      p0: function () { self.goPara(0); }, p1: function () { self.goPara(1); }, p2: function () { self.goPara(2); },
+      i0: this.insertedFor(0), i1: this.insertedFor(1), i2: this.insertedFor(2),
+      note: this.noteText(), hasNote: !!this.noteText(),
+      crumbs: crumbs,
+      treeStyle: 'position:relative;width:' + treeW + 'px;height:' + (top + rowH * 4 + 20) + 'px',
+      vb: '0 0 ' + treeW + ' ' + (top + rowH * 4 + 20),
+      svgStyle: 'position:absolute;inset:0;width:' + treeW + 'px;height:' + (top + rowH * 4 + 20) + 'px;overflow:visible',
+      edges: edges,
+      rootCls: 'np ' + (rootId === 'root' ? 'out' : 'solid'),
+      rootStyle: 'left:0;top:0;width:' + treeW + 'px',
+      rootDot: rootId === 'root' ? 'background:#fff;border-radius:2px' : this.dotOf(rootId),
+      rootShort: this.clip(rootG.n, 18), rootFull: rootG.n, rootSum: rootG.s,
+      col1: col1, col2: col2, hasMore: hasMore, moreLabel: moreLabel, moreStyle: moreStyle,
+      f: f
+    };
+  }
+}
+</script>

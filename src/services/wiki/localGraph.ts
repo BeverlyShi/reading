@@ -34,8 +34,8 @@ export interface LocalGraph {
 /** 单侧上图的节点上限，超出的折进列表——再多画出来也读不动 */
 export const GRAPH_MAX_PER_SIDE = 12;
 
-/** 多重关系取最强的一种：冲突最要紧，正文链接最弱 */
-const KIND_RANK: Record<RelationKind, number> = {
+/** 多重关系取最强的一种：冲突最要紧，正文链接最弱。排序口径全库共用一份 */
+export const KIND_RANK: Record<RelationKind, number> = {
   conflict: 0,
   parent: 1,
   depends: 2,

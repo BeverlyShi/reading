@@ -33,6 +33,30 @@ type MdNode = {
   children?: MdNode[] | undefined;
 };
 
+/** 围栏上的属性：`key=值`，值可以裸写，也可以用单/双引号括起来（有空格时必须括） */
+const BLOCK_ATTR = /([A-Za-z][\w-]*)[ \t]*=[ \t]*(?:"([^"]*)"|'([^']*)'|([^\s"'{}]+))/g;
+
+/**
+ * 拆围栏属性 `{cols=2}` / `{src=概念/提取练习.md block=k3f9a2}`。
+ * 通用的 key=value，不认得的键原样收着——引用块的出处（src/block）与 grid 的 cols 共用这一套。
+ */
+export function parseBlockAttrs(attrsRaw: string | null | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!attrsRaw) return out;
+  for (const m of attrsRaw.matchAll(BLOCK_ATTR)) out[m[1]] = m[2] ?? m[3] ?? m[4] ?? '';
+  return out;
+}
+
+/** 反向：拼回 `{k=v}`。值里有空格或引号才括起来，`{cols=2}` 这种保持素净 */
+export function formatBlockAttrs(attrs: Record<string, string>): string {
+  const pairs = Object.entries(attrs).filter(([, value]) => value !== '');
+  if (pairs.length === 0) return '';
+  const body = pairs
+    .map(([key, value]) => (/[\s"'{}]/.test(value) ? `${key}="${value.replace(/"/g, '')}"` : `${key}=${value}`))
+    .join(' ');
+  return `{${body}}`;
+}
+
 export function clampGridCols(raw: string | null | undefined): number {
   const n = Number.parseInt((raw ?? '').trim(), 10);
   if (!Number.isFinite(n)) return GRID_DEFAULT_COLS;

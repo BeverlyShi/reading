@@ -1,0 +1,82 @@
+<style>
+  .sw{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 4px 0 8px;border-radius:9999px;background:rgba(52,87,213,.1);font-size:11px;color:#3457D5}
+  .sw i{display:inline-block;width:22px;height:13px;border-radius:9999px;background:#3457D5;position:relative}
+  .sw i::after{content:"";position:absolute;right:2px;top:2px;width:9px;height:9px;border-radius:9999px;background:#fff}
+</style>
+<div class="frame">
+  <div class="hd"><div class="abt"><b>场景 4 · 跟随光标（进阶态）</b><span>光标停在哪一段，图就聚焦到那一段引用的页面</span></div></div>
+  <div style="flex:1;min-height:0;display:flex">
+
+    <div style="flex:1;min-width:0;background:#fff;padding:28px 28px 0 32px;position:relative">
+      <div style="max-width:520px;font-size:14px;line-height:1.7">
+        <p style="margin:0 0 16px;color:rgba(37,37,37,.55)">重读一段话时那种越来越顺的感觉，很容易被当成理解在加深。但顺畅本身不是理解的证据——它只说明这段文字对你变熟了。</p>
+
+        <div style="position:relative;margin:0 -12px 16px;padding:8px 12px;border-radius:10px;background:rgba(52,87,213,.045)">
+          <span style="position:absolute;left:-16px;top:8px;bottom:8px;width:2px;border-radius:2px;background:#3457D5"></span>
+          <p style="margin:0">这也是<span class="wl"><i style="background:#C88A0A"></i>重读一本书能提升理解吗？</span>这个问题下目前最稳的一条结论——短期看会，长期看不会<span class="cite"><i style="background:#C88A0A"></i>3</span>。<span style="display:inline-block;width:1.5px;height:17px;background:#3457D5;vertical-align:-3px"></span></p>
+        </div>
+
+        <p style="margin:0;color:rgba(37,37,37,.55)">熟悉感和掌握感之所以会被混淆，是因为两者在当下的主观体验几乎一样。</p>
+      </div>
+      <div style="position:absolute;left:32px;bottom:24px;max-width:420px;font-size:10px;color:#8a8a8a;line-height:1.6">
+        光标移出这一段（或移到没有引用的段落）时，图退回上一次手动聚焦的节点，不会清空——写作时的注意力可以离开，图不该跟着抖。
+      </div>
+    </div>
+
+    <aside class="pn">
+      <div class="pnh"><b>线索</b><span class="sw">跟随光标<i></i></span></div>
+
+      <div class="card" style="padding:14px">
+        <div class="legend">
+          <span class="row" style="gap:5px"><span style="width:9px;height:9px;border-radius:3px;background:#EEF1FD;border:1px solid #3457D5"></span>已引用</span>
+          <span class="row" style="gap:5px"><span style="width:9px;height:9px;border-radius:3px;background:#fff;border:1px dashed #cdd5e6"></span>一跳外 · 未引用</span>
+        </div>
+
+        <div style="position:relative;width:336px;height:300px">
+          <svg viewBox="0 0 336 300" style="position:absolute;inset:0;width:336px;height:300px">
+            <line x1="168" y1="138" x2="56" y2="43" stroke="#a5b1c7" stroke-width="1"/>
+            <line x1="168" y1="138" x2="268" y2="43" stroke="#a5b1c7" stroke-width="1"/>
+            <line x1="168" y1="138" x2="264" y2="229" stroke="#cdd5e6" stroke-width="1"/>
+            <line x1="168" y1="138" x2="62" y2="229" stroke="#a5b1c7" stroke-width="1" stroke-dasharray="5 4"/>
+            <line x1="168" y1="138" x2="152" y2="272" stroke="#cdd5e6" stroke-width="1"/>
+            <line x1="168" y1="138" x2="214" y2="272" stroke="#cdd5e6" stroke-width="1"/>
+          </svg>
+
+          <div class="gn hollow" style="left:4px;top:30px;width:104px"><span class="dot hollow" style="color:#7E6FE3"></span>流畅性错觉</div>
+          <div class="gn hollow" style="left:208px;top:30px;width:120px"><span class="dot hollow" style="color:#C88A0A"></span>学得慢是问题吗</div>
+          <div class="gn solid" style="left:88px;top:124px;width:160px;box-shadow:0 0 0 3px rgba(52,87,213,.12)"><span class="dot" style="background:#C88A0A"></span>重读一本书能提升理解吗？</div>
+          <div class="gn hollow" style="left:16px;top:216px;width:92px"><span class="dot hollow" style="color:#7E6FE3"></span>主动回忆</div>
+          <div class="gn hollow" style="left:194px;top:216px;width:140px"><span class="dot hollow" style="color:#6879A6"></span>《刻意练习》·五</div>
+          <div style="position:absolute;left:145px;top:265px;width:14px;height:14px;border-radius:9999px;background:#EEF1FD;border:1px solid #3457D5"></div>
+          <div style="position:absolute;left:207px;top:265px;width:14px;height:14px;border-radius:9999px;background:#EEF1FD;border:1px solid #3457D5"></div>
+          <div style="position:absolute;left:4px;top:282px;right:4px;text-align:center;font-size:10px;color:#8a8a8a">其他 2 页已引用（收起）</div>
+        </div>
+      </div>
+
+      <div class="row" style="gap:6px;padding:0 2px">
+        <span class="dot" style="background:#C88A0A"></span>
+        <span style="font-size:12px;font-weight:500">聚焦 · 重读一本书能提升理解吗？</span>
+      </div>
+      <div class="cap" style="margin-top:-6px;padding:0 2px">由光标所在段的引用自动决定 · 4 个未引用邻居</div>
+
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div class="nb">
+          <div class="row" style="gap:6px"><span class="dot" style="background:#7E6FE3"></span><span style="font-weight:500">主动回忆</span><span class="cap">概念</span><span style="flex:1"></span><span class="rel">依赖</span></div>
+          <div class="cap" style="margin-top:3px">「不看答案先想一遍」的通俗说法，落到操作层。</div>
+        </div>
+        <div class="nb">
+          <div class="row" style="gap:6px"><span class="dot" style="background:#7E6FE3"></span><span style="font-weight:500">流畅性错觉</span><span class="cap">概念</span><span style="flex:1"></span><span class="rel cf">冲突</span></div>
+          <div class="cap" style="margin-top:3px">正是它让「重读有用」这个直觉站得住，反对意见在这里。</div>
+        </div>
+        <div class="nb">
+          <div class="row" style="gap:6px"><span class="dot" style="background:#6879A6"></span><span style="font-weight:500">《刻意练习》·第五章 摘要</span><span class="cap">来源</span><span style="flex:1"></span><span class="rel">相关</span></div>
+          <div class="cap" style="margin-top:3px">另一条实验线索，结论方向一致但样本是运动技能。</div>
+        </div>
+        <div class="nb">
+          <div class="row" style="gap:6px"><span class="dot" style="background:#C88A0A"></span><span style="font-weight:500">学得慢是问题吗</span><span class="cap">问题</span><span style="flex:1"></span><span class="rel">相关</span></div>
+          <div class="cap" style="margin-top:3px">同一组实验推出来的另一个问题，还没写进任何输出。</div>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>

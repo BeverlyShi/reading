@@ -19,6 +19,7 @@ function page(title: string, mtimeMs: number | null): WikiPage {
     mergedFrom: [],
     relations: {} as WikiPage['relations'],
     bookId: null,
+    summary: '',
     outLinks: [],
     danglingLinks: [],
   };

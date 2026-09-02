@@ -16,12 +16,13 @@ import { cn } from '@/lib/utils';
 import { ColumnFrame } from './ColumnFrame';
 import { ReviewBody } from './ReviewBody';
 import { ReviewDirtyBar } from './ReviewAnnotation';
+import type { OpenPeek } from './peekContext';
 import { SAVE_LABEL, useWikiDocument } from './useWikiDocument';
 import { WikiEditor } from './WikiEditor';
 import { COL_W } from './usePeekColumns';
-import { TYPE_META } from './wikiVisuals';
+import { TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function PeekColumn({ rel, page, names, pinned, onClose, onTogglePin, onOpenPage, onOpenPeek }: {
+export function PeekColumn({ rel, page, names, pinned, onClose, onTogglePin, onOpenPage, onOpenPeek, locate, onLocated }: {
   rel: string;
   /** 不在索引里（悬空）时为 undefined */
   page: WikiPage | undefined;
@@ -32,7 +33,11 @@ export function PeekColumn({ rel, page, names, pinned, onClose, onTogglePin, onO
   /** 在本页打开：进正式页，源码模式、返回栈这些只有那边有 */
   onOpenPage: () => void;
   /** 预览栏正文里的 wiki 链接同样开新栏，不跳转 */
-  onOpenPeek: (rel: string) => void;
+  onOpenPeek: OpenPeek;
+  /** 从出处角标过来的定位：编辑器建好后滚到这一段并高亮 */
+  locate?: { blockId: string; seq: number };
+  /** 定位完回调一次：锚点用完就清，这一栏之后重建（存盘重载、审查完）才不会又滚一遍 */
+  onLocated?: () => void;
 }) {
   const doc = useWikiDocument(rel);
   const { content, draft, setDraft, loading, error, editorKey, editable, review, saveState } = doc;
@@ -49,7 +54,7 @@ export function PeekColumn({ rel, page, names, pinned, onClose, onTogglePin, onO
     <ColumnFrame
       width={COL_W}
       dataPeek={rel}
-      dot={type?.dot}
+      dot={page ? typeDotClass(page.type) : undefined}
       title={page?.title ?? rel}
       titleHint={rel}
       accent={pinned}
@@ -109,6 +114,10 @@ export function PeekColumn({ rel, page, names, pinned, onClose, onTogglePin, onO
                       fromType={page.type}
                       onOpenPage={onOpenPeek}
                       onSuggestingChange={doc.setSuggesting}
+                      locate={locate}
+                      onLocated={onLocated}
+                      // 输出页的 `/` 菜单多一项「标题 1」：它的一级标题归正文，不像 wiki 页归页头
+                      kind={page.type === 'output' ? 'output' : 'wiki'}
                     />
                   ) : undefined}
                   names={names}

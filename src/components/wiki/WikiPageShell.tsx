@@ -8,6 +8,9 @@
  * 两态里局部关系图都钉在最右同一个位置——点节点那一刻，鼠标底下的东西不能搬家。
  *
  * 窄屏（<1024px）不启用多栏：退回今天的上下堆叠版面，节点点击照旧整页跳转。
+ *
+ * 输出页也走这只外壳（页头 meta / header 都给 null——标题与保存状态在它自己的顶栏里），
+ * 正文位置换成输出编辑器，多栏并置因此与 wiki 页一模一样；右栏则由 sidebar 整个换成线索面板。
  */
 
 import { type ReactNode } from 'react';
@@ -17,12 +20,12 @@ import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
 import { ColumnFrame } from './ColumnFrame';
 import { PeekColumn } from './PeekColumn';
-import { PeekContext } from './peekContext';
+import { PeekContext, type OpenPeek } from './peekContext';
 import { RelationGraph } from './RelationGraph';
 import { COL_W, GAP, usePeekColumns } from './usePeekColumns';
-import { TYPE_META } from './wikiVisuals';
+import { typeDotClass } from './wikiVisuals';
 
-export function WikiPageShell({ page, title, meta, header, body, aside, index, names, onOpenPage, onOpenBook }: {
+export function WikiPageShell({ page, title, meta, header, body, aside, sidebar, index, names, onOpenPage, onOpenBook }: {
   page: WikiPage;
   /** 页面标题：多栏模式进主栏的栏头（栏头出了标题，正文里就不再来一个 h1） */
   title: string;
@@ -34,9 +37,14 @@ export function WikiPageShell({ page, title, meta, header, body, aside, index, n
    * 正文那一列（审查条、冲突条、正文本身）。给的是渲染函数不是节点：正文里的 wiki 链接
    * 宽屏要开预览栏、窄屏要整页跳转，处理器只有外壳知道。
    */
-  body: (onOpenPage: (rel: string) => void) => ReactNode;
+  body: (onOpenPage: OpenPeek) => ReactNode;
   /** 常驻右栏里关系图之外的内容；没有就不出 */
   aside?: ReactNode;
+  /**
+   * 整个换掉右栏（输出页的线索面板）：给了就不出关系图与 aside，三种版面一视同仁。
+   * 与 body 同理是渲染函数——面板里点页面在多栏态要开预览栏，窄屏要整页跳转。
+   */
+  sidebar?: (openPage: OpenPeek, openRels: Set<string>) => ReactNode;
   index: WikiIndex;
   names: WikiNameIndex;
   /** 正式跳转：只读栏的「在本页打开」与窄屏下的节点点击走它 */
@@ -54,11 +62,15 @@ export function WikiPageShell({ page, title, meta, header, body, aside, index, n
       <div className="h-full overflow-y-auto px-6 py-5">
         <div className="max-w-[1180px] mx-auto">
           {header}
-          <div className="mt-5 flex flex-col lg:flex-row gap-8">
+          <div className={cn('flex flex-col lg:flex-row gap-8', header && 'mt-5')}>
             <div className="flex-1 min-w-0">{body(onOpenPage)}</div>
             <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
-              <RelationGraph page={page} index={index} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
-              {aside}
+              {sidebar ? sidebar(onOpenPage, new Set()) : (
+                <>
+                  <RelationGraph page={page} index={index} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
+                  {aside}
+                </>
+              )}
             </aside>
           </div>
         </div>
@@ -90,14 +102,17 @@ export function WikiPageShell({ page, title, meta, header, body, aside, index, n
               <ColumnFrame
                 bare={!multi}
                 width={COL_W}
-                dot={TYPE_META[page.type].dot}
+                dot={typeDotClass(page.type)}
                 title={title}
                 titleHint={page.rel}
                 bodyClassName={multi ? 'px-6 pt-4 pb-6' : 'px-6 py-5'}
                 actions={<span className="shrink-0 text-[11px] text-muted-foreground">可编辑</span>}
               >
+                {/* 页头整块可以不要（输出页的标题与状态在它自己的顶栏里）：那就连留白一起省掉 */}
                 {multi ? meta : header}
-                <div className={cn('mt-5', !multi && 'max-w-[720px]')}>{body(peek.openPeek)}</div>
+                <div className={cn(!multi && 'max-w-[720px]', (multi ? meta : header) && 'mt-5')}>
+                  {body(peek.openPeek)}
+                </div>
               </ColumnFrame>
               {peek.open.map(rel => (
                 <PeekColumn
@@ -106,6 +121,11 @@ export function WikiPageShell({ page, title, meta, header, body, aside, index, n
                   page={index.byRel.get(rel)}
                   names={names}
                   pinned={peek.pinned.has(rel)}
+                  // 出处角标点「打开来源」：这一栏开出来后滚到那一段并高亮
+                  locate={peek.anchor?.rel === rel
+                    ? { blockId: peek.anchor.blockId, seq: peek.anchor.seq }
+                    : undefined}
+                  onLocated={peek.clearAnchor}
                   onClose={() => peek.closePeek(rel)}
                   onTogglePin={() => peek.togglePin(rel)}
                   onOpenPage={() => onOpenPage(rel)}
@@ -117,14 +137,18 @@ export function WikiPageShell({ page, title, meta, header, body, aside, index, n
         </div>
       </PeekContext.Provider>
       <aside className="w-[400px] shrink-0 h-full overflow-y-auto border-l border-border px-4 py-5 space-y-4">
-        <RelationGraph
-          page={page}
-          index={index}
-          openRels={openRels}
-          onOpenPage={peek.openPeek}
-          onOpenBook={onOpenBook}
-        />
-        {aside}
+        {sidebar ? sidebar(peek.openPeek, openRels) : (
+          <>
+            <RelationGraph
+              page={page}
+              index={index}
+              openRels={openRels}
+              onOpenPage={peek.openPeek}
+              onOpenBook={onOpenBook}
+            />
+            {aside}
+          </>
+        )}
       </aside>
     </div>
   );

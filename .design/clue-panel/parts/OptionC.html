@@ -1,0 +1,248 @@
+<style>
+    .cn{position:absolute;width:20px;height:20px;border-radius:9999px;display:flex;align-items:center;justify-content:center;
+      cursor:pointer;transition:box-shadow .12s;background:#fff}
+    .cn>.core{width:9px;height:9px;border-radius:9999px}
+    .cn.solid{background:#EEF1FD;border:1px solid #3457D5}
+    .cn.hollow{background:#fff;border:1px dashed #cdd5e6}
+    .cn.cfn{border:1px solid #D53457}
+    .cn.sel,.cn.ringc,.cn:hover{box-shadow:0 0 0 4px rgba(52,87,213,.16);z-index:9}
+    .cn.cfn.sel,.cn.cfn:hover{box-shadow:0 0 0 4px rgba(213,52,87,.14)}
+    .clbl{position:absolute;font-size:10px;line-height:13px;color:#8a8a8a;text-align:center;white-space:nowrap;
+      pointer-events:none;overflow:hidden;text-overflow:ellipsis}
+    .clbl.on{color:#252525;font-weight:500}
+    .ctr{position:absolute;display:flex;align-items:center;gap:6px;height:30px;padding:0 11px;border-radius:6px;
+      background:#3457D5;color:#fff;font-size:12px;font-weight:500;white-space:nowrap;z-index:3}
+    .ctr.drill{background:#EEF1FD;border:1px solid #3457D5;color:#252525;border-radius:9px}
+    .hov2{position:absolute;top:21px;padding-top:7px;display:none;z-index:14;cursor:default}
+    .cn:hover .hov2{display:block}
+    .hov2 .in{display:flex;flex-direction:column;gap:7px;width:212px;padding:10px 11px;white-space:normal}
+    .ed{fill:none;stroke:#a5b1c7;stroke-width:1}
+    .ed.dash{stroke:#cdd5e6;stroke-dasharray:5 4}
+    .ed.cf{stroke:#D53457;stroke-width:1.4}
+    .ed.halo{stroke:rgba(52,87,213,.18);stroke-width:7;stroke-linecap:round}
+    .caretup{position:absolute;top:-6px;width:11px;height:11px;background:#fff;border-left:1px solid #e5e5e5;
+      border-top:1px solid #e5e5e5;transform:rotate(45deg)}
+    .crumb{display:flex;align-items:center;gap:4px;flex-wrap:wrap;font-size:11px;color:#8a8a8a;min-height:20px}
+    .crumb .c{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:9999px;background:#f2f2f2;cursor:pointer;max-width:170px}
+    .crumb .c>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .crumb .c.on{background:rgba(52,87,213,.12);color:#3457D5;box-shadow:0 0 0 3px rgba(52,87,213,.10)}
+</style>
+<div class="frame">
+  <div class="hd"><div class="abt"><b>方案 C · 星图</b><span>本篇在中心，已引用一圈，邻居再一圈；点节点弹「内容回忆卡」</span></div></div>
+  <div class="body">
+
+    <!--DOC-->
+
+    <aside class="pn" style="{{pnStyle}}">
+      <div class="pnh">
+        <b>线索</b>
+        <button class="{{swCls}}" onClick="{{toggle}}">跟随光标<i></i></button>
+      </div>
+
+      <div class="crumb">
+        <sc-for list="{{crumbs}}" as="c" hint-placeholder-count="1">
+          <span style="display:flex;align-items:center;gap:4px">
+            <sc-if value="{{c.sep}}" hint-placeholder-val="{{false}}"><span style="color:#c9c9c9">›</span></sc-if>
+            <span class="{{c.cls}}" onClick="{{c.click}}"><span class="dot" style="{{c.dot}}"></span><span>{{c.name}}</span></span>
+          </span>
+        </sc-for>
+      </div>
+
+      <div class="card" style="padding:12px">
+        <div class="legend">
+          <span><i class="lgs" style="border-radius:9999px"></i>已引用</span>
+          <span><i class="lgh" style="border-radius:9999px"></i>未引用邻居</span>
+          <span><i class="lgg"></i>走过的路径</span>
+        </div>
+
+        <div style="{{gStyle}}">
+          <svg viewBox="{{vb}}" style="{{svgStyle}}">
+            <sc-for list="{{edges}}" as="e" hint-placeholder-count="5"><path class="{{e.cls}}" d="{{e.d}}"></path></sc-for>
+          </svg>
+
+          <div class="{{ctrCls}}" style="{{ctrStyle}}">
+            <span class="dot sq" style="{{ctrDot}}"></span>{{ctrName}}
+          </div>
+
+          <sc-for list="{{nodes}}" as="n" hint-placeholder-count="8">
+            <div class="{{n.cls}}" style="{{n.style}}" onClick="{{n.click}}">
+              <span class="core" style="{{n.core}}"></span>
+              <span class="hov2" style="{{n.hovPos}}"><span class="pop in">
+                <span style="display:flex;align-items:center;gap:6px"><span class="dot" style="{{n.dot}}"></span><b style="font-size:12px;line-height:1.35">{{n.full}}</b></span>
+                <span style="display:flex;align-items:center;gap:6px"><span class="cap">{{n.type}}</span><span class="{{n.relCls}}">{{n.rel}}</span><span class="cap">{{n.nbLine}}</span></span>
+                <span style="font-size:11px;color:#5c5c5c;line-height:1.55">{{n.sum}}</span>
+                <span style="display:flex;gap:6px">
+                  <button class="btn pri" onClick="{{n.cite}}">引用</button>
+                  <button class="btn" onClick="{{n.open}}">打开</button>
+                </span>
+              </span></span>
+            </div>
+          </sc-for>
+
+          <sc-for list="{{labels}}" as="l" hint-placeholder-count="4">
+            <div class="{{l.cls}}" style="{{l.style}}">{{l.text}}</div>
+          </sc-for>
+        </div>
+
+        <div class="cap" style="margin-top:6px;line-height:1.6">点内圈节点＝换一条支线的邻居上外圈；点外圈节点＝弹它的回忆卡。</div>
+      </div>
+
+      <div class="rc" style="position:relative">
+        <span class="caretup" style="{{caretStyle}}"></span>
+        <div class="t"><span class="dot" style="{{f.dotStyle}}"></span><b>{{f.name}}</b></div>
+        <div class="row" style="gap:6px"><span class="cap">{{f.type}}</span><span class="cap">·</span><span class="cap">{{f.stateText}}</span><span style="flex:1"></span><span class="cap">{{f.nbLine}}</span></div>
+        <div class="s">{{f.sum}}</div>
+        <sc-if value="{{f.hasQuote}}" hint-placeholder-val="{{true}}"><div class="q">{{f.quote}}</div></sc-if>
+        <div class="rels">
+          <sc-for list="{{f.rels}}" as="r" hint-placeholder-count="4"><span class="{{r.cls}}">{{r.rel}} · {{r.name}}</span></sc-for>
+        </div>
+        <div class="acts">
+          <button class="btn pri" onClick="{{f.cite}}">引用进正文</button>
+          <button class="btn" onClick="{{f.open}}">打开页面</button>
+          <sc-if value="{{canDrill}}" hint-placeholder-val="{{true}}"><button class="btn" onClick="{{drill}}">以它为中心</button></sc-if>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+<script data-dc-script data-props='{"panelW":{"editor":"range","default":344,"min":300,"max":360,"step":4,"unit":"px","section":"布局"},"$preview":{"width":900,"height":880}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+/*GRAPH*/
+    this.state = { cursor: 1, follow: true, stack: ['root'], active: 'q1', sel: 'q1', ins: {}, toast: null, opened: null };
+  }
+/*HELPERS*/
+
+  relClass(rel) { return rel === '冲突' ? 'rel cf' : 'rel'; }
+  edgeClass(rel) {
+    if (rel === '冲突') return 'ed cf';
+    if (rel === '相关' || rel === '别名') return 'ed dash';
+    return 'ed';
+  }
+  line(x1, y1, x2, y2, cls) { return { d: 'M' + x1 + ',' + y1 + ' L' + x2 + ',' + y2, cls: cls }; }
+  goPara(k) {
+    var next = { cursor: k, toast: null, opened: null };
+    if (this.follow()) {
+      var cites = this.PARA[k] || [];
+      if (cites.length) { next.active = cites[0]; next.sel = cites[0]; next.stack = ['root']; }
+    }
+    this.setState(next);
+  }
+
+  renderVals() {
+    var self = this, st = this.state;
+    var pw = this.props.panelW ?? 344;
+    var gw = pw - 32 - 24, gh = 330;
+    var cx = gw / 2, cy = 165, r1 = 76, r2 = 128;
+    var RAD = Math.PI / 180;
+
+    var centerId = st.stack[st.stack.length - 1];
+    var kids = (this.G[centerId].nb || []).slice(0, 6);
+    var edges = [], nodes = [], labels = [];
+
+    var activeIdx = -1;
+    kids.forEach(function (p, i) { if (p[0] === st.active) activeIdx = i; });
+
+    var clamp = function (v, lo, hi) { return Math.min(Math.max(v, lo), hi); };
+    var place = function (ang, r) {
+      return {
+        x: clamp(cx + r * Math.cos(ang * RAD), 13, gw - 13),
+        y: clamp(cy + r * Math.sin(ang * RAD), 13, gh - 13)
+      };
+    };
+    var hovPos = function (x) {
+      if (x < 108) return 'left:-6px';
+      if (x > gw - 108) return 'right:-6px';
+      return 'left:50%;transform:translateX(-50%)';
+    };
+    var mk = function (id, rel, pos, isRing1, cf) {
+      var g = self.G[id], r = self.recall(id);
+      var cited = self.isCited(id);
+      return {
+        cls: 'cn ' + (cited ? 'solid' : 'hollow') + (cf ? ' cfn' : '') +
+          (st.sel === id ? ' sel' : (self.onCursor(id) ? ' ringc' : '')),
+        style: 'left:' + (pos.x - 10) + 'px;top:' + (pos.y - 10) + 'px',
+        core: cited ? self.dotOf(id) + ';width:9px;height:9px'
+                    : 'background:transparent;border:1.5px solid ' + self.color(id) + ';width:9px;height:9px',
+        dot: self.dotOf(id), full: g.n, type: g.t, sum: g.s,
+        rel: rel, relCls: self.relClass(rel), nbLine: (g.nb || []).length + ' 个邻居',
+        hovPos: hovPos(pos.x),
+        cite: r.cite, open: r.open,
+        click: isRing1
+          ? function () { self.setState({ active: id, sel: id, toast: null, opened: null }); }
+          : function () { self.setState({ sel: id, toast: null, opened: null }); }
+      };
+    };
+
+    var selPos = { x: cx, y: cy };
+    kids.forEach(function (p, i) {
+      var ang = -90 + 180 / kids.length + 360 * i / kids.length;
+      var pos = place(ang, r1);
+      var on = i === activeIdx;
+      if (on) edges.push(self.line(cx, cy, pos.x, pos.y, 'ed halo'));
+      edges.push(self.line(cx, cy, pos.x, pos.y, self.edgeClass(p[1])));
+      nodes.push(mk(p[0], p[1], pos, true, p[1] === '冲突'));
+      if (st.sel === p[0]) selPos = pos;
+      var lp = place(ang, r1 + 21);
+      labels.push({
+        cls: st.sel === p[0] || self.onCursor(p[0]) ? 'clbl on' : 'clbl',
+        style: 'left:' + clamp(lp.x - 38, 0, gw - 76) + 'px;top:' + (lp.y - 6) + 'px;width:76px',
+        text: self.clip(self.G[p[0]].n, 6)
+      });
+
+      if (on) {
+        var nbs = self.G[p[0]].nb || [];
+        var span = nbs.length > 1 ? 80 : 0;
+        nbs.forEach(function (q, j) {
+          var a2 = ang - span / 2 + (nbs.length > 1 ? span * j / (nbs.length - 1) : 0);
+          var p2 = place(a2, r2);
+          if (st.sel === q[0]) edges.push(self.line(pos.x, pos.y, p2.x, p2.y, 'ed halo'));
+          edges.push(self.line(pos.x, pos.y, p2.x, p2.y, self.edgeClass(q[1])));
+          nodes.push(mk(q[0], q[1], p2, false, q[1] === '冲突'));
+          if (st.sel === q[0]) selPos = p2;
+        });
+      }
+    });
+
+    var crumbs = st.stack.map(function (id, i) {
+      return {
+        name: self.clip(self.G[id].n, 9), dot: self.dotOf(id), sep: i > 0,
+        cls: i === st.stack.length - 1 ? 'c on' : 'c',
+        click: function () { self.setState({ stack: st.stack.slice(0, i + 1), active: null, sel: id, toast: null, opened: null }); }
+      };
+    });
+
+    var f = this.recall(st.sel);
+    f.nbLine = f.nbCount + ' 个邻居';
+    var caretX = Math.min(Math.max(selPos.x + 12, 18), pw - 46);
+
+    return {
+      pnStyle: 'width:' + pw + 'px',
+      swCls: st.follow ? 'sw' : 'sw off',
+      toggle: function () { self.toggleFollow(); },
+      s0: this.paraStyle(0), s1: this.paraStyle(1), s2: this.paraStyle(2),
+      r0: this.railStyle(0), r1: this.railStyle(1), r2: this.railStyle(2),
+      c0: st.cursor === 0, c1: st.cursor === 1, c2: st.cursor === 2,
+      p0: function () { self.goPara(0); }, p1: function () { self.goPara(1); }, p2: function () { self.goPara(2); },
+      i0: this.insertedFor(0), i1: this.insertedFor(1), i2: this.insertedFor(2),
+      note: this.noteText(), hasNote: !!this.noteText(),
+      crumbs: crumbs,
+      gStyle: 'position:relative;width:' + gw + 'px;height:' + gh + 'px',
+      vb: '0 0 ' + gw + ' ' + gh,
+      svgStyle: 'position:absolute;inset:0;width:' + gw + 'px;height:' + gh + 'px',
+      edges: edges, nodes: nodes, labels: labels,
+      ctrCls: centerId === 'root' ? 'ctr' : 'ctr drill',
+      ctrStyle: 'left:' + (cx - 50) + 'px;top:' + (cy - 15) + 'px;width:100px;justify-content:center',
+      ctrDot: centerId === 'root' ? 'background:#fff' : this.dotOf(centerId),
+      ctrName: this.clip(this.G[centerId].n, 6),
+      f: f, caretStyle: 'left:' + caretX + 'px',
+      canDrill: st.sel !== centerId,
+      drill: function (e) {
+        self.stop(e);
+        self.setState({ stack: st.stack.concat([st.sel]), active: null, toast: null, opened: null });
+      }
+    };
+  }
+}
+</script>

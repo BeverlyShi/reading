@@ -8,6 +8,7 @@
  * questions → sources → concepts → entities 取第一个。
  */
 
+import { stripBlockIdLine } from './blockIds';
 import { QUESTION_STATUSES, type QuestionStatus } from './frontmatter';
 import { normalizeLinkTarget } from './links';
 import { PAGE_TYPE_ORDER, type WikiIndex, type WikiPage, type WikiPageType } from './wikiIndex';
@@ -17,6 +18,8 @@ export const WIKI_LINK_SCHEME = 'wiki:';
 export const WIKI_DANGLING_SCHEME = 'wiki-dangling:';
 
 const WIKI_LINK = /\[\[([^[\]]+)\]\]/g;
+/** `[[页面#^块id]]` 里的块锚点：带它的链接是出处角标，不是普通页面链接 */
+const BLOCK_REF = /#\^([a-z0-9]{4,12})[ \t]*$/;
 const PROTOCOL = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
 // ── 名字 → 页面 ────────────────────────────────────────────────────────────
@@ -47,6 +50,18 @@ export function resolveName(names: WikiNameIndex, name: string, fromType?: WikiP
   const bucket = names.get(normalizeLinkTarget(name));
   if (!bucket || bucket.length === 0) return null;
   return bucket.find(p => p.type === fromType) ?? bucket[0];
+}
+
+/**
+ * 按 rel 取页；没有就是 null（页面被删/改名了）。引用块的出处存的是 rel 而不是页面名——
+ * 同名页不必再择优，直接就是那一页。名字索引里已经有全部页面，不为它再建一张表。
+ */
+export function resolveRel(names: WikiNameIndex, rel: string): WikiPage | null {
+  for (const bucket of names.values()) {
+    const hit = bucket.find(p => p.rel === rel);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 // ── 问题三列 ──────────────────────────────────────────────────────────────
@@ -137,35 +152,53 @@ export function formatMonthDayFromMs(ms: number | null | undefined): string | nu
 /**
  * 渲染前把 `[[名]]` 换成带内部 scheme 的 markdown 链接，交给 react-markdown 的
  * 链接渲染去拦。代码块与行内反引号里的一律不动（那是字面量）。
+ *
+ * 两件与出处角标（段落引用 · 形态二）有关的事：块末的 ` ^id` 从显示里剥掉（读者不该看见
+ * 脱字符尾巴），`[[页面#^块id]]` 的标签换成全篇顺序的角标序号，块 id 挂在 href 上带给渲染层。
  */
 export function preprocessWikiLinks(body: string, names: WikiNameIndex, fromType?: WikiPageType): string {
   let fence: string | null = null;
-  return body.split(/\r?\n/).map(line => {
-    const m = /^[ \t]*(`{3,}|~{3,})/.exec(line);
+  let citations = 0;
+  return body.split(/\r?\n/).map(rawLine => {
+    const m = /^[ \t]*(`{3,}|~{3,})/.exec(rawLine);
     if (fence) {
       if (m && m[1][0] === fence[0] && m[1].length >= fence.length) fence = null;
-      return line;
+      return rawLine;
     }
-    if (m) { fence = m[1]; return line; }
+    if (m) { fence = m[1]; return rawLine; }
+    const line = stripBlockIdLine(rawLine);
     // 奇数段是行内代码，原样留着
     return line.split(/(`+[^`\n]*`+)/).map((seg, i) => (
       i % 2 === 1 ? seg : seg.replace(WIKI_LINK, (_all, raw: string) => {
         const pipe = raw.indexOf('|');
+        const head = pipe === -1 ? raw : raw.slice(0, pipe);
+        const anchor = BLOCK_REF.exec(head);
         const label = (pipe === -1 ? raw : raw.slice(pipe + 1)).trim() || raw.trim();
         const hit = resolveName(names, raw, fromType);
+        const suffix = anchor ? '#^' + anchor[1] : '';
         const href = hit
-          ? WIKI_LINK_SCHEME + encodeURIComponent(hit.rel)
-          : WIKI_DANGLING_SCHEME + encodeURIComponent(normalizeLinkTarget(raw));
-        return `[${label}](${href})`;
+          ? WIKI_LINK_SCHEME + encodeURIComponent(hit.rel) + suffix
+          : WIKI_DANGLING_SCHEME + encodeURIComponent(normalizeLinkTarget(raw)) + suffix;
+        if (!anchor) return `[${label}](${href})`;
+        citations += 1;
+        return `[${citations}](${href})`;
       })
     )).join('');
   }).join('\n');
 }
 
 export type WikiHref =
-  | { kind: 'page'; rel: string }
-  | { kind: 'dangling' }
+  /** blockId 有值 = 出处角标，指向那一页的某一段 */
+  | { kind: 'page'; rel: string; blockId?: string }
+  | { kind: 'dangling'; blockId?: string }
   | { kind: 'external' };
+
+/** 拆内部 scheme 后面的 `值#^块id`：rel/名字里的 `#` 已被 encodeURIComponent 编码，切得干净 */
+function splitBlockRef(value: string): { value: string; blockId?: string } {
+  const at = value.indexOf('#^');
+  if (at === -1) return { value };
+  return { value: value.slice(0, at), blockId: value.slice(at + 2) };
+}
 
 /**
  * 渲染期认链接：内部 scheme 直接还原成 rel，相对路径的 .md 现场解析，
@@ -175,8 +208,13 @@ export function classifyHref(href: string | undefined, names: WikiNameIndex, fro
   const raw = (href ?? '').trim();
   if (!raw) return { kind: 'external' };
   const decode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
-  if (raw.startsWith(WIKI_LINK_SCHEME)) return { kind: 'page', rel: decode(raw.slice(WIKI_LINK_SCHEME.length)) };
-  if (raw.startsWith(WIKI_DANGLING_SCHEME)) return { kind: 'dangling' };
+  if (raw.startsWith(WIKI_LINK_SCHEME)) {
+    const { value, blockId } = splitBlockRef(raw.slice(WIKI_LINK_SCHEME.length));
+    return { kind: 'page', rel: decode(value), blockId };
+  }
+  if (raw.startsWith(WIKI_DANGLING_SCHEME)) {
+    return { kind: 'dangling', blockId: splitBlockRef(raw.slice(WIKI_DANGLING_SCHEME.length)).blockId };
+  }
   if (raw.startsWith('#') || raw.startsWith('/') || PROTOCOL.test(raw)) return { kind: 'external' };
   const path = raw.split('#')[0];
   if (!/\.md$/i.test(path)) return { kind: 'external' };

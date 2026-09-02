@@ -2,6 +2,7 @@
  * OutputPage — 输出 tab 的文档清单（输出 tab · 批 1）
  *
  * 自己写的长文档，一篇一个磁盘 markdown（wiki 根下的 `输出/`，见 outputService）。
+ * 它同样是 wiki 索引里的一页（第五类，type 为 output），所以新建/删除之后要让索引重建一次。
  * 卡片按修改时间倒序：正在写的那篇永远在最前面。点卡片进编辑页，hover 出 ⋯ 删除。
  * 新建不问标题——默认「未命名」直接进编辑页写，标题在页里改（写作时先有内容后有题）。
  */
@@ -21,6 +22,7 @@ import {
 } from '@/services/output/outputService';
 import { ConfirmDeleteDialog } from '@/components/ConfirmDeleteDialog';
 import { WikiRootPrompt, useWikiTree } from '@/components/wiki/WikiTabShared';
+import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
@@ -78,6 +80,8 @@ function OutputCard({ doc, onOpen, onDelete }: {
 export function OutputPage({ onOpenDoc }: { onOpenDoc: (rel: string) => void }) {
   const { root, tree } = useWikiTree();
   const refreshTree = useWikiStore(s => s.refreshTree);
+  // 输出文档也在 wiki 索引里（第五类），新建/删除都是结构性变化，索引得跟着重建
+  const { refreshSoon } = useWikiIndex();
   const [creating, setCreating] = useState(false);
   /** 待确认删除的文档；非空即弹二次确认 */
   const [pending, setPending] = useState<OutputDoc | null>(null);
@@ -96,24 +100,26 @@ export function OutputPage({ onOpenDoc }: { onOpenDoc: (rel: string) => void }) 
     try {
       const rel = await createOutputDoc(root, nextUntitledTitle(docs.map(d => d.title)));
       await refreshTree();
+      refreshSoon();
       onOpenDoc(rel);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '新建文档失败，请重试');
     } finally {
       setCreating(false);
     }
-  }, [root, creating, docs, refreshTree, onOpenDoc]);
+  }, [root, creating, docs, refreshTree, refreshSoon, onOpenDoc]);
 
   const doDelete = useCallback(async (doc: OutputDoc) => {
     if (!root) return;
     try {
       await deleteOutputDoc(root, doc.rel);
       await refreshTree();
+      refreshSoon();
       toast.success(`已删除「${doc.title}」`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '删除文档失败，请重试');
     }
-  }, [root, refreshTree]);
+  }, [root, refreshTree, refreshSoon]);
 
   return (
     <div className="flex flex-col h-full bg-background">

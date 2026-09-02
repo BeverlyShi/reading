@@ -10,7 +10,8 @@
  * 关系类型分三层表达——平时看线的颜色与虚实，悬停节点浮出关系文字（正文链接不浮），点节点跳转。
  * 节点自己的完整标题走自绘 tooltip（原生 title 出得慢、样式不受控、还只出路径）。
  *
- * 问题页分两个视图（问题 / 素材），其余三类页面单视图不过滤。
+ * 问题页分两个视图（问题 / 素材），其余页面单视图不过滤；输出文档两个视图都出。
+ * 输出页在图上另有身份：方角节点 + 主色虚线边——「谁引用了我写的东西」得一眼看出来。
  *
  * 图不分视角：四类页面同一口径画完整一跳邻域，链条（原文 — 来源 — 问题 — 概念/实体）
  * 要一眼看全。链条最上游那截「书库里的真实原文」不是 wiki 页面，所以不当节点画，
@@ -30,16 +31,7 @@ import {
 import type { WikiIndex, WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
 import { useBookTitles, type BookTitles } from './useBookTitles';
-import { BOOK_CHIP, TYPE_META } from './wikiVisuals';
-
-/** 五种线型：色值取画布同一套中性灰蓝，冲突用功能色 danger */
-const EDGE_STYLE: Record<RelationKind, { stroke: string; width: number; dash?: string }> = {
-  parent: { stroke: 'var(--canvas-sum)', width: 2 },
-  related: { stroke: 'var(--canvas-edge)', width: 1 },
-  depends: { stroke: 'var(--canvas-edge)', width: 1, dash: '5 4' },
-  conflict: { stroke: 'var(--danger)', width: 1.5 },
-  link: { stroke: 'var(--canvas-handle)', width: 1 },
-};
+import { BOOK_CHIP, EDGE_STYLE, OUTPUT_EDGE_STYLE, TYPE_META } from './wikiVisuals';
 
 /** 合并两侧邻居时取最强的一种关系：与 localGraph 里的强弱口径同一套 */
 const KIND_RANK: Record<RelationKind, number> = {
@@ -51,15 +43,17 @@ const KIND_RANK: Record<RelationKind, number> = {
 };
 
 const CENTER_KEY = '__center__';
-const TYPE_ORDER: WikiPageType[] = ['question', 'source', 'concept', 'entity'];
+const TYPE_ORDER: WikiPageType[] = ['question', 'source', 'concept', 'entity', 'output'];
 
-/** 问题页的两个视图：问题↔问题，或问题牵出的素材（来源/概念/实体） */
+/** 问题页的两个视图：问题↔问题，或问题牵出的素材（来源/概念/实体）；输出两边都在 */
 type GraphView = 'question' | 'material';
 
 const VIEW_LABEL: Record<GraphView, string> = { question: '问题', material: '素材' };
 const VIEW_TYPES: Record<GraphView, WikiPageType[]> = {
-  question: ['question'],
-  material: ['source', 'concept', 'entity'],
+  // 输出两个视图都出：它不是素材、是这个问题的下游产物，「我把它写进哪几篇了」不该藏在
+  // 某一个视图后面——问题页默认停在「问题」视图，只归素材侧的话用户永远看不到它。
+  question: ['question', 'output'],
+  material: ['source', 'concept', 'entity', 'output'],
 };
 
 interface Neighbors {
@@ -257,7 +251,7 @@ function GraphCanvas({ variant, neighbors, center, books, openRels, onOpenPage, 
   const [openMore, setOpenMore] = useState(false);
   // 中心节点走同一份 hover 状态（只出标题卡），但它不参与淡化与连线高亮
   const focused = hovered === CENTER_KEY ? null : hovered;
-  const { containerRef, setNodeRef, size, paths } = useEdgeLayout(neighbors.nodes);
+  const { containerRef, setNodeRef, size, paths } = useEdgeLayout(neighbors.nodes, center.type === 'output');
   const style = VARIANT[variant];
   const centerType = TYPE_META[center.type];
   // 上下两排环绕中心：交替分配，两排数量与关系强弱都均衡
@@ -355,6 +349,8 @@ function GraphNode({ node, style, refFor, dimmed, hovered, opened, onHover, book
             ? 'border-primary bg-primary/[0.06]'
             : 'border-border bg-card hover:border-primary/40 hover:bg-muted/40',
           style.node,
+          // 输出页的角比页面节点方：形状先于颜色，一眼认出「这是我写的东西」
+          node.page.type === 'output' && 'rounded-[4px]',
         )}
       >
         <span className={cn('rounded-[2px] shrink-0', style.dot, type.dot)} />
@@ -553,21 +549,30 @@ function Legend() {
       </span>
       <span className="w-px h-4 bg-border" />
       <span className="text-[11px] font-semibold text-muted-foreground/70">关系</span>
-      {RELATION_KINDS.map(kind => {
-        const style = EDGE_STYLE[kind];
-        return (
-          <span key={kind} className="inline-flex items-center gap-1.5">
-            <svg width="22" height="6" aria-hidden="true">
-              <line
-                x1="0" y1="3" x2="22" y2="3"
-                style={{ stroke: style.stroke, strokeWidth: style.width, strokeDasharray: style.dash }}
-              />
-            </svg>
-            {RELATION_KIND_LABEL[kind]}
-          </span>
-        );
-      })}
+      {RELATION_KINDS.map(kind => (
+        <LegendLine key={kind} style={EDGE_STYLE[kind]} label={RELATION_KIND_LABEL[kind]} />
+      ))}
+      {/* 一端是输出页的边不分关系类型，单独出一条 */}
+      <LegendLine style={OUTPUT_EDGE_STYLE} label="被输出引用" />
     </div>
+  );
+}
+
+/** 图例里的一段线：线型与图上那条一模一样，右边跟文案 */
+function LegendLine({ style, label }: {
+  style: { stroke: string; width: number; dash?: string };
+  label: string;
+}) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <svg width="22" height="6" aria-hidden="true">
+        <line
+          x1="0" y1="3" x2="22" y2="3"
+          style={{ stroke: style.stroke, strokeWidth: style.width, strokeDasharray: style.dash }}
+        />
+      </svg>
+      {label}
+    </span>
   );
 }
 
@@ -576,6 +581,8 @@ function Legend() {
 interface EdgeSpec {
   key: string;
   kind: RelationKind;
+  /** 这条边的某一端是输出页：线型不看关系类型，走 OUTPUT_EDGE_STYLE */
+  output: boolean;
 }
 
 interface EdgePath extends EdgeSpec {
@@ -600,7 +607,7 @@ function EdgeLayer({ size, paths, hovered, openRels }: {
         data-testid="relation-graph-edges"
       >
         {paths.map(p => {
-          const style = EDGE_STYLE[p.kind];
+          const style = p.output ? OUTPUT_EDGE_STYLE : EDGE_STYLE[p.kind];
           // 开着预览栏的那几条边改主色加粗：线型（虚实）仍按关系类型留着
           const opened = openRels?.has(p.key) ?? false;
           return (
@@ -636,12 +643,19 @@ function EdgeLayer({ size, paths, hovered, openRels }: {
  * 量出每条边的两个端点。节点由 flex 排版，位置只有布局落地后才知道，所以在 layout effect 里
  * 量一遍；容器尺寸变化（窗口拉伸、列表展开顶高）由 ResizeObserver 触发重量。
  */
-function useEdgeLayout(nodes: LocalGraphNode[]) {
+function useEdgeLayout(nodes: LocalGraphNode[], centerIsOutput: boolean) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const nodesRef = useRef(new Map<string, HTMLElement>());
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [paths, setPaths] = useState<EdgePath[]>([]);
-  const specs = useMemo<EdgeSpec[]>(() => nodes.map(n => ({ key: n.page.rel, kind: n.kind })), [nodes]);
+  const specs = useMemo<EdgeSpec[]>(
+    () => nodes.map(n => ({
+      key: n.page.rel,
+      kind: n.kind,
+      output: centerIsOutput || n.page.type === 'output',
+    })),
+    [nodes, centerIsOutput],
+  );
 
   const setNodeRef = useCallback((key: string) => (el: HTMLElement | null) => {
     if (el) nodesRef.current.set(key, el);

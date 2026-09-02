@@ -1,0 +1,452 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    *,*::before,*::after{box-sizing:border-box}
+    body{margin:0;background:#fff;color:#252525;font-size:13px;line-height:1.6;-webkit-font-smoothing:antialiased;
+      font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif}
+    a{color:#3457D5;text-decoration:none}
+    a:hover{color:#2743B5}
+    .cap{font-size:11px;color:#8a8a8a}
+    .dot{display:inline-block;width:6px;height:6px;border-radius:9999px;flex:none}
+    .dot.sq{border-radius:2px}
+    .dot.hollow{background:transparent!important;border:1.5px solid currentColor;width:7px;height:7px}
+    .wl{color:#3457D5;border-bottom:1px solid rgba(52,87,213,.3);padding-bottom:1px;white-space:nowrap}
+    .wl>i{display:inline-block;width:5px;height:5px;border-radius:9999px;margin-right:3px;vertical-align:1px}
+    .cite{display:inline-flex;align-items:center;gap:2px;margin-left:2px;padding:0 4px;border-radius:6px;
+      background:rgba(52,87,213,.1);color:#3457D5;font-size:10px;line-height:14px;font-variant-numeric:tabular-nums;
+      position:relative;top:-5px}
+    .cite>i{display:inline-block;width:4px;height:4px;border-radius:9999px}
+    .card{background:#fff;border:1px solid #e5e5e5;border-radius:14px}
+    .pop{background:#fff;border:1px solid #e5e5e5;border-radius:10px;box-shadow:0 10px 24px rgba(20,26,45,.12),0 2px 6px rgba(20,26,45,.06)}
+    .row{display:flex;align-items:center}
+    .rel{padding:0 6px;border-radius:9999px;background:#f7f7f7;color:#8a8a8a;font-size:10px;line-height:16px;flex:none}
+    .rel.cf{background:rgba(213,52,87,.1);color:#D53457}
+    .btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:24px;padding:0 9px;border-radius:7px;font-size:11px;border:1px solid #e5e5e5;background:#fff;color:#252525;cursor:pointer;font-family:inherit}
+    .btn:hover{background:#f7f7f7}
+    .btn.pri{background:rgba(52,87,213,.1);border-color:transparent;color:#3457D5}
+    .btn.pri:hover{background:rgba(52,87,213,.18)}
+    /* 画板外框 */
+    .frame{height:100%;display:flex;flex-direction:column;background:#fff}
+    .frame>.hd{flex:none;padding:15px 20px 12px;background:#f7f7f7;border-bottom:1px solid #e5e5e5}
+    .abt{display:flex;align-items:baseline;gap:8px}
+    .abt b{font-size:11px;font-weight:600;color:#3457D5;letter-spacing:.04em}
+    .abt span{font-size:11px;color:#8a8a8a}
+    .body{flex:1;min-height:0;display:flex}
+    /* 左侧正文 */
+    .doc{flex:1;min-width:0;background:#fff;padding:26px 24px 0 28px;position:relative}
+    .doc h1{margin:0 0 18px;font-size:19px;font-weight:600;letter-spacing:-.01em}
+    .para{position:relative;margin:0 -12px 14px;padding:8px 12px;border-radius:10px;cursor:text}
+    .para p{margin:0;font-size:14px;line-height:1.75}
+    .para .rail{position:absolute;left:-4px;top:8px;bottom:8px;width:2px;border-radius:2px}
+    .caret{display:inline-block;width:1.5px;height:17px;background:#3457D5;vertical-align:-3px;margin-left:1px}
+    .hint{position:absolute;left:28px;bottom:20px;right:24px;font-size:10px;color:#8a8a8a;line-height:1.6}
+    /* 右侧线索面板 */
+    .pn{flex:none;border-left:1px solid #e5e5e5;padding:18px 16px;display:flex;flex-direction:column;gap:11px;background:#fff}
+    .pnh{display:flex;align-items:center;gap:8px}
+    .pnh>b{flex:1;font-size:13px;font-weight:600}
+    .sw{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 4px 0 8px;border-radius:9999px;background:rgba(52,87,213,.1);font-size:11px;color:#3457D5;cursor:pointer;border:none;font-family:inherit}
+    .sw i{display:inline-block;width:22px;height:13px;border-radius:9999px;background:#3457D5;position:relative;transition:background .15s}
+    .sw i::after{content:"";position:absolute;right:2px;top:2px;width:9px;height:9px;border-radius:9999px;background:#fff;transition:right .15s}
+    .sw.off{background:#f2f2f2;color:#8a8a8a}
+    .sw.off i{background:#cfcfcf}
+    .sw.off i::after{right:11px}
+    .legend{display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px;margin-bottom:9px}
+    .legend span{font-size:10px;color:#8a8a8a;display:flex;align-items:center;gap:5px}
+    .lgs{width:9px;height:9px;border-radius:3px;background:#EEF1FD;border:1px solid #3457D5}
+    .lgh{width:9px;height:9px;border-radius:3px;background:#fff;border:1px dashed #cdd5e6}
+    .lgg{width:14px;height:5px;border-radius:3px;background:rgba(52,87,213,.22)}
+    /* 回忆卡：不打开页面也能想起「里面有什么」 */
+    .rc{border:1px solid #e5e5e5;border-radius:12px;padding:11px 12px;display:flex;flex-direction:column;gap:7px;background:#fff}
+    .rc .t{display:flex;align-items:center;gap:6px}
+    .rc .t b{font-size:12.5px;font-weight:600;line-height:1.35}
+    .rc .s{font-size:11.5px;color:#5c5c5c;line-height:1.6}
+    .rc .q{border-left:2px solid #e5e5e5;padding-left:10px;font-family:"Songti SC",Georgia,"Times New Roman",serif;font-style:italic;
+      color:rgba(37,37,37,.72);font-size:11.5px;line-height:1.65}
+    .rc .rels{display:flex;flex-wrap:wrap;gap:4px}
+    .rc .acts{display:flex;gap:6px;margin-top:1px}
+
+    .cn{position:absolute;width:20px;height:20px;border-radius:9999px;display:flex;align-items:center;justify-content:center;
+      cursor:pointer;transition:box-shadow .12s;background:#fff}
+    .cn>.core{width:9px;height:9px;border-radius:9999px}
+    .cn.solid{background:#EEF1FD;border:1px solid #3457D5}
+    .cn.hollow{background:#fff;border:1px dashed #cdd5e6}
+    .cn.cfn{border:1px solid #D53457}
+    .cn.sel,.cn.ringc,.cn:hover{box-shadow:0 0 0 4px rgba(52,87,213,.16);z-index:9}
+    .cn.cfn.sel,.cn.cfn:hover{box-shadow:0 0 0 4px rgba(213,52,87,.14)}
+    .clbl{position:absolute;font-size:10px;line-height:13px;color:#8a8a8a;text-align:center;white-space:nowrap;
+      pointer-events:none;overflow:hidden;text-overflow:ellipsis}
+    .clbl.on{color:#252525;font-weight:500}
+    .ctr{position:absolute;display:flex;align-items:center;gap:6px;height:30px;padding:0 11px;border-radius:6px;
+      background:#3457D5;color:#fff;font-size:12px;font-weight:500;white-space:nowrap;z-index:3}
+    .ctr.drill{background:#EEF1FD;border:1px solid #3457D5;color:#252525;border-radius:9px}
+    .hov2{position:absolute;top:21px;padding-top:7px;display:none;z-index:14;cursor:default}
+    .cn:hover .hov2{display:block}
+    .hov2 .in{display:flex;flex-direction:column;gap:7px;width:212px;padding:10px 11px;white-space:normal}
+    .ed{fill:none;stroke:#a5b1c7;stroke-width:1}
+    .ed.dash{stroke:#cdd5e6;stroke-dasharray:5 4}
+    .ed.cf{stroke:#D53457;stroke-width:1.4}
+    .ed.halo{stroke:rgba(52,87,213,.18);stroke-width:7;stroke-linecap:round}
+    .caretup{position:absolute;top:-6px;width:11px;height:11px;background:#fff;border-left:1px solid #e5e5e5;
+      border-top:1px solid #e5e5e5;transform:rotate(45deg)}
+    .crumb{display:flex;align-items:center;gap:4px;flex-wrap:wrap;font-size:11px;color:#8a8a8a;min-height:20px}
+    .crumb .c{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:9999px;background:#f2f2f2;cursor:pointer;max-width:170px}
+    .crumb .c>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .crumb .c.on{background:rgba(52,87,213,.12);color:#3457D5;box-shadow:0 0 0 3px rgba(52,87,213,.10)}
+  </style>
+</helmet>
+<div class="frame">
+  <div class="hd"><div class="abt"><b>方案 C · 星图</b><span>本篇在中心，已引用一圈，邻居再一圈；点节点弹「内容回忆卡」</span></div></div>
+  <div class="body">
+
+        <div class="doc">
+      <h1>重读的错觉</h1>
+      <div class="para" style="{{s0}}" onClick="{{p0}}">
+        <span class="rail" style="{{r0}}"></span>
+        <p>重读一段话时那种越来越顺的感觉，很容易被当成理解在加深。但顺畅本身不是理解的证据——它只说明这段文字对你变熟了<span class="cite"><i style="background:#7E6FE3"></i>1</span>。<sc-for list="{{i0}}" as="x" hint-placeholder-count="0"><span class="wl" style="margin-left:4px"><i style="{{x.dot}}"></i>{{x.name}}</span></sc-for><sc-if value="{{c0}}" hint-placeholder-val="{{true}}"><span class="caret"></span></sc-if></p>
+      </div>
+      <div class="para" style="{{s1}}" onClick="{{p1}}">
+        <span class="rail" style="{{r1}}"></span>
+        <p>这也是<span class="wl"><i style="background:#C88A0A"></i>重读一本书能提升理解吗？</span>这个问题下目前最稳的一条结论——短期看会，长期看不会<span class="cite"><i style="background:#C88A0A"></i>2</span>。同一方向的结论在运动技能上也复现过<span class="cite"><i style="background:#6879A6"></i>3</span>。<sc-for list="{{i1}}" as="x" hint-placeholder-count="0"><span class="wl" style="margin-left:4px"><i style="{{x.dot}}"></i>{{x.name}}</span></sc-for><sc-if value="{{c1}}" hint-placeholder-val="{{true}}"><span class="caret"></span></sc-if></p>
+      </div>
+      <div class="para" style="{{s2}}" onClick="{{p2}}">
+        <span class="rail" style="{{r2}}"></span>
+        <p>所以真正该换掉的动作不是「再读一遍」，而是读完先合上书，把要点自己想一遍<span class="cite"><i style="background:#7E6FE3"></i>4</span>。<sc-for list="{{i2}}" as="x" hint-placeholder-count="0"><span class="wl" style="margin-left:4px"><i style="{{x.dot}}"></i>{{x.name}}</span></sc-for><sc-if value="{{c2}}" hint-placeholder-val="{{true}}"><span class="caret"></span></sc-if></p>
+      </div>
+      <sc-if value="{{hasNote}}" hint-placeholder-val="{{true}}">
+        <div class="pop" style="position:absolute;left:28px;bottom:56px;padding:8px 11px;font-size:11px;color:#3457D5">{{note}}</div>
+      </sc-if>
+      <div class="hint">点任一段落＝把光标放进去。开着「跟随光标」时，面板会自动展开这一段引用的页面；关掉它，面板只听你手动点。</div>
+    </div>
+
+    <aside class="pn" style="{{pnStyle}}">
+      <div class="pnh">
+        <b>线索</b>
+        <button class="{{swCls}}" onClick="{{toggle}}">跟随光标<i></i></button>
+      </div>
+
+      <div class="crumb">
+        <sc-for list="{{crumbs}}" as="c" hint-placeholder-count="1">
+          <span style="display:flex;align-items:center;gap:4px">
+            <sc-if value="{{c.sep}}" hint-placeholder-val="{{false}}"><span style="color:#c9c9c9">›</span></sc-if>
+            <span class="{{c.cls}}" onClick="{{c.click}}"><span class="dot" style="{{c.dot}}"></span><span>{{c.name}}</span></span>
+          </span>
+        </sc-for>
+      </div>
+
+      <div class="card" style="padding:12px">
+        <div class="legend">
+          <span><i class="lgs" style="border-radius:9999px"></i>已引用</span>
+          <span><i class="lgh" style="border-radius:9999px"></i>未引用邻居</span>
+          <span><i class="lgg"></i>走过的路径</span>
+        </div>
+
+        <div style="{{gStyle}}">
+          <svg viewBox="{{vb}}" style="{{svgStyle}}">
+            <sc-for list="{{edges}}" as="e" hint-placeholder-count="5"><path class="{{e.cls}}" d="{{e.d}}"></path></sc-for>
+          </svg>
+
+          <div class="{{ctrCls}}" style="{{ctrStyle}}">
+            <span class="dot sq" style="{{ctrDot}}"></span>{{ctrName}}
+          </div>
+
+          <sc-for list="{{nodes}}" as="n" hint-placeholder-count="8">
+            <div class="{{n.cls}}" style="{{n.style}}" onClick="{{n.click}}">
+              <span class="core" style="{{n.core}}"></span>
+              <span class="hov2" style="{{n.hovPos}}"><span class="pop in">
+                <span style="display:flex;align-items:center;gap:6px"><span class="dot" style="{{n.dot}}"></span><b style="font-size:12px;line-height:1.35">{{n.full}}</b></span>
+                <span style="display:flex;align-items:center;gap:6px"><span class="cap">{{n.type}}</span><span class="{{n.relCls}}">{{n.rel}}</span><span class="cap">{{n.nbLine}}</span></span>
+                <span style="font-size:11px;color:#5c5c5c;line-height:1.55">{{n.sum}}</span>
+                <span style="display:flex;gap:6px">
+                  <button class="btn pri" onClick="{{n.cite}}">引用</button>
+                  <button class="btn" onClick="{{n.open}}">打开</button>
+                </span>
+              </span></span>
+            </div>
+          </sc-for>
+
+          <sc-for list="{{labels}}" as="l" hint-placeholder-count="4">
+            <div class="{{l.cls}}" style="{{l.style}}">{{l.text}}</div>
+          </sc-for>
+        </div>
+
+        <div class="cap" style="margin-top:6px;line-height:1.6">点内圈节点＝换一条支线的邻居上外圈；点外圈节点＝弹它的回忆卡。</div>
+      </div>
+
+      <div class="rc" style="position:relative">
+        <span class="caretup" style="{{caretStyle}}"></span>
+        <div class="t"><span class="dot" style="{{f.dotStyle}}"></span><b>{{f.name}}</b></div>
+        <div class="row" style="gap:6px"><span class="cap">{{f.type}}</span><span class="cap">·</span><span class="cap">{{f.stateText}}</span><span style="flex:1"></span><span class="cap">{{f.nbLine}}</span></div>
+        <div class="s">{{f.sum}}</div>
+        <sc-if value="{{f.hasQuote}}" hint-placeholder-val="{{true}}"><div class="q">{{f.quote}}</div></sc-if>
+        <div class="rels">
+          <sc-for list="{{f.rels}}" as="r" hint-placeholder-count="4"><span class="{{r.cls}}">{{r.rel}} · {{r.name}}</span></sc-for>
+        </div>
+        <div class="acts">
+          <button class="btn pri" onClick="{{f.cite}}">引用进正文</button>
+          <button class="btn" onClick="{{f.open}}">打开页面</button>
+          <sc-if value="{{canDrill}}" hint-placeholder-val="{{true}}"><button class="btn" onClick="{{drill}}">以它为中心</button></sc-if>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script data-dc-script data-props='{"panelW":{"editor":"range","default":344,"min":300,"max":360,"step":4,"unit":"px","section":"布局"},"$preview":{"width":900,"height":880}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    // 假数据：一篇输出引用 4 个页面（两个概念 / 一个来源 / 一个问题）；
+    // 其中「流畅性错觉」有 6 个邻居，「《认知天性》·第二章」与它是冲突关系。
+    this.TC = { 概念:'#7E6FE3', 来源:'#6879A6', 问题:'#C88A0A', 实体:'#2E9E96', 输出:'#3457D5' };
+    this.G = {
+      root:      { t:'输出', n:'重读的错觉', s:'本篇 · 草稿 · 1,240 字',
+                   nb:[['fluency','引用'],['q1','引用'],['src1','引用'],['retrieval','引用']] },
+      fluency:   { t:'概念', n:'流畅性错觉',
+                   s:'「读起来越来越顺」被当成理解在加深的错觉。',
+                   q:'顺畅只说明这段文字对你变熟了，不说明结构被你拿住了。',
+                   nb:[['familiarity','依赖'],['metacog','父级'],['jol','相关'],['bjork','相关'],['src2','冲突'],['q2','相关']] },
+      retrieval: { t:'概念', n:'提取练习',
+                   s:'不看答案先想一遍，把记忆从「认得出」逼到「想得起」。',
+                   q:'取回本身就是一次编码，比再读一遍留下的痕迹深得多。',
+                   nb:[['recall','别名'],['testing','依赖'],['roediger','相关']] },
+      src1:      { t:'来源', n:'《刻意练习》·第五章 摘要',
+                   s:'用运动技能实验说明：重复暴露不等于能力提升。',
+                   q:'练了一万次而没有反馈的动作，只是把错误练得更熟。',
+                   nb:[['desirable','相关'],['ericsson','作者']] },
+      q1:        { t:'问题', n:'重读一本书能提升理解吗？',
+                   s:'目前最稳的一条结论：短期看会，长期看不会。',
+                   q:'隔一周再测，重读组和单读组的差距基本消失。',
+                   nb:[['fluency','依赖'],['retrieval','依赖'],['q3','相关'],['src2','冲突']] },
+      familiarity:{t:'概念', n:'熟悉度启发',
+                   s:'「眼熟」被大脑当成「我会了」的那条捷径。',
+                   q:'判断依据从内容本身滑到了加工的顺滑程度。',
+                   nb:[['metacog','父级'],['jol','相关']] },
+      metacog:   { t:'概念', n:'元认知偏差',
+                   s:'对自己掌握程度的判断系统性偏高，流畅性错觉是其中一种。',
+                   nb:[['jol','依赖'],['fluency','子级']] },
+      jol:       { t:'概念', n:'学习程度判断',
+                   s:'学完当场估计「我记住了多少」，估得普遍偏高。',
+                   nb:[['metacog','父级']] },
+      bjork:     { t:'实体', n:'Bjork',
+                   s:'提出「必要难度」，流畅性错觉出自同一组实验传统。',
+                   nb:[['desirable','提出'],['fluency','相关']] },
+      src2:      { t:'来源', n:'《认知天性》·第二章',
+                   s:'把读得顺归因于编码效率，与本篇结论正面相反。',
+                   q:'该书主张：流畅是提取通道畅通的信号，不该一概否定。',
+                   nb:[['fluency','冲突'],['retrieval','相关']] },
+      q2:        { t:'问题', n:'间隔重复真的更有效吗',
+                   s:'从同一批实验分叉出来的问题，还没写进任何输出。',
+                   nb:[['retrieval','依赖']] },
+      recall:    { t:'概念', n:'主动回忆',
+                   s:'「不看答案先想一遍」的通俗说法，落到操作层。',
+                   nb:[['retrieval','别名']] },
+      testing:   { t:'概念', n:'测验效应',
+                   s:'考一次比再读一次记得久，这个效应本身的名字。',
+                   nb:[['retrieval','依赖'],['roediger','相关']] },
+      roediger:  { t:'实体', n:'Roediger',
+                   s:'测验效应最主要的实验来源。',
+                   nb:[['testing','提出']] },
+      desirable: { t:'概念', n:'必要难度',
+                   s:'学习当下的适度困难，反而提升长期保持。',
+                   nb:[['bjork','提出']] },
+      ericsson:  { t:'实体', n:'Ericsson',
+                   s:'刻意练习这一概念的提出者。',
+                   nb:[['src1','作者']] },
+      q3:        { t:'问题', n:'学得慢是问题吗',
+                   s:'同一组实验推出来的另一个问题，还没写进任何输出。' }
+    };
+    this.CITED = ['fluency','q1','src1','retrieval'];
+    this.PARA = [['fluency'], ['q1','src1'], ['retrieval']];
+    this.state = { cursor: 1, follow: true, stack: ['root'], active: 'q1', sel: 'q1', ins: {}, toast: null, opened: null };
+  }
+  color(id) { return this.TC[this.G[id].t]; }
+  dotOf(id) { return 'background:' + this.color(id) + (this.G[id].t === '输出' ? ';border-radius:2px' : ''); }
+  isCited(id) { return this.CITED.indexOf(id) >= 0; }
+  follow() { return this.state.follow; }
+  cursorCites() { return this.follow() ? (this.PARA[this.state.cursor] || []) : []; }
+  onCursor(id) { return this.cursorCites().indexOf(id) >= 0; }
+  clip(name, max) { return name.length > max ? name.slice(0, max - 1) + '…' : name; }
+  stop(e) { if (e && e.stopPropagation) e.stopPropagation(); }
+  relsOf(id) {
+    var self = this;
+    return (this.G[id].nb || []).map(function (p) {
+      return { name: self.G[p[0]].n, rel: p[1], cls: p[1] === '冲突' ? 'rel cf' : 'rel' };
+    });
+  }
+  insert(id) {
+    var k = this.state.cursor, ins = Object.assign({}, this.state.ins), cur = ins[k] || [];
+    if (cur.some(function (x) { return x.id === id; })) {
+      this.setState({ toast: '这一段已经引用过「' + this.G[id].n + '」', opened: null });
+      return;
+    }
+    ins[k] = cur.concat([{ id: id }]);
+    this.setState({ ins: ins, toast: '已插入正文：[[' + this.G[id].n + ']]', opened: null });
+  }
+  openPage(id) { this.setState({ opened: this.G[id].n, toast: null }); }
+  insertedFor(k) {
+    var self = this;
+    return (this.state.ins[k] || []).map(function (x) {
+      return { name: self.G[x.id].n, dot: self.dotOf(x.id) };
+    });
+  }
+  paraStyle(k) { return this.state.cursor === k ? 'background:rgba(52,87,213,.045)' : 'background:transparent'; }
+  railStyle(k) { return this.state.cursor === k ? 'background:#3457D5' : 'background:transparent'; }
+  noteText() {
+    if (this.state.toast) return this.state.toast;
+    if (this.state.opened) return '已在右侧新开一栏：' + this.state.opened;
+    return '';
+  }
+  toggleFollow() { this.setState({ follow: !this.state.follow }); }
+  recall(id) {
+    var g = this.G[id], self = this;
+    return {
+      id: id, name: g.n, type: g.t, dotStyle: this.dotOf(id), sum: g.s,
+      quote: g.q || '', hasQuote: !!g.q, noQuote: !g.q,
+      rels: this.relsOf(id), nbCount: (g.nb || []).length,
+      stateText: this.isCited(id) ? '已引用' : '未引用 · 一跳外',
+      cite: function (e) { self.stop(e); self.insert(id); },
+      open: function (e) { self.stop(e); self.openPage(id); }
+    };
+  }
+
+  relClass(rel) { return rel === '冲突' ? 'rel cf' : 'rel'; }
+  edgeClass(rel) {
+    if (rel === '冲突') return 'ed cf';
+    if (rel === '相关' || rel === '别名') return 'ed dash';
+    return 'ed';
+  }
+  line(x1, y1, x2, y2, cls) { return { d: 'M' + x1 + ',' + y1 + ' L' + x2 + ',' + y2, cls: cls }; }
+  goPara(k) {
+    var next = { cursor: k, toast: null, opened: null };
+    if (this.follow()) {
+      var cites = this.PARA[k] || [];
+      if (cites.length) { next.active = cites[0]; next.sel = cites[0]; next.stack = ['root']; }
+    }
+    this.setState(next);
+  }
+
+  renderVals() {
+    var self = this, st = this.state;
+    var pw = this.props.panelW ?? 344;
+    var gw = pw - 32 - 24, gh = 330;
+    var cx = gw / 2, cy = 165, r1 = 76, r2 = 128;
+    var RAD = Math.PI / 180;
+
+    var centerId = st.stack[st.stack.length - 1];
+    var kids = (this.G[centerId].nb || []).slice(0, 6);
+    var edges = [], nodes = [], labels = [];
+
+    var activeIdx = -1;
+    kids.forEach(function (p, i) { if (p[0] === st.active) activeIdx = i; });
+
+    var clamp = function (v, lo, hi) { return Math.min(Math.max(v, lo), hi); };
+    var place = function (ang, r) {
+      return {
+        x: clamp(cx + r * Math.cos(ang * RAD), 13, gw - 13),
+        y: clamp(cy + r * Math.sin(ang * RAD), 13, gh - 13)
+      };
+    };
+    var hovPos = function (x) {
+      if (x < 108) return 'left:-6px';
+      if (x > gw - 108) return 'right:-6px';
+      return 'left:50%;transform:translateX(-50%)';
+    };
+    var mk = function (id, rel, pos, isRing1, cf) {
+      var g = self.G[id], r = self.recall(id);
+      var cited = self.isCited(id);
+      return {
+        cls: 'cn ' + (cited ? 'solid' : 'hollow') + (cf ? ' cfn' : '') +
+          (st.sel === id ? ' sel' : (self.onCursor(id) ? ' ringc' : '')),
+        style: 'left:' + (pos.x - 10) + 'px;top:' + (pos.y - 10) + 'px',
+        core: cited ? self.dotOf(id) + ';width:9px;height:9px'
+                    : 'background:transparent;border:1.5px solid ' + self.color(id) + ';width:9px;height:9px',
+        dot: self.dotOf(id), full: g.n, type: g.t, sum: g.s,
+        rel: rel, relCls: self.relClass(rel), nbLine: (g.nb || []).length + ' 个邻居',
+        hovPos: hovPos(pos.x),
+        cite: r.cite, open: r.open,
+        click: isRing1
+          ? function () { self.setState({ active: id, sel: id, toast: null, opened: null }); }
+          : function () { self.setState({ sel: id, toast: null, opened: null }); }
+      };
+    };
+
+    var selPos = { x: cx, y: cy };
+    kids.forEach(function (p, i) {
+      var ang = -90 + 180 / kids.length + 360 * i / kids.length;
+      var pos = place(ang, r1);
+      var on = i === activeIdx;
+      if (on) edges.push(self.line(cx, cy, pos.x, pos.y, 'ed halo'));
+      edges.push(self.line(cx, cy, pos.x, pos.y, self.edgeClass(p[1])));
+      nodes.push(mk(p[0], p[1], pos, true, p[1] === '冲突'));
+      if (st.sel === p[0]) selPos = pos;
+      var lp = place(ang, r1 + 21);
+      labels.push({
+        cls: st.sel === p[0] || self.onCursor(p[0]) ? 'clbl on' : 'clbl',
+        style: 'left:' + clamp(lp.x - 38, 0, gw - 76) + 'px;top:' + (lp.y - 6) + 'px;width:76px',
+        text: self.clip(self.G[p[0]].n, 6)
+      });
+
+      if (on) {
+        var nbs = self.G[p[0]].nb || [];
+        var span = nbs.length > 1 ? 80 : 0;
+        nbs.forEach(function (q, j) {
+          var a2 = ang - span / 2 + (nbs.length > 1 ? span * j / (nbs.length - 1) : 0);
+          var p2 = place(a2, r2);
+          if (st.sel === q[0]) edges.push(self.line(pos.x, pos.y, p2.x, p2.y, 'ed halo'));
+          edges.push(self.line(pos.x, pos.y, p2.x, p2.y, self.edgeClass(q[1])));
+          nodes.push(mk(q[0], q[1], p2, false, q[1] === '冲突'));
+          if (st.sel === q[0]) selPos = p2;
+        });
+      }
+    });
+
+    var crumbs = st.stack.map(function (id, i) {
+      return {
+        name: self.clip(self.G[id].n, 9), dot: self.dotOf(id), sep: i > 0,
+        cls: i === st.stack.length - 1 ? 'c on' : 'c',
+        click: function () { self.setState({ stack: st.stack.slice(0, i + 1), active: null, sel: id, toast: null, opened: null }); }
+      };
+    });
+
+    var f = this.recall(st.sel);
+    f.nbLine = f.nbCount + ' 个邻居';
+    var caretX = Math.min(Math.max(selPos.x + 12, 18), pw - 46);
+
+    return {
+      pnStyle: 'width:' + pw + 'px',
+      swCls: st.follow ? 'sw' : 'sw off',
+      toggle: function () { self.toggleFollow(); },
+      s0: this.paraStyle(0), s1: this.paraStyle(1), s2: this.paraStyle(2),
+      r0: this.railStyle(0), r1: this.railStyle(1), r2: this.railStyle(2),
+      c0: st.cursor === 0, c1: st.cursor === 1, c2: st.cursor === 2,
+      p0: function () { self.goPara(0); }, p1: function () { self.goPara(1); }, p2: function () { self.goPara(2); },
+      i0: this.insertedFor(0), i1: this.insertedFor(1), i2: this.insertedFor(2),
+      note: this.noteText(), hasNote: !!this.noteText(),
+      crumbs: crumbs,
+      gStyle: 'position:relative;width:' + gw + 'px;height:' + gh + 'px',
+      vb: '0 0 ' + gw + ' ' + gh,
+      svgStyle: 'position:absolute;inset:0;width:' + gw + 'px;height:' + gh + 'px',
+      edges: edges, nodes: nodes, labels: labels,
+      ctrCls: centerId === 'root' ? 'ctr' : 'ctr drill',
+      ctrStyle: 'left:' + (cx - 50) + 'px;top:' + (cy - 15) + 'px;width:100px;justify-content:center',
+      ctrDot: centerId === 'root' ? 'background:#fff' : this.dotOf(centerId),
+      ctrName: this.clip(this.G[centerId].n, 6),
+      f: f, caretStyle: 'left:' + caretX + 'px',
+      canDrill: st.sel !== centerId,
+      drill: function (e) {
+        self.stop(e);
+        self.setState({ stack: st.stack.concat([st.sel]), active: null, toast: null, opened: null });
+      }
+    };
+  }
+}
+</script>
+</body>
+</html>

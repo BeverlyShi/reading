@@ -24,6 +24,7 @@ import {
   type WikiNameIndex,
 } from '@/services/wiki/pageView';
 import { remarkWikiBlocks } from '@/services/wiki/remarkWikiBlocks';
+import { cn } from '@/lib/utils';
 import { BLOCK_CLASS, gridClass } from './wikiBlockStyles';
 import { WikiInlineImage } from './WikiInlineImage';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
@@ -69,6 +70,22 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage }: {
         components={{
           a: ({ href, children, ...rest }) => {
             const target = classifyHref(href, names, fromType);
+            // 出处角标：阅读态只画序号并能跳过去，浮层（预览、去掉出处）是编辑态的事
+            if (target.kind !== 'external' && target.blockId) {
+              const to = target.kind === 'page' ? target.rel : null;
+              return (
+                <sup
+                  title={to ?? '来源页面不存在'}
+                  onClick={to ? () => onOpenPage(to) : undefined}
+                  className={cn(
+                    'mx-px text-[10px] align-super',
+                    to ? 'text-primary cursor-pointer hover:underline' : 'text-muted-foreground/60',
+                  )}
+                >
+                  {children}
+                </sup>
+              );
+            }
             if (target.kind === 'page') {
               return (
                 <a

@@ -2,7 +2,8 @@
  * WikiReadingView — wiki 页面阅读态的版面（问题导向知识库 · 批 2b，审查态批 4b）
  *
  * 版面按页面类型分化：问题页左右两栏（正文 + 元信息），来源/概念/实体三类同样两栏（正文 + 关系图），
- * 索引之外的页（CLAUDE.md / 四目录外）退回纯正文。
+ * 索引之外的页（CLAUDE.md / 五目录外）退回纯正文；输出页不走这里（它有自己的编辑页）。
+ * 四类页面的页头元信息都带一行「被 N 篇输出引用」——写出去的东西要能反向找回来（见 OutputCitations）。
  * 四类页面一律先剥 frontmatter 再渲染——页头是给 agent 看的，不该出现在正文里。
  *
  * 参与审查的三类页（问题/概念/实体）多两件事：顶部一条 bar（从未审查 / 有未审查改动）与
@@ -34,12 +35,13 @@ import type { PageReview } from './usePageReview';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { EditorAvatars, editorsLabel } from './EditorAvatars';
+import { OutputCitations } from './OutputCitations';
 import { ReviewBody } from './ReviewBody';
 import { ReviewDirtyBar, ReviewNeverBar, ReviewStateLine } from './ReviewAnnotation';
 import { useBookTitles } from './useBookTitles';
 import { WikiMarkdown } from './WikiMarkdown';
 import { WikiPageShell } from './WikiPageShell';
-import { STATUS_DOT, TYPE_META } from './wikiVisuals';
+import { STATUS_DOT, TYPE_META, typeDotClass } from './wikiVisuals';
 
 export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, editor }: {
   rel: string;
@@ -177,6 +179,8 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
             <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
             <span className="text-[12px] text-muted-foreground">{page.status}</span>
           </div>
+          {/* 这一页被自己写的哪几篇文章用过：四类页面一视同仁，写出去的东西要能反向找回来 */}
+          <OutputCitations page={page} index={index} onOpenPage={onOpenPage} />
           {/* 审查三态行：审查行没读到之前不出那一行 */}
           {reviewLine}
           {editorsText && (
@@ -317,7 +321,7 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
   // 页头的标题上下两截：宽屏标题归栏头，只出这两截；窄屏中间夹一个完整 PageHeader
   const typeLine = (
     <div className="flex items-center gap-2 mb-2">
-      <span className={`w-1.5 h-1.5 rounded-full ${type.dot}`} />
+      <span className={typeDotClass(page.type)} />
       <span className="text-[12px] text-muted-foreground">{type.label}</span>
     </div>
   );
@@ -326,6 +330,8 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
       {page.type === 'source' && page.bookId && (
         <BookBacklink bookId={page.bookId} onOpenBook={onOpenBook} />
       )}
+      {/* 这一页被自己写的哪几篇文章用过：四类页面一视同仁，写出去的东西要能反向找回来 */}
+      <OutputCitations page={page} index={index} onOpenPage={onOpenPage} />
       {reviewLine && <div className="mt-2">{reviewLine}</div>}
     </>
   );

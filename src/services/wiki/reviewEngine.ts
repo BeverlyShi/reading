@@ -14,6 +14,7 @@
  */
 
 import type { WikiPageType } from './wikiIndex';
+import { stripBlockIdLine } from './blockIds';
 import {
   blockTextsEqual,
   insertBlock,
@@ -21,6 +22,7 @@ import {
   removeBlock,
   replaceBlock,
   splitBlocks,
+  type ReviewBlock,
   type ReviewBlockDoc,
 } from './reviewBlocks';
 import { diffBlocks, type ReviewChange } from './reviewDiff';
@@ -50,11 +52,41 @@ export function isReviewable(type: WikiPageType): boolean {
   return REVIEWABLE_PAGE_TYPES.includes(type);
 }
 
+// ── 比较口径 ──────────────────────────────────────────────────────────────
+
+/**
+ * 只用于比较的文本：剥掉顶层块行尾的块 id（` ^k3f9a2`），列表项里的原样留着（那是字面量）。
+ * 「复制带出处」会往源段落写块 id，那不是内容改动，不该把整页顶成有未审查改动——一 dirty
+ * 正文就退回只读，编辑器不在，下一次复制连块 id 都写不进去。
+ *
+ * 归一化只进判等，绝不进写回：块 id 是正文里出处角标的落点，从写回的文本里漏掉一个，
+ * 对应的角标就变成「来源已删除」。
+ */
+function compareText(text: string): string {
+  return text.split(/\r?\n/).map(stripBlockIdLine).join('\n');
+}
+
+/** 块序列的比较用副本；accept / revert 写回一律用原始块 */
+function compareBlocks(blocks: ReviewBlock[]): ReviewBlock[] {
+  return blocks.map(block => ({ ...block, text: compareText(block.text) }));
+}
+
+/** 按比较口径判等：块 id 的有无不算差别 */
+function blocksEqualIgnoringIds(a: ReviewBlock[], b: ReviewBlock[]): boolean {
+  return blockTextsEqual(compareBlocks(a), compareBlocks(b));
+}
+
+/** 按比较口径 diff。条目里的下标对得上原始块序列（归一化是逐块一对一的） */
+function diffDocs(snapDoc: ReviewBlockDoc, curDoc: ReviewBlockDoc): ReviewChange[] {
+  return diffBlocks(compareBlocks(snapDoc.blocks), compareBlocks(curDoc.blocks));
+}
+
 // ── 状态判定 ──────────────────────────────────────────────────────────────
 
 /**
  * 三态：没有快照 → never；快照与当前内容一致 → clean；否则 dirty。
- * 「一致」放宽到块级——只差空行数量这种纯空白改动不该让页面卡在 dirty 却一条都点不了。
+ * 「一致」放宽到块级——只差空行数量这种纯空白改动、或只多了个行尾块 id，都不该让页面卡在
+ * dirty 却一条都点不了。
  */
 export function pageReviewState(
   row: { reviewSnapshot: string | null } | null | undefined,
@@ -67,7 +99,7 @@ export function pageReviewState(
 }
 
 function diffContentChanges(snapshot: string, current: string): ReviewChange[] {
-  return diffBlocks(splitBlocks(snapshot).blocks, splitBlocks(current).blocks);
+  return diffDocs(splitBlocks(snapshot), splitBlocks(current));
 }
 
 /** 列出一页待审查的条目；从未审查的页面不出条目（走 markReviewed） */
@@ -85,9 +117,19 @@ export function listChanges(
 /**
  * 处理完这一条之后两边块序列就一样了 → 直接返回对方全文。
  * 块间空白（空行多少、文末换行）不参与 diff，只有整份取过来才能逐字节收敛。
+ *
+ * 判等口径由调用方给，两个方向不一样：保留是往当前内容收敛，当前内容的块 id 只多不少，
+ * 按 diff 的口径（忽略块 id）判就行；撤销是往快照收敛，快照可能还没记上新写的块 id，
+ * 只差块 id 时整份取过来等于把源页面的 ` ^id` 删了，所以必须逐字节严格判等。
+ * 两条路返回的都是未归一化的原文。
  */
-function settle(doc: ReviewBlockDoc, target: ReviewBlockDoc, targetText: string): string {
-  return blockTextsEqual(doc.blocks, target.blocks) ? targetText : joinBlocks(doc);
+function settle(
+  doc: ReviewBlockDoc,
+  target: ReviewBlockDoc,
+  targetText: string,
+  equal: (a: ReviewBlock[], b: ReviewBlock[]) => boolean,
+): string {
+  return equal(doc.blocks, target.blocks) ? targetText : joinBlocks(doc);
 }
 
 /**
@@ -97,7 +139,7 @@ function settle(doc: ReviewBlockDoc, target: ReviewBlockDoc, targetText: string)
 export function acceptChange(snapshot: string, current: string, changeId: string): string {
   const snapDoc = splitBlocks(snapshot);
   const curDoc = splitBlocks(current);
-  const change = diffBlocks(snapDoc.blocks, curDoc.blocks).find(c => c.id === changeId);
+  const change = diffDocs(snapDoc, curDoc).find(c => c.id === changeId);
   if (!change) return snapshot;
 
   let next: ReviewBlockDoc;
@@ -108,7 +150,7 @@ export function acceptChange(snapshot: string, current: string, changeId: string
   } else {
     next = removeBlock(snapDoc, change.snapshotIndex);
   }
-  return settle(next, curDoc, current);
+  return settle(next, curDoc, current, blocksEqualIgnoringIds);
 }
 
 /**
@@ -117,7 +159,7 @@ export function acceptChange(snapshot: string, current: string, changeId: string
 export function revertChange(current: string, snapshot: string, changeId: string): string {
   const snapDoc = splitBlocks(snapshot);
   const curDoc = splitBlocks(current);
-  const change = diffBlocks(snapDoc.blocks, curDoc.blocks).find(c => c.id === changeId);
+  const change = diffDocs(snapDoc, curDoc).find(c => c.id === changeId);
   if (!change) return current;
 
   let next: ReviewBlockDoc;
@@ -128,7 +170,7 @@ export function revertChange(current: string, snapshot: string, changeId: string
   } else {
     next = insertBlock(curDoc, change.anchorIndex, snapDoc.blocks[change.snapshotIndex]);
   }
-  return settle(next, snapDoc, snapshot);
+  return settle(next, snapDoc, snapshot, blockTextsEqual);
 }
 
 // ── 汇总（纯内存，不走 SQL 聚合） ────────────────────────────────────────

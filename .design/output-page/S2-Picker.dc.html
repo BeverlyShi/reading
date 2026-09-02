@@ -1,0 +1,132 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    *,*::before,*::after{box-sizing:border-box}
+    body{margin:0;background:#fff;color:#252525;font-size:13px;line-height:1.6;-webkit-font-smoothing:antialiased;
+      font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif}
+    a{color:#3457D5;text-decoration:none}
+    a:hover{color:#2743B5}
+    .mut{color:#8a8a8a}
+    .cap{font-size:11px;color:#8a8a8a}
+    .foot{font-size:12px;color:#8a8a8a}
+    /* wiki 类型点：四类页面圆点，输出页是方块 */
+    .dot{display:inline-block;width:6px;height:6px;border-radius:9999px;flex:none}
+    .dot.sq{border-radius:2px}
+    .dot.hollow{background:transparent!important;border:1.5px solid currentColor;width:7px;height:7px}
+    /* 正文里的 wiki 链接 */
+    .wl{color:#3457D5;border-bottom:1px solid rgba(52,87,213,.3);padding-bottom:1px;white-space:nowrap}
+    .wl>i{display:inline-block;width:5px;height:5px;border-radius:9999px;margin-right:3px;vertical-align:1px}
+    .wl.out>i{border-radius:2px}
+    /* 出处角标（脚注样式） */
+    .cite{display:inline-flex;align-items:center;gap:2px;margin-left:2px;padding:0 4px;border-radius:6px;
+      background:rgba(52,87,213,.1);color:#3457D5;font-size:10px;line-height:14px;font-variant-numeric:tabular-nums;
+      position:relative;top:-5px}
+    .cite>i{display:inline-block;width:4px;height:4px;border-radius:9999px}
+    /* 引用块：沿用 wiki excerpt 块的左竖线 + 衬线斜体，底部补一行出处 */
+    .quote{margin:14px 0;border-left:2px solid #e5e5e5;padding-left:14px}
+    .quote p{margin:0;font-family:"Songti SC",Georgia,"Times New Roman",serif;font-style:italic;color:rgba(37,37,37,.75)}
+    .qsrc{display:flex;align-items:center;gap:5px;margin-top:7px;font-size:11px;color:#8a8a8a}
+    .card{background:#fff;border:1px solid #e5e5e5;border-radius:14px}
+    .pop{background:#fff;border:1px solid #e5e5e5;border-radius:10px;box-shadow:0 10px 24px rgba(20,26,45,.12),0 2px 6px rgba(20,26,45,.06)}
+    .row{display:flex;align-items:center}
+    .lbl{position:absolute;left:0;top:-30px;font-size:11px;color:#8a8a8a;letter-spacing:.02em}
+    /* 画板标题条：场景编号 + 状态名 */
+    .ab{height:100%;padding:22px 24px;background:#f7f7f7}
+    .abt{display:flex;align-items:baseline;gap:8px;margin-bottom:16px}
+    .abt b{font-size:11px;font-weight:600;color:#3457D5;letter-spacing:.04em}
+    .abt span{font-size:11px;color:#8a8a8a}
+    .sub{font-size:11px;color:#8a8a8a;margin:0 0 8px}
+    .btn{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:8px;font-size:12px;border:1px solid #e5e5e5;background:#fff;color:#252525}
+    .btn.pri{background:rgba(52,87,213,.1);border-color:transparent;color:#3457D5}
+    /* 线索面板：面板骨架 + 关系图节点（实心=已引用 / 空心=一跳外未引用） */
+    .pn{width:400px;flex:none;border-left:1px solid #e5e5e5;padding:20px 16px;display:flex;flex-direction:column;gap:12px;background:#fff}
+    .pnh{display:flex;align-items:center;gap:8px}
+    .pnh>b{flex:1;font-size:13px;font-weight:600}
+    .gn{position:absolute;display:flex;align-items:center;gap:5px;height:26px;padding:0 9px;border-radius:8px;font-size:12px;white-space:nowrap;overflow:hidden}
+    .gn.solid{background:#EEF1FD;border:1px solid #3457D5;color:#252525;font-weight:500}
+    .gn.hollow{background:#fff;border:1px dashed #cdd5e6;color:#8a8a8a}
+    .gn.ring{box-shadow:0 0 0 3px rgba(52,87,213,.12);border-style:solid;border-color:#3457D5;color:#252525}
+    .rel{padding:0 6px;border-radius:9999px;background:#f7f7f7;color:#8a8a8a;font-size:10px;line-height:16px;flex:none}
+    .rel.cf{background:rgba(213,52,87,.1);color:#D53457}
+    .nb{padding:9px 10px;border:1px solid #e5e5e5;border-radius:10px;background:#fff;position:relative}
+    .legend{display:flex;align-items:center;gap:14px;margin-bottom:10px}
+    .legend span{font-size:10px;color:#8a8a8a}
+    .frame{height:100%;display:flex;flex-direction:column;background:#fff}
+    .frame>.hd{flex:none;padding:15px 20px 12px;background:#f7f7f7;border-bottom:1px solid #e5e5e5}
+    .frame>.hd .abt{margin:0}
+
+  .item{display:flex;align-items:center;gap:10px;padding:6px 12px;font-size:13px}
+  .item.on{background:#f7f7f7}
+  .item svg{width:16px;height:16px;flex:none;color:#8a8a8a}
+  .head{padding:6px 12px 2px;font-size:11px;color:#8a8a8a}
+  .inp{display:flex;align-items:center;gap:7px;height:30px;padding:0 9px;border-radius:8px;border:1px solid #e5e5e5;background:#f7f7f7;font-size:13px}
+  .pr{padding:8px 10px;border-radius:8px;border:1px solid transparent;font-size:12px;line-height:1.55;color:#8a8a8a}
+  .pr.on{background:#EEF1FD;border-color:#3457D5;color:#252525}
+  </style>
+</helmet>
+<div class="ab">
+  <div class="abt"><b>场景 2e</b><span>斜杠菜单里的次要入口 · 先选页面、再选段落</span></div>
+  <div style="display:flex;gap:28px;align-items:flex-start">
+
+    <div style="width:320px;flex:none">
+      <div class="sub">正文输入 / 唤起</div>
+      <div class="pop" style="padding:4px 0">
+        <div class="head">基础</div>
+        <div class="item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 3v10M9.5 3v10M3.5 8h6M12.4 6.6v6.4"/></svg><span style="flex:1">二级标题</span></div>
+        <div class="item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 4.5h7.5M6 8h7.5M6 11.5h7.5M2.8 4.5h.01M2.8 8h.01M2.8 11.5h.01"/></svg><span style="flex:1">无序列表</span></div>
+        <div class="item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.4 3.4v9.2M6.6 4.6h6.4M6.6 8h6.4M6.6 11.4h4"/></svg><span style="flex:1">摘录块</span></div>
+        <div class="head">引用</div>
+        <div class="item on">
+          <svg viewBox="0 0 16 16" fill="none" stroke="#3457D5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.6 4.4C3.9 5.2 2.8 6.8 2.8 8.6c0 1.3.9 2.2 2 2.2s2-.9 2-2-.8-2-1.8-2h-.5c.3-.8.9-1.5 1.8-1.9zM12 4.4c-1.7.8-2.8 2.4-2.8 4.2 0 1.3.9 2.2 2 2.2s2-.9 2-2-.8-2-1.8-2h-.5c.3-.8.9-1.5 1.8-1.9z"/></svg>
+          <span style="flex:1;min-width:0"><span style="display:block">引用段落</span><span class="cap">从别的页面挑一段，插入时自动带出处</span></span>
+        </div>
+        <div class="item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.6 9.4a2.6 2.6 0 0 0 3.9.3l2-2a2.6 2.6 0 0 0-3.7-3.7l-1.1 1.1M9.4 6.6a2.6 2.6 0 0 0-3.9-.3l-2 2a2.6 2.6 0 0 0 3.7 3.7l1.1-1.1"/></svg><span style="flex:1;min-width:0"><span style="display:block">链接页面</span><span class="cap">等同于输入 [[</span></span></div>
+      </div>
+      <div class="cap" style="margin-top:10px;line-height:1.55">主入口仍是「复制—粘贴」。斜杠菜单这一项是给「手上没有原文、想去翻」的情况兜底。</div>
+    </div>
+
+    <div style="width:520px;flex:none">
+      <div class="sub">步骤一 · 选页面</div>
+      <div class="pop" style="padding:12px 14px">
+        <div class="row" style="gap:8px;margin-bottom:10px"><span style="flex:1;font-size:13px;font-weight:600">引用段落</span>
+          <svg viewBox="0 0 16 16" fill="none" stroke="#8a8a8a" stroke-width="1.6" stroke-linecap="round" style="width:12px;height:12px"><path d="M4 4l8 8M12 4l-8 8"/></svg></div>
+        <div class="inp"><svg viewBox="0 0 16 16" fill="none" stroke="#8a8a8a" stroke-width="1.5" stroke-linecap="round" style="width:13px;height:13px"><circle cx="7.2" cy="7.2" r="4.2"/><path d="m10.4 10.4 3 3"/></svg><span>认知</span><span style="display:inline-block;width:1.5px;height:15px;background:#3457D5"></span></div>
+        <div style="margin-top:10px;display:flex;flex-direction:column;gap:2px">
+          <div class="item on" style="border-radius:8px"><span class="dot" style="background:#6879A6"></span><span style="flex:1;min-width:0">《认知天性》·第三章 摘要</span><span class="cap">来源 · 6 段</span></div>
+          <div class="item" style="border-radius:8px"><span class="dot" style="background:#6879A6"></span><span style="flex:1;min-width:0">《认知天性》·第一章 摘要</span><span class="cap">来源 · 4 段</span></div>
+          <div class="item" style="border-radius:8px"><span class="dot" style="background:#C88A0A"></span><span style="flex:1;min-width:0">重读一本书能提升理解吗？</span><span class="cap">问题 · 5 段</span></div>
+        </div>
+      </div>
+
+      <div class="sub" style="margin-top:16px">步骤二 · 选段落</div>
+      <div class="pop" style="padding:12px 14px">
+        <div class="row" style="gap:6px;margin-bottom:10px">
+          <svg viewBox="0 0 16 16" fill="none" stroke="#8a8a8a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="width:13px;height:13px"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>
+          <span class="dot" style="background:#6879A6"></span>
+          <span style="flex:1;font-size:13px;font-weight:600">《认知天性》·第三章 摘要</span>
+          <span class="cap">6 段</span>
+        </div>
+        <div class="inp"><svg viewBox="0 0 16 16" fill="none" stroke="#8a8a8a" stroke-width="1.5" stroke-linecap="round" style="width:13px;height:13px"><circle cx="7.2" cy="7.2" r="4.2"/><path d="m10.4 10.4 3 3"/></svg><span class="mut">在这一页里搜段落</span></div>
+        <div style="margin-top:10px;display:flex;flex-direction:column;gap:4px">
+          <div class="pr"><span class="cap">第 1 段　</span>反复阅读之所以流行，是因为它几乎不需要意志力，而效果的反馈又来得很快。</div>
+          <div class="pr on"><span class="cap" style="color:#3457D5">第 2 段　</span>学生普遍认为反复阅读是最有效的学习方法，而实验一再显示：在同样的时间里，把一半时间挪去做自测的那一组，一周后的保留率高出近一倍。</div>
+          <div class="pr"><span class="cap">第 3 段　</span>Roediger 把这种效应称为 testing effect，中文文献里多译作「测试效应」。</div>
+        </div>
+        <div style="margin-top:12px;padding-top:10px;border-top:1px solid #e5e5e5;display:flex;align-items:center;gap:10px">
+          <span class="btn pri">插入引用块</span>
+          <span class="cap">出处自动写好，无需再填</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+</body>
+</html>

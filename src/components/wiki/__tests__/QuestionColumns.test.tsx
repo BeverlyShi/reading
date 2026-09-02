@@ -16,6 +16,7 @@ function question(title: string, status: QuestionStatus, createdAt: string | nul
     mergedFrom: [],
     relations: emptyRelations(),
     bookId: null,
+    summary: '',
     outLinks: [],
     danglingLinks: [],
     linkNames: [],
