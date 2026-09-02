@@ -234,7 +234,8 @@ prompt 里那份展示书目：书目段只列眼前的几本，模型用 `find_
 
 **已删除**（2026-08-23，随老画布退役）：`read_outline` / `submit_canvas_change_plan` /
 `write_article` 三件，以及它们共用的 `policy.outlineAllowed` 门控与执行体 `agent/outlineTools.ts`。
-agent 现在**没有任何往画布写内容的能力**，待按写作卡片模型重做（见 canvas.md「待决项」）。
+agent 现在**没有任何往画布写内容的能力**；画布本身也已于 2026-08-30 整体退役
+（见 canvas.md 退役记录），「按写作卡片模型重做」不再成立。
 
 `read_evidence` **只在本轮真的压过东西之后**才由驱动器摆上来（`buildAgentTools(policy, {
 readEvidence: true })`）：一轮都没压就给它，只会诱导模型调一个没有任何回执可指的工具。
