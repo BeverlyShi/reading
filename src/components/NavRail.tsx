@@ -37,21 +37,24 @@ export function NavRail({ collapsed, onToggleCollapse, active, onSelect, onOpenS
           折叠态宽 80 也是为此——把红绿灯整个装进侧边栏，不压到右侧分割线 */}
       <div
         data-tauri-drag-region
-        className={cn('flex items-center gap-2 pt-8 pb-2 shrink-0', collapsed ? 'px-2 justify-center' : 'px-3')}
+        className={cn('flex items-center gap-2 pb-2 shrink-0', collapsed ? 'pt-9 px-2 justify-center' : 'pt-8 px-3')}
       >
         {!collapsed && <div className="flex-1 min-w-0 text-base font-semibold truncate">深度阅读器</div>}
         <Tooltip>
           <TooltipTrigger
             onClick={onToggleCollapse}
-            className="w-7 h-7 shrink-0 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+            className={cn(
+              'shrink-0 flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground transition-colors',
+              collapsed ? 'w-11 h-11 rounded-lg' : 'w-7 h-7 rounded-md',
+            )}
           >
-            {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+            {collapsed ? <PanelLeftOpen className="h-5 w-5" /> : <PanelLeftClose className="h-4 w-4" />}
           </TooltipTrigger>
           <TooltipContent side={collapsed ? 'right' : 'bottom'}>{collapsed ? '展开导航' : '收起导航'}</TooltipContent>
         </Tooltip>
       </div>
 
-      <nav className={cn('flex-1 min-h-0 flex flex-col gap-1 py-2', collapsed ? 'px-2 items-center' : 'px-2')}>
+      <nav className={cn('flex-1 min-h-0 flex flex-col py-2 px-2', collapsed ? 'gap-2 items-center' : 'gap-1')}>
         {TABS.map(tab => {
           const Icon = tab.icon;
           const on = active === tab.key;
@@ -63,9 +66,9 @@ export function NavRail({ collapsed, onToggleCollapse, active, onSelect, onOpenS
               <Tooltip key={tab.key}>
                 <TooltipTrigger
                   onClick={() => onSelect(tab.key)}
-                  className={cn('w-9 h-9 shrink-0 flex items-center justify-center rounded-lg transition-colors', tone)}
+                  className={cn('w-11 h-11 shrink-0 flex items-center justify-center rounded-lg transition-colors', tone)}
                 >
-                  <Icon className="h-4 w-4" />
+                  <Icon className="h-5 w-5" />
                 </TooltipTrigger>
                 <TooltipContent side="right">{tab.label}</TooltipContent>
               </Tooltip>
