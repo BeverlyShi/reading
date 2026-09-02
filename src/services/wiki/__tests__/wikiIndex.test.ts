@@ -32,11 +32,57 @@ describe('pageTypeOf', () => {
     expect(pageTypeOf('entities/d.md')).toBe('entity');
   });
 
+  it('输出目录是第五类页面，只认直接挂着的文件', () => {
+    expect(pageTypeOf('输出/一篇文章.md')).toBe('output');
+    expect(pageTypeOf('输出/子目录/y.md')).toBeNull();
+  });
+
   it('固定页与目录外的一切忽略（含残留 log.md）', () => {
     expect(pageTypeOf('log.md')).toBeNull();
     expect(pageTypeOf('CLAUDE.md')).toBeNull();
     expect(pageTypeOf('analyses/旧口径.md')).toBeNull();
     expect(pageTypeOf('questions/图.png')).toBeNull();
+  });
+});
+
+describe('buildWikiIndex · 输出页', () => {
+  it('输出文档进索引，归到 byType.output', async () => {
+    const index = await buildWikiIndex(memoryPorts({
+      'questions/问题A.md': page('status: 未解答'),
+      '输出/一篇文章.md': '# 随便写\n',
+      '输出/草稿/半成品.md': '# 不算\n',
+    }));
+    expect(index.byRel.get('输出/一篇文章.md')?.type).toBe('output');
+    expect(index.byType.output.map(p => p.title)).toEqual(['一篇文章']);
+    expect(index.byRel.has('输出/草稿/半成品.md')).toBe(false);
+  });
+
+  it('输出页正文的 [[链接]]：出链解析到目标，目标多一条入链', async () => {
+    const index = await buildWikiIndex(memoryPorts({
+      '输出/一篇文章.md': '正文引了 [[问题A]] 与 [[折现率]]。\n',
+      'questions/问题A.md': page('status: 未解答'),
+      'concepts/折现率.md': page(''),
+    }));
+    expect(index.byRel.get('输出/一篇文章.md')!.outLinks)
+      .toEqual(['questions/问题A.md', 'concepts/折现率.md']);
+    expect(index.backlinks.get('concepts/折现率.md')).toEqual(['输出/一篇文章.md']);
+  });
+
+  it('wiki 页链到输出页同样解析得到', async () => {
+    const index = await buildWikiIndex(memoryPorts({
+      'questions/问题A.md': page('status: 未解答', '写在 [[一篇文章]] 里了'),
+      '输出/一篇文章.md': '正文\n',
+    }));
+    expect(index.byRel.get('questions/问题A.md')!.outLinks).toEqual(['输出/一篇文章.md']);
+  });
+
+  it('与骨架页重名时输出排最后：别的页链过去落在问题页', async () => {
+    const index = await buildWikiIndex(memoryPorts({
+      'questions/同名.md': page('status: 未解答'),
+      '输出/同名.md': '正文\n',
+      'concepts/引用者.md': page('', '见 [[同名]]'),
+    }));
+    expect(index.byRel.get('concepts/引用者.md')!.outLinks).toEqual(['questions/同名.md']);
   });
 });
 

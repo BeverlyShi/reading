@@ -8,6 +8,9 @@
  * 两态里局部关系图都钉在最右同一个位置——点节点那一刻，鼠标底下的东西不能搬家。
  *
  * 窄屏（<1024px）不启用多栏：退回今天的上下堆叠版面，节点点击照旧整页跳转。
+ *
+ * 输出页也走这只外壳（页头 meta / header 都给 null——标题与保存状态在它自己的顶栏里），
+ * 正文位置换成输出编辑器，多栏并置与右侧关系图因此与 wiki 页一模一样。
  */
 
 import { type ReactNode } from 'react';
@@ -20,7 +23,7 @@ import { PeekColumn } from './PeekColumn';
 import { PeekContext } from './peekContext';
 import { RelationGraph } from './RelationGraph';
 import { COL_W, GAP, usePeekColumns } from './usePeekColumns';
-import { TYPE_META } from './wikiVisuals';
+import { typeDotClass } from './wikiVisuals';
 
 export function WikiPageShell({ page, title, meta, header, body, aside, index, names, onOpenPage, onOpenBook }: {
   page: WikiPage;
@@ -54,7 +57,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, index, n
       <div className="h-full overflow-y-auto px-6 py-5">
         <div className="max-w-[1180px] mx-auto">
           {header}
-          <div className="mt-5 flex flex-col lg:flex-row gap-8">
+          <div className={cn('flex flex-col lg:flex-row gap-8', header && 'mt-5')}>
             <div className="flex-1 min-w-0">{body(onOpenPage)}</div>
             <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
               <RelationGraph page={page} index={index} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
@@ -90,14 +93,17 @@ export function WikiPageShell({ page, title, meta, header, body, aside, index, n
               <ColumnFrame
                 bare={!multi}
                 width={COL_W}
-                dot={TYPE_META[page.type].dot}
+                dot={typeDotClass(page.type)}
                 title={title}
                 titleHint={page.rel}
                 bodyClassName={multi ? 'px-6 pt-4 pb-6' : 'px-6 py-5'}
                 actions={<span className="shrink-0 text-[11px] text-muted-foreground">可编辑</span>}
               >
+                {/* 页头整块可以不要（输出页的标题与状态在它自己的顶栏里）：那就连留白一起省掉 */}
                 {multi ? meta : header}
-                <div className={cn('mt-5', !multi && 'max-w-[720px]')}>{body(peek.openPeek)}</div>
+                <div className={cn(!multi && 'max-w-[720px]', (multi ? meta : header) && 'mt-5')}>
+                  {body(peek.openPeek)}
+                </div>
               </ColumnFrame>
               {peek.open.map(rel => (
                 <PeekColumn

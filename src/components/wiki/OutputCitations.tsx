@@ -1,0 +1,50 @@
+/**
+ * OutputCitations — 概念/实体页页头的「被 N 篇输出引用」（输出接入 wiki · 批 3）
+ *
+ * 这一页被自己写的哪几篇文章用过：入链里筛出输出页就是答案，零新增存储。
+ * 视觉上只是一行元信息（不是警示条）——默认报数，点开才列篇名，引用多的时候不该顶掉正文。
+ * 一篇都没有就整块不出：没写过输出的库不该多出一行永远是 0 的字。
+ */
+
+import { useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
+
+export function OutputCitations({ page, index, onOpenPage }: {
+  page: WikiPage;
+  index: WikiIndex;
+  onOpenPage: (rel: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const outputs = (index.backlinks.get(page.rel) ?? [])
+    .map(rel => index.byRel.get(rel))
+    .filter((p): p is WikiPage => p?.type === 'output');
+
+  if (outputs.length === 0) return null;
+
+  return (
+    <div className="mt-1">
+      <button
+        onClick={() => setOpen(v => !v)}
+        className="flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground transition-colors"
+      >
+        <span>被 {outputs.length} 篇输出引用</span>
+        {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+      </button>
+      {open && (
+        <div className="mt-1 flex flex-col items-start gap-1">
+          {outputs.map(p => (
+            <button
+              key={p.rel}
+              onClick={() => onOpenPage(p.rel)}
+              title={p.rel}
+              className="max-w-full truncate text-[12px] text-primary hover:underline"
+            >
+              {p.title}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

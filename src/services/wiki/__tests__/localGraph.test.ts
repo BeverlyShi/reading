@@ -171,3 +171,23 @@ describe('buildLocalGraph · 截断与空图', () => {
     expect(buildLocalGraph(index, 'CLAUDE.md').outgoing).toEqual([]);
   });
 });
+
+describe('buildLocalGraph · 输出页', () => {
+  const FILES = {
+    'concepts/折现率.md': page(''),
+    '输出/一篇文章.md': '正文引了 [[折现率]]。\n',
+  };
+
+  it('被输出引用的概念页：入链侧出现那篇输出，kind 是正文链接', async () => {
+    const index = await build(FILES);
+    const graph = buildLocalGraph(index, 'concepts/折现率.md');
+    expect(titles(graph.incoming)).toEqual(['一篇文章']);
+    expect(kindOf(graph.incoming, '一篇文章')).toBe('link');
+  });
+
+  it('以输出页为中心：正文链到的页面全在出链侧', async () => {
+    const index = await build(FILES);
+    const graph = buildLocalGraph(index, '输出/一篇文章.md');
+    expect(titles(graph.outgoing)).toEqual(['折现率']);
+  });
+});

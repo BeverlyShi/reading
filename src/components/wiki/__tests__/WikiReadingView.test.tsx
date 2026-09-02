@@ -364,6 +364,42 @@ describe('WikiReadingView', () => {
     });
   });
 
+  describe('被输出引用', () => {
+    /** 概念页被 N 篇输出正文链到：索引现建一份，别的用例不受影响 */
+    const withOutputs = async (count: number) => {
+      const files: Record<string, string> = { ...FILES };
+      for (let i = 1; i <= count; i++) {
+        files[`输出/文章${i}.md`] = `正文引了 [[折现率]]。\n`;
+      }
+      state.index = await buildWikiIndex(memoryPorts(files));
+    };
+
+    it('概念页页头报数，展开能看到篇名并跳过去', async () => {
+      await withOutputs(2);
+      const rel = 'concepts/折现率.md';
+      const onOpenPage = vi.fn();
+      render(<Harness rel={rel} content={FILES[rel]} onOpenPage={onOpenPage} />);
+      fireEvent.click(screen.getByText('被 2 篇输出引用'));
+      fireEvent.click(screen.getByTitle('输出/文章1.md'));
+      expect(onOpenPage).toHaveBeenCalledWith('输出/文章1.md');
+    });
+
+    it('没有输出引用的概念页：整行不出', () => {
+      open('concepts/折现率.md');
+      expect(screen.queryByText(/篇输出引用/)).toBeNull();
+    });
+
+    it('来源页不出这一行（它看的是背后的原文）', async () => {
+      state.index = await buildWikiIndex(memoryPorts({
+        ...FILES,
+        '输出/文章1.md': '正文引了 [[某本书]]。\n',
+      }));
+      const rel = 'sources/某本书.md';
+      render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+      expect(screen.queryByText(/篇输出引用/)).toBeNull();
+    });
+  });
+
   it('索引之外的页（CLAUDE.md）退回纯正文', () => {
     state.index = emptyWikiIndex();
     const onOpenPage = vi.fn();

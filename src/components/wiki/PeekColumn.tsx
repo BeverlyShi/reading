@@ -19,7 +19,7 @@ import { ReviewDirtyBar } from './ReviewAnnotation';
 import { SAVE_LABEL, useWikiDocument } from './useWikiDocument';
 import { WikiEditor } from './WikiEditor';
 import { COL_W } from './usePeekColumns';
-import { TYPE_META } from './wikiVisuals';
+import { TYPE_META, typeDotClass } from './wikiVisuals';
 
 export function PeekColumn({ rel, page, names, pinned, onClose, onTogglePin, onOpenPage, onOpenPeek }: {
   rel: string;
@@ -49,7 +49,7 @@ export function PeekColumn({ rel, page, names, pinned, onClose, onTogglePin, onO
     <ColumnFrame
       width={COL_W}
       dataPeek={rel}
-      dot={type?.dot}
+      dot={page ? typeDotClass(page.type) : undefined}
       title={page?.title ?? rel}
       titleHint={rel}
       accent={pinned}
@@ -109,6 +109,8 @@ export function PeekColumn({ rel, page, names, pinned, onClose, onTogglePin, onO
                       fromType={page.type}
                       onOpenPage={onOpenPeek}
                       onSuggestingChange={doc.setSuggesting}
+                      // 输出页的 `/` 菜单多一项「标题 1」：它的一级标题归正文，不像 wiki 页归页头
+                      kind={page.type === 'output' ? 'output' : 'wiki'}
                     />
                   ) : undefined}
                   names={names}

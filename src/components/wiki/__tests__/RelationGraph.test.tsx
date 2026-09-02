@@ -236,6 +236,35 @@ describe('RelationGraph', () => {
     expect(screen.queryByText(/以「中心问题」为中心的一跳邻域/)).toBeNull();
   });
 
+  describe('输出页', () => {
+    const OUTPUT_FILES = { ...FILES, '输出/一篇文章.md': '正文引了 [[概念A]] 与 [[中心问题]]。\n' };
+
+    it('输出节点是方角，连它的边走主色虚线', async () => {
+      const { container } = await renderGraph(OUTPUT_FILES, 'concepts/概念A.md');
+      const node = shell('一篇文章').querySelector('button')!;
+      expect(node.className).toContain('rounded-[4px]');
+      // 两个邻居里只有输出那条边换线型，另一条（中心问题）仍是正文链接的灰线
+      const edges = [...container.querySelectorAll('[data-testid="relation-graph-edges"] path')] as SVGPathElement[];
+      const primary = edges.filter(e => e.style.stroke === 'var(--primary)');
+      expect(primary).toHaveLength(1);
+      expect(primary[0].style.strokeDasharray).toBe('2 3');
+    });
+
+    it('问题页的素材视图里出得来', async () => {
+      await renderGraph(OUTPUT_FILES);
+      expect(screen.queryByText('一篇文章')).toBeNull();
+      fireEvent.click(screen.getByText('素材'));
+      expect(screen.getByText('一篇文章')).toBeTruthy();
+    });
+
+    it('图例多一条「被输出引用」', async () => {
+      await renderGraph(OUTPUT_FILES);
+      fireEvent.click(screen.getByLabelText('放大关系图'));
+      expect(screen.getByText('被输出引用')).toBeTruthy();
+      expect(screen.getByText('输出')).toBeTruthy();
+    });
+  });
+
   it('放大版点原文 chip：开书并关闭浮层', async () => {
     const { onOpenBook, onOpenPage } = await renderGraph();
     fireEvent.click(screen.getByText('素材'));

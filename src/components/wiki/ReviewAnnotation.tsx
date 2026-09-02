@@ -15,7 +15,7 @@ import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import type { ReviewChange, ReviewChangeKind } from '@/services/wiki/reviewDiff';
 import type { PageReviewState } from '@/services/wiki/reviewEngine';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
-import { REVIEW_DOT, REVIEW_LABEL, TYPE_META } from './wikiVisuals';
+import { REVIEW_DOT, REVIEW_LABEL, typeDotClass } from './wikiVisuals';
 
 /** 三种条目的左边框色：改写暖金 / 新增绿 / 删除红 */
 const KIND_META: Record<ReviewChangeKind, { label: string; border: string }> = {
@@ -186,7 +186,7 @@ export function ReviewBanner({ pages, onOpenPage }: {
               title={p.rel}
               className="flex items-center gap-2 text-[12px] text-primary hover:underline"
             >
-              <span className={`w-1.5 h-1.5 rounded-full ${TYPE_META[p.type].dot}`} />
+              <span className={typeDotClass(p.type)} />
               {p.title}
             </button>
           ))}

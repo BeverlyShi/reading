@@ -1,30 +1,38 @@
 /**
  * wikiIndex — 全库内存索引（问题导向知识库 · 批 2a）
  *
- * 把 wiki 根四个目录（questions / sources / concepts / entities）下的 .md 全读一遍，
+ * 把 wiki 根五个目录（questions / sources / concepts / entities / 输出）下的 .md 全读一遍，
  * 解析页头与正文链接，算出「每页是什么 + 链到谁 + 被谁链」。零新增存储，纯内存。
  *
  * 贵的只有扫盘：装配（重名裁决、出入链、警告）几百页也就毫秒级。所以拆成两段——
  * 全量重建读全库后装配，编辑保存只重读那一页、其余页复用上一轮的解析产物再装配一次。
  * 装配段共用，两条路径算出的索引一模一样，不会各自漂。
  *
- * 页面类型由目录决定；`CLAUDE.md` 与四目录之外的一切（含旧口径遗留的
- * `analyses/`）一律忽略，不报错。IO 走注入的 ports，测试直接喂内存数据（参照
- * packages/core 的 retrieval ports 风格）。
+ * 页面类型由目录决定；`CLAUDE.md` 与五目录之外的一切（含旧口径遗留的
+ * `analyses/`）一律忽略，不报错。输出文档（`输出/`）是第五类页面：一样能被 `[[ ]]` 链接、
+ * 一样进关系图，只是不走审查，重名裁决也排在四类骨架页之后。IO 走注入的 ports，
+ * 测试直接喂内存数据（参照 packages/core 的 retrieval ports 风格）。
  */
 
 import { parsePage, type QuestionStatus, type WikiRelations } from './frontmatter';
 import { extractLinks, normalizeLinkTarget } from './links';
 import { listTree, readFile, type WikiEntry } from './wikiService';
 
-export type WikiPageType = 'question' | 'source' | 'concept' | 'entity';
+export type WikiPageType = 'question' | 'source' | 'concept' | 'entity' | 'output';
 
-/** 目录 → 页面类型；数组顺序同时是跨目录重名时的裁决顺序 */
+/** 输出文档所在目录（相对 wiki 根）；常量落在这儿，outputService 从这里取，免得两边互相 import */
+export const OUTPUT_DIR = '输出';
+
+/**
+ * 目录 → 页面类型；数组顺序同时是跨目录重名时的裁决顺序。
+ * 输出排最后：输出文档与骨架页同名时，链接指向骨架页那一边。
+ */
 const DIR_TYPES: Array<[string, WikiPageType]> = [
   ['questions', 'question'],
   ['sources', 'source'],
   ['concepts', 'concept'],
   ['entities', 'entity'],
+  [OUTPUT_DIR, 'output'],
 ];
 
 /** 重名裁决用的类型优先级——建索引与视图层解析链接共用同一份顺序 */
@@ -74,7 +82,7 @@ export interface WikiIndexPorts {
 export function emptyWikiIndex(): WikiIndex {
   return {
     byRel: new Map(),
-    byType: { question: [], source: [], concept: [], entity: [] },
+    byType: { question: [], source: [], concept: [], entity: [], output: [] },
     backlinks: new Map(),
     bookIdToSource: new Map(),
     warnings: [],
@@ -90,12 +98,17 @@ export function createWikiIndexPorts(root: string): WikiIndexPorts {
   };
 }
 
-/** 四目录之内的 .md 才进索引；固定页与目录外的一切忽略 */
+/**
+ * 五目录之内的 .md 才进索引；固定页与目录外的一切忽略。
+ * 骨架四目录连子目录一起认，`输出/` 只认直接挂着的文件（与 isOutputRel 同一口径）。
+ */
 export function pageTypeOf(rel: string): WikiPageType | null {
   if (!rel.toLowerCase().endsWith('.md')) return null;
-  const name = rel.split('/').pop() ?? '';
+  const segs = rel.split('/');
+  const name = segs[segs.length - 1];
   if (IGNORED_NAMES.includes(name)) return null;
-  const dir = rel.split('/')[0];
+  const dir = segs[0];
+  if (dir === OUTPUT_DIR) return segs.length === 2 ? 'output' : null;
   return DIR_TYPES.find(([d]) => d === dir)?.[1] ?? null;
 }
 
@@ -185,7 +198,7 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
     list.sort((a, b) => a.title.localeCompare(b.title, 'zh'));
   }
 
-  // 第二遍：名字 → rel。同目录优先，其次按 questions→sources→concepts→entities 取第一个。
+  // 第二遍：名字 → rel。同目录优先，其次按 questions→sources→concepts→entities→输出 取第一个。
   const byName = new Map<string, WikiPage[]>();
   for (const page of index.byRel.values()) {
     const bucket = byName.get(page.title);

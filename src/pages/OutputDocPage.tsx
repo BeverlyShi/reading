@@ -1,22 +1,30 @@
 /**
- * OutputDocPage — 一篇输出文档的编辑页（输出 tab · 批 1）
+ * OutputDocPage — 一篇输出文档的编辑页（输出 tab · 批 1，接多栏与关系图批 3）
  *
  * 版面照 WikiPage：顶栏返回 + 标题 + 保存状态，正文是常驻编辑器，没有编辑/保存按钮。
  * 区别有两处：正文是整份文件（没有 wiki 页头那套约束，自由创作），标题就是文件名，
  * 在顶栏直接改（回车/失焦提交，重名冲突就还原并提示）。
+ *
+ * 顶栏之下整块交给 WikiPageShell：输出文档也是索引里的一页（第五类），正文里的 `[[链接]]`
+ * 宽屏开预览栏并列、右侧常驻这一篇的局部关系图，与 wiki 页同一套多栏行为。
+ * 刚新建的文档索引里还没有（全量重建有延迟），那一刻退回单栏编辑器，同时排一次单页增量，
+ * 索引补上就自然切进外壳——不伪造页面对象。
  *
  * 保存复用 useWikiAutoSave：输出文档也在 wiki 根里，落盘与 git 提交本来就该走同一条路
  * （停笔 800ms 落盘、再静置 6s 提交）。改名前先 flush——欠着的落盘要落在旧文件上，
  * 否则改完名它会把旧文件重新写出来。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { toast } from 'sonner';
 import { useWikiStore } from '@/stores/wikiStore';
 import { outputTitle, readOutputDoc, renameOutputDoc, validateOutputTitle } from '@/services/output/outputService';
 import { OutputEditor } from '@/components/output/OutputEditor';
 import { useWikiAutoSave, type WikiSaveState } from '@/components/wiki/useWikiAutoSave';
+import { WikiPageShell } from '@/components/wiki/WikiPageShell';
+import { buildNameIndex } from '@/services/wiki/pageView';
+import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { cn } from '@/lib/utils';
 
 /** 顶栏那行状态：只报，不请用户动手 */
@@ -27,15 +35,22 @@ const SAVE_LABEL: Record<WikiSaveState, string> = {
   error: '保存失败',
 };
 
-export function OutputDocPage({ rel, onBack, onRenamed }: {
+export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook }: {
   rel: string;
   onBack: () => void;
   /** 改名换了文件路径：外壳要把当前这一屏的 rel 换掉 */
   onRenamed: (nextRel: string) => void;
+  /** 正文/关系图里点到别的页面：整页跳过去（宽屏的预览栏由 WikiPageShell 自己接） */
+  onOpenPage: (rel: string) => void;
+  /** 关系图里来源节点下的原文 chip：开整屏阅读页 */
+  onOpenBook: (bookId: string) => void;
 }) {
   const root = useWikiStore(s => s.root);
   const setDirty = useWikiStore(s => s.setDirty);
   const refreshTree = useWikiStore(s => s.refreshTree);
+  const { index, refreshSoon, updatePageSoon } = useWikiIndex();
+  const names = useMemo(() => buildNameIndex(index), [index]);
+  const page = index.byRel.get(rel);
 
   /** 磁盘上已知的那一版 */
   const [content, setContent] = useState('');
@@ -58,8 +73,17 @@ export function OutputDocPage({ rel, onBack, onRenamed }: {
     enabled: !loading && !error,
     // 补全菜单开着时先别落盘：半截的 `[[` 没必要进 git（内容仍记着，flush 不会丢）
     paused: suggesting,
-    onSaved: useCallback((text: string) => setContent(text), []),
+    onSaved: useCallback((text: string) => {
+      setContent(text);
+      // 正文里新写的 `[[链接]]` 得让全库索引看见，关系图才跟得上（与 useWikiDocument 同一做法）
+      updatePageSoon(rel);
+    }, [updatePageSoon, rel]),
   });
+
+  // 刚新建的文档还不在索引里：排一次单页增量，索引补上就切进多栏外壳
+  useEffect(() => {
+    if (!page) updatePageSoon(rel);
+  }, [page, rel, updatePageSoon]);
 
   // 只有真的存失败了才算「有未保存的修改」——那时才该拦导航（与 WikiPage 同一口径）
   useEffect(() => {
@@ -105,6 +129,8 @@ export function OutputDocPage({ rel, onBack, onRenamed }: {
       await flush();
       const nextRel = await renameOutputDoc(root, rel, next);
       await refreshTree();
+      // 换了文件路径 = 索引里那一页的结构性变化，只有全量认得
+      refreshSoon();
       onRenamed(nextRel);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '改名失败，可能已有同名文档');
@@ -112,7 +138,7 @@ export function OutputDocPage({ rel, onBack, onRenamed }: {
     } finally {
       setRenaming(false);
     }
-  }, [title, rel, root, flush, refreshTree, onRenamed]);
+  }, [title, rel, root, flush, refreshTree, refreshSoon, onRenamed]);
 
   const titleInput = useRef<HTMLInputElement>(null);
 
@@ -159,14 +185,41 @@ export function OutputDocPage({ rel, onBack, onRenamed }: {
           <div className="h-full flex items-center justify-center text-sm text-muted-foreground">读取中…</div>
         ) : error ? (
           <div className="h-full flex items-center justify-center text-sm text-muted-foreground">{error}</div>
-        ) : (
-          <OutputEditor
-            key={`${rel}:${editorKey}`}
-            markdown={content}
-            onChange={setDraft}
-            rel={rel}
-            onSuggestingChange={setSuggesting}
+        ) : page ? (
+          // 标题与保存状态都在上面那条顶栏里，外壳的页头整块不要（meta / header 都给 null）
+          <WikiPageShell
+            page={page}
+            title={outputTitle(rel)}
+            meta={null}
+            header={null}
+            index={index}
+            names={names}
+            onOpenPage={onOpenPage}
+            onOpenBook={onOpenBook}
+            body={openLink => (
+              <OutputEditor
+                key={`${rel}:${editorKey}`}
+                markdown={content}
+                onChange={setDraft}
+                rel={rel}
+                onOpenPage={openLink}
+                onSuggestingChange={setSuggesting}
+              />
+            )}
           />
+        ) : (
+          <div className="h-full overflow-y-auto px-6 py-5">
+            <div className="max-w-[720px]">
+              <OutputEditor
+                key={`${rel}:${editorKey}`}
+                markdown={content}
+                onChange={setDraft}
+                rel={rel}
+                onOpenPage={onOpenPage}
+                onSuggestingChange={setSuggesting}
+              />
+            </div>
+          </div>
         )}
       </div>
     </div>

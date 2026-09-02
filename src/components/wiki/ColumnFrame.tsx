@@ -17,7 +17,7 @@ export function ColumnFrame({ width, bare, dot, title, titleHint, actions, accen
   width: number;
   /** 单页模式：去掉卡片外壳与栏头，宽度改为撑满 */
   bare?: boolean;
-  /** 类型色点的背景类（TYPE_META[..].dot）；不给就不出点 */
+  /** 类型色点的完整类名（typeDotClass）；不给就不出点 */
   dot?: string;
   title: string;
   /** 标题的 title 属性，一般给 rel 路径 */
@@ -48,7 +48,7 @@ export function ColumnFrame({ width, bare, dot, title, titleHint, actions, accen
     >
       {!bare && (
         <div className="h-[38px] shrink-0 flex items-center gap-2 px-3 border-b border-border">
-          {dot && <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', dot)} />}
+          {dot && <span className={dot} />}
           <span className="flex-1 min-w-0 truncate text-[13px] font-semibold" title={titleHint}>
             {title}
           </span>

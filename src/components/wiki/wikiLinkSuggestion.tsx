@@ -12,7 +12,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Extension } from '@tiptap/react';
 import Suggestion, { type SuggestionProps } from '@tiptap/suggestion';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
-import { TYPE_META } from './wikiVisuals';
+import { TYPE_META, typeDotClass } from './wikiVisuals';
 
 /** 最多列几条：再多就该去搜索页找了，补全不是浏览器 */
 const MAX_ITEMS = 8;
@@ -61,7 +61,7 @@ function SuggestionList({ items, active, onPick }: {
             i === active ? 'bg-muted text-foreground' : 'text-foreground/80 hover:bg-muted/60'
           }`}
         >
-          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${TYPE_META[page.type].dot}`} />
+          <span className={typeDotClass(page.type)} />
           <span className="min-w-0 flex-1 truncate">{page.title}</span>
           <span className="shrink-0 text-[11px] text-muted-foreground">{TYPE_META[page.type].label}</span>
         </button>

@@ -3,8 +3,8 @@
  *
  * 与 wiki 正文共用同一套编辑器（WikiEditor）和同一条 markdown 往返（markdownRoundtrip）：
  * 磁盘上仍是一份 markdown，认不出的语法原样待着，存回去一个字节不差。
- * `[[链接]]` 的补全在这里同样可用（候选来自 wiki 索引），但点击暂不跳转——输出 tab 还没有
- * 打开 wiki 页面的去处，等后续批次接上导航。
+ * `[[链接]]` 的补全与点击跳转都与 wiki 页一致（候选来自 wiki 索引）：输出文档本身也是索引里的
+ * 一页（type 为 output），链得出去也被链回来。
  * `/` 块菜单也是共用的（见 slashMenu），只有「标题 1」是输出文档独有的一项——wiki 页面的
  * 一级标题由页头的页面名承担。
  *
@@ -16,16 +16,15 @@ import { buildNameIndex } from '@/services/wiki/pageView';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { WikiEditor } from '@/components/wiki/WikiEditor';
 
-/** 输出 tab 里的 `[[链接]]` 还没有跳转去处，先接一个空实现 */
-const noop = () => {};
-
-export function OutputEditor({ markdown, onChange, rel, onSuggestingChange }: {
+export function OutputEditor({ markdown, onChange, rel, onOpenPage, onSuggestingChange }: {
   /** 挂载时的初始正文（markdown）；之后的变化由外层换 key 重建来接 */
   markdown: string;
   /** 每次改动后的整份 markdown */
   onChange: (markdown: string) => void;
   /** 当前文档路径：喂给 NodeView 按文档目录解析图片的相对路径 */
   rel: string;
+  /** 点正文里的 `[[链接]]`：宽屏开预览栏，窄屏整页跳转（由外壳决定给哪个） */
+  onOpenPage: (rel: string) => void;
   /** `[[` 补全菜单开/关：外层据此暂缓自动保存 */
   onSuggestingChange?: (active: boolean) => void;
 }) {
@@ -39,7 +38,8 @@ export function OutputEditor({ markdown, onChange, rel, onSuggestingChange }: {
       onChange={onChange}
       names={names}
       rel={rel}
-      onOpenPage={noop}
+      fromType="output"
+      onOpenPage={onOpenPage}
       onSuggestingChange={onSuggestingChange}
       kind="output"
     />
