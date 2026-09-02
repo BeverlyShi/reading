@@ -1,16 +1,24 @@
 import { describe, it, expect } from 'vitest';
 import {
-  buildClueGraph,
+  buildStarGraph,
   citedRels,
-  CLUE_PER_NODE,
-  focusList,
+  clipTitle,
   neighborsOf,
-  NODE_H,
-  PAD,
-  ROW,
-  type ClueGraph,
+  parseCitedBlocks,
+  recallData,
+  CLUE_PER_NODE,
+  EDGE_PAD,
+  RING1_MAX,
+  RING1_R,
+  RING2_MAX,
+  RING2_SPAN,
+  STAR_H,
+  STAR_KIND_LABEL,
+  type StarGraph,
 } from '../cluePanelGraph';
-import { buildWikiIndex, type WikiIndex, type WikiIndexPorts } from '../wikiIndex';
+import { RELATION_KINDS } from '../localGraph';
+import { buildNameIndex } from '../pageView';
+import { buildWikiIndex, type WikiIndexPorts } from '../wikiIndex';
 import type { WikiEntry } from '../wikiService';
 
 /** 内存 ports：喂一张 rel → 文件内容的表，不碰 Tauri */
@@ -38,6 +46,7 @@ const FILES: Record<string, string> = {
     '    - 前置概念',
     '  related:',
     '    - 邻近概念',
+    '    - 配角概念',
   ].join('\n'), '牵出 [[实体甲]]。'),
   [SIDE]: page(''),
   [CONFLICT]: page([
@@ -51,12 +60,28 @@ const FILES: Record<string, string> = {
   'entities/实体甲.md': page(''),
 };
 
+/** 引用 n 页的输出 + 那 n 页本身：铺满内圈用 */
+function wideFiles(n: number): Record<string, string> {
+  const files: Record<string, string> = {
+    [OUT]: Array.from({ length: n }, (_, i) => `[[素材${i}]]`).join('、'),
+  };
+  for (let i = 0; i < n; i += 1) files[`concepts/素材${i}.md`] = page('');
+  return files;
+}
+
 const build = (files: Record<string, string> = FILES) => buildWikiIndex(memoryPorts(files));
 
 const titles = (nodes: Array<{ page: { title: string } }>) => nodes.map(n => n.page.title);
 
-const nodeOf = (graph: ClueGraph, title: string) =>
-  graph.nodes.find(n => n.page.title === title)!;
+const nodeOf = (graph: StarGraph, title: string) =>
+  graph.nodes.find(n => n.page.title === title && n.overflow === undefined)!;
+
+const ringTitles = (graph: StarGraph, ring: 0 | 1 | 2) =>
+  titles(graph.nodes.filter(n => n.ring === ring && n.overflow === undefined));
+
+const SIZE = { w: 300, h: STAR_H };
+const state = (stack: string[], active: string | null = null, sel: string | null = null) =>
+  ({ stack, active, sel });
 
 describe('citedRels', () => {
   it('正文链接去重、去自身、悬空的不算', async () => {
@@ -87,95 +112,196 @@ describe('neighborsOf', () => {
 
   it('超过 perNode 就截断，留最强的几个', async () => {
     const index = await build();
-    const neighbors = neighborsOf(index, CORE, 2);
-    expect(titles(neighbors)).toEqual(['对立概念', '前置概念']);
+    expect(titles(neighborsOf(index, CORE, 2))).toEqual(['对立概念', '前置概念']);
   });
 });
 
-describe('buildClueGraph', () => {
-  const state = (focus: string | null, grown: string[] = []) => ({ focus, grown });
-  const size = { w: 340 };
-
-  it('焦点在 level 0，它的邻居在 level 1', async () => {
+describe('buildStarGraph 根态', () => {
+  it('圆心是本篇，内圈是已引用的那些页', async () => {
     const index = await build();
-    const graph = buildClueGraph(index, citedRels(index, OUT), state(CORE), size, OUT);
-    expect(nodeOf(graph, '核心概念').level).toBe(0);
-    expect(nodeOf(graph, '核心概念').focused).toBe(true);
-    expect(nodeOf(graph, '对立概念').level).toBe(1);
-    expect(nodeOf(graph, '邻近概念').level).toBe(1);
-    // 还没长开的候选不是 expanded，也没被引用过
-    expect(nodeOf(graph, '对立概念').expanded).toBe(false);
-    expect(nodeOf(graph, '对立概念').cited).toBe(false);
+    const graph = buildStarGraph(index, OUT, state([OUT]), SIZE);
+    expect(ringTitles(graph, 0)).toEqual(['文章']);
+    expect(ringTitles(graph, 1)).toEqual(['核心概念', '配角概念']);
+    expect(nodeOf(graph, '核心概念').cited).toBe(true);
+    expect(nodeOf(graph, '核心概念').kind).toBe('link');
+    // 内圈才有标签，外圈只是点
+    expect(nodeOf(graph, '核心概念').label).toBe('核心概念');
   });
 
-  it('没给焦点就取第一个已引用页', async () => {
+  it('内圈均分一整圈，坐标落在半径上', async () => {
     const index = await build();
-    const graph = buildClueGraph(index, citedRels(index, OUT), state(null), size, OUT);
-    expect(nodeOf(graph, '核心概念').focused).toBe(true);
+    const graph = buildStarGraph(index, OUT, state([OUT]), SIZE);
+    const angles = graph.nodes.filter(n => n.ring === 1).map(n => n.angle);
+    expect(angles).toEqual([0, 180]);
+    const first = nodeOf(graph, '核心概念');
+    expect(first.x).toBeCloseTo(SIZE.w / 2 + RING1_R);
+    expect(first.y).toBeCloseTo(STAR_H / 2);
   });
 
-  it('点开的候选再长一列，同一页只出现一次', async () => {
+  it('每个内圈节点都从圆心牵一条边，走过的那条打光晕', async () => {
     const index = await build();
-    const graph = buildClueGraph(index, citedRels(index, OUT), state(CORE, [CONFLICT]), size, OUT);
-    expect(nodeOf(graph, '对立概念').expanded).toBe(true);
-    expect(nodeOf(graph, '远方概念').level).toBe(2);
-    // 对立概念的邻居里也有核心概念，但它已经在 level 0 占过位了
-    expect(graph.nodes.filter(n => n.page.title === '核心概念')).toHaveLength(1);
+    const graph = buildStarGraph(index, OUT, state([OUT], CORE, CORE), SIZE);
+    expect(graph.edges.filter(e => e.from === OUT)).toHaveLength(2);
+    expect(graph.edges.find(e => e.to === CORE)!.halo).toBe(true);
+    expect(graph.edges.find(e => e.to === SIDE)!.halo).toBe(false);
   });
 
-  it('生长路径上的边打 onPath，旁支不打', async () => {
-    const index = await build();
-    const graph = buildClueGraph(index, citedRels(index, OUT), state(CORE, [CONFLICT]), size, OUT);
-    const edge = (to: string) => graph.edges.find(e => e.to === nodeOf(graph, to).page.rel)!;
-    expect(edge('对立概念').onPath).toBe(true);
-    expect(edge('对立概念').kind).toBe('conflict');
-    expect(edge('远方概念').onPath).toBe(false);
-    expect(edge('邻近概念').onPath).toBe(false);
+  it('内圈超过上限：最后一位换成「+N」，其余进溢出列表', async () => {
+    const index = await build(wideFiles(11));
+    const graph = buildStarGraph(index, OUT, state([OUT]), SIZE);
+    const ring1 = graph.nodes.filter(n => n.ring === 1);
+    expect(ring1).toHaveLength(RING1_MAX);
+    expect(ring1.filter(n => n.overflow === undefined)).toHaveLength(RING1_MAX - 1);
+    expect(ring1[ring1.length - 1].overflow).toBe(11 - (RING1_MAX - 1));
+    expect(graph.overflowRing1.map(p => p.title)).toEqual(['素材7', '素材8', '素材9', '素材10']);
   });
 
-  it('同一列的节点上下不重叠，高度盖得住最低的那个', async () => {
+  it('没有 active 就没有外圈', async () => {
     const index = await build();
-    const graph = buildClueGraph(index, citedRels(index, OUT), state(CORE, [CONFLICT]), size, OUT);
-    for (const level of [1, 2]) {
-      const ys = graph.nodes.filter(n => n.level === level).map(n => n.y).sort((a, b) => a - b);
-      for (let i = 1; i < ys.length; i += 1) expect(ys[i] - ys[i - 1]).toBeGreaterThanOrEqual(ROW);
+    const graph = buildStarGraph(index, OUT, state([OUT]), SIZE);
+    expect(graph.nodes.filter(n => n.ring === 2)).toEqual([]);
+  });
+});
+
+describe('buildStarGraph 外圈', () => {
+  it('只长 active 那一位的邻居，本篇不算', async () => {
+    const index = await build();
+    const graph = buildStarGraph(index, OUT, state([OUT], CORE, CORE), SIZE);
+    // 配角概念既在内圈（本篇引过）又在外圈（核心概念的邻居）：同一页两处出现是对的，
+    // 它确实同时是这两层关系
+    expect(ringTitles(graph, 2).sort()).toEqual(['对立概念', '实体甲', '前置概念', '邻近概念', '配角概念'].sort());
+    // 本篇只当圆心，不当任何人的线索
+    expect(graph.nodes.filter(n => n.ring !== 0 && n.page.rel === OUT)).toHaveLength(0);
+    expect(nodeOf(graph, '对立概念').conflict).toBe(true);
+    expect(nodeOf(graph, '对立概念').label).toBeNull();
+  });
+
+  it('铺在 active 角度两侧的扇形里', async () => {
+    const index = await build();
+    const graph = buildStarGraph(index, OUT, state([OUT], CORE, CORE), SIZE);
+    const base = nodeOf(graph, '核心概念').angle;
+    for (const n of graph.nodes.filter(n => n.ring === 2)) {
+      expect(Math.abs(n.angle - base)).toBeLessThanOrEqual(RING2_SPAN / 2 + 1e-9);
     }
-    expect(Math.min(...graph.nodes.map(n => n.y))).toBe(PAD);
-    expect(graph.height).toBe(Math.max(...graph.nodes.map(n => n.y)) + NODE_H + PAD);
-    // 列越靠右 x 越大
-    expect(nodeOf(graph, '远方概念').x).toBeGreaterThan(nodeOf(graph, '对立概念').x);
   });
 
-  it('正在写的这篇输出不出现在图里', async () => {
+  it('只有一个邻居时正对 active', async () => {
     const index = await build();
-    const graph = buildClueGraph(index, citedRels(index, OUT), state(CORE), size, OUT);
-    expect(graph.nodes.map(n => n.page.rel)).not.toContain(OUT);
+    const graph = buildStarGraph(index, OUT, state([OUT], SIDE, SIDE), SIZE);
+    // 配角概念只被核心概念 related 到，一跳外只剩它一个
+    expect(ringTitles(graph, 2)).toEqual(['核心概念']);
+    const active = graph.nodes.find(n => n.ring === 1 && n.page.rel === SIDE)!;
+    expect(graph.nodes.find(n => n.ring === 2)!.angle).toBe(active.angle);
   });
 
-  it('一页都还没引用：空图', async () => {
+  it('外圈超过上限同样折成「+N」', async () => {
+    const files = wideFiles(2);
+    files['concepts/素材0.md'] = page([
+      'relations:',
+      '  related:',
+      ...Array.from({ length: 8 }, (_, i) => `    - 邻居${i}`),
+    ].join('\n'));
+    for (let i = 0; i < 8; i += 1) files[`concepts/邻居${i}.md`] = page('');
+    const index = await build(files);
+    const graph = buildStarGraph(index, OUT, state([OUT], 'concepts/素材0.md'), SIZE);
+    const ring2 = graph.nodes.filter(n => n.ring === 2);
+    expect(ring2).toHaveLength(RING2_MAX);
+    expect(ring2[ring2.length - 1].overflow).toBe(8 - (RING2_MAX - 1));
+    expect(graph.overflowRing2).toHaveLength(8 - (RING2_MAX - 1));
+  });
+
+  it('active → sel 那条边打光晕', async () => {
     const index = await build();
-    const graph = buildClueGraph(index, [], state(null), size, OUT);
-    expect(graph.nodes).toEqual([]);
-    expect(graph.edges).toEqual([]);
+    const graph = buildStarGraph(index, OUT, state([OUT], CORE, CONFLICT), SIZE);
+    const halos = graph.edges.filter(e => e.halo);
+    expect(halos.map(e => `${e.from}->${e.to}`)).toEqual([`${OUT}->${CORE}`, `${CORE}->${CONFLICT}`]);
   });
 });
 
-describe('focusList', () => {
-  it('冲突排最前，已引用的标出来', async () => {
+describe('buildStarGraph 下钻', () => {
+  it('圆心换人，内圈是它的邻居，已引用的标出来', async () => {
     const index = await build();
-    const cited = new Set(citedRels(index, OUT));
-    const list = focusList(index, CORE, cited, OUT);
-    expect(list[0].page.title).toBe('对立概念');
-    expect(list[0].kind).toBe('conflict');
-    expect(list.every(item => item.cited === cited.has(item.page.rel))).toBe(true);
-    // 不截断：核心概念的邻居一个不少
-    expect(list.length).toBe(neighborsOf(index, CORE, Infinity, OUT).length);
-    // 正在写的这篇输出不算线索
-    expect(list.map(item => item.page.rel)).not.toContain(OUT);
+    const graph = buildStarGraph(index, OUT, state([OUT, CORE]), SIZE);
+    expect(ringTitles(graph, 0)).toEqual(['核心概念']);
+    expect(ringTitles(graph, 1)).toContain('配角概念');
+    expect(nodeOf(graph, '配角概念').cited).toBe(true);
+    expect(nodeOf(graph, '对立概念').cited).toBe(false);
+    expect(nodeOf(graph, '对立概念').kind).toBe('conflict');
   });
 
-  it('没有焦点就是空列表', async () => {
-    const index: WikiIndex = await build();
-    expect(focusList(index, null, new Set(), OUT)).toEqual([]);
+  it('本篇与栈上走过的页不再出现', async () => {
+    const index = await build();
+    const graph = buildStarGraph(index, OUT, state([OUT, CORE, CONFLICT]), SIZE);
+    const rels = graph.nodes.filter(n => n.ring !== 0).map(n => n.page.rel);
+    expect(rels).not.toContain(OUT);
+    expect(rels).not.toContain(CORE);
+    expect(rels).not.toContain(CONFLICT);
+    expect(titles(graph.nodes.filter(n => n.ring === 1))).toEqual(['远方概念']);
+  });
+
+  it('圆心页不在索引里就是一张空图', async () => {
+    const index = await build();
+    expect(buildStarGraph(index, OUT, state(['输出/没这篇.md']), SIZE).nodes).toEqual([]);
+  });
+});
+
+describe('buildStarGraph 坐标', () => {
+  it('节点一个都不出界', async () => {
+    const index = await build();
+    const graph = buildStarGraph(index, OUT, state([OUT], CORE, CORE), { w: 200, h: STAR_H });
+    for (const n of graph.nodes.filter(n => n.ring !== 0)) {
+      expect(n.x).toBeGreaterThanOrEqual(EDGE_PAD);
+      expect(n.x).toBeLessThanOrEqual(200 - EDGE_PAD);
+      expect(n.y).toBeGreaterThanOrEqual(EDGE_PAD);
+      expect(n.y).toBeLessThanOrEqual(STAR_H - EDGE_PAD);
+    }
+  });
+});
+
+describe('recallData', () => {
+  it('引没引、几个邻居、引的是哪一段', async () => {
+    const index = await build();
+    const blocks = new Map([[CORE, ['k3f9a2']]]);
+    const hit = recallData(index, OUT, CORE, blocks)!;
+    expect(hit.page.title).toBe('核心概念');
+    expect(hit.cited).toBe(true);
+    expect(hit.blockId).toBe('k3f9a2');
+    expect(titles(hit.neighbors)).not.toContain('文章');
+
+    const cold = recallData(index, OUT, CONFLICT, blocks)!;
+    expect(cold.cited).toBe(false);
+    expect(cold.blockId).toBeNull();
+  });
+
+  it('没选中、或页面不在索引里都是 null', async () => {
+    const index = await build();
+    expect(recallData(index, OUT, null, new Map())).toBeNull();
+    expect(recallData(index, OUT, 'concepts/没这页.md', new Map())).toBeNull();
+  });
+});
+
+describe('parseCitedBlocks', () => {
+  it('抽出正文里的出处角标：rel → 块 id，按出现顺序去重', async () => {
+    const index = await build();
+    const names = buildNameIndex(index);
+    const markdown = '先 [[核心概念#^k3f9a2]]，再 [[核心概念#^k3f9a2]]，又 [[核心概念#^ab12cd]]，还有 [[配角概念]] 与 [[没这页#^zz99aa]]。';
+    const blocks = parseCitedBlocks(markdown, names);
+    expect(blocks.get(CORE)).toEqual(['k3f9a2', 'ab12cd']);
+    expect(blocks.has(SIDE)).toBe(false);
+    expect(blocks.size).toBe(1);
+  });
+});
+
+describe('STAR_KIND_LABEL', () => {
+  it('五种关系都有中文文案，一个磁盘键名都不露', () => {
+    expect(RELATION_KINDS.map(k => STAR_KIND_LABEL[k])).toEqual(['父级', '相关', '依赖', '冲突', '链接']);
+    for (const label of Object.values(STAR_KIND_LABEL)) expect(label).toMatch(/^[\u4e00-\u9fa5]+$/);
+  });
+});
+
+describe('clipTitle', () => {
+  it('超长才截，省略号占最后一位', () => {
+    expect(clipTitle('流畅性错觉')).toBe('流畅性错觉');
+    expect(clipTitle('学习程度判断偏差', 6)).toBe('学习程度判…');
   });
 });

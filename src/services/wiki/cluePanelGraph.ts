@@ -1,60 +1,102 @@
 /**
- * cluePanelGraph — 输出页线索面板的图数据与布局（输出 tab · 批 3）
+ * cluePanelGraph — 输出页线索面板「星图」的图数据与布局（输出 tab · 批 4）
  *
- * 面板要回答的是「与我已经引用的东西相关、但我还没引用的页面有哪些」，所以图不是一跳邻域，
- * 而是一棵能生长的树：焦点（某个已引用页）在最左，它的邻居排第二列，点开某个候选再往右长一列。
+ * 本篇在圆心，已经引用过的页面围成内圈；点内圈某一页，它的邻居再围成外圈——一次只展开一条
+ * 支线，图才不会长成毛球。「以它为中心」把某页推进 stack、换掉圆心，面包屑记着回得去的路。
  *
- * 布局在这里算死，UI 只按坐标绝对定位——列式排版不做力导向、不量 DOM，测试因此能直接断言坐标。
- * 邻居本身仍走 localGraph：关系类型、强弱口径与右侧关系图同一套，不另立标准。
+ * 坐标在这里算死（极坐标 → 绝对定位），UI 只按坐标摆节点，测试因此能直接断言角度与位置。
+ * 邻居仍走 localGraph：关系类型、强弱口径与右侧关系图同一套，不另立标准。
  */
 
 import { buildLocalGraph, KIND_RANK, type RelationKind } from './localGraph';
+import { resolveName, type WikiNameIndex } from './pageView';
 import type { WikiIndex, WikiPage } from './wikiIndex';
 
-/** 面板的可变状态：焦点是哪一页、点开生长了哪几个候选（有序，先点的先长） */
-export interface ClueState {
-  focus: string | null;
-  grown: string[];
+/** 图区高度定死，宽度由面板量出来传进来（面板可窄可宽，圆心跟着走） */
+export const STAR_H = 330;
+export const RING1_R = 76;
+export const RING2_R = 128;
+/** 节点半径与贴边留白：坐标 clamp 到 [EDGE_PAD, 边长 - EDGE_PAD]，节点不出图 */
+export const NODE_R = 10;
+export const EDGE_PAD = 13;
+/** 内圈标签挂在节点外侧多远 */
+export const LABEL_R_OFFSET = 21;
+/** 一圈最多几个：超出的最后一位换成「+N」，剩下的进溢出列表 */
+export const RING1_MAX = 8;
+export const RING2_MAX = 6;
+/** 外圈铺在 active 角度两侧的扇形张角 */
+export const RING2_SPAN = 80;
+/** 节点标题截几个字 */
+export const TITLE_CLIP = 6;
+
+/** 一个节点最多长出几个邻居——再多就成毛球，剩下的去溢出列表里看 */
+export const CLUE_PER_NODE = 10;
+
+/**
+ * 面板上的关系文案：一律说人话。
+ * 关系图那边的 RELATION_KIND_LABEL 照磁盘键名写（`depends_on` / `conflicts_with`），
+ * 那是给「对着页头找关系」的人看的；线索面板是写作时扫一眼的东西，键名在这儿只添噪音。
+ */
+export const STAR_KIND_LABEL: Record<RelationKind, string> = {
+  parent: '父级',
+  related: '相关',
+  depends: '依赖',
+  conflict: '冲突',
+  link: '链接',
+};
+
+const RAD = Math.PI / 180;
+
+/** 正文里的出处角标：`[[页面#^块id]]`，抽出「引用了谁的哪一段」 */
+const CITED_BLOCK_RE = /\[\[([^\]#|]+)#\^([a-z0-9]{4,12})/g;
+
+/** 面板的可变状态：stack[0] 永远是本篇，末位是当前圆心 */
+export interface StarState {
+  stack: string[];
+  /** 内圈上正在展开外圈的那一页 */
+  active: string | null;
+  /** 回忆卡正在讲的那一页 */
+  sel: string | null;
 }
 
-export interface ClueNode {
+export interface StarNode {
   page: WikiPage;
-  /** 本篇输出已经引用过它 */
-  cited: boolean;
-  /** 它的邻居已经长出来了（焦点自己也算） */
-  expanded: boolean;
-  focused: boolean;
-  /** 距焦点几跳：0 = 焦点 */
-  level: number;
+  /** 0 = 圆心，1 = 内圈，2 = 外圈 */
+  ring: 0 | 1 | 2;
   x: number;
   y: number;
+  /** 极角（度），外圈按内圈那一位的角度铺扇形 */
+  angle: number;
+  /** 本篇输出已经引用过它 */
+  cited: boolean;
+  /** 它与上一环的关系；圆心与溢出位没有 */
+  kind: RelationKind | null;
+  conflict: boolean;
+  /** 内圈才有标签，外圈只有点 */
+  label: string | null;
+  /** 「+N」溢出位：page 是圆心页的占位，别当成一页真的线索 */
+  overflow?: number;
 }
 
-export interface ClueEdge {
+export interface StarEdge {
   from: string;
   to: string;
-  kind: RelationKind;
-  /** 这条边在「焦点 → … → 某个生长节点」的路径上：底下垫一层主色光晕 */
-  onPath: boolean;
+  kind: RelationKind | null;
+  /** 走过的路径（圆心 → active、active → sel）：底下垫一层主色光晕 */
+  halo: boolean;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
 }
 
-export interface ClueGraph {
-  nodes: ClueNode[];
-  edges: ClueEdge[];
-  /** 图区需要的高度（含上下留白），面板据此设高、超出就纵向滚 */
-  height: number;
+export interface StarGraph {
+  nodes: StarNode[];
+  edges: StarEdge[];
+  /** 内 / 外圈没铺下的那些页，点「+N」在回忆卡位置列出来 */
+  overflowRing1: WikiPage[];
+  overflowRing2: WikiPage[];
 }
-
-/** 列间距与节点盒子：UI 画节点、算连线都从这里取，别各写各的 */
-export const COL = 124;
-export const NODE_W = 104;
-export const NODE_H = 26;
-export const ROW = 34;
-/** 图区四周留白 */
-export const PAD = 8;
-
-/** 一个节点最多长出几个邻居——再多就成毛球，剩下的去下面的列表里看 */
-export const CLUE_PER_NODE = 10;
 
 /** 本篇输出已经引用的页面：正文链接解析后的目标，去重、去自身、只留库里还在的 */
 export function citedRels(index: WikiIndex, outputRel: string): string[] {
@@ -102,131 +144,219 @@ export function neighborsOf(
   return [...picked.values()].sort(compare).slice(0, perNode);
 }
 
-/** 布局中间态：坐标算完才成 ClueNode */
-interface Placed {
-  page: WikiPage;
-  level: number;
-  y: number;
-  parent: string | null;
-  kind: RelationKind | null;
+/** 标题截断：最后一位留给省略号，节点旁边那行只有一行的位置 */
+export function clipTitle(title: string, max = TITLE_CLIP): string {
+  return title.length > max ? `${title.slice(0, max - 1)}…` : title;
+}
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
+
+/** 一圈铺不下就把最后一位让给「+N」：前 max-1 个照常，其余进溢出 */
+function capRing<T>(list: T[], max: number): { shown: T[]; overflow: T[] } {
+  if (list.length <= max) return { shown: list, overflow: [] };
+  return { shown: list.slice(0, max - 1), overflow: list.slice(max - 1) };
+}
+
+/** 一圈 n 个的第 i 个角度：从正上方偏半格起步，均分一整圈，节点不压在中轴线上 */
+function angleAt(i: number, n: number): number {
+  return -90 + 180 / n + (360 * i) / n;
 }
 
 /**
- * 焦点 + 生长集合 → 一张列式的树。
+ * 状态 + 图区尺寸 → 一张星图。
  *
- * 列内自上而下排、每个孩子群以父节点的 y 为中心铺开，撞上前一个就整体往下推，
- * 所以同一列相邻两点的 y 至少差 ROW。焦点那一列只有它自己，居中对齐第二列。
- * 已引用但没长在树上的页面不进 nodes——它们在面板顶部那排小点里。
- * exclude（正在写的这篇输出）不作为任何人的邻居出现。
+ * 内圈：圆心是本篇时铺「已引用」（正文出现顺序），下钻之后铺圆心页的邻居——本篇与栈上走过的
+ * 页都剔掉，免得原地打转。外圈只给 active 那一位，在它的角度两侧铺扇形。
  */
-export function buildClueGraph(
+export function buildStarGraph(
   index: WikiIndex,
-  cited: string[],
-  state: ClueState,
-  size: { w: number },
-  exclude: string,
-): ClueGraph {
+  outputRel: string,
+  state: StarState,
+  size: { w: number; h: number },
+): StarGraph {
+  const stack = state.stack.length > 0 ? state.stack : [outputRel];
+  const centerRel = stack[stack.length - 1];
+  const center = index.byRel.get(centerRel);
+  if (!center) return { nodes: [], edges: [], overflowRing1: [], overflowRing2: [] };
+
+  const cited = citedRels(index, outputRel);
   const citedSet = new Set(cited);
-  const focusRel = state.focus && index.byRel.has(state.focus) ? state.focus : (cited[0] ?? null);
-  const focusPage = focusRel ? index.byRel.get(focusRel) : undefined;
-  if (!focusPage) return { nodes: [], edges: [], height: NODE_H + PAD * 2 };
+  const cx = size.w / 2;
+  const cy = size.h / 2;
+  const place = (angle: number, r: number) => ({
+    x: clamp(cx + r * Math.cos(angle * RAD), EDGE_PAD, size.w - EDGE_PAD),
+    y: clamp(cy + r * Math.sin(angle * RAD), EDGE_PAD, size.h - EDGE_PAD),
+  });
 
-  const grown = new Set(state.grown);
-  const placed = new Map<string, Placed>();
-  placed.set(focusPage.rel, { page: focusPage, level: 0, y: 0, parent: null, kind: null });
+  const nodes: StarNode[] = [{
+    page: center,
+    ring: 0,
+    x: cx,
+    y: cy,
+    angle: 0,
+    cited: citedSet.has(centerRel),
+    kind: null,
+    conflict: false,
+    label: clipTitle(center.title),
+  }];
+  const edges: StarEdge[] = [];
 
-  // 逐列生长：只有焦点与被点开的候选才往下长一列
-  let frontier: Placed[] = [placed.get(focusPage.rel)!];
-  let level = 0;
-  while (frontier.length > 0) {
-    const next: Placed[] = [];
-    // 列内游标：孩子群以父节点 y 为中心，撞上就整体往下推
-    let cursor = -Infinity;
-    for (const parent of frontier) {
-      if (level > 0 && !grown.has(parent.page.rel)) continue;
-      const children = neighborsOf(index, parent.page.rel, CLUE_PER_NODE, exclude)
-        .filter(n => !placed.has(n.page.rel));
-      if (children.length === 0) continue;
-      let y = parent.y - ((children.length - 1) * ROW) / 2;
-      if (y < cursor + ROW) y = cursor + ROW;
-      for (const child of children) {
-        const node: Placed = {
-          page: child.page,
-          level: level + 1,
-          y,
-          parent: parent.page.rel,
-          kind: child.kind,
-        };
-        placed.set(child.page.rel, node);
-        next.push(node);
-        cursor = y;
-        y += ROW;
-      }
-    }
-    // 焦点那一列排完才知道第二列铺了多高，回头把焦点对到它的中间
-    if (level === 0 && next.length > 0) {
-      const focus = placed.get(focusPage.rel)!;
-      focus.y = (next[0].y + next[next.length - 1].y) / 2;
-    }
-    frontier = next;
-    level += 1;
-  }
+  const walked = new Set([outputRel, ...stack]);
+  const kids: ClueNeighbor[] = centerRel === outputRel
+    ? cited.flatMap(rel => {
+        const page = index.byRel.get(rel);
+        return page ? [{ page, kind: 'link' as RelationKind }] : [];
+      })
+    : neighborsOf(index, centerRel, Infinity, outputRel).filter(n => !walked.has(n.page.rel));
 
-  const maxLevel = Math.max(...[...placed.values()].map(p => p.level));
-  const minY = Math.min(...[...placed.values()].map(p => p.y));
-  // 用不满就整体居中，图不至于贴着左边挂着
-  const slack = Math.max(0, size.w - (maxLevel * COL + NODE_W)) / 2;
-  const xOf = (lv: number) => PAD + slack + lv * COL;
+  const ring1 = capRing(kids, RING1_MAX);
+  const n1 = ring1.shown.length + (ring1.overflow.length > 0 ? 1 : 0);
 
-  const nodes: ClueNode[] = [...placed.values()].map(p => ({
-    page: p.page,
-    cited: citedSet.has(p.page.rel),
-    expanded: p.level === 0 || grown.has(p.page.rel),
-    focused: p.page.rel === focusPage.rel,
-    level: p.level,
-    x: xOf(p.level),
-    y: p.y - minY + PAD,
-  }));
-
-  // 「焦点 → … → 某个生长节点」路径上的边：从每个长开的节点往上回溯一遍
-  const onPath = new Set<string>();
-  for (const rel of grown) {
-    let cur = placed.get(rel);
-    while (cur?.parent) {
-      onPath.add(`${cur.parent}->${cur.page.rel}`);
-      cur = placed.get(cur.parent);
-    }
-  }
-
-  const edges: ClueEdge[] = [];
-  for (const p of placed.values()) {
-    if (!p.parent || !p.kind) continue;
+  ring1.shown.forEach((kid, i) => {
+    const angle = angleAt(i, n1);
+    const pos = place(angle, RING1_R);
+    nodes.push({
+      page: kid.page,
+      ring: 1,
+      ...pos,
+      angle,
+      cited: citedSet.has(kid.page.rel),
+      kind: kid.kind,
+      conflict: kid.kind === 'conflict',
+      label: clipTitle(kid.page.title),
+    });
     edges.push({
-      from: p.parent,
-      to: p.page.rel,
-      kind: p.kind,
-      onPath: onPath.has(`${p.parent}->${p.page.rel}`),
+      from: centerRel,
+      to: kid.page.rel,
+      kind: kid.kind,
+      halo: kid.page.rel === state.active,
+      x1: cx,
+      y1: cy,
+      x2: pos.x,
+      y2: pos.y,
+    });
+  });
+
+  // 溢出位不连线：它不是一页，只是「还有 N 个」的入口
+  if (ring1.overflow.length > 0) {
+    const angle = angleAt(n1 - 1, n1);
+    nodes.push({
+      page: center,
+      ring: 1,
+      ...place(angle, RING1_R),
+      angle,
+      cited: false,
+      kind: null,
+      conflict: false,
+      label: null,
+      overflow: ring1.overflow.length,
     });
   }
 
-  const maxY = Math.max(...nodes.map(n => n.y));
-  return { nodes, edges, height: maxY + NODE_H + PAD };
+  const activeNode = state.active
+    ? nodes.find(n => n.ring === 1 && n.overflow === undefined && n.page.rel === state.active)
+    : undefined;
+  const overflowRing2: WikiPage[] = [];
+
+  if (activeNode) {
+    const reached = new Set([outputRel, centerRel, ...stack]);
+    const nbs = neighborsOf(index, activeNode.page.rel, Infinity, outputRel)
+      .filter(n => !reached.has(n.page.rel));
+    const ring2 = capRing(nbs, RING2_MAX);
+    const n2 = ring2.shown.length + (ring2.overflow.length > 0 ? 1 : 0);
+    // 只有一个邻居时正对 active，多个才铺开扇形
+    const span = n2 > 1 ? RING2_SPAN : 0;
+    const angle2 = (j: number) => activeNode.angle - span / 2 + (n2 > 1 ? (span * j) / (n2 - 1) : 0);
+
+    ring2.shown.forEach((nb, j) => {
+      const angle = angle2(j);
+      const pos = place(angle, RING2_R);
+      nodes.push({
+        page: nb.page,
+        ring: 2,
+        ...pos,
+        angle,
+        cited: citedSet.has(nb.page.rel),
+        kind: nb.kind,
+        conflict: nb.kind === 'conflict',
+        label: null,
+      });
+      edges.push({
+        from: activeNode.page.rel,
+        to: nb.page.rel,
+        kind: nb.kind,
+        halo: nb.page.rel === state.sel,
+        x1: activeNode.x,
+        y1: activeNode.y,
+        x2: pos.x,
+        y2: pos.y,
+      });
+    });
+
+    if (ring2.overflow.length > 0) {
+      const angle = angle2(n2 - 1);
+      nodes.push({
+        page: center,
+        ring: 2,
+        ...place(angle, RING2_R),
+        angle,
+        cited: false,
+        kind: null,
+        conflict: false,
+        label: null,
+        overflow: ring2.overflow.length,
+      });
+    }
+    overflowRing2.push(...ring2.overflow.map(n => n.page));
+  }
+
+  return {
+    nodes,
+    edges,
+    overflowRing1: ring1.overflow.map(n => n.page),
+    overflowRing2,
+  };
 }
 
-export interface ClueListItem extends ClueNeighbor {
+export interface StarRecall {
+  page: WikiPage;
+  /** 本篇已经引用过它 */
   cited: boolean;
+  neighbors: ClueNeighbor[];
+  /** 本篇是带出处引的它：回忆卡把那一段原话读出来 */
+  blockId: string | null;
+}
+
+/** 回忆卡要的一页：谁、引没引、几个邻居、引的是哪一段。页面不在索引里返回 null（UI 出空） */
+export function recallData(
+  index: WikiIndex,
+  outputRel: string,
+  rel: string | null,
+  citedBlocks: Map<string, string[]>,
+): StarRecall | null {
+  if (!rel) return null;
+  const page = index.byRel.get(rel);
+  if (!page) return null;
+  return {
+    page,
+    cited: citedRels(index, outputRel).includes(rel),
+    neighbors: neighborsOf(index, rel, Infinity, outputRel),
+    blockId: citedBlocks.get(rel)?.[0] ?? null,
+  };
 }
 
 /**
- * 焦点节点的全部邻居（不截断，列表自己分页），冲突排最前——那是最该被看见的线索。
+ * 本篇正文里的出处角标：rel → 块 id[]（按出现顺序去重）。
+ * 索引只记「引用了哪一页」，引的是哪一段只有原文里有，所以现读本篇 markdown 抽一遍。
  */
-export function focusList(
-  index: WikiIndex,
-  focus: string | null,
-  cited: Set<string>,
-  exclude: string,
-): ClueListItem[] {
-  if (!focus) return [];
-  return neighborsOf(index, focus, Infinity, exclude)
-    .map(n => ({ ...n, cited: cited.has(n.page.rel) }));
+export function parseCitedBlocks(markdown: string, names: WikiNameIndex): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const m of markdown.matchAll(CITED_BLOCK_RE)) {
+    const page = resolveName(names, m[1], 'output');
+    if (!page) continue;
+    const bucket = out.get(page.rel);
+    if (!bucket) out.set(page.rel, [m[2]]);
+    else if (!bucket.includes(m[2])) bucket.push(m[2]);
+  }
+  return out;
 }
