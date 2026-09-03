@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>问集 · 把读过的东西，收成一个个问题。</title>
+  <meta name="description" content="把读过的东西，收成一个个问题。">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="问集">
+  <meta property="og:title" content="问集">
+  <meta property="og:description" content="把读过的东西，收成一个个问题。">
+  <meta property="og:locale" content="zh_CN">
+  <!-- TODO: 域名到手后换成绝对地址 -->
+  <meta property="og:url" content="/">
+  <!-- TODO: og.png 待补（1200×630），补完把这行的注释去掉即可 -->
+  <!-- <meta property="og:image" content="/og.png"> -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="问集">
+  <meta name="twitter:description" content="把读过的东西，收成一个个问题。">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@500;600&family=Noto+Sans+SC:wght@400;500&display=swap">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
+      color: #1B1F2A;
+      background: #FBFAF7;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    a { color: #3457D5; text-decoration: none; }
+    a:hover { color: #2743B5; }
+
+    img { max-width: 100%; }
+
+    .serif { font-family: "Noto Serif SC", "Songti SC", "STSong", serif; }
+
+    .shell { width: 100%; max-width: 1440px; margin: 0 auto; }
+
+    .pad { padding-left: 120px; padding-right: 120px; }
+
+    /* 待补链接：虚线下划线标出占位 */
+    .todo-link { border-bottom: 1px dashed currentColor; padding-bottom: 1px; }
+
+    /* 待补截图：虚线占位块 */
+    .shot {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 16px;
+      border-radius: 14px;
+      background: #F4F3EE;
+      border: 1px dashed #D9D6CC;
+      color: #7A7F8E;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    .shot-hero {
+      flex-direction: column;
+      height: 440px;
+      border-radius: 16px;
+      background: #EEF1FD;
+      border: 1px dashed #B7C2EE;
+      color: #3457D5;
+      font-size: 14px;
+    }
+
+    .shot-step { height: 220px; }
+
+    .shot-claude { height: 360px; border-radius: 16px; }
+
+    /* 导航 */
+    .site-nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 24px;
+      padding-top: 24px;
+      padding-bottom: 24px;
+    }
+
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand img { width: 28px; height: 28px; }
+    .brand span { font-size: 15px; font-weight: 500; letter-spacing: 0.02em; }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 32px;
+      font-size: 14px;
+      color: #5B6070;
+    }
+    .nav-links a { color: #5B6070; }
+    .nav-links a:hover { color: #1B1F2A; }
+
+    /* 首屏 */
+    .hero {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 64px;
+      align-items: center;
+      padding-top: 96px;
+      padding-bottom: 112px;
+    }
+
+    .hero-copy { display: flex; flex-direction: column; gap: 28px; }
+
+    .eyebrow {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: #5B6070;
+      letter-spacing: 0.08em;
+    }
+    .eyebrow .dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: #F2B84B;
+      flex: none;
+    }
+
+    .hero h1 {
+      margin: 0;
+      font-size: 60px;
+      line-height: 1.2;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: #14213D;
+      text-wrap: pretty;
+    }
+
+    .hero-lead {
+      margin: 0;
+      font-size: 18px;
+      line-height: 1.7;
+      color: #4A4F5E;
+      max-width: 520px;
+      text-wrap: pretty;
+    }
+
+    .hero-cta {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-top: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn-download {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 24px;
+      border-radius: 10px;
+      background: #3457D5;
+      color: #FFFFFF;
+      font-size: 15px;
+      font-weight: 500;
+    }
+    .btn-download:hover { background: #2743B5; color: #FFFFFF; }
+    .btn-download svg { flex: none; }
+
+    .cta-note { font-size: 13px; color: #7A7F8E; }
+
+    /* 三步闭环 */
+    .how-band {
+      background: #FFFFFF;
+      border-top: 1px solid #ECEAE3;
+      border-bottom: 1px solid #ECEAE3;
+    }
+
+    .how {
+      display: flex;
+      flex-direction: column;
+      gap: 48px;
+      padding-top: 96px;
+      padding-bottom: 96px;
+    }
+
+    .section-head { display: flex; flex-direction: column; gap: 12px; max-width: 640px; }
+    .section-head h2 {
+      margin: 0;
+      font-size: 36px;
+      line-height: 1.3;
+      font-weight: 600;
+      color: #14213D;
+    }
+    .section-head p { margin: 0; font-size: 16px; line-height: 1.7; color: #4A4F5E; }
+
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 32px;
+    }
+
+    .step { display: flex; flex-direction: column; gap: 16px; }
+    .step-title { display: flex; align-items: baseline; gap: 10px; }
+    .step-index { font-size: 14px; color: #3457D5; font-weight: 600; }
+    .step h3 { margin: 0; font-size: 20px; font-weight: 500; color: #14213D; }
+    .step p { margin: 0; font-size: 15px; line-height: 1.7; color: #4A4F5E; }
+
+    /* 接进 Claude */
+    .claude {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 64px;
+      align-items: center;
+      padding-top: 96px;
+      padding-bottom: 96px;
+    }
+
+    .claude-copy { display: flex; flex-direction: column; gap: 20px; }
+    .claude-copy h2 {
+      margin: 0;
+      font-size: 36px;
+      line-height: 1.3;
+      font-weight: 600;
+      color: #14213D;
+    }
+    .claude-copy > p {
+      margin: 0;
+      font-size: 16px;
+      line-height: 1.7;
+      color: #4A4F5E;
+      text-wrap: pretty;
+    }
+
+    .claude-steps {
+      list-style: none;
+      margin: 4px 0 0 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .claude-steps li {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 15px;
+      color: #1B1F2A;
+    }
+    .claude-steps .num {
+      display: inline-flex;
+      width: 24px;
+      height: 24px;
+      flex: none;
+      align-items: center;
+      justify-content: center;
+      border-radius: 999px;
+      background: #EEF1FD;
+      color: #3457D5;
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    /* 自带 key */
+    .key-band { background: #14213D; color: #FFFFFF; }
+
+    .key {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 20px;
+      padding-top: 88px;
+      padding-bottom: 88px;
+      text-align: center;
+    }
+    .key h2 {
+      margin: 0;
+      font-size: 32px;
+      line-height: 1.3;
+      font-weight: 600;
+      color: #FFFFFF;
+    }
+    .key p {
+      margin: 0;
+      font-size: 16px;
+      line-height: 1.7;
+      color: #C7CDDD;
+      max-width: 620px;
+      text-wrap: pretty;
+    }
+    .key-tags {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 8px;
+      font-size: 13px;
+      color: #C7CDDD;
+    }
+    .key-tags span {
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid #3A4766;
+    }
+
+    /* 页脚 */
+    .site-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      padding-top: 32px;
+      padding-bottom: 32px;
+      font-size: 13px;
+      color: #7A7F8E;
+    }
+    .site-footer .brand img { width: 20px; height: 20px; }
+    .footer-links { display: flex; flex-wrap: wrap; gap: 24px; }
+    .footer-links a { color: #7A7F8E; }
+    .footer-links a:hover { color: #1B1F2A; }
+
+    /* ≤1024：两栏改单栏 */
+    @media (max-width: 1024px) {
+      .pad { padding-left: 48px; padding-right: 48px; }
+
+      .hero,
+      .claude {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 40px;
+      }
+
+      .hero { padding-top: 64px; padding-bottom: 72px; }
+      .hero h1 { font-size: 48px; }
+      .hero-lead { max-width: none; }
+
+      .how, .claude { padding-top: 72px; padding-bottom: 72px; }
+      .steps { gap: 24px; }
+      .shot-hero { height: 360px; }
+      .shot-claude { height: 300px; }
+    }
+
+    /* ≤768：三步改单列 */
+    @media (max-width: 768px) {
+      .pad { padding-left: 24px; padding-right: 24px; }
+
+      .site-nav { flex-direction: column; align-items: flex-start; gap: 16px; }
+      .nav-links { gap: 20px; flex-wrap: wrap; }
+
+      .hero { padding-top: 48px; padding-bottom: 56px; gap: 32px; }
+      .hero h1 { font-size: 40px; }
+      .hero-lead { font-size: 17px; }
+      .hero-cta { align-items: flex-start; flex-direction: column; gap: 12px; }
+
+      .how, .claude { padding-top: 56px; padding-bottom: 56px; gap: 32px; }
+      .section-head h2, .claude-copy h2 { font-size: 28px; }
+      .steps { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+
+      .key { padding-top: 64px; padding-bottom: 64px; }
+      .key h2 { font-size: 26px; }
+      .key-tags { flex-direction: column; align-items: center; }
+
+      .site-footer { flex-direction: column; align-items: flex-start; gap: 16px; }
+      .shot-hero { height: 260px; }
+      .shot-claude { height: 240px; }
+      .shot-step { height: 200px; }
+    }
+  </style>
+</head>
+<body>
+
+  <header class="shell pad site-nav">
+    <div class="brand">
+      <img src="wenji-icon.png" alt="问集" width="28" height="28">
+      <span>问集</span>
+    </div>
+    <nav class="nav-links" aria-label="主导航">
+      <a href="#how">它怎么工作</a>
+      <a href="#claude">接进 Claude</a>
+      <a href="#key">自带 key</a>
+      <!-- TODO: GitHub 链接待确认，仓库公开后替换 -->
+      <a class="todo-link" href="https://github.com/BeverlyShi/reading">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+
+    <section class="shell pad hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="dot" aria-hidden="true"></span><span>macOS 桌面应用 · 1.0</span></p>
+        <h1 id="hero-title" class="serif">把读过的东西，<br>收成一个个问题。</h1>
+        <p class="hero-lead">文章、书、播客读完就忘？问集从每一篇素材里提炼出一个核心问题，长成一部只属于你的 wiki。写作时随手引用，出处自动跟着。</p>
+        <div class="hero-cta">
+          <!-- TODO: 域名到手后换 -->
+          <a class="btn-download" href="https://github.com/BeverlyShi/reading/releases/latest">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"></path><path d="m7 10 5 5 5-5"></path><path d="M4 19h16"></path></svg>
+            <span>下载 macOS 版</span>
+          </a>
+          <span class="cta-note">Apple 芯片与 Intel 通用 · Windows 版即将推出</span>
+        </div>
+      </div>
+      <!-- TODO: 首屏截图待补，改名换图标后再截 -->
+      <div class="shot shot-hero"><span>[首屏截图：wiki 页面，改名换图标后再截]</span></div>
+    </section>
+
+    <section id="how" class="how-band" aria-labelledby="how-title">
+      <div class="shell pad how">
+        <div class="section-head">
+          <h2 id="how-title" class="serif">读进来，想清楚，写出去。</h2>
+          <p>一个闭环，三步。每一步都留下痕迹，下一步直接接着用。</p>
+        </div>
+        <div class="steps">
+          <article class="step">
+            <!-- TODO: 截图待补 -->
+            <div class="shot shot-step">[截图：导入书架]</div>
+            <div class="step-title">
+              <span class="step-index serif">一</span>
+              <h3>输入</h3>
+            </div>
+            <p>粘一个链接，拖一本书，或者丢一段播客。网页文章、EPUB、PDF、音频都能进来，排版干净，正文和图片一起留下。</p>
+          </article>
+          <article class="step">
+            <!-- TODO: 截图待补 -->
+            <div class="shot shot-step">[截图：wiki 页面与关系图]</div>
+            <div class="step-title">
+              <span class="step-index serif">二</span>
+              <h3>内化</h3>
+            </div>
+            <p>一篇素材只提炼一个核心问题，写成一页 wiki。页与页之间自动连线，你读过的东西第一次有了地图。</p>
+          </article>
+          <article class="step">
+            <!-- TODO: 截图待补 -->
+            <div class="shot shot-step">[截图：输出页与线索面板]</div>
+            <div class="step-title">
+              <span class="step-index serif">三</span>
+              <h3>输出</h3>
+            </div>
+            <p>在输出页写文章，每一段都能引用 wiki 和原文。出处跟着段落走，线索面板告诉你这篇文章从哪几本书长出来。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="claude" class="shell pad claude" aria-labelledby="claude-title">
+      <!-- TODO: 截图待补 -->
+      <div class="shot shot-claude">[截图：设置页的两个安装按钮]</div>
+      <div class="claude-copy">
+        <h2 id="claude-title" class="serif">在 Claude 里，直接搜你读过的书。</h2>
+        <p>问集自带一个 MCP 服务。打开设置，点一下「安装到 Claude Code」或「安装到 Claude 桌面版」，Claude 就能翻你的书架、读你的摘录、往问集里存文章。不用装 Node，不用改配置文件，问集更新时它跟着更新。</p>
+        <ol class="claude-steps">
+          <li><span class="num" aria-hidden="true">1</span><span>下载并打开问集</span></li>
+          <li><span class="num" aria-hidden="true">2</span><span>设置 → 接入 Claude → 点一下</span></li>
+          <li><span class="num" aria-hidden="true">3</span><span>回到 Claude，问它「我读过哪些关于……的书」</span></li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="key" class="key-band" aria-labelledby="key-title">
+      <div class="shell pad key">
+        <h2 id="key-title" class="serif">没有账号，没有云端。</h2>
+        <p>问集不注册、不登录。你的书、笔记和 wiki 全部存在自己电脑上。AI 功能用你自己的 API key，填在设置里，费用直接付给模型服务商，我们碰不到你的内容。</p>
+        <div class="key-tags">
+          <span>DeepSeek · 对话与翻译</span>
+          <span>硅基流动 · 检索</span>
+          <span>阿里云百炼 · 转写（可选）</span>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="shell pad site-footer">
+    <div class="brand">
+      <img src="wenji-icon.png" alt="" width="20" height="20">
+      <span>问集 · v1.0.0</span>
+    </div>
+    <div class="footer-links">
+      <!-- TODO: GitHub 链接待确认 -->
+      <a class="todo-link" href="https://github.com/BeverlyShi/reading">GitHub</a>
+      <!-- TODO: Releases 链接待确认 -->
+      <a class="todo-link" href="https://github.com/BeverlyShi/reading/releases">全部版本</a>
+      <!-- TODO: 联系方式待补 -->
+      <a class="todo-link" href="#">联系作者</a>
+    </div>
+  </footer>
+
+</body>
+</html>
