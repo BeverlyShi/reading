@@ -415,9 +415,10 @@ export class ArticleParser implements BookParser {
     let rawText = textToParagraphs(text) + photosToFigures(photos);
     let title = `${tweet.author.name}: ${text.split('\n')[0].trim().slice(0, 60)}`;
 
-    if (!text && tweet.article) {
-      const blocks = tweet.article.content?.blocks ?? [];
-      rawText = twitterBlocksToHtml(blocks) + photosToFigures(photos);
+    // 长文优先：X 长文的 tweet.text 往往就是那条文章链接本身，不能拿「text 为空」当判据
+    const articleBlocks = tweet.article?.content?.blocks ?? [];
+    if (tweet.article && articleBlocks.length > 0) {
+      rawText = twitterBlocksToHtml(articleBlocks) + photosToFigures(photos);
       title = tweet.article.title || `${tweet.author.name}: ${tweet.article.preview_text ?? ''}`;
     }
 
