@@ -3,9 +3,12 @@
  *
  * 宽屏两态，由「开了几栏」决定，切换是结构变化不是动画：
  * ① 单页模式（一栏没开）：主栏没有卡片外壳，完整页头 + 720 正文，就是今天读一页的观感；
- * ② 多栏模式（开了栏）：切进工作台形态，主栏与预览栏一律 COL_W 等宽、都套栏卡片，
- *    原页面不再有特权，正文填满栏宽。
+ * ② 多栏模式（开了栏）：切进工作台形态，主栏与预览栏等宽、都套栏卡片，原页面不再有特权，
+ *    正文填满栏宽；栏宽按栏数摊，右栏同时按栏数降级（400 → 240 文字栏 → 48 图标轨），
+ *    让出来的宽度全给栏区。
  * 两态里局部关系图都钉在最右同一个位置——点节点那一刻，鼠标底下的东西不能搬家。
+ *
+ * 右栏讲谁跟着「聚焦栏」走：点哪一栏（鼠标按下或焦点进去）右栏就换成那一页。
  *
  * 窄屏（<1024px）不启用多栏：退回今天的上下堆叠版面，节点点击照旧整页跳转。
  *
@@ -21,8 +24,9 @@ import { cn } from '@/lib/utils';
 import { ColumnFrame } from './ColumnFrame';
 import { PeekColumn } from './PeekColumn';
 import { PeekContext, type OpenPeek } from './peekContext';
+import { RailPanel, type RailTier } from './RailPanel';
 import { RelationGraph } from './RelationGraph';
-import { COL_W, GAP, usePeekColumns } from './usePeekColumns';
+import { GAP, usePeekColumns } from './usePeekColumns';
 import { typeDotClass } from './wikiVisuals';
 
 export function WikiPageShell({ page, title, meta, header, body, aside, sidebar, index, names, onOpenPage, onOpenBook }: {
@@ -55,6 +59,9 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
   const openRels = new Set(peek.open);
   // 开了栏就进多栏模式：一栏都没开时主栏不套卡片，读一页还是读一页
   const multi = peek.open.length > 0;
+  const tier = railTier(peek.open.length + 1, !!sidebar);
+  // 聚焦栏对应的页；那一栏刚被关掉或悬空就退回主页
+  const focusedPage = (peek.focused ? index.byRel.get(peek.focused) : null) ?? page;
 
   // 窄屏：一栏都不开，版面与多栏改造之前一致
   if (!peek.enabled) {
@@ -87,7 +94,8 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
             <ColumnBar
               open={peek.open}
               index={index}
-              onFocus={peek.focusColumn}
+              focused={peek.focused}
+              onFocus={i => { peek.focusColumn(i); peek.setFocused(peek.open[i]); }}
               onCloseAll={peek.closeAll}
             />
           )}
@@ -101,7 +109,9 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
               */}
               <ColumnFrame
                 bare={!multi}
-                width={COL_W}
+                width={peek.colW}
+                focused={multi && peek.focused === null}
+                onFocusIn={() => peek.setFocused(null)}
                 dot={typeDotClass(page.type)}
                 title={title}
                 titleHint={page.rel}
@@ -120,7 +130,10 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
                   rel={rel}
                   page={index.byRel.get(rel)}
                   names={names}
+                  width={peek.colW}
                   pinned={peek.pinned.has(rel)}
+                  focused={peek.focused === rel}
+                  onFocusIn={() => peek.setFocused(rel)}
                   // 出处角标点「打开来源」：这一栏开出来后滚到那一段并高亮
                   locate={peek.anchor?.rel === rel
                     ? { blockId: peek.anchor.blockId, seq: peek.anchor.seq }
@@ -136,28 +149,38 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
           </div>
         </div>
       </PeekContext.Provider>
-      <aside className="w-[400px] shrink-0 h-full overflow-y-auto border-l border-border px-4 py-5 space-y-4">
-        {sidebar ? sidebar(peek.openPeek, openRels) : (
-          <>
-            <RelationGraph
-              page={page}
-              index={index}
-              openRels={openRels}
-              onOpenPage={peek.openPeek}
-              onOpenBook={onOpenBook}
-            />
-            {aside}
-          </>
-        )}
-      </aside>
+      <RailPanel
+        tier={tier}
+        page={focusedPage}
+        isMain={focusedPage.rel === page.rel}
+        index={index}
+        names={names}
+        openRels={openRels}
+        aside={aside}
+        sidebar={sidebar}
+        onOpenPage={peek.openPeek}
+        onOpenBook={onOpenBook}
+      />
     </div>
   );
 }
 
+/**
+ * 右栏形态由栏数定：一栏时不变（400 整块），两栏缩成文字栏，三栏起缩成图标轨。
+ * 线索面板（输出页）没有文字栏这一档——密集面板缩到 240 只会两头不讨好，直接进图标轨。
+ */
+function railTier(count: number, hasSidebar: boolean): RailTier {
+  if (count === 1) return 'full';
+  if (hasSidebar) return 'icon';
+  return count === 2 ? 'text' : 'icon';
+}
+
 /** 栏区顶部的工具条：开了栏才出，左边是定位用的标题 chip，右边报栏数并一键收摊 */
-function ColumnBar({ open, index, onFocus, onCloseAll }: {
+function ColumnBar({ open, index, focused, onFocus, onCloseAll }: {
   open: string[];
   index: WikiIndex;
+  /** 聚焦栏：主栏不在 chip 里，所以只高亮预览栏那几个 */
+  focused: string | null;
   onFocus: (index: number) => void;
   onCloseAll: () => void;
 }) {
@@ -170,8 +193,10 @@ function ColumnBar({ open, index, onFocus, onCloseAll }: {
             onClick={() => onFocus(i)}
             title={rel}
             className={cn(
-              'h-5 shrink-0 max-w-[160px] truncate px-2 rounded-full bg-muted',
-              'text-[11px] text-foreground/80 hover:bg-muted/70 transition-colors',
+              'h-5 shrink-0 max-w-[160px] truncate px-2 rounded-full text-[11px] transition-colors',
+              focused === rel
+                ? 'bg-primary/10 text-primary'
+                : 'bg-muted text-foreground/80 hover:bg-muted/70',
             )}
           >
             {index.byRel.get(rel)?.title ?? rel}

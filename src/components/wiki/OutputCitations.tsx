@@ -10,15 +10,25 @@ import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 
+/** 引用这一页的输出页：入链里筛出 type=output 就是全部答案 */
+export function outputCitations(page: WikiPage, index: WikiIndex): WikiPage[] {
+  return (index.backlinks.get(page.rel) ?? [])
+    .map(rel => index.byRel.get(rel))
+    .filter((p): p is WikiPage => p?.type === 'output');
+}
+
+/** 只要个数：右栏图标轨上的被引数角标用它，不必把整块组件搬过去 */
+export function countOutputCitations(page: WikiPage, index: WikiIndex): number {
+  return outputCitations(page, index).length;
+}
+
 export function OutputCitations({ page, index, onOpenPage }: {
   page: WikiPage;
   index: WikiIndex;
   onOpenPage: (rel: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const outputs = (index.backlinks.get(page.rel) ?? [])
-    .map(rel => index.byRel.get(rel))
-    .filter((p): p is WikiPage => p?.type === 'output');
+  const outputs = outputCitations(page, index);
 
   if (outputs.length === 0) return null;
 
