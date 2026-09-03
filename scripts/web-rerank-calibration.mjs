@@ -16,8 +16,8 @@
  *   TAVILY_API_KEY=xxx
  *   BOCHA_API_KEY=yyy
  *
- * Rerank base URL 读仓库根 .env 的 VITE_EMBEDDING_PROXY_URL；siliconflow token 读 Keychain
- * （service=reading-sby, account=siliconflow-proxy），与 App 同源。
+ * Rerank base URL 是常量（同 @reading/core 的 SILICONFLOW_BASE_URL）；siliconflow Key 读
+ * Keychain（service=reading-sby, account=siliconflow），与 App 同源。
  */
 
 import { execFileSync } from 'node:child_process';
@@ -34,7 +34,6 @@ for (let i = 2; i < process.argv.length; i += 2) {
 }
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
-const repoRoot = join(scriptDir, '..');
 const keysPath = args.keys;
 const questionsPath = args.questions ?? join(scriptDir, 'web-rerank-calibration-questions.json');
 const outPath = args.out ?? join(scriptDir, 'web-rerank-calibration-results.json');
@@ -56,17 +55,16 @@ function loadKeys() {
   return keys;
 }
 
+// 与 @reading/core 的 SILICONFLOW_BASE_URL 同值（.mjs 引不动 TS 源，这里抄一份）
 function loadProxyUrl() {
-  const env = readFileSync(join(repoRoot, '.env'), 'utf8');
-  const m = env.match(/VITE_EMBEDDING_PROXY_URL\s*=\s*"?([^"\s]+)"?/);
-  if (!m) throw new Error('.env 中找不到 VITE_EMBEDDING_PROXY_URL');
-  return m[1].replace(/\/$/, '');
+  return 'https://api.siliconflow.cn';
 }
 
 function loadToken() {
   return execFileSync(
     'security',
-    ['find-generic-password', '-s', 'reading-sby', '-a', 'siliconflow-proxy', '-w'],
+    // 钥匙串条目改名过（siliconflow-proxy → siliconflow），旧安装里可能还是旧名
+    ['find-generic-password', '-s', 'reading-sby', '-a', 'siliconflow', '-w'],
     { encoding: 'utf8' },
   ).trim();
 }

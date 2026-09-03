@@ -1,11 +1,11 @@
 /**
  * rerankService.ts — 精排服务（BEV-328）
  * 使用 bge-reranker-v2-m3 对检索候选段落按相关度重排。
- * 代理同 embeddingService（/v1/rerank），容错降级回纯 cosine 路径。
+ * 地址与 Key 同 embeddingService（/v1/rerank），容错降级回纯 cosine 路径。
  */
 
 import { appFetch } from './httpClient';
-import { getSiliconflowKey, requireEmbeddingProxyUrl } from './embeddingService';
+import { getSiliconflowKey, SILICONFLOW_BASE_URL } from './embeddingService';
 import { getDb } from './db';
 import { isTauri } from './env';
 import { RERANK_MODEL } from './retrieval/constants';
@@ -165,7 +165,7 @@ export async function rerankDocuments(query: string, documents: string[]): Promi
     return [];
   }
 
-  const url = `${requireEmbeddingProxyUrl()}/v1/rerank`;
+  const url = `${SILICONFLOW_BASE_URL}/v1/rerank`;
 
   for (let attempt = 0; ; attempt++) {
     let res: Response;

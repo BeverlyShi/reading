@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   Dialog,
   DialogContent,
@@ -22,10 +23,59 @@ interface ApiKeySettingsDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
+/** 一把 Key 的字段：标题 + 管哪些功能 + 必填/可选 + 去哪儿领 */
+function KeyField({
+  id,
+  label,
+  desc,
+  required,
+  applyUrl,
+  placeholder,
+  value,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  desc: string;
+  required: boolean;
+  applyUrl: string;
+  placeholder: string;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-baseline justify-between gap-2">
+        <label className="text-xs font-medium text-foreground" htmlFor={id}>
+          {label}
+          <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
+            {required ? '必填' : '可选'}
+          </span>
+        </label>
+        <button
+          type="button"
+          onClick={() => { void openUrl(applyUrl); }}
+          className="text-[11px] text-brand hover:underline shrink-0"
+        >
+          去获取
+        </button>
+      </div>
+      <p className="text-[11px] text-muted-foreground">{desc}</p>
+      <Input
+        id={id}
+        type="password"
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        placeholder={placeholder}
+      />
+    </div>
+  );
+}
+
 export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialogProps) {
   const setApiKey = useTranslationStore(s => s.setApiKey);
   const [deepseekDraft, setDeepseekDraft] = useState('');
-  const [embeddingDraft, setEmbeddingDraft] = useState('');
+  const [siliconflowDraft, setSiliconflowDraft] = useState('');
   const [dashscopeDraft, setDashscopeDraft] = useState('');
   const [tavilyDraft, setTavilyDraft] = useState('');
   const [bochaDraft, setBochaDraft] = useState('');
@@ -36,7 +86,7 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
     let cancelled = false;
 
     const loadKeys = async () => {
-      const [deepseek, embedding, dashscope, tavily, bocha] = await Promise.all([
+      const [deepseek, siliconflow, dashscope, tavily, bocha] = await Promise.all([
         getApiKey().catch(() => ''),
         getSiliconflowKey().catch(() => ''),
         getDashscopeKey().catch(() => ''),
@@ -45,7 +95,7 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
       ]);
       if (cancelled) return;
       setDeepseekDraft(deepseek);
-      setEmbeddingDraft(embedding);
+      setSiliconflowDraft(siliconflow);
       setDashscopeDraft(dashscope);
       setTavilyDraft(tavily);
       setBochaDraft(bocha);
@@ -60,7 +110,7 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
     try {
       await Promise.all([
         setApiKey(deepseekDraft.trim()),
-        saveSiliconflowKey(embeddingDraft.trim()),
+        saveSiliconflowKey(siliconflowDraft.trim()),
         saveDashscopeKey(dashscopeDraft.trim()),
         saveKeychainKey('tavily', tavilyDraft.trim(), 'tavily_api_key'),
         saveKeychainKey('bocha', bochaDraft.trim(), 'bocha_api_key'),
@@ -81,75 +131,65 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
         <DialogHeader>
           <DialogTitle>API 设置</DialogTitle>
           <DialogDescription>
-            配置 DeepSeek、语义检索与视频/音频转写所需的密钥。
+            问集不带 AI 账号，AI 功能用你自己的 API key。key 只存在本机系统钥匙串里。
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4">
-          <div className="space-y-2">
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="deepseek-api-key">
-              DeepSeek API Key
-            </label>
-            <Input
-              id="deepseek-api-key"
-              type="password"
-              value={deepseekDraft}
-              onChange={e => setDeepseekDraft(e.target.value)}
-              placeholder="sk-..."
-            />
-          </div>
+          <KeyField
+            id="deepseek-api-key"
+            label="DeepSeek API Key"
+            desc="对话、翻译、wiki 提炼"
+            required
+            applyUrl="https://platform.deepseek.com/api_keys"
+            placeholder="sk-..."
+            value={deepseekDraft}
+            onChange={setDeepseekDraft}
+          />
 
-          <div className="space-y-2">
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="embedding-api-key">
-              Embedding Proxy Token
-            </label>
-            <Input
-              id="embedding-api-key"
-              type="password"
-              value={embeddingDraft}
-              onChange={e => setEmbeddingDraft(e.target.value)}
-              placeholder="proxy token"
-            />
-          </div>
+          <KeyField
+            id="siliconflow-api-key"
+            label="硅基流动 API Key"
+            desc="向量检索与精排"
+            required
+            applyUrl="https://cloud.siliconflow.cn/account/ak"
+            placeholder="sk-..."
+            value={siliconflowDraft}
+            onChange={setSiliconflowDraft}
+          />
 
-          <div className="space-y-2">
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="dashscope-api-key">
-              阿里云百炼 API Key（视频/音频转写）
-            </label>
-            <Input
-              id="dashscope-api-key"
-              type="password"
-              value={dashscopeDraft}
-              onChange={e => setDashscopeDraft(e.target.value)}
-              placeholder="sk-...（Paraformer 语音转写用）"
-            />
-          </div>
+          <KeyField
+            id="dashscope-api-key"
+            label="阿里云百炼 API Key"
+            desc="音频/视频转写"
+            required={false}
+            applyUrl="https://bailian.console.aliyun.com/"
+            placeholder="sk-...（Paraformer 语音转写用）"
+            value={dashscopeDraft}
+            onChange={setDashscopeDraft}
+          />
 
-          <div className="space-y-2">
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="tavily-api-key">
-              Tavily API Key（联网搜索）
-            </label>
-            <Input
-              id="tavily-api-key"
-              type="password"
-              value={tavilyDraft}
-              onChange={e => setTavilyDraft(e.target.value)}
-              placeholder="tvly-..."
-            />
-          </div>
+          <KeyField
+            id="tavily-api-key"
+            label="Tavily API Key"
+            desc="网页搜索与网页正文提取"
+            required={false}
+            applyUrl="https://app.tavily.com/"
+            placeholder="tvly-..."
+            value={tavilyDraft}
+            onChange={setTavilyDraft}
+          />
 
-          <div className="space-y-2">
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="bocha-api-key">
-              博查 API Key（联网搜索）
-            </label>
-            <Input
-              id="bocha-api-key"
-              type="password"
-              value={bochaDraft}
-              onChange={e => setBochaDraft(e.target.value)}
-              placeholder="bocha-..."
-            />
-          </div>
+          <KeyField
+            id="bocha-api-key"
+            label="博查 API Key"
+            desc="网页搜索，中文结果更好"
+            required={false}
+            applyUrl="https://open.bochaai.com/"
+            placeholder="bocha-..."
+            value={bochaDraft}
+            onChange={setBochaDraft}
+          />
 
           {/* 浏览器插件导入：只读展示 + 复制，不参与本弹窗的保存/取消 */}
           <div className="pt-4 border-t">

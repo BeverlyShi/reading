@@ -42,9 +42,9 @@ export function createNodeSearchBooks(
 
     if (!(await hasKey())) {
       throw new McpToolError(
-        '未配置向量化 Key（siliconflow-proxy），无法做语义检索。'
-        + '请在 Reading app 的「设置 → API 设置」里填入 Key（无头模式从同一个系统钥匙串读取），'
-        + '或为本进程设置环境变量 READING_PROXY_TOKEN。本次没有检索，不要把空结果当成「书里没有」。',
+        '未配置 硅基流动 API Key，请在设置中填写，否则无法做语义检索。'
+        + '（无头模式与 app 读同一个系统钥匙串条目。）'
+        + '本次没有检索，不要把空结果当成「书里没有」。',
       );
     }
 

@@ -19,6 +19,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { getDb } from './db';
 import { embedQuery, getSiliconflowKey } from './embeddingService';
 import { rerankDocuments } from './rerankService';
+import { NoApiKeyError } from './llm/types';
 import type { ParagraphChunk } from '../types/mindmap';
 import { normalizeHref } from '../utils/hrefUtils';
 import { rrfMerge } from './retrieval/rrf';
@@ -217,7 +218,7 @@ async function embedQueryPort(text: string): Promise<number[]> {
   const apiKey = await getSiliconflowKey();
   if (!apiKey) {
     console.warn('[search] 无 siliconflow key，跳过语义检索');
-    throw new Error('无 siliconflow key');
+    throw new NoApiKeyError('硅基流动');
   }
   return embedQuery(text, apiKey);
 }

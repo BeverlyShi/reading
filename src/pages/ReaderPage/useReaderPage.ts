@@ -104,7 +104,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: U
     try {
       await saveSiliconflowKey(proxyTokenDraft);
     } catch (e) {
-      console.error('[reader] 保存代理 token 失败:', e);
+      console.error('[reader] 保存硅基流动 API Key 失败:', e);
       toast.error('保存失败：无法写入 Keychain');
     }
   }, [proxyTokenDraft]);

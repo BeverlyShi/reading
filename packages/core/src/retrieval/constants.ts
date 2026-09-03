@@ -34,6 +34,13 @@ export const HYBRID_CAND_K = 20;
 export const RRF_K = 60;
 
 /**
+ * 硅基流动官方 API 根地址。前端（embeddingService / rerankService）与无头侧
+ * （node/http.ts）共用这一份——历史上它是构建期环境变量 VITE_EMBEDDING_PROXY_URL
+ * 注入的「自建代理地址」，代理早已下线、值一直是官方直连，BYOK 后干脆收成常量。
+ */
+export const SILICONFLOW_BASE_URL = 'https://api.siliconflow.cn';
+
+/**
  * 硅基流动 API 实际接受的 embedding 模型名（请求体用）。
  * 产品与评测各硬编码一份是既有的漂移源（BEV-378 A1），统一收口到此处。
  */

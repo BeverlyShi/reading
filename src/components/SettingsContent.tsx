@@ -117,23 +117,23 @@ export function SettingsContent({
 
         <div className="h-px bg-border/40" />
 
-        {/* SiliconFlow Proxy Token */}
+        {/* 硅基流动 API Key（向量检索与精排） */}
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground mb-2">语义检索 · Proxy Token</p>
+          <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground mb-2">语义检索 · 硅基流动 Key</p>
           <div className="flex gap-1.5">
             <Input
               type="password"
-              placeholder="proxy token"
+              placeholder="sk-...（硅基流动）"
               value={proxyTokenDraft}
               onChange={e => onProxyTokenDraft(e.target.value)}
               className="h-7 text-xs flex-1"
             />
             <button
-              aria-label="保存 Proxy Token"
+              aria-label="保存硅基流动 API Key"
               onClick={async () => {
                 try {
                   await onSaveProxyToken();
-                  toast.success('Proxy Token 已保存');
+                  toast.success('硅基流动 API Key 已保存');
                 } catch {
                   toast.error('保存失败，请查看控制台');
                 }

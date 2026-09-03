@@ -3,10 +3,23 @@
  * 支持 Tavily（英文主）和博查（中文主）两家供应商，直连官方 API，带 fallback 和 rerank 弱命中判定。
  */
 
+import { toast } from 'sonner';
 import { appFetch } from './httpClient';
 import { detectQueryLang, getWebRerankThresholds } from './rerankService';
 import { isTauri } from './env';
 import { getKeychainKey } from './apiKeyStore';
+
+/**
+ * 缺 Key 时联网搜索原地返回空数组，用户只看到「没搜到」——BYOK 之后这是常态，
+ * 必须说出来。每家每次会话只提示一次（一轮问答可能连搜好几次，弹一串没意义）。
+ */
+const warnedMissingKey = new Set<string>();
+
+function warnMissingKeyOnce(providerLabel: string): void {
+  if (warnedMissingKey.has(providerLabel)) return;
+  warnedMissingKey.add(providerLabel);
+  toast.warning(`未配置 ${providerLabel} API Key，网页搜索已跳过`);
+}
 
 export interface WebSearchResult {
   title: string;
@@ -89,6 +102,7 @@ async function searchTavily(query: string, freshness?: string, topic?: string): 
     const key = await getKeychainKey('tavily', 'tavily_api_key');
     if (!key) {
       console.warn('[web] 无 Tavily API key，跳过搜索');
+      warnMissingKeyOnce('Tavily');
       return [];
     }
 
@@ -127,6 +141,7 @@ async function searchBocha(query: string, freshness?: string): Promise<WebSearch
     const key = await getKeychainKey('bocha', 'bocha_api_key');
     if (!key) {
       console.warn('[web] 无博查 API key，跳过搜索');
+      warnMissingKeyOnce('博查');
       return [];
     }
 

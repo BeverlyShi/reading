@@ -24,8 +24,8 @@
  *     [--candidates 30] [--rerank on|off] [--out /tmp/rag-eval-results.json]
  *   （--golden 为 --set 的旧别名，保持兼容；亦可用 `pnpm eval:rag -- ...`。）
  *
- * 代理 URL 读仓库根 .env 的 VITE_EMBEDDING_PROXY_URL；token 读 Keychain
- * （service=reading-sby, account=siliconflow-proxy），与 App 同源。
+ * 地址是常量（同 @reading/core 的 SILICONFLOW_BASE_URL）；Key 读 Keychain
+ * （service=reading-sby, account=siliconflow），与 App 同源。
  */
 
 import { execFileSync } from 'node:child_process';
@@ -60,20 +60,23 @@ if (!dbPath) {
 }
 
 // ── 凭证 ────────────────────────────────────────────────────────────────────
-function loadProxyUrl() {
-  const env = readFileSync(join(repoRoot, '.env'), 'utf8');
-  const m = env.match(/VITE_EMBEDDING_PROXY_URL\s*=\s*"?([^"\s]+)"?/);
-  if (!m) throw new Error('.env 中找不到 VITE_EMBEDDING_PROXY_URL');
-  return m[1].replace(/\/$/, '');
-}
+// 与 @reading/core 的 SILICONFLOW_BASE_URL 同值（.mjs 引不动 TS 源，这里抄一份）
+const SILICONFLOW_BASE_URL = 'https://api.siliconflow.cn';
 function loadToken() {
-  return execFileSync(
-    'security',
-    ['find-generic-password', '-s', 'reading-sby', '-a', 'siliconflow-proxy', '-w'],
-    { encoding: 'utf8' },
-  ).trim();
+  // 钥匙串条目改名过（siliconflow-proxy → siliconflow），新名读不到时退旧名
+  for (const account of ['siliconflow', 'siliconflow-proxy']) {
+    try {
+      const token = execFileSync(
+        'security',
+        ['find-generic-password', '-s', 'reading-sby', '-a', account, '-w'],
+        { encoding: 'utf8' },
+      ).trim();
+      if (token) return token;
+    } catch { /* 无此条目，试下一个 */ }
+  }
+  throw new Error('Keychain 里找不到硅基流动 API Key（reading-sby / siliconflow）');
 }
-const client = createProxyClient({ proxyUrl: loadProxyUrl(), token: loadToken() });
+const client = createProxyClient({ proxyUrl: SILICONFLOW_BASE_URL, token: loadToken() });
 
 // ── 数据加载 + 锚点自检（两条链路共用：都要保证锚点确实存在于语料）───────────
 const set = normalizeSet(JSON.parse(readFileSync(setPath, 'utf8')));

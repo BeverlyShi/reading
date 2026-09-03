@@ -110,25 +110,25 @@ async function tryLoadRagCorpus(topicName) {
   }
 }
 
-/** embedding 代理凭证：URL 读仓库根 .env；token 优先环境变量，退 macOS Keychain。 */
+/** 硅基流动凭证：地址是常量；Key 优先环境变量，退 macOS Keychain（新名 → 旧名）。 */
 async function loadRagProxyClient() {
-  const env = await readFile(join(HERE, '../..', '.env'), 'utf8')
-    .catch(() => { throw new Error('读取仓库根 .env 失败（缺 VITE_EMBEDDING_PROXY_URL）'); });
-  const m = env.match(/VITE_EMBEDDING_PROXY_URL\s*=\s*"?([^"\s]+)"?/);
-  if (!m) throw new Error('.env 中找不到 VITE_EMBEDDING_PROXY_URL');
-  let token = process.env.SILICONFLOW_PROXY_TOKEN || '';
-  if (!token) {
+  // 与 @reading/core 的 SILICONFLOW_BASE_URL 同值（.mjs 引不动 TS 源，这里抄一份）
+  const baseUrl = 'https://api.siliconflow.cn';
+  let token = process.env.SILICONFLOW_API_KEY || '';
+  for (const account of token ? [] : ['siliconflow', 'siliconflow-proxy']) {
     try {
       const { stdout } = await execFileAsync(
         'security',
-        ['find-generic-password', '-s', 'reading-sby', '-a', 'siliconflow-proxy', '-w'],
+        ['find-generic-password', '-s', 'reading-sby', '-a', account, '-w'],
       );
       token = stdout.trim();
-    } catch {
-      throw new Error('获取代理 token 失败（Keychain 不可用，可设 SILICONFLOW_PROXY_TOKEN 环境变量）');
-    }
+      if (token) break;
+    } catch { /* 无此条目，试下一个 */ }
   }
-  return createProxyClient({ proxyUrl: m[1].replace(/\/$/, ''), token });
+  if (!token) {
+    throw new Error('获取硅基流动 API Key 失败（Keychain 不可用，可设 SILICONFLOW_API_KEY 环境变量）');
+  }
+  return createProxyClient({ proxyUrl: baseUrl, token });
 }
 
 /** 主题下的书（BEV-378 A1 product 链路枚举用）：主题不存在或无书直接抛错，不静默降级。 */
