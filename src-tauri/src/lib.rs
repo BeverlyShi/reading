@@ -13,7 +13,9 @@ mod transcribe;
 mod vector;
 mod wiki;
 
-const KEYRING_SERVICE: &str = "reading-sby";
+const KEYRING_SERVICE: &str = "wenji";
+// 改名前的服务名：老用户的 Key 存在这里，新名读不到时回退读一次并迁过来（旧条目不删）。
+const LEGACY_KEYRING_SERVICE: &str = "reading-sby";
 pub(crate) const DB_KEY: &str = "sqlite:reading-sby.db";
 
 #[tauri::command]
@@ -21,7 +23,18 @@ fn get_api_key(provider: String) -> Result<String, String> {
     let entry = Entry::new(KEYRING_SERVICE, &provider).map_err(|e| e.to_string())?;
     match entry.get_password() {
         Ok(key) => Ok(key),
-        Err(KeyringError::NoEntry) => Ok(String::new()),
+        Err(KeyringError::NoEntry) => {
+            let legacy = Entry::new(LEGACY_KEYRING_SERVICE, &provider).map_err(|e| e.to_string())?;
+            match legacy.get_password() {
+                // 迁移一次，之后都走新服务名；写失败不影响本次读取。
+                Ok(key) => {
+                    let _ = entry.set_password(&key);
+                    Ok(key)
+                }
+                Err(KeyringError::NoEntry) => Ok(String::new()),
+                Err(e) => Err(e.to_string()),
+            }
+        }
         Err(e) => Err(e.to_string()),
     }
 }

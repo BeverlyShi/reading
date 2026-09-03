@@ -324,7 +324,7 @@ pub async fn transcribe_media(
     };
 
     let client = reqwest::Client::builder()
-        .user_agent("reading-sby/0.1")
+        .user_agent("wenji/0.1")
         .build()
         .map_err(|e| format!("构造 HTTP 客户端失败: {e}"))?;
 
@@ -716,7 +716,7 @@ pub async fn transcribe_remote(
     let cache_file = dir.join("transcript.json");
 
     let client = reqwest::Client::builder()
-        .user_agent("reading-sby/0.1")
+        .user_agent("wenji/0.1")
         .build()
         .map_err(|e| format!("构造 HTTP 客户端失败: {e}"))?;
 

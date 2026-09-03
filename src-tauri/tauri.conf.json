@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "reading-sby",
+  "productName": "Wenji",
   "version": "0.1.0",
   "identifier": "com.tauri-app.reading-sby",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "reading-sby",
+        "title": "问集",
         "width": 1280,
         "height": 900,
         "dragDropEnabled": true,
@@ -54,6 +54,11 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "category": "Productivity",
+    "copyright": "© 2026 Wenji",
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
