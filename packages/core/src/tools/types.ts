@@ -1,7 +1,7 @@
 /**
  * tools/types.ts — 工具语义层的入参出参与执行依赖（从 src/services/mcpBridgeService.ts 搬）。
  *
- * 这里的取数类型刻意只声明**工具真正读到的那几个字段**，不照抄 app 内的 Book / CardDoc /
+ * 这里的取数类型刻意只声明**工具真正读到的那几个字段**，不照抄 app 内的 Book /
  * NormalizedSearchResult：core 不该认识前端的领域模型，而前端那几个类型是这几个的超集，
  * 结构化类型让 productionMcpToolDeps 原样满足本接口，无需任何适配代码。
  */
@@ -14,7 +14,7 @@ export class McpToolError extends Error {
   }
 }
 
-/** 书目：list_books 的出参与 search_library 的取值域，只用得上这几个字段 */
+/** 书目：browse_library 的出参与 search_library 的取值域，只用得上这几个字段 */
 export interface McpBook {
   id: string;
   title: string;
@@ -24,6 +24,8 @@ export interface McpBook {
   sourceUrl?: string;
   createdAt?: number;
   topicId?: string | null;
+  /** 只对 format === 'transcript' 有意义：转写句已落库 = 转写完成（同书架卡片的口径） */
+  transcriptReady?: boolean;
 }
 
 /** 主题：browse_library 的总览行（books.topic_id 指向它） */
@@ -55,28 +57,6 @@ export interface McpChunk {
   seq: number;
   text: string;
   chapterTitle?: string;
-}
-
-/** 项目摘要里翻译用得上的那几个字段（ProjectSummary 的子集，统计一个都用不上） */
-export interface McpProjectRef {
-  id: string;
-  name: string;
-  sourceTopicId: string | null;
-  sourceBookIds: string[];
-}
-
-/** 画布范围：书镜头 / 项目镜头（同 app 内 CanvasScope） */
-export interface McpCanvasScope {
-  kind: 'book' | 'project';
-  id: string;
-}
-
-/** 画布写作卡片（CardDoc 的子集）。docJson 为 TipTap 文档 JSON 原文 */
-export interface McpCardDoc {
-  id: string;
-  title: string;
-  docJson: string;
-  updatedAt?: number;
 }
 
 /** 一条检索命中（NormalizedSearchResult 的子集，只取工具出参要用的字段） */
@@ -111,23 +91,29 @@ export interface McpSearchInput {
 }
 
 /**
- * 四件只读工具的执行依赖。app 内的生产接线见 mcpBridgeService.productionMcpToolDeps，
+ * 只读工具的执行依赖。app 内的生产接线见 mcpBridgeService.productionMcpToolDeps，
  * 无头侧见 core/node/deps.ts 的 createNodeToolDeps，单测一律自己传桩。
+ *
+ * findChunk / listChapterChunks / listIndexStatus / searchBooks 只服务已下架的
+ * search_library / read_source_context，等 RAG 恢复后跟着一起重新上架。
  */
 export interface McpToolDeps {
   listBooks: () => Promise<McpBook[]>;
   /** 全部主题（browse_library 的总览，books.topic_id 的取值域） */
   listTopics: () => Promise<McpTopic[]>;
-  /** 全部书的索引进度（browse_library 的三态与 search_library 的未就绪警告都读它） */
+  /** 全部书的索引进度（search_library 的未就绪警告读它） */
   listIndexStatus: () => Promise<McpBookIndexStatus[]>;
+  /**
+   * 一本书的纯文本正文（content_raw.raw_text；转写类回落 transcript_segments）。
+   * browse_library 第 3 档直接读它，**不走 paragraph_chunks / 索引**——索引没建好也读得到。
+   * 没有正文时返回空串（转写中、或 EPUB 这类没存纯文本的格式）。
+   */
+  getBookRawText: (bookId: string) => Promise<string>;
   /** 按 id 取一个段落块；库里没有这个 id 时返回 null（read_source_context 据此报错） */
   findChunk: (chunkId: string) => Promise<McpChunk | null>;
   /** 同一章的全部段落块（按 seq 升序 = 原文顺序） */
   listChapterChunks: (chapterChunkId: string) => Promise<McpChunk[]>;
-  listProjects: () => Promise<McpProjectRef[]>;
   searchBooks: (input: McpSearchInput) => Promise<McpSearchResult[]>;
-  /** 某个画布范围下的写作卡片（read_excerpts 的取数口，同 app 内画布用的那一份） */
-  loadCardDocs: (scope: McpCanvasScope) => Promise<McpCardDoc[]>;
   /** 按来源 URL 查已在架的书（import_article 先查重，命中就不再导一遍） */
   findBookBySourceUrl: (url: string) => Promise<McpBook | null>;
 }

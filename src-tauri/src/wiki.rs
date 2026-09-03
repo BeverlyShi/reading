@@ -134,7 +134,7 @@ relations:
 
 ## 收录工作流
 
-1. 读素材（从应用书库取原文：`browse_library` 定位书，`search_library` 搜正文，`read_source_context` 读上下文）。
+1. 读素材（从应用书库取原文，都用 `browse_library` 一件工具：不带参数列主题总览，传 `topic_id` 列这个主题下的书，传 `book_id` 读这本书的原文——正文长时用 `offset` / `max_chars` 翻页读完）。
 2. 写/更新 `sources/` 来源页（含 book_id）。
 3. 更新命中的问题页「当前回答」，重判 status；来源之间打架时，把对方页面记入 conflicts_with 并在正文写清分歧，不擅自裁决。
 4. 更新涉及的概念/实体页。

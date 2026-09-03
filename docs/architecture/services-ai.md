@@ -2,7 +2,7 @@
 
 > 最后核实：2026-08-23（老画布系统整体退役后）· 画布 AI 那一族服务（提炼落卡 / 关系判定 /
 > 落位 / 去重 / 分岛 / 生成文章）连同 `prompts/skills/` 已整体删除，画布不再有任何 AI 链路；
-> `canvasService` 退化成写作卡片的只读落库层（`canvas_cards` 唯一生产读方是 MCP `read_excerpts`；
+> `canvasService` 退化成写作卡片的只读落库层（`canvas_cards` 曾经的生产读方 MCP `read_excerpts` 已删；
 > 画布线 2026-08-30 整体退役，见 [canvas.md](canvas.md) 的退役记录）。
 > Agent V2 生产链仍为用户问题直入单 Agent tool loop；system prompt 不含当前问题，上下文为
 > 滚动摘要 + 近期原文 + 末尾 user 消息；恢复只读取 agent operation。
@@ -105,7 +105,7 @@
 | 对话 Agent（V1，**BEV-379 已退役删除**） | `aiChatService.ts` 现仅剩共享类型（Citation/CitationCandidate/AIChatMessage/BookContext/ResearchScope/SendMessageCallbacks，UI 与 V2 入口共用）+ 引用标记解析纯函数（parseCitationMarkers/parseEvidenceMarkers/parseWebMarkers/citationKey，历史消息角标渲染与评测判官仍在用）+ `aiChatStore.ts` re-export；原主循环编排与 `aiChatPhases/`（探测轮/研究环/作答环/证据账本/守门打回等）已随 BEV-379 整体删除，不再是生产路径。 | 生产链路已统一为 Agent V2（`agentV2/appEntry.sendMessageV2`），`useChatStream.ts` 只调它，无运行时开关。V1 两相位 ReAct 研究环（探测/研究/作答、E/W 证据账本、守门打回等）的历史设计细节已随代码删除，不再展开；等价能力见下方「Agent V2」行与 [agent-v2.md](agent-v2.md)。 |
 | Agent V2（**生产唯一链路；单 Agent Loop**） | `agentV2/appEntry.ts`（冻结问题/焦点并启动任务）、`agentV2/workflowMachine.ts` + `controller.ts`（仅 `agent_running` 执行态）、`agentV2/agent/`（system prompt、上下文组包、tool loop 与护栏）、`agentV2/agentAnswerActor.ts`（记忆召回、循环、引用晋升与答案渲染）、`agentV2/operation.ts` + `recovery.ts`（只按 agent operation 幂等恢复）、`agentV2/persistence/`、`agentV2/summary/` | 见下方「Agent V2 单循环上下文与持久化」节 + [agent-v2.md](agent-v2.md) |
 | 画布 AI | **整组已删除（2026-08-23）**：`cardExtractService`（提炼落卡）、`canvasExtractService`（回复→节点图）、`canvasRelationService`（跨簇关系）、`canvasPlacementService`（落位）、`canvasDedupService` + `canvasClusterDedupService`（去重）、`islandGroupingService`（分岛）。删除后画布再无任何 AI 链路，画布线本身也已于 2026-08-30 整体退役 |
-| 画布落库（**残余，画布线 2026-08-30 退役**） | `canvasService.ts`（barrel，再导出 `canvas/*`：只剩 `types` / `cardDocs`，另有内部 `dbUtil`；组件库、区域、卡内媒体等实现均已删除）——`canvas_cards` 只剩 MCP `read_excerpts` 一条读路径，无写方；`projectService.ts`（项目 CRUD + `ensureBookProject` / `promoteTopicToProject`）仍在用。详见 [canvas.md](canvas.md) 的退役记录 |
+| 画布落库（**残余，画布线 2026-08-30 退役**） | `canvasService.ts`（barrel，再导出 `canvas/*`：只剩 `types` / `cardDocs`，另有内部 `dbUtil`；组件库、区域、卡内媒体等实现均已删除）——`canvas_cards` 在 `read_excerpts` 删除后已无生产读写方；`projectService.ts`（项目 CRUD + `ensureBookProject` / `promoteTopicToProject`）仍在用。详见 [canvas.md](canvas.md) 的退役记录 |
 | 生成文章 | **已删除（2026-08-23）**：`articleDraftService.ts`（取材 + 写作执行器 `executeWriteArticle`）、`canvas/articles.ts`、`canvas/articleEvents.ts` 与 agent 的 `write_article` 工具整条链路随老画布退役 |
 | 检索 | `semanticSearchService.ts`（query→向量→top-k，BEV-41；BEV-328 精排插入：单书 top30 经精排返回 topk、跨书每本 8 候选合并 ≤50 经精排返回；重排后命中接 rerankScore）、`rerankService.ts`（BEV-328：bge-reranker-v2-m3 精排服务、弱命中双条件判定 T_high=0.25/T_low=0.15、query 语言检测）、`aiChatTools.ts` 中 `filterLowRerank()`（BEV-328 低分过滤：去重后新段按 rerankScore < T_low=0.15 移除，防低质段喂模型）、`clusterEmbeddingService.ts`（簇向量懒回填） |
 | 导入流水线 | `indexingService.ts`（编排）、`sentenceExtractor.ts`、`chunkingService.ts`、`embeddingService.ts`、`bookAnalysisService.ts`、`deepParse/chapterExtractor.ts` |
@@ -115,7 +115,7 @@
 | 翻译/定位 | `translationService.ts`（翻译 + Key 兼容封装，**仍存活**）、`citationLocator.ts`（引用→句级 CFI，BEV-155；逐字校验门 BEV-304：验真 + 信任分档） |
 | 工具 | `httpClient.ts`、`aiHttp.ts`（AI 请求重试/超时，BEV-298）、`apiKeyStore.ts`（Key 统一存取，BEV-298）、`jsonParse.ts`（LLM JSON 容错）、`env.ts`（isTauri）、`readingStatsService.ts`、`lightweightAiService.ts` |
 
-## MCP 对外工具（`mcpBridgeService.ts`，共 4 件）
+## MCP 对外工具（`mcpBridgeService.ts`，共 2 件）
 
 Rust 侧 `mcp_endpoint` 收到薄桥的 `POST /mcp/call` 后只做「校验 token + 转发 + 等回执」，工具真正的
 执行落在这个前端服务里：按工具名分发 → 复用 agent 那几件工具的取数链路 → 结果 invoke 回 Rust
@@ -125,20 +125,21 @@ app 内部对象）。
 
 | 工具 | 读/写 | 底层 |
 |---|---|---|
-| `browse_library` | 只读 | `bookService` 书目 + 主题 + `bookAnalysisService` 索引状态（主题总览 / 按主题或书名过滤，取代原 `list_books`） |
-| `search_library` | 只读 | `research/tools/searchBooks`（同 agent 的 `search_book`）；可传 `topic_id` 展开主题范围，出参带 `chunk_id`，范围内有书没索引好会在结果开头给警告 |
-| `read_source_context` | 只读 | `readSectionService` 的段落块取数——按 `chunk_id` 取同章相邻块 / 整章，命中块用 `>>> <<<` 标出 |
-| `read_excerpts` | 只读 | `canvas/cardDocs.listCardDocs`——读该书名下 `canvas_cards` 的**写作卡片纯文本**存量（画布退役后只读不写，不再有新卡），最多 50 张 |
-| `import_article` | **写** | `chatImportService.importToBookshelf`（同 agent 的 `import_to_bookshelf`；先查重，`topic_hint` 收下但不生效并在出参里明说） |
+| `browse_library` | 只读 | 唯一读入口，**三档钻取**：不传参 = 主题总览（每个主题的 `topic_id` / 名称 / 书数 + `uncategorized` 未归类档 + `total_books`）；传 `topic_id` = 该主题书单（`book_id` / 标题 / 作者 / `source_url` / `imported_at` / `status`，特殊值 `uncategorized` 列未归类）；传 `book_id` = **直接读 `content_raw.raw_text`**（转写类回落 `transcript_segments`），HTML 剥成纯文本后按 `offset` / `max_chars`（默认 20000、上限 50000）分页，出参带 `total_chars` / `has_more` / `next_offset`。两个 id 同传时 `book_id` 优先。不走 `paragraph_chunks` 与索引，所以 RAG 断了照样读得到正文 |
+| `import_article` | **写** | 唯一写入口，`chatImportService.importToBookshelf`（同 agent 的 `import_to_bookshelf`；先按 `source_url` 查重）。定位收窄为「Claude 自己 fetch 不到的链接 + 要转写的视频/播客」。出参只有 `url` / `title` / `book_id` / `status`（+ 失败时 `error_code` / `reason`）：不再回正文、摘要与主题，要读内容拿 `book_id` 走 `browse_library` 第 3 档；`exists` 一律带上已有那本的 `book_id`；`failed` 的 `reason` 里写清下一步（抓不下来 → 建议用户在 app 内用浏览器插件导入） |
 
-**`read_excerpts` 的口径（2026-08-23 随老画布退役重写）**：原先读的是画布岛/簇/节点那套结构化提炼，
-现在读写作卡片——`doc_json` 递归取 `text` 拼成纯文本、块级节点收尾补换行，单卡截断、最多 50 张。
-取数前有一步**对外不可见、对内绕不开的 id 名字空间翻译**：对外入参沿用书架的说法（`book_id` = 书），
-而卡片挂在 projects 上（一本书的卡片挂在这本书自己的项目下，见 `ensureBookProject`），所以先把 book
-翻成 project，**book 锚与 project 锚两边都读、按 id 去重合并**（早期卡落在 book 锚），翻不到就如实说明。
+**工具收敛到 2 件**（2026-09-02，4 → 2）：`search_library` / `read_source_context` **从对外清单下架，
+但代码不删**——它们建在索引产物上，而 RAG 写侧已断，新书搜出来一片空。`core/tools/searchLibrary.ts`、
+`readSourceContext.ts`、它们的取数口（`searchBooks` / `findChunk` / `listChapterChunks` /
+`listIndexStatus`）与单测全部留在原地，两处实现文件顶部有下架注释；恢复 RAG 后加回 `defs.ts` 的定义
+与两侧分发各一行即可重新上架。同批 `import_article` 删掉 `topic_hint` 入参。
+
+**`read_excerpts` 已删除**（2026-09-02，工具数 5 → 4）：它读的是画布写作卡片，画布整条线冻结退役后
+这件工具是死重，连同 `core/tools/readExcerpts.ts`、`McpToolDeps` 的 `listProjects` / `loadCardDocs`
+两个取数口与无头侧的实现一并删掉（`projects` / `canvas_cards` 表原样保留，不写迁移）。
 
 **随老画布退役的三件写入工具**（2026-08-23 删除，工具数 7 → 4）：往画布写内容的那三件随岛/簇/节点
-模型一起下线，待按写作卡片模型重做。用户侧的安装说明见 `docs/mcp桥安装指南.md`（已是 4 件的口径）。
+模型一起下线。用户侧的安装说明见 `docs/mcp桥安装指南.md`。
 
 ## 流完轻量清理与 suffix 双变体（V1 历史，BEV-313 D4）
 

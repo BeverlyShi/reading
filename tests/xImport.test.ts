@@ -176,6 +176,61 @@ describe('parseXTweet · 正文内嵌配图', () => {
   });
 });
 
+describe('parseXTweet · 长文（Twitter Article）', () => {
+  const ARTICLE_URL = 'https://x.com/i/article/1999888777';
+
+  function articleTweet() {
+    return {
+      // 长文的推文正文往往就是那条文章链接本身，不能拿「text 为空」当判据
+      text: 'https://t.co/abc123',
+      lang: 'zh',
+      author: { name: '爱丽丝', screen_name: 'alice', avatar_url: '' },
+      article: {
+        title: '长文标题',
+        preview_text: '预览文字',
+        content: {
+          blocks: [
+            { type: 'header-one', text: '第一章' },
+            { type: 'unstyled', text: '长文第一段' },
+            { type: 'unordered-list-item', text: '要点甲' },
+            { type: 'unordered-list-item', text: '要点乙' },
+          ],
+        },
+      },
+    };
+  }
+
+  it('推文正文只是链接时，仍走长文分支：标题取长文标题，正文取 blocks', async () => {
+    mockAppFetch.mockResolvedValueOnce(fxResponse(articleTweet()));
+
+    const r = await parser.quickParse({ type: 'path', path: ARTICLE_URL });
+
+    expect(r.title).toBe('长文标题');
+    expect(r.rawText).toContain('<h1>第一章</h1>');
+    expect(r.rawText).toContain('<p>长文第一段</p>');
+    expect(r.rawText).toContain('<ul><li>要点甲</li><li>要点乙</li></ul>');
+    // 裸链接的推文正文不该是入库正文
+    expect(r.rawText).not.toContain('t.co/abc123');
+    expect(r.author).toBe('爱丽丝 (@alice)');
+  });
+
+  it('article 存在但 blocks 为空 → 退回推文正文那条路', async () => {
+    mockAppFetch.mockResolvedValueOnce(
+      fxResponse({
+        text: '只有一条普通推文',
+        lang: 'zh',
+        author: { name: '爱丽丝', screen_name: 'alice', avatar_url: '' },
+        article: { title: '长文标题', content: { blocks: [] } },
+      }),
+    );
+
+    const r = await parser.quickParse({ type: 'path', path: TWEET_URL });
+
+    expect(r.title).toBe('爱丽丝: 只有一条普通推文');
+    expect(r.rawText).toContain('<p>只有一条普通推文</p>');
+  });
+});
+
 describe('非 X 的插件导入', () => {
   it('维持原样：整页消毒后入库', async () => {
     const r = await parser.quickParse(

@@ -4,7 +4,8 @@
 > （岛/簇/节点/边/大纲/产出物那一族）前端代码已一行不读不写，表与迁移历史原样保留、只剩 Rust 级联
 > 清理会顺手清行；**写作卡片画布（`canvas_cards` v83 / `canvas_components` v84 / `canvas_templates`
 > v85 / `canvas_regions` v86 / `canvas_card_media` v88）也已于 2026-08-30 随产品转向退役**，其中只有
-> `canvas_cards` 还剩 MCP `read_excerpts` 一条读路径（无写入口），其余四张无任何读写方，
+> `canvas_cards` 那条 MCP `read_excerpts` 读路径也已于 2026-09-02 随工具面收敛删除，五张表现在
+> 都无任何生产读写方，
 > 详见 [canvas.md](canvas.md)。
 > 主题大纲是 v90 新起的三表（`outline_nodes` / `outline_links` / `outline_versions`），与画布老表
 > 那一族的「大纲」没有任何关系；v91 再用三张 presentation 表记录画布托管关系、AI 基线和锁
@@ -53,7 +54,8 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
   （TipTap 文档 JSON 原文，事实源）+ 时间戳，一条 `(scope_kind, scope_id)` 联合索引。无外键、
   不接删主题/删书级联——读取一律按 scope 走，范围没了孤儿行就再也查不到。
   读写在 `src/services/canvas/cardDocs.ts`。**2026-08-23 起这是画布唯一的内容表；2026-08-30 画布退役
-  后应用侧没有写入口，只剩 MCP `read_excerpts` 一条读路径（`cardDocs.listCardDocs`）。**
+  后应用侧没有写入口，2026-09-02 删掉 MCP `read_excerpts` 后连读路径也没了（`cardDocs.listCardDocs`
+  只剩单测在调）。**
 - **v84**：画布组件库（2026-08-22）——新表 `canvas_components`（`name` / `height` /
   `fields_json` / `body` / `source` / `created_at`）。**刻意不分 scope**：组件是资产，跟字体、
   模板一个性质，加 scope 只会逼用户在每个范围里重新粘一遍。已插入卡片的方块是插入那一刻的**快照**
@@ -142,7 +144,7 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 | 语义分块/向量 | `sentences`、`chapter_chunks`、`paragraph_chunks`、`chunk_embeddings`（1024 维 float32 BLOB）；`cluster_embeddings` **已退役**（观点召回随老画布下线，写入命令 `write_cluster_embeddings_batch` 与检索命令 `search_similar_clusters` 均已删除，只剩级联清理会清行） |
 | 对话/账本（V1） | `ai_conversations`（对话历史，bookId 为会话界）、`chat_evidence`（会话账本证据，v47）、`chat_evidence_conflicts`（会话账本冲突，v47） |
 | Agent V2 上下文层（v50 起，与 V1 隔离） | `agent_conversations`（**= Session**，v70 起带 `title`/`last_active_at`）、`agent_messages`（原始消息，`env` 标识主题/书/书架环境，v71 起带 `scope` 记本轮范围）、`agent_rolling_summaries`（滚动摘要，一 Session 一行）、`agent_tasks`（FrozenTask）、`agent_operations`（幂等 operation log；当前 recovery 只读取 `<taskId>:agent`）、`agent_research_sessions`、`agent_research_state`、`agent_evidence`（Evidence Ledger，引文档案）、`agent_tool_traces`（Tool Trace 缓存，v72，短命草稿纸）、`agent_terminal_states`；`agent_pending_decisions` 物理保留但为 **legacy/dead**，仅兼容历史 schema/清理，不再有生产读写 |
-| 画布（写作卡片那一代，**已退役**，仅 `canvas_cards` 还剩一条读路径） | `canvas_cards`（写作卡片，v83；`collapsed` 列 v89）——应用侧无写入口，唯一生产读方是 MCP `read_excerpts`；`canvas_components`（组件库，v84）、`canvas_templates`（布局模板库，v85）、`canvas_regions`（画布上的模板区域，v86）、`canvas_card_media`（卡内媒体登记，v88）**自 2026-08-30 起无任何读写方**，同下方已退役口径 |
+| 画布（写作卡片那一代，**已退役**） | `canvas_cards`（写作卡片，v83；`collapsed` 列 v89）——应用侧无写入口，曾经的生产读方 MCP `read_excerpts` 已于 2026-09-02 删除；`canvas_components`（组件库，v84）、`canvas_templates`（布局模板库，v85）、`canvas_regions`（画布上的模板区域，v86）、`canvas_card_media`（卡内媒体登记，v88）**自 2026-08-30 起无任何读写方**，同下方已退役口径 |
 | 画布（**已退役**，见下） | `canvas_clusters`、`canvas_nodes`、`canvas_edges`、`canvas_islands`、`canvas_node_sources`、`canvas_layout`、`canvas_materials`、`canvas_change_sets`、`canvas_change_ops`、`canvas_merge_suggestions`、`canvas_articles`、`cluster_merged_sources`、`cluster_embeddings`、`canvas_presentations` / `canvas_presentation_bindings` / `canvas_presentation_aspects`（大纲呈现元数据，v91，随大纲线 2026-08 底退役） |
 | 主题大纲（v90，**已退役**） | `outline_nodes`（议题/观点/材料三层，带画布投影映射两列）、`outline_links`（观点间的冲突/对比）、`outline_versions`（快照式版本，回滚 = 恢复快照）——随大纲线 2026-08 底退役，表保留无读写 |
 | 项目 | `projects`、`project_books`、`project_included_books`；`project_node_overrides`、`project_node_inclusions`、`synthesis_sources` 随老画布一并退役（只剩级联清理读写） |
@@ -157,7 +159,7 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 新代码**禁止**再读写这一族表。
 **写作卡片画布（v83–v89）与大纲线（v90 / v91 六张表）自 2026-08-30 起同此口径**：产品转向 wiki 线性
 页面后代码全部删除（见 [canvas.md](canvas.md) / [outline.md](outline.md)），建表 SQL 与迁移条目原样留在
-`packages/core/src/db/schema/v70_plus.ts`，除 `canvas_cards` 那条 `read_excerpts` 读路径外没有任何读写方
+`packages/core/src/db/schema/v70_plus.ts`，没有任何生产读写方
 （连删书 / 删主题的级联清理都不接，孤儿行按 scope / topic 查不到即不会被读到），逐列说明见上方
 v83–v91 各条目（历史口径）。
 

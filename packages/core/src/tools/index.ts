@@ -13,4 +13,3 @@ export { hitToSearchResult, type SearchHitLike, type McpSearchResultWithBook } f
 export { browseLibrary } from './browseLibrary.js';
 export { searchLibrary } from './searchLibrary.js';
 export { readSourceContext } from './readSourceContext.js';
-export { readExcerpts, resolveBookProject, docPlainText } from './readExcerpts.js';

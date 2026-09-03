@@ -35,15 +35,15 @@
   媒体方块、我的资产面板、引用那一族组件）、画布工作台页 `src/pages/CanvasWorkspacePage*`、四个画布
   store（卡片 / 区域 / 样式 / 资产审核）、`src/services/presentation/` 与 `src/services/outline/`、
   MCP 侧四件画布资产工具，均已不存在。
-- **只剩一条读路径**：`src/services/canvas/` 留下 `cardDocs.ts` / `dbUtil.ts` / `types.ts`，
-  `canvas_cards` 的唯一生产读方是 MCP 的 `read_excerpts`（读用户当年写下的卡片正文，book 与 project
-  两个镜头各读一遍按 id 去重）；应用侧没有任何写入口。`CanvasScope` 类型仍被阅读器与 agent 外壳当作
-  「书 / 主题镜头」的范围标识复用。
+- **只剩一族取数函数**：`src/services/canvas/` 留下 `cardDocs.ts` / `dbUtil.ts` / `types.ts`，
+  `canvas_cards` 曾经的唯一生产读方是 MCP 的 `read_excerpts`，该工具已随工具面收敛一并删除
+  （2026-09-02），现在这族函数只剩单测在调；应用侧也没有任何写入口。`CanvasScope` 类型仍被阅读器与
+  agent 外壳当作「书 / 主题镜头」的范围标识复用。
 - **入口已摘**：侧栏点主题只展开折叠，不再开画布；设置 / 新建主题 / 拖书归类保留。
 - **表还在，但无读写**：v83–v91 的画布相关表（`canvas_cards` / `canvas_components` /
   `canvas_templates` / `canvas_regions` / `canvas_card_media` 与 v91 三张 presentation 表）建表 SQL 仍留在
-  `packages/core/src/db/schema/v70_plus.ts`，迁移只追加不改写；除上面那条 `canvas_cards` 读路径外没有
-  任何读写方（老画布那一族另有 Rust 删书 / 删主题级联清理会顺手清行）。逐列说明见
+  `packages/core/src/db/schema/v70_plus.ts`，迁移只追加不改写；生产代码里已没有任何读写方（老画布那
+  一族另有 Rust 删书 / 删主题级联清理会顺手清行）。逐列说明见
   [data-model.md](data-model.md)（历史口径）。
 - **文档归档**：`docs/画布布局模板-实施方案-20260823.md`、`docs/写作卡片内嵌媒体块-实施方案-20260823.md`、
   `docs/卡片引用与关联卡-实施方案-20260823.md`、`docs/画布资产V2-技术方案-20260826.md` 等方案稿仅作

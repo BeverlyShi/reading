@@ -1,23 +1,21 @@
 /**
- * 无头侧取数（core/node/deps.ts）：SQL 与前端 bookService / projectService / cardDocs
- * 同口径——列、排序、null 处理三样对上，MCP 在 app 关着时给出的结果才与 app 内一致。
+ * 无头侧取数（core/node/deps.ts）：SQL 与前端 bookService 同口径——列、排序、null 处理
+ * 三样对上，MCP 在 app 关着时给出的结果才与 app 内一致。
  */
 import { describe, it, expect } from 'vitest';
 import {
   findBookBySourceUrlFromDb,
   findChunkFromDb,
+  getBookRawTextFromDb,
   listBooksFromDb,
-  listCardDocsFromDb,
   listChapterChunksFromDb,
   listIndexStatusFromDb,
-  listProjectsFromDb,
   listTopicsFromDb,
 } from '../deps.js';
 import {
   makeMigratedDb,
   seedBook,
   seedChapterChunk,
-  seedProject,
   seedTopic,
   type TestDb,
 } from '../../testing/db.js';
@@ -51,9 +49,46 @@ describe('listBooksFromDb', () => {
     const books = await listBooksFromDb(db);
     expect(books.map(b => b.id)).toEqual(['b2', 'b1']);
     expect(books[0]).toEqual({
-      id: 'b2', title: '新书', format: 'epub', sourceUrl: 'https://x.test/a', createdAt: 200, topicId: null,
+      id: 'b2', title: '新书', format: 'epub', sourceUrl: 'https://x.test/a', createdAt: 200,
+      topicId: null, transcriptReady: false,
     });
     expect(books[1].author).toBe('余华');
+    db.close();
+  });
+
+  it('落了转写句的书 transcriptReady 为真（browse_library 的「转写中」看它）', async () => {
+    const db = await makeMigratedDb();
+    await book(db, 'b1', { format: 'transcript' });
+    await book(db, 'b2', { format: 'transcript' });
+    await db.execute(
+      "INSERT INTO transcript_segments (book_id, idx, start_ms, end_ms, text) VALUES ('b1', 0, 0, 100, '第一句')",
+    );
+
+    const ready = Object.fromEntries(
+      (await listBooksFromDb(db)).map(b => [b.id, b.transcriptReady]),
+    );
+    expect(ready).toEqual({ b1: true, b2: false });
+    db.close();
+  });
+});
+
+describe('getBookRawTextFromDb', () => {
+  it('先读 content_raw；转写类没有 content_raw 时回落逐句转写', async () => {
+    const db = await makeMigratedDb();
+    await book(db, 'b1', { format: 'article' });
+    await book(db, 'b2', { format: 'transcript' });
+    await db.execute("INSERT INTO content_raw (book_id, raw_text) VALUES ('b1', '<p>正文</p>')");
+    await db.execute(
+      "INSERT INTO transcript_segments (book_id, idx, start_ms, end_ms, text, clean_text) VALUES ('b2', 1, 0, 1, '原句二', '清洗句二')",
+    );
+    await db.execute(
+      "INSERT INTO transcript_segments (book_id, idx, start_ms, end_ms, text) VALUES ('b2', 0, 0, 1, '原句一')",
+    );
+
+    expect(await getBookRawTextFromDb(db, 'b1')).toBe('<p>正文</p>');
+    // 有 clean_text 用它，按 idx 升序拼
+    expect(await getBookRawTextFromDb(db, 'b2')).toBe('原句一\n清洗句二');
+    expect(await getBookRawTextFromDb(db, '不存在')).toBe('');
     db.close();
   });
 });
@@ -66,44 +101,6 @@ describe('findBookBySourceUrlFromDb', () => {
 
     expect((await findBookBySourceUrlFromDb(db, 'https://x.test/a'))?.id).toBe('new');
     expect(await findBookBySourceUrlFromDb(db, 'https://x.test/b')).toBeNull();
-    db.close();
-  });
-});
-
-describe('listProjectsFromDb', () => {
-  it('只列活项目，成员书按 added_at 升序', async () => {
-    const db = await makeMigratedDb();
-    await seedTopic(db, 't1');
-    await seedBook(db, 'b1');
-    await seedBook(db, 'b2');
-    await seedProject(db, 'p1', 't1');
-    await seedProject(db, 'p2', 't1', 1);
-    await db.execute('INSERT INTO project_books (project_id, book_id, added_at) VALUES (?, ?, ?)', ['p1', 'b2', 20]);
-    await db.execute('INSERT INTO project_books (project_id, book_id, added_at) VALUES (?, ?, ?)', ['p1', 'b1', 10]);
-
-    const projects = await listProjectsFromDb(db);
-    expect(projects.map(p => p.id)).toEqual(['p1']);
-    expect(projects[0].sourceBookIds).toEqual(['b1', 'b2']);
-    expect(projects[0].sourceTopicId).toBe('t1');
-    db.close();
-  });
-});
-
-describe('listCardDocsFromDb', () => {
-  it('按范围取卡片，created_at 升序', async () => {
-    const db = await makeMigratedDb();
-    const insert = async (id: string, kind: string, scopeId: string, createdAt: number) => {
-      await db.execute(
-        'INSERT INTO canvas_cards (id, scope_kind, scope_id, x, y, title, doc_json, created_at, updated_at) VALUES (?, ?, ?, 0, 0, ?, ?, ?, ?)',
-        [id, kind, scopeId, `标题${id}`, '{}', createdAt, createdAt],
-      );
-    };
-    await insert('c2', 'book', 'b1', 20);
-    await insert('c1', 'book', 'b1', 10);
-    await insert('c3', 'project', 'p1', 30);
-
-    expect((await listCardDocsFromDb(db, { kind: 'book', id: 'b1' })).map(c => c.id)).toEqual(['c1', 'c2']);
-    expect((await listCardDocsFromDb(db, { kind: 'project', id: 'p1' })).map(c => c.id)).toEqual(['c3']);
     db.close();
   });
 });

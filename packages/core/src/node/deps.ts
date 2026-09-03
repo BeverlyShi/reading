@@ -3,7 +3,6 @@
  *
  * SQL 与前端逐条对照：listBooks ↔ bookService.getAllBooks、listTopics ↔
  * bookService.getAllTopics、listIndexStatus ↔ bookAnalysisService.getBookIndexStates、
- * listProjects ↔ projectService.listProjects、loadCardDocs ↔ canvas/cardDocs.listCardDocs、
  * findBookBySourceUrl ↔ bookService.findBookBySourceUrl。占位符换成 `?`（node:sqlite
  * 只认位置参数），列与排序一字不改。
  *
@@ -19,10 +18,7 @@ import type { SqlExecutor } from '../db/types.js';
 import type {
   McpBook,
   McpBookIndexStatus,
-  McpCanvasScope,
-  McpCardDoc,
   McpChunk,
-  McpProjectRef,
   McpToolDeps,
   McpTopic,
 } from '../tools/types.js';
@@ -35,9 +31,16 @@ interface BookRow {
   source_url: string | null;
   created_at: number;
   topic_id: string | null;
+  transcript_ready: number;
 }
 
-const BOOK_COLUMNS = 'id, title, author, format, source_url, created_at, topic_id';
+/**
+ * transcript_ready ↔ 前端 getAllBooks 那句 `SELECT DISTINCT book_id FROM transcript_segments`：
+ * 转写句落库了才算转写完成，browse_library 的「转写中」状态读它。
+ */
+const BOOK_COLUMNS =
+  'id, title, author, format, source_url, created_at, topic_id,'
+  + ' EXISTS(SELECT 1 FROM transcript_segments t WHERE t.book_id = books.id) AS transcript_ready';
 
 function toMcpBook(row: BookRow): McpBook {
   return {
@@ -48,6 +51,7 @@ function toMcpBook(row: BookRow): McpBook {
     ...(row.source_url ? { sourceUrl: row.source_url } : {}),
     createdAt: row.created_at,
     topicId: row.topic_id,
+    transcriptReady: Boolean(row.transcript_ready),
   };
 }
 
@@ -64,6 +68,25 @@ export async function findBookBySourceUrlFromDb(db: SqlExecutor, url: string): P
     [url],
   );
   return rows.length > 0 ? toMcpBook(rows[0]) : null;
+}
+
+/**
+ * 一本书的纯文本正文：content_raw 是文章 / PDF 的落库处；转写类不写那张表，回落逐句转写
+ * （同 lightweightAiService.getSeedTextForBook 的取数口径）。两处都没有就返回空串。
+ */
+export async function getBookRawTextFromDb(db: SqlExecutor, bookId: string): Promise<string> {
+  const rows = await db.select<Array<{ raw_text: string }>>(
+    'SELECT raw_text FROM content_raw WHERE book_id = ? LIMIT 1',
+    [bookId],
+  );
+  const raw = rows[0]?.raw_text ?? '';
+  if (raw.trim()) return raw;
+
+  const segments = await db.select<Array<{ t: string }>>(
+    'SELECT COALESCE(clean_text, text) AS t FROM transcript_segments WHERE book_id = ? ORDER BY idx ASC',
+    [bookId],
+  );
+  return segments.map(row => row.t).filter(Boolean).join('\n');
 }
 
 /** 全部主题（同前端 bookService.getAllTopics 的排序，多带一列 summary 给 browse_library 用）。 */
@@ -138,47 +161,7 @@ export async function listChapterChunksFromDb(db: SqlExecutor, chapterChunkId: s
   return rows.map(toMcpChunk);
 }
 
-/**
- * 活项目列表（is_deleted=0）+ 各自的成员书。
- * 前端逐项目查一次 getProjectBookIds（N+1），这里一次拉回整张 project_books 再内存分组——
- * 结果完全相同（每个项目的成员按 added_at 升序），只是少了 N 次往返。
- */
-export async function listProjectsFromDb(db: SqlExecutor): Promise<McpProjectRef[]> {
-  const rows = await db.select<Array<{ id: string; name: string; source_topic_id: string | null }>>(
-    'SELECT id, name, source_topic_id FROM projects WHERE is_deleted = 0 ORDER BY updated_at DESC',
-  );
-  const members = await db.select<Array<{ project_id: string; book_id: string }>>(
-    'SELECT project_id, book_id FROM project_books ORDER BY added_at',
-  );
-  const byProject = new Map<string, string[]>();
-  for (const row of members) {
-    const list = byProject.get(row.project_id);
-    if (list) list.push(row.book_id);
-    else byProject.set(row.project_id, [row.book_id]);
-  }
-  return rows.map(row => ({
-    id: row.id,
-    name: row.name,
-    sourceTopicId: row.source_topic_id,
-    sourceBookIds: byProject.get(row.id) ?? [],
-  }));
-}
-
-/** 某画布范围下的写作卡片（created_at 升序 = 先建的排前面，同 listCardDocs）。 */
-export async function listCardDocsFromDb(db: SqlExecutor, scope: McpCanvasScope): Promise<McpCardDoc[]> {
-  const rows = await db.select<Array<{ id: string; title: string; doc_json: string; updated_at: number }>>(
-    'SELECT id, title, doc_json, updated_at FROM canvas_cards WHERE scope_kind = ? AND scope_id = ? ORDER BY created_at',
-    [scope.kind, scope.id],
-  );
-  return rows.map(row => ({
-    id: row.id,
-    title: row.title,
-    docJson: row.doc_json,
-    updatedAt: row.updated_at,
-  }));
-}
-
-/** 无头侧的一整套工具依赖：四件只读工具全部本地执行，不需要 app 在跑。 */
+/** 无头侧的一整套工具依赖：只读工具全部本地执行，不需要 app 在跑。 */
 export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
   const http = createNodeHttp(db);
   const { ports, takeEmbedFailure } = createNodeRetrievalPortsWithProbe(db, http);
@@ -192,10 +175,9 @@ export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
     listBooks: () => listBooksFromDb(db),
     listTopics: () => listTopicsFromDb(db),
     listIndexStatus: () => listIndexStatusFromDb(db),
+    getBookRawText: bookId => getBookRawTextFromDb(db, bookId),
     findChunk: chunkId => findChunkFromDb(db, chunkId),
     listChapterChunks: chapterChunkId => listChapterChunksFromDb(db, chapterChunkId),
-    listProjects: () => listProjectsFromDb(db),
-    loadCardDocs: scope => listCardDocsFromDb(db, scope),
     findBookBySourceUrl: url => findBookBySourceUrlFromDb(db, url),
     searchBooks,
   };

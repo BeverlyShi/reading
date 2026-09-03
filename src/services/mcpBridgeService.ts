@@ -13,11 +13,15 @@
  * present_outline / inspect_canvas_presentation 与四件画布资产工具整条线已删（含 core
  * 那份工具定义与无头侧的接线）。
  *
+ * 工具收敛（2026-09-02）：对外只剩 browse_library（唯一读入口，三档钻取到原文）与
+ * import_article（唯一写入口）。search_library / read_source_context 建在索引产物上，
+ * RAG 写侧断了之后对新书一律为空，故从清单下架——core 里的实现原样留着等 RAG 恢复。
+ *
  * 两条纪律不变：
- *  1. **取数一律复用既有链路**（find_books 的 matchBooks、search_book 的 searchBooks、
- *     画布卡片的 listCardDocs），不为 MCP 另写一套查询——两套查询迟早漂移；
+ *  1. **取数一律复用既有链路**（find_books 的 matchBooks、search_book 的 searchBooks），
+ *     不为 MCP 另写一套查询——两套查询迟早漂移；
  *  2. **出参是给 Claude 看的纯数据**：字段名语义化、单条正文截断、条数有上限，
- *     不返回 app 内部对象（CardDoc / NormalizedSearchResult 那些字段它读不懂也用不上）。
+ *     不返回 app 内部对象（NormalizedSearchResult 那些字段它读不懂也用不上）。
  *
  * 只读工具不改书库；唯一的写工具 import_article 复用 app 内既有的导入链路，
  * 本文件只做分发与依赖接线。
@@ -30,10 +34,7 @@ import {
   McpToolError,
   asString,
   browseLibrary,
-  readExcerpts,
-  readSourceContext,
   requiredArg,
-  searchLibrary,
   type McpToolDeps as CoreMcpToolDeps,
   type McpToolReply,
 } from '@reading/core/tools';
@@ -41,7 +42,7 @@ import { isTauri } from './env';
 import type { ChatImportOutcome, ChatImportSource } from './chatImportService';
 
 export { McpToolError };
-export type { McpProjectRef, McpToolReply } from '@reading/core/tools';
+export type { McpToolReply } from '@reading/core/tools';
 
 /** 本批次对外暴露的工具名（薄桥的工具清单照它写） */
 export const MCP_TOOLS = CORE_MCP_TOOLS;
@@ -65,13 +66,18 @@ export const productionMcpToolDeps: McpToolDeps = {
   listBooks: async () => (await import('./bookService')).getAllBooks(),
   listTopics: async () => (await import('./bookService')).getAllTopics(),
   listIndexStatus: async () => (await import('./bookAnalysisService')).listBookIndexStatus(),
+  // browse_library 第 3 档的原文：文章 / PDF 落在 content_raw，转写类回落逐句转写
+  getBookRawText: async bookId => {
+    const raw = await (await import('./contentRawService')).getContentRawText(bookId);
+    if (raw.trim()) return raw;
+    const blocks = await (await import('./transcriptReadService')).loadTranscriptBlocks(bookId);
+    return blocks.map(block => block.text).join('\n\n');
+  },
   findChunk: async chunkId => (await import('./readSectionService')).findParagraphChunk(chunkId),
   listChapterChunks: async chapterChunkId =>
     (await import('./readSectionService')).listChapterParagraphChunks(chapterChunkId),
-  listProjects: async () => (await import('./projectService')).listProjects(),
   searchBooks: async input =>
     (await import('./agentV2/research/tools/searchBooks')).searchBooks(input),
-  loadCardDocs: async scope => (await import('./canvas/cardDocs')).listCardDocs(scope),
   findBookBySourceUrl: async url => (await import('./bookService')).findBookBySourceUrl(url),
   importToBookshelf: async sources =>
     (await import('./chatImportService')).importToBookshelf(sources),
@@ -88,24 +94,20 @@ export const productionMcpToolDeps: McpToolDeps = {
 // ── 导入文章（本侧唯一的写入工具） ──────────────────────────────────────────
 
 /**
- * 按 URL 导入一篇文章 / 一期播客进书库。编排全在 chatImportService（解析、AI 归类、8 秒超时
- * 转后台、后台建索引），这里只做三件事：拦掉不是网址的入参、先查一次重、把结构化结局翻成
- * 给 Claude 看的字段。
+ * 按 URL 导入一篇文章 / 一期播客进书库。编排全在 chatImportService（解析、8 秒超时转后台、
+ * 后台继续导入），这里只做三件事：拦掉不是网址的入参、先查一次重、把结构化结局翻成给
+ * Claude 看的字段。
  *
- * topic_hint 收下但不生效：归类由 app 内的轻量 AI 按正文判定，导入链路没有「按外部倾向归类」
- * 这个口子。悄悄丢掉会让 Claude 以为归类听它的，所以传了就在出参里明说。
+ * 出参刻意窄：只有 url / title / book_id / status + 一句下一步。正文、摘要、主题都不返回——
+ * 要读内容就拿 book_id 去 browse_library 第 3 档，一份内容不在两件工具里各摊一遍。
  */
 async function importArticle(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
   const url = requiredArg(args, 'url', 'url');
   if (!/^https?:\/\//i.test(url)) {
     throw new McpToolError('url 必须是完整的网页地址（以 http:// 或 https:// 开头），未执行导入。');
   }
-  const hint = asString(args.topic_hint ?? args.topicHint).trim();
-  const hintNote = hint
-    ? { topic_hint_note: 'topic_hint 未生效：主题归类由 app 内的 AI 按正文判定，外部指定的主题倾向暂不支持。' }
-    : {};
 
-  // 查重走 source_url（同插件导入的口径）：命中就报已有那本，不再跑一遍解析与归类
+  // 查重走 source_url（同插件导入的口径）：命中就报已有那本，不再跑一遍解析
   const existing = await deps.findBookBySourceUrl(url);
   if (existing) {
     return {
@@ -113,9 +115,7 @@ async function importArticle(args: Record<string, unknown>, deps: McpToolDeps): 
       status: 'exists',
       book_id: existing.id,
       title: existing.title,
-      ...(existing.topicId ? { topic_id: existing.topicId } : {}),
-      ...hintNote,
-      note: '这个链接已经在书库里了，本次没有重复导入。',
+      note: '这个链接已经在书库里了，本次没有重复导入。要读它就把这个 book_id 传给 browse_library。',
     };
   }
 
@@ -125,30 +125,26 @@ async function importArticle(args: Record<string, unknown>, deps: McpToolDeps): 
     url,
     title: outcome.title,
     ...(outcome.bookId ? { book_id: outcome.bookId } : {}),
-    ...hintNote,
   };
   switch (outcome.status) {
     case 'imported':
       return {
         ...base,
         status: 'imported',
-        topic: outcome.topicName ?? null,
-        ...(outcome.summary ? { summary: outcome.summary } : {}),
-        note: '导入成功，这本落在「未整理」——导入不再自动归类，主题由用户自己在书架里定。',
+        note: '导入完成，落在「未整理」。要读正文就把这里的 book_id 传给 browse_library。',
       };
     case 'duplicate':
       return {
         ...base,
         status: 'exists',
-        topic: outcome.topicName ?? null,
         ...(outcome.importedAgo ? { imported_ago: outcome.importedAgo } : {}),
-        note: '这本已经在书架里了，本次跳过，不是错误。',
+        note: '这本已经在书架里了，本次跳过，不是错误。要读它就把这里的 book_id 传给 browse_library。',
       };
     case 'transcribing':
       return {
         ...base,
         status: 'transcribing',
-        note: '已导入，正在转写中——转写完成前读不到正文，也没有主题，别编一个。',
+        note: '已导入，正在转写中——转写完成前读不到正文。过一会儿把 book_id 传给 browse_library 查看，别编内容。',
       };
     case 'background':
       return {
@@ -162,10 +158,20 @@ async function importArticle(args: Record<string, unknown>, deps: McpToolDeps): 
         ...base,
         status: 'failed',
         ...(outcome.errorCode ? { error_code: outcome.errorCode } : {}),
-        reason: outcome.reason ?? '未知原因',
-        note: '导入失败，如实告诉用户原因，不要重复尝试同一个地址。',
+        reason: failureReason(outcome),
+        note: '导入失败，如实告诉用户原因与下一步，不要重复尝试同一个地址。',
       };
   }
+}
+
+/**
+ * 失败原因加一句下一步动作：光说「抓取失败」模型只会原地重试一遍，得告诉它换哪条路
+ * （app 内的浏览器插件带着用户的登录态，抓得到反爬站点）。
+ */
+function failureReason(outcome: ChatImportOutcome): string {
+  const reason = outcome.reason ?? '未知原因';
+  if (outcome.errorCode === 'DESKTOP_ONLY') return reason;
+  return `${reason}。这个链接本地抓不下来，建议让用户在 app 内用浏览器插件导入这一页。`;
 }
 
 // ── 分发与回传 ─────────────────────────────────────────────────────────────
@@ -176,10 +182,8 @@ export async function executeMcpTool(
   deps: McpToolDeps = productionMcpToolDeps,
 ): Promise<unknown> {
   switch (tool) {
+    // 唯一的读工具：三档钻取（主题总览 / 主题书单 / 一本书的原文）。
     case 'browse_library': return browseLibrary(args, deps);
-    case 'search_library': return searchLibrary(args, deps);
-    case 'read_source_context': return readSourceContext(args, deps);
-    case 'read_excerpts': return readExcerpts(args, deps);
     // 写入工具只在这一侧执行：无头 MCP 通过 appBridge 转发。
     case 'import_article': return importArticle(args, deps);
     default:
