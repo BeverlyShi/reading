@@ -1,32 +1,30 @@
 /**
  * rag-eval-node-ports.mjs —— 检索核心（src/services/retrieval/）的 Node 适配器（BEV-378 A1 P4）。
  *
- * 实现 RetrievalPorts（见 src/services/retrieval/ports.ts）：node:sqlite 读库、fts-tokenize
- * bin 分词、复用 rag-eval-core.mjs 的 createProxyClient 做 embed/rerank。与产品侧
+ * 实现 RetrievalPorts（见 src/services/retrieval/ports.ts）：node:sqlite 读库、Node 版 fts-tokenize
+ * 分词、复用 rag-eval-core.mjs 的 createProxyClient 做 embed/rerank。与产品侧
  * semanticSearchService.ts（Tauri 适配器）共用 src/services/retrieval/pipeline.ts 的编排逻辑。
  *
- * 评测侧纪律（与产品侧不同）：分词器构建失败、FTS 查询报错、rerank 部分返回，一律
+ * 评测侧纪律（与产品侧不同）：分词器缺失、FTS 查询报错、rerank 部分返回，一律
  * 显式抛错，不静默降级——评测的职责是暴露问题，不是掩盖问题。
  */
 
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
- * 防陈旧：评测使用 fts-tokenize 前自动增量构建一次（无改动时是空操作）。
- * 构建失败直接抛错退出，不允许静默回退到 JS 近似分词。
- * @param srcTauriDir src-tauri 目录（Cargo.toml 所在处）
- * @returns 可执行文件绝对路径
+ * 定位 Node 版 fts-tokenize（packages/core/src/bin/fts-tokenize.ts，与产品建索引/查询同一份
+ * jieba 实现）。Rust 版 bin 已退役：额外的 [[bin]] 会让 Tauri 通用包打包失败，而 core 里的
+ * Node 版行为完全一致（golden 测试见 packages/core/src/fts/__tests__/ftsTokenize.test.ts）。
+ * TS 源码直出，靠 tsx 加载；文件不存在直接抛错，不允许静默回退到 JS 近似分词。
+ * @returns fts-tokenize.ts 的绝对路径
  */
-export function ensureFtsTokenizeBin(srcTauriDir) {
-  execFileSync('cargo', ['build', '--bin', 'fts-tokenize'], { cwd: srcTauriDir, stdio: 'inherit' });
-  const meta = JSON.parse(
-    execFileSync('cargo', ['metadata', '--no-deps', '--format-version', '1'], { cwd: srcTauriDir, encoding: 'utf8' }),
-  );
-  const exe = join(meta.target_directory, 'debug', 'fts-tokenize');
+export function ensureFtsTokenizeBin() {
+  const exe = fileURLToPath(new URL('../packages/core/src/bin/fts-tokenize.ts', import.meta.url));
   if (!existsSync(exe)) {
-    throw new Error(`fts-tokenize 构建后仍找不到可执行文件：${exe}`);
+    throw new Error(`找不到 Node 版 fts-tokenize：${exe}`);
   }
   return exe;
 }
@@ -40,7 +38,7 @@ export function ftsTokenizeViaBin(binPath, text) {
   if (text.includes('\n')) {
     throw new Error('fts_tokenize 输入不支持内嵌换行（bin 按行分帧，会打乱行对齐）');
   }
-  const out = execFileSync(binPath, [], { input: `${text}\n`, encoding: 'utf8' });
+  const out = execFileSync(process.execPath, ['--import', 'tsx/esm', binPath], { input: `${text}\n`, encoding: 'utf8' });
   const [firstLine] = out.split('\n');
   return firstLine ?? '';
 }

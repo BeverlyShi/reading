@@ -15,12 +15,6 @@ edition = "2021"
 name = "wenji_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
-[[bin]]
-# BEV-378 A1：把 fts_tokenize（jieba 分词，与产品建索引/查询同一实现）暴露给评测
-# 进程调用，保证评测查询词与库里存的 token 口径一致。
-name = "fts-tokenize"
-path = "src/bin/fts_tokenize.rs"
-
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
