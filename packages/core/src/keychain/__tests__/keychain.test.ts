@@ -36,11 +36,19 @@ function fakeStore(initial: Record<string, string> = {}) {
 afterEach(() => setEntryFactory(null));
 
 describe('keychain', () => {
-  it('service 名与 account 口径与 Rust 版一致（service=reading-sby，account=provider）', () => {
+  it('service 名与 account 口径与 Rust 版一致（service=wenji，account=provider）', () => {
     const { calls } = fakeStore();
     getApiKey('siliconflow');
-    expect(KEYRING_SERVICE).toBe('reading-sby');
-    expect(calls[0]).toEqual({ service: 'reading-sby', account: 'siliconflow' });
+    expect(KEYRING_SERVICE).toBe('wenji');
+    expect(calls[0]).toEqual({ service: 'wenji', account: 'siliconflow' });
+  });
+
+  it('新服务名读不到时回退旧服务名，并迁移一次', () => {
+    const { store } = fakeStore({ 'reading-sby::siliconflow': 'sk-old' });
+    expect(getApiKey('siliconflow')).toBe('sk-old');
+    // 迁移后新名下也有了，旧条目保留
+    expect(store.get('wenji::siliconflow')).toBe('sk-old');
+    expect(store.get('reading-sby::siliconflow')).toBe('sk-old');
   });
 
   it('无条目时返回空串', () => {

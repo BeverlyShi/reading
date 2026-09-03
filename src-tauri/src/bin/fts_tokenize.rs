@@ -12,7 +12,7 @@ fn main() {
     let mut out = stdout.lock();
     for line in stdin.lock().lines() {
         let line = line.expect("读取 stdin 失败");
-        let tokens = reading_sby_lib::fts::fts_tokenize(&line);
+        let tokens = wenji_lib::fts::fts_tokenize(&line);
         writeln!(out, "{tokens}").expect("写 stdout 失败");
     }
 }

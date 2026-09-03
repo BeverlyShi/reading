@@ -1,13 +1,17 @@
 /**
  * keychain —— API Key 的系统钥匙串读写（原 src-tauri/src/lib.rs 的 get_api_key/set_api_key）。
  *
- * service 名与 account 口径**必须与 Rust 版逐字一致**（service = `reading-sby`，
- * account = provider），否则用户已存的 Key 读不出来。
+ * service 名与 account 口径**必须与 Rust 版逐字一致**（service = `wenji`，
+ * account = provider），否则用户已存的 Key 读不出来。改名前的条目存在旧服务名下，
+ * 读不到新名时回退读一次并迁过来（与 Rust 版同口径，旧条目不删）。
  */
 import { createRequire } from 'node:module';
 import type { Entry } from '@napi-rs/keyring';
 
-export const KEYRING_SERVICE = 'reading-sby';
+export const KEYRING_SERVICE = 'wenji';
+
+/** 改名（reading-sby → 问集/wenji）前的服务名，只用于回退读取与一次性迁移。 */
+export const LEGACY_KEYRING_SERVICE = 'reading-sby';
 
 /** 钥匙串条目的最小接口，便于单测注入假实现（不碰真实钥匙串）。 */
 export interface KeychainEntry {
@@ -46,9 +50,8 @@ function isNoEntry(e: unknown): boolean {
   return /no.?entry|not.?found/i.test(String(e));
 }
 
-/** 读某个 provider 的 Key；无条目返回空串（与 Rust 的 `Ok(String::new())` 一致）。 */
-export function getApiKey(provider: string): string {
-  const entry = entryFactory(KEYRING_SERVICE, provider);
+function readService(service: string, provider: string): string {
+  const entry = entryFactory(service, provider);
   try {
     return entry.getPassword() ?? '';
   } catch (e) {
@@ -56,6 +59,20 @@ export function getApiKey(provider: string): string {
     if (isNoEntry(e)) return '';
     throw e;
   }
+}
+
+/** 读某个 provider 的 Key；无条目返回空串（与 Rust 的 `Ok(String::new())` 一致）。 */
+export function getApiKey(provider: string): string {
+  const key = readService(KEYRING_SERVICE, provider);
+  if (key.length > 0) return key;
+  const legacy = readService(LEGACY_KEYRING_SERVICE, provider);
+  if (legacy.length === 0) return '';
+  try {
+    entryFactory(KEYRING_SERVICE, provider).setPassword(legacy);
+  } catch {
+    // 迁移失败不影响本次读取，下次再试。
+  }
+  return legacy;
 }
 
 /** 写某个 provider 的 Key；空 key 表示删除条目（无条目时静默通过）。 */
