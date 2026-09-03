@@ -53,7 +53,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["app", "dmg"],
     "category": "Productivity",
     "copyright": "© 2026 Wenji",
     "macOS": {

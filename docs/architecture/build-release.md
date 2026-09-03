@@ -6,7 +6,7 @@
 
 **CI 已建立（最小门禁）**：`.github/workflows/ci.yml`（2026-07-08 起）在每个 PR 和 main push 上跑：pnpm 安装（带缓存）→ `pnpm tsc --noEmit` → ESLint 门禁（范围仅 `ConversationCanvas/`，与 eslint.config.js 一致，勿擅自扩大）→ `pnpm test`（vitest，Node 24，测试依赖 node:sqlite）。ubuntu runner，超时 15 分钟，不碰 Tauri/Rust 打包。
 
-**签名打包仍未建立**：「.dmg 必须经 GitHub Actions 签名打包」是规划而非现实，目前只能本地构建（无签名）。建立打包流水线时更新本文档。
+**发布流水线已建立**：`.github/workflows/release.yml`（macos runner，超时 60 分钟）在推 `v*` tag 或手动触发时打 universal 包（`--target universal-apple-darwin`），产物上传为 GitHub Releases 草稿。签名与公证按 Secrets 是否配置自动开关——`APPLE_CERTIFICATE` 未配则整组 env 不导出、跳过签名（不能直接把空 Secret 塞进 env，Tauri CLI 只看变量在不在）。操作步骤、Secrets 取值方法与常见失败处理见 `docs/release-pipeline.md`。
 
 ## 构建命令
 
@@ -35,7 +35,7 @@ pnpm tsc --noEmit          # 类型检查
 
 | 文件 | 作用 |
 |---|---|
-| `src-tauri/tauri.conf.json` | App 出厂设置：产品名 `Wenji`（窗口标题「问集」）、identifier `com.tauri-app.reading-sby`（改名不动，沿用老数据目录）、窗口 1280×900（dragDrop 关闭）、bundle targets: all、category/copyright/最低系统版本、安全节 |
+| `src-tauri/tauri.conf.json` | App 出厂设置：产品名 `Wenji`（窗口标题「问集」）、identifier `com.tauri-app.reading-sby`（改名不动，沿用老数据目录）、窗口 1280×900（dragDrop 关闭）、bundle targets: `["app","dmg"]`（macOS 只出这两种）、category/copyright/最低系统版本、安全节 |
 | `src-tauri/Info.plist` | macOS 打包时合并进 app 的 Info.plist：`CFBundleDisplayName` = 问集（文件名保持 ASCII 的 Wenji） |
 | `src-tauri/capabilities/default.json` | 主窗口权限清单（Tauri 2 capability 体系） |
 | `src-tauri/capabilities/zhihu-fetch.json` | 知乎抓取 WebView 的独立权限（BEV-201） |
