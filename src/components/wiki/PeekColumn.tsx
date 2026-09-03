@@ -19,15 +19,20 @@ import { ReviewDirtyBar } from './ReviewAnnotation';
 import type { OpenPeek } from './peekContext';
 import { SAVE_LABEL, useWikiDocument } from './useWikiDocument';
 import { WikiEditor } from './WikiEditor';
-import { COL_W } from './usePeekColumns';
 import { TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function PeekColumn({ rel, page, names, pinned, onClose, onTogglePin, onOpenPage, onOpenPeek, locate, onLocated }: {
+export function PeekColumn({ rel, page, names, width, pinned, focused, onFocusIn, onClose, onTogglePin, onOpenPage, onOpenPeek, locate, onLocated }: {
   rel: string;
   /** 不在索引里（悬空）时为 undefined */
   page: WikiPage | undefined;
   names: WikiNameIndex;
+  /** 栏宽（px）：外壳按栏数算好统一发 */
+  width: number;
   pinned: boolean;
+  /** 右栏正在讲这一栏 */
+  focused?: boolean;
+  /** 栏内被点/被聚焦：告诉外壳把右栏切到这一页 */
+  onFocusIn?: () => void;
   onClose: () => void;
   onTogglePin: () => void;
   /** 在本页打开：进正式页，源码模式、返回栈这些只有那边有 */
@@ -52,8 +57,10 @@ export function PeekColumn({ rel, page, names, pinned, onClose, onTogglePin, onO
 
   return (
     <ColumnFrame
-      width={COL_W}
+      width={width}
       dataPeek={rel}
+      focused={focused}
+      onFocusIn={onFocusIn}
       dot={page ? typeDotClass(page.type) : undefined}
       title={page?.title ?? rel}
       titleHint={rel}
