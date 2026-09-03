@@ -69,8 +69,7 @@ const RAG_SET_FILE_RE = /^rag-eval-[\w.-]+\.json$/;
 const RAG_RUN_FILE_RE = /^rag-run-[\w.-]+\.json$/;
 // 语料 sqlite：与 App 同一个库（dev-logs 的上一级）；RAG_EVAL_DB 可覆盖。
 const RAG_DB_PATH = process.env.RAG_EVAL_DB || join(LOGS_DIR, '..', 'reading-sby.db');
-// BEV-378 A1：product 链路用 Node 适配器接产品真实检索核心，src-tauri 目录供编译 fts-tokenize。
-const SRC_TAURI_DIR = join(HERE, '../../src-tauri');
+// BEV-378 A1：product 链路用 Node 适配器接产品真实检索核心，分词走 core 的 Node 版 fts-tokenize。
 
 function assertRagSetFile(file) {
   if (typeof file !== 'string' || !RAG_SET_FILE_RE.test(file)) throw new Error('非法题集文件名');
@@ -174,7 +173,7 @@ async function executeRagRun(file, rawSet, config) {
       const bookRows = listTopicBooks(set.topic);
       const bookIds = bookRows.map(b => b.id);
       const bookTitles = new Map(bookRows.map(b => [b.id, b.title]));
-      const ftsBinPath = ensureFtsTokenizeBin(SRC_TAURI_DIR);
+      const ftsBinPath = ensureFtsTokenizeBin();
       const db = new DatabaseSync(RAG_DB_PATH, { readOnly: true });
       try {
         const ports = createNodeRetrievalPorts({ db, ftsBinPath, proxyClient: client });

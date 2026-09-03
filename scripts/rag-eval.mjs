@@ -119,9 +119,7 @@ if (pipeline === 'legacy') {
   }
 } else {
   // BEV-378 A1：product 链路——枚举主题下的书，走产品真实检索核心（Node 适配器）。
-  const srcTauriDir = join(repoRoot, 'src-tauri');
-  console.log('[product] 确保 fts-tokenize 已编译（防陈旧，增量构建，无改动是空操作）…');
-  const ftsBinPath = ensureFtsTokenizeBin(srcTauriDir);
+  const ftsBinPath = ensureFtsTokenizeBin();
 
   const db = new DatabaseSync(dbPath, { readOnly: true });
   const topicRow = db.prepare('SELECT id FROM topics WHERE name = ?').get(set.topic);
