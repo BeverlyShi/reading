@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 文件名保持 ASCII 的 Wenji（见 tauri.conf.json 的 productName），
+	     Finder / Dock / 关于面板显示中文名。 -->
+	<key>CFBundleDisplayName</key>
+	<string>问集</string>
+</dict>
+</plist>
