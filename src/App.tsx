@@ -12,6 +12,7 @@ import { useBookStore } from './stores/bookStore';
 import { useWikiStore } from './stores/wikiStore';
 import { Toaster } from '@/components/ui/sonner';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
+import { OnboardingKeyDialog } from '@/components/OnboardingKeyDialog';
 import { ImportModal } from '@/components/ImportModal';
 import { NavRail, type TabKey } from '@/components/NavRail';
 import { AppTopBar } from '@/components/AppTopBar';
@@ -281,6 +282,8 @@ function App() {
       </div>
       <ImportModal open={importOpen} onOpenChange={setImportOpen} />
       <ApiKeySettingsDialog open={apiSettingsOpen} onOpenChange={setApiSettingsOpen} />
+      {/* BYOK 首次引导：两把必填 Key 都没有时弹一次，「去设置」直接开上面那个弹窗 */}
+      <OnboardingKeyDialog onOpenSettings={() => setApiSettingsOpen(true)} />
       {/* 全局 Agent：空白主舞台 / 全屏阅读 / wiki 页共用同一枚悬浮球与同一块浮层面板。
           内容常驻挂载（关闭只是隐藏），跑着的一轮问答不会因为换屏或关面板而丢。 */}
       <GlobalAgentDock />

@@ -1,9 +1,9 @@
 /**
  * embeddingService.ts
- * 调用自建代理转发至硅基流动 BAAI/bge-m3 生成文本向量（BEV-52）。
+ * 直连硅基流动 BAAI/bge-m3 生成文本向量（BEV-52）。
  *
- * 代理 URL 通过 VITE_EMBEDDING_PROXY_URL 构建时注入；鉴权 token 存于 macOS Keychain
- * （key 名 siliconflow-proxy），通过 invoke('get_api_key') 取回。
+ * 地址是代码常量（SILICONFLOW_BASE_URL）；API Key 由用户自带（BYOK），存于 macOS
+ * Keychain（provider 名 siliconflow），通过 apiKeyStore 取回。
  * 仅负责"调 API + 重试"，落库与并发编排在调用方（runPhase1）。
  */
 
@@ -12,25 +12,9 @@ import { appFetch } from './httpClient';
 import { getDb } from './db';
 import { getKeychainKey, saveKeychainKey } from './apiKeyStore';
 import type { ParagraphChunk } from '../types/mindmap';
-import { EMBEDDING_API_MODEL } from './retrieval/constants';
+import { EMBEDDING_API_MODEL, SILICONFLOW_BASE_URL } from './retrieval/constants';
 
-export { EMBEDDING_API_MODEL };
-
-/**
- * .env 是 gitignore 的，git worktree（如 .claude/worktrees/_preview）里天然没有，
- * 此时 URL 会拼成 "undefined/v1/embeddings" 被 fetch scope 拦下，报错完全看不出根因。
- * 这里显式导出守卫，把「环境变量没配」直接说出来。
- */
-export const EMBEDDING_PROXY_URL: string | undefined = import.meta.env.VITE_EMBEDDING_PROXY_URL;
-
-export function requireEmbeddingProxyUrl(): string {
-  if (!EMBEDDING_PROXY_URL) {
-    throw new Error(
-      'VITE_EMBEDDING_PROXY_URL 未配置：检查运行目录下的 .env（worktree 需从主仓库复制一份并重启 dev server）',
-    );
-  }
-  return EMBEDDING_PROXY_URL;
-}
+export { EMBEDDING_API_MODEL, SILICONFLOW_BASE_URL };
 
 /**
  * 落库/状态比对用的模型版本标记（BEV-377 第三步）：chunk 向量化文本已拼入
@@ -105,21 +89,27 @@ function backoffMs(attempt: number): number {
 }
 
 /**
- * 读取代理鉴权 token。
- * 优先级：VITE_PROXY_TOKEN 环境变量（仅 dev 构建有效）> macOS Keychain（生产签名包）。
- * 非 Tauri 环境或两者均为空时返回空串，调用方据此跳过向量化。
+ * 读取硅基流动 API Key（BYOK，用户自己填）。
+ * 非 Tauri 环境或未配置时返回空串，调用方据此跳过向量化。
  */
+const KEY_PROVIDER = 'siliconflow';
+/** 改名前的 provider 名（那会儿叫「代理 token」），只在迁移时读一次 */
+const LEGACY_KEY_PROVIDER = 'siliconflow-proxy';
 const SETTINGS_KEY_SILICONFLOW = 'siliconflow_proxy_token';
 
 export async function getSiliconflowKey(): Promise<string> {
-  // dev fallback：未签名开发包无 Keychain entitlement，从 Vite env var 读取
-  if (import.meta.env.VITE_PROXY_TOKEN) return import.meta.env.VITE_PROXY_TOKEN;
   // BEV-298 P0：Key 只存 Keychain（apiKeyStore 统一存取 + 历史明文行懒迁移），禁止入库
-  return getKeychainKey('siliconflow-proxy', SETTINGS_KEY_SILICONFLOW);
+  const current = await getKeychainKey(KEY_PROVIDER);
+  if (current) return current;
+
+  // 旧名（含它自己的 settings 历史明文行）读到就搬进新名一次，之后走上面那条
+  const legacy = await getKeychainKey(LEGACY_KEY_PROVIDER, SETTINGS_KEY_SILICONFLOW);
+  if (legacy) await saveKeychainKey(KEY_PROVIDER, legacy).catch(() => {});
+  return legacy;
 }
 
 export async function saveSiliconflowKey(key: string): Promise<void> {
-  await saveKeychainKey('siliconflow-proxy', key, SETTINGS_KEY_SILICONFLOW);
+  await saveKeychainKey(KEY_PROVIDER, key, SETTINGS_KEY_SILICONFLOW);
 }
 
 /**
@@ -136,7 +126,7 @@ export async function embedBatch(texts: string[], apiKey: string): Promise<numbe
   for (let attempt = 0; ; attempt++) {
     let res: Response;
     try {
-      res = await appFetch(`${requireEmbeddingProxyUrl()}/v1/embeddings`, {
+      res = await appFetch(`${SILICONFLOW_BASE_URL}/v1/embeddings`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,

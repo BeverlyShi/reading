@@ -13,7 +13,7 @@ const PROXY_URL = 'http://localhost:3001';
 function getKeychainToken() {
   try {
     return execSync(
-      'security find-generic-password -s "reading-sby" -a "siliconflow-proxy" -w',
+      'security find-generic-password -s "reading-sby" -a "siliconflow" -w',
       { stdio: ['pipe', 'pipe', 'pipe'] }
     ).toString().trim();
   } catch {
@@ -27,7 +27,7 @@ async function run() {
   // 1. 读 Keychain token
   const token = getKeychainToken();
   if (!token) {
-    console.error('✗  Keychain: siliconflow-proxy 未找到');
+    console.error('✗  Keychain: siliconflow 未找到');
     process.exit(1);
   }
   console.log('✓  Keychain: token 读取成功');

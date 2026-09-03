@@ -25,13 +25,10 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
     // 测试必须自足，不能依赖开发者本机的 .env（gitignore，CI/worktree 里天然没有）。
-    // 之前 tests/embeddingService.test.ts 隐式吃本机 .env 的 VITE_EMBEDDING_PROXY_URL，
+    // 之前 tests/embeddingService.test.ts 隐式吃本机 .env 里的 embedding 服务地址，
     // 导致 CI 连红 12 次、5 天无人发现——本机跑测试永远绿掩盖了问题。
-    // 这里为所有 import.meta.env.VITE_* 用到的变量给确定的假桩值，形状参照 .env.example。
-    env: {
-      VITE_EMBEDDING_PROXY_URL: 'https://embedding-proxy.test',
-      VITE_PROXY_TOKEN: 'test-proxy-token',
-    },
+    // BYOK 收口后前端已不读任何 VITE_* 配置项（地址是常量、Key 走钥匙串），此处不再需要桩值；
+    // 将来若新增 import.meta.env.VITE_* 依赖，一律在这里给确定的假桩值。
     // .claude/worktrees/ 下可能挂着其他会话的 git worktree（含各自的 src/ 副本），
     // vitest 默认会把它们的测试一并收进来，造成「本仓库测试失败」的误报。
     // packages/* 是 workspace 包，各自带 vitest（node 环境 + 自己的 include），
