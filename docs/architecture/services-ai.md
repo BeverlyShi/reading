@@ -2,7 +2,8 @@
 
 > 最后核实：2026-08-23（老画布系统整体退役后）· 画布 AI 那一族服务（提炼落卡 / 关系判定 /
 > 落位 / 去重 / 分岛 / 生成文章）连同 `prompts/skills/` 已整体删除，画布不再有任何 AI 链路；
-> `canvasService` 退化成写作卡片 + 组件库的落库层（见 [canvas.md](canvas.md)）。
+> `canvasService` 退化成写作卡片的只读落库层（`canvas_cards` 曾经的生产读方 MCP `read_excerpts` 已删；
+> 画布线 2026-08-30 整体退役，见 [canvas.md](canvas.md) 的退役记录）。
 > Agent V2 生产链仍为用户问题直入单 Agent tool loop；system prompt 不含当前问题，上下文为
 > 滚动摘要 + 近期原文 + 末尾 user 消息；恢复只读取 agent operation。
 > V1 探测/研究/作答链及旧监控记录仅作为下文明确标注的历史资料保留。
@@ -103,8 +104,8 @@
 | Prompt | `prompts/`（3 个文件，一服务一文件） | 见上节 |
 | 对话 Agent（V1，**BEV-379 已退役删除**） | `aiChatService.ts` 现仅剩共享类型（Citation/CitationCandidate/AIChatMessage/BookContext/ResearchScope/SendMessageCallbacks，UI 与 V2 入口共用）+ 引用标记解析纯函数（parseCitationMarkers/parseEvidenceMarkers/parseWebMarkers/citationKey，历史消息角标渲染与评测判官仍在用）+ `aiChatStore.ts` re-export；原主循环编排与 `aiChatPhases/`（探测轮/研究环/作答环/证据账本/守门打回等）已随 BEV-379 整体删除，不再是生产路径。 | 生产链路已统一为 Agent V2（`agentV2/appEntry.sendMessageV2`），`useChatStream.ts` 只调它，无运行时开关。V1 两相位 ReAct 研究环（探测/研究/作答、E/W 证据账本、守门打回等）的历史设计细节已随代码删除，不再展开；等价能力见下方「Agent V2」行与 [agent-v2.md](agent-v2.md)。 |
 | Agent V2（**生产唯一链路；单 Agent Loop**） | `agentV2/appEntry.ts`（冻结问题/焦点并启动任务）、`agentV2/workflowMachine.ts` + `controller.ts`（仅 `agent_running` 执行态）、`agentV2/agent/`（system prompt、上下文组包、tool loop 与护栏）、`agentV2/agentAnswerActor.ts`（记忆召回、循环、引用晋升与答案渲染）、`agentV2/operation.ts` + `recovery.ts`（只按 agent operation 幂等恢复）、`agentV2/persistence/`、`agentV2/summary/` | 见下方「Agent V2 单循环上下文与持久化」节 + [agent-v2.md](agent-v2.md) |
-| 画布 AI | **整组已删除（2026-08-23）**：`cardExtractService`（提炼落卡）、`canvasExtractService`（回复→节点图）、`canvasRelationService`（跨簇关系）、`canvasPlacementService`（落位）、`canvasDedupService` + `canvasClusterDedupService`（去重）、`islandGroupingService`（分岛）。画布现在没有任何 AI 链路，内容一律由用户自己写 |
-| 画布落库 | `canvasService.ts`（barrel，再导出 `canvas/*`：`types` / `cardDocs` / `componentManifest` / `componentLibrary`）、`projectService.ts`（项目 CRUD + `ensureBookProject` / `promoteTopicToProject`）；详见 [canvas.md](canvas.md) |
+| 画布 AI | **整组已删除（2026-08-23）**：`cardExtractService`（提炼落卡）、`canvasExtractService`（回复→节点图）、`canvasRelationService`（跨簇关系）、`canvasPlacementService`（落位）、`canvasDedupService` + `canvasClusterDedupService`（去重）、`islandGroupingService`（分岛）。删除后画布再无任何 AI 链路，画布线本身也已于 2026-08-30 整体退役 |
+| 画布落库（**残余，画布线 2026-08-30 退役**） | `canvasService.ts`（barrel，再导出 `canvas/*`：只剩 `types` / `cardDocs`，另有内部 `dbUtil`；组件库、区域、卡内媒体等实现均已删除）——`canvas_cards` 在 `read_excerpts` 删除后已无生产读写方；`projectService.ts`（项目 CRUD + `ensureBookProject` / `promoteTopicToProject`）仍在用。详见 [canvas.md](canvas.md) 的退役记录 |
 | 生成文章 | **已删除（2026-08-23）**：`articleDraftService.ts`（取材 + 写作执行器 `executeWriteArticle`）、`canvas/articles.ts`、`canvas/articleEvents.ts` 与 agent 的 `write_article` 工具整条链路随老画布退役 |
 | 检索 | `semanticSearchService.ts`（query→向量→top-k，BEV-41；BEV-328 精排插入：单书 top30 经精排返回 topk、跨书每本 8 候选合并 ≤50 经精排返回；重排后命中接 rerankScore）、`rerankService.ts`（BEV-328：bge-reranker-v2-m3 精排服务、弱命中双条件判定 T_high=0.25/T_low=0.15、query 语言检测）、`aiChatTools.ts` 中 `filterLowRerank()`（BEV-328 低分过滤：去重后新段按 rerankScore < T_low=0.15 移除，防低质段喂模型）、`clusterEmbeddingService.ts`（簇向量懒回填） |
 | 导入流水线 | `indexingService.ts`（编排）、`sentenceExtractor.ts`、`chunkingService.ts`、`embeddingService.ts`、`bookAnalysisService.ts`、`deepParse/chapterExtractor.ts` |

@@ -5,11 +5,13 @@
  * 未来 AI/MCP 直接读写同一份磁盘内容，不必再多一套存储。磁盘操作全部复用 wikiService
  * 的那几个 Rust 命令，这边只做「路径口径 + 重名序号 + 排序」三件纯逻辑加一层薄封装。
  *
- * `输出/` 不在 wiki 骨架的四个目录里，所以输出文档天然进不了 wiki 索引（见 wikiIndex 的
- * pageTypeOf）、资料/问题两个 tab 的清单，也就不会混进关系图——这是选这个目录名的前提，
- * 别把它挪进 questions/sources/concepts/entities。
+ * `输出/` 不在 wiki 骨架的四个目录里，但它是索引认的第五类页面（type 为 output，见
+ * wikiIndex 的 pageTypeOf）：能被 `[[ ]]` 双向链接、进关系图，只是不进资料/问题两个 tab 的
+ * 清单、也不走审查。别把它挪进 questions/sources/concepts/entities——重名裁决排在它们之后
+ * 这件事就是靠目录名分开的。
  */
 
+import { OUTPUT_DIR } from '@/services/wiki/wikiIndex';
 import {
   createFile,
   deleteFile,
@@ -18,8 +20,8 @@ import {
   type WikiEntry,
 } from '@/services/wiki/wikiService';
 
-/** 输出文档所在目录（相对 wiki 根） */
-export const OUTPUT_DIR = '输出';
+/** 输出文档所在目录（相对 wiki 根）；定义在 wikiIndex（页面类型也认它），这里原样转出 */
+export { OUTPUT_DIR };
 
 /** 新建时的默认标题；重名时后面补序号（未命名 2、未命名 3…） */
 export const DEFAULT_TITLE = '未命名';

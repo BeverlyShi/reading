@@ -143,6 +143,51 @@ describe('空文档边界', () => {
   });
 });
 
+// ── 块 id 不算改动 ────────────────────────────────────────────────────────
+
+describe('行尾块 id 不算未审查改动（复制带出处会往源段落写 ^id）', () => {
+  const SNAP = '# 标题\n\n一段话。\n\n二段话。\n';
+
+  it('只多了一个行尾块 id → clean，一条条目都不出', () => {
+    const current = '# 标题\n\n一段话。 ^k3f9a2\n\n二段话。\n';
+    expect(pageReviewState({ reviewSnapshot: SNAP }, current)).toBe('clean');
+    expect(listChanges({ reviewSnapshot: SNAP }, current)).toEqual([]);
+  });
+
+  it('同一段既写了块 id 又改了字 → 还是 dirty，条目列得出来', () => {
+    const current = '# 标题\n\n一段话改了。 ^k3f9a2\n\n二段话。\n';
+    expect(pageReviewState({ reviewSnapshot: SNAP }, current)).toBe('dirty');
+    const changes = listChanges({ reviewSnapshot: SNAP }, current);
+    expect(changes).toHaveLength(1);
+    expect(changes[0].kind).toBe('rewritten');
+    expect(changes[0].newText).toBe('一段话改了。');
+  });
+
+  it('列表项里的 ^abc123 是字面量，照旧参与比较', () => {
+    const snapshot = '- 写法是 ^abc123\n';
+    const current = '- 写法是 ^def456\n';
+    expect(pageReviewState({ reviewSnapshot: snapshot }, current)).toBe('dirty');
+    expect(listChanges({ reviewSnapshot: snapshot }, current)).toHaveLength(1);
+  });
+
+  it('保留：产出的新快照里块 id 还在（丢了正文的出处角标就全废）', () => {
+    const current = '# 标题\n\n一段话。 ^k3f9a2\n\n二段话改了。\n';
+    const change = listChanges({ reviewSnapshot: SNAP }, current)[0];
+    const next = acceptChange(SNAP, current, change.id);
+    expect(next).toContain('^k3f9a2');
+    expect(pageReviewState({ reviewSnapshot: next }, current)).toBe('clean');
+  });
+
+  it('撤销别处的改动，不许顺手把这一段的块 id 冲掉', () => {
+    const current = '# 标题\n\n一段话。 ^k3f9a2\n\n二段话改了。\n';
+    const change = listChanges({ reviewSnapshot: SNAP }, current)[0];
+    const next = revertChange(current, SNAP, change.id);
+    expect(next).toContain('^k3f9a2');
+    expect(next).toContain('二段话。');
+    expect(pageReviewState({ reviewSnapshot: SNAP }, next)).toBe('clean');
+  });
+});
+
 // ── 收敛性质：随机改动集 × 随机顺序 × 随机方向 ────────────────────────────
 
 /** mulberry32：固定种子的伪随机，CI 上不会飘 */

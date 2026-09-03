@@ -1,0 +1,63 @@
+    *,*::before,*::after{box-sizing:border-box}
+    body{margin:0;background:#fff;color:#252525;font-size:13px;line-height:1.6;-webkit-font-smoothing:antialiased;
+      font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif}
+    a{color:#3457D5;text-decoration:none}
+    a:hover{color:#2743B5}
+    .cap{font-size:11px;color:#8a8a8a}
+    .dot{display:inline-block;width:6px;height:6px;border-radius:9999px;flex:none}
+    .dot.sq{border-radius:2px}
+    .dot.hollow{background:transparent!important;border:1.5px solid currentColor;width:7px;height:7px}
+    .wl{color:#3457D5;border-bottom:1px solid rgba(52,87,213,.3);padding-bottom:1px;white-space:nowrap}
+    .wl>i{display:inline-block;width:5px;height:5px;border-radius:9999px;margin-right:3px;vertical-align:1px}
+    .cite{display:inline-flex;align-items:center;gap:2px;margin-left:2px;padding:0 4px;border-radius:6px;
+      background:rgba(52,87,213,.1);color:#3457D5;font-size:10px;line-height:14px;font-variant-numeric:tabular-nums;
+      position:relative;top:-5px}
+    .cite>i{display:inline-block;width:4px;height:4px;border-radius:9999px}
+    .card{background:#fff;border:1px solid #e5e5e5;border-radius:14px}
+    .pop{background:#fff;border:1px solid #e5e5e5;border-radius:10px;box-shadow:0 10px 24px rgba(20,26,45,.12),0 2px 6px rgba(20,26,45,.06)}
+    .row{display:flex;align-items:center}
+    .rel{padding:0 6px;border-radius:9999px;background:#f7f7f7;color:#8a8a8a;font-size:10px;line-height:16px;flex:none}
+    .rel.cf{background:rgba(213,52,87,.1);color:#D53457}
+    .btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:24px;padding:0 9px;border-radius:7px;font-size:11px;border:1px solid #e5e5e5;background:#fff;color:#252525;cursor:pointer;font-family:inherit}
+    .btn:hover{background:#f7f7f7}
+    .btn.pri{background:rgba(52,87,213,.1);border-color:transparent;color:#3457D5}
+    .btn.pri:hover{background:rgba(52,87,213,.18)}
+    /* 画板外框 */
+    .frame{height:100%;display:flex;flex-direction:column;background:#fff}
+    .frame>.hd{flex:none;padding:15px 20px 12px;background:#f7f7f7;border-bottom:1px solid #e5e5e5}
+    .abt{display:flex;align-items:baseline;gap:8px}
+    .abt b{font-size:11px;font-weight:600;color:#3457D5;letter-spacing:.04em}
+    .abt span{font-size:11px;color:#8a8a8a}
+    .body{flex:1;min-height:0;display:flex}
+    /* 左侧正文 */
+    .doc{flex:1;min-width:0;background:#fff;padding:26px 24px 0 28px;position:relative}
+    .doc h1{margin:0 0 18px;font-size:19px;font-weight:600;letter-spacing:-.01em}
+    .para{position:relative;margin:0 -12px 14px;padding:8px 12px;border-radius:10px;cursor:text}
+    .para p{margin:0;font-size:14px;line-height:1.75}
+    .para .rail{position:absolute;left:-4px;top:8px;bottom:8px;width:2px;border-radius:2px}
+    .caret{display:inline-block;width:1.5px;height:17px;background:#3457D5;vertical-align:-3px;margin-left:1px}
+    .hint{position:absolute;left:28px;bottom:20px;right:24px;font-size:10px;color:#8a8a8a;line-height:1.6}
+    /* 右侧线索面板 */
+    .pn{flex:none;border-left:1px solid #e5e5e5;padding:18px 16px;display:flex;flex-direction:column;gap:11px;background:#fff}
+    .pnh{display:flex;align-items:center;gap:8px}
+    .pnh>b{flex:1;font-size:13px;font-weight:600}
+    .sw{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 4px 0 8px;border-radius:9999px;background:rgba(52,87,213,.1);font-size:11px;color:#3457D5;cursor:pointer;border:none;font-family:inherit}
+    .sw i{display:inline-block;width:22px;height:13px;border-radius:9999px;background:#3457D5;position:relative;transition:background .15s}
+    .sw i::after{content:"";position:absolute;right:2px;top:2px;width:9px;height:9px;border-radius:9999px;background:#fff;transition:right .15s}
+    .sw.off{background:#f2f2f2;color:#8a8a8a}
+    .sw.off i{background:#cfcfcf}
+    .sw.off i::after{right:11px}
+    .legend{display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px;margin-bottom:9px}
+    .legend span{font-size:10px;color:#8a8a8a;display:flex;align-items:center;gap:5px}
+    .lgs{width:9px;height:9px;border-radius:3px;background:#EEF1FD;border:1px solid #3457D5}
+    .lgh{width:9px;height:9px;border-radius:3px;background:#fff;border:1px dashed #cdd5e6}
+    .lgg{width:14px;height:5px;border-radius:3px;background:rgba(52,87,213,.22)}
+    /* 回忆卡：不打开页面也能想起「里面有什么」 */
+    .rc{border:1px solid #e5e5e5;border-radius:12px;padding:11px 12px;display:flex;flex-direction:column;gap:7px;background:#fff}
+    .rc .t{display:flex;align-items:center;gap:6px}
+    .rc .t b{font-size:12.5px;font-weight:600;line-height:1.35}
+    .rc .s{font-size:11.5px;color:#5c5c5c;line-height:1.6}
+    .rc .q{border-left:2px solid #e5e5e5;padding-left:10px;font-family:"Songti SC",Georgia,"Times New Roman",serif;font-style:italic;
+      color:rgba(37,37,37,.72);font-size:11.5px;line-height:1.65}
+    .rc .rels{display:flex;flex-wrap:wrap;gap:4px}
+    .rc .acts{display:flex;gap:6px;margin-top:1px}

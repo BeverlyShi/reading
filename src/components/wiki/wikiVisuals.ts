@@ -6,6 +6,7 @@
  */
 
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
+import type { RelationKind } from '@/services/wiki/localGraph';
 import type { PageReviewState } from '@/services/wiki/reviewEngine';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
 
@@ -30,13 +31,24 @@ export const REVIEW_LABEL: Record<PageReviewState, string> = {
   clean: '已审查',
 };
 
-/** 非问题页的类型标识（问题页的身份由三态承担，不再另出类型点） */
-export const TYPE_META: Record<WikiPageType, { label: string; dot: string }> = {
+/**
+ * 非问题页的类型标识（问题页的身份由三态承担，不再另出类型点）。
+ * 输出页是自己写出来的东西，不是收进来的素材：色点走品牌色、形状换成方块，
+ * 与四类知识页一眼分得开（形状差异比第五种颜色可靠，色板也不必再扩）。
+ */
+export const TYPE_META: Record<WikiPageType, { label: string; dot: string; square?: boolean }> = {
   question: { label: '问题', dot: 'bg-warning' },
   source: { label: '来源', dot: 'bg-type-epub' },
   concept: { label: '概念', dot: 'bg-type-article' },
   entity: { label: '实体', dot: 'bg-type-video' },
+  output: { label: '输出', dot: 'bg-primary', square: true },
 };
+
+/** 类型色点的完整类名：四类知识页是圆点，输出页是方块。各屏的色点都从这里取 */
+export function typeDotClass(type: WikiPageType): string {
+  const meta = TYPE_META[type];
+  return `w-1.5 h-1.5 shrink-0 ${meta.dot} ${meta.square ? 'rounded-[1px]' : 'rounded-full'}`;
+}
 
 /**
  * 关系图里挂在来源节点下的「原文书籍」chip：书是书库里的真实原文，不是 wiki 页面类型，
@@ -51,3 +63,19 @@ export const BOOK_CHIP = {
   interactive: 'hover:border-primary/40 hover:text-primary transition-colors',
   missing: 'opacity-60 cursor-default',
 };
+
+/** 五种线型：色值取画布同一套中性灰蓝，冲突用功能色 danger。关系图与线索面板共用 */
+export const EDGE_STYLE: Record<RelationKind, { stroke: string; width: number; dash?: string }> = {
+  parent: { stroke: 'var(--canvas-sum)', width: 2 },
+  related: { stroke: 'var(--canvas-edge)', width: 1 },
+  depends: { stroke: 'var(--canvas-edge)', width: 1, dash: '5 4' },
+  conflict: { stroke: 'var(--danger)', width: 1.5 },
+  link: { stroke: 'var(--canvas-handle)', width: 1 },
+};
+
+/**
+ * 一端是输出页的边：不分关系类型，一律主色虚线。
+ * 「这条线通向我自己写的东西」比「这是哪种关系」更该一眼看出来——输出页只会以正文链接
+ * 相连，原本的五种线型在这儿也分不出名堂。
+ */
+export const OUTPUT_EDGE_STYLE = { stroke: 'var(--primary)', width: 1, dash: '2 3' };

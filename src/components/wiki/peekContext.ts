@@ -10,13 +10,20 @@
 
 import { createContext, useContext } from 'react';
 
+/** 开栏时可以顺带定位：blockId 有值就滚到那一段并高亮（出处角标的「打开来源」） */
+export interface PeekOpenOptions {
+  blockId?: string;
+}
+
+export type OpenPeek = (rel: string, opts?: PeekOpenOptions) => void;
+
 /** 外壳提供的「在右侧追加一栏」；不在栏区子树里就是 null */
-export const PeekContext = createContext<((rel: string) => void) | null>(null);
+export const PeekContext = createContext<OpenPeek | null>(null);
 
 /**
  * 正文里点 wiki 链接该干什么：在栏区子树里就开新栏，否则退回传入的跳转函数。
- * fallback 一定生效——没 provider 不等于什么都不做。
+ * fallback 一定生效——没 provider 不等于什么都不做（整页跳转接不住定位，忽略 opts）。
  */
-export function useOpenPeekOrNavigate(fallback: (rel: string) => void): (rel: string) => void {
+export function useOpenPeekOrNavigate(fallback: (rel: string) => void): OpenPeek {
   return useContext(PeekContext) ?? fallback;
 }

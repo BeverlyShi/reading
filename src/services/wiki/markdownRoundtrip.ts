@@ -14,8 +14,11 @@ import {
   Extension,
   Node,
   mergeAttributes,
+  type AnyExtension,
   type JSONContent,
   type MarkdownParseHelpers,
+  type MarkdownParseResult,
+  type MarkdownRendererHelpers,
   type MarkdownToken,
   type RenderContext,
 } from '@tiptap/react';
@@ -23,6 +26,7 @@ import { MarkdownManager } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
 import { ListItem, TaskItem, TaskList, getListMarker } from '@tiptap/extension-list';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
+import { BLOCK_ID_RE, BLOCK_ID_TAIL } from '@/services/wiki/blockIds';
 import { WIKI_BLOCK_NAMES } from '@/services/wiki/remarkWikiBlocks';
 
 // @tiptap/markdown 序列化文本节点时无条件做两件我们担不起的事：HTML 实体编码（`<` → `&lt;`）
@@ -204,12 +208,26 @@ const WikiRawHtml = Extension.create({
 
 // ── wiki 链接 ─────────────────────────────────────────────────────────────
 
-/** 拆 `[[页面|别名]]`：竖线可无。名字与别名都去掉首尾空白，原文另存不受影响 */
-function parseWikiLinkParts(raw: string): { target: string; alias: string | null } {
+/**
+ * 拆 `[[页面#^块id|别名]]`：竖线与 `#^块id` 都可无。名字与别名都去掉首尾空白，
+ * 原文另存不受影响。带块 id 的是出处角标（段落引用 · 形态二），target 仍是纯页面名。
+ */
+export function parseWikiLinkParts(raw: string): {
+  target: string;
+  alias: string | null;
+  blockId: string | null;
+} {
   const inner = raw.slice(2, -2);
   const bar = inner.indexOf('|');
-  if (bar === -1) return { target: inner.trim(), alias: null };
-  return { target: inner.slice(0, bar).trim(), alias: inner.slice(bar + 1).trim() };
+  const head = bar === -1 ? inner : inner.slice(0, bar);
+  const alias = bar === -1 ? null : inner.slice(bar + 1).trim();
+  const hash = head.indexOf('#^');
+  const id = hash === -1 ? '' : head.slice(hash + 2).trim();
+  return {
+    target: (hash === -1 ? head : head.slice(0, hash)).trim(),
+    alias,
+    blockId: BLOCK_ID_RE.test(id) ? id : null,
+  };
 }
 
 /**
@@ -232,6 +250,8 @@ export const WikiLink = Node.create({
       },
       target: { default: '' },
       alias: { default: null },
+      // 有块 id = 出处角标：指向源页面的某一段（NodeView 据此画成上标序号）
+      blockId: { default: null },
     };
   },
 
@@ -263,8 +283,8 @@ export const WikiLink = Node.create({
 
   parseMarkdown: token => {
     const raw = token.raw ?? '';
-    const { target, alias } = parseWikiLinkParts(raw);
-    return { type: 'wikiLink', attrs: { raw, target, alias } };
+    const { target, alias, blockId } = parseWikiLinkParts(raw);
+    return { type: 'wikiLink', attrs: { raw, target, alias, blockId } };
   },
 
   renderMarkdown: (node: JSONContent) => String(node.attrs?.raw ?? ''),
@@ -694,11 +714,122 @@ const WikiTable = Table.extend({
   },
 });
 
+// ── 块 id ─────────────────────────────────────────────────────────────────
+
+/**
+ * 段落与标题的块 id：磁盘上是块末的 ` ^k3f9a2`（Obsidian 块引用语法），文档里是节点属性
+ * `blockId`。出处角标 `[[页面#^k3f9a2]]` 靠它指到具体一段（见 blockIds / refClipboard）。
+ *
+ * 属性不随 HTML 走（parseHTML 恒为 null）：编辑器里复制一整段再粘贴，粘出来那份不该顶着
+ * 源段落的 id——一个 id 只属于一段。渲染到 DOM 上是为了「打开来源」能把那一段找出来。
+ */
+const BLOCK_ID_ATTRIBUTE = {
+  blockId: {
+    default: null,
+    parseHTML: () => null,
+    renderHTML: (attributes: Record<string, unknown>) => (
+      attributes.blockId ? { 'data-block-id': String(attributes.blockId) } : {}
+    ),
+  },
+};
+
+/** 解析：块末的 ` ^id` 从最后一个文本节点上剥下来，存进属性。剥空了就把那个文本节点去掉 */
+function takeBlockId(node: JSONContent): JSONContent {
+  const content = node.content;
+  if (!Array.isArray(content) || content.length === 0) return node;
+  const last = content[content.length - 1];
+  if (last?.type !== 'text' || typeof last.text !== 'string') return node;
+  const m = BLOCK_ID_TAIL.exec(last.text);
+  if (!m) return node;
+  const text = last.text.slice(0, m.index);
+  return {
+    ...node,
+    attrs: { ...node.attrs, blockId: m[1] },
+    content: text ? [...content.slice(0, -1), { ...last, text }] : content.slice(0, -1),
+  };
+}
+
+/**
+ * 解析的逆操作：把属性上的 id 还回正文末尾。给非顶层块用——那里的 ` ^id` 是字面量，
+ * 不该被当成块 id（见 markdownToDoc 的后处理）。
+ */
+function giveBackBlockId(node: JSONContent): JSONContent {
+  const id = node.attrs?.blockId;
+  // 只管段落与标题：wikiLink 上也有个 blockId，那是角标指向的目标，与这里无关
+  if ((node.type !== 'paragraph' && node.type !== 'heading') || typeof id !== 'string' || !id) return node;
+  const attrs = { ...node.attrs, blockId: null };
+  const content = node.content ?? [];
+  const last = content[content.length - 1];
+  if (last?.type === 'text' && typeof last.text === 'string') {
+    return { ...node, attrs, content: [...content.slice(0, -1), { ...last, text: `${last.text} ^${id}` }] };
+  }
+  // 剥空了的那种（整段就是个 ` ^id`）：补回一个文本节点
+  return { ...node, attrs, content: [...content, { type: 'text', text: ` ^${id}` }] };
+}
+
+/**
+ * 块 id 只认顶层的段落与标题（与 blockIds 的 isBlockIdLine 同一口径：引用块、列表、
+ * 容器、表格里的 ` ^id` 都是字面量）。可解析走的是 paragraph/heading 自己的 parseMarkdown，
+ * 那里看不见父级，只能等整篇解析完再把非顶层那些还原回正文。depth 1 是文档的直接子节点。
+ */
+function unnestBlockIds(node: JSONContent, depth: number): JSONContent {
+  const out = depth > 1 ? giveBackBlockId(node) : node;
+  const content = out.content;
+  if (!Array.isArray(content) || content.length === 0) return out;
+  return { ...out, content: content.map(child => unnestBlockIds(child, depth + 1)) };
+}
+
+/** 序列化：有 id 就补回块末。空块不补——那一行本来什么都没有，凭空多个 `^id` 更糟 */
+function putBlockId(out: string, node: JSONContent): string {
+  const id = node.attrs?.blockId;
+  if (!out || typeof id !== 'string' || !id) return out;
+  return `${out} ^${id}`;
+}
+
+type MarkdownNodeConfig = {
+  parseMarkdown?: (token: MarkdownToken, helpers: MarkdownParseHelpers) => MarkdownParseResult;
+  renderMarkdown?: (node: JSONContent, helpers: MarkdownRendererHelpers, ctx: RenderContext) => string;
+};
+
+/**
+ * 给 StarterKit 里的 paragraph / heading 套上块 id：只包一层属性与两个转换函数，
+ * 其余（命令、快捷键、HTML 进出）原样继承官方那份。
+ */
+function withBlockId(extension: AnyExtension): AnyExtension {
+  const base = (extension as unknown as { config: MarkdownNodeConfig }).config;
+  const baseParse = base.parseMarkdown;
+  const baseRender = base.renderMarkdown;
+  return (extension as unknown as {
+    extend: (config: Record<string, unknown>) => AnyExtension;
+  }).extend({
+    addAttributes(this: { parent?: () => Record<string, unknown> }) {
+      return { ...this.parent?.(), ...BLOCK_ID_ATTRIBUTE };
+    },
+    parseMarkdown: (token: MarkdownToken, helpers: MarkdownParseHelpers) => {
+      const parsed = baseParse?.(token, helpers);
+      // 图片独占的段落（官方那条分支）返回的是数组，那种块不打 id
+      return parsed && !Array.isArray(parsed) ? takeBlockId(parsed) : parsed;
+    },
+    renderMarkdown: (node: JSONContent, helpers: MarkdownRendererHelpers, ctx: RenderContext) =>
+      putBlockId(baseRender?.(node, helpers, ctx) ?? '', node),
+  });
+}
+
+/** StarterKit 原样用，只把段落与标题换成带块 id 的那两个 */
+const WikiStarterKit = StarterKit.extend({
+  addExtensions() {
+    const children = (this.parent?.() ?? []) as AnyExtension[];
+    return children.map(child => (
+      child.name === 'paragraph' || child.name === 'heading' ? withBlockId(child) : child
+    ));
+  },
+});
+
 // ── 对外出入口 ────────────────────────────────────────────────────────────
 
 /** 编辑器与往返测试共用的扩展表：schema 与 markdown 转换必须同一套，否则往返就不成立 */
 export const wikiMarkdownExtensions = [
-  StarterKit.configure({
+  WikiStarterKit.configure({
     // 尾随空段落只是编辑器的点击落脚点，会污染序列化结果
     trailingNode: false,
     // 缩进宽度由 WikiListItem 自己按标记宽度算，这里只管代码块等其余场合
@@ -734,7 +865,7 @@ function getManager(): MarkdownManager {
 
 /** markdown → 编辑器文档（正文，不含 frontmatter） */
 export function markdownToDoc(markdown: string): JSONContent {
-  return getManager().parse(markdown);
+  return unnestBlockIds(getManager().parse(markdown), 0);
 }
 
 /**

@@ -24,6 +24,7 @@ import { resumeUnfinishedAgentTasks } from '@/services/agentV2/appResume';
 import { setResumeToastHandler, type ResumeDelivery } from '@/services/agentV2/resumeDelivery';
 import { initExtensionImportListener } from '@/services/extensionImportService';
 import { initMcpBridgeListener } from '@/services/mcpBridgeService';
+import { isOutputRel } from '@/services/output/outputService';
 import { confirmDialog } from '@/lib/nativeDialog';
 import { toast } from 'sonner';
 
@@ -133,24 +134,28 @@ function App() {
     if (view.page === 'reader') nav.replace(next); else nav.push(next);
   }, [nav, view]);
 
-  // tab 页点 wiki 文件 → wiki 页；wiki 页之间换文件（关系图跳转）也压栈，
-  // 这样返回回到跳转前那一页，而不是一路弹回问题主页。点向当前页的节点则原地不动。
-  // 正编辑着没保存就换文件：确认一次再丢（页面自己的返回按钮同款确认，见 WikiPage）。
-  // 确认框走 confirmDialog（WKWebView 的 window.confirm 永远返回假，会把用户卡在页面里）。
-  const openWikiPage = useCallback(async (rel: string) => {
-    if (view.page === 'wiki') {
-      if (view.rel === rel) return;
-      if (useWikiStore.getState().dirty && !await confirmDialog('有未保存的修改，确定离开吗？')) return;
-    }
-    nav.push({ page: 'wiki', rel });
-  }, [nav, view]);
-
-  // 输出清单点文档 → 编辑页；编辑页里改名换了文件路径也走这里（replace，不入栈）。
+  // 输出清单点文档 → 编辑页；编辑页里改名换了文件路径也走这里（replace，不入栈）——
+  // 改名换的是同一篇的路径，不该在返回栈里多出一层「改名前的那一篇」。
   // 自动保存最多让改动在盘外待 800ms，离开不必确认（存失败才拦，见 selectTab 的 dirty）。
   const openOutputDoc = useCallback((rel: string) => {
     const next = { page: 'outputDoc', rel } as const;
     if (view.page === 'outputDoc') nav.replace(next); else nav.push(next);
   }, [nav, view.page]);
+
+  // tab 页点 wiki 文件 → wiki 页；wiki 页之间换文件（关系图跳转）也压栈，
+  // 这样返回回到跳转前那一页，而不是一路弹回问题主页。点向当前页的节点则原地不动。
+  // 输出页也是索引里的一页（第五类），链接/关系图点到它要落到输出编辑页，所以在这儿按
+  // rel 分发一次——调用方只管给 rel，不必知道那一页归哪一屏。
+  // 正编辑着没保存就换文件：确认一次再丢（页面自己的返回按钮同款确认，见 WikiPage）。
+  // 确认框走 confirmDialog（WKWebView 的 window.confirm 永远返回假，会把用户卡在页面里）。
+  const openWikiPage = useCallback(async (rel: string) => {
+    if (view.page === 'wiki' || view.page === 'outputDoc') {
+      if (view.rel === rel) return;
+      if (useWikiStore.getState().dirty && !await confirmDialog('有未保存的修改，确定离开吗？')) return;
+    }
+    // 输出页之间换文件与 wiki 页同款：压栈，返回能回到上一篇（改名才是 replace，见 openOutputDoc）
+    nav.push(isOutputRel(rel) ? { page: 'outputDoc', rel } : { page: 'wiki', rel });
+  }, [nav, view]);
 
   // 切 tab = 横跳（replace，不压栈）：从详情页切走同样只换当前这一屏。
   // 再点一次当前 tab 回到它的一级（书库二级的 topicId 一并丢掉）。
@@ -201,13 +206,12 @@ function App() {
           <main className="flex-1 min-w-0 h-full overflow-hidden flex flex-col">
             {/* 书库/阅读共用这一条顶栏：两个分支渲染的是同一个组件、同一个位置，切页不重建，
                 面包屑位置零跳动。别的屏（问题/资料/wiki）自带头部，这里不挂。
-                trafficLightInset：导航栏展开时主舞台被它推开，红绿灯压不到顶栏，不用让 */}
+                红绿灯不论导航栏展开还是收起都落在侧边栏里，顶栏不用给它让位 */}
             {view.page === 'reader' ? (
               <AppTopBar
                 scene="reader"
                 topicId={view.topicId}
                 bookId={view.bookId}
-                trafficLightInset={sidebarCollapsed}
                 onBack={nav.back}
                 onOpenLibraryRoot={openLibraryRootFromReader}
                 onOpenLibraryTopic={openLibraryTopicFromReader}
@@ -216,7 +220,6 @@ function App() {
               <AppTopBar
                 scene="library"
                 topicId={view.topicId}
-                trafficLightInset={sidebarCollapsed}
                 onBack={view.topicId !== undefined ? backToLibraryRoot : undefined}
                 onOpenLibraryRoot={backToLibraryRoot}
                 onOpenLibraryTopic={openLibraryTopic}
@@ -267,6 +270,9 @@ function App() {
                   rel={view.rel}
                   onBack={nav.back}
                   onRenamed={openOutputDoc}
+                  onOpenPage={rel => void openWikiPage(rel)}
+                  onOpenBook={openBookFromSidebar}
+                  onBrowse={() => void selectTab('questions')}
                 />
               )}
             </div>

@@ -8,7 +8,8 @@
 > （`pages/AgentLabPage`）、`policy.outlineAllowed` 门控与 `agentSystemPrompt` 的
 > outlineWorkflow / ARTICLE_SECTION 两段。**模型工具由 10 件减为 7 件**（见下「单 Agent Loop」表）。
 > ChatPanel 侧同步删掉「提炼到画布 / 总结讨论 / 大纲变更卡 / 画布追问锚点」，只剩问答 + 引用跳转
-> （走 `citationJumpStore`）+ 研究阶段进度卡。新增的外部 Reading MCP 有 9 件工具（6 件只读），其中
+> （走 `agentShellStore.citationJump` 回调，由 ReaderPage 的 `useCitationJump` 注册；同名的
+> `citationJumpStore` 已于 2026-09-02 删除，转写页不在这条线的覆盖范围内）+ 研究阶段进度卡。新增的外部 Reading MCP 有 9 件工具（6 件只读），其中
 > `read_outline` / `revise_outline` / `inspect_canvas_presentation` / `present_outline` 及项目级
 > `.agents/skills/reading-outline-to-canvas` 都服务外部 Codex/MCP 工作流；内置 Agent V2 不扫描该 Skill，
 > 也不通过 MCP 调用这些工具。以下为历史核实记录。
@@ -234,7 +235,8 @@ prompt 里那份展示书目：书目段只列眼前的几本，模型用 `find_
 
 **已删除**（2026-08-23，随老画布退役）：`read_outline` / `submit_canvas_change_plan` /
 `write_article` 三件，以及它们共用的 `policy.outlineAllowed` 门控与执行体 `agent/outlineTools.ts`。
-agent 现在**没有任何往画布写内容的能力**，待按写作卡片模型重做（见 canvas.md「待决项」）。
+agent 现在**没有任何往画布写内容的能力**；画布本身也已于 2026-08-30 整体退役
+（见 canvas.md 退役记录），「按写作卡片模型重做」不再成立。
 
 `read_evidence` **只在本轮真的压过东西之后**才由驱动器摆上来（`buildAgentTools(policy, {
 readEvidence: true })`）：一轮都没压就给它，只会诱导模型调一个没有任何回执可指的工具。

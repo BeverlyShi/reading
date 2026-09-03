@@ -1,13 +1,15 @@
 # 数据库结构与 Rust 命令
 
-> 最后核实：2026-08-25（当前 v91：大纲智能呈现三张元数据表已接线）· 画布老表（岛/簇/节点/边/大纲/产出物那一族）
-> 前端代码已一行不读不写，表与迁移历史原样保留、只剩 Rust 级联清理会顺手清行；画布现在只用
-> `canvas_cards`（v83，v89 起多一列 `collapsed`）+ `canvas_components`（v84）+ 布局模板的
-> `canvas_templates`（v85）/ `canvas_regions`（v86）+ 卡内媒体的 `canvas_card_media`（v88），
+> 最后核实：2026-09-02（画布线与大纲线退役收口：v83–v91 画布 / 大纲相关表保留无读写）· 画布老表
+> （岛/簇/节点/边/大纲/产出物那一族）前端代码已一行不读不写，表与迁移历史原样保留、只剩 Rust 级联
+> 清理会顺手清行；**写作卡片画布（`canvas_cards` v83 / `canvas_components` v84 / `canvas_templates`
+> v85 / `canvas_regions` v86 / `canvas_card_media` v88）也已于 2026-08-30 随产品转向退役**，其中只有
+> `canvas_cards` 那条 MCP `read_excerpts` 读路径也已于 2026-09-02 随工具面收敛删除，五张表现在
+> 都无任何生产读写方，
 > 详见 [canvas.md](canvas.md)。
 > 主题大纲是 v90 新起的三表（`outline_nodes` / `outline_links` / `outline_versions`），与画布老表
-> 那一族的「大纲」没有任何关系；v91 再用三张 presentation 表记录画布托管关系、AI 基线和锁，
-> 详见 [outline.md](outline.md)。
+> 那一族的「大纲」没有任何关系；v91 再用三张 presentation 表记录画布托管关系、AI 基线和锁
+> （该线 2026-08 底已退役，表保留无读写），详见 [outline.md](outline.md)。
 > Agent V2 每个任务只使用一个 `agent` operation；`agent_pending_decisions` 是 append-only 迁移历史
 > 保留的 legacy/dead 表，生产链路不再读写。
 > 下方迁移日志仍按当时落地事实记录，不因运行时代码删除而改写历史。
@@ -51,18 +53,20 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
   `CanvasScope` 同口径，不走 book/project 双列 CHECK 锚点）+ `x/y` + `title` + `doc_json`
   （TipTap 文档 JSON 原文，事实源）+ 时间戳，一条 `(scope_kind, scope_id)` 联合索引。无外键、
   不接删主题/删书级联——读取一律按 scope 走，范围没了孤儿行就再也查不到。
-  读写在 `src/services/canvas/cardDocs.ts`。**2026-08-23 起这是画布唯一的内容表。**
+  读写在 `src/services/canvas/cardDocs.ts`。**2026-08-23 起这是画布唯一的内容表；2026-08-30 画布退役
+  后应用侧没有写入口，2026-09-02 删掉 MCP `read_excerpts` 后连读路径也没了（`cardDocs.listCardDocs`
+  只剩单测在调）。**
 - **v84**：画布组件库（2026-08-22）——新表 `canvas_components`（`name` / `height` /
   `fields_json` / `body` / `source` / `created_at`）。**刻意不分 scope**：组件是资产，跟字体、
   模板一个性质，加 scope 只会逼用户在每个范围里重新粘一遍。已插入卡片的方块是插入那一刻的**快照**
   （body/fields 随 TipTap attrs 落进 `canvas_cards.doc_json`），与本表无引用关系，故也不需要外键。
-  读写在 `src/services/canvas/componentLibrary.ts`。
+  读写实现（`src/services/canvas/componentLibrary.ts`）**已随 2026-08-30 画布退役删除，本表无读写方**。
 - **v85**：画布布局模板库（2026-08-23）——新表 `canvas_templates`（`name` / `slot_model` /
   `source` / `created_at`）。同 v84 组件库口径，**不分 scope**：模板是资产，这本书里攒的四象限，
   换个主题照用。只把 `name` / `slot_model` 拆成冗余列供左栏列表显示；`params` / `layout` / `skin`
   这些函数落不了库，一律留在 `source` 里用时现求值（在 Worker 中 `new Function`）。画布上已插入的
   区域存的是 `source` 的**快照**（`canvas_regions.source`），与本表无引用关系，故也不需要外键。
-  读写在 `src/services/canvas/templateLibrary.ts`。
+  读写实现（`src/services/canvas/templateLibrary.ts`）**已随 2026-08-30 画布退役删除，本表无读写方**。
 - **v86**：画布模板区域（2026-08-23）——新表 `canvas_regions`：`scope_kind + scope_id`（与 v83
   同口径）+ `name` / `slot_model`（冗余自代码）+ `source`（代码快照）+ `x/y` + `params_json`
   （当前参数值）+ `slots_json`（槽位数据）+ `rows` / `cols`（只有 grid 用得上，其余恒 1/1）+ 时间戳，
@@ -70,34 +74,38 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
   `children` 串），不是拍平后的结果——拍平与布局每次渲染现算，把算出来的东西落库只会在模板改版后
   互相打架。**卡片归属哪个槽也只由这里记**（`RawSlot.cardId`），`canvas_cards` 一列没加；脱槽 /
   删槽 / 删区域时按最后一次渲染的绝对坐标把卡片 `x/y` 写回去，卡片释放为自由卡而不是被删掉。
-  无外键（画布层惯例），不接删主题 / 删书级联。读写在 `src/services/canvas/regions.ts`。
+  无外键（画布层惯例），不接删主题 / 删书级联。读写实现（`src/services/canvas/regions.ts`）
+  **已随 2026-08-30 画布退役删除，本表无读写方**。
 - **v88**：写作卡片内嵌媒体块（2026-08-23）——新表 `canvas_card_media`（`id` 即 mediaId / `card_id` /
   `hash` sha1 hex / `kind` image|audio|video / `ext` / `mime` / `file_name` / `size` / `created_at`），
   一条 `UNIQUE(card_id, hash)` + 一条 `(card_id)` 索引。这是一张**登记表**：真正的文件躺在
   `$APPDATA/canvas_media/blocks/<mediaId>.<ext>`，卡片正文的 `mediaBlock` 方块只在 attrs 里存
   `mediaId`/`kind`/`ext`/`fileName`，路径运行时现算（写进 `doc_json` 换台机器就全断）。
   `UNIQUE(card_id, hash)` 兜的是**单卡内容去重**——同一张卡插两次同一个文件只存一份，不同卡各存各的。
-  无外键（画布层惯例），但**必须接回收**：文件是真实磁盘占用，孤儿行等于永远删不掉的空间
-  （两条 GC 见 canvas.md「媒体块与登记表」）。读写在 `src/services/canvas/cardMedia.ts`，
-  落盘 / 哈希 / 限长在 Rust `canvas_media.rs`。
-- **v89**：写作卡片的「收起」位（2026-08-23）——`canvas_cards` 加一列
-  `collapsed INTEGER NOT NULL DEFAULT 0`。收起的卡不在画布上长节点、不参与连线，只能从引用它的
+  无外键（画布层惯例），但当时**必须接回收**：文件是真实磁盘占用，孤儿行等于永远删不掉的空间。
+  读写与两条 GC（`src/services/canvas/cardMedia.ts`）**已随 2026-08-30 画布退役删除，本表无读写方**
+  ——存量登记行与数据目录里的文件都原样留着，不再有 GC 跑；Rust 侧 `canvas_media.rs` 两条命令
+  （落盘 / 哈希 / 限长、删文件）**已于 2026-09-02 摘除**（模块删除 + `lib.rs` 注销），
+  `$APPDATA/canvas_media/blocks/` 下的存量文件不动。
+- **v89**：写作卡片的「收起」位（2026-08-23 建，**2026-08-30 画布退役后无读写方**）——`canvas_cards`
+  加一列 `collapsed INTEGER NOT NULL DEFAULT 0`。收起的卡不在画布上长节点、不参与连线，只能从引用它的
   卡里点开弹出（用来收纳「被反复引用但不值得占画布位置」的小卡）。收起时**不清 `x/y`**：旧坐标
   留着无害（没有节点就没人读），钉回画布时重写。**谁引用了谁没有引用表**——引用是 `doc_json` 里的
-  TipTap mark，反向索引由内存里整批卡片现扫（`src/services/canvas/cardRefs.ts`）；加表等于给编辑器
+  TipTap mark，反向索引曾由内存里整批卡片现扫（`src/services/canvas/cardRefs.ts`，已删除）；加表等于给编辑器
   里的每次撤销 / 重做都配一份事务同步，代价远大于扫一遍几十份 JSON。版本号让到 89 是因为 87 被并行
   分支 `canvas-media-cards` 占着、88 被卡内媒体块占着。
-- **v90**：主题大纲三表（2026-08-24）——`outline_nodes` / `outline_links` / `outline_versions`
-  （定义在 `packages/core/src/db/schema/v70_plus.ts`）。**一主题至多一份大纲**，它是这个主题
-  「已经想明白的东西」的语义事实源，画布视觉状态由 v91 presentation 表另行管理（见 [outline.md](outline.md)
-  与 [canvas.md](canvas.md)）。
+- **v90**：主题大纲三表（2026-08-24 建，**2026-08 底随大纲线退役，表保留无读写**）——`outline_nodes` /
+  `outline_links` / `outline_versions`
+  （定义在 `packages/core/src/db/schema/v70_plus.ts`）。下面是历史口径：**一主题至多一份大纲**，它曾是
+  这个主题「已经想明白的东西」的语义事实源，画布视觉状态由 v91 presentation 表另行管理（见
+  [outline.md](outline.md) 与 [canvas.md](canvas.md)）。
   - `outline_nodes`：`id`（`on_` 前缀）/ `topic_id` / `parent_id`（自引用）/ `kind` / `position`
     （同层排序，每次应用后重排 0..n-1）/ `text` / `body`（仅观点）/ `attrs_json`（投影属性，议题的
     `attrs.template` 点名画布模板）/ `source_kind` + `source_chunk_id` + `source_label`（仅材料、均可空）/
     `canvas_region_id` +
     `canvas_card_id`（投影映射）/ 时间戳，两条索引（`topic_id`、`parent_id`）。**三层定死**：
     根下必是议题、议题下必是观点、观点下必是材料，材料下不能再挂——层级由父节点推出，
-    `kind` 只是冗余存储便于查询，权威判断在 `packages/core/src/outline/ops.ts` 的纯函数里。
+    `kind` 只是冗余存储便于查询，权威判断曾在 `packages/core/src/outline/ops.ts` 的纯函数里（已删除）。
     `parent_id` 的 FK CASCADE 只是最后一道兜底（写入走「整主题 DELETE + 重插」，子树级联删在纯函数
     里就算完了；pool 连接下 `PRAGMA foreign_keys` 本就不可靠，同 v34/v86 口径）。
     v90 建表时留下的 `confidence` nullable 列现为兼容旧库的死列：运行时不再读取或写入，旧版本快照里的
@@ -109,22 +117,23 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
     （人话说明，用户回滚时靠它认版本）/ `author`（agent / user / rollback）/ `ops_json` +
     `snapshot_json`。**每版存全量快照而非逆操作**：大纲规模小（几十节点），回滚退化成「恢复那一版
     快照 + 记一个 author='rollback' 的新版本」，绕开逆原语的复杂度。
-  写入口径是**整主题重写**（读快照 → 纯函数应用原语 → DELETE 三表中该主题的行 → 按新快照重插 →
+  写入口径曾是**整主题重写**（读快照 → 纯函数应用原语 → DELETE 三表中该主题的行 → 按新快照重插 →
   记一版，单事务；`created_at` 按节点 id 从旧行带过来）：大纲规模小，全量重写换来「库里的状态永远
-  等于最后一版快照」这条硬保证。兼容映射两列由 `present_outline` 原子应用时同步，**回滚时按节点 id
-  保留当下的映射**而不是跟着快照退回去；v91 bindings 才是托管关系事实源。
-  读写在 `packages/core/src/commands/outline.ts`。
-- **v91**：大纲智能呈现元数据三表（2026-08-25）——画布正文、区域和坐标仍由 v83 / v86 表保存，
-  本迁移只保存呈现版本、托管绑定、锁和 AI 最近一次成功写入的属性基线：
-  - `canvas_presentations`：以 `topic_id` 为主键，记录 `version`、最近 `plan_id` / hash、对应大纲版本、
+  等于最后一版快照」这条硬保证。兼容映射两列由 `present_outline` 原子应用时同步过，**回滚时按节点 id
+  保留当下的映射**而不是跟着快照退回去；v91 bindings 才是当时的托管关系事实源。
+  读写实现（`packages/core/src/commands/outline.ts`）已随退役删除。
+- **v91**：大纲智能呈现元数据三表（2026-08-25 建，**2026-08 底随大纲线退役，表保留无读写**）——画布
+  正文、区域和坐标仍由 v83 / v86 表保存，本迁移只保存呈现版本、托管绑定、锁和 AI 最近一次成功写入的
+  属性基线。下面是历史口径：
+  - `canvas_presentations`：以 `topic_id` 为主键，曾记录 `version`、最近 `plan_id` / hash、对应大纲版本、
     最近说明、Catalog 版本和更新时间。版本只在整批成功应用后增加。
-  - `canvas_presentation_bindings`：以 `(entity_type, entity_id)` 为主键，绑定 region / card / block 与
+  - `canvas_presentation_bindings`：以 `(entity_type, entity_id)` 为主键，曾绑定 region / card / block 与
     `outline_node_ids_json`；block 额外保存父卡、稳定 `plan_block_key`、`content_mode` 和最后大纲版本。
-    这是对象是否由大纲呈现管理的事实源；`outline_nodes.canvas_*_id` 仅是旧路径的快速映射。
+    它曾是「对象是否由大纲呈现管理」的事实源；`outline_nodes.canvas_*_id` 仅是旧路径的快速映射。
   - `canvas_presentation_aspects`：以 `(entity_type, entity_id, aspect)` 为主键，按 title / layout /
     presentation / content / component_data / lifecycle 保存独立锁、`last_ai_hash` 与 `last_ai_value_json`。
   当前值和 `user_modified` 在读取时由画布事实值与 AI 基线比较，不要求用户每次编辑同步元数据。
-  三表都延续画布层无 FK 的口径；`present_outline` 经 Rust 原子 batch + CAS 保证冲突、版本或行数不符时
+  三表都延续画布层无 FK 的口径；`present_outline` 曾经 Rust 原子 batch + CAS 保证冲突、版本或行数不符时
   整批零写入。
 
 ## 现存表（按主题）
@@ -135,9 +144,9 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 | 语义分块/向量 | `sentences`、`chapter_chunks`、`paragraph_chunks`、`chunk_embeddings`（1024 维 float32 BLOB）；`cluster_embeddings` **已退役**（观点召回随老画布下线，写入命令 `write_cluster_embeddings_batch` 与检索命令 `search_similar_clusters` 均已删除，只剩级联清理会清行） |
 | 对话/账本（V1） | `ai_conversations`（对话历史，bookId 为会话界）、`chat_evidence`（会话账本证据，v47）、`chat_evidence_conflicts`（会话账本冲突，v47） |
 | Agent V2 上下文层（v50 起，与 V1 隔离） | `agent_conversations`（**= Session**，v70 起带 `title`/`last_active_at`）、`agent_messages`（原始消息，`env` 标识主题/书/书架环境，v71 起带 `scope` 记本轮范围）、`agent_rolling_summaries`（滚动摘要，一 Session 一行）、`agent_tasks`（FrozenTask）、`agent_operations`（幂等 operation log；当前 recovery 只读取 `<taskId>:agent`）、`agent_research_sessions`、`agent_research_state`、`agent_evidence`（Evidence Ledger，引文档案）、`agent_tool_traces`（Tool Trace 缓存，v72，短命草稿纸）、`agent_terminal_states`；`agent_pending_decisions` 物理保留但为 **legacy/dead**，仅兼容历史 schema/清理，不再有生产读写 |
-| 画布（在用） | `canvas_cards`（写作卡片，v83；`collapsed` 列 v89）、`canvas_components`（组件库，v84）、`canvas_templates`（布局模板库，v85）、`canvas_regions`（画布上的模板区域，v86）、`canvas_card_media`（卡内媒体登记，v88）、`canvas_presentations` / `canvas_presentation_bindings` / `canvas_presentation_aspects`（大纲呈现元数据，v91） |
-| 画布（**已退役**，见下） | `canvas_clusters`、`canvas_nodes`、`canvas_edges`、`canvas_islands`、`canvas_node_sources`、`canvas_layout`、`canvas_materials`、`canvas_change_sets`、`canvas_change_ops`、`canvas_merge_suggestions`、`canvas_articles`、`cluster_merged_sources`、`cluster_embeddings` |
-| 主题大纲（v90） | `outline_nodes`（议题/观点/材料三层，带画布投影映射两列）、`outline_links`（观点间的冲突/对比）、`outline_versions`（快照式版本，回滚 = 恢复快照） |
+| 画布（写作卡片那一代，**已退役**） | `canvas_cards`（写作卡片，v83；`collapsed` 列 v89）——应用侧无写入口，曾经的生产读方 MCP `read_excerpts` 已于 2026-09-02 删除；`canvas_components`（组件库，v84）、`canvas_templates`（布局模板库，v85）、`canvas_regions`（画布上的模板区域，v86）、`canvas_card_media`（卡内媒体登记，v88）**自 2026-08-30 起无任何读写方**，同下方已退役口径 |
+| 画布（**已退役**，见下） | `canvas_clusters`、`canvas_nodes`、`canvas_edges`、`canvas_islands`、`canvas_node_sources`、`canvas_layout`、`canvas_materials`、`canvas_change_sets`、`canvas_change_ops`、`canvas_merge_suggestions`、`canvas_articles`、`cluster_merged_sources`、`cluster_embeddings`、`canvas_presentations` / `canvas_presentation_bindings` / `canvas_presentation_aspects`（大纲呈现元数据，v91，随大纲线 2026-08 底退役） |
+| 主题大纲（v90，**已退役**） | `outline_nodes`（议题/观点/材料三层，带画布投影映射两列）、`outline_links`（观点间的冲突/对比）、`outline_versions`（快照式版本，回滚 = 恢复快照）——随大纲线 2026-08 底退役，表保留无读写 |
 | 项目 | `projects`、`project_books`、`project_included_books`；`project_node_overrides`、`project_node_inclusions`、`synthesis_sources` 随老画布一并退役（只剩级联清理读写） |
 | 其他 | `topics`、`transcript_segments`（转写）、`mm_book_status`（处理状态）、`settings` |
 
@@ -147,7 +156,12 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 ③ 老迁移条目的单测（`migration.v60/v74_v78/v81` 等）直接建这些表验证，删表等于连历史验证一起废掉。
 唯一还会碰它们的是 **Rust 的删书 / 删主题级联清理**（`delete_book_with_degrade` /
 `delete_topic_with_degrade`）——顺手清行，免得删了书还留一堆永远查不到的孤儿。
-新代码**禁止**再读写这一族表；要在画布上放内容，走 `canvas_cards`。
+新代码**禁止**再读写这一族表。
+**写作卡片画布（v83–v89）与大纲线（v90 / v91 六张表）自 2026-08-30 起同此口径**：产品转向 wiki 线性
+页面后代码全部删除（见 [canvas.md](canvas.md) / [outline.md](outline.md)），建表 SQL 与迁移条目原样留在
+`packages/core/src/db/schema/v70_plus.ts`，没有任何生产读写方
+（连删书 / 删主题的级联清理都不接，孤儿行按 scope / topic 查不到即不会被读到），逐列说明见上方
+v83–v91 各条目（历史口径）。
 
 **已删除**（不要再引用）：V1/V2 脑图表（mind_map_*、mm_nodes、node_sentences）、全部 KG 表（kg_*、book_kg_*，BEV-265/v35 删）。
 
@@ -164,11 +178,13 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 | 原子移动 | `move_book_to_topic`（BEV-298：books 更新 + 新旧项目成员同步，单事务；前端 `bookService.moveBookToTopic` 仅 invoke） |
 | 抓取/转写 | `zhihu_fetch_run` / `zhihu_fetch_close`、`transcribe::transcribe_media` / `transcribe_remote` / `write_transcript_cleanup` / `allow_media_file` |
 | 对外端口 | `extension_server::get_extension_import_token`（浏览器扩展导入 token）、`mcp_endpoint::mcp_tool_result`（MCP 薄桥：前端把工具执行结果回交 Rust 写回 HTTP 应答） |
-| 卡内媒体 | `canvas_media::import_card_media`（流式 sha1 + 500MB 限长 + 单卡 hash 命中就不拷 + 拷进 `$APPDATA/canvas_media/blocks/`）、`canvas_media::remove_card_media_file`（回收，文件不存在视为成功） |
 | 其他 | `article_images::download_article_image`（图片本地化，须自定义 Referer 故走 Rust）、`preview::preview_git_state` / `preview::preview_switch`（预览 app 切码，DEV） |
 
 **随老画布一并删除**（2026-08-23，不要再引用）：`fork_canvas_node` / `unfork_canvas_node` /
 `apply_outline_change_op` / `write_cluster_embeddings_batch` / `search_similar_clusters`。
+**卡内媒体两条命令**（`canvas_media::import_card_media` / `canvas_media::remove_card_media_file`）
+在画布退役后无调用方，2026-09-02 连同 `src-tauri/src/canvas_media.rs` 整个模块一并摘除；
+`$APPDATA/canvas_media/blocks/` 下的存量文件与 `assetProtocol.scope` 里的那一项保持原样。
 
 ## 前端 SQL vs Rust 的分界
 
@@ -178,5 +194,5 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 
 - 双锚多态（book_id XOR project_id，CHECK 约束）——老画布表的口径；`canvas_cards`（v83）与 `canvas_regions`（v86）起不再套用，改用 `scope_kind + scope_id` 两列（见 canvas.md）。
 - 删除哲学：「内容随来源走，思考永远留下」——删书软删书锚画布行，项目锚研究产出不动。
-- **无外键表维护**（BEV-244/v32）：画布层一律不加 FK（pool 连接下 `PRAGMA foreign_keys` 不可靠），由应用层级联清理孤儿行；`canvas_node_sources`、`cluster_merged_sources`（v43）的清理现在只剩 Rust 级联删除那一侧（v44 一次性修复过存量孤儿）。`canvas_cards`/`canvas_components`/`canvas_templates`/`canvas_regions` 连级联清理都不接——读取一律按 scope / 全局走，孤儿行永远查不到，无害。**`canvas_card_media`（v88）是这条口径里唯一的例外**：它挂着数据目录里的真实文件，孤儿行就是永远删不掉的磁盘占用，所以由前端 `gcOrphanCardMedia()` 在画布挂载时按 `card_id NOT IN (SELECT id FROM canvas_cards)` 对账清理。
+- **无外键表维护**（BEV-244/v32）：画布层一律不加 FK（pool 连接下 `PRAGMA foreign_keys` 不可靠），由应用层级联清理孤儿行；`canvas_node_sources`、`cluster_merged_sources`（v43）的清理现在只剩 Rust 级联删除那一侧（v44 一次性修复过存量孤儿）。`canvas_cards`/`canvas_components`/`canvas_templates`/`canvas_regions` 连级联清理都不接——读取一律按 scope / 全局走，孤儿行永远查不到，无害。**`canvas_card_media`（v88）曾是这条口径里唯一的例外**：它挂着数据目录里的真实文件，孤儿行就是永远删不掉的磁盘占用，所以由前端 `gcOrphanCardMedia()` 在画布挂载时按 `card_id NOT IN (SELECT id FROM canvas_cards)` 对账清理——**该 GC 随 2026-08-30 画布退役一并删除（落盘侧的两条 Rust 命令 2026-09-02 也已摘除），存量登记行与文件原样留着**。
 - **空岛回收**（2026-07-07，**已随老画布退役**）：`deleteCluster` 删簇后回查 `island_id` 连空岛一并硬删、`deleteEmptyIslands(scope)` 加载时自愈——这两条逻辑随 `canvasService` 老部分一起删除，仅作历史记录保留。
