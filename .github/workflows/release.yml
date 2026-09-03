@@ -1,0 +1,123 @@
+# macOS 发布流水线：把某个版本 tag 打包成可分发的 .app / .dmg，并上传到 GitHub Releases。
+#
+# 怎么触发：
+#   1) 正式发布——推一个 v 开头的 tag（`git tag v1.0.0 && git push origin v1.0.0`），自动跑；
+#   2) 试跑/补发——在 Actions 页手动触发，或
+#      `gh workflow run release.yml --ref <分支> -f tag=v0.9.0-test`（tag 留空则用当前 ref）。
+#
+# 为什么发成草稿（releaseDraft: true）：产物传完不会立刻对外可见，留一道人工确认——
+# 下载 dmg 装一遍、确认能打开、改好发布说明，再在 Releases 页点 Publish。搞砸了可以直接删草稿。
+#
+# 需要的 Secrets（仓库 Settings → Secrets and variables → Actions，详细取值方法见
+# docs/release-pipeline.md）。**一个都不配也能跑**：会打出未签名的包，本机能装，别人下载会被
+# Gatekeeper 拦。配了才会签名 + 公证。
+#   APPLE_CERTIFICATE           Developer ID Application 证书导出的 .p12，base64 后的文本
+#   APPLE_CERTIFICATE_PASSWORD  导出 .p12 时设的密码
+#   APPLE_SIGNING_IDENTITY      签名身份，形如 "Developer ID Application: 名字 (TEAMID)"
+#   APPLE_ID                    Apple 开发者账号邮箱（公证用）
+#   APPLE_PASSWORD              该账号的 App 专用密码（公证用，不是登录密码）
+#   APPLE_TEAM_ID               开发者账号的 Team ID
+#   TAURI_SIGNING_PRIVATE_KEY            自动更新器的签名私钥（下一批做自动更新时才用）
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD   该私钥的密码
+#
+# 注意：这些 env 由下面「准备签名与公证环境变量」那一步按需导出，**Secrets 没配就整组不导出**。
+# 不能直接 `env: FOO: ${{ secrets.FOO }}` 一把梭——未配置的 Secret 会变成空字符串，而 Tauri CLI
+# 只看变量「在不在」不看空不空，空值会让它当成「要签名」然后在解证书那一步直接失败。
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布的 tag（留空则用当前 ref，例：v0.9.0-test）"
+        required: false
+        default: ""
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write # 需要创建 Release 并上传产物
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24 # 与 ci.yml 一致
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          # universal 包 = 两个架构各编一份再合并，两个 target 都得装
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri # Cargo 工程在 src-tauri/，不在仓库根
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 准备签名与公证环境变量（Secrets 为空则整组不导出）
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          # 用 heredoc 形式写 $GITHUB_ENV：证书 base64 常带换行，单行 KEY=VALUE 会被截断。
+          export_env() {
+            printf '%s<<__TAURI_ENV_EOF__\n%s\n__TAURI_ENV_EOF__\n' "$1" "$2" >> "$GITHUB_ENV"
+          }
+
+          if [ -n "$APPLE_CERTIFICATE" ]; then
+            export_env APPLE_CERTIFICATE "$APPLE_CERTIFICATE"
+            export_env APPLE_CERTIFICATE_PASSWORD "$APPLE_CERTIFICATE_PASSWORD"
+            export_env APPLE_SIGNING_IDENTITY "$APPLE_SIGNING_IDENTITY"
+            echo "已配置证书：本次会签名"
+            if [ -n "$APPLE_ID" ] && [ -n "$APPLE_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+              export_env APPLE_ID "$APPLE_ID"
+              export_env APPLE_PASSWORD "$APPLE_PASSWORD"
+              export_env APPLE_TEAM_ID "$APPLE_TEAM_ID"
+              echo "已配置公证账号：本次会公证（较慢，Apple 侧排队可能要几分钟）"
+            else
+              echo "未配齐 APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID：跳过公证"
+            fi
+          else
+            echo "未配置 APPLE_CERTIFICATE：跳过签名与公证，产出未签名的包"
+          fi
+
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            export_env TAURI_SIGNING_PRIVATE_KEY "$TAURI_SIGNING_PRIVATE_KEY"
+            export_env TAURI_SIGNING_PRIVATE_KEY_PASSWORD "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
+            echo "已配置更新器签名私钥"
+          else
+            echo "未配置 TAURI_SIGNING_PRIVATE_KEY：不产出更新器签名"
+          fi
+
+      - name: 构建并发布到 Releases
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          # 手动触发时用输入的 tag；tag push 时用被推的那个 tag
+          tagName: ${{ inputs.tag || github.ref_name }}
+          releaseName: "问集 __VERSION__" # __VERSION__ 由 tauri-action 用 tauri.conf.json 的 version 替换
+          releaseBody: |
+            下载下面的 dmg，双击安装。
+          releaseDraft: true
+          prerelease: false
+          # 一个包同时支持 Intel 与 Apple Silicon；产物文件名由 tauri 自己生成，这里不写死
+          args: --target universal-apple-darwin
