@@ -10,7 +10,7 @@
  * 文本/CFI 在此层回填。不设相似度阈值、不过滤——是否截断由调用方（BEV-10）决定。
  *
  * BEV-378 A1：检索编排逻辑（短文档直读分流 / 混合召回 / RRF / 精排）已抽到
- * retrieval/pipeline.ts，与评测（scripts/rag-eval-node-ports.mjs）共用；本文件只是
+ * retrieval/pipeline.ts；本文件只是
  * 把 Tauri invoke / plugin-sql / embeddingService / rerankService 包成 RetrievalPorts
  * 喂给核心的适配器，所有导出签名保持不变。
  */
@@ -371,7 +371,7 @@ const NEIGHBOR_STRUCT_GROUP_LIMIT = 4;
  *
  * 与 deliveryContext.ts 的 loadAdjacentRows 的关键区别：那边只取 id/text，产物是 non-citable
  * 的邻接上下文；这里走 fetchChunksById 取回完整行（含 cfi_start/cfi_end 与章节标题/href），
- * 调用方（research/tools/searchBooks.ts）据此把邻接块登记成拥有独立 alias 的正式候选——
+ * 调用方（services/search/searchBooks.ts）据此把邻接块登记成拥有独立 alias 的正式候选——
  * 引用资格判据是 chunk.cfiStart，不带 CFI 的邻接块登记进去全是 non-citable，扩展即落空。
  *
  * 不跨 chapter_chunk_id 由 SQL 天然保证。返回 Map：锚点 chunkId → 该锚点的邻接命中（seq 升序）；

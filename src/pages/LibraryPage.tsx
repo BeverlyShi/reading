@@ -22,7 +22,6 @@ import { useCardDrag } from '@/hooks/useCardDrag';
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
-import { useAgentShellStore } from '@/stores/agentShellStore';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { createTopic, deleteTopic, getAllTopics, moveBookToTopic, renameTopic } from '@/services/bookService';
 import { getPlaceholderColor } from '@/lib/cover';
@@ -73,12 +72,6 @@ export function LibraryPage({ topicId, onOpenTopic, onBackToTopics, onOpenBook, 
 
   useEffect(() => { void loadBooks(); }, [loadBooks]);
   useEffect(() => { void loadWikiRoot(); }, [loadWikiRoot]);
-
-  // 全局 Agent 环境：书库没有锚点书、没有画布镜头（与旧书架页同一档）
-  useEffect(() => {
-    useAgentShellStore.getState().publishEnv({ kind: 'bookshelf', onImport });
-    return () => useAgentShellStore.getState().clearEnv();
-  }, [onImport]);
 
   const refreshTopics = useCallback(() => { getAllTopics().then(setTopics).catch(() => {}); }, []);
   // 主题随书变化刷新（导入后 AI 聚类可能长出新主题）

@@ -81,7 +81,7 @@ export async function listProjects(): Promise<ProjectSummary[]> {
 }
 
 /**
- * 活项目的 id + 名，一条 SELECT（agentV2 范围解析的取值域用）。
+ * 活项目的 id + 名，一条 SELECT。
  * 不走 listProjects：那份还要逐项目查成员书，而这里只需要认出「有哪些主题、它们叫什么」。
  */
 export async function listProjectRefs(): Promise<Array<{ id: string; name: string }>> {

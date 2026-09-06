@@ -1,7 +1,7 @@
 /**
  * SelectionActionBar
  *
- * 用户选中文本后弹出的毛玻璃操作条，提供「翻译」「灵感」和「收藏」三个入口。
+ * 用户选中文本后弹出的毛玻璃操作条，提供「翻译」和「收藏」两个入口。
  * 遵循两步触发设计：操作条本身不发起任何 AI 请求，由用户主动点击触发。
  *
  * 定位逻辑复用 calcPosition()，与 TranslationBubble 共享同一套坐标系。
@@ -10,10 +10,10 @@
  * 不能在 keyframe 中硬编码 translateY(-100%)，否则 showBelow=true 时位置错误。
  */
 
-import { Languages, Bookmark, Loader2, Sparkles } from 'lucide-react';
+import { Languages, Bookmark, Loader2 } from 'lucide-react';
 import { ABOVE_GAP, BELOW_GAP, TOP_MARGIN } from '@/lib/bubblePosition';
 
-const ACTION_BAR_W = 192;
+const ACTION_BAR_W = 128;
 const ACTION_BAR_H = 36;
 
 interface SelectionActionBarProps {
@@ -24,8 +24,6 @@ interface SelectionActionBarProps {
   containerHeight?: number; // 保留以便未来扩展，当前仅用 containerWidth 做水平钳位
   isTranslating?: boolean;
   onTranslate: () => void;
-  /** 缺省 = 隐藏灵感按钮（BEV-190 嵌入模式：阅读面板内无对话栏，接通研究助手留阶段三） */
-  onInspire?: () => void;
   onSave: () => void;
 }
 
@@ -34,7 +32,6 @@ export function SelectionActionBar({
   containerWidth,
   isTranslating = false,
   onTranslate,
-  onInspire,
   onSave,
 }: SelectionActionBarProps) {
   // 操作条只有 36px 高，不复用 calcPosition（其 showBelow 阈值按大型气泡设计，会过早切换到下方）。
@@ -78,7 +75,7 @@ export function SelectionActionBar({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
-    width: (ACTION_BAR_W - 2) / 3,
+    width: (ACTION_BAR_W - 1) / 2,
     height: '100%',
     border: 'none',
     background: 'transparent',
@@ -147,29 +144,6 @@ export function SelectionActionBar({
           )}
           <span style={labelStyle}>翻译</span>
         </button>
-
-        {/* 灵感按钮（onInspire 缺省时整组隐藏） */}
-        {onInspire && (
-          <>
-            {/* 分隔线 */}
-            <div style={dividerStyle} />
-            <button
-              style={btnStyle(isTranslating)}
-              onClick={onInspire}
-              onMouseEnter={e => {
-                if (!isTranslating)
-                  (e.currentTarget as HTMLElement).style.background = 'rgba(0,0,0,0.05)';
-              }}
-              onMouseLeave={e => {
-                (e.currentTarget as HTMLElement).style.background = 'transparent';
-              }}
-              title="灵感"
-            >
-              <Sparkles size={14} />
-              <span style={labelStyle}>灵感</span>
-            </button>
-          </>
-        )}
 
         {/* 分隔线 */}
         <div style={dividerStyle} />

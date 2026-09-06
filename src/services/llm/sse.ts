@@ -1,5 +1,5 @@
 /**
- * llm/sse.ts — 通用 SSE 流读取（取代 aiChatService / canvasExtractService 的两份手写实现）
+ * llm/sse.ts — 通用 SSE 流读取（取代各调用方各写一份手写实现）
  *
  * 只负责传输层：逐行拆 `data: ` 前缀、[DONE] 终止、空闲超时兜底（readChunkIdleGuarded，
  * BEV-298 P1，治「服务器不回 [DONE]/连接半死」时死等）。每行 data 载荷如何解析由

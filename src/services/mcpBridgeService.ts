@@ -77,7 +77,7 @@ export const productionMcpToolDeps: McpToolDeps = {
   listChapterChunks: async chapterChunkId =>
     (await import('./readSectionService')).listChapterParagraphChunks(chapterChunkId),
   searchBooks: async input =>
-    (await import('./agentV2/research/tools/searchBooks')).searchBooks(input),
+    (await import('./search/searchBooks')).searchBooks(input),
   findBookBySourceUrl: async url => (await import('./bookService')).findBookBySourceUrl(url),
   importToBookshelf: async sources =>
     (await import('./chatImportService')).importToBookshelf(sources),

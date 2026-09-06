@@ -136,6 +136,42 @@ export function parseCreateIfNotExistsStatements(sql: string): { tables: string[
 }
 
 /**
+ * 从迁移 SQL 里解析出全部 `DROP TABLE [IF EXISTS] <t>` 的表名。
+ * 与 CREATE 解析不同，这里不要求整批"纯净"：只要出现 DROP TABLE 就把表名捡出来，
+ * 同批里混着 ALTER/DML 也照收——只是用来认「这张表已经被退役了」，不涉及重放。
+ */
+export function parseDropTableStatements(sql: string): string[] {
+  const withoutComments = sql.replace(/--[^\n]*/g, '');
+  const statements = withoutComments
+    .split(';')
+    .map(s => s.trim())
+    .filter(s => s.length > 0);
+
+  const tables: string[] = [];
+  for (const stmt of statements) {
+    const m = /^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?[`"[]?([A-Za-z_][A-Za-z0-9_]*)[`"\]]?/i.exec(stmt);
+    if (m) tables.push(m[1]);
+  }
+  return tables;
+}
+
+/**
+ * 收集「已退役」的表名 → 最后一次 drop 掉它的迁移版本号。只看已应用（version <= current）
+ * 的迁移：还没跑到的 drop 不算数，那张表此刻仍该存在。
+ */
+function collectDroppedTables(current: number): Map<string, number> {
+  const dropped = new Map<string, number>();
+  for (const m of MIGRATIONS) {
+    if (m.version > current) continue;
+    for (const table of parseDropTableStatements(m.sql)) {
+      const prev = dropped.get(table) ?? 0;
+      if (m.version > prev) dropped.set(table, m.version);
+    }
+  }
+  return dropped;
+}
+
+/**
  * 结构漂移自愈：多条开发分支共用同一个开发库时，甲分支先把 schema_version 推到 N，
  * 乙分支上的 v N 迁移就被主循环的 `m.version > current` 永远跳过——版本号说已经建了，
  * 表其实从没建出来，运行时一路报 "no such table"。
@@ -143,8 +179,17 @@ export function parseCreateIfNotExistsStatements(sql: string): { tables: string[
  * 只对**纯 CREATE ... IF NOT EXISTS** 的迁移做补建（整段重放天然幂等），发现建表目标里
  * 有任何一张缺失就原样重放整段 sql（索引也一并补回来），版本号不动——版本本来就没错，
  * 错的是表。带 ALTER/DML 的迁移不碰：重放不幂等，宁可让它照旧报错。
+ *
+ * 但「缺失」不等于「漂移」：功能退役时会有一条高版本迁移 DROP 掉一批表（如 v99 退役内置
+ * agent 的 agent_* 十四张），而当初建它们的 v50/v51/v72 正好是纯 CREATE IF NOT EXISTS
+ * 形态——自愈在 migrate 末尾看见表没了就整段重放，drop 完的表当场被建回来，退役等于没做。
+ * 所以补建前先扫一遍所有已应用迁移里的 DROP TABLE，凡被**更高版本** drop 掉的表名一律从
+ * 「缺失即补建」名单里剔除。只认严格更高的版本：同批次内先 drop 后 create 的重建写法
+ * （如 v52 补救 chat_evidence）目标仍然该在，不能误伤。
  */
 async function healCreateDrift(db: SqlExecutor, current: number): Promise<void> {
+  const dropped = collectDroppedTables(current);
+
   for (const m of MIGRATIONS) {
     if (m.version > current) continue;
 
@@ -152,13 +197,17 @@ async function healCreateDrift(db: SqlExecutor, current: number): Promise<void> 
     // tables 为空 = 这批只建索引，索引依附的表不归它管，交给建表那批去判
     if (!created || created.tables.length === 0) continue;
 
-    const placeholders = created.tables.map(() => '?').join(', ');
+    // 已被更高版本 drop 掉的表 = 退役，不是漂移，不参与补建
+    const candidates = created.tables.filter(t => (dropped.get(t) ?? 0) <= m.version);
+    if (candidates.length === 0) continue;
+
+    const placeholders = candidates.map(() => '?').join(', ');
     const rows = await db.select<Array<{ name: string }>>(
       `SELECT name FROM sqlite_master WHERE type='table' AND name IN (${placeholders})`,
-      created.tables,
+      candidates,
     );
     const existing = new Set(rows.map(r => r.name));
-    const missing = created.tables.filter(t => !existing.has(t));
+    const missing = candidates.filter(t => !existing.has(t));
     if (missing.length === 0) continue;
 
     console.warn(`[migrate] v${m.version} 漂移自愈：补建表 ${missing.join(', ')}`);

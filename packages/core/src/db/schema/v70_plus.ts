@@ -710,4 +710,43 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       );
     `,
   },
+  {
+    // v99: 内置 agent 整块退役——drop 掉全部 agent_* 表（14 张），外加更早的 V1 对话三表
+    //  （ai_conversations / chat_evidence / chat_evidence_conflicts）。应用不再自带对话式
+    //  agent，逻辑层（services/agentV2、aiChatStore、aiChatLedgerStore、conversationKey）
+    //  与前端入口（components/ChatPanel）同批删除，这些表从此无人读写；留着只会让新库白建
+    //  一堆空表，也让后来人误以为还有活着的写入方。
+    //
+    //  不可逆：会话历史、证据台账（agent_evidence / chat_evidence）、逐轮 transcript 随之
+    //  清空。退役即弃数据，没有导出/降级路径——画布与 wiki 的产物不在这些表里，不受影响。
+    //
+    //  删除顺序自子向父（candidates → attempts/research_sessions → conversations，账本两表
+    //  → ai_conversations）：库里 PRAGMA foreign_keys=ON，先删父表会撞上子表里的存量行报
+    //  FK 违例。
+    //  索引不单独 drop——DROP TABLE 连带删掉表上的索引，13 个 idx_agent_* 与 V1 侧的
+    //  idx_ai_conv_conv / idx_chat_evidence_conv 全是单表索引，这些表上既没有跨表索引，
+    //  也没有 FTS 虚表（chunk_fts 只挂 chunk 侧）和触发器/视图。
+    //  一律 IF EXISTS：这些表分别由 v13/v47/v50/v53/v72 建出，老库未必每张都在。
+    version: 99,
+    sql: `
+      DROP TABLE IF EXISTS agent_search_candidates;
+      DROP TABLE IF EXISTS agent_search_attempts;
+      DROP TABLE IF EXISTS agent_research_transcript;
+      DROP TABLE IF EXISTS agent_research_state;
+      DROP TABLE IF EXISTS agent_evidence;
+      DROP TABLE IF EXISTS agent_tool_traces;
+      DROP TABLE IF EXISTS agent_research_sessions;
+      DROP TABLE IF EXISTS agent_messages;
+      DROP TABLE IF EXISTS agent_rolling_summaries;
+      DROP TABLE IF EXISTS agent_tasks;
+      DROP TABLE IF EXISTS agent_operations;
+      DROP TABLE IF EXISTS agent_pending_decisions;
+      DROP TABLE IF EXISTS agent_terminal_states;
+      DROP TABLE IF EXISTS agent_conversations;
+
+      DROP TABLE IF EXISTS chat_evidence_conflicts;
+      DROP TABLE IF EXISTS chat_evidence;
+      DROP TABLE IF EXISTS ai_conversations;
+    `,
+  },
 ];

@@ -1,7 +1,7 @@
 /**
  * node/searchBooks.ts — 无头侧的跨书检索（search_library 的取数口）。
  *
- * 与 app 内 agentV2/research/tools/searchBooks.ts 的分工：那一份是**研究会话**的检索适配层，
+ * 与 app 内 services/search/searchBooks.ts 的分工：那一份是**研究会话**的检索适配层，
  * 除了召回还要记 trace、算 coverage、分配 resultRef 与证据别名——那些是 app 内 agent 的账本
  * 机制，对外 MCP 一件都用不上。这里只做「多书召回 → 检索核心 → 合并排序 → 截断」，产出
  * 直接是工具层要的形状。
@@ -19,7 +19,7 @@ import { McpToolError, type McpSearchInput, type McpSearchResult } from '../tool
 import type { RetrievalPorts } from '../retrieval/ports.js';
 
 /**
- * 每本书取几段。与 app 内 agentV2 research/limits.ts 的 BOOK_SEARCH_TOP_K 同值——
+ * 每本书取几段。与 app 内 services/search/limits.ts 的 BOOK_SEARCH_TOP_K 同值——
  * 两侧必须一致，否则跨书合并时每本的候选数不同，排序会漂。
  */
 const BOOK_SEARCH_TOP_K = 6;

@@ -6,7 +6,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| `src/pages/ReaderPage/` | 阅读器主壳目录（BEV：拆分自原 1,144 行单文件，纯搬家零行为改动，最大 292 行）：`index.tsx` 四格式分流兜底 + `useReaderPage.ts` 编排容器 hook（挂全部 store/副作用/子 hook）+ `hooks/`（chrome/bubbleActions/citationJump/reconcile/coverPhase/saveProgress，其中 `useCitationJump` 既实现引用跳转（epub 高亮命中句 3s 淡出 / 非 epub 走 `jumpTo`），也把该能力注册进 `agentShellStore` 供助手浮层点引用回跳）+ `components/`（Epub{ReaderView,TopBar,ReaderArea}/NonEpubReaderView/ChatSidebar/SelectionOverlay）+ `helpers.ts`/`glass.ts`/`viewTypes.ts`。对外仍导出 `ReaderPage` |
+| `src/pages/ReaderPage/` | 阅读器主壳目录（BEV：拆分自原 1,144 行单文件，纯搬家零行为改动，最大 292 行）：`index.tsx` 四格式分流兜底 + `useReaderPage.ts` 编排容器 hook（挂全部 store/副作用/子 hook）+ `hooks/`（chrome/bubbleActions/reconcile/coverPhase/saveProgress；`useCitationJump` 随 agent 退役删除——引用跳转的唯一消费方是助手浮层）+ `components/`（Epub{ReaderView,TopBar,ReaderArea}/NonEpubReaderView/SelectionOverlay）+ `helpers.ts`/`glass.ts`/`viewTypes.ts`。对外仍导出 `ReaderPage` |
 | `src/pages/TranscriptReaderPage.tsx` | 音视频转写稿专用阅读页（BEV-217） |
 | `src/hooks/useEpub.ts` | EPUB 全生命周期（epubjs）：rendition、CFI、高亮、选区（含状态机详见下）、resize（约 30KB） |
 | `src/hooks/epub/selection/` | 选区检测模块：`selectionArbiter.ts`（纯决策状态机，三信号源协调）+ `selectionSnapshot.ts`（DOM 快照/坐标换算）+ `attachSelectionListeners.ts`（事件接线）+ 单测 |
@@ -36,8 +36,7 @@
   - **maximized**：铺满画布主体（内容库侧栏保留），Esc 或再点一下缩回
   三态一律**同一个 DOM 节点换 class/style，绝不换父节点**——换父会让 EPUB 的 iframe 重挂、丢阅读位置；后两态的定位基准上交给画布主体容器（`bodyRef`，relative），画布自身尺寸全程不变，React Flow 不会被压成 0 宽而乱视口。
   - 形态与浮窗几何落库（settings 表 `reader_placement`），跨会话记住；几何纯函数在 `readerPlacement.ts`，状态与手势在 `useReaderPlacement.ts`。
-  - 顶栏「返回书架」与「研究助手 ✨」两枚按钮随整屏路由一并删除（前者无处可返，后者与右下角悬浮球重复）。顶栏本身是拖窗把手。
-  - **左右分家**：阅读栏停靠恒在左，全局 Agent 停靠只允许右（`snapSide` 不再认左边缘，存量「停左」偏好读回来时迁到右）。
+  - 顶栏「返回书架」按钮随整屏路由一并删除（无处可返）。顶栏本身是拖窗把手。
 - **外壳契约 `ReaderShell`**（`src/types/reader.ts`）：形态 / 放大缩小 / 拖窗把手 / 关闭，两种阅读器共用同一份；阅读器不持有摆放状态，状态在画布主壳。
 
 ## 约束（改代码前必读）

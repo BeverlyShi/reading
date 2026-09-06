@@ -12,12 +12,7 @@
     "sw": "bash scripts/dev-view.sh",
     "test": "vitest run && pnpm --filter @reading/core test",
     "test:watch": "vitest",
-    "eval:investment": "node scripts/run-investment-coverage-evals.mjs",
     "prepare": "git config core.hooksPath .githooks || true",
-    "eval:platform": "node --import tsx/esm tools/eval-platform/server.mjs",
-    "eval:ui": "vite --config tools/eval-platform/app/vite.config.ts",
-    "eval:rag": "node --import tsx/esm scripts/rag-eval.mjs",
-    "agent:dashboard": "node scripts/agentMetricsDashboard.mjs",
     "gen:mcp-defs": "node --import tsx/esm scripts/gen-mcp-defs.mjs",
     "tsc": "tsc --noEmit && pnpm --filter @reading/core exec tsc --noEmit && pnpm --filter @reading/mcp exec tsc --noEmit"
   },
