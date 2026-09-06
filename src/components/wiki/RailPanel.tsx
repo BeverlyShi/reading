@@ -17,7 +17,7 @@ import { PenLine, Sparkles, Waypoints, X } from 'lucide-react';
 import { relatedConceptPages, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
-import { countOutputCitations, OutputCitations } from './OutputCitations';
+import { countOutputCitations } from './OutputCitations';
 import type { OpenPeek } from './peekContext';
 import { RelationGraph } from './RelationGraph';
 import { STATUS_DOT, typeDotClass } from './wikiVisuals';
@@ -55,7 +55,8 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
     return () => window.removeEventListener('keydown', onKey, true);
   }, [open]);
 
-  const content = sidebar ? sidebar(onOpenPage, openRels) : (
+  // 关系图那一路的关闭按钮长在图自己的标题行里，只有悬浮层给 onClose——400 整块不是层，没得关
+  const graphBody = (onClose?: () => void) => (
     <>
       <RelationGraph
         page={page}
@@ -63,6 +64,7 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
         openRels={openRels}
         onOpenPage={onOpenPage}
         onOpenBook={onOpenBook}
+        onClose={onClose}
       />
       {isMain ? aside : <PageBrief page={page} index={index} names={names} onOpenPage={onOpenPage} />}
     </>
@@ -71,7 +73,7 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
   if (tier === 'full') {
     return (
       <aside className="w-[400px] shrink-0 h-full overflow-y-auto border-l border-border px-4 py-5 space-y-4 transition-[width] duration-200">
-        {content}
+        {sidebar ? sidebar(onOpenPage, openRels) : graphBody()}
       </aside>
     );
   }
@@ -136,20 +138,25 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
           {/* 点层外收起：背板铺满窗口但压在悬浮层下面 */}
           <div className="fixed inset-0 z-30" onMouseDown={() => setOpen(false)} />
           <div className="absolute top-3 right-full mr-2 z-40 w-[400px] max-h-[calc(100%-24px)] overflow-y-auto rounded-xl border border-border bg-background shadow-lg p-4 space-y-4">
-            <div className="flex items-center gap-2">
-              <span className="flex-1 min-w-0 truncate text-[12px] font-semibold" title={page.rel}>
-                {label} · {page.title}
-              </span>
-              <button
-                onClick={() => setOpen(false)}
-                title="关闭"
-                aria-label="关闭"
-                className="w-[22px] h-[22px] shrink-0 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            {content}
+            {sidebar ? (
+              <>
+                {/* 线索面板自己的标题行没有关闭入口，外层这一行得留着 */}
+                <div className="flex items-center gap-2">
+                  <span className="flex-1 min-w-0 truncate text-[12px] font-semibold" title={page.rel}>
+                    {label} · {page.title}
+                  </span>
+                  <button
+                    onClick={() => setOpen(false)}
+                    title="关闭"
+                    aria-label="关闭"
+                    className="w-[22px] h-[22px] shrink-0 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                {sidebar(onOpenPage, openRels)}
+              </>
+            ) : graphBody(() => setOpen(false))}
           </div>
         </>
       )}
@@ -177,7 +184,6 @@ export function PageBrief({ page, index, names, onOpenPage }: {
           <span className="text-[12px] text-muted-foreground">{page.status}</span>
         </div>
       )}
-      <OutputCitations page={page} index={index} onOpenPage={onOpenPage} />
       {concepts.length > 0 && (
         <div>
           <div className="text-[12px] font-semibold text-muted-foreground mb-2">相关概念</div>

@@ -13,6 +13,9 @@ import { cn } from '@/lib/utils';
 
 export type TabKey = 'questions' | 'library' | 'materials' | 'output';
 
+/** 两态宽度只有这一处字面量：外壳按收起态写成 :root 上的 --nav-rail-w，本栏与浮层都吃它 */
+export const NAV_RAIL_WIDTH = { collapsed: 80, expanded: 200 } as const;
+
 const TABS: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { key: 'questions', label: '问题', icon: MessageCircleQuestion },
   { key: 'library', label: '书库', icon: Library },
@@ -30,7 +33,7 @@ export function NavRail({ collapsed, onToggleCollapse, active, onSelect, onOpenS
 }) {
   return (
     <aside
-      style={{ width: collapsed ? 80 : 200 }}
+      style={{ width: `var(--nav-rail-w, ${collapsed ? NAV_RAIL_WIDTH.collapsed : NAV_RAIL_WIDTH.expanded}px)` }}
       className="h-full shrink-0 flex flex-col overflow-hidden border-r border-border bg-background select-none transition-[width] duration-200"
     >
       {/* 品牌区：pt-8 让开 macOS overlay 标题栏的红绿灯（窗口左上约 78×28）；

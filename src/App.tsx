@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import './App.css';
 import { FullScreenReaderPage } from './pages/FullScreenReaderPage';
 import { WikiPage } from './pages/WikiPage';
@@ -14,7 +14,7 @@ import { Toaster } from '@/components/ui/sonner';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 import { OnboardingKeyDialog } from '@/components/OnboardingKeyDialog';
 import { ImportModal } from '@/components/ImportModal';
-import { NavRail, type TabKey } from '@/components/NavRail';
+import { NAV_RAIL_WIDTH, NavRail, type TabKey } from '@/components/NavRail';
 import { AppTopBar } from '@/components/AppTopBar';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
 import { initExtensionImportListener } from '@/services/extensionImportService';
@@ -57,6 +57,14 @@ function App() {
     setSidebarCollapsed(v);
     localStorage.setItem(SIDEBAR_COLLAPSED_KEY, v ? '1' : '0');
   }, []);
+
+  // 导航栏当前宽度发布到 :root：NavRail 自己吃这个变量，fixed 的浮层（放大关系图的遮罩）
+  // 也据此从它的右边缘起，让导航栏一直亮着可点。用 layout effect 写，避免收起态先闪一帧宽的。
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--nav-rail-w', `${sidebarCollapsed ? NAV_RAIL_WIDTH.collapsed : NAV_RAIL_WIDTH.expanded}px`);
+    return () => { root.style.removeProperty('--nav-rail-w'); };
+  }, [sidebarCollapsed]);
 
   // 浏览器插件导入：全局只挂一次监听（模块级防重，见 extensionImportService），
   // 收到正文即走既有文章导入链路入库，与当前在哪一屏无关。
