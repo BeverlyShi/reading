@@ -64,7 +64,7 @@ interface Neighbors {
   hidden: LocalGraphNode[];
 }
 
-export function RelationGraph({ page, index, openRels, onOpenPage, onOpenBook }: {
+export function RelationGraph({ page, index, openRels, onOpenPage, onOpenBook, onClose }: {
   page: WikiPage;
   index: WikiIndex;
   /** 已在右侧开着预览栏的页面：这些节点与连到它们的边在图上高亮。不传＝没有多栏 */
@@ -72,6 +72,8 @@ export function RelationGraph({ page, index, openRels, onOpenPage, onOpenBook }:
   onOpenPage: (rel: string) => void;
   /** 点来源节点下的原文 chip：开整屏阅读页 */
   onOpenBook: (bookId: string) => void;
+  /** 图画在悬浮层里时，层的关闭入口就挂在这条标题行上；不传＝没得关 */
+  onClose?: () => void;
 }) {
   const [zoomed, setZoomed] = useState(false);
   const [view, setView] = useState<GraphView>('question');
@@ -100,6 +102,16 @@ export function RelationGraph({ page, index, openRels, onOpenPage, onOpenBook }:
             >
               <Maximize2 className="h-3.5 w-3.5" />
             </button>
+            {onClose && (
+              <button
+                onClick={onClose}
+                title="关闭"
+                aria-label="关闭"
+                className="w-6 h-6 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted transition-colors"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
         {isEmpty(shown) ? (

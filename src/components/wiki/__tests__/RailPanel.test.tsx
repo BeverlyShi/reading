@@ -5,7 +5,7 @@
  * 悬浮层的 Esc 只收自己不牵连别人（栏区的 Esc 监听在冒泡阶段，这里必须拦下）。
  */
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 
 import { PageBrief, RailPanel, type RailTier } from '@/components/wiki/RailPanel';
 import { countOutputCitations } from '@/components/wiki/OutputCitations';
@@ -55,6 +55,8 @@ describe('RailPanel · 三档', () => {
     expect(screen.getByTestId('relation-graph-edges')).toBeTruthy();
     expect(screen.getByText('主页元信息')).toBeTruthy();
     expect(screen.queryByRole('button', { name: '局部关系图' })).toBeNull();
+    // 整块右栏不是悬浮层，没得关：关闭按钮只跟着 onClose 走
+    expect(screen.queryByRole('button', { name: '关闭' })).toBeNull();
   });
 
   it('text 档收起图只留元信息，按钮点开才出图', async () => {
@@ -72,6 +74,15 @@ describe('RailPanel · 三档', () => {
     fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
     expect(screen.getByTestId('relation-graph-edges')).toBeTruthy();
     expect(screen.getByText('主页元信息')).toBeTruthy();
+  });
+
+  it('悬浮层不再顶一行重复标题，关闭按钮长在关系图标题行的放大按钮右边', async () => {
+    await renderRail('icon');
+    fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
+    expect(screen.queryByText('局部关系图 · 久期是什么')).toBeNull();
+    const head = screen.getByText('局部关系图').parentElement!;
+    const names = within(head).getAllByRole('button').map(b => b.getAttribute('aria-label') ?? b.textContent);
+    expect(names.slice(-2)).toEqual(['放大关系图', '关闭']);
   });
 
   it('icon 档出被引数角标：这一页被一篇输出引用过', async () => {
@@ -95,16 +106,20 @@ describe('RailPanel · 三档', () => {
   });
 
   it('给了 sidebar：图标换线索面板，点开渲染面板本身，不出被引数', async () => {
-    await renderRail('icon', () => <div>线索面板</div>);
+    await renderRail('icon', () => <div>面板正文</div>);
     expect(screen.queryByTitle('被 1 篇输出引用')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '线索面板' }));
-    expect(screen.getByText('线索面板')).toBeTruthy();
+    expect(screen.getByText('面板正文')).toBeTruthy();
     expect(screen.queryByTestId('relation-graph-edges')).toBeNull();
+    // 线索面板自己没有关闭入口，外层标题行与那个 X 得留着
+    expect(screen.getByText('线索面板 · 久期是什么')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    expect(screen.queryByText('面板正文')).toBeNull();
   });
 });
 
 describe('PageBrief', () => {
-  it('非主栏聚焦时出状态、被引数与相关概念（都从索引现算）', async () => {
+  it('非主栏聚焦时出状态与相关概念（都从索引现算），被引数那行已删', async () => {
     const index = await buildWikiIndex(memoryPorts(FILES));
     const onOpenPage = vi.fn();
     render(
@@ -116,7 +131,7 @@ describe('PageBrief', () => {
       />,
     );
     expect(screen.getByText('未解答')).toBeTruthy();
-    expect(screen.getByText('被 1 篇输出引用')).toBeTruthy();
+    expect(screen.queryByText('被 1 篇输出引用')).toBeNull();
     fireEvent.click(screen.getByText('折现率'));
     expect(onOpenPage).toHaveBeenCalledWith('concepts/折现率.md');
   });
