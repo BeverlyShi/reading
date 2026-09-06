@@ -50,11 +50,9 @@ export interface ReaderViewModel {
   // ── 章节 / 进度 ────────────────────────────────────────────────────────────
   chapterLabel: string;
 
-  // ── 助手交互（面板本身已是全局浮层，见 agentShellStore）────────────────────
+  // ── 阅读区缩放 ────────────────────────────────────────────────────────────
   resizing: boolean;
   setResizing: (v: boolean) => void;
-  /** 选中文字 →「启发」：把原文送进助手输入框并打开浮层 */
-  handleInspire: (text?: string) => void;
 
   // ── epub 视图状态 ─────────────────────────────────────────────────────────
   containerRef: RefObject<HTMLDivElement | null>;

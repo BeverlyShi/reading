@@ -9,6 +9,10 @@
  *  - AC-真幂等：v57（单条 ALTER）重放，版本拨回 56、列已存在 → 静默通过，不抛错。
  *  - AC-假幂等：构造"多列 ALTER 批次中仅首列存在"的漂移场景（借用 v38 的 4 列 ALTER）
  *    → migrate 抛错而非吞掉。
+ *
+ * 注：v57 加列的 ai_conversations 在 v99（agent 整体退役）里被 DROP，跑到最新版后再拨回
+ * 56 重放会撞「no such table」而不是本兜底要验的「duplicate column」。故 AC-真幂等改成先
+ * 用 applyUpTo 手工铺到 v57（不走 migrate、不触发兜底），再拨回 56 让 migrate() 重放 v57。
  */
 import { describe, it, expect, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
@@ -35,6 +39,18 @@ function makeDb() {
 type FakeDb = ReturnType<typeof makeDb>;
 const mig = (db: FakeDb) => migrate(db as unknown as Parameters<typeof migrate>[0]);
 
+/** 手工铺到指定版本（逐条执行迁移 sql，不经 migrate()，故不触发任何兜底逻辑）。 */
+async function applyUpTo(db: FakeDb, target: number) {
+  await db.execute('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL DEFAULT 0)');
+  await db.execute('INSERT INTO schema_version VALUES (0)');
+  for (const m of MIGRATIONS) {
+    if (m.version <= target) {
+      await db.execute(m.sql);
+      await db.execute('UPDATE schema_version SET version = ?', [m.version]);
+    }
+  }
+}
+
 async function version(db: FakeDb): Promise<number> {
   const rows = await db.select<Array<{ version: number }>>('SELECT version FROM schema_version LIMIT 1');
   return rows[0]?.version ?? -1;
@@ -43,17 +59,12 @@ async function version(db: FakeDb): Promise<number> {
 describe('迁移兜底窄验证 · duplicate column name', () => {
   it('AC-真幂等：v57 重放（版本拨回 56、列已存在）→ 静默通过', async () => {
     const db = makeDb();
-    await mig(db);
-    expect(await version(db)).toBe(LATEST);
+    // 手工铺到 v57：context_text 列已物理存在，版本停在 57
+    await applyUpTo(db, 57);
+    expect(await version(db)).toBe(57);
 
-    // 拨回 56（context_text 列此时物理上仍然存在，模拟"正常迁移后版本号被误拨回"）
+    // 拨回 56，模拟"正常迁移后版本号被误拨回"——migrate() 会从 v57 起重放
     await db.execute('UPDATE schema_version SET version = 56');
-    // v68 不是纯 ALTER 批次（加列与会话键归并同处一个 foreign_keys=OFF 事务，同 v20/v54 口径），
-    // 本兜底按设计不覆盖它；重放前把它加的三列去掉，让 v68 能原样重跑，
-    // 测试焦点仍是 v57 那条纯 ALTER 的幂等放行。
-    await db.execute('ALTER TABLE ai_conversations DROP COLUMN env');
-    await db.execute('ALTER TABLE ai_conversations DROP COLUMN legacy_conversation_id');
-    await db.execute('ALTER TABLE agent_messages DROP COLUMN legacy_conversation_id');
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await expect(mig(db)).resolves.toBeUndefined();

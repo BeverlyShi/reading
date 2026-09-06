@@ -260,15 +260,6 @@
   .group-shine::after { display: none; }
 }
 
-/* Agent 边缘停靠时的正文让位：面板吸附成左/右侧栏，正文被真实挤窄而不是被盖住。
-   两个变量由 GlobalAgentDock 按「停靠侧 + 是否展开 + 当前宽度」实时写在 :root 上，
-   float / 关闭 / 窄屏一律是 0px。App.tsx 里只有页面内容吃这层 padding，fixed 的浮层不吃。 */
-.agent-dock-inset {
-  padding-left: var(--agent-dock-l, 0px);
-  padding-right: var(--agent-dock-r, 0px);
-  transition: padding-left .22s, padding-right .22s;
-}
-
 /* ── wiki 所见即所得编辑器（wiki 编辑器 · 批 1）────────────────────────
    版面吃 prose（见 WikiEditor 的 editorProps），这里只补 ProseMirror 自己那几样：
    空文档占位、任务列表的复选框、以及批 1 还认不出的语法（容器块/公式/`[[链接]]`）——

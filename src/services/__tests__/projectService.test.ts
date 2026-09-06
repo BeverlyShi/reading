@@ -114,7 +114,7 @@ describe('promoteTopicToProject（AC2 一主题一项目）', () => {
   });
 });
 
-describe('listProjectRefs / listProjectMemberBooks（agentV2 范围解析取值域）', () => {
+describe('listProjectRefs / listProjectMemberBooks（项目范围取值域）', () => {
   it('只给活项目的 id + 名；成员书一次全量取回后按项目分组', async () => {
     const db = await getDb();
     await seedTopic(db, 't1', '主题一');

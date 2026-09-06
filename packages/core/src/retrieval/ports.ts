@@ -2,8 +2,8 @@
  * retrieval/ports.ts — 检索核心依赖的 IO 端口定义（BEV-378 A1）。
  *
  * 核心只认这套接口，不关心背后是 Tauri invoke/plugin-sql 还是 node:sqlite/fetch。
- * 产品侧（semanticSearchService.ts）与评测侧（scripts/rag-eval-node-ports.mjs）
- * 各自实现一份 RetrievalPorts，把 SQL/网络/凭证细节留在各自适配器里。
+ * 产品侧（semanticSearchService.ts）实现一份 RetrievalPorts，把 SQL/网络/凭证
+ * 细节留在适配器里。
  */
 
 /** paragraph_chunks 一行 + 检索侧常用的两个 JOIN 字段（chapter_title / language）。 */

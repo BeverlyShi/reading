@@ -532,7 +532,7 @@ function MoreRow({ nodes, open, onToggle, onOpenPage }: {
 }
 
 // ── 放大版：遮罩 + 固定尺寸浮层 ───────────────────────────────────────────
-// 遮罩从左导航栏的右边缘起（--nav-rail-w，停靠 Agent 再让 --agent-dock-l）：NavRail 层级在
+// 遮罩从左导航栏的右边缘起（--nav-rail-w）：NavRail 层级在
 // 上，铺满窗口只会被它压住半边标题，不如让它一直亮着、能直接点着换 tab。
 
 function ZoomLayer({ neighbors, center, books, openRels, view, onChangeView, switchable, onClose, onOpenPage, onOpenBook }: {
@@ -555,7 +555,7 @@ function ZoomLayer({ neighbors, center, books, openRels, view, onChangeView, swi
 
   return (
     <div
-      className="fixed top-0 right-0 bottom-0 left-[calc(var(--agent-dock-l,0px)+var(--nav-rail-w,0px))] z-50 bg-black/35 flex items-center justify-center p-8"
+      className="fixed top-0 right-0 bottom-0 left-[var(--nav-rail-w,0px)] z-50 bg-black/35 flex items-center justify-center p-8"
       onClick={onClose}
     >
       {/* 尺寸固定，不随邻居多少变高：图区域自适应，撑不下就在里面滚。

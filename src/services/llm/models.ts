@@ -27,29 +27,20 @@
  */
 
 export type LlmTaskName =
-  | 'chat'            // 书籍问答 Agent（aiChatService 探测轮）
-  | 'research'        // 书籍问答 Agent（aiChatService 研究环）
-  | 'researcher'      // Agent V2 Researcher Loop（agentV2/research/loopDriver，BEV-372：研究决策+
-                       // 最终综合作答草稿同轮产出，曾用 pro；BEV-375 起是 investigate 分支唯一路径；
-                       // 2026-07-31 起随全量降档改用 flash；2026-08-03 实测收口失败，单独提档回 pro）
-  | 'evidenceSufficiencyJudge' // Agent V2 条件式证据充分性判官（纯 JSON 分类，flash 足够；
-                       // P2-3：Action Resolver 已删除，判定不了/映射不出安全动作时改为原地
-                       // 再问它一次，不再有第二个模型环节）
-  | 'answerComposer'  // Agent V2 作答环定向修复/净室成文（agentV2/answer/repairServiceV2、
-                       // composeServiceV2，BEV-364/376：长文生成，v1 Compose/Repair 已随固定
-                       // 阶段链下线；BEV-380：pro 降 flash，省时延/成本，material 检出率待
-                       // 后续 trace 验证；P0-1：语义 Review 一环（answerReviewer/answerReviewFix
-                       // 两档）已随其整体删除，作答环现仅剩本档模型调用）
+  | 'chat'            // 已退役：内置书籍问答 Agent 的探测轮
+  | 'research'        // 已退役：内置书籍问答 Agent 的研究环
+  | 'researcher'      // 已退役：内置 Agent 的 Researcher Loop
+  | 'evidenceSufficiencyJudge' // 已退役：内置 Agent 的证据充分性判官
+  | 'answerComposer'  // 已退役：内置 Agent 作答环的定向修复/净室成文
   | 'category'        // 主题分类（lightweightAiService）
   | 'translate'       // 选区翻译（translationService）
-  | 'summary'         // Agent V2 滚动摘要（agentV2/summary，BEV-362：套 Schema，flash 足够）
+  | 'summary'         // 已退役：内置 Agent 的滚动摘要
   | 'transcriptClean' // 转写清洗：补标点+分段（transcriptionService）
   | 'chunkContext'    // Contextual Retrieval 定位上下文生成（contextAnnotationService，BEV-377
                        // 第三步：套模板短输出，flash 足够，靠 DeepSeek 前缀缓存控成本）
   | 'evalJudge'       // 覆盖集评测判官（investmentCoverageJudge，A4：判分独立于生产链路，
                        // 上 pro 档换取判分与人工判断的一致性，不随生产链路的降档决策联动）
-  | 'agentResearch';  // Agent V2 生产 agent 循环（agentV2/agent/agentDriver）：检索与成文
-                       // 合并成一次循环，逐轮流式（flash）
+  | 'agentResearch';  // 已退役：内置 Agent 的生产循环
 
 export interface TaskModel {
   provider: 'deepseek';

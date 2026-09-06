@@ -62,9 +62,9 @@ export async function getMmBookStatus(bookId: string): Promise<MmBookStatus | nu
 
 /**
  * 书是否可语义检索：分块完成且向量化至少部分成功。
- * BEV-300 检索端「无索引」显式化：对话工具据此把「没向量」和「有向量但 0 命中」区分开，
+ * BEV-300 检索端「无索引」显式化：检索侧据此把「没向量」和「有向量但 0 命中」区分开，
  * 不再让无索引的书静默返回空结果。住本文件（纯状态读）而非 indexingService，
- * 避免 aiChatTools 经编排服务拖进 pdfjs 等重依赖。
+ * 避免检索调用方经编排服务拖进 pdfjs 等重依赖。
  */
 export async function isBookSearchable(bookId: string): Promise<boolean> {
   try {

@@ -1,7 +1,7 @@
 /**
  * tools/hitToSearchResult.ts — 检索命中 → 检索结果**共有字段**的唯一映射。
  *
- * 无头侧（node/searchBooks.ts）与 app 侧（agentV2/research/tools/searchBooks.ts）此前各手搬
+ * 无头侧（node/searchBooks.ts）与 app 侧（services/search/searchBooks.ts）此前各手搬
  * 一份同样的字段：bookRef/bookTitle/chapterTitle/chunkId/citable。各搬一份的代价是任一侧漏一个
  * 字段都无声——无头侧就漏过 chunkId，出参里每条命中都没有 chunk_id，read_source_context 的
  * 上下文接力整条断掉，没人发现（见 types.ts McpSearchResult.chunkId 的注释）。共有字段只在这里

@@ -48,8 +48,12 @@ async function columns(db: FakeDb, table: string): Promise<string[]> {
 async function applyUpTo(db: FakeDb, target: number) {
   await db.execute('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL DEFAULT 0)');
   await db.execute('INSERT INTO schema_version VALUES (0)');
+  await applyRange(db, 0, target);
+}
+/** 手工补跑 (from, target] 区间的迁移（不经 migrate()，故不触发任何兜底逻辑）。 */
+async function applyRange(db: FakeDb, from: number, target: number) {
   for (const m of MIGRATIONS) {
-    if (m.version <= target) {
+    if (m.version > from && m.version <= target) {
       await db.execute(m.sql);
       await db.execute('UPDATE schema_version SET version = ?', [m.version]);
     }
@@ -171,7 +175,10 @@ describe('迁移 v74–v78 · 大纲 2.0 数据模型地基', () => {
     const db = makeDb();
     await applyUpTo(db, 73);
     await seedV73(db);
-    await mig(db);
+    // 只手工铺到 78（不跑 migrate、不触发兜底）：v99（agent 退役）DROP 掉了 v79 要改的
+    // ai_conversations，先跑到最新版再拨回 73 会撞「no such table」，验不到本用例要验的
+    // 「v74–v78 重放靠 duplicate column 窄验证过关」。
+    await applyRange(db, 73, 78);
 
     const before = await db.select('SELECT * FROM canvas_clusters ORDER BY id');
     const beforeIslands = await db.select('SELECT * FROM canvas_islands ORDER BY id');

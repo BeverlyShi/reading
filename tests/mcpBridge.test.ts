@@ -22,7 +22,7 @@ import {
   type McpToolReply,
 } from '../src/services/mcpBridgeService';
 import type { Book } from '../src/types/book';
-import type { NormalizedSearchResult } from '../src/services/agentV2/protocol';
+import type { NormalizedSearchResult } from '../src/services/search/types';
 import type { ChatImportOutcome } from '../src/services/chatImportService';
 
 function book(patch: Partial<Book> = {}): Book {

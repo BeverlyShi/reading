@@ -5,10 +5,10 @@
 > `CanvasWorkspacePage`、`ConversationCanvas` 及其 hooks）已全部删除，退役记录见 [canvas.md](canvas.md)
 > 与 [outline.md](outline.md)。更早依据：应用外壳错误捕获机制（BEV-349）。
 >
-> 2026-09-02 补清：`citationJumpStore` 删除——写方（`requestCitationJump`）随画布/大纲退役消失，
-> 信号永远收不到。`agentShellStore.citationJump` 回调字段是另一条链路（ChatPanel 读它决定引用能
-> 不能点），由 ReaderPage 的 `ReaderPage/hooks/useCitationJump` 注册；转写页（`TranscriptReaderPage`）
-> 不走 ReaderPage，不在这条线的覆盖范围内。
+> 2026-09-06 补清：app 内置 agent 整体退役——`agentShellStore` / `agentSessionUiStore` 两个 store、
+> `ChatPanel` 那一族组件与 hooks、`useActiveSessionId` / `useAgentAnchorDrag` 全部删除。引用跳转
+> 这条链路一并消失（`citationJumpStore` 已于 2026-09-02 随画布/大纲退役删除，剩下的
+> `ReaderPage/hooks/useCitationJump` 唯一消费方是助手浮层，本批删除）。
 >
 > ⚠️ 本文余下内容按四 tab 应用壳（问题 / 书库 / 资料 / 输出）尚未逐节重写，只清掉了对已删代码的
 > 现在时描述——新增的 wiki / 输出线状态未收录。
@@ -35,7 +35,6 @@
 | Store | 管什么 | 主要消费者 |
 |---|---|---|
 | `bookStore.ts` | **全局中枢**：书籍库存、导入、AI 分类动效、转写全流程（BEV-189/216；applyClassifyResult 合并多 set 调用 + patch 前实时判钉住、动效 timer 模块级管理；runTranscription 带 15 分钟无进度看门狗，BEV-298；转写成功/失败均**单次 set 原子清理** transcribingIds+transcribeProgress，无中间态；transcribeProgress 细粒度订阅于 ContentCard 内部） | 所有页面 |
-| `agentShellStore.ts` / `agentSessionUiStore.ts` | 全局助手浮层的开合与摆放 / 会话切换的 UI 态 | GlobalAgentDock、SessionSwitcher |
 | `appTopBarStore.ts` | App 级常驻顶栏与页面之间的细通道：右侧动作区挂载点（页面 createPortal 投按钮进来）+ 沉浸阅读时整条收起 | AppTopBar、LibraryPage、ReaderPage 视图 |
 | `wikiStore.ts` | wiki 区域的根目录与扁平文件树（层级由 relPath 表达）+ 当前页 dirty 标记 | App、LibraryPage、wiki/输出各页与其 hooks |
 | `wikiIndexStore.ts` | 全库索引的内存态（不落库）：全量重建 + 单页增量，顺带编辑者归属对账与审查三态 | LibraryPage、WikiReadingView、OutputEditor、usePageReview |
@@ -46,11 +45,9 @@
 
 ## Hooks（分层）
 
-**全局（src/hooks/）**：`useEpub`（EPUB 生命周期）、`useBookImportPipeline`（语义索引流水线；phase1 防重由模块级 Set 托管，防 hook 重建后双跑）、`useChapterReadTimer`（阅读计时）、`useNonEpubProgress`（非 EPUB 进度）、`useKeyboardShortcuts`（全局快捷键，Escape 分层关闭）、`useNavigationStack`（导航栈，BEV-190）、`useActiveSessionId`（订阅服务层的当前 Session id，UI 只订阅不持有）、`useAgentAnchorDrag`（拖动全局 Agent 锚点，悬浮球与面板标题栏共用一份手势；不足阈值不算拖动，不吞点击）、`useCardDrag`（卡片拖到投放区的通用手势，投放目标靠 DOM 上的 `data-drop-id` 命中；问题三列改状态、书库归主题共用）。
+**全局（src/hooks/）**：`useEpub`（EPUB 生命周期）、`useBookImportPipeline`（语义索引流水线；phase1 防重由模块级 Set 托管，防 hook 重建后双跑）、`useChapterReadTimer`（阅读计时）、`useNonEpubProgress`（非 EPUB 进度）、`useKeyboardShortcuts`（全局快捷键，Escape 分层关闭）、`useNavigationStack`（导航栈，BEV-190）、`useCardDrag`（卡片拖到投放区的通用手势，投放目标靠 DOM 上的 `data-drop-id` 命中；问题三列改状态、书库归主题共用）。
 
 **页面级（ReaderPage，容器 hook 编排）**：`useReaderPage`（容器）+ `hooks/`：`useBubbleActions`、`useCoverPhase`、`useReaderChrome`、`useReaderReconcile`、`useSaveProgress`。
-
-**组件级（ChatPanel，容器 hook 编排）**：`useChatPanel`（容器）+ `hooks/`：`useChatStream`、`useChatScroll`、`useResumeDelivery`、`useSummaryHealth`（`useCanvasExtract` 随「提炼到画布」一并删除）。跨面板情境 `researchScope`（主题名 + 成员书单 + `focusBookId`）的字段与消费侧（`agentShellStore.env` → ChatPanel → `useChatPanel`）仍在，但组装它的 `CanvasWorkspacePage` 已随画布退役删除，当前无页面写入。
 
 ## 页面与路由（App.tsx，AppView 联合类型，无 router 库）
 

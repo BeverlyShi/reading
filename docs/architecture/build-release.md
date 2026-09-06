@@ -44,13 +44,13 @@ pnpm tsc --noEmit          # 类型检查
 
 sql（execute/select/load）、dialog:open、fs（read-file / write-text-file / mkdir）、http、opener、窗口拖拽。
 
-- **fs:scope 已收紧为 `$APPDATA/**` + `$APPCACHE/**`**（2026-07-04 审查修复）。用户经 dialog 选中的书籍/媒体文件走运行时授权，由 `tauri-plugin-persisted-scope` 跨重启持久化（lib.rs 中注册于 fs 之后）。**收紧前导入的存量书籍没有持久化授权，重开会读不到文件，需重新选择一次文件**（开发期可接受）。`fs:allow-write-text-file` 与 `fs:allow-mkdir` 为 dev trace 落盘用（BEV-315：NDJSON 日志在 `$APPDATA/dev-logs/chat-trace/`；注意 `writeTextFile` 对应 `write_text_file` 命令，须用 `allow-write-text-file` 而非 `allow-write-file`），scope 仍限 `$APPDATA/**` 不扩。
-- **`assetProtocol.scope`（tauri.conf.json 安全节）当前两项**：`$APPDATA/article_images/**`（文章配图本地化）与 `$APPDATA/canvas_media/**`（画布卡内媒体块，2026-08-23）。WebView 只能经 `asset:` 读这两棵子树，别的一律读不到；CSP 的 `img-src` / `media-src` 已含 `asset:` 与 `http://asset.localhost`，加子目录不用改 CSP。对应的 app 数据目录：`$APPDATA/article_images/`、`$APPDATA/canvas_media/blocks/`（媒体块文件，`<mediaId>.<ext>`）、`$APPDATA/dev-logs/chat-trace/`（dev trace）。**文件拷进这些目录一律走 Rust 命令**（见 data-model.md 的命令清单），不经 plugin-fs，所以 fs:scope 不用为它们放宽。
+- **fs:scope 已收紧为 `$APPDATA/**` + `$APPCACHE/**`**（2026-07-04 审查修复）。用户经 dialog 选中的书籍/媒体文件走运行时授权，由 `tauri-plugin-persisted-scope` 跨重启持久化（lib.rs 中注册于 fs 之后）。**收紧前导入的存量书籍没有持久化授权，重开会读不到文件，需重新选择一次文件**（开发期可接受）。`fs:allow-write-text-file` 与 `fs:allow-mkdir` 为 dev 日志落盘用（错误日志在 `$APPDATA/dev-logs/error-log/`；agent 那条 chat-trace NDJSON 已随 agent 退役删除。注意 `writeTextFile` 对应 `write_text_file` 命令，须用 `allow-write-text-file` 而非 `allow-write-file`），scope 仍限 `$APPDATA/**` 不扩。
+- **`assetProtocol.scope`（tauri.conf.json 安全节）当前两项**：`$APPDATA/article_images/**`（文章配图本地化）与 `$APPDATA/canvas_media/**`（画布卡内媒体块，2026-08-23）。WebView 只能经 `asset:` 读这两棵子树，别的一律读不到；CSP 的 `img-src` / `media-src` 已含 `asset:` 与 `http://asset.localhost`，加子目录不用改 CSP。对应的 app 数据目录：`$APPDATA/article_images/`、`$APPDATA/canvas_media/blocks/`（媒体块文件，`<mediaId>.<ext>`）、`$APPDATA/dev-logs/error-log/`（dev 错误日志）。**文件拷进这些目录一律走 Rust 命令**（见 data-model.md 的命令清单），不经 plugin-fs，所以 fs:scope 不用为它们放宽。
 - **http 白名单已删明文 `http://*`**；`https://*` 保留——网页文章/播客导入是「用户粘贴任意 URL」的产品功能，走 plugin-http，删通配即砍功能。缓解链条：CSP 限制 WebView 侧脚本 + fs 收紧限制可读文件，切断「XSS→读任意文件→外传」链。
 
 ## ⚠️ 已知安全隐患（改此区域前必读，另见 P0 清单）
 
-1. ~~`csp: null`~~ —— 2026-07-04 已启用 CSP（prod `csp` + dev `devCsp` 分开，见 tauri.conf.json 安全节）。改 CSP 后必须回归：EPUB 阅读（blob iframe）、PDF（worker）、封面图、转写音频播放、AI 对话。
+1. ~~`csp: null`~~ —— 2026-07-04 已启用 CSP（prod `csp` + dev `devCsp` 分开，见 tauri.conf.json 安全节）。改 CSP 后必须回归：EPUB 阅读（blob iframe）、PDF（worker）、封面图、转写音频播放。
 2. ~~`fs:scope: ["**"]`~~ —— 2026-07-04 已收紧（见上）。
 3. `https://*` 通配保留（原因见上），**属已知接受的风险**：plugin-http 可请求任意 https 域名。若未来导入功能改走 Rust 侧带校验的抓取通道，应删除此条。`http://*` 已删除。
 4. ~~`useEpub.ts` 的 `allowScriptedContent: true`~~ —— 已复核，实际为 `allowScriptedContent: false`（useEpub.ts:206），EPUB 脚本执行已禁用，此项隐患不成立。
