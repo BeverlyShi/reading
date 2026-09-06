@@ -87,7 +87,7 @@ export function RelationGraph({ page, index, openRels, onOpenPage, onOpenBook }:
 
   return (
     <>
-      <div className="w-full max-w-[400px] rounded-xl border border-border bg-card p-3.5">
+      <div className="w-full">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[13px] font-semibold">局部关系图</span>
           <div className="flex items-center gap-1.5">
@@ -219,7 +219,7 @@ const VARIANT: Record<Variant, {
   compact: {
     wrap: 'min-h-[300px] mt-2.5 gap-3',
     row: 'gap-1.5',
-    node: 'w-[180px] h-11 px-[9px] text-[11px] rounded-lg',
+    node: 'w-[165px] h-11 px-[9px] text-[11px] rounded-lg',
     topPad: '',
   },
   zoom: {
@@ -519,7 +519,9 @@ function MoreRow({ nodes, open, onToggle, onOpenPage }: {
   );
 }
 
-// ── 放大版：全屏遮罩 + 固定尺寸浮层 ───────────────────────────────────────
+// ── 放大版：遮罩 + 固定尺寸浮层 ───────────────────────────────────────────
+// 遮罩从左导航栏的右边缘起（--nav-rail-w，停靠 Agent 再让 --agent-dock-l）：NavRail 层级在
+// 上，铺满窗口只会被它压住半边标题，不如让它一直亮着、能直接点着换 tab。
 
 function ZoomLayer({ neighbors, center, books, openRels, view, onChangeView, switchable, onClose, onOpenPage, onOpenBook }: {
   neighbors: Neighbors;
@@ -540,10 +542,14 @@ function ZoomLayer({ neighbors, center, books, openRels, view, onChangeView, swi
   }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-8" onClick={onClose}>
-      {/* 尺寸固定，不随邻居多少变高：图区域自适应，撑不下就在里面滚 */}
+    <div
+      className="fixed top-0 right-0 bottom-0 left-[calc(var(--agent-dock-l,0px)+var(--nav-rail-w,0px))] z-50 bg-black/35 flex items-center justify-center p-8"
+      onClick={onClose}
+    >
+      {/* 尺寸固定，不随邻居多少变高：图区域自适应，撑不下就在里面滚。
+          宽按百分比吃遮罩区（不是 92vw）：遮罩已让开左导航栏，按视口算会顶出去 */}
       <div
-        className="w-[min(1200px,92vw)] h-[min(720px,82vh)] flex flex-col rounded-xl bg-background p-6 shadow-2xl"
+        className="w-[min(1200px,92%)] h-[min(720px,82vh)] flex flex-col rounded-xl bg-background p-6 shadow-2xl"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-start gap-6">
@@ -565,7 +571,7 @@ function ZoomLayer({ neighbors, center, books, openRels, view, onChangeView, swi
           </button>
         </div>
 
-        <div className="mt-3.5 flex-1 min-h-0 overflow-auto rounded-xl border border-border bg-card px-5 py-5">
+        <div className="mt-3.5 flex-1 min-h-0 overflow-auto px-2 py-2">
           {isEmpty(neighbors) ? (
             <EmptyHint className="h-full" />
           ) : (

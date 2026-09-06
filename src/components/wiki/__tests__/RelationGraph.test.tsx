@@ -168,7 +168,7 @@ describe('RelationGraph', () => {
     fireEvent.click(screen.getByText('素材'));
     const chip = await screen.findByText('某本书原文');
     // 书名在节点盒子里，不再是挂在节点外的兄弟
-    expect(chip.closest('[class*="w-[180px]"]')).toBeTruthy();
+    expect(chip.closest('[class*="w-[165px]"]')).toBeTruthy();
     fireEvent.click(chip);
     expect(onOpenBook).toHaveBeenCalledWith('bk-1');
     expect(onOpenPage).not.toHaveBeenCalled();
@@ -241,8 +241,8 @@ describe('RelationGraph', () => {
 
   it('中心与邻居同一档尺寸，层级只靠填充色；放大版换另一档', async () => {
     await renderGraph();
-    expect(box('中心问题').className).toContain('w-[180px]');
-    expect(box('上级问题').className).toContain('w-[180px]');
+    expect(box('中心问题').className).toContain('w-[165px]');
+    expect(box('上级问题').className).toContain('w-[165px]');
     // 中心是纯主色填充，没有边框也不再靠字重撑层级
     expect(box('中心问题').className).toContain('bg-primary');
     expect(box('中心问题').className).not.toContain('border');
