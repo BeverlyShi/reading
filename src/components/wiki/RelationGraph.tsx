@@ -11,19 +11,21 @@
  * 节点自己的完整标题走自绘 tooltip（原生 title 出得慢、样式不受控、还只出路径）。
  *
  * 问题页分两个视图（问题 / 素材），其余页面单视图不过滤；输出文档两个视图都出。
- * 输出页在图上另有身份：方角节点 + 主色虚线边——「谁引用了我写的东西」得一眼看出来。
+ * 输出页在图上另有身份：主色虚线边——「谁引用了我写的东西」得一眼看出来。
+ *
+ * 节点三档同尺寸：中心不再比邻居大一号，层级只由填充色承担（普通 / 已在右栏打开 / 当前页），
+ * 类型由标题行首的文字 chip 说清楚，不再出小色点。
  *
  * 图不分视角：四类页面同一口径画完整一跳邻域，链条（原文 — 来源 — 问题 — 概念/实体）
  * 要一眼看全。链条最上游那截「书库里的真实原文」不是 wiki 页面，所以不当节点画，
- * 而是作为随行 chip 贴在所属来源节点下方（点它开整屏阅读页）。
+ * 而是作为书名副行落在所属来源节点里（点它开整屏阅读页）。
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Book, Maximize2, X } from 'lucide-react';
 import {
   buildLocalGraph,
   RELATION_KIND_LABEL,
-  RELATION_KINDS,
   type LocalGraph,
   type LocalGraphNode,
   type RelationKind,
@@ -31,7 +33,7 @@ import {
 import type { WikiIndex, WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
 import { useBookTitles, type BookTitles } from './useBookTitles';
-import { BOOK_CHIP, EDGE_STYLE, OUTPUT_EDGE_STYLE, TYPE_META } from './wikiVisuals';
+import { BOOK_CHIP, EDGE_STYLE, GRAPH_TYPE_LABEL, OUTPUT_EDGE_STYLE, TYPE_CHIP } from './wikiVisuals';
 
 /** 合并两侧邻居时取最强的一种关系：与 localGraph 里的强弱口径同一套 */
 const KIND_RANK: Record<RelationKind, number> = {
@@ -43,7 +45,6 @@ const KIND_RANK: Record<RelationKind, number> = {
 };
 
 const CENTER_KEY = '__center__';
-const TYPE_ORDER: WikiPageType[] = ['question', 'source', 'concept', 'entity', 'output'];
 
 /** 问题页的两个视图：问题↔问题，或问题牵出的素材（来源/概念/实体）；输出两边都在 */
 type GraphView = 'question' | 'material';
@@ -207,34 +208,49 @@ function ViewSwitch({ view, onChange }: { view: GraphView; onChange: (v: GraphVi
 
 type Variant = 'compact' | 'zoom';
 
-/** 两种尺寸只差在字号盒子，结构与交互完全同一套 */
+/** 两种尺寸只差在字号盒子，结构与交互完全同一套；中心与邻居共用同一档节点盒子 */
 const VARIANT: Record<Variant, {
   wrap: string;
   row: string;
   node: string;
-  center: string;
-  dot: string;
-  chip: 'sm' | 'md';
   /** 顶排上方留白：tooltip 往上浮，放大版外面是 overflow-auto，不留白会被裁 */
   topPad: string;
 }> = {
   compact: {
     wrap: 'min-h-[300px] mt-2.5 gap-3',
     row: 'gap-1.5',
-    node: 'w-[110px] h-7 px-2 text-[11px] rounded-lg',
-    center: 'w-[180px] h-9 px-2.5 text-[11px] rounded-lg',
-    dot: 'w-1.5 h-1.5',
-    chip: 'sm',
+    node: 'w-[180px] h-11 px-[9px] text-[11px] rounded-lg',
     topPad: '',
   },
   zoom: {
     wrap: 'min-h-full gap-8',
     row: 'gap-3',
-    node: 'w-[190px] h-9 px-3 text-[12.5px] rounded-[9px]',
-    center: 'w-[280px] h-12 px-4 text-[14px] rounded-[10px]',
-    dot: 'w-2 h-2',
-    chip: 'md',
+    node: 'w-[240px] h-14 px-3 text-[13px] rounded-lg',
     topPad: 'pt-10',
+  },
+};
+
+/** 节点三档：尺寸一样，层级全靠填充色——普通 / 已在右侧开着预览栏 / 当前页 */
+type NodeTone = 'normal' | 'opened' | 'center';
+
+const TONE: Record<NodeTone, { box: string; title: string; chip: string; sub: string }> = {
+  normal: {
+    box: 'border border-border bg-card hover:border-primary/40 hover:bg-muted/40',
+    title: 'text-foreground/80',
+    chip: TYPE_CHIP.normal,
+    sub: 'text-muted-foreground',
+  },
+  opened: {
+    box: 'border border-primary bg-primary/[0.04]',
+    title: 'text-[color:var(--canvas-accent-title)]',
+    chip: TYPE_CHIP.opened,
+    sub: 'text-muted-foreground',
+  },
+  center: {
+    box: 'bg-primary',
+    title: 'text-primary-foreground',
+    chip: TYPE_CHIP.center,
+    sub: 'text-primary-foreground/80',
   },
 };
 
@@ -253,7 +269,6 @@ function GraphCanvas({ variant, neighbors, center, books, openRels, onOpenPage, 
   const focused = hovered === CENTER_KEY ? null : hovered;
   const { containerRef, setNodeRef, size, paths } = useEdgeLayout(neighbors.nodes, center.type === 'output');
   const style = VARIANT[variant];
-  const centerType = TYPE_META[center.type];
   // 上下两排环绕中心：交替分配，两排数量与关系强弱都均衡
   const top = neighbors.nodes.filter((_, i) => i % 2 === 0);
   const bottom = neighbors.nodes.filter((_, i) => i % 2 === 1);
@@ -289,22 +304,18 @@ function GraphCanvas({ variant, neighbors, center, books, openRels, onOpenPage, 
       <EdgeLayer size={size} paths={paths} hovered={focused} openRels={openRels} />
       {row(top, 'top')}
       <div className="relative flex justify-center">
-        <div className="flex flex-col items-center gap-1">
-          <div
-            ref={setNodeRef(CENTER_KEY)}
-            onMouseEnter={() => setHovered(CENTER_KEY)}
-            onMouseLeave={() => setHovered(null)}
-            className={cn(
-              'relative flex items-center gap-1.5 border-[1.5px] border-border bg-card font-semibold shadow-sm',
-              style.center,
-            )}
-          >
-            <span className={cn('rounded-[2px] shrink-0', style.dot, centerType.dot)} />
-            <span className="flex-1 min-w-0 truncate text-left">{center.title}</span>
-            <NodeTooltip text={center.title} show={hovered === CENTER_KEY} />
-          </div>
-          <BookChip page={center} books={books} onOpenBook={onOpenBook} size={style.chip} />
-        </div>
+        {/* 当前页没有去处，标题不可点；hover 挂在盒子上（外面没有再包一层） */}
+        <NodeBox
+          page={center}
+          style={style}
+          tone="center"
+          refFor={setNodeRef(CENTER_KEY)}
+          books={books}
+          onHover={on => setHovered(on ? CENTER_KEY : null)}
+          onOpenBook={onOpenBook}
+        >
+          <NodeTooltip text={center.title} show={hovered === CENTER_KEY} />
+        </NodeBox>
       </div>
       {row(bottom, 'bottom')}
       <MoreRow
@@ -330,33 +341,78 @@ function GraphNode({ node, style, refFor, dimmed, hovered, opened, onHover, book
   onOpenPage: (rel: string) => void;
   onOpenBook: (bookId: string) => void;
 }) {
-  const type = TYPE_META[node.page.type];
   return (
-    // chip 是节点的兄弟不是子元素：button 里不能再套 button（HTML 非法，点 chip 也会点到节点）
     <div
       data-node={node.page.rel}
       onMouseEnter={() => onHover(node.page.rel)}
       onMouseLeave={() => onHover(null)}
-      className={cn('relative flex flex-col items-center gap-1 transition-opacity', dimmed && 'opacity-25')}
+      className={cn('relative transition-opacity', dimmed && 'opacity-25')}
     >
       <NodeTooltip text={node.page.title} show={hovered} />
-      <button
-        ref={refFor}
-        onClick={() => onOpenPage(node.page.rel)}
-        className={cn(
-          'relative flex items-center gap-1.5 border text-foreground/80 transition-colors',
-          opened
-            ? 'border-primary bg-primary/[0.06]'
-            : 'border-border bg-card hover:border-primary/40 hover:bg-muted/40',
-          style.node,
-          // 输出页的角比页面节点方：形状先于颜色，一眼认出「这是我写的东西」
-          node.page.type === 'output' && 'rounded-[4px]',
-        )}
-      >
-        <span className={cn('rounded-[2px] shrink-0', style.dot, type.dot)} />
-        <span className="flex-1 min-w-0 truncate text-left">{node.page.title}</span>
-      </button>
-      <BookChip page={node.page} books={books} onOpenBook={onOpenBook} size={style.chip} />
+      <NodeBox
+        page={node.page}
+        style={style}
+        tone={opened ? 'opened' : 'normal'}
+        refFor={refFor}
+        books={books}
+        onOpenPage={() => onOpenPage(node.page.rel)}
+        onOpenBook={onOpenBook}
+      />
+    </div>
+  );
+}
+
+/**
+ * 一个节点盒子：三档同尺寸，类型写在标题行首的 chip 里，标题最多两行（短标题垂直居中）。
+ * 有书的来源页在标题下带一行书名——书不是 wiki 页面，点它开整屏阅读页，所以它是盒子里
+ * 另一个 button，盒子本身只能是 div（button 里不能再套 button）。
+ * 连线量的是这个盒子：ref 必须落在有边框的这层，挪进内层 button 会画歪。
+ */
+function NodeBox({ page, style, tone, refFor, books, onHover, onOpenPage, onOpenBook, children }: {
+  page: WikiPage;
+  style: (typeof VARIANT)[Variant];
+  tone: NodeTone;
+  refFor: (el: HTMLElement | null) => void;
+  books: BookTitles;
+  /** 中心节点自己吃 hover：外面没有再包一层挂事件 */
+  onHover?: (on: boolean) => void;
+  /** 不给就是不可点（中心节点＝当前页，点了没去处） */
+  onOpenPage?: () => void;
+  onOpenBook: (bookId: string) => void;
+  children?: ReactNode;
+}) {
+  const tint = TONE[tone];
+  const hasBook = page.type === 'source' && !!page.bookId;
+  const title = (
+    <>
+      <span className={cn(TYPE_CHIP.base, tint.chip, 'mr-1')}>{GRAPH_TYPE_LABEL[page.type]}</span>
+      {page.title}
+    </>
+  );
+  // 副行占掉一行的高度，标题就只剩一行；没有副行才铺开到两行
+  const titleClass = cn('w-full text-left leading-[1.45]', hasBook ? 'truncate' : 'line-clamp-2');
+
+  return (
+    <div
+      ref={refFor}
+      onMouseEnter={onHover && (() => onHover(true))}
+      onMouseLeave={onHover && (() => onHover(false))}
+      className={cn(
+        'relative flex flex-col justify-center overflow-hidden transition-colors',
+        style.node,
+        tint.box,
+        tint.title,
+      )}
+    >
+      {onOpenPage ? (
+        <button onClick={onOpenPage} className={cn(titleClass, 'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary')}>
+          {title}
+        </button>
+      ) : (
+        <div className={titleClass}>{title}</div>
+      )}
+      {hasBook && <BookChip page={page} books={books} onOpenBook={onOpenBook} className={tint.sub} />}
+      {children}
     </div>
   );
 }
@@ -387,37 +443,36 @@ function NodeTooltip({ text, show, side = 'top' }: {
 }
 
 /**
- * 来源节点的随行标注：书库里那本真实原文。不接 SVG 连线系统——它贴着所属节点，
- * 视觉成组就够了。书名没查回来先出「原文」占位；书已被删掉出灰态，不给点。
+ * 来源节点里的书名副行：书库里那本真实原文。不接 SVG 连线系统——它就在所属节点盒子里。
+ * 书名没查回来先出「原文」占位；书已被删掉出灰态，不给点。名字截断了，完整的走 tooltip。
  */
-function BookChip({ page, books, onOpenBook, size = 'sm' }: {
+function BookChip({ page, books, onOpenBook, className }: {
   page: WikiPage;
   books: BookTitles;
   onOpenBook: (bookId: string) => void;
-  size?: 'sm' | 'md';
+  className?: string;
 }) {
   const [hovered, setHovered] = useState(false);
   if (page.type !== 'source' || !page.bookId) return null;
   const bookId = page.bookId;
   const title = books.titles.get(bookId);
   const missing = books.loaded && !title;
-  const box = cn(BOOK_CHIP.base, size === 'sm' ? 'h-4 max-w-[110px] text-[9.5px]' : 'h-5 max-w-[190px] text-[11px]');
-  const icon = size === 'sm' ? 'h-2.5 w-2.5' : 'h-3 w-3';
+  const box = cn(BOOK_CHIP.base, className);
 
   return (
     <span
-      className="relative inline-flex"
+      className="relative flex min-w-0"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
       {missing ? (
         <span className={cn(box, BOOK_CHIP.missing)}>
-          <Book className={`shrink-0 ${icon}`} />
+          <Book className="h-3 w-3 shrink-0" />
           <span className="truncate">{BOOK_CHIP.missingLabel}</span>
         </span>
       ) : (
         <button onClick={() => onOpenBook(bookId)} className={cn(box, BOOK_CHIP.interactive)}>
-          <Book className={`shrink-0 ${icon}`} />
+          <Book className="h-3 w-3 shrink-0" />
           <span className="truncate">{title ?? BOOK_CHIP.label}</span>
         </button>
       )}
@@ -525,54 +580,8 @@ function ZoomLayer({ neighbors, center, books, openRels, view, onChangeView, swi
             />
           )}
         </div>
-
-        <Legend />
       </div>
     </div>
-  );
-}
-
-function Legend() {
-  return (
-    <div className="mt-3.5 flex flex-wrap items-center gap-x-5 gap-y-2 text-[12px] text-muted-foreground">
-      <span className="text-[11px] font-semibold text-muted-foreground/70">节点</span>
-      {TYPE_ORDER.map(type => (
-        <span key={type} className="inline-flex items-center gap-1.5">
-          <span className={`w-2 h-2 rounded-[2px] ${TYPE_META[type].dot}`} />
-          {TYPE_META[type].label}
-        </span>
-      ))}
-      {/* 书不是 wiki 页面，图上以来源节点的随行 chip 出现 */}
-      <span className="inline-flex items-center gap-1.5">
-        <Book className="h-3 w-3" />
-        {BOOK_CHIP.label}
-      </span>
-      <span className="w-px h-4 bg-border" />
-      <span className="text-[11px] font-semibold text-muted-foreground/70">关系</span>
-      {RELATION_KINDS.map(kind => (
-        <LegendLine key={kind} style={EDGE_STYLE[kind]} label={RELATION_KIND_LABEL[kind]} />
-      ))}
-      {/* 一端是输出页的边不分关系类型，单独出一条 */}
-      <LegendLine style={OUTPUT_EDGE_STYLE} label="被输出引用" />
-    </div>
-  );
-}
-
-/** 图例里的一段线：线型与图上那条一模一样，右边跟文案 */
-function LegendLine({ style, label }: {
-  style: { stroke: string; width: number; dash?: string };
-  label: string;
-}) {
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      <svg width="22" height="6" aria-hidden="true">
-        <line
-          x1="0" y1="3" x2="22" y2="3"
-          style={{ stroke: style.stroke, strokeWidth: style.width, strokeDasharray: style.dash }}
-        />
-      </svg>
-      {label}
-    </span>
   );
 }
 

@@ -36,18 +36,27 @@ const FILES: Record<string, string> = {
   'concepts/概念A.md': page(''),
 };
 
-async function renderGraph(files: Record<string, string> = FILES, rel = CENTER) {
+async function renderGraph(files: Record<string, string> = FILES, rel = CENTER, openRels?: Set<string>) {
   const index: WikiIndex = await buildWikiIndex(memoryPorts(files));
   const onOpenPage = vi.fn();
   const onOpenBook = vi.fn();
   const view = render(
-    <RelationGraph page={index.byRel.get(rel)!} index={index} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />,
+    <RelationGraph
+      page={index.byRel.get(rel)!}
+      index={index}
+      openRels={openRels}
+      onOpenPage={onOpenPage}
+      onOpenBook={onOpenBook}
+    />,
   );
   return { onOpenPage, onOpenBook, container: view.container };
 }
 
 /** 节点外壳（挂淡化 class 的那层） */
 const shell = (title: string) => screen.getAllByText(title)[0].closest('[data-node]') as HTMLElement;
+
+/** 节点盒子（带尺寸与填充色那层）：标题行的父级，中心与邻居同一层 */
+const box = (title: string, nth = 0) => screen.getAllByText(title)[nth].parentElement as HTMLElement;
 
 /** 同一页在图上的所有节点外壳（紧凑卡 + 放大浮层各一份） */
 const shells = (rel: string) => [...document.querySelectorAll(`[data-node="${rel}"]`)] as HTMLElement[];
@@ -153,11 +162,13 @@ describe('RelationGraph', () => {
     expect(tooltips()).toEqual([]);
   });
 
-  it('来源节点下挂原文 chip：点它开书，不跳来源页', async () => {
+  it('来源节点内带书名副行：点它开书，不跳来源页', async () => {
     const { onOpenPage, onOpenBook } = await renderGraph();
     expect(books.getBookDigests).toHaveBeenCalledWith(expect.arrayContaining(['bk-1', 'bk-gone']));
     fireEvent.click(screen.getByText('素材'));
     const chip = await screen.findByText('某本书原文');
+    // 书名在节点盒子里，不再是挂在节点外的兄弟
+    expect(chip.closest('[class*="w-[180px]"]')).toBeTruthy();
     fireEvent.click(chip);
     expect(onOpenBook).toHaveBeenCalledWith('bk-1');
     expect(onOpenPage).not.toHaveBeenCalled();
@@ -205,17 +216,50 @@ describe('RelationGraph', () => {
     expect(screen.getByText('暂无关联页面')).toBeTruthy();
   });
 
-  it('放大版：出图例，Esc 可关', async () => {
+  it('放大版：Esc 可关，不再出图例', async () => {
     await renderGraph();
     fireEvent.click(screen.getByLabelText('放大关系图'));
-    // 「问题」视图下没有来源节点，图例的「原文」不会与 chip 占位文案撞
     expect(screen.getByText(/以「中心问题」为中心的一跳邻域/)).toBeTruthy();
-    expect(screen.getByText('父子')).toBeTruthy();
-    expect(screen.getByText('conflicts_with')).toBeTruthy();
-    expect(screen.getByText('实体')).toBeTruthy();
-    expect(screen.getByText('原文')).toBeTruthy();
+    // 类型色点与线型图例都撤了：类型写在节点里的 chip 上
+    expect(screen.queryByText('父子')).toBeNull();
+    expect(screen.queryByText('conflicts_with')).toBeNull();
+    expect(screen.queryByText('实体')).toBeNull();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByText(/以「中心问题」为中心的一跳邻域/)).toBeNull();
+  });
+
+  it('类型写成节点内的文字 chip，不再出色点', async () => {
+    await renderGraph();
+    fireEvent.click(screen.getByText('素材'));
+    // 来源页在图上叫「总结」
+    expect(box('某本书').textContent).toContain('总结');
+    expect(box('概念A').textContent).toContain('概念');
+    expect(box('中心问题').textContent).toContain('问题');
+    expect(box('某本书').querySelector('.bg-type-epub')).toBeNull();
+    expect(box('概念A').querySelector('.bg-type-article')).toBeNull();
+  });
+
+  it('中心与邻居同一档尺寸，层级只靠填充色；放大版换另一档', async () => {
+    await renderGraph();
+    expect(box('中心问题').className).toContain('w-[180px]');
+    expect(box('上级问题').className).toContain('w-[180px]');
+    // 中心是纯主色填充，没有边框也不再靠字重撑层级
+    expect(box('中心问题').className).toContain('bg-primary');
+    expect(box('中心问题').className).not.toContain('border');
+    expect(box('中心问题').className).not.toContain('font-semibold');
+    expect(box('上级问题').className).toContain('border-border');
+
+    fireEvent.click(screen.getByLabelText('放大关系图'));
+    expect(box('中心问题', 1).className).toContain('w-[240px]');
+    expect(box('上级问题', 1).className).toContain('w-[240px]');
+  });
+
+  it('已在右栏打开的邻居：主色边框 + accent 标题与 chip', async () => {
+    await renderGraph(FILES, CENTER, new Set(['questions/上级问题.md']));
+    const opened = box('上级问题');
+    expect(opened.className).toContain('border-primary');
+    expect(opened.className).toContain('var(--canvas-accent-title)');
+    expect(box('平行问题').className).toContain('border-border');
   });
 
   it('放大版跟随当前视图：切素材后浮层里也是素材邻居', async () => {
@@ -239,10 +283,12 @@ describe('RelationGraph', () => {
   describe('输出页', () => {
     const OUTPUT_FILES = { ...FILES, '输出/一篇文章.md': '正文引了 [[概念A]] 与 [[中心问题]]。\n' };
 
-    it('输出节点是方角，连它的边走主色虚线', async () => {
+    it('输出节点写着「输出」chip、圆角与别人一样，连它的边走主色虚线', async () => {
       const { container } = await renderGraph(OUTPUT_FILES, 'concepts/概念A.md');
-      const node = shell('一篇文章').querySelector('button')!;
-      expect(node.className).toContain('rounded-[4px]');
+      const node = box('一篇文章');
+      expect(node.textContent).toContain('输出');
+      expect(node.className).toContain('rounded-lg');
+      expect(node.className).not.toContain('rounded-[4px]');
       // 两个邻居里只有输出那条边换线型，另一条（中心问题）仍是正文链接的灰线
       const edges = [...container.querySelectorAll('[data-testid="relation-graph-edges"] path')] as SVGPathElement[];
       const primary = edges.filter(e => e.style.stroke === 'var(--primary)');
@@ -258,15 +304,14 @@ describe('RelationGraph', () => {
       expect(screen.getByText('一篇文章')).toBeTruthy();
     });
 
-    it('图例多一条「被输出引用」', async () => {
+    it('图例撤了：放大版不再解释线型', async () => {
       await renderGraph(OUTPUT_FILES);
       fireEvent.click(screen.getByLabelText('放大关系图'));
-      expect(screen.getByText('被输出引用')).toBeTruthy();
-      expect(screen.getByText('输出')).toBeTruthy();
+      expect(screen.queryByText('被输出引用')).toBeNull();
     });
   });
 
-  it('放大版点原文 chip：开书并关闭浮层', async () => {
+  it('放大版点书名副行：开书并关闭浮层', async () => {
     const { onOpenBook, onOpenPage } = await renderGraph();
     fireEvent.click(screen.getByText('素材'));
     fireEvent.click(screen.getByLabelText('放大关系图'));
