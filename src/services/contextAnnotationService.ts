@@ -7,9 +7,8 @@
  * semanticSearchService / embeddingService）统一以 `context_text + text` 参与检索，
  * 展示/引用仍只用原 text（不动 UI 消费点）。
  *
- * 定位：这段文本**纯为检索索引服务**，不再承担运行时导航职责——搜索工具侧
- * context_note 的交付预算已清零（NOTE_TOTAL_BUDGET_CHARS = 0，见 agentV2/research/limits.ts），
- * 它不会出现在模型眼前，因此 prompt 只按「能不能被问题的措辞召回」来写，不写给人读。
+ * 定位：这段文本**纯为检索索引服务**，不再承担运行时导航职责——它不会出现在模型眼前，
+ * 因此 prompt 只按「能不能被问题的措辞召回」来写，不写给人读。
  *
  * 门控：由 ensureBookIndexed（导入/阅读器单书入口，分块完成后立即触发）与
  * ensureBooksIndexed（主题工作台批量入口，作补漏）共同触发；两处均不 await，

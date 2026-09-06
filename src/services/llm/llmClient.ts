@@ -131,7 +131,7 @@ export async function chatStream(
   }
 
   if (!res.body) {
-    // 降级：环境拿不到 ReadableStream 时退回一次性整包（沿自 aiChat/canvasExtract 原行为）
+    // 降级：环境拿不到 ReadableStream 时退回一次性整包（沿自流式调用方的原行为）
     const result = { ...guardResult(adapter.parseResponse(await res.json())), model };
     handlers.onDelta?.(result.content, result.content);
     handlers.onBatch?.(result.content);
@@ -139,7 +139,7 @@ export async function chatStream(
   }
 
   // DSML 泄漏兜底（流式）：token 先过滤再吐给 onDelta——暂扣可疑片段、确认标记即截留，
-  // 乱码绝不上屏；流结束后从截留区抢救 toolCalls（调用方可据此补执行，见 aiChatService）。
+  // 乱码绝不上屏；流结束后从截留区抢救 toolCalls（调用方可据此补执行）。
   const dsmlFilter = new DsmlStreamFilter();
   // 标准 tool_calls 通道（OpenAI 兼容分片）：与下面的 DSML 抢救兜底并存——
   // 前者是模型走正路时的正常产出，后者只在正路空手时才顶上（见流末分支）。

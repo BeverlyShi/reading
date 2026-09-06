@@ -8,10 +8,9 @@
  * （不止问题页）；一个都没有时整条不占位。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Plus } from 'lucide-react';
-import { useAgentShellStore } from '@/stores/agentShellStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
@@ -119,12 +118,6 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
       toast.error(e instanceof Error ? e.message : '改状态失败，请重试');
     }
   }, [root, refreshIndex]);
-
-  // 全局 Agent 环境：没有锚点书、没有画布镜头，与旧书架页同一档（提炼类动作整体不出）
-  useEffect(() => {
-    useAgentShellStore.getState().publishEnv({ kind: 'bookshelf' });
-    return () => useAgentShellStore.getState().clearEnv();
-  }, []);
 
   return (
     <div className="flex flex-col h-full bg-background">

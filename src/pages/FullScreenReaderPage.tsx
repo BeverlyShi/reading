@@ -6,11 +6,10 @@
  * 本页只把「返回来时那一屏」交给阅读器（ReaderShell）。
  */
 
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import { ReaderPage } from '@/pages/ReaderPage';
 import { TranscriptReaderPage } from '@/pages/TranscriptReaderPage';
 import { useBookStore } from '@/stores/bookStore';
-import { useAgentShellStore } from '@/stores/agentShellStore';
 import type { ReaderShell } from '@/types/reader';
 
 export function FullScreenReaderPage({ bookId, onBack }: {
@@ -21,15 +20,6 @@ export function FullScreenReaderPage({ bookId, onBack }: {
 
   // 整屏阅读的外壳能力：返回钮（顶栏那枚归 App）与 Esc 共用同一个动作
   const shell = useMemo<ReaderShell>(() => ({ onClose: onBack }), [onBack]);
-
-  // 全局 Agent 环境：整屏阅读把「正在读哪本」交给浮层面板。没有画布镜头（canvasScope 缺席），
-  // 提炼类动作整体隐藏——本屏没有画布可落。
-  const publishEnv = useAgentShellStore(s => s.publishEnv);
-  const clearEnv = useAgentShellStore(s => s.clearEnv);
-  useEffect(() => {
-    publishEnv({ kind: 'reader', book, currentChapter: '' });
-  }, [publishEnv, book]);
-  useEffect(() => () => clearEnv(), [clearEnv]);
 
   return (
     <div className="h-full bg-background">

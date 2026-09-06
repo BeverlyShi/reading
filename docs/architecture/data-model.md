@@ -10,8 +10,10 @@
 > 主题大纲是 v90 新起的三表（`outline_nodes` / `outline_links` / `outline_versions`），与画布老表
 > 那一族的「大纲」没有任何关系；v91 再用三张 presentation 表记录画布托管关系、AI 基线和锁
 > （该线 2026-08 底已退役，表保留无读写），详见 [outline.md](outline.md)。
-> Agent V2 每个任务只使用一个 `agent` operation；`agent_pending_decisions` 是 append-only 迁移历史
-> 保留的 legacy/dead 表，生产链路不再读写。
+> app 内置 agent 于 2026-09-06 整体退役：v99 **真删表**——14 张 `agent_*` 与 V1 的
+> `ai_conversations` / `chat_evidence` / `chat_evidence_conflicts` 一并 DROP（自子向父，一律
+> `IF EXISTS`）。退役即弃数据，会话历史与证据台账不保留、没有导出路径；wiki 与画布的产物
+> 不在这些表里，不受影响。下方迁移历史里的 v47 / v50 / v70 / v71 / v72 只作建表口径的历史记录。
 > 下方迁移日志仍按当时落地事实记录，不因运行时代码删除而改写历史。
 
 ## 迁移
@@ -29,15 +31,15 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 - **v44**：清理孤儿行（canvas_node_sources 悬空书册记录、cluster_merged_sources 悬空簇记录）；同步迁移 runner 事务化（BEGIN IMMEDIATE/COMMIT 包装无事务版本，防半迁移态）
 - **v45**：`books.title` 污染修复（BEV-300 problem 4、BEV-303）——X/推文导入时正文整体被塞进 title（存量 2 本 title 长 1 万字），取首行 trim；超过 120 字截断。幂等。
 - **v46**：`canvas_clusters.collapsed` 列（BEV-305 树形干支脉络）——折叠态 INTEGER NOT NULL DEFAULT 0，支撑岛内多级簇树形布局的展开/折叠交互；回填策略：**按 island_id 分组**（后代归其顶层祖先的岛；勿按 book/project 分组——那是画布镜头，一画布多岛）统计簇总数（含全部后代、排除软删），总数 >4 的岛把「有子簇的顶层簇」置 collapsed=1。
-- **v47**：证据账本 session 级持久化（BEV-324 S6-①）——`chat_evidence`、`chat_evidence_conflicts` 两表，evidence 跨提问累积，session 边界 = 单书会话（以 book_id 为 key）；App 重启后从 DB 恢复，旧 E 编号可继续引用；questions 保持 per-query 重建不入库；clearConversation 清空即会话终结。
+- **v47**：证据账本 session 级持久化（BEV-324 S6-①，**表已随 v99 agent 退役 DROP**）——`chat_evidence`、`chat_evidence_conflicts` 两表，evidence 跨提问累积，session 边界 = 单书会话（以 book_id 为 key）；App 重启后从 DB 恢复，旧 E 编号可继续引用；questions 保持 per-query 重建不入库；clearConversation 清空即会话终结。
 - **v48 / v49**：画布公民统一 + 岛归属铁律治愈（见本文件头部「最后核实」依据段）。
-- **v50**：Agent V2 上下文与持久化基础（BEV-362）——10 张 `agent_` 前缀新表，全部纯 `CREATE TABLE`（migrate() 自动包单条事务，无需手写 BEGIN）。**与 V1 完全隔离并存**：`ai_conversations`（bookId 界）与 `chat_evidence` 继续服务 Agent V1，本迁移不迁移、不双写、不读取 V1 数据，旧表退役统一由 BEV-366 决定。设计要点：会话用独立 `conversationId`（不再拿 bookId 当会话边界）；每次研究用独立 `researchSessionId`（Q ID 不跨研究复用）；原始数据（messages/evidence）与模型派生数据（rolling_summaries）分表；指代索引内嵌 `agent_rolling_summaries.state` JSON，本阶段不单独建表。
+- **v50**：Agent V2 上下文与持久化基础（BEV-362，**表已随 v99 agent 退役 DROP**）——10 张 `agent_` 前缀新表，全部纯 `CREATE TABLE`（migrate() 自动包单条事务，无需手写 BEGIN）。**与 V1 完全隔离并存**：`ai_conversations`（bookId 界）与 `chat_evidence` 继续服务 Agent V1，本迁移不迁移、不双写、不读取 V1 数据，旧表退役统一由 BEV-366 决定。设计要点：会话用独立 `conversationId`（不再拿 bookId 当会话边界）；每次研究用独立 `researchSessionId`（Q ID 不跨研究复用）；原始数据（messages/evidence）与模型派生数据（rolling_summaries）分表；指代索引内嵌 `agent_rolling_summaries.state` JSON，本阶段不单独建表。
 
   **删会话纪律（重要）**：`conversationStore.deleteConversation` **显式按「子 → 父」顺序删除，不依赖 FK 级联**——与 `canvasService` 同款理由（tauri-plugin-sql 池化连接下 `PRAGMA foreign_keys` 未必生效）。且 `agent_tasks`/`agent_operations`/`agent_pending_decisions`/`agent_terminal_states` 四表无 conversation 外键，只能靠 `task_id` 子查询定位清理，否则删会话后永久留孤儿。
 
-- **v70**：多 Session 数据层（上下文架构 阶段 3）——`agent_conversations` 追加 `title` / `last_active_at` 两个可空列。Session 就是 conversation（sessionId 直接复用 `agent_conversations.id`，不引入第二个 id），所以按 `conversation_id` 分表的数据天然按 Session 隔离，**一张表也不用动**，这里只补 Session 自己的元数据：标题供将来的会话列表展示，`last_active_at` 供列表倒序（「最近聊过的排前面」）。两列可空的代价由读取侧兜住（title → `'未命名会话'`，last_active_at → `updated_at`）；存量行（v68 收敛出来的 `global:main`）由代码侧 `ensureDefaultSession()` 补齐，**不在迁移里写 UPDATE**——`migrate()` 的重放幂等保护只认「整条迁移全部由 ALTER TABLE ADD COLUMN 组成」的批次，混一条 UPDATE 就失去这层保护。
-- **v71**：消息上留本轮范围（上下文架构 阶段 4-2）——`agent_messages` 追加可空列 `scope`，存 `{topicIds,bookIds}` 的 JSON。挂在消息上而不是摘要上，是因为摘要更新是任务结束后的异步批处理，一批可能横跨多轮、多个范围，拿「当前这轮的 scope」盖所有新条目必然张冠李戴；按 `sourceMessageId` 回查才盖得对章。缺省即「不知道当时什么范围」，摘要条目不盖章、落进会话全局桶每轮必注入（兜底规则一）。
-- **v72**：Tool Trace 缓存（上下文架构 阶段 5）——新表 `agent_tool_traces`（`tool_call_id` 主键 + `research_session_id` / `tool_name` / `args` / `result` / `evidence_aliases` / `created_at`，两条索引：session 供回读、created_at 供清理）。工具原始结果全量落这张表，messages 里的旧工具结果压成回执后模型可经 `read_evidence` 按 `tool_call_id` 把原文捞回来。**不挂 research_session 外键**：缓存是可丢的草稿纸，研究会话被删（或从没建成）时它也该能独立清掉；挂上外键，清理策略反而要绕开级联去对账。
+- **v70**：多 Session 数据层（上下文架构 阶段 3，**表已随 v99 agent 退役 DROP**）——`agent_conversations` 追加 `title` / `last_active_at` 两个可空列。Session 就是 conversation（sessionId 直接复用 `agent_conversations.id`，不引入第二个 id），所以按 `conversation_id` 分表的数据天然按 Session 隔离，**一张表也不用动**，这里只补 Session 自己的元数据：标题供将来的会话列表展示，`last_active_at` 供列表倒序（「最近聊过的排前面」）。两列可空的代价由读取侧兜住（title → `'未命名会话'`，last_active_at → `updated_at`）；存量行（v68 收敛出来的 `global:main`）由代码侧 `ensureDefaultSession()` 补齐，**不在迁移里写 UPDATE**——`migrate()` 的重放幂等保护只认「整条迁移全部由 ALTER TABLE ADD COLUMN 组成」的批次，混一条 UPDATE 就失去这层保护。
+- **v71**：消息上留本轮范围（上下文架构 阶段 4-2，**表已随 v99 agent 退役 DROP**）——`agent_messages` 追加可空列 `scope`，存 `{topicIds,bookIds}` 的 JSON。挂在消息上而不是摘要上，是因为摘要更新是任务结束后的异步批处理，一批可能横跨多轮、多个范围，拿「当前这轮的 scope」盖所有新条目必然张冠李戴；按 `sourceMessageId` 回查才盖得对章。缺省即「不知道当时什么范围」，摘要条目不盖章、落进会话全局桶每轮必注入（兜底规则一）。
+- **v72**：Tool Trace 缓存（上下文架构 阶段 5，**表已随 v99 agent 退役 DROP**）——新表 `agent_tool_traces`（`tool_call_id` 主键 + `research_session_id` / `tool_name` / `args` / `result` / `evidence_aliases` / `created_at`，两条索引：session 供回读、created_at 供清理）。工具原始结果全量落这张表，messages 里的旧工具结果压成回执后模型可经 `read_evidence` 按 `tool_call_id` 把原文捞回来。**不挂 research_session 外键**：缓存是可丢的草稿纸，研究会话被删（或从没建成）时它也该能独立清掉；挂上外键，清理策略反而要绕开级联去对账。
 
   **两个档案的分工（重要）**：`agent_evidence` 是**引文档案**——只收被答案引用的内容（引用即晋升），承诺永久可追溯、逐字验真、`ev_N` 别名稳定，随会话级联删除，不做定期清理；`agent_tool_traces` 是**短命草稿纸**——收全量工具原文（含最后没被引用的那些），只承诺任务存续期内可回读，之后按「保留期限 24h + 总量上限 2000 行」双保险清掉。两者不合并、不互相兜底：把台账扩成全量缓存，等于让「这条证据支撑了答案」这句话失去意义；反过来，清理草稿纸也永远不会影响任何已发布答案的引用。
 
@@ -142,8 +144,6 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 |---|---|
 | 书与阅读 | `books`、`reading_progress`（渐被取代）、`chapter_read_status`、`content_raw`、`translations`、`daily_reading_stats` |
 | 语义分块/向量 | `sentences`、`chapter_chunks`、`paragraph_chunks`、`chunk_embeddings`（1024 维 float32 BLOB）；`cluster_embeddings` **已退役**（观点召回随老画布下线，写入命令 `write_cluster_embeddings_batch` 与检索命令 `search_similar_clusters` 均已删除，只剩级联清理会清行） |
-| 对话/账本（V1） | `ai_conversations`（对话历史，bookId 为会话界）、`chat_evidence`（会话账本证据，v47）、`chat_evidence_conflicts`（会话账本冲突，v47） |
-| Agent V2 上下文层（v50 起，与 V1 隔离） | `agent_conversations`（**= Session**，v70 起带 `title`/`last_active_at`）、`agent_messages`（原始消息，`env` 标识主题/书/书架环境，v71 起带 `scope` 记本轮范围）、`agent_rolling_summaries`（滚动摘要，一 Session 一行）、`agent_tasks`（FrozenTask）、`agent_operations`（幂等 operation log；当前 recovery 只读取 `<taskId>:agent`）、`agent_research_sessions`、`agent_research_state`、`agent_evidence`（Evidence Ledger，引文档案）、`agent_tool_traces`（Tool Trace 缓存，v72，短命草稿纸）、`agent_terminal_states`；`agent_pending_decisions` 物理保留但为 **legacy/dead**，仅兼容历史 schema/清理，不再有生产读写 |
 | 画布（写作卡片那一代，**已退役**） | `canvas_cards`（写作卡片，v83；`collapsed` 列 v89）——应用侧无写入口，曾经的生产读方 MCP `read_excerpts` 已于 2026-09-02 删除；`canvas_components`（组件库，v84）、`canvas_templates`（布局模板库，v85）、`canvas_regions`（画布上的模板区域，v86）、`canvas_card_media`（卡内媒体登记，v88）**自 2026-08-30 起无任何读写方**，同下方已退役口径 |
 | 画布（**已退役**，见下） | `canvas_clusters`、`canvas_nodes`、`canvas_edges`、`canvas_islands`、`canvas_node_sources`、`canvas_layout`、`canvas_materials`、`canvas_change_sets`、`canvas_change_ops`、`canvas_merge_suggestions`、`canvas_articles`、`cluster_merged_sources`、`cluster_embeddings`、`canvas_presentations` / `canvas_presentation_bindings` / `canvas_presentation_aspects`（大纲呈现元数据，v91，随大纲线 2026-08 底退役） |
 | 主题大纲（v90，**已退役**） | `outline_nodes`（议题/观点/材料三层，带画布投影映射两列）、`outline_links`（观点间的冲突/对比）、`outline_versions`（快照式版本，回滚 = 恢复快照）——随大纲线 2026-08 底退役，表保留无读写 |
@@ -163,7 +163,8 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 （连删书 / 删主题的级联清理都不接，孤儿行按 scope / topic 查不到即不会被读到），逐列说明见上方
 v83–v91 各条目（历史口径）。
 
-**已删除**（不要再引用）：V1/V2 脑图表（mind_map_*、mm_nodes、node_sentences）、全部 KG 表（kg_*、book_kg_*，BEV-265/v35 删）。
+**已删除**（不要再引用）：V1/V2 脑图表（mind_map_*、mm_nodes、node_sentences）、全部 KG 表（kg_*、book_kg_*，BEV-265/v35 删）、
+agent 与老对话层那一族（14 张 `agent_*` + `ai_conversations` / `chat_evidence` / `chat_evidence_conflicts`，v99 删）。
 
 **废弃字段（BEV-297，停写不删列）**：`canvas_clusters.headline`/`loop_note`、`canvas_nodes.slot`/`order_index`、`canvas_clusters.archetype` 的 `'card'` 哨兵值——**整段已随老画布退役**，无代码再读它们，仅作历史记录保留。
 

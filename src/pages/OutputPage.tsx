@@ -7,10 +7,9 @@
  * 新建不问标题——默认「未命名」直接进编辑页写，标题在页里改（写作时先有内容后有题）。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { MoreHorizontal, Plus } from 'lucide-react';
-import { useAgentShellStore } from '@/stores/agentShellStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { formatMonthDayFromMs } from '@/services/wiki/pageView';
 import {
@@ -87,12 +86,6 @@ export function OutputPage({ onOpenDoc }: { onOpenDoc: (rel: string) => void }) 
   const [pending, setPending] = useState<OutputDoc | null>(null);
 
   const docs = useMemo(() => listOutputDocs(tree), [tree]);
-
-  // 全局 Agent 环境：没有锚点书，与问题/资料两个 tab 同一档
-  useEffect(() => {
-    useAgentShellStore.getState().publishEnv({ kind: 'bookshelf' });
-    return () => useAgentShellStore.getState().clearEnv();
-  }, []);
 
   const create = useCallback(async () => {
     if (!root || creating) return;

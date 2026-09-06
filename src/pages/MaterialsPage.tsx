@@ -5,9 +5,7 @@
  * 点文件进 WikiPage 读/改。顶部固定一行「规范 CLAUDE.md」——写页面的规矩本身也要能在应用内改。
  */
 
-import { useEffect } from 'react';
 import { FileText, ScrollText } from 'lucide-react';
-import { useAgentShellStore } from '@/stores/agentShellStore';
 import { WikiRootPrompt, filesUnder, pageTitle, useWikiTree } from '@/components/wiki/WikiTabShared';
 
 /** 三段分组：类型色点只做识别，不做装饰（见 design-spec 1.4） */
@@ -21,11 +19,6 @@ const SPEC_REL = 'CLAUDE.md';
 
 export function MaterialsPage({ onOpenPage }: { onOpenPage: (rel: string) => void }) {
   const { root, tree } = useWikiTree();
-
-  useEffect(() => {
-    useAgentShellStore.getState().publishEnv({ kind: 'bookshelf' });
-    return () => useAgentShellStore.getState().clearEnv();
-  }, []);
 
   return (
     <div className="flex flex-col h-full bg-background">
