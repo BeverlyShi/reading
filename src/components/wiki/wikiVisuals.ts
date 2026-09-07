@@ -10,11 +10,18 @@ import type { RelationKind } from '@/services/wiki/localGraph';
 import type { PageReviewState } from '@/services/wiki/reviewEngine';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
 
-/** 三态色点：未解答=待处理暖金，部分回答=中性灰蓝，已回答=成功绿 */
+/** 三态色点：待学习=待处理暖金，正在学习=中性灰蓝，阶段完成=成功绿 */
 export const STATUS_DOT: Record<QuestionStatus, string> = {
   '未解答': 'bg-warning',
   '部分回答': 'bg-type-epub',
   '已回答': 'bg-success',
+};
+
+/** 磁盘页头沿用旧状态值，界面按学习主题语义展示。 */
+export const STATUS_LABEL: Record<QuestionStatus, string> = {
+  '未解答': '待学习',
+  '部分回答': '正在学习',
+  '已回答': '阶段完成',
 };
 
 /** 审查三态色点（批 4b）：从未审查=中性灰，有未审查改动=待处理暖金，已审查=成功绿 */
@@ -32,12 +39,12 @@ export const REVIEW_LABEL: Record<PageReviewState, string> = {
 };
 
 /**
- * 非问题页的类型标识（问题页的身份由三态承担，不再另出类型点）。
+ * 非学习主题页的类型标识（学习主题页的身份由三态承担，不再另出类型点）。
  * 输出页是自己写出来的东西，不是收进来的素材：色点走品牌色、形状换成方块，
  * 与四类知识页一眼分得开（形状差异比第五种颜色可靠，色板也不必再扩）。
  */
 export const TYPE_META: Record<WikiPageType, { label: string; dot: string; square?: boolean }> = {
-  question: { label: '问题', dot: 'bg-warning' },
+  question: { label: '学习主题', dot: 'bg-warning' },
   source: { label: '来源', dot: 'bg-type-epub' },
   concept: { label: '概念', dot: 'bg-type-article' },
   entity: { label: '实体', dot: 'bg-type-video' },

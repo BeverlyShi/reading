@@ -1,9 +1,9 @@
 /**
- * QuestionColumns — 问题视图的三列分栏（问题导向知识库 · 批 2b）
+ * QuestionColumns — 学习主题视图的三列分栏（学习主题知识库 · 批 2b）
  *
- * 未解答 / 部分回答 / 已回答三列，**可拖**：把卡片拖到另一列 = 人工改这一页 frontmatter 的
- * status，用来纠偏 AI 判错的状态（判定权在页头，拖动只是改页头的一种手势）。
- * 卡片标题完整折行不截断——问题本身就是一句话，截断了等于没写。
+ * 待学习 / 正在学习 / 阶段完成三列，**可拖**：把卡片拖到另一列 = 人工改这一页 frontmatter 的
+ * status。磁盘中的旧状态值保留兼容，界面只展示学习主题语义。
+ * 卡片标题完整折行不截断——主题标题常是一句话，截断了等于没写。
  *
  * 卡片右上角 hover 出 ⋯ 菜单（删除，二次确认在页面层）。
  * 卡片底部左边是编辑者头像组（批 2d），右边是创建时间，时间左侧一枚审查三态点（批 4b）。
@@ -21,7 +21,7 @@ import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import { EditorAvatars } from './EditorAvatars';
-import { REVIEW_DOT, REVIEW_LABEL, STATUS_DOT } from './wikiVisuals';
+import { REVIEW_DOT, REVIEW_LABEL, STATUS_DOT, STATUS_LABEL } from './wikiVisuals';
 
 export function QuestionCard({ page, editors, reviewState, onOpen, onDelete, onPointerDown, onClickCapture }: {
   page: WikiPage;
@@ -134,12 +134,12 @@ export function QuestionColumns({ questions, attribution, reviewStates, onOpen, 
           >
             <div className="shrink-0 flex items-center gap-2 px-3.5 pt-3 pb-2">
               <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[col.status]}`} />
-              <span className="text-[13px] font-semibold">{col.status}</span>
+              <span className="text-[13px] font-semibold">{STATUS_LABEL[col.status]}</span>
               <span className="text-[11px] text-muted-foreground tabular-nums">{col.pages.length}</span>
             </div>
             <div className="flex-1 min-h-0 overflow-y-auto px-2.5 pb-3 space-y-2">
               {col.pages.length === 0 ? (
-                <div className="px-1 py-2 text-[12px] text-muted-foreground/70">还没有{col.status}的问题</div>
+                <div className="px-1 py-2 text-[12px] text-muted-foreground/70">还没有{STATUS_LABEL[col.status]}的学习主题</div>
               ) : (
                 col.pages.map(page => (
                   <QuestionCard

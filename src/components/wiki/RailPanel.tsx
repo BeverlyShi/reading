@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils';
 import { countOutputCitations } from './OutputCitations';
 import type { OpenPeek } from './peekContext';
 import { RelationGraph } from './RelationGraph';
-import { STATUS_DOT, typeDotClass } from './wikiVisuals';
+import { STATUS_DOT, STATUS_LABEL, typeDotClass } from './wikiVisuals';
 
 /** 右栏三档形态：full=400 整块，text=240 文字栏，icon=48 图标轨 */
 export type RailTier = 'full' | 'text' | 'icon';
@@ -158,7 +158,7 @@ export function PageBrief({ page, index, names, onOpenPage }: {
       {page.type === 'question' && (
         <div className="flex items-center gap-2">
           <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
-          <span className="text-[12px] text-muted-foreground">{page.status}</span>
+          <span className="text-[12px] text-muted-foreground">{STATUS_LABEL[page.status]}</span>
         </div>
       )}
       {concepts.length > 0 && (

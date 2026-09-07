@@ -238,11 +238,11 @@ describe('KnowledgeMap', () => {
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '来源' } });
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
     expect(document.querySelector(`[data-node="${source}"]`)).toHaveAttribute('data-focused', 'true');
-    for (const label of ['问题', '来源', '概念', '实体', '输出', '书']) fireEvent.click(screen.getByRole('checkbox', { name: label }));
+    for (const label of ['学习主题', '来源', '概念', '实体', '输出', '书']) fireEvent.click(screen.getByRole('checkbox', { name: label }));
     fireEvent.click(screen.getByRole('checkbox', { name: '只看未接入' }));
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '重名' } });
     fireEvent.click(screen.getByRole('button', { name: '回到本页' }));
-    for (const label of ['问题', '来源', '概念', '实体', '输出', '书']) expect(screen.getByRole('checkbox', { name: label })).toBeChecked();
+    for (const label of ['学习主题', '来源', '概念', '实体', '输出', '书']) expect(screen.getByRole('checkbox', { name: label })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: '只看未接入' })).not.toBeChecked();
     expect(screen.getByRole('combobox')).toHaveValue('');
     expect(screen.queryByRole('listbox')).toBeNull();

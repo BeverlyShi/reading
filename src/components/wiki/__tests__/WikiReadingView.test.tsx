@@ -166,7 +166,7 @@ describe('WikiReadingView', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('利率如何影响估值');
     expect(screen.getByText('8月3日创建')).toBeTruthy();
     expect(screen.getByText(/合并自/)).toBeTruthy();
-    expect(screen.getByText('部分回答')).toBeTruthy();
+    expect(screen.getByText('正在学习')).toBeTruthy();
     expect(screen.getByText('相关概念')).toBeTruthy();
     expect(screen.getByText('局部关系图')).toBeTruthy();
     // 同名的还有正文里那条链接，这里点右栏的 chip

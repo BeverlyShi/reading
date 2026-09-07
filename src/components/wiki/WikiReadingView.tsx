@@ -41,7 +41,7 @@ import { ReviewDirtyBar, ReviewNeverBar, ReviewStateLine } from './ReviewAnnotat
 import { useBookTitles } from './useBookTitles';
 import { WikiMarkdown } from './WikiMarkdown';
 import { WikiPageShell } from './WikiPageShell';
-import { STATUS_DOT, TYPE_META, typeDotClass } from './wikiVisuals';
+import { STATUS_DOT, STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
 
 export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, editor }: {
   rel: string;
@@ -177,7 +177,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
         <>
           <div className="flex items-center gap-2">
             <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
-            <span className="text-[12px] text-muted-foreground">{page.status}</span>
+            <span className="text-[12px] text-muted-foreground">{STATUS_LABEL[page.status]}</span>
           </div>
           {/* 这一页被自己写的哪几篇文章用过：四类页面一视同仁，写出去的东西要能反向找回来 */}
           <OutputCitations page={page} index={index} onOpenPage={onOpenPage} />

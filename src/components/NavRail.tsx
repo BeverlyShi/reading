@@ -1,7 +1,7 @@
 /**
- * NavRail — 四 tab 应用壳的左侧导航栏（问题导向知识库 · 批 1a，输出 tab 见输出批 1）
+ * NavRail — 四 tab 应用壳的左侧导航栏（学习主题知识库 · 批 1a，输出 tab 见输出批 1）
  *
- * 左栏退回纯导航：问题 / 书库 / 资料 / 输出四项，内容全部在正文区展开——没有计数、没有分类、
+ * 左栏退回纯导航：主题 / 书库 / 资料 / 输出四项，内容全部在正文区展开——没有计数、没有分类、
  * 没有搜索框，也不再可拖调宽。展开 200px（图标+名字）/ 收起 80px（只图标，hover 出名字），
  * 收起态由外壳（App）持有并落 localStorage。
  * 顶部品牌区、底部设置入口从退役的 LibrarySidebar 原样搬过来。
@@ -17,7 +17,7 @@ export type TabKey = 'questions' | 'library' | 'materials' | 'output';
 export const NAV_RAIL_WIDTH = { collapsed: 80, expanded: 200 } as const;
 
 const TABS: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { key: 'questions', label: '问题', icon: MessageCircleQuestion },
+  { key: 'questions', label: '主题', icon: MessageCircleQuestion },
   { key: 'library', label: '书库', icon: Library },
   { key: 'materials', label: '资料', icon: FolderOpen },
   { key: 'output', label: '输出', icon: PenLine },
