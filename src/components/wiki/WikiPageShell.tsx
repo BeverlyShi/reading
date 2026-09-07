@@ -8,7 +8,7 @@
  *    让出来的宽度全给栏区。
  * 两态里局部关系图都钉在最右同一个位置——点节点那一刻，鼠标底下的东西不能搬家。
  *
- * 右栏讲谁跟着「聚焦栏」走：点哪一栏（鼠标按下或焦点进去）右栏就换成那一页。
+ * 右栏元信息跟着「聚焦栏」走；地图始终以主页面为 home，小窗与大窗共享同一探索状态。
  *
  * 窄屏（<1024px）不启用多栏：退回今天的上下堆叠版面，节点点击照旧整页跳转。
  *
@@ -67,32 +67,48 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
   // 聚焦栏对应的页；那一栏刚被关掉或悬空就退回主页
   const focusedPage = (peek.focused ? index.byRel.get(peek.focused) : null) ?? page;
   const map = useRelationMap(index);
-  const [mapCenter, setMapCenter] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [mapContainer, setMapContainer] = useState<HTMLDivElement | null>(null);
+  const [homeRequest, setHomeRequest] = useState(0);
+  const [revealGraph, setRevealGraph] = useState(0);
   const mapRequest = useRef(0);
   useEffect(() => {
-    setMapCenter(null);
+    setExpanded(false);
+    setRevealGraph(0);
     return () => { mapRequest.current++; };
   }, [map.root, page.rel]);
   const openMap = async () => {
     const request = ++mapRequest.current;
-    const center = sidebar ? page.rel : focusedPage.rel;
     try {
       await beforeOpenMap?.();
-      if (request === mapRequest.current) setMapCenter(`page:${center}`);
+      if (request === mapRequest.current) setExpanded(true);
     } catch {
       toast.error('正文保存失败，请重试后打开地图');
     }
   };
-  const mapLayer = mapCenter && map.root ? (
+  const openMapPage = (rel: string) => {
+    setExpanded(false);
+    if (!sidebar) setRevealGraph(value => value + 1);
+    if (peek.enabled && rel === page.rel) {
+      peek.setFocused(null);
+      peek.stripRef.current?.scrollTo?.({ left: 0, behavior: 'smooth' });
+    } else if (peek.enabled) peek.openPeek(rel);
+    else onOpenPage(rel);
+  };
+  const mapLayer = map.root && (!sidebar || expanded) ? (
     <KnowledgeMap
-      key={map.root}
+      key={`${map.root}:${page.rel}`}
       {...map}
       root={map.root}
-      centerId={mapCenter}
+      centerId={`page:${page.rel}`}
       openRels={openRels}
-      onClose={() => setMapCenter(null)}
-      onOpenPage={peek.enabled ? peek.openPeek : onOpenPage}
-      onOpenBook={onOpenBook}
+      embedded={!expanded}
+      container={mapContainer}
+      homeRequest={homeRequest}
+      onExpand={() => void openMap()}
+      onClose={() => setExpanded(false)}
+      onOpenPage={openMapPage}
+      onOpenBook={id => { setExpanded(false); onOpenBook(id); }}
     />
   ) : null;
 
@@ -108,7 +124,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
             <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
               {sidebar ? sidebar(onOpenPage, new Set(), () => void openMap()) : (
                 <>
-                  <RelationGraph page={page} index={index} onOpenPage={onOpenPage} onOpenBook={onOpenBook} onOpenMap={() => void openMap()} />
+                  <RelationGraph onContainer={setMapContainer} />
                   {aside}
                 </>
               )}
@@ -195,7 +211,9 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
         sidebar={sidebar}
         onOpenMap={() => void openMap()}
         onOpenPage={peek.openPeek}
-        onOpenBook={onOpenBook}
+        onGraphContainer={setMapContainer}
+        onResetMap={() => setHomeRequest(value => value + 1)}
+        revealGraph={revealGraph}
       />
     </div>
   );

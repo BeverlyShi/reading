@@ -5,7 +5,7 @@
  * 的文字栏（只留元信息，关系图收进一个按钮），三栏起缩成 48 的图标轨（竖排页名 + 一个图标）。
  * 图与面板不是被删掉，是被收进悬浮层——按钮点开，层贴着右栏左边浮出来，宽度照旧 400。
  *
- * 讲谁也变了：右栏跟着「聚焦栏」走，不再永远讲主栏。用户在预览栏里读写，右栏就换成那一页；
+ * 元信息跟着「聚焦栏」走；图的探索状态由页面外壳持有，不随预览栏焦点切换。
  * 非主栏没有文档钩子（审查行、编辑者头像都要读盘），那几行只在主栏出，其余从索引现算。
  *
  * 输出页（sidebar 给了）不走文字栏：线索面板本身就是密集面板，缩成 240 只会两头不讨好，
@@ -25,7 +25,7 @@ import { STATUS_DOT, typeDotClass } from './wikiVisuals';
 /** 右栏三档形态：full=400 整块，text=240 文字栏，icon=48 图标轨 */
 export type RailTier = 'full' | 'text' | 'icon';
 
-export function RailPanel({ tier, page, isMain, index, names, openRels, aside, sidebar, onOpenPage, onOpenBook, onOpenMap }: {
+export function RailPanel({ tier, page, isMain, index, names, openRels, aside, sidebar, onOpenPage, onOpenMap, onGraphContainer, onResetMap, revealGraph = 0 }: {
   tier: RailTier;
   /** 聚焦页：右栏这一刻在讲的那一页 */
   page: WikiPage;
@@ -39,17 +39,25 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
   /** 整个换掉右栏内容（输出页的线索面板） */
   sidebar?: (openPage: OpenPeek, openRels: Set<string>, openMap: () => void) => ReactNode;
   onOpenPage: OpenPeek;
-  onOpenBook: (id: string) => void;
   onOpenMap?: () => void;
+  onGraphContainer?: (element: HTMLDivElement | null) => void;
+  onResetMap?: () => void;
+  /** Opening a page from the map keeps the small graph visible as the rail shrinks. */
+  revealGraph?: number;
 }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => { if (revealGraph > 0) setOpen(true); }, [revealGraph]);
+  const toggleOpen = () => {
+    if (!open && !sidebar) onResetMap?.();
+    setOpen(value => !value);
+  };
   // 悬浮层的 Esc 要抢在 usePeekColumns 前面：那边监听在冒泡阶段关最右栏，这里捕获 + 拦截，
   // 于是「Esc 先收起悬浮层，再按才关栏」——按一下同时干两件事最容易让人以为点错了。
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (document.querySelector('[data-knowledge-map]')) return;
+      if (document.querySelector('[data-knowledge-map="true"]')) return;
       e.stopPropagation();
       setOpen(false);
     };
@@ -60,15 +68,7 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
   // 关系图那一路的关闭按钮长在图自己的标题行里，只有悬浮层给 onClose——400 整块不是层，没得关
   const graphBody = (onClose?: () => void) => (
     <>
-      <RelationGraph
-        page={page}
-        index={index}
-        openRels={openRels}
-        onOpenPage={onOpenPage}
-        onOpenBook={onOpenBook}
-        onClose={onClose}
-        onOpenMap={onOpenMap}
-      />
+      <RelationGraph onContainer={onGraphContainer} onClose={onClose} />
       {isMain ? aside : <PageBrief page={page} index={index} names={names} onOpenPage={onOpenPage} />}
     </>
   );
@@ -95,7 +95,7 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
       {tier === 'text' ? (
         <div className="h-full overflow-y-auto px-3 py-4 space-y-3">
           <button
-            onClick={() => setOpen(v => !v)}
+            onClick={toggleOpen}
             className="w-full h-7 inline-flex items-center gap-1.5 px-2 rounded-md text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
           >
             <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -114,7 +114,7 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
             {page.title}
           </span>
           <button
-            onClick={() => setOpen(v => !v)}
+            onClick={toggleOpen}
             title={label}
             aria-label={label}
             className={cn(

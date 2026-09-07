@@ -1,6 +1,6 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-09-07（知识库关系地图、索引读取状态与输出保存） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
+> 最后核实：2026-09-07（统一地图交互、主页面锚点与嵌入/放大状态） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
 > store / 页面 / hooks（`canvasStore`、`canvasCardStore`、`componentLibraryStore`、
 > `CanvasWorkspacePage`、`ConversationCanvas` 及其 hooks）已全部删除，退役记录见 [canvas.md](canvas.md)
 > 与 [outline.md](outline.md)。更早依据：应用外壳错误捕获机制（BEV-349）。
@@ -47,12 +47,13 @@
 
 - `services/wiki/relationMap.ts` 从当前索引的五类页面与来源 `bookId` 建图，一书可连多个来源；
   不使用只保留一个来源的 `bookIdToSource` 枚举边。同端点边合并，但保留每种关系的方向；冲突红线、其余中性线。
-- `RelationGraph` 展示一跳页面、已显示邻居间关系及来源原书例外，最多 20 个非中心节点；
-  `localRelationMapLayout.ts` 按标签占位缩减成组候选，保持可读性。普通图与 `KnowledgeMap`、
-  输出 `CluePanel` 复用 `GraphNodeGlyph`；星图仍按极坐标与回忆卡规则工作。
-- `WikiPageShell` 持有地图开关与入口页面，普通图、输出星图、窄屏和右栏收纳浮层统一接入；
-  `KnowledgeMap` portal 到 body，搜索、单击聚焦、双击打开与类型 / 未接入筛选均在浮层内。
-  右栏捕获 Esc 时让位给地图，地图关闭不连带关预览栏。输出入口先等待 `useWikiAutoSave.flush()` 返回成功。
+- 普通小图、大图、侧边弹出图使用完整关系网络及同一套持久坐标，不再做 20 节点裁剪或独立局部布局。
+  `KnowledgeMap` 与输出 `CluePanel` 复用 `GraphNodeGlyph`；星图仍按极坐标、引用与回忆卡规则工作。
+- `WikiPageShell` 持有普通地图实例、嵌入目标与放大状态；主页面是稳定锚点，预览焦点只影响右栏元信息。
+  `KnowledgeMap` 在嵌入容器与 body 浮层之间切换，实例保留探索节点、世界视野中心及缩放；
+  侧边入口重新打开时显式回到主页面。小图与大图均支持悬停预览、单击固定卡片、查看关系、打开文章与回到本页。
+  从大图打开文章收回普通小图并保持探索状态；宽屏预览打开后即使右栏降档，地图仍可继续探索。
+  仅放大模式捕获模态 Esc 和键盘焦点；输出星图入口先等待 `useWikiAutoSave.flush()` 返回成功。
 - `useRelationMap` 批量取书名，只有当前根索引完整、加载完成且无读取错误才允许清理坐标。
   列目录失败由 `buildWikiIndex` 抛出；store 保留同根旧索引、切根清旧索引，失败不得冒充空库。
 - `useKnowledgeMapLayout` 调用 `forceWorker` 计算坐标，旧节点固定，新节点补位置；迟到任务不得覆盖新根或用户拖动。

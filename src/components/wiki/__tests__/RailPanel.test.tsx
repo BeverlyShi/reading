@@ -5,7 +5,7 @@
  * 悬浮层的 Esc 只收自己不牵连别人（栏区的 Esc 监听在冒泡阶段，这里必须拦下）。
  */
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 
 import { PageBrief, RailPanel, type RailTier } from '@/components/wiki/RailPanel';
 import { countOutputCitations } from '@/components/wiki/OutputCitations';
@@ -30,7 +30,7 @@ function memoryPorts(files: Record<string, string>): WikiIndexPorts {
   return { listTree: async () => tree, readFile: async (rel: string) => files[rel] ?? '' };
 }
 
-async function renderRail(tier: RailTier, sidebar?: () => React.ReactNode) {
+async function renderRail(tier: RailTier, sidebar?: () => React.ReactNode, onResetMap?: () => void) {
   const index: WikiIndex = await buildWikiIndex(memoryPorts(FILES));
   render(
     <RailPanel
@@ -43,7 +43,7 @@ async function renderRail(tier: RailTier, sidebar?: () => React.ReactNode) {
       aside={<div>主页元信息</div>}
       sidebar={sidebar}
       onOpenPage={vi.fn()}
-      onOpenBook={vi.fn()}
+      onResetMap={onResetMap}
     />,
   );
   return index;
@@ -52,7 +52,7 @@ async function renderRail(tier: RailTier, sidebar?: () => React.ReactNode) {
 describe('RailPanel · 三档', () => {
   it('full 档就是今天那块 400 右栏：图与元信息都直接在里面', async () => {
     await renderRail('full');
-    expect(screen.getByTestId('relation-graph-edges')).toBeTruthy();
+    expect(screen.getByTestId('relation-map-container')).toBeTruthy();
     expect(screen.getByText('主页元信息')).toBeTruthy();
     expect(screen.queryByRole('button', { name: '局部关系图' })).toBeNull();
     // 整块右栏不是悬浮层，没得关：关闭按钮只跟着 onClose 走
@@ -61,10 +61,10 @@ describe('RailPanel · 三档', () => {
 
   it('text 档收起图只留元信息，按钮点开才出图', async () => {
     await renderRail('text');
-    expect(screen.queryByTestId('relation-graph-edges')).toBeNull();
+    expect(screen.queryByTestId('relation-map-container')).toBeNull();
     expect(screen.getByText('主页元信息')).toBeTruthy();
     fireEvent.click(screen.getByText('局部关系图'));
-    expect(screen.getByTestId('relation-graph-edges')).toBeTruthy();
+    expect(screen.getByTestId('relation-map-container')).toBeTruthy();
   });
 
   it('icon 档只剩竖排页名与一个图标按钮，元信息也收进悬浮层', async () => {
@@ -72,17 +72,27 @@ describe('RailPanel · 三档', () => {
     expect(screen.getByTitle('久期是什么')).toBeTruthy();
     expect(screen.queryByText('主页元信息')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
-    expect(screen.getByTestId('relation-graph-edges')).toBeTruthy();
+    expect(screen.getByTestId('relation-map-container')).toBeTruthy();
     expect(screen.getByText('主页元信息')).toBeTruthy();
   });
 
-  it('悬浮层不再顶一行重复标题，关闭按钮长在关系图标题行的放大按钮右边', async () => {
+  it('悬浮层只保留一行标题和关闭入口，放大由地图自己提供', async () => {
     await renderRail('icon');
     fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
     expect(screen.queryByText('局部关系图 · 久期是什么')).toBeNull();
-    const head = screen.getByText('局部关系图').parentElement!;
-    const names = within(head).getAllByRole('button').map(b => b.getAttribute('aria-label') ?? b.textContent);
-    expect(names.slice(-2)).toEqual(['打开知识库地图', '关闭']);
+    expect(screen.getAllByRole('button', { name: '关闭' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: '放大知识库地图' })).toBeNull();
+  });
+
+  it('重新打开侧边图标才回主页，关闭不会重置探索状态', async () => {
+    const onResetMap = vi.fn();
+    await renderRail('icon', undefined, onResetMap);
+    fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
+    expect(onResetMap).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    expect(onResetMap).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
+    expect(onResetMap).toHaveBeenCalledTimes(2);
   });
 
   it('icon 档出被引数角标：这一页被一篇输出引用过', async () => {
@@ -94,14 +104,14 @@ describe('RailPanel · 三档', () => {
     await renderRail('icon');
     fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
-    expect(screen.queryByTestId('relation-graph-edges')).toBeNull();
+    expect(screen.queryByTestId('relation-map-container')).toBeNull();
 
     const bubbled = vi.fn();
     window.addEventListener('keydown', bubbled);
     fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
     fireEvent.keyDown(window, { key: 'Escape' });
     window.removeEventListener('keydown', bubbled);
-    expect(screen.queryByTestId('relation-graph-edges')).toBeNull();
+    expect(screen.queryByTestId('relation-map-container')).toBeNull();
     expect(bubbled).not.toHaveBeenCalled();
   });
 
@@ -110,7 +120,7 @@ describe('RailPanel · 三档', () => {
     expect(screen.queryByTitle('被 1 篇输出引用')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '线索面板' }));
     expect(screen.getByText('面板正文')).toBeTruthy();
-    expect(screen.queryByTestId('relation-graph-edges')).toBeNull();
+    expect(screen.queryByTestId('relation-map-container')).toBeNull();
     // 线索面板自己没有关闭入口，外层标题行与那个 X 得留着
     expect(screen.getByText('线索面板 · 久期是什么')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
@@ -125,10 +135,10 @@ describe('RailPanel · 三档', () => {
     document.body.appendChild(map);
     try {
       fireEvent.keyDown(window, { key: 'Escape' });
-      expect(screen.getByTestId('relation-graph-edges')).toBeTruthy();
+      expect(screen.getByTestId('relation-map-container')).toBeTruthy();
     } finally { map.remove(); }
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.queryByTestId('relation-graph-edges')).toBeNull();
+    expect(screen.queryByTestId('relation-map-container')).toBeNull();
   });
 });
 

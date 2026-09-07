@@ -76,51 +76,6 @@ export function buildRelationMap(index: WikiIndex, books: Array<{ id: string; ti
   };
 }
 
-/** 一跳页面加其原书，来源与书成组裁剪；省略数量按所有候选节点去重计算。 */
-export function selectLocalRelationMap(graph: RelationMap, centerId: string, limit = 20): RelationMap & { hiddenCount: number } {
-  const byId = new Map(graph.nodes.map(node => [node.id, node]));
-  if (!byId.has(centerId)) return { nodes: [], edges: [], hiddenCount: 0 };
-  const neighbors = new Set<string>();
-  const conflicts = new Set<string>();
-  const sourceBooks = new Map<string, Set<string>>();
-  for (const edge of graph.edges) {
-    if (edge.source === centerId || edge.target === centerId) {
-      const neighbor = edge.source === centerId ? edge.target : edge.source;
-      neighbors.add(neighbor);
-      if (edge.conflict) conflicts.add(neighbor);
-    }
-    for (const relation of edge.relations) {
-      if (relation.kind !== 'book') continue;
-      const books = sourceBooks.get(relation.source) ?? new Set<string>();
-      books.add(relation.target);
-      sourceBooks.set(relation.source, books);
-    }
-  }
-
-  const candidates = new Set(neighbors);
-  for (const id of [centerId, ...neighbors]) {
-    for (const book of sourceBooks.get(id) ?? []) candidates.add(book);
-  }
-  candidates.delete(centerId);
-  const selected = new Set([centerId]);
-  const capacity = Math.max(0, Math.min(20, Math.floor(limit)));
-  const addGroup = (group: string[]) => {
-    const missing = [...new Set(group)].filter(id => !selected.has(id));
-    if (selected.size - 1 + missing.length > capacity) return;
-    for (const id of missing) selected.add(id);
-  };
-  // 中心来源的原书优先，其他来源与书不可拆开。
-  addGroup([...(sourceBooks.get(centerId) ?? [])]);
-  const ordered = [...neighbors].sort((a, b) => Number(conflicts.has(b)) - Number(conflicts.has(a)) || a.localeCompare(b));
-  for (const id of ordered) addGroup([id, ...(sourceBooks.get(id) ?? [])]);
-
-  return {
-    nodes: graph.nodes.filter(node => selected.has(node.id)),
-    edges: graph.edges.filter(edge => selected.has(edge.source) && selected.has(edge.target)),
-    hiddenCount: candidates.size - (selected.size - 1),
-  };
-}
-
 /** 判定始终基于完整图，原书归属不代表页面已接入知识网络。 */
 export function unconnectedPageIds(graph: RelationMap): Set<string> {
   const pageIds = new Set(graph.nodes.filter(node => node.type !== 'book').map(node => node.id));

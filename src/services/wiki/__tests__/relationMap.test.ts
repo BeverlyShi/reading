@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { buildRelationMap, describeMapEdge, selectLocalRelationMap, unconnectedPageIds } from '../relationMap';
+import { buildRelationMap, describeMapEdge, unconnectedPageIds } from '../relationMap';
 import { buildWikiIndex } from '../wikiIndex';
-import type { RelationMap } from '../relationMapTypes';
 
 const page = (front = '', body = '') => `---\n${front}\n---\n\n${body}\n`;
 const id = (rel: string) => `page:${rel}`;
-const ids = (graph: RelationMap) => graph.nodes.map(node => node.id).sort();
 
 async function build(files: Record<string, string>, books: Array<{ id: string; title: string }> = []) {
   const index = await buildWikiIndex({
@@ -99,84 +97,6 @@ describe('buildRelationMap', () => {
     expect(count('concepts/乙.md')).toBe(0);
     expect(count('输出/一.md')).toBe(1);
     expect(count('输出/二.md')).toBe(0);
-  });
-});
-
-describe('selectLocalRelationMap', () => {
-  it('保留入出链、邻居间边与来源原书，不沿共享来源或原书继续扩张', async () => {
-    const graph = await build({
-      'questions/A.md': page('', '[[S]] [[概念]]'),
-      'questions/B.md': page('', '[[S]]'),
-      'sources/S.md': page('book_id: book1', '[[概念]]'),
-      'sources/S2.md': page('book_id: book1'),
-      'concepts/概念.md': page(),
-      'entities/入链.md': page('', '[[A]]'),
-    });
-    const local = selectLocalRelationMap(graph, id('questions/A.md'));
-    expect(ids(local)).toEqual(['book:book1', id('concepts/概念.md'), id('entities/入链.md'), id('questions/A.md'), id('sources/S.md')].sort());
-    expect(local.edges).toHaveLength(5);
-    expect(local.edges.some(edge => edge.relations.some(relation => relation.source === id('sources/S.md') && relation.target === id('concepts/概念.md')))).toBe(true);
-    expect(local.hiddenCount).toBe(0);
-  });
-
-  it('中心来源的原书优先于冲突邻居，占一个容量', async () => {
-    const graph = await build({
-      'sources/S.md': page('book_id: b\nrelations:\n  conflicts_with: [A]'),
-      'questions/A.md': page(),
-    });
-    const local = selectLocalRelationMap(graph, id('sources/S.md'), 1);
-    expect(ids(local)).toEqual(['book:b', id('sources/S.md')]);
-    expect(local.hiddenCount).toBe(1);
-  });
-
-  it('来源与原书整组保留或省略，共享书只占一次且冲突组优先', async () => {
-    const graph = await build({
-      'questions/中心.md': page('relations:\n  conflicts_with: [Z]', '[[A]] [[B]] [[Z]]'),
-      'concepts/A.md': page(),
-      'sources/B.md': page('book_id: shared'),
-      'sources/Z.md': page('book_id: shared'),
-    });
-    const small = selectLocalRelationMap(graph, id('questions/中心.md'), 2);
-    expect(ids(small)).toEqual(['book:shared', id('questions/中心.md'), id('sources/Z.md')].sort());
-    expect(small.hiddenCount).toBe(2);
-    const full = selectLocalRelationMap(graph, id('questions/中心.md'), 4);
-    expect(full.nodes).toHaveLength(5);
-    expect(full.edges.filter(edge => edge.relations.some(relation => relation.kind === 'book'))).toHaveLength(2);
-    expect(full.hiddenCount).toBe(0);
-  });
-
-  it('两个来源共用书时三个名额可放完整两组，省略数量不重复算书', async () => {
-    const graph = await build({
-      'questions/中心.md': page('', '[[A]] [[B]]'),
-      'sources/A.md': page('book_id: shared'),
-      'sources/B.md': page('book_id: shared'),
-    });
-    expect(selectLocalRelationMap(graph, id('questions/中心.md'), 3).hiddenCount).toBe(0);
-    expect(selectLocalRelationMap(graph, id('questions/中心.md'), 2).hiddenCount).toBe(1);
-    const tooSmall = selectLocalRelationMap(graph, id('questions/中心.md'), 1);
-    expect(tooSmall.nodes).toHaveLength(1);
-    expect(tooSmall.hiddenCount).toBe(3);
-  });
-
-  it('默认最多 20 个非中心节点，按相对路径稳定选择而非输入顺序', async () => {
-    const files: Record<string, string> = { 'questions/中心.md': page() };
-    for (let i = 24; i >= 0; i--) files[`concepts/${String(i).padStart(2, '0')}.md`] = page('', '[[中心]]');
-    const graph = await build(files);
-    const local = selectLocalRelationMap(graph, id('questions/中心.md'));
-    expect(local.nodes).toHaveLength(21);
-    expect(local.hiddenCount).toBe(5);
-    expect(local.nodes.some(node => node.id === id('concepts/19.md'))).toBe(true);
-    expect(local.nodes.some(node => node.id === id('concepts/20.md'))).toBe(false);
-    expect(selectLocalRelationMap(graph, id('questions/中心.md'), 100).nodes).toHaveLength(21);
-    expect(selectLocalRelationMap({ nodes: [...graph.nodes].reverse(), edges: [...graph.edges].reverse() }, id('questions/中心.md')).nodes.map(node => node.id).sort()).toEqual(ids(local));
-  });
-
-  it('缺失中心为空图，零容量只显示中心', async () => {
-    const graph = await build({ 'questions/A.md': page('', '[[B]]'), 'questions/B.md': page() });
-    expect(selectLocalRelationMap(graph, 'page:missing')).toEqual({ nodes: [], edges: [], hiddenCount: 0 });
-    const local = selectLocalRelationMap(graph, id('questions/A.md'), 0);
-    expect(ids(local)).toEqual([id('questions/A.md')]);
-    expect(local.hiddenCount).toBe(1);
   });
 });
 
