@@ -8,6 +8,8 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act, within } from '@testing-library/react';
+import { createRef } from 'react';
+import type { WikiEditorHandle } from '@/components/wiki/WikiEditor';
 
 const readFile = vi.hoisted(() => vi.fn());
 const writeFile = vi.hoisted(() => vi.fn());
@@ -64,6 +66,50 @@ const OUTPUT_REL = 'outputs/一篇输出.md';
 const BODY = '熟悉感和掌握感容易混淆。';
 
 const target = { rel: SOURCE_PAGE.rel, title: '提取练习', blockId: 'k3f9a2', text: '被引的就是它。' };
+
+describe('地图 · 引用到正文', () => {
+  it('编辑器失焦后仍在原段落光标处插入普通链接，保留后文并通知自动保存', async () => {
+    const handle = createRef<WikiEditorHandle>();
+    const onChange = vi.fn();
+    const rel = '输出/地图引用.md';
+    render(<>
+      <WikiEditor
+        body={`第一段。\n\n${BODY}\n\n最后一段。`}
+        onChange={onChange}
+        names={new Map([[normalizeLinkTarget(SOURCE_PAGE.title), [SOURCE_PAGE]]])}
+        rel={rel}
+        onOpenPage={vi.fn()}
+        kind="output"
+        editorRef={handle}
+      />
+      <button type="button" onClick={() => handle.current?.insertWikiLink(SOURCE_PAGE.title)}>引用到正文</button>
+    </>);
+    await waitFor(() => expect(openEditorsFor(rel)).toHaveLength(1));
+    const editor = openEditorsFor(rel)[0];
+    let cursor = 0;
+    editor.state.doc.forEach((node, offset) => { if (node.textContent === BODY) cursor = offset + 4; });
+    act(() => {
+      editor.commands.setTextSelection(cursor);
+      editor.view.focus();
+    });
+    const citeButton = screen.getByRole('button', { name: '引用到正文' });
+    act(() => {
+      citeButton.focus();
+      window.getSelection()?.removeAllRanges();
+    });
+    expect(document.activeElement).toBe(citeButton);
+    expect(editor.view.hasFocus()).toBe(false);
+    fireEvent.click(citeButton);
+    const paragraphs = editor.getJSON().content!;
+    expect(paragraphs[1].content).toEqual([
+      { type: 'text', text: '熟悉感 ' },
+      { type: 'wikiLink', attrs: { raw: '[[提取练习]]', target: '提取练习', alias: null, blockId: null } },
+      { type: 'text', text: '和掌握感容易混淆。' },
+    ]);
+    expect(paragraphs[2].content).toEqual([{ type: 'text', text: '最后一段。' }]);
+    expect(onChange).toHaveBeenLastCalledWith(expect.stringContaining('熟悉感 [[提取练习]]和掌握感容易混淆。'));
+  });
+});
 
 describe('入口 · 菜单里的那一项', () => {
   it('斜杠菜单：只有输出页给「引用段落」，中英文与拼音都搜得到', () => {

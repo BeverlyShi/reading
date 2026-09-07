@@ -30,7 +30,7 @@ function memoryPorts(files: Record<string, string>): WikiIndexPorts {
   return { listTree: async () => tree, readFile: async (rel: string) => files[rel] ?? '' };
 }
 
-async function renderRail(tier: RailTier, sidebar?: () => React.ReactNode, onResetMap?: () => void) {
+async function renderRail(tier: RailTier, onResetMap?: () => void) {
   const index: WikiIndex = await buildWikiIndex(memoryPorts(FILES));
   render(
     <RailPanel
@@ -39,9 +39,7 @@ async function renderRail(tier: RailTier, sidebar?: () => React.ReactNode, onRes
       isMain
       index={index}
       names={buildNameIndex(index)}
-      openRels={new Set()}
       aside={<div>主页元信息</div>}
-      sidebar={sidebar}
       onOpenPage={vi.fn()}
       onResetMap={onResetMap}
     />,
@@ -86,7 +84,7 @@ describe('RailPanel · 三档', () => {
 
   it('重新打开侧边图标才回主页，关闭不会重置探索状态', async () => {
     const onResetMap = vi.fn();
-    await renderRail('icon', undefined, onResetMap);
+    await renderRail('icon', onResetMap);
     fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
     expect(onResetMap).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
@@ -115,17 +113,6 @@ describe('RailPanel · 三档', () => {
     expect(bubbled).not.toHaveBeenCalled();
   });
 
-  it('给了 sidebar：图标换线索面板，点开渲染面板本身，不出被引数', async () => {
-    await renderRail('icon', () => <div>面板正文</div>);
-    expect(screen.queryByTitle('被 1 篇输出引用')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '线索面板' }));
-    expect(screen.getByText('面板正文')).toBeTruthy();
-    expect(screen.queryByTestId('relation-map-container')).toBeNull();
-    // 线索面板自己没有关闭入口，外层标题行与那个 X 得留着
-    expect(screen.getByText('线索面板 · 久期是什么')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
-    expect(screen.queryByText('面板正文')).toBeNull();
-  });
 
   it('地图在上层时 Escape 不会连带关闭小图浮层', async () => {
     await renderRail('icon');

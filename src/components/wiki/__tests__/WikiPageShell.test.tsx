@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, fireEvent } from '@testing-library/react';
-import type { KnowledgeMapProps } from '../KnowledgeMap';
+import type { KnowledgeMapProps, OutputMapContext } from '../KnowledgeMap';
 
 import { WikiPageShell } from '@/components/wiki/WikiPageShell';
 import { buildNameIndex } from '@/services/wiki/pageView';
-import { buildWikiIndex, type WikiIndex, type WikiIndexPorts } from '@/services/wiki/wikiIndex';
+import { buildWikiIndex, type WikiIndex, type WikiIndexPorts, type WikiPage } from '@/services/wiki/wikiIndex';
 import type { WikiEntry } from '@/services/wiki/wikiService';
 
 vi.mock('@/components/wiki/useRelationMap', () => ({
@@ -16,7 +16,7 @@ vi.mock('@/components/wiki/KnowledgeMap', async () => {
   const { useEffect, useState } = await import('react');
   const { createPortal } = await import('react-dom');
   return {
-    KnowledgeMap: ({ centerId, embedded, container, homeRequest, onExpand, onClose, onOpenPage }: KnowledgeMapProps) => {
+    KnowledgeMap: ({ centerId, embedded, container, homeRequest, onExpand, onClose, onOpenPage, output }: KnowledgeMapProps) => {
       const [focus, setFocus] = useState(centerId);
       const [panned, setPanned] = useState(false);
       useEffect(() => { setFocus(centerId); setPanned(false); }, [centerId, homeRequest]);
@@ -35,6 +35,7 @@ vi.mock('@/components/wiki/KnowledgeMap', async () => {
           <button onClick={() => setPanned(true)}>平移地图</button>
           <button onClick={() => onOpenPage('concepts/某个概念.md')}>从地图打开概念</button>
           <button onClick={() => onOpenPage(centerId.slice(5))}>从地图打开主页</button>
+          {output && <button onClick={() => output.onCite({ rel: CONCEPT, title: '某个概念' } as WikiPage)}>引用地图概念</button>}
           <button onClick={embedded ? onExpand : onClose}>{embedded ? '放大地图' : '收回地图'}</button>
         </div>, embedded ? container! : document.body,
       );
@@ -71,7 +72,7 @@ const FILES: Record<string, string> = {
   [ENTITY]: '---\n---\n\n某个人\n',
 };
 
-async function renderShell(sidebar?: React.ComponentProps<typeof WikiPageShell>['sidebar'], beforeOpenMap?: () => Promise<void>) {
+async function renderShell(outputMap?: OutputMapContext, beforeOpenMap?: () => Promise<void>) {
   const index: WikiIndex = await buildWikiIndex(memoryPorts(FILES));
   render(
     <WikiPageShell
@@ -91,7 +92,7 @@ async function renderShell(sidebar?: React.ComponentProps<typeof WikiPageShell>[
           <button onClick={() => openPeek(ENTITY)}>开实体</button>
         </div>
       )}
-      sidebar={sidebar}
+      outputMap={outputMap}
       beforeOpenMap={beforeOpenMap}
     />,
   );
@@ -120,18 +121,7 @@ describe('WikiPageShell · 右栏', () => {
     expect(screen.getByTestId('inline-map')).toBeTruthy();
   });
 
-  it('给了 sidebar 就整个换掉右栏，关系图不出', async () => {
-    await renderShell(() => <div>线索面板</div>);
-    expect(screen.queryByTestId('inline-map')).toBeNull();
-    expect(screen.getByText('线索面板')).toBeTruthy();
-  });
 
-  it('宽屏（多栏那套版面）同样替换', async () => {
-    wide(true);
-    await renderShell(() => <div>线索面板</div>);
-    expect(screen.queryByTestId('inline-map')).toBeNull();
-    expect(screen.getByText('线索面板')).toBeTruthy();
-  });
 });
 
 describe('WikiPageShell · 右栏按栏数降级', () => {
@@ -190,15 +180,6 @@ describe('WikiPageShell · 右栏按栏数降级', () => {
     expect(screen.getByTitle('文章')).toBeTruthy();
   });
 
-  it('线索面板没有文字栏这一档：开一栏就直接进图标轨，点开还是整块面板', async () => {
-    await renderShell(() => <div>线索面板</div>);
-    fireEvent.click(screen.getByText('开概念'));
-    expect(screen.queryByText('线索面板')).toBeNull();
-    expect(rail().className).toContain('w-12');
-
-    fireEvent.click(screen.getByRole('button', { name: '线索面板' }));
-    expect(screen.getByText('线索面板')).toBeTruthy();
-  });
 });
 
 
@@ -281,17 +262,32 @@ describe('WikiPageShell · 大小窗口共享探索', () => {
     expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).toBeTruthy();
   });
 
-  it('输出保留星图：等待保存后开大图，收回后不生成普通小图', async () => {
+  it('输出地图也常驻小窗，放大仍等待正文保存，收回后保留同一实例', async () => {
     let saved!: () => void;
     const beforeOpenMap = vi.fn(() => new Promise<void>(resolve => { saved = resolve; }));
-    await renderShell((_openPage, _openRels, openMap) => <button onClick={openMap}>星图打开地图</button>, beforeOpenMap);
-    fireEvent.click(screen.getByText('星图打开地图'));
+    await renderShell({ citedRels: new Set(), citedBlocks: new Map(), onCite: vi.fn(), onBrowse: vi.fn() }, beforeOpenMap);
+    expect(screen.getByTestId('inline-map')).toBeTruthy();
+    fireEvent.click(screen.getByText('平移地图'));
+    fireEvent.click(screen.getByText('放大地图'));
     expect(screen.queryByTestId('expanded-map')).toBeNull();
     await act(async () => { saved(); });
     expect(screen.getByTestId('expanded-map').getAttribute('data-home')).toBe(`page:${CENTER}`);
     fireEvent.click(screen.getByText('收回地图'));
-    expect(screen.queryByTestId('inline-map')).toBeNull();
-    expect(screen.queryByTestId('relation-map-container')).toBeNull();
-    expect(screen.getByText('星图打开地图')).toBeTruthy();
+    expect(screen.getByTestId('inline-map').getAttribute('data-panned')).toBe('true');
   });
+
+  it('输出大图引用先收回DOM，再调用插入动作；预览降档与普通页面一致', async () => {
+    const onCite = vi.fn(() => {
+      expect(screen.queryByTestId('expanded-map')).toBeNull();
+      expect(screen.getByTestId('inline-map')).toBeTruthy();
+    });
+    await renderShell({ citedRels: new Set([CONCEPT]), citedBlocks: new Map(), onCite, onBrowse: vi.fn() });
+    await act(async () => { fireEvent.click(screen.getByText('放大地图')); });
+    fireEvent.click(screen.getByText('引用地图概念'));
+    expect(onCite).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByText('从地图打开概念'));
+    expect(rail().className).toContain('w-[240px]');
+    expect(screen.getByTestId('inline-map').getAttribute('data-home')).toBe(`page:${CENTER}`);
+  });
+
 });

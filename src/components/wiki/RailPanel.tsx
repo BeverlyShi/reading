@@ -7,13 +7,10 @@
  *
  * 元信息跟着「聚焦栏」走；图的探索状态由页面外壳持有，不随预览栏焦点切换。
  * 非主栏没有文档钩子（审查行、编辑者头像都要读盘），那几行只在主栏出，其余从索引现算。
- *
- * 输出页（sidebar 给了）不走文字栏：线索面板本身就是密集面板，缩成 240 只会两头不讨好，
- * 一栏之外直接进图标轨，点开还是完整的面板。
  */
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { PenLine, Sparkles, Waypoints, X } from 'lucide-react';
+import { PenLine, Waypoints } from 'lucide-react';
 import { relatedConceptPages, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
@@ -25,7 +22,7 @@ import { STATUS_DOT, typeDotClass } from './wikiVisuals';
 /** 右栏三档形态：full=400 整块，text=240 文字栏，icon=48 图标轨 */
 export type RailTier = 'full' | 'text' | 'icon';
 
-export function RailPanel({ tier, page, isMain, index, names, openRels, aside, sidebar, onOpenPage, onOpenMap, onGraphContainer, onResetMap, revealGraph = 0 }: {
+export function RailPanel({ tier, page, isMain, index, names, aside, onOpenPage, onGraphContainer, onResetMap, revealGraph = 0 }: {
   tier: RailTier;
   /** 聚焦页：右栏这一刻在讲的那一页 */
   page: WikiPage;
@@ -33,13 +30,9 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
   isMain: boolean;
   index: WikiIndex;
   names: WikiNameIndex;
-  openRels: Set<string>;
   /** 主页的元信息（审查行、编辑者头像这些只有主栏拿得到） */
   aside?: ReactNode;
-  /** 整个换掉右栏内容（输出页的线索面板） */
-  sidebar?: (openPage: OpenPeek, openRels: Set<string>, openMap: () => void) => ReactNode;
   onOpenPage: OpenPeek;
-  onOpenMap?: () => void;
   onGraphContainer?: (element: HTMLDivElement | null) => void;
   onResetMap?: () => void;
   /** Opening a page from the map keeps the small graph visible as the rail shrinks. */
@@ -48,7 +41,7 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
   const [open, setOpen] = useState(false);
   useEffect(() => { if (revealGraph > 0) setOpen(true); }, [revealGraph]);
   const toggleOpen = () => {
-    if (!open && !sidebar) onResetMap?.();
+    if (!open) onResetMap?.();
     setOpen(value => !value);
   };
   // 悬浮层的 Esc 要抢在 usePeekColumns 前面：那边监听在冒泡阶段关最右栏，这里捕获 + 拦截，
@@ -76,14 +69,13 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
   if (tier === 'full') {
     return (
       <aside className="w-[400px] shrink-0 h-full overflow-y-auto border-l border-border px-4 py-5 space-y-4 transition-[width] duration-200">
-        {sidebar ? sidebar(onOpenPage, openRels, onOpenMap ?? (() => {})) : graphBody()}
+        {graphBody()}
       </aside>
     );
   }
 
-  const label = sidebar ? '线索面板' : '局部关系图';
-  const Icon = sidebar ? Sparkles : Waypoints;
-  const cites = sidebar ? 0 : countOutputCitations(page, index);
+  const label = '局部关系图';
+  const cites = countOutputCitations(page, index);
 
   return (
     <aside
@@ -98,7 +90,7 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
             onClick={toggleOpen}
             className="w-full h-7 inline-flex items-center gap-1.5 px-2 rounded-md text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
           >
-            <Icon className="h-3.5 w-3.5 shrink-0" />
+            <Waypoints className="h-3.5 w-3.5 shrink-0" />
             {label}
           </button>
           {isMain ? aside : <PageBrief page={page} index={index} names={names} onOpenPage={onOpenPage} />}
@@ -122,7 +114,7 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
               open ? 'text-primary bg-muted' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
             )}
           >
-            <Icon className="h-4 w-4" />
+            <Waypoints className="h-4 w-4" />
           </button>
           {cites > 0 && (
             <span
@@ -141,25 +133,7 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
           {/* 点层外收起：背板铺满窗口但压在悬浮层下面 */}
           <div className="fixed inset-0 z-30" onMouseDown={() => setOpen(false)} />
           <div className="absolute top-3 right-full mr-2 z-40 w-[400px] max-h-[calc(100%-24px)] overflow-y-auto rounded-xl border border-border bg-background shadow-lg p-4 space-y-4">
-            {sidebar ? (
-              <>
-                {/* 线索面板自己的标题行没有关闭入口，外层这一行得留着 */}
-                <div className="flex items-center gap-2">
-                  <span className="flex-1 min-w-0 truncate text-[12px] font-semibold" title={page.rel}>
-                    {label} · {page.title}
-                  </span>
-                  <button
-                    onClick={() => setOpen(false)}
-                    title="关闭"
-                    aria-label="关闭"
-                    className="w-[22px] h-[22px] shrink-0 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                {sidebar(onOpenPage, openRels, onOpenMap ?? (() => {}))}
-              </>
-            ) : graphBody(() => setOpen(false))}
+            {graphBody(() => setOpen(false))}
           </div>
         </>
       )}

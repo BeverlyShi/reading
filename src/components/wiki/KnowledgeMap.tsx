@@ -3,6 +3,9 @@ import { createPortal } from 'react-dom';
 import { Maximize2, Search, X } from 'lucide-react';
 import { describeMapEdge, unconnectedPageIds } from '@/services/wiki/relationMap';
 import type { GraphPoint, GraphPositions, RelationMap, RelationMapNode, RelationMapNodeType } from '@/services/wiki/relationMapTypes';
+import type { WikiPage } from '@/services/wiki/wikiIndex';
+import { readFile } from '@/services/wiki/wikiService';
+import { findBlockText } from '@/services/wiki/blockIds';
 import { GraphNodeGlyph, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from './GraphNodeGlyph';
 import { TYPE_META } from './wikiVisuals';
 import { useKnowledgeMapLayout } from './useKnowledgeMapLayout';
@@ -49,6 +52,29 @@ export function visibleKnowledgeNodes(graph: RelationMap, types: Set<RelationMap
   return new Set(graph.nodes.filter(n => types.has(n.type) && allowed.has(n.id)).map(n => n.id));
 }
 
+export type OutputMapContext = {
+  citedRels: Set<string>;
+  citedBlocks: Map<string, string[]>;
+  onCite: (page: WikiPage) => void;
+  onBrowse: () => void;
+};
+
+function useOutputQuote(root: string, page: WikiPage | undefined, blockId: string | undefined): string | null {
+  const rel = page?.rel;
+  const stamp = page?.mtimeMs ?? 0;
+  const key = JSON.stringify([root, rel, blockId, stamp]);
+  const [quote, setQuote] = useState<{ key: string; text: string | null } | null>(null);
+  useEffect(() => {
+    if (!rel || !blockId) return;
+    let alive = true;
+    void readFile(root, rel)
+      .then(markdown => { if (alive) setQuote({ key, text: findBlockText(markdown, blockId) }); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [root, rel, blockId, stamp, key]);
+  return quote?.key === key ? quote.text : null;
+}
+
 export interface KnowledgeMapProps {
   root: string;
   graph: RelationMap;
@@ -61,13 +87,15 @@ export interface KnowledgeMapProps {
   container?: HTMLElement | null;
   onExpand?: () => void;
   homeRequest?: number;
+  output?: OutputMapContext;
   onClose: () => void;
   onOpenPage: (rel: string) => void;
   onOpenBook: (id: string) => void;
 }
 
-export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loading = false, error, embedded = false, container, onExpand, homeRequest, onClose, onOpenPage, onOpenBook }: KnowledgeMapProps) {
-  const layout = useKnowledgeMapLayout(root, graph, canPrune, loading);
+export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loading = false, error, embedded = false, container, onExpand, homeRequest, output, onClose, onOpenPage, onOpenBook }: KnowledgeMapProps) {
+  const outputEmpty = !!output && output.citedRels.size === 0;
+  const layout = useKnowledgeMapLayout(root, graph, canPrune, loading || outputEmpty);
   const maskId = `knowledge-map-${useId().replace(/:/g, '')}`;
   const svgRef = useRef<SVGSVGElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -77,6 +105,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const [size, setSize] = useState({ width: 800, height: 480 });
   const sizeRef = useRef(size);
   const [focusId, setFocusId] = useState<string | null>(centerId);
+  const focusContext = useRef({ root, centerId });
   const [locateId, setLocateId] = useState<string | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [types, setTypes] = useState(() => new Set(TYPES));
@@ -95,6 +124,9 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const unconnected = useMemo(() => unconnectedPageIds(graph), [graph]);
   const visible = useMemo(() => visibleKnowledgeNodes(graph, types, onlyUnconnected), [graph, types, onlyUnconnected]);
   const focused = focusId && visible.has(focusId) ? nodes.get(focusId) : undefined;
+  const citablePage = focusContext.current.root === root && focusContext.current.centerId === centerId && focused?.id !== centerId && focused?.type !== 'book' ? focused?.page : undefined;
+  const cited = !!citablePage && !!output?.citedRels.has(citablePage.rel);
+  const quote = useOutputQuote(root, cited ? citablePage : undefined, cited ? output?.citedBlocks.get(citablePage!.rel)?.[0] : undefined);
   const hovered = hoverId && visible.has(hoverId) ? nodes.get(hoverId) : undefined;
   const candidates = useMemo(() => {
     const term = query.trim().toLocaleLowerCase();
@@ -153,6 +185,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const returnHome = () => viewRelations(centerId);
 
   useEffect(() => {
+    focusContext.current = { root, centerId };
     setFocusId(centerId);
     setTypes(new Set(TYPES));
     setOnlyUnconnected(false);
@@ -164,7 +197,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     setHoverId(null);
     pointers.current.clear();
     drag.current = null;
-  }, [root, centerId, homeRequest]);
+  }, [root, centerId, homeRequest, outputEmpty]);
 
   useLayoutEffect(() => {
     const svg = svgRef.current;
@@ -178,7 +211,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   useEffect(() => {
     if (embedded) return;
     const previous = restoreEmbeddedFocus.current ? null : document.activeElement;
-    searchRef.current?.focus();
+    (searchRef.current ?? dialogRef.current?.querySelector<HTMLButtonElement>('button'))?.focus();
     return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
   }, [embedded]);
 
@@ -192,31 +225,31 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   // 定位可能同时重新打开详情栏；提交 DOM 后量画布，避免用展开前宽度算中心。
   useLayoutEffect(() => {
     const point = locateId ? layout.positions[locateId] : undefined;
-    if (!point || !svgRef.current) return;
+    if (!point || !svgRef.current || outputEmpty) return;
     const viewport = measureViewport();
     const current = viewRef.current;
     const next = { ...current, x: viewport.width / 2 - point.x * current.scale, y: viewport.height / 2 - point.y * current.scale };
     viewRef.current = next;
     setView(next);
     setLocateId(null);
-  }, [locateId, layout.positions, size, embedded, container, measureViewport]);
+  }, [locateId, layout.positions, size, embedded, container, measureViewport, outputEmpty]);
 
   useLayoutEffect(() => {
-    if (!fitRequested || layout.busy || !svgRef.current) return;
+    if (!fitRequested || layout.busy || !svgRef.current || outputEmpty) return;
     const viewport = measureViewport();
     const next = fitKnowledgeView(layout.positions, visible, viewport.width, viewport.height);
     if (next) { viewRef.current = next; setView(next); }
     setFitRequested(false);
-  }, [fitRequested, layout.busy, layout.positions, visible, size, embedded, container, measureViewport]);
+  }, [fitRequested, layout.busy, layout.positions, visible, size, embedded, container, measureViewport, outputEmpty]);
 
   useLayoutEffect(() => {
     const point = relationId ? layout.positions[relationId] : undefined;
-    if (!relationId || layout.busy || !point || !svgRef.current) return;
+    if (!relationId || layout.busy || !point || !svgRef.current || outputEmpty) return;
     const viewport = measureViewport();
     const next = fitKnowledgeView(layout.positions, knowledgeNeighborhood(graph, relationId), viewport.width, viewport.height, point);
     if (next) { viewRef.current = next; setView(next); }
     setRelationId(null);
-  }, [relationId, layout.busy, layout.positions, graph, size, embedded, container, measureViewport]);
+  }, [relationId, layout.busy, layout.positions, graph, size, embedded, container, measureViewport, outputEmpty]);
 
   useEffect(() => {
     if (focusId && nodes.has(focusId) && !visible.has(focusId)) setFocusId(null);
@@ -231,7 +264,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     if (embedded) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Tab') {
-        const controls = dialogRef.current?.querySelectorAll<HTMLElement | SVGElement>('button:not([disabled]), input:not([disabled]), [tabindex="0"]');
+        const controls = Array.from(dialogRef.current?.querySelectorAll<HTMLElement | SVGElement>('button:not([disabled]), input:not([disabled]), [tabindex="0"]') ?? [])
+          .filter(element => !element.closest('[aria-hidden="true"]'));
         if (!controls?.length) return;
         const first = controls[0], last = controls[controls.length - 1];
         const active = document.activeElement;
@@ -346,12 +380,12 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   if (!portalTarget) return null;
   return createPortal(
     <div data-knowledge-map={embedded ? 'embedded' : 'true'} className={embedded ? 'w-full' : 'fixed top-0 right-0 bottom-0 left-[var(--nav-rail-w,0px)] z-[70] flex items-center justify-center bg-black/35 p-4'} onClick={embedded ? undefined : onClose}>
-      <div ref={dialogRef} role={embedded ? 'region' : 'dialog'} aria-modal={embedded ? undefined : true} aria-label="知识库地图" className={embedded ? 'flex h-[460px] w-full flex-col bg-background' : 'flex h-[min(720px,82vh)] w-[min(1200px,92%)] flex-col rounded-xl bg-background p-5 shadow-2xl'} onClick={e => e.stopPropagation()}>
+      <div ref={dialogRef} role={embedded ? 'region' : 'dialog'} aria-modal={embedded ? undefined : true} aria-label="知识库地图" className={embedded ? `flex ${output ? 'h-[520px]' : 'h-[460px]'} w-full flex-col bg-background` : 'flex h-[min(720px,82vh)] w-[min(1200px,92%)] flex-col rounded-xl bg-background p-5 shadow-2xl'} onClick={e => e.stopPropagation()}>
         <header className="flex items-start gap-4">
           <div className="min-w-0 flex-1"><h2 className={embedded ? 'text-xs font-semibold' : 'text-base font-bold'}>{embedded ? '局部关系图' : '知识库地图'}</h2>{!embedded && <p className="mt-1 text-xs text-muted-foreground">{graph.nodes.filter(n => n.type !== 'book').length} 个页面 · {graph.nodes.filter(n => n.type === 'book').length} 本书 · {unconnected.size} 个页面未接入</p>}</div>
           {embedded ? <button ref={expandRef} type="button" aria-label="放大知识库地图" className="rounded-md p-1 hover:bg-muted" onClick={() => { restoreEmbeddedFocus.current = true; onExpand?.(); }}><Maximize2 className="size-3.5" /></button> : <button type="button" aria-label="关闭知识库地图" className="rounded-md p-1.5 hover:bg-muted" onClick={onClose}><X className="size-4" /></button>}
         </header>
-        {!embedded && <><div className="relative mt-3">
+        {!embedded && !outputEmpty && <><div className="relative mt-3">
           <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" />
           <input ref={searchRef} aria-label="搜索地图页面或书" aria-controls={`${maskId}-results`} aria-expanded={candidatesOpen} role="combobox" value={query} placeholder="搜索标题，定位页面或书…" className="h-9 w-full rounded-md border border-border bg-background pr-3 pl-9 text-sm" onFocus={() => { if (query.trim()) setCandidatesOpen(true); }} onChange={e => { setQuery(e.target.value); setCandidateIndex(0); setCandidatesOpen(!!e.target.value.trim()); }} onKeyDown={e => {
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setCandidatesOpen(!!query.trim()); setCandidateIndex(i => Math.max(0, Math.min(candidates.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))); }
@@ -368,7 +402,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
           {onlyUnconnected && <span className="text-muted-foreground">{visiblePages} 个页面</span>}
         </div></>}
         {(error || layout.error) && <div role="alert" className="mb-2 flex items-center gap-2 text-xs text-destructive"><span>{error || layout.error}</span>{layout.error && <button type="button" className="underline" onClick={layout.retry}>重试</button>}</div>}
-        <div className={`relative flex min-h-0 flex-1 overflow-hidden rounded-lg border border-border ${embedded ? 'flex-col' : ''}`}>
+        {outputEmpty && <div data-testid="output-map-empty" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-border px-5 text-center text-xs text-muted-foreground"><p>引用第一个知识页后，这里会显示它与本篇的关系图。</p><p className="text-[11px]">可以链接页面，或把带出处的原文片段粘贴进正文。</p><button type="button" className="rounded-md border border-border px-3 py-1.5 text-foreground hover:bg-muted" onMouseDown={event => event.preventDefault()} onClick={() => { restoreEmbeddedFocus.current = false; output.onBrowse(); }}>浏览知识库</button></div>}
+        <div style={outputEmpty ? { display: 'none' } : undefined} aria-hidden={outputEmpty || undefined} className={`relative flex min-h-0 flex-1 overflow-hidden rounded-lg border border-border ${embedded ? 'flex-col' : ''}`}>
           <div className="relative min-w-0 flex-1">
             <svg ref={svgRef} data-testid="knowledge-map-svg" className="h-full w-full touch-none select-none" aria-label="知识库关系地图画布" onPointerDown={e => pointerDown(e)} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}>
               <g transform={`translate(${view.x},${view.y}) scale(${view.scale})`}>
@@ -389,7 +424,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                     return <line key={edge.id} x1={a.x} y1={a.y - 8} x2={b.x} y2={b.y - 8} stroke={edge.conflict ? 'var(--destructive)' : 'var(--muted-foreground)'} strokeWidth={bright ? 1.5 : 1} opacity={bright ? 0.6 : 0.12}><title>{describeMapEdge(edge, graph)}</title></line>;
                   })}
                 </g>
-                {graph.nodes.filter(n => visible.has(n.id) && layout.positions[n.id]).map(node => <GraphNodeGlyph key={node.id} node={node} {...layout.positions[node.id]} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} labelVisible={view.scale >= 0.55} unconnected={unconnected.has(node.id)} dimmed={!!highlights && !highlights.has(node.id)} onClick={() => { if (performance.now() >= suppressClickUntil.current) setFocusId(node.id); }} onDoubleClick={() => open(node)} onPointerDown={e => pointerDown(e, node.id)} onPointerEnter={() => setHoverId(node.id)} onPointerLeave={() => setHoverId(null)} />)}
+                {graph.nodes.filter(n => visible.has(n.id) && layout.positions[n.id]).map(node => <GraphNodeGlyph key={node.id} node={node} {...layout.positions[node.id]} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={view.scale >= 0.55} unconnected={unconnected.has(node.id)} dimmed={!!highlights && !highlights.has(node.id)} onClick={() => { if (performance.now() >= suppressClickUntil.current) setFocusId(node.id); }} onDoubleClick={() => open(node)} onPointerDown={e => pointerDown(e, node.id)} onPointerEnter={() => setHoverId(node.id)} onPointerLeave={() => setHoverId(null)} />)}
               </g>
             </svg>
             {hovered && <div data-testid="knowledge-map-hover" className="pointer-events-none absolute top-2 right-2 left-2 max-w-72 rounded-md border border-border bg-background/95 p-2 text-xs shadow-sm"><p className="break-words font-medium">{typeLabel(hovered.type)} · {hovered.title}</p>{hovered.summary && <p className="mt-1 line-clamp-2 text-muted-foreground">{hovered.summary}</p>}</div>}
@@ -398,12 +433,15 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
             {!embedded && <div className="absolute bottom-12 left-3 rounded bg-background/80 px-2 py-1 text-[11px] text-muted-foreground">拖空白平移 · 滚轮或双指缩放 · 双击打开 · {Math.round(view.scale * 100)}%</div>}
             <button type="button" disabled={!nodes.has(centerId)} onClick={returnHome} className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-background/95 px-4 py-1.5 text-xs shadow-sm hover:bg-muted disabled:cursor-default disabled:opacity-40">回到本页</button>
           </div>
-          {focused && <aside className={embedded ? 'order-first max-h-24 shrink-0 overflow-y-auto border-b border-border p-2' : 'w-60 shrink-0 overflow-y-auto border-l border-border p-4'} aria-label="节点详情">
-            <p className={`text-xs text-muted-foreground ${embedded ? 'truncate' : ''}`} title={embedded ? focused.title : undefined}>{typeLabel(focused.type)}{embedded && <span className="ml-2 font-semibold text-foreground">{focused.title}</span>}</p>{!embedded && <h3 className="mt-1 break-words text-sm font-semibold">{focused.title}</h3>}
-            {focused.summary && <p className={embedded ? 'mt-1 line-clamp-1 text-xs text-muted-foreground' : 'mt-3 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground'}>{focused.summary}</p>}
-            {!embedded && focused.type !== 'book' && <p className="mt-3 text-xs text-muted-foreground">被 {focused.outputCitations} 篇输出直接引用</p>}
+          {focused && <aside className={embedded ? `order-first ${output ? 'flex max-h-40 flex-col overflow-hidden' : 'max-h-24 overflow-y-auto'} shrink-0 border-b border-border p-2` : 'w-60 shrink-0 overflow-y-auto border-l border-border p-4'} aria-label="节点详情">
+            <div className={embedded && output ? 'min-h-0 overflow-y-auto' : undefined}>
+            <div className="flex items-center gap-2"><p className={`min-w-0 flex-1 text-xs text-muted-foreground ${embedded ? 'truncate' : ''}`} title={embedded ? focused.title : undefined}>{typeLabel(focused.type)}{embedded && <span className="ml-2 font-semibold text-foreground">{focused.title}</span>}</p>{output && citablePage && <span className="shrink-0 text-[10px] text-muted-foreground">{cited ? '本篇已引用' : '本篇未引用'}</span>}</div>{!embedded && <h3 className="mt-1 break-words text-sm font-semibold">{focused.title}</h3>}
+            {focused.summary && !quote && <p className={embedded ? 'mt-1 line-clamp-1 text-xs text-muted-foreground' : 'mt-3 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground'}>{focused.summary}</p>}
+            {quote && <blockquote aria-label="已引用原文片段" className={`mt-2 border-l-2 border-primary/30 pl-2 text-xs leading-relaxed text-muted-foreground ${embedded ? 'line-clamp-3' : 'whitespace-pre-wrap'}`}>{quote}</blockquote>}
+            {!embedded && !output && focused.type !== 'book' && <p className="mt-3 text-xs text-muted-foreground">被 {focused.outputCitations} 篇输出直接引用</p>}
             {!embedded && !focused.available && <p className="mt-1 text-xs text-muted-foreground">原书不可用，已不在书库</p>}
-            <div className={`flex gap-2 ${embedded ? 'mt-1.5' : 'mt-3'}`}><button type="button" disabled={!focused.available} className="rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-40" onClick={() => open(focused)}>{focused.type === 'book' ? '阅读原书' : '打开文章'}</button><button type="button" className="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-muted" onClick={() => viewRelations(focused.id)}>查看关系</button></div>
+            </div>
+            <div className={`flex shrink-0 flex-wrap gap-2 ${embedded ? 'mt-1.5' : 'mt-3'}`}><button type="button" disabled={!focused.available} className="rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-40" onClick={() => open(focused)}>{focused.type === 'book' ? '阅读原书' : '打开文章'}</button><button type="button" className="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-muted" onClick={() => viewRelations(focused.id)}>查看关系</button>{output && citablePage && <button type="button" className="rounded-md border border-primary/30 bg-primary/10 px-3 py-1.5 text-xs text-primary hover:bg-primary/20" onMouseDown={event => event.preventDefault()} onClick={() => { restoreEmbeddedFocus.current = false; output.onCite(citablePage); }}>引用进正文</button>}</div>
             {!embedded && <><h4 className="mt-5 text-xs font-semibold">全部关联</h4>
             <ul className="mt-2 space-y-3">{graph.edges.filter(e => e.source === focused.id || e.target === focused.id).map(edge => {
               const other = nodes.get(edge.source === focused.id ? edge.target : edge.source);

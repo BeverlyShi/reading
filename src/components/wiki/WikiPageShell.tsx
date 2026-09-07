@@ -13,7 +13,7 @@
  * 窄屏（<1024px）不启用多栏：退回今天的上下堆叠版面，节点点击照旧整页跳转。
  *
  * 输出页也走这只外壳（页头 meta / header 都给 null——标题与保存状态在它自己的顶栏里），
- * 正文位置换成输出编辑器，多栏并置因此与 wiki 页一模一样；右栏则由 sidebar 整个换成线索面板。
+ * 正文位置换成输出编辑器，多栏并置因此与 wiki 页一模一样；右栏使用同一地图，输出页额外提供引用上下文。
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -29,10 +29,10 @@ import { RailPanel, type RailTier } from './RailPanel';
 import { RelationGraph } from './RelationGraph';
 import { GAP, usePeekColumns } from './usePeekColumns';
 import { typeDotClass } from './wikiVisuals';
-import { KnowledgeMap } from './KnowledgeMap';
+import { KnowledgeMap, type OutputMapContext } from './KnowledgeMap';
 import { useRelationMap } from './useRelationMap';
 
-export function WikiPageShell({ page, title, meta, header, body, aside, sidebar, index, names, onOpenPage, onOpenBook, beforeOpenMap }: {
+export function WikiPageShell({ page, title, meta, header, body, aside, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap }: {
   page: WikiPage;
   /** 页面标题：多栏模式进主栏的栏头（栏头出了标题，正文里就不再来一个 h1） */
   title: string;
@@ -47,11 +47,8 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
   body: (onOpenPage: OpenPeek) => ReactNode;
   /** 常驻右栏里关系图之外的内容；没有就不出 */
   aside?: ReactNode;
-  /**
-   * 整个换掉右栏（输出页的线索面板）：给了就不出关系图与 aside，三种版面一视同仁。
-   * 与 body 同理是渲染函数——面板里点页面在多栏态要开预览栏，窄屏要整页跳转。
-   */
-  sidebar?: (openPage: OpenPeek, openRels: Set<string>, openMap: () => void) => ReactNode;
+  /** 输出文档的引用状态与插入动作，其余地图交互与普通页面共用。 */
+  outputMap?: OutputMapContext;
   index: WikiIndex;
   names: WikiNameIndex;
   /** 正式跳转：只读栏的「在本页打开」与窄屏下的节点点击走它 */
@@ -63,7 +60,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
   const openRels = new Set(peek.open);
   // 开了栏就进多栏模式：一栏都没开时主栏不套卡片，读一页还是读一页
   const multi = peek.open.length > 0;
-  const tier = railTier(peek.open.length + 1, !!sidebar);
+  const tier = railTier(peek.open.length + 1);
   // 聚焦栏对应的页；那一栏刚被关掉或悬空就退回主页
   const focusedPage = (peek.focused ? index.byRel.get(peek.focused) : null) ?? page;
   const map = useRelationMap(index);
@@ -72,11 +69,26 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
   const [homeRequest, setHomeRequest] = useState(0);
   const [revealGraph, setRevealGraph] = useState(0);
   const mapRequest = useRef(0);
+  const pendingCite = useRef<(() => void) | null>(null);
   useEffect(() => {
     setExpanded(false);
     setRevealGraph(0);
-    return () => { mapRequest.current++; };
+    pendingCite.current = null;
+    return () => { mapRequest.current++; pendingCite.current = null; };
   }, [map.root, page.rel]);
+  useEffect(() => {
+    if (expanded || !pendingCite.current) return;
+    const cite = pendingCite.current;
+    pendingCite.current = null;
+    cite();
+  }, [expanded]);
+  const citeFromMap = (target: WikiPage) => {
+    if (!outputMap) return;
+    if (expanded) {
+      pendingCite.current = () => outputMap.onCite(target);
+      setExpanded(false);
+    } else outputMap.onCite(target);
+  };
   const openMap = async () => {
     const request = ++mapRequest.current;
     try {
@@ -88,14 +100,14 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
   };
   const openMapPage = (rel: string) => {
     setExpanded(false);
-    if (!sidebar) setRevealGraph(value => value + 1);
+    setRevealGraph(value => value + 1);
     if (peek.enabled && rel === page.rel) {
       peek.setFocused(null);
       peek.stripRef.current?.scrollTo?.({ left: 0, behavior: 'smooth' });
     } else if (peek.enabled) peek.openPeek(rel);
     else onOpenPage(rel);
   };
-  const mapLayer = map.root && (!sidebar || expanded) ? (
+  const mapLayer = map.root ? (
     <KnowledgeMap
       key={`${map.root}:${page.rel}`}
       {...map}
@@ -105,6 +117,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
       embedded={!expanded}
       container={mapContainer}
       homeRequest={homeRequest}
+      output={outputMap ? { ...outputMap, onCite: citeFromMap } : undefined}
       onExpand={() => void openMap()}
       onClose={() => setExpanded(false)}
       onOpenPage={openMapPage}
@@ -122,12 +135,8 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
           <div className={cn('flex flex-col lg:flex-row gap-8', header && 'mt-5')}>
             <div className="flex-1 min-w-0">{body(onOpenPage)}</div>
             <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
-              {sidebar ? sidebar(onOpenPage, new Set(), () => void openMap()) : (
-                <>
-                  <RelationGraph onContainer={setMapContainer} />
-                  {aside}
-                </>
-              )}
+              <RelationGraph onContainer={setMapContainer} />
+              {aside}
             </aside>
           </div>
         </div>
@@ -206,10 +215,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
         isMain={focusedPage.rel === page.rel}
         index={index}
         names={names}
-        openRels={openRels}
         aside={aside}
-        sidebar={sidebar}
-        onOpenMap={() => void openMap()}
         onOpenPage={peek.openPeek}
         onGraphContainer={setMapContainer}
         onResetMap={() => setHomeRequest(value => value + 1)}
@@ -221,11 +227,9 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
 
 /**
  * 右栏形态由栏数定：一栏时不变（400 整块），两栏缩成文字栏，三栏起缩成图标轨。
- * 线索面板（输出页）没有文字栏这一档——密集面板缩到 240 只会两头不讨好，直接进图标轨。
  */
-function railTier(count: number, hasSidebar: boolean): RailTier {
+function railTier(count: number): RailTier {
   if (count === 1) return 'full';
-  if (hasSidebar) return 'icon';
   return count === 2 ? 'text' : 'icon';
 }
 

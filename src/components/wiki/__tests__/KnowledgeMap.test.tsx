@@ -1,11 +1,14 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildRelationMap } from '@/services/wiki/relationMap';
 import { buildWikiIndex } from '@/services/wiki/wikiIndex';
 import type { RelationMap } from '@/services/wiki/relationMapTypes';
 const layout = vi.hoisted(() => ({ positions: {} as Record<string, { x: number; y: number }>, busy: false, error: null, move: vi.fn(), save: vi.fn(), retry: vi.fn() }));
-vi.mock('../useKnowledgeMapLayout', () => ({ useKnowledgeMapLayout: () => layout }));
-import { fitKnowledgeView, KnowledgeMap, visibleKnowledgeNodes } from '../KnowledgeMap';
+const layoutHook = vi.hoisted(() => vi.fn());
+const fileRead = vi.hoisted(() => vi.fn());
+vi.mock('../useKnowledgeMapLayout', () => ({ useKnowledgeMapLayout: layoutHook }));
+vi.mock('@/services/wiki/wikiService', async importOriginal => ({ ...await importOriginal<typeof import('@/services/wiki/wikiService')>(), readFile: fileRead }));
+import { fitKnowledgeView, KnowledgeMap, visibleKnowledgeNodes, type OutputMapContext } from '../KnowledgeMap';
 
 let graph: RelationMap;
 const source = 'page:sources/来源.md';
@@ -34,6 +37,8 @@ beforeEach(async () => {
   }
   layout.positions = Object.fromEntries(graph.nodes.map((n, i) => [n.id, { x: 50 + i * 150, y: 80 }]));
   layout.move.mockClear(); layout.save.mockClear();
+  layoutHook.mockReset().mockImplementation(() => layout);
+  fileRead.mockReset().mockResolvedValue('');
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -388,5 +393,132 @@ describe('KnowledgeMap', () => {
     rendered.rerender(<KnowledgeMap {...props} embedded container={slot} />);
     expect(editor).toHaveFocus();
     editor.remove(); slot.remove();
+  });
+
+  it('输出无引用保留同高空态与实例；首次引用fit，后续引用保留视野，删完回空态', () => {
+    const slot = document.createElement('div');
+    document.body.append(slot);
+    const outputId = 'page:输出/文章.md';
+    const output: OutputMapContext = { citedRels: new Set(), citedBlocks: new Map(), onCite: vi.fn(), onBrowse: vi.fn() };
+    const props = { root: '/wiki', graph, centerId: outputId, canPrune: true, onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn(), embedded: true, container: slot };
+    const rendered = render(<KnowledgeMap {...props} output={output} />);
+    expect(layoutHook).toHaveBeenLastCalledWith('/wiki', graph, true, true);
+    const svg = screen.getByTestId('knowledge-map-svg');
+    const shellClass = screen.getByRole('region').className;
+    expect(svg).not.toBeVisible();
+    expect(screen.getByTestId('output-map-empty')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '浏览知识库' }));
+    expect(output.onBrowse).toHaveBeenCalledOnce();
+    rendered.rerender(<KnowledgeMap {...props} output={{ ...output, citedRels: new Set(['concepts/重名.md']) }} />);
+    expect(layoutHook).toHaveBeenLastCalledWith('/wiki', graph, true, false);
+    expect(screen.getByTestId('knowledge-map-svg')).toBe(svg);
+    expect(svg).toBeVisible();
+    expect(screen.getByRole('region').className).toBe(shellClass);
+    const first = currentView();
+    expect(first.x + layout.positions[outputId].x * first.scale).toBeCloseTo(400);
+    expect(first.y + layout.positions[outputId].y * first.scale).toBeCloseTo(240);
+    fireEvent.click(screen.getByRole('button', { name: '实体：重名' }));
+    fireEvent.wheel(svg, { deltaY: -100, clientX: 100, clientY: 100 });
+    const explored = currentView();
+    rendered.rerender(<KnowledgeMap {...props} output={{ ...output, citedRels: new Set(['concepts/重名.md', 'sources/来源.md']) }} />);
+    expect(currentView()).toEqual(explored);
+    expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('data-focused', 'true');
+    rendered.rerender(<KnowledgeMap {...props} output={output} />);
+    expect(layoutHook).toHaveBeenLastCalledWith('/wiki', graph, true, true);
+    expect(svg).not.toBeVisible();
+    expect(screen.getByTestId('output-map-empty')).toBeVisible();
+    expect(layout.move).not.toHaveBeenCalled();
+    expect(layout.save).not.toHaveBeenCalled();
+    slot.remove();
+  });
+
+  it('输出引用状态只看本篇，已引用也可重复插入，书和本输出无引用操作', () => {
+    graph.nodes.find(n => n.id === concept)!.outputCitations = 99;
+    const output: OutputMapContext = { citedRels: new Set(['sources/来源.md']), citedBlocks: new Map(), onCite: vi.fn(), onBrowse: vi.fn() };
+    const props = { root: '/wiki', graph, centerId: 'page:输出/文章.md', canPrune: true, onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn() };
+    const rendered = render(<KnowledgeMap {...props} output={output} />);
+    fireEvent.click(screen.getByRole('button', { name: '概念：重名' }));
+    expect(screen.getByText('本篇未引用')).toBeVisible();
+    expect(screen.queryByText(/99 篇输出/)).toBeNull();
+    expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-cited', 'false');
+    const cite = screen.getByRole('button', { name: '引用进正文' });
+    expect(fireEvent.mouseDown(cite)).toBe(false);
+    fireEvent.click(cite); fireEvent.click(cite);
+    expect(output.onCite).toHaveBeenCalledTimes(2);
+    expect(output.onCite).toHaveBeenLastCalledWith(graph.nodes.find(n => n.id === concept)!.page);
+    rendered.rerender(<KnowledgeMap {...props} output={{ ...output, citedRels: new Set(['sources/来源.md', 'concepts/重名.md']) }} />);
+    expect(screen.getByText('本篇已引用')).toBeVisible();
+    expect(screen.getByRole('button', { name: '引用进正文' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: '引用进正文' }));
+    expect(output.onCite).toHaveBeenCalledTimes(3);
+    expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-cited', 'true');
+    fireEvent.click(screen.getByRole('button', { name: /书：原书已不可用/ }));
+    expect(screen.queryByRole('button', { name: '引用进正文' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '输出：文章' }));
+    expect(screen.queryByRole('button', { name: '引用进正文' })).toBeNull();
+    expect(props.onClose).not.toHaveBeenCalled();
+  });
+
+  it('仅读取焦点已引用页的首block，切根和mtime更新时不接受迟到原文', async () => {
+    const pending: Array<(text: string) => void> = [];
+    fileRead.mockImplementation(() => new Promise<string>(resolve => pending.push(resolve)));
+    const output: OutputMapContext = { citedRels: new Set(['concepts/重名.md', 'sources/来源.md']), citedBlocks: new Map([['concepts/重名.md', ['aaaa', 'bbbb']], ['sources/来源.md', ['cccc']]]), onCite: vi.fn(), onBrowse: vi.fn() };
+    const props = { root: '/wiki', graph, centerId: 'page:输出/文章.md', canPrune: true, onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn(), output };
+    const rendered = render(<KnowledgeMap {...props} />);
+    expect(fileRead).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '概念：重名' }));
+    expect(fileRead).toHaveBeenCalledWith('/wiki', 'concepts/重名.md');
+    await act(async () => pending[0]('第一段原文 ^aaaa\n\n第二段原文 ^bbbb'));
+    expect(screen.getByLabelText('已引用原文片段')).toHaveTextContent('第一段原文');
+    expect(screen.getByLabelText('已引用原文片段')).not.toHaveTextContent('第二段原文');
+    fireEvent.click(screen.getByRole('button', { name: '实体：重名' }));
+    expect(screen.queryByLabelText('已引用原文片段')).toBeNull();
+    expect(fileRead).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '来源：来源' }));
+    rendered.rerender(<KnowledgeMap {...props} root="/other" />);
+    fireEvent.click(screen.getByRole('button', { name: '概念：重名' }));
+    expect(fileRead).toHaveBeenLastCalledWith('/other', 'concepts/重名.md');
+    await act(async () => pending[1]('旧根迟到原文 ^cccc'));
+    expect(screen.queryByLabelText('已引用原文片段')).toBeNull();
+    await act(async () => pending[2]('新根正确原文 ^aaaa'));
+    expect(screen.getByLabelText('已引用原文片段')).toHaveTextContent('新根正确原文');
+    const refreshed = { ...graph, nodes: graph.nodes.map(n => n.id === concept ? { ...n, page: { ...n.page!, mtimeMs: 500 } } : n) };
+    rendered.rerender(<KnowledgeMap {...props} graph={refreshed} root="/other" />);
+    expect(screen.queryByLabelText('已引用原文片段')).toBeNull();
+    await waitFor(() => expect(pending).toHaveLength(4));
+    await act(async () => pending[3]('新版原文 ^aaaa'));
+    expect(screen.getByLabelText('已引用原文片段')).toHaveTextContent('新版原文');
+  });
+
+  it('大图点引用交父级收回后插入，不把焦点拉回放大按钮', () => {
+    const editor = document.createElement('input');
+    const slot = document.createElement('div');
+    document.body.append(editor, slot);
+    const output: OutputMapContext = { citedRels: new Set(['concepts/重名.md']), citedBlocks: new Map(), onCite: vi.fn(), onBrowse: vi.fn() };
+    const props = { root: '/wiki', graph, centerId: 'page:输出/文章.md', canPrune: true, onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn(), onExpand: vi.fn(), output };
+    const rendered = render(<KnowledgeMap {...props} embedded container={slot} />);
+    fireEvent.click(screen.getByRole('button', { name: '放大知识库地图' }));
+    rendered.rerender(<KnowledgeMap {...props} embedded={false} container={slot} />);
+    fireEvent.click(screen.getByRole('button', { name: '概念：重名' }));
+    fireEvent.click(screen.getByRole('button', { name: '引用进正文' }));
+    expect(output.onCite).toHaveBeenCalledOnce();
+    rendered.rerender(<KnowledgeMap {...props} embedded container={slot} />);
+    editor.focus();
+    expect(editor).toHaveFocus();
+    expect(screen.getByRole('button', { name: '放大知识库地图' })).not.toHaveFocus();
+    editor.remove(); slot.remove();
+  });
+
+  it('空输出大图的Tab循环不进入保留但隐藏的地图控件', () => {
+    const output: OutputMapContext = { citedRels: new Set(), citedBlocks: new Map(), onCite: vi.fn(), onBrowse: vi.fn() };
+    render(<KnowledgeMap root="/wiki" graph={graph} centerId="page:输出/文章.md" canPrune output={output} onClose={vi.fn()} onOpenPage={vi.fn()} onOpenBook={vi.fn()} />);
+    const close = screen.getByRole('button', { name: '关闭知识库地图' });
+    const browse = screen.getByRole('button', { name: '浏览知识库' });
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    expect(browse).toHaveFocus();
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(close).toHaveFocus();
+    expect(screen.getByTestId('knowledge-map-svg')).not.toBeVisible();
   });
 });
