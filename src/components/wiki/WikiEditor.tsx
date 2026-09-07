@@ -35,7 +35,7 @@ import {
   pageTitleFromRel,
   type RefBlock,
 } from '@/services/wiki/refClipboard';
-import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
+import type { WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
 import { wikiEditorExtensions } from './wikiEditorExtensions';
 import { createWikiLinkSuggestion } from './wikiLinkSuggestion';
@@ -195,29 +195,12 @@ function scrollToBlock(editor: Editor, blockId: string): boolean {
   return true;
 }
 
-/** 外部能对编辑器做的事：线索面板的「引用」要在光标处插一个 `[[页面]]` */
+/** 外部能对编辑器做的事：地图的「引用到正文」要在光标处插一个 `[[页面]]` */
 export interface WikiEditorHandle {
   insertWikiLink: (title: string) => void;
 }
 
-/** 光标所在的那个顶层块里，`[[链接]]`（含出处角标）指向的名字，按出现顺序 */
-function cursorLinkNames(state: EditorState): string[] {
-  const $from = state.selection.$from;
-  if ($from.depth === 0) return [];
-  const block = state.doc.nodeAt($from.before(1));
-  if (!block) return [];
-  const names: string[] = [];
-  block.descendants(node => {
-    if (node.type.name === 'wikiLink') {
-      const target = String(node.attrs.target ?? '');
-      if (target) names.push(target);
-    }
-    return true;
-  });
-  return names;
-}
-
-export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef, onCursorLinks }: {
+export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef }: {
   /** 初始正文（已剥掉 frontmatter）。换页面/换编辑模式时由 key 强制重建，不做受控同步 */
   body: string;
   /** 每次改动回调一次最新正文 markdown，外壳拿它判断脏与保存 */
@@ -235,10 +218,8 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
   locate?: { blockId: string; seq: number };
   /** 定位完（或重试到底也没找着）回调一次：上层据此清掉锚点，编辑器重建时才不会又滚一遍 */
   onLocated?: () => void;
-  /** 让外部往光标处插东西（线索面板的「引用」）；不给就没人能动这只编辑器 */
+  /** 让外部往光标处插东西（地图的「引用到正文」）；不给就没人能动这只编辑器 */
   editorRef?: Ref<WikiEditorHandle>;
-  /** 光标所在段落引用到了哪几页（rel）：线索面板据此跟着光标换焦点。结果没变不重复回调 */
-  onCursorLinks?: (rels: string[]) => void;
 }) {
   // 初始文档只在挂载时转一次：body 会随着编辑回流（外壳拿它当草稿），不冻住就是每次按键白转一遍
   const [initialDoc] = useState(() => markdownToDoc(body));
@@ -286,29 +267,6 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
     onCiteParagraph: () => requestCite('block'),
   }));
 
-  // 下面几项都现取：换了索引/回调不该把编辑器连同文档一起重建
-  const namesRef = useRef(names);
-  namesRef.current = names;
-  const fromTypeRef = useRef(fromType);
-  fromTypeRef.current = fromType;
-  const cursorLinksRef = useRef(onCursorLinks);
-  cursorLinksRef.current = onCursorLinks;
-  // 上一次报出去的那一组，光标在同一段里挪动就不再惊动上层
-  const lastCursorRef = useRef<string | null>(null);
-  const reportCursorLinks = (instance: Editor) => {
-    const notify = cursorLinksRef.current;
-    if (!notify) return;
-    const rels: string[] = [];
-    for (const name of cursorLinkNames(instance.state)) {
-      const hit = resolveName(namesRef.current, name, fromTypeRef.current);
-      if (hit && !rels.includes(hit.rel)) rels.push(hit.rel);
-    }
-    const key = rels.join('|');
-    if (key === lastCursorRef.current) return;
-    lastCursorRef.current = key;
-    notify(rels);
-  };
-
   const editor = useEditor({
     extensions: [
       ...wikiEditorExtensions,
@@ -328,7 +286,6 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
       handlePaste: (view, event, slice) => handleRefPaste(view, event, slice, relRef.current, kindRef.current),
     },
     onUpdate: ({ editor: instance }) => onChange(docToMarkdown(instance.getJSON())),
-    onSelectionUpdate: ({ editor: instance }) => reportCursorLinks(instance),
   });
   instanceRef.current = editor;
 

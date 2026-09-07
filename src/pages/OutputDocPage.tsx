@@ -6,8 +6,8 @@
  * 在顶栏直接改（回车/失焦提交，重名冲突就还原并提示）。
  *
  * 顶栏之下整块交给 WikiPageShell：输出文档也是索引里的一页（第五类），正文里的 `[[链接]]`
- * 宽屏开预览栏并列，与 wiki 页同一套多栏行为；右栏换成线索面板（见 CluePanel）——写输出时
- * 该浮现的是「还没引用的相关页面」，不是这一篇自己的关系图。
+ * 宽屏开预览栏并列，右栏使用同一地图；已保存正文中的引用决定地图的已引用状态，
+ * 地图可将相关页面继续引用进正文，不再跟随编辑光标切换焦点。
  * 刚新建的文档索引里还没有（全量重建有延迟），那一刻退回单栏编辑器，同时排一次单页增量，
  * 索引补上就自然切进外壳——不伪造页面对象。
  *
@@ -22,7 +22,8 @@ import { toast } from 'sonner';
 import { useWikiStore } from '@/stores/wikiStore';
 import { outputTitle, readOutputDoc, renameOutputDoc, validateOutputTitle } from '@/services/output/outputService';
 import { OutputEditor } from '@/components/output/OutputEditor';
-import { CluePanel } from '@/components/wiki/CluePanel';
+import type { OutputMapContext } from '@/components/wiki/KnowledgeMap';
+import { citedRels, parseCitedBlocks } from '@/services/wiki/outputReferences';
 import type { WikiEditorHandle } from '@/components/wiki/WikiEditor';
 import { useWikiAutoSave, type WikiSaveState } from '@/components/wiki/useWikiAutoSave';
 import { WikiPageShell } from '@/components/wiki/WikiPageShell';
@@ -47,7 +48,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
   onOpenPage: (rel: string) => void;
   /** 关系图里来源节点下的原文 chip：开整屏阅读页 */
   onOpenBook: (bookId: string) => void;
-  /** 线索面板空态里的「浏览知识库」：切到问题 tab */
+  /** 地图无引用空态里的「浏览知识库」：切到问题 tab */
   onBrowse: () => void;
 }) {
   const root = useWikiStore(s => s.root);
@@ -69,10 +70,21 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
   const [suggesting, setSuggesting] = useState(false);
   // 编辑器只在挂载时吃一次正文，换文档/重读靠这个 key 重建
   const [editorKey, setEditorKey] = useState(0);
-  /** 光标所在段落引用到的页面：线索面板据此跟着光标换焦点 */
-  const [cursorRels, setCursorRels] = useState<string[]>([]);
-  // 线索面板的「引用」把 `[[页面]]` 插到正文光标处
+  // 地图的「引用」把 `[[页面]]` 插到正文原选择处
   const editorRef = useRef<WikiEditorHandle>(null);
+
+  const outputMap = useMemo<OutputMapContext>(() => {
+    return {
+      citedRels: new Set(citedRels(index, rel)),
+      citedBlocks: parseCitedBlocks(content, names),
+      onCite: target => {
+        if (!editorRef.current) return;
+        editorRef.current.insertWikiLink(target.title);
+        toast('已插入正文', { duration: 1500 });
+      },
+      onBrowse,
+    };
+  }, [index, rel, content, names, onBrowse]);
 
   const { state: saveState, flush } = useWikiAutoSave({
     root,
@@ -150,6 +162,9 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
   }, [title, rel, root, flush, refreshTree, refreshSoon, onRenamed]);
 
   const titleInput = useRef<HTMLInputElement>(null);
+  const prepareMap = async () => {
+    if (!await flush()) throw new Error('保存失败');
+  };
 
   return (
     <div className="flex flex-col h-full bg-background">
@@ -205,17 +220,8 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
             names={names}
             onOpenPage={onOpenPage}
             onOpenBook={onOpenBook}
-            sidebar={(openPage, openRels) => (
-              <CluePanel
-                outputRel={rel}
-                index={index}
-                openRels={openRels}
-                onOpenPage={openPage}
-                onCite={p => editorRef.current?.insertWikiLink(p.title)}
-                onBrowse={onBrowse}
-                cursorRels={cursorRels}
-              />
-            )}
+            beforeOpenMap={prepareMap}
+            outputMap={outputMap}
             body={openLink => (
               <OutputEditor
                 key={`${rel}:${editorKey}`}
@@ -225,7 +231,6 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
                 onOpenPage={openLink}
                 onSuggestingChange={setSuggesting}
                 editorRef={editorRef}
-                onCursorLinks={setCursorRels}
               />
             )}
           />

@@ -26,6 +26,20 @@ vi.mock('@/stores/wikiIndexStore', () => ({
     selector({ setReviewState: state.setReviewState }),
 }));
 
+// 阅读/审查用例不启动地图的布局 worker 与 DOM 测量；地图交互由专属用例覆盖。
+// 图数据拥有固定根目录，审查仍由下面各用例的 wikiStore.root 独立开关。
+vi.mock('@/components/wiki/useRelationMap', () => ({
+  useRelationMap: () => ({ root: '/wiki', graph: { nodes: [], edges: [] }, loading: false, error: null, canPrune: true }),
+}));
+vi.mock('@/components/wiki/KnowledgeMap', async () => {
+  const { createPortal } = await import('react-dom');
+  return {
+    KnowledgeMap: ({ container }: { container?: HTMLElement | null }) => container
+      ? createPortal(<div>局部关系图</div>, container)
+      : null,
+  };
+});
+
 // 审查的 DB 与写盘全部拦下来：这几条断言的就是「谁被调了、谁没被调」
 const review = vi.hoisted(() => ({
   getReviewRow: vi.fn(),

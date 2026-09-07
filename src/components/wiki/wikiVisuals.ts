@@ -50,55 +50,11 @@ export function typeDotClass(type: WikiPageType): string {
   return `w-1.5 h-1.5 shrink-0 ${meta.dot} ${meta.square ? 'rounded-[1px]' : 'rounded-full'}`;
 }
 
-/**
- * 关系图节点里的类型 chip：节点尺寸统一后层级只靠填充色，类型改由文字说清楚（原来的小色点撤了）。
- * 三档态与节点三档态一一对应：普通 / 已在右栏打开 / 当前页（蓝底上）。
- */
-export const TYPE_CHIP = {
-  base: 'inline-block shrink-0 rounded-sm px-[5px] py-[3px] text-[10px] leading-[10px] tracking-[0.02em] align-[1px]',
-  normal: 'bg-muted text-muted-foreground',
-  opened: 'bg-primary/10 text-[color:var(--canvas-accent-title)]',
-  center: 'bg-white/20 text-primary-foreground',
-};
-
-/**
- * 关系图上的类型名：来源页在图上叫「总结」——图是「我读完沉淀了什么」的一张网，
- * 「来源」是别处（页头、链接补全）说「这一页从哪来」时的口径，两边不共用一份文案。
- */
-export const GRAPH_TYPE_LABEL: Record<WikiPageType, string> = {
-  question: '问题',
-  source: '总结',
-  concept: '概念',
-  entity: '实体',
-  output: '输出',
-};
-
-/**
- * 来源节点里那行「原文书籍」：书是书库里的真实原文，不是 wiki 页面类型，所以不进 TYPE_META。
- * 它是节点内标题下的副行，比标题弱一号——不是同级节点，也不再是外挂 chip。
- */
-export const BOOK_CHIP = {
-  /** 书名还没查回来时的占位 */
-  label: '原文',
-  /** 书已从书库删掉：灰态、不可点 */
-  missingLabel: '原文（已不在书库）',
-  base: 'flex min-w-0 max-w-full items-center gap-1 text-[10px]',
-  interactive: 'hover:text-primary transition-colors',
-  missing: 'opacity-60 cursor-default',
-};
-
-/** 五种线型：色值取画布同一套中性灰蓝，冲突用功能色 danger。关系图与线索面板共用 */
+/** 关系仅合并视觉编码：冲突红线，其余关联同一种线。 */
 export const EDGE_STYLE: Record<RelationKind, { stroke: string; width: number; dash?: string }> = {
-  parent: { stroke: 'var(--canvas-sum)', width: 2 },
+  parent: { stroke: 'var(--canvas-edge)', width: 1 },
   related: { stroke: 'var(--canvas-edge)', width: 1 },
-  depends: { stroke: 'var(--canvas-edge)', width: 1, dash: '5 4' },
+  depends: { stroke: 'var(--canvas-edge)', width: 1 },
   conflict: { stroke: 'var(--danger)', width: 1.5 },
-  link: { stroke: 'var(--canvas-handle)', width: 1 },
+  link: { stroke: 'var(--canvas-edge)', width: 1 },
 };
-
-/**
- * 一端是输出页的边：不分关系类型，一律主色虚线。
- * 「这条线通向我自己写的东西」比「这是哪种关系」更该一眼看出来——输出页只会以正文链接
- * 相连，原本的五种线型在这儿也分不出名堂。
- */
-export const OUTPUT_EDGE_STYLE = { stroke: 'var(--primary)', width: 1, dash: '2 3' };

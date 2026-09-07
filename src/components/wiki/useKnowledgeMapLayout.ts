@@ -1,0 +1,83 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { readKnowledgeLayout, saveKnowledgeLayout } from '@/services/wiki/knowledgeMapStorage';
+import type { GraphPositions, RelationMap } from '@/services/wiki/relationMapTypes';
+import { GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from './GraphNodeGlyph';
+
+export function useKnowledgeMapLayout(root: string, graph: RelationMap, canPrune: boolean, loading: boolean) {
+  const memory = useRef<{ root: string; positions: GraphPositions }>({ root, positions: {} });
+  const generation = useRef(0);
+  const [positions, setPositions] = useState<GraphPositions>({});
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [writable, setWritable] = useState(false);
+
+  useEffect(() => {
+    const task = ++generation.current;
+    let worker: Worker | undefined;
+    const active = () => task === generation.current;
+    if (memory.current.root !== root) memory.current = { root, positions: {} };
+    setPositions(memory.current.positions);
+    setBusy(true);
+    setError(null);
+    setWritable(false);
+    if (!loading) void (async () => {
+      let stored: GraphPositions;
+      try {
+        stored = await readKnowledgeLayout(root);
+      } catch {
+        if (active()) { setBusy(false); setError('地图位置读取失败，请重试；原位置不会被覆盖。'); }
+        return;
+      }
+      if (!active()) return;
+      const previous = { ...stored, ...memory.current.positions };
+      setWritable(true);
+      const finish = (next: GraphPositions) => {
+        if (!active()) return;
+        // 增量布局期间可能仍有已开始的拖动；worker 只补新点，不能复位用户的新位置。
+        const merged = { ...previous, ...next, ...memory.current.positions };
+        memory.current = { root, positions: canPrune
+          ? Object.fromEntries(graph.nodes.filter(n => merged[n.id]).map(n => [n.id, merged[n.id]]))
+          : merged };
+        setPositions(memory.current.positions);
+        setBusy(false);
+        void saveKnowledgeLayout(root, memory.current.positions, graph.nodes.map(n => n.id), canPrune)
+          .catch(() => { if (active()) setError('位置未保存，请重试。'); });
+      };
+      if (graph.nodes.every(n => previous[n.id])) { finish(previous); return; }
+      setPositions(previous);
+      try {
+        worker = new Worker(new URL('../../workers/forceWorker.ts', import.meta.url), { type: 'module' });
+        worker.onmessage = (event: MessageEvent<GraphPositions>) => { worker?.terminate(); finish(event.data); };
+        worker.onerror = () => {
+          worker?.terminate();
+          if (active()) { setBusy(false); setError('地图布局计算失败，请重试。'); }
+        };
+        worker.postMessage({
+          nodes: graph.nodes.map(n => ({ id: n.id, width: GRAPH_NODE_WIDTH, height: GRAPH_NODE_HEIGHT })),
+          edges: graph.edges.map(e => ({ source: e.source, target: e.target })), positions: previous,
+        });
+      } catch {
+        if (active()) { setBusy(false); setError('地图布局计算失败，请重试。'); }
+      }
+    })();
+    return () => { generation.current++; worker?.terminate(); };
+  }, [root, graph, canPrune, loading, retry]);
+
+  const move = useCallback((id: string, x: number, y: number) => {
+    const next = { ...memory.current.positions, [id]: { x, y } };
+    memory.current = { root, positions: next };
+    setPositions(next);
+  }, [root]);
+
+  const save = useCallback(() => {
+    if (!writable || memory.current.root !== root) return;
+    const task = generation.current;
+    void saveKnowledgeLayout(root, memory.current.positions, graph.nodes.map(n => n.id), canPrune)
+      .then(() => { if (task === generation.current) setError(null); })
+      .catch(() => { if (task === generation.current) setError('位置未保存，请重试。'); });
+  }, [root, graph, canPrune, writable]);
+
+  const currentRoot = memory.current.root === root;
+  return { positions: currentRoot ? positions : {}, busy: busy || !currentRoot, error, move, save, retry: () => setRetry(n => n + 1) };
+}

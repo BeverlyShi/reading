@@ -1,6 +1,6 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-08-30 · 依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
+> 最后核实：2026-09-07（输出页统一地图、引用上下文与编辑器焦点） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
 > store / 页面 / hooks（`canvasStore`、`canvasCardStore`、`componentLibraryStore`、
 > `CanvasWorkspacePage`、`ConversationCanvas` 及其 hooks）已全部删除，退役记录见 [canvas.md](canvas.md)
 > 与 [outline.md](outline.md)。更早依据：应用外壳错误捕获机制（BEV-349）。
@@ -11,7 +11,7 @@
 > `ReaderPage/hooks/useCitationJump` 唯一消费方是助手浮层，本批删除）。
 >
 > ⚠️ 本文余下内容按四 tab 应用壳（问题 / 书库 / 资料 / 输出）尚未逐节重写，只清掉了对已删代码的
-> 现在时描述——新增的 wiki / 输出线状态未收录。
+> 现在时描述；wiki / 输出线本次补入关系地图与索引完整性，其余状态尚未逐节重写。
 
 ## 应用外壳与错误捕获（BEV-349）
 
@@ -37,11 +37,32 @@
 | `bookStore.ts` | **全局中枢**：书籍库存、导入、AI 分类动效、转写全流程（BEV-189/216；applyClassifyResult 合并多 set 调用 + patch 前实时判钉住、动效 timer 模块级管理；runTranscription 带 15 分钟无进度看门狗，BEV-298；转写成功/失败均**单次 set 原子清理** transcribingIds+transcribeProgress，无中间态；transcribeProgress 细粒度订阅于 ContentCard 内部） | 所有页面 |
 | `appTopBarStore.ts` | App 级常驻顶栏与页面之间的细通道：右侧动作区挂载点（页面 createPortal 投按钮进来）+ 沉浸阅读时整条收起 | AppTopBar、LibraryPage、ReaderPage 视图 |
 | `wikiStore.ts` | wiki 区域的根目录与扁平文件树（层级由 relPath 表达）+ 当前页 dirty 标记 | App、LibraryPage、wiki/输出各页与其 hooks |
-| `wikiIndexStore.ts` | 全库索引的内存态（不落库）：全量重建 + 单页增量，顺带编辑者归属对账与审查三态 | LibraryPage、WikiReadingView、OutputEditor、usePageReview |
+| `wikiIndexStore.ts` | 全库索引的内存态（不落库）：全量重建 + 单页增量、编辑者归属对账与审查三态；`indexedRoot` / `error` 区分当前根的可靠索引与读盘失败 | LibraryPage、WikiReadingView、OutputEditor、usePageReview、useRelationMap |
 | `translationStore.ts` | **单源化改造**：allTranslations 唯一数据源（去双数组同步）；bookTranslations 改为使用侧派生。只留阅读器一口加载：`loadBookTranslations(bookId)`（按书查询后**合并**进单源，不做全表 IO；全表口 `loadAllTranslations` 随词库页删除后已一并摘除） | ReaderPage、TranscriptReaderPage |
 | `settingsStore.ts` | 阅读器设置（字体/字号/主题） | ReaderPage |
 | `panelWidthStore.ts` | 左右面板宽度持久化 | ReaderPage |
 | `transcribeProgress.ts` | 转写进度「视图态」派生（BEV-216）：Rust 事件 → 卡片可显示进度 | LibraryPage、转写流程 |
+
+## 知识库关系地图
+
+- `services/wiki/relationMap.ts` 从当前索引的五类页面与来源 `bookId` 建图，一书可连多个来源；
+  不使用只保留一个来源的 `bookIdToSource` 枚举边。同端点边合并，但保留每种关系的方向；冲突红线、其余中性线。
+- 普通小图、大图、侧边弹出图使用完整关系网络及同一套持久坐标，不再做 20 节点裁剪或独立局部布局。
+  所有页面复用 `KnowledgeMap` 和 `GraphNodeGlyph`；输出星图及内外圈、面包屑、光标自动跟随已移除。
+- `WikiPageShell` 持有普通地图实例、嵌入目标与放大状态；主页面是稳定锚点，预览焦点只影响右栏元信息。
+  `KnowledgeMap` 在嵌入容器与 body 浮层之间切换，实例保留探索节点、世界视野中心及缩放；
+  侧边入口重新打开时显式回到主页面。小图与大图均支持悬停预览、单击固定卡片、查看关系、打开文章与回到本页。
+  从大图打开文章收回普通小图并保持探索状态；宽屏预览打开后即使右栏降档，地图仍可继续探索。
+  仅放大模式捕获模态 Esc 和键盘焦点；输出放大入口先等待 `useWikiAutoSave.flush()` 返回成功。
+- 输出页向地图提供本篇引用集合、出处块与插入回调；无引用保留空态，首条保存并进入索引后显示图，追加引用不重置视野。
+  节点卡的本篇引用状态独立于全库输出引用计数；原文片段只读取当前焦点的有效引用块。
+  从大图引用先收回，再调用编辑器 `insertWikiLink`，保留编辑器选择与实例；书和本篇不提供引用动作。
+- `useRelationMap` 批量取书名，只有当前根索引完整、加载完成且无读取错误才允许清理坐标。
+  列目录失败由 `buildWikiIndex` 抛出；store 保留同根旧索引、切根清旧索引，失败不得冒充空库。
+- `useKnowledgeMapLayout` 调用 `forceWorker` 计算坐标，旧节点固定，新节点补位置；迟到任务不得覆盖新根或用户拖动。
+  `knowledgeMapStorage.ts` 使用 SQLite `settings.wiki_graph_layout`，值为根目录到 `page:<rel>` / `book:<id>`
+  坐标的映射，串行读改写；读取失败不覆盖存量，保存失败提示并可重试。这里不新增数据库表或迁移。
+- 「未接入」只计算页面间有效边，书籍归属边不算；类型隐藏不会改变判定，也不检测孤立组件。
 
 ## Hooks（分层）
 
