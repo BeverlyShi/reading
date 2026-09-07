@@ -182,4 +182,66 @@ describe('KnowledgeMap', () => {
     expect(layout.save).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/82%/)).toBeVisible();
   });
+
+  it('平移缩放、搜索选中其他页后回到入口本页，居中并容纳关联原书，不改坐标', () => {
+    graph.edges.push({ id: 'concept-source', source: concept, target: source, conflict: false, relations: [{ source: concept, target: source, kind: 'link' }] });
+    layout.positions[concept] = { x: 200, y: 80 };
+    layout.positions[source] = { x: 900, y: 400 };
+    layout.positions['book:gone'] = { x: 1600, y: 700 };
+    const original = structuredClone(layout.positions);
+    const rect = vi.spyOn(SVGSVGElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ width: screen.queryByLabelText('节点详情') ? 560 : 800, height: 400, x: 0, y: 0, top: 0, left: 0, bottom: 400, right: 800, toJSON() {} }));
+    const callbacks = mount();
+    const svg = screen.getByTestId('knowledge-map-svg');
+    fireEvent.wheel(svg, { deltaY: -300, clientX: 150, clientY: 200 });
+    fireEvent.pointerDown(svg, { button: 0, clientX: 50, clientY: 50 });
+    fireEvent.pointerMove(svg, { clientX: 200, clientY: 200 });
+    fireEvent.pointerUp(svg, { clientX: 200, clientY: 200 });
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '重名' } });
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' });
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+    expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('data-focused', 'true');
+    fireEvent.pointerEnter(screen.getByRole('button', { name: '来源：来源' }));
+    fireEvent.click(screen.getByRole('button', { name: '回到本页' }));
+    const fit = fitKnowledgeView(layout.positions, new Set(graph.nodes.map(n => n.id)), 560, 400, layout.positions[concept])!;
+    expect(svg.firstElementChild).toHaveAttribute('transform', `translate(${fit.x},${fit.y}) scale(${fit.scale})`);
+    expect(layout.positions[concept].x * fit.scale + fit.x).toBeCloseTo(280);
+    expect(layout.positions[concept].y * fit.scale + fit.y).toBeCloseTo(200);
+    expect((layout.positions['book:gone'].x + 48) * fit.scale + fit.x).toBeLessThanOrEqual(536);
+    expect((layout.positions['book:gone'].y + 20) * fit.scale + fit.y).toBeLessThanOrEqual(376);
+    expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-focused', 'true');
+    expect(document.querySelector('[data-node="book:gone"]')).toHaveAttribute('opacity', '0.25');
+    expect(screen.getByRole('combobox')).toHaveValue('');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(layout.positions).toEqual(original);
+    expect(layout.move).not.toHaveBeenCalled();
+    expect(layout.save).not.toHaveBeenCalled();
+    expect(callbacks.onClose).not.toHaveBeenCalled();
+    expect(callbacks.onOpenPage).not.toHaveBeenCalled();
+    rect.mockRestore();
+  });
+
+  it('回到本页恢复全部类型并退出未接入，入口页面不随搜索改变；本页不存在时禁用', () => {
+    mount();
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '来源' } });
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+    expect(document.querySelector(`[data-node="${source}"]`)).toHaveAttribute('data-focused', 'true');
+    for (const label of ['问题', '来源', '概念', '实体', '输出', '书']) fireEvent.click(screen.getByRole('checkbox', { name: label }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '只看未接入' }));
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '重名' } });
+    fireEvent.click(screen.getByRole('button', { name: '回到本页' }));
+    for (const label of ['问题', '来源', '概念', '实体', '输出', '书']) expect(screen.getByRole('checkbox', { name: label })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: '只看未接入' })).not.toBeChecked();
+    expect(screen.getByRole('combobox')).toHaveValue('');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(document.querySelectorAll('[data-node]')).toHaveLength(graph.nodes.length);
+    expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-focused', 'true');
+    expect(layout.move).not.toHaveBeenCalled();
+    expect(layout.save).not.toHaveBeenCalled();
+  });
+
+  it('入口本页已不存在时禁用回到本页', () => {
+    graph = { ...graph, nodes: graph.nodes.filter(n => n.id !== concept), edges: [] };
+    mount();
+    expect(screen.getByRole('button', { name: '回到本页' })).toBeDisabled();
+  });
 });

@@ -11,15 +11,16 @@ const TYPES: RelationMapNodeType[] = ['question', 'source', 'concept', 'entity',
 const typeLabel = (type: RelationMapNodeType) => type === 'book' ? '书' : TYPE_META[type].label;
 type View = { x: number; y: number; scale: number };
 
-export function fitKnowledgeView(positions: GraphPositions, visible: Set<string>, width: number, height: number): View | null {
+export function fitKnowledgeView(positions: GraphPositions, visible: Set<string>, width: number, height: number, center?: GraphPoint): View | null {
   const points = [...visible].map(id => positions[id]).filter(Boolean);
   if (!points.length || width <= 48 || height <= 48) return null;
   const left = Math.min(...points.map(p => p.x)) - GRAPH_NODE_WIDTH / 2;
   const right = Math.max(...points.map(p => p.x)) + GRAPH_NODE_WIDTH / 2;
   const top = Math.min(...points.map(p => p.y)) - GRAPH_NODE_HEIGHT / 2;
   const bottom = Math.max(...points.map(p => p.y)) + GRAPH_NODE_HEIGHT / 2;
-  const scale = Math.min(1, (width - 48) / (right - left), (height - 48) / (bottom - top));
-  return { scale, x: width / 2 - (left + right) / 2 * scale, y: height / 2 - (top + bottom) / 2 * scale };
+  const x = center?.x ?? (left + right) / 2, y = center?.y ?? (top + bottom) / 2;
+  const scale = Math.min(1, (width - 48) / (2 * Math.max(x - left, right - x)), (height - 48) / (2 * Math.max(y - top, bottom - y)));
+  return { scale, x: width / 2 - x * scale, y: height / 2 - y * scale };
 }
 
 export function visibleKnowledgeNodes(graph: RelationMap, types: Set<RelationMapNodeType>, onlyUnconnected: boolean): Set<string> {
@@ -60,6 +61,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const [types, setTypes] = useState(() => new Set(TYPES));
   const [onlyUnconnected, setOnlyUnconnected] = useState(false);
   const [fitRequested, setFitRequested] = useState(false);
+  const [homeRequested, setHomeRequested] = useState(false);
   const [query, setQuery] = useState('');
   const [candidatesOpen, setCandidatesOpen] = useState(false);
   const [candidateIndex, setCandidateIndex] = useState(0);
@@ -77,6 +79,19 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     const term = query.trim().toLocaleLowerCase();
     return term ? graph.nodes.filter(n => n.title.toLocaleLowerCase().includes(term)) : [];
   }, [graph, query]);
+  const homeNeighborhood = useMemo(() => {
+    const result = new Set([centerId]);
+    for (const edge of graph.edges) {
+      if (edge.source === centerId) result.add(edge.target);
+      if (edge.target === centerId) result.add(edge.source);
+    }
+    for (const edge of graph.edges) {
+      for (const relation of edge.relations) {
+        if (relation.kind === 'book' && result.has(relation.source)) result.add(relation.target);
+      }
+    }
+    return result;
+  }, [graph, centerId]);
   const highlights = useMemo(() => {
     const id = hoverId ?? focused?.id;
     if (!id) return null;
@@ -103,6 +118,16 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     else if (node.page) { onClose(); onOpenPage(node.page.rel); }
   };
   const clearFilters = () => { setTypes(new Set(TYPES)); setOnlyUnconnected(false); };
+  const returnHome = () => {
+    clearFilters();
+    setQuery('');
+    setCandidatesOpen(false);
+    setHoverId(null);
+    setLocateId(null);
+    setFitRequested(false);
+    setFocusId(centerId);
+    setHomeRequested(true);
+  };
 
   useEffect(() => {
     centered.current = false;
@@ -113,6 +138,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     setCandidatesOpen(false);
     setLocateId(null);
     setFitRequested(false);
+    setHomeRequested(false);
     setHoverId(null);
     pointers.current.clear();
     drag.current = null;
@@ -167,6 +193,15 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     if (next) { viewRef.current = next; centered.current = true; setView(next); }
     setFitRequested(false);
   }, [fitRequested, layout.busy, layout.positions, visible, size]);
+
+  useLayoutEffect(() => {
+    const point = layout.positions[centerId];
+    if (!homeRequested || layout.busy || !point) return;
+    const rect = svgRef.current?.getBoundingClientRect();
+    const next = fitKnowledgeView(layout.positions, homeNeighborhood, rect?.width || size.width, rect?.height || size.height, point);
+    if (next) { viewRef.current = next; centered.current = true; setView(next); }
+    setHomeRequested(false);
+  }, [homeRequested, layout.busy, layout.positions, homeNeighborhood, centerId, size]);
 
   useEffect(() => {
     if (focusId && nodes.has(focusId) && !visible.has(focusId)) setFocusId(null);
@@ -341,7 +376,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
             </svg>
             {(loading || layout.busy) && <div role="status" className="pointer-events-none absolute top-3 left-3 rounded bg-background/90 px-3 py-2 text-xs text-muted-foreground">{loading ? '正在读取知识库…' : '正在计算地图位置…'}</div>}
             {!loading && !layout.busy && !error && !layout.error && !visible.size && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-sm text-muted-foreground"><p>{!graph.nodes.length ? '知识库中还没有页面' : onlyUnconnected && !unconnected.size ? '所有页面都已有关联' : '当前类型筛选下没有结果'}</p>{!!graph.nodes.length && <button type="button" className="text-primary underline" onClick={clearFilters}>清除筛选</button>}</div>}
-            <div className="absolute bottom-2 left-3 rounded bg-background/80 px-2 py-1 text-[11px] text-muted-foreground">拖空白平移 · 滚轮或双指缩放 · 双击打开 · {Math.round(view.scale * 100)}%</div>
+            <div className="absolute bottom-12 left-3 rounded bg-background/80 px-2 py-1 text-[11px] text-muted-foreground">拖空白平移 · 滚轮或双指缩放 · 双击打开 · {Math.round(view.scale * 100)}%</div>
+            <button type="button" disabled={!nodes.has(centerId)} onClick={returnHome} className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-background/95 px-4 py-1.5 text-xs shadow-sm hover:bg-muted disabled:cursor-default disabled:opacity-40">回到本页</button>
           </div>
           {focused && <aside className="w-60 shrink-0 overflow-y-auto border-l border-border p-4" aria-label="节点详情">
             <p className="text-xs text-muted-foreground">{typeLabel(focused.type)}</p><h3 className="mt-1 break-words text-sm font-semibold">{focused.title}</h3>
