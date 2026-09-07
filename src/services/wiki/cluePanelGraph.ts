@@ -8,7 +8,7 @@
  * 邻居仍走 localGraph：关系类型、强弱口径与右侧关系图同一套，不另立标准。
  */
 
-import { buildLocalGraph, KIND_RANK, type RelationKind } from './localGraph';
+import { buildLocalGraph, KIND_RANK, RELATION_KIND_LABEL, type RelationKind } from './localGraph';
 import { resolveName, type WikiNameIndex } from './pageView';
 import type { WikiIndex, WikiPage } from './wikiIndex';
 
@@ -32,18 +32,8 @@ export const TITLE_CLIP = 6;
 /** 一个节点最多长出几个邻居——再多就成毛球，剩下的去溢出列表里看 */
 export const CLUE_PER_NODE = 10;
 
-/**
- * 面板上的关系文案：一律说人话。
- * 关系图那边的 RELATION_KIND_LABEL 照磁盘键名写（`depends_on` / `conflicts_with`），
- * 那是给「对着页头找关系」的人看的；线索面板是写作时扫一眼的东西，键名在这儿只添噪音。
- */
-export const STAR_KIND_LABEL: Record<RelationKind, string> = {
-  parent: '父级',
-  related: '相关',
-  depends: '依赖',
-  conflict: '冲突',
-  link: '链接',
-};
+/** 写作线索与普通关系图共用人话文案。 */
+export const STAR_KIND_LABEL = RELATION_KIND_LABEL;
 
 const RAD = Math.PI / 180;
 

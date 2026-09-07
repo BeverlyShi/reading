@@ -82,7 +82,7 @@ describe('RailPanel · 三档', () => {
     expect(screen.queryByText('局部关系图 · 久期是什么')).toBeNull();
     const head = screen.getByText('局部关系图').parentElement!;
     const names = within(head).getAllByRole('button').map(b => b.getAttribute('aria-label') ?? b.textContent);
-    expect(names.slice(-2)).toEqual(['放大关系图', '关闭']);
+    expect(names.slice(-2)).toEqual(['打开知识库地图', '关闭']);
   });
 
   it('icon 档出被引数角标：这一页被一篇输出引用过', async () => {
@@ -115,6 +115,20 @@ describe('RailPanel · 三档', () => {
     expect(screen.getByText('线索面板 · 久期是什么')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
     expect(screen.queryByText('面板正文')).toBeNull();
+  });
+
+  it('地图在上层时 Escape 不会连带关闭小图浮层', async () => {
+    await renderRail('icon');
+    fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
+    const map = document.createElement('div');
+    map.dataset.knowledgeMap = 'true';
+    document.body.appendChild(map);
+    try {
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.getByTestId('relation-graph-edges')).toBeTruthy();
+    } finally { map.remove(); }
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('relation-graph-edges')).toBeNull();
   });
 });
 

@@ -1,6 +1,6 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-08-30 · 依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
+> 最后核实：2026-09-07（知识库关系地图、索引读取状态与输出保存） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
 > store / 页面 / hooks（`canvasStore`、`canvasCardStore`、`componentLibraryStore`、
 > `CanvasWorkspacePage`、`ConversationCanvas` 及其 hooks）已全部删除，退役记录见 [canvas.md](canvas.md)
 > 与 [outline.md](outline.md)。更早依据：应用外壳错误捕获机制（BEV-349）。
@@ -11,7 +11,7 @@
 > `ReaderPage/hooks/useCitationJump` 唯一消费方是助手浮层，本批删除）。
 >
 > ⚠️ 本文余下内容按四 tab 应用壳（问题 / 书库 / 资料 / 输出）尚未逐节重写，只清掉了对已删代码的
-> 现在时描述——新增的 wiki / 输出线状态未收录。
+> 现在时描述；wiki / 输出线本次补入关系地图与索引完整性，其余状态尚未逐节重写。
 
 ## 应用外壳与错误捕获（BEV-349）
 
@@ -37,11 +37,28 @@
 | `bookStore.ts` | **全局中枢**：书籍库存、导入、AI 分类动效、转写全流程（BEV-189/216；applyClassifyResult 合并多 set 调用 + patch 前实时判钉住、动效 timer 模块级管理；runTranscription 带 15 分钟无进度看门狗，BEV-298；转写成功/失败均**单次 set 原子清理** transcribingIds+transcribeProgress，无中间态；transcribeProgress 细粒度订阅于 ContentCard 内部） | 所有页面 |
 | `appTopBarStore.ts` | App 级常驻顶栏与页面之间的细通道：右侧动作区挂载点（页面 createPortal 投按钮进来）+ 沉浸阅读时整条收起 | AppTopBar、LibraryPage、ReaderPage 视图 |
 | `wikiStore.ts` | wiki 区域的根目录与扁平文件树（层级由 relPath 表达）+ 当前页 dirty 标记 | App、LibraryPage、wiki/输出各页与其 hooks |
-| `wikiIndexStore.ts` | 全库索引的内存态（不落库）：全量重建 + 单页增量，顺带编辑者归属对账与审查三态 | LibraryPage、WikiReadingView、OutputEditor、usePageReview |
+| `wikiIndexStore.ts` | 全库索引的内存态（不落库）：全量重建 + 单页增量、编辑者归属对账与审查三态；`indexedRoot` / `error` 区分当前根的可靠索引与读盘失败 | LibraryPage、WikiReadingView、OutputEditor、usePageReview、useRelationMap |
 | `translationStore.ts` | **单源化改造**：allTranslations 唯一数据源（去双数组同步）；bookTranslations 改为使用侧派生。只留阅读器一口加载：`loadBookTranslations(bookId)`（按书查询后**合并**进单源，不做全表 IO；全表口 `loadAllTranslations` 随词库页删除后已一并摘除） | ReaderPage、TranscriptReaderPage |
 | `settingsStore.ts` | 阅读器设置（字体/字号/主题） | ReaderPage |
 | `panelWidthStore.ts` | 左右面板宽度持久化 | ReaderPage |
 | `transcribeProgress.ts` | 转写进度「视图态」派生（BEV-216）：Rust 事件 → 卡片可显示进度 | LibraryPage、转写流程 |
+
+## 知识库关系地图
+
+- `services/wiki/relationMap.ts` 从当前索引的五类页面与来源 `bookId` 建图，一书可连多个来源；
+  不使用只保留一个来源的 `bookIdToSource` 枚举边。同端点边合并，但保留每种关系的方向；冲突红线、其余中性线。
+- `RelationGraph` 展示一跳页面、已显示邻居间关系及来源原书例外，最多 20 个非中心节点；
+  `localRelationMapLayout.ts` 按标签占位缩减成组候选，保持可读性。普通图与 `KnowledgeMap`、
+  输出 `CluePanel` 复用 `GraphNodeGlyph`；星图仍按极坐标与回忆卡规则工作。
+- `WikiPageShell` 持有地图开关与入口页面，普通图、输出星图、窄屏和右栏收纳浮层统一接入；
+  `KnowledgeMap` portal 到 body，搜索、单击聚焦、双击打开与类型 / 未接入筛选均在浮层内。
+  右栏捕获 Esc 时让位给地图，地图关闭不连带关预览栏。输出入口先等待 `useWikiAutoSave.flush()` 返回成功。
+- `useRelationMap` 批量取书名，只有当前根索引完整、加载完成且无读取错误才允许清理坐标。
+  列目录失败由 `buildWikiIndex` 抛出；store 保留同根旧索引、切根清旧索引，失败不得冒充空库。
+- `useKnowledgeMapLayout` 调用 `forceWorker` 计算坐标，旧节点固定，新节点补位置；迟到任务不得覆盖新根或用户拖动。
+  `knowledgeMapStorage.ts` 使用 SQLite `settings.wiki_graph_layout`，值为根目录到 `page:<rel>` / `book:<id>`
+  坐标的映射，串行读改写；读取失败不覆盖存量，保存失败提示并可重试。这里不新增数据库表或迁移。
+- 「未接入」只计算页面间有效边，书籍归属边不算；类型隐藏不会改变判定，也不检测孤立组件。
 
 ## Hooks（分层）
 

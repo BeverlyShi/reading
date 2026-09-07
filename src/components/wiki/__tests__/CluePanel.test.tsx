@@ -70,6 +70,7 @@ async function renderPanel(files: Record<string, string> = FILES, cursorRels?: s
   const onOpenPage = vi.fn();
   const onCite = vi.fn();
   const onBrowse = vi.fn();
+  const onOpenMap = vi.fn();
   const panel = (rels?: string[]) => (
     <CluePanel
       outputRel={out}
@@ -78,12 +79,13 @@ async function renderPanel(files: Record<string, string> = FILES, cursorRels?: s
       onCite={onCite}
       onBrowse={onBrowse}
       cursorRels={rels}
+      onOpenMap={onOpenMap}
     />
   );
   const view = render(panel(cursorRels));
   // 光标挪到别的段落：重渲染换一套 cursorRels
   const moveCursor = (rels: string[]) => view.rerender(panel(rels));
-  return { onOpenPage, onCite, onBrowse, moveCursor };
+  return { onOpenPage, onCite, onBrowse, onOpenMap, moveCursor };
 }
 
 /** 图上的某个节点；ring 不给就不挑圈（同一页可能内外圈各有一个） */
@@ -96,6 +98,21 @@ const recallText = () => screen.getByTestId('clue-recall').textContent ?? '';
 const crumbs = () => [...document.querySelectorAll('[data-clue-crumb]')] as HTMLElement[];
 
 describe('CluePanel', () => {
+  it('空星图也保留地图入口，点击不会打开知识页', async () => {
+    const { onOpenMap, onOpenPage } = await renderPanel({ [OUT]: '还没有引用。' });
+    fireEvent.click(screen.getByRole('button', { name: '打开知识库地图' }));
+    expect(onOpenMap).toHaveBeenCalledOnce();
+    expect(onOpenPage).not.toHaveBeenCalled();
+  });
+
+  it('星图钻取后仍使用同一地图入口，不把面包屑圆心传成入口页面', async () => {
+    const { onOpenMap } = await renderPanel();
+    fireEvent.click(screen.getByRole('button', { name: '以它为中心' }));
+    fireEvent.click(screen.getByRole('button', { name: '打开知识库地图' }));
+    expect(onOpenMap.mock.calls).toHaveLength(1);
+    expect(onOpenMap).not.toHaveBeenCalledWith(CORE);
+  });
+
   it('一页都还没引用：出空态与「浏览知识库」', async () => {
     const { onBrowse } = await renderPanel({ [OUT]: '还什么都没写。' });
     expect(screen.getByText(/这里会浮现与它相关的线索/)).toBeTruthy();

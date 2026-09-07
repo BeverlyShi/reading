@@ -1,0 +1,79 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { GraphPositions, RelationMap } from '@/services/wiki/relationMapTypes';
+const storage = vi.hoisted(() => ({ readKnowledgeLayout: vi.fn(), saveKnowledgeLayout: vi.fn() }));
+vi.mock('@/services/wiki/knowledgeMapStorage', () => storage);
+import { useKnowledgeMapLayout } from '../useKnowledgeMapLayout';
+
+class FakeWorker {
+  static instances: FakeWorker[] = [];
+  onmessage?: (e: { data: GraphPositions }) => void;
+  onerror?: () => void;
+  postMessage = vi.fn();
+  terminate = vi.fn();
+  constructor() { FakeWorker.instances.push(this); }
+}
+const graph: RelationMap = { nodes: [{ id: 'page:x', title: 'X', type: 'concept', summary: '', available: true, outputCitations: 0 }], edges: [] };
+
+describe('整库地图异步布局', () => {
+  beforeEach(() => {
+    FakeWorker.instances = [];
+    vi.stubGlobal('Worker', FakeWorker);
+    storage.readKnowledgeLayout.mockReset().mockResolvedValue({});
+    storage.saveKnowledgeLayout.mockReset().mockResolvedValue(undefined);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('切换根目录后不接受旧 worker 结果，只保存当前根的位置', async () => {
+    const hook = renderHook(({ root }) => useKnowledgeMapLayout(root, graph, true, false), { initialProps: { root: '/a' } });
+    await waitFor(() => expect(FakeWorker.instances).toHaveLength(1));
+    const old = FakeWorker.instances[0];
+    hook.rerender({ root: '/b' });
+    await waitFor(() => expect(FakeWorker.instances).toHaveLength(2));
+    act(() => old.onmessage?.({ data: { 'page:x': { x: 99, y: 99 } } }));
+    expect(hook.result.current.positions).toEqual({});
+    expect(storage.saveKnowledgeLayout).not.toHaveBeenCalled();
+    act(() => FakeWorker.instances[1].onmessage?.({ data: { 'page:x': { x: 1, y: 2 } } }));
+    await waitFor(() => expect(storage.saveKnowledgeLayout).toHaveBeenCalledWith('/b', { 'page:x': { x: 1, y: 2 } }, ['page:x'], true));
+    expect(old.terminate).toHaveBeenCalled();
+  });
+
+  it('正在加载不布局不保存；不完整索引保存时不清旧节点', async () => {
+    storage.readKnowledgeLayout.mockResolvedValue({ 'page:x': { x: 2, y: 3 }, missing: { x: 8, y: 9 } });
+    const hook = renderHook(({ loading }) => useKnowledgeMapLayout('/a', graph, false, loading), { initialProps: { loading: true } });
+    expect(storage.readKnowledgeLayout).not.toHaveBeenCalled();
+    hook.rerender({ loading: false });
+    await waitFor(() => expect(hook.result.current.busy).toBe(false));
+    expect(FakeWorker.instances).toHaveLength(0);
+    expect(storage.saveKnowledgeLayout).toHaveBeenCalledWith('/a', { 'page:x': { x: 2, y: 3 }, missing: { x: 8, y: 9 } }, ['page:x'], false);
+  });
+
+  it('位置读取失败不能写回，位置保存失败保留画面并可重试', async () => {
+    storage.readKnowledgeLayout.mockRejectedValueOnce(new Error('read failed'));
+    const hook = renderHook(() => useKnowledgeMapLayout('/a', graph, true, false));
+    await waitFor(() => expect(hook.result.current.error).toContain('读取失败'));
+    expect(storage.saveKnowledgeLayout).not.toHaveBeenCalled();
+    storage.readKnowledgeLayout.mockResolvedValue({ 'page:x': { x: 2, y: 3 } });
+    storage.saveKnowledgeLayout.mockRejectedValueOnce(new Error('write failed'));
+    act(() => hook.result.current.retry());
+    await waitFor(() => expect(hook.result.current.error).toContain('位置未保存'));
+    expect(hook.result.current.positions['page:x']).toEqual({ x: 2, y: 3 });
+    act(() => { hook.result.current.move('page:x', 7, 8); });
+    act(() => hook.result.current.save());
+    await waitFor(() => expect(hook.result.current.error).toBe(null));
+    expect(storage.saveKnowledgeLayout).toHaveBeenLastCalledWith('/a', { 'page:x': { x: 7, y: 8 } }, ['page:x'], true);
+  });
+
+  it('增量 worker 与拖动交错时，迟到结果仅补新点，不覆盖拖动位置', async () => {
+    storage.readKnowledgeLayout.mockResolvedValue({ 'page:x': { x: 2, y: 3 } });
+    const hook = renderHook(({ data }) => useKnowledgeMapLayout('/a', data, true, false), { initialProps: { data: graph } });
+    await waitFor(() => expect(hook.result.current.busy).toBe(false));
+    const expanded = { ...graph, nodes: [...graph.nodes, { ...graph.nodes[0], id: 'page:new' }] };
+    hook.rerender({ data: expanded });
+    await waitFor(() => expect(FakeWorker.instances).toHaveLength(1));
+    act(() => hook.result.current.move('page:x', 70, 80));
+    act(() => FakeWorker.instances[0].onmessage?.({ data: { 'page:x': { x: 2, y: 3 }, 'page:new': { x: 90, y: 10 } } }));
+    expect(hook.result.current.positions).toEqual({ 'page:x': { x: 70, y: 80 }, 'page:new': { x: 90, y: 10 } });
+    await waitFor(() => expect(storage.saveKnowledgeLayout).toHaveBeenLastCalledWith('/a', { 'page:x': { x: 70, y: 80 }, 'page:new': { x: 90, y: 10 } }, ['page:x', 'page:new'], true));
+  });
+});

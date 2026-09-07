@@ -15,6 +15,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { Maximize2 } from 'lucide-react';
 import {
   buildStarGraph,
   citedRels,
@@ -32,12 +33,14 @@ import { findBlockText } from '@/services/wiki/blockIds';
 import { type RelationKind } from '@/services/wiki/localGraph';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { readFile } from '@/services/wiki/wikiService';
-import type { WikiIndex, WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
+import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
+import type { RelationMapNode } from '@/services/wiki/relationMapTypes';
 import { useWikiStore } from '@/stores/wikiStore';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import type { OpenPeek } from './peekContext';
 import { cn } from '@/lib/utils';
 import { EDGE_STYLE, TYPE_META } from './wikiVisuals';
+import { GraphNodeGlyph } from './GraphNodeGlyph';
 
 /** 量不出宽度时的兜底（jsdom 与首帧）：面板 400 减掉外壳与卡片的内边距 */
 const GRAPH_W_FALLBACK = 300;
@@ -58,14 +61,9 @@ function dotClass(page: WikiPage, size: string): string {
   return cn(size, 'shrink-0', meta.dot, meta.square ? 'rounded-[2px]' : 'rounded-full');
 }
 
-/** 未引用节点的内核只描边不填色。Tailwind 扫的是字面量，border 版不能由 dot 拼出来 */
-const TYPE_BORDER: Record<WikiPageType, string> = {
-  question: 'border-warning',
-  source: 'border-type-epub',
-  concept: 'border-type-article',
-  entity: 'border-type-video',
-  output: 'border-primary',
-};
+function mapNode(page: WikiPage): RelationMapNode {
+  return { id: `page:${page.rel}`, type: page.type, title: page.title, summary: page.summary, page, available: true, outputCitations: 0 };
+}
 
 /** rel → markdown 的短缓存：回忆卡换来换去只读一次盘（口径同编辑器里的出处浮层） */
 const MARKDOWN_TTL = 30_000;
@@ -95,7 +93,7 @@ interface PanelState {
 const initState = (outputRel: string): PanelState =>
   ({ stack: [outputRel], active: null, sel: null, overflow: null, cursorKey: null });
 
-export function CluePanel({ outputRel, index, openRels, onOpenPage, onCite, onBrowse, cursorRels }: {
+export function CluePanel({ outputRel, index, openRels, onOpenPage, onCite, onBrowse, cursorRels, onOpenMap }: {
   outputRel: string;
   index: WikiIndex;
   /** 已在右侧开着预览栏的页面：标题变主色，与关系图同一套提示 */
@@ -107,6 +105,7 @@ export function CluePanel({ outputRel, index, openRels, onOpenPage, onCite, onBr
   onBrowse: () => void;
   /** 正文光标所在段落里引用到的页面；空数组＝那一段没有引用 */
   cursorRels?: string[];
+  onOpenMap?: () => void;
 }) {
   const root = useWikiStore(s => s.root);
   const [follow, setFollow] = useState(true);
@@ -226,7 +225,7 @@ export function CluePanel({ outputRel, index, openRels, onOpenPage, onCite, onBr
   if (cited.length === 0) {
     return (
       <div className="w-full max-w-[400px] rounded-xl border border-border bg-card p-3.5">
-        <PanelHead follow={follow} onToggle={() => setFollow(f => !f)} />
+        <PanelHead follow={follow} onToggle={() => setFollow(f => !f)} onOpenMap={onOpenMap} />
         <EmptyState onBrowse={onBrowse} />
       </div>
     );
@@ -234,7 +233,7 @@ export function CluePanel({ outputRel, index, openRels, onOpenPage, onCite, onBr
 
   return (
     <div className="w-full max-w-[400px] flex flex-col gap-2.5">
-      <PanelHead follow={follow} onToggle={() => setFollow(f => !f)} />
+      <PanelHead follow={follow} onToggle={() => setFollow(f => !f)} onOpenMap={onOpenMap} />
 
       <div className="flex flex-wrap items-center gap-1 min-h-5 text-[11px] text-muted-foreground">
         {state.stack.map((rel, i) => {
@@ -296,22 +295,12 @@ export function CluePanel({ outputRel, index, openRels, onOpenPage, onCite, onBr
               data-clue-ring={0}
               onClick={() => pick(center)}
               title={center.page.title}
-              style={{ left: center.x - 50, top: center.y - 15, width: 100 }}
-              className={cn(
-                'absolute z-[3] h-[30px] flex items-center justify-center gap-1.5 px-2.5 text-[12px] font-medium',
-                center.page.rel === outputRel
-                  ? 'rounded-md bg-primary text-primary-foreground'
-                  : 'rounded-[9px] border border-primary bg-primary/10 text-foreground',
-                state.sel === center.page.rel && 'ring-4 ring-primary/15',
-              )}
+              style={{ left: center.x - 48, top: center.y - 12, width: 96, height: 40 }}
+              className="absolute z-[3] text-[12px] font-medium"
             >
-              <span
-                className={cn(
-                  'w-1.5 h-1.5 shrink-0 rounded-[2px]',
-                  center.page.rel === outputRel ? 'bg-primary-foreground' : TYPE_META[center.page.type].dot,
-                )}
-              />
-              <span className="truncate">{clipTitle(center.page.title)}</span>
+              <svg width={96} height={40} className="overflow-visible" aria-hidden="true">
+                <GraphNodeGlyph node={mapNode(center.page)} x={48} y={20} focused cited previewed={openRels?.has(center.page.rel)} />
+              </svg>
             </button>
           )}
 
@@ -334,6 +323,7 @@ export function CluePanel({ outputRel, index, openRels, onOpenPage, onCite, onBr
                 onPick={() => pick(node)}
                 onCite={cite}
                 onOpenPage={onOpenPage}
+                previewed={openRels?.has(node.page.rel)}
               />
             );
           })}
@@ -408,10 +398,15 @@ function useQuote(root: string | null, recall: StarRecall | null, index: WikiInd
   return quote;
 }
 
-function PanelHead({ follow, onToggle }: { follow: boolean; onToggle: () => void }) {
+function PanelHead({ follow, onToggle, onOpenMap }: { follow: boolean; onToggle: () => void; onOpenMap?: () => void }) {
   return (
     <div className="flex items-center gap-2">
       <span className="flex-1 text-[13px] font-semibold">线索</span>
+      {onOpenMap && (
+        <button onClick={onOpenMap} title="打开知识库地图" aria-label="打开知识库地图" className="h-6 w-6 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted">
+          <Maximize2 className="h-3.5 w-3.5" />
+        </button>
+      )}
       <button
         onClick={onToggle}
         aria-pressed={follow}
@@ -472,7 +467,7 @@ function EmptyState({ onBrowse }: { onBrowse: () => void }) {
 
 // ── 图上的节点 ────────────────────────────────────────────────────────────
 
-function StarDot({ node, selected, onCursor, detail, open, onOpenChange, onPick, onCite, onOpenPage }: {
+function StarDot({ node, selected, onCursor, detail, open, onOpenChange, onPick, onCite, onOpenPage, previewed }: {
   node: StarNode;
   selected: boolean;
   /** 光标所在段落引用了它 */
@@ -484,6 +479,7 @@ function StarDot({ node, selected, onCursor, detail, open, onOpenChange, onPick,
   onPick: () => void;
   onCite: (page: WikiPage) => void;
   onOpenPage: OpenPeek;
+  previewed?: boolean;
 }) {
   const overflow = node.overflow !== undefined;
   const meta = TYPE_META[node.page.type];
@@ -503,21 +499,15 @@ function StarDot({ node, selected, onCursor, detail, open, onOpenChange, onPick,
           'absolute flex items-center justify-center rounded-full transition-shadow',
           overflow
             ? 'bg-muted text-[9px] tabular-nums text-muted-foreground'
-            : node.cited
-              ? 'border border-primary bg-primary/10'
-              : 'border border-dashed border-border bg-card',
+            : 'bg-card',
           node.conflict && 'border-solid border-danger',
           (selected || onCursor) && (node.conflict ? 'z-[9] ring-4 ring-danger/15' : 'z-[9] ring-4 ring-primary/15'),
         )}
       >
         {overflow ? `+${node.overflow}` : (
-          <span
-            className={cn(
-              'w-[9px] h-[9px] shrink-0',
-              meta.square ? 'rounded-[2px]' : 'rounded-full',
-              node.cited ? meta.dot : cn('border-[1.5px] bg-transparent', TYPE_BORDER[node.page.type]),
-            )}
-          />
+          <svg width={24} height={24} className="overflow-visible shrink-0 pointer-events-none" aria-hidden="true">
+            <GraphNodeGlyph node={mapNode(node.page)} x={12} y={20} cited={node.cited} focused={selected || onCursor} previewed={previewed} labelVisible={false} />
+          </svg>
         )}
       </PopoverTrigger>
       {detail && !overflow && (

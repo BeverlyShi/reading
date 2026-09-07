@@ -44,10 +44,11 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
   paused?: boolean;
   /** 落盘成功后把新基线交回外层，dirty 随之归零 */
   onSaved: (text: string) => void;
-}): { state: WikiSaveState; flush: () => Promise<void> } {
+}): { state: WikiSaveState; flush: () => Promise<boolean> } {
   const [state, setState] = useState<WikiSaveState>('saved');
   const pendingWrite = useRef<PendingWrite | null>(null);
   const pendingCommit = useRef<{ root: string; rel: string } | null>(null);
+  const writing = useRef<Promise<void> | null>(null);
   const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onSavedRef = useRef(onSaved);
@@ -67,31 +68,38 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
   }, []);
 
   const doWrite = useCallback(async () => {
+    // 地图打开前的 flush 必须等正在进行的自动保存完成。
+    while (writing.current) await writing.current;
     const job = pendingWrite.current;
     if (!job) return;
     pendingWrite.current = null;
     setState('saving');
-    try {
-      await writeFile(job.root, job.rel, job.text, { commit: false });
-      // 先落归属再让任何一次扫描发生：指纹得赶在 reconcile 前推到刚写下去的这一版，
-      // 否则自己的保存会被对账当成外部 agent 改的（见 pageAttribution）
-      await markUserEdit(job.root, job.rel, job.text).catch(() => {});
-      onSavedRef.current(job.text);
-      setState('saved');
-      pendingCommit.current = { root: job.root, rel: job.rel };
-      if (commitTimer.current) clearTimeout(commitTimer.current);
-      commitTimer.current = setTimeout(() => { void doCommit(); }, COMMIT_IDLE_MS);
-    } catch {
-      // 放回去等下一次 flush 再试，别把用户的改动吞掉
-      pendingWrite.current = job;
-      setState('error');
-    }
+    const task = (async () => {
+      try {
+        await writeFile(job.root, job.rel, job.text, { commit: false });
+        // 先落归属再扫描，防止自己的保存被对账成外部编辑。
+        await markUserEdit(job.root, job.rel, job.text).catch(() => {});
+        onSavedRef.current(job.text);
+        setState('saved');
+        pendingCommit.current = { root: job.root, rel: job.rel };
+        if (commitTimer.current) clearTimeout(commitTimer.current);
+        commitTimer.current = setTimeout(() => { void doCommit(); }, COMMIT_IDLE_MS);
+      } catch {
+        // 保留最新草稿，旧版本写入失败不能覆盖其间的新输入。
+        if (!pendingWrite.current) pendingWrite.current = job;
+        setState('error');
+      }
+    })();
+    writing.current = task;
+    await task;
+    if (writing.current === task) writing.current = null;
   }, [doCommit]);
 
   const flush = useCallback(async () => {
     clearTimers();
     await doWrite();
     await doCommit();
+    return pendingWrite.current === null;
   }, [clearTimers, doWrite, doCommit]);
 
   // 内容变了就排一次落盘；期间继续敲字只是把闹钟往后推

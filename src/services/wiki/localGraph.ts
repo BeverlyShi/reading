@@ -45,13 +45,13 @@ export const KIND_RANK: Record<RelationKind, number> = {
 
 export const RELATION_KINDS: RelationKind[] = ['parent', 'related', 'depends', 'conflict', 'link'];
 
-/** 图例与节点 title 上的文案：页头里的关系照磁盘键名写，正文链接说人话 */
+/** 页面关系的人话文案，地图与写作线索共用。 */
 export const RELATION_KIND_LABEL: Record<RelationKind, string> = {
-  parent: '父子',
-  related: 'related',
-  depends: 'depends_on',
-  conflict: 'conflicts_with',
-  link: '正文链接',
+  parent: '父级',
+  related: '相关',
+  depends: '依赖',
+  conflict: '冲突',
+  link: '链接',
 };
 
 export function emptyLocalGraph(): LocalGraph {

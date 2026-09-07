@@ -150,6 +150,9 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
   }, [title, rel, root, flush, refreshTree, refreshSoon, onRenamed]);
 
   const titleInput = useRef<HTMLInputElement>(null);
+  const prepareMap = async () => {
+    if (!await flush()) throw new Error('保存失败');
+  };
 
   return (
     <div className="flex flex-col h-full bg-background">
@@ -205,7 +208,8 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
             names={names}
             onOpenPage={onOpenPage}
             onOpenBook={onOpenBook}
-            sidebar={(openPage, openRels) => (
+            beforeOpenMap={prepareMap}
+            sidebar={(openPage, openRels, openMap) => (
               <CluePanel
                 outputRel={rel}
                 index={index}
@@ -214,6 +218,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
                 onCite={p => editorRef.current?.insertWikiLink(p.title)}
                 onBrowse={onBrowse}
                 cursorRels={cursorRels}
+                onOpenMap={openMap}
               />
             )}
             body={openLink => (

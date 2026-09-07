@@ -16,7 +16,8 @@
  * 正文位置换成输出编辑器，多栏并置因此与 wiki 页一模一样；右栏则由 sidebar 整个换成线索面板。
  */
 
-import { type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { toast } from 'sonner';
 import { X } from 'lucide-react';
 import type { WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
@@ -28,8 +29,10 @@ import { RailPanel, type RailTier } from './RailPanel';
 import { RelationGraph } from './RelationGraph';
 import { GAP, usePeekColumns } from './usePeekColumns';
 import { typeDotClass } from './wikiVisuals';
+import { KnowledgeMap } from './KnowledgeMap';
+import { useRelationMap } from './useRelationMap';
 
-export function WikiPageShell({ page, title, meta, header, body, aside, sidebar, index, names, onOpenPage, onOpenBook }: {
+export function WikiPageShell({ page, title, meta, header, body, aside, sidebar, index, names, onOpenPage, onOpenBook, beforeOpenMap }: {
   page: WikiPage;
   /** 页面标题：多栏模式进主栏的栏头（栏头出了标题，正文里就不再来一个 h1） */
   title: string;
@@ -48,12 +51,13 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
    * 整个换掉右栏（输出页的线索面板）：给了就不出关系图与 aside，三种版面一视同仁。
    * 与 body 同理是渲染函数——面板里点页面在多栏态要开预览栏，窄屏要整页跳转。
    */
-  sidebar?: (openPage: OpenPeek, openRels: Set<string>) => ReactNode;
+  sidebar?: (openPage: OpenPeek, openRels: Set<string>, openMap: () => void) => ReactNode;
   index: WikiIndex;
   names: WikiNameIndex;
   /** 正式跳转：只读栏的「在本页打开」与窄屏下的节点点击走它 */
   onOpenPage: (rel: string) => void;
   onOpenBook: (bookId: string) => void;
+  beforeOpenMap?: () => Promise<void>;
 }) {
   const peek = usePeekColumns();
   const openRels = new Set(peek.open);
@@ -62,19 +66,49 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
   const tier = railTier(peek.open.length + 1, !!sidebar);
   // 聚焦栏对应的页；那一栏刚被关掉或悬空就退回主页
   const focusedPage = (peek.focused ? index.byRel.get(peek.focused) : null) ?? page;
+  const map = useRelationMap(index);
+  const [mapCenter, setMapCenter] = useState<string | null>(null);
+  const mapRequest = useRef(0);
+  useEffect(() => {
+    setMapCenter(null);
+    return () => { mapRequest.current++; };
+  }, [map.root, page.rel]);
+  const openMap = async () => {
+    const request = ++mapRequest.current;
+    const center = sidebar ? page.rel : focusedPage.rel;
+    try {
+      await beforeOpenMap?.();
+      if (request === mapRequest.current) setMapCenter(`page:${center}`);
+    } catch {
+      toast.error('正文保存失败，请重试后打开地图');
+    }
+  };
+  const mapLayer = mapCenter && map.root ? (
+    <KnowledgeMap
+      key={map.root}
+      {...map}
+      root={map.root}
+      centerId={mapCenter}
+      openRels={openRels}
+      onClose={() => setMapCenter(null)}
+      onOpenPage={peek.enabled ? peek.openPeek : onOpenPage}
+      onOpenBook={onOpenBook}
+    />
+  ) : null;
 
   // 窄屏：一栏都不开，版面与多栏改造之前一致
   if (!peek.enabled) {
     return (
       <div className="h-full overflow-y-auto px-6 py-5">
+        {mapLayer}
         <div className="max-w-[1180px] mx-auto">
           {header}
           <div className={cn('flex flex-col lg:flex-row gap-8', header && 'mt-5')}>
             <div className="flex-1 min-w-0">{body(onOpenPage)}</div>
             <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
-              {sidebar ? sidebar(onOpenPage, new Set()) : (
+              {sidebar ? sidebar(onOpenPage, new Set(), () => void openMap()) : (
                 <>
-                  <RelationGraph page={page} index={index} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
+                  <RelationGraph page={page} index={index} onOpenPage={onOpenPage} onOpenBook={onOpenBook} onOpenMap={() => void openMap()} />
                   {aside}
                 </>
               )}
@@ -87,6 +121,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
 
   return (
     <div className="h-full flex">
+      {mapLayer}
       {/* 栏区子树都能拿到开栏函数：主栏正文里的常驻编辑器由 WikiPage 构造，只能靠 context 接 */}
       <PeekContext.Provider value={peek.openPeek}>
         <div className="flex-1 min-w-0 flex flex-col">
@@ -158,6 +193,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, sidebar,
         openRels={openRels}
         aside={aside}
         sidebar={sidebar}
+        onOpenMap={() => void openMap()}
         onOpenPage={peek.openPeek}
         onOpenBook={onOpenBook}
       />

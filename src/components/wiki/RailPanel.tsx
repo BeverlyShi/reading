@@ -25,7 +25,7 @@ import { STATUS_DOT, typeDotClass } from './wikiVisuals';
 /** 右栏三档形态：full=400 整块，text=240 文字栏，icon=48 图标轨 */
 export type RailTier = 'full' | 'text' | 'icon';
 
-export function RailPanel({ tier, page, isMain, index, names, openRels, aside, sidebar, onOpenPage, onOpenBook }: {
+export function RailPanel({ tier, page, isMain, index, names, openRels, aside, sidebar, onOpenPage, onOpenBook, onOpenMap }: {
   tier: RailTier;
   /** 聚焦页：右栏这一刻在讲的那一页 */
   page: WikiPage;
@@ -37,9 +37,10 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
   /** 主页的元信息（审查行、编辑者头像这些只有主栏拿得到） */
   aside?: ReactNode;
   /** 整个换掉右栏内容（输出页的线索面板） */
-  sidebar?: (openPage: OpenPeek, openRels: Set<string>) => ReactNode;
+  sidebar?: (openPage: OpenPeek, openRels: Set<string>, openMap: () => void) => ReactNode;
   onOpenPage: OpenPeek;
   onOpenBook: (id: string) => void;
+  onOpenMap?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   // 悬浮层的 Esc 要抢在 usePeekColumns 前面：那边监听在冒泡阶段关最右栏，这里捕获 + 拦截，
@@ -48,6 +49,7 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      if (document.querySelector('[data-knowledge-map]')) return;
       e.stopPropagation();
       setOpen(false);
     };
@@ -65,6 +67,7 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
         onOpenPage={onOpenPage}
         onOpenBook={onOpenBook}
         onClose={onClose}
+        onOpenMap={onOpenMap}
       />
       {isMain ? aside : <PageBrief page={page} index={index} names={names} onOpenPage={onOpenPage} />}
     </>
@@ -73,7 +76,7 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
   if (tier === 'full') {
     return (
       <aside className="w-[400px] shrink-0 h-full overflow-y-auto border-l border-border px-4 py-5 space-y-4 transition-[width] duration-200">
-        {sidebar ? sidebar(onOpenPage, openRels) : graphBody()}
+        {sidebar ? sidebar(onOpenPage, openRels, onOpenMap ?? (() => {})) : graphBody()}
       </aside>
     );
   }
@@ -154,7 +157,7 @@ export function RailPanel({ tier, page, isMain, index, names, openRels, aside, s
                     <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                {sidebar(onOpenPage, openRels)}
+                {sidebar(onOpenPage, openRels, onOpenMap ?? (() => {}))}
               </>
             ) : graphBody(() => setOpen(false))}
           </div>

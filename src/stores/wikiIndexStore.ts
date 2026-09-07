@@ -32,6 +32,8 @@ import { useWikiStore } from './wikiStore';
 interface WikiIndexStore {
   index: WikiIndex;
   loading: boolean;
+  indexedRoot: string | null;
+  error: string | null;
   warnings: string[];
   /** rel → 被谁编辑过；对账完成前是空的（页面上就是不出头像） */
   attribution: WikiAttribution;
@@ -107,7 +109,7 @@ async function updateOnePage(root: string, rel: string) {
     return;
   }
   const store = useWikiIndexStore.getState();
-  if (store.loading) return; // 有全量在跑，它读的盘面更新，让它盖
+  if (store.loading || seq !== buildSeq || root !== useWikiStore.getState().root) return;
 
   const next = updateWikiIndexPage(store.index, rel, text, Date.now());
   useWikiIndexStore.setState({ index: next, warnings: next.warnings });
@@ -127,6 +129,8 @@ async function updateOnePage(root: string, rel: string) {
 export const useWikiIndexStore = create<WikiIndexStore>(set => ({
   index: emptyWikiIndex(),
   loading: false,
+  indexedRoot: null,
+  error: null,
   warnings: [],
   attribution: new Map(),
   reviewStates: new Map(),
@@ -162,10 +166,16 @@ export const useWikiIndexStore = create<WikiIndexStore>(set => ({
         attribution: new Map(),
         reviewStates: new Map(),
         loading: false,
+        indexedRoot: null,
+        error: null,
       });
       return;
     }
-    set({ loading: true });
+    if (useWikiIndexStore.getState().indexedRoot !== root) {
+      built = false;
+      set({ index: emptyWikiIndex(), indexedRoot: null, warnings: [], attribution: new Map(), reviewStates: new Map() });
+    }
+    set({ loading: true, error: null });
     // 建索引读到的正文顺手留一份给归属对账，不为此再读一遍盘
     const ports = createWikiIndexPorts(root);
     const texts = new Map<string, string>();
@@ -177,9 +187,9 @@ export const useWikiIndexStore = create<WikiIndexStore>(set => ({
         return text;
       },
     }).catch(() => null);
-    if (seq !== buildSeq) return; // 已有更新的一次重建在跑
-    if (!index) { set({ loading: false }); return; }
-    set({ index, warnings: index.warnings, loading: false });
+    if (seq !== buildSeq || root !== useWikiStore.getState().root) return;
+    if (!index) { set({ loading: false, error: '知识库读取失败，已保留上次内容与地图位置' }); return; }
+    set({ index, indexedRoot: root, warnings: index.warnings, loading: false, error: null });
     built = true; // 有底了，之后的单页保存可以走增量
 
     // 归属对账落库，不挡索引上屏；迟到的结果同样按序号丢弃

@@ -172,6 +172,14 @@ describe('buildWikiIndex', () => {
     expect(index.byRel.size).toBe(1);
     expect(index.byRel.has('questions/好页.md')).toBe(true);
     expect(index.warnings.join()).toContain('questions/坏页.md');
+    expect(index.readFailures).toEqual(['questions/坏页.md']);
+  });
+
+  it('列目录失败向调用方抛错，不能伪装成成功读取的空库', async () => {
+    await expect(buildWikiIndex({
+      listTree: async () => { throw new Error('目录暂不可读'); },
+      readFile: async () => '',
+    })).rejects.toThrow('目录暂不可读');
   });
 
   it('页头 warning 带上文件名', async () => {

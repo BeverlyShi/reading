@@ -300,7 +300,8 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
  * 全量重建索引。读失败的单个文件跳过并留 warning，不影响其余页面。
  */
 export async function buildWikiIndex(ports: WikiIndexPorts): Promise<WikiIndex> {
-  const tree = await ports.listTree().catch(() => [] as WikiEntry[]);
+  // 列目录失败不能伪装成空库：地图会依据完整索引清理已删除节点的坐标。
+  const tree = await ports.listTree();
   const files = tree.filter(e => !e.isDir && pageTypeOf(e.relPath) !== null);
 
   const texts = await Promise.all(files.map(async f => {
