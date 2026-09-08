@@ -81,7 +81,7 @@ export function QuestionCard({ page, editors, reviewState, onOpen, onDelete, onM
       >
         <DropdownMenu>
           <DropdownMenuTrigger
-            render={<Button variant="ghost" size="icon-sm" className="text-muted-foreground" />}
+            render={<Button variant="ghost" size="icon-sm" className="appearance-none border-0 bg-transparent text-muted-foreground shadow-none hover:bg-transparent aria-expanded:bg-transparent" />}
             aria-label={`管理主题：${page.title}`}
           >
             <MoreHorizontal className="h-3.5 w-3.5" />
