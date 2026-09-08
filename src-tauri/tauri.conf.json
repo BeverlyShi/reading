@@ -17,6 +17,7 @@
         "height": 900,
         "dragDropEnabled": true,
         "titleBarStyle": "Overlay",
+        "trafficLightPosition": { "x": 12, "y": 24 },
         "hiddenTitle": true
       }
     ],

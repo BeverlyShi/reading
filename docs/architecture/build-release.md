@@ -1,6 +1,6 @@
 # 构建、发布与 App 权限配置
 
-> 最后核实：2026-07-08 · 依据：直接读取配置文件
+> 最后核实：2026-09-08（原生红绿灯位置） · 依据：直接读取配置文件
 
 ## 现状（重要）
 
@@ -35,7 +35,7 @@ pnpm tsc --noEmit          # 类型检查
 
 | 文件 | 作用 |
 |---|---|
-| `src-tauri/tauri.conf.json` | App 出厂设置：产品名 `Wenji`（窗口标题「问集」）、identifier `com.tauri-app.reading-sby`（改名不动，沿用老数据目录）、窗口 1280×900（dragDrop 关闭）、bundle targets: `["app","dmg"]`（macOS 只出这两种）、category/copyright/最低系统版本、安全节 |
+| `src-tauri/tauri.conf.json` | App 出厂设置：产品名 `Wenji`（窗口标题「问集」）、identifier `com.tauri-app.reading-sby`（改名不动，沿用老数据目录）、窗口 1280×900、Overlay 标题栏与 `trafficLightPosition: { x: 12, y: 24 }`（对齐 56px 主导航）、bundle targets: `["app","dmg"]`（macOS 只出这两种）、category/copyright/最低系统版本、安全节 |
 | `src-tauri/Info.plist` | macOS 打包时合并进 app 的 Info.plist：`CFBundleDisplayName` = 问集（文件名保持 ASCII 的 Wenji） |
 | `src-tauri/capabilities/default.json` | 主窗口权限清单（Tauri 2 capability 体系） |
 | `src-tauri/capabilities/zhihu-fetch.json` | 知乎抓取 WebView 的独立权限（BEV-201） |
