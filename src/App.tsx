@@ -4,6 +4,8 @@ import { FullScreenReaderPage } from './pages/FullScreenReaderPage';
 import { WikiPage } from './pages/WikiPage';
 import { QuestionsPage } from './pages/QuestionsPage';
 import { LibraryPage } from './pages/LibraryPage';
+import { BookSpacePage } from './pages/BookSpacePage';
+import type { WikiPageNavigation } from './pages/WikiPage';
 import { OutputDocPage } from './pages/OutputDocPage';
 import { useNavigationStack } from './hooks/useNavigationStack';
 import { useBookStore } from './stores/bookStore';
@@ -27,8 +29,9 @@ import { toast } from 'sonner';
 type AppView =
   // tab 主视图
   | { page: 'tab'; tab: TabKey }
-  // 知识库改造 · 批0a：整屏阅读。点书不再寄生在画布的阅读栏里，阅读自己就是一屏。
-  // 阅读屏从哪里进入由导航栈保存，返回按钮回到原主题工作台。
+  // 资料库文件夹：选中的 wiki 路径绑定根目录，阅读返回时保留选择。
+  | { page: 'bookSpace'; bookId: string; selectedRoot?: string | null; selectedRel?: string | null }
+  // 整屏阅读沿用导航栈，返回打开原文时所在的主题、资料库或书籍空间。
   | { page: 'reader'; bookId: string }
   // wiki 区域 · 批1：自选磁盘目录里的一页 markdown（rel = 相对 wiki 根的路径）。
   // 同样走导航栈：从哪进来返回哪去。
@@ -42,6 +45,7 @@ function App() {
   // 返回都回「来时那一屏」（评审决策 B）。
   const nav = useNavigationStack<AppView>({ page: 'tab', tab: 'questions' });
   const view = nav.current;
+  const bookSpaceNavigation = useRef<WikiPageNavigation>(null);
   const wikiRoot = useWikiStore(s => s.root);
   const immersive = useAppTopBarStore(s => s.immersive);
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
@@ -68,10 +72,11 @@ function App() {
     return 'questions';
   }, [nav.stack]);
 
-  // 书库点书 → 整屏阅读（知识库改造 · 批0a：阅读不再寄生在画布的阅读栏里，也就不用为开书 ensure 项目）。
+  // 原文与快速阅读入口 → 整屏阅读；资料库文件夹主点击先进入书籍空间。
   // transcript 未转写完成时无正文可读，沿用旧内容库的提示，不进空阅读器。
   // 已经停在阅读屏时换书 = 横跳（replace，不入栈），返回仍回来时那一屏。
-  const openBookFromSidebar = useCallback((bookId: string) => {
+  const openBookFromSidebar = useCallback(async (bookId: string) => {
+    if (view.page === 'bookSpace' && !await bookSpaceNavigation.current?.flush()) return;
     const book = useBookStore.getState().books.find(b => b.id === bookId);
     if (!book) return;
     if (book.format === 'transcript' && !book.transcriptReady) {
@@ -97,6 +102,7 @@ function App() {
   // 正编辑着没保存就换文件：确认一次再丢（页面自己的返回按钮同款确认，见 WikiPage）。
   // 确认框走 confirmDialog（WKWebView 的 window.confirm 永远返回假，会把用户卡在页面里）。
   const openWikiPage = useCallback(async (rel: string) => {
+    if (view.page === 'bookSpace' && !await bookSpaceNavigation.current?.flush()) return;
     if (view.page === 'wiki' || view.page === 'outputDoc') {
       if (view.rel === rel) return;
       if (useWikiStore.getState().dirty && !await confirmDialog('有未保存的修改，确定离开吗？')) return;
@@ -108,6 +114,7 @@ function App() {
   // 切 tab = 横跳（replace，不压栈）：从详情页切走同样只换当前这一屏。
   // 再点一次当前 tab 仍由导航栈负责切换当前视图。
   const selectTab = useCallback(async (tab: TabKey) => {
+    if (view.page === 'bookSpace' && !await bookSpaceNavigation.current?.flush()) return;
     if ((view.page === 'wiki' || view.page === 'outputDoc')
       && useWikiStore.getState().dirty
       && !await confirmDialog('有未保存的修改，确定离开吗？')) return;
@@ -161,9 +168,22 @@ function App() {
             )}
             {view.page === 'tab' && view.tab === 'library' && (
               <LibraryPage
+                onOpenBookSpace={bookId => nav.push({ page: 'bookSpace', bookId })}
                 onOpenBook={openBookFromSidebar}
                 onOpenWikiPage={rel => void openWikiPage(rel)}
                 onImport={openImport}
+              />
+            )}
+            {view.page === 'bookSpace' && (
+              <BookSpacePage
+                key={`${wikiRoot}:${view.bookId}`}
+                bookId={view.bookId}
+                selectedRel={view.selectedRoot === wikiRoot ? view.selectedRel : undefined}
+                onSelectPage={selectedRel => nav.replace({ ...view, selectedRoot: wikiRoot, selectedRel })}
+                navigationRef={bookSpaceNavigation}
+                onBack={nav.back}
+                onOpenBook={openBookFromSidebar}
+                onOpenPage={rel => void openWikiPage(rel)}
               />
             )}
             {/* 知识库改造 · 批0a：整屏阅读。key 跟随 bookId，换书整页重挂 */}

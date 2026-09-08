@@ -1,6 +1,6 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-09-08（主题跨页链接显示；主题草稿关系实时更新；主题自定义 React/HTML 模块与环绕排版；主题原生文档；主题文档右侧目录与 ReUI Scrollspy；主题/资料库双入口与阅读知识侧栏；主题详情面包屑返回；主题看板列头新建与卡片状态/删除菜单；主题侧栏合并资料/关系与同排收起按钮，删除主题独立顶栏与笔记页头学习状态，资料条目单行与三点菜单；保留红绿灯几何校正） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
+> 最后核实：2026-09-08（资料库文件夹空间与保存导航保护；主题跨页链接显示；主题草稿关系实时更新；主题自定义 React/HTML 模块与环绕排版；主题原生文档；主题文档右侧目录与 ReUI Scrollspy；主题/资料库双入口与阅读知识侧栏；主题详情面包屑返回；主题看板列头新建与卡片状态/删除菜单；主题侧栏合并资料/关系与同排收起按钮，删除主题独立顶栏与笔记页头学习状态，资料条目单行与三点菜单；保留红绿灯几何校正） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
 > store / 页面 / hooks（`canvasStore`、`canvasCardStore`、`componentLibraryStore`、
 > `CanvasWorkspacePage`、`ConversationCanvas` 及其 hooks）已全部删除，退役记录见 [canvas.md](canvas.md)
 > 与 [outline.md](outline.md)。更早依据：应用外壳错误捕获机制（BEV-349）。
@@ -91,10 +91,19 @@
 | AppView | 页面 | 说明 |
 |---|---|---|
 | `tab` (tab: questions/library) | QuestionsPage / LibraryPage | 两个 tab：主题 / 资料库；`questions`、`library` 内部标识保持兼容，无旧分组参数 |
+| `bookSpace` (bookId, selectedRel?, selectedRoot?) | BookSpacePage | 书籍目录与正文；选中路径绑定知识库根，原文／完整知识页返回后恢复选择 |
 | `reader` (bookId) | FullScreenReaderPage | 整屏阅读；顶栏「资料库 / 资料标题」，右侧提供可收起的相关知识面板；返回按钮按导航栈回到来时的主题或资料库 |
 | `wiki` (rel) | WikiPage | wiki 文档；主题的逻辑 `.md` 身份映射到 `.tiptap.json`，其余仍是 Markdown |
 | `outputDoc` (rel) | OutputDocPage | 旧输出链接的兼容编辑入口（wiki 根 `输出/` 下的 Markdown），无独立主导航和新建流程 |
 | ~~`bookshelf`~~ / ~~`canvasWorkspace`~~ / ~~`vocabulary`~~ / ~~`devsearch`~~ | — | **已退役**：画布工作台整条路由随画布线退役（2026-08-30）删除，连同 `CanvasWorkspacePage` / `ConversationCanvas` / 大纲 rail / 大纲浮层 / 生成文章入口等（见 [canvas.md](canvas.md)、[outline.md](outline.md)）；内容库改为 `tab: library`；`VocabularyPage` / `__DevSearchPage` 两个无路由挂载的页文件已于 2026-09-02 删除 |
+
+## 资料库书籍空间（2026-09-08）
+
+- 资料库文件夹主入口 push `bookSpace`，快速阅读仍 push `reader`。空间左栏是书名根目录、原文及来源页／概念／实体三组；使用已有 Collapsible、ScrollArea 和正文 Card，宽屏左栏 288px，窄屏上下排列。
+- `collectBookKnowledge` 从阅读侧栏提取到 `services/wiki/bookKnowledge.ts`，保持全部来源、双向一跳、完整 rel 去重的原有语义，阅读侧栏继续兼容导出。
+- `selectedRel` 为 undefined 时自动选择首个来源，null 表示原文入口；选择 replace 当前栈帧，原文和跨 wiki 导航 push，返回恢复选择。`selectedRoot` 绑定知识库根，切根不沿用旧选择。
+- `WikiPage` 通过可选 `navigationRef` 暴露现有文档 `flush`；空间内部切页／返回，以及 App 从空间切 Tab、打开原文和 wiki 前均先保存，失败留在原页。每个空间仅挂一个文档 owner；后台索引刷新不卸载当前编辑器。
+- 空间不创建或复制 wiki 文档，不提供共享概念／实体删除操作。无来源时展示原文概览入口，原文渲染和 CFI 仍由现有阅读器负责。
 
 ## 顶部主导航（2026-09-08）
 

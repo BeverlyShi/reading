@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   removeBook: vi.fn(async () => {}),
   loadWikiRoot: vi.fn(async () => {}),
   openBook: vi.fn(),
+  openSpace: vi.fn(),
   openSummary: vi.fn(),
   importBooks: vi.fn(),
 }));
@@ -47,15 +48,16 @@ vi.mock('@/components/ui/popover', () => ({
   PopoverContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 vi.mock('@/components/BookCard', () => ({
-  BookCard: ({ book, sourceRel, onRead, onOpenSummary, onRemove }: {
+  BookCard: ({ book, sourceRel, onOpen, onRead, onOpenSummary, onRemove }: {
     book: Book;
     sourceRel: string | null;
+    onOpen: (id: string) => void;
     onRead: (id: string) => void;
     onOpenSummary: (rel: string) => void;
     onRemove: (book: Book) => void;
   }) => (
     <article data-testid={`book-card-${book.id}`}>
-      <span>{book.title}</span>
+      <button onClick={() => onOpen(book.id)}>{book.title}</button>
       <button onClick={() => onRead(book.id)}>阅读</button>
       <button disabled={!sourceRel} onClick={() => sourceRel && onOpenSummary(sourceRel)}>看摘要</button>
       <button onClick={() => onRemove(book)}>移除</button>
@@ -76,7 +78,7 @@ beforeEach(() => {
 
 describe('LibraryPage', () => {
   it('平铺显示有旧 topicId 与无 topicId 的资料，并按最新添加排序', () => {
-    render(<LibraryPage onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
+    render(<LibraryPage onOpenBookSpace={state.openSpace} onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
 
     expect(screen.getByTestId('book-card-old-topic')).toBeInTheDocument();
     expect(screen.getByTestId('book-card-inbox')).toBeInTheDocument();
@@ -91,8 +93,11 @@ describe('LibraryPage', () => {
   });
 
   it('保留阅读、来源摘要与删除动作', async () => {
-    render(<LibraryPage onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
+    render(<LibraryPage onOpenBookSpace={state.openSpace} onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
 
+    fireEvent.click(screen.getByRole('button', { name: '未归类资料' }));
+    expect(state.openSpace).toHaveBeenCalledWith('inbox');
+    expect(state.openBook).not.toHaveBeenCalled();
     fireEvent.click(screen.getAllByRole('button', { name: '阅读' })[0]);
     expect(state.openBook).toHaveBeenCalledWith('inbox');
     fireEvent.click(screen.getAllByRole('button', { name: '看摘要' })[1]);

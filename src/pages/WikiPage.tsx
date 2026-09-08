@@ -9,7 +9,7 @@
  * 源码模式（预览栏不给这个开关）与全局 dirty（wikiStore 的 dirty 是单值，只由主栏管）。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useImperativeHandle, type ComponentProps, type Ref } from 'react';
 import { ChevronLeft, Code2, Eye } from 'lucide-react';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { pageTypeOf } from '@/services/wiki/wikiIndex';
@@ -35,7 +35,12 @@ function EditorSlot({ onOpenPage, ...rest }: ComponentProps<typeof WikiEditor>) 
   return <WikiEditor {...rest} onOpenPage={openLink} />;
 }
 
-export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook, onImport, importEvent, onImportConsumed }: {
+export interface WikiPageNavigation {
+  flush: () => Promise<boolean>;
+}
+
+export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook, onImport, importEvent, onImportConsumed }: {
+  navigationRef?: Ref<WikiPageNavigation>;
   rel: string;
   onBack: () => void;
   onOpenTopicsRoot?: () => void;
@@ -56,6 +61,7 @@ export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook
   const names = useMemo(() => buildNameIndex(index), [index]);
 
   const doc = useWikiDocument(rel);
+  useImperativeHandle(navigationRef, () => ({ flush: doc.flush }), [doc.flush]);
   const { content, draft, setDraft, setBookIds, flush, loading, error, editorKey, editable, review, saveState } = doc;
   const page = index.byRel.get(rel);
   const displayIndex = useTopicDraftIndex(index, rel,

@@ -1,3 +1,5 @@
+import { useImperativeHandle, type Ref } from 'react';
+import type { WikiPageNavigation } from '@/pages/WikiPage';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPortal } from 'react-dom';
@@ -6,6 +8,7 @@ import { useAppTopBarStore } from '@/stores/appTopBarStore';
 
 const state = vi.hoisted(() => ({
   dirty: false,
+  flush: vi.fn(async () => true),
   root: '/wiki',
   indexedRoot: '/wiki',
   loading: false,
@@ -56,9 +59,18 @@ vi.mock('@/pages/WikiPage', () => ({
   ),
 }));
 vi.mock('@/pages/LibraryPage', () => ({
-  LibraryPage: ({ onImport }: { onImport: () => void }) => {
+  LibraryPage: ({ onImport, onOpenBookSpace }: { onImport: () => void; onOpenBookSpace: (id: string) => void }) => {
     const slot = useAppTopBarStore(s => s.actionsSlot);
-    return <div>资料库内容{slot && createPortal(<button onClick={onImport}>导入</button>, slot)}</div>;
+    return <div>资料库内容<button onClick={() => onOpenBookSpace('book-1')}>打开书籍文件夹</button>{slot && createPortal(<button onClick={onImport}>导入</button>, slot)}</div>;
+  },
+}));
+vi.mock('@/pages/BookSpacePage', () => ({
+  BookSpacePage: ({ onBack, onOpenBook, onOpenPage, selectedRel, onSelectPage, navigationRef }: {
+    onBack: () => void; onOpenBook: (id: string) => void; onOpenPage: (rel: string) => void;
+    selectedRel?: string | null; onSelectPage: (rel: string | null) => void; navigationRef: Ref<WikiPageNavigation>;
+  }) => {
+    useImperativeHandle(navigationRef, () => ({ flush: state.flush }), []);
+    return <div>书籍空间<span>{selectedRel}</span><button onClick={onBack}>返回资料库列表</button><button onClick={() => onSelectPage('concepts/共享概念.md')}>选择共享概念</button><button onClick={() => onOpenBook('book-1')}>空间阅读原文</button><button onClick={() => onOpenPage('concepts/共享概念.md')}>空间打开知识页</button></div>;
   },
 }));
 vi.mock('@/pages/FullScreenReaderPage', () => ({
@@ -72,6 +84,7 @@ function tab(name: string) { return screen.getByRole('tab', { name: new RegExp(n
 
 beforeEach(() => {
   state.dirty = false;
+  state.flush.mockReset().mockResolvedValue(true);
   state.root = state.indexedRoot = '/wiki';
   state.loading = false;
   state.error = null;
@@ -156,4 +169,47 @@ describe('顶部主导航', () => {
     expect(state.confirm).not.toHaveBeenCalled();
     expect(within(screen.getByRole('tabpanel')).getByText('学习主题详情')).toBeInTheDocument();
   });
+  it('资料库文件夹进入空间，阅读和知识页返回保留空间所选页面', async () => {
+    render(<App />);
+    fireEvent.click(tab('资料库'));
+    fireEvent.click(await screen.findByText('打开书籍文件夹'));
+    fireEvent.click(screen.getByText('选择共享概念'));
+    fireEvent.click(screen.getByText('空间阅读原文'));
+    await screen.findByText('打开知识完整页');
+    fireEvent.click(screen.getByRole('button', { name: '返回' }));
+    expect(screen.getByText('concepts/共享概念.md')).toBeInTheDocument();
+    expect(tab('资料库')).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByText('空间打开知识页'));
+    fireEvent.click(await screen.findByText('返回主题列表'));
+    expect(screen.getByText('concepts/共享概念.md')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('返回资料库列表'));
+    expect(screen.getByText('资料库内容')).toBeInTheDocument();
+  });
+
+  it.each(['tab', 'reader', 'wiki'])('书籍空间保存失败时阻止 %s 导航，成功后可以离开', async target => {
+    render(<App />);
+    fireEvent.click(tab('资料库'));
+    fireEvent.click(await screen.findByText('打开书籍文件夹'));
+    state.flush.mockResolvedValue(false);
+    const leave = () => fireEvent.click(target === 'tab' ? tab('主题') : screen.getByText(target === 'reader' ? '空间阅读原文' : '空间打开知识页'));
+    leave();
+    await waitFor(() => expect(state.flush).toHaveBeenCalledOnce());
+    expect(screen.getByText('书籍空间')).toBeInTheDocument();
+    state.flush.mockResolvedValue(true);
+    leave();
+    expect(await screen.findByText(target === 'tab' ? '打开学习主题' : target === 'reader' ? '打开知识完整页' : '学习主题详情')).toBeInTheDocument();
+  });
+
+  it('书籍空间选中路径绑定知识库根，切根不把旧选择带到新目录', async () => {
+    const view = render(<App />);
+    fireEvent.click(tab('资料库'));
+    fireEvent.click(await screen.findByText('打开书籍文件夹'));
+    fireEvent.click(screen.getByText('选择共享概念'));
+    expect(screen.getByText('concepts/共享概念.md')).toBeInTheDocument();
+    state.root = '/other-wiki';
+    view.rerender(<App />);
+    expect(screen.queryByText('concepts/共享概念.md')).not.toBeInTheDocument();
+    expect(screen.getByText('书籍空间')).toBeInTheDocument();
+  });
+
 });

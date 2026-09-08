@@ -34,7 +34,8 @@ export function sortBooksByCreatedAt(books: Book[], order: SortOption): Book[] {
   });
 }
 
-export function LibraryPage({ onOpenBook, onOpenWikiPage, onImport }: {
+export function LibraryPage({ onOpenBookSpace, onOpenBook, onOpenWikiPage, onImport }: {
+  onOpenBookSpace: (bookId: string) => void;
   onOpenBook: (bookId: string) => void;
   onOpenWikiPage: (rel: string) => void;
   onImport: () => void;
@@ -116,12 +117,13 @@ export function LibraryPage({ onOpenBook, onOpenWikiPage, onImport }: {
             </button>
           </div>
         ) : (
-          <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>
+          <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))' }}>
             {shelfBooks.map(book => (
               <BookCard
                 key={book.id}
                 book={book}
                 sourceRel={wikiIndex.bookIdToSource.get(book.id) ?? null}
+                onOpen={onOpenBookSpace}
                 onRead={onOpenBook}
                 onOpenSummary={onOpenWikiPage}
                 onRemove={setPendingBook}

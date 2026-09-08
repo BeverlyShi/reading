@@ -1,16 +1,15 @@
 /**
  * BookCard — 书库平铺资料卡。
  *
- * 竖版封面 + 标题/作者/「格式 · 添加时间」。封面缺席时用标题色块兜底（getPlaceholderColor）。
- * hover 出两个动作：「阅读」进整屏阅读；「看摘要」跳这本书在 wiki 里的来源页——没有来源页
- * （或没设 wiki 根）时是禁用态。⋯ 菜单管「复制书籍 ID」与「移除」。
+ * 磨砂文件夹 + 标题/作者/「格式 · 添加时间」，点击进入资料空间。
+ * 阅读与来源页入口保持独立；⋯ 菜单管「复制书籍 ID」与「移除」。
  */
 
 import { useState } from 'react';
 import { BookOpen, Copy, FileText, MoreHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { getPlaceholderColor } from '@/lib/cover';
+import { FolderVisual } from '@/components/library/FolderVisual';
 import { cn } from '@/lib/utils';
 import type { Book } from '@/types/book';
 
@@ -27,10 +26,11 @@ function shortDate(ts: number): string {
   return `${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
-export function BookCard({ book, sourceRel, onRead, onOpenSummary, onRemove }: {
+export function BookCard({ book, sourceRel, onOpen, onRead, onOpenSummary, onRemove }: {
   book: Book;
-  /** 该书在 wiki 里的来源页 rel；null = 还没有，「看摘要」禁用 */
+  /** 该书在 wiki 里的来源页 rel；null = 还没有，来源页入口禁用 */
   sourceRel: string | null;
+  onOpen: (id: string) => void;
   onRead: (id: string) => void;
   onOpenSummary: (rel: string) => void;
   onRemove: (book: Book) => void;
@@ -62,95 +62,76 @@ export function BookCard({ book, sourceRel, onRead, onOpenSummary, onRemove }: {
   };
 
   return (
-    <div className="group flex flex-col gap-2">
-      <div
-        onClick={() => onRead(book.id)}
-        className="relative aspect-[2/3] rounded-lg overflow-hidden bg-muted cursor-pointer"
+    <div className="group relative flex min-w-0 flex-col gap-2">
+      <button
+        type="button"
+        onClick={() => onOpen(book.id)}
+        aria-label={`打开资料空间：${book.title}`}
+        className="library-folder-trigger min-w-0 cursor-pointer rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
-        {book.coverData ? (
-          <img src={book.coverData} alt={book.title} className="w-full h-full object-cover" />
-        ) : (
-          <div
-            className="w-full h-full flex items-center justify-center"
-            style={{ backgroundColor: getPlaceholderColor(book.title) }}
-          >
-            <span className="text-white text-3xl font-bold select-none">{book.title[0]}</span>
-          </div>
-        )}
-
-        {/* hover 遮罩：阅读 / 看摘要 */}
-        <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-2">
-          <button
-            onPointerDown={e => e.stopPropagation()}
-            onClick={e => { e.stopPropagation(); onRead(book.id); }}
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white text-[13px] font-semibold text-foreground hover:bg-white/90 transition-colors"
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            阅读
-          </button>
-          <button
-            onPointerDown={e => e.stopPropagation()}
-            onClick={e => {
-              e.stopPropagation();
-              if (sourceRel) onOpenSummary(sourceRel);
-            }}
-            disabled={!sourceRel}
-            title={sourceRel ? '打开这本书的来源页' : '这本书还没有来源页'}
-            className={cn(
-              'inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] font-semibold transition-colors',
-              sourceRel
-                ? 'bg-white/20 text-white hover:bg-white/30'
-                : 'bg-white/10 text-white/50 cursor-not-allowed',
-            )}
-          >
-            <FileText className="h-3.5 w-3.5" />
-            {sourceRel ? '看摘要' : '暂无摘要'}
-          </button>
-        </div>
-
-        {/* ⋯ 菜单：复制书籍 ID / 移除 */}
-        <div
-          onPointerDown={e => e.stopPropagation()}
-          onClick={e => e.stopPropagation()}
-          className={cn(
-            'absolute top-1.5 right-1.5 transition-opacity',
-            menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
-          )}
-        >
-          <Popover open={menuOpen} onOpenChange={setMenuOpen}>
-            <PopoverTrigger
-              title="更多"
-              className="w-6 h-6 flex items-center justify-center rounded-md bg-background/85 text-muted-foreground hover:text-foreground transition-colors"
-            >
-              <MoreHorizontal className="h-3.5 w-3.5" />
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-44 p-1.5">
-              <button
-                onClick={copyId}
-                title="写来源页 frontmatter 的 book_id 时用"
-                className="w-full flex items-center gap-1.5 text-left px-2 py-1.5 rounded-md text-[13px] text-foreground hover:bg-muted transition-colors"
-              >
-                <Copy className="h-3.5 w-3.5 shrink-0" />
-                复制书籍 ID
-              </button>
-              <div className="my-1 h-px bg-border" />
-              <button
-                onClick={() => { setMenuOpen(false); onRemove(book); }}
-                className="w-full text-left px-2 py-1.5 rounded-md text-[13px] text-destructive hover:bg-destructive/10 transition-colors"
-              >
-                移除
-              </button>
-            </PopoverContent>
-          </Popover>
-        </div>
-      </div>
+        <FolderVisual book={book} />
+        <span className="block px-0.5 text-[13px] font-semibold leading-snug line-clamp-2 break-words" title={book.title}>{book.title}</span>
+      </button>
 
       <div className="flex flex-col gap-0.5 px-0.5">
-        <p className="text-[13px] font-semibold leading-snug line-clamp-2" title={book.title}>{book.title}</p>
         <p className="text-xs text-muted-foreground truncate">{book.author || '未知作者'}</p>
         <p className="text-[11px] text-muted-foreground/70">
           {FORMAT_LABELS[book.format]} · {shortDate(book.createdAt)}
         </p>
+      </div>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => onRead(book.id)}
+          className="inline-flex items-center gap-1 h-7 px-1.5 rounded-md text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <BookOpen className="h-3.5 w-3.5" />
+          阅读
+        </button>
+        <button
+          type="button"
+          onClick={() => { if (sourceRel) onOpenSummary(sourceRel); }}
+          disabled={!sourceRel}
+          title={sourceRel ? '打开这本书的来源页' : '这本书还没有来源页'}
+          className="inline-flex items-center gap-1 h-7 px-1.5 rounded-md text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <FileText className="h-3.5 w-3.5" />
+          来源页
+        </button>
+      </div>
+
+      <div className={cn(
+        'absolute top-0 right-0 transition-opacity group-focus-within:opacity-100',
+        menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100',
+      )}>
+        <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+          <PopoverTrigger
+            title="更多"
+            aria-label={`更多操作：${book.title}`}
+            className="w-7 h-7 flex items-center justify-center rounded-md bg-background/85 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <MoreHorizontal className="h-3.5 w-3.5" />
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-44 p-1.5">
+            <button
+              type="button"
+              onClick={copyId}
+              title="写来源页 frontmatter 的 book_id 时用"
+              className="w-full flex items-center gap-1.5 text-left px-2 py-1.5 rounded-md text-[13px] text-foreground hover:bg-muted transition-colors"
+            >
+              <Copy className="h-3.5 w-3.5 shrink-0" />
+              复制书籍 ID
+            </button>
+            <div className="my-1 h-px bg-border" />
+            <button
+              type="button"
+              onClick={() => { setMenuOpen(false); onRemove(book); }}
+              className="w-full text-left px-2 py-1.5 rounded-md text-[13px] text-destructive hover:bg-destructive/10 transition-colors"
+            >
+              移除
+            </button>
+          </PopoverContent>
+        </Popover>
       </div>
     </div>
   );
