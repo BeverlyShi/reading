@@ -82,6 +82,22 @@ describe('主题原生自动保存', () => {
     hook.unmount();
   });
 
+  it('切主题的首次渲染即标记读取中，避免上一页草稿进入新主题关系', async () => {
+    const seen: boolean[] = [];
+    const hook = renderHook(({ path }) => {
+      const doc = useWikiDocument(path);
+      seen.push(doc.loading);
+      return doc;
+    }, { initialProps: { path: rel } });
+    await act(async () => { await Promise.resolve(); });
+    expect(hook.result.current.loading).toBe(false);
+    mocks.readFile.mockImplementationOnce(() => new Promise(() => {}));
+    seen.length = 0;
+    hook.rerender({ path: 'questions/第二主题.md' });
+    expect(seen[0]).toBe(true);
+    hook.unmount();
+  });
+
   it('迁移保存途中切主题，不把上一份正文带到新主题', async () => {
     const second = 'questions/第二主题.md';
     const other = serializeNativeTopic(migrateTopicMarkdown('第二主题正文'));

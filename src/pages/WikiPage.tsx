@@ -21,6 +21,7 @@ import { useOpenPeekOrNavigate } from '@/components/wiki/peekContext';
 import { SAVE_LABEL, useWikiDocument } from '@/components/wiki/useWikiDocument';
 import { cn } from '@/lib/utils';
 import { TopicMaterialsRail } from '@/components/wiki/TopicMaterialsRail';
+import { useTopicDraftIndex } from '@/components/wiki/useTopicDraftIndex';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
 import { toast } from 'sonner';
 
@@ -57,7 +58,10 @@ export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook
   const doc = useWikiDocument(rel);
   const { content, draft, setDraft, setBookIds, flush, loading, error, editorKey, editable, review, saveState } = doc;
   const page = index.byRel.get(rel);
-  const [topicBookIds, setTopicBookIds] = useState<string[]>(() => page?.bookIds ?? []);
+  const displayIndex = useTopicDraftIndex(index, rel,
+    page?.type === 'question' && !loading && !error && editable ? doc.fullText : null);
+  const displayPage = displayIndex.byRel.get(rel);
+  const topicBookIds = useMemo(() => displayPage?.bookIds ?? [], [displayPage?.bookIds]);
   const [source, setSource] = useState(false);
   const editorRef = useRef<WikiEditorHandle>(null);
   const consumedImportIds = useRef(new Set<number>());
@@ -67,13 +71,8 @@ export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook
     return () => { mounted.current = false; };
   }, []);
 
-  useEffect(() => {
-    setTopicBookIds(page?.bookIds ?? []);
-  }, [rel, page?.bookIds]);
-
   const changeTopicBooks = useCallback((bookIds: string[]) => {
     const next = [...new Set(bookIds)];
-    setTopicBookIds(next);
     setBookIds(next);
   }, [setBookIds]);
 
@@ -175,6 +174,7 @@ export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook
         ) : (
           <WikiReadingView
             rel={rel}
+            index={displayIndex}
             content={content}
             onOpenPage={onOpenPage}
             onOpenBook={onOpenBook}
@@ -205,10 +205,10 @@ export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook
                 </BreadcrumbList>
               </Breadcrumb>
             ) : undefined}
-            left={page?.type === 'question' ? openLink => (
+            left={displayPage?.type === 'question' ? openLink => (
               <TopicMaterialsRail
-                page={page}
-                index={index}
+                page={displayPage}
+                index={displayIndex}
                 bookIds={topicBookIds}
                 onChangeBookIds={changeTopicBooks}
                 onOpenBook={bookId => {

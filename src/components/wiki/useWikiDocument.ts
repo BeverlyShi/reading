@@ -224,7 +224,7 @@ export function useWikiDocument(rel: string): WikiDocument {
     setDocument,
     setBookIds,
     fullText: composed,
-    loading,
+    loading: loading || (!error && loadedIdentity !== identity),
     error,
     editorKey,
     rebuildEditor,

@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
 import type { WikiAttribution } from '@/services/wiki/pageAttribution';
-import { buildWikiIndex, emptyWikiIndex, type WikiIndex, type WikiIndexPorts } from '@/services/wiki/wikiIndex';
+import { buildWikiIndex, emptyWikiIndex, updateWikiIndexPage, type WikiIndex, type WikiIndexPorts } from '@/services/wiki/wikiIndex';
 import { useWikiStore } from '@/stores/wikiStore';
 import type { WikiEntry } from '@/services/wiki/wikiService';
 
@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   index: null as unknown as WikiIndex,
   attribution: new Map() as WikiAttribution,
   setReviewState: vi.fn(),
+  mapIndex: vi.fn(),
 }));
 vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndex: () => ({
@@ -29,7 +30,10 @@ vi.mock('@/stores/wikiIndexStore', () => ({
 // 阅读/审查用例不启动地图的布局 worker 与 DOM 测量；地图交互由专属用例覆盖。
 // 图数据拥有固定根目录，审查仍由下面各用例的 wikiStore.root 独立开关。
 vi.mock('@/components/wiki/useRelationMap', () => ({
-  useRelationMap: () => ({ root: '/wiki', graph: { nodes: [], edges: [] }, loading: false, error: null, canPrune: true }),
+  useRelationMap: (index: WikiIndex) => {
+    state.mapIndex(index);
+    return { root: '/wiki', graph: { nodes: [], edges: [] }, loading: false, error: null, canPrune: true };
+  },
 }));
 vi.mock('@/components/wiki/KnowledgeMap', async () => {
   const { createPortal } = await import('react-dom');
@@ -73,8 +77,9 @@ const { usePageReview } = await import('@/components/wiki/usePageReview');
  * 与 WikiPage 同构的外壳：审查态在外层持有再传进来（保存要和审查快照在同一次渲染里一起变，
  * 理由见 WikiPage 文件头）。这些用例断言的仍是审查流程本身，只是驱动点跟着生产代码挪了。
  */
-function Harness({ rel, content, onOpenPage, onOpenBook, onContentChange }: {
+function Harness({ rel, content, onOpenPage, onOpenBook, onContentChange, index }: {
   rel: string;
+  index?: WikiIndex;
   content: string;
   onOpenPage: (rel: string) => void;
   onOpenBook?: (bookId: string) => void;
@@ -88,6 +93,7 @@ function Harness({ rel, content, onOpenPage, onOpenBook, onContentChange }: {
   return (
     <WikiReadingView
       rel={rel}
+      index={index}
       content={text}
       onOpenPage={onOpenPage}
       onOpenBook={onOpenBook ?? (() => {})}
@@ -160,6 +166,15 @@ describe('WikiReadingView', () => {
     );
     return { onOpenPage, onOpenBook, container };
   };
+
+  it('关系图接收主题草稿索引，未提供时仍使用持久索引', () => {
+    const rel = 'questions/利率如何影响估值.md';
+    const projected = updateWikiIndexPage(state.index, rel, `${FILES[rel]}\n[[sources/某本书.md]]`, null);
+    const view = render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} index={projected} />);
+    expect(state.mapIndex.mock.lastCall?.[0]).toBe(projected);
+    view.rerender(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
+    expect(state.mapIndex.mock.lastCall?.[0]).toBe(state.index);
+  });
 
   it('问题页：页头出标题/创建时间/合并自，不显示学习状态，侧栏保留相关概念', () => {
     const { onOpenPage } = open('questions/利率如何影响估值.md');

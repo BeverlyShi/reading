@@ -44,8 +44,10 @@ import { WikiMarkdown } from './WikiMarkdown';
 import { WikiPageShell } from './WikiPageShell';
 import { TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, editor, left, breadcrumb }: {
+export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, editor, left, breadcrumb, index: displayIndex }: {
   rel: string;
+  /** 主题编辑时共用当前草稿的关系索引。 */
+  index?: WikiIndex;
   /** 磁盘原文（含页头），渲染前在这里剥 */
   content: string;
   onOpenPage: (rel: string) => void;
@@ -59,7 +61,8 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
   /** 主题工作台左栏；只在问题页使用 */
   left?: (onOpenPage: OpenPeek) => ReactNode;
 }) {
-  const { index, attribution } = useWikiIndex();
+  const { index: storedIndex, attribution } = useWikiIndex();
+  const index = displayIndex ?? storedIndex;
   const names = useMemo(() => buildNameIndex(index), [index]);
   const body = useMemo(() => splitFrontmatter(content).body, [content]);
   const page = index.byRel.get(rel) ?? null;

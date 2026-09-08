@@ -3,6 +3,8 @@ import { StrictMode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WikiRelations } from '@/services/wiki/frontmatter';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
+import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
+import { serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { WikiPage as WikiPageView } from '../WikiPage';
 
 const state = vi.hoisted(() => {
@@ -32,6 +34,7 @@ const state = vi.hoisted(() => {
     },
     setDirty: vi.fn(),
     editorProps: vi.fn(),
+    readingProps: vi.fn(), materialsProps: vi.fn(),
     onImportConsumed: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn(),
     toast: Object.assign(vi.fn(), { error: vi.fn() }),
   };
@@ -56,18 +59,18 @@ vi.mock('@/components/wiki/useWikiDocument', () => ({
 vi.mock('@/components/wiki/peekContext', () => ({ useOpenPeekOrNavigate: (fallback: (rel: string) => void) => fallback }));
 vi.mock('@/components/wiki/WikiEditor', () => ({ WikiEditor: (props: unknown) => { state.editorProps(props); return null; } }));
 vi.mock('@/components/wiki/WikiReadingView', () => ({
-  WikiReadingView: ({ left, breadcrumb, editor }: { left?: (openPage: (rel: string) => void) => React.ReactNode; breadcrumb?: React.ReactNode; editor?: React.ReactNode }) => (
-    <div>{breadcrumb}{left?.(state.onOpenPage)}{editor}</div>
-  ),
+  WikiReadingView: (props: { left?: (openPage: (rel: string) => void) => React.ReactNode; breadcrumb?: React.ReactNode; editor?: React.ReactNode }) => {
+    state.readingProps(props);
+    return <div>{props.breadcrumb}{props.left?.(state.onOpenPage)}{props.editor}</div>;
+  },
 }));
 vi.mock('@/components/wiki/TopicMaterialsRail', () => ({
-  TopicMaterialsRail: ({ onOpenBook }: {
+  TopicMaterialsRail: (props: {
     onOpenBook: (bookId: string) => void;
-  }) => (
-    <div>
-      <button onClick={() => onOpenBook('book-1')}>打开原文</button>
-    </div>
-  ),
+  }) => {
+    state.materialsProps(props);
+    return <div><button onClick={() => props.onOpenBook('book-1')}>打开原文</button></div>;
+  },
 }));
 
 const props = (overrides: Partial<React.ComponentProps<typeof WikiPageView>> = {}) => ({
@@ -90,6 +93,9 @@ beforeEach(() => {
   state.doc.editable = true;
   state.doc.setDocument.mockReset();
   state.editorProps.mockReset();
+  state.readingProps.mockReset();
+  state.materialsProps.mockReset();
+  state.doc.fullText = serializeNativeTopic(migrateTopicMarkdown('---\nbook_ids: [existing]\n---\n\n正文'));
   state.doc.flush = vi.fn(async () => true);
   state.doc.setBookIds.mockReset();
   state.onImportConsumed.mockReset();
@@ -99,6 +105,22 @@ beforeEach(() => {
 });
 
 describe('WikiPage · 主题导入与导航竞态', () => {
+  it('资料栏与关系视图共用未保存草稿索引，撤销关联立即更新', () => {
+    const view = render(<WikiPageView {...props()} />);
+    state.doc.fullText = serializeNativeTopic(migrateTopicMarkdown('---\nbook_ids: [new-book]\n---\n\n[[sources/文章.md]]'));
+    view.rerender(<WikiPageView {...props()} />);
+    const materials = state.materialsProps.mock.lastCall?.[0];
+    expect(materials.page.bookIds).toEqual(['new-book']);
+    expect(materials.bookIds).toEqual(['new-book']);
+    expect(materials.page.linkNames).toEqual(['sources/文章.md']);
+    expect(state.readingProps.mock.lastCall?.[0].index).toBe(materials.index);
+    expect(state.doc.flush).not.toHaveBeenCalled();
+    expect(state.index.byRel.get(state.page.rel)?.bookIds).toEqual(['existing']);
+    state.doc.fullText = '正文';
+    view.rerender(<WikiPageView {...props()} />);
+    expect(state.materialsProps.mock.lastCall?.[0].page.linkNames).toEqual([]);
+  });
+
   it('在恢复后的主题布局中直接编辑原生文档', () => {
     render(<WikiPageView {...props()} />);
     const editorProps = state.editorProps.mock.lastCall?.[0];
