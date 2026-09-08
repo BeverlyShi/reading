@@ -21,6 +21,7 @@ import { useOpenPeekOrNavigate } from '@/components/wiki/peekContext';
 import { SAVE_LABEL, useWikiDocument } from '@/components/wiki/useWikiDocument';
 import { cn } from '@/lib/utils';
 import { TopicMaterialsRail } from '@/components/wiki/TopicMaterialsRail';
+import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
 import { toast } from 'sonner';
 
 /**
@@ -33,9 +34,10 @@ function EditorSlot({ onOpenPage, ...rest }: ComponentProps<typeof WikiEditor>) 
   return <WikiEditor {...rest} onOpenPage={openLink} />;
 }
 
-export function WikiPage({ rel, onBack, onOpenPage, onOpenBook, onImport, importEvent, onImportConsumed, onCreateOutput }: {
+export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook, onImport, importEvent, onImportConsumed, onCreateOutput }: {
   rel: string;
   onBack: () => void;
+  onOpenTopicsRoot?: () => void;
   /** 正文里的 wiki 链接、元信息里的关联页都走它跳转 */
   onOpenPage: (rel: string) => void;
   /** 来源页背后的书：页头「回原文」与关系图上的书籍 chip 走它开整屏阅读页 */
@@ -194,6 +196,31 @@ export function WikiPage({ rel, onBack, onOpenPage, onOpenBook, onImport, import
             onOpenBook={onOpenBook}
             review={review}
             editor={editable ? editor : undefined}
+            breadcrumb={page?.type === 'question' && onOpenTopicsRoot ? (
+              <Breadcrumb aria-label="主题导航" className="mb-3">
+                <BreadcrumbList className="flex-nowrap">
+                  <BreadcrumbItem className="shrink-0">
+                    <BreadcrumbLink
+                      render={<button type="button" />}
+                      className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={() => {
+                        void flush().then(ok => {
+                          if (!mounted.current || !root || useWikiStore.getState().root !== root) return;
+                          if (ok) onOpenTopicsRoot();
+                          else toast.error('正文保存失败，请重试后返回主题');
+                        });
+                      }}
+                    >
+                      主题
+                    </BreadcrumbLink>
+                  </BreadcrumbItem>
+                  <BreadcrumbSeparator />
+                  <BreadcrumbItem className="min-w-0">
+                    <BreadcrumbPage className="truncate" title={page.title}>{page.title}</BreadcrumbPage>
+                  </BreadcrumbItem>
+                </BreadcrumbList>
+              </Breadcrumb>
+            ) : undefined}
             left={page?.type === 'question' ? openLink => (
               <TopicMaterialsRail
                 page={page}

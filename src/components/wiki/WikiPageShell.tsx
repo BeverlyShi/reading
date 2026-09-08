@@ -52,7 +52,7 @@ function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], see
   return result;
 }
 
-export function WikiPageShell({ page, title, meta, header, body, aside, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap }: {
+export function WikiPageShell({ page, title, meta, header, body, aside, left, breadcrumb, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap }: {
   page: WikiPage;
   /** 页面标题：多栏模式进主栏的栏头（栏头出了标题，正文里就不再来一个 h1） */
   title: string;
@@ -60,6 +60,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, ou
   meta?: ReactNode;
   /** 完整页头（含 h1）：单页模式与窄屏都不走栏头，页头整块渲染 */
   header: ReactNode;
+  breadcrumb?: ReactNode;
   /**
    * 正文那一列（审查条、冲突条、正文本身）。给的是渲染函数不是节点：正文里的 wiki 链接
    * 宽屏要开预览栏、窄屏要整页跳转，处理器只有外壳知道。
@@ -206,6 +207,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, ou
                 relations={topicRelations}
               />
               <div className="min-w-0 p-4 sm:p-6">
+                <div className="mx-auto max-w-[800px]">{breadcrumb}</div>
                 <Card className="mx-auto max-w-[800px] gap-6 overflow-visible rounded-lg shadow-none ring-border/40 [--card-spacing:--spacing(6)] sm:[--card-spacing:--spacing(8)]">
                   <CardHeader>{header}</CardHeader>
                   <CardContent ref={setDocumentBody} className="[&_[data-slot=wiki-editor]]:p-0">{body(onOpenPage)}</CardContent>
@@ -274,10 +276,13 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, ou
                 actions={<span className="shrink-0 text-[11px] text-muted-foreground">可编辑</span>}
               >
                 {left ? (
-                  <Card className={cn('mx-auto w-full max-w-[800px] gap-6 overflow-visible rounded-lg shadow-none ring-border/40', multi ? '[--card-spacing:--spacing(4)]' : '[--card-spacing:--spacing(6)] xl:[--card-spacing:--spacing(8)]')}>
-                    <CardHeader>{header}</CardHeader>
-                    <CardContent ref={setDocumentBody} className="[&_[data-slot=wiki-editor]]:p-0">{body(peek.openPeek)}</CardContent>
-                  </Card>
+                  <div className="mx-auto w-full max-w-[800px]">
+                    {breadcrumb}
+                    <Card className={cn('w-full gap-6 overflow-visible rounded-lg shadow-none ring-border/40', multi ? '[--card-spacing:--spacing(4)]' : '[--card-spacing:--spacing(6)] xl:[--card-spacing:--spacing(8)]')}>
+                      <CardHeader>{header}</CardHeader>
+                      <CardContent ref={setDocumentBody} className="[&_[data-slot=wiki-editor]]:p-0">{body(peek.openPeek)}</CardContent>
+                    </Card>
+                  </div>
                 ) : (
                   <>
                     {multi ? meta : header}

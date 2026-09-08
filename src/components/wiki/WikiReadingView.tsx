@@ -44,7 +44,7 @@ import { WikiMarkdown } from './WikiMarkdown';
 import { WikiPageShell } from './WikiPageShell';
 import { TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, editor, left }: {
+export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, editor, left, breadcrumb }: {
   rel: string;
   /** 磁盘原文（含页头），渲染前在这里剥 */
   content: string;
@@ -55,6 +55,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
   review: PageReview;
   /** 常驻编辑器（批 3）。给了就用它当正文；没给（有待审查改动）退回只读渲染 */
   editor?: ReactNode;
+  breadcrumb?: ReactNode;
   /** 主题工作台左栏；只在问题页使用 */
   left?: (onOpenPage: OpenPeek) => ReactNode;
 }) {
@@ -114,6 +115,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
         onOpenPage={onOpenPage}
         onOpenBook={onOpenBook}
         left={left}
+        breadcrumb={breadcrumb}
       />
     );
   }
@@ -142,7 +144,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
 
 // ── 问题页：左正文 + 右元信息 ──────────────────────────────────────────────
 
-function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook, left }: {
+function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook, left, breadcrumb }: {
   page: WikiPage;
   /** 正文按外壳给的链接处理器渲染（宽屏开预览栏，窄屏整页跳转） */
   body: (onOpenPage: (rel: string) => void) => ReactNode;
@@ -156,6 +158,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
   onOpenPage: (rel: string) => void;
   onOpenBook: (bookId: string) => void;
   left?: (onOpenPage: OpenPeek) => ReactNode;
+  breadcrumb?: ReactNode;
 }) {
   const conflicts = useMemo(() => conflictPages(page, index, names), [page, index, names]);
   const concepts = useMemo(() => relatedConceptPages(page, index, names), [page, index, names]);
@@ -169,6 +172,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
       onOpenPage={onOpenPage}
       onOpenBook={onOpenBook}
       left={left}
+      breadcrumb={breadcrumb}
       title={page.title}
       meta={<PageMeta page={page} names={names} onOpenPage={onOpenPage} />}
       header={<PageHeader page={page} names={names} onOpenPage={onOpenPage} />}

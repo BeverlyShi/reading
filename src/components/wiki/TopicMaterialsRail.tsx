@@ -83,7 +83,7 @@ export function TopicMaterialsRail({
                 <AttachmentTrigger title={book?.title ?? `原书已不可用（${id}）`} aria-label={sources.length > 0 ? `预览《${book?.title ?? id}》的来源页` : `阅读《${book?.title ?? id}》`} disabled={!book && sources.length === 0} onClick={() => sources.length > 0 ? onOpenPage(sources[0]) : onOpenBook(id)} />
                 <AttachmentActions>
                   <DropdownMenu>
-                    <DropdownMenuTrigger render={<AttachmentAction aria-label={`资料操作：${book?.title ?? id}`} title="更多操作" />}><MoreHorizontal /></DropdownMenuTrigger>
+                    <DropdownMenuTrigger render={<AttachmentAction className="border-0" aria-label={`资料操作：${book?.title ?? id}`} title="更多操作" />}><MoreHorizontal /></DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem aria-label={book ? `阅读《${book.title}》原文` : `原书已不在书库（${id}）`} disabled={!book} onClick={() => onOpenBook(id)}><BookOpen />阅读原文</DropdownMenuItem>
                       <DropdownMenuItem aria-label={`解除关联：${book?.title ?? id}`} onClick={() => remove(id)}><X />解除关联</DropdownMenuItem>
@@ -103,7 +103,7 @@ export function TopicMaterialsRail({
                   <AttachmentTrigger title={linked?.title ?? rel} aria-label={`预览：${linked?.title ?? rel}`} onClick={() => onOpenPage(rel)} />
                   <AttachmentActions>
                     <DropdownMenu>
-                      <DropdownMenuTrigger render={<AttachmentAction aria-label={`资料操作：${linked?.title ?? rel}`} title="更多操作" />}><MoreHorizontal /></DropdownMenuTrigger>
+                      <DropdownMenuTrigger render={<AttachmentAction className="border-0" aria-label={`资料操作：${linked?.title ?? rel}`} title="更多操作" />}><MoreHorizontal /></DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
                         <DropdownMenuItem aria-label={`插入引用：${linked?.title ?? rel}`} disabled={!onInsertLink || !linked} onClick={() => onInsertLink?.(rel)}><Link2 />引用到文章</DropdownMenuItem>
                       </DropdownMenuContent>

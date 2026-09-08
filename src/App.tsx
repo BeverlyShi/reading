@@ -205,6 +205,7 @@ function App() {
                 key={view.rel}
                 rel={view.rel}
                 onBack={nav.back}
+                onOpenTopicsRoot={() => nav.reset({ page: 'tab', tab: 'questions' })}
                 onOpenPage={rel => void openWikiPage(rel)}
                 onOpenBook={openBookFromSidebar}
                 onImport={() => openImportForTopic(view.rel)}

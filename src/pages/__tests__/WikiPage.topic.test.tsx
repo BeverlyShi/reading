@@ -53,8 +53,8 @@ vi.mock('@/components/wiki/useWikiDocument', () => ({
 vi.mock('@/components/wiki/peekContext', () => ({ useOpenPeekOrNavigate: (fallback: (rel: string) => void) => fallback }));
 vi.mock('@/components/wiki/WikiEditor', () => ({ WikiEditor: () => null }));
 vi.mock('@/components/wiki/WikiReadingView', () => ({
-  WikiReadingView: ({ left }: { left?: (openPage: (rel: string) => void) => React.ReactNode }) => (
-    <div>{left?.(state.onOpenPage)}</div>
+  WikiReadingView: ({ left, breadcrumb }: { left?: (openPage: (rel: string) => void) => React.ReactNode; breadcrumb?: React.ReactNode }) => (
+    <div>{breadcrumb}{left?.(state.onOpenPage)}</div>
   ),
 }));
 vi.mock('@/components/wiki/TopicMaterialsRail', () => ({
@@ -117,6 +117,32 @@ describe('WikiPage · 主题导入与导航竞态', () => {
     expect(screen.getByText('已保存')).toBeInTheDocument();
     fireEvent.click(screen.getByTitle('返回'));
     expect(onBack).toHaveBeenCalledOnce();
+  });
+
+  it('面包屑显示当前主题，保存成功后跳转主题列表而非历史返回', async () => {
+    let finishSave!: (ok: boolean) => void;
+    state.doc.flush = vi.fn(() => new Promise<boolean>(resolve => { finishSave = resolve; }));
+    const onOpenTopicsRoot = vi.fn();
+    const onBack = vi.fn();
+    render(<WikiPageView {...props({ onOpenTopicsRoot, onBack })} />);
+
+    expect(screen.getByRole('navigation', { name: '主题导航' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: state.page.title })).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(screen.getByRole('button', { name: '主题' }));
+    expect(onOpenTopicsRoot).not.toHaveBeenCalled();
+    await act(async () => { finishSave(true); });
+    expect(onOpenTopicsRoot).toHaveBeenCalledTimes(1);
+    expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it('面包屑返回时保存失败则留在当前主题', async () => {
+    state.doc.flush = vi.fn(async () => false);
+    const onOpenTopicsRoot = vi.fn();
+    render(<WikiPageView {...props({ onOpenTopicsRoot })} />);
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '主题' })); });
+    expect(onOpenTopicsRoot).not.toHaveBeenCalled();
+    expect(state.toast.error).toHaveBeenCalledWith('正文保存失败，请重试后返回主题');
   });
 
   it('读取中或读取失败不消费导入事件，读取成功后只消费一次', () => {
