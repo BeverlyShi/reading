@@ -251,7 +251,7 @@ async function createFolder(parent: string, name: string) {
 }
 
 describe('主题资料文件树交互', () => {
-  it('创建两层文件夹，第二层只提供导入且携带准确目标', async () => {
+  it('创建多层文件夹，各层支持导入且携带准确目标', async () => {
     const onImport = vi.fn();
     const { container } = render(<FolderHarness onImport={onImport} />);
     await createFolder('主题资料', '背景');
@@ -259,7 +259,7 @@ describe('主题资料文件树交互', () => {
     expect(screen.getByRole('button', { name: '文件夹：背景' })).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(screen.getByRole('button', { name: '添加到报告' }));
     const menu = await screen.findByRole('menu');
-    expect(within(menu).queryByRole('menuitem', { name: '新建文件夹' })).not.toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: '新建文件夹' })).toBeInTheDocument();
     fireEvent.click(within(menu).getByRole('menuitem', { name: '导入资料' }));
     expect(onImport).toHaveBeenCalledWith(expect.any(String));
     expect(container.querySelector('button button')).toBeNull();
@@ -300,5 +300,76 @@ describe('主题资料文件树交互', () => {
     fireEvent.click(screen.getByRole('button', { name: '文件夹：背景' }));
     await waitFor(() => expect(screen.queryByText('第一本')).not.toBeInTheDocument());
     expect(screen.getByRole('button', { name: '预览：来源' })).toBeInTheDocument();
+  });
+});
+
+function dragTo(source: HTMLElement, target: HTMLElement) {
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  document.elementFromPoint = vi.fn(() => target);
+  fireEvent.pointerDown(source, { button: 0, clientX: 0, clientY: 0 });
+  fireEvent.pointerMove(window, { clientX: 20, clientY: 20 });
+  fireEvent.pointerUp(window);
+
+}
+
+const dragTree: TopicMaterials = {
+  folders: [{ id: 'a', name: '背景', parentId: null }, { id: 'b', name: '报告', parentId: 'a' }, { id: 'c', name: '目标', parentId: null }],
+  placements: { 'book:book-1': 'b' },
+};
+
+describe('主题资料拖拽', () => {
+  it('单篇来源可移入折叠目标并自动展开，再移回根目录', () => {
+    render(<FolderHarness initial={dragTree} />);
+    const target = screen.getByRole('button', { name: '文件夹：目标' });
+    fireEvent.click(target);
+    dragTo(screen.getByRole('button', { name: '预览：来源' }), target);
+    expect(target).toHaveAttribute('aria-expanded', 'true');
+    expect(within(target.closest('li')!).getByText('来源')).toBeInTheDocument();
+    expect(within(screen.getByRole('button', { name: '文件夹：报告' }).closest('li')!).getByRole('button', { name: '预览《第一本》的来源页' })).toBeInTheDocument();
+    dragTo(screen.getByRole('button', { name: '预览：来源' }), screen.getByRole('button', { name: '主题资料' }));
+    expect(within(target.closest('li')!).queryByText('来源')).not.toBeInTheDocument();
+    expect(screen.getByText('来源')).toBeInTheDocument();
+  });
+
+  it('文件夹携带子文件夹与资料移入目标，也可移回根目录', () => {
+    render(<FolderHarness initial={dragTree} />);
+    const target = screen.getByRole('button', { name: '文件夹：目标' });
+    dragTo(screen.getByRole('button', { name: '文件夹：背景' }), target);
+    expect(within(target.closest('li')!).getByText('报告')).toBeInTheDocument();
+    expect(within(target.closest('li')!).getByRole('button', { name: '预览《第一本》的来源页' })).toBeInTheDocument();
+    dragTo(screen.getByRole('button', { name: '文件夹：背景' }), screen.getByRole('button', { name: '主题资料' }));
+    expect(within(target.closest('li')!).queryByText('报告')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '预览《第一本》的来源页' })).toBeInTheDocument();
+  });
+
+  it('原书移动时来源页同行', () => {
+    render(<FolderHarness initial={dragTree} />);
+    const target = screen.getByRole('button', { name: '文件夹：目标' });
+    dragTo(screen.getByRole('button', { name: '预览《第一本》的来源页' }), target);
+    expect(within(target.closest('li')!).getByRole('button', { name: '预览《第一本》的来源页' })).toBeInTheDocument();
+    expect(within(target.closest('li')!).getByText('来源')).toBeInTheDocument();
+  });
+
+  it('自身、后代、同名目标、相同目录及只读状态不触发保存；取消清除高亮', () => {
+    const onChangeMaterials = vi.fn();
+    const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'] });
+    const materials = { ...dragTree, folders: [...dragTree.folders, { id: 'd', name: '背景', parentId: 'c' }] };
+    const props = { ...baseProps(currentPage, indexWith([currentPage]), {}), materials, onChangeMaterials };
+    const { rerender } = render(<TopicMaterialsRail {...props} />);
+    const source = screen.getAllByRole('button', { name: '文件夹：背景' })[0];
+    for (const target of [source, screen.getByRole('button', { name: '文件夹：报告' }), screen.getByRole('button', { name: '文件夹：目标' }), screen.getByRole('button', { name: '主题资料' })]) dragTo(source, target);
+    expect(onChangeMaterials).not.toHaveBeenCalled();
+    const target = screen.getByRole('button', { name: '文件夹：目标' });
+    document.elementFromPoint = vi.fn(() => target);
+    fireEvent.pointerDown(screen.getByRole('button', { name: '阅读《第一本》' }), { button: 0, clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(window, { clientX: 20, clientY: 20 });
+    expect(target).toHaveAttribute('data-drop-target', 'true');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(target).not.toHaveAttribute('data-drop-target');
+    rerender(<TopicMaterialsRail {...props} disabled />);
+    const book = screen.getByRole('button', { name: '阅读《第一本》' });
+    expect(book).toHaveAttribute('draggable', 'false');
+    dragTo(book, target);
+    expect(onChangeMaterials).not.toHaveBeenCalled();
   });
 });

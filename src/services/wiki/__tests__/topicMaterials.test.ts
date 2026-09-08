@@ -8,13 +8,25 @@ const tree: TopicMaterials = {
 };
 
 describe('主题资料文件夹', () => {
-  it('支持两层并拒绝第三层、空名、同层同名和跨主题目标', () => {
+  it('支持多层并拒绝空名、同层同名和跨主题目标', () => {
     const first = saveMaterialFolder(EMPTY_TOPIC_MATERIALS, tree.folders[0]);
     expect(saveMaterialFolder(first, tree.folders[1]).folders).toEqual(tree.folders);
-    expect(() => saveMaterialFolder(tree, { id: 'c', name: '第三层', parentId: 'b' })).toThrow('两层');
+    expect(saveMaterialFolder(tree, { id: 'c', name: '第三层', parentId: 'b' }).folders).toHaveLength(3);
     expect(() => saveMaterialFolder(tree, { id: 'c', name: ' ', parentId: null })).toThrow('名称');
     expect(() => saveMaterialFolder(tree, { id: 'c', name: '背景', parentId: null })).toThrow('同名');
     expect(() => moveTopicMaterials(tree, ['book:1'], 'other-topic-folder')).toThrow('不存在');
+  });
+
+  it('移动整棵子树保留后代和资料，拒绝自身、后代及不存在的父目录', () => {
+    const initial = saveMaterialFolder(tree, { id: 'c', name: '目标', parentId: null });
+    const moved = saveMaterialFolder(initial, { ...tree.folders[0], parentId: 'c' });
+    expect(moved.folders[1]).toEqual(tree.folders[1]);
+    expect(moved.placements).toEqual(tree.placements);
+    expect(initial.folders[0].parentId).toBeNull();
+    for (const parentId of ['a', 'b']) {
+      expect(() => saveMaterialFolder(initial, { ...tree.folders[0], parentId })).toThrow('自身或子文件夹');
+    }
+    expect(() => saveMaterialFolder(initial, { ...tree.folders[0], parentId: 'missing' })).toThrow('不存在');
   });
 
   it('重命名保持身份、位置和顺序；移动到根显式覆盖来源页的书籍位置', () => {
@@ -39,6 +51,6 @@ describe('主题资料文件夹', () => {
     const native = { format: 'reading-topic' as const, version: 1 as const, head: '---\nbook_ids: [1]\n---\n', doc: { type: 'doc', content: [] }, materials: tree };
     expect(parseNativeTopic(serializeNativeTopic(native))).toEqual(native);
     expect(parseNativeTopic(serializeNativeTopic({ ...native, materials: undefined }))?.materials).toBeUndefined();
-    expect(() => parseNativeTopic(serializeNativeTopic({ ...native, materials: { ...tree, folders: [{ id: 'a', name: '循环', parentId: 'a' }] } }))).toThrow('两层');
+    expect(() => parseNativeTopic(serializeNativeTopic({ ...native, materials: { ...tree, folders: [{ id: 'a', name: '循环', parentId: 'a' }] } }))).toThrow('自身或子文件夹');
   });
 });

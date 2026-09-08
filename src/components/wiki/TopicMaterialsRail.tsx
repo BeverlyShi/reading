@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom';
+import { useCardDrag } from '@/hooks/useCardDrag';
 import { BookOpen, ChevronRight, FileText, Folder, FolderPlus, FolderInput, Link2, MoreHorizontal, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
 import { SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub, SidebarProvider } from '@/components/ui/sidebar';
 import { Input } from '@/components/ui/input';
@@ -7,7 +9,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type PointerEvent, type ReactNode } from 'react';
 import { useBookStore } from '@/stores/bookStore';
 import { buildNameIndex, resolveName } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
@@ -38,6 +40,7 @@ export function TopicMaterialsRail({
   const [dialog, setDialog] = useState<FolderDialog | null>(null);
   const [name, setName] = useState('');
   const [error, setError] = useState('');
+  const [dragMessage, setDragMessage] = useState('');
   const [open, setOpen] = useState(true);
   const bookIds = bookIdsOverride ?? page.bookIds ?? [];
   const names = useMemo(() => buildNameIndex(index), [index]);
@@ -82,15 +85,60 @@ export function TopicMaterialsRail({
     setOpen(true);
     setClosedFolders(previous => {
       const next = new Set(previous);
-      if (folderId) {
-        next.delete(folderId);
-        const parent = materials.folders.find(folder => folder.id === folderId)?.parentId;
-        if (parent) next.delete(parent);
+      let id = folderId;
+      while (id) {
+        next.delete(id);
+        id = materials.folders.find(folder => folder.id === id)?.parentId ?? null;
       }
       return next;
     });
   };
   const apply = (next: TopicMaterials) => { onChangeMaterials?.(next); setDialog(null); };
+  const movedMaterials = (key: string, folderId: string | null): TopicMaterials | null => {
+    if (!canOrganize) return null;
+    if (key.startsWith('folder:')) {
+      const folder = materials.folders.find(folder => `folder:${folder.id}` === key);
+      if (!folder || folder.parentId === folderId) return null;
+      return saveMaterialFolder(materials, { ...folder, parentId: folderId });
+    }
+    const row = rows.find(row => row.key === key);
+    if (!row || folderOf(row) === folderId) return null;
+    return moveTopicMaterials(materials, [row.key, ...(row.sources ?? []).map(rel => `wiki:${rel}`)], folderId);
+  };
+  const dropPrefix = `topic-material:${page.rel}:`;
+  const drag = useCardDrag({
+    onDragStart: () => setDragMessage(''),
+    onDrop: (dropId, key) => {
+      if (!dropId.startsWith(dropPrefix)) return;
+      const folderId = dropId.slice(dropPrefix.length) || null;
+      try {
+        const next = movedMaterials(key, folderId);
+        if (next) { onChangeMaterials?.(next); expand(folderId); }
+      } catch (e) { setDragMessage(e instanceof Error ? e.message : '无法移动'); }
+    },
+  });
+  let dropTarget: string | null | undefined;
+  let dragHint = '拖到文件夹移入，拖到“主题资料”移回根目录';
+  if (drag.dragging && drag.hoverDropId?.startsWith(dropPrefix)) {
+    const folderId = drag.hoverDropId.slice(dropPrefix.length) || null;
+    try {
+      if (movedMaterials(drag.dragging.key, folderId)) {
+        dropTarget = folderId;
+        dragHint = `移入“${materials.folders.find(folder => folder.id === folderId)?.name ?? '主题资料'}”`;
+      } else dragHint = '已在此目录';
+    } catch (e) { dragHint = e instanceof Error ? e.message : '无法移动'; }
+  }
+  const dropProps = (folderId: string | null) => ({
+    'data-drop-id': `${dropPrefix}${folderId ?? ''}`,
+    'data-drop-target': dropTarget === folderId ? 'true' : undefined,
+  });
+  const dragProps = (key: string) => ({
+    draggable: false,
+    onPointerDown: (event: PointerEvent) => { if (canOrganize) drag.startDrag(event, key); },
+    onClickCapture: (event: React.MouseEvent) => {
+      if (drag.wasDragged()) { event.preventDefault(); event.stopPropagation(); }
+    },
+  });
   const addMenu = (folder: TopicMaterialFolder | null) => (
     <DropdownMenu>
       <DropdownMenuTrigger render={<SidebarMenuAction
@@ -99,7 +147,7 @@ export function TopicMaterialsRail({
       />}><Plus /></DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="min-w-40">
         <DropdownMenuItem disabled={!onImport} onClick={() => { expand(folder?.id ?? null); onImport?.(folder?.id ?? null); }}><Upload />导入资料</DropdownMenuItem>
-        {(!folder || folder.parentId === null) && <DropdownMenuItem disabled={!canOrganize} onClick={() => showDialog({ kind: 'create', parentId: folder?.id ?? null })}><FolderPlus />新建文件夹</DropdownMenuItem>}
+        <DropdownMenuItem disabled={!canOrganize} onClick={() => showDialog({ kind: 'create', parentId: folder?.id ?? null })}><FolderPlus />新建文件夹</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -107,6 +155,7 @@ export function TopicMaterialsRail({
     <SidebarMenuItem key={row.key}>
       <SidebarMenuButton
         title={row.title}
+        {...dragProps(row.key)}
         aria-label={row.rel ? `预览：${row.title}` : row.sources?.length ? `预览《${row.available ? row.title : row.bookId}》的来源页` : `阅读《${row.available ? row.title : row.bookId}》`}
         disabled={!row.rel && !row.available && !row.sources?.length}
         onClick={() => row.rel ? onOpenPage(row.rel) : row.sources?.length ? onOpenPage(row.sources[0]) : onOpenBook(row.bookId!)}
@@ -134,7 +183,8 @@ export function TopicMaterialsRail({
           if (value) next.delete(folder.id); else next.add(folder.id);
           return next;
         })}>
-          <SidebarMenuButton render={<CollapsibleTrigger />} className="group pr-14 group-has-data-[sidebar=menu-action]/menu-item:pr-14" aria-label={`文件夹：${folder.name}`} title={folder.name}>
+          <SidebarMenuButton render={<CollapsibleTrigger />} {...dragProps(`folder:${folder.id}`)}
+            {...dropProps(folder.id)} className="data-[drop-target=true]:bg-accent data-[drop-target=true]:ring-1 data-[drop-target=true]:ring-ring group pr-14 group-has-data-[sidebar=menu-action]/menu-item:pr-14" aria-label={`文件夹：${folder.name}`} title={folder.name}>
             <ChevronRight className="transition-transform group-aria-expanded:rotate-90" /><Folder /><span>{folder.name}</span>
           </SidebarMenuButton>
           {addMenu(folder)}
@@ -158,7 +208,7 @@ export function TopicMaterialsRail({
         <SidebarMenu>
           <SidebarMenuItem>
             <Collapsible open={open} onOpenChange={setOpen}>
-              <SidebarMenuButton render={<CollapsibleTrigger />} className="group pr-8 font-medium" aria-label="主题资料">
+              <SidebarMenuButton render={<CollapsibleTrigger />} {...dropProps(null)} className="data-[drop-target=true]:bg-accent data-[drop-target=true]:ring-1 data-[drop-target=true]:ring-ring group pr-8 font-medium" aria-label="主题资料">
                 <ChevronRight className="transition-transform group-aria-expanded:rotate-90" /><Folder /><span className="flex-1">主题资料</span>
                 <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-normal tabular-nums" aria-label={`${rows.length} 项资料`}>{rows.length}</Badge>
               </SidebarMenuButton>
@@ -168,6 +218,9 @@ export function TopicMaterialsRail({
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarProvider>
+      {drag.dragging && createPortal(<div className="pointer-events-none fixed z-50 max-w-64 rounded-md border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md"
+        style={{ left: drag.dragging.x + 12, top: drag.dragging.y + 12 }} role="status">{dragHint}</div>, document.body)}
+      {dragMessage && <p role="status" className="px-2 py-1 text-xs text-muted-foreground">{dragMessage}</p>}
       <Dialog open={dialog !== null} onOpenChange={value => { if (!value) setDialog(null); }}>
         <DialogContent>
           <DialogHeader>
@@ -193,7 +246,7 @@ export function TopicMaterialsRail({
           </form>}
           {dialog?.kind === 'delete' && <DialogFooter><Button variant="outline" onClick={() => setDialog(null)}>取消</Button><Button variant="destructive" disabled={!canOrganize} onClick={() => apply(deleteMaterialFolder(materials, dialog.folder.id))}>删除文件夹</Button></DialogFooter>}
           {dialog?.kind === 'move' && <div className="max-h-72 space-y-1 overflow-y-auto">
-            {[{ id: null, name: '主题资料', parentId: null }, ...materials.folders.filter(folder => folder.parentId === null).flatMap(folder => [folder, ...materials.folders.filter(child => child.parentId === folder.id)])].map(folder => <Button
+            {[{ id: null, name: '主题资料', parentId: null }, ...materials.folders].map(folder => <Button
               key={folder.id ?? 'root'} variant="ghost" className="w-full justify-start" disabled={!canOrganize || folderOf(dialog.row) === folder.id}
               onClick={() => { apply(moveTopicMaterials(materials, [dialog.row.key, ...(dialog.row.sources ?? []).map(rel => `wiki:${rel}`)], folder.id)); expand(folder.id); }}
             ><Folder /><span className="truncate">{folder.parentId ? `${materials.folders.find(parent => parent.id === folder.parentId)?.name} / ` : ''}{folder.name}</span></Button>)}

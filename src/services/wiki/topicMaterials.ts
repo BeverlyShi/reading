@@ -25,10 +25,15 @@ export function validateTopicMaterials(value: TopicMaterials): void {
     }
     ids.add(folder.id);
   }
+  const parents = new Map(value.folders.map(folder => [folder.id, folder.parentId]));
   for (const folder of value.folders) {
-    if (folder.parentId !== null) {
-      const parent = value.folders.find(item => item.id === folder.parentId);
-      if (!parent || parent.id === folder.id || parent.parentId !== null) throw new Error('文件夹最多支持两层');
+    const visited = new Set([folder.id]);
+    let parentId = folder.parentId;
+    while (parentId !== null) {
+      if (!parents.has(parentId)) throw new Error('目标文件夹不存在');
+      if (visited.has(parentId)) throw new Error('不能将文件夹移入自身或子文件夹');
+      visited.add(parentId);
+      parentId = parents.get(parentId)!;
     }
   }
   if (Object.values(value.placements).some(id => id !== null && (typeof id !== 'string' || !ids.has(id)))) {
