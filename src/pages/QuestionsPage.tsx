@@ -169,7 +169,7 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
           <AlertDialogHeader>
             <AlertDialogTitle>删除主题「{pending?.title}」？</AlertDialogTitle>
             <AlertDialogDescription>
-              会删除这份主题文档，其他页面中指向它的链接会失效。不会删除书库中的资料。
+              会删除这份主题文档，其他页面中指向它的链接会失效。不会删除资料库中的资料。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

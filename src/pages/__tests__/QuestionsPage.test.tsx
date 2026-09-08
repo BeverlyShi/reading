@@ -115,7 +115,7 @@ describe('QuestionsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '删除阅读习惯' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(state.deleteFile).not.toHaveBeenCalled();
-    expect(within(dialog).getByText(/不会删除书库/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/不会删除资料库/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(state.deleteFile).not.toHaveBeenCalled();

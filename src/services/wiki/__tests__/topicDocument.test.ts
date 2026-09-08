@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { findBlockIndex, findBlockText, listCitableBlocks, withBlockIdAt } from '../blockIds';
 import { parsePage, setQuestionBookIds, setQuestionStatus } from '../frontmatter';
 import { parseNativeTopic, serializeNativeTopic } from '../nativeTopic';
-import { migrateTopicMarkdown, topicMarkdown, validateTopicDoc } from '../topicDocument';
+import { migrateTopicMarkdown, validateTopicDoc } from '../topicDocument';
 
 const legacy = '---\r\nstatus: 部分回答\r\nbook_ids: [book-1]\r\ncustom: keep # comment\r\n---\r\n\r\n## 标题\n\n**正文** ^abcd12\n\n[[concepts/概念.md]]\n';
 
@@ -15,7 +15,7 @@ describe('主题原生文档契约', () => {
     expect(findBlockText(text, 'abcd12')).toBe('正文');
     expect(findBlockIndex(text, 'abcd12')).toBe(2);
     expect(parsePage(text).meta).toMatchObject({ status: '部分回答', bookIds: ['book-1'] });
-    expect(topicMarkdown(text)).toContain('[[concepts/概念.md]]');
+    expect(parsePage(text).body).toContain('[[concepts/概念.md]]');
     expect(native.doc.content?.[1].content?.[0].marks).toContainEqual({ type: 'bold' });
   });
 

@@ -22,7 +22,7 @@
 
 `head` 中的 `book_ids: ["book-id", ...]` 表达与原始资料的多对多关联。同一ID可出现于不同主题；移出主题只更新该主题字段，不移动或删除 `books`。状态与关联定点修改页头，不改变原生正文。缺省数组等价于无显式关联。
 
-`nativeTopic.ts` 定义原生 envelope，`topicDocument.ts` 提供旧内容迁移、schema 校验与只读 Markdown 投影。索引摘要、链接及输出使用投影，编辑保存和逐段审阅直接操作 JSON；磁盘读取、编辑归属和审阅快照均使用原始文件字符串。`frontmatter.ts` 解析为 `WikiMeta.bookIds`，`wikiIndex.ts` 传播为 `WikiPage.bookIds`；来源页既有的单值 `book_id` 及旧主题正文链接继续生效。一书多来源按完整索引派生，不将 `bookIdToSource` 的首项视作全部来源。关系图由主题的 `bookIds` 增加到原书的关联边。
+`nativeTopic.ts` 定义原生 envelope，`topicDocument.ts` 提供旧内容迁移与 schema 校验，`frontmatter.ts` 生成只读 Markdown 投影。索引摘要和链接使用投影，编辑保存和逐段审阅直接操作 JSON；磁盘读取、编辑归属和审阅快照均使用原始文件字符串。`frontmatter.ts` 解析为 `WikiMeta.bookIds`，`wikiIndex.ts` 传播为 `WikiPage.bookIds`；来源页既有的单值 `book_id` 及旧主题正文链接继续生效。一书多来源按完整索引派生，不将 `bookIdToSource` 的首项视作全部来源。关系图由主题的 `bookIds` 增加到原书的关联边。
 
 该关联不使用 SQLite 的旧 `topics` 分组，也不新增或修改数据库迁移。组件/导航接线见 [状态与导航](state-navigation.md) 和 [实施方案](../实施-主题学习工作台-20260908.md)。
 

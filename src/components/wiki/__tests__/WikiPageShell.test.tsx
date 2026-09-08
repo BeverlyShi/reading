@@ -212,6 +212,14 @@ describe('WikiPageShell · 右栏按栏数降级', () => {
     expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '主题正文' })).toBe(editor);
     expect(editor).toHaveValue('尚未保存的草稿');
+    fireEvent.click(screen.getByRole('tab', { name: '关系' }));
+    fireEvent.click(screen.getByRole('button', { name: '收起资料与关系' }));
+    expect(screen.getByRole('textbox', { name: '主题正文' })).toBe(editor);
+    expect(editor).toHaveValue('尚未保存的草稿');
+    fireEvent.click(screen.getByRole('button', { name: '展开资料与关系' }));
+    fireEvent.click(screen.getByRole('tab', { name: '资料' }));
+    expect(screen.getByRole('textbox', { name: '主题正文' })).toBe(editor);
+    expect(editor).toHaveValue('尚未保存的草稿');
     expect(mounted).toHaveBeenCalledOnce();
     expect(unmounted).not.toHaveBeenCalled();
   });
@@ -256,6 +264,94 @@ describe('WikiPageShell · 右栏按栏数降级', () => {
 
 });
 
+
+describe('WikiPageShell · 主题资料与关系面板', () => {
+  const original = window.matchMedia;
+  beforeEach(() => {
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  });
+  afterEach(() => { window.matchMedia = original; });
+
+  async function renderTopic() {
+    const index = await buildWikiIndex(memoryPorts(FILES));
+    const onOpenPage = vi.fn();
+    render(<WikiPageShell
+      page={index.byRel.get(QUESTION)!}
+      title="久期是什么"
+      header={<h1>久期是什么</h1>}
+      index={index}
+      names={buildNameIndex(index)}
+      onOpenPage={onOpenPage}
+      onOpenBook={vi.fn()}
+      left={openPeek => <button onClick={() => openPeek(CONCEPT)}>预览资料</button>}
+      aside={<p>主题元信息</p>}
+      body={() => <textarea aria-label="主题正文" defaultValue="初始正文" />}
+    />);
+    return { onOpenPage };
+  }
+
+  it('默认资料视图无右栏，切换及收起后保留地图探索和主题 home', async () => {
+    await renderTopic();
+    expect(rail()).toBeNull();
+    expect(screen.getByRole('tab', { name: '资料' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByTestId('inline-map')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: '关系' }));
+    expect(screen.getByText('主题元信息')).toBeVisible();
+    fireEvent.click(screen.getByText('聚焦地图概念'));
+    fireEvent.click(screen.getByText('平移地图'));
+    fireEvent.click(screen.getByRole('tab', { name: '资料' }));
+    expect(screen.queryByTestId('inline-map')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: '关系' }));
+    fireEvent.click(screen.getByRole('button', { name: '收起资料与关系' }));
+    expect(screen.queryByTestId('inline-map')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '展开资料与关系' }));
+    const inline = screen.getByTestId('inline-map');
+    expect(inline).toHaveAttribute('data-focus', `page:${CONCEPT}`);
+    expect(inline).toHaveAttribute('data-panned', 'true');
+    expect(inline).toHaveAttribute('data-home', `page:${QUESTION}`);
+    expect(screen.getAllByTestId('inline-map')).toHaveLength(1);
+  });
+
+  it('大图打开预览后回到关系视图，元信息跟随预览且地图探索不重置', async () => {
+    await renderTopic();
+    fireEvent.click(screen.getByRole('tab', { name: '关系' }));
+    fireEvent.click(screen.getByText('聚焦地图概念'));
+    fireEvent.click(screen.getByText('平移地图'));
+    await act(async () => { fireEvent.click(screen.getByText('放大地图')); });
+    fireEvent.click(screen.getByText('从地图打开概念'));
+    expect(screen.queryByTestId('expanded-map')).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '关系' })).toHaveAttribute('aria-selected', 'true');
+    expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).toBeInTheDocument();
+    expect(screen.queryByText('主题元信息')).not.toBeInTheDocument();
+    expect(screen.getByTestId('inline-map')).toHaveAttribute('data-focus', `page:${CONCEPT}`);
+    expect(screen.getByTestId('inline-map')).toHaveAttribute('data-panned', 'true');
+    expect(rail()).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: `关掉 ${CONCEPT}` }));
+    expect(screen.getByText('主题元信息')).toBeVisible();
+  });
+
+  it('窄屏同样只有可见关系槽，收起展开保留草稿且资料直接导航', async () => {
+    window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    const { onOpenPage } = await renderTopic();
+    const editor = screen.getByRole('textbox', { name: '主题正文' });
+    fireEvent.change(editor, { target: { value: '窄屏草稿' } });
+    expect(screen.queryByTestId('inline-map')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('complementary')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('tab', { name: '关系' }));
+    expect(screen.getAllByTestId('inline-map')).toHaveLength(1);
+    fireEvent.click(screen.getByText('平移地图'));
+    fireEvent.click(screen.getByRole('button', { name: '收起资料与关系' }));
+    expect(screen.queryByTestId('inline-map')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '展开资料与关系' }));
+    expect(screen.getByTestId('inline-map')).toHaveAttribute('data-panned', 'true');
+    expect(screen.getByRole('textbox', { name: '主题正文' })).toBe(editor);
+    expect(editor).toHaveValue('窄屏草稿');
+    fireEvent.click(screen.getByRole('tab', { name: '资料' }));
+    fireEvent.click(screen.getByRole('button', { name: '预览资料' }));
+    expect(onOpenPage).toHaveBeenCalledWith(CONCEPT);
+    expect(document.querySelector('[data-peek]')).not.toBeInTheDocument();
+  });
+});
 
 describe('WikiPageShell · 大小窗口共享探索', () => {
   const original = window.matchMedia;
