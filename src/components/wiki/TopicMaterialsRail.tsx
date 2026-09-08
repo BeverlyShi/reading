@@ -1,10 +1,10 @@
-import { BookOpen, ChevronRight, FileText, FolderOpen, Link2, Plus, X } from 'lucide-react';
-import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment';
+import { BookOpen, ChevronRight, FileText, FolderOpen, Link2, MoreHorizontal, Plus, X } from 'lucide-react';
+import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { TYPE_META } from './wikiVisuals';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useMemo, useState } from 'react';
 import { useBookStore } from '@/stores/bookStore';
 import { buildNameIndex, resolveName } from '@/services/wiki/pageView';
@@ -58,7 +58,6 @@ export function TopicMaterialsRail({
   const remove = (id: string) => onChangeBookIds(bookIds.filter(bookId => bookId !== id));
   const pageRels = [...new Set([...rows.flatMap(row => row.sources), ...sourceOnly.map(source => source.rel), ...linkedKnowledge.map(candidate => candidate.rel)])];
   const count = rows.length + pageRels.length;
-  const formatLabels = { epub: 'EPUB', pdf: 'PDF', article: '网页文章', transcript: '音视频转写' };
 
   return (
     <section aria-label="主题资料">
@@ -77,31 +76,39 @@ export function TopicMaterialsRail({
           <div className="mt-2 space-y-2">
             {rows.map(({ book, id, sources }) => (
               <Attachment key={id} size="sm" className="w-full flex-nowrap rounded-lg border-border/50 bg-background/70">
-                <AttachmentMedia><BookOpen /></AttachmentMedia>
+                <BookOpen className="size-3.5 shrink-0 text-muted-foreground" />
                 <AttachmentContent>
-                  <AttachmentTitle className="line-clamp-2 whitespace-normal break-words leading-relaxed">{book?.title ?? `原书已不可用（${id}）`}</AttachmentTitle>
-                  <AttachmentDescription title={book?.author}>{book ? [formatLabels[book.format], book.author].filter(Boolean).join(' · ') : '原书已不在书库'}</AttachmentDescription>
-                  {sources.length === 0 && <span className="mt-1 block text-[10px] leading-relaxed text-muted-foreground">暂无来源页，可先阅读原文。</span>}
+                  <AttachmentTitle className="leading-5">{book?.title ?? `原书已不可用（${id}）`}</AttachmentTitle>
                 </AttachmentContent>
-                <AttachmentTrigger aria-label={sources.length > 0 ? `预览《${book?.title ?? id}》的来源页` : `阅读《${book?.title ?? id}》`} disabled={!book && sources.length === 0} onClick={() => sources.length > 0 ? onOpenPage(sources[0]) : onOpenBook(id)} />
-                <AttachmentActions className="flex-col">
-                  <AttachmentAction title={book ? `阅读《${book.title}》` : `原书已不在书库（${id}）`} aria-label={book ? `阅读《${book.title}》原文` : `原书已不在书库（${id}）`} disabled={!book} onClick={() => onOpenBook(id)}><BookOpen /></AttachmentAction>
-                  <AttachmentAction title="解除关联" aria-label={`解除关联：${book?.title ?? id}`} onClick={() => remove(id)}><X /></AttachmentAction>
+                <AttachmentTrigger title={book?.title ?? `原书已不可用（${id}）`} aria-label={sources.length > 0 ? `预览《${book?.title ?? id}》的来源页` : `阅读《${book?.title ?? id}》`} disabled={!book && sources.length === 0} onClick={() => sources.length > 0 ? onOpenPage(sources[0]) : onOpenBook(id)} />
+                <AttachmentActions>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger render={<AttachmentAction aria-label={`资料操作：${book?.title ?? id}`} title="更多操作" />}><MoreHorizontal /></DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem aria-label={book ? `阅读《${book.title}》原文` : `原书已不在书库（${id}）`} disabled={!book} onClick={() => onOpenBook(id)}><BookOpen />阅读原文</DropdownMenuItem>
+                      <DropdownMenuItem aria-label={`解除关联：${book?.title ?? id}`} onClick={() => remove(id)}><X />解除关联</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </AttachmentActions>
               </Attachment>
             ))}
             {pageRels.map(rel => {
               const linked = index.byRel.get(rel);
-              const book = linked?.bookId ? books.find(candidate => candidate.id === linked.bookId) : undefined;
               return (
                 <Attachment key={rel} size="sm" className="w-full flex-nowrap rounded-lg border-border/50 bg-background/70">
-                  <AttachmentMedia><FileText /></AttachmentMedia>
+                  <FileText className="size-3.5 shrink-0 text-muted-foreground" />
                   <AttachmentContent>
-                    <AttachmentTitle className="line-clamp-2 whitespace-normal break-words leading-relaxed">{linked?.title ?? rel}</AttachmentTitle>
-                    <AttachmentDescription title={book?.title}>{[linked ? TYPE_META[linked.type].label + (linked.type === 'source' ? '页' : '') : '来源页', book?.title].filter(Boolean).join(' · ')}</AttachmentDescription>
+                    <AttachmentTitle className="leading-5">{linked?.title ?? rel}</AttachmentTitle>
                   </AttachmentContent>
-                  <AttachmentTrigger title={rel} aria-label={`预览：${linked?.title ?? rel}`} onClick={() => onOpenPage(rel)} />
-                  {onInsertLink && linked && <AttachmentActions><AttachmentAction title="插入引用" aria-label={`插入引用：${linked.title}`} onClick={() => onInsertLink(rel)}><Link2 /></AttachmentAction></AttachmentActions>}
+                  <AttachmentTrigger title={linked?.title ?? rel} aria-label={`预览：${linked?.title ?? rel}`} onClick={() => onOpenPage(rel)} />
+                  <AttachmentActions>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger render={<AttachmentAction aria-label={`资料操作：${linked?.title ?? rel}`} title="更多操作" />}><MoreHorizontal /></DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem aria-label={`插入引用：${linked?.title ?? rel}`} disabled={!onInsertLink || !linked} onClick={() => onInsertLink?.(rel)}><Link2 />引用到文章</DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </AttachmentActions>
                 </Attachment>
               );
             })}
