@@ -7,7 +7,7 @@
  * ② 段内一小句 → 普通正文 + 句尾出处角标 `[[页面#^块id]]`（磁盘上就是 Obsidian 的块引用写法）。
  * 两者指的是同一个东西（源页面 + 块 id），只是一个挂在块上、一个挂在行内。
  *
- * 私有数据只在应用内流通：外部程序拿不到它，粘出去的仍是普通文字。
+ * 出处同时附在 HTML 的 data 属性中，避免剪贴板只保留标准格式时丢失；外部编辑器可忽略它。
  * 这里全是纯函数（编解码 + 形态判定 + 造节点），编辑器只负责把剪贴板事件接进来。
  */
 
@@ -16,6 +16,7 @@ import { formatBlockAttrs, parseBlockAttrs } from './remarkWikiBlocks';
 
 /** 私有剪贴板格式：只有本应用认得，外部粘贴不受影响 */
 export const REF_CLIPBOARD_MIME = 'application/x-reading-ref';
+export const REF_CLIPBOARD_ATTR = 'data-reading-ref';
 
 export interface RefBlock {
   blockId: string;
@@ -72,6 +73,17 @@ export function decodeRefPayload(raw: string | null | undefined): RefPayload | n
     blocks.push({ blockId: b.blockId, text: b.text });
   }
   return { v: 1, rel: o.rel, title: o.title, blocks };
+}
+
+/** 优先私有格式；标准 HTML 仍可携带同一份出处，不靠全局缓存猜测来源。 */
+export function readRefClipboard(data: Pick<DataTransfer, 'getData'> | null | undefined): RefPayload | null {
+  if (!data) return null;
+  const payload = decodeRefPayload(data.getData(REF_CLIPBOARD_MIME));
+  if (payload) return payload;
+  const html = data.getData('text/html');
+  if (!html.includes(REF_CLIPBOARD_ATTR)) return null;
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  return decodeRefPayload(doc.querySelector(`[${REF_CLIPBOARD_ATTR}]`)?.getAttribute(REF_CLIPBOARD_ATTR));
 }
 
 /** 能挂角标的块：只有段落与标题（表格、代码块里挂不进行内节点） */

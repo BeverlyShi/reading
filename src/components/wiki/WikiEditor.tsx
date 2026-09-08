@@ -26,9 +26,10 @@ import { newBlockId } from '@/services/wiki/blockIds';
 import { docToMarkdown, markdownToDoc } from '@/services/wiki/markdownRoundtrip';
 import {
   REF_CLIPBOARD_MIME,
+  REF_CLIPBOARD_ATTR,
   appendCitations,
   citationNode,
-  decodeRefPayload,
+  readRefClipboard,
   encodeRefPayload,
   excerptBlock,
   isWholeBlockCopy,
@@ -124,15 +125,12 @@ function handleRefCopy(view: EditorView, event: ClipboardEvent, rel: string): bo
   }
 
   const { dom, text } = view.serializeForClipboard(slice);
+  const payload = encodeRefPayload({ v: 1, rel, title: pageTitleFromRel(rel), blocks });
+  dom.firstElementChild?.setAttribute(REF_CLIPBOARD_ATTR, payload);
   data.clearData();
   data.setData('text/html', dom.innerHTML);
   data.setData('text/plain', text);
-  data.setData(REF_CLIPBOARD_MIME, encodeRefPayload({
-    v: 1,
-    rel,
-    title: pageTitleFromRel(rel),
-    blocks,
-  }));
+  data.setData(REF_CLIPBOARD_MIME, payload);
   event.preventDefault();
   return true;
 }
@@ -170,7 +168,7 @@ function handleRefPaste(
   slice: Slice,
   rel: string,
 ): boolean {
-  const payload = decodeRefPayload(event.clipboardData?.getData(REF_CLIPBOARD_MIME));
+  const payload = readRefClipboard(event.clipboardData);
   if (!payload || payload.rel === rel || payload.blocks.length === 0) return false;
   const nodes = (slice.content.toJSON() as JSONContent[] | null) ?? [];
   if (nodes.length === 0) return false;
