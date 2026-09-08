@@ -8,7 +8,7 @@
  * 批 2b 起输入 `[[` 弹页面补全（见 wikiLinkSuggestion），行首输入 `/` 弹块菜单（见 slashMenu）。
  * 批 3 起页面打开就是这个编辑器，所以不抢光标——点哪儿光标落哪儿，只想读的人不会被打扰。
  *
- * 段落引用在这里接两头：复制时给源段落补块 id 并往剪贴板多塞一份私有数据，粘到输出页时按
+ * 段落引用在这里接两头：复制时给源段落补块 id 并往剪贴板多塞一份私有数据，跨页面粘贴时按
  * 复制的粒度分两种形态落地——整段/多段成引用块，段内一小句成正文 + 句尾角标（判定与造节点
  * 的纯函数都在 refClipboard）。手上没有原文时还有第三条路：`/` 菜单的「引用段落」与气泡菜单的
  * 「补出处」都弹同一只段落搜索器（CiteParagraphPicker），前者落引用块、后者只在句尾添角标。
@@ -161,15 +161,13 @@ export function insertExcerpt(view: EditorView, node: JSONContent): void {
   view.dispatch(tr.scrollIntoView());
 }
 
-/** 粘贴：只有输出页接管，且必须是从别的页面复制来的带出处内容，否则走默认粘贴 */
+/** 粘贴：接管从别的页面复制来的带出处内容，否则走默认粘贴 */
 function handleRefPaste(
   view: EditorView,
   event: ClipboardEvent,
   slice: Slice,
   rel: string,
-  kind: SlashKind,
 ): boolean {
-  if (kind !== 'output') return false;
   const payload = decodeRefPayload(event.clipboardData?.getData(REF_CLIPBOARD_MIME));
   if (!payload || payload.rel === rel || payload.blocks.length === 0) return false;
   const nodes = (slice.content.toJSON() as JSONContent[] | null) ?? [];
@@ -227,7 +225,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   onOpenPage: OpenPeek;
   /** `[[` 补全与 `/` 菜单开/关：外层据此暂缓自动保存 */
   onSuggestingChange?: (active: boolean) => void;
-  /** 编辑的是 wiki 正文还是输出文档：影响 `/` 菜单给哪几项，也决定粘贴要不要补出处角标 */
+  /** 编辑的是 wiki 正文还是输出文档：影响 `/` 菜单给哪几项 */
   kind?: SlashKind;
   /** 从出处角标点「打开来源」过来：滚到这个块并高亮。seq 每次点都变，同一段点两次也要再滚一趟 */
   locate?: { blockId: string; seq: number };
@@ -304,7 +302,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
       },
       handlePaste: (view, event, slice) => {
         if (rejectModuleInMarkdown(slice, nativeDocumentRef.current)) return true;
-        return handleRefPaste(view, event, slice, relRef.current, kindRef.current);
+        return handleRefPaste(view, event, slice, relRef.current);
       },
       handleDrop: (_view, _event, slice) => rejectModuleInMarkdown(slice, nativeDocumentRef.current),
     },
