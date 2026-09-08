@@ -4,6 +4,7 @@ import type { TocItem } from '@/types/book';
 export interface ExtensionPayload {
   url: string;
   title: string;
+  /** YouTube imports may have no description; ordinary article imports still require HTML. */
   html: string;
   siteName?: string;
   capturedAt?: number;

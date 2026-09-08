@@ -1,179 +1,172 @@
-/**
- * wikiLinkSuggestion — 输入 `[[` 弹页面补全（wiki 编辑器 · 批 2b）
- *
- * 补全数据就是现成的 wiki 索引，不另建一套。选中后直接插入 wikiLink 节点——
- * 不是插一段 `[[名]]` 文本再等重新解析，省掉一次「文本态/节点态」不一致的窗口。
- *
- * 页面列表通过 getPages 现取（而不是配置时定死）：索引会随后台重建刷新，
- * 编辑器却是挂载一次用到底的，定死就会补全到过期的页面名。
- */
-
+/** `[[` 补全保留编辑器焦点；书籍的第二级复用 shadcn 子菜单。 */
 import { createRoot, type Root } from 'react-dom/client';
 import { Extension } from '@tiptap/react';
-import Suggestion, { type SuggestionProps } from '@tiptap/suggestion';
+import Suggestion, { exitSuggestion } from '@tiptap/suggestion';
+import { BookOpen } from 'lucide-react';
+import { Menu as MenuPrimitive } from '@base-ui/react/menu';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
+import {
+  DropdownMenu, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
+  DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
+} from '@/components/ui/dropdown-menu';
 import { TYPE_META, typeDotClass } from './wikiVisuals';
+import { referenceAttrs, referenceCandidates, type ReferenceCandidate, type ReferenceLibrary, type ReferenceTarget } from './wikiLinkCandidates';
 
-/** 最多列几条：再多就该去搜索页找了，补全不是浏览器 */
-const MAX_ITEMS = 8;
+export { matchPages } from './wikiLinkCandidates';
 
-/** 候选匹配与排序（导出供测试钉住排序口径） */
-export function matchPages(pages: WikiPage[], query: string): WikiPage[] {
-  const q = query.trim().toLowerCase();
-  const hit = q
-    ? pages.filter(p => p.title.toLowerCase().includes(q))
-    : pages;
-  // 空查询时给最近改过的；有查询时前缀命中的排前面
-  const scored = hit.slice().sort((a, b) => {
-    if (q) {
-      const pa = a.title.toLowerCase().startsWith(q) ? 0 : 1;
-      const pb = b.title.toLowerCase().startsWith(q) ? 0 : 1;
-      if (pa !== pb) return pa - pb;
-    }
-    return (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0);
-  });
-  return scored.slice(0, MAX_ITEMS);
-}
-
-function SuggestionList({ items, active, onPick }: {
-  items: WikiPage[];
+export function ReferenceSuggestionList({ items, active, opened, childActive, onActive, onOpen, onPick, anchor }: {
+  items: ReferenceCandidate[];
+  anchor: HTMLElement | null;
   active: number;
-  onPick: (page: WikiPage) => void;
+  opened: number | null;
+  childActive: number | null;
+  onActive: (index: number) => void;
+  onOpen: (index: number | null) => void;
+  onPick: (reference: ReferenceTarget) => void;
 }) {
-  if (items.length === 0) {
-    return (
-      <div className="rounded-lg border border-border bg-background shadow-lg px-3 py-2 text-[12px] text-muted-foreground">
-        没有匹配的页面
-      </div>
-    );
-  }
-
   return (
-    <div className="min-w-[220px] max-w-[320px] overflow-hidden rounded-lg border border-border bg-background py-1 shadow-lg">
-      {items.map((page, i) => (
-        <button
-          key={page.rel}
-          type="button"
-          title={page.rel}
-          // mousedown 会先把编辑器的选区抢走，用它来选中才不会丢插入位置
-          onMouseDown={e => { e.preventDefault(); onPick(page); }}
-          className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] transition-colors ${
-            i === active ? 'bg-muted text-foreground' : 'text-foreground/80 hover:bg-muted/60'
-          }`}
-        >
-          <span className={typeDotClass(page.type)} />
-          <span className="min-w-0 flex-1 truncate">{page.title}</span>
-          <span className="shrink-0 text-[11px] text-muted-foreground">{TYPE_META[page.type].label}</span>
-        </button>
-      ))}
-    </div>
+    <DropdownMenu open modal={false} highlightItemOnHover={false}>
+      <MenuPrimitive.Portal>
+      <MenuPrimitive.Positioner anchor={anchor} align="start" sideOffset={4} className="z-50">
+      {/* 根列表由 TipTap 管理方向键与焦点，避免菜单打开时抢走正文的输入焦点。 */}
+      <div role="menu" aria-label="插入引用" data-reference-suggestion="" onMouseDown={event => event.preventDefault()}
+        className="max-h-[min(360px,60vh)] w-72 max-w-[calc(100vw-16px)] overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
+        {!items.length && <p className="px-2 py-2 text-xs text-muted-foreground">没有匹配的主题或资料</p>}
+        {items.map((item, i) => {
+          const group = item.kind === 'book' ? '资料库' : item.page.type === 'question' ? '主题' : '知识页';
+          const previous = items[i - 1];
+          const previousGroup = previous?.kind === 'book' ? '资料库' : previous?.page.type === 'question' ? '主题' : '知识页';
+          return <div key={item.kind === 'book' ? `book:${item.book.id}` : item.page.rel}>
+            {(i === 0 || group !== previousGroup) && <div className="px-2 py-1 text-xs text-muted-foreground">{group}</div>}
+            {item.kind === 'page' ? <button type="button" role="menuitem" data-reference-active={active === i || undefined} title={item.page.rel}
+              onMouseEnter={() => { onActive(i); onOpen(null); }}
+              onMouseDown={event => { event.preventDefault(); onPick(item.reference); }}
+              className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] ${i === active ? 'bg-accent' : 'hover:bg-accent'}`}>
+              <span className={typeDotClass(item.page.type)} /><span className="min-w-0 flex-1 truncate">{item.page.title}</span>
+              <span className="shrink-0 text-[11px] text-muted-foreground">{TYPE_META[item.page.type].label}</span>
+            </button> : <DropdownMenuSub open={opened === i} highlightItemOnHover={false}
+              onOpenChange={value => { if (value) { onActive(i); onOpen(i); } else if (opened === i) onOpen(null); }}>
+              <DropdownMenuSubTrigger data-reference-active={active === i || undefined} title={item.book.title} className={`w-full px-2 py-1.5 text-[13px] ${i === active ? 'bg-accent' : ''}`}
+                onMouseEnter={event => { event.preventBaseUIHandler(); onActive(i); onOpen(i); }}
+                onClick={event => { event.preventDefault(); event.preventBaseUIHandler(); }}
+                onMouseDown={event => { event.preventDefault(); event.preventBaseUIHandler(); onActive(i); onOpen(i); }}>
+                <BookOpen /><span className="min-w-0 flex-1 truncate text-left">{item.book.title}</span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent finalFocus={false} className="max-h-[min(360px,60vh)] w-72 max-w-[calc(100vw-16px)] overflow-y-auto"
+                onMouseDown={event => event.preventDefault()}>
+                {[...new Set(item.entries.map(entry => entry.group))].map(label => <DropdownMenuGroup key={label}>
+                  <DropdownMenuLabel>{label}</DropdownMenuLabel>
+                  {item.entries.map((entry, j) => entry.group === label && <DropdownMenuItem key={entry.target}
+                    title={entry.target} className={childActive === j ? 'bg-accent' : 'hover:bg-accent'}
+                    onMouseDown={event => { event.preventDefault(); onPick(entry); }}>
+                    {entry.type === 'book' ? <BookOpen /> : <span className={typeDotClass(entry.type)} />}
+                    <span className="truncate">{entry.type === 'book' ? '引用原书' : entry.title}</span>
+                  </DropdownMenuItem>)}
+                </DropdownMenuGroup>)}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>}
+          </div>;
+        })}
+      </div>
+      </MenuPrimitive.Positioner>
+      </MenuPrimitive.Portal>
+    </DropdownMenu>
   );
 }
 
 export function createWikiLinkSuggestion(
   getPages: () => WikiPage[],
-  /** 菜单开/关：外层据此暂缓自动保存，免得半截的 `[[` 进 git */
   onActiveChange: (active: boolean) => void = () => {},
+  getLibrary: () => ReferenceLibrary | undefined = () => undefined,
+  getCurrentRel: () => string | undefined = () => undefined,
 ) {
   return Extension.create({
     name: 'wikiLinkSuggestion',
-
     addProseMirrorPlugins() {
       let container: HTMLDivElement | null = null;
       let root: Root | null = null;
-      let items: WikiPage[] = [];
+      let items: ReferenceCandidate[] = [];
       let active = 0;
-      let pick: (page: WikiPage) => void = () => {};
-
+      let opened: number | null = null;
+      let childActive: number | null = null;
+      let pick: (reference: ReferenceTarget) => void = () => {};
+      const draw = () => {
+        root?.render(<ReferenceSuggestionList anchor={container} items={items} active={active} opened={opened} childActive={childActive}
+          onActive={index => { active = index; draw(); }}
+          onOpen={index => { opened = index; childActive = null; draw(); }} onPick={pick} />);
+      };
       const place = (rect: DOMRect | null | undefined) => {
         if (!container || !rect) return;
         container.style.left = `${rect.left}px`;
-        container.style.top = `${rect.bottom + 4}px`;
+        container.style.top = `${rect.top}px`;
+        container.style.width = `${rect.width}px`;
+        container.style.height = `${rect.height}px`;
       };
-
-      const draw = () => {
-        root?.render(<SuggestionList items={items} active={active} onPick={p => pick(p)} />);
+      const dismiss = () => exitSuggestion(this.editor.view);
+      const outside = (event: PointerEvent) => {
+        const target = event.target as HTMLElement;
+        if (!container?.contains(target) && !target.closest('[data-reference-suggestion], [data-slot="dropdown-menu-sub-content"]')) dismiss();
       };
-
       const close = () => {
-        root?.unmount();
-        container?.remove();
+        document.removeEventListener('pointerdown', outside);
+        const previousRoot = root;
         root = null;
+        // ProseMirror 可能在 React 事件/提交中退出补全，延后卸载独立 root。
+        queueMicrotask(() => previousRoot?.unmount());
+        container?.remove();
         container = null;
         onActiveChange(false);
       };
-
-      return [
-        Suggestion<WikiPage, WikiPage>({
-          editor: this.editor,
-          char: '[[',
-          // 页面名里有空格是常态，不能一遇空格就收
-          allowSpaces: true,
-          // 中文正文没有词间空格，而默认前缀规则（只放行空格与块首）会把句中的 `[[` 全挡掉，
-          // 这个入口在中文写作里等于废的。关掉前缀限制：句子中间打 `[[` 也能唤起补全。
-          allowedPrefixes: null,
-          items: ({ query }) => matchPages(getPages(), query),
-
-          // 直接落成 wikiLink 节点：raw 是磁盘上真正写下去的那串字符
-          command: ({ editor, range, props: page }) => {
-            editor
-              .chain()
-              .focus()
-              .insertContentAt(range, {
-                type: 'wikiLink',
-                attrs: { raw: `[[${page.title}]]`, target: page.title, alias: null },
-              })
-              .run();
+      return [Suggestion<ReferenceCandidate, ReferenceTarget>({
+        editor: this.editor, char: '[[', allowSpaces: true, allowedPrefixes: null,
+        items: ({ query }) => referenceCandidates(getPages(), query, getLibrary(), getCurrentRel()),
+        command: ({ editor, range, props }) => {
+          editor.chain().focus().insertContentAt(range, { type: 'wikiLink', attrs: referenceAttrs(props) }).run();
+        },
+        render: () => ({
+          onStart: props => {
+            items = props.items; active = 0; opened = null; childActive = null;
+            pick = reference => props.command(reference);
+            container = document.createElement('div');
+            container.style.position = 'fixed'; container.style.zIndex = '50';
+            document.body.appendChild(container);
+            root = createRoot(container);
+            document.addEventListener('pointerdown', outside);
+            onActiveChange(true); draw(); place(props.clientRect?.());
           },
-
-          render: () => ({
-            onStart: props => {
-              items = props.items;
-              active = 0;
-              pick = page => props.command(page);
-              container = document.createElement('div');
-              container.style.position = 'fixed';
-              container.style.zIndex = '50';
-              document.body.appendChild(container);
-              root = createRoot(container);
-              onActiveChange(true);
+          onUpdate: props => {
+            items = props.items; active = 0; opened = null; childActive = null;
+            pick = reference => props.command(reference);
+            draw(); place(props.clientRect?.());
+          },
+          onKeyDown: ({ event }) => {
+            if (event.key === 'Escape') {
+              if (opened !== null) { opened = null; childActive = null; draw(); } else dismiss();
+              return true;
+            }
+            if (!items.length) return false;
+            const item = items[active];
+            if (event.key === 'ArrowLeft' && opened !== null) { opened = null; childActive = null; draw(); return true; }
+            if (event.key === 'ArrowRight' && item.kind === 'book') { opened = active; childActive = 0; draw(); return true; }
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              const delta = event.key === 'ArrowDown' ? 1 : -1;
+              if (opened === active && item.kind === 'book') childActive = ((childActive ?? (delta === 1 ? -1 : 0)) + delta + item.entries.length) % item.entries.length;
+              else { active = (active + delta + items.length) % items.length; opened = null; childActive = null; }
               draw();
-              place(props.clientRect?.());
-            },
-
-            onUpdate: (props: SuggestionProps<WikiPage, WikiPage>) => {
-              items = props.items;
-              // 列表变了就把高亮收回第一条，免得指向一条已经不在列表里的
-              active = 0;
-              pick = page => props.command(page);
-              draw();
-              place(props.clientRect?.());
-            },
-
-            onKeyDown: ({ event }) => {
-              if (event.key === 'Escape') { close(); return true; }
-              if (items.length === 0) return false;
-              if (event.key === 'ArrowDown') {
-                active = (active + 1) % items.length;
-                draw();
-                return true;
-              }
-              if (event.key === 'ArrowUp') {
-                active = (active - 1 + items.length) % items.length;
-                draw();
-                return true;
-              }
-              if (event.key === 'Enter') {
-                pick(items[active]);
-                return true;
-              }
-              return false;
-            },
-
-            onExit: close,
-          }),
+              queueMicrotask(() => document.querySelector(opened !== null ? '[data-slot="dropdown-menu-sub-content"] .bg-accent' : '[data-reference-active="true"]')?.scrollIntoView({ block: 'nearest' }));
+              return true;
+            }
+            if (event.key === 'Enter') {
+              if (item.kind === 'page') pick(item.reference);
+              else if (opened === active && childActive !== null) pick(item.entries[childActive]);
+              else { opened = active; childActive = 0; draw(); }
+              return true;
+            }
+            return false;
+          },
+          onExit: close,
         }),
-      ];
+      })];
     },
   });
 }

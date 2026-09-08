@@ -30,6 +30,7 @@ import { BLOCK_CLASS, gridClass } from './wikiBlockStyles';
 import { WikiInlineImage } from './WikiInlineImage';
 import { InteractiveModuleView } from './InteractiveModuleView';
 import { useWikiEditorContext } from './wikiEditorContext';
+import { bookIdFromTarget } from '@/services/wiki/bookReference';
 import { typeDotClass } from './wikiVisuals';
 // 顶层 katex 0.18 自己那份 CSS：类名都带 katex- 前缀，与阅读态引的 rehype-katex 0.16
 // 那份（类名不带前缀）选择器不重叠，两份同时加载互不干扰。
@@ -225,15 +226,22 @@ function WikiLinkView(props: NodeViewProps) {
 }
 
 function PlainLinkView({ node, selected }: NodeViewProps) {
-  const { names, fromType, onOpenPage } = useWikiEditorContext();
+  const { names, fromType, onOpenPage, onOpenBook, books } = useWikiEditorContext();
   const target = String(node.attrs.target ?? '');
+  const bookId = bookIdFromTarget(target);
+  const book = books?.find(item => item.id === bookId);
   const alias = node.attrs.alias == null ? null : String(node.attrs.alias);
   const page = useMemo(() => resolveName(names, target, fromType), [names, target, fromType]);
   const label = alias ?? target;
 
   return (
     <NodeViewWrapper as="span" className={`inline ${selected ? SELECTED_RING : ''}`}>
-      {page ? (
+      {bookId && onOpenBook && (!books || book) ? (
+        <span contentEditable={false} title={`阅读《${book?.title ?? label}》原文`}
+          onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
+          onClick={e => { e.preventDefault(); onOpenBook(bookId); }}
+          className="text-primary cursor-pointer hover:underline">{label}</span>
+      ) : page ? (
         <span
           contentEditable={false}
           title={page.rel}
@@ -245,7 +253,7 @@ function PlainLinkView({ node, selected }: NodeViewProps) {
           {label}
         </span>
       ) : (
-        <span contentEditable={false} title="这个页面还不存在" className="text-muted-foreground/70">
+        <span contentEditable={false} title={bookId ? '原书当前不可用' : '这个页面还不存在'} className="text-muted-foreground/70">
           {label}
         </span>
       )}

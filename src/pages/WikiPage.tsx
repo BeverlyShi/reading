@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useImperativeHandle,
 import { ChevronLeft, Code2, Eye } from 'lucide-react';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { pageTypeOf } from '@/services/wiki/wikiIndex';
+import { useBookStore } from '@/stores/bookStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { WikiEditor, type WikiEditorHandle } from '@/components/wiki/WikiEditor';
@@ -65,6 +66,10 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   useImperativeHandle(navigationRef, () => ({ flush: doc.flush }), [doc.flush]);
   const { content, draft, setDraft, setBookIds, materials, setMaterials, flush, loading, error, editorKey, editable, review, saveState } = doc;
   const page = index.byRel.get(rel);
+  const books = useBookStore(state => state.books);
+  const loadBooks = useBookStore(state => state.loadBooks);
+  // 应用默认从主题页启动，引用资料不能依赖用户先访问一次资料库。
+  useEffect(() => { void loadBooks().catch(() => toast.error('资料库读取失败，请重新打开主题重试')); }, [loadBooks]);
   const displayIndex = useTopicDraftIndex(index, rel,
     page?.type === 'question' && !loading && !error && editable ? doc.fullText : null);
   const displayPage = displayIndex.byRel.get(rel);
@@ -113,6 +118,14 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     });
   }, [rebuildEditor]);
 
+  const openReferencedBook = (bookId: string) => {
+    void flush().then(ok => {
+      if (!mounted.current || !root || useWikiStore.getState().root !== root) return;
+      if (ok) onOpenBook(bookId);
+      else toast.error('正文保存失败，请重试后阅读原文');
+    });
+  };
+
   const editor = (
     <EditorSlot
       key={`${rel}:${editorKey}`}
@@ -125,6 +138,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       rel={rel}
       fromType={doc.pageType}
       onOpenPage={onOpenPage}
+      onOpenBook={openReferencedBook}
+      library={{ books, index: displayIndex }}
       onSuggestingChange={doc.setSuggesting}
     />
   );
@@ -188,7 +203,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             index={displayIndex}
             content={content}
             onOpenPage={onOpenPage}
-            onOpenBook={onOpenBook}
+            onOpenBook={openReferencedBook}
             review={review}
             editor={editable ? editor : undefined}
             breadcrumb={page?.type === 'question' && onOpenTopicsRoot ? (

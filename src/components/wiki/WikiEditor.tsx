@@ -35,10 +35,12 @@ import {
   pageTitleFromRel,
   type RefBlock,
 } from '@/services/wiki/refClipboard';
-import type { WikiNameIndex } from '@/services/wiki/pageView';
+import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
+import { bookIdFromTarget } from '@/services/wiki/bookReference';
 import type { WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
 import { wikiEditorExtensions } from './wikiEditorExtensions';
 import { createWikiLinkSuggestion } from './wikiLinkSuggestion';
+import type { ReferenceLibrary } from './wikiLinkCandidates';
 import { createSlashMenu, type SlashKind } from './slashMenu';
 import { EditorBubbleMenu } from './EditorBubbleMenu';
 import { CiteParagraphPicker, type CiteMode } from './CiteParagraphPicker';
@@ -209,7 +211,7 @@ export interface WikiEditorHandle {
   insertWikiLink: (title: string, alias?: string) => void;
 }
 
-export function WikiEditor({ body = '', onChange, document, onDocumentChange, readOnly = false, names, rel, fromType, onOpenPage, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef }: {
+export function WikiEditor({ body = '', onChange, document, onDocumentChange, readOnly = false, names, rel, fromType, onOpenPage, onOpenBook, library, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef }: {
   /** 初始正文（已剥掉 frontmatter）。换页面/换编辑模式时由 key 强制重建，不做受控同步 */
   body?: string;
   /** 每次改动回调一次最新正文 markdown，外壳拿它判断脏与保存 */
@@ -223,6 +225,8 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   rel: string;
   fromType?: WikiPageType;
   onOpenPage: OpenPeek;
+  onOpenBook?: (bookId: string) => void;
+  library?: ReferenceLibrary;
   /** `[[` 补全与 `/` 菜单开/关：外层据此暂缓自动保存 */
   onSuggestingChange?: (active: boolean) => void;
   /** 编辑的是 wiki 正文还是输出文档：影响 `/` 菜单给哪几项 */
@@ -237,14 +241,16 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   // 初始文档只在挂载时转一次：body 会随着编辑回流（外壳拿它当草稿），不冻住就是每次按键白转一遍
   const [initialDoc] = useState(() => document ?? markdownToDoc(body));
   const context = useMemo(
-    () => ({ names, rel, fromType, onOpenPage }),
-    [names, rel, fromType, onOpenPage],
+    () => ({ names, rel, fromType, onOpenPage, onOpenBook, books: library?.books }),
+    [names, rel, fromType, onOpenPage, onOpenBook, library?.books],
   );
 
   // 补全的候选页现取：编辑器挂载一次用到底，而索引会随后台重建刷新，
   // 定死在扩展里就会补全到过期的页面名
   const pagesRef = useRef<WikiPage[]>([]);
-  pagesRef.current = useMemo(() => [...names.values()].flat(), [names]);
+  pagesRef.current = useMemo(() => [...new Map([...names.values()].flat().map(page => [page.rel, page])).values()], [names]);
+  const libraryRef = useRef(library);
+  libraryRef.current = library;
   const suggestingRef = useRef(onSuggestingChange);
   suggestingRef.current = onSuggestingChange;
   // 同一个信号两处用：外层据此暂缓自动保存，选中文字的气泡菜单据此让位（两个弹层不叠一起）
@@ -256,6 +262,8 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   const [suggestion] = useState(() => createWikiLinkSuggestion(
     () => pagesRef.current,
     notifySuggesting,
+    () => libraryRef.current,
+    () => relRef.current,
   ));
 
   // 同样现取：kind 变了不该把编辑器连同文档一起重建
@@ -344,14 +352,17 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
       const content: JSONContent[] = [];
       // 紧挨着上一个字插会粘成一坨，补个空格
       if (before && !/\s/.test(before)) content.push({ type: 'text', text: ' ' });
-      const raw = alias ? `${title}|${alias}` : title;
+      const bookId = bookIdFromTarget(title);
+      const resolvedTitle = bookId ? library?.books.find(book => book.id === bookId)?.title : resolveName(names, title, fromType)?.title;
+      const displayAlias = alias ?? (resolvedTitle !== title ? resolvedTitle : undefined);
+      const raw = displayAlias ? `${title}|${displayAlias}` : title;
       content.push({
         type: 'wikiLink',
-        attrs: { raw: `[[${raw}]]`, target: title, alias: alias ?? null, blockId: null },
+        attrs: { raw: `[[${raw}]]`, target: title, alias: displayAlias ?? null, bookId, blockId: null },
       });
       editor.chain().focus().insertContent(content).run();
     },
-  }), [editor]);
+  }), [editor, library, names, fromType]);
 
   // 定位过来的那一刻编辑器可能刚挂载、NodeView 还没画完，找不到就再试几次
   const locateKey = locate ? `${locate.blockId}:${locate.seq}` : '';

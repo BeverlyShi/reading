@@ -23,7 +23,7 @@ import { WikiEditor } from './WikiEditor';
  * 但它的改动作为「页面元信息已更新」贴在最顶上。
  * 预览栏（PeekColumn）也用它出正文，两处正文因此同一套行为。
  */
-export function ReviewBody({ content, body, editor, names, fromType, rel, changes, busy, onAccept, onRevert, onOpenPage }: {
+export function ReviewBody({ content, body, editor, names, fromType, rel, changes, busy, onAccept, onRevert, onOpenPage, onOpenBook }: {
   content: string;
   body: string;
   /** 常驻编辑器：没有待审查条目时正文就是它 */
@@ -36,6 +36,7 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
   onAccept: (changeId: string) => void;
   onRevert: (changeId: string) => void;
   onOpenPage: (rel: string) => void;
+  onOpenBook?: (bookId: string) => void;
 }) {
   const annotated = changes.length > 0;
   const native = useMemo(() => parseNativeTopic(content), [content]);
@@ -53,8 +54,8 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
   if (!annotated) {
     // 有编辑器就用编辑器：正文本身即可编辑，没有「进入编辑」这一步
     return editor ?? (native ? (
-      <WikiEditor key={content} document={native.doc} readOnly names={names} fromType={fromType} rel={rel} onOpenPage={onOpenPage} />
-    ) : <WikiMarkdown body={body} names={names} fromType={fromType} rel={rel} onOpenPage={onOpenPage} />);
+      <WikiEditor key={content} document={native.doc} readOnly names={names} fromType={fromType} rel={rel} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
+    ) : <WikiMarkdown body={body} names={names} fromType={fromType} rel={rel} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />);
   }
 
   const byAnchor = new Map<number, ReviewChange[]>();
@@ -89,10 +90,10 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
               names={names}
               fromType={fromType}
               rel={rel}
-              onOpenPage={onOpenPage}
+              onOpenPage={onOpenPage} onOpenBook={onOpenBook}
             />
           ) : block.kind !== 'frontmatter' && (
-            <WikiMarkdown body={block.text} names={names} fromType={fromType} rel={rel} onOpenPage={onOpenPage} />
+            <WikiMarkdown body={block.text} names={names} fromType={fromType} rel={rel} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
           )}
         </Fragment>
       ))}

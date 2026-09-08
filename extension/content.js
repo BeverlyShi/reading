@@ -13,6 +13,27 @@
 
 (() => {
   try {
+    // YouTube watch/shorts/short-link pages often have no Readability article at all.
+    // Keep the import useful with the title and description when available, and allow
+    // an empty description so a video is still saved for playback.
+    const videoId = getYouTubeVideoId(location.href);
+    if (videoId) {
+      const meta = (name) => document.querySelector(`meta[property="${name}"], meta[name="${name}"]`)?.content?.trim() || '';
+      const title = (meta('og:title') || document.querySelector('h1')?.textContent || document.title || '').replace(/\s+-\s+YouTube\s*$/i, '').trim();
+      const description = meta('og:description') || meta('description') || document.querySelector('#description')?.textContent?.trim() || '';
+      const html = description ? `<p>${escapeHtml(description)}</p>` : '';
+      return {
+        ok: true,
+        payload: {
+          url: location.href,
+          title,
+          html,
+          siteName: 'YouTube',
+          capturedAt: Date.now(),
+        },
+      };
+    }
+
     // 传副本给 Readability：它会就地改 DOM，直接喂 document 会把用户当前页面拆了
     const article = new Readability(document.cloneNode(true)).parse();
     if (!article || !article.content || !article.content.trim()) {
@@ -30,5 +51,21 @@
     };
   } catch (err) {
     return { ok: false, code: 'EXTRACT_FAILED', message: String(err) };
+  }
+
+  function getYouTubeVideoId(value) {
+    let url;
+    try { url = new URL(value); } catch { return null; }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    const host = url.hostname.toLowerCase().replace(/^www\./, '');
+    let id = '';
+    if (host === 'youtu.be') id = url.pathname.split('/').filter(Boolean)[0] || '';
+    else if (host === 'youtube.com' && url.pathname === '/watch') id = url.searchParams.get('v') || '';
+    else if (host === 'youtube.com' && url.pathname.startsWith('/shorts/')) id = url.pathname.split('/')[2] || '';
+    return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+  }
+
+  function escapeHtml(value) {
+    return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 })();

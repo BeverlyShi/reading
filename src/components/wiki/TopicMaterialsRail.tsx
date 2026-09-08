@@ -14,8 +14,10 @@ import { useBookStore } from '@/stores/bookStore';
 import { buildNameIndex, resolveName } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import type { OpenPeek } from './peekContext';
+import { referencedBookIds } from '@/services/wiki/bookReference';
+import { collectBookKnowledge } from '@/services/wiki/bookKnowledge';
 
-type MaterialRow = { key: string; title: string; bookId?: string; rel?: string; sources?: string[]; available?: boolean };
+type MaterialRow = { key: string; title: string; bookId?: string; rel?: string; available?: boolean; groupBookId?: string };
 type FolderDialog = { kind: 'create'; parentId: string | null } | { kind: 'rename' | 'delete'; folder: TopicMaterialFolder } | { kind: 'move'; row: MaterialRow };
 
 /** sidebar-11 的递归文件树；文件夹仅组织当前主题中的资料。 */
@@ -45,11 +47,7 @@ export function TopicMaterialsRail({
   const bookIds = bookIdsOverride ?? page.bookIds ?? [];
   const names = useMemo(() => buildNameIndex(index), [index]);
   const linkedPages = useMemo(() => {
-    const namesToResolve = [
-      ...page.outLinks, ...page.relations.parent, ...page.relations.children,
-      ...page.relations.related, ...page.relations.dependsOn, ...page.relations.conflictsWith,
-      ...(index.backlinks.get(page.rel) ?? []),
-    ];
+    const namesToResolve = page.outLinks;
     const out: WikiPage[] = [];
     const seen = new Set<string>();
     for (const name of namesToResolve) {
@@ -61,17 +59,35 @@ export function TopicMaterialsRail({
     return out;
   }, [index, names, page]);
 
-  const pageRels = [...new Set([...bookIds.flatMap(id => index.bookIdToSources.get(id) ?? []), ...linkedPages.map(linked => linked.rel)])];
+  const referenceBooks = useMemo(() => {
+    const result = new Map<string, string>();
+    for (const [target, bookId] of Object.entries(page.referenceBooks ?? {})) {
+      const linked = index.byRel.get(target) ?? resolveName(names, target, page.type);
+      if (linked && !result.has(linked.rel)) result.set(linked.rel, bookId);
+    }
+    // 搜索直达的共享知识优先放进本主题已经使用的书籍分组。
+    const preferred = new Set([...bookIds, ...referencedBookIds(page.linkNames), ...result.values()]);
+    const ordered = books.slice().sort((a, b) => Number(preferred.has(b.id)) - Number(preferred.has(a.id)));
+    for (const book of ordered) {
+      for (const group of collectBookKnowledge(index, book.id)) {
+        for (const linked of group.pages) if (!result.has(linked.rel)) result.set(linked.rel, book.id);
+      }
+    }
+    return result;
+  }, [bookIds, books, index, names, page.linkNames, page.referenceBooks, page.type]);
   const rows: MaterialRow[] = [
-    ...bookIds.map(id => {
+    ...[...new Set([...bookIds, ...referencedBookIds(page.linkNames)])].map(id => {
       const book = books.find(book => book.id === id);
-      return { key: `book:${id}`, bookId: id, title: book?.title ?? `原书已不可用（${id}）`, available: !!book, sources: index.bookIdToSources.get(id) ?? [] };
+      return { key: `book:${id}`, bookId: id, groupBookId: id, title: book?.title ?? `原书已不可用（${id}）`, available: !!book };
     }),
-    ...pageRels.map(rel => ({ key: `wiki:${rel}`, rel, title: index.byRel.get(rel)?.title ?? rel })),
+    ...linkedPages.map(linked => ({
+      key: `wiki:${linked.rel}`, rel: linked.rel, title: linked.title,
+      groupBookId: referenceBooks.get(linked.rel) ?? linked.bookId ?? undefined,
+    })),
   ];
   const canOrganize = !!onChangeMaterials && !disabled;
   const folderOf = (row: MaterialRow): string | null => {
-    const sourceBook = row.rel ? index.byRel.get(row.rel)?.bookId : null;
+    const sourceBook = row.groupBookId;
     const destination = Object.prototype.hasOwnProperty.call(materials.placements, row.key)
       ? materials.placements[row.key] : sourceBook ? materials.placements[`book:${sourceBook}`] : null;
     return materials.folders.some(folder => folder.id === destination) ? destination ?? null : null;
@@ -103,7 +119,7 @@ export function TopicMaterialsRail({
     }
     const row = rows.find(row => row.key === key);
     if (!row || folderOf(row) === folderId) return null;
-    return moveTopicMaterials(materials, [row.key, ...(row.sources ?? []).map(rel => `wiki:${rel}`)], folderId);
+    return moveTopicMaterials(materials, [row.key, ...(row.bookId ? rows.filter(item => item.groupBookId === row.bookId).map(item => item.key) : [])], folderId);
   };
   const dropPrefix = `topic-material:${page.rel}:`;
   const drag = useCardDrag({
@@ -156,19 +172,19 @@ export function TopicMaterialsRail({
       <SidebarMenuButton
         title={row.title}
         {...dragProps(row.key)}
-        aria-label={row.rel ? `预览：${row.title}` : row.sources?.length ? `预览《${row.available ? row.title : row.bookId}》的来源页` : `阅读《${row.available ? row.title : row.bookId}》`}
-        disabled={!row.rel && !row.available && !row.sources?.length}
-        onClick={() => row.rel ? onOpenPage(row.rel) : row.sources?.length ? onOpenPage(row.sources[0]) : onOpenBook(row.bookId!)}
+        aria-label={row.rel ? `预览：${row.title}` : `阅读《${row.available ? row.title : row.bookId}》`}
+        disabled={!row.rel && !row.available}
+        onClick={() => row.rel ? onOpenPage(row.rel) : onOpenBook(row.bookId!)}
       >
-        {row.rel ? <FileText /> : <BookOpen />}<span>{row.title}</span>
+        {row.rel ? <FileText /> : <BookOpen />}<span>{row.bookId ? '原书' : row.title}</span>
       </SidebarMenuButton>
       <DropdownMenu>
         <DropdownMenuTrigger render={<SidebarMenuAction showOnHover aria-label={`资料操作：${row.bookId && !row.available ? row.bookId : row.title}`} title="更多操作" />}><MoreHorizontal /></DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="min-w-40">
           {row.bookId && <DropdownMenuItem aria-label={row.available ? `阅读《${row.title}》原文` : `原书已不在资料库（${row.bookId}）`} disabled={!row.available} onClick={() => onOpenBook(row.bookId!)}><BookOpen />阅读原文</DropdownMenuItem>}
-          {row.rel && <DropdownMenuItem aria-label={`插入引用：${row.title}`} disabled={!onInsertLink || !index.byRel.has(row.rel) || disabled} onClick={() => onInsertLink?.(row.rel!)}><Link2 />引用到文章</DropdownMenuItem>}
+          <DropdownMenuItem aria-label={`插入引用：${row.title}`} disabled={!onInsertLink || disabled || (row.rel ? !index.byRel.has(row.rel) : !row.available)} onClick={() => onInsertLink?.(row.rel ?? `book:${row.bookId}`)}><Link2 />引用到文章</DropdownMenuItem>
           <DropdownMenuItem disabled={!canOrganize} onClick={() => showDialog({ kind: 'move', row })}><FolderInput />移动到文件夹</DropdownMenuItem>
-          {row.bookId && <DropdownMenuItem disabled={disabled} aria-label={`解除关联：${row.available ? row.title : row.bookId}`} onClick={() => onChangeBookIds(bookIds.filter(id => id !== row.bookId))}><X />解除关联</DropdownMenuItem>}
+          {row.bookId && bookIds.includes(row.bookId) && <DropdownMenuItem disabled={disabled} aria-label={`解除关联：${row.available ? row.title : row.bookId}`} onClick={() => onChangeBookIds(bookIds.filter(id => id !== row.bookId))}><X />解除关联</DropdownMenuItem>}
         </DropdownMenuContent>
       </DropdownMenu>
     </SidebarMenuItem>
@@ -198,7 +214,23 @@ export function TopicMaterialsRail({
           <CollapsibleContent><SidebarMenuSub className="mr-0 pr-0">{renderChildren(folder.id)}</SidebarMenuSub></CollapsibleContent>
         </Collapsible>
       </SidebarMenuItem>)}
-      {children.map(renderRow)}
+      {children.filter(row => !row.groupBookId).map(renderRow)}
+      {[...new Set(children.flatMap(row => row.groupBookId ? [row.groupBookId] : []))].map(bookId => {
+        const key = `${parentId ?? 'root'}:book:${bookId}`;
+        const title = books.find(book => book.id === bookId)?.title ?? `原书已不可用（${bookId}）`;
+        return <SidebarMenuItem key={key}>
+          <Collapsible open={!closedFolders.has(key)} onOpenChange={value => setClosedFolders(previous => {
+            const next = new Set(previous);
+            if (value) next.delete(key); else next.add(key);
+            return next;
+          })}>
+            <SidebarMenuButton render={<CollapsibleTrigger />} className="group" aria-label={`书籍文件夹：${title}`} title={title}>
+              <ChevronRight className="transition-transform group-aria-expanded:rotate-90" /><Folder /><span>{title}</span>
+            </SidebarMenuButton>
+            <CollapsibleContent><SidebarMenuSub className="mr-0 pr-0">{children.filter(row => row.groupBookId === bookId).map(renderRow)}</SidebarMenuSub></CollapsibleContent>
+          </Collapsible>
+        </SidebarMenuItem>;
+      })}
       {!folders.length && !children.length && <li className="px-2 py-3 text-xs leading-relaxed text-muted-foreground">{parentId ? '空文件夹' : '还没有资料，点击＋导入资料或新建文件夹。'}</li>}
     </>;
   };
@@ -248,7 +280,7 @@ export function TopicMaterialsRail({
           {dialog?.kind === 'move' && <div className="max-h-72 space-y-1 overflow-y-auto">
             {[{ id: null, name: '主题资料', parentId: null }, ...materials.folders].map(folder => <Button
               key={folder.id ?? 'root'} variant="ghost" className="w-full justify-start" disabled={!canOrganize || folderOf(dialog.row) === folder.id}
-              onClick={() => { apply(moveTopicMaterials(materials, [dialog.row.key, ...(dialog.row.sources ?? []).map(rel => `wiki:${rel}`)], folder.id)); expand(folder.id); }}
+              onClick={() => { apply(moveTopicMaterials(materials, [dialog.row.key, ...(dialog.row.bookId ? rows.filter(row => row.groupBookId === dialog.row.bookId).map(row => row.key) : [])], folder.id)); expand(folder.id); }}
             ><Folder /><span className="truncate">{folder.parentId ? `${materials.folders.find(parent => parent.id === folder.parentId)?.name} / ` : ''}{folder.name}</span></Button>)}
           </div>}
         </DialogContent>

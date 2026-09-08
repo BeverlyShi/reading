@@ -285,6 +285,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
               </ColumnFrame>
               {peek.open.map(rel => (
                 <PeekColumn
+                  onOpenBook={onOpenBook}
                   key={rel}
                   rel={rel}
                   page={index.byRel.get(rel)}

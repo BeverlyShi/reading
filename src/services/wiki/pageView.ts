@@ -8,6 +8,7 @@
  * questions → sources → concepts → entities 取第一个。
  */
 
+import { bookIdFromTarget } from './bookReference';
 import { stripBlockIdLine } from './blockIds';
 import { QUESTION_STATUSES, type QuestionStatus } from './frontmatter';
 import { normalizeLinkRel, normalizeLinkTarget } from './links';
@@ -187,7 +188,8 @@ export function preprocessWikiLinks(body: string, names: WikiNameIndex, fromType
         const label = (pipe === -1 ? raw : raw.slice(pipe + 1)).trim() || raw.trim();
         const hit = resolveName(names, raw, fromType);
         const suffix = anchor ? '#^' + anchor[1] : '';
-        const href = hit
+        const bookId = bookIdFromTarget(head.trim());
+        const href = bookId ? WIKI_LINK_SCHEME + encodeURIComponent(`book:${bookId}`) : hit
           ? WIKI_LINK_SCHEME + encodeURIComponent(hit.rel) + suffix
           : WIKI_DANGLING_SCHEME + encodeURIComponent(normalizeLinkTarget(raw)) + suffix;
         if (!anchor) return `[${label}](${href})`;
@@ -199,6 +201,7 @@ export function preprocessWikiLinks(body: string, names: WikiNameIndex, fromType
 }
 
 export type WikiHref =
+  | { kind: 'book'; bookId: string; blockId?: undefined }
   /** blockId 有值 = 出处角标，指向那一页的某一段 */
   | { kind: 'page'; rel: string; blockId?: string }
   | { kind: 'dangling'; blockId?: string }
@@ -221,6 +224,8 @@ export function classifyHref(href: string | undefined, names: WikiNameIndex, fro
   const decode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
   if (raw.startsWith(WIKI_LINK_SCHEME)) {
     const { value, blockId } = splitBlockRef(raw.slice(WIKI_LINK_SCHEME.length));
+    const bookId = bookIdFromTarget(decode(value));
+    if (bookId) return { kind: 'book', bookId };
     return { kind: 'page', rel: decode(value), blockId };
   }
   if (raw.startsWith(WIKI_DANGLING_SCHEME)) {

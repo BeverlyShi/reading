@@ -2,6 +2,7 @@ import { buildNameIndex, resolveName } from './pageView';
 import type { RelationKind } from './localGraph';
 import type { RelationMap, RelationMapEdge, RelationMapNode, RelationMapRelation } from './relationMapTypes';
 import type { WikiIndex } from './wikiIndex';
+import { referencedBookIds } from './bookReference';
 
 /** 全库只读图。父子统一按父 → 子存储，其余页面关系保留声明方向；归属按来源 → 书。 */
 export function buildRelationMap(index: WikiIndex, books: Array<{ id: string; title: string }>): RelationMap {
@@ -19,7 +20,7 @@ export function buildRelationMap(index: WikiIndex, books: Array<{ id: string; ti
     const pageBookIds = page.type === 'source' && page.bookId
       ? [page.bookId]
       : page.type === 'question' ? (page.bookIds ?? []) : [];
-    for (const rawBookId of pageBookIds) {
+    for (const rawBookId of [...pageBookIds, ...referencedBookIds(page.linkNames)]) {
       const book = booksById.get(rawBookId);
       const bookId = `book:${rawBookId}`;
       nodes.set(bookId, {
@@ -74,6 +75,7 @@ export function buildRelationMap(index: WikiIndex, books: Array<{ id: string; ti
       ? [page.bookId]
       : page.type === 'question' ? (page.bookIds ?? []) : [];
     for (const bookId of pageBookIds) addRelation(source, `book:${bookId}`, 'book');
+    for (const bookId of referencedBookIds(page.linkNames)) addRelation(source, `book:${bookId}`, 'link');
   }
 
   return {

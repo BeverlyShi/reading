@@ -50,6 +50,9 @@ const wikiStore = vi.hoisted(() => Object.assign(
   { getState: () => ({ root: state.root }) },
 ));
 
+const loadBooks = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock('@/stores/bookStore', () => ({ useBookStore: (select: (state: { books: never[]; loadBooks: typeof loadBooks }) => unknown) => select({ books: [], loadBooks }) }));
+
 vi.mock('sonner', () => ({ toast: state.toast }));
 vi.mock('@/stores/wikiStore', () => ({ useWikiStore: wikiStore }));
 vi.mock('@/stores/wikiIndexStore', () => ({ useWikiIndex: () => ({ index: state.index }) }));
@@ -109,6 +112,11 @@ beforeEach(() => {
 });
 
 describe('WikiPage · 主题导入与导航竞态', () => {
+  it('直接进入主题也会加载资料库供引用菜单使用', () => {
+    render(<WikiPageView {...props()} />);
+    expect(loadBooks).toHaveBeenCalled();
+  });
+
   it('导入同时关联主题并归入发起文件夹，重复渲染不重复消费', () => {
     state.doc.materials = { folders: [{ id: 'folder', name: '报告', parentId: null }], placements: {} };
     const event = { ...importEvent(), folderId: 'folder' };

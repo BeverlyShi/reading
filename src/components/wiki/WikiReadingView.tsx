@@ -74,6 +74,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
   // 正文里的链接点开预览栏还是整页跳转，由外壳（宽屏与否）说了算，所以正文按需渲染
   const renderBody = (openLink: (rel: string) => void) => (
     <ReviewBody
+      onOpenBook={onOpenBook}
       content={content}
       body={body}
       editor={editor}

@@ -1,6 +1,6 @@
 # 阅读器（多格式）与翻译气泡
 
-> 最后核实：2026-09-08（资料库阅读知识侧栏；以下历史浮动阅读器段落未重新核实）· 更早依据：二次评审修复（翻译高亮初始化恢复按书查询）+ code-review 修复批次（P1 生命周期收口、P2×3 定位与降级）
+> 最后核实：2026-09-08（YouTube 来源文章内播放器；资料库阅读知识侧栏；以下历史浮动阅读器段落未重新核实）· 更早依据：二次评审修复（翻译高亮初始化恢复按书查询）+ code-review 修复批次（P1 生命周期收口、P2×3 定位与降级）
 
 ## 资料库整屏阅读与相关知识（2026-09-08）
 
@@ -25,6 +25,13 @@
 | `src/components/SelectionActionBar/` | 选区操作条（目录）：翻译 / 灵感 / 收藏三入口 |
 | `src/components/TranslationBubble.tsx` | 翻译气泡：word/sentence/paragraph 三形态自适应 |
 | `src/components/TocPanel.tsx` | 目录浮层 |
+
+## YouTube 来源文章播放
+
+- `ArticleReader` 用 `services/youtube.ts` 从 `sourceUrl` 识别视频 ID，在正文上方挂独立的 `YouTubePlayer`；切换资料通过 key 卸载旧播放器，不把 iframe 写进正文。
+- Tauri 通过 `get_youtube_player_url` 获取本地 HTTP 包装页地址；`src-tauri/src/youtube_player.rs` 只接收合法视频 ID，返回固定 HTML，内嵌官方 YouTube 播放器。HTTP 包装页让 WebView 自动提供 Referer，避免直接从 `tauri://` 页面嵌入缺少来源；浏览器预览直接使用官方 embed。
+- 复用本地插件服务端口 17872–17876，主应用 CSP 仅为 frame-src 增加这五个回环地址。包装页有独立 CSP，无 App IPC、导入 token 或用户正文。播放器不自动播放，提供 YouTube 原链接；服务失败不阻塞阅读，YouTube 自身的登录或禁嵌提示由官方播放器显示。
+- 浏览器实测播放器加载成功，但点击播放触发 YouTube 登录／非机器人确认，未验证完整播放；macOS 正式版 WKWebView 播放仍需实测。未实现离线播放、字幕抓取或同步。
 
 ## 支持格式
 

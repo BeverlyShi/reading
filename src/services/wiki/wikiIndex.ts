@@ -18,6 +18,8 @@ import { stripBlockId } from './blockIds';
 import { parsePage, type QuestionStatus, type WikiRelations } from './frontmatter';
 import { extractLinks, normalizeLinkRel, normalizeLinkTarget } from './links';
 import { listTree, readFile, type WikiEntry } from './wikiService';
+import { bookIdFromTarget, collectReferenceBooks } from './bookReference';
+import { parseNativeTopic } from './nativeTopic';
 
 export type WikiPageType = 'question' | 'source' | 'concept' | 'entity' | 'output';
 
@@ -55,6 +57,8 @@ export interface WikiPage {
   bookId: string | null;
   /** 学习主题直接关联的原书 id；来源页仍使用 bookId */
   bookIds?: string[];
+  /** 正文知识引用的书籍上下文，不等于显式关联原书。 */
+  referenceBooks?: Record<string, string>;
   /** 正文首段的一行摘要（已去掉链接语法与行内标记，最多 SUMMARY_MAX 字）；没有正文就是空串 */
   summary: string;
   /** 正文链接里解析成功的目标（rel） */
@@ -142,6 +146,7 @@ type PageSeed =
       relations: WikiRelations;
       bookId: string | null;
       bookIds: string[];
+      referenceBooks?: Record<string, string>;
       summary: string;
       linkNames: string[];
       parseWarnings: string[];
@@ -176,6 +181,7 @@ function summaryFromBody(body: string): string {
 
 function seedFromText(rel: string, text: string, mtimeMs: number | null): PageSeed {
   const parsed = parsePage(text);
+  const native = parseNativeTopic(text);
   return {
     rel,
     type: pageTypeOf(rel)!,
@@ -187,6 +193,7 @@ function seedFromText(rel: string, text: string, mtimeMs: number | null): PageSe
     relations: parsed.meta.relations,
     bookId: parsed.meta.bookId,
     bookIds: parsed.meta.bookIds,
+    referenceBooks: native ? collectReferenceBooks(native.doc) : {},
     summary: summaryFromBody(parsed.body),
     linkNames: extractLinks(parsed.body),
     parseWarnings: parsed.warnings,
@@ -221,6 +228,7 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
       relations: seed.relations,
       bookId: seed.bookId,
       bookIds: seed.bookIds,
+      referenceBooks: seed.referenceBooks ?? {},
       summary: seed.summary,
       outLinks: [],
       danglingLinks: [],
@@ -284,6 +292,7 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
 
   for (const page of index.byRel.values()) {
     for (const name of rawLinks.get(page.rel) ?? []) {
+      if (bookIdFromTarget(name)) continue;
       const target = resolve(name, page);
       if (target) {
         if (!page.outLinks.includes(target)) page.outLinks.push(target);
@@ -362,6 +371,7 @@ export function updateWikiIndexPage(
         relations: page.relations,
         bookId: page.bookId,
         bookIds: page.bookIds ?? [],
+        referenceBooks: page.referenceBooks,
         summary: page.summary,
         linkNames: page.linkNames,
         parseWarnings: page.parseWarnings,

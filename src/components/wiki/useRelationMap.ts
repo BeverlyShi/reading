@@ -4,6 +4,7 @@ import { buildRelationMap } from '@/services/wiki/relationMap';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
+import { referencedBookIds } from '@/services/wiki/bookReference';
 
 /** 原书批量读取与索引完整性：读不到不能被当成用户删除了内容。 */
 export function useRelationMap(index: WikiIndex) {
@@ -15,6 +16,7 @@ export function useRelationMap(index: WikiIndex) {
   const ids = useMemo(() => [...new Set([
     ...index.byType.source.flatMap(page => page.bookId ? [page.bookId] : []),
     ...index.byType.question.flatMap(page => page.bookIds ?? []),
+    ...[...index.byRel.values()].flatMap(page => referencedBookIds(page.linkNames)),
   ])].sort(), [index]);
   const key = JSON.stringify([root, ids]);
   const [books, setBooks] = useState<{ key: string; values: { id: string; title: string }[]; error: string | null }>({ key: '', values: [], error: null });

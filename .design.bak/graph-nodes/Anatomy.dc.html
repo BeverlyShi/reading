@@ -1,0 +1,46 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+    a { color: #3457D5; } a:hover { color: #2743B5; }
+    .k { font-size: 12px; color: #a1a1a1; padding: 7px 0; vertical-align: top; width: 92px; }
+    .v { font-size: 12px; color: #4a4a4a; padding: 7px 0; line-height: 1.5; }
+  </style>
+</helmet>
+<div style="width: 620px; height: 420px; box-sizing: border-box; background: #f4f4f5; padding: 28px 32px; display: flex; flex-direction: column; gap: 20px;">
+
+  <div style="font-size: 12px; font-weight: 500; color: #8a8a8a; letter-spacing: 0.04em;">一个节点的构造 · 2× 放大</div>
+
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; align-items: start;">
+
+    <div style="display: flex; flex-direction: column; gap: 14px;">
+      <div style="width: 360px; height: 88px; box-sizing: border-box; padding: 0 18px; border: 2px solid #e5e5e5; border-radius: 20px; background: #ffffff; display: flex; align-items: center;">
+        <div style="font-size: 22px; line-height: 1.45; color: rgba(37,37,37,0.8); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;"><span style="display: inline-block; font-size: 20px; line-height: 20px; padding: 6px 10px; border-radius: 12px; margin-right: 10px; vertical-align: 2px; background: #f0f0f0; color: #8a8a8a;">问题</span>harness 层是智能的一部分还是临时脚手架</div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: #a1a1a1; line-height: 1.6;">
+        <div>chip 是行内元素,标题从它后面接着流,第二行回到左边缘。</div>
+        <div>高度锁成两行文本:短标题一行居中,长标题占满两行,盒子一样大。</div>
+      </div>
+    </div>
+
+    <table style="width: 100%; table-layout: fixed; border-collapse: collapse;">
+      <tr><td class="k">宽 × 高</td><td class="v">180 × 44,全部节点相同<br><span style="color: #a1a1a1;">现状 110×28 与 180×36 两档</span></td></tr>
+      <tr><td class="k">圆角</td><td class="v">10px · rounded-lg<br><span style="color: #a1a1a1;">现状混用 9px / 10px / 4px</span></td></tr>
+      <tr><td class="k">chip</td><td class="v">10px 灰字,内距 3 / 5,圆角 6px</td></tr>
+      <tr><td class="k">标题</td><td class="v">11px,行高 1.45,最多两行<br><span style="color: #a1a1a1;">现状混用 11 / 12.5 / 9.5px</span></td></tr>
+      <tr><td class="k">副行</td><td class="v">10px 灰字 + 书本图标,仅总结页</td></tr>
+      <tr><td class="k">边框</td><td class="v">1px,当前页无边框只有填充</td></tr>
+    </table>
+
+  </div>
+</div>
+</x-dc>
+</body>
+</html>

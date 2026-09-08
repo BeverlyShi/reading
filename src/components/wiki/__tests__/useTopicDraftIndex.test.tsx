@@ -22,6 +22,20 @@ async function fixture() {
 }
 
 describe('主题草稿关系实时更新', () => {
+  it('只改变引用的书籍上下文也立即刷新分组投影', async () => {
+    const index = await fixture();
+    const linked = migrateTopicMarkdown(`[[${source}]]`);
+    linked.doc.content![0].content![0].attrs!.bookId = 'book-1';
+    const { result, rerender } = renderHook(({ text }) => useTopicDraftIndex(index, rel, text), {
+      initialProps: { text: serializeNativeTopic(linked) },
+    });
+    const previous = result.current;
+    linked.doc.content![0].content![0].attrs!.bookId = 'book-2';
+    rerender({ text: serializeNativeTopic(linked) });
+    expect(result.current).not.toBe(previous);
+    expect(result.current.byRel.get(rel)?.referenceBooks).toEqual({ [source]: 'book-2' });
+  });
+
   it('未保存的原生链接立即产生资料关系与图边，继续输入不重建，删除与撤销同步', async () => {
     const index = await fixture();
     const { result, rerender } = renderHook(({ text }) => useTopicDraftIndex(index, rel, text), {

@@ -64,6 +64,60 @@ async function selectAction(title: string, name: string, row = 0) {
 }
 
 describe('TopicMaterialsRail', () => {
+  it('只引用概念时只显示该书文件夹与概念，重复引用去重；删除引用后归组消失', () => {
+    const concept = page('concepts/共享概念.md', 'concept', '共享概念');
+    const source = page('sources/来源.md', 'source', '未引用来源', { bookId: 'book-1', outLinks: [concept.rel] });
+    const currentPage = page('questions/topic.md', 'question', '主题', {
+      outLinks: [concept.rel, concept.rel], referenceBooks: { [concept.rel]: 'book-1' },
+    });
+    const index = indexWith([currentPage, source, concept], { 'book-1': [source.rel] });
+    const { rerender } = render(<TopicMaterialsRail {...baseProps(currentPage, index, {})} />);
+    const group = screen.getByRole('button', { name: '书籍文件夹：第一本' }).closest('li')!;
+    expect(within(group).getAllByText('共享概念')).toHaveLength(1);
+    expect(screen.getByLabelText('1 项资料')).toBeInTheDocument();
+    expect(screen.queryByText('原书')).not.toBeInTheDocument();
+    expect(screen.queryByText('未引用来源')).not.toBeInTheDocument();
+    rerender(<TopicMaterialsRail {...baseProps({ ...currentPage, outLinks: [], referenceBooks: {} }, index, {})} />);
+    expect(screen.queryByRole('button', { name: '书籍文件夹：第一本' })).not.toBeInTheDocument();
+  });
+
+  it('原书正文引用只显示原书，不自动收录来源或反向链接', () => {
+    const source = page('sources/来源.md', 'source', '未引用来源', { bookId: 'book-1' });
+    const otherTopic = page('questions/另一个主题.md', 'question', '反向主题');
+    const currentPage = page('questions/topic.md', 'question', '主题', { linkNames: ['book:book-1', 'book:book-1'] });
+    const index = indexWith([currentPage, source, otherTopic], { 'book-1': [source.rel] });
+    index.backlinks.set(currentPage.rel, [otherTopic.rel]);
+    render(<TopicMaterialsRail {...baseProps(currentPage, index, {})} />);
+    expect(screen.getByRole('button', { name: '书籍文件夹：第一本' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '阅读《第一本》' })).toBeInTheDocument();
+    expect(screen.getByLabelText('1 项资料')).toBeInTheDocument();
+    expect(screen.queryByText('未引用来源')).not.toBeInTheDocument();
+    expect(screen.queryByText('反向主题')).not.toBeInTheDocument();
+  });
+
+  it('共享概念遵循选择时的书籍上下文，不复制到另一本书', () => {
+    const concept = page('concepts/共享概念.md', 'concept', '共享概念');
+    const first = page('sources/第一篇.md', 'source', '第一篇', { bookId: 'book-1', outLinks: [concept.rel] });
+    const second = page('sources/第二篇.md', 'source', '第二篇', { bookId: 'book-2', outLinks: [concept.rel] });
+    const currentPage = page('questions/topic.md', 'question', '主题', { outLinks: [concept.rel], referenceBooks: { [concept.rel]: 'book-2' } });
+    render(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, first, second, concept], { 'book-1': [first.rel], 'book-2': [second.rel] }), {})} />);
+    const group = screen.getByRole('button', { name: '书籍文件夹：第二本' }).closest('li')!;
+    expect(within(group).getByText('共享概念')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '书籍文件夹：第一本' })).not.toBeInTheDocument();
+  });
+
+  it('直接搜索共享概念优先归入正文已经引用的原书', () => {
+    const concept = page('concepts/共享概念.md', 'concept', '共享概念');
+    const first = page('sources/第一篇.md', 'source', '第一篇', { bookId: 'book-1', outLinks: [concept.rel] });
+    const second = page('sources/第二篇.md', 'source', '第二篇', { bookId: 'book-2', outLinks: [concept.rel] });
+    const currentPage = page('questions/topic.md', 'question', '主题', { outLinks: [concept.rel], linkNames: ['book:book-2', concept.rel] });
+    render(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, first, second, concept], { 'book-1': [first.rel], 'book-2': [second.rel] }), {})} />);
+    const group = screen.getByRole('button', { name: '书籍文件夹：第二本' }).closest('li')!;
+    expect(within(group).getByText('共享概念')).toBeInTheDocument();
+    expect(within(group).getByRole('button', { name: '阅读《第二本》' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '书籍文件夹：第一本' })).not.toBeInTheDocument();
+  });
+
   it('显式关联资料仍可显示和移出，添加菜单不再提供资料库关联', async () => {
     const onChangeBookIds = vi.fn();
     const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'] });
@@ -77,8 +131,8 @@ describe('TopicMaterialsRail', () => {
     expect(screen.queryByText('从资料库关联')).not.toBeInTheDocument();
   });
 
-  it('同一本书的多个来源页全部可访问', async () => {
-    const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'] });
+  it('同一本书实际引用的多个来源页全部可访问', async () => {
+    const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'], outLinks: ['sources/第一篇.md', 'sources/第二篇.md'] });
     const sourceA = page('sources/第一篇.md', 'source', '相同标题', { bookId: 'book-1' });
     const sourceB = page('sources/第二篇.md', 'source', '相同标题', { bookId: 'book-1' });
     const index = indexWith([currentPage, sourceA, sourceB], { 'book-1': [sourceA.rel, sourceB.rel] });
@@ -158,7 +212,7 @@ describe('TopicMaterialsRail', () => {
 
   it('三点菜单中的阅读、解除关联、引用分别响应，不连带触发预览', async () => {
     const source = page('sources/来源.md', 'source', '来源', { bookId: 'book-1' });
-    const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'] });
+    const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'], outLinks: [source.rel] });
     const callbacks = { onOpenPage: vi.fn(), onOpenBook: vi.fn(), onChangeBookIds: vi.fn(), onInsertLink: vi.fn() };
     const { container } = render(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, source], {
       'book-1': [source.rel],
@@ -172,14 +226,14 @@ describe('TopicMaterialsRail', () => {
     await selectAction('来源', '插入引用：来源');
     expect(callbacks.onInsertLink).toHaveBeenCalledWith(source.rel);
     expect(callbacks.onOpenPage).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: '预览《第一本》的来源页' }));
-    expect(callbacks.onOpenPage).toHaveBeenCalledExactlyOnceWith(source.rel);
+    fireEvent.click(screen.getByRole('button', { name: '阅读《第一本》' }));
+    expect(callbacks.onOpenBook).toHaveBeenCalledTimes(2);
   });
 
-  it('缺失书籍禁用原文入口，保留可用来源预览和解除关联', async () => {
+  it('缺失书籍禁用原文入口，保留已引用来源预览和解除关联', async () => {
     const source = page('sources/遗留来源.md', 'source', '遗留来源', { bookId: 'missing-with-source' });
     const currentPage = page('questions/topic.md', 'question', '主题', {
-      bookIds: ['missing', 'missing-with-source'],
+      bookIds: ['missing', 'missing-with-source'], outLinks: [source.rel],
     });
     const callbacks = { onOpenPage: vi.fn(), onOpenBook: vi.fn(), onChangeBookIds: vi.fn() };
     render(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, source], {
@@ -198,7 +252,7 @@ describe('TopicMaterialsRail', () => {
       await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
     }
     expect(callbacks.onOpenBook).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: '预览《missing-with-source》的来源页' }));
+    fireEvent.click(screen.getByRole('button', { name: '预览：遗留来源' }));
     expect(callbacks.onOpenPage).toHaveBeenCalledExactlyOnceWith(source.rel);
     await selectAction('missing', '解除关联：missing');
     expect(callbacks.onChangeBookIds).toHaveBeenCalledWith(['missing-with-source']);
@@ -208,12 +262,12 @@ describe('TopicMaterialsRail', () => {
     const bookTitle = '一本很长的资料书名，完整文字可在悬停时查看';
     state.books = [book('book-1', bookTitle)];
     const source = page('sources/长标题.md', 'source', 'minimax-h3-skill视频prompt样例完整标题', { bookId: 'book-1' });
-    const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'] });
+    const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'], outLinks: [source.rel] });
     render(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, source], {
       'book-1': [source.rel],
     }), {})} />);
 
-    expect(screen.getByRole('button', { name: `预览《${bookTitle}》的来源页` })).toHaveAttribute('title', bookTitle);
+    expect(screen.getByRole('button', { name: `阅读《${bookTitle}》` })).toHaveAttribute('title', bookTitle);
     expect(screen.getByRole('button', { name: `预览：${source.title}` })).toHaveAttribute('title', source.title);
     expect(screen.getAllByText(bookTitle)).toHaveLength(1);
     expect(screen.queryByText(/EPUB|作者|来源页/)).not.toBeInTheDocument();
@@ -236,7 +290,7 @@ describe('TopicMaterialsRail', () => {
 
 function FolderHarness({ initial = EMPTY_TOPIC_MATERIALS, onImport = vi.fn() }: { initial?: TopicMaterials; onImport?: (id: string | null) => void }) {
   const [materials, setMaterials] = useState(initial);
-  const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'] });
+  const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'], outLinks: ['sources/来源.md'] });
   const source = page('sources/来源.md', 'source', '来源', { bookId: 'book-1' });
   return <TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, source], { 'book-1': [source.rel] }), {})}
     materials={materials} onChangeMaterials={setMaterials} onImport={onImport} />;
@@ -291,14 +345,14 @@ describe('主题资料文件树交互', () => {
     await waitFor(() => expect(screen.queryByText('第一本')).not.toBeInTheDocument());
   });
 
-  it('迟到来源页继承书籍文件夹，显式移到根后保持在根', async () => {
+  it('引用的来源页继承书籍文件夹，显式移到根后保持在根', async () => {
     const initial: TopicMaterials = { folders: [{ id: 'a', name: '背景', parentId: null }], placements: { 'book:book-1': 'a' } };
     render(<FolderHarness initial={initial} />);
     await selectAction('来源', '移动到文件夹');
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '主题资料' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: '文件夹：背景' }));
-    await waitFor(() => expect(screen.queryByText('第一本')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('button', { name: '阅读《第一本》' })).not.toBeInTheDocument());
     expect(screen.getByRole('button', { name: '预览：来源' })).toBeInTheDocument();
   });
 });
@@ -325,7 +379,7 @@ describe('主题资料拖拽', () => {
     dragTo(screen.getByRole('button', { name: '预览：来源' }), target);
     expect(target).toHaveAttribute('aria-expanded', 'true');
     expect(within(target.closest('li')!).getByText('来源')).toBeInTheDocument();
-    expect(within(screen.getByRole('button', { name: '文件夹：报告' }).closest('li')!).getByRole('button', { name: '预览《第一本》的来源页' })).toBeInTheDocument();
+    expect(within(screen.getByRole('button', { name: '文件夹：报告' }).closest('li')!).getByRole('button', { name: '阅读《第一本》' })).toBeInTheDocument();
     dragTo(screen.getByRole('button', { name: '预览：来源' }), screen.getByRole('button', { name: '主题资料' }));
     expect(within(target.closest('li')!).queryByText('来源')).not.toBeInTheDocument();
     expect(screen.getByText('来源')).toBeInTheDocument();
@@ -336,17 +390,17 @@ describe('主题资料拖拽', () => {
     const target = screen.getByRole('button', { name: '文件夹：目标' });
     dragTo(screen.getByRole('button', { name: '文件夹：背景' }), target);
     expect(within(target.closest('li')!).getByText('报告')).toBeInTheDocument();
-    expect(within(target.closest('li')!).getByRole('button', { name: '预览《第一本》的来源页' })).toBeInTheDocument();
+    expect(within(target.closest('li')!).getByRole('button', { name: '阅读《第一本》' })).toBeInTheDocument();
     dragTo(screen.getByRole('button', { name: '文件夹：背景' }), screen.getByRole('button', { name: '主题资料' }));
     expect(within(target.closest('li')!).queryByText('报告')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '预览《第一本》的来源页' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '阅读《第一本》' })).toBeInTheDocument();
   });
 
   it('原书移动时来源页同行', () => {
     render(<FolderHarness initial={dragTree} />);
     const target = screen.getByRole('button', { name: '文件夹：目标' });
-    dragTo(screen.getByRole('button', { name: '预览《第一本》的来源页' }), target);
-    expect(within(target.closest('li')!).getByRole('button', { name: '预览《第一本》的来源页' })).toBeInTheDocument();
+    dragTo(screen.getByRole('button', { name: '阅读《第一本》' }), target);
+    expect(within(target.closest('li')!).getByRole('button', { name: '阅读《第一本》' })).toBeInTheDocument();
     expect(within(target.closest('li')!).getByText('来源')).toBeInTheDocument();
   });
 

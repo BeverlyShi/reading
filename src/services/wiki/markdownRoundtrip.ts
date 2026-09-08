@@ -251,6 +251,8 @@ export const WikiLink = Node.create({
       },
       target: { default: '' },
       alias: { default: null },
+      // 原生主题中记录从哪本书选取；不改变知识页的唯一身份。
+      bookId: { default: null },
       // 有块 id = 出处角标：指向源页面的某一段（NodeView 据此画成上标序号）
       blockId: { default: null },
     };

@@ -22,7 +22,7 @@ import { SAVE_LABEL, useWikiDocument } from './useWikiDocument';
 import { WikiEditor } from './WikiEditor';
 import { TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function PeekColumn({ rel, page, names, width, pinned, focused, readOnly = false, onFocusIn, onClose, onTogglePin, onOpenPage, onOpenPeek, locate, onLocated }: {
+export function PeekColumn({ rel, page, names, width, pinned, focused, readOnly = false, onFocusIn, onClose, onTogglePin, onOpenPage, onOpenPeek, onOpenBook, locate, onLocated }: {
   rel: string;
   /** 不在索引里（悬空）时为 undefined */
   page: WikiPage | undefined;
@@ -40,6 +40,7 @@ export function PeekColumn({ rel, page, names, width, pinned, focused, readOnly 
   onTogglePin: () => void;
   /** 在本页打开：进正式页，源码模式、返回栈这些只有那边有 */
   onOpenPage: () => void;
+  onOpenBook?: (bookId: string) => void;
   /** 预览栏正文里的 wiki 链接同样开新栏，不跳转 */
   onOpenPeek: OpenPeek;
   /** 从出处角标过来的定位：编辑器建好后滚到这一段并高亮 */
@@ -112,10 +113,12 @@ export function PeekColumn({ rel, page, names, width, pinned, focused, readOnly 
                   />
                 )}
                 <ReviewBody
+                  onOpenBook={onOpenBook}
                   content={content}
                   body={body}
                   editor={editable && !readOnly ? (
                     <WikiEditor
+                      onOpenBook={onOpenBook}
                       key={`${rel}:${editorKey}`}
                       body={draft}
                       onChange={setDraft}

@@ -1,0 +1,44 @@
+<style>
+  .ed{background:#fff;border:1px solid #e5e5e5;border-radius:14px;padding:20px 24px;position:relative}
+  .toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;
+    padding:8px 14px;border-radius:10px;background:#fff;border:1px solid #e5e5e5;
+    box-shadow:0 10px 24px rgba(20,26,45,.14),0 2px 6px rgba(20,26,45,.06)}
+</style>
+<div class="ab">
+  <div class="abt"><b>场景 2a / 2d</b><span>粘贴结果的两种形态 · 粘贴瞬间的轻量反馈</span></div>
+
+  <div class="sub">形态一 · 整段或多段复制 → 引用块（左竖线 + 底部出处，出处可点，点击右侧开栏并高亮源段落）</div>
+  <div class="ed">
+    <div style="font-size:14px;line-height:1.7;max-width:740px">
+      <p style="margin:0 0 14px">重读一段话时那种越来越顺的感觉，很容易被当成理解在加深。</p>
+      <div class="quote" style="margin:0">
+        <p>学生普遍认为反复阅读是最有效的学习方法，而实验一再显示：在同样的时间里，把一半时间挪去做自测的那一组，一周后的保留率高出近一倍。</p>
+        <div class="qsrc">
+          <span class="dot" style="background:#6879A6"></span>
+          <span>出自<a href="#">《认知天性》·第三章 摘要</a> · 第 2 段</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sub" style="margin-top:18px">形态二 · 段内一小句复制 → 落成普通正文，句尾跟一个出处角标（脚注样式，不打断阅读）</div>
+  <div class="ed">
+    <div style="font-size:14px;line-height:1.7;max-width:740px">
+      <p style="margin:0">真正把知识从“看过”推到“能用”的是提取练习——不是把答案再看一遍，而是先把它从脑子里拉出来<span class="cite"><i style="background:#6879A6"></i>1</span>。熟悉感和掌握感之所以会被混淆，是因为两者在当下的主观体验几乎一样<span class="cite"><i style="background:#7E6FE3"></i>2</span>。</p>
+    </div>
+    <div class="cap" style="margin-top:10px">角标带来源页面的类型点：<span class="cite" style="top:0"><i style="background:#6879A6"></i>1</span> 来源页 ·
+      <span class="cite" style="top:0"><i style="background:#7E6FE3"></i>2</span> 概念页。编号在页内连续。</div>
+  </div>
+
+  <div class="sub" style="margin-top:18px">2d · 粘贴那一瞬间：轻量 toast，1.5s 后自散，不抢焦点、不打断输入</div>
+  <div class="ed" style="height:120px">
+    <div style="font-size:14px;line-height:1.7;color:#8a8a8a">…先把它从脑子里拉出来<span class="cite"><i style="background:#6879A6"></i>1</span><span style="display:inline-block;width:1.5px;height:17px;background:#3457D5;vertical-align:-3px"></span></div>
+    <div class="toast">
+      <svg viewBox="0 0 16 16" fill="none" stroke="#0E9F6E" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px"><path d="M3.2 8.4 6.4 11.6 12.8 4.8"/></svg>
+      <span style="font-size:13px">已带出处</span>
+      <span class="cap">《认知天性》·第三章 摘要 · 第 2 段</span>
+      <span style="width:1px;height:14px;background:#e5e5e5"></span>
+      <a href="#" style="font-size:12px">改成纯文本</a>
+    </div>
+  </div>
+</div>
