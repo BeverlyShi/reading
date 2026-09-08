@@ -18,7 +18,6 @@
  * agent 改了什么，正文退回逐块只读渲染 + 批注，审查完再回到可编辑。
  */
 
-import { Badge } from '@/components/ui/badge';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { OpenPeek } from './peekContext';
 import { AlertTriangle, Book, ChevronDown, ChevronRight } from 'lucide-react';
@@ -43,7 +42,7 @@ import { ReviewDirtyBar, ReviewNeverBar, ReviewStateLine } from './ReviewAnnotat
 import { useBookTitles } from './useBookTitles';
 import { WikiMarkdown } from './WikiMarkdown';
 import { WikiPageShell } from './WikiPageShell';
-import { STATUS_DOT, STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
+import { TYPE_META, typeDotClass } from './wikiVisuals';
 
 export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, editor, left }: {
   rel: string;
@@ -225,12 +224,6 @@ function PageHeader({ page, names, onOpenPage }: {
 }) {
   return (
     <div>
-      {page.type === 'question' && (
-        <Badge variant="secondary" className="mb-4 gap-1.5 font-normal">
-          <span className={`size-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
-          {STATUS_LABEL[page.status]}
-        </Badge>
-      )}
       <h1 className={page.type === 'question' ? 'text-2xl font-semibold leading-snug break-words' : 'text-xl font-bold leading-snug break-words'}>{page.title}</h1>
       {page.type === 'question' && page.summary && <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{page.summary}</p>}
       <PageMeta page={page} names={names} onOpenPage={onOpenPage} />
