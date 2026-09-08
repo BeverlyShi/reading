@@ -283,9 +283,11 @@ function SlashMenuList({ items, active, query, onActiveChange, onPick }: {
                   onMouseDown={event => { event.preventDefault(); onPick(item); }}
                   className="gap-3 rounded-lg px-2 py-2"
                 >
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border/60 bg-background">
-                    <Icon className="size-4 text-muted-foreground" />
-                  </span>
+                  <Icon
+                    aria-hidden="true"
+                    strokeWidth={2}
+                    className="size-4 shrink-0 text-muted-foreground group-data-[selected=true]/command-item:text-foreground"
+                  />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px] font-medium">{item.title}</span>
                     <span className="block truncate text-[11px] text-muted-foreground">{item.description}</span>
