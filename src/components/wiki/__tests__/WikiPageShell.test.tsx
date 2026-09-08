@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, fireEvent } from '@testing-library/react';
+import { useEffect } from 'react';
 import type { KnowledgeMapProps, OutputMapContext } from '../KnowledgeMap';
 
 import { WikiPageShell } from '@/components/wiki/WikiPageShell';
@@ -140,6 +141,42 @@ describe('WikiPageShell · 右栏按栏数降级', () => {
   it('一栏没开：右栏是今天那块整块，图直接在里面', async () => {
     await renderShell();
     expect(screen.getByTestId('inline-map')).toBeTruthy();
+  });
+
+  it('主题打开和关闭首个预览时，主编辑器保持挂载并保留未保存输入', async () => {
+    const index = await buildWikiIndex(memoryPorts(FILES));
+    const mounted = vi.fn();
+    const unmounted = vi.fn();
+    function Editor() {
+      useEffect(() => { mounted(); return unmounted; }, []);
+      return <textarea aria-label="主题正文" defaultValue="初始正文" />;
+    }
+    render(
+      <WikiPageShell
+        page={index.byRel.get(QUESTION)!}
+        title="久期是什么"
+        header={<h1>久期是什么</h1>}
+        index={index}
+        names={buildNameIndex(index)}
+        onOpenPage={vi.fn()}
+        onOpenBook={vi.fn()}
+        left={openPeek => <button onClick={() => openPeek(CONCEPT)}>预览资料</button>}
+        body={() => <Editor />}
+      />,
+    );
+
+    const editor = screen.getByRole('textbox', { name: '主题正文' });
+    fireEvent.change(editor, { target: { value: '尚未保存的草稿' } });
+    fireEvent.click(screen.getByRole('button', { name: '预览资料' }));
+    expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: '主题正文' })).toBe(editor);
+    expect(editor).toHaveValue('尚未保存的草稿');
+    fireEvent.click(screen.getByRole('button', { name: `关掉 ${CONCEPT}` }));
+    expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: '主题正文' })).toBe(editor);
+    expect(editor).toHaveValue('尚未保存的草稿');
+    expect(mounted).toHaveBeenCalledOnce();
+    expect(unmounted).not.toHaveBeenCalled();
   });
 
   it('开一栏：右栏缩成文字栏，图收进按钮；Esc 只收悬浮层，不连带关栏', async () => {

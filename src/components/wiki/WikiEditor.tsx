@@ -347,7 +347,7 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
   }, [editor, locateKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="h-full overflow-y-auto px-6 py-5">
+    <div data-slot="wiki-editor" className="h-full overflow-y-auto px-6 py-5">
       <div className="max-w-[720px] mx-auto">
         {/* NodeView 走 portal 挂在这棵树上，context 因此能继承下去 */}
         <WikiEditorProvider value={context}>

@@ -1,6 +1,6 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-09-08（红绿灯几何校正、右侧设置和深读品牌） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
+> 最后核实：2026-09-08（主题详情资料文件夹、正文目录和文档容器；保留红绿灯几何校正） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
 > store / 页面 / hooks（`canvasStore`、`canvasCardStore`、`componentLibraryStore`、
 > `CanvasWorkspacePage`、`ConversationCanvas` 及其 hooks）已全部删除，退役记录见 [canvas.md](canvas.md)
 > 与 [outline.md](outline.md)。更早依据：应用外壳错误捕获机制（BEV-349）。
@@ -67,7 +67,9 @@
 
 - `QuestionsPage` 保留三列学习看板，显示待学习 / 学习中 / 学习完成，内部状态及 `questions/` 文件目录保持兼容。
 - `WikiPage` 仍持有唯一的主题文档与编辑器，通过 `useWikiDocument` 管理正文、frontmatter、自动保存和失败状态；资料关联写入 `book_ids`，与正文草稿一并安全保存。
-- `WikiReadingView` / `WikiPageShell` 提供主题左栏扩展，`TopicMaterialsRail` 展示显式关联原书及旧文档已链接的来源。来源笔记、概念和实体旁开只读预览，中央编辑器保持挂载；阅读原文是单独动作。
+- `WikiReadingView` / `WikiPageShell` 提供主题左栏扩展。左栏使用浅灰语义背景与 ScrollArea，`TopicMaterialsRail` 将显式关联原书、全部来源页及关联概念/实体平铺在默认展开的单层 Collapsible 文件夹中；数量是去重后的可见资料条目总数（原书与来源页各算一项），不新增资料分组模型。Attachment `size="sm"` 显示真实类型/作者，整条 Trigger 与 Actions 为平级按钮；来源笔记、概念和实体旁开只读预览，阅读原文与解除关联为独立动作。
+- 文件夹外的 `TopicDocumentOutline` 从主文档已渲染的 h1–h6 构建目录，用 MutationObserver 跟随编辑更新；点击滚动到对应 DOM 节点，不写入标题 ID、正文或磁盘。窄屏资料区置顶并限高滚动。
+- 中央用一张低边界、无阴影 Card 容纳标题、学习状态、索引摘要及现有编辑器；摘要沿用索引从正文提取的 `page.summary`，不是新建字段。主题容器单独消除 WikiEditor 默认内边距，其他页面不变。单页/多栏切换保留 Card 与主编辑器挂载；右栏沿用关系图与分级收缩行为，主题单页右栏宽 280px（2xl 为 340px），多栏仍按原规则收缩。
 - `wikiIndex.bookIdToSources` 保留每本书的全部来源，旧的首项映射继续供旧调用方使用。无来源页的原始资料也能关联；移出仅解除主题关系。
 - `ImportModal` 回传本次实际成功导入的 book IDs；App 记录包含 wiki 根、主题路径和唯一ID的导入事件，文档成功加载后消费，防止再次返回主题时重复添加已移出的资料。导入失败与资料已入书库但关联失败分别反馈。
 - 引用使用现有编辑器插入链接能力，完整 wiki 路径优先精确解析以区分同名文件，普通标题链接保持兼容。形成输出前先确保主题保存成功，输出服务以当前正文创建独立文件并保留原主题链接；页面仍有效时才进入输出编辑页；不会自动把主题设为学习完成。

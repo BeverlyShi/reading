@@ -1,4 +1,10 @@
-import { BookOpen, FileText, Link2, Plus, X } from 'lucide-react';
+import { BookOpen, ChevronRight, FileText, FolderOpen, Link2, Plus, X } from 'lucide-react';
+import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { TYPE_META } from './wikiVisuals';
 import { useMemo, useState } from 'react';
 import { useBookStore } from '@/stores/bookStore';
 import { buildNameIndex, resolveName } from '@/services/wiki/pageView';
@@ -21,6 +27,7 @@ export function TopicMaterialsRail({
 }) {
   const books = useBookStore(s => s.books);
   const [adding, setAdding] = useState(false);
+  const [open, setOpen] = useState(true);
   const bookIds = bookIdsOverride ?? page.bookIds ?? [];
   const associated = useMemo(() => new Set(bookIds), [bookIds]);
   const names = useMemo(() => buildNameIndex(index), [index]);
@@ -49,42 +56,68 @@ export function TopicMaterialsRail({
 
   const add = (id: string) => { onChangeBookIds([...bookIds, id]); setAdding(false); };
   const remove = (id: string) => onChangeBookIds(bookIds.filter(bookId => bookId !== id));
-  const sourceButton = (rel: string) => {
-    const source = index.byRel.get(rel);
-    return (
-      <div key={rel} className="flex min-w-0 items-center gap-1 pl-4">
-        <button type="button" title={rel} onClick={() => onOpenPage(rel)} className="flex min-w-0 flex-1 items-center gap-1 text-left text-[11px] text-primary hover:underline">
-          <FileText className="h-3 w-3 shrink-0" /><span className="truncate">{source?.title ?? rel}</span>
-        </button>
-        {onInsertLink && source && <button type="button" title="插入引用" onClick={() => onInsertLink(source.rel)} className="h-5 w-5 shrink-0 rounded text-muted-foreground hover:bg-muted hover:text-foreground"><Link2 className="mx-auto h-3 w-3" /></button>}
-      </div>
-    );
-  };
+  const pageRels = [...new Set([...rows.flatMap(row => row.sources), ...sourceOnly.map(source => source.rel), ...linkedKnowledge.map(candidate => candidate.rel)])];
+  const count = rows.length + pageRels.length;
+  const formatLabels = { epub: 'EPUB', pdf: 'PDF', article: '网页文章', transcript: '音视频转写' };
 
   return (
-    <section className="rounded-xl border border-border bg-card p-3">
-      <div className="flex items-center gap-2">
-        <h2 className="flex-1 text-[13px] font-semibold">主题资料</h2>
-        <span className="text-[11px] text-muted-foreground tabular-nums">{rows.length + sourceOnly.length}</span>
-        <button type="button" title="关联资料" onClick={() => setAdding(value => !value)} className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><Plus className="h-3.5 w-3.5" /></button>
-      </div>
-      {rows.length === 0 && sourceOnly.length === 0 && !adding && <p className="mt-3 text-[12px] leading-relaxed text-muted-foreground/70">还没有关联资料。可以从书库选择，或导入一份新资料。</p>}
-      <div className="mt-2 space-y-2">
-        {rows.map(({ book, id, sources }) => (
-          <div key={id} className="rounded-lg border border-border/70 px-2.5 py-2">
-            <div className="flex items-start gap-1.5">
-              <div className="min-w-0 flex-1 text-[12px] font-medium"><span className="flex items-center gap-1.5"><BookOpen className="h-3 w-3 shrink-0" /><span className="truncate">{book?.title ?? `原书已不可用（${id}）`}</span></span></div>
-              <button type="button" title={book ? `阅读《${book.title}》` : `原书已不在书库（${id}）`} disabled={!book} onClick={() => onOpenBook(id)} className="shrink-0 rounded px-1 text-[10px] text-primary hover:bg-muted disabled:cursor-default disabled:text-muted-foreground/50">阅读原文</button>
-              <button type="button" title="解除关联" onClick={() => remove(id)} className="h-5 w-5 shrink-0 rounded text-muted-foreground/60 hover:bg-muted hover:text-foreground"><X className="mx-auto h-3 w-3" /></button>
-            </div>
-            {sources.length > 0 ? <div className="mt-1.5 space-y-0.5"><div className="pl-4 text-[10px] text-muted-foreground">来源页</div>{sources.map(sourceButton)}</div> : <p className="mt-1 pl-4 text-[10px] text-muted-foreground/70">暂无来源页，可先阅读原文。</p>}
+    <section aria-label="主题资料">
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <div className="flex items-center gap-1">
+          <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-2 rounded-md py-2 text-left text-[13px] font-medium outline-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring" aria-label="主题资料">
+            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-90" />
+            <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
+            <span className="flex-1">主题资料</span>
+            <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-normal tabular-nums" aria-label={`${count} 项资料`}>{count}</Badge>
+          </CollapsibleTrigger>
+          <Button variant="ghost" size="icon-xs" title="关联资料" aria-label="关联资料" aria-expanded={adding} onClick={() => { setAdding(value => !open || !value); setOpen(true); }}><Plus /></Button>
+        </div>
+        <CollapsibleContent>
+          {count === 0 && !adding && <p className="px-2 py-3 text-xs leading-relaxed text-muted-foreground">还没有关联资料。可以从书库选择，或导入一份新资料。</p>}
+          <div className="mt-2 space-y-2">
+            {rows.map(({ book, id, sources }) => (
+              <Attachment key={id} size="sm" className="w-full flex-nowrap rounded-lg border-border/50 bg-background/70">
+                <AttachmentMedia><BookOpen /></AttachmentMedia>
+                <AttachmentContent>
+                  <AttachmentTitle className="line-clamp-2 whitespace-normal break-words leading-relaxed">{book?.title ?? `原书已不可用（${id}）`}</AttachmentTitle>
+                  <AttachmentDescription title={book?.author}>{book ? [formatLabels[book.format], book.author].filter(Boolean).join(' · ') : '原书已不在书库'}</AttachmentDescription>
+                  {sources.length === 0 && <span className="mt-1 block text-[10px] leading-relaxed text-muted-foreground">暂无来源页，可先阅读原文。</span>}
+                </AttachmentContent>
+                <AttachmentTrigger aria-label={sources.length > 0 ? `预览《${book?.title ?? id}》的来源页` : `阅读《${book?.title ?? id}》`} disabled={!book && sources.length === 0} onClick={() => sources.length > 0 ? onOpenPage(sources[0]) : onOpenBook(id)} />
+                <AttachmentActions className="flex-col">
+                  <AttachmentAction title={book ? `阅读《${book.title}》` : `原书已不在书库（${id}）`} aria-label={book ? `阅读《${book.title}》原文` : `原书已不在书库（${id}）`} disabled={!book} onClick={() => onOpenBook(id)}><BookOpen /></AttachmentAction>
+                  <AttachmentAction title="解除关联" aria-label={`解除关联：${book?.title ?? id}`} onClick={() => remove(id)}><X /></AttachmentAction>
+                </AttachmentActions>
+              </Attachment>
+            ))}
+            {pageRels.map(rel => {
+              const linked = index.byRel.get(rel);
+              const book = linked?.bookId ? books.find(candidate => candidate.id === linked.bookId) : undefined;
+              return (
+                <Attachment key={rel} size="sm" className="w-full flex-nowrap rounded-lg border-border/50 bg-background/70">
+                  <AttachmentMedia><FileText /></AttachmentMedia>
+                  <AttachmentContent>
+                    <AttachmentTitle className="line-clamp-2 whitespace-normal break-words leading-relaxed">{linked?.title ?? rel}</AttachmentTitle>
+                    <AttachmentDescription title={book?.title}>{[linked ? TYPE_META[linked.type].label + (linked.type === 'source' ? '页' : '') : '来源页', book?.title].filter(Boolean).join(' · ')}</AttachmentDescription>
+                  </AttachmentContent>
+                  <AttachmentTrigger title={rel} aria-label={`预览：${linked?.title ?? rel}`} onClick={() => onOpenPage(rel)} />
+                  {onInsertLink && linked && <AttachmentActions><AttachmentAction title="插入引用" aria-label={`插入引用：${linked.title}`} onClick={() => onInsertLink(rel)}><Link2 /></AttachmentAction></AttachmentActions>}
+                </Attachment>
+              );
+            })}
           </div>
-        ))}
-        {sourceOnly.length > 0 && <div className="rounded-lg border border-border/70 px-2.5 py-2"><div className="text-[10px] text-muted-foreground">关联来源页</div><div className="mt-1.5 space-y-0.5">{sourceOnly.map(source => sourceButton(source.rel))}</div></div>}
-        {linkedKnowledge.length > 0 && <div className="rounded-lg border border-border/70 px-2.5 py-2"><div className="text-[10px] text-muted-foreground">相关概念与实体</div><div className="mt-1.5 space-y-0.5">{linkedKnowledge.map(candidate => <div key={candidate.rel} className="flex min-w-0 items-center gap-1 pl-1"><button type="button" title={candidate.rel} onClick={() => onOpenPage(candidate.rel)} className="min-w-0 flex-1 truncate text-left text-[11px] text-primary hover:underline">{candidate.title}</button>{onInsertLink && <button type="button" title="插入引用" onClick={() => onInsertLink(candidate.rel)} className="h-5 w-5 shrink-0 rounded text-muted-foreground hover:bg-muted hover:text-foreground"><Link2 className="mx-auto h-3 w-3" /></button>}</div>)}</div></div>}
-      </div>
-      {adding && <div className="mt-2 rounded-lg border border-primary/20 bg-muted/30 p-2"><div className="mb-1 text-[11px] font-medium text-muted-foreground">从书库关联</div><div className="max-h-44 space-y-0.5 overflow-y-auto">{candidates.length === 0 ? <div className="px-1 py-1 text-[11px] text-muted-foreground/70">没有可添加的资料</div> : candidates.map(book => <button key={book.id} type="button" onClick={() => add(book.id)} className="w-full truncate rounded px-1.5 py-1 text-left text-[12px] hover:bg-muted">{book.title}</button>)}</div>{onImport && <button type="button" onClick={onImport} className="mt-2 w-full rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">导入新资料</button>}</div>}
-      {onCreateOutput && <button type="button" onClick={onCreateOutput} className="mt-3 w-full rounded-md border border-border px-2 py-1.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">由当前文档生成输出</button>}
+          {adding && (
+            <div className="mt-3 rounded-lg border border-border/60 bg-background/70 p-2">
+              <div className="mb-1 text-[11px] font-medium text-muted-foreground">从书库关联</div>
+              <ScrollArea className="h-44">
+                <div className="space-y-0.5">{candidates.length === 0 ? <div className="px-1 py-1 text-[11px] text-muted-foreground">没有可添加的资料</div> : candidates.map(book => <button key={book.id} type="button" onClick={() => add(book.id)} className="w-full rounded px-1.5 py-1 text-left text-xs break-words hover:bg-muted">{book.title}</button>)}</div>
+              </ScrollArea>
+              {onImport && <Button variant="outline" size="sm" onClick={onImport} className="mt-2 w-full text-xs">导入新资料</Button>}
+            </div>
+          )}
+        </CollapsibleContent>
+      </Collapsible>
+      {onCreateOutput && <Button variant="ghost" size="sm" onClick={onCreateOutput} className="mt-4 w-full text-xs text-muted-foreground">由当前文档生成输出</Button>}
     </section>
   );
 }

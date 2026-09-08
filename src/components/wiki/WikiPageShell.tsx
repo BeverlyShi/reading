@@ -22,6 +22,9 @@ import { X } from 'lucide-react';
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { TopicDocumentOutline } from './TopicDocumentOutline';
 import { ColumnFrame } from './ColumnFrame';
 import { PeekColumn } from './PeekColumn';
 import { PeekContext, type OpenPeek } from './peekContext';
@@ -76,8 +79,9 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, ou
   beforeOpenMap?: () => Promise<void>;
 }) {
   const peek = usePeekColumns();
+  const [documentBody, setDocumentBody] = useState<HTMLDivElement | null>(null);
   const openRels = new Set(peek.open);
-  // 开了栏就进多栏模式：一栏都没开时主栏不套卡片，读一页还是读一页
+  // 开了栏就进多栏模式；主题的文档容器在两种模式之间保持挂载
   const multi = peek.open.length > 0;
   const tier = railTier(peek.open.length + 1);
   // 聚焦栏对应的页；那一栏刚被关掉或悬空就退回主页
@@ -169,22 +173,24 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, ou
   // 窄屏：一栏都不开，版面与多栏改造之前一致
   if (!peek.enabled) {
     return (
-      <div className="h-full overflow-y-auto px-6 py-5">
+      <div className={cn('h-full overflow-y-auto', left ? 'bg-background' : 'px-6 py-5')}>
         {mapLayer}
-        <div className="max-w-[1180px] mx-auto">
+        <div className={cn(!left && 'max-w-[1180px] mx-auto')}>
           {left ? (
-            <div className="flex flex-col lg:flex-row gap-6">
-              <div className="w-full lg:w-[240px] shrink-0">{left(onOpenPage)}</div>
-              <div className="flex-1 min-w-0">
-                {header}
-                <div className={cn('flex flex-col lg:flex-row gap-8', header && 'mt-5')}>
-                  <div className="flex-1 min-w-0">{body(onOpenPage)}</div>
-                  <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
-                    <RelationGraph onContainer={setMapContainer} />
-                    {aside}
-                  </aside>
-                </div>
+            <div className="flex flex-col">
+              <ScrollArea className="max-h-72 border-b border-border/40 bg-muted [&_[data-slot=scroll-area-viewport]]:max-h-72">
+                <div className="p-4">{left(onOpenPage)}<TopicDocumentOutline body={documentBody} /></div>
+              </ScrollArea>
+              <div className="min-w-0 p-4 sm:p-6">
+                <Card className="mx-auto max-w-[800px] gap-6 overflow-visible rounded-lg shadow-none ring-border/40 [--card-spacing:--spacing(6)] sm:[--card-spacing:--spacing(8)]">
+                  <CardHeader>{header}</CardHeader>
+                  <CardContent ref={setDocumentBody} className="[&_[data-slot=wiki-editor]]:p-0">{body(onOpenPage)}</CardContent>
+                </Card>
               </div>
+              <aside className="mx-4 space-y-4 border-t border-border/40 py-5 sm:mx-6">
+                <RelationGraph onContainer={setMapContainer} />
+                {aside}
+              </aside>
             </div>
           ) : (
             <>
@@ -204,9 +210,12 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, ou
   }
 
   const leftPanel = left ? (
-    <div className="w-[240px] shrink-0 h-full overflow-y-auto py-5 pl-6 pr-2">
-      {left((rel, opts) => peek.openPeek(rel, { ...opts, readOnly: true }))}
-    </div>
+    <ScrollArea className="h-full w-[256px] shrink-0 border-r border-border/40 bg-muted">
+      <div className="px-3 py-5">
+        {left((rel, opts) => peek.openPeek(rel, { ...opts, readOnly: true }))}
+        <TopicDocumentOutline body={documentBody} />
+      </div>
+    </ScrollArea>
   ) : null;
 
   return (
@@ -236,13 +245,22 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, ou
                 dot={typeDotClass(page.type)}
                 title={title}
                 titleHint={page.rel}
-                bodyClassName={multi ? 'px-6 pt-4 pb-6' : 'px-6 py-5'}
+                bodyClassName={left ? (multi ? 'p-3' : 'p-5 xl:p-8') : (multi ? 'px-6 pt-4 pb-6' : 'px-6 py-5')}
                 actions={<span className="shrink-0 text-[11px] text-muted-foreground">可编辑</span>}
               >
-                {multi ? meta : header}
-                <div className={cn(!multi && 'max-w-[720px]', (multi ? meta : header) && 'mt-5')}>
-                  {body(peek.openPeek)}
-                </div>
+                {left ? (
+                  <Card className={cn('mx-auto w-full max-w-[800px] gap-6 overflow-visible rounded-lg shadow-none ring-border/40', multi ? '[--card-spacing:--spacing(4)]' : '[--card-spacing:--spacing(6)] xl:[--card-spacing:--spacing(8)]')}>
+                    <CardHeader>{header}</CardHeader>
+                    <CardContent ref={setDocumentBody} className="[&_[data-slot=wiki-editor]]:p-0">{body(peek.openPeek)}</CardContent>
+                  </Card>
+                ) : (
+                  <>
+                    {multi ? meta : header}
+                    <div className={cn(!multi && 'max-w-[720px]', (multi ? meta : header) && 'mt-5')}>
+                      {body(peek.openPeek)}
+                    </div>
+                  </>
+                )}
               </ColumnFrame>
               {peek.open.map(rel => (
                 <PeekColumn
@@ -271,6 +289,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, ou
 
       </PeekContext.Provider>
       <RailPanel
+        className={left ? cn('bg-background border-border/40', tier === 'full' && 'w-[280px] 2xl:w-[340px]') : undefined}
         tier={tier}
         page={focusedPage}
         isMain={focusedPage.rel === page.rel}

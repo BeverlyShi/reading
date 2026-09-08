@@ -18,6 +18,7 @@
  * agent 改了什么，正文退回逐块只读渲染 + 批注，审查完再回到可编辑。
  */
 
+import { Badge } from '@/components/ui/badge';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { OpenPeek } from './peekContext';
 import { AlertTriangle, Book, ChevronDown, ChevronRight } from 'lucide-react';
@@ -181,10 +182,6 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
       )}
       aside={
         <>
-          <div className="flex items-center gap-2">
-            <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
-            <span className="text-[12px] text-muted-foreground">{STATUS_LABEL[page.status]}</span>
-          </div>
           {/* 这一页被自己写的哪几篇文章用过：四类页面一视同仁，写出去的东西要能反向找回来 */}
           <OutputCitations page={page} index={index} onOpenPage={onOpenPage} />
           {/* 审查三态行：审查行没读到之前不出那一行 */}
@@ -228,7 +225,14 @@ function PageHeader({ page, names, onOpenPage }: {
 }) {
   return (
     <div>
-      <h1 className="text-xl font-bold leading-snug break-words">{page.title}</h1>
+      {page.type === 'question' && (
+        <Badge variant="secondary" className="mb-4 gap-1.5 font-normal">
+          <span className={`size-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
+          {STATUS_LABEL[page.status]}
+        </Badge>
+      )}
+      <h1 className={page.type === 'question' ? 'text-2xl font-semibold leading-snug break-words' : 'text-xl font-bold leading-snug break-words'}>{page.title}</h1>
+      {page.type === 'question' && page.summary && <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{page.summary}</p>}
       <PageMeta page={page} names={names} onOpenPage={onOpenPage} />
     </div>
   );
