@@ -265,7 +265,7 @@
    空文档占位、任务列表的复选框、以及批 1 还认不出的语法（容器块/公式/`[[链接]]`）——
    它们在编辑器里以源码原样待着，给一层淡底提示「这是整块的东西」，富渲染留给批 2。 */
 .ProseMirror {
-  min-height: 100%;
+  min-height: 240px;
 }
 .ProseMirror p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);

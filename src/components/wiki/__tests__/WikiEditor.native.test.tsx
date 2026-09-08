@@ -1,4 +1,4 @@
-import { act, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { JSONContent } from '@tiptap/react';
 import { WikiEditor } from '../WikiEditor';
@@ -9,6 +9,34 @@ vi.mock('@/stores/wikiStore', () => ({
 }));
 
 describe('TipTap 原生编辑', () => {
+  it.each([
+    ['无序列表', 'bulletList'],
+    ['分割线', 'horizontalRule'],
+  ])('原生主题输入 / 后可选择%s并保存对应节点', async (label, nodeType) => {
+    Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+    const rel = 'questions/native-slash.md';
+    const onDocumentChange = vi.fn();
+    const view = render(<WikiEditor
+      document={{ type: 'doc', content: [{ type: 'paragraph' }] }}
+      onDocumentChange={onDocumentChange}
+      names={new Map()}
+      rel={rel}
+      onOpenPage={vi.fn()}
+    />);
+    await waitFor(() => expect(openEditorsFor(rel)).toHaveLength(1));
+    const editor = openEditorsFor(rel)[0];
+    await act(async () => { editor.chain().focus().insertContent('/').run(); });
+    const item = await screen.findByText(label);
+    expect(item).toBeVisible();
+    await act(async () => { fireEvent.mouseDown(item); });
+    const saved = onDocumentChange.mock.lastCall?.[0] as JSONContent;
+    expect(saved.content?.some(node => node.type === nodeType)).toBe(true);
+    expect(editor.state.doc.textContent).not.toContain('/');
+    expect(screen.queryByText(label)).toBeNull();
+    view.unmount();
+  });
+
   it('编辑正文后保留合并单元格、列宽与多段内容，重新挂载不经过 Markdown', async () => {
     const rel = 'questions/native-editor.md';
     const document: JSONContent = { type: 'doc', content: [

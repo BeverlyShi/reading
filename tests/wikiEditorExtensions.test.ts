@@ -37,6 +37,19 @@ const SAMPLE = [
 ].join('\n');
 
 describe('编辑器扩展表', () => {
+  it.each(['', '\n  \n'])('空正文 %j 打开时有可输入的段落，未输入仍序列化为空', body => {
+    const editor = new Editor({ extensions: wikiEditorExtensions, content: markdownToDoc(body) });
+    try {
+      expect(editor.state.doc.firstChild?.type.name).toBe('paragraph');
+      expect(editor.state.selection.$from.parent.isTextblock).toBe(true);
+      expect(docToMarkdown(editor.getJSON())).toBe('');
+      editor.commands.insertContent('新页面正文');
+      expect(docToMarkdown(editor.getJSON())).toBe('新页面正文');
+    } finally {
+      editor.destroy();
+    }
+  });
+
   it('与转换层的节点名字和顺序完全一致', () => {
     expect(wikiEditorExtensions.map(e => e.name)).toEqual(wikiMarkdownExtensions.map(e => e.name));
   });

@@ -865,7 +865,10 @@ function getManager(): MarkdownManager {
 
 /** markdown → 编辑器文档（正文，不含 frontmatter） */
 export function markdownToDoc(markdown: string): JSONContent {
-  return unnestBlockIds(getManager().parse(markdown), 0);
+  const doc = unnestBlockIds(getManager().parse(markdown), 0);
+  // 空 markdown 会解析成没有子节点的 doc；补一个段落才能显示占位提示并承接光标。
+  if (!doc.content?.length) doc.content = [{ type: 'paragraph' }];
+  return doc;
 }
 
 /**
