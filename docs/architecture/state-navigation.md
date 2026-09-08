@@ -1,6 +1,6 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-09-08（主题学习工作台、资料关联、书库平铺与三 tab 导航） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
+> 最后核实：2026-09-08（顶部主导航、设置入口与沉浸阅读；主题学习工作台） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
 > store / 页面 / hooks（`canvasStore`、`canvasCardStore`、`componentLibraryStore`、
 > `CanvasWorkspacePage`、`ConversationCanvas` 及其 hooks）已全部删除，退役记录见 [canvas.md](canvas.md)
 > 与 [outline.md](outline.md)。更早依据：应用外壳错误捕获机制（BEV-349）。
@@ -89,8 +89,16 @@
 | `outputDoc` (rel) | OutputDocPage | 自己写的一篇文档（wiki 根 `输出/` 下的 markdown） |
 | ~~`bookshelf`~~ / ~~`canvasWorkspace`~~ / ~~`vocabulary`~~ / ~~`devsearch`~~ | — | **已退役**：画布工作台整条路由随画布线退役（2026-08-30）删除，连同 `CanvasWorkspacePage` / `ConversationCanvas` / 大纲 rail / 大纲浮层 / 生成文章入口等（见 [canvas.md](canvas.md)、[outline.md](outline.md)）；内容库改为 `tab: library`；`VocabularyPage` / `__DevSearchPage` 两个无路由挂载的页文件已于 2026-09-02 删除 |
 
+## 顶部主导航（2026-09-08）
+
+- `AppNavigation` 替代全局 `NavRail`，顶部「主题 / 书库 / 输出」紧凑居中，右上角齿轮打开 API 设置；左右等宽留白，左侧至少 96px 为 macOS 红绿灯让位。内容区不加外层卡片，主题详情的 `TopicMaterialsRail` 保留。
+- 样式依据 [ReUI `c-tabs-7`](https://reui.io/components/tabs/c-tabs-7) 的 `base-nova` 源码：透明底、选中下划线、数量徽标，使用项目已有 Base UI Tabs 和主题变量，无安装或全局样式覆盖。主题徽标沿用看板索引数量，仅在当前根索引完整、加载完成且无错误时显示；书库及输出因缺少同口径的可靠加载标志省略徽标。
+- 详情页高亮沿用栈中最近的 Tab；点击当前 Tab 仍回列表，方向键只移动焦点，显式激活才经过现有未保存确认。未新增各 Tab 的详情或滚动位置记忆。
+- 书库导入/排序、阅读目录/设置仍通过 `AppTopBar` 的 portal 槽显示；主题/输出新建等页面操作保留。阅读沉浸态同时收起全局导航和页面操作顶栏。
+- 全局侧栏折叠状态与 `--nav-rail-w` 已移除；放大关系图的模态遮罩覆盖整个窗口。
+
 ## 导航约束（BEV-190 评审决策 B）
 
-- 返回永远回「来时那一屏」：`useNavigationStack` 的 push/back/replace；侧边栏 Tab 切换用 `replace()` 替换当前视图。
+- 返回永远回「来时那一屏」：`useNavigationStack` 的 push/back/replace；顶部 Tab 切换用 `replace()` 替换当前视图。
 - 阅读原文 → `push` 到 `reader` 整屏阅读；不再传旧分组的 `topicId`，返回按导航栈回到来时视图。tab 之间横跳走 `replace` 不压栈。
 - 主题资料导入由 App 持有事件队列，通过文档消费回调确认；预览与主编辑器引用通过现有 context 协调。

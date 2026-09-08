@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
 import { FullScreenReaderPage } from './pages/FullScreenReaderPage';
 import { WikiPage } from './pages/WikiPage';
@@ -13,7 +13,8 @@ import { Toaster } from '@/components/ui/sonner';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 import { OnboardingKeyDialog } from '@/components/OnboardingKeyDialog';
 import { ImportModal } from '@/components/ImportModal';
-import { NAV_RAIL_WIDTH, NavRail, type TabKey } from '@/components/NavRail';
+import { AppNavigation, type TabKey } from '@/components/AppNavigation';
+import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { AppTopBar } from '@/components/AppTopBar';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
 import { initExtensionImportListener } from '@/services/extensionImportService';
@@ -25,7 +26,7 @@ import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { confirmDialog } from '@/lib/nativeDialog';
 import { toast } from 'sonner';
 
-// 主题学习工作台：左栏纯导航（主题/书库/输出），资料与 wiki 页面在主题详情内展开。
+// 顶部主导航（主题/书库/输出），资料与 wiki 页面在主题详情内展开。
 // 详情页（整屏阅读 / wiki 页 / 输出文档）同样走导航栈，返回回来时那一屏。
 type AppView =
   // tab 主视图
@@ -39,8 +40,6 @@ type AppView =
   // 输出 tab · 批1：一篇自己写的文档，同样是 wiki 根里的 markdown（`输出/` 下）。
   | { page: 'outputDoc'; rel: string };
 
-const SIDEBAR_COLLAPSED_KEY = 'librarySidebar.collapsed';
-
 function App() {
   // 轻量导航栈（BEV-190 / P0-3）：push=进入新屏、replace=原屏换参、back=回来时那一屏。
   // 栈底恒为问题 tab；tab 之间横跳走 replace（不压栈），阅读屏/wiki 页 push 进来，
@@ -48,30 +47,14 @@ function App() {
   const nav = useNavigationStack<AppView>({ page: 'tab', tab: 'questions' });
   const view = nav.current;
   const wikiRoot = useWikiStore(s => s.root);
+  const immersive = useAppTopBarStore(s => s.immersive);
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
-  // 导入面板：侧栏「＋」与空白态「导入内容」共用同一个实例
+  // 导入面板：页面操作与空白态「导入内容」共用同一个实例
   const [importOpen, setImportOpen] = useState(false);
   /** 当前导入是否由某个主题发起；关联只回写这一页 */
   const [importTopic, setImportTopic] = useState<{ root: string; rel: string } | null>(null);
   const [topicImports, setTopicImports] = useState<Array<{ id: number; root: string; rel: string; ids: string[] }>>([]);
   const topicImportSeq = useRef(0);
-  // 导航栏收起态（跨会话记住）：收起后只剩一条 56px 的图标栏
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(
-    () => localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1',
-  );
-  const collapseSidebar = useCallback((v: boolean) => {
-    setSidebarCollapsed(v);
-    localStorage.setItem(SIDEBAR_COLLAPSED_KEY, v ? '1' : '0');
-  }, []);
-
-  // 导航栏当前宽度发布到 :root：NavRail 自己吃这个变量，fixed 的浮层（放大关系图的遮罩）
-  // 也据此从它的右边缘起，让导航栏一直亮着可点。用 layout effect 写，避免收起态先闪一帧宽的。
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    root.style.setProperty('--nav-rail-w', `${sidebarCollapsed ? NAV_RAIL_WIDTH.collapsed : NAV_RAIL_WIDTH.expanded}px`);
-    return () => { root.style.removeProperty('--nav-rail-w'); };
-  }, [sidebarCollapsed]);
-
   // 浏览器插件导入：全局只挂一次监听（模块级防重，见 extensionImportService），
   // 收到正文即走既有文章导入链路入库，与当前在哪一屏无关。
   useEffect(() => { initExtensionImportListener(); }, []);
@@ -172,20 +155,15 @@ function App() {
 
   return (
     <>
-      <div className="flex flex-row h-screen bg-background">
-        {/* 左栏纯导航：主题 / 书库 / 输出 + 收起 + 设置 */}
-        <NavRail
-          collapsed={sidebarCollapsed}
-          onToggleCollapse={() => collapseSidebar(!sidebarCollapsed)}
+      <div className="flex flex-col h-screen bg-background">
+        <AppNavigation
           active={activeTab}
           onSelect={tab => void selectTab(tab)}
           onOpenSettings={() => setApiSettingsOpen(true)}
+          immersive={view.page === 'reader' && immersive}
         />
-        {/* 正文区：统一顶栏（书库/阅读）+ 三个 tab / 阅读器 / wiki 页 */}
-        <main className="flex-1 min-w-0 h-full overflow-hidden flex flex-col">
-          {/* 书库/阅读共用这一条顶栏：两个分支渲染的是同一个组件、同一个位置，切页不重建，
-              面包屑位置零跳动。别的屏（问题/资料/wiki）自带头部，这里不挂。
-              红绿灯不论导航栏展开还是收起都落在侧边栏里，顶栏不用给它让位 */}
+        <main className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col">
+          {/* 书库/阅读共享页面操作顶栏；其他页面保留自己的头部。 */}
           {view.page === 'reader' ? (
             <AppTopBar
               scene="reader"
@@ -199,7 +177,7 @@ function App() {
               onOpenLibraryRoot={openLibraryRootFromReader}
             />
           ) : null}
-          <div className="flex-1 min-h-0 overflow-hidden">
+          <div id="app-page-panel" role="tabpanel" aria-labelledby={`app-tab-${activeTab}`} className="flex-1 min-h-0 overflow-hidden">
             {view.page === 'tab' && view.tab === 'questions' && (
               <QuestionsPage onOpenPage={rel => void openWikiPage(rel)} />
             )}

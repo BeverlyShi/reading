@@ -384,7 +384,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const portalTarget = embedded ? container : document.body;
   if (!portalTarget) return null;
   return createPortal(
-    <div data-knowledge-map={embedded ? 'embedded' : 'true'} className={embedded ? 'w-full' : 'fixed top-0 right-0 bottom-0 left-[var(--nav-rail-w,0px)] z-[70] flex items-center justify-center bg-black/35 p-4'} onClick={embedded ? undefined : onClose}>
+    <div data-knowledge-map={embedded ? 'embedded' : 'true'} className={embedded ? 'w-full' : 'fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4'} onClick={embedded ? undefined : onClose}>
       <div ref={dialogRef} role={embedded ? 'region' : 'dialog'} aria-modal={embedded ? undefined : true} aria-label="知识库地图" className={embedded ? `flex ${output ? 'h-[520px]' : 'h-[460px]'} w-full flex-col bg-background` : 'flex h-[min(720px,82vh)] w-[min(1200px,92%)] flex-col rounded-xl bg-background p-5 shadow-2xl'} onClick={e => e.stopPropagation()}>
         <header className="flex items-start gap-4">
           <div className="min-w-0 flex-1"><h2 className={embedded ? 'text-xs font-semibold' : 'text-base font-bold'}>{embedded ? '局部关系图' : '知识库地图'}</h2>{!embedded && <p className="mt-1 text-xs text-muted-foreground">{graph.nodes.filter(n => n.type !== 'book').length} 个页面 · {graph.nodes.filter(n => n.type === 'book').length} 本书 · {unconnected.size} 个页面未接入</p>}</div>
