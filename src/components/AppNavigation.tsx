@@ -5,12 +5,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 
-export type TabKey = 'questions' | 'library' | 'output';
+export type TabKey = 'questions' | 'library';
 
 const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'questions', label: '主题' },
-  { key: 'library', label: '书库' },
-  { key: 'output', label: '输出' },
+  { key: 'library', label: '资料库' },
 ];
 
 /** ReUI c-tabs-7（base-nova）：line Tabs + 数量徽标，适配现有导航栈与主题变量。 */
@@ -25,7 +24,7 @@ export function AppNavigation({ active, onSelect, onOpenSettings, immersive }: {
   const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
   const loading = useWikiIndexStore(s => s.loading);
   const error = useWikiIndexStore(s => s.error);
-  // 主题与看板共用可信索引；书库和输出列表没有同口径的可靠加载标志，省略徽标。
+  // 主题与看板共用可信索引；资料库列表没有同口径的可靠加载标志，省略徽标。
   const topicCount = root && indexedRoot === root && !loading && !error && !index.readFailures.length
     ? index.byType.question.length
     : undefined;

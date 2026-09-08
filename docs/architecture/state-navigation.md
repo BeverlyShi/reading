@@ -1,6 +1,6 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-09-08（主题详情面包屑返回；主题看板列头新建与卡片状态/删除菜单；主题侧栏合并资料/关系与同排收起按钮，删除主题独立顶栏与笔记页头学习状态，资料条目单行与三点菜单；保留红绿灯几何校正） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
+> 最后核实：2026-09-08（主题/资料库双入口与阅读知识侧栏；主题详情面包屑返回；主题看板列头新建与卡片状态/删除菜单；主题侧栏合并资料/关系与同排收起按钮，删除主题独立顶栏与笔记页头学习状态，资料条目单行与三点菜单；保留红绿灯几何校正） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
 > store / 页面 / hooks（`canvasStore`、`canvasCardStore`、`componentLibraryStore`、
 > `CanvasWorkspacePage`、`ConversationCanvas` 及其 hooks）已全部删除，退役记录见 [canvas.md](canvas.md)
 > 与 [outline.md](outline.md)。更早依据：应用外壳错误捕获机制（BEV-349）。
@@ -10,7 +10,7 @@
 > 这条链路一并消失（`citationJumpStore` 已于 2026-09-02 随画布/大纲退役删除，剩下的
 > `ReaderPage/hooks/useCitationJump` 唯一消费方是助手浮层，本批删除）。
 >
-> 当前主导航为主题 / 书库 / 输出。来源、概念和实体通过主题工作台与 wiki 链接访问；旧画布相关段落仅作退役记录。
+> 当前主导航为主题 / 资料库。来源、概念和实体通过主题工作台、资料阅读器右侧知识面板与 wiki 链接访问；旧画布相关段落仅作退役记录。
 
 ## 应用外壳与错误捕获（BEV-349）
 
@@ -73,8 +73,8 @@
 - 中央用一张低边界、无阴影 Card 容纳标题、索引摘要及现有编辑器；笔记页头不显示学习状态标签，状态仍由主题看板管理；摘要沿用索引从正文提取的 `page.summary`，不是新建字段。主题容器单独消除 WikiEditor 默认内边距，其他页面不变。单页/多栏切换保留 Card 与主编辑器挂载；主题的关系图与元信息合并到左侧关系标签，不再显示独立右栏；左栏展开宽 288px，收起宽 48px。地图实例仍由外壳唯一持有，仅在关系标签可见时提供小图挂载槽，切标签、收起和放大保持探索状态；大图打开页面后回到展开的关系标签。非主题页保留原右栏分级收缩行为。
 - `wikiIndex.bookIdToSources` 保留每本书的全部来源，旧的首项映射继续供旧调用方使用。无来源页的原始资料也能关联；移出仅解除主题关系。
 - `ImportModal` 回传本次实际成功导入的 book IDs；App 记录包含 wiki 根、主题路径和唯一ID的导入事件，文档成功加载后消费，防止再次返回主题时重复添加已移出的资料。导入失败与资料已入书库但关联失败分别反馈。
-- 引用使用现有编辑器插入链接能力，完整 wiki 路径优先精确解析以区分同名文件，普通标题链接保持兼容。形成输出前先确保主题保存成功，输出服务以当前正文创建独立文件并保留原主题链接；页面仍有效时才进入输出编辑页；不会自动把主题设为学习完成。
-- `AppTopBar` 不再查询旧 SQLite 分组，只呈现书库或书名，保留常驻动作挂载点与阅读沉浸态。原文和输出的返回按钮仍沿用导航栈；主题详情 Card 上方新增 shadcn Breadcrumb「主题 › 当前主题名称」，点击「主题」先 flush 文档，成功后 reset 到主题列表，失败留在当前页。当前主题不可点击，长名称省略并通过 title 展示全文；宽屏、窄屏和多栏模式均与主文档 Card 左边缘对齐。
+- 引用使用现有编辑器插入链接能力，完整 wiki 路径优先精确解析以区分同名文件，普通标题链接保持兼容。主题正文即持续完善的成果，不再提供生成输出按钮或独立输出列表；既有 `输出/` Markdown 不删除、不迁移，通过旧链接仍可进入兼容编辑器。
+- `AppTopBar` 不再查询旧 SQLite 分组，只呈现资料库或资料标题，保留常驻动作挂载点与阅读沉浸态。原文和输出的返回按钮仍沿用导航栈；主题详情 Card 上方新增 shadcn Breadcrumb「主题 › 当前主题名称」，点击「主题」先 flush 文档，成功后 reset 到主题列表，失败留在当前页。当前主题不可点击，长名称省略并通过 title 展示全文；宽屏、窄屏和多栏模式均与主文档 Card 左边缘对齐。
 
 ## Hooks（分层）
 
@@ -86,22 +86,22 @@
 
 | AppView | 页面 | 说明 |
 |---|---|---|
-| `tab` (tab: questions/library/output) | QuestionsPage / LibraryPage / OutputPage | 三 tab：主题 / 书库 / 输出；`questions` 保持为学习主题的内部标识，书库不再带旧分组参数 |
-| `reader` (bookId) | FullScreenReaderPage | 整屏阅读；顶栏「书库 / 书名」，返回按钮按导航栈回到来时的主题或书库 |
+| `tab` (tab: questions/library) | QuestionsPage / LibraryPage | 两个 tab：主题 / 资料库；`questions`、`library` 内部标识保持兼容，无旧分组参数 |
+| `reader` (bookId) | FullScreenReaderPage | 整屏阅读；顶栏「资料库 / 资料标题」，右侧提供可收起的相关知识面板；返回按钮按导航栈回到来时的主题或资料库 |
 | `wiki` (rel) | WikiPage | wiki 根里的一页 markdown（rel = 相对 wiki 根的路径） |
-| `outputDoc` (rel) | OutputDocPage | 自己写的一篇文档（wiki 根 `输出/` 下的 markdown） |
+| `outputDoc` (rel) | OutputDocPage | 旧输出链接的兼容编辑入口（wiki 根 `输出/` 下的 Markdown），无独立主导航和新建流程 |
 | ~~`bookshelf`~~ / ~~`canvasWorkspace`~~ / ~~`vocabulary`~~ / ~~`devsearch`~~ | — | **已退役**：画布工作台整条路由随画布线退役（2026-08-30）删除，连同 `CanvasWorkspacePage` / `ConversationCanvas` / 大纲 rail / 大纲浮层 / 生成文章入口等（见 [canvas.md](canvas.md)、[outline.md](outline.md)）；内容库改为 `tab: library`；`VocabularyPage` / `__DevSearchPage` 两个无路由挂载的页文件已于 2026-09-02 删除 |
 
 ## 顶部主导航（2026-09-08）
 
-- `AppNavigation` 替代全局 `NavRail`，顶部左侧为「主题 / 书库 / 输出」三个 Tab，右侧依次为 API 设置齿轮、书本图标与「深读」品牌；左侧预留 96px 为 macOS 红绿灯让位。顶栏高 56px，`tauri.conf.json` 的 `trafficLightPosition: { x: 12, y: 30 }` 将原生红绿灯向下调整，与 Tab 保持水平对齐。此处 y 是原生标题栏的 inset，不是圆点中心；当前 macOS 按钮高 14px、内部 y=9px，Tao 的标题栏高度为 `14 + inset`，所以圆点中心为 `inset - 2`，取 30 后落在顶栏中线 28px。内容区不加外层卡片，主题详情的 `TopicMaterialsRail` 保留。
-- 样式依据 [ReUI `c-tabs-7`](https://reui.io/components/tabs/c-tabs-7) 的 `base-nova` 源码：透明底、选中下划线、数量徽标，使用项目已有 Base UI Tabs 和主题变量，无安装或全局样式覆盖。主题徽标沿用看板索引数量，仅在当前根索引完整、加载完成且无错误时显示；书库及输出因缺少同口径的可靠加载标志省略徽标。
+- `AppNavigation` 替代全局 `NavRail`，顶部左侧为「主题 / 资料库」两个 Tab，右侧依次为 API 设置齿轮、书本图标与「深读」品牌；左侧预留 96px 为 macOS 红绿灯让位。顶栏高 56px，`tauri.conf.json` 的 `trafficLightPosition: { x: 12, y: 30 }` 将原生红绿灯向下调整，与 Tab 保持水平对齐。此处 y 是原生标题栏的 inset，不是圆点中心；当前 macOS 按钮高 14px、内部 y=9px，Tao 的标题栏高度为 `14 + inset`，所以圆点中心为 `inset - 2`，取 30 后落在顶栏中线 28px。内容区不加外层卡片，主题详情的 `TopicMaterialsRail` 保留。
+- 样式依据 [ReUI `c-tabs-7`](https://reui.io/components/tabs/c-tabs-7) 的 `base-nova` 源码：透明底、选中下划线、数量徽标，使用项目已有 Base UI Tabs 和主题变量，无安装或全局样式覆盖。主题徽标沿用看板索引数量，仅在当前根索引完整、加载完成且无错误时显示；资料库因缺少同口径的可靠加载标志省略徽标。
 - 详情页高亮沿用栈中最近的 Tab；点击当前 Tab 仍回列表，方向键只移动焦点，显式激活才经过现有未保存确认。未新增各 Tab 的详情或滚动位置记忆。
-- 书库导入/排序、阅读目录/设置仍通过 `AppTopBar` 的 portal 槽显示；主题/输出新建等页面操作保留。阅读沉浸态同时收起全局导航和页面操作顶栏。
+- 资料库导入/排序、阅读目录/设置仍通过 `AppTopBar` 的 portal 槽显示；主题新建保留，独立输出新建已退役。阅读沉浸态同时收起全局导航和页面操作顶栏。
 - 全局侧栏折叠状态与 `--nav-rail-w` 已移除；放大关系图的模态遮罩覆盖整个窗口。
 
 ## 导航约束（BEV-190 评审决策 B）
 
 - 返回永远回「来时那一屏」：`useNavigationStack` 的 push/back/replace；顶部 Tab 切换用 `replace()` 替换当前视图。
-- 阅读原文 → `push` 到 `reader` 整屏阅读；不再传旧分组的 `topicId`，返回按导航栈回到来时视图。tab 之间横跳走 `replace` 不压栈。
+- 阅读原文 → `push` 到 `reader` 整屏阅读；不再传旧分组的 `topicId`，返回按导航栈回到来时视图。阅读右侧知识预览内切页不压导航栈，仅「打开完整页面」调用 `openWikiPage`。tab 之间横跳走 `replace` 不压栈。
 - 主题资料导入由 App 持有事件队列，通过文档消费回调确认；预览与主编辑器引用通过现有 context 协调。

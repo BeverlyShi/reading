@@ -203,7 +203,7 @@ describe('TopicMaterialsRail', () => {
     fireEvent.click(missing);
     for (const id of currentPage.bookIds!) {
       fireEvent.click(screen.getByRole('button', { name: `资料操作：${id}` }));
-      const original = await screen.findByRole('menuitem', { name: `原书已不在书库（${id}）` });
+      const original = await screen.findByRole('menuitem', { name: `原书已不在资料库（${id}）` });
       expect(original).toHaveAttribute('aria-disabled', 'true');
       fireEvent.click(original);
       fireEvent.keyDown(original, { key: 'Escape' });

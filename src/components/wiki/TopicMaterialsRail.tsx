@@ -13,7 +13,7 @@ import type { OpenPeek } from './peekContext';
 
 /** 主题工作台左栏：书籍归属、旧来源链接和可直接引用的知识页共存。 */
 export function TopicMaterialsRail({
-  page, bookIds: bookIdsOverride, index, onChangeBookIds, onOpenBook, onOpenPage, onInsertLink, onImport, onCreateOutput,
+  page, bookIds: bookIdsOverride, index, onChangeBookIds, onOpenBook, onOpenPage, onInsertLink, onImport,
 }: {
   page: WikiPage;
   bookIds?: string[];
@@ -23,7 +23,6 @@ export function TopicMaterialsRail({
   onOpenPage: OpenPeek;
   onInsertLink?: (rel: string) => void;
   onImport?: () => void;
-  onCreateOutput?: () => void;
 }) {
   const books = useBookStore(s => s.books);
   const [adding, setAdding] = useState(false);
@@ -72,7 +71,7 @@ export function TopicMaterialsRail({
           <Button variant="ghost" size="icon-xs" title="关联资料" aria-label="关联资料" aria-expanded={adding} onClick={() => { setAdding(value => !open || !value); setOpen(true); }}><Plus /></Button>
         </div>
         <CollapsibleContent>
-          {count === 0 && !adding && <p className="px-2 py-3 text-xs leading-relaxed text-muted-foreground">还没有关联资料。可以从书库选择，或导入一份新资料。</p>}
+          {count === 0 && !adding && <p className="px-2 py-3 text-xs leading-relaxed text-muted-foreground">还没有关联资料。可以从资料库选择，或导入一份新资料。</p>}
           <div className="mt-2 space-y-2">
             {rows.map(({ book, id, sources }) => (
               <Attachment key={id} size="sm" className="w-full flex-nowrap rounded-lg border-border/50 bg-background/70">
@@ -85,7 +84,7 @@ export function TopicMaterialsRail({
                   <DropdownMenu>
                     <DropdownMenuTrigger render={<AttachmentAction className="border-0" aria-label={`资料操作：${book?.title ?? id}`} title="更多操作" />}><MoreHorizontal /></DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
-                      <DropdownMenuItem aria-label={book ? `阅读《${book.title}》原文` : `原书已不在书库（${id}）`} disabled={!book} onClick={() => onOpenBook(id)}><BookOpen />阅读原文</DropdownMenuItem>
+                      <DropdownMenuItem aria-label={book ? `阅读《${book.title}》原文` : `原书已不在资料库（${id}）`} disabled={!book} onClick={() => onOpenBook(id)}><BookOpen />阅读原文</DropdownMenuItem>
                       <DropdownMenuItem aria-label={`解除关联：${book?.title ?? id}`} onClick={() => remove(id)}><X />解除关联</DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
@@ -115,7 +114,7 @@ export function TopicMaterialsRail({
           </div>
           {adding && (
             <div className="mt-3 rounded-lg border border-border/60 bg-background/70 p-2">
-              <div className="mb-1 text-[11px] font-medium text-muted-foreground">从书库关联</div>
+              <div className="mb-1 text-[11px] font-medium text-muted-foreground">从资料库关联</div>
               <ScrollArea className="h-44">
                 <div className="space-y-0.5">{candidates.length === 0 ? <div className="px-1 py-1 text-[11px] text-muted-foreground">没有可添加的资料</div> : candidates.map(book => <button key={book.id} type="button" onClick={() => add(book.id)} className="w-full rounded px-1.5 py-1 text-left text-xs break-words hover:bg-muted">{book.title}</button>)}</div>
               </ScrollArea>
@@ -124,7 +123,6 @@ export function TopicMaterialsRail({
           )}
         </CollapsibleContent>
       </Collapsible>
-      {onCreateOutput && <Button variant="ghost" size="sm" onClick={onCreateOutput} className="mt-4 w-full text-xs text-muted-foreground">由当前文档生成输出</Button>}
     </section>
   );
 }

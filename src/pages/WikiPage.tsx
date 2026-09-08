@@ -34,7 +34,7 @@ function EditorSlot({ onOpenPage, ...rest }: ComponentProps<typeof WikiEditor>) 
   return <WikiEditor {...rest} onOpenPage={openLink} />;
 }
 
-export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook, onImport, importEvent, onImportConsumed, onCreateOutput }: {
+export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook, onImport, importEvent, onImportConsumed }: {
   rel: string;
   onBack: () => void;
   onOpenTopicsRoot?: () => void;
@@ -47,8 +47,6 @@ export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook
   /** 当前主题发起的导入结果；由文档自身安全合并进 book_ids */
   importEvent?: { id: number; root: string; rel: string; ids: string[] };
   onImportConsumed?: (id: number) => void;
-  /** 主题文档生成输出；回调只在当前文档 flush 成功后调用 */
-  onCreateOutput?: (sourceRoot: string, sourceRel: string, text: string) => Promise<string | void>;
 }) {
   const setDirty = useWikiStore(s => s.setDirty);
   const root = useWikiStore(s => s.root);
@@ -57,7 +55,7 @@ export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook
   const names = useMemo(() => buildNameIndex(index), [index]);
 
   const doc = useWikiDocument(rel);
-  const { content, draft, setDraft, setBookIds, fullText, flush, loading, error, editorKey, editable, review, saveState } = doc;
+  const { content, draft, setDraft, setBookIds, flush, loading, error, editorKey, editable, review, saveState } = doc;
   const page = index.byRel.get(rel);
   const [topicBookIds, setTopicBookIds] = useState<string[]>(() => page?.bookIds ?? []);
   const [source, setSource] = useState(false);
@@ -78,22 +76,6 @@ export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook
     setTopicBookIds(next);
     setBookIds(next);
   }, [setBookIds]);
-
-  const createOutput = useCallback(async () => {
-    if (!onCreateOutput) return;
-    try {
-      if (!await flush()) {
-        toast.error('正文保存失败，请重试后生成输出');
-        return;
-      }
-      if (!mounted.current || !root || useWikiStore.getState().root !== root) return;
-      const outputRel = await onCreateOutput(root, rel, fullText);
-      if (!mounted.current || useWikiStore.getState().root !== root || typeof outputRel !== 'string') return;
-      onOpenPage(outputRel);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : '生成输出失败，请重试');
-    }
-  }, [flush, fullText, onCreateOutput, onOpenPage, rel, root]);
 
   useEffect(() => {
     if (page?.type !== 'question' || loading || !!error || !root || importEvent?.root !== root || !importEvent || importEvent.rel !== rel || consumedImportIds.current.has(importEvent.id)) return;
@@ -237,7 +219,6 @@ export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook
                 onOpenPage={openLink}
                 onInsertLink={target => editorRef.current?.insertWikiLink(target)}
                 onImport={onImport}
-                onCreateOutput={onCreateOutput ? () => void createOutput() : undefined}
               />
             ) : undefined}
           />

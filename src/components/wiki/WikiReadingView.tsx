@@ -377,7 +377,7 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
 }
 
 /**
- * 来源页页头的「回原文」：这一页是从书库里那本原文提炼出来的，一键跳回去读。
+ * 来源页页头的「回原文」：这一页是从资料库里那本原文提炼出来的，一键跳回去读。
  * 书已被删掉（查得到 id 查不到书）就退成灰态文字，不给点。
  */
 function BookBacklink({ bookId, onOpenBook }: {
@@ -388,7 +388,7 @@ function BookBacklink({ bookId, onOpenBook }: {
   const title = books.titles.get(bookId);
 
   if (books.loaded && !title) {
-    return <div className="mt-1 text-[12px] text-muted-foreground/70">原文已不在书库</div>;
+    return <div className="mt-1 text-[12px] text-muted-foreground/70">原文已不在资料库</div>;
   }
   return (
     <button

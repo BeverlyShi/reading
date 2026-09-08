@@ -4,7 +4,6 @@ import { FullScreenReaderPage } from './pages/FullScreenReaderPage';
 import { WikiPage } from './pages/WikiPage';
 import { QuestionsPage } from './pages/QuestionsPage';
 import { LibraryPage } from './pages/LibraryPage';
-import { OutputPage } from './pages/OutputPage';
 import { OutputDocPage } from './pages/OutputDocPage';
 import { useNavigationStack } from './hooks/useNavigationStack';
 import { useBookStore } from './stores/bookStore';
@@ -20,13 +19,10 @@ import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
 import { initExtensionImportListener } from '@/services/extensionImportService';
 import { initMcpBridgeListener } from '@/services/mcpBridgeService';
 import { isOutputRel } from '@/services/output/outputService';
-import { createOutputDoc, listOutputDocs, nextUntitledTitle } from '@/services/output/outputService';
-import { splitFrontmatter } from '@/services/wiki/frontmatter';
-import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { confirmDialog } from '@/lib/nativeDialog';
 import { toast } from 'sonner';
 
-// 顶部主导航（主题/书库/输出），资料与 wiki 页面在主题详情内展开。
+// 顶部主导航（主题/资料库），wiki 页面可从主题和原文阅读器打开。
 // 详情页（整屏阅读 / wiki 页 / 输出文档）同样走导航栈，返回回来时那一屏。
 type AppView =
   // tab 主视图
@@ -37,7 +33,7 @@ type AppView =
   // wiki 区域 · 批1：自选磁盘目录里的一页 markdown（rel = 相对 wiki 根的路径）。
   // 同样走导航栈：从哪进来返回哪去。
   | { page: 'wiki'; rel: string }
-  // 输出 tab · 批1：一篇自己写的文档，同样是 wiki 根里的 markdown（`输出/` 下）。
+  // 旧输出文档的兼容编辑入口，保留已有链接与内容（wiki 根 `输出/` 下）。
   | { page: 'outputDoc'; rel: string };
 
 function App() {
@@ -75,8 +71,6 @@ function App() {
   // 书库点书 → 整屏阅读（知识库改造 · 批0a：阅读不再寄生在画布的阅读栏里，也就不用为开书 ensure 项目）。
   // transcript 未转写完成时无正文可读，沿用旧内容库的提示，不进空阅读器。
   // 已经停在阅读屏时换书 = 横跳（replace，不入栈），返回仍回来时那一屏。
-  // 主题上下文顺手带进阅读屏（顶栏面包屑用）：从书库二级点进来的带那个主题，
-  // 阅读屏内换书沿用当前这本的主题，别的入口（侧栏 / wiki）没有上下文。
   const openBookFromSidebar = useCallback((bookId: string) => {
     const book = useBookStore.getState().books.find(b => b.id === bookId);
     if (!book) return;
@@ -88,29 +82,13 @@ function App() {
     if (view.page === 'reader') nav.replace(next); else nav.push(next);
   }, [nav, view]);
 
-  // 输出清单点文档 → 编辑页；编辑页里改名换了文件路径也走这里（replace，不入栈）——
+  // 旧输出编辑页改名后更新文件路径（replace，不入栈）——
   // 改名换的是同一篇的路径，不该在返回栈里多出一层「改名前的那一篇」。
   // 自动保存最多让改动在盘外待 800ms，离开不必确认（存失败才拦，见 selectTab 的 dirty）。
   const openOutputDoc = useCallback((rel: string) => {
     const next = { page: 'outputDoc', rel } as const;
     if (view.page === 'outputDoc') nav.replace(next); else nav.push(next);
   }, [nav, view.page]);
-
-  const createOutputFromTopic = useCallback(async (sourceRoot: string, sourceRel: string, text: string): Promise<string> => {
-    const root = useWikiStore.getState().root;
-    if (!root) throw new Error('尚未选择 Wiki 目录');
-    if (root !== sourceRoot) throw new Error('知识库已切换，请回到原主题后重试');
-    const tree = useWikiStore.getState().tree;
-    const title = nextUntitledTitle(listOutputDocs(tree).map(doc => doc.title));
-    const body = splitFrontmatter(text).body.trimEnd();
-    const output = `${body}${body ? '\n\n' : ''}[[${sourceRel}]]\n`;
-    const rel = await createOutputDoc(sourceRoot, title, output);
-    if (useWikiStore.getState().root !== sourceRoot) throw new Error('知识库已切换，输出已停止导航');
-    await useWikiStore.getState().refreshTree();
-    useWikiIndexStore.getState().refreshSoon();
-    if (useWikiStore.getState().root !== sourceRoot) throw new Error('知识库已切换，输出已停止导航');
-    return rel;
-  }, []);
 
   // tab 页点 wiki 文件 → wiki 页；wiki 页之间换文件（关系图跳转）也压栈，
   // 这样返回回到跳转前那一页，而不是一路弹回问题主页。点向当前页的节点则原地不动。
@@ -136,7 +114,7 @@ function App() {
     nav.replace({ page: 'tab', tab });
   }, [nav, view.page]);
 
-  // 阅读屏顶栏面包屑：点「书库」回一级、点主题名回那个主题页。面包屑是「跳到那一层」，
+  // 阅读屏顶栏面包屑：点「资料库」回一级。面包屑是「跳到那一层」，
   // 不是「弹回来时那一屏」，所以切根（reset）——阅读屏连同它上面的层一起离开。
   const openLibraryRootFromReader = useCallback(() => {
     nav.reset({ page: 'tab', tab: 'library' });
@@ -188,14 +166,12 @@ function App() {
                 onImport={openImport}
               />
             )}
-            {view.page === 'tab' && view.tab === 'output' && (
-              <OutputPage onOpenDoc={openOutputDoc} />
-            )}
             {/* 知识库改造 · 批0a：整屏阅读。key 跟随 bookId，换书整页重挂 */}
             {view.page === 'reader' && (
               <FullScreenReaderPage
                 key={view.bookId}
                 bookId={view.bookId}
+                onOpenPage={rel => void openWikiPage(rel)}
                 onBack={nav.back}
               />
             )}
@@ -211,7 +187,6 @@ function App() {
                 onImport={() => openImportForTopic(view.rel)}
                 importEvent={topicImports.find(item => item.root === wikiRoot && item.rel === view.rel)}
                 onImportConsumed={id => setTopicImports(items => items.filter(item => item.id !== id))}
-                onCreateOutput={createOutputFromTopic}
               />
             )}
             {/* 输出 tab · 批1：一篇输出文档的块编辑器。key 跟随 rel，换文档整页重挂 */}

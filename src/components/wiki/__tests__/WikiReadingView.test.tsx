@@ -219,10 +219,10 @@ describe('WikiReadingView', () => {
     expect(screen.queryByText('素材')).toBeNull();
   });
 
-  it('来源页：书已不在书库时「回原文」退成灰态文字', async () => {
+  it('来源页：书已不在资料库时「回原文」退成灰态文字', async () => {
     books.getBookDigests.mockResolvedValue([]);
     open('sources/某本书.md');
-    expect(await screen.findByText('原文已不在书库')).toBeTruthy();
+    expect(await screen.findByText('原文已不在资料库')).toBeTruthy();
     expect(screen.queryByText(/回原文/)).toBeNull();
   });
 
