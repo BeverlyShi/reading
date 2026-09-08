@@ -70,16 +70,16 @@ export function BookCard({ book, sourceRel, onOpen, onRead, onOpenSummary, onRem
         className="library-folder-trigger min-w-0 cursor-pointer rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
         <FolderVisual book={book} />
-        <span className="block px-0.5 text-[13px] font-semibold leading-snug line-clamp-2 break-words" title={book.title}>{book.title}</span>
+        <span className="line-clamp-2 h-10 px-0.5 text-[13px] font-semibold leading-5 break-words" title={book.title}>{book.title}</span>
       </button>
 
       <div className="flex flex-col gap-0.5 px-0.5">
-        <p className="text-xs text-muted-foreground truncate">{book.author || '未知作者'}</p>
-        <p className="text-[11px] text-muted-foreground/70">
+        <p className="text-xs text-muted-foreground truncate" title={book.author || '未知作者'}>{book.author || '未知作者'}</p>
+        <p className="truncate text-[11px] text-muted-foreground/70">
           {FORMAT_LABELS[book.format]} · {shortDate(book.createdAt)}
         </p>
       </div>
-      <div className="flex items-center gap-1">
+      <div className="mt-auto flex items-center gap-1">
         <button
           type="button"
           onClick={() => onRead(book.id)}
