@@ -143,7 +143,31 @@ describe('WikiPageShell · 右栏按栏数降级', () => {
     expect(screen.getByTestId('inline-map')).toBeTruthy();
   });
 
-  it('主题打开和关闭首个预览时，主编辑器保持挂载并保留未保存输入', async () => {
+  it('窄屏目录仍与正文并排，不放回资料区或变为浮层', async () => {
+    wide(false);
+    const index = await buildWikiIndex(memoryPorts(FILES));
+    render(
+      <WikiPageShell
+        page={index.byRel.get(QUESTION)!}
+        title="久期是什么"
+        header={<h1>久期是什么</h1>}
+        index={index}
+        names={buildNameIndex(index)}
+        onOpenPage={vi.fn()}
+        onOpenBook={vi.fn()}
+        left={() => <div data-testid="materials">主题资料</div>}
+        body={() => <h2>学习目标</h2>}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '目录' }));
+    const outline = screen.getByRole('navigation', { name: '文档目录' });
+    const card = screen.getByRole('heading', { name: '学习目标' }).closest('[data-slot=card]');
+    expect(outline.closest('aside')?.parentElement).toBe(card?.parentElement);
+    expect(screen.getByTestId('materials').parentElement?.contains(outline)).toBe(false);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('主题开关目录和首个预览时，主编辑器保持挂载并保留未保存输入', async () => {
     const index = await buildWikiIndex(memoryPorts(FILES));
     const mounted = vi.fn();
     const unmounted = vi.fn();
@@ -167,10 +191,23 @@ describe('WikiPageShell · 右栏按栏数降级', () => {
 
     const editor = screen.getByRole('textbox', { name: '主题正文' });
     fireEvent.change(editor, { target: { value: '尚未保存的草稿' } });
+    const toggle = screen.getByRole('button', { name: '目录' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('navigation', { name: '文档目录' })).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const outline = screen.getByRole('navigation', { name: '文档目录' });
+    const card = editor.closest('[data-slot=card]');
+    expect(outline.closest('aside')?.parentElement).toBe(card?.parentElement);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: '主题正文' })).toBe(editor);
     fireEvent.click(screen.getByRole('button', { name: '预览资料' }));
     expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '主题正文' })).toBe(editor);
     expect(editor).toHaveValue('尚未保存的草稿');
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('navigation', { name: '文档目录' })).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: '主题正文' })).toBe(editor);
     fireEvent.click(screen.getByRole('button', { name: `关掉 ${CONCEPT}` }));
     expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '主题正文' })).toBe(editor);

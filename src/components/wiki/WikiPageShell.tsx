@@ -22,9 +22,8 @@ import { X } from 'lucide-react';
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { TopicSidePanel, type TopicPanelTab } from './TopicSidePanel';
-import { TopicDocumentOutline } from './TopicDocumentOutline';
+import { TopicDocumentLayout } from './TopicDocumentLayout';
 import { ColumnFrame } from './ColumnFrame';
 import { PeekColumn } from './PeekColumn';
 import { PeekContext, type OpenPeek } from './peekContext';
@@ -80,7 +79,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
   beforeOpenMap?: () => Promise<void>;
 }) {
   const peek = usePeekColumns();
-  const [documentBody, setDocumentBody] = useState<HTMLDivElement | null>(null);
+  const documentScrollRef = useRef<HTMLDivElement | null>(null);
   const openRels = new Set(peek.open);
   // 开了栏就进多栏模式；主题的文档容器在两种模式之间保持挂载
   const multi = peek.open.length > 0;
@@ -192,7 +191,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
   // 窄屏：资料与关系放在正文上方，不开预览栏。
   if (!peek.enabled) {
     return (
-      <div className={cn('h-full overflow-y-auto', left ? 'bg-background' : 'px-6 py-5')}>
+      <div ref={documentScrollRef} className={cn('h-full overflow-y-auto', left ? 'bg-background' : 'px-6 py-5')}>
         {mapLayer}
         <div className={cn(!left && 'max-w-[1180px] mx-auto')}>
           {left ? (
@@ -203,15 +202,13 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
                 onTabChange={setTopicTab}
                 collapsed={topicCollapsed}
                 onCollapsedChange={setTopicCollapsed}
-                materials={<>{left(onOpenPage)}<TopicDocumentOutline body={documentBody} /></>}
+                materials={left(onOpenPage)}
                 relations={topicRelations}
               />
-              <div className="min-w-0 p-4 sm:p-6">
-                <div className="mx-auto max-w-[800px]">{breadcrumb}</div>
-                <Card className="mx-auto max-w-[800px] gap-6 overflow-visible rounded-lg shadow-none ring-border/40 [--card-spacing:--spacing(6)] sm:[--card-spacing:--spacing(8)]">
-                  <CardHeader>{header}</CardHeader>
-                  <CardContent ref={setDocumentBody} className="[&_[data-slot=wiki-editor]]:p-0">{body(onOpenPage)}</CardContent>
-                </Card>
+              <div className="min-w-0 px-4 pb-4 sm:px-6 sm:pb-6">
+                <TopicDocumentLayout header={header} breadcrumb={breadcrumb} scrollRef={documentScrollRef}>
+                  {body(onOpenPage)}
+                </TopicDocumentLayout>
               </div>
             </div>
           ) : (
@@ -237,10 +234,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
       onTabChange={setTopicTab}
       collapsed={topicCollapsed}
       onCollapsedChange={setTopicCollapsed}
-      materials={<>
-        {left((rel, opts) => peek.openPeek(rel, { ...opts, readOnly: true }))}
-        <TopicDocumentOutline body={documentBody} />
-      </>}
+      materials={left((rel, opts) => peek.openPeek(rel, { ...opts, readOnly: true }))}
       relations={topicRelations}
     />
   ) : null;
@@ -272,17 +266,14 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
                 dot={typeDotClass(page.type)}
                 title={title}
                 titleHint={page.rel}
-                bodyClassName={left ? (multi ? 'p-3' : 'p-5 xl:p-8') : (multi ? 'px-6 pt-4 pb-6' : 'px-6 py-5')}
+                bodyClassName={left ? (multi ? 'px-3 pb-3' : 'px-5 pb-5 xl:px-8 xl:pb-8') : (multi ? 'px-6 pt-4 pb-6' : 'px-6 py-5')}
+                bodyRef={documentScrollRef}
                 actions={<span className="shrink-0 text-[11px] text-muted-foreground">可编辑</span>}
               >
                 {left ? (
-                  <div className="mx-auto w-full max-w-[800px]">
-                    {breadcrumb}
-                    <Card className={cn('w-full gap-6 overflow-visible rounded-lg shadow-none ring-border/40', multi ? '[--card-spacing:--spacing(4)]' : '[--card-spacing:--spacing(6)] xl:[--card-spacing:--spacing(8)]')}>
-                      <CardHeader>{header}</CardHeader>
-                      <CardContent ref={setDocumentBody} className="[&_[data-slot=wiki-editor]]:p-0">{body(peek.openPeek)}</CardContent>
-                    </Card>
-                  </div>
+                  <TopicDocumentLayout header={header} breadcrumb={breadcrumb} scrollRef={documentScrollRef} compact={multi}>
+                    {body(peek.openPeek)}
+                  </TopicDocumentLayout>
                 ) : (
                   <>
                     {multi ? meta : header}

@@ -1,11 +1,29 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { StrictMode } from 'react';
 import { TopicDocumentOutline } from '../TopicDocumentOutline';
 
+function scrollContainer(body: HTMLElement) {
+  const container = document.createElement('div');
+  container.append(body);
+  container.scrollTo = vi.fn();
+  Object.defineProperties(container, {
+    scrollHeight: { value: 1600, configurable: true },
+    clientHeight: { value: 400, configurable: true },
+  });
+  container.getBoundingClientRect = () => ({ top: 100 } as DOMRect);
+  return { current: container };
+}
+
+function position(heading: Element, top: number, container: HTMLElement) {
+  heading.getBoundingClientRect = () => ({ top: 100 + top - container.scrollTop } as DOMRect);
+}
+
 describe('TopicDocumentOutline', () => {
+  afterEach(() => vi.unstubAllGlobals());
   it('空正文显示提示，新增、改名和移除标题会同步目录', async () => {
     const body = document.createElement('div');
-    render(<TopicDocumentOutline body={body} />);
+    render(<TopicDocumentOutline body={body} scrollRef={scrollContainer(body)} />);
     expect(screen.getByText('添加正文标题后会显示在这里。')).toBeInTheDocument();
 
     const heading = document.createElement('h2');
@@ -18,24 +36,77 @@ describe('TopicDocumentOutline', () => {
     expect(screen.getByText('添加正文标题后会显示在这里。')).toBeInTheDocument();
   });
 
-  it('重名标题分别定位自身节点，不改写正文锚点', () => {
+  it('重名标题按滚动容器坐标分别定位，StrictMode 不重复绑定，且不改写正文和 URL', () => {
     const body = document.createElement('div');
     body.innerHTML = '<h2>关键问题</h2><p>内容</p><h3>关键问题</h3>';
     const headings = body.querySelectorAll('h2, h3');
-    const firstScroll = vi.fn();
-    const secondScroll = vi.fn();
-    headings[0].scrollIntoView = firstScroll;
-    headings[1].scrollIntoView = secondScroll;
+    const scrollRef = scrollContainer(body);
+    position(headings[0], 240, scrollRef.current);
+    position(headings[1], 800, scrollRef.current);
     const original = body.innerHTML;
-    render(<TopicDocumentOutline body={body} />);
+    const url = window.location.href;
+    const { rerender, unmount } = render(<StrictMode><TopicDocumentOutline body={body} scrollRef={scrollRef} /></StrictMode>);
+    rerender(<StrictMode><TopicDocumentOutline body={body} scrollRef={scrollRef} /></StrictMode>);
 
     const links = screen.getAllByRole('button', { name: '关键问题' });
     fireEvent.click(links[0]);
-    expect(firstScroll).toHaveBeenCalledExactlyOnceWith({ behavior: 'smooth', block: 'start' });
-    expect(secondScroll).not.toHaveBeenCalled();
+    expect(scrollRef.current.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 176, left: 0, behavior: 'smooth' });
     fireEvent.click(links[1]);
-    expect(secondScroll).toHaveBeenCalledExactlyOnceWith({ behavior: 'smooth', block: 'start' });
+    expect(scrollRef.current.scrollTo).toHaveBeenCalledTimes(2);
+    expect(scrollRef.current.scrollTo).toHaveBeenLastCalledWith({ top: 736, left: 0, behavior: 'smooth' });
+    expect(links[1]).toHaveAttribute('aria-current', 'location');
     expect(body.innerHTML).toBe(original);
+    expect(window.location.href).toBe(url);
+    unmount();
+    fireEvent.click(links[1]);
+    expect(scrollRef.current.scrollTo).toHaveBeenCalledTimes(2);
+  });
+
+  it('正文滚动只激活一个章节，向上滚动恢复前章，底部激活末章', () => {
+    const body = document.createElement('div');
+    body.innerHTML = '<h2>第一章</h2><h2>第二章</h2><h2>第三章</h2>';
+    const scrollRef = scrollContainer(body);
+    body.querySelectorAll('h2').forEach((heading, i) => position(heading, 200 + i * 600, scrollRef.current));
+    // 导航自身的 ScrollArea 不应被误认为正文的滚动容器。
+    const { container } = render(<TopicDocumentOutline body={body} scrollRef={scrollRef} />);
+    scrollRef.current.append(container);
+    document.body.append(scrollRef.current);
+    const links = screen.getAllByRole('button');
+    const scroll = (top: number, active: number) => {
+      scrollRef.current.scrollTop = top;
+      fireEvent.scroll(scrollRef.current);
+      expect(links[active]).toHaveAttribute('data-active', 'true');
+      expect(links.filter(link => link.hasAttribute('data-active'))).toHaveLength(1);
+    };
+    scroll(0, 0);
+    scroll(750, 1);
+    scroll(250, 0);
+    scroll(1200, 2);
+    scrollRef.current.remove();
+  });
+
+  it('正文列宽变化导致重排时，不滚动也会刷新当前章节', () => {
+    const callbacks: (() => void)[] = [];
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { callbacks.push(callback); }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    const body = document.createElement('div');
+    body.innerHTML = '<h2>第一章</h2><h2>第二章</h2>';
+    const scrollRef = scrollContainer(body);
+    const headings = body.querySelectorAll('h2');
+    position(headings[0], 100, scrollRef.current);
+    position(headings[1], 500, scrollRef.current);
+    scrollRef.current.scrollTop = 600;
+    render(<TopicDocumentOutline body={body} scrollRef={scrollRef} />);
+    act(() => callbacks.forEach(callback => callback()));
+    expect(screen.getByRole('button', { name: '第二章' })).toHaveAttribute('data-active', 'true');
+    position(headings[1], 800, scrollRef.current);
+    act(() => callbacks.forEach(callback => callback()));
+    expect(screen.getByRole('button', { name: '第一章' })).toHaveAttribute('data-active', 'true');
+    expect(screen.getByRole('button', { name: '第二章' })).not.toHaveAttribute('data-active');
   });
 
   it('切换正文后只观察新正文，移除正文后清空目录', async () => {
@@ -43,8 +114,8 @@ describe('TopicDocumentOutline', () => {
     oldBody.innerHTML = '<h2>旧文档</h2>';
     const newBody = document.createElement('div');
     newBody.innerHTML = '<h2>新文档</h2>';
-    const { rerender } = render(<TopicDocumentOutline body={oldBody} />);
-    rerender(<TopicDocumentOutline body={newBody} />);
+    const { rerender } = render(<TopicDocumentOutline body={oldBody} scrollRef={scrollContainer(oldBody)} />);
+    rerender(<TopicDocumentOutline body={newBody} scrollRef={scrollContainer(newBody)} />);
     expect(screen.queryByRole('button', { name: '旧文档' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '新文档' })).toBeInTheDocument();
 
@@ -52,7 +123,7 @@ describe('TopicDocumentOutline', () => {
     expect(screen.queryByRole('button', { name: '旧文档的后续编辑' })).not.toBeInTheDocument();
     await act(async () => { newBody.innerHTML = '<h2>新文档的后续编辑</h2>'; });
     expect(screen.getByRole('button', { name: '新文档的后续编辑' })).toBeInTheDocument();
-    rerender(<TopicDocumentOutline body={null} />);
+    rerender(<TopicDocumentOutline body={null} scrollRef={{ current: null }} />);
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(screen.getByText('添加正文标题后会显示在这里。')).toBeInTheDocument();
   });
