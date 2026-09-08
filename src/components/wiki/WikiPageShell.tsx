@@ -6,7 +6,7 @@
  * ② 多栏模式（开了栏）：切进工作台形态，主栏与预览栏等宽、都套栏卡片，原页面不再有特权，
  *    正文填满栏宽；栏宽按栏数摊，右栏同时按栏数降级（400 → 240 文字栏 → 48 图标轨），
  *    让出来的宽度全给栏区。
- * 两态里局部关系图都钉在最右同一个位置——点节点那一刻，鼠标底下的东西不能搬家。
+ * 非主题页两态里局部关系图都钉在最右同一个位置；主题页合并到左侧资料 / 关系面板。
  *
  * 右栏元信息跟着「聚焦栏」走；地图始终以主页面为 home，小窗与大窗共享同一探索状态。
  *
@@ -23,12 +23,12 @@ import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
-import { ScrollArea } from '@/components/ui/scroll-area';
+import { TopicSidePanel, type TopicPanelTab } from './TopicSidePanel';
 import { TopicDocumentOutline } from './TopicDocumentOutline';
 import { ColumnFrame } from './ColumnFrame';
 import { PeekColumn } from './PeekColumn';
 import { PeekContext, type OpenPeek } from './peekContext';
-import { RailPanel, type RailTier } from './RailPanel';
+import { PageBrief, RailPanel, type RailTier } from './RailPanel';
 import { RelationGraph } from './RelationGraph';
 import { GAP, usePeekColumns } from './usePeekColumns';
 import { typeDotClass } from './wikiVisuals';
@@ -65,7 +65,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, ou
    * 宽屏要开预览栏、窄屏要整页跳转，处理器只有外壳知道。
    */
   body: (onOpenPage: OpenPeek) => ReactNode;
-  /** 常驻右栏里关系图之外的内容；没有就不出 */
+  /** 关系区域里地图之外的内容；主题在左侧，其余页面在右侧 */
   aside?: ReactNode;
   /** 主题工作台左侧资料栏；回调沿用外壳的预览/跳转口径 */
   left?: (onOpenPage: OpenPeek) => ReactNode;
@@ -112,11 +112,15 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, ou
   const [mapContainer, setMapContainer] = useState<HTMLDivElement | null>(null);
   const [homeRequest, setHomeRequest] = useState(0);
   const [revealGraph, setRevealGraph] = useState(0);
+  const [topicTab, setTopicTab] = useState<TopicPanelTab>('materials');
+  const [topicCollapsed, setTopicCollapsed] = useState(false);
   const mapRequest = useRef(0);
   const pendingCite = useRef<(() => void) | null>(null);
   useEffect(() => {
     setExpanded(false);
     setRevealGraph(0);
+    setTopicTab('materials');
+    setTopicCollapsed(false);
     pendingCite.current = null;
     return () => { mapRequest.current++; pendingCite.current = null; };
   }, [map.root, page.rel]);
@@ -144,7 +148,10 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, ou
   };
   const openMapPage = (rel: string) => {
     setExpanded(false);
-    setRevealGraph(value => value + 1);
+    if (left) {
+      setTopicCollapsed(false);
+      setTopicTab('relations');
+    } else setRevealGraph(value => value + 1);
     if (peek.enabled && rel === page.rel) {
       peek.setFocused(null);
       peek.stripRef.current?.scrollTo?.({ left: 0, behavior: 'smooth' });
@@ -170,7 +177,18 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, ou
     />
   ) : null;
 
-  // 窄屏：一栏都不开，版面与多栏改造之前一致
+  const topicRelations = (
+    <>
+      <RelationGraph onContainer={setMapContainer} />
+      <div className="space-y-4 border-t border-border/50 pt-4">
+        {focusedPage.rel === page.rel ? aside : (
+          <PageBrief page={focusedPage} index={index} names={names} onOpenPage={peek.enabled ? peek.openPeek : onOpenPage} />
+        )}
+      </div>
+    </>
+  );
+
+  // 窄屏：资料与关系放在正文上方，不开预览栏。
   if (!peek.enabled) {
     return (
       <div className={cn('h-full overflow-y-auto', left ? 'bg-background' : 'px-6 py-5')}>
@@ -178,19 +196,21 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, ou
         <div className={cn(!left && 'max-w-[1180px] mx-auto')}>
           {left ? (
             <div className="flex flex-col">
-              <ScrollArea className="max-h-72 border-b border-border/40 bg-muted [&_[data-slot=scroll-area-viewport]]:max-h-72">
-                <div className="p-4">{left(onOpenPage)}<TopicDocumentOutline body={documentBody} /></div>
-              </ScrollArea>
+              <TopicSidePanel
+                compact
+                tab={topicTab}
+                onTabChange={setTopicTab}
+                collapsed={topicCollapsed}
+                onCollapsedChange={setTopicCollapsed}
+                materials={<>{left(onOpenPage)}<TopicDocumentOutline body={documentBody} /></>}
+                relations={topicRelations}
+              />
               <div className="min-w-0 p-4 sm:p-6">
                 <Card className="mx-auto max-w-[800px] gap-6 overflow-visible rounded-lg shadow-none ring-border/40 [--card-spacing:--spacing(6)] sm:[--card-spacing:--spacing(8)]">
                   <CardHeader>{header}</CardHeader>
                   <CardContent ref={setDocumentBody} className="[&_[data-slot=wiki-editor]]:p-0">{body(onOpenPage)}</CardContent>
                 </Card>
               </div>
-              <aside className="mx-4 space-y-4 border-t border-border/40 py-5 sm:mx-6">
-                <RelationGraph onContainer={setMapContainer} />
-                {aside}
-              </aside>
             </div>
           ) : (
             <>
@@ -210,12 +230,17 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, ou
   }
 
   const leftPanel = left ? (
-    <ScrollArea className="h-full w-[256px] shrink-0 border-r border-border/40 bg-muted">
-      <div className="px-3 py-5">
+    <TopicSidePanel
+      tab={topicTab}
+      onTabChange={setTopicTab}
+      collapsed={topicCollapsed}
+      onCollapsedChange={setTopicCollapsed}
+      materials={<>
         {left((rel, opts) => peek.openPeek(rel, { ...opts, readOnly: true }))}
         <TopicDocumentOutline body={documentBody} />
-      </div>
-    </ScrollArea>
+      </>}
+      relations={topicRelations}
+    />
   ) : null;
 
   return (
@@ -288,8 +313,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, ou
         </div>
 
       </PeekContext.Provider>
-      <RailPanel
-        className={left ? cn('bg-background border-border/40', tier === 'full' && 'w-[280px] 2xl:w-[340px]') : undefined}
+      {!left && <RailPanel
         tier={tier}
         page={focusedPage}
         isMain={focusedPage.rel === page.rel}
@@ -300,7 +324,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, ou
         onGraphContainer={setMapContainer}
         onResetMap={() => setHomeRequest(value => value + 1)}
         revealGraph={revealGraph}
-      />
+      />}
     </div>
   );
 }
