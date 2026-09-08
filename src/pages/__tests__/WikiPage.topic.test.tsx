@@ -97,6 +97,28 @@ beforeEach(() => {
 });
 
 describe('WikiPage · 主题导入与导航竞态', () => {
+  it('主题详情连同读取阶段都不渲染独立顶栏', () => {
+    state.doc.loading = true;
+    const view = render(<WikiPageView {...props({ rel: 'questions/not-indexed.md' })} />);
+    expect(view.container.querySelector('[data-tauri-drag-region]')).toBeNull();
+    expect(screen.queryByTitle('返回')).not.toBeInTheDocument();
+    expect(screen.queryByText('已保存')).not.toBeInTheDocument();
+    state.doc.loading = false;
+    view.rerender(<WikiPageView {...props()} />);
+    expect(view.container.querySelector('[data-tauri-drag-region]')).toBeNull();
+    expect(screen.getByRole('button', { name: '打开原文' })).toBeInTheDocument();
+  });
+
+  it('其他 wiki 页面保留顶栏和返回操作', () => {
+    const onBack = vi.fn();
+    render(<WikiPageView {...props({ rel: 'concepts/example.md', onBack })} />);
+    expect(screen.getByText('concepts/example.md')).toBeInTheDocument();
+    expect(screen.getByTitle('改源码')).toBeInTheDocument();
+    expect(screen.getByText('已保存')).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle('返回'));
+    expect(onBack).toHaveBeenCalledOnce();
+  });
+
   it('读取中或读取失败不消费导入事件，读取成功后只消费一次', () => {
     state.doc.loading = true;
     const event = importEvent();

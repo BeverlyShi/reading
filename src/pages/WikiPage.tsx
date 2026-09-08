@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { ChevronLeft, Code2, Eye } from 'lucide-react';
 import { buildNameIndex } from '@/services/wiki/pageView';
+import { pageTypeOf } from '@/services/wiki/wikiIndex';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { WikiEditor, type WikiEditorHandle } from '@/components/wiki/WikiEditor';
@@ -134,8 +135,8 @@ export function WikiPage({ rel, onBack, onOpenPage, onOpenBook, onImport, import
 
   return (
     <div className="flex flex-col h-full bg-background">
-      {/* 顶栏：返回 + 文件名 + 源码开关 + 保存状态。pt-4 让开 macOS overlay 标题栏那条 */}
-      <div
+      {/* 主题详情不显示独立顶栏；其余 wiki 页保留返回、源码开关和保存状态。 */}
+      {pageTypeOf(rel) !== 'question' && <div
         data-tauri-drag-region
         className="flex items-center gap-2 h-12 shrink-0 px-3 pt-4 border-b border-border"
       >
@@ -169,7 +170,7 @@ export function WikiPage({ rel, onBack, onOpenPage, onOpenBook, onImport, import
         >
           {SAVE_LABEL[saveState]}
         </span>
-      </div>
+      </div>}
 
       <div className="flex-1 min-h-0 overflow-hidden">
         {loading ? (
