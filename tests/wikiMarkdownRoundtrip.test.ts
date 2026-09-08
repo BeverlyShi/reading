@@ -382,12 +382,20 @@ describe('段落引用 · 块 id 与出处角标', () => {
     expect(markdownToDoc('普通段落').content?.[0].attrs?.blockId ?? null).toBeNull();
   });
 
-  it('列表项里的 ` ^id` 是字面量，不当块 id 认', () => {
+  it('列表段落的块 id 保存到属性，Markdown 往返保留', () => {
     const item = (markdownToDoc('- 列表项 ^ab12cd').content ?? [])[0].content?.[0].content?.[0];
-    expect(item?.attrs?.blockId ?? null).toBeNull();
-    expect(item?.content).toEqual([{ type: 'text', text: '列表项 ^ab12cd' }]);
+    expect(item?.attrs?.blockId).toBe('ab12cd');
+    expect(item?.content).toEqual([{ type: 'text', text: '列表项' }]);
     keepsBytes('- 列表项 ^ab12cd');
     keepsBytes('1. 有序项 ^ab12cd');
+  });
+
+  it('块末只提取一次 id，不吞掉正文里相邻的 ^id', () => {
+    keepsBytes('正文 ^abcd12 ^efgh34');
+    keepsBytes('- 列表项 ^abcd12 ^efgh34');
+    const paragraph = markdownToDoc('正文 ^abcd12 ^efgh34').content![0];
+    expect(paragraph.attrs?.blockId).toBe('efgh34');
+    expect(paragraph.content?.[0].text).toBe('正文 ^abcd12');
   });
 
   it('引用块里的 ` ^id` 是字面量，不当块 id 认', () => {

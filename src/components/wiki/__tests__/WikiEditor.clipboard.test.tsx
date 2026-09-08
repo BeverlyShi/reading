@@ -1,6 +1,9 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { REF_CLIPBOARD_MIME, decodeRefPayload, parseExcerptSource } from '@/services/wiki/refClipboard';
+import { markdownToDoc } from '@/services/wiki/markdownRoundtrip';
+import { findBlockIndex, findBlockText } from '@/services/wiki/blockIds';
+import { serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { WikiEditor } from '../WikiEditor';
 import { openEditorsFor } from '../citeSource';
 
@@ -25,9 +28,7 @@ async function renderPage(rel: string, native: boolean, text = '', kind?: 'wiki'
   const result = render(<WikiEditor
     rel={rel}
     body={text}
-    document={native ? { type: 'doc', content: [{
-      type: 'paragraph', content: text ? [{ type: 'text', text }] : [],
-    }] } : undefined}
+    document={native ? markdownToDoc(text) : undefined}
     onChange={onChange}
     onDocumentChange={onDocumentChange}
     names={new Map()}
@@ -112,5 +113,96 @@ describe('跨页面复制携带出处', () => {
     expect(source.editor.getJSON().content![0].type).toBe('paragraph');
     expect(source.editor.getJSON().content![0].content).toHaveLength(1);
     expect(target.onChange.mock.lastCall![0].trim()).toBe('外部文字');
+  });
+
+  it.each([
+    ['无序列表', '- **Harness 定义**：包在模型外的执行系统。', false],
+    ['有序列表', '1. **Harness 定义**：包在模型外的执行系统。', false],
+    ['嵌套列表', '- 外层\n  - **Harness 定义**：包在模型外的执行系统。', false],
+    ['任务列表', '- [ ] **Harness 定义**：包在模型外的执行系统。', false],
+    ['主题列表', '- **Harness 定义**：包在模型外的执行系统。', true],
+    ['列表续行', '- **Harness 定义**：\n  包在模型外的执行系统。', false],
+  ] as const)('%s 复制整项/短句携带出处，保存重开仍能定位来源', async (_label, body, native) => {
+    const rel = 'concepts/Harness.md';
+    const source = await renderPage(rel, native, body);
+    const target = await renderPage('questions/列表引用.md', true);
+    let from = 0;
+    let fullText = '';
+    let lastBlockId = '';
+    source.editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'paragraph' && node.textContent.startsWith('Harness')) {
+        from = pos + 1;
+        fullText = node.textContent;
+      }
+    });
+    for (const whole of [true, false]) {
+      const data = clipboardData();
+      act(() => {
+        source.editor.commands.setTextSelection({ from, to: from + (whole ? fullText.length : 10) });
+        fireEvent.copy(source.editor.view.dom, { clipboardData: data });
+      });
+      const payload = decodeRefPayload(data.getData(REF_CLIPBOARD_MIME));
+      expect(payload?.blocks).toHaveLength(1);
+      const blockId = payload!.blocks[0].blockId;
+      lastBlockId = blockId;
+      const saved = native
+        ? serializeNativeTopic({ format: 'reading-topic', version: 1, head: '', doc: source.onDocumentChange.mock.lastCall![0] })
+        : source.onChange.mock.lastCall![0];
+      expect(findBlockText(saved, blockId), saved).toContain('包在模型外的执行系统');
+      expect(findBlockIndex(saved, blockId)).toBe(1);
+      if (!native) {
+        act(() => { source.editor.commands.setContent(markdownToDoc(saved)); });
+        expect(source.editor.view.dom.querySelector(`[data-block-id="${blockId}"]`)).not.toBeNull();
+      }
+      act(() => {
+        target.editor.commands.clearContent();
+        const event = new Event('paste', { cancelable: true });
+        Object.defineProperty(event, 'clipboardData', { value: data });
+        target.editor.view.pasteHTML(data.getData('text/html'), event as ClipboardEvent);
+      });
+      if (whole) {
+        await waitFor(() => expect(target.container.textContent).toContain('出自《Harness》'));
+      } else {
+        await waitFor(() => expect(target.container.querySelector('sup')).not.toBeNull());
+      }
+    }
+    const document = source.editor.getJSON();
+    const savedBody = source.onChange.mock.lastCall?.[0];
+    source.unmount();
+    const onLocated = vi.fn();
+    const reopened = render(<WikiEditor
+      rel={rel}
+      body={savedBody}
+      document={native ? document : undefined}
+      names={new Map()}
+      onOpenPage={vi.fn()}
+      locate={{ blockId: lastBlockId, seq: 1 }}
+      onLocated={onLocated}
+    />);
+    await waitFor(() => expect(onLocated).toHaveBeenCalled());
+    expect(reopened.container.querySelector(`[data-block-id="${lastBlockId}"]`)).not.toBeNull();
+    expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts.some(element =>
+      (element as Element).getAttribute('data-block-id') === lastBlockId)).toBe(true);
+  });
+
+  it('一次复制多个列表项时保留列表结构和首项来源', async () => {
+    const source = await renderPage('sources/列表.md', false, '- 第一项\n- 第二项');
+    const target = await renderPage('questions/多项引用.md', true);
+    const data = clipboardData();
+    act(() => {
+      source.editor.commands.selectAll();
+      fireEvent.copy(source.editor.view.dom, { clipboardData: data });
+    });
+    const payload = decodeRefPayload(data.getData(REF_CLIPBOARD_MIME))!;
+    expect(payload.blocks.map(block => block.text)).toEqual(['第一项', '第二项']);
+    act(() => {
+      const event = new Event('paste', { cancelable: true });
+      Object.defineProperty(event, 'clipboardData', { value: data });
+      target.editor.view.pasteHTML(data.getData('text/html'), event as ClipboardEvent);
+    });
+    const first = target.editor.getJSON().content![0];
+    expect(parseExcerptSource(first.attrs!.attrsRaw)).toEqual({ rel: payload.rel, blockId: payload.blocks[0].blockId });
+    expect(first.content![0].type).toBe('bulletList');
+    expect(target.editor.state.doc.firstChild!.firstChild!.childCount).toBe(2);
   });
 });

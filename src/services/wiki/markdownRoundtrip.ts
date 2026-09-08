@@ -26,7 +26,7 @@ import { MarkdownManager } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
 import { ListItem, TaskItem, TaskList, getListMarker } from '@tiptap/extension-list';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
-import { BLOCK_ID_RE, BLOCK_ID_TAIL } from '@/services/wiki/blockIds';
+import { BLOCK_ID_RE, BLOCK_ID_TAIL, isListBlock } from '@/services/wiki/blockIds';
 import { WIKI_BLOCK_NAMES } from '@/services/wiki/remarkWikiBlocks';
 import { InteractiveModule } from './interactiveModule';
 
@@ -769,15 +769,18 @@ function giveBackBlockId(node: JSONContent): JSONContent {
 }
 
 /**
- * 块 id 只认顶层的段落与标题（与 blockIds 的 isBlockIdLine 同一口径：引用块、列表、
- * 容器、表格里的 ` ^id` 都是字面量）。可解析走的是 paragraph/heading 自己的 parseMarkdown，
- * 那里看不见父级，只能等整篇解析完再把非顶层那些还原回正文。depth 1 是文档的直接子节点。
+ * 块 id 支持顶层和列表里的段落与标题；引用块、容器、表格里的 ` ^id` 仍是字面量。
+ * paragraph/heading 的 parseMarkdown 看不见父级，在整篇解析后按祖先结构还原不支持的块。
  */
-function unnestBlockIds(node: JSONContent, depth: number): JSONContent {
-  const out = depth > 1 ? giveBackBlockId(node) : node;
+function unnestBlockIds(node: JSONContent, allowed: boolean): JSONContent {
+  // 紧凑列表的段落由列表解析器直接构造，不经过 paragraph.parseMarkdown。
+  const out = allowed
+    ? (!node.attrs?.blockId && (node.type === 'paragraph' || node.type === 'heading') ? takeBlockId(node) : node)
+    : giveBackBlockId(node);
   const content = out.content;
   if (!Array.isArray(content) || content.length === 0) return out;
-  return { ...out, content: content.map(child => unnestBlockIds(child, depth + 1)) };
+  const allowChildren = allowed && (node.type === 'doc' || isListBlock(node.type ?? ''));
+  return { ...out, content: content.map(child => unnestBlockIds(child, allowChildren)) };
 }
 
 /** 序列化：有 id 就补回块末。空块不补——那一行本来什么都没有，凭空多个 `^id` 更糟 */
@@ -867,7 +870,7 @@ function getManager(): MarkdownManager {
 
 /** markdown → 编辑器文档（正文，不含 frontmatter） */
 export function markdownToDoc(markdown: string): JSONContent {
-  const doc = unnestBlockIds(getManager().parse(markdown), 0);
+  const doc = unnestBlockIds(getManager().parse(markdown), true);
   // 空 markdown 会解析成没有子节点的 doc；补一个段落才能显示占位提示并承接光标。
   if (!doc.content?.length) doc.content = [{ type: 'paragraph' }];
   return doc;
