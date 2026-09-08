@@ -47,7 +47,7 @@ export function TopicMaterialsRail({
     return out;
   }, [index, names, page]);
   const linkedSources = linkedPages.filter(candidate => candidate.type === 'source');
-  const linkedKnowledge = linkedPages.filter(candidate => candidate.type === 'concept' || candidate.type === 'entity');
+  const linkedKnowledge = linkedPages.filter(candidate => candidate.type !== 'source');
   const rows = bookIds.map(id => ({ book: books.find(book => book.id === id), id, sources: index.bookIdToSources.get(id) ?? [] }));
   const shownSources = useMemo(() => new Set(rows.flatMap(row => row.sources)), [rows]);
   const sourceOnly = linkedSources.filter(source => !shownSources.has(source.rel));

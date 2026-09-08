@@ -7,9 +7,18 @@ import { WikiPageShell } from '@/components/wiki/WikiPageShell';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { buildWikiIndex, type WikiIndex, type WikiIndexPorts, type WikiPage } from '@/services/wiki/wikiIndex';
 import type { WikiEntry } from '@/services/wiki/wikiService';
+import { buildRelationMap } from '@/services/wiki/relationMap';
+import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
+import { serializeNativeTopic } from '@/services/wiki/nativeTopic';
+import { useTopicDraftIndex } from '../useTopicDraftIndex';
+import { TopicMaterialsRail } from '../TopicMaterialsRail';
+
+vi.mock('@/stores/bookStore', () => ({
+  useBookStore: (selector: (state: { books: [] }) => unknown) => selector({ books: [] }),
+}));
 
 vi.mock('@/components/wiki/useRelationMap', () => ({
-  useRelationMap: () => ({ root: '/wiki', graph: { nodes: [], edges: [] }, loading: false, error: null, canPrune: true }),
+  useRelationMap: (index: WikiIndex) => ({ root: '/wiki', graph: buildRelationMap(index, []), loading: false, error: null, canPrune: true }),
 }));
 
 // Capture the same component's exploration state while its portal changes target.
@@ -17,7 +26,7 @@ vi.mock('@/components/wiki/KnowledgeMap', async () => {
   const { useEffect, useState } = await import('react');
   const { createPortal } = await import('react-dom');
   return {
-    KnowledgeMap: ({ centerId, embedded, container, homeRequest, onExpand, onClose, onOpenPage, output }: KnowledgeMapProps) => {
+    KnowledgeMap: ({ centerId, embedded, container, homeRequest, onExpand, onClose, onOpenPage, output, scope }: KnowledgeMapProps) => {
       const [focus, setFocus] = useState(centerId);
       const [panned, setPanned] = useState(false);
       useEffect(() => { setFocus(centerId); setPanned(false); }, [centerId, homeRequest]);
@@ -31,7 +40,7 @@ vi.mock('@/components/wiki/KnowledgeMap', async () => {
       }, [embedded, onClose]);
       if (embedded && !container) return null;
       return createPortal(
-        <div data-testid={embedded ? 'inline-map' : 'expanded-map'} data-knowledge-map={embedded ? undefined : 'true'} data-home={centerId} data-focus={focus} data-panned={panned}>
+        <div data-testid={embedded ? 'inline-map' : 'expanded-map'} data-scope={JSON.stringify(scope ? [...scope] : [])} data-knowledge-map={embedded ? undefined : 'true'} data-home={centerId} data-focus={focus} data-panned={panned}>
           <button onClick={() => setFocus('page:concepts/某个概念.md')}>聚焦地图概念</button>
           <button onClick={() => setPanned(true)}>平移地图</button>
           <button onClick={() => onOpenPage('concepts/某个概念.md')}>从地图打开概念</button>
@@ -271,6 +280,39 @@ describe('WikiPageShell · 主题资料与关系面板', () => {
     window.matchMedia = vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() });
   });
   afterEach(() => { window.matchMedia = original; });
+
+  it.each(['questions/agent 学习.md', '输出/agent 学习.md'])('原生正文链接 %s 后资料栏与图谱立即显示，撤销后移除', async target => {
+    const rel = 'questions/harness层是智能的一部分还是临时脚手架.md';
+    const source = 'sources/lilian-weng-harness-engineering-2026.md';
+    const baseline = serializeNativeTopic(migrateTopicMarkdown(`[[${source}]]`));
+    const index = await buildWikiIndex(memoryPorts({ [rel]: baseline, [source]: '来源', [target]: '学习笔记' }));
+    function DraftTopic({ text }: { text: string }) {
+      const live = useTopicDraftIndex(index, rel, text);
+      const page = live.byRel.get(rel)!;
+      return <WikiPageShell
+        page={page} title={page.title} header={<h1>{page.title}</h1>} index={live} names={buildNameIndex(live)}
+        onOpenPage={vi.fn()} onOpenBook={vi.fn()} body={() => null}
+        left={onOpenPage => <TopicMaterialsRail page={page} index={live} onOpenPage={onOpenPage} onOpenBook={vi.fn()} onChangeBookIds={vi.fn()} />}
+      />;
+    }
+    const view = render(<DraftTopic text={baseline} />);
+    expect(screen.getByLabelText('1 项资料')).toBeInTheDocument();
+    const linked = serializeNativeTopic(migrateTopicMarkdown(`[[${source}]]\n\n[[agent 学习]]`));
+    view.rerender(<DraftTopic text={linked} />);
+    expect(screen.getByRole('button', { name: '预览：agent 学习' })).toBeInTheDocument();
+    expect(screen.getByLabelText('2 项资料')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: '关系' }));
+    expect(JSON.parse(screen.getByTestId('inline-map').dataset.scope!)).toContain(`page:${target}`);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '放大地图' })); });
+    expect(JSON.parse(screen.getByTestId('expanded-map').dataset.scope!)).toContain(`page:${target}`);
+    fireEvent.click(screen.getByRole('button', { name: '收回地图' }));
+    view.rerender(<DraftTopic text={baseline} />);
+    expect(JSON.parse(screen.getByTestId('inline-map').dataset.scope!)).not.toContain(`page:${target}`);
+    fireEvent.click(screen.getByRole('tab', { name: '资料' }));
+    expect(screen.queryByRole('button', { name: '预览：agent 学习' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('1 项资料')).toBeInTheDocument();
+    expect(index.byRel.get(rel)?.outLinks).toEqual([source]);
+  });
 
   async function renderTopic() {
     const index = await buildWikiIndex(memoryPorts(FILES));
