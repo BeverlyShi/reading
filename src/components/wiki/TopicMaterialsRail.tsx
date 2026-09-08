@@ -1,19 +1,25 @@
-import { BookOpen, ChevronRight, FileText, FolderOpen, Link2, MoreHorizontal, Plus, X } from 'lucide-react';
-import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment';
+import { BookOpen, ChevronRight, FileText, Folder, FolderPlus, FolderInput, Link2, MoreHorizontal, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
+import { SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub, SidebarProvider } from '@/components/ui/sidebar';
+import { Input } from '@/components/ui/input';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { deleteMaterialFolder, EMPTY_TOPIC_MATERIALS, moveTopicMaterials, saveMaterialFolder, type TopicMaterialFolder, type TopicMaterials } from '@/services/wiki/topicMaterials';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useBookStore } from '@/stores/bookStore';
 import { buildNameIndex, resolveName } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import type { OpenPeek } from './peekContext';
 
-/** 主题工作台左栏：书籍归属、旧来源链接和可直接引用的知识页共存。 */
+type MaterialRow = { key: string; title: string; bookId?: string; rel?: string; sources?: string[]; available?: boolean };
+type FolderDialog = { kind: 'create'; parentId: string | null } | { kind: 'rename' | 'delete'; folder: TopicMaterialFolder } | { kind: 'move'; row: MaterialRow };
+
+/** sidebar-11 的递归文件树；文件夹仅组织当前主题中的资料。 */
 export function TopicMaterialsRail({
   page, bookIds: bookIdsOverride, index, onChangeBookIds, onOpenBook, onOpenPage, onInsertLink, onImport,
+  materials = EMPTY_TOPIC_MATERIALS, onChangeMaterials, disabled = false,
 }: {
   page: WikiPage;
   bookIds?: string[];
@@ -22,13 +28,18 @@ export function TopicMaterialsRail({
   onOpenBook: (bookId: string) => void;
   onOpenPage: OpenPeek;
   onInsertLink?: (rel: string) => void;
-  onImport?: () => void;
+  onImport?: (folderId: string | null) => void;
+  materials?: TopicMaterials;
+  onChangeMaterials?: (materials: TopicMaterials) => void;
+  disabled?: boolean;
 }) {
   const books = useBookStore(s => s.books);
-  const [adding, setAdding] = useState(false);
+  const [closedFolders, setClosedFolders] = useState<Set<string>>(new Set());
+  const [dialog, setDialog] = useState<FolderDialog | null>(null);
+  const [name, setName] = useState('');
+  const [error, setError] = useState('');
   const [open, setOpen] = useState(true);
   const bookIds = bookIdsOverride ?? page.bookIds ?? [];
-  const associated = useMemo(() => new Set(bookIds), [bookIds]);
   const names = useMemo(() => buildNameIndex(index), [index]);
   const linkedPages = useMemo(() => {
     const namesToResolve = [
@@ -46,83 +57,149 @@ export function TopicMaterialsRail({
     }
     return out;
   }, [index, names, page]);
-  const linkedSources = linkedPages.filter(candidate => candidate.type === 'source');
-  const linkedKnowledge = linkedPages.filter(candidate => candidate.type !== 'source');
-  const rows = bookIds.map(id => ({ book: books.find(book => book.id === id), id, sources: index.bookIdToSources.get(id) ?? [] }));
-  const shownSources = useMemo(() => new Set(rows.flatMap(row => row.sources)), [rows]);
-  const sourceOnly = linkedSources.filter(source => !shownSources.has(source.rel));
-  const candidates = books.filter(book => !associated.has(book.id));
 
-  const add = (id: string) => { onChangeBookIds([...bookIds, id]); setAdding(false); };
-  const remove = (id: string) => onChangeBookIds(bookIds.filter(bookId => bookId !== id));
-  const pageRels = [...new Set([...rows.flatMap(row => row.sources), ...sourceOnly.map(source => source.rel), ...linkedKnowledge.map(candidate => candidate.rel)])];
-  const count = rows.length + pageRels.length;
-
+  const pageRels = [...new Set([...bookIds.flatMap(id => index.bookIdToSources.get(id) ?? []), ...linkedPages.map(linked => linked.rel)])];
+  const rows: MaterialRow[] = [
+    ...bookIds.map(id => {
+      const book = books.find(book => book.id === id);
+      return { key: `book:${id}`, bookId: id, title: book?.title ?? `原书已不可用（${id}）`, available: !!book, sources: index.bookIdToSources.get(id) ?? [] };
+    }),
+    ...pageRels.map(rel => ({ key: `wiki:${rel}`, rel, title: index.byRel.get(rel)?.title ?? rel })),
+  ];
+  const canOrganize = !!onChangeMaterials && !disabled;
+  const folderOf = (row: MaterialRow): string | null => {
+    const sourceBook = row.rel ? index.byRel.get(row.rel)?.bookId : null;
+    const destination = Object.prototype.hasOwnProperty.call(materials.placements, row.key)
+      ? materials.placements[row.key] : sourceBook ? materials.placements[`book:${sourceBook}`] : null;
+    return materials.folders.some(folder => folder.id === destination) ? destination ?? null : null;
+  };
+  const showDialog = (next: FolderDialog) => {
+    setName(next.kind === 'rename' ? next.folder.name : '');
+    setError('');
+    setDialog(next);
+  };
+  const expand = (folderId: string | null) => {
+    setOpen(true);
+    setClosedFolders(previous => {
+      const next = new Set(previous);
+      if (folderId) {
+        next.delete(folderId);
+        const parent = materials.folders.find(folder => folder.id === folderId)?.parentId;
+        if (parent) next.delete(parent);
+      }
+      return next;
+    });
+  };
+  const apply = (next: TopicMaterials) => { onChangeMaterials?.(next); setDialog(null); };
+  const addMenu = (folder: TopicMaterialFolder | null) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<SidebarMenuAction
+        className={folder ? 'right-7' : undefined} showOnHover={!!folder}
+        aria-label={`添加到${folder?.name ?? '主题资料'}`} title="添加" disabled={disabled}
+      />}><Plus /></DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-40">
+        <DropdownMenuItem disabled={!onImport} onClick={() => { expand(folder?.id ?? null); onImport?.(folder?.id ?? null); }}><Upload />导入资料</DropdownMenuItem>
+        {(!folder || folder.parentId === null) && <DropdownMenuItem disabled={!canOrganize} onClick={() => showDialog({ kind: 'create', parentId: folder?.id ?? null })}><FolderPlus />新建文件夹</DropdownMenuItem>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+  const renderRow = (row: MaterialRow) => (
+    <SidebarMenuItem key={row.key}>
+      <SidebarMenuButton
+        title={row.title}
+        aria-label={row.rel ? `预览：${row.title}` : row.sources?.length ? `预览《${row.available ? row.title : row.bookId}》的来源页` : `阅读《${row.available ? row.title : row.bookId}》`}
+        disabled={!row.rel && !row.available && !row.sources?.length}
+        onClick={() => row.rel ? onOpenPage(row.rel) : row.sources?.length ? onOpenPage(row.sources[0]) : onOpenBook(row.bookId!)}
+      >
+        {row.rel ? <FileText /> : <BookOpen />}<span>{row.title}</span>
+      </SidebarMenuButton>
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<SidebarMenuAction showOnHover aria-label={`资料操作：${row.bookId && !row.available ? row.bookId : row.title}`} title="更多操作" />}><MoreHorizontal /></DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="min-w-40">
+          {row.bookId && <DropdownMenuItem aria-label={row.available ? `阅读《${row.title}》原文` : `原书已不在资料库（${row.bookId}）`} disabled={!row.available} onClick={() => onOpenBook(row.bookId!)}><BookOpen />阅读原文</DropdownMenuItem>}
+          {row.rel && <DropdownMenuItem aria-label={`插入引用：${row.title}`} disabled={!onInsertLink || !index.byRel.has(row.rel) || disabled} onClick={() => onInsertLink?.(row.rel!)}><Link2 />引用到文章</DropdownMenuItem>}
+          <DropdownMenuItem disabled={!canOrganize} onClick={() => showDialog({ kind: 'move', row })}><FolderInput />移动到文件夹</DropdownMenuItem>
+          {row.bookId && <DropdownMenuItem disabled={disabled} aria-label={`解除关联：${row.available ? row.title : row.bookId}`} onClick={() => onChangeBookIds(bookIds.filter(id => id !== row.bookId))}><X />解除关联</DropdownMenuItem>}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </SidebarMenuItem>
+  );
+  const renderChildren = (parentId: string | null): ReactNode => {
+    const folders = materials.folders.filter(folder => folder.parentId === parentId);
+    const children = rows.filter(row => folderOf(row) === parentId);
+    return <>
+      {folders.map(folder => <SidebarMenuItem key={folder.id}>
+        <Collapsible open={!closedFolders.has(folder.id)} onOpenChange={value => setClosedFolders(previous => {
+          const next = new Set(previous);
+          if (value) next.delete(folder.id); else next.add(folder.id);
+          return next;
+        })}>
+          <SidebarMenuButton render={<CollapsibleTrigger />} className="group pr-14" aria-label={`文件夹：${folder.name}`} title={folder.name}>
+            <ChevronRight className="transition-transform group-aria-expanded:rotate-90" /><Folder /><span>{folder.name}</span>
+          </SidebarMenuButton>
+          {addMenu(folder)}
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<SidebarMenuAction showOnHover aria-label={`文件夹操作：${folder.name}`} title="更多操作" disabled={!canOrganize} />}><MoreHorizontal /></DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem onClick={() => showDialog({ kind: 'rename', folder })}><Pencil />重命名</DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onClick={() => showDialog({ kind: 'delete', folder })}><Trash2 />删除文件夹</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <CollapsibleContent><SidebarMenuSub className="mr-0 pr-0">{renderChildren(folder.id)}</SidebarMenuSub></CollapsibleContent>
+        </Collapsible>
+      </SidebarMenuItem>)}
+      {children.map(renderRow)}
+      {!folders.length && !children.length && <li className="px-2 py-3 text-xs leading-relaxed text-muted-foreground">{parentId ? '空文件夹' : '还没有资料，点击＋导入资料或新建文件夹。'}</li>}
+    </>;
+  };
   return (
     <section aria-label="主题资料">
-      <Collapsible open={open} onOpenChange={setOpen}>
-        <div className="flex items-center gap-1">
-          <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-2 rounded-md py-2 text-left text-[13px] font-medium outline-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring" aria-label="主题资料">
-            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-90" />
-            <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
-            <span className="flex-1">主题资料</span>
-            <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-normal tabular-nums" aria-label={`${count} 项资料`}>{count}</Badge>
-          </CollapsibleTrigger>
-          <Button variant="ghost" size="icon-xs" title="关联资料" aria-label="关联资料" aria-expanded={adding} onClick={() => { setAdding(value => !open || !value); setOpen(true); }}><Plus /></Button>
-        </div>
-        <CollapsibleContent>
-          {count === 0 && !adding && <p className="px-2 py-3 text-xs leading-relaxed text-muted-foreground">还没有关联资料。可以从资料库选择，或导入一份新资料。</p>}
-          <div className="mt-2 space-y-2 pl-3.5">
-            {rows.map(({ book, id, sources }) => (
-              <Attachment key={id} size="sm" className="w-full flex-nowrap rounded-lg border-border/50 bg-background/70">
-                <BookOpen className="size-3.5 shrink-0 text-muted-foreground" />
-                <AttachmentContent>
-                  <AttachmentTitle className="leading-5">{book?.title ?? `原书已不可用（${id}）`}</AttachmentTitle>
-                </AttachmentContent>
-                <AttachmentTrigger title={book?.title ?? `原书已不可用（${id}）`} aria-label={sources.length > 0 ? `预览《${book?.title ?? id}》的来源页` : `阅读《${book?.title ?? id}》`} disabled={!book && sources.length === 0} onClick={() => sources.length > 0 ? onOpenPage(sources[0]) : onOpenBook(id)} />
-                <AttachmentActions>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger render={<AttachmentAction className="border-0" aria-label={`资料操作：${book?.title ?? id}`} title="更多操作" />}><MoreHorizontal /></DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem aria-label={book ? `阅读《${book.title}》原文` : `原书已不在资料库（${id}）`} disabled={!book} onClick={() => onOpenBook(id)}><BookOpen />阅读原文</DropdownMenuItem>
-                      <DropdownMenuItem aria-label={`解除关联：${book?.title ?? id}`} onClick={() => remove(id)}><X />解除关联</DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </AttachmentActions>
-              </Attachment>
-            ))}
-            {pageRels.map(rel => {
-              const linked = index.byRel.get(rel);
-              return (
-                <Attachment key={rel} size="sm" className="w-full flex-nowrap rounded-lg border-border/50 bg-background/70">
-                  <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-                  <AttachmentContent>
-                    <AttachmentTitle className="leading-5">{linked?.title ?? rel}</AttachmentTitle>
-                  </AttachmentContent>
-                  <AttachmentTrigger title={linked?.title ?? rel} aria-label={`预览：${linked?.title ?? rel}`} onClick={() => onOpenPage(rel)} />
-                  <AttachmentActions>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger render={<AttachmentAction className="border-0" aria-label={`资料操作：${linked?.title ?? rel}`} title="更多操作" />}><MoreHorizontal /></DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem aria-label={`插入引用：${linked?.title ?? rel}`} disabled={!onInsertLink || !linked} onClick={() => onInsertLink?.(rel)}><Link2 />引用到文章</DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </AttachmentActions>
-                </Attachment>
-              );
-            })}
-          </div>
-          {adding && (
-            <div className="mt-3 rounded-lg border border-border/60 bg-background/70 p-2">
-              <div className="mb-1 text-[11px] font-medium text-muted-foreground">从资料库关联</div>
-              <ScrollArea className="h-44">
-                <div className="space-y-0.5">{candidates.length === 0 ? <div className="px-1 py-1 text-[11px] text-muted-foreground">没有可添加的资料</div> : candidates.map(book => <button key={book.id} type="button" onClick={() => add(book.id)} className="w-full rounded px-1.5 py-1 text-left text-xs break-words hover:bg-muted">{book.title}</button>)}</div>
-              </ScrollArea>
-              {onImport && <Button variant="outline" size="sm" onClick={onImport} className="mt-2 w-full text-xs">导入新资料</Button>}
-            </div>
-          )}
-        </CollapsibleContent>
-      </Collapsible>
+      <SidebarProvider keyboardShortcut={false} className="min-h-0 w-full bg-transparent">
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <Collapsible open={open} onOpenChange={setOpen}>
+              <SidebarMenuButton render={<CollapsibleTrigger />} className="group pr-8 font-medium" aria-label="主题资料">
+                <ChevronRight className="transition-transform group-aria-expanded:rotate-90" /><Folder /><span className="flex-1">主题资料</span>
+                <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-normal tabular-nums" aria-label={`${rows.length} 项资料`}>{rows.length}</Badge>
+              </SidebarMenuButton>
+              {addMenu(null)}
+              <CollapsibleContent><SidebarMenuSub className="mr-0 pr-0">{renderChildren(null)}</SidebarMenuSub></CollapsibleContent>
+            </Collapsible>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarProvider>
+      <Dialog open={dialog !== null} onOpenChange={value => { if (!value) setDialog(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{dialog?.kind === 'create' ? '新建文件夹' : dialog?.kind === 'rename' ? '重命名文件夹' : dialog?.kind === 'delete' ? '删除文件夹' : '移动资料'}</DialogTitle>
+            <DialogDescription>
+              {dialog?.kind === 'delete' ? `删除“${dialog.folder.name}”后，里面的资料和子文件夹会移到上一层。资料库中的原文件会保留。`
+                : dialog?.kind === 'move' ? `选择“${dialog.row.title}”的存放位置。`
+                  : `位置：${dialog?.kind === 'create' && dialog.parentId ? materials.folders.find(folder => folder.id === dialog.parentId)?.name : dialog?.kind === 'rename' && dialog.folder.parentId ? materials.folders.find(folder => folder.id === dialog.folder.parentId)?.name : '主题资料'}`}
+            </DialogDescription>
+          </DialogHeader>
+          {(dialog?.kind === 'create' || dialog?.kind === 'rename') && <form onSubmit={event => {
+            event.preventDefault();
+            if (!canOrganize || (dialog.kind !== 'create' && dialog.kind !== 'rename')) return;
+            try {
+              const folder = dialog.kind === 'create' ? { id: crypto.randomUUID(), parentId: dialog.parentId, name } : { ...dialog.folder, name };
+              apply(saveMaterialFolder(materials, folder));
+              expand(folder.parentId);
+            } catch (e) { setError(e instanceof Error ? e.message : '无法保存文件夹'); }
+          }} className="space-y-4">
+            <Input aria-label="文件夹名称" placeholder="文件夹名称" value={name} onChange={event => { setName(event.target.value); setError(''); }} autoFocus />
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            <DialogFooter><Button type="button" variant="outline" onClick={() => setDialog(null)}>取消</Button><Button type="submit" disabled={!name.trim() || !canOrganize}>保存</Button></DialogFooter>
+          </form>}
+          {dialog?.kind === 'delete' && <DialogFooter><Button variant="outline" onClick={() => setDialog(null)}>取消</Button><Button variant="destructive" disabled={!canOrganize} onClick={() => apply(deleteMaterialFolder(materials, dialog.folder.id))}>删除文件夹</Button></DialogFooter>}
+          {dialog?.kind === 'move' && <div className="max-h-72 space-y-1 overflow-y-auto">
+            {[{ id: null, name: '主题资料', parentId: null }, ...materials.folders.filter(folder => folder.parentId === null).flatMap(folder => [folder, ...materials.folders.filter(child => child.parentId === folder.id)])].map(folder => <Button
+              key={folder.id ?? 'root'} variant="ghost" className="w-full justify-start" disabled={!canOrganize || folderOf(dialog.row) === folder.id}
+              onClick={() => { apply(moveTopicMaterials(materials, [dialog.row.key, ...(dialog.row.sources ?? []).map(rel => `wiki:${rel}`)], folder.id)); expand(folder.id); }}
+            ><Folder /><span className="truncate">{folder.parentId ? `${materials.folders.find(parent => parent.id === folder.parentId)?.name} / ` : ''}{folder.name}</span></Button>)}
+          </div>}
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

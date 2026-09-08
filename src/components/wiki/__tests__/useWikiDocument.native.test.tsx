@@ -46,13 +46,17 @@ describe('主题原生自动保存', () => {
     const doc = structuredClone(hook.result.current.document!);
     doc.content![0].content = [{ type: 'text', text: '用户继续编辑', marks: [{ type: 'bold' }] }];
     act(() => { hook.result.current.setDocument(doc); hook.result.current.setBookIds(['book-1']); });
+    const materials = { folders: [{ id: 'folder', name: '背景', parentId: null }], placements: { 'book:book-1': 'folder' } };
+    act(() => { hook.result.current.setMaterials(materials); });
     await act(async () => { expect(await hook.result.current.flush()).toBe(true); });
     const saved = parseNativeTopic(mocks.files.get(rel)!)!;
     expect(saved.doc).toEqual(doc);
     expect(saved.head).toContain('book-1');
+    expect(saved.materials).toEqual(materials);
     hook.unmount();
     const reopened = await open();
     expect(reopened.result.current.document).toEqual(doc);
+    expect(reopened.result.current.materials).toEqual(materials);
     expect(reopened.result.current.unsaved).toBe(false);
     reopened.unmount();
   });
@@ -66,6 +70,41 @@ describe('主题原生自动保存', () => {
     expect(hook.result.current.document).toBeDefined();
     await act(async () => { expect(await hook.result.current.flush()).toBe(true); });
     expect(parseNativeTopic(mocks.files.get(rel)!)).not.toBeNull();
+    hook.unmount();
+  });
+
+  it('文件夹保存失败仍保留草稿，重试成功后重新打开可读取', async () => {
+    mocks.files.set(rel, serializeNativeTopic(migrateTopicMarkdown(legacy)));
+    const hook = await open();
+    const materials = { folders: [{ id: 'folder', name: '背景', parentId: null }], placements: {} };
+    act(() => { hook.result.current.setMaterials(materials); });
+    mocks.writeFile.mockRejectedValueOnce(new Error('disk full'));
+    await act(async () => { expect(await hook.result.current.flush()).toBe(false); });
+    expect(hook.result.current.materials).toEqual(materials);
+    expect(parseNativeTopic(mocks.files.get(rel)!)?.materials).toBeUndefined();
+    await act(async () => { expect(await hook.result.current.flush()).toBe(true); });
+    expect(parseNativeTopic(mocks.files.get(rel)!)?.materials).toEqual(materials);
+    hook.unmount();
+  });
+
+  it('保存途中再次改文件夹并导入资料，不用旧结果覆盖新目录或关联', async () => {
+    mocks.files.set(rel, serializeNativeTopic(migrateTopicMarkdown(legacy)));
+    const hook = await open();
+    const first = { folders: [{ id: 'folder', name: '背景', parentId: null }], placements: {} };
+    const second = { ...first, folders: [{ ...first.folders[0], name: '背景知识' }], placements: { 'book:new-book': 'folder' } };
+    let finish!: () => void;
+    mocks.writeFile.mockImplementationOnce((_root, path, text) => new Promise<void>(resolve => {
+      finish = () => { mocks.files.set(path, text); resolve(); };
+    }));
+    act(() => { hook.result.current.setMaterials(first); });
+    await act(async () => { vi.advanceTimersByTime(800); });
+    act(() => { hook.result.current.setMaterials(second); hook.result.current.setBookIds(['new-book']); });
+    await act(async () => { finish(); });
+    expect(hook.result.current.materials).toEqual(second);
+    expect(parseNativeTopic(hook.result.current.fullText)?.head).toContain('new-book');
+    await act(async () => { expect(await hook.result.current.flush()).toBe(true); });
+    expect(parseNativeTopic(mocks.files.get(rel)!)?.materials).toEqual(second);
+    expect(parseNativeTopic(mocks.files.get(rel)!)?.head).toContain('new-book');
     hook.unmount();
   });
 

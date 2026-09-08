@@ -24,6 +24,7 @@ import { TopicMaterialsRail } from '@/components/wiki/TopicMaterialsRail';
 import { useTopicDraftIndex } from '@/components/wiki/useTopicDraftIndex';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
 import { toast } from 'sonner';
+import { moveTopicMaterials } from '@/services/wiki/topicMaterials';
 
 /**
  * 编辑器外面这一薄层只为拿到「开预览栏」：节点在 WikiPage 里构造，却渲染在 WikiPageShell 的
@@ -49,9 +50,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   /** 来源页背后的书：页头「回原文」与关系图上的书籍 chip 走它开整屏阅读页 */
   onOpenBook: (bookId: string) => void;
   /** 主题工作台左栏导入入口；普通 wiki 页不使用 */
-  onImport?: () => void;
+  onImport?: (folderId: string | null) => void;
   /** 当前主题发起的导入结果；由文档自身安全合并进 book_ids */
-  importEvent?: { id: number; root: string; rel: string; ids: string[] };
+  importEvent?: { id: number; root: string; rel: string; ids: string[]; folderId?: string | null };
   onImportConsumed?: (id: number) => void;
 }) {
   const setDirty = useWikiStore(s => s.setDirty);
@@ -62,7 +63,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
 
   const doc = useWikiDocument(rel);
   useImperativeHandle(navigationRef, () => ({ flush: doc.flush }), [doc.flush]);
-  const { content, draft, setDraft, setBookIds, flush, loading, error, editorKey, editable, review, saveState } = doc;
+  const { content, draft, setDraft, setBookIds, materials, setMaterials, flush, loading, error, editorKey, editable, review, saveState } = doc;
   const page = index.byRel.get(rel);
   const displayIndex = useTopicDraftIndex(index, rel,
     page?.type === 'question' && !loading && !error && editable ? doc.fullText : null);
@@ -83,11 +84,15 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   }, [setBookIds]);
 
   useEffect(() => {
-    if (page?.type !== 'question' || loading || !!error || !root || importEvent?.root !== root || !importEvent || importEvent.rel !== rel || consumedImportIds.current.has(importEvent.id)) return;
+    if (page?.type !== 'question' || loading || !!error || !editable || !root || importEvent?.root !== root || !importEvent || importEvent.rel !== rel || consumedImportIds.current.has(importEvent.id)) return;
     consumedImportIds.current.add(importEvent.id);
     changeTopicBooks([...topicBookIds, ...importEvent.ids]);
+    if (importEvent.folderId) {
+      const destination = materials.folders.some(folder => folder.id === importEvent.folderId) ? importEvent.folderId : null;
+      setMaterials(moveTopicMaterials(materials, importEvent.ids.map(id => `book:${id}`), destination));
+    }
     onImportConsumed?.(importEvent.id);
-  }, [changeTopicBooks, error, importEvent, loading, onImportConsumed, page?.type, rel, root, topicBookIds]);
+  }, [changeTopicBooks, editable, error, importEvent, loading, materials, onImportConsumed, page?.type, rel, root, setMaterials, topicBookIds]);
 
   // 只有真的存失败了才算「有未保存的修改」——那时才该拦导航。
   // 正常情况改动最多在盘外待 800ms，外壳不必为此弹确认。
@@ -216,6 +221,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 page={displayPage}
                 index={displayIndex}
                 bookIds={topicBookIds}
+                materials={materials}
+                onChangeMaterials={setMaterials}
+                disabled={!editable || loading || !!error}
                 onChangeBookIds={changeTopicBooks}
                 onOpenBook={bookId => {
                   void flush().then(ok => {

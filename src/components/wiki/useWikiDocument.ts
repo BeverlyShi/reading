@@ -26,6 +26,7 @@ import type { JSONContent } from '@tiptap/react';
 import { setQuestionBookIds, splitFrontmatter } from '@/services/wiki/frontmatter';
 import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { migrateTopicMarkdown, validateTopicDoc } from '@/services/wiki/topicDocument';
+import { EMPTY_TOPIC_MATERIALS, validateTopicMaterials, type TopicMaterials } from '@/services/wiki/topicMaterials';
 import { readFile } from '@/services/wiki/wikiService';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -65,6 +66,8 @@ export interface WikiDocument {
   setDocument: (doc: JSONContent) => void;
   /** 更新主题页的 book_ids 页头，不重建正文编辑器 */
   setBookIds: (bookIds: string[]) => void;
+  materials: TopicMaterials;
+  setMaterials: (materials: TopicMaterials) => void;
   /** 当前页头 + 正文草稿 + 文末空白，供输出等动作先 flush 后取同一版本 */
   fullText: string;
   loading: boolean;
@@ -95,6 +98,7 @@ export function useWikiDocument(rel: string): WikiDocument {
   const [document, setDocument] = useState<JSONContent>();
   // 主题资料关联只改页头；暂存的新页头让正文编辑器保持同一实例与选区
   const [headOverride, setHeadOverride] = useState<string | null>(null);
+  const [materialsOverride, setMaterialsOverride] = useState<TopicMaterials | null>(null);
   // 导入回调可能早于首次 readFile 完成；先记住关联，读取成功后再套到那一版页头。
   const [pendingBookIds, setPendingBookIds] = useState<string[] | null>(null);
   // 编辑器只在挂载时吃一次正文，换页面/换模式/外部改写都靠这个 key 重建
@@ -111,10 +115,11 @@ export function useWikiDocument(rel: string): WikiDocument {
   const { head: originalHead, tail } = useMemo(() => splitEditable(content), [content]);
   const head = headOverride ?? originalHead;
   const native = useMemo(() => isTopic ? migrateTopicMarkdown(content) : null, [content, isTopic]);
+  const materials = materialsOverride ?? native?.materials ?? EMPTY_TOPIC_MATERIALS;
   // 主题保存 JSON，Markdown 页仍原样拼回；索引/导出投影不参与这里的保存。
   const composed = useMemo(() => native && document
-    ? serializeNativeTopic({ ...native, head, doc: document })
-    : head + draft.replace(/\s+$/, '') + tail, [native, document, head, draft, tail]);
+    ? serializeNativeTopic({ ...native, ...(materialsOverride ? { materials: materialsOverride } : {}), head, doc: document })
+    : head + draft.replace(/\s+$/, '') + tail, [native, document, head, draft, tail, materialsOverride]);
   const unsaved = loadedIdentity === identity && !loading && !error && composed !== content;
 
   /** 撤销一条 AI 改动会改写磁盘文件，新全文直接顶上来，省一次回读 */
@@ -123,6 +128,7 @@ export function useWikiDocument(rel: string): WikiDocument {
     if (nextDocument) validateTopicDoc(nextDocument);
     setContent(next);
     setHeadOverride(null);
+    setMaterialsOverride(null);
     setDraft(isTopic ? '' : splitEditable(next).body);
     setDocument(nextDocument);
     setEditorKey(k => k + 1);
@@ -143,7 +149,10 @@ export function useWikiDocument(rel: string): WikiDocument {
     onSaved: useCallback((text: string) => {
       // 基线跟上，dirty 归零；同时把审查快照推到这一版——自己写的不该变成待审查条目
       setContent(text);
-      setHeadOverride(null);
+      const savedHead = splitEditable(text).head;
+      setHeadOverride(current => current === savedHead ? null : current);
+      const savedMaterials = parseNativeTopic(text)?.materials;
+      setMaterialsOverride(current => JSON.stringify(current) === JSON.stringify(savedMaterials) ? null : current);
       // 自动迁移可能先于审阅行读完；格式转换不能顺手接受尚未审阅的外部正文。
       const migrationOnly = isTopic && !parseNativeTopic(content)
         && serializeNativeTopic(migrateTopicMarkdown(content)) === text;
@@ -199,6 +208,11 @@ export function useWikiDocument(rel: string): WikiDocument {
   }, [root, rel, unsaved, saveState, content, applyExternalContent, isTopic]);
 
   const rebuildEditor = useCallback(() => { setEditorKey(k => k + 1); }, []);
+  const setMaterials = useCallback((next: TopicMaterials) => {
+    if (!isTopic || loading || error || loadedIdentity !== identity || !editable) return;
+    validateTopicMaterials(next);
+    setMaterialsOverride(next);
+  }, [isTopic, loading, error, loadedIdentity, identity, editable]);
   const setBookIds = useCallback((bookIds: string[]) => {
     const ids = [...new Set(bookIds.map(id => id.trim()).filter(Boolean))];
     if (loading || error) {
@@ -223,6 +237,8 @@ export function useWikiDocument(rel: string): WikiDocument {
     document,
     setDocument,
     setBookIds,
+    materials,
+    setMaterials,
     fullText: composed,
     loading: loading || (!error && loadedIdentity !== identity),
     error,

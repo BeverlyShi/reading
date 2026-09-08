@@ -5,6 +5,7 @@ import type { WikiRelations } from '@/services/wiki/frontmatter';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
 import { serializeNativeTopic } from '@/services/wiki/nativeTopic';
+import type { TopicMaterials } from '@/services/wiki/topicMaterials';
 import { WikiPage as WikiPageView } from '../WikiPage';
 
 const state = vi.hoisted(() => {
@@ -28,6 +29,7 @@ const state = vi.hoisted(() => {
       content: '正文', draft: '正文', fullText: '正文', loading: false, error: null as string | null,
       document: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '原生正文' }] }] },
       setDocument: vi.fn(),
+      materials: { folders: [], placements: {} } as TopicMaterials, setMaterials: vi.fn(),
       editorKey: 0, editable: true, review: {}, saveState: 'saved', unsaved: false,
       setDraft: vi.fn(), setBookIds: vi.fn(), rebuildEditor: vi.fn(), setSuggesting: vi.fn(),
       flush: vi.fn(async () => true), pageType: 'question',
@@ -92,6 +94,8 @@ beforeEach(() => {
   state.doc.error = null;
   state.doc.editable = true;
   state.doc.setDocument.mockReset();
+  state.doc.materials = { folders: [], placements: {} };
+  state.doc.setMaterials.mockReset();
   state.editorProps.mockReset();
   state.readingProps.mockReset();
   state.materialsProps.mockReset();
@@ -105,6 +109,27 @@ beforeEach(() => {
 });
 
 describe('WikiPage · 主题导入与导航竞态', () => {
+  it('导入同时关联主题并归入发起文件夹，重复渲染不重复消费', () => {
+    state.doc.materials = { folders: [{ id: 'folder', name: '报告', parentId: null }], placements: {} };
+    const event = { ...importEvent(), folderId: 'folder' };
+    const view = render(<WikiPageView {...props({ importEvent: event })} />);
+    expect(state.doc.setBookIds).toHaveBeenCalledWith(['existing', 'new-book']);
+    expect(state.doc.setMaterials).toHaveBeenCalledWith({ ...state.doc.materials, placements: { 'book:new-book': 'folder' } });
+    view.rerender(<WikiPageView {...props({ importEvent: event })} />);
+    expect(state.doc.setMaterials).toHaveBeenCalledTimes(1);
+  });
+
+  it('导入目标已删除时回根，审查锁定时暂不消费', () => {
+    state.doc.editable = false;
+    const event = { ...importEvent(), folderId: 'deleted' };
+    const view = render(<WikiPageView {...props({ importEvent: event })} />);
+    expect(state.onImportConsumed).not.toHaveBeenCalled();
+    state.doc.editable = true;
+    view.rerender(<WikiPageView {...props({ importEvent: event })} />);
+    expect(state.doc.setMaterials).toHaveBeenCalledWith({ folders: [], placements: { 'book:new-book': null } });
+    expect(state.onImportConsumed).toHaveBeenCalledOnce();
+  });
+
   it('资料栏与关系视图共用未保存草稿索引，撤销关联立即更新', () => {
     const view = render(<WikiPageView {...props()} />);
     state.doc.fullText = serializeNativeTopic(migrateTopicMarkdown('---\nbook_ids: [new-book]\n---\n\n[[sources/文章.md]]'));

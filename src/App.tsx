@@ -52,8 +52,8 @@ function App() {
   // 导入面板：页面操作与空白态「导入内容」共用同一个实例
   const [importOpen, setImportOpen] = useState(false);
   /** 当前导入是否由某个主题发起；关联只回写这一页 */
-  const [importTopic, setImportTopic] = useState<{ root: string; rel: string } | null>(null);
-  const [topicImports, setTopicImports] = useState<Array<{ id: number; root: string; rel: string; ids: string[] }>>([]);
+  const [importTopic, setImportTopic] = useState<{ root: string; rel: string; folderId: string | null } | null>(null);
+  const [topicImports, setTopicImports] = useState<Array<{ id: number; root: string; rel: string; folderId: string | null; ids: string[] }>>([]);
   const topicImportSeq = useRef(0);
   // 浏览器插件导入：全局只挂一次监听（模块级防重，见 extensionImportService），
   // 收到正文即走既有文章导入链路入库，与当前在哪一屏无关。
@@ -131,10 +131,10 @@ function App() {
     setImportTopic(null);
     setImportOpen(true);
   }, []);
-  const openImportForTopic = useCallback((rel: string) => {
+  const openImportForTopic = useCallback((rel: string, folderId: string | null) => {
     const root = useWikiStore.getState().root;
     if (!root) return;
-    setImportTopic({ root, rel });
+    setImportTopic({ root, rel, folderId });
     setImportOpen(true);
   }, []);
 
@@ -204,7 +204,7 @@ function App() {
                 onOpenTopicsRoot={() => nav.reset({ page: 'tab', tab: 'questions' })}
                 onOpenPage={rel => void openWikiPage(rel)}
                 onOpenBook={openBookFromSidebar}
-                onImport={() => openImportForTopic(view.rel)}
+                onImport={folderId => openImportForTopic(view.rel, folderId)}
                 importEvent={topicImports.find(item => item.root === wikiRoot && item.rel === view.rel)}
                 onImportConsumed={id => setTopicImports(items => items.filter(item => item.id !== id))}
               />
