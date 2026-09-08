@@ -2,6 +2,7 @@ import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, type Ref 
 import { ArrowLeft, BookOpen, ChevronRight, FileText, FolderOpen } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -71,10 +72,7 @@ export function BookSpacePage({ bookId, selectedRel, onSelectPage, onBack, onOpe
   return (
     <div className="flex h-full min-h-0 bg-background max-sm:flex-col">
       <aside aria-label="书籍空间目录" className="flex h-full w-[288px] shrink-0 flex-col border-r border-border/40 bg-muted max-sm:h-auto max-sm:max-h-[40%] max-sm:w-full max-sm:border-r-0 max-sm:border-b">
-        <div className="shrink-0 px-3 pt-3 pb-2">
-          <Button variant="ghost" size="sm" onClick={() => void back()}><ArrowLeft />资料库</Button>
-        </div>
-        <ScrollArea className="min-h-0 flex-1 px-3 pb-5">
+        <ScrollArea className="min-h-0 flex-1 px-3 pt-3 pb-5">
           <Collapsible defaultOpen>
             <CollapsibleTrigger className="group flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm font-medium hover:bg-background/60 focus-visible:outline-2 focus-visible:outline-ring">
               <ChevronRight className="size-3.5 shrink-0 transition-transform group-data-panel-open:rotate-90" />
@@ -109,13 +107,28 @@ export function BookSpacePage({ bookId, selectedRel, onSelectPage, onBack, onOpe
                 : index.readFailures.length > 0 ? <p role="status" className="px-2 py-3 text-xs text-muted-foreground">部分知识页读取失败，列表可能不完整。</p> : null}
         </ScrollArea>
       </aside>
-      <div className="min-h-0 min-w-0 flex-1 p-4 lg:p-6">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col p-4 lg:p-6">
+        <Breadcrumb aria-label="资料库导航" className={cn('mx-auto mb-3 flex min-h-10 w-full shrink-0 items-center py-1', !(activeRel && root) && 'max-w-[800px]')}>
+          <BreadcrumbList className="min-w-0 flex-nowrap">
+            <BreadcrumbItem className="shrink-0">
+              <BreadcrumbLink
+                render={<button type="button" />}
+                className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => void back()}
+              >资料库</BreadcrumbLink>
+            </BreadcrumbItem>
+            <BreadcrumbSeparator />
+            <BreadcrumbItem className="min-w-0">
+              <BreadcrumbPage className="truncate" title={book.title}>{book.title}</BreadcrumbPage>
+            </BreadcrumbItem>
+          </BreadcrumbList>
+        </Breadcrumb>
         {activeRel && root ? (
-          <Card className="h-full gap-0 rounded-lg py-0 shadow-none ring-border/40">
+          <Card className="min-h-0 flex-1 gap-0 rounded-lg py-0 shadow-none ring-border/40">
             <WikiPage key={`${root}:${activeRel}`} navigationRef={docRef} rel={activeRel} onBack={() => void back()} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
           </Card>
         ) : (
-          <Card className="mx-auto max-w-[800px] rounded-lg shadow-none ring-border/40">
+          <Card className="mx-auto w-full max-w-[800px] rounded-lg shadow-none ring-border/40">
             <CardHeader><CardTitle className="text-xl leading-relaxed">{book.title}</CardTitle><p className="text-sm text-muted-foreground">{book.author}</p></CardHeader>
             <CardContent className="space-y-4">
               <p className="text-sm text-muted-foreground">原文保留完整阅读进度。来源页、概念和实体整理后会显示在左侧目录。</p>
