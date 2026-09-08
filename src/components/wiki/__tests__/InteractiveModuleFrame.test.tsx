@@ -40,6 +40,64 @@ describe('模块消息与生命周期', () => {
     expect(onStateChange).toHaveBeenCalledTimes(1);
   });
 
+  it('文字消息校验并同步模式与撤销；切换模式不重载，禁用写入后拒绝回流', () => {
+    const onTextsChange = vi.fn();
+    const props = { html: '', title: '文字模块', state: {}, texts: {}, textEditing: true, onTextsChange };
+    const view = render(<InteractiveModuleFrame {...props} />);
+    const iframe = screen.getByTitle('文字模块') as HTMLIFrameElement;
+    const post = vi.spyOn(iframe.contentWindow!, 'postMessage');
+    const token = vi.mocked(createModuleRuntime).mock.calls[0][1];
+    const send = (type: string, value: unknown, source: MessageEventSource | null = iframe.contentWindow) => act(() => {
+      window.dispatchEvent(new MessageEvent('message', { source, data: { channel: MODULE_CHANNEL, token, type, value } }));
+    });
+    send('ready', null);
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'textEditing', value: true }), '*');
+    send('texts', { title: '错误来源' }, window);
+    send('texts', { title: 3 });
+    expect(onTextsChange).not.toHaveBeenCalled();
+    send('texts', { title: '标题' });
+    expect(onTextsChange).toHaveBeenCalledWith({ title: '标题' });
+    view.rerender(<InteractiveModuleFrame {...props} texts={{ title: '撤销结果' }} textEditing={false} />);
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'texts', value: { title: '撤销结果' } }), '*');
+    expect(createModuleRuntime).toHaveBeenCalledTimes(1);
+    view.rerender(<InteractiveModuleFrame {...props} onTextsChange={undefined} />);
+    expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'textEditing', value: false }), '*');
+    send('texts', { title: '只读修改' });
+    expect(onTextsChange).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it('快速输入的旧保存确认不回灌 iframe，但真正的外部撤销仍同步', () => {
+    const onTextsChange = vi.fn();
+    const props = { html: '', title: '连续输入', state: {}, texts: {}, textEditing: true, onTextsChange };
+    const view = render(<InteractiveModuleFrame {...props} />);
+    const iframe = screen.getByTitle('连续输入') as HTMLIFrameElement;
+    const post = vi.spyOn(iframe.contentWindow!, 'postMessage');
+    const token = vi.mocked(createModuleRuntime).mock.calls[0][1];
+    const send = (type: string, value: unknown) => act(() => {
+      window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { channel: MODULE_CHANNEL, token, type, value } }));
+    });
+    send('ready', null);
+    post.mockClear();
+    const a = { title: 'A' };
+    const ab = { title: 'AB' };
+    send('texts', a);
+    send('texts', ab);
+    view.rerender(<InteractiveModuleFrame {...props} texts={a} onTextsChange={value => onTextsChange(value)} />);
+    expect(post).not.toHaveBeenCalled();
+    view.rerender(<InteractiveModuleFrame {...props} texts={ab} />);
+    expect(post).not.toHaveBeenCalled();
+    const again = { title: 'A' };
+    send('texts', a);
+    send('texts', ab);
+    send('texts', again);
+    view.rerender(<InteractiveModuleFrame {...props} texts={again} />);
+    expect(post).not.toHaveBeenCalled();
+    view.rerender(<InteractiveModuleFrame {...props} texts={{ title: 'A' }} />);
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'texts', value: { title: 'A' } }), '*');
+    view.unmount();
+  });
+
   it('只读/预览可交互但不持久化状态，运行错误可见', () => {
     const view = render(<InteractiveModuleFrame html="<p>模块</p>" title="只读模块" state={{ count: 0 }} />);
     const iframe = screen.getByTitle('只读模块') as HTMLIFrameElement;

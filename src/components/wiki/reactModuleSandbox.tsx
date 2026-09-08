@@ -28,13 +28,20 @@ import * as Sonner from 'sonner';
 import * as CVA from 'class-variance-authority';
 import * as Clsx from 'clsx';
 import * as TailwindMerge from 'tailwind-merge';
-import * as Timeline from '@/components/reui/timeline';
+import { editableTimeline } from './editableModuleTimeline';
+import { EditableText } from './ModuleEditableText';
 import * as Utils from '@/lib/utils';
 import type { ModuleState } from '@/services/wiki/interactiveModule';
 
 declare global {
   interface Window {
-    readingModule: { getState: () => ModuleState; setState: (state: ModuleState) => void };
+    readingModule: {
+      getState: () => ModuleState;
+      setState: (state: ModuleState) => void;
+      getText: (id: string, fallback: string) => string;
+      setText: (id: string, text: string) => void;
+      isTextEditing: () => boolean;
+    };
   }
 }
 
@@ -87,7 +94,8 @@ const modules: Record<string, unknown> = {
   '@/components/ui/attachment': Attachment,
   '@/components/ui/command': Command,
   '@/components/ui/sonner': Toaster,
-  '@/components/reui/timeline': Timeline,
+  '@/components/reui/timeline': editableTimeline,
+  '@/components/ui/editable-text': { EditableText },
 };
 
 export function requireModule(name: string): unknown {

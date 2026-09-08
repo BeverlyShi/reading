@@ -17,7 +17,7 @@ describe('主题交互模块契约', () => {
     expect(saved.doc).toEqual(doc);
     expect(docToMarkdown(doc)).toBe('交互模块：交互计数器');
     const editor = new Editor({ extensions: wikiMarkdownExtensions, content: saved.doc });
-    expect(editor.getJSON().content?.[0].attrs).toEqual({ ...attrs, format: 'html', code: '' });
+    expect(editor.getJSON().content?.[0].attrs).toEqual({ ...attrs, format: 'html', code: '', texts: {} });
     editor.destroy();
   });
 
@@ -26,7 +26,7 @@ describe('主题交互模块契约', () => {
     const html = editor.getHTML();
     expect(new DOMParser().parseFromString(html, 'text/html').querySelectorAll('script')).toHaveLength(0);
     const reopened = new Editor({ extensions: wikiMarkdownExtensions, content: html });
-    expect(reopened.getJSON().content?.[0].attrs).toEqual({ ...attrs, format: 'html', code: '' });
+    expect(reopened.getJSON().content?.[0].attrs).toEqual({ ...attrs, format: 'html', code: '', texts: {} });
     editor.destroy();
     reopened.destroy();
   });
@@ -41,6 +41,15 @@ describe('主题交互模块契约', () => {
     for (const state of [null, [], { value: undefined }, { value: NaN }, circular, { value: 'a'.repeat(MODULE_STATE_LIMIT) }]) expect(isModuleState(state)).toBe(false);
     expect(isModuleState({ checked: [true, false], nested: { value: null } })).toBe(true);
     expect(isModuleState({ text: '汉'.repeat(30000) })).toBe(false);
+  });
+
+  it('独立文字字典保存重开，不接受非文本和超限内容', () => {
+    const doc = { type: 'doc', content: [{ type: 'interactiveModule', attrs: { ...attrs, texts: { title: '学习', empty: '' } } }] };
+    validateTopicDoc(doc);
+    expect(parseNativeTopic(serializeNativeTopic({ format: 'reading-topic', version: 1, head: '', doc }))?.doc).toEqual(doc);
+    for (const texts of [[], { title: 2 }, { title: '汉'.repeat(30000) }]) {
+      expect(() => validateTopicDoc({ type: 'doc', content: [{ type: 'interactiveModule', attrs: { ...attrs, texts } }] })).toThrow('模块文字');
+    }
   });
 
   it('只有原生主题的斜杠菜单提供交互模块', () => {

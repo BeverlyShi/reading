@@ -12,6 +12,8 @@
   }
   const token = boot.dataset.token;
   let state = JSON.parse(boot.dataset.state);
+  let texts = JSON.parse(boot.dataset.texts || '{}');
+  let textEditing = false;
   const send = (type, value) => parent.postMessage({ channel: 'reading-module-v1', token, type, value }, '*');
   const replaceState = next => {
     state = next;
@@ -19,6 +21,17 @@
   };
   Object.defineProperty(window, 'readingModule', { value: Object.freeze({
     getState: () => structuredClone(state),
+    isTextEditing: () => textEditing,
+    getText: (id, fallback) => Object.prototype.hasOwnProperty.call(texts, id) ? texts[id] : fallback,
+    setText: (id, value) => {
+      if (!textEditing) return;
+      if (typeof id !== 'string' || !id || typeof value !== 'string') throw new Error('文字需要稳定 ID 和文本内容');
+      const next = { ...texts, [id]: value };
+      if (new TextEncoder().encode(JSON.stringify(next)).byteLength > 65536) throw new Error('模块文字最多 64 KB');
+      texts = next;
+      window.dispatchEvent(new CustomEvent('reading:texts'));
+      send('texts', texts);
+    },
     setState: next => {
       const copy = JSON.parse(JSON.stringify(next));
       if (!copy || typeof copy !== 'object' || Array.isArray(copy) || new TextEncoder().encode(JSON.stringify(copy)).byteLength > 65536) throw new Error('状态必须是 JSON 对象（最多 64 KB）');
@@ -29,7 +42,17 @@
   window.addEventListener('message', event => {
     if (event.source !== parent || event.data?.channel !== 'reading-module-v1' || event.data?.token !== token) return;
     if (event.data.type === 'state') replaceState(event.data.value);
+    if (event.data.type === 'texts') { texts = event.data.value; window.dispatchEvent(new CustomEvent('reading:texts')); }
+    if (event.data.type === 'textEditing') { textEditing = event.data.value === true; window.dispatchEvent(new CustomEvent('reading:text-editing')); }
   });
+  // 文字模式保留浏览器的选择/输入默认行为，暂停作者组件的点击与快捷键。
+  for (const type of ['click', 'pointerdown', 'mousedown', 'keydown']) {
+    document.addEventListener(type, event => {
+      if (!textEditing) return;
+      event.stopImmediatePropagation();
+      if (type === 'click') event.preventDefault();
+    }, true);
+  }
   window.addEventListener('error', event => send('error', event.message || '模块资源加载失败'));
   window.addEventListener('unhandledrejection', event => send('error', String(event.reason)));
   window.addEventListener('DOMContentLoaded', () => {

@@ -12,6 +12,7 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
   const attrs = node.attrs as InteractiveModuleAttrs;
   const source = attrs.format === 'react' ? attrs.code : attrs.html;
   const [editing, setEditing] = useState(!source.trim());
+  const [textEditing, setTextEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const saveSource = (value: string, format = attrs.format) => {
@@ -43,7 +44,8 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
           ? <Input aria-label="模块标题" className="h-7 min-w-0 flex-1 text-xs" value={attrs.title} maxLength={120} onChange={event => updateAttributes({ title: event.target.value })} />
           : <span className="min-w-0 flex-1 truncate px-1 text-xs font-medium">{attrs.title}</span>}
         {editable && <>
-          <Button variant="ghost" size="icon-xs" aria-label="编辑代码" onClick={() => { setEditing(true); setError(''); }}><Code2 /></Button>
+          {!editing && attrs.format === 'react' && <Button variant="ghost" size="sm" aria-pressed={textEditing} onClick={() => setTextEditing(value => !value)}>{textEditing ? '完成文字编辑' : '编辑文字'}</Button>}
+          <Button variant="ghost" size="icon-xs" aria-label="编辑代码" onClick={() => { setTextEditing(false); setEditing(true); setError(''); }}><Code2 /></Button>
           <Button variant="ghost" size="icon-xs" aria-label="删除模块" onClick={deleteNode}><Trash2 /></Button>
         </>}
       </div>
@@ -61,6 +63,7 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
           <span>{attrs.width}%</span>
         </label>
       </div>}
+      {textEditing && !editing && editable && <p className="border-b border-border px-3 py-2 text-xs text-muted-foreground">点击虚线内的文字即可修改，自动保存；完成后恢复模块交互。</p>}
       {editing && editable ? <div className="grid gap-3 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <select aria-label="代码格式" value={attrs.format} disabled={busy} className="rounded border border-input bg-background p-1 text-xs"
@@ -87,6 +90,7 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
           <Button size="sm" disabled={busy || !source.trim()} onClick={() => void show()}>{busy ? '正在准备…' : '显示'}</Button>
         </div>
       </div> : source ? <InteractiveModuleFrame html={attrs.html} code={attrs.code} format={attrs.format} title={attrs.title} state={attrs.state}
+        texts={attrs.texts} textEditing={editable && textEditing} onTextsChange={editable ? texts => updateAttributes({ texts }) : undefined}
         onStateChange={editable ? state => updateAttributes({ state }) : undefined} />
         : <div className="px-4 py-8 text-sm text-muted-foreground">尚未添加模块代码</div>}
     </NodeViewWrapper>

@@ -4,6 +4,7 @@ import { Node } from '@tiptap/react';
 export const MODULE_HTML_LIMIT = 512 * 1024;
 export const MODULE_STATE_LIMIT = 64 * 1024;
 export type ModuleState = Record<string, unknown>;
+export type ModuleTexts = Record<string, string>;
 export type ModuleFormat = 'html' | 'react';
 export interface InteractiveModuleAttrs {
   version: number;
@@ -12,6 +13,7 @@ export interface InteractiveModuleAttrs {
   format: ModuleFormat;
   code: string;
   state: ModuleState;
+  texts: ModuleTexts;
   layout: 'block' | 'left' | 'right';
   width: number;
 }
@@ -31,6 +33,10 @@ export function isModuleState(value: unknown): value is ModuleState {
   } catch { return false; }
 }
 
+export function isModuleTexts(value: unknown): value is ModuleTexts {
+  return isModuleState(value) && Object.values(value).every(text => typeof text === 'string');
+}
+
 export function validateModuleAttrs(attrs: Record<string, unknown>): void {
   if ((attrs.version ?? 1) !== 1) throw new Error('交互模块版本不受支持');
   if (attrs.format !== undefined && (typeof attrs.format !== 'string' || !['html', 'react'].includes(attrs.format))) throw new Error('模块代码格式不受支持');
@@ -38,6 +44,7 @@ export function validateModuleAttrs(attrs: Record<string, unknown>): void {
   if (attrs.html !== undefined && (typeof attrs.html !== 'string' || new TextEncoder().encode(attrs.html).byteLength > MODULE_HTML_LIMIT)) throw new Error('交互模块 HTML 超出限制');
   if (attrs.title !== undefined && (typeof attrs.title !== 'string' || attrs.title.length > 120)) throw new Error('交互模块标题不合法');
   if (attrs.state !== undefined && !isModuleState(attrs.state)) throw new Error('交互模块状态必须是有效的 JSON 对象（最多 64 KB）');
+  if (attrs.texts !== undefined && !isModuleTexts(attrs.texts)) throw new Error('模块文字必须是文本字典（最多 64 KB）');
   if (attrs.layout !== undefined && !['block', 'left', 'right'].includes(String(attrs.layout))) throw new Error('交互模块排版不受支持');
   if (attrs.width !== undefined && (typeof attrs.width !== 'number' || !Number.isFinite(attrs.width) || attrs.width < 25 || attrs.width > 100)) throw new Error('交互模块宽度必须为 25–100');
 }
@@ -56,6 +63,7 @@ export const InteractiveModule = Node.create({
       format: { default: 'html', rendered: false },
       code: { default: '', rendered: false },
       state: { default: {}, rendered: false },
+      texts: { default: {}, rendered: false },
       layout: { default: 'block', rendered: false },
       width: { default: 100, rendered: false },
     };

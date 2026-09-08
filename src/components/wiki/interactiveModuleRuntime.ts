@@ -1,4 +1,4 @@
-import { MODULE_HTML_LIMIT, type ModuleState } from '@/services/wiki/interactiveModule';
+import { MODULE_HTML_LIMIT, type ModuleState, type ModuleTexts } from '@/services/wiki/interactiveModule';
 import bridgeUrl from './interactiveModuleBridge.js?url&no-inline';
 
 export const MODULE_CHANNEL = 'reading-module-v1';
@@ -22,7 +22,7 @@ function parseModule(html: string): Document {
 export function validateModuleHtml(html: string): void { parseModule(html); }
 
 /** blob 文档继承宿主 CSP；宿主只需允许 blob 脚本，不需要 unsafe-inline/eval。 */
-export function createModuleRuntime(html: string, token: string, initialState: ModuleState, reactModule?: { code: string; css: string }) {
+export function createModuleRuntime(html: string, token: string, initialState: ModuleState, reactModule?: { code: string; css: string }, texts: ModuleTexts = {}) {
   const doc = parseModule(html);
   const urls: string[] = [];
   const blobUrl = (source: string, type: string) => {
@@ -53,6 +53,7 @@ export function createModuleRuntime(html: string, token: string, initialState: M
     boot.src = scriptUrl;
     boot.dataset.token = token;
     boot.dataset.state = JSON.stringify(initialState);
+    boot.dataset.texts = JSON.stringify(texts);
     doc.head.prepend(charset, policy, style, boot);
     if (reactModule) {
       const library = doc.createElement('script');
