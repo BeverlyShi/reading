@@ -72,7 +72,7 @@ export function TopicMaterialsRail({
         </div>
         <CollapsibleContent>
           {count === 0 && !adding && <p className="px-2 py-3 text-xs leading-relaxed text-muted-foreground">还没有关联资料。可以从资料库选择，或导入一份新资料。</p>}
-          <div className="mt-2 space-y-2">
+          <div className="mt-2 space-y-2 pl-3.5">
             {rows.map(({ book, id, sources }) => (
               <Attachment key={id} size="sm" className="w-full flex-nowrap rounded-lg border-border/50 bg-background/70">
                 <BookOpen className="size-3.5 shrink-0 text-muted-foreground" />
