@@ -1,6 +1,6 @@
 # 数据库结构与 Rust 命令
 
-> 最后核实：2026-09-02（画布线与大纲线退役收口：v83–v91 画布 / 大纲相关表保留无读写）· 画布老表
+> 最后核实：2026-09-08（wikiLink 原书 target 与书籍引用上下文；主题多层资料文件夹与子树移动；主题自定义模块支持 React/HTML 与文字编辑；学习主题 TipTap 原生文件与 book_ids 契约；SQLite 迁移未变）· 画布老表
 > （岛/簇/节点/边/大纲/产出物那一族）前端代码已一行不读不写，表与迁移历史原样保留、只剩 Rust 级联
 > 清理会顺手清行；**写作卡片画布（`canvas_cards` v83 / `canvas_components` v84 / `canvas_templates`
 > v85 / `canvas_regions` v86 / `canvas_card_media` v88）也已于 2026-08-30 随产品转向退役**，其中只有
@@ -15,6 +15,22 @@
 > `IF EXISTS`）。退役即弃数据，会话历史与证据台账不保留、没有导出路径；wiki 与画布的产物
 > 不在这些表里，不受影响。下方迁移历史里的 v47 / v50 / v70 / v71 / v72 只作建表口径的历史记录。
 > 下方迁移日志仍按当时落地事实记录，不因运行时代码删除而改写历史。
+
+## 学习主题文件契约（2026-09-08）
+
+学习主题正文保存为 wiki 根 `questions/标题.tiptap.json`，格式为 `{ format: "reading-topic", version: 1, head, doc, materials? }`：`doc` 是 TipTap 原生节点，`head` 保留完整 YAML 页头（含围栏、未知字段、注释和行尾符）。应用内身份仍使用 `questions/标题.md`，Rust 读写与列树负责映射，既有链接、引用及 SQLite 页面状态 key 不变。新主题直接创建 JSON；旧主题打开后转换并自动保存，旧 `.md` 留作备份；存在 JSON 时它是唯一事实源，读坏报错，绝不回退旧正文。删除主题同时清理原生文件和旧备份。
+
+`head` 中的 `book_ids: ["book-id", ...]` 表达与原始资料的多对多关联。同一ID可出现于不同主题；移出主题只更新该主题字段，不移动或删除 `books`。状态与关联定点修改页头，不改变原生正文。缺省数组等价于无显式关联。
+
+可选 `materials` 保存主题内的文件夹组织：`folders: [{ id, name, parentId }]` 支持多层（主题资料根不计层），校验父目录存在且无循环；移动文件夹只改其 parentId，后代及资料归属保持不变，`placements: { "book:<id>" | "wiki:<rel>": folderId | null }` 表达资料位置。缺省位于根目录；未显式设置位置的已引用知识页继承其书籍组原书位置，显式 null 表示根。删除文件夹将直接资料和子文件夹上移，不删除资料库文件；同份资料在不同主题独立组织。组织信息由 `useWikiDocument` 直接传给资料栏，与正文共用自动保存、失败重试和审查保护，不参与图谱索引、不新增 SQLite 表。
+
+`wikiLink` 仍是行内节点：页面 `target` 保存完整 rel、`alias` 显示标题；原书 `target` 使用 `book:<id>`。可选 `bookId` 属性仅保存选取时的书籍上下文，缺省 null，不复制页面、不写入 `book_ids`。`wikiIndex` 直接从原生节点提取 `referenceBooks`（同一目标取首次带上下文的引用），正文原书目标保留在 `linkNames`，不计入悬空 wiki 链接；图谱从这些原书目标派生 link 边。删除／撤销正文引用会同步更新资料栏与图谱。书名分组属于视图投影，不落为 `materials.folders`。
+
+`nativeTopic.ts` 定义原生 envelope，`topicDocument.ts` 提供旧内容迁移与 schema 校验，`frontmatter.ts` 生成只读 Markdown 投影。索引摘要和链接使用投影，编辑保存和逐段审阅直接操作 JSON；磁盘读取、编辑归属和审阅快照均使用原始文件字符串。`frontmatter.ts` 解析为 `WikiMeta.bookIds`，`wikiIndex.ts` 传播为 `WikiPage.bookIds`；来源页既有的单值 `book_id` 及旧主题正文链接继续生效。一书多来源按完整索引派生，不将 `bookIdToSource` 的首项视作全部来源。关系图由主题的 `bookIds` 增加到原书的关联边。
+
+该关联不使用 SQLite 的旧 `topics` 分组，也不新增或修改数据库迁移。组件/导航接线见 [状态与导航](state-navigation.md) 和 [实施方案](../实施-主题学习工作台-20260908.md)。
+
+主题支持 `interactiveModule` 原子块：`version: 1`、`title`、`format: html/react`（旧节点默认 html）、自包含 `html` 或 JSX/TSX `code`、JSON 对象 `state`、独立文字字典 `texts`（最多 64 KB，旧节点默认空对象）、`layout: block/left/right`、百分比 `width: 25–100`。属性随原生文档保存，未新增数据库表；schema 和属性值在 `topicDocument.ts` 校验。Markdown 投影只包含模块标题，源码与交互状态不进入正文索引。接入规范见 [主题交互容器](../实施-主题交互容器-20260908.md)。
 
 ## 迁移
 

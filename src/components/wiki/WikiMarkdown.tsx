@@ -32,7 +32,7 @@ import type { WikiPageType } from '@/services/wiki/wikiIndex';
 // 与样式对不上。别名固定指向 rehype-katex 实际解析到的那一份 CSS，见 vite/vitest config。
 import 'katex-rehype.css';
 
-export function WikiMarkdown({ body, names, fromType, rel, onOpenPage }: {
+export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBook }: {
   /** 已剥掉 frontmatter 的正文 */
   body: string;
   names: WikiNameIndex;
@@ -40,6 +40,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage }: {
   /** 当前页面的 rel：正文里相对路径的图片按它所在目录解析 */
   rel?: string;
   onOpenPage: (rel: string) => void;
+  onOpenBook?: (bookId: string) => void;
 }) {
   const text = useMemo(() => preprocessWikiLinks(body, names, fromType), [body, names, fromType]);
 
@@ -85,6 +86,12 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage }: {
                   {children}
                 </sup>
               );
+            }
+            if (target.kind === 'book') {
+              return onOpenBook ? <a href={href} title="阅读原书"
+                onClick={event => { event.preventDefault(); onOpenBook(target.bookId); }}
+                className="text-primary no-underline hover:underline cursor-pointer">{children}</a>
+                : <span title="原书当前不可用" className="text-muted-foreground/70">{children}</span>;
             }
             if (target.kind === 'page') {
               return (

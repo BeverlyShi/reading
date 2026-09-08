@@ -22,6 +22,8 @@ export interface WikiEditorContextValue {
   fromType?: WikiPageType;
   /** 点 `[[链接]]` 跳过去；出处角标另带 blockId，要求打开后滚到那一段 */
   onOpenPage: OpenPeek;
+  onOpenBook?: (bookId: string) => void;
+  books?: Array<{ id: string; title: string }>;
 }
 
 const EMPTY: WikiEditorContextValue = {

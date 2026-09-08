@@ -1,0 +1,26 @@
+import { buildNameIndex, resolveName } from './pageView';
+import type { WikiIndex, WikiPage } from './wikiIndex';
+
+/** 一书的全部来源，以及与来源直接相连的知识页；不沿知识页继续扩散。 */
+export function collectBookKnowledge(index: WikiIndex, bookId: string) {
+  const names = buildNameIndex(index);
+  const sources = [...new Set(index.bookIdToSources.get(bookId) ?? [])]
+    .map(rel => index.byRel.get(rel))
+    .filter((page): page is WikiPage => page?.type === 'source');
+  const knowledge = new Map<string, WikiPage>();
+  for (const source of sources) {
+    const targets = [
+      ...source.outLinks, ...Object.values(source.relations).flat(),
+      ...(index.backlinks.get(source.rel) ?? []),
+    ];
+    for (const target of targets) {
+      const page = index.byRel.get(target) ?? resolveName(names, target, source.type);
+      if (page?.type === 'concept' || page?.type === 'entity') knowledge.set(page.rel, page);
+    }
+  }
+  return [
+    { label: '来源笔记', pages: sources },
+    { label: '概念', pages: [...knowledge.values()].filter(page => page.type === 'concept') },
+    { label: '实体', pages: [...knowledge.values()].filter(page => page.type === 'entity') },
+  ];
+}

@@ -1,5 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { getYouTubeVideoId } from '@/services/youtube';
+import { YouTubePlayer } from './YouTubePlayer';
 import { getContentRawText } from '@/services/contentRawService';
 import { parsePosition, formatParaPosition } from '@/types/reader';
 import type { ReaderHandle } from '@/types/reader';
@@ -235,6 +237,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
     // ── Derive theme colors ───────────────────────────────────────────────────
     const themeBg = READER_BG;
     const themeFg = READER_FG;
+    const youtubeVideoId = getYouTubeVideoId(book.sourceUrl);
 
     if (loading) {
       return (
@@ -251,6 +254,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
         style={{ backgroundColor: themeBg, color: themeFg }}
         onMouseUp={handleMouseUp}
       >
+        {youtubeVideoId && <YouTubePlayer key={`${book.id}:${youtubeVideoId}`} videoId={youtubeVideoId} />}
         <article
           ref={articleRef}
           className="mx-auto px-8 py-10 prose prose-neutral max-w-[720px]"

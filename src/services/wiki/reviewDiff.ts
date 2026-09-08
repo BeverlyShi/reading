@@ -31,6 +31,8 @@ export interface ReviewChange {
   snapshotIndex: number;
   /** 页头的改动——4b 显示成「页面元信息已更新」，不当正文段 */
   isFrontmatter: boolean;
+  /** 原生文档节点：批注转换为可读内容展示，写回仍用原始节点。 */
+  isTiptap?: boolean;
 }
 
 interface Op {
@@ -112,6 +114,7 @@ function makeChange(
     anchorIndex,
     snapshotIndex,
     isFrontmatter,
+    ...(removed?.block.kind === 'tiptap' || added?.block.kind === 'tiptap' ? { isTiptap: true } : {}),
   };
 }
 

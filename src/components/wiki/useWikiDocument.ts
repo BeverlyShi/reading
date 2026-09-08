@@ -13,16 +13,20 @@
  * 审查只针对应用外面改的内容，用户自己写的从不进审查流（见 usePageReview）。
  * 反过来，真有待审查的改动时正文只读（editable=false）：先审查再写，免得两边的改动混在一起。
  *
- * 页头（frontmatter）与文件末尾的空白永远由这里逐字节原样拼回——磁盘 markdown 是唯一
- * 事实源，没编辑过的字节不许动。文件可能被外部 agent 改写，所以窗口重新聚焦时重读一次，
- * 但手上还有没落盘的改动时不重读。
+ * 主题正文保存为 TipTap JSON，页头保留在 envelope.head；其他页的 frontmatter 与文末空白
+ * 仍逐字节拼回 Markdown。文件可能被外部 agent 改写，所以窗口重新聚焦时重读一次，
+ * 手上还有没落盘的改动时不重读；原生未知结构报错，避免被编辑器静默删减。
  *
  * 不管的两件事：wikiStore 的 dirty 是全局单值，多栏会互相覆盖，仍只由主栏管；
  * 源码模式也留在主栏（预览栏不给这个开关），切回所见即所得时调 rebuildEditor 重建编辑器。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { splitFrontmatter } from '@/services/wiki/frontmatter';
+import type { JSONContent } from '@tiptap/react';
+import { setQuestionBookIds, splitFrontmatter } from '@/services/wiki/frontmatter';
+import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
+import { migrateTopicMarkdown, validateTopicDoc } from '@/services/wiki/topicDocument';
+import { EMPTY_TOPIC_MATERIALS, validateTopicMaterials, type TopicMaterials } from '@/services/wiki/topicMaterials';
 import { readFile } from '@/services/wiki/wikiService';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -35,6 +39,8 @@ import { useWikiAutoSave, type WikiSaveState } from './useWikiAutoSave';
  * 另外两段保存时原样拼回。body 一定是 text 的后缀，所以 head 直接按长度切就够。
  */
 export function splitEditable(text: string): { head: string; body: string; tail: string } {
+  const native = parseNativeTopic(text);
+  if (native) return { head: native.head, body: '', tail: '' };
   const { body } = splitFrontmatter(text);
   const head = text.slice(0, text.length - body.length);
   const tail = /\s*$/.exec(body)?.[0] ?? '';
@@ -55,6 +61,15 @@ export interface WikiDocument {
   /** 正文草稿（不含页头、不含文末空白） */
   draft: string;
   setDraft: (body: string) => void;
+  /** 主题正文直接持有原生节点；非主题页面继续使用 draft。 */
+  document: JSONContent | undefined;
+  setDocument: (doc: JSONContent) => void;
+  /** 更新主题页的 book_ids 页头，不重建正文编辑器 */
+  setBookIds: (bookIds: string[]) => void;
+  materials: TopicMaterials;
+  setMaterials: (materials: TopicMaterials) => void;
+  /** 当前页头 + 正文草稿 + 文末空白，供输出等动作先 flush 后取同一版本 */
+  fullText: string;
   loading: boolean;
   error: string | null;
   /** 编辑器重建 key：换页面/换模式/外部改写都靠它，与 rel 拼着用 */
@@ -65,6 +80,7 @@ export interface WikiDocument {
   editable: boolean;
   review: PageReview;
   saveState: WikiSaveState;
+  flush: () => Promise<boolean>;
   unsaved: boolean;
   /** `[[` 补全菜单开关：开着这期间不落盘 */
   setSuggesting: (active: boolean) => void;
@@ -75,49 +91,75 @@ export function useWikiDocument(rel: string): WikiDocument {
   const root = useWikiStore(s => s.root);
   const { index, updatePageSoon } = useWikiIndex();
   const pageType = index.byRel.get(rel)?.type;
+  const isTopic = rel.startsWith('questions/');
 
   const [content, setContent] = useState('');
   const [draft, setDraft] = useState('');
+  const [document, setDocument] = useState<JSONContent>();
+  // 主题资料关联只改页头；暂存的新页头让正文编辑器保持同一实例与选区
+  const [headOverride, setHeadOverride] = useState<string | null>(null);
+  const [materialsOverride, setMaterialsOverride] = useState<TopicMaterials | null>(null);
+  // 导入回调可能早于首次 readFile 完成；先记住关联，读取成功后再套到那一版页头。
+  const [pendingBookIds, setPendingBookIds] = useState<string[] | null>(null);
   // 编辑器只在挂载时吃一次正文，换页面/换模式/外部改写都靠这个 key 重建
   const [editorKey, setEditorKey] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadedIdentity, setLoadedIdentity] = useState('');
+  const identity = `${root}\0${rel}`;
   /** `[[` 补全菜单开着：这期间不落盘 */
   const [suggesting, setSuggesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const lastFocusReadAt = useRef(0);
 
   // 正文那段（body）由 draft 持有，这里只要页头与文末空白，保存时原样拼回
-  const { head, tail } = useMemo(() => splitEditable(content), [content]);
-  // 存回磁盘的整份文件：页头与文末空白照旧，中间换成草稿
-  const composed = head + draft.replace(/\s+$/, '') + tail;
-  const unsaved = !loading && !error && composed !== content;
+  const { head: originalHead, tail } = useMemo(() => splitEditable(content), [content]);
+  const head = headOverride ?? originalHead;
+  const native = useMemo(() => isTopic ? migrateTopicMarkdown(content) : null, [content, isTopic]);
+  const materials = materialsOverride ?? native?.materials ?? EMPTY_TOPIC_MATERIALS;
+  // 主题保存 JSON，Markdown 页仍原样拼回；索引/导出投影不参与这里的保存。
+  const composed = useMemo(() => native && document
+    ? serializeNativeTopic({ ...native, ...(materialsOverride ? { materials: materialsOverride } : {}), head, doc: document })
+    : head + draft.replace(/\s+$/, '') + tail, [native, document, head, draft, tail, materialsOverride]);
+  const unsaved = loadedIdentity === identity && !loading && !error && composed !== content;
 
   /** 撤销一条 AI 改动会改写磁盘文件，新全文直接顶上来，省一次回读 */
   const applyExternalContent = useCallback((next: string) => {
+    const nextDocument = isTopic ? migrateTopicMarkdown(next).doc : undefined;
+    if (nextDocument) validateTopicDoc(nextDocument);
     setContent(next);
-    setDraft(splitEditable(next).body);
+    setHeadOverride(null);
+    setMaterialsOverride(null);
+    setDraft(isTopic ? '' : splitEditable(next).body);
+    setDocument(nextDocument);
     setEditorKey(k => k + 1);
-  }, []);
+  }, [isTopic]);
 
   const review = usePageReview(rel, content, pageType, applyExternalContent);
   // 有待审查改动 = 先审查再写：正文只读，处理完（或点「全部保留」）自动恢复
   const editable = review.state !== 'dirty';
 
-  const { state: saveState } = useWikiAutoSave({
+  const { state: saveState, flush } = useWikiAutoSave({
     root,
     rel,
     text: composed,
     baseline: content,
-    enabled: !loading && !error && editable,
+    enabled: loadedIdentity === identity && !loading && !error && editable,
     // 补全菜单开着时先别落盘：半截的 `[[` 没必要进 git（内容仍记着，flush 不会丢）
     paused: suggesting,
     onSaved: useCallback((text: string) => {
       // 基线跟上，dirty 归零；同时把审查快照推到这一版——自己写的不该变成待审查条目
       setContent(text);
-      review.noteUserSave(text);
+      const savedHead = splitEditable(text).head;
+      setHeadOverride(current => current === savedHead ? null : current);
+      const savedMaterials = parseNativeTopic(text)?.materials;
+      setMaterialsOverride(current => JSON.stringify(current) === JSON.stringify(savedMaterials) ? null : current);
+      // 自动迁移可能先于审阅行读完；格式转换不能顺手接受尚未审阅的外部正文。
+      const migrationOnly = isTopic && !parseNativeTopic(content)
+        && serializeNativeTopic(migrateTopicMarkdown(content)) === text;
+      if (!migrationOnly && review.state !== 'dirty') review.noteUserSave(text);
       // 正文里新写的 `[[链接]]` 得让全库索引看见，关系图才跟得上；攒一下只重读这一页，不为每次落盘扫全库
       updatePageSoon(rel);
-    }, [review, updatePageSoon, rel]),
+    }, [review, updatePageSoon, rel, isTopic, content]),
   });
 
   // 换文件（rel 变）= 整页重读。上一页欠着的落盘由 useWikiAutoSave 的 flush 负责
@@ -129,55 +171,83 @@ export function useWikiDocument(rel: string): WikiDocument {
     readFile(root, rel)
       .then(text => {
         if (!alive) return;
-        setContent(text);
-        setDraft(splitEditable(text).body);
-        setEditorKey(k => k + 1);
+        applyExternalContent(text);
+        setLoadedIdentity(identity);
       })
       .catch((e: unknown) => {
         if (!alive) return;
         setError(e instanceof Error ? e.message : '读取失败');
       })
       .finally(() => { if (alive) setLoading(false); });
+    setPendingBookIds(null);
     return () => { alive = false; };
-  }, [root, rel]);
+  }, [root, rel, identity, applyExternalContent]);
 
   // 窗口重新聚焦时重读磁盘（2 秒内不重复读）：外部 agent 刚改完的内容切回来就能看见。
   // 手上还有没落盘的改动就不读——屏幕上那一版永远优先。内容真变了才重建编辑器，
   // 否则光标会无缘无故被打回开头。
   useEffect(() => {
     if (!root || unsaved || saveState !== 'saved') return;
+    let alive = true;
     const onFocus = () => {
       const now = Date.now();
       if (now - lastFocusReadAt.current < 2000) return;
       lastFocusReadAt.current = now;
       readFile(root, rel)
         .then(text => {
-          setContent(prev => {
-            if (text === prev) return prev;
-            setDraft(splitEditable(text).body);
-            setEditorKey(k => k + 1);
-            return text;
-          });
+          if (!alive) return;
+          if (text !== content) applyExternalContent(text);
+          setError(null);
         })
-        .catch(() => { /* 文件可能刚被外部删掉/改名，静默留住当前内容即可 */ });
+        .catch((e: unknown) => {
+          if (alive && isTopic) setError(e instanceof Error ? e.message : '主题读取失败');
+        });
     };
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [root, rel, unsaved, saveState]);
+    return () => { alive = false; window.removeEventListener('focus', onFocus); };
+  }, [root, rel, unsaved, saveState, content, applyExternalContent, isTopic]);
 
   const rebuildEditor = useCallback(() => { setEditorKey(k => k + 1); }, []);
+  const setMaterials = useCallback((next: TopicMaterials) => {
+    if (!isTopic || loading || error || loadedIdentity !== identity || !editable) return;
+    validateTopicMaterials(next);
+    setMaterialsOverride(next);
+  }, [isTopic, loading, error, loadedIdentity, identity, editable]);
+  const setBookIds = useCallback((bookIds: string[]) => {
+    const ids = [...new Set(bookIds.map(id => id.trim()).filter(Boolean))];
+    if (loading || error) {
+      setPendingBookIds(ids);
+      return;
+    }
+    const next = setQuestionBookIds(composed, ids);
+    setHeadOverride(splitEditable(next).head);
+  }, [composed, error, loading]);
+
+  useEffect(() => {
+    if (loading || error || pendingBookIds === null) return;
+    const next = setQuestionBookIds(composed, pendingBookIds);
+    setHeadOverride(splitEditable(next).head);
+    setPendingBookIds(null);
+  }, [composed, error, loading, pendingBookIds]);
 
   return {
     content,
     draft,
     setDraft,
-    loading,
+    document,
+    setDocument,
+    setBookIds,
+    materials,
+    setMaterials,
+    fullText: composed,
+    loading: loading || (!error && loadedIdentity !== identity),
     error,
     editorKey,
     rebuildEditor,
     editable,
     review,
     saveState,
+    flush,
     unsaved,
     setSuggesting,
     pageType,

@@ -42,6 +42,28 @@ describe('buildRelationMap', () => {
     expect(describeMapEdge(graph.edges[0], graph)).toContain('的原文书籍是');
   });
 
+  it('主题页 book_ids 生成原书关系边，且同书可关联多个主题', async () => {
+    const graph = await build({
+      'questions/A.md': page('book_ids: [book1, book2]'),
+      'questions/B.md': page('book_ids: [book1]'),
+    }, [{ id: 'book1', title: '书一' }, { id: 'book2', title: '书二' }]);
+    expect(graph.edges.flatMap(edge => edge.relations)).toEqual([
+      { source: id('questions/A.md'), target: 'book:book1', kind: 'book' },
+      { source: id('questions/B.md'), target: 'book:book1', kind: 'book' },
+      { source: id('questions/A.md'), target: 'book:book2', kind: 'book' },
+    ]);
+  });
+
+  it('只有主题页的 book_ids 能生成书节点，其他页面的未知字段不冒充归属', async () => {
+    const graph = await build({
+      'questions/主题.md': page('book_ids: [book1]'),
+      'concepts/概念.md': page('book_ids: [book2]'),
+      'entities/实体.md': page('book_ids: [book3]'),
+      '输出/输出.md': page('book_ids: [book4]'),
+    }, [{ id: 'book1', title: '主题书' }, { id: 'book2', title: '概念书' }, { id: 'book3', title: '实体书' }, { id: 'book4', title: '输出书' }]);
+    expect(graph.nodes.filter(node => node.type === 'book').map(node => node.bookId)).toEqual(['book1']);
+  });
+
   it('双向链接和多类关系只画一条边，保留所有语义与方向并突出冲突', async () => {
     const graph = await build({
       'questions/A.md': page('relations:\n  related: [B]\n  depends_on: [B]\n  conflicts_with: [B]', '[[B]] [[B]] [[不存在]] [[A]]'),

@@ -103,7 +103,7 @@ describe('地图 · 引用到正文', () => {
     const paragraphs = editor.getJSON().content!;
     expect(paragraphs[1].content).toEqual([
       { type: 'text', text: '熟悉感 ' },
-      { type: 'wikiLink', attrs: { raw: '[[提取练习]]', target: '提取练习', alias: null, blockId: null } },
+      { type: 'wikiLink', attrs: { raw: '[[提取练习]]', target: '提取练习', alias: null, blockId: null, bookId: null } },
       { type: 'text', text: '和掌握感容易混淆。' },
     ]);
     expect(paragraphs[2].content).toEqual([{ type: 'text', text: '最后一段。' }]);

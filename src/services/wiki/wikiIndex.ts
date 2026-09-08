@@ -16,8 +16,10 @@
 
 import { stripBlockId } from './blockIds';
 import { parsePage, type QuestionStatus, type WikiRelations } from './frontmatter';
-import { extractLinks, normalizeLinkTarget } from './links';
+import { extractLinks, normalizeLinkRel, normalizeLinkTarget } from './links';
 import { listTree, readFile, type WikiEntry } from './wikiService';
+import { bookIdFromTarget, collectReferenceBooks } from './bookReference';
+import { parseNativeTopic } from './nativeTopic';
 
 export type WikiPageType = 'question' | 'source' | 'concept' | 'entity' | 'output';
 
@@ -53,6 +55,10 @@ export interface WikiPage {
   mergedFrom: string[];
   relations: WikiRelations;
   bookId: string | null;
+  /** 学习主题直接关联的原书 id；来源页仍使用 bookId */
+  bookIds?: string[];
+  /** 正文知识引用的书籍上下文，不等于显式关联原书。 */
+  referenceBooks?: Record<string, string>;
   /** 正文首段的一行摘要（已去掉链接语法与行内标记，最多 SUMMARY_MAX 字）；没有正文就是空串 */
   summary: string;
   /** 正文链接里解析成功的目标（rel） */
@@ -71,6 +77,8 @@ export interface WikiIndex {
   /** rel → 链到它的页面 rel[]（正文 outLinks + relations 一起反推） */
   backlinks: Map<string, string[]>;
   bookIdToSource: Map<string, string>;
+  /** book id → all来源页 rel；bookIdToSource 保留首条兼容旧入口 */
+  bookIdToSources: Map<string, string[]>;
   warnings: string[];
   /** 本轮读取失败被跳过的页；增量重建要把它们原样传下去，警告才不会凭空消失 */
   readFailures: string[];
@@ -88,6 +96,7 @@ export function emptyWikiIndex(): WikiIndex {
     byType: { question: [], source: [], concept: [], entity: [], output: [] },
     backlinks: new Map(),
     bookIdToSource: new Map(),
+    bookIdToSources: new Map(),
     warnings: [],
     readFailures: [],
   };
@@ -136,6 +145,8 @@ type PageSeed =
       mergedFrom: string[];
       relations: WikiRelations;
       bookId: string | null;
+      bookIds: string[];
+      referenceBooks?: Record<string, string>;
       summary: string;
       linkNames: string[];
       parseWarnings: string[];
@@ -170,6 +181,7 @@ function summaryFromBody(body: string): string {
 
 function seedFromText(rel: string, text: string, mtimeMs: number | null): PageSeed {
   const parsed = parsePage(text);
+  const native = parseNativeTopic(text);
   return {
     rel,
     type: pageTypeOf(rel)!,
@@ -180,6 +192,8 @@ function seedFromText(rel: string, text: string, mtimeMs: number | null): PageSe
     mergedFrom: parsed.meta.mergedFrom,
     relations: parsed.meta.relations,
     bookId: parsed.meta.bookId,
+    bookIds: parsed.meta.bookIds,
+    referenceBooks: native ? collectReferenceBooks(native.doc) : {},
     summary: summaryFromBody(parsed.body),
     linkNames: extractLinks(parsed.body),
     parseWarnings: parsed.warnings,
@@ -213,6 +227,8 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
       mergedFrom: seed.mergedFrom,
       relations: seed.relations,
       bookId: seed.bookId,
+      bookIds: seed.bookIds,
+      referenceBooks: seed.referenceBooks ?? {},
       summary: seed.summary,
       outLinks: [],
       danglingLinks: [],
@@ -222,8 +238,11 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
     index.byRel.set(rel, page);
     index.byType[type].push(page);
     rawLinks.set(rel, seed.linkNames);
-    if (page.type === 'source' && page.bookId && !index.bookIdToSource.has(page.bookId)) {
-      index.bookIdToSource.set(page.bookId, rel);
+    if (page.type === 'source' && page.bookId) {
+      const sources = index.bookIdToSources.get(page.bookId);
+      if (sources) sources.push(rel);
+      else index.bookIdToSources.set(page.bookId, [rel]);
+      if (!index.bookIdToSource.has(page.bookId)) index.bookIdToSource.set(page.bookId, rel);
     }
   }
 
@@ -247,6 +266,11 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
   }
   const warnedNames = new Set<string>();
   const resolve = (name: string, from: WikiPage): string | null => {
+    const rel = normalizeLinkRel(name);
+    if (rel) {
+      const exact = index.byRel.get(rel) ?? (!rel.toLowerCase().endsWith('.md') ? index.byRel.get(`${rel}.md`) : undefined);
+      if (exact) return exact.rel;
+    }
     const bucket = byName.get(normalizeLinkTarget(name));
     if (!bucket || bucket.length === 0) return null;
     const hit = bucket.find(p => p.type === from.type) ?? bucket[0];
@@ -268,6 +292,7 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
 
   for (const page of index.byRel.values()) {
     for (const name of rawLinks.get(page.rel) ?? []) {
+      if (bookIdFromTarget(name)) continue;
       const target = resolve(name, page);
       if (target) {
         if (!page.outLinks.includes(target)) page.outLinks.push(target);
@@ -345,6 +370,8 @@ export function updateWikiIndexPage(
         mergedFrom: page.mergedFrom,
         relations: page.relations,
         bookId: page.bookId,
+        bookIds: page.bookIds ?? [],
+        referenceBooks: page.referenceBooks,
         summary: page.summary,
         linkNames: page.linkNames,
         parseWarnings: page.parseWarnings,

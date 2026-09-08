@@ -28,6 +28,7 @@ import { ListItem, TaskItem, TaskList, getListMarker } from '@tiptap/extension-l
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { BLOCK_ID_RE, BLOCK_ID_TAIL } from '@/services/wiki/blockIds';
 import { WIKI_BLOCK_NAMES } from '@/services/wiki/remarkWikiBlocks';
+import { InteractiveModule } from './interactiveModule';
 
 // @tiptap/markdown 序列化文本节点时无条件做两件我们担不起的事：HTML 实体编码（`<` → `&lt;`）
 // 和反斜杠转义（`snake_case` → `snake\_case`）。两者都没有开关，方法本身还是 private，
@@ -250,6 +251,8 @@ export const WikiLink = Node.create({
       },
       target: { default: '' },
       alias: { default: null },
+      // 原生主题中记录从哪本书选取；不改变知识页的唯一身份。
+      bookId: { default: null },
       // 有块 id = 出处角标：指向源页面的某一段（NodeView 据此画成上标序号）
       blockId: { default: null },
     };
@@ -854,6 +857,7 @@ export const wikiMarkdownExtensions = [
   MathBlock,
   MathInline,
   WikiLink,
+  InteractiveModule,
 ];
 
 let manager: MarkdownManager | null = null;
@@ -865,7 +869,10 @@ function getManager(): MarkdownManager {
 
 /** markdown → 编辑器文档（正文，不含 frontmatter） */
 export function markdownToDoc(markdown: string): JSONContent {
-  return unnestBlockIds(getManager().parse(markdown), 0);
+  const doc = unnestBlockIds(getManager().parse(markdown), 0);
+  // 空 markdown 会解析成没有子节点的 doc；补一个段落才能显示占位提示并承接光标。
+  if (!doc.content?.length) doc.content = [{ type: 'paragraph' }];
+  return doc;
 }
 
 /**

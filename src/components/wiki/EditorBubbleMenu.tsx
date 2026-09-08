@@ -6,7 +6,7 @@
  * 选中的字本身一个都不改。菜单项是一张表，按 kind 过滤（同 slashMenu 的口径）。
  *
  * 浮层的定位交给 Tiptap 的 BubbleMenu（@tiptap/react/menus），这里只画样子：选区空、
- * 编辑器只读、或 `[[` 补全/`/` 菜单正开着（suppressed）时整个不挂，免得两个弹层叠一起。
+ * 编辑器只读时不挂；`[[` 补全/`/` 菜单正开着（suppressed）时只隐藏，免得两个弹层叠一起。
  */
 
 import { useEditorState, type Editor } from '@tiptap/react';
@@ -93,13 +93,15 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCiteParag
       instance ? bubbleItems(kind).map(item => item.isActive?.(instance) ?? false) : [],
   });
 
-  if (!editor || suppressed || !editor.isEditable) return null;
+  if (!editor || !editor.isEditable) return null;
 
   const items = bubbleItems(kind);
 
   return (
     <BubbleMenu
       editor={editor}
+      // 卸载会注销插件、重建全部 plugin view，连带关闭刚打开的补全菜单并丢失焦点。
+      style={{ display: suppressed ? 'none' : undefined }}
       className="flex items-center gap-0.5 rounded-lg border border-border bg-background p-1 shadow-lg"
     >
       {items.map((item, i) => {

@@ -17,13 +17,14 @@ import { cn } from '@/lib/utils';
 import { countOutputCitations } from './OutputCitations';
 import type { OpenPeek } from './peekContext';
 import { RelationGraph } from './RelationGraph';
-import { STATUS_DOT, typeDotClass } from './wikiVisuals';
+import { STATUS_DOT, STATUS_LABEL, typeDotClass } from './wikiVisuals';
 
 /** 右栏三档形态：full=400 整块，text=240 文字栏，icon=48 图标轨 */
 export type RailTier = 'full' | 'text' | 'icon';
 
-export function RailPanel({ tier, page, isMain, index, names, aside, onOpenPage, onGraphContainer, onResetMap, revealGraph = 0 }: {
+export function RailPanel({ tier, page, isMain, index, names, aside, onOpenPage, onGraphContainer, onResetMap, revealGraph = 0, className }: {
   tier: RailTier;
+  className?: string;
   /** 聚焦页：右栏这一刻在讲的那一页 */
   page: WikiPage;
   /** 聚焦的是不是主栏——决定 aside（要文档钩子的那几行）能不能用 */
@@ -68,7 +69,7 @@ export function RailPanel({ tier, page, isMain, index, names, aside, onOpenPage,
 
   if (tier === 'full') {
     return (
-      <aside className="w-[400px] shrink-0 h-full overflow-y-auto border-l border-border px-4 py-5 space-y-4 transition-[width] duration-200">
+      <aside className={cn('w-[400px] shrink-0 h-full overflow-y-auto border-l border-border px-4 py-5 space-y-4 transition-[width] duration-200', className)}>
         {graphBody()}
       </aside>
     );
@@ -82,6 +83,7 @@ export function RailPanel({ tier, page, isMain, index, names, aside, onOpenPage,
       className={cn(
         'shrink-0 h-full relative border-l border-border transition-[width] duration-200',
         tier === 'icon' ? 'w-12' : 'w-[240px]',
+        className,
       )}
     >
       {tier === 'text' ? (
@@ -158,7 +160,7 @@ export function PageBrief({ page, index, names, onOpenPage }: {
       {page.type === 'question' && (
         <div className="flex items-center gap-2">
           <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
-          <span className="text-[12px] text-muted-foreground">{page.status}</span>
+          <span className="text-[12px] text-muted-foreground">{STATUS_LABEL[page.status]}</span>
         </div>
       )}
       {concepts.length > 0 && (

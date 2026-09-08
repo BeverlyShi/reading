@@ -1,0 +1,79 @@
+import { MODULE_HTML_LIMIT, type ModuleState, type ModuleTexts } from '@/services/wiki/interactiveModule';
+import bridgeUrl from './interactiveModuleBridge.js?url&no-inline';
+
+export const MODULE_CHANNEL = 'reading-module-v1';
+
+function parseModule(html: string): Document {
+  if (new TextEncoder().encode(html).byteLength > MODULE_HTML_LIMIT) throw new Error('模块 HTML 最多 512 KB');
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  for (const script of doc.querySelectorAll('script')) {
+    if (script.hasAttribute('src') || (script.type && !['text/javascript', 'application/javascript', 'application/json'].includes(script.type))) {
+      throw new Error('请使用自包含 HTML 和普通 JavaScript；外部脚本与模块导入暂不支持');
+    }
+  }
+  for (const element of doc.querySelectorAll('*')) {
+    for (const attr of element.attributes) {
+      if (/^on/i.test(attr.name) || /^\s*javascript:/i.test(attr.value)) throw new Error('请使用 addEventListener 绑定交互事件');
+    }
+  }
+  return doc;
+}
+
+export function validateModuleHtml(html: string): void { parseModule(html); }
+
+/** blob 文档继承宿主 CSP；宿主只需允许 blob 脚本，不需要 unsafe-inline/eval。 */
+export function createModuleRuntime(html: string, token: string, initialState: ModuleState, reactModule?: { code: string; css: string }, texts: ModuleTexts = {}) {
+  const doc = parseModule(html);
+  const urls: string[] = [];
+  const blobUrl = (source: string, type: string) => {
+    const url = URL.createObjectURL(new Blob([source], { type }));
+    urls.push(url);
+    return url;
+  };
+  try {
+    // 禁止作者替换策略、基址、刷新或嵌入其他文档。
+    doc.querySelectorAll('meta, base, iframe, frame, frameset, object, embed, link').forEach(element => element.remove());
+    const scriptUrl = new URL(bridgeUrl, window.location.href).href;
+    const reactUrl = new URL('/module-runtime/react.js', window.location.href).href;
+    for (const script of doc.querySelectorAll('script')) {
+      if (script.type === 'application/json') continue;
+      const runner = doc.createElement('script');
+      runner.src = scriptUrl;
+      runner.dataset.source = script.textContent ?? '';
+      script.replaceWith(runner);
+    }
+    const policy = doc.createElement('meta');
+    policy.httpEquiv = 'Content-Security-Policy';
+    policy.content = `default-src 'none'; script-src ${scriptUrl} ${reactModule ? reactUrl : ''} blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'`;
+    const charset = doc.createElement('meta');
+    charset.setAttribute('charset', 'utf-8');
+    const style = doc.createElement('style');
+    style.textContent = 'html{overflow-x:hidden}body{display:flow-root;margin:0;box-sizing:border-box;min-width:0}*,*::before,*::after{box-sizing:border-box}img,svg,canvas{max-width:100%}';
+    const boot = doc.createElement('script');
+    boot.src = scriptUrl;
+    boot.dataset.token = token;
+    boot.dataset.state = JSON.stringify(initialState);
+    boot.dataset.texts = JSON.stringify(texts);
+    doc.head.prepend(charset, policy, style, boot);
+    if (reactModule) {
+      const library = doc.createElement('script');
+      library.src = reactUrl;
+      const styles = doc.createElement('style');
+      styles.textContent = reactModule.css;
+      doc.head.append(styles, library);
+      const root = doc.createElement('div');
+      root.id = 'reading-module-root';
+      const runner = doc.createElement('script');
+      runner.src = scriptUrl;
+      runner.dataset.source = reactModule.code;
+      doc.body.append(root, runner);
+    }
+    return {
+      url: blobUrl(`<!doctype html>${doc.documentElement.outerHTML}`, 'text/html'),
+      dispose: () => urls.forEach(url => URL.revokeObjectURL(url)),
+    };
+  } catch (error) {
+    urls.forEach(url => URL.revokeObjectURL(url));
+    throw error;
+  }
+}

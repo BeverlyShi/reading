@@ -1,0 +1,67 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+    a { color: #3457D5; } a:hover { color: #2743B5; }
+    .gn { width: 180px; height: 44px; box-sizing: border-box; padding: 0 9px; border-radius: 10px; display: flex; align-items: center; }
+    .gt { font-size: 11px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .gc { display: inline-block; font-size: 10px; line-height: 10px; padding: 3px 5px; border-radius: 6px; margin-right: 5px; vertical-align: 1px; letter-spacing: 0.02em; }
+  </style>
+</helmet>
+<div style="width: 320px; height: 720px; box-sizing: border-box; background: #f4f4f5; padding: 20px 40px; display: flex; flex-direction: column; gap: 14px;">
+
+  <div style="display: flex; flex-direction: column; gap: 3px;">
+    <div style="font-size: 12px; font-weight: 500; color: #3457D5; letter-spacing: 0.04em;">新版</div>
+    <div style="font-size: 11px; color: #a1a1a1; line-height: 1.5;">同一右栏 · 同一批数据</div>
+  </div>
+
+  <div style="width: 240px; box-sizing: border-box; background: #ffffff; border: 1px solid #e5e5e5; border-radius: 14px; padding: 16px;">
+
+    <div style="position: relative; display: flex; flex-direction: column; align-items: center; gap: 26px;">
+
+      <svg viewBox="0 0 208 184" style="position: absolute; inset: 0; width: 208px; height: 184px; pointer-events: none;" aria-hidden="true">
+        <path d="M 104 44 C 104 56, 96 58, 96 70" fill="none" stroke="#3457D5" stroke-width="1" stroke-dasharray="2 3"></path>
+        <path d="M 104 114 C 104 126, 112 128, 112 140" fill="none" stroke="#a5b1c7" stroke-width="1"></path>
+      </svg>
+
+      <div class="gn" style="border: 1px solid #e5e5e5; background: #ffffff;">
+        <div class="gt" style="color: rgba(37,37,37,0.8);"><span class="gc" style="background: #f0f0f0; color: #8a8a8a;">输出</span>什么是 KV cache</div>
+      </div>
+
+      <div class="gn" style="background: #3457D5;">
+        <div class="gt" style="color: #ffffff;"><span class="gc" style="background: rgba(255,255,255,0.22); color: #ffffff;">问题</span>harness 层是智能的一部分还是临时脚手架</div>
+      </div>
+
+      <div class="gn" style="border: 1px solid #3457D5; background: #f5f7fe; flex-direction: column; justify-content: center; align-items: stretch; gap: 2px;">
+        <div style="font-size: 11px; line-height: 1.45; color: #2743B5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><span class="gc" style="background: rgba(52,87,213,0.10); color: #2743B5;">总结</span>lilian-weng-harness-engineering</div>
+        <div style="display: flex; align-items: center; gap: 4px; font-size: 10px; color: #8a8a8a;">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none;" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path></svg>
+          <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Harness Engineering for Self-Driving</span>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 7px; font-size: 11px; color: #8a8a8a; line-height: 1.6;">
+    <div style="display: flex; gap: 7px;"><span style="color: #0E9F6E; flex: none;">1</span><span>全部节点 180 × 44,一档尺寸</span></div>
+    <div style="display: flex; gap: 7px;"><span style="color: #0E9F6E; flex: none;">2</span><span>类型直接写字,不再需要图例</span></div>
+    <div style="display: flex; gap: 7px;"><span style="color: #0E9F6E; flex: none;">3</span><span>书名收进节点,不再有第三档尺寸</span></div>
+    <div style="display: flex; gap: 7px;"><span style="color: #0E9F6E; flex: none;">4</span><span>标题可显示字数 13 → 22,长标题不再截断</span></div>
+  </div>
+
+  <div style="margin-top: 4px; padding-top: 12px; border-top: 1px solid #e5e5e5; font-size: 11px; color: #a1a1a1; line-height: 1.7;">
+    图例整块删掉后,右栏省出约 90px 高度——比 chip 占掉的还多。
+  </div>
+
+</div>
+</x-dc>
+</body>
+</html>

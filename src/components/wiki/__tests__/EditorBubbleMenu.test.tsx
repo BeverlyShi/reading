@@ -1,10 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 
 import { EditorBubbleMenu, bubbleItems } from '@/components/wiki/EditorBubbleMenu';
 import { wikiEditorExtensions } from '@/components/wiki/wikiEditorExtensions';
+import { createSlashMenu } from '@/components/wiki/slashMenu';
 
 // jsdom 不排版，ProseMirror 的坐标计算与浮层定位都要这几样
 const rects = () => [] as unknown as DOMRectList;
@@ -19,8 +20,10 @@ function Harness({ editable, suppressed, onReady }: {
   suppressed: boolean;
   onReady: (editor: Editor) => void;
 }) {
+  const [suggesting, setSuggesting] = useState(false);
+  const [slashMenu] = useState(() => createSlashMenu({ getKind: () => 'wiki', onActiveChange: setSuggesting }));
   const editor = useEditor({
-    extensions: wikiEditorExtensions,
+    extensions: [...wikiEditorExtensions, slashMenu],
     content: '<p>hello world</p>',
     editable,
   });
@@ -28,7 +31,7 @@ function Harness({ editable, suppressed, onReady }: {
 
   return (
     <>
-      <EditorBubbleMenu editor={editor} kind="wiki" suppressed={suppressed} />
+      <EditorBubbleMenu editor={editor} kind="wiki" suppressed={suppressed || suggesting} />
       <EditorContent editor={editor} />
     </>
   );
@@ -49,6 +52,56 @@ async function selectWord(editor: Editor) {
 const boldButton = () => screen.queryByRole('button', { name: '加粗' });
 
 describe('EditorBubbleMenu', () => {
+  it('插入面板保留正文焦点，键盘和鼠标使用同一个选中项', async () => {
+    const editor = await mount();
+    await act(async () => { editor.commands.setContent('<p></p>'); });
+    await act(async () => { editor.chain().focus().insertContent('/').run(); });
+    const first = await screen.findByRole('option', { name: /正文/ });
+    expect(first).toHaveAttribute('aria-selected', 'true');
+    expect(editor.view.dom).toHaveFocus();
+    await act(async () => { fireEvent.keyDown(editor.view.dom, { key: 'ArrowDown' }); });
+    expect(screen.getByRole('option', { name: /标题 2/ })).toHaveAttribute('aria-selected', 'true');
+    await act(async () => { fireEvent.pointerMove(screen.getByRole('option', { name: /分割线/ })); });
+    expect(screen.getByRole('option', { name: /分割线/ })).toHaveAttribute('aria-selected', 'true');
+    await act(async () => { fireEvent.keyDown(editor.view.dom, { key: 'Enter' }); });
+    expect(editor.getJSON().content?.some(node => node.type === 'horizontalRule')).toBe(true);
+    expect(editor.state.doc.textContent).not.toContain('/');
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('正文里的关键词驱动筛选，无结果时可退格恢复并按 Escape 关闭', async () => {
+    const editor = await mount();
+    await act(async () => { editor.commands.setContent('<p></p>'); });
+    await act(async () => { editor.chain().focus().insertContent('/fgx').run(); });
+    expect(await screen.findByRole('option', { name: /分割线/ })).toBeVisible();
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    await act(async () => { editor.commands.insertContent('zzz'); });
+    expect(await screen.findByText('没有匹配的内容，试试其他关键词')).toBeVisible();
+    expect(screen.queryByRole('option')).toBeNull();
+    await act(async () => {
+      const { from } = editor.state.selection;
+      editor.commands.deleteRange({ from: from - 3, to: from });
+    });
+    expect(await screen.findByRole('option', { name: /分割线/ })).toHaveAttribute('aria-selected', 'true');
+    expect(editor.view.dom).toHaveFocus();
+    await act(async () => { fireEvent.keyDown(editor.view.dom, { key: 'Escape' }); });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(editor.state.doc.textContent).toBe('/fgx');
+  });
+
+  it('输入 / 后菜单保持打开，选择列表后仍可继续输入', async () => {
+    const editor = await mount();
+    await act(async () => { editor.commands.setContent('<p></p>'); });
+    await act(async () => { editor.chain().focus().insertContent('/').run(); });
+    const item = await screen.findByText('无序列表');
+    expect(item).toBeVisible();
+    await act(async () => { fireEvent.mouseDown(item); });
+    await act(async () => { editor.commands.insertContent('列表内容'); });
+    expect(editor.isActive('bulletList')).toBe(true);
+    expect(editor.state.doc.textContent).toBe('列表内容');
+    expect(screen.queryByText('无序列表')).toBeNull();
+  });
+
   it('选区为空时不出', async () => {
     const editor = await mount();
     await act(async () => { editor.chain().focus().setTextSelection(3).run(); });

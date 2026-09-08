@@ -9,10 +9,10 @@
  * （光标与 undo 栈都在那个实例上）。
  */
 
-import { type ReactNode } from 'react';
+import { type ReactNode, type Ref } from 'react';
 import { cn } from '@/lib/utils';
 
-export function ColumnFrame({ width, bare, dot, title, titleHint, actions, accent, focused, onFocusIn, bodyClassName, dataPeek, children }: {
+export function ColumnFrame({ width, bare, dot, title, titleHint, actions, accent, focused, onFocusIn, bodyClassName, bodyRef, dataPeek, children }: {
   /** 栏宽（px）：多栏模式下主栏与预览栏等宽，由外壳按栏数算；bare 时忽略 */
   width: number;
   /** 单页模式：去掉卡片外壳与栏头，宽度改为撑满 */
@@ -32,6 +32,7 @@ export function ColumnFrame({ width, bare, dot, title, titleHint, actions, accen
   onFocusIn?: () => void;
   /** 内容区内边距由调用方给（主栏比预览栏宽松） */
   bodyClassName?: string;
+  bodyRef?: Ref<HTMLDivElement>;
   /** 栏区横向滚动定位用的标记 */
   dataPeek?: string;
   children: ReactNode;
@@ -61,7 +62,7 @@ export function ColumnFrame({ width, bare, dot, title, titleHint, actions, accen
           {actions}
         </div>
       )}
-      <div className={cn('flex-1 min-h-0 overflow-y-auto', bodyClassName)}>{children}</div>
+      <div ref={bodyRef} className={cn('flex-1 min-h-0 overflow-y-auto', bodyClassName)}>{children}</div>
     </section>
   );
 }

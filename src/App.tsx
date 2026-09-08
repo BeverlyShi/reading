@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
 import { FullScreenReaderPage } from './pages/FullScreenReaderPage';
 import { WikiPage } from './pages/WikiPage';
 import { QuestionsPage } from './pages/QuestionsPage';
 import { LibraryPage } from './pages/LibraryPage';
-import { MaterialsPage } from './pages/MaterialsPage';
-import { OutputPage } from './pages/OutputPage';
+import { BookSpacePage } from './pages/BookSpacePage';
+import type { WikiPageNavigation } from './pages/WikiPage';
 import { OutputDocPage } from './pages/OutputDocPage';
 import { useNavigationStack } from './hooks/useNavigationStack';
 import { useBookStore } from './stores/bookStore';
@@ -14,7 +14,8 @@ import { Toaster } from '@/components/ui/sonner';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 import { OnboardingKeyDialog } from '@/components/OnboardingKeyDialog';
 import { ImportModal } from '@/components/ImportModal';
-import { NAV_RAIL_WIDTH, NavRail, type TabKey } from '@/components/NavRail';
+import { AppNavigation, type TabKey } from '@/components/AppNavigation';
+import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { AppTopBar } from '@/components/AppTopBar';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
 import { initExtensionImportListener } from '@/services/extensionImportService';
@@ -23,22 +24,20 @@ import { isOutputRel } from '@/services/output/outputService';
 import { confirmDialog } from '@/lib/nativeDialog';
 import { toast } from 'sonner';
 
-// 问题导向知识库 · 批1a：四 tab 应用壳——左栏纯导航（问题/书库/资料/输出），内容全在正文区展开。
+// 顶部主导航（主题/资料库），wiki 页面可从主题和原文阅读器打开。
 // 详情页（整屏阅读 / wiki 页 / 输出文档）同样走导航栈，返回回来时那一屏。
 type AppView =
-  // tab 主视图；library 可带 topicId 进二级（string = 某主题，null = 未整理，缺省 = 一级）
-  | { page: 'tab'; tab: TabKey; topicId?: string | null }
-  // 知识库改造 · 批0a：整屏阅读。点书不再寄生在画布的阅读栏里，阅读自己就是一屏。
-  // topicId = 从哪个主题点进来的（string = 某主题，null = 未整理，缺省 = 无主题上下文），
-  // 顶栏面包屑「书库 / 主题名 / 书名」靠它回跳。
-  | { page: 'reader'; bookId: string; topicId?: string | null }
+  // tab 主视图
+  | { page: 'tab'; tab: TabKey }
+  // 资料库文件夹：选中的 wiki 路径绑定根目录，阅读返回时保留选择。
+  | { page: 'bookSpace'; bookId: string; selectedRoot?: string | null; selectedRel?: string | null }
+  // 整屏阅读沿用导航栈，返回打开原文时所在的主题、资料库或书籍空间。
+  | { page: 'reader'; bookId: string }
   // wiki 区域 · 批1：自选磁盘目录里的一页 markdown（rel = 相对 wiki 根的路径）。
   // 同样走导航栈：从哪进来返回哪去。
   | { page: 'wiki'; rel: string }
-  // 输出 tab · 批1：一篇自己写的文档，同样是 wiki 根里的 markdown（`输出/` 下）。
+  // 旧输出文档的兼容编辑入口，保留已有链接与内容（wiki 根 `输出/` 下）。
   | { page: 'outputDoc'; rel: string };
-
-const SIDEBAR_COLLAPSED_KEY = 'librarySidebar.collapsed';
 
 function App() {
   // 轻量导航栈（BEV-190 / P0-3）：push=进入新屏、replace=原屏换参、back=回来时那一屏。
@@ -46,26 +45,16 @@ function App() {
   // 返回都回「来时那一屏」（评审决策 B）。
   const nav = useNavigationStack<AppView>({ page: 'tab', tab: 'questions' });
   const view = nav.current;
+  const bookSpaceNavigation = useRef<WikiPageNavigation>(null);
+  const wikiRoot = useWikiStore(s => s.root);
+  const immersive = useAppTopBarStore(s => s.immersive);
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
-  // 导入面板：侧栏「＋」与空白态「导入内容」共用同一个实例
+  // 导入面板：页面操作与空白态「导入内容」共用同一个实例
   const [importOpen, setImportOpen] = useState(false);
-  // 导航栏收起态（跨会话记住）：收起后只剩一条 56px 的图标栏
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(
-    () => localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1',
-  );
-  const collapseSidebar = useCallback((v: boolean) => {
-    setSidebarCollapsed(v);
-    localStorage.setItem(SIDEBAR_COLLAPSED_KEY, v ? '1' : '0');
-  }, []);
-
-  // 导航栏当前宽度发布到 :root：NavRail 自己吃这个变量，fixed 的浮层（放大关系图的遮罩）
-  // 也据此从它的右边缘起，让导航栏一直亮着可点。用 layout effect 写，避免收起态先闪一帧宽的。
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    root.style.setProperty('--nav-rail-w', `${sidebarCollapsed ? NAV_RAIL_WIDTH.collapsed : NAV_RAIL_WIDTH.expanded}px`);
-    return () => { root.style.removeProperty('--nav-rail-w'); };
-  }, [sidebarCollapsed]);
-
+  /** 当前导入是否由某个主题发起；关联只回写这一页 */
+  const [importTopic, setImportTopic] = useState<{ root: string; rel: string; folderId: string | null } | null>(null);
+  const [topicImports, setTopicImports] = useState<Array<{ id: number; root: string; rel: string; folderId: string | null; ids: string[] }>>([]);
+  const topicImportSeq = useRef(0);
   // 浏览器插件导入：全局只挂一次监听（模块级防重，见 extensionImportService），
   // 收到正文即走既有文章导入链路入库，与当前在哪一屏无关。
   useEffect(() => { initExtensionImportListener(); }, []);
@@ -83,26 +72,22 @@ function App() {
     return 'questions';
   }, [nav.stack]);
 
-  // 书库点书 → 整屏阅读（知识库改造 · 批0a：阅读不再寄生在画布的阅读栏里，也就不用为开书 ensure 项目）。
+  // 原文与快速阅读入口 → 整屏阅读；资料库文件夹主点击先进入书籍空间。
   // transcript 未转写完成时无正文可读，沿用旧内容库的提示，不进空阅读器。
   // 已经停在阅读屏时换书 = 横跳（replace，不入栈），返回仍回来时那一屏。
-  // 主题上下文顺手带进阅读屏（顶栏面包屑用）：从书库二级点进来的带那个主题，
-  // 阅读屏内换书沿用当前这本的主题，别的入口（侧栏 / wiki）没有上下文。
-  const openBookFromSidebar = useCallback((bookId: string) => {
+  const openBookFromSidebar = useCallback(async (bookId: string) => {
+    if (view.page === 'bookSpace' && !await bookSpaceNavigation.current?.flush()) return;
     const book = useBookStore.getState().books.find(b => b.id === bookId);
     if (!book) return;
     if (book.format === 'transcript' && !book.transcriptReady) {
       toast('转写完成后即可阅读');
       return;
     }
-    const topicId = view.page === 'reader' ? view.topicId
-      : view.page === 'tab' && view.tab === 'library' ? view.topicId
-      : undefined;
-    const next = { page: 'reader', bookId, topicId } as const;
+    const next = { page: 'reader', bookId } as const;
     if (view.page === 'reader') nav.replace(next); else nav.push(next);
   }, [nav, view]);
 
-  // 输出清单点文档 → 编辑页；编辑页里改名换了文件路径也走这里（replace，不入栈）——
+  // 旧输出编辑页改名后更新文件路径（replace，不入栈）——
   // 改名换的是同一篇的路径，不该在返回栈里多出一层「改名前的那一篇」。
   // 自动保存最多让改动在盘外待 800ms，离开不必确认（存失败才拦，见 selectTab 的 dirty）。
   const openOutputDoc = useCallback((rel: string) => {
@@ -117,6 +102,7 @@ function App() {
   // 正编辑着没保存就换文件：确认一次再丢（页面自己的返回按钮同款确认，见 WikiPage）。
   // 确认框走 confirmDialog（WKWebView 的 window.confirm 永远返回假，会把用户卡在页面里）。
   const openWikiPage = useCallback(async (rel: string) => {
+    if (view.page === 'bookSpace' && !await bookSpaceNavigation.current?.flush()) return;
     if (view.page === 'wiki' || view.page === 'outputDoc') {
       if (view.rel === rel) return;
       if (useWikiStore.getState().dirty && !await confirmDialog('有未保存的修改，确定离开吗？')) return;
@@ -126,95 +112,86 @@ function App() {
   }, [nav, view]);
 
   // 切 tab = 横跳（replace，不压栈）：从详情页切走同样只换当前这一屏。
-  // 再点一次当前 tab 回到它的一级（书库二级的 topicId 一并丢掉）。
+  // 再点一次当前 tab 仍由导航栈负责切换当前视图。
   const selectTab = useCallback(async (tab: TabKey) => {
+    if (view.page === 'bookSpace' && !await bookSpaceNavigation.current?.flush()) return;
     if ((view.page === 'wiki' || view.page === 'outputDoc')
       && useWikiStore.getState().dirty
       && !await confirmDialog('有未保存的修改，确定离开吗？')) return;
     nav.replace({ page: 'tab', tab });
   }, [nav, view.page]);
 
-  // 书库一级 ↔ 二级：同一个 tab 内换参，走 replace
-  const openLibraryTopic = useCallback((topicId: string | null) => {
-    nav.replace({ page: 'tab', tab: 'library', topicId });
-  }, [nav]);
-
-  // 阅读屏顶栏面包屑：点「书库」回一级、点主题名回那个主题页。面包屑是「跳到那一层」，
+  // 阅读屏顶栏面包屑：点「资料库」回一级。面包屑是「跳到那一层」，
   // 不是「弹回来时那一屏」，所以切根（reset）——阅读屏连同它上面的层一起离开。
   const openLibraryRootFromReader = useCallback(() => {
     nav.reset({ page: 'tab', tab: 'library' });
   }, [nav]);
-  const openLibraryTopicFromReader = useCallback((topicId: string | null) => {
-    nav.reset({ page: 'tab', tab: 'library', topicId });
-  }, [nav]);
-
   // 稳定引用：书库把它当 prop 收下（每渲染换一个新函数会让下游 effect 反复重跑）
-  const openImport = useCallback(() => setImportOpen(true), []);
-
-  // 书库二级回一级（面包屑与书库页共用同一个动作）
-  const backToLibraryRoot = useCallback(() => {
-    nav.replace({ page: 'tab', tab: 'library' });
-  }, [nav]);
+  const openImport = useCallback(() => {
+    setImportTopic(null);
+    setImportOpen(true);
+  }, []);
+  const openImportForTopic = useCallback((rel: string, folderId: string | null) => {
+    const root = useWikiStore.getState().root;
+    if (!root) return;
+    setImportTopic({ root, rel, folderId });
+    setImportOpen(true);
+  }, []);
 
   return (
     <>
-      <div className="flex flex-row h-screen bg-background">
-        {/* 左栏纯导航：问题 / 书库 / 资料 + 收起 + 设置 */}
-        <NavRail
-          collapsed={sidebarCollapsed}
-          onToggleCollapse={() => collapseSidebar(!sidebarCollapsed)}
+      <div className="flex flex-col h-screen bg-background">
+        <AppNavigation
           active={activeTab}
           onSelect={tab => void selectTab(tab)}
           onOpenSettings={() => setApiSettingsOpen(true)}
+          immersive={view.page === 'reader' && immersive}
         />
-        {/* 正文区：统一顶栏（书库/阅读）+ 三个 tab / 阅读器 / wiki 页 */}
-        <main className="flex-1 min-w-0 h-full overflow-hidden flex flex-col">
-          {/* 书库/阅读共用这一条顶栏：两个分支渲染的是同一个组件、同一个位置，切页不重建，
-              面包屑位置零跳动。别的屏（问题/资料/wiki）自带头部，这里不挂。
-              红绿灯不论导航栏展开还是收起都落在侧边栏里，顶栏不用给它让位 */}
+        <main className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col">
+          {/* 书库/阅读共享页面操作顶栏；其他页面保留自己的头部。 */}
           {view.page === 'reader' ? (
             <AppTopBar
               scene="reader"
-              topicId={view.topicId}
               bookId={view.bookId}
               onBack={nav.back}
               onOpenLibraryRoot={openLibraryRootFromReader}
-              onOpenLibraryTopic={openLibraryTopicFromReader}
             />
           ) : view.page === 'tab' && view.tab === 'library' ? (
             <AppTopBar
               scene="library"
-              topicId={view.topicId}
-              onBack={view.topicId !== undefined ? backToLibraryRoot : undefined}
-              onOpenLibraryRoot={backToLibraryRoot}
-              onOpenLibraryTopic={openLibraryTopic}
+              onOpenLibraryRoot={openLibraryRootFromReader}
             />
           ) : null}
-          <div className="flex-1 min-h-0 overflow-hidden">
+          <div id="app-page-panel" role="tabpanel" aria-labelledby={`app-tab-${activeTab}`} className="flex-1 min-h-0 overflow-hidden">
             {view.page === 'tab' && view.tab === 'questions' && (
               <QuestionsPage onOpenPage={rel => void openWikiPage(rel)} />
             )}
             {view.page === 'tab' && view.tab === 'library' && (
               <LibraryPage
-                topicId={view.topicId}
-                onOpenTopic={openLibraryTopic}
-                onBackToTopics={backToLibraryRoot}
+                onOpenBookSpace={bookId => nav.push({ page: 'bookSpace', bookId })}
                 onOpenBook={openBookFromSidebar}
                 onOpenWikiPage={rel => void openWikiPage(rel)}
                 onImport={openImport}
               />
             )}
-            {view.page === 'tab' && view.tab === 'materials' && (
-              <MaterialsPage onOpenPage={rel => void openWikiPage(rel)} />
-            )}
-            {view.page === 'tab' && view.tab === 'output' && (
-              <OutputPage onOpenDoc={openOutputDoc} />
+            {view.page === 'bookSpace' && (
+              <BookSpacePage
+                key={`${wikiRoot}:${view.bookId}`}
+                bookId={view.bookId}
+                selectedRel={view.selectedRoot === wikiRoot ? view.selectedRel : undefined}
+                onSelectPage={selectedRel => nav.replace({ ...view, selectedRoot: wikiRoot, selectedRel })}
+                navigationRef={bookSpaceNavigation}
+                onBack={nav.back}
+                onOpenBook={openBookFromSidebar}
+                onOpenPage={rel => void openWikiPage(rel)}
+              />
             )}
             {/* 知识库改造 · 批0a：整屏阅读。key 跟随 bookId，换书整页重挂 */}
             {view.page === 'reader' && (
               <FullScreenReaderPage
                 key={view.bookId}
                 bookId={view.bookId}
+                onOpenPage={rel => void openWikiPage(rel)}
                 onBack={nav.back}
               />
             )}
@@ -224,8 +201,12 @@ function App() {
                 key={view.rel}
                 rel={view.rel}
                 onBack={nav.back}
+                onOpenTopicsRoot={() => nav.reset({ page: 'tab', tab: 'questions' })}
                 onOpenPage={rel => void openWikiPage(rel)}
                 onOpenBook={openBookFromSidebar}
+                onImport={folderId => openImportForTopic(view.rel, folderId)}
+                importEvent={topicImports.find(item => item.root === wikiRoot && item.rel === view.rel)}
+                onImportConsumed={id => setTopicImports(items => items.filter(item => item.id !== id))}
               />
             )}
             {/* 输出 tab · 批1：一篇输出文档的块编辑器。key 跟随 rel，换文档整页重挂 */}
@@ -243,7 +224,16 @@ function App() {
           </div>
         </main>
       </div>
-      <ImportModal open={importOpen} onOpenChange={setImportOpen} />
+      <ImportModal
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        onImported={ids => {
+          if (importTopic) {
+            const id = ++topicImportSeq.current;
+            setTopicImports(items => [...items, { id, ...importTopic, ids }]);
+          }
+        }}
+      />
       <ApiKeySettingsDialog open={apiSettingsOpen} onOpenChange={setApiSettingsOpen} />
       {/* BYOK 首次引导：两把必填 Key 都没有时弹一次，「去设置」直接开上面那个弹窗 */}
       <OnboardingKeyDialog onOpenSettings={() => setApiSettingsOpen(true)} />

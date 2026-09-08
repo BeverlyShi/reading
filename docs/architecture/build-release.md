@@ -1,6 +1,6 @@
 # 构建、发布与 App 权限配置
 
-> 最后核实：2026-07-08 · 依据：直接读取配置文件
+> 最后核实：2026-09-08（自定义模块运行时构建与 CSP；原生红绿灯几何校正） · 依据：直接读取配置文件
 
 ## 现状（重要）
 
@@ -16,6 +16,8 @@ pnpm dev:branch <分支名>    # 一键起某分支的 worktree 开发版（见�
 pnpm tauri build           # 本地生产构建（beforeBuildCommand: pnpm build → ../dist）
 pnpm tsc --noEmit          # 类型检查
 ```
+
+自定义模块运行时由 `scripts/react-module-plugin.ts` 使用 esbuild 单独打包：开发服务提供 `/module-runtime/react.js`，生产构建输出同路径静态资源，供隔离 iframe 加载 React 与已内置 UI 组件。桥接脚本保持 `?url&no-inline` 外部资源；Tauri 开发/生产 CSP 的 `script-src` 均允许 `blob:`，无需 `unsafe-inline` 或 `unsafe-eval`。接入契约见 [主题自定义模块](../实施-主题交互容器-20260908.md)。
 
 ## 本地开发提速（2026-07-07）
 
@@ -35,7 +37,7 @@ pnpm tsc --noEmit          # 类型检查
 
 | 文件 | 作用 |
 |---|---|
-| `src-tauri/tauri.conf.json` | App 出厂设置：产品名 `Wenji`（窗口标题「问集」）、identifier `com.tauri-app.reading-sby`（改名不动，沿用老数据目录）、窗口 1280×900（dragDrop 关闭）、bundle targets: `["app","dmg"]`（macOS 只出这两种）、category/copyright/最低系统版本、安全节 |
+| `src-tauri/tauri.conf.json` | App 出厂设置：产品名 `Wenji`（窗口标题「问集」）、identifier `com.tauri-app.reading-sby`（改名不动，沿用老数据目录）、窗口 1280×900、Overlay 标题栏与 `trafficLightPosition: { x: 12, y: 30 }`（对齐 56px 主导航）、bundle targets: `["app","dmg"]`（macOS 只出这两种）、category/copyright/最低系统版本、安全节 |
 | `src-tauri/Info.plist` | macOS 打包时合并进 app 的 Info.plist：`CFBundleDisplayName` = 问集（文件名保持 ASCII 的 Wenji） |
 | `src-tauri/capabilities/default.json` | 主窗口权限清单（Tauri 2 capability 体系） |
 | `src-tauri/capabilities/zhihu-fetch.json` | 知乎抓取 WebView 的独立权限（BEV-201） |

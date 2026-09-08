@@ -28,7 +28,9 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 import { BLOCK_CLASS, gridClass } from './wikiBlockStyles';
 import { WikiInlineImage } from './WikiInlineImage';
+import { InteractiveModuleView } from './InteractiveModuleView';
 import { useWikiEditorContext } from './wikiEditorContext';
+import { bookIdFromTarget } from '@/services/wiki/bookReference';
 import { typeDotClass } from './wikiVisuals';
 // 顶层 katex 0.18 自己那份 CSS：类名都带 katex- 前缀，与阅读态引的 rehype-katex 0.16
 // 那份（类名不带前缀）选择器不重叠，两份同时加载互不干扰。
@@ -67,10 +69,10 @@ function consumeMathBlockEdit(): boolean {
   return true;
 }
 
-function MathView({ node, updateAttributes, selected, display }: NodeViewProps & { display: boolean }) {
+function MathView({ node, updateAttributes, selected, display, editor }: NodeViewProps & { display: boolean }) {
   const raw = String(node.attrs.raw ?? '');
   const latex = stripMathDelimiters(raw, display);
-  const [editing, setEditing] = useState(() => display && consumeMathBlockEdit());
+  const [editing, setEditing] = useState(() => editor.isEditable && display && consumeMathBlockEdit());
   const [draft, setDraft] = useState(latex);
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
@@ -87,7 +89,7 @@ function MathView({ node, updateAttributes, selected, display }: NodeViewProps &
     if (editing) inputRef.current?.focus();
   }, [editing]);
 
-  const openEditor = () => { setDraft(latex); setEditing(true); };
+  const openEditor = () => { if (editor.isEditable) { setDraft(latex); setEditing(true); } };
 
   // 没改就什么都不做：updateAttributes 会触发一次 onUpdate，凭空把页面标脏
   const commit = () => {
@@ -224,15 +226,22 @@ function WikiLinkView(props: NodeViewProps) {
 }
 
 function PlainLinkView({ node, selected }: NodeViewProps) {
-  const { names, fromType, onOpenPage } = useWikiEditorContext();
+  const { names, fromType, onOpenPage, onOpenBook, books } = useWikiEditorContext();
   const target = String(node.attrs.target ?? '');
+  const bookId = bookIdFromTarget(target);
+  const book = books?.find(item => item.id === bookId);
   const alias = node.attrs.alias == null ? null : String(node.attrs.alias);
   const page = useMemo(() => resolveName(names, target, fromType), [names, target, fromType]);
   const label = alias ?? target;
 
   return (
     <NodeViewWrapper as="span" className={`inline ${selected ? SELECTED_RING : ''}`}>
-      {page ? (
+      {bookId && onOpenBook && (!books || book) ? (
+        <span contentEditable={false} title={`阅读《${book?.title ?? label}》原文`}
+          onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
+          onClick={e => { e.preventDefault(); onOpenBook(bookId); }}
+          className="text-primary cursor-pointer hover:underline">{label}</span>
+      ) : page ? (
         <span
           contentEditable={false}
           title={page.rel}
@@ -244,7 +253,7 @@ function PlainLinkView({ node, selected }: NodeViewProps) {
           {label}
         </span>
       ) : (
-        <span contentEditable={false} title="这个页面还不存在" className="text-muted-foreground/70">
+        <span contentEditable={false} title={bookId ? '原书当前不可用' : '这个页面还不存在'} className="text-muted-foreground/70">
           {label}
         </span>
       )}
@@ -390,13 +399,13 @@ function CitationView(props: NodeViewProps) {
                 打开来源
               </button>
             )}
-            <button
+            {props.editor.isEditable && <button
               onMouseDown={e => e.preventDefault()}
               onClick={() => { setOpen(false); deleteNode(); }}
               className="h-6 px-2 rounded-md text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
             >
               去掉出处
-            </button>
+            </button>}
           </div>
         </PopoverContent>
       </Popover>
@@ -431,6 +440,12 @@ const NODE_VIEWS: Record<string, () => ReturnType<typeof ReactNodeViewRenderer>>
   wikiContainer: () => ReactNodeViewRenderer(ContainerView),
   wikiLink: () => ReactNodeViewRenderer(WikiLinkView),
   image: () => ReactNodeViewRenderer(ImageView),
+  interactiveModule: () => ReactNodeViewRenderer(InteractiveModuleView, {
+    attrs: ({ node }) => ({
+      'data-layout': String(node.attrs.layout),
+      style: `--module-width: ${Number(node.attrs.width)}%`,
+    }),
+  }),
 };
 
 /**

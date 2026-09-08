@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { Editor } from '@tiptap/react';
 import { allowSlashAt, filterSlashItems } from '@/components/wiki/slashMenu';
 import { wikiEditorExtensions } from '@/components/wiki/wikiEditorExtensions';
-import { docToMarkdown } from '@/services/wiki/markdownRoundtrip';
+import { docToMarkdown, markdownToDoc } from '@/services/wiki/markdownRoundtrip';
 
 describe('/ 菜单候选', () => {
   it('空查询给全部，输出文档比 wiki 页面多「标题 1」与「引用段落」', () => {
@@ -46,15 +46,14 @@ describe('/ 菜单候选', () => {
 
 /**
  * 在一个空段落里跑一项，返回序列化后的 markdown。
- * 段落不能省：真编辑器里用户是在段落里敲的 `/`，而空文档（markdownToDoc('')）连段落都没有，
- * 各种 toggle 命令在那种文档上是空转的。
+ * 与新建页面共用 markdownToDoc('') 的初始化路径，空正文也要能执行格式命令。
  */
 function runItem(id: string, typed: string): string {
   const item = filterSlashItems(typed, 'output').find(i => i.id === id);
   if (!item) throw new Error(`没有这一项：${id}`);
   const editor = new Editor({
     extensions: wikiEditorExtensions,
-    content: { type: 'doc', content: [{ type: 'paragraph' }] },
+    content: markdownToDoc(''),
   });
   try {
     const { from } = editor.state.selection;

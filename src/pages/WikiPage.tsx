@@ -9,16 +9,23 @@
  * 源码模式（预览栏不给这个开关）与全局 dirty（wikiStore 的 dirty 是单值，只由主栏管）。
  */
 
-import { useCallback, useEffect, useMemo, useState, type ComponentProps } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useImperativeHandle, type ComponentProps, type Ref } from 'react';
 import { ChevronLeft, Code2, Eye } from 'lucide-react';
 import { buildNameIndex } from '@/services/wiki/pageView';
+import { pageTypeOf } from '@/services/wiki/wikiIndex';
+import { useBookStore } from '@/stores/bookStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
-import { WikiEditor } from '@/components/wiki/WikiEditor';
+import { WikiEditor, type WikiEditorHandle } from '@/components/wiki/WikiEditor';
 import { WikiReadingView } from '@/components/wiki/WikiReadingView';
 import { useOpenPeekOrNavigate } from '@/components/wiki/peekContext';
 import { SAVE_LABEL, useWikiDocument } from '@/components/wiki/useWikiDocument';
 import { cn } from '@/lib/utils';
+import { TopicMaterialsRail } from '@/components/wiki/TopicMaterialsRail';
+import { useTopicDraftIndex } from '@/components/wiki/useTopicDraftIndex';
+import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
+import { toast } from 'sonner';
+import { moveTopicMaterials } from '@/services/wiki/topicMaterials';
 
 /**
  * 编辑器外面这一薄层只为拿到「开预览栏」：节点在 WikiPage 里构造，却渲染在 WikiPageShell 的
@@ -30,22 +37,67 @@ function EditorSlot({ onOpenPage, ...rest }: ComponentProps<typeof WikiEditor>) 
   return <WikiEditor {...rest} onOpenPage={openLink} />;
 }
 
-export function WikiPage({ rel, onBack, onOpenPage, onOpenBook }: {
+export interface WikiPageNavigation {
+  flush: () => Promise<boolean>;
+}
+
+export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook, onImport, importEvent, onImportConsumed }: {
+  navigationRef?: Ref<WikiPageNavigation>;
   rel: string;
   onBack: () => void;
+  onOpenTopicsRoot?: () => void;
   /** 正文里的 wiki 链接、元信息里的关联页都走它跳转 */
   onOpenPage: (rel: string) => void;
   /** 来源页背后的书：页头「回原文」与关系图上的书籍 chip 走它开整屏阅读页 */
   onOpenBook: (bookId: string) => void;
+  /** 主题工作台左栏导入入口；普通 wiki 页不使用 */
+  onImport?: (folderId: string | null) => void;
+  /** 当前主题发起的导入结果；由文档自身安全合并进 book_ids */
+  importEvent?: { id: number; root: string; rel: string; ids: string[]; folderId?: string | null };
+  onImportConsumed?: (id: number) => void;
 }) {
   const setDirty = useWikiStore(s => s.setDirty);
+  const root = useWikiStore(s => s.root);
   // 编辑器的 NodeView 要靠它认 `[[链接]]`：与阅读态同一份索引，两态判断口径一致
   const { index } = useWikiIndex();
   const names = useMemo(() => buildNameIndex(index), [index]);
 
   const doc = useWikiDocument(rel);
-  const { content, draft, setDraft, loading, error, editorKey, editable, review, saveState } = doc;
+  useImperativeHandle(navigationRef, () => ({ flush: doc.flush }), [doc.flush]);
+  const { content, draft, setDraft, setBookIds, materials, setMaterials, flush, loading, error, editorKey, editable, review, saveState } = doc;
+  const page = index.byRel.get(rel);
+  const books = useBookStore(state => state.books);
+  const loadBooks = useBookStore(state => state.loadBooks);
+  // 应用默认从主题页启动，引用资料不能依赖用户先访问一次资料库。
+  useEffect(() => { void loadBooks().catch(() => toast.error('资料库读取失败，请重新打开主题重试')); }, [loadBooks]);
+  const displayIndex = useTopicDraftIndex(index, rel,
+    page?.type === 'question' && !loading && !error && editable ? doc.fullText : null);
+  const displayPage = displayIndex.byRel.get(rel);
+  const topicBookIds = useMemo(() => displayPage?.bookIds ?? [], [displayPage?.bookIds]);
   const [source, setSource] = useState(false);
+  const editorRef = useRef<WikiEditorHandle>(null);
+  const consumedImportIds = useRef(new Set<number>());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const changeTopicBooks = useCallback((bookIds: string[]) => {
+    const next = [...new Set(bookIds)];
+    setBookIds(next);
+  }, [setBookIds]);
+
+  useEffect(() => {
+    if (page?.type !== 'question' || loading || !!error || !editable || !root || importEvent?.root !== root || !importEvent || importEvent.rel !== rel || consumedImportIds.current.has(importEvent.id)) return;
+    consumedImportIds.current.add(importEvent.id);
+    changeTopicBooks([...topicBookIds, ...importEvent.ids]);
+    if (importEvent.folderId) {
+      const destination = materials.folders.some(folder => folder.id === importEvent.folderId) ? importEvent.folderId : null;
+      setMaterials(moveTopicMaterials(materials, importEvent.ids.map(id => `book:${id}`), destination));
+    }
+    onImportConsumed?.(importEvent.id);
+  }, [changeTopicBooks, editable, error, importEvent, loading, materials, onImportConsumed, page?.type, rel, root, setMaterials, topicBookIds]);
 
   // 只有真的存失败了才算「有未保存的修改」——那时才该拦导航。
   // 正常情况改动最多在盘外待 800ms，外壳不必为此弹确认。
@@ -66,23 +118,36 @@ export function WikiPage({ rel, onBack, onOpenPage, onOpenBook }: {
     });
   }, [rebuildEditor]);
 
+  const openReferencedBook = (bookId: string) => {
+    void flush().then(ok => {
+      if (!mounted.current || !root || useWikiStore.getState().root !== root) return;
+      if (ok) onOpenBook(bookId);
+      else toast.error('正文保存失败，请重试后阅读原文');
+    });
+  };
+
   const editor = (
     <EditorSlot
       key={`${rel}:${editorKey}`}
       body={draft}
       onChange={setDraft}
+      document={doc.document}
+      onDocumentChange={doc.setDocument}
+      editorRef={editorRef}
       names={names}
       rel={rel}
       fromType={doc.pageType}
       onOpenPage={onOpenPage}
+      onOpenBook={openReferencedBook}
+      library={{ books, index: displayIndex }}
       onSuggestingChange={doc.setSuggesting}
     />
   );
 
   return (
     <div className="flex flex-col h-full bg-background">
-      {/* 顶栏：返回 + 文件名 + 源码开关 + 保存状态。pt-4 让开 macOS overlay 标题栏那条 */}
-      <div
+      {/* 主题详情不显示独立顶栏；其余 wiki 页保留返回、源码开关和保存状态。 */}
+      {pageTypeOf(rel) !== 'question' && <div
         data-tauri-drag-region
         className="flex items-center gap-2 h-12 shrink-0 px-3 pt-4 border-b border-border"
       >
@@ -116,7 +181,7 @@ export function WikiPage({ rel, onBack, onOpenPage, onOpenBook }: {
         >
           {SAVE_LABEL[saveState]}
         </span>
-      </div>
+      </div>}
 
       <div className="flex-1 min-h-0 overflow-hidden">
         {loading ? (
@@ -135,11 +200,58 @@ export function WikiPage({ rel, onBack, onOpenPage, onOpenBook }: {
         ) : (
           <WikiReadingView
             rel={rel}
+            index={displayIndex}
             content={content}
             onOpenPage={onOpenPage}
-            onOpenBook={onOpenBook}
+            onOpenBook={openReferencedBook}
             review={review}
             editor={editable ? editor : undefined}
+            breadcrumb={page?.type === 'question' && onOpenTopicsRoot ? (
+              <Breadcrumb aria-label="主题导航" className="mb-3">
+                <BreadcrumbList className="flex-nowrap">
+                  <BreadcrumbItem className="shrink-0">
+                    <BreadcrumbLink
+                      render={<button type="button" />}
+                      className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={() => {
+                        void flush().then(ok => {
+                          if (!mounted.current || !root || useWikiStore.getState().root !== root) return;
+                          if (ok) onOpenTopicsRoot();
+                          else toast.error('正文保存失败，请重试后返回主题');
+                        });
+                      }}
+                    >
+                      主题
+                    </BreadcrumbLink>
+                  </BreadcrumbItem>
+                  <BreadcrumbSeparator />
+                  <BreadcrumbItem className="min-w-0">
+                    <BreadcrumbPage className="truncate" title={page.title}>{page.title}</BreadcrumbPage>
+                  </BreadcrumbItem>
+                </BreadcrumbList>
+              </Breadcrumb>
+            ) : undefined}
+            left={displayPage?.type === 'question' ? openLink => (
+              <TopicMaterialsRail
+                page={displayPage}
+                index={displayIndex}
+                bookIds={topicBookIds}
+                materials={materials}
+                onChangeMaterials={setMaterials}
+                disabled={!editable || loading || !!error}
+                onChangeBookIds={changeTopicBooks}
+                onOpenBook={bookId => {
+                  void flush().then(ok => {
+                    if (!mounted.current || !root || useWikiStore.getState().root !== root) return;
+                    if (ok) onOpenBook(bookId);
+                    else toast.error('正文保存失败，请重试后阅读原文');
+                  });
+                }}
+                onOpenPage={openLink}
+                onInsertLink={target => editorRef.current?.insertWikiLink(target)}
+                onImport={onImport}
+              />
+            ) : undefined}
           />
         )}
       </div>

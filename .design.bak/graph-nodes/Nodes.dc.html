@@ -1,0 +1,73 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+    a { color: #3457D5; } a:hover { color: #2743B5; }
+    .gn { width: 180px; height: 44px; box-sizing: border-box; padding: 0 9px; border-radius: 10px; display: flex; align-items: center; flex: none; }
+    .gt { font-size: 11px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: rgba(37,37,37,0.8); }
+    .gc { display: inline-block; font-size: 10px; line-height: 10px; padding: 3px 5px; border-radius: 6px; margin-right: 5px; vertical-align: 1px; letter-spacing: 0.02em; background: #f0f0f0; color: #8a8a8a; }
+    .plain { border: 1px solid #e5e5e5; background: #ffffff; }
+    .row { display: flex; align-items: center; gap: 14px; }
+    .cap { font-size: 11px; color: #a1a1a1; line-height: 1.5; }
+    .sec { font-size: 12px; font-weight: 500; color: #8a8a8a; letter-spacing: 0.04em; }
+  </style>
+</helmet>
+<div style="width: 620px; height: 720px; box-sizing: border-box; background: #f4f4f5; padding: 28px 32px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; align-content: start;">
+
+  <div style="display: flex; flex-direction: column; gap: 14px;">
+    <div class="sec">五种类型 · 普通态</div>
+    <div style="background: #ffffff; border: 1px solid #e5e5e5; border-radius: 14px; padding: 18px 16px; display: flex; flex-direction: column; gap: 12px;">
+      <div class="row"><div class="gn plain"><div class="gt"><span class="gc">问题</span>harness 层是智能的一部分还是临时脚手架</div></div></div>
+      <div class="row"><div class="gn plain"><div class="gt"><span class="gc">概念</span>什么是 KV cache</div></div></div>
+      <div class="row"><div class="gn plain"><div class="gt"><span class="gc">实体</span>Lilian Weng</div></div></div>
+      <div class="row"><div class="gn plain" style="flex-direction: column; justify-content: center; align-items: stretch; gap: 2px;">
+        <div style="font-size: 11px; line-height: 1.45; color: rgba(37,37,37,0.8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><span class="gc">总结</span>lilian-weng-harness-engineering</div>
+        <div style="display: flex; align-items: center; gap: 4px; font-size: 10px; color: #8a8a8a;">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none;" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path></svg>
+          <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Harness Engineering for Self-Driving</span>
+        </div>
+      </div></div>
+      <div class="row"><div class="gn plain"><div class="gt"><span class="gc">输出</span>Agent 综述初稿</div></div></div>
+    </div>
+    <div class="cap">chip 一律灰底灰字。整张图只有当前页那个蓝在发声。</div>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 14px;">
+    <div class="sec">三档状态</div>
+    <div style="background: #ffffff; border: 1px solid #e5e5e5; border-radius: 14px; padding: 18px 16px; display: flex; flex-direction: column; gap: 16px;">
+
+      <div style="display: flex; flex-direction: column; gap: 7px;">
+        <div class="gn plain"><div class="gt"><span class="gc">概念</span>什么是 KV cache</div></div>
+        <div class="cap">普通 · 白底灰边</div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 7px;">
+        <div class="gn" style="border: 1px solid #3457D5; background: #f5f7fe;"><div class="gt" style="color: #2743B5;"><span class="gc" style="background: rgba(52,87,213,0.10); color: #2743B5;">概念</span>什么是 KV cache</div></div>
+        <div class="cap">已在右栏打开 · 蓝边淡蓝底</div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 7px;">
+        <div class="gn" style="background: #3457D5;"><div class="gt" style="color: #ffffff;"><span class="gc" style="background: rgba(255,255,255,0.22); color: #ffffff;">问题</span>harness 层是智能的一部分还是临时脚手架</div></div>
+        <div class="cap">当前页 · 实心蓝白字</div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 7px;">
+        <div class="gn plain" style="opacity: 0.25;"><div class="gt"><span class="gc">实体</span>Lilian Weng</div></div>
+        <div class="cap">悬停别处时淡出 · 25%</div>
+      </div>
+
+    </div>
+    <div class="cap">尺寸统一之后,层级只能靠颜色扛,所以这三档缺一不可。</div>
+  </div>
+
+</div>
+</x-dc>
+</body>
+</html>

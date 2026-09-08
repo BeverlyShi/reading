@@ -17,6 +17,7 @@ import { localizeArticleImages } from './articleImageService';
 import { clampTitle } from '@/utils/titleUtils';
 import { useBookStore } from '@/stores/bookStore';
 import type { ExtensionPayload } from './parsers/base';
+import { isYouTubeUrl } from './youtube';
 
 /** 本次导入的落点：新建一本 / 更新已有 / payload 不合法被忽略 */
 export type ExtensionImportOutcome = 'created' | 'updated' | 'ignored';
@@ -38,13 +39,13 @@ export function initExtensionImportListener(): void {
   });
 }
 
-/** payload 形状校验：url / html 必须是非空字符串，其余字段缺失可兜底 */
+/** payload 形状校验：普通文章的 url / html 必须非空；有效 YouTube 可没有描述。 */
 function normalizePayload(raw: unknown): ExtensionPayload | null {
   if (!raw || typeof raw !== 'object') return null;
   const p = raw as Record<string, unknown>;
   const url = typeof p.url === 'string' ? p.url.trim() : '';
   const html = typeof p.html === 'string' ? p.html : '';
-  if (!url || !html.trim()) return null;
+  if (!url || (!html.trim() && !isYouTubeUrl(url))) return null;
   return {
     url,
     title: typeof p.title === 'string' ? p.title : '',
@@ -57,7 +58,7 @@ function normalizePayload(raw: unknown): ExtensionPayload | null {
 export async function handleExtensionImport(raw: unknown): Promise<ExtensionImportOutcome> {
   const payload = normalizePayload(raw);
   if (!payload) {
-    console.warn('[extensionImport] payload 不合法（缺 url 或 html），已忽略:', raw);
+    console.warn('[extensionImport] payload 不合法（缺 url，或普通页面缺 html），已忽略:', raw);
     return 'ignored';
   }
 

@@ -1,0 +1,19 @@
+    <div class="doc">
+      <h1>重读的错觉</h1>
+      <div class="para" style="{{s0}}" onClick="{{p0}}">
+        <span class="rail" style="{{r0}}"></span>
+        <p>重读一段话时那种越来越顺的感觉，很容易被当成理解在加深。但顺畅本身不是理解的证据——它只说明这段文字对你变熟了<span class="cite"><i style="background:#7E6FE3"></i>1</span>。<sc-for list="{{i0}}" as="x" hint-placeholder-count="0"><span class="wl" style="margin-left:4px"><i style="{{x.dot}}"></i>{{x.name}}</span></sc-for><sc-if value="{{c0}}" hint-placeholder-val="{{true}}"><span class="caret"></span></sc-if></p>
+      </div>
+      <div class="para" style="{{s1}}" onClick="{{p1}}">
+        <span class="rail" style="{{r1}}"></span>
+        <p>这也是<span class="wl"><i style="background:#C88A0A"></i>重读一本书能提升理解吗？</span>这个问题下目前最稳的一条结论——短期看会，长期看不会<span class="cite"><i style="background:#C88A0A"></i>2</span>。同一方向的结论在运动技能上也复现过<span class="cite"><i style="background:#6879A6"></i>3</span>。<sc-for list="{{i1}}" as="x" hint-placeholder-count="0"><span class="wl" style="margin-left:4px"><i style="{{x.dot}}"></i>{{x.name}}</span></sc-for><sc-if value="{{c1}}" hint-placeholder-val="{{true}}"><span class="caret"></span></sc-if></p>
+      </div>
+      <div class="para" style="{{s2}}" onClick="{{p2}}">
+        <span class="rail" style="{{r2}}"></span>
+        <p>所以真正该换掉的动作不是「再读一遍」，而是读完先合上书，把要点自己想一遍<span class="cite"><i style="background:#7E6FE3"></i>4</span>。<sc-for list="{{i2}}" as="x" hint-placeholder-count="0"><span class="wl" style="margin-left:4px"><i style="{{x.dot}}"></i>{{x.name}}</span></sc-for><sc-if value="{{c2}}" hint-placeholder-val="{{true}}"><span class="caret"></span></sc-if></p>
+      </div>
+      <sc-if value="{{hasNote}}" hint-placeholder-val="{{true}}">
+        <div class="pop" style="position:absolute;left:28px;bottom:56px;padding:8px 11px;font-size:11px;color:#3457D5">{{note}}</div>
+      </sc-if>
+      <div class="hint">点任一段落＝把光标放进去。开着「跟随光标」时，面板会自动展开这一段引用的页面；关掉它，面板只听你手动点。</div>
+    </div>

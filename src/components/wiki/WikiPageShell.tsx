@@ -6,7 +6,7 @@
  * ② 多栏模式（开了栏）：切进工作台形态，主栏与预览栏等宽、都套栏卡片，原页面不再有特权，
  *    正文填满栏宽；栏宽按栏数摊，右栏同时按栏数降级（400 → 240 文字栏 → 48 图标轨），
  *    让出来的宽度全给栏区。
- * 两态里局部关系图都钉在最右同一个位置——点节点那一刻，鼠标底下的东西不能搬家。
+ * 非主题页两态里局部关系图都钉在最右同一个位置；主题页合并到左侧资料 / 关系面板。
  *
  * 右栏元信息跟着「聚焦栏」走；地图始终以主页面为 home，小窗与大窗共享同一探索状态。
  *
@@ -16,23 +16,42 @@
  * 正文位置换成输出编辑器，多栏并置因此与 wiki 页一模一样；右栏使用同一地图，输出页额外提供引用上下文。
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { X } from 'lucide-react';
-import type { WikiNameIndex } from '@/services/wiki/pageView';
+import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
+import { TopicSidePanel, type TopicPanelTab } from './TopicSidePanel';
+import { TopicDocumentLayout } from './TopicDocumentLayout';
 import { ColumnFrame } from './ColumnFrame';
 import { PeekColumn } from './PeekColumn';
 import { PeekContext, type OpenPeek } from './peekContext';
-import { RailPanel, type RailTier } from './RailPanel';
+import { PageBrief, RailPanel, type RailTier } from './RailPanel';
 import { RelationGraph } from './RelationGraph';
 import { GAP, usePeekColumns } from './usePeekColumns';
 import { typeDotClass } from './wikiVisuals';
 import { KnowledgeMap, type OutputMapContext } from './KnowledgeMap';
 import { useRelationMap } from './useRelationMap';
 
-export function WikiPageShell({ page, title, meta, header, body, aside, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap }: {
+function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], seedIds: Iterable<string>): Set<string> {
+  const seeds = new Set(seedIds);
+  const result = new Set(seeds);
+  const allowed = new Set(['source', 'concept', 'entity', 'book']);
+  for (const edge of graph.edges) {
+    if (seeds.has(edge.source)) {
+      const node = graph.nodes.find(candidate => candidate.id === edge.target);
+      if (node && allowed.has(node.type)) result.add(edge.target);
+    }
+    if (seeds.has(edge.target)) {
+      const node = graph.nodes.find(candidate => candidate.id === edge.source);
+      if (node && allowed.has(node.type)) result.add(edge.source);
+    }
+  }
+  return result;
+}
+
+export function WikiPageShell({ page, title, meta, header, body, aside, left, breadcrumb, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap }: {
   page: WikiPage;
   /** 页面标题：多栏模式进主栏的栏头（栏头出了标题，正文里就不再来一个 h1） */
   title: string;
@@ -40,13 +59,16 @@ export function WikiPageShell({ page, title, meta, header, body, aside, outputMa
   meta?: ReactNode;
   /** 完整页头（含 h1）：单页模式与窄屏都不走栏头，页头整块渲染 */
   header: ReactNode;
+  breadcrumb?: ReactNode;
   /**
    * 正文那一列（审查条、冲突条、正文本身）。给的是渲染函数不是节点：正文里的 wiki 链接
    * 宽屏要开预览栏、窄屏要整页跳转，处理器只有外壳知道。
    */
   body: (onOpenPage: OpenPeek) => ReactNode;
-  /** 常驻右栏里关系图之外的内容；没有就不出 */
+  /** 关系区域里地图之外的内容；主题在左侧，其余页面在右侧 */
   aside?: ReactNode;
+  /** 主题工作台左侧资料栏；回调沿用外壳的预览/跳转口径 */
+  left?: (onOpenPage: OpenPeek) => ReactNode;
   /** 输出文档的引用状态与插入动作，其余地图交互与普通页面共用。 */
   outputMap?: OutputMapContext;
   index: WikiIndex;
@@ -57,22 +79,48 @@ export function WikiPageShell({ page, title, meta, header, body, aside, outputMa
   beforeOpenMap?: () => Promise<void>;
 }) {
   const peek = usePeekColumns();
+  const documentScrollRef = useRef<HTMLDivElement | null>(null);
   const openRels = new Set(peek.open);
-  // 开了栏就进多栏模式：一栏都没开时主栏不套卡片，读一页还是读一页
+  // 开了栏就进多栏模式；主题的文档容器在两种模式之间保持挂载
   const multi = peek.open.length > 0;
   const tier = railTier(peek.open.length + 1);
   // 聚焦栏对应的页；那一栏刚被关掉或悬空就退回主页
   const focusedPage = (peek.focused ? index.byRel.get(peek.focused) : null) ?? page;
   const map = useRelationMap(index);
+  const mapScope = useMemo(() => {
+    if (page.type !== 'question') return undefined;
+    const scope = new Set<string>([`page:${page.rel}`]);
+    const linkedNames = [
+      ...page.outLinks, ...page.relations.parent, ...page.relations.children,
+      ...page.relations.related, ...page.relations.dependsOn, ...page.relations.conflictsWith,
+      ...(index.backlinks.get(page.rel) ?? []),
+    ];
+    for (const name of linkedNames) {
+      const linked = index.byRel.get(name) ?? resolveName(names, name, page.type);
+      if (linked) scope.add(`page:${linked.rel}`);
+    }
+    for (const bookId of page.bookIds ?? []) {
+      scope.add(`book:${bookId}`);
+      for (const source of index.byType.source) {
+        if (source.bookId === bookId) scope.add(`page:${source.rel}`);
+      }
+    }
+    // Extend the explicit theme links by one graph edge to include their concepts/entities.
+    return expandThemeScope(map.graph, scope);
+  }, [index, map.graph.edges, names, page]);
   const [expanded, setExpanded] = useState(false);
   const [mapContainer, setMapContainer] = useState<HTMLDivElement | null>(null);
   const [homeRequest, setHomeRequest] = useState(0);
   const [revealGraph, setRevealGraph] = useState(0);
+  const [topicTab, setTopicTab] = useState<TopicPanelTab>('materials');
+  const [topicCollapsed, setTopicCollapsed] = useState(false);
   const mapRequest = useRef(0);
   const pendingCite = useRef<(() => void) | null>(null);
   useEffect(() => {
     setExpanded(false);
     setRevealGraph(0);
+    setTopicTab('materials');
+    setTopicCollapsed(false);
     pendingCite.current = null;
     return () => { mapRequest.current++; pendingCite.current = null; };
   }, [map.root, page.rel]);
@@ -100,7 +148,10 @@ export function WikiPageShell({ page, title, meta, header, body, aside, outputMa
   };
   const openMapPage = (rel: string) => {
     setExpanded(false);
-    setRevealGraph(value => value + 1);
+    if (left) {
+      setTopicCollapsed(false);
+      setTopicTab('relations');
+    } else setRevealGraph(value => value + 1);
     if (peek.enabled && rel === page.rel) {
       peek.setFocused(null);
       peek.stripRef.current?.scrollTo?.({ left: 0, behavior: 'smooth' });
@@ -118,6 +169,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, outputMa
       container={mapContainer}
       homeRequest={homeRequest}
       output={outputMap ? { ...outputMap, onCite: citeFromMap } : undefined}
+      scope={mapScope}
       onExpand={() => void openMap()}
       onClose={() => setExpanded(false)}
       onOpenPage={openMapPage}
@@ -125,30 +177,74 @@ export function WikiPageShell({ page, title, meta, header, body, aside, outputMa
     />
   ) : null;
 
-  // 窄屏：一栏都不开，版面与多栏改造之前一致
+  const topicRelations = (
+    <>
+      <RelationGraph onContainer={setMapContainer} />
+      <div className="space-y-4 border-t border-border/50 pt-4">
+        {focusedPage.rel === page.rel ? aside : (
+          <PageBrief page={focusedPage} index={index} names={names} onOpenPage={peek.enabled ? peek.openPeek : onOpenPage} />
+        )}
+      </div>
+    </>
+  );
+
+  // 窄屏：资料与关系放在正文上方，不开预览栏。
   if (!peek.enabled) {
     return (
-      <div className="h-full overflow-y-auto px-6 py-5">
+      <div ref={documentScrollRef} className={cn('h-full overflow-y-auto', left ? 'bg-background' : 'px-6 py-5')}>
         {mapLayer}
-        <div className="max-w-[1180px] mx-auto">
-          {header}
-          <div className={cn('flex flex-col lg:flex-row gap-8', header && 'mt-5')}>
-            <div className="flex-1 min-w-0">{body(onOpenPage)}</div>
-            <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
-              <RelationGraph onContainer={setMapContainer} />
-              {aside}
-            </aside>
-          </div>
+        <div className={cn(!left && 'max-w-[1180px] mx-auto')}>
+          {left ? (
+            <div className="flex flex-col">
+              <TopicSidePanel
+                compact
+                tab={topicTab}
+                onTabChange={setTopicTab}
+                collapsed={topicCollapsed}
+                onCollapsedChange={setTopicCollapsed}
+                materials={left(onOpenPage)}
+                relations={topicRelations}
+              />
+              <div className="min-w-0 px-4 pb-4 sm:px-6 sm:pb-6">
+                <TopicDocumentLayout header={header} breadcrumb={breadcrumb} scrollRef={documentScrollRef}>
+                  {body(onOpenPage)}
+                </TopicDocumentLayout>
+              </div>
+            </div>
+          ) : (
+            <>
+              {header}
+              <div className={cn('flex flex-col lg:flex-row gap-8', header && 'mt-5')}>
+                <div className="flex-1 min-w-0">{body(onOpenPage)}</div>
+                <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
+                  <RelationGraph onContainer={setMapContainer} />
+                  {aside}
+                </aside>
+              </div>
+            </>
+          )}
         </div>
       </div>
     );
   }
+
+  const leftPanel = left ? (
+    <TopicSidePanel
+      tab={topicTab}
+      onTabChange={setTopicTab}
+      collapsed={topicCollapsed}
+      onCollapsedChange={setTopicCollapsed}
+      materials={left((rel, opts) => peek.openPeek(rel, { ...opts, readOnly: true }))}
+      relations={topicRelations}
+    />
+  ) : null;
 
   return (
     <div className="h-full flex">
       {mapLayer}
       {/* 栏区子树都能拿到开栏函数：主栏正文里的常驻编辑器由 WikiPage 构造，只能靠 context 接 */}
       <PeekContext.Provider value={peek.openPeek}>
+        {leftPanel}
         <div className="flex-1 min-w-0 flex flex-col">
           {multi && (
             <ColumnBar
@@ -162,11 +258,6 @@ export function WikiPageShell({ page, title, meta, header, body, aside, outputMa
           <div ref={peek.stripRef} className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden">
             {/* 单页模式内边距归主栏自己（跟着正文一起滚），多栏模式才由栏区统一留边 */}
             <div className={cn('h-full flex', multi && 'px-6 py-5')} style={{ gap: GAP }}>
-              {/*
-                两态共用这一棵子树，只换类名与出不出栏头：主栏正文里的常驻编辑器
-                位置不变，开第一栏时才不会被卸载重建（见 ColumnFrame 的说明）。
-                单页模式出完整页头（含 h1）、正文守 720；多栏模式标题归栏头，正文填满栏宽。
-              */}
               <ColumnFrame
                 bare={!multi}
                 width={peek.colW}
@@ -175,17 +266,26 @@ export function WikiPageShell({ page, title, meta, header, body, aside, outputMa
                 dot={typeDotClass(page.type)}
                 title={title}
                 titleHint={page.rel}
-                bodyClassName={multi ? 'px-6 pt-4 pb-6' : 'px-6 py-5'}
+                bodyClassName={left ? (multi ? 'px-3 pb-3' : 'px-5 pb-5 xl:px-8 xl:pb-8') : (multi ? 'px-6 pt-4 pb-6' : 'px-6 py-5')}
+                bodyRef={documentScrollRef}
                 actions={<span className="shrink-0 text-[11px] text-muted-foreground">可编辑</span>}
               >
-                {/* 页头整块可以不要（输出页的标题与状态在它自己的顶栏里）：那就连留白一起省掉 */}
-                {multi ? meta : header}
-                <div className={cn(!multi && 'max-w-[720px]', (multi ? meta : header) && 'mt-5')}>
-                  {body(peek.openPeek)}
-                </div>
+                {left ? (
+                  <TopicDocumentLayout header={header} breadcrumb={breadcrumb} scrollRef={documentScrollRef} compact={multi}>
+                    {body(peek.openPeek)}
+                  </TopicDocumentLayout>
+                ) : (
+                  <>
+                    {multi ? meta : header}
+                    <div className={cn(!multi && 'max-w-[720px]', (multi ? meta : header) && 'mt-5')}>
+                      {body(peek.openPeek)}
+                    </div>
+                  </>
+                )}
               </ColumnFrame>
               {peek.open.map(rel => (
                 <PeekColumn
+                  onOpenBook={onOpenBook}
                   key={rel}
                   rel={rel}
                   page={index.byRel.get(rel)}
@@ -194,7 +294,6 @@ export function WikiPageShell({ page, title, meta, header, body, aside, outputMa
                   pinned={peek.pinned.has(rel)}
                   focused={peek.focused === rel}
                   onFocusIn={() => peek.setFocused(rel)}
-                  // 出处角标点「打开来源」：这一栏开出来后滚到那一段并高亮
                   locate={peek.anchor?.rel === rel
                     ? { blockId: peek.anchor.blockId, seq: peek.anchor.seq }
                     : undefined}
@@ -202,14 +301,16 @@ export function WikiPageShell({ page, title, meta, header, body, aside, outputMa
                   onClose={() => peek.closePeek(rel)}
                   onTogglePin={() => peek.togglePin(rel)}
                   onOpenPage={() => onOpenPage(rel)}
-                  onOpenPeek={peek.openPeek}
+                  readOnly={peek.readOnly.has(rel)}
+                  onOpenPeek={(target, opts) => peek.openPeek(target, peek.readOnly.has(rel) ? { ...opts, readOnly: true } : opts)}
                 />
               ))}
             </div>
           </div>
         </div>
+
       </PeekContext.Provider>
-      <RailPanel
+      {!left && <RailPanel
         tier={tier}
         page={focusedPage}
         isMain={focusedPage.rel === page.rel}
@@ -220,7 +321,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, outputMa
         onGraphContainer={setMapContainer}
         onResetMap={() => setHomeRequest(value => value + 1)}
         revealGraph={revealGraph}
-      />
+      />}
     </div>
   );
 }

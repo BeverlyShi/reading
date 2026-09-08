@@ -1,6 +1,6 @@
 //! wiki.rs — wiki 区域的磁盘端（wiki 区域 · 批 1）
 //!
-//! 用户自选一个磁盘目录当 wiki 根（真实 markdown 文件 + git），本模块负责这个目录的
+//! 用户自选一个磁盘目录当 wiki 根（Markdown / 原生主题文档 + git），本模块负责这个目录的
 //! 播种、列树、读写与自动提交。前端只拿 rel 路径说话，绝对路径的拼装与校验全在这里。
 //!
 //! 走 Rust 而不是前端 plugin-fs：wiki 根是用户运行时任选的任意目录，plugin-fs 的
@@ -10,14 +10,16 @@
 //! 「只写文件不留历史」——保存内容永远不能因为 git 失败而失败。
 
 use std::fs;
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use serde::Serialize;
 
-/// 树里的一行：目录或 .md 文件。rel_path 一律用 `/` 分隔，前端拿它当 key 与路由参数。
+/// 树里的一行：目录或逻辑 .md 页面；主题 JSON 同样映射为 .md，保持链接身份稳定。
 /// mtime_ms 是文件的修改时间（毫秒）；目录不给，取不到时间戳的文件也不给。
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,7 +50,7 @@ const SEED_CLAUDE: &str = r##"# Wiki 维护规范（schema 层）
 ## 三层结构
 
 - **raw 原料**：应用书库（sqlite），只读、不可变。任何结论都要能回到原件核对。
-- **wiki 知识**：本目录的 markdown 文件，agent 主写、人审查。
+- **wiki 知识**：本目录的 Markdown 页面与 TipTap 原生主题文档，用户和 agent 都能编辑。
 - **schema 规范**：本文件。
 
 学习闭环：未解答问题 → 决定读什么 → 读 → 收录进 wiki → 问题状态更新 → 新的未解答问题。**未解答问题清单是这个库的产出物之一**——宁可多留问题，不硬凑回答。
@@ -94,6 +96,9 @@ relations:
 
 ## 问题页写作规范
 
+- 主题原生文件为 `questions/标题.tiptap.json`，结构为 `{"format":"reading-topic","version":1,"head":"完整 YAML 页头（含 --- 围栏与空白）","doc":{"type":"doc","content":[]}}`。`doc` 保存 TipTap 节点、属性与 marks；更新时保留未修改的结构。
+- 同名 `.md` 仅为旧文档迁移备份；原生 JSON 存在时应用只读写 JSON，**不要编辑备份**。页面链接仍使用原 `.md` 路径或不带扩展名的标题。旧主题尚无 JSON 时仍可读取 Markdown。
+- 新建主题直接创建上述 JSON，metadata 写入 `head`，正文使用应用 schema 支持的节点写入 `doc`。目前没有原生文档 MCP 工具，应用重新聚焦时读取外部文件改动。
 - 正文只有「当前回答」：多来源编译后的结论。**不写「支撑来源」「相关页面」这类清单段**——追溯交给关系图（应用从 relations 与正文链接自动画出），清单段只会和它漂移。
 - **父页只写结论，论证放子页**，正文里必须留出到子页的 `[[链接]]`（这是读者跳去看论证的唯一通道）；父子关系同时写进 relations 的 parent / children。
 - 除父子外的关系（related / depends_on / conflicts_with）只进 frontmatter，不在正文里罗列。
@@ -142,7 +147,7 @@ relations:
 
 ## 审查友好（人是逐条审你的改动的）
 
-- 问题 / 概念 / 实体三类页面的每次改写，应用都会按**段落粒度** diff 出改动，用户逐条「保留 / 撤销」。所以：改哪段动哪段，**不要顺手重排、重写没变化的段落**——那会制造满屏无意义批注，淹没真正的改动。
+- 问题 / 概念 / 实体页面的每次改写，应用都会按**块粒度** diff 出改动（原生主题按 TipTap 顶层节点），用户逐条「保留 / 撤销」。所以：改哪段动哪段，**不要顺手重排、重写没变化的段落**——那会制造满屏无意义批注，淹没真正的改动。
 - 来源页不参与审查：写一次即定稿，之后不要回头改它（发现事实错误需要改时，先和用户说）。
 - **被用户撤销的改写不要原样重写**——撤销就是否决，下次遇到同样素材换个写法或先问。
 
@@ -214,6 +219,67 @@ fn safe_join(root: &str, rel: &str, require_md: bool) -> Result<PathBuf, String>
         }
     }
     Ok(resolved)
+}
+
+/// 只有主题有原生文件；对外仍以 .md 路径标识页面。
+fn topic_native_rel(rel: &str) -> Option<String> {
+    if !rel.starts_with("questions/") || !rel.to_ascii_lowercase().ends_with(".md") {
+        return None;
+    }
+    Some(format!("{}.tiptap.json", &rel[..rel.len() - 3]))
+}
+
+fn topic_native_path(root: &str, rel: &str) -> Result<Option<PathBuf>, String> {
+    topic_native_rel(rel).map(|native| safe_join(root, &native, false)).transpose()
+}
+
+/// metadata 而非 exists：损坏软链与读取权限错误不能被当成「没有原生文档」。
+fn file_present(path: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("读取文档状态失败: {e}")),
+    }
+}
+
+fn validate_topic_document(content: &str) -> Result<(), String> {
+    let value: serde_json::Value = serde_json::from_str(content)
+        .map_err(|e| format!("主题原生文档 JSON 损坏: {e}"))?;
+    if value["format"] != "reading-topic"
+        || value["version"].as_u64() != Some(1)
+        || !value["head"].is_string()
+        || value["doc"]["type"] != "doc"
+        || !value["doc"]["content"].is_array()
+    {
+        return Err("主题原生文档格式无效".into());
+    }
+    Ok(())
+}
+
+fn is_topic_document(content: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(content)
+        .map(|value| value["format"] == "reading-topic")
+        .unwrap_or(false)
+}
+
+/// 临时文件与目标同目录，rename 只在整篇写完后替换，避免读取到半份 JSON。
+fn write_topic_document(path: &Path, content: &str) -> Result<(), String> {
+    static NEXT_WRITE: AtomicU64 = AtomicU64::new(0);
+    let temp = path.with_file_name(format!(
+        ".topic-write-{}-{}.tmp",
+        std::process::id(), NEXT_WRITE.fetch_add(1, Ordering::Relaxed),
+    ));
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temp)
+        .map_err(|e| format!("创建主题临时文件失败: {e}"))?;
+    let result = (|| {
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result.map_err(|e| format!("保存主题原生文档失败: {e}"))
 }
 
 // ── git（尽力而为，失败只打日志）────────────────────────────────────────────
@@ -290,7 +356,7 @@ pub fn wiki_seed(root: String) -> Result<(), String> {
     Ok(())
 }
 
-/// 递归列出 root 下的目录与 .md 文件。`.git`、`.gitkeep` 及一切隐藏项跳过；
+/// 递归列出页面，主题 JSON 映射为 .md 并遮蔽同名迁移备份。隐藏项跳过；
 /// 单个子目录读失败不打断整棵树（权限问题不该让整个侧栏空掉）。
 #[tauri::command]
 pub fn wiki_list_tree(root: String) -> Result<Vec<WikiEntry>, String> {
@@ -319,7 +385,17 @@ fn walk(dir: &Path, prefix: &str, depth: usize, out: &mut Vec<WikiEntry>) {
         if is_dir {
             out.push(WikiEntry { rel_path: rel_path.clone(), name, is_dir: true, mtime_ms: None });
             walk(&entry.path(), &rel_path, depth + 1, out);
+        } else if rel_path.starts_with("questions/") && name.ends_with(".tiptap.json") {
+            let rel_path = format!("{}.md", rel_path.strip_suffix(".tiptap.json").unwrap());
+            let name = format!("{}.md", name.strip_suffix(".tiptap.json").unwrap());
+            let mtime_ms = mtime_millis(&entry.path());
+            out.push(WikiEntry { rel_path, name, is_dir: false, mtime_ms });
         } else if name.to_ascii_lowercase().ends_with(".md") {
+            if topic_native_rel(&rel_path).is_some()
+                && file_present(&entry.path().with_extension("tiptap.json")).unwrap_or(false)
+            {
+                continue;
+            }
             let mtime_ms = mtime_millis(&entry.path());
             out.push(WikiEntry { rel_path, name, is_dir: false, mtime_ms });
         }
@@ -337,6 +413,13 @@ fn mtime_millis(path: &Path) -> Option<u64> {
 #[tauri::command]
 pub fn wiki_read_file(root: String, rel: String) -> Result<String, String> {
     let path = safe_join(&root, &rel, true)?;
+    if let Some(native) = topic_native_path(&root, &rel)? {
+        if file_present(&native)? {
+            let content = fs::read_to_string(native).map_err(|e| format!("读取 {rel} 失败: {e}"))?;
+            validate_topic_document(&content)?;
+            return Ok(content);
+        }
+    }
     fs::read_to_string(&path).map_err(|e| format!("读取 {rel} 失败: {e}"))
 }
 
@@ -353,7 +436,19 @@ pub fn wiki_write_file(
     commit: Option<bool>,
 ) -> Result<(), String> {
     let path = safe_join(&root, &rel, true)?;
-    fs::write(&path, content).map_err(|e| format!("写入 {rel} 失败: {e}"))?;
+    let native = topic_native_path(&root, &rel)?;
+    if is_topic_document(&content) {
+        let native = native.ok_or("原生文档仅支持学习主题")?;
+        validate_topic_document(&content)?;
+        write_topic_document(&native, &content)?;
+    } else {
+        if let Some(native) = native {
+            if file_present(&native)? {
+                return Err("主题已使用原生文档，不能写入 Markdown".into());
+            }
+        }
+        fs::write(&path, content).map_err(|e| format!("写入 {rel} 失败: {e}"))?;
+    }
     if commit.unwrap_or(true) {
         let root_c = canonical_root(&root)?;
         git_commit(&root_c, &format!("wiki: 更新 {rel}"));
@@ -391,23 +486,38 @@ pub fn wiki_ensure_dir(root: String, dir: String) -> Result<(), String> {
 #[tauri::command]
 pub fn wiki_create_file(root: String, rel: String, content: String) -> Result<(), String> {
     let path = safe_join(&root, &rel, true)?;
-    if path.exists() {
+    let native = topic_native_path(&root, &rel)?;
+    if file_present(&path)? || native.as_ref().map(|p| file_present(p)).transpose()?.unwrap_or(false) {
         return Err(format!("{rel} 已存在"));
     }
-    fs::write(&path, content).map_err(|e| format!("新建 {rel} 失败: {e}"))?;
+    if is_topic_document(&content) {
+        let native = native.ok_or("原生文档仅支持学习主题")?;
+        validate_topic_document(&content)?;
+        write_topic_document(&native, &content)?;
+    } else {
+        fs::write(&path, content).map_err(|e| format!("新建 {rel} 失败: {e}"))?;
+    }
     let root_c = canonical_root(&root)?;
     git_commit(&root_c, &format!("wiki: 新建 {rel}"));
     Ok(())
 }
 
-/// 删除页面：只允许 .md（safe_join 保证），文件必须存在。删除后提交一次 git。
+/// 删除逻辑页面与同名迁移备份；先删备份，失败时仍可读取原生文档。
 #[tauri::command]
 pub fn wiki_delete_file(root: String, rel: String) -> Result<(), String> {
     let path = safe_join(&root, &rel, true)?;
-    if !path.exists() {
+    let native = topic_native_path(&root, &rel)?;
+    let has_legacy = file_present(&path)?;
+    let has_native = native.as_ref().map(|p| file_present(p)).transpose()?.unwrap_or(false);
+    if !has_legacy && !has_native {
         return Err(format!("{rel} 不存在"));
     }
-    fs::remove_file(&path).map_err(|e| format!("删除 {rel} 失败: {e}"))?;
+    if has_legacy {
+        fs::remove_file(&path).map_err(|e| format!("删除 {rel} 失败: {e}"))?;
+    }
+    if has_native {
+        fs::remove_file(native.unwrap()).map_err(|e| format!("删除 {rel} 失败: {e}"))?;
+    }
     let root_c = canonical_root(&root)?;
     git_commit(&root_c, &format!("wiki: 删除 {rel}"));
     Ok(())
@@ -453,6 +563,130 @@ fn image_mime(rel: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TOPIC_DOCUMENT: &str = r#"{"format":"reading-topic","version":1,"head":"---\nstatus: 未解答\n---\n\n","doc":{"type":"doc","content":[{"type":"paragraph","attrs":{"blockId":"abc123"},"content":[{"type":"text","text":"原生正文","marks":[{"type":"bold"}]}]}]}}"#;
+
+    fn topic_root() -> (PathBuf, String) {
+        static NEXT_TEST: AtomicU64 = AtomicU64::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "wiki-topic-test-{}-{}", std::process::id(), NEXT_TEST.fetch_add(1, Ordering::Relaxed),
+        ));
+        fs::create_dir_all(root.join("questions")).unwrap();
+        fs::create_dir_all(root.join("concepts")).unwrap();
+        let r = root.to_string_lossy().to_string();
+        (root, r)
+    }
+
+    #[test]
+    fn topic_migration_keeps_markdown_backup_and_reads_native_exactly() {
+        let (root, r) = topic_root();
+        fs::write(root.join("questions/a.md"), "旧 Markdown").unwrap();
+        assert_eq!(wiki_read_file(r.clone(), "questions/a.md".into()).unwrap(), "旧 Markdown");
+
+        wiki_write_file(r.clone(), "questions/a.md".into(), TOPIC_DOCUMENT.into(), Some(false)).unwrap();
+        assert_eq!(fs::read_to_string(root.join("questions/a.md")).unwrap(), "旧 Markdown");
+        assert_eq!(wiki_read_file(r.clone(), "questions/a.md".into()).unwrap(), TOPIC_DOCUMENT);
+        let updated = TOPIC_DOCUMENT.replace("原生正文", "新正文");
+        wiki_write_file(r.clone(), "questions/a.md".into(), updated.clone(), Some(false)).unwrap();
+        assert_eq!(wiki_read_file(r.clone(), "questions/a.md".into()).unwrap(), updated);
+        assert!(wiki_write_file(r.clone(), "questions/a.md".into(), "旧写入".into(), Some(false)).is_err());
+        assert!(wiki_read_file(r, "questions/a.tiptap.json".into()).is_err());
+        assert!(fs::read_dir(root.join("questions")).unwrap().all(|entry| !entry.unwrap().file_name().to_string_lossy().starts_with('.')));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn topic_tree_deduplicates_native_and_uses_native_mtime() {
+        let (root, r) = topic_root();
+        fs::write(root.join("questions/a.md"), "旧正文").unwrap();
+        fs::write(root.join("questions/a.tiptap.json"), TOPIC_DOCUMENT).unwrap();
+        fs::write(root.join("questions/b.tiptap.json"), TOPIC_DOCUMENT).unwrap();
+        fs::write(root.join("questions/legacy.md"), "旧主题").unwrap();
+        fs::write(root.join("concepts/ignored.tiptap.json"), TOPIC_DOCUMENT).unwrap();
+
+        let tree = wiki_list_tree(r).unwrap();
+        let pages: Vec<_> = tree.iter().filter(|e| !e.is_dir).collect();
+        assert_eq!(pages.len(), 3);
+        let a = pages.iter().find(|e| e.rel_path == "questions/a.md").unwrap();
+        assert_eq!(a.name, "a.md");
+        assert_eq!(a.mtime_ms, mtime_millis(&root.join("questions/a.tiptap.json")));
+        assert!(pages.iter().any(|e| e.rel_path == "questions/b.md"));
+        assert!(pages.iter().any(|e| e.rel_path == "questions/legacy.md"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn topic_corruption_and_invalid_envelopes_never_fall_back() {
+        let (root, r) = topic_root();
+        fs::write(root.join("questions/a.md"), "不能回退的旧正文").unwrap();
+        let native = root.join("questions/a.tiptap.json");
+        for invalid in [
+            "{broken".to_string(),
+            TOPIC_DOCUMENT.replace("reading-topic", "other"),
+            TOPIC_DOCUMENT.replace("\"version\":1", "\"version\":2"),
+            TOPIC_DOCUMENT.replace("\"head\":", "\"missing_head\":"),
+            TOPIC_DOCUMENT.replace("\"type\":\"doc\"", "\"type\":\"paragraph\""),
+            TOPIC_DOCUMENT.replace("\"content\":[{", "\"not_content\":[{"),
+        ] {
+            fs::write(&native, invalid).unwrap();
+            assert!(wiki_read_file(r.clone(), "questions/a.md".into()).is_err());
+            assert!(wiki_write_file(r.clone(), "questions/a.md".into(), "Markdown".into(), Some(false)).is_err());
+        }
+        fs::remove_file(&native).unwrap();
+        fs::create_dir(&native).unwrap();
+        assert!(wiki_read_file(r, "questions/a.md".into()).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn topic_create_detects_both_formats_and_commits_native() {
+        let (root, r) = topic_root();
+        wiki_create_file(r.clone(), "questions/a.md".into(), TOPIC_DOCUMENT.into()).unwrap();
+        assert!(!root.join("questions/a.md").exists());
+        assert_eq!(wiki_read_file(r.clone(), "questions/a.md".into()).unwrap(), TOPIC_DOCUMENT);
+        assert!(wiki_create_file(r.clone(), "questions/a.md".into(), "Markdown".into()).is_err());
+        fs::write(root.join("questions/legacy.md"), "旧正文").unwrap();
+        assert!(wiki_create_file(r.clone(), "questions/legacy.md".into(), TOPIC_DOCUMENT.into()).is_err());
+        assert!(wiki_create_file(r.clone(), "concepts/a.md".into(), TOPIC_DOCUMENT.into()).is_err());
+        assert!(wiki_create_file(r.clone(), "questions/b.md".into(), TOPIC_DOCUMENT.replace("\"version\":1", "\"version\":2")).is_err());
+        assert!(!root.join("questions/b.tiptap.json").exists());
+        assert_eq!(run_git(&root, &["show", "HEAD:questions/a.tiptap.json"]).unwrap(), TOPIC_DOCUMENT);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn topic_delete_removes_native_and_backup_without_resurrection() {
+        let (root, r) = topic_root();
+        fs::write(root.join("questions/a.md"), "旧正文").unwrap();
+        fs::write(root.join("questions/a.tiptap.json"), TOPIC_DOCUMENT).unwrap();
+        wiki_delete_file(r.clone(), "questions/a.md".into()).unwrap();
+        assert!(!root.join("questions/a.md").exists());
+        assert!(!root.join("questions/a.tiptap.json").exists());
+        assert!(wiki_read_file(r.clone(), "questions/a.md".into()).is_err());
+        assert!(wiki_delete_file(r.clone(), "questions/a.md".into()).is_err());
+        wiki_create_file(r.clone(), "questions/a.md".into(), TOPIC_DOCUMENT.into()).unwrap();
+        wiki_delete_file(r.clone(), "questions/a.md".into()).unwrap();
+        fs::write(root.join("concepts/a.md"), "普通正文").unwrap();
+        wiki_delete_file(r, "concepts/a.md".into()).unwrap();
+        assert!(!root.join("concepts/a.md").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn topic_native_symlink_cannot_escape_or_fall_back() {
+        let (root, r) = topic_root();
+        let outside = root.with_extension("outside");
+        fs::write(&outside, TOPIC_DOCUMENT).unwrap();
+        fs::write(root.join("questions/a.md"), "旧正文").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("questions/a.tiptap.json")).unwrap();
+        assert!(wiki_read_file(r.clone(), "questions/a.md".into()).is_err());
+        assert!(wiki_write_file(r.clone(), "questions/a.md".into(), TOPIC_DOCUMENT.into(), Some(false)).is_err());
+        assert!(wiki_delete_file(r.clone(), "questions/a.md".into()).is_err());
+        fs::remove_file(&outside).unwrap();
+        assert!(wiki_read_file(r, "questions/a.md".into()).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
 
     fn tmp_root() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("wiki-test-{}", std::process::id()));

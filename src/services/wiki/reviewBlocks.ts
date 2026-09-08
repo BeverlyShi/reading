@@ -10,7 +10,9 @@
  * `trailing`——这样 splitBlocks → joinBlocks 是逐字节还原，审查改一块不会顺手动别处的空行。
  */
 
-export type ReviewBlockKind = 'frontmatter' | 'code' | 'container' | 'paragraph';
+import { parseNativeTopic, serializeNativeTopic, type NativeTopicDocument } from './nativeTopic';
+
+export type ReviewBlockKind = 'frontmatter' | 'code' | 'container' | 'paragraph' | 'tiptap';
 
 export interface ReviewBlock {
   kind: ReviewBlockKind;
@@ -24,6 +26,7 @@ export interface ReviewBlockDoc {
   blocks: ReviewBlock[];
   /** 最后一块之后的空白；全文没有块时整篇空白都在这里 */
   trailing: string;
+  native?: NativeTopicDocument;
 }
 
 const CODE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
@@ -108,8 +111,19 @@ function scanParagraph(lines: string[], start: number): number {
   return i;
 }
 
-/** 全文 → 块序列。任何输入都有结果，不 throw */
+/** 全文 → 块序列。Markdown 容错分块；原生主题按顶层 JSON 节点切分。 */
 export function splitBlocks(text: string): ReviewBlockDoc {
+  const native = parseNativeTopic(text);
+  if (native) {
+    return {
+      native,
+      blocks: [
+        { kind: 'frontmatter', text: native.head, before: '' },
+        ...(native.doc.content ?? []).map(node => ({ kind: 'tiptap' as const, text: JSON.stringify(node), before: '' })),
+      ],
+      trailing: '',
+    };
+  }
   const lines = toLines(text);
   const blocks: ReviewBlock[] = [];
   let pending = '';
@@ -155,8 +169,15 @@ export function splitBlocks(text: string): ReviewBlockDoc {
   return { blocks, trailing: pending };
 }
 
-/** 块序列 → 全文。splitBlocks 的逆，逐字节还原 */
+/** 块序列 → 全文。Markdown 逐字节还原，原生主题保留 JSON 节点与页头。 */
 export function joinBlocks(doc: ReviewBlockDoc): string {
+  if (doc.native) {
+    return serializeNativeTopic({
+      ...doc.native,
+      head: doc.blocks.find(block => block.kind === 'frontmatter')?.text ?? '',
+      doc: { ...doc.native.doc, content: doc.blocks.filter(block => block.kind === 'tiptap').map(block => JSON.parse(block.text)) },
+    });
+  }
   let out = '';
   for (const block of doc.blocks) out += block.before + block.text;
   return out + doc.trailing;
@@ -173,31 +194,31 @@ export function blockTextsEqual(a: ReviewBlock[], b: ReviewBlock[]): boolean {
  */
 export function insertBlock(doc: ReviewBlockDoc, index: number, block: ReviewBlock): ReviewBlockDoc {
   const blocks = doc.blocks.map(b => ({ ...b }));
-  if (blocks.length === 0) return { blocks: [{ ...block, before: '' }], trailing: doc.trailing };
+  if (blocks.length === 0) return { ...doc, blocks: [{ ...block, before: '' }] };
   if (index <= 0) {
     const before = blocks[0].before;
     blocks[0].before = '\n\n';
     blocks.unshift({ ...block, before });
-    return { blocks, trailing: doc.trailing };
+    return { ...doc, blocks };
   }
   const before = index < blocks.length ? blocks[index].before : '\n\n';
   blocks.splice(index, 0, { ...block, before });
-  return { blocks, trailing: doc.trailing };
+  return { ...doc, blocks };
 }
 
 /** 从块序列里删一块：删掉第一块时把文首空白传给接班的那块 */
 export function removeBlock(doc: ReviewBlockDoc, index: number): ReviewBlockDoc {
   const blocks = doc.blocks.map(b => ({ ...b }));
-  if (index < 0 || index >= blocks.length) return { blocks, trailing: doc.trailing };
+  if (index < 0 || index >= blocks.length) return { ...doc, blocks };
   if (index === 0 && blocks.length > 1) blocks[1].before = blocks[0].before;
   blocks.splice(index, 1);
-  return { blocks, trailing: doc.trailing };
+  return { ...doc, blocks };
 }
 
 /** 替换一块的正文与类型，块间空白留原样 */
 export function replaceBlock(doc: ReviewBlockDoc, index: number, block: ReviewBlock): ReviewBlockDoc {
   const blocks = doc.blocks.map(b => ({ ...b }));
-  if (index < 0 || index >= blocks.length) return { blocks, trailing: doc.trailing };
+  if (index < 0 || index >= blocks.length) return { ...doc, blocks };
   blocks[index] = { ...block, before: blocks[index].before };
-  return { blocks, trailing: doc.trailing };
+  return { ...doc, blocks };
 }

@@ -115,6 +115,14 @@ describe('buildWikiIndex', () => {
     expect(index.bookIdToSource.get('bk-1')).toBe('sources/a.md');
     expect(index.bookIdToSource.get('bk-2')).toBe('sources/c.md');
     expect(index.bookIdToSource.has('bk-3')).toBe(false); // 只有来源页认领书
+    expect(index.bookIdToSources.get('bk-1')).toEqual(['sources/a.md', 'sources/b.md']);
+  });
+
+  it('主题页 book_ids 解析为去重后的直接原书关联', async () => {
+    const index = await buildWikiIndex(memoryPorts({
+      'questions/q.md': page('book_ids:\n  - bk-1\n  - bk-1\n  - bk-2'),
+    }));
+    expect(index.byRel.get('questions/q.md')?.bookIds).toEqual(['bk-1', 'bk-2']);
   });
 
   it('链接解析成 rel，悬空的保留原名', async () => {
@@ -140,6 +148,17 @@ describe('buildWikiIndex', () => {
     // 没有同目录候选时按 questions→sources→concepts→entities 取第一个
     expect(index.byRel.get('questions/发问页.md')!.outLinks).toEqual(['sources/重名.md']);
     expect(index.warnings.join()).toContain('重名');
+  });
+
+  it('完整 wiki rel 优先精确解析同名主题，普通标题仍走类型 fallback', async () => {
+    const index = await buildWikiIndex(memoryPorts({
+      'questions/a/主题.md': page('', ''),
+      'questions/b/主题.md': page('', ''),
+      '输出/回链.md': '回到 [[questions/b/主题.md]]，普通引用 [[主题]]。\n',
+    }));
+    expect(index.byRel.get('输出/回链.md')!.outLinks).toEqual([
+      'questions/b/主题.md', 'questions/a/主题.md',
+    ]);
   });
 
   it('backlinks 由正文链接与 relations 一起反推', async () => {

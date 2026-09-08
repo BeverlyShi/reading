@@ -1,7 +1,7 @@
 /**
  * slashMenu — 输入 `/` 弹块菜单（wiki 编辑器 · 输出 tab 共用）
  *
- * 与 `[[` 补全（wikiLinkSuggestion）同一套做法：@tiptap/suggestion 出匹配，手写浮层出样子。
+ * @tiptap/suggestion 处理匹配与光标，shadcn Command 呈现插入菜单。
  * 两个 suggestion 同时挂在一个编辑器上，pluginKey 必须各用各的，否则后挂的会顶掉先挂的状态。
  *
  * 菜单项是公共的一张表，按页面类型（wiki 正文 / 输出文档）微调：wiki 页面的一级标题由页头
@@ -16,6 +16,7 @@ import type { ResolvedPos } from '@tiptap/pm/model';
 import Suggestion, { type SuggestionProps } from '@tiptap/suggestion';
 import {
   Code,
+  Blocks,
   Heading1,
   Heading2,
   Heading3,
@@ -32,6 +33,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { requestMathBlockEdit } from './wikiEditorExtensions';
+import { Command, CommandEmpty, CommandGroup, CommandItem, CommandList } from '@/components/ui/command';
+import { Separator } from '@/components/ui/separator';
 
 /** 菜单出现在哪种编辑器里：个别项只给其中一种 */
 export type SlashKind = 'wiki' | 'output';
@@ -55,6 +58,7 @@ export interface SlashItem {
   keywords: string[];
   /** 不写就是两种编辑器都给 */
   kinds?: SlashKind[];
+  nativeOnly?: boolean;
   run: (editor: Editor, range: Range, ctx: SlashContext) => void;
 }
 
@@ -196,6 +200,18 @@ const SLASH_ITEMS: SlashItem[] = [
     },
   },
   {
+    id: 'interactiveModule',
+    title: '自定义模块',
+    description: '嵌入 AI 生成的交互内容',
+    group: '内容块',
+    icon: Blocks,
+    keywords: ['自定义', '交互', '模块', 'react', 'jsx', 'embed', 'widget', 'jh', 'mk'],
+    nativeOnly: true,
+    run: (editor, range) => chain(editor, range).insertContent([
+      { type: 'interactiveModule', attrs: { format: 'react' } }, { type: 'paragraph' },
+    ]).run(),
+  },
+  {
     id: 'citeParagraph',
     title: '引用段落',
     description: '从别的页面挑一段，插入时自动带出处',
@@ -225,8 +241,8 @@ function haystack(item: SlashItem): string[] {
 }
 
 /** 候选匹配与排序（导出供测试钉住口径） */
-export function filterSlashItems(query: string, kind: SlashKind): SlashItem[] {
-  const pool = SLASH_ITEMS.filter(item => !item.kinds || item.kinds.includes(kind));
+export function filterSlashItems(query: string, kind: SlashKind, nativeDocument = false): SlashItem[] {
+  const pool = SLASH_ITEMS.filter(item => (!item.kinds || item.kinds.includes(kind)) && (!item.nativeOnly || nativeDocument));
   const q = query.trim().toLowerCase();
   if (!q) return pool;
   const hit = pool.filter(item => haystack(item).some(text => text.includes(q)));
@@ -235,47 +251,74 @@ export function filterSlashItems(query: string, kind: SlashKind): SlashItem[] {
   return hit.slice().sort((a, b) => rank(a) - rank(b));
 }
 
-function SlashMenuList({ items, active, onPick }: {
+function SlashMenuList({ items, active, query, onActiveChange, onPick }: {
   items: SlashItem[];
   active: number;
+  query: string;
+  onActiveChange: (index: number) => void;
   onPick: (item: SlashItem) => void;
 }) {
-  // 没匹配就整个不显示：空框挡着正文，还得多按一次 Esc
-  if (items.length === 0) return null;
-
-  let lastGroup: string | null = null;
+  const groups: { heading: string; items: SlashItem[] }[] = [];
+  for (const item of items) {
+    const previous = groups[groups.length - 1];
+    if (previous?.heading === item.group) previous.items.push(item);
+    else groups.push({ heading: item.group, items: [item] });
+  }
 
   return (
-    <div className="max-h-[320px] min-w-[260px] max-w-[320px] overflow-y-auto rounded-lg border border-border bg-background py-1 shadow-lg">
-      {items.map((item, i) => {
-        const head = item.group === lastGroup ? null : item.group;
-        lastGroup = item.group;
-        const Icon = item.icon;
-
-        return (
-          <div key={item.id}>
-            {head && (
-              <div className="px-3 pb-0.5 pt-1.5 text-[11px] text-muted-foreground">{head}</div>
-            )}
-            <button
-              type="button"
-              ref={i === active ? el => el?.scrollIntoView?.({ block: 'nearest' }) : undefined}
-              // mousedown 会先把编辑器的选区抢走，用它来选中才不会丢插入位置
-              onMouseDown={e => { e.preventDefault(); onPick(item); }}
-              className={`flex w-full items-center gap-2.5 px-3 py-1.5 text-left transition-colors ${
-                i === active ? 'bg-muted text-foreground' : 'text-foreground/80 hover:bg-muted/60'
-              }`}
-            >
-              <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px]">{item.title}</span>
-                <span className="block truncate text-[11px] text-muted-foreground">{item.description}</span>
-              </span>
-            </button>
-          </div>
-        );
-      })}
-    </div>
+    <Command
+      label="插入内容"
+      shouldFilter={false}
+      value={items[active]?.id ?? ''}
+      onValueChange={value => {
+        const index = items.findIndex(item => item.id === value);
+        if (index >= 0 && index !== active) onActiveChange(index);
+      }}
+      onMouseDown={event => event.preventDefault()}
+      className="h-auto w-80 max-w-[calc(100vw-1rem)] border border-border shadow-xl"
+    >
+      <div className="flex items-center gap-2 px-3 py-2.5 text-xs">
+        <span className="flex size-5 shrink-0 items-center justify-center rounded bg-muted font-mono text-muted-foreground">/</span>
+        <span className="min-w-0 truncate text-muted-foreground">{query || '输入关键词筛选内容'}</span>
+      </div>
+      <Separator />
+      <CommandList aria-label="插入内容" className="max-h-[min(320px,50vh)]">
+        <CommandEmpty className="px-4 text-xs text-muted-foreground">没有匹配的内容，试试其他关键词</CommandEmpty>
+        {groups.map((group, groupIndex) => (
+          <CommandGroup key={`${group.heading}-${groupIndex}`} heading={group.heading}>
+            {group.items.map(item => {
+              const Icon = item.icon;
+              return (
+                <CommandItem
+                  key={item.id}
+                  value={item.id}
+                  onSelect={() => onPick(item)}
+                  // 保留正文选区，插入仍发生在输入 / 的位置。
+                  onMouseDown={event => { event.preventDefault(); onPick(item); }}
+                  className="gap-3 rounded-lg px-2 py-2"
+                >
+                  <Icon
+                    aria-hidden="true"
+                    strokeWidth={2}
+                    className="size-4 shrink-0 text-muted-foreground group-data-[selected=true]/command-item:text-foreground"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-medium">{item.title}</span>
+                    <span className="block truncate text-[11px] text-muted-foreground">{item.description}</span>
+                  </span>
+                </CommandItem>
+              );
+            })}
+          </CommandGroup>
+        ))}
+      </CommandList>
+      <Separator />
+      <div className="flex gap-3 px-3 py-2 text-[10px] text-muted-foreground">
+        <span><kbd>↑↓</kbd> 选择</span>
+        <span><kbd>↵</kbd> 插入</span>
+        <span className="ml-auto"><kbd>Esc</kbd> 关闭</span>
+      </div>
+    </Command>
   );
 }
 
@@ -371,9 +414,10 @@ export function allowSlashAt(state: EditorState, from: number): boolean {
   return /^\s?$/.test(state.doc.textBetween(from - 1, from, '\n', '\n'));
 }
 
-export function createSlashMenu({ getKind, onActiveChange = () => {}, onCiteParagraph = () => {} }: {
+export function createSlashMenu({ getKind, isNativeDocument = () => false, onActiveChange = () => {}, onCiteParagraph = () => {} }: {
   /** 现取而不是配置时定死：编辑器挂载一次用到底 */
   getKind: () => SlashKind;
+  isNativeDocument?: () => boolean;
   /** 菜单开/关：外层据此暂缓自动保存，免得半截的 `/` 命令进 git */
   onActiveChange?: (active: boolean) => void;
   /** 「引用段落」被选中：弹层在 WikiEditor 那边，这里只把请求转出去 */
@@ -387,6 +431,7 @@ export function createSlashMenu({ getKind, onActiveChange = () => {}, onCitePara
       let root: Root | null = null;
       let items: SlashItem[] = [];
       let active = 0;
+      let query = '';
       let pick: (item: SlashItem) => void = () => {};
 
       const place = (rect: DOMRect | null | undefined) => {
@@ -396,7 +441,13 @@ export function createSlashMenu({ getKind, onActiveChange = () => {}, onCitePara
       };
 
       const draw = () => {
-        root?.render(<SlashMenuList items={items} active={active} onPick={item => pick(item)} />);
+        root?.render(<SlashMenuList
+          items={items}
+          active={active}
+          query={query}
+          onActiveChange={index => { active = index; draw(); }}
+          onPick={item => pick(item)}
+        />);
       };
 
       const close = () => {
@@ -418,7 +469,7 @@ export function createSlashMenu({ getKind, onActiveChange = () => {}, onCitePara
           allowSpaces: false,
           allowedPrefixes: [' '],
           allow: ({ state, range }) => allowSlashAt(state, range.from),
-          items: ({ query }) => filterSlashItems(query, getKind()),
+          items: ({ query }) => filterSlashItems(query, getKind(), isNativeDocument()),
 
           command: ({ editor, range, props: item }) =>
             item.run(editor, range, { requestCite: onCiteParagraph }),
@@ -426,6 +477,7 @@ export function createSlashMenu({ getKind, onActiveChange = () => {}, onCitePara
           render: () => ({
             onStart: props => {
               items = props.items;
+              query = props.query;
               active = 0;
               pick = item => props.command(item);
               container = document.createElement('div');
@@ -440,6 +492,7 @@ export function createSlashMenu({ getKind, onActiveChange = () => {}, onCitePara
 
             onUpdate: (props: SuggestionProps<SlashItem, SlashItem>) => {
               items = props.items;
+              query = props.query;
               // 列表变了就把高亮收回第一条，免得指向一条已经不在列表里的
               active = 0;
               pick = item => props.command(item);

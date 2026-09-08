@@ -39,6 +39,7 @@ export interface PeekAnchor {
 export interface PeekColumnsApi {
   /** 已打开的 rel，按打开顺序 */
   open: string[];
+  readOnly: Set<string>;
   pinned: Set<string>;
   /** 聚焦栏（右栏讲谁）：null = 主栏 */
   focused: string | null;
@@ -87,6 +88,7 @@ function matchWide(): boolean {
 
 export function usePeekColumns(): PeekColumnsApi {
   const [open, setOpen] = useState<string[]>([]);
+  const [readOnly, setReadOnly] = useState<Set<string>>(() => new Set());
   const [pinned, setPinned] = useState<Set<string>>(() => new Set());
   const [enabled, setEnabled] = useState(matchWide);
   const [anchor, setAnchor] = useState<PeekAnchor | null>(null);
@@ -108,6 +110,7 @@ export function usePeekColumns(): PeekColumnsApi {
   }, [colW]);
 
   const openPeek = useCallback((rel: string, opts?: PeekOpenOptions) => {
+    if (opts?.readOnly) setReadOnly(prev => new Set(prev).add(rel));
     // 出处角标的「打开来源」带着块 id：栏开出来之后还要滚到那一段（见 WikiEditor 的 locate）
     if (opts?.blockId) {
       seq.current += 1;
@@ -125,6 +128,12 @@ export function usePeekColumns(): PeekColumnsApi {
 
   const closePeek = useCallback((rel: string) => {
     setOpen(prev => prev.filter(r => r !== rel));
+    setReadOnly(prev => {
+      if (!prev.has(rel)) return prev;
+      const next = new Set(prev);
+      next.delete(rel);
+      return next;
+    });
     // 聚焦栏被关掉：右栏退回主栏，别继续讲一个已经不在的页
     setFocused(prev => (prev === rel ? null : prev));
     setPinned(prev => {
@@ -146,6 +155,7 @@ export function usePeekColumns(): PeekColumnsApi {
 
   const closeAll = useCallback(() => {
     setOpen(prev => prev.filter(rel => pinned.has(rel)));
+    setReadOnly(prev => new Set([...prev].filter(rel => pinned.has(rel))));
     setFocused(prev => (prev && pinned.has(prev) ? prev : null));
   }, [pinned]);
 
@@ -173,6 +183,7 @@ export function usePeekColumns(): PeekColumnsApi {
       setEnabled(mql.matches);
       if (!mql.matches) {
         setOpen([]);
+        setReadOnly(new Set());
         setPinned(new Set());
         setFocused(null);
       }
@@ -196,7 +207,7 @@ export function usePeekColumns(): PeekColumnsApi {
   }, [enabled, pinned, open, closePeek]);
 
   return {
-    open, pinned, enabled, openPeek, closePeek, togglePin, closeAll, focusColumn,
+    open, readOnly, pinned, enabled, openPeek, closePeek, togglePin, closeAll, focusColumn,
     anchor, clearAnchor, stripRef, focused, setFocused, colW,
   };
 }

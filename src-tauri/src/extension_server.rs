@@ -69,14 +69,45 @@ fn generate_token() -> Result<String, String> {
     Ok(to_hex(&buf))
 }
 
-/// 解析并校验 body：url / html 缺失或为空一律拒（前端那边还会再校一次，这里先挡住噪音）。
+/// YouTube 的视频页可以没有描述，因此只对普通导入强制要求 html。
+fn is_youtube_url(url: &str) -> bool {
+    let Ok(parsed) = tauri::Url::parse(url) else { return false; };
+    if parsed.scheme() != "http" && parsed.scheme() != "https" { return false; }
+    let host = parsed.host_str().unwrap_or("");
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    let id = if host == "youtu.be" {
+        parsed
+            .path_segments()
+            .and_then(|mut segments| segments.next())
+            .unwrap_or("")
+            .to_string()
+    } else if host == "youtube.com" && parsed.path() == "/watch" {
+        parsed.query_pairs()
+            .find_map(|(key, value)| (key == "v").then(|| value.into_owned()))
+            .unwrap_or_default()
+    } else if host == "youtube.com" && parsed.path().starts_with("/shorts/") {
+        parsed
+            .path_segments()
+            .and_then(|mut segments| {
+                segments.next();
+                segments.next()
+            })
+            .unwrap_or("")
+            .to_string()
+    } else {
+        String::new()
+    };
+    crate::youtube_player::valid_video_id(&id)
+}
+
+/// 解析并校验 body：普通导入的 url / html 缺失或为空一律拒；YouTube 无描述时允许空 html。
 fn parse_payload(body: &str) -> Result<ImportPayload, String> {
     let payload: ImportPayload =
         serde_json::from_str(body).map_err(|e| format!("JSON 不合法: {e}"))?;
     if payload.url.trim().is_empty() {
         return Err("缺少 url".into());
     }
-    if payload.html.trim().is_empty() {
+    if payload.html.trim().is_empty() && !is_youtube_url(&payload.url) {
         return Err("缺少 html".into());
     }
     Ok(payload)
@@ -166,6 +197,9 @@ fn serve(server: Server, app: AppHandle, token: String) {
             (Method::Options, _) => respond(request, 204, ""),
             (Method::Get, "/ping") => respond(request, 200, r#"{"ok":true,"app":"reading"}"#),
             (Method::Get, "/auth-check") => handle_auth_check(request, &token),
+            (Method::Get, path) if path.starts_with("/youtube/") => {
+                crate::youtube_player::respond(request, &path[9..]);
+            }
             (Method::Post, "/import") => handle_import(request, &app, &token),
             // MCP 工具调用要阻塞等前端回执（最长 120 秒），不能在这条单线程循环里等——
             // handle_call 立刻把请求交给独立线程，本循环继续接下一条（插件导入不受影响）
@@ -268,6 +302,16 @@ pub fn get_extension_import_token() -> Result<String, String> {
     serde_json::to_string(endpoint).map_err(|e| e.to_string())
 }
 
+/// Return only the public player URL; the import token never enters an iframe URL.
+#[tauri::command]
+pub fn get_youtube_player_url(video_id: String) -> Result<String, String> {
+    if !crate::youtube_player::valid_video_id(&video_id) {
+        return Err("无效的 YouTube 视频 ID".to_string());
+    }
+    let endpoint = ENDPOINT.get().ok_or("本地播放服务未启动")?;
+    Ok(format!("http://127.0.0.1:{}/youtube/{video_id}", endpoint.port))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,8 +344,23 @@ mod tests {
         assert!(parse_payload(r#"{"url":"https://a.com","html":"<p>x</p>"}"#).is_ok());
         assert!(parse_payload(r#"{"url":"","html":"<p>x</p>"}"#).is_err());
         assert!(parse_payload(r#"{"url":"https://a.com","html":"  "}"#).is_err());
+        assert!(parse_payload(r#"{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ","html":"  "}"#).is_ok());
+        assert!(parse_payload(r#"{"url":"https://youtu.be/dQw4w9WgXcQ","html":""}"#).is_ok());
+        assert!(parse_payload(r#"{"url":"https://youtube.com/shorts/dQw4w9WgXcQ","html":""}"#).is_ok());
         assert!(parse_payload(r#"{"html":"<p>x</p>"}"#).is_err());
         assert!(parse_payload("not json").is_err());
+    }
+
+    #[test]
+    fn youtube_url_validation_rejects_lookalikes_and_bad_ids() {
+        assert!(is_youtube_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+        assert!(is_youtube_url("https://youtu.be/dQw4w9WgXcQ?t=1"));
+        assert!(is_youtube_url("https://youtube.com/shorts/dQw4w9WgXcQ"));
+        assert!(is_youtube_url("HTTPS://www.youtube.com/watch?si=x&v=dQw4w9WgXcQ"));
+        assert!(!is_youtube_url("https://youtube.example/watch?v=dQw4w9WgXcQ"));
+        assert!(!is_youtube_url("https://www.youtube.com/watch?v=too-short"));
+        assert!(!is_youtube_url("https://www.youtube.com/watch"));
+        assert!(!is_youtube_url("ftp://www.youtube.com/watch?v=dQw4w9WgXcQ"));
     }
 
     #[test]

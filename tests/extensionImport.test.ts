@@ -127,6 +127,19 @@ describe('handleExtensionImport · payload 校验', () => {
     expect(mockFindBookBySourceUrl).not.toHaveBeenCalled();
     expect(mockImportBooks).not.toHaveBeenCalled();
   });
+
+  it('有效 YouTube 视频没有描述时仍可进入导入链路', async () => {
+    mockFindBookBySourceUrl.mockResolvedValue(null);
+    const raw = {
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      title: '演示视频',
+      html: '',
+    };
+
+    expect(await handleExtensionImport(raw)).toBe('created');
+    expect(mockImportBooks).toHaveBeenCalledTimes(1);
+    expect(mockImportBooks.mock.calls[0][0][0].extensionPayload).toMatchObject(raw);
+  });
 });
 
 describe('handleExtensionImport · 查重分支', () => {

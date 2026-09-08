@@ -17,6 +17,12 @@ describe('extractLinks', () => {
     expect(links).toEqual(['问题一', '某本书']);
   });
 
+  it('完整 wiki rel 保留目录，普通标题仍按标题名', () => {
+    expect(extractLinks('[[questions/sub/主题.md]] 与 [[普通主题]]')).toEqual([
+      'questions/sub/主题.md', '普通主题',
+    ]);
+  });
+
   it('重复链接去重', () => {
     expect(extractLinks('[[A]] [[A]] [x](./A.md)')).toEqual(['A']);
   });

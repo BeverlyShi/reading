@@ -10,6 +10,20 @@
  */
 
 import { splitFrontmatter } from './frontmatter';
+import { parseNativeTopic, serializeNativeTopic } from './nativeTopic';
+import type { JSONContent } from '@tiptap/react';
+
+export function nativeBlockText(node: JSONContent): string {
+  if (node.type === 'hardBreak') return '\n';
+  if (node.type === 'wikiLink') return String(node.attrs?.raw || `[[${node.attrs?.target ?? ''}]]`);
+  if (node.type === 'mathInline' || node.type === 'wikiRawInline') return String(node.attrs?.raw ?? '');
+  if (node.type === 'image') return `![${node.attrs?.alt ?? ''}](${node.attrs?.src ?? ''})`;
+  return node.text ?? (node.content ?? []).map(nativeBlockText).join('');
+}
+
+function isNativeCitable(node: JSONContent): boolean {
+  return node.type === 'paragraph' || node.type === 'heading';
+}
 
 /** 合法的块 id：6 位小写字母数字（认的时候放宽到 4-12 位，手写的短 id 也认） */
 export const BLOCK_ID_RE = /^[a-z0-9]{4,12}$/;
@@ -55,6 +69,11 @@ export function stripBlockIdLine(line: string): string {
  */
 export function findBlockIndex(markdown: string, blockId: string): number | null {
   if (!BLOCK_ID_RE.test(blockId)) return null;
+  const native = parseNativeTopic(markdown);
+  if (native) {
+    const at = native.doc.content!.findIndex(node => isNativeCitable(node) && node.attrs?.blockId === blockId);
+    return at < 0 ? null : at + 1;
+  }
   const lines = splitFrontmatter(markdown).body.split(/\r?\n/);
   let index = 0;
   let inBlock = false;
@@ -69,6 +88,11 @@ export function findBlockIndex(markdown: string, blockId: string): number | null
 
 export function findBlockText(markdown: string, blockId: string): string | null {
   if (!BLOCK_ID_RE.test(blockId)) return null;
+  const native = parseNativeTopic(markdown);
+  if (native) {
+    const node = native.doc.content!.find(node => isNativeCitable(node) && node.attrs?.blockId === blockId);
+    return node ? nativeBlockText(node).trim() : null;
+  }
   const lines = markdown.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
     const m = BLOCK_ID_TAIL.exec(lines[i]);
@@ -146,6 +170,12 @@ function bodyLines(markdown: string): string[] {
  * 免得搜索器里挑得到、真去打 id 时又打不上。
  */
 export function listCitableBlocks(markdown: string): CitableBlock[] {
+  const native = parseNativeTopic(markdown);
+  if (native) return native.doc.content!.flatMap((node, i) => {
+    const text = nativeBlockText(node).trim();
+    if (!isNativeCitable(node) || !text) return [];
+    return [{ index: i + 1, text, blockId: typeof node.attrs?.blockId === 'string' ? node.attrs.blockId : null }];
+  });
   const lines = bodyLines(markdown);
   const out: CitableBlock[] = [];
   for (const block of scanBlocks(lines)) {
@@ -163,6 +193,13 @@ export function listCitableBlocks(markdown: string): CitableBlock[] {
  * 调用方据此判断「这次没写成」。页头与换行风格（CRLF）逐字节留着，不许顺手规整。
  */
 export function withBlockIdAt(markdown: string, index: number, blockId: string): string {
+  const native = parseNativeTopic(markdown);
+  if (native) {
+    const node = native.doc.content![index - 1];
+    if (!node || !isNativeCitable(node) || node.attrs?.blockId) return markdown;
+    return serializeNativeTopic({ ...native, doc: { ...native.doc, content: native.doc.content!.map((item, i) =>
+      i === index - 1 ? { ...item, attrs: { ...item.attrs, blockId } } : item) } });
+  }
   const clean = markdown.replace(/^\uFEFF/, '');
   const { body } = splitFrontmatter(clean);
   const head = clean.slice(0, clean.length - body.length);

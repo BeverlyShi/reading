@@ -1,0 +1,169 @@
+<style>
+    .olist{flex:1;min-height:0;overflow:auto;margin:0 -4px;padding:2px 4px 8px;display:flex;flex-direction:column;gap:1px}
+    .olist::-webkit-scrollbar{width:6px}
+    .olist::-webkit-scrollbar-thumb{background:#e0e0e0;border-radius:3px}
+    .orow{position:relative;border-radius:9px;cursor:pointer}
+    .orow:hover{background:#fafafa}
+    .orow.on{background:rgba(52,87,213,.05)}
+    .orow.on::before{content:"";position:absolute;left:-4px;top:4px;bottom:4px;width:2px;border-radius:2px;background:#3457D5}
+    .gd{position:absolute;top:0;bottom:0}
+    .oin{display:flex;align-items:flex-start;gap:6px;padding:6px 8px 6px 0}
+    .car{flex:none;width:12px;text-align:center;color:#b5b5b5;font-size:9px;line-height:19px}
+    .car.hid{opacity:0}
+    .odot{margin-top:6px}
+    .ttl{flex:1;min-width:0;font-size:12.5px;line-height:1.45}
+    .orow.cited .ttl{font-weight:500}
+    .orow.dim .ttl{color:#7a7a7a}
+    .plus{flex:none;margin-top:2px;font-size:10px;line-height:15px;padding:0 5px;border-radius:9999px;background:#f2f2f2;color:#8a8a8a}
+    .acts2{position:absolute;right:5px;top:4px;display:none;gap:5px;background:#fff;padding:2px;border-radius:9px;
+      box-shadow:0 3px 10px rgba(20,26,45,.14),0 0 0 1px rgba(20,26,45,.05)}
+    .orow:hover>.acts2{display:flex}
+    .obody{display:flex;flex-direction:column;gap:6px;padding:0 8px 9px 0}
+    .obody .s{font-size:11.5px;color:#5c5c5c;line-height:1.6}
+    .obody .q{border-left:2px solid #e5e5e5;padding-left:10px;font-family:"Songti SC",Georgia,"Times New Roman",serif;
+      font-style:italic;color:rgba(37,37,37,.72);font-size:11.5px;line-height:1.65}
+    .obody .meta{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+    .rootrow{display:flex;align-items:center;gap:7px;padding:8px 10px;border-radius:10px;background:#3457D5;color:#fff}
+    .rootrow b{flex:1;font-size:12.5px;font-weight:600}
+    .rootrow span{font-size:11px;color:rgba(255,255,255,.75)}
+</style>
+<div class="frame">
+  <div class="hd"><div class="abt"><b>方案 B · 提纲</b><span>缩进大纲：标题不截断，展开一行就是「里面有什么」</span></div></div>
+  <div class="body">
+
+    <!--DOC-->
+
+    <aside class="pn" style="{{pnStyle}}">
+      <div class="pnh">
+        <b>线索</b>
+        <button class="{{swCls}}" onClick="{{toggle}}">跟随光标<i></i></button>
+      </div>
+
+      <div class="legend" style="margin-bottom:0">
+        <span><i class="lgs" style="border-radius:9999px"></i>已引用</span>
+        <span><i class="lgh" style="border-radius:9999px"></i>未引用邻居</span>
+        <span><i class="lgg"></i>走过的路径</span>
+      </div>
+
+      <div class="rootrow">
+        <span class="dot sq" style="background:#fff"></span>
+        <b>重读的错觉</b>
+        <span>引用 4 页</span>
+      </div>
+
+      <div class="olist">
+        <sc-for list="{{rows}}" as="row" hint-placeholder-count="6">
+          <div class="{{row.cls}}" style="{{row.style}}" onClick="{{row.click}}">
+            <sc-for list="{{row.guides}}" as="g" hint-placeholder-count="1"><span class="gd" style="{{g.style}}"></span></sc-for>
+            <div class="oin" style="{{row.pad}}">
+              <span class="{{row.carCls}}">{{row.caret}}</span>
+              <span class="{{row.dotCls}} odot" style="{{row.dot}}"></span>
+              <span class="ttl">{{row.name}}</span>
+              <span class="{{row.relCls}}" style="margin-top:2px">{{row.rel}}</span>
+              <sc-if value="{{row.showPlus}}" hint-placeholder-val="{{true}}"><span class="plus">{{row.plusLabel}}</span></sc-if>
+            </div>
+            <sc-if value="{{row.expanded}}" hint-placeholder-val="{{true}}">
+              <div class="obody" style="{{row.bodyPad}}">
+                <div class="s">{{row.sum}}</div>
+                <sc-if value="{{row.hasQuote}}" hint-placeholder-val="{{true}}"><div class="q">{{row.quote}}</div></sc-if>
+                <div class="meta">
+                  <span class="cap">{{row.type}}</span>
+                  <span class="cap">·</span>
+                  <span class="cap">{{row.stateText}}</span>
+                  <span class="cap">·</span>
+                  <span class="cap">{{row.nbLine}}</span>
+                </div>
+              </div>
+            </sc-if>
+            <div class="acts2">
+              <button class="btn pri" onClick="{{row.cite}}">引用</button>
+              <button class="btn" onClick="{{row.open}}">打开</button>
+            </div>
+          </div>
+        </sc-for>
+      </div>
+
+      <div class="cap" style="line-height:1.6;border-top:1px solid #f0f0f0;padding-top:9px">
+        点一行＝展开它：先出摘要和关键段落，再往下缩进一层就是它的邻居。行内悬停出「引用 / 打开」。
+      </div>
+    </aside>
+  </div>
+</div>
+<script data-dc-script data-props='{"panelW":{"editor":"range","default":344,"min":300,"max":360,"step":4,"unit":"px","section":"布局"},"$preview":{"width":900,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+/*GRAPH*/
+    this.state = { cursor: 1, follow: true, open: { q1: true, 'q1/fluency': true }, ins: {}, toast: null, opened: null };
+  }
+/*HELPERS*/
+
+  walk(id, rel, depth, path, out) {
+    var self = this, g = this.G[id];
+    var expanded = !!this.state.open[path];
+    var nbs = g.nb || [];
+    var guides = [];
+    for (var i = 0; i < depth; i++) {
+      var anc = path.split('/').slice(0, i + 1).join('/');
+      var lit = !!this.state.open[anc];
+      guides.push({
+        style: 'left:' + (4 + i * 18) + 'px;' + (lit
+          ? 'width:3px;border-radius:2px;background:rgba(52,87,213,.22)'
+          : 'width:1px;background:#ededed')
+      });
+    }
+    var r = this.recall(id);
+    out.push({
+      cls: 'orow' + (this.onCursor(id) ? ' on' : '') + (this.isCited(id) ? ' cited' : ' dim'),
+      style: '', pad: 'padding-left:' + (depth * 18 + 4) + 'px',
+      bodyPad: 'padding-left:' + (depth * 18 + 22) + 'px',
+      guides: guides,
+      caret: expanded ? '▾' : '▸',
+      carCls: nbs.length ? 'car' : 'car hid',
+      dotCls: this.isCited(id) ? 'dot' : 'dot hollow',
+      dot: this.isCited(id) ? this.dotOf(id) : 'color:' + this.color(id),
+      name: g.n, rel: rel, relCls: this.relClass(rel),
+      showPlus: !expanded && nbs.length > 0, plusLabel: '+' + nbs.length,
+      expanded: expanded, sum: g.s, quote: g.q || '', hasQuote: !!g.q,
+      type: g.t, stateText: r.stateText, nbLine: nbs.length + ' 个邻居',
+      cite: r.cite, open: r.open,
+      click: function () {
+        var o = Object.assign({}, self.state.open);
+        if (o[path]) { delete o[path]; } else { o[path] = true; }
+        self.setState({ open: o, toast: null, opened: null });
+      }
+    });
+    if (expanded && depth < 2) {
+      nbs.forEach(function (p) { self.walk(p[0], p[1], depth + 1, path + '/' + p[0], out); });
+    }
+  }
+  relClass(rel) { return rel === '冲突' ? 'rel cf' : 'rel'; }
+  goPara(k) {
+    var next = { cursor: k, toast: null, opened: null };
+    if (this.follow()) {
+      var o = {};
+      (this.PARA[k] || []).forEach(function (id) { o[id] = true; });
+      next.open = o;
+    }
+    this.setState(next);
+  }
+
+  renderVals() {
+    var self = this, st = this.state;
+    var rows = [];
+    (this.G.root.nb || []).forEach(function (p) { self.walk(p[0], p[1], 0, p[0], rows); });
+    return {
+      pnStyle: 'width:' + (this.props.panelW ?? 344) + 'px',
+      swCls: st.follow ? 'sw' : 'sw off',
+      toggle: function () { self.toggleFollow(); },
+      s0: this.paraStyle(0), s1: this.paraStyle(1), s2: this.paraStyle(2),
+      r0: this.railStyle(0), r1: this.railStyle(1), r2: this.railStyle(2),
+      c0: st.cursor === 0, c1: st.cursor === 1, c2: st.cursor === 2,
+      p0: function () { self.goPara(0); }, p1: function () { self.goPara(1); }, p2: function () { self.goPara(2); },
+      i0: this.insertedFor(0), i1: this.insertedFor(1), i2: this.insertedFor(2),
+      note: this.noteText(), hasNote: !!this.noteText(),
+      rows: rows
+    };
+  }
+}
+</script>

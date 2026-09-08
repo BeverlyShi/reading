@@ -19,6 +19,7 @@
  */
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import type { OpenPeek } from './peekContext';
 import { AlertTriangle, Book, ChevronDown, ChevronRight } from 'lucide-react';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import {
@@ -41,10 +42,12 @@ import { ReviewDirtyBar, ReviewNeverBar, ReviewStateLine } from './ReviewAnnotat
 import { useBookTitles } from './useBookTitles';
 import { WikiMarkdown } from './WikiMarkdown';
 import { WikiPageShell } from './WikiPageShell';
-import { STATUS_DOT, TYPE_META, typeDotClass } from './wikiVisuals';
+import { TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, editor }: {
+export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, editor, left, breadcrumb, index: displayIndex }: {
   rel: string;
+  /** 主题编辑时共用当前草稿的关系索引。 */
+  index?: WikiIndex;
   /** 磁盘原文（含页头），渲染前在这里剥 */
   content: string;
   onOpenPage: (rel: string) => void;
@@ -54,8 +57,12 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
   review: PageReview;
   /** 常驻编辑器（批 3）。给了就用它当正文；没给（有待审查改动）退回只读渲染 */
   editor?: ReactNode;
+  breadcrumb?: ReactNode;
+  /** 主题工作台左栏；只在问题页使用 */
+  left?: (onOpenPage: OpenPeek) => ReactNode;
 }) {
-  const { index, attribution } = useWikiIndex();
+  const { index: storedIndex, attribution } = useWikiIndex();
+  const index = displayIndex ?? storedIndex;
   const names = useMemo(() => buildNameIndex(index), [index]);
   const body = useMemo(() => splitFrontmatter(content).body, [content]);
   const page = index.byRel.get(rel) ?? null;
@@ -67,6 +74,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
   // 正文里的链接点开预览栏还是整页跳转，由外壳（宽屏与否）说了算，所以正文按需渲染
   const renderBody = (openLink: (rel: string) => void) => (
     <ReviewBody
+      onOpenBook={onOpenBook}
       content={content}
       body={body}
       editor={editor}
@@ -110,6 +118,8 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
         reviewLine={reviewLine}
         onOpenPage={onOpenPage}
         onOpenBook={onOpenBook}
+        left={left}
+        breadcrumb={breadcrumb}
       />
     );
   }
@@ -138,7 +148,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
 
 // ── 问题页：左正文 + 右元信息 ──────────────────────────────────────────────
 
-function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook }: {
+function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook, left, breadcrumb }: {
   page: WikiPage;
   /** 正文按外壳给的链接处理器渲染（宽屏开预览栏，窄屏整页跳转） */
   body: (onOpenPage: (rel: string) => void) => ReactNode;
@@ -151,6 +161,8 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
   reviewLine: ReactNode;
   onOpenPage: (rel: string) => void;
   onOpenBook: (bookId: string) => void;
+  left?: (onOpenPage: OpenPeek) => ReactNode;
+  breadcrumb?: ReactNode;
 }) {
   const conflicts = useMemo(() => conflictPages(page, index, names), [page, index, names]);
   const concepts = useMemo(() => relatedConceptPages(page, index, names), [page, index, names]);
@@ -163,6 +175,8 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
       names={names}
       onOpenPage={onOpenPage}
       onOpenBook={onOpenBook}
+      left={left}
+      breadcrumb={breadcrumb}
       title={page.title}
       meta={<PageMeta page={page} names={names} onOpenPage={onOpenPage} />}
       header={<PageHeader page={page} names={names} onOpenPage={onOpenPage} />}
@@ -175,10 +189,6 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
       )}
       aside={
         <>
-          <div className="flex items-center gap-2">
-            <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
-            <span className="text-[12px] text-muted-foreground">{page.status}</span>
-          </div>
           {/* 这一页被自己写的哪几篇文章用过：四类页面一视同仁，写出去的东西要能反向找回来 */}
           <OutputCitations page={page} index={index} onOpenPage={onOpenPage} />
           {/* 审查三态行：审查行没读到之前不出那一行 */}
@@ -222,7 +232,8 @@ function PageHeader({ page, names, onOpenPage }: {
 }) {
   return (
     <div>
-      <h1 className="text-xl font-bold leading-snug break-words">{page.title}</h1>
+      <h1 className={page.type === 'question' ? 'text-2xl font-semibold leading-snug break-words' : 'text-xl font-bold leading-snug break-words'}>{page.title}</h1>
+      {page.type === 'question' && page.summary && <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{page.summary}</p>}
       <PageMeta page={page} names={names} onOpenPage={onOpenPage} />
     </div>
   );
@@ -370,7 +381,7 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
 }
 
 /**
- * 来源页页头的「回原文」：这一页是从书库里那本原文提炼出来的，一键跳回去读。
+ * 来源页页头的「回原文」：这一页是从资料库里那本原文提炼出来的，一键跳回去读。
  * 书已被删掉（查得到 id 查不到书）就退成灰态文字，不给点。
  */
 function BookBacklink({ bookId, onOpenBook }: {
@@ -381,7 +392,7 @@ function BookBacklink({ bookId, onOpenBook }: {
   const title = books.titles.get(bookId);
 
   if (books.loaded && !title) {
-    return <div className="mt-1 text-[12px] text-muted-foreground/70">原文已不在书库</div>;
+    return <div className="mt-1 text-[12px] text-muted-foreground/70">原文已不在资料库</div>;
   }
   return (
     <button

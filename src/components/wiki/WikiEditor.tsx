@@ -1,14 +1,14 @@
 /**
  * WikiEditor — wiki 正文的所见即所得编辑（wiki 编辑器 · 批 1，富渲染批 2a）
  *
- * 编辑的是剥掉页头的正文，进出都走 markdownRoundtrip 那一个出入口：磁盘 markdown 仍是唯一
- * 事实源，编辑器只是它的一个视图。版面照阅读态（WikiMarkdown）的 prose 抄一份，两态长得基本一样。
+ * 主题正文直接进出 TipTap JSON；其他 wiki 页仍由 markdownRoundtrip 转换 Markdown。
+ * 编辑器只是磁盘文档的一个视图。版面与阅读态（WikiMarkdown）的 prose 保持一致。
  * 批 2a 起公式、容器块、`[[链接]]`、图片都按阅读态同款样式渲染（见 wikiEditorExtensions）；
  * 认不出的语法仍以源码块的样子待着，能改、能删、存回去一个字节不差（见往返测试）。
  * 批 2b 起输入 `[[` 弹页面补全（见 wikiLinkSuggestion），行首输入 `/` 弹块菜单（见 slashMenu）。
  * 批 3 起页面打开就是这个编辑器，所以不抢光标——点哪儿光标落哪儿，只想读的人不会被打扰。
  *
- * 段落引用在这里接两头：复制时给源段落补块 id 并往剪贴板多塞一份私有数据，粘到输出页时按
+ * 段落引用在这里接两头：复制时给源段落补块 id 并往剪贴板多塞一份私有数据，跨页面粘贴时按
  * 复制的粒度分两种形态落地——整段/多段成引用块，段内一小句成正文 + 句尾角标（判定与造节点
  * 的纯函数都在 refClipboard）。手上没有原文时还有第三条路：`/` 菜单的「引用段落」与气泡菜单的
  * 「补出处」都弹同一只段落搜索器（CiteParagraphPicker），前者落引用块、后者只在句尾添角标。
@@ -35,10 +35,12 @@ import {
   pageTitleFromRel,
   type RefBlock,
 } from '@/services/wiki/refClipboard';
-import type { WikiNameIndex } from '@/services/wiki/pageView';
+import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
+import { bookIdFromTarget } from '@/services/wiki/bookReference';
 import type { WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
 import { wikiEditorExtensions } from './wikiEditorExtensions';
 import { createWikiLinkSuggestion } from './wikiLinkSuggestion';
+import type { ReferenceLibrary } from './wikiLinkCandidates';
 import { createSlashMenu, type SlashKind } from './slashMenu';
 import { EditorBubbleMenu } from './EditorBubbleMenu';
 import { CiteParagraphPicker, type CiteMode } from './CiteParagraphPicker';
@@ -48,6 +50,17 @@ import { WikiEditorProvider } from './wikiEditorContext';
 
 /** 定位到某一段时的高亮：只加在 DOM 上，1.5 秒后自己撤掉，不进文档 */
 const LOCATE_HIGHLIGHT = ['bg-warning/20', 'rounded', 'transition-colors'];
+
+/** Markdown 页面无法保留模块状态，跨页面粘贴/拖入时明确阻止有损保存。 */
+function rejectModuleInMarkdown(slice: Slice, nativeDocument: boolean): boolean {
+  if (nativeDocument) return false;
+  let containsModule = false;
+  slice.content.descendants(node => {
+    if (node.type.name === 'interactiveModule') containsModule = true;
+  });
+  if (containsModule) toast.error('交互模块仅支持学习主题，请粘贴到主题正文');
+  return containsModule;
+}
 
 /** 能打块 id 的块：只有顶层的段落与标题（列表项、引用块、表格里的块边界不稳定） */
 function isBlockIdType(name: string): boolean {
@@ -150,15 +163,13 @@ export function insertExcerpt(view: EditorView, node: JSONContent): void {
   view.dispatch(tr.scrollIntoView());
 }
 
-/** 粘贴：只有输出页接管，且必须是从别的页面复制来的带出处内容，否则走默认粘贴 */
+/** 粘贴：接管从别的页面复制来的带出处内容，否则走默认粘贴 */
 function handleRefPaste(
   view: EditorView,
   event: ClipboardEvent,
   slice: Slice,
   rel: string,
-  kind: SlashKind,
 ): boolean {
-  if (kind !== 'output') return false;
   const payload = decodeRefPayload(event.clipboardData?.getData(REF_CLIPBOARD_MIME));
   if (!payload || payload.rel === rel || payload.blocks.length === 0) return false;
   const nodes = (slice.content.toJSON() as JSONContent[] | null) ?? [];
@@ -197,22 +208,28 @@ function scrollToBlock(editor: Editor, blockId: string): boolean {
 
 /** 外部能对编辑器做的事：地图的「引用到正文」要在光标处插一个 `[[页面]]` */
 export interface WikiEditorHandle {
-  insertWikiLink: (title: string) => void;
+  insertWikiLink: (title: string, alias?: string) => void;
 }
 
-export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef }: {
+export function WikiEditor({ body = '', onChange, document, onDocumentChange, readOnly = false, names, rel, fromType, onOpenPage, onOpenBook, library, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef }: {
   /** 初始正文（已剥掉 frontmatter）。换页面/换编辑模式时由 key 强制重建，不做受控同步 */
-  body: string;
+  body?: string;
   /** 每次改动回调一次最新正文 markdown，外壳拿它判断脏与保存 */
-  onChange: (markdown: string) => void;
+  onChange?: (markdown: string) => void;
+  /** 主题原生文档直接进出 JSON，不经过 Markdown 往返。 */
+  document?: JSONContent;
+  onDocumentChange?: (doc: JSONContent) => void;
+  readOnly?: boolean;
   /** 下面四项喂给 NodeView：`[[链接]]` 判存在与跳转、图片按当前页目录解析相对路径 */
   names: WikiNameIndex;
   rel: string;
   fromType?: WikiPageType;
   onOpenPage: OpenPeek;
+  onOpenBook?: (bookId: string) => void;
+  library?: ReferenceLibrary;
   /** `[[` 补全与 `/` 菜单开/关：外层据此暂缓自动保存 */
   onSuggestingChange?: (active: boolean) => void;
-  /** 编辑的是 wiki 正文还是输出文档：影响 `/` 菜单给哪几项，也决定粘贴要不要补出处角标 */
+  /** 编辑的是 wiki 正文还是输出文档：影响 `/` 菜单给哪几项 */
   kind?: SlashKind;
   /** 从出处角标点「打开来源」过来：滚到这个块并高亮。seq 每次点都变，同一段点两次也要再滚一趟 */
   locate?: { blockId: string; seq: number };
@@ -222,16 +239,18 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
   editorRef?: Ref<WikiEditorHandle>;
 }) {
   // 初始文档只在挂载时转一次：body 会随着编辑回流（外壳拿它当草稿），不冻住就是每次按键白转一遍
-  const [initialDoc] = useState(() => markdownToDoc(body));
+  const [initialDoc] = useState(() => document ?? markdownToDoc(body));
   const context = useMemo(
-    () => ({ names, rel, fromType, onOpenPage }),
-    [names, rel, fromType, onOpenPage],
+    () => ({ names, rel, fromType, onOpenPage, onOpenBook, books: library?.books }),
+    [names, rel, fromType, onOpenPage, onOpenBook, library?.books],
   );
 
   // 补全的候选页现取：编辑器挂载一次用到底，而索引会随后台重建刷新，
   // 定死在扩展里就会补全到过期的页面名
   const pagesRef = useRef<WikiPage[]>([]);
-  pagesRef.current = useMemo(() => [...names.values()].flat(), [names]);
+  pagesRef.current = useMemo(() => [...new Map([...names.values()].flat().map(page => [page.rel, page])).values()], [names]);
+  const libraryRef = useRef(library);
+  libraryRef.current = library;
   const suggestingRef = useRef(onSuggestingChange);
   suggestingRef.current = onSuggestingChange;
   // 同一个信号两处用：外层据此暂缓自动保存，选中文字的气泡菜单据此让位（两个弹层不叠一起）
@@ -243,11 +262,15 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
   const [suggestion] = useState(() => createWikiLinkSuggestion(
     () => pagesRef.current,
     notifySuggesting,
+    () => libraryRef.current,
+    () => relRef.current,
   ));
 
   // 同样现取：kind 变了不该把编辑器连同文档一起重建
   const kindRef = useRef(kind);
   kindRef.current = kind;
+  const nativeDocumentRef = useRef(!!document);
+  nativeDocumentRef.current = !!document;
   const relRef = useRef(rel);
   relRef.current = rel;
   // 「引用段落」的搜索器：斜杠菜单与气泡菜单共用这一只，选完段落按 mode 各落各的形态。
@@ -263,6 +286,7 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
 
   const [slashMenu] = useState(() => createSlashMenu({
     getKind: () => kindRef.current,
+    isNativeDocument: () => nativeDocumentRef.current,
     onActiveChange: notifySuggesting,
     onCiteParagraph: () => requestCite('block'),
   }));
@@ -275,6 +299,7 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
       Placeholder.configure({ placeholder: '写点什么…' }),
     ],
     content: initialDoc,
+    editable: !readOnly,
     editorProps: {
       attributes: {
         // 版面与 WikiMarkdown 同源；outline-none 去掉 contenteditable 的聚焦框
@@ -283,18 +308,26 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
       handleDOMEvents: {
         copy: (view, event) => handleRefCopy(view, event, relRef.current),
       },
-      handlePaste: (view, event, slice) => handleRefPaste(view, event, slice, relRef.current, kindRef.current),
+      handlePaste: (view, event, slice) => {
+        if (rejectModuleInMarkdown(slice, nativeDocumentRef.current)) return true;
+        return handleRefPaste(view, event, slice, relRef.current);
+      },
+      handleDrop: (_view, _event, slice) => rejectModuleInMarkdown(slice, nativeDocumentRef.current),
     },
-    onUpdate: ({ editor: instance }) => onChange(docToMarkdown(instance.getJSON())),
+    onUpdate: ({ editor: instance }) => {
+      if (readOnly) return;
+      if (document) onDocumentChange?.(instance.getJSON());
+      else onChange?.(docToMarkdown(instance.getJSON()));
+    },
   });
   instanceRef.current = editor;
 
   // 别处（输出页的「引用段落」）要给这一页的某一段现打块 id 时得先找到这只编辑器：
   // 直接写盘会被这里的自动保存原样冲掉（见 citeSource）
   useEffect(() => {
-    if (!editor) return;
+    if (!editor || readOnly) return;
     return registerWikiEditor(rel, editor);
-  }, [editor, rel]);
+  }, [editor, rel, readOnly]);
 
   /** 搜索器挑完了：引用块整块落下，角标只添在选区末尾（选中的字一个都不改） */
   const insertCite = (target: CiteTarget) => {
@@ -312,20 +345,24 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
 
   // 插的是不带出处的普通链接：出处只由粘贴与「引用段落」产生（见 handleRefPaste / insertCite）
   useImperativeHandle(editorRef, () => ({
-    insertWikiLink: (title: string) => {
+    insertWikiLink: (title: string, alias?: string) => {
       if (!editor) return;
       const { from } = editor.state.selection;
       const before = from > 0 ? editor.state.doc.textBetween(from - 1, from, '\n', ' ') : '';
       const content: JSONContent[] = [];
       // 紧挨着上一个字插会粘成一坨，补个空格
       if (before && !/\s/.test(before)) content.push({ type: 'text', text: ' ' });
+      const bookId = bookIdFromTarget(title);
+      const resolvedTitle = bookId ? library?.books.find(book => book.id === bookId)?.title : resolveName(names, title, fromType)?.title;
+      const displayAlias = alias ?? (resolvedTitle !== title ? resolvedTitle : undefined);
+      const raw = displayAlias ? `${title}|${displayAlias}` : title;
       content.push({
         type: 'wikiLink',
-        attrs: { raw: `[[${title}]]`, target: title, alias: null, blockId: null },
+        attrs: { raw: `[[${raw}]]`, target: title, alias: displayAlias ?? null, bookId, blockId: null },
       });
       editor.chain().focus().insertContent(content).run();
     },
-  }), [editor]);
+  }), [editor, library, names, fromType]);
 
   // 定位过来的那一刻编辑器可能刚挂载、NodeView 还没画完，找不到就再试几次
   const locateKey = locate ? `${locate.blockId}:${locate.seq}` : '';
@@ -346,7 +383,7 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
   }, [editor, locateKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="h-full overflow-y-auto px-6 py-5">
+    <div data-slot="wiki-editor" className={readOnly ? '' : 'h-full overflow-y-auto px-6 py-5'}>
       <div className="max-w-[720px] mx-auto">
         {/* NodeView 走 portal 挂在这棵树上，context 因此能继承下去 */}
         <WikiEditorProvider value={context}>
