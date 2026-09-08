@@ -1,6 +1,6 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-09-08（主题详情资料文件夹、正文目录和文档容器；保留红绿灯几何校正） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
+> 最后核实：2026-09-08（主题看板列头新建与卡片状态/删除菜单；保留主题详情和红绿灯几何校正） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
 > store / 页面 / hooks（`canvasStore`、`canvasCardStore`、`componentLibraryStore`、
 > `CanvasWorkspacePage`、`ConversationCanvas` 及其 hooks）已全部删除，退役记录见 [canvas.md](canvas.md)
 > 与 [outline.md](outline.md)。更早依据：应用外壳错误捕获机制（BEV-349）。
@@ -65,7 +65,7 @@
 
 ## 主题学习工作台（2026-09-08）
 
-- `QuestionsPage` 保留三列学习看板，显示待学习 / 学习中 / 学习完成，内部状态及 `questions/` 文件目录保持兼容。
+- `QuestionsPage` 保留三列学习看板，显示待学习 / 正在学习 / 阶段完成；移除正文重复标题与全局新建按钮，各列右上角以 shadcn Button / Tooltip 打开现有 InputDialog，新建直接写入对应列的旧状态值，再打开主题。卡片常驻 DropdownMenu，单选切换状态与拖动共用保存逻辑；删除使用 AlertDialog，明确删除主题 Markdown、使入链失效，但不删除书库资料，失败保留弹窗可重试。内部状态及 `questions/` 文件目录保持兼容。
 - `WikiPage` 仍持有唯一的主题文档与编辑器，通过 `useWikiDocument` 管理正文、frontmatter、自动保存和失败状态；资料关联写入 `book_ids`，与正文草稿一并安全保存。
 - `WikiReadingView` / `WikiPageShell` 提供主题左栏扩展。左栏使用浅灰语义背景与 ScrollArea，`TopicMaterialsRail` 将显式关联原书、全部来源页及关联概念/实体平铺在默认展开的单层 Collapsible 文件夹中；数量是去重后的可见资料条目总数（原书与来源页各算一项），不新增资料分组模型。Attachment `size="sm"` 显示真实类型/作者，整条 Trigger 与 Actions 为平级按钮；来源笔记、概念和实体旁开只读预览，阅读原文与解除关联为独立动作。
 - 文件夹外的 `TopicDocumentOutline` 从主文档已渲染的 h1–h6 构建目录，用 MutationObserver 跟随编辑更新；点击滚动到对应 DOM 节点，不写入标题 ID、正文或磁盘。窄屏资料区置顶并限高滚动。
