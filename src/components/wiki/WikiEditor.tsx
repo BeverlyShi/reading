@@ -49,6 +49,17 @@ import { WikiEditorProvider } from './wikiEditorContext';
 /** 定位到某一段时的高亮：只加在 DOM 上，1.5 秒后自己撤掉，不进文档 */
 const LOCATE_HIGHLIGHT = ['bg-warning/20', 'rounded', 'transition-colors'];
 
+/** Markdown 页面无法保留模块状态，跨页面粘贴/拖入时明确阻止有损保存。 */
+function rejectModuleInMarkdown(slice: Slice, nativeDocument: boolean): boolean {
+  if (nativeDocument) return false;
+  let containsModule = false;
+  slice.content.descendants(node => {
+    if (node.type.name === 'interactiveModule') containsModule = true;
+  });
+  if (containsModule) toast.error('交互模块仅支持学习主题，请粘贴到主题正文');
+  return containsModule;
+}
+
 /** 能打块 id 的块：只有顶层的段落与标题（列表项、引用块、表格里的块边界不稳定） */
 function isBlockIdType(name: string): boolean {
   return name === 'paragraph' || name === 'heading';
@@ -252,6 +263,8 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   // 同样现取：kind 变了不该把编辑器连同文档一起重建
   const kindRef = useRef(kind);
   kindRef.current = kind;
+  const nativeDocumentRef = useRef(!!document);
+  nativeDocumentRef.current = !!document;
   const relRef = useRef(rel);
   relRef.current = rel;
   // 「引用段落」的搜索器：斜杠菜单与气泡菜单共用这一只，选完段落按 mode 各落各的形态。
@@ -267,6 +280,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
 
   const [slashMenu] = useState(() => createSlashMenu({
     getKind: () => kindRef.current,
+    isNativeDocument: () => nativeDocumentRef.current,
     onActiveChange: notifySuggesting,
     onCiteParagraph: () => requestCite('block'),
   }));
@@ -288,7 +302,11 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
       handleDOMEvents: {
         copy: (view, event) => handleRefCopy(view, event, relRef.current),
       },
-      handlePaste: (view, event, slice) => handleRefPaste(view, event, slice, relRef.current, kindRef.current),
+      handlePaste: (view, event, slice) => {
+        if (rejectModuleInMarkdown(slice, nativeDocumentRef.current)) return true;
+        return handleRefPaste(view, event, slice, relRef.current, kindRef.current);
+      },
+      handleDrop: (_view, _event, slice) => rejectModuleInMarkdown(slice, nativeDocumentRef.current),
     },
     onUpdate: ({ editor: instance }) => {
       if (readOnly) return;

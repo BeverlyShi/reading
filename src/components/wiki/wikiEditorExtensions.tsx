@@ -28,6 +28,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 import { BLOCK_CLASS, gridClass } from './wikiBlockStyles';
 import { WikiInlineImage } from './WikiInlineImage';
+import { InteractiveModuleView } from './InteractiveModuleView';
 import { useWikiEditorContext } from './wikiEditorContext';
 import { typeDotClass } from './wikiVisuals';
 // 顶层 katex 0.18 自己那份 CSS：类名都带 katex- 前缀，与阅读态引的 rehype-katex 0.16
@@ -431,6 +432,12 @@ const NODE_VIEWS: Record<string, () => ReturnType<typeof ReactNodeViewRenderer>>
   wikiContainer: () => ReactNodeViewRenderer(ContainerView),
   wikiLink: () => ReactNodeViewRenderer(WikiLinkView),
   image: () => ReactNodeViewRenderer(ImageView),
+  interactiveModule: () => ReactNodeViewRenderer(InteractiveModuleView, {
+    attrs: ({ node }) => ({
+      'data-layout': String(node.attrs.layout),
+      style: `--module-width: ${Number(node.attrs.width)}%`,
+    }),
+  }),
 };
 
 /**

@@ -16,6 +16,7 @@ import type { ResolvedPos } from '@tiptap/pm/model';
 import Suggestion, { type SuggestionProps } from '@tiptap/suggestion';
 import {
   Code,
+  Blocks,
   Heading1,
   Heading2,
   Heading3,
@@ -57,6 +58,7 @@ export interface SlashItem {
   keywords: string[];
   /** 不写就是两种编辑器都给 */
   kinds?: SlashKind[];
+  nativeOnly?: boolean;
   run: (editor: Editor, range: Range, ctx: SlashContext) => void;
 }
 
@@ -198,6 +200,18 @@ const SLASH_ITEMS: SlashItem[] = [
     },
   },
   {
+    id: 'interactiveModule',
+    title: '自定义模块',
+    description: '嵌入 AI 生成的交互内容',
+    group: '内容块',
+    icon: Blocks,
+    keywords: ['自定义', '交互', '模块', 'react', 'jsx', 'embed', 'widget', 'jh', 'mk'],
+    nativeOnly: true,
+    run: (editor, range) => chain(editor, range).insertContent([
+      { type: 'interactiveModule', attrs: { format: 'react' } }, { type: 'paragraph' },
+    ]).run(),
+  },
+  {
     id: 'citeParagraph',
     title: '引用段落',
     description: '从别的页面挑一段，插入时自动带出处',
@@ -227,8 +241,8 @@ function haystack(item: SlashItem): string[] {
 }
 
 /** 候选匹配与排序（导出供测试钉住口径） */
-export function filterSlashItems(query: string, kind: SlashKind): SlashItem[] {
-  const pool = SLASH_ITEMS.filter(item => !item.kinds || item.kinds.includes(kind));
+export function filterSlashItems(query: string, kind: SlashKind, nativeDocument = false): SlashItem[] {
+  const pool = SLASH_ITEMS.filter(item => (!item.kinds || item.kinds.includes(kind)) && (!item.nativeOnly || nativeDocument));
   const q = query.trim().toLowerCase();
   if (!q) return pool;
   const hit = pool.filter(item => haystack(item).some(text => text.includes(q)));
@@ -400,9 +414,10 @@ export function allowSlashAt(state: EditorState, from: number): boolean {
   return /^\s?$/.test(state.doc.textBetween(from - 1, from, '\n', '\n'));
 }
 
-export function createSlashMenu({ getKind, onActiveChange = () => {}, onCiteParagraph = () => {} }: {
+export function createSlashMenu({ getKind, isNativeDocument = () => false, onActiveChange = () => {}, onCiteParagraph = () => {} }: {
   /** 现取而不是配置时定死：编辑器挂载一次用到底 */
   getKind: () => SlashKind;
+  isNativeDocument?: () => boolean;
   /** 菜单开/关：外层据此暂缓自动保存，免得半截的 `/` 命令进 git */
   onActiveChange?: (active: boolean) => void;
   /** 「引用段落」被选中：弹层在 WikiEditor 那边，这里只把请求转出去 */
@@ -454,7 +469,7 @@ export function createSlashMenu({ getKind, onActiveChange = () => {}, onCitePara
           allowSpaces: false,
           allowedPrefixes: [' '],
           allow: ({ state, range }) => allowSlashAt(state, range.from),
-          items: ({ query }) => filterSlashItems(query, getKind()),
+          items: ({ query }) => filterSlashItems(query, getKind(), isNativeDocument()),
 
           command: ({ editor, range, props: item }) =>
             item.run(editor, range, { requestCite: onCiteParagraph }),

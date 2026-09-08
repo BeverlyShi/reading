@@ -1,6 +1,6 @@
 # 构建、发布与 App 权限配置
 
-> 最后核实：2026-09-08（原生红绿灯几何校正） · 依据：直接读取配置文件
+> 最后核实：2026-09-08（自定义模块运行时构建与 CSP；原生红绿灯几何校正） · 依据：直接读取配置文件
 
 ## 现状（重要）
 
@@ -16,6 +16,8 @@ pnpm dev:branch <分支名>    # 一键起某分支的 worktree 开发版（见�
 pnpm tauri build           # 本地生产构建（beforeBuildCommand: pnpm build → ../dist）
 pnpm tsc --noEmit          # 类型检查
 ```
+
+自定义模块运行时由 `scripts/react-module-plugin.ts` 使用 esbuild 单独打包：开发服务提供 `/module-runtime/react.js`，生产构建输出同路径静态资源，供隔离 iframe 加载 React 与已内置 UI 组件。桥接脚本保持 `?url&no-inline` 外部资源；Tauri 开发/生产 CSP 的 `script-src` 均允许 `blob:`，无需 `unsafe-inline` 或 `unsafe-eval`。接入契约见 [主题自定义模块](../实施-主题交互容器-20260908.md)。
 
 ## 本地开发提速（2026-07-07）
 

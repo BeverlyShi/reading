@@ -28,6 +28,7 @@ import { ListItem, TaskItem, TaskList, getListMarker } from '@tiptap/extension-l
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { BLOCK_ID_RE, BLOCK_ID_TAIL } from '@/services/wiki/blockIds';
 import { WIKI_BLOCK_NAMES } from '@/services/wiki/remarkWikiBlocks';
+import { InteractiveModule } from './interactiveModule';
 
 // @tiptap/markdown 序列化文本节点时无条件做两件我们担不起的事：HTML 实体编码（`<` → `&lt;`）
 // 和反斜杠转义（`snake_case` → `snake\_case`）。两者都没有开关，方法本身还是 private，
@@ -854,6 +855,7 @@ export const wikiMarkdownExtensions = [
   MathBlock,
   MathInline,
   WikiLink,
+  InteractiveModule,
 ];
 
 let manager: MarkdownManager | null = null;

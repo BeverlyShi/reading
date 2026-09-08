@@ -1,6 +1,6 @@
 # 数据库结构与 Rust 命令
 
-> 最后核实：2026-09-08（学习主题 TipTap 原生文件与 book_ids 契约；SQLite 迁移未变）· 画布老表
+> 最后核实：2026-09-08（主题自定义模块支持 React/HTML；学习主题 TipTap 原生文件与 book_ids 契约；SQLite 迁移未变）· 画布老表
 > （岛/簇/节点/边/大纲/产出物那一族）前端代码已一行不读不写，表与迁移历史原样保留、只剩 Rust 级联
 > 清理会顺手清行；**写作卡片画布（`canvas_cards` v83 / `canvas_components` v84 / `canvas_templates`
 > v85 / `canvas_regions` v86 / `canvas_card_media` v88）也已于 2026-08-30 随产品转向退役**，其中只有
@@ -25,6 +25,8 @@
 `nativeTopic.ts` 定义原生 envelope，`topicDocument.ts` 提供旧内容迁移与 schema 校验，`frontmatter.ts` 生成只读 Markdown 投影。索引摘要和链接使用投影，编辑保存和逐段审阅直接操作 JSON；磁盘读取、编辑归属和审阅快照均使用原始文件字符串。`frontmatter.ts` 解析为 `WikiMeta.bookIds`，`wikiIndex.ts` 传播为 `WikiPage.bookIds`；来源页既有的单值 `book_id` 及旧主题正文链接继续生效。一书多来源按完整索引派生，不将 `bookIdToSource` 的首项视作全部来源。关系图由主题的 `bookIds` 增加到原书的关联边。
 
 该关联不使用 SQLite 的旧 `topics` 分组，也不新增或修改数据库迁移。组件/导航接线见 [状态与导航](state-navigation.md) 和 [实施方案](../实施-主题学习工作台-20260908.md)。
+
+主题支持 `interactiveModule` 原子块：`version: 1`、`title`、`format: html/react`（旧节点默认 html）、自包含 `html` 或 JSX/TSX `code`、JSON 对象 `state`、`layout: block/left/right`、百分比 `width: 25–100`。属性随原生文档保存，未新增数据库表；schema 和属性值在 `topicDocument.ts` 校验。Markdown 投影只包含模块标题，源码与交互状态不进入正文索引。接入规范见 [主题交互容器](../实施-主题交互容器-20260908.md)。
 
 ## 迁移
 

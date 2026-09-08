@@ -4,6 +4,7 @@ import { execSync } from "node:child_process";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { reactModulePlugin } from "./scripts/react-module-plugin";
 
 // wiki 公式的样式：顶层 katex 是 0.18（内部类名都带 katex- 前缀），而 rehype-katex 7 自带的是
 // katex 0.16（类名不带前缀）——直接 `import "katex/dist/katex.min.css"` 引到的是 0.18 那份，
@@ -34,7 +35,7 @@ function currentGitBranch(): string {
 
 // https://vite.dev/config/
 export default defineConfig(async () => ({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), reactModulePlugin()],
   define: {
     "import.meta.env.VITE_GIT_BRANCH": JSON.stringify(currentGitBranch()),
   },

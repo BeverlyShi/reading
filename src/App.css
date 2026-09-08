@@ -267,6 +267,36 @@
 .ProseMirror {
   min-height: 240px;
 }
+/* 浮动放在 React NodeView 的真实外层；容器查询按正文可用宽度退化。 */
+[data-slot='wiki-editor'] {
+  container-type: inline-size;
+}
+.ProseMirror:has(.node-interactiveModule)::after {
+  content: '';
+  display: block;
+  clear: both;
+}
+.ProseMirror .node-interactiveModule {
+  width: var(--module-width, 100%);
+  max-width: 100%;
+  clear: both;
+  margin: 1rem auto;
+}
+.ProseMirror .node-interactiveModule[data-layout='left'] {
+  float: left;
+  margin: 0.5rem 1.25rem 0.75rem 0;
+}
+.ProseMirror .node-interactiveModule[data-layout='right'] {
+  float: right;
+  margin: 0.5rem 0 0.75rem 1.25rem;
+}
+@container (max-width: 520px) {
+  .ProseMirror .node-interactiveModule[data-layout] {
+    float: none;
+    width: 100%;
+    margin: 1rem 0;
+  }
+}
 .ProseMirror p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
   float: left;

@@ -3,6 +3,7 @@ import { getSchema, type JSONContent } from '@tiptap/react';
 import { splitFrontmatter } from './frontmatter';
 import { markdownToDoc, wikiMarkdownExtensions } from './markdownRoundtrip';
 import { parseNativeTopic, type NativeTopicDocument } from './nativeTopic';
+import { validateModuleAttrs } from './interactiveModule';
 
 let schema: ReturnType<typeof getSchema> | undefined;
 function topicSchema() {
@@ -27,6 +28,7 @@ export function validateTopicDoc(doc: JSONContent): void {
   const check = (node: JSONContent) => {
     const spec = schema.nodes[node.type ?? ''];
     if (!spec) throw new Error(`主题包含暂不支持的内容类型：${node.type}`);
+    if (node.type === 'interactiveModule') validateModuleAttrs(node.attrs ?? {});
     for (const key of Object.keys(node.attrs ?? {})) {
       if (!(key in (spec.spec.attrs ?? {}))) throw new Error(`主题包含暂不支持的属性：${key}`);
     }

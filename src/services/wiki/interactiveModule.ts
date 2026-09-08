@@ -1,0 +1,98 @@
+/** 原生主题交互模块的存储契约；运行代码不进入 Markdown 索引。 */
+import { Node } from '@tiptap/react';
+
+export const MODULE_HTML_LIMIT = 512 * 1024;
+export const MODULE_STATE_LIMIT = 64 * 1024;
+export type ModuleState = Record<string, unknown>;
+export type ModuleFormat = 'html' | 'react';
+export interface InteractiveModuleAttrs {
+  version: number;
+  title: string;
+  html: string;
+  format: ModuleFormat;
+  code: string;
+  state: ModuleState;
+  layout: 'block' | 'left' | 'right';
+  width: number;
+}
+
+/** 消息与磁盘都只接受有限大小的 JSON 对象，不接受循环结构或非 JSON 值。 */
+export function isModuleState(value: unknown): value is ModuleState {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  try {
+    const json = JSON.stringify(value, (_key, item: unknown) => {
+      if (typeof item === 'number' && !Number.isFinite(item)) throw new Error('number');
+      if (['undefined', 'function', 'symbol', 'bigint'].includes(typeof item)) throw new Error('json');
+      if (item && typeof item === 'object' && !Array.isArray(item)
+        && Object.getPrototypeOf(item) !== Object.prototype && Object.getPrototypeOf(item) !== null) throw new Error('object');
+      return item;
+    });
+    return new TextEncoder().encode(json).byteLength <= MODULE_STATE_LIMIT;
+  } catch { return false; }
+}
+
+export function validateModuleAttrs(attrs: Record<string, unknown>): void {
+  if ((attrs.version ?? 1) !== 1) throw new Error('交互模块版本不受支持');
+  if (attrs.format !== undefined && (typeof attrs.format !== 'string' || !['html', 'react'].includes(attrs.format))) throw new Error('模块代码格式不受支持');
+  if (attrs.code !== undefined && (typeof attrs.code !== 'string' || new TextEncoder().encode(attrs.code).byteLength > MODULE_HTML_LIMIT)) throw new Error('模块代码最多 512 KB');
+  if (attrs.html !== undefined && (typeof attrs.html !== 'string' || new TextEncoder().encode(attrs.html).byteLength > MODULE_HTML_LIMIT)) throw new Error('交互模块 HTML 超出限制');
+  if (attrs.title !== undefined && (typeof attrs.title !== 'string' || attrs.title.length > 120)) throw new Error('交互模块标题不合法');
+  if (attrs.state !== undefined && !isModuleState(attrs.state)) throw new Error('交互模块状态必须是有效的 JSON 对象（最多 64 KB）');
+  if (attrs.layout !== undefined && !['block', 'left', 'right'].includes(String(attrs.layout))) throw new Error('交互模块排版不受支持');
+  if (attrs.width !== undefined && (typeof attrs.width !== 'number' || !Number.isFinite(attrs.width) || attrs.width < 25 || attrs.width > 100)) throw new Error('交互模块宽度必须为 25–100');
+}
+
+export const InteractiveModule = Node.create({
+  name: 'interactiveModule',
+  group: 'block',
+  atom: true,
+  isolating: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      version: { default: 1, rendered: false },
+      title: { default: '自定义模块', rendered: false },
+      html: { default: '', rendered: false },
+      format: { default: 'html', rendered: false },
+      code: { default: '', rendered: false },
+      state: { default: {}, rendered: false },
+      layout: { default: 'block', rendered: false },
+      width: { default: 100, rendered: false },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-interactive-module]', getAttrs: element => {
+      try {
+        const attrs = JSON.parse(element.getAttribute('data-interactive-module') ?? '');
+        if (!attrs || typeof attrs !== 'object' || Array.isArray(attrs)) return false;
+        validateModuleAttrs(attrs);
+        return attrs;
+      } catch { return false; }
+    } }];
+  },
+  renderHTML({ node }) {
+    return ['div', { 'data-interactive-module': JSON.stringify(node.attrs) }, String(node.attrs.title)];
+  },
+  renderMarkdown(node) {
+    return `交互模块：${String(node.attrs?.title ?? '交互模块').replace(/[\r\n\[\]<>]/g, ' ')}`;
+  },
+});
+
+export const COUNTER_MODULE_HTML = `<style>
+  body { font: 15px system-ui; padding: 20px; color: #171717; }
+  button { border: 1px solid #ddd; border-radius: 8px; padding: 8px 16px; background: white; cursor: pointer; }
+  output { display: inline-block; min-width: 40px; text-align: center; font-size: 24px; }
+</style>
+<h3>计数器示例</h3>
+<p>点击后自动保存，重新打开仍保留。</p>
+<button id="minus" aria-label="减一">−</button>
+<output id="count"></output>
+<button id="plus" aria-label="加一">+</button>
+<script>
+  const api = window.readingModule;
+  const render = () => { document.querySelector('#count').textContent = api.getState().count ?? 0; };
+  document.querySelector('#minus').addEventListener('click', () => api.setState({ count: (api.getState().count ?? 0) - 1 }));
+  document.querySelector('#plus').addEventListener('click', () => api.setState({ count: (api.getState().count ?? 0) + 1 }));
+  window.addEventListener('reading:state', render);
+  render();
+</script>`;
