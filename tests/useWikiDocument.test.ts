@@ -86,4 +86,41 @@ describe('useWikiDocument', () => {
     expect(result.current.error).toBe('文件不存在');
     expect(result.current.unsaved).toBe(false);
   });
+
+  it('主题关联只改页头草稿，正文 draft 保持不变并进入待保存态', async () => {
+    readFile.mockResolvedValueOnce(FILE);
+    const { result } = renderHook(() => useWikiDocument('questions/甲.md'));
+    await act(async () => { await Promise.resolve(); });
+    const body = result.current.draft;
+    act(() => { result.current.setBookIds(['b1', 'b1', 'b2']); });
+    expect(result.current.draft).toBe(body);
+    expect(result.current.content).toBe(FILE);
+    expect(result.current.unsaved).toBe(true);
+  });
+
+  it('CRLF 正文在仅修改 book_ids 时不被 LF 长度切分破坏', async () => {
+    const crlf = '---\r\nstatus: 未解答\r\n---\r\n\r\n第一段\r\n\r\n第二段\r\n\r\n';
+    readFile.mockResolvedValueOnce(crlf);
+    const { result } = renderHook(() => useWikiDocument('questions/丙.md'));
+    await act(async () => { await Promise.resolve(); });
+    const body = result.current.draft;
+    act(() => { result.current.setBookIds(['b1']); });
+    expect(result.current.draft).toBe(body);
+    expect(body).toContain('\r\n第一段\r\n');
+    expect(result.current.fullText).toContain('\r\n第二段\r\n');
+  });
+
+  it('首次读取未完成时暂存主题关联，读取完成后合并到页头', async () => {
+    let resolveRead!: (text: string) => void;
+    readFile.mockReturnValueOnce(new Promise<string>(resolve => { resolveRead = resolve; }));
+    const { result } = renderHook(() => useWikiDocument('questions/丁.md'));
+    act(() => { result.current.setBookIds(['b1']); });
+
+    await act(async () => { resolveRead(FILE); await Promise.resolve(); });
+
+    expect(result.current.loading).toBe(false);
+    expect(result.current.draft).toBe('\n正文第一段\n\n正文第二段');
+    expect(result.current.fullText).toContain('book_ids:\n  - b1');
+    expect(result.current.fullText).toContain('正文第二段');
+  });
 });

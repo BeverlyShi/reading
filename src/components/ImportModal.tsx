@@ -16,6 +16,8 @@ import { importErrorText } from '@/services/importErrorMessages';
 interface ImportModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** 导入完成后只回传本次真正落库的 book IDs；重复与失败不会混入 */
+  onImported?: (bookIds: string[]) => void | Promise<void>;
 }
 
 type Tab = 'file' | 'url';
@@ -25,7 +27,7 @@ const TABS: { id: Tab; label: string; icon: typeof FileText }[] = [
   { id: 'url', label: '粘贴链接', icon: Link },
 ];
 
-export function ImportModal({ open, onOpenChange }: ImportModalProps) {
+export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps) {
   const { importBooks } = useBookStore();
   const [tab, setTab] = useState<Tab>('file');
   const [url, setUrl] = useState('');
@@ -37,6 +39,16 @@ export function ImportModal({ open, onOpenChange }: ImportModalProps) {
       toast.warning('该 PDF 为扫描版（无文字层），无法提取文本，但已添加至书架');
     }
   }, []);
+
+  const notifyImported = useCallback(async (bookIds: string[]) => {
+    if (!bookIds.length || !onImported) return;
+    try {
+      await onImported(bookIds);
+    } catch {
+      // 原始资料已经成功落库；关联是后续动作，失败不能把导入误报成失败。
+      toast.error('已导入书库，但关联当前主题失败，请稍后重试');
+    }
+  }, [onImported]);
 
   const handleFileImport = useCallback(async () => {
     const picked = await pickBookFiles();
@@ -52,19 +64,21 @@ export function ImportModal({ open, onOpenChange }: ImportModalProps) {
     setLoading(true);
     try {
       const results = await importBooks(sources, handleDeepParseError);
+      const importedIds = results.flatMap(result => result.book ? [result.book.id] : []);
       const added  = results.filter(r => r.book).length;
       const dupes  = results.filter(r => r.error === 'DUPLICATE').length;
       const failed = results.filter(r => r.error === 'PARSE_FAILED').length;
       if (added  > 0) toast.success(`已导入 ${added} 个文件`);
       if (dupes  > 0) toast.warning(`${dupes} 个文件已在书架中`);
       if (failed > 0) toast.error(`${failed} 个文件解析失败`);
+      await notifyImported(importedIds);
       if (added > 0) onOpenChange(false);
     } catch {
       toast.error('导入失败，请重试');
     } finally {
       setLoading(false);
     }
-  }, [importBooks, handleDeepParseError, onOpenChange]);
+  }, [importBooks, handleDeepParseError, notifyImported, onOpenChange]);
 
   const handleUrlImport = useCallback(async () => {
     const trimmed = url.trim();
@@ -84,6 +98,7 @@ export function ImportModal({ open, onOpenChange }: ImportModalProps) {
         // BEV-250：播客单集落 transcript，导入即后台转写
         toast.success(result.book.format === 'transcript' ? '播客已导入，正在转写…' : '文章已导入');
         setUrl('');
+        await notifyImported([result.book.id]);
         onOpenChange(false);
       } else if (result?.error === 'DUPLICATE') {
         toast.warning('该链接已在书架中');
@@ -95,7 +110,7 @@ export function ImportModal({ open, onOpenChange }: ImportModalProps) {
     } finally {
       setLoading(false);
     }
-  }, [url, importBooks, handleDeepParseError, onOpenChange]);
+  }, [url, importBooks, handleDeepParseError, notifyImported, onOpenChange]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !loading) handleUrlImport();

@@ -91,9 +91,11 @@ export interface KnowledgeMapProps {
   onClose: () => void;
   onOpenPage: (rel: string) => void;
   onOpenBook: (id: string) => void;
+  /** 展示层范围；布局和坐标仍由完整 graph 计算，避免范围切换破坏全局位置。 */
+  scope?: Set<string>;
 }
 
-export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loading = false, error, embedded = false, container, onExpand, homeRequest, output, onClose, onOpenPage, onOpenBook }: KnowledgeMapProps) {
+export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loading = false, error, embedded = false, container, onExpand, homeRequest, output, onClose, onOpenPage, onOpenBook, scope }: KnowledgeMapProps) {
   const outputEmpty = !!output && output.citedRels.size === 0;
   const layout = useKnowledgeMapLayout(root, graph, canPrune, loading || outputEmpty);
   const maskId = `knowledge-map-${useId().replace(/:/g, '')}`;
@@ -122,7 +124,10 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const suppressClickUntil = useRef(0);
   const nodes = useMemo(() => new Map(graph.nodes.map(n => [n.id, n])), [graph]);
   const unconnected = useMemo(() => unconnectedPageIds(graph), [graph]);
-  const visible = useMemo(() => visibleKnowledgeNodes(graph, types, onlyUnconnected), [graph, types, onlyUnconnected]);
+  const visible = useMemo(() => {
+    const all = visibleKnowledgeNodes(graph, types, onlyUnconnected);
+    return scope ? new Set([...all].filter(id => scope.has(id))) : all;
+  }, [graph, scope, types, onlyUnconnected]);
   const focused = focusId && visible.has(focusId) ? nodes.get(focusId) : undefined;
   const citablePage = focusContext.current.root === root && focusContext.current.centerId === centerId && focused?.id !== centerId && focused?.type !== 'book' ? focused?.page : undefined;
   const cited = !!citablePage && !!output?.citedRels.has(citablePage.rel);
@@ -130,8 +135,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const hovered = hoverId && visible.has(hoverId) ? nodes.get(hoverId) : undefined;
   const candidates = useMemo(() => {
     const term = query.trim().toLocaleLowerCase();
-    return term ? graph.nodes.filter(n => n.title.toLocaleLowerCase().includes(term)) : [];
-  }, [graph, query]);
+    return term ? graph.nodes.filter(n => scope?.has(n.id) !== false && n.title.toLocaleLowerCase().includes(term)) : [];
+  }, [graph, query, scope]);
   const highlights = useMemo(() => {
     const id = hoverId ?? focused?.id;
     if (!id) return null;

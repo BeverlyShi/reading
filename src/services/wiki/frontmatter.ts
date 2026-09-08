@@ -29,6 +29,8 @@ export interface WikiMeta {
   relations: WikiRelations;
   /** 仅来源页有意义：书库中对应书籍的 id */
   bookId: string | null;
+  /** 仅学习主题页有意义：直接关联的原书 id，可跨主题复用 */
+  bookIds: string[];
 }
 
 export interface ParsedPage {
@@ -58,7 +60,7 @@ export function emptyRelations(): WikiRelations {
 }
 
 export function emptyMeta(): WikiMeta {
-  return { status: '未解答', createdAt: null, mergedFrom: [], relations: emptyRelations(), bookId: null };
+  return { status: '未解答', createdAt: null, mergedFrom: [], relations: emptyRelations(), bookId: null, bookIds: [] };
 }
 
 // ── 词法零件 ──────────────────────────────────────────────────────────────
@@ -133,11 +135,15 @@ function parseBlock(lines: string[]): string | string[] | Record<string, string 
  */
 export function splitFrontmatter(text: string): { block: string[] | null; body: string; warnings: string[] } {
   const clean = text.replace(/^\uFEFF/, '');
-  const lines = clean.split(/\r?\n/);
-  if (lines[0]?.trim() !== '---') return { block: null, body: clean, warnings: [] };
-  const end = lines.findIndex((l, i) => i > 0 && FENCE.test(l.trim()));
+  const lines = splitLines(clean);
+  if (lines[0]?.content.trim() !== '---') return { block: null, body: clean, warnings: [] };
+  const end = lines.findIndex((line, i) => i > 0 && FENCE.test(line.content.trim()));
   if (end === -1) return { block: null, body: clean, warnings: ['frontmatter 围栏未闭合，整篇按正文处理'] };
-  return { block: lines.slice(1, end), body: lines.slice(end + 1).join('\n'), warnings: [] };
+  return {
+    block: lines.slice(1, end).map(line => line.content),
+    body: lines.slice(end + 1).map(line => line.content + line.eol).join(''),
+    warnings: [],
+  };
 }
 
 /** 受限 YAML：顶层键 + 行内值 / 块列表 / 一层嵌套 map，读不懂的行跳过并记 warning */
@@ -182,6 +188,16 @@ function asList(value: YamlValue | undefined, field: string, warnings: string[])
   return [];
 }
 
+/** `book_ids` 是新契约，必须是 YAML 数组；旧字段仍由 asList 保持标量兼容。 */
+function asStrictList(value: YamlValue | undefined, field: string, warnings: string[]): string[] {
+  if (value === undefined) return [];
+  if (Array.isArray(value) && value.every(item => typeof item === 'string')) {
+    return value.map(item => item.trim()).filter(Boolean);
+  }
+  warnings.push(`${field} 不是字符串数组，已忽略`);
+  return [];
+}
+
 function asScalar(value: YamlValue | undefined, field: string, warnings: string[]): string | null {
   if (value === undefined) return null;
   if (typeof value === 'string') return value.trim() === '' ? null : value.trim();
@@ -206,6 +222,7 @@ export function toWikiMeta(data: Record<string, YamlValue>): { meta: WikiMeta; w
   meta.createdAt = asScalar(data.created_at, 'created_at', warnings);
   meta.mergedFrom = asList(data.merged_from, 'merged_from', warnings);
   meta.bookId = asScalar(data.book_id, 'book_id', warnings);
+  meta.bookIds = [...new Set(asStrictList(data.book_ids, 'book_ids', warnings))];
 
   const rel = data.relations;
   if (rel !== undefined) {
@@ -259,6 +276,58 @@ export function setQuestionStatus(text: string, status: QuestionStatus): string 
   else lines[at] = { content: `status: ${status}`, eol: lines[at].eol || eol };
 
   return bom + lines.map(l => l.content + l.eol).join('');
+}
+
+/**
+ * 改学习主题页的直接原书关联：只替换顶层 `book_ids` 字段块，其他页头、正文与行尾符原样保留。
+ * 书籍 ID 按出现顺序去重；空集合写成显式的 `book_ids: []`，方便后续稳定回读。
+ */
+export function setQuestionBookIds(text: string, bookIds: string[]): string {
+  const ids = [...new Set(bookIds.map(id => id.trim()).filter(Boolean))];
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const clean = bom ? text.slice(1) : text;
+  const lines = splitLines(clean);
+  const opened = lines[0]?.content.trim() === '---';
+  const end = opened ? lines.findIndex((l, i) => i > 0 && FENCE.test(l.content.trim())) : -1;
+  if (end === -1) {
+    const body = clean;
+    const eol = lines[0]?.eol || '\n';
+    const value = ids.length === 0 ? 'book_ids: []' : ['book_ids:', ...ids.map(id => `  - ${id}`)].join(eol);
+    return `${bom}---${eol}${value}${eol}---${eol}${eol}${body}`;
+  }
+
+  const eol = lines[0].eol || '\n';
+  const valueLines = ids.length === 0
+    ? [{ content: 'book_ids: []', eol }]
+    : [{ content: 'book_ids:', eol }, ...ids.map(id => ({ content: `  - ${id}`, eol }))];
+  const starts: number[] = [];
+  for (let i = 1; i < end; i++) {
+    if (indentOf(lines[i].content) === 0 && TOP_KEY.exec(lines[i].content)?.[1] === 'book_ids') starts.push(i);
+  }
+  if (starts.length === 0) lines.splice(1, 0, ...valueLines);
+  else {
+    // 从后往前移除所有重复键；空行遇到下一个顶层键时留在原处，避免吞掉其他字段间的格式。
+    for (let s = starts.length - 1; s >= 0; s--) {
+      const start = starts[s];
+      let after = start + 1;
+      while (after < end) {
+        const line = lines[after].content;
+        if (line.trim() === '') {
+          let next = after + 1;
+          while (next < end && lines[next].content.trim() === '') next++;
+          if (next < end && indentOf(lines[next].content) === 0 && !LIST_ITEM.test(lines[next].content)) break;
+          after++;
+          continue;
+        }
+        if (indentOf(line) === 0 && !LIST_ITEM.test(line)) break;
+        after++;
+      }
+      lines.splice(start, after - start);
+    }
+    // 重算闭合围栏位置已不必：插入位置仍在页头首部，且所有待删区均位于围栏之前。
+    lines.splice(starts[0], 0, ...valueLines);
+  }
+  return bom + lines.map(line => line.content + line.eol).join('');
 }
 
 /** 整文件 → 页头 + 正文。任何输入都有结果，读不出来就是一份默认 meta。 */

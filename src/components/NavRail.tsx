@@ -7,11 +7,11 @@
  * 顶部品牌区、底部设置入口从退役的 LibrarySidebar 原样搬过来。
  */
 
-import { FolderOpen, Library, MessageCircleQuestion, PanelLeftClose, PanelLeftOpen, PenLine, Settings } from 'lucide-react';
+import { Library, MessageCircleQuestion, PanelLeftClose, PanelLeftOpen, PenLine, Settings } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
-export type TabKey = 'questions' | 'library' | 'materials' | 'output';
+export type TabKey = 'questions' | 'library' | 'output';
 
 /** 两态宽度只有这一处字面量：外壳按收起态写成 :root 上的 --nav-rail-w，本栏与浮层都吃它 */
 export const NAV_RAIL_WIDTH = { collapsed: 80, expanded: 200 } as const;
@@ -19,7 +19,6 @@ export const NAV_RAIL_WIDTH = { collapsed: 80, expanded: 200 } as const;
 const TABS: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { key: 'questions', label: '主题', icon: MessageCircleQuestion },
   { key: 'library', label: '书库', icon: Library },
-  { key: 'materials', label: '资料', icon: FolderOpen },
   { key: 'output', label: '输出', icon: PenLine },
 ];
 

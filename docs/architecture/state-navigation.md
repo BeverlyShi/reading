@@ -1,6 +1,6 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-09-07（学习主题语义、输出页统一地图、引用上下文与编辑器焦点） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
+> 最后核实：2026-09-08（主题学习工作台、资料关联、书库平铺与三 tab 导航） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
 > store / 页面 / hooks（`canvasStore`、`canvasCardStore`、`componentLibraryStore`、
 > `CanvasWorkspacePage`、`ConversationCanvas` 及其 hooks）已全部删除，退役记录见 [canvas.md](canvas.md)
 > 与 [outline.md](outline.md)。更早依据：应用外壳错误捕获机制（BEV-349）。
@@ -10,8 +10,7 @@
 > 这条链路一并消失（`citationJumpStore` 已于 2026-09-02 随画布/大纲退役删除，剩下的
 > `ReaderPage/hooks/useCitationJump` 唯一消费方是助手浮层，本批删除）。
 >
-> ⚠️ 本文余下内容按四 tab 应用壳（主题 / 书库 / 资料 / 输出）尚未逐节重写，只清掉了对已删代码的
-> 现在时描述；wiki / 输出线本次补入关系地图与索引完整性，其余状态尚未逐节重写。
+> 当前主导航为主题 / 书库 / 输出。来源、概念和实体通过主题工作台与 wiki 链接访问；旧画布相关段落仅作退役记录。
 
 ## 应用外壳与错误捕获（BEV-349）
 
@@ -47,7 +46,7 @@
 
 - `services/wiki/relationMap.ts` 从当前索引的五类页面与来源 `bookId` 建图，一书可连多个来源；
   不使用只保留一个来源的 `bookIdToSource` 枚举边。同端点边合并，但保留每种关系的方向；冲突红线、其余中性线。
-- 普通小图、大图、侧边弹出图使用完整关系网络及同一套持久坐标，不再做 20 节点裁剪或独立局部布局。
+- 普通页面的小图、大图、侧边弹出图使用完整关系网络及同一套持久坐标。学习主题只过滤展示相关范围，布局与坐标清理仍以完整可信索引为准；不采用独立局部布局。
   所有页面复用 `KnowledgeMap` 和 `GraphNodeGlyph`；输出星图及内外圈、面包屑、光标自动跟随已移除。
 - `WikiPageShell` 持有普通地图实例、嵌入目标与放大状态；主页面是稳定锚点，预览焦点只影响右栏元信息。
   `KnowledgeMap` 在嵌入容器与 body 浮层之间切换，实例保留探索节点、世界视野中心及缩放；
@@ -64,9 +63,19 @@
   坐标的映射，串行读改写；读取失败不覆盖存量，保存失败提示并可重试。这里不新增数据库表或迁移。
 - 「未接入」只计算页面间有效边，书籍归属边不算；类型隐藏不会改变判定，也不检测孤立组件。
 
+## 主题学习工作台（2026-09-08）
+
+- `QuestionsPage` 保留三列学习看板，显示待学习 / 学习中 / 学习完成，内部状态及 `questions/` 文件目录保持兼容。
+- `WikiPage` 仍持有唯一的主题文档与编辑器，通过 `useWikiDocument` 管理正文、frontmatter、自动保存和失败状态；资料关联写入 `book_ids`，与正文草稿一并安全保存。
+- `WikiReadingView` / `WikiPageShell` 提供主题左栏扩展，`TopicMaterialsRail` 展示显式关联原书及旧文档已链接的来源。来源笔记、概念和实体旁开只读预览，中央编辑器保持挂载；阅读原文是单独动作。
+- `wikiIndex.bookIdToSources` 保留每本书的全部来源，旧的首项映射继续供旧调用方使用。无来源页的原始资料也能关联；移出仅解除主题关系。
+- `ImportModal` 回传本次实际成功导入的 book IDs；App 记录包含 wiki 根、主题路径和唯一ID的导入事件，文档成功加载后消费，防止再次返回主题时重复添加已移出的资料。导入失败与资料已入书库但关联失败分别反馈。
+- 引用使用现有编辑器插入链接能力，完整 wiki 路径优先精确解析以区分同名文件，普通标题链接保持兼容。形成输出前先确保主题保存成功，输出服务以当前正文创建独立文件并保留原主题链接；页面仍有效时才进入输出编辑页；不会自动把主题设为学习完成。
+- `AppTopBar` 不再查询旧 SQLite 分组，只呈现书库或书名，保留常驻动作挂载点与阅读沉浸态。主题、原文和输出仍沿用导航栈返回。
+
 ## Hooks（分层）
 
-**全局（src/hooks/）**：`useEpub`（EPUB 生命周期）、`useBookImportPipeline`（语义索引流水线；phase1 防重由模块级 Set 托管，防 hook 重建后双跑）、`useChapterReadTimer`（阅读计时）、`useNonEpubProgress`（非 EPUB 进度）、`useKeyboardShortcuts`（全局快捷键，Escape 分层关闭）、`useNavigationStack`（导航栈，BEV-190）、`useCardDrag`（卡片拖到投放区的通用手势，投放目标靠 DOM 上的 `data-drop-id` 命中；学习主题三列改状态、书库归主题共用）。
+**全局（src/hooks/）**：`useEpub`（EPUB 生命周期）、`useBookImportPipeline`（语义索引流水线；phase1 防重由模块级 Set 托管，防 hook 重建后双跑）、`useChapterReadTimer`（阅读计时）、`useNonEpubProgress`（非 EPUB 进度）、`useKeyboardShortcuts`（全局快捷键，Escape 分层关闭）、`useNavigationStack`（导航栈，BEV-190）、`useCardDrag`（卡片拖到投放区的通用手势，投放目标靠 DOM 上的 `data-drop-id` 命中；学习主题三列改状态使用；书库拖动归组已移除）。
 
 **页面级（ReaderPage，容器 hook 编排）**：`useReaderPage`（容器）+ `hooks/`：`useBubbleActions`、`useCoverPhase`、`useReaderChrome`、`useReaderReconcile`、`useSaveProgress`。
 
@@ -74,14 +83,14 @@
 
 | AppView | 页面 | 说明 |
 |---|---|---|
-| `tab` (tab: questions/library/materials/output，library 可带 topicId) | QuestionsPage / LibraryPage / MaterialsPage / OutputPage | 四 tab 应用壳：左栏「主题 / 书库 / 资料 / 输出」，内容全在正文区展开；`questions` 是学习主题的内部标识 |
-| `reader` (bookId, topicId?) | FullScreenReaderPage | 整屏阅读；`topicId` 供顶栏面包屑「书库 / 主题名 / 书名」回跳 |
+| `tab` (tab: questions/library/output) | QuestionsPage / LibraryPage / OutputPage | 三 tab：主题 / 书库 / 输出；`questions` 保持为学习主题的内部标识，书库不再带旧分组参数 |
+| `reader` (bookId) | FullScreenReaderPage | 整屏阅读；顶栏「书库 / 书名」，返回按钮按导航栈回到来时的主题或书库 |
 | `wiki` (rel) | WikiPage | wiki 根里的一页 markdown（rel = 相对 wiki 根的路径） |
 | `outputDoc` (rel) | OutputDocPage | 自己写的一篇文档（wiki 根 `输出/` 下的 markdown） |
 | ~~`bookshelf`~~ / ~~`canvasWorkspace`~~ / ~~`vocabulary`~~ / ~~`devsearch`~~ | — | **已退役**：画布工作台整条路由随画布线退役（2026-08-30）删除，连同 `CanvasWorkspacePage` / `ConversationCanvas` / 大纲 rail / 大纲浮层 / 生成文章入口等（见 [canvas.md](canvas.md)、[outline.md](outline.md)）；内容库改为 `tab: library`；`VocabularyPage` / `__DevSearchPage` 两个无路由挂载的页文件已于 2026-09-02 删除 |
 
 ## 导航约束（BEV-190 评审决策 B）
 
-- 返回永远回「来时那一屏」：`useNavigationStack` 的 push/back/replace；侧边栏 Tab 切换用 `reset()` 清栈。
-- 点书 → `push` 到 `reader` 整屏阅读（画布退役后书不再寄生在画布的阅读栏里），带上来时的 `topicId` 供面包屑回跳；tab 之间横跳走 `replace` 不压栈。
-- 跨面板通信一律走 store 的 pending 信号（set → consume），不用 props 钻透。
+- 返回永远回「来时那一屏」：`useNavigationStack` 的 push/back/replace；侧边栏 Tab 切换用 `replace()` 替换当前视图。
+- 阅读原文 → `push` 到 `reader` 整屏阅读；不再传旧分组的 `topicId`，返回按导航栈回到来时视图。tab 之间横跳走 `replace` 不压栈。
+- 主题资料导入由 App 持有事件队列，通过文档消费回调确认；预览与主编辑器引用通过现有 context 协调。

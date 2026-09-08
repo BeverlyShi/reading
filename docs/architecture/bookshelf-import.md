@@ -1,13 +1,13 @@
-# 书架、内容导入与主题分类
+# 书库、内容导入与学习主题
 
-> 最后核实：2026-07-08 · 依据：EPUB 无头索引 + 索引在建状态文案（BEV-301）、title 污染修复（BEV-300 problem 4 / BEV-303）
+> 最后核实：2026-09-08（书库平铺与加入时间排序）· 下方索引/分类历史段落未在本次逐节核实。
 
 ## 在哪里
 
 | 文件 | 职责 |
 |---|---|
-| `src/pages/BookshelfPage.tsx` | 内容库：列表/主题分组双视图、搜索筛选排序、导入、AI 分类动效 |
-| `src/components/TopicsView.tsx` + `ContentCard.tsx` + `BookCard.tsx` | 主题分组视图与卡片 |
+| `src/pages/LibraryPage.tsx` | 全部原始资料平铺；加入时间最新/最早排序；导入、阅读、来源摘要、删除 |
+| `src/components/BookCard.tsx` | 单份资料卡：封面、类型、加入日期、阅读、来源摘要、复制书ID与删除入口 |
 | `src/services/bookService.ts` | 书籍/主题/进度/统计的数据库读写；导入后触发 AI 归类 |
 | `src/services/parsers/` | 内容解析路由：EPUB / PDF / Article / Media（`getParser()`） |
 | `src/services/fileService.ts` | 文件选择与扩展名校验（epub/pdf/mp4/m4a/mp3 等，BEV-214） |
@@ -36,11 +36,12 @@
 - **上下文注释的超时口径**（`contextAnnotationService`，2026-08-03）：该链路的 system 消息塞的是**整章全文**（≤30000 字 ≈ 6000+ prompt token），不是普通短 prompt——实测 deepseek-v4-flash 正常返回要 29.6~96s。故 `ANNOTATE_TIMEOUT_MS = 120s` 且传 `retryOnTimeout: false`（超时重发同一个大 prompt 只是把耗时和 token 成倍烧掉；失败的 chunk 仍是 `context_text IS NULL`，下轮触发原样重试）。原值 30s 压在正常耗时下沿，平时被 DeepSeek 的快响应掩盖，一旦上游变慢就大面积判失败——341 块的英文书 10 分钟只落 9 条注释。
 - **注释不会自愈**：注释跑在前端渲染进程，关掉 app 即中断，且重启后停在书架页**不会自动续跑**——必须命中上面三个触发点之一（重新导入 / 进主题工作台 / 打开阅读器）才继续。
 
-## 主题与分类约束
+## 书库与学习主题
 
-- `topicSource: 'ai' | 'user'`（BEV-159）：user 钉住永不被 AI 覆盖，守卫共两层且都读**实时**状态（闭包快照会被「点分析后再钉住」绕过）：① DB 层 `lightweightAiService` 写库前 pinned 检查（权威）；② 内存层 `bookStore.applyClassifyResult` 与 `BookshelfPage.handleReanalyze` 回调 patch 前经 `getState()` 现查 topicSource，'user' 时只更新 aiSummary/tags。移动操作（handleMoveToTopic）始终置 topicSource='user'。
-- 分组模式 `grouped | flat` 单视图切换（BEV-185）。
-- 打开单书/主题 → 先 ensure project → 进 CanvasWorkspacePage（书架不直接进阅读器）。
+- 书库始终展示全部 `books`，不按旧的 SQLite `topicId` 筛选；默认按 `createdAt` 从新到旧，可切换从旧到新。
+- 旧主题文件夹、拖动归组和书卡的“移动到主题”入口已移除；旧分组数据与原始资料仍保留，不做删除或迁移。
+- 书卡的阅读、来源摘要、复制书ID、删除入口保留，删除仍需确认且失败显示错误。
+- 学习主题是 `questions/` 下的 Markdown 文档，与旧的书库分组是不同对象。主题资料关联、阅读上下文及导入闭环见 [实施方案](../实施-主题学习工作台-20260908.md)。
 
 ## 性能与安全加固（2026-07-04）
 

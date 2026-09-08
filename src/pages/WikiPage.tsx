@@ -9,16 +9,18 @@
  * 源码模式（预览栏不给这个开关）与全局 dirty（wikiStore 的 dirty 是单值，只由主栏管）。
  */
 
-import { useCallback, useEffect, useMemo, useState, type ComponentProps } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { ChevronLeft, Code2, Eye } from 'lucide-react';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
-import { WikiEditor } from '@/components/wiki/WikiEditor';
+import { WikiEditor, type WikiEditorHandle } from '@/components/wiki/WikiEditor';
 import { WikiReadingView } from '@/components/wiki/WikiReadingView';
 import { useOpenPeekOrNavigate } from '@/components/wiki/peekContext';
 import { SAVE_LABEL, useWikiDocument } from '@/components/wiki/useWikiDocument';
 import { cn } from '@/lib/utils';
+import { TopicMaterialsRail } from '@/components/wiki/TopicMaterialsRail';
+import { toast } from 'sonner';
 
 /**
  * 编辑器外面这一薄层只为拿到「开预览栏」：节点在 WikiPage 里构造，却渲染在 WikiPageShell 的
@@ -30,22 +32,72 @@ function EditorSlot({ onOpenPage, ...rest }: ComponentProps<typeof WikiEditor>) 
   return <WikiEditor {...rest} onOpenPage={openLink} />;
 }
 
-export function WikiPage({ rel, onBack, onOpenPage, onOpenBook }: {
+export function WikiPage({ rel, onBack, onOpenPage, onOpenBook, onImport, importEvent, onImportConsumed, onCreateOutput }: {
   rel: string;
   onBack: () => void;
   /** 正文里的 wiki 链接、元信息里的关联页都走它跳转 */
   onOpenPage: (rel: string) => void;
   /** 来源页背后的书：页头「回原文」与关系图上的书籍 chip 走它开整屏阅读页 */
   onOpenBook: (bookId: string) => void;
+  /** 主题工作台左栏导入入口；普通 wiki 页不使用 */
+  onImport?: () => void;
+  /** 当前主题发起的导入结果；由文档自身安全合并进 book_ids */
+  importEvent?: { id: number; root: string; rel: string; ids: string[] };
+  onImportConsumed?: (id: number) => void;
+  /** 主题文档生成输出；回调只在当前文档 flush 成功后调用 */
+  onCreateOutput?: (sourceRoot: string, sourceRel: string, text: string) => Promise<string | void>;
 }) {
   const setDirty = useWikiStore(s => s.setDirty);
+  const root = useWikiStore(s => s.root);
   // 编辑器的 NodeView 要靠它认 `[[链接]]`：与阅读态同一份索引，两态判断口径一致
   const { index } = useWikiIndex();
   const names = useMemo(() => buildNameIndex(index), [index]);
 
   const doc = useWikiDocument(rel);
-  const { content, draft, setDraft, loading, error, editorKey, editable, review, saveState } = doc;
+  const { content, draft, setDraft, setBookIds, fullText, flush, loading, error, editorKey, editable, review, saveState } = doc;
+  const page = index.byRel.get(rel);
+  const [topicBookIds, setTopicBookIds] = useState<string[]>(() => page?.bookIds ?? []);
   const [source, setSource] = useState(false);
+  const editorRef = useRef<WikiEditorHandle>(null);
+  const consumedImportIds = useRef(new Set<number>());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    setTopicBookIds(page?.bookIds ?? []);
+  }, [rel, page?.bookIds]);
+
+  const changeTopicBooks = useCallback((bookIds: string[]) => {
+    const next = [...new Set(bookIds)];
+    setTopicBookIds(next);
+    setBookIds(next);
+  }, [setBookIds]);
+
+  const createOutput = useCallback(async () => {
+    if (!onCreateOutput) return;
+    try {
+      if (!await flush()) {
+        toast.error('正文保存失败，请重试后生成输出');
+        return;
+      }
+      if (!mounted.current || !root || useWikiStore.getState().root !== root) return;
+      const outputRel = await onCreateOutput(root, rel, fullText);
+      if (!mounted.current || useWikiStore.getState().root !== root || typeof outputRel !== 'string') return;
+      onOpenPage(outputRel);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '生成输出失败，请重试');
+    }
+  }, [flush, fullText, onCreateOutput, onOpenPage, rel, root]);
+
+  useEffect(() => {
+    if (page?.type !== 'question' || loading || !!error || !root || importEvent?.root !== root || !importEvent || importEvent.rel !== rel || consumedImportIds.current.has(importEvent.id)) return;
+    consumedImportIds.current.add(importEvent.id);
+    changeTopicBooks([...topicBookIds, ...importEvent.ids]);
+    onImportConsumed?.(importEvent.id);
+  }, [changeTopicBooks, error, importEvent, loading, onImportConsumed, page?.type, rel, root, topicBookIds]);
 
   // 只有真的存失败了才算「有未保存的修改」——那时才该拦导航。
   // 正常情况改动最多在盘外待 800ms，外壳不必为此弹确认。
@@ -71,6 +123,7 @@ export function WikiPage({ rel, onBack, onOpenPage, onOpenBook }: {
       key={`${rel}:${editorKey}`}
       body={draft}
       onChange={setDraft}
+      editorRef={editorRef}
       names={names}
       rel={rel}
       fromType={doc.pageType}
@@ -140,6 +193,25 @@ export function WikiPage({ rel, onBack, onOpenPage, onOpenBook }: {
             onOpenBook={onOpenBook}
             review={review}
             editor={editable ? editor : undefined}
+            left={page?.type === 'question' ? openLink => (
+              <TopicMaterialsRail
+                page={page}
+                index={index}
+                bookIds={topicBookIds}
+                onChangeBookIds={changeTopicBooks}
+                onOpenBook={bookId => {
+                  void flush().then(ok => {
+                    if (!mounted.current || !root || useWikiStore.getState().root !== root) return;
+                    if (ok) onOpenBook(bookId);
+                    else toast.error('正文保存失败，请重试后阅读原文');
+                  });
+                }}
+                onOpenPage={openLink}
+                onInsertLink={target => editorRef.current?.insertWikiLink(target)}
+                onImport={onImport}
+                onCreateOutput={onCreateOutput ? () => void createOutput() : undefined}
+              />
+            ) : undefined}
           />
         )}
       </div>

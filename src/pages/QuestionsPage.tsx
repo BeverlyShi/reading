@@ -36,6 +36,7 @@ function questionTemplate(): string {
   return `---
 status: 未解答
 created_at: ${today}
+book_ids: []
 relations:
   parent: []
   children: []

@@ -13,6 +13,8 @@ import { createContext, useContext } from 'react';
 /** 开栏时可以顺带定位：blockId 有值就滚到那一段并高亮（出处角标的「打开来源」） */
 export interface PeekOpenOptions {
   blockId?: string;
+  /** 资料栏打开的侧预览只读；正式 wiki 页与关系图预览仍可编辑。 */
+  readOnly?: boolean;
 }
 
 export type OpenPeek = (rel: string, opts?: PeekOpenOptions) => void;

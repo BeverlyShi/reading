@@ -1,10 +1,9 @@
 /**
- * BookCard — 书库二级（主题内书目网格）的书卡（问题导向知识库 · 批 1a）
+ * BookCard — 书库平铺资料卡。
  *
  * 竖版封面 + 标题/作者/「格式 · 添加时间」。封面缺席时用标题色块兜底（getPlaceholderColor）。
  * hover 出两个动作：「阅读」进整屏阅读；「看摘要」跳这本书在 wiki 里的来源页——没有来源页
- * （或没设 wiki 根）时是禁用态。⋯ 菜单管「移动到主题…」「复制书籍 ID」与「移除」。
- * 换主题另有一条拖拽路径（与 ⋯ 菜单并存）：封面上按住拖走，手势由调用方的 useCardDrag 接。
+ * （或没设 wiki 根）时是禁用态。⋯ 菜单管「复制书籍 ID」与「移除」。
  */
 
 import { useState } from 'react';
@@ -13,7 +12,7 @@ import { toast } from 'sonner';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { getPlaceholderColor } from '@/lib/cover';
 import { cn } from '@/lib/utils';
-import type { Book, Topic } from '@/types/book';
+import type { Book } from '@/types/book';
 
 const FORMAT_LABELS: Record<Book['format'], string> = {
   epub: 'EPUB',
@@ -28,26 +27,15 @@ function shortDate(ts: number): string {
   return `${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
-export function BookCard({ book, topics, sourceRel, onRead, onOpenSummary, onMoveToTopic, onRemove, onPointerDown, onClickCapture }: {
+export function BookCard({ book, sourceRel, onRead, onOpenSummary, onRemove }: {
   book: Book;
-  topics: Topic[];
   /** 该书在 wiki 里的来源页 rel；null = 还没有，「看摘要」禁用 */
   sourceRel: string | null;
   onRead: (id: string) => void;
   onOpenSummary: (rel: string) => void;
-  onMoveToTopic: (bookId: string, topicId: string | null) => void;
   onRemove: (book: Book) => void;
-  /** 拖拽手势入口；单卡片单独用时可以不传 */
-  onPointerDown?: (e: React.PointerEvent) => void;
-  /** 拖起后吞掉紧随的 click，别把拖动当点击打开阅读 */
-  onClickCapture?: (e: React.MouseEvent) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
-
-  const pick = (topicId: string | null) => {
-    setMenuOpen(false);
-    onMoveToTopic(book.id, topicId);
-  };
 
   // 复制书籍 id——写来源页 frontmatter 的 book_id 时要用（Tauri WKWebView 支持
   // navigator.clipboard；兜底走临时 textarea，同 MessageBubble）
@@ -76,8 +64,6 @@ export function BookCard({ book, topics, sourceRel, onRead, onOpenSummary, onMov
   return (
     <div className="group flex flex-col gap-2">
       <div
-        onPointerDown={onPointerDown}
-        onClickCapture={onClickCapture}
         onClick={() => onRead(book.id)}
         className="relative aspect-[2/3] rounded-lg overflow-hidden bg-muted cursor-pointer"
       >
@@ -122,7 +108,7 @@ export function BookCard({ book, topics, sourceRel, onRead, onOpenSummary, onMov
           </button>
         </div>
 
-        {/* ⋯ 菜单：移动到主题 / 移除 */}
+        {/* ⋯ 菜单：复制书籍 ID / 移除 */}
         <div
           onPointerDown={e => e.stopPropagation()}
           onClick={e => e.stopPropagation()}
@@ -139,37 +125,6 @@ export function BookCard({ book, topics, sourceRel, onRead, onOpenSummary, onMov
               <MoreHorizontal className="h-3.5 w-3.5" />
             </PopoverTrigger>
             <PopoverContent align="end" className="w-44 p-1.5">
-              <p className="px-2 py-1 text-[11px] text-muted-foreground">移动到主题…</p>
-              <div className="max-h-52 overflow-y-auto">
-                {topics.map(t => (
-                  <button
-                    key={t.id}
-                    onClick={() => pick(t.id)}
-                    disabled={(book.topicId ?? null) === t.id}
-                    className={cn(
-                      'w-full text-left px-2 py-1.5 rounded-md text-[13px] truncate transition-colors',
-                      (book.topicId ?? null) === t.id
-                        ? 'text-muted-foreground/50 cursor-default'
-                        : 'text-foreground hover:bg-muted',
-                    )}
-                  >
-                    {t.name}
-                  </button>
-                ))}
-                <button
-                  onClick={() => pick(null)}
-                  disabled={(book.topicId ?? null) === null}
-                  className={cn(
-                    'w-full text-left px-2 py-1.5 rounded-md text-[13px] truncate transition-colors',
-                    (book.topicId ?? null) === null
-                      ? 'text-muted-foreground/50 cursor-default'
-                      : 'text-foreground hover:bg-muted',
-                  )}
-                >
-                  未整理
-                </button>
-              </div>
-              <div className="my-1 h-px bg-border" />
               <button
                 onClick={copyId}
                 title="写来源页 frontmatter 的 book_id 时用"

@@ -97,10 +97,10 @@ export function nextUntitledTitle(existingTitles: string[]): string {
 // ── 磁盘操作（薄封装 wikiService）──────────────────────────────────────────
 
 /** 新建一篇空文档，返回它的 rel。目录不在就先建（幂等） */
-export async function createOutputDoc(root: string, title: string): Promise<string> {
+export async function createOutputDoc(root: string, title: string, content = ''): Promise<string> {
   const rel = outputRel(title);
   await ensureDir(root, OUTPUT_DIR);
-  await createFile(root, rel, '');
+  await createFile(root, rel, content);
   return rel;
 }
 

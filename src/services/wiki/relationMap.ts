@@ -16,13 +16,16 @@ export function buildRelationMap(index: WikiIndex, books: Array<{ id: string; ti
       id, type: page.type, title: page.title, summary: page.summary,
       page, available: true, outputCitations: 0,
     });
-    if (page.type === 'source' && page.bookId) {
-      const book = booksById.get(page.bookId);
-      const bookId = `book:${page.bookId}`;
+    const pageBookIds = page.type === 'source' && page.bookId
+      ? [page.bookId]
+      : page.type === 'question' ? (page.bookIds ?? []) : [];
+    for (const rawBookId of pageBookIds) {
+      const book = booksById.get(rawBookId);
+      const bookId = `book:${rawBookId}`;
       nodes.set(bookId, {
-        id: bookId, type: 'book', title: book?.title || `原书已不可用（${page.bookId}）`,
+        id: bookId, type: 'book', title: book?.title || `原书已不可用（${rawBookId}）`,
         summary: book ? '' : '这本书已不在书库中，仍保留来源关系。',
-        bookId: page.bookId, available: !!book, outputCitations: 0,
+        bookId: rawBookId, available: !!book, outputCitations: 0,
       });
     }
   }
@@ -67,7 +70,10 @@ export function buildRelationMap(index: WikiIndex, books: Array<{ id: string; ti
         nodes.get(target)!.outputCitations += 1;
       }
     }
-    if (page.type === 'source' && page.bookId) addRelation(source, `book:${page.bookId}`, 'book');
+    const pageBookIds = page.type === 'source' && page.bookId
+      ? [page.bookId]
+      : page.type === 'question' ? (page.bookIds ?? []) : [];
+    for (const bookId of pageBookIds) addRelation(source, `book:${bookId}`, 'book');
   }
 
   return {

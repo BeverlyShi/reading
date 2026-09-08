@@ -197,7 +197,7 @@ function scrollToBlock(editor: Editor, blockId: string): boolean {
 
 /** 外部能对编辑器做的事：地图的「引用到正文」要在光标处插一个 `[[页面]]` */
 export interface WikiEditorHandle {
-  insertWikiLink: (title: string) => void;
+  insertWikiLink: (title: string, alias?: string) => void;
 }
 
 export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef }: {
@@ -312,16 +312,17 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
 
   // 插的是不带出处的普通链接：出处只由粘贴与「引用段落」产生（见 handleRefPaste / insertCite）
   useImperativeHandle(editorRef, () => ({
-    insertWikiLink: (title: string) => {
+    insertWikiLink: (title: string, alias?: string) => {
       if (!editor) return;
       const { from } = editor.state.selection;
       const before = from > 0 ? editor.state.doc.textBetween(from - 1, from, '\n', ' ') : '';
       const content: JSONContent[] = [];
       // 紧挨着上一个字插会粘成一坨，补个空格
       if (before && !/\s/.test(before)) content.push({ type: 'text', text: ' ' });
+      const raw = alias ? `${title}|${alias}` : title;
       content.push({
         type: 'wikiLink',
-        attrs: { raw: `[[${title}]]`, target: title, alias: null, blockId: null },
+        attrs: { raw: `[[${raw}]]`, target: title, alias: alias ?? null, blockId: null },
       });
       editor.chain().focus().insertContent(content).run();
     },

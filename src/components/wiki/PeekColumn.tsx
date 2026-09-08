@@ -1,7 +1,8 @@
 /**
  * PeekColumn — 主栏右侧的预览栏（局部关系图 · 多栏并置）
  *
- * 点关系图节点开出来的那一栏：与主栏一样是可写的——所见即所得编辑器、停笔自动保存、
+ * 点关系图节点开出来的那一栏：默认与主栏一样可写——所见即所得编辑器、停笔自动保存；
+ * 主题资料栏打开的侧预览则传 readOnly，只渲染内容，不创建编辑草稿。
  * 栏头报保存状态（读-改-存-审那一整套都在 useWikiDocument 里，两栏共用同一只钩子）。
  * 有待审查改动时同样先审查再写：正文退回逐块只读 + 批注，在栏内就能保留/撤销/全部保留。
  * 栏头的「在本页打开」不再是唯一的编辑出口，它是进正式页（源码模式、返回栈那些）的入口。
@@ -21,7 +22,7 @@ import { SAVE_LABEL, useWikiDocument } from './useWikiDocument';
 import { WikiEditor } from './WikiEditor';
 import { TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function PeekColumn({ rel, page, names, width, pinned, focused, onFocusIn, onClose, onTogglePin, onOpenPage, onOpenPeek, locate, onLocated }: {
+export function PeekColumn({ rel, page, names, width, pinned, focused, readOnly = false, onFocusIn, onClose, onTogglePin, onOpenPage, onOpenPeek, locate, onLocated }: {
   rel: string;
   /** 不在索引里（悬空）时为 undefined */
   page: WikiPage | undefined;
@@ -31,6 +32,8 @@ export function PeekColumn({ rel, page, names, width, pinned, focused, onFocusIn
   pinned: boolean;
   /** 右栏正在讲这一栏 */
   focused?: boolean;
+  /** 主题资料栏打开的侧预览只读，不产生任何草稿或 dirty。 */
+  readOnly?: boolean;
   /** 栏内被点/被聚焦：告诉外壳把右栏切到这一页 */
   onFocusIn?: () => void;
   onClose: () => void;
@@ -111,7 +114,7 @@ export function PeekColumn({ rel, page, names, width, pinned, focused, onFocusIn
                 <ReviewBody
                   content={content}
                   body={body}
-                  editor={editable ? (
+                  editor={editable && !readOnly ? (
                     <WikiEditor
                       key={`${rel}:${editorKey}`}
                       body={draft}

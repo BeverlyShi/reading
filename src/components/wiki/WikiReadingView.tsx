@@ -19,6 +19,7 @@
  */
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import type { OpenPeek } from './peekContext';
 import { AlertTriangle, Book, ChevronDown, ChevronRight } from 'lucide-react';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import {
@@ -43,7 +44,7 @@ import { WikiMarkdown } from './WikiMarkdown';
 import { WikiPageShell } from './WikiPageShell';
 import { STATUS_DOT, STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, editor }: {
+export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, editor, left }: {
   rel: string;
   /** 磁盘原文（含页头），渲染前在这里剥 */
   content: string;
@@ -54,6 +55,8 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
   review: PageReview;
   /** 常驻编辑器（批 3）。给了就用它当正文；没给（有待审查改动）退回只读渲染 */
   editor?: ReactNode;
+  /** 主题工作台左栏；只在问题页使用 */
+  left?: (onOpenPage: OpenPeek) => ReactNode;
 }) {
   const { index, attribution } = useWikiIndex();
   const names = useMemo(() => buildNameIndex(index), [index]);
@@ -110,6 +113,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
         reviewLine={reviewLine}
         onOpenPage={onOpenPage}
         onOpenBook={onOpenBook}
+        left={left}
       />
     );
   }
@@ -138,7 +142,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
 
 // ── 问题页：左正文 + 右元信息 ──────────────────────────────────────────────
 
-function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook }: {
+function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook, left }: {
   page: WikiPage;
   /** 正文按外壳给的链接处理器渲染（宽屏开预览栏，窄屏整页跳转） */
   body: (onOpenPage: (rel: string) => void) => ReactNode;
@@ -151,6 +155,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
   reviewLine: ReactNode;
   onOpenPage: (rel: string) => void;
   onOpenBook: (bookId: string) => void;
+  left?: (onOpenPage: OpenPeek) => ReactNode;
 }) {
   const conflicts = useMemo(() => conflictPages(page, index, names), [page, index, names]);
   const concepts = useMemo(() => relatedConceptPages(page, index, names), [page, index, names]);
@@ -163,6 +168,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
       names={names}
       onOpenPage={onOpenPage}
       onOpenBook={onOpenBook}
+      left={left}
       title={page.title}
       meta={<PageMeta page={page} names={names} onOpenPage={onOpenPage} />}
       header={<PageHeader page={page} names={names} onOpenPage={onOpenPage} />}

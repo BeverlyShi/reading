@@ -10,7 +10,7 @@
 
 import { stripBlockIdLine } from './blockIds';
 import { QUESTION_STATUSES, type QuestionStatus } from './frontmatter';
-import { normalizeLinkTarget } from './links';
+import { normalizeLinkRel, normalizeLinkTarget } from './links';
 import { PAGE_TYPE_ORDER, type WikiIndex, type WikiPage, type WikiPageType } from './wikiIndex';
 
 /** 正文预处理后，应用内链接与悬空链接各自的 href 前缀（渲染期靠它认出来） */
@@ -26,10 +26,14 @@ const PROTOCOL = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
 export type WikiNameIndex = Map<string, WikiPage[]>;
 
+const REL_KEY_PREFIX = '\u0000rel:';
+
 /** 规范化名字 → 候选页（按类型顺序排好），一次算好给整页的链接复用 */
 export function buildNameIndex(index: WikiIndex): WikiNameIndex {
   const names: WikiNameIndex = new Map();
   for (const page of index.byRel.values()) {
+    const relKey = normalizeLinkRel(page.rel);
+    if (relKey) names.set(REL_KEY_PREFIX + relKey, [page]);
     const key = normalizeLinkTarget(page.title);
     const bucket = names.get(key);
     if (bucket) bucket.push(page);
@@ -47,6 +51,13 @@ export function buildNameIndex(index: WikiIndex): WikiNameIndex {
 
 /** 按名字取页；fromType 给的话同目录优先。找不到返回 null（= 悬空） */
 export function resolveName(names: WikiNameIndex, name: string, fromType?: WikiPageType): WikiPage | null {
+  const rel = normalizeLinkRel(name);
+  if (rel) {
+    const exact = names.get(REL_KEY_PREFIX + rel) ?? (!rel.toLowerCase().endsWith('.md')
+      ? names.get(REL_KEY_PREFIX + `${rel}.md`)
+      : undefined);
+    if (exact?.[0]) return exact[0];
+  }
   const bucket = names.get(normalizeLinkTarget(name));
   if (!bucket || bucket.length === 0) return null;
   return bucket.find(p => p.type === fromType) ?? bucket[0];

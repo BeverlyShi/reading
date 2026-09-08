@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parsePage, setQuestionStatus, splitFrontmatter } from '../frontmatter';
+import { parsePage, setQuestionBookIds, setQuestionStatus, splitFrontmatter } from '../frontmatter';
 
 const FULL = `---
 status: 部分回答
@@ -27,6 +27,7 @@ describe('parsePage — 完整页头', () => {
     expect(meta.status).toBe('部分回答');
     expect(meta.createdAt).toBe('2026-08-30');
     expect(meta.bookId).toBe('bk-123');
+    expect(meta.bookIds).toEqual([]);
     expect(meta.mergedFrom).toEqual(['旧问题.md', '更旧的问题.md']);
     expect(meta.relations.parent).toEqual(['大问题.md']);
     expect(meta.relations.children).toEqual([]);
@@ -159,5 +160,45 @@ describe('setQuestionStatus — 定点回写', () => {
     expect(setQuestionStatus('---\r\nstatus: 未解答\r\n---\r\n正文', '已回答'))
       .toBe('---\r\nstatus: 已回答\r\n---\r\n正文');
     expect(setQuestionStatus('---\nstatus: 未解答\n---', '已回答')).toBe('---\nstatus: 已回答\n---');
+  });
+});
+
+describe('setQuestionBookIds — 定点回写', () => {
+  it('新增/去重主题原书关联，页头其余内容与正文保留', () => {
+    const src = '---\n# 注释\nstatus: 未解答\ncreated_at: 2026-08-31\n---\n\n正文\n';
+    const next = setQuestionBookIds(src, [' b1 ', 'b1', 'b2']);
+    expect(next).toBe('---\nbook_ids:\n  - b1\n  - b2\n# 注释\nstatus: 未解答\ncreated_at: 2026-08-31\n---\n\n正文\n');
+    expect(parsePage(next).meta.bookIds).toEqual(['b1', 'b2']);
+  });
+
+  it('替换已有块列表，只改变 book_ids 字段', () => {
+    const src = '---\nstatus: 未解答\nbook_ids:\n  - old\n\nrelations:\n  related: [概念]\n---\n正文';
+    const next = setQuestionBookIds(src, ['new']);
+    expect(next).toBe('---\nstatus: 未解答\nbook_ids:\n  - new\n\nrelations:\n  related: [概念]\n---\n正文');
+    expect(parsePage(next).meta.relations.related).toEqual(['概念']);
+  });
+
+  it('保留 CRLF、BOM，并可清空为显式空列表', () => {
+    const src = '\uFEFF---\r\nbook_ids: [b1, b2]\r\n---\r\n正文';
+    const next = setQuestionBookIds(src, []);
+    expect(next).toBe('\uFEFF---\r\nbook_ids: []\r\n---\r\n正文');
+  });
+
+  it('无页头时补页头并保留原正文', () => {
+    const next = setQuestionBookIds('# 标题\n\n正文', ['b1']);
+    expect(next).toBe('---\nbook_ids:\n  - b1\n---\n\n# 标题\n\n正文');
+  });
+
+  it('book_ids 只接受数组，标量与未闭合行内数组按非法处理并告警', () => {
+    expect(parsePage('---\nbook_ids: bk-1\n---\n正文').meta.bookIds).toEqual([]);
+    expect(parsePage('---\nbook_ids: bk-1\n---\n正文').warnings.join()).toContain('book_ids');
+    expect(parsePage('---\nbook_ids: [bk-1\n---\n正文').meta.bookIds).toEqual([]);
+  });
+
+  it('重复 book_ids 只保留一份，其他页头字段与分隔空行保留', () => {
+    const src = '---\nbook_ids: [old]\n\nstatus: 未解答\nbook_ids:\n  - stale\n\ncreated_at: 2026-09-08\n---\n正文';
+    const next = setQuestionBookIds(src, ['b1']);
+    expect(next).toBe('---\nbook_ids:\n  - b1\n\nstatus: 未解答\n\ncreated_at: 2026-09-08\n---\n正文');
+    expect(parsePage(next).meta.bookIds).toEqual(['b1']);
   });
 });

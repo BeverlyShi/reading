@@ -47,6 +47,22 @@ export function normalizeLinkTarget(raw: string): string {
   return seg.replace(/\.md$/i, '').trim();
 }
 
+/** 完整 wiki rel：保留目录，供需要精确定位同名页面的链接使用。 */
+export function normalizeLinkRel(raw: string): string | null {
+  let s = raw.trim();
+  s = s.replace(/^\[\[/, '').replace(/\]\]$/, '');
+  const pipe = s.indexOf('|');
+  if (pipe !== -1) s = s.slice(0, pipe);
+  const hash = s.indexOf('#');
+  if (hash !== -1) s = s.slice(0, hash);
+  s = s.trim();
+  try { s = decodeURIComponent(s); } catch { /* 非法转义就按原样校验 */ }
+  if (!s || s.startsWith('/') || s.includes('\\')) return null;
+  const parts = s.split('/');
+  if (parts.length < 2 || parts.some(part => !part || part === '.' || part === '..')) return null;
+  return parts.join('/');
+}
+
 /**
  * 提取正文里的页面互链，按出现顺序去重。
  * markdown 链接只认相对路径的 .md（http/mailto、绝对路径、纯锚点都跳过）。
@@ -62,12 +78,12 @@ export function extractLinks(body: string): string[] {
   };
 
   for (const m of text.matchAll(ANY_LINK)) {
-    if (m[1] !== undefined) { push(normalizeLinkTarget(m[1])); continue; }
+    if (m[1] !== undefined) { push(normalizeLinkRel(m[1]) ?? normalizeLinkTarget(m[1])); continue; }
     const url = m[2].trim();
     if (!url || url.startsWith('#') || url.startsWith('/') || PROTOCOL.test(url)) continue;
     const path = url.split('#')[0];
     if (!/\.md$/i.test(path)) continue;
-    push(normalizeLinkTarget(path));
+    push(normalizeLinkRel(path) ?? normalizeLinkTarget(path));
   }
 
   return found;

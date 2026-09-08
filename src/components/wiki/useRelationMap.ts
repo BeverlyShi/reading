@@ -12,7 +12,10 @@ export function useRelationMap(index: WikiIndex) {
   const indexLoading = useWikiIndexStore(s => s.loading);
   const indexError = useWikiIndexStore(s => s.error);
   const storedIndex = useWikiIndexStore(s => s.index);
-  const ids = useMemo(() => [...new Set(index.byType.source.flatMap(page => page.bookId ? [page.bookId] : []))].sort(), [index]);
+  const ids = useMemo(() => [...new Set([
+    ...index.byType.source.flatMap(page => page.bookId ? [page.bookId] : []),
+    ...index.byType.question.flatMap(page => page.bookIds ?? []),
+  ])].sort(), [index]);
   const key = JSON.stringify([root, ids]);
   const [books, setBooks] = useState<{ key: string; values: { id: string; title: string }[]; error: string | null }>({ key: '', values: [], error: null });
 

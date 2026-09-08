@@ -83,6 +83,20 @@ describe('resolveName', () => {
     expect(resolveName(names, '折现率.md')?.rel).toBe('concepts/折现率.md');
     expect(resolveName(names, '压根没有')).toBeNull();
   });
+
+  it('完整 rel 在渲染 resolver 中优先命中准确页面，普通标题仍 fallback', async () => {
+    const index = await buildWikiIndex(memoryPorts({
+      'questions/a/主题.md': page('', ''),
+      'questions/b/主题.md': page('', ''),
+    }));
+    const names = buildNameIndex(index);
+    expect(resolveName(names, 'questions/b/主题.md')?.rel).toBe('questions/b/主题.md');
+    expect(resolveName(names, '主题', 'question')?.rel).toBe('questions/a/主题.md');
+    expect(preprocessWikiLinks('[[questions/b/主题.md]]', names)).toContain(
+      `[questions/b/主题.md](wiki:${encodeURIComponent('questions/b/主题.md')})`,
+    );
+  });
+
 });
 
 describe('conflictPages', () => {

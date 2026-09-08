@@ -16,10 +16,10 @@
  * 正文位置换成输出编辑器，多栏并置因此与 wiki 页一模一样；右栏使用同一地图，输出页额外提供引用上下文。
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { X } from 'lucide-react';
-import type { WikiNameIndex } from '@/services/wiki/pageView';
+import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
 import { ColumnFrame } from './ColumnFrame';
@@ -32,7 +32,24 @@ import { typeDotClass } from './wikiVisuals';
 import { KnowledgeMap, type OutputMapContext } from './KnowledgeMap';
 import { useRelationMap } from './useRelationMap';
 
-export function WikiPageShell({ page, title, meta, header, body, aside, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap }: {
+function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], seedIds: Iterable<string>): Set<string> {
+  const seeds = new Set(seedIds);
+  const result = new Set(seeds);
+  const allowed = new Set(['source', 'concept', 'entity', 'book']);
+  for (const edge of graph.edges) {
+    if (seeds.has(edge.source)) {
+      const node = graph.nodes.find(candidate => candidate.id === edge.target);
+      if (node && allowed.has(node.type)) result.add(edge.target);
+    }
+    if (seeds.has(edge.target)) {
+      const node = graph.nodes.find(candidate => candidate.id === edge.source);
+      if (node && allowed.has(node.type)) result.add(edge.source);
+    }
+  }
+  return result;
+}
+
+export function WikiPageShell({ page, title, meta, header, body, aside, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap }: {
   page: WikiPage;
   /** 页面标题：多栏模式进主栏的栏头（栏头出了标题，正文里就不再来一个 h1） */
   title: string;
@@ -47,6 +64,8 @@ export function WikiPageShell({ page, title, meta, header, body, aside, outputMa
   body: (onOpenPage: OpenPeek) => ReactNode;
   /** 常驻右栏里关系图之外的内容；没有就不出 */
   aside?: ReactNode;
+  /** 主题工作台左侧资料栏；回调沿用外壳的预览/跳转口径 */
+  left?: (onOpenPage: OpenPeek) => ReactNode;
   /** 输出文档的引用状态与插入动作，其余地图交互与普通页面共用。 */
   outputMap?: OutputMapContext;
   index: WikiIndex;
@@ -64,6 +83,27 @@ export function WikiPageShell({ page, title, meta, header, body, aside, outputMa
   // 聚焦栏对应的页；那一栏刚被关掉或悬空就退回主页
   const focusedPage = (peek.focused ? index.byRel.get(peek.focused) : null) ?? page;
   const map = useRelationMap(index);
+  const mapScope = useMemo(() => {
+    if (page.type !== 'question') return undefined;
+    const scope = new Set<string>([`page:${page.rel}`]);
+    const linkedNames = [
+      ...page.outLinks, ...page.relations.parent, ...page.relations.children,
+      ...page.relations.related, ...page.relations.dependsOn, ...page.relations.conflictsWith,
+      ...(index.backlinks.get(page.rel) ?? []),
+    ];
+    for (const name of linkedNames) {
+      const linked = index.byRel.get(name) ?? resolveName(names, name, page.type);
+      if (linked && (linked.type === 'source' || linked.type === 'concept' || linked.type === 'entity')) scope.add(`page:${linked.rel}`);
+    }
+    for (const bookId of page.bookIds ?? []) {
+      scope.add(`book:${bookId}`);
+      for (const source of index.byType.source) {
+        if (source.bookId === bookId) scope.add(`page:${source.rel}`);
+      }
+    }
+    // Extend the explicit theme links by one graph edge to include their concepts/entities.
+    return expandThemeScope(map.graph, scope);
+  }, [index, map.graph.edges, names, page]);
   const [expanded, setExpanded] = useState(false);
   const [mapContainer, setMapContainer] = useState<HTMLDivElement | null>(null);
   const [homeRequest, setHomeRequest] = useState(0);
@@ -118,6 +158,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, outputMa
       container={mapContainer}
       homeRequest={homeRequest}
       output={outputMap ? { ...outputMap, onCite: citeFromMap } : undefined}
+      scope={mapScope}
       onExpand={() => void openMap()}
       onClose={() => setExpanded(false)}
       onOpenPage={openMapPage}
@@ -131,24 +172,49 @@ export function WikiPageShell({ page, title, meta, header, body, aside, outputMa
       <div className="h-full overflow-y-auto px-6 py-5">
         {mapLayer}
         <div className="max-w-[1180px] mx-auto">
-          {header}
-          <div className={cn('flex flex-col lg:flex-row gap-8', header && 'mt-5')}>
-            <div className="flex-1 min-w-0">{body(onOpenPage)}</div>
-            <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
-              <RelationGraph onContainer={setMapContainer} />
-              {aside}
-            </aside>
-          </div>
+          {left ? (
+            <div className="flex flex-col lg:flex-row gap-6">
+              <div className="w-full lg:w-[240px] shrink-0">{left(onOpenPage)}</div>
+              <div className="flex-1 min-w-0">
+                {header}
+                <div className={cn('flex flex-col lg:flex-row gap-8', header && 'mt-5')}>
+                  <div className="flex-1 min-w-0">{body(onOpenPage)}</div>
+                  <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
+                    <RelationGraph onContainer={setMapContainer} />
+                    {aside}
+                  </aside>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
+              {header}
+              <div className={cn('flex flex-col lg:flex-row gap-8', header && 'mt-5')}>
+                <div className="flex-1 min-w-0">{body(onOpenPage)}</div>
+                <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
+                  <RelationGraph onContainer={setMapContainer} />
+                  {aside}
+                </aside>
+              </div>
+            </>
+          )}
         </div>
       </div>
     );
   }
+
+  const leftPanel = left ? (
+    <div className="w-[240px] shrink-0 h-full overflow-y-auto py-5 pl-6 pr-2">
+      {left((rel, opts) => peek.openPeek(rel, { ...opts, readOnly: true }))}
+    </div>
+  ) : null;
 
   return (
     <div className="h-full flex">
       {mapLayer}
       {/* 栏区子树都能拿到开栏函数：主栏正文里的常驻编辑器由 WikiPage 构造，只能靠 context 接 */}
       <PeekContext.Provider value={peek.openPeek}>
+        {leftPanel}
         <div className="flex-1 min-w-0 flex flex-col">
           {multi && (
             <ColumnBar
@@ -162,11 +228,6 @@ export function WikiPageShell({ page, title, meta, header, body, aside, outputMa
           <div ref={peek.stripRef} className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden">
             {/* 单页模式内边距归主栏自己（跟着正文一起滚），多栏模式才由栏区统一留边 */}
             <div className={cn('h-full flex', multi && 'px-6 py-5')} style={{ gap: GAP }}>
-              {/*
-                两态共用这一棵子树，只换类名与出不出栏头：主栏正文里的常驻编辑器
-                位置不变，开第一栏时才不会被卸载重建（见 ColumnFrame 的说明）。
-                单页模式出完整页头（含 h1）、正文守 720；多栏模式标题归栏头，正文填满栏宽。
-              */}
               <ColumnFrame
                 bare={!multi}
                 width={peek.colW}
@@ -178,7 +239,6 @@ export function WikiPageShell({ page, title, meta, header, body, aside, outputMa
                 bodyClassName={multi ? 'px-6 pt-4 pb-6' : 'px-6 py-5'}
                 actions={<span className="shrink-0 text-[11px] text-muted-foreground">可编辑</span>}
               >
-                {/* 页头整块可以不要（输出页的标题与状态在它自己的顶栏里）：那就连留白一起省掉 */}
                 {multi ? meta : header}
                 <div className={cn(!multi && 'max-w-[720px]', (multi ? meta : header) && 'mt-5')}>
                   {body(peek.openPeek)}
@@ -194,7 +254,6 @@ export function WikiPageShell({ page, title, meta, header, body, aside, outputMa
                   pinned={peek.pinned.has(rel)}
                   focused={peek.focused === rel}
                   onFocusIn={() => peek.setFocused(rel)}
-                  // 出处角标点「打开来源」：这一栏开出来后滚到那一段并高亮
                   locate={peek.anchor?.rel === rel
                     ? { blockId: peek.anchor.blockId, seq: peek.anchor.seq }
                     : undefined}
@@ -202,12 +261,14 @@ export function WikiPageShell({ page, title, meta, header, body, aside, outputMa
                   onClose={() => peek.closePeek(rel)}
                   onTogglePin={() => peek.togglePin(rel)}
                   onOpenPage={() => onOpenPage(rel)}
-                  onOpenPeek={peek.openPeek}
+                  readOnly={peek.readOnly.has(rel)}
+                  onOpenPeek={(target, opts) => peek.openPeek(target, peek.readOnly.has(rel) ? { ...opts, readOnly: true } : opts)}
                 />
               ))}
             </div>
           </div>
         </div>
+
       </PeekContext.Provider>
       <RailPanel
         tier={tier}
