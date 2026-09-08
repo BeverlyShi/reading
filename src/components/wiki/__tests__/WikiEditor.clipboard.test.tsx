@@ -113,4 +113,35 @@ describe('跨页面复制携带出处', () => {
     expect(source.editor.getJSON().content![0].content).toHaveLength(1);
     expect(target.onChange.mock.lastCall![0].trim()).toBe('外部文字');
   });
+
+  it('并列主题复制短句，只保留标准 HTML 剪贴板格式时仍显示角标并可保存重开', async () => {
+    const target = await renderPage('questions/左侧主题.md', true);
+    const source = await renderPage('questions/右侧主题.md', true, SOURCE_TEXT);
+    const data = clipboardData();
+    act(() => {
+      source.editor.commands.setTextSelection({ from: 1, to: 7 });
+      fireEvent.copy(source.editor.view.dom, { clipboardData: data });
+    });
+    const blockId = source.editor.getJSON().content![0].attrs!.blockId;
+    const standardData = clipboardData();
+    standardData.setData('text/html', data.getData('text/html'));
+    standardData.setData('text/plain', data.getData('text/plain'));
+    act(() => {
+      const event = new Event('paste', { cancelable: true });
+      Object.defineProperty(event, 'clipboardData', { value: standardData });
+      target.editor.view.pasteHTML(standardData.getData('text/html'), event as ClipboardEvent);
+    });
+    await waitFor(() => expect(target.container.querySelector('sup')).not.toBeNull());
+    const saved = target.onDocumentChange.mock.lastCall![0];
+    expect(saved.content[0].content).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'wikiLink', attrs: expect.objectContaining({ blockId }) }),
+    ]));
+    target.unmount();
+    const reopened = render(<WikiEditor
+      rel="questions/左侧主题.md" document={saved} onDocumentChange={vi.fn()}
+      names={new Map()} onOpenPage={vi.fn()}
+    />);
+    await waitFor(() => expect(reopened.container.querySelector('sup')).not.toBeNull());
+    expect(source.onDocumentChange.mock.lastCall![0].content[0].attrs.blockId).toBe(blockId);
+  });
 });
