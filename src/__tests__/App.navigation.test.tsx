@@ -35,6 +35,7 @@ vi.mock('@/services/extensionImportService', () => ({ initExtensionImportListene
 vi.mock('@/services/mcpBridgeService', () => ({ initMcpBridgeListener: vi.fn() }));
 vi.mock('@/services/output/outputService', () => ({
   isOutputRel: (rel: string) => rel.startsWith('输出/'),
+  createOutputDoc: vi.fn(), listOutputDocs: vi.fn(), nextUntitledTitle: vi.fn(),
 }));
 vi.mock('@/components/ui/sonner', () => ({ Toaster: () => null }));
 vi.mock('@/components/dev/BranchSwitcher', () => ({ BranchSwitcher: () => null }));
@@ -51,19 +52,22 @@ vi.mock('@/pages/QuestionsPage', () => ({
   ),
 }));
 vi.mock('@/pages/WikiPage', () => ({
-  WikiPage: ({ onBack, onOpenBook, onOpenPage }: { onBack: () => void; onOpenBook: (id: string) => void; onOpenPage: (rel: string) => void }) => (
-    <div><span>学习主题详情</span><button onClick={onBack}>返回主题列表</button><button onClick={() => onOpenBook('book-1')}>阅读原文</button><button onClick={() => onOpenPage('输出/doc.md')}>打开旧输出链接</button></div>
+  WikiPage: ({ onBack, onOpenBook }: { onBack: () => void; onOpenBook: (id: string) => void }) => (
+    <div><span>学习主题详情</span><button onClick={onBack}>返回主题列表</button><button onClick={() => onOpenBook('book-1')}>阅读原文</button></div>
   ),
 }));
 vi.mock('@/pages/LibraryPage', () => ({
   LibraryPage: ({ onImport }: { onImport: () => void }) => {
     const slot = useAppTopBarStore(s => s.actionsSlot);
-    return <div>资料库内容{slot && createPortal(<button onClick={onImport}>导入</button>, slot)}</div>;
+    return <div>书库内容{slot && createPortal(<button onClick={onImport}>导入</button>, slot)}</div>;
   },
 }));
 vi.mock('@/pages/FullScreenReaderPage', () => ({
-  FullScreenReaderPage: ({ onOpenPage }: { onOpenPage: (rel: string) => void }) => (
-    <div><button onClick={() => useAppTopBarStore.getState().setImmersive(true)}>沉浸阅读</button><button onClick={() => onOpenPage('sources/book.md')}>打开知识完整页</button></div>
+  FullScreenReaderPage: () => <button onClick={() => useAppTopBarStore.getState().setImmersive(true)}>沉浸阅读</button>,
+}));
+vi.mock('@/pages/OutputPage', () => ({
+  OutputPage: ({ onOpenDoc }: { onOpenDoc: (rel: string) => void }) => (
+    <button onClick={() => onOpenDoc('输出/doc.md')}>打开输出文档</button>
   ),
 }));
 vi.mock('@/pages/OutputDocPage', () => ({ OutputDocPage: () => <div>输出编辑器</div> }));
@@ -85,8 +89,8 @@ describe('顶部主导航', () => {
     render(<App />);
     expect(tab('主题')).toHaveTextContent('主题2');
     expect(tab('主题')).toHaveAttribute('aria-controls', 'app-page-panel');
-    expect(tab('资料库')).toHaveTextContent(/^资料库$/);
-    expect(screen.queryByRole('tab', { name: '输出' })).not.toBeInTheDocument();
+    expect(tab('书库')).toHaveTextContent(/^书库$/);
+    expect(tab('输出')).toHaveTextContent(/^输出$/);
     expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', tab('主题').id);
     fireEvent.click(screen.getByText('打开学习主题'));
     expect(tab('主题')).toHaveAttribute('aria-selected', 'true');
@@ -101,22 +105,22 @@ describe('顶部主导航', () => {
     if (kind === 'read-failure') state.index.readFailures = ['questions/unreadable.md'];
     render(<App />);
     expect(tab('主题')).toHaveTextContent(/^主题$/);
-    expect(screen.queryByRole('tab', { name: '输出' })).not.toBeInTheDocument();
+    expect(tab('输出')).toHaveTextContent(/^输出$/);
   });
 
   it.each(['wiki', 'output'])('%s 未保存取消时保留详情和选中项，确认后才切换', async page => {
     render(<App />);
-    fireEvent.click(screen.getByText('打开学习主题'));
-    if (page === 'output') fireEvent.click(await screen.findByText('打开旧输出链接'));
+    if (page === 'output') fireEvent.click(tab('输出'));
+    fireEvent.click(await screen.findByText(page === 'wiki' ? '打开学习主题' : '打开输出文档'));
     state.dirty = true;
-    fireEvent.click(tab('资料库'));
+    fireEvent.click(tab('书库'));
     await waitFor(() => expect(state.confirm).toHaveBeenCalledOnce());
     expect(screen.getByText(page === 'wiki' ? '学习主题详情' : '输出编辑器')).toBeInTheDocument();
-    expect(tab('主题')).toHaveAttribute('aria-selected', 'true');
+    expect(tab(page === 'wiki' ? '主题' : '输出')).toHaveAttribute('aria-selected', 'true');
     state.confirm.mockResolvedValue(true);
-    fireEvent.click(tab('资料库'));
-    expect(await screen.findByText('资料库内容')).toBeInTheDocument();
-    expect(tab('资料库')).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(tab('书库'));
+    expect(await screen.findByText('书库内容')).toBeInTheDocument();
+    expect(tab('书库')).toHaveAttribute('aria-selected', 'true');
   });
 
   it('阅读返回原主题，沉浸时收起全局导航，恢复后设置和 portal 导入仍可用', async () => {
@@ -128,21 +132,11 @@ describe('顶部主导航', () => {
     act(() => useAppTopBarStore.getState().setImmersive(false));
     fireEvent.click(screen.getByRole('button', { name: '返回' }));
     expect(screen.getByText('学习主题详情')).toBeInTheDocument();
-    fireEvent.click(tab('资料库'));
+    fireEvent.click(tab('书库'));
     fireEvent.click(await screen.findByRole('button', { name: '导入' }));
     expect(screen.getByText('导入资料')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'API 设置' }));
     expect(screen.getByText('API 密钥')).toBeInTheDocument();
-  });
-
-  it('阅读知识面板可以打开详情，返回时回到原文阅读器', async () => {
-    render(<App />);
-    fireEvent.click(screen.getByText('打开学习主题'));
-    fireEvent.click(screen.getByText('阅读原文'));
-    fireEvent.click(screen.getByText('打开知识完整页'));
-    expect(await screen.findByText('学习主题详情')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('返回主题列表'));
-    expect(screen.getByText('打开知识完整页')).toBeInTheDocument();
   });
 
   it('箭头键仅移动焦点，不会在用户确认前离开编辑页', async () => {
@@ -151,7 +145,7 @@ describe('顶部主导航', () => {
     state.dirty = true;
     act(() => tab('主题').focus());
     fireEvent.keyDown(tab('主题'), { key: 'ArrowRight' });
-    await waitFor(() => expect(tab('资料库')).toHaveFocus());
+    await waitFor(() => expect(tab('书库')).toHaveFocus());
     expect(tab('主题')).toHaveAttribute('aria-selected', 'true');
     expect(state.confirm).not.toHaveBeenCalled();
     expect(within(screen.getByRole('tabpanel')).getByText('学习主题详情')).toBeInTheDocument();

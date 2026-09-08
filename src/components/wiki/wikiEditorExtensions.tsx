@@ -67,10 +67,10 @@ function consumeMathBlockEdit(): boolean {
   return true;
 }
 
-function MathView({ node, updateAttributes, selected, display }: NodeViewProps & { display: boolean }) {
+function MathView({ node, updateAttributes, selected, display, editor }: NodeViewProps & { display: boolean }) {
   const raw = String(node.attrs.raw ?? '');
   const latex = stripMathDelimiters(raw, display);
-  const [editing, setEditing] = useState(() => display && consumeMathBlockEdit());
+  const [editing, setEditing] = useState(() => editor.isEditable && display && consumeMathBlockEdit());
   const [draft, setDraft] = useState(latex);
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
@@ -87,7 +87,7 @@ function MathView({ node, updateAttributes, selected, display }: NodeViewProps &
     if (editing) inputRef.current?.focus();
   }, [editing]);
 
-  const openEditor = () => { setDraft(latex); setEditing(true); };
+  const openEditor = () => { if (editor.isEditable) { setDraft(latex); setEditing(true); } };
 
   // 没改就什么都不做：updateAttributes 会触发一次 onUpdate，凭空把页面标脏
   const commit = () => {
@@ -390,13 +390,13 @@ function CitationView(props: NodeViewProps) {
                 打开来源
               </button>
             )}
-            <button
+            {props.editor.isEditable && <button
               onMouseDown={e => e.preventDefault()}
               onClick={() => { setOpen(false); deleteNode(); }}
               className="h-6 px-2 rounded-md text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
             >
               去掉出处
-            </button>
+            </button>}
           </div>
         </PopoverContent>
       </Popover>

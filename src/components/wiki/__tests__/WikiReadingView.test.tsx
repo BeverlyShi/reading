@@ -161,12 +161,12 @@ describe('WikiReadingView', () => {
     return { onOpenPage, onOpenBook, container };
   };
 
-  it('问题页：页头出标题/创建时间/合并自，不显示学习状态，侧栏保留相关概念', () => {
+  it('问题页：页头出标题/创建时间/合并自，右栏出状态与相关概念', () => {
     const { onOpenPage } = open('questions/利率如何影响估值.md');
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('利率如何影响估值');
     expect(screen.getByText('8月3日创建')).toBeTruthy();
     expect(screen.getByText(/合并自/)).toBeTruthy();
-    expect(screen.queryByText('正在学习')).not.toBeInTheDocument();
+    expect(screen.getByText('正在学习')).toBeTruthy();
     expect(screen.getByText('相关概念')).toBeTruthy();
     expect(screen.getByText('局部关系图')).toBeTruthy();
     // 同名的还有正文里那条链接，这里点右栏的 chip
@@ -219,10 +219,10 @@ describe('WikiReadingView', () => {
     expect(screen.queryByText('素材')).toBeNull();
   });
 
-  it('来源页：书已不在资料库时「回原文」退成灰态文字', async () => {
+  it('来源页：书已不在书库时「回原文」退成灰态文字', async () => {
     books.getBookDigests.mockResolvedValue([]);
     open('sources/某本书.md');
-    expect(await screen.findByText('原文已不在资料库')).toBeTruthy();
+    expect(await screen.findByText('原文已不在书库')).toBeTruthy();
     expect(screen.queryByText(/回原文/)).toBeNull();
   });
 

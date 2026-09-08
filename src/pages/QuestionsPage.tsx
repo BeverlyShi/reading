@@ -14,6 +14,8 @@ import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { setQuestionStatus, type QuestionStatus } from '@/services/wiki/frontmatter';
+import { serializeNativeTopic } from '@/services/wiki/nativeTopic';
+import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { createFile, deleteFile, readFile, seedWiki, writeFile } from '@/services/wiki/wikiService';
 import {
@@ -69,7 +71,7 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
     [reviewStates, index],
   );
 
-  // 新建 = 在 questions/ 下落一个带 frontmatter 的空页，随即进编辑页写正文。
+  // 新建 = 在 questions/ 下落一个带页头的原生空文档，逻辑 .md 身份由 Rust 映射到 JSON。
   // 标题非法或落盘失败返回 false，弹窗留着不关，用户改一改就能重试。
   const createQuestion = useCallback(async (title: string): Promise<boolean> => {
     if (!root || !creating) return false;
@@ -78,7 +80,7 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
       return false;
     }
     const rel = `${QUESTIONS_DIR}/${title}.md`;
-    const content = questionTemplate(creating);
+    const content = serializeNativeTopic(migrateTopicMarkdown(questionTemplate(creating)));
     try {
       // 老 wiki 根可能还没有 questions/：先补播一次骨架（幂等，不动存量）
       await seedWiki(root);
@@ -95,7 +97,7 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
     }
   }, [root, creating, refreshTree, refreshIndex, onOpenPage]);
 
-  // 删除 = 删磁盘上的 markdown（wiki 根的 git 历史里还留着），指向它的链接会变悬空
+  // 删除 = 删原生文档及旧迁移备份（git 历史里还留着），指向它的链接会变悬空
   const doDelete = useCallback(async (page: WikiPage) => {
     if (!root || deleting) return;
     setDeleting(true);
@@ -167,7 +169,7 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
           <AlertDialogHeader>
             <AlertDialogTitle>删除主题「{pending?.title}」？</AlertDialogTitle>
             <AlertDialogDescription>
-              会删除主题的 Markdown 文件，其他页面中指向它的链接会失效。不会删除资料库中的资料。
+              会删除这份主题文档，其他页面中指向它的链接会失效。不会删除书库中的资料。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

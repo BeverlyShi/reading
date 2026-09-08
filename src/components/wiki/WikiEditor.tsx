@@ -1,8 +1,8 @@
 /**
  * WikiEditor — wiki 正文的所见即所得编辑（wiki 编辑器 · 批 1，富渲染批 2a）
  *
- * 编辑的是剥掉页头的正文，进出都走 markdownRoundtrip 那一个出入口：磁盘 markdown 仍是唯一
- * 事实源，编辑器只是它的一个视图。版面照阅读态（WikiMarkdown）的 prose 抄一份，两态长得基本一样。
+ * 主题正文直接进出 TipTap JSON；其他 wiki 页仍由 markdownRoundtrip 转换 Markdown。
+ * 编辑器只是磁盘文档的一个视图。版面与阅读态（WikiMarkdown）的 prose 保持一致。
  * 批 2a 起公式、容器块、`[[链接]]`、图片都按阅读态同款样式渲染（见 wikiEditorExtensions）；
  * 认不出的语法仍以源码块的样子待着，能改、能删、存回去一个字节不差（见往返测试）。
  * 批 2b 起输入 `[[` 弹页面补全（见 wikiLinkSuggestion），行首输入 `/` 弹块菜单（见 slashMenu）。
@@ -200,11 +200,15 @@ export interface WikiEditorHandle {
   insertWikiLink: (title: string, alias?: string) => void;
 }
 
-export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef }: {
+export function WikiEditor({ body = '', onChange, document, onDocumentChange, readOnly = false, names, rel, fromType, onOpenPage, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef }: {
   /** 初始正文（已剥掉 frontmatter）。换页面/换编辑模式时由 key 强制重建，不做受控同步 */
-  body: string;
+  body?: string;
   /** 每次改动回调一次最新正文 markdown，外壳拿它判断脏与保存 */
-  onChange: (markdown: string) => void;
+  onChange?: (markdown: string) => void;
+  /** 主题原生文档直接进出 JSON，不经过 Markdown 往返。 */
+  document?: JSONContent;
+  onDocumentChange?: (doc: JSONContent) => void;
+  readOnly?: boolean;
   /** 下面四项喂给 NodeView：`[[链接]]` 判存在与跳转、图片按当前页目录解析相对路径 */
   names: WikiNameIndex;
   rel: string;
@@ -222,7 +226,7 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
   editorRef?: Ref<WikiEditorHandle>;
 }) {
   // 初始文档只在挂载时转一次：body 会随着编辑回流（外壳拿它当草稿），不冻住就是每次按键白转一遍
-  const [initialDoc] = useState(() => markdownToDoc(body));
+  const [initialDoc] = useState(() => document ?? markdownToDoc(body));
   const context = useMemo(
     () => ({ names, rel, fromType, onOpenPage }),
     [names, rel, fromType, onOpenPage],
@@ -275,6 +279,7 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
       Placeholder.configure({ placeholder: '写点什么…' }),
     ],
     content: initialDoc,
+    editable: !readOnly,
     editorProps: {
       attributes: {
         // 版面与 WikiMarkdown 同源；outline-none 去掉 contenteditable 的聚焦框
@@ -285,16 +290,20 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
       },
       handlePaste: (view, event, slice) => handleRefPaste(view, event, slice, relRef.current, kindRef.current),
     },
-    onUpdate: ({ editor: instance }) => onChange(docToMarkdown(instance.getJSON())),
+    onUpdate: ({ editor: instance }) => {
+      if (readOnly) return;
+      if (document) onDocumentChange?.(instance.getJSON());
+      else onChange?.(docToMarkdown(instance.getJSON()));
+    },
   });
   instanceRef.current = editor;
 
   // 别处（输出页的「引用段落」）要给这一页的某一段现打块 id 时得先找到这只编辑器：
   // 直接写盘会被这里的自动保存原样冲掉（见 citeSource）
   useEffect(() => {
-    if (!editor) return;
+    if (!editor || readOnly) return;
     return registerWikiEditor(rel, editor);
-  }, [editor, rel]);
+  }, [editor, rel, readOnly]);
 
   /** 搜索器挑完了：引用块整块落下，角标只添在选区末尾（选中的字一个都不改） */
   const insertCite = (target: CiteTarget) => {
@@ -347,7 +356,7 @@ export function WikiEditor({ body, onChange, names, rel, fromType, onOpenPage, o
   }, [editor, locateKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div data-slot="wiki-editor" className="h-full overflow-y-auto px-6 py-5">
+    <div data-slot="wiki-editor" className={readOnly ? '' : 'h-full overflow-y-auto px-6 py-5'}>
       <div className="max-w-[720px] mx-auto">
         {/* NodeView 走 portal 挂在这棵树上，context 因此能继承下去 */}
         <WikiEditorProvider value={context}>

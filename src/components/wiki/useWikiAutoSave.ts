@@ -51,8 +51,8 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
   const writing = useRef<Promise<void> | null>(null);
   const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const onSavedRef = useRef(onSaved);
-  onSavedRef.current = onSaved;
+  const onSavedRef = useRef({ root, rel, onSaved });
+  onSavedRef.current = { root, rel, onSaved };
 
   const clearTimers = useCallback(() => {
     if (writeTimer.current) { clearTimeout(writeTimer.current); writeTimer.current = null; }
@@ -79,8 +79,12 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
         await writeFile(job.root, job.rel, job.text, { commit: false });
         // 先落归属再扫描，防止自己的保存被对账成外部编辑。
         await markUserEdit(job.root, job.rel, job.text).catch(() => {});
-        onSavedRef.current(job.text);
-        setState('saved');
+        // 换页期间旧任务仍会完成，但它的正文不能成为新页面的基线。
+        const current = onSavedRef.current;
+        if (current.root === job.root && current.rel === job.rel) {
+          current.onSaved(job.text);
+          setState('saved');
+        }
         pendingCommit.current = { root: job.root, rel: job.rel };
         if (commitTimer.current) clearTimeout(commitTimer.current);
         commitTimer.current = setTimeout(() => { void doCommit(); }, COMMIT_IDLE_MS);
@@ -101,6 +105,9 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
     await doCommit();
     return pendingWrite.current === null;
   }, [clearTimers, doWrite, doCommit]);
+
+  // 状态属于当前页；上一页的异步保存可能仍在收尾。
+  useEffect(() => { setState('saved'); }, [root, rel]);
 
   // 内容变了就排一次落盘；期间继续敲字只是把闹钟往后推
   useEffect(() => {

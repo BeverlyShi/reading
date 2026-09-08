@@ -1,7 +1,7 @@
 /**
  * wikiService — wiki 区域的服务层（wiki 区域 · 批 1）
  *
- * wiki 根是用户自选的磁盘目录（真实 markdown 文件 + git），所有磁盘操作都走 Rust 命令
+ * wiki 根是用户自选的磁盘目录（主题 TipTap JSON / 其余 Markdown + git），所有磁盘操作都走 Rust 命令
  * （见 src-tauri/src/wiki.rs）；这边只做「根目录持久化 + 命令薄封装 + 两个纯函数」。
  * 根目录记在既有 settings 表（key: wiki_root），与其他偏好同一条通道。
  */

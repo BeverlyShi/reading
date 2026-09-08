@@ -3,7 +3,7 @@
  *
  * 没有「编辑」按钮：页面打开就是可写的，点哪儿光标就落哪儿（Notion/飞书那种无模式编辑）。
  * 正文位置放的是常驻编辑器，外面那圈版面（页头、元信息、关系图、审查条）照旧由
- * WikiReadingView 出。另留一个「源码」逃生口切成纯 textarea，改的仍是同一份正文草稿。
+ * WikiReadingView 出。非主题页另留「源码」入口切成纯 textarea；主题直接使用原生文档。
  *
  * 读-改-存-审那一整套在 useWikiDocument 里（预览栏共用同一只钩子），这一层只多两件事：
  * 源码模式（预览栏不给这个开关）与全局 dirty（wikiStore 的 dirty 是单值，只由主栏管）。
@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { ChevronLeft, Code2, Eye } from 'lucide-react';
 import { buildNameIndex } from '@/services/wiki/pageView';
-import { pageTypeOf } from '@/services/wiki/wikiIndex';
+import { topicMarkdown } from '@/services/wiki/topicDocument';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { WikiEditor, type WikiEditorHandle } from '@/components/wiki/WikiEditor';
@@ -34,7 +34,7 @@ function EditorSlot({ onOpenPage, ...rest }: ComponentProps<typeof WikiEditor>) 
   return <WikiEditor {...rest} onOpenPage={openLink} />;
 }
 
-export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook, onImport, importEvent, onImportConsumed }: {
+export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook, onImport, importEvent, onImportConsumed, onCreateOutput }: {
   rel: string;
   onBack: () => void;
   onOpenTopicsRoot?: () => void;
@@ -47,6 +47,8 @@ export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook
   /** 当前主题发起的导入结果；由文档自身安全合并进 book_ids */
   importEvent?: { id: number; root: string; rel: string; ids: string[] };
   onImportConsumed?: (id: number) => void;
+  /** 主题文档生成输出；回调只在当前文档 flush 成功后调用 */
+  onCreateOutput?: (sourceRoot: string, sourceRel: string, text: string) => Promise<string | void>;
 }) {
   const setDirty = useWikiStore(s => s.setDirty);
   const root = useWikiStore(s => s.root);
@@ -55,8 +57,9 @@ export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook
   const names = useMemo(() => buildNameIndex(index), [index]);
 
   const doc = useWikiDocument(rel);
-  const { content, draft, setDraft, setBookIds, flush, loading, error, editorKey, editable, review, saveState } = doc;
+  const { content, draft, setDraft, setBookIds, fullText, flush, loading, error, editorKey, editable, review, saveState } = doc;
   const page = index.byRel.get(rel);
+  const isTopic = rel.startsWith('questions/');
   const [topicBookIds, setTopicBookIds] = useState<string[]>(() => page?.bookIds ?? []);
   const [source, setSource] = useState(false);
   const editorRef = useRef<WikiEditorHandle>(null);
@@ -76,6 +79,22 @@ export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook
     setTopicBookIds(next);
     setBookIds(next);
   }, [setBookIds]);
+
+  const createOutput = useCallback(async () => {
+    if (!onCreateOutput) return;
+    try {
+      if (!await flush()) {
+        toast.error('正文保存失败，请重试后生成输出');
+        return;
+      }
+      if (!mounted.current || !root || useWikiStore.getState().root !== root) return;
+      const outputRel = await onCreateOutput(root, rel, topicMarkdown(fullText));
+      if (!mounted.current || useWikiStore.getState().root !== root || typeof outputRel !== 'string') return;
+      onOpenPage(outputRel);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '生成输出失败，请重试');
+    }
+  }, [flush, fullText, onCreateOutput, onOpenPage, rel, root]);
 
   useEffect(() => {
     if (page?.type !== 'question' || loading || !!error || !root || importEvent?.root !== root || !importEvent || importEvent.rel !== rel || consumedImportIds.current.has(importEvent.id)) return;
@@ -108,6 +127,8 @@ export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook
       key={`${rel}:${editorKey}`}
       body={draft}
       onChange={setDraft}
+      document={doc.document}
+      onDocumentChange={doc.setDocument}
       editorRef={editorRef}
       names={names}
       rel={rel}
@@ -119,8 +140,8 @@ export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook
 
   return (
     <div className="flex flex-col h-full bg-background">
-      {/* 主题详情不显示独立顶栏；其余 wiki 页保留返回、源码开关和保存状态。 */}
-      {pageTypeOf(rel) !== 'question' && <div
+      {/* 顶栏：返回 + 文件名 + 源码开关 + 保存状态。pt-4 让开 macOS overlay 标题栏那条 */}
+      <div
         data-tauri-drag-region
         className="flex items-center gap-2 h-12 shrink-0 px-3 pt-4 border-b border-border"
       >
@@ -131,9 +152,9 @@ export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
-        <div className="flex-1 min-w-0 text-sm font-semibold truncate" title={rel}>{rel}</div>
+        <div className="flex-1 min-w-0 text-sm font-semibold truncate" title={page?.title ?? rel}>{isTopic ? page?.title ?? rel : rel}</div>
         {/* 源码是逃生口：所见即所得渲染不了或改不动的地方，切过去直接改正文原文 */}
-        <button
+        {!isTopic && <button
           onClick={toggleSource}
           title={source ? '回到所见即所得' : '改源码'}
           className={cn(
@@ -144,7 +165,7 @@ export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook
           )}
         >
           {source ? <Eye className="h-3.5 w-3.5" /> : <Code2 className="h-3.5 w-3.5" />}
-        </button>
+        </button>}
         <span
           title="自动保存：停笔即落盘，稍后记入 git"
           className={cn(
@@ -154,7 +175,7 @@ export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook
         >
           {SAVE_LABEL[saveState]}
         </span>
-      </div>}
+      </div>
 
       <div className="flex-1 min-h-0 overflow-hidden">
         {loading ? (
@@ -219,6 +240,7 @@ export function WikiPage({ rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook
                 onOpenPage={openLink}
                 onInsertLink={target => editorRef.current?.insertWikiLink(target)}
                 onImport={onImport}
+                onCreateOutput={onCreateOutput ? () => void createOutput() : undefined}
               />
             ) : undefined}
           />

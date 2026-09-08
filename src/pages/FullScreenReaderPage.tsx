@@ -1,21 +1,20 @@
 /**
  * FullScreenReaderPage — 整屏阅读（知识库改造 · 批 0a）
  *
- * 主区承载阅读器，右侧展示当前资料关联的来源笔记、概念与实体。
- * 面包屑由 App 的统一顶栏按导航状态算；本页把返回动作交给 ReaderShell。
+ * 点书不再进画布工作台的阅读栏，而是直接进这一屏：主舞台整块交给阅读器，本页不另加顶栏——
+ * 面包屑「书库 / 主题名 / 书名」由 App 的统一顶栏按导航状态算（见 AppTopBar），
+ * 本页只把「返回来时那一屏」交给阅读器（ReaderShell）。
  */
 
 import { useMemo } from 'react';
 import { ReaderPage } from '@/pages/ReaderPage';
 import { TranscriptReaderPage } from '@/pages/TranscriptReaderPage';
-import { ReaderKnowledgePanel } from '@/components/wiki/ReaderKnowledgePanel';
 import { useBookStore } from '@/stores/bookStore';
 import type { ReaderShell } from '@/types/reader';
 
-export function FullScreenReaderPage({ bookId, onBack, onOpenPage }: {
+export function FullScreenReaderPage({ bookId, onBack }: {
   bookId: string;
   onBack: () => void;
-  onOpenPage: (rel: string) => void;
 }) {
   const book = useBookStore(s => s.books.find(b => b.id === bookId));
 
@@ -23,15 +22,12 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage }: {
   const shell = useMemo<ReaderShell>(() => ({ onClose: onBack }), [onBack]);
 
   return (
-    <div className="relative flex h-full min-w-0 bg-background">
-      <div className="min-w-0 flex-1">
-        {book?.format === 'transcript' ? (
-          <TranscriptReaderPage key={bookId} bookId={bookId} />
-        ) : (
-          <ReaderPage key={bookId} bookId={bookId} shell={shell} />
-        )}
-      </div>
-      <ReaderKnowledgePanel key={bookId} bookId={bookId} onOpenPage={onOpenPage} />
+    <div className="h-full bg-background">
+      {book?.format === 'transcript' ? (
+        <TranscriptReaderPage key={bookId} bookId={bookId} />
+      ) : (
+        <ReaderPage key={bookId} bookId={bookId} shell={shell} />
+      )}
     </div>
   );
 }

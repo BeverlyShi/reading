@@ -74,15 +74,22 @@ describe('QuestionsPage', () => {
     ['待学习', '未解答'],
     ['正在学习', '部分回答'],
     ['阶段完成', '已回答'],
-  ])('从%s列新建的 frontmatter 使用对应状态', async (label, status) => {
+  ])('从%s列新建原生主题文档并保留对应状态', async (label, status) => {
     render(<QuestionsPage onOpenPage={state.onOpenPage} />);
     fireEvent.click(screen.getByRole('button', { name: `新建${label}主题` }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '系统思维' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '创建主题' }));
     await waitFor(() => expect(state.createFile).toHaveBeenCalledWith(
-      '/test-wiki', 'questions/系统思维.md', expect.stringContaining(`status: ${status}\n`),
+      '/test-wiki', 'questions/系统思维.md', expect.any(String),
     ));
+    const content = (state.createFile.mock.calls[0] as unknown as [string, string, string])[2];
+    const document = JSON.parse(content);
+    expect(document).toMatchObject({
+      format: 'reading-topic', version: 1,
+      head: expect.stringContaining(`status: ${status}\n`),
+      doc: { type: 'doc', content: expect.any(Array) },
+    });
     await waitFor(() => expect(state.onOpenPage).toHaveBeenCalledWith('questions/系统思维.md'));
     expect(state.markUserEdit).toHaveBeenCalled();
     expect(state.refreshTree).toHaveBeenCalled();
@@ -108,7 +115,7 @@ describe('QuestionsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '删除阅读习惯' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(state.deleteFile).not.toHaveBeenCalled();
-    expect(within(dialog).getByText(/不会删除资料库/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/不会删除书库/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(state.deleteFile).not.toHaveBeenCalled();

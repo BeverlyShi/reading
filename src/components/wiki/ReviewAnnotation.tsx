@@ -15,6 +15,7 @@ import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import type { ReviewChange, ReviewChangeKind } from '@/services/wiki/reviewDiff';
 import type { PageReviewState } from '@/services/wiki/reviewEngine';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
+import { docToMarkdown } from '@/services/wiki/markdownRoundtrip';
 import { REVIEW_DOT, REVIEW_LABEL, typeDotClass } from './wikiVisuals';
 
 /** 三种条目的左边框色：改写暖金 / 新增绿 / 删除红 */
@@ -49,6 +50,11 @@ export function ReviewAnnotation({ change, busy, onAccept, onRevert }: {
   // 页头的改动多半是一整块 yaml，默认折起来不顶掉正文；正文条目一律展开
   const [open, setOpen] = useState(!change.isFrontmatter);
   const meta = KIND_META[change.kind];
+  const readable = (text: string | undefined) => text === undefined || !change.isTiptap
+    ? text
+    : docToMarkdown({ type: 'doc', content: [JSON.parse(text)] });
+  const oldText = readable(change.oldText);
+  const newText = readable(change.newText);
 
   return (
     <div className={`not-prose my-3 rounded-r-lg border-l-2 ${meta.border} bg-muted/40 px-3.5 py-2.5`}>
@@ -68,8 +74,9 @@ export function ReviewAnnotation({ change, busy, onAccept, onRevert }: {
       </div>
       {open && (
         <div className="mt-2 space-y-2">
-          {change.oldText !== undefined && <ChangeText label="原来" text={change.oldText} struck />}
-          {change.newText !== undefined && <ChangeText label="现在" text={change.newText} />}
+          {oldText !== undefined && <ChangeText label="原来" text={oldText} struck />}
+          {newText !== undefined && <ChangeText label="现在" text={newText} />}
+          {change.isTiptap && oldText === newText && <div className="text-[12px] text-muted-foreground">格式或属性已更新</div>}
         </div>
       )}
       <div className="mt-2.5 flex items-center gap-2">

@@ -1,0 +1,117 @@
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useWikiDocument } from '../useWikiDocument';
+import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
+import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
+
+const mocks = vi.hoisted(() => ({
+  files: new Map<string, string>(), readFile: vi.fn(), writeFile: vi.fn(), commitWiki: vi.fn(),
+  markUserEdit: vi.fn(), updatePageSoon: vi.fn(),
+  review: { state: null, noteUserSave: vi.fn() },
+}));
+vi.mock('@/services/wiki/wikiService', () => ({ readFile: mocks.readFile, writeFile: mocks.writeFile, commitWiki: mocks.commitWiki }));
+vi.mock('@/services/wiki/pageAttribution', () => ({ markUserEdit: mocks.markUserEdit }));
+vi.mock('@/stores/wikiStore', () => ({ useWikiStore: (select: (s: { root: string }) => unknown) => select({ root: '/wiki' }) }));
+vi.mock('@/stores/wikiIndexStore', () => ({ useWikiIndex: () => ({ index: { byRel: new Map() }, updatePageSoon: mocks.updatePageSoon }) }));
+vi.mock('../usePageReview', () => ({ usePageReview: () => mocks.review }));
+
+const rel = 'questions/主题.md';
+const legacy = '---\nstatus: 未解答\nbook_ids: []\n---\n\n原来的正文。';
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  mocks.files.clear();
+  mocks.files.set(rel, legacy);
+  mocks.readFile.mockReset().mockImplementation(async (_root, path) => mocks.files.get(path));
+  mocks.writeFile.mockReset().mockImplementation(async (_root, path, text) => { mocks.files.set(path, text); });
+  mocks.commitWiki.mockReset().mockResolvedValue(undefined);
+  mocks.markUserEdit.mockReset().mockResolvedValue(undefined);
+  mocks.review.noteUserSave.mockReset();
+});
+afterEach(() => { vi.useRealTimers(); });
+
+async function open(path = rel) {
+  const hook = renderHook(({ path }) => useWikiDocument(path), { initialProps: { path } });
+  await act(async () => { await Promise.resolve(); });
+  return hook;
+}
+
+describe('主题原生自动保存', () => {
+  it('旧主题打开转换，修改后重新打开仍是同一份原生正文和资料关联', async () => {
+    const hook = await open();
+    expect(hook.result.current.document?.content?.[0].content?.[0].text).toBe('原来的正文。');
+    await act(async () => { vi.advanceTimersByTime(800); });
+    expect(parseNativeTopic(mocks.files.get(rel)!)?.doc).toEqual(hook.result.current.document);
+    expect(mocks.review.noteUserSave).not.toHaveBeenCalled();
+    const doc = structuredClone(hook.result.current.document!);
+    doc.content![0].content = [{ type: 'text', text: '用户继续编辑', marks: [{ type: 'bold' }] }];
+    act(() => { hook.result.current.setDocument(doc); hook.result.current.setBookIds(['book-1']); });
+    await act(async () => { expect(await hook.result.current.flush()).toBe(true); });
+    const saved = parseNativeTopic(mocks.files.get(rel)!)!;
+    expect(saved.doc).toEqual(doc);
+    expect(saved.head).toContain('book-1');
+    hook.unmount();
+    const reopened = await open();
+    expect(reopened.result.current.document).toEqual(doc);
+    expect(reopened.result.current.unsaved).toBe(false);
+    reopened.unmount();
+  });
+
+  it('迁移保存失败保留原文和草稿，flush 可重试', async () => {
+    mocks.writeFile.mockRejectedValueOnce(new Error('disk full'));
+    const hook = await open();
+    await act(async () => { vi.advanceTimersByTime(800); });
+    expect(hook.result.current.saveState).toBe('error');
+    expect(mocks.files.get(rel)).toBe(legacy);
+    expect(hook.result.current.document).toBeDefined();
+    await act(async () => { expect(await hook.result.current.flush()).toBe(true); });
+    expect(parseNativeTopic(mocks.files.get(rel)!)).not.toBeNull();
+    hook.unmount();
+  });
+
+  it('未知结构报错，绝不自动保存删减后的内容', async () => {
+    const native = migrateTopicMarkdown(legacy);
+    native.doc.content![0].attrs = { futureStyle: 'keep' };
+    const raw = serializeNativeTopic(native);
+    mocks.files.set(rel, raw);
+    const hook = await open();
+    expect(hook.result.current.error).toContain('暂不支持');
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(mocks.writeFile).not.toHaveBeenCalled();
+    expect(mocks.files.get(rel)).toBe(raw);
+    hook.unmount();
+  });
+
+  it('迁移保存途中切主题，不把上一份正文带到新主题', async () => {
+    const second = 'questions/第二主题.md';
+    const other = serializeNativeTopic(migrateTopicMarkdown('第二主题正文'));
+    mocks.files.set(second, other);
+    let finish!: () => void;
+    mocks.writeFile.mockImplementationOnce((_root, path, text) => new Promise<void>(resolve => {
+      finish = () => { mocks.files.set(path, text); resolve(); };
+    }));
+    const hook = await open();
+    await act(async () => { vi.advanceTimersByTime(800); });
+    hook.rerender({ path: second });
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { finish(); });
+    expect(hook.result.current.document).toEqual(parseNativeTopic(other)?.doc);
+    expect(hook.result.current.content).toBe(other);
+    expect(hook.result.current.saveState).toBe('saved');
+    expect(mocks.files.get(second)).toBe(other);
+    hook.unmount();
+  });
+
+  it('外部文件损坏后恢复为同一份合法原文，重新聚焦能恢复编辑', async () => {
+    const original = serializeNativeTopic(migrateTopicMarkdown(legacy));
+    mocks.files.set(rel, original);
+    const hook = await open();
+    mocks.readFile.mockRejectedValueOnce(new Error('JSON damaged'));
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(hook.result.current.error).toBe('JSON damaged');
+    await act(async () => { vi.advanceTimersByTime(2001); window.dispatchEvent(new Event('focus')); });
+    expect(hook.result.current.error).toBeNull();
+    expect(hook.result.current.document).toEqual(parseNativeTopic(original)?.doc);
+    hook.unmount();
+  });
+});

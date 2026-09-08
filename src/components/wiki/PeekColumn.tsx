@@ -119,6 +119,8 @@ export function PeekColumn({ rel, page, names, width, pinned, focused, readOnly 
                       key={`${rel}:${editorKey}`}
                       body={draft}
                       onChange={setDraft}
+                      document={doc.document}
+                      onDocumentChange={doc.setDocument}
                       names={names}
                       rel={rel}
                       fromType={page.type}

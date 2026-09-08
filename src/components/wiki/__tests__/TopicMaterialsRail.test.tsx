@@ -54,29 +54,23 @@ beforeEach(() => {
   state.books = [book('book-1', '第一本'), book('book-2', '第二本')];
 });
 
-async function selectAction(title: string, name: string, row = 0) {
-  fireEvent.click(screen.getAllByRole('button', { name: `资料操作：${title}` })[row]);
-  fireEvent.click(await screen.findByRole('menuitem', { name }));
-  await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
-}
-
 describe('TopicMaterialsRail', () => {
-  it('无来源页的显式关联资料仍可显示、添加和移出', async () => {
+  it('无来源页的显式关联资料仍可显示、添加和移出', () => {
     const onChangeBookIds = vi.fn();
     const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'] });
     const index = indexWith([currentPage]);
     render(<TopicMaterialsRail {...baseProps(currentPage, index, { onChangeBookIds })} />);
 
     expect(screen.getByText('第一本')).toBeInTheDocument();
-    expect(screen.queryByText('暂无来源页，可先阅读原文。')).not.toBeInTheDocument();
+    expect(screen.getByText('暂无来源页，可先阅读原文。')).toBeInTheDocument();
     fireEvent.click(screen.getByTitle('关联资料'));
     fireEvent.click(screen.getByRole('button', { name: '第二本' }));
     expect(onChangeBookIds).toHaveBeenCalledWith(['book-1', 'book-2']);
-    await selectAction('第一本', '解除关联：第一本');
+    fireEvent.click(screen.getByTitle('解除关联'));
     expect(onChangeBookIds).toHaveBeenLastCalledWith([]);
   });
 
-  it('同一本书的多个来源页全部可访问', async () => {
+  it('同一本书的多个来源页全部可访问', () => {
     const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'] });
     const sourceA = page('sources/第一篇.md', 'source', '相同标题', { bookId: 'book-1' });
     const sourceB = page('sources/第二篇.md', 'source', '相同标题', { bookId: 'book-1' });
@@ -86,13 +80,13 @@ describe('TopicMaterialsRail', () => {
     render(<TopicMaterialsRail {...baseProps(currentPage, index, { onOpenPage, onInsertLink })} />);
 
     expect(screen.getAllByText('相同标题')).toHaveLength(2);
-    const previews = screen.getAllByRole('button', { name: '预览：相同标题' });
-    fireEvent.click(previews[0]);
-    fireEvent.click(previews[1]);
+    fireEvent.click(screen.getByTitle(sourceA.rel));
+    fireEvent.click(screen.getByTitle(sourceB.rel));
     expect(onOpenPage).toHaveBeenNthCalledWith(1, sourceA.rel);
     expect(onOpenPage).toHaveBeenNthCalledWith(2, sourceB.rel);
-    await selectAction('相同标题', '插入引用：相同标题', 0);
-    await selectAction('相同标题', '插入引用：相同标题', 1);
+    const citations = screen.getAllByTitle('插入引用');
+    fireEvent.click(citations[0]);
+    fireEvent.click(citations[1]);
     expect(onInsertLink).toHaveBeenNthCalledWith(1, sourceA.rel);
     expect(onInsertLink).toHaveBeenNthCalledWith(2, sourceB.rel);
   });
@@ -111,7 +105,7 @@ describe('TopicMaterialsRail', () => {
     expect(screen.getByText('无书来源')).toBeInTheDocument();
   });
 
-  it('默认打开来源侧栏，菜单中可阅读原文；概念实体可打开并可插入引用', async () => {
+  it('默认打开来源侧栏，阅读原文是明确的次级动作；概念实体可打开并可插入引用', () => {
     const currentPage = page('questions/topic.md', 'question', '主题', {
       bookIds: ['book-1'], outLinks: ['sources/来源.md', 'concepts/概念A.md', 'entities/实体B.md'],
     });
@@ -124,17 +118,17 @@ describe('TopicMaterialsRail', () => {
     const onInsertLink = vi.fn();
     render(<TopicMaterialsRail {...baseProps(currentPage, index, { onOpenBook, onOpenPage, onInsertLink })} />);
 
-    fireEvent.click(screen.getByRole('button', { name: '预览：来源' }));
+    fireEvent.click(screen.getByTitle(source.rel));
     expect(onOpenPage).toHaveBeenCalledWith(source.rel);
     expect(onOpenBook).not.toHaveBeenCalled();
-    await selectAction('第一本', '阅读《第一本》原文');
+    fireEvent.click(screen.getByTitle('阅读《第一本》'));
     expect(onOpenBook).toHaveBeenCalledWith('book-1');
 
-    fireEvent.click(screen.getByRole('button', { name: '预览：概念A' }));
-    fireEvent.click(screen.getByRole('button', { name: '预览：实体B' }));
+    fireEvent.click(screen.getByTitle(concept.rel));
+    fireEvent.click(screen.getByTitle(entity.rel));
     expect(onOpenPage).toHaveBeenCalledWith(concept.rel);
     expect(onOpenPage).toHaveBeenCalledWith(entity.rel);
-    await selectAction('概念A', '插入引用：概念A');
+    fireEvent.click(screen.getByRole('button', { name: '插入引用：概念A' }));
     expect(onInsertLink).toHaveBeenCalledWith(concept.rel);
     expect(onOpenPage).toHaveBeenCalledTimes(3);
   });
@@ -168,7 +162,7 @@ describe('TopicMaterialsRail', () => {
     expect(onChangeBookIds).toHaveBeenCalledWith(['book-1', 'book-2']);
   });
 
-  it('三点菜单中的阅读、解除关联、引用分别响应，不连带触发预览', async () => {
+  it('资料预览与阅读、解除关联、引用按钮分别响应，不连带触发预览', () => {
     const source = page('sources/来源.md', 'source', '来源', { bookId: 'book-1' });
     const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'] });
     const callbacks = { onOpenPage: vi.fn(), onOpenBook: vi.fn(), onChangeBookIds: vi.fn(), onInsertLink: vi.fn() };
@@ -177,18 +171,18 @@ describe('TopicMaterialsRail', () => {
     }), callbacks)} />);
 
     expect(container.querySelector('button button')).toBeNull();
-    await selectAction('第一本', '阅读《第一本》原文');
+    fireEvent.click(screen.getByRole('button', { name: '阅读《第一本》原文' }));
     expect(callbacks.onOpenBook).toHaveBeenCalledWith('book-1');
-    await selectAction('第一本', '解除关联：第一本');
+    fireEvent.click(screen.getByRole('button', { name: '解除关联：第一本' }));
     expect(callbacks.onChangeBookIds).toHaveBeenCalledWith([]);
-    await selectAction('来源', '插入引用：来源');
+    fireEvent.click(screen.getByRole('button', { name: '插入引用：来源' }));
     expect(callbacks.onInsertLink).toHaveBeenCalledWith(source.rel);
     expect(callbacks.onOpenPage).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '预览《第一本》的来源页' }));
     expect(callbacks.onOpenPage).toHaveBeenCalledExactlyOnceWith(source.rel);
   });
 
-  it('缺失书籍禁用原文入口，保留可用来源预览和解除关联', async () => {
+  it('缺失书籍禁用原文入口，保留可用来源预览和解除关联', () => {
     const source = page('sources/遗留来源.md', 'source', '遗留来源', { bookId: 'missing-with-source' });
     const currentPage = page('questions/topic.md', 'question', '主题', {
       bookIds: ['missing', 'missing-with-source'],
@@ -202,46 +196,14 @@ describe('TopicMaterialsRail', () => {
     expect(missing).toBeDisabled();
     fireEvent.click(missing);
     for (const id of currentPage.bookIds!) {
-      fireEvent.click(screen.getByRole('button', { name: `资料操作：${id}` }));
-      const original = await screen.findByRole('menuitem', { name: `原书已不在资料库（${id}）` });
-      expect(original).toHaveAttribute('aria-disabled', 'true');
+      const original = screen.getByRole('button', { name: `原书已不在书库（${id}）` });
+      expect(original).toBeDisabled();
       fireEvent.click(original);
-      fireEvent.keyDown(original, { key: 'Escape' });
-      await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
     }
     expect(callbacks.onOpenBook).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '预览《missing-with-source》的来源页' }));
     expect(callbacks.onOpenPage).toHaveBeenCalledExactlyOnceWith(source.rel);
-    await selectAction('missing', '解除关联：missing');
+    fireEvent.click(screen.getByRole('button', { name: '解除关联：missing' }));
     expect(callbacks.onChangeBookIds).toHaveBeenCalledWith(['missing-with-source']);
-  });
-
-  it('预览入口提供完整标题，条目不显示资料类型、作者或来源书名的描述行', () => {
-    const bookTitle = '一本很长的资料书名，完整文字可在悬停时查看';
-    state.books = [book('book-1', bookTitle)];
-    const source = page('sources/长标题.md', 'source', 'minimax-h3-skill视频prompt样例完整标题', { bookId: 'book-1' });
-    const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'] });
-    render(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, source], {
-      'book-1': [source.rel],
-    }), {})} />);
-
-    expect(screen.getByRole('button', { name: `预览《${bookTitle}》的来源页` })).toHaveAttribute('title', bookTitle);
-    expect(screen.getByRole('button', { name: `预览：${source.title}` })).toHaveAttribute('title', source.title);
-    expect(screen.getAllByText(bookTitle)).toHaveLength(1);
-    expect(screen.queryByText(/EPUB|作者|来源页/)).not.toBeInTheDocument();
-  });
-
-  it('没有插入能力时仍可打开资料菜单，引用入口禁用且不会打开预览', async () => {
-    const source = page('sources/来源.md', 'source', '来源');
-    const currentPage = page('questions/topic.md', 'question', '主题', { outLinks: [source.rel] });
-    const onOpenPage = vi.fn();
-    render(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, source]), { onOpenPage })} />);
-
-    fireEvent.click(screen.getByRole('button', { name: '资料操作：来源' }));
-    const citation = await screen.findByRole('menuitem', { name: '插入引用：来源' });
-    expect(citation).toHaveTextContent('引用到文章');
-    expect(citation).toHaveAttribute('aria-disabled', 'true');
-    fireEvent.click(citation);
-    expect(onOpenPage).not.toHaveBeenCalled();
   });
 });

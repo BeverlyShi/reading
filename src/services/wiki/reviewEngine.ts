@@ -15,6 +15,9 @@
 
 import type { WikiPageType } from './wikiIndex';
 import { stripBlockIdLine } from './blockIds';
+import type { JSONContent } from '@tiptap/react';
+import { parseNativeTopic, serializeNativeTopic } from './nativeTopic';
+import { migrateTopicMarkdown } from './topicDocument';
 import {
   blockTextsEqual,
   insertBlock,
@@ -66,9 +69,41 @@ function compareText(text: string): string {
   return text.split(/\r?\n/).map(stripBlockIdLine).join('\n');
 }
 
+function compareNode(node: JSONContent, topLevel = true): JSONContent {
+  const attrs = { ...node.attrs };
+  if (topLevel && (node.type === 'paragraph' || node.type === 'heading')) delete attrs.blockId;
+  if (node.type === 'table') delete attrs.wikiRaw;
+  if (node.type === 'wikiContainer') delete attrs.raw;
+  const next = { ...node, ...(node.content ? { content: node.content.map(child => compareNode(child, false)) } : {}) };
+  if (Object.keys(attrs).length) next.attrs = attrs;
+  else delete next.attrs;
+  return next;
+}
+
+/** JSON 属性顺序不属于内容差异；只影响比较，不改变写回节点。 */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
+    : item);
+}
+
+function reviewDocuments(snapshot: string, current: string): [ReviewBlockDoc, ReviewBlockDoc] {
+  const nativeSnapshot = parseNativeTopic(snapshot);
+  const nativeCurrent = parseNativeTopic(current);
+  if (nativeSnapshot || nativeCurrent) {
+    return [
+      splitBlocks(nativeSnapshot ? snapshot : serializeNativeTopic(migrateTopicMarkdown(snapshot))),
+      splitBlocks(nativeCurrent ? current : serializeNativeTopic(migrateTopicMarkdown(current))),
+    ];
+  }
+  return [splitBlocks(snapshot), splitBlocks(current)];
+}
+
 /** 块序列的比较用副本；accept / revert 写回一律用原始块 */
 function compareBlocks(blocks: ReviewBlock[]): ReviewBlock[] {
-  return blocks.map(block => ({ ...block, text: compareText(block.text) }));
+  return blocks.map(block => ({ ...block, text: block.kind === 'tiptap'
+    ? stableJson(compareNode(JSON.parse(block.text)))
+    : compareText(block.text) }));
 }
 
 /** 按比较口径判等：块 id 的有无不算差别 */
@@ -99,7 +134,7 @@ export function pageReviewState(
 }
 
 function diffContentChanges(snapshot: string, current: string): ReviewChange[] {
-  return diffDocs(splitBlocks(snapshot), splitBlocks(current));
+  return diffDocs(...reviewDocuments(snapshot, current));
 }
 
 /** 列出一页待审查的条目；从未审查的页面不出条目（走 markReviewed） */
@@ -137,8 +172,7 @@ function settle(
  * id 找不到（页面在这中间又被改写了）就原样返回，调用方重算列表即可。
  */
 export function acceptChange(snapshot: string, current: string, changeId: string): string {
-  const snapDoc = splitBlocks(snapshot);
-  const curDoc = splitBlocks(current);
+  const [snapDoc, curDoc] = reviewDocuments(snapshot, current);
   const change = diffDocs(snapDoc, curDoc).find(c => c.id === changeId);
   if (!change) return snapshot;
 
@@ -150,15 +184,14 @@ export function acceptChange(snapshot: string, current: string, changeId: string
   } else {
     next = removeBlock(snapDoc, change.snapshotIndex);
   }
-  return settle(next, curDoc, current, blocksEqualIgnoringIds);
+  return settle(next, curDoc, curDoc.native && !parseNativeTopic(current) ? joinBlocks(curDoc) : current, blocksEqualIgnoringIds);
 }
 
 /**
  * ✗ 撤销：把这一段回滚成快照里的版本，产出新的文件全文（写盘由调用方做）。
  */
 export function revertChange(current: string, snapshot: string, changeId: string): string {
-  const snapDoc = splitBlocks(snapshot);
-  const curDoc = splitBlocks(current);
+  const [snapDoc, curDoc] = reviewDocuments(snapshot, current);
   const change = diffDocs(snapDoc, curDoc).find(c => c.id === changeId);
   if (!change) return current;
 
@@ -170,7 +203,7 @@ export function revertChange(current: string, snapshot: string, changeId: string
   } else {
     next = insertBlock(curDoc, change.anchorIndex, snapDoc.blocks[change.snapshotIndex]);
   }
-  return settle(next, snapDoc, snapshot, blockTextsEqual);
+  return settle(next, snapDoc, snapDoc.native && !parseNativeTopic(snapshot) ? joinBlocks(snapDoc) : snapshot, blockTextsEqual);
 }
 
 // ── 汇总（纯内存，不走 SQL 聚合） ────────────────────────────────────────

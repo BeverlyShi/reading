@@ -18,6 +18,7 @@
  * agent 改了什么，正文退回逐块只读渲染 + 批注，审查完再回到可编辑。
  */
 
+import { Badge } from '@/components/ui/badge';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { OpenPeek } from './peekContext';
 import { AlertTriangle, Book, ChevronDown, ChevronRight } from 'lucide-react';
@@ -42,7 +43,7 @@ import { ReviewDirtyBar, ReviewNeverBar, ReviewStateLine } from './ReviewAnnotat
 import { useBookTitles } from './useBookTitles';
 import { WikiMarkdown } from './WikiMarkdown';
 import { WikiPageShell } from './WikiPageShell';
-import { TYPE_META, typeDotClass } from './wikiVisuals';
+import { STATUS_DOT, STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
 
 export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, editor, left, breadcrumb }: {
   rel: string;
@@ -228,6 +229,12 @@ function PageHeader({ page, names, onOpenPage }: {
 }) {
   return (
     <div>
+      {page.type === 'question' && (
+        <Badge variant="secondary" className="mb-4 gap-1.5 font-normal">
+          <span className={`size-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
+          {STATUS_LABEL[page.status]}
+        </Badge>
+      )}
       <h1 className={page.type === 'question' ? 'text-2xl font-semibold leading-snug break-words' : 'text-xl font-bold leading-snug break-words'}>{page.title}</h1>
       {page.type === 'question' && page.summary && <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{page.summary}</p>}
       <PageMeta page={page} names={names} onOpenPage={onOpenPage} />
@@ -377,7 +384,7 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
 }
 
 /**
- * 来源页页头的「回原文」：这一页是从资料库里那本原文提炼出来的，一键跳回去读。
+ * 来源页页头的「回原文」：这一页是从书库里那本原文提炼出来的，一键跳回去读。
  * 书已被删掉（查得到 id 查不到书）就退成灰态文字，不给点。
  */
 function BookBacklink({ bookId, onOpenBook }: {
@@ -388,7 +395,7 @@ function BookBacklink({ bookId, onOpenBook }: {
   const title = books.titles.get(bookId);
 
   if (books.loaded && !title) {
-    return <div className="mt-1 text-[12px] text-muted-foreground/70">原文已不在资料库</div>;
+    return <div className="mt-1 text-[12px] text-muted-foreground/70">原文已不在书库</div>;
   }
   return (
     <button

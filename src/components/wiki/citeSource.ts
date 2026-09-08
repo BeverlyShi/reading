@@ -17,7 +17,7 @@
  */
 
 import type { Editor, JSONContent } from '@tiptap/react';
-import { newBlockId, withBlockIdAt, type CitableBlock } from '@/services/wiki/blockIds';
+import { nativeBlockText, newBlockId, withBlockIdAt, type CitableBlock } from '@/services/wiki/blockIds';
 import { excerptBlock, type RefPayload } from '@/services/wiki/refClipboard';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { readFile, writeFile } from '@/services/wiki/wikiService';
@@ -62,7 +62,7 @@ function stampInEditor(editor: Editor, block: CitableBlock, blockId: string): st
   let pos = -1;
   editor.state.doc.forEach((node, offset) => {
     if (pos !== -1) return;
-    if (isBlockIdType(node.type.name) && squash(node.textContent) === target) pos = offset;
+    if (isBlockIdType(node.type.name) && (squash(node.textContent) === target || squash(nativeBlockText(node.toJSON())) === target)) pos = offset;
   });
   if (pos === -1) return null;
   const node = editor.state.doc.nodeAt(pos);

@@ -46,7 +46,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
       await onImported(bookIds);
     } catch {
       // 原始资料已经成功落库；关联是后续动作，失败不能把导入误报成失败。
-      toast.error('已导入资料库，但关联当前主题失败，请稍后重试');
+      toast.error('已导入书库，但关联当前主题失败，请稍后重试');
     }
   }, [onImported]);
 

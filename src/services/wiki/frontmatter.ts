@@ -5,8 +5,11 @@
  * `- item` 块列表、`relations` 一层嵌套 map。所以这里手写一个受限子集解析器，不引第三方
  * YAML 库（页头是 agent 写的，出格的写法宁可容错取默认值，也不让整页读不出来）。
  *
- * 铁律：任何输入都不 throw——解析不了的字段退回默认值并留一条 warning，由上层聚合展示。
+ * Markdown 页头解析不了的字段退回默认值并留 warning；原生主题 envelope 不合法则报错，避免降级写回。
  */
+
+import { docToMarkdown } from './markdownRoundtrip';
+import { parseNativeTopic, serializeNativeTopic } from './nativeTopic';
 
 export type QuestionStatus = '未解答' | '部分回答' | '已回答';
 
@@ -134,6 +137,8 @@ function parseBlock(lines: string[]): string | string[] | Record<string, string 
  * 没有页头 / 围栏只有一条时，整篇都算正文（后者留一条 warning）。
  */
 export function splitFrontmatter(text: string): { block: string[] | null; body: string; warnings: string[] } {
+  const native = parseNativeTopic(text);
+  if (native) return { ...splitFrontmatter(native.head), body: docToMarkdown(native.doc) };
   const clean = text.replace(/^\uFEFF/, '');
   const lines = splitLines(clean);
   if (lines[0]?.content.trim() !== '---') return { block: null, body: clean, warnings: [] };
@@ -257,6 +262,8 @@ function splitLines(text: string): Array<{ content: string; eol: string }> {
  * 缩进 `status:` 不会被误改；这种页按「没有 status」处理，在页头首行补一条。
  */
 export function setQuestionStatus(text: string, status: QuestionStatus): string {
+  const native = parseNativeTopic(text);
+  if (native) return serializeNativeTopic({ ...native, head: setQuestionStatus(native.head, status) });
   const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
   const clean = bom ? text.slice(1) : text;
   const lines = splitLines(clean);
@@ -283,6 +290,8 @@ export function setQuestionStatus(text: string, status: QuestionStatus): string 
  * 书籍 ID 按出现顺序去重；空集合写成显式的 `book_ids: []`，方便后续稳定回读。
  */
 export function setQuestionBookIds(text: string, bookIds: string[]): string {
+  const native = parseNativeTopic(text);
+  if (native) return serializeNativeTopic({ ...native, head: setQuestionBookIds(native.head, bookIds) });
   const ids = [...new Set(bookIds.map(id => id.trim()).filter(Boolean))];
   const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
   const clean = bom ? text.slice(1) : text;

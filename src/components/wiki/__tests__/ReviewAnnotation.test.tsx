@@ -63,6 +63,23 @@ describe('ReviewBanner', () => {
 });
 
 describe('ReviewAnnotation', () => {
+  it('原生节点批注展示可读正文，属性变化也有提示', () => {
+    const node = { type: 'image', attrs: { src: 'picture.png', alt: '图片', width: 200 } };
+    const { container } = render(<ReviewAnnotation
+      change={change({
+        isTiptap: true,
+        oldText: JSON.stringify(node),
+        newText: JSON.stringify({ ...node, attrs: { ...node.attrs, width: 400 } }),
+      })}
+      busy={false}
+      onAccept={vi.fn()}
+      onRevert={vi.fn()}
+    />);
+    expect(screen.getByText('格式或属性已更新')).toBeTruthy();
+    expect(screen.getAllByText('![图片](picture.png)')).toHaveLength(2);
+    expect(container.textContent).not.toContain('"attrs"');
+  });
+
   it('改写：原来与现在都出，两枚按钮各触发各的动作', () => {
     const onAccept = vi.fn();
     const onRevert = vi.fn();
