@@ -134,7 +134,7 @@ export function TopicMaterialsRail({
           if (value) next.delete(folder.id); else next.add(folder.id);
           return next;
         })}>
-          <SidebarMenuButton render={<CollapsibleTrigger />} className="group pr-14" aria-label={`文件夹：${folder.name}`} title={folder.name}>
+          <SidebarMenuButton render={<CollapsibleTrigger />} className="group pr-14 group-has-data-[sidebar=menu-action]/menu-item:pr-14" aria-label={`文件夹：${folder.name}`} title={folder.name}>
             <ChevronRight className="transition-transform group-aria-expanded:rotate-90" /><Folder /><span>{folder.name}</span>
           </SidebarMenuButton>
           {addMenu(folder)}
