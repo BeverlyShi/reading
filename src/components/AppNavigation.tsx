@@ -1,5 +1,5 @@
 import { Tabs } from '@base-ui/react/tabs';
-import { Settings } from 'lucide-react';
+import { BookOpen, Settings } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -32,9 +32,14 @@ export function AppNavigation({ active, onSelect, onOpenSettings, immersive }: {
 
   return (
     <header hidden={immersive} data-tauri-drag-region className="shrink-0 border-b border-border/50 select-none">
-      {/* 左右等宽留白保证 Tabs 按窗口居中，左侧 96px 让开 macOS 红绿灯。 */}
-      <div data-tauri-drag-region className="grid h-14 grid-cols-[minmax(96px,1fr)_auto_minmax(96px,1fr)] items-center">
-        <div data-tauri-drag-region />
+      {/* 左侧 96px 让开 macOS 红绿灯；品牌与主入口成组，设置靠右。 */}
+      <div data-tauri-drag-region className="flex h-14 items-center gap-6 pl-24 pr-3">
+        <div data-tauri-drag-region className="flex shrink-0 items-center gap-2">
+          <span className="flex size-7 items-center justify-center rounded-md bg-foreground text-background">
+            <BookOpen aria-hidden="true" className="size-4" />
+          </span>
+          <span data-tauri-drag-region className="text-sm font-semibold">深读</span>
+        </div>
         <Tabs.Root value={active}>
           <Tabs.List aria-label="主导航" activateOnFocus={false} className="inline-flex h-8 w-fit items-center justify-center gap-1 bg-transparent p-0.5 text-muted-foreground">
             {TABS.map(tab => (
@@ -57,7 +62,7 @@ export function AppNavigation({ active, onSelect, onOpenSettings, immersive }: {
             ))}
           </Tabs.List>
         </Tabs.Root>
-        <div data-tauri-drag-region className="flex justify-end pr-3">
+        <div data-tauri-drag-region className="flex flex-1 justify-end">
           <Tooltip>
             <TooltipTrigger
               aria-label="API 设置"
