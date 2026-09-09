@@ -8,9 +8,9 @@
  * 批 2b 起输入 `[[` 弹页面补全（见 wikiLinkSuggestion），行首输入 `/` 弹块菜单（见 slashMenu）。
  * 批 3 起页面打开就是这个编辑器，所以不抢光标——点哪儿光标落哪儿，只想读的人不会被打扰。
  *
- * 段落引用在这里接两头：复制时给源段落补块 id 并往剪贴板多塞一份私有数据，跨页面粘贴时按
- * 复制的粒度分两种形态落地——整段/多段成引用块，段内一小句成正文 + 句尾角标（判定与造节点
- * 的纯函数都在 refClipboard）。手上没有原文时还有第三条路：`/` 菜单的「引用段落」与气泡菜单的
+ * 段落引用在这里接两头：复制时给源段落补块 id 并往剪贴板多塞一份私有数据，跨页面粘贴一律落成
+ * 正文 + 句尾角标（造节点的纯函数在 refClipboard）——复制的粒度不该决定粘出来的形状。
+ * 手上没有原文时还有另一条路：`/` 菜单的「引用段落」与气泡菜单的
  * 「补出处」都弹同一只段落搜索器（CiteParagraphPicker），前者落引用块、后者只在句尾添角标。
  * 弹层归这里持有（局部 state），菜单项只发一声请求——不为一个弹层另起全局通道。
  */
@@ -18,11 +18,12 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import { EditorContent, useEditor, type Editor, type JSONContent } from '@tiptap/react';
 import { Placeholder } from '@tiptap/extensions';
-import { Fragment, Slice } from '@tiptap/pm/model';
+import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import { TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { toast } from 'sonner';
 import { newBlockId } from '@/services/wiki/blockIds';
+import { useWikiStore } from '@/stores/wikiStore';
 import { docToMarkdown, markdownToDoc } from '@/services/wiki/markdownRoundtrip';
 import {
   REF_CLIPBOARD_MIME,
@@ -31,8 +32,6 @@ import {
   citationNode,
   readRefClipboard,
   encodeRefPayload,
-  excerptBlock,
-  isWholeBlockCopy,
   pageTitleFromRel,
   type RefBlock,
 } from '@/services/wiki/refClipboard';
@@ -45,7 +44,7 @@ import type { ReferenceLibrary } from './wikiLinkCandidates';
 import { createSlashMenu, type SlashKind } from './slashMenu';
 import { EditorBubbleMenu } from './EditorBubbleMenu';
 import { CiteParagraphPicker, type CiteMode } from './CiteParagraphPicker';
-import { excerptFromTarget, registerWikiEditor, type CiteTarget } from './citeSource';
+import { excerptFromTarget, persistBlockIdsFromReadOnly, registerWikiEditor, type CiteTarget, type ReadOnlyStamp } from './citeSource';
 import type { OpenPeek } from './peekContext';
 import { WikiEditorProvider } from './wikiEditorContext';
 
@@ -89,28 +88,49 @@ function hasCitation(fragment: Fragment): boolean {
   return found;
 }
 
+/** 这一段序列化回 markdown 的样子：只读页要拿它跟磁盘上的块对文字（标题的 `#` 那边没有） */
+function blockRawText(node: PMNode): string {
+  return docToMarkdown({ type: 'doc', content: [node.toJSON()] }).replace(/^[ \t]*#{1,6}[ \t]+/, '').trim();
+}
+
 /**
  * 复制：给选中的顶层段落/标题补上块 id（改动随自动保存落进源页面，这是设计上接受的副作用），
  * 再把「这几段各自的块 id」作为私有数据一起放上剪贴板。html/纯文本与 ProseMirror 默认的一致。
+ *
+ * 只读打开的页面（素材栏点开的、右侧预览栏、审查态之外的只读渲染）同样要能被引用：只读只拦
+ * 用户输入、不拦程序事务，照样 dispatch 打 id，再另走一条路把 id 送进磁盘（citeSource）。
+ * 唯一不带出处的是待审查页（citable=false）：那里的正文块 id 写不进去，走浏览器默认复制。
  */
-function handleRefCopy(view: EditorView, event: ClipboardEvent, rel: string): boolean {
+function handleRefCopy(
+  view: EditorView,
+  event: ClipboardEvent,
+  rel: string,
+  root: string | null,
+  citable: boolean,
+): boolean {
+  if (!citable) return false;
   const data = event.clipboardData;
   const { from, to, empty } = view.state.selection;
   if (!data || empty) return false;
   const positions = topLevelBlockPositions(view.state, from, to);
   if (positions.length === 0) return false;
 
-  if (view.editable) {
-    const tr = view.state.tr;
-    let changed = false;
-    for (const pos of positions) {
-      const node = view.state.doc.nodeAt(pos);
-      if (!node || node.attrs.blockId) continue;
-      tr.setNodeMarkup(pos, undefined, { ...node.attrs, blockId: newBlockId() });
-      changed = true;
-    }
-    // 属性改动不动块的大小，位置与选区都还在原处
-    if (changed) view.dispatch(tr);
+  const tr = view.state.tr;
+  const stamps: ReadOnlyStamp[] = [];
+  for (const pos of positions) {
+    const node = view.state.doc.nodeAt(pos);
+    if (!node || node.attrs.blockId) continue;
+    const blockId = newBlockId();
+    tr.setNodeMarkup(pos, undefined, { ...node.attrs, blockId });
+    stamps.push({ blockId, text: node.textContent, raw: blockRawText(node) });
+  }
+  // 属性改动不动块的大小，位置与选区都还在原处
+  if (stamps.length > 0) view.dispatch(tr);
+  // 只读编辑器没有自动保存，新打的 id 得另找一条路进磁盘；剪贴板不等它（失败也只是角标变灰）
+  if (!view.editable && stamps.length > 0) {
+    const failed = () => toast('出处未能写回来源页');
+    if (root) void persistBlockIdsFromReadOnly(root, rel, stamps).then(ok => { if (!ok) failed(); }).catch(failed);
+    else failed();
   }
 
   const slice = view.state.selection.content();
@@ -173,15 +193,12 @@ function handleRefPaste(
   const nodes = (slice.content.toJSON() as JSONContent[] | null) ?? [];
   if (nodes.length === 0) return false;
 
-  // 整段/多段复制落成引用块（形态一），句内一小句仍是正文 + 句尾角标（形态二）
-  if (isWholeBlockCopy(nodes, payload)) {
-    insertExcerpt(view, excerptBlock(nodes, payload));
-  } else {
-    const content = Fragment.fromJSON(view.state.schema, appendCitations(nodes, payload));
-    view.dispatch(
-      view.state.tr.replaceSelection(new Slice(content, slice.openStart, slice.openEnd)).scrollIntoView(),
-    );
-  }
+  // 不论复制的是整段还是句内一小句，粘出来都是普通正文 + 句尾角标：
+  // 引用框只在用户明确要一个摘录时才出现（斜杠菜单的「引用段落」）
+  const content = Fragment.fromJSON(view.state.schema, appendCitations(nodes, payload));
+  view.dispatch(
+    view.state.tr.replaceSelection(new Slice(content, slice.openStart, slice.openEnd)).scrollIntoView(),
+  );
   toast('已带出处', { duration: 1500 });
   return true;
 }
@@ -209,7 +226,7 @@ export interface WikiEditorHandle {
   insertWikiLink: (title: string, alias?: string) => void;
 }
 
-export function WikiEditor({ body = '', onChange, document, onDocumentChange, readOnly = false, names, rel, fromType, onOpenPage, onOpenBook, library, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef }: {
+export function WikiEditor({ body = '', onChange, document, onDocumentChange, readOnly = false, citable = true, names, rel, fromType, onOpenPage, onOpenBook, library, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef }: {
   /** 初始正文（已剥掉 frontmatter）。换页面/换编辑模式时由 key 强制重建，不做受控同步 */
   body?: string;
   /** 每次改动回调一次最新正文 markdown，外壳拿它判断脏与保存 */
@@ -218,6 +235,8 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   document?: JSONContent;
   onDocumentChange?: (doc: JSONContent) => void;
   readOnly?: boolean;
+  /** 这一页的段落能不能被引用：待审查页的正文块 id 写不进磁盘，复制就不带出处（见 ReviewBody） */
+  citable?: boolean;
   /** 下面四项喂给 NodeView：`[[链接]]` 判存在与跳转、图片按当前页目录解析相对路径 */
   names: WikiNameIndex;
   rel: string;
@@ -271,6 +290,12 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   nativeDocumentRef.current = !!document;
   const relRef = useRef(rel);
   relRef.current = rel;
+  // 只读页复制时要把新打的块 id 写回源文件，得知道 wiki 根目录在哪
+  const root = useWikiStore(s => s.root);
+  const rootRef = useRef(root);
+  rootRef.current = root;
+  const citableRef = useRef(citable);
+  citableRef.current = citable;
   // 「引用段落」的搜索器：斜杠菜单与气泡菜单共用这一只，选完段落按 mode 各落各的形态。
   // 菜单项发得出请求全靠 instanceRef：它在编辑器建好之前就存在，菜单挂载时的闭包也拿得到最新实例
   const instanceRef = useRef<Editor | null>(null);
@@ -304,7 +329,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
         class: 'prose prose-sm prose-neutral max-w-none outline-none [&>ul]:pl-4 [&>ol]:pl-4',
       },
       handleDOMEvents: {
-        copy: (view, event) => handleRefCopy(view, event, relRef.current),
+        copy: (view, event) => handleRefCopy(view, event, relRef.current, rootRef.current, citableRef.current),
       },
       handlePaste: (view, event, slice) => {
         if (rejectModuleInMarkdown(slice, nativeDocumentRef.current)) return true;

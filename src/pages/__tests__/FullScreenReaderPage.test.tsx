@@ -91,10 +91,11 @@ describe('资料阅读相关知识', () => {
     const original = screen.getByTestId('reader');
     original.scrollTop = 240;
     fireEvent.click(screen.getByRole('button', { name: '预览：笔记一' }));
-    const link = await screen.findByRole('link', { name: '共享概念' });
+    // 预览正文由只读编辑器出（选中复制才带得出出处），`[[名]]` 是 NodeView 画的可点 span
+    const link = await screen.findByTitle('concepts/共享概念.md');
     expect(screen.queryByText('book_id: a')).not.toBeInTheDocument();
     fireEvent.click(link);
-    expect(await screen.findByRole('link', { name: '二跳概念' })).toBeInTheDocument();
+    expect(await screen.findByTitle('concepts/二跳概念.md')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '打开完整页' }));
     expect(state.openPage).toHaveBeenCalledWith('concepts/共享概念.md');
     fireEvent.click(screen.getByRole('button', { name: '返回列表' }));
@@ -123,11 +124,11 @@ describe('资料阅读相关知识', () => {
   it('切知识库目录隐藏旧索引与旧预览，读盘失败有明确反馈', async () => {
     const view = render(reader());
     fireEvent.click(screen.getByRole('button', { name: '预览：笔记一' }));
-    await screen.findByRole('link', { name: '共享概念' });
+    await screen.findByTitle('concepts/共享概念.md');
     state.root = '/other';
     view.rerender(reader());
     expect(screen.getByText('正在加载相关知识…')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: '共享概念' })).not.toBeInTheDocument();
+    expect(screen.queryByTitle('concepts/共享概念.md')).not.toBeInTheDocument();
     state.indexedRoot = '/other';
     state.readFile.mockRejectedValueOnce(new Error('read failed'));
     view.rerender(reader());
@@ -147,13 +148,13 @@ describe('资料阅读相关知识', () => {
   it('沉浸阅读隐藏整个知识侧栏，退出后恢复预览且不重挂原文', async () => {
     render(reader());
     fireEvent.click(screen.getByRole('button', { name: '预览：笔记一' }));
-    await screen.findByRole('link', { name: '共享概念' });
+    await screen.findByTitle('concepts/共享概念.md');
     const panel = screen.getByRole('complementary', { name: '相关知识' });
     act(() => useAppTopBarStore.getState().setImmersive(true));
     expect(panel).toHaveClass('hidden');
     act(() => useAppTopBarStore.getState().setImmersive(false));
     expect(panel).not.toHaveClass('hidden');
-    expect(screen.getByRole('link', { name: '共享概念' })).toBeInTheDocument();
+    expect(screen.getByTitle('concepts/共享概念.md')).toBeInTheDocument();
     expect(state.mountReader).toHaveBeenCalledTimes(1);
     expect(state.unmountReader).not.toHaveBeenCalled();
   });

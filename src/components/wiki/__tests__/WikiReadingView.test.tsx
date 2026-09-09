@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 
 import type { WikiAttribution } from '@/services/wiki/pageAttribution';
 import { buildWikiIndex, emptyWikiIndex, updateWikiIndexPage, type WikiIndex, type WikiIndexPorts } from '@/services/wiki/wikiIndex';
@@ -212,13 +212,13 @@ describe('WikiReadingView', () => {
     expect(screen.queryByText(/未裁决冲突/)).toBeNull();
   });
 
-  it('正文里的 [[名]]：解析到的可点，悬空的不可点', () => {
-    const { onOpenPage } = open('questions/利率如何影响估值.md');
-    const link = screen.getAllByText('折现率').find(el => el.tagName === 'A')!;
-    fireEvent.click(link);
+  it('正文里的 [[名]]：解析到的可点，悬空的不可点', async () => {
+    // 只读正文也由编辑器出（复制才带得出出处），链接是 NodeView 画的可点 span，不再是 <a>
+    const { onOpenPage, container } = open('questions/利率如何影响估值.md');
+    const body = within(container.querySelector('.tiptap') as HTMLElement);
+    fireEvent.click(await body.findByTitle('concepts/折现率.md'));
     expect(onOpenPage).toHaveBeenCalledWith('concepts/折现率.md');
-    const dangling = screen.getByText('压根没有的页');
-    expect(dangling.tagName).toBe('SPAN');
+    expect(body.getByText('压根没有的页').title).toBe('这个页面还不存在');
   });
 
   it('来源页：出类型标识与可点的「回原文」，关系图落在右栏且不带视图切换', async () => {

@@ -42,10 +42,11 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
   const native = useMemo(() => parseNativeTopic(content), [content]);
   const blocks = useMemo(() => (annotated ? splitBlocks(content).blocks : []), [annotated, content]);
 
-  // 「粘贴自动带出处」靠复制那一刻由 WikiEditor 往源段落写一个块 id（handleRefCopy，
-  // 只在 view.editable 时写）。审查态的正文是逐块只读渲染、根本没挂编辑器，块 id 写不进去，
-  // 于是复制出去的只是纯文本、粘到输出页拿不到出处。机制不改，但也不能让用户在毫不知情的
-  // 情况下丢引用——所以在复制那一刻直说一句。只提示，不拦截：普通复制照常。
+  // 「粘贴自动带出处」靠复制那一刻由 WikiEditor 往源段落写一个块 id（handleRefCopy）。
+  // 审查态的正文是按 reviewBlocks 切碎了逐块渲染的，每一块自成一份文档，块 id 既对不上整页
+  // 的位置也没法安全写回磁盘（用户还没决定要不要这些改动），所以这些块传 citable={false}，
+  // 复制出去的只是纯文本。不能让用户在毫不知情的情况下丢引用——所以在复制那一刻直说一句。
+  // 只提示，不拦截：普通复制照常。
   const warnNoRef = useCallback(() => {
     if (!window.getSelection()?.toString().trim()) return;
     toast('这页有未审查改动，审查完才能带出处引用', { duration: 2500 });
@@ -55,7 +56,7 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
     // 有编辑器就用编辑器：正文本身即可编辑，没有「进入编辑」这一步
     return editor ?? (native ? (
       <WikiEditor key={content} document={native.doc} readOnly names={names} fromType={fromType} rel={rel} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
-    ) : <WikiMarkdown body={body} names={names} fromType={fromType} rel={rel} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />);
+    ) : <WikiEditor key={body} body={body} readOnly names={names} fromType={fromType} rel={rel} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />);
   }
 
   const byAnchor = new Map<number, ReviewChange[]>();
@@ -87,6 +88,7 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
               key={block.text}
               document={{ type: 'doc', content: [JSON.parse(block.text)] }}
               readOnly
+              citable={false}
               names={names}
               fromType={fromType}
               rel={rel}
