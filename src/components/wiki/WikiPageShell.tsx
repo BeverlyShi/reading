@@ -1,24 +1,24 @@
 /**
- * WikiPageShell — wiki 阅读态的外壳（局部关系图 · 单页 / 多栏两态）
+ * WikiPageShell — wiki 阅读态的外壳（浏览器式标签页 · 最多左右两栏）
  *
- * 宽屏两态，由「开了几栏」决定，切换是结构变化不是动画：
- * ① 单页模式（一栏没开）：主栏没有卡片外壳，完整页头 + 720 正文，就是今天读一页的观感；
- * ② 多栏模式（开了栏）：切进工作台形态，主栏与预览栏等宽、都套栏卡片，原页面不再有特权，
- *    正文填满栏宽；栏宽按栏数摊，右栏同时按栏数降级（400 → 240 文字栏 → 48 图标轨），
- *    让出来的宽度全给栏区。
- * 非主题页两态里局部关系图都钉在最右同一个位置；主题页合并到左侧资料 / 关系面板。
+ * 宽屏是标签页工作区：内容区顶上一条标签条，第一个标签恒是当前这一页本身（钉住、关不掉），
+ * 后面是点链接、点关系图、从资料栏开出来的页面；一次只显示当前标签那一页，内容都是同一张
+ * 卡片（ColumnFrame / PeekColumn），铺满栏宽。**已开的标签一律保持挂载**，非激活的用 hidden
+ * 藏起来——切标签不能丢编辑器的光标、undo 栈与滚动位置。
  *
- * 右栏元信息跟着「聚焦栏」走；地图始终以主页面为 home，小窗与大窗共享同一探索状态。
+ * 分屏最多两栏（panes.map），每栏一条自己的标签条与前进后退；右栏（RailPanel）单栏是 400
+ * 整块，分屏时缩成 240 文字栏。非主题页局部关系图钉在最右；主题页合并到左侧资料 / 关系面板。
  *
- * 窄屏（<1024px）不启用多栏：退回今天的上下堆叠版面，节点点击照旧整页跳转。
+ * 右栏元信息跟着「聚焦栏当前标签」走；地图始终以主页面为 home，小窗与大窗共享同一探索状态。
+ *
+ * 窄屏（<1024px）不启用标签页：退回今天的上下堆叠版面，节点点击照旧整页跳转。
  *
  * 输出页也走这只外壳（页头 meta / header 都给 null——标题与保存状态在它自己的顶栏里），
- * 正文位置换成输出编辑器，多栏并置因此与 wiki 页一模一样；右栏使用同一地图，输出页额外提供引用上下文。
+ * 正文位置换成输出编辑器；右栏使用同一地图，输出页额外提供引用上下文。
  */
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { X } from 'lucide-react';
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
@@ -26,10 +26,12 @@ import { TopicSidePanel, type TopicPanelTab } from './TopicSidePanel';
 import { TopicDocumentLayout } from './TopicDocumentLayout';
 import { ColumnFrame } from './ColumnFrame';
 import { PeekColumn } from './PeekColumn';
-import { PeekContext, type OpenPeek } from './peekContext';
-import { PageBrief, RailPanel, type RailTier } from './RailPanel';
+import { PeekContext, type OpenPeek, type PeekOpenOptions } from './peekContext';
+import { PageBrief, RailPanel } from './RailPanel';
 import { RelationGraph } from './RelationGraph';
-import { GAP, usePeekColumns } from './usePeekColumns';
+import { findTab, focusedTab, type PaneId } from './pageTabs';
+import { TabStrip } from './TabStrip';
+import { usePageTabs } from './usePageTabs';
 import { typeDotClass } from './wikiVisuals';
 import { KnowledgeMap, type OutputMapContext } from './KnowledgeMap';
 import { useRelationMap } from './useRelationMap';
@@ -78,14 +80,19 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
   onOpenBook: (bookId: string) => void;
   beforeOpenMap?: () => Promise<void>;
 }) {
-  const peek = usePeekColumns();
+  const tabs = usePageTabs(page.rel);
+  const { state, dispatch } = tabs;
   const documentScrollRef = useRef<HTMLDivElement | null>(null);
-  const openRels = new Set(peek.open);
-  // 开了栏就进多栏模式；主题的文档容器在两种模式之间保持挂载
-  const multi = peek.open.length > 0;
-  const tier = railTier(peek.open.length + 1);
-  // 聚焦栏对应的页；那一栏刚被关掉或悬空就退回主页
-  const focusedPage = (peek.focused ? index.byRel.get(peek.focused) : null) ?? page;
+  // 地图上标「已开着」的节点：主题页本身不算，它永远在
+  const openRels = new Set(state.panes.flatMap(pane => pane.tabs.filter(tab => !tab.main).map(tab => tab.rel)));
+  const focused = focusedTab(state);
+  const focusedRel = focused && !focused.main ? focused.rel : null;
+  // 聚焦栏当前那一页；标签刚被关掉或页面悬空就退回主页
+  const focusedPage = (focusedRel ? index.byRel.get(focusedRel) : null) ?? page;
+  // 主题标签恒是钉住的：正文里点链接一律开新标签，主题页永远不被换掉
+  const openInNewTab = useCallback<OpenPeek>((rel, opts) => {
+    dispatch({ type: 'open', rel, readOnly: opts?.readOnly, blockId: opts?.blockId, background: opts?.background, pane: 'left' });
+  }, [dispatch]);
   const map = useRelationMap(index);
   const mapScope = useMemo(() => {
     if (page.type !== 'question') return undefined;
@@ -152,10 +159,8 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
       setTopicCollapsed(false);
       setTopicTab('relations');
     } else setRevealGraph(value => value + 1);
-    if (peek.enabled && rel === page.rel) {
-      peek.setFocused(null);
-      peek.stripRef.current?.scrollTo?.({ left: 0, behavior: 'smooth' });
-    } else if (peek.enabled) peek.openPeek(rel);
+    // 开的正是主页面时 openPeek 会切回主题标签，不会重复开一个
+    if (tabs.enabled) tabs.openPeek(rel);
     else onOpenPage(rel);
   };
   const mapLayer = map.root ? (
@@ -182,14 +187,14 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
       <RelationGraph onContainer={setMapContainer} />
       <div className="space-y-4 border-t border-border/50 pt-4">
         {focusedPage.rel === page.rel ? aside : (
-          <PageBrief page={focusedPage} index={index} names={names} onOpenPage={peek.enabled ? peek.openPeek : onOpenPage} />
+          <PageBrief page={focusedPage} index={index} names={names} onOpenPage={tabs.enabled ? tabs.openPeek : onOpenPage} />
         )}
       </div>
     </>
   );
 
-  // 窄屏：资料与关系放在正文上方，不开预览栏。
-  if (!peek.enabled) {
+  // 窄屏：资料与关系放在正文上方，不开标签页。
+  if (!tabs.enabled) {
     return (
       <div ref={documentScrollRef} className={cn('h-full overflow-y-auto', left ? 'bg-background' : 'px-6 py-5')}>
         {mapLayer}
@@ -234,143 +239,116 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
       onTabChange={setTopicTab}
       collapsed={topicCollapsed}
       onCollapsedChange={setTopicCollapsed}
-      materials={left((rel, opts) => peek.openPeek(rel, { ...opts, readOnly: true }), peek.focused)}
+      materials={left((rel, opts) => tabs.openPeek(rel, { ...opts, readOnly: true }), focusedRel)}
       relations={topicRelations}
     />
   ) : null;
 
+  /**
+   * 某个标签正文里点了 wiki 链接：钉住的标签开新标签（浏览器固定标签就是这个脾气），
+   * 没钉住的在本标签内换页；⌘/Ctrl 点一律开后台标签。只读标签开出来的还是只读。
+   */
+  function openFrom(tabId: string, paneId: PaneId, rel: string, opts?: PeekOpenOptions) {
+    const tab = findTab(state, tabId)?.tab;
+    const readOnly = opts?.readOnly || !!tab?.readOnly;
+    if (opts?.background || tab?.pinned) {
+      dispatch({ type: 'open', rel, readOnly, blockId: opts?.blockId, background: opts?.background, pane: paneId });
+    } else {
+      dispatch({ type: 'navigate', tabId, rel, blockId: opts?.blockId });
+    }
+  }
+
+  const split = state.panes.length > 1;
+  // 主题标签那张卡片：只建一次并始终挂在左栏里，切标签只是把它 hidden 掉，编辑器实例不动
+  const mainCard = (
+    <ColumnFrame
+      className="rounded-t-none border-t-0"
+      focused={split && state.focusedPane === 'left'}
+      onFocusIn={() => dispatch({ type: 'focusPane', pane: 'left' })}
+      dot={typeDotClass(page.type)}
+      title={title}
+      titleHint={page.rel}
+      bodyClassName={left ? 'px-3 pb-3' : 'px-6 pt-4 pb-6'}
+      bodyRef={documentScrollRef}
+      actions={<span className="shrink-0 text-[11px] text-muted-foreground">可编辑</span>}
+    >
+      {left ? (
+        <TopicDocumentLayout header={header} breadcrumb={breadcrumb} scrollRef={documentScrollRef} compact>
+          {body(openInNewTab)}
+        </TopicDocumentLayout>
+      ) : (
+        <>
+          {meta}
+          <div className={cn(meta && 'mt-5')}>{body(openInNewTab)}</div>
+        </>
+      )}
+    </ColumnFrame>
+  );
+
   return (
     <div className="h-full flex">
       {mapLayer}
-      {/* 栏区子树都能拿到开栏函数：主栏正文里的常驻编辑器由 WikiPage 构造，只能靠 context 接 */}
-      <PeekContext.Provider value={peek.openPeek}>
+      {/* 标签区子树都能拿到开标签函数：主题正文里的常驻编辑器由 WikiPage 构造，只能靠 context 接 */}
+      <PeekContext.Provider value={openInNewTab}>
         {leftPanel}
-        <div className="flex-1 min-w-0 flex flex-col">
-          {multi && (
-            <ColumnBar
-              open={peek.open}
-              index={index}
-              focused={peek.focused}
-              onFocus={i => { peek.focusColumn(i); peek.setFocused(peek.open[i]); }}
-              onCloseAll={peek.closeAll}
-            />
-          )}
-          <div ref={peek.stripRef} className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden">
-            {/* 单页模式内边距归主栏自己（跟着正文一起滚），多栏模式才由栏区统一留边 */}
-            <div className={cn('h-full flex', multi && 'px-6 py-5')} style={{ gap: GAP }}>
-              <ColumnFrame
-                bare={!multi}
-                width={peek.colW}
-                focused={multi && peek.focused === null}
-                onFocusIn={() => peek.setFocused(null)}
-                dot={typeDotClass(page.type)}
-                title={title}
-                titleHint={page.rel}
-                bodyClassName={left ? (multi ? 'px-3 pb-3' : 'px-5 pb-5 xl:px-8 xl:pb-8') : (multi ? 'px-6 pt-4 pb-6' : 'px-6 py-5')}
-                bodyRef={documentScrollRef}
-                actions={<span className="shrink-0 text-[11px] text-muted-foreground">可编辑</span>}
-              >
-                {left ? (
-                  <TopicDocumentLayout header={header} breadcrumb={breadcrumb} scrollRef={documentScrollRef} compact={multi}>
-                    {body(peek.openPeek)}
-                  </TopicDocumentLayout>
-                ) : (
-                  <>
-                    {multi ? meta : header}
-                    <div className={cn(!multi && 'max-w-[720px]', (multi ? meta : header) && 'mt-5')}>
-                      {body(peek.openPeek)}
-                    </div>
-                  </>
-                )}
-              </ColumnFrame>
-              {peek.open.map(rel => (
-                <PeekColumn
-                  onOpenBook={onOpenBook}
-                  key={rel}
-                  rel={rel}
-                  page={index.byRel.get(rel)}
-                  names={names}
-                  width={peek.colW}
-                  pinned={peek.pinned.has(rel)}
-                  focused={peek.focused === rel}
-                  onFocusIn={() => peek.setFocused(rel)}
-                  locate={peek.anchor?.rel === rel
-                    ? { blockId: peek.anchor.blockId, seq: peek.anchor.seq }
-                    : undefined}
-                  onLocated={peek.clearAnchor}
-                  onClose={() => peek.closePeek(rel)}
-                  onTogglePin={() => peek.togglePin(rel)}
-                  onOpenPage={() => onOpenPage(rel)}
-                  readOnly={peek.readOnly.has(rel)}
-                  onOpenPeek={(target, opts) => peek.openPeek(target, peek.readOnly.has(rel) ? { ...opts, readOnly: true } : opts)}
-                />
-              ))}
+        <div className="flex-1 min-w-0 flex gap-4 px-6 py-4">
+          {state.panes.map(pane => (
+            <div
+              key={pane.id}
+              className="flex-1 min-w-0 flex flex-col"
+              onMouseDownCapture={() => dispatch({ type: 'focusPane', pane: pane.id })}
+            >
+              <TabStrip
+                pane={pane}
+                index={index}
+                onActivate={tabId => dispatch({ type: 'activate', pane: pane.id, tabId })}
+                onClose={tabId => dispatch({ type: 'close', tabId })}
+                onBack={() => dispatch({ type: 'back', tabId: pane.activeId })}
+                onForward={() => dispatch({ type: 'forward', tabId: pane.activeId })}
+                onClosePane={split ? () => dispatch({ type: 'closePane', pane: pane.id }) : undefined}
+              />
+              <div className="flex-1 min-h-0">
+                {pane.tabs.map(tab => (
+                  <div key={tab.id} hidden={tab.id !== pane.activeId} className="h-full">
+                    {tab.main ? mainCard : (
+                      <PeekColumn
+                        onOpenBook={onOpenBook}
+                        rel={tab.rel}
+                        page={index.byRel.get(tab.rel)}
+                        names={names}
+                        className="rounded-t-none border-t-0"
+                        pinned={tab.pinned}
+                        focused={split && state.focusedPane === pane.id}
+                        onFocusIn={() => dispatch({ type: 'focusPane', pane: pane.id })}
+                        locate={state.anchor?.rel === tab.rel
+                          ? { blockId: state.anchor.blockId, seq: state.anchor.seq }
+                          : undefined}
+                        onLocated={() => dispatch({ type: 'clearAnchor' })}
+                        onTogglePin={() => dispatch({ type: 'togglePin', tabId: tab.id })}
+                        onOpenPage={() => onOpenPage(tab.rel)}
+                        readOnly={tab.readOnly}
+                        onOpenPeek={(target, opts) => openFrom(tab.id, pane.id, target, opts)}
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
+          ))}
         </div>
-
       </PeekContext.Provider>
       {!left && <RailPanel
-        tier={tier}
+        tier={split ? 'text' : 'full'}
         page={focusedPage}
         isMain={focusedPage.rel === page.rel}
         index={index}
         names={names}
         aside={aside}
-        onOpenPage={peek.openPeek}
+        onOpenPage={tabs.openPeek}
         onGraphContainer={setMapContainer}
         onResetMap={() => setHomeRequest(value => value + 1)}
         revealGraph={revealGraph}
       />}
-    </div>
-  );
-}
-
-/**
- * 右栏形态由栏数定：一栏时不变（400 整块），两栏缩成文字栏，三栏起缩成图标轨。
- */
-function railTier(count: number): RailTier {
-  if (count === 1) return 'full';
-  return count === 2 ? 'text' : 'icon';
-}
-
-/** 栏区顶部的工具条：开了栏才出，左边是定位用的标题 chip，右边报栏数并一键收摊 */
-function ColumnBar({ open, index, focused, onFocus, onCloseAll }: {
-  open: string[];
-  index: WikiIndex;
-  /** 聚焦栏：主栏不在 chip 里，所以只高亮预览栏那几个 */
-  focused: string | null;
-  onFocus: (index: number) => void;
-  onCloseAll: () => void;
-}) {
-  return (
-    <div className="h-8 shrink-0 flex items-center gap-2 px-6 border-b border-border">
-      <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto">
-        {open.map((rel, i) => (
-          <button
-            key={rel}
-            onClick={() => onFocus(i)}
-            title={rel}
-            className={cn(
-              'h-5 shrink-0 max-w-[160px] truncate px-2 rounded-full text-[11px] transition-colors',
-              focused === rel
-                ? 'bg-primary/10 text-primary'
-                : 'bg-muted text-foreground/80 hover:bg-muted/70',
-            )}
-          >
-            {index.byRel.get(rel)?.title ?? rel}
-          </button>
-        ))}
-      </div>
-      <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{open.length} 栏</span>
-      <button
-        onClick={onCloseAll}
-        title="关闭全部（固定的栏留下）"
-        className="h-5 shrink-0 inline-flex items-center gap-1 px-2 rounded-md text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-      >
-        <X className="h-3 w-3" />
-        关闭全部
-      </button>
     </div>
   );
 }

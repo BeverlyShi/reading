@@ -1,8 +1,8 @@
 /**
- * RailPanel.test.tsx — 右栏按栏数分级降级（局部关系图 · 右栏三档）
+ * RailPanel.test.tsx — 右栏分屏降级（局部关系图 · 右栏两档）
  *
- * 钉三件事：三档各出各的形态（整块 / 文字栏 / 图标轨）、悬浮层开得起也关得掉、
- * 悬浮层的 Esc 只收自己不牵连别人（栏区的 Esc 监听在冒泡阶段，这里必须拦下）。
+ * 钉三件事：两档各出各的形态（单栏整块 / 分屏文字栏）、悬浮层开得起也关得掉、
+ * 悬浮层的 Esc 只收自己不牵连别人（标签页的 Esc 监听在冒泡阶段，这里必须拦下）。
  */
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
@@ -47,7 +47,7 @@ async function renderRail(tier: RailTier, onResetMap?: () => void) {
   return index;
 }
 
-describe('RailPanel · 三档', () => {
+describe('RailPanel · 两档', () => {
   it('full 档就是今天那块 400 右栏：图与元信息都直接在里面', async () => {
     await renderRail('full');
     expect(screen.getByTestId('relation-map-container')).toBeTruthy();
@@ -65,26 +65,17 @@ describe('RailPanel · 三档', () => {
     expect(screen.getByTestId('relation-map-container')).toBeTruthy();
   });
 
-  it('icon 档只剩竖排页名与一个图标按钮，元信息也收进悬浮层', async () => {
-    await renderRail('icon');
-    expect(screen.getByTitle('久期是什么')).toBeTruthy();
-    expect(screen.queryByText('主页元信息')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
-    expect(screen.getByTestId('relation-map-container')).toBeTruthy();
-    expect(screen.getByText('主页元信息')).toBeTruthy();
-  });
-
   it('悬浮层只保留一行标题和关闭入口，放大由地图自己提供', async () => {
-    await renderRail('icon');
+    await renderRail('text');
     fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
     expect(screen.queryByText('局部关系图 · 久期是什么')).toBeNull();
     expect(screen.getAllByRole('button', { name: '关闭' })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: '放大知识库地图' })).toBeNull();
   });
 
-  it('重新打开侧边图标才回主页，关闭不会重置探索状态', async () => {
+  it('重新打开关系图按钮才回主页，关闭不会重置探索状态', async () => {
     const onResetMap = vi.fn();
-    await renderRail('icon', onResetMap);
+    await renderRail('text', onResetMap);
     fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
     expect(onResetMap).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
@@ -93,13 +84,8 @@ describe('RailPanel · 三档', () => {
     expect(onResetMap).toHaveBeenCalledTimes(2);
   });
 
-  it('icon 档出被引数角标：这一页被一篇输出引用过', async () => {
-    await renderRail('icon');
-    expect(screen.getByTitle('被 1 篇输出引用')).toBeTruthy();
-  });
-
   it('悬浮层：关闭按钮收得掉，Esc 也收得掉且不往下传（栏区的 Esc 不该同时触发）', async () => {
-    await renderRail('icon');
+    await renderRail('text');
     fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
     expect(screen.queryByTestId('relation-map-container')).toBeNull();
@@ -115,7 +101,7 @@ describe('RailPanel · 三档', () => {
 
 
   it('地图在上层时 Escape 不会连带关闭小图浮层', async () => {
-    await renderRail('icon');
+    await renderRail('text');
     fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
     const map = document.createElement('div');
     map.dataset.knowledgeMap = 'true';
