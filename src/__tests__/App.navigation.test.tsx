@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   error: null as string | null,
   index: { byType: { question: [{}, {}], output: [{}] }, readFailures: [] as string[] },
   confirm: vi.fn(async () => false),
+  markOpened: vi.fn(),
 }));
 
 vi.mock('@/stores/wikiStore', () => ({
@@ -27,10 +28,11 @@ vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndexStore: (select: (s: typeof state) => unknown) => select(state),
 }));
 vi.mock('@/stores/bookStore', () => {
-  const books = [{ id: 'book-1', title: '测试书', format: 'epub' }];
+  const books = [{ id: 'book-1', title: '测试书', format: 'epub', firstOpenedAt: 1 }];
+  const store = { books, markOpened: state.markOpened };
   return { useBookStore: Object.assign(
-    (select: (s: { books: typeof books }) => unknown) => select({ books }),
-    { getState: () => ({ books }) },
+    (select: (s: typeof store) => unknown) => select(store),
+    { getState: () => store },
   ) };
 });
 vi.mock('@/lib/nativeDialog', () => ({ confirmDialog: state.confirm }));
@@ -173,6 +175,8 @@ describe('顶部主导航', () => {
     render(<App />);
     fireEvent.click(tab('资料库'));
     fireEvent.click(await screen.findByText('打开书籍文件夹'));
+    // 点开即读（未读红点消失，见迁移 v100）
+    expect(state.markOpened).toHaveBeenCalledWith('book-1');
     fireEvent.click(screen.getByText('选择共享概念'));
     fireEvent.click(screen.getByText('空间阅读原文'));
     await screen.findByText('打开知识完整页');

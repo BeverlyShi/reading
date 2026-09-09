@@ -67,8 +67,12 @@ export function BookCard({ book, sourceRel, onOpen, onRead, onOpenSummary, onRem
         type="button"
         onClick={() => onOpen(book.id)}
         aria-label={`打开资料空间：${book.title}`}
-        className="library-folder-trigger min-w-0 cursor-pointer rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        className="library-folder-trigger relative min-w-0 cursor-pointer rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
+        {/* 未读红点（见迁移 v100）：点进资料空间或阅读器即消。放左上角，右上角是 ⋯ 菜单 */}
+        {book.firstOpenedAt == null && (
+          <span role="img" aria-label="未读" className="pointer-events-none absolute left-1.5 top-1.5 z-10 size-2.5 rounded-full bg-red-500 ring-2 ring-background" />
+        )}
         <FolderVisual book={book} />
         <span className="line-clamp-2 h-10 px-0.5 text-[13px] font-semibold leading-5 break-words" title={book.title}>{book.title}</span>
       </button>

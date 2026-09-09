@@ -31,6 +31,7 @@ interface BookRow {
   tags: string | null;
   topic_id: string | null;
   topic_source: string | null;
+  first_opened_at: number | null;
 }
 
 interface ProgressRow {
@@ -69,6 +70,7 @@ function toBook(row: BookRow, progress?: ProgressRow): Book {
     tags,
     topicId: row.topic_id ?? null,
     topicSource: row.topic_source === 'user' ? 'user' : 'ai',
+    firstOpenedAt: row.first_opened_at ?? null,
     progress: progress
       ? {
           progressPercent: progress.progress_percent,
@@ -101,7 +103,7 @@ export async function getAllBooks(): Promise<Book[]> {
   const db = await getDb();
   const [books, progresses, transcriptReady] = await Promise.all([
     db.select<BookRow[]>(
-      'SELECT id, file_path, title, author, language, cover_data, format, media_path, source_url, total_chars, toc, created_at, ai_summary, tags, topic_id, topic_source FROM books ORDER BY created_at DESC',
+      'SELECT id, file_path, title, author, language, cover_data, format, media_path, source_url, total_chars, toc, created_at, ai_summary, tags, topic_id, topic_source, first_opened_at FROM books ORDER BY created_at DESC',
     ),
     db.select<ProgressRow[]>('SELECT * FROM reading_progress'),
     // BEV-215：已有转写句的 transcript 才算「转写完成」，用于消除卡片「待解析」占位
@@ -155,7 +157,7 @@ export async function getTopicBookDigests(topicId: string): Promise<BookDigest[]
 }
 
 const BOOK_COLUMNS =
-  'id, file_path, title, author, language, cover_data, format, media_path, source_url, total_chars, toc, created_at, ai_summary, tags, topic_id, topic_source';
+  'id, file_path, title, author, language, cover_data, format, media_path, source_url, total_chars, toc, created_at, ai_summary, tags, topic_id, topic_source, first_opened_at';
 
 /**
  * 按来源 URL 查书（插件导入查重）：命中则走「更新已有条目」，不新建重复文章。
@@ -298,6 +300,7 @@ export async function importBook(
     media_path: parsed.mediaPath ?? null, source_url: sourceUrl,
     total_chars: null, toc: JSON.stringify(parsed.toc), created_at: now,
     ai_summary: null, tags: null, topic_id: null, topic_source: null,
+    first_opened_at: null, // 新导入 = 未读，见迁移 v100
   });
 }
 
@@ -332,6 +335,7 @@ async function importPodcastEpisode(url: string): Promise<Book> {
     media_path: null, source_url: episode.episodeUrl,
     total_chars: null, toc: '[]', created_at: now,
     ai_summary: null, tags: null, topic_id: null, topic_source: null,
+    first_opened_at: null, // 新导入 = 未读，见迁移 v100
   });
 }
 
@@ -358,6 +362,19 @@ export async function updateBookMeta(
   if (!fields.length) return;
   values.push(id);
   await db.execute(`UPDATE books SET ${fields.join(', ')} WHERE id = ?`, values);
+}
+
+/**
+ * 记「这本书被点开过」（见迁移 v100）：进资料空间或进阅读器都算。
+ * `AND first_opened_at IS NULL` 保证只写第一次，之后重复点开不覆盖时间戳。
+ */
+export async function markBookOpened(id: string, now = Date.now()): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute(
+    'UPDATE books SET first_opened_at = ? WHERE id = ? AND first_opened_at IS NULL',
+    [now, id],
+  );
 }
 
 export async function saveProgress(

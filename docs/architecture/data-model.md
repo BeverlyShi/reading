@@ -154,6 +154,11 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
   三表都延续画布层无 FK 的口径；`present_outline` 曾经 Rust 原子 batch + CAS 保证冲突、版本或行数不符时
   整批零写入。
 
+- **v100 / v101**：资料未读标记（2026-09-09）——`books` 追加可空列 `first_opened_at`（v100 纯 ADD COLUMN），
+  v101 单独把存量行回填为 `created_at`（历史资料全算已读）。`NULL` = 未读：所有导入路径都不写这列，新导入
+  天然未读；用户点书卡进资料空间或点「阅读」时由 `bookService.markBookOpened` 写入首次打开时间。拆成两条
+  是因为 `migrate()` 的重放幂等保护只认纯 ADD COLUMN 批次（同 v70 的经验）。**下一个迁移用 v102。**
+
 ## 现存表（按主题）
 
 | 主题 | 表 |
