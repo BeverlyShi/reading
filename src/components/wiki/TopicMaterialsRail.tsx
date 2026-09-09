@@ -20,6 +20,16 @@ import { collectBookKnowledge } from '@/services/wiki/bookKnowledge';
 type MaterialRow = { key: string; title: string; bookId?: string; rel?: string; available?: boolean; groupBookId?: string };
 type FolderDialog = { kind: 'create'; parentId: string | null } | { kind: 'rename' | 'delete'; folder: TopicMaterialFolder } | { kind: 'move'; row: MaterialRow };
 
+const BOOK_GROUP_DRAG_PREFIX = 'book-group:';
+const bookGroupDragKey = (parentId: string | null, bookId: string) =>
+  `${BOOK_GROUP_DRAG_PREFIX}${encodeURIComponent(parentId ?? '')}:${encodeURIComponent(bookId)}`;
+function parseBookGroupDragKey(key: string): { parentId: string | null; bookId: string } | null {
+  if (!key.startsWith(BOOK_GROUP_DRAG_PREFIX)) return null;
+  const [parentId, bookId] = key.slice(BOOK_GROUP_DRAG_PREFIX.length).split(':');
+  if (bookId === undefined) return null;
+  return { parentId: decodeURIComponent(parentId) || null, bookId: decodeURIComponent(bookId) };
+}
+
 /** sidebar-11 的递归文件树；文件夹仅组织当前主题中的资料。 */
 export function TopicMaterialsRail({
   page, bookIds: bookIdsOverride, index, onChangeBookIds, onOpenBook, onOpenPage, onInsertLink, onImport,
@@ -114,6 +124,12 @@ export function TopicMaterialsRail({
   const apply = (next: TopicMaterials) => { onChangeMaterials?.(next); setDialog(null); };
   const movedMaterials = (key: string, folderId: string | null): TopicMaterials | null => {
     if (!canOrganize) return null;
+    const group = parseBookGroupDragKey(key);
+    if (group) {
+      const visibleRows = rows.filter(row => row.groupBookId === group.bookId && folderOf(row) === group.parentId);
+      if (!visibleRows.length || visibleRows.every(row => folderOf(row) === folderId)) return null;
+      return moveTopicMaterials(materials, visibleRows.map(row => row.key), folderId);
+    }
     if (key.startsWith('folder:')) {
       const folder = materials.folders.find(folder => `folder:${folder.id}` === key);
       if (!folder || folder.parentId === folderId) return null;
@@ -222,6 +238,7 @@ export function TopicMaterialsRail({
       {children.filter(row => !row.groupBookId).map(renderRow)}
       {[...new Set(children.flatMap(row => row.groupBookId ? [row.groupBookId] : []))].map(bookId => {
         const key = `${parentId ?? 'root'}:book:${bookId}`;
+        const dragKey = bookGroupDragKey(parentId, bookId);
         const title = books.find(book => book.id === bookId)?.title ?? `原书已不可用（${bookId}）`;
         return <SidebarMenuItem key={key}>
           <Collapsible open={!closedFolders.has(key)} onOpenChange={value => setClosedFolders(previous => {
@@ -229,7 +246,7 @@ export function TopicMaterialsRail({
             if (value) next.delete(key); else next.add(key);
             return next;
           })}>
-            <SidebarMenuButton render={<CollapsibleTrigger />} className="min-h-9 h-auto px-2 py-2 text-[13px] font-normal hover:bg-background/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring group" aria-label={`书籍文件夹：${title}`} title={title}>
+            <SidebarMenuButton render={<CollapsibleTrigger />} {...dragProps(dragKey)} className="min-h-9 h-auto px-2 py-2 text-[13px] font-normal hover:bg-background/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring group" aria-label={`书籍文件夹：${title}`} title={title}>
               <ChevronRight className="!size-3.5 shrink-0 transition-transform group-aria-expanded:rotate-90" /><Folder className="!size-4 text-muted-foreground" /><span>{title}</span>
             </SidebarMenuButton>
             <CollapsibleContent><SidebarMenuSub className="mx-0 ml-3 mr-0 translate-x-0 gap-0 border-border/60 px-0 pl-2 py-0">{children.filter(row => row.groupBookId === bookId).map(renderRow)}</SidebarMenuSub></CollapsibleContent>

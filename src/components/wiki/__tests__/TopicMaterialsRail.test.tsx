@@ -320,6 +320,15 @@ function FolderHarness({ initial = EMPTY_TOPIC_MATERIALS, onImport = vi.fn() }: 
     materials={materials} onChangeMaterials={setMaterials} onImport={onImport} />;
 }
 
+function GroupHarness({ initial, pages, onChangeMaterials }: { initial: TopicMaterials; pages: WikiPage[]; onChangeMaterials?: (materials: TopicMaterials) => void }) {
+  const [materials, setMaterials] = useState(initial);
+  const currentPage = page('questions/topic.md', 'question', '主题', { outLinks: pages.map(item => item.rel) });
+  const index = indexWith([currentPage, ...pages], { 'book-1': pages.map(item => item.rel) });
+  const updateMaterials = (next: TopicMaterials) => { setMaterials(next); onChangeMaterials?.(next); };
+  return <TopicMaterialsRail {...baseProps(currentPage, index, {})}
+    materials={materials} onChangeMaterials={updateMaterials} />;
+}
+
 async function createFolder(parent: string, name: string) {
   fireEvent.click(screen.getByRole('button', { name: `添加到${parent}` }));
   fireEvent.click(await screen.findByRole('menuitem', { name: '新建文件夹' }));
@@ -449,5 +458,68 @@ describe('主题资料拖拽', () => {
     expect(book).toHaveAttribute('draggable', 'false');
     dragTo(book, target);
     expect(onChangeMaterials).not.toHaveBeenCalled();
+  });
+
+  it('无原书行的书名组可移入嵌套文件夹并移回根目录', () => {
+    const sourceA = page('sources/第一篇.md', 'source', '第一篇', { bookId: 'book-1' });
+    const sourceB = page('sources/第二篇.md', 'source', '第二篇', { bookId: 'book-1' });
+    const initial: TopicMaterials = {
+      folders: [{ id: 'outer', name: '背景', parentId: null }, { id: 'inner', name: '报告', parentId: 'outer' }],
+      placements: {},
+    };
+    render(<GroupHarness initial={initial} pages={[sourceA, sourceB]} />);
+
+    expect(screen.queryByRole('button', { name: '阅读《第一本》' })).not.toBeInTheDocument();
+    const group = screen.getByRole('button', { name: '书籍文件夹：第一本' });
+    const inner = screen.getByRole('button', { name: '文件夹：报告' });
+    dragTo(group, inner);
+    expect(inner).toHaveAttribute('aria-expanded', 'true');
+    expect(within(inner.closest('li')!).getByRole('button', { name: '书籍文件夹：第一本' })).toBeInTheDocument();
+    expect(within(inner.closest('li')!).getByText('第一篇')).toBeInTheDocument();
+    expect(within(inner.closest('li')!).getByText('第二篇')).toBeInTheDocument();
+
+    dragTo(screen.getByRole('button', { name: '书籍文件夹：第一本' }), screen.getByRole('button', { name: '主题资料' }));
+    expect(screen.getByRole('button', { name: '书籍文件夹：第一本' })).toBeInTheDocument();
+    expect(screen.getByText('第一篇')).toBeInTheDocument();
+    expect(screen.getByText('第二篇')).toBeInTheDocument();
+  });
+
+  it('整组只移动当前 parentId 的同书资料，其他目录不受影响', () => {
+    const sourceA = page('sources/第一篇.md', 'source', '第一篇', { bookId: 'book-1' });
+    const sourceB = page('sources/第二篇.md', 'source', '第二篇', { bookId: 'book-1' });
+    const initial: TopicMaterials = {
+      folders: [{ id: 'a', name: '甲目录', parentId: null }, { id: 'b', name: '乙目录', parentId: null }, { id: 'c', name: '目标', parentId: null }],
+      placements: { 'wiki:sources/第一篇.md': 'a', 'wiki:sources/第二篇.md': 'b' },
+    };
+    render(<GroupHarness initial={initial} pages={[sourceA, sourceB]} />);
+    const sourceGroup = within(screen.getByRole('button', { name: '文件夹：甲目录' }).closest('li')!).getByRole('button', { name: '书籍文件夹：第一本' });
+    const target = screen.getByRole('button', { name: '文件夹：目标' });
+    dragTo(sourceGroup, target);
+
+    expect(within(target.closest('li')!).getByText('第一篇')).toBeInTheDocument();
+    expect(within(screen.getByRole('button', { name: '文件夹：乙目录' }).closest('li')!).getByText('第二篇')).toBeInTheDocument();
+    expect(within(screen.getByRole('button', { name: '文件夹：乙目录' }).closest('li')!).queryByText('第一篇')).not.toBeInTheDocument();
+  });
+
+  it('目标已有同书组时合并资料且不复制，拖到原目录不保存', () => {
+    const sourceA = page('sources/第一篇.md', 'source', '第一篇', { bookId: 'book-1' });
+    const sourceB = page('sources/第二篇.md', 'source', '第二篇', { bookId: 'book-1' });
+    const onChangeMaterials = vi.fn();
+    const initial: TopicMaterials = {
+      folders: [{ id: 'a', name: '甲目录', parentId: null }, { id: 'b', name: '乙目录', parentId: null }],
+      placements: { 'wiki:sources/第一篇.md': 'a', 'wiki:sources/第二篇.md': 'b' },
+    };
+    render(<GroupHarness initial={initial} pages={[sourceA, sourceB]} onChangeMaterials={onChangeMaterials} />);
+    const firstGroup = within(screen.getByRole('button', { name: '文件夹：甲目录' }).closest('li')!).getByRole('button', { name: '书籍文件夹：第一本' });
+    dragTo(firstGroup, screen.getByRole('button', { name: '文件夹：甲目录' }));
+    expect(onChangeMaterials).not.toHaveBeenCalled();
+
+    const firstGroupAgain = within(screen.getByRole('button', { name: '文件夹：甲目录' }).closest('li')!).getByRole('button', { name: '书籍文件夹：第一本' });
+    dragTo(firstGroupAgain, screen.getByRole('button', { name: '文件夹：乙目录' }));
+    const target = screen.getByRole('button', { name: '文件夹：乙目录' }).closest('li')!;
+    expect(screen.getAllByRole('button', { name: '书籍文件夹：第一本' })).toHaveLength(1);
+    expect(within(target).getAllByText('第一篇')).toHaveLength(1);
+    expect(within(target).getAllByText('第二篇')).toHaveLength(1);
+    expect(onChangeMaterials).toHaveBeenLastCalledWith({ ...initial, placements: { 'wiki:sources/第一篇.md': 'b', 'wiki:sources/第二篇.md': 'b' } });
   });
 });
