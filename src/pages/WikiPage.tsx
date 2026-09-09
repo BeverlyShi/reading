@@ -231,11 +231,12 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 </BreadcrumbList>
               </Breadcrumb>
             ) : undefined}
-            left={displayPage?.type === 'question' ? openLink => (
+            left={displayPage?.type === 'question' ? (openLink, focusedRel) => (
               <TopicMaterialsRail
                 page={displayPage}
                 index={displayIndex}
                 bookIds={topicBookIds}
+                focusedRel={focusedRel}
                 materials={materials}
                 onChangeMaterials={setMaterials}
                 disabled={!editable || loading || !!error}

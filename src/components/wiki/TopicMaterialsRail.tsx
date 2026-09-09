@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useCardDrag } from '@/hooks/useCardDrag';
-import { BookOpen, ChevronRight, FileText, Folder, FolderPlus, FolderInput, Link2, MoreHorizontal, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
+import { BookOpen, ChevronRight, FileText, Folder, FolderOpen, FolderPlus, FolderInput, Link2, MoreHorizontal, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
 import { SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub, SidebarProvider } from '@/components/ui/sidebar';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -23,7 +23,7 @@ type FolderDialog = { kind: 'create'; parentId: string | null } | { kind: 'renam
 /** sidebar-11 的递归文件树；文件夹仅组织当前主题中的资料。 */
 export function TopicMaterialsRail({
   page, bookIds: bookIdsOverride, index, onChangeBookIds, onOpenBook, onOpenPage, onInsertLink, onImport,
-  materials = EMPTY_TOPIC_MATERIALS, onChangeMaterials, disabled = false,
+  materials = EMPTY_TOPIC_MATERIALS, onChangeMaterials, disabled = false, focusedRel = null,
 }: {
   page: WikiPage;
   bookIds?: string[];
@@ -36,6 +36,8 @@ export function TopicMaterialsRail({
   materials?: TopicMaterials;
   onChangeMaterials?: (materials: TopicMaterials) => void;
   disabled?: boolean;
+  /** 当前真正正在查看的预览资料；null 表示正在看主题主栏或原文。 */
+  focusedRel?: string | null;
 }) {
   const books = useBookStore(s => s.books);
   const [closedFolders, setClosedFolders] = useState<Set<string>>(new Set());
@@ -172,6 +174,9 @@ export function TopicMaterialsRail({
       <SidebarMenuButton
         title={row.title}
         {...dragProps(row.key)}
+        isActive={!!row.rel && row.rel === focusedRel}
+        aria-current={row.rel && row.rel === focusedRel ? 'page' : undefined}
+        className="my-0.5 h-auto min-h-8 justify-start py-2 text-[13px] font-normal hover:bg-background/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-active:bg-background data-active:text-foreground [&_svg]:!size-3.5 [&_svg]:text-muted-foreground"
         aria-label={row.rel ? `预览：${row.title}` : `阅读《${row.available ? row.title : row.bookId}》`}
         disabled={!row.rel && !row.available}
         onClick={() => row.rel ? onOpenPage(row.rel) : onOpenBook(row.bookId!)}
@@ -200,8 +205,8 @@ export function TopicMaterialsRail({
           return next;
         })}>
           <SidebarMenuButton render={<CollapsibleTrigger />} {...dragProps(`folder:${folder.id}`)}
-            {...dropProps(folder.id)} className="data-[drop-target=true]:bg-accent data-[drop-target=true]:ring-1 data-[drop-target=true]:ring-ring group pr-14 group-has-data-[sidebar=menu-action]/menu-item:pr-14" aria-label={`文件夹：${folder.name}`} title={folder.name}>
-            <ChevronRight className="transition-transform group-aria-expanded:rotate-90" /><Folder /><span>{folder.name}</span>
+            {...dropProps(folder.id)} className="min-h-9 h-auto px-2 py-2 text-[13px] font-normal hover:bg-background/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[drop-target=true]:bg-accent data-[drop-target=true]:ring-1 data-[drop-target=true]:ring-ring group pr-14 group-has-data-[sidebar=menu-action]/menu-item:pr-14" aria-label={`文件夹：${folder.name}`} title={folder.name}>
+            <ChevronRight className="!size-3.5 shrink-0 transition-transform group-aria-expanded:rotate-90" /><Folder className="!size-4 text-muted-foreground" /><span>{folder.name}</span>
           </SidebarMenuButton>
           {addMenu(folder)}
           <DropdownMenu>
@@ -211,7 +216,7 @@ export function TopicMaterialsRail({
               <DropdownMenuItem variant="destructive" onClick={() => showDialog({ kind: 'delete', folder })}><Trash2 />删除文件夹</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          <CollapsibleContent><SidebarMenuSub className="mr-0 pr-0">{renderChildren(folder.id)}</SidebarMenuSub></CollapsibleContent>
+          <CollapsibleContent><SidebarMenuSub className="mx-0 ml-3 mr-0 translate-x-0 gap-0 border-border/60 px-0 pl-2 py-0">{renderChildren(folder.id)}</SidebarMenuSub></CollapsibleContent>
         </Collapsible>
       </SidebarMenuItem>)}
       {children.filter(row => !row.groupBookId).map(renderRow)}
@@ -224,28 +229,28 @@ export function TopicMaterialsRail({
             if (value) next.delete(key); else next.add(key);
             return next;
           })}>
-            <SidebarMenuButton render={<CollapsibleTrigger />} className="group" aria-label={`书籍文件夹：${title}`} title={title}>
-              <ChevronRight className="transition-transform group-aria-expanded:rotate-90" /><Folder /><span>{title}</span>
+            <SidebarMenuButton render={<CollapsibleTrigger />} className="min-h-9 h-auto px-2 py-2 text-[13px] font-normal hover:bg-background/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring group" aria-label={`书籍文件夹：${title}`} title={title}>
+              <ChevronRight className="!size-3.5 shrink-0 transition-transform group-aria-expanded:rotate-90" /><Folder className="!size-4 text-muted-foreground" /><span>{title}</span>
             </SidebarMenuButton>
-            <CollapsibleContent><SidebarMenuSub className="mr-0 pr-0">{children.filter(row => row.groupBookId === bookId).map(renderRow)}</SidebarMenuSub></CollapsibleContent>
+            <CollapsibleContent><SidebarMenuSub className="mx-0 ml-3 mr-0 translate-x-0 gap-0 border-border/60 px-0 pl-2 py-0">{children.filter(row => row.groupBookId === bookId).map(renderRow)}</SidebarMenuSub></CollapsibleContent>
           </Collapsible>
         </SidebarMenuItem>;
       })}
-      {!folders.length && !children.length && <li className="px-2 py-3 text-xs leading-relaxed text-muted-foreground">{parentId ? '空文件夹' : '还没有资料，点击＋导入资料或新建文件夹。'}</li>}
+      {!folders.length && !children.length && <li className="px-2 py-2 text-xs leading-relaxed text-muted-foreground">{parentId ? '空文件夹' : '还没有资料，点击＋导入资料或新建文件夹。'}</li>}
     </>;
   };
   return (
-    <section aria-label="主题资料">
+    <section aria-label="主题资料" className="pt-3">
       <SidebarProvider keyboardShortcut={false} className="min-h-0 w-full bg-transparent">
         <SidebarMenu>
           <SidebarMenuItem>
             <Collapsible open={open} onOpenChange={setOpen}>
-              <SidebarMenuButton render={<CollapsibleTrigger />} {...dropProps(null)} className="data-[drop-target=true]:bg-accent data-[drop-target=true]:ring-1 data-[drop-target=true]:ring-ring group pr-8 font-medium" aria-label="主题资料">
-                <ChevronRight className="transition-transform group-aria-expanded:rotate-90" /><Folder /><span className="flex-1">主题资料</span>
+              <SidebarMenuButton render={<CollapsibleTrigger />} {...dropProps(null)} className="min-h-10 h-auto px-2 py-2 text-sm font-medium hover:bg-background/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[drop-target=true]:bg-accent data-[drop-target=true]:ring-1 data-[drop-target=true]:ring-ring group pr-8" aria-label="主题资料">
+                <ChevronRight className="!size-3.5 shrink-0 transition-transform group-aria-expanded:rotate-90" /><FolderOpen className="!size-4 text-muted-foreground" /><span className="flex-1">主题资料</span>
                 <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-normal tabular-nums" aria-label={`${rows.length} 项资料`}>{rows.length}</Badge>
               </SidebarMenuButton>
               {addMenu(null)}
-              <CollapsibleContent><SidebarMenuSub className="mr-0 pr-0">{renderChildren(null)}</SidebarMenuSub></CollapsibleContent>
+              <CollapsibleContent><SidebarMenuSub className="mx-0 ml-3 mr-0 translate-x-0 gap-0 border-border/60 px-0 pl-2 py-0">{renderChildren(null)}</SidebarMenuSub></CollapsibleContent>
             </Collapsible>
           </SidebarMenuItem>
         </SidebarMenu>

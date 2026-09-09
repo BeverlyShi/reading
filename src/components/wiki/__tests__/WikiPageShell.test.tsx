@@ -271,6 +271,37 @@ describe('WikiPageShell · 右栏按栏数降级', () => {
     expect(screen.getByTitle('文章')).toBeTruthy();
   });
 
+  it('主题资料回调透传当前预览 rel，切换和关闭预览会持续更新', async () => {
+    const index = await buildWikiIndex(memoryPorts(FILES));
+    render(
+      <WikiPageShell
+        page={index.byRel.get(QUESTION)!}
+        title="久期是什么"
+        header={<h1>久期是什么</h1>}
+        index={index}
+        names={buildNameIndex(index)}
+        onOpenPage={vi.fn()}
+        onOpenBook={vi.fn()}
+        left={(openPeek, focusedRel) => (
+          <>
+            <output data-testid="focused-material">{focusedRel ?? '主栏'}</output>
+            <button onClick={() => openPeek(CONCEPT)}>切换概念</button>
+            <button onClick={() => openPeek(ENTITY)}>切换实体</button>
+          </>
+        )}
+        body={() => null}
+      />,
+    );
+
+    expect(screen.getByTestId('focused-material')).toHaveTextContent('主栏');
+    fireEvent.click(screen.getByRole('button', { name: '切换概念' }));
+    expect(screen.getByTestId('focused-material')).toHaveTextContent(CONCEPT);
+    fireEvent.click(screen.getByRole('button', { name: '切换实体' }));
+    expect(screen.getByTestId('focused-material')).toHaveTextContent(ENTITY);
+    fireEvent.click(screen.getByRole('button', { name: `关掉 ${ENTITY}` }));
+    expect(screen.getByTestId('focused-material')).toHaveTextContent('主栏');
+  });
+
 });
 
 

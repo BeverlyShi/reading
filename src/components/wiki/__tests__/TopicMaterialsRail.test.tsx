@@ -43,6 +43,7 @@ const baseProps = (currentPage: WikiPage, index: WikiIndex, callbacks: {
   onOpenBook?: (id: string) => void;
   onOpenPage?: (rel: string) => void;
   onInsertLink?: (title: string) => void;
+  focusedRel?: string | null;
 }) => ({
   page: currentPage,
   index,
@@ -50,6 +51,7 @@ const baseProps = (currentPage: WikiPage, index: WikiIndex, callbacks: {
   onOpenBook: callbacks.onOpenBook ?? vi.fn(),
   onOpenPage: callbacks.onOpenPage ?? vi.fn(),
   onInsertLink: callbacks.onInsertLink,
+  focusedRel: callbacks.focusedRel,
 });
 
 beforeEach(() => {
@@ -150,6 +152,28 @@ describe('TopicMaterialsRail', () => {
     await selectAction('相同标题', '插入引用：相同标题', 1);
     expect(onInsertLink).toHaveBeenNthCalledWith(1, sourceA.rel);
     expect(onInsertLink).toHaveBeenNthCalledWith(2, sourceB.rel);
+  });
+
+  it('资料选中只跟随当前查看的稳定 rel，不跟随最后点击或同名资料串位', () => {
+    const sourceA = page('sources/第一篇.md', 'source', '相同标题', { bookId: 'book-1' });
+    const sourceB = page('sources/第二篇.md', 'source', '相同标题', { bookId: 'book-1' });
+    const currentPage = page('questions/topic.md', 'question', '主题', { outLinks: [sourceA.rel, sourceB.rel] });
+    const onOpenPage = vi.fn();
+    const { rerender } = render(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, sourceA, sourceB], { 'book-1': [sourceA.rel, sourceB.rel] }), { onOpenPage, focusedRel: sourceA.rel })} />);
+    const rows = screen.getAllByRole('button', { name: '预览：相同标题' });
+    expect(rows[0]).toHaveAttribute('aria-current', 'page');
+    expect(rows[1]).not.toHaveAttribute('aria-current');
+
+    fireEvent.click(rows[1]);
+    expect(onOpenPage).toHaveBeenCalledWith(sourceB.rel);
+    expect(rows[0]).toHaveAttribute('aria-current', 'page');
+    expect(rows[1]).not.toHaveAttribute('aria-current');
+
+    rerender(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, sourceA, sourceB], { 'book-1': [sourceA.rel, sourceB.rel] }), { focusedRel: sourceB.rel })} />);
+    expect(screen.getAllByRole('button', { name: '预览：相同标题' })[0]).not.toHaveAttribute('aria-current');
+    expect(screen.getAllByRole('button', { name: '预览：相同标题' })[1]).toHaveAttribute('aria-current', 'page');
+    rerender(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, sourceA, sourceB], { 'book-1': [sourceA.rel, sourceB.rel] }), { focusedRel: null })} />);
+    expect(screen.getAllByRole('button', { name: '预览：相同标题' }).every(row => !row.hasAttribute('aria-current'))).toBe(true);
   });
 
   it('旧主题正文里的来源链接（含无 bookId 来源）继续显示', () => {

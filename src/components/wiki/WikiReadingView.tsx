@@ -59,7 +59,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
   editor?: ReactNode;
   breadcrumb?: ReactNode;
   /** 主题工作台左栏；只在问题页使用 */
-  left?: (onOpenPage: OpenPeek) => ReactNode;
+  left?: (onOpenPage: OpenPeek, focusedRel?: string | null) => ReactNode;
 }) {
   const { index: storedIndex, attribution } = useWikiIndex();
   const index = displayIndex ?? storedIndex;
@@ -161,7 +161,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
   reviewLine: ReactNode;
   onOpenPage: (rel: string) => void;
   onOpenBook: (bookId: string) => void;
-  left?: (onOpenPage: OpenPeek) => ReactNode;
+  left?: (onOpenPage: OpenPeek, focusedRel?: string | null) => ReactNode;
   breadcrumb?: ReactNode;
 }) {
   const conflicts = useMemo(() => conflictPages(page, index, names), [page, index, names]);

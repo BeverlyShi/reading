@@ -36,7 +36,7 @@ const state = vi.hoisted(() => {
     },
     setDirty: vi.fn(),
     editorProps: vi.fn(),
-    readingProps: vi.fn(), materialsProps: vi.fn(),
+    readingProps: vi.fn(), materialsProps: vi.fn(), focusedRel: null as string | null,
     onImportConsumed: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn(),
     toast: Object.assign(vi.fn(), { error: vi.fn() }),
   };
@@ -64,9 +64,9 @@ vi.mock('@/components/wiki/useWikiDocument', () => ({
 vi.mock('@/components/wiki/peekContext', () => ({ useOpenPeekOrNavigate: (fallback: (rel: string) => void) => fallback }));
 vi.mock('@/components/wiki/WikiEditor', () => ({ WikiEditor: (props: unknown) => { state.editorProps(props); return null; } }));
 vi.mock('@/components/wiki/WikiReadingView', () => ({
-  WikiReadingView: (props: { left?: (openPage: (rel: string) => void) => React.ReactNode; breadcrumb?: React.ReactNode; editor?: React.ReactNode }) => {
+  WikiReadingView: (props: { left?: (openPage: (rel: string) => void, focusedRel?: string | null) => React.ReactNode; breadcrumb?: React.ReactNode; editor?: React.ReactNode }) => {
     state.readingProps(props);
-    return <div>{props.breadcrumb}{props.left?.(state.onOpenPage)}{props.editor}</div>;
+    return <div>{props.breadcrumb}{props.left?.(state.onOpenPage, state.focusedRel)}{props.editor}</div>;
   },
 }));
 vi.mock('@/components/wiki/TopicMaterialsRail', () => ({
@@ -102,6 +102,7 @@ beforeEach(() => {
   state.editorProps.mockReset();
   state.readingProps.mockReset();
   state.materialsProps.mockReset();
+  state.focusedRel = null;
   state.doc.fullText = serializeNativeTopic(migrateTopicMarkdown('---\nbook_ids: [existing]\n---\n\n正文'));
   state.doc.flush = vi.fn(async () => true);
   state.doc.setBookIds.mockReset();
@@ -152,6 +153,17 @@ describe('WikiPage · 主题导入与导航竞态', () => {
     state.doc.fullText = '正文';
     view.rerender(<WikiPageView {...props()} />);
     expect(state.materialsProps.mock.lastCall?.[0].page.linkNames).toEqual([]);
+  });
+
+  it('把阅读外壳的当前预览 rel 透传给主题资料栏', () => {
+    state.focusedRel = 'sources/current.md';
+    render(<WikiPageView {...props()} />);
+    expect(state.materialsProps.mock.lastCall?.[0].focusedRel).toBe('sources/current.md');
+
+    state.focusedRel = null;
+    const view = render(<WikiPageView {...props()} />);
+    expect(state.materialsProps.mock.lastCall?.[0].focusedRel).toBeNull();
+    view.unmount();
   });
 
   it('在恢复后的主题布局中直接编辑原生文档', () => {

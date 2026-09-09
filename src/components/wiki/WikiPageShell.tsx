@@ -68,7 +68,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
   /** 关系区域里地图之外的内容；主题在左侧，其余页面在右侧 */
   aside?: ReactNode;
   /** 主题工作台左侧资料栏；回调沿用外壳的预览/跳转口径 */
-  left?: (onOpenPage: OpenPeek) => ReactNode;
+  left?: (onOpenPage: OpenPeek, focusedRel?: string | null) => ReactNode;
   /** 输出文档的引用状态与插入动作，其余地图交互与普通页面共用。 */
   outputMap?: OutputMapContext;
   index: WikiIndex;
@@ -202,7 +202,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
                 onTabChange={setTopicTab}
                 collapsed={topicCollapsed}
                 onCollapsedChange={setTopicCollapsed}
-                materials={left(onOpenPage)}
+                materials={left(onOpenPage, null)}
                 relations={topicRelations}
               />
               <div className="min-w-0 px-4 pb-4 sm:px-6 sm:pb-6">
@@ -234,7 +234,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
       onTabChange={setTopicTab}
       collapsed={topicCollapsed}
       onCollapsedChange={setTopicCollapsed}
-      materials={left((rel, opts) => peek.openPeek(rel, { ...opts, readOnly: true }))}
+      materials={left((rel, opts) => peek.openPeek(rel, { ...opts, readOnly: true }), peek.focused)}
       relations={topicRelations}
     />
   ) : null;
