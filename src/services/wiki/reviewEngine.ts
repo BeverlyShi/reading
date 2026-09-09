@@ -14,7 +14,7 @@
  */
 
 import type { WikiPageType } from './wikiIndex';
-import { stripBlockIdLine } from './blockIds';
+import { isListBlock, listBlockTexts, stripBlockIdLine } from './blockIds';
 import type { JSONContent } from '@tiptap/react';
 import { parseNativeTopic, serializeNativeTopic } from './nativeTopic';
 import { migrateTopicMarkdown } from './topicDocument';
@@ -58,15 +58,15 @@ export function isReviewable(type: WikiPageType): boolean {
 // ── 比较口径 ──────────────────────────────────────────────────────────────
 
 /**
- * 只用于比较的文本：剥掉顶层块行尾的块 id（` ^k3f9a2`），列表项里的原样留着（那是字面量）。
+ * 只用于比较的文本：剥掉顶层与列表段落行尾的块 id（` ^k3f9a2`）。
  * 「复制带出处」会往源段落写块 id，那不是内容改动，不该把整页顶成有未审查改动——一 dirty
  * 正文就退回只读，编辑器不在，下一次复制连块 id 都写不进去。
  *
  * 归一化只进判等，绝不进写回：块 id 是正文里出处角标的落点，从写回的文本里漏掉一个，
  * 对应的角标就变成「来源已删除」。
  */
-function compareText(text: string): string {
-  return text.split(/\r?\n/).map(stripBlockIdLine).join('\n');
+function compareText(text: string, lists: ReadonlyMap<string, string>): string {
+  return text.split(/\r?\n/).map(line => stripBlockIdLine(line, lists)).join('\n');
 }
 
 function compareNode(node: JSONContent, topLevel = true): JSONContent {
@@ -74,7 +74,7 @@ function compareNode(node: JSONContent, topLevel = true): JSONContent {
   if (topLevel && (node.type === 'paragraph' || node.type === 'heading')) delete attrs.blockId;
   if (node.type === 'table') delete attrs.wikiRaw;
   if (node.type === 'wikiContainer') delete attrs.raw;
-  const next = { ...node, ...(node.content ? { content: node.content.map(child => compareNode(child, false)) } : {}) };
+  const next = { ...node, ...(node.content ? { content: node.content.map(child => compareNode(child, topLevel && isListBlock(node.type ?? ''))) } : {}) };
   if (Object.keys(attrs).length) next.attrs = attrs;
   else delete next.attrs;
   return next;
@@ -101,9 +101,10 @@ function reviewDocuments(snapshot: string, current: string): [ReviewBlockDoc, Re
 
 /** 块序列的比较用副本；accept / revert 写回一律用原始块 */
 function compareBlocks(blocks: ReviewBlock[]): ReviewBlock[] {
+  const lists = listBlockTexts(blocks.filter(block => block.kind !== 'tiptap').map(block => block.before + block.text).join(''));
   return blocks.map(block => ({ ...block, text: block.kind === 'tiptap'
     ? stableJson(compareNode(JSON.parse(block.text)))
-    : compareText(block.text) }));
+    : compareText(block.text, lists) }));
 }
 
 /** 按比较口径判等：块 id 的有无不算差别 */

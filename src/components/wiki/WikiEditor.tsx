@@ -22,7 +22,7 @@ import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import { TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { toast } from 'sonner';
-import { newBlockId } from '@/services/wiki/blockIds';
+import { isListBlock, newBlockId } from '@/services/wiki/blockIds';
 import { useWikiStore } from '@/stores/wikiStore';
 import { docToMarkdown, markdownToDoc } from '@/services/wiki/markdownRoundtrip';
 import {
@@ -62,18 +62,17 @@ function rejectModuleInMarkdown(slice: Slice, nativeDocument: boolean): boolean 
   return containsModule;
 }
 
-/** 能打块 id 的块：只有顶层的段落与标题（列表项、引用块、表格里的块边界不稳定） */
+/** 能打块 id 的块：顶层或列表中的段落与标题 */
 function isBlockIdType(name: string): boolean {
   return name === 'paragraph' || name === 'heading';
 }
 
-/** 选区覆盖到的顶层段落/标题的位置，按文档顺序 */
-function topLevelBlockPositions(state: EditorState, from: number, to: number): number[] {
+/** 选区覆盖到的段落/标题的位置，按文档顺序；只深入列表结构。 */
+function citableBlockPositions(state: EditorState, from: number, to: number): number[] {
   const out: number[] = [];
-  state.doc.nodesBetween(from, to, (node, pos, parent) => {
-    if (parent === state.doc && isBlockIdType(node.type.name) && node.content.size > 0) out.push(pos);
-    // 顶层这一层就够了，不往块里走
-    return false;
+  state.doc.nodesBetween(from, to, (node, pos) => {
+    if (isBlockIdType(node.type.name) && node.content.size > 0) out.push(pos);
+    return isListBlock(node.type.name);
   });
   return out;
 }
@@ -94,7 +93,7 @@ function blockRawText(node: PMNode): string {
 }
 
 /**
- * 复制：给选中的顶层段落/标题补上块 id（改动随自动保存落进源页面，这是设计上接受的副作用），
+ * 复制：给选中的段落/标题补上块 id（改动随自动保存落进源页面，这是设计上接受的副作用），
  * 再把「这几段各自的块 id」作为私有数据一起放上剪贴板。html/纯文本与 ProseMirror 默认的一致。
  *
  * 只读打开的页面（素材栏点开的、右侧预览栏、审查态之外的只读渲染）同样要能被引用：只读只拦
@@ -112,7 +111,7 @@ function handleRefCopy(
   const data = event.clipboardData;
   const { from, to, empty } = view.state.selection;
   if (!data || empty) return false;
-  const positions = topLevelBlockPositions(view.state, from, to);
+  const positions = citableBlockPositions(view.state, from, to);
   if (positions.length === 0) return false;
 
   const tr = view.state.tr;
@@ -209,7 +208,7 @@ function scrollToBlock(editor: Editor, blockId: string): boolean {
   editor.state.doc.descendants((node, at) => {
     if (pos !== -1) return false;
     if (isBlockIdType(node.type.name) && node.attrs.blockId === blockId) pos = at;
-    return false;
+    return isListBlock(node.type.name);
   });
   if (pos === -1) return false;
   const dom = editor.view.nodeDOM(pos);

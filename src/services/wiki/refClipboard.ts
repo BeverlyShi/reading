@@ -13,6 +13,7 @@
  */
 
 import type { JSONContent } from '@tiptap/react';
+import { isListBlock } from './blockIds';
 import { formatBlockAttrs, parseBlockAttrs } from './remarkWikiBlocks';
 
 /** 私有剪贴板格式：只有本应用认得，外部粘贴不受影响 */
@@ -92,25 +93,34 @@ function canCite(node: JSONContent): boolean {
   return node.type === 'paragraph' || node.type === 'heading';
 }
 
+/** 列表只是外壳：出处逐一对应其中的段落，其他块保持原来的边界。 */
+function clipboardBlocks(nodes: JSONContent[]): JSONContent[] {
+  return nodes.flatMap(node => isListBlock(node.type ?? '') ? clipboardBlocks(node.content ?? []) : [node]);
+}
+
 function withCitation(node: JSONContent, title: string, blockId: string): JSONContent {
   if (!blockId || !canCite(node)) return node;
   return { ...node, content: [...(node.content ?? []), citationNode(title, blockId)] };
 }
 
 /**
- * 给粘贴进来的顶层块补出处角标：块数与来源块数一样就一一对应，
+ * 给粘贴进来的段落补出处角标（包括列表内）：块数与来源块数一样就一一对应，
  * 对不上（选区跨了列表、表格这些）只给最后一个能挂的块补第一段的出处——
  * 宁可少标一处，也不把出处标到不是它的段落上。
  */
 export function appendCitations(nodes: JSONContent[], payload: RefPayload): JSONContent[] {
   if (nodes.length === 0 || payload.blocks.length === 0) return nodes;
-  if (nodes.length === payload.blocks.length) {
-    return nodes.map((node, i) => withCitation(node, payload.title, payload.blocks[i].blockId));
-  }
+  const blocks = clipboardBlocks(nodes);
   let last = -1;
-  nodes.forEach((node, i) => { if (canCite(node)) last = i; });
-  if (last === -1) return nodes;
-  return nodes.map((node, i) => (i === last ? withCitation(node, payload.title, payload.blocks[0].blockId) : node));
+  blocks.forEach((node, i) => { if (canCite(node)) last = i; });
+  let index = 0;
+  const append = (node: JSONContent): JSONContent => {
+    if (isListBlock(node.type ?? '')) return { ...node, content: node.content?.map(append) };
+    const i = index++;
+    const block = blocks.length === payload.blocks.length ? payload.blocks[i] : i === last ? payload.blocks[0] : null;
+    return block ? withCitation(node, payload.title, block.blockId) : node;
+  };
+  return nodes.map(append);
 }
 
 // ── 形态一：引用块 ────────────────────────────────────────────────────────

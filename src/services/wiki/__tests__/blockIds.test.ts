@@ -2,7 +2,7 @@
  * blockIds.test.ts — 段落级块 id 的读写口径（段落引用 · 形态二）
  *
  * 出处角标指到哪一段全靠这几个纯函数：id 长什么样、行尾怎么剥、从一页 markdown 里
- * 怎么把那一段找回来。列表项里的 ` ^xxx` 是字面量，不能被当成块 id——那会让角标指错地方。
+ * 怎么把那一段找回来。列表段落也能被引用，代码与引用块中的字面量仍保留。
  */
 import { describe, it, expect } from 'vitest';
 import {
@@ -75,8 +75,16 @@ describe('findBlockText', () => {
     expect(findBlockText(page, 'zzzz99')).toBeNull();
   });
 
-  it('列表项里的 id 不算', () => {
-    expect(findBlockText(page, 'ffff11')).toBeNull();
+  it('列表项里的 id 指向该段落', () => {
+    expect(findBlockText(page, 'ffff11')).toBe('列表项');
+  });
+
+  it('松散列表中的段落和标题只返回自身，不混入相邻项', () => {
+    const source = '10. 第一段\n\n    第二段 ^abcd12\n\n    ### 标题 ^efgh34\n\n11. 后一项';
+    expect(findBlockText(source, 'abcd12')).toBe('第二段');
+    expect(findBlockText(source, 'efgh34')).toBe('标题');
+    expect(findBlockIndex(source, 'abcd12')).toBe(2);
+    expect(findBlockIndex(source, 'efgh34')).toBe(3);
   });
 });
 
@@ -104,9 +112,9 @@ describe('findBlockIndex', () => {
     expect(findBlockIndex('第一段。\n\n上半句，\n下半句。 ^k3f9a2', 'k3f9a2')).toBe(2);
   });
 
-  it('找不到就是 null（段落已删 / id 落在列表项上）', () => {
+  it('列表项沿用所在块的段号，找不到就是 null', () => {
     expect(findBlockIndex(page, 'zzzz99')).toBeNull();
-    expect(findBlockIndex(page, 'ffff11')).toBeNull();
+    expect(findBlockIndex(page, 'ffff11')).toBe(4);
     expect(findBlockIndex(page, '不是合法 id')).toBeNull();
   });
 });

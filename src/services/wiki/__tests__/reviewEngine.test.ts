@@ -163,11 +163,11 @@ describe('行尾块 id 不算未审查改动（复制带出处会往源段落写
     expect(changes[0].newText).toBe('一段话改了。');
   });
 
-  it('列表项里的 ^abc123 是字面量，照旧参与比较', () => {
+  it('列表段落的块 id 同样不算正文改动', () => {
     const snapshot = '- 写法是 ^abc123\n';
     const current = '- 写法是 ^def456\n';
-    expect(pageReviewState({ reviewSnapshot: snapshot }, current)).toBe('dirty');
-    expect(listChanges({ reviewSnapshot: snapshot }, current)).toHaveLength(1);
+    expect(pageReviewState({ reviewSnapshot: snapshot }, current)).toBe('clean');
+    expect(listChanges({ reviewSnapshot: snapshot }, current)).toHaveLength(0);
   });
 
   it('保留：产出的新快照里块 id 还在（丢了正文的出处角标就全废）', () => {

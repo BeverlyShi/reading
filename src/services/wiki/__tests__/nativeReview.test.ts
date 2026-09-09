@@ -69,6 +69,16 @@ describe('原生主题逐块审阅', () => {
     expect(pageReviewState({ reviewSnapshot: snapshot }, current)).toBe('clean');
   });
 
+  it('复制列表段落只补来源 id，不触发 Markdown 或原生主题的未审阅状态', () => {
+    const before = '10. 第一段\n\n    第二段';
+    const after = before + ' ^abcd12';
+    expect(pageReviewState({ reviewSnapshot: before }, after)).toBe('clean');
+    const list = (blockId?: string): JSONContent => ({ type: 'bulletList', content: [{
+      type: 'listItem', content: [{ ...paragraph('正文'), ...(blockId ? { attrs: { blockId } } : {}) }],
+    }] });
+    expect(pageReviewState({ reviewSnapshot: native([list()]) }, native([list('abcd12')]))).toBe('clean');
+  });
+
   it('旧 Markdown 快照与同内容的迁移文档保持已审阅状态', () => {
     const snapshot = '---\ntitle: 主题\n---\n\n# 标题\n\n正文\n';
     expect(pageReviewState({ reviewSnapshot: snapshot }, serializeNativeTopic(migrateTopicMarkdown(snapshot)))).toBe('clean');
