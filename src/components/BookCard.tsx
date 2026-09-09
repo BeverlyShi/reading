@@ -69,7 +69,7 @@ export function BookCard({ book, sourceRel, onOpen, onRead, onOpenSummary, onRem
         aria-label={`打开资料空间：${book.title}`}
         className="library-folder-trigger relative min-w-0 cursor-pointer rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
-        {/* 未读（见迁移 v100）：红点画在文件夹翻盖的标签舌上（FolderVisual 内），这里只留给读屏的标记；
+        {/* 未读（见迁移 v100）：文件夹整体淡染钴蓝（FolderVisual 内），这里只留给读屏的标记；
             点进资料空间或阅读器即消 */}
         {book.firstOpenedAt == null && <span role="img" aria-label="未读" className="sr-only" />}
         <FolderVisual book={book} unread={book.firstOpenedAt == null} />
