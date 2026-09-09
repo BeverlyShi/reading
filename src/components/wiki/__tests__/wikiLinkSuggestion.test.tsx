@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { JSONContent } from '@tiptap/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyRelations } from '@/services/wiki/frontmatter';
-import { emptyWikiIndex, type WikiPage } from '@/services/wiki/wikiIndex';
+import { buildWikiIndex, emptyWikiIndex, type WikiPage } from '@/services/wiki/wikiIndex';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import type { Book } from '@/types/book';
 import { WikiEditor } from '../WikiEditor';
@@ -42,6 +42,31 @@ describe('引用候选', () => {
       expect.objectContaining({ kind: 'page', reference: expect.objectContaining({ target: concept.rel }) }),
     ]);
   });
+  it('搜索书名直接选择原书，浏览子菜单排除当前文件', () => {
+    const pages = [...index.byRel.values()];
+    const bookHit = referenceCandidates(pages, book.title, library, topic.rel);
+    expect(bookHit).toEqual([expect.objectContaining({
+      kind: 'book-page',
+      reference: expect.objectContaining({ target: `book:${book.id}`, title: book.title }),
+    })]);
+    const sourceHit = referenceCandidates(pages, '', library, source.rel).find(item => item.kind === 'book');
+    expect(sourceHit?.kind === 'book' && sourceHit.entries.map(entry => entry.target)).toEqual(['book:b1', concept.rel]);
+  });
+  it('从实际索引装配来源关联的概念与实体', async () => {
+    const built = await buildWikiIndex({
+      listTree: async () => [
+        'sources/来源.md', 'concepts/概念.md', 'entities/实体.md',
+      ].map(relPath => ({ relPath, name: relPath.split('/').pop()!, isDir: false })),
+      readFile: async rel => rel === 'sources/来源.md'
+        ? '---\nbook_id: b1\n---\n[[概念]] [[实体]]'
+        : rel === 'concepts/概念.md' ? '概念正文' : '实体正文',
+    });
+    const result = referenceCandidates([...built.byRel.values()], '', { books: [book], index: built });
+    const folder = result.find(item => item.kind === 'book');
+    expect(folder?.kind === 'book' && folder.entries.map(entry => entry.target)).toEqual([
+      'book:b1', 'sources/来源.md', 'concepts/概念.md', 'entities/实体.md',
+    ]);
+  });
 });
 
 async function setup() {
@@ -60,12 +85,19 @@ async function setup() {
 describe('编辑器两级引用', () => {
   it('鼠标展开书名后选择概念，保留光标、完整路径及书籍上下文', async () => {
     const { editor } = await setup();
-    fireEvent.mouseEnter(screen.getByRole('menuitem', { name: book.title }));
-    fireEvent.mouseMove(screen.getByRole('menuitem', { name: book.title }));
-    fireEvent.mouseDown(screen.getByRole('menuitem', { name: book.title }));
-    fireEvent.mouseUp(screen.getByRole('menuitem', { name: book.title }));
-    fireEvent.click(screen.getByRole('menuitem', { name: book.title }));
-    const item = await screen.findByRole('menuitem', { name: concept.title });
+    const rootBook = () => within(screen.getByRole('menu', { name: '插入引用' })).getByRole('menuitem', { name: book.title });
+    fireEvent.mouseEnter(rootBook());
+    fireEvent.mouseMove(rootBook());
+    fireEvent.mouseDown(rootBook());
+    fireEvent.mouseUp(rootBook());
+    fireEvent.click(rootBook());
+    const submenu = await waitFor(() => {
+      const element = document.querySelector('[data-slot="dropdown-menu-sub-content"]');
+      expect(element).not.toBeNull();
+      return element as HTMLElement;
+    });
+    expect(within(submenu).getByRole('menuitem', { name: book.title })).toBeInTheDocument();
+    const item = within(submenu).getByRole('menuitem', { name: concept.title });
     expect(document.activeElement).toBe(editor.view.dom);
     fireEvent.mouseDown(item);
     await waitFor(() => expect(screen.queryByRole('menu', { name: '插入引用' })).not.toBeInTheDocument());
@@ -82,7 +114,7 @@ describe('编辑器两级引用', () => {
     const { editor, onOpenBook, container } = await setup();
     fireEvent.keyDown(editor.view.dom, { key: 'ArrowDown' });
     fireEvent.keyDown(editor.view.dom, { key: 'ArrowRight' });
-    await screen.findByRole('menuitem', { name: '引用原书' });
+    await waitFor(() => expect(within(screen.getByRole('menu', { name: '插入引用' })).getByRole('menuitem', { name: book.title })).toBeInTheDocument());
     expect(document.activeElement).toBe(editor.view.dom);
     fireEvent.keyDown(editor.view.dom, { key: 'Enter' });
     await waitFor(() => expect(screen.queryByRole('menu', { name: '插入引用' })).not.toBeInTheDocument());
@@ -92,19 +124,36 @@ describe('编辑器两级引用', () => {
   });
   it('展开后继续输入可搜索知识页，Escape 关闭后正文仍可继续输入', async () => {
     const { editor } = await setup();
-    fireEvent.mouseEnter(screen.getByRole('menuitem', { name: book.title }));
-    fireEvent.mouseMove(screen.getByRole('menuitem', { name: book.title }));
-    fireEvent.mouseDown(screen.getByRole('menuitem', { name: book.title }));
-    fireEvent.mouseUp(screen.getByRole('menuitem', { name: book.title }));
-    fireEvent.click(screen.getByRole('menuitem', { name: book.title }));
-    await screen.findByRole('menuitem', { name: '引用原书' });
+    const rootBook = () => within(screen.getByRole('menu', { name: '插入引用' })).getByRole('menuitem', { name: book.title });
+    fireEvent.mouseEnter(rootBook());
+    fireEvent.mouseMove(rootBook());
+    fireEvent.mouseDown(rootBook());
+    fireEvent.mouseUp(rootBook());
+    fireEvent.click(rootBook());
+    const submenu = await waitFor(() => {
+      const element = document.querySelector('[data-slot="dropdown-menu-sub-content"]');
+      expect(element).not.toBeNull();
+      return element as HTMLElement;
+    });
+    expect(within(submenu).getByRole('menuitem', { name: book.title })).toBeInTheDocument();
     await act(async () => { editor.commands.insertContent('锚定'); });
     const menu = await screen.findByRole('menu', { name: '插入引用' });
     expect(within(menu).getByRole('menuitem', { name: /锚定效应/ })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: '引用原书' })).not.toBeInTheDocument();
+    expect(within(menu).queryByRole('menuitem', { name: book.title })).not.toBeInTheDocument();
     fireEvent.keyDown(editor.view.dom, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('menu', { name: '插入引用' })).not.toBeInTheDocument());
     await act(async () => { editor.commands.insertContent('后续'); });
     expect(editor.getText()).toContain('后续');
+  });
+
+  it('搜索原书后按 Enter 直接插入原书链接，不展开文件夹', async () => {
+    const { editor } = await setup();
+    await act(async () => { editor.commands.insertContent(book.title); });
+    const menu = await screen.findByRole('menu', { name: '插入引用' });
+    expect(within(menu).getByRole('menuitem', { name: new RegExp(book.title) })).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="dropdown-menu-sub-content"]')).toBeNull();
+    fireEvent.keyDown(editor.view.dom, { key: 'Enter' });
+    await waitFor(() => expect(screen.queryByRole('menu', { name: '插入引用' })).not.toBeInTheDocument());
+    expect((editor.getJSON() as JSONContent).content?.[0].content?.[1].attrs?.target).toBe('book:b1');
   });
 });

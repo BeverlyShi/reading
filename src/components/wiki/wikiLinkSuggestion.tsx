@@ -7,12 +7,18 @@ import { Menu as MenuPrimitive } from '@base-ui/react/menu';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import {
   DropdownMenu, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
-  DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
+  DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
 } from '@/components/ui/dropdown-menu';
 import { TYPE_META, typeDotClass } from './wikiVisuals';
 import { referenceAttrs, referenceCandidates, type ReferenceCandidate, type ReferenceLibrary, type ReferenceTarget } from './wikiLinkCandidates';
 
 export { matchPages } from './wikiLinkCandidates';
+
+const entryGroupLabel: Record<string, string> = {
+  '来源笔记': '来源页',
+  '概念': '概念页',
+  '实体': '实体页',
+};
 
 export function ReferenceSuggestionList({ items, active, opened, childActive, onActive, onOpen, onPick, anchor }: {
   items: ReferenceCandidate[];
@@ -33,17 +39,23 @@ export function ReferenceSuggestionList({ items, active, opened, childActive, on
         className="max-h-[min(360px,60vh)] w-72 max-w-[calc(100vw-16px)] overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
         {!items.length && <p className="px-2 py-2 text-xs text-muted-foreground">没有匹配的主题或资料</p>}
         {items.map((item, i) => {
-          const group = item.kind === 'book' ? '资料库' : item.page.type === 'question' ? '主题' : '知识页';
+          const group = item.kind !== 'page' || item.page.type !== 'question' ? '资料库' : '主题';
           const previous = items[i - 1];
-          const previousGroup = previous?.kind === 'book' ? '资料库' : previous?.page.type === 'question' ? '主题' : '知识页';
-          return <div key={item.kind === 'book' ? `book:${item.book.id}` : item.page.rel}>
+          const previousGroup = previous && (previous.kind !== 'page' || previous.page.type !== 'question') ? '资料库' : '主题';
+          const key = item.kind === 'book' || item.kind === 'book-page' ? `book:${item.book.id}` : item.page.rel;
+          return <div key={key}>
+            {i > 0 && group !== previousGroup && <DropdownMenuSeparator />}
             {(i === 0 || group !== previousGroup) && <div className="px-2 py-1 text-xs text-muted-foreground">{group}</div>}
-            {item.kind === 'page' ? <button type="button" role="menuitem" data-reference-active={active === i || undefined} title={item.page.rel}
+            {item.kind === 'page' || item.kind === 'book-page' ? <button type="button" role="menuitem" data-reference-active={active === i || undefined}
+              title={item.kind === 'page' ? `${item.page.rel}${item.books?.length ? ` · ${item.books.map(book => book.title).join('、')}` : ''}` : item.book.title}
               onMouseEnter={() => { onActive(i); onOpen(null); }}
               onMouseDown={event => { event.preventDefault(); onPick(item.reference); }}
               className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] ${i === active ? 'bg-accent' : 'hover:bg-accent'}`}>
-              <span className={typeDotClass(item.page.type)} /><span className="min-w-0 flex-1 truncate">{item.page.title}</span>
-              <span className="shrink-0 text-[11px] text-muted-foreground">{TYPE_META[item.page.type].label}</span>
+              {item.kind === 'book-page' ? <BookOpen /> : <span className={typeDotClass(item.page.type)} />}
+              <span className="min-w-0 flex-1 truncate">{item.kind === 'book-page' ? item.book.title : item.page.title}</span>
+              <span className="max-w-[45%] shrink-0 truncate text-right text-[11px] text-muted-foreground">
+                {item.kind === 'book-page' ? '原书' : `${TYPE_META[item.page.type].label}${item.books?.length ? ` · ${item.books.map(book => book.title).join('、')}` : ''}`}
+              </span>
             </button> : <DropdownMenuSub open={opened === i} highlightItemOnHover={false}
               onOpenChange={value => { if (value) { onActive(i); onOpen(i); } else if (opened === i) onOpen(null); }}>
               <DropdownMenuSubTrigger data-reference-active={active === i || undefined} title={item.book.title} className={`w-full px-2 py-1.5 text-[13px] ${i === active ? 'bg-accent' : ''}`}
@@ -55,12 +67,12 @@ export function ReferenceSuggestionList({ items, active, opened, childActive, on
               <DropdownMenuSubContent finalFocus={false} className="max-h-[min(360px,60vh)] w-72 max-w-[calc(100vw-16px)] overflow-y-auto"
                 onMouseDown={event => event.preventDefault()}>
                 {[...new Set(item.entries.map(entry => entry.group))].map(label => <DropdownMenuGroup key={label}>
-                  <DropdownMenuLabel>{label}</DropdownMenuLabel>
+                  <DropdownMenuLabel>{entryGroupLabel[label] ?? label}</DropdownMenuLabel>
                   {item.entries.map((entry, j) => entry.group === label && <DropdownMenuItem key={entry.target}
                     title={entry.target} className={childActive === j ? 'bg-accent' : 'hover:bg-accent'}
                     onMouseDown={event => { event.preventDefault(); onPick(entry); }}>
                     {entry.type === 'book' ? <BookOpen /> : <span className={typeDotClass(entry.type)} />}
-                    <span className="truncate">{entry.type === 'book' ? '引用原书' : entry.title}</span>
+                    <span className="truncate">{entry.title}</span>
                   </DropdownMenuItem>)}
                 </DropdownMenuGroup>)}
               </DropdownMenuSubContent>
@@ -157,7 +169,7 @@ export function createWikiLinkSuggestion(
               return true;
             }
             if (event.key === 'Enter') {
-              if (item.kind === 'page') pick(item.reference);
+              if (item.kind === 'page' || item.kind === 'book-page') pick(item.reference);
               else if (opened === active && childActive !== null) pick(item.entries[childActive]);
               else { opened = active; childActive = 0; draw(); }
               return true;
