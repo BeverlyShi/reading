@@ -749,4 +749,33 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       DROP TABLE IF EXISTS ai_conversations;
     `,
   },
+  {
+    // v100: 资料的「未读」位（资料库未读提示）。新导入的资料在用户点开之前算未读，
+    //  资料库 tab 与书卡上各亮一个小红点，点开即消。
+    //
+    //  语义：first_opened_at IS NULL = 未读；一旦点开（进资料空间或进阅读器）写入时间戳，
+    //  之后不再回退。选「首次打开时间」而不是布尔位，是因为时间戳还能顺带回答「这本什么时候
+    //  第一次被翻开」，成本一样。新导入的行天然为 NULL——所有 INSERT INTO books 都是显式列
+    //  清单，不写这列。
+    //
+    //  只放 ALTER TABLE ADD COLUMN，好让 migrate() 的重放幂等窄验证兜得住（见 v70 注释）；
+    //  存量回填是 DML，另起 v101。
+    version: 100,
+    sql: `
+      ALTER TABLE books ADD COLUMN first_opened_at INTEGER;
+    `,
+  },
+  {
+    // v101: 存量资料一律算已读（承接 v100）。回填 created_at——老库没记过真实的首次打开时间，
+    //  用「添加时间」近似即可；不回填的话升级后整个书库突然全是红点。
+    //
+    //  与 v100 分开是为了重放：v100 是纯 ADD COLUMN，拨回版本重放走 duplicate column 窄验证；
+    //  这条只有 DML，重放不报错。代价是重放会把「升级后新导入、还没点开」的资料也一并标成已读
+    //  （红点消失）。重放只出现在多分支共用开发库把 schema_version 拨回去的场景，丢的是几个
+    //  红点，不动正文数据，接受。
+    version: 101,
+    sql: `
+      UPDATE books SET first_opened_at = created_at WHERE first_opened_at IS NULL;
+    `,
+  },
 ];

@@ -79,6 +79,8 @@ function App() {
     if (view.page === 'bookSpace' && !await bookSpaceNavigation.current?.flush()) return;
     const book = useBookStore.getState().books.find(b => b.id === bookId);
     if (!book) return;
+    // 点了就算读过（未读红点消失），即便转写没完成、这次进不去阅读器
+    useBookStore.getState().markOpened(bookId);
     if (book.format === 'transcript' && !book.transcriptReady) {
       toast('转写完成后即可阅读');
       return;
@@ -168,7 +170,10 @@ function App() {
             )}
             {view.page === 'tab' && view.tab === 'library' && (
               <LibraryPage
-                onOpenBookSpace={bookId => nav.push({ page: 'bookSpace', bookId })}
+                onOpenBookSpace={bookId => {
+                  useBookStore.getState().markOpened(bookId);
+                  nav.push({ page: 'bookSpace', bookId });
+                }}
                 onOpenBook={openBookFromSidebar}
                 onOpenWikiPage={rel => void openWikiPage(rel)}
                 onImport={openImport}

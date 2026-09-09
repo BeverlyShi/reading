@@ -12,6 +12,14 @@
   pointer-events: none;
 }
 
+/* 未读（见迁移 v100）：底、磨砂翻盖、描边一起往品牌钴蓝偏一点——「还没拆封」的新文件；
+   点开后类名摘掉即恢复白色。封面纸的类型色（EPUB 蓝灰 / PDF 橙棕）不动。 */
+.library-folder--unread {
+  --folder-back: color-mix(in srgb, var(--primary) 10%, #fff);
+  --folder-glass: color-mix(in srgb, var(--primary) 22%, rgb(245 245 245 / 70%));
+  --folder-edge: color-mix(in srgb, var(--primary) 55%, #d4d4d4);
+}
+
 .dark .library-folder {
   --folder-back: #161616;
   --folder-glass: rgb(41 41 41 / 38%);
