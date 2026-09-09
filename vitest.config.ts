@@ -1,6 +1,8 @@
 import { defineConfig } from 'vitest/config';
+import { searchForWorkspaceRoot } from 'vite';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'url';
+import fs from 'node:fs';
 import path from 'path';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -10,7 +12,19 @@ const katexCssForRehype = createRequire(
   createRequire(import.meta.url).resolve('rehype-katex'),
 ).resolve('katex/dist/katex.min.css');
 
+// worktree（pnpm dev:branch）里的 node_modules 是软链到主仓库的，Vite 7 校验 fs.allow
+// 用的是 realpath，落在 worktree root 之外，于是 `tailwindcss/preflight.css?raw` 这类
+// 直接读包内文件的导入会被拒（Denied ID）。主仓库 realpath 就在 root 里，天然不受影响。
+// 这里把 node_modules 的真实位置补进白名单，两边都能跑。
+const nodeModulesRealpath = fs.realpathSync(path.resolve(__dirname, 'node_modules'));
+
 export default defineConfig({
+  server: {
+    fs: {
+      // 显式设 allow 会覆盖默认的 workspace root，所以要把它一并带上。
+      allow: [searchForWorkspaceRoot(__dirname), nodeModulesRealpath],
+    },
+  },
   resolve: {
     alias: {
       // 与 vite.config.ts 同一条理由（见那边的注释）：@reading/core 一律解析到当前检出
