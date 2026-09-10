@@ -364,6 +364,25 @@
   margin: 0;
 }
 
+/* ── 资料库内容区两档（书架 / 订阅）交叉淡入 ─────────────────────────
+   两档一直挂着不销毁重建，切档只换可见性：来回切不闪空白，订阅那档也不重新拉数据。
+   隐藏那档要等淡出走完再 visibility:hidden（延迟 = 淡出时长），否则半透明的一瞬间
+   就被从布局里抹掉，看着像硬切；hidden 之后它既接不到点击也进不了 tab 序列。 */
+.library-section-pane {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.15s ease, visibility 0s;
+}
+.library-section-pane[aria-hidden='true'] {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.15s ease, visibility 0s linear 0.15s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .library-section-pane,
+  .library-section-pane[aria-hidden='true'] { transition: none; }
+}
+
 * {
   border-color: var(--border);
   outline-color: var(--ring);

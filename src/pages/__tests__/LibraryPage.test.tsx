@@ -178,15 +178,26 @@ describe('LibraryPage', () => {
     expect(state.importBooks).toHaveBeenCalledOnce();
   });
 
-  it('切到订阅档换掉书网格与右侧动作，订阅有未看条目时亮红点', () => {
+  it('切到订阅档只换可见的那一档，书网格留在 DOM 里被藏起来，订阅有未看条目时亮红点', () => {
     state.feedItems = [{ feedId: 'feed-1', status: 'unseen' }];
     const { container } = renderPage();
+    const shelfPane = container.querySelector('[data-section="shelf"]')!;
+    const subsPane = container.querySelector('[data-section="subscriptions"]')!;
 
     expect(screen.getByRole('img', { name: '有未看内容' })).toBeInTheDocument();
+    expect(shelfPane).toHaveAttribute('aria-hidden', 'false');
+    expect(subsPane).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getByText(/订阅内容/)).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole('tab', { name: /订阅/ }));
 
-    expect(screen.getByText(/订阅内容/)).toBeInTheDocument();
-    expect(container.querySelector('.grid-cols-5')).toBeNull();
+    // 两档同时挂着：书网格不销毁重建，只是藏起来（不可见、不抢焦点）
+    expect(container.querySelector('.grid-cols-5')).not.toBeNull();
+    expect(shelfPane).toHaveAttribute('aria-hidden', 'true');
+    expect(shelfPane).toHaveAttribute('inert');
+    expect(subsPane).toHaveAttribute('aria-hidden', 'false');
+    expect(subsPane).not.toHaveAttribute('inert');
+    // 右侧那两个动作还是跟着档位换
     expect(screen.queryByRole('button', { name: '导入' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '刷新' }));
     expect(state.refreshNow).toHaveBeenCalledOnce();
@@ -199,8 +210,9 @@ describe('LibraryPage', () => {
     fireEvent.click(screen.getByRole('tab', { name: /订阅/ }));
     view.unmount();
 
-    renderPage();
-    expect(screen.getByText(/订阅内容/)).toBeInTheDocument();
+    const { container } = renderPage();
+    expect(container.querySelector('[data-section="subscriptions"]')).toHaveAttribute('aria-hidden', 'false');
+    expect(container.querySelector('[data-section="shelf"]')).toHaveAttribute('aria-hidden', 'true');
   });
 
   it('排序函数支持最新到最旧与最旧到最新', () => {

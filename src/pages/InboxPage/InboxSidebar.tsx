@@ -141,7 +141,7 @@ export function InboxSidebar({ feeds, unseenIds, selectedFeedId, managerActive, 
 
   return (
     <aside aria-label="订阅源" className="flex h-full w-[248px] shrink-0 flex-col border-r border-border/40 bg-sidebar max-sm:h-auto max-sm:max-h-[40%] max-sm:w-full max-sm:border-r-0 max-sm:border-b">
-      <ScrollArea className="min-h-0 flex-1 px-1 pt-3">
+      <ScrollArea className="min-h-0 flex-1 px-1 pt-4 lg:pt-6">
         <SidebarGroup>
           <SidebarGroupLabel>订阅源</SidebarGroupLabel>
           <SidebarGroupContent>

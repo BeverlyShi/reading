@@ -159,8 +159,15 @@ export function LibraryPage({
         )}
       </div>
 
-      {section === 'shelf' ? (
-        <div className="flex-1 min-h-0 overflow-y-auto px-6 pt-6 pb-10 animate-in fade-in duration-200">
+      {/* 两档一直挂着，切档只换可见性（见 App.css 的 .library-section-pane）：
+          来回切不闪空白，订阅那档也不会重新拉一遍数据 */}
+      <div className="relative min-h-0 flex-1">
+        <div
+          data-section="shelf"
+          aria-hidden={section !== 'shelf'}
+          inert={section !== 'shelf'}
+          className="library-section-pane absolute inset-0 overflow-y-auto px-6 pt-6 pb-10"
+        >
           {shelfBooks.length === 0 ? (
             <div className="max-w-[420px] rounded-2xl border border-dashed border-border p-6 flex flex-col items-start gap-2">
               <div className="text-sm font-semibold">还没有资料</div>
@@ -191,9 +198,14 @@ export function LibraryPage({
             </div>
           )}
         </div>
-      ) : (
-        // 订阅档整块交给收件箱那一屏：左栏订阅源常驻，只换右栏（列表 / 管理 / 正文）
-        <div className="mt-5 flex min-h-0 flex-1 border-t border-border/40 animate-in fade-in duration-200">
+        {/* 订阅档整块交给收件箱那一屏：左栏订阅源常驻，只换右栏（列表 / 管理 / 正文）。
+            双栏直接从工具行下面开始，不隔线也不留空带，两栏各自的标题自己留间距 */}
+        <div
+          data-section="subscriptions"
+          aria-hidden={section !== 'subscriptions'}
+          inert={section !== 'subscriptions'}
+          className="library-section-pane absolute inset-0 flex"
+        >
           <InboxPage
             view={inboxView}
             itemId={inboxItemId}
@@ -204,7 +216,7 @@ export function LibraryPage({
             onOpenSavedBook={onOpenSavedFeedBook}
           />
         </div>
-      )}
+      </div>
 
       <AddSourceDialog open={addSourceOpen} onOpenChange={setAddSourceOpen} />
 
