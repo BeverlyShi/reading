@@ -1,5 +1,8 @@
 /**
- * FeedItemReaderPage — 收件箱条目的阅读页（技术方案 §5.2）。
+ * FeedItemReaderPane — 收件箱条目的正文（技术方案 §5.2，批七改成右栏）。
+ *
+ * 它是收件箱那一屏的右栏内容，不是独立一页：左栏订阅源始终在旁边，外层壳（内边距、
+ * 820px 宽度）由 InboxPage 统一给，这里只从面包屑行开始画。
  *
  * 正文用资料库同一个 ArticleReader 渲染，但**这一条不在库里**：喂进去的是个临时 Book
  * （id 形如 `feed:<itemId>`），正文由 props 直接给，进度只落在内存里。只看不划就不留任何
@@ -10,9 +13,9 @@
  * 上，最后原地把这一屏换成资料阅读器。用户感知是面包屑从「收件箱 › 来源 › 标题」变成
  * 「资料库 › 标题」，位置不跳。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { ExternalLink } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
 import { toast } from 'sonner';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { ArticleReader } from '@/components/ArticleReader';
@@ -48,8 +51,13 @@ function isWord(text: string): boolean {
   return text.trim().split(/\s+/).length <= 4;
 }
 
-export function FeedItemReaderPage({ itemId, onOpenInbox, onOpenSavedBook }: {
+export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenInbox, onOpenSavedBook }: {
   itemId: string;
+  /** 上一篇 / 下一篇：列表里紧邻的两条，到头为 null（按钮禁用）。 */
+  prevId: string | null;
+  nextId: string | null;
+  /** 换条目（横跳，不堆返回栈——见 App 的 openFeedItem）。 */
+  onOpenItem: (itemId: string) => void;
   /** 回列表；带 feedId 时顺便把左栏切到那个源（面包屑中间那一段）。 */
   onOpenInbox: (feedId?: string) => void;
   /** 一划即收之后原地换成资料阅读器。 */
@@ -68,6 +76,7 @@ export function FeedItemReaderPage({ itemId, onOpenInbox, onOpenSavedBook }: {
   const apiKey = useTranslationStore(s => s.apiKey);
   const loadApiKey = useTranslationStore(s => s.loadApiKey);
 
+  const paneRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   // 当前段落只在内存里跟着走：这条还没进库，没有 reading_progress 可写（§5.2）。
   // 一划即收那一刻它就是「接着读」的锚点。
@@ -79,6 +88,20 @@ export function FeedItemReaderPage({ itemId, onOpenInbox, onOpenSavedBook }: {
   useEffect(() => { void loadApiKey(); }, [loadApiKey]);
   // 离开这一屏（含换条目）时收掉气泡，免得它飘在下一屏上
   useEffect(() => () => { closeBubble(); }, [itemId, closeBubble]);
+  // 打开就把焦点落到右栏，不必先点一下正文才能用 j/k 翻篇
+  useEffect(() => { paneRef.current?.focus({ preventScroll: true }); }, [itemId]);
+
+  // j/→ 下一篇、k/← 上一篇；在输入框里打字不算翻篇，带修饰键的组合也让给系统。
+  const handleKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if ((e.target as HTMLElement | null)?.closest('input, textarea, [contenteditable="true"]')) return;
+    const to = e.key === 'j' || e.key === 'ArrowRight' ? nextId
+      : e.key === 'k' || e.key === 'ArrowLeft' ? prevId
+        : null;
+    if (!to) return;
+    e.preventDefault();
+    onOpenItem(to);
+  }, [nextId, prevId, onOpenItem]);
 
   const book = useMemo(
     () => (item ? toTempBook(item.id, item.title, item.link) : null),
@@ -199,7 +222,7 @@ export function FeedItemReaderPage({ itemId, onOpenInbox, onOpenSavedBook }: {
 
   if (!item || !book) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-4 text-sm text-muted-foreground">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 text-sm text-muted-foreground">
         <p role="status">这条内容已不在收件箱里。</p>
         <Button variant="outline" onClick={() => onOpenInbox()}>返回收件箱</Button>
       </div>
@@ -212,89 +235,99 @@ export function FeedItemReaderPage({ itemId, onOpenInbox, onOpenSavedBook }: {
   const containerHeight = getReaderHeight(contentRef.current);
 
   return (
-    <div className="flex h-full min-h-0 flex-col p-4 lg:p-6">
-      <div className="mx-auto flex min-h-0 w-full max-w-[820px] flex-1 flex-col">
-        <div className="mb-3 flex min-h-10 shrink-0 items-center gap-3 py-1">
-          <Breadcrumb
-            className="flex-1"
-            items={[
-              { label: '收件箱', onClick: () => onOpenInbox() },
-              { label: feed?.title ?? '未知来源', onClick: () => onOpenInbox(item.feedId) },
-              { label: item.title },
-            ]}
-          />
-          {saved ? (
-            <span className="flex items-center gap-2 text-xs text-muted-foreground">
-              已收录
-              {item.savedBookId && (
-                <button
-                  type="button"
-                  className="rounded-sm text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-                  onClick={() => onOpenSavedBook(item.savedBookId!)}
-                >
-                  在资料库中查看
-                </button>
-              )}
-            </span>
-          ) : (
-            <Button size="sm" disabled={saving} onClick={() => void collect()}>
-              {saving ? '收录中…' : '收进资料库'}
-            </Button>
-          )}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => { void ignore(item.id).then(() => onOpenInbox()); }}
-          >
-            忽略
+    // tabIndex 让点进正文的鼠标停在这块上（点不可聚焦的元素会聚焦最近的可聚焦祖先），
+    // 翻篇快捷键才有地方接得住。
+    <div ref={paneRef} tabIndex={-1} onKeyDown={handleKeyDown} className="flex min-h-0 flex-1 flex-col outline-none">
+      <div className="mb-3 flex min-h-10 shrink-0 items-center gap-3 py-1">
+        <Breadcrumb
+          className="flex-1"
+          items={[
+            { label: '收件箱', onClick: () => onOpenInbox() },
+            { label: feed?.title ?? '未知来源', onClick: () => onOpenInbox(item.feedId) },
+            { label: item.title },
+          ]}
+        />
+        <div className="flex shrink-0 items-center gap-1">
+          <Button variant="outline" size="icon-sm" title="上一篇" aria-label="上一篇"
+            disabled={!prevId} onClick={() => { if (prevId) onOpenItem(prevId); }}>
+            <ChevronLeft />
+          </Button>
+          <Button variant="outline" size="icon-sm" title="下一篇" aria-label="下一篇"
+            disabled={!nextId} onClick={() => { if (nextId) onOpenItem(nextId); }}>
+            <ChevronRight />
           </Button>
         </div>
-        <Card className="min-h-0 flex-1 gap-0 overflow-hidden rounded-lg py-0 shadow-none ring-border/40">
-          {item.contentHtml ? (
-            <div ref={contentRef} className="relative h-full min-h-0">
-              <ArticleReader
-                key={item.id}
-                book={book}
-                html={item.contentHtml}
-                settings={READER_SETTINGS_DEFAULTS}
-                onProgress={handleProgress}
-                onSelect={handleSelected}
-              />
-              {bubble.showActionBar && (
-                <SelectionActionBar
-                  x={bubble.x}
-                  y={bubble.y}
-                  yBottom={bubble.yBottom}
-                  containerWidth={containerWidth}
-                  containerHeight={containerHeight}
-                  onTranslate={() => void runTranslate()}
-                  onSave={() => void saveHighlight()}
-                />
-              )}
-              <TranslationBubble
-                bubble={bubble}
+        {saved ? (
+          <span className="flex items-center gap-2 text-xs text-muted-foreground">
+            已收录
+            {item.savedBookId && (
+              <button
+                type="button"
+                className="rounded-sm text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                onClick={() => onOpenSavedBook(item.savedBookId!)}
+              >
+                在资料库中查看
+              </button>
+            )}
+          </span>
+        ) : (
+          <Button size="sm" disabled={saving} onClick={() => void collect()}>
+            {saving ? '收录中…' : '收进资料库'}
+          </Button>
+        )}
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => { void ignore(item.id).then(() => onOpenInbox()); }}
+        >
+          忽略
+        </Button>
+      </div>
+      <Card className="min-h-0 flex-1 gap-0 overflow-hidden rounded-lg py-0 shadow-none ring-border/40">
+        {item.contentHtml ? (
+          <div ref={contentRef} className="relative h-full min-h-0">
+            <ArticleReader
+              key={item.id}
+              book={book}
+              html={item.contentHtml}
+              settings={READER_SETTINGS_DEFAULTS}
+              onProgress={handleProgress}
+              onSelect={handleSelected}
+            />
+            {bubble.showActionBar && (
+              <SelectionActionBar
+                x={bubble.x}
+                y={bubble.y}
+                yBottom={bubble.yBottom}
                 containerWidth={containerWidth}
                 containerHeight={containerHeight}
-                onSave={saveTranslated}
-                onClose={closeBubble}
-                onRetry={() => void retryTranslate()}
+                onTranslate={() => void runTranslate()}
+                onSave={() => void saveHighlight()}
               />
-            </div>
-          ) : (
-            <div className="mx-auto max-w-[720px] px-8 py-10">
-              <h1 className="text-xl font-semibold leading-relaxed">{item.title}</h1>
-              <p className="mt-4 text-[15px] leading-relaxed text-muted-foreground">
-                {item.summary ?? '这个源只给了标题，正文要到原文去看。'}
-              </p>
-              {item.link && (
-                <Button variant="link" className="mt-4 px-0" onClick={openOriginal}>
-                  <ExternalLink />在浏览器打开原文
-                </Button>
-              )}
-            </div>
-          )}
-        </Card>
-      </div>
+            )}
+            <TranslationBubble
+              bubble={bubble}
+              containerWidth={containerWidth}
+              containerHeight={containerHeight}
+              onSave={saveTranslated}
+              onClose={closeBubble}
+              onRetry={() => void retryTranslate()}
+            />
+          </div>
+        ) : (
+          <div className="mx-auto max-w-[720px] px-8 py-10">
+            <h1 className="text-xl font-semibold leading-relaxed">{item.title}</h1>
+            <p className="mt-4 text-[15px] leading-relaxed text-muted-foreground">
+              {item.summary ?? '这个源只给了标题，正文要到原文去看。'}
+            </p>
+            {item.link && (
+              <Button variant="link" className="mt-4 px-0" onClick={openOriginal}>
+                <ExternalLink />在浏览器打开原文
+              </Button>
+            )}
+          </div>
+        )}
+      </Card>
     </div>
   );
 }

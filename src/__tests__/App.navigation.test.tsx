@@ -89,21 +89,20 @@ vi.mock('@/pages/FullScreenReaderPage', () => ({
   ),
 }));
 vi.mock('@/pages/OutputDocPage', () => ({ OutputDocPage: () => <div>输出编辑器</div> }));
+// 三种视图都在收件箱那一屏里，左栏（这里用一行字代表）不随视图消失。
 vi.mock('@/pages/InboxPage', () => ({
-  InboxPage: ({ view, onOpenItem, onOpenManager, onOpenInbox }: {
-    view?: string; onOpenItem: (id: string) => void; onOpenManager: () => void; onOpenInbox: (feedId?: string | null) => void;
+  InboxPage: ({ view, itemId, onOpenItem, onOpenManager, onOpenInbox }: {
+    view?: string; itemId?: string;
+    onOpenItem: (id: string) => void; onOpenManager: () => void; onOpenInbox: (feedId?: string | null) => void;
   }) => (
     <div>
-      {view === 'manager' ? '订阅源管理' : '收件箱内容'}
+      <span>订阅源左栏</span>
+      {view === 'manager' ? '订阅源管理' : view === 'item' ? `条目正文 ${itemId}` : '收件箱内容'}
       <button onClick={() => onOpenItem('item-1')}>打开条目</button>
       <button onClick={onOpenManager}>管理订阅源</button>
       <button onClick={() => onOpenInbox(null)}>回收件箱列表</button>
+      <button onClick={() => onOpenInbox()}>回收件箱</button>
     </div>
-  ),
-}));
-vi.mock('@/pages/InboxPage/FeedItemReaderPage', () => ({
-  FeedItemReaderPage: ({ itemId, onOpenInbox }: { itemId: string; onOpenInbox: (feedId?: string) => void }) => (
-    <div>条目正文 {itemId}<button onClick={() => onOpenInbox()}>回收件箱</button></div>
   ),
 }));
 
@@ -197,11 +196,13 @@ describe('顶部主导航', () => {
     expect(state.confirm).not.toHaveBeenCalled();
     expect(within(screen.getByRole('tabpanel')).getByText('学习主题详情')).toBeInTheDocument();
   });
-  it('收件箱条目压栈打开，面包屑回收件箱那一层', async () => {
+  it('收件箱条目压栈打开，左栏还在，面包屑回收件箱那一层', async () => {
     render(<App />);
     fireEvent.click(tab('收件箱'));
     fireEvent.click(await screen.findByText('打开条目'));
-    expect(screen.getByText(/条目正文/)).toBeInTheDocument();
+    expect(screen.getByText(/条目正文 item-1/)).toBeInTheDocument();
+    // 读正文仍是收件箱那一屏：左栏订阅源常驻（批七）
+    expect(screen.getByText('订阅源左栏')).toBeInTheDocument();
     expect(tab('收件箱')).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(screen.getByText('回收件箱'));
     expect(await screen.findByText('收件箱内容')).toBeInTheDocument();

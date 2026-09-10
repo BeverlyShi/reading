@@ -5,7 +5,6 @@ import { WikiPage } from './pages/WikiPage';
 import { QuestionsPage } from './pages/QuestionsPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { InboxPage } from './pages/InboxPage';
-import { FeedItemReaderPage } from './pages/InboxPage/FeedItemReaderPage';
 import { BookSpacePage } from './pages/BookSpacePage';
 import type { WikiPageNavigation } from './pages/WikiPage';
 import { OutputDocPage } from './pages/OutputDocPage';
@@ -36,7 +35,7 @@ type AppView =
   | { page: 'bookSpace'; bookId: string; selectedRoot?: string | null; selectedRel?: string | null }
   // 整屏阅读沿用导航栈，返回打开原文时所在的主题、资料库或书籍空间。
   | { page: 'reader'; bookId: string }
-  // 收件箱条目：临时 Book 喂 ArticleReader，条目本身不在库里（见 FeedItemReaderPage）。
+  // 收件箱条目：临时 Book 喂 ArticleReader，条目本身不在库里（见 FeedItemReaderPane）。
   | { page: 'feedItem'; itemId: string }
   // 订阅源管理：收件箱左栏「管理订阅源」压栈进来，仍是收件箱那一屏（只换右栏内容）。
   | { page: 'feedManager' }
@@ -201,20 +200,15 @@ function App() {
             />
           ) : null}
           <div id="app-page-panel" role="tabpanel" aria-labelledby={`app-tab-${activeTab}`} className="flex-1 min-h-0 overflow-hidden">
-            {((view.page === 'tab' && view.tab === 'inbox') || view.page === 'feedManager') && (
+            {/* 列表 / 订阅源管理 / 条目正文都是收件箱那一屏，左栏常驻，只换右栏。 */}
+            {((view.page === 'tab' && view.tab === 'inbox') || view.page === 'feedManager' || view.page === 'feedItem') && (
               <InboxPage
-                view={view.page === 'feedManager' ? 'manager' : 'list'}
+                view={view.page === 'feedManager' ? 'manager' : view.page === 'feedItem' ? 'item' : 'list'}
+                itemId={view.page === 'feedItem' ? view.itemId : undefined}
                 onOpenItem={openFeedItem}
                 onOpenManager={openFeedManager}
                 onOpenInbox={openInboxRoot}
                 onOpenBook={openBookFromSidebar}
-              />
-            )}
-            {view.page === 'feedItem' && (
-              <FeedItemReaderPage
-                key={view.itemId}
-                itemId={view.itemId}
-                onOpenInbox={openInboxRoot}
                 onOpenSavedBook={openSavedFeedBook}
               />
             )}
