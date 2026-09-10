@@ -5,7 +5,8 @@
  * 纯 Tailwind 3D 变换 + 一个书脊反光的渐变叠层，零依赖，悬停时向左翻 30°。
  *
  * 正面默认是 22 色里的一档渐变加 children（书名/作者）；传了 cover 就整块铺封面图，
- * 书脊、厚度、阴影、悬停旋转都不变。
+ * 书脊、厚度、阴影、悬停旋转都不变。overlay 是压在封面图之上的自由层（渐变、角标），
+ * 有没有 cover 都会渲染。
  */
 
 import type { ReactNode } from 'react';
@@ -75,6 +76,7 @@ export function Book({
   radius = 'md',
   shadowSize = 'lg',
   cover,
+  overlay,
   onCoverError,
 }: {
   children?: ReactNode;
@@ -88,6 +90,8 @@ export function Book({
   shadowSize?: BookShadowSize;
   /** 封面图（data URL 或 asset:// URL）：给了就铺满正面，不再走渐变与 children */
   cover?: string;
+  /** 压在正面最上层的自由层：铺满正面、不吃内边距，用来叠渐变与角标 */
+  overlay?: ReactNode;
   /** 封面图加载失败（asset:// 失效等），调用方可据此退回渐变书名 */
   onCoverError?: () => void;
 }) {
@@ -127,6 +131,7 @@ export function Book({
             style={{ minWidth: '8.2%', background: SPINE_SHEEN, opacity: '0.2' }}
           />
           {!cover && <div className="pl-1">{children}</div>}
+          {overlay && <div className="absolute inset-0">{overlay}</div>}
         </div>
 
         <div

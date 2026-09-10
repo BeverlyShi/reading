@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Book } from '@/types/book';
-import { LibraryPage, isVolume, sortBooksByCreatedAt } from '../LibraryPage';
+import { LibraryPage, sortBooksByCreatedAt } from '../LibraryPage';
 
 const state = vi.hoisted(() => ({
   books: [] as Book[],
@@ -56,20 +56,17 @@ type ItemProps = {
   onRemove: (book: Book) => void;
 };
 
-/** 书封面与文章卡都桩成同一副骨架，页面只负责排序与接线 */
-function stubItem(kind: string) {
-  return ({ book, sourceRel, onOpen, onRead, onOpenSummary, onRemove }: ItemProps) => (
-    <article data-testid={`${kind}-${book.id}`}>
+/** 所有条目共用这一副骨架，页面只负责排序与接线 */
+vi.mock('@/components/library/LibraryBook', () => ({
+  LibraryBook: ({ book, sourceRel, onOpen, onRead, onOpenSummary, onRemove }: ItemProps) => (
+    <article data-testid={`book-card-${book.id}`}>
       <button onClick={() => onOpen(book.id)}>{book.title}</button>
       <button onClick={() => onRead(book.id)}>阅读</button>
       <button disabled={!sourceRel} onClick={() => sourceRel && onOpenSummary(sourceRel)}>看摘要</button>
       <button onClick={() => onRemove(book)}>移除</button>
     </article>
-  );
-}
-
-vi.mock('@/components/library/BookCover', () => ({ BookCover: stubItem('book-card') }));
-vi.mock('@/components/library/ArticleCard', () => ({ ArticleCard: stubItem('article-card') }));
+  ),
+}));
 
 function book(id: string, title: string, createdAt: number, topicId?: string | null): Book {
   return {
@@ -89,12 +86,12 @@ beforeEach(() => {
 });
 
 describe('LibraryPage', () => {
-  it('书用立体封面、文章用平卡片，混在一个区域里不分段', () => {
+  it('书与文章都渲染成同一种立体书，混在一个区域里不分段', () => {
     state.books = [book('epub-1', '一本书', 100), article('art-1', '一篇文章', 200)];
     render(<LibraryPage onOpenBookSpace={state.openSpace} onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
 
     expect(screen.getByTestId('book-card-epub-1')).toBeInTheDocument();
-    expect(screen.getByTestId('article-card-art-1')).toBeInTheDocument();
+    expect(screen.getByTestId('book-card-art-1')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: '书' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: '文章' })).not.toBeInTheDocument();
   });
@@ -104,14 +101,18 @@ describe('LibraryPage', () => {
     render(<LibraryPage onOpenBookSpace={state.openSpace} onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
 
     const items = [...document.querySelectorAll('[data-testid]')].map(el => el.getAttribute('data-testid'));
-    expect(items).toEqual(['book-card-epub-2', 'article-card-art-1', 'book-card-epub-1']);
+    expect(items).toEqual(['book-card-epub-2', 'book-card-art-1', 'book-card-epub-1']);
   });
 
-  it('展示口径：EPUB/PDF 归书，文章与音视频归平卡片', () => {
-    expect(isVolume(book('a', 'A', 1))).toBe(true);
-    expect(isVolume({ ...book('b', 'B', 1), format: 'pdf' })).toBe(true);
-    expect(isVolume(article('c', 'C', 1))).toBe(false);
-    expect(isVolume({ ...article('d', 'D', 1), format: 'transcript' })).toBe(false);
+  it('一行固定五本：容器是五列网格，不靠换行排', () => {
+    state.books = [book('epub-1', '一本书', 100), article('art-1', '一篇文章', 200)];
+    const { container } = render(<LibraryPage onOpenBookSpace={state.openSpace} onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
+
+    const grid = container.querySelector('.grid-cols-5');
+    expect(grid).not.toBeNull();
+    expect(grid).toHaveClass('grid');
+    expect(grid!.querySelectorAll('[data-testid^="book-card-"]')).toHaveLength(2);
+    expect(container.querySelector('.flex-wrap')).toBeNull();
   });
 
   it('平铺显示有旧 topicId 与无 topicId 的资料，并按最新添加排序', () => {
