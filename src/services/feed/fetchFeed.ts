@@ -11,6 +11,7 @@
  */
 import { appFetch } from '../httpClient';
 import { parseFeed } from './parseFeed';
+import { resolveFeedUrl } from './rsshub';
 import * as feedRepo from './feedRepo';
 import type { FeedPatch } from './feedRepo';
 import type { Feed, ParsedItem } from './types';
@@ -58,7 +59,8 @@ export async function fetchFeed(feed: Feed, deps: FetchFeedDeps = {}): Promise<F
   if (feed.lastModified) headers['If-Modified-Since'] = feed.lastModified;
 
   try {
-    const res = await fetchImpl(feed.url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    // 库里存的可能是 rsshub:// 这种规范地址，真发请求时才换成当前实例
+    const res = await fetchImpl(resolveFeedUrl(feed.url), { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
 
     if (res.status === 304) {
       await repo.updateFeed(feed.id, { lastFetchedAt: now() });

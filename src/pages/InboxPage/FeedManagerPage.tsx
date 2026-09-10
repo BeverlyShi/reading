@@ -26,6 +26,7 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useInboxStore } from '@/stores/inboxStore';
 import { exportOpml, importOpml } from '@/services/feed/opml';
+import { DEFAULT_RSSHUB_INSTANCE, getRssHubInstance, setRssHubInstance } from '@/services/feed/rsshub';
 import { isTauri } from '@/services/env';
 import type { Feed } from '@/services/feed/types';
 import { FeedAvatar } from './InboxItemRow';
@@ -134,6 +135,39 @@ function FeedRow({ feed, onDelete }: { feed: Feed; onDelete: (feed: Feed) => voi
   );
 }
 
+/**
+ * RSSHub 实例设置：库里存的是 rsshub:// 路由，换实例只改这一行，订阅源一条都不用动。
+ * 值落 localStorage（见 services/feed/rsshub.ts），所以这里只管草稿与保存。
+ */
+function RssHubInstanceSetting() {
+  const [draft, setDraft] = useState(() => getRssHubInstance());
+
+  const save = () => {
+    setDraft(setRssHubInstance(draft));
+    toast.success('已保存');
+  };
+
+  return (
+    <div className="mb-3 shrink-0">
+      <p className="mb-1.5 text-xs font-medium text-muted-foreground">RSSHub 实例</p>
+      <div className="flex gap-2">
+        <Input
+          value={draft}
+          onChange={e => setDraft(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') save(); }}
+          placeholder={DEFAULT_RSSHUB_INSTANCE}
+          aria-label="RSSHub 实例"
+          className="h-9 bg-background"
+        />
+        <Button variant="outline" className="shrink-0" onClick={save}>保存</Button>
+      </div>
+      <p className="mt-1.5 text-xs text-muted-foreground">
+        rsshub:// 开头的订阅会通过这个实例拉取。公共实例限流较严，部分路由需要自建实例。
+      </p>
+    </div>
+  );
+}
+
 export function FeedManagerPage({ onOpenInbox }: {
   /** 回收件箱列表（面包屑第一段）。 */
   onOpenInbox: () => void;
@@ -226,7 +260,7 @@ export function FeedManagerPage({ onOpenInbox }: {
             value={draftUrl}
             onChange={e => setDraftUrl(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') void add(); }}
-            placeholder="贴入 feed 地址或网站首页"
+            placeholder="粘贴网址、feed 地址或 rsshub:// 路由"
             aria-label="添加订阅源"
             className="h-9 bg-background"
           />
@@ -234,6 +268,8 @@ export function FeedManagerPage({ onOpenInbox }: {
             {adding ? '添加中…' : '添加'}
           </Button>
         </div>
+
+        <RssHubInstanceSetting />
 
         <Card className="min-h-0 flex-1 gap-0 overflow-hidden rounded-lg py-0 shadow-none ring-border/40">
           {feeds.length ? (

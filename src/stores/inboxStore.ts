@@ -15,6 +15,7 @@ import { fetchFeed } from '@/services/feed/fetchFeed';
 import { parseFeed } from '@/services/feed/parseFeed';
 import { discoverFeed } from '@/services/feed/discoverFeed';
 import { fetchFavicon } from '@/services/feed/fetchFavicon';
+import { isRssHubUrl, resolveFeedUrl } from '@/services/feed/rsshub';
 import { saveToLibrary } from '@/services/feed/saveToLibrary';
 import { createFeedScheduler, type FeedScheduler } from '@/services/feed/scheduler';
 import { startOfDay } from '@/services/feed/groupByDay';
@@ -150,23 +151,31 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
   },
 
   async addFeed(url) {
-    const discovered = await discoverFeed(url);
-    if (!discovered) throw new Error('没找到订阅地址');
-    // 源的名字用 feed 自报的标题，取不到就退回域名——左栏总得有个能认的词。
-    let title = new URL(discovered.feedUrl).hostname;
+    // rsshub:// 是路由不是网址，发现那一套（当页面找 link[rel=alternate]、探 /feed）对它没意义：
+    // 直接拿当前实例拉一把校验，但**入库存原始地址**，换实例时这些源不用动。
+    const rssHub = isRssHubUrl(url);
+    const discovered = rssHub ? { feedUrl: url.trim(), iconUrl: undefined } : await discoverFeed(url);
+    if (!discovered) {
+      throw new Error('这个网站没有公开订阅源（RSS/Atom）。可以直接粘贴 feed 地址、rsshub:// 路由或第三方镜像地址');
+    }
+    const requestUrl = resolveFeedUrl(discovered.feedUrl);
+    // 源的名字用 feed 自报的标题，取不到就退回域名（rsshub 退回路由本身）——左栏总得有个能认的词。
+    let title = rssHub ? discovered.feedUrl.slice('rsshub://'.length) : new URL(discovered.feedUrl).hostname;
     let siteUrl: string | null = null;
     try {
-      const res = await appFetch(discovered.feedUrl, { headers: { 'User-Agent': 'Wenji/1.0' } });
+      const res = await appFetch(requestUrl, { headers: { 'User-Agent': 'Wenji/1.0' } });
       const parsed = parseFeed(await res.text());
       if (parsed.title) title = parsed.title;
       siteUrl = parsed.siteUrl;
-    } catch {
+    } catch (e) {
+      // rsshub 路由没有「发现」那步兜底，这一把拉不动就是真拉不动，早说比订上一个死源强
+      if (rssHub) throw new Error(`这个 RSSHub 路由拉不动：${e instanceof Error ? e.message : String(e)}`);
       /* 名字取不到不算失败，先订上，拉取那步自己会记错误 */
     }
     const feed = await feedRepo.insertFeed({ title, url: discovered.feedUrl, siteUrl });
     await get().loadFeeds();
     // 图标是装饰，抓它不该拖住「添加完了没有」——脱开这条链子自己慢慢抓，回来再补一行
-    void fetchFavicon(discovered.iconUrl, siteUrl ?? discovered.feedUrl).then(async iconDataUrl => {
+    void fetchFavicon(discovered.iconUrl, siteUrl ?? requestUrl).then(async iconDataUrl => {
       if (!iconDataUrl) return;
       await get().updateFeed(feed.id, { iconDataUrl });
     }).catch(() => {});

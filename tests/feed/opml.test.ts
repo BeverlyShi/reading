@@ -25,6 +25,13 @@ describe('importOpml', () => {
     );
     expect(feeds).toEqual([{ title: 'https://a.example.com/feed', url: 'https://a.example.com/feed' }]);
   });
+
+  it('rsshub:// 路由原样保留（拉取时才映射到实例）', () => {
+    const feeds = importOpml(
+      `<opml version="2.0"><body><outline text="某人" xmlUrl="rsshub://twitter/user/x"/></body></opml>`,
+    );
+    expect(feeds).toEqual([{ title: '某人', url: 'rsshub://twitter/user/x' }]);
+  });
 });
 
 describe('exportOpml', () => {

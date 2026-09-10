@@ -7,6 +7,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { fetchFeed } from '../../src/services/feed/fetchFeed';
+import { DEFAULT_RSSHUB_INSTANCE } from '../../src/services/feed/rsshub';
 import type { FeedPatch } from '../../src/services/feed/feedRepo';
 import type { Feed, ParsedItem } from '../../src/services/feed/types';
 
@@ -126,6 +127,15 @@ describe('fetchFeed · 2xx', () => {
     expect(guids[0]).toBe('g39');
     expect(guids).toContain('g10');
     expect(guids).not.toContain('g9');
+  });
+
+  it('rsshub:// 的源按当前实例发请求（库里存的还是原地址）', async () => {
+    const repo = makeRepo();
+    const fetchImpl = vi.fn(async () => response({ status: 200, body: TWO_ITEMS }));
+
+    await fetchFeed(makeFeed({ url: 'rsshub://twitter/user/x', lastFetchedAt: 1 }), { fetchImpl, repo });
+
+    expect(fetchImpl.mock.calls[0][0]).toBe(`${DEFAULT_RSSHUB_INSTANCE}/twitter/user/x`);
   });
 
   it('增量拉取不截断', async () => {
