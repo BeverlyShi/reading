@@ -15,6 +15,8 @@ import { ABOVE_GAP, BELOW_GAP, TOP_MARGIN } from '@/lib/bubblePosition';
 
 const ACTION_BAR_W = 128;
 const ACTION_BAR_H = 36;
+/** 提示胶囊的估算宽度，只用来决定它挂在操作条左边还是右边（挤到容器外就换边）。 */
+const HINT_W = 168;
 
 interface SelectionActionBarProps {
   x: number;
@@ -25,6 +27,8 @@ interface SelectionActionBarProps {
   isTranslating?: boolean;
   onTranslate: () => void;
   onSave: () => void;
+  /** 操作条旁边的一句灰字提示（收件箱用它说明「高亮后自动收进资料库」）；不给就不显示。 */
+  hint?: string;
 }
 
 export function SelectionActionBar({
@@ -33,6 +37,7 @@ export function SelectionActionBar({
   isTranslating = false,
   onTranslate,
   onSave,
+  hint,
 }: SelectionActionBarProps) {
   // 操作条只有 36px 高，不复用 calcPosition（其 showBelow 阈值按大型气泡设计，会过早切换到下方）。
   // 只要上方有 ACTION_BAR_H + ABOVE_GAP + TOP_MARGIN = 56px 的空间，就优先显示在选区上方。
@@ -92,6 +97,24 @@ export function SelectionActionBar({
     fontWeight: 500,
     lineHeight: 1,
     letterSpacing: 0.2,
+  };
+
+  // 提示挂在操作条右侧，右边放不下就换到左侧；上下与操作条同高居中对齐。
+  const hintOnRight = clampedX + ACTION_BAR_W / 2 + 8 + HINT_W <= containerWidth;
+  const hintStyle: React.CSSProperties = {
+    position: 'absolute',
+    left: hintOnRight
+      ? clampedX + ACTION_BAR_W / 2 + 8
+      : clampedX - ACTION_BAR_W / 2 - 8 - HINT_W,
+    top: topPx,
+    transform: showBelow ? undefined : 'translateY(-100%)',
+    width: HINT_W,
+    height: ACTION_BAR_H,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: hintOnRight ? 'flex-start' : 'flex-end',
+    zIndex: 30,
+    pointerEvents: 'none',
   };
 
   const dividerStyle: React.CSSProperties = {
@@ -165,6 +188,14 @@ export function SelectionActionBar({
           <span style={labelStyle}>收藏</span>
         </button>
       </div>
+
+      {hint && (
+        <div style={hintStyle}>
+          <span className="rounded-[32px] bg-muted px-2.5 py-1 text-[12px] leading-none text-muted-foreground">
+            {hint}
+          </span>
+        </div>
+      )}
     </>
   );
 }

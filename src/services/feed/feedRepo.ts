@@ -279,6 +279,16 @@ export async function setItemStatus(itemId: string, status: FeedItemStatus): Pro
   await db.execute('UPDATE feed_items SET status = ? WHERE id = ?', [status, itemId]);
 }
 
+/**
+ * 补写正文：只给摘要的源在阅读页现抓一次全文，抓到就落到这一列上（下次打开直接读库，
+ * 「收进资料库」也因此走「正文已在手」那条分支，不会再抓一遍）。
+ */
+export async function updateItemContent(itemId: string, contentHtml: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute('UPDATE feed_items SET content_html = ? WHERE id = ?', [contentHtml, itemId]);
+}
+
 /** 一个源的未看条目一次清完（左栏三点菜单的「全部标记已看」）；返回改了几行。 */
 export async function markFeedSeen(feedId: string): Promise<number> {
   if (!isTauri()) return 0;

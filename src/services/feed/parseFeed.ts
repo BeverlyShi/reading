@@ -45,7 +45,12 @@ export function hashString(input: string): string {
   return (h >>> 0).toString(16).padStart(8, '0');
 }
 
-/** 去标签取纯文本：有 DOM 就交给 DOM（顺带解实体），没有则退回正则粗剥。 */
+/**
+ * 去标签取纯文本：有 DOM 就交给 DOM（顺带解实体），没有则退回正则粗剥。
+ *
+ * 不少源（尤其 JSON Feed 的镜像）把转义序列原样当正文发过来，摘要里于是出现字面的
+ * `\n`（反斜杠加 n 两个字符）——DOM 剥不掉它，只能连同真换行一起折成空格。
+ */
 export function stripHtml(html: string): string {
   let text: string;
   if (typeof DOMParser !== 'undefined') {
@@ -53,7 +58,7 @@ export function stripHtml(html: string): string {
   } else {
     text = html.replace(/<[^>]*>/g, ' ');
   }
-  return text.replace(/\s+/g, ' ').trim();
+  return text.replace(/\\[nrt]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 /** 富文本 → 列表页那一句摘要：去标签、压空白、超长截断加省略号。 */

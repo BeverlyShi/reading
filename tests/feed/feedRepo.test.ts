@@ -17,7 +17,8 @@ vi.mock('../../src/services/db', () => ({
 import {
   buildListItemsQuery, buildUpdateFeedSql, toFeed, toFeedItem,
   listFeeds, listDueFeeds, insertFeed, updateFeed, deleteFeed,
-  insertItemsIgnore, listItems, setItemStatus, markFeedSeen, markSaved, countUnseenSince, archiveOlderThan,
+  insertItemsIgnore, listItems, setItemStatus, updateItemContent, markFeedSeen, markSaved,
+  countUnseenSince, archiveOlderThan,
 } from '../../src/services/feed/feedRepo';
 import type { ParsedItem } from '../../src/services/feed/types';
 
@@ -186,6 +187,13 @@ describe('feed_items 读写', () => {
     await markSaved('i1', 'book-1');
     expect(dbExecute.mock.calls[0][0]).toContain("status = 'saved', saved_book_id = ?");
     expect(dbExecute.mock.calls[0][1]).toEqual(['book-1', 'i1']);
+  });
+
+  it('updateItemContent 只补写 content_html 这一列', async () => {
+    await updateItemContent('i1', '<p>抓回来的全文</p>');
+    const [sql, params] = dbExecute.mock.calls[0];
+    expect(sql).toBe('UPDATE feed_items SET content_html = ? WHERE id = ?');
+    expect(params).toEqual(['<p>抓回来的全文</p>', 'i1']);
   });
 
   it('markFeedSeen 一条 UPDATE 清完这个源的未看，不碰别的源和别的状态', async () => {

@@ -17,6 +17,7 @@ import { discoverFeed } from '@/services/feed/discoverFeed';
 import { fetchFavicon } from '@/services/feed/fetchFavicon';
 import { isRssHubUrl, resolveFeedUrl } from '@/services/feed/rsshub';
 import { saveToLibrary } from '@/services/feed/saveToLibrary';
+import { fetchFullContent } from '@/services/feed/fetchFullContent';
 import { createFeedScheduler, type FeedScheduler } from '@/services/feed/scheduler';
 import { startOfDay } from '@/services/feed/groupByDay';
 import type { DirectoryFeed } from '@/services/feed/directory';
@@ -30,6 +31,9 @@ const ITEM_LIMIT = 500;
 
 // 调度器是应用级单例：init 可能被 StrictMode 调两次，多起一个 60s 定时器就等于双倍敲人家的站。
 let scheduler: FeedScheduler | null = null;
+
+// 正在抓全文的条目 → 那次抓取。StrictMode 双调 effect、或用户快速来回翻篇时，同一条只抓一次。
+const contentFetches = new Map<string, Promise<void>>();
 
 interface InboxStore {
   feeds: Feed[];
@@ -53,6 +57,8 @@ interface InboxStore {
   ignore: (itemId: string) => Promise<void>;
   /** 收进资料库：返回落库后的 bookId（幂等，已收过的还旧账）。 */
   save: (itemId: string) => Promise<string>;
+  /** 打开条目时补全正文：只给摘要的源现抓一次全文，抓不动就静默（UI 退化成摘要）。 */
+  ensureContent: (itemId: string) => Promise<void>;
   refreshUnseenToday: () => Promise<void>;
   /** 贴一个地址就订上：自动发现 feed 地址 → 登记 → 抓图标 → 立刻拉一轮。 */
   addFeed: (url: string) => Promise<Feed>;
@@ -159,6 +165,36 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     set({ items: get().items.map(i => (i.id === itemId ? { ...i, status: 'saved', savedBookId: bookId } : i)) });
     await get().refreshUnseenToday();
     return bookId;
+  },
+
+  /**
+   * 只给摘要的源（多数镜像源）在阅读页现抓一次全文，落库后内存里就地补上这一条。
+   * 抓取走资料库导入的同一条链路，所以抓回来的正文与「收进资料库」拿到的完全一致——
+   * 补写之后再收录就走「正文已在手」的分支，不会再抓一遍。
+   *
+   * 抓不动不是错误（很多站点拦爬虫），静默返回让阅读页退回摘要视图。
+   */
+  async ensureContent(itemId) {
+    const item = get().items.find(i => i.id === itemId);
+    if (!item || item.contentHtml || !item.link) return;
+    const running = contentFetches.get(itemId);
+    if (running) return running;
+
+    const link = item.link;
+    const task = (async () => {
+      try {
+        const html = await fetchFullContent(link);
+        if (!html) return;
+        await feedRepo.updateItemContent(itemId, html);
+        set({ items: get().items.map(i => (i.id === itemId ? { ...i, contentHtml: html } : i)) });
+      } catch {
+        /* 抓取或补写失败都由 UI 退化，不打断阅读 */
+      } finally {
+        contentFetches.delete(itemId);
+      }
+    })();
+    contentFetches.set(itemId, task);
+    return task;
   },
 
   async refreshUnseenToday() {

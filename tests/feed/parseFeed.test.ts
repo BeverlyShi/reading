@@ -118,4 +118,10 @@ describe('摘要截断', () => {
   it('短文本原样返回，标签与多余空白剥掉', () => {
     expect(toSummary('<p>一句话  摘要</p>')).toBe('一句话 摘要');
   });
+
+  it('字面的 \\n 转义序列当空白折掉，不原样显示在列表里', () => {
+    expect(toSummary('第一段\\n\\n第二段')).toBe('第一段 第二段');
+    expect(toSummary('<p>标题\\r\\n正文\\t结尾</p>')).toBe('标题 正文 结尾');
+    expect(toSummary('真换行\n也一样')).toBe('真换行 也一样');
+  });
 });

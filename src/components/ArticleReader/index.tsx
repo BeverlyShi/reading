@@ -51,10 +51,15 @@ interface ArticleReaderProps {
    * 给了就不读 content_raw、也不跑图片本地化——那两条路都按 bookId 落库，临时 Book 不能碰。
    */
   html?: string;
+  /**
+   * 正文顶部的额外内容（收件箱条目的标题 + 元信息）。渲染在 `<article>` 内、正文之前，
+   * 与正文同宽同缩进、跟着一起滚。段落定位会跳过这一块（见 data-article-header）。
+   */
+  header?: React.ReactNode;
 }
 
 export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
-  ({ book, settings, onProgress, onSelect, html: htmlOverride }, ref) => {
+  ({ book, settings, onProgress, onSelect, html: htmlOverride, header }, ref) => {
     const scrollRef      = useRef<HTMLDivElement>(null);
     const articleRef     = useRef<HTMLDivElement>(null);
     const [html, setHtml] = useState('');
@@ -161,9 +166,10 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
       const container = articleRef.current;
       if (!container || !html) return;
 
+      // header 里的 h1/p 不算正文段落，否则 para:N 会整体偏移（旧进度全错位）
       const paras = Array.from(
         container.querySelectorAll<HTMLElement>('p, h1, h2, h3, h4, h5, h6, li, blockquote'),
-      );
+      ).filter(el => !el.closest('[data-article-header]'));
       paras.forEach((el, i) => el.setAttribute('data-para-index', String(i)));
       setTotalParas(Math.max(paras.length, 1));
 
@@ -250,6 +256,22 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
     const themeFg = READER_FG;
     const youtubeVideoId = getYouTubeVideoId(book.sourceUrl);
 
+    const articleHtml = html || '<p class="text-muted-foreground">暂无内容</p>';
+    const articleProps = {
+      ref: articleRef,
+      className: 'mx-auto px-8 py-10 prose prose-neutral max-w-[720px]',
+      style: {
+        fontFamily: settings.fontFamily,
+        fontSize: settings.fontSize,
+        color: themeFg,
+        '--tw-prose-body': themeFg,
+        '--tw-prose-headings': themeFg,
+        '--tw-prose-bold': themeFg,
+        '--tw-prose-links': themeFg,
+        '--tw-prose-quotes': themeFg,
+      } as React.CSSProperties,
+    };
+
     if (loading) {
       return (
         <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
@@ -266,21 +288,20 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
         onMouseUp={handleMouseUp}
       >
         {youtubeVideoId && <YouTubePlayer key={`${book.id}:${youtubeVideoId}`} videoId={youtubeVideoId} />}
-        <article
-          ref={articleRef}
-          className="mx-auto px-8 py-10 prose prose-neutral max-w-[720px]"
-          style={{
-            fontFamily: settings.fontFamily,
-            fontSize: settings.fontSize,
-            color: themeFg,
-            '--tw-prose-body': themeFg,
-            '--tw-prose-headings': themeFg,
-            '--tw-prose-bold': themeFg,
-            '--tw-prose-links': themeFg,
-            '--tw-prose-quotes': themeFg,
-          } as React.CSSProperties}
-          dangerouslySetInnerHTML={{ __html: html || '<p class="text-muted-foreground">暂无内容</p>' }}
-        />
+        {header ? (
+          // 有 header 时正文得多套一层（dangerouslySetInnerHTML 不能和 children 共存），
+          // 不传 header 的资料库阅读器仍走原来那棵一模一样的树。
+          <article {...articleProps}>
+            <div data-article-header className="not-prose">{header}</div>
+            {/* 正文多包了一层，prose 的「首尾节点去外边距」就落不到真正的首尾段上，补回来 */}
+            <div
+              className="[&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
+              dangerouslySetInnerHTML={{ __html: articleHtml }}
+            />
+          </article>
+        ) : (
+          <article {...articleProps} dangerouslySetInnerHTML={{ __html: articleHtml }} />
+        )}
 
         <style>{`
           article .article-jump-highlight {
