@@ -187,10 +187,13 @@ describe('preprocessWikiLinks', () => {
     expect(preprocessWikiLinks(src, names)).toBe(src);
   });
 
-  it('块 id 不进显示，列表项里的原样留着（段落引用 · 形态二）', async () => {
+  it('段落与列表块 id 不进显示，代码和引用块仍保留字面量', async () => {
     const names = buildNameIndex(await fixture());
     expect(preprocessWikiLinks('这是一段话。 ^k3f9a2', names)).toBe('这是一段话。');
-    expect(preprocessWikiLinks('- 列表项 ^k3f9a2', names)).toBe('- 列表项 ^k3f9a2');
+    expect(preprocessWikiLinks('- 列表项 ^k3f9a2', names)).toBe('- 列表项');
+    expect(preprocessWikiLinks('- 外层\n  - 内层 ^k3f9a2', names)).toBe('- 外层\n  - 内层');
+    expect(preprocessWikiLinks('> 引用 ^k3f9a2', names)).toBe('> 引用 ^k3f9a2');
+    expect(preprocessWikiLinks('```\n- 代码 ^k3f9a2\n```', names)).toBe('```\n- 代码 ^k3f9a2\n```');
   });
 
   it('出处角标换成全篇顺序的序号，块 id 挂在 href 上', async () => {

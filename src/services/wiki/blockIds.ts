@@ -2,8 +2,8 @@
  * blockIds — 段落级的块 id（段落引用 · 形态二）
  *
  * 出处角标要指到源页面的某一段，靠的是写在磁盘上的块 id：段落或标题末尾一个 ` ^k3f9a2`
- * （Obsidian 的块引用语法，`[[页面#^k3f9a2]]` 在 Obsidian 里也认）。只给顶层的段落与标题打，
- * 列表项、引用块、表格里的一律不打——那些块的边界不稳定，改一行就串位。
+ * （Obsidian 的块引用语法，`[[页面#^k3f9a2]]` 在 Obsidian 里也认）。支持顶层段落、标题和列表中的段落；
+ * 引用块、容器、表格中的文本不自动打 id。
  *
  * 这里全是纯函数：磁盘 markdown 上的读写口径，编辑器（markdownRoundtrip）、只读渲染
  * （pageView）与角标浮层的段落预览共用同一份，别各写各的。
@@ -12,6 +12,45 @@
 import { splitFrontmatter } from './frontmatter';
 import { parseNativeTopic, serializeNativeTopic } from './nativeTopic';
 import type { JSONContent } from '@tiptap/react';
+import { MarkdownManager } from '@tiptap/markdown';
+
+/** 复制与定位只沿列表结构深入，避免给引用块、表格内的段落叠加出处。 */
+export function isListBlock(name: string): boolean {
+  return ['bulletList', 'orderedList', 'taskList', 'listItem', 'taskItem'].includes(name);
+}
+
+function findNativeBlock(node: JSONContent, blockId: string): JSONContent | undefined {
+  if (isNativeCitable(node) && node.attrs?.blockId === blockId) return node;
+  if (!isListBlock(node.type ?? '')) return undefined;
+  for (const child of node.content ?? []) {
+    const found = findNativeBlock(child, blockId);
+    if (found) return found;
+  }
+}
+
+/** 用 Markdown 自己的列表边界找段落，支持嵌套、续行与任务项，排除代码/引用块。 */
+export function listBlockTexts(markdown: string): Map<string, string> {
+  const blocks = new Map<string, string>();
+  if (!/\^[a-z0-9]{4,12}/.test(markdown)) return blocks;
+  const lexer = new MarkdownManager().instance;
+  type Token = { type: string; raw?: string; text?: string; tokens?: Token[]; items?: Token[]; nestedTokens?: Token[] };
+  const visit = (tokens: Token[], inList: boolean) => {
+    for (const token of tokens) {
+      if (token.type === 'list' || token.type === 'taskList') {
+        for (const item of token.items ?? []) {
+          visit(item.type === 'taskItem' ? [item] : item.tokens ?? [], true);
+        }
+      } else if (inList && ['text', 'paragraph', 'heading', 'taskItem'].includes(token.type)) {
+        const text = token.text ?? token.raw ?? '';
+        const match = BLOCK_ID_TAIL.exec(text);
+        if (match) blocks.set(match[1], stripBlockId(text).trim());
+        if (token.nestedTokens) visit(token.nestedTokens, true);
+      }
+    }
+  };
+  visit(lexer.lexer(splitFrontmatter(markdown).body), false);
+  return blocks;
+}
 
 export function nativeBlockText(node: JSONContent): string {
   if (node.type === 'hardBreak') return '\n';
@@ -52,15 +91,16 @@ export function isBlockIdLine(line: string): boolean {
   return !/^[ \t]*(?:[-*+]|\d+[.)])[ \t]|^[ \t]*>/.test(line);
 }
 
-/** 只读渲染用：把顶层块行尾的 ` ^id` 从显示里剥掉，列表项里的原样留着（那是字面量） */
-export function stripBlockIdLine(line: string): string {
-  return isBlockIdLine(line) ? stripBlockId(line) : line;
+/** 只读渲染用：列表段落由整篇解析确认，避免把缩进代码中的字面量也剥掉。 */
+export function stripBlockIdLine(line: string, lists?: ReadonlyMap<string, string>): string {
+  const id = BLOCK_ID_TAIL.exec(line)?.[1];
+  return isBlockIdLine(line) || (id && lists?.has(id)) ? stripBlockId(line) : line;
 }
 
 /**
  * 从一页 markdown 里找带这个 id 的段落/标题，返回它的文字（去掉 ` ^id`，标题去掉 `#`）。
  * 段落是软换行的多行时，往上连着的非空行一并带上——预览要看得出上下文。
- * 找不到（段落被删了、id 落在列表项上）返回 null，调用方据此把角标画成灰的。
+ * 找不到（段落被删了）返回 null，调用方据此把角标画成灰的。
  */
 /**
  * 带这个 id 的块是正文里的第几块（从 1 数起，页头不算）——引用块底部那行「第 N 段」用的就是它。
@@ -71,17 +111,18 @@ export function findBlockIndex(markdown: string, blockId: string): number | null
   if (!BLOCK_ID_RE.test(blockId)) return null;
   const native = parseNativeTopic(markdown);
   if (native) {
-    const at = native.doc.content!.findIndex(node => isNativeCitable(node) && node.attrs?.blockId === blockId);
+    const at = native.doc.content!.findIndex(node => findNativeBlock(node, blockId));
     return at < 0 ? null : at + 1;
   }
   const lines = splitFrontmatter(markdown).body.split(/\r?\n/);
+  const lists = listBlockTexts(markdown);
   let index = 0;
   let inBlock = false;
   for (const line of lines) {
     if (line.trim() === '') { inBlock = false; continue; }
     if (!inBlock) { index += 1; inBlock = true; }
     const m = BLOCK_ID_TAIL.exec(line);
-    if (m && m[1] === blockId && isBlockIdLine(line)) return index;
+    if (m && m[1] === blockId && (isBlockIdLine(line) || lists.has(blockId))) return index;
   }
   return null;
 }
@@ -90,9 +131,11 @@ export function findBlockText(markdown: string, blockId: string): string | null 
   if (!BLOCK_ID_RE.test(blockId)) return null;
   const native = parseNativeTopic(markdown);
   if (native) {
-    const node = native.doc.content!.find(node => isNativeCitable(node) && node.attrs?.blockId === blockId);
+    const node = native.doc.content!.map(item => findNativeBlock(item, blockId)).find(Boolean);
     return node ? nativeBlockText(node).trim() : null;
   }
+  const listText = listBlockTexts(markdown).get(blockId);
+  if (listText !== undefined) return listText;
   const lines = markdown.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
     const m = BLOCK_ID_TAIL.exec(lines[i]);
@@ -166,8 +209,7 @@ function bodyLines(markdown: string): string[] {
 
 /**
  * 一页里能被引用的块，按文档顺序。列表项、引用块、表格、代码块都不列——
- * 与复制时打块 id 的口径（isBlockIdType + isBlockIdLine）保持一致，
- * 免得搜索器里挑得到、真去打 id 时又打不上。
+ * 搜索器沿用顶层整数 index 定位；列表段落的引用由编辑器复制时直接打 id。
  */
 export function listCitableBlocks(markdown: string): CitableBlock[] {
   const native = parseNativeTopic(markdown);

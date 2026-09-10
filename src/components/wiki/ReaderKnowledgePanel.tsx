@@ -12,7 +12,7 @@ import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { cn } from '@/lib/utils';
 import { collectBookKnowledge } from '@/services/wiki/bookKnowledge';
 export { collectBookKnowledge } from '@/services/wiki/bookKnowledge';
-import { WikiMarkdown } from './WikiMarkdown';
+import { WikiEditor } from './WikiEditor';
 
 export function ReaderKnowledgePanel({ bookId, onOpenPage }: {
   bookId: string;
@@ -122,5 +122,6 @@ function KnowledgePreview({ root, page, names, onOpenPage }: {
 
   if (error) return <p role="alert" className="text-xs text-destructive">页面读取失败，请返回列表后重试。</p>;
   if (body === null) return <p className="text-xs text-muted-foreground">加载中…</p>;
-  return <WikiMarkdown body={body} names={names} fromType={page.type} rel={page.rel} onOpenPage={onOpenPage} />;
+  // 只读也用编辑器出正文：从这里选中复制，粘到别的页面照样带出处（见 WikiEditor.handleRefCopy）
+  return <WikiEditor key={page.rel} body={body} readOnly names={names} fromType={page.type} rel={page.rel} onOpenPage={onOpenPage} />;
 }

@@ -56,6 +56,17 @@ describe('BookCard', () => {
     expect(screen.queryByText('移动到主题…')).not.toBeInTheDocument();
   });
 
+  it('未读的资料亮红点，点开过的不亮', () => {
+    const props = {
+      sourceRel: null, onOpen: vi.fn(), onRead: vi.fn(), onOpenSummary: vi.fn(), onRemove: vi.fn(),
+    };
+    const { rerender } = render(<BookCard {...props} book={sampleBook} />);
+    expect(screen.getByRole('img', { name: '未读' })).toBeInTheDocument();
+
+    rerender(<BookCard {...props} book={{ ...sampleBook, firstOpenedAt: 200 }} />);
+    expect(screen.queryByRole('img', { name: '未读' })).not.toBeInTheDocument();
+  });
+
   it('没有来源页时禁用来源页动作', () => {
     const onOpenSummary = vi.fn();
     render(
