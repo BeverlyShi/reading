@@ -214,8 +214,12 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
   },
 }));
 
-/** 左栏筛选后的条目（组件都从这里取，免得每处各写一遍 feedId 判空）。 */
-export function selectVisibleItems(state: InboxStore): FeedItem[] {
+/**
+ * 左栏筛选后的条目（组件都从这里取，免得每处各写一遍 feedId 判空）。
+ *
+ * 返回新数组，不要直接作为 zustand selector 传给 hook，会无限重渲。
+ */
+export function selectVisibleItems(state: Pick<InboxStore, 'items' | 'selectedFeedId'>): FeedItem[] {
   const { items, selectedFeedId } = state;
   return selectedFeedId ? items.filter(i => i.feedId === selectedFeedId) : items;
 }

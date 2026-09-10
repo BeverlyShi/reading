@@ -29,7 +29,7 @@ export function InboxPage({ onOpenItem, onOpenManager, onOpenBook }: {
   const selectFeed = useInboxStore(s => s.selectFeed);
   const markAllSeen = useInboxStore(s => s.markAllSeen);
 
-  const visibleItems = useInboxStore(selectVisibleItems);
+  const visibleItems = useMemo(() => selectVisibleItems({ items, selectedFeedId }), [items, selectedFeedId]);
   const todayCounts = useMemo(() => countTodayByFeed(items), [items]);
   const selectedFeed = feeds.find(feed => feed.id === selectedFeedId);
 
