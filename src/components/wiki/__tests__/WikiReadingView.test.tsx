@@ -217,7 +217,8 @@ describe('WikiReadingView', () => {
     const { onOpenPage, container } = open('questions/利率如何影响估值.md');
     const body = within(container.querySelector('.tiptap') as HTMLElement);
     fireEvent.click(await body.findByTitle('concepts/折现率.md'));
-    expect(onOpenPage).toHaveBeenCalledWith('concepts/折现率.md');
+    // 链接点击顺带传 ⌘/Ctrl 状态（后台开标签），普通点击是 background:false
+    expect(onOpenPage).toHaveBeenCalledWith('concepts/折现率.md', { background: false });
     expect(body.getByText('压根没有的页').title).toBe('这个页面还不存在');
   });
 

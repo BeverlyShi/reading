@@ -245,9 +245,9 @@ function PlainLinkView({ node, selected }: NodeViewProps) {
         <span
           contentEditable={false}
           title={page.rel}
-          // 编辑器里点原子节点默认是选中它，这里拦下来改成跳转
+          // 编辑器里点原子节点默认是选中它，这里拦下来改成跳转；⌘/Ctrl 点开后台标签，不换当前这一页
           onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
-          onClick={e => { e.preventDefault(); onOpenPage(page.rel); }}
+          onClick={e => { e.preventDefault(); onOpenPage(page.rel, { background: e.metaKey || e.ctrlKey }); }}
           className="text-primary cursor-pointer hover:underline"
         >
           {label}

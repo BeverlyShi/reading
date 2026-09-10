@@ -1,33 +1,32 @@
 /**
  * RailPanel — 右栏（局部关系图 · 按栏数分级降级）
  *
- * 栏开得越多，右栏让得越多：一栏时是今天的 400 宽整块（关系图 + 元信息），两栏时缩成 240
- * 的文字栏（只留元信息，关系图收进一个按钮），三栏起缩成 48 的图标轨（竖排页名 + 一个图标）。
- * 图与面板不是被删掉，是被收进悬浮层——按钮点开，层贴着右栏左边浮出来，宽度照旧 400。
+ * 分屏就让位：单栏时是今天的 400 宽整块（关系图 + 元信息），分成两栏时缩成 240 的文字栏
+ * （只留元信息，关系图收进一个按钮）。图与面板不是被删掉，是被收进悬浮层——按钮点开，
+ * 层贴着右栏左边浮出来，宽度照旧 400。
  *
- * 元信息跟着「聚焦栏」走；图的探索状态由页面外壳持有，不随预览栏焦点切换。
- * 非主栏没有文档钩子（审查行、编辑者头像都要读盘），那几行只在主栏出，其余从索引现算。
+ * 元信息跟着「聚焦栏」当前那个标签走；图的探索状态由页面外壳持有，不随标签切换。
+ * 非主题页没有文档钩子（审查行、编辑者头像都要读盘），那几行只在主题标签出，其余从索引现算。
  */
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { PenLine, Waypoints } from 'lucide-react';
+import { Waypoints } from 'lucide-react';
 import { relatedConceptPages, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
-import { countOutputCitations } from './OutputCitations';
 import type { OpenPeek } from './peekContext';
 import { RelationGraph } from './RelationGraph';
-import { STATUS_DOT, STATUS_LABEL, typeDotClass } from './wikiVisuals';
+import { STATUS_DOT, STATUS_LABEL } from './wikiVisuals';
 
-/** 右栏三档形态：full=400 整块，text=240 文字栏，icon=48 图标轨 */
-export type RailTier = 'full' | 'text' | 'icon';
+/** 右栏两档形态：full=400 整块（单栏），text=240 文字栏（分屏） */
+export type RailTier = 'full' | 'text';
 
 export function RailPanel({ tier, page, isMain, index, names, aside, onOpenPage, onGraphContainer, onResetMap, revealGraph = 0, className }: {
   tier: RailTier;
   className?: string;
   /** 聚焦页：右栏这一刻在讲的那一页 */
   page: WikiPage;
-  /** 聚焦的是不是主栏——决定 aside（要文档钩子的那几行）能不能用 */
+  /** 聚焦的是不是主题标签——决定 aside（要文档钩子的那几行）能不能用 */
   isMain: boolean;
   index: WikiIndex;
   names: WikiNameIndex;
@@ -45,8 +44,8 @@ export function RailPanel({ tier, page, isMain, index, names, aside, onOpenPage,
     if (!open) onResetMap?.();
     setOpen(value => !value);
   };
-  // 悬浮层的 Esc 要抢在 usePeekColumns 前面：那边监听在冒泡阶段关最右栏，这里捕获 + 拦截，
-  // 于是「Esc 先收起悬浮层，再按才关栏」——按一下同时干两件事最容易让人以为点错了。
+  // 悬浮层的 Esc 要抢在 usePageTabs 前面：那边监听在冒泡阶段关当前标签，这里捕获 + 拦截，
+  // 于是「Esc 先收起悬浮层，再按才关标签」——按一下同时干两件事最容易让人以为点错了。
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -76,59 +75,24 @@ export function RailPanel({ tier, page, isMain, index, names, aside, onOpenPage,
   }
 
   const label = '局部关系图';
-  const cites = countOutputCitations(page, index);
 
   return (
     <aside
       className={cn(
-        'shrink-0 h-full relative border-l border-border transition-[width] duration-200',
-        tier === 'icon' ? 'w-12' : 'w-[240px]',
+        'w-[240px] shrink-0 h-full relative border-l border-border transition-[width] duration-200',
         className,
       )}
     >
-      {tier === 'text' ? (
-        <div className="h-full overflow-y-auto px-3 py-4 space-y-3">
-          <button
-            onClick={toggleOpen}
-            className="w-full h-7 inline-flex items-center gap-1.5 px-2 rounded-md text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-          >
-            <Waypoints className="h-3.5 w-3.5 shrink-0" />
-            {label}
-          </button>
-          {isMain ? aside : <PageBrief page={page} index={index} names={names} onOpenPage={onOpenPage} />}
-        </div>
-      ) : (
-        <div className="h-full flex flex-col items-center gap-3 py-4">
-          <span className={typeDotClass(page.type)} />
-          <span
-            title={page.title}
-            className="max-h-[140px] truncate text-[12px] text-muted-foreground"
-            style={{ writingMode: 'vertical-rl' }}
-          >
-            {page.title}
-          </span>
-          <button
-            onClick={toggleOpen}
-            title={label}
-            aria-label={label}
-            className={cn(
-              'w-8 h-8 shrink-0 flex items-center justify-center rounded-md transition-colors',
-              open ? 'text-primary bg-muted' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-            )}
-          >
-            <Waypoints className="h-4 w-4" />
-          </button>
-          {cites > 0 && (
-            <span
-              title={`被 ${cites} 篇输出引用`}
-              className="shrink-0 inline-flex flex-col items-center gap-0.5 px-1 py-1 rounded-md bg-muted text-[10px] text-muted-foreground tabular-nums"
-            >
-              <PenLine className="h-3 w-3" />
-              {cites}
-            </span>
-          )}
-        </div>
-      )}
+      <div className="h-full overflow-y-auto px-3 py-4 space-y-3">
+        <button
+          onClick={toggleOpen}
+          className="w-full h-7 inline-flex items-center gap-1.5 px-2 rounded-md text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+        >
+          <Waypoints className="h-3.5 w-3.5 shrink-0" />
+          {label}
+        </button>
+        {isMain ? aside : <PageBrief page={page} index={index} names={names} onOpenPage={onOpenPage} />}
+      </div>
 
       {open && (
         <>

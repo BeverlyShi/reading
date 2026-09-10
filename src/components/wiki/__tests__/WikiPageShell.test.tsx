@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, screen, fireEvent } from '@testing-library/react';
+import { act, cleanup, render, screen, fireEvent } from '@testing-library/react';
 import { useEffect } from 'react';
 import type { KnowledgeMapProps, OutputMapContext } from '../KnowledgeMap';
 
@@ -12,6 +12,9 @@ import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
 import { serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { useTopicDraftIndex } from '../useTopicDraftIndex';
 import { TopicMaterialsRail } from '../TopicMaterialsRail';
+
+// 标签页按主题写 localStorage：用例之间清干净，免得上一条的标签被下一条恢复出来
+beforeEach(() => localStorage.clear());
 
 vi.mock('@/stores/bookStore', () => ({
   useBookStore: (selector: (state: { books: [] }) => unknown) => selector({ books: [] }),
@@ -53,16 +56,22 @@ vi.mock('@/components/wiki/KnowledgeMap', async () => {
   };
 });
 
-// 预览栏整栏是可写编辑器（读盘、自动保存）：这些用例只关心右栏怎么跟着栏走，桩成一个空壳
+// 非主题标签整块是可写编辑器（读盘、自动保存）：这些用例只关心标签怎么切，桩成一个空壳
 vi.mock('@/components/wiki/PeekColumn', () => ({
-  PeekColumn: ({ rel, onFocusIn, onClose }: {
-    rel: string; onFocusIn?: () => void; onClose: () => void;
-  }) => (
-    <div data-peek={rel} onMouseDown={onFocusIn}>
-      <button onClick={onClose}>关掉 {rel}</button>
-    </div>
+  PeekColumn: ({ rel, onFocusIn }: { rel: string; onFocusIn?: () => void }) => (
+    <div data-peek={rel} onMouseDown={onFocusIn} />
   ),
 }));
+
+/** 关标签：✕ 长在标签上，不在内容卡片里 */
+function closeTab(title: string) {
+  fireEvent.click(screen.getByRole('button', { name: `关闭 ${title}` }));
+}
+
+/** 当前显示的是哪一页：标签条上被选中的那个标签 */
+function currentTab(): HTMLElement {
+  return screen.getByRole('tab', { selected: true });
+}
 
 function memoryPorts(files: Record<string, string>): WikiIndexPorts {
   const tree: WikiEntry[] = Object.keys(files).map(rel => ({
@@ -84,6 +93,7 @@ const FILES: Record<string, string> = {
 
 async function renderShell(outputMap?: OutputMapContext, beforeOpenMap?: () => Promise<void>) {
   const index: WikiIndex = await buildWikiIndex(memoryPorts(FILES));
+  const onOpenPage = vi.fn();
   render(
     <WikiPageShell
       page={index.byRel.get(CENTER)!}
@@ -91,7 +101,7 @@ async function renderShell(outputMap?: OutputMapContext, beforeOpenMap?: () => P
       header={null}
       index={index}
       names={buildNameIndex(index)}
-      onOpenPage={vi.fn()}
+      onOpenPage={onOpenPage}
       onOpenBook={vi.fn()}
       // 正文里给几个开栏入口：多栏那几档全靠它们开出来
       body={openPeek => (
@@ -106,9 +116,10 @@ async function renderShell(outputMap?: OutputMapContext, beforeOpenMap?: () => P
       beforeOpenMap={beforeOpenMap}
     />,
   );
+  return { onOpenPage };
 }
 
-/** 右栏那个 aside（三档都带 border-l） */
+/** 右栏那个 aside（两档都带 border-l） */
 function rail(): HTMLElement {
   return document.querySelector('aside.border-l') as HTMLElement;
 }
@@ -134,7 +145,7 @@ describe('WikiPageShell · 右栏', () => {
 
 });
 
-describe('WikiPageShell · 右栏按栏数降级', () => {
+describe('WikiPageShell · 标签页', () => {
   const wide = (matches: boolean) => {
     window.matchMedia = vi.fn().mockReturnValue({
       matches,
@@ -198,7 +209,9 @@ describe('WikiPageShell · 右栏按栏数降级', () => {
       />,
     );
 
-    const editor = screen.getByRole('textbox', { name: '主题正文' });
+    // 切到别的标签时主编辑器只是被 hidden 藏起来，查询要放行 hidden 才找得到同一个实例
+    const topicEditor = () => screen.getByRole('textbox', { name: '主题正文', hidden: true });
+    const editor = topicEditor();
     fireEvent.change(editor, { target: { value: '尚未保存的草稿' } });
     const toggle = screen.getByRole('button', { name: '目录' });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -209,69 +222,72 @@ describe('WikiPageShell · 右栏按栏数降级', () => {
     const card = editor.closest('[data-slot=card]');
     expect(outline.closest('aside')?.parentElement).toBe(card?.parentElement);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: '主题正文' })).toBe(editor);
+    expect(topicEditor()).toBe(editor);
     fireEvent.click(screen.getByRole('button', { name: '预览资料' }));
     expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: '主题正文' })).toBe(editor);
+    expect(topicEditor()).toBe(editor);
     expect(editor).toHaveValue('尚未保存的草稿');
     fireEvent.click(toggle);
     expect(screen.queryByRole('navigation', { name: '文档目录' })).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: '主题正文' })).toBe(editor);
-    fireEvent.click(screen.getByRole('button', { name: `关掉 ${CONCEPT}` }));
+    expect(topicEditor()).toBe(editor);
+    closeTab('某个概念');
     expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: '主题正文' })).toBe(editor);
+    expect(topicEditor()).toBe(editor);
     expect(editor).toHaveValue('尚未保存的草稿');
     fireEvent.click(screen.getByRole('tab', { name: '关系' }));
     fireEvent.click(screen.getByRole('button', { name: '收起资料与关系' }));
-    expect(screen.getByRole('textbox', { name: '主题正文' })).toBe(editor);
+    expect(topicEditor()).toBe(editor);
     expect(editor).toHaveValue('尚未保存的草稿');
     fireEvent.click(screen.getByRole('button', { name: '展开资料与关系' }));
     fireEvent.click(screen.getByRole('tab', { name: '资料' }));
-    expect(screen.getByRole('textbox', { name: '主题正文' })).toBe(editor);
+    expect(topicEditor()).toBe(editor);
     expect(editor).toHaveValue('尚未保存的草稿');
     expect(mounted).toHaveBeenCalledOnce();
     expect(unmounted).not.toHaveBeenCalled();
   });
 
-  it('开一栏：右栏缩成文字栏，图收进按钮；Esc 只收悬浮层，不连带关栏', async () => {
+  it('开标签不再挤右栏：单栏恒是 400 整块；Esc 关掉当前标签，主题标签钉着关不掉', async () => {
     await renderShell();
     fireEvent.click(screen.getByText('开概念'));
-    expect(screen.queryByTestId('inline-map')).toBeNull();
-
-    fireEvent.click(screen.getByText('局部关系图'));
+    expect(rail().className).toContain('w-[400px]');
     expect(screen.getByTestId('inline-map')).toBeTruthy();
+    expect(document.querySelectorAll('[data-peek]')).toHaveLength(1);
 
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.queryByTestId('inline-map')).toBeNull();
-    // 栏还在：那一下 Esc 被悬浮层拦住了
-    expect(document.querySelectorAll('[data-peek]')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-peek]')).toHaveLength(0);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(currentTab()).toHaveTextContent('文章');
   });
 
-  it('开两栏：右栏缩成 48 的图标轨', async () => {
+  it('一次只显示当前标签那一页，其余标签保持挂载但藏起来', async () => {
     await renderShell();
     fireEvent.click(screen.getByText('开概念'));
     fireEvent.click(screen.getByText('开问题'));
-    expect(screen.getByRole('button', { name: '局部关系图' })).toBeTruthy();
-    expect(rail().className).toContain('w-12');
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
+    const concept = document.querySelector(`[data-peek="${CONCEPT}"]`)!.parentElement!;
+    const question = document.querySelector(`[data-peek="${QUESTION}"]`)!.parentElement!;
+    expect(concept.hidden).toBe(true);
+    expect(question.hidden).toBe(false);
   });
 
-  it('右栏跟着聚焦栏走：点哪一栏讲哪一页，那一栏关掉就退回主页', async () => {
+  it('点标签换当前页，关掉当前标签落到相邻标签', async () => {
     await renderShell();
     fireEvent.click(screen.getByText('开概念'));
     fireEvent.click(screen.getByText('开问题'));
     fireEvent.click(screen.getByText('开实体'));
-    // 后开的那一栏就是聚焦栏
-    expect(screen.getByTitle('某个人')).toBeTruthy();
+    // 后开的那一个就是当前标签
+    expect(currentTab()).toHaveTextContent('某个人');
 
-    fireEvent.mouseDown(document.querySelector(`[data-peek="${CONCEPT}"]`)!);
-    expect(screen.getByTitle('某个概念')).toBeTruthy();
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /某个概念/ }));
+    expect(currentTab()).toHaveTextContent('某个概念');
 
-    // 聚焦栏被关掉：右栏不接着讲一个已经不在的页，退回主栏
-    fireEvent.click(screen.getByText(`关掉 ${CONCEPT}`));
-    expect(screen.getByTitle('文章')).toBeTruthy();
+    // 关掉当前标签：落到右邻居，不回主题标签
+    closeTab('某个概念');
+    expect(currentTab()).toHaveTextContent('久期是什么');
+    expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).toBeNull();
   });
 
-  it('主题资料回调透传当前预览 rel，切换和关闭预览会持续更新', async () => {
+  it('主题资料回调透传当前标签的 rel，切换和关闭标签会持续更新', async () => {
     const index = await buildWikiIndex(memoryPorts(FILES));
     render(
       <WikiPageShell
@@ -298,7 +314,10 @@ describe('WikiPageShell · 右栏按栏数降级', () => {
     expect(screen.getByTestId('focused-material')).toHaveTextContent(CONCEPT);
     fireEvent.click(screen.getByRole('button', { name: '切换实体' }));
     expect(screen.getByTestId('focused-material')).toHaveTextContent(ENTITY);
-    fireEvent.click(screen.getByRole('button', { name: `关掉 ${ENTITY}` }));
+    // 关掉当前标签落到相邻标签，全关完才回到主题标签
+    closeTab('某个人');
+    expect(screen.getByTestId('focused-material')).toHaveTextContent(CONCEPT);
+    closeTab('某个概念');
     expect(screen.getByTestId('focused-material')).toHaveTextContent('主栏');
   });
 
@@ -399,7 +418,7 @@ describe('WikiPageShell · 主题资料与关系面板', () => {
     expect(screen.getByTestId('inline-map')).toHaveAttribute('data-focus', `page:${CONCEPT}`);
     expect(screen.getByTestId('inline-map')).toHaveAttribute('data-panned', 'true');
     expect(rail()).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: `关掉 ${CONCEPT}` }));
+    closeTab('某个概念');
     expect(screen.getByText('主题元信息')).toBeVisible();
   });
 
@@ -446,7 +465,7 @@ describe('WikiPageShell · 大小窗口共享探索', () => {
     expect(inline.getAttribute('data-home')).toBe(`page:${CENTER}`);
   });
 
-  it('从大图打开预览，图收回侧边弹层且继续保留刚才探索', async () => {
+  it('从大图打开页面，图收回小窗且继续保留刚才探索', async () => {
     await renderShell();
     fireEvent.click(screen.getByText('聚焦地图概念'));
     fireEvent.click(screen.getByText('平移地图'));
@@ -458,10 +477,10 @@ describe('WikiPageShell · 大小窗口共享探索', () => {
     expect(inline.getAttribute('data-panned')).toBe('true');
     expect(inline.getAttribute('data-home')).toBe(`page:${CENTER}`);
     expect(inline.getAttribute('data-focus')).toBe(`page:${CONCEPT}`);
-    expect(rail().className).toContain('w-[240px]');
+    expect(rail().className).toContain('w-[400px]');
   });
 
-  it('从小图打开预览，full到text结构变化不丢地图实例', async () => {
+  it('从小图打开页面，标签开出来不丢地图实例', async () => {
     await renderShell();
     fireEvent.click(screen.getByText('平移地图'));
     fireEvent.click(screen.getByText('从地图打开概念'));
@@ -478,27 +497,21 @@ describe('WikiPageShell · 大小窗口共享探索', () => {
     expect(document.querySelector(`[data-peek="${CENTER}"]`)).toBeNull();
   });
 
-  it('右栏元信息跟焦点走，侧边图标重新打开才让地图回到主页面', async () => {
+  it('切标签不重建地图，home 与探索状态都不动', async () => {
     await renderShell();
     fireEvent.click(screen.getByText('开概念'));
     fireEvent.click(screen.getByText('开问题'));
-    fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
     fireEvent.click(screen.getByText('聚焦地图概念'));
     fireEvent.click(screen.getByText('平移地图'));
-    fireEvent.mouseDown(document.querySelector(`[data-peek="${CONCEPT}"]`)!);
-    expect(screen.getByTitle('某个概念')).toBeTruthy();
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /某个概念/ }));
+    expect(currentTab()).toHaveTextContent('某个概念');
     expect(screen.getByTestId('inline-map').getAttribute('data-home')).toBe(`page:${CENTER}`);
     expect(screen.getByTestId('inline-map').getAttribute('data-panned')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
-    fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
-    expect(screen.getByTestId('inline-map').getAttribute('data-focus')).toBe(`page:${CENTER}`);
-    expect(screen.getByTestId('inline-map').getAttribute('data-panned')).toBe('false');
   });
 
-  it('大图Esc仅收回，下面的小图弹层与预览保留', async () => {
+  it('大图Esc仅收回，小图与已开的标签都保留', async () => {
     await renderShell();
     fireEvent.click(screen.getByText('开概念'));
-    fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
     await act(async () => { fireEvent.click(screen.getByText('放大地图')); });
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.getByTestId('inline-map')).toBeTruthy();
@@ -519,7 +532,7 @@ describe('WikiPageShell · 大小窗口共享探索', () => {
     expect(screen.getByTestId('inline-map').getAttribute('data-panned')).toBe('true');
   });
 
-  it('输出大图引用先收回DOM，再调用插入动作；预览降档与普通页面一致', async () => {
+  it('输出大图引用先收回DOM，再调用插入动作；右栏与普通页面一致', async () => {
     const onCite = vi.fn(() => {
       expect(screen.queryByTestId('expanded-map')).toBeNull();
       expect(screen.getByTestId('inline-map')).toBeTruthy();
@@ -529,8 +542,327 @@ describe('WikiPageShell · 大小窗口共享探索', () => {
     fireEvent.click(screen.getByText('引用地图概念'));
     expect(onCite).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByText('从地图打开概念'));
-    expect(rail().className).toContain('w-[240px]');
+    expect(rail().className).toContain('w-[400px]');
     expect(screen.getByTestId('inline-map').getAttribute('data-home')).toBe(`page:${CENTER}`);
   });
 
+});
+
+describe('WikiPageShell · 标签拖动 · 分屏 · 右键菜单', () => {
+  const original = window.matchMedia;
+  let geometry: ReturnType<typeof vi.spyOn> | null = null;
+  beforeEach(() => {
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  });
+  afterEach(() => {
+    window.matchMedia = original;
+    geometry?.mockRestore();
+    geometry = null;
+  });
+
+  /**
+   * 命中判定读的是 getBoundingClientRect，jsdom 一律给 0，快照就全是空的。
+   * 这里按 DOM 结构造一套确定几何：内容区 1000×600，各栏标签条平分宽度、高 36，标签一律 100 宽。
+   */
+  function stubGeometry() {
+    const make = (left: number, right: number, top: number, bottom: number) => ({
+      left, right, top, bottom, width: right - left, height: bottom - top, x: left, y: top, toJSON: () => ({}),
+    } as DOMRect);
+    geometry = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.tabDropzone !== undefined) return make(0, 1000, 0, 600);
+      const strip = this.dataset.tabStrip !== undefined ? this : this.closest<HTMLElement>('[data-tab-strip]');
+      if (!strip) return make(0, 0, 0, 0);
+      const strips = [...document.querySelectorAll<HTMLElement>('[data-tab-strip]')];
+      const paneWidth = 1000 / strips.length;
+      const paneLeft = strips.indexOf(strip) * paneWidth;
+      if (this === strip) return make(paneLeft, paneLeft + paneWidth, 0, 36);
+      const position = [...strip.querySelectorAll<HTMLElement>('[data-tab-id]')].indexOf(this);
+      if (position === -1) return make(0, 0, 0, 0);
+      return make(paneLeft + position * 100, paneLeft + position * 100 + 100, 0, 36);
+    }) as unknown as ReturnType<typeof vi.spyOn>;
+  }
+
+  /** 按下某个标签中点，把指针拖到 (x, y)；不松手，投放线还挂着 */
+  function dragTo(tabName: RegExp | string, x: number, y: number) {
+    const tab = screen.getByRole('tab', { name: tabName });
+    const box = tab.getBoundingClientRect();
+    fireEvent.pointerDown(tab, { button: 0, clientX: box.left + box.width / 2, clientY: 18 });
+    fireEvent.pointerMove(window, { clientX: x, clientY: y });
+  }
+
+  /** 各栏标签条上的标签文字，按栏与标签顺序 */
+  function tabsByPane(): string[][] {
+    return screen.getAllByRole('tablist', { name: '页面标签' })
+      .map(strip => [...strip.querySelectorAll<HTMLElement>('[data-tab-id]')].map(tab => tab.textContent ?? ''));
+  }
+
+  /** 在某个标签上右键，返回菜单项文字 */
+  function openMenu(tabName: RegExp | string): HTMLElement[] {
+    fireEvent.contextMenu(screen.getByRole('tab', { name: tabName }));
+    return screen.getAllByRole('menuitem');
+  }
+
+  function clickMenuItem(tabName: RegExp | string, label: string) {
+    openMenu(tabName);
+    fireEvent.click(screen.getByRole('menuitem', { name: label }));
+  }
+
+  async function renderWithTabs() {
+    const shell = await renderShell();
+    fireEvent.click(screen.getByText('开概念'));
+    fireEvent.click(screen.getByText('开问题'));
+    fireEvent.click(screen.getByText('开实体'));
+    return shell;
+  }
+
+  it('右键菜单七项齐全，主题标签只剩复制页面链接能用', async () => {
+    await renderWithTabs();
+    // 「在本页打开」原先长在卡片栏头上，栏头撤掉后只剩这一个入口
+    expect(openMenu(/某个概念/).map(item => item.textContent)).toEqual([
+      '关闭', '关闭其他', '关闭右侧标签', '钉住', '在右侧分屏打开', '在本页打开', '复制页面链接',
+    ]);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+
+    const main = openMenu(/文章/);
+    const disabled = main.filter(item => item.getAttribute('data-disabled') !== null).map(item => item.textContent);
+    // 主题标签本来就钉着，那一项显示「取消钉住」但点不动；它自己就是本页，也没有「在本页打开」
+    expect(disabled).toEqual(['关闭', '取消钉住', '在右侧分屏打开', '在本页打开']);
+  });
+
+  it('「在本页打开」整页跳到那一页，卡片里不再有栏头按钮', async () => {
+    const { onOpenPage } = await renderWithTabs();
+    clickMenuItem(/某个概念/, '在本页打开');
+    expect(onOpenPage).toHaveBeenCalledWith(CONCEPT);
+    // 标签之外不该再冒出第二个「在本页打开」「固定」入口
+    expect(screen.queryByRole('button', { name: '在本页打开' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '固定' })).toBeNull();
+  });
+
+  it('关闭 / 关闭其他 / 关闭右侧标签 各自生效', async () => {
+    await renderWithTabs();
+    clickMenuItem(/久期是什么/, '关闭右侧标签');
+    expect(tabsByPane()).toEqual([['文章', '某个概念', '久期是什么']]);
+
+    clickMenuItem(/某个概念/, '关闭');
+    expect(tabsByPane()).toEqual([['文章', '久期是什么']]);
+
+    fireEvent.click(screen.getByText('开实体'));
+    clickMenuItem(/某个人/, '关闭其他');
+    expect(tabsByPane()).toEqual([['文章', '某个人']]);
+    expect(currentTab()).toHaveTextContent('某个人');
+  });
+
+  it('钉住把标签挪到主题标签之后，取消钉住落回未钉住区最前', async () => {
+    await renderWithTabs();
+    clickMenuItem(/某个人/, '钉住');
+    expect(tabsByPane()).toEqual([['文章', '某个人', '某个概念', '久期是什么']]);
+    // 钉住的标签没有 ✕，只有钉子
+    expect(screen.queryByRole('button', { name: '关闭 某个人' })).toBeNull();
+
+    // 再钉一个：排在已钉住的后面；取消钉住则落到未钉住区最前
+    clickMenuItem(/某个概念/, '钉住');
+    expect(tabsByPane()).toEqual([['文章', '某个人', '某个概念', '久期是什么']]);
+    clickMenuItem(/某个人/, '取消钉住');
+    expect(tabsByPane()).toEqual([['文章', '某个概念', '某个人', '久期是什么']]);
+  });
+
+  it('复制页面链接把 [[标题]] 写进剪贴板', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    try {
+      await renderWithTabs();
+      clickMenuItem(/某个概念/, '复制页面链接');
+      expect(writeText).toHaveBeenCalledWith('[[某个概念]]');
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('右键「在右侧分屏打开」分出第二栏，之后这一项变成「移到另一栏」', async () => {
+    await renderWithTabs();
+    clickMenuItem(/某个概念/, '在右侧分屏打开');
+    expect(tabsByPane()).toEqual([['文章', '久期是什么', '某个人'], ['某个概念']]);
+
+    clickMenuItem(/某个人/, '移到另一栏');
+    expect(tabsByPane()).toEqual([['文章', '久期是什么'], ['某个概念', '某个人']]);
+  });
+
+  it('拖标签跨过邻居后换位：拖动中让位、松手才真正重排', async () => {
+    await renderWithTabs();
+    stubGeometry();
+    // 某个概念（第 2 格）拖过 某个人（第 4 格）的中点
+    dragTo(/某个概念/, 360, 18);
+    const dragged = screen.getByRole('tab', { name: /某个概念/ });
+    expect(dragged.style.transform).toBe('translateX(210px)');
+    // 被跨过的两个整体左让一个标签宽，让位带过渡
+    const question = screen.getByRole('tab', { name: /久期是什么/ });
+    expect(question.style.transform).toBe('translateX(-100px)');
+    expect(question.style.transition).toBe('transform 150ms ease');
+    // 拖动中不动状态：顺序还是原来的
+    expect(tabsByPane()).toEqual([['文章', '某个概念', '久期是什么', '某个人']]);
+
+    fireEvent.pointerUp(window, { clientX: 360, clientY: 18 });
+    expect(tabsByPane()).toEqual([['文章', '久期是什么', '某个人', '某个概念']]);
+    expect(screen.getByRole('tab', { name: /某个概念/ }).style.transform).toBe('');
+  });
+
+  it('主题标签拖不动', async () => {
+    await renderWithTabs();
+    stubGeometry();
+    dragTo(/文章/, 360, 18);
+    expect(screen.getByRole('tab', { name: /文章/ }).style.transform).toBe('');
+    fireEvent.pointerUp(window, { clientX: 360, clientY: 18 });
+    expect(tabsByPane()).toEqual([['文章', '某个概念', '久期是什么', '某个人']]);
+  });
+
+  it('拖到内容区右缘出投放线，松手分成两栏；关闭此栏回单栏', async () => {
+    await renderWithTabs();
+    stubGeometry();
+    dragTo(/久期是什么/, 950, 300);
+    expect(document.querySelector('[data-drop-edge="right"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-drop-edge="left"]')).toBeNull();
+
+    fireEvent.pointerUp(window, { clientX: 950, clientY: 300 });
+    expect(document.querySelector('[data-drop-edge]')).toBeNull();
+    expect(tabsByPane()).toEqual([['文章', '某个概念', '某个人'], ['久期是什么']]);
+    // 分屏后右栏降级为 text 档
+    expect(rail().className).not.toContain('w-[400px]');
+
+    const closePane = screen.getAllByRole('button', { name: '关闭此栏' });
+    expect(closePane).toHaveLength(2);
+    fireEvent.click(closePane[1]);
+    expect(tabsByPane()).toEqual([['文章', '某个概念', '某个人']]);
+    expect(screen.queryByRole('button', { name: '关闭此栏' })).toBeNull();
+  });
+
+  it('拖到左缘：新栏在最左，主题标签那栏整体让到右边', async () => {
+    await renderWithTabs();
+    stubGeometry();
+    dragTo(/某个人/, 40, 300);
+    expect(document.querySelector('[data-drop-edge="left"]')).toBeInTheDocument();
+    fireEvent.pointerUp(window, { clientX: 40, clientY: 300 });
+    expect(tabsByPane()).toEqual([['某个人'], ['文章', '某个概念', '久期是什么']]);
+  });
+
+  it('分屏后把标签拖到另一栏的标签条上 = 移过去', async () => {
+    await renderWithTabs();
+    clickMenuItem(/某个人/, '在右侧分屏打开');
+    stubGeometry();
+    // 左栏的 久期是什么 拖到右栏标签条上 某个人 的右边
+    dragTo(/久期是什么/, 620, 18);
+    fireEvent.pointerUp(window, { clientX: 620, clientY: 18 });
+    expect(tabsByPane()).toEqual([['文章', '某个概念'], ['某个人', '久期是什么']]);
+  });
+});
+
+describe('WikiPageShell · 键盘与持久化', () => {
+  const wide = (matches: boolean) => {
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }) as unknown as typeof window.matchMedia;
+  };
+
+  const original = window.matchMedia;
+  beforeEach(() => wide(true));
+  afterEach(() => { window.matchMedia = original; });
+
+  /** 标签条上的标签文字，按顺序 */
+  function tabTexts(): string[] {
+    return screen.getAllByRole('tab').map(tab => tab.textContent ?? '');
+  }
+
+  async function renderWithTabs() {
+    await renderShell();
+    fireEvent.click(screen.getByText('开概念'));
+    fireEvent.click(screen.getByText('开问题'));
+    fireEvent.click(screen.getByText('开实体'));
+  }
+
+  it('⌘W 关掉聚焦栏当前标签，钉住的（含主题标签）按不动', async () => {
+    await renderWithTabs();
+    fireEvent.keyDown(window, { key: 'w', metaKey: true });
+    expect(tabTexts()).toEqual(['文章', '某个概念', '久期是什么']);
+
+    // 关到只剩主题标签，再按就没反应了
+    fireEvent.keyDown(window, { key: 'w', metaKey: true });
+    fireEvent.keyDown(window, { key: 'w', metaKey: true });
+    expect(tabTexts()).toEqual(['文章']);
+    fireEvent.keyDown(window, { key: 'w', metaKey: true });
+    expect(tabTexts()).toEqual(['文章']);
+  });
+
+  it('⌘⇧T 按关闭的倒序把标签恢复回来', async () => {
+    await renderWithTabs();
+    fireEvent.keyDown(window, { key: 'w', metaKey: true });
+    fireEvent.keyDown(window, { key: 'w', metaKey: true });
+    expect(tabTexts()).toEqual(['文章', '某个概念']);
+
+    fireEvent.keyDown(window, { key: 'T', metaKey: true, shiftKey: true });
+    expect(tabTexts()).toEqual(['文章', '某个概念', '久期是什么']);
+    fireEvent.keyDown(window, { key: 'T', metaKey: true, shiftKey: true });
+    expect(currentTab()).toHaveTextContent('某个人');
+  });
+
+  it('⌘1…9 跳到第 n 个标签，⌘9 恒是最后一个，编辑器里照样生效', async () => {
+    await renderWithTabs();
+    fireEvent.keyDown(window, { key: '1', metaKey: true });
+    expect(currentTab()).toHaveTextContent('文章');
+    fireEvent.keyDown(window, { key: '3', metaKey: true });
+    expect(currentTab()).toHaveTextContent('久期是什么');
+    fireEvent.keyDown(window, { key: '9', metaKey: true });
+    expect(currentTab()).toHaveTextContent('某个人');
+    // 没那么多标签：什么也不发生
+    fireEvent.keyDown(window, { key: '8', metaKey: true });
+    expect(currentTab()).toHaveTextContent('某个人');
+
+    // 带 ⌘ 的组合在正文（contenteditable）里也要生效，浏览器就是这样
+    const editable = document.createElement('div');
+    editable.setAttribute('contenteditable', 'true');
+    document.body.appendChild(editable);
+    fireEvent.keyDown(editable, { key: '2', metaKey: true });
+    expect(currentTab()).toHaveTextContent('某个概念');
+    // 光杆 Esc 相反：让给编辑器自己的菜单，不关标签
+    fireEvent.keyDown(editable, { key: 'Escape' });
+    expect(tabTexts()).toHaveLength(4);
+    editable.remove();
+  });
+
+  it('标签与分屏形状按主题存盘，重开同一主题恢复回来', async () => {
+    await renderWithTabs();
+    fireEvent.keyDown(window, { key: '2', metaKey: true });
+    // 写盘是 debounce 300ms 的
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+    expect(localStorage.getItem(`pageTabs:${CENTER}`)).toContain(CONCEPT);
+
+    cleanup();
+    await renderShell();
+    expect(tabTexts()).toEqual(['文章', '某个概念', '久期是什么', '某个人']);
+    expect(currentTab()).toHaveTextContent('某个概念');
+  });
+
+  it('恢复时把已经删掉的页面筛掉', async () => {
+    await renderWithTabs();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+    cleanup();
+
+    // 索引里没有「某个人」了：那条标签不该被恢复出来
+    const index = await buildWikiIndex(memoryPorts({ [CENTER]: FILES[CENTER], [CONCEPT]: FILES[CONCEPT], [QUESTION]: FILES[QUESTION] }));
+    render(
+      <WikiPageShell
+        page={index.byRel.get(CENTER)!}
+        title="文章"
+        header={null}
+        index={index}
+        names={buildNameIndex(index)}
+        onOpenPage={vi.fn()}
+        onOpenBook={vi.fn()}
+        body={() => <div>正文</div>}
+      />,
+    );
+    expect(tabTexts()).toEqual(['文章', '某个概念', '久期是什么']);
+  });
 });
