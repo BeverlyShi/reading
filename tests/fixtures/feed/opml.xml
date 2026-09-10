@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head>
+    <title>我的订阅</title>
+  </head>
+  <body>
+    <outline text="灯下漫笔" type="rss" xmlUrl="https://dengxia.example.com/feed.xml" htmlUrl="https://dengxia.example.com"/>
+    <outline text="技术" title="技术">
+      <outline text="山雨工作室" type="rss" xmlUrl="https://shanyu.example.org/atom.xml" htmlUrl="https://shanyu.example.org"/>
+      <outline text="近观" type="rss" xmlUrl="https://jinguan.example.net/feed.json"/>
+    </outline>
+  </body>
+</opml>

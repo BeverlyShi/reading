@@ -778,4 +778,69 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       UPDATE books SET first_opened_at = created_at WHERE first_opened_at IS NULL;
     `,
   },
+  {
+    // v102: 收件箱 · 关注源监测（批 0）。两张新表：feeds 是用户登记的订阅源，feed_items 是
+    //  拉回来的条目流。条目去重不在应用层比对，靠 UNIQUE(feed_id, guid) + INSERT OR IGNORE：
+    //  guid 优先用 feed 自带的，缺失时由解析层退化为「link 归一化后的哈希」（见
+    //  services/feed/parseFeed.ts），所以这一列永远非空。
+    //
+    //  status 是条目的一生：unseen（新到）→ seen（扫过）→ saved（收进资料库）/ ignored（不要）；
+    //  14 天没处理的由调度器 sweep 成 archived，收件箱不许变成第二个永远读不完的待读列表。
+    //  saved_book_id 指向 books.id，但**不建外键**：资料被用户删掉时，条目只该退回「没收录」的
+    //  展示，不该被级联删掉——收件箱的历史与资料库的存亡是两件事。
+    //  feed_id 反过来是真外键 + ON DELETE CASCADE：删源就是连它的条目一起不要了。
+    //
+    //  两个索引对应两条唯一的读路径：按状态+到达时间取「今天有什么」（含红点计数与归档 sweep），
+    //  按源+发布时间倒序取左栏筛选后的单源流。
+    //
+    //  纯 CREATE ... IF NOT EXISTS，吃得到 healCreateDrift 的结构漂移自愈（见 migrate.ts）；
+    //  books 的新列是 ADD COLUMN，另起 v103，理由同 v100/v101 的拆分。
+    version: 102,
+    sql: `
+      CREATE TABLE IF NOT EXISTS feeds (
+        id              TEXT    PRIMARY KEY,
+        title           TEXT    NOT NULL,
+        url             TEXT    NOT NULL UNIQUE,
+        site_url        TEXT,
+        icon_data_url   TEXT,
+        interval_min    INTEGER NOT NULL DEFAULT 60,
+        enabled         INTEGER NOT NULL DEFAULT 1,
+        etag            TEXT,
+        last_modified   TEXT,
+        last_fetched_at INTEGER,
+        last_error      TEXT,
+        fail_count      INTEGER NOT NULL DEFAULT 0,
+        created_at      INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS feed_items (
+        id            TEXT    PRIMARY KEY,
+        feed_id       TEXT    NOT NULL REFERENCES feeds(id) ON DELETE CASCADE,
+        guid          TEXT    NOT NULL,
+        title         TEXT    NOT NULL,
+        link          TEXT,
+        summary       TEXT,
+        content_html  TEXT,
+        published_at  INTEGER,
+        fetched_at    INTEGER NOT NULL,
+        status        TEXT    NOT NULL DEFAULT 'unseen',
+        saved_book_id TEXT,
+        UNIQUE(feed_id, guid)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_feed_items_status_fetched ON feed_items(status, fetched_at);
+      CREATE INDEX IF NOT EXISTS idx_feed_items_feed ON feed_items(feed_id, published_at DESC);
+    `,
+  },
+  {
+    // v103: 资料记一笔「从哪个订阅源来的」（承接 v102）。本期只写不读——收录时带上，
+    //  为将来资料库「按来源筛选」留数据，免得日后回填。手动导入的资料这一列为空。
+    //
+    //  与 v102 分开是为了重放：这条是纯 ADD COLUMN，版本被拨回重跑时吃 migrate() 的
+    //  duplicate column 窄验证；混进 CREATE TABLE 那批就失去这层保护（见 v100/v101）。
+    version: 103,
+    sql: `
+      ALTER TABLE books ADD COLUMN feed_id TEXT;
+    `,
+  },
 ];

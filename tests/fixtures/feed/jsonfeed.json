@@ -1,0 +1,23 @@
+{
+  "version": "https://jsonfeed.org/version/1.1",
+  "title": "近观",
+  "home_page_url": "https://jinguan.example.net",
+  "feed_url": "https://jinguan.example.net/feed.json",
+  "items": [
+    {
+      "id": "jinguan-2026-09-09",
+      "url": "https://jinguan.example.net/2026/09/09/reading-machines",
+      "title": "会读书的机器",
+      "summary": "机器能读完一切，但读完不等于读懂。",
+      "content_html": "<p>机器能读完一切，但读完不等于读懂。</p>",
+      "date_published": "2026-09-09T02:00:00Z"
+    },
+    {
+      "id": "jinguan-2026-09-07",
+      "url": "https://jinguan.example.net/2026/09/07/notes",
+      "title": "只有正文没有摘要",
+      "content_html": "<p>摘要缺席时，列表页那一句从正文里截。</p>",
+      "date_published": "2026-09-07T02:00:00Z"
+    }
+  ]
+}
