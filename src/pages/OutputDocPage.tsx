@@ -210,11 +210,10 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
         ) : error ? (
           <div className="h-full flex items-center justify-center text-sm text-muted-foreground">{error}</div>
         ) : page ? (
-          // 标题与保存状态都在上面那条顶栏里，外壳的页头整块不要（meta / header 都给 null）
+          // 标题与保存状态都在上面那条顶栏里，外壳的页头整块不要（header 给 null）
           <WikiPageShell
             page={page}
             title={outputTitle(rel)}
-            meta={null}
             header={null}
             index={index}
             names={names}
