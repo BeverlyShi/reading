@@ -48,6 +48,8 @@ interface InboxStore {
   selectFeed: (feedId: string | null) => void;
   markSeen: (itemId: string) => Promise<void>;
   markAllSeen: () => Promise<void>;
+  /** 左栏某个源的「全部标记已看」：不管左栏当前筛的是谁。 */
+  markFeedSeen: (feedId: string) => Promise<void>;
   ignore: (itemId: string) => Promise<void>;
   /** 收进资料库：返回落库后的 bookId（幂等，已收过的还旧账）。 */
   save: (itemId: string) => Promise<string>;
@@ -123,6 +125,16 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     const targets = items.filter(i => i.status === 'unseen' && (!selectedFeedId || i.feedId === selectedFeedId));
     if (!targets.length) return;
     for (const item of targets) await feedRepo.setItemStatus(item.id, 'seen');
+    const ids = new Set(targets.map(i => i.id));
+    set({ items: get().items.map(i => (ids.has(i.id) ? { ...i, status: 'seen' } : i)) });
+    await get().refreshUnseenToday();
+  },
+
+  /** 同上，但认源不认筛选：左栏那行的三点菜单点谁清谁，一条 UPDATE 扫完它的 unseen。 */
+  async markFeedSeen(feedId) {
+    const targets = get().items.filter(i => i.feedId === feedId && i.status === 'unseen');
+    if (!targets.length) return;
+    await feedRepo.markFeedSeen(feedId);
     const ids = new Set(targets.map(i => i.id));
     set({ items: get().items.map(i => (ids.has(i.id) ? { ...i, status: 'seen' } : i)) });
     await get().refreshUnseenToday();
@@ -241,13 +253,16 @@ export function selectVisibleItems(state: Pick<InboxStore, 'items' | 'selectedFe
   return selectedFeedId ? items.filter(i => i.feedId === selectedFeedId) : items;
 }
 
-/** 每个源今天新到的条数（左栏 badge）；key 为 feedId，另有 null 键放全部。 */
-export function countTodayByFeed(items: FeedItem[], now: number = Date.now()): Map<string, number> {
-  const today = startOfDay(now);
-  const counts = new Map<string, number>();
+/**
+ * 左栏红点的口径：还有没看过的条目的那些源。不掐时间——昨天到的没扫也该亮着，
+ * 与顶栏那颗「今天新到」的红点各说各的（§5.3）。
+ *
+ * 返回新 Set，不要直接作为 zustand selector 传给 hook，会无限重渲。
+ */
+export function unseenFeedIds(items: FeedItem[]): Set<string> {
+  const ids = new Set<string>();
   for (const item of items) {
-    if (item.fetchedAt < today) continue;
-    counts.set(item.feedId, (counts.get(item.feedId) ?? 0) + 1);
+    if (item.status === 'unseen') ids.add(item.feedId);
   }
-  return counts;
+  return ids;
 }

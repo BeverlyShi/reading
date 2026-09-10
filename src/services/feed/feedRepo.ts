@@ -279,6 +279,17 @@ export async function setItemStatus(itemId: string, status: FeedItemStatus): Pro
   await db.execute('UPDATE feed_items SET status = ? WHERE id = ?', [status, itemId]);
 }
 
+/** 一个源的未看条目一次清完（左栏三点菜单的「全部标记已看」）；返回改了几行。 */
+export async function markFeedSeen(feedId: string): Promise<number> {
+  if (!isTauri()) return 0;
+  const db = await getDb();
+  const res = await db.execute(
+    "UPDATE feed_items SET status = 'seen' WHERE feed_id = ? AND status = 'unseen'",
+    [feedId],
+  );
+  return res.rowsAffected;
+}
+
 /** 收录成功：状态与去向一次写完，别留「已收录但不知道收到哪了」的中间态。 */
 export async function markSaved(itemId: string, bookId: string): Promise<void> {
   if (!isTauri()) return;

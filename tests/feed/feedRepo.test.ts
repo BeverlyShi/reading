@@ -17,7 +17,7 @@ vi.mock('../../src/services/db', () => ({
 import {
   buildListItemsQuery, buildUpdateFeedSql, toFeed, toFeedItem,
   listFeeds, listDueFeeds, insertFeed, updateFeed, deleteFeed,
-  insertItemsIgnore, listItems, setItemStatus, markSaved, countUnseenSince, archiveOlderThan,
+  insertItemsIgnore, listItems, setItemStatus, markFeedSeen, markSaved, countUnseenSince, archiveOlderThan,
 } from '../../src/services/feed/feedRepo';
 import type { ParsedItem } from '../../src/services/feed/types';
 
@@ -186,6 +186,15 @@ describe('feed_items 读写', () => {
     await markSaved('i1', 'book-1');
     expect(dbExecute.mock.calls[0][0]).toContain("status = 'saved', saved_book_id = ?");
     expect(dbExecute.mock.calls[0][1]).toEqual(['book-1', 'i1']);
+  });
+
+  it('markFeedSeen 一条 UPDATE 清完这个源的未看，不碰别的源和别的状态', async () => {
+    dbExecute.mockResolvedValue({ rowsAffected: 4, lastInsertId: 0 });
+    expect(await markFeedSeen('f1')).toBe(4);
+    const [sql, params] = dbExecute.mock.calls[0];
+    expect(sql).toContain("SET status = 'seen'");
+    expect(sql).toContain("feed_id = ? AND status = 'unseen'");
+    expect(params).toEqual(['f1']);
   });
 
   it('countUnseenSince 只数今天到的未看条目', async () => {

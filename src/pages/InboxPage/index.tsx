@@ -10,13 +10,13 @@
  *
  * 拉取由 inboxStore 的调度器在应用级驱动，本页只订阅结果，不自己发起轮询。
  */
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { SidebarProvider } from '@/components/ui/sidebar';
 import { getAdjacentItemIds } from '@/services/feed/adjacentItems';
-import { countTodayByFeed, selectVisibleItems, useInboxStore } from '@/stores/inboxStore';
+import { selectVisibleItems, unseenFeedIds, useInboxStore } from '@/stores/inboxStore';
 import { InboxSidebar } from './InboxSidebar';
 import { InboxList } from './InboxList';
 import { FeedManagerPane } from './FeedManagerPane';
@@ -45,7 +45,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   const markAllSeen = useInboxStore(s => s.markAllSeen);
 
   const visibleItems = useMemo(() => selectVisibleItems({ items, selectedFeedId }), [items, selectedFeedId]);
-  const todayCounts = useMemo(() => countTodayByFeed(items), [items]);
+  const unseenIds = useMemo(() => unseenFeedIds(items), [items]);
   const selectedFeed = feeds.find(feed => feed.id === selectedFeedId);
   const manager = view === 'manager';
   const reading = view === 'item' && !!itemId;
@@ -58,11 +58,21 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
     ? getAdjacentItemIds(visibleItems, itemId!)
     : { prevId: null, nextId: null };
 
+  // 正在读的条目被连带删掉（比如从左栏移除了它所属的源）时回到列表，
+  // 别让右栏停在一个已不存在的条目上。只在「刚才还在、现在没了」时触发，
+  // 避免初始化尚未加载完 items 时误判。
+  const hadReadingItem = useRef(false);
+  useEffect(() => {
+    if (!reading) { hadReadingItem.current = false; return; }
+    if (readingItem) { hadReadingItem.current = true; return; }
+    if (hadReadingItem.current) { hadReadingItem.current = false; onOpenInbox(); }
+  }, [reading, readingItem, onOpenInbox]);
+
   return (
     <SidebarProvider keyboardShortcut={false} className="h-full min-h-0 bg-background max-sm:flex-col">
       <InboxSidebar
         feeds={feeds}
-        todayCounts={todayCounts}
+        unseenIds={unseenIds}
         selectedFeedId={highlightFeedId}
         managerActive={manager}
         onSelect={view === 'list' ? selectFeed : onOpenInbox}

@@ -18,10 +18,6 @@ import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Switch } from '@/components/ui/switch';
 import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -34,10 +30,11 @@ import { isTauri } from '@/services/env';
 import { cn } from '@/lib/utils';
 import type { Feed } from '@/services/feed/types';
 import { AddSourceDialog } from './AddSourceDialog';
+import { DeleteFeedDialog } from './DeleteFeedDialog';
 import { FeedAvatar } from './InboxItemRow';
 
-/** 频率的四档（技术方案 §六）：值是 interval_min，直接落库。 */
-const INTERVALS: Array<{ value: string; label: string }> = [
+/** 频率的四档（技术方案 §六）：值是 interval_min，直接落库；左栏那个设置面板也用这份。 */
+export const INTERVALS: Array<{ value: string; label: string }> = [
   { value: '15', label: '15 分钟' },
   { value: '60', label: '1 小时' },
   { value: '360', label: '6 小时' },
@@ -205,7 +202,6 @@ export function FeedManagerPane({ onOpenInbox }: {
   onOpenInbox: () => void;
 }) {
   const feeds = useInboxStore(s => s.feeds);
-  const deleteFeed = useInboxStore(s => s.deleteFeed);
   const followDirectoryFeeds = useInboxStore(s => s.followDirectoryFeeds);
 
   const directory = useMemo(() => loadFeedDirectory(), []);
@@ -268,14 +264,6 @@ export function FeedManagerPane({ onOpenInbox }: {
     } catch (error) {
       toast.error(error instanceof Error ? `导出失败：${error.message}` : '导出失败');
     }
-  };
-
-  const confirmDelete = async () => {
-    const feed = pendingDelete;
-    setPendingDelete(null);
-    if (!feed) return;
-    await deleteFeed(feed.id);
-    toast.success(`已删除《${feed.title}》`);
   };
 
   return (
@@ -394,20 +382,7 @@ export function FeedManagerPane({ onOpenInbox }: {
 
       <AddSourceDialog open={addOpen} onOpenChange={setAddOpen} />
 
-      <AlertDialog open={!!pendingDelete} onOpenChange={open => { if (!open) setPendingDelete(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>删除《{pendingDelete?.title}》？</AlertDialogTitle>
-            <AlertDialogDescription>
-              同时删除它的所有条目。已经收进资料库的那些不受影响。
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => void confirmDelete()}>删除</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DeleteFeedDialog feed={pendingDelete} onClose={() => setPendingDelete(null)} />
     </>
   );
 }
