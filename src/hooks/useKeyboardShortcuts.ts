@@ -1,16 +1,6 @@
 import { useCallback, useEffect } from 'react';
+import { isEditableTarget } from '@/lib/keyboard';
 import type { BubbleState } from '@/types/translation';
-
-function isEditableTarget(e: KeyboardEvent): boolean {
-  const el = e.target as HTMLElement | null;
-  if (!el) return false;
-  const tag = el.tagName.toUpperCase();
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'A') return true;
-  if (el.isContentEditable) return true;
-  if (el.getAttribute('role') === 'textbox' || el.getAttribute('role') === 'combobox') return true;
-  if (el.closest('[contenteditable="true"]')) return true;
-  return false;
-}
 
 interface UseKeyboardShortcutsInput {
   goNext: () => void;

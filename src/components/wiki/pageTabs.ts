@@ -69,6 +69,8 @@ export type PaneSide = 'left' | 'right';
 export type TabsAction =
   /** 换主题页（或窄屏回来）：整套标签重开 */
   | { type: 'reset'; rel: string }
+  /** 整份换掉：只给「从 localStorage 恢复」用，state 由 pageTabsStorage 的纯函数造好 */
+  | { type: 'replace'; state: TabsState }
   | { type: 'open'; rel: string; readOnly?: boolean; blockId?: string; background?: boolean; pane?: PaneId }
   /** 标签内跳转：截断 forward 段再压栈 */
   | { type: 'navigate'; tabId: string; rel: string; blockId?: string }
@@ -232,6 +234,9 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
   switch (action.type) {
     case 'reset':
       return { ...createTabsState(action.rel), seq: state.seq + 1 };
+
+    case 'replace':
+      return normalize(action.state);
 
     case 'clearAnchor':
       return state.anchor ? { ...state, anchor: null } : state;

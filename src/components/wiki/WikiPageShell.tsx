@@ -81,7 +81,9 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
   onOpenBook: (bookId: string) => void;
   beforeOpenMap?: () => Promise<void>;
 }) {
-  const tabs = usePageTabs(page.rel);
+  // 恢复存下来的标签时拿它筛：删掉/改名的页面不该被恢复出来
+  const pageExists = useCallback((rel: string) => index.byRel.has(rel), [index]);
+  const tabs = usePageTabs(page.rel, pageExists);
   const { state, dispatch } = tabs;
   const documentScrollRef = useRef<HTMLDivElement | null>(null);
   // 地图上标「已开着」的节点：主题页本身不算，它永远在

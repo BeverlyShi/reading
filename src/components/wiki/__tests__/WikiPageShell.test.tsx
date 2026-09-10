@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, screen, fireEvent } from '@testing-library/react';
+import { act, cleanup, render, screen, fireEvent } from '@testing-library/react';
 import { useEffect } from 'react';
 import type { KnowledgeMapProps, OutputMapContext } from '../KnowledgeMap';
 
@@ -12,6 +12,9 @@ import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
 import { serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { useTopicDraftIndex } from '../useTopicDraftIndex';
 import { TopicMaterialsRail } from '../TopicMaterialsRail';
+
+// 标签页按主题写 localStorage：用例之间清干净，免得上一条的标签被下一条恢复出来
+beforeEach(() => localStorage.clear());
 
 vi.mock('@/stores/bookStore', () => ({
   useBookStore: (selector: (state: { books: [] }) => unknown) => selector({ books: [] }),
@@ -738,5 +741,115 @@ describe('WikiPageShell · 标签拖动 · 分屏 · 右键菜单', () => {
     dragTo(/久期是什么/, 620, 18);
     fireEvent.pointerUp(window, { clientX: 620, clientY: 18 });
     expect(tabsByPane()).toEqual([['文章', '某个概念'], ['某个人', '久期是什么']]);
+  });
+});
+
+describe('WikiPageShell · 键盘与持久化', () => {
+  const wide = (matches: boolean) => {
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }) as unknown as typeof window.matchMedia;
+  };
+
+  const original = window.matchMedia;
+  beforeEach(() => wide(true));
+  afterEach(() => { window.matchMedia = original; });
+
+  /** 标签条上的标签文字，按顺序 */
+  function tabTexts(): string[] {
+    return screen.getAllByRole('tab').map(tab => tab.textContent ?? '');
+  }
+
+  async function renderWithTabs() {
+    await renderShell();
+    fireEvent.click(screen.getByText('开概念'));
+    fireEvent.click(screen.getByText('开问题'));
+    fireEvent.click(screen.getByText('开实体'));
+  }
+
+  it('⌘W 关掉聚焦栏当前标签，钉住的（含主题标签）按不动', async () => {
+    await renderWithTabs();
+    fireEvent.keyDown(window, { key: 'w', metaKey: true });
+    expect(tabTexts()).toEqual(['文章', '某个概念', '久期是什么']);
+
+    // 关到只剩主题标签，再按就没反应了
+    fireEvent.keyDown(window, { key: 'w', metaKey: true });
+    fireEvent.keyDown(window, { key: 'w', metaKey: true });
+    expect(tabTexts()).toEqual(['文章']);
+    fireEvent.keyDown(window, { key: 'w', metaKey: true });
+    expect(tabTexts()).toEqual(['文章']);
+  });
+
+  it('⌘⇧T 按关闭的倒序把标签恢复回来', async () => {
+    await renderWithTabs();
+    fireEvent.keyDown(window, { key: 'w', metaKey: true });
+    fireEvent.keyDown(window, { key: 'w', metaKey: true });
+    expect(tabTexts()).toEqual(['文章', '某个概念']);
+
+    fireEvent.keyDown(window, { key: 'T', metaKey: true, shiftKey: true });
+    expect(tabTexts()).toEqual(['文章', '某个概念', '久期是什么']);
+    fireEvent.keyDown(window, { key: 'T', metaKey: true, shiftKey: true });
+    expect(currentTab()).toHaveTextContent('某个人');
+  });
+
+  it('⌘1…9 跳到第 n 个标签，⌘9 恒是最后一个，编辑器里照样生效', async () => {
+    await renderWithTabs();
+    fireEvent.keyDown(window, { key: '1', metaKey: true });
+    expect(currentTab()).toHaveTextContent('文章');
+    fireEvent.keyDown(window, { key: '3', metaKey: true });
+    expect(currentTab()).toHaveTextContent('久期是什么');
+    fireEvent.keyDown(window, { key: '9', metaKey: true });
+    expect(currentTab()).toHaveTextContent('某个人');
+    // 没那么多标签：什么也不发生
+    fireEvent.keyDown(window, { key: '8', metaKey: true });
+    expect(currentTab()).toHaveTextContent('某个人');
+
+    // 带 ⌘ 的组合在正文（contenteditable）里也要生效，浏览器就是这样
+    const editable = document.createElement('div');
+    editable.setAttribute('contenteditable', 'true');
+    document.body.appendChild(editable);
+    fireEvent.keyDown(editable, { key: '2', metaKey: true });
+    expect(currentTab()).toHaveTextContent('某个概念');
+    // 光杆 Esc 相反：让给编辑器自己的菜单，不关标签
+    fireEvent.keyDown(editable, { key: 'Escape' });
+    expect(tabTexts()).toHaveLength(4);
+    editable.remove();
+  });
+
+  it('标签与分屏形状按主题存盘，重开同一主题恢复回来', async () => {
+    await renderWithTabs();
+    fireEvent.keyDown(window, { key: '2', metaKey: true });
+    // 写盘是 debounce 300ms 的
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+    expect(localStorage.getItem(`pageTabs:${CENTER}`)).toContain(CONCEPT);
+
+    cleanup();
+    await renderShell();
+    expect(tabTexts()).toEqual(['文章', '某个概念', '久期是什么', '某个人']);
+    expect(currentTab()).toHaveTextContent('某个概念');
+  });
+
+  it('恢复时把已经删掉的页面筛掉', async () => {
+    await renderWithTabs();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+    cleanup();
+
+    // 索引里没有「某个人」了：那条标签不该被恢复出来
+    const index = await buildWikiIndex(memoryPorts({ [CENTER]: FILES[CENTER], [CONCEPT]: FILES[CONCEPT], [QUESTION]: FILES[QUESTION] }));
+    render(
+      <WikiPageShell
+        page={index.byRel.get(CENTER)!}
+        title="文章"
+        header={null}
+        index={index}
+        names={buildNameIndex(index)}
+        onOpenPage={vi.fn()}
+        onOpenBook={vi.fn()}
+        body={() => <div>正文</div>}
+      />,
+    );
+    expect(tabTexts()).toEqual(['文章', '某个概念', '久期是什么']);
   });
 });
