@@ -56,7 +56,7 @@ type ItemProps = {
   onRemove: (book: Book) => void;
 };
 
-/** 书封面与文章行都桩成同一副骨架，页面只负责分组与接线 */
+/** 书封面与文章卡都桩成同一副骨架，页面只负责排序与接线 */
 function stubItem(kind: string) {
   return ({ book, sourceRel, onOpen, onRead, onOpenSummary, onRemove }: ItemProps) => (
     <article data-testid={`${kind}-${book.id}`}>
@@ -69,7 +69,7 @@ function stubItem(kind: string) {
 }
 
 vi.mock('@/components/library/BookCover', () => ({ BookCover: stubItem('book-card') }));
-vi.mock('@/components/library/ArticleRow', () => ({ ArticleRow: stubItem('article-row') }));
+vi.mock('@/components/library/ArticleCard', () => ({ ArticleCard: stubItem('article-card') }));
 
 function book(id: string, title: string, createdAt: number, topicId?: string | null): Book {
   return {
@@ -89,24 +89,25 @@ beforeEach(() => {
 });
 
 describe('LibraryPage', () => {
-  it('书用封面、文章用列表行分两段展示', () => {
+  it('书用立体封面、文章用平卡片，混在一个区域里不分段', () => {
     state.books = [book('epub-1', '一本书', 100), article('art-1', '一篇文章', 200)];
     render(<LibraryPage onOpenBookSpace={state.openSpace} onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
 
     expect(screen.getByTestId('book-card-epub-1')).toBeInTheDocument();
-    expect(screen.getByTestId('article-row-art-1')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: '书' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: '文章' })).toBeInTheDocument();
-  });
-
-  it('只有书时不出文章分区', () => {
-    state.books = [book('epub-1', '一本书', 100)];
-    render(<LibraryPage onOpenBookSpace={state.openSpace} onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
-
+    expect(screen.getByTestId('article-card-art-1')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '书' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: '文章' })).not.toBeInTheDocument();
   });
 
-  it('分组口径：EPUB/PDF 归书，文章与音视频归列表', () => {
+  it('书与文章按同一个排序混排，不因类型分先后', () => {
+    state.books = [book('epub-1', '一本书', 100), article('art-1', '一篇文章', 200), book('epub-2', '另一本书', 300)];
+    render(<LibraryPage onOpenBookSpace={state.openSpace} onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
+
+    const items = [...document.querySelectorAll('[data-testid]')].map(el => el.getAttribute('data-testid'));
+    expect(items).toEqual(['book-card-epub-2', 'article-card-art-1', 'book-card-epub-1']);
+  });
+
+  it('展示口径：EPUB/PDF 归书，文章与音视频归平卡片', () => {
     expect(isVolume(book('a', 'A', 1))).toBe(true);
     expect(isVolume({ ...book('b', 'B', 1), format: 'pdf' })).toBe(true);
     expect(isVolume(article('c', 'C', 1))).toBe(false);
