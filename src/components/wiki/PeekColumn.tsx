@@ -3,14 +3,12 @@
  *
  * 点链接、点关系图节点开出来的那一页：默认与主题页一样可写——所见即所得编辑器、停笔自动保存；
  * 主题资料栏打开的侧预览则传 readOnly，只渲染内容，不创建编辑草稿。
- * 卡片头报保存状态（读-改-存-审那一整套都在 useWikiDocument 里，各标签共用同一只钩子）。
+ * 正文上面那一行报类型与保存状态（读-改-存-审那一整套都在 useWikiDocument 里，各标签共用同一只钩子）。
  * 有待审查改动时同样先审查再写：正文退回逐块只读 + 批注，在这里就能保留/撤销/全部保留。
- * 卡片头的「在本页打开」不再是唯一的编辑出口，它是进正式页（源码模式、返回栈那些）的入口。
- * 关闭长在标签上，这里只留「在本页打开」与「钉住」。
+ * 卡片不再有栏头：标题、在本页打开、钉住、关闭全长在标签与标签右键菜单上，这里只出内容。
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { ExternalLink, Pin } from 'lucide-react';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import { formatMonthDayFromMs, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
@@ -23,24 +21,17 @@ import { SAVE_LABEL, useWikiDocument } from './useWikiDocument';
 import { WikiEditor } from './WikiEditor';
 import { TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function PeekColumn({ rel, page, names, className, pinned, focused, readOnly = false, onFocusIn, onTogglePin, onOpenPage, onOpenPeek, onOpenBook, locate, onLocated }: {
+export function PeekColumn({ rel, page, names, className, readOnly = false, onFocusIn, onOpenPeek, onOpenBook, locate, onLocated }: {
   rel: string;
   /** 不在索引里（悬空）时为 undefined */
   page: WikiPage | undefined;
   names: WikiNameIndex;
-  /** 卡片外层类名：外壳用它把卡片顶边接到标签条上 */
+  /** 内容体外层类名：内边距之外的事由外壳那张栏卡片管 */
   className?: string;
-  /** 标签被钉住：钉住的标签里点链接开新标签，不在本标签内换页 */
-  pinned: boolean;
-  /** 分屏时右栏元信息正在讲这一栏 */
-  focused?: boolean;
   /** 主题资料栏打开的侧预览只读，不产生任何草稿或 dirty。 */
   readOnly?: boolean;
   /** 卡片内被点/被聚焦：告诉外壳把焦点切到这一栏 */
   onFocusIn?: () => void;
-  onTogglePin: () => void;
-  /** 在本页打开：进正式页，源码模式、返回栈这些只有那边有 */
-  onOpenPage: () => void;
   onOpenBook?: (bookId: string) => void;
   /** 这一页正文里的 wiki 链接：钉住就开新标签，否则在本标签内换页 */
   onOpenPeek: OpenPeek;
@@ -64,34 +55,24 @@ export function PeekColumn({ rel, page, names, className, pinned, focused, readO
     <ColumnFrame
       className={className}
       dataPeek={rel}
-      focused={focused}
       onFocusIn={onFocusIn}
-      dot={page ? typeDotClass(page.type) : undefined}
-      title={page?.title ?? rel}
-      titleHint={rel}
-      accent={pinned}
-      bodyClassName="px-4 pt-3.5 pb-5"
-      actions={
-        <>
-          <HeadButton label="在本页打开" onClick={onOpenPage}>
-            <ExternalLink className="h-3.5 w-3.5" />
-          </HeadButton>
-          <HeadButton label={pinned ? '取消固定' : '固定'} active={pinned} onClick={onTogglePin}>
-            <Pin className="h-3.5 w-3.5" />
-          </HeadButton>
-        </>
-      }
+      // 内容区留白照原型：上 16、左右 24、下 24
+      bodyClassName="px-6 pt-4 pb-6"
     >
       {!page ? (
         <div className="text-[12px] text-muted-foreground">库中没有这个页面</div>
       ) : (
         <>
-          <div className="text-[12px] text-muted-foreground">
-            {type?.label} ·{' '}
-            <span className={cn(saveState === 'error' && 'text-danger')} title="自动保存：停笔即落盘，稍后记入 git">
-              {SAVE_LABEL[saveState]}
+          <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
+            {/* 类型色点原先在栏头上，栏头撤了就落到这一行：一眼看出这是哪一类页面 */}
+            <span className={typeDotClass(page.type)} />
+            <span className="min-w-0 truncate">
+              {type?.label} ·{' '}
+              <span className={cn(saveState === 'error' && 'text-danger')} title="自动保存：停笔即落盘，稍后记入 git">
+                {SAVE_LABEL[saveState]}
+              </span>
+              {updated ? ` · ${updated}更新` : ''}
             </span>
-            {updated ? ` · ${updated}更新` : ''}
           </div>
           <div className="mt-3">
             {loading ? (
@@ -148,26 +129,5 @@ export function PeekColumn({ rel, page, names, className, pinned, focused, readO
         </>
       )}
     </ColumnFrame>
-  );
-}
-
-function HeadButton({ label, active, onClick, children }: {
-  label: string;
-  active?: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      title={label}
-      aria-label={label}
-      className={cn(
-        'w-[22px] h-[22px] shrink-0 flex items-center justify-center rounded-md transition-colors',
-        active ? 'text-primary hover:bg-muted' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-      )}
-    >
-      {children}
-    </button>
   );
 }

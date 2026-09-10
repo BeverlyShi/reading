@@ -178,7 +178,6 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
       left={left}
       breadcrumb={breadcrumb}
       title={page.title}
-      meta={<PageMeta page={page} names={names} onOpenPage={onOpenPage} />}
       header={<PageHeader page={page} names={names} onOpenPage={onOpenPage} />}
       body={openLink => (
         <>
@@ -223,7 +222,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
 }
 
 /**
- * 页头：标题 + 元信息。窄屏用它整块出页头；宽屏的标题归主栏栏头，正文里只留 PageMeta。
+ * 页头：标题 + 元信息。标签页与窄屏都用它整块出页头——栏头撤掉之后，h1 只有这一处。
  */
 function PageHeader({ page, names, onOpenPage }: {
   page: WikiPage;
@@ -329,7 +328,7 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
   onOpenBook: (bookId: string) => void;
 }) {
   const type = TYPE_META[page.type];
-  // 页头的标题上下两截：宽屏标题归栏头，只出这两截；窄屏中间夹一个完整 PageHeader
+  // 页头的类型行与页脚：夹着 PageHeader 一起出，宽窄屏同一块
   const typeLine = (
     <div className="flex items-center gap-2 mb-2">
       <span className={typeDotClass(page.type)} />
@@ -355,13 +354,6 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
       onOpenPage={onOpenPage}
       onOpenBook={onOpenBook}
       title={page.title}
-      meta={
-        <>
-          {typeLine}
-          <PageMeta page={page} names={names} onOpenPage={onOpenPage} />
-          {headerFoot}
-        </>
-      }
       header={
         <>
           {typeLine}

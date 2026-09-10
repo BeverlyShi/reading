@@ -93,6 +93,7 @@ const FILES: Record<string, string> = {
 
 async function renderShell(outputMap?: OutputMapContext, beforeOpenMap?: () => Promise<void>) {
   const index: WikiIndex = await buildWikiIndex(memoryPorts(FILES));
+  const onOpenPage = vi.fn();
   render(
     <WikiPageShell
       page={index.byRel.get(CENTER)!}
@@ -100,7 +101,7 @@ async function renderShell(outputMap?: OutputMapContext, beforeOpenMap?: () => P
       header={null}
       index={index}
       names={buildNameIndex(index)}
-      onOpenPage={vi.fn()}
+      onOpenPage={onOpenPage}
       onOpenBook={vi.fn()}
       // 正文里给几个开栏入口：多栏那几档全靠它们开出来
       body={openPeek => (
@@ -115,6 +116,7 @@ async function renderShell(outputMap?: OutputMapContext, beforeOpenMap?: () => P
       beforeOpenMap={beforeOpenMap}
     />,
   );
+  return { onOpenPage };
 }
 
 /** 右栏那个 aside（两档都带 border-l） */
@@ -606,23 +608,34 @@ describe('WikiPageShell · 标签拖动 · 分屏 · 右键菜单', () => {
   }
 
   async function renderWithTabs() {
-    await renderShell();
+    const shell = await renderShell();
     fireEvent.click(screen.getByText('开概念'));
     fireEvent.click(screen.getByText('开问题'));
     fireEvent.click(screen.getByText('开实体'));
+    return shell;
   }
 
-  it('右键菜单六项齐全，主题标签只剩复制页面链接能用', async () => {
+  it('右键菜单七项齐全，主题标签只剩复制页面链接能用', async () => {
     await renderWithTabs();
+    // 「在本页打开」原先长在卡片栏头上，栏头撤掉后只剩这一个入口
     expect(openMenu(/某个概念/).map(item => item.textContent)).toEqual([
-      '关闭', '关闭其他', '关闭右侧标签', '钉住', '在右侧分屏打开', '复制页面链接',
+      '关闭', '关闭其他', '关闭右侧标签', '钉住', '在右侧分屏打开', '在本页打开', '复制页面链接',
     ]);
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
 
     const main = openMenu(/文章/);
     const disabled = main.filter(item => item.getAttribute('data-disabled') !== null).map(item => item.textContent);
-    // 主题标签本来就钉着，那一项显示「取消钉住」但点不动
-    expect(disabled).toEqual(['关闭', '取消钉住', '在右侧分屏打开']);
+    // 主题标签本来就钉着，那一项显示「取消钉住」但点不动；它自己就是本页，也没有「在本页打开」
+    expect(disabled).toEqual(['关闭', '取消钉住', '在右侧分屏打开', '在本页打开']);
+  });
+
+  it('「在本页打开」整页跳到那一页，卡片里不再有栏头按钮', async () => {
+    const { onOpenPage } = await renderWithTabs();
+    clickMenuItem(/某个概念/, '在本页打开');
+    expect(onOpenPage).toHaveBeenCalledWith(CONCEPT);
+    // 标签之外不该再冒出第二个「在本页打开」「固定」入口
+    expect(screen.queryByRole('button', { name: '在本页打开' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '固定' })).toBeNull();
   });
 
   it('关闭 / 关闭其他 / 关闭右侧标签 各自生效', async () => {

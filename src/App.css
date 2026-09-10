@@ -153,6 +153,27 @@
   --agent-panel-shadow: 0 18px 50px rgba(30,41,80,.18);
 }
 
+/* 细滚动条：卡片里的内容区用它。系统默认那根 15px 灰条压在卡片圆角边上太重，
+   页面一多就成了界面的主色调；这里收成 6px、无轨道、悬停才加深。 */
+.scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--border) 90%, transparent) transparent;
+}
+.scrollbar-thin::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border) 90%, transparent);
+}
+.scrollbar-thin:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted-foreground) 45%, transparent);
+}
+
 /* translateX is % of the element's own width, not the container.
    Bar is w-[45%] of its w-44 container (≈79 px).
    -100% moves it fully off the left edge; +222% clears the right edge. */

@@ -1,10 +1,12 @@
 /**
  * WikiPageShell — wiki 阅读态的外壳（浏览器式标签页 · 最多左右两栏）
  *
- * 宽屏是标签页工作区：内容区顶上一条标签条，第一个标签恒是当前这一页本身（钉住、关不掉），
- * 后面是点链接、点关系图、从资料栏开出来的页面；一次只显示当前标签那一页，内容都是同一张
- * 卡片（ColumnFrame / PeekColumn），铺满栏宽。**已开的标签一律保持挂载**，非激活的用 hidden
- * 藏起来——切标签不能丢编辑器的光标、undo 栈与滚动位置。
+ * 宽屏是标签页工作区：一「栏」= 一张卡片，标签条是卡片顶盖、内容是卡片正文，两者共一圈圆角
+ * 边框（照设计原型：rounded-xl + border + overflow-hidden）。第一个标签恒是当前这一页本身
+ * （钉住、关不掉），后面是点链接、点关系图、从资料栏开出来的页面；一次只显示当前标签那一页。
+ * 页面自己不再出栏头——标题在标签上，在本页打开 / 钉住 / 关闭在标签右键菜单上，同一件事只说一遍。
+ * **已开的标签一律保持挂载**，非激活的用 hidden 藏起来——切标签不能丢编辑器的光标、undo 栈与
+ * 滚动位置。
  *
  * 分屏最多两栏（panes.map），每栏一条自己的标签条与前进后退；右栏（RailPanel）单栏是 400
  * 整块，分屏时缩成 240 文字栏。非主题页局部关系图钉在最右；主题页合并到左侧资料 / 关系面板。
@@ -13,7 +15,7 @@
  *
  * 窄屏（<1024px）不启用标签页：退回今天的上下堆叠版面，节点点击照旧整页跳转。
  *
- * 输出页也走这只外壳（页头 meta / header 都给 null——标题与保存状态在它自己的顶栏里），
+ * 输出页也走这只外壳（header 给 null——标题与保存状态在它自己的顶栏里），
  * 正文位置换成输出编辑器；右栏使用同一地图，输出页额外提供引用上下文。
  */
 
@@ -33,7 +35,6 @@ import { findTab, focusedTab, mainPane, type PageTab, type PaneId } from './page
 import { TabStrip } from './TabStrip';
 import { usePageTabs } from './usePageTabs';
 import { useTabDrag, type TabDropTarget } from './useTabDrag';
-import { typeDotClass } from './wikiVisuals';
 import { KnowledgeMap, type OutputMapContext } from './KnowledgeMap';
 import { useRelationMap } from './useRelationMap';
 
@@ -54,13 +55,11 @@ function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], see
   return result;
 }
 
-export function WikiPageShell({ page, title, meta, header, body, aside, left, breadcrumb, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap }: {
+export function WikiPageShell({ page, title, header, body, aside, left, breadcrumb, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap }: {
   page: WikiPage;
-  /** 页面标题：多栏模式进主栏的栏头（栏头出了标题，正文里就不再来一个 h1） */
+  /** 页面标题：进主题标签那一格（栏头撤了之后，标题只在标签上） */
   title: string;
-  /** 页头里除大标题之外的部分（时间、合并自、类型行这些）；多栏模式排在栏头下方 */
-  meta?: ReactNode;
-  /** 完整页头（含 h1）：单页模式与窄屏都不走栏头，页头整块渲染 */
+  /** 完整页头（含 h1）：标签页与窄屏都整块渲染在正文上方 */
   header: ReactNode;
   breadcrumb?: ReactNode;
   /**
@@ -279,24 +278,19 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
   // 主题标签那张卡片：只建一次并始终挂在左栏里，切标签只是把它 hidden 掉，编辑器实例不动
   const mainCard = (
     <ColumnFrame
-      className="rounded-t-none border-t-0"
-      focused={split && state.focusedPane === mainPaneId}
       onFocusIn={() => dispatch({ type: 'focusPane', pane: mainPaneId })}
-      dot={typeDotClass(page.type)}
-      title={title}
-      titleHint={page.rel}
       bodyClassName={left ? 'px-3 pb-3' : 'px-6 pt-4 pb-6'}
       bodyRef={documentScrollRef}
-      actions={<span className="shrink-0 text-[11px] text-muted-foreground">可编辑</span>}
     >
       {left ? (
         <TopicDocumentLayout header={header} breadcrumb={breadcrumb} scrollRef={documentScrollRef} compact>
           {body(openInNewTab)}
         </TopicDocumentLayout>
       ) : (
+        // 栏头没了，页头（含 h1）就回到正文上方，与窄屏走同一块
         <>
-          {meta}
-          <div className={cn(meta && 'mt-5')}>{body(openInNewTab)}</div>
+          {header}
+          <div className={cn(header && 'mt-5')}>{body(openInNewTab)}</div>
         </>
       )}
     </ColumnFrame>
@@ -308,28 +302,42 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
       {/* 标签区子树都能拿到开标签函数：主题正文里的常驻编辑器由 WikiPage 构造，只能靠 context 接 */}
       <PeekContext.Provider value={openInNewTab}>
         {leftPanel}
-        <div data-tab-dropzone className="relative flex-1 min-w-0 flex gap-4 px-6 py-4">
+        {/* 栏区留白照原型：上下 20、左右 24，两栏之间 16 */}
+        <div data-tab-dropzone className="relative flex-1 min-w-0 flex gap-4 px-6 py-5">
+          {/* 投放高亮照原型：与栏卡片同一圈留白与圆角的虚线框，靠内那侧压一条 3px 品牌色实线 */}
           {drag?.target?.kind === 'edge' && (
             <div
               aria-hidden
               data-drop-edge={drag.target.side}
               className={cn(
-                'pointer-events-none absolute inset-y-0 w-[15%] bg-primary/5 z-10',
-                drag.target.side === 'left' ? 'left-0' : 'right-0',
+                'pointer-events-none absolute inset-y-5 z-10 w-[calc(15%-8px)] rounded-xl',
+                'border border-dashed border-primary bg-primary/5 flex items-center justify-center',
+                drag.target.side === 'left' ? 'left-6' : 'right-6',
               )}
             >
-              <span className={cn('absolute inset-y-0 w-[3px] bg-primary', drag.target.side === 'left' ? 'left-0' : 'right-0')} />
+              <span className="text-[12px] text-primary [writing-mode:vertical-rl]">分屏打开</span>
+              <span
+                className={cn(
+                  'absolute inset-y-0 w-[3px] rounded-full bg-primary',
+                  drag.target.side === 'left' ? '-right-[7px]' : '-left-[7px]',
+                )}
+              />
             </div>
           )}
           {state.panes.map(pane => (
+            // 一栏 = 一张卡片：标签条与内容共一圈边框，overflow-hidden 让标签条的浅底贴着上圆角
             <div
               key={pane.id}
-              className="flex-1 min-w-0 flex flex-col"
+              className={cn(
+                'flex-1 min-w-0 flex flex-col rounded-xl border bg-card overflow-hidden',
+                split && state.focusedPane === pane.id ? 'border-primary' : 'border-border',
+              )}
               onMouseDownCapture={() => dispatch({ type: 'focusPane', pane: pane.id })}
             >
               <TabStrip
                 pane={pane}
                 index={index}
+                mainTitle={title}
                 drag={drag}
                 split={split}
                 onActivate={tabId => dispatch({ type: 'activate', pane: pane.id, tabId })}
@@ -338,6 +346,7 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
                 onCloseRight={tabId => dispatch({ type: 'closeRight', tabId })}
                 onTogglePin={tabId => dispatch({ type: 'togglePin', tabId })}
                 onSplit={splitOrMove}
+                onOpenPage={onOpenPage}
                 onDragStart={(event: React.PointerEvent, tab: PageTab, paneId: PaneId) => startDrag(event, tab.id, paneId, tab.pinned)}
                 onBack={() => dispatch({ type: 'back', tabId: pane.activeId })}
                 onForward={() => dispatch({ type: 'forward', tabId: pane.activeId })}
@@ -352,16 +361,11 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
                         rel={tab.rel}
                         page={index.byRel.get(tab.rel)}
                         names={names}
-                        className="rounded-t-none border-t-0"
-                        pinned={tab.pinned}
-                        focused={split && state.focusedPane === pane.id}
                         onFocusIn={() => dispatch({ type: 'focusPane', pane: pane.id })}
                         locate={state.anchor?.rel === tab.rel
                           ? { blockId: state.anchor.blockId, seq: state.anchor.seq }
                           : undefined}
                         onLocated={() => dispatch({ type: 'clearAnchor' })}
-                        onTogglePin={() => dispatch({ type: 'togglePin', tabId: tab.id })}
-                        onOpenPage={() => onOpenPage(tab.rel)}
                         readOnly={tab.readOnly}
                         onOpenPeek={(target, opts) => openFrom(tab.id, pane.id, target, opts)}
                       />
