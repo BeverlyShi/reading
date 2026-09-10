@@ -25,11 +25,13 @@ function CountBadge({ count }: { count: number }) {
   );
 }
 
-export function InboxSidebar({ feeds, todayCounts, selectedFeedId, onSelect, onOpenManager }: {
+export function InboxSidebar({ feeds, todayCounts, selectedFeedId, managerActive, onSelect, onOpenManager }: {
   feeds: Feed[];
   /** feedId → 今天新到的条数。 */
   todayCounts: Map<string, number>;
-  selectedFeedId: string | null;
+  /** 管理视图下不给（undefined = 一项都不高亮，选中态归「管理订阅源」）。 */
+  selectedFeedId?: string | null;
+  managerActive?: boolean;
   onSelect: (feedId: string | null) => void;
   onOpenManager: () => void;
 }) {
@@ -70,7 +72,12 @@ export function InboxSidebar({ feeds, todayCounts, selectedFeedId, onSelect, onO
         </SidebarGroup>
       </ScrollArea>
       <div className="shrink-0 border-t border-border/40 p-2">
-        <Button variant="ghost" size="sm" className="w-full justify-start font-normal" onClick={onOpenManager}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className={cn('w-full justify-start font-normal', managerActive && 'bg-sidebar-accent text-sidebar-accent-foreground')}
+          onClick={onOpenManager}
+        >
           <Settings2 className="text-muted-foreground" />管理订阅源
         </Button>
       </div>

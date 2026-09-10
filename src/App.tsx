@@ -6,7 +6,6 @@ import { QuestionsPage } from './pages/QuestionsPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { InboxPage } from './pages/InboxPage';
 import { FeedItemReaderPage } from './pages/InboxPage/FeedItemReaderPage';
-import { FeedManagerPage } from './pages/InboxPage/FeedManagerPage';
 import { BookSpacePage } from './pages/BookSpacePage';
 import type { WikiPageNavigation } from './pages/WikiPage';
 import { OutputDocPage } from './pages/OutputDocPage';
@@ -39,7 +38,7 @@ type AppView =
   | { page: 'reader'; bookId: string }
   // 收件箱条目：临时 Book 喂 ArticleReader，条目本身不在库里（见 FeedItemReaderPage）。
   | { page: 'feedItem'; itemId: string }
-  // 订阅源管理：收件箱左栏「管理订阅源」压栈进来。
+  // 订阅源管理：收件箱左栏「管理订阅源」压栈进来，仍是收件箱那一屏（只换右栏内容）。
   | { page: 'feedManager' }
   // wiki 区域 · 批1：自选磁盘目录里的一页 markdown（rel = 相对 wiki 根的路径）。
   // 同样走导航栈：从哪进来返回哪去。
@@ -109,7 +108,8 @@ function App() {
 
   // 收件箱阅读页的面包屑：跳到「收件箱」那一层（reset，同阅读屏的「资料库」一段），
   // 点来源名顺带把左栏切到那个源。
-  const openInboxRoot = useCallback((feedId?: string) => {
+  // 订阅源管理里点左栏的源同样走它：回列表那一层，顺带把左栏切到那个源（null = 「全部」）。
+  const openInboxRoot = useCallback((feedId?: string | null) => {
     if (feedId !== undefined) useInboxStore.getState().selectFeed(feedId);
     nav.reset({ page: 'tab', tab: 'inbox' });
   }, [nav]);
@@ -201,8 +201,14 @@ function App() {
             />
           ) : null}
           <div id="app-page-panel" role="tabpanel" aria-labelledby={`app-tab-${activeTab}`} className="flex-1 min-h-0 overflow-hidden">
-            {view.page === 'tab' && view.tab === 'inbox' && (
-              <InboxPage onOpenItem={openFeedItem} onOpenManager={openFeedManager} onOpenBook={openBookFromSidebar} />
+            {((view.page === 'tab' && view.tab === 'inbox') || view.page === 'feedManager') && (
+              <InboxPage
+                view={view.page === 'feedManager' ? 'manager' : 'list'}
+                onOpenItem={openFeedItem}
+                onOpenManager={openFeedManager}
+                onOpenInbox={openInboxRoot}
+                onOpenBook={openBookFromSidebar}
+              />
             )}
             {view.page === 'feedItem' && (
               <FeedItemReaderPage
@@ -211,9 +217,6 @@ function App() {
                 onOpenInbox={openInboxRoot}
                 onOpenSavedBook={openSavedFeedBook}
               />
-            )}
-            {view.page === 'feedManager' && (
-              <FeedManagerPage onOpenInbox={openInboxRoot} />
             )}
             {view.page === 'tab' && view.tab === 'questions' && (
               <QuestionsPage onOpenPage={rel => void openWikiPage(rel)} />

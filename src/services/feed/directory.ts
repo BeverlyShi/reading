@@ -3,9 +3,10 @@
  *
  * 目录是一份 JSON（src/data/feedDirectory.json），不联网、不缓存、不更新：发版时带什么就是什么，
  * 活性由 `pnpm feeds:verify` 在发版前跑一遍兜住（scripts/verify-feed-directory.mjs）。
- * 这里只做两件事：把 JSON 拿回来时钉上类型，以及搜索时按关键字过滤。
+ * 这里只做三件事：把 JSON 拿回来时钉上类型、搜索时按关键字过滤，以及判断某个地址是不是目录里的源。
  */
 import raw from '@/data/feedDirectory.json';
+import type { Feed } from './types';
 
 /** 目录里的一个源；比 feeds 表少得多——真正的标题、图标等首次拉取后由 feed 自报。 */
 export interface DirectoryFeed {
@@ -49,4 +50,21 @@ export function searchDirectory(categories: DirectoryCategory[], keyword: string
   return categories
     .map(category => ({ ...category, feeds: category.feeds.filter(hit) }))
     .filter(category => category.feeds.length > 0);
+}
+
+/** 这个地址是不是内置目录里的源——「我的导入」与「精选目录」两拨源就靠它分家。 */
+export function isDirectoryUrl(url: string, directory: FeedDirectory): boolean {
+  return directory.categories.some(category => category.feeds.some(feed => feed.url === url));
+}
+
+/**
+ * 把库里的源按「来自目录」还是「自己加的」拆开：管理面板第一个标签只放后者。
+ * 目录地址一次收成 Set 供行内反复查（每行都要判「已关注没有」）。
+ */
+export function splitFeedsByDirectory(feeds: Feed[], directory: FeedDirectory): {
+  imported: Feed[];
+  directoryUrls: Set<string>;
+} {
+  const directoryUrls = new Set(directory.categories.flatMap(c => c.feeds.map(f => f.url)));
+  return { imported: feeds.filter(feed => !directoryUrls.has(feed.url)), directoryUrls };
 }

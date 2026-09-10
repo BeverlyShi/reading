@@ -90,13 +90,15 @@ vi.mock('@/pages/FullScreenReaderPage', () => ({
 }));
 vi.mock('@/pages/OutputDocPage', () => ({ OutputDocPage: () => <div>输出编辑器</div> }));
 vi.mock('@/pages/InboxPage', () => ({
-  InboxPage: ({ onOpenItem }: { onOpenItem: (id: string) => void }) => (
-    <div>收件箱内容<button onClick={() => onOpenItem('item-1')}>打开条目</button></div>
-  ),
-}));
-vi.mock('@/pages/InboxPage/FeedManagerPage', () => ({
-  FeedManagerPage: ({ onOpenInbox }: { onOpenInbox: () => void }) => (
-    <div>订阅源管理<button onClick={onOpenInbox}>回收件箱列表</button></div>
+  InboxPage: ({ view, onOpenItem, onOpenManager, onOpenInbox }: {
+    view?: string; onOpenItem: (id: string) => void; onOpenManager: () => void; onOpenInbox: (feedId?: string | null) => void;
+  }) => (
+    <div>
+      {view === 'manager' ? '订阅源管理' : '收件箱内容'}
+      <button onClick={() => onOpenItem('item-1')}>打开条目</button>
+      <button onClick={onOpenManager}>管理订阅源</button>
+      <button onClick={() => onOpenInbox(null)}>回收件箱列表</button>
+    </div>
   ),
 }));
 vi.mock('@/pages/InboxPage/FeedItemReaderPage', () => ({
@@ -202,6 +204,16 @@ describe('顶部主导航', () => {
     expect(screen.getByText(/条目正文/)).toBeInTheDocument();
     expect(tab('收件箱')).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(screen.getByText('回收件箱'));
+    expect(await screen.findByText('收件箱内容')).toBeInTheDocument();
+  });
+
+  it('订阅源管理停在收件箱那一屏，面包屑回列表视图', async () => {
+    render(<App />);
+    fireEvent.click(tab('收件箱'));
+    fireEvent.click(await screen.findByText('管理订阅源'));
+    expect(screen.getByText('订阅源管理')).toBeInTheDocument();
+    expect(tab('收件箱')).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByText('回收件箱列表'));
     expect(await screen.findByText('收件箱内容')).toBeInTheDocument();
   });
 
