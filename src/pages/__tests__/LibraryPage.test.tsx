@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Book } from '@/types/book';
+import { useLibrarySectionStore } from '@/stores/librarySectionStore';
 import { LibraryPage, sortBooksByCreatedAt } from '../LibraryPage';
 
 const state = vi.hoisted(() => ({
@@ -12,6 +13,12 @@ const state = vi.hoisted(() => ({
   openSpace: vi.fn(),
   openSummary: vi.fn(),
   importBooks: vi.fn(),
+  openFeedItem: vi.fn(),
+  openFeedManager: vi.fn(),
+  openInbox: vi.fn(),
+  openSavedFeedBook: vi.fn(),
+  refreshNow: vi.fn(async () => {}),
+  feedItems: [] as Array<{ feedId: string; status: string }>,
 }));
 
 vi.mock('@/stores/bookStore', () => ({
@@ -26,6 +33,22 @@ vi.mock('@/stores/wikiStore', () => ({
 }));
 vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndex: () => ({ index: { bookIdToSource: new Map([['old-topic', 'sources/old-topic.md']]) } }),
+}));
+// 订阅档整块是收件箱那一屏，这里只验「切过去挂上了」，内部行为归收件箱自己的用例
+vi.mock('@/pages/InboxPage', () => ({
+  InboxPage: ({ view }: { view?: string }) => <div>订阅内容 {view}</div>,
+}));
+vi.mock('@/pages/InboxPage/AddSourceDialog', () => ({
+  AddSourceDialog: ({ open }: { open: boolean }) => open ? <div role="dialog">添加来源弹窗</div> : null,
+}));
+vi.mock('@/stores/inboxStore', () => ({
+  useInboxStore: (selector: (value: unknown) => unknown) => selector({
+    items: state.feedItems,
+    loading: false,
+    refreshNow: state.refreshNow,
+  }),
+  unseenFeedIds: (items: Array<{ feedId: string; status: string }>) =>
+    new Set(items.filter(item => item.status === 'unseen').map(item => item.feedId)),
 }));
 vi.mock('@/components/ConfirmDeleteDialog', () => ({
   ConfirmDeleteDialog: ({ open, title, onConfirm, onOpenChange }: {
@@ -79,15 +102,33 @@ function article(id: string, title: string, createdAt: number): Book {
   };
 }
 
+/** 订阅档的接线由 App 传进来；书架用例只关心前四个回调，其余给桩件 */
+function renderPage() {
+  return render(
+    <LibraryPage
+      onOpenBookSpace={state.openSpace}
+      onOpenBook={state.openBook}
+      onOpenWikiPage={state.openSummary}
+      onImport={state.importBooks}
+      onOpenFeedItem={state.openFeedItem}
+      onOpenFeedManager={state.openFeedManager}
+      onOpenInbox={state.openInbox}
+      onOpenSavedFeedBook={state.openSavedFeedBook}
+    />,
+  );
+}
+
 beforeEach(() => {
   state.books = [book('old-topic', '旧主题资料', 100, 'legacy-topic'), book('inbox', '未归类资料', 200, null)];
+  state.feedItems = [];
+  useLibrarySectionStore.setState({ section: 'shelf' });
   vi.clearAllMocks();
 });
 
 describe('LibraryPage', () => {
   it('书与文章都渲染成同一种立体书，混在一个区域里不分段', () => {
     state.books = [book('epub-1', '一本书', 100), article('art-1', '一篇文章', 200)];
-    render(<LibraryPage onOpenBookSpace={state.openSpace} onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
+    renderPage();
 
     expect(screen.getByTestId('book-card-epub-1')).toBeInTheDocument();
     expect(screen.getByTestId('book-card-art-1')).toBeInTheDocument();
@@ -97,7 +138,7 @@ describe('LibraryPage', () => {
 
   it('书与文章按同一个排序混排，不因类型分先后', () => {
     state.books = [book('epub-1', '一本书', 100), article('art-1', '一篇文章', 200), book('epub-2', '另一本书', 300)];
-    render(<LibraryPage onOpenBookSpace={state.openSpace} onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
+    renderPage();
 
     const items = [...document.querySelectorAll('[data-testid]')].map(el => el.getAttribute('data-testid'));
     expect(items).toEqual(['book-card-epub-2', 'book-card-art-1', 'book-card-epub-1']);
@@ -105,7 +146,7 @@ describe('LibraryPage', () => {
 
   it('一行固定五本：容器是五列网格，不靠换行排', () => {
     state.books = [book('epub-1', '一本书', 100), article('art-1', '一篇文章', 200)];
-    const { container } = render(<LibraryPage onOpenBookSpace={state.openSpace} onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
+    const { container } = renderPage();
 
     const grid = container.querySelector('.grid-cols-5');
     expect(grid).not.toBeNull();
@@ -115,7 +156,7 @@ describe('LibraryPage', () => {
   });
 
   it('平铺显示有旧 topicId 与无 topicId 的资料，并按最新添加排序', () => {
-    render(<LibraryPage onOpenBookSpace={state.openSpace} onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
+    renderPage();
 
     expect(screen.getByTestId('book-card-old-topic')).toBeInTheDocument();
     expect(screen.getByTestId('book-card-inbox')).toBeInTheDocument();
@@ -125,7 +166,7 @@ describe('LibraryPage', () => {
 
   it('排序与导入留在页面里，排在书网格之前', () => {
     state.books = [book('epub-1', '一本书', 100)];
-    const { container } = render(<LibraryPage onOpenBookSpace={state.openSpace} onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
+    const { container } = renderPage();
 
     // 弹层桩件把选项一并渲染出来，取第一个（触发钮）比位置
     const sort = screen.getAllByRole('button', { name: '最新添加' })[0];
@@ -137,6 +178,31 @@ describe('LibraryPage', () => {
     expect(state.importBooks).toHaveBeenCalledOnce();
   });
 
+  it('切到订阅档换掉书网格与右侧动作，订阅有未看条目时亮红点', () => {
+    state.feedItems = [{ feedId: 'feed-1', status: 'unseen' }];
+    const { container } = renderPage();
+
+    expect(screen.getByRole('img', { name: '有未看内容' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /订阅/ }));
+
+    expect(screen.getByText(/订阅内容/)).toBeInTheDocument();
+    expect(container.querySelector('.grid-cols-5')).toBeNull();
+    expect(screen.queryByRole('button', { name: '导入' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    expect(state.refreshNow).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: '添加来源' }));
+    expect(screen.getByText('添加来源弹窗')).toBeInTheDocument();
+  });
+
+  it('档位记在页面之外：重挂仍停在订阅档', () => {
+    const view = renderPage();
+    fireEvent.click(screen.getByRole('tab', { name: /订阅/ }));
+    view.unmount();
+
+    renderPage();
+    expect(screen.getByText(/订阅内容/)).toBeInTheDocument();
+  });
+
   it('排序函数支持最新到最旧与最旧到最新', () => {
     const rows = [book('a', 'A', 100), book('b', 'B', 300), book('c', 'C', 200)];
     expect(sortBooksByCreatedAt(rows, 'newest').map(row => row.id)).toEqual(['b', 'c', 'a']);
@@ -144,7 +210,7 @@ describe('LibraryPage', () => {
   });
 
   it('保留阅读、来源摘要与删除动作', async () => {
-    render(<LibraryPage onOpenBookSpace={state.openSpace} onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
+    renderPage();
 
     fireEvent.click(screen.getByRole('button', { name: '未归类资料' }));
     expect(state.openSpace).toHaveBeenCalledWith('inbox');

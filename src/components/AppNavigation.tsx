@@ -7,11 +7,10 @@ import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useBookStore } from '@/stores/bookStore';
 import { useInboxStore } from '@/stores/inboxStore';
 
-export type TabKey = 'inbox' | 'questions' | 'library';
+export type TabKey = 'questions' | 'library';
 
-// 从左到右就是内容流过用户的方向：收件箱 → 资料库 → 主题（PRD §3.1）。
+// 从左到右就是内容流过用户的方向：资料库（含订阅那一档）→ 主题（PRD §3.1）。
 const TABS: Array<{ key: TabKey; label: string }> = [
-  { key: 'inbox', label: '收件箱' },
   { key: 'library', label: '资料库' },
   { key: 'questions', label: '主题' },
 ];
@@ -35,8 +34,8 @@ export function AppNavigation({ active, onSelect, onOpenSettings, immersive }: {
   // 未读资料红点（见迁移 v100）：selector 直接返回 boolean，避免每次渲染拿到新数组引用。
   // books 在主题页与资料库页都会 loadBooks，所以停在主题 tab 上也能亮。
   const hasUnread = useBookStore(s => s.books.some(b => b.firstOpenedAt == null));
-  // 收件箱红点（技术方案 §5.3）：今天拉到且还没看的条数 > 0。与资料库那颗是两个独立计数，
-  // 一个说「今天有新到的没扫」，一个说「收了没读」，互不影响。
+  // 订阅红点（技术方案 §5.3）：今天拉到且还没看的条数 > 0。订阅并进资料库之后两个计数
+  // 合用资料库这一颗点——「收了没读」和「今天有新到的没扫」都是资料库里等着你的东西。
   const hasNewInboxItems = useInboxStore(s => s.unseenTodayCount > 0);
 
   return (
@@ -56,11 +55,8 @@ export function AppNavigation({ active, onSelect, onOpenSettings, immersive }: {
                 className="relative inline-flex h-full items-center justify-center gap-2 rounded-md border-0 bg-transparent px-3 py-0.5 text-sm font-medium whitespace-nowrap text-foreground/60 transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-active:text-foreground after:absolute after:inset-x-0 after:-bottom-1 after:h-0.5 after:bg-foreground after:opacity-0 after:transition-opacity data-active:after:opacity-100"
               >
                 {tab.label}
-                {tab.key === 'library' && hasUnread && (
-                  <span role="img" aria-label="有未读资料" className="size-1.5 rounded-full bg-red-500" />
-                )}
-                {tab.key === 'inbox' && hasNewInboxItems && (
-                  <span role="img" aria-label="有新到内容" className="size-1.5 rounded-full bg-red-500" />
+                {tab.key === 'library' && (hasUnread || hasNewInboxItems) && (
+                  <span role="img" aria-label="有未读内容" className="size-1.5 rounded-full bg-red-500" />
                 )}
                 {tab.key === 'questions' && topicCount !== undefined && (
                   <Badge variant="secondary" className="h-5 rounded-sm border-0 bg-primary/10 px-1.5 text-[11px] text-primary tabular-nums">

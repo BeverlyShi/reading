@@ -27,11 +27,12 @@ export const BOOK_SIZE_MAP = {
   xl: { width: '300px', spineTranslation: '272px' },
 } as const;
 
+// 背面那圈投影按 sm→xl 各减半：书封在浅色书架上只要一层轻托，原来的尺寸压得太重
 export const BOOK_SHADOW_SIZE_MAP = {
-  sm: '-5px 0 15px 5px var(--shadowColor)',
-  md: '-7px 0 25px 7px var(--shadowColor)',
-  lg: '-10px 0 35px 10px var(--shadowColor)',
-  xl: '-12px 0 45px 12px var(--shadowColor)',
+  sm: '-2.5px 0 8px 2.5px var(--shadowColor)',
+  md: '-3.5px 0 12.5px 3.5px var(--shadowColor)',
+  lg: '-5px 0 17.5px 5px var(--shadowColor)',
+  xl: '-6px 0 22.5px 6px var(--shadowColor)',
 } as const;
 
 export const BOOK_COLOR_MAP = {
@@ -101,7 +102,7 @@ export function Book({
   const gradient = BOOK_COLOR_MAP[color] || BOOK_COLOR_MAP.zinc;
 
   return (
-    <div className={cn('group z-10 w-min [--shadowColor:#bbb] perspective-midrange', className)}>
+    <div className={cn('group z-10 w-min [--shadowColor:rgba(0,0,0,0.13)] perspective-midrange', className)}>
       <div
         style={{ width: BOOK_SIZE_MAP[size].width, transition: `transform ${duration}ms ease` }}
         className={cn(
