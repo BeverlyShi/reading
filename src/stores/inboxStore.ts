@@ -19,6 +19,7 @@ import { isRssHubUrl, resolveFeedUrl } from '@/services/feed/rsshub';
 import { saveToLibrary } from '@/services/feed/saveToLibrary';
 import { createFeedScheduler, type FeedScheduler } from '@/services/feed/scheduler';
 import { startOfDay } from '@/services/feed/groupByDay';
+import type { DirectoryFeed } from '@/services/feed/directory';
 import type { OpmlFeed } from '@/services/feed/opml';
 import type { Feed, FeedItem, FeedItemStatus } from '@/services/feed/types';
 
@@ -57,6 +58,8 @@ interface InboxStore {
   deleteFeed: (feedId: string) => Promise<void>;
   /** OPML 导入：url 重复的跳过，返回真正新增的条数。 */
   importFeeds: (feeds: OpmlFeed[]) => Promise<number>;
+  /** 从内置目录关注：与 OPML 导入同一条路（重复跳过、新增拉一轮），返回新增条数。 */
+  followDirectoryFeeds: (feeds: DirectoryFeed[]) => Promise<number>;
 }
 
 export const useInboxStore = create<InboxStore>((set, get) => ({
@@ -220,6 +223,11 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     await get().loadItems();
     await get().refreshUnseenToday();
     return added;
+  },
+
+  // 目录条目比 OPML 少一个 siteUrl（首页地址等首次拉取后由 feed 自报），其余同形，直接借道 importFeeds。
+  async followDirectoryFeeds(feeds) {
+    return get().importFeeds(feeds.map(feed => ({ title: feed.title, url: feed.url })));
   },
 }));
 

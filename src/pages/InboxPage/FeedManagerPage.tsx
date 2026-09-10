@@ -29,6 +29,7 @@ import { exportOpml, importOpml } from '@/services/feed/opml';
 import { DEFAULT_RSSHUB_INSTANCE, getRssHubInstance, setRssHubInstance } from '@/services/feed/rsshub';
 import { isTauri } from '@/services/env';
 import type { Feed } from '@/services/feed/types';
+import { FeedDirectoryDialog } from './FeedDirectoryDialog';
 import { FeedAvatar } from './InboxItemRow';
 
 /** 频率的四档（技术方案 §六）：值是 interval_min，直接落库。 */
@@ -180,6 +181,7 @@ export function FeedManagerPage({ onOpenInbox }: {
   const [draftUrl, setDraftUrl] = useState('');
   const [adding, setAdding] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Feed | null>(null);
+  const [directoryOpen, setDirectoryOpen] = useState(false);
 
   const add = async () => {
     const url = draftUrl.trim();
@@ -267,6 +269,9 @@ export function FeedManagerPage({ onOpenInbox }: {
           <Button className="shrink-0" disabled={adding || !draftUrl.trim()} onClick={() => void add()}>
             {adding ? '添加中…' : '添加'}
           </Button>
+          <Button variant="outline" className="shrink-0" onClick={() => setDirectoryOpen(true)}>
+            精选目录
+          </Button>
         </div>
 
         <RssHubInstanceSetting />
@@ -287,6 +292,8 @@ export function FeedManagerPage({ onOpenInbox }: {
           )}
         </Card>
       </div>
+
+      <FeedDirectoryDialog open={directoryOpen} onOpenChange={setDirectoryOpen} />
 
       <AlertDialog open={!!pendingDelete} onOpenChange={open => { if (!open) setPendingDelete(null); }}>
         <AlertDialogContent>

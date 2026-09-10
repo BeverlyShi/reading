@@ -14,6 +14,7 @@
     "test:watch": "vitest",
     "prepare": "git config core.hooksPath .githooks || true",
     "gen:mcp-defs": "node --import tsx/esm scripts/gen-mcp-defs.mjs",
+    "feeds:verify": "node scripts/verify-feed-directory.mjs",
     "tsc": "tsc --noEmit && pnpm --filter @reading/core exec tsc --noEmit && pnpm --filter @reading/mcp exec tsc --noEmit"
   },
   "dependencies": {
