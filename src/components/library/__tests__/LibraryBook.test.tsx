@@ -60,12 +60,14 @@ describe('LibraryBook', () => {
     expect(props.onRead).toHaveBeenCalledExactlyOnceWith('article-1');
   });
 
-  it('没有封面就印标题加一行来源域名', () => {
+  it('没有封面就是浅灰纸色的书，印深色标题加一行来源域名', () => {
     const { container } = render(<LibraryBook book={sampleArticle} sourceRel={null} {...actions()} />);
 
     expect(container.querySelector('img')).toBeNull();
-    expect(screen.getByRole('heading', { name: '一篇文章' })).toBeInTheDocument();
-    expect(screen.getByText('example.com')).toBeInTheDocument();
+    expect(container.querySelector('.from-neutral-300.to-neutral-100')).not.toBeNull();
+    expect(container.querySelector('.from-neutral-900')).toBeNull();
+    expect(screen.getByRole('heading', { name: '一篇文章' })).toHaveClass('text-neutral-900');
+    expect(screen.getByText('example.com')).toHaveClass('text-neutral-500');
   });
 
   it('没有 sourceUrl 就不出来源域名那一行', () => {

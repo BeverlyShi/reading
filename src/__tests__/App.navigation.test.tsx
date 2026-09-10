@@ -2,7 +2,6 @@ import { useImperativeHandle, type Ref } from 'react';
 import type { WikiPageNavigation } from '@/pages/WikiPage';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createPortal } from 'react-dom';
 import App from '../App';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 
@@ -69,10 +68,9 @@ vi.mock('@/pages/WikiPage', () => ({
   ),
 }));
 vi.mock('@/pages/LibraryPage', () => ({
-  LibraryPage: ({ onImport, onOpenBookSpace }: { onImport: () => void; onOpenBookSpace: (id: string) => void }) => {
-    const slot = useAppTopBarStore(s => s.actionsSlot);
-    return <div>资料库内容<button onClick={() => onOpenBookSpace('book-1')}>打开书籍文件夹</button>{slot && createPortal(<button onClick={onImport}>导入</button>, slot)}</div>;
-  },
+  LibraryPage: ({ onImport, onOpenBookSpace }: { onImport: () => void; onOpenBookSpace: (id: string) => void }) => (
+    <div>资料库内容<button onClick={() => onOpenBookSpace('book-1')}>打开书籍文件夹</button><button onClick={onImport}>导入</button></div>
+  ),
 }));
 vi.mock('@/pages/BookSpacePage', () => ({
   BookSpacePage: ({ onBack, onOpenBook, onOpenPage, selectedRel, onSelectPage, navigationRef }: {
@@ -158,7 +156,7 @@ describe('顶部主导航', () => {
     expect(tab('资料库')).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('阅读返回原主题，沉浸时收起全局导航，恢复后设置和 portal 导入仍可用', async () => {
+  it('阅读返回原主题，沉浸时收起全局导航，恢复后设置和资料库导入仍可用', async () => {
     render(<App />);
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(screen.getByText('阅读原文'));

@@ -3,7 +3,7 @@
  *
  * 书、文章、音视频转写共用这一种形态：都是带书脊与厚度的 3D 立体书，不再按格式分平卡片。
  * 有封面就铺封面（书与 PDF 不叠字，文章与音视频在底部压一条渐变写标题），没有封面就是一本
- * 中性灰的书，正面印标题与来源域名。音视频右下角多一枚播放角标。
+ * 浅灰纸色的书，正面印深色的标题与来源域名。音视频右下角多一枚播放角标。
  * 点封面直接进阅读器，其余动作收进右上角的 ⋯ 菜单。
  */
 
@@ -52,11 +52,11 @@ export function LibraryBook({ book, sourceRel, onOpen, onRead, onOpenSummary, on
         aria-label={`阅读：${title}`}
         className="block cursor-pointer rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
-        {/* 封面图坏掉（asset:// 失效等）就退回中性灰的书名封面，换了新封面还能再试 */}
+        {/* 封面图坏掉（asset:// 失效等）就退回纸色的书名封面，换了新封面还能再试 */}
         <BookVisual
           size="sm"
           radius="sm"
-          color="neutral"
+          color="paper"
           cover={cover}
           onCoverError={() => setFailedCover(cover ?? null)}
           overlay={(
@@ -84,8 +84,8 @@ export function LibraryBook({ book, sourceRel, onOpen, onRead, onOpenSummary, on
           )}
         >
           {/* 角标压在右下角，无封面时给文字留出让位的右内边距 */}
-          <BookTitle className={cn('line-clamp-4 text-base leading-snug', isTranscript && 'pr-8')}>{title}</BookTitle>
-          {host && <BookDescription className={cn('truncate text-white/55', isTranscript && 'pr-8')}>{host}</BookDescription>}
+          <BookTitle className={cn('line-clamp-4 text-base leading-snug text-neutral-900', isTranscript && 'pr-8')}>{title}</BookTitle>
+          {host && <BookDescription className={cn('truncate text-neutral-500', isTranscript && 'pr-8')}>{host}</BookDescription>}
         </BookVisual>
       </button>
 

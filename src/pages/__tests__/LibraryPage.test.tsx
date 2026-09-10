@@ -27,7 +27,6 @@ vi.mock('@/stores/wikiStore', () => ({
 vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndex: () => ({ index: { bookIdToSource: new Map([['old-topic', 'sources/old-topic.md']]) } }),
 }));
-vi.mock('@/stores/appTopBarStore', () => ({ useAppTopBarStore: () => null }));
 vi.mock('@/components/ConfirmDeleteDialog', () => ({
   ConfirmDeleteDialog: ({ open, title, onConfirm, onOpenChange }: {
     open: boolean;
@@ -122,6 +121,20 @@ describe('LibraryPage', () => {
     expect(screen.getByTestId('book-card-inbox')).toBeInTheDocument();
     const cards = [...document.querySelectorAll('[data-testid^="book-card-"]')];
     expect(cards.map(card => card.getAttribute('data-testid'))).toEqual(['book-card-inbox', 'book-card-old-topic']);
+  });
+
+  it('排序与导入留在页面里，排在书网格之前', () => {
+    state.books = [book('epub-1', '一本书', 100)];
+    const { container } = render(<LibraryPage onOpenBookSpace={state.openSpace} onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
+
+    // 弹层桩件把选项一并渲染出来，取第一个（触发钮）比位置
+    const sort = screen.getAllByRole('button', { name: '最新添加' })[0];
+    const importBtn = screen.getByRole('button', { name: '导入' });
+    const grid = container.querySelector('.grid-cols-5')!;
+    expect(sort.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(importBtn.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(importBtn);
+    expect(state.importBooks).toHaveBeenCalledOnce();
   });
 
   it('排序函数支持最新到最旧与最旧到最新', () => {

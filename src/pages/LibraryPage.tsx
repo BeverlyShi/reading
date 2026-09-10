@@ -8,7 +8,6 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { ArrowUpDown, BookPlus } from 'lucide-react';
 import { toast } from 'sonner';
 import { LibraryBook } from '@/components/library/LibraryBook';
@@ -17,7 +16,6 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
-import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { cn } from '@/lib/utils';
 import type { Book } from '@/types/book';
 
@@ -65,12 +63,11 @@ export function LibraryPage({ onOpenBookSpace, onOpenBook, onOpenWikiPage, onImp
     }
   }, [removeBook]);
 
-  const topBarSlot = useAppTopBarStore(s => s.actionsSlot);
-
   return (
     <div className="flex flex-col h-full bg-background">
-      {topBarSlot && createPortal(
-        <div className="flex items-center gap-2">
+      <div className="flex-1 min-h-0 overflow-y-auto px-6 pt-5 pb-10">
+        {/* 排序与导入跟着内容滚，不吸顶；靠右压在第一排书上方 */}
+        <div className="flex justify-end gap-2 mb-6">
           <Popover open={sortOpen} onOpenChange={setSortOpen}>
             <PopoverTrigger className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[13px] font-semibold text-muted-foreground hover:text-foreground transition-colors">
               <ArrowUpDown className="h-3.5 w-3.5" />
@@ -100,11 +97,8 @@ export function LibraryPage({ onOpenBookSpace, onOpenBook, onOpenWikiPage, onImp
             <BookPlus className="h-3.5 w-3.5" />
             导入
           </button>
-        </div>,
-        topBarSlot,
-      )}
+        </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-6 pt-4 pb-10">
         {shelfBooks.length === 0 ? (
           <div className="max-w-[420px] rounded-2xl border border-dashed border-border p-6 flex flex-col items-start gap-2">
             <div className="text-sm font-semibold">还没有资料</div>

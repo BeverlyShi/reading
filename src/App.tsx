@@ -185,20 +185,15 @@ function App() {
           immersive={view.page === 'reader' && immersive}
         />
         <main className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col">
-          {/* 书库/阅读共享页面操作顶栏；其他页面保留自己的头部。 */}
-          {view.page === 'reader' ? (
+          {/* 阅读页的面包屑顶栏；资料库与其他页面各自管自己的头部。 */}
+          {view.page === 'reader' && (
             <AppTopBar
               scene="reader"
               bookId={view.bookId}
               onBack={nav.back}
               onOpenLibraryRoot={openLibraryRootFromReader}
             />
-          ) : view.page === 'tab' && view.tab === 'library' ? (
-            <AppTopBar
-              scene="library"
-              onOpenLibraryRoot={openLibraryRootFromReader}
-            />
-          ) : null}
+          )}
           <div id="app-page-panel" role="tabpanel" aria-labelledby={`app-tab-${activeTab}`} className="flex-1 min-h-0 overflow-hidden">
             {/* 列表 / 订阅源管理 / 条目正文都是收件箱那一屏，左栏常驻，只换右栏。 */}
             {((view.page === 'tab' && view.tab === 'inbox') || view.page === 'feedManager' || view.page === 'feedItem') && (

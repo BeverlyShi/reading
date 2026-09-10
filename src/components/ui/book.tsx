@@ -4,7 +4,8 @@
  * 从 Inspira UI 的 Vue 组件移植（https://registry.inspira-ui.com/book.json，MIT）：
  * 纯 Tailwind 3D 变换 + 一个书脊反光的渐变叠层，零依赖，悬停时向左翻 30°。
  *
- * 正面默认是 22 色里的一档渐变加 children（书名/作者）；传了 cover 就整块铺封面图，
+ * 正面默认是 22 色（外加一档浅色 paper）里的一档渐变加 children（书名/作者），文字色跟着色档走；
+ * 传了 cover 就整块铺封面图，
  * 书脊、厚度、阴影、悬停旋转都不变。overlay 是压在封面图之上的自由层（渐变、角标），
  * 有没有 cover 都会渲染。
  */
@@ -34,28 +35,30 @@ export const BOOK_SHADOW_SIZE_MAP = {
 } as const;
 
 export const BOOK_COLOR_MAP = {
-  slate: { from: 'from-slate-900', to: 'to-slate-700' },
-  gray: { from: 'from-gray-900', to: 'to-gray-700' },
-  zinc: { from: 'from-zinc-900', to: 'to-zinc-700' },
-  neutral: { from: 'from-neutral-900', to: 'to-neutral-700' },
-  stone: { from: 'from-stone-900', to: 'to-stone-700' },
-  red: { from: 'from-red-900', to: 'to-red-700' },
-  orange: { from: 'from-orange-900', to: 'to-orange-700' },
-  amber: { from: 'from-amber-900', to: 'to-amber-700' },
-  yellow: { from: 'from-yellow-900', to: 'to-yellow-700' },
-  lime: { from: 'from-lime-900', to: 'to-lime-700' },
-  green: { from: 'from-green-900', to: 'to-green-700' },
-  emerald: { from: 'from-emerald-900', to: 'to-emerald-700' },
-  teal: { from: 'from-teal-900', to: 'to-teal-700' },
-  cyan: { from: 'from-cyan-900', to: 'to-cyan-700' },
-  sky: { from: 'from-sky-900', to: 'to-sky-700' },
-  blue: { from: 'from-blue-900', to: 'to-blue-700' },
-  indigo: { from: 'from-indigo-900', to: 'to-indigo-700' },
-  violet: { from: 'from-violet-900', to: 'to-violet-700' },
-  purple: { from: 'from-purple-900', to: 'to-purple-700' },
-  fuchsia: { from: 'from-fuchsia-900', to: 'to-fuchsia-700' },
-  pink: { from: 'from-pink-900', to: 'to-pink-700' },
-  rose: { from: 'from-rose-900', to: 'to-rose-700' },
+  slate: { from: 'from-slate-900', to: 'to-slate-700', text: 'text-white' },
+  gray: { from: 'from-gray-900', to: 'to-gray-700', text: 'text-white' },
+  zinc: { from: 'from-zinc-900', to: 'to-zinc-700', text: 'text-white' },
+  neutral: { from: 'from-neutral-900', to: 'to-neutral-700', text: 'text-white' },
+  stone: { from: 'from-stone-900', to: 'to-stone-700', text: 'text-white' },
+  red: { from: 'from-red-900', to: 'to-red-700', text: 'text-white' },
+  orange: { from: 'from-orange-900', to: 'to-orange-700', text: 'text-white' },
+  amber: { from: 'from-amber-900', to: 'to-amber-700', text: 'text-white' },
+  yellow: { from: 'from-yellow-900', to: 'to-yellow-700', text: 'text-white' },
+  lime: { from: 'from-lime-900', to: 'to-lime-700', text: 'text-white' },
+  green: { from: 'from-green-900', to: 'to-green-700', text: 'text-white' },
+  emerald: { from: 'from-emerald-900', to: 'to-emerald-700', text: 'text-white' },
+  teal: { from: 'from-teal-900', to: 'to-teal-700', text: 'text-white' },
+  cyan: { from: 'from-cyan-900', to: 'to-cyan-700', text: 'text-white' },
+  sky: { from: 'from-sky-900', to: 'to-sky-700', text: 'text-white' },
+  blue: { from: 'from-blue-900', to: 'to-blue-700', text: 'text-white' },
+  indigo: { from: 'from-indigo-900', to: 'to-indigo-700', text: 'text-white' },
+  violet: { from: 'from-violet-900', to: 'to-violet-700', text: 'text-white' },
+  purple: { from: 'from-purple-900', to: 'to-purple-700', text: 'text-white' },
+  fuchsia: { from: 'from-fuchsia-900', to: 'to-fuchsia-700', text: 'text-white' },
+  pink: { from: 'from-pink-900', to: 'to-pink-700', text: 'text-white' },
+  rose: { from: 'from-rose-900', to: 'to-rose-700', text: 'text-white' },
+  // 纸色：唯一的浅色档，配深色字（资料库里没有封面的书用它）
+  paper: { from: 'from-neutral-300', to: 'to-neutral-100', text: 'text-neutral-900' },
 } as const;
 
 export type BookColor = keyof typeof BOOK_COLOR_MAP;
@@ -111,7 +114,8 @@ export function Book({
       >
         <div
           className={cn(
-            'absolute inset-y-0 left-0 flex size-full flex-col justify-end overflow-hidden text-white',
+            'absolute inset-y-0 left-0 flex size-full flex-col justify-end overflow-hidden',
+            gradient.text,
             cover ? '' : cn('bg-linear-to-tr p-6', gradient.from, gradient.to),
             BOOK_RADIUS_MAP[radius],
           )}
