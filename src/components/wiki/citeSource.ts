@@ -14,10 +14,13 @@
  *    审查引擎当成外部 agent 改的）。
  * 开着但那一段在编辑器里找不到（用户刚改过那句话）就干脆不写，让上层提示重试——
  * 宁可这一次引不成，也不赌一次覆盖。
+ *
+ * 只读页面上直接复制（persistBlockIdsFromReadOnly）走的是同两条路：只读编辑器没有自动保存，
+ * 复制那一刻打进它文档里的 id 同样得有人送进磁盘。
  */
 
 import type { Editor, JSONContent } from '@tiptap/react';
-import { nativeBlockText, newBlockId, withBlockIdAt, type CitableBlock } from '@/services/wiki/blockIds';
+import { listCitableBlocks, nativeBlockText, newBlockId, withBlockIdAt, type CitableBlock } from '@/services/wiki/blockIds';
 import { excerptBlock, type RefPayload } from '@/services/wiki/refClipboard';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { readFile, writeFile } from '@/services/wiki/wikiService';
@@ -107,6 +110,66 @@ export async function ensureSourceBlockId(
   // 指纹推到刚写下去的这一版，否则自己的写入会被对账当成外部 agent 改的（见 pageAttribution）
   await markUserEdit(root, rel, next).catch(() => {});
   return { ok: true, blockId, wrote: true };
+}
+
+/** 只读编辑器复制时现打的一个块 id：它还只在那只编辑器的文档里，得设法进磁盘 */
+export interface ReadOnlyStamp {
+  blockId: string;
+  /** 这一段在编辑器里的纯文字（`[[链接]]` 这类原子节点不计） */
+  text: string;
+  /** 这一段序列化回 markdown 的样子：磁盘上写着的是它，优先按它匹配 */
+  raw: string;
+}
+
+/** 两种文字择一对上就算找到：源页面是 markdown 时磁盘上带着 `**` `[[]]`，编辑器里没有 */
+function stampEither(editor: Editor, stamp: ReadOnlyStamp): string | null {
+  const block: CitableBlock = { index: 0, text: stamp.text, blockId: null };
+  return stampInEditor(editor, block, stamp.blockId)
+    ?? stampInEditor(editor, { ...block, text: stamp.raw }, stamp.blockId);
+}
+
+/**
+ * 只读编辑器里现打的块 id 落盘（跨页复制 · 只读来源页）。
+ *
+ * 只读编辑器没有自动保存，`handleRefCopy` 打进它文档里的 id 不会自己进磁盘，
+ * 出处就指不到段落。两条路与 `ensureSourceBlockId` 同一套口径：
+ * ① 这一页还开着可编辑的栏（主栏在编、右侧只读栏在复制）→ 把**同一个** id 打进那几只编辑器，
+ *    由它们的自动保存落盘，两边不会互相盖；任一只里找不到那一段就整批不写；
+ * ② 没开着 → 现读一次磁盘，按去空白的文字匹配到块下标，逐段补 ` ^id`，一次写回。
+ *
+ * 返回是否写成。写不成不回滚剪贴板——粘出来的角标会是灰的，用户可以「去掉出处」，
+ * 总好过为了标一处出处去覆盖别人的正文。
+ */
+export async function persistBlockIdsFromReadOnly(
+  root: string,
+  rel: string,
+  stamps: ReadOnlyStamp[],
+): Promise<boolean> {
+  if (stamps.length === 0) return true;
+
+  const editors = openEditorsFor(rel);
+  if (editors.length > 0) {
+    // 同一页开了好几栏就每一栏都打上：只有一栏认得的话，别栏的自动保存照样会把 id 冲掉
+    return stamps.every(stamp => editors.map(editor => stampEither(editor, stamp)).every(id => id !== null));
+  }
+
+  const text = await readFile(root, rel);
+  const blocks = listCitableBlocks(text);
+  const taken = new Set<number>();
+  let next = text;
+  for (const stamp of stamps) {
+    const hit = blocks.find(block => !block.blockId && !taken.has(block.index)
+      && (squash(block.text) === squash(stamp.raw) || squash(block.text) === squash(stamp.text)));
+    if (!hit) return false;
+    const after = withBlockIdAt(next, hit.index, stamp.blockId);
+    if (after === next) return false;
+    taken.add(hit.index);
+    next = after;
+  }
+  await writeFile(root, rel, next, { commit: false });
+  // 指纹推到刚写下去的这一版，否则自己的写入会被对账当成外部 agent 改的（见 pageAttribution）
+  await markUserEdit(root, rel, next).catch(() => {});
+  return true;
 }
 
 /** 搜索器挑中的那一段：两个入口拿它各落各的形态 */

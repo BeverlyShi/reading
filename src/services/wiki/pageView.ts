@@ -9,7 +9,7 @@
  */
 
 import { bookIdFromTarget } from './bookReference';
-import { stripBlockIdLine } from './blockIds';
+import { listBlockTexts, stripBlockIdLine } from './blockIds';
 import { QUESTION_STATUSES, type QuestionStatus } from './frontmatter';
 import { normalizeLinkRel, normalizeLinkTarget } from './links';
 import { PAGE_TYPE_ORDER, type WikiIndex, type WikiPage, type WikiPageType } from './wikiIndex';
@@ -171,6 +171,7 @@ export function formatMonthDayFromMs(ms: number | null | undefined): string | nu
 export function preprocessWikiLinks(body: string, names: WikiNameIndex, fromType?: WikiPageType): string {
   let fence: string | null = null;
   let citations = 0;
+  const listBlocks = listBlockTexts(body);
   return body.split(/\r?\n/).map(rawLine => {
     const m = /^[ \t]*(`{3,}|~{3,})/.exec(rawLine);
     if (fence) {
@@ -178,7 +179,7 @@ export function preprocessWikiLinks(body: string, names: WikiNameIndex, fromType
       return rawLine;
     }
     if (m) { fence = m[1]; return rawLine; }
-    const line = stripBlockIdLine(rawLine);
+    const line = stripBlockIdLine(rawLine, listBlocks);
     // 奇数段是行内代码，原样留着
     return line.split(/(`+[^`\n]*`+)/).map((seg, i) => (
       i % 2 === 1 ? seg : seg.replace(WIKI_LINK, (_all, raw: string) => {

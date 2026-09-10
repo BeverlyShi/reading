@@ -38,9 +38,9 @@ import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { EditorAvatars, editorsLabel } from './EditorAvatars';
 import { OutputCitations } from './OutputCitations';
 import { ReviewBody } from './ReviewBody';
+import { WikiEditor } from './WikiEditor';
 import { ReviewDirtyBar, ReviewNeverBar, ReviewStateLine } from './ReviewAnnotation';
 import { useBookTitles } from './useBookTitles';
-import { WikiMarkdown } from './WikiMarkdown';
 import { WikiPageShell } from './WikiPageShell';
 import { TYPE_META, typeDotClass } from './wikiVisuals';
 
@@ -140,7 +140,8 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
   return (
     <div className="h-full overflow-y-auto px-6 py-5">
       <div className="max-w-[720px] mx-auto">
-        {editor ?? <WikiMarkdown body={body} names={names} rel={rel} onOpenPage={onOpenPage} />}
+        {/* 只读也用编辑器出正文：这样选中复制才走得到 handleRefCopy，跨页粘贴能带出处 */}
+        {editor ?? <WikiEditor key={body} body={body} readOnly names={names} rel={rel} onOpenPage={onOpenPage} />}
       </div>
     </div>
   );
