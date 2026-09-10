@@ -4,11 +4,13 @@ import { FullScreenReaderPage } from './pages/FullScreenReaderPage';
 import { WikiPage } from './pages/WikiPage';
 import { QuestionsPage } from './pages/QuestionsPage';
 import { LibraryPage } from './pages/LibraryPage';
+import { InboxPage } from './pages/InboxPage';
 import { BookSpacePage } from './pages/BookSpacePage';
 import type { WikiPageNavigation } from './pages/WikiPage';
 import { OutputDocPage } from './pages/OutputDocPage';
 import { useNavigationStack } from './hooks/useNavigationStack';
 import { useBookStore } from './stores/bookStore';
+import { useInboxStore } from './stores/inboxStore';
 import { useWikiStore } from './stores/wikiStore';
 import { Toaster } from '@/components/ui/sonner';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
@@ -24,7 +26,7 @@ import { isOutputRel } from '@/services/output/outputService';
 import { confirmDialog } from '@/lib/nativeDialog';
 import { toast } from 'sonner';
 
-// 顶部主导航（主题/资料库），wiki 页面可从主题和原文阅读器打开。
+// 顶部主导航（收件箱/资料库/主题），wiki 页面可从主题和原文阅读器打开。
 // 详情页（整屏阅读 / wiki 页 / 输出文档）同样走导航栈，返回回来时那一屏。
 type AppView =
   // tab 主视图
@@ -33,6 +35,10 @@ type AppView =
   | { page: 'bookSpace'; bookId: string; selectedRoot?: string | null; selectedRel?: string | null }
   // 整屏阅读沿用导航栈，返回打开原文时所在的主题、资料库或书籍空间。
   | { page: 'reader'; bookId: string }
+  // 收件箱条目：临时 Book 喂 ArticleReader，条目本身不在库里（见 FeedItemReaderPane）。
+  | { page: 'feedItem'; itemId: string }
+  // 订阅源管理：收件箱左栏「管理订阅源」压栈进来，仍是收件箱那一屏（只换右栏内容）。
+  | { page: 'feedManager' }
   // wiki 区域 · 批1：自选磁盘目录里的一页 markdown（rel = 相对 wiki 根的路径）。
   // 同样走导航栈：从哪进来返回哪去。
   | { page: 'wiki'; rel: string }
@@ -63,6 +69,10 @@ function App() {
   // 收到调用即执行对应工具并把结果回传 Rust，由它写回薄桥的 HTTP 应答。
   useEffect(() => { initMcpBridgeListener(); }, []);
 
+  // 收件箱：应用级起一次拉取调度（store 里有单例守卫，StrictMode 重跑不会多起一个定时器）。
+  // 红点要在任何 tab 上都能亮，所以不能等用户点进收件箱页再拉。
+  useEffect(() => { void useInboxStore.getState().init(); }, []);
+
   // 导航栏高亮：停在阅读/wiki 详情时取栈里最近的那个 tab（从哪个 tab 进来的就亮哪个）
   const activeTab = useMemo<TabKey>(() => {
     for (let i = nav.stack.length - 1; i >= 0; i--) {
@@ -88,6 +98,31 @@ function App() {
     const next = { page: 'reader', bookId } as const;
     if (view.page === 'reader') nav.replace(next); else nav.push(next);
   }, [nav, view]);
+
+  // 收件箱条目 → 阅读页（push，返回回收件箱列表）。停在条目上换条目算横跳。
+  const openFeedItem = useCallback((itemId: string) => {
+    const next = { page: 'feedItem', itemId } as const;
+    if (view.page === 'feedItem') nav.replace(next); else nav.push(next);
+  }, [nav, view.page]);
+
+  // 收件箱阅读页的面包屑：跳到「收件箱」那一层（reset，同阅读屏的「资料库」一段），
+  // 点来源名顺带把左栏切到那个源。
+  // 订阅源管理里点左栏的源同样走它：回列表那一层，顺带把左栏切到那个源（null = 「全部」）。
+  const openInboxRoot = useCallback((feedId?: string | null) => {
+    if (feedId !== undefined) useInboxStore.getState().selectFeed(feedId);
+    nav.reset({ page: 'tab', tab: 'inbox' });
+  }, [nav]);
+
+  // 「管理订阅源」压栈（返回回收件箱列表）；已经在那一屏时不叠第二层。
+  const openFeedManager = useCallback(() => {
+    if (view.page === 'feedManager') return;
+    nav.push({ page: 'feedManager' });
+  }, [nav, view.page]);
+
+  // 一划即收：条目收进资料库后原地换成资料阅读器（replace，不留「刚才那条 feed 条目」这一层）。
+  const openSavedFeedBook = useCallback((bookId: string) => {
+    nav.replace({ page: 'reader', bookId });
+  }, [nav]);
 
   // 旧输出编辑页改名后更新文件路径（replace，不入栈）——
   // 改名换的是同一篇的路径，不该在返回栈里多出一层「改名前的那一篇」。
@@ -165,6 +200,18 @@ function App() {
             />
           ) : null}
           <div id="app-page-panel" role="tabpanel" aria-labelledby={`app-tab-${activeTab}`} className="flex-1 min-h-0 overflow-hidden">
+            {/* 列表 / 订阅源管理 / 条目正文都是收件箱那一屏，左栏常驻，只换右栏。 */}
+            {((view.page === 'tab' && view.tab === 'inbox') || view.page === 'feedManager' || view.page === 'feedItem') && (
+              <InboxPage
+                view={view.page === 'feedManager' ? 'manager' : view.page === 'feedItem' ? 'item' : 'list'}
+                itemId={view.page === 'feedItem' ? view.itemId : undefined}
+                onOpenItem={openFeedItem}
+                onOpenManager={openFeedManager}
+                onOpenInbox={openInboxRoot}
+                onOpenBook={openBookFromSidebar}
+                onOpenSavedBook={openSavedFeedBook}
+              />
+            )}
             {view.page === 'tab' && view.tab === 'questions' && (
               <QuestionsPage onOpenPage={rel => void openWikiPage(rel)} />
             )}

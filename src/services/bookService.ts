@@ -212,6 +212,8 @@ export async function importBook(
   onDeepParseError?: (bookId: string, error: string) => void,
   /** 保留形参占位：导入不再自动分类，回调无人触发（归类改为用户在书架手动进行） */
   _onLightweightAiDone?: LightweightAiCallback,
+  /** 收件箱收录时带上来源订阅源（迁移 v103）；本期只写不读，供日后「这篇从哪来的」溯源 */
+  feedId?: string | null,
 ): Promise<Book> {
   const filePath = source.path;
 
@@ -253,10 +255,11 @@ export async function importBook(
     const db = await getDb();
     await db.execute(
       `INSERT INTO books
-         (id, file_path, title, author, language, cover_data, format, media_path, toc, created_at, source_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, file_path, title, author, language, cover_data, format, media_path, toc, created_at, source_url, feed_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [id, filePath, title, parsed.author, parsed.language,
-       parsed.coverData, parsed.format, parsed.mediaPath ?? null, JSON.stringify(parsed.toc), now, sourceUrl]
+       parsed.coverData, parsed.format, parsed.mediaPath ?? null, JSON.stringify(parsed.toc), now, sourceUrl,
+       feedId ?? null]
     );
 
     // 导入不再自动分类：书一律落 topic_id=NULL（书架「未整理」），归类由用户手动进行。

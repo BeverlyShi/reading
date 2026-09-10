@@ -135,9 +135,10 @@ describe('AC4 / AC2 — Article 导入：source_url 正确，content_raw 立即�
 
     const args = getExecuteArgs('INSERT INTO books');
     expect(args).toBeDefined();
-    // source_url 是 INSERT 的最后一个参数
-    const sourceUrl = args?.[args.length - 1];
+    // source_url 是倒数第二个参数（最后一个是收件箱来源 feed_id，普通导入为 null）
+    const sourceUrl = args?.[args.length - 2];
     expect(sourceUrl).toBe(URL);
+    expect(args?.[args.length - 1]).toBeNull();
   });
 
   it('AC4 — INSERT INTO books 中 file_path = 原始 URL（作为唯一键）', async () => {

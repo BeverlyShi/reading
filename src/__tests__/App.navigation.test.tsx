@@ -35,6 +35,14 @@ vi.mock('@/stores/bookStore', () => {
     { getState: () => store },
   ) };
 });
+// 收件箱的调度器与红点都在应用级起，导航测试只关心「切过去能落到那一屏」。
+vi.mock('@/stores/inboxStore', () => {
+  const store = { unseenTodayCount: 0, init: vi.fn(async () => {}), selectFeed: vi.fn() };
+  return { useInboxStore: Object.assign(
+    (select: (s: typeof store) => unknown) => select(store),
+    { getState: () => store },
+  ) };
+});
 vi.mock('@/lib/nativeDialog', () => ({ confirmDialog: state.confirm }));
 vi.mock('@/services/extensionImportService', () => ({ initExtensionImportListener: vi.fn() }));
 vi.mock('@/services/mcpBridgeService', () => ({ initMcpBridgeListener: vi.fn() }));
@@ -81,6 +89,22 @@ vi.mock('@/pages/FullScreenReaderPage', () => ({
   ),
 }));
 vi.mock('@/pages/OutputDocPage', () => ({ OutputDocPage: () => <div>输出编辑器</div> }));
+// 三种视图都在收件箱那一屏里，左栏（这里用一行字代表）不随视图消失。
+vi.mock('@/pages/InboxPage', () => ({
+  InboxPage: ({ view, itemId, onOpenItem, onOpenManager, onOpenInbox }: {
+    view?: string; itemId?: string;
+    onOpenItem: (id: string) => void; onOpenManager: () => void; onOpenInbox: (feedId?: string | null) => void;
+  }) => (
+    <div>
+      <span>订阅源左栏</span>
+      {view === 'manager' ? '订阅源管理' : view === 'item' ? `条目正文 ${itemId}` : '收件箱内容'}
+      <button onClick={() => onOpenItem('item-1')}>打开条目</button>
+      <button onClick={onOpenManager}>管理订阅源</button>
+      <button onClick={() => onOpenInbox(null)}>回收件箱列表</button>
+      <button onClick={() => onOpenInbox()}>回收件箱</button>
+    </div>
+  ),
+}));
 
 function tab(name: string) { return screen.getByRole('tab', { name: new RegExp(name) }); }
 
@@ -165,12 +189,35 @@ describe('顶部主导航', () => {
     fireEvent.click(screen.getByText('打开学习主题'));
     state.dirty = true;
     act(() => tab('主题').focus());
-    fireEvent.keyDown(tab('主题'), { key: 'ArrowRight' });
+    // 顺序是 收件箱 / 资料库 / 主题，所以主题的左邻居才是资料库
+    fireEvent.keyDown(tab('主题'), { key: 'ArrowLeft' });
     await waitFor(() => expect(tab('资料库')).toHaveFocus());
     expect(tab('主题')).toHaveAttribute('aria-selected', 'true');
     expect(state.confirm).not.toHaveBeenCalled();
     expect(within(screen.getByRole('tabpanel')).getByText('学习主题详情')).toBeInTheDocument();
   });
+  it('收件箱条目压栈打开，左栏还在，面包屑回收件箱那一层', async () => {
+    render(<App />);
+    fireEvent.click(tab('收件箱'));
+    fireEvent.click(await screen.findByText('打开条目'));
+    expect(screen.getByText(/条目正文 item-1/)).toBeInTheDocument();
+    // 读正文仍是收件箱那一屏：左栏订阅源常驻（批七）
+    expect(screen.getByText('订阅源左栏')).toBeInTheDocument();
+    expect(tab('收件箱')).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByText('回收件箱'));
+    expect(await screen.findByText('收件箱内容')).toBeInTheDocument();
+  });
+
+  it('订阅源管理停在收件箱那一屏，面包屑回列表视图', async () => {
+    render(<App />);
+    fireEvent.click(tab('收件箱'));
+    fireEvent.click(await screen.findByText('管理订阅源'));
+    expect(screen.getByText('订阅源管理')).toBeInTheDocument();
+    expect(tab('收件箱')).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByText('回收件箱列表'));
+    expect(await screen.findByText('收件箱内容')).toBeInTheDocument();
+  });
+
   it('资料库文件夹进入空间，阅读和知识页返回保留空间所选页面', async () => {
     render(<App />);
     fireEvent.click(tab('资料库'));

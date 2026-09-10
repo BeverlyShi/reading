@@ -1,0 +1,304 @@
+/**
+ * inboxStore — 收件箱的内存态（技术方案 §四）。
+ *
+ * 一次把「还在收件箱里」的条目全读进来（unseen/seen/saved/ignored，不含 archived），
+ * 左栏筛选与今天/昨天/更早分组都在内存里算：条目是短流水（14 天自动归档），量小，
+ * 每次切源都打一次库反而更慢，也会让「标记已看」的乐观更新闪回。
+ *
+ * 拉取由 feed/scheduler 驱动，store 只负责在有新条目或拉取失败时把结果拽上屏。
+ */
+import { create } from 'zustand';
+import { appFetch } from '@/services/httpClient';
+import * as feedRepo from '@/services/feed/feedRepo';
+import type { FeedPatch } from '@/services/feed/feedRepo';
+import { fetchFeed } from '@/services/feed/fetchFeed';
+import { parseFeed } from '@/services/feed/parseFeed';
+import { discoverFeed } from '@/services/feed/discoverFeed';
+import { fetchFavicon } from '@/services/feed/fetchFavicon';
+import { isRssHubUrl, resolveFeedUrl } from '@/services/feed/rsshub';
+import { saveToLibrary } from '@/services/feed/saveToLibrary';
+import { fetchFullContent } from '@/services/feed/fetchFullContent';
+import { createFeedScheduler, type FeedScheduler } from '@/services/feed/scheduler';
+import { startOfDay } from '@/services/feed/groupByDay';
+import type { DirectoryFeed } from '@/services/feed/directory';
+import type { OpmlFeed } from '@/services/feed/opml';
+import type { Feed, FeedItem, FeedItemStatus } from '@/services/feed/types';
+
+/** 收件箱里「还没处理完」的四种状态；archived 一律不读（§5.4 归档即消失）。 */
+const INBOX_STATUSES: FeedItemStatus[] = ['unseen', 'seen', 'saved', 'ignored'];
+/** 一次最多读这么多条：14 天的流水正常远小于它，兜住畸形源灌爆列表。 */
+const ITEM_LIMIT = 500;
+
+// 调度器是应用级单例：init 可能被 StrictMode 调两次，多起一个 60s 定时器就等于双倍敲人家的站。
+let scheduler: FeedScheduler | null = null;
+
+// 正在抓全文的条目 → 那次抓取。StrictMode 双调 effect、或用户快速来回翻篇时，同一条只抓一次。
+const contentFetches = new Map<string, Promise<void>>();
+
+interface InboxStore {
+  feeds: Feed[];
+  items: FeedItem[];
+  /** null = 左栏选的是「全部」。 */
+  selectedFeedId: string | null;
+  loading: boolean;
+  /** 顶栏红点的数据源（§5.3）：今天到达且还没看的条数。 */
+  unseenTodayCount: number;
+  /** 最近一轮拉取完成的时刻，null = 这次开机还没拉过。 */
+  lastFetchedAt: number | null;
+
+  init: () => Promise<void>;
+  loadFeeds: () => Promise<void>;
+  loadItems: () => Promise<void>;
+  selectFeed: (feedId: string | null) => void;
+  markSeen: (itemId: string) => Promise<void>;
+  markAllSeen: () => Promise<void>;
+  /** 左栏某个源的「全部标记已看」：不管左栏当前筛的是谁。 */
+  markFeedSeen: (feedId: string) => Promise<void>;
+  ignore: (itemId: string) => Promise<void>;
+  /** 收进资料库：返回落库后的 bookId（幂等，已收过的还旧账）。 */
+  save: (itemId: string) => Promise<string>;
+  /** 打开条目时补全正文：只给摘要的源现抓一次全文，抓不动就静默（UI 退化成摘要）。 */
+  ensureContent: (itemId: string) => Promise<void>;
+  refreshUnseenToday: () => Promise<void>;
+  /** 贴一个地址就订上：自动发现 feed 地址 → 登记 → 抓图标 → 立刻拉一轮。 */
+  addFeed: (url: string) => Promise<Feed>;
+  updateFeed: (feedId: string, patch: FeedPatch) => Promise<void>;
+  deleteFeed: (feedId: string) => Promise<void>;
+  /** OPML 导入：url 重复的跳过，返回真正新增的条数。 */
+  importFeeds: (feeds: OpmlFeed[]) => Promise<number>;
+  /** 从内置目录关注：与 OPML 导入同一条路（重复跳过、新增拉一轮），返回新增条数。 */
+  followDirectoryFeeds: (feeds: DirectoryFeed[]) => Promise<number>;
+}
+
+export const useInboxStore = create<InboxStore>((set, get) => ({
+  feeds: [],
+  items: [],
+  selectedFeedId: null,
+  loading: false,
+  unseenTodayCount: 0,
+  lastFetchedAt: null,
+
+  async init() {
+    set({ loading: true });
+    try {
+      await Promise.all([get().loadFeeds(), get().loadItems(), get().refreshUnseenToday()]);
+    } finally {
+      set({ loading: false });
+    }
+    if (scheduler) return;
+    scheduler = createFeedScheduler({
+      repo: feedRepo,
+      // 拉完一个源就把它的结果拽上屏（scheduler 没有「一轮结束」的回调，而且边拉边上屏
+      // 比等一整轮更像回事）。304 和无新增的那些不刷，免得每分钟白重排一次列表。
+      fetchFeed: async feed => {
+        const result = await fetchFeed(feed);
+        set({ lastFetchedAt: Date.now() });
+        if (result.added > 0 || result.outcome === 'failed') {
+          await get().loadFeeds();
+          await get().loadItems();
+          await get().refreshUnseenToday();
+        }
+        return result;
+      },
+    });
+    scheduler.start();
+  },
+
+  async loadFeeds() {
+    set({ feeds: await feedRepo.listFeeds() });
+  },
+
+  async loadItems() {
+    set({ items: await feedRepo.listItems({ statuses: INBOX_STATUSES, limit: ITEM_LIMIT }) });
+  },
+
+  selectFeed(feedId) {
+    set({ selectedFeedId: feedId });
+  },
+
+  /** 点开即已看：库里改一行，内存里就地改一条（列表不重排，红点跟着重算）。 */
+  async markSeen(itemId) {
+    const item = get().items.find(i => i.id === itemId);
+    if (!item || item.status !== 'unseen') return;
+    await feedRepo.setItemStatus(itemId, 'seen');
+    set({ items: get().items.map(i => (i.id === itemId ? { ...i, status: 'seen' } : i)) });
+    await get().refreshUnseenToday();
+  },
+
+  /** 「全部标记已看」只作用于当前左栏筛选看得见的那些——选着某个源时不该顺手清掉别人。 */
+  async markAllSeen() {
+    const { selectedFeedId, items } = get();
+    const targets = items.filter(i => i.status === 'unseen' && (!selectedFeedId || i.feedId === selectedFeedId));
+    if (!targets.length) return;
+    for (const item of targets) await feedRepo.setItemStatus(item.id, 'seen');
+    const ids = new Set(targets.map(i => i.id));
+    set({ items: get().items.map(i => (ids.has(i.id) ? { ...i, status: 'seen' } : i)) });
+    await get().refreshUnseenToday();
+  },
+
+  /** 同上，但认源不认筛选：左栏那行的三点菜单点谁清谁，一条 UPDATE 扫完它的 unseen。 */
+  async markFeedSeen(feedId) {
+    const targets = get().items.filter(i => i.feedId === feedId && i.status === 'unseen');
+    if (!targets.length) return;
+    await feedRepo.markFeedSeen(feedId);
+    const ids = new Set(targets.map(i => i.id));
+    set({ items: get().items.map(i => (ids.has(i.id) ? { ...i, status: 'seen' } : i)) });
+    await get().refreshUnseenToday();
+  },
+
+  async ignore(itemId) {
+    await feedRepo.setItemStatus(itemId, 'ignored');
+    set({ items: get().items.map(i => (i.id === itemId ? { ...i, status: 'ignored' } : i)) });
+    await get().refreshUnseenToday();
+  },
+
+  /**
+   * 收录后条目就地变「已收录」并记住去向——列表行的「在资料库中查看」靠 savedBookId 才点得动。
+   * 幂等在 saveToLibrary 那层，这里只管把结果落回内存。
+   */
+  async save(itemId) {
+    const item = get().items.find(i => i.id === itemId);
+    if (!item) throw new Error('这条内容已不在收件箱里');
+    const feed = get().feeds.find(f => f.id === item.feedId);
+    if (!feed) throw new Error('这条内容的订阅源已被删除');
+    const { bookId } = await saveToLibrary(item, feed);
+    set({ items: get().items.map(i => (i.id === itemId ? { ...i, status: 'saved', savedBookId: bookId } : i)) });
+    await get().refreshUnseenToday();
+    return bookId;
+  },
+
+  /**
+   * 只给摘要的源（多数镜像源）在阅读页现抓一次全文，落库后内存里就地补上这一条。
+   * 抓取走资料库导入的同一条链路，所以抓回来的正文与「收进资料库」拿到的完全一致——
+   * 补写之后再收录就走「正文已在手」的分支，不会再抓一遍。
+   *
+   * 抓不动不是错误（很多站点拦爬虫），静默返回让阅读页退回摘要视图。
+   */
+  async ensureContent(itemId) {
+    const item = get().items.find(i => i.id === itemId);
+    if (!item || item.contentHtml || !item.link) return;
+    const running = contentFetches.get(itemId);
+    if (running) return running;
+
+    const link = item.link;
+    const task = (async () => {
+      try {
+        const html = await fetchFullContent(link);
+        if (!html) return;
+        await feedRepo.updateItemContent(itemId, html);
+        set({ items: get().items.map(i => (i.id === itemId ? { ...i, contentHtml: html } : i)) });
+      } catch {
+        /* 抓取或补写失败都由 UI 退化，不打断阅读 */
+      } finally {
+        contentFetches.delete(itemId);
+      }
+    })();
+    contentFetches.set(itemId, task);
+    return task;
+  },
+
+  async refreshUnseenToday() {
+    set({ unseenTodayCount: await feedRepo.countUnseenSince(startOfDay(Date.now())) });
+  },
+
+  async addFeed(url) {
+    // rsshub:// 是路由不是网址，发现那一套（当页面找 link[rel=alternate]、探 /feed）对它没意义：
+    // 直接拿当前实例拉一把校验，但**入库存原始地址**，换实例时这些源不用动。
+    const rssHub = isRssHubUrl(url);
+    const discovered = rssHub ? { feedUrl: url.trim(), iconUrl: undefined } : await discoverFeed(url);
+    if (!discovered) {
+      throw new Error('这个网站没有公开订阅源（RSS/Atom）。可以直接粘贴 feed 地址、rsshub:// 路由或第三方镜像地址');
+    }
+    const requestUrl = resolveFeedUrl(discovered.feedUrl);
+    // 源的名字用 feed 自报的标题，取不到就退回域名（rsshub 退回路由本身）——左栏总得有个能认的词。
+    let title = rssHub ? discovered.feedUrl.slice('rsshub://'.length) : new URL(discovered.feedUrl).hostname;
+    let siteUrl: string | null = null;
+    try {
+      const res = await appFetch(requestUrl, { headers: { 'User-Agent': 'Wenji/1.0' } });
+      const parsed = parseFeed(await res.text());
+      if (parsed.title) title = parsed.title;
+      siteUrl = parsed.siteUrl;
+    } catch (e) {
+      // rsshub 路由没有「发现」那步兜底，这一把拉不动就是真拉不动，早说比订上一个死源强
+      if (rssHub) throw new Error(`这个 RSSHub 路由拉不动：${e instanceof Error ? e.message : String(e)}`);
+      /* 名字取不到不算失败，先订上，拉取那步自己会记错误 */
+    }
+    const feed = await feedRepo.insertFeed({ title, url: discovered.feedUrl, siteUrl });
+    await get().loadFeeds();
+    // 图标是装饰，抓它不该拖住「添加完了没有」——脱开这条链子自己慢慢抓，回来再补一行
+    void fetchFavicon(discovered.iconUrl, siteUrl ?? requestUrl).then(async iconDataUrl => {
+      if (!iconDataUrl) return;
+      await get().updateFeed(feed.id, { iconDataUrl });
+    }).catch(() => {});
+    await fetchFeed(feed);
+    await get().loadFeeds();
+    await get().loadItems();
+    await get().refreshUnseenToday();
+    return feed;
+  },
+
+  async updateFeed(feedId, patch) {
+    await feedRepo.updateFeed(feedId, patch);
+    set({ feeds: get().feeds.map(f => (f.id === feedId ? { ...f, ...patch } : f)) });
+  },
+
+  /** 删源连它的条目一起走（repo 里级联），当前正筛着它就退回「全部」，免得主区空着没解释。 */
+  async deleteFeed(feedId) {
+    await feedRepo.deleteFeed(feedId);
+    if (get().selectedFeedId === feedId) set({ selectedFeedId: null });
+    await get().loadFeeds();
+    await get().loadItems();
+    await get().refreshUnseenToday();
+  },
+
+  async importFeeds(feeds) {
+    const existing = new Set(get().feeds.map(f => f.url));
+    let added = 0;
+    for (const feed of feeds) {
+      if (existing.has(feed.url)) continue;
+      existing.add(feed.url);
+      // 单条登记失败（url 上的 UNIQUE 或畸形行）不该让剩下的一起回滚，跳过继续
+      try {
+        await feedRepo.insertFeed({ title: feed.title, url: feed.url, siteUrl: feed.siteUrl ?? null });
+        added++;
+      } catch {
+        /* 跳过这一条 */
+      }
+    }
+    await get().loadFeeds();
+    // 新源都还没拉过，一律算到期，交给调度器跑一轮（并发上限也在它那儿）
+    if (added) await scheduler?.runOnce();
+    await get().loadItems();
+    await get().refreshUnseenToday();
+    return added;
+  },
+
+  // 目录条目比 OPML 少一个 siteUrl（首页地址等首次拉取后由 feed 自报），其余同形，直接借道 importFeeds。
+  async followDirectoryFeeds(feeds) {
+    return get().importFeeds(feeds.map(feed => ({ title: feed.title, url: feed.url })));
+  },
+}));
+
+/**
+ * 左栏筛选后的条目（组件都从这里取，免得每处各写一遍 feedId 判空）。
+ *
+ * 返回新数组，不要直接作为 zustand selector 传给 hook，会无限重渲。
+ */
+export function selectVisibleItems(state: Pick<InboxStore, 'items' | 'selectedFeedId'>): FeedItem[] {
+  const { items, selectedFeedId } = state;
+  return selectedFeedId ? items.filter(i => i.feedId === selectedFeedId) : items;
+}
+
+/**
+ * 左栏红点的口径：还有没看过的条目的那些源。不掐时间——昨天到的没扫也该亮着，
+ * 与顶栏那颗「今天新到」的红点各说各的（§5.3）。
+ *
+ * 返回新 Set，不要直接作为 zustand selector 传给 hook，会无限重渲。
+ */
+export function unseenFeedIds(items: FeedItem[]): Set<string> {
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (item.status === 'unseen') ids.add(item.feedId);
+  }
+  return ids;
+}

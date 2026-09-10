@@ -1,0 +1,338 @@
+/**
+ * feed/feedRepo.ts — feeds / feed_items 的读写（迁移 v102）。
+ *
+ * 沿用项目惯例：前端经 @tauri-apps/plugin-sql 直接读写 SQLite，isTauri() 守卫，
+ * 行→对象由 toFeed / toFeedItem 收口。SQL 拼装（列白名单、筛选条件）抽成纯函数放在
+ * 顶部，既能单测又不必在测试里起一个真库。
+ */
+import { getDb } from '../db';
+import { isTauri } from '../env';
+import type { Feed, FeedItem, FeedItemStatus, ParsedItem } from './types';
+
+// ── 行形状与映射 ────────────────────────────────────────────────────────────
+
+interface FeedRow {
+  id: string;
+  title: string;
+  url: string;
+  site_url: string | null;
+  icon_data_url: string | null;
+  interval_min: number;
+  enabled: number;
+  etag: string | null;
+  last_modified: string | null;
+  last_fetched_at: number | null;
+  last_error: string | null;
+  fail_count: number;
+  created_at: number;
+}
+
+interface FeedItemRow {
+  id: string;
+  feed_id: string;
+  guid: string;
+  title: string;
+  link: string | null;
+  summary: string | null;
+  content_html: string | null;
+  published_at: number | null;
+  fetched_at: number;
+  status: string;
+  saved_book_id: string | null;
+}
+
+const STATUSES: FeedItemStatus[] = ['unseen', 'seen', 'saved', 'ignored', 'archived'];
+
+export function toFeed(row: FeedRow): Feed {
+  return {
+    id: row.id,
+    title: row.title,
+    url: row.url,
+    siteUrl: row.site_url,
+    iconDataUrl: row.icon_data_url,
+    intervalMin: row.interval_min,
+    enabled: row.enabled === 1,
+    etag: row.etag,
+    lastModified: row.last_modified,
+    lastFetchedAt: row.last_fetched_at,
+    lastError: row.last_error,
+    failCount: row.fail_count,
+    createdAt: row.created_at,
+  };
+}
+
+export function toFeedItem(row: FeedItemRow): FeedItem {
+  return {
+    id: row.id,
+    feedId: row.feed_id,
+    guid: row.guid,
+    title: row.title,
+    link: row.link,
+    summary: row.summary,
+    contentHtml: row.content_html,
+    publishedAt: row.published_at,
+    fetchedAt: row.fetched_at,
+    // 脏值一律回落 unseen：读不懂的状态不该让整条流崩掉，最差就是多显示一条
+    status: STATUSES.includes(row.status as FeedItemStatus) ? (row.status as FeedItemStatus) : 'unseen',
+    savedBookId: row.saved_book_id,
+  };
+}
+
+// ── SQL 拼装（纯函数）──────────────────────────────────────────────────────
+
+/** 可改的源字段 → 列名的**运行时**白名单（同 canvas/dbUtil 的 SCOPE_COL 纪律：列名只能取自这里）。 */
+const FEED_COLUMN: Record<keyof FeedPatch, string> = {
+  title: 'title',
+  url: 'url',
+  siteUrl: 'site_url',
+  iconDataUrl: 'icon_data_url',
+  intervalMin: 'interval_min',
+  enabled: 'enabled',
+  etag: 'etag',
+  lastModified: 'last_modified',
+  lastFetchedAt: 'last_fetched_at',
+  lastError: 'last_error',
+  failCount: 'fail_count',
+};
+
+export type FeedPatch = Partial<Omit<Feed, 'id' | 'createdAt'>>;
+
+export interface ListItemsOptions {
+  feedId?: string;
+  statuses?: FeedItemStatus[];
+  /** 只要这个时刻之后到达的（按 fetched_at 比）。 */
+  since?: number;
+  limit?: number;
+}
+
+/**
+ * 条目流的查询：默认全源全状态，倒序按「发布时间，没有就用到达时间」——
+ * 与 UI 的今天/昨天/更早分组同一把尺子，免得分组和排序打架。
+ */
+export function buildListItemsQuery(opts: ListItemsOptions = {}): { sql: string; params: unknown[] } {
+  const where: string[] = [];
+  const params: unknown[] = [];
+
+  if (opts.feedId) {
+    where.push('feed_id = ?');
+    params.push(opts.feedId);
+  }
+  if (opts.statuses?.length) {
+    where.push(`status IN (${opts.statuses.map(() => '?').join(', ')})`);
+    params.push(...opts.statuses);
+  }
+  if (opts.since != null) {
+    where.push('fetched_at >= ?');
+    params.push(opts.since);
+  }
+
+  let sql = 'SELECT * FROM feed_items';
+  if (where.length) sql += ` WHERE ${where.join(' AND ')}`;
+  sql += ' ORDER BY COALESCE(published_at, fetched_at) DESC';
+  if (opts.limit != null) {
+    sql += ' LIMIT ?';
+    params.push(opts.limit);
+  }
+  return { sql, params };
+}
+
+/** 按 patch 里出现的键拼 UPDATE；一个键都没有则返回 null（调用方直接跳过写库）。 */
+export function buildUpdateFeedSql(id: string, patch: FeedPatch): { sql: string; params: unknown[] } | null {
+  const sets: string[] = [];
+  const params: unknown[] = [];
+
+  for (const key of Object.keys(patch) as Array<keyof FeedPatch>) {
+    const column = FEED_COLUMN[key];
+    if (!column) continue;
+    const value = patch[key];
+    if (value === undefined) continue;
+    sets.push(`${column} = ?`);
+    params.push(typeof value === 'boolean' ? (value ? 1 : 0) : value);
+  }
+
+  if (!sets.length) return null;
+  params.push(id);
+  return { sql: `UPDATE feeds SET ${sets.join(', ')} WHERE id = ?`, params };
+}
+
+// ── feeds ──────────────────────────────────────────────────────────────────
+
+/** 全部订阅源，建的时间升序（左栏顺序 = 用户添加顺序）。非 Tauri → 空。 */
+export async function listFeeds(): Promise<Feed[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<FeedRow[]>('SELECT * FROM feeds ORDER BY created_at');
+  return rows.map(toFeed);
+}
+
+export interface NewFeed {
+  title: string;
+  url: string;
+  siteUrl?: string | null;
+  iconDataUrl?: string | null;
+  intervalMin?: number;
+  enabled?: boolean;
+}
+
+/**
+ * 登记一个源。url 上有 UNIQUE，重复添加由 SQLite 挡（调用方接错转文案）。
+ * 非 Tauri 环境不落库，但仍返回同形状的内存对象供调用方走完流程（同 createCardDoc 口径）。
+ */
+export async function insertFeed(input: NewFeed): Promise<Feed> {
+  const feed: Feed = {
+    id: crypto.randomUUID(),
+    title: input.title,
+    url: input.url,
+    siteUrl: input.siteUrl ?? null,
+    iconDataUrl: input.iconDataUrl ?? null,
+    intervalMin: input.intervalMin ?? 60,
+    enabled: input.enabled ?? true,
+    etag: null,
+    lastModified: null,
+    lastFetchedAt: null,
+    lastError: null,
+    failCount: 0,
+    createdAt: Date.now(),
+  };
+  if (!isTauri()) return feed;
+
+  const db = await getDb();
+  await db.execute(
+    `INSERT INTO feeds
+       (id, title, url, site_url, icon_data_url, interval_min, enabled, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [feed.id, feed.title, feed.url, feed.siteUrl, feed.iconDataUrl,
+     feed.intervalMin, feed.enabled ? 1 : 0, feed.createdAt],
+  );
+  return feed;
+}
+
+export async function updateFeed(id: string, patch: FeedPatch): Promise<void> {
+  if (!isTauri()) return;
+  const built = buildUpdateFeedSql(id, patch);
+  if (!built) return;
+  const db = await getDb();
+  await db.execute(built.sql, built.params);
+}
+
+/**
+ * 删源即连它的条目一起删。表上有 ON DELETE CASCADE，这里仍显式先删条目：
+ * 级联依赖 `PRAGMA foreign_keys=ON`（getDb 里设），显式一条不多花什么，但不受连接状态摆布。
+ */
+export async function deleteFeed(id: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute('DELETE FROM feed_items WHERE feed_id = ?', [id]);
+  await db.execute('DELETE FROM feeds WHERE id = ?', [id]);
+}
+
+/** 到期该拉的源：没拉过的一律算到期，拉过的看 last_fetched_at + interval_min。停用的不拉。 */
+export async function listDueFeeds(now: number): Promise<Feed[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<FeedRow[]>(
+    `SELECT * FROM feeds
+     WHERE enabled = 1
+       AND (last_fetched_at IS NULL OR last_fetched_at + interval_min * 60000 <= ?)
+     ORDER BY created_at`,
+    [now],
+  );
+  return rows.map(toFeed);
+}
+
+// ── feed_items ─────────────────────────────────────────────────────────────
+
+/**
+ * 批量入库，重复条目直接忽略——去重靠 UNIQUE(feed_id, guid)，不在应用层比对（技术方案 §三）。
+ * 返回真正新增的条数（红点与「今日新增 N」都看它）。
+ */
+export async function insertItemsIgnore(feedId: string, items: ParsedItem[]): Promise<number> {
+  if (!isTauri() || !items.length) return 0;
+  const db = await getDb();
+  const now = Date.now();
+  let added = 0;
+
+  for (const item of items) {
+    const res = await db.execute(
+      `INSERT OR IGNORE INTO feed_items
+         (id, feed_id, guid, title, link, summary, content_html, published_at, fetched_at, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unseen')`,
+      [crypto.randomUUID(), feedId, item.guid, item.title, item.link, item.summary,
+       item.contentHtml, item.publishedAt, now],
+    );
+    added += res.rowsAffected;
+  }
+  return added;
+}
+
+export async function listItems(opts: ListItemsOptions = {}): Promise<FeedItem[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const { sql, params } = buildListItemsQuery(opts);
+  const rows = await db.select<FeedItemRow[]>(sql, params);
+  return rows.map(toFeedItem);
+}
+
+export async function setItemStatus(itemId: string, status: FeedItemStatus): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute('UPDATE feed_items SET status = ? WHERE id = ?', [status, itemId]);
+}
+
+/**
+ * 补写正文：只给摘要的源在阅读页现抓一次全文，抓到就落到这一列上（下次打开直接读库，
+ * 「收进资料库」也因此走「正文已在手」那条分支，不会再抓一遍）。
+ */
+export async function updateItemContent(itemId: string, contentHtml: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute('UPDATE feed_items SET content_html = ? WHERE id = ?', [contentHtml, itemId]);
+}
+
+/** 一个源的未看条目一次清完（左栏三点菜单的「全部标记已看」）；返回改了几行。 */
+export async function markFeedSeen(feedId: string): Promise<number> {
+  if (!isTauri()) return 0;
+  const db = await getDb();
+  const res = await db.execute(
+    "UPDATE feed_items SET status = 'seen' WHERE feed_id = ? AND status = 'unseen'",
+    [feedId],
+  );
+  return res.rowsAffected;
+}
+
+/** 收录成功：状态与去向一次写完，别留「已收录但不知道收到哪了」的中间态。 */
+export async function markSaved(itemId: string, bookId: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute(
+    "UPDATE feed_items SET status = 'saved', saved_book_id = ? WHERE id = ?",
+    [bookId, itemId],
+  );
+}
+
+/** 收件箱红点的数据源：某时刻（通常是今天零点）之后到达、还没看的条数。 */
+export async function countUnseenSince(ts: number): Promise<number> {
+  if (!isTauri()) return 0;
+  const db = await getDb();
+  const rows = await db.select<Array<{ n: number }>>(
+    "SELECT COUNT(*) AS n FROM feed_items WHERE status = 'unseen' AND fetched_at >= ?",
+    [ts],
+  );
+  return rows[0]?.n ?? 0;
+}
+
+/**
+ * 14 天归档 sweep（硬规则，无开关）：没处理的老条目一律 archived，不再出现在收件箱。
+ * 只动 unseen / seen——收录过和主动忽略过的都是用户处理过的，不该被时间抹掉。
+ * 返回归档条数。
+ */
+export async function archiveOlderThan(ts: number): Promise<number> {
+  if (!isTauri()) return 0;
+  const db = await getDb();
+  const res = await db.execute(
+    `UPDATE feed_items SET status = 'archived'
+     WHERE status IN ('unseen', 'seen') AND fetched_at < ?`,
+    [ts],
+  );
+  return res.rowsAffected;
+}
