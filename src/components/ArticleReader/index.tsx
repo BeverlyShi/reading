@@ -46,10 +46,15 @@ interface ArticleReaderProps {
   settings: ReaderSettings;
   onProgress: (position: string, percent: number) => void;
   onSelect?: (params: SelectionParams) => void;
+  /**
+   * 正文直接由调用方给（收件箱条目：临时 Book，id 形如 `feed:xxx`，库里根本没有这一行）。
+   * 给了就不读 content_raw、也不跑图片本地化——那两条路都按 bookId 落库，临时 Book 不能碰。
+   */
+  html?: string;
 }
 
 export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
-  ({ book, settings, onProgress, onSelect }, ref) => {
+  ({ book, settings, onProgress, onSelect, html: htmlOverride }, ref) => {
     const scrollRef      = useRef<HTMLDivElement>(null);
     const articleRef     = useRef<HTMLDivElement>(null);
     const [html, setHtml] = useState('');
@@ -62,6 +67,12 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
     useEffect(() => {
       let cancelled = false;
       setLoading(true);
+
+      if (htmlOverride !== undefined) {
+        setHtml(sanitizeArticleHtml(htmlOverride.includes('<') ? htmlOverride : plainTextToHtml(htmlOverride)));
+        setLoading(false);
+        return;
+      }
 
       getContentRawText(book.id).then(raw => {
         if (cancelled) return;
@@ -79,7 +90,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
       });
 
       return () => { cancelled = true; };
-    }, [book.id, book.sourceUrl]);
+    }, [book.id, book.sourceUrl, htmlOverride]);
 
     // ── Intercept link clicks → open in system browser ────────────────────────
     useEffect(() => {
