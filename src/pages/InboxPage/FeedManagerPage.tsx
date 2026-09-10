@@ -29,7 +29,7 @@ import { exportOpml, importOpml } from '@/services/feed/opml';
 import { DEFAULT_RSSHUB_INSTANCE, getRssHubInstance, setRssHubInstance } from '@/services/feed/rsshub';
 import { isTauri } from '@/services/env';
 import type { Feed } from '@/services/feed/types';
-import { FeedDirectoryDialog } from './FeedDirectoryDialog';
+import { FeedDirectorySection } from './FeedDirectorySection';
 import { FeedAvatar } from './InboxItemRow';
 
 /** 频率的四档（技术方案 §六）：值是 interval_min，直接落库。 */
@@ -181,7 +181,6 @@ export function FeedManagerPage({ onOpenInbox }: {
   const [draftUrl, setDraftUrl] = useState('');
   const [adding, setAdding] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Feed | null>(null);
-  const [directoryOpen, setDirectoryOpen] = useState(false);
 
   const add = async () => {
     const url = draftUrl.trim();
@@ -257,43 +256,43 @@ export function FeedManagerPage({ onOpenInbox }: {
           </DropdownMenu>
         </div>
 
-        <div className="mb-3 flex shrink-0 gap-2">
-          <Input
-            value={draftUrl}
-            onChange={e => setDraftUrl(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') void add(); }}
-            placeholder="粘贴网址、feed 地址或 rsshub:// 路由"
-            aria-label="添加订阅源"
-            className="h-9 bg-background"
-          />
-          <Button className="shrink-0" disabled={adding || !draftUrl.trim()} onClick={() => void add()}>
-            {adding ? '添加中…' : '添加'}
-          </Button>
-          <Button variant="outline" className="shrink-0" onClick={() => setDirectoryOpen(true)}>
-            精选目录
-          </Button>
-        </div>
+        {/* 精选目录接在已订阅列表下方，整屏一起滚——列表自己不再单独滚。 */}
+        <ScrollArea className="min-h-0 flex-1">
+          <div className="pr-1 pb-1">
+            <div className="mb-3 flex gap-2">
+              <Input
+                value={draftUrl}
+                onChange={e => setDraftUrl(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') void add(); }}
+                placeholder="粘贴网址、feed 地址或 rsshub:// 路由"
+                aria-label="添加订阅源"
+                className="h-9 bg-background"
+              />
+              <Button className="shrink-0" disabled={adding || !draftUrl.trim()} onClick={() => void add()}>
+                {adding ? '添加中…' : '添加'}
+              </Button>
+            </div>
 
-        <RssHubInstanceSetting />
+            <RssHubInstanceSetting />
 
-        <Card className="min-h-0 flex-1 gap-0 overflow-hidden rounded-lg py-0 shadow-none ring-border/40">
-          {feeds.length ? (
-            <ScrollArea className="h-full min-h-0 flex-1">
-              <div className="divide-y divide-border/40 py-1">
-                {feeds.map(feed => (
-                  <FeedRow key={feed.id} feed={feed} onDelete={setPendingDelete} />
-                ))}
-              </div>
-            </ScrollArea>
-          ) : (
-            <p className="px-6 py-10 text-sm text-muted-foreground">
-              还没有订阅源。贴一个网站首页或 feed 地址，上面那个框会自己找到订阅地址。
-            </p>
-          )}
-        </Card>
+            <Card className="gap-0 overflow-hidden rounded-lg py-0 shadow-none ring-border/40">
+              {feeds.length ? (
+                <div className="divide-y divide-border/40 py-1">
+                  {feeds.map(feed => (
+                    <FeedRow key={feed.id} feed={feed} onDelete={setPendingDelete} />
+                  ))}
+                </div>
+              ) : (
+                <p className="px-6 py-10 text-sm text-muted-foreground">
+                  还没有订阅源。贴一个网站首页或 feed 地址，上面那个框会自己找到订阅地址。
+                </p>
+              )}
+            </Card>
+
+            <FeedDirectorySection className="mt-8" />
+          </div>
+        </ScrollArea>
       </div>
-
-      <FeedDirectoryDialog open={directoryOpen} onOpenChange={setDirectoryOpen} />
 
       <AlertDialog open={!!pendingDelete} onOpenChange={open => { if (!open) setPendingDelete(null); }}>
         <AlertDialogContent>
