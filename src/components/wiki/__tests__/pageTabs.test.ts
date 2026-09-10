@@ -2,12 +2,14 @@
  * pageTabs.test.ts — 标签页状态机（浏览器式标签 · 最多两栏）
  *
  * 钉住方案里列的那几条不变量：同一 rel 全局只一个标签、主题标签关不掉也拖不走、
- * 标签内跳转截断 forward 段、关掉激活标签落到右邻居、分屏与收栏之后左栏首位仍是主题标签、
- * 最近关闭栈恢复得回来。UI 不参与——拖拽、右键、快捷键后面几批都只是往这里派同一组动作。
+ * 标签内跳转截断 forward 段、关掉激活标签落到右邻居、分屏与收栏之后主题标签仍是它那栏的第一个、
+ * 钉住区与未钉住区不互相插队、最近关闭栈恢复得回来。
+ * 栏 id 与位置无关（拖到左缘 = 在最左新开一栏，主题那栏整体让到右边），所以断言一律按 panes 下标。
+ * UI 不参与——拖拽、右键、快捷键都只是往这里派同一组动作。
  */
 import { describe, it, expect } from 'vitest';
 import {
-  activeTab, createTabsState, focusedTab, tabsReducer,
+  activeTab, createTabsState, focusedTab, mainPane, tabsReducer,
   type TabsAction, type TabsState,
 } from '@/components/wiki/pageTabs';
 
@@ -24,17 +26,22 @@ function start(...actions: TabsAction[]): TabsState {
   return run(createTabsState(MAIN), ...actions);
 }
 
-/** 某栏标签的 rel，按顺序 */
-function rels(state: TabsState, pane: 'left' | 'right' = 'left'): string[] {
-  return state.panes.find(item => item.id === pane)?.tabs.map(tab => tab.rel) ?? [];
+/** 第几栏（按位置）里标签的 rel，按顺序 */
+function rels(state: TabsState, pane = 0): string[] {
+  return state.panes[pane]?.tabs.map(tab => tab.rel) ?? [];
 }
 
 function idOf(state: TabsState, rel: string): string {
   return state.panes.flatMap(pane => pane.tabs).find(tab => tab.rel === rel)!.id;
 }
 
+/** 主题标签那一栏的 id：分屏后它未必是 panes[0] */
+function mainId(state: TabsState): string {
+  return mainPane(state).id;
+}
+
 describe('标签页状态机', () => {
-  it('起手只有主题标签：钉住、不可关、在左栏首位', () => {
+  it('起手只有主题标签：钉住、不可关、在首位', () => {
     const state = createTabsState(MAIN);
     expect(state.panes).toHaveLength(1);
     expect(rels(state)).toEqual([MAIN]);
@@ -67,19 +74,20 @@ describe('标签页状态机', () => {
   it('navigate 在标签内换页并截断 forward 段；back / forward 沿历史走', () => {
     let state = start({ type: 'open', rel: A });
     const tabId = idOf(state, A);
+    const pane = mainId(state);
     state = run(state, { type: 'navigate', tabId, rel: B }, { type: 'navigate', tabId, rel: C });
-    expect(activeTab(state, 'left')).toMatchObject({ rel: C, history: [A, B, C], cursor: 2 });
+    expect(activeTab(state, pane)).toMatchObject({ rel: C, history: [A, B, C], cursor: 2 });
 
     state = run(state, { type: 'back', tabId }, { type: 'back', tabId });
-    expect(activeTab(state, 'left')).toMatchObject({ rel: A, cursor: 0 });
+    expect(activeTab(state, pane)).toMatchObject({ rel: A, cursor: 0 });
     // 到头了再按不动
     expect(tabsReducer(state, { type: 'back', tabId })).toBe(state);
 
     state = run(state, { type: 'forward', tabId });
-    expect(activeTab(state, 'left')?.rel).toBe(B);
+    expect(activeTab(state, pane)?.rel).toBe(B);
     // 在中间再跳一次：后面那截历史丢掉
     state = run(state, { type: 'navigate', tabId, rel: 'concepts/新的.md' });
-    expect(activeTab(state, 'left')).toMatchObject({ history: [A, B, 'concepts/新的.md'], cursor: 2 });
+    expect(activeTab(state, pane)).toMatchObject({ history: [A, B, 'concepts/新的.md'], cursor: 2 });
     // 标签仍是同一个，没多开
     expect(rels(state)).toEqual([MAIN, 'concepts/新的.md']);
   });
@@ -94,16 +102,17 @@ describe('标签页状态机', () => {
   it('主题标签关不掉、拖不走、取消不了钉', () => {
     const state = start({ type: 'open', rel: A });
     const tabId = idOf(state, MAIN);
+    const pane = mainId(state);
     expect(tabsReducer(state, { type: 'close', tabId })).toBe(state);
     expect(tabsReducer(state, { type: 'togglePin', tabId })).toBe(state);
-    expect(tabsReducer(state, { type: 'moveToPane', tabId, pane: 'right' })).toBe(state);
+    expect(tabsReducer(state, { type: 'moveToPane', tabId, pane })).toBe(state);
     expect(tabsReducer(state, { type: 'split', tabId, side: 'right' })).toBe(state);
-    expect(tabsReducer(state, { type: 'reorder', pane: 'left', from: 0, to: 1 })).toBe(state);
+    expect(tabsReducer(state, { type: 'reorder', pane, from: 0, to: 1 })).toBe(state);
   });
 
   it('关掉激活标签落到右邻居，右边没了才落回左边', () => {
     let state = start({ type: 'open', rel: A }, { type: 'open', rel: B }, { type: 'open', rel: C });
-    state = run(state, { type: 'activate', pane: 'left', tabId: idOf(state, B) });
+    state = run(state, { type: 'activate', pane: mainId(state), tabId: idOf(state, B) });
     state = run(state, { type: 'close', tabId: idOf(state, B) });
     expect(rels(state)).toEqual([MAIN, A, C]);
     expect(focusedTab(state)?.rel).toBe(C);
@@ -119,38 +128,100 @@ describe('标签页状态机', () => {
     expect(rels(others)).toEqual([MAIN, B]);
     expect(focusedTab(others)?.rel).toBe(B);
 
+    // C 钉住后排到未钉住区之前，「关闭右侧」也不碰它
     const pinnedC = run(state, { type: 'togglePin', tabId: idOf(state, C) });
-    expect(rels(run(pinnedC, { type: 'closeRight', tabId: idOf(state, A) }))).toEqual([MAIN, A, C]);
+    expect(rels(pinnedC)).toEqual([MAIN, C, A, B]);
+    expect(rels(run(pinnedC, { type: 'closeRight', tabId: idOf(state, A) }))).toEqual([MAIN, C, A]);
   });
 
-  it('split 到右栏：右栏出现，主题标签仍在左栏首位；收栏回单栏', () => {
+  it('钉住挪到钉住区末尾，取消钉住落到未钉住区最前', () => {
+    let state = start({ type: 'open', rel: A }, { type: 'open', rel: B }, { type: 'open', rel: C });
+    state = run(state, { type: 'togglePin', tabId: idOf(state, B) });
+    expect(rels(state)).toEqual([MAIN, B, A, C]);
+    // 再钉一个：排在已钉住的后面、未钉住的前面
+    state = run(state, { type: 'togglePin', tabId: idOf(state, C) });
+    expect(rels(state)).toEqual([MAIN, B, C, A]);
+    state = run(state, { type: 'togglePin', tabId: idOf(state, B) });
+    expect(rels(state)).toEqual([MAIN, C, B, A]);
+    expect(state.panes[0].tabs.map(tab => tab.pinned)).toEqual([true, true, false, false]);
+  });
+
+  it('reorder 越不过钉住区与主题标签这两条界线', () => {
+    let state = start({ type: 'open', rel: A }, { type: 'open', rel: B }, { type: 'open', rel: C });
+    const pane = mainId(state);
+    // 未钉住的往前拖到底，也只能停在主题标签后面
+    state = run(state, { type: 'reorder', pane, from: 3, to: 0 });
+    expect(rels(state)).toEqual([MAIN, C, A, B]);
+    state = run(state, { type: 'togglePin', tabId: idOf(state, C) });
+    // A 想插到钉住的 C 前面：夹回钉住区之后
+    state = run(state, { type: 'reorder', pane, from: 2, to: 0 });
+    expect(rels(state)).toEqual([MAIN, C, A, B]);
+    // 原地没动就原样返回，别让 React 白重渲一次
+    expect(tabsReducer(state, { type: 'reorder', pane, from: 2, to: 1 })).toBe(state);
+  });
+
+  it('split 到右侧：新栏在右边，主题标签仍是它那栏的第一个；标签移回来就收栏', () => {
     let state = start({ type: 'open', rel: A }, { type: 'open', rel: B });
     state = run(state, { type: 'split', tabId: idOf(state, B), side: 'right' });
-    expect(state.panes.map(pane => pane.id)).toEqual(['left', 'right']);
-    expect(rels(state)).toEqual([MAIN, A]);
-    expect(rels(state, 'right')).toEqual([B]);
-    expect(state.focusedPane).toBe('right');
+    expect(state.panes).toHaveLength(2);
+    expect(rels(state, 0)).toEqual([MAIN, A]);
+    expect(rels(state, 1)).toEqual([B]);
+    expect(state.focusedPane).toBe(state.panes[1].id);
+    expect(mainId(state)).toBe(state.panes[0].id);
 
     // 右栏最后一个标签被拖回左栏：右栏自动消失
-    const merged = run(state, { type: 'moveToPane', tabId: idOf(state, B), pane: 'left' });
+    const merged = run(state, { type: 'moveToPane', tabId: idOf(state, B), pane: state.panes[0].id });
     expect(merged.panes).toHaveLength(1);
     expect(rels(merged)).toEqual([MAIN, A, B]);
-    expect(merged.focusedPane).toBe('left');
+    expect(merged.focusedPane).toBe(merged.panes[0].id);
   });
 
-  it('关右栏把它的标签一并关掉；关左栏把主题标签并进右栏后回到单栏', () => {
+  it('split 到左侧：新栏在最左，主题标签那栏整体让到右边，栏 id 不变', () => {
+    let state = start({ type: 'open', rel: A }, { type: 'open', rel: B });
+    const home = mainId(state);
+    state = run(state, { type: 'split', tabId: idOf(state, B), side: 'left' });
+    expect(state.panes).toHaveLength(2);
+    expect(rels(state, 0)).toEqual([B]);
+    expect(rels(state, 1)).toEqual([MAIN, A]);
+    // 主题那一栏是同一只栏（React key 不变，编辑器不重挂载）
+    expect(state.panes[1].id).toBe(home);
+    expect(state.focusedPane).toBe(state.panes[0].id);
+  });
+
+  it('已经分屏时 split 就是移到那一侧那栏', () => {
+    let state = start({ type: 'open', rel: A }, { type: 'open', rel: B });
+    state = run(state, { type: 'split', tabId: idOf(state, B), side: 'right' });
+    state = run(state, { type: 'split', tabId: idOf(state, A), side: 'right' });
+    expect(state.panes).toHaveLength(2);
+    expect(rels(state, 0)).toEqual([MAIN]);
+    expect(rels(state, 1)).toEqual([B, A]);
+  });
+
+  it('关掉没有主题标签的那栏 = 标签全进最近关闭栈；关掉主题那栏 = 主题标签并进另一栏首位', () => {
     let state = start({ type: 'open', rel: A }, { type: 'open', rel: B });
     state = run(state, { type: 'split', tabId: idOf(state, B), side: 'right' });
 
-    const closedRight = run(state, { type: 'closePane', pane: 'right' });
+    const closedRight = run(state, { type: 'closePane', pane: state.panes[1].id });
     expect(closedRight.panes).toHaveLength(1);
     expect(rels(closedRight)).toEqual([MAIN, A]);
     expect(closedRight.closed.map(tab => tab.rel)).toEqual([B]);
 
-    const closedLeft = run(state, { type: 'closePane', pane: 'left' });
-    expect(closedLeft.panes).toHaveLength(1);
-    expect(rels(closedLeft)).toEqual([MAIN, B]);
-    expect(closedLeft.closed.map(tab => tab.rel)).toEqual([A]);
+    const closedMain = run(state, { type: 'closePane', pane: state.panes[0].id });
+    expect(closedMain.panes).toHaveLength(1);
+    expect(rels(closedMain)).toEqual([MAIN, B]);
+    expect(closedMain.closed.map(tab => tab.rel)).toEqual([A]);
+    expect(closedMain.focusedPane).toBe(closedMain.panes[0].id);
+  });
+
+  it('跨栏移动按下标插进去，钉住区照样不许插队', () => {
+    let state = start({ type: 'open', rel: A }, { type: 'open', rel: B }, { type: 'open', rel: C });
+    state = run(state, { type: 'split', tabId: idOf(state, C), side: 'right' });
+    const home = state.panes[0].id;
+    // 未钉住的 C 想插到主题标签前面：夹到它后面
+    state = run(state, { type: 'moveToPane', tabId: idOf(state, C), pane: home, index: 0 });
+    expect(state.panes).toHaveLength(1);
+    expect(rels(state)).toEqual([MAIN, C, A, B]);
+    expect(focusedTab(state)?.rel).toBe(C);
   });
 
   it('reopenClosed 从最近关闭栈里捞回来，捞回来的是新标签', () => {
@@ -188,7 +259,7 @@ describe('标签页状态机', () => {
     state = run(state, { type: 'split', tabId: idOf(state, C), side: 'right' });
     state = run(state, { type: 'close', tabId: idOf(state, C) });
     expect(state.panes).toHaveLength(1);
-    expect(state.focusedPane).toBe('left');
+    expect(state.focusedPane).toBe(state.panes[0].id);
     for (const pane of state.panes) {
       expect(pane.tabs.some(tab => tab.id === pane.activeId)).toBe(true);
     }

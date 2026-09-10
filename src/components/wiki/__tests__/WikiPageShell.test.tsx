@@ -542,3 +542,201 @@ describe('WikiPageShell · 大小窗口共享探索', () => {
   });
 
 });
+
+describe('WikiPageShell · 标签拖动 · 分屏 · 右键菜单', () => {
+  const original = window.matchMedia;
+  let geometry: ReturnType<typeof vi.spyOn> | null = null;
+  beforeEach(() => {
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  });
+  afterEach(() => {
+    window.matchMedia = original;
+    geometry?.mockRestore();
+    geometry = null;
+  });
+
+  /**
+   * 命中判定读的是 getBoundingClientRect，jsdom 一律给 0，快照就全是空的。
+   * 这里按 DOM 结构造一套确定几何：内容区 1000×600，各栏标签条平分宽度、高 36，标签一律 100 宽。
+   */
+  function stubGeometry() {
+    const make = (left: number, right: number, top: number, bottom: number) => ({
+      left, right, top, bottom, width: right - left, height: bottom - top, x: left, y: top, toJSON: () => ({}),
+    } as DOMRect);
+    geometry = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.tabDropzone !== undefined) return make(0, 1000, 0, 600);
+      const strip = this.dataset.tabStrip !== undefined ? this : this.closest<HTMLElement>('[data-tab-strip]');
+      if (!strip) return make(0, 0, 0, 0);
+      const strips = [...document.querySelectorAll<HTMLElement>('[data-tab-strip]')];
+      const paneWidth = 1000 / strips.length;
+      const paneLeft = strips.indexOf(strip) * paneWidth;
+      if (this === strip) return make(paneLeft, paneLeft + paneWidth, 0, 36);
+      const position = [...strip.querySelectorAll<HTMLElement>('[data-tab-id]')].indexOf(this);
+      if (position === -1) return make(0, 0, 0, 0);
+      return make(paneLeft + position * 100, paneLeft + position * 100 + 100, 0, 36);
+    }) as unknown as ReturnType<typeof vi.spyOn>;
+  }
+
+  /** 按下某个标签中点，把指针拖到 (x, y)；不松手，投放线还挂着 */
+  function dragTo(tabName: RegExp | string, x: number, y: number) {
+    const tab = screen.getByRole('tab', { name: tabName });
+    const box = tab.getBoundingClientRect();
+    fireEvent.pointerDown(tab, { button: 0, clientX: box.left + box.width / 2, clientY: 18 });
+    fireEvent.pointerMove(window, { clientX: x, clientY: y });
+  }
+
+  /** 各栏标签条上的标签文字，按栏与标签顺序 */
+  function tabsByPane(): string[][] {
+    return screen.getAllByRole('tablist', { name: '页面标签' })
+      .map(strip => [...strip.querySelectorAll<HTMLElement>('[data-tab-id]')].map(tab => tab.textContent ?? ''));
+  }
+
+  /** 在某个标签上右键，返回菜单项文字 */
+  function openMenu(tabName: RegExp | string): HTMLElement[] {
+    fireEvent.contextMenu(screen.getByRole('tab', { name: tabName }));
+    return screen.getAllByRole('menuitem');
+  }
+
+  function clickMenuItem(tabName: RegExp | string, label: string) {
+    openMenu(tabName);
+    fireEvent.click(screen.getByRole('menuitem', { name: label }));
+  }
+
+  async function renderWithTabs() {
+    await renderShell();
+    fireEvent.click(screen.getByText('开概念'));
+    fireEvent.click(screen.getByText('开问题'));
+    fireEvent.click(screen.getByText('开实体'));
+  }
+
+  it('右键菜单六项齐全，主题标签只剩复制页面链接能用', async () => {
+    await renderWithTabs();
+    expect(openMenu(/某个概念/).map(item => item.textContent)).toEqual([
+      '关闭', '关闭其他', '关闭右侧标签', '钉住', '在右侧分屏打开', '复制页面链接',
+    ]);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+
+    const main = openMenu(/文章/);
+    const disabled = main.filter(item => item.getAttribute('data-disabled') !== null).map(item => item.textContent);
+    // 主题标签本来就钉着，那一项显示「取消钉住」但点不动
+    expect(disabled).toEqual(['关闭', '取消钉住', '在右侧分屏打开']);
+  });
+
+  it('关闭 / 关闭其他 / 关闭右侧标签 各自生效', async () => {
+    await renderWithTabs();
+    clickMenuItem(/久期是什么/, '关闭右侧标签');
+    expect(tabsByPane()).toEqual([['文章', '某个概念', '久期是什么']]);
+
+    clickMenuItem(/某个概念/, '关闭');
+    expect(tabsByPane()).toEqual([['文章', '久期是什么']]);
+
+    fireEvent.click(screen.getByText('开实体'));
+    clickMenuItem(/某个人/, '关闭其他');
+    expect(tabsByPane()).toEqual([['文章', '某个人']]);
+    expect(currentTab()).toHaveTextContent('某个人');
+  });
+
+  it('钉住把标签挪到主题标签之后，取消钉住落回未钉住区最前', async () => {
+    await renderWithTabs();
+    clickMenuItem(/某个人/, '钉住');
+    expect(tabsByPane()).toEqual([['文章', '某个人', '某个概念', '久期是什么']]);
+    // 钉住的标签没有 ✕，只有钉子
+    expect(screen.queryByRole('button', { name: '关闭 某个人' })).toBeNull();
+
+    // 再钉一个：排在已钉住的后面；取消钉住则落到未钉住区最前
+    clickMenuItem(/某个概念/, '钉住');
+    expect(tabsByPane()).toEqual([['文章', '某个人', '某个概念', '久期是什么']]);
+    clickMenuItem(/某个人/, '取消钉住');
+    expect(tabsByPane()).toEqual([['文章', '某个概念', '某个人', '久期是什么']]);
+  });
+
+  it('复制页面链接把 [[标题]] 写进剪贴板', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    try {
+      await renderWithTabs();
+      clickMenuItem(/某个概念/, '复制页面链接');
+      expect(writeText).toHaveBeenCalledWith('[[某个概念]]');
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('右键「在右侧分屏打开」分出第二栏，之后这一项变成「移到另一栏」', async () => {
+    await renderWithTabs();
+    clickMenuItem(/某个概念/, '在右侧分屏打开');
+    expect(tabsByPane()).toEqual([['文章', '久期是什么', '某个人'], ['某个概念']]);
+
+    clickMenuItem(/某个人/, '移到另一栏');
+    expect(tabsByPane()).toEqual([['文章', '久期是什么'], ['某个概念', '某个人']]);
+  });
+
+  it('拖标签跨过邻居后换位：拖动中让位、松手才真正重排', async () => {
+    await renderWithTabs();
+    stubGeometry();
+    // 某个概念（第 2 格）拖过 某个人（第 4 格）的中点
+    dragTo(/某个概念/, 360, 18);
+    const dragged = screen.getByRole('tab', { name: /某个概念/ });
+    expect(dragged.style.transform).toBe('translateX(210px)');
+    // 被跨过的两个整体左让一个标签宽，让位带过渡
+    const question = screen.getByRole('tab', { name: /久期是什么/ });
+    expect(question.style.transform).toBe('translateX(-100px)');
+    expect(question.style.transition).toBe('transform 150ms ease');
+    // 拖动中不动状态：顺序还是原来的
+    expect(tabsByPane()).toEqual([['文章', '某个概念', '久期是什么', '某个人']]);
+
+    fireEvent.pointerUp(window, { clientX: 360, clientY: 18 });
+    expect(tabsByPane()).toEqual([['文章', '久期是什么', '某个人', '某个概念']]);
+    expect(screen.getByRole('tab', { name: /某个概念/ }).style.transform).toBe('');
+  });
+
+  it('主题标签拖不动', async () => {
+    await renderWithTabs();
+    stubGeometry();
+    dragTo(/文章/, 360, 18);
+    expect(screen.getByRole('tab', { name: /文章/ }).style.transform).toBe('');
+    fireEvent.pointerUp(window, { clientX: 360, clientY: 18 });
+    expect(tabsByPane()).toEqual([['文章', '某个概念', '久期是什么', '某个人']]);
+  });
+
+  it('拖到内容区右缘出投放线，松手分成两栏；关闭此栏回单栏', async () => {
+    await renderWithTabs();
+    stubGeometry();
+    dragTo(/久期是什么/, 950, 300);
+    expect(document.querySelector('[data-drop-edge="right"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-drop-edge="left"]')).toBeNull();
+
+    fireEvent.pointerUp(window, { clientX: 950, clientY: 300 });
+    expect(document.querySelector('[data-drop-edge]')).toBeNull();
+    expect(tabsByPane()).toEqual([['文章', '某个概念', '某个人'], ['久期是什么']]);
+    // 分屏后右栏降级为 text 档
+    expect(rail().className).not.toContain('w-[400px]');
+
+    const closePane = screen.getAllByRole('button', { name: '关闭此栏' });
+    expect(closePane).toHaveLength(2);
+    fireEvent.click(closePane[1]);
+    expect(tabsByPane()).toEqual([['文章', '某个概念', '某个人']]);
+    expect(screen.queryByRole('button', { name: '关闭此栏' })).toBeNull();
+  });
+
+  it('拖到左缘：新栏在最左，主题标签那栏整体让到右边', async () => {
+    await renderWithTabs();
+    stubGeometry();
+    dragTo(/某个人/, 40, 300);
+    expect(document.querySelector('[data-drop-edge="left"]')).toBeInTheDocument();
+    fireEvent.pointerUp(window, { clientX: 40, clientY: 300 });
+    expect(tabsByPane()).toEqual([['某个人'], ['文章', '某个概念', '久期是什么']]);
+  });
+
+  it('分屏后把标签拖到另一栏的标签条上 = 移过去', async () => {
+    await renderWithTabs();
+    clickMenuItem(/某个人/, '在右侧分屏打开');
+    stubGeometry();
+    // 左栏的 久期是什么 拖到右栏标签条上 某个人 的右边
+    dragTo(/久期是什么/, 620, 18);
+    fireEvent.pointerUp(window, { clientX: 620, clientY: 18 });
+    expect(tabsByPane()).toEqual([['文章', '某个概念'], ['某个人', '久期是什么']]);
+  });
+});

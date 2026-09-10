@@ -1,21 +1,27 @@
 /**
  * pageTabs — 主题工作区标签页的状态机（浏览器式标签 · 最多左右两栏）
  *
- * 一个标签一个页面，一次只看一页；左栏第一个标签恒是主题页本身（main），钉住、不能关、不能拖走。
- * 状态全在这只纯函数里，hook（usePageTabs）只负责 useReducer、宽屏门与 Esc，UI 全在 TabStrip /
- * WikiPageShell —— 拖拽、右键、快捷键后面几批都只是往这里派动作，不再各自记一份状态。
+ * 一个标签一个页面，一次只看一页；主题页标签（main）钉住、不能关、不能拖走，永远是它所在那一栏
+ * 的第一个。状态全在这只纯函数里，hook（usePageTabs）只负责 useReducer、宽屏门与 Esc，UI 全在
+ * TabStrip / WikiPageShell —— 拖拽、右键、快捷键都只是往这里派动作，不再各自记一份状态。
  *
- * 三条不变量，每个动作出口都靠 normalize 兜住：
- * ① 左栏恒存在，首位恒是 main 标签；右栏空了就整栏消失，回到单栏；
- * ② 每栏的 activeId 必须指向自己的标签；focusedPane 必须指向还在的栏；
- * ③ 同一个 rel 全局只开一个标签——open / navigate 撞上已开的就切过去，不重复开。
+ * 栏的 id 与位置无关（`pane-<n>`），左右由 panes 数组顺序决定：把标签拖到左缘时是在最左边新开一
+ * 栏，主题标签那一栏整体让到右边——栏 id 不变，React key 才不会重挂载（编辑器实例要活下来）。
+ *
+ * 不变量，每个动作出口都靠 normalize 兜住：
+ * ① panes 长度 1 或 2，空栏就地消失；main 所在的栏永远非空，所以至少剩一栏；
+ * ② main 恒是它所在栏的首位，reorder / moveToPane 都动不了它；
+ * ③ 钉住区与未钉住区不互相插队：钉住的标签只能在 main 之后的钉住区里排，取消钉住就落到未钉住区最前；
+ * ④ 每栏的 activeId 必须指向自己的标签；focusedPane 必须指向还在的栏；
+ * ⑤ 同一个 rel 全局只开一个标签——open / navigate 撞上已开的就切过去，不重复开。
  *    back / forward 是沿标签自己的历史走，不做去重（去重会把历史走断）。
  *
  * id 与定位锚点的 seq 都从 state.seq 上取：计数器进状态而不是模块变量，reducer 才是真纯函数，
  * 同样的 state + action 永远给同样的结果。
  */
 
-export type PaneId = 'left' | 'right';
+/** 栏 id：与左右位置无关的稳定标识，位置只看它在 panes 数组里的下标 */
+export type PaneId = string;
 
 export interface PageTab {
   /** 稳定 id：拖拽与 React key 用，rel 会随标签内跳转变，不能拿来当身份 */
@@ -29,7 +35,7 @@ export interface PageTab {
   readOnly: boolean;
   /** 钉住的标签里点链接开新标签，不在本标签内换页 */
   pinned: boolean;
-  /** 主题页标签：不能关、不能拖、永远左栏第一 */
+  /** 主题页标签：不能关、不能拖、永远是所在栏的第一个 */
   main?: true;
 }
 
@@ -47,15 +53,18 @@ export interface PeekAnchor {
 }
 
 export interface TabsState {
-  /** 长度 1 或 2，panes[0] 恒为 left */
+  /** 长度 1 或 2，左右看下标；栏 id 不带位置含义 */
   panes: Pane[];
   focusedPane: PaneId;
   /** 最近关闭栈（⌘⇧T），新的在前 */
   closed: PageTab[];
   anchor: PeekAnchor | null;
-  /** 单调自增：发标签 id 也发锚点 seq */
+  /** 单调自增：发标签 id、栏 id，也发锚点 seq */
   seq: number;
 }
+
+/** 分屏投放的方位（与栏 id 无关，只说左右） */
+export type PaneSide = 'left' | 'right';
 
 export type TabsAction =
   /** 换主题页（或窄屏回来）：整套标签重开 */
@@ -73,7 +82,8 @@ export type TabsAction =
   | { type: 'forward'; tabId: string }
   | { type: 'reorder'; pane: PaneId; from: number; to: number }
   | { type: 'moveToPane'; tabId: string; pane: PaneId; index?: number }
-  | { type: 'split'; tabId: string; side: PaneId }
+  /** 投到内容区左/右缘：单栏时在那一侧新开一栏，已分屏就是移到那一侧那栏 */
+  | { type: 'split'; tabId: string; side: PaneSide }
   | { type: 'closePane'; pane: PaneId }
   | { type: 'reopenClosed' }
   | { type: 'clearAnchor' };
@@ -84,8 +94,8 @@ const CLOSED_LIMIT = 10;
 export function createTabsState(rel: string): TabsState {
   const main: PageTab = { id: 'tab-0', rel, history: [rel], cursor: 0, readOnly: false, pinned: true, main: true };
   return {
-    panes: [{ id: 'left', tabs: [main], activeId: main.id }],
-    focusedPane: 'left',
+    panes: [{ id: 'pane-0', tabs: [main], activeId: main.id }],
+    focusedPane: 'pane-0',
     closed: [],
     anchor: null,
     seq: 1,
@@ -133,15 +143,20 @@ function replaceTab(state: TabsState, tabId: string, fn: (tab: PageTab) => PageT
   };
 }
 
-/** 空的右栏就地收掉、activeId 与 focusedPane 都拉回还在的标签上 */
+/** 空栏就地收掉、activeId 与 focusedPane 都拉回还在的标签上 */
 function normalize(state: TabsState): TabsState {
-  const panes = state.panes
-    .filter(pane => pane.id === 'left' || pane.tabs.length > 0)
-    .map(pane => (pane.tabs.some(tab => tab.id === pane.activeId)
-      ? pane
-      : { ...pane, activeId: pane.tabs[pane.tabs.length - 1]?.id ?? '' }));
-  const focusedPane = panes.some(pane => pane.id === state.focusedPane) ? state.focusedPane : 'left';
+  const kept = state.panes.filter(pane => pane.tabs.length > 0);
+  // main 关不掉，所以正常不会一栏不剩；真剩不下就把原样退回去，别把状态搞成空的
+  const panes = (kept.length > 0 ? kept : state.panes).map(pane => (pane.tabs.some(tab => tab.id === pane.activeId)
+    ? pane
+    : { ...pane, activeId: pane.tabs[pane.tabs.length - 1]?.id ?? '' }));
+  const focusedPane = panes.some(pane => pane.id === state.focusedPane) ? state.focusedPane : panes[0].id;
   return { ...state, panes, focusedPane };
+}
+
+/** main 所在的那一栏：主题正文那张卡片挂在它下面，开新标签也默认往它里塞 */
+export function mainPane(state: TabsState): Pane {
+  return state.panes.find(pane => pane.tabs.some(tab => tab.main)) ?? state.panes[0];
 }
 
 function activate(state: TabsState, paneId: PaneId, tabId: string): TabsState {
@@ -165,31 +180,49 @@ function closeTabs(state: TabsState, paneId: PaneId, victims: PageTab[]): TabsSt
   return normalize(replacePane({ ...state, closed }, paneId, () => ({ ...pane, tabs, activeId })));
 }
 
-function moveWithin(tabs: PageTab[], from: number, to: number): PageTab[] {
-  const next = [...tabs];
-  const [moved] = next.splice(from, 1);
-  next.splice(to, 0, moved);
-  return next;
+/**
+ * 把 tab 插进 tabs（tabs 里没有它）时合法的下标：main 恒占首位，钉住区在它后面，
+ * 未钉住的一律排在钉住区之后——拖动与右键菜单都得守这条，不然钉住就没意义了。
+ * 导出给 TabStrip：让位动画要跟真正落点算同一个下标，不然松手会跳一下。
+ */
+export function insertIndex(tabs: PageTab[], pinned: boolean, index?: number): number {
+  const head = tabs.filter(item => item.main || item.pinned).length;
+  const first = tabs[0]?.main ? 1 : 0;
+  const [min, max] = pinned ? [first, head] : [head, tabs.length];
+  return Math.max(min, Math.min(index ?? max, max));
+}
+
+function insertTab(tabs: PageTab[], tab: PageTab, index?: number): PageTab[] {
+  const at = insertIndex(tabs, tab.pinned, index);
+  return [...tabs.slice(0, at), tab, ...tabs.slice(at)];
+}
+
+/** 标签被拿走后这一栏该激活谁：右邻居优先，右边没了落到最后一个 */
+function fallbackActive(pane: Pane, removedId: string): string {
+  if (pane.activeId !== removedId) return pane.activeId;
+  const index = pane.tabs.findIndex(tab => tab.id === removedId);
+  const rest = pane.tabs.filter(tab => tab.id !== removedId);
+  return (pane.tabs.find((tab, i) => i > index && tab.id !== removedId) ?? rest[rest.length - 1])?.id ?? '';
 }
 
 function moveToPane(state: TabsState, tabId: string, targetId: PaneId, index?: number): TabsState {
   const found = findTab(state, tabId);
   if (!found || found.tab.main) return state;
   const target = state.panes.find(pane => pane.id === targetId);
+  // 目标栏不在（已经收掉了）：什么都不动，开新栏是 split 的活
+  if (!target) return state;
   if (found.pane.id === targetId) {
-    // 同栏内挪位就是排序；main 恒在首位，别让人插到它前面
-    const to = Math.max(target!.tabs[0]?.main ? 1 : 0, Math.min(index ?? target!.tabs.length - 1, target!.tabs.length - 1));
-    return replacePane(state, targetId, pane => ({ ...pane, tabs: moveWithin(pane.tabs, found.index, to) }));
+    const rest = found.pane.tabs.filter(tab => tab.id !== tabId);
+    return replacePane(state, targetId, pane => ({ ...pane, tabs: insertTab(rest, found.tab, index) }));
   }
-  const without = replacePane(state, found.pane.id, pane => ({ ...pane, tabs: pane.tabs.filter(tab => tab.id !== tabId) }));
-  if (!target) {
-    // 右栏还不存在：这一下就是分屏
-    return normalize({ ...without, panes: [...without.panes, { id: 'right', tabs: [found.tab], activeId: tabId }], focusedPane: 'right' });
-  }
-  const at = Math.max(target.tabs[0]?.main ? 1 : 0, Math.min(index ?? target.tabs.length, target.tabs.length));
+  const without = replacePane(state, found.pane.id, pane => ({
+    ...pane,
+    tabs: pane.tabs.filter(tab => tab.id !== tabId),
+    activeId: fallbackActive(pane, tabId),
+  }));
   const moved = replacePane(without, targetId, pane => ({
     ...pane,
-    tabs: [...pane.tabs.slice(0, at), found.tab, ...pane.tabs.slice(at)],
+    tabs: insertTab(pane.tabs, found.tab, index),
     activeId: tabId,
   }));
   return normalize({ ...moved, focusedPane: targetId });
@@ -280,7 +313,11 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
     case 'togglePin': {
       const found = findTab(state, action.tabId);
       if (!found || found.tab.main) return state;
-      return replaceTab(state, action.tabId, tab => ({ ...tab, pinned: !tab.pinned }));
+      const tab = { ...found.tab, pinned: !found.tab.pinned };
+      // 钉住 = 挪到钉住区末尾，取消钉住 = 挪到未钉住区最前：两边往分界线那一格靠，夹一下就到位
+      const rest = found.pane.tabs.filter(item => item.id !== action.tabId);
+      const at = tab.pinned ? rest.length : 0;
+      return replacePane(state, found.pane.id, pane => ({ ...pane, tabs: insertTab(rest, tab, at) }));
     }
 
     case 'back':
@@ -294,12 +331,13 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
 
     case 'reorder': {
       const pane = state.panes.find(item => item.id === action.pane);
-      if (!pane) return state;
-      const min = pane.tabs[0]?.main ? 1 : 0;
-      const from = action.from;
-      const to = Math.max(min, Math.min(action.to, pane.tabs.length - 1));
-      if (from < min || from >= pane.tabs.length || from === to) return state;
-      return replacePane(state, action.pane, item => ({ ...item, tabs: moveWithin(item.tabs, from, to) }));
+      const tab = pane?.tabs[action.from];
+      if (!pane || !tab || tab.main) return state;
+      // to 按「拿掉自己之后」的下标算，与拖动时算出来的插入位是同一套
+      const rest = pane.tabs.filter(item => item.id !== tab.id);
+      const tabs = insertTab(rest, tab, action.to);
+      if (tabs.every((item, i) => item === pane.tabs[i])) return state;
+      return replacePane(state, action.pane, item => ({ ...item, tabs }));
     }
 
     case 'moveToPane':
@@ -308,36 +346,40 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
     case 'split': {
       const found = findTab(state, action.tabId);
       if (!found || found.tab.main) return state;
-      if (state.panes.length > 1) return moveToPane(state, action.tabId, action.side);
-      // 主题标签恒在左栏，所以「拖到左缘」= 这一页留在主题这边，其余标签整体让到右栏
-      if (action.side === 'left') {
-        const rest = found.pane.tabs.filter(tab => !tab.main && tab.id !== action.tabId);
-        if (rest.length === 0) return state;
-        const restIds = new Set(rest.map(tab => tab.id));
-        return normalize({
-          ...state,
-          panes: [
-            { id: 'left', tabs: found.pane.tabs.filter(tab => !restIds.has(tab.id)), activeId: action.tabId },
-            { id: 'right', tabs: rest, activeId: rest[rest.length - 1].id },
-          ],
-          focusedPane: 'left',
-        });
+      // 已经分屏：投到某一侧 = 移到那一侧那栏（栏 id 不带方位，位置只看下标）
+      if (state.panes.length > 1) {
+        const target = action.side === 'left' ? state.panes[0] : state.panes[state.panes.length - 1];
+        return moveToPane(state, action.tabId, target.id);
       }
-      return moveToPane(state, action.tabId, 'right');
+      // 单栏：在指定那一侧新开一栏只放这个标签，原来那一栏（含主题标签）整体让到另一边
+      if (found.pane.tabs.length < 2) return state;
+      const fresh: Pane = { id: `pane-${state.seq}`, tabs: [found.tab], activeId: found.tab.id };
+      const rest: Pane = {
+        ...found.pane,
+        tabs: found.pane.tabs.filter(tab => tab.id !== action.tabId),
+        activeId: fallbackActive(found.pane, action.tabId),
+      };
+      return normalize({
+        ...state,
+        panes: action.side === 'left' ? [fresh, rest] : [rest, fresh],
+        focusedPane: fresh.id,
+        seq: state.seq + 1,
+      });
     }
 
     case 'closePane': {
-      const pane = state.panes.find(item => item.id === action.pane);
-      if (!pane || state.panes.length < 2) return state;
-      if (action.pane === 'right') return closeTabs(state, 'right', pane.tabs);
-      // 关左栏：main 关不掉，它跟着挪进右栏，右栏就地升格为唯一的左栏
-      const right = state.panes.find(item => item.id === 'right')!;
-      const main = pane.tabs.find(tab => tab.main)!;
+      const index = state.panes.findIndex(item => item.id === action.pane);
+      if (index === -1 || state.panes.length < 2) return state;
+      const pane = state.panes[index];
+      const other = state.panes[index === 0 ? 1 : 0];
+      const main = pane.tabs.find(tab => tab.main);
+      if (!main) return closeTabs(state, action.pane, pane.tabs);
+      // 关的是主题标签那一栏：main 关不掉，它并进另一栏的首位，其余照常进最近关闭栈
       const closed = [...pane.tabs.filter(tab => !tab.main)].reverse().concat(state.closed).slice(0, CLOSED_LIMIT);
       return normalize({
         ...state,
-        panes: [{ id: 'left', tabs: [main, ...right.tabs], activeId: right.activeId }],
-        focusedPane: 'left',
+        panes: [{ ...other, tabs: [main, ...other.tabs] }],
+        focusedPane: other.id,
         closed,
       });
     }
@@ -351,7 +393,7 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       const revived: PageTab = { ...tab, id: `tab-${state.seq}` };
       const reopened = replacePane({ ...state, closed: rest, seq: state.seq + 1 }, state.focusedPane, pane => ({
         ...pane,
-        tabs: [...pane.tabs, revived],
+        tabs: insertTab(pane.tabs, revived),
         activeId: revived.id,
       }));
       return normalize(reopened);

@@ -29,9 +29,10 @@ import { PeekColumn } from './PeekColumn';
 import { PeekContext, type OpenPeek, type PeekOpenOptions } from './peekContext';
 import { PageBrief, RailPanel } from './RailPanel';
 import { RelationGraph } from './RelationGraph';
-import { findTab, focusedTab, type PaneId } from './pageTabs';
+import { findTab, focusedTab, mainPane, type PageTab, type PaneId } from './pageTabs';
 import { TabStrip } from './TabStrip';
 import { usePageTabs } from './usePageTabs';
+import { useTabDrag, type TabDropTarget } from './useTabDrag';
 import { typeDotClass } from './wikiVisuals';
 import { KnowledgeMap, type OutputMapContext } from './KnowledgeMap';
 import { useRelationMap } from './useRelationMap';
@@ -89,10 +90,18 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
   const focusedRel = focused && !focused.main ? focused.rel : null;
   // 聚焦栏当前那一页；标签刚被关掉或页面悬空就退回主页
   const focusedPage = (focusedRel ? index.byRel.get(focusedRel) : null) ?? page;
+  // 主题标签那一栏：分屏后它可能站到右边，栏 id 不带方位，只能现问
+  const mainPaneId = mainPane(state).id;
   // 主题标签恒是钉住的：正文里点链接一律开新标签，主题页永远不被换掉
   const openInNewTab = useCallback<OpenPeek>((rel, opts) => {
-    dispatch({ type: 'open', rel, readOnly: opts?.readOnly, blockId: opts?.blockId, background: opts?.background, pane: 'left' });
+    dispatch({ type: 'open', rel, readOnly: opts?.readOnly, blockId: opts?.blockId, background: opts?.background, pane: mainPaneId });
+  }, [dispatch, mainPaneId]);
+  // 松手才动状态：落在标签条上是排序/移栏，落在内容区左右缘是分屏
+  const onTabDrop = useCallback((tabId: string, target: TabDropTarget) => {
+    if (target.kind === 'edge') dispatch({ type: 'split', tabId, side: target.side });
+    else dispatch({ type: 'moveToPane', tabId, pane: target.paneId, index: target.index });
   }, [dispatch]);
+  const { drag, startDrag } = useTabDrag(onTabDrop);
   const map = useRelationMap(index);
   const mapScope = useMemo(() => {
     if (page.type !== 'question') return undefined;
@@ -259,12 +268,18 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
   }
 
   const split = state.panes.length > 1;
+  /** 右键菜单那一项：单栏时在右边分出一栏，已分屏时移到另一栏 */
+  function splitOrMove(tabId: string) {
+    const other = state.panes.find(pane => pane.id !== findTab(state, tabId)?.pane.id);
+    if (other) dispatch({ type: 'moveToPane', tabId, pane: other.id });
+    else dispatch({ type: 'split', tabId, side: 'right' });
+  }
   // 主题标签那张卡片：只建一次并始终挂在左栏里，切标签只是把它 hidden 掉，编辑器实例不动
   const mainCard = (
     <ColumnFrame
       className="rounded-t-none border-t-0"
-      focused={split && state.focusedPane === 'left'}
-      onFocusIn={() => dispatch({ type: 'focusPane', pane: 'left' })}
+      focused={split && state.focusedPane === mainPaneId}
+      onFocusIn={() => dispatch({ type: 'focusPane', pane: mainPaneId })}
       dot={typeDotClass(page.type)}
       title={title}
       titleHint={page.rel}
@@ -291,7 +306,19 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
       {/* 标签区子树都能拿到开标签函数：主题正文里的常驻编辑器由 WikiPage 构造，只能靠 context 接 */}
       <PeekContext.Provider value={openInNewTab}>
         {leftPanel}
-        <div className="flex-1 min-w-0 flex gap-4 px-6 py-4">
+        <div data-tab-dropzone className="relative flex-1 min-w-0 flex gap-4 px-6 py-4">
+          {drag?.target?.kind === 'edge' && (
+            <div
+              aria-hidden
+              data-drop-edge={drag.target.side}
+              className={cn(
+                'pointer-events-none absolute inset-y-0 w-[15%] bg-primary/5 z-10',
+                drag.target.side === 'left' ? 'left-0' : 'right-0',
+              )}
+            >
+              <span className={cn('absolute inset-y-0 w-[3px] bg-primary', drag.target.side === 'left' ? 'left-0' : 'right-0')} />
+            </div>
+          )}
           {state.panes.map(pane => (
             <div
               key={pane.id}
@@ -301,8 +328,15 @@ export function WikiPageShell({ page, title, meta, header, body, aside, left, br
               <TabStrip
                 pane={pane}
                 index={index}
+                drag={drag}
+                split={split}
                 onActivate={tabId => dispatch({ type: 'activate', pane: pane.id, tabId })}
                 onClose={tabId => dispatch({ type: 'close', tabId })}
+                onCloseOthers={tabId => dispatch({ type: 'closeOthers', tabId })}
+                onCloseRight={tabId => dispatch({ type: 'closeRight', tabId })}
+                onTogglePin={tabId => dispatch({ type: 'togglePin', tabId })}
+                onSplit={splitOrMove}
+                onDragStart={(event: React.PointerEvent, tab: PageTab, paneId: PaneId) => startDrag(event, tab.id, paneId, tab.pinned)}
                 onBack={() => dispatch({ type: 'back', tabId: pane.activeId })}
                 onForward={() => dispatch({ type: 'forward', tabId: pane.activeId })}
                 onClosePane={split ? () => dispatch({ type: 'closePane', pane: pane.id }) : undefined}
