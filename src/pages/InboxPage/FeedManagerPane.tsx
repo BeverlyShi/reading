@@ -3,22 +3,22 @@
  *
  * 与列表视图共用左栏和右栏容器：点「管理订阅源」只换右边这一块，左栏那份源清单始终在。
  * 一行标签把两拨源摆平：「我的导入」是自己贴进来的，后面 7 个是内置精选目录的分类；
- * 已关注的行不论出身，右边都是同一套控件（频率、开关、删除），未关注的只有一个「关注」。
+ * 已关注的行不论出身，右边都是同一套控件（频率、最近拉取、开关、⋯），未关注的只有一个「关注」。
  *
+ * 列表是一张表：表头钉死四列的宽度，所有标签共用同一张卡片，所以来回切标签时列不会跳。
  * 加源的三条入口收进「添加来源」弹窗（见 AddSourceDialog），这里只留导出 OPML。
  */
-import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, Search, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, ChevronDown, MoreHorizontal, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Switch } from '@/components/ui/switch';
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useInboxStore } from '@/stores/inboxStore';
@@ -26,6 +26,7 @@ import { exportOpml } from '@/services/feed/opml';
 import {
   loadFeedDirectory, searchDirectory, splitFeedsByDirectory, type DirectoryFeed,
 } from '@/services/feed/directory';
+import { formatFetchedAt } from '@/services/feed/formatTime';
 import { isTauri } from '@/services/env';
 import { cn } from '@/lib/utils';
 import type { Feed } from '@/services/feed/types';
@@ -44,24 +45,14 @@ export const INTERVALS: Array<{ value: string; label: string }> = [
 /** 第一个标签的 id：内置目录的分类 id 都是英文短语，不会撞上。 */
 const IMPORTED_ID = 'imported';
 
-const UNITS: Array<[Intl.RelativeTimeFormatUnit, number]> = [
-  ['day', 24 * 60 * 60 * 1000],
-  ['hour', 60 * 60 * 1000],
-  ['minute', 60 * 1000],
-];
-
-/** 「3 小时前」这种；不满一分钟当刚刚，没拉过就说没拉过。 */
-export function formatLastFetched(ts: number | null, now: number = Date.now()): string {
-  if (ts == null) return '还没拉过';
-  const diff = ts - now;
-  const abs = Math.abs(diff);
-  if (abs < 60 * 1000) return '刚刚';
-  const fmt = new Intl.RelativeTimeFormat('zh-CN', { numeric: 'auto' });
-  for (const [unit, ms] of UNITS) {
-    if (abs >= ms) return fmt.format(Math.round(diff / ms), unit);
-  }
-  return '刚刚';
-}
+/** 表格四列的宽度，表头与两种行形态共用一份，免得对不齐。 */
+const COL_INTERVAL = 'w-[116px]';
+const COL_FETCHED = 'w-[148px]';
+const COL_SWITCH = 'w-14';
+const COL_MENU = 'w-7';
+/** 未关注行把「频率 + 最近拉取」并成一格（116 + gap 16 + 148），把「开关 + ⋯」并成一格（56 + 16 + 28）。 */
+const COL_MERGED_MIDDLE = 'w-[280px]';
+const COL_MERGED_ACTION = 'w-[100px]';
 
 /** 自己加的源按名字和地址过滤，与目录那边的 searchDirectory 同一套判定（大小写不敏感）。 */
 function searchFeeds(feeds: Feed[], keyword: string): Feed[] {
@@ -71,128 +62,181 @@ function searchFeeds(feeds: Feed[], keyword: string): Feed[] {
     feed.title.toLowerCase().includes(needle) || feed.url.toLowerCase().includes(needle));
 }
 
-/** 名字就地改：输入时只动本地草稿，失焦（或回车）才落库，免得每敲一个字打一次库。 */
-function FeedTitleInput({ feed, onRename }: { feed: Feed; onRename: (title: string) => void }) {
-  const [draft, setDraft] = useState(feed.title);
-  useEffect(() => { setDraft(feed.title); }, [feed.title]);
-
-  const commit = () => {
-    const next = draft.trim();
-    if (!next || next === feed.title) { setDraft(feed.title); return; }
-    onRename(next);
-  };
-
-  return (
-    <Input
-      value={draft}
-      onChange={e => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-      aria-label={`订阅源名称：${feed.title}`}
-      className="h-7 border-transparent bg-transparent px-1.5 text-sm font-medium shadow-none hover:border-input focus-visible:border-ring"
-    />
-  );
-}
-
 /** 目录里还没关注的源没进库，也就没有图标，只能拿标题首字撑住——与 FeedAvatar 的占位同款。 */
 function SourceAvatar({ feed, title }: { feed?: Feed; title: string }) {
-  if (feed) return <FeedAvatar feed={feed} className="mt-1" />;
+  const shape = 'size-7 rounded-lg';
+  if (feed) return <FeedAvatar feed={feed} className={shape} />;
   return (
     <span
       aria-hidden="true"
-      className="mt-1 flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-[11px] font-medium text-muted-foreground"
+      className={cn(shape, 'flex shrink-0 items-center justify-center bg-muted text-[11px] font-medium text-muted-foreground')}
     >
       {title.trim().charAt(0) || '?'}
     </span>
   );
 }
 
-/**
- * 一行一个源，两种形态：
- * - 已关注（`feed` 有值）：频率、开关、删除都就地做完；目录里的行删掉就等于取消关注。
- * - 未关注（只可能是目录里的）：语言小标签 + 一个「关注」。
- * 标题只有「我的导入」里可改（`editableTitle`）——目录源的名字改了对不上目录，白费。
- */
-function SourceRow({ feed, entry, editableTitle, busy, onFollow, onDelete }: {
-  feed?: Feed;
-  /** 目录条目；「我的导入」里没有。 */
-  entry?: DirectoryFeed;
-  editableTitle?: boolean;
-  busy?: boolean;
-  onFollow?: () => void;
-  onDelete?: (feed: Feed) => void;
-}) {
+/** 表头：目录分类下就算整列都是未关注的行，表头照旧摆着，切标签时列不动。 */
+function TableHeader() {
+  return (
+    <div className="flex items-center gap-4 border-b bg-muted/40 px-4 py-2.5 text-[11px] font-medium text-muted-foreground">
+      <span className="min-w-0 flex-1">源</span>
+      <span className={COL_INTERVAL}>拉取频率</span>
+      <span className={COL_FETCHED}>最近拉取</span>
+      <span className={cn(COL_SWITCH, 'text-right')}>启用</span>
+      <span className={COL_MENU} />
+    </div>
+  );
+}
+
+/** 名字就地改：菜单点「重命名」才把标题换成输入框，回车或失焦落库，Esc 原样退回。 */
+function RenameInput({ feed, onDone }: { feed: Feed; onDone: () => void }) {
   const updateFeed = useInboxStore(s => s.updateFeed);
-  const title = feed?.title ?? entry?.title ?? '';
-  // 目录源的说明比 url 有用；自己加的源只有 url 可看。
-  const subtitle = entry?.desc ?? feed?.url ?? '';
+  const [draft, setDraft] = useState(feed.title);
+  const cancelled = useRef(false);
+
+  const commit = () => {
+    if (cancelled.current) return;
+    const next = draft.trim();
+    if (next && next !== feed.title) void updateFeed(feed.id, { title: next });
+    onDone();
+  };
 
   return (
-    <div className="flex items-start gap-3 px-3 py-3">
-      <SourceAvatar feed={feed} title={title} />
-      <div className="min-w-0 flex-1">
-        {feed && editableTitle ? (
-          <FeedTitleInput feed={feed} onRename={next => void updateFeed(feed.id, { title: next })} />
-        ) : (
-          <p className="truncate px-1.5 py-1 text-sm font-medium" title={title}>{title}</p>
-        )}
-        <p className="truncate px-1.5 text-xs text-muted-foreground" title={subtitle}>{subtitle}</p>
-        {feed && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-2 px-1.5">
-            <span className="text-xs text-muted-foreground">{formatLastFetched(feed.lastFetchedAt)}</span>
-            {feed.failCount >= 3 && (
-              <Badge variant="outline" className="gap-1 border-destructive/50 font-normal text-destructive">
-                连续失败 {feed.failCount} 次
-                {feed.lastError && <span className="max-w-[220px] truncate opacity-70">· {feed.lastError}</span>}
-              </Badge>
-            )}
-          </div>
-        )}
-      </div>
-      {feed ? (
-        <>
-          <Select
-            value={String(feed.intervalMin)}
-            onValueChange={value => { if (typeof value === 'string') void updateFeed(feed.id, { intervalMin: Number(value) }); }}
-          >
-            <SelectTrigger size="sm" className="w-[104px] shrink-0" aria-label={`拉取频率：${feed.title}`}>
-              <SelectValue>
-                {(value: string | null) => INTERVALS.find(i => i.value === value)?.label ?? '1 小时'}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {INTERVALS.map(interval => (
-                <SelectItem key={interval.value} value={interval.value}>{interval.label}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Switch
-            checked={feed.enabled}
-            onCheckedChange={enabled => void updateFeed(feed.id, { enabled })}
-            aria-label={`启用：${feed.title}`}
-            className="mt-1.5 shrink-0"
-          />
-          <Button
-            variant="ghost"
-            size="icon"
-            className="mt-0.5 size-7 shrink-0 text-muted-foreground hover:text-destructive"
-            title="删除订阅源"
-            aria-label={`删除：${feed.title}`}
-            onClick={() => onDelete?.(feed)}
-          >
-            <Trash2 className="size-4" />
-          </Button>
-        </>
-      ) : (
-        <>
-          <Badge variant="outline" className="mt-1 h-5 shrink-0 px-1.5 font-normal text-muted-foreground">
-            {entry?.lang === 'zh' ? '中' : 'EN'}
-          </Badge>
-          <Button variant="outline" size="sm" className="shrink-0" disabled={busy} onClick={onFollow}>
-            关注
-          </Button>
-        </>
+    <Input
+      autoFocus
+      value={draft}
+      onChange={e => setDraft(e.target.value)}
+      onFocus={e => e.currentTarget.select()}
+      onBlur={commit}
+      onKeyDown={e => {
+        if (e.key === 'Enter') commit();
+        if (e.key === 'Escape') { cancelled.current = true; onDone(); }
+      }}
+      aria-label={`订阅源名称：${feed.title}`}
+      className="h-7 bg-background px-1.5 text-sm font-medium"
+    />
+  );
+}
+
+/** 已关注的一行：频率、开关、⋯ 都就地做完；目录里的行删掉就等于取消关注。 */
+function FollowedRow({ feed, onDelete }: { feed: Feed; onDelete: (feed: Feed) => void }) {
+  const updateFeed = useInboxStore(s => s.updateFeed);
+  const markFeedSeen = useInboxStore(s => s.markFeedSeen);
+  const [renaming, setRenaming] = useState(false);
+  const failed = feed.failCount > 0;
+
+  return (
+    <div
+      className={cn(
+        'flex items-center gap-4 border-b px-4 py-3 last:border-b-0',
+        failed && 'bg-destructive/5',
+        !feed.enabled && 'opacity-60',
       )}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <SourceAvatar feed={feed} title={feed.title} />
+        <div className="min-w-0 flex-1">
+          {renaming ? (
+            <RenameInput feed={feed} onDone={() => setRenaming(false)} />
+          ) : (
+            <div className="flex min-w-0 items-center gap-2">
+              <p className="truncate text-sm font-medium" title={feed.title}>{feed.title}</p>
+              {failed && (
+                <span className="flex h-[18px] shrink-0 items-center gap-1 rounded-full bg-destructive/10 px-1.5 text-[11px] font-medium text-destructive">
+                  <AlertCircle className="size-3" />
+                  连续失败 {feed.failCount} 次
+                </span>
+              )}
+            </div>
+          )}
+          <p className="truncate text-xs text-muted-foreground" title={feed.url}>
+            {feed.url}{feed.lastError && ` · ${feed.lastError}`}
+          </p>
+        </div>
+      </div>
+
+      <Select
+        value={String(feed.intervalMin)}
+        onValueChange={value => { if (typeof value === 'string') void updateFeed(feed.id, { intervalMin: Number(value) }); }}
+      >
+        <SelectTrigger size="sm" className={cn(COL_INTERVAL, 'shrink-0')} aria-label={`拉取频率：${feed.title}`}>
+          <SelectValue>
+            {(value: string | null) => INTERVALS.find(i => i.value === value)?.label ?? '1 小时'}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          {INTERVALS.map(interval => (
+            <SelectItem key={interval.value} value={interval.value}>{interval.label}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      <span
+        className={cn(
+          COL_FETCHED, 'shrink-0 truncate text-[13px]',
+          feed.lastError ? 'font-medium text-destructive' : 'text-muted-foreground',
+        )}
+      >
+        {formatFetchedAt(feed.lastFetchedAt)}{feed.lastError && ' 失败'}
+      </span>
+
+      <div className={cn(COL_SWITCH, 'flex shrink-0 justify-end')}>
+        <Switch
+          checked={feed.enabled}
+          onCheckedChange={enabled => void updateFeed(feed.id, { enabled })}
+          aria-label={`启用：${feed.title}`}
+        />
+      </div>
+
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={(
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn(COL_MENU, 'size-7 shrink-0 text-muted-foreground')}
+              title="更多操作"
+              aria-label={`更多操作：${feed.title}`}
+            />
+          )}
+        >
+          <MoreHorizontal className="size-4" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onClick={() => setRenaming(true)}>重命名</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => void markFeedSeen(feed.id)}>全部标记已看</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onClick={() => onDelete(feed)}>移除关注</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
+/** 目录里还没关注的一行：中间两列并成一格摆语言，右边只有一个「关注」。 */
+function UnfollowedRow({ entry, busy, onFollow }: {
+  entry: DirectoryFeed;
+  busy?: boolean;
+  onFollow: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-4 border-b px-4 py-3 last:border-b-0">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <SourceAvatar title={entry.title} />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium" title={entry.title}>{entry.title}</p>
+          <p className="truncate text-xs text-muted-foreground" title={entry.desc}>{entry.desc}</p>
+        </div>
+      </div>
+      <div className={cn(COL_MERGED_MIDDLE, 'flex shrink-0 justify-end')}>
+        <Badge variant="outline" className="px-1.5 font-normal text-muted-foreground">
+          {entry.lang === 'zh' ? '中' : 'EN'}
+        </Badge>
+      </div>
+      <div className={cn(COL_MERGED_ACTION, 'flex shrink-0 justify-end')}>
+        <Button variant="outline" size="sm" disabled={busy} onClick={onFollow}>关注</Button>
+      </div>
     </div>
   );
 }
@@ -213,6 +257,7 @@ export function FeedManagerPane({ onOpenInbox }: {
 
   const { imported } = useMemo(() => splitFeedsByDirectory(feeds, directory), [feeds, directory]);
   const followedFeeds = useMemo(() => new Map(feeds.map(f => [f.url, f])), [feeds]);
+  const enabledCount = feeds.filter(f => f.enabled).length;
   const searching = keyword.trim() !== '';
   const matched = useMemo(() => searchDirectory(directory.categories, keyword), [directory.categories, keyword]);
   const matchedImported = useMemo(() => searchFeeds(imported, keyword), [imported, keyword]);
@@ -236,6 +281,7 @@ export function FeedManagerPane({ onOpenInbox }: {
     : [];
   const rowCount = activeCategory ? directoryRows.length : importedRows.length;
   const allFollowed = directoryRows.length > 0 && directoryRows.every(f => followedFeeds.has(f.url));
+  const importedEnabled = importedRows.filter(f => f.enabled).length;
 
   const follow = async (list: DirectoryFeed[], quiet: boolean) => {
     const pending = list.filter(feed => !followedFeeds.has(feed.url));
@@ -268,10 +314,15 @@ export function FeedManagerPane({ onOpenInbox }: {
 
   return (
     <>
-      <div className="mb-3 flex min-h-10 shrink-0 items-center gap-3 py-1">
+      <div className="flex min-h-10 shrink-0 items-center gap-3 py-1">
         <Breadcrumb
           className="flex-1"
           items={[{ label: '收件箱', onClick: onOpenInbox }, { label: '订阅源' }]}
+          suffix={(
+            <Badge variant="secondary" className="ml-1 shrink-0 font-normal text-muted-foreground">
+              {feeds.length} 个源 · {enabledCount} 个启用
+            </Badge>
+          )}
         />
         <Button size="sm" onClick={() => setAddOpen(true)}>添加来源</Button>
         <DropdownMenu>
@@ -283,6 +334,9 @@ export function FeedManagerPane({ onOpenInbox }: {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      <p className="mt-1 mb-3 shrink-0 text-[13px] text-muted-foreground">
+        支持源站自带的 RSS / Atom / JSON Feed，贴网站首页会自动发现；需要登录态的平台可走 rsshub:// 路由。
+      </p>
 
       {/* 标签行：第一个是自己加的，后面是目录的 7 个分类；搜索时没命中的整个灰掉不可点。 */}
       <div className="mb-3 flex shrink-0 items-start gap-3">
@@ -330,6 +384,7 @@ export function FeedManagerPane({ onOpenInbox }: {
               <span className="shrink-0 text-sm font-medium">{activeCategory?.title ?? '我的导入'}</span>
               <span className="truncate text-xs text-muted-foreground">
                 {searching ? `命中 ${rowCount} 个源` : `${rowCount} 个源`}
+                {!activeCategory && ` · ${importedEnabled} 个启用`}
               </span>
             </div>
             {activeCategory && (
@@ -345,24 +400,26 @@ export function FeedManagerPane({ onOpenInbox }: {
             )}
           </div>
 
-          <Card className="gap-0 overflow-hidden rounded-lg py-0 shadow-none ring-border/40">
+          <div className="overflow-hidden rounded-xl border bg-card">
+            <TableHeader />
             {rowCount ? (
-              <div className="divide-y divide-border/40 py-1">
-                {activeCategory
-                  ? directoryRows.map(entry => (
-                    <SourceRow
-                      key={entry.url}
-                      feed={followedFeeds.get(entry.url)}
-                      entry={entry}
-                      busy={busy}
-                      onFollow={() => void follow([entry], true)}
-                      onDelete={setPendingDelete}
-                    />
-                  ))
-                  : importedRows.map(feed => (
-                    <SourceRow key={feed.id} feed={feed} editableTitle onDelete={setPendingDelete} />
-                  ))}
-              </div>
+              activeCategory
+                ? directoryRows.map(entry => {
+                  const feed = followedFeeds.get(entry.url);
+                  return feed
+                    ? <FollowedRow key={entry.url} feed={feed} onDelete={setPendingDelete} />
+                    : (
+                      <UnfollowedRow
+                        key={entry.url}
+                        entry={entry}
+                        busy={busy}
+                        onFollow={() => void follow([entry], true)}
+                      />
+                    );
+                })
+                : importedRows.map(feed => (
+                  <FollowedRow key={feed.id} feed={feed} onDelete={setPendingDelete} />
+                ))
             ) : (
               <p className="px-6 py-10 text-sm text-muted-foreground">
                 {searching
@@ -370,7 +427,7 @@ export function FeedManagerPane({ onOpenInbox }: {
                   : '还没有自己导入的源。点右上角「添加来源」粘贴网址或导入 OPML。'}
               </p>
             )}
-          </Card>
+          </div>
 
           {activeCategory && (
             <p className="mt-2 text-xs text-muted-foreground">
