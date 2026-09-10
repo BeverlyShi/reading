@@ -10,11 +10,15 @@
 import { create } from 'zustand';
 import { appFetch } from '@/services/httpClient';
 import * as feedRepo from '@/services/feed/feedRepo';
+import type { FeedPatch } from '@/services/feed/feedRepo';
 import { fetchFeed } from '@/services/feed/fetchFeed';
 import { parseFeed } from '@/services/feed/parseFeed';
 import { discoverFeed } from '@/services/feed/discoverFeed';
+import { fetchFavicon } from '@/services/feed/fetchFavicon';
+import { saveToLibrary } from '@/services/feed/saveToLibrary';
 import { createFeedScheduler, type FeedScheduler } from '@/services/feed/scheduler';
 import { startOfDay } from '@/services/feed/groupByDay';
+import type { OpmlFeed } from '@/services/feed/opml';
 import type { Feed, FeedItem, FeedItemStatus } from '@/services/feed/types';
 
 /** 收件箱里「还没处理完」的四种状态；archived 一律不读（§5.4 归档即消失）。 */
@@ -43,9 +47,15 @@ interface InboxStore {
   markSeen: (itemId: string) => Promise<void>;
   markAllSeen: () => Promise<void>;
   ignore: (itemId: string) => Promise<void>;
+  /** 收进资料库：返回落库后的 bookId（幂等，已收过的还旧账）。 */
+  save: (itemId: string) => Promise<string>;
   refreshUnseenToday: () => Promise<void>;
-  /** 临时开发入口用：贴一个地址就订上（TODO 批2 移到 FeedManagerPage）。 */
-  addFeedByUrl: (url: string) => Promise<Feed>;
+  /** 贴一个地址就订上：自动发现 feed 地址 → 登记 → 抓图标 → 立刻拉一轮。 */
+  addFeed: (url: string) => Promise<Feed>;
+  updateFeed: (feedId: string, patch: FeedPatch) => Promise<void>;
+  deleteFeed: (feedId: string) => Promise<void>;
+  /** OPML 导入：url 重复的跳过，返回真正新增的条数。 */
+  importFeeds: (feeds: OpmlFeed[]) => Promise<number>;
 }
 
 export const useInboxStore = create<InboxStore>((set, get) => ({
@@ -120,12 +130,26 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     await get().refreshUnseenToday();
   },
 
+  /**
+   * 收录后条目就地变「已收录」并记住去向——列表行的「在资料库中查看」靠 savedBookId 才点得动。
+   * 幂等在 saveToLibrary 那层，这里只管把结果落回内存。
+   */
+  async save(itemId) {
+    const item = get().items.find(i => i.id === itemId);
+    if (!item) throw new Error('这条内容已不在收件箱里');
+    const feed = get().feeds.find(f => f.id === item.feedId);
+    if (!feed) throw new Error('这条内容的订阅源已被删除');
+    const { bookId } = await saveToLibrary(item, feed);
+    set({ items: get().items.map(i => (i.id === itemId ? { ...i, status: 'saved', savedBookId: bookId } : i)) });
+    await get().refreshUnseenToday();
+    return bookId;
+  },
+
   async refreshUnseenToday() {
     set({ unseenTodayCount: await feedRepo.countUnseenSince(startOfDay(Date.now())) });
   },
 
-  // TODO 批2 移到 FeedManagerPage：那边要接 favicon 抓取、频率、开关、OPML。
-  async addFeedByUrl(url) {
+  async addFeed(url) {
     const discovered = await discoverFeed(url);
     if (!discovered) throw new Error('没找到订阅地址');
     // 源的名字用 feed 自报的标题，取不到就退回域名——左栏总得有个能认的词。
@@ -141,11 +165,52 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     }
     const feed = await feedRepo.insertFeed({ title, url: discovered.feedUrl, siteUrl });
     await get().loadFeeds();
+    // 图标是装饰，抓它不该拖住「添加完了没有」——脱开这条链子自己慢慢抓，回来再补一行
+    void fetchFavicon(discovered.iconUrl, siteUrl ?? discovered.feedUrl).then(async iconDataUrl => {
+      if (!iconDataUrl) return;
+      await get().updateFeed(feed.id, { iconDataUrl });
+    }).catch(() => {});
     await fetchFeed(feed);
     await get().loadFeeds();
     await get().loadItems();
     await get().refreshUnseenToday();
     return feed;
+  },
+
+  async updateFeed(feedId, patch) {
+    await feedRepo.updateFeed(feedId, patch);
+    set({ feeds: get().feeds.map(f => (f.id === feedId ? { ...f, ...patch } : f)) });
+  },
+
+  /** 删源连它的条目一起走（repo 里级联），当前正筛着它就退回「全部」，免得主区空着没解释。 */
+  async deleteFeed(feedId) {
+    await feedRepo.deleteFeed(feedId);
+    if (get().selectedFeedId === feedId) set({ selectedFeedId: null });
+    await get().loadFeeds();
+    await get().loadItems();
+    await get().refreshUnseenToday();
+  },
+
+  async importFeeds(feeds) {
+    const existing = new Set(get().feeds.map(f => f.url));
+    let added = 0;
+    for (const feed of feeds) {
+      if (existing.has(feed.url)) continue;
+      existing.add(feed.url);
+      // 单条登记失败（url 上的 UNIQUE 或畸形行）不该让剩下的一起回滚，跳过继续
+      try {
+        await feedRepo.insertFeed({ title: feed.title, url: feed.url, siteUrl: feed.siteUrl ?? null });
+        added++;
+      } catch {
+        /* 跳过这一条 */
+      }
+    }
+    await get().loadFeeds();
+    // 新源都还没拉过，一律算到期，交给调度器跑一轮（并发上限也在它那儿）
+    if (added) await scheduler?.runOnce();
+    await get().loadItems();
+    await get().refreshUnseenToday();
+    return added;
   },
 }));
 

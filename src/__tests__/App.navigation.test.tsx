@@ -94,6 +94,11 @@ vi.mock('@/pages/InboxPage', () => ({
     <div>收件箱内容<button onClick={() => onOpenItem('item-1')}>打开条目</button></div>
   ),
 }));
+vi.mock('@/pages/InboxPage/FeedManagerPage', () => ({
+  FeedManagerPage: ({ onOpenInbox }: { onOpenInbox: () => void }) => (
+    <div>订阅源管理<button onClick={onOpenInbox}>回收件箱列表</button></div>
+  ),
+}));
 vi.mock('@/pages/InboxPage/FeedItemReaderPage', () => ({
   FeedItemReaderPage: ({ itemId, onOpenInbox }: { itemId: string; onOpenInbox: (feedId?: string) => void }) => (
     <div>条目正文 {itemId}<button onClick={() => onOpenInbox()}>回收件箱</button></div>

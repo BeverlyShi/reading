@@ -6,6 +6,7 @@ import { QuestionsPage } from './pages/QuestionsPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { InboxPage } from './pages/InboxPage';
 import { FeedItemReaderPage } from './pages/InboxPage/FeedItemReaderPage';
+import { FeedManagerPage } from './pages/InboxPage/FeedManagerPage';
 import { BookSpacePage } from './pages/BookSpacePage';
 import type { WikiPageNavigation } from './pages/WikiPage';
 import { OutputDocPage } from './pages/OutputDocPage';
@@ -38,6 +39,8 @@ type AppView =
   | { page: 'reader'; bookId: string }
   // 收件箱条目：临时 Book 喂 ArticleReader，条目本身不在库里（见 FeedItemReaderPage）。
   | { page: 'feedItem'; itemId: string }
+  // 订阅源管理：收件箱左栏「管理订阅源」压栈进来。
+  | { page: 'feedManager' }
   // wiki 区域 · 批1：自选磁盘目录里的一页 markdown（rel = 相对 wiki 根的路径）。
   // 同样走导航栈：从哪进来返回哪去。
   | { page: 'wiki'; rel: string }
@@ -109,6 +112,17 @@ function App() {
   const openInboxRoot = useCallback((feedId?: string) => {
     if (feedId !== undefined) useInboxStore.getState().selectFeed(feedId);
     nav.reset({ page: 'tab', tab: 'inbox' });
+  }, [nav]);
+
+  // 「管理订阅源」压栈（返回回收件箱列表）；已经在那一屏时不叠第二层。
+  const openFeedManager = useCallback(() => {
+    if (view.page === 'feedManager') return;
+    nav.push({ page: 'feedManager' });
+  }, [nav, view.page]);
+
+  // 一划即收：条目收进资料库后原地换成资料阅读器（replace，不留「刚才那条 feed 条目」这一层）。
+  const openSavedFeedBook = useCallback((bookId: string) => {
+    nav.replace({ page: 'reader', bookId });
   }, [nav]);
 
   // 旧输出编辑页改名后更新文件路径（replace，不入栈）——
@@ -188,10 +202,18 @@ function App() {
           ) : null}
           <div id="app-page-panel" role="tabpanel" aria-labelledby={`app-tab-${activeTab}`} className="flex-1 min-h-0 overflow-hidden">
             {view.page === 'tab' && view.tab === 'inbox' && (
-              <InboxPage onOpenItem={openFeedItem} />
+              <InboxPage onOpenItem={openFeedItem} onOpenManager={openFeedManager} onOpenBook={openBookFromSidebar} />
             )}
             {view.page === 'feedItem' && (
-              <FeedItemReaderPage key={view.itemId} itemId={view.itemId} onOpenInbox={openInboxRoot} />
+              <FeedItemReaderPage
+                key={view.itemId}
+                itemId={view.itemId}
+                onOpenInbox={openInboxRoot}
+                onOpenSavedBook={openSavedFeedBook}
+              />
+            )}
+            {view.page === 'feedManager' && (
+              <FeedManagerPage onOpenInbox={openInboxRoot} />
             )}
             {view.page === 'tab' && view.tab === 'questions' && (
               <QuestionsPage onOpenPage={rel => void openWikiPage(rel)} />

@@ -15,8 +15,12 @@ import { countTodayByFeed, selectVisibleItems, useInboxStore } from '@/stores/in
 import { InboxSidebar } from './InboxSidebar';
 import { InboxList } from './InboxList';
 
-export function InboxPage({ onOpenItem }: {
+export function InboxPage({ onOpenItem, onOpenManager, onOpenBook }: {
   onOpenItem: (itemId: string) => void;
+  /** 进订阅源管理页（左栏底部与空态都用它）。 */
+  onOpenManager: () => void;
+  /** 已收录的条目「在资料库中查看」：直接打开那本资料。 */
+  onOpenBook: (bookId: string) => void;
 }) {
   const feeds = useInboxStore(s => s.feeds);
   const items = useInboxStore(s => s.items);
@@ -28,8 +32,6 @@ export function InboxPage({ onOpenItem }: {
   const visibleItems = useInboxStore(selectVisibleItems);
   const todayCounts = useMemo(() => countTodayByFeed(items), [items]);
   const selectedFeed = feeds.find(feed => feed.id === selectedFeedId);
-  // TODO 批2：接 FeedManagerPage
-  const openManager = () => console.warn('订阅源管理页在批 2 接入');
 
   return (
     <SidebarProvider keyboardShortcut={false} className="h-full min-h-0 bg-background max-sm:flex-col">
@@ -38,7 +40,7 @@ export function InboxPage({ onOpenItem }: {
         todayCounts={todayCounts}
         selectedFeedId={selectedFeedId}
         onSelect={selectFeed}
-        onOpenManager={openManager}
+        onOpenManager={onOpenManager}
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col p-4 lg:p-6">
         <div className="mx-auto flex min-h-0 w-full max-w-[820px] flex-1 flex-col">
@@ -57,7 +59,8 @@ export function InboxPage({ onOpenItem }: {
               feeds={feeds}
               loading={loading}
               onOpenItem={onOpenItem}
-              onOpenManager={openManager}
+              onOpenManager={onOpenManager}
+              onOpenBook={onOpenBook}
             />
           </Card>
         </div>

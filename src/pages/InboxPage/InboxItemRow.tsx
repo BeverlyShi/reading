@@ -41,45 +41,62 @@ export function FeedAvatar({ feed, className }: { feed?: Feed; className?: strin
   );
 }
 
-export function InboxItemRow({ item, feed, onOpen }: {
+export function InboxItemRow({ item, feed, onOpen, onOpenBook }: {
   item: FeedItem;
   feed?: Feed;
   onOpen: (itemId: string) => void;
+  /** 已收录的那条去资料库里看正本（角标下的小链接）。 */
+  onOpenBook: (bookId: string) => void;
 }) {
+  const savedBookId = item.status === 'saved' ? item.savedBookId : null;
   return (
-    <button
-      type="button"
-      onClick={() => onOpen(item.id)}
-      className={cn(
-        'flex w-full items-start gap-3 rounded-lg px-3 py-3 text-left transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring',
-        item.status === 'ignored' && 'opacity-50',
-      )}
-    >
-      <FeedAvatar feed={feed} className="mt-0.5" />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="truncate">{feed?.title ?? '未知来源'}</span>
-          <span className="shrink-0 text-muted-foreground/50">·</span>
-          <span className="shrink-0 tabular-nums">{formatItemTime(itemTime(item))}</span>
-        </div>
-        <div className="mt-1 flex items-start gap-2">
-          {item.status === 'unseen' && (
-            <span role="img" aria-label="未看" className="mt-1.5 size-1.5 shrink-0 rounded-full bg-primary" />
+    // 整行可点，但状态那一栏另有小链接——链接不能套在 button 里，所以外层是 div，
+    // 主点击区是它里面那个撑满的 button。
+    <div className={cn('flex items-start rounded-lg transition-colors hover:bg-muted/60', item.status === 'ignored' && 'opacity-50')}>
+      <button
+        type="button"
+        onClick={() => onOpen(item.id)}
+        className="flex min-w-0 flex-1 items-start gap-3 rounded-lg px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <FeedAvatar feed={feed} className="mt-0.5" />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span className="truncate">{feed?.title ?? '未知来源'}</span>
+            <span className="shrink-0 text-muted-foreground/50">·</span>
+            <span className="shrink-0 tabular-nums">{formatItemTime(itemTime(item))}</span>
+          </div>
+          <div className="mt-1 flex items-start gap-2">
+            {item.status === 'unseen' && (
+              <span role="img" aria-label="未看" className="mt-1.5 size-1.5 shrink-0 rounded-full bg-primary" />
+            )}
+            <span className="min-w-0 flex-1 text-sm font-medium leading-relaxed">{item.title}</span>
+          </div>
+          {item.summary && (
+            <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">{item.summary}</p>
           )}
-          <span className="min-w-0 flex-1 text-sm font-medium leading-relaxed">{item.title}</span>
         </div>
-        {item.summary && (
-          <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">{item.summary}</p>
-        )}
-      </div>
+      </button>
       {item.status === 'saved' && (
-        <Badge variant="outline" className="shrink-0 gap-1 font-normal text-muted-foreground">
-          <Check className="size-3" />已收录
-        </Badge>
+        <div className="flex shrink-0 flex-col items-end gap-1 py-3 pr-3">
+          <Badge variant="outline" className="gap-1 font-normal text-muted-foreground">
+            <Check className="size-3" />已收录
+          </Badge>
+          {savedBookId && (
+            <button
+              type="button"
+              onClick={() => onOpenBook(savedBookId)}
+              className="rounded-sm text-[11px] text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              在资料库中查看
+            </button>
+          )}
+        </div>
       )}
       {item.status === 'ignored' && (
-        <Badge variant="outline" className="shrink-0 font-normal text-muted-foreground">已忽略</Badge>
+        <div className="shrink-0 py-3 pr-3">
+          <Badge variant="outline" className="font-normal text-muted-foreground">已忽略</Badge>
+        </div>
       )}
-    </button>
+    </div>
   );
 }

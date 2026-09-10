@@ -31,12 +31,13 @@ function LoadingRows() {
   );
 }
 
-export function InboxList({ items, feeds, loading, onOpenItem, onOpenManager }: {
+export function InboxList({ items, feeds, loading, onOpenItem, onOpenManager, onOpenBook }: {
   items: FeedItem[];
   feeds: Feed[];
   loading: boolean;
   onOpenItem: (itemId: string) => void;
   onOpenManager: () => void;
+  onOpenBook: (bookId: string) => void;
 }) {
   if (loading && !items.length) return <LoadingRows />;
 
@@ -66,7 +67,13 @@ export function InboxList({ items, feeds, loading, onOpenItem, onOpenManager }: 
             {i > 0 && <Separator className="my-3" />}
             <h2 className="px-3 py-2 text-xs font-medium text-muted-foreground">{group.label}</h2>
             {group.items.map(item => (
-              <InboxItemRow key={item.id} item={item} feed={feedById.get(item.feedId)} onOpen={onOpenItem} />
+              <InboxItemRow
+                key={item.id}
+                item={item}
+                feed={feedById.get(item.feedId)}
+                onOpen={onOpenItem}
+                onOpenBook={onOpenBook}
+              />
             ))}
           </section>
         ))}

@@ -5,17 +5,13 @@
  * 用 shadcn Sidebar 的 Group/Menu/MenuButton/MenuBadge 拼，选中态是浅灰底深字，
  * 今日新增数用灰 pill——收件箱整体中性灰白，钴蓝留给正文链接和主按钮。
  */
-import { useState } from 'react';
 import { Inbox, Settings2 } from 'lucide-react';
-import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   SidebarGroup, SidebarGroupContent, SidebarGroupLabel,
   SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem,
 } from '@/components/ui/sidebar';
-import { useInboxStore } from '@/stores/inboxStore';
 import { cn } from '@/lib/utils';
 import type { Feed } from '@/services/feed/types';
 import { FeedAvatar } from './InboxItemRow';
@@ -37,26 +33,6 @@ export function InboxSidebar({ feeds, todayCounts, selectedFeedId, onSelect, onO
   onSelect: (feedId: string | null) => void;
   onOpenManager: () => void;
 }) {
-  // TODO 批2 移到 FeedManagerPage：现在还没有管理页，先留个能把源加进来的口子，否则没法验收。
-  const addFeedByUrl = useInboxStore(s => s.addFeedByUrl);
-  const [draftUrl, setDraftUrl] = useState('');
-  const [adding, setAdding] = useState(false);
-
-  const addFeed = async () => {
-    const url = draftUrl.trim();
-    if (!url || adding) return;
-    setAdding(true);
-    try {
-      const feed = await addFeedByUrl(url);
-      setDraftUrl('');
-      toast.success(`已订阅《${feed.title}》`);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : '订阅失败，请重试');
-    } finally {
-      setAdding(false);
-    }
-  };
-
   const total = [...todayCounts.values()].reduce((sum, n) => sum + n, 0);
 
   return (
@@ -93,24 +69,10 @@ export function InboxSidebar({ feeds, todayCounts, selectedFeedId, onSelect, onO
           </SidebarGroupContent>
         </SidebarGroup>
       </ScrollArea>
-      <div className="shrink-0 space-y-2 border-t border-border/40 p-2">
+      <div className="shrink-0 border-t border-border/40 p-2">
         <Button variant="ghost" size="sm" className="w-full justify-start font-normal" onClick={onOpenManager}>
           <Settings2 className="text-muted-foreground" />管理订阅源
         </Button>
-        {/* TODO 批2 移到 FeedManagerPage */}
-        <div className="flex gap-1.5">
-          <Input
-            value={draftUrl}
-            onChange={e => setDraftUrl(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') void addFeed(); }}
-            placeholder="贴一个网址或订阅地址"
-            aria-label="添加订阅源"
-            className="h-8 bg-background text-[13px]"
-          />
-          <Button size="sm" variant="outline" disabled={adding || !draftUrl.trim()} onClick={() => void addFeed()}>
-            {adding ? '添加中' : '添加'}
-          </Button>
-        </div>
       </div>
     </aside>
   );

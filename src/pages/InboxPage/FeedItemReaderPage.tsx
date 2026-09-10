@@ -2,22 +2,32 @@
  * FeedItemReaderPage — 收件箱条目的阅读页（技术方案 §5.2）。
  *
  * 正文用资料库同一个 ArticleReader 渲染，但**这一条不在库里**：喂进去的是个临时 Book
- * （id 形如 `feed:<itemId>`），正文由 props 直接给，进度只回调到内存不落库，也不挂
- * SelectionActionBar——只看不划就不留任何痕迹，资料库的门槛靠这一条守住。
+ * （id 形如 `feed:<itemId>`），正文由 props 直接给，进度只落在内存里。只看不划就不留任何
+ * 痕迹，资料库的门槛靠这一条守住。
  *
- * feed 只给摘要的条目暂时显示摘要 + 原文链接；全文抓取与「收进资料库」是批 2 的事。
+ * 「一划即收」：选中文字可以翻译（翻译不落库，不算留痕），一旦点了「收藏」——那是要留痕的
+ * 动作——就先把这条收进资料库拿到真 bookId，把当前段落写进 reading_progress，收藏落到真书
+ * 上，最后原地把这一屏换成资料阅读器。用户感知是面包屑从「收件箱 › 来源 › 标题」变成
+ * 「资料库 › 标题」，位置不跳。
  */
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { ExternalLink } from 'lucide-react';
 import { toast } from 'sonner';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { ArticleReader } from '@/components/ArticleReader';
+import { SelectionActionBar } from '@/components/SelectionActionBar';
+import { TranslationBubble } from '@/components/TranslationBubble';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useInboxStore } from '@/stores/inboxStore';
+import { useBookStore } from '@/stores/bookStore';
+import { useTranslationStore } from '@/stores/translationStore';
+import { translate } from '@/services/translationService';
 import { isTauri } from '@/services/env';
+import { getReaderHeight, getReaderWidth } from '@/pages/ReaderPage/helpers';
 import { READER_SETTINGS_DEFAULTS, type Book } from '@/types/book';
+import type { SelectionParams } from '@/types/translation';
 
 /** 临时 Book：只为喂 ArticleReader，绝不落库（`feed:` 前缀是它的身份证）。 */
 function toTempBook(itemId: string, title: string, link: string | null): Book {
@@ -33,23 +43,159 @@ function toTempBook(itemId: string, title: string, link: string | null): Book {
   };
 }
 
-export function FeedItemReaderPage({ itemId, onOpenInbox }: {
+/** 四个词以内当生词，其余当句子——与阅读器侧同一把尺子（见 useBubbleActions）。 */
+function isWord(text: string): boolean {
+  return text.trim().split(/\s+/).length <= 4;
+}
+
+export function FeedItemReaderPage({ itemId, onOpenInbox, onOpenSavedBook }: {
   itemId: string;
   /** 回列表；带 feedId 时顺便把左栏切到那个源（面包屑中间那一段）。 */
   onOpenInbox: (feedId?: string) => void;
+  /** 一划即收之后原地换成资料阅读器。 */
+  onOpenSavedBook: (bookId: string) => void;
 }) {
   const item = useInboxStore(s => s.items.find(i => i.id === itemId));
   const feed = useInboxStore(s => s.feeds.find(f => f.id === item?.feedId));
   const markSeen = useInboxStore(s => s.markSeen);
   const ignore = useInboxStore(s => s.ignore);
+  const saveItem = useInboxStore(s => s.save);
+
+  const bubble = useTranslationStore(s => s.bubble);
+  const setBubble = useTranslationStore(s => s.setBubble);
+  const closeBubble = useTranslationStore(s => s.closeBubble);
+  const saveTranslation = useTranslationStore(s => s.save);
+  const apiKey = useTranslationStore(s => s.apiKey);
+  const loadApiKey = useTranslationStore(s => s.loadApiKey);
+
+  const contentRef = useRef<HTMLDivElement>(null);
+  // 当前段落只在内存里跟着走：这条还没进库，没有 reading_progress 可写（§5.2）。
+  // 一划即收那一刻它就是「接着读」的锚点。
+  const positionRef = useRef('para:0');
+  const [saving, setSaving] = useState(false);
 
   // 打开即已看：不留痕的动作里只有这一个写库（红点靠它消）。
   useEffect(() => { void markSeen(itemId); }, [itemId, markSeen]);
+  useEffect(() => { void loadApiKey(); }, [loadApiKey]);
+  // 离开这一屏（含换条目）时收掉气泡，免得它飘在下一屏上
+  useEffect(() => () => { closeBubble(); }, [itemId, closeBubble]);
 
   const book = useMemo(
     () => (item ? toTempBook(item.id, item.title, item.link) : null),
     [item],
   );
+
+  const handleProgress = useCallback((position: string) => { positionRef.current = position; }, []);
+
+  const handleSelected = useCallback((params: SelectionParams) => {
+    setBubble({
+      showActionBar: true,
+      visible: false,
+      x: params.x, y: params.y, yBottom: params.yBottom,
+      selectedText: params.selectedText,
+      cfiRange: params.cfiRange,
+      contextSentence: params.contextSentence,
+      result: null, loading: false, error: null, savedId: null,
+    });
+  }, [setBubble]);
+
+  // 翻译本身不落库，所以在收件箱里可以随便用——只有收藏才算留痕。
+  const runTranslate = useCallback(async () => {
+    if (!apiKey) {
+      setBubble({ showActionBar: false, visible: true, loading: false,
+        error: '请先在右上角设置中填写 DeepSeek API Key' });
+      return;
+    }
+    setBubble({ showActionBar: false, visible: true, loading: true, error: null });
+    try {
+      const result = await translate(bubble.selectedText, bubble.contextSentence, apiKey);
+      setBubble({ result, loading: false });
+    } catch (err) {
+      setBubble({ loading: false, error: String(err).replace('Error: ', '').slice(0, 80) });
+    }
+  }, [apiKey, bubble.selectedText, bubble.contextSentence, setBubble]);
+
+  const retryTranslate = useCallback(async () => {
+    if (!bubble.selectedText || !apiKey) return;
+    setBubble({ loading: true, error: null });
+    try {
+      const result = await translate(bubble.selectedText, bubble.contextSentence, apiKey);
+      setBubble({ result, loading: false });
+    } catch (err) {
+      setBubble({ loading: false, error: String(err).replace('Error: ', '').slice(0, 80) });
+    }
+  }, [apiKey, bubble.selectedText, bubble.contextSentence, setBubble]);
+
+  /**
+   * 留痕动作的统一入口：收录 → 记住读到哪 → 把痕迹落到真书上 → 原地换成资料阅读器。
+   * 落痕排在换屏之前，因为换屏这一组件就没了；选区参数在手，不必让用户重新选一遍。
+   */
+  const keepMark = useCallback(async (write: (bookId: string) => Promise<void>) => {
+    if (!item || saving) return;
+    setSaving(true);
+    try {
+      const bookId = await saveItem(item.id);
+      const now = Date.now();
+      await useBookStore.getState().saveProgress(bookId, {
+        cfiPosition: positionRef.current,
+        progressPercent: 1,
+        lastReadAt: now,
+      });
+      await write(bookId);
+      closeBubble();
+      // 阅读器按 id 从 bookStore 里取书，新收的这本得先进内存才打得开
+      await useBookStore.getState().loadBooks();
+      useBookStore.getState().markOpened(bookId);
+      onOpenSavedBook(bookId);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '收进资料库失败，请重试');
+    } finally {
+      setSaving(false);
+    }
+  }, [item, saving, saveItem, closeBubble, onOpenSavedBook]);
+
+  const saveHighlight = useCallback(() => keepMark(async bookId => {
+    await saveTranslation({
+      bookId,
+      sourceText: bubble.selectedText,
+      targetText: '',
+      contextSentence: bubble.contextSentence,
+      cfiPosition: bubble.cfiRange,
+      highlightType: isWord(bubble.selectedText) ? 'word' : 'sentence',
+      isFlashcard: true,
+    });
+  }), [keepMark, saveTranslation, bubble.selectedText, bubble.contextSentence, bubble.cfiRange]);
+
+  const saveTranslated = useCallback(() => {
+    if (!bubble.result) return;
+    const translation = bubble.result.translation;
+    void keepMark(async bookId => {
+      await saveTranslation({
+        bookId,
+        sourceText: bubble.selectedText,
+        targetText: translation,
+        contextSentence: bubble.contextSentence,
+        cfiPosition: bubble.cfiRange,
+        highlightType: isWord(bubble.selectedText) ? 'word' : 'sentence',
+        isFlashcard: isWord(bubble.selectedText),
+      });
+    });
+  }, [keepMark, saveTranslation, bubble.result, bubble.selectedText, bubble.contextSentence, bubble.cfiRange]);
+
+  // 顶部按钮：只收录，留在收件箱阅读页（角标变「已收录」）。
+  const collect = useCallback(async () => {
+    if (!item || saving) return;
+    setSaving(true);
+    try {
+      await saveItem(item.id);
+      await useBookStore.getState().loadBooks();
+      toast.success('已收进资料库');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '收进资料库失败，请重试');
+    } finally {
+      setSaving(false);
+    }
+  }, [item, saving, saveItem]);
 
   if (!item || !book) {
     return (
@@ -61,6 +207,9 @@ export function FeedItemReaderPage({ itemId, onOpenInbox }: {
   }
 
   const openOriginal = () => { if (item.link && isTauri()) openUrl(item.link).catch(() => {}); };
+  const saved = item.status === 'saved';
+  const containerWidth = getReaderWidth(contentRef.current);
+  const containerHeight = getReaderHeight(contentRef.current);
 
   return (
     <div className="flex h-full min-h-0 flex-col p-4 lg:p-6">
@@ -74,8 +223,24 @@ export function FeedItemReaderPage({ itemId, onOpenInbox }: {
               { label: item.title },
             ]}
           />
-          {/* TODO 批2：接 saveToLibrary（走 importBook，回写 status='saved' + savedBookId） */}
-          <Button size="sm" onClick={() => toast('「收进资料库」在下一批接入')}>收进资料库</Button>
+          {saved ? (
+            <span className="flex items-center gap-2 text-xs text-muted-foreground">
+              已收录
+              {item.savedBookId && (
+                <button
+                  type="button"
+                  className="rounded-sm text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                  onClick={() => onOpenSavedBook(item.savedBookId!)}
+                >
+                  在资料库中查看
+                </button>
+              )}
+            </span>
+          ) : (
+            <Button size="sm" disabled={saving} onClick={() => void collect()}>
+              {saving ? '收录中…' : '收进资料库'}
+            </Button>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -86,14 +251,35 @@ export function FeedItemReaderPage({ itemId, onOpenInbox }: {
         </div>
         <Card className="min-h-0 flex-1 gap-0 overflow-hidden rounded-lg py-0 shadow-none ring-border/40">
           {item.contentHtml ? (
-            <ArticleReader
-              key={item.id}
-              book={book}
-              html={item.contentHtml}
-              settings={READER_SETTINGS_DEFAULTS}
-              // 进度只在内存：这条还没进库，没有 reading_progress 可写（§5.2）
-              onProgress={() => {}}
-            />
+            <div ref={contentRef} className="relative h-full min-h-0">
+              <ArticleReader
+                key={item.id}
+                book={book}
+                html={item.contentHtml}
+                settings={READER_SETTINGS_DEFAULTS}
+                onProgress={handleProgress}
+                onSelect={handleSelected}
+              />
+              {bubble.showActionBar && (
+                <SelectionActionBar
+                  x={bubble.x}
+                  y={bubble.y}
+                  yBottom={bubble.yBottom}
+                  containerWidth={containerWidth}
+                  containerHeight={containerHeight}
+                  onTranslate={() => void runTranslate()}
+                  onSave={() => void saveHighlight()}
+                />
+              )}
+              <TranslationBubble
+                bubble={bubble}
+                containerWidth={containerWidth}
+                containerHeight={containerHeight}
+                onSave={saveTranslated}
+                onClose={closeBubble}
+                onRetry={() => void retryTranslate()}
+              />
+            </div>
           ) : (
             <div className="mx-auto max-w-[720px] px-8 py-10">
               <h1 className="text-xl font-semibold leading-relaxed">{item.title}</h1>
