@@ -1,0 +1,167 @@
+/**
+ * Book — 3D 立体书封面。
+ *
+ * 从 Inspira UI 的 Vue 组件移植（https://registry.inspira-ui.com/book.json，MIT）：
+ * 纯 Tailwind 3D 变换 + 一个书脊反光的渐变叠层，零依赖，悬停时向左翻 30°。
+ *
+ * 正面默认是 22 色里的一档渐变加 children（书名/作者）；传了 cover 就整块铺封面图，
+ * 书脊、厚度、阴影、悬停旋转都不变。
+ */
+
+import type { ReactNode } from 'react';
+import { cn } from '@/lib/utils';
+
+export const BOOK_RADIUS_MAP = {
+  sm: 'rounded-sm',
+  md: 'rounded-md',
+  lg: 'rounded-lg',
+  xl: 'rounded-xl',
+} as const;
+
+export const BOOK_SIZE_MAP = {
+  sm: { width: '180px', spineTranslation: '152px' },
+  md: { width: '220px', spineTranslation: '192px' },
+  lg: { width: '260px', spineTranslation: '232px' },
+  xl: { width: '300px', spineTranslation: '272px' },
+} as const;
+
+export const BOOK_SHADOW_SIZE_MAP = {
+  sm: '-5px 0 15px 5px var(--shadowColor)',
+  md: '-7px 0 25px 7px var(--shadowColor)',
+  lg: '-10px 0 35px 10px var(--shadowColor)',
+  xl: '-12px 0 45px 12px var(--shadowColor)',
+} as const;
+
+export const BOOK_COLOR_MAP = {
+  slate: { from: 'from-slate-900', to: 'to-slate-700' },
+  gray: { from: 'from-gray-900', to: 'to-gray-700' },
+  zinc: { from: 'from-zinc-900', to: 'to-zinc-700' },
+  neutral: { from: 'from-neutral-900', to: 'to-neutral-700' },
+  stone: { from: 'from-stone-900', to: 'to-stone-700' },
+  red: { from: 'from-red-900', to: 'to-red-700' },
+  orange: { from: 'from-orange-900', to: 'to-orange-700' },
+  amber: { from: 'from-amber-900', to: 'to-amber-700' },
+  yellow: { from: 'from-yellow-900', to: 'to-yellow-700' },
+  lime: { from: 'from-lime-900', to: 'to-lime-700' },
+  green: { from: 'from-green-900', to: 'to-green-700' },
+  emerald: { from: 'from-emerald-900', to: 'to-emerald-700' },
+  teal: { from: 'from-teal-900', to: 'to-teal-700' },
+  cyan: { from: 'from-cyan-900', to: 'to-cyan-700' },
+  sky: { from: 'from-sky-900', to: 'to-sky-700' },
+  blue: { from: 'from-blue-900', to: 'to-blue-700' },
+  indigo: { from: 'from-indigo-900', to: 'to-indigo-700' },
+  violet: { from: 'from-violet-900', to: 'to-violet-700' },
+  purple: { from: 'from-purple-900', to: 'to-purple-700' },
+  fuchsia: { from: 'from-fuchsia-900', to: 'to-fuchsia-700' },
+  pink: { from: 'from-pink-900', to: 'to-pink-700' },
+  rose: { from: 'from-rose-900', to: 'to-rose-700' },
+} as const;
+
+export type BookColor = keyof typeof BOOK_COLOR_MAP;
+export type BookSize = keyof typeof BOOK_SIZE_MAP;
+export type BookRadius = keyof typeof BOOK_RADIUS_MAP;
+export type BookShadowSize = keyof typeof BOOK_SHADOW_SIZE_MAP;
+
+/** 书脊那道纸页反光：正面左侧压一层明暗交替的渐变，让「一叠纸」立起来 */
+const SPINE_SHEEN = 'linear-gradient(90deg, hsla(0, 0%, 100%, 0), hsla(0, 0%, 100%, 0) 12%, hsla(0, 0%, 100%, .25) 29.25%, hsla(0, 0%, 100%, 0) 50.5%, hsla(0, 0%, 100%, 0) 75.25%, hsla(0, 0%, 100%, .25) 91%, hsla(0, 0%, 100%, 0)), linear-gradient(90deg, rgba(0, 0, 0, .03), rgba(0, 0, 0, .1) 12%, transparent 30%, rgba(0, 0, 0, .02) 50%, rgba(0, 0, 0, .2) 73.5%, rgba(0, 0, 0, .5) 75.25%, rgba(0, 0, 0, .15) 85.25%, transparent)';
+
+export function Book({
+  children,
+  className,
+  duration = 1000,
+  color = 'zinc',
+  isStatic = false,
+  size = 'md',
+  radius = 'md',
+  shadowSize = 'lg',
+  cover,
+  onCoverError,
+}: {
+  children?: ReactNode;
+  className?: string;
+  duration?: number;
+  color?: BookColor;
+  /** 静止摆位：不等悬停就保持翻开 30° 的角度 */
+  isStatic?: boolean;
+  size?: BookSize;
+  radius?: BookRadius;
+  shadowSize?: BookShadowSize;
+  /** 封面图（data URL 或 asset:// URL）：给了就铺满正面，不再走渐变与 children */
+  cover?: string;
+  /** 封面图加载失败（asset:// 失效等），调用方可据此退回渐变书名 */
+  onCoverError?: () => void;
+}) {
+  const gradient = BOOK_COLOR_MAP[color] || BOOK_COLOR_MAP.zinc;
+
+  return (
+    <div className={cn('group z-10 w-min [--shadowColor:#bbb] perspective-midrange', className)}>
+      <div
+        style={{ width: BOOK_SIZE_MAP[size].width, transition: `transform ${duration}ms ease` }}
+        className={cn(
+          'relative aspect-3/4 transform-3d',
+          isStatic
+            ? 'transform-[rotateY(-30deg)]'
+            : 'transform-[rotateY(0deg)] group-hover:transform-[rotateY(-30deg)]',
+          BOOK_RADIUS_MAP[radius],
+        )}
+      >
+        <div
+          className={cn(
+            'absolute inset-y-0 left-0 flex size-full flex-col justify-end overflow-hidden text-white',
+            cover ? '' : cn('bg-linear-to-tr p-6', gradient.from, gradient.to),
+            BOOK_RADIUS_MAP[radius],
+          )}
+          style={{ transform: 'translateZ(25px)', boxShadow: '5px 5px 20px var(--shadowColor)' }}
+        >
+          {cover && (
+            <img
+              src={cover}
+              alt=""
+              draggable={false}
+              className="size-full object-cover"
+              onError={onCoverError}
+            />
+          )}
+          <div
+            className="absolute top-0 left-0 h-full"
+            style={{ minWidth: '8.2%', background: SPINE_SHEEN, opacity: '0.2' }}
+          />
+          {!cover && <div className="pl-1">{children}</div>}
+        </div>
+
+        <div
+          className="absolute left-0 bg-white"
+          style={{
+            top: '3px',
+            bottom: '3px',
+            width: '48px',
+            transform: `translateX(${BOOK_SIZE_MAP[size].spineTranslation}) rotateY(90deg)`,
+            background: 'linear-gradient(90deg, rgba(255,255,255,1) 50%, rgba(249,249,249,1) 50%)',
+          }}
+        />
+
+        <div
+          className={cn(
+            'absolute inset-y-0 left-0 flex size-full flex-col justify-end overflow-hidden bg-linear-to-tr p-6 text-white',
+            gradient.from,
+            gradient.to,
+            BOOK_RADIUS_MAP[radius],
+          )}
+          style={{ transform: 'translateZ(-25px)', boxShadow: BOOK_SHADOW_SIZE_MAP[shadowSize] }}
+        />
+      </div>
+    </div>
+  );
+}
+
+export function BookHeader({ children, className }: { children?: ReactNode; className?: string }) {
+  return <div className={cn('flex flex-wrap gap-2', className)}>{children}</div>;
+}
+
+export function BookTitle({ children, className }: { children?: ReactNode; className?: string }) {
+  return <h1 className={cn('mt-3 mb-1 font-bold text-balance select-none', className)}>{children}</h1>;
+}
+
+export function BookDescription({ children, className }: { children?: ReactNode; className?: string }) {
+  return <p className={cn('text-xs/relaxed select-none', className)}>{children}</p>;
+}

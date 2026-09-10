@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Book } from '@/types/book';
-import { LibraryPage, sortBooksByCreatedAt } from '../LibraryPage';
+import { LibraryPage, isVolume, sortBooksByCreatedAt } from '../LibraryPage';
 
 const state = vi.hoisted(() => ({
   books: [] as Book[],
@@ -47,27 +47,39 @@ vi.mock('@/components/ui/popover', () => ({
   PopoverTrigger: ({ children }: { children: React.ReactNode }) => <button>{children}</button>,
   PopoverContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
-vi.mock('@/components/BookCard', () => ({
-  BookCard: ({ book, sourceRel, onOpen, onRead, onOpenSummary, onRemove }: {
-    book: Book;
-    sourceRel: string | null;
-    onOpen: (id: string) => void;
-    onRead: (id: string) => void;
-    onOpenSummary: (rel: string) => void;
-    onRemove: (book: Book) => void;
-  }) => (
-    <article data-testid={`book-card-${book.id}`}>
+type ItemProps = {
+  book: Book;
+  sourceRel: string | null;
+  onOpen: (id: string) => void;
+  onRead: (id: string) => void;
+  onOpenSummary: (rel: string) => void;
+  onRemove: (book: Book) => void;
+};
+
+/** 书封面与文章行都桩成同一副骨架，页面只负责分组与接线 */
+function stubItem(kind: string) {
+  return ({ book, sourceRel, onOpen, onRead, onOpenSummary, onRemove }: ItemProps) => (
+    <article data-testid={`${kind}-${book.id}`}>
       <button onClick={() => onOpen(book.id)}>{book.title}</button>
       <button onClick={() => onRead(book.id)}>阅读</button>
       <button disabled={!sourceRel} onClick={() => sourceRel && onOpenSummary(sourceRel)}>看摘要</button>
       <button onClick={() => onRemove(book)}>移除</button>
     </article>
-  ),
-}));
+  );
+}
+
+vi.mock('@/components/library/BookCover', () => ({ BookCover: stubItem('book-card') }));
+vi.mock('@/components/library/ArticleRow', () => ({ ArticleRow: stubItem('article-row') }));
 
 function book(id: string, title: string, createdAt: number, topicId?: string | null): Book {
   return {
     id, filePath: `/${id}.epub`, title, author: '作者', language: 'zh', format: 'epub', createdAt, topicId,
+  };
+}
+
+function article(id: string, title: string, createdAt: number): Book {
+  return {
+    id, filePath: `/${id}.html`, title, author: '', language: 'zh', format: 'article', createdAt,
   };
 }
 
@@ -77,6 +89,30 @@ beforeEach(() => {
 });
 
 describe('LibraryPage', () => {
+  it('书用封面、文章用列表行分两段展示', () => {
+    state.books = [book('epub-1', '一本书', 100), article('art-1', '一篇文章', 200)];
+    render(<LibraryPage onOpenBookSpace={state.openSpace} onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
+
+    expect(screen.getByTestId('book-card-epub-1')).toBeInTheDocument();
+    expect(screen.getByTestId('article-row-art-1')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '书' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '文章' })).toBeInTheDocument();
+  });
+
+  it('只有书时不出文章分区', () => {
+    state.books = [book('epub-1', '一本书', 100)];
+    render(<LibraryPage onOpenBookSpace={state.openSpace} onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
+
+    expect(screen.queryByRole('heading', { name: '文章' })).not.toBeInTheDocument();
+  });
+
+  it('分组口径：EPUB/PDF 归书，文章与音视频归列表', () => {
+    expect(isVolume(book('a', 'A', 1))).toBe(true);
+    expect(isVolume({ ...book('b', 'B', 1), format: 'pdf' })).toBe(true);
+    expect(isVolume(article('c', 'C', 1))).toBe(false);
+    expect(isVolume({ ...article('d', 'D', 1), format: 'transcript' })).toBe(false);
+  });
+
   it('平铺显示有旧 topicId 与无 topicId 的资料，并按最新添加排序', () => {
     render(<LibraryPage onOpenBookSpace={state.openSpace} onOpenBook={state.openBook} onOpenWikiPage={state.openSummary} onImport={state.importBooks} />);
 

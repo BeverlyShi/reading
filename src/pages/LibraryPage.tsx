@@ -3,14 +3,16 @@
  *
  * 资料库按单份原始资料平铺展示。学习主题与资料库旧的 SQLite topic 分组相互独立，
  * 因此这里不读取、不创建也不修改旧 topic 分组；主题内资料关联由主题工作台负责。
- * 本页只保留资料浏览、排序、导入和书卡上的既有动作。
+ * 本页只保留资料浏览、排序、导入和条目上的既有动作。展示分两段：书（EPUB/PDF）用 3D
+ * 立体封面一排排摆，文章与音视频转写没有封面可看，退回紧凑列表行。
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpDown, BookPlus } from 'lucide-react';
 import { toast } from 'sonner';
-import { BookCard } from '@/components/BookCard';
+import { ArticleRow } from '@/components/library/ArticleRow';
+import { BookCover } from '@/components/library/BookCover';
 import { ConfirmDeleteDialog } from '@/components/ConfirmDeleteDialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useBookStore } from '@/stores/bookStore';
@@ -26,6 +28,11 @@ const SORT_OPTIONS: Array<{ value: SortOption; label: string }> = [
   { value: 'newest', label: '最新添加' },
   { value: 'oldest', label: '最早添加' },
 ];
+
+/** 书 = 有实体封面的那两种格式；其余（文章 / 音视频转写）走列表行 */
+export function isVolume(book: Book): boolean {
+  return book.format === 'epub' || book.format === 'pdf';
+}
 
 export function sortBooksByCreatedAt(books: Book[], order: SortOption): Book[] {
   return [...books].sort((a, b) => {
@@ -54,6 +61,8 @@ export function LibraryPage({ onOpenBookSpace, onOpenBook, onOpenWikiPage, onImp
   useEffect(() => { void loadWikiRoot(); }, [loadWikiRoot]);
 
   const shelfBooks = useMemo(() => sortBooksByCreatedAt(books, sortBy), [books, sortBy]);
+  const shelfVolumes = useMemo(() => shelfBooks.filter(isVolume), [shelfBooks]);
+  const shelfArticles = useMemo(() => shelfBooks.filter(b => !isVolume(b)), [shelfBooks]);
 
   const doRemoveBook = useCallback(async (book: Book) => {
     try {
@@ -117,18 +126,43 @@ export function LibraryPage({ onOpenBookSpace, onOpenBook, onOpenWikiPage, onImp
             </button>
           </div>
         ) : (
-          <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))' }}>
-            {shelfBooks.map(book => (
-              <BookCard
-                key={book.id}
-                book={book}
-                sourceRel={wikiIndex.bookIdToSource.get(book.id) ?? null}
-                onOpen={onOpenBookSpace}
-                onRead={onOpenBook}
-                onOpenSummary={onOpenWikiPage}
-                onRemove={setPendingBook}
-              />
-            ))}
+          <div className="flex flex-col gap-8">
+            {shelfVolumes.length > 0 && (
+              <section>
+                <h2 className="mb-4 text-[13px] font-semibold text-muted-foreground">书</h2>
+                <div className="flex flex-wrap gap-6">
+                  {shelfVolumes.map(book => (
+                    <BookCover
+                      key={book.id}
+                      book={book}
+                      sourceRel={wikiIndex.bookIdToSource.get(book.id) ?? null}
+                      onOpen={onOpenBookSpace}
+                      onRead={onOpenBook}
+                      onOpenSummary={onOpenWikiPage}
+                      onRemove={setPendingBook}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+            {shelfArticles.length > 0 && (
+              <section>
+                <h2 className="mb-2 text-[13px] font-semibold text-muted-foreground">文章</h2>
+                <div className="divide-y divide-border">
+                  {shelfArticles.map(book => (
+                    <ArticleRow
+                      key={book.id}
+                      book={book}
+                      sourceRel={wikiIndex.bookIdToSource.get(book.id) ?? null}
+                      onOpen={onOpenBookSpace}
+                      onRead={onOpenBook}
+                      onOpenSummary={onOpenWikiPage}
+                      onRemove={setPendingBook}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         )}
       </div>
