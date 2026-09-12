@@ -2,10 +2,13 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Book } from '@/types/book';
 import { useLibrarySectionStore } from '@/stores/librarySectionStore';
-import { LibraryPage, sortBooksByCreatedAt } from '../LibraryPage';
+import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
+import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
+import { LibraryPage, filterBooks, sortBooksByCreatedAt } from '../LibraryPage';
 
 const state = vi.hoisted(() => ({
   books: [] as Book[],
+  questions: [] as Array<{ rel: string; title: string; bookIds?: string[]; linkNames?: string[] }>,
   loadBooks: vi.fn(async () => {}),
   removeBook: vi.fn(async () => {}),
   loadWikiRoot: vi.fn(async () => {}),
@@ -30,7 +33,13 @@ vi.mock('@/stores/wikiStore', () => ({
   useWikiStore: (selector: (value: unknown) => unknown) => selector({ loadRoot: state.loadWikiRoot }),
 }));
 vi.mock('@/stores/wikiIndexStore', () => ({
-  useWikiIndex: () => ({ index: { bookIdToSource: new Map([['old-topic', 'sources/old-topic.md']]) } }),
+  useWikiIndex: () => ({
+    index: {
+      bookIdToSource: new Map([['old-topic', 'sources/old-topic.md']]),
+      byRel: new Map(state.questions.map(page => [page.rel, page])),
+      byType: { question: state.questions.map(page => ({ ...page, linkNames: page.linkNames ?? [] })) },
+    },
+  }),
 }));
 // 订阅档整块是订阅那一屏，这里只验「切过去挂上了」，刷新 / 添加来源已经归它自己的右栏
 vi.mock('@/pages/InboxPage', () => ({
@@ -76,6 +85,15 @@ vi.mock('@/components/library/LibraryBook', () => ({
   ),
 }));
 
+/** 主题页只取索引里筛选要用的那几格，其余字段与本页无关 */
+function question(rel: string, title: string, bookIds: string[] = [], linkNames: string[] = []): WikiPage {
+  return { rel, title, bookIds, linkNames } as unknown as WikiPage;
+}
+
+function wikiIndexOf(questions: WikiPage[]): WikiIndex {
+  return { byType: { question: questions } } as unknown as WikiIndex;
+}
+
 function book(id: string, title: string, createdAt: number, topicId?: string | null): Book {
   return {
     id, filePath: `/${id}.epub`, title, author: '作者', language: 'zh', format: 'epub', createdAt, topicId,
@@ -89,8 +107,8 @@ function article(id: string, title: string, createdAt: number): Book {
 }
 
 /** 订阅档的接线由 App 传进来；书架用例只关心前四个回调，其余给桩件 */
-function renderPage() {
-  return render(
+function page() {
+  return (
     <LibraryPage
       onOpenBookSpace={state.openSpace}
       onOpenBook={state.openBook}
@@ -100,12 +118,17 @@ function renderPage() {
       onOpenFeedManager={state.openFeedManager}
       onOpenInbox={state.openInbox}
       onOpenSavedFeedBook={state.openSavedFeedBook}
-    />,
+    />
   );
+}
+
+function renderPage() {
+  return render(page());
 }
 
 beforeEach(() => {
   state.books = [book('old-topic', '旧主题资料', 100, 'legacy-topic'), book('inbox', '未归类资料', 200, null)];
+  state.questions = [];
   useLibrarySectionStore.setState({ section: 'shelf' });
   vi.clearAllMocks();
 });
@@ -220,5 +243,90 @@ describe('LibraryPage', () => {
     fireEvent.click(screen.getAllByRole('button', { name: '移除' })[0]);
     fireEvent.click(screen.getByRole('button', { name: '确认移除' }));
     expect(state.removeBook).toHaveBeenCalledWith('inbox');
+  });
+});
+
+describe('书架筛选', () => {
+  it('一本书出现在多个主题里就映射到多个主题，正文引用的书也算归入', () => {
+    const index = wikiIndexOf([
+      question('questions/如何读书.md', '如何读书', ['a']),
+      question('questions/写作.md', '写作', ['a'], ['book:b', '概念页']),
+    ]);
+
+    const map = buildBookTopicIndex(index);
+    expect(map.get('a')).toEqual(['questions/如何读书.md', 'questions/写作.md']);
+    expect(map.get('b')).toEqual(['questions/写作.md']);
+  });
+
+  it('筛选：组内是或、两组之间是且，空的那组不筛', () => {
+    const rows = [book('a', 'A', 100), article('b', 'B', 200), book('c', 'C', 300)];
+    const map = new Map([['a', ['questions/读书.md']], ['b', ['questions/写作.md']]]);
+    const pick = (formats: string[], topics: string[]) =>
+      filterBooks(rows, { formats, topics }, map).map(row => row.id);
+
+    expect(pick([], [])).toEqual(['a', 'b', 'c']);
+    expect(pick(['article'], [])).toEqual(['b']);
+    expect(pick([], ['questions/读书.md'])).toEqual(['a']);
+    expect(pick([], ['questions/读书.md', 'questions/写作.md'])).toEqual(['a', 'b']);
+    expect(pick(['epub', 'article'], [])).toEqual(['a', 'b', 'c']);
+    // 且：格式与主题都得满足，只沾一边的不算
+    expect(pick(['epub'], ['questions/写作.md'])).toEqual([]);
+    expect(pick(['epub'], ['questions/读书.md'])).toEqual(['a']);
+  });
+
+  it('「未归入主题」只捞不属于任何主题的资料', () => {
+    const rows = [book('a', 'A', 100), book('c', 'C', 300)];
+    const map = new Map([['a', ['questions/读书.md']]]);
+    expect(filterBooks(rows, { formats: [], topics: ['__none__'] }, map).map(row => row.id)).toEqual(['c']);
+  });
+
+  it('选中一项后出现对应 chip，点 chip 的 × 把它摘掉', () => {
+    state.books = [book('epub-1', '一本书', 100), article('art-1', '一篇文章', 200)];
+    renderPage();
+
+    fireEvent.click(screen.getByText('网页文章'));
+    expect(screen.getByText('1 / 2 份资料')).toBeInTheDocument();
+    expect(screen.getByTestId('book-card-art-1')).toBeInTheDocument();
+    expect(screen.queryByTestId('book-card-epub-1')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '移除筛选' }));
+    expect(screen.queryByText('1 / 2 份资料')).not.toBeInTheDocument();
+    expect(screen.getByTestId('book-card-epub-1')).toBeInTheDocument();
+  });
+
+  it('计数交叉着算：选了主题，主题里没有的格式掉成 0 并置灰', () => {
+    state.books = [book('epub-1', '一本书', 100), article('art-1', '一篇文章', 200)];
+    state.questions = [{ rel: 'questions/写作.md', title: '写作', bookIds: ['art-1'] }];
+    renderPage();
+
+    fireEvent.click(screen.getByText('写作'));
+    const epub = screen.getByText('EPUB 电子书').closest('[data-slot="command-item"]')!;
+    expect(epub).toHaveTextContent('0');
+    expect(epub).toHaveAttribute('data-disabled', 'true');
+    expect(screen.getByText('网页文章').closest('[data-slot="command-item"]')).toHaveTextContent('1');
+  });
+
+  // 计数为 0 的选项点不动，所以筛空只可能是筛完之后那几本又被移走了
+  it('筛到一本不剩时换成筛选空态，清除筛选能把书找回来', () => {
+    state.books = [book('epub-1', '一本书', 100), article('art-1', '一篇文章', 200)];
+    const view = renderPage();
+    fireEvent.click(screen.getByText('网页文章'));
+
+    state.books = [book('epub-1', '一本书', 100)];
+    view.rerender(page());
+
+    expect(screen.getByText('没有符合条件的资料')).toBeInTheDocument();
+    expect(screen.queryByText('还没有资料')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    expect(screen.getByTestId('book-card-epub-1')).toBeInTheDocument();
+  });
+
+  it('库里本来就没资料时仍是原来的导入空态', () => {
+    state.books = [];
+    renderPage();
+
+    expect(screen.getByText('还没有资料')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '导入资料' })).toBeInTheDocument();
   });
 });
