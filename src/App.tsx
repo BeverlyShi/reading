@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import './App.css';
 import { FullScreenReaderPage } from './pages/FullScreenReaderPage';
 import { WikiPage } from './pages/WikiPage';
@@ -10,13 +10,14 @@ import { OutputDocPage } from './pages/OutputDocPage';
 import { useNavigationStack } from './hooks/useNavigationStack';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore } from './stores/inboxStore';
-import { useLibrarySectionStore } from './stores/librarySectionStore';
+import { useLibrarySectionStore, type LibrarySection } from './stores/librarySectionStore';
 import { useWikiStore } from './stores/wikiStore';
 import { Toaster } from '@/components/ui/sonner';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 import { OnboardingKeyDialog } from '@/components/OnboardingKeyDialog';
 import { ImportModal } from '@/components/ImportModal';
-import { AppNavigation, type TabKey } from '@/components/AppNavigation';
+import { AppSidebar, SIDEBAR_WIDTH_ICON, type TabKey } from '@/components/AppSidebar';
+import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { AppTopBar } from '@/components/AppTopBar';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
@@ -26,7 +27,7 @@ import { isOutputRel } from '@/services/output/outputService';
 import { confirmDialog } from '@/lib/nativeDialog';
 import { toast } from 'sonner';
 
-// 顶部主导航（资料库/主题），wiki 页面可从主题和原文阅读器打开。
+// 左侧主导航（资料库/主题），wiki 页面可从主题和原文阅读器打开。
 // 订阅（原收件箱）并进资料库的第二档，它的两个下级屏仍是独立的 view（见下）。
 // 详情页（整屏阅读 / wiki 页 / 输出文档）同样走导航栈，返回回来时那一屏。
 type AppView =
@@ -46,6 +47,18 @@ type AppView =
   // 旧输出文档的兼容编辑入口，保留已有链接与内容（wiki 根 `输出/` 下）。
   | { page: 'outputDoc'; rel: string };
 
+// 侧栏展开与否是单机偏好，与资料库档位同一套做法（见 librarySectionStore）：
+// settings 表没有通用 kv，丢了退回展开即可。
+const SIDEBAR_OPEN_KEY = 'wenji.sidebar.open';
+
+function readSidebarOpen(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_OPEN_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
 function App() {
   // 轻量导航栈（BEV-190 / P0-3）：push=进入新屏、replace=原屏换参、back=回来时那一屏。
   // 栈底恒为问题 tab；tab 之间横跳走 replace（不压栈），阅读屏/wiki 页 push 进来，
@@ -56,6 +69,10 @@ function App() {
   const wikiRoot = useWikiStore(s => s.root);
   const immersive = useAppTopBarStore(s => s.immersive);
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
+  // 侧栏开合：受控放在这儿，进阅读器要自动折起来（见下面的 effect）
+  const [sidebarOpen, setSidebarOpen] = useState(readSidebarOpen);
+  /** 进阅读器前侧栏是开是合；不在阅读器里时为 null */
+  const beforeReader = useRef<boolean | null>(null);
   // 导入面板：页面操作与空白态「导入内容」共用同一个实例
   const [importOpen, setImportOpen] = useState(false);
   /** 当前导入是否由某个主题发起；关联只回写这一页 */
@@ -152,13 +169,20 @@ function App() {
 
   // 切 tab = 横跳（replace，不压栈）：从详情页切走同样只换当前这一屏。
   // 再点一次当前 tab 仍由导航栈负责切换当前视图。
-  const selectTab = useCallback(async (tab: TabKey) => {
-    if (view.page === 'bookSpace' && !await bookSpaceNavigation.current?.flush()) return;
+  // 返回这一下切成没有：未保存确认取消时要拦住跟在后面的动作（比如落资料库档位）。
+  const selectTab = useCallback(async (tab: TabKey): Promise<boolean> => {
+    if (view.page === 'bookSpace' && !await bookSpaceNavigation.current?.flush()) return false;
     if ((view.page === 'wiki' || view.page === 'outputDoc')
       && useWikiStore.getState().dirty
-      && !await confirmDialog('有未保存的修改，确定离开吗？')) return;
+      && !await confirmDialog('有未保存的修改，确定离开吗？')) return false;
     nav.replace({ page: 'tab', tab });
+    return true;
   }, [nav, view.page]);
+
+  // 侧栏「书架 / 订阅」两个子项：先切屏再落档位——切屏被未保存确认拦下时档位也不该动。
+  const selectLibrary = useCallback(async (section: LibrarySection) => {
+    if (await selectTab('library')) useLibrarySectionStore.getState().setSection(section);
+  }, [selectTab]);
 
   // 阅读屏顶栏面包屑：点「资料库」回一级。面包屑是「跳到那一层」，
   // 不是「弹回来时那一屏」，所以切根（reset）——阅读屏连同它上面的层一起离开。
@@ -177,16 +201,50 @@ function App() {
     setImportOpen(true);
   }, []);
 
+  // 手动开合（点折叠钮或 ⌘B）才落偏好；自动折起来的那一下不算数。
+  // 阅读中手动改过就以这次为准，离开阅读器不再把它拨回去。
+  const changeSidebarOpen = useCallback((open: boolean) => {
+    setSidebarOpen(open);
+    try {
+      localStorage.setItem(SIDEBAR_OPEN_KEY, String(open));
+    } catch {
+      // 写不进去（隐私模式、配额满）就只记这一程，不影响这次开合
+    }
+    if (beforeReader.current !== null) beforeReader.current = open;
+  }, []);
+
+  // 进整屏阅读把侧栏折成窄栏（正文让出宽度），离开时恢复进来前那一档。
+  const inReader = view.page === 'reader';
+  useEffect(() => {
+    if (inReader) {
+      if (beforeReader.current === null) {
+        beforeReader.current = sidebarOpen;
+        setSidebarOpen(false);
+      }
+    } else if (beforeReader.current !== null) {
+      setSidebarOpen(beforeReader.current);
+      beforeReader.current = null;
+    }
+  }, [inReader, sidebarOpen]);
+
   return (
     <>
-      <div className="flex flex-col h-screen bg-background">
-        <AppNavigation
-          active={activeTab}
-          onSelect={tab => void selectTab(tab)}
-          onOpenSettings={() => setApiSettingsOpen(true)}
-          immersive={view.page === 'reader' && immersive}
-        />
-        <main className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col">
+      <SidebarProvider
+        open={sidebarOpen}
+        onOpenChange={changeSidebarOpen}
+        style={{ '--sidebar-width-icon': SIDEBAR_WIDTH_ICON } as CSSProperties}
+        className="h-screen min-h-0 bg-background"
+      >
+        {/* 沉浸阅读整条侧栏都不在（原来是把顶栏 hidden 掉） */}
+        {!(inReader && immersive) && (
+          <AppSidebar
+            activeTab={activeTab}
+            onSelectLibrary={section => void selectLibrary(section)}
+            onSelectTopics={() => void selectTab('questions')}
+            onOpenSettings={() => setApiSettingsOpen(true)}
+          />
+        )}
+        <SidebarInset className="min-w-0 min-h-0 overflow-hidden">
           {/* 阅读页的面包屑顶栏；资料库与其他页面各自管自己的头部。 */}
           {view.page === 'reader' && (
             <AppTopBar
@@ -196,7 +254,7 @@ function App() {
               onOpenLibraryRoot={openLibraryRootFromReader}
             />
           )}
-          <div id="app-page-panel" role="tabpanel" aria-labelledby={`app-tab-${activeTab}`} className="flex-1 min-h-0 overflow-hidden">
+          <div id="app-page-panel" className="flex-1 min-h-0 overflow-hidden">
             {view.page === 'tab' && view.tab === 'questions' && (
               <QuestionsPage onOpenPage={rel => void openWikiPage(rel)} />
             )}
@@ -266,8 +324,8 @@ function App() {
               />
             )}
           </div>
-        </main>
-      </div>
+        </SidebarInset>
+      </SidebarProvider>
       <ImportModal
         open={importOpen}
         onOpenChange={setImportOpen}
