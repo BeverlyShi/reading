@@ -106,7 +106,29 @@ jobs:
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
 
-      - name: 准备签名与公证环境变量（Secrets 为空则整组不导出）
+      # 更新器签名私钥两个平台都要：tauri.conf.json 里写了公钥，哪个平台缺私钥 tauri build 就在哪个平台失败。
+      # 所以它单独一步、不限平台；Apple 那组才是 macOS 专属（见下一步）。
+      - name: 准备更新器签名私钥（Secret 为空则不导出）
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          export_env() {
+            printf '%s<<__TAURI_ENV_EOF__\n%s\n__TAURI_ENV_EOF__\n' "$1" "$2" >> "$GITHUB_ENV"
+          }
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            export_env TAURI_SIGNING_PRIVATE_KEY "$TAURI_SIGNING_PRIVATE_KEY"
+            # 私钥没设密码时别导出空值：Tauri CLI 只看变量在不在，空字符串会被当成「有密码」
+            if [ -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]; then
+              export_env TAURI_SIGNING_PRIVATE_KEY_PASSWORD "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
+            fi
+            echo "已配置更新器签名私钥"
+          else
+            echo "未配置 TAURI_SIGNING_PRIVATE_KEY：不产出更新器签名（配置里有公钥时 tauri build 会失败）"
+          fi
+
+      - name: 准备 Apple 签名与公证环境变量（Secrets 为空则整组不导出）
         if: matrix.platform == 'macos-latest'
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -115,8 +137,6 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           # 用 heredoc 形式写 $GITHUB_ENV：证书 base64 常带换行，单行 KEY=VALUE 会被截断。
           export_env() {
@@ -138,17 +158,6 @@ jobs:
             fi
           else
             echo "未配置 APPLE_CERTIFICATE：跳过签名与公证，产出未签名的包"
-          fi
-
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            export_env TAURI_SIGNING_PRIVATE_KEY "$TAURI_SIGNING_PRIVATE_KEY"
-            # 私钥没设密码时别导出空值：Tauri CLI 只看变量在不在，空字符串会被当成「有密码」
-            if [ -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]; then
-              export_env TAURI_SIGNING_PRIVATE_KEY_PASSWORD "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
-            fi
-            echo "已配置更新器签名私钥"
-          else
-            echo "未配置 TAURI_SIGNING_PRIVATE_KEY：不产出更新器签名"
           fi
 
       - name: 构建并发布到 Releases
