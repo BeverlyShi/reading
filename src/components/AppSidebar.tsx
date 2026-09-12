@@ -6,6 +6,7 @@
  *
  * 顶上先空出一条 38px 的拖拽带给 macOS overlay 标题栏的红绿灯：灯在 x≈12–66，
  * 所以折叠态的窄栏也得比 shadcn 默认的 3rem 宽（见 App.tsx 里覆盖的 --sidebar-width-icon）。
+ * Windows 有原生标题栏，这一条只留一点点留白。
  *
  * 折叠态按原型把角标降级成图标右上角的小点：订阅那颗红点上浮到资料库图标上，主题的数字变成
  * 一颗 primary 小点。降级是条件渲染不是 CSS 隐藏——两种形态同时挂在 DOM 里读屏会念两遍。
@@ -19,6 +20,7 @@ import {
   SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem, useSidebar,
 } from '@/components/ui/sidebar';
 import { cn } from '@/lib/utils';
+import { isMac } from '@/lib/platform';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useBookStore } from '@/stores/bookStore';
@@ -64,8 +66,10 @@ export function AppSidebar({ activeTab, onSelectLibrary, onSelectTopics, onOpenS
 
   return (
     <Sidebar collapsible="icon">
-      {/* 红绿灯的空带：不画灯，只把这一条让出来并留成拖拽区 */}
-      <div data-tauri-drag-region className="h-[38px] shrink-0" />
+      {/* 红绿灯的空带：不画灯，只把这一条让出来并留成拖拽区。非 macOS 没有灯也没有覆盖式标题栏 */}
+      {isMac
+        ? <div data-tauri-drag-region className="h-[38px] shrink-0" />
+        : <div className="h-2 shrink-0" />}
       <SidebarHeader className={ICON_INSET}>
         <div data-tauri-drag-region className="flex h-8 items-center gap-2 overflow-hidden p-0.5">
           <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-foreground text-background">

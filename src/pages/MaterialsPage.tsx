@@ -7,6 +7,8 @@
 
 import { FileText, ScrollText } from 'lucide-react';
 import { WikiRootPrompt, filesUnder, pageTitle, useWikiTree } from '@/components/wiki/WikiTabShared';
+import { cn } from '@/lib/utils';
+import { isMac } from '@/lib/platform';
 
 /** 三段分组：类型色点只做识别，不做装饰（见 design-spec 1.4） */
 const SECTIONS: Array<{ dir: string; label: string; dot: string; empty: string }> = [
@@ -22,8 +24,11 @@ export function MaterialsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
 
   return (
     <div className="flex flex-col h-full bg-background">
-      {/* pt-8 让开 macOS overlay 标题栏的红绿灯 */}
-      <div data-tauri-drag-region className="px-6 pt-8 pb-3 shrink-0 flex items-center gap-3">
+      {/* pt-8 让开 macOS overlay 标题栏的红绿灯；Windows 有原生标题栏，不用让 */}
+      <div
+        data-tauri-drag-region={isMac || undefined}
+        className={cn('px-6 pb-3 shrink-0 flex items-center gap-3', isMac ? 'pt-8' : 'pt-3')}
+      >
         <h1 className="text-base font-bold flex-1">资料</h1>
       </div>
 

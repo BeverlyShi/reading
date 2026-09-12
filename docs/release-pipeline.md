@@ -2,7 +2,15 @@
 
 面向「要发一个新版本给别人用」的场景。打包在 GitHub 的机器上跑，本机不用装 Xcode 也不用等编译。
 
-产物是 macOS 的 `.dmg`（安装包）和 `.app`（应用本体），两种芯片（Intel / Apple Silicon）用同一个包。
+一次跑两个平台（矩阵，互不牵连，一个挂了另一个照出包）：
+
+| 平台 | runner | 产物 |
+|---|---|---|
+| macOS | `macos-latest` | `.dmg`（安装包）和 `.app`（应用本体），Intel / Apple Silicon 同一个包 |
+| Windows | `windows-latest` | NSIS 安装包 `*-setup.exe`，x64，装到当前用户目录（不用管理员权限） |
+
+产物有两个去处：GitHub Releases（草稿，留档 + 人工确认）和 Cloudflare R2（对外分发，官网下载按钮
+指的就是它）。**仓库是 private，Releases 的附件外人下不了**，所以给别人的链接一律走 R2。
 
 ---
 
@@ -16,7 +24,11 @@
 | `src-tauri/tauri.conf.json` | `"version": "1.0.0"` |
 | `src-tauri/Cargo.toml` | `version = "1.0.0"` |
 
-> Release 的标题「问集 1.0.0」取的是 `src-tauri/tauri.conf.json` 里的版本号，别漏改这一处。
+> Release 的标题「问集 1.0.0」取的是 `src-tauri/tauri.conf.json` 里的版本号，别漏改这一处；
+> R2 的留档路径 `releases/<版本>/` 也取自它。改完 `Cargo.toml` 在 `src-tauri/` 下跑一次
+> `cargo metadata --format-version 1 > /dev/null` 把 `Cargo.lock` 里的版本号一起刷新。
+>
+> 官网 `site/index.html` 里那行「当前版本 x.y.z」是手写的，发版时顺手改掉。
 
 ### 2. 提交
 
@@ -41,9 +53,9 @@ git push origin v1.0.0
 
 ### 5. 看进度、发布
 
-- 打开仓库的 **Actions** 标签页，会看到一个叫 `Release` 的任务在跑。全程大约 15~30 分钟（编译 Rust 最慢；开了公证还要等 Apple 排队）。
-- 跑完后去 **Releases** 页，会看到一个**草稿（Draft）**版本，产物已经挂在下面。
-- 自己先下载 dmg 装一遍确认没问题，把发布说明写好，再点 **Publish release**。发布之前外人看不到；觉得不对可以直接删掉草稿重来。
+- 打开仓库的 **Actions** 标签页，会看到一个叫 `Release` 的任务在跑，两个平台各一格。全程大约 15~30 分钟（编译 Rust 最慢；开了公证还要等 Apple 排队）。
+- 跑完后去 **Releases** 页，会看到一个**草稿（Draft）**版本，两个平台的产物都挂在下面；同时 R2 上的 `latest/` 已经被这一版覆盖（官网下载按钮立刻生效，不等你点 Publish）。
+- 自己先下载 dmg / exe 各装一遍确认没问题，把发布说明写好，再点 **Publish release**。发布之前外人看不到；觉得不对可以直接删掉草稿重来。
 
 ---
 
@@ -69,6 +81,38 @@ git push origin v1.0.0
 - **证书和公证是两件事**：证书（前三项）解决「包是谁签的」，公证（中间三项）解决「Apple 认不认这个包」。只配证书不配公证也能跑，但用户首次打开仍可能被拦。
 - 只要 `APPLE_CERTIFICATE` 没配，签名和公证会整组跳过，流水线照样绿。
 - Secret 存进去之后**看不到原文**，只能覆盖重填。
+
+---
+
+## 二·五、R2 分发（官网下载按钮指的地方）
+
+仓库是 private，GitHub Releases 的附件外人下不了，所以官网的下载链接指向 Cloudflare R2 的
+公开域名。流水线在 tauri-action 之后多跑一步，把包按下面的布局传上去。
+
+**bucket**：`wenji-releases`
+
+| 对象路径 | 是什么 |
+|---|---|
+| `releases/<版本>/<原文件名>` | 留档，按版本号分目录，永不覆盖（版本号取 `tauri.conf.json`） |
+| `latest/Wenji-macOS.dmg` | 最新 macOS 包，固定地址，每次发版覆盖 |
+| `latest/Wenji-Windows-Setup.exe` | 最新 Windows 安装包，同上 |
+| `latest/version.json` | `{"version":"0.9.0","tag":"v0.9.0"}`，给官网/更新检查读 |
+
+`latest/` 下的对象带 `Cache-Control: public, max-age=300`（5 分钟），发版后不用等太久就能拿到新包。
+
+需要三个 Secret，都在 Cloudflare 控制台拿（**R2 → 管理 API 令牌 → 创建 API 令牌**，权限选
+「对象读写」并限定到 `wenji-releases` 这一个 bucket）：
+
+| 名字 | 是什么 | 从哪拿 |
+|---|---|---|
+| `R2_ACCOUNT_ID` | Cloudflare 账号 ID | R2 概览页右侧，或 S3 兼容端点 `https://<账号ID>.r2.cloudflarestorage.com` 里那一段 |
+| `R2_ACCESS_KEY_ID` | 令牌的 Access Key ID | 创建令牌时给一次 |
+| `R2_SECRET_ACCESS_KEY` | 令牌的 Secret Access Key | 同上，**只显示一次**，当场存好 |
+
+三个都不配也不会红：上传那步的 `if` 判到 `R2_ACCESS_KEY_ID` 为空就整步跳过，只出 Releases 草稿。
+
+bucket 还要接一个公开访问的域名（R2 → 设置 → 自定义域名），官网 `site/index.html` 里的
+`DL-DOMAIN` 占位换成它。
 
 ---
 
@@ -111,6 +155,14 @@ xcrun notarytool log <日志里给的 submission-id> \
 任务卡在编译，跑满 60 分钟被掐断。
 
 → 一般是缓存没命中（第一次跑、或改了依赖）导致全量编译。**先直接重跑一次**（Actions 页面右上角 Re-run failed jobs），第二次有缓存通常十几分钟就过。连续两次都超时再考虑调大 `release.yml` 里的 `timeout-minutes`。
+
+### Windows 那格挂了，macOS 没事
+
+矩阵 `fail-fast: false`，两个平台互不牵连——重跑失败的那格即可（Actions 页右上角 Re-run
+failed jobs），已经成功的那格产物还在。
+
+Windows 侧常见的是原生依赖编译不过（keyring 的 `windows-native` 等）。日志里找第一个
+`error:` 开头的 Rust 报错，不在最后几行。
 
 ### 其他
 
