@@ -12,6 +12,8 @@
     "sql:allow-select",
     "sql:allow-load",
     "dialog:default",
+    "updater:default",
+    "process:default",
     "dialog:allow-open",
     "fs:default",
     "fs:allow-read-file",

@@ -73,8 +73,8 @@ git push origin v1.0.0
 | `APPLE_ID` | 开发者账号邮箱 | 你登录 developer.apple.com 用的邮箱 |
 | `APPLE_PASSWORD` | **App 专用密码**（不是账号登录密码） | appleid.apple.com → 登录 → 「登录与安全」→「App 专用密码」→ 生成一个，形如 `abcd-efgh-ijkl-mnop` |
 | `APPLE_TEAM_ID` | 团队编号，10 位字母数字 | developer.apple.com → Membership（会员详情）页上的 Team ID |
-| `TAURI_SIGNING_PRIVATE_KEY` | 自动更新用的签名私钥 | **暂时不用配**，等做「应用内自动更新」时再说 |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 上面这把私钥的密码 | 同上，暂时不用配 |
+| `TAURI_SIGNING_PRIVATE_KEY` | 自动更新用的签名私钥 | **必配**（自动更新上线后），填 `~/.tauri/wenji.key` 的全文，见下面第三节 |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 上面这把私钥的密码 | 本项目的私钥没设密码，**不用配** |
 
 几点说明：
 
@@ -97,6 +97,7 @@ git push origin v1.0.0
 | `latest/Wenji-macOS.dmg` | 最新 macOS 包，固定地址，每次发版覆盖 |
 | `latest/Wenji-Windows-Setup.exe` | 最新 Windows 安装包，同上 |
 | `latest/version.json` | `{"version":"0.9.0","tag":"v0.9.0"}`，给官网/更新检查读 |
+| `latest/latest.json` | 自动更新清单，已装的 app 读的就是它（格式见第三节） |
 
 `latest/` 下的对象带 `Cache-Control: public, max-age=300`（5 分钟），发版后不用等太久就能拿到新包。
 
@@ -117,7 +118,74 @@ bucket 还要接一个公开访问的域名（R2 → 设置 → 自定义域名�
 
 ---
 
-## 三、手动触发（试跑、补发）
+## 三、自动更新
+
+已装的 app 自己发现新版、下载、装上、重启。更新源同样是 R2（private 仓库的 Releases 外人下不了）。
+
+### 签名密钥（最要紧的一件事）
+
+更新包必须用一把固定的私钥签名，app 里写死了对应的公钥，验不过的包一律拒装。
+
+- 私钥：`~/.tauri/wenji.key`（开发者本机，无密码）。
+- 公钥：写死在 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`。
+- CI 用的 Secret：`TAURI_SIGNING_PRIVATE_KEY` = 私钥文件的**全文**（`cat ~/.tauri/wenji.key | pbcopy`）；
+  密码那个 Secret 不用配（这把私钥没设密码）。
+
+> **私钥丢了 = 所有已装的 app 永远收不到更新**。换一把新的，老版本验签一律失败，只能让每个用户
+> 自己去官网重下重装。**务必另存一份备份**（密码管理器 / 离线介质），别只躺在这一台机器的
+> `~/.tauri/` 里。
+
+### 清单长什么样
+
+地址固定在 `https://dl.readingwiki.com/latest/latest.json`（app 里写死，见 `plugins.updater.endpoints`）：
+
+```json
+{
+  "version": "0.9.1",
+  "notes": "问集 0.9.1",
+  "pub_date": "2026-09-12T10:00:00Z",
+  "platforms": {
+    "darwin-aarch64": { "signature": "…", "url": "https://dl.readingwiki.com/releases/0.9.1/Wenji.app.tar.gz" },
+    "darwin-x86_64":  { "signature": "…", "url": "…（同一个 universal 包）" },
+    "darwin-universal": { "signature": "…", "url": "…" },
+    "windows-x86_64": { "signature": "…", "url": "https://dl.readingwiki.com/releases/0.9.1/Wenji_0.9.1_x64-setup.exe" }
+  }
+}
+```
+
+- macOS 更新走 `.app.tar.gz`（原地替换 `.app`），不是 dmg；dmg 只给人手动下载装。
+- Windows 更新就是那个 `*-setup.exe`，`installMode: passive` = 静默装完自己重启。
+
+### 谁生成它
+
+`scripts/release/updater-manifest.mjs`，两个子命令：
+
+1. `fragment` — 每个平台的 build job 跑一次，在自己的 bundle 目录里找更新器产物和 `.sig`，
+   产出该平台的 `platforms` 片段，用 artifact 传出去；
+2. `merge` — 独立的 `manifest` job（`needs: build`）把两个片段合成 `latest.json` 传到 R2。
+
+**为什么要等两个平台都成功**：清单是一份整体，只发一半等于给另一半平台的用户推一个下不动的
+地址，更新会一直失败。所以 macOS 那格挂了，Windows 的清单也不会发。
+
+tauri-action 自己也能生成一份清单（`includeUpdaterJson`），但它写的地址指向 private 仓库的
+Releases 附件，用户下不动，所以关掉了。
+
+### app 那边的行为
+
+- 启动 8 秒后静默查一次（`src/hooks/useUpdateCheck.ts`）。有新版只弹一条 toast「问集有新版本 x.y.z」，
+  点「查看」才出更新弹窗；点「稍后」本次运行不再提示，重开 app 会再问。
+- 设置面板（阅读器右上角齿轮）底部有「关于」：当前版本 + 手动「检查更新」，能区分「已是最新版本」
+  和「检查失败，稍后再试」。
+- **开发态和浏览器预览一律不查**（`pnpm dev` 装不上更新包，查了也白查）。
+
+### 第一次带自动更新的版本是 0.9.1
+
+更新器是 0.9.1 才加进去的，**0.9.0 装机的用户收不到任何提示**——他们的 app 里根本没有更新器。
+这批人只能手动去官网重下一次。从 0.9.1 起才是自动的。
+
+---
+
+## 四、手动触发（试跑、补发）
 
 不想真打一个正式 tag，或者想在开发分支上先试一次：
 
@@ -132,7 +200,7 @@ gh workflow run release.yml --ref <分支名> -f tag=v0.9.0-test
 
 ---
 
-## 四、常见失败与处理
+## 五、常见失败与处理
 
 ### 证书密码错
 
