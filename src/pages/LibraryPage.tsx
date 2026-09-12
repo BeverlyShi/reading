@@ -3,8 +3,8 @@
  *
  * 内容区分两档，切档在左侧栏的「书架 / 订阅」两个子项上（见 AppSidebar）：前面「书架」是
  * 自己收下来的资料，后面「订阅」是关注源的流水（原收件箱那一屏整块搬进来，见 InboxPage）。
- * 两档共用同一行工具栏，左边是当前档的标题，右侧那两个按钮跟着档位换——
- * 书架是「排序 / 导入」，订阅是「刷新 / 添加来源」。
+ * 横跨内容区的那行工具栏只有书架档有（标题 + 排序 / 导入）；订阅档整屏交给 InboxPage 的
+ * 「源栏 | 内容」双栏，刷新与添加来源长在它右栏的标题行上，灰栏顶上不再压一条白工具行。
  *
  * 书架按单份原始资料平铺展示。学习主题与资料库旧的 SQLite topic 分组相互独立，
  * 因此这里不读取、不创建也不修改旧 topic 分组；主题内资料关联由主题工作台负责。
@@ -13,16 +13,14 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowUpDown, BookPlus, Plus, RefreshCw } from 'lucide-react';
+import { ArrowUpDown, BookPlus } from 'lucide-react';
 import { toast } from 'sonner';
 import { LibraryBook } from '@/components/library/LibraryBook';
 import { ConfirmDeleteDialog } from '@/components/ConfirmDeleteDialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { InboxPage } from '@/pages/InboxPage';
-import { AddSourceDialog } from '@/pages/InboxPage/AddSourceDialog';
 import { useBookStore } from '@/stores/bookStore';
 import { useLibrarySectionStore, type LibrarySection } from '@/stores/librarySectionStore';
-import { useInboxStore } from '@/stores/inboxStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { cn } from '@/lib/utils';
@@ -67,11 +65,8 @@ export function LibraryPage({
   // 书 → 来源页：全库索引里的 bookIdToSource，wiki 根变化 / 窗口聚焦时跟着重建。
   const { index: wikiIndex } = useWikiIndex();
   const storedSection = useLibrarySectionStore(s => s.section);
-  const inboxLoading = useInboxStore(s => s.loading);
-  const refreshNow = useInboxStore(s => s.refreshNow);
   const [sortBy, setSortBy] = useState<SortOption>('newest');
   const [sortOpen, setSortOpen] = useState(false);
-  const [addSourceOpen, setAddSourceOpen] = useState(false);
   const [pendingBook, setPendingBook] = useState<Book | null>(null);
 
   // 条目正文与订阅源管理是订阅档的下一级，停在那儿时档位不由存下来的偏好说了算。
@@ -93,11 +88,13 @@ export function LibraryPage({
 
   return (
     <div className="flex flex-col h-full bg-background">
-      {/* 档位标题与右侧动作同一行，压在内容之上不吸顶；pt-11 让开 macOS overlay 标题栏那条 */}
-      <div data-tauri-drag-region className="flex shrink-0 items-center justify-between gap-4 px-6 pt-11">
-        <div className="text-[15px] font-semibold text-foreground">{section === 'shelf' ? '书架' : '订阅'}</div>
-        {section === 'shelf' ? (
-          <div className="flex items-center gap-2">
+      {/* 书架档的标题与右侧动作同一行，压在内容之上不吸顶。留白照主题页资料栏那条
+          「资料 / 关系」工具条（TopicSidePanel：外层 px pt-4 pb-3 + 内层 h-9），
+          两页顶部这一排落在同一条水平线上 */}
+      {section === 'shelf' && (
+        <div data-tauri-drag-region className="flex shrink-0 items-center justify-between gap-4 px-6 pt-4 pb-3">
+          <div className="text-[15px] font-semibold text-foreground">书架</div>
+          <div className="flex h-9 items-center gap-2">
             <Popover open={sortOpen} onOpenChange={setSortOpen}>
               <PopoverTrigger className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[13px] font-semibold text-muted-foreground hover:text-foreground transition-colors">
                 <ArrowUpDown className="h-3.5 w-3.5" />
@@ -128,26 +125,8 @@ export function LibraryPage({
               导入
             </button>
           </div>
-        ) : (
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => void refreshNow()}
-              disabled={inboxLoading}
-              className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[13px] font-semibold text-muted-foreground hover:text-foreground transition-colors disabled:opacity-60"
-            >
-              <RefreshCw className={cn('h-3.5 w-3.5', inboxLoading && 'animate-spin')} />
-              刷新
-            </button>
-            <button
-              onClick={() => setAddSourceOpen(true)}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-primary text-primary-foreground text-[13px] font-semibold hover:bg-primary/90 transition-colors"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              添加来源
-            </button>
-          </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* 两档一直挂着，切档只换可见性（见 App.css 的 .library-section-pane）：
           来回切不闪空白，订阅那档也不会重新拉一遍数据 */}
@@ -188,8 +167,8 @@ export function LibraryPage({
             </div>
           )}
         </div>
-        {/* 订阅档整块交给收件箱那一屏：左栏订阅源常驻，只换右栏（列表 / 管理 / 正文）。
-            双栏直接从工具行下面开始，不隔线也不留空带，两栏各自的标题自己留间距 */}
+        {/* 订阅档整块交给订阅那一屏：左栏订阅源常驻，只换右栏（列表 / 管理 / 正文）。
+            这一档没有横跨的工具行，灰色源栏从内容区顶上一直通到底，两栏各自的标题自己留间距 */}
         <div
           data-section="subscriptions"
           aria-hidden={section !== 'subscriptions'}
@@ -207,8 +186,6 @@ export function LibraryPage({
           />
         </div>
       </div>
-
-      <AddSourceDialog open={addSourceOpen} onOpenChange={setAddSourceOpen} />
 
       <ConfirmDeleteDialog
         open={pendingBook !== null}

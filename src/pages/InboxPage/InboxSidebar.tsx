@@ -141,9 +141,11 @@ export function InboxSidebar({ feeds, unseenIds, selectedFeedId, managerActive, 
 
   return (
     <aside aria-label="订阅源" className="flex h-full w-[248px] shrink-0 flex-col border-r border-border/40 bg-sidebar max-sm:h-auto max-sm:max-h-[40%] max-sm:w-full max-sm:border-r-0 max-sm:border-b">
-      <ScrollArea className="min-h-0 flex-1 px-1 pt-4 lg:pt-6">
-        <SidebarGroup>
-          <SidebarGroupLabel>订阅源</SidebarGroupLabel>
+      {/* 「订阅源」这行小标题与主题页资料栏的「资料 / 关系」工具条同一高度：
+          pt-4 + h-9（见 TopicSidePanel），组自己的上内边距归零免得再压下去 */}
+      <ScrollArea className="min-h-0 flex-1 px-1 pt-4">
+        <SidebarGroup className="pt-0">
+          <SidebarGroupLabel className="h-9">订阅源</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>

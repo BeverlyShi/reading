@@ -1,5 +1,5 @@
 /**
- * FeedManagerPane — 订阅源管理，收件箱右栏的另一种内容（批六）。
+ * FeedManagerPane — 订阅源管理，订阅档右栏的另一种内容（批六）。
  *
  * 与列表视图共用左栏和右栏容器：点「管理订阅源」只换右边这一块，左栏那份源清单始终在。
  * 一行标签把两拨源摆平：「我的导入」是自己贴进来的，后面 7 个是内置精选目录的分类；
@@ -242,7 +242,7 @@ function UnfollowedRow({ entry, busy, onFollow }: {
 }
 
 export function FeedManagerPane({ onOpenInbox }: {
-  /** 回收件箱列表（面包屑第一段）。 */
+  /** 回订阅列表（面包屑第一段）。 */
   onOpenInbox: () => void;
 }) {
   const feeds = useInboxStore(s => s.feeds);
@@ -314,10 +314,10 @@ export function FeedManagerPane({ onOpenInbox }: {
 
   return (
     <>
-      <div className="flex min-h-10 shrink-0 items-center gap-3 py-1">
+      <div data-tauri-drag-region className="flex min-h-9 shrink-0 items-center gap-3">
         <Breadcrumb
           className="flex-1"
-          items={[{ label: '收件箱', onClick: onOpenInbox }, { label: '订阅源' }]}
+          items={[{ label: '订阅', onClick: onOpenInbox }, { label: '订阅源' }]}
           suffix={(
             <Badge variant="secondary" className="ml-1 shrink-0 font-normal text-muted-foreground">
               {feeds.length} 个源 · {enabledCount} 个启用

@@ -1,8 +1,10 @@
 /**
- * InboxPage — 收件箱 tab 的三种视图（PRD §3.2）。
+ * InboxPage — 资料库订阅档的三种视图（PRD §3.2）。
  *
  * 形状与主题页同源：左边一栏筛选器，右边「面包屑 + 白卡片」。左栏只改过滤条件不换页，
  * 条目点开也只换右栏内容（见 FeedItemReaderPane），左栏一直在。
+ * 这一屏顶上没有横跨的工具行（见 LibraryPage）：灰色源栏从内容区顶部通到底，
+ * 「刷新 / 添加来源」长在右栏的标题行上，与主题页那条「资料 / 关系」工具条同一高度。
  *
  * 「管理订阅源」（`view='manager'`，批六）与条目正文（`view='item'`，批七）也在这一屏里：
  * 左栏原地不动，只换右边那块内容，所以右栏容器（宽度、面包屑行高）由这里统一给，
@@ -10,13 +12,16 @@
  *
  * 拉取由 inboxStore 的调度器在应用级驱动，本页只订阅结果，不自己发起轮询。
  */
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Plus, RefreshCw } from 'lucide-react';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { SidebarProvider } from '@/components/ui/sidebar';
+import { cn } from '@/lib/utils';
 import { getAdjacentItemIds } from '@/services/feed/adjacentItems';
 import { selectVisibleItems, unseenFeedIds, useInboxStore } from '@/stores/inboxStore';
+import { AddSourceDialog } from './AddSourceDialog';
 import { InboxSidebar } from './InboxSidebar';
 import { InboxList } from './InboxList';
 import { FeedManagerPane } from './FeedManagerPane';
@@ -43,6 +48,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   const selectedFeedId = useInboxStore(s => s.selectedFeedId);
   const selectFeed = useInboxStore(s => s.selectFeed);
   const markAllSeen = useInboxStore(s => s.markAllSeen);
+  const refreshNow = useInboxStore(s => s.refreshNow);
+  const [addSourceOpen, setAddSourceOpen] = useState(false);
 
   const visibleItems = useMemo(() => selectVisibleItems({ items, selectedFeedId }), [items, selectedFeedId]);
   const unseenIds = useMemo(() => unseenFeedIds(items), [items]);
@@ -78,7 +85,9 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
         onSelect={view === 'list' ? selectFeed : onOpenInbox}
         onOpenManager={onOpenManager}
       />
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col p-4 lg:p-6">
+      {/* 右栏顶上那一排（面包屑 + 动作）与主题页资料栏的工具条同一高度：
+          外层 pt-4，标题行 min-h-9（见 TopicSidePanel） */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col px-4 pt-4 pb-4 lg:px-6 lg:pb-6">
         <div className="mx-auto flex min-h-0 w-full max-w-[820px] flex-1 flex-col">
           {manager ? (
             <FeedManagerPane onOpenInbox={() => onOpenInbox()} />
@@ -94,14 +103,19 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
             />
           ) : (
             <>
-              <div className="mb-3 flex min-h-10 shrink-0 items-center gap-3 py-1">
+              <div data-tauri-drag-region className="mb-3 flex min-h-9 shrink-0 items-center gap-3">
                 <Breadcrumb
                   className="flex-1"
                   items={selectedFeed
-                    ? [{ label: '收件箱', onClick: () => selectFeed(null) }, { label: selectedFeed.title }]
-                    : [{ label: '收件箱' }]}
+                    ? [{ label: '订阅', onClick: () => selectFeed(null) }, { label: selectedFeed.title }]
+                    : [{ label: '订阅' }]}
                 />
+                <Button variant="ghost" size="sm" disabled={loading} onClick={() => void refreshNow()}>
+                  <RefreshCw className={cn(loading && 'animate-spin')} />刷新
+                </Button>
                 <Button variant="outline" size="sm" onClick={() => void markAllSeen()}>全部标记已看</Button>
+                {/* 管理视图自己头部有一个「添加来源」，那一档这行不出（见 FeedManagerPane） */}
+                <Button size="sm" onClick={() => setAddSourceOpen(true)}><Plus />添加来源</Button>
               </div>
               <Card className="min-h-0 flex-1 gap-0 overflow-hidden rounded-lg py-0 shadow-none ring-border/40">
                 <InboxList
@@ -117,6 +131,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
           )}
         </div>
       </div>
+
+      <AddSourceDialog open={addSourceOpen} onOpenChange={setAddSourceOpen} />
     </SidebarProvider>
   );
 }
