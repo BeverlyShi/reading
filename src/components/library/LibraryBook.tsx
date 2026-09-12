@@ -54,7 +54,7 @@ export function LibraryBook({ book, sourceRel, onOpen, onRead, onOpenSummary, on
       >
         {/* 封面图坏掉（asset:// 失效等）就退回纸色的书名封面，换了新封面还能再试 */}
         <BookVisual
-          size="sm"
+          size="xs"
           radius="sm"
           color="paper"
           cover={cover}
@@ -65,7 +65,7 @@ export function LibraryBook({ book, sourceRel, onOpen, onRead, onOpenSummary, on
               {cover && !isVolume(book) && (
                 <>
                   <div className="absolute inset-x-0 bottom-0 h-1/2 bg-linear-to-t from-black/70 to-transparent" />
-                  <div className="absolute inset-x-0 bottom-0 p-3">
+                  <div className="absolute inset-x-0 bottom-0 p-2">
                     <span className="line-clamp-2 text-xs leading-snug font-semibold text-balance text-white select-none">{title}</span>
                   </div>
                 </>
@@ -75,17 +75,17 @@ export function LibraryBook({ book, sourceRel, onOpen, onRead, onOpenSummary, on
                 <span
                   role="img"
                   aria-label="音视频"
-                  className="absolute right-3 bottom-3 flex size-7 items-center justify-center rounded-full bg-black/60 backdrop-blur-sm"
+                  className="absolute right-2 bottom-2 flex size-6 items-center justify-center rounded-full bg-black/60 backdrop-blur-sm"
                 >
-                  <Play className="size-3.5 fill-white text-white" />
+                  <Play className="size-3 fill-white text-white" />
                 </span>
               )}
             </>
           )}
         >
           {/* 角标压在右下角，无封面时给文字留出让位的右内边距 */}
-          <BookTitle className={cn('line-clamp-4 text-base leading-snug text-neutral-900', isTranscript && 'pr-8')}>{title}</BookTitle>
-          {host && <BookDescription className={cn('truncate text-neutral-500', isTranscript && 'pr-8')}>{host}</BookDescription>}
+          <BookTitle className={cn('mt-2 line-clamp-4 text-sm leading-snug text-neutral-900', isTranscript && 'pr-7')}>{title}</BookTitle>
+          {host && <BookDescription className={cn('truncate text-[11px]/relaxed text-neutral-500', isTranscript && 'pr-7')}>{host}</BookDescription>}
         </BookVisual>
       </button>
 
@@ -105,7 +105,7 @@ export function LibraryBook({ book, sourceRel, onOpen, onRead, onOpenSummary, on
         onOpenSummary={onOpenSummary}
         onRemove={onRemove}
         className="absolute top-2 right-2 z-20 opacity-0 transition-opacity group-hover/card:opacity-100 group-focus-within/card:opacity-100 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:opacity-100"
-        triggerClassName="size-7 rounded-full bg-background/85 shadow-sm"
+        triggerClassName="size-6 rounded-full bg-background/85 shadow-sm"
       />
     </div>
   );

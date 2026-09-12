@@ -8,6 +8,8 @@
  * 传了 cover 就整块铺封面图，
  * 书脊、厚度、阴影、悬停旋转都不变。overlay 是压在封面图之上的自由层（渐变、角标），
  * 有没有 cover 都会渲染。
+ *
+ * 尺寸档 xs→xl 只管书的宽度、书脊位移与正反面的内边距，高度由 3:4 的宽高比推出来。
  */
 
 import type { ReactNode } from 'react';
@@ -21,14 +23,16 @@ export const BOOK_RADIUS_MAP = {
 } as const;
 
 export const BOOK_SIZE_MAP = {
-  sm: { width: '180px', spineTranslation: '152px' },
-  md: { width: '220px', spineTranslation: '192px' },
-  lg: { width: '260px', spineTranslation: '232px' },
-  xl: { width: '300px', spineTranslation: '272px' },
+  xs: { width: '144px', spineTranslation: '116px', padding: 'p-4' },
+  sm: { width: '180px', spineTranslation: '152px', padding: 'p-6' },
+  md: { width: '220px', spineTranslation: '192px', padding: 'p-6' },
+  lg: { width: '260px', spineTranslation: '232px', padding: 'p-6' },
+  xl: { width: '300px', spineTranslation: '272px', padding: 'p-6' },
 } as const;
 
-// 背面那圈投影按 sm→xl 各减半：书封在浅色书架上只要一层轻托，原来的尺寸压得太重
+// 背面那圈投影按 xs→xl 各减半：书封在浅色书架上只要一层轻托，原来的尺寸压得太重
 export const BOOK_SHADOW_SIZE_MAP = {
+  xs: '-2px 0 6.5px 2px var(--shadowColor)',
   sm: '-2.5px 0 8px 2.5px var(--shadowColor)',
   md: '-3.5px 0 12.5px 3.5px var(--shadowColor)',
   lg: '-5px 0 17.5px 5px var(--shadowColor)',
@@ -117,7 +121,7 @@ export function Book({
           className={cn(
             'absolute inset-y-0 left-0 flex size-full flex-col justify-end overflow-hidden',
             gradient.text,
-            cover ? '' : cn('bg-linear-to-tr p-6', gradient.from, gradient.to),
+            cover ? '' : cn('bg-linear-to-tr', BOOK_SIZE_MAP[size].padding, gradient.from, gradient.to),
             BOOK_RADIUS_MAP[radius],
           )}
           style={{ transform: 'translateZ(25px)', boxShadow: '5px 5px 20px var(--shadowColor)' }}
@@ -152,7 +156,8 @@ export function Book({
 
         <div
           className={cn(
-            'absolute inset-y-0 left-0 flex size-full flex-col justify-end overflow-hidden bg-linear-to-tr p-6 text-white',
+            'absolute inset-y-0 left-0 flex size-full flex-col justify-end overflow-hidden bg-linear-to-tr text-white',
+            BOOK_SIZE_MAP[size].padding,
             gradient.from,
             gradient.to,
             BOOK_RADIUS_MAP[radius],
