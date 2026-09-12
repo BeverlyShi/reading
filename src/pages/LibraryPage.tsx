@@ -151,7 +151,7 @@ export function LibraryPage({
             </div>
           ) : (
             // 一行固定五本：窗口变宽只是间距变大，书不跟着变多也不换行错位
-            <div className="grid grid-cols-5 gap-y-8">
+            <div className="grid grid-cols-5 gap-y-6">
               {shelfBooks.map(book => (
                 <div key={book.id} className="flex justify-center">
                   <LibraryBook
