@@ -1,7 +1,7 @@
 [package]
 name = "wenji"
 default-run = "wenji"
-version = "0.1.0"
+version = "0.9.0"
 description = "问集：把读过的东西，收成一个个问题"
 authors = ["Wenji"]
 edition = "2021"
@@ -30,8 +30,9 @@ tauri-plugin-persisted-scope = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # apple-native 必须显式开启：keyring 3.x 默认用「内存 mock 存储」，不写真实 macOS 钥匙串 →
-# API Key 保存后不持久化（重开即丢）。本应用仅 macOS，启用 apple-native 走 Security.framework。
-keyring = { version = "3", features = ["apple-native"] }
+# API Key 保存后不持久化（重开即丢）。macOS 走 Security.framework，Windows 走凭据管理器
+# （Credential Manager），同样得显式开 windows-native 才落真实存储。
+keyring = { version = "3", features = ["apple-native", "windows-native"] }
 tauri-plugin-http = "2"
 sqlx = { version = "0.8.6", features = ["sqlite", "runtime-tokio"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "io-util"] }

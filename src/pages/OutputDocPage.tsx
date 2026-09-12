@@ -30,6 +30,7 @@ import { WikiPageShell } from '@/components/wiki/WikiPageShell';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { cn } from '@/lib/utils';
+import { isMac } from '@/lib/platform';
 
 /** 顶栏那行状态：只报，不请用户动手 */
 const SAVE_LABEL: Record<WikiSaveState, string> = {
@@ -168,10 +169,14 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
 
   return (
     <div className="flex flex-col h-full bg-background">
-      {/* 顶栏：返回 + 标题（可改） + 保存状态。pt-4 让开 macOS overlay 标题栏那条 */}
+      {/* 顶栏：返回 + 标题（可改） + 保存状态。pt-4 让开 macOS overlay 标题栏那条；
+          Windows 有原生标题栏，不用让也不用拖拽区 */}
       <div
-        data-tauri-drag-region
-        className="flex items-center gap-2 h-12 shrink-0 px-3 pt-4 border-b border-border"
+        data-tauri-drag-region={isMac || undefined}
+        className={cn(
+          'flex items-center gap-2 h-12 shrink-0 px-3 border-b border-border',
+          isMac ? 'pt-4' : 'pt-1',
+        )}
       >
         <button
           onClick={onBack}
