@@ -111,8 +111,9 @@ git push origin v1.0.0
 
 三个都不配也不会红：上传那步的 `if` 判到 `R2_ACCESS_KEY_ID` 为空就整步跳过，只出 Releases 草稿。
 
-bucket 还要接一个公开访问的域名（R2 → 设置 → 自定义域名），官网 `site/index.html` 里的
-`DL-DOMAIN` 占位换成它。
+bucket 还要接一个公开访问的域名（R2 → 设置 → 自定义域名）：`dl.readingwiki.com`，官网
+`site/index.html` 里的下载链接已指向它。官网本身托管在 Cloudflare Pages（连 GitHub 仓库，输出目录
+`site`，无构建命令），绑 `readingwiki.com`。
 
 ---
 
