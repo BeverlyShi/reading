@@ -20,7 +20,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import {
-  SidebarGroup, SidebarGroupContent, SidebarGroupLabel,
+  SidebarGroup, SidebarGroupContent,
   SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem,
 } from '@/components/ui/sidebar';
 import { cn } from '@/lib/utils';
@@ -141,9 +141,10 @@ export function InboxSidebar({ feeds, unseenIds, selectedFeedId, managerActive, 
 
   return (
     <aside aria-label="订阅源" className="flex h-full w-[248px] shrink-0 flex-col border-r border-border/40 bg-sidebar max-sm:h-auto max-sm:max-h-[40%] max-sm:w-full max-sm:border-r-0 max-sm:border-b">
-      <ScrollArea className="min-h-0 flex-1 px-1 pt-3">
+      {/* 第一项的顶要跟右栏标题行的顶齐平（那边是 pt-4 = 16px，见 index.tsx）：
+          这边 pt-2 加上 SidebarGroup 自带的 p-2，正好也是 16px */}
+      <ScrollArea className="min-h-0 flex-1 px-1 pt-2">
         <SidebarGroup>
-          <SidebarGroupLabel>订阅源</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>

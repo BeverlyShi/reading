@@ -26,7 +26,8 @@ export function TopicSidePanel({ tab, onTabChange, collapsed, onCollapsedChange,
 
   return (
     <aside aria-label="主题资料与关系" className={cn(
-      'shrink-0 bg-muted',
+      // 底色跟全局侧栏同一档（--sidebar）：两栏并排不再差一格灰，靠右边那条 1px 分隔线分开
+      'shrink-0 bg-sidebar',
       compact ? 'w-full border-b border-border/40' : 'h-full border-r border-border/40',
       !compact && (collapsed ? 'w-12' : 'w-[288px]'),
     )}>
@@ -37,7 +38,7 @@ export function TopicSidePanel({ tab, onTabChange, collapsed, onCollapsedChange,
       </div>
       <Tabs.Root hidden={collapsed} value={tab} onValueChange={value => onTabChange(value as TopicPanelTab)} className="flex h-full min-h-0 flex-col">
         <div className="flex shrink-0 items-center gap-2 px-3 pt-4 pb-3">
-          <Tabs.List aria-label="主题辅助视图" className="flex h-9 min-w-0 flex-1 items-center gap-1 rounded-lg border border-border/60 bg-background/30 p-1">
+          <Tabs.List aria-label="主题辅助视图" className="flex h-9 min-w-0 flex-1 items-center gap-1 rounded-lg border border-border/60 bg-sidebar-accent p-1">
             <Tabs.Tab value="materials" className="flex h-full flex-1 items-center justify-center gap-1.5 rounded-md text-[13px] text-muted-foreground transition-colors hover:text-foreground data-active:bg-background data-active:text-foreground data-active:shadow-sm focus-visible:outline-2 focus-visible:outline-ring">
               <FolderOpen className="size-4" />资料
             </Tabs.Tab>

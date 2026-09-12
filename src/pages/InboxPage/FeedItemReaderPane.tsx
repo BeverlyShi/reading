@@ -13,7 +13,7 @@
  *
  * 「一划即收」：选中文字可以翻译（翻译不落库，不算留痕），一旦点了「收藏」——那是要留痕的
  * 动作——就先把这条收进资料库拿到真 bookId，把当前段落写进 reading_progress，收藏落到真书
- * 上，最后原地把这一屏换成资料阅读器。用户感知是面包屑从「收件箱 › 来源 › 标题」变成
+ * 上，最后原地把这一屏换成资料阅读器。用户感知是面包屑从「订阅 › 来源 › 标题」变成
  * 「资料库 › 标题」，位置不跳。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
@@ -301,11 +301,11 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
     // tabIndex 让点进正文的鼠标停在这块上（点不可聚焦的元素会聚焦最近的可聚焦祖先），
     // 翻篇快捷键才有地方接得住。
     <div ref={paneRef} tabIndex={-1} onKeyDown={handleKeyDown} className="flex min-h-0 flex-1 flex-col outline-none">
-      <div className="mb-3 flex min-h-10 shrink-0 items-center gap-3 py-1">
+      <div data-tauri-drag-region className="mb-3 flex min-h-9 shrink-0 items-center gap-3">
         <Breadcrumb
           className="flex-1"
           items={[
-            { label: '收件箱', onClick: () => onOpenInbox() },
+            { label: '订阅', onClick: () => onOpenInbox() },
             { label: feed?.title ?? '未知来源', onClick: () => onOpenInbox(item.feedId) },
             { label: item.title },
           ]}

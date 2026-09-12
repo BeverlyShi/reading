@@ -192,7 +192,7 @@ export function TopicMaterialsRail({
         {...dragProps(row.key)}
         isActive={!!row.rel && row.rel === focusedRel}
         aria-current={row.rel && row.rel === focusedRel ? 'page' : undefined}
-        className="my-0.5 h-auto min-h-8 justify-start py-2 text-[13px] font-normal hover:bg-background/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-active:bg-background data-active:text-foreground [&_svg]:!size-3.5 [&_svg]:text-muted-foreground"
+        className="my-0.5 h-auto min-h-8 justify-start py-2 text-[13px] font-normal hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-active:bg-sidebar-accent data-active:text-foreground [&_svg]:!size-3.5 [&_svg]:text-muted-foreground"
         aria-label={row.rel ? `预览：${row.title}` : `阅读《${row.available ? row.title : row.bookId}》`}
         disabled={!row.rel && !row.available}
         onClick={() => row.rel ? onOpenPage(row.rel) : onOpenBook(row.bookId!)}
@@ -221,7 +221,7 @@ export function TopicMaterialsRail({
           return next;
         })}>
           <SidebarMenuButton render={<CollapsibleTrigger />} {...dragProps(`folder:${folder.id}`)}
-            {...dropProps(folder.id)} className="min-h-9 h-auto px-2 py-2 text-[13px] font-normal hover:bg-background/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[drop-target=true]:bg-accent data-[drop-target=true]:ring-1 data-[drop-target=true]:ring-ring group pr-14 group-has-data-[sidebar=menu-action]/menu-item:pr-14" aria-label={`文件夹：${folder.name}`} title={folder.name}>
+            {...dropProps(folder.id)} className="min-h-9 h-auto px-2 py-2 text-[13px] font-normal hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[drop-target=true]:bg-accent data-[drop-target=true]:ring-1 data-[drop-target=true]:ring-ring group pr-14 group-has-data-[sidebar=menu-action]/menu-item:pr-14" aria-label={`文件夹：${folder.name}`} title={folder.name}>
             <ChevronRight className="!size-3.5 shrink-0 transition-transform group-aria-expanded:rotate-90" /><Folder className="!size-4 text-muted-foreground" /><span>{folder.name}</span>
           </SidebarMenuButton>
           {addMenu(folder)}
@@ -246,7 +246,7 @@ export function TopicMaterialsRail({
             if (value) next.delete(key); else next.add(key);
             return next;
           })}>
-            <SidebarMenuButton render={<CollapsibleTrigger />} {...dragProps(dragKey)} className="min-h-9 h-auto px-2 py-2 text-[13px] font-normal hover:bg-background/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring group" aria-label={`书籍文件夹：${title}`} title={title}>
+            <SidebarMenuButton render={<CollapsibleTrigger />} {...dragProps(dragKey)} className="min-h-9 h-auto px-2 py-2 text-[13px] font-normal hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring group" aria-label={`书籍文件夹：${title}`} title={title}>
               <ChevronRight className="!size-3.5 shrink-0 transition-transform group-aria-expanded:rotate-90" /><Folder className="!size-4 text-muted-foreground" /><span>{title}</span>
             </SidebarMenuButton>
             <CollapsibleContent><SidebarMenuSub className="mx-0 ml-3 mr-0 translate-x-0 gap-0 border-border/60 px-0 pl-2 py-0">{children.filter(row => row.groupBookId === bookId).map(renderRow)}</SidebarMenuSub></CollapsibleContent>
@@ -262,7 +262,7 @@ export function TopicMaterialsRail({
         <SidebarMenu>
           <SidebarMenuItem>
             <Collapsible open={open} onOpenChange={setOpen}>
-              <SidebarMenuButton render={<CollapsibleTrigger />} {...dropProps(null)} className="min-h-10 h-auto px-2 py-2 text-sm font-medium hover:bg-background/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[drop-target=true]:bg-accent data-[drop-target=true]:ring-1 data-[drop-target=true]:ring-ring group pr-8" aria-label="主题资料">
+              <SidebarMenuButton render={<CollapsibleTrigger />} {...dropProps(null)} className="min-h-10 h-auto px-2 py-2 text-sm font-medium hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[drop-target=true]:bg-accent data-[drop-target=true]:ring-1 data-[drop-target=true]:ring-ring group pr-8" aria-label="主题资料">
                 <ChevronRight className="!size-3.5 shrink-0 transition-transform group-aria-expanded:rotate-90" /><FolderOpen className="!size-4 text-muted-foreground" /><span className="flex-1">主题资料</span>
                 <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-normal tabular-nums" aria-label={`${rows.length} 项资料`}>{rows.length}</Badge>
               </SidebarMenuButton>

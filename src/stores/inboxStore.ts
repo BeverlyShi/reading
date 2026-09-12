@@ -60,6 +60,8 @@ interface InboxStore {
   /** 打开条目时补全正文：只给摘要的源现抓一次全文，抓不动就静默（UI 退化成摘要）。 */
   ensureContent: (itemId: string) => Promise<void>;
   refreshUnseenToday: () => Promise<void>;
+  /** 手动刷新：立刻跑一轮调度（到期的源），结果照常由调度回调拽上屏。 */
+  refreshNow: () => Promise<void>;
   /** 贴一个地址就订上：自动发现 feed 地址 → 登记 → 抓图标 → 立刻拉一轮。 */
   addFeed: (url: string) => Promise<Feed>;
   updateFeed: (feedId: string, patch: FeedPatch) => Promise<void>;
@@ -199,6 +201,20 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
 
   async refreshUnseenToday() {
     set({ unseenTodayCount: await feedRepo.countUnseenSince(startOfDay(Date.now())) });
+  },
+
+  /**
+   * 手动刷新走调度器自己那一轮：并发上限、失败兜底、14 天归档 sweep 都在里面，
+   * 这里再写一遍等于两份口径。没到间隔的源本轮不拉——按点刷新不该变成挨个敲人家的站。
+   */
+  async refreshNow() {
+    if (!scheduler) return;
+    set({ loading: true });
+    try {
+      await scheduler.runOnce();
+    } finally {
+      set({ loading: false });
+    }
   },
 
   async addFeed(url) {
