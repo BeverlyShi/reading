@@ -21,11 +21,18 @@
 #   APPLE_ID                    Apple 开发者账号邮箱（公证用）
 #   APPLE_PASSWORD              该账号的 App 专用密码（公证用，不是登录密码）
 #   APPLE_TEAM_ID               开发者账号的 Team ID
-#   TAURI_SIGNING_PRIVATE_KEY            自动更新器的签名私钥（下一批做自动更新时才用）
-#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD   该私钥的密码
+#   TAURI_SIGNING_PRIVATE_KEY            自动更新器的签名私钥（`~/.tauri/wenji.key` 全文）。自动更新上线后
+#                                        这把是**必配**：配置里写了公钥，没私钥 tauri build 会在签名那步失败
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD   该私钥的密码（本项目的私钥无密码，不用配）
 #   R2_ACCOUNT_ID               Cloudflare 账号 ID（R2 的 S3 兼容端点里那一段）
 #   R2_ACCESS_KEY_ID            R2 API 令牌的 Access Key ID
 #   R2_SECRET_ACCESS_KEY        R2 API 令牌的 Secret Access Key
+#
+# 自动更新：已装的 app 定期读 `https://dl.readingwiki.com/latest/latest.json`（地址与验签公钥写死在
+# src-tauri/tauri.conf.json 的 plugins.updater）。这份清单由本流水线自己生成——tauri-action 也能生成
+# 一份，但它的下载地址指向 private 仓库的 Releases 附件，用户下不动，所以 `includeUpdaterJson: false`。
+# 清单放在独立的 manifest job 里发：它 `needs: build`，两个平台都出完包才跑。中途只成一个平台就发清单，
+# 等于给另一个平台的用户推一个不存在的下载地址，更新会一直失败。
 #
 # 注意：Apple 那组 env 由下面「准备签名与公证环境变量」那一步按需导出，**Secrets 没配就整组不导出**。
 # 不能直接 `env: FOO: ${{ secrets.FOO }}` 一把梭——未配置的 Secret 会变成空字符串，而 Tauri CLI
@@ -54,11 +61,17 @@ jobs:
             tauri_args: --target universal-apple-darwin --bundles app,dmg
             bundle_glob: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
             latest_name: Wenji-macOS.dmg
+            bundle_dir: src-tauri/target/universal-apple-darwin/release/bundle
+            # 更新走 .app.tar.gz（原地换掉 .app），连同它的 .sig 一起留档
+            updater_glob: src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz*
           - platform: windows-latest
             rust_targets: "" # 空 = 用 runner 默认的 msvc 目标
             tauri_args: --bundles nsis
             bundle_glob: src-tauri/target/release/bundle/nsis/*-setup.exe
             latest_name: Wenji-Windows-Setup.exe
+            bundle_dir: src-tauri/target/release/bundle
+            # Windows 的更新包就是安装包本身（上面已传），这里只补签名
+            updater_glob: src-tauri/target/release/bundle/nsis/*-setup.exe.sig
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 60
     permissions:
@@ -129,7 +142,10 @@ jobs:
 
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
             export_env TAURI_SIGNING_PRIVATE_KEY "$TAURI_SIGNING_PRIVATE_KEY"
-            export_env TAURI_SIGNING_PRIVATE_KEY_PASSWORD "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
+            # 私钥没设密码时别导出空值：Tauri CLI 只看变量在不在，空字符串会被当成「有密码」
+            if [ -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]; then
+              export_env TAURI_SIGNING_PRIVATE_KEY_PASSWORD "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
+            fi
             echo "已配置更新器签名私钥"
           else
             echo "未配置 TAURI_SIGNING_PRIVATE_KEY：不产出更新器签名"
@@ -147,6 +163,8 @@ jobs:
             macOS 下载 dmg，Windows 下载 setup.exe。
           releaseDraft: true
           prerelease: false
+          # 清单自己生成（地址要指 R2，见文件头「自动更新」）
+          includeUpdaterJson: false
           # macOS 一个包同时支持 Intel 与 Apple Silicon；产物文件名由 tauri 自己生成，这里不写死
           args: ${{ matrix.tauri_args }}
 
@@ -164,5 +182,74 @@ jobs:
             aws s3 cp "$f" "s3://$R2_BUCKET/releases/$VERSION/$name" --endpoint-url "$ENDPOINT" --content-type application/octet-stream
             aws s3 cp "$f" "s3://$R2_BUCKET/latest/${{ matrix.latest_name }}" --endpoint-url "$ENDPOINT" --content-type application/octet-stream --cache-control "public, max-age=300"
           done
+          # 更新器产物只留档到 releases/<版本>/，清单里的 url 指的就是这些地址
+          for f in ${{ matrix.updater_glob }}; do
+            [ -e "$f" ] || continue
+            name=$(basename "$f")
+            aws s3 cp "$f" "s3://$R2_BUCKET/releases/$VERSION/$name" --endpoint-url "$ENDPOINT" --content-type application/octet-stream
+          done
           printf '{"version":"%s","tag":"%s"}\n' "$VERSION" "${GITHUB_REF_NAME}" > version.json
           aws s3 cp version.json "s3://$R2_BUCKET/latest/version.json" --endpoint-url "$ENDPOINT" --content-type application/json --cache-control "public, max-age=300"
+
+      - name: 生成更新清单片段
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          node scripts/release/updater-manifest.mjs fragment \
+            --platform ${{ matrix.platform == 'macos-latest' && 'macos' || 'windows' }} \
+            --version "$VERSION" \
+            --bundle-dir "${{ matrix.bundle_dir }}" \
+            --base-url https://dl.readingwiki.com \
+            --out "updater-${{ matrix.platform }}.json"
+          cat "updater-${{ matrix.platform }}.json"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: updater-${{ matrix.platform }}
+          path: updater-${{ matrix.platform }}.json
+
+  # 两个平台都出完包才发清单：只发一半等于给另一半用户推一个下不动的地址
+  manifest:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      R2_BUCKET: wenji-releases
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: updater-*
+          merge-multiple: true
+          path: fragments
+
+      - name: 合成 latest.json
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          node scripts/release/updater-manifest.mjs merge \
+            --version "$VERSION" \
+            --notes "问集 $VERSION" \
+            --out latest.json \
+            fragments/*.json
+          cat latest.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: latest-json
+          path: latest.json
+
+      - name: 上传清单到 R2（Secrets 没配就跳过）
+        if: env.R2_ACCESS_KEY_ID != ''
+        run: |
+          export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" AWS_DEFAULT_REGION=auto
+          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          aws s3 cp latest.json "s3://$R2_BUCKET/latest/latest.json" --endpoint-url "$ENDPOINT" --content-type application/json --cache-control "public, max-age=300"

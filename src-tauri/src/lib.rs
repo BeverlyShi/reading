@@ -1442,6 +1442,9 @@ pub fn run() {
         // 必须在 fs 之后注册：持久化 dialog 选中文件的 fs/asset 运行时授权（配合收紧的 fs:scope）
         .plugin(tauri_plugin_persisted_scope::init())
         .plugin(tauri_plugin_http::init())
+        // 自动更新（批 2）：清单在 R2（见 tauri.conf.json 的 plugins.updater），装完靠 process 重启
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         // ⑥ 转写「在飞」去重的共享状态（同一文件不被并发双跑双计费）
         .manage(transcribe::TranscribeInFlight::default())
         .setup(|app| {

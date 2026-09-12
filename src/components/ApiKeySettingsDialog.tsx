@@ -17,6 +17,8 @@ import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingServi
 import { getDashscopeKey, saveDashscopeKey } from '@/services/transcriptionService';
 import { getKeychainKey, saveKeychainKey } from '@/services/apiKeyStore';
 import { useTranslationStore } from '@/stores/translationStore';
+import { useUpdateStore } from '@/stores/updateStore';
+import { checkForUpdateResult, getAppVersion } from '@/services/updater';
 
 interface ApiKeySettingsDialogProps {
   open: boolean;
@@ -68,6 +70,53 @@ function KeyField({
         onChange={e => onChange(e.target.value)}
         placeholder={placeholder}
       />
+    </div>
+  );
+}
+
+/**
+ * 关于：当前版本 + 手动查更新。
+ * 查到新版不在这儿开窗，而是交给 useUpdateStore——UpdateDialog 全 app 只挂在 App.tsx 那一份。
+ */
+function AboutSection() {
+  const showUpdate = useUpdateStore(s => s.showUpdate);
+  // 非 Tauri 环境（浏览器预览）拿不到版本号，显示「—」
+  const [version, setVersion] = useState<string | null>(null);
+  const [checkState, setCheckState] = useState<'idle' | 'checking' | 'latest' | 'error'>('idle');
+
+  useEffect(() => { void getAppVersion().then(setVersion); }, []);
+
+  const handleCheck = async () => {
+    setCheckState('checking');
+    const result = await checkForUpdateResult();
+    if (result.status === 'available') {
+      showUpdate(result.update, true);
+      setCheckState('idle');
+    } else {
+      setCheckState(result.status === 'latest' ? 'latest' : 'error');
+    }
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-foreground">当前版本 {version ?? '—'}</span>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={checkState === 'checking'}
+          onClick={() => { void handleCheck(); }}
+        >
+          检查更新
+        </Button>
+      </div>
+      {checkState !== 'idle' && (
+        <p className="text-[11px] text-muted-foreground">
+          {checkState === 'checking' && '检查中'}
+          {checkState === 'latest' && '已是最新版本'}
+          {checkState === 'error' && '检查失败，稍后再试'}
+        </p>
+      )}
     </div>
   );
 }
@@ -194,6 +243,11 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
           {/* 浏览器插件导入：只读展示 + 复制，不参与本弹窗的保存/取消 */}
           <div className="pt-4 border-t">
             <ExtensionImportSection />
+          </div>
+
+          {/* 关于：版本与手动查更新（自动检查在启动 8 秒后跑一次，见 useUpdateCheck） */}
+          <div className="pt-4 border-t">
+            <AboutSection />
           </div>
         </div>
 

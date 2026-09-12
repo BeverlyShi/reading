@@ -1,13 +1,20 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Wenji",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "identifier": "com.tauri-app.reading-sby",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "pnpm build",
     "frontendDist": "../dist"
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDYyNzQ4NDYyRDQwREM1QwpSV1JjM0VBdFJrZ25CcSs3RG1qYzBPSW4xVVhTQ1l5TlpmdW1FbDM4TndRdXRoR2FQcTQzUlVzLwo=",
+      "endpoints": ["https://dl.readingwiki.com/latest/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
   },
   "app": {
     "windows": [
@@ -55,6 +62,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "category": "Productivity",
     "copyright": "© 2026 Wenji",
     "macOS": {

@@ -8,6 +8,7 @@ import { BookSpacePage } from './pages/BookSpacePage';
 import type { WikiPageNavigation } from './pages/WikiPage';
 import { OutputDocPage } from './pages/OutputDocPage';
 import { useNavigationStack } from './hooks/useNavigationStack';
+import { useUpdateCheck } from './hooks/useUpdateCheck';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore } from './stores/inboxStore';
 import { useLibrarySectionStore, type LibrarySection } from './stores/librarySectionStore';
@@ -16,9 +17,11 @@ import { Toaster } from '@/components/ui/sonner';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 import { OnboardingKeyDialog } from '@/components/OnboardingKeyDialog';
 import { ImportModal } from '@/components/ImportModal';
+import { UpdateDialog } from '@/components/UpdateDialog';
 import { AppSidebar, SIDEBAR_WIDTH_ICON, type TabKey } from '@/components/AppSidebar';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
+import { useUpdateStore } from '@/stores/updateStore';
 import { AppTopBar } from '@/components/AppTopBar';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
 import { initExtensionImportListener } from '@/services/extensionImportService';
@@ -90,6 +93,14 @@ function App() {
   // 订阅：应用级起一次拉取调度（store 里有单例守卫，StrictMode 重跑不会多起一个定时器）。
   // 红点要在任何 tab 上都能亮，所以不能等用户切到资料库的订阅档再拉。
   useEffect(() => { void useInboxStore.getState().init(); }, []);
+
+  // 自动更新：挂载 8 秒后静默查一次，有新版先出 toast（见 useUpdateCheck）。
+  // 弹窗全 app 只此一份，设置里的手动检查也开它，状态走 useUpdateStore。
+  useUpdateCheck();
+  const update = useUpdateStore(s => s.update);
+  const updateDialogOpen = useUpdateStore(s => s.dialogOpen);
+  const setUpdateDialogOpen = useUpdateStore(s => s.setDialogOpen);
+  const postponeUpdate = useUpdateStore(s => s.postpone);
 
   // 导航栏高亮：停在阅读/wiki 详情时取栈里最近的那个 tab（从哪个 tab 进来的就亮哪个）
   const activeTab = useMemo<TabKey>(() => {
@@ -337,6 +348,12 @@ function App() {
         }}
       />
       <ApiKeySettingsDialog open={apiSettingsOpen} onOpenChange={setApiSettingsOpen} />
+      <UpdateDialog
+        open={updateDialogOpen}
+        onOpenChange={setUpdateDialogOpen}
+        update={update}
+        onPostpone={postponeUpdate}
+      />
       {/* BYOK 首次引导：两把必填 Key 都没有时弹一次，「去设置」直接开上面那个弹窗 */}
       <OnboardingKeyDialog onOpenSettings={() => setApiSettingsOpen(true)} />
       <Toaster />
