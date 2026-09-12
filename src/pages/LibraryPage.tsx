@@ -1,9 +1,10 @@
 /**
  * LibraryPage — 资料库 tab。
  *
- * 内容区分两档，顶上一个胶囊分段控件切：前面「书架」是自己收下来的资料，后面「订阅」是
- * 关注源的流水（原收件箱那一屏整块搬进来，见 InboxPage）。两档共用同一行工具栏，
- * 右侧那两个按钮跟着档位换——书架是「排序 / 导入」，订阅是「刷新 / 添加来源」。
+ * 内容区分两档，切档在左侧栏的「书架 / 订阅」两个子项上（见 AppSidebar）：前面「书架」是
+ * 自己收下来的资料，后面「订阅」是关注源的流水（原收件箱那一屏整块搬进来，见 InboxPage）。
+ * 两档共用同一行工具栏，左边是当前档的标题，右侧那两个按钮跟着档位换——
+ * 书架是「排序 / 导入」，订阅是「刷新 / 添加来源」。
  *
  * 书架按单份原始资料平铺展示。学习主题与资料库旧的 SQLite topic 分组相互独立，
  * 因此这里不读取、不创建也不修改旧 topic 分组；主题内资料关联由主题工作台负责。
@@ -15,14 +16,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowUpDown, BookPlus, Plus, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { LibraryBook } from '@/components/library/LibraryBook';
-import { LibrarySectionSwitch } from '@/components/library/LibrarySectionSwitch';
 import { ConfirmDeleteDialog } from '@/components/ConfirmDeleteDialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { InboxPage } from '@/pages/InboxPage';
 import { AddSourceDialog } from '@/pages/InboxPage/AddSourceDialog';
 import { useBookStore } from '@/stores/bookStore';
 import { useLibrarySectionStore, type LibrarySection } from '@/stores/librarySectionStore';
-import { unseenFeedIds, useInboxStore } from '@/stores/inboxStore';
+import { useInboxStore } from '@/stores/inboxStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { cn } from '@/lib/utils';
@@ -67,8 +67,6 @@ export function LibraryPage({
   // 书 → 来源页：全库索引里的 bookIdToSource，wiki 根变化 / 窗口聚焦时跟着重建。
   const { index: wikiIndex } = useWikiIndex();
   const storedSection = useLibrarySectionStore(s => s.section);
-  const setSection = useLibrarySectionStore(s => s.setSection);
-  const feedItems = useInboxStore(s => s.items);
   const inboxLoading = useInboxStore(s => s.loading);
   const refreshNow = useInboxStore(s => s.refreshNow);
   const [sortBy, setSortBy] = useState<SortOption>('newest');
@@ -78,19 +76,11 @@ export function LibraryPage({
 
   // 条目正文与订阅源管理是订阅档的下一级，停在那儿时档位不由存下来的偏好说了算。
   const section: LibrarySection = inboxView === 'list' ? storedSection : 'subscriptions';
-  // 「订阅」那颗红点与左栏每行那颗同一口径：还有没看过的条目就亮（不掐时间）。
-  const hasUnseenItems = useMemo(() => unseenFeedIds(feedItems).size > 0, [feedItems]);
 
   useEffect(() => { void loadBooks(); }, [loadBooks]);
   useEffect(() => { void loadWikiRoot(); }, [loadWikiRoot]);
 
   const shelfBooks = useMemo(() => sortBooksByCreatedAt(books, sortBy), [books, sortBy]);
-
-  const selectSection = useCallback((next: LibrarySection) => {
-    // 先从条目正文 / 订阅源管理回到资料库那一层，再落档位——回列表那一步会把档位拨回订阅。
-    if (inboxView !== 'list') onOpenInbox();
-    setSection(next);
-  }, [inboxView, onOpenInbox, setSection]);
 
   const doRemoveBook = useCallback(async (book: Book) => {
     try {
@@ -103,9 +93,9 @@ export function LibraryPage({
 
   return (
     <div className="flex flex-col h-full bg-background">
-      {/* 分段控件与右侧动作同一行，压在内容之上不吸顶 */}
-      <div className="flex shrink-0 items-center justify-between gap-4 px-6 pt-5">
-        <LibrarySectionSwitch section={section} hasUnseen={hasUnseenItems} onSelect={selectSection} />
+      {/* 档位标题与右侧动作同一行，压在内容之上不吸顶；pt-11 让开 macOS overlay 标题栏那条 */}
+      <div data-tauri-drag-region className="flex shrink-0 items-center justify-between gap-4 px-6 pt-11">
+        <div className="text-[15px] font-semibold text-foreground">{section === 'shelf' ? '书架' : '订阅'}</div>
         {section === 'shelf' ? (
           <div className="flex items-center gap-2">
             <Popover open={sortOpen} onOpenChange={setSortOpen}>

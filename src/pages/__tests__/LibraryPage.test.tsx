@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Book } from '@/types/book';
 import { useLibrarySectionStore } from '@/stores/librarySectionStore';
@@ -178,18 +178,22 @@ describe('LibraryPage', () => {
     expect(state.importBooks).toHaveBeenCalledOnce();
   });
 
-  it('切到订阅档只换可见的那一档，书网格留在 DOM 里被藏起来，订阅有未看条目时亮红点', () => {
+  // 切档的入口搬到左侧栏了（见 AppSidebar），页面这边只跟着档位换标题与可见的那一档
+  it('切到订阅档只换可见的那一档，书网格留在 DOM 里被藏起来，工具行标题跟着换', () => {
     state.feedItems = [{ feedId: 'feed-1', status: 'unseen' }];
     const { container } = renderPage();
     const shelfPane = container.querySelector('[data-section="shelf"]')!;
     const subsPane = container.querySelector('[data-section="subscriptions"]')!;
 
-    expect(screen.getByRole('img', { name: '有未看内容' })).toBeInTheDocument();
+    expect(screen.getByText('书架')).toBeInTheDocument();
     expect(shelfPane).toHaveAttribute('aria-hidden', 'false');
     expect(subsPane).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByText(/订阅内容/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: /订阅/ }));
+    act(() => useLibrarySectionStore.getState().setSection('subscriptions'));
+
+    expect(screen.getByText('订阅')).toBeInTheDocument();
+    expect(screen.queryByText('书架')).not.toBeInTheDocument();
 
     // 两档同时挂着：书网格不销毁重建，只是藏起来（不可见、不抢焦点）
     expect(container.querySelector('.grid-cols-5')).not.toBeNull();
@@ -207,7 +211,7 @@ describe('LibraryPage', () => {
 
   it('档位记在页面之外：重挂仍停在订阅档', () => {
     const view = renderPage();
-    fireEvent.click(screen.getByRole('tab', { name: /订阅/ }));
+    act(() => useLibrarySectionStore.getState().setSection('subscriptions'));
     view.unmount();
 
     const { container } = renderPage();
