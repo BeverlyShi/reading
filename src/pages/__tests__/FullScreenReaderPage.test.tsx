@@ -1,3 +1,8 @@
+/**
+ * 阅读器的老版面（窄屏退回的正文 + 右侧相关知识栏）与 collectBookKnowledge 本身。
+ * 宽屏三栏（左栏 + 阅读区标签页）的用例在 FullScreenReaderPage.tabs.test.tsx。
+ */
+
 import { useEffect } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -77,6 +82,11 @@ function reader(bookId = 'a') {
   return <FullScreenReaderPage bookId={bookId} onBack={() => {}} onOpenPage={state.openPage} />;
 }
 
+/** 老版面的相关知识栏窄屏下默认收起，用例要点列表就先展开 */
+function expandPanel() {
+  fireEvent.click(screen.getByRole('button', { name: '展开相关知识' }));
+}
+
 describe('资料阅读相关知识', () => {
   it('汇总全部来源、正反向一跳知识并去重，不扩大到主题、二跳或别的资料', () => {
     const groups = collectBookKnowledge(state.index, 'a');
@@ -87,9 +97,11 @@ describe('资料阅读相关知识', () => {
   });
 
   it('预览、内部链接、返回列表和收起均保持原文挂载，完整页通过回调打开', async () => {
+    state.wide = false;
     render(reader());
     const original = screen.getByTestId('reader');
     original.scrollTop = 240;
+    expandPanel();
     fireEvent.click(screen.getByRole('button', { name: '预览：笔记一' }));
     // 预览正文由只读编辑器出（选中复制才带得出出处），`[[名]]` 是 NodeView 画的可点 span
     const link = await screen.findByTitle('concepts/共享概念.md');
@@ -111,18 +123,23 @@ describe('资料阅读相关知识', () => {
   it('切书复位预览，上一份资料的迟到读取不串入新资料', async () => {
     let resolveRead!: (content: string) => void;
     state.readFile.mockImplementationOnce(() => new Promise<string>(resolve => { resolveRead = resolve; }));
+    state.wide = false;
     const view = render(reader());
+    expandPanel();
     fireEvent.click(screen.getByRole('button', { name: '预览：笔记一' }));
     view.rerender(reader('b'));
     await act(async () => resolveRead('旧资料的迟到正文'));
     expect(screen.queryByText('旧资料的迟到正文')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '返回列表' })).not.toBeInTheDocument();
+    expandPanel();
     expect(screen.getByRole('button', { name: '预览：别的资料' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '预览：笔记一' })).not.toBeInTheDocument();
   });
 
   it('切知识库目录隐藏旧索引与旧预览，读盘失败有明确反馈', async () => {
+    state.wide = false;
     const view = render(reader());
+    expandPanel();
     fireEvent.click(screen.getByRole('button', { name: '预览：笔记一' }));
     await screen.findByTitle('concepts/共享概念.md');
     state.root = '/other';
@@ -142,11 +159,13 @@ describe('资料阅读相关知识', () => {
     expect(screen.getByText('音视频原文')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '展开相关知识' })).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(screen.getByRole('button', { name: '展开相关知识' }));
-    expect(screen.getByText('这份资料还没有整理成来源笔记。')).toBeInTheDocument();
+    expect(screen.getByText('这份资料还没有整理成内容总结。')).toBeInTheDocument();
   });
 
   it('沉浸阅读隐藏整个知识侧栏，退出后恢复预览且不重挂原文', async () => {
+    state.wide = false;
     render(reader());
+    expandPanel();
     fireEvent.click(screen.getByRole('button', { name: '预览：笔记一' }));
     await screen.findByTitle('concepts/共享概念.md');
     const panel = screen.getByRole('complementary', { name: '相关知识' });
@@ -162,13 +181,15 @@ describe('资料阅读相关知识', () => {
   it('索引失败与未整理区分，部分失败提示列表不完整', () => {
     state.index = emptyWikiIndex();
     state.error = '读取失败';
+    state.wide = false;
     const view = render(reader());
+    expandPanel();
     expect(screen.getByRole('alert')).toHaveTextContent('相关知识读取失败');
-    expect(screen.queryByText('这份资料还没有整理成来源笔记。')).not.toBeInTheDocument();
+    expect(screen.queryByText('这份资料还没有整理成内容总结。')).not.toBeInTheDocument();
     state.error = null;
     state.index.readFailures = ['sources/笔记一.md'];
     view.rerender(reader());
     expect(screen.getByRole('status')).toHaveTextContent('列表可能不完整');
-    expect(within(screen.getByRole('region', { name: '来源笔记' })).getByText('这份资料还没有整理成来源笔记。')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: '内容总结' })).getByText('这份资料还没有整理成内容总结。')).toBeInTheDocument();
   });
 });

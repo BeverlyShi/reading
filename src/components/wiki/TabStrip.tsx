@@ -32,8 +32,8 @@ import type { TabDragState } from './useTabDrag';
 import { typeDotClass } from './wikiVisuals';
 
 export function TabStrip({
-  pane, index, mainTitle, drag, split, onActivate, onClose, onCloseOthers, onCloseRight, onTogglePin,
-  onSplit, onOpenPage, onDragStart, onBack, onForward, onClosePane,
+  pane, index, mainTitle, drag, split, allowSplit = true, onActivate, onClose, onCloseOthers, onCloseRight,
+  onTogglePin, onSplit, onOpenPage, onDragStart, onBack, onForward, onClosePane,
 }: {
   pane: Pane;
   index: WikiIndex;
@@ -43,6 +43,8 @@ export function TabStrip({
   drag: TabDragState | null;
   /** 已经分屏：右键菜单那一项从「在右侧分屏打开」变成「移到另一栏」 */
   split: boolean;
+  /** 这只外壳支不支持分栏；不支持时右键菜单那一项灰着（阅读器本批就是这样） */
+  allowSplit?: boolean;
   onActivate: (tabId: string) => void;
   onClose: (tabId: string) => void;
   onCloseOthers: (tabId: string) => void;
@@ -101,6 +103,7 @@ export function TabStrip({
               pane={pane}
               position={i}
               split={split}
+              allowSplit={allowSplit}
               active={tab.id === pane.activeId}
               // 竖分隔线：两边都不是当前标签才画；拖动中整块在平移，画了会跟着跑
               divider={!drag && !!previous && previous.id !== pane.activeId && tab.id !== pane.activeId}
@@ -129,7 +132,7 @@ export function TabStrip({
 }
 
 function Tab({
-  tab, index, mainTitle, pane, position, active, split, divider, dragging, offset, animated,
+  tab, index, mainTitle, pane, position, active, split, allowSplit, divider, dragging, offset, animated,
   onActivate, onClose, onCloseOthers, onCloseRight, onTogglePin, onSplit, onOpenPage, onDragStart,
 }: {
   tab: PageTab;
@@ -139,6 +142,7 @@ function Tab({
   position: number;
   active: boolean;
   split: boolean;
+  allowSplit: boolean;
   /** 左边那道竖分隔线画不画 */
   divider: boolean;
   /** 正被拖的就是这一个：跟手平移并提到最上层 */
@@ -202,7 +206,7 @@ function Tab({
         {(tab.main || tab.pinned) && (
           <Pin
             className="h-[11px] w-[11px] shrink-0 text-muted-foreground"
-            aria-label={tab.main ? '主题页固定在这里' : `${title} 已钉住`}
+            aria-label={tab.main ? `${title} 固定在这里` : `${title} 已钉住`}
           />
         )}
         <span className="flex-1 min-w-0 truncate">{title}</span>
@@ -230,7 +234,7 @@ function Tab({
         <ContextMenuItem disabled={!hasRight} onClick={onCloseRight}>关闭右侧标签</ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem disabled={!!tab.main} onClick={onTogglePin}>{tab.pinned ? '取消钉住' : '钉住'}</ContextMenuItem>
-        <ContextMenuItem disabled={!!tab.main} onClick={onSplit}>{split ? '移到另一栏' : '在右侧分屏打开'}</ContextMenuItem>
+        <ContextMenuItem disabled={!!tab.main || !allowSplit} onClick={onSplit}>{split ? '移到另一栏' : '在右侧分屏打开'}</ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem disabled={!!tab.main} onClick={onOpenPage}>在本页打开</ContextMenuItem>
         <ContextMenuItem onClick={() => void copyLink()}>复制页面链接</ContextMenuItem>

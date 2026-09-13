@@ -1,15 +1,23 @@
 # 阅读器（多格式）与翻译气泡
 
-> 最后核实：2026-09-08（YouTube 来源文章内播放器；资料库阅读知识侧栏；以下历史浮动阅读器段落未重新核实）· 更早依据：二次评审修复（翻译高亮初始化恢复按书查询）+ code-review 修复批次（P1 生命周期收口、P2×3 定位与降级）
+> 最后核实：2026-09-13（阅读器三栏 + 标签页，批 2；YouTube 来源文章内播放器以下历史浮动阅读器段落未重新核实）· 更早依据：二次评审修复（翻译高亮初始化恢复按书查询）+ code-review 修复批次（P1 生命周期收口、P2×3 定位与降级）
 
-## 资料库整屏阅读与相关知识（2026-09-08）
+## 资料库整屏阅读与相关知识（三栏 + 标签页，2026-09-13）
 
-- `FullScreenReaderPage` 为 EPUB / PDF / 网页文章及转写稿提供稳定的阅读主区，右侧挂载 `ReaderKnowledgePanel`；App 传入 `onOpenPage`，完整页跳转和返回沿用导航栈。
-- 主导航和阅读面包屑统一称「资料库」，内部 `library` / `bookId` 不变。
-- 来源笔记取可信索引 `bookIdToSources` 的全部来源；概念/实体仅取这些来源的显式出链、关系和反向链接直接一跳，去重后展示，不扩散全库。
-- 侧栏列表点击后用 `WikiMarkdown` 只读预览原文件，内部 wiki 链接在侧栏切换；可返回列表或打开完整页。异步读取随 root/页面切换取消过期结果，切换资料重置预览。
-- 桌面展开时占右侧 320px；窄屏默认收起，展开后覆盖右侧。沉浸阅读隐藏侧栏并保留展开/预览状态；列表/预览/折叠均不重挂原文；EPUB 布局调整仍由 `useEpub` 管理 CFI 恢复。
+`FullScreenReaderPage` 是 EPUB / PDF / 网页文章 / 转写稿共用的壳。**宽屏走三栏**：左边可收起的「相关知识」栏，右边是标签页阅读区，**正文是钉住的第一个标签**，左栏点开的知识页与它平级。形态与主题工作台同构——标签页那套（`pageTabs` / `usePageTabs` / `TabStrip`）是同一份代码，批 1 已把它去主题化。
+
+- **标签**：`usePageTabs('book:<bookId>', { storageKey: 'readerTabs:<bookId>', pageExists })`。正文的 `book:<id>` 是**哨兵 rel、不是 wiki 页**，所以 `pageExists` 必须对它放行——`usePageTabs` 恢复标签前有一道 `pageExists(mainRel)` 门禁，不放行就永远读不回盘上的布局。键前缀与主题工作台的 `pageTabs:` 分开，互不污染。
+- **正文子树恒挂载，只切 `hidden`**：条件卸载会让 EPUB/PDF 重挂，丢阅读位置并重新分页。
+- 左栏 `ReaderSidePanel` 皮照 `TopicSidePanel`（288px / 收起 48px、`bg-sidebar`）。**收起状态记在 `localStorage` 的 `readerSideCollapsed`，默认收起**：打开一本书首先是要读它，正文宽度优先（主题页默认展开，是因为那边主任务本来就是挑资料）。
+- 阅读区**不套主题页那种 `px-6 py-5` + 栏卡片**：主题页是「一栏卡片」，阅读器的正文是主体，套一圈内边距与边框只白白吃掉正文宽度。标签条 `border-b` 直接压在内容上方。
+- **本批不开分栏**：`TabStrip` 传 `split={false}` 且 `allowSplit={false}`（右键菜单里「分屏打开」灰掉），不接拖拽。分栏要先验证 EPUB 在连续变宽变窄下的重新分页，放在下一批。
+- **沉浸模式只在渲染层强制正文**（不动 state）：标签条一藏，若屏幕上留着知识页就没有任何切回正文的入口；退出沉浸回到原来激活的标签。
+- **窄屏（<1024px）原样退回旧形态**：正文 + 右侧 320px 的 `ReaderKnowledgePanel`（该组件保留），它内部仍是「列表 ⇄ 单页预览」两态，可返回列表或打开完整页。
+- 内容总结取可信索引 `bookIdToSources` 的全部来源；概念/实体仅取这些来源的显式出链、关系和反向链接直接一跳，去重后展示，不扩散全库。
 - 未配置目录、加载中、读取失败、部分索引失败与无关联资料分别反馈，不以旧根索引渲染当前资料。
+- 主导航和阅读面包屑统一称「资料库」，内部 `library` / `bookId` 不变。
+
+**已知的下一批要正面处理的**：① 跨 1024px 宽窄切换会换掉正文子树的父节点，EPUB 会重挂重排；② 允许分栏后正文标签若能移栏，正文同样换父节点——大概率要 portal 或把正文固定挂在一处；③ 左栏收展本身就在改正文宽度，EPUB 重新分页的防抖要先验。
 
 ## 在哪里
 
@@ -24,7 +32,9 @@
 | `src/components/PdfReader/` `ArticleReader/` `PlainTextReader.tsx` | PDF（pdfjs）/ 网页文章 / 纯文本渲染器 |
 | `src/components/SelectionActionBar/` | 选区操作条（目录）：翻译 / 灵感 / 收藏三入口 |
 | `src/components/TranslationBubble.tsx` | 翻译气泡：word/sentence/paragraph 三形态自适应 |
-| `src/components/TocPanel.tsx` | 目录浮层 |
+| `src/components/TocPanel.tsx` | 目录浮层（仅 EPUB；批 4 收进左栏） |
+| `src/components/wiki/ReaderSidePanel.tsx` | 阅读器左栏「相关知识」：内容总结 / 概念 / 实体三组，点一条开成标签 |
+| `src/components/wiki/ReaderKnowledgePanel.tsx` | 窄屏退回用的右侧知识栏（列表 ⇄ 单页预览两态） |
 
 ## YouTube 来源文章播放
 
