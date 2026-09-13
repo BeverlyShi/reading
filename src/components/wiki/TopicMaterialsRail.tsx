@@ -6,7 +6,8 @@
  *   · 资料：本主题的资料（页头 book_ids 并上正文 `[[book:]]` 引用，口径同 buildBookTopicIndex），可装进两层文件夹。
  *     资料节点展开依次是「也在：」其他主题 chip、原文、内容总结、概念 · x、实体 · x；被多个主题使用时带共享人数。
  * 资料「⋯」：打开原文 / 资料页 / 引用到文章 / 移到文件夹… / 从本主题移出；删除资料只在「全部资料」里做。
- * 「资料」组的「+」：添加已有资料… / 导入新资料 / 新建文件夹。文件夹的新建、重命名、删除、移动沿用对话框；
+ * 「资料」组的「+」：添加已有资料… / 导入新资料 / 新建文件夹。文件夹最多两层：二级文件夹的「+」里没有新建文件夹，
+ * 拖动也不许移成第三层（只限界面，存量数据不动）。文件夹的新建、重命名、删除、移动沿用对话框；
  * 资料与文件夹可拖进文件夹，拖到「资料」组标题回根目录。
  */
 
@@ -22,7 +23,7 @@ import { referencedBookIds } from '@/services/wiki/bookReference';
 import { collectBookKnowledge } from '@/services/wiki/bookKnowledge';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import {
-  deleteMaterialFolder, EMPTY_TOPIC_MATERIALS, moveTopicMaterials, saveMaterialFolder, type TopicMaterialFolder, type TopicMaterials,
+  deleteMaterialFolder, EMPTY_TOPIC_MATERIALS, exceedsFolderDepth, moveTopicMaterials, saveMaterialFolder, type TopicMaterialFolder, type TopicMaterials,
 } from '@/services/wiki/topicMaterials';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { buildKnowledgeUsage } from '@/services/topics/knowledgeUsage';
@@ -136,6 +137,7 @@ export function TopicMaterialsRail({
     if (key.startsWith('folder:')) {
       const folder = materials.folders.find(item => `folder:${item.id}` === key);
       if (!folder || folder.parentId === folderId) return null;
+      if (exceedsFolderDepth(materials, folder.id, folderId)) throw new Error('文件夹最多两层');
       return saveMaterialFolder(materials, { ...folder, parentId: folderId });
     }
     const bookId = key.slice('book:'.length);
@@ -208,9 +210,11 @@ export function TopicMaterialsRail({
                 <DropdownMenuItem className={MENU_ITEM} disabled={!onImport} onClick={() => { expandFolder(folder.id); onImport?.(folder.id); }}>
                   <Upload className="size-3.5" />导入资料
                 </DropdownMenuItem>
-                <DropdownMenuItem className={MENU_ITEM} disabled={!canOrganize} onClick={() => showDialog({ kind: 'create', parentId: folder.id })}>
-                  <FolderPlus className="size-3.5" />新建文件夹
-                </DropdownMenuItem>
+                {!exceedsFolderDepth(materials, null, folder.id) && (
+                  <DropdownMenuItem className={MENU_ITEM} disabled={!canOrganize} onClick={() => showDialog({ kind: 'create', parentId: folder.id })}>
+                    <FolderPlus className="size-3.5" />新建文件夹
+                  </DropdownMenuItem>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
             <DropdownMenu>
@@ -415,6 +419,7 @@ export function TopicMaterialsRail({
             event.preventDefault();
             if (!canOrganize || (dialog.kind !== 'create' && dialog.kind !== 'rename')) return;
             try {
+              if (dialog.kind === 'create' && exceedsFolderDepth(materials, null, dialog.parentId)) throw new Error('文件夹最多两层');
               const folder = dialog.kind === 'create' ? { id: crypto.randomUUID(), parentId: dialog.parentId, name } : { ...dialog.folder, name };
               apply(saveMaterialFolder(materials, folder));
               expandFolder(folder.parentId);

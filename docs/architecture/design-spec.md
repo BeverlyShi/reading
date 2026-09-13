@@ -1,6 +1,6 @@
 # 设计规范（Design Spec）
 
-> 最后核实：2026-09-08（Rare UI 文件夹资料卡；主题自定义 React/HTML 模块、文字编辑与环绕排版；主题文档右侧目录；主题详情灰阶分区与官方基础组件；保留顶部主导航样式例外） ｜ 版本：v1.1 ｜ 状态：功能色/类型色已定稿；品牌色统一（primary→钴蓝）已拍板未落地；深色模式逐屏走查暂缓；W 角标类型色用法已批准（BEV-329 PR2）
+> 最后核实：2026-09-13（主题书架合并：主题首页 / 资料列表 / 主题工作区 / 订阅四屏按已验收 demo 落地，资料库文件夹卡退役）· 更早核实 2026-09-08（主题自定义 React/HTML 模块、文字编辑与环绕排版；主题文档右侧目录；主题详情灰阶分区与官方基础组件；保留顶部主导航样式例外） ｜ 版本：v1.1 ｜ 状态：功能色/类型色已定稿；品牌色统一（primary→钴蓝）已拍板未落地；深色模式逐屏走查暂缓；W 角标类型色用法已批准（BEV-329 PR2）
 >
 > 完整可视化版本（含色卡/活样例）见 Claude Artifact「深度阅读 App · 设计规范」。本文件是落地代码时的单一事实源。
 > **写任何 UI、改任何颜色/字号/圆角前必读本文件；违反本规范的写法视为 bug。**
@@ -141,6 +141,8 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
 
 ## 主题详情页（2026-09-08）
 
+> 历史口径：左栏宽度、资料文件夹结构与文档卡片尺寸已被下文「主题工作区」取代，冲突处以下文为准。
+
 - 左侧资料使用 `bg-muted`，中央文档和右侧关系区使用 `bg-card` / `bg-background`；保持语义颜色，不新增全局调色板。资料文件夹只用一层展开结构，Attachment sm 的边界弱化为 `border-border/50`，长标题最多两行。
 - 中央一张官方 Card 包住完整文档，轻圆角、`ring-border/40`、无阴影；标题与正文共用内边距，不逐段卡片化。右栏用淡分隔线和间距划分。来源预览栏及顶层导航延续原行为。
 - 主题目录通过面包屑右侧的 shadcn Button 开关，展开为正文旁的实际占宽列，宽度 140–220px；正文与目录整体最大宽 1000px，收起后文档最大宽 800px。目录为简洁文字列表，层级缩进，当前章节以 primary 文字和左侧短线标记；长目录使用 ScrollArea，保持页面内布局。
@@ -148,9 +150,52 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
 - 文档 `/` 插入面板采用 shadcn base-nova Command（cmdk）：正文继续承接输入和方向键，Tiptap 提供候选与插入位置；面板展示分组、当前选中项、空结果和快捷键提示，鼠标悬停与键盘共用选中状态。
 - 交互模块作为 Tiptap 原子块嵌入正文，容器使用语义边框与背景，支持百分比宽度、独占一行及左右文字环绕；浮动作用于 React NodeView 外层。正文容器不超过 520px 时转为全宽整行。模块内容在独立 iframe 中渲染；React 格式内置浅色语义 token 并按源码生成 Tailwind 样式，HTML 格式使用作者样式。`/` 菜单「自定义模块」在块内提供代码输入与「显示」/「编辑代码」切换。React 显示态增加「编辑文字」/「完成文字编辑」，虚线标示可输入文案；当前 Timeline 的日期、标题、描述自动接入，其他模块通过 EditableText 接入，文字模式暂停作者点击交互。
 
+## 主题书架合并各屏（2026-09-13）
 
-## 资料库文件夹（2026-09-08）
+视觉唯一标准是用户已验收的 demo（`.design/topic-merge-demo/`，不入库）。demo 色值映射到语义 token：
+`#fff`→`bg-background`/`bg-card`、`#171717`→`text-foreground`、`#f5f5f5`→`bg-muted`、`#737373`→`text-muted-foreground`、
+`#e5e5e5`→`border-border`、`#fafafa`→`bg-sidebar`、`#efefef`→`bg-sidebar-accent`、`#3457D5`→`primary`。状态点用 `STATUS_DOT`，
+类型色块 `bg-type-*/12 text-type-*`，红点沿用 `bg-red-500`。通用小件：`.icon-btn` = 28px、无边框、`text-muted-foreground`，
+悬停 `bg-muted` 字变深；`.btn.sm.ghost` = 高 28、12px 字、`rounded-md`、无边框，悬停出浅底；chip = 高 22、`rounded-full bg-muted`、11px。
 
-- 首页保持平铺，资料卡采用用户确认的 [Rare UI Folder](https://www.rareui.com/components/foldercomponent) 轮廓与比例，封面嵌入三张装饰内页，标题／作者／格式／加入日期放在文件夹下方；阅读、来源页和更多操作与主按钮独立。
-- 磨砂前片、背板、玻璃高光和内部圆角／阴影为该组件的局部视觉例外，样式限定在 `components/library/folder-visual.css`，不改变全局 token。内页兜底色复用资料类型变量；组件内浅色白磨砂、`.dark` 烟灰玻璃同步提供，应用全局深色模式仍沿现状。
-- 悬停和键盘焦点改变前片 rotateX 与内页 transform，450ms 标准缓动；reduced-motion 保持静态造型。装饰层不参与焦点与朗读，主入口使用原生 button，单击直接进入空间。
+### 侧栏
+
+- 左侧常驻 `AppSidebar`，展开态底色 `bg-sidebar`，选中行 `bg-sidebar-accent`；顶部留 38px 拖拽带给 macOS 红绿灯，
+  折叠态窄栏宽于 shadcn 默认 3rem（覆盖 `--sidebar-width-icon`）。固定主题行悬停出 ×（圆角 `rounded-sm`，demo 为 4px，取就近档）。
+
+### 主题首页
+
+- 上层「资料」：两个托盘并排，栅格 `1.7fr / 1fr`；托盘 `rounded-2xl bg-muted border-border/70 p-1.5`，内层白卡 `rounded-lg bg-background`，
+  行高约 34px、行悬停 `bg-black/[0.035]`。
+- 下层「主题」与资料区之间一道分隔线；搜索框宽 220、高 32。文件夹卡栅格 `repeat(auto-fill, minmax(172px, 1fr))`，
+  文件夹高 116，标题最多两行，副标题 = 状态点 · 相对时间 ·（已固定）图钉。
+- **局部视觉例外（文件夹卡）**：背板 / 页签 `#e8eaef`、纸张、磨砂前片（`rgb(255 255 255 / 64%)` + `backdrop-filter: blur(10px) saturate(1.2)`）
+  与翻盖动效（前片 `rotateX(-16deg)`、纸张上移，450ms 标准缓动）写在 `components/topics/topicHome.css`，沿用 Rare UI 文件夹先例，
+  不改全局 token；`prefers-reduced-motion` 下去掉位移与过渡。新卡 / 改状态后的一闪高亮同在该文件。
+- 旧分组横幅 `rounded-xl border-primary/14 bg-primary/8`，13px 字。地图视图容器 `rounded-xl border`，高 `calc(100vh - 180px)`、至少 540px。
+
+### 资料列表
+
+- 工具行最小高 60（`px-6 pt-4 pb-3`）：面包屑、「未归类 | 全部」分段（`.seg`：高 32、`bg-muted` 底、选中白底轻阴影）、搜索、
+  格式 / 主题筛选 ghost 下拉（只在全部，放在排序左侧）、排序、导入。
+- 行：勾选框 + 类型色块 + 标题（未读蓝点）与「来源 · 格式」+「所在主题」chip（最多 2 个 + `+N`）+ 日期；悬停出 阅读 / 放进主题 / ⋯。
+- 选中浮条：底部居中 `rounded-xl border bg-background`，阴影 `0 12px 32px rgba(0,0,0,.14)`，出现动画 300ms，`motion-reduce` 下关闭。
+
+### 主题工作区
+
+- 左栏宽 296、`bg-muted`、右边框，收起为 46px 窄条；树节点、组标题、「也在：」chip 照 demo `.grp .node .kids .also`。分栏之间是细分隔线。
+- 头部状态胶囊高 26，下拉宽 196；目录开关在状态胶囊左侧。
+- 文档卡片（`DocCard`）：外层白底，留白 24 / 28 / 110；卡片最大宽 760 居中、`rounded-xl`（14）、1px 描边、内边距 28 / 36 / 40；
+  标题 20px / 700，元信息 chip 行。原文信息条 `rounded-lg bg-muted`。
+- **共享页横幅**：只读态 `border-black/[0.06] bg-muted/70`；编辑态走功能色 warning 的暖色警示（`border-warning/35 bg-warning/10`，
+  文字取 warning 与黑色混合），正文加 1.5px 虚线 `outline-warning/55` 外框。这是「功能色只以彩点 + 灰字出现」的局部例外：
+  编辑共享页是需要警示的状态，不是装饰。
+
+### 订阅
+
+- 左栏宽 248、`bg-sidebar`、右边框 `border-border/40`；标题行「订阅」16px/600 + 添加来源 `.icon-btn`。源行 = rss 图标 + 名称 + 红点，
+  悬停出 ⋯；底部「管理订阅源」。
+- 列表是通栏：标题行（当前源名 / 全部条目 + 刷新、全部标记已看两枚 ghost 按钮）下面一道线，条目平铺；行悬停加很淡的底色
+  （demo 行不可点，这里可点开正文）。
+- 「收录 ⌄」分裂按钮：两段 `h-7` 实心 primary 相连、中间 30% 白分隔（`.split`）；「✓ 已收录到 X」12px `text-muted-foreground`，
+  主题名 `text-foreground font-medium`，可点开资料页。

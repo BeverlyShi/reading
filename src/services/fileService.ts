@@ -4,7 +4,7 @@ import { isTauri } from './env';
 // ── 受支持的导入扩展名（BEV-214）──────────────────────────────────────────────
 // 文本类（走 epub/pdf/txt 解析器）+ 媒体类（走 MediaParser 转写）。冷门容器（mkv/webm 等）
 // 不在此列 → 文件对话框不展示；万一经浏览器 accept/拖拽混入，由 ImportModal 用 isSupportedImportPath 拦下并提示。
-// txt 复用 article 格式落库（见 parsers/txt.ts），书架导入弹窗与对话内导入同步解锁。
+// txt 复用 article 格式落库（见 parsers/txt.ts），导入弹窗与对话内导入同步解锁。
 export const BOOK_EXTENSIONS = ['epub', 'pdf', 'txt'] as const;
 export const MEDIA_EXTENSIONS = ['mp4', 'mov', 'm4a', 'mp3', 'wav'] as const;
 export const SUPPORTED_IMPORT_EXTENSIONS: readonly string[] = [...BOOK_EXTENSIONS, ...MEDIA_EXTENSIONS];

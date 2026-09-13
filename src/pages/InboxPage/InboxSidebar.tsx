@@ -150,9 +150,16 @@ export function InboxSidebar({ feeds, totalCount, unseenIds, selectedFeedId, man
       <div className="flex shrink-0 items-center gap-2 pt-4 pr-3 pb-2.5 pl-[18px]">
         <h2 className="text-base font-semibold">订阅</h2>
         <span className="flex-1" />
-        <Button variant="ghost" size="icon-sm" title="添加来源" aria-label="添加来源" onClick={onAddSource}>
+        {/* .icon-btn：28px、无边框、muted，悬停浅底字变深 */}
+        <button
+          type="button"
+          title="添加来源"
+          aria-label="添加来源"
+          onClick={onAddSource}
+          className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
           <Plus className="size-[15px]" />
-        </Button>
+        </button>
       </div>
       <ScrollArea className="min-h-0 flex-1">
         <SidebarMenu className="gap-0">

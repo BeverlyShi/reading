@@ -1,11 +1,11 @@
 /**
- * AppTopBar — 资料库/阅读这条流程的常驻统一顶栏
+ * AppTopBar — 阅读流程的常驻统一顶栏
  *
- * 资料库与阅读页共用这一个顶栏 DOM（挂在 App 上，切页不重建），所以「‹ 资料库 / 书名」
+ * 各阅读页共用这一个顶栏 DOM（挂在 App 上，切页不重建），所以面包屑
  * 几段在切页时原地不动——位置稳定是结构保证，不靠两处样式对齐。
  *
  * 左边面包屑由导航状态（scene + bookId）直接算；右边动作区是一块空槽，
- * 由当前页面 portal 进来（资料库注入排序/导入，EPUB 注入目录与设置，见 appTopBarStore）。
+ * 由当前页面 portal 进来（EPUB 注入目录与设置，见 appTopBarStore）。
  */
 
 import { useCallback, useMemo } from 'react';

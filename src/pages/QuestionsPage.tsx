@@ -107,7 +107,7 @@ export function QuestionsPage({ onOpenPage, onOpenMaterials, onOpenBookSpace, on
   const entries = useMemo<TopicEntry[]>(() => index.byType.question
     .map(page => ({
       page,
-      materials: topicMaterialBookIds(page, index, books).map(id => booksById.get(id)!),
+      materials: topicMaterialBookIds(page, books).map(id => booksById.get(id)!),
       outputCount: topicOutputs(index, page.rel).length,
     }))
     .sort((a, b) => (b.page.mtimeMs ?? -Infinity) - (a.page.mtimeMs ?? -Infinity)),
@@ -209,7 +209,7 @@ export function QuestionsPage({ onOpenPage, onOpenMaterials, onOpenBookSpace, on
     return {
       title: deleting.title,
       outputs: exclusiveTopicOutputs(index, deleting.rel).length,
-      materials: topicMaterialBookIds(deleting, index, books).length,
+      materials: topicMaterialBookIds(deleting, books).length,
       exclusive: exclusiveTopicBookIds(deleting, index, books).length,
     };
   }, [deleting, index, books]);

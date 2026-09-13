@@ -1,5 +1,5 @@
 /**
- * InboxPage — 资料库订阅档的三种视图（PRD §3.2）。
+ * InboxPage — 「订阅」一级页的三种视图（PRD §3.2；主题书架合并后订阅独立成一级导航）。
  *
  * 形状照原型 feeds.js：左边一栏筛选器，右边列表。左栏只改过滤条件不换页，
  * 条目点开也只换右栏内容（见 FeedItemReaderPane），左栏一直在。
@@ -24,6 +24,9 @@ import { InboxSidebar } from './InboxSidebar';
 import { InboxList } from './InboxList';
 import { FeedManagerPane } from './FeedManagerPane';
 import { FeedItemReaderPane } from './FeedItemReaderPane';
+
+/** 列表工具行的「刷新」「全部标记已看」：照原型 `.btn.sm.ghost`，无边框、#525252 字，悬停浅底字变深 */
+const TOOL_BTN = 'border-0 rounded-md px-2.5 text-xs font-medium text-foreground/80 hover:bg-muted hover:text-foreground';
 
 export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, onOpenInbox, onOpenBookSpace, onOpenSavedBook }: {
   /** list = 条目列表；manager = 订阅源管理；item = 条目正文（左栏三种视图都在）。 */
@@ -91,10 +94,11 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
           <div data-tauri-drag-region className="flex min-h-[60px] shrink-0 items-center gap-2 px-6 pt-4 pb-3">
             <h1 className="mr-1.5 min-w-0 truncate text-base font-semibold">{selectedFeed?.title ?? '全部条目'}</h1>
             <span className="flex-1" />
-            <Button variant="ghost" size="sm" disabled={loading} onClick={() => void refreshNow()}>
+            {/* .btn.sm.ghost：无边框，悬停出浅底 */}
+            <Button variant="ghost" size="sm" className={TOOL_BTN} disabled={loading} onClick={() => void refreshNow()}>
               <RefreshCw className={cn(loading && 'animate-spin')} />刷新
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => void markAllSeen()}>全部标记已看</Button>
+            <Button variant="ghost" size="sm" className={TOOL_BTN} onClick={() => void markAllSeen()}>全部标记已看</Button>
           </div>
           <div className="flex min-h-0 flex-1 flex-col border-t border-border">
             <InboxList

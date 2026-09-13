@@ -32,6 +32,7 @@ import { useBookStore } from '@/stores/bookStore';
 import { pinTopic, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
+import { discardWikiWrites } from '@/components/wiki/useWikiAutoSave';
 import { WikiEditor, type WikiEditorHandle } from '@/components/wiki/WikiEditor';
 import { WikiReadingView } from '@/components/wiki/WikiReadingView';
 import { useOpenPeekOrNavigate } from '@/components/wiki/peekContext';
@@ -94,8 +95,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const books = useBookStore(state => state.books);
   const loadBooks = useBookStore(state => state.loadBooks);
   const pins = useTopicPinsStore(state => state.pins);
-  // 应用默认从主题页启动，引用资料不能依赖用户先访问一次资料库。
-  useEffect(() => { void loadBooks().catch(() => toast.error('资料库读取失败，请重新打开主题重试')); }, [loadBooks]);
+  // 应用默认从主题页启动，引用资料不能依赖用户先访问一次资料列表。
+  useEffect(() => { void loadBooks().catch(() => toast.error('资料读取失败，请重新打开主题重试')); }, [loadBooks]);
   const displayIndex = useTopicDraftIndex(index, rel,
     page?.type === 'question' && !loading && !error && editable ? doc.fullText : null);
   const displayPage = displayIndex.byRel.get(rel);
@@ -258,6 +259,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             workspace.closeTabs(tabRel => tabRel === outputRel);
             void (async () => {
               try {
+                // 关标签会触发卸载保存：先让这一页欠着的保存作废、在路上的写完，删掉之后才不会被写回来
+                await discardWikiWrites(root, outputRel);
                 await deleteFile(root, outputRel);
                 await refreshAll();
               } catch (e) {
@@ -295,7 +298,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const deleteTarget = deleting && displayPage ? {
     title: displayPage.title,
     outputs: exclusiveTopicOutputs(index, rel).length,
-    materials: topicMaterialBookIds(displayPage, displayIndex, books).length,
+    materials: topicMaterialBookIds(displayPage, books).length,
     exclusive: exclusiveTopicBookIds(displayPage, displayIndex, books).length,
   } : null;
 

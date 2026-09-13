@@ -48,7 +48,8 @@ const state = vi.hoisted(() => {
     refreshTree: vi.fn(async () => { state.calls.push('refreshTree'); }),
     refreshIndex: vi.fn(async () => { state.calls.push('refreshIndex'); }),
     createTopicOutput: vi.fn(async () => '输出/未命名产出.md'),
-    deleteFile: vi.fn(async () => {}),
+    deleteFile: vi.fn(async () => { state.calls.push('deleteFile'); }),
+    discardWikiWrites: vi.fn(async () => { state.calls.push('discardWikiWrites'); }),
     workspace: {
       openPeek: vi.fn(), openNote: vi.fn(), closeTabs: vi.fn(), revealMaterials: vi.fn(),
       activeRel: null, outlineOpen: false, toggleOutline: vi.fn(),
@@ -68,6 +69,7 @@ const loadBooks = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('@/stores/bookStore', () => ({ useBookStore: (select: (value: { books: Book[]; loadBooks: typeof loadBooks }) => unknown) => select({ books: state.books, loadBooks }) }));
 vi.mock('@/services/topics/createOutput', () => ({ createTopicOutput: state.createTopicOutput }));
 vi.mock('@/services/wiki/wikiService', () => ({ deleteFile: state.deleteFile }));
+vi.mock('@/components/wiki/useWikiAutoSave', () => ({ discardWikiWrites: state.discardWikiWrites }));
 
 vi.mock('sonner', () => ({ toast: state.toast }));
 vi.mock('@/stores/wikiStore', () => ({ useWikiStore: wikiStore }));
@@ -142,6 +144,7 @@ beforeEach(() => {
   state.calls = [];
   state.createTopicOutput.mockClear();
   state.deleteFile.mockClear();
+  state.discardWikiWrites.mockClear();
   for (const fn of ['openPeek', 'openNote', 'closeTabs', 'revealMaterials', 'toggleOutline'] as const) state.workspace[fn].mockReset();
   localStorage.clear();
   useTopicPinsStore.setState({ pins: {}, topicsOpen: false });
@@ -420,7 +423,7 @@ describe('WikiPage · 主题工作区资料', () => {
     expect(state.doc.setBookIds).toHaveBeenLastCalledWith(['existing']);
   });
 
-  it('新建产出：落盘后先刷新树与索引再开标签、左栏切回资料；撤销关标签并删文件', async () => {
+  it('新建产出：落盘后先刷新树与索引再开标签、左栏切回资料；撤销关标签、先作废欠着的保存再删文件', async () => {
     state.workspace.openPeek.mockImplementation(() => { state.calls.push('openPeek'); });
     render(<WikiPageView {...props()} />);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '新建产出' })); });
@@ -434,5 +437,8 @@ describe('WikiPage · 主题工作区资料', () => {
     const match = state.workspace.closeTabs.mock.lastCall?.[0] as (rel: string) => boolean;
     expect(match('输出/未命名产出.md')).toBe(true);
     await waitFor(() => expect(state.deleteFile).toHaveBeenCalledWith(state.root, '输出/未命名产出.md'));
+    expect(state.discardWikiWrites).toHaveBeenCalledWith(state.root, '输出/未命名产出.md');
+    expect(state.calls.indexOf('discardWikiWrites')).toBeGreaterThan(-1);
+    expect(state.calls.indexOf('discardWikiWrites')).toBeLessThan(state.calls.indexOf('deleteFile'));
   });
 });

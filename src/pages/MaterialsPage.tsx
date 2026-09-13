@@ -28,7 +28,7 @@ import { Button } from '@/components/ui/button';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { LibraryFilterChips, LibraryFilterMenu, type LibraryFilterChip } from '@/components/library/LibraryFilters';
+import { LibraryFilterChips, LibraryFilterMenu, type LibraryFilterChip } from '@/components/materials/LibraryFilters';
 import { AssignTopicsDialog, CheckBox, NewTopicWithBooksDialog } from '@/components/topics/AssignTopicsDialog';
 import { FormatTile, StatusDot } from '@/components/topics/topicVisuals';
 import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';

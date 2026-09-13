@@ -27,7 +27,7 @@ interface SelectionActionBarProps {
   isTranslating?: boolean;
   onTranslate: () => void;
   onSave: () => void;
-  /** 操作条旁边的一句灰字提示（收件箱用它说明「高亮后自动收进资料库」）；不给就不显示。 */
+  /** 操作条旁边的一句灰字提示（收件箱用它说明「高亮后自动收录到未归类」）；不给就不显示。 */
   hint?: string;
 }
 

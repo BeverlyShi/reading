@@ -95,7 +95,7 @@ describe('ImportModal', () => {
     expect(state.onOpenChange).not.toHaveBeenCalled();
   });
 
-  it('onImported 失败时提示已导入资料库但关联失败，不提示导入失败', async () => {
+  it('onImported 失败时提示已导入到未归类但关联失败，不提示导入失败', async () => {
     state.pickBookFiles.mockResolvedValue([source('/one.epub')]);
     state.importBooks.mockResolvedValue([imported('book-one')]);
     const onImported = vi.fn().mockRejectedValue(new Error('关联服务不可用'));
@@ -103,7 +103,7 @@ describe('ImportModal', () => {
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /点击选择文件/ })); });
 
-    await waitFor(() => expect(state.toast.error).toHaveBeenCalledWith(expect.stringContaining('已导入资料库')));
+    await waitFor(() => expect(state.toast.error).toHaveBeenCalledWith(expect.stringContaining('已导入到「未归类」')));
     expect(state.toast.error).not.toHaveBeenCalledWith('导入失败，请重试');
   });
 });

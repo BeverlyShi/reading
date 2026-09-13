@@ -9,6 +9,9 @@
  *
  * 待落盘/待提交都记在 ref 里，且带着当时的 root+rel——换页面时 flush 的是**上一页**，
  * 拿当前 props 会把上一页的正文写进新页面。
+ *
+ * 文件要被删掉时（新建产出的撤销），先 discardWikiWrites：各实例手里欠着的这一页作废、以后也不再写它，
+ * 已经发出去的写盘等它落完再删——否则关标签时的卸载 flush 会把刚删的文件重新写出来。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -26,6 +29,24 @@ interface PendingWrite {
   root: string;
   rel: string;
   text: string;
+}
+
+const writeKey = (root: string, rel: string) => `${root}\u0000${rel}`;
+
+/** 各实例的「作废这一页」回调；实例卸载后仍可能有写盘在路上，那部分记在 inflightWrites 里 */
+const discarders = new Set<(key: string) => void>();
+const inflightWrites = new Map<string, Set<Promise<void>>>();
+
+/**
+ * 作废某一页所有欠着的自动保存：待落盘的丢掉，之后这些实例也不再写它；已经在写的等它写完。
+ * resolve 之后再删文件，就不会有保存把文件重新写出来。
+ */
+export async function discardWikiWrites(root: string, rel: string): Promise<void> {
+  const key = writeKey(root, rel);
+  for (const discard of discarders) discard(key);
+  for (let pending = inflightWrites.get(key); pending?.size; pending = inflightWrites.get(key)) {
+    await Promise.allSettled([...pending]);
+  }
 }
 
 export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, onSaved }: {
@@ -53,6 +74,8 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onSavedRef = useRef({ root, rel, onSaved });
   onSavedRef.current = { root, rel, onSaved };
+  /** 已作废的页：这个实例再也不写它们 */
+  const discarded = useRef(new Set<string>());
 
   const clearTimers = useCallback(() => {
     if (writeTimer.current) { clearTimeout(writeTimer.current); writeTimer.current = null; }
@@ -73,6 +96,8 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
     const job = pendingWrite.current;
     if (!job) return;
     pendingWrite.current = null;
+    const key = writeKey(job.root, job.rel);
+    if (discarded.current.has(key)) return;
     setState('saving');
     const task = (async () => {
       try {
@@ -95,7 +120,12 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
       }
     })();
     writing.current = task;
+    const inflight = inflightWrites.get(key) ?? new Set<Promise<void>>();
+    inflight.add(task);
+    inflightWrites.set(key, inflight);
     await task;
+    inflight.delete(task);
+    if (inflight.size === 0 && inflightWrites.get(key) === inflight) inflightWrites.delete(key);
     if (writing.current === task) writing.current = null;
   }, [doCommit]);
 
@@ -106,12 +136,27 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
     return pendingWrite.current === null;
   }, [clearTimers, doWrite, doCommit]);
 
+  useEffect(() => {
+    const discard = (key: string) => {
+      discarded.current.add(key);
+      const job = pendingWrite.current;
+      if (job && writeKey(job.root, job.rel) === key) {
+        pendingWrite.current = null;
+        if (writeTimer.current) { clearTimeout(writeTimer.current); writeTimer.current = null; }
+      }
+      const commit = pendingCommit.current;
+      if (commit && writeKey(commit.root, commit.rel) === key) pendingCommit.current = null;
+    };
+    discarders.add(discard);
+    return () => { discarders.delete(discard); };
+  }, []);
+
   // 状态属于当前页；上一页的异步保存可能仍在收尾。
   useEffect(() => { setState('saved'); }, [root, rel]);
 
   // 内容变了就排一次落盘；期间继续敲字只是把闹钟往后推
   useEffect(() => {
-    if (!enabled || !root || text === baseline) return;
+    if (!enabled || !root || text === baseline || discarded.current.has(writeKey(root, rel))) return;
     // 先记下来再看要不要排闹钟：暂缓期间内容一样记着，flush 时照样写得出去
     pendingWrite.current = { root, rel, text };
     setState('pending');

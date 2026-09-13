@@ -1,7 +1,7 @@
 /**
  * topicStats — 主题首页要的派生数：主题的资料、产出、未归类，以及卡片上的相对时间。
  *
- * 纯函数吃全库索引与书库，不碰盘。归属口径与侧栏、书架筛选同一份（见 buildBookTopicIndex）：
+ * 纯函数吃全库索引与书库，不碰盘。归属口径与侧栏、资料列表的主题筛选同一份（见 buildBookTopicIndex）：
  * 主题的资料 = 页头 book_ids 并上正文 `[[book:]]` 引用；产出 = 链到这一页的输出文档。
  */
 
@@ -10,7 +10,7 @@ import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 
 /** 该主题的资料书 id：显式关联在前、正文引用在后，去重，只留书库里还在的书 */
-export function topicMaterialBookIds(page: WikiPage, _index: WikiIndex, books: Array<{ id: string }>): string[] {
+export function topicMaterialBookIds(page: WikiPage, books: Array<{ id: string }>): string[] {
   const existing = new Set(books.map(book => book.id));
   return [...new Set([...(page.bookIds ?? []), ...referencedBookIds(page.linkNames)])]
     .filter(id => existing.has(id));
@@ -35,7 +35,7 @@ export function exclusiveTopicOutputs(index: WikiIndex, topicRel: string): WikiP
 /** 该主题的资料里只属于它一个主题的书：主题删掉后会回到未归类 */
 export function exclusiveTopicBookIds(page: WikiPage, index: WikiIndex, books: Array<{ id: string }>): string[] {
   const bookTopics = buildBookTopicIndex(index);
-  return topicMaterialBookIds(page, index, books).filter(id => (bookTopics.get(id)?.length ?? 0) <= 1);
+  return topicMaterialBookIds(page, books).filter(id => (bookTopics.get(id)?.length ?? 0) <= 1);
 }
 
 /** 不属于任何主题的资料 */

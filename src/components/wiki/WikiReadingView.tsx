@@ -264,7 +264,7 @@ function PageHeader({ page, names, onOpenPage }: {
 function TopicNoteHeader({ page, index }: { page: WikiPage; index: WikiIndex }) {
   const books = useBookStore(s => s.books);
   const status = (page.status ?? '未解答') as QuestionStatus;
-  const materials = topicMaterialBookIds(page, index, books).length;
+  const materials = topicMaterialBookIds(page, books).length;
   const outputs = topicOutputs(index, page.rel).length;
   const edited = formatRelativeEdited(page.mtimeMs);
   return (
@@ -455,7 +455,7 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
 }
 
 /**
- * 来源页页头的「回原文」：这一页是从资料库里那本原文提炼出来的，一键跳回去读。
+ * 来源页页头的「回原文」：这一页是从那份资料的原文提炼出来的，一键跳回去读。
  * 书已被删掉（查得到 id 查不到书）就退成灰态文字，不给点。
  */
 function BookBacklink({ bookId, onOpenBook }: {

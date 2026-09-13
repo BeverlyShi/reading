@@ -46,7 +46,7 @@ interface BookStore {
     sources: ParseSource[],
     onDeepParseError?: (bookId: string, error: string) => void,
     /**
-     * AI 归类结果旁路（对话内导入用）：书架侧只要「落组动效」，applyClassifyResult 已经全包了；
+     * AI 归类结果旁路（对话内导入用）：界面侧只要「落组动效」，applyClassifyResult 已经全包了；
      * 但对话里要把主题名说给用户听，得在同一处把结果原样递出来。旁路而非替代——
      * applyClassifyResult 照常先跑，这里只是多一个观察者，抛错不影响归类落地。
      */

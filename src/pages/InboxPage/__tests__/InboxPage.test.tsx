@@ -223,7 +223,7 @@ describe('已收录标签', () => {
       topic('questions/短.md', '短主题', ['b1']),
     ]);
     rerender(<InboxPage view="list" {...handlers} />);
-    expect(tag()).toHaveTextContent('已收录到 「一二三四五六七八九十…」等 2 个主题');
+    expect(tag()).toHaveTextContent('已收录到 「一二三四五六七八九十…」 等 2 个主题');
 
     fireEvent.click(tag());
     expect(handlers.onOpenBookSpace).toHaveBeenCalledWith('b1');

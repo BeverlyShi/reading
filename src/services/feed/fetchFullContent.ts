@@ -1,7 +1,7 @@
 /**
  * feed/fetchFullContent.ts — 按原文地址抓一篇全文（只给摘要的源在阅读页现抓）。
  *
- * 不自己解析：直接借资料库导入那条链路的 ArticleParser（Readability + 白名单消毒，
+ * 不自己解析：直接借资料导入那条链路的 ArticleParser（Readability + 白名单消毒，
  * 知乎 / X 的特例也一并吃下），拿它 quickParse 出来的 rawText——那已经是消过毒的 HTML。
  *
  * ArticleParser 拖着 readability、DOM 处理一起进来，静态引它会把整条收件箱链路（连只读

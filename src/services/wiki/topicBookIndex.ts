@@ -2,7 +2,7 @@
  * topicBookIndex — 「这本书被收进了哪些学习主题」的反向索引。
  *
  * 主题页那边的口径是显式关联（bookIds）加正文里 `[[book:…]]` 引用到的书（见
- * TopicMaterialsRail 的资料栏），书架筛选要跟它对齐，否则同一本书在两处归属会打架。
+ * TopicMaterialsRail 的资料栏），资料列表的主题筛选要跟它对齐，否则同一本书在两处归属会打架。
  * 纯函数吃全库索引，不碰盘、不碰旧的 SQLite topic 分组。
  */
 

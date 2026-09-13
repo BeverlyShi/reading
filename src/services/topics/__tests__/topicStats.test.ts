@@ -22,7 +22,7 @@ describe('topicMaterialBookIds', () => {
       'questions/甲.md': { text: `${head(['b1', 'b2', 'gone'])}见 [[book:b3]] 和 [[book:b1]]` },
     });
     const page = index.byRel.get('questions/甲.md')!;
-    expect(topicMaterialBookIds(page, index, [{ id: 'b1' }, { id: 'b2' }, { id: 'b3' }])).toEqual(['b1', 'b2', 'b3']);
+    expect(topicMaterialBookIds(page, [{ id: 'b1' }, { id: 'b2' }, { id: 'b3' }])).toEqual(['b1', 'b2', 'b3']);
   });
 });
 

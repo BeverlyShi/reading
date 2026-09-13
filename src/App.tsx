@@ -154,7 +154,7 @@ function App() {
     nav.push({ page: 'feedManager' });
   }, [nav, view.page]);
 
-  // 一划即收：条目收进资料库后原地换成资料阅读器（replace，不留「刚才那条 feed 条目」这一层）。
+  // 一划即收：条目收录（落到未归类）后原地换成资料阅读器（replace，不留「刚才那条 feed 条目」这一层）。
   const openSavedFeedBook = useCallback((bookId: string) => {
     nav.replace({ page: 'reader', bookId });
   }, [nav]);

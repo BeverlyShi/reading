@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { buildWikiIndex } from '@/services/wiki/wikiIndex';
 import { buildNameIndex } from '@/services/wiki/pageView';
-import { renameTopic, rewriteLinkInner, rewriteMarkdownLinks } from '../renameTopic';
+import { renameTopic, rewriteFrontmatterRelations, rewriteLinkInner, rewriteMarkdownLinks } from '../renameTopic';
 
 const fs = vi.hoisted(() => ({ files: new Map<string, string>(), markUserEdit: vi.fn(async () => {}) }));
 
@@ -60,7 +60,89 @@ describe('rewriteMarkdownLinks', () => {
   });
 });
 
+describe('rewriteMarkdownLinks · markdown 链接', () => {
+  const matches = (target: string) => /(^|\/)旧 主题(\.md)?$/.test(target) || /(^|\/)旧主题(\.md)?$/.test(target);
+  it.each([
+    ['[文字](questions/旧主题.md)', '[文字](questions/新 主题.md)'],
+    ['[文字](../questions/旧主题.md#小节 "提示")', '[文字](../questions/新 主题.md#小节 "提示")'],
+    ['[文字](questions/%E6%97%A7%E4%B8%BB%E9%A2%98.md)', '[文字](questions/%E6%96%B0%20%E4%B8%BB%E9%A2%98.md)'],
+    ['[文字](questions/旧%20主题.md)', '[文字](questions/新%20主题.md)'],
+    ['[文字](<questions/旧 主题.md>)', '[文字](<questions/新 主题.md>)'],
+    ['[文字](questions/旧 主题.md)', '[文字](questions/新 主题.md)'],
+    ['[外链](https://x.com/旧主题.md) [别的](questions/别的.md) `[码](questions/旧主题.md)`', '[外链](https://x.com/旧主题.md) [别的](questions/别的.md) `[码](questions/旧主题.md)`'],
+  ])('%s', (text, expected) => {
+    expect(rewriteMarkdownLinks(text, matches, 'questions/新 主题.md')).toBe(expected);
+  });
+});
+
+describe('rewriteFrontmatterRelations', () => {
+  const matches = (inner: string) => /^(\[\[)?(questions\/)?旧主题(\.md)?(#[^|]*)?(\|.*)?(\]\])?$/.test(inner);
+  it('relations 各字段：标题换标题、路径换路径，引号、注释、其他字段与正文原样', () => {
+    const text = [
+      '---',
+      'status: 未解答',
+      'merged_from: 旧主题',
+      'relations:',
+      '  parent:',
+      '    - 旧主题',
+      '    - "questions/旧主题.md" # 带路径',
+      '  children: [旧主题, 别的]',
+      '  related: "[[旧主题|别名]]"',
+      '  depends_on:',
+      "    - 'questions/旧主题'",
+      '  conflicts_with: []',
+      '  unknown:',
+      '    - 旧主题',
+      '---',
+      '',
+      '正文 parent: 旧主题',
+    ].join('\r\n');
+    const out = rewriteFrontmatterRelations(text, matches, 'questions/新主题.md');
+    expect(out).toBe([
+      '---',
+      'status: 未解答',
+      'merged_from: 旧主题',
+      'relations:',
+      '  parent:',
+      '    - 新主题',
+      '    - "questions/新主题.md" # 带路径',
+      '  children: [新主题, 别的]',
+      '  related: "[[新主题|别名]]"',
+      '  depends_on:',
+      "    - 'questions/新主题'",
+      '  conflicts_with: []',
+      '  unknown:',
+      '    - 旧主题',
+      '---',
+      '',
+      '正文 parent: 旧主题',
+    ].join('\r\n'));
+  });
+
+  it('没有页头原样返回', () => {
+    expect(rewriteFrontmatterRelations('relations:\n  parent: 旧主题', matches, 'questions/新主题.md')).toBe('relations:\n  parent: 旧主题');
+  });
+});
+
 describe('renameTopic', () => {
+  it('页头 relations 与 markdown 链接也跟着改（含原生主题的页头与 link 标记）', async () => {
+    fs.files.set('questions/旧 主题.md', nativeTopic([]));
+    fs.files.set('concepts/概念.md', '---\nrelations:\n  parent:\n    - 旧 主题\n  related: [questions/旧 主题.md]\n---\n\n见 [这里](../questions/旧%20主题.md) 与 [那里](<questions/旧 主题.md#^abc>)');
+    const native = parseNativeTopic(nativeTopic([]))!;
+    fs.files.set('questions/子.md', serializeNativeTopic({
+      ...native,
+      head: '---\nstatus: 未解答\nrelations:\n  parent: "[[旧 主题]]"\n---\n\n',
+      doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '链接', marks: [{ type: 'link', attrs: { href: 'questions/旧%20主题.md' } }] }] }] },
+    }));
+
+    await renameTopic('/wiki', await index(), 'questions/旧 主题.md', '新 主题');
+
+    expect(fs.files.get('concepts/概念.md')).toBe('---\nrelations:\n  parent:\n    - 新 主题\n  related: [questions/新 主题.md]\n---\n\n见 [这里](../questions/新%20主题.md) 与 [那里](<questions/新 主题.md#^abc>)');
+    const child = parseNativeTopic(fs.files.get('questions/子.md')!)!;
+    expect(child.head).toBe('---\nstatus: 未解答\nrelations:\n  parent: "[[新 主题]]"\n---\n\n');
+    expect(child.doc.content![0].content![0].marks).toEqual([{ type: 'link', attrs: { href: 'questions/新%20主题.md' } }]);
+  });
+
   it('新建 + 删旧，改写 markdown 页与原生主题里指向旧主题的各种写法，记人工编辑，搬标签布局', async () => {
     fs.files.set('questions/旧主题.md', nativeTopic([]));
     fs.files.set('concepts/概念.md', '---\n---\n\n见 [[旧主题]]、[[questions/旧主题.md|别名]]、[[旧主题#^abc123]]，`[[旧主题]]` 不动');

@@ -3,7 +3,7 @@
  *
  * 阅读器、翻译、打开外链全部打桩；条目不给正文也不给链接，免得触发现抓全文。
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Feed, FeedItem } from '@/services/feed/types';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   saveWithOrigin: vi.fn(),
   loadBooks: vi.fn(async () => {}),
   toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
+  dialogClose: () => {},
 }));
 
 vi.mock('sonner', () => ({ toast: state.toast }));
@@ -50,8 +51,10 @@ vi.mock('@/stores/wikiIndexStore', () => ({
   ),
 }));
 vi.mock('@/components/topics/AssignTopicsDialog', () => ({
-  AssignTopicsDialog: ({ bookIds }: { bookIds: string[] | null }) =>
-    (bookIds ? <div role="dialog" aria-label="放进主题">{bookIds.join(',')}</div> : null),
+  AssignTopicsDialog: ({ bookIds, onOpenChange }: { bookIds: string[] | null; onOpenChange: (open: boolean) => void }) => {
+    state.dialogClose = () => act(() => onOpenChange(false));
+    return bookIds ? <div role="dialog" aria-label="放进主题">{bookIds.join(',')}</div> : null;
+  },
 }));
 
 const FEED: Feed = {
@@ -65,7 +68,8 @@ const item = (patch: Partial<FeedItem> = {}): FeedItem => ({
 const handlers = {
   onOpenItem: vi.fn(), onOpenInbox: vi.fn(), onOpenBookSpace: vi.fn(), onOpenSavedBook: vi.fn(),
 };
-const renderPane = () => render(<FeedItemReaderPane itemId="i1" prevId={null} nextId={null} {...handlers} />);
+const renderPane = (ids: { prevId?: string | null; nextId?: string | null } = {}) =>
+  render(<FeedItemReaderPane itemId="i1" prevId={ids.prevId ?? null} nextId={ids.nextId ?? null} {...handlers} />);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -108,5 +112,32 @@ describe('正文面板的收录', () => {
     expect(screen.getByRole('button', { name: '上一篇' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '忽略' })).toBeInTheDocument();
     expect(screen.getAllByText('少数派').length).toBeGreaterThan(0);
+  });
+
+  it('收录菜单或放进主题弹窗开着时，j/k、←/→ 不翻篇、空格不滚正文；关掉之后恢复', async () => {
+    renderPane({ prevId: 'i0', nextId: 'i2' });
+    const pane = screen.getByRole('button', { name: '上一篇' }).closest('[tabindex="-1"]') as HTMLElement;
+    const press = (key: string) => fireEvent.keyDown(pane, { key });
+
+    fireEvent.click(screen.getByRole('button', { name: '收录到…' }));
+    await screen.findByRole('menuitem', { name: '收录到主题…' });
+    for (const key of ['j', 'k', 'ArrowRight', 'ArrowLeft']) press(key);
+    expect(press(' ')).toBe(false);
+    expect(handlers.onOpenItem).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('menuitem', { name: '收录到主题…' }));
+    await screen.findByRole('dialog', { name: '放进主题' });
+    await waitFor(() => expect(screen.queryByRole('menuitem', { name: '收录到主题…' })).not.toBeInTheDocument());
+    for (const key of ['j', 'k', 'ArrowRight', 'ArrowLeft']) press(key);
+    expect(press(' ')).toBe(false);
+    expect(handlers.onOpenItem).not.toHaveBeenCalled();
+
+    state.dialogClose();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '放进主题' })).not.toBeInTheDocument());
+    expect(press(' ')).toBe(true);
+    press('j');
+    expect(handlers.onOpenItem).toHaveBeenLastCalledWith('i2');
+    press('ArrowLeft');
+    expect(handlers.onOpenItem).toHaveBeenLastCalledWith('i0');
   });
 });

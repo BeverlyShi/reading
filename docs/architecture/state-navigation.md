@@ -1,6 +1,6 @@
 # 状态管理、Hooks 与页面导航
 
-> 最后核实：2026-09-10（主题工作区改浏览器式页面标签页（标签／两栏分屏／拖拽／右键／快捷键／按主题持久化）；跨页复制统一带出处角标（只读源页写块 id、待审查页提示、列表项可引用）；主题引用菜单按主题／资料库分组；资料文件夹按书级去重并按标题搜索；完整资料 submenu 与命中关键词高亮；原书、来源、概念、实体叶项；跨页复制出处的标准 HTML 后备；主题两级资料引用与按书归组；主题多层资料文件树拖拽与按文件夹导入；资料库文件夹空间与保存导航保护；主题跨页链接显示；主题草稿关系实时更新；主题自定义 React/HTML 模块、文字编辑与环绕排版；主题原生文档；主题文档右侧目录与 ReUI Scrollspy；主题/资料库双入口与阅读知识侧栏；主题详情面包屑返回；主题看板列头新建与卡片状态/删除菜单；主题侧栏合并资料/关系与同排收起按钮，删除主题独立顶栏与笔记页头学习状态，资料条目单行与三点菜单；保留红绿灯几何校正） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
+> 最后核实：2026-09-13（主题书架合并：一级导航改为主题 / 订阅 / 设置，资料库档位、书架与主题三列看板退役；新增资料列表页、侧栏固定主题、主题首页文件夹卡、主题工作区与资料页改版，见下「主题书架合并」一节）· 更早核实 2026-09-10（主题工作区改浏览器式页面标签页（标签／两栏分屏／拖拽／右键／快捷键／按主题持久化）；跨页复制统一带出处角标（只读源页写块 id、待审查页提示、列表项可引用）；主题引用菜单按主题／资料库分组；资料文件夹按书级去重并按标题搜索；完整资料 submenu 与命中关键词高亮；原书、来源、概念、实体叶项；跨页复制出处的标准 HTML 后备；主题两级资料引用与按书归组；主题多层资料文件树拖拽与按文件夹导入；资料库文件夹空间与保存导航保护；主题跨页链接显示；主题草稿关系实时更新；主题自定义 React/HTML 模块、文字编辑与环绕排版；主题原生文档；主题文档右侧目录与 ReUI Scrollspy；主题/资料库双入口与阅读知识侧栏；主题详情面包屑返回；主题看板列头新建与卡片状态/删除菜单；主题侧栏合并资料/关系与同排收起按钮，删除主题独立顶栏与笔记页头学习状态，资料条目单行与三点菜单；保留红绿灯几何校正） · 更早依据：画布线与大纲线整体退役（代码清退 76fd856 / f57813c）——画布相关的
 > store / 页面 / hooks（`canvasStore`、`canvasCardStore`、`componentLibraryStore`、
 > `CanvasWorkspacePage`、`ConversationCanvas` 及其 hooks）已全部删除，退役记录见 [canvas.md](canvas.md)
 > 与 [outline.md](outline.md)。更早依据：应用外壳错误捕获机制（BEV-349）。
@@ -10,7 +10,7 @@
 > 这条链路一并消失（`citationJumpStore` 已于 2026-09-02 随画布/大纲退役删除，剩下的
 > `ReaderPage/hooks/useCitationJump` 唯一消费方是助手浮层，本批删除）。
 >
-> 当前主导航为主题 / 资料库。来源、概念和实体通过主题工作台、资料阅读器右侧知识面板与 wiki 链接访问；旧画布相关段落仅作退役记录。
+> 当前一级导航为 **主题 / 订阅 / 设置**（左侧常驻 `AppSidebar`）；资料库档位、书架页与 `librarySectionStore` 已随主题书架合并退役。来源（内容总结）、概念和实体通过主题工作区、资料页、资料阅读器右侧知识面板与 wiki 链接访问；旧画布相关段落仅作退役记录。
 
 ## 应用外壳与错误捕获（BEV-349）
 
@@ -34,13 +34,14 @@
 | Store | 管什么 | 主要消费者 |
 |---|---|---|
 | `bookStore.ts` | **全局中枢**：书籍库存、导入、AI 分类动效、转写全流程（BEV-189/216；applyClassifyResult 合并多 set 调用 + patch 前实时判钉住、动效 timer 模块级管理；runTranscription 带 15 分钟无进度看门狗，BEV-298；转写成功/失败均**单次 set 原子清理** transcribingIds+transcribeProgress，无中间态；transcribeProgress 细粒度订阅于 ContentCard 内部） | 所有页面 |
-| `appTopBarStore.ts` | App 级常驻顶栏与页面之间的细通道：右侧动作区挂载点（页面 createPortal 投按钮进来）+ 沉浸阅读时整条收起 | AppTopBar、LibraryPage、ReaderPage 视图 |
-| `wikiStore.ts` | wiki 区域的根目录与扁平文件树（层级由 relPath 表达）+ 当前页 dirty 标记 | App、LibraryPage、wiki/输出各页与其 hooks |
-| `wikiIndexStore.ts` | 全库索引的内存态（不落库）：全量重建 + 单页增量、编辑者归属对账与审查三态；`indexedRoot` / `error` 区分当前根的可靠索引与读盘失败 | LibraryPage、WikiReadingView、OutputEditor、usePageReview、useRelationMap |
+| `appTopBarStore.ts` | App 级常驻顶栏与页面之间的细通道：右侧动作区挂载点（页面 createPortal 投按钮进来）+ 沉浸阅读时整条收起 | AppTopBar、阅读页视图 |
+| `wikiStore.ts` | wiki 区域的根目录与扁平文件树（层级由 relPath 表达）+ 当前页 dirty 标记 | App、QuestionsPage、wiki/输出各页与其 hooks |
+| `wikiIndexStore.ts` | 全库索引的内存态（不落库）：全量重建 + 单页增量、编辑者归属对账与审查三态；`indexedRoot` / `error` 区分当前根的可靠索引与读盘失败 | AppSidebar、QuestionsPage、MaterialsPage、CollectControls、WikiReadingView、usePageReview、useRelationMap |
 | `translationStore.ts` | **单源化改造**：allTranslations 唯一数据源（去双数组同步）；bookTranslations 改为使用侧派生。只留阅读器一口加载：`loadBookTranslations(bookId)`（按书查询后**合并**进单源，不做全表 IO；全表口 `loadAllTranslations` 随词库页删除后已一并摘除） | ReaderPage、TranscriptReaderPage |
+| `topicPinsStore.ts` | 侧栏「主题」下手动固定的主题（按 wiki 根分开）与子列表开合；见下「侧栏固定主题」 | AppSidebar、QuestionsPage、TopicWorkspaceHeader、WikiPage |
 | `settingsStore.ts` | 阅读器设置（字体/字号/主题） | ReaderPage |
 | `panelWidthStore.ts` | 左右面板宽度持久化 | ReaderPage |
-| `transcribeProgress.ts` | 转写进度「视图态」派生（BEV-216）：Rust 事件 → 卡片可显示进度 | LibraryPage、转写流程 |
+| `transcribeProgress.ts` | 转写进度「视图态」派生（BEV-216）：Rust 事件 → 卡片可显示进度 | 转写流程 |
 
 ## 知识库关系地图
 
@@ -97,7 +98,90 @@
   以当前打开的这一页为准。恢复发生在索引可查到主题页之后，恢复之前不写盘。
 - **窄屏（<1024px）不启用**：`WIDE_QUERY` 门关掉标签页，退回上下堆叠的老版面，切窄时标签一并清掉。
 
+## 主题书架合并（2026-09-13）
+
+书架并进主题：一份资料可以同时属于多个主题，不属于任何主题的资料就是「未归类」。实施方案与偏离 demo 的决定见
+[实施-主题书架合并](../实施-主题书架合并-20260913.md)，数据口径见 [data-model.md](data-model.md)。
+
+### 一级导航与视图
+
+- `AppSidebar` 一级项只有 **主题 / 订阅**，**设置** 在底部。「主题」父项点击回主题首页，箭头只管收起展开子列表；
+  子列表 = 常驻的「未归类」（计数，有未读时红点）+「已固定」小标题 + 固定主题（可拖动排序，悬停出 ×）。
+  「订阅」在今天有未看条目时带红点。折叠态只留图标，红点降级成图标右上角的小点（条件渲染，不是 CSS 隐藏）。
+- `TabKey = 'questions' | 'feeds'`。`AppView` 里与本次相关的几种：
+  - `{ page: 'tab', tab }`：主题首页 `QuestionsPage` / 订阅 `InboxPage`；
+  - `{ page: 'materials', filter: 'unclassified' | 'all' }`：资料列表 `MaterialsPage`，两档之间切换走 `replace`；
+  - `{ page: 'bookSpace', bookId, selectedRel?, selectedRoot?, from? }`：资料页 `BookSpacePage`，`from` 只给面包屑用
+    （「主题 › 未归类 / 全部资料 › 标题」）；
+  - `{ page: 'feedItem', itemId }` / `{ page: 'feedManager' }`：订阅下面的条目正文与管理订阅源，高亮归「订阅」。
+- 高亮：栈顶是 `feedItem` / `feedManager` 时亮订阅；其余取栈里最近的 `tab`。侧栏子项在停在未归类列表或对应固定主题时亮，
+  主题体系内其他页面亮父项；子列表收起或侧栏折叠时也改亮父项。
+
+### 跳到那一层
+
+侧栏一级项 = 切根：`nav.reset({ page: 'tab', tab })`，清栈只留那个 tab。侧栏子项、面包屑的中间层、首页托盘与主题卡
+= **跳到那一层**（`App.tsx` 的 `jumpFromTopicsHome`）：先 `reset` 回主题首页，再 `push` 目标页，所以返回总是回到首页。
+目标就是当前页（点正停着的固定主题）时不算离开，不弹未保存确认。订阅条目面包屑「订阅」同理是 `reset` 到订阅 tab。
+
+### 侧栏固定主题
+
+- `stores/topicPinsStore.ts`，localStorage `wenji.topicPins` = `{ [wikiRoot]: rel[] }`，数组顺序即侧栏顺序；
+  子列表开合另存 `wenji.sidebar.topicsOpen`。
+- 任何状态都能固定，改成阶段完成也不自动取消，不设上限。入口：主题卡 / 工作区头部「⋯」菜单、工作区头部图钉、
+  把主题卡拖进侧栏「主题」区（dataTransfer 类型 `application/x-wenji-topic`，值为 rel）。
+- 种子：某个根**第一次**就绪且没有记录时，按 `mtimeMs` 倒序取最多 3 个研究中主题固定上；之后完全由用户管理，
+  全部取消后留下空数组，不会再种一遍。
+- 主题删除时 `removeRel`，改名时 `renameRel` 原位替换；渲染时 `selectPinnedRels` 过滤掉索引里已不存在的 rel，但不回写
+  （索引短暂不全时不丢用户的固定）。
+
+### 主题首页（QuestionsPage）
+
+- 上层「资料」：未归类、全部资料两个托盘（`components/topics/MaterialTrays.tsx`），标题行放全局导入。
+- 下层「主题」：搜索、「文件夹 / 地图」切换、新建主题。文件夹视图按 研究中 → 待研究 → 阶段完成（默认收起）分组，
+  卡片是 `TopicFolderCard`（可拖进侧栏固定），「⋯」是 `TopicActionsMenu`（固定 / 状态单选 / 重命名 / 删除）。
+  地图视图内嵌整库 `KnowledgeMap`，沿用它的交互（单击聚焦、双击打开）。
+- 旧分组横幅 `LegacyGroupsBanner` 在文件夹视图标题行下方，迁移逻辑见 `services/topics/legacyGroups.ts`。
+- 改名 `services/topics/renameTopic.ts`：新建 + 删旧，改写全库指向旧主题的 `[[…]]`、`[文字](路径.md)`（含 URL 编码、
+  尖括号写法）、页头 `relations` 各字段与原生主题的 wikiLink 节点 / link 标记，全部 `markUserEdit`，并搬标签布局与固定列表。
+- 状态显示文案 待研究 / 研究中 / 阶段完成（`STATUS_LABEL`），磁盘值 未解答 / 部分回答 / 已回答 不变。原 `QuestionColumns`
+  三列看板与跨列拖动已删除，`pageView.groupQuestionsByStatus` 随之删除。
+
+### 资料列表与资料页
+
+- `MaterialsPage`：面包屑「主题 › 资料」、「未归类 N | 全部 N」分段、搜索、格式 / 主题筛选（只在全部，`components/materials/LibraryFilters.tsx`）、
+  加入时间排序、导入；行悬停出 阅读 / 放进主题 / ⋯；勾选后底部浮条批量放进主题或新建主题并放入。
+- 放进主题弹窗 `components/topics/AssignTopicsDialog.tsx` 是共用组件（资料列表、资料页、订阅收录到主题），
+  写入走 `services/topics/setBooksTopics.ts`，toast 可撤销。删除资料只在全部资料 / 资料页做（`DeleteMaterialDialog`）。
+- `BookSpacePage` 是资料页：头部面包屑 + 阅读 + ⋯，「所在主题」chip 行；左栏 原文 / 内容总结 / 概念 / 实体；
+  右侧 `DocCard` / `WikiDocCard` 文档卡片，不再套整套 wiki 外壳。离开前 flush，失败拦下。
+
+### 主题工作区（WikiPage + WikiPageShell）
+
+- **头部** `TopicWorkspaceHeader`：面包屑、目录开关、状态胶囊（下拉改状态，toast 可撤销）、添加资料、新建产出、图钉、「⋯」。
+- **左栏** `TopicSidePanel`（296px，收起 46px 窄条）：「资料 | 关系」分段。资料面板 `TopicMaterialsRail` 分两组：
+  - 工作台：研究笔记（主标签）、各篇产出（`topicOutputs`：链到本主题的输出文档）、新建产出；
+  - 资料：计数 +「+」（添加已有资料… / 导入新资料 / 新建文件夹）、文件夹、资料节点。资料节点展开依次是
+    「也在：」其他主题、原文、内容总结、概念 · x、实体 · x；被多个主题使用时带共享人数。资料「⋯」：打开原文 / 资料页 /
+    引用到文章 / 移到文件夹… / 从本主题移出。
+  - 文件夹最多两层（界面限制）：二级文件夹的「+」里没有新建文件夹，拖动不许移成第三层；存量多层数据照常显示、不迁移。
+- **新建产出** `services/topics/createOutput.ts`：`输出/未命名产出.md`（重名加 2、3…），首行 `[[主题标题]]`，
+  刷新树与索引后在聚焦栏开标签。撤销 = 关标签 → `discardWikiWrites(root, rel)`（各自动保存实例丢掉这一页欠着的写、
+  以后不再写它，已发出的写盘等它落完）→ 删文件，关标签时的卸载保存不会把文件写回来。
+- **标签**：钉住的「研究笔记」标签带图钉、不可关，其余标签带类型色点与 ×；拖动、分屏、右键菜单、快捷键见上「页面标签页」。
+- **文档卡片**：非主标签与资料页右侧都是 `WikiDocCard`（最大宽 760）。概念 / 实体页顶部共享横幅写「共享页 · N 个主题在用」
+  或「目前只有 1 个主题在用」；默认只读，点「编辑」进入暖色警示态（正文虚线外框），点「完成」先 flush 再退出；
+  切到别的标签即退回只读。页尾「出现在这些资料里」。
+
+### 订阅
+
+`InboxPage` 是订阅一级页：左栏 `InboxSidebar`（「订阅」+ 添加来源「+」、全部条目、已关注、管理订阅源），右侧通栏列表
+（刷新 / 全部标记已看，条目平铺新的在上）或条目正文 `FeedItemReaderPane`。收录控件 `CollectControls.tsx`：
+「收录 ⌄」主按钮收录到未归类，菜单里「收录到主题…」先收录再开放进主题弹窗；已收录显示「✓ 已收录到 X」，按归属实时变化。
+正文面板在收录菜单或放进主题弹窗开着时，j/k、←/→ 不翻篇、落在正文上的空格不滚动，关掉后恢复。
+
 ## 主题学习工作台（2026-09-08）
+
+> 本节是 2026-09-08 的口径，其中首页三列看板、左栏 288 / 48、多层文件夹、「主题资料」根名、资料库分组等已被上一节「主题书架合并」取代，冲突处以上一节为准。
 
 - `QuestionsPage` 保留三列学习看板，显示待学习 / 正在学习 / 阶段完成；移除正文重复标题与全局新建按钮，各列右上角以 shadcn Button / Tooltip 打开现有 InputDialog，新建直接写入对应列的旧状态值，再打开主题。卡片常驻 DropdownMenu，单选切换状态与拖动共用保存逻辑；删除使用 AlertDialog，明确删除主题文档及旧格式备份、使入链失效，但不删除书库资料，失败保留弹窗可重试。内部状态及 `questions/` 文件目录保持兼容。
 - 主题详情不渲染独立的返回 / 文件路径 / 源码切换 / 保存状态顶栏（包含读取阶段），内容直接衔接应用导航；其他 wiki 页面保留原顶栏。
@@ -117,7 +201,7 @@
 
 ## Hooks（分层）
 
-**全局（src/hooks/）**：`useEpub`（EPUB 生命周期）、`useBookImportPipeline`（语义索引流水线；phase1 防重由模块级 Set 托管，防 hook 重建后双跑）、`useChapterReadTimer`（阅读计时）、`useNonEpubProgress`（非 EPUB 进度）、`useKeyboardShortcuts`（全局快捷键，Escape 分层关闭；「焦点是否在可输入元素上」的 `isEditableTarget` 抽到 `lib/keyboard.ts`，与 wiki 标签页快捷键共用一份口径）、`useNavigationStack`（导航栈，BEV-190）、`useCardDrag`（卡片拖到投放区的通用手势，投放目标靠 DOM 上的 `data-drop-id` 命中；学习主题三列改状态使用；书库拖动归组已移除）。
+**全局（src/hooks/）**：`useEpub`（EPUB 生命周期）、`useBookImportPipeline`（语义索引流水线；phase1 防重由模块级 Set 托管，防 hook 重建后双跑）、`useChapterReadTimer`（阅读计时）、`useNonEpubProgress`（非 EPUB 进度）、`useKeyboardShortcuts`（全局快捷键，Escape 分层关闭；「焦点是否在可输入元素上」的 `isEditableTarget` 抽到 `lib/keyboard.ts`，与 wiki 标签页快捷键共用一份口径）、`useNavigationStack`（导航栈，BEV-190）、`useCardDrag`（卡片拖到投放区的通用手势，投放目标靠 DOM 上的 `data-drop-id` 命中；主题工作区资料树拖动归位使用；三列看板与书库拖动归组已移除）。
 
 **页面级（ReaderPage，容器 hook 编排）**：`useReaderPage`（容器）+ `hooks/`：`useBubbleActions`、`useCoverPhase`、`useReaderChrome`、`useReaderReconcile`、`useSaveProgress`。
 
@@ -125,14 +209,18 @@
 
 | AppView | 页面 | 说明 |
 |---|---|---|
-| `tab` (tab: questions/library) | QuestionsPage / LibraryPage | 两个 tab：主题 / 资料库；`questions`、`library` 内部标识保持兼容，无旧分组参数 |
-| `bookSpace` (bookId, selectedRel?, selectedRoot?) | BookSpacePage | 书籍目录与正文；选中路径绑定知识库根，原文／完整知识页返回后恢复选择 |
-| `reader` (bookId) | FullScreenReaderPage | 整屏阅读；顶栏「资料库 / 资料标题」，右侧提供可收起的相关知识面板；返回按钮按导航栈回到来时的主题或资料库 |
+| `tab` (tab: questions/feeds) | QuestionsPage / InboxPage | 两个一级 tab：主题 / 订阅；`library` 档位已退役 |
+| `materials` (filter: unclassified/all) | MaterialsPage | 资料列表；两档切换 `replace`，从首页 / 侧栏进入走「跳到那一层」 |
+| `bookSpace` (bookId, selectedRel?, selectedRoot?, from?) | BookSpacePage | 资料页；`from` 决定面包屑中间层；选中路径绑定知识库根，原文／完整知识页返回后恢复选择 |
+| `reader` (bookId) | FullScreenReaderPage | 整屏阅读；顶栏面包屑「全部资料」= 跳到那一层，右侧提供可收起的相关知识面板；返回按钮按导航栈回到来时一屏 |
+| `feedItem` (itemId) / `feedManager` | InboxPage（view=item / manager） | 订阅下级屏，高亮归订阅；一划即收后 `replace` 成 `reader` |
 | `wiki` (rel) | WikiPage | wiki 文档；主题的逻辑 `.md` 身份映射到 `.tiptap.json`，其余仍是 Markdown |
 | `outputDoc` (rel) | OutputDocPage | 旧输出链接的兼容编辑入口（wiki 根 `输出/` 下的 Markdown），无独立主导航和新建流程 |
-| ~~`bookshelf`~~ / ~~`canvasWorkspace`~~ / ~~`vocabulary`~~ / ~~`devsearch`~~ | — | **已退役**：画布工作台整条路由随画布线退役（2026-08-30）删除，连同 `CanvasWorkspacePage` / `ConversationCanvas` / 大纲 rail / 大纲浮层 / 生成文章入口等（见 [canvas.md](canvas.md)、[outline.md](outline.md)）；内容库改为 `tab: library`；`VocabularyPage` / `__DevSearchPage` 两个无路由挂载的页文件已于 2026-09-02 删除 |
+| ~~`bookshelf`~~ / ~~`canvasWorkspace`~~ / ~~`vocabulary`~~ / ~~`devsearch`~~ | — | **已退役**：画布工作台整条路由随画布线退役（2026-08-30）删除，连同 `CanvasWorkspacePage` / `ConversationCanvas` / 大纲 rail / 大纲浮层 / 生成文章入口等（见 [canvas.md](canvas.md)、[outline.md](outline.md)）；内容库曾改为 `tab: library`，2026-09-13 随主题书架合并再改为 `materials`；`VocabularyPage` / `__DevSearchPage` 两个无路由挂载的页文件已于 2026-09-02 删除 |
 
 ## 资料库书籍空间（2026-09-08）
+
+> 历史口径：「资料库文件夹主入口」已随书架退役，`BookSpacePage` 现为资料页，见上「资料列表与资料页」。
 
 - 资料库文件夹主入口 push `bookSpace`，快速阅读仍 push `reader`。空间左栏是书名根目录、原文及来源页／概念／实体三组；使用已有 Collapsible、ScrollArea 和正文 Card，宽屏左栏 288px，窄屏上下排列。
 - `collectBookKnowledge` 从阅读侧栏提取到 `services/wiki/bookKnowledge.ts`，保持全部来源、双向一跳、完整 rel 去重的原有语义，阅读侧栏继续兼容导出。
@@ -141,6 +229,8 @@
 - 空间不创建或复制 wiki 文档，不提供共享概念／实体删除操作。无来源时展示原文概览入口，原文渲染和 CFI 仍由现有阅读器负责。
 
 ## 顶部主导航（2026-09-08）
+
+> 历史口径：顶部 Tab 已被左侧 `AppSidebar` 取代（主题 / 订阅 / 设置），见上「一级导航与视图」。
 
 - `AppNavigation` 替代全局 `NavRail`，顶部左侧为「主题 / 资料库」两个 Tab，右侧依次为 API 设置齿轮、书本图标与「深读」品牌；左侧预留 96px 为 macOS 红绿灯让位。顶栏高 56px，`tauri.conf.json` 的 `trafficLightPosition: { x: 12, y: 30 }` 将原生红绿灯向下调整，与 Tab 保持水平对齐。此处 y 是原生标题栏的 inset，不是圆点中心；当前 macOS 按钮高 14px、内部 y=9px，Tao 的标题栏高度为 `14 + inset`，所以圆点中心为 `inset - 2`，取 30 后落在顶栏中线 28px。内容区不加外层卡片，主题详情的 `TopicMaterialsRail` 保留。
 - 样式依据 [ReUI `c-tabs-7`](https://reui.io/components/tabs/c-tabs-7) 的 `base-nova` 源码：透明底、选中下划线、数量徽标，使用项目已有 Base UI Tabs 和主题变量，无安装或全局样式覆盖。主题徽标沿用看板索引数量，仅在当前根索引完整、加载完成且无错误时显示；资料库因缺少同口径的可靠加载标志省略徽标。

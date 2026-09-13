@@ -132,7 +132,7 @@ function toDigest(row: { id: string; title: string; topic_id: string | null }): 
 /**
  * 按 id 精确查书目，只回 id / title / topic_id（BEV-363）。
  *
- * 与 getAllBooks 的分工：那个是给书架用的，会把 cover_data（base64 封面）和 toc 一并
+ * 与 getAllBooks 的分工：那个是给资料列表用的，会把 cover_data（base64 封面）和 toc 一并
  * 拉回内存。只想把几个 ref 翻成书名的调用方不该付整个书库的代价。
  */
 export async function getBookDigests(ids: string[]): Promise<BookDigest[]> {
@@ -210,7 +210,7 @@ export async function importBook(
   source: ParseSource,
   onStatsReady?: (bookId: string, totalChars: number) => void,
   onDeepParseError?: (bookId: string, error: string) => void,
-  /** 保留形参占位：导入不再自动分类，回调无人触发（归类改为用户在书架手动进行） */
+  /** 保留形参占位：导入不再自动分类，回调无人触发（归类改为用户手动放进主题） */
   _onLightweightAiDone?: LightweightAiCallback,
   /** 收件箱收录时带上来源订阅源（迁移 v103）；本期只写不读，供日后「这篇从哪来的」溯源 */
   feedId?: string | null,
@@ -262,7 +262,7 @@ export async function importBook(
        feedId ?? null]
     );
 
-    // 导入不再自动分类：书一律落 topic_id=NULL（书架「未整理」），归类由用户手动进行。
+    // 导入不再自动分类：书一律落 topic_id=NULL（落在「未归类」），放进主题由用户手动进行。
     // deepParse 照常跑——它服务的是阅读与正文落库，与归类无关。
     if (parsed.rawText) {
       await db.execute(

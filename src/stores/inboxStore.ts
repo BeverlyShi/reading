@@ -63,7 +63,7 @@ interface InboxStore {
   /** 左栏某个源的「全部标记已看」：不管左栏当前筛的是谁。 */
   markFeedSeen: (feedId: string) => Promise<void>;
   ignore: (itemId: string) => Promise<void>;
-  /** 收进资料库：返回落库后的 bookId（幂等，已收过的还旧账）。 */
+  /** 收录到未归类：返回落库后的 bookId（幂等，已收过的还旧账）。 */
   save: (itemId: string) => Promise<string>;
   /** 同 save，另报这次是否新建了资料、收录前是什么状态（撤销收录用）。 */
   saveWithOrigin: (itemId: string) => Promise<SaveOrigin>;
@@ -194,7 +194,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
 
   /**
    * 只给摘要的源（多数镜像源）在阅读页现抓一次全文，落库后内存里就地补上这一条。
-   * 抓取走资料库导入的同一条链路，所以抓回来的正文与「收进资料库」拿到的完全一致——
+   * 抓取走资料导入的同一条链路，所以抓回来的正文与「收录」拿到的完全一致——
    * 补写之后再收录就走「正文已在手」的分支，不会再抓一遍。
    *
    * 抓不动不是错误（很多站点拦爬虫），静默返回让阅读页退回摘要视图。

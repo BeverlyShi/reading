@@ -4,17 +4,17 @@
  * 它是收件箱那一屏的右栏内容，不是独立一页：左栏订阅源始终在旁边，外层壳（内边距、
  * 820px 宽度）由 InboxPage 统一给，这里只从面包屑行开始画。
  *
- * 正文用资料库同一个 ArticleReader 渲染，但**这一条不在库里**：喂进去的是个临时 Book
+ * 正文用资料阅读器同一个 ArticleReader 渲染，但**这一条不在库里**：喂进去的是个临时 Book
  * （id 形如 `feed:<itemId>`），正文由 props 直接给，进度只落在内存里。只看不划就不留任何
- * 痕迹，资料库的门槛靠这一条守住。
+ * 痕迹，「收录」的门槛靠这一条守住。
  *
  * 只给摘要的源（多数镜像源）在打开这一屏时现抓一次全文（ensureContent），抓到就落库并原地
  * 换成正文；抓不动才退回「标题 + 摘要 + 去浏览器看」那一屏。
  *
  * 「一划即收」：选中文字可以翻译（翻译不落库，不算留痕），一旦点了「收藏」——那是要留痕的
- * 动作——就先把这条收进资料库拿到真 bookId，把当前段落写进 reading_progress，收藏落到真书
+ * 动作——就先把这条收录到未归类拿到真 bookId，把当前段落写进 reading_progress，收藏落到真书
  * 上，最后原地把这一屏换成资料阅读器。用户感知是面包屑从「订阅 › 来源 › 标题」变成
- * 「资料库 › 标题」，位置不跳。
+ * 资料阅读器的「标题」，位置不跳。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
@@ -136,7 +136,10 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
   const positionRef = useRef('para:0');
   const [saving, setSaving] = useState(false);
   const [fetchingContent, setFetchingContent] = useState(false);
-  const { busyId, collect, collectTo, dialog } = useCollectItem();
+  const { busyId, collect, collectTo, dialog, dialogOpen } = useCollectItem();
+  const [collectMenuOpen, setCollectMenuOpen] = useState(false);
+  // 收录菜单、放进主题弹窗开着时，方向键和空格是给它们用的：不翻篇，也不滚正文
+  const shortcutsBlocked = collectMenuOpen || dialogOpen;
   const savedLabel = useSavedTopicLabel();
 
   // 打开即已看：不留痕的动作里只有这一个写库（红点靠它消）。
@@ -160,8 +163,14 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
   }, [itemId, hasContent, hasLink, ensureContent]);
 
   // j/→ 下一篇、k/← 上一篇；在输入框里打字不算翻篇，带修饰键的组合也让给系统。
+  // 收录菜单或放进主题弹窗开着时一律不翻篇；落在正文上的空格也拦住，免得菜单开着时底下的正文在滚。
   const handleKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (shortcutsBlocked) {
+      const inOverlay = (e.target as HTMLElement | null)?.closest('[role="menu"], [role="dialog"]');
+      if (!inOverlay && e.key === ' ') e.preventDefault();
+      return;
+    }
     if ((e.target as HTMLElement | null)?.closest('input, textarea, [contenteditable="true"]')) return;
     const to = e.key === 'j' || e.key === 'ArrowRight' ? nextId
       : e.key === 'k' || e.key === 'ArrowLeft' ? prevId
@@ -169,7 +178,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
     if (!to) return;
     e.preventDefault();
     onOpenItem(to);
-  }, [nextId, prevId, onOpenItem]);
+  }, [shortcutsBlocked, nextId, prevId, onOpenItem]);
 
   const book = useMemo(
     () => (item ? toTempBook(item.id, item.title, item.link) : null),
@@ -322,6 +331,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
             busy={saving || busyId === item.id}
             onCollect={() => void collect(item.id)}
             onCollectTo={() => void collectTo(item.id)}
+            onMenuOpenChange={setCollectMenuOpen}
           />
         )}
         <Button

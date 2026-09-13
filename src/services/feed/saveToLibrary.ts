@@ -1,11 +1,11 @@
 /**
- * feed/saveToLibrary.ts — 把一条收件箱条目变成资料库里的一本（技术方案 §5.2）。
+ * feed/saveToLibrary.ts — 把一条收件箱条目收录成一份资料（落在未归类）（技术方案 §5.2）。
  *
  * 正文有两条来路，优先级固定：feed 自带的全文（`contentHtml`，入库前已过白名单消毒）直接
  * 用，当作插件导入那种「正文已在手」的 source 喂给 importBook，一次网络都不打；只给摘要的
- * 源才退回按 link 走 Readability 抓全文——与资料库导入完全同一条链路，口径不会分叉。
+ * 源才退回按 link 走 Readability 抓全文——与资料导入完全同一条链路，口径不会分叉。
  *
- * 幂等是硬要求：阅读页的「收进资料库」和「一划即收」可能先后打到同一条上，已经 saved 的
+ * 幂等是硬要求：阅读页的「收录」和「一划即收」可能先后打到同一条上，已经 saved 的
  * 直接把旧 bookId 还回去，不重复导入。
  */
 import * as feedRepo from './feedRepo';

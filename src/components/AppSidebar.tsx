@@ -93,7 +93,7 @@ export function AppSidebar({
     useTopicPinsStore.getState().seedIfAbsent(root, questionPages);
   }, [root, indexedRoot, loading, error, questionPages]);
 
-  // 未归类 = 不属于任何主题的资料（口径同书架筛选，见 buildBookTopicIndex）。
+  // 未归类 = 不属于任何主题的资料（口径同资料列表的主题筛选，见 buildBookTopicIndex）。
   // 索引还没对上当前根、或书库还没加载完一次时不报数，免得先闪一个错的数（全算未归类 / 0）。
   const indexReady = !root || indexedRoot === root;
   const unclassified = useMemo(() => {

@@ -290,7 +290,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
         {youtubeVideoId && <YouTubePlayer key={`${book.id}:${youtubeVideoId}`} videoId={youtubeVideoId} />}
         {header ? (
           // 有 header 时正文得多套一层（dangerouslySetInnerHTML 不能和 children 共存），
-          // 不传 header 的资料库阅读器仍走原来那棵一模一样的树。
+          // 不传 header 的资料阅读器仍走原来那棵一模一样的树。
           <article {...articleProps}>
             <div data-article-header className="not-prose">{header}</div>
             {/* 正文多包了一层，prose 的「首尾节点去外边距」就落不到真正的首尾段上，补回来 */}

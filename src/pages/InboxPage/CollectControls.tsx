@@ -22,12 +22,12 @@ import { useBookStore } from '@/stores/bookStore';
 import { useInboxStore, type SaveOrigin } from '@/stores/inboxStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 
-/** 已收录去向的说法：没有主题 → 未归类；一个 → 「名」；多个 → 「名」等 N 个主题（名取前 10 字） */
+/** 已收录去向的说法：没有主题 → 未归类；一个 → 「名」；多个 → 「名」 等 N 个主题（名取前 10 字，照原型「等」前空一格） */
 export function savedTopicLabel(rels: string[], index: WikiIndex): string {
   const titles = rels.map(rel => index.byRel.get(rel)?.title).filter((title): title is string => !!title);
   if (titles.length === 0) return '未归类';
   const first = `「${truncateTitle(titles[0], 10)}」`;
-  return titles.length > 1 ? `${first}等 ${titles.length} 个主题` : first;
+  return titles.length > 1 ? `${first} 等 ${titles.length} 个主题` : first;
 }
 
 /** 按 bookId 查已收录去向；索引一变（放进主题、移出）标签就跟着变 */
@@ -61,8 +61,10 @@ export function SavedTag({ label, onOpen }: { label: string; onOpen?: () => void
 const SPLIT_BTN = 'h-7 rounded-none px-2.5 text-xs hover:bg-primary/90';
 const OPT = 'min-h-8 gap-2.5 px-2 py-1.5 text-[13px]';
 
-export function CollectSplitButton({ busy, onCollect, onCollectTo }: {
+export function CollectSplitButton({ busy, onCollect, onCollectTo, onMenuOpenChange }: {
   busy?: boolean;
+  /** ⌄ 菜单开合：正文面板要在菜单开着时停掉翻篇快捷键 */
+  onMenuOpenChange?: (open: boolean) => void;
   /** 收录到未归类 */
   onCollect: () => void;
   /** 收录到主题… */
@@ -72,7 +74,7 @@ export function CollectSplitButton({ busy, onCollect, onCollectTo }: {
     // 菜单弹层在 portal 里，但 React 事件仍沿组件树冒泡：在这一层拦住，行的「打开正文」就不会被带着触发
     <div className="inline-flex shrink-0 overflow-hidden rounded-md" onClick={event => event.stopPropagation()}>
       <Button className={SPLIT_BTN} disabled={busy} onClick={onCollect}>{busy ? '收录中…' : '收录'}</Button>
-      <DropdownMenu>
+      <DropdownMenu onOpenChange={open => onMenuOpenChange?.(open)}>
         <DropdownMenuTrigger
           disabled={busy}
           render={<Button aria-label="收录到…" title="收录到…" className={cn(SPLIT_BTN, 'border-l-white/30 px-1.5')} />}
@@ -119,6 +121,8 @@ export function useCollectItem(): {
   collect: (itemId: string) => Promise<void>;
   collectTo: (itemId: string) => Promise<void>;
   dialog: ReactNode;
+  /** 放进主题弹窗开着 */
+  dialogOpen: boolean;
 } {
   const saveWithOrigin = useInboxStore(s => s.saveWithOrigin);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -166,5 +170,5 @@ export function useCollectItem(): {
     />
   );
 
-  return { busyId, collect, collectTo, dialog };
+  return { busyId, collect, collectTo, dialog, dialogOpen: assignBookId !== null };
 }

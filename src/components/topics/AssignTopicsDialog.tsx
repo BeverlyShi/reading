@@ -167,7 +167,7 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
                   <CheckBox on={on} />
                   <StatusDot status={page.status as QuestionStatus} />
                   <span className="min-w-0 flex-1 truncate" title={page.title}>{page.title}</span>
-                  <span className="text-[11px] text-muted-foreground tabular-nums">{topicMaterialBookIds(page, index, books).length} 份</span>
+                  <span className="text-[11px] text-muted-foreground tabular-nums">{topicMaterialBookIds(page, books).length} 份</span>
                 </button>
               );
             })}

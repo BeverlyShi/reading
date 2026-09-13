@@ -283,6 +283,20 @@ const dragTree: TopicMaterials = {
   placements: { 'book:book-1': 'b' },
 };
 
+describe('文件夹两层限制', () => {
+  it('一级文件夹的「+」能新建文件夹，二级文件夹的「+」只剩导入资料', async () => {
+    render(<FolderHarness initial={dragTree} />);
+    fireEvent.click(screen.getByRole('button', { name: '添加到背景' }));
+    expect(await screen.findByRole('menuitem', { name: '新建文件夹' })).toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menuitem', { name: '新建文件夹' })).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: '添加到报告' }));
+    expect(await screen.findByRole('menuitem', { name: '导入资料' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: '新建文件夹' })).not.toBeInTheDocument();
+  });
+});
+
 describe('资料拖动归位', () => {
   it('资料拖进折叠的文件夹后自动展开，拖到「资料」组标题回根目录', () => {
     render(<FolderHarness initial={dragTree} />);
@@ -297,12 +311,25 @@ describe('资料拖动归位', () => {
     expect(screen.getByRole('button', { name: '资料：第一本' })).toBeInTheDocument();
   });
 
-  it('文件夹连同子文件夹与资料一起移动', () => {
+  it('二级文件夹连同里面的资料一起移到另一个一级文件夹下', () => {
     render(<FolderHarness initial={dragTree} />);
-    dragTo(screen.getByRole('button', { name: '文件夹：背景' }), screen.getByRole('button', { name: '文件夹：目标' }));
+    dragTo(screen.getByRole('button', { name: '文件夹：报告' }), screen.getByRole('button', { name: '文件夹：目标' }));
     const target = within(screen.getByRole('group', { name: '目标' }));
     expect(target.getByRole('button', { name: '文件夹：报告' })).toBeInTheDocument();
     expect(target.getByRole('button', { name: '资料：第一本' })).toBeInTheDocument();
+  });
+
+  it('不许移成第三层：带子文件夹的一级文件夹拖进别的文件夹、任何文件夹拖进二级文件夹都不保存', () => {
+    const onChange = vi.fn();
+    render(<FolderHarness initial={dragTree} onChange={onChange} />);
+    dragTo(screen.getByRole('button', { name: '文件夹：背景' }), screen.getByRole('button', { name: '文件夹：目标' }));
+    dragTo(screen.getByRole('button', { name: '文件夹：目标' }), screen.getByRole('button', { name: '文件夹：报告' }));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent('文件夹最多两层');
+
+    dragTo(screen.getByRole('button', { name: '文件夹：目标' }), screen.getByRole('button', { name: '文件夹：背景' }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(within(screen.getByRole('group', { name: '背景' })).getByRole('button', { name: '文件夹：目标' })).toBeInTheDocument();
   });
 
   it('拖到自身、后代、原目录不保存；只读时拖不动', () => {
