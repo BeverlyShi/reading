@@ -1,7 +1,7 @@
 /**
  * TopicFolderCard — 主题首页的文件夹卡（照原型 home.js 的 folderCard）。
  *
- * 纸张露出前两份资料的类型色，磨砂前片写「N 份资料 · M 篇产出」，悬停翻盖、右上角「⋯」淡入。
+ * 文件夹造型用 TopicFolderVisual（Rare UI 白色磨砂文件夹）：纸张露出前两份资料，翻盖写「N 份资料 · M 篇产出」，悬停 / 聚焦翻盖、右上角「⋯」淡入。
  * 卡片可按 TOPIC_DRAG_TYPE 拖进侧栏固定。「⋯」菜单（TopicMenuContent，工作区头部共用）：固定 / 取消固定、状态单选、重命名、删除。
  */
 
@@ -14,28 +14,10 @@ import type { WikiPage } from '@/services/wiki/wikiIndex';
 import type { Book } from '@/types/book';
 import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
-import { formatTint, StatusDot } from './topicVisuals';
+import { StatusDot } from './topicVisuals';
+import { TopicFolderVisual } from './TopicFolderVisual';
 import { TopicMenuContent } from './TopicActionsMenu';
 import './topicHome.css';
-
-function Paper({ book, back = false }: { book?: Book; back?: boolean }) {
-  return (
-    <div className={cn('topic-fold__paper', back && 'topic-fold__paper--back')}>
-      {book ? (
-        <>
-          <i className="topic-fold__type" style={{ background: formatTint(book.format) }} />
-          <i />
-          <i style={{ width: '55%' }} />
-        </>
-      ) : (
-        <>
-          <i style={{ marginTop: 12 }} />
-          <i style={{ width: '60%' }} />
-        </>
-      )}
-    </div>
-  );
-}
 
 export function TopicFolderCard({
   page, materials, outputCount, pinned, edited,
@@ -72,18 +54,10 @@ export function TopicFolderCard({
         }
       }}
       onDragEnd={() => setDragging(false)}
-      className={cn('topic-card relative flex min-w-0 flex-col gap-2 text-left', dragging && 'topic-card--dragging')}
+      className={cn('topic-card topic-folder-trigger relative flex min-w-0 flex-col gap-2 text-left', dragging && 'topic-card--dragging')}
     >
-      <div className="topic-fold" aria-hidden="true" onClick={onOpen}>
-        <div className="topic-fold__tab" />
-        <div className="topic-fold__back" />
-        <Paper book={materials[1]} back />
-        <Paper book={materials[0]} />
-        <div className="topic-fold__front">
-          <div className="topic-fold__meta">
-            <span className="topic-fold__big">{materials.length}</span>份资料{outputCount > 0 && ` · ${outputCount} 篇产出`}
-          </div>
-        </div>
+      <div className="cursor-pointer" onClick={onOpen}>
+        <TopicFolderVisual materials={materials} outputCount={outputCount} />
       </div>
 
       <DropdownMenu>

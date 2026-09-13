@@ -47,11 +47,6 @@ export function FormatIcon({ format, className }: { format: Book['format']; clas
   return <Icon aria-hidden="true" className={className} />;
 }
 
-/** 文件夹纸张上的类型色：类型色 30% 混白 */
-export function formatTint(format: Book['format']): string {
-  return `color-mix(in srgb, ${(FORMAT_VISUAL[format] ?? FORMAT_VISUAL.article).cssVar} 30%, #fff)`;
-}
-
 export function truncateTitle(title: string, max: number): string {
   return title.length > max ? `${title.slice(0, max)}…` : title;
 }

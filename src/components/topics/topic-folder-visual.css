@@ -1,0 +1,123 @@
+/* Adapted from Rare UI Folder. See RARE-UI-LICENSE.txt.
+ * 主题文件夹卡的局部视觉例外：白色底板、半透明磨砂翻盖、描边与三张纸，数值同已退役的资料库文件夹（浅色白版），不改全局 token。 */
+.topic-folder {
+  --folder-back: #fff;
+  --folder-glass: rgb(245 245 245 / 70%);
+  --folder-edge: #d4d4d4;
+  --folder-paper: #343434;
+  --folder-lines: #777;
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 321 / 322;
+  pointer-events: none;
+}
+
+.topic-folder__frame {
+  position: absolute;
+  inset: auto 7% 6%;
+  aspect-ratio: 321 / 270;
+  perspective: 600px;
+}
+
+.topic-folder__back {
+  position: absolute;
+  inset: 0;
+  border-radius: 8%;
+  background: var(--folder-back);
+  box-shadow: inset 0 0 6px 2px rgb(150 150 150 / 24%), 0 4px 12px rgb(0 0 0 / 8%);
+}
+
+.topic-folder__paper {
+  position: absolute;
+  top: 10%;
+  left: 24.5%;
+  width: 51%;
+  height: 79%;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--folder-paper), var(--folder-lines) 50%);
+  border-radius: 10%;
+  background: var(--folder-paper);
+  box-shadow: inset 2px 2px 4px rgb(255 255 255 / 16%), 0 2px 4px rgb(0 0 0 / 12%);
+  transition: transform 450ms cubic-bezier(.22,1,.36,1);
+}
+
+.topic-folder__paper--right { transform: translate(24%, -5%) rotate(10deg); transition-delay: 90ms; }
+.topic-folder__paper--middle { transform: translate(2%, -9%) rotate(2deg); transition-delay: 45ms; }
+.topic-folder__paper--cover { transform: translate(-24%, -10%) rotate(-5deg); }
+/* 挂了资料的纸：资料类型色 12% 混卡片底色 */
+.topic-folder__paper--typed { background: color-mix(in srgb, var(--folder-type) 12%, var(--card)); }
+.topic-folder__paper--epub { --folder-type: var(--type-epub); }
+.topic-folder__paper--pdf { --folder-type: var(--type-pdf); }
+.topic-folder__paper--article { --folder-type: var(--type-article); }
+.topic-folder__paper--transcript { --folder-type: var(--type-video); }
+.topic-folder__paper img { width: 100%; height: 100%; object-fit: cover; }
+.topic-folder__cover-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; padding: 16% 12%; font-size: 13px; font-weight: 600; line-height: 1.4; color: var(--foreground); overflow-wrap: anywhere; }
+.topic-folder__lines { position: absolute; inset: 16% 12%; background: repeating-linear-gradient(to bottom, var(--folder-lines) 0 3px, transparent 3px 11px); opacity: .7; }
+
+.topic-folder__flap {
+  position: absolute;
+  inset: auto 0 0;
+  aspect-ratio: 321 / 241;
+  transform-origin: bottom center;
+  transform: rotateX(-15deg);
+  transition: transform 450ms cubic-bezier(.22,1,.36,1);
+}
+
+.topic-folder__glass {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, rgb(255 255 255 / 20%), transparent 30%, rgb(255 255 255 / 10%) 70%, transparent), var(--folder-glass);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
+.topic-folder__outline { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.topic-folder__edge { stroke: var(--folder-edge); stroke-width: 1; }
+
+/* 翻盖左下角的计数：落在纸张下沿之下的白色底板区域，深色字 */
+.topic-folder__meta {
+  position: absolute;
+  left: 7%;
+  right: 7%;
+  bottom: 8%;
+  display: flex;
+  align-items: baseline;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 1;
+  color: color-mix(in srgb, var(--foreground) 80%, #fff);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transform: translateZ(0);
+}
+
+.topic-folder__big {
+  margin-right: 3px;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+/* 卡片根上挂 .topic-folder-trigger：卡片自己不可聚焦，键盘聚焦到卡片里的标题时同样翻开 */
+.topic-folder-trigger:is(:focus-visible, :has(:focus-visible)) .topic-folder__flap { transform: rotateX(-45deg); }
+.topic-folder-trigger:is(:focus-visible, :has(:focus-visible)) .topic-folder__paper--right { transform: translate(24%, -14%) rotate(14deg); }
+.topic-folder-trigger:is(:focus-visible, :has(:focus-visible)) .topic-folder__paper--middle { transform: translate(2%, -16%) rotate(-1deg); }
+.topic-folder-trigger:is(:focus-visible, :has(:focus-visible)) .topic-folder__paper--cover { transform: translate(-24%, -21%) rotate(-9deg); }
+
+@media (hover: hover) {
+  .topic-folder-trigger:hover .topic-folder__flap { transform: rotateX(-45deg); }
+  .topic-folder-trigger:hover .topic-folder__paper--right { transform: translate(24%, -14%) rotate(14deg); }
+  .topic-folder-trigger:hover .topic-folder__paper--middle { transform: translate(2%, -16%) rotate(-1deg); }
+  .topic-folder-trigger:hover .topic-folder__paper--cover { transform: translate(-24%, -21%) rotate(-9deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topic-folder__paper, .topic-folder__flap { transition: none; }
+  .topic-folder-trigger:is(:hover, :focus-visible, :has(:focus-visible)) .topic-folder__flap { transform: rotateX(-15deg); }
+  .topic-folder-trigger:is(:hover, :focus-visible, :has(:focus-visible)) .topic-folder__paper--right { transform: translate(24%, -5%) rotate(10deg); }
+  .topic-folder-trigger:is(:hover, :focus-visible, :has(:focus-visible)) .topic-folder__paper--middle { transform: translate(2%, -9%) rotate(2deg); }
+  .topic-folder-trigger:is(:hover, :focus-visible, :has(:focus-visible)) .topic-folder__paper--cover { transform: translate(-24%, -10%) rotate(-5deg); }
+}

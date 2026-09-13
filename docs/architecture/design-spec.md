@@ -168,10 +168,13 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
 - 上层「资料」：两个托盘并排，栅格 `1.7fr / 1fr`；托盘 `rounded-2xl bg-muted border-border/70 p-1.5`，内层白卡 `rounded-lg bg-background`，
   行高约 34px、行悬停 `bg-black/[0.035]`。
 - 下层「主题」与资料区之间一道分隔线；搜索框宽 220、高 32。文件夹卡栅格 `repeat(auto-fill, minmax(172px, 1fr))`，
-  文件夹高 116，标题最多两行，副标题 = 状态点 · 相对时间 ·（已固定）图钉。
-- **局部视觉例外（文件夹卡）**：背板 / 页签 `#e8eaef`、纸张、磨砂前片（`rgb(255 255 255 / 64%)` + `backdrop-filter: blur(10px) saturate(1.2)`）
-  与翻盖动效（前片 `rotateX(-16deg)`、纸张上移，450ms 标准缓动）写在 `components/topics/topicHome.css`，沿用 Rare UI 文件夹先例，
-  不改全局 token；`prefers-reduced-motion` 下去掉位移与过渡。新卡 / 改状态后的一闪高亮同在该文件。
+  文件夹区域按 Rare UI 几何宽高比 321 / 322（约与卡宽等高），标题最多两行，副标题 = 状态点 · 相对时间 ·（已固定）图钉。
+- **局部视觉例外（文件夹卡）**：采用 Rare UI 文件夹（Folder）的几何与动效，浅色白版——白色底板、磨砂翻盖
+  （`rgb(245 245 245 / 70%)` + `backdrop-filter: blur(6px)`）、描边 `#d4d4d4`、三张错位纸：封面纸露第一份资料（有封面显示封面，
+  否则类型色 12% 混卡片底色 + 标题），中间纸是第二份资料的类型色淡底 + 横线，最后一张横线纸；翻盖左下角「N 份资料 · M 篇产出」（N 20px / 600，其余 11px）。
+  悬停或键盘聚焦时翻盖 `rotateX(-45deg)`、纸张扇形散开，450ms 标准缓动；`prefers-reduced-motion` 下保持静止造型。
+  写在 `components/topics/TopicFolderVisual.tsx` + `topic-folder-visual.css`，许可（MIT）见同目录 `RARE-UI-LICENSE.txt`；不改全局 token。
+  「⋯」淡入与新卡 / 改状态后的一闪高亮在 `components/topics/topicHome.css`。
 - 旧分组横幅 `rounded-xl border-primary/14 bg-primary/8`，13px 字。地图视图容器 `rounded-xl border`，高 `calc(100vh - 180px)`、至少 540px。
 
 ### 资料列表

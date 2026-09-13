@@ -141,11 +141,11 @@ describe('状态分组', () => {
     expect(within(section('阶段完成')).getByRole('button', { name: '收起' })).toBeInTheDocument();
   });
 
-  it('前片写资料数与产出数，没有产出时不写后半截；点标题打开主题', () => {
+  it('翻盖写资料数与产出数，没有产出时不写后半截；点标题打开主题', () => {
     renderPage();
-    expect(card('questions/研究一.md')).toHaveTextContent('2份资料 · 2 篇产出');
-    expect(card('questions/待办.md')).toHaveTextContent('2份资料 · 1 篇产出');
-    expect(card('questions/研究二.md')).toHaveTextContent(/0份资料研究二/);
+    expect(card('questions/研究一.md')).toHaveTextContent('2 份资料 · 2 篇产出');
+    expect(card('questions/待办.md')).toHaveTextContent('2 份资料 · 1 篇产出');
+    expect(card('questions/研究二.md')).toHaveTextContent(/0 份资料研究二/);
     expect(card('questions/研究二.md')).not.toHaveTextContent('篇产出');
     fireEvent.click(screen.getByRole('button', { name: '研究一' }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith('questions/研究一.md');
@@ -329,7 +329,7 @@ describe('原生主题（回归）', () => {
     });
     await rebuild();
     renderPage();
-    expect(card('questions/原生主题.md')).toHaveTextContent('2份资料');
+    expect(card('questions/原生主题.md')).toHaveTextContent('2 份资料');
     // 6 → 4：b1（页头）与 b2（正文引用）都离开未归类，未读只剩 b4
     expect(screen.getByRole('button', { name: /^未归类/ })).toHaveTextContent(/^未归类41 份新到/);
   });
