@@ -88,7 +88,7 @@ export function ReaderKnowledgePanel({ bookId, onOpenPage }: {
                     {groups.map(group => (
                       <section key={group.label} aria-label={group.label}>
                         <h3 className="mb-1 px-1 text-xs font-medium text-muted-foreground">{group.label} <span className="tabular-nums">{group.pages.length}</span></h3>
-                        {group.pages.length === 0 ? <p className="px-1 py-2 text-xs leading-relaxed text-muted-foreground">{group.label === '来源笔记' ? '这份资料还没有整理成来源笔记。' : `暂无直接关联的${group.label}。`}</p> : group.pages.map(page => (
+                        {group.pages.length === 0 ? <p className="px-1 py-2 text-xs leading-relaxed text-muted-foreground">{group.type === 'source' ? '这份资料还没有整理成内容总结。' : `暂无直接关联的${group.label}。`}</p> : group.pages.map(page => (
                           <Button key={page.rel} variant="ghost" className="h-auto min-h-8 w-full justify-start py-2 text-left text-xs font-normal" title={page.title} aria-label={`预览：${page.title}`} onClick={() => setPreviewRel(page.rel)}>
                             <FileText className="size-3.5 text-muted-foreground" />
                             <span className="truncate">{page.title}</span>

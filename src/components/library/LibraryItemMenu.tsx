@@ -72,11 +72,11 @@ export function LibraryItemMenu({ book, sourceRel, onOpenSpace, onOpenSummary, o
             <button
               type="button"
               onClick={() => { setOpen(false); onOpenSummary(sourceRel); }}
-              title="打开这本书的来源页"
+              title="打开这本书的内容总结"
               className="w-full flex items-center gap-1.5 text-left px-2 py-1.5 rounded-md text-[13px] text-foreground hover:bg-muted transition-colors"
             >
               <FileText className="h-3.5 w-3.5 shrink-0" />
-              来源页
+              内容总结
             </button>
           )}
           <button

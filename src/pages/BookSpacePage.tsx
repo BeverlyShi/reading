@@ -83,11 +83,11 @@ export function BookSpacePage({ bookId, selectedRel, onSelectPage, onBack, onOpe
               <Button variant="ghost" className={cn('my-1 w-full justify-start text-[13px] font-normal', activeRel === null && 'bg-background')} aria-current={activeRel === null ? 'page' : undefined} onClick={() => void selectPage(null)}>
                 <BookOpen className="size-4 text-muted-foreground" />原文
               </Button>
-              {groups.map((group, i) => (
+              {groups.map(group => (
                 <Collapsible key={group.label} defaultOpen>
                   <CollapsibleTrigger className="group flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] hover:bg-background/60 focus-visible:outline-2 focus-visible:outline-ring">
                     <ChevronRight className="size-3.5 shrink-0 transition-transform group-data-panel-open:rotate-90" />
-                    <span>{i === 0 ? '来源页' : group.label}</span>
+                    <span>{group.label}</span>
                     <span className="ml-auto text-xs tabular-nums text-muted-foreground">{ready ? group.pages.length : '—'}</span>
                   </CollapsibleTrigger>
                   <CollapsibleContent className="ml-3 border-l border-border/60 pl-2">
@@ -95,7 +95,7 @@ export function BookSpacePage({ bookId, selectedRel, onSelectPage, onBack, onOpe
                       <Button key={page.rel} variant="ghost" className={cn('my-0.5 h-auto min-h-8 w-full justify-start py-2 text-[13px] font-normal', activeRel === page.rel && 'bg-background')} title={page.title} aria-current={activeRel === page.rel ? 'page' : undefined} onClick={() => void selectPage(page.rel)}>
                         <FileText className="size-3.5 shrink-0 text-muted-foreground" /><span className="truncate">{page.title}</span>
                       </Button>
-                    )) : <p className="px-2 py-2 text-xs leading-relaxed text-muted-foreground">{i === 0 ? '尚未整理来源页' : `暂无关联${group.label}`}</p>)}
+                    )) : <p className="px-2 py-2 text-xs leading-relaxed text-muted-foreground">{group.type === 'source' ? '尚未整理内容总结' : `暂无关联${group.label}`}</p>)}
                   </CollapsibleContent>
                 </Collapsible>
               ))}
@@ -131,7 +131,7 @@ export function BookSpacePage({ bookId, selectedRel, onSelectPage, onBack, onOpe
           <Card className="mx-auto w-full max-w-[800px] rounded-lg shadow-none ring-border/40">
             <CardHeader><CardTitle className="text-xl leading-relaxed">{book.title}</CardTitle><p className="text-sm text-muted-foreground">{book.author}</p></CardHeader>
             <CardContent className="space-y-4">
-              <p className="text-sm text-muted-foreground">原文保留完整阅读进度。来源页、概念和实体整理后会显示在左侧目录。</p>
+              <p className="text-sm text-muted-foreground">原文保留完整阅读进度。内容总结、概念和实体整理后会显示在左侧目录。</p>
               {book.format === 'transcript' && !book.transcriptReady ? <p role="status" className="text-sm text-muted-foreground">转写完成后即可阅读原文。</p>
                 : <Button onClick={() => onOpenBook(book.id)}><BookOpen />{book.progress?.progressPercent ? '继续阅读' : '阅读原文'}</Button>}
             </CardContent>

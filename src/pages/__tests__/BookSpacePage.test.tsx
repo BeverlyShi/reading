@@ -128,7 +128,7 @@ describe('书籍空间', () => {
 
   it('无来源显示原文概览与真实空态，不创建文档；待转写仍可进入空间', () => {
     const view = render(<Space bookId="empty" />);
-    expect(screen.getByText('尚未整理来源页')).toBeInTheDocument();
+    expect(screen.getByText('尚未整理内容总结')).toBeInTheDocument();
     expect(screen.getByText('暂无关联概念')).toBeInTheDocument();
     expect(screen.getByText('暂无关联实体')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '阅读原文' })).toBeInTheDocument();

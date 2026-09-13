@@ -15,12 +15,6 @@ import { referenceAttrs, referenceCandidates, type ReferenceCandidate, type Refe
 
 export { matchPages } from './wikiLinkCandidates';
 
-const entryGroupLabel: Record<string, string> = {
-  '来源笔记': '来源页',
-  '概念': '概念页',
-  '实体': '实体页',
-};
-
 function HighlightedText({ text, query }: { text: string; query: string }) {
   const q = query.trim();
   if (!q) return <>{text}</>;
@@ -87,7 +81,7 @@ export function ReferenceSuggestionList({ items, query, active, opened, childAct
               <DropdownMenuSubContent finalFocus={false} className="max-h-[min(360px,60vh)] w-72 max-w-[calc(100vw-16px)] overflow-y-auto"
                 onMouseDown={event => event.preventDefault()}>
                 {[...new Set(item.entries.map(entry => entry.group))].map(label => <DropdownMenuGroup key={label}>
-                  <DropdownMenuLabel>{entryGroupLabel[label] ?? label}</DropdownMenuLabel>
+                  <DropdownMenuLabel>{label}</DropdownMenuLabel>
                   {item.entries.map((entry, j) => entry.group === label && <DropdownMenuItem key={entry.target}
                     title={entry.target} className={childActive === j ? 'bg-accent' : 'hover:bg-accent'}
                     onMouseDown={event => { event.preventDefault(); onPick(entry); }}>

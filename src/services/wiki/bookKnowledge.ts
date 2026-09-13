@@ -19,8 +19,8 @@ export function collectBookKnowledge(index: WikiIndex, bookId: string) {
     }
   }
   return [
-    { label: '来源笔记', pages: sources },
-    { label: '概念', pages: [...knowledge.values()].filter(page => page.type === 'concept') },
-    { label: '实体', pages: [...knowledge.values()].filter(page => page.type === 'entity') },
+    { type: 'source' as const, label: '内容总结', pages: sources },
+    { type: 'concept' as const, label: '概念', pages: [...knowledge.values()].filter(page => page.type === 'concept') },
+    { type: 'entity' as const, label: '实体', pages: [...knowledge.values()].filter(page => page.type === 'entity') },
   ];
 }
