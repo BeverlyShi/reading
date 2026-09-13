@@ -14,8 +14,10 @@ import { cn } from '@/lib/utils';
 import { WikiPage, type WikiPageNavigation } from './WikiPage';
 
 /** 只组织现有资料和 wiki 关系；选中路径由导航栈保留，文档仍只有 WikiPage 持有。 */
-export function BookSpacePage({ bookId, selectedRel, onSelectPage, onBack, onOpenBook, onOpenPage, navigationRef }: {
+export function BookSpacePage({ bookId, from, selectedRel, onSelectPage, onBack, onOpenBook, onOpenPage, navigationRef }: {
   bookId: string;
+  /** 从哪个资料列表进来：面包屑第一段与返回按钮的文案跟着它走，缺省按全部资料 */
+  from?: 'unclassified' | 'all';
   /** undefined 自动选首个来源；null 表示用户主动选中原文。 */
   selectedRel?: string | null;
   onSelectPage: (rel: string | null) => void;
@@ -33,6 +35,7 @@ export function BookSpacePage({ bookId, selectedRel, onSelectPage, onBack, onOpe
   const error = useWikiIndexStore(s => s.error);
   const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
   const refresh = useWikiIndexStore(s => s.refresh);
+  const listLabel = from === 'unclassified' ? '未归类' : '全部资料';
   const docRef = useRef<WikiPageNavigation>(null);
   const mounted = useRef(true);
   useEffect(() => { void loadRoot(); }, [loadRoot]);
@@ -64,8 +67,8 @@ export function BookSpacePage({ bookId, selectedRel, onSelectPage, onBack, onOpe
 
   if (!book) return (
     <div className="flex h-full flex-col items-center justify-center gap-4 text-sm text-muted-foreground">
-      <p role={booksError ? 'alert' : 'status'}>{booksLoading ? '正在加载资料…' : booksError ? '资料读取失败，请返回资料库重试。' : '这份资料已不存在。'}</p>
-      <Button variant="outline" onClick={() => void back()}><ArrowLeft />返回资料库</Button>
+      <p role={booksError ? 'alert' : 'status'}>{booksLoading ? '正在加载资料…' : booksError ? `资料读取失败，请返回${listLabel}重试。` : '这份资料已不存在。'}</p>
+      <Button variant="outline" onClick={() => void back()}><ArrowLeft />返回{listLabel}</Button>
     </div>
   );
 
@@ -108,14 +111,14 @@ export function BookSpacePage({ bookId, selectedRel, onSelectPage, onBack, onOpe
         </ScrollArea>
       </aside>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col p-4 lg:p-6">
-        <Breadcrumb aria-label="资料库导航" className={cn('mx-auto mb-3 flex min-h-10 w-full shrink-0 items-center py-1', !(activeRel && root) && 'max-w-[800px]')}>
+        <Breadcrumb aria-label="资料导航" className={cn('mx-auto mb-3 flex min-h-10 w-full shrink-0 items-center py-1', !(activeRel && root) && 'max-w-[800px]')}>
           <BreadcrumbList className="min-w-0 flex-nowrap">
             <BreadcrumbItem className="shrink-0">
               <BreadcrumbLink
                 render={<button type="button" />}
                 className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => void back()}
-              >资料库</BreadcrumbLink>
+              >{listLabel}</BreadcrumbLink>
             </BreadcrumbItem>
             <BreadcrumbSeparator />
             <BreadcrumbItem className="min-w-0">

@@ -10,7 +10,7 @@ import type { RelationKind } from '@/services/wiki/localGraph';
 import type { PageReviewState } from '@/services/wiki/reviewEngine';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
 
-/** 三态色点：待学习=待处理暖金，正在学习=中性灰蓝，阶段完成=成功绿 */
+/** 三态色点：待研究=待处理暖金，研究中=中性灰蓝，阶段完成=成功绿 */
 export const STATUS_DOT: Record<QuestionStatus, string> = {
   '未解答': 'bg-warning',
   '部分回答': 'bg-type-epub',
@@ -19,8 +19,8 @@ export const STATUS_DOT: Record<QuestionStatus, string> = {
 
 /** 磁盘页头沿用旧状态值，界面按学习主题语义展示。 */
 export const STATUS_LABEL: Record<QuestionStatus, string> = {
-  '未解答': '待学习',
-  '部分回答': '正在学习',
+  '未解答': '待研究',
+  '部分回答': '研究中',
   '已回答': '阶段完成',
 };
 

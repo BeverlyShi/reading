@@ -202,7 +202,7 @@ export function TopicMaterialsRail({
       <DropdownMenu>
         <DropdownMenuTrigger render={<SidebarMenuAction showOnHover aria-label={`资料操作：${row.bookId && !row.available ? row.bookId : row.title}`} title="更多操作" />}><MoreHorizontal /></DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="min-w-40">
-          {row.bookId && <DropdownMenuItem aria-label={row.available ? `阅读《${row.title}》原文` : `原书已不在资料库（${row.bookId}）`} disabled={!row.available} onClick={() => onOpenBook(row.bookId!)}><BookOpen />阅读原文</DropdownMenuItem>}
+          {row.bookId && <DropdownMenuItem aria-label={row.available ? `阅读《${row.title}》原文` : `原书已不在全部资料中（${row.bookId}）`} disabled={!row.available} onClick={() => onOpenBook(row.bookId!)}><BookOpen />阅读原文</DropdownMenuItem>}
           <DropdownMenuItem aria-label={`插入引用：${row.title}`} disabled={!onInsertLink || disabled || (row.rel ? !index.byRel.has(row.rel) : !row.available)} onClick={() => onInsertLink?.(row.rel ?? `book:${row.bookId}`)}><Link2 />引用到文章</DropdownMenuItem>
           <DropdownMenuItem disabled={!canOrganize} onClick={() => showDialog({ kind: 'move', row })}><FolderInput />移动到文件夹</DropdownMenuItem>
           {row.bookId && bookIds.includes(row.bookId) && <DropdownMenuItem disabled={disabled} aria-label={`解除关联：${row.available ? row.title : row.bookId}`} onClick={() => onChangeBookIds(bookIds.filter(id => id !== row.bookId))}><X />解除关联</DropdownMenuItem>}
@@ -280,7 +280,7 @@ export function TopicMaterialsRail({
           <DialogHeader>
             <DialogTitle>{dialog?.kind === 'create' ? '新建文件夹' : dialog?.kind === 'rename' ? '重命名文件夹' : dialog?.kind === 'delete' ? '删除文件夹' : '移动资料'}</DialogTitle>
             <DialogDescription>
-              {dialog?.kind === 'delete' ? `删除“${dialog.folder.name}”后，里面的资料和子文件夹会移到上一层。资料库中的原文件会保留。`
+              {dialog?.kind === 'delete' ? `删除“${dialog.folder.name}”后，里面的资料和子文件夹会移到上一层。「全部资料」中的原文件会保留。`
                 : dialog?.kind === 'move' ? `选择“${dialog.row.title}”的存放位置。`
                   : `位置：${dialog?.kind === 'create' && dialog.parentId ? materials.folders.find(folder => folder.id === dialog.parentId)?.name : dialog?.kind === 'rename' && dialog.folder.parentId ? materials.folders.find(folder => folder.id === dialog.folder.parentId)?.name : '主题资料'}`}
             </DialogDescription>

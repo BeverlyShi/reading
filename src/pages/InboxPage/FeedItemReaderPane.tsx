@@ -329,13 +329,13 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
                 className="rounded-sm text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
                 onClick={() => onOpenSavedBook(item.savedBookId!)}
               >
-                在资料库中查看
+                在全部资料中查看
               </button>
             )}
           </span>
         ) : (
           <Button size="sm" disabled={saving} onClick={() => void collect()}>
-            {saving ? '收录中…' : '收进资料库'}
+            {saving ? '收录中…' : '收录到未归类'}
           </Button>
         )}
         <Button
@@ -375,7 +375,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
                   containerHeight={containerHeight}
                   onTranslate={() => void runTranslate()}
                   onSave={() => void saveHighlight()}
-                  hint="高亮后自动收进资料库"
+                  hint="高亮后自动收录到未归类"
                 />
               )}
               <TranslationBubble

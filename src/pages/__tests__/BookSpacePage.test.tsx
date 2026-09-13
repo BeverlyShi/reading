@@ -69,12 +69,12 @@ function Space({ bookId = 'a' }: { bookId?: string }) {
 }
 
 describe('书籍空间', () => {
-  it('面包屑保留书籍上下文，替代侧栏返回入口并等待正文保存后返回资料库', async () => {
+  it('面包屑保留书籍上下文，替代侧栏返回入口并等待正文保存后返回资料列表', async () => {
     render(<Space />);
-    const breadcrumb = within(screen.getByRole('navigation', { name: '资料库导航' }));
+    const breadcrumb = within(screen.getByRole('navigation', { name: '资料导航' }));
     expect(breadcrumb.getByRole('link', { name: '第一本书' })).toHaveAttribute('aria-current', 'page');
     expect(breadcrumb.getByRole('link', { name: '第一本书' })).toHaveAttribute('title', '第一本书');
-    expect(within(screen.getByRole('complementary', { name: '书籍空间目录' })).queryByRole('button', { name: '资料库' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('complementary', { name: '书籍空间目录' })).queryByRole('button', { name: '全部资料' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '共享概念' }));
     await waitFor(() => expect(screen.getByTestId('wiki-document')).toHaveTextContent('concepts/共享概念.md'));
@@ -82,7 +82,7 @@ describe('书籍空间', () => {
 
     let resolve!: (value: boolean) => void;
     state.flush.mockImplementationOnce(() => new Promise<boolean>(r => { resolve = r; }));
-    fireEvent.click(breadcrumb.getByRole('button', { name: '资料库' }));
+    fireEvent.click(breadcrumb.getByRole('button', { name: '全部资料' }));
     expect(state.onBack).not.toHaveBeenCalled();
     await act(async () => resolve(true));
     expect(state.onBack).toHaveBeenCalledOnce();
@@ -116,7 +116,7 @@ describe('书籍空间', () => {
     fireEvent.click(screen.getByRole('button', { name: '共享概念' }));
     await waitFor(() => expect(state.flush).toHaveBeenCalledOnce());
     expect(screen.getByTestId('wiki-document')).toHaveTextContent('sources/来源一.md');
-    fireEvent.click(screen.getByRole('button', { name: '资料库' }));
+    fireEvent.click(screen.getByRole('button', { name: '全部资料' }));
     await waitFor(() => expect(state.flush).toHaveBeenCalledTimes(2));
     expect(state.onBack).not.toHaveBeenCalled();
     state.flush.mockResolvedValue(true);
@@ -163,7 +163,7 @@ describe('书籍空间', () => {
     view.rerender(<Space key="a" />);
     let resolve!: (value: boolean) => void;
     state.flush.mockImplementationOnce(() => new Promise<boolean>(r => { resolve = r; }));
-    fireEvent.click(screen.getByRole('button', { name: '资料库' }));
+    fireEvent.click(screen.getByRole('button', { name: '全部资料' }));
     view.unmount();
     await act(async () => resolve(true));
     expect(state.onBack).not.toHaveBeenCalled();

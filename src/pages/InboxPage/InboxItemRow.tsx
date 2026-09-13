@@ -87,7 +87,7 @@ export function InboxItemRow({ item, feed, onOpen, onOpenBook }: {
               onClick={() => onOpenBook(savedBookId)}
               className="rounded-sm text-[11px] text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
             >
-              在资料库中查看
+              在全部资料中查看
             </button>
           )}
         </div>

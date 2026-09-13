@@ -48,8 +48,8 @@ vi.mock('@/components/wiki/QuestionColumns', () => ({
     onDelete: (page: WikiPage) => void;
   }) => (
     <div>
-      <button onClick={() => onCreate('未解答')}>新建待学习主题</button>
-      <button onClick={() => onCreate('部分回答')}>新建正在学习主题</button>
+      <button onClick={() => onCreate('未解答')}>新建待研究主题</button>
+      <button onClick={() => onCreate('部分回答')}>新建研究中主题</button>
       <button onClick={() => onCreate('已回答')}>新建阶段完成主题</button>
       <button onClick={() => onDelete(state.page)}>删除阅读习惯</button>
     </div>
@@ -71,8 +71,8 @@ describe('QuestionsPage', () => {
   });
 
   it.each([
-    ['待学习', '未解答'],
-    ['正在学习', '部分回答'],
+    ['待研究', '未解答'],
+    ['研究中', '部分回答'],
     ['阶段完成', '已回答'],
   ])('从%s列新建原生主题文档并保留对应状态', async (label, status) => {
     render(<QuestionsPage onOpenPage={state.onOpenPage} />);
@@ -100,7 +100,7 @@ describe('QuestionsPage', () => {
   it('新建失败保留输入内容以便重试', async () => {
     state.createFile.mockRejectedValueOnce(new Error('文件已存在'));
     render(<QuestionsPage onOpenPage={state.onOpenPage} />);
-    fireEvent.click(screen.getByRole('button', { name: '新建正在学习主题' }));
+    fireEvent.click(screen.getByRole('button', { name: '新建研究中主题' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '系统思维' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '创建主题' }));
@@ -115,7 +115,7 @@ describe('QuestionsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '删除阅读习惯' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(state.deleteFile).not.toHaveBeenCalled();
-    expect(within(dialog).getByText(/不会删除资料库/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/不会删除「全部资料」/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(state.deleteFile).not.toHaveBeenCalled();

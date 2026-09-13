@@ -53,9 +53,9 @@ export function ReferenceSuggestionList({ items, query, active, opened, childAct
         className="max-h-[min(360px,60vh)] w-72 max-w-[calc(100vw-16px)] overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
         {!items.length && <p className="px-2 py-2 text-xs text-muted-foreground">没有匹配的主题或资料</p>}
         {items.map((item, i) => {
-          const group = item.kind !== 'page' || item.page.type !== 'question' ? '资料库' : '主题';
+          const group = item.kind !== 'page' || item.page.type !== 'question' ? '全部资料' : '主题';
           const previous = items[i - 1];
-          const previousGroup = previous && (previous.kind !== 'page' || previous.page.type !== 'question') ? '资料库' : '主题';
+          const previousGroup = previous && (previous.kind !== 'page' || previous.page.type !== 'question') ? '全部资料' : '主题';
           const key = item.kind === 'book' ? `book:${item.book.id}` : item.page.rel;
           return <div key={key}>
             {i > 0 && group !== previousGroup && <DropdownMenuSeparator />}

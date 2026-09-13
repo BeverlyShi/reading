@@ -1,7 +1,7 @@
 /**
  * DeleteFeedDialog — 删源前的确认，管理页与左栏三点菜单共用同一份说辞。
  *
- * 删源连它的条目一起走（repo 里级联），所以话得说在前面：已经收进资料库的那些不受影响。
+ * 删源连它的条目一起走（repo 里级联），所以话得说在前面：已经收录进「全部资料」的那些不受影响。
  */
 import { toast } from 'sonner';
 import {
@@ -31,7 +31,7 @@ export function DeleteFeedDialog({ feed, onClose }: {
         <AlertDialogHeader>
           <AlertDialogTitle>删除《{feed?.title}》？</AlertDialogTitle>
           <AlertDialogDescription>
-            同时删除它的所有条目。已经收进资料库的那些不受影响。
+            同时删除它的所有条目。已经收录进「全部资料」的那些不受影响。
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

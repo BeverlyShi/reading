@@ -18,15 +18,16 @@ export function AppTopBar({
   scene,
   bookId,
   onBack,
-  onOpenLibraryRoot,
+  onOpenAllMaterials,
 }: {
-  /** 停在哪一屏：资料库或阅读 */
+  /** 停在哪一屏：资料列表或阅读 */
   scene: 'library' | 'reader';
   /** scene = reader 时的当前这本书 */
   bookId?: string;
-  /** 返回钮：阅读弹栈回来时那一屏；资料库页由调用方决定是否提供 */
+  /** 返回钮：阅读弹栈回来时那一屏；资料列表由调用方决定是否提供 */
   onBack?: () => void;
-  onOpenLibraryRoot: () => void;
+  /** 面包屑「全部资料」：跳到全部资料那一层 */
+  onOpenAllMaterials: () => void;
 }) {
   const book = useBookStore(s => (bookId ? s.books.find(b => b.id === bookId) : undefined));
   const immersive = useAppTopBarStore(s => s.immersive);
@@ -35,12 +36,12 @@ export function AppTopBar({
   const items = useMemo<BreadcrumbItem[]>(() => {
     if (scene === 'reader') {
       return [
-        { label: '资料库', onClick: onOpenLibraryRoot },
+        { label: '全部资料', onClick: onOpenAllMaterials },
         { label: book?.title ?? '阅读' },
       ];
     }
-    return [{ label: '资料库' }];
-  }, [scene, book?.title, onOpenLibraryRoot]);
+    return [{ label: '全部资料' }];
+  }, [scene, book?.title, onOpenAllMaterials]);
 
   const slotRef = useCallback((el: HTMLDivElement | null) => { setActionsSlot(el); }, [setActionsSlot]);
 

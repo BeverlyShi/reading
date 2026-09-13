@@ -4,6 +4,7 @@ import { FullScreenReaderPage } from './pages/FullScreenReaderPage';
 import { WikiPage } from './pages/WikiPage';
 import { QuestionsPage } from './pages/QuestionsPage';
 import { LibraryPage } from './pages/LibraryPage';
+import { InboxPage } from './pages/InboxPage';
 import { BookSpacePage } from './pages/BookSpacePage';
 import type { WikiPageNavigation } from './pages/WikiPage';
 import { OutputDocPage } from './pages/OutputDocPage';
@@ -11,14 +12,13 @@ import { useNavigationStack } from './hooks/useNavigationStack';
 import { useUpdateCheck } from './hooks/useUpdateCheck';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore } from './stores/inboxStore';
-import { useLibrarySectionStore, type LibrarySection } from './stores/librarySectionStore';
 import { useWikiStore } from './stores/wikiStore';
 import { Toaster } from '@/components/ui/sonner';
 import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 import { OnboardingKeyDialog } from '@/components/OnboardingKeyDialog';
 import { ImportModal } from '@/components/ImportModal';
 import { UpdateDialog } from '@/components/UpdateDialog';
-import { AppSidebar, SIDEBAR_WIDTH_ICON, type TabKey } from '@/components/AppSidebar';
+import { AppSidebar, SIDEBAR_WIDTH, SIDEBAR_WIDTH_ICON, type TabKey } from '@/components/AppSidebar';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { useUpdateStore } from '@/stores/updateStore';
@@ -30,19 +30,21 @@ import { isOutputRel } from '@/services/output/outputService';
 import { confirmDialog } from '@/lib/nativeDialog';
 import { toast } from 'sonner';
 
-// 左侧主导航（资料库/主题），wiki 页面可从主题和原文阅读器打开。
-// 订阅（原收件箱）并进资料库的第二档，它的两个下级屏仍是独立的 view（见下）。
+// 左侧主导航（主题 / 订阅），wiki 页面可从主题和原文阅读器打开。
+// 资料（未归类 / 全部资料）挂在主题下面；订阅是独立 tab，它的两个下级屏仍是独立的 view（见下）。
 // 详情页（整屏阅读 / wiki 页 / 输出文档）同样走导航栈，返回回来时那一屏。
 type AppView =
   // tab 主视图
   | { page: 'tab'; tab: TabKey }
-  // 资料库文件夹：选中的 wiki 路径绑定根目录，阅读返回时保留选择。
-  | { page: 'bookSpace'; bookId: string; selectedRoot?: string | null; selectedRel?: string | null }
-  // 整屏阅读沿用导航栈，返回打开原文时所在的主题、资料库或书籍空间。
+  // 资料列表：未归类 / 全部资料（本批临时复用书架页，见 LibraryPage）
+  | { page: 'materials'; filter: 'unclassified' | 'all' }
+  // 资料文件夹：选中的 wiki 路径绑定根目录，阅读返回时保留选择。from = 从哪个资料列表进来（面包屑用）
+  | { page: 'bookSpace'; bookId: string; selectedRoot?: string | null; selectedRel?: string | null; from?: 'unclassified' | 'all' }
+  // 整屏阅读沿用导航栈，返回打开原文时所在的主题、资料列表或书籍空间。
   | { page: 'reader'; bookId: string }
   // 订阅条目：临时 Book 喂 ArticleReader，条目本身不在库里（见 FeedItemReaderPane）。
   | { page: 'feedItem'; itemId: string }
-  // 订阅源管理：左栏「管理订阅源」压栈进来，仍是资料库订阅档那一屏（只换右栏内容）。
+  // 订阅源管理：左栏「管理订阅源」压栈进来，仍是订阅那一屏（只换右栏内容）。
   | { page: 'feedManager' }
   // wiki 区域 · 批1：自选磁盘目录里的一页 markdown（rel = 相对 wiki 根的路径）。
   // 同样走导航栈：从哪进来返回哪去。
@@ -50,8 +52,7 @@ type AppView =
   // 旧输出文档的兼容编辑入口，保留已有链接与内容（wiki 根 `输出/` 下）。
   | { page: 'outputDoc'; rel: string };
 
-// 侧栏展开与否是单机偏好，与资料库档位同一套做法（见 librarySectionStore）：
-// settings 表没有通用 kv，丢了退回展开即可。
+// 侧栏展开与否是单机偏好：settings 表没有通用 kv，落 localStorage，丢了退回展开即可。
 const SIDEBAR_OPEN_KEY = 'wenji.sidebar.open';
 
 function readSidebarOpen(): boolean {
@@ -91,7 +92,7 @@ function App() {
   useEffect(() => { initMcpBridgeListener(); }, []);
 
   // 订阅：应用级起一次拉取调度（store 里有单例守卫，StrictMode 重跑不会多起一个定时器）。
-  // 红点要在任何 tab 上都能亮，所以不能等用户切到资料库的订阅档再拉。
+  // 红点要在任何 tab 上都能亮，所以不能等用户切到订阅再拉。
   useEffect(() => { void useInboxStore.getState().init(); }, []);
 
   // 自动更新：挂载 8 秒后静默查一次，有新版先出 toast（见 useUpdateCheck）。
@@ -102,8 +103,10 @@ function App() {
   const setUpdateDialogOpen = useUpdateStore(s => s.setDialogOpen);
   const postponeUpdate = useUpdateStore(s => s.postpone);
 
-  // 导航栏高亮：停在阅读/wiki 详情时取栈里最近的那个 tab（从哪个 tab 进来的就亮哪个）
+  // 导航栏高亮：订阅的两个下级屏归订阅；停在阅读/wiki 详情时取栈里最近的那个 tab（从哪个 tab 进来的就亮哪个）
   const activeTab = useMemo<TabKey>(() => {
+    const top = nav.stack[nav.stack.length - 1];
+    if (top.page === 'feedItem' || top.page === 'feedManager') return 'feeds';
     for (let i = nav.stack.length - 1; i >= 0; i--) {
       const v = nav.stack[i];
       if (v.page === 'tab') return v.tab;
@@ -111,7 +114,7 @@ function App() {
     return 'questions';
   }, [nav.stack]);
 
-  // 原文与快速阅读入口 → 整屏阅读；资料库文件夹主点击先进入书籍空间。
+  // 原文与快速阅读入口 → 整屏阅读；资料列表里的主点击先进入书籍空间。
   // transcript 未转写完成时无正文可读，沿用旧内容库的提示，不进空阅读器。
   // 已经停在阅读屏时换书 = 横跳（replace，不入栈），返回仍回来时那一屏。
   const openBookFromSidebar = useCallback(async (bookId: string) => {
@@ -134,13 +137,11 @@ function App() {
     if (view.page === 'feedItem') nav.replace(next); else nav.push(next);
   }, [nav, view.page]);
 
-  // 条目阅读页的面包屑：跳到资料库订阅档那一层（reset，同阅读屏的「资料库」一段），
-  // 点来源名顺带把左栏切到那个源。
+  // 条目阅读页的面包屑：跳到订阅列表那一层（reset 到订阅 tab），点来源名顺带把左栏切到那个源。
   // 订阅源管理里点左栏的源同样走它：回列表那一层，顺带把左栏切到那个源（null = 「全部」）。
   const openInboxRoot = useCallback((feedId?: string | null) => {
     if (feedId !== undefined) useInboxStore.getState().selectFeed(feedId);
-    useLibrarySectionStore.getState().setSection('subscriptions');
-    nav.reset({ page: 'tab', tab: 'library' });
+    nav.reset({ page: 'tab', tab: 'feeds' });
   }, [nav]);
 
   // 「管理订阅源」压栈（返回回条目列表）；已经在那一屏时不叠第二层。
@@ -178,28 +179,39 @@ function App() {
     nav.push(isOutputRel(rel) ? { page: 'outputDoc', rel } : { page: 'wiki', rel });
   }, [nav, view]);
 
-  // 切 tab = 横跳（replace，不压栈）：从详情页切走同样只换当前这一屏。
-  // 再点一次当前 tab 仍由导航栈负责切换当前视图。
-  // 返回这一下切成没有：未保存确认取消时要拦住跟在后面的动作（比如落资料库档位）。
-  const selectTab = useCallback(async (tab: TabKey): Promise<boolean> => {
+  // 离开当前屏前的守门：书籍空间先把正文存掉，wiki / 输出页有未保存修改要确认一次。
+  // 返回 false = 用户取消或保存失败，调用方什么都别做。
+  const confirmLeave = useCallback(async (): Promise<boolean> => {
     if (view.page === 'bookSpace' && !await bookSpaceNavigation.current?.flush()) return false;
     if ((view.page === 'wiki' || view.page === 'outputDoc')
       && useWikiStore.getState().dirty
       && !await confirmDialog('有未保存的修改，确定离开吗？')) return false;
-    nav.replace({ page: 'tab', tab });
     return true;
-  }, [nav, view.page]);
+  }, [view.page]);
 
-  // 侧栏「书架 / 订阅」两个子项：先切屏再落档位——切屏被未保存确认拦下时档位也不该动。
-  const selectLibrary = useCallback(async (section: LibrarySection) => {
-    if (await selectTab('library')) useLibrarySectionStore.getState().setSection(section);
-  }, [selectTab]);
+  // 输出页的「浏览知识库」= 横跳（replace，不压栈）：只换当前这一屏。
+  const selectTab = useCallback(async (tab: TabKey) => {
+    if (await confirmLeave()) nav.replace({ page: 'tab', tab });
+  }, [nav, confirmLeave]);
 
-  // 阅读屏顶栏面包屑：点「资料库」回一级。面包屑是「跳到那一层」，
-  // 不是「弹回来时那一屏」，所以切根（reset）——阅读屏连同它上面的层一起离开。
-  const openLibraryRootFromReader = useCallback(() => {
-    nav.reset({ page: 'tab', tab: 'library' });
-  }, [nav]);
+  // 侧栏一级项（主题 / 订阅）= 切根（reset）：清栈只留那个 tab。
+  const resetToTab = useCallback(async (tab: TabKey) => {
+    if (await confirmLeave()) nav.reset({ page: 'tab', tab });
+  }, [nav, confirmLeave]);
+
+  // 侧栏子项与面包屑的「跳到那一层」：先回主题首页再压目标页，返回回到首页。
+  // 目标就是当前这一页（点了正停着的固定主题）时不算离开，不必确认。
+  const jumpFromTopicsHome = useCallback(async (target: AppView) => {
+    const same = target.page === 'wiki' && view.page === 'wiki' && view.rel === target.rel;
+    if (!same && !await confirmLeave()) return;
+    nav.reset({ page: 'tab', tab: 'questions' });
+    nav.push(target);
+  }, [nav, view, confirmLeave]);
+
+  // 阅读屏顶栏面包屑「全部资料」：同样是「跳到那一层」，阅读屏连同它上面的层一起离开。
+  const openAllMaterialsFromReader = useCallback(() => {
+    void jumpFromTopicsHome({ page: 'materials', filter: 'all' });
+  }, [jumpFromTopicsHome]);
   // 稳定引用：书库把它当 prop 收下（每渲染换一个新函数会让下游 effect 反复重跑）
   const openImport = useCallback(() => {
     setImportTopic(null);
@@ -243,54 +255,70 @@ function App() {
       <SidebarProvider
         open={sidebarOpen}
         onOpenChange={changeSidebarOpen}
-        style={{ '--sidebar-width-icon': SIDEBAR_WIDTH_ICON } as CSSProperties}
+        style={{ '--sidebar-width': SIDEBAR_WIDTH, '--sidebar-width-icon': SIDEBAR_WIDTH_ICON } as CSSProperties}
         className="h-screen min-h-0 bg-background"
       >
         {/* 沉浸阅读整条侧栏都不在（原来是把顶栏 hidden 掉） */}
         {!(inReader && immersive) && (
           <AppSidebar
             activeTab={activeTab}
-            onSelectLibrary={section => void selectLibrary(section)}
-            onSelectTopics={() => void selectTab('questions')}
+            unclassifiedActive={view.page === 'materials' && view.filter === 'unclassified'}
+            currentRel={view.page === 'wiki' ? view.rel : null}
+            onOpenTopicsHome={() => void resetToTab('questions')}
+            onOpenUnclassified={() => void jumpFromTopicsHome({ page: 'materials', filter: 'unclassified' })}
+            onOpenTopic={rel => void jumpFromTopicsHome({ page: 'wiki', rel })}
+            onOpenFeeds={() => void resetToTab('feeds')}
             onOpenSettings={() => setApiSettingsOpen(true)}
           />
         )}
         <SidebarInset className="min-w-0 min-h-0 overflow-hidden">
-          {/* 阅读页的面包屑顶栏；资料库与其他页面各自管自己的头部。 */}
+          {/* 阅读页的面包屑顶栏；其他页面各自管自己的头部。 */}
           {view.page === 'reader' && (
             <AppTopBar
               scene="reader"
               bookId={view.bookId}
               onBack={nav.back}
-              onOpenLibraryRoot={openLibraryRootFromReader}
+              onOpenAllMaterials={openAllMaterialsFromReader}
             />
           )}
           <div id="app-page-panel" className="flex-1 min-h-0 overflow-hidden">
             {view.page === 'tab' && view.tab === 'questions' && (
               <QuestionsPage onOpenPage={rel => void openWikiPage(rel)} />
             )}
-            {/* 订阅源管理与条目正文都是资料库订阅档那一屏的下一级：分段控件与左栏常驻，只换右栏。 */}
-            {((view.page === 'tab' && view.tab === 'library') || view.page === 'feedManager' || view.page === 'feedItem') && (
+            {/* 资料列表：本批临时复用书架页，未归类时预选「未归入主题」筛选。key 跟随档位，换档重挂以重新预选 */}
+            {view.page === 'materials' && (
               <LibraryPage
+                key={view.filter}
+                title={view.filter === 'unclassified' ? '未归类' : '全部资料'}
+                initialUnclassified={view.filter === 'unclassified'}
                 onOpenBookSpace={bookId => {
                   useBookStore.getState().markOpened(bookId);
-                  nav.push({ page: 'bookSpace', bookId });
+                  nav.push({ page: 'bookSpace', bookId, from: view.filter });
                 }}
                 onOpenBook={openBookFromSidebar}
                 onOpenWikiPage={rel => void openWikiPage(rel)}
                 onImport={openImport}
-                inboxView={view.page === 'feedManager' ? 'manager' : view.page === 'feedItem' ? 'item' : 'list'}
-                inboxItemId={view.page === 'feedItem' ? view.itemId : undefined}
-                onOpenFeedItem={openFeedItem}
-                onOpenFeedManager={openFeedManager}
-                onOpenInbox={openInboxRoot}
-                onOpenSavedFeedBook={openSavedFeedBook}
               />
+            )}
+            {/* 订阅源管理与条目正文都是订阅那一屏的下一级：左栏常驻，只换右栏。 */}
+            {((view.page === 'tab' && view.tab === 'feeds') || view.page === 'feedManager' || view.page === 'feedItem') && (
+              <div className="flex h-full">
+                <InboxPage
+                  view={view.page === 'feedManager' ? 'manager' : view.page === 'feedItem' ? 'item' : 'list'}
+                  itemId={view.page === 'feedItem' ? view.itemId : undefined}
+                  onOpenItem={openFeedItem}
+                  onOpenManager={openFeedManager}
+                  onOpenInbox={openInboxRoot}
+                  onOpenBook={openBookFromSidebar}
+                  onOpenSavedBook={openSavedFeedBook}
+                />
+              </div>
             )}
             {view.page === 'bookSpace' && (
               <BookSpacePage
                 key={`${wikiRoot}:${view.bookId}`}
                 bookId={view.bookId}
+                from={view.from}
                 selectedRel={view.selectedRoot === wikiRoot ? view.selectedRel : undefined}
                 onSelectPage={selectedRel => nav.replace({ ...view, selectedRoot: wikiRoot, selectedRel })}
                 navigationRef={bookSpaceNavigation}

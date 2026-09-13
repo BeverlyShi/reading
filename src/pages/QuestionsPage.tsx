@@ -1,7 +1,7 @@
 /**
  * QuestionsPage — 学习主题 tab（学习主题知识库 · 批 2b）
  *
- * wiki 根 `questions/` 下的学习主题页，按状态分待学习 / 正在学习 / 阶段完成三列（见 QuestionColumns），
+ * wiki 根 `questions/` 下的学习主题页，按状态分待研究 / 研究中 / 阶段完成三列（见 QuestionColumns），
  * 点卡片进 WikiPage 读/改。
  *
  * 三列上方是审查入口（批 4b）：全库有未审查改动的页面在这里报数，覆盖问题/概念/实体三类
@@ -12,6 +12,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
+import { useTopicPinsStore } from '@/stores/topicPinsStore';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { setQuestionStatus, type QuestionStatus } from '@/services/wiki/frontmatter';
 import { serializeNativeTopic } from '@/services/wiki/nativeTopic';
@@ -103,6 +104,7 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
     setDeleting(true);
     try {
       await deleteFile(root, page.rel);
+      useTopicPinsStore.getState().removeRel(root, page.rel);
       await refreshTree();
       await refreshIndex();
       setPending(null);
@@ -169,7 +171,7 @@ export function QuestionsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
           <AlertDialogHeader>
             <AlertDialogTitle>删除主题「{pending?.title}」？</AlertDialogTitle>
             <AlertDialogDescription>
-              会删除这份主题文档，其他页面中指向它的链接会失效。不会删除资料库中的资料。
+              会删除这份主题文档，其他页面中指向它的链接会失效。不会删除「全部资料」中的资料。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

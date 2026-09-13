@@ -385,7 +385,7 @@ function BookBacklink({ bookId, onOpenBook }: {
   const title = books.titles.get(bookId);
 
   if (books.loaded && !title) {
-    return <div className="mt-1 text-[12px] text-muted-foreground/70">原文已不在资料库</div>;
+    return <div className="mt-1 text-[12px] text-muted-foreground/70">原文已不在全部资料中</div>;
   }
   return (
     <button

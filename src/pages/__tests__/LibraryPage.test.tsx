@@ -1,7 +1,6 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Book } from '@/types/book';
-import { useLibrarySectionStore } from '@/stores/librarySectionStore';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { LibraryPage, filterBooks, sortBooksByCreatedAt } from '../LibraryPage';
@@ -16,10 +15,6 @@ const state = vi.hoisted(() => ({
   openSpace: vi.fn(),
   openSummary: vi.fn(),
   importBooks: vi.fn(),
-  openFeedItem: vi.fn(),
-  openFeedManager: vi.fn(),
-  openInbox: vi.fn(),
-  openSavedFeedBook: vi.fn(),
 }));
 
 vi.mock('@/stores/bookStore', () => ({
@@ -40,10 +35,6 @@ vi.mock('@/stores/wikiIndexStore', () => ({
       byType: { question: state.questions.map(page => ({ ...page, linkNames: page.linkNames ?? [] })) },
     },
   }),
-}));
-// 订阅档整块是订阅那一屏，这里只验「切过去挂上了」，刷新 / 添加来源已经归它自己的右栏
-vi.mock('@/pages/InboxPage', () => ({
-  InboxPage: ({ view }: { view?: string }) => <div>订阅内容 {view}</div>,
 }));
 vi.mock('@/components/ConfirmDeleteDialog', () => ({
   ConfirmDeleteDialog: ({ open, title, onConfirm, onOpenChange }: {
@@ -106,18 +97,14 @@ function article(id: string, title: string, createdAt: number): Book {
   };
 }
 
-/** 订阅档的接线由 App 传进来；书架用例只关心前四个回调，其余给桩件 */
-function page() {
+function page(props: { title?: string; initialUnclassified?: boolean } = {}) {
   return (
     <LibraryPage
+      {...props}
       onOpenBookSpace={state.openSpace}
       onOpenBook={state.openBook}
       onOpenWikiPage={state.openSummary}
       onImport={state.importBooks}
-      onOpenFeedItem={state.openFeedItem}
-      onOpenFeedManager={state.openFeedManager}
-      onOpenInbox={state.openInbox}
-      onOpenSavedFeedBook={state.openSavedFeedBook}
     />
   );
 }
@@ -129,7 +116,6 @@ function renderPage() {
 beforeEach(() => {
   state.books = [book('old-topic', '旧主题资料', 100, 'legacy-topic'), book('inbox', '未归类资料', 200, null)];
   state.questions = [];
-  useLibrarySectionStore.setState({ section: 'shelf' });
   vi.clearAllMocks();
 });
 
@@ -186,42 +172,24 @@ describe('LibraryPage', () => {
     expect(state.importBooks).toHaveBeenCalledOnce();
   });
 
-  // 切档的入口搬到左侧栏了（见 AppSidebar），页面这边只跟着档位换可见的那一档
-  it('切到订阅档只换可见的那一档，书网格留在 DOM 里被藏起来，横跨的工具行整条撤掉', () => {
-    const { container } = renderPage();
-    const shelfPane = container.querySelector('[data-section="shelf"]')!;
-    const subsPane = container.querySelector('[data-section="subscriptions"]')!;
+  it('未归类进来时预选「未归入主题」，只剩不属于任何主题的资料，筛选仍可摘掉', () => {
+    state.books = [book('a', '在主题里', 100), book('c', '没进主题', 200)];
+    state.questions = [{ rel: 'questions/读书.md', title: '读书', bookIds: ['a'] }];
+    render(page({ title: '未归类', initialUnclassified: true }));
 
-    expect(screen.getByText('书架')).toBeInTheDocument();
-    expect(shelfPane).toHaveAttribute('aria-hidden', 'false');
-    expect(subsPane).toHaveAttribute('aria-hidden', 'true');
-    expect(screen.getByText(/订阅内容/)).toBeInTheDocument();
-
-    act(() => useLibrarySectionStore.getState().setSection('subscriptions'));
-
-    // 订阅档没有横跨内容区的工具行：标题与右侧动作一起消失，顶上直接是它自己的双栏
-    expect(screen.queryByText('书架')).not.toBeInTheDocument();
-    expect(container.querySelector('[data-tauri-drag-region]')).toBeNull();
-    expect(screen.queryByRole('button', { name: '导入' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '刷新' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '添加来源' })).not.toBeInTheDocument();
-
-    // 两档同时挂着：书网格不销毁重建，只是藏起来（不可见、不抢焦点）
-    expect(container.querySelector('.grid-cols-5')).not.toBeNull();
-    expect(shelfPane).toHaveAttribute('aria-hidden', 'true');
-    expect(shelfPane).toHaveAttribute('inert');
-    expect(subsPane).toHaveAttribute('aria-hidden', 'false');
-    expect(subsPane).not.toHaveAttribute('inert');
+    expect(screen.getByText('未归类')).toBeInTheDocument();
+    expect(screen.getByTestId('book-card-c')).toBeInTheDocument();
+    expect(screen.queryByTestId('book-card-a')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '移除筛选' }));
+    expect(screen.getByTestId('book-card-a')).toBeInTheDocument();
   });
 
-  it('档位记在页面之外：重挂仍停在订阅档', () => {
-    const view = renderPage();
-    act(() => useLibrarySectionStore.getState().setSection('subscriptions'));
-    view.unmount();
-
-    const { container } = renderPage();
-    expect(container.querySelector('[data-section="subscriptions"]')).toHaveAttribute('aria-hidden', 'false');
-    expect(container.querySelector('[data-section="shelf"]')).toHaveAttribute('aria-hidden', 'true');
+  it('全部资料不预选筛选，也不再挂订阅那一档', () => {
+    renderPage();
+    expect(screen.getByText('全部资料')).toBeInTheDocument();
+    expect(screen.getByTestId('book-card-old-topic')).toBeInTheDocument();
+    expect(screen.getByTestId('book-card-inbox')).toBeInTheDocument();
+    expect(document.querySelector('[data-section]')).toBeNull();
   });
 
   it('排序函数支持最新到最旧与最旧到最新', () => {

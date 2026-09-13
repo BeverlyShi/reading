@@ -39,23 +39,23 @@ describe('QuestionColumns', () => {
 
   it('三列固定顺序，卡片按状态落列并显示计数', () => {
     render(<QuestionColumns questions={pages} onOpen={vi.fn()} onDelete={vi.fn()} onMoveStatus={vi.fn()} onCreate={vi.fn()} />);
-    expect(within(column('待学习')).getByText('久期是什么')).toBeTruthy();
-    expect(within(column('待学习')).getByText('估值只看盈利吗')).toBeTruthy();
-    expect(within(column('待学习')).getByText('2')).toBeTruthy();
-    expect(within(column('正在学习')).getByText('利率如何影响估值')).toBeTruthy();
+    expect(within(column('待研究')).getByText('久期是什么')).toBeTruthy();
+    expect(within(column('待研究')).getByText('估值只看盈利吗')).toBeTruthy();
+    expect(within(column('待研究')).getByText('2')).toBeTruthy();
+    expect(within(column('研究中')).getByText('利率如何影响估值')).toBeTruthy();
     expect(within(column('阶段完成')).getByText('通胀怎么传导')).toBeTruthy();
   });
 
   it('有创建日期才显示时间，缺失就整条不出', () => {
     render(<QuestionColumns questions={pages} onOpen={vi.fn()} onDelete={vi.fn()} onMoveStatus={vi.fn()} onCreate={vi.fn()} />);
     expect(screen.getByText('8月3日创建')).toBeTruthy();
-    expect(within(column('待学习')).queryByText(/创建$/)).toBeTruthy(); // 估值那张有日期
+    expect(within(column('待研究')).queryByText(/创建$/)).toBeTruthy(); // 估值那张有日期
     expect(screen.queryByText('null创建')).toBeNull();
   });
 
   it('空列出轻空态，不放占位框', () => {
     render(<QuestionColumns questions={[question('孤零零', '未解答')]} onOpen={vi.fn()} onDelete={vi.fn()} onMoveStatus={vi.fn()} onCreate={vi.fn()} />);
-    expect(screen.getByText('还没有正在学习的学习主题')).toBeTruthy();
+    expect(screen.getByText('还没有研究中的学习主题')).toBeTruthy();
     expect(screen.getByText('还没有阶段完成的学习主题')).toBeTruthy();
   });
 
@@ -119,8 +119,8 @@ describe('主题看板操作', () => {
   it('每列的新建按钮传回该列状态，包括空列', () => {
     const onCreate = vi.fn();
     render(<QuestionColumns questions={[]} onOpen={vi.fn()} onDelete={vi.fn()} onMoveStatus={vi.fn()} onCreate={onCreate} />);
-    fireEvent.click(screen.getByRole('button', { name: '新建待学习主题' }));
-    fireEvent.click(screen.getByRole('button', { name: '新建正在学习主题' }));
+    fireEvent.click(screen.getByRole('button', { name: '新建待研究主题' }));
+    fireEvent.click(screen.getByRole('button', { name: '新建研究中主题' }));
     fireEvent.click(screen.getByRole('button', { name: '新建阶段完成主题' }));
     expect(onCreate.mock.calls).toEqual([['未解答'], ['部分回答'], ['已回答']]);
   });
@@ -133,10 +133,10 @@ describe('主题看板操作', () => {
     render(<QuestionCard page={page} onOpen={onOpen} onDelete={onDelete} onMoveStatus={onMoveStatus} />);
     const trigger = screen.getByRole('button');
     fireEvent.click(trigger);
-    expect(await screen.findByRole('menuitemradio', { name: '待学习' })).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByRole('menuitemradio', { name: '正在学习' })).toHaveAttribute('aria-checked', 'false');
+    expect(await screen.findByRole('menuitemradio', { name: '待研究' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('menuitemradio', { name: '研究中' })).toHaveAttribute('aria-checked', 'false');
     expect(screen.getByRole('menuitemradio', { name: '阶段完成' })).toHaveAttribute('aria-checked', 'false');
-    fireEvent.click(screen.getByRole('menuitemradio', { name: '正在学习' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '研究中' }));
     expect(onMoveStatus).toHaveBeenCalledWith(page.rel, '部分回答');
     expect(onOpen).not.toHaveBeenCalled();
 
@@ -170,7 +170,7 @@ describe('主题看板操作', () => {
       const trigger = within(card).getByRole('button');
       fireEvent.pointerDown(trigger, { button: 0 });
       fireEvent.click(trigger);
-      fireEvent.click(await screen.findByRole('menuitemradio', { name: '正在学习' }));
+      fireEvent.click(await screen.findByRole('menuitemradio', { name: '研究中' }));
       expect(onMoveStatus).toHaveBeenCalledWith(page.rel, '部分回答');
       await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
 

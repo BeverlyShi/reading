@@ -33,7 +33,7 @@ describe('引用候选', () => {
     const sameName = { ...concept, rel: 'entities/锚定效应.md', type: 'entity' as const };
     expect(matchPages([concept, concept, sameName, sameName], '锚定')).toEqual([concept, sameName]);
   });
-  it('主题直接选择，资料库搜索文件夹并包含关联知识，不包括当前主题', () => {
+  it('主题直接选择，全部资料搜索文件夹并包含关联知识，不包括当前主题', () => {
     const items = referenceCandidates([...buildNameIndex(index).values()].flat(), '', library, topic.rel);
     expect(items.filter(item => item.kind === 'page').map(item => item.page.rel)).toEqual([other.rel]);
     const bookItem = items.find(item => item.kind === 'book');
