@@ -17,6 +17,9 @@ import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 
 export const TOPIC_PINS_KEY = 'wenji.topicPins';
 
+/** 侧栏「主题」子列表收起/展开，同侧栏开合一样是单机偏好，丢了退回展开 */
+export const TOPICS_OPEN_KEY = 'wenji.sidebar.topicsOpen';
+
 /** 首次种子最多固定几个 */
 const SEED_LIMIT = 3;
 
@@ -38,6 +41,14 @@ export function readTopicPins(): TopicPins {
   }
 }
 
+export function readTopicsOpen(): boolean {
+  try {
+    return localStorage.getItem(TOPICS_OPEN_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
 function writeTopicPins(pins: TopicPins) {
   try {
     localStorage.setItem(TOPIC_PINS_KEY, JSON.stringify(pins));
@@ -48,6 +59,9 @@ function writeTopicPins(pins: TopicPins) {
 
 interface TopicPinsStore {
   pins: TopicPins;
+  /** 侧栏「主题」子列表是否展开。放在这儿而不是侧栏组件里：从任何入口固定主题都要把它展开 */
+  topicsOpen: boolean;
+  setTopicsOpen: (open: boolean) => void;
   /** 固定到末尾；已固定的原地不动 */
   pin: (root: string, rel: string) => void;
   unpin: (root: string, rel: string) => void;
@@ -76,6 +90,17 @@ export const useTopicPinsStore = create<TopicPinsStore>((set, get) => {
 
   return {
     pins: readTopicPins(),
+
+    topicsOpen: readTopicsOpen(),
+
+    setTopicsOpen: open => {
+      try {
+        localStorage.setItem(TOPICS_OPEN_KEY, String(open));
+      } catch {
+        // 写不进去就只记这一程
+      }
+      set({ topicsOpen: open });
+    },
 
     pin: (root, rel) => update(root, rels => (rels.includes(rel) ? rels : [...rels, rel])),
 
@@ -121,9 +146,13 @@ function shortTitle(title: string): string {
   return title.length > 14 ? `${title.slice(0, 14)}…` : title;
 }
 
-/** 固定（可指定落点），带「撤销」toast。已固定的只调整位置，不弹 toast */
+/**
+ * 固定（可指定落点），带「撤销」toast。已固定的只调整位置，不弹 toast。
+ * 所有固定入口（主题卡菜单、主题页图钉、拖进侧栏）都走这里，顺带把侧栏子列表展开，让人看见它落在哪。
+ */
 export function pinTopic(root: string, rel: string, title: string, toIndex?: number) {
   const store = useTopicPinsStore.getState();
+  if (!store.topicsOpen) store.setTopicsOpen(true);
   const before = store.pins[root] ?? [];
   const already = before.includes(rel);
   if (!already) store.pin(root, rel);

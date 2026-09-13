@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   })(),
   confirm: vi.fn(async () => false),
   markOpened: vi.fn(),
+  loadBooks: vi.fn(async () => {}),
 }));
 
 vi.mock('@/stores/wikiStore', () => ({
@@ -34,7 +35,7 @@ vi.mock('@/stores/wikiIndexStore', () => ({
 }));
 vi.mock('@/stores/bookStore', () => {
   const books = [{ id: 'book-1', title: '测试书', format: 'epub', firstOpenedAt: 1 }];
-  const store = { books, markOpened: state.markOpened };
+  const store = { books, loaded: true, markOpened: state.markOpened, loadBooks: state.loadBooks };
   return { useBookStore: Object.assign(
     (select: (s: typeof store) => unknown) => select(store),
     { getState: () => store },
@@ -137,8 +138,16 @@ beforeEach(() => {
   state.error = null;
   state.confirm.mockReset().mockResolvedValue(false);
   state.markOpened.mockReset();
+  state.loadBooks.mockClear();
   useAppTopBarStore.setState({ immersive: false, actionsSlot: null });
-  useTopicPinsStore.setState({ pins: { '/wiki': [TOPIC] } });
+  useTopicPinsStore.setState({ pins: { '/wiki': [TOPIC] }, topicsOpen: true });
+});
+
+describe('应用级数据', () => {
+  it('启动即加载一次书库：停在主题首页时侧栏未归类与首页托盘都要用', () => {
+    render(<App />);
+    expect(state.loadBooks).toHaveBeenCalledOnce();
+  });
 });
 
 describe('左侧主导航', () => {

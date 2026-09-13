@@ -5,7 +5,7 @@
  * wiki 两个 store、bookStore 与 inboxStore 全部 mock 成纯数据；固定主题用真 store
  * （它就是个 localStorage 偏好），toast 换成桩件看文案。
  */
-import { createEvent, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Book } from '@/types/book';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
@@ -17,6 +17,7 @@ import { AppSidebar, type TabKey } from '../AppSidebar';
 
 const state = vi.hoisted(() => ({
   books: [] as Book[],
+  booksLoaded: true,
   root: '/wiki' as string | null,
   indexedRoot: '/wiki' as string | null,
   loading: false,
@@ -34,7 +35,8 @@ vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndexStore: (select: (s: typeof state) => unknown) => select(state),
 }));
 vi.mock('@/stores/bookStore', () => ({
-  useBookStore: (select: (s: { books: Book[] }) => unknown) => select({ books: state.books }),
+  useBookStore: (select: (s: { books: Book[]; loaded: boolean }) => unknown) =>
+    select({ books: state.books, loaded: state.booksLoaded }),
 }));
 vi.mock('@/stores/inboxStore', () => ({
   useInboxStore: (select: (s: { unseenTodayCount: number }) => unknown) =>
@@ -106,12 +108,13 @@ function dragAt(kind: 'dragOver' | 'drop', target: HTMLElement, clientY: number,
 beforeEach(() => {
   localStorage.clear();
   state.books = [];
+  state.booksLoaded = true;
   state.unseenTodayCount = 0;
   state.root = state.indexedRoot = '/wiki';
   state.loading = false;
   state.error = null;
   setTopics([topic('甲', ['in-topic']), topic('乙'), topic('丙')]);
-  useTopicPinsStore.setState({ pins: { '/wiki': [] } });
+  useTopicPinsStore.setState({ pins: { '/wiki': [] }, topicsOpen: true });
   vi.clearAllMocks();
 });
 
@@ -132,6 +135,15 @@ describe('未归类', () => {
     renderSidebar();
 
     expect(within(unclassifiedButton()).getByText('1')).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: '有未读资料' })).not.toBeInTheDocument();
+  });
+
+  it('书库还没成功加载过一次时不报数也不亮红点', () => {
+    state.books = [book('fresh', null)];
+    state.booksLoaded = false;
+    renderSidebar();
+
+    expect(unclassifiedButton()).toHaveTextContent(/^未归类$/);
     expect(screen.queryByRole('img', { name: '有未读资料' })).not.toBeInTheDocument();
   });
 
@@ -195,6 +207,7 @@ describe('固定主题', () => {
     fireEvent.drop(topicsButton(), { dataTransfer: { types: [TOPIC_DRAG_TYPE], getData: () => rel('丙') } });
     expect(pins()).toEqual([rel('丙')]);
     expect(pinButton('丙')).toBeInTheDocument();
+    expect(localStorage.getItem('wenji.sidebar.topicsOpen')).toBe('true');
     expect(handlers.openTopicsHome).not.toHaveBeenCalled();
   });
 
@@ -285,11 +298,14 @@ describe('高亮', () => {
     expect(handlers.openTopicsHome).not.toHaveBeenCalled();
   });
 
-  it('收起状态从 localStorage 读回', () => {
-    localStorage.setItem('wenji.sidebar.topicsOpen', 'false');
+  it('收起状态从 store 读：别处收起或展开，侧栏跟着变', () => {
+    useTopicPinsStore.setState({ topicsOpen: false });
     renderSidebar();
     expect(screen.queryByTestId('topic-sub-list')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '展开主题子列表' })).toHaveAttribute('aria-expanded', 'false');
+
+    act(() => useTopicPinsStore.getState().setTopicsOpen(true));
+    expect(subList()).toBeInTheDocument();
   });
 
   it('订阅那边亮「订阅」，主题一侧都不亮', () => {

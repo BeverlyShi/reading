@@ -1,0 +1,142 @@
+/*
+ * 主题首页的局部视觉例外：文件夹卡的背板、纸张、磨砂前片与翻盖动效，以及新卡 / 改状态后的一闪高亮。
+ * 数值照已验收原型（.design/topic-merge-demo 的 views.css `.fold .tab .back .paper .front` 与 base.css `.flash`），
+ * 沿用资料库文件夹的先例（Rare UI Folder）写成组件局部 CSS，不改全局 token。
+ */
+
+.topic-fold {
+  position: relative;
+  height: 116px;
+  perspective: 640px;
+  cursor: pointer;
+}
+
+.topic-fold__back {
+  position: absolute;
+  inset: 12px 0 0;
+  border-radius: 12px;
+  background: #e8eaef;
+}
+
+.topic-fold__tab {
+  position: absolute;
+  left: 0;
+  top: 2px;
+  width: 42%;
+  height: 24px;
+  border-radius: 10px 12px 0 0;
+  background: #e8eaef;
+}
+
+.topic-fold__paper {
+  position: absolute;
+  left: 12px;
+  right: 14px;
+  top: 20px;
+  height: 80px;
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
+  transition: transform 450ms cubic-bezier(.22, 1, .36, 1);
+}
+
+.topic-fold__paper--back {
+  left: 20px;
+  right: 8px;
+  top: 16px;
+  background: var(--sidebar);
+  transform: rotate(3deg);
+}
+
+.topic-fold__paper i {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: #ececec;
+  margin: 8px 12px 0;
+}
+
+.topic-fold__paper i.topic-fold__type {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  margin-top: 10px;
+}
+
+.topic-fold__front {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 72px;
+  display: flex;
+  align-items: flex-end;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid rgb(0 0 0 / 6%);
+  background: rgb(255 255 255 / 64%);
+  -webkit-backdrop-filter: blur(10px) saturate(1.2);
+  backdrop-filter: blur(10px) saturate(1.2);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 95%), 0 1px 2px rgb(0 0 0 / 4%);
+  transform-origin: bottom center;
+  transition: transform 450ms cubic-bezier(.22, 1, .36, 1);
+}
+
+.topic-fold__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #4a4a4a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.topic-fold__big {
+  margin-right: 2px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--foreground);
+}
+
+.topic-card:hover .topic-fold__front { transform: rotateX(-16deg); }
+.topic-card:hover .topic-fold__paper { transform: translateY(-10px); }
+.topic-card:hover .topic-fold__paper--back { transform: translateY(-6px) rotate(5deg); }
+
+.topic-card__menu {
+  opacity: 0;
+  background: rgb(255 255 255 / 92%);
+  transition: opacity 150ms;
+}
+
+.topic-card:hover .topic-card__menu,
+.topic-card:focus-within .topic-card__menu,
+.topic-card__menu[aria-expanded='true'] {
+  opacity: 1;
+}
+
+.topic-card--dragging { opacity: .45; }
+
+.topic-flash { animation: topic-flash 2.4s cubic-bezier(.22, 1, .36, 1); }
+
+@keyframes topic-flash {
+  0%, 65% { outline: 2px solid var(--primary); outline-offset: 3px; }
+  100% { outline: 2px solid transparent; outline-offset: 3px; }
+}
+
+/* 减弱动效：文件夹保持静态造型，悬停不翻盖；高亮不做渐隐，整段亮着到时间后直接熄灭 */
+@media (prefers-reduced-motion: reduce) {
+  .topic-fold__paper,
+  .topic-fold__front,
+  .topic-card__menu { transition: none; }
+  .topic-card:hover .topic-fold__front { transform: none; }
+  .topic-card:hover .topic-fold__paper { transform: none; }
+  .topic-card:hover .topic-fold__paper--back { transform: rotate(3deg); }
+  .topic-flash { animation: topic-flash-static 2.4s steps(1, end); }
+}
+
+@keyframes topic-flash-static {
+  0% { outline: 2px solid var(--primary); outline-offset: 3px; }
+  100% { outline: 2px solid transparent; outline-offset: 3px; }
+}

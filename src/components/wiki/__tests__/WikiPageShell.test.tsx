@@ -47,7 +47,7 @@ vi.mock('@/components/wiki/KnowledgeMap', async () => {
           <button onClick={() => setFocus('page:concepts/某个概念.md')}>聚焦地图概念</button>
           <button onClick={() => setPanned(true)}>平移地图</button>
           <button onClick={() => onOpenPage('concepts/某个概念.md')}>从地图打开概念</button>
-          <button onClick={() => onOpenPage(centerId.slice(5))}>从地图打开主页</button>
+          <button onClick={() => onOpenPage(centerId!.slice(5))}>从地图打开主页</button>
           {output && <button onClick={() => output.onCite({ rel: CONCEPT, title: '某个概念' } as WikiPage)}>引用地图概念</button>}
           <button onClick={embedded ? onExpand : onClose}>{embedded ? '放大地图' : '收回地图'}</button>
         </div>, embedded ? container! : document.body,

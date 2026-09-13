@@ -55,6 +55,27 @@ function currentView() {
 }
 
 describe('KnowledgeMap', () => {
+  it('不传中心 = 整库地图：就地嵌入也带搜索与类型筛选，不聚焦节点，底部按钮铺开全部', () => {
+    const slot = document.createElement('div');
+    document.body.append(slot);
+    const callbacks = { onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn() };
+    render(<KnowledgeMap root="/wiki" graph={graph} canPrune embedded container={slot} {...callbacks} />);
+    const region = within(slot).getByRole('region', { name: '知识库地图' });
+    expect(within(region).queryByText('局部关系图')).toBeNull();
+    expect(within(region).queryByRole('button', { name: '放大知识库地图' })).toBeNull();
+    expect(within(region).getByRole('combobox')).toBeInTheDocument();
+    expect(within(region).getByRole('checkbox', { name: '概念' })).toBeChecked();
+    expect(within(region).queryByLabelText('节点详情')).toBeNull();
+    expect(document.querySelector('[data-focused="true"]')).toBeNull();
+    fireEvent.click(within(region).getByRole('button', { name: '内容总结：来源' }));
+    fireEvent.click(within(region).getByRole('button', { name: '打开文章' }));
+    expect(callbacks.onOpenPage).toHaveBeenCalledWith('sources/来源.md');
+    expect(within(region).getByRole('button', { name: '显示全部' })).toBeEnabled();
+    fireEvent.click(within(region).getByRole('button', { name: '显示全部' }));
+    expect(within(region).queryByLabelText('节点详情')).toBeNull();
+    slot.remove();
+  });
+
   it('未接入基于全库：仅有原书归属的来源入选并带上灰书，隐藏邻居不改变判定', () => {
     const allTypes = new Set(graph.nodes.map(n => n.type));
     expect([...visibleKnowledgeNodes(graph, allTypes, true)].sort()).toEqual(['book:gone', source].sort());

@@ -1,0 +1,118 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
+import { buildWikiIndex } from '@/services/wiki/wikiIndex';
+import { buildNameIndex } from '@/services/wiki/pageView';
+import { renameTopic, rewriteLinkInner, rewriteMarkdownLinks } from '../renameTopic';
+
+const fs = vi.hoisted(() => ({ files: new Map<string, string>(), markUserEdit: vi.fn(async () => {}) }));
+
+vi.mock('@/services/wiki/wikiService', () => ({
+  listTree: async () => [...fs.files.keys()].map(relPath => ({ relPath, name: relPath.split('/').pop()!, isDir: false, mtimeMs: 1 })),
+  readFile: async (_root: string, rel: string) => {
+    const text = fs.files.get(rel);
+    if (text === undefined) throw new Error(`not found: ${rel}`);
+    return text;
+  },
+  writeFile: vi.fn(async (_root: string, rel: string, content: string) => { fs.files.set(rel, content); }),
+  createFile: vi.fn(async (_root: string, rel: string, content: string) => {
+    if (fs.files.has(rel)) throw new Error('文件已存在');
+    fs.files.set(rel, content);
+  }),
+  deleteFile: vi.fn(async (_root: string, rel: string) => { fs.files.delete(rel); }),
+}));
+vi.mock('@/services/wiki/pageAttribution', () => ({ markUserEdit: fs.markUserEdit }));
+
+const index = () => buildWikiIndex({
+  listTree: async () => [...fs.files.keys()].map(relPath => ({ relPath, name: relPath.split('/').pop()!, isDir: false, mtimeMs: 1 })),
+  readFile: async rel => fs.files.get(rel)!,
+});
+
+const nativeTopic = (links: Array<{ raw: string; target: string; alias?: string | null; blockId?: string | null }>) => serializeNativeTopic({
+  format: 'reading-topic', version: 1, head: '---\nstatus: 未解答\n---\n\n',
+  doc: { type: 'doc', content: [{ type: 'paragraph', content: links.map(attrs => ({ type: 'wikiLink', attrs: { alias: null, blockId: null, ...attrs } })) }] },
+});
+
+beforeEach(() => {
+  fs.files.clear();
+  vi.clearAllMocks();
+  localStorage.clear();
+});
+
+describe('rewriteLinkInner', () => {
+  it.each([
+    ['旧主题', '新主题'],
+    ['旧主题|别名', '新主题|别名'],
+    ['旧主题#^abc123', '新主题#^abc123'],
+    ['questions/旧主题.md', 'questions/新主题.md'],
+    ['questions/旧主题', 'questions/新主题'],
+    ['questions/旧主题.md#^abc123|看这里', 'questions/新主题.md#^abc123|看这里'],
+    ['旧主题.md', '新主题.md'],
+  ])('%s → %s', (inner, expected) => {
+    expect(rewriteLinkInner(inner, 'questions/新主题.md')).toBe(expected);
+  });
+});
+
+describe('rewriteMarkdownLinks', () => {
+  it('代码块与行内代码里的链接不动，保留换行符', () => {
+    const text = '[[旧]]\r\n`[[旧]]`\n```\n[[旧]]\n```\n末行 [[旧|别名]] [[别的]]';
+    const out = rewriteMarkdownLinks(text, inner => inner.startsWith('旧'), 'questions/新.md');
+    expect(out).toBe('[[新]]\r\n`[[旧]]`\n```\n[[旧]]\n```\n末行 [[新|别名]] [[别的]]');
+  });
+});
+
+describe('renameTopic', () => {
+  it('新建 + 删旧，改写 markdown 页与原生主题里指向旧主题的各种写法，记人工编辑，搬标签布局', async () => {
+    fs.files.set('questions/旧主题.md', nativeTopic([]));
+    fs.files.set('concepts/概念.md', '---\n---\n\n见 [[旧主题]]、[[questions/旧主题.md|别名]]、[[旧主题#^abc123]]，`[[旧主题]]` 不动');
+    fs.files.set('输出/稿.md', '[[questions/旧主题]] 与 [[概念]]');
+    fs.files.set('questions/另一个.md', nativeTopic([
+      { raw: '[[旧主题|看这]]', target: '旧主题', alias: '看这' },
+      { raw: '[[旧主题#^blk001]]', target: '旧主题', blockId: 'blk001' },
+      { raw: '[[概念]]', target: '概念' },
+    ]));
+    localStorage.setItem('pageTabs:questions/旧主题.md', '{"panes":[]}');
+    const oldContent = fs.files.get('questions/旧主题.md');
+
+    const next = await renameTopic('/wiki', await index(), 'questions/旧主题.md', '  新主题 ');
+
+    expect(next).toBe('questions/新主题.md');
+    expect(fs.files.has('questions/旧主题.md')).toBe(false);
+    expect(fs.files.get('questions/新主题.md')).toBe(oldContent);
+    expect(fs.files.get('concepts/概念.md')).toBe('---\n---\n\n见 [[新主题]]、[[questions/新主题.md|别名]]、[[新主题#^abc123]]，`[[旧主题]]` 不动');
+    expect(fs.files.get('输出/稿.md')).toBe('[[questions/新主题]] 与 [[概念]]');
+
+    const native = parseNativeTopic(fs.files.get('questions/另一个.md')!)!;
+    const links = native.doc.content![0].content!.map(node => node.attrs);
+    expect(links).toEqual([
+      { raw: '[[新主题|看这]]', target: '新主题', alias: '看这', blockId: null },
+      { raw: '[[新主题#^blk001]]', target: '新主题', alias: null, blockId: 'blk001' },
+      { raw: '[[概念]]', target: '概念', alias: null, blockId: null },
+    ]);
+
+    const marked = fs.markUserEdit.mock.calls.map(call => (call as unknown as [string, string])[1]).sort();
+    expect(marked).toEqual(['concepts/概念.md', 'questions/另一个.md', 'questions/新主题.md', '输出/稿.md'].sort());
+    expect(localStorage.getItem('pageTabs:questions/新主题.md')).toBe('{"panes":[]}');
+    expect(localStorage.getItem('pageTabs:questions/旧主题.md')).toBeNull();
+  });
+
+  it('同名链接按索引解析：概念页里指向同名概念的不改', async () => {
+    fs.files.set('questions/重名.md', nativeTopic([]));
+    fs.files.set('concepts/重名.md', '---\n---\n\n');
+    fs.files.set('concepts/引用.md', '---\n---\n\n[[重名]] 与 [[questions/重名.md]]');
+    const idx = await index();
+    expect(buildNameIndex(idx).get('重名')?.length).toBe(2);
+
+    await renameTopic('/wiki', idx, 'questions/重名.md', '改后');
+    expect(fs.files.get('concepts/引用.md')).toBe('---\n---\n\n[[重名]] 与 [[questions/改后.md]]');
+  });
+
+  it('重名或非法标题抛错，不动盘', async () => {
+    fs.files.set('questions/甲.md', nativeTopic([]));
+    fs.files.set('questions/乙.md', nativeTopic([]));
+    const idx = await index();
+    await expect(renameTopic('/wiki', idx, 'questions/甲.md', '乙')).rejects.toThrow('已有同名主题「乙」');
+    await expect(renameTopic('/wiki', idx, 'questions/甲.md', 'a/b')).rejects.toThrow(/标题不能包含/);
+    expect([...fs.files.keys()].sort()).toEqual(['questions/乙.md', 'questions/甲.md']);
+    expect(await renameTopic('/wiki', idx, 'questions/甲.md', '甲')).toBe('questions/甲.md');
+  });
+});

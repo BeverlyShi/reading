@@ -25,6 +25,8 @@ export function getBookSource(book: Book): ParseSource | null {
 interface BookStore {
   books: Book[];
   loading: boolean;
+  /** 至少成功加载过一次书库；之前的 books 是空数组占位，计数类展示要等它为真再报数，免得先闪一个 0 */
+  loaded: boolean;
   error: string | null;
   /** BEV-189：正在等待 AI 分类的书（暂存区显示，整卡极光呼吸；不落未归类） */
   classifyingIds: Set<string>;
@@ -75,6 +77,7 @@ export interface ImportResult {
 export const useBookStore = create<BookStore>((set, get) => ({
   books: [],
   loading: false,
+  loaded: false,
   error: null,
   classifyingIds: new Set<string>(),
   arrivedIds: new Set<string>(),
@@ -87,7 +90,7 @@ export const useBookStore = create<BookStore>((set, get) => ({
     set({ loading: true, error: null });
     try {
       const books = await svc.getAllBooks();
-      set({ books, loading: false });
+      set({ books, loading: false, loaded: true });
     } catch (err) {
       set({ loading: false, error: String(err) });
     }

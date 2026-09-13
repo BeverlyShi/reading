@@ -18,7 +18,7 @@
  * 折叠态子列表整块不渲染，红点降级成图标右上角的小点。降级是条件渲染不是 CSS 隐藏——
  * 两种形态同时挂在 DOM 里读屏会念两遍。
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { BookOpen, ChevronLeft, ChevronRight, Hash, Rss, Settings, X } from 'lucide-react';
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader,
@@ -44,17 +44,6 @@ export const SIDEBAR_WIDTH = '236px';
 
 /** 折叠态把一级项收成 32px 方块，靠左右内边距把它摆到窄栏正中（(72-32)/2 = 20px） */
 const ICON_INSET = 'group-data-[collapsible=icon]:px-5';
-
-/** 子列表收起/展开是单机偏好，同侧栏开合一样落 localStorage，丢了退回展开 */
-const TOPICS_OPEN_KEY = 'wenji.sidebar.topicsOpen';
-
-function readTopicsOpen(): boolean {
-  try {
-    return localStorage.getItem(TOPICS_OPEN_KEY) !== 'false';
-  } catch {
-    return true;
-  }
-}
 
 /** .sb-subitem */
 const SUB_ITEM = 'flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-sidebar-foreground/80 outline-hidden ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2';
@@ -84,24 +73,18 @@ export function AppSidebar({
 }) {
   const { state, toggleSidebar } = useSidebar();
   const collapsed = state === 'collapsed';
-  const [topicsOpen, setTopicsOpenState] = useState(readTopicsOpen);
   const root = useWikiStore(s => s.root);
   const index = useWikiIndexStore(s => s.index);
   const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
   const loading = useWikiIndexStore(s => s.loading);
   const error = useWikiIndexStore(s => s.error);
   const books = useBookStore(s => s.books);
+  const booksLoaded = useBookStore(s => s.loaded);
   const hasNewFeedItems = useInboxStore(s => s.unseenTodayCount > 0);
   const pins = useTopicPinsStore(s => s.pins);
-
-  const setTopicsOpen = useCallback((open: boolean) => {
-    setTopicsOpenState(open);
-    try {
-      localStorage.setItem(TOPICS_OPEN_KEY, String(open));
-    } catch {
-      // 写不进去就只记这一程
-    }
-  }, []);
+  // 子列表开合在 store 里（见 topicPinsStore）：从首页卡片菜单等别处固定主题也要能把它展开
+  const topicsOpen = useTopicPinsStore(s => s.topicsOpen);
+  const setTopicsOpen = useTopicPinsStore(s => s.setTopicsOpen);
 
   // 固定主题的种子：该根的索引第一次建好时种一次（store 里没有记录才真的种）
   const questionPages = index.byType.question;
@@ -111,13 +94,13 @@ export function AppSidebar({
   }, [root, indexedRoot, loading, error, questionPages]);
 
   // 未归类 = 不属于任何主题的资料（口径同书架筛选，见 buildBookTopicIndex）。
-  // 索引还没对上当前根时不报数，免得先把全部资料都算成未归类闪一下。
+  // 索引还没对上当前根、或书库还没加载完一次时不报数，免得先闪一个错的数（全算未归类 / 0）。
   const indexReady = !root || indexedRoot === root;
   const unclassified = useMemo(() => {
-    if (!indexReady) return null;
+    if (!indexReady || !booksLoaded) return null;
     const bookTopics = buildBookTopicIndex(index);
     return books.filter(book => !bookTopics.has(book.id));
-  }, [indexReady, index, books]);
+  }, [indexReady, booksLoaded, index, books]);
   const unclassifiedUnread = !!unclassified?.some(book => book.firstOpenedAt == null);
 
   const pinned = useMemo(() => selectPinnedRels(pins, root, index), [pins, root, index]);
@@ -180,8 +163,8 @@ export function AppSidebar({
     const at = hit && rest.includes(hit.rel)
       ? rest.indexOf(hit.rel) + (hit.after ? 1 : 0)
       : before.includes(rel) ? before.indexOf(rel) : undefined;
+    // pinTopic 顺带把子列表展开（收起的父项上落下来也看得见）
     pinTopic(root, rel, page.title, at);
-    setTopicsOpen(true);
     endDrag();
   };
 

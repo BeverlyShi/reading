@@ -95,6 +95,10 @@ function App() {
   // 红点要在任何 tab 上都能亮，所以不能等用户切到订阅再拉。
   useEffect(() => { void useInboxStore.getState().init(); }, []);
 
+  // 书库：应用级加载一次。停在主题首页时侧栏的未归类计数、首页托盘都靠这份数据，
+  // 不能等用户进资料页才读。失败只落 store 的 error（loadBooks 自己兜住），不打扰用户。
+  useEffect(() => { void useBookStore.getState().loadBooks(); }, []);
+
   // 自动更新：挂载 8 秒后静默查一次，有新版先出 toast（见 useUpdateCheck）。
   // 弹窗全 app 只此一份，设置里的手动检查也开它，状态走 useUpdateStore。
   useUpdateCheck();
@@ -283,7 +287,15 @@ function App() {
           )}
           <div id="app-page-panel" className="flex-1 min-h-0 overflow-hidden">
             {view.page === 'tab' && view.tab === 'questions' && (
-              <QuestionsPage onOpenPage={rel => void openWikiPage(rel)} />
+              <QuestionsPage
+                onOpenPage={rel => void openWikiPage(rel)}
+                onOpenMaterials={filter => void jumpFromTopicsHome({ page: 'materials', filter })}
+                onOpenBookSpace={(bookId, from) => {
+                  useBookStore.getState().markOpened(bookId);
+                  nav.push({ page: 'bookSpace', bookId, from });
+                }}
+                onImport={openImport}
+              />
             )}
             {/* 资料列表：本批临时复用书架页，未归类时预选「未归入主题」筛选。key 跟随档位，换档重挂以重新预选 */}
             {view.page === 'materials' && (
