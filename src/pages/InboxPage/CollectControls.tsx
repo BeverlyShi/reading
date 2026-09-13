@@ -57,11 +57,22 @@ export function SavedTag({ label, onOpen }: { label: string; onOpen?: () => void
   );
 }
 
-/** .split .btn.sm.primary：两段相连，中间一道 30% 白 */
-const SPLIT_BTN = 'h-7 rounded-none px-2.5 text-xs hover:bg-primary/90';
+/**
+ * 分裂按钮的两种样式：solid = .split .btn.sm.primary（实心主色，中间一道 30% 白），正文面板用；
+ * quiet = 安静款（淡主色底，中间一道淡主色线），列表每行都有一个，按颜色预算不用实心（design-spec 1.5）。
+ */
+export type CollectSplitVariant = 'quiet' | 'solid';
+const SPLIT_BTN = 'h-7 rounded-none px-2.5 text-xs';
+const SPLIT_TONE: Record<CollectSplitVariant, { button: string; divider: string }> = {
+  solid: { button: 'hover:bg-primary/90', divider: 'border-l-white/30' },
+  quiet: { button: 'bg-primary/10 text-primary hover:bg-primary/15', divider: 'border-l-primary/20' },
+};
 const OPT = 'min-h-8 gap-2.5 px-2 py-1.5 text-[13px]';
 
-export function CollectSplitButton({ busy, onCollect, onCollectTo, onMenuOpenChange }: {
+export function CollectSplitButton({ variant = 'solid', className, busy, onCollect, onCollectTo, onMenuOpenChange }: {
+  variant?: CollectSplitVariant;
+  /** 加在外层容器上（列表行用它控制悬停才出现） */
+  className?: string;
   busy?: boolean;
   /** ⌄ 菜单开合：正文面板要在菜单开着时停掉翻篇快捷键 */
   onMenuOpenChange?: (open: boolean) => void;
@@ -70,14 +81,19 @@ export function CollectSplitButton({ busy, onCollect, onCollectTo, onMenuOpenCha
   /** 收录到主题… */
   onCollectTo: () => void;
 }) {
+  const tone = SPLIT_TONE[variant];
   return (
     // 菜单弹层在 portal 里，但 React 事件仍沿组件树冒泡：在这一层拦住，行的「打开正文」就不会被带着触发
-    <div className="inline-flex shrink-0 overflow-hidden rounded-md" onClick={event => event.stopPropagation()}>
-      <Button className={SPLIT_BTN} disabled={busy} onClick={onCollect}>{busy ? '收录中…' : '收录'}</Button>
+    <div
+      data-variant={variant}
+      className={cn('inline-flex shrink-0 overflow-hidden rounded-md', className)}
+      onClick={event => event.stopPropagation()}
+    >
+      <Button className={cn(SPLIT_BTN, tone.button)} disabled={busy} onClick={onCollect}>{busy ? '收录中…' : '收录'}</Button>
       <DropdownMenu onOpenChange={open => onMenuOpenChange?.(open)}>
         <DropdownMenuTrigger
           disabled={busy}
-          render={<Button aria-label="收录到…" title="收录到…" className={cn(SPLIT_BTN, 'border-l-white/30 px-1.5')} />}
+          render={<Button aria-label="收录到…" title="收录到…" className={cn(SPLIT_BTN, tone.button, tone.divider, 'px-1.5')} />}
         >
           <ChevronDown className="size-3" />
         </DropdownMenuTrigger>

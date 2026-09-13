@@ -45,6 +45,18 @@ export function itemHost(item: FeedItem, feed?: Feed): string {
   return feed?.title ?? '未知来源';
 }
 
+/**
+ * 行里的收录按钮平时隐藏（留占位、点不中，点击落到行上开正文），这些时候才出现：悬停这一行、行内有键盘焦点
+ * （隐藏时照样能 Tab 到）、⌄ 菜单开着（鼠标移出行也不收）、正在收录、设备没有悬停能力。
+ */
+const REVEAL_ON_HOVER = cn(
+  'pointer-events-none opacity-0 transition-opacity',
+  'group-hover:pointer-events-auto group-hover:opacity-100',
+  'group-focus-within:pointer-events-auto group-focus-within:opacity-100',
+  'has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100',
+  '[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100',
+);
+
 export function InboxItemRow({ item, feed, savedLabel, busy, onOpen, onCollect, onCollectTo, onOpenBookSpace }: {
   item: FeedItem;
   feed?: Feed;
@@ -63,7 +75,7 @@ export function InboxItemRow({ item, feed, savedLabel, busy, onOpen, onCollect, 
       data-feed-item={item.id}
       onClick={() => onOpen(item.id)}
       className={cn(
-        'flex cursor-pointer items-center gap-3 border-b border-border/60 px-6 py-3 transition-colors hover:bg-muted/40',
+        'group flex cursor-pointer items-center gap-3 border-b border-border/60 px-6 py-3 transition-colors hover:bg-muted/40',
         item.status === 'ignored' && 'opacity-50',
       )}
     >
@@ -80,7 +92,13 @@ export function InboxItemRow({ item, feed, savedLabel, busy, onOpen, onCollect, 
       ) : item.status === 'ignored' ? (
         <Badge variant="outline" className="shrink-0 font-normal text-muted-foreground">已忽略</Badge>
       ) : (
-        <CollectSplitButton busy={busy} onCollect={() => onCollect(item.id)} onCollectTo={() => onCollectTo(item.id)} />
+        <CollectSplitButton
+          variant="quiet"
+          className={cn(REVEAL_ON_HOVER, busy && 'pointer-events-auto opacity-100')}
+          busy={busy}
+          onCollect={() => onCollect(item.id)}
+          onCollectTo={() => onCollectTo(item.id)}
+        />
       )}
     </div>
   );

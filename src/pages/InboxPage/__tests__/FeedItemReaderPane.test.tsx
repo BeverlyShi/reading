@@ -80,6 +80,18 @@ beforeEach(() => {
 });
 
 describe('正文面板的收录', () => {
+  it('分裂按钮是实心主按钮，常显', () => {
+    renderPane();
+    const wrapper = screen.getByRole('button', { name: '收录' }).closest<HTMLElement>('[data-variant]')!;
+    expect(wrapper).toHaveAttribute('data-variant', 'solid');
+    expect(wrapper).not.toHaveClass('opacity-0');
+    for (const button of screen.getAllByRole('button', { name: /^收录/ })) {
+      expect(button).toHaveClass('bg-primary', 'hover:bg-primary/90');
+      expect(button).not.toHaveClass('bg-primary/10');
+    }
+    expect(screen.getByRole('button', { name: '收录到…' })).toHaveClass('border-l-white/30');
+  });
+
   it('「收录」收录到未归类并提示，按钮不再叫「收进资料库」', async () => {
     renderPane();
     expect(screen.queryByText(/收进资料库/)).not.toBeInTheDocument();

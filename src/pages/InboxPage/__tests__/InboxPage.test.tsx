@@ -206,6 +206,56 @@ describe('收录 ⌄', () => {
   });
 });
 
+describe('列表行收录按钮的样式与显隐', () => {
+  const split = (id: string) => within(row(id)).getByRole('button', { name: '收录' }).closest<HTMLElement>('[data-variant]')!;
+
+  it('未收录：安静款，平时隐藏（点不中），悬停 / 键盘焦点 / 菜单开着 / 无悬停设备时显示', async () => {
+    renderPage();
+    expect(row('today')).toHaveClass('group');
+    const wrapper = split('today');
+    expect(wrapper).toHaveAttribute('data-variant', 'quiet');
+    expect(wrapper).toHaveClass(
+      'opacity-0', 'pointer-events-none',
+      'group-hover:opacity-100', 'group-hover:pointer-events-auto',
+      'group-focus-within:opacity-100', 'group-focus-within:pointer-events-auto',
+      'has-[[data-popup-open]]:opacity-100', 'has-[[data-popup-open]]:pointer-events-auto',
+      '[@media(hover:none)]:opacity-100', '[@media(hover:none)]:pointer-events-auto',
+    );
+    for (const button of within(wrapper).getAllByRole('button')) {
+      expect(button).toHaveClass('bg-primary/10', 'text-primary', 'hover:bg-primary/15', 'h-7', 'text-xs');
+      expect(button).not.toHaveClass('bg-primary');
+    }
+    const trigger = within(wrapper).getByRole('button', { name: '收录到…' });
+    expect(trigger).toHaveClass('border-l-primary/20');
+
+    fireEvent.click(trigger);
+    await screen.findByRole('menuitem', { name: '收录到主题…' });
+    expect(trigger).toHaveAttribute('data-popup-open');
+    expect(wrapper.querySelector('[data-popup-open]')).toBe(trigger);
+  });
+
+  it('正在收录期间常显', async () => {
+    let resolve!: (value: unknown) => void;
+    state.saveWithOrigin.mockImplementation(() => new Promise(r => { resolve = r; }));
+    renderPage();
+    fireEvent.click(within(row('today')).getByRole('button', { name: '收录' }));
+    const wrapper = within(row('today')).getByRole('button', { name: '收录中…' }).closest<HTMLElement>('[data-variant]')!;
+    expect(wrapper).toHaveClass('opacity-100', 'pointer-events-auto');
+    expect(wrapper).not.toHaveClass('opacity-0');
+    resolve({ bookId: 'book-today', created: true, prevStatus: 'unseen' });
+    await waitFor(() => expect(state.toast).toHaveBeenCalled());
+  });
+
+  it('已收录标签常驻，不带悬停显隐', () => {
+    state.items = [item('s', 'a', at(8, 13, 9, 0), { status: 'saved', savedBookId: 'b1' })];
+    renderPage();
+    const tag = within(row('s')).getByRole('button', { name: /已收录到/ });
+    expect(tag.closest('.opacity-0')).toBeNull();
+    expect(tag).not.toHaveClass('group-hover:opacity-100');
+    expect(row('s').querySelector('[data-variant]')).toBeNull();
+  });
+});
+
 describe('已收录标签', () => {
   it('按归属实时显示：未归类 / 单个主题（前 10 字）/ 多个主题；点了开资料页', () => {
     state.items = [item('s', 'a', at(8, 13, 9, 0), { status: 'saved', savedBookId: 'b1' })];

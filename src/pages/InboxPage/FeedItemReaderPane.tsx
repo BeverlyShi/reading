@@ -328,6 +328,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
           />
         ) : (
           <CollectSplitButton
+            variant="solid"
             busy={saving || busyId === item.id}
             onCollect={() => void collect(item.id)}
             onCollectTo={() => void collectTo(item.id)}

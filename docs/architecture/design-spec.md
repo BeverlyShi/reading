@@ -200,5 +200,9 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
   悬停出 ⋯；底部「管理订阅源」。
 - 列表是通栏：标题行（当前源名 / 全部条目 + 刷新、全部标记已看两枚 ghost 按钮）下面一道线，条目平铺；行悬停加很淡的底色
   （demo 行不可点，这里可点开正文）。
-- 「收录 ⌄」分裂按钮：两段 `h-7` 实心 primary 相连、中间 30% 白分隔（`.split`）；「✓ 已收录到 X」12px `text-muted-foreground`，
-  主题名 `text-foreground font-medium`，可点开资料页。
+- 「收录 ⌄」分裂按钮：两段 `h-7` 相连（`.split`），分两种样式（`CollectSplitButton` 的 `variant`）：
+  - 列表行用**安静款**（`quiet`）：两段都是 `bg-primary/10 text-primary`、悬停 `bg-primary/15`，中间 `border-primary/20` 分隔。
+    每行都有一个，按 1.5 颜色预算不用实心。未收录的行**平时隐藏**（`opacity-0` 留占位、点不中，点击落到行上开正文），
+    悬停这一行、行内有键盘焦点、⌄ 菜单开着、正在收录、无悬停能力的设备（`hover:none`）时显示。
+  - 正文面板用**实心主按钮**（`solid`）：实心 primary、中间 30% 白分隔，一屏只有一个。
+- 「✓ 已收录到 X」12px `text-muted-foreground`，主题名 `text-foreground font-medium`，可点开资料页；列表行里常驻，不随悬停显隐。
