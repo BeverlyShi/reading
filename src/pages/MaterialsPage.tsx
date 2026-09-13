@@ -12,7 +12,7 @@ import { isMac } from '@/lib/platform';
 
 /** 三段分组：类型色点只做识别，不做装饰（见 design-spec 1.4） */
 const SECTIONS: Array<{ dir: string; label: string; dot: string; empty: string }> = [
-  { dir: 'sources', label: '来源', dot: 'bg-type-epub', empty: '还没有来源页' },
+  { dir: 'sources', label: '内容总结', dot: 'bg-type-epub', empty: '还没有内容总结' },
   { dir: 'concepts', label: '概念', dot: 'bg-type-article', empty: '还没有概念页' },
   { dir: 'entities', label: '实体', dot: 'bg-type-video', empty: '还没有实体页' },
 ];
@@ -34,7 +34,7 @@ export function MaterialsPage({ onOpenPage }: { onOpenPage: (rel: string) => voi
 
       <div className="flex-1 min-h-0 overflow-y-auto px-6 pb-10">
         {!root ? (
-          <WikiRootPrompt hint="资料页是磁盘上的 markdown 文件，选一个目录当 wiki 根，这里就会列出来源 / 概念 / 实体三类页面。" />
+          <WikiRootPrompt hint="资料页是磁盘上的 markdown 文件，选一个目录当 wiki 根，这里就会列出内容总结 / 概念 / 实体三类页面。" />
         ) : (
           <div className="space-y-6">
             {/* 规范：agent 写页面的规矩，用户可直接在应用内改 */}

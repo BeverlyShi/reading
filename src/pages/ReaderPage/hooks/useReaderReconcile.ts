@@ -5,7 +5,7 @@ import type { RefObject } from 'react';
  * 阅读区「自愈层」：
  *  - 禁用阅读区原生滚轮翻页（分页 epubjs 下横向原生滚动会绕过 goNext/goPrev）
  *  - 窗口 resize 期间的 Apple Books 式模糊遮罩（BEV-19），返回 isResizing 供视图渲染
- *  - 进入阅读后「列宽 = 容器宽」核对自愈（BEV-160 根因修复）
+ *  - 进入阅读后「列宽 = 容器宽」核对自愈（BEV-160 根因修复），容器宽度后来突变（阅读区分栏 / 左栏收展）再核对一次
  * 依赖 useEpub 产出的 containerRef/reflowNow——须在 useEpub **之后**调用。
  */
 export function useReaderReconcile(params: {
@@ -108,6 +108,29 @@ export function useReaderReconcile(params: {
     if (format === 'epub') reconcileReaderWidth();
     return () => { if (reconcileTimerRef.current) { clearTimeout(reconcileTimerRef.current); reconcileTimerRef.current = null; } };
   }, [format, reconcileReaderWidth]);
+
+  // 上面那一轮只在挂载时跑；容器宽度后来突变（阅读区分栏 / 取消分栏 / 左栏收展）同样要重新核对，
+  // 否则列宽还停在旧宽度上。压一拍再核对，别在拖动与布局过渡的中间宽度上反复触发；
+  // reconcile 幂等，已经对齐时是空操作。
+  useEffect(() => {
+    const container = containerRef.current;
+    if (format !== 'epub' || !container || typeof ResizeObserver === 'undefined') return;
+    let last = container.offsetWidth;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const observer = new ResizeObserver(() => {
+      const width = containerRef.current?.offsetWidth ?? 0;
+      // 抖一两个像素不算宽度变了
+      if (width === 0 || Math.abs(width - last) <= 2) return;
+      last = width;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { timer = null; reconcileReaderWidth(); }, 200);
+    });
+    observer.observe(container);
+    return () => {
+      observer.disconnect();
+      if (timer) clearTimeout(timer);
+    };
+  }, [ready, format, containerRef, reconcileReaderWidth]);
 
   return { isResizing };
 }

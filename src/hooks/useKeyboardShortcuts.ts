@@ -12,6 +12,12 @@ interface UseKeyboardShortcutsInput {
   setImmersive: (v: boolean) => void;
   bubble: BubbleState;
   closeBubble: () => void;
+  /**
+   * 正文是不是屏幕上当前这一页。false（停在某个知识页标签上）时本 hook 整条链让路：
+   * Esc 归标签页——两边都监听 window，不让路一次 Esc 会双触发；方向键与空格同理，
+   * 不让路就会去翻背后那本看不见的书。
+   */
+  active?: boolean;
 }
 
 export function useKeyboardShortcuts({
@@ -19,8 +25,12 @@ export function useKeyboardShortcuts({
   tocOpen, setTocOpen,
   immersive, setImmersive,
   bubble, closeBubble,
+  active = true,
 }: UseKeyboardShortcutsInput) {
   const handleKey = useCallback((e: KeyboardEvent) => {
+    // 正文不在屏幕上当前这一页时，整条链让路——守卫必须在 Esc 判断之前：翻页那几个键
+    // 同样不该生效，否则停在知识页标签上敲空格，背后那本书会跟着翻
+    if (!active) return;
     // Escape: close action bar / translation bubble → exit immersive → close TOC → exit reader
     if (e.key === 'Escape') {
       if (bubble.showActionBar || bubble.visible) { closeBubble(); return; }
@@ -52,7 +62,7 @@ export function useKeyboardShortcuts({
         if (e.shiftKey) goPrev(); else goNext();
         break;
     }
-  }, [goPrev, goNext, onClose, tocOpen, immersive, bubble.showActionBar, bubble.visible, closeBubble]);
+  }, [goPrev, goNext, onClose, tocOpen, immersive, bubble.showActionBar, bubble.visible, closeBubble, active]);
 
   useEffect(() => {
     window.addEventListener('keydown', handleKey);

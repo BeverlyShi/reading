@@ -32,6 +32,7 @@ import { PeekContext, type OpenPeek, type PeekOpenOptions } from './peekContext'
 import { PageBrief, RailPanel } from './RailPanel';
 import { RelationGraph } from './RelationGraph';
 import { findTab, focusedTab, mainPane, type PageTab, type PaneId } from './pageTabs';
+import { topicTabsStorageKey } from './pageTabsStorage';
 import { TabStrip } from './TabStrip';
 import { usePageTabs } from './usePageTabs';
 import { useTabDrag, type TabDropTarget } from './useTabDrag';
@@ -82,7 +83,7 @@ export function WikiPageShell({ page, title, header, body, aside, left, breadcru
 }) {
   // 恢复存下来的标签时拿它筛：删掉/改名的页面不该被恢复出来
   const pageExists = useCallback((rel: string) => index.byRel.has(rel), [index]);
-  const tabs = usePageTabs(page.rel, pageExists);
+  const tabs = usePageTabs(page.rel, { storageKey: topicTabsStorageKey(page.rel), pageExists });
   const { state, dispatch } = tabs;
   const documentScrollRef = useRef<HTMLDivElement | null>(null);
   // 地图上标「已开着」的节点：主题页本身不算，它永远在

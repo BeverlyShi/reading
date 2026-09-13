@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 
 import { createTabsState, tabsReducer, type TabsState } from '../pageTabs';
-import { hydrateTabs, loadTabs, saveTabs, serializeTabs, tabsStorageKey } from '../pageTabsStorage';
+import { hydrateTabs, loadTabs, saveTabs, serializeTabs, topicTabsStorageKey } from '../pageTabsStorage';
 
 const MAIN = 'questions/久期是什么.md';
 const A = 'concepts/某个概念.md';
@@ -93,21 +93,37 @@ describe('pageTabsStorage', () => {
     expect(hydrateTabs(null, MAIN, all)).toBeNull();
     expect(hydrateTabs({}, MAIN, all)).toBeNull();
     expect(hydrateTabs({ panes: [{ tabs: [{ rel: 42 }] }] }, MAIN, all)).toBeNull();
-    localStorage.setItem(tabsStorageKey(MAIN), '{ 不是 JSON');
-    expect(loadTabs(MAIN, all)).toBeNull();
+    localStorage.setItem(topicTabsStorageKey(MAIN), '{ 不是 JSON');
+    expect(loadTabs(topicTabsStorageKey(MAIN), MAIN, all)).toBeNull();
   });
 
-  it('盘上没有主题标签：补一个回首栏首位', () => {
+  it('盘上没有 main：补一个回首栏首位', () => {
     const back = hydrateTabs({ panes: [{ tabs: [{ rel: A, history: [A], cursor: 0 }], active: 0 }], focusedPane: 0 }, MAIN, all)!;
     expect(rels(back)).toEqual([[MAIN, A]]);
     expect(back.panes[0].tabs[0].main).toBe(true);
   });
 
-  it('写盘读盘按主题分键，没存过就给 null', () => {
+  it('写盘读盘按键分家，没存过就给 null', () => {
     const state = sample();
-    saveTabs(MAIN, state);
-    expect(localStorage.getItem(tabsStorageKey(MAIN))).toContain(A);
-    expect(rels(loadTabs(MAIN, all)!)).toEqual(rels(state));
-    expect(loadTabs('questions/别的主题.md', all)).toBeNull();
+    saveTabs(topicTabsStorageKey(MAIN), state);
+    expect(localStorage.getItem(topicTabsStorageKey(MAIN))).toContain(A);
+    expect(rels(loadTabs(topicTabsStorageKey(MAIN), MAIN, all)!)).toEqual(rels(state));
+    expect(loadTabs(topicTabsStorageKey('questions/别的主题.md'), MAIN, all)).toBeNull();
+  });
+
+  it('主题工作台的键仍是 `pageTabs:<rel>`：换了键会让已存的布局全部失效', () => {
+    expect(topicTabsStorageKey(MAIN)).toBe(`pageTabs:${MAIN}`);
+    saveTabs(topicTabsStorageKey(MAIN), sample());
+    expect(localStorage.getItem(`pageTabs:${MAIN}`)).not.toBeNull();
+  });
+
+  it('两个键各存一套，互不干扰', () => {
+    const topic = sample();
+    let other = createTabsState(MAIN);
+    other = tabsReducer(other, { type: 'open', rel: B });
+    saveTabs(topicTabsStorageKey(MAIN), topic);
+    saveTabs('readerTabs:book-1', other);
+    expect(rels(loadTabs(topicTabsStorageKey(MAIN), MAIN, all)!)).toEqual(rels(topic));
+    expect(rels(loadTabs('readerTabs:book-1', MAIN, all)!)).toEqual(rels(other));
   });
 });

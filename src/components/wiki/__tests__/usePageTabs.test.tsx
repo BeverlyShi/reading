@@ -1,0 +1,52 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createTabsState, tabsReducer } from '../pageTabs';
+import { serializeTabs, topicTabsStorageKey } from '../pageTabsStorage';
+import { usePageTabs } from '../usePageTabs';
+
+const MAIN = 'questions/久期是什么.md';
+const A = 'concepts/某个概念.md';
+const all = () => true;
+
+/** 盘上预先存着的一套：main + A */
+function seeded(): string {
+  return JSON.stringify(serializeTabs(tabsReducer(createTabsState(MAIN), { type: 'open', rel: A })));
+}
+
+describe('usePageTabs · 持久化', () => {
+  const original = window.matchMedia;
+  beforeEach(() => {
+    localStorage.clear();
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }) as unknown as typeof window.matchMedia;
+  });
+  afterEach(() => { window.matchMedia = original; });
+
+  it('给了键：读盘恢复，改动写回同一个键', async () => {
+    const key = topicTabsStorageKey(MAIN);
+    localStorage.setItem(key, seeded());
+    const { result } = renderHook(() => usePageTabs(MAIN, { storageKey: key, pageExists: all }));
+    await waitFor(() => expect(result.current.state.panes[0].tabs.map(tab => tab.rel)).toEqual([MAIN, A]));
+
+    act(() => result.current.dispatch({ type: 'close', tabId: result.current.state.panes[0].tabs[1].id }));
+    await waitFor(() => expect(localStorage.getItem(key)).not.toContain(A));
+  });
+
+  it('不给键：既不读盘也不写盘', async () => {
+    const key = topicTabsStorageKey(MAIN);
+    const before = seeded();
+    localStorage.setItem(key, before);
+    const { result } = renderHook(() => usePageTabs(MAIN, { pageExists: all }));
+    act(() => result.current.openPeek('entities/某个人.md'));
+    // 写盘是 debounce 300ms 的，等过这一拍再看
+    await new Promise(resolve => setTimeout(resolve, 400));
+
+    expect(result.current.state.panes[0].tabs.map(tab => tab.rel)).toEqual([MAIN, 'entities/某个人.md']);
+    expect(localStorage.getItem(key)).toBe(before);
+    expect(localStorage.length).toBe(1);
+  });
+});

@@ -29,6 +29,8 @@ export interface UseReaderPageParams {
   canvasScope?: CanvasScope;
   /** 阅读器外壳能力（离开这一屏）：上下文在承载页那边 */
   shell: ReaderShell;
+  /** 正文是不是屏幕上当前这一页；false 时 Esc 让给标签页（默认 true） */
+  active?: boolean;
 }
 
 /**
@@ -39,7 +41,7 @@ export interface UseReaderPageParams {
  * → useEpub → useBubbleActions/useReaderReconcile（把 epub 句柄当入参传入）。
  * 打乱顺序会静默改变 effect 执行时序或触发 TDZ。
  */
-export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: UseReaderPageParams): ReaderViewModel {
+export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, active = true }: UseReaderPageParams): ReaderViewModel {
   const { onClose } = shell;
   const book         = useBookStore(s => s.books.find(b => b.id === bookId));
   const saveProgress = useBookStore(s => s.saveProgress);
@@ -244,6 +246,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell }: U
     tocOpen, setTocOpen,
     immersive, setImmersive,
     bubble, closeBubble,
+    active,
   });
 
   // ── Reader 自愈层：滚轮拦截 + resize 遮罩 + 列宽自愈（依赖 useEpub 产出）────

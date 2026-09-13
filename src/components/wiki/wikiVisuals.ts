@@ -45,7 +45,7 @@ export const REVIEW_LABEL: Record<PageReviewState, string> = {
  */
 export const TYPE_META: Record<WikiPageType, { label: string; dot: string; square?: boolean }> = {
   question: { label: '学习主题', dot: 'bg-warning' },
-  source: { label: '来源', dot: 'bg-type-epub' },
+  source: { label: '内容总结', dot: 'bg-type-epub' },
   concept: { label: '概念', dot: 'bg-type-article' },
   entity: { label: '实体', dot: 'bg-type-video' },
   output: { label: '输出', dot: 'bg-primary', square: true },

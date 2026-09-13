@@ -87,7 +87,7 @@ describe('KnowledgeMap', () => {
 
   it('未接入与类型取交集为空时保持原视口', () => {
     mount();
-    fireEvent.click(screen.getByRole('checkbox', { name: '来源' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '内容总结' }));
     fireEvent.click(screen.getByRole('checkbox', { name: '书' }));
     const group = screen.getByTestId('knowledge-map-svg').firstElementChild!;
     const previous = group.getAttribute('transform');
@@ -113,7 +113,7 @@ describe('KnowledgeMap', () => {
 
   it('单击只聚焦；详情打开、双击均导航；灰态书保留详情且不能打开', () => {
     const callbacks = mount();
-    fireEvent.click(screen.getByRole('button', { name: '来源：来源' }));
+    fireEvent.click(screen.getByRole('button', { name: '内容总结：来源' }));
     expect(callbacks.onOpenPage).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '打开文章' }));
     expect(callbacks.onClose).not.toHaveBeenCalled();
@@ -213,7 +213,7 @@ describe('KnowledgeMap', () => {
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' });
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
     expect(document.querySelector(`[data-node="${entity}"]`)).toHaveAttribute('data-focused', 'true');
-    fireEvent.pointerEnter(screen.getByRole('button', { name: '来源：来源' }));
+    fireEvent.pointerEnter(screen.getByRole('button', { name: '内容总结：来源' }));
     fireEvent.click(screen.getByRole('button', { name: '回到本页' }));
     const fit = fitKnowledgeView(layout.positions, new Set(graph.nodes.map(n => n.id)), 560, 400, layout.positions[concept])!;
     expect(svg.firstElementChild).toHaveAttribute('transform', `translate(${fit.x},${fit.y}) scale(${fit.scale})`);
@@ -238,11 +238,11 @@ describe('KnowledgeMap', () => {
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '来源' } });
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
     expect(document.querySelector(`[data-node="${source}"]`)).toHaveAttribute('data-focused', 'true');
-    for (const label of ['学习主题', '来源', '概念', '实体', '输出', '书']) fireEvent.click(screen.getByRole('checkbox', { name: label }));
+    for (const label of ['学习主题', '内容总结', '概念', '实体', '输出', '书']) fireEvent.click(screen.getByRole('checkbox', { name: label }));
     fireEvent.click(screen.getByRole('checkbox', { name: '只看未接入' }));
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '重名' } });
     fireEvent.click(screen.getByRole('button', { name: '回到本页' }));
-    for (const label of ['学习主题', '来源', '概念', '实体', '输出', '书']) expect(screen.getByRole('checkbox', { name: label })).toBeChecked();
+    for (const label of ['学习主题', '内容总结', '概念', '实体', '输出', '书']) expect(screen.getByRole('checkbox', { name: label })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: '只看未接入' })).not.toBeChecked();
     expect(screen.getByRole('combobox')).toHaveValue('');
     expect(screen.queryByRole('listbox')).toBeNull();
@@ -264,10 +264,10 @@ describe('KnowledgeMap', () => {
     const callbacks = { onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn(), onExpand: vi.fn() };
     render(<KnowledgeMap root="/wiki" graph={graph} centerId={concept} canPrune embedded container={slot} {...callbacks} />);
     const before = currentView();
-    fireEvent.pointerEnter(screen.getByRole('button', { name: '来源：来源' }));
+    fireEvent.pointerEnter(screen.getByRole('button', { name: '内容总结：来源' }));
     expect(screen.getByTestId('knowledge-map-hover')).toHaveTextContent('来源摘要');
     expect(currentView()).toEqual(before);
-    fireEvent.click(screen.getByRole('button', { name: '来源：来源' }));
+    fireEvent.click(screen.getByRole('button', { name: '内容总结：来源' }));
     expect(currentView()).toEqual(before);
     expect(screen.getByLabelText('节点详情')).toHaveTextContent('来源');
     expect(callbacks.onOpenPage).not.toHaveBeenCalled();
@@ -296,7 +296,7 @@ describe('KnowledgeMap', () => {
     });
     const props = { root: '/wiki', graph, centerId: concept, canPrune: true, onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn(), homeRequest: 0 };
     const rendered = render(<KnowledgeMap {...props} embedded container={slot} />);
-    fireEvent.click(screen.getByRole('button', { name: '来源：来源' }));
+    fireEvent.click(screen.getByRole('button', { name: '内容总结：来源' }));
     fireEvent.click(screen.getByRole('button', { name: '查看关系' }));
     let svg = screen.getByTestId('knowledge-map-svg');
     fireEvent.wheel(svg, { deltaY: -200, clientX: 100, clientY: 100 });
@@ -474,7 +474,7 @@ describe('KnowledgeMap', () => {
     fireEvent.click(screen.getByRole('button', { name: '实体：重名' }));
     expect(screen.queryByLabelText('已引用原文片段')).toBeNull();
     expect(fileRead).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: '来源：来源' }));
+    fireEvent.click(screen.getByRole('button', { name: '内容总结：来源' }));
     rendered.rerender(<KnowledgeMap {...props} root="/other" />);
     fireEvent.click(screen.getByRole('button', { name: '概念：重名' }));
     expect(fileRead).toHaveBeenLastCalledWith('/other', 'concepts/重名.md');

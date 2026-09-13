@@ -180,6 +180,23 @@ describe('useKeyboardShortcuts', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it('正文不是当前那一页时 Esc 整条链让路（归标签页关标签）', () => {
+    renderWith({ active: false, tocOpen: true, immersive: true });
+    fireKey('Escape');
+    expect(setImmersive).not.toHaveBeenCalled();
+    expect(setTocOpen).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('正文不是当前那一页时翻页键也让路（否则会翻背后那本看不见的书）', () => {
+    renderWith({ active: false });
+    fireKey('ArrowRight');
+    fireKey('ArrowLeft');
+    fireKey(' ');
+    expect(goNext).not.toHaveBeenCalled();
+    expect(goPrev).not.toHaveBeenCalled();
+  });
+
   it('Escape priority: bubble > immersive > toc > close', () => {
     renderWith({ tocOpen: true, immersive: true, bubble: { ...bubbleDefaults, visible: true } });
     fireKey('Escape');

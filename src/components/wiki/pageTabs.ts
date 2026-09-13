@@ -1,12 +1,12 @@
 /**
- * pageTabs — 主题工作区标签页的状态机（浏览器式标签 · 最多左右两栏）
+ * pageTabs — 标签页的状态机（浏览器式标签 · 最多左右两栏）
  *
- * 一个标签一个页面，一次只看一页；主题页标签（main）钉住、不能关、不能拖走，永远是它所在那一栏
- * 的第一个。状态全在这只纯函数里，hook（usePageTabs）只负责 useReducer、宽屏门与 Esc，UI 全在
+ * 一个标签一个页面，一次只看一页；宿主页标签（main）钉住、不能关、不能拖走，永远是它所在那一栏
+ * 的第一个。main 是「这套标签的宿主页」这个通用位置：主题工作台用它承载主题页，阅读器用它承载正文。状态全在这只纯函数里，hook（usePageTabs）只负责 useReducer、宽屏门与 Esc，UI 全在
  * TabStrip / WikiPageShell —— 拖拽、右键、快捷键都只是往这里派动作，不再各自记一份状态。
  *
  * 栏的 id 与位置无关（`pane-<n>`），左右由 panes 数组顺序决定：把标签拖到左缘时是在最左边新开一
- * 栏，主题标签那一栏整体让到右边——栏 id 不变，React key 才不会重挂载（编辑器实例要活下来）。
+ * 栏，main 那一栏整体让到右边——栏 id 不变，React key 才不会重挂载（编辑器实例要活下来）。
  *
  * 不变量，每个动作出口都靠 normalize 兜住：
  * ① panes 长度 1 或 2，空栏就地消失；main 所在的栏永远非空，所以至少剩一栏；
@@ -35,7 +35,7 @@ export interface PageTab {
   readOnly: boolean;
   /** 钉住的标签里点链接开新标签，不在本标签内换页 */
   pinned: boolean;
-  /** 主题页标签：不能关、不能拖、永远是所在栏的第一个 */
+  /** 宿主页标签：不能关、不能拖、永远是所在栏的第一个 */
   main?: true;
 }
 
@@ -67,7 +67,7 @@ export interface TabsState {
 export type PaneSide = 'left' | 'right';
 
 export type TabsAction =
-  /** 换主题页（或窄屏回来）：整套标签重开 */
+  /** 换宿主页（或窄屏回来）：整套标签重开 */
   | { type: 'reset'; rel: string }
   /** 整份换掉：只给「从 localStorage 恢复」用，state 由 pageTabsStorage 的纯函数造好 */
   | { type: 'replace'; state: TabsState }
@@ -156,7 +156,7 @@ function normalize(state: TabsState): TabsState {
   return { ...state, panes, focusedPane };
 }
 
-/** main 所在的那一栏：主题正文那张卡片挂在它下面，开新标签也默认往它里塞 */
+/** main 所在的那一栏：宿主页正文那张卡片挂在它下面，开新标签也默认往它里塞 */
 export function mainPane(state: TabsState): Pane {
   return state.panes.find(pane => pane.tabs.some(tab => tab.main)) ?? state.panes[0];
 }
@@ -356,7 +356,7 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
         const target = action.side === 'left' ? state.panes[0] : state.panes[state.panes.length - 1];
         return moveToPane(state, action.tabId, target.id);
       }
-      // 单栏：在指定那一侧新开一栏只放这个标签，原来那一栏（含主题标签）整体让到另一边
+      // 单栏：在指定那一侧新开一栏只放这个标签，原来那一栏（含 main）整体让到另一边
       if (found.pane.tabs.length < 2) return state;
       const fresh: Pane = { id: `pane-${state.seq}`, tabs: [found.tab], activeId: found.tab.id };
       const rest: Pane = {
@@ -379,7 +379,7 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       const other = state.panes[index === 0 ? 1 : 0];
       const main = pane.tabs.find(tab => tab.main);
       if (!main) return closeTabs(state, action.pane, pane.tabs);
-      // 关的是主题标签那一栏：main 关不掉，它并进另一栏的首位，其余照常进最近关闭栈
+      // 关的是 main 那一栏：main 关不掉，它并进另一栏的首位，其余照常进最近关闭栈
       const closed = [...pane.tabs.filter(tab => !tab.main)].reverse().concat(state.closed).slice(0, CLOSED_LIMIT);
       return normalize({
         ...state,

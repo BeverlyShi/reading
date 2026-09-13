@@ -17,6 +17,8 @@ export function ReaderPage(props: {
   canvasScope?: CanvasScope;
   /** 阅读器外壳能力（离开这一屏）：上下文在承载页那边 */
   shell: ReaderShell;
+  /** 正文是不是屏幕上当前这一页；false 时 Esc 让给标签页（默认 true） */
+  active?: boolean;
 }) {
   const vm = useReaderPage(props);
 

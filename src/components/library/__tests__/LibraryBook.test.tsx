@@ -31,7 +31,7 @@ beforeEach(() => {
 });
 
 describe('LibraryBook', () => {
-  it('点封面进阅读器，菜单里是资料空间、来源页、复制 ID 与移除', () => {
+  it('点封面进阅读器，菜单里是资料空间、内容总结、复制 ID 与移除', () => {
     const props = actions();
     render(<LibraryBook book={sampleBook} sourceRel="sources/book-1.md" {...props} />);
 
@@ -39,7 +39,7 @@ describe('LibraryBook', () => {
     expect(props.onRead).toHaveBeenCalledExactlyOnceWith('book-1');
     fireEvent.click(screen.getByRole('button', { name: '资料空间' }));
     expect(props.onOpen).toHaveBeenCalledWith('book-1');
-    fireEvent.click(screen.getByRole('button', { name: '来源页' }));
+    fireEvent.click(screen.getByRole('button', { name: '内容总结' }));
     expect(props.onOpenSummary).toHaveBeenCalledWith('sources/book-1.md');
     fireEvent.click(screen.getByRole('button', { name: '复制书籍 ID' }));
     expect(state.writeText).toHaveBeenCalledWith('book-1');
@@ -47,9 +47,9 @@ describe('LibraryBook', () => {
     expect(props.onRemove).toHaveBeenCalledWith(sampleBook);
   });
 
-  it('没有来源页时菜单里不出这一项', () => {
+  it('没有内容总结时菜单里不出这一项', () => {
     render(<LibraryBook book={sampleBook} sourceRel={null} {...actions()} />);
-    expect(screen.queryByRole('button', { name: '来源页' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '内容总结' })).not.toBeInTheDocument();
   });
 
   it('文章也是一本书：整块点击进阅读器', () => {

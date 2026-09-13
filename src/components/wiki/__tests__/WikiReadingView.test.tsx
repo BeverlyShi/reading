@@ -224,7 +224,7 @@ describe('WikiReadingView', () => {
 
   it('来源页：出类型标识与可点的「回原文」，关系图落在右栏且不带视图切换', async () => {
     const { onOpenBook, container } = open('sources/某本书.md');
-    expect(screen.getByText('来源')).toBeTruthy();
+    expect(screen.getByText('内容总结')).toBeTruthy();
     fireEvent.click(await screen.findByText('回原文：某本书原文'));
     expect(onOpenBook).toHaveBeenCalledWith('bk-1');
     // 与问题页同形态：关系图在右栏 aside 里，不再挂在正文之后
@@ -379,7 +379,7 @@ describe('WikiReadingView', () => {
     it('来源页不进审查：一个审查元素都不出，连审查行都不读', async () => {
       const rel = 'sources/某本书.md';
       await openWithRow({ rel, reviewSnapshot: '---\nbook_id: bk-1\n---\n\n旧的来源正文。\n' }, rel, FILES[rel]);
-      expect(await screen.findByText('来源')).toBeTruthy();
+      expect(await screen.findByText('内容总结')).toBeTruthy();
       expect(screen.queryByText('此页从未审查')).toBeNull();
       expect(screen.queryByText(/未审查改动/)).toBeNull();
       expect(screen.queryByText('已审查')).toBeNull();
