@@ -76,6 +76,59 @@ describe('KnowledgeMap', () => {
     slot.remove();
   });
 
+  it('整库嵌入填满容器高度，带中心的局部图保持定高', () => {
+    const slot = document.createElement('div');
+    document.body.append(slot);
+    const props = { root: '/wiki', graph, canPrune: true, onClose: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn(), embedded: true, container: slot };
+    const rendered = render(<KnowledgeMap {...props} />);
+    const wrapper = slot.querySelector('[data-knowledge-map="embedded"]')!;
+    expect(wrapper).toHaveClass('h-full', 'w-full');
+    expect(within(slot).getByRole('region', { name: '知识库地图' })).toHaveClass('flex', 'h-full', 'flex-col');
+    expect(screen.getByTestId('knowledge-map-svg').closest('.flex-1.min-h-0')).toHaveClass('flex', 'min-h-0', 'flex-1');
+    rendered.rerender(<KnowledgeMap {...props} centerId={concept} />);
+    const compactWrapper = slot.querySelector('[data-knowledge-map="embedded"]')!;
+    expect(compactWrapper).toHaveClass('w-full');
+    expect(compactWrapper).not.toHaveClass('h-full');
+    expect(within(slot).getByRole('region', { name: '知识库地图' })).toHaveClass('h-[460px]');
+    slot.remove();
+  });
+
+  it('整库嵌入：交互前画布尺寸变化重新显示全部，拖动或缩放后不再自动适配', () => {
+    const observers: Array<() => void> = [];
+    vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { observers.push(callback); } observe() {} disconnect() {} });
+    let box = { width: 900, height: 40 };
+    const rect = vi.spyOn(SVGSVGElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ ...box, x: 0, y: 0, top: 0, left: 0, bottom: box.height, right: box.width, toJSON() {} }));
+    const resize = (next: typeof box) => { box = next; act(() => { for (const callback of observers) callback(); }); };
+    const all = new Set(graph.nodes.map(n => n.id));
+    const slot = document.createElement('div');
+    document.body.append(slot);
+    render(<KnowledgeMap root="/wiki" graph={graph} canPrune embedded container={slot} onClose={vi.fn()} onOpenPage={vi.fn()} onOpenBook={vi.fn()} />);
+    const tiny = fitKnowledgeView(layout.positions, all, 900, 40);
+    expect(tiny).toBeNull();
+
+    resize({ width: 900, height: 650 });
+    const fit = fitKnowledgeView(layout.positions, all, 900, 650)!;
+    expect(currentView()).toEqual(fit);
+
+    resize({ width: 1200, height: 650 });
+    const wider = fitKnowledgeView(layout.positions, all, 1200, 650)!;
+    expect(currentView()).toEqual(wider);
+
+    const svg = screen.getByTestId('knowledge-map-svg');
+    fireEvent.pointerDown(svg, { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(svg, { clientX: 80, clientY: 30 });
+    fireEvent.pointerUp(svg, { clientX: 80, clientY: 30 });
+    const panned = currentView();
+    expect(panned).not.toEqual(wider);
+
+    resize({ width: 800, height: 500 });
+    const afterResize = currentView();
+    expect(afterResize).not.toEqual(fitKnowledgeView(layout.positions, all, 800, 500));
+    expect(afterResize.scale).toBe(panned.scale);
+    rect.mockRestore();
+    slot.remove();
+  });
+
   it('未接入基于全库：仅有原书归属的来源入选并带上灰书，隐藏邻居不改变判定', () => {
     const allTypes = new Set(graph.nodes.map(n => n.type));
     expect([...visibleKnowledgeNodes(graph, allTypes, true)].sort()).toEqual(['book:gone', source].sort());

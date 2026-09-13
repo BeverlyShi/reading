@@ -119,6 +119,9 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const [types, setTypes] = useState(() => new Set(TYPES));
   const [onlyUnconnected, setOnlyUnconnected] = useState(false);
   const [fitRequested, setFitRequested] = useState(!centerId);
+  /** 整库嵌入：用户动手（拖动、缩放、聚焦、定位、搜索）之前，画布尺寸变了就重新铺开全部 */
+  const autoFit = useRef(!centerId);
+  const fittedSize = useRef<{ width: number; height: number } | null>(null);
   const [relationId, setRelationId] = useState<string | null>(centerId ?? null);
   const [query, setQuery] = useState('');
   const [candidatesOpen, setCandidatesOpen] = useState(false);
@@ -156,6 +159,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const visiblePages = graph.nodes.filter(n => n.type !== 'book' && visible.has(n.id)).length;
 
   const updateView = (next: View) => { viewRef.current = next; setView(next); };
+  const markInteracted = () => { autoFit.current = false; };
   const measureViewport = useCallback(() => {
     const rect = svgRef.current?.getBoundingClientRect();
     if (rect?.width && rect.height && (rect.width !== sizeRef.current.width || rect.height !== sizeRef.current.height)) {
@@ -170,6 +174,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     return sizeRef.current;
   }, []);
   const locate = (node: RelationMapNode) => {
+    markInteracted();
     setTypes(current => new Set([...current, node.type]));
     setOnlyUnconnected(false);
     setFocusId(node.id);
@@ -190,6 +195,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     setHoverId(null);
     setLocateId(null);
     setFitRequested(false);
+    markInteracted();
     setFocusId(id);
     setRelationId(id);
   };
@@ -209,6 +215,8 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     setCandidatesOpen(false);
     setLocateId(null);
     setFitRequested(!centerId);
+    autoFit.current = !centerId;
+    fittedSize.current = null;
     setRelationId(centerId ?? null);
     setHoverId(null);
     pointers.current.clear();
@@ -254,9 +262,15 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     if (!fitRequested || layout.busy || !svgRef.current || outputEmpty) return;
     const viewport = measureViewport();
     const next = fitKnowledgeView(layout.positions, visible, viewport.width, viewport.height);
-    if (next) { viewRef.current = next; setView(next); }
+    if (next) { viewRef.current = next; setView(next); fittedSize.current = viewport; }
     setFitRequested(false);
   }, [fitRequested, layout.busy, layout.positions, visible, size, embedded, container, measureViewport, outputEmpty]);
+
+  useLayoutEffect(() => {
+    const fitted = fittedSize.current;
+    if (!embedded || centerId || !autoFit.current) return;
+    if (!fitted || Math.abs(size.width - fitted.width) >= 8 || Math.abs(size.height - fitted.height) >= 8) setFitRequested(true);
+  }, [size, embedded, centerId]);
 
   useLayoutEffect(() => {
     const point = relationId ? layout.positions[relationId] : undefined;
@@ -307,6 +321,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     let gesture: { view: View; point: GraphPoint } | null = null;
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
+      autoFit.current = false;
       const rect = svg.getBoundingClientRect();
       const p = { x: event.clientX - rect.left, y: event.clientY - rect.top };
       const previous = viewRef.current;
@@ -326,6 +341,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     const gestureChange = (event: Event) => {
       event.preventDefault();
       if (!gesture) return;
+      autoFit.current = false;
       const scale = Math.max(0.15, Math.min(3, gesture.view.scale * (event as Event & { scale: number }).scale));
       const ratio = scale / gesture.view.scale;
       const next = { scale, x: gesture.point.x - (gesture.point.x - gesture.view.x) * ratio, y: gesture.point.y - (gesture.point.y - gesture.view.y) * ratio };
@@ -373,9 +389,11 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
       const scale = Math.max(0.15, Math.min(3, previous.scale * distance(pointsAfter) / Math.max(1, distance(pointsBefore))));
       updateView({ scale, x: b.x - rect.left - (a.x - rect.left - previous.x) * scale / previous.scale, y: b.y - rect.top - (a.y - rect.top - previous.y) * scale / previous.scale });
       currentDrag.moved = true;
+      markInteracted();
     } else {
       if (!currentDrag.moved && Math.hypot(after.x - currentDrag.start.x, after.y - currentDrag.start.y) < 4) return;
       currentDrag.moved = true;
+      markInteracted();
       if (currentDrag.nodeId) {
         const point = currentDrag.nodeStart;
         if (point) layout.move(currentDrag.nodeId, point.x + (after.x - currentDrag.start.x) / viewRef.current.scale, point.y + (after.y - currentDrag.start.y) / viewRef.current.scale);
@@ -395,7 +413,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   const portalTarget = embedded ? container : document.body;
   if (!portalTarget) return null;
   return createPortal(
-    <div data-knowledge-map={embedded ? 'embedded' : 'true'} className={embedded ? 'w-full' : 'fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4'} onClick={embedded ? undefined : onClose}>
+    <div data-knowledge-map={embedded ? 'embedded' : 'true'} className={compact ? 'w-full' : embedded ? 'h-full w-full' : 'fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4'} onClick={embedded ? undefined : onClose}>
       <div ref={dialogRef} role={embedded ? 'region' : 'dialog'} aria-modal={embedded ? undefined : true} aria-label="知识库地图" className={compact ? `flex ${output ? 'h-[520px]' : 'h-[460px]'} w-full flex-col bg-background` : embedded ? 'flex h-full w-full flex-col bg-background' : 'flex h-[min(720px,82vh)] w-[min(1200px,92%)] flex-col rounded-xl bg-background p-5 shadow-2xl'} onClick={e => e.stopPropagation()}>
         {embedded && !centerId ? (
           <header><p className="text-xs text-muted-foreground">{graph.nodes.filter(n => n.type !== 'book').length} 个页面 · {graph.nodes.filter(n => n.type === 'book').length} 本书 · {unconnected.size} 个页面未接入</p></header>
@@ -407,7 +425,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
         )}
         {!compact && !outputEmpty && <><div className="relative mt-3">
           <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" />
-          <input ref={searchRef} aria-label="搜索地图页面或书" aria-controls={`${maskId}-results`} aria-expanded={candidatesOpen} role="combobox" value={query} placeholder="搜索标题，定位页面或书…" className="h-9 w-full rounded-md border border-border bg-background pr-3 pl-9 text-sm" onFocus={() => { if (query.trim()) setCandidatesOpen(true); }} onChange={e => { setQuery(e.target.value); setCandidateIndex(0); setCandidatesOpen(!!e.target.value.trim()); }} onKeyDown={e => {
+          <input ref={searchRef} aria-label="搜索地图页面或书" aria-controls={`${maskId}-results`} aria-expanded={candidatesOpen} role="combobox" value={query} placeholder="搜索标题，定位页面或书…" className="h-9 w-full rounded-md border border-border bg-background pr-3 pl-9 text-sm" onFocus={() => { if (query.trim()) setCandidatesOpen(true); }} onChange={e => { markInteracted(); setQuery(e.target.value); setCandidateIndex(0); setCandidatesOpen(!!e.target.value.trim()); }} onKeyDown={e => {
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setCandidatesOpen(!!query.trim()); setCandidateIndex(i => Math.max(0, Math.min(candidates.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))); }
             if (e.key === 'Enter' && candidatesOpen && candidates.length) { e.preventDefault(); locate(candidates[Math.min(candidateIndex, candidates.length - 1)]); }
           }} />
@@ -444,7 +462,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
                     return <line key={edge.id} x1={a.x} y1={a.y - 8} x2={b.x} y2={b.y - 8} stroke={edge.conflict ? 'var(--destructive)' : 'var(--muted-foreground)'} strokeWidth={bright ? 1.5 : 1} opacity={bright ? 0.6 : 0.12}><title>{describeMapEdge(edge, graph)}</title></line>;
                   })}
                 </g>
-                {graph.nodes.filter(n => visible.has(n.id) && layout.positions[n.id]).map(node => <GraphNodeGlyph key={node.id} node={node} {...layout.positions[node.id]} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={view.scale >= 0.55} unconnected={unconnected.has(node.id)} dimmed={!!highlights && !highlights.has(node.id)} onClick={() => { if (performance.now() >= suppressClickUntil.current) setFocusId(node.id); }} onDoubleClick={() => open(node)} onPointerDown={e => pointerDown(e, node.id)} onPointerEnter={() => setHoverId(node.id)} onPointerLeave={() => setHoverId(null)} />)}
+                {graph.nodes.filter(n => visible.has(n.id) && layout.positions[n.id]).map(node => <GraphNodeGlyph key={node.id} node={node} {...layout.positions[node.id]} focused={focused?.id === node.id} previewed={node.page ? openRels?.has(node.page.rel) : false} cited={output && node.page && node.id !== centerId ? output.citedRels.has(node.page.rel) : undefined} labelVisible={view.scale >= 0.55} unconnected={unconnected.has(node.id)} dimmed={!!highlights && !highlights.has(node.id)} onClick={() => { if (performance.now() >= suppressClickUntil.current) { markInteracted(); setFocusId(node.id); } }} onDoubleClick={() => open(node)} onPointerDown={e => pointerDown(e, node.id)} onPointerEnter={() => setHoverId(node.id)} onPointerLeave={() => setHoverId(null)} />)}
               </g>
             </svg>
             {hovered && <div data-testid="knowledge-map-hover" className="pointer-events-none absolute top-2 right-2 left-2 max-w-72 rounded-md border border-border bg-background/95 p-2 text-xs shadow-sm"><p className="break-words font-medium">{typeLabel(hovered.type)} · {hovered.title}</p>{hovered.summary && <p className="mt-1 line-clamp-2 text-muted-foreground">{hovered.summary}</p>}</div>}
