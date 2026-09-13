@@ -1,11 +1,13 @@
 /**
- * pageTabsStorage — 标签页按主题持久化（localStorage，键 `pageTabs:<主题rel>`）
+ * pageTabsStorage — 标签页持久化（localStorage，键由调用方给）
  *
- * 关 app 重开同一主题，标签与分屏形状还在。存的是「形状」不是「实例」：id 与 seq 都不写盘，
- * 恢复时重发一套；`closed`（最近关闭栈）与 `anchor`（段落定位）都是一次性的，也不存。
+ * 关 app 重开同一个宿主页，标签与分屏形状还在。键不在这里拼：主题工作台一套键、阅读器另一套，
+ * 各自的入口函数自己定（见 `topicTabsStorageKey`），这里只认一个字符串。存的是「形状」不是
+ * 「实例」：id 与 seq 都不写盘，恢复时重发一套；`closed`（最近关闭栈）与 `anchor`（段落定位）
+ * 都是一次性的，也不存。
  *
  * 盘上的东西随时可能过期——页面被删、被改名、被合并——所以恢复时拿当前索引逐条筛：标签当前
- * 那一页不在了就整条丢掉，历史里不在的条目剔掉再把 cursor 拉回去。主题标签的 rel 永远以现在
+ * 那一页不在了就整条丢掉，历史里不在的条目剔掉再把 cursor 拉回去。main 的 rel 永远以现在
  * 打开的这一页为准，不从盘上取（重名/改名时盘上的可能已经不是它了）。
  *
  * 序列化与恢复都是纯函数，好测；读写 localStorage 的两只薄壳负责兜住坏 JSON 与写不进去。
@@ -34,10 +36,9 @@ export interface SavedTabs {
   focusedPane: number;
 }
 
-const PREFIX = 'pageTabs:';
-
-export function tabsStorageKey(mainRel: string): string {
-  return `${PREFIX}${mainRel}`;
+/** 主题工作台的键：保持 `pageTabs:<主题rel>` 原样，换了键会让已存的标签布局全部失效 */
+export function topicTabsStorageKey(mainRel: string): string {
+  return `pageTabs:${mainRel}`;
 }
 
 export function serializeTabs(state: TabsState): SavedTabs {
@@ -100,13 +101,13 @@ function rank(tab: PageTab): number {
 
 /**
  * 把盘上的形状变回一份完整状态；盘上是坏数据（结构不对、页面全没了）就给 null，由调用方
- * 退回 `createTabsState`。`exists` 用当前 wiki 索引问，主题页自己不问（它一定在）。
+ * 退回 `createTabsState`。`exists` 用当前 wiki 索引问，宿主页自己不问（它一定在）。
  */
 export function hydrateTabs(saved: unknown, mainRel: string, exists: (rel: string) => boolean): TabsState | null {
   if (!isRecord(saved) || !Array.isArray(saved.panes)) return null;
   let seq = 0;
   const seen = new Set<string>();
-  // 主题标签只能有一个：用数组装是为了在 forEach 闭包里改了之后，外面读到的还是最新的
+  // main 只能有一个：用数组装是为了在 forEach 闭包里改了之后，外面读到的还是最新的
   const mainSlot: PageTab[] = [];
   const panes: Pane[] = [];
   let focused = -1;
@@ -121,7 +122,7 @@ export function hydrateTabs(saved: unknown, mainRel: string, exists: (rel: strin
       if (!savedTab) return;
       let tab: PageTab;
       if (savedTab.main && mainSlot.length === 0) {
-        // 主题标签只认位置不认盘上的 rel：现在打开的是哪一页，它就是哪一页
+        // main 只认位置不认盘上的 rel：现在打开的是哪一页，它就是哪一页
         tab = { id: `tab-${seq++}`, rel: mainRel, history: [mainRel], cursor: 0, readOnly: false, pinned: true, main: true };
         mainSlot.push(tab);
       } else {
@@ -152,7 +153,7 @@ export function hydrateTabs(saved: unknown, mainRel: string, exists: (rel: strin
   });
 
   if (panes.length === 0) return null;
-  // 盘上没主题标签（旧格式或被改坏）：补一个回首栏首位，不然「关不掉的那一页」就丢了
+  // 盘上没有 main（旧格式或被改坏）：补一个回首栏首位，不然「关不掉的那一页」就丢了
   if (mainSlot.length === 0) {
     const tab: PageTab = { id: `tab-${seq++}`, rel: mainRel, history: [mainRel], cursor: 0, readOnly: false, pinned: true, main: true };
     panes[0] = { ...panes[0], tabs: [tab, ...panes[0].tabs.filter(item => item.rel !== mainRel)] };
@@ -167,10 +168,11 @@ export function hydrateTabs(saved: unknown, mainRel: string, exists: (rel: strin
   };
 }
 
-export function loadTabs(mainRel: string, exists: (rel: string) => boolean): TabsState | null {
+/** @param mainRel 现在打开的宿主页：盘上那条 main 一律改挂到它身上 */
+export function loadTabs(storageKey: string, mainRel: string, exists: (rel: string) => boolean): TabsState | null {
   if (typeof localStorage === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(tabsStorageKey(mainRel));
+    const raw = localStorage.getItem(storageKey);
     if (!raw) return null;
     return hydrateTabs(JSON.parse(raw), mainRel, exists);
   } catch {
@@ -179,10 +181,10 @@ export function loadTabs(mainRel: string, exists: (rel: string) => boolean): Tab
   }
 }
 
-export function saveTabs(mainRel: string, state: TabsState): void {
+export function saveTabs(storageKey: string, state: TabsState): void {
   if (typeof localStorage === 'undefined') return;
   try {
-    localStorage.setItem(tabsStorageKey(mainRel), JSON.stringify(serializeTabs(state)));
+    localStorage.setItem(storageKey, JSON.stringify(serializeTabs(state)));
   } catch {
     // 无痕模式 / 配额满：存不下就算了，标签页本身照常用
   }

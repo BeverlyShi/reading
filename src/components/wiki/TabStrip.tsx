@@ -16,7 +16,7 @@
  * 肉眼看不出跳变。让位的落点与 reducer 用同一只 insertIndex 算，钉住区与未钉住区不互相插队。
  *
  * 右键菜单走 ui/context-menu；「在本页打开」「钉住」从原先的卡片栏头挪进来了——栏头已经撤掉，
- * 那两件事只剩这一个入口。主题标签只是不能关、不能钉、不能拖，右键照样能复制链接。
+ * 那两件事只剩这一个入口。宿主页标签（main）只是不能关、不能钉、不能拖，右键照样能复制链接。
  */
 
 import { ChevronLeft, ChevronRight, Pin, X } from 'lucide-react';
@@ -37,7 +37,7 @@ export function TabStrip({
 }: {
   pane: Pane;
   index: WikiIndex;
-  /** 主题标签的标题由外壳给：输出页这类标题不在索引里的，只有调用方说了算 */
+  /** 宿主页标签（main）的标题由外壳给：输出页这类标题不在索引里的，只有调用方说了算 */
   mainTitle: string;
   /** 正在拖的标签（任一栏）：本栏据此算让位 */
   drag: TabDragState | null;
@@ -194,7 +194,7 @@ function Tab({
           divider && 'before:absolute before:-left-[2px] before:top-1/2 before:h-3.5 before:w-px before:-translate-y-1/2 before:bg-border',
           // 跟手的那个浮在最上层，投影加重一档表示它被拎起来了
           dragging && 'border-border bg-card text-foreground shadow-[0_8px_22px_rgba(30,41,80,0.16)]',
-          // 主题标签只放得下点 + 钉子 + 短名，不用留 ✕ 的位
+          // main 只放得下点 + 钉子 + 短名，不用留 ✕ 的位
           tab.main && 'max-w-[160px]',
         )}
       >
