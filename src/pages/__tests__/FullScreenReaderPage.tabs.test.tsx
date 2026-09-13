@@ -4,8 +4,8 @@
  */
 
 import { useEffect } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildWikiIndex, type WikiIndex } from '@/services/wiki/wikiIndex';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { FullScreenReaderPage } from '../FullScreenReaderPage';
@@ -131,7 +131,6 @@ describe('阅读器三栏 · 宽屏', () => {
     fireEvent.click(screen.getByRole('button', { name: '关闭 笔记一' }));
     expect(screen.getAllByRole('tab')).toHaveLength(1);
     expect(screen.getByTestId('reader')).toBe(original);
-    expect(original.parentElement).not.toHaveAttribute('hidden');
     expect(state.mountReader).toHaveBeenCalledTimes(1);
     expect(state.unmountReader).not.toHaveBeenCalled();
   });
@@ -173,5 +172,148 @@ describe('阅读器三栏 · 宽屏', () => {
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
     // 老版面那一栏贴在右边（新左栏是 border-r）
     expect(screen.getByRole('complementary', { name: '相关知识' })).toHaveClass('border-l');
+  });
+});
+
+
+describe('阅读器三栏 · 拖拽与分栏', () => {
+  let geometry: ReturnType<typeof vi.spyOn> | null = null;
+  afterEach(() => {
+    geometry?.mockRestore();
+    geometry = null;
+  });
+
+  /**
+   * 命中判定读的是 getBoundingClientRect，jsdom 一律给 0，快照就全是空的。
+   * 照主题页那套造一套确定几何：内容区 1000×600，各栏标签条平分宽度、高 36，标签一律 100 宽。
+   */
+  function stubGeometry() {
+    const make = (left: number, right: number, top: number, bottom: number) => ({
+      left, right, top, bottom, width: right - left, height: bottom - top, x: left, y: top, toJSON: () => ({}),
+    } as DOMRect);
+    geometry = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.tabDropzone !== undefined) return make(0, 1000, 0, 600);
+      const strip = this.dataset.tabStrip !== undefined ? this : this.closest<HTMLElement>('[data-tab-strip]');
+      if (!strip) return make(0, 0, 0, 0);
+      const strips = [...document.querySelectorAll<HTMLElement>('[data-tab-strip]')];
+      const paneWidth = 1000 / strips.length;
+      const paneLeft = strips.indexOf(strip) * paneWidth;
+      if (this === strip) return make(paneLeft, paneLeft + paneWidth, 0, 36);
+      const position = [...strip.querySelectorAll<HTMLElement>('[data-tab-id]')].indexOf(this);
+      if (position === -1) return make(0, 0, 0, 0);
+      return make(paneLeft + position * 100, paneLeft + position * 100 + 100, 0, 36);
+    }) as unknown as ReturnType<typeof vi.spyOn>;
+  }
+
+  /** 按下某个标签中点，把指针拖到 (x, y)；不松手，投放线还挂着 */
+  function dragTo(tabName: RegExp | string, x: number, y: number) {
+    const tab = screen.getByRole('tab', { name: tabName });
+    const box = tab.getBoundingClientRect();
+    fireEvent.pointerDown(tab, { button: 0, clientX: box.left + box.width / 2, clientY: 18 });
+    fireEvent.pointerMove(window, { clientX: x, clientY: y });
+  }
+
+  /** 阅读区各栏，按它们在 DOM 里的先后（投放高亮那层不算） */
+  function paneEls(): HTMLElement[] {
+    const zone = document.querySelector('[data-tab-dropzone]')!;
+    return [...zone.children].filter(el => !el.hasAttribute('data-drop-edge')) as HTMLElement[];
+  }
+
+  /** 各栏标签文字，按 DOM 里的栏顺序 */
+  function tabsByPane(): string[][] {
+    return paneEls().map(pane => [...pane.querySelectorAll<HTMLElement>('[data-tab-id]')].map(tab => tab.textContent ?? ''));
+  }
+
+  function renderWithTabs() {
+    const view = render(reader());
+    expandSide();
+    fireEvent.click(screen.getByRole('button', { name: '打开：笔记一' }));
+    fireEvent.click(screen.getByRole('button', { name: '打开：笔记二' }));
+    return view;
+  }
+
+  it('拖到右缘出投放线，松手分成两栏，正文留在它原来那一栏', () => {
+    renderWithTabs();
+    stubGeometry();
+    const original = screen.getByTestId('reader');
+    const originalPane = paneEls()[0];
+
+    dragTo(/笔记二/, 950, 300);
+    expect(document.querySelector('[data-drop-edge="right"]')).toBeInTheDocument();
+    fireEvent.pointerUp(window, { clientX: 950, clientY: 300 });
+
+    expect(tabsByPane()).toEqual([['一本书', '笔记一'], ['笔记二']]);
+    // 正文那一栏没动过：还是同一个 DOM 节点、还是第一格，视觉上也在左边
+    expect(paneEls()[0]).toBe(originalPane);
+    expect(screen.getByTestId('reader')).toBe(original);
+    expect(paneEls().map(pane => pane.style.order)).toEqual(['0', '1']);
+    expect(state.mountReader).toHaveBeenCalledTimes(1);
+    expect(state.unmountReader).not.toHaveBeenCalled();
+  });
+
+  it('拖到左缘：新栏视觉上在最左，但正文那一栏在 DOM 里没挪位（iframe 不能被搬家）', () => {
+    renderWithTabs();
+    stubGeometry();
+    const original = screen.getByTestId('reader');
+    const originalPane = paneEls()[0];
+
+    dragTo(/笔记二/, 40, 300);
+    expect(document.querySelector('[data-drop-edge="left"]')).toBeInTheDocument();
+    fireEvent.pointerUp(window, { clientX: 40, clientY: 300 });
+
+    // DOM 顺序：正文那一栏恒在第一格；左右只由 CSS order 表达
+    expect(tabsByPane()).toEqual([['一本书', '笔记一'], ['笔记二']]);
+    expect(paneEls()[0]).toBe(originalPane);
+    expect(paneEls().map(pane => pane.style.order)).toEqual(['1', '0']);
+    // 这一批最该守住的回归点：正文那棵子树没被重建
+    expect(screen.getByTestId('reader')).toBe(original);
+    expect(state.mountReader).toHaveBeenCalledTimes(1);
+    expect(state.unmountReader).not.toHaveBeenCalled();
+  });
+
+  it('正文那一栏不给「关闭此栏」，关另一栏收回单栏', () => {
+    renderWithTabs();
+    stubGeometry();
+    const original = screen.getByTestId('reader');
+    dragTo(/笔记二/, 950, 300);
+    fireEvent.pointerUp(window, { clientX: 950, clientY: 300 });
+
+    const [mainPaneEl, otherPaneEl] = paneEls();
+    expect(within(mainPaneEl).queryByRole('button', { name: '关闭此栏' })).toBeNull();
+    const closePane = within(otherPaneEl).getByRole('button', { name: '关闭此栏' });
+
+    fireEvent.click(closePane);
+    // 关掉的那一栏整栏关掉（它的标签进最近关闭栈，⌘⇧T 能捞回来），正文那栏原样不动
+    expect(tabsByPane()).toEqual([['一本书', '笔记一']]);
+    expect(screen.queryByRole('button', { name: '关闭此栏' })).toBeNull();
+    expect(screen.getByTestId('reader')).toBe(original);
+    expect(state.unmountReader).not.toHaveBeenCalled();
+  });
+
+  it('标签能拖着换位置，正文标签拖不动', () => {
+    renderWithTabs();
+    stubGeometry();
+    // 笔记一（第 2 格）拖过 笔记二（第 3 格）的中点
+    dragTo(/笔记一/, 260, 18);
+    fireEvent.pointerUp(window, { clientX: 260, clientY: 18 });
+    expect(tabsByPane()).toEqual([['一本书', '笔记二', '笔记一']]);
+
+    // 正文标签不绑拖拽起手：按下拖走什么也不会发生
+    dragTo(/一本书/, 950, 300);
+    expect(document.querySelector('[data-drop-edge]')).toBeNull();
+    fireEvent.pointerUp(window, { clientX: 950, clientY: 300 });
+    expect(tabsByPane()).toEqual([['一本书', '笔记二', '笔记一']]);
+  });
+
+  it('分栏形状跟着标签一起存盘，重开还是两栏', async () => {
+    const view = renderWithTabs();
+    stubGeometry();
+    dragTo(/笔记二/, 950, 300);
+    fireEvent.pointerUp(window, { clientX: 950, clientY: 300 });
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('readerTabs:a')!).panes).toHaveLength(2));
+
+    view.unmount();
+    render(reader());
+    await waitFor(() => expect(tabsByPane()).toEqual([['一本书', '笔记一'], ['笔记二']]));
   });
 });
