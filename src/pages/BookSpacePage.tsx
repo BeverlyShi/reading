@@ -3,13 +3,14 @@
  *
  * 头部：面包屑「主题 › 全部资料 / 未归类 › 标题」、阅读、⋯；下一行「所在主题」chip + 放进主题。
  * 左栏：原文 / 内容总结（未收录置灰）/ 概念组 / 实体组，条目被多个主题使用时带共享人数。
- * 右侧：原文是资料信息条 + 摘要的文档卡片；内容总结、概念、实体沿用 WikiPage 渲染。
+ * 右侧：文档卡片（DocCard）。原文是资料信息条 + 摘要；内容总结、概念、实体走 WikiDocCard（与主题工作区的标签同一张卡片），
+ * 正文编辑、审查、自动保存都在卡片里，不再套整套 wiki 页外壳。
  *
  * 选中路径由导航栈保留（selectedRel 绑定 root），离开前先把正文存掉（flush），存失败就拦下。
  */
 
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
-import { ArrowLeft, ChevronRight, ExternalLink, FileText, FolderPlus, Lightbulb, User, Users } from 'lucide-react';
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
+import { ArrowLeft, ChevronRight, FileText, FolderPlus, Lightbulb, User } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { useBookStore } from '@/stores/bookStore';
@@ -17,60 +18,22 @@ import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex, useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { collectBookKnowledge } from '@/services/wiki/bookKnowledge';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
-import { formatMonthDayFromMs } from '@/services/wiki/pageView';
+import { buildNameIndex } from '@/services/wiki/pageView';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import type { WikiPage as WikiIndexPage } from '@/services/wiki/wikiIndex';
 import { buildKnowledgeUsage } from '@/services/topics/knowledgeUsage';
-import { cn } from '@/lib/utils';
 import { AssignTopicsDialog } from '@/components/topics/AssignTopicsDialog';
-import { FormatIcon, FormatTile, StatusDot, truncateTitle } from '@/components/topics/topicVisuals';
+import { FormatIcon, StatusDot, truncateTitle } from '@/components/topics/topicVisuals';
+import { ShareCount, TreeNode } from '@/components/topics/workspaceTree';
+import { BookOriginalBody, DocCardFrame } from '@/components/wiki/DocCard';
+import { WikiDocCard } from '@/components/wiki/WikiDocCard';
 import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
 import { BTN_SM_GHOST, BTN_SM_QUIET, MaterialMenu } from '@/components/materials/MaterialActions';
-import { CHIP, CHIP_LINK, CRUMB, materialSubtitle, type MaterialsFilter } from './MaterialsPage';
-import { WikiPage, type WikiPageNavigation } from './WikiPage';
-
-/** .ws-tree .node */
-function TreeNode({ active, disabled, icon, label, tail, onClick }: {
-  active?: boolean;
-  disabled?: boolean;
-  icon: ReactNode;
-  label: string;
-  tail?: ReactNode;
-  onClick?: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      aria-current={active ? 'page' : undefined}
-      title={label}
-      onClick={onClick}
-      className={cn(
-        'flex min-h-8 w-full items-center gap-1.5 rounded-md py-1 pr-1 pl-1.5 text-left text-[13px]',
-        disabled ? 'cursor-default text-muted-foreground' : 'cursor-pointer hover:bg-black/[0.045]',
-        active && 'bg-background shadow-[0_1px_2px_rgba(0,0,0,.07)] hover:bg-background',
-      )}
-    >
-      <span aria-hidden="true" className="w-3.5 shrink-0" />
-      {icon}
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      {tail}
-    </button>
-  );
-}
-
-/** .share-n：被多个主题使用时的人数 */
-function ShareCount({ count }: { count: number }) {
-  if (count <= 1) return null;
-  return (
-    <span title={`${count} 个主题在用这页`} className="inline-flex shrink-0 items-center gap-[3px] pr-0.5 text-[10px] text-muted-foreground tabular-nums">
-      <Users aria-hidden="true" className="size-[11px]" />{count}
-    </span>
-  );
-}
+import { CHIP, CHIP_LINK, CRUMB, type MaterialsFilter } from './MaterialsPage';
+import type { WikiPageNavigation } from './WikiPage';
 
 export function BookSpacePage({
-  bookId, from, selectedRel, onSelectPage, onBack, onOpenTopicsHome, onOpenMaterials, onOpenBook, onOpenPage, onDeleted, navigationRef,
+  bookId, from, selectedRel, onSelectPage, onBack, onOpenTopicsHome, onOpenMaterials, onOpenBook, onOpenPage, onOpenBookSpace, onDeleted, navigationRef,
 }: {
   bookId: string;
   /** 从哪个资料列表进来：面包屑第二段跟着它走，缺省按是否属于主题判断 */
@@ -84,6 +47,8 @@ export function BookSpacePage({
   onOpenMaterials: (filter: MaterialsFilter) => void;
   onOpenBook: (bookId: string) => void;
   onOpenPage: (rel: string) => void;
+  /** 另一份资料的资料页（概念 / 实体页尾的资料 chip） */
+  onOpenBookSpace?: (bookId: string) => void;
   /** 资料删掉之后（回资料列表） */
   onDeleted: () => void;
   navigationRef?: Ref<WikiPageNavigation>;
@@ -109,6 +74,9 @@ export function BookSpacePage({
 
   const [sources, concepts, entities] = useMemo(() => collectBookKnowledge(index, bookId), [index, bookId]);
   const usage = useMemo(() => buildKnowledgeUsage(index), [index]);
+  const names = useMemo(() => buildNameIndex(index), [index]);
+  // 本资料自己的知识页：卡片正文里点到它们就在左栏里切，不离开资料页
+  const ownRels = useMemo(() => new Set([...sources.pages, ...concepts.pages, ...entities.pages].map(page => page.rel)), [sources, concepts, entities]);
   const topics = useMemo(() => (buildBookTopicIndex(index).get(bookId) ?? [])
     .map(rel => index.byRel.get(rel))
     .filter((page): page is WikiIndexPage => page !== undefined), [index, bookId]);
@@ -163,8 +131,6 @@ export function BookSpacePage({
       )) : <div className="px-1.5 pt-[3px] pb-[5px] text-[11px] text-muted-foreground">暂无</div>)}
     </div>
   );
-
-  const added = formatMonthDayFromMs(book.createdAt);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
@@ -227,31 +193,35 @@ export function BookSpacePage({
         </aside>
 
         {activeRel && root ? (
-          // wiki 页自带滚动与右侧元信息栏（按视口宽度排版），卡片跟着撑满，不压 760
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background px-7 pt-6 pb-6">
-            <div className="min-h-0 flex-1 overflow-hidden rounded-xl shadow-[0_0_0_1px_rgba(0,0,0,.07)]">
-              <WikiPage key={`${root}:${activeRel}`} navigationRef={docRef} rel={activeRel} onBack={() => void leave(onBack)} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
-            </div>
+          <div className="min-h-0 min-w-0 flex-1">
+            <WikiDocCard
+              key={`${root}:${activeRel}`}
+              navigationRef={docRef}
+              rel={activeRel}
+              page={index.byRel.get(activeRel)}
+              index={index}
+              names={names}
+              onOpenPeek={target => {
+                if (ownRels.has(target)) void selectPage(target);
+                else void leave(() => onOpenPage(target));
+              }}
+              onOpenBook={id => void leave(() => onOpenBook(id))}
+              onOpenOriginal={id => {
+                if (id === book.id) void selectPage(null);
+                else void leave(() => onOpenBook(id));
+              }}
+              onOpenTopic={rel => void leave(() => onOpenPage(rel))}
+              onOpenMaterial={id => {
+                if (id === book.id) void selectPage(sources.pages[0]?.rel ?? null);
+                else void leave(() => (onOpenBookSpace ?? onOpenBook)(id));
+              }}
+            />
           </div>
         ) : (
-          <div className="min-h-0 min-w-0 flex-1 overflow-auto bg-background px-7 pt-6 pb-[110px]">
-            <article aria-label="原文" className="mx-auto max-w-[760px] rounded-xl px-9 pt-7 pb-10 shadow-[0_0_0_1px_rgba(0,0,0,.07)]">
-              <div className="mb-[22px] flex items-center gap-2.5 rounded-lg bg-muted px-3.5 py-3">
-                <FormatTile format={book.format} size="md" />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[13px] font-medium" title={book.title}>{book.title}</div>
-                  <div className="truncate text-xs text-muted-foreground">
-                    {materialSubtitle(book)}{added && ` · ${added}加入`}
-                  </div>
-                </div>
-                <Button className="h-7 gap-1.5 rounded-md px-2.5 text-xs" onClick={() => onOpenBook(book.id)}>
-                  整屏阅读<ExternalLink className="size-[13px]" />
-                </Button>
-              </div>
-              {book.aiSummary?.trim()
-                ? <p className="text-sm leading-[1.75] whitespace-pre-line text-foreground/85">{book.aiSummary}</p>
-                : <p className="text-sm leading-[1.75] text-muted-foreground">点「整屏阅读」打开原文</p>}
-            </article>
+          <div className="min-h-0 min-w-0 flex-1">
+            <DocCardFrame label="原文">
+              <BookOriginalBody book={book} onRead={() => onOpenBook(book.id)} />
+            </DocCardFrame>
           </div>
         )}
       </div>

@@ -23,7 +23,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSONContent } from '@tiptap/react';
-import { setQuestionBookIds, splitFrontmatter } from '@/services/wiki/frontmatter';
+import { setQuestionBookIds, setQuestionStatus, splitFrontmatter, type QuestionStatus } from '@/services/wiki/frontmatter';
 import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { migrateTopicMarkdown, validateTopicDoc } from '@/services/wiki/topicDocument';
 import { EMPTY_TOPIC_MATERIALS, validateTopicMaterials, type TopicMaterials } from '@/services/wiki/topicMaterials';
@@ -66,6 +66,8 @@ export interface WikiDocument {
   setDocument: (doc: JSONContent) => void;
   /** 更新主题页的 book_ids 页头，不重建正文编辑器 */
   setBookIds: (bookIds: string[]) => void;
+  /** 更新主题页页头的 status（工作区状态胶囊），同样不重建正文编辑器 */
+  setStatus: (status: QuestionStatus) => void;
   materials: TopicMaterials;
   setMaterials: (materials: TopicMaterials) => void;
   /** 当前页头 + 正文草稿 + 文末空白，供输出等动作先 flush 后取同一版本 */
@@ -223,6 +225,11 @@ export function useWikiDocument(rel: string): WikiDocument {
     setHeadOverride(splitEditable(next).head);
   }, [composed, error, loading]);
 
+  const setStatus = useCallback((status: QuestionStatus) => {
+    if (!isTopic || loading || error) return;
+    setHeadOverride(splitEditable(setQuestionStatus(composed, status)).head);
+  }, [composed, error, isTopic, loading]);
+
   useEffect(() => {
     if (loading || error || pendingBookIds === null) return;
     const next = setQuestionBookIds(composed, pendingBookIds);
@@ -237,6 +244,7 @@ export function useWikiDocument(rel: string): WikiDocument {
     document,
     setDocument,
     setBookIds,
+    setStatus,
     materials,
     setMaterials,
     fullText: composed,

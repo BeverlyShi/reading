@@ -1,0 +1,88 @@
+/**
+ * workspaceTree — 主题工作区左栏与资料页左栏共用的树零件（照原型 views.css 的 `.ws-tree .grp .node .share-n`）。
+ *
+ * 节点最小高 32、圆角 8，悬停 4.5% 黑底，选中白底带一层轻投影；组标题 12px / 600。
+ */
+
+import type { HTMLAttributes, ReactNode } from 'react';
+import { Users } from 'lucide-react';
+import { cn } from '@/lib/utils';
+
+/** .node */
+export const TREE_NODE = 'flex min-h-8 w-full items-center gap-1.5 rounded-md py-1 pr-1 pl-1.5 text-left text-[13px]';
+export const TREE_NODE_HOVER = 'cursor-pointer hover:bg-black/[0.045]';
+export const TREE_NODE_ACTIVE = 'bg-background shadow-[0_1px_2px_rgba(0,0,0,.07)] hover:bg-background';
+
+/** .ws-tree .node：前面留一格与带箭头的节点对齐 */
+export function TreeNode({ active, disabled, add, icon, label, title, ariaLabel, tail, onClick, className }: {
+  active?: boolean;
+  disabled?: boolean;
+  /** .node.add：灰字，悬停变品牌色 */
+  add?: boolean;
+  icon: ReactNode;
+  label: string;
+  title?: string;
+  ariaLabel?: string;
+  tail?: ReactNode;
+  onClick?: () => void;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-current={active ? 'page' : undefined}
+      aria-label={ariaLabel}
+      title={title ?? label}
+      onClick={onClick}
+      className={cn(
+        TREE_NODE,
+        disabled ? 'cursor-default text-muted-foreground' : TREE_NODE_HOVER,
+        add && 'text-muted-foreground hover:text-primary',
+        active && TREE_NODE_ACTIVE,
+        className,
+      )}
+    >
+      <span aria-hidden="true" className="w-3.5 shrink-0" />
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {tail}
+    </button>
+  );
+}
+
+/** .grp：组标题（图标 + 名称 + 计数 + 动作） */
+export function TreeGroup({ icon, label, badge, action, className, ...rest }: {
+  icon?: ReactNode;
+  label: string;
+  badge?: number;
+  action?: ReactNode;
+} & Omit<HTMLAttributes<HTMLDivElement>, 'children'>) {
+  return (
+    <div {...rest} className={cn('mt-1.5 flex h-[34px] items-center gap-1.5 rounded-md px-1.5 text-xs font-semibold text-foreground/70', className)}>
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {badge !== undefined && <TreeBadge count={badge} />}
+      {action}
+    </div>
+  );
+}
+
+/** .badge */
+export function TreeBadge({ count, className }: { count: number; className?: string }) {
+  return (
+    <span className={cn('inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md bg-muted px-1.5 text-[11px] font-normal text-muted-foreground tabular-nums', className)}>
+      {count}
+    </span>
+  );
+}
+
+/** .share-n：被多个主题使用时的人数；1 个及以下不显示 */
+export function ShareCount({ count, title }: { count: number; title?: string }) {
+  if (count <= 1) return null;
+  return (
+    <span title={title ?? `${count} 个主题在用这页`} className="inline-flex shrink-0 items-center gap-[3px] pr-0.5 text-[10px] text-muted-foreground tabular-nums">
+      <Users aria-hidden="true" className="size-[11px]" />{count}
+    </span>
+  );
+}

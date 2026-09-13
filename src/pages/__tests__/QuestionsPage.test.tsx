@@ -9,6 +9,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildWikiIndex, type WikiIndex } from '@/services/wiki/wikiIndex';
 import type { Book } from '@/types/book';
+import { serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { useTopicPinsStore } from '@/stores/topicPinsStore';
 import { QuestionsPage } from '../QuestionsPage';
 
@@ -303,6 +304,34 @@ describe('新建主题', () => {
     expect(within(dialog).getByRole('textbox')).toHaveValue('系统思维');
     const content = (state.wiki.createFile.mock.calls[0] as unknown as [string, string, string])[2];
     expect(JSON.parse(content).head).toContain('status: 部分回答\n');
+  });
+});
+
+describe('原生主题（回归）', () => {
+  it('页头块列表 book_ids 与正文 wikiLink book: 目标都算资料：卡片 2 份资料，未归类同步减 2', async () => {
+    // b1、b2 先不属于任何主题：未归类 = b1 b2 b4 b5 b6 b7（6 份，其中 b1 b4 未读）
+    state.files.set('questions/研究一.md', { text: head('部分回答'), mtimeMs: 3 });
+    state.files.set('questions/待办.md', { text: head('未解答', ['b3']), mtimeMs: 4 });
+    const rebuild = async () => {
+      state.index = await buildWikiIndex({
+        listTree: async () => [...state.files.entries()].map(([relPath, f]) => ({ relPath, name: relPath.split('/').pop()!, isDir: false, mtimeMs: f.mtimeMs })),
+        readFile: async rel => state.files.get(rel)!.text,
+      });
+    };
+    await rebuild();
+    const before = renderPage();
+    expect(screen.getByRole('button', { name: /^未归类/ })).toHaveTextContent(/^未归类62 份新到/);
+    before.unmount();
+
+    state.files.set('questions/原生主题.md', {
+      text: serializeNativeTopic({ format: 'reading-topic', version: 1, head: '---\nstatus: 未解答\nbook_ids:\n  - b1\n---\n', doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'wikiLink', attrs: { target: 'book:b2', bookId: 'b2', raw: '[[book:b2|x]]', alias: 'x' } }] }] } }),
+      mtimeMs: 6,
+    });
+    await rebuild();
+    renderPage();
+    expect(card('questions/原生主题.md')).toHaveTextContent('2份资料');
+    // 6 → 4：b1（页头）与 b2（正文引用）都离开未归类，未读只剩 b4
+    expect(screen.getByRole('button', { name: /^未归类/ })).toHaveTextContent(/^未归类41 份新到/);
   });
 });
 

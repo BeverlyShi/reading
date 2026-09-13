@@ -33,6 +33,7 @@ const state = vi.hoisted(() => ({
     onOpenMaterials: vi.fn(),
     onOpenBook: vi.fn(),
     onOpenPage: vi.fn(),
+    onOpenBookSpace: vi.fn(),
     onDeleted: vi.fn(),
   },
 }));
@@ -48,10 +49,26 @@ vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndexStore: Object.assign((select: (value: typeof state) => unknown) => select(state), { getState: () => state }),
 }));
 vi.mock('@/services/topics/setBooksTopics', () => ({ setBooksTopics: state.setBooksTopics, revertBooksTopics: vi.fn() }));
-vi.mock('@/pages/WikiPage', () => ({
-  WikiPage: ({ rel, navigationRef, onOpenPage, onOpenBook }: { rel: string; navigationRef?: Ref<WikiPageNavigation>; onOpenPage: (rel: string) => void; onOpenBook: (id: string) => void }) => {
+vi.mock('@/components/wiki/WikiDocCard', () => ({
+  WikiDocCard: ({ rel, navigationRef, onOpenPeek, onOpenBook, onOpenOriginal, onOpenMaterial }: {
+    rel: string;
+    navigationRef?: Ref<WikiPageNavigation>;
+    onOpenPeek: (rel: string) => void;
+    onOpenBook: (id: string) => void;
+    onOpenOriginal: (id: string) => void;
+    onOpenMaterial: (id: string) => void;
+  }) => {
     useImperativeHandle(navigationRef, () => ({ flush: state.flush }), []);
-    return <div data-testid="wiki-document">{rel}<button onClick={() => onOpenPage('questions/关联主题.md')}>打开关联页</button><button onClick={() => onOpenBook('a')}>阅读关联原文</button></div>;
+    return (
+      <div data-testid="wiki-document">
+        {rel}
+        <button onClick={() => onOpenPeek('questions/关联主题.md')}>打开关联页</button>
+        <button onClick={() => onOpenPeek('concepts/共享概念.md')}>打开本书概念</button>
+        <button onClick={() => onOpenBook('a')}>阅读关联原文</button>
+        <button onClick={() => onOpenOriginal('a')}>看原文</button>
+        <button onClick={() => onOpenMaterial('b')}>打开另一份资料</button>
+      </div>
+    );
   },
 }));
 
@@ -209,6 +226,43 @@ describe('原文卡片', () => {
     fireEvent.click(tree().getByRole('button', { name: '原文' }));
     expect(await screen.findByText('这是一段摘要')).toBeInTheDocument();
     expect(screen.getByText('EPUB · 9月5日加入')).toBeInTheDocument();
+  });
+});
+
+describe('右侧文档卡片', () => {
+  it('内容总结 / 概念 / 实体走文档卡片：外层白底留白、卡片最大宽 760，不嵌标签条与关系图', () => {
+    render(<Space />);
+    const card = screen.getByTestId('wiki-document');
+    expect(card).toHaveTextContent('sources/来源一.md');
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    expect(screen.queryByText('局部关系图')).not.toBeInTheDocument();
+  });
+
+  it('原文也是同一张卡片：带名字的 article，最大宽 760', () => {
+    render(<Space bookId="empty" />);
+    const article = screen.getByRole('article', { name: '原文' });
+    expect(article).toHaveAttribute('data-doc-card');
+    expect(article.parentElement?.className).toContain('max-w-[760px]');
+  });
+
+  it('卡片里点到本资料自己的知识页就在左栏切换；「看原文」切到原文项；别的页面照常跳转', async () => {
+    render(<Space />);
+    fireEvent.click(screen.getByRole('button', { name: '打开本书概念' }));
+    await waitFor(() => expect(screen.getByTestId('wiki-document')).toHaveTextContent('concepts/共享概念.md'));
+    expect(tree().getByRole('button', { name: /^共享概念/ })).toHaveAttribute('aria-current', 'page');
+    expect(state.handlers.onOpenPage).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '打开关联页' }));
+    await waitFor(() => expect(state.handlers.onOpenPage).toHaveBeenCalledWith('questions/关联主题.md'));
+
+    fireEvent.click(screen.getByRole('button', { name: '看原文' }));
+    expect(await screen.findByRole('article', { name: '原文' })).toBeInTheDocument();
+  });
+
+  it('页尾资料 chip 指向另一份资料时打开它的资料页', async () => {
+    render(<Space />);
+    fireEvent.click(screen.getByRole('button', { name: '打开另一份资料' }));
+    await waitFor(() => expect(state.handlers.onOpenBookSpace).toHaveBeenCalledWith('b'));
   });
 });
 

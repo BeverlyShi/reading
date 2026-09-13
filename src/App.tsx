@@ -339,6 +339,10 @@ function App() {
                 onOpenMaterials={filter => void jumpFromTopicsHome({ page: 'materials', filter })}
                 onOpenBook={openBookFromSidebar}
                 onOpenPage={rel => void openWikiPage(rel)}
+                onOpenBookSpace={bookId => {
+                  useBookStore.getState().markOpened(bookId);
+                  nav.push({ page: 'bookSpace', bookId, from: view.from });
+                }}
                 onDeleted={() => void jumpFromTopicsHome({ page: 'materials', filter: 'all' })}
               />
             )}
@@ -360,6 +364,11 @@ function App() {
                 onOpenTopicsRoot={() => nav.reset({ page: 'tab', tab: 'questions' })}
                 onOpenPage={rel => void openWikiPage(rel)}
                 onOpenBook={openBookFromSidebar}
+                onOpenBookSpace={bookId => {
+                  useBookStore.getState().markOpened(bookId);
+                  nav.push({ page: 'bookSpace', bookId });
+                }}
+                onRenamed={next => nav.replace({ page: 'wiki', rel: next })}
                 onImport={folderId => openImportForTopic(view.rel, folderId)}
                 importEvent={topicImports.find(item => item.root === wikiRoot && item.rel === view.rel)}
                 onImportConsumed={id => setTopicImports(items => items.filter(item => item.id !== id))}

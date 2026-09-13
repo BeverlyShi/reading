@@ -11,6 +11,11 @@
  * 分屏最多两栏（panes.map），每栏一条自己的标签条与前进后退；右栏（RailPanel）单栏是 400
  * 整块，分屏时缩成 240 文字栏。非主题页局部关系图钉在最右；主题页合并到左侧资料 / 关系面板。
  *
+ * 主题页（给了 left）是主题工作区（照原型 topic.js）：头部（head）横跨左栏与标签区；左栏 296 灰底；
+ * 标签区不再套卡片，标签按「研究笔记 / 原文 · 书名 / 内容总结 · 书名 / 概念 · 名称」起名；
+ * 主标签是研究笔记文档卡片，其余标签是 WikiDocCard，`book:<id>` 标签是原文卡片。
+ * 头部与左栏拿到一份 TopicWorkspace（开关标签、切左栏、目录开关），新建产出这类动作由调用方做完再回调。
+ *
  * 右栏元信息跟着「聚焦栏当前标签」走；地图始终以主页面为 home，小窗与大窗共享同一探索状态。
  *
  * 窄屏（<1024px）不启用标签页：退回今天的上下堆叠版面，节点点击照旧整页跳转。
@@ -23,21 +28,27 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { toast } from 'sonner';
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
+import { useBookStore } from '@/stores/bookStore';
 import { cn } from '@/lib/utils';
+import { truncateTitle } from '@/components/topics/topicVisuals';
 import { TopicSidePanel, type TopicPanelTab } from './TopicSidePanel';
 import { TopicDocumentLayout } from './TopicDocumentLayout';
 import { ColumnFrame } from './ColumnFrame';
+import { BookOriginalBody, bookIdOfTabRel, bookTabRel, DocCardFrame, docTitle } from './DocCard';
 import { PeekColumn } from './PeekColumn';
 import { PeekContext, type OpenPeek, type PeekOpenOptions } from './peekContext';
 import { PageBrief, RailPanel } from './RailPanel';
 import { RelationGraph } from './RelationGraph';
 import { findTab, focusedTab, mainPane, type PageTab, type PaneId } from './pageTabs';
 import { topicTabsStorageKey } from './pageTabsStorage';
-import { TabStrip } from './TabStrip';
+import { TabStrip, type TabLabel } from './TabStrip';
+import type { TopicWorkspace } from './topicWorkspace';
 import { usePageTabs } from './usePageTabs';
 import { useTabDrag, type TabDropTarget } from './useTabDrag';
 import { KnowledgeMap, type OutputMapContext } from './KnowledgeMap';
 import { useRelationMap } from './useRelationMap';
+import { WikiDocCard } from './WikiDocCard';
+import { typeDotClass } from './wikiVisuals';
 
 function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], seedIds: Iterable<string>): Set<string> {
   const seeds = new Set(seedIds);
@@ -56,13 +67,24 @@ function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], see
   return result;
 }
 
-export function WikiPageShell({ page, title, header, body, aside, left, breadcrumb, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap }: {
+/** `book:<id>` 标签：原文卡片（资料信息条 +「整屏阅读」+ 摘要） */
+function BookTabCard({ bookId, onFocusIn, onRead }: { bookId: string; onFocusIn: () => void; onRead: () => void }) {
+  const book = useBookStore(s => s.books.find(item => item.id === bookId));
+  return (
+    <DocCardFrame label="原文" dataPeek={bookTabRel(bookId)} onFocusIn={onFocusIn}>
+      {book
+        ? <BookOriginalBody book={book} onRead={onRead} />
+        : <div className="text-[13px] text-muted-foreground">这份资料已不在全部资料中</div>}
+    </DocCardFrame>
+  );
+}
+
+export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap }: {
   page: WikiPage;
   /** 页面标题：进主题标签那一格（栏头撤了之后，标题只在标签上） */
   title: string;
   /** 完整页头（含 h1）：标签页与窄屏都整块渲染在正文上方 */
   header: ReactNode;
-  breadcrumb?: ReactNode;
   /**
    * 正文那一列（审查条、冲突条、正文本身）。给的是渲染函数不是节点：正文里的 wiki 链接
    * 宽屏要开预览栏、窄屏要整页跳转，处理器只有外壳知道。
@@ -70,8 +92,10 @@ export function WikiPageShell({ page, title, header, body, aside, left, breadcru
   body: (onOpenPage: OpenPeek) => ReactNode;
   /** 关系区域里地图之外的内容；主题在左侧，其余页面在右侧 */
   aside?: ReactNode;
+  /** 主题工作区头部：横跨左栏与标签区 */
+  head?: (workspace: TopicWorkspace) => ReactNode;
   /** 主题工作台左侧资料栏；回调沿用外壳的预览/跳转口径 */
-  left?: (onOpenPage: OpenPeek, focusedRel?: string | null) => ReactNode;
+  left?: (onOpenPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => ReactNode;
   /** 输出文档的引用状态与插入动作，其余地图交互与普通页面共用。 */
   outputMap?: OutputMapContext;
   index: WikiIndex;
@@ -81,10 +105,13 @@ export function WikiPageShell({ page, title, header, body, aside, left, breadcru
   onOpenBook: (bookId: string) => void;
   beforeOpenMap?: () => Promise<void>;
 }) {
-  // 恢复存下来的标签时拿它筛：删掉/改名的页面不该被恢复出来
-  const pageExists = useCallback((rel: string) => index.byRel.has(rel), [index]);
+  // 恢复存下来的标签时拿它筛：删掉/改名的页面不该被恢复出来；原文标签的哨兵 rel 照认
+  const pageExists = useCallback((rel: string) => bookIdOfTabRel(rel) !== null || index.byRel.has(rel), [index]);
   const tabs = usePageTabs(page.rel, { storageKey: topicTabsStorageKey(page.rel), pageExists });
   const { state, dispatch } = tabs;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const books = useBookStore(s => s.books);
   const documentScrollRef = useRef<HTMLDivElement | null>(null);
   // 地图上标「已开着」的节点：主题页本身不算，它永远在
   const openRels = new Set(state.panes.flatMap(pane => pane.tabs.filter(tab => !tab.main).map(tab => tab.rel)));
@@ -132,6 +159,7 @@ export function WikiPageShell({ page, title, header, body, aside, left, breadcru
   const [revealGraph, setRevealGraph] = useState(0);
   const [topicTab, setTopicTab] = useState<TopicPanelTab>('materials');
   const [topicCollapsed, setTopicCollapsed] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(false);
   const mapRequest = useRef(0);
   const pendingCite = useRef<(() => void) | null>(null);
   useEffect(() => {
@@ -174,6 +202,12 @@ export function WikiPageShell({ page, title, header, body, aside, left, breadcru
     if (tabs.enabled) tabs.openPeek(rel);
     else onOpenPage(rel);
   };
+  /** 整页跳转：原文标签的哨兵 rel 不是 wiki 页，改开阅读器 */
+  const navigate = (rel: string) => {
+    const bookId = bookIdOfTabRel(rel);
+    if (bookId) onOpenBook(bookId);
+    else onOpenPage(rel);
+  };
   const mapLayer = map.root ? (
     <KnowledgeMap
       key={`${map.root}:${page.rel}`}
@@ -204,41 +238,70 @@ export function WikiPageShell({ page, title, header, body, aside, left, breadcru
     </>
   );
 
+  // 资料栏开页面：宽屏在聚焦栏开标签，窄屏整页跳转（原文走阅读器）
+  const openFromRail: OpenPeek = (rel, opts) => {
+    if (tabs.enabled) tabs.openPeek(rel, opts);
+    else navigate(rel);
+  };
+  const workspace: TopicWorkspace = {
+    openPeek: openFromRail,
+    openNote: () => {
+      const pane = mainPane(stateRef.current);
+      const main = pane.tabs.find(tab => tab.main);
+      if (main) dispatch({ type: 'activate', pane: pane.id, tabId: main.id });
+    },
+    closeTabs: match => {
+      for (const pane of stateRef.current.panes) {
+        for (const tab of pane.tabs) if (!tab.main && match(tab.rel)) dispatch({ type: 'close', tabId: tab.id });
+      }
+    },
+    revealMaterials: () => {
+      setTopicCollapsed(false);
+      setTopicTab('materials');
+    },
+    activeRel: focusedRel,
+    outlineOpen,
+    toggleOutline: () => setOutlineOpen(value => !value),
+  };
+
   // 窄屏：资料与关系放在正文上方，不开标签页。
   if (!tabs.enabled) {
     return (
-      <div ref={documentScrollRef} className={cn('h-full overflow-y-auto', left ? 'bg-background' : 'px-6 py-5')}>
-        {mapLayer}
-        <div className={cn(!left && 'max-w-[1180px] mx-auto')}>
-          {left ? (
-            <div className="flex flex-col">
-              <TopicSidePanel
-                compact
-                tab={topicTab}
-                onTabChange={setTopicTab}
-                collapsed={topicCollapsed}
-                onCollapsedChange={setTopicCollapsed}
-                materials={left(onOpenPage, null)}
-                relations={topicRelations}
-              />
-              <div className="min-w-0 px-4 pb-4 sm:px-6 sm:pb-6">
-                <TopicDocumentLayout header={header} breadcrumb={breadcrumb} scrollRef={documentScrollRef}>
-                  {body(onOpenPage)}
-                </TopicDocumentLayout>
+      <div className={cn('h-full', left && 'flex flex-col')}>
+        {left && head?.(workspace)}
+        <div ref={documentScrollRef} className={cn(left ? 'min-h-0 flex-1 overflow-y-auto bg-background' : 'h-full overflow-y-auto px-6 py-5')}>
+          {mapLayer}
+          <div className={cn(!left && 'max-w-[1180px] mx-auto')}>
+            {left ? (
+              <div className="flex flex-col">
+                <TopicSidePanel
+                  compact
+                  tab={topicTab}
+                  onTabChange={setTopicTab}
+                  collapsed={topicCollapsed}
+                  onCollapsedChange={setTopicCollapsed}
+                  materials={left(openFromRail, null, workspace)}
+                  relations={topicRelations}
+                />
+                <div className={cn('min-w-0', head ? 'px-4 pt-5 pb-[110px] sm:px-7' : 'px-4 pb-4 sm:px-6 sm:pb-6')}>
+                  <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outlineOpen={head ? outlineOpen : undefined}>
+                    {body(onOpenPage)}
+                  </TopicDocumentLayout>
+                </div>
               </div>
-            </div>
-          ) : (
-            <>
-              {header}
-              <div className={cn('flex flex-col lg:flex-row gap-8', header && 'mt-5')}>
-                <div className="flex-1 min-w-0">{body(onOpenPage)}</div>
-                <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
-                  <RelationGraph onContainer={setMapContainer} />
-                  {aside}
-                </aside>
-              </div>
-            </>
-          )}
+            ) : (
+              <>
+                {header}
+                <div className={cn('flex flex-col lg:flex-row gap-8', header && 'mt-5')}>
+                  <div className="flex-1 min-w-0">{body(onOpenPage)}</div>
+                  <aside className="w-full lg:w-[400px] shrink-0 space-y-4">
+                    <RelationGraph onContainer={setMapContainer} />
+                    {aside}
+                  </aside>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -250,7 +313,7 @@ export function WikiPageShell({ page, title, header, body, aside, left, breadcru
       onTabChange={setTopicTab}
       collapsed={topicCollapsed}
       onCollapsedChange={setTopicCollapsed}
-      materials={left((rel, opts) => tabs.openPeek(rel, { ...opts, readOnly: true }), focusedRel)}
+      materials={left(openFromRail, focusedRel, workspace)}
       relations={topicRelations}
     />
   ) : null;
@@ -269,6 +332,18 @@ export function WikiPageShell({ page, title, header, body, aside, left, breadcru
     }
   }
 
+  /** 工作区标签的名字：研究笔记 / 原文 · 书名 / 内容总结 · 书名 / 概念 · 名称 / 实体 · 名称 / 产出标题 */
+  const labelOf = (tab: PageTab): TabLabel | null => {
+    if (tab.main) return { title: '研究笔记' };
+    const bookId = bookIdOfTabRel(tab.rel);
+    if (bookId) {
+      const book = books.find(item => item.id === bookId);
+      return { title: `原文 · ${truncateTitle(book?.title ?? bookId, 16)}`, dot: 'w-1.5 h-1.5 shrink-0 rounded-full bg-type-article' };
+    }
+    const target = index.byRel.get(tab.rel);
+    return target ? { title: docTitle(target, books, 16), dot: typeDotClass(target.type) } : null;
+  };
+
   const split = state.panes.length > 1;
   /** 右键菜单那一项：单栏时在右边分出一栏，已分屏时移到另一栏 */
   function splitOrMove(tabId: string) {
@@ -280,11 +355,11 @@ export function WikiPageShell({ page, title, header, body, aside, left, breadcru
   const mainCard = (
     <ColumnFrame
       onFocusIn={() => dispatch({ type: 'focusPane', pane: mainPaneId })}
-      bodyClassName={left ? 'px-3 pb-3' : 'px-6 pt-4 pb-6'}
+      bodyClassName={left ? 'bg-background px-7 pt-6 pb-[110px]' : 'px-6 pt-4 pb-6'}
       bodyRef={documentScrollRef}
     >
       {left ? (
-        <TopicDocumentLayout header={header} breadcrumb={breadcrumb} scrollRef={documentScrollRef} compact>
+        <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outlineOpen={outlineOpen}>
           {body(openInNewTab)}
         </TopicDocumentLayout>
       ) : (
@@ -297,23 +372,24 @@ export function WikiPageShell({ page, title, header, body, aside, left, breadcru
     </ColumnFrame>
   );
 
-  return (
-    <div className="h-full flex">
+  const row = (
+    <div className={cn('flex', left ? 'min-h-0 flex-1' : 'h-full')}>
       {mapLayer}
       {/* 标签区子树都能拿到开标签函数：主题正文里的常驻编辑器由 WikiPage 构造，只能靠 context 接 */}
       <PeekContext.Provider value={openInNewTab}>
         {leftPanel}
-        {/* 栏区留白照原型：上下 20、左右 24，两栏之间 16 */}
-        <div data-tab-dropzone className="relative flex-1 min-w-0 flex gap-4 px-6 py-5">
+        {/* 栏区留白照原型：上下 20、左右 24，两栏之间 16；主题工作区标签区贴边，不再套卡片 */}
+        <div data-tab-dropzone className={cn('relative flex-1 min-w-0 flex', !left && 'gap-4 px-6 py-5')}>
           {/* 投放高亮照原型：与栏卡片同一圈留白与圆角的虚线框，靠内那侧压一条 3px 品牌色实线 */}
           {drag?.target?.kind === 'edge' && (
             <div
               aria-hidden
               data-drop-edge={drag.target.side}
               className={cn(
-                'pointer-events-none absolute inset-y-5 z-10 w-[calc(15%-8px)] rounded-xl',
+                'pointer-events-none absolute z-10 rounded-xl',
                 'border border-dashed border-primary bg-primary/5 flex items-center justify-center',
-                drag.target.side === 'left' ? 'left-6' : 'right-6',
+                left ? 'inset-y-2 w-[calc(15%-8px)]' : 'inset-y-5 w-[calc(15%-8px)]',
+                drag.target.side === 'left' ? (left ? 'left-2' : 'left-6') : (left ? 'right-2' : 'right-6'),
               )}
             >
               <span className="text-[12px] text-primary [writing-mode:vertical-rl]">分屏打开</span>
@@ -325,13 +401,15 @@ export function WikiPageShell({ page, title, header, body, aside, left, breadcru
               />
             </div>
           )}
-          {state.panes.map(pane => (
+          {state.panes.map((pane, paneIndex) => (
             // 一栏 = 一张卡片：标签条与内容共一圈边框，overflow-hidden 让标签条的浅底贴着上圆角
             <div
               key={pane.id}
               className={cn(
-                'flex-1 min-w-0 flex flex-col rounded-xl border bg-card overflow-hidden',
-                split && state.focusedPane === pane.id ? 'border-primary' : 'border-border',
+                'flex-1 min-w-0 flex flex-col bg-card overflow-hidden',
+                left
+                  ? cn(paneIndex > 0 && 'border-l', split && state.focusedPane === pane.id ? 'border-primary' : 'border-border')
+                  : cn('rounded-xl border', split && state.focusedPane === pane.id ? 'border-primary' : 'border-border'),
               )}
               onMouseDownCapture={() => dispatch({ type: 'focusPane', pane: pane.id })}
             >
@@ -339,6 +417,7 @@ export function WikiPageShell({ page, title, header, body, aside, left, breadcru
                 pane={pane}
                 index={index}
                 mainTitle={title}
+                labelOf={left ? labelOf : undefined}
                 drag={drag}
                 split={split}
                 onActivate={tabId => dispatch({ type: 'activate', pane: pane.id, tabId })}
@@ -347,32 +426,62 @@ export function WikiPageShell({ page, title, header, body, aside, left, breadcru
                 onCloseRight={tabId => dispatch({ type: 'closeRight', tabId })}
                 onTogglePin={tabId => dispatch({ type: 'togglePin', tabId })}
                 onSplit={splitOrMove}
-                onOpenPage={onOpenPage}
+                onOpenPage={navigate}
                 onDragStart={(event: React.PointerEvent, tab: PageTab, paneId: PaneId) => startDrag(event, tab.id, paneId, tab.pinned)}
                 onBack={() => dispatch({ type: 'back', tabId: pane.activeId })}
                 onForward={() => dispatch({ type: 'forward', tabId: pane.activeId })}
                 onClosePane={split ? () => dispatch({ type: 'closePane', pane: pane.id }) : undefined}
               />
               <div className="flex-1 min-h-0">
-                {pane.tabs.map(tab => (
-                  <div key={tab.id} hidden={tab.id !== pane.activeId} className="h-full">
-                    {tab.main ? mainCard : (
-                      <PeekColumn
-                        onOpenBook={onOpenBook}
-                        rel={tab.rel}
-                        page={index.byRel.get(tab.rel)}
-                        names={names}
-                        onFocusIn={() => dispatch({ type: 'focusPane', pane: pane.id })}
-                        locate={state.anchor?.rel === tab.rel
-                          ? { blockId: state.anchor.blockId, seq: state.anchor.seq }
-                          : undefined}
-                        onLocated={() => dispatch({ type: 'clearAnchor' })}
-                        readOnly={tab.readOnly}
-                        onOpenPeek={(target, opts) => openFrom(tab.id, pane.id, target, opts)}
-                      />
-                    )}
-                  </div>
-                ))}
+                {pane.tabs.map(tab => {
+                  const bookId = bookIdOfTabRel(tab.rel);
+                  const focusIn = () => dispatch({ type: 'focusPane', pane: pane.id });
+                  const locate = state.anchor?.rel === tab.rel
+                    ? { blockId: state.anchor.blockId, seq: state.anchor.seq }
+                    : undefined;
+                  return (
+                    <div key={tab.id} hidden={tab.id !== pane.activeId} className="h-full">
+                      {tab.main ? mainCard : bookId ? (
+                        <BookTabCard bookId={bookId} onFocusIn={focusIn} onRead={() => onOpenBook(bookId)} />
+                      ) : left ? (
+                        <WikiDocCard
+                          rel={tab.rel}
+                          page={index.byRel.get(tab.rel)}
+                          index={index}
+                          names={names}
+                          active={tab.id === pane.activeId}
+                          readOnly={tab.readOnly}
+                          onFocusIn={focusIn}
+                          onOpenBook={onOpenBook}
+                          onOpenPeek={(target, opts) => openFrom(tab.id, pane.id, target, opts)}
+                          onOpenOriginal={id => tabs.openPeek(bookTabRel(id))}
+                          onOpenTopic={rel => (rel === page.rel ? workspace.openNote() : onOpenPage(rel))}
+                          onOpenMaterial={id => {
+                            // 工作区里点资料：有内容总结开内容总结，没有就开原文
+                            const source = index.bookIdToSources.get(id)?.find(rel => index.byRel.has(rel));
+                            if (source) tabs.openPeek(source, { readOnly: true });
+                            else tabs.openPeek(bookTabRel(id));
+                          }}
+                          fromTopic={{ rel: page.rel, title: page.title, onOpen: workspace.openNote }}
+                          locate={locate}
+                          onLocated={() => dispatch({ type: 'clearAnchor' })}
+                        />
+                      ) : (
+                        <PeekColumn
+                          onOpenBook={onOpenBook}
+                          rel={tab.rel}
+                          page={index.byRel.get(tab.rel)}
+                          names={names}
+                          onFocusIn={focusIn}
+                          locate={locate}
+                          onLocated={() => dispatch({ type: 'clearAnchor' })}
+                          readOnly={tab.readOnly}
+                          onOpenPeek={(target, opts) => openFrom(tab.id, pane.id, target, opts)}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           ))}
@@ -390,6 +499,14 @@ export function WikiPageShell({ page, title, header, body, aside, left, breadcru
         onResetMap={() => setHomeRequest(value => value + 1)}
         revealGraph={revealGraph}
       />}
+    </div>
+  );
+
+  if (!left) return row;
+  return (
+    <div className="h-full flex flex-col">
+      {head?.(workspace)}
+      {row}
     </div>
   );
 }

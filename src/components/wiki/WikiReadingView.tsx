@@ -18,7 +18,8 @@
  * agent 改了什么，正文退回逐块只读渲染 + 批注，审查完再回到可编辑。
  */
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { toast } from 'sonner';
 import type { OpenPeek } from './peekContext';
 import { AlertTriangle, Book, ChevronDown, ChevronRight } from 'lucide-react';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
@@ -32,6 +33,15 @@ import {
   type WikiNameIndex,
 } from '@/services/wiki/pageView';
 import type { PageEditors } from '@/services/wiki/pageAttribution';
+import type { QuestionStatus } from '@/services/wiki/frontmatter';
+import { booksUsingKnowledge, topicsUsingKnowledge } from '@/services/topics/knowledgeUsage';
+import { formatRelativeEdited, topicMaterialBookIds, topicOutputs } from '@/services/topics/topicStats';
+import { useBookStore } from '@/stores/bookStore';
+import { cn } from '@/lib/utils';
+import { flashElement, StatusDot } from '@/components/topics/topicVisuals';
+import '@/components/topics/topicHome.css';
+import { CHIP, DOC_H1, DOC_META, KnowledgeBacklinks, SharedKnowledgeBanner } from './DocCard';
+import type { TopicWorkspace } from './topicWorkspace';
 import type { PageReview } from './usePageReview';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
@@ -42,9 +52,9 @@ import { WikiEditor } from './WikiEditor';
 import { ReviewDirtyBar, ReviewNeverBar, ReviewStateLine } from './ReviewAnnotation';
 import { useBookTitles } from './useBookTitles';
 import { WikiPageShell } from './WikiPageShell';
-import { TYPE_META, typeDotClass } from './wikiVisuals';
+import { STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, editor, left, breadcrumb, index: displayIndex }: {
+export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onOpenBookSpace, onFlush, review, editor, head, left, index: displayIndex }: {
   rel: string;
   /** 主题编辑时共用当前草稿的关系索引。 */
   index?: WikiIndex;
@@ -53,13 +63,18 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
   onOpenPage: (rel: string) => void;
   /** 来源页背后的真实原文：页头的「回原文」与关系图上的书籍 chip 都走它开整屏阅读页 */
   onOpenBook: (bookId: string) => void;
+  /** 资料页：概念 / 实体页尾「出现在这些资料里」的 chip 走它；不给就开阅读器 */
+  onOpenBookSpace?: (bookId: string) => void;
+  /** 共享页点「完成」前先把正文存掉 */
+  onFlush?: () => Promise<boolean>;
   /** 审查态由外层（WikiPage）持有——保存与审查得在同一次渲染里一起变，见那边的说明 */
   review: PageReview;
   /** 常驻编辑器（批 3）。给了就用它当正文；没给（有待审查改动）退回只读渲染 */
   editor?: ReactNode;
-  breadcrumb?: ReactNode;
+  /** 主题工作区头部；只在问题页使用 */
+  head?: (workspace: TopicWorkspace) => ReactNode;
   /** 主题工作台左栏；只在问题页使用 */
-  left?: (onOpenPage: OpenPeek, focusedRel?: string | null) => ReactNode;
+  left?: (onOpenPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => ReactNode;
 }) {
   const { index: storedIndex, attribution } = useWikiIndex();
   const index = displayIndex ?? storedIndex;
@@ -72,12 +87,13 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
 
   const annotated = review.state === 'dirty' && annotationsOpen;
   // 正文里的链接点开预览栏还是整页跳转，由外壳（宽屏与否）说了算，所以正文按需渲染
-  const renderBody = (openLink: (rel: string) => void) => (
+  // withEditor=false：共享页默认只读，点「编辑」之前不挂可写编辑器
+  const renderBody = (openLink: (rel: string) => void, withEditor = true) => (
     <ReviewBody
       onOpenBook={onOpenBook}
       content={content}
       body={body}
-      editor={editor}
+      editor={withEditor ? editor : undefined}
       names={names}
       fromType={page?.type}
       rel={rel}
@@ -118,8 +134,8 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
         reviewLine={reviewLine}
         onOpenPage={onOpenPage}
         onOpenBook={onOpenBook}
+        head={head}
         left={left}
-        breadcrumb={breadcrumb}
       />
     );
   }
@@ -134,6 +150,8 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
         reviewLine={reviewLine}
         onOpenPage={onOpenPage}
         onOpenBook={onOpenBook}
+        onOpenBookSpace={onOpenBookSpace}
+        onFlush={onFlush}
       />
     );
   }
@@ -149,7 +167,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
 
 // ── 问题页：左正文 + 右元信息 ──────────────────────────────────────────────
 
-function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook, left, breadcrumb }: {
+function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook, head, left }: {
   page: WikiPage;
   /** 正文按外壳给的链接处理器渲染（宽屏开预览栏，窄屏整页跳转） */
   body: (onOpenPage: (rel: string) => void) => ReactNode;
@@ -162,8 +180,8 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
   reviewLine: ReactNode;
   onOpenPage: (rel: string) => void;
   onOpenBook: (bookId: string) => void;
-  left?: (onOpenPage: OpenPeek, focusedRel?: string | null) => ReactNode;
-  breadcrumb?: ReactNode;
+  head?: (workspace: TopicWorkspace) => ReactNode;
+  left?: (onOpenPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => ReactNode;
 }) {
   const conflicts = useMemo(() => conflictPages(page, index, names), [page, index, names]);
   const concepts = useMemo(() => relatedConceptPages(page, index, names), [page, index, names]);
@@ -176,10 +194,10 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
       names={names}
       onOpenPage={onOpenPage}
       onOpenBook={onOpenBook}
+      head={head}
       left={left}
-      breadcrumb={breadcrumb}
       title={page.title}
-      header={<PageHeader page={page} names={names} onOpenPage={onOpenPage} />}
+      header={head ? <TopicNoteHeader page={page} index={index} /> : <PageHeader page={page} names={names} onOpenPage={onOpenPage} />}
       body={openLink => (
         <>
           {reviewBar}
@@ -235,6 +253,31 @@ function PageHeader({ page, names, onOpenPage }: {
       <h1 className={page.type === 'question' ? 'text-2xl font-semibold leading-snug break-words' : 'text-xl font-bold leading-snug break-words'}>{page.title}</h1>
       {page.type === 'question' && page.summary && <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{page.summary}</p>}
       <PageMeta page={page} names={names} onOpenPage={onOpenPage} />
+    </div>
+  );
+}
+
+/**
+ * 主题工作区里研究笔记的页头（照原型 pages.js 的 metaChips）：h1 20px / 700，
+ * 元信息行 = 状态点 + 状态 + 「N 份资料」+「M 篇产出」（没有不出）+「X 编辑」（口径同首页卡片）。
+ */
+function TopicNoteHeader({ page, index }: { page: WikiPage; index: WikiIndex }) {
+  const books = useBookStore(s => s.books);
+  const status = (page.status ?? '未解答') as QuestionStatus;
+  const materials = topicMaterialBookIds(page, index, books).length;
+  const outputs = topicOutputs(index, page.rel).length;
+  const edited = formatRelativeEdited(page.mtimeMs);
+  return (
+    <div>
+      <h1 className={DOC_H1}>{page.title}</h1>
+      <div className={DOC_META}>
+        <StatusDot status={status} />
+        <span className="text-xs text-muted-foreground">{STATUS_LABEL[status]}</span>
+        <span className={CHIP}>{materials} 份资料</span>
+        {outputs > 0 && <span className={CHIP}>{outputs} 篇产出</span>}
+        {edited && <span className="text-[11px] text-muted-foreground">{edited}编辑</span>}
+      </div>
+      {page.summary && <p className="-mt-2 mb-5 text-sm leading-relaxed text-muted-foreground">{page.summary}</p>}
     </div>
   );
 }
@@ -316,10 +359,10 @@ function ConflictBanner({ pages, onOpenPage }: {
 
 // ── 来源 / 概念 / 实体：共用双栏版面（正文 + 右栏关系图，与问题页同形态）────────
 
-function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpenPage, onOpenBook }: {
+function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpenPage, onOpenBook, onOpenBookSpace, onFlush }: {
   page: WikiPage;
-  /** 同 QuestionLayout：链接怎么开由外壳决定 */
-  body: (onOpenPage: (rel: string) => void) => ReactNode;
+  /** 同 QuestionLayout：链接怎么开由外壳决定；withEditor=false 时正文只读 */
+  body: (onOpenPage: (rel: string) => void, withEditor?: boolean) => ReactNode;
   index: WikiIndex;
   names: WikiNameIndex;
   /** 审查态的顶部条与三态行；来源页传 null，整块不出 */
@@ -327,8 +370,34 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
   reviewLine: ReactNode;
   onOpenPage: (rel: string) => void;
   onOpenBook: (bookId: string) => void;
+  onOpenBookSpace?: (bookId: string) => void;
+  onFlush?: () => Promise<boolean>;
 }) {
   const type = TYPE_META[page.type];
+  // 概念 / 实体页跨主题共享：页头横幅写明几个主题在用，默认只读，点「编辑」才挂可写编辑器
+  const shared = page.type === 'concept' || page.type === 'entity';
+  const [editing, setEditing] = useState(false);
+  const bannerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { setEditing(false); }, [page.rel]);
+  const users = useMemo(() => (shared
+    ? topicsUsingKnowledge(index, page.rel)
+      .map(rel => index.byRel.get(rel))
+      .filter((topic): topic is WikiPage => topic !== undefined)
+    : []), [index, page.rel, shared]);
+  const materialIds = useMemo(() => (shared ? booksUsingKnowledge(index, page.rel) : []), [index, page.rel, shared]);
+  const toggleEditing = async () => {
+    if (!editing) {
+      setEditing(true);
+      flashElement(() => bannerRef.current);
+      return;
+    }
+    if (onFlush && !await onFlush()) {
+      toast.error('保存失败，请重试后再点完成');
+      return;
+    }
+    setEditing(false);
+    toast(`已保存，${users.length} 个主题里看到的都是新版本`);
+  };
   // 页头的类型行与页脚：夹着 PageHeader 一起出，宽窄屏同一块
   const typeLine = (
     <div className="flex items-center gap-2 mb-2">
@@ -365,8 +434,20 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
       body={openLink => (
         // 正文照旧守着阅读宽度
         <div className="max-w-[720px]">
+          {shared && (
+            <SharedKnowledgeBanner
+              bannerRef={bannerRef}
+              users={users}
+              editing={editing}
+              onToggle={() => void toggleEditing()}
+              onOpenTopic={onOpenPage}
+            />
+          )}
           {reviewBar}
-          {body(openLink)}
+          <div className={cn(shared && editing && '-mx-3 rounded-lg px-3 py-2.5 outline-[1.5px] outline-warning/55 outline-dashed')}>
+            {body(openLink, !shared || editing)}
+          </div>
+          {shared && <KnowledgeBacklinks bookIds={materialIds} onOpen={id => (onOpenBookSpace ?? onOpenBook)(id)} />}
         </div>
       )}
     />

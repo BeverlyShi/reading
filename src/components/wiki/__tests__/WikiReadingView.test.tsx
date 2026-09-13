@@ -440,6 +440,50 @@ describe('WikiReadingView', () => {
     });
   });
 
+  describe('共享页（独立打开的概念 / 实体页）', () => {
+    function SharedHarness({ rel, onFlush }: { rel: string; onFlush?: () => Promise<boolean> }) {
+      const review = usePageReview(rel, FILES[rel], state.index.byRel.get(rel)?.type);
+      return (
+        <WikiReadingView
+          rel={rel}
+          content={FILES[rel]}
+          onOpenPage={vi.fn()}
+          onOpenBook={vi.fn()}
+          onFlush={onFlush}
+          review={review}
+          editor={<div data-testid="live-editor" />}
+        />
+      );
+    }
+
+    it('概念页顶部出共享横幅：人数与主题 chip；默认只读，点「编辑」才挂编辑器，「完成」先存再退出', async () => {
+      const onFlush = vi.fn(async () => true);
+      render(<SharedHarness rel="concepts/折现率.md" onFlush={onFlush} />);
+      const banner = screen.getByRole('group', { name: '共享页' });
+      expect(banner).toHaveTextContent('目前只有 1 个主题在用：');
+      expect(within(banner).getByRole('button', { name: '利率如何影响估值' })).toBeInTheDocument();
+      expect(screen.queryByTestId('live-editor')).toBeNull();
+
+      fireEvent.click(within(banner).getByRole('button', { name: '编辑' }));
+      expect(banner).toHaveAttribute('data-editing', 'true');
+      expect(banner).toHaveTextContent('正在编辑共享页，改动会同步到这 1 个主题：');
+      expect(screen.getByTestId('live-editor')).toBeTruthy();
+
+      fireEvent.click(within(banner).getByRole('button', { name: '完成' }));
+      await waitFor(() => expect(screen.queryByTestId('live-editor')).toBeNull());
+      expect(onFlush).toHaveBeenCalledOnce();
+    });
+
+    it('没有主题在用的实体页写「还没有主题在用」；来源页不出横幅', () => {
+      const view = render(<SharedHarness rel="entities/利率与估值.md" />);
+      expect(screen.getByRole('group', { name: '共享页' })).toHaveTextContent('还没有主题在用');
+      view.unmount();
+      render(<SharedHarness rel="sources/某本书.md" />);
+      expect(screen.queryByRole('group', { name: '共享页' })).toBeNull();
+      expect(screen.getByTestId('live-editor')).toBeTruthy();
+    });
+  });
+
   it('索引之外的页（CLAUDE.md）退回纯正文', () => {
     state.index = emptyWikiIndex();
     const onOpenPage = vi.fn();
