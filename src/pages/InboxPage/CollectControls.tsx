@@ -1,0 +1,170 @@
+/**
+ * CollectControls — 订阅条目的「收录 ⌄」分裂按钮与「✓ 已收录到 X」标签（照原型 feeds.js 的 `.split / .done-tag`）。
+ *
+ * 收录默认进未归类（主按钮）；⌄ 菜单里另有「收录到主题…」：先收录拿到 bookId，再开放进主题弹窗，
+ * 取消弹窗资料就留在未归类。列表行与正文面板共用，控件上的点击一律不冒泡（列表行本身点了要开正文）。
+ *
+ * 已收录标签按 savedBookId 实时查归属（buildBookTopicIndex），放进主题、移出之后自己跟着变。
+ */
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Check, ChevronDown, FolderPlus, Inbox } from 'lucide-react';
+import { toast } from 'sonner';
+import { AssignTopicsDialog } from '@/components/topics/AssignTopicsDialog';
+import { truncateTitle } from '@/components/topics/topicVisuals';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { cn } from '@/lib/utils';
+import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
+import type { WikiIndex } from '@/services/wiki/wikiIndex';
+import { useBookStore } from '@/stores/bookStore';
+import { useInboxStore, type SaveOrigin } from '@/stores/inboxStore';
+import { useWikiIndexStore } from '@/stores/wikiIndexStore';
+
+/** 已收录去向的说法：没有主题 → 未归类；一个 → 「名」；多个 → 「名」等 N 个主题（名取前 10 字） */
+export function savedTopicLabel(rels: string[], index: WikiIndex): string {
+  const titles = rels.map(rel => index.byRel.get(rel)?.title).filter((title): title is string => !!title);
+  if (titles.length === 0) return '未归类';
+  const first = `「${truncateTitle(titles[0], 10)}」`;
+  return titles.length > 1 ? `${first}等 ${titles.length} 个主题` : first;
+}
+
+/** 按 bookId 查已收录去向；索引一变（放进主题、移出）标签就跟着变 */
+export function useSavedTopicLabel(): (bookId: string | null) => string {
+  const index = useWikiIndexStore(s => s.index);
+  const bookTopics = useMemo(() => buildBookTopicIndex(index), [index]);
+  return useCallback(
+    (bookId: string | null) => savedTopicLabel(bookId ? bookTopics.get(bookId) ?? [] : [], index),
+    [bookTopics, index],
+  );
+}
+
+/** .done-tag：整块可点，打开这份资料的资料页；没有去向（老数据）就只是一行字 */
+export function SavedTag({ label, onOpen }: { label: string; onOpen?: () => void }) {
+  const body = <><Check aria-hidden="true" className="size-[13px]" />已收录到 <b className="font-medium text-foreground">{label}</b></>;
+  const cls = 'inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground';
+  if (!onOpen) return <span className={cls} onClick={event => event.stopPropagation()}>{body}</span>;
+  return (
+    <button
+      type="button"
+      title="打开资料页"
+      onClick={event => { event.stopPropagation(); onOpen(); }}
+      className={cn(cls, 'rounded-sm transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring')}
+    >
+      {body}
+    </button>
+  );
+}
+
+/** .split .btn.sm.primary：两段相连，中间一道 30% 白 */
+const SPLIT_BTN = 'h-7 rounded-none px-2.5 text-xs hover:bg-primary/90';
+const OPT = 'min-h-8 gap-2.5 px-2 py-1.5 text-[13px]';
+
+export function CollectSplitButton({ busy, onCollect, onCollectTo }: {
+  busy?: boolean;
+  /** 收录到未归类 */
+  onCollect: () => void;
+  /** 收录到主题… */
+  onCollectTo: () => void;
+}) {
+  return (
+    // 菜单弹层在 portal 里，但 React 事件仍沿组件树冒泡：在这一层拦住，行的「打开正文」就不会被带着触发
+    <div className="inline-flex shrink-0 overflow-hidden rounded-md" onClick={event => event.stopPropagation()}>
+      <Button className={SPLIT_BTN} disabled={busy} onClick={onCollect}>{busy ? '收录中…' : '收录'}</Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          disabled={busy}
+          render={<Button aria-label="收录到…" title="收录到…" className={cn(SPLIT_BTN, 'border-l-white/30 px-1.5')} />}
+        >
+          <ChevronDown className="size-3" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-auto min-w-[196px]">
+          <DropdownMenuItem className={OPT} onClick={onCollect}>
+            <Inbox className="size-3.5" />
+            <span className="min-w-0 flex-1 truncate">收录到未归类</span>
+            <span className="text-[11px] text-muted-foreground">默认</span>
+          </DropdownMenuItem>
+          <DropdownMenuItem className={OPT} onClick={onCollectTo}>
+            <FolderPlus className="size-3.5" />
+            <span className="min-w-0 flex-1 truncate">收录到主题…</span>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
+/**
+ * 撤销「收录到未归类」：删掉这次新建的资料，条目退回收录前的状态。
+ * 期间已经被放进主题的就不撤了——删它会连带改主题，不是一句「撤销」该做的事。
+ */
+async function undoCollect(itemId: string, { bookId, prevStatus }: SaveOrigin) {
+  const index = useWikiIndexStore.getState().index;
+  if ((buildBookTopicIndex(index).get(bookId) ?? []).length > 0) {
+    toast.error('它已经放进主题了，撤销不了；不想要可以到「全部资料」里删除');
+    return;
+  }
+  try {
+    await useBookStore.getState().removeBook(bookId);
+    await useInboxStore.getState().unsave(itemId, prevStatus);
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : '撤销失败，请重试');
+  }
+}
+
+/** 两条收录路径 + 放进主题弹窗（弹窗节点由调用方摆进树里，一屏一个） */
+export function useCollectItem(): {
+  busyId: string | null;
+  collect: (itemId: string) => Promise<void>;
+  collectTo: (itemId: string) => Promise<void>;
+  dialog: ReactNode;
+} {
+  const saveWithOrigin = useInboxStore(s => s.saveWithOrigin);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [assignBookId, setAssignBookId] = useState<string | null>(null);
+  const busyRef = useRef(false);
+
+  const run = useCallback(async (itemId: string): Promise<SaveOrigin | null> => {
+    if (busyRef.current) return null;
+    busyRef.current = true;
+    setBusyId(itemId);
+    try {
+      const origin = await saveWithOrigin(itemId);
+      // 资料页、放进主题弹窗都按 id 从 bookStore 里找书，新收的这份得先进内存
+      await useBookStore.getState().loadBooks();
+      return origin;
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '收录失败，请重试');
+      return null;
+    } finally {
+      busyRef.current = false;
+      setBusyId(null);
+    }
+  }, [saveWithOrigin]);
+
+  const collect = useCallback(async (itemId: string) => {
+    const origin = await run(itemId);
+    if (!origin) return;
+    // 认下的旧资料可能早就在主题里：照实说去向，而不是一律「未归类」
+    const index = useWikiIndexStore.getState().index;
+    const label = savedTopicLabel(buildBookTopicIndex(index).get(origin.bookId) ?? [], index);
+    toast(`已收录到${label === '未归类' ? '「未归类」' : label}`, origin.created
+      ? { action: { label: '撤销', onClick: () => { void undoCollect(itemId, origin); } } }
+      : undefined);
+  }, [run]);
+
+  const collectTo = useCallback(async (itemId: string) => {
+    const origin = await run(itemId);
+    if (origin) setAssignBookId(origin.bookId);
+  }, [run]);
+
+  const dialog = (
+    <AssignTopicsDialog
+      bookIds={assignBookId ? [assignBookId] : null}
+      onOpenChange={open => { if (!open) setAssignBookId(null); }}
+    />
+  );
+
+  return { busyId, collect, collectTo, dialog };
+}

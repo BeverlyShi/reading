@@ -34,6 +34,7 @@ import { isTauri } from '@/services/env';
 import { getReaderHeight, getReaderWidth } from '@/pages/ReaderPage/helpers';
 import { READER_SETTINGS_DEFAULTS, type Book } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
+import { CollectSplitButton, SavedTag, useCollectItem, useSavedTopicLabel } from './CollectControls';
 
 /** 临时 Book：只为喂 ArticleReader，绝不落库（`feed:` 前缀是它的身份证）。 */
 function toTempBook(itemId: string, title: string, link: string | null): Book {
@@ -100,7 +101,7 @@ function isWord(text: string): boolean {
   return text.trim().split(/\s+/).length <= 4;
 }
 
-export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenInbox, onOpenSavedBook }: {
+export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenInbox, onOpenBookSpace, onOpenSavedBook }: {
   itemId: string;
   /** 上一篇 / 下一篇：列表里紧邻的两条，到头为 null（按钮禁用）。 */
   prevId: string | null;
@@ -109,6 +110,8 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
   onOpenItem: (itemId: string) => void;
   /** 回列表；带 feedId 时顺便把左栏切到那个源（面包屑中间那一段）。 */
   onOpenInbox: (feedId?: string) => void;
+  /** 「已收录到 X」标签：打开这份资料的资料页。 */
+  onOpenBookSpace: (bookId: string) => void;
   /** 一划即收之后原地换成资料阅读器。 */
   onOpenSavedBook: (bookId: string) => void;
 }) {
@@ -133,6 +136,8 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
   const positionRef = useRef('para:0');
   const [saving, setSaving] = useState(false);
   const [fetchingContent, setFetchingContent] = useState(false);
+  const { busyId, collect, collectTo, dialog } = useCollectItem();
+  const savedLabel = useSavedTopicLabel();
 
   // 打开即已看：不留痕的动作里只有这一个写库（红点靠它消）。
   useEffect(() => { void markSeen(itemId); }, [itemId, markSeen]);
@@ -234,7 +239,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
       useBookStore.getState().markOpened(bookId);
       onOpenSavedBook(bookId);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '收进资料库失败，请重试');
+      toast.error(error instanceof Error ? error.message : '收录失败，请重试');
     } finally {
       setSaving(false);
     }
@@ -268,21 +273,6 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
     });
   }, [keepMark, saveTranslation, bubble.result, bubble.selectedText, bubble.contextSentence, bubble.cfiRange]);
 
-  // 顶部按钮：只收录，留在收件箱阅读页（角标变「已收录」）。
-  const collect = useCallback(async () => {
-    if (!item || saving) return;
-    setSaving(true);
-    try {
-      await saveItem(item.id);
-      await useBookStore.getState().loadBooks();
-      toast.success('已收进资料库');
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : '收进资料库失败，请重试');
-    } finally {
-      setSaving(false);
-    }
-  }, [item, saving, saveItem]);
-
   if (!item || !book) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 text-sm text-muted-foreground">
@@ -299,7 +289,8 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
 
   return (
     // tabIndex 让点进正文的鼠标停在这块上（点不可聚焦的元素会聚焦最近的可聚焦祖先），
-    // 翻篇快捷键才有地方接得住。
+    // 翻篇快捷键才有地方接得住。放进主题弹窗摆在这块外面：弹窗里的方向键不该翻篇。
+    <>
     <div ref={paneRef} tabIndex={-1} onKeyDown={handleKeyDown} className="flex min-h-0 flex-1 flex-col outline-none">
       <div data-tauri-drag-region className="mb-3 flex min-h-9 shrink-0 items-center gap-3">
         <Breadcrumb
@@ -320,23 +311,18 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
             <ChevronRight />
           </Button>
         </div>
+        {/* 顶部收录：只收录，留在这一屏（按钮换成「已收录到 X」） */}
         {saved ? (
-          <span className="flex items-center gap-2 text-xs text-muted-foreground">
-            已收录
-            {item.savedBookId && (
-              <button
-                type="button"
-                className="rounded-sm text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-                onClick={() => onOpenSavedBook(item.savedBookId!)}
-              >
-                在全部资料中查看
-              </button>
-            )}
-          </span>
+          <SavedTag
+            label={savedLabel(item.savedBookId)}
+            onOpen={item.savedBookId ? () => onOpenBookSpace(item.savedBookId!) : undefined}
+          />
         ) : (
-          <Button size="sm" disabled={saving} onClick={() => void collect()}>
-            {saving ? '收录中…' : '收录到未归类'}
-          </Button>
+          <CollectSplitButton
+            busy={saving || busyId === item.id}
+            onCollect={() => void collect(item.id)}
+            onCollectTo={() => void collectTo(item.id)}
+          />
         )}
         <Button
           variant="outline"
@@ -418,5 +404,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
         </div>
       </Card>
     </div>
+    {dialog}
+    </>
   );
 }

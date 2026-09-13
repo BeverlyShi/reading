@@ -310,6 +310,16 @@ export async function markSaved(itemId: string, bookId: string): Promise<void> {
   );
 }
 
+/** 撤销收录：状态退回收录前的样子，去向一并清掉（资料本身由调用方删）。 */
+export async function unmarkSaved(itemId: string, status: FeedItemStatus): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute(
+    'UPDATE feed_items SET status = ?, saved_book_id = NULL WHERE id = ?',
+    [status, itemId],
+  );
+}
+
 /** 收件箱红点的数据源：某时刻（通常是今天零点）之后到达、还没看的条数。 */
 export async function countUnseenSince(ts: number): Promise<number> {
   if (!isTauri()) return 0;

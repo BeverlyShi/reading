@@ -17,7 +17,7 @@ vi.mock('../../src/services/db', () => ({
 import {
   buildListItemsQuery, buildUpdateFeedSql, toFeed, toFeedItem,
   listFeeds, listDueFeeds, insertFeed, updateFeed, deleteFeed,
-  insertItemsIgnore, listItems, setItemStatus, updateItemContent, markFeedSeen, markSaved,
+  insertItemsIgnore, listItems, setItemStatus, updateItemContent, markFeedSeen, markSaved, unmarkSaved,
   countUnseenSince, archiveOlderThan,
 } from '../../src/services/feed/feedRepo';
 import type { ParsedItem } from '../../src/services/feed/types';
@@ -187,6 +187,13 @@ describe('feed_items 读写', () => {
     await markSaved('i1', 'book-1');
     expect(dbExecute.mock.calls[0][0]).toContain("status = 'saved', saved_book_id = ?");
     expect(dbExecute.mock.calls[0][1]).toEqual(['book-1', 'i1']);
+  });
+
+  it('unmarkSaved：撤销收录时状态退回、去向清空', async () => {
+    await unmarkSaved('i1', 'seen');
+    const [sql, params] = dbExecute.mock.calls[0];
+    expect(sql).toBe('UPDATE feed_items SET status = ?, saved_book_id = NULL WHERE id = ?');
+    expect(params).toEqual(['seen', 'i1']);
   });
 
   it('updateItemContent 只补写 content_html 这一列', async () => {

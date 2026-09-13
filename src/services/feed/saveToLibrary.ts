@@ -29,6 +29,8 @@ export interface SaveToLibraryDeps {
 
 export interface SaveToLibraryResult {
   bookId: string;
+  /** 这一次真的新建了一份资料（撤销收录只对它成立；认下旧账的不能删）。 */
+  created: boolean;
 }
 
 /**
@@ -54,7 +56,7 @@ function buildSource(item: FeedItem, feed: Feed): ParseSource {
       },
     };
   }
-  if (!item.link) throw new Error('这条没有正文也没有原文链接，收不进资料库');
+  if (!item.link) throw new Error('这条没有正文也没有原文链接，收录不了');
   return { type: 'path', path: item.link };
 }
 
@@ -64,7 +66,7 @@ export async function saveToLibrary(
   deps: SaveToLibraryDeps = {},
 ): Promise<SaveToLibraryResult> {
   // 已经收过：直接还旧账，不再走一遍导入（阅读页两个入口可能先后打到同一条）
-  if (item.status === 'saved' && item.savedBookId) return { bookId: item.savedBookId };
+  if (item.status === 'saved' && item.savedBookId) return { bookId: item.savedBookId, created: false };
 
   const markSaved = deps.markSaved ?? feedRepo.markSaved;
   const source = buildSource(item, feed);
@@ -72,6 +74,7 @@ export async function saveToLibrary(
   // bookService 拖着全套解析器（pdfjs 等）一起进来，静态引它会把整条收件箱链路——连带
   // 只读红点的 inboxStore——都绑上这坨东西。真要收录时才现取（模块解析有缓存，不亏）。
   let bookId: string;
+  let created = true;
   try {
     const importBook = deps.importBook ?? (await import('../bookService')).importBook;
     const book = await importBook(source, undefined, undefined, undefined, feed.id);
@@ -85,8 +88,9 @@ export async function saveToLibrary(
     const existing = await findBookBySourceUrl(itemPath(item, feed));
     if (!existing) throw error;
     bookId = existing.id;
+    created = false;
   }
 
   await markSaved(item.id, bookId);
-  return { bookId };
+  return { bookId, created };
 }

@@ -321,7 +321,10 @@ function App() {
                   onOpenItem={openFeedItem}
                   onOpenManager={openFeedManager}
                   onOpenInbox={openInboxRoot}
-                  onOpenBook={openBookFromSidebar}
+                  onOpenBookSpace={bookId => {
+                    useBookStore.getState().markOpened(bookId);
+                    nav.push({ page: 'bookSpace', bookId });
+                  }}
                   onOpenSavedBook={openSavedFeedBook}
                 />
               </div>

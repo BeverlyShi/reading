@@ -2,7 +2,7 @@
  * inboxStore — 收件箱的内存态（技术方案 §四）。
  *
  * 一次把「还在收件箱里」的条目全读进来（unseen/seen/saved/ignored，不含 archived），
- * 左栏筛选与今天/昨天/更早分组都在内存里算：条目是短流水（14 天自动归档），量小，
+ * 左栏筛选与排序都在内存里算：条目是短流水（14 天自动归档），量小，
  * 每次切源都打一次库反而更慢，也会让「标记已看」的乐观更新闪回。
  *
  * 拉取由 feed/scheduler 驱动，store 只负责在有新条目或拉取失败时把结果拽上屏。
@@ -19,7 +19,7 @@ import { isRssHubUrl, resolveFeedUrl } from '@/services/feed/rsshub';
 import { saveToLibrary } from '@/services/feed/saveToLibrary';
 import { fetchFullContent } from '@/services/feed/fetchFullContent';
 import { createFeedScheduler, type FeedScheduler } from '@/services/feed/scheduler';
-import { startOfDay } from '@/services/feed/groupByDay';
+import { startOfDay } from '@/services/feed/itemTime';
 import type { DirectoryFeed } from '@/services/feed/directory';
 import type { OpmlFeed } from '@/services/feed/opml';
 import type { Feed, FeedItem, FeedItemStatus } from '@/services/feed/types';
@@ -34,6 +34,14 @@ let scheduler: FeedScheduler | null = null;
 
 // 正在抓全文的条目 → 那次抓取。StrictMode 双调 effect、或用户快速来回翻篇时，同一条只抓一次。
 const contentFetches = new Map<string, Promise<void>>();
+
+/** 一次收录的来龙去脉：撤销收录要知道资料是不是这次新建的、条目原先是什么状态。 */
+export interface SaveOrigin {
+  bookId: string;
+  /** false = 认下了已有的那份资料（早先从别处导入过），撤销时不能删它。 */
+  created: boolean;
+  prevStatus: FeedItemStatus;
+}
 
 interface InboxStore {
   feeds: Feed[];
@@ -57,6 +65,10 @@ interface InboxStore {
   ignore: (itemId: string) => Promise<void>;
   /** 收进资料库：返回落库后的 bookId（幂等，已收过的还旧账）。 */
   save: (itemId: string) => Promise<string>;
+  /** 同 save，另报这次是否新建了资料、收录前是什么状态（撤销收录用）。 */
+  saveWithOrigin: (itemId: string) => Promise<SaveOrigin>;
+  /** 撤销收录：条目退回收录前的状态、去向清空。资料本身由调用方删。 */
+  unsave: (itemId: string, status: FeedItemStatus) => Promise<void>;
   /** 打开条目时补全正文：只给摘要的源现抓一次全文，抓不动就静默（UI 退化成摘要）。 */
   ensureContent: (itemId: string) => Promise<void>;
   refreshUnseenToday: () => Promise<void>;
@@ -154,19 +166,30 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     await get().refreshUnseenToday();
   },
 
+  async save(itemId) {
+    return (await get().saveWithOrigin(itemId)).bookId;
+  },
+
   /**
-   * 收录后条目就地变「已收录」并记住去向——列表行的「在资料库中查看」靠 savedBookId 才点得动。
+   * 收录后条目就地变「已收录」并记住去向——「已收录到 X」标签靠 savedBookId 查归属、打开资料页。
    * 幂等在 saveToLibrary 那层，这里只管把结果落回内存。
    */
-  async save(itemId) {
+  async saveWithOrigin(itemId) {
     const item = get().items.find(i => i.id === itemId);
     if (!item) throw new Error('这条内容已不在收件箱里');
     const feed = get().feeds.find(f => f.id === item.feedId);
     if (!feed) throw new Error('这条内容的订阅源已被删除');
-    const { bookId } = await saveToLibrary(item, feed);
+    const prevStatus = item.status;
+    const { bookId, created } = await saveToLibrary(item, feed);
     set({ items: get().items.map(i => (i.id === itemId ? { ...i, status: 'saved', savedBookId: bookId } : i)) });
     await get().refreshUnseenToday();
-    return bookId;
+    return { bookId, created, prevStatus };
+  },
+
+  async unsave(itemId, status) {
+    await feedRepo.unmarkSaved(itemId, status);
+    set({ items: get().items.map(i => (i.id === itemId ? { ...i, status, savedBookId: null } : i)) });
+    await get().refreshUnseenToday();
   },
 
   /**
