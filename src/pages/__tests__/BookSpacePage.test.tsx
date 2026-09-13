@@ -1,8 +1,15 @@
+/**
+ * BookSpacePage.test.tsx — 资料页：面包屑、所在主题行、左栏分组与共享人数、原文卡片、删除资料，
+ * 以及沿用下来的选中页记忆、flush 保护与加载 / 错误态。
+ *
+ * 索引用真的 buildWikiIndex 喂内存文件（归属、知识页、共享人数都走真实计算），正文文档打桩。
+ */
 import { useImperativeHandle, useState, type Ref } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildWikiIndex, emptyWikiIndex, type WikiIndex } from '@/services/wiki/wikiIndex';
 import { collectBookKnowledge } from '@/services/wiki/bookKnowledge';
+import type { Book } from '@/types/book';
 import { BookSpacePage } from '../BookSpacePage';
 import type { WikiPageNavigation } from '../WikiPage';
 
@@ -12,28 +19,35 @@ const state = vi.hoisted(() => ({
   index: null as unknown as WikiIndex,
   loading: false,
   error: null as string | null,
+  books: [] as Book[],
   flush: vi.fn(async () => true),
   loadRoot: vi.fn(async () => {}),
+  refreshTree: vi.fn(async () => {}),
   refresh: vi.fn(async () => {}),
-  onBack: vi.fn(),
-  onOpenBook: vi.fn(),
-  onOpenPage: vi.fn(),
+  removeBook: vi.fn(async () => {}),
+  setBooksTopics: vi.fn(async () => []),
+  toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
+  handlers: {
+    onBack: vi.fn(),
+    onOpenTopicsHome: vi.fn(),
+    onOpenMaterials: vi.fn(),
+    onOpenBook: vi.fn(),
+    onOpenPage: vi.fn(),
+    onDeleted: vi.fn(),
+  },
 }));
+vi.mock('sonner', () => ({ toast: state.toast }));
 vi.mock('@/stores/bookStore', () => ({
-  useBookStore: (select: (value: unknown) => unknown) => select({ books: [
-    { id: 'a', title: '第一本书', author: '作者', format: 'epub' },
-    { id: 'b', title: '第二本书', author: '作者', format: 'pdf' },
-    { id: 'empty', title: '空资料', format: 'article' },
-    { id: 'media', title: '待转写', format: 'transcript', transcriptReady: false },
-  ] }),
+  useBookStore: (select: (value: unknown) => unknown) => select({ books: state.books, loading: false, error: null, removeBook: state.removeBook }),
 }));
 vi.mock('@/stores/wikiStore', () => ({
   useWikiStore: Object.assign((select: (value: typeof state) => unknown) => select(state), { getState: () => state }),
 }));
 vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndex: () => ({ index: state.index, loading: state.loading }),
-  useWikiIndexStore: (select: (value: typeof state) => unknown) => select(state),
+  useWikiIndexStore: Object.assign((select: (value: typeof state) => unknown) => select(state), { getState: () => state }),
 }));
+vi.mock('@/services/topics/setBooksTopics', () => ({ setBooksTopics: state.setBooksTopics, revertBooksTopics: vi.fn() }));
 vi.mock('@/pages/WikiPage', () => ({
   WikiPage: ({ rel, navigationRef, onOpenPage, onOpenBook }: { rel: string; navigationRef?: Ref<WikiPageNavigation>; onOpenPage: (rel: string) => void; onOpenBook: (id: string) => void }) => {
     useImperativeHandle(navigationRef, () => ({ flush: state.flush }), []);
@@ -49,46 +63,126 @@ const files: Record<string, string> = {
   'concepts/反向概念.md': '[[来源二]]',
   'concepts/二跳概念.md': '正文',
   'entities/共享实体.md': '正文',
+  'questions/研究甲.md': '---\nstatus: 部分回答\nbook_ids: [a]\n---\n\n',
+  'questions/研究乙.md': '---\nstatus: 未解答\nbook_ids: [b]\n---\n\n正文 [[共享概念]]',
 };
+
+const book = (id: string, title: string, format: Book['format'], extra: Partial<Book> = {}): Book => ({
+  id, filePath: `/${id}`, title, author: '作者', language: 'zh', format, createdAt: new Date(2026, 8, 5).getTime(), firstOpenedAt: 1, ...extra,
+});
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  localStorage.clear();
   state.root = state.indexedRoot = '/wiki';
   state.loading = false;
   state.error = null;
   state.flush.mockResolvedValue(true);
+  state.books = [
+    book('a', '第一本书', 'epub', { aiSummary: '这是一段摘要' }),
+    book('b', '第二本书', 'pdf'),
+    book('empty', '空资料', 'article', { sourceUrl: 'https://www.example.com/post' }),
+    book('media', '待转写', 'transcript', { transcriptReady: false }),
+  ];
   state.index = await buildWikiIndex({
     listTree: async () => Object.keys(files).map(relPath => ({ relPath, name: relPath.split('/').pop()!, isDir: false })),
     readFile: async rel => files[rel],
   });
 });
 
-function Space({ bookId = 'a' }: { bookId?: string }) {
+function Space({ bookId = 'a', from }: { bookId?: string; from?: 'unclassified' | 'all' }) {
   const [selectedRel, select] = useState<string | null>();
-  return <BookSpacePage bookId={bookId} selectedRel={selectedRel} onSelectPage={select} onBack={state.onBack} onOpenBook={state.onOpenBook} onOpenPage={state.onOpenPage} />;
+  return <BookSpacePage bookId={bookId} from={from} selectedRel={selectedRel} onSelectPage={select} {...state.handlers} />;
 }
 
-describe('书籍空间', () => {
-  it('面包屑保留书籍上下文，替代侧栏返回入口并等待正文保存后返回资料列表', async () => {
-    render(<Space />);
-    const breadcrumb = within(screen.getByRole('navigation', { name: '资料导航' }));
-    expect(breadcrumb.getByRole('link', { name: '第一本书' })).toHaveAttribute('aria-current', 'page');
-    expect(breadcrumb.getByRole('link', { name: '第一本书' })).toHaveAttribute('title', '第一本书');
-    expect(within(screen.getByRole('complementary', { name: '书籍空间目录' })).queryByRole('button', { name: '全部资料' })).not.toBeInTheDocument();
+const crumbs = () => within(screen.getByRole('navigation', { name: '资料导航' }));
+const tree = () => within(screen.getByRole('complementary', { name: '资料目录' }));
 
-    fireEvent.click(screen.getByRole('button', { name: '共享概念' }));
-    await waitFor(() => expect(screen.getByTestId('wiki-document')).toHaveTextContent('concepts/共享概念.md'));
-    expect(breadcrumb.getByRole('link', { name: '第一本书' })).toBeInTheDocument();
+describe('资料页头部', () => {
+  it('面包屑「主题 › 全部资料 › 标题」，跳转前先等正文保存', async () => {
+    render(<Space />);
+    expect(crumbs().getByText('第一本书')).toHaveAttribute('aria-current', 'page');
 
     let resolve!: (value: boolean) => void;
     state.flush.mockImplementationOnce(() => new Promise<boolean>(r => { resolve = r; }));
-    fireEvent.click(breadcrumb.getByRole('button', { name: '全部资料' }));
-    expect(state.onBack).not.toHaveBeenCalled();
+    fireEvent.click(crumbs().getByRole('button', { name: '全部资料' }));
+    expect(state.handlers.onOpenMaterials).not.toHaveBeenCalled();
     await act(async () => resolve(true));
-    expect(state.onBack).toHaveBeenCalledOnce();
+    expect(state.handlers.onOpenMaterials).toHaveBeenCalledWith('all');
+
+    fireEvent.click(crumbs().getByRole('button', { name: '主题' }));
+    await waitFor(() => expect(state.handlers.onOpenTopicsHome).toHaveBeenCalledOnce());
   });
 
-  it('保留全部来源，跨书复用同一概念实体，仅汇总直接关系', () => {
+  it('中间一段缺省按是否属于主题判断，from 优先', () => {
+    const view = render(<Space bookId="empty" />);
+    expect(crumbs().getByRole('button', { name: '未归类' })).toBeInTheDocument();
+    view.unmount();
+    render(<Space bookId="a" from="unclassified" />);
+    expect(crumbs().getByRole('button', { name: '未归类' })).toBeInTheDocument();
+  });
+
+  it('阅读先存正文再进阅读器；⋯ 菜单里没有「打开资料页」', async () => {
+    render(<Space />);
+    fireEvent.click(screen.getByRole('button', { name: '阅读' }));
+    await waitFor(() => expect(state.handlers.onOpenBook).toHaveBeenCalledWith('a'));
+    expect(state.flush).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '更多操作：第一本书' }));
+    expect(await screen.findByRole('menuitem', { name: '放进主题…' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: '复制 ID' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: '打开资料页' })).not.toBeInTheDocument();
+  });
+});
+
+describe('所在主题行', () => {
+  it('主题 chip 打开主题；放进主题打开弹窗', async () => {
+    render(<Space />);
+    const where = within(screen.getByRole('group', { name: '所在主题' }));
+    fireEvent.click(where.getByRole('button', { name: '研究甲' }));
+    await waitFor(() => expect(state.handlers.onOpenPage).toHaveBeenCalledWith('questions/研究甲.md'));
+    expect(where.queryByRole('button', { name: '研究乙' })).not.toBeInTheDocument();
+
+    fireEvent.click(where.getByRole('button', { name: '放进主题' }));
+    expect(await screen.findByRole('dialog', { name: '放进主题' })).toBeInTheDocument();
+    expect(screen.getByText(/「第一本书」可以同时放进多个主题/)).toBeInTheDocument();
+  });
+
+  it('没有主题时显示「未归类」chip', () => {
+    render(<Space bookId="empty" />);
+    const where = within(screen.getByRole('group', { name: '所在主题' }));
+    expect(where.getByText('未归类')).toBeInTheDocument();
+    expect(where.getAllByRole('button').map(button => button.textContent)).toEqual(['放进主题']);
+  });
+});
+
+describe('左栏', () => {
+  it('原文 / 内容总结 / 概念 / 实体，组标题带计数，被多个主题使用的条目带共享人数', async () => {
+    render(<Space />);
+    expect(tree().getByRole('button', { name: '原文' })).toBeInTheDocument();
+    expect(tree().getByRole('button', { name: '内容总结 · 来源一' })).toHaveAttribute('aria-current', 'page');
+    expect(tree().getByRole('button', { name: '内容总结 · 来源二' })).toBeInTheDocument();
+
+    const concepts = tree().getByRole('group', { name: '概念' });
+    expect(concepts.firstElementChild).toHaveTextContent('概念2');
+    expect(within(concepts).getAllByRole('button').map(button => button.textContent)).toEqual(['共享概念2', '反向概念']);
+    expect(within(concepts).getByTitle('2 个主题在用这页')).toBeInTheDocument();
+
+    const entities = tree().getByRole('group', { name: '实体' });
+    expect(entities.firstElementChild).toHaveTextContent('实体1');
+    expect(within(entities).getAllByRole('button').map(button => button.textContent)).toEqual(['共享实体2']);
+
+    fireEvent.click(within(concepts).getByRole('button', { name: /^共享概念/ }));
+    await waitFor(() => expect(screen.getByTestId('wiki-document')).toHaveTextContent('concepts/共享概念.md'));
+  });
+
+  it('没有来源页：内容总结置灰写「未收录」，两组都是暂无', () => {
+    render(<Space bookId="empty" />);
+    expect(tree().getByRole('button', { name: '内容总结 · 未收录' })).toBeDisabled();
+    expect(within(tree().getByRole('group', { name: '概念' })).getByText('暂无')).toBeInTheDocument();
+    expect(within(tree().getByRole('group', { name: '实体' })).getByText('暂无')).toBeInTheDocument();
+  });
+
+  it('跨书复用同一概念实体，仅汇总直接关系', () => {
     const a = collectBookKnowledge(state.index, 'a');
     const b = collectBookKnowledge(state.index, 'b');
     expect(a[0].pages.map(page => page.rel)).toEqual(['sources/来源一.md', 'sources/来源二.md']);
@@ -96,12 +190,61 @@ describe('书籍空间', () => {
     expect(a[1].pages.find(page => page.title === '共享概念')).toBe(b[1].pages[0]);
     expect(a[2].pages[0]).toBe(b[2].pages[0]);
   });
+});
 
+describe('原文卡片', () => {
+  it('信息条写来源 · 格式 · 加入日期，整屏阅读进阅读器；没有摘要写缺省文案', () => {
+    render(<Space bookId="empty" />);
+    const card = within(screen.getByRole('article', { name: '原文' }));
+    expect(card.getByText('空资料')).toBeInTheDocument();
+    expect(card.getByText('example.com · 网页文章 · 9月5日加入')).toBeInTheDocument();
+    expect(card.getByText('点「整屏阅读」打开原文')).toBeInTheDocument();
+    fireEvent.click(card.getByRole('button', { name: '整屏阅读' }));
+    expect(state.handlers.onOpenBook).toHaveBeenCalledWith('empty');
+    expect(screen.queryByTestId('wiki-document')).not.toBeInTheDocument();
+  });
+
+  it('选中原文显示资料摘要', async () => {
+    render(<Space />);
+    fireEvent.click(tree().getByRole('button', { name: '原文' }));
+    expect(await screen.findByText('这是一段摘要')).toBeInTheDocument();
+    expect(screen.getByText('EPUB · 9月5日加入')).toBeInTheDocument();
+  });
+});
+
+describe('删除资料', () => {
+  it('弹窗写明还在几个主题里，确认后先摘 book_ids 再删资料，回资料列表', async () => {
+    render(<Space />);
+    fireEvent.click(screen.getByRole('button', { name: '更多操作：第一本书' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '删除资料' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('「第一本书」还在 1 个主题里：研究甲。删除后会从这些主题里一起消失。只想让它离开某个主题，到那个主题里点「移出」就行。');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除资料' }));
+    await waitFor(() => expect(state.handlers.onDeleted).toHaveBeenCalledOnce());
+    expect(state.setBooksTopics).toHaveBeenCalledWith('/wiki', ['a'], [], ['questions/研究甲.md']);
+    expect(state.removeBook).toHaveBeenCalledWith('a');
+    expect(state.setBooksTopics.mock.invocationCallOrder[0]).toBeLessThan(state.removeBook.mock.invocationCallOrder[0]);
+    expect(state.toast).toHaveBeenCalledWith('资料已删除');
+  });
+
+  it('不在主题里：写「不在任何主题里。」，不动主题文件', async () => {
+    render(<Space bookId="empty" />);
+    fireEvent.click(screen.getByRole('button', { name: '更多操作：空资料' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '删除资料' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('「空资料」不在任何主题里。');
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除资料' }));
+    await waitFor(() => expect(state.removeBook).toHaveBeenCalledWith('empty'));
+    expect(state.setBooksTopics).not.toHaveBeenCalled();
+  });
+});
+
+describe('选中页与保存保护', () => {
   it('默认首个来源，切目录复用唯一文档，索引刷新不卸载正在编辑的页面', async () => {
     const view = render(<Space />);
     expect(screen.getByTestId('wiki-document')).toHaveTextContent('sources/来源一.md');
-    expect(screen.getAllByRole('button', { name: '共享概念' })).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: '来源二' }));
+    fireEvent.click(tree().getByRole('button', { name: '内容总结 · 来源二' }));
     await waitFor(() => expect(screen.getByTestId('wiki-document')).toHaveTextContent('sources/来源二.md'));
     const doc = screen.getByTestId('wiki-document');
     state.loading = true;
@@ -110,30 +253,18 @@ describe('书籍空间', () => {
     expect(screen.getAllByTestId('wiki-document')).toHaveLength(1);
   });
 
-  it('切页与返回先保存，失败保留原文档；重试成功可切至原文', async () => {
+  it('切页与离开先保存，失败保留原文档；重试成功可切至原文', async () => {
     render(<Space />);
     state.flush.mockResolvedValue(false);
-    fireEvent.click(screen.getByRole('button', { name: '共享概念' }));
+    fireEvent.click(tree().getByRole('button', { name: /^共享概念/ }));
     await waitFor(() => expect(state.flush).toHaveBeenCalledOnce());
     expect(screen.getByTestId('wiki-document')).toHaveTextContent('sources/来源一.md');
-    fireEvent.click(screen.getByRole('button', { name: '全部资料' }));
+    fireEvent.click(crumbs().getByRole('button', { name: '全部资料' }));
     await waitFor(() => expect(state.flush).toHaveBeenCalledTimes(2));
-    expect(state.onBack).not.toHaveBeenCalled();
+    expect(state.handlers.onOpenMaterials).not.toHaveBeenCalled();
     state.flush.mockResolvedValue(true);
-    fireEvent.click(screen.getByRole('button', { name: '原文' }));
-    fireEvent.click(await screen.findByRole('button', { name: '阅读原文' }));
-    expect(state.onOpenBook).toHaveBeenCalledWith('a');
-    expect(screen.queryByTestId('wiki-document')).not.toBeInTheDocument();
-  });
-
-  it('无来源显示原文概览与真实空态，不创建文档；待转写仍可进入空间', () => {
-    const view = render(<Space bookId="empty" />);
-    expect(screen.getByText('尚未整理内容总结')).toBeInTheDocument();
-    expect(screen.getByText('暂无关联概念')).toBeInTheDocument();
-    expect(screen.getByText('暂无关联实体')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '阅读原文' })).toBeInTheDocument();
-    view.rerender(<Space key="media" bookId="media" />);
-    expect(screen.getByText('转写完成后即可阅读原文。')).toBeInTheDocument();
+    fireEvent.click(tree().getByRole('button', { name: '原文' }));
+    expect(await screen.findByRole('article', { name: '原文' })).toBeInTheDocument();
     expect(screen.queryByTestId('wiki-document')).not.toBeInTheDocument();
   });
 
@@ -141,7 +272,7 @@ describe('书籍空间', () => {
     state.indexedRoot = '/old';
     const view = render(<Space />);
     expect(screen.getByText('正在加载相关知识…')).toBeInTheDocument();
-    expect(screen.queryByText('暂无关联概念')).not.toBeInTheDocument();
+    expect(screen.queryByText('暂无')).not.toBeInTheDocument();
     expect(screen.queryByTestId('wiki-document')).not.toBeInTheDocument();
     state.error = '失败';
     view.rerender(<Space />);
@@ -163,9 +294,9 @@ describe('书籍空间', () => {
     view.rerender(<Space key="a" />);
     let resolve!: (value: boolean) => void;
     state.flush.mockImplementationOnce(() => new Promise<boolean>(r => { resolve = r; }));
-    fireEvent.click(screen.getByRole('button', { name: '全部资料' }));
+    fireEvent.click(crumbs().getByRole('button', { name: '全部资料' }));
     view.unmount();
     await act(async () => resolve(true));
-    expect(state.onBack).not.toHaveBeenCalled();
+    expect(state.handlers.onOpenMaterials).not.toHaveBeenCalled();
   });
 });

@@ -17,12 +17,14 @@ import {
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { HOME_STATUS_ORDER, StatusDot, truncateTitle } from './topicVisuals';
 
-const DIALOG = 'gap-0 overflow-hidden rounded-xl p-0 sm:max-w-none';
-const TITLE = 'px-5 pt-[18px] pb-1.5 text-base font-semibold';
-const SUB = 'px-5 pb-3 text-[13px] leading-[1.65] text-muted-foreground [&_b]:font-medium [&_b]:text-foreground';
-const FOOT = 'flex items-center justify-end gap-2 border-t border-border px-5 pt-3 pb-4';
-const BTN = 'h-8 px-3 text-[13px]';
-const GHOST = cn(BTN, 'text-foreground/70');
+export const DIALOG = 'gap-0 overflow-hidden rounded-xl p-0 sm:max-w-none';
+export const TITLE = 'px-5 pt-[18px] pb-1.5 text-base font-semibold';
+export const SUB = 'px-5 pb-3 text-[13px] leading-[1.65] text-muted-foreground [&_b]:font-medium [&_b]:text-foreground';
+export const FOOT = 'flex items-center justify-end gap-2 border-t border-border px-5 pt-3 pb-4';
+export const BTN = 'h-8 px-3 text-[13px]';
+export const GHOST = cn(BTN, 'text-foreground/70');
+/** .btn.danger：删除类确认按钮 */
+export const DANGER = cn(BTN, 'border-destructive/45 bg-transparent text-destructive hover:bg-destructive/8 hover:text-destructive');
 
 /** .search 样式的单行输入 */
 function TitleInput({ value, placeholder, onChange, onSubmit }: {
@@ -54,9 +56,11 @@ function TitleInput({ value, placeholder, onChange, onSubmit }: {
 
 // ── 新建主题 ────────────────────────────────────────────────────────────────
 
-export function NewTopicDialog({ open, initialStatus, bookIds, onOpenChange, onCreate }: {
+export function NewTopicDialog({ open, initialStatus, initialTitle = '', bookIds, onOpenChange, onCreate }: {
   open: boolean;
   initialStatus: QuestionStatus;
+  /** 标题框的初始值（放进主题弹窗切过来时带上搜索词） */
+  initialTitle?: string;
   /** 创建后要放进去的资料（批 3 的「新建主题并放入」用）；不传就是空主题 */
   bookIds?: string[];
   onOpenChange: (open: boolean) => void;
@@ -66,19 +70,20 @@ export function NewTopicDialog({ open, initialStatus, bookIds, onOpenChange, onC
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {open && (
-        <NewTopicBody key={initialStatus} initialStatus={initialStatus} bookIds={bookIds} onCancel={() => onOpenChange(false)} onCreate={onCreate} />
+        <NewTopicBody key={initialStatus} initialStatus={initialStatus} initialTitle={initialTitle} bookIds={bookIds} onCancel={() => onOpenChange(false)} onCreate={onCreate} />
       )}
     </Dialog>
   );
 }
 
-function NewTopicBody({ initialStatus, bookIds, onCancel, onCreate }: {
+function NewTopicBody({ initialStatus, initialTitle, bookIds, onCancel, onCreate }: {
   initialStatus: QuestionStatus;
+  initialTitle: string;
   bookIds?: string[];
   onCancel: () => void;
   onCreate: (title: string, status: QuestionStatus) => Promise<boolean>;
 }) {
-  const [name, setName] = useState('');
+  const [name, setName] = useState(initialTitle);
   const [status, setStatus] = useState(initialStatus);
   const [busy, setBusy] = useState(false);
   const title = name.trim();
@@ -212,7 +217,7 @@ export function DeleteTopicDialog({ target, busy, onOpenChange, onConfirm }: {
             variant="outline"
             disabled={busy}
             onClick={onConfirm}
-            className={cn(BTN, 'border-destructive/45 bg-transparent text-destructive hover:bg-destructive/8 hover:text-destructive')}
+            className={DANGER}
           >
             {busy ? '删除中…' : '删除主题'}
           </Button>

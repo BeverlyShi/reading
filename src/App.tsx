@@ -3,7 +3,7 @@ import './App.css';
 import { FullScreenReaderPage } from './pages/FullScreenReaderPage';
 import { WikiPage } from './pages/WikiPage';
 import { QuestionsPage } from './pages/QuestionsPage';
-import { LibraryPage } from './pages/LibraryPage';
+import { MaterialsPage } from './pages/MaterialsPage';
 import { InboxPage } from './pages/InboxPage';
 import { BookSpacePage } from './pages/BookSpacePage';
 import type { WikiPageNavigation } from './pages/WikiPage';
@@ -36,7 +36,7 @@ import { toast } from 'sonner';
 type AppView =
   // tab 主视图
   | { page: 'tab'; tab: TabKey }
-  // 资料列表：未归类 / 全部资料（本批临时复用书架页，见 LibraryPage）
+  // 资料列表：未归类 / 全部资料（见 MaterialsPage）
   | { page: 'materials'; filter: 'unclassified' | 'all' }
   // 资料文件夹：选中的 wiki 路径绑定根目录，阅读返回时保留选择。from = 从哪个资料列表进来（面包屑用）
   | { page: 'bookSpace'; bookId: string; selectedRoot?: string | null; selectedRel?: string | null; from?: 'unclassified' | 'all' }
@@ -297,18 +297,18 @@ function App() {
                 onImport={openImport}
               />
             )}
-            {/* 资料列表：本批临时复用书架页，未归类时预选「未归入主题」筛选。key 跟随档位，换档重挂以重新预选 */}
+            {/* 资料列表：分段切换是原屏换参（replace），搜索与选择跟着留下 */}
             {view.page === 'materials' && (
-              <LibraryPage
-                key={view.filter}
-                title={view.filter === 'unclassified' ? '未归类' : '全部资料'}
-                initialUnclassified={view.filter === 'unclassified'}
-                onOpenBookSpace={bookId => {
+              <MaterialsPage
+                filter={view.filter}
+                onChangeFilter={filter => nav.replace({ page: 'materials', filter })}
+                onOpenTopicsHome={() => void resetToTab('questions')}
+                onOpenBookSpace={(bookId, from) => {
                   useBookStore.getState().markOpened(bookId);
-                  nav.push({ page: 'bookSpace', bookId, from: view.filter });
+                  nav.push({ page: 'bookSpace', bookId, from });
                 }}
                 onOpenBook={openBookFromSidebar}
-                onOpenWikiPage={rel => void openWikiPage(rel)}
+                onOpenPage={rel => void openWikiPage(rel)}
                 onImport={openImport}
               />
             )}
@@ -335,8 +335,11 @@ function App() {
                 onSelectPage={selectedRel => nav.replace({ ...view, selectedRoot: wikiRoot, selectedRel })}
                 navigationRef={bookSpaceNavigation}
                 onBack={nav.back}
+                onOpenTopicsHome={() => void resetToTab('questions')}
+                onOpenMaterials={filter => void jumpFromTopicsHome({ page: 'materials', filter })}
                 onOpenBook={openBookFromSidebar}
                 onOpenPage={rel => void openWikiPage(rel)}
+                onDeleted={() => void jumpFromTopicsHome({ page: 'materials', filter: 'all' })}
               />
             )}
             {/* 知识库改造 · 批0a：整屏阅读。key 跟随 bookId，换书整页重挂 */}

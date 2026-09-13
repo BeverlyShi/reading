@@ -77,14 +77,16 @@ vi.mock('@/pages/WikiPage', () => ({
     <div><span>学习主题详情 {rel}</span><button onClick={onBack}>返回主题列表</button><button onClick={() => onOpenBook('book-1')}>阅读原文</button><button onClick={() => onOpenPage('输出/doc.md')}>打开旧输出链接</button></div>
   ),
 }));
-// 资料列表本批临时复用书架页：只验档位与预选有没有传对
-vi.mock('@/pages/LibraryPage', () => ({
-  LibraryPage: ({ title, initialUnclassified, onImport, onOpenBookSpace }: {
-    title?: string; initialUnclassified?: boolean; onImport: () => void; onOpenBookSpace: (id: string) => void;
+// 资料列表：只验分段、进资料页带的来源与导入入口
+vi.mock('@/pages/MaterialsPage', () => ({
+  MaterialsPage: ({ filter, onImport, onOpenBookSpace, onChangeFilter }: {
+    filter: 'unclassified' | 'all'; onImport: () => void;
+    onOpenBookSpace: (id: string, from: 'unclassified' | 'all') => void; onChangeFilter: (filter: 'unclassified' | 'all') => void;
   }) => (
     <div>
-      <span>资料列表 {title}{initialUnclassified ? ' 预选未归入主题' : ''}</span>
-      <button onClick={() => onOpenBookSpace('book-1')}>打开书籍文件夹</button>
+      <span>资料列表 {filter}</span>
+      <button onClick={() => onOpenBookSpace('book-1', filter)}>打开书籍文件夹</button>
+      <button onClick={() => onChangeFilter(filter === 'all' ? 'unclassified' : 'all')}>切换分段</button>
       <button onClick={onImport}>导入</button>
     </div>
   ),
@@ -106,12 +108,13 @@ vi.mock('@/pages/InboxPage', () => ({
   ),
 }));
 vi.mock('@/pages/BookSpacePage', () => ({
-  BookSpacePage: ({ from, onBack, onOpenBook, onOpenPage, selectedRel, onSelectPage, navigationRef }: {
+  BookSpacePage: ({ from, onBack, onOpenBook, onOpenPage, onOpenMaterials, onDeleted, selectedRel, onSelectPage, navigationRef }: {
     from?: string; onBack: () => void; onOpenBook: (id: string) => void; onOpenPage: (rel: string) => void;
+    onOpenMaterials: (filter: 'unclassified' | 'all') => void; onDeleted: () => void;
     selectedRel?: string | null; onSelectPage: (rel: string | null) => void; navigationRef: Ref<WikiPageNavigation>;
   }) => {
     useImperativeHandle(navigationRef, () => ({ flush: state.flush }), []);
-    return <div>书籍空间 来自{from}<span>{selectedRel}</span><button onClick={onBack}>返回资料列表</button><button onClick={() => onSelectPage('concepts/共享概念.md')}>选择共享概念</button><button onClick={() => onOpenBook('book-1')}>空间阅读原文</button><button onClick={() => onOpenPage('concepts/共享概念.md')}>空间打开知识页</button></div>;
+    return <div>书籍空间 来自{from}<span>{selectedRel}</span><button onClick={onBack}>返回资料列表</button><button onClick={() => onOpenMaterials('unclassified')}>面包屑未归类</button><button onClick={onDeleted}>资料删掉了</button><button onClick={() => onSelectPage('concepts/共享概念.md')}>选择共享概念</button><button onClick={() => onOpenBook('book-1')}>空间阅读原文</button><button onClick={() => onOpenPage('concepts/共享概念.md')}>空间打开知识页</button></div>;
   },
 }));
 vi.mock('@/pages/FullScreenReaderPage', () => ({
@@ -193,14 +196,14 @@ describe('左侧主导航', () => {
     expect(screen.getByText(/学习主题详情/)).toBeInTheDocument();
     state.confirm.mockResolvedValue(true);
     fireEvent.click(unclassified());
-    expect(await screen.findByText('资料列表 未归类 预选未归入主题')).toBeInTheDocument();
+    expect(await screen.findByText('资料列表 unclassified')).toBeInTheDocument();
   });
 
-  it('未归类：先回首页再压栈，预选未归入主题，进书籍空间带上来源，返回一路回到首页', async () => {
+  it('未归类：先回首页再压栈，进书籍空间带上来源，返回一路回到首页', async () => {
     render(<App />);
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(unclassified());
-    expect(await screen.findByText('资料列表 未归类 预选未归入主题')).toBeInTheDocument();
+    expect(await screen.findByText('资料列表 unclassified')).toBeInTheDocument();
     expect(unclassified()).toHaveAttribute('aria-current', 'page');
     expect(topics()).not.toHaveAttribute('aria-current');
 
@@ -209,7 +212,31 @@ describe('左侧主导航', () => {
     expect(screen.getByText('书籍空间 来自unclassified')).toBeInTheDocument();
     expect(topics()).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByText('返回资料列表'));
-    expect(await screen.findByText('资料列表 未归类 预选未归入主题')).toBeInTheDocument();
+    expect(await screen.findByText('资料列表 unclassified')).toBeInTheDocument();
+  });
+
+  it('分段切换是原屏换参：返回不经过切换前那一档', async () => {
+    render(<App />);
+    fireEvent.click(unclassified());
+    fireEvent.click(await screen.findByText('切换分段'));
+    expect(await screen.findByText('资料列表 all')).toBeInTheDocument();
+    expect(unclassified()).not.toHaveAttribute('aria-current');
+    fireEvent.click(screen.getByText('打开书籍文件夹'));
+    expect(screen.getByText('书籍空间 来自all')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('返回资料列表'));
+    expect(await screen.findByText('资料列表 all')).toBeInTheDocument();
+  });
+
+  it('资料页面包屑跳到那一档资料列表；删掉资料后回全部资料，返回回首页', async () => {
+    render(<App />);
+    fireEvent.click(unclassified());
+    fireEvent.click(await screen.findByText('打开书籍文件夹'));
+    fireEvent.click(screen.getByText('面包屑未归类'));
+    expect(await screen.findByText('资料列表 unclassified')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('打开书籍文件夹'));
+    fireEvent.click(screen.getByText('资料删掉了'));
+    expect(await screen.findByText('资料列表 all')).toBeInTheDocument();
+    expect(state.flush).toHaveBeenCalled();
   });
 
   it('固定主题：跳到那一页并亮那一行，返回回到首页而不是来时那一页', async () => {
@@ -238,7 +265,7 @@ describe('左侧主导航', () => {
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(screen.getByText('阅读原文'));
     fireEvent.click(await screen.findByRole('button', { name: '全部资料' }));
-    expect(await screen.findByText('资料列表 全部资料')).toBeInTheDocument();
+    expect(await screen.findByText('资料列表 all')).toBeInTheDocument();
     expect(topics()).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByText('打开书籍文件夹'));
     expect(screen.getByText('书籍空间 来自all')).toBeInTheDocument();

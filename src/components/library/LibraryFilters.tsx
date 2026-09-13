@@ -42,8 +42,9 @@ export function LibraryFilterMenu({
     <Popover>
       <PopoverTrigger
         className={cn(
-          'flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[13px] font-semibold text-muted-foreground hover:text-foreground transition-colors',
-          active && 'text-primary bg-primary/10',
+          // .btn.ghost：与排序钮同款
+          'flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] font-medium text-foreground/70 hover:bg-muted hover:text-foreground transition-colors',
+          active && 'text-primary bg-primary/10 hover:bg-primary/10 hover:text-primary',
         )}
       >
         {icon}

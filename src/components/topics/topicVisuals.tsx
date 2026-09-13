@@ -24,14 +24,27 @@ const FORMAT_VISUAL: Record<Book['format'], { tile: string; cssVar: string; Icon
   pdf: { tile: 'bg-type-pdf/12 text-type-pdf', cssVar: 'var(--type-pdf)', Icon: File },
 };
 
-/** 22px 类型色块（.tile.sm） */
-export function FormatTile({ format }: { format: Book['format'] }) {
+/** 类型色块：sm = 22px（.tile.sm），md = 32px（.tile） */
+export function FormatTile({ format, size = 'sm' }: { format: Book['format']; size?: 'sm' | 'md' }) {
   const { tile, Icon } = FORMAT_VISUAL[format] ?? FORMAT_VISUAL.article;
   return (
-    <span aria-hidden="true" className={cn('flex size-[22px] shrink-0 items-center justify-center rounded-md', tile)}>
-      <Icon className="size-3" />
+    <span
+      aria-hidden="true"
+      className={cn(
+        'flex shrink-0 items-center justify-center',
+        size === 'md' ? 'size-8 rounded-lg' : 'size-[22px] rounded-md',
+        tile,
+      )}
+    >
+      <Icon className={size === 'md' ? 'size-[15px]' : 'size-3'} />
     </span>
   );
+}
+
+/** 资料格式的图标（左栏「原文」等处用） */
+export function FormatIcon({ format, className }: { format: Book['format']; className?: string }) {
+  const { Icon } = FORMAT_VISUAL[format] ?? FORMAT_VISUAL.article;
+  return <Icon aria-hidden="true" className={className} />;
 }
 
 /** 文件夹纸张上的类型色：类型色 30% 混白 */
