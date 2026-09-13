@@ -3,7 +3,8 @@
  *
  * 宽屏是三栏：左边「相关知识」可收起，右边是阅读区——浏览器式标签页，第一个标签恒是正文
  * （钉住、关不掉、永远在首位），左栏点开的知识页在同一个阅读区里开成新标签，与主题工作台同构。
- * 标签能拖着换位置，拖到内容区左右缘就分成两栏，接的是主题工作台那一套（useTabDrag + 投放高亮）。
+ * 标签能拖着换位置，拖到内容区左右缘就分成两栏，接的是主题工作台那一套（useTabDrag + 投放高亮）；
+ * 单栏铺满，一分栏两栏就各自成卡片、中间留出间距，与主题页的栏区一致。
  *
  * **正文那棵子树始终挂载、且在 DOM 里永远待在原地**：EPUB / PDF 重挂会丢阅读位置、重新分页，
  * 而 `<iframe>` 只要在 DOM 树里被挪一下位置就会重新加载。所以分栏时不按 `state.panes` 的数组
@@ -128,16 +129,21 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage }: {
           openRels={openRels}
         />
       )}
-      <div data-tab-dropzone className="relative flex min-h-0 min-w-0 flex-1">
-        {/* 投放高亮照主题页：虚线框 + 靠内那侧压一条 3px 品牌色实线；阅读区不套卡片，留白也小一档 */}
+      {/* 单栏时铺满：不分栏是阅读的主场景，没必要为了跟主题页长得一样去挤正文宽度。
+          一分栏就照主题页的栏区来——留白 20/24、两栏之间 16，各自成一张卡片，
+          否则两栏紧挨着只有一条线，看不出是两个各自独立的阅读栏 */}
+      <div data-tab-dropzone className={cn('relative flex min-h-0 min-w-0 flex-1', split && 'gap-4 px-6 py-5')}>
+        {/* 投放高亮照主题页：虚线框 + 靠内那侧压一条 3px 品牌色实线。留白跟着分不分栏走，
+            不然单栏拖到边缘时高亮会浮在容器外沿 */}
         {drag?.target?.kind === 'edge' && (
           <div
             aria-hidden
             data-drop-edge={drag.target.side}
             className={cn(
-              'pointer-events-none absolute inset-y-3 z-10 w-[calc(15%-12px)] rounded-xl',
+              'pointer-events-none absolute z-10 rounded-xl',
+              split ? 'inset-y-5 w-[calc(15%-8px)]' : 'inset-y-3 w-[calc(15%-12px)]',
               'border border-dashed border-primary bg-primary/5 flex items-center justify-center',
-              drag.target.side === 'left' ? 'left-3' : 'right-3',
+              drag.target.side === 'left' ? (split ? 'left-6' : 'left-3') : (split ? 'right-6' : 'right-3'),
             )}
           >
             <span className="text-[12px] text-primary [writing-mode:vertical-rl]">分屏打开</span>
@@ -160,10 +166,16 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage }: {
               key={pane.id}
               // 沉浸时另一栏藏起来：标签条一并没了，留着就是一页没有任何入口的知识页
               style={{ order: position, display: immersive && !hasMain ? 'none' : undefined }}
-              className={cn('flex min-w-0 flex-1 flex-col', position > 0 && 'border-l border-border')}
+              className={cn(
+                'flex min-w-0 flex-1 flex-col',
+                // 分栏后一栏 = 一张卡片，标签条与内容共一圈边框（overflow-hidden 让标签条的浅底贴着上圆角）；
+                // 聚焦的那一栏描边走品牌色，和主题页同一套
+                split && 'overflow-hidden rounded-xl border bg-card',
+                split && (state.focusedPane === pane.id ? 'border-primary' : 'border-border'),
+              )}
               onMouseDownCapture={() => dispatch({ type: 'focusPane', pane: pane.id })}
             >
-              {/* 阅读区不套栏卡片：正文是主体，标签条直接压在内容上方，不白吃正文宽度 */}
+              {/* 单栏时不套卡片：正文是主体，标签条直接压在内容上方，不白吃正文宽度 */}
               {!immersive && (
                 <TabStrip
                   pane={pane}

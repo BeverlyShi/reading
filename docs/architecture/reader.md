@@ -9,7 +9,7 @@
 - **标签**：`usePageTabs('book:<bookId>', { storageKey: 'readerTabs:<bookId>', pageExists })`。正文的 `book:<id>` 是**哨兵 rel、不是 wiki 页**，所以 `pageExists` 必须对它放行——`usePageTabs` 恢复标签前有一道 `pageExists(mainRel)` 门禁，不放行就永远读不回盘上的布局。键前缀与主题工作台的 `pageTabs:` 分开，互不污染。
 - **正文子树恒挂载，只切 `hidden`**：条件卸载会让 EPUB/PDF 重挂，丢阅读位置并重新分页。
 - 左栏 `ReaderSidePanel` 皮照 `TopicSidePanel`（288px / 收起 48px、`bg-sidebar`）。**收起状态记在 `localStorage` 的 `readerSideCollapsed`，默认收起**：打开一本书首先是要读它，正文宽度优先（主题页默认展开，是因为那边主任务本来就是挑资料）。
-- 阅读区**不套主题页那种 `px-6 py-5` + 栏卡片**：主题页是「一栏卡片」，阅读器的正文是主体，套一圈内边距与边框只白白吃掉正文宽度。标签条 `border-b` 直接压在内容上方。
+- **单栏时阅读区铺满、不套栏卡片**：不分栏是阅读的主场景，正文是主体，套一圈内边距与边框只白白吃掉宽度，标签条 `border-b` 直接压在内容上方。**一分栏就照主题页的栏区来**（留白 20/24、两栏间距 16、每栏一张 `rounded-xl border` 卡片、聚焦那栏描边走品牌色）——两栏紧挨着只剩一条线的话，看不出是两个各自独立的阅读栏。
 - **本批不开分栏**：`TabStrip` 传 `split={false}` 且 `allowSplit={false}`（右键菜单里「分屏打开」灰掉），不接拖拽。分栏要先验证 EPUB 在连续变宽变窄下的重新分页，放在下一批。
 - **沉浸模式只在渲染层强制正文**（不动 state）：标签条一藏，若屏幕上留着知识页就没有任何切回正文的入口；退出沉浸回到原来激活的标签。
 - **窄屏（<1024px）原样退回旧形态**：正文 + 右侧 320px 的 `ReaderKnowledgePanel`（该组件保留），它内部仍是「列表 ⇄ 单页预览」两态，可返回列表或打开完整页。
