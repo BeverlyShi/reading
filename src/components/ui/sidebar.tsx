@@ -643,7 +643,9 @@ function SidebarMenuSub({ className, ...props }: React.ComponentProps<"ul">) {
       data-slot="sidebar-menu-sub"
       data-sidebar="menu-sub"
       className={cn(
-        "mx-3.5 flex min-w-0 translate-x-px flex-col gap-1 border-l border-sidebar-border px-2.5 py-0.5 group-data-[collapsible=icon]:hidden",
+        // 不缩容器、也不画左竖线：子项的底色要和父项一样通到两边，选中时是整条而不是中间
+        // 一小块。层级靠 SubButton 自己的左内边距（文字与父项图标后的文字对齐）表达。
+        "flex min-w-0 flex-col gap-1 py-0.5 group-data-[collapsible=icon]:hidden",
         className
       )}
       {...props}
@@ -681,7 +683,10 @@ function SidebarMenuSubButton({
     props: mergeProps<"a">(
       {
         className: cn(
-          "flex h-7 min-w-0 -translate-x-px items-center gap-2 overflow-hidden rounded-md px-2 text-sidebar-foreground ring-sidebar-ring outline-hidden group-data-[collapsible=icon]:hidden hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[size=md]:text-sm data-[size=sm]:text-xs data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-sidebar-accent-foreground",
+          // pl-8 = 父项的 p-2(8) + 图标 16 + gap-2(8)：子项文字正好落在父项文字那条竖线上
+          // text-left 不能省：button 默认 text-align:center，preflight 不重置它。宽度按
+          // 文字撑开时看不出来，w-full 一撑满里面的 flex-1，文字就被推到中间去了。
+          "flex h-7 w-full min-w-0 items-center gap-2 overflow-hidden rounded-md pl-8 pr-2 text-left text-sidebar-foreground ring-sidebar-ring outline-hidden group-data-[collapsible=icon]:hidden hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[size=md]:text-sm data-[size=sm]:text-xs data-active:bg-sidebar-accent data-active:font-medium data-active:text-sidebar-accent-foreground [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-sidebar-accent-foreground",
           className
         ),
       },
