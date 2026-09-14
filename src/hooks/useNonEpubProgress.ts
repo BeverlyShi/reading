@@ -6,6 +6,8 @@ export function useNonEpubProgress(book: Book | undefined) {
   const saveProgress = useBookStore(s => s.saveProgress);
   const patchBook    = useBookStore(s => s.patchBook);
   const timerRef     = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 还没写出去的那一笔；写掉即清空，卸载时有就立刻写（见文末） */
+  const pendingRef   = useRef<(() => void) | null>(null);
   const openedRef    = useRef(false);
 
   // Mark as "reading" (progressPercent > 0) on first open — skip for EPUB
@@ -33,7 +35,8 @@ export function useNonEpubProgress(book: Book | undefined) {
   const handleProgress = useCallback((position: string, percent: number) => {
     if (!book || book.format === 'epub') return;
     if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => {
+    const save = () => {
+      pendingRef.current = null;
       const finalPct = percent >= 95 ? 100 : Math.max(percent, 1);
       const now = Date.now();
       saveProgress(book.id, {
@@ -45,11 +48,26 @@ export function useNonEpubProgress(book: Book | undefined) {
           progress: { cfiPosition: position, progressPercent: finalPct, lastReadAt: now },
         });
       }).catch(() => {});
-    }, 2000);
+    };
+    pendingRef.current = save;
+    timerRef.current = setTimeout(save, 2000);
   }, [book?.id, book?.format, saveProgress, patchBook]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+  // 卸载：没到期的那一笔立刻写掉（以最新位置为准），没有待写的就什么都不做
+  useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    pendingRef.current?.();
+  }, []);
+
+  /** 立刻写掉没到期的那一笔（进整屏前用）；没有待写就什么都不做，写掉后卸载也不会再写 */
+  const flush = useCallback(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    pendingRef.current?.();
+  }, []);
 
   const initialPosition = book?.progress?.cfiPosition ?? null;
-  return { handleProgress, initialPosition };
+  return { handleProgress, initialPosition, flush };
 }

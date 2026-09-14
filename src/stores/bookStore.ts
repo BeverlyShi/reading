@@ -14,6 +14,10 @@ const browserFileCache = new Map<string, File>();
 // BEV-189/216：动效 timer 管理——新调度前清旧，deleteBook 时同步清理
 const effectTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
+// 还没落定的进度写库：saveProgress 先改内存再写库，loadBooks 整份替换 books 前要等它们落定。
+// 否则读库拿到写入前的旧进度，会把内存里的新进度盖回去（整屏返回主题：卸载补存与 WikiPage 重读书单同一次提交）
+const pendingProgressWrites = new Set<Promise<unknown>>();
+
 export function getBookSource(book: Book): ParseSource | null {
   if (isTauri()) return { type: 'path', path: book.filePath };
   const file = browserFileCache.get(book.id);
@@ -88,6 +92,8 @@ export const useBookStore = create<BookStore>((set, get) => ({
 
   loadBooks: async () => {
     set({ loading: true, error: null });
+    // 写失败也不挡读：失败照旧由 saveProgress 抛给它的调用方
+    if (pendingProgressWrites.size > 0) await Promise.allSettled([...pendingProgressWrites]);
     try {
       const books = await svc.getAllBooks();
       set({ books, loading: false, loaded: true });
@@ -174,13 +180,21 @@ export const useBookStore = create<BookStore>((set, get) => ({
     set(s => ({ books: s.books.map(b => (b.id === id ? { ...b, ...data } : b)) }));
   },
 
+  // 先改内存再落库：阅读器卸载时补写的那一笔，紧接着挂上的另一个阅读器（整屏返回主题标签）
+  // 在同一次提交里就要读到，等落库回来再改就晚了
   saveProgress: async (bookId, progress) => {
-    await svc.saveProgress(bookId, progress);
     set(s => ({
       books: s.books.map(b =>
         b.id === bookId ? { ...b, progress } : b
       ),
     }));
+    const write = svc.saveProgress(bookId, progress);
+    pendingProgressWrites.add(write);
+    try {
+      await write;
+    } finally {
+      pendingProgressWrites.delete(write);
+    }
   },
 
   patchBook: (id, data) => {

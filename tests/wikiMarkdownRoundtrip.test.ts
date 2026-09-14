@@ -461,3 +461,72 @@ describe('段落引用 · 块 id 与出处角标', () => {
     expect(docToMarkdown(doc)).toBe(':::excerpt{src=concepts/提取练习.md block=k3f9a2}\n改后的摘录\n:::');
   });
 });
+
+// ── 空段落 ────────────────────────────────────────────────────────────────
+// 连按回车留下的空段落落盘是单独一段 `&nbsp;`。它曾被 wikiRawInline 当成 HTML 实体抢走，
+// 读回来是一格格代码底色的原样节点——字节照样对得上，所以这里钉节点类型。
+
+describe('空段落', () => {
+  const isEmptyParagraph = (node: JSONContent) => node.type === 'paragraph' && !node.content?.length;
+
+  it('整段只有 &nbsp; 解析成空段落，不留原样节点', () => {
+    const doc = markdownToDoc('段落A\n\n&nbsp;\n\n&nbsp;\n\n段落B');
+    const blocks = doc.content ?? [];
+    expect(blocks).toHaveLength(4);
+    expect(isEmptyParagraph(blocks[1])).toBe(true);
+    expect(isEmptyParagraph(blocks[2])).toBe(true);
+    expect(nodeTypes(doc)).not.toContain('wikiRawInline');
+  });
+
+  it('编辑器写出的空段落（首个写空行、之后写 &nbsp;）原文进、原文出', () => {
+    const src = '段落A\n\n\n\n&nbsp;\n\n段落B';
+    const blocks = markdownToDoc(src).content ?? [];
+    expect(blocks.map(isEmptyParagraph)).toEqual([false, true, true, false]);
+    keepsBytes(src);
+    // 用户 wiki 里真实出现过的形状：一行链接后面跟一长串空段落
+    keepsBytes(`[[某页面]]\n\n\n\n${Array(16).fill('&nbsp;').join('\n\n')}`);
+  });
+
+  it('每个空段落都手写成 &nbsp; 的文件：空段落数不变，存一次后收成官方写法并稳定', () => {
+    const once = roundtripMarkdown('段落A\n\n&nbsp;\n\n&nbsp;\n\n段落B');
+    expect(once).toBe('段落A\n\n\n\n&nbsp;\n\n段落B');
+    expect(roundtripMarkdown(once)).toBe(once);
+  });
+
+  it('首尾空白与字面 U+00A0 同样认成空段落', () => {
+    const blocks = markdownToDoc('甲\n\n &nbsp; \n\n \n\n乙').content ?? [];
+    expect(blocks.map(isEmptyParagraph)).toEqual([false, true, true, false]);
+  });
+
+  it('编辑器里的两个空段落：转 markdown 再读回，空段落数量不变', () => {
+    const editor = new Editor({
+      extensions: wikiMarkdownExtensions,
+      content: {
+        type: 'doc',
+        content: [
+          { type: 'paragraph', content: [{ type: 'text', text: '上一段' }] },
+          { type: 'paragraph' },
+          { type: 'paragraph' },
+          { type: 'paragraph', content: [{ type: 'text', text: '下一段' }] },
+        ],
+      },
+    });
+    try {
+      const back = markdownToDoc(docToMarkdown(editor.getJSON())).content ?? [];
+      expect(back.filter(isEmptyParagraph)).toHaveLength(2);
+      expect(back).toHaveLength(4);
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it('夹在文字中间的 &nbsp; 仍是原样节点，并原样往返', () => {
+    const doc = markdownToDoc('甲&nbsp;乙');
+    expect(doc.content?.[0].content?.map(n => n.type)).toEqual(['text', 'wikiRawInline', 'text']);
+    keepsBytes('甲&nbsp;乙');
+  });
+
+  it('只有空段落的文档序列化成空串', () => {
+    expect(docToMarkdown({ type: 'doc', content: [{ type: 'paragraph' }] })).toBe('');
+  });
+});

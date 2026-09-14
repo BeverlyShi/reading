@@ -9,7 +9,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { fetchFeed } from '../../src/services/feed/fetchFeed';
 import { DEFAULT_RSSHUB_INSTANCE } from '../../src/services/feed/rsshub';
 import type { FeedPatch } from '../../src/services/feed/feedRepo';
-import type { Feed, ParsedItem } from '../../src/services/feed/types';
+import { unseenFeedIds } from '../../src/stores/inboxStore';
+import type { Feed, FeedItem, FeedItemStatus, ParsedItem } from '../../src/services/feed/types';
 
 function makeFeed(patch: Partial<Feed> = {}): Feed {
   return {
@@ -32,13 +33,13 @@ function makeFeed(patch: Partial<Feed> = {}): Feed {
 
 /** 记账用的假 repo：只把调用记下来。 */
 function makeRepo() {
-  const inserted: Array<{ feedId: string; items: ParsedItem[] }> = [];
+  const inserted: Array<{ feedId: string; items: ParsedItem[]; status?: FeedItemStatus }> = [];
   const patches: FeedPatch[] = [];
   return {
     inserted,
     patches,
-    async insertItemsIgnore(feedId: string, items: ParsedItem[]) {
-      inserted.push({ feedId, items });
+    async insertItemsIgnore(feedId: string, items: ParsedItem[], status?: FeedItemStatus) {
+      inserted.push({ feedId, items, status });
       return items.length;
     },
     async updateFeed(_id: string, patch: FeedPatch) {
@@ -136,6 +137,40 @@ describe('fetchFeed · 2xx', () => {
     await fetchFeed(makeFeed({ url: 'rsshub://twitter/user/x', lastFetchedAt: 1 }), { fetchImpl, repo });
 
     expect(fetchImpl.mock.calls[0][0]).toBe(`${DEFAULT_RSSHUB_INSTANCE}/twitter/user/x`);
+  });
+
+  it('首次拉取入库算已看，之后拉到的新条目才是未看', async () => {
+    const repo = makeRepo();
+    const fetchImpl = vi.fn(async () => response({ status: 200, body: TWO_ITEMS }));
+
+    await fetchFeed(makeFeed({ lastFetchedAt: null }), { fetchImpl, repo });
+    expect(repo.inserted[0].status).toBe('seen');
+
+    await fetchFeed(makeFeed({ lastFetchedAt: 1000 }), { fetchImpl, repo });
+    expect(repo.inserted[1].status).toBe('unseen');
+  });
+
+  it('首次拉取之后，这个源不在左栏红点的集合里', async () => {
+    const repo = makeRepo();
+    const fetchImpl = vi.fn(async () => response({ status: 200, body: TWO_ITEMS }));
+
+    await fetchFeed(makeFeed({ lastFetchedAt: null }), { fetchImpl, repo });
+    const { feedId, items, status } = repo.inserted[0];
+    const stored: FeedItem[] = items.map((it, i) => ({
+      id: `i${i}`, feedId, guid: it.guid, title: it.title, link: it.link, summary: it.summary,
+      contentHtml: it.contentHtml, publishedAt: it.publishedAt, fetchedAt: 0,
+      status: status ?? 'unseen', savedBookId: null,
+    }));
+    expect(unseenFeedIds(stored).has('feed-1')).toBe(false);
+  });
+
+  it('首次拉取失败后再拉成功，仍按首次处理（算已看）', async () => {
+    const repo = makeRepo();
+    const fetchImpl = vi.fn(async () => response({ status: 200, body: TWO_ITEMS }));
+
+    // 失败只累加 fail_count，lastFetchedAt 仍是 null 的那份 Feed 交给下一轮
+    await fetchFeed(makeFeed({ lastFetchedAt: null, failCount: 1 }), { fetchImpl, repo });
+    expect(repo.inserted[0].status).toBe('seen');
   });
 
   it('增量拉取不截断', async () => {

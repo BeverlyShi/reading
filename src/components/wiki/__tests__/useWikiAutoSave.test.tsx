@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { discardWikiWrites, useWikiAutoSave } from '../useWikiAutoSave';
+import { discardWikiWrites, resumeWikiWrites, useWikiAutoSave } from '../useWikiAutoSave';
 
 const { writeFile, commitWiki, markUserEdit } = vi.hoisted(() => ({
   writeFile: vi.fn(), commitWiki: vi.fn(), markUserEdit: vi.fn(),
@@ -121,5 +121,95 @@ describe('删文件前作废欠着的保存', () => {
     other.rerender({ text: '另一篇照常保存' });
     await act(async () => { vi.advanceTimersByTime(800); });
     expect(writeFile).toHaveBeenLastCalledWith('/wiki', '输出/另一篇.md', '另一篇照常保存', { commit: false });
+  });
+});
+
+describe('换页时撤掉对新页的作废', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    writeFile.mockReset().mockResolvedValue(undefined);
+    commitWiki.mockReset().mockResolvedValue(undefined);
+    markUserEdit.mockReset().mockResolvedValue(undefined);
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const setup = (rel: string, text = '') => renderHook(props => useWikiAutoSave({
+    root: '/wiki', ...props, baseline: '', enabled: true, onSaved: vi.fn(),
+  }), { initialProps: { rel, text } });
+
+  it('停在 A 时作废了 B，之后换到 B 并改内容：同一次提交里就排上保存，B 正常落盘', async () => {
+    const { rerender } = setup('输出/A.md');
+    await act(async () => { await discardWikiWrites('/wiki', '输出/B.md'); });
+    rerender({ rel: '输出/B.md', text: '重建后的 B' });
+    await act(async () => { vi.advanceTimersByTime(800); });
+    expect(writeFile).toHaveBeenCalledWith('/wiki', '输出/B.md', '重建后的 B', { commit: false });
+  });
+
+  it('停在 X 时作废 X：rel 没变，之后在 X 上的改动照旧不写', async () => {
+    const { rerender, result } = setup('输出/X.md');
+    await act(async () => { await discardWikiWrites('/wiki', '输出/X.md'); });
+    rerender({ rel: '输出/X.md', text: '作废之后的输入' });
+    await act(async () => { vi.advanceTimersByTime(800); });
+    await act(async () => { expect(await result.current.flush()).toBe(true); });
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it('X 欠着一笔时作废 X，再换到 Y：X 那一笔不写，Y 上的改动正常落盘', async () => {
+    const { rerender } = setup('输出/X.md', 'X 欠着的一笔');
+    await act(async () => { await discardWikiWrites('/wiki', '输出/X.md'); });
+    await act(async () => { rerender({ rel: '输出/Y.md', text: '' }); });
+    expect(writeFile).not.toHaveBeenCalled();
+    rerender({ rel: '输出/Y.md', text: 'Y 的正文' });
+    await act(async () => { vi.advanceTimersByTime(800); });
+    expect(writeFile).toHaveBeenCalledTimes(1);
+    expect(writeFile).toHaveBeenCalledWith('/wiki', '输出/Y.md', 'Y 的正文', { commit: false });
+  });
+
+  it('作废 X 后换到 Y 再换回 X（同名页重建后跳回来）：X 正常落盘', async () => {
+    const { rerender } = setup('输出/X.md');
+    await act(async () => { await discardWikiWrites('/wiki', '输出/X.md'); });
+    rerender({ rel: '输出/Y.md', text: '' });
+    rerender({ rel: '输出/X.md', text: '新 X 的正文' });
+    await act(async () => { vi.advanceTimersByTime(800); });
+    expect(writeFile).toHaveBeenCalledWith('/wiki', '输出/X.md', '新 X 的正文', { commit: false });
+  });
+});
+
+describe('写盘前的关卡与恢复保存', () => {
+  const REL = 'questions/主题.md';
+  beforeEach(() => {
+    vi.useFakeTimers();
+    writeFile.mockReset().mockResolvedValue(undefined);
+    commitWiki.mockReset().mockResolvedValue(undefined);
+    markUserEdit.mockReset().mockResolvedValue(undefined);
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('guard 返回 false：这一版不写，状态回到已保存，flush 不报失败', async () => {
+    const guard = vi.fn(async () => false);
+    const onSaved = vi.fn();
+    const { result } = renderHook(() => useWikiAutoSave({
+      root: '/wiki', rel: REL, text: '旧正文', baseline: '', enabled: true, onSaved, guard,
+    }));
+    await act(async () => { expect(await result.current.flush()).toBe(true); });
+    expect(guard).toHaveBeenCalledWith({ root: '/wiki', rel: REL, text: '旧正文' });
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(result.current.state).toBe('saved');
+  });
+
+  it('作废之后 resumeWikiWrites：文件还在的页，之后的输入照常保存', async () => {
+    const { rerender } = renderHook(({ text }) => useWikiAutoSave({
+      root: '/wiki', rel: REL, text, baseline: '', enabled: true, onSaved: vi.fn(),
+    }), { initialProps: { text: '删之前' } });
+    await act(async () => { await discardWikiWrites('/wiki', REL); });
+    rerender({ text: '作废期间' });
+    await act(async () => { vi.advanceTimersByTime(800); });
+    expect(writeFile).not.toHaveBeenCalled();
+
+    resumeWikiWrites('/wiki', REL);
+    rerender({ text: '恢复之后' });
+    await act(async () => { vi.advanceTimersByTime(800); });
+    expect(writeFile).toHaveBeenCalledWith('/wiki', REL, '恢复之后', { commit: false });
   });
 });

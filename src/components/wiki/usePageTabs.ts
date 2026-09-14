@@ -68,7 +68,7 @@ export function usePageTabs(mainRel: string, options?: PageTabsOptions): PageTab
   }, [mainRel]);
 
   const openPeek = useCallback<OpenPeek>((rel, opts) => {
-    dispatch({ type: 'open', rel, readOnly: opts?.readOnly, blockId: opts?.blockId, background: opts?.background, editing: opts?.editing });
+    dispatch({ type: 'open', rel, readOnly: opts?.readOnly, blockId: opts?.blockId, background: opts?.background, editing: opts?.editing, focusTitle: opts?.focusTitle });
   }, []);
 
   // 宽窄切换：窄屏不启用标签页，已开的标签一并清掉
@@ -110,6 +110,8 @@ export function usePageTabs(mainRel: string, options?: PageTabsOptions): PageTab
     if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        // 谁先用掉这次 Esc 并 preventDefault，工作区就不再连带关标签；属于防御，项目的 Base UI 弹层自己会截断传播
+        if (e.defaultPrevented) return;
         // 编辑器里的 Esc 是收菜单/退选区，让给它
         if (isEditableTarget(e)) return;
         const tab = focusedTab(state);

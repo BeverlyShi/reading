@@ -6,7 +6,7 @@ export function useTopicDraftIndex(index: WikiIndex, rel: string, text: string |
   const candidate = useMemo(() => text === null ? index
     : updateWikiIndexPage(index, rel, text, index.byRel.get(rel)?.mtimeMs ?? null), [index, rel, text]);
   const page = candidate.byRel.get(rel);
-  const key = JSON.stringify([page?.bookIds, page?.linkNames, page?.relations, page?.referenceBooks]);
+  const key = JSON.stringify([page?.bookIds, page?.linkNames, page?.relations, page?.referenceBooks, page?.noResearchNote]);
   const [previous, setPrevious] = useState({ base: index, rel, active: text !== null, key, index: candidate });
 
   // 与当前输入同步派生，不能等 effect：两处视图必须在同一次渲染拿到新关系。

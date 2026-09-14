@@ -1,22 +1,38 @@
 import { useEffect, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { TocPanel } from '@/components/TocPanel';
+import { BookInfoBar } from '@/components/materials/BookInfoBar';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { EpubTopBarActions } from './EpubTopBarActions';
 import { EpubReaderArea } from './EpubReaderArea';
+import { EmbeddedToolbar } from './EmbeddedToolbar';
 import type { ReaderViewProps } from '../viewTypes';
 
-/** EPUB 外壳：装配目录浮层与阅读区；顶栏是 App 那条常驻的，本视图只往它右侧投放动作。 */
+/**
+ * EPUB 外壳：装配目录浮层与阅读区。
+ * 整屏时顶栏是 App 那条常驻的，本视图只往它右侧投放动作；嵌入时动作与信息条都在自己的顶部工具行里。
+ */
 export function EpubReaderView({ vm }: ReaderViewProps) {
-  const { book, themeBg, themeFg } = vm;
+  const { book, themeBg, themeFg, embedded } = vm;
   const topBarSlot = useAppTopBarStore(s => s.actionsSlot);
   const setImmersive = useAppTopBarStore(s => s.setImmersive);
 
-  // 沉浸阅读：统一顶栏跟着收起，离开本视图恢复
+  // 沉浸阅读：统一顶栏跟着收起，离开本视图恢复。嵌入不沉浸，全局顶栏状态一概不碰（卸载也不复位）
   useEffect(() => {
+    if (embedded) return;
     setImmersive(vm.immersive);
     return () => setImmersive(false);
-  }, [vm.immersive, setImmersive]);
+  }, [embedded, vm.immersive, setImmersive]);
+
+  const toc = vm.tocOpen && (
+    <TocPanel
+      toc={book.toc ?? []}
+      activeHref={vm.activeHref}
+      onSelect={vm.displayToAnchor}
+      onClose={() => vm.setTocOpen(false)}
+      contained={!!embedded}
+    />
+  );
 
   return (
     <div
@@ -29,21 +45,23 @@ export function EpubReaderView({ vm }: ReaderViewProps) {
       } as CSSProperties}
       onMouseDown={() => { if (vm.bubble.visible || vm.bubble.showActionBar) vm.closeBubble(); }}
     >
-      {/* 顶栏动作：目录 + 设置，投进 App 统一顶栏的动作区 */}
-      {topBarSlot && createPortal(<EpubTopBarActions vm={vm} />, topBarSlot)}
-
-      {/* TOC 悬浮面板：贴顶 popover，跟着 ≡ 按钮落在右上角 */}
-      {vm.tocOpen && (
-        <TocPanel
-          toc={book.toc ?? []}
-          activeHref={vm.activeHref}
-          onSelect={vm.displayToAnchor}
-          onClose={() => vm.setTocOpen(false)}
+      {embedded ? (
+        <EmbeddedToolbar
+          info={<BookInfoBar book={book} variant="inline" />}
+          actions={<EpubTopBarActions vm={vm} />}
+          onOpenFullScreen={vm.openFullScreen}
         />
+      ) : (
+        // 顶栏动作：目录 + 设置，投进 App 统一顶栏的动作区
+        topBarSlot && createPortal(<EpubTopBarActions vm={vm} />, topBarSlot)
       )}
+
+      {/* TOC 悬浮面板：贴顶 popover，跟着 ≡ 按钮落在右上角（嵌入时落在下面正文区的右上角） */}
+      {!embedded && toc}
 
       {/* ── Content area（对话已升级为全局浮层，阅读区独占）───────────── */}
       <div ref={vm.contentAreaRef} className="relative flex flex-1 min-h-0 overflow-hidden">
+        {embedded && toc}
         {/* ── Reader area ── */}
         <EpubReaderArea vm={vm} />
       </div>

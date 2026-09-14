@@ -12,6 +12,10 @@
  *
  * 文件要被删掉时（新建产出的撤销），先 discardWikiWrites：各实例手里欠着的这一页作废、以后也不再写它，
  * 已经发出去的写盘等它落完再删——否则关标签时的卸载 flush 会把刚删的文件重新写出来。
+ * 「不再写」只管实例当前停着的那一页：实例换到某一页时，先撤掉它对这一页的作废——接手的是这一页现在的样子（比如同名重建），
+ * 之前那次作废针对的是旧文件。
+ * 文件没删、只是被应用整份改写（删掉研究笔记）时，写完再 resumeWikiWrites，打开中的实例之后照常保存。
+ * 写盘前还可以过一道调用方给的 guard：主题用它挡「研究笔记已删、旧正文迟到写回」。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -35,10 +39,12 @@ const writeKey = (root: string, rel: string) => `${root}\u0000${rel}`;
 
 /** 各实例的「作废这一页」回调；实例卸载后仍可能有写盘在路上，那部分记在 inflightWrites 里 */
 const discarders = new Set<(key: string) => void>();
+/** 各实例的「恢复写这一页」回调 */
+const resumers = new Set<(key: string) => void>();
 const inflightWrites = new Map<string, Set<Promise<void>>>();
 
 /**
- * 作废某一页所有欠着的自动保存：待落盘的丢掉，之后这些实例也不再写它；已经在写的等它写完。
+ * 作废某一页所有欠着的自动保存：待落盘的丢掉，之后这些实例也不再写它（直到换到这一页）；已经在写的等它写完。
  * resolve 之后再删文件，就不会有保存把文件重新写出来。
  */
 export async function discardWikiWrites(root: string, rel: string): Promise<void> {
@@ -49,7 +55,13 @@ export async function discardWikiWrites(root: string, rel: string): Promise<void
   }
 }
 
-export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, onSaved }: {
+/** 撤掉 discardWikiWrites 的「以后不再写」：这一页还在，只是应用刚整份改写过它 */
+export function resumeWikiWrites(root: string, rel: string): void {
+  const key = writeKey(root, rel);
+  for (const resume of resumers) resume(key);
+}
+
+export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, onSaved, guard }: {
   root: string | null;
   rel: string;
   /** 当前该落盘的整份文件内容（页头+正文+文末空白） */
@@ -65,6 +77,8 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
   paused?: boolean;
   /** 落盘成功后把新基线交回外层，dirty 随之归零 */
   onSaved: (text: string) => void;
+  /** 写盘前最后一道关：返回 false 就不写这一版、状态回到已保存（基线由调用方自己换） */
+  guard?: (job: PendingWrite) => Promise<boolean>;
 }): { state: WikiSaveState; flush: () => Promise<boolean> } {
   const [state, setState] = useState<WikiSaveState>('saved');
   const pendingWrite = useRef<PendingWrite | null>(null);
@@ -72,10 +86,12 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
   const writing = useRef<Promise<void> | null>(null);
   const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const onSavedRef = useRef({ root, rel, onSaved });
-  onSavedRef.current = { root, rel, onSaved };
-  /** 已作废的页：这个实例再也不写它们 */
+  const onSavedRef = useRef({ root, rel, onSaved, guard });
+  onSavedRef.current = { root, rel, onSaved, guard };
+  /** 已作废的页：这个实例不再写它们，直到换到那一页或 resume */
   const discarded = useRef(new Set<string>());
+  /** 上一次提交时停着的页；只在真正换页时撤作废，StrictMode 重跑 effect 不算换页 */
+  const currentKey = useRef<string | null>(null);
 
   const clearTimers = useCallback(() => {
     if (writeTimer.current) { clearTimeout(writeTimer.current); writeTimer.current = null; }
@@ -101,6 +117,12 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
     setState('saving');
     const task = (async () => {
       try {
+        const { guard: allow } = onSavedRef.current;
+        if (allow && !await allow(job)) {
+          const current = onSavedRef.current;
+          if (current.root === job.root && current.rel === job.rel) setState('saved');
+          return;
+        }
         await writeFile(job.root, job.rel, job.text, { commit: false });
         // 先落归属再扫描，防止自己的保存被对账成外部编辑。
         await markUserEdit(job.root, job.rel, job.text).catch(() => {});
@@ -147,12 +169,23 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
       const commit = pendingCommit.current;
       if (commit && writeKey(commit.root, commit.rel) === key) pendingCommit.current = null;
     };
+    const resume = (key: string) => { discarded.current.delete(key); };
     discarders.add(discard);
-    return () => { discarders.delete(discard); };
+    resumers.add(resume);
+    return () => { discarders.delete(discard); resumers.delete(resume); };
   }, []);
 
   // 状态属于当前页；上一页的异步保存可能仍在收尾。
   useEffect(() => { setState('saved'); }, [root, rel]);
+
+  // 换到一页就撤掉本实例对它的作废。必须声明在排闹钟之前：同一次提交里新页的第一次保存不能还被挡住。
+  // 停在原页时被作废不会走到这里；上一页欠着的那一笔带的是旧 root+rel，照旧被挡。
+  useEffect(() => {
+    const key = root ? writeKey(root, rel) : null;
+    if (key === currentKey.current) return;
+    currentKey.current = key;
+    if (key) discarded.current.delete(key);
+  }, [root, rel]);
 
   // 内容变了就排一次落盘；期间继续敲字只是把闹钟往后推
   useEffect(() => {

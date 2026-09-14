@@ -36,6 +36,8 @@ export interface TabLabel {
   title: string;
   /** 类型点的完整类名；不给就不出点（研究笔记只有图钉） */
   dot?: string;
+  /** 悬停提示；不给就是 rel（主标签显示主题名，被截断时靠它看全名） */
+  tooltip?: string;
 }
 
 export function TabStrip({
@@ -186,7 +188,7 @@ function Tab({
       <ContextMenuTrigger
         role="tab"
         aria-selected={active}
-        title={tab.rel}
+        title={label?.tooltip ?? tab.rel}
         data-tab-id={tab.id}
         // 切标签走 mousedown（与浏览器一致，按下就切）；拖动只从 pointerdown 起手，两者不打架
         onMouseDown={onActivate}

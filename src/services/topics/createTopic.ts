@@ -7,8 +7,9 @@
  * 刷新文件树与索引留给调用方——批量新建时只刷一次。
  */
 
+import type { JSONContent } from '@tiptap/react';
 import { setQuestionBookIds, type QuestionStatus } from '@/services/wiki/frontmatter';
-import { serializeNativeTopic } from '@/services/wiki/nativeTopic';
+import { serializeNativeTopic, type NativeTopicDocument } from '@/services/wiki/nativeTopic';
 import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { createFile, seedWiki } from '@/services/wiki/wikiService';
@@ -47,9 +48,19 @@ relations:
 `;
 }
 
+/** 新主题的原生信封：模板页头 + 初始正文 */
+export function newTopicDocument(status: QuestionStatus): NativeTopicDocument {
+  return migrateTopicMarkdown(questionTemplate(status));
+}
+
+/** 新主题的初始正文（模板没有正文就是一个空段落）；删掉研究笔记后再新建也用这一份 */
+export function initialTopicDoc(): JSONContent {
+  return newTopicDocument('未解答').doc;
+}
+
 /** 原生主题文档的完整文本；bookIds 非空时写进页头的 book_ids */
 export function topicFileContent(status: QuestionStatus, bookIds: string[] = []): string {
-  const content = serializeNativeTopic(migrateTopicMarkdown(questionTemplate(status)));
+  const content = serializeNativeTopic(newTopicDocument(status));
   return bookIds.length > 0 ? setQuestionBookIds(content, bookIds) : content;
 }
 

@@ -24,6 +24,8 @@
 
 可选 `materials` 保存主题内的文件夹组织：`folders: [{ id, name, parentId }]` 数据结构不限层（主题资料根不计层），校验父目录存在且无循环；**界面限两层**（二级文件夹不提供新建文件夹、拖动不许移成第三层，`topicMaterials.exceedsFolderDepth`），存量多层数据照常读写、不迁移；移动文件夹只改其 parentId，后代及资料归属保持不变，`placements: { "book:<id>" | "wiki:<rel>": folderId | null }` 表达资料位置。缺省位于根目录；未显式设置位置的已引用知识页继承其书籍组原书位置，显式 null 表示根。删除文件夹将直接资料和子文件夹上移，不删除资料文件；同份资料在不同主题独立组织。组织信息由 `useWikiDocument` 直接传给资料栏，与正文共用自动保存、失败重试和审查保护，不参与图谱索引、不新增 SQLite 表。
 
+可选 `noResearchNote: true` 表示**研究笔记已删、主题保留**（工作台与订阅修复 A3）：此时 `doc` 只剩一个空段落，`head` 与 `materials` 原样保留；字段不存在即有研究笔记，新建主题不写它。删除（`services/topics/researchNote.ts` 的 `deleteResearchNote`）读盘上最新一版改写：先把正文 `[[book:<id>]]` 引用到、页头 `book_ids` 里还没有的资料并进 `book_ids`（去重；没有要并的就不动页头），否则清空正文会把只靠正文引用挂进来的资料从主题里带走；再清空 `doc`、打标记，写回并 `markUserEdit`。新建（`createResearchNote`）去掉标记，`doc` 换回新建主题同一份初始正文（`createTopic.initialTopicDoc`）。`wikiIndex` 把标记传播为 `WikiPage.noResearchNote`，是工作台与主标签的唯一判断来源。其他写入点（改状态、改 `book_ids`、放进 / 移出资料、主题改名、补块 id、审查拼块）都是整份信封展开后改一处写回，标记随之保留；研究笔记自动保存写主题前会读一次盘，盘上带标记而要写的这一版不带（挂载时读进来的旧正文）就不写、改用盘上那份当基线。Rust `validate_topic_document` 只校验必需字段，packages/core、packages/mcp 不解析主题 JSON，均不受影响。
+
 `wikiLink` 仍是行内节点：页面 `target` 保存完整 rel、`alias` 显示标题；原书 `target` 使用 `book:<id>`。可选 `bookId` 属性仅保存选取时的书籍上下文，缺省 null，不复制页面、不写入 `book_ids`。`wikiIndex` 直接从原生节点提取 `referenceBooks`（同一目标取首次带上下文的引用），正文原书目标保留在 `linkNames`，不计入悬空 wiki 链接；图谱从这些原书目标派生 link 边。删除／撤销正文引用会同步更新资料栏与图谱。书名分组属于视图投影，不落为 `materials.folders`。
 
 `nativeTopic.ts` 定义原生 envelope，`topicDocument.ts` 提供旧内容迁移与 schema 校验，`frontmatter.ts` 生成只读 Markdown 投影。索引摘要和链接使用投影，编辑保存和逐段审阅直接操作 JSON；磁盘读取、编辑归属和审阅快照均使用原始文件字符串。`frontmatter.ts` 解析为 `WikiMeta.bookIds`，`wikiIndex.ts` 传播为 `WikiPage.bookIds`；来源页既有的单值 `book_id` 及旧主题正文链接继续生效。一书多来源按完整索引派生，不将 `bookIdToSource` 的首项视作全部来源。关系图由主题的 `bookIds` 增加到原书的关联边。
@@ -36,6 +38,10 @@
   放进 / 移出只改 `book_ids`（移出顺手清 `materials.placements` 对应项），正文引用不动，所以还被正文引用的书移出后仍算在主题里。
 - **产出归属**：产出是 `输出/` 下的 Markdown，属于哪个主题只看它**有没有链接到那个主题页**（`topicOutputs` = 主题入链里 `type === 'output'` 的页），
   不另存归属字段。新建产出首行写 `[[主题标题]]`；删除主题时一并删除**只**链到这一个主题的产出（`exclusiveTopicOutputs`）。
+  在工作台删除单篇产出 = 删掉这个文件（`wiki_delete_file`，自带一次 git 提交），**不级联**：链到它的页面原样留着，链接变悬空。
+  产出的标题就是文件名，改名（`renameOutput`）= 以同内容建 `输出/{新名}.md` → 按 `backlinks` 逐页改写指向旧产出的链接
+  （口径同主题改名，某页失败跳过不回滚）→ 删旧文件；每步照 Rust 命令各自提交 git。只差大小写的改名不支持：`wiki_create_file`
+  靠 `symlink_metadata` 判重，大小写不敏感的盘上会报「已存在」而停下，但前端仍一律拒绝，不把数据安全押在文件系统上。
   主题改名时全库指向旧主题的链接（`[[…]]`、`[文字](路径.md)`、页头 `relations`、原生 wikiLink / link 标记）一起改写，产出归属随之保持。
 - **知识页归属（批 7）**：概念 / 实体属于哪份资料 = 与该资料内容总结直接相连（正文链接、relations、反链）∪ 页头 `book_ids` 写了这份资料
   （`services/wiki/bookKnowledge.ts` 的 `collectBookKnowledge`，资料没有内容总结时后者照样成立）。共享人数、主题用量（`buildKnowledgeUsage`）、
@@ -194,6 +200,7 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 | 画布（**已退役**，见下） | `canvas_clusters`、`canvas_nodes`、`canvas_edges`、`canvas_islands`、`canvas_node_sources`、`canvas_layout`、`canvas_materials`、`canvas_change_sets`、`canvas_change_ops`、`canvas_merge_suggestions`、`canvas_articles`、`cluster_merged_sources`、`cluster_embeddings`、`canvas_presentations` / `canvas_presentation_bindings` / `canvas_presentation_aspects`（大纲呈现元数据，v91，随大纲线 2026-08 底退役） |
 | 主题大纲（v90，**已退役**） | `outline_nodes`（议题/观点/材料三层，带画布投影映射两列）、`outline_links`（观点间的冲突/对比）、`outline_versions`（快照式版本，回滚 = 恢复快照）——随大纲线 2026-08 底退役，表保留无读写 |
 | 项目 | `projects`、`project_books`、`project_included_books`；`project_node_overrides`、`project_node_inclusions`、`synthesis_sources` 随老画布一并退役（只剩级联清理读写） |
+| 订阅 | `feeds`、`feed_items`（`status` = unseen / seen / saved / ignored / archived，`UNIQUE(feed_id, guid)` 去重；一个源**首次拉取**入库的条目直接写 `seen`，之后拉到的新条目才写 `unseen`——判定沿用 `fetchFeed` 的 `last_fetched_at IS NULL`，首次失败下次成功仍算首次；存量数据不迁移） |
 | 其他 | `topics`（旧书库分组，应用侧只在迁移横幅时只读，MCP 仍读；见上「主题书架合并后的口径」）、`transcript_segments`（转写）、`mm_book_status`（处理状态）、`settings` |
 
 **已退役表的口径（2026-08-23）**：老画布系统整体删除后，上面这一族表**结构与迁移历史原样保留、

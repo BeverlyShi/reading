@@ -157,6 +157,54 @@ describe('主题原生自动保存', () => {
     hook.unmount();
   });
 
+  it('研究笔记已删：挂载时读进来的旧正文迟到写回被挡住，标记不丢，改拿盘上那份当基线；之后改状态照常存', async () => {
+    mocks.files.set(rel, serializeNativeTopic(migrateTopicMarkdown(legacy)));
+    const hook = await open();
+    const doc = structuredClone(hook.result.current.document!);
+    doc.content![0].content = [{ type: 'text', text: '删之前没存上的字' }];
+    act(() => { hook.result.current.setDocument(doc); });
+    // 别处删了研究笔记（没经过作废保存）：盘上已经带标记
+    const deleted = serializeNativeTopic({
+      ...parseNativeTopic(mocks.files.get(rel)!)!, doc: { type: 'doc', content: [{ type: 'paragraph' }] }, noResearchNote: true,
+    });
+    mocks.files.set(rel, deleted);
+    mocks.writeFile.mockClear();
+
+    await act(async () => { vi.advanceTimersByTime(800); });
+    await act(async () => { await Promise.resolve(); });
+    expect(mocks.writeFile).not.toHaveBeenCalled();
+    expect(mocks.files.get(rel)).toBe(deleted);
+    expect(hook.result.current.content).toBe(deleted);
+    expect(hook.result.current.unsaved).toBe(false);
+    expect(hook.result.current.saveState).toBe('saved');
+
+    act(() => { hook.result.current.setStatus('已回答'); });
+    await act(async () => { expect(await hook.result.current.flush()).toBe(true); });
+    const saved = parseNativeTopic(mocks.files.get(rel)!)!;
+    expect(saved.noResearchNote).toBe(true);
+    expect(saved.doc).toEqual({ type: 'doc', content: [{ type: 'paragraph' }] });
+    expect(saved.head).toContain('status: 已回答');
+    hook.unmount();
+  });
+
+  it('adoptSavedContent：应用刚写下去的全文直接当基线并推审查快照，不再写一遍', async () => {
+    mocks.files.set(rel, serializeNativeTopic(migrateTopicMarkdown(legacy)));
+    const hook = await open();
+    const next = serializeNativeTopic({
+      ...parseNativeTopic(mocks.files.get(rel)!)!, doc: { type: 'doc', content: [{ type: 'paragraph' }] }, noResearchNote: true,
+    });
+    mocks.files.set(rel, next);
+    mocks.writeFile.mockClear();
+    act(() => { hook.result.current.adoptSavedContent(next); });
+    expect(hook.result.current.content).toBe(next);
+    expect(hook.result.current.document).toEqual({ type: 'doc', content: [{ type: 'paragraph' }] });
+    expect(hook.result.current.unsaved).toBe(false);
+    expect(mocks.review.noteUserSave).toHaveBeenCalledWith(next);
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(mocks.writeFile).not.toHaveBeenCalled();
+    hook.unmount();
+  });
+
   it('外部文件损坏后恢复为同一份合法原文，重新聚焦能恢复编辑', async () => {
     const original = serializeNativeTopic(migrateTopicMarkdown(legacy));
     mocks.files.set(rel, original);

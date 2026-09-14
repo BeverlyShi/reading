@@ -12,8 +12,10 @@
  * 整块，分屏时缩成 240 文字栏。非主题页局部关系图钉在最右；主题页合并到左侧资料 / 关系面板。
  *
  * 主题页（给了 left）是主题工作区（照原型 topic.js）：头部（head）横跨左栏与标签区；左栏 296 灰底；
- * 标签区不再套卡片，标签按「研究笔记 / 原文 · 书名 / 内容总结 · 书名 / 概念 · 名称」起名；
- * 主标签是研究笔记文档卡片，其余标签是 WikiDocCard，`book:<id>` 标签是原文卡片。
+ * 标签区不再套卡片，标签按「主题名 / 原文 · 书名 / 内容总结 · 书名 / 概念 · 名称」起名；
+ * 主标签是研究笔记文档卡片，其余标签是 WikiDocCard；`book:<id>` 标签里 article / pdf / epub 直接读（嵌入阅读器，
+ * 挂载上限与焦点口径见 originalTabs），转写稿与已删资料仍是原文卡片。研究笔记删掉之后（`page.noResearchNote`）
+ * 主标签照旧在，目录不出（没有正文可提取）。
  * 头部与左栏拿到一份 TopicWorkspace（开关标签、切左栏、目录开关），新建产出这类动作由调用方做完再回调。
  *
  * 右栏元信息跟着「聚焦栏当前标签」走；地图始终以主页面为 home，小窗与大窗共享同一探索状态。
@@ -46,8 +48,10 @@ import type { TopicWorkspace } from './topicWorkspace';
 import { usePageTabs } from './usePageTabs';
 import { useTabDrag, type TabDropTarget } from './useTabDrag';
 import { KnowledgeMap, type OutputMapContext } from './KnowledgeMap';
+import { canReadInTab, EmbeddedBookReader } from './EmbeddedBookReader';
+import { isFocusedTab, pickMountedOriginalTabs, touchRecentOriginals, visibleOriginalTabIds } from './originalTabs';
 import { useRelationMap } from './useRelationMap';
-import { WikiDocCard } from './WikiDocCard';
+import { WikiDocCard, type RenameOutput } from './WikiDocCard';
 import { typeDotClass } from './wikiVisuals';
 
 function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], seedIds: Iterable<string>): Set<string> {
@@ -67,9 +71,21 @@ function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], see
   return result;
 }
 
-/** `book:<id>` 标签：原文卡片（资料信息条 +「整屏阅读」+ 摘要） */
-function BookTabCard({ bookId, onFocusIn, onRead }: { bookId: string; onFocusIn: () => void; onRead: () => void }) {
+/**
+ * `book:<id>` 标签：article / pdf / epub 在标签里直接读（嵌入阅读器）；
+ * 转写稿与已不在资料库的书仍是原文卡片（资料信息条 +「整屏阅读」+ 摘要）
+ */
+function BookTabCard({ bookId, active, onFocusIn, onRead }: {
+  bookId: string;
+  /** 聚焦栏的当前标签就是它 */
+  active: boolean;
+  onFocusIn: () => void;
+  onRead: () => void;
+}) {
   const book = useBookStore(s => s.books.find(item => item.id === bookId));
+  if (book && canReadInTab(book.format)) {
+    return <EmbeddedBookReader bookId={bookId} active={active} onFocusIn={onFocusIn} onRead={onRead} />;
+  }
   return (
     <DocCardFrame label="原文" dataPeek={bookTabRel(bookId)} onFocusIn={onFocusIn}>
       {book
@@ -79,7 +95,7 @@ function BookTabCard({ bookId, onFocusIn, onRead }: { bookId: string; onFocusIn:
   );
 }
 
-export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap }: {
+export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput }: {
   page: WikiPage;
   /** 页面标题：进主题标签那一格（栏头撤了之后，标题只在标签上） */
   title: string;
@@ -104,6 +120,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   onOpenPage: (rel: string) => void;
   onOpenBook: (bookId: string) => void;
   beforeOpenMap?: () => Promise<void>;
+  /** 主题工作区：产出标签的标题框提交改名（编排在调用方） */
+  onRenameOutput?: RenameOutput;
 }) {
   // 恢复存下来的标签时拿它筛：删掉/改名的页面不该被恢复出来；原文标签的哨兵 rel 照认
   const pageExists = useCallback((rel: string) => bookIdOfTabRel(rel) !== null || index.byRel.has(rel), [index]);
@@ -119,6 +137,13 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const focusedRel = focused && !focused.main ? focused.rel : null;
   // 聚焦栏当前那一页；标签刚被关掉或页面悬空就退回主页
   const focusedPage = (focusedRel ? index.byRel.get(focusedRel) : null) ?? page;
+  // 原文标签按「最近激活」保活（口径见 originalTabs）：正在显示的提到最前，挂不挂阅读器按它挑
+  const visibleOriginals = visibleOriginalTabIds(state.panes, state.focusedPane).join('\n');
+  const [recentOriginals, setRecentOriginals] = useState<string[]>([]);
+  useEffect(() => {
+    if (!visibleOriginals) return;
+    setRecentOriginals(recent => touchRecentOriginals(recent, visibleOriginals.split('\n')));
+  }, [visibleOriginals]);
   // 主题标签那一栏：分屏后它可能站到右边，栏 id 不带方位，只能现问
   const mainPaneId = mainPane(state).id;
   // 主题标签恒是钉住的：正文里点链接一律开新标签，主题页永远不被换掉
@@ -255,6 +280,12 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
         for (const tab of pane.tabs) if (!tab.main && match(tab.rel)) dispatch({ type: 'close', tabId: tab.id });
       }
     },
+    closeRel: rel => {
+      if (tabs.enabled) dispatch({ type: 'closeRel', rel });
+    },
+    renameRel: (from, to) => {
+      if (tabs.enabled) dispatch({ type: 'renameRel', from, to });
+    },
     revealMaterials: () => {
       setTopicCollapsed(false);
       setTopicTab('materials');
@@ -284,7 +315,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                   relations={topicRelations}
                 />
                 <div className={cn('min-w-0', head ? 'px-4 pt-5 pb-[110px] sm:px-7' : 'px-4 pb-4 sm:px-6 sm:pb-6')}>
-                  <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outlineOpen={head ? outlineOpen : undefined}>
+                  <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outlineOpen={head ? outlineOpen && !page.noResearchNote : undefined}>
                     {body(onOpenPage)}
                   </TopicDocumentLayout>
                 </div>
@@ -332,9 +363,10 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     }
   }
 
-  /** 工作区标签的名字：研究笔记 / 原文 · 书名 / 内容总结 · 书名 / 概念 · 名称 / 实体 · 名称 / 产出标题 */
+  /** 工作区标签的名字：主题名（研究笔记）/ 原文 · 书名 / 内容总结 · 书名 / 概念 · 名称 / 实体 · 名称 / 产出标题 */
   const labelOf = (tab: PageTab): TabLabel | null => {
-    if (tab.main) return { title: '研究笔记' };
+    // 主标签与页头大标题同源，主题改名后跟着变；标签窄会截断，悬停看全名
+    if (tab.main) return { title, tooltip: title };
     const bookId = bookIdOfTabRel(tab.rel);
     if (bookId) {
       const book = books.find(item => item.id === bookId);
@@ -345,6 +377,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   };
 
   const split = state.panes.length > 1;
+  const mountedOriginals = pickMountedOriginalTabs(state.panes, recentOriginals);
   /** 右键菜单那一项：单栏时在右边分出一栏，已分屏时移到另一栏 */
   function splitOrMove(tabId: string) {
     const other = state.panes.find(pane => pane.id !== findTab(state, tabId)?.pane.id);
@@ -359,7 +392,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       bodyRef={documentScrollRef}
     >
       {left ? (
-        <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outlineOpen={outlineOpen}>
+        <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outlineOpen={outlineOpen && !page.noResearchNote}>
           {body(openInNewTab)}
         </TopicDocumentLayout>
       ) : (
@@ -432,17 +465,35 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 onForward={() => dispatch({ type: 'forward', tabId: pane.activeId })}
                 onClosePane={split ? () => dispatch({ type: 'closePane', pane: pane.id }) : undefined}
               />
-              <div className="flex-1 min-h-0">
+              <div className="relative flex-1 min-h-0">
                 {pane.tabs.map(tab => {
                   const bookId = bookIdOfTabRel(tab.rel);
                   const focusIn = () => dispatch({ type: 'focusPane', pane: pane.id });
                   const locate = state.anchor?.rel === tab.rel
                     ? { blockId: state.anchor.blockId, seq: state.anchor.seq }
                     : undefined;
+                  const isActive = tab.id === pane.activeId;
+                  const keptOriginal = !isActive && !!bookId && mountedOriginals.has(tab.id);
                   return (
-                    <div key={tab.id} hidden={tab.id !== pane.activeId} className="h-full">
+                    // 保活中的隐藏原文标签不能 display:none：阅读器容器会量到 0，EPUB 按 0 宽重排、存错位置
+                    <div
+                      key={tab.id}
+                      hidden={keptOriginal ? undefined : !isActive}
+                      className={keptOriginal ? 'absolute inset-0' : 'h-full'}
+                      style={keptOriginal ? { visibility: 'hidden' } : undefined}
+                      inert={keptOriginal || undefined}
+                      aria-hidden={keptOriginal || undefined}
+                    >
                       {tab.main ? mainCard : bookId ? (
-                        <BookTabCard bookId={bookId} onFocusIn={focusIn} onRead={() => onOpenBook(bookId)} />
+                        // 超出保活上限的隐藏原文标签不挂阅读器（卸载即存进度），切回来重新挂上、从存下的进度续读
+                        mountedOriginals.has(tab.id) && (
+                          <BookTabCard
+                            bookId={bookId}
+                            active={isFocusedTab(state, tab.id)}
+                            onFocusIn={focusIn}
+                            onRead={() => onOpenBook(bookId)}
+                          />
+                        )
                       ) : left ? (
                         <WikiDocCard
                           rel={tab.rel}
@@ -466,7 +517,9 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                           locate={locate}
                           onLocated={() => dispatch({ type: 'clearAnchor' })}
                           startEditing={!!tab.startEditing}
+                          focusTitle={!!tab.focusTitle}
                           onStartedEditing={() => dispatch({ type: 'clearStartEditing', tabId: tab.id })}
+                          onRenameOutput={onRenameOutput}
                         />
                       ) : (
                         <PeekColumn

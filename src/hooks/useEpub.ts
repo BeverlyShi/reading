@@ -100,6 +100,16 @@ export function useEpub(
   const renditionRef   = useRef<any>(null);
   const bookRef        = useRef<any>(null);
   const initialCfiRef  = useRef(initialCfi);
+  // 初始位置在这本书首次 display 之前跟随传入的最新值，调 display 那一刻起冻结：
+  // 新实例（整屏 / 移栏重挂）的首次渲染可能早于旧实例卸载时补存进度，定死在首次渲染会从旧位置开始。
+  // 换 source 算另一本书，重新跟随。
+  const displayStartedRef = useRef(false);
+  const displaySourceRef  = useRef(source);
+  if (displaySourceRef.current !== source) {
+    displaySourceRef.current = source;
+    displayStartedRef.current = false;
+  }
+  if (!displayStartedRef.current) initialCfiRef.current = initialCfi;
   const onMouseMoveRef = useRef(onIframeMouseMove);
   onMouseMoveRef.current = onIframeMouseMove;
   const onSelectedRef = useRef(onSelected);
@@ -143,6 +153,8 @@ export function useEpub(
         if (!container || !r) return;
         const finalW = container.offsetWidth;
         const finalH = container.offsetHeight;
+        // 容器被 display:none 藏起时量到 0：按 0 排版没有意义，还会把位置排跑偏
+        if (finalW <= 0 || finalH <= 0) return;
         const mgr = (r as any).manager;
         if (mgr) mgr._stageSize = undefined;
         r.resize(finalW, finalH);
@@ -341,6 +353,7 @@ export function useEpub(
         });
 
         // Try to display at saved CFI; if it's corrupted/invalid, degrade to book start
+        displayStartedRef.current = true;
         try {
           await rendition.display(initialCfiRef.current ?? undefined);
         } catch (err) {
@@ -383,6 +396,8 @@ export function useEpub(
 
             const finalW = container.offsetWidth;
             const finalH = container.offsetHeight;
+            // 同上：量到 0 直接跳过，不清 _stageSize、不 resize、不 display
+            if (finalW <= 0 || finalH <= 0) return;
 
             // Force-clear _stageSize so manager.resize() always proceeds and
             // updates viewSettings.width — even when the window returns to a

@@ -21,8 +21,20 @@ const state = vi.hoisted(() => ({
   })(),
   confirm: vi.fn(async () => false),
   markOpened: vi.fn(),
+  enterReading: vi.fn(),
   loadBooks: vi.fn(async () => {}),
 }));
+
+// 进入阅读的副作用：透传真实实现（照样落到 markOpened），只多记一笔调用
+vi.mock('@/services/library/enterReading', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/services/library/enterReading')>();
+  return {
+    enterReading: (bookId: string) => {
+      state.enterReading(bookId);
+      actual.enterReading(bookId);
+    },
+  };
+});
 
 vi.mock('@/stores/wikiStore', () => ({
   useWikiStore: Object.assign(
@@ -141,6 +153,7 @@ beforeEach(() => {
   state.error = null;
   state.confirm.mockReset().mockResolvedValue(false);
   state.markOpened.mockReset();
+  state.enterReading.mockReset();
   state.loadBooks.mockClear();
   useAppTopBarStore.setState({ immersive: false, actionsSlot: null });
   useTopicPinsStore.setState({ pins: { '/wiki': [TOPIC] }, topicsOpen: true });
@@ -258,6 +271,14 @@ describe('左侧主导航', () => {
     fireEvent.click(pinned());
     await screen.findByText(`学习主题详情 ${TOPIC}`);
     expect(state.confirm).not.toHaveBeenCalled();
+  });
+
+  it('阅读原文走共用的进入阅读副作用（与嵌入阅读器同一处），标记打开过', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByText('打开学习主题'));
+    fireEvent.click(screen.getByText('阅读原文'));
+    await waitFor(() => expect(state.enterReading).toHaveBeenCalledExactlyOnceWith('book-1'));
+    expect(state.markOpened).toHaveBeenCalledWith('book-1');
   });
 
   it('阅读器面包屑「全部资料」跳到全部资料那一层', async () => {

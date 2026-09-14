@@ -821,6 +821,34 @@ function withBlockId(extension: AnyExtension): AnyExtension {
   });
 }
 
+// ── 空段落 ────────────────────────────────────────────────────────────────
+
+/**
+ * 空段落的落盘沿用官方 paragraph：一串连续空段落里，第一个写空串（前后的分隔凑成两个空行，读回来就是一个空段落），
+ * 第二个起写单独一段 `&nbsp;`。这里只补读的那一半。
+ */
+const EMPTY_PARAGRAPH_MARKDOWN = '&nbsp;';
+
+/**
+ * 整段只有一个 `&nbsp;`（允许首尾空白，也认字面的 U+00A0）。官方 paragraph 解析时本来会把它还原成空段落，
+ * 但它只认纯文本 token，而 `&nbsp;` 先被 wikiRawInline 收成了原样节点，那条识别就落空了——
+ * 空行读回来成了一格格代码底色的 `&nbsp;`。所以在整篇解析完之后补认一遍。
+ */
+function isEmptyParagraphMarker(node: JSONContent): boolean {
+  const content = node.content;
+  if (node.type !== 'paragraph' || !Array.isArray(content) || content.length === 0) return false;
+  let text = '';
+  for (const child of content) {
+    if (child.marks?.length) return false;
+    if (child.type === 'wikiRawInline') text += String(child.attrs?.raw ?? '');
+    else if (child.type === 'text') text += child.text ?? '';
+    else return false;
+  }
+  // 不用 trim()：它连 U+00A0 一起剥掉
+  const core = text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+  return core === EMPTY_PARAGRAPH_MARKDOWN || core === '\u00A0';
+}
+
 /** StarterKit 原样用，只把段落与标题换成带块 id 的那两个 */
 const WikiStarterKit = StarterKit.extend({
   addExtensions() {
@@ -873,6 +901,8 @@ function getManager(): MarkdownManager {
 /** markdown → 编辑器文档（正文，不含 frontmatter） */
 export function markdownToDoc(markdown: string): JSONContent {
   const doc = unnestBlockIds(getManager().parse(markdown), true);
+  // 只认顶层段落：列表项、引用块、表格里的 `&nbsp;` 仍按原样节点保留
+  doc.content = doc.content?.map(node => (isEmptyParagraphMarker(node) ? { ...node, content: [] } : node));
   // 空 markdown 会解析成没有子节点的 doc；补一个段落才能显示占位提示并承接光标。
   if (!doc.content?.length) doc.content = [{ type: 'paragraph' }];
   return doc;

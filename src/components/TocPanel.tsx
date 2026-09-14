@@ -26,9 +26,14 @@ interface TocPanelProps {
   activeHref: string | null;
   onSelect: (href: string) => void;
   onClose: () => void;
+  /**
+   * 定位在阅读器容器内（容器须 relative），而不是贴着视口右上角的统一顶栏弹出。
+   * 嵌入阅读器用：≡ 按钮在它自己的顶部工具行里，面板跟着落在正文区右上角。
+   */
+  contained?: boolean;
 }
 
-export function TocPanel({ toc, activeHref, onSelect, onClose }: TocPanelProps) {
+export function TocPanel({ toc, activeHref, onSelect, onClose, contained = false }: TocPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null);
 
   // 自动滚动到当前章节
@@ -68,7 +73,8 @@ export function TocPanel({ toc, activeHref, onSelect, onClose }: TocPanelProps) 
       data-wheel-passthrough
       className={cn(
         // ≡ 按钮在统一顶栏右侧，面板跟着从右边弹出
-        'fixed right-2 top-[46px] z-30 w-[300px] flex flex-col',
+        contained ? 'absolute right-2 top-2 max-h-[calc(100%-16px)]' : 'fixed right-2 top-[46px]',
+        'z-30 w-[300px] flex flex-col',
         'rounded-2xl border border-white/20 shadow-2xl overflow-hidden',
         'bg-background/55 backdrop-blur-2xl backdrop-saturate-150',
         'animate-in fade-in slide-in-from-top-2 duration-150 ease-out',
@@ -83,7 +89,7 @@ export function TocPanel({ toc, activeHref, onSelect, onClose }: TocPanelProps) 
       {/* 原生滚动容器：max-height 作用于容器自身，溢出即滚动。
           不用 base-ui ScrollArea —— 其 viewport 为 height:100%，
           父级仅有 max-height 时百分比高度无法解析，溢出不触发滚动。 */}
-      <div className="overflow-y-auto overscroll-contain max-h-[calc(100vh-102px)] py-2">
+      <div className={cn('overflow-y-auto overscroll-contain py-2', contained ? 'min-h-0' : 'max-h-[calc(100vh-102px)]')}>
         {toc.length > 0
           ? <TocItems items={toc} depth={0} activeHref={activeHref} onSelect={onSelect} onClose={onClose} />
           : <p className="px-4 py-3 text-xs text-muted-foreground">暂无目录</p>

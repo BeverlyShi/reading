@@ -4,6 +4,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { AlertTriangle } from 'lucide-react';
 import { PdfPage } from './PdfPage';
+import { findPdfPage } from './findPdfPage';
 import { parsePosition, formatPagePosition } from '@/types/reader';
 import type { ReaderHandle } from '@/types/reader';
 import type { Book } from '@/types/book';
@@ -104,7 +105,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
       initialPositionApplied.current = true;
       // Small delay so page placeholder divs exist in DOM
       setTimeout(() => {
-        document.getElementById(`pdf-page-${parsed.page}`)?.scrollIntoView({ block: 'start' });
+        findPdfPage(scrollRef.current, parsed.page)?.scrollIntoView({ block: 'start' });
       }, 100);
     }, [pdfDoc, book.progress?.cfiPosition]);
 
@@ -149,7 +150,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
       jumpTo: async (position: string) => {
         const parsed = parsePosition(position);
         if (parsed.type !== 'page') return;
-        const el = document.getElementById(`pdf-page-${parsed.page}`);
+        const el = findPdfPage(scrollRef.current, parsed.page);
         el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         handlePageVisible(parsed.page);
       },

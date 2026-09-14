@@ -19,6 +19,28 @@
 
 **已知的下一批要正面处理的**：① 跨 1024px 宽窄切换会换掉正文子树的父节点，EPUB 会重挂重排；② 允许分栏后正文标签若能移栏，正文同样换父节点——大概率要 portal 或把正文固定挂在一处；③ 左栏收展本身就在改正文宽度，EPUB 重新分页的防抖要先验。
 
+## 嵌入模式（2026-09-14，原文在主题标签里直接读 · 批 B1）
+
+**用途**：主题工作区点资料的「原文」，标签里直接显示阅读器正文，不再是「整屏阅读」信息卡。`ReaderPage` 传 `embedded={{ onOpenFullScreen }}`（类型 `ReaderEmbedded`，`src/types/reader.ts`）即进入嵌入模式；不传就是整屏，行为不变。只覆盖 article / pdf / epub，transcript 仍走 `TranscriptReaderPage`。使用方是主题工作区的「原文」标签（批 B2，`src/components/wiki/EmbeddedBookReader.tsx`；挂载上限、active 与整屏往返口径见 state-navigation「主题工作区」）。
+
+与整屏的差异：
+
+- **不沉浸**：`useReaderChrome({ immersiveEnabled: false })`，`immersive` 恒为 false，EPUB 点正文中间的切换、`setImmersive(true)` 都无效。`EpubReaderView` 同步全局 `appTopBarStore.immersive` 的 effect 在嵌入时整个跳过，卸载也不复位——嵌入的阅读器不许动 App 顶栏。
+- **Esc 不离开**：`useKeyboardShortcuts({ embedded: true })` 的 Esc 链只剩「关选区条 / 气泡 → 关目录」，不退沉浸、不调 `shell.onClose`（调用方仍传一个空操作 shell，双保险）。这条 Esc 在 window 捕获阶段处理，用掉了就截断传播，承载页的 Esc 收不到；没东西可关就放行。键盘翻页仍只在 `active` 为真时生效，由承载页按标签焦点传。
+- **工具按钮位置**：整屏时 EPUB 的目录 / 设置、文章的设置 portal 进 App 统一顶栏的 `actionsSlot`；嵌入时一律不 portal，渲染在阅读器自己的顶部工具行 `EmbeddedToolbar`（钉在容器顶上、不随正文滚）右侧，最右是「整屏阅读 ↗」（ghost / sm）。EPUB 目录浮层 `TocPanel contained` 定位在正文区容器内（absolute），不再贴视口右上角。设置抽屉（Sheet）仍是全屏遮罩式弹出，与整屏一致。
+- **资料信息条**：`BookInfoBar`（`src/components/materials/`）= 格式色块 + 标题 +「来源域名 · 格式 · N月N日加入」，两种排法：`card`（浅底两行，右侧可挂动作，原文卡片 `BookOriginalBody` 也用它）与 `inline`（单行各自截断）。文章放进 `ArticleReader` 的 `header` 插槽（card，随正文滚）；PDF / EPUB / 纯文本放工具行左侧（inline）。
+- **「整屏阅读」先写进度**：工具行按钮接 `vm.openFullScreen`（`useReaderPage`），先 `flush` 两条防抖进度再调 `embedded.onOpenFullScreen`。
+- 「无法打开此书」兜底页在嵌入时不给「返回」钮（没有这一屏可离开）。
+- **进入阅读的副作用**：`enterReading(bookId)`（`src/services/library/enterReading.ts`，目前只有「标记打开过」）。整屏由 App 的 `openBookFromSidebar` 在导航前调；嵌入由 `useEnterReadingOnce` 在书进 store 后调一次，同一实例同一本书不重复。转写未完成的 toast、书籍空间的保存守门属于入口门槛，不在共用函数里。
+
+**进度共用**：没有「当前书」单例，整屏与嵌入读写同一份 `bookStore.saveProgress`，打开时都从 `book.progress` 恢复。两条防抖落库（EPUB 的 `useSaveProgress`、PDF / 文章的 `useNonEpubProgress`，均 2s）**卸载时若还有没到期的那一笔就立刻写**，以卸载时的最新位置为准；没有待写的不写。切走标签 / 关掉整屏的 2s 内翻的那几页不再丢，整屏阅读器同样受益。两个 hook 都返回 `flush`：清掉防抖计时器、立刻写掉没到期的那一笔，没有待写就不写，写掉后卸载不会再写第二次。嵌入的「整屏阅读」先 flush 再离开，`saveProgress` 同步先改内存，整屏阅读器首次渲染就读到最新位置。先改内存意味着库里暂时还是旧值：`bookStore` 记下没写完的进度写库，`loadBooks` 整份重读书单前先等它们落定（写失败也不挡读），否则从整屏返回主题时 `WikiPage` 挂载重读，可能读到写入前的旧进度并盖回内存（EPUB 写完库不再改内存，旧值会被防抖写回库）。
+
+**多实例与隐藏**（批 B2b）：主题工作区可能同时挂着好几个阅读器（保活、分屏），也可能在同一次提交里卸载旧实例、挂上新实例（进整屏、移栏重挂）。
+
+- **EPUB 拦 0 尺寸**：`useEpub` 两处尺寸监听（独立 ResizeObserver、`handleWindowResize`）量到宽或高 `<= 0` 直接跳过——不清 `_stageSize`、不 `resize`、不 `display`。容器被 display:none 藏起时按 0 排版会把位置排跑偏。承载方保活隐藏时也改用 visibility 保留布局（见 state-navigation「主题工作区」）。
+- **EPUB 初始位置跟随到首次 display**：`initialCfiRef` 在这本书首次 `rendition.display` 之前每次渲染跟随传入的 `initialCfi`，调 display 那一刻起冻结；换 `source` 算另一本书，重新跟随。新实例的首次渲染早于旧实例卸载时补存进度，定死在首次渲染会从旧位置开始。
+- **PDF 按页查找限定在自己容器里**：恢复初始位置与 `jumpTo` 用 `findPdfPage(scrollRef.current, n)`（`src/components/PdfReader/findPdfPage.ts`）只在自己的滚动容器里找 `pdf-page-N`。全局 `getElementById` 在两份 PDF 同挂时会拿到别人的同号页，停在第 1 页再把第 1 页存成进度。
+
 ## 在哪里
 
 | 文件 | 职责 |

@@ -391,6 +391,13 @@ describe('buildWikiIndex · 一行摘要', () => {
     expect(summaryOf(index)).toBe('真正的第一段在这里。');
   });
 
+  it('跳过开头的空段落占位（`&nbsp;` 与不换行空格），取到正文那句', async () => {
+    const index = await buildWikiIndex(memoryPorts({
+      'concepts/概念.md': page('', ['&nbsp;', '', '&nbsp; ^ab12cd', '', '\u00a0', '', '空段落后面的正文。'].join('\n')),
+    }));
+    expect(summaryOf(index)).toBe('空段落后面的正文。');
+  });
+
   it('没有正文就是空串，改一页后摘要跟着变', async () => {
     const index = await buildWikiIndex(memoryPorts({ 'concepts/概念.md': page('', '# 只有标题') }));
     expect(summaryOf(index)).toBe('');

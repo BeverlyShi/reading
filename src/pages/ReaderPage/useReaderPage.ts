@@ -17,12 +17,13 @@ import type { SelectionParams } from '@/types/translation';
 import { findActiveHref, findChapterLabel } from './helpers';
 import { buildGlass } from './glass';
 import type { ReaderViewModel } from './viewTypes';
-import type { ReaderShell } from '@/types/reader';
+import type { ReaderEmbedded, ReaderShell } from '@/types/reader';
 import { useReaderChrome } from './hooks/useReaderChrome';
 import { useBubbleActions } from './hooks/useBubbleActions';
 import { useReaderReconcile } from './hooks/useReaderReconcile';
 import { useCoverPhase } from './hooks/useCoverPhase';
 import { useSaveProgress } from './hooks/useSaveProgress';
+import { useEnterReadingOnce } from './hooks/useEnterReadingOnce';
 
 export interface UseReaderPageParams {
   bookId: string;
@@ -31,6 +32,8 @@ export interface UseReaderPageParams {
   shell: ReaderShell;
   /** 正文是不是屏幕上当前这一页；false 时 Esc 让给标签页（默认 true） */
   active?: boolean;
+  /** 嵌入模式（见 ReaderEmbedded）；不传 = 整屏阅读 */
+  embedded?: ReaderEmbedded;
 }
 
 /**
@@ -41,7 +44,7 @@ export interface UseReaderPageParams {
  * → useEpub → useBubbleActions/useReaderReconcile（把 epub 句柄当入参传入）。
  * 打乱顺序会静默改变 effect 执行时序或触发 TDZ。
  */
-export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, active = true }: UseReaderPageParams): ReaderViewModel {
+export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, active = true, embedded }: UseReaderPageParams): ReaderViewModel {
   const { onClose } = shell;
   const book         = useBookStore(s => s.books.find(b => b.id === bookId));
   const saveProgress = useBookStore(s => s.saveProgress);
@@ -60,7 +63,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, act
   const [nonEpubProgress, setNonEpubProgress] = useState(0);
   const [nonEpubCurPage,  setNonEpubCurPage]  = useState(1);
 
-  const { handleProgress: saveNonEpubProgress } = useNonEpubProgress(book);
+  const { handleProgress: saveNonEpubProgress, flush: flushNonEpubProgress } = useNonEpubProgress(book);
 
   const handleNonEpubProgress = useCallback((position: string, pct: number) => {
     setNonEpubProgress(pct);
@@ -70,13 +73,14 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, act
   }, [saveNonEpubProgress]);
 
   // ── Reader chrome：沉浸 / 悬浮导航 / 边缘翻页按钮（须在 useEpub 之前）──────
+  // 嵌入模式不沉浸：EPUB 点正文中间、Esc 链都经这里，关掉即全部失效
   const {
     immersive, setImmersive, toggleImmersive,
     navVisible, showNav, scheduleHide,
     leftBtnVisible, rightBtnVisible,
     showLeftBtn, hideLeftBtn, showRightBtn, hideRightBtn,
     handleIframeMouseMove,
-  } = useReaderChrome();
+  } = useReaderChrome({ immersiveEnabled: !embedded });
 
   // ── Translation store ───────────────────────────────────────────────────
   const {
@@ -238,7 +242,14 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, act
   }, [location?.cfi, onLocationChange]);
 
   // ── Save progress (debounced) ─────────────────────────────────────────────
-  useSaveProgress({ location, bookId, chapterLabel, saveProgress });
+  const { flush: flushEpubProgress } = useSaveProgress({ location, bookId, chapterLabel, saveProgress });
+
+  // 嵌入模式「整屏阅读」：先写掉待写进度（saveProgress 同步先改内存），整屏阅读器首次渲染就读到最新位置
+  const openFullScreen = useCallback(() => {
+    flushEpubProgress();
+    flushNonEpubProgress();
+    embedded?.onOpenFullScreen();
+  }, [flushEpubProgress, flushNonEpubProgress, embedded]);
 
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
   useKeyboardShortcuts({
@@ -247,7 +258,11 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, act
     immersive, setImmersive,
     bubble, closeBubble,
     active,
+    embedded: !!embedded,
   });
+
+  // ── 进入阅读的副作用：整屏在 App 导航前做过，嵌入的在这里补一次 ─────────────
+  useEnterReadingOnce(bookId, !!embedded, !!book);
 
   // ── Reader 自愈层：滚轮拦截 + resize 遮罩 + 列宽自愈（依赖 useEpub 产出）────
   const { isResizing } = useReaderReconcile({
@@ -255,7 +270,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, act
   });
 
   return {
-    book: book!, bookMissing: !book, bookId, shell, chatCanvasScope, source,
+    book: book!, bookMissing: !book, bookId, shell, embedded, openFullScreen, chatCanvasScope, source,
     readerSettings, updateSettings,
     fontFamily, fontSize, handleFontFamily, handleFontSize,
     settingsOpen, setSettingsOpen, apiKeyDraft, setApiKeyDraft, proxyTokenDraft, setProxyTokenDraft,
