@@ -165,6 +165,13 @@ describe('feed_items 读写', () => {
     expect(added).toBe(1);
     expect(dbExecute.mock.calls[0][0]).toContain('INSERT OR IGNORE INTO feed_items');
     expect(dbExecute.mock.calls[0][1][2]).toBe('g1');
+    // 状态默认 unseen，走参数不写死在 SQL 里
+    expect(dbExecute.mock.calls[0][1][9]).toBe('unseen');
+  });
+
+  it('insertItemsIgnore 可指定入库状态（首次拉取写 seen）', async () => {
+    await insertItemsIgnore('f1', items, 'seen');
+    expect(dbExecute.mock.calls.map(call => call[1][9])).toEqual(['seen', 'seen']);
   });
 
   it('没有条目时连库都不碰', async () => {

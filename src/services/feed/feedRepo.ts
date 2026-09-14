@@ -245,8 +245,13 @@ export async function listDueFeeds(now: number): Promise<Feed[]> {
 /**
  * 批量入库，重复条目直接忽略——去重靠 UNIQUE(feed_id, guid)，不在应用层比对（技术方案 §三）。
  * 返回真正新增的条数（红点与「今日新增 N」都看它）。
+ * status 默认 unseen；首次拉取传 seen——刚关注的源带进来的历史文章不算「有更新」。
  */
-export async function insertItemsIgnore(feedId: string, items: ParsedItem[]): Promise<number> {
+export async function insertItemsIgnore(
+  feedId: string,
+  items: ParsedItem[],
+  status: FeedItemStatus = 'unseen',
+): Promise<number> {
   if (!isTauri() || !items.length) return 0;
   const db = await getDb();
   const now = Date.now();
@@ -256,9 +261,9 @@ export async function insertItemsIgnore(feedId: string, items: ParsedItem[]): Pr
     const res = await db.execute(
       `INSERT OR IGNORE INTO feed_items
          (id, feed_id, guid, title, link, summary, content_html, published_at, fetched_at, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unseen')`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [crypto.randomUUID(), feedId, item.guid, item.title, item.link, item.summary,
-       item.contentHtml, item.publishedAt, now],
+       item.contentHtml, item.publishedAt, now, status],
     );
     added += res.rowsAffected;
   }

@@ -251,7 +251,6 @@ function PageHeader({ page, names, onOpenPage }: {
   return (
     <div>
       <h1 className={page.type === 'question' ? 'text-2xl font-semibold leading-snug break-words' : 'text-xl font-bold leading-snug break-words'}>{page.title}</h1>
-      {page.type === 'question' && page.summary && <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{page.summary}</p>}
       <PageMeta page={page} names={names} onOpenPage={onOpenPage} />
     </div>
   );
@@ -277,7 +276,6 @@ function TopicNoteHeader({ page, index }: { page: WikiPage; index: WikiIndex }) 
         {outputs > 0 && <span className={CHIP}>{outputs} 篇产出</span>}
         {edited && <span className="text-[11px] text-muted-foreground">{edited}编辑</span>}
       </div>
-      {page.summary && <p className="-mt-2 mb-5 text-sm leading-relaxed text-muted-foreground">{page.summary}</p>}
     </div>
   );
 }
