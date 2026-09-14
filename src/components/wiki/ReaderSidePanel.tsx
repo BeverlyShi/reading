@@ -2,7 +2,7 @@
  * ReaderSidePanel — 阅读器左栏「相关知识」（阅读器三栏 · 批 2）
  *
  * 与主题工作台的 TopicSidePanel 同一张皮：sidebar 底色、右边一条 1px 分隔线、展开 288 收起 48。
- * 列的是这本书的内容总结 / 概念 / 实体，点一条不再进单页预览——外壳把它在阅读区开成一个标签，
+ * 列的是这本书的内容总结 / 摘录 / 概念 / 实体，点一条不再进单页预览——外壳把它在阅读区开成一个标签，
  * 已经开着的那条在列表里高亮。
  *
  * 收起状态全局只记一个值（不按书分），默认收起：打开一本书首先是要读它，正文宽度优先。
@@ -85,7 +85,7 @@ export function ReaderSidePanel({ bookId, collapsed, onCollapsedChange, onOpenPa
                     {groups.map(group => (
                       <section key={group.label} aria-label={group.label}>
                         <h3 className="mb-1 px-1 text-xs font-medium text-muted-foreground">{group.label} <span className="tabular-nums">{group.pages.length}</span></h3>
-                        {group.pages.length === 0 ? <p className="px-1 py-2 text-xs leading-relaxed text-muted-foreground">{group.type === 'source' ? '这份资料还没有整理成内容总结。' : `暂无直接关联的${group.label}。`}</p> : group.pages.map(page => (
+                        {group.pages.length === 0 ? <p className="px-1 py-2 text-xs leading-relaxed text-muted-foreground">{group.type === 'source' ? '这份资料还没有整理成内容总结。' : group.type === 'excerpt' ? '还没有摘录，选中原文点「摘录」即可加入。' : `暂无直接关联的${group.label}。`}</p> : group.pages.map(page => (
                           <Button
                             key={page.rel}
                             variant="ghost"

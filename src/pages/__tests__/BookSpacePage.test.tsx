@@ -98,6 +98,7 @@ const files: Record<string, string> = {
   'sources/来源一.md': '---\nbook_id: a\n---\n[[共享概念]] [[共享实体]]',
   'sources/来源二.md': '---\nbook_id: a\n---\n[[共享概念]]',
   'sources/另一本来源.md': '---\nbook_id: b\n---\n[[共享概念]] [[共享实体]]',
+  'excerpts/第一本书.md': '---\nbook_id: a\n---\n\n划下的一段 ^k3f9a2',
   'concepts/共享概念.md': '[[二跳概念]]',
   'concepts/反向概念.md': '[[来源二]]',
   'concepts/二跳概念.md': '正文',
@@ -196,11 +197,12 @@ describe('所在主题行', () => {
 });
 
 describe('左栏', () => {
-  it('原文 / 内容总结 / 概念 / 实体，组标题带计数，被多个主题使用的条目带共享人数', async () => {
+  it('原文 / 内容总结 / 摘录 / 概念 / 实体，组标题带计数，被多个主题使用的条目带共享人数', async () => {
     render(<Space />);
     expect(tree().getByRole('button', { name: '原文' })).toBeInTheDocument();
     expect(tree().getByRole('button', { name: '内容总结 · 来源一' })).toHaveAttribute('aria-current', 'page');
     expect(tree().getByRole('button', { name: '内容总结 · 来源二' })).toBeInTheDocument();
+    expect(tree().getByRole('button', { name: '摘录' })).toHaveAttribute('data-tree-rel', 'excerpts/第一本书.md');
 
     const concepts = tree().getByRole('group', { name: '概念' });
     expect(concepts.firstElementChild).toHaveTextContent('概念2');
@@ -216,8 +218,9 @@ describe('左栏', () => {
     await waitFor(() => expect(screen.getByTestId('wiki-document')).toHaveTextContent('concepts/共享概念.md'));
   });
 
-  it('没有来源页：内容总结写「未收录」、行尾「写一篇」可点，两组都是暂无', () => {
+  it('没有来源页：内容总结写「未收录」、行尾「写一篇」可点，两组都是暂无；没有摘录就不占一行', () => {
     render(<Space bookId="empty" />);
+    expect(tree().queryByRole('button', { name: '摘录' })).not.toBeInTheDocument();
     const row = tree().getByRole('button', { name: /^内容总结 · 未收录/ });
     expect(row).toBeEnabled();
     expect(row).toHaveTextContent('写一篇');
@@ -229,9 +232,9 @@ describe('左栏', () => {
     const a = collectBookKnowledge(state.index, 'a');
     const b = collectBookKnowledge(state.index, 'b');
     expect(a[0].pages.map(page => page.rel)).toEqual(['sources/来源一.md', 'sources/来源二.md']);
-    expect(a[1].pages.map(page => page.title).sort()).toEqual(['共享概念', '反向概念']);
-    expect(a[1].pages.find(page => page.title === '共享概念')).toBe(b[1].pages[0]);
-    expect(a[2].pages[0]).toBe(b[2].pages[0]);
+    expect(a[2].pages.map(page => page.title).sort()).toEqual(['共享概念', '反向概念']);
+    expect(a[2].pages.find(page => page.title === '共享概念')).toBe(b[2].pages[0]);
+    expect(a[3].pages[0]).toBe(b[3].pages[0]);
   });
 });
 

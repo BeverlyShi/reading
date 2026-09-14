@@ -1,4 +1,4 @@
-import { Bookmark, X, RotateCcw } from 'lucide-react';
+import { Quote, X, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { calcPosition } from '@/lib/bubblePosition';
@@ -108,10 +108,10 @@ function ResultBody({
 // ── SaveAction ────────────────────────────────────────────────────────────────
 function SaveAction({ savedId, onSave }: { savedId: string | null; onSave: () => void }) {
   return savedId ? (
-    <span className="text-[11px] text-muted-foreground">已收藏</span>
+    <span className="text-[11px] text-muted-foreground">已加入摘录</span>
   ) : (
     <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px] gap-1" onClick={onSave}>
-      <Bookmark className="h-3 w-3" />收藏
+      <Quote className="h-3 w-3" />存为摘录
     </Button>
   );
 }

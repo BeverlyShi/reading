@@ -18,7 +18,7 @@ import { useMemo, useState, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BookOpen, ChevronRight, Download, File, FileText, Folder, FolderInput, FolderPlus, Library, Lightbulb, Link2,
-  LogOut, MoreHorizontal, PenLine, Pencil, Pin, Plus, Trash2, Upload, User,
+  LogOut, MoreHorizontal, PenLine, Pencil, Pin, Plus, Quote, Trash2, Upload, User,
 } from 'lucide-react';
 import { useCardDrag } from '@/hooks/useCardDrag';
 import { cn } from '@/lib/utils';
@@ -262,7 +262,7 @@ export function TopicMaterialsRail({
       .map(rel => index.byRel.get(rel))
       .filter((topic): topic is WikiPage => topic !== undefined);
     const tabRel = bookTabRel(bookId);
-    const [sources, concepts, entities] = open ? collectBookKnowledge(index, bookId) : [];
+    const [sources, excerpts, concepts, entities] = open ? collectBookKnowledge(index, bookId) : [];
     const hasSummary = (index.bookIdToSources.get(bookId) ?? []).some(rel => index.byRel.has(rel));
     const canNewSummary = !!book && !!onNewSummary && !hasSummary;
     const canNewKnowledge = !!book && !!onNewKnowledge;
@@ -341,7 +341,7 @@ export function TopicMaterialsRail({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        {open && sources && concepts && entities && (
+        {open && sources && excerpts && concepts && entities && (
           <div className={KIDS}>
             {others.length > 0 && (
               <div className={ALSO}>
@@ -374,6 +374,16 @@ export function TopicMaterialsRail({
             ) : (
               <TreeNode disabled icon={<File aria-hidden="true" className="size-3.5 shrink-0" />} label="内容总结 · 未收录" />
             )}
+            {excerpts.pages.map(excerpt => (
+              <TreeNode
+                key={excerpt.rel}
+                active={focusedRel === excerpt.rel}
+                icon={<Quote aria-hidden="true" className={KID_ICON} />}
+                label={excerpts.pages.length > 1 ? `摘录 · ${excerpt.title}` : '摘录'}
+                treeRel={excerpt.rel}
+                onClick={() => onOpenPage(excerpt.rel)}
+              />
+            ))}
             {concepts.pages.map(concept => knowledgeNode(concept, Lightbulb, '概念'))}
             {entities.pages.map(entity => knowledgeNode(entity, User, '实体'))}
             {(onNewSummary || onNewKnowledge) && (

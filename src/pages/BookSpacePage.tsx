@@ -12,7 +12,7 @@
  */
 
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
-import { ArrowLeft, ChevronRight, FileText, FolderPlus, Lightbulb, Plus, User } from 'lucide-react';
+import { ArrowLeft, ChevronRight, FileText, FolderPlus, Lightbulb, Plus, Quote, User } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { useBookStore } from '@/stores/bookStore';
@@ -95,11 +95,11 @@ export function BookSpacePage({
     return () => { mounted.current = false; };
   }, []);
 
-  const [sources, concepts, entities] = useMemo(() => collectBookKnowledge(index, bookId), [index, bookId]);
+  const [sources, excerpts, concepts, entities] = useMemo(() => collectBookKnowledge(index, bookId), [index, bookId]);
   const usage = useMemo(() => buildKnowledgeUsage(index), [index]);
   const names = useMemo(() => buildNameIndex(index), [index]);
   // 本资料自己的知识页：卡片正文里点到它们就在左栏里切，不离开资料页
-  const ownRels = useMemo(() => new Set([...sources.pages, ...concepts.pages, ...entities.pages].map(page => page.rel)), [sources, concepts, entities]);
+  const ownRels = useMemo(() => new Set([...sources.pages, ...excerpts.pages, ...concepts.pages, ...entities.pages].map(page => page.rel)), [sources, excerpts, concepts, entities]);
   const topics = useMemo(() => (buildBookTopicIndex(index).get(bookId) ?? [])
     .map(rel => index.byRel.get(rel))
     .filter((page): page is WikiIndexPage => page !== undefined), [index, bookId]);
@@ -349,6 +349,16 @@ export function BookSpacePage({
                 label={ready ? '内容总结 · 未收录' : '内容总结'}
               />
             )}
+            {ready && excerpts.pages.map(page => (
+              <TreeNode
+                key={page.rel}
+                active={activeRel === page.rel}
+                icon={<Quote aria-hidden="true" className="size-[15px] shrink-0 text-muted-foreground" />}
+                label={excerpts.pages.length > 1 ? `摘录 · ${page.title}` : '摘录'}
+                treeRel={page.rel}
+                onClick={() => void selectPage(page.rel)}
+              />
+            ))}
             {knowledgeGroup(concepts, 'concept', Lightbulb)}
             {knowledgeGroup(entities, 'entity', User)}
             {!root ? <p className="px-1.5 py-3 text-xs text-muted-foreground">尚未设置知识库目录，仍可阅读原文。</p>

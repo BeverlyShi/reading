@@ -57,7 +57,7 @@ import { typeDotClass } from './wikiVisuals';
 function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], seedIds: Iterable<string>): Set<string> {
   const seeds = new Set(seedIds);
   const result = new Set(seeds);
-  const allowed = new Set(['source', 'concept', 'entity', 'book']);
+  const allowed = new Set(['source', 'excerpt', 'concept', 'entity', 'book']);
   for (const edge of graph.edges) {
     if (seeds.has(edge.source)) {
       const node = graph.nodes.find(candidate => candidate.id === edge.target);

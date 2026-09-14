@@ -11,6 +11,7 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { AlertTriangle } from 'lucide-react';
 import { useBookStore } from '@/stores/bookStore';
 import { useTranslationStore } from '@/stores/translationStore';
+import { useSaveExcerpt } from '@/hooks/useSaveExcerpt';
 import { isTauri } from '@/services/env';
 import { getExtension } from '@/services/fileService';
 import { translate } from '@/services/translationService';
@@ -51,8 +52,9 @@ export function TranscriptReaderPage({
   const book = useBookStore(s => s.books.find(b => b.id === bookId));
   const saveProgress = useBookStore(s => s.saveProgress);
 
-  // BEV-218②：划词翻译（复用 ReaderPage 的选区→操作条→气泡 那套，store/组件全复用）
-  const { bubble, setBubble, closeBubble, apiKey, loadApiKey, save: saveTranslation } = useTranslationStore();
+  // BEV-218②：划词翻译与摘录（复用 ReaderPage 的选区→操作条→气泡 那套，store/组件全复用）
+  const { bubble, setBubble, closeBubble, apiKey, loadApiKey } = useTranslationStore();
+  const saveExcerpt = useSaveExcerpt();
   const rootRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => { void loadApiKey(); }, [loadApiKey]);
 
@@ -92,37 +94,23 @@ export function TranscriptReaderPage({
     }
   }, [apiKey, bubble.selectedText, bubble.contextSentence, setBubble]);
 
+  // 转写稿没有 CFI（红线②），摘录条目因此不带位置行
   const handleActionBarSave = useCallback(async () => {
     if (!book || !bubble.selectedText) return;
-    const isWord = bubble.selectedText.trim().length <= 4;
-    try {
-      await saveTranslation({
-        bookId: book.id,
-        sourceText: bubble.selectedText,
-        targetText: '',
-        contextSentence: bubble.contextSentence,
-        cfiPosition: undefined, // transcript 不存 CFI
-        highlightType: isWord ? 'word' : 'sentence',
-        isFlashcard: true,
-      });
-    } catch { /* ignore */ }
+    await saveExcerpt({ bookId: book.id, bookTitle: book.title, text: bubble.selectedText });
     closeBubble();
-  }, [book, bubble.selectedText, bubble.contextSentence, saveTranslation, closeBubble]);
+  }, [book, bubble.selectedText, saveExcerpt, closeBubble]);
 
   const handleSaveTranslation = useCallback(async () => {
     if (!bubble.result || !book) return;
-    const isWord = bubble.selectedText.trim().length <= 4;
-    const t = await saveTranslation({
+    const saved = await saveExcerpt({
       bookId: book.id,
-      sourceText: bubble.selectedText,
-      targetText: bubble.result.translation,
-      contextSentence: bubble.contextSentence,
-      cfiPosition: undefined,
-      highlightType: isWord ? 'word' : 'sentence',
-      isFlashcard: isWord,
+      bookTitle: book.title,
+      text: bubble.selectedText,
+      translation: bubble.result.translation,
     });
-    setBubble({ savedId: t.id });
-  }, [bubble, book, saveTranslation, setBubble]);
+    if (saved) setBubble({ savedId: saved.blockId });
+  }, [bubble, book, saveExcerpt, setBubble]);
 
   const handleRetryTranslation = useCallback(async () => {
     if (!bubble.selectedText || !apiKey) return;
