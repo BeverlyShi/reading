@@ -52,7 +52,7 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
         <EmbeddedToolbar
           info={book.format === 'article' ? undefined : <BookInfoBar book={book} variant="inline" />}
           actions={articleSettings || undefined}
-          onOpenFullScreen={embedded.onOpenFullScreen}
+          onOpenFullScreen={vm.openFullScreen}
         />
       ) : (
         topBarSlot && articleSettings && createPortal(articleSettings, topBarSlot)

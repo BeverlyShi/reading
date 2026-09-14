@@ -110,6 +110,8 @@ export function usePageTabs(mainRel: string, options?: PageTabsOptions): PageTab
     if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        // 弹层（抽屉 / 菜单 / 对话框）已经拿这次 Esc 关了自己（Radix 先 preventDefault 再关），不再连带关标签
+        if (e.defaultPrevented) return;
         // 编辑器里的 Esc 是收菜单/退选区，让给它
         if (isEditableTarget(e)) return;
         const tab = focusedTab(state);

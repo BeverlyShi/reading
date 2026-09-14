@@ -63,7 +63,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, act
   const [nonEpubProgress, setNonEpubProgress] = useState(0);
   const [nonEpubCurPage,  setNonEpubCurPage]  = useState(1);
 
-  const { handleProgress: saveNonEpubProgress } = useNonEpubProgress(book);
+  const { handleProgress: saveNonEpubProgress, flush: flushNonEpubProgress } = useNonEpubProgress(book);
 
   const handleNonEpubProgress = useCallback((position: string, pct: number) => {
     setNonEpubProgress(pct);
@@ -242,7 +242,14 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, act
   }, [location?.cfi, onLocationChange]);
 
   // ── Save progress (debounced) ─────────────────────────────────────────────
-  useSaveProgress({ location, bookId, chapterLabel, saveProgress });
+  const { flush: flushEpubProgress } = useSaveProgress({ location, bookId, chapterLabel, saveProgress });
+
+  // 嵌入模式「整屏阅读」：先写掉待写进度（saveProgress 同步先改内存），整屏阅读器首次渲染就读到最新位置
+  const openFullScreen = useCallback(() => {
+    flushEpubProgress();
+    flushNonEpubProgress();
+    embedded?.onOpenFullScreen();
+  }, [flushEpubProgress, flushNonEpubProgress, embedded]);
 
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
   useKeyboardShortcuts({
@@ -263,7 +270,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, act
   });
 
   return {
-    book: book!, bookMissing: !book, bookId, shell, embedded, chatCanvasScope, source,
+    book: book!, bookMissing: !book, bookId, shell, embedded, openFullScreen, chatCanvasScope, source,
     readerSettings, updateSettings,
     fontFamily, fontSize, handleFontFamily, handleFontSize,
     settingsOpen, setSettingsOpen, apiKeyDraft, setApiKeyDraft, proxyTokenDraft, setProxyTokenDraft,

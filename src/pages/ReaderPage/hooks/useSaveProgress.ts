@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { BookProgress } from '@/types/book';
 import type { EpubLocation } from '@/hooks/useEpub';
 
@@ -36,4 +36,15 @@ export function useSaveProgress(params: {
   }, [location, bookId, saveProgress, chapterLabel]);
 
   useEffect(() => () => { pendingRef.current?.(); }, []);
+
+  /** 立刻写掉没到期的那一笔（进整屏前用）；没有待写就什么都不做，写掉后卸载也不会再写 */
+  const flush = useCallback(() => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    pendingRef.current?.();
+  }, []);
+
+  return { flush };
 }

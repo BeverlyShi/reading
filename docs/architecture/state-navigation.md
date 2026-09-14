@@ -222,11 +222,19 @@
   - **保活上限**（`originalTabs.ts` 纯函数）：各栏正在显示的原文标签必挂；另按「最近激活」（`touchRecentOriginals`，外壳 state 维护）
     保活隐藏的原文标签，总数上限 `max(2, 正在显示的原文标签数)`（`pickMountedOriginalTabs`）。超出的隐藏原文标签不渲染阅读器，卸载时
     阅读器立即存进度，切回来重新挂载、从 `book.progress` 续读。非原文标签照旧全部保活。
+  - **隐藏方式**：保活中的隐藏原文标签不用 `hidden`（display:none），容器改为 `absolute inset-0` + 内联 `visibility: hidden` + `inert` +
+    `aria-hidden`（标签内容区容器 `relative`、无内边距，与当前标签的 `h-full` 同尺寸）。原因：display:none 时阅读器容器量到 0×0，
+    EPUB 的尺寸监听会按 0 宽重排再 display，位置跑偏，2s 后还把错位置存盘。保留布局只藏起来，尺寸不变、点不到也聚焦不到、读屏跳过。
+    当前标签、非原文标签、超出上限不挂阅读器的原文标签仍用 `hidden`。
   - **整屏往返**：App 只渲染导航栈顶，进整屏时 `WikiPage` 整个卸载，返回时重挂、从 localStorage 恢复标签后阅读器才挂上，读的是整屏卸载时刚存的进度。
-    为此 `bookStore.saveProgress` 改为先改内存再落库（主题索引有缓存，标签恢复可能早于落库回来）。
+    为此 `bookStore.saveProgress` 改为先改内存再落库（主题索引有缓存，标签恢复可能早于落库回来）。进整屏前，嵌入阅读器的「整屏阅读」先写掉
+    没到期的防抖进度再导航（`vm.openFullScreen`，见 reader「嵌入模式」），整屏阅读器首次渲染就读到最新位置。
   - **Esc**：嵌入阅读器在 window **捕获阶段**处理 Esc，关了选区条 / 气泡 / 目录就 `stopPropagation`，工作区的 Esc（关聚焦栏当前未钉住的标签）
     收不到这一次；没东西可关就放行，原文标签上的 Esc 与其他标签一致（关掉它）。整屏阅读器的 Esc 链不变。
-  - 移栏会换父节点，阅读器随之重挂（进度已存，续读位置不丢，但 EPUB 要重新分页）。
+    工作区的 Esc 遇到 `e.defaultPrevented` 也让路：谁先用掉这次 Esc 并 `preventDefault`，工作区就不再关标签。另外，项目的抽屉 / 菜单 /
+    对话框底座是 Base UI（`src/components/ui/*`），其 `useDismiss` 在 document 冒泡阶段关掉弹层后 `stopPropagation`，这次 Esc 本就到不了
+    工作区在 window 上的监听——弹层开着按 Esc 只关弹层。
+  - 移栏会换父节点，阅读器随之重挂（旧实例卸载时补存进度，新实例的 EPUB 在首次 display 前跟随最新进度，续读位置不丢，但要重新分页）。
 
 ### 订阅
 

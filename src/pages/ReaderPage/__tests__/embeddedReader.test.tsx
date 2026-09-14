@@ -55,6 +55,8 @@ function makeVm(format: 'epub' | 'pdf' | 'article', overrides: Partial<ReaderVie
     nonEpubCurPage: 1,
     handleNonEpubProgress: vi.fn(),
     handleSelected: vi.fn(),
+    // 真实的 openFullScreen 先 flush 进度再调 embedded.onOpenFullScreen（见 progressFlush.test）；视图层只管接到按钮上
+    openFullScreen: () => overrides.embedded?.onOpenFullScreen(),
     ...overrides,
   } as unknown as ReaderViewModel;
 }

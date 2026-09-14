@@ -465,15 +465,25 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 onForward={() => dispatch({ type: 'forward', tabId: pane.activeId })}
                 onClosePane={split ? () => dispatch({ type: 'closePane', pane: pane.id }) : undefined}
               />
-              <div className="flex-1 min-h-0">
+              <div className="relative flex-1 min-h-0">
                 {pane.tabs.map(tab => {
                   const bookId = bookIdOfTabRel(tab.rel);
                   const focusIn = () => dispatch({ type: 'focusPane', pane: pane.id });
                   const locate = state.anchor?.rel === tab.rel
                     ? { blockId: state.anchor.blockId, seq: state.anchor.seq }
                     : undefined;
+                  const isActive = tab.id === pane.activeId;
+                  const keptOriginal = !isActive && !!bookId && mountedOriginals.has(tab.id);
                   return (
-                    <div key={tab.id} hidden={tab.id !== pane.activeId} className="h-full">
+                    // 保活中的隐藏原文标签不能 display:none：阅读器容器会量到 0，EPUB 按 0 宽重排、存错位置
+                    <div
+                      key={tab.id}
+                      hidden={keptOriginal ? undefined : !isActive}
+                      className={keptOriginal ? 'absolute inset-0' : 'h-full'}
+                      style={keptOriginal ? { visibility: 'hidden' } : undefined}
+                      inert={keptOriginal || undefined}
+                      aria-hidden={keptOriginal || undefined}
+                    >
                       {tab.main ? mainCard : bookId ? (
                         // 超出保活上限的隐藏原文标签不挂阅读器（卸载即存进度），切回来重新挂上、从存下的进度续读
                         mountedOriginals.has(tab.id) && (

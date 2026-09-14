@@ -59,6 +59,15 @@ export function useNonEpubProgress(book: Book | undefined) {
     pendingRef.current?.();
   }, []);
 
+  /** 立刻写掉没到期的那一笔（进整屏前用）；没有待写就什么都不做，写掉后卸载也不会再写 */
+  const flush = useCallback(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    pendingRef.current?.();
+  }, []);
+
   const initialPosition = book?.progress?.cfiPosition ?? null;
-  return { handleProgress, initialPosition };
+  return { handleProgress, initialPosition, flush };
 }

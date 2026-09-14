@@ -19,6 +19,7 @@ export interface ReaderViewModel {
   bookId: string;
   shell: ReaderShell;               // 阅读器外壳：离开这一屏（Esc / 打不开书的兜底返回）
   embedded?: ReaderEmbedded;        // 嵌入模式：有值时工具按钮与信息条进阅读器自己的顶部工具行
+  openFullScreen: () => void;       // 嵌入模式「整屏阅读」：先写掉待写进度，再调 embedded.onOpenFullScreen
   chatCanvasScope?: CanvasScope;
   source: ParseSource | null;       // epub 打不开时 index 走「无法打开此书」兜底
 

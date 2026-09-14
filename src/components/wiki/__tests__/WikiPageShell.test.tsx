@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, cleanup, render, screen, fireEvent, within } from '@testing-library/react';
+import { act, cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { useEffect } from 'react';
 import type { KnowledgeMapProps, OutputMapContext } from '../KnowledgeMap';
 
@@ -712,6 +712,60 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).toBeInTheDocument();
   });
 
+  it('隐藏标签的藏法：保活中的原文保留布局只藏起来（不 hidden、不可交互、读屏跳过），超出上限的原文与知识页照旧 hidden', async () => {
+    shellBooks.books = [
+      { id: 'b1', title: 'EPUB 书', format: 'epub', createdAt: 1 },
+      { id: 'b2', title: 'PDF 书', format: 'pdf', createdAt: 1 },
+      { id: 'b3', title: '网页文章', format: 'article', createdAt: 1 },
+    ];
+    await renderWorkspace();
+    for (const name of ['开概念', '开原文', '开原文2', '开原文3']) {
+      fireEvent.click(screen.getByRole('button', { name }));
+    }
+    const readerOf = (id: string) => screen.getAllByTestId('embedded-reader').find(el => el.dataset.book === id)!;
+    const panelOf = (el: HTMLElement) => el.closest('article')!.parentElement!;
+
+    const current = panelOf(readerOf('b3'));
+    const kept = panelOf(readerOf('b2'));
+    // 标签内容区里一个标签一个容器，顺序同标签条：主题、概念、b1、b2、b3
+    const panels = [...current.parentElement!.children] as HTMLElement[];
+    expect(pageTabTexts()[2]).toContain('EPUB 书');
+    const [, concept, evicted] = panels;
+
+    expect(kept.hidden).toBe(false);
+    expect(kept.style.visibility).toBe('hidden');
+    expect(kept).toHaveAttribute('inert');
+    expect(kept).toHaveAttribute('aria-hidden', 'true');
+    expect(within(kept).getByTestId('embedded-reader')).toBeInTheDocument();
+
+    expect(current.hidden).toBe(false);
+    expect(current.style.visibility).toBe('');
+    expect(current).not.toHaveAttribute('inert');
+    expect(current).not.toHaveAttribute('aria-hidden');
+
+    expect(evicted.hidden).toBe(true);
+    expect(within(evicted).queryByTestId('embedded-reader')).not.toBeInTheDocument();
+
+    expect(concept.querySelector(`[data-peek="${CONCEPT}"]`)).toBeInTheDocument();
+    expect(concept.hidden).toBe(true);
+
+    // 两个阅读器同时挂着，按角色只找得到正在显示的那个
+    expect(screen.getByRole('article', { name: '原文' })).toBe(current.firstElementChild);
+  });
+
+  it('Esc 已被弹层用掉（defaultPrevented）：工作区不关标签；普通 Esc 照旧关', async () => {
+    await renderWorkspace();
+    fireEvent.click(screen.getByRole('button', { name: '开概念' }));
+    const consume = (event: KeyboardEvent) => { if (event.key === 'Escape') event.preventDefault(); };
+    document.addEventListener('keydown', consume);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    document.removeEventListener('keydown', consume);
+    expect(pageTabTexts()).toEqual(['久期是什么', '概念 · 某个概念']);
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(pageTabTexts()).toEqual(['久期是什么']);
+  });
+
   it('原文标签随标签布局存盘，从阅读器返回重开主题时恢复回来', async () => {
     await renderWorkspace();
     fireEvent.click(screen.getByRole('button', { name: '开原文' }));
@@ -904,6 +958,16 @@ describe('WikiPageShell · 标签拖动 · 分屏 · 右键菜单', () => {
     const disabled = main.filter(item => item.getAttribute('data-disabled') !== null).map(item => item.textContent);
     // 主题标签本来就钉着，那一项显示「取消钉住」但点不动；它自己就是本页，也没有「在本页打开」
     expect(disabled).toEqual(['关闭', '取消钉住', '在右侧分屏打开', '在本页打开']);
+  });
+
+  it('右键菜单开着按 Esc：只收起菜单，标签一个不少', async () => {
+    await renderWithTabs();
+    const before = tabsByPane();
+    openMenu(/某个概念/);
+    // 标签右键菜单是 Base UI：它在 document 冒泡阶段拿 Esc 关自己并截断传播，工作区收不到这一次
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryAllByRole('menuitem')).toHaveLength(0));
+    expect(tabsByPane()).toEqual(before);
   });
 
   it('「在本页打开」整页跳到那一页，卡片里不再有栏头按钮', async () => {

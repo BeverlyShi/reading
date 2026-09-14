@@ -49,7 +49,7 @@ export function EpubReaderView({ vm }: ReaderViewProps) {
         <EmbeddedToolbar
           info={<BookInfoBar book={book} variant="inline" />}
           actions={<EpubTopBarActions vm={vm} />}
-          onOpenFullScreen={embedded.onOpenFullScreen}
+          onOpenFullScreen={vm.openFullScreen}
         />
       ) : (
         // 顶栏动作：目录 + 设置，投进 App 统一顶栏的动作区
