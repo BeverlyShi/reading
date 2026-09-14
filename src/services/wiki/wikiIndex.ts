@@ -166,6 +166,8 @@ function summaryFromBody(body: string): string {
   for (const raw of body.split(/\r?\n/)) {
     const line = stripBlockId(raw.trim()).trim();
     if (!line || SUMMARY_SKIP.test(line)) continue;
+    // 空段落占位（`&nbsp;` 或字面不换行空格）不是正文
+    if (line === '&nbsp;' || line === '\u00a0') continue;
     const text = line
       // `[[页|别名]]` 显示别名，`[[页#^id]]` / `[[页]]` 显示页名
       .replace(/\[\[([^[\]]+)\]\]/g, (_, inner: string) => {

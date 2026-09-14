@@ -301,3 +301,41 @@ describe('打开即编辑（一次性意图）', () => {
     expect(focusedTab(reopened)).not.toHaveProperty('startEditing');
   });
 });
+
+describe('按页关标签（closeRel）', () => {
+  it('关掉所有栏里当前页是它的标签：落点照 close，被关空的栏收掉，其余标签不动', () => {
+    const opened = start({ type: 'open', rel: A });
+    const first = idOf(opened, A);
+    // 第一个标签跳到 C 之后再开 A 是个新标签；分屏后第一个标签后退回 A——两栏里各有一个 A
+    const reopened = run(opened, { type: 'navigate', tabId: first, rel: C }, { type: 'open', rel: A }, { type: 'open', rel: B });
+    const second = idOf(reopened, A);
+    const split = run(reopened, { type: 'split', tabId: second, side: 'right' });
+    const s = run(split, { type: 'activate', pane: split.panes[0].id, tabId: first }, { type: 'back', tabId: first });
+    expect(rels(s, 0)).toEqual([MAIN, A, B]);
+    expect(rels(s, 1)).toEqual([A]);
+
+    const next = tabsReducer(s, { type: 'closeRel', rel: A });
+    expect(next.panes).toHaveLength(1);
+    expect(rels(next, 0)).toEqual([MAIN, B]);
+    expect(activeTab(next, next.panes[0].id)?.rel).toBe(B);
+    expect(next.focusedPane).toBe(next.panes[0].id);
+    expect(next.closed.map(tab => tab.rel)).toEqual([A, A]);
+  });
+
+  it('单栏里等同 close；没有匹配、宿主页、标签历史里的旧 rel 都原样返回', () => {
+    const s = start({ type: 'open', rel: A }, { type: 'open', rel: B }, { type: 'open', rel: C });
+    const onA = run(s, { type: 'activate', pane: s.panes[0].id, tabId: idOf(s, A) });
+    const byRel = tabsReducer(onA, { type: 'closeRel', rel: A });
+    expect(byRel).toEqual(tabsReducer(onA, { type: 'close', tabId: idOf(onA, A) }));
+    expect(activeTab(byRel, byRel.panes[0].id)?.rel).toBe(B);
+
+    expect(tabsReducer(onA, { type: 'closeRel', rel: 'concepts/不在.md' })).toBe(onA);
+    expect(tabsReducer(onA, { type: 'closeRel', rel: MAIN })).toBe(onA);
+
+    const tabB = idOf(byRel, B);
+    const walked = run(byRel, { type: 'navigate', tabId: tabB, rel: A }, { type: 'back', tabId: tabB });
+    const kept = tabsReducer(walked, { type: 'closeRel', rel: A });
+    expect(kept).toBe(walked);
+    expect(kept.panes[0].tabs.find(tab => tab.id === tabB)?.history).toEqual([B, A]);
+  });
+});

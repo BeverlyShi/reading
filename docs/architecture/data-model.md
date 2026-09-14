@@ -36,6 +36,7 @@
   放进 / 移出只改 `book_ids`（移出顺手清 `materials.placements` 对应项），正文引用不动，所以还被正文引用的书移出后仍算在主题里。
 - **产出归属**：产出是 `输出/` 下的 Markdown，属于哪个主题只看它**有没有链接到那个主题页**（`topicOutputs` = 主题入链里 `type === 'output'` 的页），
   不另存归属字段。新建产出首行写 `[[主题标题]]`；删除主题时一并删除**只**链到这一个主题的产出（`exclusiveTopicOutputs`）。
+  在工作台删除单篇产出 = 删掉这个文件（`wiki_delete_file`，自带一次 git 提交），**不级联**：链到它的页面原样留着，链接变悬空。
   主题改名时全库指向旧主题的链接（`[[…]]`、`[文字](路径.md)`、页头 `relations`、原生 wikiLink / link 标记）一起改写，产出归属随之保持。
 - **知识页归属（批 7）**：概念 / 实体属于哪份资料 = 与该资料内容总结直接相连（正文链接、relations、反链）∪ 页头 `book_ids` 写了这份资料
   （`services/wiki/bookKnowledge.ts` 的 `collectBookKnowledge`，资料没有内容总结时后者照样成立）。共享人数、主题用量（`buildKnowledgeUsage`）、

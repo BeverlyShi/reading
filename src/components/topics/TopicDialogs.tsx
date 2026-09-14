@@ -227,6 +227,38 @@ export function DeleteTopicDialog({ target, busy, onOpenChange, onConfirm }: {
   );
 }
 
+/** 删除工作台里的一篇产出：只删这个文件，链到它的页面不跟着改 */
+export function DeleteOutputDialog({ target, busy, onOpenChange, onConfirm }: {
+  /** 待删产出与链到它的页面数（去重、不含它自己）；null = 不开 */
+  target: { title: string; backlinks: number } | null;
+  busy: boolean;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <AlertDialog open={target !== null} onOpenChange={open => { if (!busy) onOpenChange(open); }}>
+      <AlertDialogContent className={cn(DIALOG, 'w-[440px] max-w-[calc(100%-2rem)] data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-[440px]')}>
+        <AlertDialogTitle className={TITLE}>删除产出「{target ? truncateTitle(target.title, 18) : ''}」？</AlertDialogTitle>
+        <AlertDialogDescription className={SUB}>
+          {'删除后无法在应用里恢复。'}
+          {target && target.backlinks > 0 && `有 ${target.backlinks} 个页面链接到它，删除后这些链接会失效。`}
+        </AlertDialogDescription>
+        <div className={FOOT}>
+          <AlertDialogCancel variant="ghost" className={GHOST} disabled={busy}>取消</AlertDialogCancel>
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={onConfirm}
+            className={DANGER}
+          >
+            {busy ? '删除中…' : '删除'}
+          </Button>
+        </div>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
 // ── 旧分组迁移 ──────────────────────────────────────────────────────────────
 
 export function MigrateGroupsDialog({ open, groups, onOpenChange, onConfirm }: {

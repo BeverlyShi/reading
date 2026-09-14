@@ -87,9 +87,10 @@ beforeEach(() => {
 });
 
 describe('工作台组', () => {
-  it('研究笔记、各产出、新建产出；研究笔记在看主标签时高亮', () => {
+  it('研究笔记行显示主题名（悬停看全名）、各产出、新建产出；研究笔记在看主标签时高亮', () => {
     const { props, view } = renderRail({ focusedRel: null });
-    const note = screen.getByRole('button', { name: '研究笔记' });
+    const note = screen.getByRole('button', { name: '主题' });
+    expect(note).toHaveAttribute('title', '主题');
     expect(note).toHaveAttribute('aria-current', 'page');
     fireEvent.click(note);
     expect(props.onOpenNote).toHaveBeenCalledOnce();
@@ -100,8 +101,30 @@ describe('工作台组', () => {
     expect(props.onNewOutput).toHaveBeenCalledOnce();
 
     view.rerender(<TopicMaterialsRail {...props} focusedRel="输出/稿一.md" />);
-    expect(screen.getByRole('button', { name: '研究笔记' })).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('button', { name: '主题' })).not.toHaveAttribute('aria-current');
     expect(screen.getByRole('button', { name: '稿一' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('主题改名后研究笔记行跟着变', () => {
+    const { props, view } = renderRail();
+    view.rerender(<TopicMaterialsRail {...props} page={{ ...props.page, title: '改过名的主题' }} />);
+    expect(screen.getByRole('button', { name: '改过名的主题' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '主题' })).not.toBeInTheDocument();
+  });
+
+  it('产出行「⋯」本批只有删除，交给调用方；研究笔记行没有「⋯」；不给回调就不出', async () => {
+    const onDeleteOutput = vi.fn();
+    const { props, view } = renderRail({ onDeleteOutput });
+    expect(screen.getAllByRole('button', { name: /^产出操作：/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: '产出操作：稿一' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['删除']);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '删除' }));
+    expect(onDeleteOutput).toHaveBeenCalledWith(expect.objectContaining({ rel: '输出/稿一.md', title: '稿一' }));
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+
+    view.rerender(<TopicMaterialsRail {...props} onDeleteOutput={undefined} />);
+    expect(screen.queryByRole('button', { name: /^产出操作：/ })).not.toBeInTheDocument();
   });
 });
 
@@ -163,7 +186,7 @@ describe('资料组', () => {
     renderRail({ focusedRel: 'book:book-1' });
     fireEvent.click(screen.getByRole('button', { name: '资料：第一本' }));
     expect(within(material('第一本')).getByRole('button', { name: '原文' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('button', { name: '研究笔记' })).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('button', { name: '主题' })).not.toHaveAttribute('aria-current');
   });
 
   it('「⋯」菜单：打开原文 / 资料页 / 引用到文章 / 移到文件夹… / 从本主题移出，底部说明删除资料去哪做', async () => {

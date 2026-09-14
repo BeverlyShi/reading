@@ -14,6 +14,8 @@ export interface TopicWorkspace {
   openNote: () => void;
   /** 关掉 rel 命中的全部标签（主标签除外） */
   closeTabs: (match: (rel: string) => boolean) => void;
+  /** 页面已删：关掉所有栏里当前页是它的标签（窄屏没有标签，什么都不做） */
+  closeRel: (rel: string) => void;
   /** 左栏切到「资料」并展开 */
   revealMaterials: () => void;
   /** 聚焦栏当前那一页；正停在研究笔记时为 null */

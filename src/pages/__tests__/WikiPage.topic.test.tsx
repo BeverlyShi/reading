@@ -42,7 +42,7 @@ const state = vi.hoisted(() => {
     editorProps: vi.fn(),
     readingProps: vi.fn(), materialsProps: vi.fn(), focusedRel: null as string | null,
     onImportConsumed: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn(),
-    toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
+    toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn(), dismiss: vi.fn() }),
     books: [] as Book[],
     calls: [] as string[],
     refreshTree: vi.fn(async () => { state.calls.push('refreshTree'); }),
@@ -56,9 +56,9 @@ const state = vi.hoisted(() => {
     deleteFile: vi.fn(async () => { state.calls.push('deleteFile'); }),
     discardWikiWrites: vi.fn(async () => { state.calls.push('discardWikiWrites'); }),
     workspace: {
-      openPeek: vi.fn(), openNote: vi.fn(), closeTabs: vi.fn(), revealMaterials: vi.fn(),
+      openPeek: vi.fn(), openNote: vi.fn(), closeTabs: vi.fn(), closeRel: vi.fn(), revealMaterials: vi.fn(),
       activeRel: null, outlineOpen: false, toggleOutline: vi.fn(),
-    } as unknown as TopicWorkspace & Record<'openPeek' | 'openNote' | 'closeTabs' | 'revealMaterials' | 'toggleOutline', ReturnType<typeof vi.fn>>,
+    } as unknown as TopicWorkspace & Record<'openPeek' | 'openNote' | 'closeTabs' | 'closeRel' | 'revealMaterials' | 'toggleOutline', ReturnType<typeof vi.fn>>,
   };
 });
 
@@ -135,6 +135,7 @@ vi.mock('@/components/wiki/TopicMaterialsRail', () => ({
     onRemoveBook?: (bookId: string) => void;
     onNewSummary?: (bookId: string) => void;
     onNewKnowledge?: (kind: 'concept' | 'entity', bookId: string) => void;
+    onDeleteOutput?: (output: { rel: string; title: string }) => void;
   }) => {
     state.materialsProps(props);
     return (
@@ -142,6 +143,7 @@ vi.mock('@/components/wiki/TopicMaterialsRail', () => ({
         <button onClick={() => props.onRemoveBook?.('existing')}>移出资料</button>
         <button onClick={() => props.onNewSummary?.('existing')}>写内容总结</button>
         <button onClick={() => props.onNewKnowledge?.('concept', 'existing')}>新建概念</button>
+        <button onClick={() => props.onDeleteOutput?.({ rel: '输出/稿一.md', title: '稿一' })}>删除产出</button>
       </>
     );
   },
@@ -180,6 +182,8 @@ beforeEach(() => {
   state.onOpenBook.mockReset();
   state.toast.mockReset();
   state.toast.error.mockReset();
+  state.toast.success.mockReset();
+  state.toast.dismiss.mockReset();
   state.doc.setStatus.mockReset();
   state.books = [];
   state.calls = [];
@@ -192,7 +196,7 @@ beforeEach(() => {
   state.linkKnowledgeToBook.mockResolvedValue(true);
   state.unlinkKnowledgeFromBook.mockClear();
   state.dialogProps.mockReset();
-  for (const fn of ['openPeek', 'openNote', 'closeTabs', 'revealMaterials', 'toggleOutline'] as const) state.workspace[fn].mockReset();
+  for (const fn of ['openPeek', 'openNote', 'closeTabs', 'closeRel', 'revealMaterials', 'toggleOutline'] as const) state.workspace[fn].mockReset();
   localStorage.clear();
   useTopicPinsStore.setState({ pins: {}, topicsOpen: false });
 });
@@ -487,6 +491,98 @@ describe('WikiPage · 主题工作区资料', () => {
     expect(state.discardWikiWrites).toHaveBeenCalledWith(state.root, '输出/未命名产出.md');
     expect(state.calls.indexOf('discardWikiWrites')).toBeGreaterThan(-1);
     expect(state.calls.indexOf('discardWikiWrites')).toBeLessThan(state.calls.indexOf('deleteFile'));
+  });
+});
+
+describe('WikiPage · 删除产出', () => {
+  const OUTPUT = '输出/稿一.md';
+
+  /** 往索引里临时塞页，返回清理函数 */
+  function seedPages(pages: WikiPage[]) {
+    for (const page of pages) {
+      state.index.byRel.set(page.rel, page);
+      state.index.byType[page.type].push(page);
+    }
+    return () => {
+      for (const page of pages) {
+        state.index.byRel.delete(page.rel);
+        state.index.byType[page.type] = state.index.byType[page.type].filter(item => item !== page);
+      }
+    };
+  }
+
+  async function confirmInDialog() {
+    fireEvent.click(screen.getByRole('button', { name: '删除产出' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除' }));
+  }
+
+  it('确认框：别的页面链到它时说链接会失效（去重、不含自己）；没有反链时不说', async () => {
+    const output: WikiPage = { ...state.page, rel: OUTPUT, type: 'output', title: '稿一', bookIds: [], linkNames: ['主题', '稿一'] };
+    const referrer: WikiPage = { ...state.page, rel: 'concepts/引用者.md', type: 'concept', title: '引用者', bookIds: [], linkNames: ['稿一', '稿一'] };
+    const cleanup = seedPages([output, referrer]);
+    try {
+      const view = render(<WikiPageView {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: '删除产出' }));
+      const dialog = await screen.findByRole('alertdialog');
+      expect(within(dialog).getByText('删除产出「稿一」？')).toBeInTheDocument();
+      expect(dialog).toHaveTextContent('删除后无法在应用里恢复。有 1 个页面链接到它，删除后这些链接会失效。');
+      fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      view.unmount();
+    } finally {
+      cleanup();
+    }
+
+    render(<WikiPageView {...props()} />);
+    fireEvent.click(screen.getByRole('button', { name: '删除产出' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('删除后无法在应用里恢复。');
+    expect(dialog).not.toHaveTextContent('链接到它');
+  });
+
+  it('确认删除：先作废欠着的保存再删文件，随后关标签、刷新，toast 不带撤销', async () => {
+    state.workspace.closeRel.mockImplementation(() => { state.calls.push('closeRel'); });
+    render(<WikiPageView {...props()} />);
+    await confirmInDialog();
+    await waitFor(() => expect(state.toast.success).toHaveBeenCalledWith('已删除「稿一」'));
+    expect(state.calls).toEqual(['discardWikiWrites', 'deleteFile', 'closeRel', 'refreshTree', 'refreshIndex']);
+    expect(state.discardWikiWrites).toHaveBeenCalledWith(state.root, OUTPUT);
+    expect(state.deleteFile).toHaveBeenCalledWith(state.root, OUTPUT);
+    expect(state.workspace.closeRel).toHaveBeenCalledWith(OUTPUT);
+    expect(state.toast).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+
+  it('删的是刚新建的产出：还开着的新建撤销 toast 一并关掉；toast 已自己关掉就不再关', async () => {
+    state.createTopicOutput.mockResolvedValueOnce(OUTPUT);
+    state.toast.mockReturnValueOnce('created-toast');
+    const view = render(<WikiPageView {...props()} />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '新建产出' })); });
+    await confirmInDialog();
+    await waitFor(() => expect(state.toast.dismiss).toHaveBeenCalledWith('created-toast'));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    view.unmount();
+
+    state.toast.dismiss.mockReset();
+    state.createTopicOutput.mockResolvedValueOnce(OUTPUT);
+    state.toast.mockReturnValueOnce('closed-toast');
+    render(<WikiPageView {...props()} />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '新建产出' })); });
+    (state.toast.mock.lastCall?.[1] as { onAutoClose: () => void }).onAutoClose();
+    await confirmInDialog();
+    await waitFor(() => expect(state.toast.success).toHaveBeenCalledTimes(2));
+    expect(state.toast.dismiss).not.toHaveBeenCalled();
+  });
+
+  it('删除失败：toast.error 带原因、关掉确认框，不关标签', async () => {
+    state.deleteFile.mockRejectedValueOnce(new Error('磁盘满了'));
+    render(<WikiPageView {...props()} />);
+    await confirmInDialog();
+    await waitFor(() => expect(state.toast.error).toHaveBeenCalledWith('磁盘满了'));
+    expect(state.workspace.closeRel).not.toHaveBeenCalled();
+    expect(state.toast.success).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
 });
 

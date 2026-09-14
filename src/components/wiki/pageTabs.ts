@@ -79,6 +79,8 @@ export type TabsAction =
   | { type: 'activate'; pane: PaneId; tabId: string }
   | { type: 'focusPane'; pane: PaneId }
   | { type: 'close'; tabId: string }
+  /** 页面没了（删掉的产出）：关掉所有栏里当前页是它的标签；标签历史里的旧 rel 不动 */
+  | { type: 'closeRel'; rel: string }
   | { type: 'closeOthers'; tabId: string }
   | { type: 'closeRight'; tabId: string }
   | { type: 'togglePin'; tabId: string }
@@ -310,6 +312,16 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       const found = findTab(state, action.tabId);
       if (!found) return state;
       return closeTabs(state, found.pane.id, [found.tab]);
+    }
+
+    case 'closeRel': {
+      // 逐栏走同一套关标签：落点、空栏收掉都照 close；收掉的只会是被关空的那一栏，其余栏 id 还在
+      let next = state;
+      for (const pane of state.panes) {
+        const victims = pane.tabs.filter(tab => tab.rel === action.rel);
+        if (victims.length > 0) next = closeTabs(next, pane.id, victims);
+      }
+      return next;
     }
 
     case 'closeOthers': {

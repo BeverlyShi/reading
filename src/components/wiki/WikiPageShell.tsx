@@ -12,7 +12,7 @@
  * 整块，分屏时缩成 240 文字栏。非主题页局部关系图钉在最右；主题页合并到左侧资料 / 关系面板。
  *
  * 主题页（给了 left）是主题工作区（照原型 topic.js）：头部（head）横跨左栏与标签区；左栏 296 灰底；
- * 标签区不再套卡片，标签按「研究笔记 / 原文 · 书名 / 内容总结 · 书名 / 概念 · 名称」起名；
+ * 标签区不再套卡片，标签按「主题名 / 原文 · 书名 / 内容总结 · 书名 / 概念 · 名称」起名；
  * 主标签是研究笔记文档卡片，其余标签是 WikiDocCard，`book:<id>` 标签是原文卡片。
  * 头部与左栏拿到一份 TopicWorkspace（开关标签、切左栏、目录开关），新建产出这类动作由调用方做完再回调。
  *
@@ -255,6 +255,9 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
         for (const tab of pane.tabs) if (!tab.main && match(tab.rel)) dispatch({ type: 'close', tabId: tab.id });
       }
     },
+    closeRel: rel => {
+      if (tabs.enabled) dispatch({ type: 'closeRel', rel });
+    },
     revealMaterials: () => {
       setTopicCollapsed(false);
       setTopicTab('materials');
@@ -332,9 +335,10 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     }
   }
 
-  /** 工作区标签的名字：研究笔记 / 原文 · 书名 / 内容总结 · 书名 / 概念 · 名称 / 实体 · 名称 / 产出标题 */
+  /** 工作区标签的名字：主题名（研究笔记）/ 原文 · 书名 / 内容总结 · 书名 / 概念 · 名称 / 实体 · 名称 / 产出标题 */
   const labelOf = (tab: PageTab): TabLabel | null => {
-    if (tab.main) return { title: '研究笔记' };
+    // 主标签与页头大标题同源，主题改名后跟着变；标签窄会截断，悬停看全名
+    if (tab.main) return { title, tooltip: title };
     const bookId = bookIdOfTabRel(tab.rel);
     if (bookId) {
       const book = books.find(item => item.id === bookId);
