@@ -27,6 +27,7 @@ import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
 import { initExtensionImportListener } from '@/services/extensionImportService';
 import { initMcpBridgeListener } from '@/services/mcpBridgeService';
 import { isOutputRel } from '@/services/output/outputService';
+import { enterReading } from '@/services/library/enterReading';
 import { confirmDialog } from '@/lib/nativeDialog';
 import { toast } from 'sonner';
 
@@ -126,7 +127,7 @@ function App() {
     const book = useBookStore.getState().books.find(b => b.id === bookId);
     if (!book) return;
     // 点了就算读过（未读红点消失），即便转写没完成、这次进不去阅读器
-    useBookStore.getState().markOpened(bookId);
+    enterReading(bookId);
     if (book.format === 'transcript' && !book.transcriptReady) {
       toast('转写完成后即可阅读');
       return;

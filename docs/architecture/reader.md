@@ -19,6 +19,21 @@
 
 **已知的下一批要正面处理的**：① 跨 1024px 宽窄切换会换掉正文子树的父节点，EPUB 会重挂重排；② 允许分栏后正文标签若能移栏，正文同样换父节点——大概率要 portal 或把正文固定挂在一处；③ 左栏收展本身就在改正文宽度，EPUB 重新分页的防抖要先验。
 
+## 嵌入模式（2026-09-14，原文在主题标签里直接读 · 批 B1）
+
+**用途**：主题工作区点资料的「原文」，标签里直接显示阅读器正文，不再是「整屏阅读」信息卡。`ReaderPage` 传 `embedded={{ onOpenFullScreen }}`（类型 `ReaderEmbedded`，`src/types/reader.ts`）即进入嵌入模式；不传就是整屏，行为不变。只覆盖 article / pdf / epub，transcript 仍走 `TranscriptReaderPage`。批 B1 只做阅读器侧，接进主题工作区标签是 B2。
+
+与整屏的差异：
+
+- **不沉浸**：`useReaderChrome({ immersiveEnabled: false })`，`immersive` 恒为 false，EPUB 点正文中间的切换、`setImmersive(true)` 都无效。`EpubReaderView` 同步全局 `appTopBarStore.immersive` 的 effect 在嵌入时整个跳过，卸载也不复位——嵌入的阅读器不许动 App 顶栏。
+- **Esc 不离开**：`useKeyboardShortcuts({ embedded: true })` 的 Esc 链只剩「关选区条 / 气泡 → 关目录」，不退沉浸、不调 `shell.onClose`（调用方仍传一个空操作 shell，双保险）。键盘翻页仍只在 `active` 为真时生效，由承载页按标签焦点传。
+- **工具按钮位置**：整屏时 EPUB 的目录 / 设置、文章的设置 portal 进 App 统一顶栏的 `actionsSlot`；嵌入时一律不 portal，渲染在阅读器自己的顶部工具行 `EmbeddedToolbar`（钉在容器顶上、不随正文滚）右侧，最右是「整屏阅读 ↗」（ghost / sm）。EPUB 目录浮层 `TocPanel contained` 定位在正文区容器内（absolute），不再贴视口右上角。设置抽屉（Sheet）仍是全屏遮罩式弹出，与整屏一致。
+- **资料信息条**：`BookInfoBar`（`src/components/materials/`）= 格式色块 + 标题 +「来源域名 · 格式 · N月N日加入」，两种排法：`card`（浅底两行，右侧可挂动作，原文卡片 `BookOriginalBody` 下一批复用）与 `inline`（单行各自截断）。文章放进 `ArticleReader` 的 `header` 插槽（card，随正文滚）；PDF / EPUB / 纯文本放工具行左侧（inline）。
+- 「无法打开此书」兜底页在嵌入时不给「返回」钮（没有这一屏可离开）。
+- **进入阅读的副作用**：`enterReading(bookId)`（`src/services/library/enterReading.ts`，目前只有「标记打开过」）。整屏由 App 的 `openBookFromSidebar` 在导航前调；嵌入由 `useEnterReadingOnce` 在书进 store 后调一次，同一实例同一本书不重复。转写未完成的 toast、书籍空间的保存守门属于入口门槛，不在共用函数里。
+
+**进度共用**：没有「当前书」单例，整屏与嵌入读写同一份 `bookStore.saveProgress`，打开时都从 `book.progress` 恢复。两条防抖落库（EPUB 的 `useSaveProgress`、PDF / 文章的 `useNonEpubProgress`，均 2s）**卸载时若还有没到期的那一笔就立刻写**，以卸载时的最新位置为准；没有待写的不写。切走标签 / 关掉整屏的 2s 内翻的那几页不再丢，整屏阅读器同样受益。
+
 ## 在哪里
 
 | 文件 | 职责 |

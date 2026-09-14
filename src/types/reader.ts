@@ -43,3 +43,12 @@ export interface ReaderShell {
   /** 返回来时那一屏 */
   onClose: () => void;
 }
+
+/**
+ * 嵌入模式：阅读器装在别的屏里（主题工作区的「原文」标签），不占整屏。
+ * 不进沉浸、Esc 不离开这一屏、工具按钮与资料信息条渲染在阅读器自己的顶部工具行里。
+ */
+export interface ReaderEmbedded {
+  /** 工具行右端「整屏阅读」 */
+  onOpenFullScreen: () => void;
+}

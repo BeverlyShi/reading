@@ -1,6 +1,6 @@
 import { Button } from '@/components/ui/button';
 import type { CanvasScope } from '@/services/canvasService';
-import type { ReaderShell } from '@/types/reader';
+import type { ReaderEmbedded, ReaderShell } from '@/types/reader';
 import { useReaderPage } from './useReaderPage';
 import { EpubReaderView } from './components/EpubReaderView';
 import { NonEpubReaderView } from './components/NonEpubReaderView';
@@ -8,8 +8,9 @@ import { NonEpubReaderView } from './components/NonEpubReaderView';
 /**
  * 阅读器（EPUB / PDF / 文章 / 纯文本）。
  *
- * 画布退役后只剩整屏一条路径：本组件由 FullScreenReaderPage 渲染，尺寸一律撑满父容器
- * （h-full），顶栏（面包屑 / 返回钮）归 App 那条统一顶栏，本组件只认外壳给的「怎么离开」。
+ * 两种装法，尺寸一律撑满父容器（h-full）：
+ * - 整屏：FullScreenReaderPage 渲染，顶栏（面包屑 / 返回钮）归 App 那条统一顶栏，本组件只认外壳给的「怎么离开」。
+ * - 嵌入（传 embedded）：装在主题工作区的标签里。不沉浸、Esc 不离开，工具按钮与资料信息条在自己的顶部工具行。
  */
 export function ReaderPage(props: {
   bookId: string;
@@ -19,6 +20,8 @@ export function ReaderPage(props: {
   shell: ReaderShell;
   /** 正文是不是屏幕上当前这一页；false 时 Esc 让给标签页（默认 true） */
   active?: boolean;
+  /** 嵌入模式；不传 = 整屏阅读，行为照旧 */
+  embedded?: ReaderEmbedded;
 }) {
   const vm = useReaderPage(props);
 
@@ -41,7 +44,10 @@ export function ReaderPage(props: {
         <div className="text-center space-y-2">
           <p className="text-sm text-muted-foreground">无法打开此书</p>
           <p className="text-xs text-muted-foreground/60">浏览器预览模式下，请在导入后立即打开</p>
-          <Button variant="ghost" size="sm" className="mt-2" onClick={vm.shell.onClose}>返回</Button>
+          {/* 嵌入时没有「这一屏」可离开，返回钮不给 */}
+          {!vm.embedded && (
+            <Button variant="ghost" size="sm" className="mt-2" onClick={vm.shell.onClose}>返回</Button>
+          )}
         </div>
       </div>
     );

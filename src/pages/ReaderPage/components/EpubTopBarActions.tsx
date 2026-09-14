@@ -7,9 +7,11 @@ import type { ReaderViewProps } from '../viewTypes';
 /**
  * EPUB 在 App 统一顶栏右侧的动作：目录与设置，两者互斥（开一个关另一个）。
  * 由 EpubReaderView portal 进顶栏的动作区（见 appTopBarStore），面包屑/返回不归这里管。
+ * 嵌入模式下放进阅读器自己的顶部工具行，那条是实底，不叠玻璃样式。
  */
 export function EpubTopBarActions({ vm }: ReaderViewProps) {
-  const { themeBg, themeFg, glassIconStyle } = vm;
+  const { themeBg, themeFg } = vm;
+  const glassIconStyle = vm.embedded ? undefined : vm.glassIconStyle;
 
   return (
     <>

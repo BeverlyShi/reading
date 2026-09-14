@@ -6,42 +6,56 @@ import { SettingsContent } from '@/components/SettingsContent';
 import { PlainTextReader } from '@/components/PlainTextReader';
 import { PdfReader } from '@/components/PdfReader';
 import { ArticleReader } from '@/components/ArticleReader';
+import { BookInfoBar } from '@/components/materials/BookInfoBar';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { SelectionOverlay } from './SelectionOverlay';
+import { EmbeddedToolbar } from './EmbeddedToolbar';
 import type { ReaderViewProps } from '../viewTypes';
 
-/** PDF / 文章 / 纯文本分支。顶栏是 App 那条常驻的，本视图只有文章会往它右侧投一枚设置。 */
+/**
+ * PDF / 文章 / 纯文本分支。整屏时顶栏是 App 那条常驻的，本视图只有文章会往它右侧投一枚设置。
+ * 嵌入时设置进自己的顶部工具行；资料信息条文章放正文顶部（随正文滚），其余放工具行左侧。
+ */
 export function NonEpubReaderView({ vm }: ReaderViewProps) {
-  const { book } = vm;
+  const { book, embedded } = vm;
   const topBarSlot = useAppTopBarStore(s => s.actionsSlot);
+
+  /* 文章的字体 / 字号设置。整屏阅读路由退役后这是唯一入口，故顶栏里也给。 */
+  const articleSettings = book.format === 'article' && (
+    <Sheet open={vm.settingsOpen} onOpenChange={vm.setSettingsOpen}>
+      <SheetTrigger render={
+        <Button variant="ghost" size="icon" className="h-7 w-7">
+          <Settings2 className="h-[15px] w-[15px]" />
+        </Button>
+      } />
+      <SheetContent>
+        <SettingsContent
+          fontFamily={vm.readerSettings.fontFamily}
+          fontSize={vm.readerSettings.fontSize}
+          apiKeyDraft={vm.apiKeyDraft}
+          proxyTokenDraft={vm.proxyTokenDraft}
+          onFontFamily={f => vm.updateSettings({ fontFamily: f })}
+          onFontSize={s => vm.updateSettings({ fontSize: s })}
+          onApiKeyDraft={vm.setApiKeyDraft}
+          onSaveApiKey={vm.handleSaveApiKey}
+          onProxyTokenDraft={vm.setProxyTokenDraft}
+          onSaveProxyToken={vm.handleSaveProxyToken}
+        />
+      </SheetContent>
+    </Sheet>
+  );
 
   return (
     // 阅读栏：尺寸一律撑满父容器
     <div className="flex flex-col h-full bg-background text-foreground">
-      {/* 文章的字体 / 字号设置。整屏阅读路由退役后这是唯一入口，故顶栏里也给。 */}
-      {topBarSlot && book.format === 'article' && createPortal(
-        <Sheet open={vm.settingsOpen} onOpenChange={vm.setSettingsOpen}>
-          <SheetTrigger render={
-            <Button variant="ghost" size="icon" className="h-7 w-7">
-              <Settings2 className="h-[15px] w-[15px]" />
-            </Button>
-          } />
-          <SheetContent>
-            <SettingsContent
-              fontFamily={vm.readerSettings.fontFamily}
-              fontSize={vm.readerSettings.fontSize}
-              apiKeyDraft={vm.apiKeyDraft}
-              proxyTokenDraft={vm.proxyTokenDraft}
-              onFontFamily={f => vm.updateSettings({ fontFamily: f })}
-              onFontSize={s => vm.updateSettings({ fontSize: s })}
-              onApiKeyDraft={vm.setApiKeyDraft}
-              onSaveApiKey={vm.handleSaveApiKey}
-              onProxyTokenDraft={vm.setProxyTokenDraft}
-              onSaveProxyToken={vm.handleSaveProxyToken}
-            />
-          </SheetContent>
-        </Sheet>,
-        topBarSlot,
+      {embedded ? (
+        <EmbeddedToolbar
+          info={book.format === 'article' ? undefined : <BookInfoBar book={book} variant="inline" />}
+          actions={articleSettings || undefined}
+          onOpenFullScreen={embedded.onOpenFullScreen}
+        />
+      ) : (
+        topBarSlot && articleSettings && createPortal(articleSettings, topBarSlot)
       )}
 
       {/* ── Content area ───────────────────────────────────────────────── */}
@@ -62,6 +76,7 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
               settings={vm.readerSettings}
               onProgress={vm.handleNonEpubProgress}
               onSelect={vm.handleSelected}
+              header={embedded ? <BookInfoBar book={book} className="mb-6" /> : undefined}
             />
           )}
           {book.format !== 'pdf' && book.format !== 'article' && (

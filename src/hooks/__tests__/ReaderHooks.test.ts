@@ -197,6 +197,27 @@ describe('useKeyboardShortcuts', () => {
     expect(goPrev).not.toHaveBeenCalled();
   });
 
+  it('嵌入模式：什么都没开时 Esc 不离开这一屏', () => {
+    renderWith({ embedded: true });
+    fireKey('Escape');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('嵌入模式：Esc 仍会关气泡、关目录，但不走退沉浸', () => {
+    renderWith({ embedded: true, immersive: true, tocOpen: true });
+    fireKey('Escape');
+    expect(setImmersive).not.toHaveBeenCalled();
+    expect(setTocOpen).toHaveBeenCalledWith(false);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('嵌入模式：选区条开着时 Esc 先关选区条', () => {
+    renderWith({ embedded: true, bubble: { ...bubbleDefaults, showActionBar: true } });
+    fireKey('Escape');
+    expect(closeBubble).toHaveBeenCalledOnce();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('Escape priority: bubble > immersive > toc > close', () => {
     renderWith({ tocOpen: true, immersive: true, bubble: { ...bubbleDefaults, visible: true } });
     fireKey('Escape');

@@ -4,11 +4,19 @@ import { useCallback, useRef, useState } from 'react';
  * 阅读器「外壳交互」：沉浸模式、底部悬浮信息条显隐、左右边缘翻页按钮显隐。
  * 全部为纯 UI 显隐状态，不依赖 epubjs——须在 useEpub 之前调用，
  * 因为 handleIframeMouseMove / toggleImmersive 要作为回调传进 useEpub。
+ *
+ * immersiveEnabled=false（嵌入模式）时沉浸整条关掉：immersive 恒为 false，切换 / 打开都不生效。
  */
-export function useReaderChrome() {
+export function useReaderChrome({ immersiveEnabled = true }: { immersiveEnabled?: boolean } = {}) {
   // ── Immersive mode ───────────────────────────────────────────────────────
-  const [immersive, setImmersive] = useState(false);
-  const toggleImmersive = useCallback(() => setImmersive(v => !v), []);
+  const [immersiveState, setImmersiveState] = useState(false);
+  const immersive = immersiveEnabled && immersiveState;
+  const setImmersive = useCallback((value: boolean) => {
+    if (immersiveEnabled || !value) setImmersiveState(value);
+  }, [immersiveEnabled]);
+  const toggleImmersive = useCallback(() => {
+    if (immersiveEnabled) setImmersiveState(v => !v);
+  }, [immersiveEnabled]);
 
   // ── Floating nav ─────────────────────────────────────────────────────────
   const [navVisible, setNavVisible] = useState(false);
