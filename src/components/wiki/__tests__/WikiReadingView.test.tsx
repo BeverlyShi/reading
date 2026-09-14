@@ -466,7 +466,7 @@ describe('WikiReadingView', () => {
 
       fireEvent.click(within(banner).getByRole('button', { name: '编辑' }));
       expect(banner).toHaveAttribute('data-editing', 'true');
-      expect(banner).toHaveTextContent('正在编辑共享页，改动会同步到这 1 个主题：');
+      expect(banner).toHaveTextContent('正在编辑 · 目前只有 1 个主题在用：');
       expect(screen.getByTestId('live-editor')).toBeTruthy();
 
       fireEvent.click(within(banner).getByRole('button', { name: '完成' }));

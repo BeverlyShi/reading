@@ -17,6 +17,8 @@ export interface PeekOpenOptions {
   readOnly?: boolean;
   /** ⌘/Ctrl 点链接：开后台标签，当前看的这一页不换。 */
   background?: boolean;
+  /** 新建的概念 / 实体页打开时直接进编辑态（免点「编辑」）；只生效一次，不随标签持久化 */
+  editing?: boolean;
 }
 
 export type OpenPeek = (rel: string, opts?: PeekOpenOptions) => void;

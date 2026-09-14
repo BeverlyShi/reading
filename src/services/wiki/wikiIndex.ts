@@ -55,7 +55,7 @@ export interface WikiPage {
   mergedFrom: string[];
   relations: WikiRelations;
   bookId: string | null;
-  /** 学习主题直接关联的原书 id；来源页仍使用 bookId */
+  /** 主题、概念、实体页头直接关联的原书 id；来源页仍使用 bookId */
   bookIds?: string[];
   /** 正文知识引用的书籍上下文，不等于显式关联原书。 */
   referenceBooks?: Record<string, string>;

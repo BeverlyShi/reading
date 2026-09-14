@@ -4,6 +4,7 @@
  * 卡片头：h1（20px / 700）+ 元信息 chip 行。内容总结写文件路径与「看原文」，产出写「产出」与「来自主题」，
  * 各类都带保存状态。概念 / 实体页多一条共享横幅：默认只读，点「编辑」进暖色警示态，编辑器才可写；
  * 点「完成」先 flush 再退出。编辑态只记在这张卡片里，切到别的标签（active=false）就退回只读。
+ * 调用方可以带一次性意图 startEditing（新建的概念 / 实体页）：挂上或换到这一页时直接进编辑态，进了就回调让调用方擦掉。
  * 页尾：「被 N 篇输出引用」与概念 / 实体的「出现在这些资料里」。
  *
  * 读-改-存-审整套仍在 useWikiDocument：审查横幅、所见即所得、停笔自动保存与 PeekColumn 同一口径。
@@ -35,7 +36,7 @@ const EDITOR_FLOW = '[&_[data-slot=wiki-editor]]:h-auto [&_[data-slot=wiki-edito
 
 export function WikiDocCard({
   rel, page, index, names, active = true, readOnly = false, onFocusIn,
-  onOpenPeek, onOpenBook, onOpenOriginal, onOpenTopic, onOpenMaterial, fromTopic, locate, onLocated, navigationRef,
+  onOpenPeek, onOpenBook, onOpenOriginal, onOpenTopic, onOpenMaterial, fromTopic, locate, onLocated, navigationRef, startEditing = false, onStartedEditing,
 }: {
   rel: string;
   /** 不在索引里（悬空）时为 undefined */
@@ -61,6 +62,10 @@ export function WikiDocCard({
   locate?: { blockId: string; seq: number };
   onLocated?: () => void;
   navigationRef?: Ref<{ flush: () => Promise<boolean> }>;
+  /** 一次性意图：挂载或换页时直接进共享页编辑态（新建的概念 / 实体页免点「编辑」） */
+  startEditing?: boolean;
+  /** 已经按 startEditing 处理过这一页（页面进了索引才算）：调用方据此擦掉意图，只生效一次 */
+  onStartedEditing?: () => void;
 }) {
   const doc = useWikiDocument(rel);
   const { content, draft, setDraft, loading, error, editorKey, editable, review, saveState, flush } = doc;
@@ -75,6 +80,15 @@ export function WikiDocCard({
   const [editing, setEditing] = useState(false);
   const bannerRef = useRef<HTMLDivElement>(null);
   useEffect(() => { setEditing(false); }, [rel]);
+  const startedRef = useRef(onStartedEditing);
+  startedRef.current = onStartedEditing;
+  const pageKnown = page !== undefined;
+  // 排在「换页回到只读」之后：同一轮里后写的 true 生效。StrictMode 双调用时两轮结果一样，擦意图是幂等的
+  useEffect(() => {
+    if (!startEditing || !pageKnown) return;
+    if (shared) setEditing(true);
+    startedRef.current?.();
+  }, [rel, startEditing, pageKnown, shared]);
   // 切到别的标签就回到只读：欠着的改动照常落盘
   useEffect(() => {
     if (active || !editing) return;
@@ -100,7 +114,7 @@ export function WikiDocCard({
       return;
     }
     setEditing(false);
-    toast(`已保存，${users.length} 个主题里看到的都是新版本`);
+    toast(users.length > 1 ? `已保存，${users.length} 个主题里看到的都是新版本` : '已保存');
   };
 
   const writable = editable && (shared ? editing : !readOnly);

@@ -37,6 +37,13 @@
 - **产出归属**：产出是 `输出/` 下的 Markdown，属于哪个主题只看它**有没有链接到那个主题页**（`topicOutputs` = 主题入链里 `type === 'output'` 的页），
   不另存归属字段。新建产出首行写 `[[主题标题]]`；删除主题时一并删除**只**链到这一个主题的产出（`exclusiveTopicOutputs`）。
   主题改名时全库指向旧主题的链接（`[[…]]`、`[文字](路径.md)`、页头 `relations`、原生 wikiLink / link 标记）一起改写，产出归属随之保持。
+- **知识页归属（批 7）**：概念 / 实体属于哪份资料 = 与该资料内容总结直接相连（正文链接、relations、反链）∪ 页头 `book_ids` 写了这份资料
+  （`services/wiki/bookKnowledge.ts` 的 `collectBookKnowledge`，资料没有内容总结时后者照样成立）。共享人数、主题用量（`buildKnowledgeUsage`）、
+  资料树随之生效；页尾「出现在这些资料里」（`booksUsingKnowledge`）把页面自己的 `bookIds` 并进遍历。
+  `buildBookTopicIndex` 只看主题页、**不受影响**：概念页写了 `book_ids` 不会让资料离开「未归类」。
+  关系图：概念 / 实体页的 `bookIds` 与主题一样生成到原书的 `book` 边（`relationMap.ts`）。
+  用户自建页面走 `services/topics/createKnowledge.ts`：内容总结 `sources/<资料标题清洗>.md`（页头 `book_id`），
+  概念 / 实体 `concepts/`、`entities/` 下 `<名字>.md`（页头 `book_ids` 块列表）；名字 trim 后不分大小写全库唯一；挂上 / 摘下只定点改写 `book_ids`。
 - **localStorage（单机偏好，丢了只回到默认）**：
   - `wenji.topicPins` = `{ [wikiRoot]: rel[] }`：侧栏固定主题，数组顺序即显示顺序；某根没有 key 时才做一次种子（最近编辑的研究中主题最多 3 个），
     用户全部取消后是空数组、不再种；`wenji.sidebar.topicsOpen` 记子列表开合；

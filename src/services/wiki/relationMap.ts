@@ -4,7 +4,7 @@ import type { RelationMap, RelationMapEdge, RelationMapNode, RelationMapRelation
 import type { WikiIndex } from './wikiIndex';
 import { referencedBookIds } from './bookReference';
 
-/** 全库只读图。父子统一按父 → 子存储，其余页面关系保留声明方向；归属按来源 → 书。 */
+/** 全库只读图。父子统一按父 → 子存储，其余页面关系保留声明方向；归属按来源 / 主题 / 概念 / 实体 → 书。 */
 export function buildRelationMap(index: WikiIndex, books: Array<{ id: string; title: string }>): RelationMap {
   const nodes = new Map<string, RelationMapNode>();
   const edges = new Map<string, RelationMapEdge>();
@@ -19,7 +19,7 @@ export function buildRelationMap(index: WikiIndex, books: Array<{ id: string; ti
     });
     const pageBookIds = page.type === 'source' && page.bookId
       ? [page.bookId]
-      : page.type === 'question' ? (page.bookIds ?? []) : [];
+      : page.type === 'question' || page.type === 'concept' || page.type === 'entity' ? (page.bookIds ?? []) : [];
     for (const rawBookId of [...pageBookIds, ...referencedBookIds(page.linkNames)]) {
       const book = booksById.get(rawBookId);
       const bookId = `book:${rawBookId}`;
@@ -73,7 +73,7 @@ export function buildRelationMap(index: WikiIndex, books: Array<{ id: string; ti
     }
     const pageBookIds = page.type === 'source' && page.bookId
       ? [page.bookId]
-      : page.type === 'question' ? (page.bookIds ?? []) : [];
+      : page.type === 'question' || page.type === 'concept' || page.type === 'entity' ? (page.bookIds ?? []) : [];
     for (const bookId of pageBookIds) addRelation(source, `book:${bookId}`, 'book');
     for (const bookId of referencedBookIds(page.linkNames)) addRelation(source, `book:${bookId}`, 'link');
   }

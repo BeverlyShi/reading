@@ -465,6 +465,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                           fromTopic={{ rel: page.rel, title: page.title, onOpen: workspace.openNote }}
                           locate={locate}
                           onLocated={() => dispatch({ type: 'clearAnchor' })}
+                          startEditing={!!tab.startEditing}
+                          onStartedEditing={() => dispatch({ type: 'clearStartEditing', tabId: tab.id })}
                         />
                       ) : (
                         <PeekColumn

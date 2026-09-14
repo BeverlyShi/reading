@@ -1,0 +1,262 @@
+/**
+ * createKnowledge — 用户在资料下自建内容总结 / 概念 / 实体（主题书架合并 · 批 7）。
+ *
+ * 页面都挂在某份资料下建：内容总结页头写 `book_id`，概念 / 实体页头写 `book_ids`（块列表）。
+ * 名字就是页面身份：trim 后不分大小写全库唯一（macOS 文件系统不分大小写，`Harness.md` 与 `harness.md` 会撞）。
+ * 起名校验、相近列表、页头模板是纯函数；落盘顺序同 createTopicFile：seedWiki → createFile → markUserEdit，
+ * 刷新文件树、索引与开标签留给调用方。
+ */
+
+import { collectBookKnowledge } from '@/services/wiki/bookKnowledge';
+import { parsePage, setQuestionBookIds } from '@/services/wiki/frontmatter';
+import { markUserEdit } from '@/services/wiki/pageAttribution';
+import type { WikiIndex, WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
+import { createFile, readFile, seedWiki, writeFile } from '@/services/wiki/wikiService';
+import { buildKnowledgeUsage } from './knowledgeUsage';
+import { ILLEGAL_TITLE_CHARS } from './createTopic';
+
+export type KnowledgeKind = 'concept' | 'entity';
+
+export const KNOWLEDGE_LABEL: Record<KnowledgeKind, string> = { concept: '概念', entity: '实体' };
+
+const KNOWLEDGE_DIR: Record<KnowledgeKind, string> = { concept: 'concepts', entity: 'entities' };
+
+const OWNER_LABEL: Record<WikiPageType, string> = {
+  question: '主题', source: '内容总结', concept: '概念', entity: '实体', output: '产出',
+};
+
+export const UNTITLED_SUMMARY = '未命名内容总结';
+
+/** 名字最长多少字（按字符计，不按 UTF-16 码元） */
+export const NAME_MAX = 80;
+
+/** 留给 wiki 根规范文件的名字：`CLAUDE.md` 在任何目录下都不进索引 */
+const RESERVED_NAME = 'claude';
+
+/** 盘上已知名字之外，createFile 撞上重名时最多再往后试几个名字 */
+const CREATE_RETRIES = 5;
+
+const RELATIONS_BLOCK = `relations:
+  parent: []
+  children: []
+  related: []
+  depends_on: []
+  conflicts_with: []`;
+
+const fold = (name: string) => name.trim().toLowerCase();
+
+/** 与 questionTemplate 同一格式：本地日期 YYYY-MM-DD */
+export function formatDay(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// ── 命名 ─────────────────────────────────────────────────────────────────────
+
+/**
+ * 资料标题 → 内容总结的文件名：非法字符换成空格，连续空白合一，去掉开头的点，最长 80 字；
+ * 与 takenTitles（全库页面标题）撞名时依次加「 2」「 3」，比较不分大小写。
+ */
+export function summaryFileName(bookTitle: string, takenTitles: Iterable<string>): string {
+  const cleaned = bookTitle
+    .replace(new RegExp(ILLEGAL_TITLE_CHARS.source, 'g'), ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+/, '')
+    .trim();
+  const base = Array.from(cleaned).slice(0, NAME_MAX).join('').trim() || UNTITLED_SUMMARY;
+  const used = new Set([...takenTitles].map(fold));
+  used.add(RESERVED_NAME);
+  let name = base;
+  for (let n = 2; used.has(fold(name)); n++) name = `${base} ${n}`;
+  return name;
+}
+
+export type KnowledgeNameState = 'empty' | 'invalid' | 'taken' | 'exists' | 'attached' | 'new';
+
+export interface KnowledgeNameCheck {
+  state: KnowledgeNameState;
+  /** trim 后的名字 */
+  name: string;
+  /** 起名框下方的提示行 */
+  message: string;
+  /** 同类同名的那一页（exists / attached） */
+  hit?: WikiPage;
+  /** 占着这个名字的别的页面（taken）；label = 主题 / 内容总结 / 概念 / 实体 / 产出，文件树里有、索引里没有的写「页面」 */
+  owner?: { label: string; title: string };
+}
+
+/** 页面 rel 集合：这份资料下已挂的概念 / 实体（含经内容总结链接挂上的） */
+function attachedRels(index: WikiIndex, bookId: string): Set<string> {
+  const [, concepts, entities] = collectBookKnowledge(index, bookId);
+  return new Set([...concepts.pages, ...entities.pages].map(page => page.rel));
+}
+
+/**
+ * 起名校验，状态与提示文案见实施方案批 7 的表格。
+ * `extraTitles` = 文件树里有、索引里没有的文件名（外部刚建、解析不进索引的）；`usage` 可传 buildKnowledgeUsage 的结果免得重算。
+ */
+export function checkKnowledgeName({ index, kind, name, bookId, extraTitles, usage }: {
+  index: WikiIndex;
+  kind: KnowledgeKind;
+  name: string;
+  bookId: string;
+  extraTitles?: Iterable<string>;
+  usage?: Map<string, string[]>;
+}): KnowledgeNameCheck {
+  const label = KNOWLEDGE_LABEL[kind];
+  const trimmed = name.trim();
+  const low = trimmed.toLowerCase();
+  if (!trimmed) {
+    return { state: 'empty', name: trimmed, message: `名字就是这一页的身份，全库唯一。库里已有同名${label}时，会直接挂过来。` };
+  }
+  if (ILLEGAL_TITLE_CHARS.test(trimmed) || trimmed.startsWith('.')) {
+    return { state: 'invalid', name: trimmed, message: '名字里不能有 / \\ : * ? " < > |，也不能以 . 开头' };
+  }
+  if (Array.from(trimmed).length > NAME_MAX) {
+    return { state: 'invalid', name: trimmed, message: `名字最多 ${NAME_MAX} 个字` };
+  }
+  if (low === RESERVED_NAME) {
+    return { state: 'invalid', name: trimmed, message: '这个名字留给规范文件了，换一个吧' };
+  }
+
+  const hit = index.byType[kind].find(page => page.title.toLowerCase() === low);
+  if (hit) {
+    if (attachedRels(index, bookId).has(hit.rel)) {
+      return { state: 'attached', name: trimmed, hit, message: `「${hit.title}」已经挂在这份资料下了。` };
+    }
+    const users = (usage ?? buildKnowledgeUsage(index)).get(hit.rel)?.length ?? 0;
+    return {
+      state: 'exists', name: trimmed, hit,
+      message: `库里已有${label}「${hit.title}」，${users} 个主题在用。挂过来就行，不会多出一份。`,
+    };
+  }
+
+  let owner: KnowledgeNameCheck['owner'];
+  for (const type of ['question', 'source', 'concept', 'entity', 'output'] as const) {
+    const page = index.byType[type].find(item => item.title.toLowerCase() === low);
+    if (page) { owner = { label: OWNER_LABEL[type], title: page.title }; break; }
+  }
+  if (!owner && extraTitles) {
+    const title = [...extraTitles].find(item => fold(item) === low);
+    if (title !== undefined) owner = { label: '页面', title: title.trim() };
+  }
+  if (owner) {
+    return {
+      state: 'taken', name: trimmed, owner,
+      message: `「${owner.title}」已经是一个${owner.label}的名字。页面名字全库不能重复，换一个吧。`,
+    };
+  }
+  return { state: 'new', name: trimmed, message: `会新建${label}「${trimmed}」，建好直接打开编辑。` };
+}
+
+/** 相近的同类页：名字互相包含（不分大小写），排除完全同名，最多 4 条；attached = 已挂在这份资料下 */
+export function similarKnowledge({ index, kind, name, bookId }: {
+  index: WikiIndex;
+  kind: KnowledgeKind;
+  name: string;
+  bookId: string;
+}): Array<{ page: WikiPage; attached: boolean }> {
+  const low = fold(name);
+  if (!low) return [];
+  const pages = index.byType[kind].filter(page => {
+    const title = page.title.toLowerCase();
+    return title !== low && (title.includes(low) || low.includes(title));
+  }).slice(0, 4);
+  if (pages.length === 0) return [];
+  const attached = attachedRels(index, bookId);
+  return pages.map(page => ({ page, attached: attached.has(page.rel) }));
+}
+
+// ── 页头模板 ─────────────────────────────────────────────────────────────────
+
+/** 内容总结的初始正文：created_at + book_id + 五项空 relations，正文空。frontmatter 口径见 wiki 根的 CLAUDE.md */
+export function sourcePageContent(bookId: string, today: Date = new Date()): string {
+  return `---
+created_at: ${formatDay(today)}
+book_id: ${bookId}
+${RELATIONS_BLOCK}
+---
+
+`;
+}
+
+/** 概念 / 实体的初始正文：created_at + book_ids（块列表）+ 五项空 relations，正文空 */
+export function knowledgePageContent(bookId: string, today: Date = new Date()): string {
+  return `---
+created_at: ${formatDay(today)}
+book_ids:
+  - ${bookId}
+${RELATIONS_BLOCK}
+---
+
+`;
+}
+
+export function knowledgeRelOf(kind: KnowledgeKind, name: string): string {
+  return `${KNOWLEDGE_DIR[kind]}/${name.trim()}.md`;
+}
+
+// ── 落盘 ─────────────────────────────────────────────────────────────────────
+
+/** 落一篇内容总结，返回 rel。takenTitles = 调用方已知占用的页面标题（索引 + 文件树） */
+export async function createSummaryPage(root: string, { bookId, bookTitle, takenTitles }: {
+  bookId: string;
+  bookTitle: string;
+  takenTitles: Iterable<string>;
+}): Promise<string> {
+  const used = [...takenTitles];
+  const content = sourcePageContent(bookId);
+  await seedWiki(root);
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= CREATE_RETRIES; attempt++) {
+    const rel = `sources/${summaryFileName(bookTitle, used)}.md`;
+    try {
+      await createFile(root, rel, content);
+    } catch (e) {
+      // 索引与文件树之外还有同名文件（外部刚建的）：换下一个名字再试
+      lastError = e;
+      used.push(rel.slice('sources/'.length, -'.md'.length));
+      continue;
+    }
+    await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
+    return rel;
+  }
+  throw lastError instanceof Error ? lastError : new Error('新建内容总结失败，请重试');
+}
+
+/** 落一篇概念 / 实体，返回 rel。名字校验由调用方先做（checkKnowledgeName）；文件已存在由 Rust 侧报错 */
+export async function createKnowledgePage(root: string, { kind, name, bookId }: {
+  kind: KnowledgeKind;
+  name: string;
+  bookId: string;
+}): Promise<string> {
+  const rel = knowledgeRelOf(kind, name);
+  const content = knowledgePageContent(bookId);
+  await seedWiki(root);
+  await createFile(root, rel, content);
+  await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
+  return rel;
+}
+
+/** 改一页的 book_ids：只动这个字段；集合没变就不写。返回是否真的写了盘（撤销时据此决定要不要反向操作） */
+async function updateBookIds(root: string, rel: string, change: (ids: string[]) => string[]): Promise<boolean> {
+  const text = await readFile(root, rel);
+  const current = parsePage(text).meta.bookIds;
+  const next = change(current);
+  if (next.length === current.length && next.every((id, i) => id === current[i])) return false;
+  const content = setQuestionBookIds(text, next);
+  if (content === text) return false;
+  await writeFile(root, rel, content);
+  await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响改写 */ });
+  return true;
+}
+
+/** 挂过来：在该页页头 book_ids 追加这份资料 */
+export function linkKnowledgeToBook(root: string, rel: string, bookId: string): Promise<boolean> {
+  return updateBookIds(root, rel, ids => (ids.includes(bookId) ? ids : [...ids, bookId]));
+}
+
+/** 摘下：从该页页头 book_ids 去掉这份资料（「挂过来」的撤销） */
+export function unlinkKnowledgeFromBook(root: string, rel: string, bookId: string): Promise<boolean> {
+  return updateBookIds(root, rel, ids => ids.filter(id => id !== bookId));
+}

@@ -4,6 +4,7 @@
  *
  * 索引用真的 buildWikiIndex（共享人数走真实口径），文档读写与编辑器打桩：编辑器只报自己是不是只读。
  */
+import { StrictMode, useState } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildNameIndex } from '@/services/wiki/pageView';
@@ -123,6 +124,21 @@ describe('共享横幅', () => {
     expect(editor()).toHaveAttribute('data-readonly', 'true');
   });
 
+  it('编辑态文案按人数：1 个主题、没有主题；「完成」只写「已保存」', async () => {
+    const { view } = renderCard('concepts/独享概念.md');
+    fireEvent.click(within(banner()).getByRole('button', { name: '编辑' }));
+    expect(banner()).toHaveTextContent('正在编辑 · 目前只有 1 个主题在用：');
+    await act(async () => { fireEvent.click(within(banner()).getByRole('button', { name: '完成' })); });
+    expect(state.toast).toHaveBeenCalledWith('已保存');
+    view.unmount();
+
+    renderCard('concepts/无人概念.md');
+    fireEvent.click(within(banner()).getByRole('button', { name: '编辑' }));
+    expect(banner()).toHaveTextContent('正在编辑 · 还没有主题在用这页');
+    await act(async () => { fireEvent.click(within(banner()).getByRole('button', { name: '完成' })); });
+    expect(state.toast).toHaveBeenLastCalledWith('已保存');
+  });
+
   it('保存失败不退出编辑态；切到别的标签就回到只读', async () => {
     state.doc.flush = vi.fn(async () => false);
     const { props, view } = renderCard('concepts/共享概念.md');
@@ -179,5 +195,66 @@ describe('卡片头', () => {
   it('产出没链到当前主题时不出来源 chip', () => {
     renderCard('输出/稿子.md', { fromTopic: { rel: 'questions/研究乙.md', title: '研究乙', onOpen: vi.fn() } });
     expect(screen.queryByRole('button', { name: /来自主题/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('打开即编辑（startEditing）', () => {
+  it('共享页带意图挂上就进编辑态并回调一次；意图擦掉后仍在编辑；换页回到只读', () => {
+    const onStartedEditing = vi.fn();
+    const { props, view } = renderCard('concepts/共享概念.md', { startEditing: true, onStartedEditing });
+    expect(banner()).toHaveAttribute('data-editing', 'true');
+    expect(editor()).toHaveAttribute('data-readonly', 'false');
+    expect(onStartedEditing).toHaveBeenCalledOnce();
+
+    view.rerender(<WikiDocCard {...props} startEditing={false} />);
+    expect(banner()).toHaveAttribute('data-editing', 'true');
+    expect(onStartedEditing).toHaveBeenCalledOnce();
+
+    view.rerender(<WikiDocCard {...props} rel="entities/某个人.md" page={index.byRel.get('entities/某个人.md')} startEditing={false} />);
+    expect(banner()).not.toHaveAttribute('data-editing');
+    expect(editor()).toHaveAttribute('data-readonly', 'true');
+  });
+
+  it('StrictMode 双调用下照样进编辑态，调用方擦掉意图后不再触发', () => {
+    const cleared = vi.fn();
+    function Host() {
+      const [intent, setIntent] = useState(true);
+      return (
+        <WikiDocCard
+          rel="concepts/共享概念.md"
+          page={index.byRel.get('concepts/共享概念.md')}
+          index={index}
+          names={buildNameIndex(index)}
+          onOpenPeek={vi.fn()}
+          onOpenTopic={vi.fn()}
+          onOpenMaterial={vi.fn()}
+          startEditing={intent}
+          onStartedEditing={() => { cleared(); setIntent(false); }}
+        />
+      );
+    }
+    render(<StrictMode><Host /></StrictMode>);
+    expect(banner()).toHaveAttribute('data-editing', 'true');
+    expect(editor()).toHaveAttribute('data-readonly', 'false');
+    const calls = cleared.mock.calls.length;
+    expect(calls).toBeGreaterThan(0);
+    fireEvent.click(within(banner()).getByRole('button', { name: '研究甲' }));
+    expect(cleared).toHaveBeenCalledTimes(calls);
+    expect(banner()).toHaveAttribute('data-editing', 'true');
+  });
+
+  it('页面还不在索引里时先不消费，进了索引再生效；非共享页只擦意图不进编辑态', () => {
+    const onStartedEditing = vi.fn();
+    const { props, view } = renderCard('concepts/共享概念.md', { page: undefined, startEditing: true, onStartedEditing });
+    expect(onStartedEditing).not.toHaveBeenCalled();
+    view.rerender(<WikiDocCard {...props} page={index.byRel.get('concepts/共享概念.md')} />);
+    expect(banner()).toHaveAttribute('data-editing', 'true');
+    expect(onStartedEditing).toHaveBeenCalledOnce();
+    view.unmount();
+
+    const onSource = vi.fn();
+    renderCard('sources/来源.md', { startEditing: true, onStartedEditing: onSource, readOnly: true });
+    expect(onSource).toHaveBeenCalledOnce();
+    expect(editor()).toHaveAttribute('data-readonly', 'true');
   });
 });

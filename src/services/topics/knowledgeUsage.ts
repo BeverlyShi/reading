@@ -46,10 +46,14 @@ export function topicsUsingKnowledge(index: WikiIndex, rel: string): string[] {
   return buildKnowledgeUsage(index).get(rel) ?? [];
 }
 
-/** 知识页出现在哪些资料里：经 collectBookKnowledge 摸得到它的书 id（概念 / 实体页页尾的「出现在这些资料里」） */
+/**
+ * 知识页出现在哪些资料里：经 collectBookKnowledge 摸得到它的书 id（概念 / 实体页页尾的「出现在这些资料里」）。
+ * 遍历的书 = 有内容总结的书并上这一页页头 book_ids 里的书（后者可能还没有内容总结）。
+ */
 export function booksUsingKnowledge(index: WikiIndex, rel: string): string[] {
   const result: string[] = [];
-  for (const bookId of index.bookIdToSources.keys()) {
+  const candidates = new Set([...index.bookIdToSources.keys(), ...(index.byRel.get(rel)?.bookIds ?? [])]);
+  for (const bookId of candidates) {
     const [, concepts, entities] = collectBookKnowledge(index, bookId);
     if (concepts.pages.some(page => page.rel === rel) || entities.pages.some(page => page.rel === rel)) result.push(bookId);
   }
