@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { getYouTubeVideoId } from '@/services/youtube';
 import { YouTubePlayer } from './YouTubePlayer';
@@ -269,6 +269,11 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
     const youtubeVideoId = getYouTubeVideoId(book.sourceUrl);
 
     const articleHtml = html || '<p class="text-muted-foreground">暂无内容</p>';
+    // 这个对象必须 useMemo 固定住身份，别写回内联的 `{{ __html: ... }}`：React 19 对
+    // dangerouslySetInnerHTML 只按对象身份比较（不比较里头的 __html 字符串），每次重渲染
+    // 拿到新对象就会无条件重设 innerHTML，把正文整块销毁重建——用户正拖着的选区会被截断、
+    // KaTeX 现场渲染的公式、图片本地化改写、.article-jump-highlight 全被冲掉。
+    const bodyHtml = useMemo(() => ({ __html: articleHtml }), [articleHtml]);
     const articleProps = {
       ref: articleRef,
       // contain:paint —— WebKit 画多行选区时会把行间的空隙铺到最近的绘制根整宽，
@@ -311,11 +316,11 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
             {/* 正文多包了一层，prose 的「首尾节点去外边距」就落不到真正的首尾段上，补回来 */}
             <div
               className="[&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
-              dangerouslySetInnerHTML={{ __html: articleHtml }}
+              dangerouslySetInnerHTML={bodyHtml}
             />
           </article>
         ) : (
-          <article {...articleProps} dangerouslySetInnerHTML={{ __html: articleHtml }} />
+          <article {...articleProps} dangerouslySetInnerHTML={bodyHtml} />
         )}
 
         <style>{`

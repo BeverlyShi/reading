@@ -77,10 +77,12 @@ function MathView({ node, updateAttributes, selected, display, editor }: NodeVie
   const [draft, setDraft] = useState(latex);
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
-  // 渲染失败不抛：写到一半的公式是常态，退回显示源码就行
+  // 渲染失败不抛：写到一半的公式是常态，退回显示源码就行。
+  // 连 `{ __html }` 这一层包装也一起 memo：React 19 对 dangerouslySetInnerHTML 只按对象身份
+  // 比较，内联新建的话每次重渲染（比如点选节点改 selected）都会把 KaTeX 的 DOM 整块重建
   const html = useMemo(() => {
     try {
-      return katex.renderToString(latex, { displayMode: display, throwOnError: false });
+      return { __html: katex.renderToString(latex, { displayMode: display, throwOnError: false }) };
     } catch {
       return null;
     }
@@ -130,7 +132,7 @@ function MathView({ node, updateAttributes, selected, display, editor }: NodeVie
         title="双击改公式"
         className="cursor-pointer"
         {...(html
-          ? { dangerouslySetInnerHTML: { __html: html } }
+          ? { dangerouslySetInnerHTML: html }
           : { children: <span className="font-mono text-[12px] text-danger">{raw}</span> })}
       />
     </NodeViewWrapper>

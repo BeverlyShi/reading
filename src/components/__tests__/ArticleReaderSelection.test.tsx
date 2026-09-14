@@ -90,3 +90,43 @@ describe('ArticleReader 选区坐标', () => {
     expect(article).toHaveClass('[contain:paint]');
   });
 });
+
+describe('ArticleReader 正文不随重渲染重建', () => {
+  it('父组件重渲染后正文 DOM 节点保持原样，选区不丢', async () => {
+    const { rerender } = render(
+      <ArticleReader
+        book={book}
+        settings={settings}
+        onProgress={vi.fn()}
+        onSelect={vi.fn()}
+        html="<p>正文一段</p><p>正文二段</p>"
+      />,
+    );
+
+    const first = await screen.findByText('正文一段');
+    const article = first.closest('article') as HTMLElement;
+
+    // 在正文里拖一段真选区（松开鼠标弹工具栏那一下就会带来一次重渲染）
+    const range = document.createRange();
+    range.selectNodeContents(first.firstChild as Text);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(selection.toString()).toBe('正文一段');
+
+    // 换一个 onSelect：props 变了，组件重渲染，但正文 html 没变
+    rerender(
+      <ArticleReader
+        book={book}
+        settings={settings}
+        onProgress={vi.fn()}
+        onSelect={vi.fn()}
+        html="<p>正文一段</p><p>正文二段</p>"
+      />,
+    );
+
+    expect(first.isConnected).toBe(true);
+    expect(article.querySelector('p')).toBe(first);
+    expect(window.getSelection()!.toString()).toBe('正文一段');
+  });
+});
