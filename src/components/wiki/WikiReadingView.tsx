@@ -57,17 +57,15 @@ import type { RenameOutput } from './WikiDocCard';
 import { WikiPageShell } from './WikiPageShell';
 import { STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onOpenBookSpace, onFlush, review, editor, head, left, onRenameOutput, noteEmpty, index: displayIndex }: {
+export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, noteEmpty, index: displayIndex }: {
   rel: string;
   /** 主题编辑时共用当前草稿的关系索引。 */
   index?: WikiIndex;
   /** 磁盘原文（含页头），渲染前在这里剥 */
   content: string;
   onOpenPage: (rel: string) => void;
-  /** 来源页背后的真实原文：页头的「回原文」与关系图上的书籍 chip 都走它开整屏阅读页 */
+  /** 来源页背后的真实原文：页头的「回原文」、关系图上的书籍 chip 与概念 / 实体页尾的资料 chip 都走它开整屏阅读页 */
   onOpenBook: (bookId: string) => void;
-  /** 资料页：概念 / 实体页尾「出现在这些资料里」的 chip 走它；不给就开阅读器 */
-  onOpenBookSpace?: (bookId: string) => void;
   /** 共享页点「完成」前先把正文存掉 */
   onFlush?: () => Promise<boolean>;
   /** 审查态由外层（WikiPage）持有——保存与审查得在同一次渲染里一起变，见那边的说明 */
@@ -159,7 +157,6 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onOpenBo
         reviewLine={reviewLine}
         onOpenPage={onOpenPage}
         onOpenBook={onOpenBook}
-        onOpenBookSpace={onOpenBookSpace}
         onFlush={onFlush}
       />
     );
@@ -369,7 +366,7 @@ function ConflictBanner({ pages, onOpenPage }: {
 
 // ── 来源 / 概念 / 实体：共用双栏版面（正文 + 右栏关系图，与问题页同形态）────────
 
-function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpenPage, onOpenBook, onOpenBookSpace, onFlush }: {
+function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpenPage, onOpenBook, onFlush }: {
   page: WikiPage;
   /** 同 QuestionLayout：链接怎么开由外壳决定；withEditor=false 时正文只读 */
   body: (onOpenPage: (rel: string) => void, withEditor?: boolean) => ReactNode;
@@ -380,7 +377,6 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
   reviewLine: ReactNode;
   onOpenPage: (rel: string) => void;
   onOpenBook: (bookId: string) => void;
-  onOpenBookSpace?: (bookId: string) => void;
   onFlush?: () => Promise<boolean>;
 }) {
   const type = TYPE_META[page.type];
@@ -457,7 +453,7 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
           <div className={cn(shared && editing && '-mx-3 rounded-lg px-3 py-2.5 outline-[1.5px] outline-warning/55 outline-dashed')}>
             {body(openLink, !shared || editing)}
           </div>
-          {shared && <KnowledgeBacklinks bookIds={materialIds} onOpen={id => (onOpenBookSpace ?? onOpenBook)(id)} />}
+          {shared && <KnowledgeBacklinks bookIds={materialIds} onOpen={onOpenBook} />}
         </div>
       )}
     />

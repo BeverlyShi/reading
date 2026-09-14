@@ -66,7 +66,7 @@ const item = (patch: Partial<FeedItem> = {}): FeedItem => ({
   publishedAt: null, fetchedAt: 0, status: 'seen', savedBookId: null, ...patch,
 });
 const handlers = {
-  onOpenItem: vi.fn(), onOpenInbox: vi.fn(), onOpenBookSpace: vi.fn(), onOpenSavedBook: vi.fn(),
+  onOpenItem: vi.fn(), onOpenInbox: vi.fn(), onOpenBook: vi.fn(), onOpenSavedBook: vi.fn(),
 };
 const renderPane = (ids: { prevId?: string | null; nextId?: string | null } = {}) =>
   render(<FeedItemReaderPane itemId="i1" prevId={ids.prevId ?? null} nextId={ids.nextId ?? null} {...handlers} />);
@@ -109,7 +109,7 @@ describe('正文面板的收录', () => {
     expect(await screen.findByRole('dialog', { name: '放进主题' })).toHaveTextContent('book-1');
   });
 
-  it('已收录：「✓ 已收录到 X」按归属显示，点了开资料页；面包屑、翻篇、忽略还在', () => {
+  it('已收录：「✓ 已收录到 X」按归属显示，点了开整屏阅读；面包屑、翻篇、忽略还在', () => {
     state.items = [item({ status: 'saved', savedBookId: 'book-9' })];
     state.index = {
       byType: { question: [{ rel: 'questions/甲.md', title: '甲主题', bookIds: ['book-9'], linkNames: [] }] },
@@ -120,7 +120,7 @@ describe('正文面板的收录', () => {
     const tag = screen.getByRole('button', { name: /已收录到/ });
     expect(tag).toHaveTextContent('已收录到 「甲主题」');
     fireEvent.click(tag);
-    expect(handlers.onOpenBookSpace).toHaveBeenCalledWith('book-9');
+    expect(handlers.onOpenBook).toHaveBeenCalledWith('book-9');
     expect(screen.getByRole('button', { name: '上一篇' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '忽略' })).toBeInTheDocument();
     expect(screen.getAllByText('少数派').length).toBeGreaterThan(0);

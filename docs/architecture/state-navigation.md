@@ -10,7 +10,7 @@
 > 这条链路一并消失（`citationJumpStore` 已于 2026-09-02 随画布/大纲退役删除，剩下的
 > `ReaderPage/hooks/useCitationJump` 唯一消费方是助手浮层，本批删除）。
 >
-> 当前一级导航为 **主题 / 订阅 / 设置**（左侧常驻 `AppSidebar`）；资料库档位、书架页与 `librarySectionStore` 已随主题书架合并退役。来源（内容总结）、概念和实体通过主题工作区、资料页、资料阅读器右侧知识面板与 wiki 链接访问；旧画布相关段落仅作退役记录。
+> 当前一级导航为 **主题 / 订阅 / 设置**（左侧常驻 `AppSidebar`）；资料库档位、书架页与 `librarySectionStore` 已随主题书架合并退役。来源（内容总结）、概念和实体通过主题工作区、整屏阅读（左栏与知识页标签）与 wiki 链接访问；旧画布相关段落仅作退役记录。
 
 ## 应用外壳与错误捕获（BEV-349）
 
@@ -111,8 +111,8 @@
 - `TabKey = 'questions' | 'feeds'`。`AppView` 里与本次相关的几种：
   - `{ page: 'tab', tab }`：主题首页 `QuestionsPage` / 订阅 `InboxPage`；
   - `{ page: 'materials', filter: 'unclassified' | 'all' }`：资料列表 `MaterialsPage`，两档之间切换走 `replace`；
-  - `{ page: 'bookSpace', bookId, selectedRel?, selectedRoot?, from? }`：资料页 `BookSpacePage`，`from` 只给面包屑用
-    （「主题 › 未归类 / 全部资料 › 标题」）；
+  - `{ page: 'reader', bookId, from? }`：整屏阅读 `FullScreenReaderPage`（打开一份资料就是它，没有单独的资料页），
+    `from` 只给面包屑用（「主题 › 未归类 / 全部资料 › 标题」）；
   - `{ page: 'feedItem', itemId }` / `{ page: 'feedManager' }`：订阅下面的条目正文与管理订阅源，高亮归「订阅」。
 - 高亮：栈顶是 `feedItem` / `feedManager` 时亮订阅；其余取栈里最近的 `tab`。侧栏子项在停在未归类列表或对应固定主题时亮，
   主题体系内其他页面亮父项；子列表收起或侧栏折叠时也改亮父项。
@@ -146,16 +146,17 @@
 - 状态显示文案 待研究 / 研究中 / 阶段完成（`STATUS_LABEL`），磁盘值 未解答 / 部分回答 / 已回答 不变。原 `QuestionColumns`
   三列看板与跨列拖动已删除，`pageView.groupQuestionsByStatus` 随之删除。
 
-### 资料列表与资料页
+### 资料列表与打开资料
 
 - `MaterialsPage`：面包屑「主题 › 资料」、「未归类 N | 全部 N」分段、搜索、格式 / 主题筛选（只在全部，`components/materials/LibraryFilters.tsx`）、
   加入时间排序、导入；行悬停出 阅读 / 放进主题 / ⋯；勾选后底部浮条批量放进主题或新建主题并放入。
-- 放进主题弹窗 `components/topics/AssignTopicsDialog.tsx` 是共用组件（资料列表、资料页、订阅收录到主题），
-  写入走 `services/topics/setBooksTopics.ts`，toast 可撤销。删除资料只在全部资料 / 资料页做（`DeleteMaterialDialog`）。
-- `BookSpacePage` 是资料页：头部面包屑 + 阅读 + ⋯，「所在主题」chip 行；左栏 原文 / 内容总结 / 概念 / 实体；
-  右侧 `DocCard` / `WikiDocCard` 文档卡片，不再套整套 wiki 外壳。离开前 flush，失败拦下。
-  自建入口（批 7）：没有内容总结时那一行可点「＋ 写一篇」，概念 / 实体组标题带「＋」弹 `NewKnowledgeDialog`；
-  落盘走 `services/topics/createKnowledge.ts`，建好后右侧切到新页直接可写，toast 撤销先切回新建前选中的页再删文件。
+- 放进主题弹窗 `components/topics/AssignTopicsDialog.tsx` 是共用组件（资料列表、整屏阅读、订阅收录到主题），
+  写入走 `services/topics/setBooksTopics.ts`，toast 可撤销。删除资料只在全部资料 / 整屏阅读做（`DeleteMaterialDialog`）。
+- **打开一份资料 = 整屏阅读**（2026-09-15，批 B）：资料列表主点击与「阅读」、主题首页托盘、概念 / 实体页尾的资料 chip、
+  关系图书籍 chip、订阅「已收录到 X」全部 push `reader`（已在阅读屏则 replace），带上 `from`。
+  顶栏「所在主题」chip 行 + 放进主题 + ⋯（阅读设置 / 复制 ID / 删除资料），左栏自建内容总结 / 概念 / 实体
+  （`useBookKnowledgeActions`，落盘走 `services/topics/createKnowledge.ts`），知识页在标签里可编辑、离开前 flush，失败拦下。
+  原来的资料页 `BookSpacePage` 随之删除。
 
 ### 主题工作区（WikiPage + WikiPageShell）
 
@@ -165,7 +166,7 @@
     删掉之后这一行换成「+ 新建研究笔记」，仍在工作台组第一行，见下）、
     各篇产出（`topicOutputs`：链到本主题的输出文档；行尾「⋯」→ 重命名 / 删除，见下）、新建产出；
   - 资料：计数 +「+」（添加已有资料… / 导入新资料 / 新建文件夹）、文件夹、资料节点。资料节点展开依次是
-    「也在：」其他主题、原文、内容总结、概念 · x、实体 · x；被多个主题使用时带共享人数。资料「⋯」：打开原文 / 资料页 /
+    「也在：」其他主题、原文、内容总结、概念 · x、实体 · x；被多个主题使用时带共享人数。资料「⋯」：打开原文 / 整屏阅读 /
     引用到文章 / 移到文件夹… /（写内容总结 / 新建概念… / 新建实体…）/ 从本主题移出。
     自建入口（批 7）：展开区没有内容总结时那一行可点「＋ 写一篇」，末行「＋ 新建…」下拉（内容总结 / 概念… / 实体…）；
     `WikiPage` 负责落盘、刷新、开标签（`openPeek(rel, { editing: true })`，光标落正文末尾）、高亮新行与撤销。
@@ -211,7 +212,7 @@
 - **一次性意图**：标签上的 `startEditing`（进编辑态、光标进正文）与 `focusTitle`（聚焦标题并全选）都由 `open` 动作带上，卡片消费后
   派 `clearStartEditing` 一并擦掉；不持久化，最近关闭栈重开也不带。`closeRel` 过滤掉宿主页标签，误传主题 rel 也关不到它。
 - **标签**：主标签（研究笔记）显示主题名（`TabLabel.tooltip` 悬停看全名）、带图钉、不可关，其余标签带类型色点与 ×；拖动、分屏、右键菜单、快捷键见上「页面标签页」。
-- **文档卡片**：非主标签与资料页右侧都是 `WikiDocCard`（最大宽 760）。概念 / 实体页顶部共享横幅写「共享页 · N 个主题在用」
+- **文档卡片**：非主标签与整屏阅读右侧都是 `WikiDocCard`（最大宽 760）。概念 / 实体页顶部共享横幅写「共享页 · N 个主题在用」
   或「目前只有 1 个主题在用」；默认只读，点「编辑」进入暖色警示态（正文虚线外框），点「完成」先 flush 再退出；
   切到别的标签即退回只读。页尾「出现在这些资料里」。
 - **原文标签直接读**（2026-09-14，批 B2）：`book:<id>` 标签按格式分发（`WikiPageShell` 的 `BookTabCard`）——article / pdf / epub
@@ -280,16 +281,17 @@
 |---|---|---|
 | `tab` (tab: questions/feeds) | QuestionsPage / InboxPage | 两个一级 tab：主题 / 订阅；`library` 档位已退役 |
 | `materials` (filter: unclassified/all) | MaterialsPage | 资料列表；两档切换 `replace`，从首页 / 侧栏进入走「跳到那一层」 |
-| `bookSpace` (bookId, selectedRel?, selectedRoot?, from?) | BookSpacePage | 资料页；`from` 决定面包屑中间层；选中路径绑定知识库根，原文／完整知识页返回后恢复选择 |
-| `reader` (bookId) | FullScreenReaderPage | 整屏阅读；顶栏面包屑「全部资料」= 跳到那一层，右侧提供可收起的相关知识面板；返回按钮按导航栈回到来时一屏 |
+| `reader` (bookId, from?) | FullScreenReaderPage | 整屏阅读，也是「打开一份资料」的唯一落点；`from` 决定面包屑中间层，顶栏那一段 = 跳到那一层，右侧提供可收起的相关知识面板；返回按钮按导航栈回到来时一屏 |
+| ~~`bookSpace`~~ | — | **已退役**（2026-09-15）：资料页 `BookSpacePage` 连同这一路由删除，能力并进整屏阅读 |
 | `feedItem` (itemId) / `feedManager` | InboxPage（view=item / manager） | 订阅下级屏，高亮归订阅；一划即收后 `replace` 成 `reader` |
 | `wiki` (rel) | WikiPage | wiki 文档；主题的逻辑 `.md` 身份映射到 `.tiptap.json`，其余仍是 Markdown |
 | `outputDoc` (rel) | OutputDocPage | 旧输出链接的兼容编辑入口（wiki 根 `输出/` 下的 Markdown），无独立主导航和新建流程 |
 | ~~`bookshelf`~~ / ~~`canvasWorkspace`~~ / ~~`vocabulary`~~ / ~~`devsearch`~~ | — | **已退役**：画布工作台整条路由随画布线退役（2026-08-30）删除，连同 `CanvasWorkspacePage` / `ConversationCanvas` / 大纲 rail / 大纲浮层 / 生成文章入口等（见 [canvas.md](canvas.md)、[outline.md](outline.md)）；内容库曾改为 `tab: library`，2026-09-13 随主题书架合并再改为 `materials`；`VocabularyPage` / `__DevSearchPage` 两个无路由挂载的页文件已于 2026-09-02 删除 |
 
-## 资料库书籍空间（2026-09-08）
+## 资料库书籍空间（2026-09-08，已退役）
 
-> 历史口径：「资料库文件夹主入口」已随书架退役，`BookSpacePage` 现为资料页，见上「资料列表与资料页」。
+> 历史口径：「资料库文件夹主入口」随书架退役后 `BookSpacePage` 一度是资料页，2026-09-15 整页删除——
+> 打开一份资料就是整屏阅读，见上「资料列表与打开资料」。以下仅存历史。
 
 - 资料库文件夹主入口 push `bookSpace`，快速阅读仍 push `reader`。空间左栏是书名根目录、原文及来源页／概念／实体三组；使用已有 Collapsible、ScrollArea 和正文 Card，宽屏左栏 288px，窄屏上下排列。
 - `collectBookKnowledge` 从阅读侧栏提取到 `services/wiki/bookKnowledge.ts`，保持全部来源、双向一跳、完整 rel 去重的原有语义，阅读侧栏继续兼容导出。

@@ -32,14 +32,14 @@ function LoadingRows() {
   );
 }
 
-export function InboxList({ items, feeds, loading, onOpenItem, onOpenManager, onOpenBookSpace }: {
+export function InboxList({ items, feeds, loading, onOpenItem, onOpenManager, onOpenBook }: {
   items: FeedItem[];
   feeds: Feed[];
   loading: boolean;
   onOpenItem: (itemId: string) => void;
   onOpenManager: () => void;
-  /** 已收录标签：打开这份资料的资料页 */
-  onOpenBookSpace: (bookId: string) => void;
+  /** 已收录标签：整屏阅读这份资料 */
+  onOpenBook: (bookId: string) => void;
 }) {
   const { busyId, collect, collectTo, dialog } = useCollectItem();
   const savedLabel = useSavedTopicLabel();
@@ -77,7 +77,7 @@ export function InboxList({ items, feeds, loading, onOpenItem, onOpenManager, on
               onOpen={onOpenItem}
               onCollect={id => void collect(id)}
               onCollectTo={id => void collectTo(id)}
-              onOpenBookSpace={onOpenBookSpace}
+              onOpenBook={onOpenBook}
             />
           ))}
         </div>

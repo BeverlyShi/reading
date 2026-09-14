@@ -76,7 +76,7 @@ const book = (id: string, format: Book['format'], createdAt: number, firstOpened
 const handlers = {
   onOpenPage: vi.fn(),
   onOpenMaterials: vi.fn(),
-  onOpenBookSpace: vi.fn(),
+  onOpenBook: vi.fn(),
   onImport: vi.fn(),
 };
 
@@ -336,7 +336,7 @@ describe('原生主题（回归）', () => {
 });
 
 describe('资料托盘', () => {
-  it('未归类：计数、新到数、最近 3 份；点头部进列表、点行进资料页', () => {
+  it('未归类：计数、新到数、最近 3 份；点头部进列表、点行进整屏阅读', () => {
     renderPage();
     const header = screen.getByRole('button', { name: /^未归类/ });
     expect(header).toHaveTextContent('未归类41 份新到还没放进任何主题的资料，读完再决定放哪去整理');
@@ -348,7 +348,7 @@ describe('资料托盘', () => {
     fireEvent.click(header);
     expect(handlers.onOpenMaterials).toHaveBeenCalledWith('unclassified');
     fireEvent.click(rows[1]);
-    expect(handlers.onOpenBookSpace).toHaveBeenCalledWith('b7', 'unclassified');
+    expect(handlers.onOpenBook).toHaveBeenCalledWith('b7', 'unclassified');
   });
 
   it('全部资料：总数与按格式计数（transcript 归音视频）；点击进全部资料；导入走全局导入', () => {
@@ -442,7 +442,7 @@ describe('旧分组横幅', () => {
 });
 
 describe('地图视图', () => {
-  it('切到地图：搜索框收起、嵌入无中心的整库地图，书点开进资料页；切回文件夹', () => {
+  it('切到地图：搜索框收起、嵌入无中心的整库地图，书点开进整屏阅读；切回文件夹', () => {
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: '地图' }));
     expect(screen.getByRole('button', { name: '地图' })).toHaveAttribute('aria-pressed', 'true');
@@ -452,7 +452,7 @@ describe('地图视图', () => {
     expect(map).toHaveAttribute('data-embedded', 'true');
     expect(screen.queryByRole('region', { name: '研究中' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '地图里的书' }));
-    expect(handlers.onOpenBookSpace).toHaveBeenCalledWith('b1', 'all');
+    expect(handlers.onOpenBook).toHaveBeenCalledWith('b1', 'all');
 
     fireEvent.click(screen.getByRole('button', { name: '文件夹' }));
     expect(screen.queryByTestId('knowledge-map')).toBeNull();

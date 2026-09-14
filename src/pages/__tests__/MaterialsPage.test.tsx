@@ -31,7 +31,6 @@ const state = vi.hoisted(() => ({
   handlers: {
     onChangeFilter: vi.fn(),
     onOpenTopicsHome: vi.fn(),
-    onOpenBookSpace: vi.fn(),
     onOpenBook: vi.fn(),
     onOpenPage: vi.fn(),
     onImport: vi.fn(),
@@ -142,7 +141,7 @@ describe('分段', () => {
     expect(state.handlers.onOpenPage).toHaveBeenCalledWith('questions/研究一.md');
   });
 
-  it('行：未读蓝点、来源 · 格式、日期；点标题进资料页带上分段，阅读进阅读器', () => {
+  it('行：未读蓝点、来源 · 格式、日期；点标题与「阅读」都进整屏阅读，带上分段', () => {
     renderPage('all');
     expect(within(row('a')).getByRole('img', { name: '未读' })).toBeInTheDocument();
     expect(within(row('b')).queryByRole('img', { name: '未读' })).not.toBeInTheDocument();
@@ -151,9 +150,9 @@ describe('分段', () => {
     expect(row('a')).toHaveTextContent('9月1日');
 
     fireEvent.click(within(row('c')).getByRole('button', { name: '丙报告' }));
-    expect(state.handlers.onOpenBookSpace).toHaveBeenCalledWith('c', 'all');
+    expect(state.handlers.onOpenBook).toHaveBeenCalledWith('c', 'all');
     fireEvent.click(within(row('c')).getByRole('button', { name: '阅读' }));
-    expect(state.handlers.onOpenBook).toHaveBeenCalledWith('c');
+    expect(state.handlers.onOpenBook).toHaveBeenCalledWith('c', 'all');
     fireEvent.click(screen.getByRole('button', { name: '导入资料' }));
     expect(state.handlers.onImport).toHaveBeenCalledOnce();
   });

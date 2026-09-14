@@ -6,7 +6,7 @@
  *     这个主题的各篇产出（链到本主题的输出文档，行尾「⋯」可重命名、删除）、新建产出；
  *   · 资料：本主题的资料（页头 book_ids 并上正文 `[[book:]]` 引用，口径同 buildBookTopicIndex），可装进两层文件夹。
  *     资料节点展开依次是「也在：」其他主题 chip、原文、内容总结、概念 · x、实体 · x；被多个主题使用时带共享人数。
- * 资料「⋯」：打开原文 / 资料页 / 引用到文章 / 移到文件夹… /（写内容总结 / 新建概念… / 新建实体…）/ 从本主题移出；删除资料只在「全部资料」里做。
+ * 资料「⋯」：打开原文 / 整屏阅读 / 引用到文章 / 移到文件夹… /（写内容总结 / 新建概念… / 新建实体…）/ 从本主题移出；删除资料只在「全部资料」里做。
  * 用户自建（批 7）：给了 onNewSummary / onNewKnowledge 才出入口——没有内容总结的灰行可点「＋ 写一篇」，展开区末行「＋ 新建…」下拉，
  * 以及「⋯」里的三项。内容总结、概念、实体行带 `data-tree-rel`，新建后调用方靠它找到新行高亮。
  * 「资料」组的「+」：添加已有资料… / 导入新资料 / 新建文件夹。文件夹最多两层：二级文件夹的「+」里没有新建文件夹，
@@ -18,7 +18,7 @@ import { useMemo, useState, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BookOpen, ChevronRight, Download, File, FileText, Folder, FolderInput, FolderPlus, Library, Lightbulb, Link2,
-  LogOut, MoreHorizontal, PenLine, Pencil, Pin, Plus, Trash2, Upload, User,
+  LogOut, Maximize2, MoreHorizontal, PenLine, Pencil, Pin, Plus, Trash2, Upload, User,
 } from 'lucide-react';
 import { useCardDrag } from '@/hooks/useCardDrag';
 import { cn } from '@/lib/utils';
@@ -70,7 +70,7 @@ const bookKey = (bookId: string) => `book:${bookId}`;
 
 export function TopicMaterialsRail({
   page, bookIds: bookIdsOverride, index, materials = EMPTY_TOPIC_MATERIALS, onChangeMaterials, disabled = false, focusedRel = null,
-  onOpenPage, onOpenNote, onNewOutput, onAddExisting, onImport, onInsertLink, onOpenMaterialPage, onOpenTopic, onRemoveBook,
+  onOpenPage, onOpenNote, onNewOutput, onAddExisting, onImport, onInsertLink, onOpenMaterialFullScreen, onOpenTopic, onRemoveBook,
   onNewSummary, onNewKnowledge, onRenameOutput, onDeleteOutput, onDeleteNote, onNewNote,
 }: {
   page: WikiPage;
@@ -89,8 +89,8 @@ export function TopicMaterialsRail({
   onAddExisting?: () => void;
   onImport?: (folderId: string | null) => void;
   onInsertLink?: (target: string) => void;
-  /** 资料页（看它在哪些主题） */
-  onOpenMaterialPage?: (bookId: string) => void;
+  /** 整屏阅读（看它在哪些主题） */
+  onOpenMaterialFullScreen?: (bookId: string) => void;
   onOpenTopic?: (rel: string) => void;
   onRemoveBook?: (bookId: string) => void;
   /** 在这份资料下新建内容总结（一键建，不弹窗）；不给就不出入口 */
@@ -308,8 +308,8 @@ export function TopicMaterialsRail({
               <DropdownMenuItem className={MENU_ITEM} disabled={!book} onClick={() => onOpenPage(tabRel)}>
                 <BookOpen className="size-3.5" /><span className="flex-1">打开原文</span>
               </DropdownMenuItem>
-              <DropdownMenuItem className={MENU_ITEM} disabled={!book || !onOpenMaterialPage} onClick={() => onOpenMaterialPage?.(bookId)}>
-                <FileText className="size-3.5" /><span className="flex-1">资料页（看它在哪些主题）</span>
+              <DropdownMenuItem className={MENU_ITEM} disabled={!book || !onOpenMaterialFullScreen} onClick={() => onOpenMaterialFullScreen?.(bookId)}>
+                <Maximize2 className="size-3.5" /><span className="flex-1">整屏阅读（看它在哪些主题）</span>
               </DropdownMenuItem>
               <DropdownMenuItem className={MENU_ITEM} disabled={!onInsertLink || disabled || !book} onClick={() => onInsertLink?.(tabRel)}>
                 <Link2 className="size-3.5" /><span className="flex-1">引用到文章</span>

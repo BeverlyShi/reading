@@ -171,7 +171,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
   },
 
   /**
-   * 收录后条目就地变「已收录」并记住去向——「已收录到 X」标签靠 savedBookId 查归属、打开资料页。
+   * 收录后条目就地变「已收录」并记住去向——「已收录到 X」标签靠 savedBookId 查归属、整屏阅读。
    * 幂等在 saveToLibrary 那层，这里只管把结果落回内存。
    */
   async saveWithOrigin(itemId) {

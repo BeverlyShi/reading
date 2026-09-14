@@ -28,7 +28,7 @@ import { FeedItemReaderPane } from './FeedItemReaderPane';
 /** 列表工具行的「刷新」「全部标记已看」：照原型 `.btn.sm.ghost`，无边框、#525252 字，悬停浅底字变深 */
 const TOOL_BTN = 'border-0 rounded-md px-2.5 text-xs font-medium text-foreground/80 hover:bg-muted hover:text-foreground';
 
-export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, onOpenInbox, onOpenBookSpace, onOpenSavedBook }: {
+export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, onOpenInbox, onOpenBook, onOpenSavedBook }: {
   /** list = 条目列表；manager = 订阅源管理；item = 条目正文（左栏三种视图都在）。 */
   view?: 'list' | 'manager' | 'item';
   /** view='item' 时要读的那一条。 */
@@ -38,8 +38,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   onOpenManager: () => void;
   /** 回列表视图；管理视图下点左栏的源要顺带把它选中。 */
   onOpenInbox: (feedId?: string | null) => void;
-  /** 「已收录到 X」标签：打开这份资料的资料页。 */
-  onOpenBookSpace: (bookId: string) => void;
+  /** 「已收录到 X」标签：整屏阅读这份资料。 */
+  onOpenBook: (bookId: string) => void;
   /** 正文里一划即收之后原地换成资料阅读器。 */
   onOpenSavedBook: (bookId: string) => void;
 }) {
@@ -107,7 +107,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
               loading={loading}
               onOpenItem={onOpenItem}
               onOpenManager={onOpenManager}
-              onOpenBookSpace={onOpenBookSpace}
+              onOpenBook={onOpenBook}
             />
           </div>
         </div>
@@ -125,7 +125,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
                 nextId={nextId}
                 onOpenItem={onOpenItem}
                 onOpenInbox={onOpenInbox}
-                onOpenBookSpace={onOpenBookSpace}
+                onOpenBook={onOpenBook}
                 onOpenSavedBook={onOpenSavedBook}
               />
             ) : null}

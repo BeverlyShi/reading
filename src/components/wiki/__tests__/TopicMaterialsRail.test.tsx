@@ -64,7 +64,7 @@ function renderRail(overrides: Partial<RailProps> = {}, index?: WikiIndex, topic
     onAddExisting: vi.fn(),
     onImport: vi.fn(),
     onInsertLink: vi.fn(),
-    onOpenMaterialPage: vi.fn(),
+    onOpenMaterialFullScreen: vi.fn(),
     onOpenTopic: vi.fn(),
     onRemoveBook: vi.fn(),
     ...overrides,
@@ -237,12 +237,12 @@ describe('资料组', () => {
     expect(screen.getByRole('button', { name: '主题' })).not.toHaveAttribute('aria-current');
   });
 
-  it('「⋯」菜单：打开原文 / 资料页 / 引用到文章 / 移到文件夹… / 从本主题移出，底部说明删除资料去哪做', async () => {
+  it('「⋯」菜单：打开原文 / 整屏阅读 / 引用到文章 / 移到文件夹… / 从本主题移出，底部说明删除资料去哪做', async () => {
     const { props } = renderRail();
     fireEvent.click(screen.getByRole('button', { name: '资料操作：第一本' }));
     const menu = await screen.findByRole('menu');
     expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-      '打开原文', '资料页（看它在哪些主题）', '引用到文章', '移到文件夹…', '从本主题移出',
+      '打开原文', '整屏阅读（看它在哪些主题）', '引用到文章', '移到文件夹…', '从本主题移出',
     ]);
     expect(menu).toHaveTextContent('删除资料只能在「全部资料」里做');
     fireEvent.keyDown(menu, { key: 'Escape' });
@@ -250,8 +250,8 @@ describe('资料组', () => {
 
     await pickFromMenu('资料操作：第一本', '打开原文');
     expect(props.onOpenPage).toHaveBeenCalledWith('book:book-1');
-    await pickFromMenu('资料操作：第一本', '资料页（看它在哪些主题）');
-    expect(props.onOpenMaterialPage).toHaveBeenCalledWith('book-1');
+    await pickFromMenu('资料操作：第一本', '整屏阅读（看它在哪些主题）');
+    expect(props.onOpenMaterialFullScreen).toHaveBeenCalledWith('book-1');
     await pickFromMenu('资料操作：第一本', '引用到文章');
     expect(props.onInsertLink).toHaveBeenCalledWith('book:book-1');
     await pickFromMenu('资料操作：第二本', '从本主题移出');
@@ -495,7 +495,7 @@ describe('用户自建入口', () => {
     fireEvent.click(screen.getByRole('button', { name: '资料操作：第二本' }));
     const menu = await screen.findByRole('menu');
     expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-      '打开原文', '资料页（看它在哪些主题）', '引用到文章', '移到文件夹…', '写内容总结', '新建概念…', '新建实体…', '从本主题移出',
+      '打开原文', '整屏阅读（看它在哪些主题）', '引用到文章', '移到文件夹…', '写内容总结', '新建概念…', '新建实体…', '从本主题移出',
     ]);
     expect(within(menu).getAllByRole('separator')).toHaveLength(2);
     fireEvent.click(within(menu).getByRole('menuitem', { name: '新建概念…' }));
@@ -518,7 +518,7 @@ describe('用户自建入口', () => {
     const menu = await screen.findByRole('menu');
     expect(within(menu).getAllByRole('separator')).toHaveLength(1);
     expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-      '打开原文', '资料页（看它在哪些主题）', '引用到文章', '移到文件夹…', '从本主题移出',
+      '打开原文', '整屏阅读（看它在哪些主题）', '引用到文章', '移到文件夹…', '从本主题移出',
     ]);
   });
 

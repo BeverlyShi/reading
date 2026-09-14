@@ -1,5 +1,5 @@
 /**
- * workspaceTree — 主题工作区左栏与资料页左栏共用的树零件（照原型 views.css 的 `.ws-tree .grp .node .share-n`）。
+ * workspaceTree — 主题工作区左栏与整屏阅读左栏共用的树零件（照原型 views.css 的 `.ws-tree .grp .node .share-n`）。
  *
  * 节点最小高 32、圆角 8，悬停 4.5% 黑底，选中白底带一层轻投影；组标题 12px / 600。
  */
@@ -94,7 +94,7 @@ export function ShareCount({ count, title }: { count: number; title?: string }) 
 
 /**
  * .node.pend：没有内容总结时那一行可点，直接写一篇（照原型 create.js 的 `P.pendSummary`）。
- * 灰字，行尾「＋ 写一篇」；悬停整行时行尾变品牌色、标题加深一档。工作区资料树与资料页左栏共用
+ * 灰字，行尾「＋ 写一篇」；悬停整行时行尾变品牌色、标题加深一档。工作区资料树与整屏阅读左栏共用
  */
 export function PendingSummaryNode({ iconClassName, onClick }: { iconClassName: string; onClick: () => void }) {
   return (
