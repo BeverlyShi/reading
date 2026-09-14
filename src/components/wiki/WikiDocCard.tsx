@@ -4,7 +4,8 @@
  * 卡片头：h1（20px / 700）+ 元信息 chip 行。内容总结写文件路径与「看原文」，产出写「产出」与「来自主题」，
  * 各类都带保存状态。概念 / 实体页多一条共享横幅：默认只读，点「编辑」进暖色警示态，编辑器才可写；
  * 点「完成」先 flush 再退出。编辑态只记在这张卡片里，切到别的标签（active=false）就退回只读。
- * 调用方可以带一次性意图 startEditing（新建的概念 / 实体页）：挂上或换到这一页时直接进编辑态，进了就回调让调用方擦掉。
+ * 调用方可以带一次性意图 startEditing（新建的页面）：挂上或换到这一页时共享页直接进编辑态，进了就回调让调用方擦掉；
+ * 同时记下「待聚焦」，等编辑器可写并挂好后把光标放到正文末尾，聚焦一次就清掉（平时打开页面不抢焦点）。
  * 页尾：「被 N 篇输出引用」与概念 / 实体的「出现在这些资料里」。
  *
  * 读-改-存-审整套仍在 useWikiDocument：审查横幅、所见即所得、停笔自动保存与 PeekColumn 同一口径。
@@ -79,7 +80,9 @@ export function WikiDocCard({
   const shared = page?.type === 'concept' || page?.type === 'entity';
   const [editing, setEditing] = useState(false);
   const bannerRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { setEditing(false); }, [rel]);
+  /** 按 startEditing 打开的这一页还欠一次聚焦：编辑器挂好后光标落到正文末尾 */
+  const [focusPending, setFocusPending] = useState(false);
+  useEffect(() => { setEditing(false); setFocusPending(false); }, [rel]);
   const startedRef = useRef(onStartedEditing);
   startedRef.current = onStartedEditing;
   const pageKnown = page !== undefined;
@@ -87,6 +90,7 @@ export function WikiDocCard({
   useEffect(() => {
     if (!startEditing || !pageKnown) return;
     if (shared) setEditing(true);
+    setFocusPending(true);
     startedRef.current?.();
   }, [rel, startEditing, pageKnown, shared]);
   // 切到别的标签就回到只读：欠着的改动照常落盘
@@ -197,6 +201,8 @@ export function WikiDocCard({
                       locate={locate}
                       onLocated={onLocated}
                       kind={page.type === 'output' ? 'output' : 'wiki'}
+                      focusEnd={focusPending}
+                      onFocusedEnd={() => setFocusPending(false)}
                     />
                   ) : undefined}
                   names={names}

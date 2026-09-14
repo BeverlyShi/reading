@@ -27,6 +27,13 @@ const state = vi.hoisted(() => ({
   removeBook: vi.fn(async () => {}),
   setBooksTopics: vi.fn(async () => []),
   toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
+  createSummaryPage: vi.fn(),
+  createKnowledgePage: vi.fn(),
+  linkKnowledgeToBook: vi.fn(),
+  unlinkKnowledgeFromBook: vi.fn(),
+  deleteFile: vi.fn(async (_root: string, _rel: string) => { state.calls.push('deleteFile'); }),
+  discardWikiWrites: vi.fn(async (_root: string, _rel: string) => { state.calls.push('discardWikiWrites'); }),
+  calls: [] as string[],
   handlers: {
     onBack: vi.fn(),
     onOpenTopicsHome: vi.fn(),
@@ -49,9 +56,23 @@ vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndexStore: Object.assign((select: (value: typeof state) => unknown) => select(state), { getState: () => state }),
 }));
 vi.mock('@/services/topics/setBooksTopics', () => ({ setBooksTopics: state.setBooksTopics, revertBooksTopics: vi.fn() }));
+vi.mock('@/services/topics/createKnowledge', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/services/topics/createKnowledge')>()),
+  createSummaryPage: state.createSummaryPage,
+  createKnowledgePage: state.createKnowledgePage,
+  linkKnowledgeToBook: state.linkKnowledgeToBook,
+  unlinkKnowledgeFromBook: state.unlinkKnowledgeFromBook,
+}));
+vi.mock('@/services/wiki/wikiService', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/services/wiki/wikiService')>()),
+  deleteFile: state.deleteFile,
+}));
+vi.mock('@/components/wiki/useWikiAutoSave', () => ({ discardWikiWrites: state.discardWikiWrites }));
 vi.mock('@/components/wiki/WikiDocCard', () => ({
-  WikiDocCard: ({ rel, navigationRef, onOpenPeek, onOpenBook, onOpenOriginal, onOpenMaterial }: {
+  WikiDocCard: ({ rel, navigationRef, onOpenPeek, onOpenBook, onOpenOriginal, onOpenMaterial, startEditing, onStartedEditing }: {
     rel: string;
+    startEditing?: boolean;
+    onStartedEditing?: () => void;
     navigationRef?: Ref<WikiPageNavigation>;
     onOpenPeek: (rel: string) => void;
     onOpenBook: (id: string) => void;
@@ -60,8 +81,9 @@ vi.mock('@/components/wiki/WikiDocCard', () => ({
   }) => {
     useImperativeHandle(navigationRef, () => ({ flush: state.flush }), []);
     return (
-      <div data-testid="wiki-document">
+      <div data-testid="wiki-document" data-start-editing={String(!!startEditing)}>
         {rel}
+        <button onClick={onStartedEditing}>消费打开即编辑</button>
         <button onClick={() => onOpenPeek('questions/关联主题.md')}>打开关联页</button>
         <button onClick={() => onOpenPeek('concepts/共享概念.md')}>打开本书概念</button>
         <button onClick={() => onOpenBook('a')}>阅读关联原文</button>
@@ -91,6 +113,7 @@ const book = (id: string, title: string, format: Book['format'], extra: Partial<
 beforeEach(async () => {
   vi.clearAllMocks();
   localStorage.clear();
+  state.calls = [];
   state.root = state.indexedRoot = '/wiki';
   state.loading = false;
   state.error = null;
@@ -181,20 +204,23 @@ describe('左栏', () => {
 
     const concepts = tree().getByRole('group', { name: '概念' });
     expect(concepts.firstElementChild).toHaveTextContent('概念2');
-    expect(within(concepts).getAllByRole('button').map(button => button.textContent)).toEqual(['共享概念2', '反向概念']);
+    expect(within(concepts).getAllByRole('button', { name: /^(?!新建)/ }).map(button => button.textContent)).toEqual(['共享概念2', '反向概念']);
+    expect(within(concepts).getByRole('button', { name: '新建概念' })).toHaveAttribute('title', '新建概念');
     expect(within(concepts).getByTitle('2 个主题在用这页')).toBeInTheDocument();
 
     const entities = tree().getByRole('group', { name: '实体' });
     expect(entities.firstElementChild).toHaveTextContent('实体1');
-    expect(within(entities).getAllByRole('button').map(button => button.textContent)).toEqual(['共享实体2']);
+    expect(within(entities).getAllByRole('button', { name: /^(?!新建)/ }).map(button => button.textContent)).toEqual(['共享实体2']);
 
     fireEvent.click(within(concepts).getByRole('button', { name: /^共享概念/ }));
     await waitFor(() => expect(screen.getByTestId('wiki-document')).toHaveTextContent('concepts/共享概念.md'));
   });
 
-  it('没有来源页：内容总结置灰写「未收录」，两组都是暂无', () => {
+  it('没有来源页：内容总结写「未收录」、行尾「写一篇」可点，两组都是暂无', () => {
     render(<Space bookId="empty" />);
-    expect(tree().getByRole('button', { name: '内容总结 · 未收录' })).toBeDisabled();
+    const row = tree().getByRole('button', { name: /^内容总结 · 未收录/ });
+    expect(row).toBeEnabled();
+    expect(row).toHaveTextContent('写一篇');
     expect(within(tree().getByRole('group', { name: '概念' })).getByText('暂无')).toBeInTheDocument();
     expect(within(tree().getByRole('group', { name: '实体' })).getByText('暂无')).toBeInTheDocument();
   });
@@ -352,5 +378,92 @@ describe('选中页与保存保护', () => {
     view.unmount();
     await act(async () => resolve(true));
     expect(state.handlers.onOpenMaterials).not.toHaveBeenCalled();
+  });
+});
+
+describe('在资料下自建页面', () => {
+  /** 刷新时把新文件并进索引（真实归属规则：内容总结靠 book_id，概念靠页头 book_ids） */
+  const refreshWith = (extra: Record<string, string>) => state.refresh.mockImplementationOnce(async () => {
+    const all = { ...files, ...extra };
+    state.index = await buildWikiIndex({
+      listTree: async () => Object.keys(all).map(relPath => ({ relPath, name: relPath.split('/').pop()!, isDir: false })),
+      readFile: async rel => all[rel],
+    });
+  });
+
+  it('知识库没就绪时组标题「＋」禁用、灰行不可点', () => {
+    state.indexedRoot = '/old';
+    render(<Space bookId="empty" />);
+    expect(tree().getByRole('button', { name: '新建概念' })).toBeDisabled();
+    expect(tree().getByRole('button', { name: '内容总结' })).toBeDisabled();
+  });
+
+  it('组标题「＋」打开起名弹窗', async () => {
+    render(<Space />);
+    fireEvent.click(within(tree().getByRole('group', { name: '实体' })).getByRole('button', { name: '新建实体' }));
+    const dialog = await screen.findByRole('dialog', { name: '新建实体' });
+    expect(dialog).toHaveTextContent('挂到「第一本书」下。');
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('灰行新建内容总结：先存正文，带书名落盘，刷新后选中新页并打开即编辑', async () => {
+    state.createSummaryPage.mockResolvedValueOnce('sources/空资料.md');
+    refreshWith({ 'sources/空资料.md': '---\nbook_id: empty\n---\n\n' });
+    render(<Space bookId="empty" />);
+    await act(async () => { fireEvent.click(tree().getByRole('button', { name: /^内容总结 · 未收录/ })); });
+    expect(state.createSummaryPage).toHaveBeenCalledWith('/wiki', {
+      bookId: 'empty', bookTitle: '空资料', takenTitles: expect.arrayContaining(['来源一', '共享概念']),
+    });
+    expect(state.refresh).toHaveBeenCalled();
+    const card = await screen.findByTestId('wiki-document');
+    expect(card).toHaveTextContent('sources/空资料.md');
+    expect(card).toHaveAttribute('data-start-editing', 'true');
+    expect(tree().getByRole('button', { name: '内容总结' })).toHaveAttribute('aria-current', 'page');
+    expect(state.toast).toHaveBeenLastCalledWith('已新建内容总结「空资料」', expect.anything());
+  });
+
+  it('新建概念：卡片收到 startEditing，消费后擦掉；撤销回到新建前选中的页，作废保存再删文件', async () => {
+    state.createKnowledgePage.mockResolvedValueOnce('concepts/全新概念.md');
+    refreshWith({ 'concepts/全新概念.md': '---\nbook_ids:\n  - a\n---\n\n' });
+    render(<Space />);
+    expect(screen.getByTestId('wiki-document')).toHaveTextContent('sources/来源一.md');
+    fireEvent.click(tree().getByRole('button', { name: '新建概念' }));
+    const dialog = await screen.findByRole('dialog', { name: '新建概念' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '概念名' }), { target: { value: '全新概念' } });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '新建' })); });
+
+    expect(state.flush).toHaveBeenCalled();
+    expect(state.createKnowledgePage).toHaveBeenCalledWith('/wiki', { kind: 'concept', name: '全新概念', bookId: 'a' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    const card = screen.getByTestId('wiki-document');
+    expect(card).toHaveTextContent('concepts/全新概念.md');
+    expect(card).toHaveAttribute('data-start-editing', 'true');
+    expect(within(tree().getByRole('group', { name: '概念' })).getByRole('button', { name: '全新概念' })).toHaveAttribute('data-tree-rel', 'concepts/全新概念.md');
+    expect(state.toast).toHaveBeenLastCalledWith('已新建概念「全新概念」，挂在这份资料下', expect.anything());
+    fireEvent.click(screen.getByRole('button', { name: '消费打开即编辑' }));
+    expect(screen.getByTestId('wiki-document')).toHaveAttribute('data-start-editing', 'false');
+
+    const undo = (state.toast.mock.lastCall?.[1] as { action: { onClick: () => void } }).action.onClick;
+    await act(async () => { undo(); });
+    expect(screen.getByTestId('wiki-document')).toHaveTextContent('sources/来源一.md');
+    await waitFor(() => expect(state.deleteFile).toHaveBeenCalledWith('/wiki', 'concepts/全新概念.md'));
+    expect(state.discardWikiWrites).toHaveBeenCalledWith('/wiki', 'concepts/全新概念.md');
+    expect(state.calls).toEqual(['discardWikiWrites', 'deleteFile']);
+  });
+
+  it('新建失败时弹窗不关；保存失败就不建', async () => {
+    state.createKnowledgePage.mockRejectedValueOnce(new Error('文件已存在'));
+    render(<Space />);
+    fireEvent.click(tree().getByRole('button', { name: '新建概念' }));
+    const dialog = await screen.findByRole('dialog', { name: '新建概念' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '概念名' }), { target: { value: '全新概念' } });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '新建' })); });
+    expect(state.toast.error).toHaveBeenCalledWith('文件已存在');
+    expect(screen.getByRole('dialog', { name: '新建概念' })).toBeInTheDocument();
+
+    state.flush.mockResolvedValueOnce(false);
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '新建' })); });
+    expect(state.createKnowledgePage).toHaveBeenCalledOnce();
   });
 });

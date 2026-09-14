@@ -2,7 +2,9 @@
  * BookSpacePage — 资料页：从「未归类 / 全部资料」打开，没有主题上下文（照原型 pages.js 的 `P.views.material`）。
  *
  * 头部：面包屑「主题 › 全部资料 / 未归类 › 标题」、阅读、⋯；下一行「所在主题」chip + 放进主题。
- * 左栏：原文 / 内容总结（未收录置灰）/ 概念组 / 实体组，条目被多个主题使用时带共享人数。
+ * 左栏：原文 / 内容总结 / 概念组 / 实体组，条目被多个主题使用时带共享人数。
+ * 自建（批 7）：没有内容总结时那一行可点「＋ 写一篇」；概念、实体组标题带「＋」弹起名框。建好后刷新树与索引、右侧切到新页
+ * （直接可写、光标进正文），左栏新行高亮，toast 撤销时先切回新建前选中的页再删文件。
  * 右侧：文档卡片（DocCard）。原文是资料信息条 + 摘要；内容总结、概念、实体走 WikiDocCard（与主题工作区的标签同一张卡片），
  * 正文编辑、审查、自动保存都在卡片里，不再套整套 wiki 页外壳。
  *
@@ -10,7 +12,7 @@
  */
 
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
-import { ArrowLeft, ChevronRight, FileText, FolderPlus, Lightbulb, User } from 'lucide-react';
+import { ArrowLeft, ChevronRight, FileText, FolderPlus, Lightbulb, Plus, User } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { useBookStore } from '@/stores/bookStore';
@@ -21,16 +23,29 @@ import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import type { WikiPage as WikiIndexPage } from '@/services/wiki/wikiIndex';
+import { deleteFile } from '@/services/wiki/wikiService';
+import {
+  createKnowledgePage, createSummaryPage, KNOWLEDGE_LABEL, linkKnowledgeToBook, treeFileTitles, unlinkKnowledgeFromBook,
+  type KnowledgeKind,
+} from '@/services/topics/createKnowledge';
 import { buildKnowledgeUsage } from '@/services/topics/knowledgeUsage';
+import { cn } from '@/lib/utils';
 import { AssignTopicsDialog } from '@/components/topics/AssignTopicsDialog';
-import { FormatIcon, StatusDot, truncateTitle } from '@/components/topics/topicVisuals';
-import { ShareCount, TreeNode } from '@/components/topics/workspaceTree';
+import { NewKnowledgeDialog } from '@/components/topics/NewKnowledgeDialog';
+import { flashElement, FormatIcon, StatusDot, truncateTitle } from '@/components/topics/topicVisuals';
+import { PendingSummaryNode, ShareCount, TREE_ACTION, TreeNode, treeRowOf } from '@/components/topics/workspaceTree';
+import { discardWikiWrites } from '@/components/wiki/useWikiAutoSave';
 import { BookOriginalBody, DocCardFrame } from '@/components/wiki/DocCard';
 import { WikiDocCard } from '@/components/wiki/WikiDocCard';
 import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
 import { BTN_SM_GHOST, BTN_SM_QUIET, MaterialMenu } from '@/components/materials/MaterialActions';
 import { CHIP, CHIP_LINK, CRUMB, type MaterialsFilter } from './MaterialsPage';
 import type { WikiPageNavigation } from './WikiPage';
+
+const NO_ENTRIES: never[] = [];
+
+/** rel → 文件名（去目录与 .md） */
+const fileTitleOf = (rel: string) => (rel.split('/').pop() ?? rel).replace(/\.md$/, '');
 
 export function BookSpacePage({
   bookId, from, selectedRel, onSelectPage, onBack, onOpenTopicsHome, onOpenMaterials, onOpenBook, onOpenPage, onOpenBookSpace, onDeleted, navigationRef,
@@ -58,6 +73,7 @@ export function BookSpacePage({
   const booksError = useBookStore(s => s.error);
   const root = useWikiStore(s => s.root);
   const loadRoot = useWikiStore(s => s.loadRoot);
+  const tree = useWikiStore(s => s.tree) ?? NO_ENTRIES;
   const { index, loading } = useWikiIndex();
   const error = useWikiIndexStore(s => s.error);
   const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
@@ -66,6 +82,13 @@ export function BookSpacePage({
   const mounted = useRef(true);
   const [assigning, setAssigning] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [newKind, setNewKind] = useState<KnowledgeKind | null>(null);
+  const [busy, setBusy] = useState(false);
+  /** 刚建好的那一页：文档卡片挂上后直接进编辑态、光标进正文，消费一次就清掉 */
+  const [pendingEditRel, setPendingEditRel] = useState<string | null>(null);
+  const asideRef = useRef<HTMLElement>(null);
+  /** 内容总结在建：flush 期间 busy 还没置上，连点两下会各建一篇，用 ref 立刻挡住 */
+  const summaryInFlight = useRef(false);
   useEffect(() => { void loadRoot(); }, [loadRoot]);
   useEffect(() => {
     mounted.current = true;
@@ -85,6 +108,10 @@ export function BookSpacePage({
     if (selectedRel === undefined && ready) onSelectPage(sources.pages[0]?.rel ?? null);
   }, [sources, onSelectPage, ready, selectedRel]);
   const activeRel = selectedRel === undefined ? (ready ? sources.pages[0]?.rel ?? null : null) : selectedRel;
+  // 撤销 toast 几秒后才点：拿当时的选中页与索引
+  const latest = useRef({ activeRel, index });
+  latest.current = { activeRel, index };
+  const extraTitles = useMemo(() => treeFileTitles(tree, index.byRel), [tree, index]);
 
   const listFilter: MaterialsFilter = from ?? (topics.length > 0 ? 'all' : 'unclassified');
   const listLabel = listFilter === 'unclassified' ? '未归类' : '全部资料';
@@ -104,6 +131,37 @@ export function BookSpacePage({
   /** 离开这一页的动作都先存正文 */
   const leave = async (go: () => void) => { if (await flush()) go(); };
 
+  // ── 在这份资料下自建内容总结 / 概念 / 实体 ──
+
+  const refreshAll = async () => {
+    await useWikiStore.getState().refreshTree?.();
+    await refresh();
+  };
+  const flashRow = (rel: string) => flashElement(() => treeRowOf(rel, asideRef.current ?? document));
+  /** 新建的撤销：还停在这一页就先切回新建前选中的页（那一页不在了回原文），再作废欠着的保存、删文件、刷新 */
+  const undoCreated = (wikiRoot: string, rel: string, previous: string | null) => {
+    if (mounted.current) {
+      const current = latest.current;
+      if (current.activeRel === rel) onSelectPage(previous && current.index.byRel.has(previous) ? previous : null);
+      setPendingEditRel(pending => (pending === rel ? null : pending));
+    }
+    void (async () => {
+      try {
+        await discardWikiWrites(wikiRoot, rel);
+        await deleteFile(wikiRoot, rel);
+        await refreshAll();
+      } catch {
+        toast.error('撤销失败，请手动删除');
+      }
+    })();
+  };
+  /** 打开新页：记下「打开即编辑」再切过去 */
+  const showCreated = (rel: string) => {
+    setPendingEditRel(rel);
+    onSelectPage(rel);
+    flashRow(rel);
+  };
+
   if (!book) return (
     <div className="flex h-full flex-col items-center justify-center gap-4 text-sm text-muted-foreground">
       <p role={booksError ? 'alert' : 'status'}>{booksLoading ? '正在加载资料…' : booksError ? `资料读取失败，请返回${listLabel}重试。` : '这份资料已不存在。'}</p>
@@ -111,13 +169,117 @@ export function BookSpacePage({
     </div>
   );
 
-  const knowledgeGroup = (group: typeof concepts, Icon: typeof Lightbulb) => (
+  const createSummary = async () => {
+    if (!ready || !root || busy || summaryInFlight.current) return;
+    summaryInFlight.current = true;
+    try {
+      if (!await flush()) return;
+      const previous = activeRel;
+      const takenTitles = [
+        ...[...index.byRel.values()].map(page => page.title),
+        ...treeFileTitles(useWikiStore.getState().tree ?? []),
+      ];
+      setBusy(true);
+      const rel = await createSummaryPage(root, { bookId: book.id, bookTitle: book.title, takenTitles });
+      await refreshAll();
+      if (!mounted.current) return;
+      showCreated(rel);
+      toast(`已新建内容总结「${truncateTitle(fileTitleOf(rel), 16)}」`, {
+        action: { label: '撤销', onClick: () => undoCreated(root, rel, previous) },
+      });
+    } catch (e) {
+      toast.error(e instanceof Error && e.message ? e.message : '新建内容总结失败，请重试');
+    } finally {
+      summaryInFlight.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  };
+
+  const createKnowledge = async (name: string) => {
+    const kind = newKind;
+    if (!ready || !root || !kind || busy) return;
+    const label = KNOWLEDGE_LABEL[kind];
+    setBusy(true);
+    try {
+      if (!await flush()) return;
+      const previous = activeRel;
+      const rel = await createKnowledgePage(root, { kind, name, bookId: book.id });
+      await refreshAll();
+      if (!mounted.current) return;
+      setNewKind(null);
+      showCreated(rel);
+      toast(`已新建${label}「${truncateTitle(name, 12)}」，挂在这份资料下`, {
+        action: { label: '撤销', onClick: () => undoCreated(root, rel, previous) },
+      });
+    } catch (e) {
+      toast.error(e instanceof Error && e.message ? e.message : `新建${label}失败，请重试`);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+
+  const attachKnowledge = async (rel: string) => {
+    const kind = newKind;
+    if (!ready || !root || !kind || busy) return;
+    const label = KNOWLEDGE_LABEL[kind];
+    const title = index.byRel.get(rel)?.title ?? fileTitleOf(rel);
+    const bookId = book.id;
+    setBusy(true);
+    try {
+      if (!await flush()) return;
+      const wrote = await linkKnowledgeToBook(root, rel, bookId);
+      await refreshAll();
+      if (!mounted.current) return;
+      setNewKind(null);
+      onSelectPage(rel);
+      flashRow(rel);
+      if (wrote) {
+        toast(`已把${label}「${truncateTitle(title, 12)}」挂到这份资料下`, {
+          action: {
+            label: '撤销',
+            onClick: () => {
+              void (async () => {
+                try {
+                  await unlinkKnowledgeFromBook(root, rel, bookId);
+                  await refreshAll();
+                } catch (e) {
+                  toast.error(e instanceof Error && e.message ? e.message : '撤销失败，请重试');
+                }
+              })();
+            },
+          },
+        });
+      }
+    } catch (e) {
+      toast.error(e instanceof Error && e.message ? e.message : '挂到这份资料下失败，请重试');
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+
+  const openKnowledge = (rel: string) => {
+    setNewKind(null);
+    void selectPage(rel);
+    flashRow(rel);
+  };
+
+  const knowledgeGroup = (group: typeof concepts, kind: KnowledgeKind, Icon: typeof Lightbulb) => (
     <div role="group" aria-label={group.label}>
       <div className="mt-1.5 flex h-[34px] items-center gap-1.5 px-1.5 text-xs font-semibold text-foreground/70">
         <span className="flex-1">{group.label}</span>
         <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-muted px-1.5 text-[11px] font-normal text-muted-foreground tabular-nums">
           {ready ? group.pages.length : '—'}
         </span>
+        <button
+          type="button"
+          aria-label={`新建${KNOWLEDGE_LABEL[kind]}`}
+          title={`新建${KNOWLEDGE_LABEL[kind]}`}
+          disabled={!ready || !root}
+          onClick={() => setNewKind(kind)}
+          className={cn(TREE_ACTION, 'size-6')}
+        >
+          <Plus className="size-3.5" />
+        </button>
       </div>
       {ready && (group.pages.length > 0 ? group.pages.map(page => (
         <TreeNode
@@ -126,6 +288,7 @@ export function BookSpacePage({
           icon={<Icon aria-hidden="true" className="size-[15px] shrink-0 text-muted-foreground" />}
           label={page.title}
           tail={<ShareCount count={usage.get(page.rel)?.length ?? 0} />}
+          treeRel={page.rel}
           onClick={() => void selectPage(page.rel)}
         />
       )) : <div className="px-1.5 pt-[3px] pb-[5px] text-[11px] text-muted-foreground">暂无</div>)}
@@ -160,7 +323,7 @@ export function BookSpacePage({
       </div>
 
       <div className="flex min-h-0 flex-1 max-sm:flex-col">
-        <aside aria-label="资料目录" className="flex w-[296px] shrink-0 flex-col border-r border-border/60 bg-muted max-sm:max-h-[40%] max-sm:w-full max-sm:border-r-0 max-sm:border-b">
+        <aside ref={asideRef} aria-label="资料目录" className="flex w-[296px] shrink-0 flex-col border-r border-border/60 bg-muted max-sm:max-h-[40%] max-sm:w-full max-sm:border-r-0 max-sm:border-b">
           <div className="min-h-0 flex-1 overflow-auto px-2 pt-2 pb-7">
             <TreeNode
               active={activeRel === null}
@@ -174,17 +337,20 @@ export function BookSpacePage({
                 active={activeRel === page.rel}
                 icon={<FileText aria-hidden="true" className="size-[15px] shrink-0 text-muted-foreground" />}
                 label={sources.pages.length > 1 ? `内容总结 · ${page.title}` : '内容总结'}
+                treeRel={page.rel}
                 onClick={() => void selectPage(page.rel)}
               />
-            )) : (
+            )) : ready && root ? (
+              <PendingSummaryNode iconClassName="size-[15px]" onClick={() => void createSummary()} />
+            ) : (
               <TreeNode
                 disabled
                 icon={<FileText aria-hidden="true" className="size-[15px] shrink-0" />}
                 label={ready ? '内容总结 · 未收录' : '内容总结'}
               />
             )}
-            {knowledgeGroup(concepts, Lightbulb)}
-            {knowledgeGroup(entities, User)}
+            {knowledgeGroup(concepts, 'concept', Lightbulb)}
+            {knowledgeGroup(entities, 'entity', User)}
             {!root ? <p className="px-1.5 py-3 text-xs text-muted-foreground">尚未设置知识库目录，仍可阅读原文。</p>
               : error ? <div role="alert" className="px-1.5 py-3 text-xs text-muted-foreground">相关知识读取失败。<Button variant="link" size="sm" onClick={() => void refresh()}>重试</Button></div>
                 : !ready ? <p role="status" className="px-1.5 py-3 text-xs text-muted-foreground">正在加载相关知识…</p>
@@ -215,6 +381,8 @@ export function BookSpacePage({
                 if (id === book.id) void selectPage(sources.pages[0]?.rel ?? null);
                 else void leave(() => (onOpenBookSpace ?? onOpenBook)(id));
               }}
+              startEditing={pendingEditRel === activeRel}
+              onStartedEditing={() => setPendingEditRel(null)}
             />
           </div>
         ) : (
@@ -227,6 +395,16 @@ export function BookSpacePage({
       </div>
 
       <AssignTopicsDialog bookIds={assigning ? [book.id] : null} onOpenChange={setAssigning} />
+      <NewKnowledgeDialog
+        target={newKind ? { kind: newKind, bookId: book.id, bookTitle: book.title } : null}
+        index={index}
+        extraTitles={extraTitles}
+        busy={busy}
+        onCancel={() => setNewKind(null)}
+        onCreate={name => void createKnowledge(name)}
+        onAttach={rel => void attachKnowledge(rel)}
+        onOpen={openKnowledge}
+      />
       <DeleteMaterialDialog
         book={deleting ? book : null}
         onOpenChange={setDeleting}

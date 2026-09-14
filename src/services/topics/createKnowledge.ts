@@ -192,6 +192,20 @@ ${RELATIONS_BLOCK}
 `;
 }
 
+/**
+ * 文件树 → 页面名：去目录与扩展名（`.tiptap.json` 整段去掉）。
+ * `excludeRels` 给了就跳过这些路径（「文件树里有、索引里没有」的查重补充用它排掉索引里的页面）
+ */
+export function treeFileTitles(entries: Iterable<{ relPath: string; name: string; isDir: boolean }>, excludeRels?: { has: (rel: string) => boolean }): string[] {
+  const titles: string[] = [];
+  for (const entry of entries) {
+    if (entry.isDir || excludeRels?.has(entry.relPath)) continue;
+    const name = entry.relPath.split('/').pop() ?? entry.name;
+    titles.push(name.endsWith('.tiptap.json') ? name.slice(0, -'.tiptap.json'.length) : name.replace(/\.[^.]*$/, ''));
+  }
+  return titles;
+}
+
 export function knowledgeRelOf(kind: KnowledgeKind, name: string): string {
   return `${KNOWLEDGE_DIR[kind]}/${name.trim()}.md`;
 }

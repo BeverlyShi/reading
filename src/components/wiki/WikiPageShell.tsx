@@ -459,7 +459,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                           onOpenMaterial={id => {
                             // 工作区里点资料：有内容总结开内容总结，没有就开原文
                             const source = index.bookIdToSources.get(id)?.find(rel => index.byRel.has(rel));
-                            if (source) tabs.openPeek(source, { readOnly: true });
+                            if (source) tabs.openPeek(source);
                             else tabs.openPeek(bookTabRel(id));
                           }}
                           fromTopic={{ rel: page.rel, title: page.title, onOpen: workspace.openNote }}

@@ -225,7 +225,7 @@ export interface WikiEditorHandle {
   insertWikiLink: (title: string, alias?: string) => void;
 }
 
-export function WikiEditor({ body = '', onChange, document, onDocumentChange, readOnly = false, citable = true, names, rel, fromType, onOpenPage, onOpenBook, library, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef }: {
+export function WikiEditor({ body = '', onChange, document, onDocumentChange, readOnly = false, citable = true, names, rel, fromType, onOpenPage, onOpenBook, library, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef, focusEnd = false, onFocusedEnd }: {
   /** 初始正文（已剥掉 frontmatter）。换页面/换编辑模式时由 key 强制重建，不做受控同步 */
   body?: string;
   /** 每次改动回调一次最新正文 markdown，外壳拿它判断脏与保存 */
@@ -253,6 +253,10 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   onLocated?: () => void;
   /** 让外部往光标处插东西（地图的「引用到正文」）；不给就没人能动这只编辑器 */
   editorRef?: Ref<WikiEditorHandle>;
+  /** 一次性意图：编辑器可写且挂好后把光标放到正文末尾（新建的页面直接打字）；平时不抢光标 */
+  focusEnd?: boolean;
+  /** 已经按 focusEnd 聚焦过：调用方据此擦掉意图 */
+  onFocusedEnd?: () => void;
 }) {
   // 初始文档只在挂载时转一次：body 会随着编辑回流（外壳拿它当草稿），不冻住就是每次按键白转一遍
   const [initialDoc] = useState(() => document ?? markdownToDoc(body));
@@ -385,6 +389,18 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
       editor.chain().focus().insertContent(content).run();
     },
   }), [editor, library, names, fromType]);
+
+  const focusedEndRef = useRef(onFocusedEnd);
+  focusedEndRef.current = onFocusedEnd;
+  useEffect(() => {
+    if (!editor || !focusEnd || readOnly) return;
+    const timer = window.setTimeout(() => {
+      if (editor.isDestroyed) return;
+      editor.commands.focus('end');
+      focusedEndRef.current?.();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [editor, focusEnd, readOnly]);
 
   // 定位过来的那一刻编辑器可能刚挂载、NodeView 还没画完，找不到就再试几次
   const locateKey = locate ? `${locate.blockId}:${locate.seq}` : '';

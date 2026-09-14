@@ -396,7 +396,7 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
       return;
     }
     setEditing(false);
-    toast(`已保存，${users.length} 个主题里看到的都是新版本`);
+    toast(users.length > 1 ? `已保存，${users.length} 个主题里看到的都是新版本` : '已保存');
   };
   // 页头的类型行与页脚：夹着 PageHeader 一起出，宽窄屏同一块
   const typeLine = (

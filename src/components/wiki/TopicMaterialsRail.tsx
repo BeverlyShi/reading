@@ -5,7 +5,9 @@
  *   · 工作台：研究笔记（主标签）、这个主题的各篇产出（链到本主题的输出文档）、新建产出；
  *   · 资料：本主题的资料（页头 book_ids 并上正文 `[[book:]]` 引用，口径同 buildBookTopicIndex），可装进两层文件夹。
  *     资料节点展开依次是「也在：」其他主题 chip、原文、内容总结、概念 · x、实体 · x；被多个主题使用时带共享人数。
- * 资料「⋯」：打开原文 / 资料页 / 引用到文章 / 移到文件夹… / 从本主题移出；删除资料只在「全部资料」里做。
+ * 资料「⋯」：打开原文 / 资料页 / 引用到文章 / 移到文件夹… /（写内容总结 / 新建概念… / 新建实体…）/ 从本主题移出；删除资料只在「全部资料」里做。
+ * 用户自建（批 7）：给了 onNewSummary / onNewKnowledge 才出入口——没有内容总结的灰行可点「＋ 写一篇」，展开区末行「＋ 新建…」下拉，
+ * 以及「⋯」里的三项。内容总结、概念、实体行带 `data-tree-rel`，新建后调用方靠它找到新行高亮。
  * 「资料」组的「+」：添加已有资料… / 导入新资料 / 新建文件夹。文件夹最多两层：二级文件夹的「+」里没有新建文件夹，
  * 拖动也不许移成第三层（只限界面，存量数据不动）。文件夹的新建、重命名、删除、移动沿用对话框；
  * 资料与文件夹可拖进文件夹，拖到「资料」组标题回根目录。
@@ -26,6 +28,7 @@ import {
   deleteMaterialFolder, EMPTY_TOPIC_MATERIALS, exceedsFolderDepth, moveTopicMaterials, saveMaterialFolder, type TopicMaterialFolder, type TopicMaterials,
 } from '@/services/wiki/topicMaterials';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
+import type { KnowledgeKind } from '@/services/topics/createKnowledge';
 import { buildKnowledgeUsage } from '@/services/topics/knowledgeUsage';
 import { topicOutputs } from '@/services/topics/topicStats';
 import { useBookStore } from '@/stores/bookStore';
@@ -38,7 +41,7 @@ import {
 import { FormatIcon, FormatTile, truncateTitle } from '@/components/topics/topicVisuals';
 import { MENU_ITEM } from '@/components/topics/TopicActionsMenu';
 import {
-  ShareCount, TREE_NODE, TREE_NODE_HOVER, TreeBadge, TreeGroup, TreeNode,
+  PendingSummaryNode, ShareCount, TREE_ACTION, TREE_NODE, TREE_NODE_HOVER, TreeBadge, TreeGroup, TreeNode,
 } from '@/components/topics/workspaceTree';
 import { bookTabRel } from './DocCard';
 import type { OpenPeek } from './peekContext';
@@ -57,14 +60,17 @@ const ALSO_CHIP = 'inline-flex h-[18px] max-w-[160px] cursor-pointer items-cente
 const NODE_ICON = 'size-[15px] shrink-0 text-muted-foreground';
 const KID_ICON = 'size-3.5 shrink-0 text-muted-foreground';
 /** 行尾悬停才出的小按钮 */
-const ROW_ACTION = 'flex size-[22px] shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-black/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
+const ROW_ACTION = TREE_ACTION;
 const DROP_TARGET = 'data-[drop-target=true]:bg-primary/8 data-[drop-target=true]:ring-1 data-[drop-target=true]:ring-primary/40';
+/** .menu-cap */
+const MENU_CAP = 'px-2 pt-1.5 pb-1 text-[11px] text-muted-foreground';
 
 const bookKey = (bookId: string) => `book:${bookId}`;
 
 export function TopicMaterialsRail({
   page, bookIds: bookIdsOverride, index, materials = EMPTY_TOPIC_MATERIALS, onChangeMaterials, disabled = false, focusedRel = null,
   onOpenPage, onOpenNote, onNewOutput, onAddExisting, onImport, onInsertLink, onOpenMaterialPage, onOpenTopic, onRemoveBook,
+  onNewSummary, onNewKnowledge,
 }: {
   page: WikiPage;
   /** 打开中文档的 book_ids（草稿版）；不给就用索引里的 */
@@ -86,6 +92,10 @@ export function TopicMaterialsRail({
   onOpenMaterialPage?: (bookId: string) => void;
   onOpenTopic?: (rel: string) => void;
   onRemoveBook?: (bookId: string) => void;
+  /** 在这份资料下新建内容总结（一键建，不弹窗）；不给就不出入口 */
+  onNewSummary?: (bookId: string) => void;
+  /** 在这份资料下新建概念 / 实体（调用方弹起名框）；不给就不出入口 */
+  onNewKnowledge?: (kind: KnowledgeKind, bookId: string) => void;
 }) {
   const books = useBookStore(s => s.books);
   const [closedFolders, setClosedFolders] = useState<Set<string>>(new Set());
@@ -115,6 +125,7 @@ export function TopicMaterialsRail({
     setError('');
     setDialog(next);
   };
+  const openBook = (bookId: string) => setOpenBooks(previous => (previous.has(bookId) ? previous : new Set(previous).add(bookId)));
   const toggleSet = (setter: typeof setOpenBooks, key: string) => setter(previous => {
     const next = new Set(previous);
     if (next.has(key)) next.delete(key); else next.add(key);
@@ -243,6 +254,11 @@ export function TopicMaterialsRail({
       .filter((topic): topic is WikiPage => topic !== undefined);
     const tabRel = bookTabRel(bookId);
     const [sources, concepts, entities] = open ? collectBookKnowledge(index, bookId) : [];
+    const hasSummary = (index.bookIdToSources.get(bookId) ?? []).some(rel => index.byRel.has(rel));
+    const canNewSummary = !!book && !!onNewSummary && !hasSummary;
+    const canNewKnowledge = !!book && !!onNewKnowledge;
+    /** 从「⋯」进来：先展开这份资料，建好后新行在树里看得见 */
+    const fromMenu = (run: () => void) => { openBook(bookId); run(); };
     const knowledgeNode = (knowledge: WikiPage, Icon: typeof Lightbulb, prefix: string) => (
       <TreeNode
         key={knowledge.rel}
@@ -250,6 +266,7 @@ export function TopicMaterialsRail({
         icon={<Icon aria-hidden="true" className={KID_ICON} />}
         label={`${prefix} · ${knowledge.title}`}
         tail={<ShareCount count={usage.get(knowledge.rel)?.length ?? 0} />}
+        treeRel={knowledge.rel}
         onClick={() => onOpenPage(knowledge.rel, { readOnly: true })}
       />
     );
@@ -291,6 +308,22 @@ export function TopicMaterialsRail({
               <DropdownMenuItem className={MENU_ITEM} disabled={!canOrganize} onClick={() => showDialog({ kind: 'move', bookId, title })}>
                 <FolderInput className="size-3.5" /><span className="flex-1">移到文件夹…</span>
               </DropdownMenuItem>
+              {(canNewSummary || canNewKnowledge) && <DropdownMenuSeparator />}
+              {canNewSummary && (
+                <DropdownMenuItem className={MENU_ITEM} onClick={() => fromMenu(() => onNewSummary?.(bookId))}>
+                  <FileText className="size-3.5" /><span className="flex-1">写内容总结</span>
+                </DropdownMenuItem>
+              )}
+              {canNewKnowledge && (
+                <>
+                  <DropdownMenuItem className={MENU_ITEM} onClick={() => fromMenu(() => onNewKnowledge?.('concept', bookId))}>
+                    <Lightbulb className="size-3.5" /><span className="flex-1">新建概念…</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem className={MENU_ITEM} onClick={() => fromMenu(() => onNewKnowledge?.('entity', bookId))}>
+                    <User className="size-3.5" /><span className="flex-1">新建实体…</span>
+                  </DropdownMenuItem>
+                </>
+              )}
               <DropdownMenuSeparator />
               <DropdownMenuItem className={MENU_ITEM} disabled={disabled || !onRemoveBook} onClick={() => onRemoveBook?.(bookId)}>
                 <LogOut className="size-3.5" /><span className="flex-1">从本主题移出</span>
@@ -324,13 +357,52 @@ export function TopicMaterialsRail({
                 active={focusedRel === source.rel}
                 icon={<File aria-hidden="true" className={KID_ICON} />}
                 label={sources.pages.length > 1 ? `内容总结 · ${source.title}` : '内容总结'}
-                onClick={() => onOpenPage(source.rel, { readOnly: true })}
+                treeRel={source.rel}
+                onClick={() => onOpenPage(source.rel)}
               />
-            )) : (
+            )) : canNewSummary ? (
+              <PendingSummaryNode iconClassName="size-3.5" onClick={() => onNewSummary?.(bookId)} />
+            ) : (
               <TreeNode disabled icon={<File aria-hidden="true" className="size-3.5 shrink-0" />} label="内容总结 · 未收录" />
             )}
             {concepts.pages.map(concept => knowledgeNode(concept, Lightbulb, '概念'))}
             {entities.pages.map(entity => knowledgeNode(entity, User, '实体'))}
+            {(onNewSummary || onNewKnowledge) && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  title="在这份资料下新建内容总结、概念或实体"
+                  disabled={!book}
+                  className={cn(TREE_NODE, 'cursor-pointer text-muted-foreground outline-hidden hover:bg-black/[0.045] hover:text-primary focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-muted-foreground')}
+                >
+                  <span aria-hidden="true" className="w-3.5 shrink-0" />
+                  <Plus aria-hidden="true" className="size-3.5 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">新建…</span>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-auto min-w-44">
+                  <div className={MENU_CAP}>新建到这份资料下</div>
+                  {onNewSummary && (
+                    <DropdownMenuItem
+                      className={cn(MENU_ITEM, 'data-disabled:text-muted-foreground data-disabled:opacity-100')}
+                      disabled={hasSummary}
+                      onClick={() => onNewSummary(bookId)}
+                    >
+                      <FileText className="size-3.5" /><span className="flex-1">内容总结</span>
+                      {hasSummary && <span className="text-[11px] text-muted-foreground">已有</span>}
+                    </DropdownMenuItem>
+                  )}
+                  {onNewKnowledge && (
+                    <>
+                      <DropdownMenuItem className={MENU_ITEM} onClick={() => onNewKnowledge('concept', bookId)}>
+                        <Lightbulb className="size-3.5" /><span className="flex-1">概念…</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem className={MENU_ITEM} onClick={() => onNewKnowledge('entity', bookId)}>
+                        <User className="size-3.5" /><span className="flex-1">实体…</span>
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </div>
         )}
       </div>
@@ -441,3 +513,4 @@ export function TopicMaterialsRail({
     </section>
   );
 }
+

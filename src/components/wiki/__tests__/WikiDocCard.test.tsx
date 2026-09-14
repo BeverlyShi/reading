@@ -41,7 +41,11 @@ vi.mock('../useWikiDocument', () => ({
   useWikiDocument: () => state.doc,
 }));
 vi.mock('../WikiEditor', () => ({
-  WikiEditor: ({ readOnly }: { readOnly?: boolean }) => <div data-testid="wiki-editor" data-readonly={String(!!readOnly)} />,
+  WikiEditor: ({ readOnly, focusEnd, onFocusedEnd }: { readOnly?: boolean; focusEnd?: boolean; onFocusedEnd?: () => void }) => (
+    <div data-testid="wiki-editor" data-readonly={String(!!readOnly)} data-focus-end={String(!!focusEnd)}>
+      {focusEnd && <button onClick={onFocusedEnd}>已聚焦</button>}
+    </div>
+  ),
 }));
 
 const files: Record<string, string> = {
@@ -256,5 +260,26 @@ describe('打开即编辑（startEditing）', () => {
     renderCard('sources/来源.md', { startEditing: true, onStartedEditing: onSource, readOnly: true });
     expect(onSource).toHaveBeenCalledOnce();
     expect(editor()).toHaveAttribute('data-readonly', 'true');
+  });
+});
+
+describe('打开即编辑的光标', () => {
+  it('消费意图时让可写编辑器聚焦到末尾，聚焦一次就清掉；平时打开不抢焦点', () => {
+    const { view, props } = renderCard('concepts/共享概念.md', { startEditing: true, onStartedEditing: vi.fn() });
+    expect(editor()).toHaveAttribute('data-focus-end', 'true');
+    fireEvent.click(screen.getByRole('button', { name: '已聚焦' }));
+    expect(editor()).toHaveAttribute('data-focus-end', 'false');
+    view.rerender(<WikiDocCard {...props} startEditing={false} rel="entities/某个人.md" page={index.byRel.get('entities/某个人.md')} />);
+    expect(editor()).toHaveAttribute('data-focus-end', 'false');
+    view.unmount();
+
+    renderCard('sources/来源.md', { startEditing: true, onStartedEditing: vi.fn() });
+    expect(editor()).toHaveAttribute('data-readonly', 'false');
+    expect(editor()).toHaveAttribute('data-focus-end', 'true');
+  });
+
+  it('没有意图的页面不聚焦', () => {
+    renderCard('sources/来源.md');
+    expect(editor()).toHaveAttribute('data-focus-end', 'false');
   });
 });

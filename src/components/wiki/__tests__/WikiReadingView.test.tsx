@@ -7,6 +7,12 @@ import { buildWikiIndex, emptyWikiIndex, updateWikiIndexPage, type WikiIndex, ty
 import { useWikiStore } from '@/stores/wikiStore';
 import type { WikiEntry } from '@/services/wiki/wikiService';
 
+const toast = vi.hoisted(() => vi.fn());
+vi.mock('sonner', async importOriginal => {
+  const actual = await importOriginal<typeof import('sonner')>();
+  return { ...actual, toast: Object.assign(toast, { error: vi.fn(), success: vi.fn() }) };
+});
+
 // 索引与归属由测试直接喂，不走 store（store 会去碰 Tauri 命令）
 const state = vi.hoisted(() => ({
   index: null as unknown as WikiIndex,
@@ -472,6 +478,16 @@ describe('WikiReadingView', () => {
       fireEvent.click(within(banner).getByRole('button', { name: '完成' }));
       await waitFor(() => expect(screen.queryByTestId('live-editor')).toBeNull());
       expect(onFlush).toHaveBeenCalledOnce();
+      expect(toast).toHaveBeenCalledWith('已保存');
+    });
+
+    it('多个主题在用时「完成」写「已保存，N 个主题里看到的都是新版本」', async () => {
+      state.index = await buildWikiIndex(memoryPorts({ ...FILES, 'questions/另一个主题.md': '---\nstatus: 未解答\n---\n\n也提到 [[折现率]]。\n' }));
+      render(<SharedHarness rel="concepts/折现率.md" onFlush={vi.fn(async () => true)} />);
+      const banner = screen.getByRole('group', { name: '共享页' });
+      fireEvent.click(within(banner).getByRole('button', { name: '编辑' }));
+      fireEvent.click(within(banner).getByRole('button', { name: '完成' }));
+      await waitFor(() => expect(toast).toHaveBeenCalledWith('已保存，2 个主题里看到的都是新版本'));
     });
 
     it('没有主题在用的实体页写「还没有主题在用」；来源页不出横幅', () => {

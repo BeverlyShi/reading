@@ -146,7 +146,7 @@ describe('资料组', () => {
     fireEvent.click(group.getByRole('button', { name: '原文' }));
     expect(props.onOpenPage).toHaveBeenCalledWith('book:book-1');
     fireEvent.click(group.getByRole('button', { name: '内容总结' }));
-    expect(props.onOpenPage).toHaveBeenCalledWith('sources/来源.md', { readOnly: true });
+    expect(props.onOpenPage).toHaveBeenLastCalledWith('sources/来源.md');
     fireEvent.click(group.getByRole('button', { name: /^实体 · 某个人/ }));
     expect(props.onOpenPage).toHaveBeenCalledWith('entities/某个人.md', { readOnly: true });
   });
@@ -346,5 +346,119 @@ describe('资料拖动归位', () => {
     rerender(<TopicMaterialsRail {...props} disabled />);
     dragTo(screen.getByRole('button', { name: '资料：第一本' }), screen.getByRole('button', { name: '文件夹：目标' }));
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('用户自建入口', () => {
+  const callbacks = () => ({ onNewSummary: vi.fn(), onNewKnowledge: vi.fn() });
+
+  it('没传回调：灰行仍禁用，没有「新建…」，「⋯」里没有新增项', async () => {
+    renderRail();
+    fireEvent.click(screen.getByRole('button', { name: '资料：第二本' }));
+    expect(within(material('第二本')).getByRole('button', { name: '内容总结 · 未收录' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '新建…' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '资料操作：第二本' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryByRole('menuitem', { name: '写内容总结' })).not.toBeInTheDocument();
+    expect(within(menu).getAllByRole('separator')).toHaveLength(1);
+  });
+
+  it('没有内容总结的灰行可点「＋ 写一篇」，调用 onNewSummary', () => {
+    const { props } = renderRail(callbacks());
+    fireEvent.click(screen.getByRole('button', { name: '资料：第二本' }));
+    const row = within(material('第二本')).getByRole('button', { name: /^内容总结 · 未收录/ });
+    expect(row).toBeEnabled();
+    expect(row).toHaveTextContent('写一篇');
+    expect(row).toHaveAttribute('title', '写一篇内容总结，名字默认用资料标题');
+    fireEvent.click(row);
+    expect(props.onNewSummary).toHaveBeenCalledWith('book-2');
+  });
+
+  it('内容总结行可编辑打开；内容总结、概念、实体行带 data-tree-rel', () => {
+    const { props, source, concept, entity } = { ...renderRail(callbacks()), ...fixture() };
+    fireEvent.click(screen.getByRole('button', { name: '资料：第一本' }));
+    const group = within(material('第一本'));
+    const summary = group.getByRole('button', { name: '内容总结' });
+    expect(summary).toHaveAttribute('data-tree-rel', source.rel);
+    fireEvent.click(summary);
+    expect(props.onOpenPage).toHaveBeenLastCalledWith(source.rel);
+    expect(group.getByRole('button', { name: /^概念 · 共享概念/ })).toHaveAttribute('data-tree-rel', concept.rel);
+    expect(group.getByRole('button', { name: /^实体 · 某个人/ })).toHaveAttribute('data-tree-rel', entity.rel);
+  });
+
+  it('「＋ 新建…」下拉：小标题、已有内容总结时「内容总结」禁用写「已有」；概念… / 实体… 交给 onNewKnowledge', async () => {
+    const { props } = renderRail(callbacks());
+    fireEvent.click(screen.getByRole('button', { name: '资料：第一本' }));
+    const trigger = within(material('第一本')).getByRole('button', { name: '新建…' });
+    expect(trigger).toHaveAttribute('title', '在这份资料下新建内容总结、概念或实体');
+    fireEvent.click(trigger);
+    const menu = await screen.findByRole('menu');
+    expect(menu).toHaveTextContent('新建到这份资料下');
+    const summary = within(menu).getByRole('menuitem', { name: /^内容总结/ });
+    expect(summary).toHaveAttribute('aria-disabled', 'true');
+    expect(summary).toHaveTextContent('已有');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['内容总结已有', '概念…', '实体…']);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '实体…' }));
+    expect(props.onNewKnowledge).toHaveBeenCalledWith('entity', 'book-1');
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: '资料：第二本' }));
+    fireEvent.click(within(material('第二本')).getByRole('button', { name: '新建…' }));
+    const second = await screen.findByRole('menu');
+    const enabled = within(second).getByRole('menuitem', { name: '内容总结' });
+    expect(enabled).not.toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(enabled);
+    expect(props.onNewSummary).toHaveBeenCalledWith('book-2');
+  });
+
+  it('只传 onNewKnowledge：下拉里没有「内容总结」', async () => {
+    renderRail({ onNewKnowledge: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: '资料：第二本' }));
+    fireEvent.click(within(material('第二本')).getByRole('button', { name: '新建…' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['概念…', '实体…']);
+  });
+
+  it('「⋯」菜单：移到文件夹… 之后分隔 + 写内容总结 / 新建概念… / 新建实体…，再分隔 + 从本主题移出；从这里触发先展开资料', async () => {
+    const { props } = renderRail(callbacks());
+    fireEvent.click(screen.getByRole('button', { name: '资料操作：第二本' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      '打开原文', '资料页（看它在哪些主题）', '引用到文章', '移到文件夹…', '写内容总结', '新建概念…', '新建实体…', '从本主题移出',
+    ]);
+    expect(within(menu).getAllByRole('separator')).toHaveLength(2);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '新建概念…' }));
+    expect(props.onNewKnowledge).toHaveBeenCalledWith('concept', 'book-2');
+    expect(screen.getByRole('button', { name: '资料：第二本' })).toHaveAttribute('aria-expanded', 'true');
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+
+    await pickFromMenu('资料操作：第二本', '写内容总结');
+    expect(props.onNewSummary).toHaveBeenCalledWith('book-2');
+
+    fireEvent.click(screen.getByRole('button', { name: '资料操作：第一本' }));
+    const first = await screen.findByRole('menu');
+    expect(within(first).queryByRole('menuitem', { name: '写内容总结' })).not.toBeInTheDocument();
+    expect(within(first).getByRole('menuitem', { name: '新建实体…' })).toBeInTheDocument();
+  });
+
+  it('三项都不出时不留两条连着的分隔线', async () => {
+    renderRail({ onNewSummary: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: '资料操作：第一本' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('separator')).toHaveLength(1);
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      '打开原文', '资料页（看它在哪些主题）', '引用到文章', '移到文件夹…', '从本主题移出',
+    ]);
+  });
+
+  it('资料不可用时不出自建项，灰行保持禁用', async () => {
+    state.books = [book('book-1', '第一本')];
+    renderRail(callbacks());
+    const title = '原书已不可用（book-2）';
+    fireEvent.click(screen.getByRole('button', { name: `资料：${title}` }));
+    expect(within(material(title)).getByRole('button', { name: '内容总结 · 未收录' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: `资料操作：${title}` }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryByRole('menuitem', { name: /新建|写内容总结/ })).not.toBeInTheDocument();
   });
 });
