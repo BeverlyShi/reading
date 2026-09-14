@@ -1,8 +1,8 @@
 /**
  * excerpts.test — 摘录条目的 markdown 口径与追加落盘（阅读器摘录 · 批 2）
  *
- * 盯三件事：条目三种形态（无译文无位置 / 有译文 / 有位置）的字面量、追加不建第二页、
- * 追加的原文段带得住块 id 与段尾角标（listCitableBlocks 列得出、编辑器往返不丢）。
+ * 盯四件事：条目三种形态（无译文无位置 / 有译文 / 有位置）的字面量、跨段选区的分段口径、
+ * 追加不建第二页、追加的原文段带得住块 id 与段尾角标（listCitableBlocks 列得出、编辑器往返不丢）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
@@ -29,7 +29,7 @@ vi.mock('@/services/wiki/pageAttribution', () => ({ markUserEdit: state.markUser
 const { buildWikiIndex } = await import('@/services/wiki/wikiIndex');
 const { listCitableBlocks } = await import('../blockIds');
 const { markdownToDoc, roundtripMarkdown } = await import('../markdownRoundtrip');
-const { appendExcerpt, formatExcerptEntry } = await import('../excerpts');
+const { appendExcerpt, formatExcerptEntry, splitExcerptParagraphs } = await import('../excerpts');
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -56,25 +56,53 @@ function indexOf(files: Record<string, string>): Promise<WikiIndex> {
   });
 }
 
+describe('splitExcerptParagraphs', () => {
+  it('空行与单个换行都是段界，首尾空白去掉、空段丢掉', () => {
+    expect(splitExcerptParagraphs('  第一段  \n\n第二段\n\n\n  \n第三段 ', 'para:12'))
+      .toEqual(['第一段', '第二段', '第三段']);
+  });
+
+  it('PDF（page: 位置）：每行一个换行，合并成一段', () => {
+    expect(splitExcerptParagraphs('第一行\n第二行\n第三行', 'page:3')).toEqual(['第一行 第二行 第三行']);
+  });
+
+  it('全是空白：一段都不留', () => {
+    expect(splitExcerptParagraphs('  \n\n  ', 'page:3')).toEqual([]);
+    expect(splitExcerptParagraphs('  \n\n  ')).toEqual([]);
+  });
+});
+
 describe('formatExcerptEntry', () => {
   it('只有原文：段尾一个不带位置的书角标，块 id 在最后', () => {
-    expect(formatExcerptEntry({ text: '注意力就是一切', bookId: 'b1' }, 'k3f9a2'))
+    expect(formatExcerptEntry({ text: '注意力就是一切', bookId: 'b1' }, ['k3f9a2']))
       .toBe('注意力就是一切 [[book:b1]] ^k3f9a2');
   });
 
   it('有译文：原文之后跟一段「译：…」', () => {
-    expect(formatExcerptEntry({ text: 'Attention is all you need', translation: '注意力就是你要的一切', bookId: 'b1' }, 'k3f9a2'))
+    expect(formatExcerptEntry({ text: 'Attention is all you need', translation: '注意力就是你要的一切', bookId: 'b1' }, ['k3f9a2']))
       .toBe('Attention is all you need [[book:b1]] ^k3f9a2\n\n译：注意力就是你要的一切');
   });
 
   it('有位置：角标挂 `?pos=`，值 URL 编码，仍排在块 id 之前', () => {
-    expect(formatExcerptEntry({ text: '正文', bookId: 'b1', position: 'epubcfi(/6/14!/4/2)' }, 'k3f9a2'))
+    expect(formatExcerptEntry({ text: '正文', bookId: 'b1', position: 'epubcfi(/6/14!/4/2)' }, ['k3f9a2']))
       .toBe('正文 [[book:b1?pos=epubcfi(%2F6%2F14!%2F4%2F2)]] ^k3f9a2');
   });
 
-  it('跨段选区压成一段，行尾像块 id 的尾巴摘掉', () => {
-    expect(formatExcerptEntry({ text: '第一段\n\n  第二段 ^abc123', bookId: 'b1' }, 'k3f9a2'))
-      .toBe('第一段 第二段 [[book:b1]] ^k3f9a2');
+  it('跨段选区：每段各成一段各带块 id，书角标只挂在最后一段', () => {
+    expect(formatExcerptEntry(
+      { text: '第一段\n\n  第二段\n第三段 ^abc123', bookId: 'b1', position: 'para:12', translation: '译文' },
+      ['aaa111', 'bbb222', 'ccc333'],
+    )).toBe([
+      '第一段 ^aaa111',
+      '第二段 ^bbb222',
+      '第三段 [[book:b1?pos=para%3A12]] ^ccc333',
+      '译：译文',
+    ].join('\n\n'));
+  });
+
+  it('PDF 的多行选区仍压成一段', () => {
+    expect(formatExcerptEntry({ text: '第一行\n第二行 ^abc123', bookId: 'b1', position: 'page:3' }, ['k3f9a2']))
+      .toBe('第一行 第二行 [[book:b1?pos=page%3A3]] ^k3f9a2');
   });
 });
 
@@ -104,6 +132,35 @@ describe('appendExcerpt', () => {
     expect(text).toContain(
       `已有的一条 ^aaa111\n\n第二条 [[book:b1]] ^${first.blockId}\n\n第三条 [[book:b1]] ^${second.blockId}\n\n译：译文\n`,
     );
+  });
+
+  it('跨三段的选区：三段各带块 id 都可被引用，角标只在末段', async () => {
+    const index = await indexOf({});
+    const { rel, blockId, blockIds } = await appendExcerpt('/wiki', index, {
+      ...args, text: '第一段\n\n第二段\n第三段', position: 'para:12',
+    });
+    expect(blockIds).toHaveLength(3);
+    expect(blockId).toBe(blockIds[2]);
+    const text = state.files.get(rel)!;
+    expect(text.endsWith([
+      `第一段 ^${blockIds[0]}`,
+      `第二段 ^${blockIds[1]}`,
+      `第三段 [[book:b1?pos=para%3A12]] ^${blockIds[2]}\n`,
+    ].join('\n\n'))).toBe(true);
+    expect(listCitableBlocks(text).map(block => [block.text, block.blockId])).toEqual([
+      ['第一段', blockIds[0]],
+      ['第二段', blockIds[1]],
+      ['第三段 [[book:b1?pos=para%3A12]]', blockIds[2]],
+    ]);
+  });
+
+  it('PDF 的多行选区：仍是一段一个块 id', async () => {
+    const index = await indexOf({});
+    const { rel, blockIds } = await appendExcerpt('/wiki', index, {
+      ...args, text: '第一行\n第二行\n第三行', position: 'page:3',
+    });
+    expect(blockIds).toHaveLength(1);
+    expect(state.files.get(rel)!.endsWith(`第一行 第二行 第三行 [[book:b1?pos=page%3A3]] ^${blockIds[0]}\n`)).toBe(true);
   });
 
   it('追加的原文段可被引用，经编辑器往返后角标的位置与块 id 都不丢', async () => {

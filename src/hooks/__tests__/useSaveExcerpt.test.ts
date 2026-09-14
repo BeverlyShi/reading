@@ -21,7 +21,7 @@ const entry = { bookId: 'b1', bookTitle: '深度学习', text: '划下的一段'
 beforeEach(() => {
   vi.clearAllMocks();
   __resetWikiIndexScheduling();
-  vi.mocked(appendExcerpt).mockResolvedValue({ rel: 'excerpts/深度学习.md', blockId: 'k3f9a2' });
+  vi.mocked(appendExcerpt).mockResolvedValue({ rel: 'excerpts/深度学习.md', blockId: 'k3f9a2', blockIds: ['k3f9a2'] });
   useWikiIndexStore.setState({ index: emptyWikiIndex(), indexedRoot: '/wiki', loading: false, error: null });
   useWikiStore.setState({ root: '/wiki', tree: [] });
 });
@@ -41,7 +41,7 @@ describe('useSaveExcerpt', () => {
     useWikiIndexStore.setState({ refresh });
     useWikiStore.setState({ refreshTree });
     const { result } = renderHook(() => useSaveExcerpt());
-    expect(await result.current(entry)).toEqual({ rel: 'excerpts/深度学习.md', blockId: 'k3f9a2' });
+    expect(await result.current(entry)).toMatchObject({ rel: 'excerpts/深度学习.md', blockId: 'k3f9a2' });
     expect(vi.mocked(appendExcerpt).mock.calls[0][2]).toMatchObject({ ...entry, takenTitles: [] });
     expect(useWikiStore.getState().lastExternalWrite?.rel).toBe('excerpts/深度学习.md');
     expect(refreshTree).toHaveBeenCalled();
