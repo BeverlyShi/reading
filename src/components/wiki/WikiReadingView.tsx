@@ -16,6 +16,8 @@
  * 批 3 起没有「编辑态」了：正文位置直接放常驻编辑器（由 WikiPage 传 editor 进来），
  * 版面、页头、关系图、审查条一概照旧。唯一例外是有未审查改动时——那一刻的任务是审查
  * agent 改了什么，正文退回逐块只读渲染 + 批注，审查完再回到可编辑。
+ *
+ * 主题工作区里研究笔记删掉之后（`page.noResearchNote`），主标签页头照旧，正文位置整块换成调用方给的空状态。
  */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -51,10 +53,11 @@ import { ReviewBody } from './ReviewBody';
 import { WikiEditor } from './WikiEditor';
 import { ReviewDirtyBar, ReviewNeverBar, ReviewStateLine } from './ReviewAnnotation';
 import { useBookTitles } from './useBookTitles';
+import type { RenameOutput } from './WikiDocCard';
 import { WikiPageShell } from './WikiPageShell';
 import { STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onOpenBookSpace, onFlush, review, editor, head, left, index: displayIndex }: {
+export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onOpenBookSpace, onFlush, review, editor, head, left, onRenameOutput, noteEmpty, index: displayIndex }: {
   rel: string;
   /** 主题编辑时共用当前草稿的关系索引。 */
   index?: WikiIndex;
@@ -75,6 +78,10 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onOpenBo
   head?: (workspace: TopicWorkspace) => ReactNode;
   /** 主题工作台左栏；只在问题页使用 */
   left?: (onOpenPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => ReactNode;
+  /** 主题工作区里产出标签的标题改名；只在问题页使用 */
+  onRenameOutput?: RenameOutput;
+  /** 研究笔记已删时主标签正文位置的空状态；只在问题页使用 */
+  noteEmpty?: ReactNode;
 }) {
   const { index: storedIndex, attribution } = useWikiIndex();
   const index = displayIndex ?? storedIndex;
@@ -136,6 +143,8 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onOpenBo
         onOpenBook={onOpenBook}
         head={head}
         left={left}
+        onRenameOutput={onRenameOutput}
+        noteEmpty={noteEmpty}
       />
     );
   }
@@ -167,7 +176,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onOpenBo
 
 // ── 问题页：左正文 + 右元信息 ──────────────────────────────────────────────
 
-function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook, head, left }: {
+function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook, head, left, onRenameOutput, noteEmpty }: {
   page: WikiPage;
   /** 正文按外壳给的链接处理器渲染（宽屏开预览栏，窄屏整页跳转） */
   body: (onOpenPage: (rel: string) => void) => ReactNode;
@@ -182,6 +191,8 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
   onOpenBook: (bookId: string) => void;
   head?: (workspace: TopicWorkspace) => ReactNode;
   left?: (onOpenPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => ReactNode;
+  onRenameOutput?: RenameOutput;
+  noteEmpty?: ReactNode;
 }) {
   const conflicts = useMemo(() => conflictPages(page, index, names), [page, index, names]);
   const concepts = useMemo(() => relatedConceptPages(page, index, names), [page, index, names]);
@@ -196,15 +207,16 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
       onOpenBook={onOpenBook}
       head={head}
       left={left}
+      onRenameOutput={onRenameOutput}
       title={page.title}
       header={head ? <TopicNoteHeader page={page} index={index} /> : <PageHeader page={page} names={names} onOpenPage={onOpenPage} />}
-      body={openLink => (
+      body={openLink => (page.noResearchNote && noteEmpty ? noteEmpty : (
         <>
           {reviewBar}
           {conflicts.length > 0 && <ConflictBanner pages={conflicts} onOpenPage={onOpenPage} />}
           {body(openLink)}
         </>
-      )}
+      ))}
       aside={
         <>
           {/* 这一页被自己写的哪几篇文章用过：四类页面一视同仁，写出去的东西要能反向找回来 */}
@@ -251,7 +263,6 @@ function PageHeader({ page, names, onOpenPage }: {
   return (
     <div>
       <h1 className={page.type === 'question' ? 'text-2xl font-semibold leading-snug break-words' : 'text-xl font-bold leading-snug break-words'}>{page.title}</h1>
-      {page.type === 'question' && page.summary && <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{page.summary}</p>}
       <PageMeta page={page} names={names} onOpenPage={onOpenPage} />
     </div>
   );
@@ -277,7 +288,6 @@ function TopicNoteHeader({ page, index }: { page: WikiPage; index: WikiIndex }) 
         {outputs > 0 && <span className={CHIP}>{outputs} 篇产出</span>}
         {edited && <span className="text-[11px] text-muted-foreground">{edited}编辑</span>}
       </div>
-      {page.summary && <p className="-mt-2 mb-5 text-sm leading-relaxed text-muted-foreground">{page.summary}</p>}
     </div>
   );
 }

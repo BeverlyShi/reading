@@ -1,7 +1,7 @@
 /**
  * InboxItemRow — 条目列表里的一行（照原型 feeds.js 的 `.fitem`）。
  *
- * 类型色块 + 标题 + 「来源 · 时间」，右边按状态：还没收的给「收录 ⌄」分裂按钮，已收录的给
+ * 类型色块 + 标题 + 「来源 · 时间」，未看的在色块左边的留白里亮一个蓝点（绝对定位，看过之后标题不跳）；右边按状态：还没收的给「收录 ⌄」分裂按钮，已收录的给
  * 「✓ 已收录到 X」（点了去资料页），已忽略的整行淡出但不消失，免得用户点错了找不回来。
  * 整行可点，点进正文；右边的控件自己拦住点击，不会顺带开正文。
  */
@@ -82,7 +82,15 @@ export function InboxItemRow({ item, feed, savedLabel, busy, onOpen, onCollect, 
       <FormatTile format="article" size="md" />
       {/* 键盘可达的点击区；点击冒泡给整行 */}
       <button type="button" className="min-w-0 flex-1 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ring">
-        <span className="block text-[13px] font-medium">{item.title}</span>
+        <span className="relative block text-[13px] font-medium">
+          {item.status === 'unseen' && (
+            // 对齐标题首行（高 1lh），水平落在行左 24px 留白的正中：色块 32 + 间距 12 往左再退 15
+            <span className="absolute top-0 -left-[59px] flex h-[1lh] items-center">
+              <span role="img" aria-label="未看" title="未看" className="size-1.5 rounded-full bg-primary" />
+            </span>
+          )}
+          {item.title}
+        </span>
         <span className="block truncate text-[11px] text-muted-foreground">
           {itemHost(item, feed)} · {formatListTime(itemTime(item))}
         </span>

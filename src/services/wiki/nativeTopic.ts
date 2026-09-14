@@ -9,6 +9,8 @@ export interface NativeTopicDocument {
   head: string;
   doc: JSONContent;
   materials?: TopicMaterials;
+  /** 研究笔记已删、主题保留：doc 只剩一个空段落。不存在即有研究笔记 */
+  noResearchNote?: true;
 }
 
 export function parseNativeTopic(text: string): NativeTopicDocument | null {

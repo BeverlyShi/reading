@@ -1,0 +1,104 @@
+/**
+ * renameOutput — 产出改名（工作台与订阅修复 · 批 A2b）。
+ *
+ * 产出的标题就是文件名，改名 = 建新文件 + 改写反链 + 删旧文件。链接改写整套复用 renameTopic：
+ * markdown 页的 `[[…]]` 与 `[文字](路径.md)`、页头 relations、原生主题 JSON 的 wikiLink 节点与 link 标记，
+ * 是否指向旧产出按索引同一套名字解析。每页写盘记人工编辑；某一页改写失败跳过、不回滚。
+ *
+ * 起名规则（planOutputRename，纯函数）按顺序：清洗 → 没变 → 清空取「未命名产出」→ 只改大小写 → 保留名 → 查重。
+ * 只改大小写一律不支持：macOS 默认不分大小写，`稿.md` 与 `稿.MD` 是同一个文件，「先建后删」有删掉原文件的可能。
+ *
+ * 作废欠着的保存、标签换 rel（renameRel）、刷新树与索引留给调用方。
+ */
+
+import { markUserEdit } from '@/services/wiki/pageAttribution';
+import { buildNameIndex } from '@/services/wiki/pageView';
+import { OUTPUT_DIR, type WikiIndex } from '@/services/wiki/wikiIndex';
+import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
+import { cleanPageTitle, isReservedPageName, treeFileTitles } from './createKnowledge';
+import { nextOutputRel } from './createOutput';
+import { rewriteTopicLinksInText } from './renameTopic';
+
+export const CASE_ONLY_MESSAGE = '暂不支持只改大小写';
+
+export type OutputRenamePlan =
+  /** 清洗后与当前标题相同（或清空后仍取回当前名字）：什么都不做 */
+  | { kind: 'same' }
+  /** 只差大小写 */
+  | { kind: 'case' }
+  /** 保留名 */
+  | { kind: 'invalid'; message: string }
+  /** 库里已有同名页面（不分大小写，排除自己），或 `输出/` 下已有同名文件 */
+  | { kind: 'taken'; title: string }
+  | { kind: 'rename'; title: string; rel: string };
+
+function fileTitleOf(rel: string): string {
+  return (rel.split('/').pop() ?? '').replace(/\.md$/i, '');
+}
+
+function dirOf(rel: string): string {
+  return rel.slice(0, rel.lastIndexOf('/') + 1);
+}
+
+/** 用户在标题框里写的 → 该怎么改。tree = 文件树（索引之外的同名文件也算占用） */
+export function planOutputRename({ index, tree, rel, input }: {
+  index: WikiIndex;
+  tree: Iterable<{ relPath: string; name: string; isDir: boolean }>;
+  rel: string;
+  input: string;
+}): OutputRenamePlan {
+  const current = fileTitleOf(rel);
+  let title = cleanPageTitle(input);
+  if (title === current) return { kind: 'same' };
+  const entries = [...tree];
+  if (!title) {
+    const taken = [...index.byRel.keys(), ...entries.map(entry => entry.relPath)].filter(item => item !== rel);
+    title = fileTitleOf(nextOutputRel(taken));
+    if (title === current) return { kind: 'same' };
+  }
+  const low = title.toLowerCase();
+  if (low === current.toLowerCase()) return { kind: 'case' };
+  if (isReservedPageName(title)) return { kind: 'invalid', message: '这个名字留给规范文件了，换一个吧' };
+
+  for (const page of index.byRel.values()) {
+    if (page.rel !== rel && page.title.toLowerCase() === low) return { kind: 'taken', title: page.title };
+  }
+  const outputFiles = entries.filter(entry => entry.relPath !== rel && entry.relPath.startsWith(`${OUTPUT_DIR}/`));
+  const hit = treeFileTitles(outputFiles).find(name => name.toLowerCase() === low);
+  if (hit !== undefined) return { kind: 'taken', title: hit };
+
+  return { kind: 'rename', title, rel: `${dirOf(rel)}${title}.md` };
+}
+
+/**
+ * 改名并改写全库链接，返回新 rel。只差大小写、目标已在索引里时抛错、不动盘；
+ * 新文件已存在由 Rust 侧报错（此时旧文件还没删）。
+ */
+export async function renameOutput(root: string, index: WikiIndex, oldRel: string, newTitle: string): Promise<string> {
+  const newRel = `${dirOf(oldRel)}${newTitle}.md`;
+  if (newRel === oldRel) return oldRel;
+  if (newRel.toLowerCase() === oldRel.toLowerCase()) throw new Error(CASE_ONLY_MESSAGE);
+  if (index.byRel.has(newRel)) throw new Error(`已有同名页面「${newTitle}」`);
+
+  const content = await readFile(root, oldRel);
+  await createFile(root, newRel, content);
+  await markUserEdit(root, newRel, content).catch(() => { /* 归属记不上不影响改名 */ });
+
+  const names = buildNameIndex(index);
+  for (const rel of new Set(index.backlinks.get(oldRel) ?? [])) {
+    const from = index.byRel.get(rel);
+    if (!from || rel === oldRel) continue;
+    try {
+      const text = await readFile(root, rel);
+      const next = rewriteTopicLinksInText(text, names, from.type, oldRel, newRel);
+      if (next === text) continue;
+      await writeFile(root, rel, next);
+      await markUserEdit(root, rel, next).catch(() => { /* 归属记不上不影响改写 */ });
+    } catch (e) {
+      console.warn('[renameOutput] 改写链接失败，已跳过：', rel, e);
+    }
+  }
+
+  await deleteFile(root, oldRel);
+  return newRel;
+}

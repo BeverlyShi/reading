@@ -52,18 +52,28 @@ export function formatDay(d: Date): string {
 
 // ── 命名 ─────────────────────────────────────────────────────────────────────
 
-/**
- * 资料标题 → 内容总结的文件名：非法字符换成空格，连续空白合一，去掉开头的点，最长 80 字；
- * 与 takenTitles（全库页面标题）撞名时依次加「 2」「 3」，比较不分大小写。
- */
-export function summaryFileName(bookTitle: string, takenTitles: Iterable<string>): string {
-  const cleaned = bookTitle
+/** 保留名：留给 wiki 根规范文件，不分大小写 */
+export function isReservedPageName(name: string): boolean {
+  return fold(name) === RESERVED_NAME;
+}
+
+/** 随手写的名字 → 能当文件名的页面名：非法字符换成空格，连续空白（含换行、制表符）合一，去掉开头的点，最长 80 字；可能为空 */
+export function cleanPageTitle(raw: string): string {
+  const cleaned = raw
     .replace(new RegExp(ILLEGAL_TITLE_CHARS.source, 'g'), ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^\.+/, '')
     .trim();
-  const base = Array.from(cleaned).slice(0, NAME_MAX).join('').trim() || UNTITLED_SUMMARY;
+  return Array.from(cleaned).slice(0, NAME_MAX).join('').trim();
+}
+
+/**
+ * 资料标题 → 内容总结的文件名：清洗口径见 cleanPageTitle；
+ * 与 takenTitles（全库页面标题）撞名时依次加「 2」「 3」，比较不分大小写。
+ */
+export function summaryFileName(bookTitle: string, takenTitles: Iterable<string>): string {
+  const base = cleanPageTitle(bookTitle) || UNTITLED_SUMMARY;
   const used = new Set([...takenTitles].map(fold));
   used.add(RESERVED_NAME);
   let name = base;

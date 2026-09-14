@@ -14,7 +14,7 @@ import { parseFeed } from './parseFeed';
 import { resolveFeedUrl } from './rsshub';
 import * as feedRepo from './feedRepo';
 import type { FeedPatch } from './feedRepo';
-import type { Feed, ParsedItem } from './types';
+import type { Feed, FeedItemStatus, ParsedItem } from './types';
 
 /** 单源超时：一个卡死的源不该拖住整轮。 */
 const TIMEOUT_MS = 15000;
@@ -24,7 +24,7 @@ const FIRST_FETCH_LIMIT = 30;
 const USER_AGENT = 'Wenji/1.0';
 
 export interface FetchFeedRepo {
-  insertItemsIgnore(feedId: string, items: ParsedItem[]): Promise<number>;
+  insertItemsIgnore(feedId: string, items: ParsedItem[], status?: FeedItemStatus): Promise<number>;
   updateFeed(id: string, patch: FeedPatch): Promise<void>;
 }
 
@@ -70,8 +70,10 @@ export async function fetchFeed(feed: Feed, deps: FetchFeedDeps = {}): Promise<F
 
     const parsed = parseFeed(await res.text());
     // 「有没有拉过」而不是「库里有没有条目」：条目可能被归档清过，但那不是第一次拉了。
-    const items = feed.lastFetchedAt == null ? limitFirstFetch(parsed.items) : parsed.items;
-    const added = await repo.insertItemsIgnore(feed.id, items);
+    const firstFetch = feed.lastFetchedAt == null;
+    const items = firstFetch ? limitFirstFetch(parsed.items) : parsed.items;
+    // 首批算已看：刚关注就亮一排未看，红点就不再意味着「有更新」
+    const added = await repo.insertItemsIgnore(feed.id, items, firstFetch ? 'seen' : 'unseen');
 
     await repo.updateFeed(feed.id, {
       etag: res.headers.get('etag'),

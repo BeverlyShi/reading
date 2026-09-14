@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 
@@ -6,6 +6,8 @@ import type { WikiAttribution } from '@/services/wiki/pageAttribution';
 import { buildWikiIndex, emptyWikiIndex, updateWikiIndexPage, type WikiIndex, type WikiIndexPorts } from '@/services/wiki/wikiIndex';
 import { useWikiStore } from '@/stores/wikiStore';
 import type { WikiEntry } from '@/services/wiki/wikiService';
+import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
+import { serializeNativeTopic } from '@/services/wiki/nativeTopic';
 
 const toast = vi.hoisted(() => vi.fn());
 vi.mock('sonner', async importOriginal => {
@@ -83,13 +85,15 @@ const { usePageReview } = await import('@/components/wiki/usePageReview');
  * 与 WikiPage 同构的外壳：审查态在外层持有再传进来（保存要和审查快照在同一次渲染里一起变，
  * 理由见 WikiPage 文件头）。这些用例断言的仍是审查流程本身，只是驱动点跟着生产代码挪了。
  */
-function Harness({ rel, content, onOpenPage, onOpenBook, onContentChange, index }: {
+function Harness({ rel, content, onOpenPage, onOpenBook, onContentChange, index, head, noteEmpty }: {
   rel: string;
   index?: WikiIndex;
+  head?: () => ReactNode;
   content: string;
   onOpenPage: (rel: string) => void;
   onOpenBook?: (bookId: string) => void;
   onContentChange?: (next: string) => void;
+  noteEmpty?: ReactNode;
 }) {
   const [text, setText] = useState(content);
   const review = usePageReview(rel, text, state.index.byRel.get(rel)?.type, next => {
@@ -104,6 +108,8 @@ function Harness({ rel, content, onOpenPage, onOpenBook, onContentChange, index 
       onOpenPage={onOpenPage}
       onOpenBook={onOpenBook ?? (() => {})}
       review={review}
+      head={head}
+      noteEmpty={noteEmpty}
     />
   );
 }
@@ -193,6 +199,39 @@ describe('WikiReadingView', () => {
     // 同名的还有正文里那条链接，这里点右栏的 chip
     fireEvent.click(screen.getAllByTitle('concepts/折现率.md').find(el => el.tagName === 'BUTTON')!);
     expect(onOpenPage).toHaveBeenCalledWith('concepts/折现率.md');
+  });
+
+  it('页头不再映出正文第一段：问题页与主题页的页头都没有摘要，正文照常渲染', async () => {
+    const rel = 'questions/利率如何影响估值.md';
+    const firstParagraph = '正文提到 折现率 与 压根没有的页。';
+    expect(state.index.byRel.get(rel)?.summary).toBe(firstParagraph);
+
+    const view = open(rel);
+    expect(screen.queryByText(firstParagraph)).not.toBeInTheDocument();
+    view.container.remove();
+
+    render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} head={() => <span>主题头部</span>} />);
+    // 主题页头（TopicNoteHeader）的元信息行在，摘要不在
+    expect(await screen.findByText(/份资料/)).toBeInTheDocument();
+    expect(screen.queryByText(firstParagraph)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/正文提到/).length).toBeGreaterThan(0);
+  });
+
+  it('主题研究笔记已删：页头照旧（主题名、状态、资料数），正文位置整块换成空状态，不出正文与审查条', async () => {
+    const rel = 'questions/没有笔记的主题.md';
+    const text = serializeNativeTopic({
+      ...migrateTopicMarkdown('---\nstatus: 部分回答\n---\n\n'), doc: { type: 'doc', content: [{ type: 'paragraph' }] }, noResearchNote: true,
+    });
+    state.index = await buildWikiIndex(memoryPorts({ ...FILES, [rel]: text }));
+    expect(state.index.byRel.get(rel)?.noResearchNote).toBe(true);
+    render(
+      <Harness rel={rel} content={text} onOpenPage={vi.fn()} head={() => <span>主题头部</span>} noteEmpty={<p>空状态占位</p>} />,
+    );
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('没有笔记的主题');
+    expect(screen.getByText('研究中')).toBeInTheDocument();
+    expect(screen.getByText(/份资料/)).toBeInTheDocument();
+    expect(screen.getByText('空状态占位')).toBeInTheDocument();
+    expect(document.querySelector('[data-slot=wiki-editor]')).toBeNull();
   });
 
   it('frontmatter 不泄露到正文', () => {

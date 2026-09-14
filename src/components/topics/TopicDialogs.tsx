@@ -1,5 +1,5 @@
 /**
- * TopicDialogs — 主题首页的弹窗：新建主题、重命名、删除确认、旧分组迁移。
+ * TopicDialogs — 主题首页的弹窗：新建主题、重命名、删除确认、旧分组迁移；主题工作区的删除产出、删除研究笔记确认。
  * 版式照原型 base.css 的 `.dialog .dlg-h .dlg-sub .dlg-body .dlg-f .opt .cb .chip`，
  * 文案照 home.js 的 `P.modals.newTopic / delTopic / migrate`。
  */
@@ -220,6 +220,71 @@ export function DeleteTopicDialog({ target, busy, onOpenChange, onConfirm }: {
             className={DANGER}
           >
             {busy ? '删除中…' : '删除主题'}
+          </Button>
+        </div>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/** 删除工作台里的一篇产出：只删这个文件，链到它的页面不跟着改 */
+export function DeleteOutputDialog({ target, busy, onOpenChange, onConfirm }: {
+  /** 待删产出与链到它的页面数（去重、不含它自己）；null = 不开 */
+  target: { title: string; backlinks: number } | null;
+  busy: boolean;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <AlertDialog open={target !== null} onOpenChange={open => { if (!busy) onOpenChange(open); }}>
+      <AlertDialogContent className={cn(DIALOG, 'w-[440px] max-w-[calc(100%-2rem)] data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-[440px]')}>
+        <AlertDialogTitle className={TITLE}>删除产出「{target ? truncateTitle(target.title, 18) : ''}」？</AlertDialogTitle>
+        <AlertDialogDescription className={SUB}>
+          {'删除后无法在应用里恢复。'}
+          {target && target.backlinks > 0 && `有 ${target.backlinks} 个页面链接到它，删除后这些链接会失效。`}
+        </AlertDialogDescription>
+        <div className={FOOT}>
+          <AlertDialogCancel variant="ghost" className={GHOST} disabled={busy}>取消</AlertDialogCancel>
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={onConfirm}
+            className={DANGER}
+          >
+            {busy ? '删除中…' : '删除'}
+          </Button>
+        </div>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/** 删除研究笔记：只清空主题正文，主题、资料、产出都留着 */
+export function DeleteNoteDialog({ open, unreviewed, busy, onOpenChange, onConfirm }: {
+  open: boolean;
+  /** 这篇笔记还有未审查的改动：说明里多一句 */
+  unreviewed: boolean;
+  busy: boolean;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <AlertDialog open={open} onOpenChange={next => { if (!busy) onOpenChange(next); }}>
+      <AlertDialogContent className={cn(DIALOG, 'w-[440px] max-w-[calc(100%-2rem)] data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-[440px]')}>
+        <AlertDialogTitle className={TITLE}>删除研究笔记？</AlertDialogTitle>
+        <AlertDialogDescription className={SUB}>
+          {'笔记里写的内容会被删除，无法在应用里恢复。主题、资料和产出都会保留。'}
+          {unreviewed && '笔记里还有未审查的改动，也会一起删除。'}
+        </AlertDialogDescription>
+        <div className={FOOT}>
+          <AlertDialogCancel variant="ghost" className={GHOST} disabled={busy}>取消</AlertDialogCancel>
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={onConfirm}
+            className={DANGER}
+          >
+            {busy ? '删除中…' : '删除'}
           </Button>
         </div>
       </AlertDialogContent>

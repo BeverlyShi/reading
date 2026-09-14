@@ -9,7 +9,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  activeTab, createTabsState, focusedTab, mainPane, tabsReducer,
+  activeTab, createTabsState, findTab, focusedTab, mainPane, tabsReducer,
   type TabsAction, type TabsState,
 } from '@/components/wiki/pageTabs';
 import { hydrateTabs, serializeTabs } from '@/components/wiki/pageTabsStorage';
@@ -299,5 +299,120 @@ describe('打开即编辑（一次性意图）', () => {
     const reopened = run(opened, { type: 'close', tabId: idOf(opened, A) }, { type: 'reopenClosed' });
     expect(focusedTab(reopened)?.rel).toBe(A);
     expect(focusedTab(reopened)).not.toHaveProperty('startEditing');
+  });
+});
+
+describe('按页关标签（closeRel）', () => {
+  it('关掉所有栏里当前页是它的标签：落点照 close，被关空的栏收掉，其余标签不动', () => {
+    const opened = start({ type: 'open', rel: A });
+    const first = idOf(opened, A);
+    // 第一个标签跳到 C 之后再开 A 是个新标签；分屏后第一个标签后退回 A——两栏里各有一个 A
+    const reopened = run(opened, { type: 'navigate', tabId: first, rel: C }, { type: 'open', rel: A }, { type: 'open', rel: B });
+    const second = idOf(reopened, A);
+    const split = run(reopened, { type: 'split', tabId: second, side: 'right' });
+    const s = run(split, { type: 'activate', pane: split.panes[0].id, tabId: first }, { type: 'back', tabId: first });
+    expect(rels(s, 0)).toEqual([MAIN, A, B]);
+    expect(rels(s, 1)).toEqual([A]);
+
+    const next = tabsReducer(s, { type: 'closeRel', rel: A });
+    expect(next.panes).toHaveLength(1);
+    expect(rels(next, 0)).toEqual([MAIN, B]);
+    expect(activeTab(next, next.panes[0].id)?.rel).toBe(B);
+    expect(next.focusedPane).toBe(next.panes[0].id);
+    expect(next.closed.map(tab => tab.rel)).toEqual([A, A]);
+  });
+
+  it('单栏里等同 close；没有匹配、宿主页、标签历史里的旧 rel 都原样返回', () => {
+    const s = start({ type: 'open', rel: A }, { type: 'open', rel: B }, { type: 'open', rel: C });
+    const onA = run(s, { type: 'activate', pane: s.panes[0].id, tabId: idOf(s, A) });
+    const byRel = tabsReducer(onA, { type: 'closeRel', rel: A });
+    expect(byRel).toEqual(tabsReducer(onA, { type: 'close', tabId: idOf(onA, A) }));
+    expect(activeTab(byRel, byRel.panes[0].id)?.rel).toBe(B);
+
+    expect(tabsReducer(onA, { type: 'closeRel', rel: 'concepts/不在.md' })).toBe(onA);
+    expect(tabsReducer(onA, { type: 'closeRel', rel: MAIN })).toBe(onA);
+
+    const tabB = idOf(byRel, B);
+    const walked = run(byRel, { type: 'navigate', tabId: tabB, rel: A }, { type: 'back', tabId: tabB });
+    const kept = tabsReducer(walked, { type: 'closeRel', rel: A });
+    expect(kept).toBe(walked);
+    expect(kept.panes[0].tabs.find(tab => tab.id === tabB)?.history).toEqual([B, A]);
+  });
+});
+
+describe('聚焦标题意图（focusTitle）', () => {
+  it('open 带 focusTitle：新开的标签记上；切到已开的标签也记上并激活；clearStartEditing 擦掉', () => {
+    const opened = start({ type: 'open', rel: A, focusTitle: true }, { type: 'open', rel: B });
+    const tabA = opened.panes[0].tabs.find(tab => tab.rel === A)!;
+    expect(tabA.focusTitle).toBe(true);
+    expect(tabA).not.toHaveProperty('startEditing');
+    expect(opened.panes[0].tabs.find(tab => tab.rel === B)).not.toHaveProperty('focusTitle');
+
+    const cleared = run(opened, { type: 'clearStartEditing', tabId: tabA.id });
+    expect(cleared.panes[0].tabs.find(tab => tab.rel === A)).not.toHaveProperty('focusTitle');
+    expect(tabsReducer(cleared, { type: 'clearStartEditing', tabId: tabA.id })).toBe(cleared);
+
+    // 「⋯ → 重命名」：标签已经开着（没激活）也要生效
+    const again = run(cleared, { type: 'open', rel: A, focusTitle: true });
+    expect(focusedTab(again)?.rel).toBe(A);
+    expect(focusedTab(again)?.focusTitle).toBe(true);
+  });
+
+  it('持久化不带 focusTitle；最近关闭栈重开也不带', () => {
+    const opened = start({ type: 'open', rel: A, focusTitle: true });
+    expect(JSON.stringify(serializeTabs(opened))).not.toContain('focusTitle');
+    const reopened = run(opened, { type: 'close', tabId: idOf(opened, A) }, { type: 'reopenClosed' });
+    expect(reopened.panes[0].tabs.find(tab => tab.rel === A)).not.toHaveProperty('focusTitle');
+  });
+});
+
+describe('按页换 rel（renameRel）', () => {
+  it('多栏里标签的当前页与历史都换成新 rel，最近关闭栈与定位锚点跟着换', () => {
+    const X = '输出/新名.md';
+    // 第一个标签从 A 跳到 C（历史 [A, C]）；再开 A 是个新标签，分到右栏
+    const opened = start({ type: 'open', rel: A });
+    const first = idOf(opened, A);
+    const s1 = run(opened, { type: 'navigate', tabId: first, rel: C }, { type: 'open', rel: A, blockId: 'blk' }, { type: 'open', rel: B });
+    const second = idOf(s1, A);
+    const s2 = run(s1, { type: 'split', tabId: second, side: 'right' });
+    const s = run(s2, { type: 'close', tabId: idOf(s2, B) });
+    s.closed = [{ ...s.closed[0], rel: A, history: [B, A], cursor: 1 }];
+    expect(s.panes).toHaveLength(2);
+
+    const next = tabsReducer(s, { type: 'renameRel', from: A, to: X });
+    const tab1 = findTab(next, first)!.tab;
+    expect(tab1.rel).toBe(C);
+    expect(tab1.history).toEqual([X, C]);
+    const tab2 = findTab(next, second)!.tab;
+    expect(tab2.rel).toBe(X);
+    expect(tab2.history).toEqual([X]);
+    expect(next.closed[0]).toMatchObject({ rel: X, history: [B, X] });
+    expect(next.anchor?.rel).toBe(X);
+    expect(next.panes.map(pane => pane.id)).toEqual(s.panes.map(pane => pane.id));
+    expect(next.panes.map(pane => pane.activeId)).toEqual(s.panes.map(pane => pane.activeId));
+
+    // 回退到旧位置走的是新 rel
+    const walked = run(next, { type: 'back', tabId: first });
+    expect(findTab(walked, first)!.tab.rel).toBe(X);
+  });
+
+  it('没有标签用到旧 rel、新旧相同：原样返回', () => {
+    const s = start({ type: 'open', rel: A });
+    expect(tabsReducer(s, { type: 'renameRel', from: 'concepts/不在.md', to: 'concepts/别的.md' })).toBe(s);
+    expect(tabsReducer(s, { type: 'renameRel', from: A, to: A })).toBe(s);
+  });
+});
+
+describe('closeRel 不碰宿主页标签', () => {
+  it('误传主题 rel：宿主页标签不关、不进最近关闭栈；恢复数据里同 rel 的普通标签照关', () => {
+    const s = start({ type: 'open', rel: A });
+    const state: TabsState = {
+      ...s,
+      panes: [{ ...s.panes[0], tabs: [...s.panes[0].tabs, { id: 'tab-dup', rel: MAIN, history: [MAIN], cursor: 0, readOnly: false, pinned: false }] }],
+    };
+    const next = tabsReducer(state, { type: 'closeRel', rel: MAIN });
+    expect(rels(next, 0)).toEqual([MAIN, A]);
+    expect(next.panes[0].tabs[0].main).toBe(true);
+    expect(next.closed.map(tab => tab.id)).toEqual(['tab-dup']);
   });
 });
