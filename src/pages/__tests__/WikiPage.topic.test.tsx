@@ -20,8 +20,9 @@ const state = vi.hoisted(() => {
     summary: '', outLinks: [], danglingLinks: [], linkNames: [], parseWarnings: [],
   };
   const index: WikiIndex = {
-    byRel: new Map(), byType: { question: [], source: [], concept: [], entity: [], output: [] },
-    backlinks: new Map(), bookIdToSource: new Map(), bookIdToSources: new Map(), warnings: [], readFailures: [],
+    byRel: new Map(), byType: { question: [], source: [], excerpt: [], concept: [], entity: [], output: [] },
+    backlinks: new Map(), bookIdToSource: new Map(), bookIdToSources: new Map(), bookIdToExcerpts: new Map(),
+    warnings: [], readFailures: [],
   };
   index.byRel.set(page.rel, page);
   index.byType.question.push(page);

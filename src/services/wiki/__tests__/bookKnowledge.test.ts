@@ -6,6 +6,7 @@ import { buildWikiIndex } from '../wikiIndex';
 
 const files: Record<string, string> = {
   'sources/s1.md': '---\nbook_id: a\n---\n[[概念甲]] [[实体甲]]',
+  'excerpts/摘录甲.md': '---\nbook_id: a\n---\n\n划下的一段 ^k3f9a2',
   'concepts/概念甲.md': '---\nbook_ids:\n  - a\n---\n\n正文',
   'concepts/概念乙.md': '---\nbook_ids:\n  - a\n  - c\n---\n\n正文',
   'concepts/概念丙.md': '---\nbook_ids: [c]\n---\n\n正文',
@@ -24,15 +25,22 @@ const rels = (group: { pages: Array<{ rel: string }> }) => group.pages.map(page 
 
 describe('知识页归属', () => {
   it('与内容总结相连的在前，页头 book_ids 写了这本书的按索引顺序接在后面，去重', async () => {
-    const [sources, concepts, entities] = collectBookKnowledge(await index(), 'a');
+    const [sources, excerpts, concepts, entities] = collectBookKnowledge(await index(), 'a');
     expect(rels(sources)).toEqual(['sources/s1.md']);
+    expect(rels(excerpts)).toEqual(['excerpts/摘录甲.md']);
     expect(rels(concepts)).toEqual(['concepts/概念甲.md', 'concepts/概念乙.md']);
     expect(rels(entities)).toEqual(['entities/实体甲.md', 'entities/实体乙.md']);
   });
 
+  it('四组的顺序与标签固定：内容总结 → 摘录 → 概念 → 实体', async () => {
+    expect(collectBookKnowledge(await index(), 'a').map(group => [group.type, group.label]))
+      .toEqual([['source', '内容总结'], ['excerpt', '摘录'], ['concept', '概念'], ['entity', '实体']]);
+  });
+
   it('资料没有内容总结时，页头 book_ids 照样生效；产出页的同名字段不算', async () => {
-    const [sources, concepts, entities] = collectBookKnowledge(await index(), 'c');
+    const [sources, excerpts, concepts, entities] = collectBookKnowledge(await index(), 'c');
     expect(sources.pages).toEqual([]);
+    expect(excerpts.pages).toEqual([]);
     expect(rels(concepts)).toEqual(['concepts/概念乙.md', 'concepts/概念丙.md']);
     expect(entities.pages).toEqual([]);
   });

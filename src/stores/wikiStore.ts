@@ -13,16 +13,20 @@ interface WikiStore {
   tree: WikiEntry[];
   /** 当前 wiki 页有未保存的编辑：侧栏换文件前要拿它弹一次确认（页面自身的返回按钮自查） */
   dirty: boolean;
+  /** 应用自己在别处改写了某一页（追加摘录）：正开着这一页的编辑器据此重读磁盘，免得被旧正文盖回去 */
+  lastExternalWrite: { rel: string; at: number } | null;
   loadRoot: () => Promise<void>;
   chooseRoot: () => Promise<void>;
   refreshTree: () => Promise<void>;
   setDirty: (v: boolean) => void;
+  noteExternalWrite: (rel: string) => void;
 }
 
 export const useWikiStore = create<WikiStore>((set, get) => ({
   root: null,
   tree: [],
   dirty: false,
+  lastExternalWrite: null,
 
   loadRoot: async () => {
     const root = await svc.getWikiRoot().catch(() => null);
@@ -45,4 +49,6 @@ export const useWikiStore = create<WikiStore>((set, get) => ({
   },
 
   setDirty: (v) => set({ dirty: v }),
+
+  noteExternalWrite: (rel) => set({ lastExternalWrite: { rel, at: Date.now() } }),
 }));
