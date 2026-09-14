@@ -1,5 +1,5 @@
 /**
- * BookSpacePage.test.tsx — 资料页：面包屑、所在主题行、左栏分组与共享人数、原文卡片、删除资料，
+ * BookSpacePage.test.tsx — 资料页：面包屑、所在主题行、左栏分组与共享人数、原文（当页读 / 转写稿卡片）、删除资料，
  * 以及沿用下来的选中页记忆、flush 保护与加载 / 错误态。
  *
  * 索引用真的 buildWikiIndex 喂内存文件（归属、知识页、共享人数都走真实计算），正文文档打桩。
@@ -68,6 +68,14 @@ vi.mock('@/services/wiki/wikiService', async importOriginal => ({
   deleteFile: state.deleteFile,
 }));
 vi.mock('@/components/wiki/useWikiAutoSave', () => ({ discardWikiWrites: state.discardWikiWrites }));
+// 原文里当页读的是嵌入阅读器：外壳（EmbeddedBookReader）走真的，阅读器本身整个桩掉
+vi.mock('@/pages/ReaderPage', () => ({
+  ReaderPage: ({ bookId, embedded }: { bookId: string; embedded?: { onOpenFullScreen: () => void } }) => (
+    <div data-testid="embedded-reader" data-book={bookId}>
+      <button onClick={embedded?.onOpenFullScreen}>整屏阅读</button>
+    </div>
+  ),
+}));
 vi.mock('@/components/wiki/WikiDocCard', () => ({
   WikiDocCard: ({ rel, navigationRef, onOpenPeek, onOpenBook, onOpenOriginal, onOpenMaterial, startEditing, onStartedEditing }: {
     rel: string;
@@ -122,7 +130,7 @@ beforeEach(async () => {
     book('a', '第一本书', 'epub', { aiSummary: '这是一段摘要' }),
     book('b', '第二本书', 'pdf'),
     book('empty', '空资料', 'article', { sourceUrl: 'https://www.example.com/post' }),
-    book('media', '待转写', 'transcript', { transcriptReady: false }),
+    book('media', '待转写', 'transcript', { transcriptReady: false, sourceUrl: 'https://www.example.com/talk' }),
   ];
   state.index = await buildWikiIndex({
     listTree: async () => Object.keys(files).map(relPath => ({ relPath, name: relPath.split('/').pop()!, isDir: false })),
@@ -235,23 +243,34 @@ describe('左栏', () => {
   });
 });
 
-describe('原文卡片', () => {
-  it('信息条写来源 · 格式 · 加入日期，整屏阅读进阅读器；没有摘要写缺省文案', () => {
+describe('原文', () => {
+  it('article / pdf / epub 直接当页读：挂嵌入阅读器，不出原文卡片，「整屏阅读」照进阅读器', async () => {
     render(<Space bookId="empty" />);
-    const card = within(screen.getByRole('article', { name: '原文' }));
-    expect(card.getByText('空资料')).toBeInTheDocument();
-    expect(card.getByText('example.com · 网页文章 · 9月5日加入')).toBeInTheDocument();
-    expect(card.getByText('点「整屏阅读」打开原文')).toBeInTheDocument();
-    fireEvent.click(card.getByRole('button', { name: '整屏阅读' }));
+    const reader = screen.getByRole('article', { name: '原文' });
+    expect(reader).toHaveAttribute('data-embedded-reader');
+    expect(reader).not.toHaveAttribute('data-doc-card');
+    expect(within(reader).getByTestId('embedded-reader')).toHaveAttribute('data-book', 'empty');
+    fireEvent.click(within(reader).getByRole('button', { name: '整屏阅读' }));
     expect(state.handlers.onOpenBook).toHaveBeenCalledWith('empty');
     expect(screen.queryByTestId('wiki-document')).not.toBeInTheDocument();
   });
 
-  it('选中原文显示资料摘要', async () => {
-    render(<Space />);
+  it('转写稿仍是原文卡片：信息条写来源 · 格式 · 加入日期，整屏阅读进阅读器；没有摘要写缺省文案', () => {
+    render(<Space bookId="media" />);
+    const card = within(screen.getByRole('article', { name: '原文' }));
+    expect(card.getByText('待转写')).toBeInTheDocument();
+    expect(card.getByText('example.com · 音视频 · 9月5日加入')).toBeInTheDocument();
+    expect(card.getByText('点「整屏阅读」打开原文')).toBeInTheDocument();
+    fireEvent.click(card.getByRole('button', { name: '整屏阅读' }));
+    expect(state.handlers.onOpenBook).toHaveBeenCalledWith('media');
+    expect(screen.queryByTestId('embedded-reader')).not.toBeInTheDocument();
+  });
+
+  it('转写稿的原文卡片显示资料摘要', async () => {
+    state.books = state.books.map(item => (item.id === 'media' ? { ...item, aiSummary: '这是一段摘要' } : item));
+    render(<Space bookId="media" />);
     fireEvent.click(tree().getByRole('button', { name: '原文' }));
     expect(await screen.findByText('这是一段摘要')).toBeInTheDocument();
-    expect(screen.getByText('EPUB · 9月5日加入')).toBeInTheDocument();
   });
 });
 
@@ -264,8 +283,8 @@ describe('右侧文档卡片', () => {
     expect(screen.queryByText('局部关系图')).not.toBeInTheDocument();
   });
 
-  it('原文也是同一张卡片：带名字的 article，最大宽 760', () => {
-    render(<Space bookId="empty" />);
+  it('转写稿的原文也是同一张卡片：带名字的 article，最大宽 760', () => {
+    render(<Space bookId="media" />);
     const article = screen.getByRole('article', { name: '原文' });
     expect(article).toHaveAttribute('data-doc-card');
     expect(article.parentElement?.className).toContain('max-w-[760px]');

@@ -5,7 +5,8 @@
  * 左栏：原文 / 内容总结 / 概念组 / 实体组，条目被多个主题使用时带共享人数。
  * 自建（批 7）：没有内容总结时那一行可点「＋ 写一篇」；概念、实体组标题带「＋」弹起名框。建好后刷新树与索引、右侧切到新页
  * （直接可写、光标进正文），左栏新行高亮，toast 撤销时先切回新建前选中的页再删文件。
- * 右侧：文档卡片（DocCard）。原文是资料信息条 + 摘要；内容总结、概念、实体走 WikiDocCard（与主题工作区的标签同一张卡片），
+ * 右侧：文档卡片（DocCard）。原文里 article / pdf / epub 直接当页读（嵌入阅读器，同主题工作区的原文标签），
+ * 转写稿仍是资料信息条 + 摘要；内容总结、概念、实体走 WikiDocCard（与主题工作区的标签同一张卡片），
  * 正文编辑、审查、自动保存都在卡片里，不再套整套 wiki 页外壳。
  *
  * 选中路径由导航栈保留（selectedRel 绑定 root），离开前先把正文存掉（flush），存失败就拦下。
@@ -36,6 +37,7 @@ import { flashElement, FormatIcon, StatusDot, truncateTitle } from '@/components
 import { PendingSummaryNode, ShareCount, TREE_ACTION, TreeNode, treeRowOf } from '@/components/topics/workspaceTree';
 import { discardWikiWrites } from '@/components/wiki/useWikiAutoSave';
 import { BookOriginalBody, DocCardFrame } from '@/components/wiki/DocCard';
+import { canReadInTab, EmbeddedBookReader } from '@/components/wiki/EmbeddedBookReader';
 import { WikiDocCard } from '@/components/wiki/WikiDocCard';
 import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
 import { BTN_SM_GHOST, BTN_SM_QUIET, MaterialMenu } from '@/components/materials/MaterialActions';
@@ -43,6 +45,9 @@ import { CHIP, CHIP_LINK, CRUMB, type MaterialsFilter } from './MaterialsPage';
 import type { WikiPageNavigation } from './WikiPage';
 
 const NO_ENTRIES: never[] = [];
+
+/** 资料页没有多栏焦点系统，嵌入阅读器的焦点上报无处可报：给个稳定的空操作 */
+const NOOP_FOCUS_IN = () => {};
 
 /** rel → 文件名（去目录与 .md） */
 const fileTitleOf = (rel: string) => (rel.split('/').pop() ?? rel).replace(/\.md$/, '');
@@ -387,9 +392,13 @@ export function BookSpacePage({
           </div>
         ) : (
           <div className="min-h-0 min-w-0 flex-1">
-            <DocCardFrame label="原文">
-              <BookOriginalBody book={book} onRead={() => onOpenBook(book.id)} />
-            </DocCardFrame>
+            {canReadInTab(book.format) ? (
+              <EmbeddedBookReader bookId={book.id} active onFocusIn={NOOP_FOCUS_IN} onRead={() => onOpenBook(book.id)} />
+            ) : (
+              <DocCardFrame label="原文">
+                <BookOriginalBody book={book} onRead={() => onOpenBook(book.id)} />
+              </DocCardFrame>
+            )}
           </div>
         )}
       </div>
