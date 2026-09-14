@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import { TextLayer } from 'pdfjs-dist';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { SelectionParams } from '@/types/translation';
+import { toContainerCoords } from '@/lib/selectionCoords';
 
 interface PdfPageProps {
   pageNum: number;
@@ -10,9 +12,14 @@ interface PdfPageProps {
   shouldRender: boolean;
   onVisible: (pageNum: number) => void;
   onSelect?: (params: SelectionParams) => void;
+  /**
+   * PdfReader 的根滚动元素。选区坐标要换算到它（= 阅读区 relative 容器）的坐标系，
+   * 不能拿单页 wrapper 当基准——每页各有一个，而且会随滚动上下移动。
+   */
+  rootRef?: RefObject<HTMLDivElement | null>;
 }
 
-export function PdfPage({ pageNum, pdfDoc, scale, shouldRender, onVisible, onSelect }: PdfPageProps) {
+export function PdfPage({ pageNum, pdfDoc, scale, shouldRender, onVisible, onSelect, rootRef }: PdfPageProps) {
   const wrapperRef   = useRef<HTMLDivElement>(null);
   const canvasRef    = useRef<HTMLCanvasElement>(null);
   const textDivRef   = useRef<HTMLDivElement>(null);
@@ -92,15 +99,15 @@ export function PdfPage({ pageNum, pdfDoc, scale, shouldRender, onVisible, onSel
     const selectedText = sel.toString().trim();
     if (!selectedText) return;
 
+    const root = rootRef?.current;
+    if (!root) return;
     const range = sel.getRangeAt(0);
-    const rect  = range.getBoundingClientRect();
+    const coords = toContainerCoords(range.getBoundingClientRect(), root.getBoundingClientRect());
     onSelect({
       cfiRange: `page:${pageNum}`,
       selectedText,
       contextSentence: selectedText,
-      x: rect.left + rect.width / 2,
-      y: rect.top,
-      yBottom: rect.bottom,
+      ...coords,
     });
   };
 

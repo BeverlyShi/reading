@@ -11,6 +11,7 @@ import { READER_BG, READER_FG } from '@/hooks/useEpub';
 import { isTauri } from '@/services/env';
 import { appFetch } from '@/services/httpClient';
 import { sanitizeArticleHtml } from '@/services/htmlSanitize';
+import { toContainerCoords } from '@/lib/selectionCoords';
 import { hasRemoteImages, localizeArticleImages } from '@/services/articleImageService';
 import { hasMathDelimiters, renderMathIn } from '@/services/mathRender';
 import 'katex/dist/katex.min.css';
@@ -216,15 +217,16 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
       if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
       const selectedText = sel.toString().trim();
       if (!selectedText) return;
+      const root = scrollRef.current;
+      if (!root) return;
       const range = sel.getRangeAt(0);
-      const rect  = range.getBoundingClientRect();
+      // 根元素铺满外层 relative 容器，减去它的视口坐标就得到弹层要的容器坐标
+      const coords = toContainerCoords(range.getBoundingClientRect(), root.getBoundingClientRect());
       onSelect({
         cfiRange: formatParaPosition(currentPara),
         selectedText,
         contextSentence: selectedText,
-        x: rect.left + rect.width / 2,
-        y: rect.top,
-        yBottom: rect.bottom,
+        ...coords,
       });
     }, [onSelect, currentPara]);
 

@@ -16,6 +16,7 @@ import { getExtension } from '@/services/fileService';
 import { translate } from '@/services/translationService';
 import { TranslationBubble } from '@/components/TranslationBubble';
 import { SelectionActionBar } from '@/components/SelectionActionBar';
+import { toContainerCoords } from '@/lib/selectionCoords';
 import {
   loadTranscriptBlocks,
   getTranscriptPosition,
@@ -59,14 +60,14 @@ export function TranscriptReaderPage({
     const sel = window.getSelection();
     const text = sel?.toString().trim() ?? '';
     if (!sel || sel.isCollapsed || !text || !rootRef.current) return;
-    const rect = sel.getRangeAt(0).getBoundingClientRect();
-    const root = rootRef.current.getBoundingClientRect();
+    const coords = toContainerCoords(
+      sel.getRangeAt(0).getBoundingClientRect(),
+      rootRef.current.getBoundingClientRect(),
+    );
     setBubble({
       showActionBar: true,
       visible: false,
-      x: rect.left - root.left + rect.width / 2,
-      y: rect.top - root.top,
-      yBottom: rect.bottom - root.top,
+      ...coords,
       selectedText: text,
       cfiRange: '', // transcript 无 CFI（红线②）
       contextSentence: text,
