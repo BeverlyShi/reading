@@ -229,6 +229,8 @@
   - **整屏往返**：App 只渲染导航栈顶，进整屏时 `WikiPage` 整个卸载，返回时重挂、从 localStorage 恢复标签后阅读器才挂上，读的是整屏卸载时刚存的进度。
     为此 `bookStore.saveProgress` 改为先改内存再落库（主题索引有缓存，标签恢复可能早于落库回来）。进整屏前，嵌入阅读器的「整屏阅读」先写掉
     没到期的防抖进度再导航（`vm.openFullScreen`，见 reader「嵌入模式」），整屏阅读器首次渲染就读到最新位置。
+    返回时整屏阅读器卸载补存进度，同一次提交里 `WikiPage` 挂载就调 `loadBooks` 整份重读书单；SQL 插件底下是连接池，读可能早于写落定、拿到旧进度把内存里的新进度盖回去
+    （EPUB 写完库不再改内存，旧值会一直留着并被 2s 防抖写回库）。所以 `bookStore` 记下没写完的进度写库，`loadBooks` 读库前先 `Promise.allSettled` 等它们落定（写失败也不挡读）。
   - **Esc**：嵌入阅读器在 window **捕获阶段**处理 Esc，关了选区条 / 气泡 / 目录就 `stopPropagation`，工作区的 Esc（关聚焦栏当前未钉住的标签）
     收不到这一次；没东西可关就放行，原文标签上的 Esc 与其他标签一致（关掉它）。整屏阅读器的 Esc 链不变。
     工作区的 Esc 遇到 `e.defaultPrevented` 也让路：谁先用掉这次 Esc 并 `preventDefault`，工作区就不再关标签。另外，项目的抽屉 / 菜单 /
