@@ -338,7 +338,13 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
       <Card className="min-h-0 flex-1 gap-0 overflow-hidden rounded-lg py-0 shadow-none ring-border/40">
         <div className="flex h-full min-h-0 flex-col">
           {item.contentHtml ? (
-            <div ref={contentRef} className="relative min-h-0 flex-1">
+            <div
+              ref={contentRef}
+              className="relative min-h-0 flex-1"
+              // 点空白收起工具栏，与整屏阅读器同一手（操作条与气泡自己 stopPropagation，
+              // 点它们不会关）；按下即关旧的，松开新选区再弹
+              onMouseDown={() => { if (bubble.visible || bubble.showActionBar) closeBubble(); }}
+            >
               <ArticleReader
                 key={item.id}
                 book={book}

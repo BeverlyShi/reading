@@ -17,17 +17,19 @@ const state = vi.hoisted(() => ({
   loadBooks: vi.fn(async () => {}),
   toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
   dialogClose: () => {},
+  bubble: { showActionBar: false, visible: false } as Record<string, unknown>,
+  closeBubble: vi.fn(),
 }));
 
 vi.mock('sonner', () => ({ toast: state.toast }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }));
 vi.mock('@/components/ArticleReader', () => ({ ArticleReader: () => null }));
-vi.mock('@/components/SelectionActionBar', () => ({ SelectionActionBar: () => null }));
+// 操作条用真的：点它不关工具栏靠的是它自己的 stopPropagation，桩掉就测了个寂寞
 vi.mock('@/components/TranslationBubble', () => ({ TranslationBubble: () => null }));
 vi.mock('@/services/translationService', () => ({ translate: vi.fn() }));
 vi.mock('@/stores/translationStore', () => ({
   useTranslationStore: (select: (s: unknown) => unknown) => select({
-    bubble: { showActionBar: false, visible: false }, setBubble: vi.fn(), closeBubble: vi.fn(),
+    bubble: state.bubble, setBubble: vi.fn(), closeBubble: state.closeBubble,
     save: vi.fn(), apiKey: null, loadApiKey: vi.fn(async () => {}),
   }),
 }));
@@ -76,6 +78,7 @@ beforeEach(() => {
   state.feeds = [FEED];
   state.items = [item()];
   state.index = { byType: { question: [] }, byRel: new Map() } as unknown as WikiIndex;
+  state.bubble = { showActionBar: false, visible: false };
   state.saveWithOrigin.mockResolvedValue({ bookId: 'book-1', created: true, prevStatus: 'seen' });
 });
 
@@ -151,5 +154,25 @@ describe('正文面板的收录', () => {
     expect(handlers.onOpenItem).toHaveBeenLastCalledWith('i2');
     press('ArrowLeft');
     expect(handlers.onOpenItem).toHaveBeenLastCalledWith('i0');
+  });
+});
+
+describe('点空白收起选区工具栏', () => {
+  beforeEach(() => {
+    state.items = [item({ contentHtml: '<p>正文</p>' })];
+    state.bubble = { showActionBar: true, visible: false, x: 100, y: 200, yBottom: 220, selectedText: '一句话' };
+  });
+
+  it('在正文容器上按下鼠标收起工具栏', () => {
+    const { container } = renderPane();
+    expect(screen.getByRole('button', { name: '翻译' })).toBeInTheDocument();
+    fireEvent.mouseDown(container.querySelector('.relative.min-h-0.flex-1')!);
+    expect(state.closeBubble).toHaveBeenCalled();
+  });
+
+  it('在工具栏上按下鼠标不收起', () => {
+    renderPane();
+    fireEvent.mouseDown(screen.getByRole('button', { name: '摘录' }));
+    expect(state.closeBubble).not.toHaveBeenCalled();
   });
 });
