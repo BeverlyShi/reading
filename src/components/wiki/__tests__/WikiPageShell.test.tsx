@@ -96,13 +96,18 @@ vi.mock('@/components/wiki/PeekColumn', () => ({
 
 // 主题工作区的非主标签是文档卡片（同样读盘、自动保存）：桩成空壳，卡片本身另有专属用例
 vi.mock('@/components/wiki/WikiDocCard', () => ({
-  WikiDocCard: ({ rel, onFocusIn, onOpenBook }: {
-    rel: string; onFocusIn?: () => void; onOpenBook?: (bookId: string, opts?: { position?: string }) => void;
+  WikiDocCard: ({ rel, readOnly, onFocusIn, onOpenBook, onOpenPeek }: {
+    rel: string; readOnly?: boolean; onFocusIn?: () => void;
+    onOpenBook?: (bookId: string, opts?: { position?: string }) => void;
+    onOpenPeek?: (rel: string, opts?: { background?: boolean }) => void;
   }) => (
-    <div data-peek={rel} data-doc-card-tab="" onMouseDown={onFocusIn}>
+    <div data-peek={rel} data-doc-card-tab="" data-readonly={String(!!readOnly)} onMouseDown={onFocusIn}>
       {/* 摘录页正文里那一行「原文位置」 */}
       <button onClick={() => onOpenBook?.('b1', { position: 'para:3' })}>原文位置</button>
       <button onClick={() => onOpenBook?.('b1')}>读原文</button>
+      {/* 正文里的 wiki 链接被 ⌘ 点：开后台标签 */}
+      <button onClick={() => onOpenPeek?.(EXCERPT, { background: true })}>⌘点摘录链接</button>
+      <button onClick={() => onOpenPeek?.(ENTITY, { background: true })}>⌘点实体链接</button>
     </div>
   ),
 }));
@@ -128,11 +133,13 @@ const CENTER = '输出/文章.md';
 const CONCEPT = 'concepts/某个概念.md';
 const QUESTION = 'questions/久期是什么.md';
 const ENTITY = 'entities/某个人.md';
+const EXCERPT = 'excerpts/某段摘录.md';
 const FILES: Record<string, string> = {
   [CENTER]: '正文引了 [[某个概念]]。',
   [CONCEPT]: '---\n---\n\n内容\n',
   [QUESTION]: '---\nstatus: 未解答\n---\n\n问题正文\n',
   [ENTITY]: '---\n---\n\n某个人\n',
+  [EXCERPT]: '---\nbook_id: b1\n---\n\n摘的一段\n',
 };
 
 async function renderShell(outputMap?: OutputMapContext, beforeOpenMap?: () => Promise<void>) {
@@ -676,6 +683,19 @@ describe('WikiPageShell · 主题工作区', () => {
     fireEvent.click(screen.getByRole('button', { name: '开概念' }));
     fireEvent.click(within(card as HTMLElement).getByRole('button', { name: '读原文' }));
     expect(onOpenBook).toHaveBeenCalledWith('b1');
+  });
+
+  it('只读标签里开出来的摘录页不继承只读：摘录是自己的笔记，别的类型照旧只读', async () => {
+    await renderWorkspace();
+    fireEvent.click(screen.getByRole('button', { name: '开概念' }));
+    const card = document.querySelector(`[data-peek="${CONCEPT}"]`) as HTMLElement;
+    expect(card).toHaveAttribute('data-readonly', 'true');
+
+    fireEvent.click(within(card).getByRole('button', { name: '⌘点摘录链接' }));
+    expect(document.querySelector(`[data-peek="${EXCERPT}"]`)).toHaveAttribute('data-readonly', 'false');
+
+    fireEvent.click(within(card).getByRole('button', { name: '⌘点实体链接' }));
+    expect(document.querySelector(`[data-peek="${ENTITY}"]`)).toHaveAttribute('data-readonly', 'true');
   });
 
   it('原文阅读器只在聚焦栏的当前标签是它时 active：切走、分屏点进另一栏立即失活，点回来立即生效', async () => {

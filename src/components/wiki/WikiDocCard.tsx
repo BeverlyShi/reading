@@ -67,7 +67,7 @@ export function WikiDocCard({
   names: WikiNameIndex;
   /** 当前是不是屏幕上这一页；切走就退出共享页编辑态 */
   active?: boolean;
-  /** 内容总结等非共享页的只读（资料栏开出来的侧预览）；共享页由编辑态决定 */
+  /** 内容总结等非共享页的只读（资料栏开出来的侧预览）；共享页由编辑态决定；摘录页从不只读 */
   readOnly?: boolean;
   onFocusIn?: () => void;
   /** 正文里的 wiki 链接、「被输出引用」 */

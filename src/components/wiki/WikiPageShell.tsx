@@ -29,7 +29,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
-import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
+import { pageTypeOf, type WikiIndex, type WikiPage } from '@/services/wiki/wikiIndex';
 import { useBookStore } from '@/stores/bookStore';
 import { cn } from '@/lib/utils';
 import { truncateTitle } from '@/components/topics/topicVisuals';
@@ -363,11 +363,12 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
 
   /**
    * 某个标签正文里点了 wiki 链接：钉住的标签开新标签（浏览器固定标签就是这个脾气），
-   * 没钉住的在本标签内换页；⌘/Ctrl 点一律开后台标签。只读标签开出来的还是只读。
+   * 没钉住的在本标签内换页；⌘/Ctrl 点一律开后台标签。只读标签开出来的还是只读，
+   * 但摘录页例外——它是用户自己的笔记，从只读标签里点过去也直接可写。
    */
   function openFrom(tabId: string, paneId: PaneId, rel: string, opts?: PeekOpenOptions) {
     const tab = findTab(state, tabId)?.tab;
-    const readOnly = opts?.readOnly || !!tab?.readOnly;
+    const readOnly = (opts?.readOnly || !!tab?.readOnly) && pageTypeOf(rel) !== 'excerpt';
     if (opts?.background || tab?.pinned) {
       dispatch({ type: 'open', rel, readOnly, blockId: opts?.blockId, position: opts?.position, background: opts?.background, pane: paneId });
     } else {

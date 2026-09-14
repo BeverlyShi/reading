@@ -32,11 +32,21 @@ import { useTabDrag, type TabDropTarget } from '@/components/wiki/useTabDrag';
 import { findTab, focusedTab, type Pane, type PageTab, type PaneId } from '@/components/wiki/pageTabs';
 import type { PeekOpenOptions } from '@/components/wiki/peekContext';
 import { buildNameIndex } from '@/services/wiki/pageView';
+import { pageTypeOf } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { useBookStore } from '@/stores/bookStore';
 import type { ReaderShell } from '@/types/reader';
+
+/**
+ * 阅读区里开一页是不是只读：按页面类型判，不是一刀切。
+ * 摘录页是用户自己的笔记，在哪儿点开都该能直接改（主题工作区的资料栏本来就不带只读）；
+ * 内容总结等非共享页维持只读预览，概念 / 实体仍由卡片上的「编辑」按钮切成可写。
+ */
+function readOnlyFor(rel: string): boolean {
+  return pageTypeOf(rel) !== 'excerpt';
+}
 
 /** DOM 里的排位：含正文的那一栏恒是第一个，另一栏第二——与它们的左右位置无关 */
 function paneRank(pane: Pane): number {
@@ -77,10 +87,10 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage }: {
     saveSideCollapsed(value);
   };
 
-  /** 知识页正文里点了 wiki 链接：钉住的开新标签，没钉住的在本标签内换页；一律只读 */
+  /** 知识页正文里点了 wiki 链接：钉住的开新标签，没钉住的在本标签内换页；只读与否按目标页的类型来 */
   function openFrom(tab: PageTab, paneId: PaneId, rel: string, opts?: PeekOpenOptions) {
     if (opts?.background || tab.pinned) {
-      dispatch({ type: 'open', rel, readOnly: true, blockId: opts?.blockId, background: opts?.background, pane: paneId });
+      dispatch({ type: 'open', rel, readOnly: readOnlyFor(rel), blockId: opts?.blockId, background: opts?.background, pane: paneId });
     } else {
       dispatch({ type: 'navigate', tabId: tab.id, rel, blockId: opts?.blockId });
     }
@@ -125,7 +135,7 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage }: {
           bookId={bookId}
           collapsed={collapsed}
           onCollapsedChange={changeCollapsed}
-          onOpenPage={rel => tabs.openPeek(rel, { readOnly: true })}
+          onOpenPage={rel => tabs.openPeek(rel, { readOnly: readOnlyFor(rel) })}
           openRels={openRels}
         />
       )}
@@ -206,7 +216,7 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage }: {
                         rel={tab.rel}
                         page={index.byRel.get(tab.rel)}
                         names={names}
-                        readOnly
+                        readOnly={readOnlyFor(tab.rel)}
                         locate={state.anchor?.rel === tab.rel && state.anchor.blockId
                           ? { blockId: state.anchor.blockId, seq: state.anchor.seq }
                           : undefined}

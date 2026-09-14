@@ -48,13 +48,16 @@ vi.mock('@/pages/TranscriptReaderPage', () => ({
 }));
 // 标签里那一页的内容不是这只外壳的事（自带一整套读改存审），只看它被挂上了哪一页
 vi.mock('@/components/wiki/PeekColumn', () => ({
-  PeekColumn: ({ rel }: { rel: string }) => <div data-testid="peek">{rel}</div>,
+  PeekColumn: ({ rel, readOnly }: { rel: string; readOnly?: boolean }) => (
+    <div data-testid="peek" data-peek={rel} data-readonly={String(!!readOnly)}>{rel}</div>
+  ),
 }));
 
 const files = {
   'sources/笔记一.md': '---\nbook_id: a\nrelations:\n  related: [共享概念]\n---\n来源正文',
   'sources/笔记二.md': '---\nbook_id: a\n---\n正文',
   'concepts/共享概念.md': '概念正文',
+  'excerpts/某段摘录.md': '---\nbook_id: a\n---\n摘的一段',
 };
 
 beforeEach(async () => {
@@ -117,6 +120,16 @@ describe('阅读器三栏 · 宽屏', () => {
     fireEvent.click(screen.getByRole('button', { name: '打开：笔记一' }));
     expect(screen.getAllByRole('tab')).toHaveLength(3);
     expect(screen.getByRole('tab', { name: /笔记一/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('摘录页在阅读区直接可写，内容总结仍是只读预览', () => {
+    render(reader());
+    expandSide();
+    fireEvent.click(screen.getByRole('button', { name: '打开：某段摘录' }));
+    expect(document.querySelector('[data-peek="excerpts/某段摘录.md"]')).toHaveAttribute('data-readonly', 'false');
+
+    fireEvent.click(screen.getByRole('button', { name: '打开：笔记一' }));
+    expect(document.querySelector('[data-peek="sources/笔记一.md"]')).toHaveAttribute('data-readonly', 'true');
   });
 
   it('知识页标签能关，正文标签关不掉且始终挂载', () => {
