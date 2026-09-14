@@ -43,10 +43,14 @@ vi.mock('@/stores/wikiStore', () => ({
   ),
 }));
 vi.mock('@/stores/wikiIndexStore', () => ({
+  useWikiIndex: () => ({ index: state.index, loading: state.loading }),
   useWikiIndexStore: (select: (s: typeof state) => unknown) => select(state),
 }));
 vi.mock('@/stores/bookStore', () => {
-  const books = [{ id: 'book-1', title: '测试书', format: 'epub', firstOpenedAt: 1 }];
+  const books = [
+    { id: 'book-1', title: '测试书', format: 'epub', firstOpenedAt: 1 },
+    { id: 'book-2', title: '第二本', format: 'epub', firstOpenedAt: 1 },
+  ];
   const store = { books, loaded: true, markOpened: state.markOpened, loadBooks: state.loadBooks };
   return { useBookStore: Object.assign(
     (select: (s: typeof store) => unknown) => select(store),
@@ -89,15 +93,15 @@ vi.mock('@/pages/WikiPage', () => ({
     <div><span>学习主题详情 {rel}</span><button onClick={onBack}>返回主题列表</button><button onClick={() => onOpenBook('book-1')}>阅读原文</button><button onClick={() => onOpenPage('输出/doc.md')}>打开旧输出链接</button></div>
   ),
 }));
-// 资料列表：只验分段、进资料页带的来源与导入入口
+// 资料列表：只验分段、打开资料带的来源与导入入口
 vi.mock('@/pages/MaterialsPage', () => ({
-  MaterialsPage: ({ filter, onImport, onOpenBookSpace, onChangeFilter }: {
+  MaterialsPage: ({ filter, onImport, onOpenBook, onChangeFilter }: {
     filter: 'unclassified' | 'all'; onImport: () => void;
-    onOpenBookSpace: (id: string, from: 'unclassified' | 'all') => void; onChangeFilter: (filter: 'unclassified' | 'all') => void;
+    onOpenBook: (id: string, from: 'unclassified' | 'all') => void; onChangeFilter: (filter: 'unclassified' | 'all') => void;
   }) => (
     <div>
       <span>资料列表 {filter}</span>
-      <button onClick={() => onOpenBookSpace('book-1', filter)}>打开书籍文件夹</button>
+      <button onClick={() => onOpenBook('book-1', filter)}>打开资料</button>
       <button onClick={() => onChangeFilter(filter === 'all' ? 'unclassified' : 'all')}>切换分段</button>
       <button onClick={onImport}>导入</button>
     </div>
@@ -119,28 +123,36 @@ vi.mock('@/pages/InboxPage', () => ({
     </div>
   ),
 }));
-vi.mock('@/pages/BookSpacePage', () => ({
-  BookSpacePage: ({ from, onBack, onOpenBook, onOpenPage, onOpenMaterials, onDeleted, selectedRel, onSelectPage, navigationRef }: {
-    from?: string; onBack: () => void; onOpenBook: (id: string) => void; onOpenPage: (rel: string) => void;
-    onOpenMaterials: (filter: 'unclassified' | 'all') => void; onDeleted: () => void;
-    selectedRel?: string | null; onSelectPage: (rel: string | null) => void; navigationRef: Ref<WikiPageNavigation>;
+vi.mock('@/pages/FullScreenReaderPage', () => ({
+  FullScreenReaderPage: ({ bookId, onOpenPage, onOpenBook, onDeleted, navigationRef }: {
+    bookId: string; onOpenPage: (rel: string) => void; onOpenBook: (id: string) => void;
+    onDeleted: () => void; navigationRef: Ref<WikiPageNavigation>;
   }) => {
     useImperativeHandle(navigationRef, () => ({ flush: state.flush }), []);
-    return <div>书籍空间 来自{from}<span>{selectedRel}</span><button onClick={onBack}>返回资料列表</button><button onClick={() => onOpenMaterials('unclassified')}>面包屑未归类</button><button onClick={onDeleted}>资料删掉了</button><button onClick={() => onSelectPage('concepts/共享概念.md')}>选择共享概念</button><button onClick={() => onOpenBook('book-1')}>空间阅读原文</button><button onClick={() => onOpenPage('concepts/共享概念.md')}>空间打开知识页</button></div>;
+    return (
+      <div>
+        <span>整屏阅读 {bookId}</span>
+        <button onClick={() => useAppTopBarStore.getState().setImmersive(true)}>沉浸阅读</button>
+        <button onClick={() => onOpenPage('sources/book.md')}>打开知识完整页</button>
+        <button onClick={() => onOpenBook('book-2')}>阅读另一份资料</button>
+        <button onClick={onDeleted}>资料删掉了</button>
+      </div>
+    );
   },
-}));
-vi.mock('@/pages/FullScreenReaderPage', () => ({
-  FullScreenReaderPage: ({ onOpenPage }: { onOpenPage: (rel: string) => void }) => (
-    <div><button onClick={() => useAppTopBarStore.getState().setImmersive(true)}>沉浸阅读</button><button onClick={() => onOpenPage('sources/book.md')}>打开知识完整页</button></div>
-  ),
 }));
 vi.mock('@/pages/OutputDocPage', () => ({ OutputDocPage: () => <div>输出编辑器</div> }));
 
-function item(name: string | RegExp) { return screen.getByRole('button', { name }); }
+/** 侧栏里的导航项：阅读屏顶栏的面包屑也有「主题」，按容器分开找 */
+function item(name: string | RegExp) {
+  const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar"]');
+  return (sidebar ? within(sidebar) : screen).getByRole('button', { name });
+}
 const topics = () => item('主题');
 const unclassified = () => item(/^未归类/);
 const feeds = () => item(/^订阅/);
 const pinned = () => item('固定的主题');
+/** 阅读屏那条常驻顶栏（面包屑在里头）：它就是内容面板前面那一块 */
+const readerTopBar = () => document.getElementById('app-page-panel')!.previousElementSibling as HTMLElement;
 /** 侧栏当前是展开还是折成窄栏 */
 const sidebarState = () => document.querySelector('[data-slot="sidebar"]')?.getAttribute('data-state');
 
@@ -212,7 +224,7 @@ describe('左侧主导航', () => {
     expect(await screen.findByText('资料列表 unclassified')).toBeInTheDocument();
   });
 
-  it('未归类：先回首页再压栈，进书籍空间带上来源，返回一路回到首页', async () => {
+  it('未归类：先回首页再压栈，打开资料进整屏阅读带上来源，返回一路回到首页', async () => {
     render(<App />);
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(unclassified());
@@ -220,11 +232,12 @@ describe('左侧主导航', () => {
     expect(unclassified()).toHaveAttribute('aria-current', 'page');
     expect(topics()).not.toHaveAttribute('aria-current');
 
-    fireEvent.click(screen.getByText('打开书籍文件夹'));
+    fireEvent.click(screen.getByText('打开资料'));
+    expect(await screen.findByText('整屏阅读 book-1')).toBeInTheDocument();
     expect(state.markOpened).toHaveBeenCalledWith('book-1');
-    expect(screen.getByText('书籍空间 来自unclassified')).toBeInTheDocument();
+    expect(within(readerTopBar()).getByRole('button', { name: '未归类' })).toBeInTheDocument();
     expect(topics()).toHaveAttribute('aria-current', 'page');
-    fireEvent.click(screen.getByText('返回资料列表'));
+    fireEvent.click(within(readerTopBar()).getByRole('button', { name: '返回' }));
     expect(await screen.findByText('资料列表 unclassified')).toBeInTheDocument();
   });
 
@@ -234,20 +247,22 @@ describe('左侧主导航', () => {
     fireEvent.click(await screen.findByText('切换分段'));
     expect(await screen.findByText('资料列表 all')).toBeInTheDocument();
     expect(unclassified()).not.toHaveAttribute('aria-current');
-    fireEvent.click(screen.getByText('打开书籍文件夹'));
-    expect(screen.getByText('书籍空间 来自all')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('返回资料列表'));
+    fireEvent.click(screen.getByText('打开资料'));
+    expect(await screen.findByText('整屏阅读 book-1')).toBeInTheDocument();
+    expect(within(readerTopBar()).getByRole('button', { name: '全部资料' })).toBeInTheDocument();
+    fireEvent.click(within(readerTopBar()).getByRole('button', { name: '返回' }));
     expect(await screen.findByText('资料列表 all')).toBeInTheDocument();
   });
 
-  it('资料页面包屑跳到那一档资料列表；删掉资料后回全部资料，返回回首页', async () => {
+  it('阅读屏面包屑跳到那一档资料列表；删掉资料后回全部资料', async () => {
     render(<App />);
     fireEvent.click(unclassified());
-    fireEvent.click(await screen.findByText('打开书籍文件夹'));
-    fireEvent.click(screen.getByText('面包屑未归类'));
+    fireEvent.click(await screen.findByText('打开资料'));
+    await screen.findByText('整屏阅读 book-1');
+    fireEvent.click(within(readerTopBar()).getByRole('button', { name: '未归类' }));
     expect(await screen.findByText('资料列表 unclassified')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('打开书籍文件夹'));
-    fireEvent.click(screen.getByText('资料删掉了'));
+    fireEvent.click(screen.getByText('打开资料'));
+    fireEvent.click(await screen.findByText('资料删掉了'));
     expect(await screen.findByText('资料列表 all')).toBeInTheDocument();
     expect(state.flush).toHaveBeenCalled();
   });
@@ -281,15 +296,19 @@ describe('左侧主导航', () => {
     expect(state.markOpened).toHaveBeenCalledWith('book-1');
   });
 
-  it('阅读器面包屑「全部资料」跳到全部资料那一层', async () => {
+  it('阅读器面包屑「主题 › 未归类 › 标题」，点中间那段跳到对应资料列表', async () => {
     render(<App />);
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(screen.getByText('阅读原文'));
-    fireEvent.click(await screen.findByRole('button', { name: '全部资料' }));
-    expect(await screen.findByText('资料列表 all')).toBeInTheDocument();
-    expect(topics()).toHaveAttribute('aria-current', 'page');
-    fireEvent.click(screen.getByText('打开书籍文件夹'));
-    expect(screen.getByText('书籍空间 来自all')).toBeInTheDocument();
+    // 这本书没归任何主题：第二段按兜底规则是「未归类」
+    const crumbs = await waitFor(readerTopBar);
+    expect(within(crumbs).getByRole('button', { name: '主题' })).toBeInTheDocument();
+    fireEvent.click(within(crumbs).getByRole('button', { name: '未归类' }));
+    expect(await screen.findByText('资料列表 unclassified')).toBeInTheDocument();
+    // 离开阅读器侧栏才从窄栏恢复，子项晚一帧才回来
+    await waitFor(() => expect(unclassified()).toHaveAttribute('aria-current', 'page'));
+    fireEvent.click(screen.getByText('打开资料'));
+    expect(await screen.findByText('整屏阅读 book-1')).toBeInTheDocument();
   });
 
   it('阅读返回原主题，沉浸时整条侧栏都不在，恢复后设置和导入仍可用', async () => {
@@ -300,8 +319,9 @@ describe('左侧主导航', () => {
     expect(sidebarState()).toBeUndefined();
     act(() => useAppTopBarStore.getState().setImmersive(false));
     fireEvent.click(screen.getByRole('button', { name: '返回' }));
-    expect(screen.getByText(/学习主题详情/)).toBeInTheDocument();
-    fireEvent.click(unclassified());
+    expect(await screen.findByText(/学习主题详情/)).toBeInTheDocument();
+    // 离开阅读器侧栏才从窄栏恢复，子项晚一帧才回来
+    fireEvent.click(await waitFor(unclassified));
     fireEvent.click(await screen.findByRole('button', { name: '导入' }));
     expect(screen.getByText('导入资料')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
@@ -367,52 +387,30 @@ describe('订阅 tab', () => {
   });
 });
 
-describe('书籍空间', () => {
-  it('阅读和知识页返回保留空间所选页面', async () => {
+describe('整屏阅读', () => {
+  it.each(['tab', 'sub', 'reader', 'wiki'])('知识页标签存不下时阻止 %s 导航，存成功才离开', async target => {
     render(<App />);
     fireEvent.click(unclassified());
-    fireEvent.click(await screen.findByText('打开书籍文件夹'));
-    fireEvent.click(screen.getByText('选择共享概念'));
-    fireEvent.click(screen.getByText('空间阅读原文'));
-    await screen.findByText('打开知识完整页');
-    fireEvent.click(screen.getByRole('button', { name: '返回' }));
-    expect(screen.getByText('concepts/共享概念.md')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('空间打开知识页'));
-    fireEvent.click(await screen.findByText('返回主题列表'));
-    expect(screen.getByText('concepts/共享概念.md')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('返回资料列表'));
-    expect(screen.getByText(/^资料列表/)).toBeInTheDocument();
-  });
-
-  it.each(['tab', 'sub', 'reader', 'wiki'])('保存失败时阻止 %s 导航，成功后可以离开', async target => {
-    render(<App />);
-    fireEvent.click(unclassified());
-    fireEvent.click(await screen.findByText('打开书籍文件夹'));
+    fireEvent.click(await screen.findByText('打开资料'));
+    await screen.findByText('整屏阅读 book-1');
     state.flush.mockResolvedValue(false);
-    const leave = () => fireEvent.click(
-      target === 'tab' ? topics()
-        : target === 'sub' ? pinned()
-          : screen.getByText(target === 'reader' ? '空间阅读原文' : '空间打开知识页'),
-    );
+    const leave = () => {
+      // 进阅读器侧栏自动折成窄栏，子项得先展开才点得到
+      const expand = screen.queryByRole('button', { name: '展开侧栏' });
+      if (target === 'sub' && expand) fireEvent.click(expand);
+      fireEvent.click(
+        target === 'tab' ? topics()
+          : target === 'sub' ? pinned()
+            : screen.getByText(target === 'reader' ? '阅读另一份资料' : '打开知识完整页'),
+      );
+    };
     leave();
     await waitFor(() => expect(state.flush).toHaveBeenCalledOnce());
-    expect(screen.getByText(/^书籍空间/)).toBeInTheDocument();
+    expect(screen.getByText('整屏阅读 book-1')).toBeInTheDocument();
     state.flush.mockResolvedValue(true);
     leave();
     expect(await screen.findByText(
-      target === 'tab' ? '打开学习主题' : target === 'reader' ? '打开知识完整页' : /学习主题详情/,
+      target === 'tab' ? '打开学习主题' : target === 'reader' ? '整屏阅读 book-2' : /学习主题详情/,
     )).toBeInTheDocument();
-  });
-
-  it('选中路径绑定知识库根，切根不把旧选择带到新目录', async () => {
-    const view = render(<App />);
-    fireEvent.click(unclassified());
-    fireEvent.click(await screen.findByText('打开书籍文件夹'));
-    fireEvent.click(screen.getByText('选择共享概念'));
-    expect(screen.getByText('concepts/共享概念.md')).toBeInTheDocument();
-    state.root = '/other-wiki';
-    view.rerender(<App />);
-    expect(screen.queryByText('concepts/共享概念.md')).not.toBeInTheDocument();
-    expect(screen.getByText(/^书籍空间/)).toBeInTheDocument();
   });
 });

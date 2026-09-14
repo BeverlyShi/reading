@@ -22,6 +22,9 @@ const state = vi.hoisted(() => ({
   openPage: vi.fn(),
   mountReader: vi.fn(),
   unmountReader: vi.fn(),
+  loadRoot: vi.fn(async () => {}),
+  refreshTree: vi.fn(async () => {}),
+  refresh: vi.fn(async () => {}),
 }));
 
 vi.mock('@/stores/bookStore', () => ({
@@ -29,12 +32,14 @@ vi.mock('@/stores/bookStore', () => ({
     { id: 'a', format: 'epub' }, { id: 'b', format: 'article' }, { id: 'media', format: 'transcript' },
   ] }),
 }));
-vi.mock('@/stores/wikiStore', () => ({
-  useWikiStore: (selector: (value: unknown) => unknown) => selector({ root: state.root }),
-}));
+vi.mock('@/stores/wikiStore', () => {
+  const store = (selector: (value: unknown) => unknown) => selector({ root: state.root, tree: [], loadRoot: state.loadRoot, refreshTree: state.refreshTree });
+  store.getState = () => ({ root: state.root, tree: [], refreshTree: state.refreshTree });
+  return { useWikiStore: store };
+});
 vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndex: () => ({ index: state.index, loading: state.loading }),
-  useWikiIndexStore: (selector: (value: unknown) => unknown) => selector(state),
+  useWikiIndexStore: (selector: (value: unknown) => unknown) => selector({ ...state, refresh: state.refresh }),
 }));
 vi.mock('@/services/wiki/wikiService', () => ({ readFile: (...args: unknown[]) => state.readFile(...args) }));
 vi.mock('@/pages/ReaderPage', () => ({
@@ -79,7 +84,15 @@ beforeEach(async () => {
 });
 
 function reader(bookId = 'a') {
-  return <FullScreenReaderPage bookId={bookId} onBack={() => {}} onOpenPage={state.openPage} />;
+  return (
+    <FullScreenReaderPage
+      bookId={bookId}
+      onBack={() => {}}
+      onOpenPage={state.openPage}
+      onOpenBook={() => {}}
+      onDeleted={() => {}}
+    />
+  );
 }
 
 /** 老版面的相关知识栏窄屏下默认收起，用例要点列表就先展开 */

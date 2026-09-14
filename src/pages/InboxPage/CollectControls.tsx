@@ -40,7 +40,7 @@ export function useSavedTopicLabel(): (bookId: string | null) => string {
   );
 }
 
-/** .done-tag：整块可点，打开这份资料的资料页；没有去向（老数据）就只是一行字 */
+/** .done-tag：整块可点，整屏阅读这份资料；没有去向（老数据）就只是一行字 */
 export function SavedTag({ label, onOpen }: { label: string; onOpen?: () => void }) {
   const body = <><Check aria-hidden="true" className="size-[13px]" />已收录到 <b className="font-medium text-foreground">{label}</b></>;
   const cls = 'inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground';
@@ -48,7 +48,7 @@ export function SavedTag({ label, onOpen }: { label: string; onOpen?: () => void
   return (
     <button
       type="button"
-      title="打开资料页"
+      title="打开资料"
       onClick={event => { event.stopPropagation(); onOpen(); }}
       className={cn(cls, 'rounded-sm transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring')}
     >
@@ -151,7 +151,7 @@ export function useCollectItem(): {
     setBusyId(itemId);
     try {
       const origin = await saveWithOrigin(itemId);
-      // 资料页、放进主题弹窗都按 id 从 bookStore 里找书，新收的这份得先进内存
+      // 整屏阅读、放进主题弹窗都按 id 从 bookStore 里找书，新收的这份得先进内存
       await useBookStore.getState().loadBooks();
       return origin;
     } catch (error) {

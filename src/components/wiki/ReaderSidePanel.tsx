@@ -3,15 +3,18 @@
  *
  * 与主题工作台的 TopicSidePanel 同一张皮：sidebar 底色、右边一条 1px 分隔线、展开 288 收起 48。
  * 列的是这本书的内容总结 / 概念 / 实体，点一条不再进单页预览——外壳把它在阅读区开成一个标签，
- * 已经开着的那条在列表里高亮。
+ * 已经开着的那条在列表里高亮。这一栏接了资料页左栏的角色，所以也带自建入口：没有内容总结时那一行
+ * 可点「＋ 写一篇」，概念 / 实体组标题右边一枚「＋」弹起名框（落盘编排在承载页）。
  *
- * 收起状态全局只记一个值（不按书分），默认收起：打开一本书首先是要读它，正文宽度优先。
+ * 收起状态全局只记一个值（不按书分），默认展开：它现在是这本书的目录，不只是一条附属侧栏。
  */
 
 import { useMemo, useRef } from 'react';
-import { FileText, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { FileText, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { PendingSummaryNode, TREE_ACTION } from '@/components/topics/workspaceTree';
+import { KNOWLEDGE_LABEL, type KnowledgeKind } from '@/services/topics/createKnowledge';
 import { collectBookKnowledge } from '@/services/wiki/bookKnowledge';
 import { useWikiIndex, useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -19,12 +22,12 @@ import { cn } from '@/lib/utils';
 
 const COLLAPSED_KEY = 'readerSideCollapsed';
 
-/** 无痕模式下 localStorage 读写都会抛，读不到就按默认收起来 */
+/** 无痕模式下 localStorage 读写都会抛，读不到就按默认展开 */
 export function loadSideCollapsed(): boolean {
   try {
-    return localStorage.getItem(COLLAPSED_KEY) !== 'false';
+    return localStorage.getItem(COLLAPSED_KEY) === 'true';
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -36,7 +39,7 @@ export function saveSideCollapsed(collapsed: boolean): void {
   }
 }
 
-export function ReaderSidePanel({ bookId, collapsed, onCollapsedChange, onOpenPage, openRels }: {
+export function ReaderSidePanel({ bookId, collapsed, onCollapsedChange, onOpenPage, openRels, onCreateSummary, onNewKnowledge }: {
   bookId: string;
   collapsed: boolean;
   onCollapsedChange: (collapsed: boolean) => void;
@@ -44,6 +47,10 @@ export function ReaderSidePanel({ bookId, collapsed, onCollapsedChange, onOpenPa
   onOpenPage: (rel: string) => void;
   /** 已经开着的标签：列表里对应那条高亮 */
   openRels?: Set<string>;
+  /** 不传就不出「＋ 写一篇」（没有知识库目录时） */
+  onCreateSummary?: () => void;
+  /** 不传就不出概念 / 实体组标题右边那枚「＋」 */
+  onNewKnowledge?: (kind: KnowledgeKind) => void;
 }) {
   const root = useWikiStore(s => s.root);
   const { index, loading } = useWikiIndex();
@@ -84,8 +91,26 @@ export function ReaderSidePanel({ bookId, collapsed, onCollapsedChange, onOpenPa
                     {index.readFailures.length > 0 && <p role="status" className="text-xs text-muted-foreground">部分知识页读取失败，列表可能不完整。</p>}
                     {groups.map(group => (
                       <section key={group.label} aria-label={group.label}>
-                        <h3 className="mb-1 px-1 text-xs font-medium text-muted-foreground">{group.label} <span className="tabular-nums">{group.pages.length}</span></h3>
-                        {group.pages.length === 0 ? <p className="px-1 py-2 text-xs leading-relaxed text-muted-foreground">{group.type === 'source' ? '这份资料还没有整理成内容总结。' : `暂无直接关联的${group.label}。`}</p> : group.pages.map(page => (
+                        <h3 className="mb-1 flex items-center gap-1.5 px-1 text-xs font-medium text-muted-foreground">
+                          <span className="min-w-0 flex-1 truncate">{group.label} <span className="tabular-nums">{group.pages.length}</span></span>
+                          {group.type !== 'source' && onNewKnowledge && (
+                            <button
+                              type="button"
+                              aria-label={`新建${KNOWLEDGE_LABEL[group.type]}`}
+                              title={`新建${KNOWLEDGE_LABEL[group.type]}`}
+                              onClick={() => onNewKnowledge(group.type)}
+                              className={cn(TREE_ACTION, 'size-6')}
+                            >
+                              <Plus className="size-3.5" />
+                            </button>
+                          )}
+                        </h3>
+                        {group.pages.length === 0 ? (
+                          group.type === 'source' && onCreateSummary
+                            // 没有内容总结：这一行直接可点，写一篇去
+                            ? <PendingSummaryNode iconClassName="size-[15px]" onClick={onCreateSummary} />
+                            : <p className="px-1 py-2 text-xs leading-relaxed text-muted-foreground">{group.type === 'source' ? '这份资料还没有整理成内容总结。' : `暂无直接关联的${group.label}。`}</p>
+                        ) : group.pages.map(page => (
                           <Button
                             key={page.rel}
                             variant="ghost"

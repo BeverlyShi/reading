@@ -7,11 +7,10 @@
 | 文件 | 职责 |
 |---|---|
 | `src/pages/MaterialsPage.tsx` | 资料列表：未归类 / 全部资料两档；搜索、格式 / 主题筛选（只在全部）、加入时间排序、导入、批量放进主题 |
-| `src/components/materials/` | `LibraryFilters`（格式 / 主题筛选下拉与 chip）、`MaterialActions`（行与资料页的 ⋯ 动作）、`DeleteMaterialDialog`（删除确认，同时从各主题摘掉） |
-| `src/components/topics/AssignTopicsDialog.tsx` | 放进主题弹窗：搜索、按状态分组多选、新建主题；资料列表、资料页、订阅收录共用 |
+| `src/components/materials/` | `LibraryFilters`（格式 / 主题筛选下拉与 chip）、`MaterialActions`（行与整屏阅读的 ⋯ 动作）、`DeleteMaterialDialog`（删除确认，同时从各主题摘掉） |
+| `src/components/topics/AssignTopicsDialog.tsx` | 放进主题弹窗：搜索、按状态分组多选、新建主题；资料列表、整屏阅读、订阅收录共用 |
 | `src/services/topics/setBooksTopics.ts` | 批量改主题页头 `book_ids`（放进 / 移出），移出时清 `materials.placements`；返回变化供撤销 |
 | `src/services/topics/legacyGroups.ts` | 旧 SQLite 分组 → 待研究主题的迁移与横幅标记 |
-| `src/pages/BookSpacePage.tsx` | 资料页：面包屑、所在主题 chip、左栏原文／内容总结／概念／实体，右侧文档卡片 |
 | `src/pages/InboxPage/CollectControls.tsx` | 订阅条目「收录 ⌄」与「已收录到 X」：收录到未归类 / 收录到主题 |
 | `src/services/wiki/bookKnowledge.ts` | 按 bookId 聚合全部来源与双向一跳概念／实体，按完整 rel 去重；空间、阅读侧栏与引用子菜单复用 |
 | `src/services/bookService.ts` | 书籍/主题/进度/统计的数据库读写；导入后触发 AI 归类 |
@@ -62,15 +61,15 @@
 - **放进主题 / 移出**：`AssignTopicsDialog` 预先勾上「已同时包含全部选中资料」的主题，取消勾选 = 移出；确定后
   `setBooksTopics` 每个主题读一次写一次、`markUserEdit`，全部写完刷新索引，toast 汇总并可撤销（只撤这次真的改了的项）。
   正文里还 `[[book:]]` 引用着的书移出后仍算在主题里，toast 会说明。主题工作区的「从本主题移出」只解除关联，不删资料。
-- **删除资料**只在全部资料 / 资料页做：确认弹窗写明它还在几个主题里，删除时同时从各主题 `book_ids` 摘掉。
+- **删除资料**只在全部资料 / 整屏阅读做：确认弹窗写明它还在几个主题里，删除时同时从各主题 `book_ids` 摘掉。
 - **订阅收录**：「收录」= `inboxStore.saveWithOrigin` 落库到未归类，toast「已收录到「未归类」」；只有这次新建了资料才带撤销，
   且期间已被放进主题的不撤。「收录到主题…」先收录拿到 bookId 再开放进主题弹窗，取消弹窗资料就留在未归类。
   已收录标签按 bookId 实时查归属：未归类 /「主题名前 10 字」/「「主题名」 等 N 个主题」。
 - **旧分组迁移**：旧 SQLite `topics` 表 + `books.topic_id` 不删不改（MCP 仍在读）。主题首页在存在非空分组时显示横幅，
   迁移弹窗默认勾选非空分组，每组新建一个「未解答」（显示为待研究）主题、组内书写进 `book_ids`；与现有主题重名的跳过并在
   toast 里说明，toast 可撤销。横幅「已迁移 / 以后再说」记在 localStorage `wenji.legacyGroups`（结构见 [data-model.md](data-model.md)）。
-- **资料页**（`BookSpacePage`）仅投影现有资料关系，不创建磁盘文件夹或私有知识页；右侧文档卡片里编辑内容总结 / 概念 / 实体，
-  切换及离开前 flush。阅读后右侧知识面板复用 `collectBookKnowledge`；详见 [阅读器](reader.md)。
+- **打开一份资料 = 整屏阅读**（`FullScreenReaderPage`，2026-09-15 起单独的资料页已删除）：所在主题 chip、放进主题、⋯ 菜单、
+  左栏自建内容总结 / 概念 / 实体都在阅读屏里，知识页在标签里可编辑、离开前 flush。右侧知识面板复用 `collectBookKnowledge`；详见 [阅读器](reader.md)。
 - **学习主题**是 `questions/` 下的 TipTap 原生文档（`.tiptap.json`，逻辑 `.md` 身份兼容旧链接），与旧书库分组是不同对象。
   主题内的资料文件夹只是组织视图（`materials`），界面限两层，删除文件夹不删资料；接线见 [状态与导航](state-navigation.md)。
 

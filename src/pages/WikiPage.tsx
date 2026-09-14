@@ -104,17 +104,15 @@ export interface WikiPageNavigation {
   flush: () => Promise<boolean>;
 }
 
-export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook, onOpenBookSpace, onRenamed, onImport, importEvent, onImportConsumed }: {
+export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook, onRenamed, onImport, importEvent, onImportConsumed }: {
   navigationRef?: Ref<WikiPageNavigation>;
   rel: string;
   onBack: () => void;
   onOpenTopicsRoot?: () => void;
   /** 正文里的 wiki 链接、元信息里的关联页都走它跳转 */
   onOpenPage: (rel: string) => void;
-  /** 来源页背后的书：页头「回原文」与关系图上的书籍 chip 走它开整屏阅读页 */
+  /** 打开一份资料 = 整屏阅读：页头「回原文」、关系图与概念 / 实体页尾的书籍 chip、主题资料「⋯」都走它 */
   onOpenBook: (bookId: string) => void;
-  /** 资料页：主题资料「⋯」里的「资料页」、概念 / 实体页尾的资料 chip */
-  onOpenBookSpace?: (bookId: string) => void;
   /** 主题在工作区里改了名：换到新路径 */
   onRenamed?: (rel: string) => void;
   /** 主题工作台左栏导入入口；普通 wiki 页不使用 */
@@ -225,9 +223,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   };
 
   const openReferencedBook = (bookId: string) => afterFlush(() => onOpenBook(bookId), '正文保存失败，请重试后阅读原文');
-  const openBookSpace = onOpenBookSpace
-    ? (bookId: string) => afterFlush(() => onOpenBookSpace(bookId), '正文保存失败，请重试后打开资料页')
-    : undefined;
 
   // ── 主题工作区动作 ──
 
@@ -747,7 +742,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             content={content}
             onOpenPage={onOpenPage}
             onOpenBook={openReferencedBook}
-            onOpenBookSpace={openBookSpace}
             onFlush={flush}
             review={review}
             editor={editable && hasNote ? editor : undefined}
@@ -791,7 +785,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                   onAddExisting={() => setAdding(true)}
                   onImport={onImport}
                   onInsertLink={target => editorRef.current?.insertWikiLink(target)}
-                  onOpenMaterialPage={openBookSpace}
+                  onOpenMaterialFullScreen={openReferencedBook}
                   onOpenTopic={onOpenPage}
                   onRemoveBook={bookId => removeBook(bookId, workspace)}
                   onNewSummary={root ? bookId => void createSummary(bookId, workspace) : undefined}

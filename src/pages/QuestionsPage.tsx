@@ -59,12 +59,12 @@ function titleOf(rel: string): string {
 
 const ZONE_HEAD = 'mb-3.5 flex min-h-9 items-center gap-2';
 
-export function QuestionsPage({ onOpenPage, onOpenMaterials, onOpenBookSpace, onImport }: {
+export function QuestionsPage({ onOpenPage, onOpenMaterials, onOpenBook, onImport }: {
   onOpenPage: (rel: string) => void;
   /** 进资料列表（未归类 / 全部资料） */
   onOpenMaterials: (filter: MaterialsFilter) => void;
-  /** 进资料页；from 给面包屑用 */
-  onOpenBookSpace: (bookId: string, from: MaterialsFilter) => void;
+  /** 进整屏阅读；from 给面包屑用 */
+  onOpenBook: (bookId: string, from: MaterialsFilter) => void;
   /** 全局导入：结果落在未归类 */
   onImport: () => void;
 }) {
@@ -352,7 +352,7 @@ export function QuestionsPage({ onOpenPage, onOpenMaterials, onOpenBookSpace, on
             loaded={booksLoaded}
             unclassified={unclassified}
             onOpenMaterials={onOpenMaterials}
-            onOpenBook={bookId => onOpenBookSpace(bookId, 'unclassified')}
+            onOpenBook={bookId => onOpenBook(bookId, 'unclassified')}
           />
         </section>
 
@@ -408,7 +408,7 @@ export function QuestionsPage({ onOpenPage, onOpenMaterials, onOpenBookSpace, on
                   container={mapContainer}
                   onClose={() => {}}
                   onOpenPage={onOpenPage}
-                  onOpenBook={id => onOpenBookSpace(id, 'all')}
+                  onOpenBook={id => onOpenBook(id, 'all')}
                 />
               )}
             </div>

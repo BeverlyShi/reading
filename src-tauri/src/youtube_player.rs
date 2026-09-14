@@ -1,7 +1,13 @@
 //! Serve a fixed player document from HTTP so WKWebView supplies a Referer to YouTube.
 //! No imported HTML, credentials or app IPC is exposed to this document.
+//!
+//! 另外提供「能不能嵌」的探测：上传者禁止外站播放的视频，oembed 会回 401，
+//! 前端据此换成提示卡而不是让用户看 YouTube 的黑屏。
 
 use tiny_http::{Header, Request, Response};
+
+/// oembed 探测超时：只是一次小请求，慢过 5s 当未知放行。
+const EMBED_CHECK_TIMEOUT_SECS: u64 = 5;
 
 pub fn valid_video_id(id: &str) -> bool {
     id.len() == 11 && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
@@ -33,9 +39,50 @@ pub fn respond(request: Request, id: &str) {
     let _ = request.respond(response);
 }
 
+/// oembed 的状态码口径：401 是上传者禁止外站播放，200 是允许，其余（404、5xx、限流…）
+/// 一律算未知，不拦。
+fn embeddable_from_status(status: u16) -> Option<bool> {
+    match status {
+        401 => Some(false),
+        200 => Some(true),
+        _ => None,
+    }
+}
+
+/// 探测这条视频能不能嵌在外站播放；未知（其他状态码、网络失败）返回 Err，前端按「不拦」处理。
+#[tauri::command]
+pub async fn check_youtube_embeddable(video_id: String) -> Result<bool, String> {
+    if !valid_video_id(&video_id) {
+        return Err(format!("不合法的视频 id: {video_id}"));
+    }
+    let url = format!(
+        "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={video_id}&format=json"
+    );
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(EMBED_CHECK_TIMEOUT_SECS))
+        .build()
+        .map_err(|e| format!("建请求失败: {e}"))?;
+    let response = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("探测嵌入权限失败: {e}"))?;
+    let status = response.status().as_u16();
+    embeddable_from_status(status).ok_or_else(|| format!("探测嵌入权限返回 {status}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maps_only_401_and_200_to_a_verdict() {
+        assert_eq!(embeddable_from_status(401), Some(false));
+        assert_eq!(embeddable_from_status(200), Some(true));
+        for status in [204, 301, 400, 403, 404, 429, 500, 503] {
+            assert_eq!(embeddable_from_status(status), None);
+        }
+    }
 
     #[test]
     fn embeds_only_valid_ids_in_a_fixed_document() {
