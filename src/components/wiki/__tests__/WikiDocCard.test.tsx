@@ -283,3 +283,122 @@ describe('打开即编辑的光标', () => {
     expect(editor()).toHaveAttribute('data-focus-end', 'false');
   });
 });
+
+describe('产出标题改名', () => {
+  const OUTPUT = '输出/稿子.md';
+  const titleBox = () => screen.getByRole('textbox', { name: '产出标题' }) as HTMLInputElement;
+
+  /** 可以手动放行的改名回调 */
+  function deferredRename() {
+    let resolve!: (rel: string | null) => void;
+    const fn = vi.fn(() => new Promise<string | null>(r => { resolve = r; }));
+    return { fn, resolve: (rel: string | null) => resolve(rel) };
+  }
+
+  it('没给回调的产出、其他类型的页面仍是只读标题', () => {
+    const { view } = renderCard(OUTPUT);
+    expect(screen.queryByRole('textbox', { name: '产出标题' })).not.toBeInTheDocument();
+    view.unmount();
+    renderCard('sources/来源.md', { onRenameOutput: vi.fn() });
+    expect(screen.queryByRole('textbox', { name: '产出标题' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('内容总结 · 第一本书');
+  });
+
+  it('产出标题是输入框：占位符「未命名产出」；回车只提交一次（紧跟的失焦不再提交），执行中禁用', async () => {
+    const rename = deferredRename();
+    renderCard(OUTPUT, { onRenameOutput: rename.fn });
+    expect(titleBox()).toHaveValue('稿子');
+    expect(titleBox()).toHaveAttribute('placeholder', '未命名产出');
+    fireEvent.change(titleBox(), { target: { value: '新稿' } });
+    fireEvent.keyDown(titleBox(), { key: 'Enter' });
+    fireEvent.blur(titleBox());
+    expect(rename.fn).toHaveBeenCalledOnce();
+    expect(rename.fn).toHaveBeenCalledWith(OUTPUT, '新稿', state.doc.flush);
+    expect(titleBox()).toBeDisabled();
+    await act(async () => { rename.resolve(OUTPUT); });
+    expect(titleBox()).not.toBeDisabled();
+    fireEvent.blur(titleBox());
+    expect(rename.fn).toHaveBeenCalledOnce();
+  });
+
+  it('输入法组字中的回车不提交（isComposing 与 WebKit 的 keyCode 229）', () => {
+    const onRenameOutput = vi.fn(async () => OUTPUT);
+    renderCard(OUTPUT, { onRenameOutput });
+    fireEvent.change(titleBox(), { target: { value: 'xin' } });
+    fireEvent.keyDown(titleBox(), { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(titleBox(), { key: 'Enter', keyCode: 229 });
+    expect(onRenameOutput).not.toHaveBeenCalled();
+    expect(titleBox()).toHaveValue('xin');
+  });
+
+  it('Esc 还原为当前标题并失焦，不提交', () => {
+    const onRenameOutput = vi.fn(async () => OUTPUT);
+    renderCard(OUTPUT, { onRenameOutput });
+    titleBox().focus();
+    fireEvent.change(titleBox(), { target: { value: '改一半' } });
+    fireEvent.keyDown(titleBox(), { key: 'Escape' });
+    expect(titleBox()).toHaveValue('稿子');
+    expect(document.activeElement).not.toBe(titleBox());
+    expect(onRenameOutput).not.toHaveBeenCalled();
+  });
+
+  it('失焦提交不挪焦点；被拒或失败时还原为当前标题', async () => {
+    const onRenameOutput = vi.fn(async () => null);
+    renderCard(OUTPUT, { onRenameOutput });
+    fireEvent.change(titleBox(), { target: { value: '研究甲' } });
+    await act(async () => { fireEvent.blur(titleBox()); });
+    expect(onRenameOutput).toHaveBeenCalledWith(OUTPUT, '研究甲', state.doc.flush);
+    expect(titleBox()).toHaveValue('稿子');
+    expect(editor()).toHaveAttribute('data-focus-end', 'false');
+
+    onRenameOutput.mockRejectedValueOnce(new Error('炸了'));
+    fireEvent.change(titleBox(), { target: { value: '再试' } });
+    await act(async () => { fireEvent.keyDown(titleBox(), { key: 'Enter' }); });
+    expect(titleBox()).toHaveValue('稿子');
+    expect(editor()).toHaveAttribute('data-focus-end', 'false');
+  });
+
+  it('回车改名成功：换上新 rel、编辑器重挂之后光标进正文末尾（新 rel 先到或后到都行）', async () => {
+    const renamed = { ...index.byRel.get(OUTPUT)!, rel: '输出/新稿.md', title: '新稿' };
+
+    // 回调先返回，新 rel 后换上来
+    const late = deferredRename();
+    const first = renderCard(OUTPUT, { onRenameOutput: late.fn });
+    fireEvent.change(titleBox(), { target: { value: '新稿' } });
+    fireEvent.keyDown(titleBox(), { key: 'Enter' });
+    await act(async () => { late.resolve('输出/新稿.md'); });
+    expect(editor()).toHaveAttribute('data-focus-end', 'false');
+    first.view.rerender(<WikiDocCard {...first.props} onRenameOutput={late.fn} rel={renamed.rel} page={renamed} />);
+    expect(titleBox()).toHaveValue('新稿');
+    expect(editor()).toHaveAttribute('data-focus-end', 'true');
+    first.view.unmount();
+
+    // 新 rel 先换上来（改名编排里标签先换 rel 再刷新），回调后返回
+    const early = deferredRename();
+    const second = renderCard(OUTPUT, { onRenameOutput: early.fn });
+    fireEvent.change(titleBox(), { target: { value: '新稿' } });
+    fireEvent.keyDown(titleBox(), { key: 'Enter' });
+    second.view.rerender(<WikiDocCard {...second.props} onRenameOutput={early.fn} rel={renamed.rel} page={renamed} />);
+    await act(async () => { early.resolve('输出/新稿.md'); });
+    expect(titleBox()).toHaveValue('新稿');
+    expect(editor()).toHaveAttribute('data-focus-end', 'true');
+  });
+
+  it('没改过就回车：不调回调，光标直接进正文', () => {
+    const onRenameOutput = vi.fn(async () => OUTPUT);
+    renderCard(OUTPUT, { onRenameOutput });
+    fireEvent.keyDown(titleBox(), { key: 'Enter' });
+    expect(onRenameOutput).not.toHaveBeenCalled();
+    expect(editor()).toHaveAttribute('data-focus-end', 'true');
+  });
+
+  it('focusTitle 意图：聚焦标题框并全选，回调擦掉意图；光标不进正文', () => {
+    const onStartedEditing = vi.fn();
+    renderCard(OUTPUT, { onRenameOutput: vi.fn(), focusTitle: true, onStartedEditing });
+    expect(document.activeElement).toBe(titleBox());
+    expect(titleBox().selectionStart).toBe(0);
+    expect(titleBox().selectionEnd).toBe('稿子'.length);
+    expect(onStartedEditing).toHaveBeenCalledOnce();
+    expect(editor()).toHaveAttribute('data-focus-end', 'false');
+  });
+});

@@ -16,6 +16,8 @@ export interface TopicWorkspace {
   closeTabs: (match: (rel: string) => boolean) => void;
   /** 页面已删：关掉所有栏里当前页是它的标签（窄屏没有标签，什么都不做） */
   closeRel: (rel: string) => void;
+  /** 页面已改名：标签的当前页与历史里的旧 rel 换成新 rel（窄屏没有标签，什么都不做） */
+  renameRel: (from: string, to: string) => void;
   /** 左栏切到「资料」并展开 */
   revealMaterials: () => void;
   /** 聚焦栏当前那一页；正停在研究笔记时为 null */

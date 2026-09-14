@@ -37,6 +37,9 @@
 - **产出归属**：产出是 `输出/` 下的 Markdown，属于哪个主题只看它**有没有链接到那个主题页**（`topicOutputs` = 主题入链里 `type === 'output'` 的页），
   不另存归属字段。新建产出首行写 `[[主题标题]]`；删除主题时一并删除**只**链到这一个主题的产出（`exclusiveTopicOutputs`）。
   在工作台删除单篇产出 = 删掉这个文件（`wiki_delete_file`，自带一次 git 提交），**不级联**：链到它的页面原样留着，链接变悬空。
+  产出的标题就是文件名，改名（`renameOutput`）= 以同内容建 `输出/{新名}.md` → 按 `backlinks` 逐页改写指向旧产出的链接
+  （口径同主题改名，某页失败跳过不回滚）→ 删旧文件；每步照 Rust 命令各自提交 git。只差大小写的改名不支持：`wiki_create_file`
+  靠 `symlink_metadata` 判重，大小写不敏感的盘上会报「已存在」而停下，但前端仍一律拒绝，不把数据安全押在文件系统上。
   主题改名时全库指向旧主题的链接（`[[…]]`、`[文字](路径.md)`、页头 `relations`、原生 wikiLink / link 标记）一起改写，产出归属随之保持。
 - **知识页归属（批 7）**：概念 / 实体属于哪份资料 = 与该资料内容总结直接相连（正文链接、relations、反链）∪ 页头 `book_ids` 写了这份资料
   （`services/wiki/bookKnowledge.ts` 的 `collectBookKnowledge`，资料没有内容总结时后者照样成立）。共享人数、主题用量（`buildKnowledgeUsage`）、

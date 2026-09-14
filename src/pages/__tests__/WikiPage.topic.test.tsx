@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WikiRelations } from '@/services/wiki/frontmatter';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
@@ -42,12 +42,16 @@ const state = vi.hoisted(() => {
     editorProps: vi.fn(),
     readingProps: vi.fn(), materialsProps: vi.fn(), focusedRel: null as string | null,
     onImportConsumed: vi.fn(), onOpenPage: vi.fn(), onOpenBook: vi.fn(),
-    toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn(), dismiss: vi.fn() }),
+    toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn(), dismiss: vi.fn(), info: vi.fn() }),
     books: [] as Book[],
     calls: [] as string[],
     refreshTree: vi.fn(async () => { state.calls.push('refreshTree'); }),
     refreshIndex: vi.fn(async () => { state.calls.push('refreshIndex'); }),
     createTopicOutput: vi.fn(async () => '输出/未命名产出.md'),
+    renameOutput: vi.fn(async (_root: string, _index: unknown, _rel: string, title: string) => {
+      state.calls.push('renameOutput');
+      return `输出/${title}.md`;
+    }),
     createSummaryPage: vi.fn(async () => 'sources/第一本书.md'),
     createKnowledgePage: vi.fn(async (_root: string, { name }: { name: string }) => `concepts/${name}.md`),
     linkKnowledgeToBook: vi.fn(async () => true),
@@ -56,9 +60,9 @@ const state = vi.hoisted(() => {
     deleteFile: vi.fn(async () => { state.calls.push('deleteFile'); }),
     discardWikiWrites: vi.fn(async () => { state.calls.push('discardWikiWrites'); }),
     workspace: {
-      openPeek: vi.fn(), openNote: vi.fn(), closeTabs: vi.fn(), closeRel: vi.fn(), revealMaterials: vi.fn(),
+      openPeek: vi.fn(), openNote: vi.fn(), closeTabs: vi.fn(), closeRel: vi.fn(), renameRel: vi.fn(), revealMaterials: vi.fn(),
       activeRel: null, outlineOpen: false, toggleOutline: vi.fn(),
-    } as unknown as TopicWorkspace & Record<'openPeek' | 'openNote' | 'closeTabs' | 'closeRel' | 'revealMaterials' | 'toggleOutline', ReturnType<typeof vi.fn>>,
+    } as unknown as TopicWorkspace & Record<'openPeek' | 'openNote' | 'closeTabs' | 'closeRel' | 'renameRel' | 'revealMaterials' | 'toggleOutline', ReturnType<typeof vi.fn>>,
   };
 });
 
@@ -72,8 +76,18 @@ const wikiStore = vi.hoisted(() => Object.assign(
 
 const loadBooks = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('@/stores/bookStore', () => ({ useBookStore: (select: (value: { books: Book[]; loadBooks: typeof loadBooks }) => unknown) => select({ books: state.books, loadBooks }) }));
-vi.mock('@/services/topics/createOutput', () => ({ createTopicOutput: state.createTopicOutput }));
-vi.mock('@/services/topics/createKnowledge', () => ({
+vi.mock('@/services/topics/createOutput', async () => ({
+  nextOutputRel: (await vi.importActual<typeof import('@/services/topics/createOutput')>('@/services/topics/createOutput')).nextOutputRel,
+  createTopicOutput: state.createTopicOutput,
+}));
+vi.mock('@/services/topics/renameOutput', async importOriginal => ({
+  ...await importOriginal<typeof import('@/services/topics/renameOutput')>(),
+  renameOutput: state.renameOutput,
+}));
+vi.mock('@/services/topics/createKnowledge', async () => ({
+  ...(({ cleanPageTitle, isReservedPageName }) => ({ cleanPageTitle, isReservedPageName }))(
+    await vi.importActual<typeof import('@/services/topics/createKnowledge')>('@/services/topics/createKnowledge'),
+  ),
   KNOWLEDGE_LABEL: { concept: '概念', entity: '实体' },
   treeFileTitles: () => [],
   createSummaryPage: state.createSummaryPage,
@@ -136,6 +150,7 @@ vi.mock('@/components/wiki/TopicMaterialsRail', () => ({
     onNewSummary?: (bookId: string) => void;
     onNewKnowledge?: (kind: 'concept' | 'entity', bookId: string) => void;
     onDeleteOutput?: (output: { rel: string; title: string }) => void;
+    onRenameOutput?: (output: { rel: string; title: string }) => void;
   }) => {
     state.materialsProps(props);
     return (
@@ -144,6 +159,7 @@ vi.mock('@/components/wiki/TopicMaterialsRail', () => ({
         <button onClick={() => props.onNewSummary?.('existing')}>写内容总结</button>
         <button onClick={() => props.onNewKnowledge?.('concept', 'existing')}>新建概念</button>
         <button onClick={() => props.onDeleteOutput?.({ rel: '输出/稿一.md', title: '稿一' })}>删除产出</button>
+        <button onClick={() => props.onRenameOutput?.({ rel: '输出/稿一.md', title: '稿一' })}>重命名产出</button>
       </>
     );
   },
@@ -184,6 +200,8 @@ beforeEach(() => {
   state.toast.error.mockReset();
   state.toast.success.mockReset();
   state.toast.dismiss.mockReset();
+  state.toast.info.mockReset();
+  state.renameOutput.mockClear();
   state.doc.setStatus.mockReset();
   state.books = [];
   state.calls = [];
@@ -196,7 +214,7 @@ beforeEach(() => {
   state.linkKnowledgeToBook.mockResolvedValue(true);
   state.unlinkKnowledgeFromBook.mockClear();
   state.dialogProps.mockReset();
-  for (const fn of ['openPeek', 'openNote', 'closeTabs', 'closeRel', 'revealMaterials', 'toggleOutline'] as const) state.workspace[fn].mockReset();
+  for (const fn of ['openPeek', 'openNote', 'closeTabs', 'closeRel', 'renameRel', 'revealMaterials', 'toggleOutline'] as const) state.workspace[fn].mockReset();
   localStorage.clear();
   useTopicPinsStore.setState({ pins: {}, topicsOpen: false });
 });
@@ -480,7 +498,7 @@ describe('WikiPage · 主题工作区资料', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '新建产出' })); });
     expect(state.createTopicOutput).toHaveBeenCalledWith(state.root, '主题', expect.any(Array));
     expect(state.calls).toEqual(['refreshTree', 'refreshIndex', 'openPeek']);
-    expect(state.workspace.openPeek).toHaveBeenCalledWith('输出/未命名产出.md');
+    expect(state.workspace.openPeek).toHaveBeenCalledWith('输出/未命名产出.md', { focusTitle: true });
     expect(state.workspace.revealMaterials).toHaveBeenCalled();
     expect(state.toast).toHaveBeenLastCalledWith('已新建产出，挂在这个主题的工作台里', expect.anything());
 
@@ -575,14 +593,128 @@ describe('WikiPage · 删除产出', () => {
     expect(state.toast.dismiss).not.toHaveBeenCalled();
   });
 
-  it('删除失败：toast.error 带原因、关掉确认框，不关标签', async () => {
+  it('删除失败：toast.error 带原因、关掉确认框，不关标签；照删除主题失败那样刷新树与索引', async () => {
     state.deleteFile.mockRejectedValueOnce(new Error('磁盘满了'));
     render(<WikiPageView {...props()} />);
     await confirmInDialog();
     await waitFor(() => expect(state.toast.error).toHaveBeenCalledWith('磁盘满了'));
+    await waitFor(() => expect(state.calls).toEqual(['discardWikiWrites', 'refreshTree', 'refreshIndex']));
     expect(state.workspace.closeRel).not.toHaveBeenCalled();
     expect(state.toast.success).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+});
+
+describe('WikiPage · 产出改名', () => {
+  const OUTPUT = '输出/稿一.md';
+  type RenameOutput = (rel: string, input: string, flush: () => Promise<boolean>) => Promise<string | null>;
+  const renameFrom = () => (state.readingProps.mock.lastCall?.[0] as { onRenameOutput?: RenameOutput }).onRenameOutput!;
+  const page = (rel: string, type: WikiPage['type'], title: string): WikiPage => ({ ...state.page, rel, type, title, bookIds: [], linkNames: [] });
+  let cleanup: () => void = () => {};
+
+  function seed(...pages: WikiPage[]) {
+    for (const item of pages) {
+      state.index.byRel.set(item.rel, item);
+      state.index.byType[item.type].push(item);
+    }
+    cleanup = () => {
+      for (const item of pages) {
+        state.index.byRel.delete(item.rel);
+        state.index.byType[item.type] = state.index.byType[item.type].filter(other => other !== item);
+      }
+    };
+  }
+
+  const cardFlush = vi.fn(async () => { state.calls.push('flush'); return true; });
+
+  beforeEach(() => {
+    cardFlush.mockClear();
+    state.workspace.renameRel.mockImplementation(() => { state.calls.push('renameRel'); });
+  });
+  afterEach(() => {
+    cleanup();
+    cleanup = () => {};
+  });
+
+  it('工作台「⋯ → 重命名」：开或切到这篇的标签，带聚焦标题意图', () => {
+    render(<WikiPageView {...props()} />);
+    fireEvent.click(screen.getByRole('button', { name: '重命名产出' }));
+    expect(state.workspace.openPeek).toHaveBeenCalledWith(OUTPUT, { focusTitle: true });
+  });
+
+  it('能改：flush → 作废保存 → 建新删旧 → 标签换 rel → 刷新；标题先清洗；成功不弹 toast、新建撤销 toast 被关掉', async () => {
+    seed(page(OUTPUT, 'output', '稿一'));
+    state.createTopicOutput.mockResolvedValueOnce(OUTPUT);
+    state.toast.mockReturnValueOnce('created-toast');
+    render(<WikiPageView {...props()} />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '新建产出' })); });
+    state.calls = [];
+    state.toast.mockClear();
+
+    let next: string | null = null;
+    await act(async () => { next = await renameFrom()(OUTPUT, ' 新/稿 ', cardFlush); });
+    expect(next).toBe('输出/新 稿.md');
+    expect(state.calls).toEqual(['flush', 'discardWikiWrites', 'renameOutput', 'renameRel', 'refreshTree', 'refreshIndex']);
+    expect(state.discardWikiWrites).toHaveBeenCalledWith(state.root, OUTPUT);
+    expect(state.renameOutput).toHaveBeenCalledWith(state.root, state.index, OUTPUT, '新 稿');
+    expect(state.workspace.renameRel).toHaveBeenCalledWith(OUTPUT, '输出/新 稿.md');
+    expect(state.toast.dismiss).toHaveBeenCalledWith('created-toast');
+    expect(state.toast).not.toHaveBeenCalled();
+    expect(state.toast.success).not.toHaveBeenCalled();
+    expect(state.toast.error).not.toHaveBeenCalled();
+  });
+
+  it('没变、清空后取回的正是自己的名字：什么都不做，返回原 rel', async () => {
+    seed(page(OUTPUT, 'output', '稿一'), page('输出/未命名产出.md', 'output', '未命名产出'));
+    render(<WikiPageView {...props()} />);
+    expect(await renameFrom()(OUTPUT, '  稿一\n', cardFlush)).toBe(OUTPUT);
+    expect(await renameFrom()('输出/未命名产出.md', '   ', cardFlush)).toBe('输出/未命名产出.md');
+    expect(cardFlush).not.toHaveBeenCalled();
+    expect(state.renameOutput).not.toHaveBeenCalled();
+  });
+
+  it('清空：改成「未命名产出」，被别的产出占了就加序号', async () => {
+    seed(page(OUTPUT, 'output', '稿一'), page('输出/未命名产出.md', 'output', '未命名产出'));
+    render(<WikiPageView {...props()} />);
+    await act(async () => { await renameFrom()(OUTPUT, '', cardFlush); });
+    expect(state.renameOutput).toHaveBeenCalledWith(state.root, state.index, OUTPUT, '未命名产出 2');
+  });
+
+  it('与其他类型页面同名（不分大小写）：toast.error 并返回 null，不 flush、不作废保存、不动盘', async () => {
+    seed(page(OUTPUT, 'output', '稿一'), page('concepts/Harness.md', 'concept', 'Harness'));
+    render(<WikiPageView {...props()} />);
+    expect(await renameFrom()(OUTPUT, 'harness', cardFlush)).toBeNull();
+    expect(state.toast.error).toHaveBeenCalledWith('已有同名页面「Harness」，没有改名');
+    expect(cardFlush).not.toHaveBeenCalled();
+    expect(state.discardWikiWrites).not.toHaveBeenCalled();
+    expect(state.renameOutput).not.toHaveBeenCalled();
+    expect(state.deleteFile).not.toHaveBeenCalled();
+    expect(state.workspace.renameRel).not.toHaveBeenCalled();
+  });
+
+  it('只改大小写：toast.info「暂不支持只改大小写」并返回 null，不动盘', async () => {
+    seed(page('输出/Draft.md', 'output', 'Draft'));
+    render(<WikiPageView {...props()} />);
+    expect(await renameFrom()('输出/Draft.md', 'draft', cardFlush)).toBeNull();
+    expect(state.toast.info).toHaveBeenCalledWith('暂不支持只改大小写');
+    expect(cardFlush).not.toHaveBeenCalled();
+    expect(state.discardWikiWrites).not.toHaveBeenCalled();
+    expect(state.renameOutput).not.toHaveBeenCalled();
+  });
+
+  it('失败：toast.error「改名失败：…」并返回 null，不换标签 rel；正文存不上时不往下走', async () => {
+    seed(page(OUTPUT, 'output', '稿一'));
+    render(<WikiPageView {...props()} />);
+    state.renameOutput.mockRejectedValueOnce(new Error('磁盘满了'));
+    expect(await renameFrom()(OUTPUT, '新稿', cardFlush)).toBeNull();
+    expect(state.toast.error).toHaveBeenCalledWith('改名失败：磁盘满了');
+    expect(state.workspace.renameRel).not.toHaveBeenCalled();
+
+    state.discardWikiWrites.mockClear();
+    const failedFlush = vi.fn(async () => false);
+    expect(await renameFrom()(OUTPUT, '新稿', failedFlush)).toBeNull();
+    expect(state.toast.error).toHaveBeenLastCalledWith('改名失败：正文保存失败，请重试');
+    expect(state.discardWikiWrites).not.toHaveBeenCalled();
   });
 });
 

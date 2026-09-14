@@ -70,7 +70,7 @@ const bookKey = (bookId: string) => `book:${bookId}`;
 export function TopicMaterialsRail({
   page, bookIds: bookIdsOverride, index, materials = EMPTY_TOPIC_MATERIALS, onChangeMaterials, disabled = false, focusedRel = null,
   onOpenPage, onOpenNote, onNewOutput, onAddExisting, onImport, onInsertLink, onOpenMaterialPage, onOpenTopic, onRemoveBook,
-  onNewSummary, onNewKnowledge, onDeleteOutput,
+  onNewSummary, onNewKnowledge, onRenameOutput, onDeleteOutput,
 }: {
   page: WikiPage;
   /** 打开中文档的 book_ids（草稿版）；不给就用索引里的 */
@@ -96,6 +96,8 @@ export function TopicMaterialsRail({
   onNewSummary?: (bookId: string) => void;
   /** 在这份资料下新建概念 / 实体（调用方弹起名框）；不给就不出入口 */
   onNewKnowledge?: (kind: KnowledgeKind, bookId: string) => void;
+  /** 产出行「⋯」→ 重命名（调用方开标签并聚焦标题）；不给就没有这一项 */
+  onRenameOutput?: (output: WikiPage) => void;
   /** 产出行「⋯」→ 删除（调用方弹确认框）；不给就没有这一项 */
   onDeleteOutput?: (output: WikiPage) => void;
 }) {
@@ -413,7 +415,7 @@ export function TopicMaterialsRail({
 
   /** 工作台里的一篇产出：点了开标签；给了操作回调才出行尾「⋯」（出现规则同资料行） */
   const renderOutput = (output: WikiPage): ReactNode => {
-    const hasActions = !!onDeleteOutput;
+    const hasActions = !!onRenameOutput || !!onDeleteOutput;
     return (
       <div key={output.rel} className="group/row relative">
         <TreeNode
@@ -434,6 +436,12 @@ export function TopicMaterialsRail({
               <MoreHorizontal className="size-3.5" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-auto min-w-40">
+              {onRenameOutput && (
+                <DropdownMenuItem className={MENU_ITEM} onClick={() => onRenameOutput(output)}>
+                  <Pencil className="size-3.5" /><span className="flex-1">重命名</span>
+                </DropdownMenuItem>
+              )}
+              {onRenameOutput && onDeleteOutput && <DropdownMenuSeparator />}
               {onDeleteOutput && (
                 <DropdownMenuItem className={MENU_ITEM} variant="destructive" onClick={() => onDeleteOutput(output)}>
                   <Trash2 className="size-3.5" /><span className="flex-1">删除</span>

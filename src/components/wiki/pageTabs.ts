@@ -39,6 +39,8 @@ export interface PageTab {
   main?: true;
   /** 一次性意图：卡片挂上后直接进编辑态（新建的概念 / 实体页），卡片消费后派 clearStartEditing 清掉；不持久化 */
   startEditing?: true;
+  /** 一次性意图：卡片挂上后聚焦标题框并全选（新建的产出、「⋯ → 重命名」），同样由 clearStartEditing 清掉；不持久化 */
+  focusTitle?: true;
 }
 
 export interface Pane {
@@ -73,14 +75,16 @@ export type TabsAction =
   | { type: 'reset'; rel: string }
   /** 整份换掉：只给「从 localStorage 恢复」用，state 由 pageTabsStorage 的纯函数造好 */
   | { type: 'replace'; state: TabsState }
-  | { type: 'open'; rel: string; readOnly?: boolean; blockId?: string; background?: boolean; pane?: PaneId; editing?: boolean }
+  | { type: 'open'; rel: string; readOnly?: boolean; blockId?: string; background?: boolean; pane?: PaneId; editing?: boolean; focusTitle?: boolean }
   /** 标签内跳转：截断 forward 段再压栈 */
   | { type: 'navigate'; tabId: string; rel: string; blockId?: string }
   | { type: 'activate'; pane: PaneId; tabId: string }
   | { type: 'focusPane'; pane: PaneId }
   | { type: 'close'; tabId: string }
-  /** 页面没了（删掉的产出）：关掉所有栏里当前页是它的标签；标签历史里的旧 rel 不动 */
+  /** 页面没了（删掉的产出）：关掉所有栏里当前页是它的标签（宿主页标签除外）；标签历史里的旧 rel 不动 */
   | { type: 'closeRel'; rel: string }
+  /** 页面改了名（改名的产出）：所有栏、所有标签的当前页与历史里的旧 rel 换成新 rel，最近关闭栈与定位锚点同样换 */
+  | { type: 'renameRel'; from: string; to: string }
   | { type: 'closeOthers'; tabId: string }
   | { type: 'closeRight'; tabId: string }
   | { type: 'togglePin'; tabId: string }
@@ -93,7 +97,7 @@ export type TabsAction =
   | { type: 'closePane'; pane: PaneId }
   | { type: 'reopenClosed' }
   | { type: 'clearAnchor' }
-  /** 卡片已经按 startEditing 进了编辑态：把这条一次性意图擦掉 */
+  /** 卡片已经按 startEditing / focusTitle 处理过：把这个标签的一次性意图擦掉 */
   | { type: 'clearStartEditing'; tabId: string };
 
 /** 最近关闭栈上限：再多也没人找得回来，白占内存 */
@@ -200,6 +204,14 @@ export function insertIndex(tabs: PageTab[], pinned: boolean, index?: number): n
   return Math.max(min, Math.min(index ?? max, max));
 }
 
+/** open 动作带的一次性意图 → 标签上的标记 */
+function intentOf(action: { editing?: boolean; focusTitle?: boolean }): Pick<PageTab, 'startEditing' | 'focusTitle'> {
+  return {
+    ...(action.editing ? { startEditing: true as const } : {}),
+    ...(action.focusTitle ? { focusTitle: true as const } : {}),
+  };
+}
+
 function insertTab(tabs: PageTab[], tab: PageTab, index?: number): PageTab[] {
   const at = insertIndex(tabs, tab.pinned, index);
   return [...tabs.slice(0, at), tab, ...tabs.slice(at)];
@@ -249,8 +261,8 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
 
     case 'clearStartEditing': {
       const found = findTab(state, action.tabId);
-      if (!found?.tab.startEditing) return state;
-      return replaceTab(state, action.tabId, ({ startEditing: _, ...tab }) => tab);
+      if (!found?.tab.startEditing && !found?.tab.focusTitle) return state;
+      return replaceTab(state, action.tabId, ({ startEditing: _, focusTitle: __, ...tab }) => tab);
     }
 
     case 'open': {
@@ -261,7 +273,7 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       // 已经开着（任一栏）：切过去，不重复开；后台开则连切都不切
       if (existing) {
         const base = { ...state, anchor, seq };
-        const next = action.editing ? replaceTab(base, existing.tab.id, tab => ({ ...tab, startEditing: true as const })) : base;
+        const next = action.editing || action.focusTitle ? replaceTab(base, existing.tab.id, tab => ({ ...tab, ...intentOf(action) })) : base;
         return action.background ? next : normalize(activate(next, existing.pane.id, existing.tab.id));
       }
       const paneId = state.panes.some(pane => pane.id === action.pane) ? action.pane! : state.focusedPane;
@@ -272,7 +284,7 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
         cursor: 0,
         readOnly: !!action.readOnly,
         pinned: false,
-        ...(action.editing ? { startEditing: true as const } : {}),
+        ...intentOf(action),
       };
       const opened = replacePane({ ...state, anchor, seq }, paneId, pane => ({
         ...pane,
@@ -318,10 +330,29 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       // 逐栏走同一套关标签：落点、空栏收掉都照 close；收掉的只会是被关空的那一栏，其余栏 id 还在
       let next = state;
       for (const pane of state.panes) {
-        const victims = pane.tabs.filter(tab => tab.rel === action.rel);
+        const victims = pane.tabs.filter(tab => !tab.main && tab.rel === action.rel);
         if (victims.length > 0) next = closeTabs(next, pane.id, victims);
       }
       return next;
+    }
+
+    case 'renameRel': {
+      const { from, to } = action;
+      if (from === to) return state;
+      const touches = (tab: PageTab) => tab.rel === from || tab.history.includes(from);
+      const moved = (tab: PageTab): PageTab => (touches(tab)
+        ? { ...tab, rel: tab.rel === from ? to : tab.rel, history: tab.history.map(rel => (rel === from ? to : rel)) }
+        : tab);
+      const panesTouched = state.panes.some(pane => pane.tabs.some(touches));
+      const closedTouched = state.closed.some(touches);
+      const anchorTouched = state.anchor?.rel === from;
+      if (!panesTouched && !closedTouched && !anchorTouched) return state;
+      return {
+        ...state,
+        panes: panesTouched ? state.panes.map(pane => ({ ...pane, tabs: pane.tabs.map(moved) })) : state.panes,
+        closed: closedTouched ? state.closed.map(moved) : state.closed,
+        anchor: anchorTouched ? { ...state.anchor!, rel: to } : state.anchor,
+      };
     }
 
     case 'closeOthers': {
@@ -420,7 +451,7 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       const existing = findByRel(state, tab.rel);
       if (existing) return normalize(activate({ ...state, closed: rest }, existing.pane.id, existing.tab.id));
       // 一次性意图不跟着复活：重开的标签按只读打开
-      const { startEditing: _, ...shape } = tab;
+      const { startEditing: _, focusTitle: __, ...shape } = tab;
       const revived: PageTab = { ...shape, id: `tab-${state.seq}` };
       const reopened = replacePane({ ...state, closed: rest, seq: state.seq + 1 }, state.focusedPane, pane => ({
         ...pane,

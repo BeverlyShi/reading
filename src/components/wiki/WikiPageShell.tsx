@@ -47,7 +47,7 @@ import { usePageTabs } from './usePageTabs';
 import { useTabDrag, type TabDropTarget } from './useTabDrag';
 import { KnowledgeMap, type OutputMapContext } from './KnowledgeMap';
 import { useRelationMap } from './useRelationMap';
-import { WikiDocCard } from './WikiDocCard';
+import { WikiDocCard, type RenameOutput } from './WikiDocCard';
 import { typeDotClass } from './wikiVisuals';
 
 function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], seedIds: Iterable<string>): Set<string> {
@@ -79,7 +79,7 @@ function BookTabCard({ bookId, onFocusIn, onRead }: { bookId: string; onFocusIn:
   );
 }
 
-export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap }: {
+export function WikiPageShell({ page, title, header, body, aside, head, left, outputMap, index, names, onOpenPage, onOpenBook, beforeOpenMap, onRenameOutput }: {
   page: WikiPage;
   /** 页面标题：进主题标签那一格（栏头撤了之后，标题只在标签上） */
   title: string;
@@ -104,6 +104,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   onOpenPage: (rel: string) => void;
   onOpenBook: (bookId: string) => void;
   beforeOpenMap?: () => Promise<void>;
+  /** 主题工作区：产出标签的标题框提交改名（编排在调用方） */
+  onRenameOutput?: RenameOutput;
 }) {
   // 恢复存下来的标签时拿它筛：删掉/改名的页面不该被恢复出来；原文标签的哨兵 rel 照认
   const pageExists = useCallback((rel: string) => bookIdOfTabRel(rel) !== null || index.byRel.has(rel), [index]);
@@ -257,6 +259,9 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     },
     closeRel: rel => {
       if (tabs.enabled) dispatch({ type: 'closeRel', rel });
+    },
+    renameRel: (from, to) => {
+      if (tabs.enabled) dispatch({ type: 'renameRel', from, to });
     },
     revealMaterials: () => {
       setTopicCollapsed(false);
@@ -470,7 +475,9 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                           locate={locate}
                           onLocated={() => dispatch({ type: 'clearAnchor' })}
                           startEditing={!!tab.startEditing}
+                          focusTitle={!!tab.focusTitle}
                           onStartedEditing={() => dispatch({ type: 'clearStartEditing', tabId: tab.id })}
+                          onRenameOutput={onRenameOutput}
                         />
                       ) : (
                         <PeekColumn

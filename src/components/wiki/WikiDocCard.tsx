@@ -6,21 +6,27 @@
  * 点「完成」先 flush 再退出。编辑态只记在这张卡片里，切到别的标签（active=false）就退回只读。
  * 调用方可以带一次性意图 startEditing（新建的页面）：挂上或换到这一页时共享页直接进编辑态，进了就回调让调用方擦掉；
  * 同时记下「待聚焦」，等编辑器可写并挂好后把光标放到正文末尾，聚焦一次就清掉（平时打开页面不抢焦点）。
+ * 另一种一次性意图 focusTitle（新建的产出、「⋯ → 重命名」）：聚焦标题框并全选，同一个回调擦掉。
+ * 产出的标题是输入框（给了 onRenameOutput 才是）：回车提交并把光标放进正文末尾，失焦提交不挪焦点，Esc 还原；
+ * 起名规则与改名编排在调用方，卡片只管输入框交互，并把本卡片的 flush 交出去。改名后 rel 变了，正文编辑器重挂，
+ * 「光标进正文」记在新 rel 上，换页的复位不会把它擦掉。
  * 页尾：「被 N 篇输出引用」与概念 / 实体的「出现在这些资料里」。
  *
  * 读-改-存-审整套仍在 useWikiDocument：审查横幅、所见即所得、停笔自动保存与 PeekColumn 同一口径。
  */
 
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react';
 import { BookOpen, Pin } from 'lucide-react';
 import { toast } from 'sonner';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import { formatMonthDayFromMs, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { booksUsingKnowledge, topicsUsingKnowledge } from '@/services/topics/knowledgeUsage';
+import { UNTITLED_OUTPUT } from '@/services/topics/createOutput';
 import { useBookStore } from '@/stores/bookStore';
 import { cn } from '@/lib/utils';
 import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
+import { Input } from '@/components/ui/input';
 import '@/components/topics/topicHome.css';
 import {
   CHIP, CHIP_BRAND, CHIP_LINK, DOC_H1, DOC_META, DocCardFrame, docTitle, KnowledgeBacklinks, SharedKnowledgeBanner,
@@ -32,12 +38,26 @@ import { ReviewDirtyBar } from './ReviewAnnotation';
 import { SAVE_LABEL, useWikiDocument } from './useWikiDocument';
 import { WikiEditor } from './WikiEditor';
 
+/** 标题框：平时看着就是 h1，聚焦时底色轻轻一提 */
+const TITLE_INPUT = cn(
+  DOC_H1,
+  'mb-0 h-auto -mx-1 w-[calc(100%+0.5rem)] rounded-md border-0 bg-transparent px-1 py-0 text-xl md:text-xl text-foreground shadow-none',
+  'focus-visible:border-0 focus-visible:bg-muted/60 focus-visible:ring-0 disabled:bg-transparent disabled:opacity-100',
+);
+
+/**
+ * 产出标题框提交改名：input 是框里的原文（未清洗），flush 是本卡片的立即保存。
+ * 返回改名后的 rel（没变就是原 rel）；被拒或失败返回 null，提示由调用方出。
+ */
+export type RenameOutput = (rel: string, input: string, flush: () => Promise<boolean>) => Promise<string | null>;
+
 /** 卡片里的编辑器不自带滚动与内边距：滚动归卡片外层 */
 const EDITOR_FLOW = '[&_[data-slot=wiki-editor]]:h-auto [&_[data-slot=wiki-editor]]:overflow-visible [&_[data-slot=wiki-editor]]:p-0';
 
 export function WikiDocCard({
   rel, page, index, names, active = true, readOnly = false, onFocusIn,
-  onOpenPeek, onOpenBook, onOpenOriginal, onOpenTopic, onOpenMaterial, fromTopic, locate, onLocated, navigationRef, startEditing = false, onStartedEditing,
+  onOpenPeek, onOpenBook, onOpenOriginal, onOpenTopic, onOpenMaterial, fromTopic, locate, onLocated, navigationRef, startEditing = false,
+  focusTitle = false, onStartedEditing, onRenameOutput,
 }: {
   rel: string;
   /** 不在索引里（悬空）时为 undefined */
@@ -65,8 +85,12 @@ export function WikiDocCard({
   navigationRef?: Ref<{ flush: () => Promise<boolean> }>;
   /** 一次性意图：挂载或换页时直接进共享页编辑态（新建的概念 / 实体页免点「编辑」） */
   startEditing?: boolean;
-  /** 已经按 startEditing 处理过这一页（页面进了索引才算）：调用方据此擦掉意图，只生效一次 */
+  /** 一次性意图：挂载或换页时聚焦产出的标题框并全选 */
+  focusTitle?: boolean;
+  /** 已经按 startEditing / focusTitle 处理过这一页（页面进了索引才算）：调用方据此擦掉意图，只生效一次 */
   onStartedEditing?: () => void;
+  /** 给了，产出页的标题就是可改名的输入框 */
+  onRenameOutput?: RenameOutput;
 }) {
   const doc = useWikiDocument(rel);
   const { content, draft, setDraft, loading, error, editorKey, editable, review, saveState, flush } = doc;
@@ -82,17 +106,50 @@ export function WikiDocCard({
   const bannerRef = useRef<HTMLDivElement>(null);
   /** 按 startEditing 打开的这一页还欠一次聚焦：编辑器挂好后光标落到正文末尾 */
   const [focusPending, setFocusPending] = useState(false);
-  useEffect(() => { setEditing(false); setFocusPending(false); }, [rel]);
+  /** 标题框：null = 没在改，显示当前标题 */
+  const [titleDraft, setTitleDraft] = useState<string | null>(null);
+  const [titleBusy, setTitleBusy] = useState(false);
+  /** 按 focusTitle 打开的这一页还欠一次标题聚焦 */
+  const [titleFocusPending, setTitleFocusPending] = useState(false);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const titleInFlight = useRef(false);
+  /** Esc 主动失焦时不提交 */
+  const skipTitleBlur = useRef(false);
+  /** 已经复位过的 rel（换页复位跑完才记上） */
+  const settledRel = useRef<string | null>(null);
+  /** 回车改名成功、新 rel 还没换上来：换上来那一刻光标进正文 */
+  const focusEndOnRel = useRef<string | null>(null);
+  useEffect(() => {
+    setEditing(false);
+    setTitleDraft(null);
+    setTitleFocusPending(false);
+    settledRel.current = rel;
+    if (focusEndOnRel.current === rel) {
+      focusEndOnRel.current = null;
+      setFocusPending(true);
+    } else {
+      setFocusPending(false);
+    }
+  }, [rel]);
   const startedRef = useRef(onStartedEditing);
   startedRef.current = onStartedEditing;
   const pageKnown = page !== undefined;
   // 排在「换页回到只读」之后：同一轮里后写的 true 生效。StrictMode 双调用时两轮结果一样，擦意图是幂等的
   useEffect(() => {
-    if (!startEditing || !pageKnown) return;
-    if (shared) setEditing(true);
-    setFocusPending(true);
+    if ((!startEditing && !focusTitle) || !pageKnown) return;
+    if (startEditing) {
+      if (shared) setEditing(true);
+      setFocusPending(true);
+    }
+    if (focusTitle) setTitleFocusPending(true);
     startedRef.current?.();
-  }, [rel, startEditing, pageKnown, shared]);
+  }, [rel, startEditing, focusTitle, pageKnown, shared]);
+  useEffect(() => {
+    if (!titleFocusPending) return;
+    titleRef.current?.focus();
+    titleRef.current?.select();
+    setTitleFocusPending(false);
+  }, [titleFocusPending]);
   // 切到别的标签就回到只读：欠着的改动照常落盘
   useEffect(() => {
     if (active || !editing) return;
@@ -121,6 +178,44 @@ export function WikiDocCard({
     toast(users.length > 1 ? `已保存，${users.length} 个主题里看到的都是新版本` : '已保存');
   };
 
+  /** 标题框提交：toBody = 回车（成功后光标进正文末尾）；失焦提交不挪焦点 */
+  const commitTitle = async (toBody: boolean) => {
+    if (!onRenameOutput || titleInFlight.current) return;
+    if (titleDraft === null) {
+      if (toBody) setFocusPending(true);
+      return;
+    }
+    titleInFlight.current = true;
+    setTitleBusy(true);
+    let next: string | null = null;
+    try {
+      next = await onRenameOutput(rel, titleDraft, flush);
+    } catch {
+      next = null;
+    }
+    titleInFlight.current = false;
+    setTitleBusy(false);
+    setTitleDraft(null);
+    if (next === null || !toBody) return;
+    if (settledRel.current === next) setFocusPending(true);
+    else focusEndOnRel.current = next;
+  };
+
+  const onTitleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      // 输入法组字中的回车是选词（WebKit 在 keydown 上给 229）
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      void commitTitle(true);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setTitleDraft(null);
+      skipTitleBlur.current = true;
+      e.currentTarget.blur();
+      skipTitleBlur.current = false;
+    }
+  };
+
   const writable = editable && (shared ? editing : !readOnly);
   const dirty = review.state === 'dirty';
   const updated = page ? formatMonthDayFromMs(page.mtimeMs) : null;
@@ -131,7 +226,24 @@ export function WikiDocCard({
         <div className="text-[13px] text-muted-foreground">库中没有这个页面</div>
       ) : (
         <>
-          <h1 className={DOC_H1}>{docTitle(page, books)}</h1>
+          {page.type === 'output' && onRenameOutput ? (
+            <h1 className={DOC_H1}>
+              <Input
+                ref={titleRef}
+                aria-label="产出标题"
+                value={titleDraft ?? page.title}
+                placeholder={UNTITLED_OUTPUT}
+                disabled={titleBusy}
+                spellCheck={false}
+                onChange={e => setTitleDraft(e.target.value)}
+                onKeyDown={onTitleKeyDown}
+                onBlur={() => { if (!skipTitleBlur.current) void commitTitle(false); }}
+                className={TITLE_INPUT}
+              />
+            </h1>
+          ) : (
+            <h1 className={DOC_H1}>{docTitle(page, books)}</h1>
+          )}
           <div className={DOC_META}>
             {page.type === 'source' && <span className={CHIP} title={rel}><span className="truncate">{rel}</span></span>}
             {page.type === 'source' && page.bookId && onOpenOriginal && (

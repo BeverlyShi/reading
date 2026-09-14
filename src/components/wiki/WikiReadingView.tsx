@@ -51,10 +51,11 @@ import { ReviewBody } from './ReviewBody';
 import { WikiEditor } from './WikiEditor';
 import { ReviewDirtyBar, ReviewNeverBar, ReviewStateLine } from './ReviewAnnotation';
 import { useBookTitles } from './useBookTitles';
+import type { RenameOutput } from './WikiDocCard';
 import { WikiPageShell } from './WikiPageShell';
 import { STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onOpenBookSpace, onFlush, review, editor, head, left, index: displayIndex }: {
+export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onOpenBookSpace, onFlush, review, editor, head, left, onRenameOutput, index: displayIndex }: {
   rel: string;
   /** 主题编辑时共用当前草稿的关系索引。 */
   index?: WikiIndex;
@@ -75,6 +76,8 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onOpenBo
   head?: (workspace: TopicWorkspace) => ReactNode;
   /** 主题工作台左栏；只在问题页使用 */
   left?: (onOpenPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => ReactNode;
+  /** 主题工作区里产出标签的标题改名；只在问题页使用 */
+  onRenameOutput?: RenameOutput;
 }) {
   const { index: storedIndex, attribution } = useWikiIndex();
   const index = displayIndex ?? storedIndex;
@@ -136,6 +139,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onOpenBo
         onOpenBook={onOpenBook}
         head={head}
         left={left}
+        onRenameOutput={onRenameOutput}
       />
     );
   }
@@ -167,7 +171,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onOpenBo
 
 // ── 问题页：左正文 + 右元信息 ──────────────────────────────────────────────
 
-function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook, head, left }: {
+function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook, head, left, onRenameOutput }: {
   page: WikiPage;
   /** 正文按外壳给的链接处理器渲染（宽屏开预览栏，窄屏整页跳转） */
   body: (onOpenPage: (rel: string) => void) => ReactNode;
@@ -182,6 +186,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
   onOpenBook: (bookId: string) => void;
   head?: (workspace: TopicWorkspace) => ReactNode;
   left?: (onOpenPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => ReactNode;
+  onRenameOutput?: RenameOutput;
 }) {
   const conflicts = useMemo(() => conflictPages(page, index, names), [page, index, names]);
   const concepts = useMemo(() => relatedConceptPages(page, index, names), [page, index, names]);
@@ -196,6 +201,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
       onOpenBook={onOpenBook}
       head={head}
       left={left}
+      onRenameOutput={onRenameOutput}
       title={page.title}
       header={head ? <TopicNoteHeader page={page} index={index} /> : <PageHeader page={page} names={names} onOpenPage={onOpenPage} />}
       body={openLink => (

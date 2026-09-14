@@ -14,6 +14,8 @@
  * 资料树里在某份资料下自建内容总结 / 概念 / 实体（批 7）也在这里：落盘 → 刷新 → 开标签（直接可写、光标进正文）
  * → 左栏切回资料并高亮新行 → toast 撤销。
  * 工作台产出的删除也在这里：确认框 → 作废欠着的保存 → 删文件 → 关标签 → 刷新；这篇产出的新建撤销 toast 还开着就一并关掉。
+ * 产出改名的编排也在这里（标题框在 WikiDocCard）：按起名规则判断 → 卡片 flush → 作废欠着的保存 → 建新删旧并改写反链
+ * → 标签换 rel → 刷新 → 关掉这篇的新建撤销 toast。新建产出与「⋯ → 重命名」开标签时带「聚焦标题」意图。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, useImperativeHandle, type ComponentProps, type Ref } from 'react';
@@ -33,6 +35,7 @@ import {
 } from '@/services/topics/createKnowledge';
 import { createTopicOutput } from '@/services/topics/createOutput';
 import { deleteTopicFiles, restoreTopicFiles } from '@/services/topics/deleteTopic';
+import { CASE_ONLY_MESSAGE, planOutputRename, renameOutput } from '@/services/topics/renameOutput';
 import { renameTopic } from '@/services/topics/renameTopic';
 import { exclusiveTopicBookIds, exclusiveTopicOutputs, topicMaterialBookIds } from '@/services/topics/topicStats';
 import { useBookStore } from '@/stores/bookStore';
@@ -134,7 +137,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const [deletingOutput, setDeletingOutput] = useState<{ rel: string; title: string } | null>(null);
   const [deleteOutputBusy, setDeleteOutputBusy] = useState(false);
   /**
-   * 新建产出的撤销 toast：产出 rel → toast id。toast 关掉或撤销后注销；这篇产出被删（以后还有改名）时
+   * 新建产出的撤销 toast：产出 rel → toast id。toast 关掉或撤销后注销；这篇产出被删或改名时
    * 要先把它关掉，免得用户还能点撤销去删一个已经不在的文件。
    */
   const createdOutputToasts = useRef(new Map<string, string | number>());
@@ -297,7 +300,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       const outputRel = await createTopicOutput(root, displayPage.title, taken);
       await refreshAll();
       if (!mounted.current) return;
-      workspace.openPeek(outputRel);
+      workspace.openPeek(outputRel, { focusTitle: true });
       workspace.revealMaterials();
       const toastId: string | number = toast('已新建产出，挂在这个主题的工作台里', {
         onDismiss: () => forgetCreatedOutputToast(outputRel, toastId),
@@ -345,11 +348,46 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       toast.success(`已删除「${truncateTitle(target.title, 16)}」`);
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : '删除产出失败，请重试');
+      if (mounted.current) await refreshAll().catch(() => {});
     } finally {
       if (mounted.current) {
         setDeleteOutputBusy(false);
         setDeletingOutput(null);
       }
+    }
+  };
+
+  /**
+   * 产出标题框提交：清洗 → 没变 / 清空取「未命名产出」→ 只改大小写不支持 → 查重；
+   * 能改就 flush → 作废欠着的保存 → 建新删旧并改写反链 → 标签换 rel → 刷新 → 关掉新建撤销 toast。成功不弹 toast。
+   */
+  const renameOutputTitle = async (outputRel: string, input: string, flushCard: () => Promise<boolean>): Promise<string | null> => {
+    if (!root) return null;
+    const plan = planOutputRename({ index, tree: useWikiStore.getState().tree ?? [], rel: outputRel, input });
+    if (plan.kind === 'same') return outputRel;
+    if (plan.kind === 'case') {
+      toast.info(CASE_ONLY_MESSAGE);
+      return null;
+    }
+    if (plan.kind === 'invalid') {
+      toast.error(plan.message);
+      return null;
+    }
+    if (plan.kind === 'taken') {
+      toast.error(`已有同名页面「${plan.title}」，没有改名`);
+      return null;
+    }
+    try {
+      if (!await flushCard()) throw new Error('正文保存失败，请重试');
+      await discardWikiWrites(root, outputRel);
+      const next = await renameOutput(root, index, outputRel, plan.title);
+      workspaceRef.current?.renameRel(outputRel, next);
+      await refreshAll();
+      dismissCreatedOutputToast(outputRel);
+      return next;
+    } catch (e) {
+      toast.error(`改名失败：${e instanceof Error && e.message ? e.message : '请重试'}`);
+      return null;
     }
   };
 
@@ -634,6 +672,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             onFlush={flush}
             review={review}
             editor={editable ? editor : undefined}
+            onRenameOutput={isTopic && root ? renameOutputTitle : undefined}
             head={isTopic ? workspace => {
               workspaceRef.current = workspace;
               return (
@@ -676,6 +715,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                   onRemoveBook={bookId => removeBook(bookId, workspace)}
                   onNewSummary={root ? bookId => void createSummary(bookId, workspace) : undefined}
                   onNewKnowledge={root ? openNewKnowledge : undefined}
+                  onRenameOutput={root ? output => workspace.openPeek(output.rel, { focusTitle: true }) : undefined}
                   onDeleteOutput={root ? output => setDeletingOutput({ rel: output.rel, title: output.title }) : undefined}
                 />
               );
