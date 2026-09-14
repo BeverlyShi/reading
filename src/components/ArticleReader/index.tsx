@@ -271,7 +271,10 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
     const articleHtml = html || '<p class="text-muted-foreground">暂无内容</p>';
     const articleProps = {
       ref: articleRef,
-      className: 'mx-auto px-8 py-10 prose prose-neutral max-w-[720px]',
+      // contain:paint —— WebKit 画多行选区时会把行间的空隙铺到最近的绘制根整宽，
+      // 不加这一条，720px 版心里的选区高亮会一路铺到阅读区左右边缘（跳转高亮的
+      // outline 只溢出 4px，远在 px-8 的内边距里，裁不到）
+      className: 'mx-auto px-8 py-10 prose prose-neutral max-w-[720px] [contain:paint]',
       style: {
         fontFamily: settings.fontFamily,
         fontSize: settings.fontSize,

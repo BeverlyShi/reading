@@ -80,4 +80,13 @@ describe('ArticleReader 选区坐标', () => {
       yBottom: 430,
     });
   });
+
+  it('正文带 contain:paint——多行选区只贴着文字画，不铺满阅读区', async () => {
+    render(
+      <ArticleReader book={book} settings={settings} onProgress={vi.fn()} html="<p>正文一段</p>" />,
+    );
+
+    const article = (await screen.findByText('正文一段')).closest('article') as HTMLElement;
+    expect(article).toHaveClass('[contain:paint]');
+  });
 });
