@@ -12,6 +12,8 @@
  *
  * 文件要被删掉时（新建产出的撤销），先 discardWikiWrites：各实例手里欠着的这一页作废、以后也不再写它，
  * 已经发出去的写盘等它落完再删——否则关标签时的卸载 flush 会把刚删的文件重新写出来。
+ * 「不再写」只管实例当前停着的那一页：实例换到某一页时，先撤掉它对这一页的作废——接手的是这一页现在的样子（比如同名重建），
+ * 之前那次作废针对的是旧文件。
  * 文件没删、只是被应用整份改写（删掉研究笔记）时，写完再 resumeWikiWrites，打开中的实例之后照常保存。
  * 写盘前还可以过一道调用方给的 guard：主题用它挡「研究笔记已删、旧正文迟到写回」。
  */
@@ -42,7 +44,7 @@ const resumers = new Set<(key: string) => void>();
 const inflightWrites = new Map<string, Set<Promise<void>>>();
 
 /**
- * 作废某一页所有欠着的自动保存：待落盘的丢掉，之后这些实例也不再写它；已经在写的等它写完。
+ * 作废某一页所有欠着的自动保存：待落盘的丢掉，之后这些实例也不再写它（直到换到这一页）；已经在写的等它写完。
  * resolve 之后再删文件，就不会有保存把文件重新写出来。
  */
 export async function discardWikiWrites(root: string, rel: string): Promise<void> {
@@ -86,8 +88,10 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onSavedRef = useRef({ root, rel, onSaved, guard });
   onSavedRef.current = { root, rel, onSaved, guard };
-  /** 已作废的页：这个实例再也不写它们 */
+  /** 已作废的页：这个实例不再写它们，直到换到那一页或 resume */
   const discarded = useRef(new Set<string>());
+  /** 上一次提交时停着的页；只在真正换页时撤作废，StrictMode 重跑 effect 不算换页 */
+  const currentKey = useRef<string | null>(null);
 
   const clearTimers = useCallback(() => {
     if (writeTimer.current) { clearTimeout(writeTimer.current); writeTimer.current = null; }
@@ -173,6 +177,15 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
 
   // 状态属于当前页；上一页的异步保存可能仍在收尾。
   useEffect(() => { setState('saved'); }, [root, rel]);
+
+  // 换到一页就撤掉本实例对它的作废。必须声明在排闹钟之前：同一次提交里新页的第一次保存不能还被挡住。
+  // 停在原页时被作废不会走到这里；上一页欠着的那一笔带的是旧 root+rel，照旧被挡。
+  useEffect(() => {
+    const key = root ? writeKey(root, rel) : null;
+    if (key === currentKey.current) return;
+    currentKey.current = key;
+    if (key) discarded.current.delete(key);
+  }, [root, rel]);
 
   // 内容变了就排一次落盘；期间继续敲字只是把闹钟往后推
   useEffect(() => {
