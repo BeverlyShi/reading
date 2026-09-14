@@ -16,7 +16,35 @@ import { TopicMaterialsRail } from '../TopicMaterialsRail';
 // 标签页按主题写 localStorage：用例之间清干净，免得上一条的标签被下一条恢复出来
 beforeEach(() => localStorage.clear());
 
-const shellBooks = vi.hoisted(() => ({ books: [] as Array<{ id: string; title: string; format: 'epub'; createdAt: number }> }));
+const shellBooks = vi.hoisted(() => ({ books: [] as Array<{ id: string; title: string; format: 'epub' | 'pdf' | 'article' | 'transcript'; createdAt: number }> }));
+
+// 原文标签里的阅读器：渲染整个桩掉，但接真实的键盘 hook——Esc 让不让路要跟标签页的监听真打一场。
+// 目录开合是桩自己的状态，「打开目录」钮模拟阅读器里有东西可关
+vi.mock('@/pages/ReaderPage', async () => {
+  const { useState } = await import('react');
+  const { useKeyboardShortcuts } = await import('@/hooks/useKeyboardShortcuts');
+  const noop = () => {};
+  return {
+    ReaderPage: ({ bookId, active, shell, embedded }: {
+      bookId: string; active?: boolean; shell: { onClose: () => void }; embedded?: { onOpenFullScreen: () => void };
+    }) => {
+      const [tocOpen, setTocOpen] = useState(false);
+      useKeyboardShortcuts({
+        goNext: noop, goPrev: noop, onClose: shell.onClose,
+        tocOpen, setTocOpen,
+        immersive: false, setImmersive: noop,
+        bubble: { showActionBar: false, visible: false } as never, closeBubble: noop,
+        active, embedded: !!embedded,
+      });
+      return (
+        <div data-testid="embedded-reader" data-book={bookId} data-active={String(active)} data-toc={String(tocOpen)}>
+          <button onClick={() => setTocOpen(true)}>打开目录</button>
+          <button onClick={embedded?.onOpenFullScreen}>整屏阅读</button>
+        </div>
+      );
+    },
+  };
+});
 vi.mock('@/stores/bookStore', () => ({
   useBookStore: (selector: (state: { books: typeof shellBooks.books }) => unknown) => selector({ books: shellBooks.books }),
 }));
@@ -492,6 +520,9 @@ describe('WikiPageShell · 主题工作区', () => {
         <>
           <button onClick={() => openPeek(CONCEPT, { readOnly: true })}>开概念</button>
           <button onClick={() => openPeek('book:b1')}>开原文</button>
+          <button onClick={() => openPeek('book:b2')}>开原文2</button>
+          <button onClick={() => openPeek('book:b3')}>开原文3</button>
+          <button onClick={() => openPeek('book:b4')}>开原文4</button>
           <button onClick={() => openPeek('book:gone')}>开已删资料</button>
           <button onClick={workspace.openNote}>回研究笔记</button>
           <button onClick={() => workspace.closeTabs(rel => rel.startsWith('book:'))}>关原文标签</button>
@@ -524,7 +555,7 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(activePageTab()).toHaveTextContent('久期到底是什么');
   });
 
-  it('标签按「概念 · 名称」「原文 · 书名前 16 字」起名；原文标签是原文卡片，整屏阅读开阅读器', async () => {
+  it('标签按「概念 · 名称」「原文 · 书名前 16 字」起名；原文标签里直接读，整屏阅读开阅读器', async () => {
     const { onOpenBook } = await renderWorkspace();
     fireEvent.click(screen.getByRole('button', { name: '开概念' }));
     expect(activePageTab()).toHaveTextContent('概念 · 某个概念');
@@ -532,9 +563,10 @@ describe('WikiPageShell · 主题工作区', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '开原文' }));
     expect(activePageTab()).toHaveTextContent(`原文 · ${BOOK_TITLE.slice(0, 16)}…`);
-    const card = screen.getByRole('article', { name: '原文' });
-    expect(card).toHaveTextContent(BOOK_TITLE);
-    fireEvent.click(within(card).getByRole('button', { name: '整屏阅读' }));
+    const original = screen.getByRole('article', { name: '原文' });
+    expect(original).toHaveAttribute('data-peek', 'book:b1');
+    expect(within(original).getByTestId('embedded-reader')).toHaveAttribute('data-book', 'b1');
+    fireEvent.click(within(original).getByRole('button', { name: '整屏阅读' }));
     expect(onOpenBook).toHaveBeenCalledWith('b1');
 
     fireEvent.click(screen.getByRole('button', { name: '开已删资料' }));
@@ -586,6 +618,98 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(screen.queryByRole('navigation', { name: '文档目录' })).not.toBeInTheDocument();
     expect(activePageTab()).toHaveTextContent('久期是什么');
     expect(screen.getByText('还没有研究笔记')).toBeInTheDocument();
+  });
+
+  it('原文标签按格式分发：文章 / PDF / EPUB 在标签里读，转写稿仍是原文卡片', async () => {
+    shellBooks.books = [
+      { id: 'b1', title: 'EPUB 书', format: 'epub', createdAt: 1 },
+      { id: 'b2', title: 'PDF 书', format: 'pdf', createdAt: 1 },
+      { id: 'b3', title: '网页文章', format: 'article', createdAt: 1 },
+      { id: 'b4', title: '播客转写', format: 'transcript', createdAt: 1 },
+    ];
+    const { onOpenBook } = await renderWorkspace();
+    for (const [button, id] of [['开原文', 'b1'], ['开原文2', 'b2'], ['开原文3', 'b3']]) {
+      fireEvent.click(screen.getByRole('button', { name: button }));
+      const original = screen.getByRole('article', { name: '原文' });
+      expect(within(original).getByTestId('embedded-reader')).toHaveAttribute('data-book', id);
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: '开原文4' }));
+    const card = screen.getByRole('article', { name: '原文' });
+    expect(within(card).queryByTestId('embedded-reader')).not.toBeInTheDocument();
+    expect(card).toHaveTextContent('播客转写');
+    fireEvent.click(within(card).getByRole('button', { name: '整屏阅读' }));
+    expect(onOpenBook).toHaveBeenCalledWith('b4');
+  });
+
+  it('原文阅读器只在聚焦栏的当前标签是它时 active：切走、分屏点进另一栏立即失活，点回来立即生效', async () => {
+    await renderWorkspace();
+    const reader = () => screen.getByTestId('embedded-reader');
+    fireEvent.click(screen.getByRole('button', { name: '开原文' }));
+    expect(reader()).toHaveAttribute('data-active', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: '回研究笔记' }));
+    expect(reader()).toHaveAttribute('data-active', 'false');
+    fireEvent.click(screen.getByRole('button', { name: '开原文' }));
+    expect(reader()).toHaveAttribute('data-active', 'true');
+
+    fireEvent.contextMenu(pageTabs().getByRole('tab', { name: /原文/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '在右侧分屏打开' }));
+    expect(screen.getAllByRole('tablist', { name: '页面标签' })).toHaveLength(2);
+
+    fireEvent.mouseDown(screen.getByRole('heading', { name: '笔记正文' }));
+    expect(reader()).toHaveAttribute('data-active', 'false');
+    fireEvent.mouseDown(reader());
+    expect(reader()).toHaveAttribute('data-active', 'true');
+  });
+
+  it('Esc：阅读器用掉了（关目录）工作区不动；没东西可关时与其他标签一样关掉当前标签', async () => {
+    await renderWorkspace();
+    fireEvent.click(screen.getByRole('button', { name: '开原文' }));
+    fireEvent.click(screen.getByRole('button', { name: '打开目录' }));
+    expect(reader()).toHaveAttribute('data-toc', 'true');
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(reader()).toHaveAttribute('data-toc', 'false');
+    expect(pageTabTexts()).toEqual(['久期是什么', `原文 · ${BOOK_TITLE.slice(0, 16)}…`]);
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(pageTabTexts()).toEqual(['久期是什么']);
+    expect(screen.queryByTestId('embedded-reader')).not.toBeInTheDocument();
+
+    // 对照：概念标签上的 Esc 同样是关掉当前标签
+    fireEvent.click(screen.getByRole('button', { name: '开概念' }));
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(pageTabTexts()).toEqual(['久期是什么']);
+
+    function reader() { return screen.getByTestId('embedded-reader'); }
+  });
+
+  it('原文标签保活：显示中的必挂，另按最近激活保活，总数超过两个就卸掉最早的，切回来重新挂上', async () => {
+    shellBooks.books = [
+      { id: 'b1', title: 'EPUB 书', format: 'epub', createdAt: 1 },
+      { id: 'b2', title: 'PDF 书', format: 'pdf', createdAt: 1 },
+      { id: 'b3', title: '网页文章', format: 'article', createdAt: 1 },
+    ];
+    await renderWorkspace();
+    const mounted = () => screen.queryAllByTestId('embedded-reader').map(el => el.dataset.book).sort();
+
+    fireEvent.click(screen.getByRole('button', { name: '开原文' }));
+    expect(mounted()).toEqual(['b1']);
+    fireEvent.click(screen.getByRole('button', { name: '开原文2' }));
+    expect(mounted()).toEqual(['b1', 'b2']);
+    fireEvent.click(screen.getByRole('button', { name: '开原文3' }));
+    expect(mounted()).toEqual(['b2', 'b3']);
+
+    // 停在研究笔记上：最近的两个原文保活
+    fireEvent.click(screen.getByRole('button', { name: '回研究笔记' }));
+    expect(mounted()).toEqual(['b2', 'b3']);
+    // 切回最早那个：重新挂上，挤掉此时最久没看的 b2
+    fireEvent.click(screen.getByRole('button', { name: '开原文' }));
+    expect(mounted()).toEqual(['b1', 'b3']);
+    // 知识页标签照旧全部保活
+    fireEvent.click(screen.getByRole('button', { name: '开概念' }));
+    expect(document.querySelector(`[data-peek="${CONCEPT}"]`)).toBeInTheDocument();
   });
 
   it('原文标签随标签布局存盘，从阅读器返回重开主题时恢复回来', async () => {

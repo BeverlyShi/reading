@@ -174,13 +174,15 @@ export const useBookStore = create<BookStore>((set, get) => ({
     set(s => ({ books: s.books.map(b => (b.id === id ? { ...b, ...data } : b)) }));
   },
 
+  // 先改内存再落库：阅读器卸载时补写的那一笔，紧接着挂上的另一个阅读器（整屏返回主题标签）
+  // 在同一次提交里就要读到，等落库回来再改就晚了
   saveProgress: async (bookId, progress) => {
-    await svc.saveProgress(bookId, progress);
     set(s => ({
       books: s.books.map(b =>
         b.id === bookId ? { ...b, progress } : b
       ),
     }));
+    await svc.saveProgress(bookId, progress);
   },
 
   patchBook: (id, data) => {

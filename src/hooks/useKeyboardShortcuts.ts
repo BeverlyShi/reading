@@ -21,6 +21,8 @@ interface UseKeyboardShortcutsInput {
   /**
    * 嵌入模式（阅读器装在主题工作区的标签里）：Esc 链只关选区条 / 气泡、关目录，到此为止——
    * 不退沉浸（嵌入不沉浸），更不调 onClose 离开这一屏。
+   * 这条 Esc 在 window 捕获阶段处理：关掉了东西就截断传播，承载页的 Esc（关标签）收不到这一次；
+   * 没东西可关就放行，归承载页。
    */
   embedded?: boolean;
 }
@@ -39,10 +41,12 @@ export function useKeyboardShortcuts({
     if (!active) return;
     // Escape: close action bar / translation bubble → exit immersive → close TOC → exit reader
     if (e.key === 'Escape') {
+      // 嵌入模式的 Esc 归下面的捕获阶段监听
+      if (embedded) return;
       if (bubble.showActionBar || bubble.visible) { closeBubble(); return; }
-      if (!embedded && immersive) { setImmersive(false); return; }
+      if (immersive) { setImmersive(false); return; }
       if (tocOpen) { setTocOpen(false); return; }
-      if (!embedded) onClose();
+      onClose();
       return;
     }
 
@@ -74,4 +78,21 @@ export function useKeyboardShortcuts({
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
   }, [handleKey]);
+
+  // 嵌入模式的 Esc：承载页（主题工作区标签）同样在 window 上听 keydown，两边注册先后随重渲染而变，
+  // 只有抢在捕获阶段先处理、用掉就截断传播，才能保证「这次 Esc 已被阅读器用掉」承载页一定收不到
+  const handleEmbeddedEscape = useCallback((e: KeyboardEvent) => {
+    if (!active || e.key !== 'Escape') return;
+    if (bubble.showActionBar || bubble.visible) closeBubble();
+    else if (tocOpen) setTocOpen(false);
+    else return; // 没东西可关：放行给承载页
+    e.preventDefault();
+    e.stopPropagation();
+  }, [active, bubble.showActionBar, bubble.visible, closeBubble, tocOpen, setTocOpen]);
+
+  useEffect(() => {
+    if (!embedded) return;
+    window.addEventListener('keydown', handleEmbeddedEscape, true);
+    return () => window.removeEventListener('keydown', handleEmbeddedEscape, true);
+  }, [embedded, handleEmbeddedEscape]);
 }

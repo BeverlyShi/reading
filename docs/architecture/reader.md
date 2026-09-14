@@ -21,14 +21,14 @@
 
 ## 嵌入模式（2026-09-14，原文在主题标签里直接读 · 批 B1）
 
-**用途**：主题工作区点资料的「原文」，标签里直接显示阅读器正文，不再是「整屏阅读」信息卡。`ReaderPage` 传 `embedded={{ onOpenFullScreen }}`（类型 `ReaderEmbedded`，`src/types/reader.ts`）即进入嵌入模式；不传就是整屏，行为不变。只覆盖 article / pdf / epub，transcript 仍走 `TranscriptReaderPage`。批 B1 只做阅读器侧，接进主题工作区标签是 B2。
+**用途**：主题工作区点资料的「原文」，标签里直接显示阅读器正文，不再是「整屏阅读」信息卡。`ReaderPage` 传 `embedded={{ onOpenFullScreen }}`（类型 `ReaderEmbedded`，`src/types/reader.ts`）即进入嵌入模式；不传就是整屏，行为不变。只覆盖 article / pdf / epub，transcript 仍走 `TranscriptReaderPage`。使用方是主题工作区的「原文」标签（批 B2，`src/components/wiki/EmbeddedBookReader.tsx`；挂载上限、active 与整屏往返口径见 state-navigation「主题工作区」）。
 
 与整屏的差异：
 
 - **不沉浸**：`useReaderChrome({ immersiveEnabled: false })`，`immersive` 恒为 false，EPUB 点正文中间的切换、`setImmersive(true)` 都无效。`EpubReaderView` 同步全局 `appTopBarStore.immersive` 的 effect 在嵌入时整个跳过，卸载也不复位——嵌入的阅读器不许动 App 顶栏。
-- **Esc 不离开**：`useKeyboardShortcuts({ embedded: true })` 的 Esc 链只剩「关选区条 / 气泡 → 关目录」，不退沉浸、不调 `shell.onClose`（调用方仍传一个空操作 shell，双保险）。键盘翻页仍只在 `active` 为真时生效，由承载页按标签焦点传。
+- **Esc 不离开**：`useKeyboardShortcuts({ embedded: true })` 的 Esc 链只剩「关选区条 / 气泡 → 关目录」，不退沉浸、不调 `shell.onClose`（调用方仍传一个空操作 shell，双保险）。这条 Esc 在 window 捕获阶段处理，用掉了就截断传播，承载页的 Esc 收不到；没东西可关就放行。键盘翻页仍只在 `active` 为真时生效，由承载页按标签焦点传。
 - **工具按钮位置**：整屏时 EPUB 的目录 / 设置、文章的设置 portal 进 App 统一顶栏的 `actionsSlot`；嵌入时一律不 portal，渲染在阅读器自己的顶部工具行 `EmbeddedToolbar`（钉在容器顶上、不随正文滚）右侧，最右是「整屏阅读 ↗」（ghost / sm）。EPUB 目录浮层 `TocPanel contained` 定位在正文区容器内（absolute），不再贴视口右上角。设置抽屉（Sheet）仍是全屏遮罩式弹出，与整屏一致。
-- **资料信息条**：`BookInfoBar`（`src/components/materials/`）= 格式色块 + 标题 +「来源域名 · 格式 · N月N日加入」，两种排法：`card`（浅底两行，右侧可挂动作，原文卡片 `BookOriginalBody` 下一批复用）与 `inline`（单行各自截断）。文章放进 `ArticleReader` 的 `header` 插槽（card，随正文滚）；PDF / EPUB / 纯文本放工具行左侧（inline）。
+- **资料信息条**：`BookInfoBar`（`src/components/materials/`）= 格式色块 + 标题 +「来源域名 · 格式 · N月N日加入」，两种排法：`card`（浅底两行，右侧可挂动作，原文卡片 `BookOriginalBody` 也用它）与 `inline`（单行各自截断）。文章放进 `ArticleReader` 的 `header` 插槽（card，随正文滚）；PDF / EPUB / 纯文本放工具行左侧（inline）。
 - 「无法打开此书」兜底页在嵌入时不给「返回」钮（没有这一屏可离开）。
 - **进入阅读的副作用**：`enterReading(bookId)`（`src/services/library/enterReading.ts`，目前只有「标记打开过」）。整屏由 App 的 `openBookFromSidebar` 在导航前调；嵌入由 `useEnterReadingOnce` 在书进 store 后调一次，同一实例同一本书不重复。转写未完成的 toast、书籍空间的保存守门属于入口门槛，不在共用函数里。
 

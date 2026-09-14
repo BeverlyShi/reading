@@ -214,6 +214,19 @@
 - **文档卡片**：非主标签与资料页右侧都是 `WikiDocCard`（最大宽 760）。概念 / 实体页顶部共享横幅写「共享页 · N 个主题在用」
   或「目前只有 1 个主题在用」；默认只读，点「编辑」进入暖色警示态（正文虚线外框），点「完成」先 flush 再退出；
   切到别的标签即退回只读。页尾「出现在这些资料里」。
+- **原文标签直接读**（2026-09-14，批 B2）：`book:<id>` 标签按格式分发（`WikiPageShell` 的 `BookTabCard`）——article / pdf / epub
+  挂 `EmbeddedBookReader`（`ReaderPage` 嵌入模式，铺满标签内容区，滚动与版心归阅读器，不套 760 卡片；沿用 `article「原文」` 与
+  `data-peek` 标记和焦点上报，EPUB iframe 里的 pointerdown 另行转发，跨域 iframe 靠父窗口 blur 兜底）；transcript 与已不在资料库的书
+  仍是原文卡片（信息条用共用的 `BookInfoBar`）。窄屏没有标签页，点原文照旧跳整屏。
+  - **active**：`isFocusedTab(state, tab.id)`——聚焦栏的当前标签就是它。分屏时在另一栏按下即失活（键盘翻页、Esc 都让路），点回原文那一栏立即生效。
+  - **保活上限**（`originalTabs.ts` 纯函数）：各栏正在显示的原文标签必挂；另按「最近激活」（`touchRecentOriginals`，外壳 state 维护）
+    保活隐藏的原文标签，总数上限 `max(2, 正在显示的原文标签数)`（`pickMountedOriginalTabs`）。超出的隐藏原文标签不渲染阅读器，卸载时
+    阅读器立即存进度，切回来重新挂载、从 `book.progress` 续读。非原文标签照旧全部保活。
+  - **整屏往返**：App 只渲染导航栈顶，进整屏时 `WikiPage` 整个卸载，返回时重挂、从 localStorage 恢复标签后阅读器才挂上，读的是整屏卸载时刚存的进度。
+    为此 `bookStore.saveProgress` 改为先改内存再落库（主题索引有缓存，标签恢复可能早于落库回来）。
+  - **Esc**：嵌入阅读器在 window **捕获阶段**处理 Esc，关了选区条 / 气泡 / 目录就 `stopPropagation`，工作区的 Esc（关聚焦栏当前未钉住的标签）
+    收不到这一次；没东西可关就放行，原文标签上的 Esc 与其他标签一致（关掉它）。整屏阅读器的 Esc 链不变。
+  - 移栏会换父节点，阅读器随之重挂（进度已存，续读位置不丢，但 EPUB 要重新分页）。
 
 ### 订阅
 

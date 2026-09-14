@@ -9,13 +9,12 @@
 import type { ReactNode, Ref } from 'react';
 import { ExternalLink, Pencil, Users } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { FORMAT_NAME, sourceHost } from '@/services/library/materialsFilter';
-import { formatMonthDayFromMs } from '@/services/wiki/pageView';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import type { Book } from '@/types/book';
 import { useBookStore } from '@/stores/bookStore';
 import { Button } from '@/components/ui/button';
-import { FormatIcon, FormatTile, truncateTitle } from '@/components/topics/topicVisuals';
+import { BookInfoBar } from '@/components/materials/BookInfoBar';
+import { FormatIcon, truncateTitle } from '@/components/topics/topicVisuals';
 
 /** .doc-wrap：滚动容器 */
 export const DOC_WRAP = 'h-full min-h-0 overflow-y-auto scrollbar-thin bg-background px-7 pt-6 pb-[110px]';
@@ -82,22 +81,17 @@ export function DocCardFrame({ label, scrollRef, dataPeek, onFocusIn, children }
 
 /** 原文卡片的内容：资料信息条（.orig-bar）+「整屏阅读」+ 摘要 */
 export function BookOriginalBody({ book, onRead }: { book: Book; onRead: () => void }) {
-  const added = formatMonthDayFromMs(book.createdAt);
-  const subtitle = [sourceHost(book.sourceUrl), FORMAT_NAME[book.format] ?? '资料'].filter(Boolean).join(' · ');
   return (
     <>
-      <div className="mb-[22px] flex items-center gap-2.5 rounded-lg bg-muted px-3.5 py-3">
-        <FormatTile format={book.format} size="md" />
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-medium" title={book.title}>{book.title}</div>
-          <div className="truncate text-xs text-muted-foreground">
-            {subtitle}{added && ` · ${added}加入`}
-          </div>
-        </div>
-        <Button className="h-7 gap-1.5 rounded-md px-2.5 text-xs" onClick={onRead}>
-          整屏阅读<ExternalLink className="size-[13px]" />
-        </Button>
-      </div>
+      <BookInfoBar
+        book={book}
+        className="mb-[22px]"
+        action={(
+          <Button className="h-7 gap-1.5 rounded-md px-2.5 text-xs" onClick={onRead}>
+            整屏阅读<ExternalLink className="size-[13px]" />
+          </Button>
+        )}
+      />
       {book.aiSummary?.trim()
         ? <p className="text-sm leading-[1.75] whitespace-pre-line text-foreground/85">{book.aiSummary}</p>
         : <p className="text-sm leading-[1.75] text-muted-foreground">点「整屏阅读」打开原文</p>}

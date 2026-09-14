@@ -37,6 +37,9 @@ vi.mock('@/stores/wikiIndexStore', () => ({
 
 // 阅读/审查用例不启动地图的布局 worker 与 DOM 测量；地图交互由专属用例覆盖。
 // 图数据拥有固定根目录，审查仍由下面各用例的 wikiStore.root 独立开关。
+// 原文标签里的嵌入阅读器连着 pdfjs（jsdom 里没有 DOMMatrix）；这些用例不开原文，桩成空壳
+vi.mock('@/pages/ReaderPage', () => ({ ReaderPage: () => null }));
+
 vi.mock('@/components/wiki/useRelationMap', () => ({
   useRelationMap: (index: WikiIndex) => {
     state.mapIndex(index);

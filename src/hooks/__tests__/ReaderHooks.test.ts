@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { matchesLocation } from '@/components/TocPanel';
 
@@ -216,6 +216,52 @@ describe('useKeyboardShortcuts', () => {
     fireKey('Escape');
     expect(closeBubble).toHaveBeenCalledOnce();
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  describe('嵌入模式：Esc 用掉了就截断传播，承载页（先注册的 window 监听）收不到', () => {
+    let host: ReturnType<typeof vi.fn<(e: KeyboardEvent) => void>>;
+    beforeEach(() => {
+      host = vi.fn<(e: KeyboardEvent) => void>();
+      window.addEventListener('keydown', host);
+    });
+    afterEach(() => window.removeEventListener('keydown', host));
+
+    it('关了目录：承载页收不到这次 Esc', () => {
+      renderWith({ embedded: true, tocOpen: true });
+      const event = fireKey('Escape');
+      expect(setTocOpen).toHaveBeenCalledWith(false);
+      expect(host).not.toHaveBeenCalled();
+      expect(event.defaultPrevented).toBe(true);
+    });
+
+    it('关了气泡：同样截断', () => {
+      renderWith({ embedded: true, bubble: { ...bubbleDefaults, visible: true } });
+      fireKey('Escape');
+      expect(closeBubble).toHaveBeenCalledOnce();
+      expect(host).not.toHaveBeenCalled();
+    });
+
+    it('没东西可关：放行给承载页', () => {
+      renderWith({ embedded: true });
+      const event = fireKey('Escape');
+      expect(host).toHaveBeenCalledOnce();
+      expect(event.defaultPrevented).toBe(false);
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('不是当前标签：什么都不关，照样放行', () => {
+      renderWith({ embedded: true, active: false, tocOpen: true });
+      fireKey('Escape');
+      expect(setTocOpen).not.toHaveBeenCalled();
+      expect(host).toHaveBeenCalledOnce();
+    });
+
+    it('整屏不受影响：关目录后 Esc 照常往下传', () => {
+      renderWith({ tocOpen: true });
+      fireKey('Escape');
+      expect(setTocOpen).toHaveBeenCalledWith(false);
+      expect(host).toHaveBeenCalledOnce();
+    });
   });
 
   it('Escape priority: bubble > immersive > toc > close', () => {
