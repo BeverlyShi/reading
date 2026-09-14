@@ -1,9 +1,10 @@
 /**
  * MaterialActions — 资料行与资料页共用的动作零件：「⋯」菜单与 sm 按钮样式。
- * 菜单照原型 materials.js 的 `P.act.bookMenu`：打开资料页 / 放进主题… / 复制 ID / 删除资料。
+ * 菜单照原型 materials.js 的 `P.act.bookMenu`：阅读设置 / 打开资料页 / 放进主题… / 复制 ID / 删除资料。
+ * 阅读设置只在整屏阅读里出（字体字号那套抽屉原来是顶栏一枚图标，现在收进这里）。
  */
 
-import { Copy, FileText, FolderPlus, MoreHorizontal, Trash2 } from 'lucide-react';
+import { Copy, FileText, FolderPlus, MoreHorizontal, Settings2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import {
@@ -40,9 +41,11 @@ async function copyBookId(id: string) {
   toast.success('已复制书籍 ID');
 }
 
-export function MaterialMenu({ bookId, title, onOpenSpace, onAssign, onDelete, className }: {
+export function MaterialMenu({ bookId, title, onOpenSettings, onOpenSpace, onAssign, onDelete, className }: {
   bookId: string;
   title: string;
+  /** 不传就不出「阅读设置」（这份资料没有设置面板，或不在阅读器里） */
+  onOpenSettings?: () => void;
   /** 不传就不出「打开资料页」（已经在资料页上） */
   onOpenSpace?: () => void;
   onAssign: () => void;
@@ -62,6 +65,12 @@ export function MaterialMenu({ bookId, title, onOpenSpace, onAssign, onDelete, c
         <MoreHorizontal className="size-[15px]" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto min-w-[196px]">
+        {onOpenSettings && (
+          <DropdownMenuItem className={MENU_ITEM} onClick={onOpenSettings}>
+            <Settings2 className="size-3.5" />
+            <span className="flex-1">阅读设置</span>
+          </DropdownMenuItem>
+        )}
         {onOpenSpace && (
           <DropdownMenuItem className={MENU_ITEM} onClick={onOpenSpace}>
             <FileText className="size-3.5" />

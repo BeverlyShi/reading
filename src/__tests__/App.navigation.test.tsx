@@ -43,6 +43,7 @@ vi.mock('@/stores/wikiStore', () => ({
   ),
 }));
 vi.mock('@/stores/wikiIndexStore', () => ({
+  useWikiIndex: () => ({ index: state.index, loading: state.loading }),
   useWikiIndexStore: (select: (s: typeof state) => unknown) => select(state),
 }));
 vi.mock('@/stores/bookStore', () => {
@@ -141,6 +142,8 @@ const topics = () => item('主题');
 const unclassified = () => item(/^未归类/);
 const feeds = () => item(/^订阅/);
 const pinned = () => item('固定的主题');
+/** 阅读屏那条常驻顶栏（面包屑在里头）：它就是内容面板前面那一块 */
+const readerTopBar = () => document.getElementById('app-page-panel')!.previousElementSibling as HTMLElement;
 /** 侧栏当前是展开还是折成窄栏 */
 const sidebarState = () => document.querySelector('[data-slot="sidebar"]')?.getAttribute('data-state');
 
@@ -281,15 +284,18 @@ describe('左侧主导航', () => {
     expect(state.markOpened).toHaveBeenCalledWith('book-1');
   });
 
-  it('阅读器面包屑「全部资料」跳到全部资料那一层', async () => {
+  it('阅读器面包屑「主题 › 未归类 › 标题」，点中间那段跳到对应资料列表', async () => {
     render(<App />);
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(screen.getByText('阅读原文'));
-    fireEvent.click(await screen.findByRole('button', { name: '全部资料' }));
-    expect(await screen.findByText('资料列表 all')).toBeInTheDocument();
-    expect(topics()).toHaveAttribute('aria-current', 'page');
+    // 这本书没归任何主题：第二段按兜底规则是「未归类」
+    const crumbs = await waitFor(readerTopBar);
+    expect(within(crumbs).getByRole('button', { name: '主题' })).toBeInTheDocument();
+    fireEvent.click(within(crumbs).getByRole('button', { name: '未归类' }));
+    expect(await screen.findByText('资料列表 unclassified')).toBeInTheDocument();
+    expect(unclassified()).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByText('打开书籍文件夹'));
-    expect(screen.getByText('书籍空间 来自all')).toBeInTheDocument();
+    expect(screen.getByText('书籍空间 来自unclassified')).toBeInTheDocument();
   });
 
   it('阅读返回原主题，沉浸时整条侧栏都不在，恢复后设置和导入仍可用', async () => {
@@ -300,7 +306,7 @@ describe('左侧主导航', () => {
     expect(sidebarState()).toBeUndefined();
     act(() => useAppTopBarStore.getState().setImmersive(false));
     fireEvent.click(screen.getByRole('button', { name: '返回' }));
-    expect(screen.getByText(/学习主题详情/)).toBeInTheDocument();
+    expect(await screen.findByText(/学习主题详情/)).toBeInTheDocument();
     fireEvent.click(unclassified());
     fireEvent.click(await screen.findByRole('button', { name: '导入' }));
     expect(screen.getByText('导入资料')).toBeInTheDocument();
@@ -375,8 +381,9 @@ describe('书籍空间', () => {
     fireEvent.click(screen.getByText('选择共享概念'));
     fireEvent.click(screen.getByText('空间阅读原文'));
     await screen.findByText('打开知识完整页');
+    // 顶栏返回先把阅读里的知识页卡片存掉，所以是异步的
     fireEvent.click(screen.getByRole('button', { name: '返回' }));
-    expect(screen.getByText('concepts/共享概念.md')).toBeInTheDocument();
+    expect(await screen.findByText('concepts/共享概念.md')).toBeInTheDocument();
     fireEvent.click(screen.getByText('空间打开知识页'));
     fireEvent.click(await screen.findByText('返回主题列表'));
     expect(screen.getByText('concepts/共享概念.md')).toBeInTheDocument();
