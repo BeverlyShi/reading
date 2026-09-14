@@ -31,6 +31,7 @@ import { WikiInlineImage } from './WikiInlineImage';
 import { InteractiveModuleView } from './InteractiveModuleView';
 import { useWikiEditorContext } from './wikiEditorContext';
 import { bookIdFromTarget, bookPositionFromTarget } from '@/services/wiki/bookReference';
+import { BookCitationMark } from './BookCitationMark';
 import { typeDotClass } from './wikiVisuals';
 // 顶层 katex 0.18 自己那份 CSS：类名都带 katex- 前缀，与阅读态引的 rehype-katex 0.16
 // 那份（类名不带前缀）选择器不重叠，两份同时加载互不干扰。
@@ -220,16 +221,42 @@ function ExcerptSourceLine({ rel, blockId }: { rel: string; blockId: string }) {
 
 // ── wiki 链接 ─────────────────────────────────────────────────────────────
 
-/** wikiLink 有两副面孔：普通 `[[链接]]` 与带块 id 的出处角标（段落引用 · 形态二） */
+/**
+ * wikiLink 有三副面孔：普通 `[[链接]]`、带块 id 的出处角标（段落引用 · 形态二），
+ * 以及摘录条目段尾那个回原文的书角标——不带别名的书链接就是它（带别名的仍是链接文字）。
+ */
 function WikiLinkView(props: NodeViewProps) {
-  return props.node.attrs.blockId ? <CitationView {...props} /> : <PlainLinkView {...props} />;
+  if (props.node.attrs.blockId) return <CitationView {...props} />;
+  const target = String(props.node.attrs.target ?? '');
+  if (props.node.attrs.alias == null && bookIdFromTarget(target)) return <BookCitationView {...props} />;
+  return <PlainLinkView {...props} />;
+}
+
+/** 摘录条目的段尾角标：不弹浮层（原书没有可预览的段落），点了回阅读器跳到那个位置 */
+function BookCitationView({ node, selected }: NodeViewProps) {
+  const { onOpenBook, books } = useWikiEditorContext();
+  const target = String(node.attrs.target ?? '');
+  const bookId = bookIdFromTarget(target)!;
+  const position = bookPositionFromTarget(target);
+  const available = !!onOpenBook && (!books || books.some(item => item.id === bookId));
+
+  return (
+    <NodeViewWrapper as="span" className={`inline ${selected ? SELECTED_RING : ''}`}>
+      <BookCitationMark
+        position={position}
+        // 编辑器里点原子节点默认是选中它，这里拦下来改成跳转
+        onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
+        onOpen={available ? () => { if (position) onOpenBook!(bookId, { position }); else onOpenBook!(bookId); } : undefined}
+      />
+    </NodeViewWrapper>
+  );
 }
 
 function PlainLinkView({ node, selected }: NodeViewProps) {
   const { names, fromType, onOpenPage, onOpenBook, books } = useWikiEditorContext();
   const target = String(node.attrs.target ?? '');
   const bookId = bookIdFromTarget(target);
-  // 摘录页的「原文位置」行：链接上挂着阅读位置，点了要连位置一起打开
+  // 链接上挂着阅读位置（老格式摘录条目的「原文位置」行）：点了要连位置一起打开
   const position = bookPositionFromTarget(target);
   const book = books?.find(item => item.id === bookId);
   const alias = node.attrs.alias == null ? null : String(node.attrs.alias);

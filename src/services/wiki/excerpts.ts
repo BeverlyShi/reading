@@ -2,11 +2,12 @@
  * excerpts — 阅读器里划出来的原文，追加到这份资料专属的摘录页（阅读器摘录 · 批 2）
  *
  * 一份资料一页，落在 `excerpts/<资料标题>.md`，页头与内容总结同一副（`book_id` 就是接缝）。
- * 一条摘录 = 原文段（末尾带块 id，跨页引用要指得到它）+ 可选的「译：…」段 + 一条回原文的位置行，
+ * 一条摘录 = 原文段（段尾一个回原文的角标 + 块 id，跨页引用要指得到它）+ 可选的「译：…」段，
  * 条目之间空一行，一律追加在文件末尾。格式是纯 markdown，编辑器往返、只读渲染都不必特殊照顾。
  *
- * 位置行写成指向这份资料的书链接（`[[book:<id>?pos=<位置>|原文位置]]`），位置值是阅读器给的
- * cfiRange 原样（para: / page: / epubcfi(…)）；转写稿没有位置，这一行就整条省掉。
+ * 段尾角标写成指向这份资料的书链接（`[[book:<id>?pos=<位置>]]`，不带别名——带别名的书链接
+ * 是普通链接文字），位置值是阅读器给的 cfiRange 原样（para: / page: / epubcfi(…)）；
+ * 转写稿没有位置就只写 `[[book:<id>]]`。块 id 必须落在行尾，所以角标排在 ` ^blockId` 之前。
  */
 
 import { newBlockId, BLOCK_ID_TAIL } from './blockIds';
@@ -31,12 +32,16 @@ function flattenText(text: string): string {
   return BLOCK_ID_TAIL.test(one) ? one.replace(BLOCK_ID_TAIL, '') : one;
 }
 
+/** 段尾的原文角标：与出处角标同一套渲染，点了跳回划这条时的位置 */
+function excerptCitation(bookId: string, position?: string): string {
+  return position ? `[[book:${bookId}?pos=${encodeURIComponent(position)}]]` : `[[book:${bookId}]]`;
+}
+
 /** 一条摘录的 markdown 片段（不带前后空行，拼接由 appendExcerpt 负责） */
 export function formatExcerptEntry({ text, translation, bookId, position }: ExcerptEntry, blockId: string): string {
-  const lines = [`${flattenText(text)} ^${blockId}`];
+  const lines = [`${flattenText(text)} ${excerptCitation(bookId, position)} ^${blockId}`];
   const translated = translation?.trim();
   if (translated) lines.push(`译：${flattenText(translated)}`);
-  if (position) lines.push(`[[book:${bookId}?pos=${encodeURIComponent(position)}|原文位置]]`);
   return lines.join('\n\n');
 }
 

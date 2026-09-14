@@ -8,7 +8,7 @@
  * questions → sources → concepts → entities 取第一个。
  */
 
-import { bookIdFromTarget } from './bookReference';
+import { bookIdFromTarget, bookPositionFromTarget } from './bookReference';
 import { listBlockTexts, stripBlockIdLine } from './blockIds';
 import { normalizeLinkRel, normalizeLinkTarget } from './links';
 import { PAGE_TYPE_ORDER, type WikiIndex, type WikiPage, type WikiPageType } from './wikiIndex';
@@ -148,6 +148,9 @@ export function formatMonthDayFromMs(ms: number | null | undefined): string | nu
  *
  * 两件与出处角标（段落引用 · 形态二）有关的事：块末的 ` ^id` 从显示里剥掉（读者不该看见
  * 脱字符尾巴），`[[页面#^块id]]` 的标签换成全篇顺序的角标序号，块 id 挂在 href 上带给渲染层。
+ *
+ * 书链接的 `?pos=…` 原样留在 href 里（摘录页的段尾角标靠它跳回原文位置）；不带别名的书链接
+ * 就是那种角标，标签留空交给渲染层画图标——带别名的照旧是一段普通链接文字。
  */
 export function preprocessWikiLinks(body: string, names: WikiNameIndex, fromType?: WikiPageType): string {
   let fence: string | null = null;
@@ -170,10 +173,13 @@ export function preprocessWikiLinks(body: string, names: WikiNameIndex, fromType
         const label = (pipe === -1 ? raw : raw.slice(pipe + 1)).trim() || raw.trim();
         const hit = resolveName(names, raw, fromType);
         const suffix = anchor ? '#^' + anchor[1] : '';
-        const bookId = bookIdFromTarget(head.trim());
-        const href = bookId ? WIKI_LINK_SCHEME + encodeURIComponent(`book:${bookId}`) : hit
+        const bookTarget = head.trim();
+        const bookId = bookIdFromTarget(bookTarget);
+        const href = bookId ? WIKI_LINK_SCHEME + encodeURIComponent(bookTarget) : hit
           ? WIKI_LINK_SCHEME + encodeURIComponent(hit.rel) + suffix
           : WIKI_DANGLING_SCHEME + encodeURIComponent(normalizeLinkTarget(raw)) + suffix;
+        // 不带别名的书链接 = 摘录页的段尾角标：标签留空，渲染层据此画成一个小图标
+        if (bookId && pipe === -1) return `[](${href})`;
         if (!anchor) return `[${label}](${href})`;
         citations += 1;
         return `[${citations}](${href})`;
@@ -183,7 +189,8 @@ export function preprocessWikiLinks(body: string, names: WikiNameIndex, fromType
 }
 
 export type WikiHref =
-  | { kind: 'book'; bookId: string; blockId?: undefined }
+  /** position 有值 = 摘录页段尾角标上挂的原文位置 */
+  | { kind: 'book'; bookId: string; position?: string; blockId?: undefined }
   /** blockId 有值 = 出处角标，指向那一页的某一段 */
   | { kind: 'page'; rel: string; blockId?: string }
   | { kind: 'dangling'; blockId?: string }
@@ -206,8 +213,12 @@ export function classifyHref(href: string | undefined, names: WikiNameIndex, fro
   const decode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
   if (raw.startsWith(WIKI_LINK_SCHEME)) {
     const { value, blockId } = splitBlockRef(raw.slice(WIKI_LINK_SCHEME.length));
-    const bookId = bookIdFromTarget(decode(value));
-    if (bookId) return { kind: 'book', bookId };
+    const target = decode(value);
+    const bookId = bookIdFromTarget(target);
+    if (bookId) {
+      const position = bookPositionFromTarget(target);
+      return position ? { kind: 'book', bookId, position } : { kind: 'book', bookId };
+    }
     return { kind: 'page', rel: decode(value), blockId };
   }
   if (raw.startsWith(WIKI_DANGLING_SCHEME)) {

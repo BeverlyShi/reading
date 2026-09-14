@@ -101,4 +101,30 @@ describe('WikiMarkdown 富渲染', () => {
     await waitFor(() => expect(screen.getByText(/图片无法显示/)).toBeTruthy());
     expect(screen.getByText('后面的段落')).toBeTruthy();
   });
+
+  // ── 摘录条目的段尾角标 ──────────────────────────────────────────────────
+  it('只读渲染里书角标也是角标：不裸露 `[[book:…]]`，点了连位置一起给', () => {
+    const onOpenBook = vi.fn();
+    const { container } = render(
+      <WikiMarkdown
+        body={'原文一段 [[book:b1?pos=para%3A3]] ^k3f9a2'}
+        names={new Map()} rel="excerpts/某本书.md" onOpenPage={vi.fn()} onOpenBook={onOpenBook}
+      />,
+    );
+    expect(container.textContent).not.toContain('[[book:');
+    expect(container.textContent).not.toContain('^k3f9a2');
+    const mark = screen.getByTitle('原文 · 跳到摘录位置');
+    expect(mark.tagName).toBe('SUP');
+    mark.click();
+    expect(onOpenBook).toHaveBeenCalledExactlyOnceWith('b1', { position: 'para:3' });
+  });
+
+  it('带别名的书链接仍是普通链接文字', () => {
+    const onOpenBook = vi.fn();
+    render(
+      <WikiMarkdown body="[[book:b1|某本书]]" names={new Map()} onOpenPage={vi.fn()} onOpenBook={onOpenBook} />,
+    );
+    screen.getByText('某本书').click();
+    expect(onOpenBook).toHaveBeenCalledExactlyOnceWith('b1');
+  });
 });
