@@ -207,7 +207,7 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage }: {
                         page={index.byRel.get(tab.rel)}
                         names={names}
                         readOnly
-                        locate={state.anchor?.rel === tab.rel
+                        locate={state.anchor?.rel === tab.rel && state.anchor.blockId
                           ? { blockId: state.anchor.blockId, seq: state.anchor.seq }
                           : undefined}
                         onLocated={() => dispatch({ type: 'clearAnchor' })}

@@ -11,7 +11,7 @@
 import { createContext, useContext } from 'react';
 import type { WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
-import type { OpenPeek } from './peekContext';
+import type { OpenBook, OpenPeek } from './peekContext';
 
 export interface WikiEditorContextValue {
   /** 页面名索引：判断 `[[名]]` 指向的页面存不存在 */
@@ -22,7 +22,8 @@ export interface WikiEditorContextValue {
   fromType?: WikiPageType;
   /** 点 `[[链接]]` 跳过去；出处角标另带 blockId，要求打开后滚到那一段 */
   onOpenPage: OpenPeek;
-  onOpenBook?: (bookId: string) => void;
+  /** 点书链接读原文；链接带 `?pos=` 时连位置一起给（摘录页的「原文位置」） */
+  onOpenBook?: OpenBook;
   books?: Array<{ id: string; title: string }>;
 }
 

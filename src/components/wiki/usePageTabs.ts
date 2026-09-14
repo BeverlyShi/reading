@@ -68,7 +68,7 @@ export function usePageTabs(mainRel: string, options?: PageTabsOptions): PageTab
   }, [mainRel]);
 
   const openPeek = useCallback<OpenPeek>((rel, opts) => {
-    dispatch({ type: 'open', rel, readOnly: opts?.readOnly, blockId: opts?.blockId, background: opts?.background, editing: opts?.editing, focusTitle: opts?.focusTitle });
+    dispatch({ type: 'open', rel, readOnly: opts?.readOnly, blockId: opts?.blockId, position: opts?.position, background: opts?.background, editing: opts?.editing, focusTitle: opts?.focusTitle });
   }, []);
 
   // 宽窄切换：窄屏不启用标签页，已开的标签一并清掉

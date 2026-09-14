@@ -191,6 +191,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
 
     // ── Restore initial scroll position ───────────────────────────────────────
     const restoredRef = useRef(false);
+    const restoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => {
       if (!html || restoredRef.current) return;
       const pos = book.progress?.cfiPosition;
@@ -198,7 +199,8 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
       const parsed = parsePosition(pos);
       if (parsed.type !== 'para') return;
       restoredRef.current = true;
-      setTimeout(() => {
+      restoreTimerRef.current = setTimeout(() => {
+        restoreTimerRef.current = null;
         const el = articleRef.current?.querySelector(`[data-para-index="${parsed.para}"]`);
         el?.scrollIntoView({ block: 'start' });
       }, 100);
@@ -234,14 +236,19 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
     useImperativeHandle(ref, () => ({
       jumpTo: async (position: string) => {
         const parsed = parsePosition(position);
-        if (parsed.type !== 'para') return;
+        if (parsed.type !== 'para') return false;
         const el = articleRef.current?.querySelector(`[data-para-index="${parsed.para}"]`) as HTMLElement | null;
-        if (!el) return;
+        if (!el) return false;
+        // 显式跳转压过「恢复上次阅读进度」：点的是某一处原文，不是「接着读」。
+        // 恢复那一趟可能还在 100ms 的定时器里等着，撤掉它，也把标记打上，免得随后又滚回去
+        if (restoreTimerRef.current) { clearTimeout(restoreTimerRef.current); restoreTimerRef.current = null; }
+        restoredRef.current = true;
         // Clear any previous highlight first
         if (highlightTimerRef.current) { clearTimeout(highlightTimerRef.current); highlightTimerRef.current = null; }
         articleRef.current?.querySelectorAll('.article-jump-highlight').forEach(e => e.classList.remove('article-jump-highlight'));
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         el.classList.add('article-jump-highlight');
+        return true;
       },
       removeHighlight: () => {
         if (highlightTimerRef.current) { clearTimeout(highlightTimerRef.current); highlightTimerRef.current = null; }
@@ -251,7 +258,10 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
       getCurrentPosition: () => formatParaPosition(currentPara),
     }), [currentPara, totalParas]);
 
-    useEffect(() => () => { if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current); }, []);
+    useEffect(() => () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+      if (restoreTimerRef.current) clearTimeout(restoreTimerRef.current);
+    }, []);
 
     // ── Derive theme colors ───────────────────────────────────────────────────
     const themeBg = READER_BG;

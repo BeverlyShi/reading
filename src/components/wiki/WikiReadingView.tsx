@@ -22,7 +22,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import type { OpenPeek } from './peekContext';
+import type { OpenBook, OpenPeek } from './peekContext';
 import { AlertTriangle, Book, ChevronDown, ChevronRight } from 'lucide-react';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import {
@@ -65,7 +65,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onOpenBo
   content: string;
   onOpenPage: (rel: string) => void;
   /** 来源页背后的真实原文：页头的「回原文」与关系图上的书籍 chip 都走它开整屏阅读页 */
-  onOpenBook: (bookId: string) => void;
+  onOpenBook: OpenBook;
   /** 资料页：概念 / 实体页尾「出现在这些资料里」的 chip 走它；不给就开阅读器 */
   onOpenBookSpace?: (bookId: string) => void;
   /** 共享页点「完成」前先把正文存掉 */
@@ -188,7 +188,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
   reviewBar: ReactNode;
   reviewLine: ReactNode;
   onOpenPage: (rel: string) => void;
-  onOpenBook: (bookId: string) => void;
+  onOpenBook: OpenBook;
   head?: (workspace: TopicWorkspace) => ReactNode;
   left?: (onOpenPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => ReactNode;
   onRenameOutput?: RenameOutput;
@@ -379,7 +379,7 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
   reviewBar: ReactNode;
   reviewLine: ReactNode;
   onOpenPage: (rel: string) => void;
-  onOpenBook: (bookId: string) => void;
+  onOpenBook: OpenBook;
   onOpenBookSpace?: (bookId: string) => void;
   onFlush?: () => Promise<boolean>;
 }) {
@@ -470,7 +470,7 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
  */
 function BookBacklink({ bookId, onOpenBook }: {
   bookId: string;
-  onOpenBook: (bookId: string) => void;
+  onOpenBook: OpenBook;
 }) {
   const books = useBookTitles([bookId]);
   const title = books.titles.get(bookId);

@@ -25,8 +25,9 @@ vi.mock('@/pages/ReaderPage', async () => {
   const { useKeyboardShortcuts } = await import('@/hooks/useKeyboardShortcuts');
   const noop = () => {};
   return {
-    ReaderPage: ({ bookId, active, shell, embedded }: {
+    ReaderPage: ({ bookId, active, shell, embedded, locate, onLocated }: {
       bookId: string; active?: boolean; shell: { onClose: () => void }; embedded?: { onOpenFullScreen: () => void };
+      locate?: string; onLocated?: () => void;
     }) => {
       const [tocOpen, setTocOpen] = useState(false);
       useKeyboardShortcuts({
@@ -37,9 +38,10 @@ vi.mock('@/pages/ReaderPage', async () => {
         active, embedded: !!embedded,
       });
       return (
-        <div data-testid="embedded-reader" data-book={bookId} data-active={String(active)} data-toc={String(tocOpen)}>
+        <div data-testid="embedded-reader" data-book={bookId} data-active={String(active)} data-toc={String(tocOpen)} data-locate={locate ?? ''}>
           <button onClick={() => setTocOpen(true)}>打开目录</button>
           <button onClick={embedded?.onOpenFullScreen}>整屏阅读</button>
+          <button onClick={onLocated}>跳完了</button>
         </div>
       );
     },
@@ -94,8 +96,14 @@ vi.mock('@/components/wiki/PeekColumn', () => ({
 
 // 主题工作区的非主标签是文档卡片（同样读盘、自动保存）：桩成空壳，卡片本身另有专属用例
 vi.mock('@/components/wiki/WikiDocCard', () => ({
-  WikiDocCard: ({ rel, onFocusIn }: { rel: string; onFocusIn?: () => void }) => (
-    <div data-peek={rel} data-doc-card-tab="" onMouseDown={onFocusIn} />
+  WikiDocCard: ({ rel, onFocusIn, onOpenBook }: {
+    rel: string; onFocusIn?: () => void; onOpenBook?: (bookId: string, opts?: { position?: string }) => void;
+  }) => (
+    <div data-peek={rel} data-doc-card-tab="" onMouseDown={onFocusIn}>
+      {/* 摘录页正文里那一行「原文位置」 */}
+      <button onClick={() => onOpenBook?.('b1', { position: 'para:3' })}>原文位置</button>
+      <button onClick={() => onOpenBook?.('b1')}>读原文</button>
+    </div>
   ),
 }));
 
@@ -640,6 +648,34 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(card).toHaveTextContent('播客转写');
     fireEvent.click(within(card).getByRole('button', { name: '整屏阅读' }));
     expect(onOpenBook).toHaveBeenCalledWith('b4');
+  });
+
+  it('摘录条目的「原文位置」：开原文标签并把位置交给阅读器，跳完清掉；再点不重复开标签', async () => {
+    const { onOpenBook } = await renderWorkspace();
+    fireEvent.click(screen.getByRole('button', { name: '开概念' }));
+    const card = document.querySelector(`[data-peek="${CONCEPT}"]`)!;
+
+    fireEvent.click(within(card as HTMLElement).getByRole('button', { name: '原文位置' }));
+    expect(activePageTab()).toHaveTextContent('原文 · ');
+    expect(pageTabTexts()).toHaveLength(3);
+    // 整屏阅读没被调起来：位置只有标签里的阅读器接得住
+    expect(onOpenBook).not.toHaveBeenCalled();
+    expect(screen.getByTestId('embedded-reader')).toHaveAttribute('data-locate', 'para:3');
+
+    fireEvent.click(screen.getByRole('button', { name: '跳完了' }));
+    expect(screen.getByTestId('embedded-reader')).toHaveAttribute('data-locate', '');
+
+    // 原文标签已经开着：切过去并重新交一次位置，不再开第二个标签
+    fireEvent.click(screen.getByRole('button', { name: '开概念' }));
+    fireEvent.click(within(card as HTMLElement).getByRole('button', { name: '原文位置' }));
+    expect(pageTabTexts()).toHaveLength(3);
+    expect(activePageTab()).toHaveTextContent('原文 · ');
+    expect(screen.getByTestId('embedded-reader')).toHaveAttribute('data-locate', 'para:3');
+
+    // 不带位置的书链接照旧整屏阅读
+    fireEvent.click(screen.getByRole('button', { name: '开概念' }));
+    fireEvent.click(within(card as HTMLElement).getByRole('button', { name: '读原文' }));
+    expect(onOpenBook).toHaveBeenCalledWith('b1');
   });
 
   it('原文阅读器只在聚焦栏的当前标签是它时 active：切走、分屏点进另一栏立即失活，点回来立即生效', async () => {

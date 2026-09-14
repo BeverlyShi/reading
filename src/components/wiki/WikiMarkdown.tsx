@@ -25,6 +25,7 @@ import {
 } from '@/services/wiki/pageView';
 import { remarkWikiBlocks } from '@/services/wiki/remarkWikiBlocks';
 import { cn } from '@/lib/utils';
+import type { OpenBook } from './peekContext';
 import { BLOCK_CLASS, gridClass } from './wikiBlockStyles';
 import { WikiInlineImage } from './WikiInlineImage';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
@@ -40,7 +41,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
   /** 当前页面的 rel：正文里相对路径的图片按它所在目录解析 */
   rel?: string;
   onOpenPage: (rel: string) => void;
-  onOpenBook?: (bookId: string) => void;
+  onOpenBook?: OpenBook;
 }) {
   const text = useMemo(() => preprocessWikiLinks(body, names, fromType), [body, names, fromType]);
 

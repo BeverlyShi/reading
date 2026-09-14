@@ -12,6 +12,7 @@ import type { ReviewChange } from '@/services/wiki/reviewDiff';
 import { splitBlocks } from '@/services/wiki/reviewBlocks';
 import { parseNativeTopic } from '@/services/wiki/nativeTopic';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
+import type { OpenBook } from './peekContext';
 import { ReviewAnnotation } from './ReviewAnnotation';
 import { WikiMarkdown } from './WikiMarkdown';
 import { WikiEditor } from './WikiEditor';
@@ -36,7 +37,7 @@ export function ReviewBody({ content, body, editor, names, fromType, rel, change
   onAccept: (changeId: string) => void;
   onRevert: (changeId: string) => void;
   onOpenPage: (rel: string) => void;
-  onOpenBook?: (bookId: string) => void;
+  onOpenBook?: OpenBook;
 }) {
   const annotated = changes.length > 0;
   const native = useMemo(() => parseNativeTopic(content), [content]);

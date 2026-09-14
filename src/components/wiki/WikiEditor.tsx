@@ -45,7 +45,7 @@ import { createSlashMenu, type SlashKind } from './slashMenu';
 import { EditorBubbleMenu } from './EditorBubbleMenu';
 import { CiteParagraphPicker, type CiteMode } from './CiteParagraphPicker';
 import { excerptFromTarget, persistBlockIdsFromReadOnly, registerWikiEditor, type CiteTarget, type ReadOnlyStamp } from './citeSource';
-import type { OpenPeek } from './peekContext';
+import type { OpenBook, OpenPeek } from './peekContext';
 import { WikiEditorProvider } from './wikiEditorContext';
 
 /** 定位到某一段时的高亮：只加在 DOM 上，1.5 秒后自己撤掉，不进文档 */
@@ -241,7 +241,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   rel: string;
   fromType?: WikiPageType;
   onOpenPage: OpenPeek;
-  onOpenBook?: (bookId: string) => void;
+  onOpenBook?: OpenBook;
   library?: ReferenceLibrary;
   /** `[[` 补全与 `/` 菜单开/关：外层据此暂缓自动保存 */
   onSuggestingChange?: (active: boolean) => void;

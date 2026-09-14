@@ -1,5 +1,6 @@
 export interface ReaderHandle {
-  jumpTo(position: string): Promise<void>;
+  /** 跳到某个位置；跳成了返回 true，位置不认或目标还没渲染出来返回 false（调用方可以过一会儿再试） */
+  jumpTo(position: string): Promise<boolean>;
   removeHighlight(): void;
   getProgress(): number;
   getCurrentPosition(): string;

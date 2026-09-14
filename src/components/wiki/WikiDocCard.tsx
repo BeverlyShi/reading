@@ -1,7 +1,7 @@
 /**
  * WikiDocCard — 把一页 wiki 放进文档卡片里读写（主题工作区的非主标签、资料页右侧共用，照原型 `P.pageBody`）。
  *
- * 卡片头：h1（20px / 700）+ 元信息 chip 行。内容总结写文件路径与「看原文」，产出写「产出」与「来自主题」，
+ * 卡片头：h1（20px / 700）+ 元信息 chip 行。内容总结与摘录页写「看原文」（内容总结另写文件路径），产出写「产出」与「来自主题」，
  * 各类都带保存状态。概念 / 实体页多一条共享横幅：默认只读，点「编辑」进暖色警示态，编辑器才可写；
  * 点「完成」先 flush 再退出。编辑态只记在这张卡片里，切到别的标签（active=false）就退回只读。
  * 调用方可以带一次性意图 startEditing（新建的页面）：挂上或换到这一页时共享页直接进编辑态，进了就回调让调用方擦掉；
@@ -33,7 +33,7 @@ import {
   CHIP, CHIP_BRAND, CHIP_LINK, DOC_H1, DOC_META, DocCardFrame, docTitle, KnowledgeBacklinks, SharedKnowledgeBanner,
 } from './DocCard';
 import { OutputCitations } from './OutputCitations';
-import type { OpenPeek } from './peekContext';
+import type { OpenBook, OpenPeek } from './peekContext';
 import { ReviewBody } from './ReviewBody';
 import { ReviewDirtyBar } from './ReviewAnnotation';
 import { SAVE_LABEL, useWikiDocument } from './useWikiDocument';
@@ -72,8 +72,8 @@ export function WikiDocCard({
   onFocusIn?: () => void;
   /** 正文里的 wiki 链接、「被输出引用」 */
   onOpenPeek: OpenPeek;
-  onOpenBook?: (bookId: string) => void;
-  /** 内容总结的「看原文」 */
+  onOpenBook?: OpenBook;
+  /** 内容总结与摘录页的「看原文」（不带位置，就是打开这份资料的原文） */
   onOpenOriginal?: (bookId: string) => void;
   /** 共享横幅里的主题 chip */
   onOpenTopic: (rel: string) => void;
@@ -259,7 +259,7 @@ export function WikiDocCard({
           )}
           <div className={DOC_META}>
             {page.type === 'source' && <span className={CHIP} title={rel}><span className="truncate">{rel}</span></span>}
-            {page.type === 'source' && page.bookId && onOpenOriginal && (
+            {(page.type === 'source' || page.type === 'excerpt') && page.bookId && onOpenOriginal && (
               <button type="button" onClick={() => onOpenOriginal(page.bookId!)} className={CHIP_LINK}>
                 <BookOpen aria-hidden="true" className="size-[11px]" /><span>看原文</span>
               </button>

@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils';
 import { ColumnFrame } from './ColumnFrame';
 import { ReviewBody } from './ReviewBody';
 import { ReviewDirtyBar } from './ReviewAnnotation';
-import type { OpenPeek } from './peekContext';
+import type { OpenBook, OpenPeek } from './peekContext';
 import { SAVE_LABEL, useWikiDocument } from './useWikiDocument';
 import { WikiEditor } from './WikiEditor';
 import { TYPE_META, typeDotClass } from './wikiVisuals';
@@ -32,7 +32,7 @@ export function PeekColumn({ rel, page, names, className, readOnly = false, onFo
   readOnly?: boolean;
   /** 卡片内被点/被聚焦：告诉外壳把焦点切到这一栏 */
   onFocusIn?: () => void;
-  onOpenBook?: (bookId: string) => void;
+  onOpenBook?: OpenBook;
   /** 这一页正文里的 wiki 链接：钉住就开新标签，否则在本标签内换页 */
   onOpenPeek: OpenPeek;
   /** 从出处角标过来的定位：编辑器建好后滚到这一段并高亮 */
