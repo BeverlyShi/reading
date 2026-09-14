@@ -565,6 +565,29 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(screen.getByRole('tab', { name: '资料' })).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('研究笔记已删：主标签照旧在，目录开关开着也不出目录（没有正文可提取）', async () => {
+    const index = await buildWikiIndex(memoryPorts(FILES));
+    render(
+      <WikiPageShell
+        page={{ ...index.byRel.get(QUESTION)!, noResearchNote: true }}
+        title="久期是什么"
+        header={<h1>久期是什么</h1>}
+        index={index}
+        names={buildNameIndex(index)}
+        onOpenPage={vi.fn()}
+        onOpenBook={vi.fn()}
+        head={workspace => <button aria-expanded={workspace.outlineOpen} onClick={workspace.toggleOutline}>目录</button>}
+        left={() => null}
+        body={() => <p>还没有研究笔记</p>}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '目录' }));
+    expect(screen.getByRole('button', { name: '目录' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByRole('navigation', { name: '文档目录' })).not.toBeInTheDocument();
+    expect(activePageTab()).toHaveTextContent('久期是什么');
+    expect(screen.getByText('还没有研究笔记')).toBeInTheDocument();
+  });
+
   it('原文标签随标签布局存盘，从阅读器返回重开主题时恢复回来', async () => {
     await renderWorkspace();
     fireEvent.click(screen.getByRole('button', { name: '开原文' }));

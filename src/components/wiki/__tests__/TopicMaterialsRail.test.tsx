@@ -112,7 +112,7 @@ describe('工作台组', () => {
     expect(screen.queryByRole('button', { name: '主题' })).not.toBeInTheDocument();
   });
 
-  it('产出行「⋯」：重命名、分隔线、删除，都交给调用方；研究笔记行没有「⋯」；两个回调都不给就不出', async () => {
+  it('产出行「⋯」：重命名、分隔线、删除，都交给调用方；不给删除研究笔记回调时研究笔记行没有「⋯」；两个回调都不给就不出', async () => {
     const onRenameOutput = vi.fn();
     const onDeleteOutput = vi.fn();
     const { props, view } = renderRail({ onRenameOutput, onDeleteOutput });
@@ -141,6 +141,38 @@ describe('工作台组', () => {
 
     view.rerender(<TopicMaterialsRail {...props} onRenameOutput={undefined} onDeleteOutput={undefined} />);
     expect(screen.queryByRole('button', { name: /^产出操作：/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('工作台组 · 研究笔记删除与新建', () => {
+  it('研究笔记行「⋯」只有「删除」，交给调用方；点行本身仍是回研究笔记', async () => {
+    const onDeleteNote = vi.fn();
+    const { props } = renderRail({ onDeleteNote });
+    fireEvent.click(screen.getByRole('button', { name: '研究笔记操作：主题' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['删除']);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '删除' }));
+    expect(onDeleteNote).toHaveBeenCalledOnce();
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: '主题' }));
+    expect(props.onOpenNote).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: '新建研究笔记' })).not.toBeInTheDocument();
+  });
+
+  it('研究笔记已删：没有研究笔记行，工作台第一行是「+ 新建研究笔记」；不给回调时置灰', () => {
+    const base = fixture({ noResearchNote: true });
+    const onNewNote = vi.fn();
+    const { view, props } = renderRail({ onNewNote, onDeleteNote: vi.fn() }, base.index, base.topic);
+    expect(screen.queryByRole('button', { name: '主题' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^研究笔记操作：/ })).not.toBeInTheDocument();
+    const add = screen.getByRole('button', { name: '新建研究笔记' });
+    const workbench = screen.getByRole('region', { name: '主题资料' }).querySelectorAll('button');
+    expect(workbench[0]).toBe(add);
+    fireEvent.click(add);
+    expect(onNewNote).toHaveBeenCalledOnce();
+
+    view.rerender(<TopicMaterialsRail {...props} onNewNote={undefined} />);
+    expect(screen.getByRole('button', { name: '新建研究笔记' })).toBeDisabled();
   });
 });
 

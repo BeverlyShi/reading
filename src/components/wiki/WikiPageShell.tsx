@@ -13,7 +13,8 @@
  *
  * 主题页（给了 left）是主题工作区（照原型 topic.js）：头部（head）横跨左栏与标签区；左栏 296 灰底；
  * 标签区不再套卡片，标签按「主题名 / 原文 · 书名 / 内容总结 · 书名 / 概念 · 名称」起名；
- * 主标签是研究笔记文档卡片，其余标签是 WikiDocCard，`book:<id>` 标签是原文卡片。
+ * 主标签是研究笔记文档卡片，其余标签是 WikiDocCard，`book:<id>` 标签是原文卡片。研究笔记删掉之后（`page.noResearchNote`）
+ * 主标签照旧在，目录不出（没有正文可提取）。
  * 头部与左栏拿到一份 TopicWorkspace（开关标签、切左栏、目录开关），新建产出这类动作由调用方做完再回调。
  *
  * 右栏元信息跟着「聚焦栏当前标签」走；地图始终以主页面为 home，小窗与大窗共享同一探索状态。
@@ -292,7 +293,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                   relations={topicRelations}
                 />
                 <div className={cn('min-w-0', head ? 'px-4 pt-5 pb-[110px] sm:px-7' : 'px-4 pb-4 sm:px-6 sm:pb-6')}>
-                  <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outlineOpen={head ? outlineOpen : undefined}>
+                  <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outlineOpen={head ? outlineOpen && !page.noResearchNote : undefined}>
                     {body(onOpenPage)}
                   </TopicDocumentLayout>
                 </div>
@@ -368,7 +369,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       bodyRef={documentScrollRef}
     >
       {left ? (
-        <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outlineOpen={outlineOpen}>
+        <TopicDocumentLayout header={header} scrollRef={documentScrollRef} outlineOpen={outlineOpen && !page.noResearchNote}>
           {body(openInNewTab)}
         </TopicDocumentLayout>
       ) : (

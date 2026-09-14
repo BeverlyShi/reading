@@ -16,6 +16,9 @@
  * 主题正文保存为 TipTap JSON，页头保留在 envelope.head；其他页的 frontmatter 与文末空白
  * 仍逐字节拼回 Markdown。文件可能被外部 agent 改写，所以窗口重新聚焦时重读一次，
  * 手上还有没落盘的改动时不重读；原生未知结构报错，避免被编辑器静默删减。
+ * 研究笔记删掉之后（信封带 `noResearchNote`），挂载时读进来的旧正文不许再写回：写主题前看一眼盘上，
+ * 盘上已经没有研究笔记、要写的这一版却没带标记，就不写，改拿盘上那份当基线。
+ * 删除 / 新建研究笔记由应用整份改写文件，写完用 adoptSavedContent 把新全文直接顶成基线。
  *
  * 不管的两件事：wikiStore 的 dirty 是全局单值，多栏会互相覆盖，仍只由主栏管；
  * 源码模式也留在主栏（预览栏不给这个开关），切回所见即所得时调 rebuildEditor 重建编辑器。
@@ -70,6 +73,8 @@ export interface WikiDocument {
   setStatus: (status: QuestionStatus) => void;
   materials: TopicMaterials;
   setMaterials: (materials: TopicMaterials) => void;
+  /** 应用自己整份改写了这一页（删除 / 新建研究笔记）：新全文直接当基线，审查快照一并推过去 */
+  adoptSavedContent: (text: string) => void;
   /** 当前页头 + 正文草稿 + 文末空白，供输出等动作先 flush 后取同一版本 */
   fullText: string;
   loading: boolean;
@@ -108,6 +113,8 @@ export function useWikiDocument(rel: string): WikiDocument {
   const [loading, setLoading] = useState(true);
   const [loadedIdentity, setLoadedIdentity] = useState('');
   const identity = `${root}\0${rel}`;
+  const identityRef = useRef(identity);
+  identityRef.current = identity;
   /** `[[` 补全菜单开着：这期间不落盘 */
   const [suggesting, setSuggesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -140,6 +147,30 @@ export function useWikiDocument(rel: string): WikiDocument {
   // 有待审查改动 = 先审查再写：正文只读，处理完（或点「全部保留」）自动恢复
   const editable = review.state !== 'dirty';
 
+  const adoptSavedContent = useCallback((next: string) => {
+    applyExternalContent(next);
+    review.noteUserSave(next);
+  }, [applyExternalContent, review]);
+
+  /** 研究笔记已删时旧正文不写回：盘上带标记、这一版不带，就不写并换成盘上那份。读不到或读坏照旧写（报错交给写盘） */
+  const guardTopicWrite = useCallback(async (job: { root: string; rel: string; text: string }) => {
+    if (!job.rel.startsWith('questions/')) return true;
+    let disk: string;
+    try {
+      if (parseNativeTopic(job.text)?.noResearchNote) return true;
+      disk = await readFile(job.root, job.rel);
+      if (!parseNativeTopic(disk)?.noResearchNote) return true;
+    } catch {
+      return true;
+    }
+    try {
+      if (identityRef.current === `${job.root}\0${job.rel}`) applyExternalContent(disk);
+    } catch {
+      // 换基线失败也不写：盘上那份才是准的，下次聚焦重读
+    }
+    return false;
+  }, [applyExternalContent]);
+
   const { state: saveState, flush } = useWikiAutoSave({
     root,
     rel,
@@ -148,6 +179,7 @@ export function useWikiDocument(rel: string): WikiDocument {
     enabled: loadedIdentity === identity && !loading && !error && editable,
     // 补全菜单开着时先别落盘：半截的 `[[` 没必要进 git（内容仍记着，flush 不会丢）
     paused: suggesting,
+    guard: guardTopicWrite,
     onSaved: useCallback((text: string) => {
       // 基线跟上，dirty 归零；同时把审查快照推到这一版——自己写的不该变成待审查条目
       setContent(text);
@@ -247,6 +279,7 @@ export function useWikiDocument(rel: string): WikiDocument {
     setStatus,
     materials,
     setMaterials,
+    adoptSavedContent,
     fullText: composed,
     loading: loading || (!error && loadedIdentity !== identity),
     error,

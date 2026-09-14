@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { discardWikiWrites, useWikiAutoSave } from '../useWikiAutoSave';
+import { discardWikiWrites, resumeWikiWrites, useWikiAutoSave } from '../useWikiAutoSave';
 
 const { writeFile, commitWiki, markUserEdit } = vi.hoisted(() => ({
   writeFile: vi.fn(), commitWiki: vi.fn(), markUserEdit: vi.fn(),
@@ -121,5 +121,44 @@ describe('删文件前作废欠着的保存', () => {
     other.rerender({ text: '另一篇照常保存' });
     await act(async () => { vi.advanceTimersByTime(800); });
     expect(writeFile).toHaveBeenLastCalledWith('/wiki', '输出/另一篇.md', '另一篇照常保存', { commit: false });
+  });
+});
+
+describe('写盘前的关卡与恢复保存', () => {
+  const REL = 'questions/主题.md';
+  beforeEach(() => {
+    vi.useFakeTimers();
+    writeFile.mockReset().mockResolvedValue(undefined);
+    commitWiki.mockReset().mockResolvedValue(undefined);
+    markUserEdit.mockReset().mockResolvedValue(undefined);
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('guard 返回 false：这一版不写，状态回到已保存，flush 不报失败', async () => {
+    const guard = vi.fn(async () => false);
+    const onSaved = vi.fn();
+    const { result } = renderHook(() => useWikiAutoSave({
+      root: '/wiki', rel: REL, text: '旧正文', baseline: '', enabled: true, onSaved, guard,
+    }));
+    await act(async () => { expect(await result.current.flush()).toBe(true); });
+    expect(guard).toHaveBeenCalledWith({ root: '/wiki', rel: REL, text: '旧正文' });
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(result.current.state).toBe('saved');
+  });
+
+  it('作废之后 resumeWikiWrites：文件还在的页，之后的输入照常保存', async () => {
+    const { rerender } = renderHook(({ text }) => useWikiAutoSave({
+      root: '/wiki', rel: REL, text, baseline: '', enabled: true, onSaved: vi.fn(),
+    }), { initialProps: { text: '删之前' } });
+    await act(async () => { await discardWikiWrites('/wiki', REL); });
+    rerender({ text: '作废期间' });
+    await act(async () => { vi.advanceTimersByTime(800); });
+    expect(writeFile).not.toHaveBeenCalled();
+
+    resumeWikiWrites('/wiki', REL);
+    rerender({ text: '恢复之后' });
+    await act(async () => { vi.advanceTimersByTime(800); });
+    expect(writeFile).toHaveBeenCalledWith('/wiki', REL, '恢复之后', { commit: false });
   });
 });

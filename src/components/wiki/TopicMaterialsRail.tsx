@@ -2,7 +2,8 @@
  * TopicMaterialsRail — 主题工作区左栏「资料」面板（照原型 topic.js 的 `wsTree`，views.css `.grp .node .kids .also`）。
  *
  * 两组：
- *   · 工作台：研究笔记（主标签，行上显示主题名）、这个主题的各篇产出（链到本主题的输出文档，行尾「⋯」可删除）、新建产出；
+ *   · 工作台：研究笔记（主标签，行上显示主题名，行尾「⋯」可删除；删掉后这一行换成「+ 新建研究笔记」）、
+ *     这个主题的各篇产出（链到本主题的输出文档，行尾「⋯」可重命名、删除）、新建产出；
  *   · 资料：本主题的资料（页头 book_ids 并上正文 `[[book:]]` 引用，口径同 buildBookTopicIndex），可装进两层文件夹。
  *     资料节点展开依次是「也在：」其他主题 chip、原文、内容总结、概念 · x、实体 · x；被多个主题使用时带共享人数。
  * 资料「⋯」：打开原文 / 资料页 / 引用到文章 / 移到文件夹… /（写内容总结 / 新建概念… / 新建实体…）/ 从本主题移出；删除资料只在「全部资料」里做。
@@ -70,7 +71,7 @@ const bookKey = (bookId: string) => `book:${bookId}`;
 export function TopicMaterialsRail({
   page, bookIds: bookIdsOverride, index, materials = EMPTY_TOPIC_MATERIALS, onChangeMaterials, disabled = false, focusedRel = null,
   onOpenPage, onOpenNote, onNewOutput, onAddExisting, onImport, onInsertLink, onOpenMaterialPage, onOpenTopic, onRemoveBook,
-  onNewSummary, onNewKnowledge, onRenameOutput, onDeleteOutput,
+  onNewSummary, onNewKnowledge, onRenameOutput, onDeleteOutput, onDeleteNote, onNewNote,
 }: {
   page: WikiPage;
   /** 打开中文档的 book_ids（草稿版）；不给就用索引里的 */
@@ -100,6 +101,10 @@ export function TopicMaterialsRail({
   onRenameOutput?: (output: WikiPage) => void;
   /** 产出行「⋯」→ 删除（调用方弹确认框）；不给就没有这一项 */
   onDeleteOutput?: (output: WikiPage) => void;
+  /** 研究笔记行「⋯」→ 删除（调用方弹确认框）；不给就不出「⋯」 */
+  onDeleteNote?: () => void;
+  /** 研究笔记已删时的「+ 新建研究笔记」；不给就置灰 */
+  onNewNote?: () => void;
 }) {
   const books = useBookStore(s => s.books);
   const [closedFolders, setClosedFolders] = useState<Set<string>>(new Set());
@@ -471,13 +476,36 @@ export function TopicMaterialsRail({
   return (
     <section aria-label="主题资料">
       <TreeGroup icon={<PenLine aria-hidden="true" className="size-[13px] shrink-0" />} label="工作台" className="mt-0" />
-      {/* 研究笔记就是主题页本身：显示主题名（与页头大标题同源），过长截断、悬停看全名 */}
-      <TreeNode
-        active={focusedRel === null}
-        icon={<Pin aria-hidden="true" className={NODE_ICON} />}
-        label={page.title}
-        onClick={onOpenNote}
-      />
+      {/* 研究笔记就是主题页本身：显示主题名（与页头大标题同源），过长截断、悬停看全名；删掉之后只剩新建入口 */}
+      {page.noResearchNote ? (
+        <TreeNode add disabled={!onNewNote} icon={<Plus aria-hidden="true" className="size-[15px] shrink-0" />} label="新建研究笔记" onClick={onNewNote} />
+      ) : (
+        <div className="group/row relative">
+          <TreeNode
+            active={focusedRel === null}
+            icon={<Pin aria-hidden="true" className={NODE_ICON} />}
+            label={page.title}
+            className={onDeleteNote ? 'pr-7' : undefined}
+            onClick={onOpenNote}
+          />
+          {onDeleteNote && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                aria-label={`研究笔记操作：${page.title}`}
+                title="更多"
+                className={cn(ROW_ACTION, 'absolute top-1/2 right-1 -translate-y-1/2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100')}
+              >
+                <MoreHorizontal className="size-3.5" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-auto min-w-40">
+                <DropdownMenuItem className={MENU_ITEM} variant="destructive" onClick={onDeleteNote}>
+                  <Trash2 className="size-3.5" /><span className="flex-1">删除</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
+      )}
       {outputs.map(renderOutput)}
       <TreeNode add disabled={!onNewOutput} icon={<Plus aria-hidden="true" className="size-[15px] shrink-0" />} label="新建产出" onClick={onNewOutput} />
 

@@ -24,6 +24,8 @@
 
 可选 `materials` 保存主题内的文件夹组织：`folders: [{ id, name, parentId }]` 数据结构不限层（主题资料根不计层），校验父目录存在且无循环；**界面限两层**（二级文件夹不提供新建文件夹、拖动不许移成第三层，`topicMaterials.exceedsFolderDepth`），存量多层数据照常读写、不迁移；移动文件夹只改其 parentId，后代及资料归属保持不变，`placements: { "book:<id>" | "wiki:<rel>": folderId | null }` 表达资料位置。缺省位于根目录；未显式设置位置的已引用知识页继承其书籍组原书位置，显式 null 表示根。删除文件夹将直接资料和子文件夹上移，不删除资料文件；同份资料在不同主题独立组织。组织信息由 `useWikiDocument` 直接传给资料栏，与正文共用自动保存、失败重试和审查保护，不参与图谱索引、不新增 SQLite 表。
 
+可选 `noResearchNote: true` 表示**研究笔记已删、主题保留**（工作台与订阅修复 A3）：此时 `doc` 只剩一个空段落，`head` 与 `materials` 原样保留；字段不存在即有研究笔记，新建主题不写它。删除（`services/topics/researchNote.ts` 的 `deleteResearchNote`）读盘上最新一版改写：先把正文 `[[book:<id>]]` 引用到、页头 `book_ids` 里还没有的资料并进 `book_ids`（去重；没有要并的就不动页头），否则清空正文会把只靠正文引用挂进来的资料从主题里带走；再清空 `doc`、打标记，写回并 `markUserEdit`。新建（`createResearchNote`）去掉标记，`doc` 换回新建主题同一份初始正文（`createTopic.initialTopicDoc`）。`wikiIndex` 把标记传播为 `WikiPage.noResearchNote`，是工作台与主标签的唯一判断来源。其他写入点（改状态、改 `book_ids`、放进 / 移出资料、主题改名、补块 id、审查拼块）都是整份信封展开后改一处写回，标记随之保留；研究笔记自动保存写主题前会读一次盘，盘上带标记而要写的这一版不带（挂载时读进来的旧正文）就不写、改用盘上那份当基线。Rust `validate_topic_document` 只校验必需字段，packages/core、packages/mcp 不解析主题 JSON，均不受影响。
+
 `wikiLink` 仍是行内节点：页面 `target` 保存完整 rel、`alias` 显示标题；原书 `target` 使用 `book:<id>`。可选 `bookId` 属性仅保存选取时的书籍上下文，缺省 null，不复制页面、不写入 `book_ids`。`wikiIndex` 直接从原生节点提取 `referenceBooks`（同一目标取首次带上下文的引用），正文原书目标保留在 `linkNames`，不计入悬空 wiki 链接；图谱从这些原书目标派生 link 边。删除／撤销正文引用会同步更新资料栏与图谱。书名分组属于视图投影，不落为 `materials.folders`。
 
 `nativeTopic.ts` 定义原生 envelope，`topicDocument.ts` 提供旧内容迁移与 schema 校验，`frontmatter.ts` 生成只读 Markdown 投影。索引摘要和链接使用投影，编辑保存和逐段审阅直接操作 JSON；磁盘读取、编辑归属和审阅快照均使用原始文件字符串。`frontmatter.ts` 解析为 `WikiMeta.bookIds`，`wikiIndex.ts` 传播为 `WikiPage.bookIds`；来源页既有的单值 `book_id` 及旧主题正文链接继续生效。一书多来源按完整索引派生，不将 `bookIdToSource` 的首项视作全部来源。关系图由主题的 `bookIds` 增加到原书的关联边。

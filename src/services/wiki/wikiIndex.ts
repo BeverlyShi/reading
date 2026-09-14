@@ -59,6 +59,8 @@ export interface WikiPage {
   bookIds?: string[];
   /** 正文知识引用的书籍上下文，不等于显式关联原书。 */
   referenceBooks?: Record<string, string>;
+  /** 主题页：研究笔记已删、主题保留（原生信封的 `noResearchNote`）。工作台与主标签只看它 */
+  noResearchNote?: boolean;
   /** 正文首段的一行摘要（已去掉链接语法与行内标记，最多 SUMMARY_MAX 字）；没有正文就是空串 */
   summary: string;
   /** 正文链接里解析成功的目标（rel） */
@@ -147,6 +149,7 @@ type PageSeed =
       bookId: string | null;
       bookIds: string[];
       referenceBooks?: Record<string, string>;
+      noResearchNote?: boolean;
       summary: string;
       linkNames: string[];
       parseWarnings: string[];
@@ -196,6 +199,7 @@ function seedFromText(rel: string, text: string, mtimeMs: number | null): PageSe
     bookId: parsed.meta.bookId,
     bookIds: parsed.meta.bookIds,
     referenceBooks: native ? collectReferenceBooks(native.doc) : {},
+    ...(native?.noResearchNote === true ? { noResearchNote: true } : {}),
     summary: summaryFromBody(parsed.body),
     linkNames: extractLinks(parsed.body),
     parseWarnings: parsed.warnings,
@@ -231,6 +235,7 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
       bookId: seed.bookId,
       bookIds: seed.bookIds,
       referenceBooks: seed.referenceBooks ?? {},
+      ...(seed.noResearchNote ? { noResearchNote: true } : {}),
       summary: seed.summary,
       outLinks: [],
       danglingLinks: [],
@@ -374,6 +379,7 @@ export function updateWikiIndexPage(
         bookId: page.bookId,
         bookIds: page.bookIds ?? [],
         referenceBooks: page.referenceBooks,
+        noResearchNote: page.noResearchNote,
         summary: page.summary,
         linkNames: page.linkNames,
         parseWarnings: page.parseWarnings,

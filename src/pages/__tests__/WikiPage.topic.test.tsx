@@ -34,7 +34,8 @@ const state = vi.hoisted(() => {
       document: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '原生正文' }] }] },
       setDocument: vi.fn(),
       materials: { folders: [], placements: {} } as TopicMaterials, setMaterials: vi.fn(),
-      editorKey: 0, editable: true, review: {}, saveState: 'saved', unsaved: false,
+      editorKey: 0, editable: true, review: {} as { state?: string }, saveState: 'saved', unsaved: false,
+      adoptSavedContent: vi.fn((text: string) => { state.calls.push('adoptSavedContent'); state.doc.fullText = text; }),
       setDraft: vi.fn(), setBookIds: vi.fn(), setStatus: vi.fn(), rebuildEditor: vi.fn(), setSuggesting: vi.fn(),
       flush: vi.fn(async () => true), pageType: 'question',
     },
@@ -59,12 +60,25 @@ const state = vi.hoisted(() => {
     dialogProps: vi.fn(),
     deleteFile: vi.fn(async () => { state.calls.push('deleteFile'); }),
     discardWikiWrites: vi.fn(async () => { state.calls.push('discardWikiWrites'); }),
+    resumeWikiWrites: vi.fn(() => { state.calls.push('resumeWikiWrites'); }),
+    deleteResearchNote: vi.fn(async () => { state.calls.push('deleteResearchNote'); return noNoteText(); }),
+    createResearchNote: vi.fn(async () => { state.calls.push('createResearchNote'); return withNoteText(); }),
     workspace: {
       openPeek: vi.fn(), openNote: vi.fn(), closeTabs: vi.fn(), closeRel: vi.fn(), renameRel: vi.fn(), revealMaterials: vi.fn(),
       activeRel: null, outlineOpen: false, toggleOutline: vi.fn(),
     } as unknown as TopicWorkspace & Record<'openPeek' | 'openNote' | 'closeTabs' | 'closeRel' | 'renameRel' | 'revealMaterials' | 'toggleOutline', ReturnType<typeof vi.fn>>,
   };
 });
+
+/** 删掉研究笔记之后的主题全文 / 新建研究笔记之后的主题全文 */
+function noNoteText() {
+  return serializeNativeTopic({
+    ...migrateTopicMarkdown('---\nbook_ids: [existing]\n---\n\n'), doc: { type: 'doc', content: [{ type: 'paragraph' }] }, noResearchNote: true,
+  });
+}
+function withNoteText() {
+  return serializeNativeTopic(migrateTopicMarkdown('---\nbook_ids: [existing]\n---\n\n'));
+}
 
 const wikiStore = vi.hoisted(() => Object.assign(
   (selector?: (value: { root: string; setDirty: typeof state.setDirty; refreshTree: typeof state.refreshTree }) => unknown) => {
@@ -114,7 +128,8 @@ vi.mock('@/components/topics/NewKnowledgeDialog', () => ({
   },
 }));
 vi.mock('@/services/wiki/wikiService', () => ({ deleteFile: state.deleteFile }));
-vi.mock('@/components/wiki/useWikiAutoSave', () => ({ discardWikiWrites: state.discardWikiWrites }));
+vi.mock('@/components/wiki/useWikiAutoSave', () => ({ discardWikiWrites: state.discardWikiWrites, resumeWikiWrites: state.resumeWikiWrites }));
+vi.mock('@/services/topics/researchNote', () => ({ deleteResearchNote: state.deleteResearchNote, createResearchNote: state.createResearchNote }));
 
 vi.mock('sonner', () => ({ toast: state.toast }));
 vi.mock('@/stores/wikiStore', () => ({ useWikiStore: wikiStore }));
@@ -131,6 +146,9 @@ vi.mock('@/components/wiki/WikiReadingView', () => ({
     head?: (workspace: TopicWorkspace) => React.ReactNode;
     left?: (openPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => React.ReactNode;
     editor?: React.ReactNode;
+    noteEmpty?: React.ReactNode;
+    index?: WikiIndex;
+    rel: string;
     onOpenBook: (bookId: string) => void;
   }) => {
     state.readingProps(props);
@@ -138,6 +156,7 @@ vi.mock('@/components/wiki/WikiReadingView', () => ({
       <div>
         {props.head?.(state.workspace)}
         {props.left?.(state.onOpenPage, state.focusedRel, state.workspace)}
+        {props.index?.byRel.get(props.rel)?.noResearchNote && props.noteEmpty}
         {props.editor}
         <button onClick={() => props.onOpenBook('book-1')}>打开原文</button>
       </div>
@@ -151,6 +170,8 @@ vi.mock('@/components/wiki/TopicMaterialsRail', () => ({
     onNewKnowledge?: (kind: 'concept' | 'entity', bookId: string) => void;
     onDeleteOutput?: (output: { rel: string; title: string }) => void;
     onRenameOutput?: (output: { rel: string; title: string }) => void;
+    onDeleteNote?: () => void;
+    onNewNote?: () => void;
   }) => {
     state.materialsProps(props);
     return (
@@ -160,6 +181,8 @@ vi.mock('@/components/wiki/TopicMaterialsRail', () => ({
         <button onClick={() => props.onNewKnowledge?.('concept', 'existing')}>新建概念</button>
         <button onClick={() => props.onDeleteOutput?.({ rel: '输出/稿一.md', title: '稿一' })}>删除产出</button>
         <button onClick={() => props.onRenameOutput?.({ rel: '输出/稿一.md', title: '稿一' })}>重命名产出</button>
+        <button onClick={() => props.onDeleteNote?.()}>删除研究笔记</button>
+        <button onClick={() => props.onNewNote?.()}>工作台新建研究笔记</button>
       </>
     );
   },
@@ -208,6 +231,11 @@ beforeEach(() => {
   state.createTopicOutput.mockClear();
   state.deleteFile.mockClear();
   state.discardWikiWrites.mockClear();
+  state.resumeWikiWrites.mockClear();
+  state.deleteResearchNote.mockClear();
+  state.createResearchNote.mockClear();
+  state.doc.adoptSavedContent.mockClear();
+  state.doc.review = {};
   state.createSummaryPage.mockClear();
   state.createKnowledgePage.mockClear();
   state.linkKnowledgeToBook.mockReset();
@@ -715,6 +743,99 @@ describe('WikiPage · 产出改名', () => {
     expect(await renameFrom()(OUTPUT, '新稿', failedFlush)).toBeNull();
     expect(state.toast.error).toHaveBeenLastCalledWith('改名失败：正文保存失败，请重试');
     expect(state.discardWikiWrites).not.toHaveBeenCalled();
+  });
+});
+
+describe('WikiPage · 研究笔记删除与新建', () => {
+  async function openDeleteDialog() {
+    fireEvent.click(screen.getByRole('button', { name: '删除研究笔记' }));
+    return await screen.findByRole('alertdialog');
+  }
+
+  it('确认框：有未审查改动时追加一句；取消不动盘', async () => {
+    state.doc.review = { state: 'dirty' };
+    render(<WikiPageView {...props()} />);
+    const dialog = await openDeleteDialog();
+    expect(within(dialog).getByText('删除研究笔记？')).toBeInTheDocument();
+    expect(dialog).toHaveTextContent('主题、资料和产出都会保留。笔记里还有未审查的改动，也会一起删除。');
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(state.deleteResearchNote).not.toHaveBeenCalled();
+    expect(state.discardWikiWrites).not.toHaveBeenCalled();
+  });
+
+  it('确认删除：作废保存 → 改写主题文件 → 打开中文档换基线 → 恢复保存 → 刷新；主标签不关，工作台与主区切到没有研究笔记', async () => {
+    render(<WikiPageView {...props()} />);
+    expect(screen.queryByText('还没有研究笔记')).not.toBeInTheDocument();
+    const dialog = await openDeleteDialog();
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除' }));
+    await waitFor(() => expect(state.toast.success).toHaveBeenCalledWith('已删除研究笔记'));
+    expect(state.calls).toEqual(['discardWikiWrites', 'deleteResearchNote', 'adoptSavedContent', 'resumeWikiWrites', 'refreshTree', 'refreshIndex']);
+    expect(state.discardWikiWrites).toHaveBeenCalledWith(state.root, state.page.rel);
+    expect(state.deleteResearchNote).toHaveBeenCalledWith(state.root, state.page.rel);
+    expect(state.doc.adoptSavedContent).toHaveBeenCalledWith(noNoteText());
+    expect(state.resumeWikiWrites).toHaveBeenCalledWith(state.root, state.page.rel);
+    expect(state.workspace.closeRel).not.toHaveBeenCalled();
+    expect(state.workspace.closeTabs).not.toHaveBeenCalled();
+    expect(state.toast).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(state.materialsProps.mock.lastCall?.[0].page.noResearchNote).toBe(true);
+    expect(screen.getByText('还没有研究笔记')).toBeInTheDocument();
+  });
+
+  it('删除失败：toast.error 带原因，不换基线，照样恢复保存并刷新', async () => {
+    state.deleteResearchNote.mockRejectedValueOnce(new Error('磁盘满了'));
+    render(<WikiPageView {...props()} />);
+    const dialog = await openDeleteDialog();
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除' }));
+    await waitFor(() => expect(state.toast.error).toHaveBeenCalledWith('磁盘满了'));
+    await waitFor(() => expect(state.calls).toEqual(['discardWikiWrites', 'resumeWikiWrites', 'refreshTree', 'refreshIndex']));
+    expect(state.doc.adoptSavedContent).not.toHaveBeenCalled();
+    expect(state.toast.success).not.toHaveBeenCalled();
+  });
+
+  it('没有研究笔记：头部不出目录、不挂编辑器，主区是空状态；新建先 flush → 改写 → 换基线 → 刷新 → 回主标签、光标进正文', async () => {
+    state.doc.fullText = noNoteText();
+    state.doc.flush = vi.fn(async () => { state.calls.push('flush'); return true; });
+    render(<WikiPageView {...props()} />);
+    expect(screen.queryByRole('button', { name: '目录' })).not.toBeInTheDocument();
+    expect(state.editorProps).not.toHaveBeenCalled();
+    expect(screen.getByText('还没有研究笔记')).toBeInTheDocument();
+    expect(state.materialsProps.mock.lastCall?.[0].onNewNote).toBeTypeOf('function');
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '新建研究笔记' })); });
+    expect(state.calls).toEqual(['flush', 'createResearchNote', 'adoptSavedContent', 'refreshTree', 'refreshIndex']);
+    expect(state.createResearchNote).toHaveBeenCalledWith(state.root, state.page.rel);
+    expect(state.workspace.openNote).toHaveBeenCalledOnce();
+    expect(screen.queryByText('还没有研究笔记')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '目录' })).toBeInTheDocument();
+    expect(state.editorProps.mock.lastCall?.[0].focusEnd).toBe(true);
+    act(() => { state.editorProps.mock.lastCall?.[0].onFocusedEnd(); });
+    expect(state.editorProps.mock.lastCall?.[0].focusEnd).toBe(false);
+  });
+
+  it('连点新建只建一次，执行中按钮禁用；flush 失败不改写', async () => {
+    state.doc.fullText = noNoteText();
+    let finish!: () => void;
+    state.createResearchNote.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(withNoteText()); }));
+    const view = render(<WikiPageView {...props()} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '工作台新建研究笔记' }));
+      fireEvent.click(screen.getByRole('button', { name: '新建研究笔记' }));
+    });
+    expect(state.createResearchNote).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: '新建研究笔记' })).toBeDisabled();
+    await act(async () => { finish(); });
+    expect(state.workspace.openNote).toHaveBeenCalledOnce();
+    view.unmount();
+
+    state.doc.fullText = noNoteText();
+    state.createResearchNote.mockClear();
+    state.doc.flush = vi.fn(async () => false);
+    render(<WikiPageView {...props()} />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '新建研究笔记' })); });
+    expect(state.createResearchNote).not.toHaveBeenCalled();
+    expect(state.toast.error).toHaveBeenCalledWith('主题保存失败，请重试后再新建研究笔记');
   });
 });
 

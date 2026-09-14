@@ -2,7 +2,7 @@
  * TopicWorkspaceHeader — 主题工作区头部（照原型 topic.js 的 `.ws-head`，高 56，横跨左栏与标签区）。
  *
  * 左：面包屑「主题 › 主题标题」。右：目录开关、状态胶囊（.status-btn，下拉改状态）、添加资料、
- * 新建产出、图钉切换、「⋯」（与首页主题卡同一套菜单）。动作都由调用方给。
+ * 新建产出、图钉切换、「⋯」（与首页主题卡同一套菜单）。动作都由调用方给。研究笔记删掉之后不出目录开关。
  */
 
 import { ChevronDown, ChevronRight, List, MoreHorizontal, PenLine, Pin, Plus } from 'lucide-react';
@@ -21,7 +21,7 @@ const CRUMB = 'rounded-md px-1.5 py-[3px] whitespace-nowrap hover:bg-muted hover
 const ICON_BTN = 'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
 
 export function TopicWorkspaceHeader({
-  title, status, pinned, outlineOpen, editable,
+  title, status, pinned, outlineOpen, editable, showOutline = true,
   onOpenTopicsRoot, onToggleOutline, onSetStatus, onAddMaterial, onNewOutput, onTogglePin, onRename, onDelete,
 }: {
   title: string;
@@ -30,6 +30,8 @@ export function TopicWorkspaceHeader({
   outlineOpen: boolean;
   /** 文档还在读 / 审查锁定时，改状态与添加资料暂不可用 */
   editable: boolean;
+  /** 有研究笔记才有目录可开 */
+  showOutline?: boolean;
   onOpenTopicsRoot: () => void;
   onToggleOutline: () => void;
   onSetStatus: (status: QuestionStatus) => void;
@@ -48,9 +50,11 @@ export function TopicWorkspaceHeader({
         <span aria-current="page" title={title} className="truncate px-1.5 py-[3px] font-semibold text-foreground">{title}</span>
       </nav>
 
-      <Button variant="ghost" aria-expanded={outlineOpen} onClick={onToggleOutline} className={cn(BTN_SM_GHOST, 'gap-1.5')}>
-        <List className="size-[13px]" />目录
-      </Button>
+      {showOutline && (
+        <Button variant="ghost" aria-expanded={outlineOpen} onClick={onToggleOutline} className={cn(BTN_SM_GHOST, 'gap-1.5')}>
+          <List className="size-[13px]" />目录
+        </Button>
+      )}
 
       <DropdownMenu>
         <DropdownMenuTrigger

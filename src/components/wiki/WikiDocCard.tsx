@@ -9,7 +9,8 @@
  * 另一种一次性意图 focusTitle（新建的产出、「⋯ → 重命名」）：聚焦标题框并全选，同一个回调擦掉。
  * 产出的标题是输入框（给了 onRenameOutput 才是）：回车提交并把光标放进正文末尾，失焦提交不挪焦点，Esc 还原；
  * 起名规则与改名编排在调用方，卡片只管输入框交互，并把本卡片的 flush 交出去。改名后 rel 变了，正文编辑器重挂，
- * 「光标进正文」记在新 rel 上，换页的复位不会把它擦掉。
+ * 「光标进正文」记在新 rel 上，换页的复位不会把它擦掉。改名途中标签已换到新 rel、索引还没刷新时，沿用改名前的页面信息
+ * 与框里的草稿，不闪「库中没有这个页面」。标题框可写与正文同一口径：只读标签、加载中、审查锁定时只读，也不提交改名。
  * 页尾：「被 N 篇输出引用」与概念 / 实体的「出现在这些资料里」。
  *
  * 读-改-存-审整套仍在 useWikiDocument：审查横幅、所见即所得、停笔自动保存与 PeekColumn 同一口径。
@@ -55,7 +56,7 @@ export type RenameOutput = (rel: string, input: string, flush: () => Promise<boo
 const EDITOR_FLOW = '[&_[data-slot=wiki-editor]]:h-auto [&_[data-slot=wiki-editor]]:overflow-visible [&_[data-slot=wiki-editor]]:p-0';
 
 export function WikiDocCard({
-  rel, page, index, names, active = true, readOnly = false, onFocusIn,
+  rel, page: indexedPage, index, names, active = true, readOnly = false, onFocusIn,
   onOpenPeek, onOpenBook, onOpenOriginal, onOpenTopic, onOpenMaterial, fromTopic, locate, onLocated, navigationRef, startEditing = false,
   focusTitle = false, onStartedEditing, onRenameOutput,
 }: {
@@ -97,6 +98,10 @@ export function WikiDocCard({
   useImperativeHandle(navigationRef, () => ({ flush }), [flush]);
   const books = useBookStore(s => s.books);
   const body = useMemo(() => splitFrontmatter(content).body, [content]);
+  const [titleBusy, setTitleBusy] = useState(false);
+  const lastPage = useRef(indexedPage);
+  if (indexedPage) lastPage.current = indexedPage;
+  const page = indexedPage ?? (titleBusy ? lastPage.current : undefined);
   // 与主题页同款：打开有未审查改动的页面时批注默认展开；换页重新展开
   const [annotationsOpen, setAnnotationsOpen] = useState(true);
   useEffect(() => { setAnnotationsOpen(true); }, [rel]);
@@ -108,7 +113,6 @@ export function WikiDocCard({
   const [focusPending, setFocusPending] = useState(false);
   /** 标题框：null = 没在改，显示当前标题 */
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
-  const [titleBusy, setTitleBusy] = useState(false);
   /** 按 focusTitle 打开的这一页还欠一次标题聚焦 */
   const [titleFocusPending, setTitleFocusPending] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
@@ -121,7 +125,8 @@ export function WikiDocCard({
   const focusEndOnRel = useRef<string | null>(null);
   useEffect(() => {
     setEditing(false);
-    setTitleDraft(null);
+    // 改名途中换上新 rel：框里留着刚提交的名字，等改名回来再复位
+    if (!titleInFlight.current) setTitleDraft(null);
     setTitleFocusPending(false);
     settledRel.current = rel;
     if (focusEndOnRel.current === rel) {
@@ -133,7 +138,7 @@ export function WikiDocCard({
   }, [rel]);
   const startedRef = useRef(onStartedEditing);
   startedRef.current = onStartedEditing;
-  const pageKnown = page !== undefined;
+  const pageKnown = indexedPage !== undefined;
   // 排在「换页回到只读」之后：同一轮里后写的 true 生效。StrictMode 双调用时两轮结果一样，擦意图是幂等的
   useEffect(() => {
     if ((!startEditing && !focusTitle) || !pageKnown) return;
@@ -178,9 +183,17 @@ export function WikiDocCard({
     toast(users.length > 1 ? `已保存，${users.length} 个主题里看到的都是新版本` : '已保存');
   };
 
+  const writable = editable && (shared ? editing : !readOnly);
+  /** 标题框与正文同一口径，另加读取中 / 读取失败 */
+  const titleWritable = writable && !loading && !error;
+
   /** 标题框提交：toBody = 回车（成功后光标进正文末尾）；失焦提交不挪焦点 */
   const commitTitle = async (toBody: boolean) => {
     if (!onRenameOutput || titleInFlight.current) return;
+    if (!titleWritable) {
+      setTitleDraft(null);
+      return;
+    }
     if (titleDraft === null) {
       if (toBody) setFocusPending(true);
       return;
@@ -216,7 +229,6 @@ export function WikiDocCard({
     }
   };
 
-  const writable = editable && (shared ? editing : !readOnly);
   const dirty = review.state === 'dirty';
   const updated = page ? formatMonthDayFromMs(page.mtimeMs) : null;
 
@@ -234,8 +246,9 @@ export function WikiDocCard({
                 value={titleDraft ?? page.title}
                 placeholder={UNTITLED_OUTPUT}
                 disabled={titleBusy}
+                readOnly={!titleWritable}
                 spellCheck={false}
-                onChange={e => setTitleDraft(e.target.value)}
+                onChange={e => { if (titleWritable) setTitleDraft(e.target.value); }}
                 onKeyDown={onTitleKeyDown}
                 onBlur={() => { if (!skipTitleBlur.current) void commitTitle(false); }}
                 className={TITLE_INPUT}

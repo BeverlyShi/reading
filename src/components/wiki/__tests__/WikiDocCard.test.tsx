@@ -402,3 +402,67 @@ describe('产出标题改名', () => {
     expect(editor()).toHaveAttribute('data-focus-end', 'false');
   });
 });
+
+describe('产出标题 · 改名途中与只读', () => {
+  const OUTPUT = '输出/稿子.md';
+  const titleBox = () => screen.getByRole('textbox', { name: '产出标题' }) as HTMLInputElement;
+
+  it('改名途中标签先换到新 rel、索引还没刷新：沿用改名前的页面与框里的名字，不出「库中没有这个页面」', async () => {
+    let resolve!: (rel: string | null) => void;
+    const onRenameOutput = vi.fn(() => new Promise<string | null>(r => { resolve = r; }));
+    const { props, view } = renderCard(OUTPUT, { onRenameOutput });
+    fireEvent.change(titleBox(), { target: { value: '新稿' } });
+    fireEvent.keyDown(titleBox(), { key: 'Enter' });
+    view.rerender(<WikiDocCard {...props} onRenameOutput={onRenameOutput} rel="输出/新稿.md" page={undefined} />);
+    expect(screen.queryByText('库中没有这个页面')).not.toBeInTheDocument();
+    expect(titleBox()).toHaveValue('新稿');
+    expect(titleBox()).toBeDisabled();
+    // 改名结束后仍不在索引里，才是真的缺页
+    await act(async () => { resolve('输出/新稿.md'); });
+    expect(screen.getByText('库中没有这个页面')).toBeInTheDocument();
+  });
+
+  it('只读标签、加载中、审查锁定：标题框只读，改了、回车、失焦都不调改名', () => {
+    const onRenameOutput = vi.fn(async () => OUTPUT);
+    const attempt = () => {
+      expect(titleBox()).toHaveAttribute('readonly');
+      fireEvent.change(titleBox(), { target: { value: '想改' } });
+      fireEvent.keyDown(titleBox(), { key: 'Enter' });
+      fireEvent.blur(titleBox());
+      expect(titleBox()).toHaveValue('稿子');
+    };
+
+    const readOnly = renderCard(OUTPUT, { onRenameOutput, readOnly: true });
+    attempt();
+    readOnly.view.unmount();
+
+    state.doc.loading = true;
+    try {
+      const loading = renderCard(OUTPUT, { onRenameOutput });
+      attempt();
+      loading.view.unmount();
+    } finally {
+      state.doc.loading = false;
+    }
+
+    state.doc.editable = false;
+    const review = state.doc.review;
+    state.doc.review = { ...review, state: 'dirty' };
+    try {
+      renderCard(OUTPUT, { onRenameOutput });
+      attempt();
+    } finally {
+      state.doc.review = review;
+    }
+    expect(onRenameOutput).not.toHaveBeenCalled();
+  });
+
+  it('可写时照常能改', () => {
+    const onRenameOutput = vi.fn(async () => OUTPUT);
+    renderCard(OUTPUT, { onRenameOutput });
+    expect(titleBox()).not.toHaveAttribute('readonly');
+    fireEvent.change(titleBox(), { target: { value: '新稿' } });
+    fireEvent.keyDown(titleBox(), { key: 'Enter' });
+    expect(onRenameOutput).toHaveBeenCalledOnce();
+  });
+});
