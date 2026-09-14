@@ -36,7 +36,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
 
   const handleDeepParseError = useCallback((_bookId: string, error: string) => {
     if (error === 'SCANNED_PDF') {
-      toast.warning('该 PDF 为扫描版（无文字层），无法提取文本，但已添加至书架');
+      toast.warning('该 PDF 为扫描版（无文字层），无法提取文本，但已导入');
     }
   }, []);
 
@@ -46,7 +46,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
       await onImported(bookIds);
     } catch {
       // 原始资料已经成功落库；关联是后续动作，失败不能把导入误报成失败。
-      toast.error('已导入资料库，但关联当前主题失败，请稍后重试');
+      toast.error('已导入到「未归类」，但关联当前主题失败，请稍后重试');
     }
   }, [onImported]);
 
@@ -69,7 +69,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
       const dupes  = results.filter(r => r.error === 'DUPLICATE').length;
       const failed = results.filter(r => r.error === 'PARSE_FAILED').length;
       if (added  > 0) toast.success(`已导入 ${added} 个文件`);
-      if (dupes  > 0) toast.warning(`${dupes} 个文件已在书架中`);
+      if (dupes  > 0) toast.warning(`${dupes} 个文件已在「全部资料」中`);
       if (failed > 0) toast.error(`${failed} 个文件解析失败`);
       await notifyImported(importedIds);
       if (added > 0) onOpenChange(false);
@@ -101,7 +101,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
         await notifyImported([result.book.id]);
         onOpenChange(false);
       } else if (result?.error === 'DUPLICATE') {
-        toast.warning('该链接已在书架中');
+        toast.warning('该链接已在「全部资料」中');
       } else {
         toast.error(importErrorText(result?.errorMessage, '无法解析该网页，请确认地址是否正确'));
       }

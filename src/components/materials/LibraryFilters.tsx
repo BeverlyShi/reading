@@ -1,5 +1,5 @@
 /**
- * LibraryFilters — 书架工具栏上的筛选控件（格式 / 主题）与筛完那行 chip。
+ * LibraryFilters — 资料列表「全部」视图工具栏上的筛选控件（格式 / 主题）与筛完那行 chip。
  *
  * 两组筛选共用同一个多选下拉：差别只在图标、标题和选项左边的记号（格式是类型色圆点，
  * 主题是 #），所以做成一个组件由页面喂数据，免得两处样式各飘各的。
@@ -42,8 +42,9 @@ export function LibraryFilterMenu({
     <Popover>
       <PopoverTrigger
         className={cn(
-          'flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[13px] font-semibold text-muted-foreground hover:text-foreground transition-colors',
-          active && 'text-primary bg-primary/10',
+          // .btn.ghost：与排序钮同款
+          'flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] font-medium text-foreground/70 hover:bg-muted hover:text-foreground transition-colors',
+          active && 'text-primary bg-primary/10 hover:bg-primary/10 hover:text-primary',
         )}
       >
         {icon}

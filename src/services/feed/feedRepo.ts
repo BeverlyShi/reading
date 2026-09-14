@@ -281,7 +281,7 @@ export async function setItemStatus(itemId: string, status: FeedItemStatus): Pro
 
 /**
  * 补写正文：只给摘要的源在阅读页现抓一次全文，抓到就落到这一列上（下次打开直接读库，
- * 「收进资料库」也因此走「正文已在手」那条分支，不会再抓一遍）。
+ * 「收录」也因此走「正文已在手」那条分支，不会再抓一遍）。
  */
 export async function updateItemContent(itemId: string, contentHtml: string): Promise<void> {
   if (!isTauri()) return;
@@ -307,6 +307,16 @@ export async function markSaved(itemId: string, bookId: string): Promise<void> {
   await db.execute(
     "UPDATE feed_items SET status = 'saved', saved_book_id = ? WHERE id = ?",
     [bookId, itemId],
+  );
+}
+
+/** 撤销收录：状态退回收录前的样子，去向一并清掉（资料本身由调用方删）。 */
+export async function unmarkSaved(itemId: string, status: FeedItemStatus): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute(
+    'UPDATE feed_items SET status = ?, saved_book_id = NULL WHERE id = ?',
+    [status, itemId],
   );
 }
 

@@ -1,0 +1,36 @@
+/*
+ * 主题首页的局部视觉例外：文件夹卡的「⋯」淡入、拖动半透明，以及新卡 / 改状态后的一闪高亮（照原型 base.css `.flash`）。
+ * 文件夹造型本身在 topic-folder-visual.css（Rare UI Folder）。
+ */
+
+.topic-card__menu {
+  opacity: 0;
+  background: rgb(255 255 255 / 92%);
+  transition: opacity 150ms;
+}
+
+.topic-card:hover .topic-card__menu,
+.topic-card:focus-within .topic-card__menu,
+.topic-card__menu[aria-expanded='true'] {
+  opacity: 1;
+}
+
+.topic-card--dragging { opacity: .45; }
+
+.topic-flash { animation: topic-flash 2.4s cubic-bezier(.22, 1, .36, 1); }
+
+@keyframes topic-flash {
+  0%, 65% { outline: 2px solid var(--primary); outline-offset: 3px; }
+  100% { outline: 2px solid transparent; outline-offset: 3px; }
+}
+
+/* 减弱动效：高亮不做渐隐，整段亮着到时间后直接熄灭 */
+@media (prefers-reduced-motion: reduce) {
+  .topic-card__menu { transition: none; }
+  .topic-flash { animation: topic-flash-static 2.4s steps(1, end); }
+}
+
+@keyframes topic-flash-static {
+  0% { outline: 2px solid var(--primary); outline-offset: 3px; }
+  100% { outline: 2px solid transparent; outline-offset: 3px; }
+}

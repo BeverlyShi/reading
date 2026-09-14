@@ -1,0 +1,155 @@
+/**
+ * FeedItemReaderPane.test.tsx — 正文面板顶部的「收录 ⌄」与「已收录到 X」（批 5）。
+ *
+ * 阅读器、翻译、打开外链全部打桩；条目不给正文也不给链接，免得触发现抓全文。
+ */
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Feed, FeedItem } from '@/services/feed/types';
+import type { WikiIndex } from '@/services/wiki/wikiIndex';
+import { FeedItemReaderPane } from '../FeedItemReaderPane';
+
+const state = vi.hoisted(() => ({
+  items: [] as FeedItem[],
+  feeds: [] as Feed[],
+  index: null as unknown as WikiIndex,
+  saveWithOrigin: vi.fn(),
+  loadBooks: vi.fn(async () => {}),
+  toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
+  dialogClose: () => {},
+}));
+
+vi.mock('sonner', () => ({ toast: state.toast }));
+vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }));
+vi.mock('@/components/ArticleReader', () => ({ ArticleReader: () => null }));
+vi.mock('@/components/SelectionActionBar', () => ({ SelectionActionBar: () => null }));
+vi.mock('@/components/TranslationBubble', () => ({ TranslationBubble: () => null }));
+vi.mock('@/services/translationService', () => ({ translate: vi.fn() }));
+vi.mock('@/stores/translationStore', () => ({
+  useTranslationStore: (select: (s: unknown) => unknown) => select({
+    bubble: { showActionBar: false, visible: false }, setBubble: vi.fn(), closeBubble: vi.fn(),
+    save: vi.fn(), apiKey: null, loadApiKey: vi.fn(async () => {}),
+  }),
+}));
+vi.mock('@/stores/inboxStore', () => {
+  const snapshot = () => ({
+    items: state.items, feeds: state.feeds, markSeen: vi.fn(async () => {}), ignore: vi.fn(async () => {}),
+    save: vi.fn(), ensureContent: vi.fn(async () => {}), saveWithOrigin: state.saveWithOrigin, unsave: vi.fn(),
+  });
+  return { useInboxStore: Object.assign((select: (s: unknown) => unknown) => select(snapshot()), { getState: snapshot }) };
+});
+vi.mock('@/stores/bookStore', () => ({
+  useBookStore: Object.assign(
+    (select: (s: unknown) => unknown) => select({ books: [] }),
+    { getState: () => ({ loadBooks: state.loadBooks, removeBook: vi.fn(), saveProgress: vi.fn(), markOpened: vi.fn() }) },
+  ),
+}));
+vi.mock('@/stores/wikiIndexStore', () => ({
+  useWikiIndexStore: Object.assign(
+    (select: (s: unknown) => unknown) => select({ index: state.index }),
+    { getState: () => ({ index: state.index }) },
+  ),
+}));
+vi.mock('@/components/topics/AssignTopicsDialog', () => ({
+  AssignTopicsDialog: ({ bookIds, onOpenChange }: { bookIds: string[] | null; onOpenChange: (open: boolean) => void }) => {
+    state.dialogClose = () => act(() => onOpenChange(false));
+    return bookIds ? <div role="dialog" aria-label="放进主题">{bookIds.join(',')}</div> : null;
+  },
+}));
+
+const FEED: Feed = {
+  id: 'f1', title: '少数派', url: 'https://f1.example.com/feed', siteUrl: null, iconDataUrl: null, intervalMin: 60,
+  enabled: true, etag: null, lastModified: null, lastFetchedAt: null, lastError: null, failCount: 0, createdAt: 0,
+};
+const item = (patch: Partial<FeedItem> = {}): FeedItem => ({
+  id: 'i1', feedId: 'f1', guid: 'g1', title: '一篇文章', link: null, summary: '摘要', contentHtml: null,
+  publishedAt: null, fetchedAt: 0, status: 'seen', savedBookId: null, ...patch,
+});
+const handlers = {
+  onOpenItem: vi.fn(), onOpenInbox: vi.fn(), onOpenBookSpace: vi.fn(), onOpenSavedBook: vi.fn(),
+};
+const renderPane = (ids: { prevId?: string | null; nextId?: string | null } = {}) =>
+  render(<FeedItemReaderPane itemId="i1" prevId={ids.prevId ?? null} nextId={ids.nextId ?? null} {...handlers} />);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  state.feeds = [FEED];
+  state.items = [item()];
+  state.index = { byType: { question: [] }, byRel: new Map() } as unknown as WikiIndex;
+  state.saveWithOrigin.mockResolvedValue({ bookId: 'book-1', created: true, prevStatus: 'seen' });
+});
+
+describe('正文面板的收录', () => {
+  it('分裂按钮是实心主按钮，常显', () => {
+    renderPane();
+    const wrapper = screen.getByRole('button', { name: '收录' }).closest<HTMLElement>('[data-variant]')!;
+    expect(wrapper).toHaveAttribute('data-variant', 'solid');
+    expect(wrapper).not.toHaveClass('opacity-0');
+    for (const button of screen.getAllByRole('button', { name: /^收录/ })) {
+      expect(button).toHaveClass('bg-primary', 'hover:bg-primary/90');
+      expect(button).not.toHaveClass('bg-primary/10');
+    }
+    expect(screen.getByRole('button', { name: '收录到…' })).toHaveClass('border-l-white/30');
+  });
+
+  it('「收录」收录到未归类并提示，按钮不再叫「收进资料库」', async () => {
+    renderPane();
+    expect(screen.queryByText(/收进资料库/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '收录' }));
+    await waitFor(() => expect(state.toast).toHaveBeenCalled());
+    expect(state.saveWithOrigin).toHaveBeenCalledWith('i1');
+    expect(state.toast.mock.calls[0][0]).toBe('已收录到「未归类」');
+    expect(handlers.onOpenSavedBook).not.toHaveBeenCalled();
+  });
+
+  it('⌄ →「收录到主题…」打开放进主题弹窗', async () => {
+    renderPane();
+    fireEvent.click(screen.getByRole('button', { name: '收录到…' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '收录到主题…' }));
+    expect(await screen.findByRole('dialog', { name: '放进主题' })).toHaveTextContent('book-1');
+  });
+
+  it('已收录：「✓ 已收录到 X」按归属显示，点了开资料页；面包屑、翻篇、忽略还在', () => {
+    state.items = [item({ status: 'saved', savedBookId: 'book-9' })];
+    state.index = {
+      byType: { question: [{ rel: 'questions/甲.md', title: '甲主题', bookIds: ['book-9'], linkNames: [] }] },
+      byRel: new Map([['questions/甲.md', { rel: 'questions/甲.md', title: '甲主题' }]]),
+    } as unknown as WikiIndex;
+    renderPane();
+    expect(screen.queryByRole('button', { name: '收录' })).not.toBeInTheDocument();
+    const tag = screen.getByRole('button', { name: /已收录到/ });
+    expect(tag).toHaveTextContent('已收录到 「甲主题」');
+    fireEvent.click(tag);
+    expect(handlers.onOpenBookSpace).toHaveBeenCalledWith('book-9');
+    expect(screen.getByRole('button', { name: '上一篇' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '忽略' })).toBeInTheDocument();
+    expect(screen.getAllByText('少数派').length).toBeGreaterThan(0);
+  });
+
+  it('收录菜单或放进主题弹窗开着时，j/k、←/→ 不翻篇、空格不滚正文；关掉之后恢复', async () => {
+    renderPane({ prevId: 'i0', nextId: 'i2' });
+    const pane = screen.getByRole('button', { name: '上一篇' }).closest('[tabindex="-1"]') as HTMLElement;
+    const press = (key: string) => fireEvent.keyDown(pane, { key });
+
+    fireEvent.click(screen.getByRole('button', { name: '收录到…' }));
+    await screen.findByRole('menuitem', { name: '收录到主题…' });
+    for (const key of ['j', 'k', 'ArrowRight', 'ArrowLeft']) press(key);
+    expect(press(' ')).toBe(false);
+    expect(handlers.onOpenItem).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('menuitem', { name: '收录到主题…' }));
+    await screen.findByRole('dialog', { name: '放进主题' });
+    await waitFor(() => expect(screen.queryByRole('menuitem', { name: '收录到主题…' })).not.toBeInTheDocument());
+    for (const key of ['j', 'k', 'ArrowRight', 'ArrowLeft']) press(key);
+    expect(press(' ')).toBe(false);
+    expect(handlers.onOpenItem).not.toHaveBeenCalled();
+
+    state.dialogClose();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '放进主题' })).not.toBeInTheDocument());
+    expect(press(' ')).toBe(true);
+    press('j');
+    expect(handlers.onOpenItem).toHaveBeenLastCalledWith('i2');
+    press('ArrowLeft');
+    expect(handlers.onOpenItem).toHaveBeenLastCalledWith('i0');
+  });
+});

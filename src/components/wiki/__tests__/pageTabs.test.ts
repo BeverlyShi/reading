@@ -12,6 +12,7 @@ import {
   activeTab, createTabsState, focusedTab, mainPane, tabsReducer,
   type TabsAction, type TabsState,
 } from '@/components/wiki/pageTabs';
+import { hydrateTabs, serializeTabs } from '@/components/wiki/pageTabsStorage';
 
 const MAIN = 'questions/久期是什么.md';
 const A = 'concepts/折现率.md';
@@ -263,5 +264,40 @@ describe('标签页状态机', () => {
     for (const pane of state.panes) {
       expect(pane.tabs.some(tab => tab.id === pane.activeId)).toBe(true);
     }
+  });
+});
+
+describe('打开即编辑（一次性意图）', () => {
+  it('open 带 editing：新开的标签记 startEditing；切到已开的标签也记上；不带就不记', () => {
+    const opened = start({ type: 'open', rel: A, editing: true }, { type: 'open', rel: B });
+    const tabA = opened.panes[0].tabs.find(tab => tab.rel === A)!;
+    const tabB = opened.panes[0].tabs.find(tab => tab.rel === B)!;
+    expect(tabA.startEditing).toBe(true);
+    expect(tabB).not.toHaveProperty('startEditing');
+
+    const again = run(opened, { type: 'open', rel: B, editing: true });
+    expect(focusedTab(again)?.rel).toBe(B);
+    expect(focusedTab(again)?.startEditing).toBe(true);
+    expect(rels(again)).toEqual([MAIN, A, B]);
+  });
+
+  it('clearStartEditing 擦掉意图；没有意图时原样返回', () => {
+    const opened = start({ type: 'open', rel: A, editing: true });
+    const cleared = run(opened, { type: 'clearStartEditing', tabId: idOf(opened, A) });
+    expect(cleared.panes[0].tabs.find(tab => tab.rel === A)).not.toHaveProperty('startEditing');
+    expect(tabsReducer(cleared, { type: 'clearStartEditing', tabId: idOf(cleared, A) })).toBe(cleared);
+  });
+
+  it('持久化与恢复都不带 startEditing；最近关闭栈重开也不带', () => {
+    const opened = start({ type: 'open', rel: A, editing: true });
+    const saved = serializeTabs(opened);
+    expect(JSON.stringify(saved)).not.toContain('startEditing');
+    const withIntent = { ...saved, panes: saved.panes.map(pane => ({ ...pane, tabs: pane.tabs.map(tab => ({ ...tab, startEditing: true })) })) };
+    const back = hydrateTabs(withIntent, MAIN, () => true)!;
+    expect(back.panes[0].tabs.some(tab => 'startEditing' in tab)).toBe(false);
+
+    const reopened = run(opened, { type: 'close', tabId: idOf(opened, A) }, { type: 'reopenClosed' });
+    expect(focusedTab(reopened)?.rel).toBe(A);
+    expect(focusedTab(reopened)).not.toHaveProperty('startEditing');
   });
 });

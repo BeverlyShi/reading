@@ -2,7 +2,7 @@
  * TabStrip — 一栏顶部的标签条（浏览器式标签页）
  *
  * 它是栏卡片的顶盖：38px 高、浅底、压一条底线，左边 ← → 按当前标签自己的历史走，中间是标签，
- * 分屏时右端多一个「关闭此栏」。尺寸全部照设计原型：标签 26px 高、圆角 8、字号 12、类型点 6、
+ * 分屏时右端多一个「关闭此栏」。尺寸全部照设计原型（views.css `.tabs .tab`）：标签 28px 高、最大宽 210、圆角 8、字号 12、类型点 6、
  * 间距 3；当前标签是白底 + 1px border + 一层极浅投影的小卡片，非当前标签透明底、文字六成灰、
  * 悬停才浮出底色与 ✕。
  *
@@ -31,14 +31,23 @@ import { insertIndex, type Pane, type PageTab } from './pageTabs';
 import type { TabDragState } from './useTabDrag';
 import { typeDotClass } from './wikiVisuals';
 
+/** 调用方自定的标签文案与类型点：主题工作区按「原文 · 书名」「概念 · 名称」这套规则起名 */
+export interface TabLabel {
+  title: string;
+  /** 类型点的完整类名；不给就不出点（研究笔记只有图钉） */
+  dot?: string;
+}
+
 export function TabStrip({
-  pane, index, mainTitle, drag, split, onActivate, onClose, onCloseOthers, onCloseRight,
+  pane, index, mainTitle, labelOf, drag, split, onActivate, onClose, onCloseOthers, onCloseRight,
   onTogglePin, onSplit, onOpenPage, onDragStart, onBack, onForward, onClosePane,
 }: {
   pane: Pane;
   index: WikiIndex;
   /** 宿主页标签（main）的标题由外壳给：输出页这类标题不在索引里的，只有调用方说了算 */
   mainTitle: string;
+  /** 给了就按它起标签名；返回 null 的标签退回页面标题 */
+  labelOf?: (tab: PageTab) => TabLabel | null;
   /** 正在拖的标签（任一栏）：本栏据此算让位 */
   drag: TabDragState | null;
   /** 已经分屏：右键菜单那一项从「在右侧分屏打开」变成「移到另一栏」 */
@@ -98,6 +107,7 @@ export function TabStrip({
               tab={tab}
               index={index}
               mainTitle={mainTitle}
+              labelOf={labelOf}
               pane={pane}
               position={i}
               split={split}
@@ -129,12 +139,13 @@ export function TabStrip({
 }
 
 function Tab({
-  tab, index, mainTitle, pane, position, active, split, divider, dragging, offset, animated,
+  tab, index, mainTitle, labelOf, pane, position, active, split, divider, dragging, offset, animated,
   onActivate, onClose, onCloseOthers, onCloseRight, onTogglePin, onSplit, onOpenPage, onDragStart,
 }: {
   tab: PageTab;
   index: WikiIndex;
   mainTitle: string;
+  labelOf?: (tab: PageTab) => TabLabel | null;
   pane: Pane;
   position: number;
   active: boolean;
@@ -156,7 +167,9 @@ function Tab({
   onDragStart: (e: React.PointerEvent) => void;
 }) {
   const page = index.byRel.get(tab.rel);
-  const title = tab.main ? mainTitle : page?.title ?? tab.rel;
+  const label = labelOf?.(tab) ?? null;
+  const title = label?.title ?? (tab.main ? mainTitle : page?.title ?? tab.rel);
+  const dot = label ? label.dot : page ? typeDotClass(page.type) : undefined;
   const hasRight = pane.tabs.slice(position + 1).some(item => !item.pinned);
 
   async function copyLink() {
@@ -184,8 +197,8 @@ function Tab({
           zIndex: dragging ? 20 : undefined,
         }}
         className={cn(
-          'group relative shrink basis-auto grow-0 min-w-0 max-w-[200px] h-[26px]',
-          'flex items-center gap-1.5 px-2 rounded-md text-[12px] cursor-default select-none border',
+          'group relative shrink basis-auto grow-0 min-w-0 max-w-[210px] h-7',
+          'flex items-center gap-1.5 pl-[9px] pr-[5px] rounded-md text-[12px] cursor-default select-none border',
           !dragging && 'transition-colors',
           active
             ? 'border-border bg-card text-foreground font-medium shadow-[0_1px_2px_rgba(30,41,80,0.08)]'
@@ -198,7 +211,7 @@ function Tab({
           tab.main && 'max-w-[160px]',
         )}
       >
-        {page && <span className={typeDotClass(page.type)} />}
+        {dot && <span className={dot} />}
         {(tab.main || tab.pinned) && (
           <Pin
             className="h-[11px] w-[11px] shrink-0 text-muted-foreground"

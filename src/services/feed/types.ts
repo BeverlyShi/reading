@@ -7,7 +7,7 @@
  */
 
 /**
- * 条目的一生：unseen（新到）→ seen（扫过一眼）→ saved（收进资料库）/ ignored（不要）；
+ * 条目的一生：unseen（新到）→ seen（扫过一眼）→ saved（已收录）/ ignored（不要）；
  * 14 天没处理的由调度器 sweep 成 archived，不再出现在收件箱里。
  */
 export type FeedItemStatus = 'unseen' | 'seen' | 'saved' | 'ignored' | 'archived';

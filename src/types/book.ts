@@ -35,7 +35,7 @@ export interface Book {
   topicId?: string | null;
   /** 归类来源（BEV-159）：'user' = 手动归类（钉住 📌，AI 不挪），'ai' = AI 自动归类 */
   topicSource?: TopicSource | null;
-  /** 首次打开时间（见迁移 v100）：null = 还没点开过，即「未读」，资料库要在这本上亮红点 */
+  /** 首次打开时间（见迁移 v100）：null = 还没点开过，即「未读」，资料列表与侧栏「未归类」要在这份上亮红点 */
   firstOpenedAt?: number | null;
 }
 

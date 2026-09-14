@@ -93,6 +93,7 @@ describe('saveToLibrary', () => {
     expect(feedIds).toEqual(['feed-1']);
     expect(saved).toEqual([{ itemId: 'item-1', bookId: 'book-1' }]);
     expect(result.bookId).toBe('book-1');
+    expect(result.created).toBe(true);
   });
 
   it('已收过的直接还旧账，不再导入一遍', async () => {
@@ -102,6 +103,7 @@ describe('saveToLibrary', () => {
     );
 
     expect(result.bookId).toBe('book-old');
+    expect(result.created).toBe(false);
     expect(sources).toEqual([]);
     expect(saved).toEqual([]);
   });
@@ -109,7 +111,7 @@ describe('saveToLibrary', () => {
   it('没有正文也没有原文链接的条目收不进来', async () => {
     const { deps } = makeDeps();
     await expect(saveToLibrary(makeItem({ link: null, contentHtml: null }), FEED, deps))
-      .rejects.toThrow('收不进资料库');
+      .rejects.toThrow('收录不了');
   });
 
   it('这篇早先已从别处导入过时认下已有那本', async () => {
@@ -121,6 +123,7 @@ describe('saveToLibrary', () => {
     });
 
     expect(result.bookId).toBe('book-existing');
+    expect(result.created).toBe(false);
     expect(saved).toEqual([{ itemId: 'item-1', bookId: 'book-existing' }]);
   });
 });

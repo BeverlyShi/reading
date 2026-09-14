@@ -8,7 +8,6 @@ import {
   conflictPages,
   formatMonthDay,
   formatMonthDayFromMs,
-  groupQuestionsByStatus,
   mergedFromEntries,
   preprocessWikiLinks,
   relatedConceptPages,
@@ -59,22 +58,6 @@ const FILES: Record<string, string> = {
 async function fixture(): Promise<WikiIndex> {
   return await buildWikiIndex(memoryPorts(FILES));
 }
-
-describe('groupQuestionsByStatus', () => {
-  it('固定三列顺序，按状态归类并各自计数', async () => {
-    const index = await fixture();
-    const columns = groupQuestionsByStatus(index.byType.question);
-    expect(columns.map(c => c.status)).toEqual(['未解答', '部分回答', '已回答']);
-    expect(columns.map(c => c.pages.length)).toEqual([2, 1, 1]);
-    expect(columns[1].pages[0].title).toBe('利率如何影响估值');
-  });
-
-  it('没有问题页时三列都在，只是空的', () => {
-    const columns = groupQuestionsByStatus([]);
-    expect(columns).toHaveLength(3);
-    expect(columns.every(c => c.pages.length === 0)).toBe(true);
-  });
-});
 
 describe('resolveName', () => {
   it('按名字找页，同类型优先', async () => {

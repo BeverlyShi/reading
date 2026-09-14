@@ -1,7 +1,7 @@
 /**
  * chatImportService.ts — 对话内导入的编排层（agent 工具 import_to_bookshelf 的执行体）
  *
- * 定位：**不重写导入**，只在书架那条既有管线（bookStore.importBooks → bookService.importBook）
+ * 定位：**不重写导入**，只在导入弹窗那条既有管线（bookStore.importBooks → bookService.importBook）
  * 外面套三件对话特有的事——
  *  1. 串行跑多条（决策 16），逐条聚合成「给模型看的结构化结果」；
  *  2. 导入完成立刻回话——导入不再自动分类，书一律落「未整理」，没有主题可等；超时转后台（决策 14）；

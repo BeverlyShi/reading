@@ -37,6 +37,8 @@ export interface PageTab {
   pinned: boolean;
   /** 宿主页标签：不能关、不能拖、永远是所在栏的第一个 */
   main?: true;
+  /** 一次性意图：卡片挂上后直接进编辑态（新建的概念 / 实体页），卡片消费后派 clearStartEditing 清掉；不持久化 */
+  startEditing?: true;
 }
 
 export interface Pane {
@@ -71,7 +73,7 @@ export type TabsAction =
   | { type: 'reset'; rel: string }
   /** 整份换掉：只给「从 localStorage 恢复」用，state 由 pageTabsStorage 的纯函数造好 */
   | { type: 'replace'; state: TabsState }
-  | { type: 'open'; rel: string; readOnly?: boolean; blockId?: string; background?: boolean; pane?: PaneId }
+  | { type: 'open'; rel: string; readOnly?: boolean; blockId?: string; background?: boolean; pane?: PaneId; editing?: boolean }
   /** 标签内跳转：截断 forward 段再压栈 */
   | { type: 'navigate'; tabId: string; rel: string; blockId?: string }
   | { type: 'activate'; pane: PaneId; tabId: string }
@@ -88,7 +90,9 @@ export type TabsAction =
   | { type: 'split'; tabId: string; side: PaneSide }
   | { type: 'closePane'; pane: PaneId }
   | { type: 'reopenClosed' }
-  | { type: 'clearAnchor' };
+  | { type: 'clearAnchor' }
+  /** 卡片已经按 startEditing 进了编辑态：把这条一次性意图擦掉 */
+  | { type: 'clearStartEditing'; tabId: string };
 
 /** 最近关闭栈上限：再多也没人找得回来，白占内存 */
 const CLOSED_LIMIT = 10;
@@ -241,6 +245,12 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
     case 'clearAnchor':
       return state.anchor ? { ...state, anchor: null } : state;
 
+    case 'clearStartEditing': {
+      const found = findTab(state, action.tabId);
+      if (!found?.tab.startEditing) return state;
+      return replaceTab(state, action.tabId, ({ startEditing: _, ...tab }) => tab);
+    }
+
     case 'open': {
       let seq = state.seq;
       let anchor = state.anchor;
@@ -248,7 +258,8 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       const existing = findByRel(state, action.rel);
       // 已经开着（任一栏）：切过去，不重复开；后台开则连切都不切
       if (existing) {
-        const next = { ...state, anchor, seq };
+        const base = { ...state, anchor, seq };
+        const next = action.editing ? replaceTab(base, existing.tab.id, tab => ({ ...tab, startEditing: true as const })) : base;
         return action.background ? next : normalize(activate(next, existing.pane.id, existing.tab.id));
       }
       const paneId = state.panes.some(pane => pane.id === action.pane) ? action.pane! : state.focusedPane;
@@ -259,6 +270,7 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
         cursor: 0,
         readOnly: !!action.readOnly,
         pinned: false,
+        ...(action.editing ? { startEditing: true as const } : {}),
       };
       const opened = replacePane({ ...state, anchor, seq }, paneId, pane => ({
         ...pane,
@@ -395,7 +407,9 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       // rel 可能已经被别的标签占了：那就只当是切过去
       const existing = findByRel(state, tab.rel);
       if (existing) return normalize(activate({ ...state, closed: rest }, existing.pane.id, existing.tab.id));
-      const revived: PageTab = { ...tab, id: `tab-${state.seq}` };
+      // 一次性意图不跟着复活：重开的标签按只读打开
+      const { startEditing: _, ...shape } = tab;
+      const revived: PageTab = { ...shape, id: `tab-${state.seq}` };
       const reopened = replacePane({ ...state, closed: rest, seq: state.seq + 1 }, state.focusedPane, pane => ({
         ...pane,
         tabs: insertTab(pane.tabs, revived),

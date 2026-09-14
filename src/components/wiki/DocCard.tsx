@@ -1,0 +1,196 @@
+/**
+ * DocCard — 主题工作区与资料页共用的文档卡片（照原型 pages.js 的 `P.pageBody`，views.css 的 `.doc-wrap .doc .doc-card`）。
+ *
+ * 外层白底，留白 24 / 28 / 110；卡片最大宽 760 居中，圆角 14、1px 描边，内边距 28 / 36 / 40。
+ * 卡片里只放页头与正文，不嵌标签条、局部关系图、文件路径头。这里是骨架与几块零件：
+ * 原文信息条、概念 / 实体页的共享横幅、页尾「出现在这些资料里」。
+ */
+
+import type { ReactNode, Ref } from 'react';
+import { ExternalLink, Pencil, Users } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { FORMAT_NAME, sourceHost } from '@/services/library/materialsFilter';
+import { formatMonthDayFromMs } from '@/services/wiki/pageView';
+import type { WikiPage } from '@/services/wiki/wikiIndex';
+import type { Book } from '@/types/book';
+import { useBookStore } from '@/stores/bookStore';
+import { Button } from '@/components/ui/button';
+import { FormatIcon, FormatTile, truncateTitle } from '@/components/topics/topicVisuals';
+
+/** .doc-wrap：滚动容器 */
+export const DOC_WRAP = 'h-full min-h-0 overflow-y-auto scrollbar-thin bg-background px-7 pt-6 pb-[110px]';
+/** .doc */
+export const DOC = 'mx-auto w-full max-w-[760px]';
+/** .doc-card */
+export const DOC_CARD = 'min-w-0 rounded-xl px-9 pt-7 pb-10 shadow-[0_0_0_1px_rgba(0,0,0,.07)]';
+/** .doc h1 */
+export const DOC_H1 = 'mb-2.5 text-xl leading-[1.35] font-bold break-words';
+/** .doc .meta */
+export const DOC_META = 'mb-5 flex flex-wrap items-center gap-1.5';
+/** .chip */
+export const CHIP = 'inline-flex h-[22px] max-w-[240px] shrink-0 items-center gap-[5px] rounded-full bg-muted px-2 text-[11px] whitespace-nowrap text-foreground/70';
+/** .chip.link */
+export const CHIP_LINK = cn(CHIP, 'cursor-pointer hover:bg-foreground/8 hover:text-foreground');
+/** .chip.brand */
+export const CHIP_BRAND = cn(CHIP, 'bg-primary/10 text-primary');
+
+/** 工作区里「原文」标签的哨兵 rel：`book:<id>`（阅读器正文标签同一套写法） */
+export const BOOK_TAB_PREFIX = 'book:';
+
+export function bookTabRel(bookId: string): string {
+  return `${BOOK_TAB_PREFIX}${bookId}`;
+}
+
+export function bookIdOfTabRel(rel: string): string | null {
+  return rel.startsWith(BOOK_TAB_PREFIX) ? rel.slice(BOOK_TAB_PREFIX.length) || null : null;
+}
+
+/**
+ * 文档卡片与工作区标签的标题：内容总结「内容总结 · 书名」、概念「概念 · 名称」、实体「实体 · 名称」，
+ * 其余用页面标题。max 只截书名（标签上用 16 字）。
+ */
+export function docTitle(page: WikiPage, books: Book[], max?: number): string {
+  const cut = (text: string) => (max ? truncateTitle(text, max) : text);
+  if (page.type === 'source') {
+    const book = page.bookId ? books.find(item => item.id === page.bookId) : undefined;
+    return `内容总结 · ${cut(book?.title ?? page.title)}`;
+  }
+  if (page.type === 'concept') return `概念 · ${page.title}`;
+  if (page.type === 'entity') return `实体 · ${page.title}`;
+  return page.title;
+}
+
+/** .doc-wrap > .doc > .doc-card；给了 label 卡片就是一个带名字的 article */
+export function DocCardFrame({ label, scrollRef, dataPeek, onFocusIn, children }: {
+  label?: string;
+  scrollRef?: Ref<HTMLDivElement>;
+  /** 测试与定位用的标记（同 ColumnFrame） */
+  dataPeek?: string;
+  /** 卡片内一有鼠标按下或焦点进来就认作聚焦 */
+  onFocusIn?: () => void;
+  children: ReactNode;
+}) {
+  const Card = label ? 'article' : 'div';
+  return (
+    <div ref={scrollRef} data-peek={dataPeek} onMouseDownCapture={onFocusIn} onFocusCapture={onFocusIn} className={DOC_WRAP}>
+      <div className={DOC}>
+        <Card aria-label={label} data-doc-card="" className={DOC_CARD}>{children}</Card>
+      </div>
+    </div>
+  );
+}
+
+/** 原文卡片的内容：资料信息条（.orig-bar）+「整屏阅读」+ 摘要 */
+export function BookOriginalBody({ book, onRead }: { book: Book; onRead: () => void }) {
+  const added = formatMonthDayFromMs(book.createdAt);
+  const subtitle = [sourceHost(book.sourceUrl), FORMAT_NAME[book.format] ?? '资料'].filter(Boolean).join(' · ');
+  return (
+    <>
+      <div className="mb-[22px] flex items-center gap-2.5 rounded-lg bg-muted px-3.5 py-3">
+        <FormatTile format={book.format} size="md" />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[13px] font-medium" title={book.title}>{book.title}</div>
+          <div className="truncate text-xs text-muted-foreground">
+            {subtitle}{added && ` · ${added}加入`}
+          </div>
+        </div>
+        <Button className="h-7 gap-1.5 rounded-md px-2.5 text-xs" onClick={onRead}>
+          整屏阅读<ExternalLink className="size-[13px]" />
+        </Button>
+      </div>
+      {book.aiSummary?.trim()
+        ? <p className="text-sm leading-[1.75] whitespace-pre-line text-foreground/85">{book.aiSummary}</p>
+        : <p className="text-sm leading-[1.75] text-muted-foreground">点「整屏阅读」打开原文</p>}
+    </>
+  );
+}
+
+/**
+ * 概念 / 实体页的共享横幅（.shared）：写明几个主题在用，默认只读；点「编辑」进暖色警示态（文案同样按人数分三种），「完成」退出。
+ */
+export function SharedKnowledgeBanner({ users, editing, bannerRef, onToggle, onOpenTopic }: {
+  /** 在用这一页的主题页 */
+  users: WikiPage[];
+  editing: boolean;
+  bannerRef?: Ref<HTMLDivElement>;
+  onToggle: () => void;
+  onOpenTopic: (rel: string) => void;
+}) {
+  const count = users.length;
+  const chips = users.map(topic => (
+    <button
+      key={topic.rel}
+      type="button"
+      title={topic.title}
+      onClick={() => onOpenTopic(topic.rel)}
+      className={cn(CHIP_LINK, 'bg-background')}
+    >
+      <span className="truncate">{truncateTitle(topic.title, 12)}</span>
+    </button>
+  ));
+  return (
+    <div
+      ref={bannerRef}
+      role="group"
+      aria-label="共享页"
+      data-editing={editing || undefined}
+      className={cn(
+        'mb-[18px] flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-xs leading-[1.55]',
+        editing
+          ? 'border-warning/35 bg-warning/10 text-[color-mix(in_srgb,var(--warning),black_55%)]'
+          : 'border-black/[0.06] bg-muted/70 text-foreground/75',
+      )}
+    >
+      {editing
+        ? <Pencil aria-hidden="true" className="size-4 shrink-0" />
+        : <Users aria-hidden="true" className="size-4 shrink-0" />}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+        {editing ? (
+          count > 1 ? (
+            <span>正在编辑共享页，改动会同步到这 <b className="font-semibold">{count} 个主题</b>：</span>
+          ) : count === 1 ? (
+            <span>正在编辑 · 目前只有 1 个主题在用：</span>
+          ) : (
+            <span>正在编辑 · 还没有主题在用这页</span>
+          )
+        ) : count > 1 ? (
+          <span>共享页 · <b className="font-semibold">{count} 个主题</b>在用：</span>
+        ) : count === 1 ? (
+          <span>目前只有 1 个主题在用：</span>
+        ) : (
+          <span>还没有主题在用</span>
+        )}
+        {chips}
+      </div>
+      {editing ? (
+        <Button className="h-7 shrink-0 rounded-md px-2.5 text-xs" onClick={onToggle}>完成</Button>
+      ) : (
+        <Button variant="outline" className="h-7 shrink-0 gap-1.5 rounded-md px-2.5 text-xs" onClick={onToggle}>
+          <Pencil className="size-[13px]" />编辑
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** 页尾「出现在这些资料里」（.backlinks）：书库里已经不在的资料不列 */
+export function KnowledgeBacklinks({ bookIds, onOpen }: { bookIds: string[]; onOpen: (bookId: string) => void }) {
+  const books = useBookStore(s => s.books);
+  const items = bookIds
+    .map(id => books.find(book => book.id === id))
+    .filter((book): book is Book => book !== undefined);
+  if (items.length === 0) return null;
+  return (
+    <div role="group" aria-label="出现在这些资料里" className="mt-[26px] border-t border-border pt-3.5">
+      <div className="mb-2 text-xs font-semibold text-muted-foreground">出现在这些资料里</div>
+      <div className="flex flex-wrap gap-1.5">
+        {items.map(book => (
+          <button key={book.id} type="button" title={book.title} onClick={() => onOpen(book.id)} className={CHIP_LINK}>
+            <FormatIcon format={book.format} className="size-[11px] shrink-0" />
+            <span className="truncate">{truncateTitle(book.title, 26)}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}

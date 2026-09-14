@@ -1,29 +1,30 @@
 /**
- * InboxList — 主区的条目流：白卡片里按「今天 / 昨天 / 更早」分组倒序排。
+ * InboxList — 主区的条目流：平铺，新 → 旧（照原型 feeds.js）。
  *
- * 按日期不按来源，因为用户的动机是「我关注的这些人今天发了什么」（PRD §3.2）；
  * 按来源看是左栏筛选器的事。三种态各有各的样子：拉取中给 Skeleton、没订阅源给空态、
- * 有源但今天没东西也要说一声，别留一张白卡片让人以为坏了。
+ * 有源但没东西也要说一声，别留一片白让人以为坏了。
+ *
+ * 两条收录路径与放进主题弹窗在这一层起一份（useCollectItem），各行只报「点了哪条」。
  */
+import { useMemo } from 'react';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Separator } from '@/components/ui/separator';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Button } from '@/components/ui/button';
 import { Settings2 } from 'lucide-react';
-import { groupItemsByDay } from '@/services/feed/groupByDay';
+import { sortItemsNewestFirst } from '@/services/feed/itemTime';
 import type { Feed, FeedItem } from '@/services/feed/types';
 import { InboxItemRow } from './InboxItemRow';
+import { useCollectItem, useSavedTopicLabel } from './CollectControls';
 
 function LoadingRows() {
   return (
-    <div className="space-y-4 px-3 py-3">
+    <div className="space-y-4 px-6 py-3">
       {[0, 1, 2].map(i => (
-        <div key={i} className="flex items-start gap-3">
-          <Skeleton className="size-6 shrink-0 rounded-md" />
+        <div key={i} className="flex items-center gap-3">
+          <Skeleton className="size-8 shrink-0 rounded-lg" />
           <div className="flex-1 space-y-2">
-            <Skeleton className="h-3 w-24" />
-            <Skeleton className="h-4 w-3/4" />
-            <Skeleton className="h-3 w-full" />
+            <Skeleton className="h-3.5 w-3/4" />
+            <Skeleton className="h-3 w-40" />
           </div>
         </div>
       ))}
@@ -31,14 +32,20 @@ function LoadingRows() {
   );
 }
 
-export function InboxList({ items, feeds, loading, onOpenItem, onOpenManager, onOpenBook }: {
+export function InboxList({ items, feeds, loading, onOpenItem, onOpenManager, onOpenBookSpace }: {
   items: FeedItem[];
   feeds: Feed[];
   loading: boolean;
   onOpenItem: (itemId: string) => void;
   onOpenManager: () => void;
-  onOpenBook: (bookId: string) => void;
+  /** 已收录标签：打开这份资料的资料页 */
+  onOpenBookSpace: (bookId: string) => void;
 }) {
+  const { busyId, collect, collectTo, dialog } = useCollectItem();
+  const savedLabel = useSavedTopicLabel();
+  const sorted = useMemo(() => sortItemsNewestFirst(items), [items]);
+  const feedById = useMemo(() => new Map(feeds.map(feed => [feed.id, feed])), [feeds]);
+
   if (loading && !items.length) return <LoadingRows />;
 
   if (!feeds.length) {
@@ -56,28 +63,26 @@ export function InboxList({ items, feeds, loading, onOpenItem, onOpenManager, on
     return <p className="px-6 py-10 text-sm text-muted-foreground">这里还没有新内容，下一轮拉取后再来看看。</p>;
   }
 
-  const groups = groupItemsByDay(items);
-  const feedById = new Map(feeds.map(feed => [feed.id, feed]));
-
   return (
-    <ScrollArea className="h-full min-h-0 flex-1">
-      <div className="px-1 py-2">
-        {groups.map((group, i) => (
-          <section key={group.key} aria-label={group.label}>
-            {i > 0 && <Separator className="my-3" />}
-            <h2 className="px-3 py-2 text-xs font-medium text-muted-foreground">{group.label}</h2>
-            {group.items.map(item => (
-              <InboxItemRow
-                key={item.id}
-                item={item}
-                feed={feedById.get(item.feedId)}
-                onOpen={onOpenItem}
-                onOpenBook={onOpenBook}
-              />
-            ))}
-          </section>
-        ))}
-      </div>
-    </ScrollArea>
+    <>
+      <ScrollArea className="h-full min-h-0 flex-1">
+        <div className="pb-6">
+          {sorted.map(item => (
+            <InboxItemRow
+              key={item.id}
+              item={item}
+              feed={feedById.get(item.feedId)}
+              savedLabel={savedLabel(item.savedBookId)}
+              busy={busyId === item.id}
+              onOpen={onOpenItem}
+              onCollect={id => void collect(id)}
+              onCollectTo={id => void collectTo(id)}
+              onOpenBookSpace={onOpenBookSpace}
+            />
+          ))}
+        </div>
+      </ScrollArea>
+      {dialog}
+    </>
   );
 }

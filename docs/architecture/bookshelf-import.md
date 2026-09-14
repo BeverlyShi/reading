@@ -1,14 +1,18 @@
-# 资料库、内容导入与学习主题
+# 资料、内容导入与学习主题
 
-> 最后核实：2026-09-08（Chrome YouTube 视频导入；主题两级引用菜单与实际引用资料按书名归组；主题资料支持多层目录拖拽与指定目录导入；资料库磨砂文件夹与书籍空间；保留平铺与加入时间排序）· 下方索引/分类历史段落未在本次逐节核实。
+> 最后核实：2026-09-13（主题书架合并：书架退役，导入默认落未归类，资料列表页、放进主题弹窗、`setBooksTopics`，订阅收录到未归类或主题，旧分组迁移）· 更早核实 2026-09-08（Chrome YouTube 视频导入；主题两级引用菜单与实际引用资料按书名归组；主题资料支持多层目录拖拽与指定目录导入；资料库磨砂文件夹与书籍空间；保留平铺与加入时间排序）· 下方索引/分类历史段落未在本次逐节核实。
 
 ## 在哪里
 
 | 文件 | 职责 |
 |---|---|
-| `src/pages/LibraryPage.tsx` | 全部资料以文件夹平铺；加入时间最新/最早排序；导入、打开空间、快速阅读、来源页、删除 |
-| `src/components/BookCard.tsx` + `src/components/library/FolderVisual.tsx` | Rare UI 磨砂文件夹与封面内页；主点击进入空间，阅读／来源／更多操作独立 |
-| `src/pages/BookSpacePage.tsx` | 书籍空间：左侧书名根目录及原文／来源／概念／实体，右侧现有 wiki 编辑器或原文入口 |
+| `src/pages/MaterialsPage.tsx` | 资料列表：未归类 / 全部资料两档；搜索、格式 / 主题筛选（只在全部）、加入时间排序、导入、批量放进主题 |
+| `src/components/materials/` | `LibraryFilters`（格式 / 主题筛选下拉与 chip）、`MaterialActions`（行与资料页的 ⋯ 动作）、`DeleteMaterialDialog`（删除确认，同时从各主题摘掉） |
+| `src/components/topics/AssignTopicsDialog.tsx` | 放进主题弹窗：搜索、按状态分组多选、新建主题；资料列表、资料页、订阅收录共用 |
+| `src/services/topics/setBooksTopics.ts` | 批量改主题页头 `book_ids`（放进 / 移出），移出时清 `materials.placements`；返回变化供撤销 |
+| `src/services/topics/legacyGroups.ts` | 旧 SQLite 分组 → 待研究主题的迁移与横幅标记 |
+| `src/pages/BookSpacePage.tsx` | 资料页：面包屑、所在主题 chip、左栏原文／内容总结／概念／实体，右侧文档卡片 |
+| `src/pages/InboxPage/CollectControls.tsx` | 订阅条目「收录 ⌄」与「已收录到 X」：收录到未归类 / 收录到主题 |
 | `src/services/wiki/bookKnowledge.ts` | 按 bookId 聚合全部来源与双向一跳概念／实体，按完整 rel 去重；空间、阅读侧栏与引用子菜单复用 |
 | `src/services/bookService.ts` | 书籍/主题/进度/统计的数据库读写；导入后触发 AI 归类 |
 | `src/services/parsers/` | 内容解析路由：EPUB / PDF / Article / Media（`getParser()`） |
@@ -43,16 +47,32 @@
 - **向量化**：`embeddingService`（SiliconFlow BAAI/bge-m3, 1024 维，代理转发）→ Rust 批量写 `chunk_embeddings`。失败静默，不阻塞主流程；`runBackfill` 后台补齐（BEV-44）。
 - **状态管理**：记在 `mm_book_status`（`bookAnalysisService`）；模块级 Set 防重（phase1Running、sweptBooks）。
 - **上下文注释的超时口径**（`contextAnnotationService`，2026-08-03）：该链路的 system 消息塞的是**整章全文**（≤30000 字 ≈ 6000+ prompt token），不是普通短 prompt——实测 deepseek-v4-flash 正常返回要 29.6~96s。故 `ANNOTATE_TIMEOUT_MS = 120s` 且传 `retryOnTimeout: false`（超时重发同一个大 prompt 只是把耗时和 token 成倍烧掉；失败的 chunk 仍是 `context_text IS NULL`，下轮触发原样重试）。原值 30s 压在正常耗时下沿，平时被 DeepSeek 的快响应掩盖，一旦上游变慢就大面积判失败——341 块的英文书 10 分钟只落 9 条注释。
-- **注释不会自愈**：注释跑在前端渲染进程，关掉 app 即中断，且重启后停在书架页**不会自动续跑**——必须命中上面三个触发点之一（重新导入 / 进主题工作台 / 打开阅读器）才继续。
+- **注释不会自愈**：注释跑在前端渲染进程，关掉 app 即中断，且重启后停在首页**不会自动续跑**——必须命中上面三个触发点之一（重新导入 / 进主题工作台 / 打开阅读器）才继续。
 
-## 资料库与学习主题
+## 资料与主题（主题书架合并，2026-09-13）
 
-- 资料库（内部仍为 `library` / `books`）始终展示全部 `books`，不按旧的 SQLite `topicId` 筛选；默认按 `createdAt` 从新到旧，可切换从旧到新。
-- 旧主题文件夹、拖动归组和书卡的“移动到主题”入口已移除；旧分组数据与原始资料仍保留，不做删除或迁移。
-- 首页仍是平铺网格（最小列宽 200px）；每份资料显示以标题命名的磨砂文件夹，封面作为内页，悬停／键盘聚焦时扇出。主点击进入书籍空间；阅读、来源页、复制书 ID、删除入口保留，删除仍需确认且失败显示错误。
-- 书籍空间仅投影现有资料关系，不创建磁盘文件夹或私有知识页。左侧保留原文与来源页／概念／实体分组，多来源全部可访问；默认首个来源，没有来源则显示原文入口。知识为空、未设根目录、索引加载／失败分别提示。右侧使用唯一的 `WikiPage` 编辑器，切换及离开前 flush；原文继续进现有阅读器，返回恢复空间选中页。
-- 阅读后右侧知识面板复用同一聚合函数，可旁开预览或打开完整页；详见 [阅读器](reader.md)。
-- 学习主题是 `questions/` 下的 TipTap 原生文档（`.tiptap.json`，逻辑 `.md` 身份兼容旧链接；旧 Markdown 打开后迁移并保留备份），与旧的书库分组是不同对象。主题资料可用多层文件夹独立整理，支持拖动单篇资料或携带子目录的文件夹到其他目录或根，从各层＋菜单导入的新资料进入资料库并关联到当前主题、指定文件夹；这里只提供导入与新建文件夹，撤下从资料库关联的选择区。正文 `[[` 可通过书名子菜单选择原书、来源、概念或实体，候选去重并支持直接搜索知识页。左栏按书名收录实际引用内容与导入原书，不自动带入全书来源；共享知识保持原页面身份，选择时的书籍上下文随引用节点保存。文件夹数据与主题原生文件共同保存，删除文件夹不删除原始资料。主题资料关联、阅读上下文及导入闭环见 [实施方案](../实施-主题学习工作台-20260908.md)。
+- **书架退役**：`LibraryPage`、书卡 / 磨砂文件夹（`BookCard`、`components/library/*`、`ui/book.tsx`）、资料库档位
+  `librarySectionStore` 全部删除。资料（内部仍是 `books`）在「全部资料」里看全量，在「未归类」里看不属于任何主题的那部分。
+- **归属口径**：一份资料属于哪些主题 = 主题页头 `book_ids` 并上正文 `[[book:…]]` 引用（`buildBookTopicIndex`），
+  可同时属于多个主题；未归类 = 在这张索引里没有条目的书。未读 = `firstOpenedAt == null`。
+- **导入默认落未归类**：文件 / 链接导入、浏览器扩展、插件、MCP `import_article` 都只落库，不写任何主题，也不催促整理。
+  从主题工作区资料栏「导入资料」进来的例外：导入成功的书写进该主题 `book_ids` 并归到发起的文件夹（App 持有导入事件队列）。
+- **资料列表页**：见上表 `MaterialsPage`。「全部」视图多一列「所在主题」chip（最多 2 个 + `+N`，没有写「未归类」）；
+  格式 / 主题筛选只在全部视图，「未归入主题」这一档随书架退役（未归类有自己的分段）。
+- **放进主题 / 移出**：`AssignTopicsDialog` 预先勾上「已同时包含全部选中资料」的主题，取消勾选 = 移出；确定后
+  `setBooksTopics` 每个主题读一次写一次、`markUserEdit`，全部写完刷新索引，toast 汇总并可撤销（只撤这次真的改了的项）。
+  正文里还 `[[book:]]` 引用着的书移出后仍算在主题里，toast 会说明。主题工作区的「从本主题移出」只解除关联，不删资料。
+- **删除资料**只在全部资料 / 资料页做：确认弹窗写明它还在几个主题里，删除时同时从各主题 `book_ids` 摘掉。
+- **订阅收录**：「收录」= `inboxStore.saveWithOrigin` 落库到未归类，toast「已收录到「未归类」」；只有这次新建了资料才带撤销，
+  且期间已被放进主题的不撤。「收录到主题…」先收录拿到 bookId 再开放进主题弹窗，取消弹窗资料就留在未归类。
+  已收录标签按 bookId 实时查归属：未归类 /「主题名前 10 字」/「「主题名」 等 N 个主题」。
+- **旧分组迁移**：旧 SQLite `topics` 表 + `books.topic_id` 不删不改（MCP 仍在读）。主题首页在存在非空分组时显示横幅，
+  迁移弹窗默认勾选非空分组，每组新建一个「未解答」（显示为待研究）主题、组内书写进 `book_ids`；与现有主题重名的跳过并在
+  toast 里说明，toast 可撤销。横幅「已迁移 / 以后再说」记在 localStorage `wenji.legacyGroups`（结构见 [data-model.md](data-model.md)）。
+- **资料页**（`BookSpacePage`）仅投影现有资料关系，不创建磁盘文件夹或私有知识页；右侧文档卡片里编辑内容总结 / 概念 / 实体，
+  切换及离开前 flush。阅读后右侧知识面板复用 `collectBookKnowledge`；详见 [阅读器](reader.md)。
+- **学习主题**是 `questions/` 下的 TipTap 原生文档（`.tiptap.json`，逻辑 `.md` 身份兼容旧链接），与旧书库分组是不同对象。
+  主题内的资料文件夹只是组织视图（`materials`），界面限两层，删除文件夹不删资料；接线见 [状态与导航](state-navigation.md)。
 
 ## 性能与安全加固（2026-07-04）
 

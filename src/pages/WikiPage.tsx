@@ -7,26 +7,54 @@
  *
  * 读-改-存-审那一整套在 useWikiDocument 里（预览栏共用同一只钩子），这一层只多两件事：
  * 源码模式（预览栏不给这个开关）与全局 dirty（wikiStore 的 dirty 是单值，只由主栏管）。
+ *
+ * 主题页是主题工作区（主题书架合并 · 批 4）：头部（状态、添加资料、新建产出、图钉、⋯）与左栏资料树的动作
+ * 都在这里——改状态、增删资料要走打开中文档的写入链路（setStatus / setBookIds / setMaterials），
+ * 否则会和自动保存打架；开关标签、切左栏借外壳给的 TopicWorkspace。
+ * 资料树里在某份资料下自建内容总结 / 概念 / 实体（批 7）也在这里：落盘 → 刷新 → 开标签（直接可写、光标进正文）
+ * → 左栏切回资料并高亮新行 → toast 撤销。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, useImperativeHandle, type ComponentProps, type Ref } from 'react';
 import { ChevronLeft, Code2, Eye } from 'lucide-react';
+import { toast } from 'sonner';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { pageTypeOf } from '@/services/wiki/wikiIndex';
+import type { QuestionStatus } from '@/services/wiki/frontmatter';
+import { referencedBookIds } from '@/services/wiki/bookReference';
+import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
+import { moveTopicMaterials } from '@/services/wiki/topicMaterials';
+import { deleteFile } from '@/services/wiki/wikiService';
+import { isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
+import {
+  createKnowledgePage, createSummaryPage, KNOWLEDGE_LABEL, linkKnowledgeToBook, treeFileTitles, unlinkKnowledgeFromBook,
+  type KnowledgeKind,
+} from '@/services/topics/createKnowledge';
+import { createTopicOutput } from '@/services/topics/createOutput';
+import { deleteTopicFiles, restoreTopicFiles } from '@/services/topics/deleteTopic';
+import { renameTopic } from '@/services/topics/renameTopic';
+import { exclusiveTopicBookIds, exclusiveTopicOutputs, topicMaterialBookIds } from '@/services/topics/topicStats';
 import { useBookStore } from '@/stores/bookStore';
+import { pinTopic, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
+import { discardWikiWrites } from '@/components/wiki/useWikiAutoSave';
 import { WikiEditor, type WikiEditorHandle } from '@/components/wiki/WikiEditor';
 import { WikiReadingView } from '@/components/wiki/WikiReadingView';
 import { useOpenPeekOrNavigate } from '@/components/wiki/peekContext';
 import { SAVE_LABEL, useWikiDocument } from '@/components/wiki/useWikiDocument';
+import type { TopicWorkspace } from '@/components/wiki/topicWorkspace';
+import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { cn } from '@/lib/utils';
 import { isMac } from '@/lib/platform';
 import { TopicMaterialsRail } from '@/components/wiki/TopicMaterialsRail';
 import { useTopicDraftIndex } from '@/components/wiki/useTopicDraftIndex';
-import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
-import { toast } from 'sonner';
-import { moveTopicMaterials } from '@/services/wiki/topicMaterials';
+import { AddMaterialsDialog } from '@/components/topics/AddMaterialsDialog';
+import { NewKnowledgeDialog, type NewKnowledgeTarget } from '@/components/topics/NewKnowledgeDialog';
+import { treeRowOf } from '@/components/topics/workspaceTree';
+import { DeleteTopicDialog, RenameTopicDialog } from '@/components/topics/TopicDialogs';
+import { TopicWorkspaceHeader } from '@/components/topics/TopicWorkspaceHeader';
+import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
 
 /**
  * 编辑器外面这一薄层只为拿到「开预览栏」：节点在 WikiPage 里构造，却渲染在 WikiPageShell 的
@@ -38,11 +66,24 @@ function EditorSlot({ onOpenPage, ...rest }: ComponentProps<typeof WikiEditor>) 
   return <WikiEditor {...rest} onOpenPage={openLink} />;
 }
 
+const NO_ENTRIES: never[] = [];
+
+/** rel → 文件名（去目录与 .md） */
+const fileTitleOf = (rel: string) => (rel.split('/').pop() ?? rel).replace(/\.md$/, '');
+
+/** 资料树里这份资料下对应这一页的那一行：同一页可能挂在几份资料下，只高亮刚建到的那份 */
+function flashMaterialRow(bookId: string, rel: string) {
+  flashElement(() => {
+    const material = [...document.querySelectorAll<HTMLElement>('[data-material]')].find(el => el.dataset.material === bookId);
+    return treeRowOf(rel, material ?? document);
+  });
+}
+
 export interface WikiPageNavigation {
   flush: () => Promise<boolean>;
 }
 
-export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook, onImport, importEvent, onImportConsumed }: {
+export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenPage, onOpenBook, onOpenBookSpace, onRenamed, onImport, importEvent, onImportConsumed }: {
   navigationRef?: Ref<WikiPageNavigation>;
   rel: string;
   onBack: () => void;
@@ -51,6 +92,10 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   onOpenPage: (rel: string) => void;
   /** 来源页背后的书：页头「回原文」与关系图上的书籍 chip 走它开整屏阅读页 */
   onOpenBook: (bookId: string) => void;
+  /** 资料页：主题资料「⋯」里的「资料页」、概念 / 实体页尾的资料 chip */
+  onOpenBookSpace?: (bookId: string) => void;
+  /** 主题在工作区里改了名：换到新路径 */
+  onRenamed?: (rel: string) => void;
   /** 主题工作台左栏导入入口；普通 wiki 页不使用 */
   onImport?: (folderId: string | null) => void;
   /** 当前主题发起的导入结果；由文档自身安全合并进 book_ids */
@@ -59,8 +104,10 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
 }) {
   const setDirty = useWikiStore(s => s.setDirty);
   const root = useWikiStore(s => s.root);
+  const refreshTree = useWikiStore(s => s.refreshTree);
+  const tree = useWikiStore(s => s.tree) ?? NO_ENTRIES;
   // 编辑器的 NodeView 要靠它认 `[[链接]]`：与阅读态同一份索引，两态判断口径一致
-  const { index } = useWikiIndex();
+  const { index, refresh: refreshIndex } = useWikiIndex();
   const names = useMemo(() => buildNameIndex(index), [index]);
 
   const doc = useWikiDocument(rel);
@@ -69,15 +116,26 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const page = index.byRel.get(rel);
   const books = useBookStore(state => state.books);
   const loadBooks = useBookStore(state => state.loadBooks);
-  // 应用默认从主题页启动，引用资料不能依赖用户先访问一次资料库。
-  useEffect(() => { void loadBooks().catch(() => toast.error('资料库读取失败，请重新打开主题重试')); }, [loadBooks]);
+  const pins = useTopicPinsStore(state => state.pins);
+  // 应用默认从主题页启动，引用资料不能依赖用户先访问一次资料列表。
+  useEffect(() => { void loadBooks().catch(() => toast.error('资料读取失败，请重新打开主题重试')); }, [loadBooks]);
   const displayIndex = useTopicDraftIndex(index, rel,
     page?.type === 'question' && !loading && !error && editable ? doc.fullText : null);
   const displayPage = displayIndex.byRel.get(rel);
   const topicBookIds = useMemo(() => displayPage?.bookIds ?? [], [displayPage?.bookIds]);
   const [source, setSource] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [knowledgeTarget, setKnowledgeTarget] = useState<NewKnowledgeTarget | null>(null);
+  const [knowledgeBusy, setKnowledgeBusy] = useState(false);
+  /** 正在建内容总结的资料：连点两下会各建一篇（第二篇撞名加「 2」），在建时不再触发 */
+  const summaryInFlight = useRef(new Set<string>());
   const editorRef = useRef<WikiEditorHandle>(null);
   const consumedImportIds = useRef(new Set<number>());
+  /** 外壳最近一次交出来的工作区能力：弹窗确认时要用它切左栏 */
+  const workspaceRef = useRef<TopicWorkspace | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -88,6 +146,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     const next = [...new Set(bookIds)];
     setBookIds(next);
   }, [setBookIds]);
+  // 撤销 toast 的回调可能在几秒后才触发：拿最新的草稿与写入口，免得用旧页头盖掉中间的改动
+  const latest = useRef({ doc, topicBookIds, materials, changeTopicBooks });
+  latest.current = { doc, topicBookIds, materials, changeTopicBooks };
 
   useEffect(() => {
     if (page?.type !== 'question' || loading || !!error || !editable || !root || importEvent?.root !== root || !importEvent || importEvent.rel !== rel || consumedImportIds.current.has(importEvent.id)) return;
@@ -119,12 +180,317 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     });
   }, [rebuildEditor]);
 
-  const openReferencedBook = (bookId: string) => {
+  /** 离开当前页的动作先把正文存掉；存失败就留下并提示 */
+  const afterFlush = (go: () => void, failure: string) => {
     void flush().then(ok => {
       if (!mounted.current || !root || useWikiStore.getState().root !== root) return;
-      if (ok) onOpenBook(bookId);
-      else toast.error('正文保存失败，请重试后阅读原文');
+      if (ok) go();
+      else toast.error(failure);
     });
+  };
+
+  const openReferencedBook = (bookId: string) => afterFlush(() => onOpenBook(bookId), '正文保存失败，请重试后阅读原文');
+  const openBookSpace = onOpenBookSpace
+    ? (bookId: string) => afterFlush(() => onOpenBookSpace(bookId), '正文保存失败，请重试后打开资料页')
+    : undefined;
+
+  // ── 主题工作区动作 ──
+
+  const refreshAll = async () => {
+    await refreshTree?.();
+    await refreshIndex?.();
+  };
+
+  const changeStatus = (status: QuestionStatus) => {
+    if (!displayPage) return;
+    const previous = (displayPage.status ?? '未解答') as QuestionStatus;
+    if (status === previous) return;
+    doc.setStatus(status);
+    toast(`「${truncateTitle(displayPage.title, 14)}」改为${STATUS_LABEL[status]}`, {
+      action: { label: '撤销', onClick: () => latest.current.doc.setStatus(previous) },
+    });
+  };
+
+  const pinned = !!root && (pins[root] ?? []).includes(rel);
+  const togglePin = () => {
+    if (!root || !displayPage) return;
+    if (pinned) unpinTopic(root, rel);
+    else pinTopic(root, rel, displayPage.title);
+  };
+
+  const addBooks = (bookIds: string[]) => {
+    const before = latest.current.topicBookIds;
+    const added = bookIds.filter(id => !before.includes(id));
+    setAdding(false);
+    if (added.length === 0) return;
+    changeTopicBooks([...before, ...added]);
+    toast(`已添加 ${added.length} 份资料`, {
+      action: {
+        label: '撤销',
+        onClick: () => {
+          const current = latest.current;
+          current.changeTopicBooks(current.topicBookIds.filter(id => !added.includes(id)));
+        },
+      },
+    });
+    workspaceRef.current?.revealMaterials();
+    flashElement(() => document.querySelector('[data-materials-group]'));
+  };
+
+  const removeBook = (bookId: string, workspace: TopicWorkspace) => {
+    if (!displayPage) return;
+    const { topicBookIds: currentIds, materials: currentMaterials } = latest.current;
+    const key = `book:${bookId}`;
+    const hadPlacement = Object.prototype.hasOwnProperty.call(currentMaterials.placements, key);
+    const placement = currentMaterials.placements[key] ?? null;
+    changeTopicBooks(currentIds.filter(id => id !== bookId));
+    if (hadPlacement) {
+      const placements = { ...currentMaterials.placements };
+      delete placements[key];
+      setMaterials({ ...currentMaterials, placements });
+    }
+    // 这份资料相关的标签一并关掉：原文、内容总结
+    const sourceRels = displayIndex.bookIdToSources.get(bookId) ?? [];
+    workspace.closeTabs(tabRel => tabRel === key || sourceRels.includes(tabRel));
+    const elsewhere = (buildBookTopicIndex(displayIndex).get(bookId) ?? []).some(topicRel => topicRel !== rel);
+    const referenced = referencedBookIds(displayPage.linkNames).includes(bookId);
+    toast(elsewhere || referenced ? '已移出本主题，资料还在其他主题和「全部资料」里' : '已移出本主题，资料回到了「未归类」', {
+      action: {
+        label: '撤销',
+        onClick: () => {
+          const current = latest.current;
+          current.changeTopicBooks([...current.topicBookIds, bookId]);
+          if (hadPlacement) {
+            const folderId = placement && current.materials.folders.some(folder => folder.id === placement) ? placement : null;
+            current.doc.setMaterials({ ...current.materials, placements: { ...current.materials.placements, [key]: folderId } });
+          }
+        },
+      },
+    });
+  };
+
+  const createOutput = async (workspace: TopicWorkspace) => {
+    if (!root || !displayPage) return;
+    const taken = [...index.byRel.keys(), ...(useWikiStore.getState().tree ?? []).map(entry => entry.relPath)];
+    try {
+      const outputRel = await createTopicOutput(root, displayPage.title, taken);
+      await refreshAll();
+      if (!mounted.current) return;
+      workspace.openPeek(outputRel);
+      workspace.revealMaterials();
+      toast('已新建产出，挂在这个主题的工作台里', {
+        action: {
+          label: '撤销',
+          onClick: () => {
+            workspace.closeTabs(tabRel => tabRel === outputRel);
+            void (async () => {
+              try {
+                // 关标签会触发卸载保存：先让这一页欠着的保存作废、在路上的写完，删掉之后才不会被写回来
+                await discardWikiWrites(root, outputRel);
+                await deleteFile(root, outputRel);
+                await refreshAll();
+              } catch (e) {
+                toast.error(e instanceof Error ? e.message : '撤销失败，请手动删除');
+              }
+            })();
+          },
+        },
+      });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '新建产出失败，请重试');
+    }
+  };
+
+  // ── 在资料下自建内容总结 / 概念 / 实体 ──
+
+  /** 起名查重的补充：文件树里有、索引里没有的文件名 */
+  const extraTitles = useMemo(() => treeFileTitles(tree, index.byRel), [tree, index]);
+
+  /** 新建的撤销，同新建产出：关标签 → 作废欠着的保存 → 删文件 → 刷新 */
+  const undoCreatedPage = (wikiRoot: string, pageRel: string, workspace: TopicWorkspace | null) => {
+    workspace?.closeTabs(tabRel => tabRel === pageRel);
+    void (async () => {
+      try {
+        await discardWikiWrites(wikiRoot, pageRel);
+        await deleteFile(wikiRoot, pageRel);
+        await refreshAll();
+      } catch {
+        toast.error('撤销失败，请手动删除');
+      }
+    })();
+  };
+
+  const createSummary = async (bookId: string, workspace: TopicWorkspace) => {
+    if (!root || summaryInFlight.current.has(bookId)) return;
+    const book = books.find(item => item.id === bookId);
+    if (!book) return;
+    const takenTitles = [
+      ...[...index.byRel.values()].map(item => item.title),
+      ...treeFileTitles(useWikiStore.getState().tree ?? []),
+    ];
+    summaryInFlight.current.add(bookId);
+    try {
+      const summaryRel = await createSummaryPage(root, { bookId, bookTitle: book.title, takenTitles });
+      await refreshAll();
+      if (!mounted.current) return;
+      workspace.openPeek(summaryRel, { editing: true });
+      workspace.revealMaterials();
+      flashMaterialRow(bookId, summaryRel);
+      toast(`已新建内容总结「${truncateTitle(fileTitleOf(summaryRel), 16)}」`, {
+        action: { label: '撤销', onClick: () => undoCreatedPage(root, summaryRel, workspace) },
+      });
+    } catch (e) {
+      toast.error(e instanceof Error && e.message ? e.message : '新建内容总结失败，请重试');
+    } finally {
+      summaryInFlight.current.delete(bookId);
+    }
+  };
+
+  const openNewKnowledge = (kind: KnowledgeKind, bookId: string) => {
+    const book = books.find(item => item.id === bookId);
+    if (!book) return;
+    setKnowledgeTarget({ kind, bookId, bookTitle: book.title });
+  };
+
+  const createKnowledge = async (name: string) => {
+    const target = knowledgeTarget;
+    if (!root || !target || knowledgeBusy) return;
+    const label = KNOWLEDGE_LABEL[target.kind];
+    setKnowledgeBusy(true);
+    try {
+      const pageRel = await createKnowledgePage(root, { kind: target.kind, name, bookId: target.bookId });
+      await refreshAll();
+      if (!mounted.current) return;
+      setKnowledgeTarget(null);
+      const workspace = workspaceRef.current;
+      workspace?.openPeek(pageRel, { editing: true });
+      workspace?.revealMaterials();
+      flashMaterialRow(target.bookId, pageRel);
+      toast(`已新建${label}「${truncateTitle(name, 12)}」，挂在这份资料下`, {
+        action: { label: '撤销', onClick: () => undoCreatedPage(root, pageRel, workspace) },
+      });
+    } catch (e) {
+      toast.error(e instanceof Error && e.message ? e.message : `新建${label}失败，请重试`);
+    } finally {
+      if (mounted.current) setKnowledgeBusy(false);
+    }
+  };
+
+  const attachKnowledge = async (pageRel: string) => {
+    const target = knowledgeTarget;
+    if (!root || !target || knowledgeBusy) return;
+    const label = KNOWLEDGE_LABEL[target.kind];
+    const title = index.byRel.get(pageRel)?.title ?? fileTitleOf(pageRel);
+    setKnowledgeBusy(true);
+    try {
+      const wrote = await linkKnowledgeToBook(root, pageRel, target.bookId);
+      await refreshAll();
+      if (!mounted.current) return;
+      setKnowledgeTarget(null);
+      workspaceRef.current?.openPeek(pageRel);
+      flashMaterialRow(target.bookId, pageRel);
+      if (wrote) {
+        toast(`已把${label}「${truncateTitle(title, 12)}」挂到这份资料下`, {
+          action: {
+            label: '撤销',
+            onClick: () => {
+              void (async () => {
+                try {
+                  await unlinkKnowledgeFromBook(root, pageRel, target.bookId);
+                  await refreshAll();
+                } catch (e) {
+                  toast.error(e instanceof Error && e.message ? e.message : '撤销失败，请重试');
+                }
+              })();
+            },
+          },
+        });
+      }
+    } catch (e) {
+      toast.error(e instanceof Error && e.message ? e.message : `挂到这份资料下失败，请重试`);
+    } finally {
+      if (mounted.current) setKnowledgeBusy(false);
+    }
+  };
+
+  const openKnowledge = (pageRel: string) => {
+    const target = knowledgeTarget;
+    setKnowledgeTarget(null);
+    workspaceRef.current?.openPeek(pageRel);
+    if (target) flashMaterialRow(target.bookId, pageRel);
+  };
+
+  const handleRename = async (title: string): Promise<string | null> => {
+    if (!root || !displayPage) return null;
+    if (title === displayPage.title) { setRenaming(false); return null; }
+    if (!isValidTopicTitle(title)) return TITLE_RULE_MESSAGE;
+    if (index.byType.question.some(item => item.rel !== rel && item.title === title)) return `已有同名主题「${title}」`;
+    if (!await flush()) return '正文保存失败，请重试后再改名';
+    try {
+      const next = await renameTopic(root, index, rel, title);
+      useTopicPinsStore.getState().renameRel(root, rel, next);
+      await refreshAll();
+      if (!mounted.current) return null;
+      setRenaming(false);
+      toast.success(`已重命名为「${truncateTitle(title, 14)}」`);
+      onRenamed?.(next);
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message : '重命名失败，请重试';
+    }
+  };
+
+  const deleteTarget = deleting && displayPage ? {
+    title: displayPage.title,
+    outputs: exclusiveTopicOutputs(index, rel).length,
+    materials: topicMaterialBookIds(displayPage, books).length,
+    exclusive: exclusiveTopicBookIds(displayPage, displayIndex, books).length,
+  } : null;
+
+  const confirmDelete = async () => {
+    if (!root || !displayPage || deleteBusy) return;
+    const title = displayPage.title;
+    setDeleteBusy(true);
+    try {
+      if (!await flush()) {
+        toast.error('正文保存失败，请重试后再删除');
+        return;
+      }
+      const pinsBefore = useTopicPinsStore.getState().pins[root] ?? [];
+      const pinAt = pinsBefore.indexOf(rel);
+      const backups = await deleteTopicFiles(root, index, rel);
+      useTopicPinsStore.getState().removeRel(root, rel);
+      await refreshAll();
+      toast(`已删除主题「${truncateTitle(title, 14)}」，资料都还在`, backups ? {
+        action: {
+          label: '撤销',
+          onClick: () => {
+            void (async () => {
+              try {
+                await restoreTopicFiles(root, backups);
+                if (pinAt !== -1) {
+                  const store = useTopicPinsStore.getState();
+                  store.pin(root, rel);
+                  store.move(root, rel, pinAt);
+                }
+                await useWikiStore.getState().refreshTree();
+                await refreshIndex?.();
+              } catch (e) {
+                toast.error(e instanceof Error ? e.message : '恢复失败');
+              }
+            })();
+          },
+        },
+      } : undefined);
+      if (!mounted.current) return;
+      setDeleting(false);
+      onOpenTopicsRoot?.();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '删除主题失败，请重试');
+      await refreshAll().catch(() => {});
+    } finally {
+      if (mounted.current) setDeleteBusy(false);
+    }
   };
 
   const editor = (
@@ -144,6 +510,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       onSuggestingChange={doc.setSuggesting}
     />
   );
+
+  const isTopic = displayPage?.type === 'question';
+  const organizable = editable && !loading && !error;
 
   return (
     <div className="flex flex-col h-full bg-background">
@@ -209,58 +578,94 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             content={content}
             onOpenPage={onOpenPage}
             onOpenBook={openReferencedBook}
+            onOpenBookSpace={openBookSpace}
+            onFlush={flush}
             review={review}
             editor={editable ? editor : undefined}
-            breadcrumb={page?.type === 'question' && onOpenTopicsRoot ? (
-              <Breadcrumb aria-label="主题导航" className="mb-3">
-                <BreadcrumbList className="flex-nowrap">
-                  <BreadcrumbItem className="shrink-0">
-                    <BreadcrumbLink
-                      render={<button type="button" />}
-                      className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      onClick={() => {
-                        void flush().then(ok => {
-                          if (!mounted.current || !root || useWikiStore.getState().root !== root) return;
-                          if (ok) onOpenTopicsRoot();
-                          else toast.error('正文保存失败，请重试后返回主题');
-                        });
-                      }}
-                    >
-                      主题
-                    </BreadcrumbLink>
-                  </BreadcrumbItem>
-                  <BreadcrumbSeparator />
-                  <BreadcrumbItem className="min-w-0">
-                    <BreadcrumbPage className="truncate" title={page.title}>{page.title}</BreadcrumbPage>
-                  </BreadcrumbItem>
-                </BreadcrumbList>
-              </Breadcrumb>
-            ) : undefined}
-            left={displayPage?.type === 'question' ? (openLink, focusedRel) => (
-              <TopicMaterialsRail
-                page={displayPage}
-                index={displayIndex}
-                bookIds={topicBookIds}
-                focusedRel={focusedRel}
-                materials={materials}
-                onChangeMaterials={setMaterials}
-                disabled={!editable || loading || !!error}
-                onChangeBookIds={changeTopicBooks}
-                onOpenBook={bookId => {
-                  void flush().then(ok => {
-                    if (!mounted.current || !root || useWikiStore.getState().root !== root) return;
-                    if (ok) onOpenBook(bookId);
-                    else toast.error('正文保存失败，请重试后阅读原文');
-                  });
-                }}
-                onOpenPage={openLink}
-                onInsertLink={target => editorRef.current?.insertWikiLink(target)}
-                onImport={onImport}
-              />
-            ) : undefined}
+            head={isTopic ? workspace => {
+              workspaceRef.current = workspace;
+              return (
+                <TopicWorkspaceHeader
+                  title={displayPage.title}
+                  status={(displayPage.status ?? '未解答') as QuestionStatus}
+                  pinned={pinned}
+                  outlineOpen={workspace.outlineOpen}
+                  editable={organizable}
+                  onOpenTopicsRoot={() => afterFlush(() => onOpenTopicsRoot?.(), '正文保存失败，请重试后返回主题')}
+                  onToggleOutline={workspace.toggleOutline}
+                  onSetStatus={changeStatus}
+                  onAddMaterial={() => setAdding(true)}
+                  onNewOutput={() => void createOutput(workspace)}
+                  onTogglePin={togglePin}
+                  onRename={() => setRenaming(true)}
+                  onDelete={() => setDeleting(true)}
+                />
+              );
+            } : undefined}
+            left={isTopic ? (openLink, focusedRel, workspace) => {
+              workspaceRef.current = workspace;
+              return (
+                <TopicMaterialsRail
+                  page={displayPage}
+                  index={displayIndex}
+                  bookIds={topicBookIds}
+                  focusedRel={focusedRel}
+                  materials={materials}
+                  onChangeMaterials={setMaterials}
+                  disabled={!organizable}
+                  onOpenPage={openLink}
+                  onOpenNote={workspace.openNote}
+                  onNewOutput={() => void createOutput(workspace)}
+                  onAddExisting={() => setAdding(true)}
+                  onImport={onImport}
+                  onInsertLink={target => editorRef.current?.insertWikiLink(target)}
+                  onOpenMaterialPage={openBookSpace}
+                  onOpenTopic={onOpenPage}
+                  onRemoveBook={bookId => removeBook(bookId, workspace)}
+                  onNewSummary={root ? bookId => void createSummary(bookId, workspace) : undefined}
+                  onNewKnowledge={root ? openNewKnowledge : undefined}
+                />
+              );
+            } : undefined}
           />
         )}
       </div>
+
+      {isTopic && (
+        <>
+          <AddMaterialsDialog
+            open={adding}
+            topicTitle={displayPage.title}
+            topicRel={rel}
+            existingBookIds={[...new Set([...topicBookIds, ...referencedBookIds(displayPage.linkNames)])]}
+            index={displayIndex}
+            onOpenChange={setAdding}
+            onImport={() => { setAdding(false); onImport?.(null); }}
+            onConfirm={addBooks}
+          />
+          <RenameTopicDialog
+            title={renaming ? displayPage.title : null}
+            onOpenChange={open => { if (!open) setRenaming(false); }}
+            onRename={handleRename}
+          />
+          <NewKnowledgeDialog
+            target={knowledgeTarget}
+            index={displayIndex}
+            extraTitles={extraTitles}
+            busy={knowledgeBusy}
+            onCancel={() => setKnowledgeTarget(null)}
+            onCreate={name => void createKnowledge(name)}
+            onAttach={pageRel => void attachKnowledge(pageRel)}
+            onOpen={openKnowledge}
+          />
+          <DeleteTopicDialog
+            target={deleteTarget}
+            busy={deleteBusy}
+            onOpenChange={open => { if (!open) setDeleting(false); }}
+            onConfirm={() => void confirmDelete()}
+          />
+        </>
+      )}
     </div>
   );
 }

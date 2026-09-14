@@ -65,7 +65,7 @@ export async function handleExtensionImport(raw: unknown): Promise<ExtensionImpo
   const existing = await findBookBySourceUrl(payload.url);
 
   if (!existing) {
-    // 新建：整条链路由 importBooks 负责（落库 → 进书架「未整理」），此处不旁路
+    // 新建：整条链路由 importBooks 负责（落库 → 进「未归类」），此处不旁路
     const [result] = await useBookStore.getState().importBooks([
       { type: 'extension', path: payload.url, extensionPayload: payload },
     ]);

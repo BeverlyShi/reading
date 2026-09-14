@@ -1,15 +1,15 @@
 /**
- * InboxSidebar — 左栏订阅源筛选器。
+ * InboxSidebar — 左栏订阅源筛选器（照原型 feeds.js 的 `.feeds-left`）。
  *
  * 它只是筛选器，不是导航：点一个源只改主区的过滤条件，不换页（PRD §3.2）。
- * 用 shadcn Sidebar 的 Group/Menu/MenuButton 拼，选中态是浅灰底深字；右侧不报数字，
- * 只有一颗红点说「这个源还有没看的」——收件箱是流水不是账本，看数字容易被逼着清零。
+ * 顶上「订阅」标题行带「+」添加来源；「全部条目」报总条数，「已关注」下面一源一行。
+ * 源行右侧不报数字，只有一颗红点说「这个源还有没看的」——收件箱是流水不是账本，看数字容易被逼着清零。
  *
  * 每行的三点菜单（悬停出现，选中的那行常显）把「清未看 / 改频率 / 暂停 / 取消关注」
  * 就地做完，不必绕去管理页。
  */
 import { useState } from 'react';
-import { Check, Inbox, MoreHorizontal, Settings2, Trash2 } from 'lucide-react';
+import { Check, Inbox, MoreHorizontal, Plus, Rss, Settings2, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import {
@@ -20,15 +20,17 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import {
-  SidebarGroup, SidebarGroupContent,
   SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem,
 } from '@/components/ui/sidebar';
 import { cn } from '@/lib/utils';
 import { useInboxStore } from '@/stores/inboxStore';
 import type { Feed } from '@/services/feed/types';
-import { FeedAvatar } from './InboxItemRow';
 import { INTERVALS } from './FeedManagerPane';
 import { DeleteFeedDialog } from './DeleteFeedDialog';
+
+/** .feed：高 32、左右各让 8px、13px 字 */
+const ROW_ITEM = 'mx-2 my-px';
+const ROW_BUTTON = 'h-8 gap-2 px-2.5 text-[13px]';
 
 /**
  * 一行一个源：本体是筛选按钮，右边挂三点菜单与红点。
@@ -51,14 +53,14 @@ function FeedRow({ feed, active, hasUnseen, onSelect, onDelete }: {
   const lit = active || menuOpen || settingsOpen;
 
   return (
-    <SidebarMenuItem>
+    <SidebarMenuItem className={ROW_ITEM}>
       <SidebarMenuButton
         isActive={active}
         onClick={onSelect}
         title={feed.title}
-        className={cn(lit && 'bg-sidebar-accent text-sidebar-accent-foreground')}
+        className={cn(ROW_BUTTON, lit && 'bg-sidebar-accent text-sidebar-accent-foreground')}
       >
-        <FeedAvatar feed={feed} className="size-4 rounded-sm text-[9px]" />
+        <Rss aria-hidden="true" className="size-3.5! text-muted-foreground" />
         <span className={cn('truncate', feed.failCount >= 3 && 'text-destructive')}>{feed.title}</span>
       </SidebarMenuButton>
       {hasUnseen && (
@@ -127,8 +129,10 @@ function FeedRow({ feed, active, hasUnseen, onSelect, onDelete }: {
   );
 }
 
-export function InboxSidebar({ feeds, unseenIds, selectedFeedId, managerActive, onSelect, onOpenManager }: {
+export function InboxSidebar({ feeds, totalCount, unseenIds, selectedFeedId, managerActive, onSelect, onOpenManager, onAddSource }: {
   feeds: Feed[];
+  /** 「全部条目」右边的总条数 */
+  totalCount: number;
   /** 还有未看条目的源（红点看它）。 */
   unseenIds: Set<string>;
   /** 管理视图下不给（undefined = 一项都不高亮，选中态归「管理订阅源」）。 */
@@ -136,39 +140,54 @@ export function InboxSidebar({ feeds, unseenIds, selectedFeedId, managerActive, 
   managerActive?: boolean;
   onSelect: (feedId: string | null) => void;
   onOpenManager: () => void;
+  /** 标题行的「+」：添加来源弹窗 */
+  onAddSource: () => void;
 }) {
   const [pendingDelete, setPendingDelete] = useState<Feed | null>(null);
 
   return (
     <aside aria-label="订阅源" className="flex h-full w-[248px] shrink-0 flex-col border-r border-border/40 bg-sidebar max-sm:h-auto max-sm:max-h-[40%] max-sm:w-full max-sm:border-r-0 max-sm:border-b">
-      {/* 第一项的顶要跟右栏标题行的顶齐平（那边是 pt-4 = 16px，见 index.tsx）：
-          这边 pt-2 加上 SidebarGroup 自带的 p-2，正好也是 16px */}
-      <ScrollArea className="min-h-0 flex-1 px-1 pt-2">
-        <SidebarGroup>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={selectedFeedId === null}
-                  onClick={() => onSelect(null)}
-                >
-                  <Inbox className="text-muted-foreground" />
-                  <span className="truncate">全部</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              {feeds.map(feed => (
-                <FeedRow
-                  key={feed.id}
-                  feed={feed}
-                  active={selectedFeedId === feed.id}
-                  hasUnseen={unseenIds.has(feed.id)}
-                  onSelect={() => onSelect(feed.id)}
-                  onDelete={setPendingDelete}
-                />
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+      <div className="flex shrink-0 items-center gap-2 pt-4 pr-3 pb-2.5 pl-[18px]">
+        <h2 className="text-base font-semibold">订阅</h2>
+        <span className="flex-1" />
+        {/* .icon-btn：28px、无边框、muted，悬停浅底字变深 */}
+        <button
+          type="button"
+          title="添加来源"
+          aria-label="添加来源"
+          onClick={onAddSource}
+          className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <Plus className="size-[15px]" />
+        </button>
+      </div>
+      <ScrollArea className="min-h-0 flex-1">
+        <SidebarMenu className="gap-0">
+          <SidebarMenuItem className={ROW_ITEM}>
+            <SidebarMenuButton
+              isActive={selectedFeedId === null}
+              onClick={() => onSelect(null)}
+              className={ROW_BUTTON}
+            >
+              <Inbox aria-hidden="true" className="size-[15px]! text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate">全部条目</span>
+              <span className="text-[11px] text-muted-foreground tabular-nums">{totalCount}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+        <div className="px-[18px] pt-3 pb-1 text-[11px] text-muted-foreground">已关注</div>
+        <SidebarMenu aria-label="已关注" className="gap-0">
+          {feeds.map(feed => (
+            <FeedRow
+              key={feed.id}
+              feed={feed}
+              active={selectedFeedId === feed.id}
+              hasUnseen={unseenIds.has(feed.id)}
+              onSelect={() => onSelect(feed.id)}
+              onDelete={setPendingDelete}
+            />
+          ))}
+        </SidebarMenu>
       </ScrollArea>
       <div className="shrink-0 border-t border-border/40 p-2">
         <Button

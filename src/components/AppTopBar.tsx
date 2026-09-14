@@ -1,11 +1,11 @@
 /**
- * AppTopBar — 资料库/阅读这条流程的常驻统一顶栏
+ * AppTopBar — 阅读流程的常驻统一顶栏
  *
- * 资料库与阅读页共用这一个顶栏 DOM（挂在 App 上，切页不重建），所以「‹ 资料库 / 书名」
+ * 各阅读页共用这一个顶栏 DOM（挂在 App 上，切页不重建），所以面包屑
  * 几段在切页时原地不动——位置稳定是结构保证，不靠两处样式对齐。
  *
  * 左边面包屑由导航状态（scene + bookId）直接算；右边动作区是一块空槽，
- * 由当前页面 portal 进来（资料库注入排序/导入，EPUB 注入目录与设置，见 appTopBarStore）。
+ * 由当前页面 portal 进来（EPUB 注入目录与设置，见 appTopBarStore）。
  */
 
 import { useCallback, useMemo } from 'react';
@@ -18,15 +18,16 @@ export function AppTopBar({
   scene,
   bookId,
   onBack,
-  onOpenLibraryRoot,
+  onOpenAllMaterials,
 }: {
-  /** 停在哪一屏：资料库或阅读 */
+  /** 停在哪一屏：资料列表或阅读 */
   scene: 'library' | 'reader';
   /** scene = reader 时的当前这本书 */
   bookId?: string;
-  /** 返回钮：阅读弹栈回来时那一屏；资料库页由调用方决定是否提供 */
+  /** 返回钮：阅读弹栈回来时那一屏；资料列表由调用方决定是否提供 */
   onBack?: () => void;
-  onOpenLibraryRoot: () => void;
+  /** 面包屑「全部资料」：跳到全部资料那一层 */
+  onOpenAllMaterials: () => void;
 }) {
   const book = useBookStore(s => (bookId ? s.books.find(b => b.id === bookId) : undefined));
   const immersive = useAppTopBarStore(s => s.immersive);
@@ -35,12 +36,12 @@ export function AppTopBar({
   const items = useMemo<BreadcrumbItem[]>(() => {
     if (scene === 'reader') {
       return [
-        { label: '资料库', onClick: onOpenLibraryRoot },
+        { label: '全部资料', onClick: onOpenAllMaterials },
         { label: book?.title ?? '阅读' },
       ];
     }
-    return [{ label: '资料库' }];
-  }, [scene, book?.title, onOpenLibraryRoot]);
+    return [{ label: '全部资料' }];
+  }, [scene, book?.title, onOpenAllMaterials]);
 
   const slotRef = useCallback((el: HTMLDivElement | null) => { setActionsSlot(el); }, [setActionsSlot]);
 

@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useWikiAutoSave } from '../useWikiAutoSave';
+import { discardWikiWrites, useWikiAutoSave } from '../useWikiAutoSave';
 
 const { writeFile, commitWiki, markUserEdit } = vi.hoisted(() => ({
   writeFile: vi.fn(), commitWiki: vi.fn(), markUserEdit: vi.fn(),
@@ -59,5 +59,67 @@ describe('地图打开前保存输出草稿', () => {
     await act(async () => { fail(new Error('write failed')); });
     await act(async () => { expect(await result.current.flush()).toBe(true); });
     expect(writeFile).toHaveBeenLastCalledWith('/wiki', '输出/草稿.md', '继续编辑后的正文', { commit: false });
+  });
+});
+
+describe('删文件前作废欠着的保存', () => {
+  const files = new Map<string, string>();
+  beforeEach(() => {
+    vi.useFakeTimers();
+    files.clear();
+    writeFile.mockReset().mockImplementation(async (_root: string, rel: string, text: string) => { files.set(rel, text); });
+    commitWiki.mockReset().mockResolvedValue(undefined);
+    markUserEdit.mockReset().mockResolvedValue(undefined);
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const setup = (rel = '输出/未命名产出.md') => renderHook(({ text }) => useWikiAutoSave({
+    root: '/wiki', rel, text, baseline: '[[主题]]\n\n', enabled: true, onSaved: vi.fn(),
+  }), { initialProps: { text: '[[主题]]\n\n' } });
+
+  it('新产出里刚打完字就撤销：作废后删文件，关标签的卸载保存与后续输入都不会把文件写回来', async () => {
+    files.set('输出/未命名产出.md', '[[主题]]\n\n');
+    const { rerender, unmount, result } = setup();
+    rerender({ text: '[[主题]]\n\n刚打的字' });
+
+    await act(async () => {
+      const discarding = discardWikiWrites('/wiki', '输出/未命名产出.md');
+      files.delete('输出/未命名产出.md');
+      await discarding;
+    });
+    rerender({ text: '[[主题]]\n\n又打了几个字' });
+    await act(async () => { vi.advanceTimersByTime(800); });
+    await act(async () => { expect(await result.current.flush()).toBe(true); });
+    unmount();
+    await act(async () => { await Promise.resolve(); });
+
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(files.has('输出/未命名产出.md')).toBe(false);
+  });
+
+  it('已经发出去的写盘等它落完才 resolve；别的页不受影响', async () => {
+    let finish!: () => void;
+    writeFile.mockImplementationOnce((_root: string, rel: string, text: string) => new Promise<void>(resolve => {
+      finish = () => { files.set(rel, text); resolve(); };
+    }));
+    const { rerender } = setup();
+    const other = setup('输出/另一篇.md');
+    rerender({ text: '在路上的一版' });
+    await act(async () => { vi.advanceTimersByTime(800); });
+    expect(writeFile).toHaveBeenCalledTimes(1);
+
+    let settled = false;
+    let discarding!: Promise<void>;
+    await act(async () => {
+      discarding = discardWikiWrites('/wiki', '输出/未命名产出.md').then(() => { settled = true; });
+      await Promise.resolve();
+    });
+    expect(settled).toBe(false);
+    await act(async () => { finish(); await discarding; });
+    expect(settled).toBe(true);
+
+    other.rerender({ text: '另一篇照常保存' });
+    await act(async () => { vi.advanceTimersByTime(800); });
+    expect(writeFile).toHaveBeenLastCalledWith('/wiki', '输出/另一篇.md', '另一篇照常保存', { commit: false });
   });
 });

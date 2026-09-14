@@ -7,6 +7,12 @@ import { buildWikiIndex, emptyWikiIndex, updateWikiIndexPage, type WikiIndex, ty
 import { useWikiStore } from '@/stores/wikiStore';
 import type { WikiEntry } from '@/services/wiki/wikiService';
 
+const toast = vi.hoisted(() => vi.fn());
+vi.mock('sonner', async importOriginal => {
+  const actual = await importOriginal<typeof import('sonner')>();
+  return { ...actual, toast: Object.assign(toast, { error: vi.fn(), success: vi.fn() }) };
+});
+
 // 索引与归属由测试直接喂，不走 store（store 会去碰 Tauri 命令）
 const state = vi.hoisted(() => ({
   index: null as unknown as WikiIndex,
@@ -181,7 +187,7 @@ describe('WikiReadingView', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('利率如何影响估值');
     expect(screen.getByText('8月3日创建')).toBeTruthy();
     expect(screen.getByText(/合并自/)).toBeTruthy();
-    expect(screen.queryByText('正在学习')).not.toBeInTheDocument();
+    expect(screen.queryByText('研究中')).not.toBeInTheDocument();
     expect(screen.getByText('相关概念')).toBeTruthy();
     expect(screen.getByText('局部关系图')).toBeTruthy();
     // 同名的还有正文里那条链接，这里点右栏的 chip
@@ -235,10 +241,10 @@ describe('WikiReadingView', () => {
     expect(screen.queryByText('素材')).toBeNull();
   });
 
-  it('来源页：书已不在资料库时「回原文」退成灰态文字', async () => {
+  it('来源页：书已不在全部资料中时「回原文」退成灰态文字', async () => {
     books.getBookDigests.mockResolvedValue([]);
     open('sources/某本书.md');
-    expect(await screen.findByText('原文已不在资料库')).toBeTruthy();
+    expect(await screen.findByText('原文已不在全部资料中')).toBeTruthy();
     expect(screen.queryByText(/回原文/)).toBeNull();
   });
 
@@ -437,6 +443,60 @@ describe('WikiReadingView', () => {
       const rel = 'questions/利率如何影响估值.md';
       render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
       expect(screen.getByText('被 1 篇输出引用')).toBeTruthy();
+    });
+  });
+
+  describe('共享页（独立打开的概念 / 实体页）', () => {
+    function SharedHarness({ rel, onFlush }: { rel: string; onFlush?: () => Promise<boolean> }) {
+      const review = usePageReview(rel, FILES[rel], state.index.byRel.get(rel)?.type);
+      return (
+        <WikiReadingView
+          rel={rel}
+          content={FILES[rel]}
+          onOpenPage={vi.fn()}
+          onOpenBook={vi.fn()}
+          onFlush={onFlush}
+          review={review}
+          editor={<div data-testid="live-editor" />}
+        />
+      );
+    }
+
+    it('概念页顶部出共享横幅：人数与主题 chip；默认只读，点「编辑」才挂编辑器，「完成」先存再退出', async () => {
+      const onFlush = vi.fn(async () => true);
+      render(<SharedHarness rel="concepts/折现率.md" onFlush={onFlush} />);
+      const banner = screen.getByRole('group', { name: '共享页' });
+      expect(banner).toHaveTextContent('目前只有 1 个主题在用：');
+      expect(within(banner).getByRole('button', { name: '利率如何影响估值' })).toBeInTheDocument();
+      expect(screen.queryByTestId('live-editor')).toBeNull();
+
+      fireEvent.click(within(banner).getByRole('button', { name: '编辑' }));
+      expect(banner).toHaveAttribute('data-editing', 'true');
+      expect(banner).toHaveTextContent('正在编辑 · 目前只有 1 个主题在用：');
+      expect(screen.getByTestId('live-editor')).toBeTruthy();
+
+      fireEvent.click(within(banner).getByRole('button', { name: '完成' }));
+      await waitFor(() => expect(screen.queryByTestId('live-editor')).toBeNull());
+      expect(onFlush).toHaveBeenCalledOnce();
+      expect(toast).toHaveBeenCalledWith('已保存');
+    });
+
+    it('多个主题在用时「完成」写「已保存，N 个主题里看到的都是新版本」', async () => {
+      state.index = await buildWikiIndex(memoryPorts({ ...FILES, 'questions/另一个主题.md': '---\nstatus: 未解答\n---\n\n也提到 [[折现率]]。\n' }));
+      render(<SharedHarness rel="concepts/折现率.md" onFlush={vi.fn(async () => true)} />);
+      const banner = screen.getByRole('group', { name: '共享页' });
+      fireEvent.click(within(banner).getByRole('button', { name: '编辑' }));
+      fireEvent.click(within(banner).getByRole('button', { name: '完成' }));
+      await waitFor(() => expect(toast).toHaveBeenCalledWith('已保存，2 个主题里看到的都是新版本'));
+    });
+
+    it('没有主题在用的实体页写「还没有主题在用」；来源页不出横幅', () => {
+      const view = render(<SharedHarness rel="entities/利率与估值.md" />);
+      expect(screen.getByRole('group', { name: '共享页' })).toHaveTextContent('还没有主题在用');
+      view.unmount();
+      render(<SharedHarness rel="sources/某本书.md" />);
+      expect(screen.queryByRole('group', { name: '共享页' })).toBeNull();
+      expect(screen.getByTestId('live-editor')).toBeTruthy();
     });
   });
 

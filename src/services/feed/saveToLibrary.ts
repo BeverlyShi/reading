@@ -1,11 +1,11 @@
 /**
- * feed/saveToLibrary.ts — 把一条收件箱条目变成资料库里的一本（技术方案 §5.2）。
+ * feed/saveToLibrary.ts — 把一条收件箱条目收录成一份资料（落在未归类）（技术方案 §5.2）。
  *
  * 正文有两条来路，优先级固定：feed 自带的全文（`contentHtml`，入库前已过白名单消毒）直接
  * 用，当作插件导入那种「正文已在手」的 source 喂给 importBook，一次网络都不打；只给摘要的
- * 源才退回按 link 走 Readability 抓全文——与资料库导入完全同一条链路，口径不会分叉。
+ * 源才退回按 link 走 Readability 抓全文——与资料导入完全同一条链路，口径不会分叉。
  *
- * 幂等是硬要求：阅读页的「收进资料库」和「一划即收」可能先后打到同一条上，已经 saved 的
+ * 幂等是硬要求：阅读页的「收录」和「一划即收」可能先后打到同一条上，已经 saved 的
  * 直接把旧 bookId 还回去，不重复导入。
  */
 import * as feedRepo from './feedRepo';
@@ -29,6 +29,8 @@ export interface SaveToLibraryDeps {
 
 export interface SaveToLibraryResult {
   bookId: string;
+  /** 这一次真的新建了一份资料（撤销收录只对它成立；认下旧账的不能删）。 */
+  created: boolean;
 }
 
 /**
@@ -54,7 +56,7 @@ function buildSource(item: FeedItem, feed: Feed): ParseSource {
       },
     };
   }
-  if (!item.link) throw new Error('这条没有正文也没有原文链接，收不进资料库');
+  if (!item.link) throw new Error('这条没有正文也没有原文链接，收录不了');
   return { type: 'path', path: item.link };
 }
 
@@ -64,7 +66,7 @@ export async function saveToLibrary(
   deps: SaveToLibraryDeps = {},
 ): Promise<SaveToLibraryResult> {
   // 已经收过：直接还旧账，不再走一遍导入（阅读页两个入口可能先后打到同一条）
-  if (item.status === 'saved' && item.savedBookId) return { bookId: item.savedBookId };
+  if (item.status === 'saved' && item.savedBookId) return { bookId: item.savedBookId, created: false };
 
   const markSaved = deps.markSaved ?? feedRepo.markSaved;
   const source = buildSource(item, feed);
@@ -72,6 +74,7 @@ export async function saveToLibrary(
   // bookService 拖着全套解析器（pdfjs 等）一起进来，静态引它会把整条收件箱链路——连带
   // 只读红点的 inboxStore——都绑上这坨东西。真要收录时才现取（模块解析有缓存，不亏）。
   let bookId: string;
+  let created = true;
   try {
     const importBook = deps.importBook ?? (await import('../bookService')).importBook;
     const book = await importBook(source, undefined, undefined, undefined, feed.id);
@@ -85,8 +88,9 @@ export async function saveToLibrary(
     const existing = await findBookBySourceUrl(itemPath(item, feed));
     if (!existing) throw error;
     bookId = existing.id;
+    created = false;
   }
 
   await markSaved(item.id, bookId);
-  return { bookId };
+  return { bookId, created };
 }

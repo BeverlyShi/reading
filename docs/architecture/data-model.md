@@ -1,6 +1,6 @@
 # 数据库结构与 Rust 命令
 
-> 最后核实：2026-09-08（wikiLink 原书 target 与书籍引用上下文；主题多层资料文件夹与子树移动；主题自定义模块支持 React/HTML 与文字编辑；学习主题 TipTap 原生文件与 book_ids 契约；SQLite 迁移未变）· 画布老表
+> 最后核实：2026-09-13（主题书架合并：主题与资料多对多与未归类口径、产出归属、固定主题与旧分组标记的 localStorage 结构、主题资料文件夹界面限两层；SQLite 迁移未变）· 更早核实 2026-09-08（wikiLink 原书 target 与书籍引用上下文；主题多层资料文件夹与子树移动；主题自定义模块支持 React/HTML 与文字编辑；学习主题 TipTap 原生文件与 book_ids 契约；SQLite 迁移未变）· 画布老表
 > （岛/簇/节点/边/大纲/产出物那一族）前端代码已一行不读不写，表与迁移历史原样保留、只剩 Rust 级联
 > 清理会顺手清行；**写作卡片画布（`canvas_cards` v83 / `canvas_components` v84 / `canvas_templates`
 > v85 / `canvas_regions` v86 / `canvas_card_media` v88）也已于 2026-08-30 随产品转向退役**，其中只有
@@ -22,11 +22,36 @@
 
 `head` 中的 `book_ids: ["book-id", ...]` 表达与原始资料的多对多关联。同一ID可出现于不同主题；移出主题只更新该主题字段，不移动或删除 `books`。状态与关联定点修改页头，不改变原生正文。缺省数组等价于无显式关联。
 
-可选 `materials` 保存主题内的文件夹组织：`folders: [{ id, name, parentId }]` 支持多层（主题资料根不计层），校验父目录存在且无循环；移动文件夹只改其 parentId，后代及资料归属保持不变，`placements: { "book:<id>" | "wiki:<rel>": folderId | null }` 表达资料位置。缺省位于根目录；未显式设置位置的已引用知识页继承其书籍组原书位置，显式 null 表示根。删除文件夹将直接资料和子文件夹上移，不删除资料库文件；同份资料在不同主题独立组织。组织信息由 `useWikiDocument` 直接传给资料栏，与正文共用自动保存、失败重试和审查保护，不参与图谱索引、不新增 SQLite 表。
+可选 `materials` 保存主题内的文件夹组织：`folders: [{ id, name, parentId }]` 数据结构不限层（主题资料根不计层），校验父目录存在且无循环；**界面限两层**（二级文件夹不提供新建文件夹、拖动不许移成第三层，`topicMaterials.exceedsFolderDepth`），存量多层数据照常读写、不迁移；移动文件夹只改其 parentId，后代及资料归属保持不变，`placements: { "book:<id>" | "wiki:<rel>": folderId | null }` 表达资料位置。缺省位于根目录；未显式设置位置的已引用知识页继承其书籍组原书位置，显式 null 表示根。删除文件夹将直接资料和子文件夹上移，不删除资料文件；同份资料在不同主题独立组织。组织信息由 `useWikiDocument` 直接传给资料栏，与正文共用自动保存、失败重试和审查保护，不参与图谱索引、不新增 SQLite 表。
 
 `wikiLink` 仍是行内节点：页面 `target` 保存完整 rel、`alias` 显示标题；原书 `target` 使用 `book:<id>`。可选 `bookId` 属性仅保存选取时的书籍上下文，缺省 null，不复制页面、不写入 `book_ids`。`wikiIndex` 直接从原生节点提取 `referenceBooks`（同一目标取首次带上下文的引用），正文原书目标保留在 `linkNames`，不计入悬空 wiki 链接；图谱从这些原书目标派生 link 边。删除／撤销正文引用会同步更新资料栏与图谱。书名分组属于视图投影，不落为 `materials.folders`。
 
 `nativeTopic.ts` 定义原生 envelope，`topicDocument.ts` 提供旧内容迁移与 schema 校验，`frontmatter.ts` 生成只读 Markdown 投影。索引摘要和链接使用投影，编辑保存和逐段审阅直接操作 JSON；磁盘读取、编辑归属和审阅快照均使用原始文件字符串。`frontmatter.ts` 解析为 `WikiMeta.bookIds`，`wikiIndex.ts` 传播为 `WikiPage.bookIds`；来源页既有的单值 `book_id` 及旧主题正文链接继续生效。一书多来源按完整索引派生，不将 `bookIdToSource` 的首项视作全部来源。关系图由主题的 `bookIds` 增加到原书的关联边。
+
+### 主题书架合并后的口径（2026-09-13）
+
+- **主题与资料多对多**：一份资料属于哪些主题 = 各主题页头 `book_ids` 并上正文 `[[book:<id>]]` 引用（`services/wiki/topicBookIndex.ts`
+  的 `buildBookTopicIndex`），侧栏计数、资料列表「所在主题」、主题工作区资料栏、订阅「已收录到 X」都用这一份。
+  **未归类** = 在这张索引里没有条目的书（包括刚导入、订阅收录、插件 / MCP 导入的全部新资料）；未读 = `books.first_opened_at IS NULL`。
+  放进 / 移出只改 `book_ids`（移出顺手清 `materials.placements` 对应项），正文引用不动，所以还被正文引用的书移出后仍算在主题里。
+- **产出归属**：产出是 `输出/` 下的 Markdown，属于哪个主题只看它**有没有链接到那个主题页**（`topicOutputs` = 主题入链里 `type === 'output'` 的页），
+  不另存归属字段。新建产出首行写 `[[主题标题]]`；删除主题时一并删除**只**链到这一个主题的产出（`exclusiveTopicOutputs`）。
+  主题改名时全库指向旧主题的链接（`[[…]]`、`[文字](路径.md)`、页头 `relations`、原生 wikiLink / link 标记）一起改写，产出归属随之保持。
+- **知识页归属（批 7）**：概念 / 实体属于哪份资料 = 与该资料内容总结直接相连（正文链接、relations、反链）∪ 页头 `book_ids` 写了这份资料
+  （`services/wiki/bookKnowledge.ts` 的 `collectBookKnowledge`，资料没有内容总结时后者照样成立）。共享人数、主题用量（`buildKnowledgeUsage`）、
+  资料树随之生效；页尾「出现在这些资料里」（`booksUsingKnowledge`）把页面自己的 `bookIds` 并进遍历。
+  `buildBookTopicIndex` 只看主题页、**不受影响**：概念页写了 `book_ids` 不会让资料离开「未归类」。
+  关系图：概念 / 实体页的 `bookIds` 与主题一样生成到原书的 `book` 边（`relationMap.ts`）。
+  用户自建页面走 `services/topics/createKnowledge.ts`：内容总结 `sources/<资料标题清洗>.md`（页头 `book_id`），
+  概念 / 实体 `concepts/`、`entities/` 下 `<名字>.md`（页头 `book_ids` 块列表）；名字 trim 后不分大小写全库唯一；挂上 / 摘下只定点改写 `book_ids`。
+- **localStorage（单机偏好，丢了只回到默认）**：
+  - `wenji.topicPins` = `{ [wikiRoot]: rel[] }`：侧栏固定主题，数组顺序即显示顺序；某根没有 key 时才做一次种子（最近编辑的研究中主题最多 3 个），
+    用户全部取消后是空数组、不再种；`wenji.sidebar.topicsOpen` 记子列表开合；
+  - `wenji.legacyGroups` = `{ [wikiRoot]: 'migrated' | 'dismissed' }`：旧分组横幅的「已迁移 / 以后再说」，撤销迁移时删掉该根的标记；
+  - `pageTabs:<主题rel>`：主题工作区标签布局（改名时搬到新 rel 下）。
+- **旧 SQLite `topics` 表保留**：`topics` 表与 `books.topic_id` 不删不改、不写新数据。应用内只在旧分组迁移时只读一次；
+  **MCP 仍在使用**这套旧分组（`browse_library` 等读路径），口径统一留到 MCP-first 阶段。Rust `move_book_to_topic` /
+  `delete_topic_with_degrade` 命令原样保留。
 
 该关联不使用 SQLite 的旧 `topics` 分组，也不新增或修改数据库迁移。组件/导航接线见 [状态与导航](state-navigation.md) 和 [实施方案](../实施-主题学习工作台-20260908.md)。
 
@@ -169,7 +194,7 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 | 画布（**已退役**，见下） | `canvas_clusters`、`canvas_nodes`、`canvas_edges`、`canvas_islands`、`canvas_node_sources`、`canvas_layout`、`canvas_materials`、`canvas_change_sets`、`canvas_change_ops`、`canvas_merge_suggestions`、`canvas_articles`、`cluster_merged_sources`、`cluster_embeddings`、`canvas_presentations` / `canvas_presentation_bindings` / `canvas_presentation_aspects`（大纲呈现元数据，v91，随大纲线 2026-08 底退役） |
 | 主题大纲（v90，**已退役**） | `outline_nodes`（议题/观点/材料三层，带画布投影映射两列）、`outline_links`（观点间的冲突/对比）、`outline_versions`（快照式版本，回滚 = 恢复快照）——随大纲线 2026-08 底退役，表保留无读写 |
 | 项目 | `projects`、`project_books`、`project_included_books`；`project_node_overrides`、`project_node_inclusions`、`synthesis_sources` 随老画布一并退役（只剩级联清理读写） |
-| 其他 | `topics`、`transcript_segments`（转写）、`mm_book_status`（处理状态）、`settings` |
+| 其他 | `topics`（旧书库分组，应用侧只在迁移横幅时只读，MCP 仍读；见上「主题书架合并后的口径」）、`transcript_segments`（转写）、`mm_book_status`（处理状态）、`settings` |
 
 **已退役表的口径（2026-08-23）**：老画布系统整体删除后，上面这一族表**结构与迁移历史原样保留、
 前端一行不读不写**。保留而不删的理由有三：① 迁移数组只追加不改写，删表得再写一条破坏性迁移，

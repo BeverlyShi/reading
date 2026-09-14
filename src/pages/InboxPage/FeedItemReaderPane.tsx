@@ -4,17 +4,17 @@
  * 它是收件箱那一屏的右栏内容，不是独立一页：左栏订阅源始终在旁边，外层壳（内边距、
  * 820px 宽度）由 InboxPage 统一给，这里只从面包屑行开始画。
  *
- * 正文用资料库同一个 ArticleReader 渲染，但**这一条不在库里**：喂进去的是个临时 Book
+ * 正文用资料阅读器同一个 ArticleReader 渲染，但**这一条不在库里**：喂进去的是个临时 Book
  * （id 形如 `feed:<itemId>`），正文由 props 直接给，进度只落在内存里。只看不划就不留任何
- * 痕迹，资料库的门槛靠这一条守住。
+ * 痕迹，「收录」的门槛靠这一条守住。
  *
  * 只给摘要的源（多数镜像源）在打开这一屏时现抓一次全文（ensureContent），抓到就落库并原地
  * 换成正文；抓不动才退回「标题 + 摘要 + 去浏览器看」那一屏。
  *
  * 「一划即收」：选中文字可以翻译（翻译不落库，不算留痕），一旦点了「收藏」——那是要留痕的
- * 动作——就先把这条收进资料库拿到真 bookId，把当前段落写进 reading_progress，收藏落到真书
+ * 动作——就先把这条收录到未归类拿到真 bookId，把当前段落写进 reading_progress，收藏落到真书
  * 上，最后原地把这一屏换成资料阅读器。用户感知是面包屑从「订阅 › 来源 › 标题」变成
- * 「资料库 › 标题」，位置不跳。
+ * 资料阅读器的「标题」，位置不跳。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
@@ -34,6 +34,7 @@ import { isTauri } from '@/services/env';
 import { getReaderHeight, getReaderWidth } from '@/pages/ReaderPage/helpers';
 import { READER_SETTINGS_DEFAULTS, type Book } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
+import { CollectSplitButton, SavedTag, useCollectItem, useSavedTopicLabel } from './CollectControls';
 
 /** 临时 Book：只为喂 ArticleReader，绝不落库（`feed:` 前缀是它的身份证）。 */
 function toTempBook(itemId: string, title: string, link: string | null): Book {
@@ -100,7 +101,7 @@ function isWord(text: string): boolean {
   return text.trim().split(/\s+/).length <= 4;
 }
 
-export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenInbox, onOpenSavedBook }: {
+export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenInbox, onOpenBookSpace, onOpenSavedBook }: {
   itemId: string;
   /** 上一篇 / 下一篇：列表里紧邻的两条，到头为 null（按钮禁用）。 */
   prevId: string | null;
@@ -109,6 +110,8 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
   onOpenItem: (itemId: string) => void;
   /** 回列表；带 feedId 时顺便把左栏切到那个源（面包屑中间那一段）。 */
   onOpenInbox: (feedId?: string) => void;
+  /** 「已收录到 X」标签：打开这份资料的资料页。 */
+  onOpenBookSpace: (bookId: string) => void;
   /** 一划即收之后原地换成资料阅读器。 */
   onOpenSavedBook: (bookId: string) => void;
 }) {
@@ -133,6 +136,11 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
   const positionRef = useRef('para:0');
   const [saving, setSaving] = useState(false);
   const [fetchingContent, setFetchingContent] = useState(false);
+  const { busyId, collect, collectTo, dialog, dialogOpen } = useCollectItem();
+  const [collectMenuOpen, setCollectMenuOpen] = useState(false);
+  // 收录菜单、放进主题弹窗开着时，方向键和空格是给它们用的：不翻篇，也不滚正文
+  const shortcutsBlocked = collectMenuOpen || dialogOpen;
+  const savedLabel = useSavedTopicLabel();
 
   // 打开即已看：不留痕的动作里只有这一个写库（红点靠它消）。
   useEffect(() => { void markSeen(itemId); }, [itemId, markSeen]);
@@ -155,8 +163,14 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
   }, [itemId, hasContent, hasLink, ensureContent]);
 
   // j/→ 下一篇、k/← 上一篇；在输入框里打字不算翻篇，带修饰键的组合也让给系统。
+  // 收录菜单或放进主题弹窗开着时一律不翻篇；落在正文上的空格也拦住，免得菜单开着时底下的正文在滚。
   const handleKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (shortcutsBlocked) {
+      const inOverlay = (e.target as HTMLElement | null)?.closest('[role="menu"], [role="dialog"]');
+      if (!inOverlay && e.key === ' ') e.preventDefault();
+      return;
+    }
     if ((e.target as HTMLElement | null)?.closest('input, textarea, [contenteditable="true"]')) return;
     const to = e.key === 'j' || e.key === 'ArrowRight' ? nextId
       : e.key === 'k' || e.key === 'ArrowLeft' ? prevId
@@ -164,7 +178,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
     if (!to) return;
     e.preventDefault();
     onOpenItem(to);
-  }, [nextId, prevId, onOpenItem]);
+  }, [shortcutsBlocked, nextId, prevId, onOpenItem]);
 
   const book = useMemo(
     () => (item ? toTempBook(item.id, item.title, item.link) : null),
@@ -234,7 +248,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
       useBookStore.getState().markOpened(bookId);
       onOpenSavedBook(bookId);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '收进资料库失败，请重试');
+      toast.error(error instanceof Error ? error.message : '收录失败，请重试');
     } finally {
       setSaving(false);
     }
@@ -268,21 +282,6 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
     });
   }, [keepMark, saveTranslation, bubble.result, bubble.selectedText, bubble.contextSentence, bubble.cfiRange]);
 
-  // 顶部按钮：只收录，留在收件箱阅读页（角标变「已收录」）。
-  const collect = useCallback(async () => {
-    if (!item || saving) return;
-    setSaving(true);
-    try {
-      await saveItem(item.id);
-      await useBookStore.getState().loadBooks();
-      toast.success('已收进资料库');
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : '收进资料库失败，请重试');
-    } finally {
-      setSaving(false);
-    }
-  }, [item, saving, saveItem]);
-
   if (!item || !book) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 text-sm text-muted-foreground">
@@ -299,7 +298,8 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
 
   return (
     // tabIndex 让点进正文的鼠标停在这块上（点不可聚焦的元素会聚焦最近的可聚焦祖先），
-    // 翻篇快捷键才有地方接得住。
+    // 翻篇快捷键才有地方接得住。放进主题弹窗摆在这块外面：弹窗里的方向键不该翻篇。
+    <>
     <div ref={paneRef} tabIndex={-1} onKeyDown={handleKeyDown} className="flex min-h-0 flex-1 flex-col outline-none">
       <div data-tauri-drag-region className="mb-3 flex min-h-9 shrink-0 items-center gap-3">
         <Breadcrumb
@@ -320,23 +320,20 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
             <ChevronRight />
           </Button>
         </div>
+        {/* 顶部收录：只收录，留在这一屏（按钮换成「已收录到 X」） */}
         {saved ? (
-          <span className="flex items-center gap-2 text-xs text-muted-foreground">
-            已收录
-            {item.savedBookId && (
-              <button
-                type="button"
-                className="rounded-sm text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-                onClick={() => onOpenSavedBook(item.savedBookId!)}
-              >
-                在资料库中查看
-              </button>
-            )}
-          </span>
+          <SavedTag
+            label={savedLabel(item.savedBookId)}
+            onOpen={item.savedBookId ? () => onOpenBookSpace(item.savedBookId!) : undefined}
+          />
         ) : (
-          <Button size="sm" disabled={saving} onClick={() => void collect()}>
-            {saving ? '收录中…' : '收进资料库'}
-          </Button>
+          <CollectSplitButton
+            variant="solid"
+            busy={saving || busyId === item.id}
+            onCollect={() => void collect(item.id)}
+            onCollectTo={() => void collectTo(item.id)}
+            onMenuOpenChange={setCollectMenuOpen}
+          />
         )}
         <Button
           variant="outline"
@@ -375,7 +372,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
                   containerHeight={containerHeight}
                   onTranslate={() => void runTranslate()}
                   onSave={() => void saveHighlight()}
-                  hint="高亮后自动收进资料库"
+                  hint="高亮后自动收录到未归类"
                 />
               )}
               <TranslationBubble
@@ -418,5 +415,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
         </div>
       </Card>
     </div>
+    {dialog}
+    </>
   );
 }

@@ -1,4 +1,4 @@
-/** 主题内部的资料组织；不会移动或删除资料库文件。 */
+/** 主题内部的资料组织；不会移动或删除资料文件。 */
 export interface TopicMaterialFolder {
   id: string;
   name: string;
@@ -39,6 +39,35 @@ export function validateTopicMaterials(value: TopicMaterials): void {
   if (Object.values(value.placements).some(id => id !== null && (typeof id !== 'string' || !ids.has(id)))) {
     throw new Error('资料所在文件夹不存在');
   }
+}
+
+/** 文件夹最多两层（界面限制：二级文件夹里不再新建、也不许移成第三层；存量数据不校验、不迁移） */
+export const MAX_FOLDER_DEPTH = 2;
+
+/** 文件夹在第几层：根目录（null）是 0，根下一层是 1。父链断了或成环就按已走到的层数算 */
+export function folderDepth(materials: TopicMaterials, folderId: string | null): number {
+  const parents = new Map(materials.folders.map(folder => [folder.id, folder.parentId]));
+  const seen = new Set<string>();
+  let depth = 0;
+  for (let id = folderId; id !== null && parents.has(id) && !seen.has(id); id = parents.get(id)!) {
+    seen.add(id);
+    depth++;
+  }
+  return depth;
+}
+
+/** 文件夹下面还挂着几层子文件夹：没有子文件夹是 0 */
+function subfolderHeight(materials: TopicMaterials, folderId: string, seen = new Set<string>()): number {
+  if (seen.has(folderId)) return 0;
+  seen.add(folderId);
+  const children = materials.folders.filter(folder => folder.parentId === folderId);
+  return children.length === 0 ? 0 : 1 + Math.max(...children.map(child => subfolderHeight(materials, child.id, seen)));
+}
+
+/** 把文件夹（新建时 folderId 传 null）放到 parentId 下面会不会超过两层 */
+export function exceedsFolderDepth(materials: TopicMaterials, folderId: string | null, parentId: string | null): boolean {
+  const height = folderId === null ? 0 : subfolderHeight(materials, folderId);
+  return folderDepth(materials, parentId) + 1 + height > MAX_FOLDER_DEPTH;
 }
 
 export function saveMaterialFolder(materials: TopicMaterials, folder: TopicMaterialFolder): TopicMaterials {

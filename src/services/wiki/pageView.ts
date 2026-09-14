@@ -1,7 +1,7 @@
 /**
  * pageView — 页面视图要的派生计算（问题导向知识库 · 批 2b）
  *
- * 索引只管「每页是什么 + 链到谁 + 被谁链」，屏上要的东西（三列归类、矛盾对象、
+ * 索引只管「每页是什么 + 链到谁 + 被谁链」，屏上要的东西（矛盾对象、
  * 相关概念、正文里的可跳转链接）都是从索引现算的。这里全是纯函数，UI 只负责画。
  *
  * 链接解析口径与 wikiIndex 建索引时一致：按名字找页，同目录优先，其次按
@@ -10,7 +10,6 @@
 
 import { bookIdFromTarget } from './bookReference';
 import { listBlockTexts, stripBlockIdLine } from './blockIds';
-import { QUESTION_STATUSES, type QuestionStatus } from './frontmatter';
 import { normalizeLinkRel, normalizeLinkTarget } from './links';
 import { PAGE_TYPE_ORDER, type WikiIndex, type WikiPage, type WikiPageType } from './wikiIndex';
 
@@ -74,24 +73,6 @@ export function resolveRel(names: WikiNameIndex, rel: string): WikiPage | null {
     if (hit) return hit;
   }
   return null;
-}
-
-// ── 问题三列 ──────────────────────────────────────────────────────────────
-
-export interface QuestionColumn {
-  status: QuestionStatus;
-  pages: WikiPage[];
-}
-
-/**
- * 按状态分三列，列顺序固定为未解答 / 部分回答 / 已回答。
- * status 缺失或非法在解析器里已经归到未解答，这里不再兜。
- */
-export function groupQuestionsByStatus(pages: WikiPage[]): QuestionColumn[] {
-  return QUESTION_STATUSES.map(status => ({
-    status,
-    pages: pages.filter(p => p.status === status),
-  }));
 }
 
 // ── 单页的关系派生 ─────────────────────────────────────────────────────────

@@ -127,7 +127,7 @@ describe('PageBrief', () => {
         onOpenPage={onOpenPage}
       />,
     );
-    expect(screen.getByText('待学习')).toBeTruthy();
+    expect(screen.getByText('待研究')).toBeTruthy();
     expect(screen.queryByText('被 1 篇输出引用')).toBeNull();
     fireEvent.click(screen.getByText('折现率'));
     expect(onOpenPage).toHaveBeenCalledWith('concepts/折现率.md');

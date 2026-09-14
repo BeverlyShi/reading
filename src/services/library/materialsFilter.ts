@@ -1,0 +1,63 @@
+/**
+ * materialsFilter — 资料列表（未归类 / 全部资料）的筛选、搜索与排序纯函数。
+ *
+ * 从原书架页挪过来：格式与主题两组筛选之间是「且」、组内是「或」，主题那组的归属口径与主题页
+ * 资料栏一致（见 buildBookTopicIndex）。「未归入主题」这一档随书架退役——未归类有自己的分段。
+ */
+
+import type { Book } from '@/types/book';
+
+export type MaterialsSort = 'newest' | 'oldest';
+
+/** 资料格式的展示名（transcript 归音视频），照原型 core.js 的 fmtName */
+export const FORMAT_NAME: Record<Book['format'], string> = {
+  article: '网页文章',
+  epub: 'EPUB',
+  transcript: '音视频',
+  pdf: 'PDF',
+};
+
+/** 格式筛选的全集与它们的类型色（与设计规范 v1.1 的内容类型色同一份） */
+export const FORMAT_OPTIONS: Array<{ value: Book['format']; label: string; color: string }> = [
+  { value: 'epub', label: 'EPUB 电子书', color: 'var(--type-epub)' },
+  { value: 'pdf', label: 'PDF', color: 'var(--type-pdf)' },
+  { value: 'article', label: '网页文章', color: 'var(--type-article)' },
+  { value: 'transcript', label: '音视频转写', color: 'var(--type-video)' },
+];
+
+/** 来源域名：去掉 www. 前缀，取不到（没有 sourceUrl / 不是合法 URL）就是 null */
+export function sourceHost(url?: string): string | null {
+  if (!url) return null;
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return null;
+  }
+}
+
+export function sortBooksByCreatedAt<T extends Pick<Book, 'createdAt'>>(books: T[], order: MaterialsSort): T[] {
+  return [...books].sort((a, b) => {
+    const delta = a.createdAt - b.createdAt;
+    return order === 'newest' ? -delta : delta;
+  });
+}
+
+/** 搜索：标题或来源域名包含关键词（不分大小写）；空关键词不筛 */
+export function matchesMaterialQuery(book: Pick<Book, 'title' | 'sourceUrl'>, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return book.title.toLowerCase().includes(q) || (sourceHost(book.sourceUrl) ?? '').toLowerCase().includes(q);
+}
+
+/** 两组筛选之间是「且」，组内是「或」；空的那组等于不筛 */
+export function filterBooks<T extends Pick<Book, 'id' | 'format'>>(
+  books: T[],
+  filters: { formats: string[]; topics: string[] },
+  bookTopics: Map<string, string[]>,
+): T[] {
+  return books.filter(book => {
+    if (filters.formats.length > 0 && !filters.formats.includes(book.format)) return false;
+    if (filters.topics.length === 0) return true;
+    return (bookTopics.get(book.id) ?? []).some(rel => filters.topics.includes(rel));
+  });
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deleteMaterialFolder, EMPTY_TOPIC_MATERIALS, moveTopicMaterials, saveMaterialFolder, validateTopicMaterials, type TopicMaterials } from '../topicMaterials';
+import { deleteMaterialFolder, EMPTY_TOPIC_MATERIALS, exceedsFolderDepth, folderDepth, moveTopicMaterials, saveMaterialFolder, validateTopicMaterials, type TopicMaterials } from '../topicMaterials';
 import { parseNativeTopic, serializeNativeTopic } from '../nativeTopic';
 
 const tree: TopicMaterials = {
@@ -15,6 +15,19 @@ describe('主题资料文件夹', () => {
     expect(() => saveMaterialFolder(tree, { id: 'c', name: ' ', parentId: null })).toThrow('名称');
     expect(() => saveMaterialFolder(tree, { id: 'c', name: '背景', parentId: null })).toThrow('同名');
     expect(() => moveTopicMaterials(tree, ['book:1'], 'other-topic-folder')).toThrow('不存在');
+  });
+
+  it('两层限制：根下新建、一级下新建可以，二级下不行；带子文件夹的不能挪进别的文件夹', () => {
+    const initial = saveMaterialFolder(tree, { id: 'c', name: '目标', parentId: null });
+    expect([null, 'a', 'b', 'c', 'missing'].map(id => folderDepth(initial, id))).toEqual([0, 1, 2, 1, 0]);
+    expect(exceedsFolderDepth(initial, null, null)).toBe(false);
+    expect(exceedsFolderDepth(initial, null, 'a')).toBe(false);
+    expect(exceedsFolderDepth(initial, null, 'b')).toBe(true);
+    expect(exceedsFolderDepth(initial, 'a', 'c')).toBe(true);
+    expect(exceedsFolderDepth(initial, 'c', 'a')).toBe(false);
+    expect(exceedsFolderDepth(initial, 'c', 'b')).toBe(true);
+    expect(exceedsFolderDepth(initial, 'b', 'c')).toBe(false);
+    expect(exceedsFolderDepth(initial, 'b', null)).toBe(false);
   });
 
   it('移动整棵子树保留后代和资料，拒绝自身、后代及不存在的父目录', () => {

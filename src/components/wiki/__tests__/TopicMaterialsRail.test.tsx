@@ -1,9 +1,13 @@
+/**
+ * TopicMaterialsRail.test.tsx — 主题工作区左栏资料树：工作台组、资料组（计数、「+」菜单）、资料节点展开
+ * （也在 / 原文 / 内容总结 / 概念 / 实体、共享人数）、资料「⋯」菜单、文件夹对话框与拖动归位。
+ */
 import { useState } from 'react';
-import { EMPTY_TOPIC_MATERIALS, type TopicMaterials } from '@/services/wiki/topicMaterials';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Book } from '@/types/book';
 import { emptyRelations } from '@/services/wiki/frontmatter';
+import { EMPTY_TOPIC_MATERIALS, type TopicMaterials } from '@/services/wiki/topicMaterials';
 import { emptyWikiIndex, type WikiIndex, type WikiPage } from '@/services/wiki/wikiIndex';
 import { TopicMaterialsRail } from '../TopicMaterialsRail';
 
@@ -21,372 +25,248 @@ function page(rel: string, type: WikiPage['type'], title: string, overrides: Par
   };
 }
 
-function indexWith(pages: WikiPage[], sources: Record<string, string[]> = {}): WikiIndex {
-  const index = emptyWikiIndex();
-  for (const current of pages) {
-    index.byRel.set(current.rel, current);
-    index.byType[current.type].push(current);
-  }
-  for (const [bookId, rels] of Object.entries(sources)) {
-    index.bookIdToSources.set(bookId, rels);
-    if (rels[0]) index.bookIdToSource.set(bookId, rels[0]);
-  }
-  return index;
-}
-
 function book(id: string, title: string): Book {
   return { id, filePath: `/${id}.epub`, title, author: '作者', language: 'zh', format: 'epub', createdAt: 1 };
 }
 
-const baseProps = (currentPage: WikiPage, index: WikiIndex, callbacks: {
-  onChangeBookIds?: (ids: string[]) => void;
-  onOpenBook?: (id: string) => void;
-  onOpenPage?: (rel: string) => void;
-  onInsertLink?: (title: string) => void;
-  focusedRel?: string | null;
-}) => ({
-  page: currentPage,
-  index,
-  onChangeBookIds: callbacks.onChangeBookIds ?? vi.fn(),
-  onOpenBook: callbacks.onOpenBook ?? vi.fn(),
-  onOpenPage: callbacks.onOpenPage ?? vi.fn(),
-  onInsertLink: callbacks.onInsertLink,
-  focusedRel: callbacks.focusedRel,
-});
+const TOPIC = 'questions/topic.md';
+const OTHER = 'questions/另一个主题的标题比较长.md';
 
-beforeEach(() => {
-  state.books = [book('book-1', '第一本'), book('book-2', '第二本')];
-  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-});
+/** 主题：显式关联 book-1、正文引用 book-2；另一个主题也收了 book-1；book-1 有内容总结、概念、实体；一篇产出链回主题 */
+function fixture(topicOverrides: Partial<WikiPage> = {}) {
+  const concept = page('concepts/共享概念.md', 'concept', '共享概念');
+  const entity = page('entities/某个人.md', 'entity', '某个人');
+  const source = page('sources/来源.md', 'source', '来源', { bookId: 'book-1', outLinks: [concept.rel, entity.rel] });
+  const topic = page(TOPIC, 'question', '主题', { bookIds: ['book-1'], linkNames: ['book:book-2'], ...topicOverrides });
+  const other = page(OTHER, 'question', '另一个主题的标题比较长', { bookIds: ['book-1'] });
+  const output = page('输出/稿一.md', 'output', '稿一', { outLinks: [TOPIC] });
+  const index = emptyWikiIndex();
+  for (const current of [topic, other, source, concept, entity, output]) {
+    index.byRel.set(current.rel, current);
+    index.byType[current.type].push(current);
+  }
+  index.bookIdToSources.set('book-1', [source.rel]);
+  index.bookIdToSource.set('book-1', source.rel);
+  index.backlinks.set(TOPIC, [output.rel]);
+  return { topic, index, source, concept, entity };
+}
 
-async function selectAction(title: string, name: string, row = 0) {
-  fireEvent.click(screen.getAllByRole('button', { name: `资料操作：${title}` })[row]);
-  fireEvent.click(await screen.findByRole('menuitem', { name }));
+type RailProps = React.ComponentProps<typeof TopicMaterialsRail>;
+
+function renderRail(overrides: Partial<RailProps> = {}, index?: WikiIndex, topic?: WikiPage) {
+  const base = fixture();
+  const props: RailProps = {
+    page: topic ?? base.topic,
+    index: index ?? base.index,
+    onOpenPage: vi.fn(),
+    onOpenNote: vi.fn(),
+    onNewOutput: vi.fn(),
+    onAddExisting: vi.fn(),
+    onImport: vi.fn(),
+    onInsertLink: vi.fn(),
+    onOpenMaterialPage: vi.fn(),
+    onOpenTopic: vi.fn(),
+    onRemoveBook: vi.fn(),
+    ...overrides,
+  };
+  const view = render(<TopicMaterialsRail {...props} />);
+  return { props, view };
+}
+
+const material = (title: string) => screen.getByRole('group', { name: title });
+const materialsGroup = () => document.querySelector<HTMLElement>('[data-materials-group]')!;
+
+async function pickFromMenu(trigger: string, item: string) {
+  fireEvent.click(screen.getByRole('button', { name: trigger }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
   await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
 }
 
-describe('TopicMaterialsRail', () => {
-  it('只引用概念时只显示该书文件夹与概念，重复引用去重；删除引用后归组消失', () => {
-    const concept = page('concepts/共享概念.md', 'concept', '共享概念');
-    const source = page('sources/来源.md', 'source', '未引用来源', { bookId: 'book-1', outLinks: [concept.rel] });
-    const currentPage = page('questions/topic.md', 'question', '主题', {
-      outLinks: [concept.rel, concept.rel], referenceBooks: { [concept.rel]: 'book-1' },
-    });
-    const index = indexWith([currentPage, source, concept], { 'book-1': [source.rel] });
-    const { rerender } = render(<TopicMaterialsRail {...baseProps(currentPage, index, {})} />);
-    const group = screen.getByRole('button', { name: '书籍文件夹：第一本' }).closest('li')!;
-    expect(within(group).getAllByText('共享概念')).toHaveLength(1);
-    expect(screen.getByLabelText('1 项资料')).toBeInTheDocument();
-    expect(screen.queryByText('原书')).not.toBeInTheDocument();
-    expect(screen.queryByText('未引用来源')).not.toBeInTheDocument();
-    rerender(<TopicMaterialsRail {...baseProps({ ...currentPage, outLinks: [], referenceBooks: {} }, index, {})} />);
-    expect(screen.queryByRole('button', { name: '书籍文件夹：第一本' })).not.toBeInTheDocument();
-  });
+beforeEach(() => {
+  state.books = [book('book-1', '第一本'), book('book-2', '第二本')];
+});
 
-  it('原书正文引用只显示原书，不自动收录来源或反向链接', () => {
-    const source = page('sources/来源.md', 'source', '未引用来源', { bookId: 'book-1' });
-    const otherTopic = page('questions/另一个主题.md', 'question', '反向主题');
-    const currentPage = page('questions/topic.md', 'question', '主题', { linkNames: ['book:book-1', 'book:book-1'] });
-    const index = indexWith([currentPage, source, otherTopic], { 'book-1': [source.rel] });
-    index.backlinks.set(currentPage.rel, [otherTopic.rel]);
-    render(<TopicMaterialsRail {...baseProps(currentPage, index, {})} />);
-    expect(screen.getByRole('button', { name: '书籍文件夹：第一本' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '阅读《第一本》' })).toBeInTheDocument();
-    expect(screen.getByLabelText('1 项资料')).toBeInTheDocument();
-    expect(screen.queryByText('未引用来源')).not.toBeInTheDocument();
-    expect(screen.queryByText('反向主题')).not.toBeInTheDocument();
-  });
+describe('工作台组', () => {
+  it('研究笔记、各产出、新建产出；研究笔记在看主标签时高亮', () => {
+    const { props, view } = renderRail({ focusedRel: null });
+    const note = screen.getByRole('button', { name: '研究笔记' });
+    expect(note).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(note);
+    expect(props.onOpenNote).toHaveBeenCalledOnce();
 
-  it('共享概念遵循选择时的书籍上下文，不复制到另一本书', () => {
-    const concept = page('concepts/共享概念.md', 'concept', '共享概念');
-    const first = page('sources/第一篇.md', 'source', '第一篇', { bookId: 'book-1', outLinks: [concept.rel] });
-    const second = page('sources/第二篇.md', 'source', '第二篇', { bookId: 'book-2', outLinks: [concept.rel] });
-    const currentPage = page('questions/topic.md', 'question', '主题', { outLinks: [concept.rel], referenceBooks: { [concept.rel]: 'book-2' } });
-    render(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, first, second, concept], { 'book-1': [first.rel], 'book-2': [second.rel] }), {})} />);
-    const group = screen.getByRole('button', { name: '书籍文件夹：第二本' }).closest('li')!;
-    expect(within(group).getByText('共享概念')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '书籍文件夹：第一本' })).not.toBeInTheDocument();
-  });
+    fireEvent.click(screen.getByRole('button', { name: '稿一' }));
+    expect(props.onOpenPage).toHaveBeenCalledWith('输出/稿一.md');
+    fireEvent.click(screen.getByRole('button', { name: '新建产出' }));
+    expect(props.onNewOutput).toHaveBeenCalledOnce();
 
-  it('直接搜索共享概念优先归入正文已经引用的原书', () => {
-    const concept = page('concepts/共享概念.md', 'concept', '共享概念');
-    const first = page('sources/第一篇.md', 'source', '第一篇', { bookId: 'book-1', outLinks: [concept.rel] });
-    const second = page('sources/第二篇.md', 'source', '第二篇', { bookId: 'book-2', outLinks: [concept.rel] });
-    const currentPage = page('questions/topic.md', 'question', '主题', { outLinks: [concept.rel], linkNames: ['book:book-2', concept.rel] });
-    render(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, first, second, concept], { 'book-1': [first.rel], 'book-2': [second.rel] }), {})} />);
-    const group = screen.getByRole('button', { name: '书籍文件夹：第二本' }).closest('li')!;
-    expect(within(group).getByText('共享概念')).toBeInTheDocument();
-    expect(within(group).getByRole('button', { name: '阅读《第二本》' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '书籍文件夹：第一本' })).not.toBeInTheDocument();
-  });
-
-  it('显式关联资料仍可显示和移出，添加菜单不再提供资料库关联', async () => {
-    const onChangeBookIds = vi.fn();
-    const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'] });
-    render(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage]), { onChangeBookIds })} />);
-    expect(screen.getByText('第一本')).toBeInTheDocument();
-    await selectAction('第一本', '解除关联：第一本');
-    expect(onChangeBookIds).toHaveBeenLastCalledWith([]);
-    fireEvent.click(screen.getByRole('button', { name: '添加到主题资料' }));
-    expect(await screen.findByRole('menuitem', { name: '导入资料' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: '新建文件夹' })).toBeInTheDocument();
-    expect(screen.queryByText('从资料库关联')).not.toBeInTheDocument();
-  });
-
-  it('同一本书实际引用的多个来源页全部可访问', async () => {
-    const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'], outLinks: ['sources/第一篇.md', 'sources/第二篇.md'] });
-    const sourceA = page('sources/第一篇.md', 'source', '相同标题', { bookId: 'book-1' });
-    const sourceB = page('sources/第二篇.md', 'source', '相同标题', { bookId: 'book-1' });
-    const index = indexWith([currentPage, sourceA, sourceB], { 'book-1': [sourceA.rel, sourceB.rel] });
-    const onOpenPage = vi.fn();
-    const onInsertLink = vi.fn();
-    render(<TopicMaterialsRail {...baseProps(currentPage, index, { onOpenPage, onInsertLink })} />);
-
-    expect(screen.getAllByText('相同标题')).toHaveLength(2);
-    const previews = screen.getAllByRole('button', { name: '预览：相同标题' });
-    fireEvent.click(previews[0]);
-    fireEvent.click(previews[1]);
-    expect(onOpenPage).toHaveBeenNthCalledWith(1, sourceA.rel);
-    expect(onOpenPage).toHaveBeenNthCalledWith(2, sourceB.rel);
-    await selectAction('相同标题', '插入引用：相同标题', 0);
-    await selectAction('相同标题', '插入引用：相同标题', 1);
-    expect(onInsertLink).toHaveBeenNthCalledWith(1, sourceA.rel);
-    expect(onInsertLink).toHaveBeenNthCalledWith(2, sourceB.rel);
-  });
-
-  it('资料选中只跟随当前查看的稳定 rel，不跟随最后点击或同名资料串位', () => {
-    const sourceA = page('sources/第一篇.md', 'source', '相同标题', { bookId: 'book-1' });
-    const sourceB = page('sources/第二篇.md', 'source', '相同标题', { bookId: 'book-1' });
-    const currentPage = page('questions/topic.md', 'question', '主题', { outLinks: [sourceA.rel, sourceB.rel] });
-    const onOpenPage = vi.fn();
-    const { rerender } = render(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, sourceA, sourceB], { 'book-1': [sourceA.rel, sourceB.rel] }), { onOpenPage, focusedRel: sourceA.rel })} />);
-    const rows = screen.getAllByRole('button', { name: '预览：相同标题' });
-    expect(rows[0]).toHaveAttribute('aria-current', 'page');
-    expect(rows[1]).not.toHaveAttribute('aria-current');
-
-    fireEvent.click(rows[1]);
-    expect(onOpenPage).toHaveBeenCalledWith(sourceB.rel);
-    expect(rows[0]).toHaveAttribute('aria-current', 'page');
-    expect(rows[1]).not.toHaveAttribute('aria-current');
-
-    rerender(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, sourceA, sourceB], { 'book-1': [sourceA.rel, sourceB.rel] }), { focusedRel: sourceB.rel })} />);
-    expect(screen.getAllByRole('button', { name: '预览：相同标题' })[0]).not.toHaveAttribute('aria-current');
-    expect(screen.getAllByRole('button', { name: '预览：相同标题' })[1]).toHaveAttribute('aria-current', 'page');
-    rerender(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, sourceA, sourceB], { 'book-1': [sourceA.rel, sourceB.rel] }), { focusedRel: null })} />);
-    expect(screen.getAllByRole('button', { name: '预览：相同标题' }).every(row => !row.hasAttribute('aria-current'))).toBe(true);
-  });
-
-  it('旧主题正文里的来源链接（含无 bookId 来源）继续显示', () => {
-    const currentPage = page('questions/旧主题.md', 'question', '旧主题', {
-      outLinks: ['sources/有书来源.md', 'sources/无书来源.md'],
-    });
-    const linkedSource = page('sources/有书来源.md', 'source', '有书来源', { bookId: 'book-1' });
-    const sourceWithoutBook = page('sources/无书来源.md', 'source', '无书来源');
-    const index = indexWith([currentPage, linkedSource, sourceWithoutBook]);
-    render(<TopicMaterialsRail {...baseProps(currentPage, index, {})} />);
-
-    expect(screen.getByLabelText('2 项资料')).toBeInTheDocument();
-    expect(screen.getByText('有书来源')).toBeInTheDocument();
-    expect(screen.getByText('无书来源')).toBeInTheDocument();
-  });
-
-  it('默认打开来源侧栏，菜单中可阅读原文；概念实体可打开并可插入引用', async () => {
-    const currentPage = page('questions/topic.md', 'question', '主题', {
-      bookIds: ['book-1'], outLinks: ['sources/来源.md', 'concepts/概念A.md', 'entities/实体B.md'],
-    });
-    const source = page('sources/来源.md', 'source', '来源', { bookId: 'book-1' });
-    const concept = page('concepts/概念A.md', 'concept', '概念A');
-    const entity = page('entities/实体B.md', 'entity', '实体B');
-    const index = indexWith([currentPage, source, concept, entity], { 'book-1': [source.rel] });
-    const onOpenBook = vi.fn();
-    const onOpenPage = vi.fn();
-    const onInsertLink = vi.fn();
-    render(<TopicMaterialsRail {...baseProps(currentPage, index, { onOpenBook, onOpenPage, onInsertLink })} />);
-
-    fireEvent.click(screen.getByRole('button', { name: '预览：来源' }));
-    expect(onOpenPage).toHaveBeenCalledWith(source.rel);
-    expect(onOpenBook).not.toHaveBeenCalled();
-    await selectAction('第一本', '阅读《第一本》原文');
-    expect(onOpenBook).toHaveBeenCalledWith('book-1');
-
-    fireEvent.click(screen.getByRole('button', { name: '预览：概念A' }));
-    fireEvent.click(screen.getByRole('button', { name: '预览：实体B' }));
-    expect(onOpenPage).toHaveBeenCalledWith(concept.rel);
-    expect(onOpenPage).toHaveBeenCalledWith(entity.rel);
-    await selectAction('概念A', '插入引用：概念A');
-    expect(onInsertLink).toHaveBeenCalledWith(concept.rel);
-    expect(onOpenPage).toHaveBeenCalledTimes(3);
-  });
-
-  it('资料默认展开、去重计数，折叠后仍可从根导入', async () => {
-    const source = page('sources/来源.md', 'source', '来源', { bookId: 'book-1' });
-    const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'], outLinks: [source.rel, source.rel] });
-    const onImport = vi.fn();
-    render(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, source], { 'book-1': [source.rel] }), {})} onImport={onImport} />);
-    const root = screen.getByRole('button', { name: '主题资料' });
-    expect(root).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByLabelText('2 项资料')).toBeInTheDocument();
-    fireEvent.click(root);
-    await waitFor(() => expect(screen.queryByRole('button', { name: '预览：来源' })).not.toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: '添加到主题资料' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: '导入资料' }));
-    expect(onImport).toHaveBeenCalledWith(null);
-    expect(root).toHaveAttribute('aria-expanded', 'true');
-  });
-
-  it('三点菜单中的阅读、解除关联、引用分别响应，不连带触发预览', async () => {
-    const source = page('sources/来源.md', 'source', '来源', { bookId: 'book-1' });
-    const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'], outLinks: [source.rel] });
-    const callbacks = { onOpenPage: vi.fn(), onOpenBook: vi.fn(), onChangeBookIds: vi.fn(), onInsertLink: vi.fn() };
-    const { container } = render(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, source], {
-      'book-1': [source.rel],
-    }), callbacks)} />);
-
-    expect(container.querySelector('button button')).toBeNull();
-    await selectAction('第一本', '阅读《第一本》原文');
-    expect(callbacks.onOpenBook).toHaveBeenCalledWith('book-1');
-    await selectAction('第一本', '解除关联：第一本');
-    expect(callbacks.onChangeBookIds).toHaveBeenCalledWith([]);
-    await selectAction('来源', '插入引用：来源');
-    expect(callbacks.onInsertLink).toHaveBeenCalledWith(source.rel);
-    expect(callbacks.onOpenPage).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: '阅读《第一本》' }));
-    expect(callbacks.onOpenBook).toHaveBeenCalledTimes(2);
-  });
-
-  it('缺失书籍禁用原文入口，保留已引用来源预览和解除关联', async () => {
-    const source = page('sources/遗留来源.md', 'source', '遗留来源', { bookId: 'missing-with-source' });
-    const currentPage = page('questions/topic.md', 'question', '主题', {
-      bookIds: ['missing', 'missing-with-source'], outLinks: [source.rel],
-    });
-    const callbacks = { onOpenPage: vi.fn(), onOpenBook: vi.fn(), onChangeBookIds: vi.fn() };
-    render(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, source], {
-      'missing-with-source': [source.rel],
-    }), callbacks)} />);
-
-    const missing = screen.getByRole('button', { name: '阅读《missing》' });
-    expect(missing).toBeDisabled();
-    fireEvent.click(missing);
-    for (const id of currentPage.bookIds!) {
-      fireEvent.click(screen.getByRole('button', { name: `资料操作：${id}` }));
-      const original = await screen.findByRole('menuitem', { name: `原书已不在资料库（${id}）` });
-      expect(original).toHaveAttribute('aria-disabled', 'true');
-      fireEvent.click(original);
-      fireEvent.keyDown(original, { key: 'Escape' });
-      await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
-    }
-    expect(callbacks.onOpenBook).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: '预览：遗留来源' }));
-    expect(callbacks.onOpenPage).toHaveBeenCalledExactlyOnceWith(source.rel);
-    await selectAction('missing', '解除关联：missing');
-    expect(callbacks.onChangeBookIds).toHaveBeenCalledWith(['missing-with-source']);
-  });
-
-  it('预览入口提供完整标题，条目不显示资料类型、作者或来源书名的描述行', () => {
-    const bookTitle = '一本很长的资料书名，完整文字可在悬停时查看';
-    state.books = [book('book-1', bookTitle)];
-    const source = page('sources/长标题.md', 'source', 'minimax-h3-skill视频prompt样例完整标题', { bookId: 'book-1' });
-    const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'], outLinks: [source.rel] });
-    render(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, source], {
-      'book-1': [source.rel],
-    }), {})} />);
-
-    expect(screen.getByRole('button', { name: `阅读《${bookTitle}》` })).toHaveAttribute('title', bookTitle);
-    expect(screen.getByRole('button', { name: `预览：${source.title}` })).toHaveAttribute('title', source.title);
-    expect(screen.getAllByText(bookTitle)).toHaveLength(1);
-    expect(screen.queryByText(/EPUB|作者|来源页/)).not.toBeInTheDocument();
-  });
-
-  it('没有插入能力时仍可打开资料菜单，引用入口禁用且不会打开预览', async () => {
-    const source = page('sources/来源.md', 'source', '来源');
-    const currentPage = page('questions/topic.md', 'question', '主题', { outLinks: [source.rel] });
-    const onOpenPage = vi.fn();
-    render(<TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, source]), { onOpenPage })} />);
-
-    fireEvent.click(screen.getByRole('button', { name: '资料操作：来源' }));
-    const citation = await screen.findByRole('menuitem', { name: '插入引用：来源' });
-    expect(citation).toHaveTextContent('引用到文章');
-    expect(citation).toHaveAttribute('aria-disabled', 'true');
-    fireEvent.click(citation);
-    expect(onOpenPage).not.toHaveBeenCalled();
+    view.rerender(<TopicMaterialsRail {...props} focusedRel="输出/稿一.md" />);
+    expect(screen.getByRole('button', { name: '研究笔记' })).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('button', { name: '稿一' })).toHaveAttribute('aria-current', 'page');
   });
 });
 
-function FolderHarness({ initial = EMPTY_TOPIC_MATERIALS, onImport = vi.fn() }: { initial?: TopicMaterials; onImport?: (id: string | null) => void }) {
+describe('资料组', () => {
+  it('计数 = 显式关联并上正文引用；在多个主题里的资料带总人数', () => {
+    renderRail();
+    expect(materialsGroup()).toHaveTextContent('资料2');
+    expect(within(material('第一本')).getByTitle('同时在 2 个主题里')).toHaveTextContent('2');
+    expect(within(material('第二本')).queryByTitle(/个主题里/)).not.toBeInTheDocument();
+  });
+
+  it('「+」菜单三项：添加已有资料… / 导入新资料 / 新建文件夹', async () => {
+    const { props } = renderRail({ onChangeMaterials: vi.fn() });
+    await pickFromMenu('添加资料', '添加已有资料…');
+    expect(props.onAddExisting).toHaveBeenCalledOnce();
+    await pickFromMenu('添加资料', '导入新资料');
+    expect(props.onImport).toHaveBeenCalledWith(null);
+    fireEvent.click(screen.getByRole('button', { name: '添加资料' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '新建文件夹' }));
+    expect(await screen.findByRole('dialog', { name: '新建文件夹' })).toBeInTheDocument();
+  });
+
+  it('资料节点默认收起；展开依次是「也在」、原文、内容总结、概念、实体，点了开标签', () => {
+    const { props } = renderRail();
+    const node = screen.getByRole('button', { name: '资料：第一本' });
+    expect(node).toHaveAttribute('aria-expanded', 'false');
+    expect(within(material('第一本')).queryByRole('button', { name: '原文' })).not.toBeInTheDocument();
+    fireEvent.click(node);
+    expect(node).toHaveAttribute('aria-expanded', 'true');
+
+    const group = within(material('第一本'));
+    expect(group.getByText(/也在：/)).toBeInTheDocument();
+    const also = group.getByRole('button', { name: '另一个主题的标题比较…' });
+    expect(also).toHaveAttribute('title', '另一个主题的标题比较长');
+    fireEvent.click(also);
+    expect(props.onOpenTopic).toHaveBeenCalledWith(OTHER);
+
+    const labels = group.getAllByRole('button').map(button => button.textContent);
+    expect(labels.slice(2)).toEqual(['另一个主题的标题比较…', '原文', '内容总结', '概念 · 共享概念2', '实体 · 某个人2']);
+    expect(group.getByRole('button', { name: /^概念 · 共享概念/ })).toContainElement(group.getAllByTitle('2 个主题在用这页')[0]);
+
+    fireEvent.click(group.getByRole('button', { name: '原文' }));
+    expect(props.onOpenPage).toHaveBeenCalledWith('book:book-1');
+    fireEvent.click(group.getByRole('button', { name: '内容总结' }));
+    expect(props.onOpenPage).toHaveBeenLastCalledWith('sources/来源.md');
+    fireEvent.click(group.getByRole('button', { name: /^实体 · 某个人/ }));
+    expect(props.onOpenPage).toHaveBeenCalledWith('entities/某个人.md', { readOnly: true });
+  });
+
+  it('只在本主题、没有内容总结的资料：不出「也在」，内容总结置灰写「未收录」', () => {
+    renderRail();
+    fireEvent.click(screen.getByRole('button', { name: '资料：第二本' }));
+    const group = within(material('第二本'));
+    expect(group.queryByText(/也在：/)).not.toBeInTheDocument();
+    expect(group.getByRole('button', { name: '内容总结 · 未收录' })).toBeDisabled();
+  });
+
+  it('当前标签对应的子节点高亮', () => {
+    renderRail({ focusedRel: 'book:book-1' });
+    fireEvent.click(screen.getByRole('button', { name: '资料：第一本' }));
+    expect(within(material('第一本')).getByRole('button', { name: '原文' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: '研究笔记' })).not.toHaveAttribute('aria-current');
+  });
+
+  it('「⋯」菜单：打开原文 / 资料页 / 引用到文章 / 移到文件夹… / 从本主题移出，底部说明删除资料去哪做', async () => {
+    const { props } = renderRail();
+    fireEvent.click(screen.getByRole('button', { name: '资料操作：第一本' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      '打开原文', '资料页（看它在哪些主题）', '引用到文章', '移到文件夹…', '从本主题移出',
+    ]);
+    expect(menu).toHaveTextContent('删除资料只能在「全部资料」里做');
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+
+    await pickFromMenu('资料操作：第一本', '打开原文');
+    expect(props.onOpenPage).toHaveBeenCalledWith('book:book-1');
+    await pickFromMenu('资料操作：第一本', '资料页（看它在哪些主题）');
+    expect(props.onOpenMaterialPage).toHaveBeenCalledWith('book-1');
+    await pickFromMenu('资料操作：第一本', '引用到文章');
+    expect(props.onInsertLink).toHaveBeenCalledWith('book:book-1');
+    await pickFromMenu('资料操作：第二本', '从本主题移出');
+    expect(props.onRemoveBook).toHaveBeenCalledWith('book-2');
+  });
+
+  it('书库里已经没有的资料：标题写明不可用，打开原文禁用', async () => {
+    state.books = [book('book-2', '第二本')];
+    renderRail();
+    const title = '原书已不可用（book-1）';
+    expect(screen.getByRole('button', { name: `资料：${title}` })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: `资料操作：${title}` }));
+    expect(await screen.findByRole('menuitem', { name: '打开原文' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('只读（审查锁定）时移出与文件夹整理不可用', async () => {
+    renderRail({ disabled: true, onChangeMaterials: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: '资料操作：第一本' }));
+    expect(await screen.findByRole('menuitem', { name: '从本主题移出' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('menuitem', { name: '移到文件夹…' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('没有资料时给提示', () => {
+    const base = fixture({ bookIds: [], linkNames: [] });
+    renderRail({}, base.index, base.topic);
+    expect(materialsGroup()).toHaveTextContent('资料0');
+    expect(screen.getByText('还没有资料。可以从未归类里挑，或者直接导入。')).toBeInTheDocument();
+  });
+});
+
+function FolderHarness({ initial = EMPTY_TOPIC_MATERIALS, onChange }: { initial?: TopicMaterials; onChange?: (next: TopicMaterials) => void }) {
   const [materials, setMaterials] = useState(initial);
-  const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'], outLinks: ['sources/来源.md'] });
-  const source = page('sources/来源.md', 'source', '来源', { bookId: 'book-1' });
-  return <TopicMaterialsRail {...baseProps(currentPage, indexWith([currentPage, source], { 'book-1': [source.rel] }), {})}
-    materials={materials} onChangeMaterials={setMaterials} onImport={onImport} />;
+  const base = fixture();
+  return <TopicMaterialsRail
+    page={base.topic}
+    index={base.index}
+    onOpenPage={vi.fn()}
+    onImport={vi.fn()}
+    materials={materials}
+    onChangeMaterials={next => { setMaterials(next); onChange?.(next); }}
+  />;
 }
 
-function GroupHarness({ initial, pages, onChangeMaterials }: { initial: TopicMaterials; pages: WikiPage[]; onChangeMaterials?: (materials: TopicMaterials) => void }) {
-  const [materials, setMaterials] = useState(initial);
-  const currentPage = page('questions/topic.md', 'question', '主题', { outLinks: pages.map(item => item.rel) });
-  const index = indexWith([currentPage, ...pages], { 'book-1': pages.map(item => item.rel) });
-  const updateMaterials = (next: TopicMaterials) => { setMaterials(next); onChangeMaterials?.(next); };
-  return <TopicMaterialsRail {...baseProps(currentPage, index, {})}
-    materials={materials} onChangeMaterials={updateMaterials} />;
-}
-
-async function createFolder(parent: string, name: string) {
-  fireEvent.click(screen.getByRole('button', { name: `添加到${parent}` }));
+async function createFolder(trigger: string, name: string) {
+  fireEvent.click(screen.getByRole('button', { name: trigger }));
   fireEvent.click(await screen.findByRole('menuitem', { name: '新建文件夹' }));
   fireEvent.change(await screen.findByRole('textbox', { name: '文件夹名称' }), { target: { value: name } });
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 }
 
-describe('主题资料文件树交互', () => {
-  it('创建多层文件夹，各层支持导入且携带准确目标', async () => {
-    const onImport = vi.fn();
-    const { container } = render(<FolderHarness onImport={onImport} />);
-    await createFolder('主题资料', '背景');
-    await createFolder('背景', '报告');
-    expect(screen.getByRole('button', { name: '文件夹：背景' })).toHaveAttribute('aria-expanded', 'true');
-    fireEvent.click(screen.getByRole('button', { name: '添加到报告' }));
-    const menu = await screen.findByRole('menu');
-    expect(within(menu).getByRole('menuitem', { name: '新建文件夹' })).toBeInTheDocument();
-    fireEvent.click(within(menu).getByRole('menuitem', { name: '导入资料' }));
-    expect(onImport).toHaveBeenCalledWith(expect.any(String));
-    expect(container.querySelector('button button')).toBeNull();
+describe('资料文件夹', () => {
+  it('新建文件夹与子文件夹；移到文件夹后计数跟着变，文件夹可折叠', async () => {
+    render(<FolderHarness />);
+    await createFolder('添加资料', '背景');
+    await createFolder('添加到背景', '报告');
+    const folder = screen.getByRole('button', { name: '文件夹：背景' });
+    expect(folder).toHaveAttribute('aria-expanded', 'true');
+    expect(within(screen.getByRole('group', { name: '背景' })).getByRole('button', { name: '文件夹：报告' })).toBeInTheDocument();
+
+    await pickFromMenu('资料操作：第一本', '移到文件夹…');
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '背景' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    const inFolder = within(screen.getByRole('group', { name: '背景' }));
+    expect(inFolder.getByRole('button', { name: '资料：第一本' })).toBeInTheDocument();
+    expect(folder).toHaveTextContent('背景1');
+
+    fireEvent.click(folder);
+    expect(screen.queryByRole('button', { name: '资料：第一本' })).not.toBeInTheDocument();
+    expect(materialsGroup()).toHaveTextContent('资料2');
   });
 
-  it('重命名、移动资料和删除文件夹后，资料及来源仍在上一层', async () => {
-    const initial: TopicMaterials = { folders: [{ id: 'a', name: '背景', parentId: null }, { id: 'b', name: '报告', parentId: 'a' }], placements: {} };
-    render(<FolderHarness initial={initial} />);
-    fireEvent.click(screen.getByRole('button', { name: '文件夹操作：报告' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: '重命名' }));
-    fireEvent.change(await screen.findByRole('textbox', { name: '文件夹名称' }), { target: { value: '行业报告' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await selectAction('第一本', '移动到文件夹');
-    fireEvent.click(await screen.findByRole('button', { name: '背景 / 行业报告' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    const child = screen.getByRole('button', { name: '文件夹：行业报告' });
-    fireEvent.click(child);
-    await waitFor(() => expect(screen.queryByText('第一本')).not.toBeInTheDocument());
-    expect(screen.queryByRole('button', { name: '预览：来源' })).not.toBeInTheDocument();
-    fireEvent.click(child);
-    fireEvent.click(screen.getByRole('button', { name: '文件夹操作：行业报告' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: '删除文件夹' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '删除文件夹' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(screen.queryByRole('button', { name: '文件夹：行业报告' })).not.toBeInTheDocument();
-    expect(screen.getByText('第一本')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '文件夹：背景' }));
-    await waitFor(() => expect(screen.queryByText('第一本')).not.toBeInTheDocument());
-  });
-
-  it('引用的来源页继承书籍文件夹，显式移到根后保持在根', async () => {
+  it('重命名与删除文件夹：删除后资料回到上一层', async () => {
     const initial: TopicMaterials = { folders: [{ id: 'a', name: '背景', parentId: null }], placements: { 'book:book-1': 'a' } };
     render(<FolderHarness initial={initial} />);
-    await selectAction('来源', '移动到文件夹');
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '主题资料' }));
+    await pickFromMenu('文件夹操作：背景', '重命名');
+    fireEvent.change(await screen.findByRole('textbox', { name: '文件夹名称' }), { target: { value: '行业背景' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: '文件夹：背景' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: '阅读《第一本》' })).not.toBeInTheDocument());
-    expect(screen.getByRole('button', { name: '预览：来源' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '文件夹：行业背景' })).toBeInTheDocument();
+
+    await pickFromMenu('文件夹操作：行业背景', '删除文件夹');
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '删除文件夹' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: '文件夹：行业背景' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '资料：第一本' })).toBeInTheDocument();
   });
 });
 
@@ -396,7 +276,6 @@ function dragTo(source: HTMLElement, target: HTMLElement) {
   fireEvent.pointerDown(source, { button: 0, clientX: 0, clientY: 0 });
   fireEvent.pointerMove(window, { clientX: 20, clientY: 20 });
   fireEvent.pointerUp(window);
-
 }
 
 const dragTree: TopicMaterials = {
@@ -404,122 +283,182 @@ const dragTree: TopicMaterials = {
   placements: { 'book:book-1': 'b' },
 };
 
-describe('主题资料拖拽', () => {
-  it('单篇来源可移入折叠目标并自动展开，再移回根目录', () => {
+describe('文件夹两层限制', () => {
+  it('一级文件夹的「+」能新建文件夹，二级文件夹的「+」只剩导入资料', async () => {
+    render(<FolderHarness initial={dragTree} />);
+    fireEvent.click(screen.getByRole('button', { name: '添加到背景' }));
+    expect(await screen.findByRole('menuitem', { name: '新建文件夹' })).toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menuitem', { name: '新建文件夹' })).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: '添加到报告' }));
+    expect(await screen.findByRole('menuitem', { name: '导入资料' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: '新建文件夹' })).not.toBeInTheDocument();
+  });
+});
+
+describe('资料拖动归位', () => {
+  it('资料拖进折叠的文件夹后自动展开，拖到「资料」组标题回根目录', () => {
     render(<FolderHarness initial={dragTree} />);
     const target = screen.getByRole('button', { name: '文件夹：目标' });
     fireEvent.click(target);
-    dragTo(screen.getByRole('button', { name: '预览：来源' }), target);
+    dragTo(screen.getByRole('button', { name: '资料：第一本' }), target);
     expect(target).toHaveAttribute('aria-expanded', 'true');
-    expect(within(target.closest('li')!).getByText('来源')).toBeInTheDocument();
-    expect(within(screen.getByRole('button', { name: '文件夹：报告' }).closest('li')!).getByRole('button', { name: '阅读《第一本》' })).toBeInTheDocument();
-    dragTo(screen.getByRole('button', { name: '预览：来源' }), screen.getByRole('button', { name: '主题资料' }));
-    expect(within(target.closest('li')!).queryByText('来源')).not.toBeInTheDocument();
-    expect(screen.getByText('来源')).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: '目标' })).getByRole('button', { name: '资料：第一本' })).toBeInTheDocument();
+
+    dragTo(screen.getByRole('button', { name: '资料：第一本' }), materialsGroup());
+    expect(within(screen.getByRole('group', { name: '目标' })).queryByRole('button', { name: '资料：第一本' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '资料：第一本' })).toBeInTheDocument();
   });
 
-  it('文件夹携带子文件夹与资料移入目标，也可移回根目录', () => {
+  it('二级文件夹连同里面的资料一起移到另一个一级文件夹下', () => {
     render(<FolderHarness initial={dragTree} />);
-    const target = screen.getByRole('button', { name: '文件夹：目标' });
-    dragTo(screen.getByRole('button', { name: '文件夹：背景' }), target);
-    expect(within(target.closest('li')!).getByText('报告')).toBeInTheDocument();
-    expect(within(target.closest('li')!).getByRole('button', { name: '阅读《第一本》' })).toBeInTheDocument();
-    dragTo(screen.getByRole('button', { name: '文件夹：背景' }), screen.getByRole('button', { name: '主题资料' }));
-    expect(within(target.closest('li')!).queryByText('报告')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '阅读《第一本》' })).toBeInTheDocument();
+    dragTo(screen.getByRole('button', { name: '文件夹：报告' }), screen.getByRole('button', { name: '文件夹：目标' }));
+    const target = within(screen.getByRole('group', { name: '目标' }));
+    expect(target.getByRole('button', { name: '文件夹：报告' })).toBeInTheDocument();
+    expect(target.getByRole('button', { name: '资料：第一本' })).toBeInTheDocument();
   });
 
-  it('原书移动时来源页同行', () => {
-    render(<FolderHarness initial={dragTree} />);
-    const target = screen.getByRole('button', { name: '文件夹：目标' });
-    dragTo(screen.getByRole('button', { name: '阅读《第一本》' }), target);
-    expect(within(target.closest('li')!).getByRole('button', { name: '阅读《第一本》' })).toBeInTheDocument();
-    expect(within(target.closest('li')!).getByText('来源')).toBeInTheDocument();
+  it('不许移成第三层：带子文件夹的一级文件夹拖进别的文件夹、任何文件夹拖进二级文件夹都不保存', () => {
+    const onChange = vi.fn();
+    render(<FolderHarness initial={dragTree} onChange={onChange} />);
+    dragTo(screen.getByRole('button', { name: '文件夹：背景' }), screen.getByRole('button', { name: '文件夹：目标' }));
+    dragTo(screen.getByRole('button', { name: '文件夹：目标' }), screen.getByRole('button', { name: '文件夹：报告' }));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent('文件夹最多两层');
+
+    dragTo(screen.getByRole('button', { name: '文件夹：目标' }), screen.getByRole('button', { name: '文件夹：背景' }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(within(screen.getByRole('group', { name: '背景' })).getByRole('button', { name: '文件夹：目标' })).toBeInTheDocument();
   });
 
-  it('自身、后代、同名目标、相同目录及只读状态不触发保存；取消清除高亮', () => {
-    const onChangeMaterials = vi.fn();
-    const currentPage = page('questions/topic.md', 'question', '主题', { bookIds: ['book-1'] });
-    const materials = { ...dragTree, folders: [...dragTree.folders, { id: 'd', name: '背景', parentId: 'c' }] };
-    const props = { ...baseProps(currentPage, indexWith([currentPage]), {}), materials, onChangeMaterials };
+  it('拖到自身、后代、原目录不保存；只读时拖不动', () => {
+    const onChange = vi.fn();
+    const base = fixture();
+    const props = { page: base.topic, index: base.index, onOpenPage: vi.fn(), materials: dragTree, onChangeMaterials: onChange };
     const { rerender } = render(<TopicMaterialsRail {...props} />);
-    const source = screen.getAllByRole('button', { name: '文件夹：背景' })[0];
-    for (const target of [source, screen.getByRole('button', { name: '文件夹：报告' }), screen.getByRole('button', { name: '文件夹：目标' }), screen.getByRole('button', { name: '主题资料' })]) dragTo(source, target);
-    expect(onChangeMaterials).not.toHaveBeenCalled();
-    const target = screen.getByRole('button', { name: '文件夹：目标' });
-    document.elementFromPoint = vi.fn(() => target);
-    fireEvent.pointerDown(screen.getByRole('button', { name: '阅读《第一本》' }), { button: 0, clientX: 0, clientY: 0 });
-    fireEvent.pointerMove(window, { clientX: 20, clientY: 20 });
-    expect(target).toHaveAttribute('data-drop-target', 'true');
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(target).not.toHaveAttribute('data-drop-target');
+    const folder = screen.getByRole('button', { name: '文件夹：背景' });
+    dragTo(folder, folder);
+    dragTo(folder, screen.getByRole('button', { name: '文件夹：报告' }));
+    dragTo(screen.getByRole('button', { name: '资料：第一本' }), screen.getByRole('button', { name: '文件夹：报告' }));
+    expect(onChange).not.toHaveBeenCalled();
+
     rerender(<TopicMaterialsRail {...props} disabled />);
-    const book = screen.getByRole('button', { name: '阅读《第一本》' });
-    expect(book).toHaveAttribute('draggable', 'false');
-    dragTo(book, target);
-    expect(onChangeMaterials).not.toHaveBeenCalled();
+    dragTo(screen.getByRole('button', { name: '资料：第一本' }), screen.getByRole('button', { name: '文件夹：目标' }));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('用户自建入口', () => {
+  const callbacks = () => ({ onNewSummary: vi.fn(), onNewKnowledge: vi.fn() });
+
+  it('没传回调：灰行仍禁用，没有「新建…」，「⋯」里没有新增项', async () => {
+    renderRail();
+    fireEvent.click(screen.getByRole('button', { name: '资料：第二本' }));
+    expect(within(material('第二本')).getByRole('button', { name: '内容总结 · 未收录' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '新建…' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '资料操作：第二本' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryByRole('menuitem', { name: '写内容总结' })).not.toBeInTheDocument();
+    expect(within(menu).getAllByRole('separator')).toHaveLength(1);
   });
 
-  it('无原书行的书名组可移入嵌套文件夹并移回根目录', () => {
-    const sourceA = page('sources/第一篇.md', 'source', '第一篇', { bookId: 'book-1' });
-    const sourceB = page('sources/第二篇.md', 'source', '第二篇', { bookId: 'book-1' });
-    const initial: TopicMaterials = {
-      folders: [{ id: 'outer', name: '背景', parentId: null }, { id: 'inner', name: '报告', parentId: 'outer' }],
-      placements: {},
-    };
-    render(<GroupHarness initial={initial} pages={[sourceA, sourceB]} />);
-
-    expect(screen.queryByRole('button', { name: '阅读《第一本》' })).not.toBeInTheDocument();
-    const group = screen.getByRole('button', { name: '书籍文件夹：第一本' });
-    const inner = screen.getByRole('button', { name: '文件夹：报告' });
-    dragTo(group, inner);
-    expect(inner).toHaveAttribute('aria-expanded', 'true');
-    expect(within(inner.closest('li')!).getByRole('button', { name: '书籍文件夹：第一本' })).toBeInTheDocument();
-    expect(within(inner.closest('li')!).getByText('第一篇')).toBeInTheDocument();
-    expect(within(inner.closest('li')!).getByText('第二篇')).toBeInTheDocument();
-
-    dragTo(screen.getByRole('button', { name: '书籍文件夹：第一本' }), screen.getByRole('button', { name: '主题资料' }));
-    expect(screen.getByRole('button', { name: '书籍文件夹：第一本' })).toBeInTheDocument();
-    expect(screen.getByText('第一篇')).toBeInTheDocument();
-    expect(screen.getByText('第二篇')).toBeInTheDocument();
+  it('没有内容总结的灰行可点「＋ 写一篇」，调用 onNewSummary', () => {
+    const { props } = renderRail(callbacks());
+    fireEvent.click(screen.getByRole('button', { name: '资料：第二本' }));
+    const row = within(material('第二本')).getByRole('button', { name: /^内容总结 · 未收录/ });
+    expect(row).toBeEnabled();
+    expect(row).toHaveTextContent('写一篇');
+    expect(row).toHaveAttribute('title', '写一篇内容总结，名字默认用资料标题');
+    fireEvent.click(row);
+    expect(props.onNewSummary).toHaveBeenCalledWith('book-2');
   });
 
-  it('整组只移动当前 parentId 的同书资料，其他目录不受影响', () => {
-    const sourceA = page('sources/第一篇.md', 'source', '第一篇', { bookId: 'book-1' });
-    const sourceB = page('sources/第二篇.md', 'source', '第二篇', { bookId: 'book-1' });
-    const initial: TopicMaterials = {
-      folders: [{ id: 'a', name: '甲目录', parentId: null }, { id: 'b', name: '乙目录', parentId: null }, { id: 'c', name: '目标', parentId: null }],
-      placements: { 'wiki:sources/第一篇.md': 'a', 'wiki:sources/第二篇.md': 'b' },
-    };
-    render(<GroupHarness initial={initial} pages={[sourceA, sourceB]} />);
-    const sourceGroup = within(screen.getByRole('button', { name: '文件夹：甲目录' }).closest('li')!).getByRole('button', { name: '书籍文件夹：第一本' });
-    const target = screen.getByRole('button', { name: '文件夹：目标' });
-    dragTo(sourceGroup, target);
-
-    expect(within(target.closest('li')!).getByText('第一篇')).toBeInTheDocument();
-    expect(within(screen.getByRole('button', { name: '文件夹：乙目录' }).closest('li')!).getByText('第二篇')).toBeInTheDocument();
-    expect(within(screen.getByRole('button', { name: '文件夹：乙目录' }).closest('li')!).queryByText('第一篇')).not.toBeInTheDocument();
+  it('内容总结行可编辑打开；内容总结、概念、实体行带 data-tree-rel', () => {
+    const { props, source, concept, entity } = { ...renderRail(callbacks()), ...fixture() };
+    fireEvent.click(screen.getByRole('button', { name: '资料：第一本' }));
+    const group = within(material('第一本'));
+    const summary = group.getByRole('button', { name: '内容总结' });
+    expect(summary).toHaveAttribute('data-tree-rel', source.rel);
+    fireEvent.click(summary);
+    expect(props.onOpenPage).toHaveBeenLastCalledWith(source.rel);
+    expect(group.getByRole('button', { name: /^概念 · 共享概念/ })).toHaveAttribute('data-tree-rel', concept.rel);
+    expect(group.getByRole('button', { name: /^实体 · 某个人/ })).toHaveAttribute('data-tree-rel', entity.rel);
   });
 
-  it('目标已有同书组时合并资料且不复制，拖到原目录不保存', () => {
-    const sourceA = page('sources/第一篇.md', 'source', '第一篇', { bookId: 'book-1' });
-    const sourceB = page('sources/第二篇.md', 'source', '第二篇', { bookId: 'book-1' });
-    const onChangeMaterials = vi.fn();
-    const initial: TopicMaterials = {
-      folders: [{ id: 'a', name: '甲目录', parentId: null }, { id: 'b', name: '乙目录', parentId: null }],
-      placements: { 'wiki:sources/第一篇.md': 'a', 'wiki:sources/第二篇.md': 'b' },
-    };
-    render(<GroupHarness initial={initial} pages={[sourceA, sourceB]} onChangeMaterials={onChangeMaterials} />);
-    const firstGroup = within(screen.getByRole('button', { name: '文件夹：甲目录' }).closest('li')!).getByRole('button', { name: '书籍文件夹：第一本' });
-    dragTo(firstGroup, screen.getByRole('button', { name: '文件夹：甲目录' }));
-    expect(onChangeMaterials).not.toHaveBeenCalled();
+  it('「＋ 新建…」下拉：小标题、已有内容总结时「内容总结」禁用写「已有」；概念… / 实体… 交给 onNewKnowledge', async () => {
+    const { props } = renderRail(callbacks());
+    fireEvent.click(screen.getByRole('button', { name: '资料：第一本' }));
+    const trigger = within(material('第一本')).getByRole('button', { name: '新建…' });
+    expect(trigger).toHaveAttribute('title', '在这份资料下新建内容总结、概念或实体');
+    fireEvent.click(trigger);
+    const menu = await screen.findByRole('menu');
+    expect(menu).toHaveTextContent('新建到这份资料下');
+    const summary = within(menu).getByRole('menuitem', { name: /^内容总结/ });
+    expect(summary).toHaveAttribute('aria-disabled', 'true');
+    expect(summary).toHaveTextContent('已有');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['内容总结已有', '概念…', '实体…']);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '实体…' }));
+    expect(props.onNewKnowledge).toHaveBeenCalledWith('entity', 'book-1');
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
 
-    const firstGroupAgain = within(screen.getByRole('button', { name: '文件夹：甲目录' }).closest('li')!).getByRole('button', { name: '书籍文件夹：第一本' });
-    dragTo(firstGroupAgain, screen.getByRole('button', { name: '文件夹：乙目录' }));
-    const target = screen.getByRole('button', { name: '文件夹：乙目录' }).closest('li')!;
-    expect(screen.getAllByRole('button', { name: '书籍文件夹：第一本' })).toHaveLength(1);
-    expect(within(target).getAllByText('第一篇')).toHaveLength(1);
-    expect(within(target).getAllByText('第二篇')).toHaveLength(1);
-    expect(onChangeMaterials).toHaveBeenLastCalledWith({ ...initial, placements: { 'wiki:sources/第一篇.md': 'b', 'wiki:sources/第二篇.md': 'b' } });
+    fireEvent.click(screen.getByRole('button', { name: '资料：第二本' }));
+    fireEvent.click(within(material('第二本')).getByRole('button', { name: '新建…' }));
+    const second = await screen.findByRole('menu');
+    const enabled = within(second).getByRole('menuitem', { name: '内容总结' });
+    expect(enabled).not.toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(enabled);
+    expect(props.onNewSummary).toHaveBeenCalledWith('book-2');
+  });
+
+  it('只传 onNewKnowledge：下拉里没有「内容总结」', async () => {
+    renderRail({ onNewKnowledge: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: '资料：第二本' }));
+    fireEvent.click(within(material('第二本')).getByRole('button', { name: '新建…' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['概念…', '实体…']);
+  });
+
+  it('「⋯」菜单：移到文件夹… 之后分隔 + 写内容总结 / 新建概念… / 新建实体…，再分隔 + 从本主题移出；从这里触发先展开资料', async () => {
+    const { props } = renderRail(callbacks());
+    fireEvent.click(screen.getByRole('button', { name: '资料操作：第二本' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      '打开原文', '资料页（看它在哪些主题）', '引用到文章', '移到文件夹…', '写内容总结', '新建概念…', '新建实体…', '从本主题移出',
+    ]);
+    expect(within(menu).getAllByRole('separator')).toHaveLength(2);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '新建概念…' }));
+    expect(props.onNewKnowledge).toHaveBeenCalledWith('concept', 'book-2');
+    expect(screen.getByRole('button', { name: '资料：第二本' })).toHaveAttribute('aria-expanded', 'true');
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+
+    await pickFromMenu('资料操作：第二本', '写内容总结');
+    expect(props.onNewSummary).toHaveBeenCalledWith('book-2');
+
+    fireEvent.click(screen.getByRole('button', { name: '资料操作：第一本' }));
+    const first = await screen.findByRole('menu');
+    expect(within(first).queryByRole('menuitem', { name: '写内容总结' })).not.toBeInTheDocument();
+    expect(within(first).getByRole('menuitem', { name: '新建实体…' })).toBeInTheDocument();
+  });
+
+  it('三项都不出时不留两条连着的分隔线', async () => {
+    renderRail({ onNewSummary: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: '资料操作：第一本' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('separator')).toHaveLength(1);
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      '打开原文', '资料页（看它在哪些主题）', '引用到文章', '移到文件夹…', '从本主题移出',
+    ]);
+  });
+
+  it('资料不可用时不出自建项，灰行保持禁用', async () => {
+    state.books = [book('book-1', '第一本')];
+    renderRail(callbacks());
+    const title = '原书已不可用（book-2）';
+    fireEvent.click(screen.getByRole('button', { name: `资料：${title}` }));
+    expect(within(material(title)).getByRole('button', { name: '内容总结 · 未收录' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: `资料操作：${title}` }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryByRole('menuitem', { name: /新建|写内容总结/ })).not.toBeInTheDocument();
   });
 });

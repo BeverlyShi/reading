@@ -1,7 +1,10 @@
 import { buildNameIndex, resolveName } from './pageView';
 import type { WikiIndex, WikiPage } from './wikiIndex';
 
-/** 一书的全部来源，以及与来源直接相连的知识页；不沿知识页继续扩散。 */
+/**
+ * 一书的全部来源，以及挂在这本书下的知识页：与来源直接相连的，并上页头 book_ids 写了这本书的概念 / 实体页。
+ * 不沿知识页继续扩散；资料没有内容总结时，页头 book_ids 照样生效。
+ */
 export function collectBookKnowledge(index: WikiIndex, bookId: string) {
   const names = buildNameIndex(index);
   const sources = [...new Set(index.bookIdToSources.get(bookId) ?? [])]
@@ -16,6 +19,11 @@ export function collectBookKnowledge(index: WikiIndex, bookId: string) {
     for (const target of targets) {
       const page = index.byRel.get(target) ?? resolveName(names, target, source.type);
       if (page?.type === 'concept' || page?.type === 'entity') knowledge.set(page.rel, page);
+    }
+  }
+  for (const page of index.byRel.values()) {
+    if ((page.type === 'concept' || page.type === 'entity') && page.bookIds?.includes(bookId) && !knowledge.has(page.rel)) {
+      knowledge.set(page.rel, page);
     }
   }
   return [
