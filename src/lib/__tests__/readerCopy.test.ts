@@ -3,8 +3,13 @@
  * 纯文本仍是原样（复制到外部应用不受影响）。
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { REF_CLIPBOARD_ATTR, REF_CLIPBOARD_MIME, isBookRefPayload, readRefClipboard, type BookRefPayload } from '@/services/wiki/refClipboard';
+import { REF_CLIPBOARD_ATTR, REF_CLIPBOARD_MIME, appendBookCitations, isBookRefPayload, readRefClipboard, type BookRefPayload } from '@/services/wiki/refClipboard';
 import { copySelectionAsBookRef, rangeHtml, writeBookRefClipboard, writeSelectionAsBookRef } from '../readerCopy';
+
+/** 粘贴端把 html 解成什么形状不归这里管，用段落节点代一下即可 */
+function para(text: string) {
+  return { type: 'paragraph', content: [{ type: 'text', text }] };
+}
 
 function clipboardData() {
   const data = new Map<string, string>();
@@ -57,7 +62,7 @@ describe('writeSelectionAsBookRef', () => {
     return sel;
   }
 
-  it('整个选区一个块，位置就是给的那个', () => {
+  it('一段选区一个块，位置就是给的那个', () => {
     const sel = selectAll('<p>原文一段</p>');
     const data = clipboardData();
     expect(writeSelectionAsBookRef(data as unknown as DataTransfer, sel, 'b1', 'page:7')).toBe(true);
@@ -65,6 +70,24 @@ describe('writeSelectionAsBookRef', () => {
       v: 1, kind: 'book', bookId: 'b1', blocks: [{ position: 'page:7', text: '原文一段' }],
     });
     expect(rangeHtml(sel.getRangeAt(0))).toContain('原文一段');
+  });
+
+  // jsdom 的 selection.toString() 不做排版，块之间不会自己冒出换行；真浏览器里跨段选区
+  // 拿到的就是带 \n 的文字，这里直接把换行写进正文来代表它
+  it('跨段选区拆成多个块（空行跳过），每段共用同一个位置，粘出来段段带角标', () => {
+    const sel = selectAll('<pre>甲\n\n乙</pre>');
+    const data = clipboardData();
+    expect(writeSelectionAsBookRef(data as unknown as DataTransfer, sel, 'b1', 'page:7')).toBe(true);
+    const payload = readRefClipboard(data) as BookRefPayload;
+    expect(payload.blocks).toEqual([
+      { position: 'page:7', text: '甲' },
+      { position: 'page:7', text: '乙' },
+    ]);
+    // html 与块一段一段对得上，粘贴端才会逐段补角标而不是只补最后一段
+    expect(data.getData('text/html')).toContain('<p>甲</p><p>乙</p>');
+    const out = appendBookCitations([para('甲'), para('乙')], payload);
+    expect(out.map(n => n.content?.[1]?.attrs?.raw))
+      .toEqual(['[[book:b1?pos=page%3A7]]', '[[book:b1?pos=page%3A7]]']);
   });
 
   it('没有书（收件箱条目这类临时资料）就不接管，剪贴板一个字节不动', () => {
@@ -126,16 +149,21 @@ describe('copySelectionAsBookRef', () => {
     });
   });
 
-  it('多段选区：一行一个 <p>，转义后仍解得出出处', async () => {
+  it('多段选区：一段一个块、一个 <p>，转义后仍解得出出处', async () => {
     stubClipboard();
-    await copySelectionAsBookRef({ selectedText: '甲 <b>与</b>\n乙 "丙"', cfiRange: '' }, 'b1');
+    await copySelectionAsBookRef({ selectedText: '甲 <b>与</b>\n\n乙 "丙"', cfiRange: '' }, 'b1');
     expect(written[0].html).toContain('<p>甲 &lt;b&gt;与&lt;/b&gt;</p><p>乙 &quot;丙&quot;</p>');
-    const payload = readRefClipboard({ getData: (type: string) => (type === 'text/html' ? written[0].html : '') })!;
+    const payload = readRefClipboard({ getData: (type: string) => (type === 'text/html' ? written[0].html : '') }) as BookRefPayload;
     expect(payload).toEqual({
       v: 1, kind: 'book', bookId: 'b1',
       // 位置为空就是没有（转写稿这类）
-      blocks: [{ position: null, text: '甲 <b>与</b>\n乙 "丙"' }],
+      blocks: [
+        { position: null, text: '甲 <b>与</b>' },
+        { position: null, text: '乙 "丙"' },
+      ],
     });
+    const out = appendBookCitations([para('甲 <b>与</b>'), para('乙 "丙"')], payload);
+    expect(out.map(n => n.content?.[1]?.attrs?.raw)).toEqual(['[[book:b1]]', '[[book:b1]]']);
   });
 
   it('写不了富文本就退回纯文本，至少别让复制失灵', async () => {
