@@ -331,7 +331,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
     editorProps: {
       attributes: {
         // 版面与 WikiMarkdown 同源；outline-none 去掉 contenteditable 的聚焦框
-        class: 'prose prose-sm prose-neutral max-w-none outline-none [&_ul]:ps-6 [&_ol]:ps-6 [&_li]:ps-0.5',
+        class: 'prose prose-sm prose-neutral max-w-none outline-none [&_ul]:ps-6 [&_ol]:ps-6 [&_li]:ps-0.5 [&_li>p]:my-0 [&_li>p+p]:mt-2 [&_li>ul]:my-1 [&_li>ol]:my-1',
       },
       handleDOMEvents: {
         copy: (view, event) => handleRefCopy(view, event, relRef.current, rootRef.current, citableRef.current),
