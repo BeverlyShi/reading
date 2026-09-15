@@ -39,7 +39,7 @@ vi.mock('@/hooks/useKeyboardShortcuts', () => ({ useKeyboardShortcuts: () => {} 
 vi.mock('@/hooks/useBookImportPipeline', () => ({ useBookImportPipeline: () => {} }));
 vi.mock('../hooks/useBubbleActions', () => ({
   useBubbleActions: () => ({
-    handleActionBarTranslate: state.noop, handleActionBarSave: state.noop,
+    handleActionBarTranslate: state.noop, handleActionBarSave: state.noop, handleActionBarCopy: state.noop,
     handleSaveTranslation: state.noop, handleRetryTranslation: state.noop,
   }),
 }));

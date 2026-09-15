@@ -26,7 +26,7 @@ export function ReaderPage(props: {
   active?: boolean;
   /** 嵌入模式；不传 = 整屏阅读，行为照旧 */
   embedded?: ReaderEmbedded;
-  /** 一次性指令：就绪后跳到这个位置（摘录页的「原文位置」），形状同 WikiEditor 的 locate */
+  /** 一次性指令：就绪后跳到这个位置（摘录页的「原文位置」、wiki 正文里的书角标），形状同 WikiEditor 的 locate */
   locate?: string;
   /** 跳完（或确定跳不了）回调，调用方据此清掉待跳转位置 */
   onLocated?: () => void;

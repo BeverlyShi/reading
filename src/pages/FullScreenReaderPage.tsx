@@ -25,7 +25,7 @@
  * 面包屑由 App 的统一顶栏按导航状态算；本页把返回动作交给 ReaderShell。
  */
 
-import { useCallback, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { FolderPlus } from 'lucide-react';
 import { toast } from 'sonner';
@@ -39,7 +39,7 @@ import { TabStrip } from '@/components/wiki/TabStrip';
 import { usePageTabs } from '@/components/wiki/usePageTabs';
 import { useTabDrag, type TabDropTarget } from '@/components/wiki/useTabDrag';
 import { findTab, focusedTab, type Pane, type PageTab, type PaneId } from '@/components/wiki/pageTabs';
-import type { PeekOpenOptions } from '@/components/wiki/peekContext';
+import type { OpenBook, PeekOpenOptions } from '@/components/wiki/peekContext';
 import { Button } from '@/components/ui/button';
 import { AssignTopicsDialog } from '@/components/topics/AssignTopicsDialog';
 import { NewKnowledgeDialog } from '@/components/topics/NewKnowledgeDialog';
@@ -70,15 +70,19 @@ function paneRank(pane: Pane): number {
   return pane.tabs.some(tab => tab.main) ? 0 : 1;
 }
 
-export function FullScreenReaderPage({ bookId, onBack, onOpenPage, onOpenBook, onDeleted, navigationRef }: {
+export function FullScreenReaderPage({ bookId, onBack, onOpenPage, onOpenBook, onDeleted, navigationRef, locate, onLocated }: {
   bookId: string;
   onBack: () => void;
   onOpenPage: (rel: string) => void;
-  /** 别的资料：卡片里的资料 chip、「看原文」都跳去读那一本 */
-  onOpenBook: (bookId: string) => void;
+  /** 别的资料：卡片里的资料 chip、「看原文」都跳去读那一本；带位置的（正文里的书角标）由外壳写进这一屏的 locate */
+  onOpenBook: OpenBook;
   /** 资料删掉之后（回资料列表） */
   onDeleted: () => void;
   navigationRef?: Ref<WikiPageNavigation>;
+  /** 一次性指令：正文就绪后跳到这个位置（知识页里点书角标带过来的） */
+  locate?: string;
+  /** 跳完（或确定跳不了）回调，外壳据此把这一屏的 locate 抹掉 */
+  onLocated?: () => void;
 }) {
   const book = useBookStore(s => s.books.find(b => b.id === bookId));
   const { index, loading } = useWikiIndex();
@@ -151,6 +155,11 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage, onOpenBook, o
       return;
     }
   }, [state, dispatch]);
+  // 待跳转位置只认「值变了」这一下：effect 不跟着标签状态重跑，否则翻标签就会被拽回正文
+  const focusMainRef = useRef(focusMain);
+  focusMainRef.current = focusMain;
+  const onLocatedRef = useRef(onLocated);
+  onLocatedRef.current = onLocated;
 
   // 自建内容总结 / 概念 / 实体：建好就开成标签并直接进编辑态，撤销时先把那个标签关掉再删文件
   const openCreated = useCallback((rel: string, opts?: { editing?: boolean }) => {
@@ -199,9 +208,20 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage, onOpenBook, o
   // 沉浸时渲染层强制显示正文，算它当前。
   const readerActive = !tabs.enabled || immersive || focusedTab(state)?.main === true;
 
-  const reader = book?.format === 'transcript'
+  const transcript = book?.format === 'transcript';
+  const reader = transcript
     ? <TranscriptReaderPage key={bookId} bookId={bookId} />
-    : <ReaderPage key={bookId} bookId={bookId} shell={shell} active={readerActive} />;
+    : <ReaderPage key={bookId} bookId={bookId} shell={shell} active={readerActive} locate={locate} onLocated={onLocated} />;
+
+  // 外壳递来一个待跳转位置：屏幕上得先看得见正文，否则跳完人还停在知识页标签上。
+  // 上次开着的标签是等索引到位才回填的（usePageTabs 的恢复），回填会把当时的活动标签重新
+  // 激活、把正文挤走——所以恢复完成后还要再切一次，别只在挂载那一下切。
+  // 转写稿阅读器接不住位置，当场回调让外壳把它抹掉，别留在那儿反复触发。
+  useEffect(() => {
+    if (!locate) return;
+    focusMainRef.current();
+    if (transcript) onLocatedRef.current?.();
+  }, [locate, transcript, tabs.restored]);
 
   // 顶栏右侧动作区：所在主题 chip（多出的折成「+N」）+ 放进主题 + 「···」。
   // EPUB 的目录按钮也投在这块 slot 里，order 保证这一组恒排在它后面（portal 的先后不由渲染顺序保证）。
@@ -367,7 +387,7 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage, onOpenBook, o
                         readOnly={tab.readOnly}
                         onFocusIn={() => dispatch({ type: 'focusPane', pane: pane.id })}
                         onOpenPeek={(target, opts) => openFrom(tab, pane.id, target, opts)}
-                        onOpenBook={id => void leave(() => onOpenBook(id))}
+                        onOpenBook={(id, opts) => void leave(() => onOpenBook(id, opts))}
                         onOpenOriginal={id => { if (id === bookId) focusMain(); else void leave(() => onOpenBook(id)); }}
                         onOpenTopic={rel => void leave(() => onOpenPage(rel))}
                         onOpenMaterial={id => {

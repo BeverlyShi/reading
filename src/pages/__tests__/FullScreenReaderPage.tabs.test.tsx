@@ -29,6 +29,7 @@ const state = vi.hoisted(() => ({
   createSummaryPage: vi.fn(async () => 'sources/另一本.md'),
   /** 卡片的 flush 结果：测「存不下就拦住」时改成 false */
   docFlush: vi.fn(async () => true),
+  located: vi.fn(),
 }));
 
 vi.mock('@/stores/bookStore', () => {
@@ -54,12 +55,12 @@ vi.mock('@/services/topics/createKnowledge', async (importOriginal) => ({
   createSummaryPage: (...args: unknown[]) => state.createSummaryPage(...(args as [])),
 }));
 vi.mock('@/pages/ReaderPage', () => ({
-  ReaderPage: ({ bookId }: { bookId: string }) => {
+  ReaderPage: ({ bookId, locate }: { bookId: string; locate?: string }) => {
     useEffect(() => {
       state.mountReader(bookId);
       return () => state.unmountReader(bookId);
     }, [bookId]);
-    return <div data-testid="reader">原文 {bookId}</div>;
+    return <div data-testid="reader" data-locate={locate ?? ''}>原文 {bookId}</div>;
   },
 }));
 vi.mock('@/pages/TranscriptReaderPage', () => ({
@@ -68,14 +69,20 @@ vi.mock('@/pages/TranscriptReaderPage', () => ({
 // 标签里那一页的内容不是这只外壳的事（自带一整套读改存审），只看它被挂上了哪一页、只读不只读、
 // 要不要直接进编辑态，以及外壳离开前会不会挨个 flush
 vi.mock('@/components/wiki/WikiDocCard', () => ({
-  WikiDocCard: ({ rel, readOnly, startEditing, navigationRef }: {
+  WikiDocCard: ({ rel, readOnly, startEditing, navigationRef, onOpenBook }: {
     rel: string;
     readOnly?: boolean;
     startEditing?: boolean;
     navigationRef?: React.Ref<WikiPageNavigation>;
+    onOpenBook?: (bookId: string, opts?: { position?: string }) => void;
   }) => {
     useImperativeHandle(navigationRef, () => ({ flush: state.docFlush }), []);
-    return <div data-testid="doc" data-read-only={String(!!readOnly)} data-editing={String(!!startEditing)}>{rel}</div>;
+    return (
+      <div data-testid="doc" data-read-only={String(!!readOnly)} data-editing={String(!!startEditing)}>
+        {rel}
+        <button onClick={() => onOpenBook?.('b', { position: 'para:2' })}>点书角标</button>
+      </div>
+    );
   },
 }));
 
@@ -112,7 +119,7 @@ beforeEach(async () => {
   vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: state.wide, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
 });
 
-function reader(bookId = 'a', navigationRef?: React.Ref<WikiPageNavigation>) {
+function reader(bookId = 'a', navigationRef?: React.Ref<WikiPageNavigation>, locate?: string) {
   return (
     <FullScreenReaderPage
       bookId={bookId}
@@ -121,6 +128,8 @@ function reader(bookId = 'a', navigationRef?: React.Ref<WikiPageNavigation>) {
       onOpenPage={state.openPage}
       onOpenBook={state.openBook}
       onDeleted={() => {}}
+      locate={locate}
+      onLocated={state.located}
     />
   );
 }
@@ -214,6 +223,41 @@ describe('阅读器三栏 · 宽屏', () => {
     view.unmount();
     render(reader());
     await waitFor(() => expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['一本书', '笔记一']));
+  });
+
+  it('知识页标签里点书角标：位置原样交给外壳', async () => {
+    render(reader());
+    fireEvent.click(screen.getByRole('button', { name: '打开：笔记一' }));
+    fireEvent.click(within(screen.getByTestId('doc')).getByRole('button', { name: '点书角标' }));
+    await waitFor(() => expect(state.openBook).toHaveBeenCalledWith('b', { position: 'para:2' }));
+  });
+
+  it('外壳递来待跳转位置：交给阅读器并切回正文标签，阅读器不重挂', () => {
+    const view = render(reader());
+    fireEvent.click(screen.getByRole('button', { name: '打开：笔记一' }));
+    expect(screen.getByRole('tab', { name: /笔记一/ })).toHaveAttribute('aria-selected', 'true');
+
+    view.rerender(reader('a', undefined, 'para:3'));
+    expect(screen.getByTestId('reader')).toHaveAttribute('data-locate', 'para:3');
+    expect(screen.getByRole('tab', { name: /笔记一/ })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getAllByRole('tab')[0]).toHaveAttribute('aria-selected', 'true');
+    // 只是换了个位置：EPUB / PDF 那棵子树不该重来一遍
+    expect(state.mountReader).toHaveBeenCalledTimes(1);
+  });
+
+  it('上次停在知识页标签：带位置进来，标签恢复完仍把焦点交回正文', async () => {
+    // 先留下一套「活动标签是摘录页」的现场（写盘有 300ms 节流）
+    const first = render(reader());
+    fireEvent.click(screen.getByRole('button', { name: '打开：某段摘录' }));
+    await waitFor(() => expect(localStorage.getItem('readerTabs:a')).toContain('某段摘录'));
+    first.unmount();
+
+    render(reader('a', undefined, 'para:3'));
+    await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(2));
+    // 恢复把摘录页重新激活过，待跳转位置要把正文再切回来
+    expect(screen.getAllByRole('tab')[0]).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /某段摘录/ })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByTestId('reader')).toHaveAttribute('data-locate', 'para:3');
   });
 
   it('窄屏退回老版面：不出标签条，右侧仍是相关知识栏', () => {

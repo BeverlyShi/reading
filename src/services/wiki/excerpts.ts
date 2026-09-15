@@ -12,6 +12,7 @@
  * 块 id 必须落在行尾，所以角标排在 ` ^blockId` 之前。
  */
 
+import { bookCitationRaw } from './bookReference';
 import { newBlockId, BLOCK_ID_TAIL } from './blockIds';
 import { markUserEdit } from './pageAttribution';
 import { readFile, writeFile } from './wikiService';
@@ -46,11 +47,6 @@ export function splitExcerptParagraphs(text: string, position?: string): string[
   return text.split(/\r?\n/).map(flattenText).filter(Boolean);
 }
 
-/** 段尾的原文角标：与出处角标同一套渲染，点了跳回划这条时的位置 */
-function excerptCitation(bookId: string, position?: string): string {
-  return position ? `[[book:${bookId}?pos=${encodeURIComponent(position)}]]` : `[[book:${bookId}]]`;
-}
-
 /**
  * 一条摘录的 markdown 片段（不带前后空行，拼接由 appendExcerpt 负责）。
  * `blockIds` 与原文段一一对应，不够时就地补——段落没有块 id 会被跨页引用漏掉。
@@ -58,7 +54,7 @@ function excerptCitation(bookId: string, position?: string): string {
 export function formatExcerptEntry({ text, translation, bookId, position }: ExcerptEntry, blockIds: string[]): string {
   const paragraphs = splitExcerptParagraphs(text, position);
   const lines = (paragraphs.length ? paragraphs : ['']).map((paragraph, i, all) => {
-    const citation = i === all.length - 1 ? excerptCitation(bookId, position) : '';
+    const citation = i === all.length - 1 ? bookCitationRaw(bookId, position) : '';
     return [paragraph, citation, `^${blockIds[i] ?? newBlockId()}`].filter(Boolean).join(' ');
   });
   const translated = translation?.trim();

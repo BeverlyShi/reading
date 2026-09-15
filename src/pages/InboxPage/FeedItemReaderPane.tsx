@@ -361,6 +361,8 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
                   />
                 )}
               />
+              {/* 没有「复制」：条目是临时 Book（`feed:` 前缀，库里没有这一行），
+                  带出处也跳不回来，不如照常复制（见 lib/readerCopy） */}
               {bubble.showActionBar && (
                 <SelectionActionBar
                   x={bubble.x}

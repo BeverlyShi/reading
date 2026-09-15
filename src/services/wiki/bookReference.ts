@@ -20,6 +20,24 @@ export function bookPositionFromTarget(target: string): string | null {
   return raw ? raw : null;
 }
 
+/**
+ * 段尾那个回原文的书角标的磁盘写法：`[[book:<id>?pos=<位置>]]`（位置要编码，
+ * cfiRange 里带 `:` 与 `/`）；没有位置就只写 `[[book:<id>]]`（转写稿）。
+ * 摘录页（excerpts）与从阅读器复制过来的正文（refClipboard）用的是同一副写法。
+ */
+export function bookCitationRaw(bookId: string, position?: string | null): string {
+  return position ? `[[book:${bookId}?pos=${encodeURIComponent(position)}]]` : `[[book:${bookId}]]`;
+}
+
+/** 同一个角标的节点形状：与解析 `[[book:…]]` 得到的一致（见 markdownRoundtrip 的 WikiLink） */
+export function bookCitationNode(bookId: string, position?: string | null): JSONContent {
+  const raw = bookCitationRaw(bookId, position);
+  return {
+    type: 'wikiLink',
+    attrs: { raw, target: raw.slice(2, -2), alias: null, blockId: null },
+  };
+}
+
 export function referencedBookIds(linkNames: string[]): string[] {
   return [...new Set(linkNames.map(bookIdFromTarget).filter((id): id is string => id !== null))];
 }

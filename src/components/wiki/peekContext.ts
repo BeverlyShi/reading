@@ -9,6 +9,7 @@
  */
 
 import { createContext, useContext } from 'react';
+import type { ReaderFrom } from '@/types/navigation';
 
 /** 开标签时可以顺带定位：blockId 有值就滚到那一段并高亮（出处角标的「打开来源」） */
 export interface PeekOpenOptions {
@@ -41,6 +42,8 @@ export function useOpenPeekOrNavigate(fallback: (rel: string) => void): OpenPeek
 /** 点书链接时可以顺带定位：position 有值就把阅读器滚到那一处（摘录页的「原文位置」） */
 export interface OpenBookOptions {
   position?: string;
+  /** 从哪进的阅读屏（主题页给自己的 rel）：阅读屏面包屑第二段与返回都跟着它走 */
+  from?: ReaderFrom;
 }
 
 /** 打开一本书的原文：不带 opts 就是照旧「从上次读到的地方打开」 */

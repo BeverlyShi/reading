@@ -17,6 +17,7 @@ import { getExtension } from '@/services/fileService';
 import { translate } from '@/services/translationService';
 import { TranslationBubble } from '@/components/TranslationBubble';
 import { SelectionActionBar } from '@/components/SelectionActionBar';
+import { copySelectionAsBookRef } from '@/lib/readerCopy';
 import { toContainerCoords } from '@/lib/selectionCoords';
 import {
   loadTranscriptBlocks,
@@ -100,6 +101,13 @@ export function TranscriptReaderPage({
     await saveExcerpt({ bookId: book.id, bookTitle: book.title, text: bubble.selectedText });
     closeBubble();
   }, [book, bubble.selectedText, saveExcerpt, closeBubble]);
+
+  // 复制原文：转写稿没有位置，剪贴板上的出处只到书这一层（粘出来的角标跳回本页开头）
+  const handleActionBarCopy = useCallback(async () => {
+    if (!book || !bubble.selectedText) return;
+    await copySelectionAsBookRef({ selectedText: bubble.selectedText, cfiRange: '' }, book.id);
+    closeBubble();
+  }, [book, bubble.selectedText, closeBubble]);
 
   const handleSaveTranslation = useCallback(async () => {
     if (!bubble.result || !book) return;
@@ -331,6 +339,7 @@ export function TranscriptReaderPage({
           containerHeight={rootRef.current?.offsetHeight ?? 0}
           onTranslate={handleActionBarTranslate}
           onSave={handleActionBarSave}
+          onCopy={handleActionBarCopy}
         />
       )}
       <TranslationBubble

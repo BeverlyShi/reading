@@ -679,10 +679,10 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(activePageTab()).toHaveTextContent('原文 · ');
     expect(screen.getByTestId('embedded-reader')).toHaveAttribute('data-locate', 'para:3');
 
-    // 不带位置的书链接照旧整屏阅读
+    // 不带位置的书链接照旧整屏阅读（位置原样转交，这一次是空）
     fireEvent.click(screen.getByRole('button', { name: '开概念' }));
     fireEvent.click(within(card as HTMLElement).getByRole('button', { name: '读原文' }));
-    expect(onOpenBook).toHaveBeenCalledWith('b1');
+    expect(onOpenBook).toHaveBeenCalledWith('b1', undefined);
   });
 
   it('只读标签里开出来的摘录页不继承只读：摘录是自己的笔记，别的类型照旧只读', async () => {

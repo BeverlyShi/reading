@@ -30,6 +30,12 @@ export interface PageTabsApi {
   state: TabsState;
   /** 宽屏才为 true；false 时上层退回老版面 */
   enabled: boolean;
+  /**
+   * 存下来的那套标签已经恢复完（不落盘就恒为 true）。
+   * 恢复是等索引到位后才做的一次异步回填，会把上次的活动标签重新激活——
+   * 想在「标签定下来之后」再动焦点的调用方得等它（见 FullScreenReaderPage 的待跳转位置）。
+   */
+  restored: boolean;
   /** 开新标签并切过去（同一 rel 已开就切过去）：资料栏、关系图、出处角标都走它 */
   openPeek: OpenPeek;
   dispatch: Dispatch<TabsAction>;
@@ -58,8 +64,10 @@ export function usePageTabs(mainRel: string, options?: PageTabsOptions): PageTab
   // 首挂载时状态已经是按 mainRel 建的，别再白重置一次
   const lastRel = useRef(mainRel);
   // 已经按哪个键恢复过：没恢复之前不许写盘，否则空标签会把存的那份盖掉。
-  // 记键不记页，换页与换键才都算「另一套标签」；不落盘时它恒是 null，读写两头都被挡掉
+  // 记键不记页，换页与换键才都算「另一套标签」；不落盘时它恒是 null，读写两头都被挡掉。
+  // 同一件事另存一份 state：ref 变了不触发渲染，外面等不到「恢复完了」这一下
   const restored = useRef<string | null>(null);
+  const [restoredKey, setRestoredKey] = useState<string | null>(null);
 
   useEffect(() => {
     if (lastRel.current === mainRel) return;
@@ -81,6 +89,7 @@ export function usePageTabs(mainRel: string, options?: PageTabsOptions): PageTab
       // 不然拉宽后那份清空的状态会把存着的标签盖掉
       if (!mql.matches) {
         restored.current = null;
+        setRestoredKey(null);
         dispatch({ type: 'reset', rel: lastRel.current });
       }
     };
@@ -96,6 +105,7 @@ export function usePageTabs(mainRel: string, options?: PageTabsOptions): PageTab
     restored.current = storageKey;
     const saved = loadTabs(storageKey, mainRel, pageExists ?? (() => true));
     if (saved) dispatch({ type: 'replace', state: saved });
+    setRestoredKey(storageKey);
   }, [enabled, storageKey, mainRel, pageExists]);
 
   // 写盘：状态一变就压一拍再落，避免拖动过程里疯狂写
@@ -149,5 +159,5 @@ export function usePageTabs(mainRel: string, options?: PageTabsOptions): PageTab
     return () => window.removeEventListener('keydown', onKey);
   }, [enabled, state]);
 
-  return { state, enabled, openPeek, dispatch };
+  return { state, enabled, restored: !storageKey || restoredKey === storageKey, openPeek, dispatch };
 }

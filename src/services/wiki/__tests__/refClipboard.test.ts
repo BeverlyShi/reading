@@ -11,13 +11,16 @@ import { Editor, type JSONContent } from '@tiptap/react';
 import { docToMarkdown } from '@/services/wiki/markdownRoundtrip';
 import { wikiEditorExtensions } from '@/components/wiki/wikiEditorExtensions';
 import {
+  appendBookCitations,
   appendCitations,
   decodeRefPayload,
   encodeRefPayload,
   excerptAttrsRaw,
   excerptBlock,
   pageTitleFromRel,
+  isBookRefPayload,
   parseExcerptSource,
+  type BookRefPayload,
   type RefPayload,
 } from '../refClipboard';
 
@@ -28,6 +31,16 @@ const PAYLOAD: RefPayload = {
   blocks: [
     { blockId: 'k3f9a2', text: '第一段' },
     { blockId: 'ab12cd', text: '第二段' },
+  ],
+};
+
+const BOOK_PAYLOAD: BookRefPayload = {
+  v: 1,
+  kind: 'book',
+  bookId: 'b1',
+  blocks: [
+    { position: 'para:3', text: '原文第一段' },
+    { position: 'para:4', text: '原文第二段' },
   ],
 };
 
@@ -107,6 +120,79 @@ describe('补出来的角标进编辑器再存回磁盘', () => {
     const editor = new Editor({ extensions: wikiEditorExtensions, content: { type: 'doc', content: nodes } });
     try {
       expect(docToMarkdown(editor.getJSON())).toBe('输出页里的一句话。[[折现率#^k3f9a2]]');
+    } finally {
+      editor.destroy();
+    }
+  });
+});
+
+// ── 阅读器里复制的原文 ────────────────────────────────────────────────────
+
+describe('从阅读器复制来的那一份', () => {
+  it('编码再解码还是原来那份', () => {
+    expect(decodeRefPayload(encodeRefPayload(BOOK_PAYLOAD))).toEqual(BOOK_PAYLOAD);
+  });
+
+  it('两种来源分得开', () => {
+    expect(isBookRefPayload(decodeRefPayload(encodeRefPayload(BOOK_PAYLOAD))!)).toBe(true);
+    expect(isBookRefPayload(decodeRefPayload(encodeRefPayload(PAYLOAD))!)).toBe(false);
+  });
+
+  it('没有 kind 的老数据仍解得开，仍是页出处', () => {
+    const old = JSON.stringify({ v: 1, rel: 'concepts/折现率.md', title: '折现率', blocks: PAYLOAD.blocks });
+    const payload = decodeRefPayload(old);
+    expect(payload).toEqual(PAYLOAD);
+    expect(isBookRefPayload(payload!)).toBe(false);
+  });
+
+  it('缺书、位置类型不对的一律不认', () => {
+    expect(decodeRefPayload(JSON.stringify({ v: 1, kind: 'book', blocks: [] }))).toBeNull();
+    expect(decodeRefPayload(JSON.stringify({ v: 1, kind: 'book', bookId: 'b1' }))).toBeNull();
+    expect(decodeRefPayload(JSON.stringify({ v: 1, kind: 'book', bookId: 'b1', blocks: [{ position: 3, text: '甲' }] }))).toBeNull();
+    expect(decodeRefPayload(JSON.stringify({ v: 1, kind: '别的', bookId: 'b1', blocks: [] }))).toBeNull();
+  });
+
+  it('没有位置也算一份（转写稿）', () => {
+    const raw = JSON.stringify({ v: 1, kind: 'book', bookId: 'b1', blocks: [{ position: null, text: '甲' }] });
+    expect(decodeRefPayload(raw)).toEqual({ v: 1, kind: 'book', bookId: 'b1', blocks: [{ position: null, text: '甲' }] });
+  });
+});
+
+describe('appendBookCitations', () => {
+  it('块数与来源段数相同：每段挂自己的位置', () => {
+    const out = appendBookCitations([para('甲'), para('乙')], BOOK_PAYLOAD);
+    expect(out.map(n => n.content?.[1]?.attrs?.raw))
+      .toEqual(['[[book:b1?pos=para%3A3]]', '[[book:b1?pos=para%3A4]]']);
+  });
+
+  it('块数对不上：只给最后一个能挂的块补第一段的位置', () => {
+    const out = appendBookCitations([para('甲'), para('乙'), para('丙')], BOOK_PAYLOAD);
+    expect(out[0].content).toHaveLength(1);
+    expect(out[1].content).toHaveLength(1);
+    expect(out[2].content?.[1]?.attrs?.raw).toBe('[[book:b1?pos=para%3A3]]');
+  });
+
+  it('没有位置（转写稿）：角标只指这本书', () => {
+    const out = appendBookCitations([para('甲')], { ...BOOK_PAYLOAD, blocks: [{ position: null, text: '甲' }] });
+    expect(out[0].content?.[1]?.attrs?.raw).toBe('[[book:b1]]');
+  });
+
+  it('来源段为空：一个都不补', () => {
+    const nodes = [para('甲')];
+    expect(appendBookCitations(nodes, { ...BOOK_PAYLOAD, blocks: [] })[0]).toBe(nodes[0]);
+  });
+
+  it('挂不进行内节点的块跳过', () => {
+    const table: JSONContent = { type: 'wikiRawBlock', content: [{ type: 'text', text: '<div></div>' }] };
+    const out = appendBookCitations([para('甲'), table], BOOK_PAYLOAD);
+    expect(out[1]).toBe(table);
+  });
+
+  it('补出来的角标存回磁盘就是 `[[book:<id>?pos=…]]`', () => {
+    const nodes = appendBookCitations([para('原文一段。')], { ...BOOK_PAYLOAD, blocks: BOOK_PAYLOAD.blocks.slice(0, 1) });
+    const editor = new Editor({ extensions: wikiEditorExtensions, content: { type: 'doc', content: nodes } });
+    try {
+      expect(docToMarkdown(editor.getJSON())).toBe('原文一段。[[book:b1?pos=para%3A3]]');
     } finally {
       editor.destroy();
     }

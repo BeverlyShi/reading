@@ -11,14 +11,17 @@
 import { BookOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-/** 角标的提示语：有位置才说得出「跳到摘录位置」 */
-export function bookCitationTitle(position?: string | null, available = true): string {
+/** 角标的提示语：有位置才说得出「跳到原文位置」；知道是哪本书就先报书名 */
+export function bookCitationTitle(position?: string | null, available = true, bookTitle?: string | null): string {
   if (!available) return '原书当前不可用';
-  return position ? '原文 · 跳到摘录位置' : '原文';
+  const name = bookTitle?.trim() || '原文';
+  return position ? `${name} · 跳到原文位置` : name;
 }
 
-export function BookCitationMark({ position, onOpen, onMouseDown, className }: {
+export function BookCitationMark({ position, bookTitle, onOpen, onMouseDown, className }: {
   position?: string | null;
+  /** 知道是哪本书就写进提示语（编辑器从上下文的 books 里认）；不知道就只说「原文」 */
+  bookTitle?: string | null;
   /** 不给 = 原书当前不可用，角标画成灰的、不可点 */
   onOpen?: () => void;
   onMouseDown?: (event: React.MouseEvent) => void;
@@ -27,7 +30,7 @@ export function BookCitationMark({ position, onOpen, onMouseDown, className }: {
   return (
     <sup
       contentEditable={false}
-      title={bookCitationTitle(position, !!onOpen)}
+      title={bookCitationTitle(position, !!onOpen, bookTitle)}
       onMouseDown={onMouseDown}
       onClick={onOpen ? event => { event.preventDefault(); onOpen(); } : undefined}
       className={cn(

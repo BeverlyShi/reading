@@ -246,6 +246,7 @@ function BookCitationView({ node, selected }: NodeViewProps) {
     <NodeViewWrapper as="span" className={`inline ${selected ? SELECTED_RING : ''}`}>
       <BookCitationMark
         position={position}
+        bookTitle={books?.find(item => item.id === bookId)?.title}
         // 编辑器里点原子节点默认是选中它，这里拦下来改成跳转
         onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
         onOpen={available ? () => { if (position) onOpenBook!(bookId, { position }); else onOpenBook!(bookId); } : undefined}

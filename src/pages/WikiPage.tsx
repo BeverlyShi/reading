@@ -49,7 +49,7 @@ import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { discardWikiWrites, resumeWikiWrites } from '@/components/wiki/useWikiAutoSave';
 import { WikiEditor, type WikiEditorHandle } from '@/components/wiki/WikiEditor';
 import { WikiReadingView } from '@/components/wiki/WikiReadingView';
-import { useOpenPeekOrNavigate } from '@/components/wiki/peekContext';
+import { useOpenPeekOrNavigate, type OpenBook } from '@/components/wiki/peekContext';
 import { SAVE_LABEL, useWikiDocument } from '@/components/wiki/useWikiDocument';
 import type { TopicWorkspace } from '@/components/wiki/topicWorkspace';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
@@ -112,8 +112,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   onOpenTopicsRoot?: () => void;
   /** 正文里的 wiki 链接、元信息里的关联页都走它跳转 */
   onOpenPage: (rel: string) => void;
-  /** 打开一份资料 = 整屏阅读：页头「回原文」、关系图与概念 / 实体页尾的书籍 chip、主题资料「⋯」都走它 */
-  onOpenBook: (bookId: string) => void;
+  /** 打开一份资料 = 整屏阅读：页头「回原文」、关系图与概念 / 实体页尾的书籍 chip、主题资料「⋯」都走它。
+   *  带 position 的（正文里的书角标）由整屏阅读器接着跳到那一处 */
+  onOpenBook: OpenBook;
   /** 主题在工作区里改了名：换到新路径 */
   onRenamed?: (rel: string) => void;
   /** 主题工作台左栏导入入口；普通 wiki 页不使用 */
@@ -249,8 +250,13 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     });
   };
 
-  // 正文里的书链接：整屏阅读接不住位置，带 `?pos=` 的（摘录页「原文位置」）在工作区标签里由外壳自己接
-  const openReferencedBook = (bookId: string) => afterFlush(() => onOpenBook(bookId), '正文保存失败，请重试后阅读原文');
+  // 正文里的书链接：位置原样带走——主题工作区里由外壳开成原文标签（见 WikiPageShell），
+  // 独立打开的 wiki 页没有标签区，交给整屏阅读器跳（App 写进阅读那一屏的 locate）。
+  // 主题页还要把自己当作阅读屏的来处报上去：面包屑第二段写这个主题、返回也落回这一页。
+  const openReferencedBook: OpenBook = (bookId, opts) => afterFlush(
+    () => onOpenBook(bookId, pageTypeOf(rel) === 'question' ? { ...opts, from: { topic: rel } } : opts),
+    '正文保存失败，请重试后阅读原文',
+  );
 
   // ── 主题工作区动作 ──
 
