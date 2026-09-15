@@ -42,6 +42,7 @@ import { wikiEditorExtensions } from './wikiEditorExtensions';
 import { createWikiLinkSuggestion } from './wikiLinkSuggestion';
 import type { ReferenceLibrary } from './wikiLinkCandidates';
 import { createSlashMenu, type SlashKind } from './slashMenu';
+import { listTypeInputRules } from './listTypeInputRules';
 import { EditorBubbleMenu } from './EditorBubbleMenu';
 import { CiteParagraphPicker, type CiteMode } from './CiteParagraphPicker';
 import { excerptFromTarget, persistBlockIdsFromReadOnly, registerWikiEditor, type CiteTarget, type ReadOnlyStamp } from './citeSource';
@@ -322,6 +323,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
       ...wikiEditorExtensions,
       suggestion,
       slashMenu,
+      listTypeInputRules,
       Placeholder.configure({ placeholder: '写点什么…' }),
     ],
     content: initialDoc,
@@ -329,7 +331,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
     editorProps: {
       attributes: {
         // 版面与 WikiMarkdown 同源；outline-none 去掉 contenteditable 的聚焦框
-        class: 'prose prose-sm prose-neutral max-w-none outline-none [&>ul]:pl-4 [&>ol]:pl-4',
+        class: 'prose prose-sm prose-neutral max-w-none outline-none [&_ul]:ps-6 [&_ol]:ps-6 [&_li]:ps-0.5',
       },
       handleDOMEvents: {
         copy: (view, event) => handleRefCopy(view, event, relRef.current, rootRef.current, citableRef.current),
