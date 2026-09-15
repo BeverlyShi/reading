@@ -83,6 +83,7 @@ const files = {
   'sources/笔记一.md': '---\nbook_id: a\nrelations:\n  related: [共享概念]\n---\n来源正文',
   'sources/笔记二.md': '---\nbook_id: a\n---\n正文',
   'concepts/共享概念.md': '概念正文',
+  'excerpts/某段摘录.md': '---\nbook_id: a\n---\n摘的一段',
   // 三个主题都收了第一本书：顶栏只显示前两个，第三个折进「+1」
   'questions/主题甲.md': '---\nbook_ids:\n  - a\nstatus: exploring\n---\n甲',
   'questions/主题乙.md': '---\nbook_ids:\n  - a\nstatus: exploring\n---\n乙',
@@ -162,6 +163,14 @@ describe('阅读器三栏 · 宽屏', () => {
     fireEvent.click(screen.getByRole('button', { name: '打开：笔记一' }));
     expect(screen.getAllByRole('tab')).toHaveLength(3);
     expect(screen.getByRole('tab', { name: /笔记一/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('左栏点开摘录页：开出来的标签直接可写', () => {
+    render(reader());
+    fireEvent.click(screen.getByRole('button', { name: '打开：某段摘录' }));
+    const doc = screen.getByTestId('doc');
+    expect(doc).toHaveTextContent('excerpts/某段摘录.md');
+    expect(doc).toHaveAttribute('data-read-only', 'false');
   });
 
   it('知识页标签能关，正文标签关不掉且始终挂载', () => {

@@ -222,6 +222,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     });
   };
 
+  // 正文里的书链接：整屏阅读接不住位置，带 `?pos=` 的（摘录页「原文位置」）在工作区标签里由外壳自己接
   const openReferencedBook = (bookId: string) => afterFlush(() => onOpenBook(bookId), '正文保存失败，请重试后阅读原文');
 
   // ── 主题工作区动作 ──

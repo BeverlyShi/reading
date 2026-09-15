@@ -13,6 +13,8 @@ import { createContext, useContext } from 'react';
 /** 开标签时可以顺带定位：blockId 有值就滚到那一段并高亮（出处角标的「打开来源」） */
 export interface PeekOpenOptions {
   blockId?: string;
+  /** 开的是原文标签时的阅读位置（`para:N` / `page:N` / `epubcfi(…)`）：阅读器就绪后滚过去 */
+  position?: string;
   /** 资料栏打开的侧预览只读；正式 wiki 页与关系图预览仍可编辑。 */
   readOnly?: boolean;
   /** ⌘/Ctrl 点链接：开后台标签，当前看的这一页不换。 */
@@ -35,3 +37,11 @@ export const PeekContext = createContext<OpenPeek | null>(null);
 export function useOpenPeekOrNavigate(fallback: (rel: string) => void): OpenPeek {
   return useContext(PeekContext) ?? fallback;
 }
+
+/** 点书链接时可以顺带定位：position 有值就把阅读器滚到那一处（摘录页的「原文位置」） */
+export interface OpenBookOptions {
+  position?: string;
+}
+
+/** 打开一本书的原文：不带 opts 就是照旧「从上次读到的地方打开」 */
+export type OpenBook = (bookId: string, opts?: OpenBookOptions) => void;

@@ -24,6 +24,7 @@ import { useReaderReconcile } from './hooks/useReaderReconcile';
 import { useCoverPhase } from './hooks/useCoverPhase';
 import { useSaveProgress } from './hooks/useSaveProgress';
 import { useEnterReadingOnce } from './hooks/useEnterReadingOnce';
+import { useReaderLocate } from './hooks/useReaderLocate';
 
 export interface UseReaderPageParams {
   bookId: string;
@@ -34,6 +35,10 @@ export interface UseReaderPageParams {
   active?: boolean;
   /** 嵌入模式（见 ReaderEmbedded）；不传 = 整屏阅读 */
   embedded?: ReaderEmbedded;
+  /** 一次性指令：挂上（或已经挂着）就跳到这个位置（`para:N` / `page:N` / `epubcfi(…)`） */
+  locate?: string;
+  /** 跳完（或确定跳不了）回调，调用方据此把待跳转位置清掉 */
+  onLocated?: () => void;
 }
 
 /**
@@ -44,7 +49,7 @@ export interface UseReaderPageParams {
  * → useEpub → useBubbleActions/useReaderReconcile（把 epub 句柄当入参传入）。
  * 打乱顺序会静默改变 effect 执行时序或触发 TDZ。
  */
-export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, active = true, embedded }: UseReaderPageParams): ReaderViewModel {
+export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, active = true, embedded, locate, onLocated }: UseReaderPageParams): ReaderViewModel {
   const { onClose } = shell;
   const book         = useBookStore(s => s.books.find(b => b.id === bookId));
   const saveProgress = useBookStore(s => s.saveProgress);
@@ -132,7 +137,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, act
   const {
     containerRef, ready, error, location,
     fontFamily, fontSize,
-    prev, next, displayToAnchor,
+    prev, next, displayToAnchor, displayToCfi,
     setFontFamily, setFontSize,
     addHighlight, getBook,
     reflowNow,
@@ -263,6 +268,11 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, act
 
   // ── 进入阅读的副作用：整屏在 App 导航前做过，嵌入的在这里补一次 ─────────────
   useEnterReadingOnce(bookId, !!embedded, !!book);
+
+  // ── 待跳转位置（摘录页的「原文位置」）：就绪后跳一次，跳完回调清待办 ──────────
+  useReaderLocate({
+    locate, onLocated, isEpub: book?.format === 'epub', ready, nonEpubReaderRef, displayToCfi,
+  });
 
   // ── Reader 自愈层：滚轮拦截 + resize 遮罩 + 列宽自愈（依赖 useEpub 产出）────
   const { isResizing } = useReaderReconcile({

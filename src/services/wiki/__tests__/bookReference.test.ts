@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { collectReferenceBooks, referencedBookIds } from '../bookReference';
+import { bookIdFromTarget, bookPositionFromTarget, collectReferenceBooks, referencedBookIds } from '../bookReference';
 import { buildWikiIndex, emptyWikiIndex, updateWikiIndexPage } from '../wikiIndex';
 import { migrateTopicMarkdown, validateTopicDoc } from '../topicDocument';
 import { parseNativeTopic, serializeNativeTopic } from '../nativeTopic';
@@ -8,6 +8,17 @@ import { buildNameIndex, classifyHref, preprocessWikiLinks, WIKI_LINK_SCHEME } f
 
 const rel = 'questions/主题.md';
 const concept = 'concepts/同名.md';
+
+describe('带位置参数的书链接（摘录页的「原文位置」行）', () => {
+  it('取 id 时摘掉 `?pos=…`，位置按需解码取回', () => {
+    expect(bookIdFromTarget('book:b1?pos=epubcfi(%2F6%2F14!%2F4%2F2)')).toBe('b1');
+    expect(bookPositionFromTarget('book:b1?pos=epubcfi(%2F6%2F14!%2F4%2F2)')).toBe('epubcfi(/6/14!/4/2)');
+    expect(bookPositionFromTarget('book:b1')).toBeNull();
+    expect(bookPositionFromTarget('concepts/某页.md')).toBeNull();
+    expect(bookIdFromTarget('book:?pos=para:1')).toBeNull();
+    expect(referencedBookIds(['book:b1?pos=para:12', 'book:b1', 'concepts/某页.md'])).toEqual(['b1']);
+  });
+});
 
 describe('资料引用持久化与索引', () => {
   it('原生保存保留共享知识的首次书籍上下文，完整路径区分同名页面', async () => {

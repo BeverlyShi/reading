@@ -25,9 +25,10 @@ function memoryPorts(files: Record<string, string>, opts: { unreadable?: string[
 const page = (front: string, body = '') => `---\n${front}\n---\n\n${body}\n`;
 
 describe('pageTypeOf', () => {
-  it('四目录按目录定类型，子目录也算', () => {
+  it('五目录按目录定类型，子目录也算', () => {
     expect(pageTypeOf('questions/a.md')).toBe('question');
     expect(pageTypeOf('sources/2026/b.md')).toBe('source');
+    expect(pageTypeOf('excerpts/x.md')).toBe('excerpt');
     expect(pageTypeOf('concepts/c.md')).toBe('concept');
     expect(pageTypeOf('entities/d.md')).toBe('entity');
   });
@@ -42,6 +43,29 @@ describe('pageTypeOf', () => {
     expect(pageTypeOf('CLAUDE.md')).toBeNull();
     expect(pageTypeOf('analyses/旧口径.md')).toBeNull();
     expect(pageTypeOf('questions/图.png')).toBeNull();
+  });
+});
+
+describe('buildWikiIndex · 摘录页', () => {
+  it('摘录页按页头 book_id 归到这份资料下，来源页不受影响', async () => {
+    const index = await buildWikiIndex(memoryPorts({
+      'sources/一本书.md': page('book_id: b1'),
+      'excerpts/一本书.md': page('book_id: b1', '划下的一段 ^k3f9a2'),
+      'excerpts/另一本.md': page('book_id: b2'),
+      'excerpts/没写页头.md': page('created_at: 2026-09-14'),
+    }));
+    expect(index.byRel.get('excerpts/一本书.md')?.type).toBe('excerpt');
+    expect([...index.byType.excerpt.map(p => p.rel)].sort()).toEqual(['excerpts/一本书.md', 'excerpts/另一本.md', 'excerpts/没写页头.md']);
+    expect(index.bookIdToExcerpts.get('b1')).toEqual(['excerpts/一本书.md']);
+    expect(index.bookIdToExcerpts.get('b2')).toEqual(['excerpts/另一本.md']);
+    expect(index.bookIdToSources.get('b1')).toEqual(['sources/一本书.md']);
+  });
+
+  it('摘录页的「原文位置」链接是书链接，不算悬空的页面互链', async () => {
+    const index = await buildWikiIndex(memoryPorts({
+      'excerpts/一本书.md': page('book_id: b1', '一段 ^k3f9a2\n\n[[book:b1?pos=epubcfi(%2F6%2F14!%2F4%2F2)|原文位置]]'),
+    }));
+    expect(index.byRel.get('excerpts/一本书.md')?.danglingLinks).toEqual([]);
   });
 });
 

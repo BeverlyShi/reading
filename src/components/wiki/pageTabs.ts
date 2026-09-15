@@ -49,10 +49,14 @@ export interface Pane {
   activeId: string;
 }
 
-/** 开标签时要定位到的段落：seq 每次点角标都自增，同一段点两次也要重滚一趟 */
+/**
+ * 开标签时要定位到的地方：seq 每次点都自增，同一处点两次也要重滚一趟。
+ * wiki 页给 blockId（滚到那一段），原文标签给 position（阅读器的位置，摘录页的「原文位置」）。
+ */
 export interface PeekAnchor {
   rel: string;
-  blockId: string;
+  blockId?: string;
+  position?: string;
   seq: number;
 }
 
@@ -75,9 +79,9 @@ export type TabsAction =
   | { type: 'reset'; rel: string }
   /** 整份换掉：只给「从 localStorage 恢复」用，state 由 pageTabsStorage 的纯函数造好 */
   | { type: 'replace'; state: TabsState }
-  | { type: 'open'; rel: string; readOnly?: boolean; blockId?: string; background?: boolean; pane?: PaneId; editing?: boolean; focusTitle?: boolean }
+  | { type: 'open'; rel: string; readOnly?: boolean; blockId?: string; position?: string; background?: boolean; pane?: PaneId; editing?: boolean; focusTitle?: boolean }
   /** 标签内跳转：截断 forward 段再压栈 */
-  | { type: 'navigate'; tabId: string; rel: string; blockId?: string }
+  | { type: 'navigate'; tabId: string; rel: string; blockId?: string; position?: string }
   | { type: 'activate'; pane: PaneId; tabId: string }
   | { type: 'focusPane'; pane: PaneId }
   | { type: 'close'; tabId: string }
@@ -268,7 +272,7 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
     case 'open': {
       let seq = state.seq;
       let anchor = state.anchor;
-      if (action.blockId) anchor = { rel: action.rel, blockId: action.blockId, seq: seq++ };
+      if (action.blockId || action.position) anchor = { rel: action.rel, blockId: action.blockId, position: action.position, seq: seq++ };
       const existing = findByRel(state, action.rel);
       // 已经开着（任一栏）：切过去，不重复开；后台开则连切都不切
       if (existing) {
@@ -299,7 +303,7 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       if (!found) return state;
       let seq = state.seq;
       let anchor = state.anchor;
-      if (action.blockId) anchor = { rel: action.rel, blockId: action.blockId, seq: seq++ };
+      if (action.blockId || action.position) anchor = { rel: action.rel, blockId: action.blockId, position: action.position, seq: seq++ };
       const base = { ...state, anchor, seq };
       if (found.tab.rel === action.rel) return base;
       // 别的标签已经在讲这一页：切过去，不在本标签里再开一份

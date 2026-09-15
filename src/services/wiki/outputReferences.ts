@@ -1,3 +1,4 @@
+import { bookIdFromTarget } from './bookReference';
 import { resolveName, type WikiNameIndex } from './pageView';
 import type { WikiIndex } from './wikiIndex';
 
@@ -23,6 +24,8 @@ export function citedRels(index: WikiIndex, outputRel: string): string[] {
 export function parseCitedBlocks(markdown: string, names: WikiNameIndex): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const m of markdown.matchAll(CITED_BLOCK_RE)) {
+    // 摘录条目段尾那种书角标指的是原书，不是页面里的某一段：线索面板不收，也不报悬空
+    if (bookIdFromTarget(m[1].trim())) continue;
     const page = resolveName(names, m[1], 'output');
     if (!page) continue;
     const bucket = out.get(page.rel);

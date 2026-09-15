@@ -1,14 +1,14 @@
 /**
  * wikiIndex — 全库内存索引（问题导向知识库 · 批 2a）
  *
- * 把 wiki 根五个目录（questions / sources / concepts / entities / 输出）下的 .md 全读一遍，
+ * 把 wiki 根六个目录（questions / sources / excerpts / concepts / entities / 输出）下的 .md 全读一遍，
  * 解析页头与正文链接，算出「每页是什么 + 链到谁 + 被谁链」。零新增存储，纯内存。
  *
  * 贵的只有扫盘：装配（重名裁决、出入链、警告）几百页也就毫秒级。所以拆成两段——
  * 全量重建读全库后装配，编辑保存只重读那一页、其余页复用上一轮的解析产物再装配一次。
  * 装配段共用，两条路径算出的索引一模一样，不会各自漂。
  *
- * 页面类型由目录决定；`CLAUDE.md` 与五目录之外的一切（含旧口径遗留的
+ * 页面类型由目录决定；`CLAUDE.md` 与六目录之外的一切（含旧口径遗留的
  * `analyses/`）一律忽略，不报错。输出文档（`输出/`）是第五类页面：一样能被 `[[ ]]` 链接、
  * 一样进关系图，只是不走审查，重名裁决也排在四类骨架页之后。IO 走注入的 ports，
  * 测试直接喂内存数据（参照 packages/core 的 retrieval ports 风格）。
@@ -21,7 +21,7 @@ import { listTree, readFile, type WikiEntry } from './wikiService';
 import { bookIdFromTarget, collectReferenceBooks } from './bookReference';
 import { parseNativeTopic } from './nativeTopic';
 
-export type WikiPageType = 'question' | 'source' | 'concept' | 'entity' | 'output';
+export type WikiPageType = 'question' | 'source' | 'excerpt' | 'concept' | 'entity' | 'output';
 
 /** 输出文档所在目录（相对 wiki 根）；常量落在这儿，outputService 从这里取，免得两边互相 import */
 export const OUTPUT_DIR = '输出';
@@ -33,6 +33,7 @@ export const OUTPUT_DIR = '输出';
 const DIR_TYPES: Array<[string, WikiPageType]> = [
   ['questions', 'question'],
   ['sources', 'source'],
+  ['excerpts', 'excerpt'],
   ['concepts', 'concept'],
   ['entities', 'entity'],
   [OUTPUT_DIR, 'output'],
@@ -81,6 +82,8 @@ export interface WikiIndex {
   bookIdToSource: Map<string, string>;
   /** book id → all来源页 rel；bookIdToSource 保留首条兼容旧入口 */
   bookIdToSources: Map<string, string[]>;
+  /** book id → 摘录页 rel；摘录页页头同样写 book_id，一份资料正常只有一页 */
+  bookIdToExcerpts: Map<string, string[]>;
   warnings: string[];
   /** 本轮读取失败被跳过的页；增量重建要把它们原样传下去，警告才不会凭空消失 */
   readFailures: string[];
@@ -95,10 +98,11 @@ export interface WikiIndexPorts {
 export function emptyWikiIndex(): WikiIndex {
   return {
     byRel: new Map(),
-    byType: { question: [], source: [], concept: [], entity: [], output: [] },
+    byType: { question: [], source: [], excerpt: [], concept: [], entity: [], output: [] },
     backlinks: new Map(),
     bookIdToSource: new Map(),
     bookIdToSources: new Map(),
+    bookIdToExcerpts: new Map(),
     warnings: [],
     readFailures: [],
   };
@@ -113,8 +117,8 @@ export function createWikiIndexPorts(root: string): WikiIndexPorts {
 }
 
 /**
- * 五目录之内的 .md 才进索引；固定页与目录外的一切忽略。
- * 骨架四目录连子目录一起认，`输出/` 只认直接挂着的文件（与 isOutputRel 同一口径）。
+ * 六目录之内的 .md 才进索引；固定页与目录外的一切忽略。
+ * 骨架五目录连子目录一起认，`输出/` 只认直接挂着的文件（与 isOutputRel 同一口径）。
  */
 export function pageTypeOf(rel: string): WikiPageType | null {
   if (!rel.toLowerCase().endsWith('.md')) return null;
@@ -251,13 +255,18 @@ function assembleWikiIndex(seeds: PageSeed[]): WikiIndex {
       else index.bookIdToSources.set(page.bookId, [rel]);
       if (!index.bookIdToSource.has(page.bookId)) index.bookIdToSource.set(page.bookId, rel);
     }
+    if (page.type === 'excerpt' && page.bookId) {
+      const excerpts = index.bookIdToExcerpts.get(page.bookId);
+      if (excerpts) excerpts.push(rel);
+      else index.bookIdToExcerpts.set(page.bookId, [rel]);
+    }
   }
 
   for (const list of Object.values(index.byType)) {
     list.sort((a, b) => a.title.localeCompare(b.title, 'zh'));
   }
 
-  // 第二遍：名字 → rel。同目录优先，其次按 questions→sources→concepts→entities→输出 取第一个。
+  // 第二遍：名字 → rel。同目录优先，其次按 questions→sources→excerpts→concepts→entities→输出 取第一个。
   const byName = new Map<string, WikiPage[]>();
   for (const page of index.byRel.values()) {
     const bucket = byName.get(page.title);

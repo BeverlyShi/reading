@@ -16,6 +16,7 @@
  * 主题正文保存为 TipTap JSON，页头保留在 envelope.head；其他页的 frontmatter 与文末空白
  * 仍逐字节拼回 Markdown。文件可能被外部 agent 改写，所以窗口重新聚焦时重读一次，
  * 手上还有没落盘的改动时不重读；原生未知结构报错，避免被编辑器静默删减。
+ * 应用自己在别处写盘（阅读器往摘录页追加一条）同样要重读，不然这一页接着编辑会把新条目盖掉。
  * 研究笔记删掉之后（信封带 `noResearchNote`），挂载时读进来的旧正文不许再写回：写主题前看一眼盘上，
  * 盘上已经没有研究笔记、要写的这一版却没带标记，就不写，改拿盘上那份当基线。
  * 删除 / 新建研究笔记由应用整份改写文件，写完用 adoptSavedContent 把新全文直接顶成基线。
@@ -96,6 +97,7 @@ export interface WikiDocument {
 
 export function useWikiDocument(rel: string): WikiDocument {
   const root = useWikiStore(s => s.root);
+  const lastExternalWrite = useWikiStore(s => s.lastExternalWrite);
   const { index, updatePageSoon } = useWikiIndex();
   const pageType = index.byRel.get(rel)?.type;
   const isTopic = rel.startsWith('questions/');
@@ -119,6 +121,9 @@ export function useWikiDocument(rel: string): WikiDocument {
   const [suggesting, setSuggesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const lastFocusReadAt = useRef(0);
+  /** 外部写盘重读时拿它比对，免得把 content 放进依赖里来回触发读盘 */
+  const contentRef = useRef(content);
+  contentRef.current = content;
 
   // 正文那段（body）由 draft 持有，这里只要页头与文末空白，保存时原样拼回
   const { head: originalHead, tail } = useMemo(() => splitEditable(content), [content]);
@@ -240,6 +245,17 @@ export function useWikiDocument(rel: string): WikiDocument {
     window.addEventListener('focus', onFocus);
     return () => { alive = false; window.removeEventListener('focus', onFocus); };
   }, [root, rel, unsaved, saveState, content, applyExternalContent, isTopic]);
+
+  // 应用自己在别处改写了这一页（阅读器追加摘录）：不等切窗口，就地重读一次。
+  // 同样是手上有没落盘的改动就不读——屏幕上那一版优先，与聚焦重读同一口径。
+  useEffect(() => {
+    if (!root || !lastExternalWrite || lastExternalWrite.rel !== rel || unsaved || saveState !== 'saved') return;
+    let alive = true;
+    readFile(root, rel)
+      .then(text => { if (alive && text !== contentRef.current) applyExternalContent(text); })
+      .catch(() => { /* 读不到就等下一次聚焦重读兜底 */ });
+    return () => { alive = false; };
+  }, [root, rel, lastExternalWrite, unsaved, saveState, applyExternalContent]);
 
   const rebuildEditor = useCallback(() => { setEditorKey(k => k + 1); }, []);
   const setMaterials = useCallback((next: TopicMaterials) => {

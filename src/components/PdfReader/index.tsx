@@ -96,6 +96,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
 
     // ── Restore initial scroll position ──────────────────────────────────────
     const initialPositionApplied = useRef(false);
+    const restoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => {
       if (!pdfDoc || initialPositionApplied.current) return;
       const pos = book.progress?.cfiPosition;
@@ -104,10 +105,13 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
       if (parsed.type !== 'page') return;
       initialPositionApplied.current = true;
       // Small delay so page placeholder divs exist in DOM
-      setTimeout(() => {
+      restoreTimerRef.current = setTimeout(() => {
+        restoreTimerRef.current = null;
         findPdfPage(scrollRef.current, parsed.page)?.scrollIntoView({ block: 'start' });
       }, 100);
     }, [pdfDoc, book.progress?.cfiPosition]);
+
+    useEffect(() => () => { if (restoreTimerRef.current) clearTimeout(restoreTimerRef.current); }, []);
 
     // ── ResizeObserver: recalculate scale when container width changes ────────
     useEffect(() => {
@@ -149,10 +153,16 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
     useImperativeHandle(ref, () => ({
       jumpTo: async (position: string) => {
         const parsed = parsePosition(position);
-        if (parsed.type !== 'page') return;
+        if (parsed.type !== 'page') return false;
         const el = findPdfPage(scrollRef.current, parsed.page);
-        el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        // 页占位 div 还没铺出来（PDF 刚在加载）：这一趟不算跳成，调用方过一会儿再来
+        if (!el) return false;
+        // 显式跳转压过「恢复上次阅读进度」：恢复那一趟还在定时器里就撤掉，免得随后又滚回去
+        if (restoreTimerRef.current) { clearTimeout(restoreTimerRef.current); restoreTimerRef.current = null; }
+        initialPositionApplied.current = true;
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
         handlePageVisible(parsed.page);
+        return true;
       },
       removeHighlight: () => { /* PDF 无段落高亮，空实现满足接口 */ },
       getProgress: () => numPages ? Math.round((currentPage / numPages) * 100) : 0,
@@ -194,6 +204,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
             shouldRender={renderedPages.has(pageNum) || pageNum <= INITIAL_RENDER_PAGES}
             onVisible={handlePageVisible}
             onSelect={onSelect}
+            rootRef={scrollRef}
           />
         ))}
       </div>

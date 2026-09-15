@@ -16,7 +16,7 @@ export function buildKnowledgeUsage(index: WikiIndex): Map<string, string[]> {
   const knowledgeOfBook = (bookId: string) => {
     let rels = bookKnowledge.get(bookId);
     if (!rels) {
-      const [, concepts, entities] = collectBookKnowledge(index, bookId);
+      const [, , concepts, entities] = collectBookKnowledge(index, bookId);
       rels = [...concepts.pages, ...entities.pages].map(page => page.rel);
       bookKnowledge.set(bookId, rels);
     }
@@ -54,7 +54,7 @@ export function booksUsingKnowledge(index: WikiIndex, rel: string): string[] {
   const result: string[] = [];
   const candidates = new Set([...index.bookIdToSources.keys(), ...(index.byRel.get(rel)?.bookIds ?? [])]);
   for (const bookId of candidates) {
-    const [, concepts, entities] = collectBookKnowledge(index, bookId);
+    const [, , concepts, entities] = collectBookKnowledge(index, bookId);
     if (concepts.pages.some(page => page.rel === rel) || entities.pages.some(page => page.rel === rel)) result.push(bookId);
   }
   return result;

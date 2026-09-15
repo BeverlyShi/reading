@@ -29,7 +29,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
-import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
+import { pageTypeOf, type WikiIndex, type WikiPage } from '@/services/wiki/wikiIndex';
 import { useBookStore } from '@/stores/bookStore';
 import { cn } from '@/lib/utils';
 import { truncateTitle } from '@/components/topics/topicVisuals';
@@ -38,7 +38,7 @@ import { TopicDocumentLayout } from './TopicDocumentLayout';
 import { ColumnFrame } from './ColumnFrame';
 import { BookOriginalBody, bookIdOfTabRel, bookTabRel, DocCardFrame, docTitle } from './DocCard';
 import { PeekColumn } from './PeekColumn';
-import { PeekContext, type OpenPeek, type PeekOpenOptions } from './peekContext';
+import { PeekContext, type OpenBook, type OpenPeek, type PeekOpenOptions } from './peekContext';
 import { PageBrief, RailPanel } from './RailPanel';
 import { RelationGraph } from './RelationGraph';
 import { findTab, focusedTab, mainPane, type PageTab, type PaneId } from './pageTabs';
@@ -57,7 +57,7 @@ import { typeDotClass } from './wikiVisuals';
 function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], seedIds: Iterable<string>): Set<string> {
   const seeds = new Set(seedIds);
   const result = new Set(seeds);
-  const allowed = new Set(['source', 'concept', 'entity', 'book']);
+  const allowed = new Set(['source', 'excerpt', 'concept', 'entity', 'book']);
   for (const edge of graph.edges) {
     if (seeds.has(edge.source)) {
       const node = graph.nodes.find(candidate => candidate.id === edge.target);
@@ -75,16 +75,19 @@ function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], see
  * `book:<id>` 标签：article / pdf / epub 在标签里直接读（嵌入阅读器）；
  * 转写稿与已不在资料库的书仍是原文卡片（资料信息条 +「整屏阅读」+ 摘要）
  */
-function BookTabCard({ bookId, active, onFocusIn, onRead }: {
+function BookTabCard({ bookId, active, onFocusIn, onRead, locate, onLocated }: {
   bookId: string;
   /** 聚焦栏的当前标签就是它 */
   active: boolean;
   onFocusIn: () => void;
   onRead: () => void;
+  /** 待跳转位置（摘录页的「原文位置」）：读得了的格式才有阅读器接得住 */
+  locate?: string;
+  onLocated?: () => void;
 }) {
   const book = useBookStore(s => s.books.find(item => item.id === bookId));
   if (book && canReadInTab(book.format)) {
-    return <EmbeddedBookReader bookId={bookId} active={active} onFocusIn={onFocusIn} onRead={onRead} />;
+    return <EmbeddedBookReader bookId={bookId} active={active} onFocusIn={onFocusIn} onRead={onRead} locate={locate} onLocated={onLocated} />;
   }
   return (
     <DocCardFrame label="原文" dataPeek={bookTabRel(bookId)} onFocusIn={onFocusIn}>
@@ -118,7 +121,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   names: WikiNameIndex;
   /** 正式跳转：只读栏的「在本页打开」与窄屏下的节点点击走它 */
   onOpenPage: (rel: string) => void;
-  onOpenBook: (bookId: string) => void;
+  onOpenBook: OpenBook;
   beforeOpenMap?: () => Promise<void>;
   /** 主题工作区：产出标签的标题框提交改名（编排在调用方） */
   onRenameOutput?: RenameOutput;
@@ -148,7 +151,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const mainPaneId = mainPane(state).id;
   // 主题标签恒是钉住的：正文里点链接一律开新标签，主题页永远不被换掉
   const openInNewTab = useCallback<OpenPeek>((rel, opts) => {
-    dispatch({ type: 'open', rel, readOnly: opts?.readOnly, blockId: opts?.blockId, background: opts?.background, pane: mainPaneId });
+    dispatch({ type: 'open', rel, readOnly: opts?.readOnly, blockId: opts?.blockId, position: opts?.position, background: opts?.background, pane: mainPaneId });
   }, [dispatch, mainPaneId]);
   // 松手才动状态：落在标签条上是排序/移栏，落在内容区左右缘是分屏
   const onTabDrop = useCallback((tabId: string, target: TabDropTarget) => {
@@ -227,6 +230,15 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     if (tabs.enabled) tabs.openPeek(rel);
     else onOpenPage(rel);
   };
+  /**
+   * 正文里点书链接：带位置的（摘录页的「原文位置」）在工作区里开 / 切到原文标签并把位置交给阅读器，
+   * 不带位置的照旧整屏阅读。窄屏没有标签页，一律整屏阅读（整屏接不住位置）。
+   */
+  const openBook: OpenBook = (bookId, opts) => {
+    if (opts?.position && tabs.enabled) tabs.openPeek(bookTabRel(bookId), { position: opts.position });
+    else onOpenBook(bookId);
+  };
+
   /** 整页跳转：原文标签的哨兵 rel 不是 wiki 页，改开阅读器 */
   const navigate = (rel: string) => {
     const bookId = bookIdOfTabRel(rel);
@@ -351,15 +363,16 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
 
   /**
    * 某个标签正文里点了 wiki 链接：钉住的标签开新标签（浏览器固定标签就是这个脾气），
-   * 没钉住的在本标签内换页；⌘/Ctrl 点一律开后台标签。只读标签开出来的还是只读。
+   * 没钉住的在本标签内换页；⌘/Ctrl 点一律开后台标签。只读标签开出来的还是只读，
+   * 但摘录页例外——它是用户自己的笔记，从只读标签里点过去也直接可写。
    */
   function openFrom(tabId: string, paneId: PaneId, rel: string, opts?: PeekOpenOptions) {
     const tab = findTab(state, tabId)?.tab;
-    const readOnly = opts?.readOnly || !!tab?.readOnly;
+    const readOnly = (opts?.readOnly || !!tab?.readOnly) && pageTypeOf(rel) !== 'excerpt';
     if (opts?.background || tab?.pinned) {
-      dispatch({ type: 'open', rel, readOnly, blockId: opts?.blockId, background: opts?.background, pane: paneId });
+      dispatch({ type: 'open', rel, readOnly, blockId: opts?.blockId, position: opts?.position, background: opts?.background, pane: paneId });
     } else {
-      dispatch({ type: 'navigate', tabId, rel, blockId: opts?.blockId });
+      dispatch({ type: 'navigate', tabId, rel, blockId: opts?.blockId, position: opts?.position });
     }
   }
 
@@ -469,9 +482,9 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 {pane.tabs.map(tab => {
                   const bookId = bookIdOfTabRel(tab.rel);
                   const focusIn = () => dispatch({ type: 'focusPane', pane: pane.id });
-                  const locate = state.anchor?.rel === tab.rel
-                    ? { blockId: state.anchor.blockId, seq: state.anchor.seq }
-                    : undefined;
+                  const anchor = state.anchor?.rel === tab.rel ? state.anchor : undefined;
+                  const locate = anchor?.blockId ? { blockId: anchor.blockId, seq: anchor.seq } : undefined;
+                  const clearAnchor = () => dispatch({ type: 'clearAnchor' });
                   const isActive = tab.id === pane.activeId;
                   const keptOriginal = !isActive && !!bookId && mountedOriginals.has(tab.id);
                   return (
@@ -492,6 +505,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                             active={isFocusedTab(state, tab.id)}
                             onFocusIn={focusIn}
                             onRead={() => onOpenBook(bookId)}
+                            locate={anchor?.position}
+                            onLocated={clearAnchor}
                           />
                         )
                       ) : left ? (
@@ -503,7 +518,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                           active={tab.id === pane.activeId}
                           readOnly={tab.readOnly}
                           onFocusIn={focusIn}
-                          onOpenBook={onOpenBook}
+                          onOpenBook={openBook}
                           onOpenPeek={(target, opts) => openFrom(tab.id, pane.id, target, opts)}
                           onOpenOriginal={id => tabs.openPeek(bookTabRel(id))}
                           onOpenTopic={rel => (rel === page.rel ? workspace.openNote() : onOpenPage(rel))}
@@ -515,7 +530,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                           }}
                           fromTopic={{ rel: page.rel, title: page.title, onOpen: workspace.openNote }}
                           locate={locate}
-                          onLocated={() => dispatch({ type: 'clearAnchor' })}
+                          onLocated={clearAnchor}
                           startEditing={!!tab.startEditing}
                           focusTitle={!!tab.focusTitle}
                           onStartedEditing={() => dispatch({ type: 'clearStartEditing', tabId: tab.id })}
@@ -523,13 +538,13 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                         />
                       ) : (
                         <PeekColumn
-                          onOpenBook={onOpenBook}
+                          onOpenBook={openBook}
                           rel={tab.rel}
                           page={index.byRel.get(tab.rel)}
                           names={names}
                           onFocusIn={focusIn}
                           locate={locate}
-                          onLocated={() => dispatch({ type: 'clearAnchor' })}
+                          onLocated={clearAnchor}
                           readOnly={tab.readOnly}
                           onOpenPeek={(target, opts) => openFrom(tab.id, pane.id, target, opts)}
                         />

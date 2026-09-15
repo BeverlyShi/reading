@@ -10,7 +10,7 @@ import { GraphNodeGlyph, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from './GraphNode
 import { TYPE_META } from './wikiVisuals';
 import { useKnowledgeMapLayout } from './useKnowledgeMapLayout';
 
-const TYPES: RelationMapNodeType[] = ['question', 'source', 'concept', 'entity', 'output', 'book'];
+const TYPES: RelationMapNodeType[] = ['question', 'source', 'excerpt', 'concept', 'entity', 'output', 'book'];
 const typeLabel = (type: RelationMapNodeType) => type === 'book' ? '书' : TYPE_META[type].label;
 type View = { x: number; y: number; scale: number };
 

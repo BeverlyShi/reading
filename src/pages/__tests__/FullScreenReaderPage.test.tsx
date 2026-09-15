@@ -104,8 +104,9 @@ describe('资料阅读相关知识', () => {
   it('汇总全部来源、正反向一跳知识并去重，不扩大到主题、二跳或别的资料', () => {
     const groups = collectBookKnowledge(state.index, 'a');
     expect(groups[0].pages.map(page => page.title)).toEqual(['笔记一', '笔记二']);
-    expect(groups[1].pages.map(page => page.title).sort()).toEqual(['共享概念', '反向概念']);
-    expect(groups[2].pages.map(page => page.title)).toEqual(['Reef']);
+    expect(groups[1].pages).toEqual([]);
+    expect(groups[2].pages.map(page => page.title).sort()).toEqual(['共享概念', '反向概念']);
+    expect(groups[3].pages.map(page => page.title)).toEqual(['Reef']);
     expect(collectBookKnowledge(state.index, 'missing').every(group => group.pages.length === 0)).toBe(true);
   });
 

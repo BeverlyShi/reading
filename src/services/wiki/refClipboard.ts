@@ -14,6 +14,7 @@
 
 import type { JSONContent } from '@tiptap/react';
 import { isListBlock } from './blockIds';
+import { bookIdFromTarget } from './bookReference';
 import { formatBlockAttrs, parseBlockAttrs } from './remarkWikiBlocks';
 
 /** 私有剪贴板格式：只有本应用认得，外部粘贴不受影响 */
@@ -103,14 +104,33 @@ function withCitation(node: JSONContent, title: string, blockId: string): JSONCo
   return { ...node, content: [...(node.content ?? []), citationNode(title, blockId)] };
 }
 
+/** 摘录条目段尾那个回原文的书角标：不带别名、不带块 id 的书链接 */
+function isBookCitation(node: JSONContent): boolean {
+  return node.type === 'wikiLink' && node.attrs?.alias == null && !node.attrs?.blockId
+    && bookIdFromTarget(String(node.attrs?.target ?? '')) !== null;
+}
+
+/**
+ * 从摘录页复制一段到别的页时，把段尾的书角标剥掉：那说的是「这条摘自原书哪里」，
+ * 粘出去的段落该带的是摘录页自己的出处角标，两个叠在一起只会互相打架。
+ */
+function stripBookCitations(node: JSONContent): JSONContent {
+  if (!node.content) return node;
+  const content = node.content.filter(child => !isBookCitation(child)).map(stripBookCitations);
+  // 没剥掉什么就原样返回：这里的节点身份一路传到 replaceSelection，不必凭空换一份
+  const same = content.length === node.content.length && content.every((child, i) => child === node.content![i]);
+  return same ? node : { ...node, content };
+}
+
 /**
  * 给粘贴进来的段落补出处角标（包括列表内）：块数与来源块数一样就一一对应，
  * 对不上（选区跨了列表、表格这些）只给最后一个能挂的块补第一段的出处——
  * 宁可少标一处，也不把出处标到不是它的段落上。
  */
 export function appendCitations(nodes: JSONContent[], payload: RefPayload): JSONContent[] {
-  if (nodes.length === 0 || payload.blocks.length === 0) return nodes;
-  const blocks = clipboardBlocks(nodes);
+  const clean = nodes.map(stripBookCitations);
+  if (clean.length === 0 || payload.blocks.length === 0) return clean;
+  const blocks = clipboardBlocks(clean);
   let last = -1;
   blocks.forEach((node, i) => { if (canCite(node)) last = i; });
   let index = 0;
@@ -120,7 +140,7 @@ export function appendCitations(nodes: JSONContent[], payload: RefPayload): JSON
     const block = blocks.length === payload.blocks.length ? payload.blocks[i] : i === last ? payload.blocks[0] : null;
     return block ? withCitation(node, payload.title, block.blockId) : node;
   };
-  return nodes.map(append);
+  return clean.map(append);
 }
 
 // ── 形态一：引用块 ────────────────────────────────────────────────────────

@@ -68,7 +68,30 @@ describe('appendCitations', () => {
 
   it('来源块为空（复制的内容本来就带着出处）：一个都不补', () => {
     const nodes = [para('甲')];
-    expect(appendCitations(nodes, { ...PAYLOAD, blocks: [] })).toBe(nodes);
+    expect(appendCitations(nodes, { ...PAYLOAD, blocks: [] })).toEqual(nodes);
+    expect(appendCitations(nodes, { ...PAYLOAD, blocks: [] })[0]).toBe(nodes[0]);
+  });
+
+  it('从摘录页复制：段尾的书角标剥掉，只留摘录页自己的出处', () => {
+    const excerpt: JSONContent = {
+      type: 'paragraph',
+      content: [
+        { type: 'text', text: '原文一段 ' },
+        { type: 'wikiLink', attrs: { raw: '[[book:b1?pos=para%3A3]]', target: 'book:b1?pos=para%3A3', alias: null, blockId: null } },
+      ],
+    };
+    const out = appendCitations([excerpt], { ...PAYLOAD, blocks: PAYLOAD.blocks.slice(0, 1) });
+    expect(out[0].content?.map(node => node.attrs?.raw ?? node.text))
+      .toEqual(['原文一段 ', '[[折现率#^k3f9a2]]']);
+  });
+
+  it('带别名的书链接不是角标，照原样跟着走', () => {
+    const link: JSONContent = {
+      type: 'paragraph',
+      content: [{ type: 'wikiLink', attrs: { raw: '[[book:b1|某本书]]', target: 'book:b1', alias: '某本书', blockId: null } }],
+    };
+    const out = appendCitations([link], { ...PAYLOAD, blocks: [] });
+    expect(out[0].content).toHaveLength(1);
   });
 
   it('挂不进行内节点的块跳过', () => {

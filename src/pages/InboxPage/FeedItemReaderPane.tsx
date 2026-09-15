@@ -11,10 +11,10 @@
  * 只给摘要的源（多数镜像源）在打开这一屏时现抓一次全文（ensureContent），抓到就落库并原地
  * 换成正文；抓不动才退回「标题 + 摘要 + 去浏览器看」那一屏。
  *
- * 「一划即收」：选中文字可以翻译（翻译不落库，不算留痕），一旦点了「收藏」——那是要留痕的
- * 动作——就先把这条收录到未归类拿到真 bookId，把当前段落写进 reading_progress，收藏落到真书
- * 上，最后原地把这一屏换成资料阅读器。用户感知是面包屑从「订阅 › 来源 › 标题」变成
- * 资料阅读器的「标题」，位置不跳。
+ * 「一划即收」：选中文字可以翻译（翻译不落库，不算留痕），一旦点了「摘录」——那是要留痕的
+ * 动作——就先把这条收录到未归类拿到真 bookId，把当前段落写进 reading_progress，摘录落到这份
+ * 资料的摘录页上，最后原地把这一屏换成资料阅读器。用户感知是面包屑从「订阅 › 来源 › 标题」
+ * 变成资料阅读器的「标题」，位置不跳。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
@@ -29,6 +29,7 @@ import { Card } from '@/components/ui/card';
 import { useInboxStore } from '@/stores/inboxStore';
 import { useBookStore } from '@/stores/bookStore';
 import { useTranslationStore } from '@/stores/translationStore';
+import { useSaveExcerpt } from '@/hooks/useSaveExcerpt';
 import { translate } from '@/services/translationService';
 import { isTauri } from '@/services/env';
 import { getReaderHeight, getReaderWidth } from '@/pages/ReaderPage/helpers';
@@ -96,11 +97,6 @@ function ItemHeader({ title, sourceTitle, publishedAt, contentHtml }: {
   );
 }
 
-/** 四个词以内当生词，其余当句子——与阅读器侧同一把尺子（见 useBubbleActions）。 */
-function isWord(text: string): boolean {
-  return text.trim().split(/\s+/).length <= 4;
-}
-
 export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenInbox, onOpenBook, onOpenSavedBook }: {
   itemId: string;
   /** 上一篇 / 下一篇：列表里紧邻的两条，到头为 null（按钮禁用）。 */
@@ -125,9 +121,10 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
   const bubble = useTranslationStore(s => s.bubble);
   const setBubble = useTranslationStore(s => s.setBubble);
   const closeBubble = useTranslationStore(s => s.closeBubble);
-  const saveTranslation = useTranslationStore(s => s.save);
   const apiKey = useTranslationStore(s => s.apiKey);
   const loadApiKey = useTranslationStore(s => s.loadApiKey);
+
+  const saveExcerpt = useSaveExcerpt();
 
   const paneRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -199,7 +196,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
     });
   }, [setBubble]);
 
-  // 翻译本身不落库，所以在收件箱里可以随便用——只有收藏才算留痕。
+  // 翻译本身不落库，所以在收件箱里可以随便用——只有摘录才算留痕。
   const runTranslate = useCallback(async () => {
     if (!apiKey) {
       setBubble({ showActionBar: false, visible: true, loading: false,
@@ -255,32 +252,27 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
   }, [item, saving, saveItem, closeBubble, onOpenSavedBook]);
 
   const saveHighlight = useCallback(() => keepMark(async bookId => {
-    await saveTranslation({
+    await saveExcerpt({
       bookId,
-      sourceText: bubble.selectedText,
-      targetText: '',
-      contextSentence: bubble.contextSentence,
-      cfiPosition: bubble.cfiRange,
-      highlightType: isWord(bubble.selectedText) ? 'word' : 'sentence',
-      isFlashcard: true,
+      bookTitle: item?.title ?? '',
+      text: bubble.selectedText,
+      position: bubble.cfiRange || undefined,
     });
-  }), [keepMark, saveTranslation, bubble.selectedText, bubble.contextSentence, bubble.cfiRange]);
+  }), [keepMark, saveExcerpt, item?.title, bubble.selectedText, bubble.cfiRange]);
 
   const saveTranslated = useCallback(() => {
     if (!bubble.result) return;
     const translation = bubble.result.translation;
     void keepMark(async bookId => {
-      await saveTranslation({
+      await saveExcerpt({
         bookId,
-        sourceText: bubble.selectedText,
-        targetText: translation,
-        contextSentence: bubble.contextSentence,
-        cfiPosition: bubble.cfiRange,
-        highlightType: isWord(bubble.selectedText) ? 'word' : 'sentence',
-        isFlashcard: isWord(bubble.selectedText),
+        bookTitle: item?.title ?? '',
+        text: bubble.selectedText,
+        translation,
+        position: bubble.cfiRange || undefined,
       });
     });
-  }, [keepMark, saveTranslation, bubble.result, bubble.selectedText, bubble.contextSentence, bubble.cfiRange]);
+  }, [keepMark, saveExcerpt, item?.title, bubble.result, bubble.selectedText, bubble.cfiRange]);
 
   if (!item || !book) {
     return (
@@ -346,7 +338,13 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
       <Card className="min-h-0 flex-1 gap-0 overflow-hidden rounded-lg py-0 shadow-none ring-border/40">
         <div className="flex h-full min-h-0 flex-col">
           {item.contentHtml ? (
-            <div ref={contentRef} className="relative min-h-0 flex-1">
+            <div
+              ref={contentRef}
+              className="relative min-h-0 flex-1"
+              // 点空白收起工具栏，与整屏阅读器同一手（操作条与气泡自己 stopPropagation，
+              // 点它们不会关）；按下即关旧的，松开新选区再弹
+              onMouseDown={() => { if (bubble.visible || bubble.showActionBar) closeBubble(); }}
+            >
               <ArticleReader
                 key={item.id}
                 book={book}
@@ -372,7 +370,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
                   containerHeight={containerHeight}
                   onTranslate={() => void runTranslate()}
                   onSave={() => void saveHighlight()}
-                  hint="高亮后自动收录到未归类"
+                  hint="摘录后自动收录到未归类"
                 />
               )}
               <TranslationBubble

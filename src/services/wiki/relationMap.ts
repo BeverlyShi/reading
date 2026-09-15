@@ -17,7 +17,7 @@ export function buildRelationMap(index: WikiIndex, books: Array<{ id: string; ti
       id, type: page.type, title: page.title, summary: page.summary,
       page, available: true, outputCitations: 0,
     });
-    const pageBookIds = page.type === 'source' && page.bookId
+    const pageBookIds = (page.type === 'source' || page.type === 'excerpt') && page.bookId
       ? [page.bookId]
       : page.type === 'question' || page.type === 'concept' || page.type === 'entity' ? (page.bookIds ?? []) : [];
     for (const rawBookId of [...pageBookIds, ...referencedBookIds(page.linkNames)]) {
@@ -71,7 +71,7 @@ export function buildRelationMap(index: WikiIndex, books: Array<{ id: string; ti
         nodes.get(target)!.outputCitations += 1;
       }
     }
-    const pageBookIds = page.type === 'source' && page.bookId
+    const pageBookIds = (page.type === 'source' || page.type === 'excerpt') && page.bookId
       ? [page.bookId]
       : page.type === 'question' || page.type === 'concept' || page.type === 'entity' ? (page.bookIds ?? []) : [];
     for (const bookId of pageBookIds) addRelation(source, `book:${bookId}`, 'book');

@@ -376,7 +376,8 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage, onOpenBook, o
                           const source = index.bookIdToSources.get(id)?.find(rel => index.byRel.has(rel));
                           if (source) tabs.openPeek(source); else focusMain();
                         }}
-                        locate={state.anchor?.rel === tab.rel
+                        // 摘录页跳回的位置可能只是原文里的 CFI（没有 blockId），那种锚点不归卡片认
+                        locate={state.anchor?.rel === tab.rel && state.anchor.blockId
                           ? { blockId: state.anchor.blockId, seq: state.anchor.seq }
                           : undefined}
                         onLocated={() => dispatch({ type: 'clearAnchor' })}

@@ -38,4 +38,12 @@ describe('parseCitedBlocks', () => {
     expect(blocks.has(SIDE)).toBe(false);
     expect(blocks.size).toBe(1);
   });
+
+  it('摘录条目段尾的书角标不算页面引用，线索面板收不到它', async () => {
+    const index = await build();
+    const names = buildNameIndex(index);
+    const markdown = '摘录的一段 [[book:b1?pos=para%3A3]] ^k3f9a2\n\n引了一处 [[核心概念#^ab12cd]]。';
+    const blocks = parseCitedBlocks(markdown, names);
+    expect([...blocks.keys()]).toEqual([CORE]);
+  });
 });

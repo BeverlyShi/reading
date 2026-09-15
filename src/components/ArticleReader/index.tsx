@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { getYouTubeVideoId } from '@/services/youtube';
 import { YouTubePlayer } from './YouTubePlayer';
@@ -11,6 +11,7 @@ import { READER_BG, READER_FG } from '@/hooks/useEpub';
 import { isTauri } from '@/services/env';
 import { appFetch } from '@/services/httpClient';
 import { sanitizeArticleHtml } from '@/services/htmlSanitize';
+import { toContainerCoords } from '@/lib/selectionCoords';
 import { hasRemoteImages, localizeArticleImages } from '@/services/articleImageService';
 import { hasMathDelimiters, renderMathIn } from '@/services/mathRender';
 import 'katex/dist/katex.min.css';
@@ -190,6 +191,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
 
     // ── Restore initial scroll position ───────────────────────────────────────
     const restoredRef = useRef(false);
+    const restoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => {
       if (!html || restoredRef.current) return;
       const pos = book.progress?.cfiPosition;
@@ -197,7 +199,8 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
       const parsed = parsePosition(pos);
       if (parsed.type !== 'para') return;
       restoredRef.current = true;
-      setTimeout(() => {
+      restoreTimerRef.current = setTimeout(() => {
+        restoreTimerRef.current = null;
         const el = articleRef.current?.querySelector(`[data-para-index="${parsed.para}"]`);
         el?.scrollIntoView({ block: 'start' });
       }, 100);
@@ -216,15 +219,16 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
       if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
       const selectedText = sel.toString().trim();
       if (!selectedText) return;
+      const root = scrollRef.current;
+      if (!root) return;
       const range = sel.getRangeAt(0);
-      const rect  = range.getBoundingClientRect();
+      // 根元素铺满外层 relative 容器，减去它的视口坐标就得到弹层要的容器坐标
+      const coords = toContainerCoords(range.getBoundingClientRect(), root.getBoundingClientRect());
       onSelect({
         cfiRange: formatParaPosition(currentPara),
         selectedText,
         contextSentence: selectedText,
-        x: rect.left + rect.width / 2,
-        y: rect.top,
-        yBottom: rect.bottom,
+        ...coords,
       });
     }, [onSelect, currentPara]);
 
@@ -232,14 +236,19 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
     useImperativeHandle(ref, () => ({
       jumpTo: async (position: string) => {
         const parsed = parsePosition(position);
-        if (parsed.type !== 'para') return;
+        if (parsed.type !== 'para') return false;
         const el = articleRef.current?.querySelector(`[data-para-index="${parsed.para}"]`) as HTMLElement | null;
-        if (!el) return;
+        if (!el) return false;
+        // 显式跳转压过「恢复上次阅读进度」：点的是某一处原文，不是「接着读」。
+        // 恢复那一趟可能还在 100ms 的定时器里等着，撤掉它，也把标记打上，免得随后又滚回去
+        if (restoreTimerRef.current) { clearTimeout(restoreTimerRef.current); restoreTimerRef.current = null; }
+        restoredRef.current = true;
         // Clear any previous highlight first
         if (highlightTimerRef.current) { clearTimeout(highlightTimerRef.current); highlightTimerRef.current = null; }
         articleRef.current?.querySelectorAll('.article-jump-highlight').forEach(e => e.classList.remove('article-jump-highlight'));
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         el.classList.add('article-jump-highlight');
+        return true;
       },
       removeHighlight: () => {
         if (highlightTimerRef.current) { clearTimeout(highlightTimerRef.current); highlightTimerRef.current = null; }
@@ -249,7 +258,10 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
       getCurrentPosition: () => formatParaPosition(currentPara),
     }), [currentPara, totalParas]);
 
-    useEffect(() => () => { if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current); }, []);
+    useEffect(() => () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+      if (restoreTimerRef.current) clearTimeout(restoreTimerRef.current);
+    }, []);
 
     // ── Derive theme colors ───────────────────────────────────────────────────
     const themeBg = READER_BG;
@@ -257,9 +269,17 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
     const youtubeVideoId = getYouTubeVideoId(book.sourceUrl);
 
     const articleHtml = html || '<p class="text-muted-foreground">暂无内容</p>';
+    // 这个对象必须 useMemo 固定住身份，别写回内联的 `{{ __html: ... }}`：React 19 对
+    // dangerouslySetInnerHTML 只按对象身份比较（不比较里头的 __html 字符串），每次重渲染
+    // 拿到新对象就会无条件重设 innerHTML，把正文整块销毁重建——用户正拖着的选区会被截断、
+    // KaTeX 现场渲染的公式、图片本地化改写、.article-jump-highlight 全被冲掉。
+    const bodyHtml = useMemo(() => ({ __html: articleHtml }), [articleHtml]);
     const articleProps = {
       ref: articleRef,
-      className: 'mx-auto px-8 py-10 prose prose-neutral max-w-[720px]',
+      // contain:paint —— WebKit 画多行选区时会把行间的空隙铺到最近的绘制根整宽，
+      // 不加这一条，720px 版心里的选区高亮会一路铺到阅读区左右边缘（跳转高亮的
+      // outline 只溢出 4px，远在 px-8 的内边距里，裁不到）
+      className: 'mx-auto px-8 py-10 prose prose-neutral max-w-[720px] [contain:paint]',
       style: {
         fontFamily: settings.fontFamily,
         fontSize: settings.fontSize,
@@ -296,11 +316,11 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
             {/* 正文多包了一层，prose 的「首尾节点去外边距」就落不到真正的首尾段上，补回来 */}
             <div
               className="[&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
-              dangerouslySetInnerHTML={{ __html: articleHtml }}
+              dangerouslySetInnerHTML={bodyHtml}
             />
           </article>
         ) : (
-          <article {...articleProps} dangerouslySetInnerHTML={{ __html: articleHtml }} />
+          <article {...articleProps} dangerouslySetInnerHTML={bodyHtml} />
         )}
 
         <style>{`

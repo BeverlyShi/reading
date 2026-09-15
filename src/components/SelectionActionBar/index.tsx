@@ -1,7 +1,7 @@
 /**
  * SelectionActionBar
  *
- * 用户选中文本后弹出的毛玻璃操作条，提供「翻译」和「收藏」两个入口。
+ * 用户选中文本后弹出的毛玻璃操作条，提供「翻译」和「摘录」两个入口。
  * 遵循两步触发设计：操作条本身不发起任何 AI 请求，由用户主动点击触发。
  *
  * 定位逻辑复用 calcPosition()，与 TranslationBubble 共享同一套坐标系。
@@ -10,7 +10,7 @@
  * 不能在 keyframe 中硬编码 translateY(-100%)，否则 showBelow=true 时位置错误。
  */
 
-import { Languages, Bookmark, Loader2 } from 'lucide-react';
+import { Languages, Quote, Loader2 } from 'lucide-react';
 import { ABOVE_GAP, BELOW_GAP, TOP_MARGIN } from '@/lib/bubblePosition';
 
 const ACTION_BAR_W = 128;
@@ -27,7 +27,7 @@ interface SelectionActionBarProps {
   isTranslating?: boolean;
   onTranslate: () => void;
   onSave: () => void;
-  /** 操作条旁边的一句灰字提示（收件箱用它说明「高亮后自动收录到未归类」）；不给就不显示。 */
+  /** 操作条旁边的一句灰字提示（收件箱用它说明「摘录后自动收录到未归类」）；不给就不显示。 */
   hint?: string;
 }
 
@@ -171,7 +171,7 @@ export function SelectionActionBar({
         {/* 分隔线 */}
         <div style={dividerStyle} />
 
-        {/* 收藏按钮 */}
+        {/* 摘录按钮 */}
         <button
           style={btnStyle(isTranslating)}
           onClick={onSave}
@@ -182,10 +182,10 @@ export function SelectionActionBar({
           onMouseLeave={e => {
             (e.currentTarget as HTMLElement).style.background = 'transparent';
           }}
-          title="收藏"
+          title="摘录"
         >
-          <Bookmark size={14} />
-          <span style={labelStyle}>收藏</span>
+          <Quote size={14} />
+          <span style={labelStyle}>摘录</span>
         </button>
       </div>
 

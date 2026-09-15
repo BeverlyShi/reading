@@ -30,7 +30,8 @@ import { BLOCK_CLASS, gridClass } from './wikiBlockStyles';
 import { WikiInlineImage } from './WikiInlineImage';
 import { InteractiveModuleView } from './InteractiveModuleView';
 import { useWikiEditorContext } from './wikiEditorContext';
-import { bookIdFromTarget } from '@/services/wiki/bookReference';
+import { bookIdFromTarget, bookPositionFromTarget } from '@/services/wiki/bookReference';
+import { BookCitationMark } from './BookCitationMark';
 import { typeDotClass } from './wikiVisuals';
 // 顶层 katex 0.18 自己那份 CSS：类名都带 katex- 前缀，与阅读态引的 rehype-katex 0.16
 // 那份（类名不带前缀）选择器不重叠，两份同时加载互不干扰。
@@ -76,10 +77,12 @@ function MathView({ node, updateAttributes, selected, display, editor }: NodeVie
   const [draft, setDraft] = useState(latex);
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
-  // 渲染失败不抛：写到一半的公式是常态，退回显示源码就行
+  // 渲染失败不抛：写到一半的公式是常态，退回显示源码就行。
+  // 连 `{ __html }` 这一层包装也一起 memo：React 19 对 dangerouslySetInnerHTML 只按对象身份
+  // 比较，内联新建的话每次重渲染（比如点选节点改 selected）都会把 KaTeX 的 DOM 整块重建
   const html = useMemo(() => {
     try {
-      return katex.renderToString(latex, { displayMode: display, throwOnError: false });
+      return { __html: katex.renderToString(latex, { displayMode: display, throwOnError: false }) };
     } catch {
       return null;
     }
@@ -129,7 +132,7 @@ function MathView({ node, updateAttributes, selected, display, editor }: NodeVie
         title="双击改公式"
         className="cursor-pointer"
         {...(html
-          ? { dangerouslySetInnerHTML: { __html: html } }
+          ? { dangerouslySetInnerHTML: html }
           : { children: <span className="font-mono text-[12px] text-danger">{raw}</span> })}
       />
     </NodeViewWrapper>
@@ -220,15 +223,43 @@ function ExcerptSourceLine({ rel, blockId }: { rel: string; blockId: string }) {
 
 // ── wiki 链接 ─────────────────────────────────────────────────────────────
 
-/** wikiLink 有两副面孔：普通 `[[链接]]` 与带块 id 的出处角标（段落引用 · 形态二） */
+/**
+ * wikiLink 有三副面孔：普通 `[[链接]]`、带块 id 的出处角标（段落引用 · 形态二），
+ * 以及摘录条目段尾那个回原文的书角标——不带别名的书链接就是它（带别名的仍是链接文字）。
+ */
 function WikiLinkView(props: NodeViewProps) {
-  return props.node.attrs.blockId ? <CitationView {...props} /> : <PlainLinkView {...props} />;
+  if (props.node.attrs.blockId) return <CitationView {...props} />;
+  const target = String(props.node.attrs.target ?? '');
+  if (props.node.attrs.alias == null && bookIdFromTarget(target)) return <BookCitationView {...props} />;
+  return <PlainLinkView {...props} />;
+}
+
+/** 摘录条目的段尾角标：不弹浮层（原书没有可预览的段落），点了回阅读器跳到那个位置 */
+function BookCitationView({ node, selected }: NodeViewProps) {
+  const { onOpenBook, books } = useWikiEditorContext();
+  const target = String(node.attrs.target ?? '');
+  const bookId = bookIdFromTarget(target)!;
+  const position = bookPositionFromTarget(target);
+  const available = !!onOpenBook && (!books || books.some(item => item.id === bookId));
+
+  return (
+    <NodeViewWrapper as="span" className={`inline ${selected ? SELECTED_RING : ''}`}>
+      <BookCitationMark
+        position={position}
+        // 编辑器里点原子节点默认是选中它，这里拦下来改成跳转
+        onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
+        onOpen={available ? () => { if (position) onOpenBook!(bookId, { position }); else onOpenBook!(bookId); } : undefined}
+      />
+    </NodeViewWrapper>
+  );
 }
 
 function PlainLinkView({ node, selected }: NodeViewProps) {
   const { names, fromType, onOpenPage, onOpenBook, books } = useWikiEditorContext();
   const target = String(node.attrs.target ?? '');
   const bookId = bookIdFromTarget(target);
+  // 链接上挂着阅读位置（老格式摘录条目的「原文位置」行）：点了要连位置一起打开
+  const position = bookPositionFromTarget(target);
   const book = books?.find(item => item.id === bookId);
   const alias = node.attrs.alias == null ? null : String(node.attrs.alias);
   const page = useMemo(() => resolveName(names, target, fromType), [names, target, fromType]);
@@ -239,7 +270,7 @@ function PlainLinkView({ node, selected }: NodeViewProps) {
       {bookId && onOpenBook && (!books || book) ? (
         <span contentEditable={false} title={`阅读《${book?.title ?? label}》原文`}
           onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
-          onClick={e => { e.preventDefault(); onOpenBook(bookId); }}
+          onClick={e => { e.preventDefault(); if (position) onOpenBook(bookId, { position }); else onOpenBook(bookId); }}
           className="text-primary cursor-pointer hover:underline">{label}</span>
       ) : page ? (
         <span

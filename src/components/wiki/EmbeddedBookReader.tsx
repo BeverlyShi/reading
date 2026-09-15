@@ -90,7 +90,7 @@ function useIframeFocusRelay(rootRef: RefObject<HTMLElement | null>, onFocusIn: 
   }, [rootRef]);
 }
 
-export function EmbeddedBookReader({ bookId, active, onFocusIn, onRead }: {
+export function EmbeddedBookReader({ bookId, active, onFocusIn, onRead, locate, onLocated }: {
   bookId: string;
   /** 聚焦栏的当前标签就是它：只有这时键盘翻页、Esc 才归阅读器 */
   active: boolean;
@@ -98,6 +98,10 @@ export function EmbeddedBookReader({ bookId, active, onFocusIn, onRead }: {
   onFocusIn: () => void;
   /** 工具行「整屏阅读」 */
   onRead: () => void;
+  /** 待跳转位置（摘录页的「原文位置」）：阅读器就绪后跳过去 */
+  locate?: string;
+  /** 跳完（或确定跳不了）：调用方把待跳转位置清掉 */
+  onLocated?: () => void;
 }) {
   const rootRef = useRef<HTMLElement>(null);
   const onReadRef = useRef(onRead);
@@ -116,7 +120,7 @@ export function EmbeddedBookReader({ bookId, active, onFocusIn, onRead }: {
       onFocusCapture={onFocusIn}
       className="h-full min-h-0 overflow-hidden bg-background"
     >
-      <ReaderPage key={bookId} bookId={bookId} shell={NOOP_SHELL} active={active} embedded={embedded} />
+      <ReaderPage key={bookId} bookId={bookId} shell={NOOP_SHELL} active={active} embedded={embedded} locate={locate} onLocated={onLocated} />
     </article>
   );
 }

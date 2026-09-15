@@ -25,8 +25,10 @@ import {
 } from '@/services/wiki/pageView';
 import { remarkWikiBlocks } from '@/services/wiki/remarkWikiBlocks';
 import { cn } from '@/lib/utils';
+import type { OpenBook } from './peekContext';
 import { BLOCK_CLASS, gridClass } from './wikiBlockStyles';
 import { WikiInlineImage } from './WikiInlineImage';
+import { BookCitationMark } from './BookCitationMark';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
 // 顶层 katex 是 0.18（内部类名全带 katex- 前缀），rehype-katex 7 自带的是 0.16，两者 markup
 // 与样式对不上。别名固定指向 rehype-katex 实际解析到的那一份 CSS，见 vite/vitest config。
@@ -40,7 +42,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
   /** 当前页面的 rel：正文里相对路径的图片按它所在目录解析 */
   rel?: string;
   onOpenPage: (rel: string) => void;
-  onOpenBook?: (bookId: string) => void;
+  onOpenBook?: OpenBook;
 }) {
   const text = useMemo(() => preprocessWikiLinks(body, names, fromType), [body, names, fromType]);
 
@@ -88,8 +90,15 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
               );
             }
             if (target.kind === 'book') {
-              return onOpenBook ? <a href={href} title="阅读原书"
-                onClick={event => { event.preventDefault(); onOpenBook(target.bookId); }}
+              const open = onOpenBook
+                ? () => { if (target.position) onOpenBook(target.bookId, { position: target.position }); else onOpenBook(target.bookId); }
+                : undefined;
+              // 标签空着 = 摘录条目的段尾角标（preprocessWikiLinks 留的记号），画成小图标
+              if (!children || (Array.isArray(children) && children.length === 0)) {
+                return <BookCitationMark position={target.position} onOpen={open} />;
+              }
+              return open ? <a href={href} title="阅读原书"
+                onClick={event => { event.preventDefault(); open(); }}
                 className="text-primary no-underline hover:underline cursor-pointer">{children}</a>
                 : <span title="原书当前不可用" className="text-muted-foreground/70">{children}</span>;
             }

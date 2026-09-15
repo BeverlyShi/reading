@@ -32,23 +32,25 @@ function book(id: string, title: string): Book {
 const TOPIC = 'questions/topic.md';
 const OTHER = 'questions/另一个主题的标题比较长.md';
 
-/** 主题：显式关联 book-1、正文引用 book-2；另一个主题也收了 book-1；book-1 有内容总结、概念、实体；一篇产出链回主题 */
+/** 主题：显式关联 book-1、正文引用 book-2；另一个主题也收了 book-1；book-1 有内容总结、摘录、概念、实体；一篇产出链回主题 */
 function fixture(topicOverrides: Partial<WikiPage> = {}) {
   const concept = page('concepts/共享概念.md', 'concept', '共享概念');
   const entity = page('entities/某个人.md', 'entity', '某个人');
   const source = page('sources/来源.md', 'source', '来源', { bookId: 'book-1', outLinks: [concept.rel, entity.rel] });
+  const excerpt = page('excerpts/第一本.md', 'excerpt', '第一本', { bookId: 'book-1' });
   const topic = page(TOPIC, 'question', '主题', { bookIds: ['book-1'], linkNames: ['book:book-2'], ...topicOverrides });
   const other = page(OTHER, 'question', '另一个主题的标题比较长', { bookIds: ['book-1'] });
   const output = page('输出/稿一.md', 'output', '稿一', { outLinks: [TOPIC] });
   const index = emptyWikiIndex();
-  for (const current of [topic, other, source, concept, entity, output]) {
+  for (const current of [topic, other, source, excerpt, concept, entity, output]) {
     index.byRel.set(current.rel, current);
     index.byType[current.type].push(current);
   }
   index.bookIdToSources.set('book-1', [source.rel]);
   index.bookIdToSource.set('book-1', source.rel);
+  index.bookIdToExcerpts.set('book-1', [excerpt.rel]);
   index.backlinks.set(TOPIC, [output.rel]);
-  return { topic, index, source, concept, entity };
+  return { topic, index, source, excerpt, concept, entity };
 }
 
 type RailProps = React.ComponentProps<typeof TopicMaterialsRail>;
@@ -195,7 +197,7 @@ describe('资料组', () => {
     expect(await screen.findByRole('dialog', { name: '新建文件夹' })).toBeInTheDocument();
   });
 
-  it('资料节点默认收起；展开依次是「也在」、原文、内容总结、概念、实体，点了开标签', () => {
+  it('资料节点默认收起；展开依次是「也在」、原文、内容总结、摘录、概念、实体，点了开标签', () => {
     const { props } = renderRail();
     const node = screen.getByRole('button', { name: '资料：第一本' });
     expect(node).toHaveAttribute('aria-expanded', 'false');
@@ -211,7 +213,7 @@ describe('资料组', () => {
     expect(props.onOpenTopic).toHaveBeenCalledWith(OTHER);
 
     const labels = group.getAllByRole('button').map(button => button.textContent);
-    expect(labels.slice(2)).toEqual(['另一个主题的标题比较…', '原文', '内容总结', '概念 · 共享概念2', '实体 · 某个人2']);
+    expect(labels.slice(2)).toEqual(['另一个主题的标题比较…', '原文', '内容总结', '摘录', '概念 · 共享概念2', '实体 · 某个人2']);
     expect(group.getByRole('button', { name: /^概念 · 共享概念/ })).toContainElement(group.getAllByTitle('2 个主题在用这页')[0]);
 
     fireEvent.click(group.getByRole('button', { name: '原文' }));
@@ -445,14 +447,18 @@ describe('用户自建入口', () => {
     expect(props.onNewSummary).toHaveBeenCalledWith('book-2');
   });
 
-  it('内容总结行可编辑打开；内容总结、概念、实体行带 data-tree-rel', () => {
-    const { props, source, concept, entity } = { ...renderRail(callbacks()), ...fixture() };
+  it('内容总结行可编辑打开；内容总结、摘录、概念、实体行带 data-tree-rel', () => {
+    const { props, source, excerpt, concept, entity } = { ...renderRail(callbacks()), ...fixture() };
     fireEvent.click(screen.getByRole('button', { name: '资料：第一本' }));
     const group = within(material('第一本'));
     const summary = group.getByRole('button', { name: '内容总结' });
     expect(summary).toHaveAttribute('data-tree-rel', source.rel);
     fireEvent.click(summary);
     expect(props.onOpenPage).toHaveBeenLastCalledWith(source.rel);
+    const excerptRow = group.getByRole('button', { name: '摘录' });
+    expect(excerptRow).toHaveAttribute('data-tree-rel', excerpt.rel);
+    fireEvent.click(excerptRow);
+    expect(props.onOpenPage).toHaveBeenLastCalledWith(excerpt.rel);
     expect(group.getByRole('button', { name: /^概念 · 共享概念/ })).toHaveAttribute('data-tree-rel', concept.rel);
     expect(group.getByRole('button', { name: /^实体 · 某个人/ })).toHaveAttribute('data-tree-rel', entity.rel);
   });

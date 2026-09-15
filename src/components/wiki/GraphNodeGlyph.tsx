@@ -8,6 +8,7 @@ export { GRAPH_NODE_WIDTH, GRAPH_NODE_HEIGHT } from '@/services/wiki/graphNodeMe
 const TYPE_COLOR = {
   question: 'var(--warning)',
   source: 'var(--type-epub)',
+  excerpt: 'var(--type-epub)',
   concept: 'var(--type-article)',
   entity: 'var(--type-video)',
   output: 'var(--primary)',

@@ -22,7 +22,7 @@ export const KNOWLEDGE_LABEL: Record<KnowledgeKind, string> = { concept: '概念
 const KNOWLEDGE_DIR: Record<KnowledgeKind, string> = { concept: 'concepts', entity: 'entities' };
 
 const OWNER_LABEL: Record<WikiPageType, string> = {
-  question: '主题', source: '内容总结', concept: '概念', entity: '实体', output: '产出',
+  question: '主题', source: '内容总结', excerpt: '摘录', concept: '概念', entity: '实体', output: '产出',
 };
 
 export const UNTITLED_SUMMARY = '未命名内容总结';
@@ -97,7 +97,7 @@ export interface KnowledgeNameCheck {
 
 /** 页面 rel 集合：这份资料下已挂的概念 / 实体（含经内容总结链接挂上的） */
 function attachedRels(index: WikiIndex, bookId: string): Set<string> {
-  const [, concepts, entities] = collectBookKnowledge(index, bookId);
+  const [, , concepts, entities] = collectBookKnowledge(index, bookId);
   return new Set([...concepts.pages, ...entities.pages].map(page => page.rel));
 }
 
@@ -142,7 +142,7 @@ export function checkKnowledgeName({ index, kind, name, bookId, extraTitles, usa
   }
 
   let owner: KnowledgeNameCheck['owner'];
-  for (const type of ['question', 'source', 'concept', 'entity', 'output'] as const) {
+  for (const type of ['question', 'source', 'excerpt', 'concept', 'entity', 'output'] as const) {
     const page = index.byType[type].find(item => item.title.toLowerCase() === low);
     if (page) { owner = { label: OWNER_LABEL[type], title: page.title }; break; }
   }
@@ -190,6 +190,11 @@ ${RELATIONS_BLOCK}
 `;
 }
 
+/** 摘录页的初始正文：与内容总结同一副页头（created_at + book_id），条目由 appendExcerpt 往后追加 */
+export function excerptPageContent(bookId: string, today: Date = new Date()): string {
+  return sourcePageContent(bookId, today);
+}
+
 /** 概念 / 实体的初始正文：created_at + book_ids（块列表）+ 五项空 relations，正文空 */
 export function knowledgePageContent(bookId: string, today: Date = new Date()): string {
   return `---
@@ -222,30 +227,52 @@ export function knowledgeRelOf(kind: KnowledgeKind, name: string): string {
 
 // ── 落盘 ─────────────────────────────────────────────────────────────────────
 
-/** 落一篇内容总结，返回 rel。takenTitles = 调用方已知占用的页面标题（索引 + 文件树） */
-export async function createSummaryPage(root: string, { bookId, bookTitle, takenTitles }: {
-  bookId: string;
+/** 按资料标题起名、撞上就换下一个名字：内容总结与摘录页共用这一段落盘逻辑 */
+async function createBookPage(root: string, dir: string, { bookTitle, takenTitles, content, failMessage }: {
   bookTitle: string;
   takenTitles: Iterable<string>;
+  content: string;
+  failMessage: string;
 }): Promise<string> {
   const used = [...takenTitles];
-  const content = sourcePageContent(bookId);
   await seedWiki(root);
   let lastError: unknown;
   for (let attempt = 0; attempt <= CREATE_RETRIES; attempt++) {
-    const rel = `sources/${summaryFileName(bookTitle, used)}.md`;
+    const rel = `${dir}/${summaryFileName(bookTitle, used)}.md`;
     try {
       await createFile(root, rel, content);
     } catch (e) {
       // 索引与文件树之外还有同名文件（外部刚建的）：换下一个名字再试
       lastError = e;
-      used.push(rel.slice('sources/'.length, -'.md'.length));
+      used.push(rel.slice(dir.length + 1, -'.md'.length));
       continue;
     }
     await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
     return rel;
   }
-  throw lastError instanceof Error ? lastError : new Error('新建内容总结失败，请重试');
+  throw lastError instanceof Error ? lastError : new Error(failMessage);
+}
+
+/** 落一篇内容总结，返回 rel。takenTitles = 调用方已知占用的页面标题（索引 + 文件树） */
+export function createSummaryPage(root: string, { bookId, bookTitle, takenTitles }: {
+  bookId: string;
+  bookTitle: string;
+  takenTitles: Iterable<string>;
+}): Promise<string> {
+  return createBookPage(root, 'sources', {
+    bookTitle, takenTitles, content: sourcePageContent(bookId), failMessage: '新建内容总结失败，请重试',
+  });
+}
+
+/** 落一份资料的摘录页，返回 rel。起名与撞名重试同内容总结 */
+export function createExcerptPage(root: string, { bookId, bookTitle, takenTitles }: {
+  bookId: string;
+  bookTitle: string;
+  takenTitles: Iterable<string>;
+}): Promise<string> {
+  return createBookPage(root, 'excerpts', {
+    bookTitle, takenTitles, content: excerptPageContent(bookId), failMessage: '新建摘录页失败，请重试',
+  });
 }
 
 /** 落一篇概念 / 实体，返回 rel。名字校验由调用方先做（checkKnowledgeName）；文件已存在由 Rust 侧报错 */

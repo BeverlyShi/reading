@@ -2,10 +2,13 @@ import { useCallback } from 'react';
 import { translate } from '@/services/translationService';
 import type { Book } from '@/types/book';
 import type { BubbleState } from '@/types/translation';
+import { useSaveExcerpt } from '@/hooks/useSaveExcerpt';
 import { useTranslationStore } from '@/stores/translationStore';
 
 /**
- * 选区气泡的「动作层」：翻译 / 收藏（书签）/ 重试 / 保存译文。
+ * 选区气泡的「动作层」：翻译 / 摘录 / 重试 / 存译文为摘录。
+ * 摘录落到这份资料的摘录页（见 useSaveExcerpt），老的 translations 表不再写入；
+ * EPUB 当页的高亮直接拿摘录条目的块 id 画上，不落库。
  * 依赖 useEpub 产出的 addHighlight——必须在 useEpub **之后**调用（把 addHighlight 当入参传入）。
  * 注意：handleSelected（仅需 setBubble）须在 useEpub **之前**定义，故不在此 hook 内。
  */
@@ -17,7 +20,7 @@ export function useBubbleActions(params: {
 }) {
   const { book, bubble, apiKey, addHighlight } = params;
   const setBubble    = useTranslationStore(s => s.setBubble);
-  const saveTranslation = useTranslationStore(s => s.save);
+  const saveExcerpt  = useSaveExcerpt();
   const closeBubble  = useTranslationStore(s => s.closeBubble);
 
   // Step 2 (translate): user clicks translate on action bar
@@ -36,43 +39,33 @@ export function useBubbleActions(params: {
     }
   }, [apiKey, bubble.selectedText, bubble.contextSentence, setBubble]);
 
-  // Step 2 (bookmark): save directly, no translation
+  // Step 2 (excerpt): 直接摘录，不翻译
   const handleActionBarSave = useCallback(async () => {
     if (!book || !bubble.selectedText) return;
-    const isWord = bubble.selectedText.trim().split(/\s+/).length <= 4;
-    try {
-      const t = await saveTranslation({
-        bookId: book.id,
-        sourceText: bubble.selectedText,
-        targetText: '',
-        contextSentence: bubble.contextSentence,
-        cfiPosition: bubble.cfiRange,
-        highlightType: isWord ? 'word' : 'sentence',
-        isFlashcard: true,
-      });
-      addHighlight(bubble.cfiRange, t.id);
-    } catch {
-      // Silent fail for bookmark
-    }
+    const saved = await saveExcerpt({
+      bookId: book.id,
+      bookTitle: book.title,
+      text: bubble.selectedText,
+      position: bubble.cfiRange || undefined,
+    });
+    if (saved && bubble.cfiRange) addHighlight(bubble.cfiRange, saved.blockId);
     closeBubble();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bubble, book, saveTranslation, closeBubble]);
+  }, [bubble, book, saveExcerpt, closeBubble]);
 
   const handleSaveTranslation = useCallback(async () => {
     if (!bubble.result || !book) return;
-    const isWord = bubble.selectedText.trim().split(/\s+/).length <= 4;
-    const t = await saveTranslation({
+    const saved = await saveExcerpt({
       bookId: book.id,
-      sourceText: bubble.selectedText,
-      targetText: bubble.result.translation,
-      contextSentence: bubble.contextSentence,
-      cfiPosition: bubble.cfiRange,
-      highlightType: isWord ? 'word' : 'sentence',
-      isFlashcard: isWord,
+      bookTitle: book.title,
+      text: bubble.selectedText,
+      translation: bubble.result.translation,
+      position: bubble.cfiRange || undefined,
     });
-    setBubble({ savedId: t.id });
-    addHighlight(bubble.cfiRange, t.id);
-  }, [bubble, book, saveTranslation, setBubble, addHighlight]);
+    if (!saved) return;
+    setBubble({ savedId: saved.blockId });
+    if (bubble.cfiRange) addHighlight(bubble.cfiRange, saved.blockId);
+  }, [bubble, book, saveExcerpt, setBubble, addHighlight]);
 
   const handleRetryTranslation = useCallback(async () => {
     if (!bubble.selectedText || !apiKey) return;

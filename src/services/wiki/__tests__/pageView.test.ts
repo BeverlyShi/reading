@@ -210,6 +210,13 @@ describe('classifyHref', () => {
     expect(classifyHref('../concepts/不存在.md', names)).toEqual({ kind: 'dangling' });
   });
 
+  it('书链接保留 `?pos=`：位置单独给出来（摘录条目的段尾角标靠它跳回原文）', async () => {
+    const names = buildNameIndex(await fixture());
+    expect(classifyHref(`wiki:${encodeURIComponent('book:b1?pos=para%3A3')}`, names))
+      .toEqual({ kind: 'book', bookId: 'b1', position: 'para:3' });
+    expect(classifyHref(`wiki:${encodeURIComponent('book:b1')}`, names)).toEqual({ kind: 'book', bookId: 'b1' });
+  });
+
   it('外链、锚点、绝对路径维持现状', async () => {
     const names = buildNameIndex(await fixture());
     expect(classifyHref('https://example.com', names)).toEqual({ kind: 'external' });
