@@ -224,8 +224,12 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   };
 
   // 正文里的书链接：位置原样带走——主题工作区里由外壳开成原文标签（见 WikiPageShell），
-  // 独立打开的 wiki 页没有标签区，交给整屏阅读器跳（App 写进阅读那一屏的 locate）
-  const openReferencedBook: OpenBook = (bookId, opts) => afterFlush(() => onOpenBook(bookId, opts), '正文保存失败，请重试后阅读原文');
+  // 独立打开的 wiki 页没有标签区，交给整屏阅读器跳（App 写进阅读那一屏的 locate）。
+  // 主题页还要把自己当作阅读屏的来处报上去：面包屑第二段写这个主题、返回也落回这一页。
+  const openReferencedBook: OpenBook = (bookId, opts) => afterFlush(
+    () => onOpenBook(bookId, pageTypeOf(rel) === 'question' ? { ...opts, from: { topic: rel } } : opts),
+    '正文保存失败，请重试后阅读原文',
+  );
 
   // ── 主题工作区动作 ──
 

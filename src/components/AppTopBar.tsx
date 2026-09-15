@@ -8,7 +8,8 @@
  * 由当前页面 portal 进来（EPUB 注入目录，阅读页注入所在主题 / 放进主题 / 「···」，见 appTopBarStore）。
  *
  * 阅读时的形状与退役前的资料页一致：「主题 › 全部资料 / 未归类 › 标题」。第二段跟着导航状态里的
- * from 走；没记（从别处横跳进来的）就按这本书归没归主题兜底。
+ * from 走：从某个主题页进来就写那个主题的名字（点它回那一页），从资料列表进来写那一档；
+ * 没记（从别处横跳进来的）就按这本书归没归主题兜底。
  */
 
 import { useCallback, useMemo } from 'react';
@@ -18,6 +19,8 @@ import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { cn } from '@/lib/utils';
+import { truncateTitle } from '@/components/topics/topicVisuals';
+import { topicOf, type ReaderFrom } from '@/types/navigation';
 import type { MaterialsFilter } from '@/pages/MaterialsPage';
 
 export function AppTopBar({
@@ -27,19 +30,22 @@ export function AppTopBar({
   onBack,
   onOpenTopicsHome,
   onOpenMaterials,
+  onOpenTopic,
 }: {
   /** 停在哪一屏：资料列表或阅读 */
   scene: 'library' | 'reader';
   /** scene = reader 时的当前这本书 */
   bookId?: string;
-  /** 从哪个资料列表进来：面包屑第二段跟着它走，缺省按这本书归没归主题判断 */
-  from?: MaterialsFilter;
+  /** 从哪进来的（资料列表的那一档 / 某个主题页）：面包屑第二段跟着它走，缺省按这本书归没归主题判断 */
+  from?: ReaderFrom;
   /** 返回钮：阅读弹栈回来时那一屏；资料列表由调用方决定是否提供 */
   onBack?: () => void;
   /** 面包屑「主题」：回主题首页 */
   onOpenTopicsHome: () => void;
   /** 面包屑「全部资料 / 未归类」：跳到那一层 */
   onOpenMaterials: (filter: MaterialsFilter) => void;
+  /** 面包屑第二段是主题时：回那个主题页 */
+  onOpenTopic?: (rel: string) => void;
 }) {
   const book = useBookStore(s => (bookId ? s.books.find(b => b.id === bookId) : undefined));
   const { index } = useWikiIndex();
@@ -52,15 +58,28 @@ export function AppTopBar({
 
   const items = useMemo<BreadcrumbItem[]>(() => {
     if (scene === 'reader') {
-      const filter: MaterialsFilter = from ?? (hasTopics ? 'all' : 'unclassified');
+      const topic = topicOf(from);
+      // 主题页进来的：第二段是那个主题的名字（索引里没有这一页就退回文件名）
+      const middle: BreadcrumbItem = topic
+        ? {
+          label: truncateTitle(index.byRel.get(topic)?.title ?? (topic.split('/').pop() ?? '').replace(/\.md$/i, ''), 16),
+          onClick: onOpenTopic ? () => onOpenTopic(topic) : undefined,
+        }
+        : (() => {
+          const filter: MaterialsFilter = typeof from === 'string' ? from : (hasTopics ? 'all' : 'unclassified');
+          return {
+            label: filter === 'unclassified' ? '未归类' : '全部资料',
+            onClick: () => onOpenMaterials(filter),
+          };
+        })();
       return [
         { label: '主题', onClick: onOpenTopicsHome },
-        { label: filter === 'unclassified' ? '未归类' : '全部资料', onClick: () => onOpenMaterials(filter) },
+        middle,
         { label: book?.title ?? '阅读' },
       ];
     }
     return [{ label: '全部资料' }];
-  }, [scene, book?.title, from, hasTopics, onOpenTopicsHome, onOpenMaterials]);
+  }, [scene, book?.title, from, hasTopics, index, onOpenTopicsHome, onOpenMaterials, onOpenTopic]);
 
   const slotRef = useCallback((el: HTMLDivElement | null) => { setActionsSlot(el); }, [setActionsSlot]);
 

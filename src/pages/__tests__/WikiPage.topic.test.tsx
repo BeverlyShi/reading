@@ -408,9 +408,17 @@ describe('WikiPage · 主题导入与导航竞态', () => {
     expect(state.toast.error).toHaveBeenCalledWith('正文保存失败，请重试后阅读原文');
   });
 
-  it('StrictMode 下 flush 成功仍能打开原文', async () => {
+  it('StrictMode 下 flush 成功仍能打开原文，来处记的是这个主题', async () => {
     state.doc.flush = vi.fn(async () => true);
     render(<StrictMode><WikiPageView {...props()} /></StrictMode>);
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '打开原文' })); });
+    expect(state.onOpenBook).toHaveBeenCalledWith('book-1', { from: { topic: 'questions/主题.md' } });
+  });
+
+  it('不是主题页（概念页）打开原文不记来处', async () => {
+    state.doc.flush = vi.fn(async () => true);
+    render(<WikiPageView {...props({ rel: 'concepts/example.md' })} />);
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '打开原文' })); });
     expect(state.onOpenBook).toHaveBeenCalledWith('book-1', undefined);
