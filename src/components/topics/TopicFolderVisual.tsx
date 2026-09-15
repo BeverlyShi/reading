@@ -2,7 +2,7 @@
  * TopicFolderVisual — 主题文件夹卡的文件夹造型：Rare UI Folder 的几何与动效，改写成 CSS 动效。See RARE-UI-LICENSE.txt.
  *
  * 封面纸露第一份资料（有封面显示封面，否则类型色淡底 + 标题），中间纸是第二份资料的类型色淡底 + 横线，最后一张是横线纸；
- * 磨砂翻盖左下角写「N 份资料 · M 篇产出」，随翻盖一起翻动。悬停 / 聚焦由外层 `.topic-folder-trigger` 触发。
+ * 磨砂翻盖左下角写「N 份资料 · M 篇文档」，随翻盖一起翻动。悬停 / 聚焦由外层 `.topic-folder-trigger` 触发。
  */
 
 import { useId, useState } from 'react';
@@ -48,7 +48,7 @@ export function TopicFolderVisual({ materials, outputCount }: {
             <path d={FLAP_PATH} className="topic-folder__edge" />
           </svg>
           <span className="topic-folder__meta">
-            <span className="topic-folder__big">{materials.length}</span> 份资料{outputCount > 0 && ` · ${outputCount} 篇产出`}
+            <span className="topic-folder__big">{materials.length}</span> 份资料{outputCount > 0 && ` · ${outputCount} 篇文档`}
           </span>
         </span>
       </span>

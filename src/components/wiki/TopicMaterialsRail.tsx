@@ -2,8 +2,7 @@
  * TopicMaterialsRail — 主题工作区左栏「资料」面板（照原型 topic.js 的 `wsTree`，views.css `.grp .node .kids .also`）。
  *
  * 两组：
- *   · 工作台：研究笔记（主标签，行上显示主题名，行尾「⋯」可删除；删掉后这一行换成「+ 新建研究笔记」）、
- *     这个主题的各篇产出（链到本主题的输出文档，行尾「⋯」可重命名、删除）、新建产出；
+ *   · 工作台：用户自己建的文档（链到本主题的输出文档，行尾「⋯」可重命名、删除）、新建文档；主题本身不是文档，没有固定首行；
  *   · 资料：本主题的资料（页头 book_ids 并上正文 `[[book:]]` 引用，口径同 buildBookTopicIndex），可装进两层文件夹。
  *     资料节点展开依次是「也在：」其他主题 chip、原文、内容总结、概念 · x、实体 · x；被多个主题使用时带共享人数。
  * 资料「⋯」：打开原文 / 整屏阅读 / 引用到文章 / 移到文件夹… /（写内容总结 / 新建概念… / 新建实体…）/ 从本主题移出；删除资料只在「全部资料」里做。
@@ -18,7 +17,7 @@ import { useMemo, useState, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BookOpen, ChevronRight, Download, File, FileText, Folder, FolderInput, FolderPlus, Library, Lightbulb, Link2,
-  LogOut, Maximize2, MoreHorizontal, PenLine, Pencil, Pin, Plus, Quote, Trash2, Upload, User,
+  LogOut, Maximize2, MoreHorizontal, PenLine, Pencil, Plus, Quote, Trash2, Upload, User,
 } from 'lucide-react';
 import { useCardDrag } from '@/hooks/useCardDrag';
 import { cn } from '@/lib/utils';
@@ -70,8 +69,8 @@ const bookKey = (bookId: string) => `book:${bookId}`;
 
 export function TopicMaterialsRail({
   page, bookIds: bookIdsOverride, index, materials = EMPTY_TOPIC_MATERIALS, onChangeMaterials, disabled = false, focusedRel = null,
-  onOpenPage, onOpenNote, onNewOutput, onAddExisting, onImport, onInsertLink, onOpenMaterialFullScreen, onOpenTopic, onRemoveBook,
-  onNewSummary, onNewKnowledge, onRenameOutput, onDeleteOutput, onDeleteNote, onNewNote,
+  onOpenPage, onNewOutput, onAddExisting, onImport, onInsertLink, onOpenMaterialFullScreen, onOpenTopic, onRemoveBook,
+  onNewSummary, onNewKnowledge, onRenameOutput, onDeleteOutput,
 }: {
   page: WikiPage;
   /** 打开中文档的 book_ids（草稿版）；不给就用索引里的 */
@@ -80,11 +79,10 @@ export function TopicMaterialsRail({
   materials?: TopicMaterials;
   onChangeMaterials?: (materials: TopicMaterials) => void;
   disabled?: boolean;
-  /** 聚焦栏当前那一页；null = 正在看研究笔记 */
+  /** 聚焦栏当前那一页；null = 正在看主题概览 */
   focusedRel?: string | null;
   /** 开标签：原文走 `book:<id>` 哨兵 rel */
   onOpenPage: OpenPeek;
-  onOpenNote?: () => void;
   onNewOutput?: () => void;
   onAddExisting?: () => void;
   onImport?: (folderId: string | null) => void;
@@ -97,14 +95,10 @@ export function TopicMaterialsRail({
   onNewSummary?: (bookId: string) => void;
   /** 在这份资料下新建概念 / 实体（调用方弹起名框）；不给就不出入口 */
   onNewKnowledge?: (kind: KnowledgeKind, bookId: string) => void;
-  /** 产出行「⋯」→ 重命名（调用方开标签并聚焦标题）；不给就没有这一项 */
+  /** 文档行「⋯」→ 重命名（调用方开标签并聚焦标题）；不给就没有这一项 */
   onRenameOutput?: (output: WikiPage) => void;
-  /** 产出行「⋯」→ 删除（调用方弹确认框）；不给就没有这一项 */
+  /** 文档行「⋯」→ 删除（调用方弹确认框）；不给就没有这一项 */
   onDeleteOutput?: (output: WikiPage) => void;
-  /** 研究笔记行「⋯」→ 删除（调用方弹确认框）；不给就不出「⋯」 */
-  onDeleteNote?: () => void;
-  /** 研究笔记已删时的「+ 新建研究笔记」；不给就置灰 */
-  onNewNote?: () => void;
 }) {
   const books = useBookStore(s => s.books);
   const [closedFolders, setClosedFolders] = useState<Set<string>>(new Set());
@@ -428,7 +422,7 @@ export function TopicMaterialsRail({
     );
   };
 
-  /** 工作台里的一篇产出：点了开标签；给了操作回调才出行尾「⋯」（出现规则同资料行） */
+  /** 工作台里的一篇文档：点了开标签；给了操作回调才出行尾「⋯」（出现规则同资料行） */
   const renderOutput = (output: WikiPage): ReactNode => {
     const hasActions = !!onRenameOutput || !!onDeleteOutput;
     return (
@@ -444,7 +438,7 @@ export function TopicMaterialsRail({
         {hasActions && (
           <DropdownMenu>
             <DropdownMenuTrigger
-              aria-label={`产出操作：${output.title}`}
+              aria-label={`文档操作：${output.title}`}
               title="更多"
               className={cn(ROW_ACTION, 'absolute top-1/2 right-1 -translate-y-1/2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100')}
             >
@@ -486,38 +480,10 @@ export function TopicMaterialsRail({
   return (
     <section aria-label="主题资料">
       <TreeGroup icon={<PenLine aria-hidden="true" className="size-[13px] shrink-0" />} label="工作台" className="mt-0" />
-      {/* 研究笔记就是主题页本身：显示主题名（与页头大标题同源），过长截断、悬停看全名；删掉之后只剩新建入口 */}
-      {page.noResearchNote ? (
-        <TreeNode add disabled={!onNewNote} icon={<Plus aria-hidden="true" className="size-[15px] shrink-0" />} label="新建研究笔记" onClick={onNewNote} />
-      ) : (
-        <div className="group/row relative">
-          <TreeNode
-            active={focusedRel === null}
-            icon={<Pin aria-hidden="true" className={NODE_ICON} />}
-            label={page.title}
-            className={onDeleteNote ? 'pr-7' : undefined}
-            onClick={onOpenNote}
-          />
-          {onDeleteNote && (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                aria-label={`研究笔记操作：${page.title}`}
-                title="更多"
-                className={cn(ROW_ACTION, 'absolute top-1/2 right-1 -translate-y-1/2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100')}
-              >
-                <MoreHorizontal className="size-3.5" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-auto min-w-40">
-                <DropdownMenuItem className={MENU_ITEM} variant="destructive" onClick={onDeleteNote}>
-                  <Trash2 className="size-3.5" /><span className="flex-1">删除</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </div>
-      )}
+      {/* 工作台 = 用户自己建的文档；主题本身是容器，不占一行 */}
+      {outputs.length === 0 && <div className={ALSO}>还没有文档</div>}
       {outputs.map(renderOutput)}
-      <TreeNode add disabled={!onNewOutput} icon={<Plus aria-hidden="true" className="size-[15px] shrink-0" />} label="新建产出" onClick={onNewOutput} />
+      <TreeNode add disabled={!onNewOutput} icon={<Plus aria-hidden="true" className="size-[15px] shrink-0" />} label="新建文档" onClick={onNewOutput} />
 
       <TreeGroup
         data-materials-group=""

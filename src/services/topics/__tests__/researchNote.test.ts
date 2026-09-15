@@ -1,14 +1,13 @@
 /**
- * researchNote.test.ts — 研究笔记删除 / 新建的落盘口径，以及盘上带 `noResearchNote` 时其他写入点不丢标记。
+ * researchNote.test.ts — 清空主题正文的落盘口径，以及盘上带 `noResearchNote` 时其他写入点不丢标记。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parsePage, setQuestionBookIds, setQuestionStatus } from '@/services/wiki/frontmatter';
 import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { migrateTopicMarkdown } from '@/services/wiki/topicDocument';
 import { buildWikiIndex } from '@/services/wiki/wikiIndex';
-import { initialTopicDoc } from '../createTopic';
 import { renameTopic } from '../renameTopic';
-import { createResearchNote, deleteResearchNote, withoutResearchNote } from '../researchNote';
+import { deleteResearchNote, withoutResearchNote } from '../researchNote';
 import { setBooksTopics } from '../setBooksTopics';
 
 const fs = vi.hoisted(() => ({
@@ -58,7 +57,7 @@ beforeEach(() => {
   localStorage.clear();
 });
 
-describe('删除研究笔记', () => {
+describe('清空主题正文', () => {
   it('doc 只剩一个空段落并打标记，head 与 materials 原样；正文引用的资料都已在页头时页头一个字不动；记人工编辑', async () => {
     const original = topic('正文提到 [[book:b1]]，还有一段话。');
     fs.files.set(REL, original);
@@ -88,23 +87,6 @@ describe('删除研究笔记', () => {
     const built = await index();
     expect(built.byRel.get(REL)?.noResearchNote).toBe(true);
     expect(built.byRel.get('questions/另一个.md')?.noResearchNote).toBeFalsy();
-  });
-});
-
-describe('新建研究笔记', () => {
-  it('去掉标记，doc 换回新建主题时的初始正文，页头与资料文件夹不动；记人工编辑', async () => {
-    fs.files.set(REL, withoutResearchNote(topic('[[book:b2]]')));
-    const before = saved();
-
-    const next = await createResearchNote(ROOT, REL);
-
-    const native = saved();
-    expect('noResearchNote' in native).toBe(false);
-    expect(native.doc).toEqual(initialTopicDoc());
-    expect(native.head).toBe(before.head);
-    expect(native.materials).toEqual(MATERIALS);
-    expect(fs.markUserEdit).toHaveBeenCalledWith(ROOT, REL, next);
-    expect((await index()).byRel.get(REL)?.noResearchNote).toBeFalsy();
   });
 });
 

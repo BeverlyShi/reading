@@ -39,7 +39,7 @@ export interface PageTab {
   main?: true;
   /** 一次性意图：卡片挂上后直接进编辑态（新建的概念 / 实体页），卡片消费后派 clearStartEditing 清掉；不持久化 */
   startEditing?: true;
-  /** 一次性意图：卡片挂上后聚焦标题框并全选（新建的产出、「⋯ → 重命名」），同样由 clearStartEditing 清掉；不持久化 */
+  /** 一次性意图：卡片挂上后聚焦标题框并全选（新建的文档、「⋯ → 重命名」），同样由 clearStartEditing 清掉；不持久化 */
   focusTitle?: true;
 }
 
@@ -85,9 +85,9 @@ export type TabsAction =
   | { type: 'activate'; pane: PaneId; tabId: string }
   | { type: 'focusPane'; pane: PaneId }
   | { type: 'close'; tabId: string }
-  /** 页面没了（删掉的产出）：关掉所有栏里当前页是它的标签（宿主页标签除外）；标签历史里的旧 rel 不动 */
+  /** 页面没了（删掉的文档）：关掉所有栏里当前页是它的标签（宿主页标签除外）；标签历史里的旧 rel 不动 */
   | { type: 'closeRel'; rel: string }
-  /** 页面改了名（改名的产出）：所有栏、所有标签的当前页与历史里的旧 rel 换成新 rel，最近关闭栈与定位锚点同样换 */
+  /** 页面改了名（改名的文档）：所有栏、所有标签的当前页与历史里的旧 rel 换成新 rel，最近关闭栈与定位锚点同样换 */
   | { type: 'renameRel'; from: string; to: string }
   | { type: 'closeOthers'; tabId: string }
   | { type: 'closeRight'; tabId: string }

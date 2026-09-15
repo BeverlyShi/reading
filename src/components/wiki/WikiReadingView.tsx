@@ -17,7 +17,8 @@
  * 版面、页头、关系图、审查条一概照旧。唯一例外是有未审查改动时——那一刻的任务是审查
  * agent 改了什么，正文退回逐块只读渲染 + 批注，审查完再回到可编辑。
  *
- * 主题工作区里研究笔记删掉之后（`page.noResearchNote`），主标签页头照旧，正文位置整块换成调用方给的空状态。
+ * 主题主标签是主题概览（主题不再是文档 · 批 2）：页头照旧，正文位置整块换成调用方给的空状态（去工作台新建文档）。
+ * 还没迁过正文的存量主题（没有 `page.noResearchNote`）才照老样子渲染正文。
  */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -57,7 +58,7 @@ import type { RenameOutput } from './WikiDocCard';
 import { WikiPageShell } from './WikiPageShell';
 import { STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, noteEmpty, index: displayIndex }: {
+export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, onRenameTopic, noteEmpty, index: displayIndex }: {
   rel: string;
   /** 主题编辑时共用当前草稿的关系索引。 */
   index?: WikiIndex;
@@ -76,9 +77,11 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
   head?: (workspace: TopicWorkspace) => ReactNode;
   /** 主题工作台左栏；只在问题页使用 */
   left?: (onOpenPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => ReactNode;
-  /** 主题工作区里产出标签的标题改名；只在问题页使用 */
+  /** 主题工作区里文档标签的标题改名；只在问题页使用 */
   onRenameOutput?: RenameOutput;
-  /** 研究笔记已删时主标签正文位置的空状态；只在问题页使用 */
+  /** 主题概览的 h1 点击改名（调用方弹重命名框）；只读时不给，标题就不可点 */
+  onRenameTopic?: () => void;
+  /** 主题概览正文位置的空状态；只在问题页使用 */
   noteEmpty?: ReactNode;
 }) {
   const { index: storedIndex, attribution } = useWikiIndex();
@@ -142,6 +145,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
         head={head}
         left={left}
         onRenameOutput={onRenameOutput}
+        onRenameTopic={onRenameTopic}
         noteEmpty={noteEmpty}
       />
     );
@@ -173,7 +177,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
 
 // ── 问题页：左正文 + 右元信息 ──────────────────────────────────────────────
 
-function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook, head, left, onRenameOutput, noteEmpty }: {
+function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook, head, left, onRenameOutput, onRenameTopic, noteEmpty }: {
   page: WikiPage;
   /** 正文按外壳给的链接处理器渲染（宽屏开预览栏，窄屏整页跳转） */
   body: (onOpenPage: (rel: string) => void) => ReactNode;
@@ -189,6 +193,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
   head?: (workspace: TopicWorkspace) => ReactNode;
   left?: (onOpenPage: OpenPeek, focusedRel: string | null, workspace: TopicWorkspace) => ReactNode;
   onRenameOutput?: RenameOutput;
+  onRenameTopic?: () => void;
   noteEmpty?: ReactNode;
 }) {
   const conflicts = useMemo(() => conflictPages(page, index, names), [page, index, names]);
@@ -206,7 +211,7 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
       left={left}
       onRenameOutput={onRenameOutput}
       title={page.title}
-      header={head ? <TopicNoteHeader page={page} index={index} /> : <PageHeader page={page} names={names} onOpenPage={onOpenPage} />}
+      header={head ? <TopicNoteHeader page={page} index={index} onRename={onRenameTopic} /> : <PageHeader page={page} names={names} onOpenPage={onOpenPage} />}
       body={openLink => (page.noResearchNote && noteEmpty ? noteEmpty : (
         <>
           {reviewBar}
@@ -266,10 +271,11 @@ function PageHeader({ page, names, onOpenPage }: {
 }
 
 /**
- * 主题工作区里研究笔记的页头（照原型 pages.js 的 metaChips）：h1 20px / 700，
- * 元信息行 = 状态点 + 状态 + 「N 份资料」+「M 篇产出」（没有不出）+「X 编辑」（口径同首页卡片）。
+ * 主题概览的页头（照原型 pages.js 的 metaChips）：h1 20px / 700，
+ * 元信息行 = 状态点 + 状态 + 「N 份资料」+「M 篇文档」（没有不出）+「X 编辑」（口径同首页卡片）。
+ * 给了 onRename 时标题可点着改名（h1 语义留着，里面套一个按钮）。
  */
-function TopicNoteHeader({ page, index }: { page: WikiPage; index: WikiIndex }) {
+function TopicNoteHeader({ page, index, onRename }: { page: WikiPage; index: WikiIndex; onRename?: () => void }) {
   const books = useBookStore(s => s.books);
   const status = (page.status ?? '未解答') as QuestionStatus;
   const materials = topicMaterialBookIds(page, books).length;
@@ -277,12 +283,25 @@ function TopicNoteHeader({ page, index }: { page: WikiPage; index: WikiIndex }) 
   const edited = formatRelativeEdited(page.mtimeMs);
   return (
     <div>
-      <h1 className={DOC_H1}>{page.title}</h1>
+      <h1 className={DOC_H1}>
+        {onRename
+          ? (
+            <button
+              type="button"
+              title="点击重命名"
+              onClick={onRename}
+              className="max-w-full cursor-text text-left break-words decoration-foreground/25 underline-offset-4 hover:underline"
+            >
+              {page.title}
+            </button>
+          )
+          : page.title}
+      </h1>
       <div className={DOC_META}>
         <StatusDot status={status} />
         <span className="text-xs text-muted-foreground">{STATUS_LABEL[status]}</span>
         <span className={CHIP}>{materials} 份资料</span>
-        {outputs > 0 && <span className={CHIP}>{outputs} 篇产出</span>}
+        {outputs > 0 && <span className={CHIP}>{outputs} 篇文档</span>}
         {edited && <span className="text-[11px] text-muted-foreground">{edited}编辑</span>}
       </div>
     </div>

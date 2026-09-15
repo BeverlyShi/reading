@@ -1,11 +1,12 @@
 /**
- * topicStats — 主题首页要的派生数：主题的资料、产出、未归类，以及卡片上的相对时间。
+ * topicStats — 主题首页要的派生数：主题的资料、文档、未归类，以及卡片上的相对时间。
  *
  * 纯函数吃全库索引与书库，不碰盘。归属口径与侧栏、资料列表的主题筛选同一份（见 buildBookTopicIndex）：
- * 主题的资料 = 页头 book_ids 并上正文 `[[book:]]` 引用；产出 = 链到这一页的输出文档。
+ * 主题的资料 = 页头 book_ids 并上正文 `[[book:]]` 引用；文档 = 页头 relations.parent 或正文链接指到这一页的输出文档。
  */
 
 import { referencedBookIds } from '@/services/wiki/bookReference';
+import { buildNameIndex, resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 
@@ -24,10 +25,34 @@ export function topicOutputs(index: WikiIndex, topicRel: string): WikiPage[] {
     .sort((a, b) => (b.mtimeMs ?? -Infinity) - (a.mtimeMs ?? -Infinity));
 }
 
-/** 只链到这一个主题的产出（还链着别的主题的不算）：删除主题时连带删的就是这些 */
+/** 名字表按索引缓存：判断归属常常是一页一问（列表、卡片），别为每篇文档重建一次全库名字表 */
+const nameIndexCache = new WeakMap<WikiIndex, WikiNameIndex>();
+
+function namesOf(index: WikiIndex): WikiNameIndex {
+  const cached = nameIndexCache.get(index);
+  if (cached) return cached;
+  const names = buildNameIndex(index);
+  nameIndexCache.set(index, names);
+  return names;
+}
+
+/**
+ * 这篇文档挂在哪些主题下：页头 relations.parent 解析到的主题，并上正文 `[[链接]]` 链到的主题，去重。
+ * 两种写法并存——新建的文档只写页头，存量文档只有正文链接，用户手写的两样都算。
+ */
+export function outputTopicRels(page: WikiPage, index: WikiIndex): string[] {
+  const names = namesOf(index);
+  const fromRelations = page.relations.parent
+    .map(name => resolveName(names, name, page.type)?.rel)
+    .filter((rel): rel is string => !!rel);
+  return [...new Set([...fromRelations, ...page.outLinks])]
+    .filter(rel => index.byRel.get(rel)?.type === 'question');
+}
+
+/** 只挂在这一个主题下的文档（还挂着别的主题的不算）：删除主题时连带删的就是这些 */
 export function exclusiveTopicOutputs(index: WikiIndex, topicRel: string): WikiPage[] {
   return topicOutputs(index, topicRel).filter(page => {
-    const topics = page.outLinks.filter(rel => index.byRel.get(rel)?.type === 'question');
+    const topics = outputTopicRels(page, index);
     return topics.length === 1 && topics[0] === topicRel;
   });
 }
