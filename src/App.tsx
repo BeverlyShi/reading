@@ -351,8 +351,9 @@ function App() {
                 locate={view.locate}
                 onLocated={clearReaderLocate}
                 onOpenPage={rel => void openWikiPage(rel)}
-                // 阅读屏里换书沿用同一段面包屑（从哪个资料列表进来的就还写哪一档）
-                onOpenBook={(id, opts) => void openBookFromSidebar(id, view.from, opts?.position)}
+                // 阅读屏里换书沿用同一段面包屑（从哪个资料列表进来的就还写哪一档）；
+                // 标签里开着的主题页点「整屏阅读」会自报来处，那就以它为准（来处换成那个主题）
+                onOpenBook={(id, opts) => void openBookFromSidebar(id, opts?.from ?? view.from, opts?.position)}
                 onDeleted={() => void jumpFromTopicsHome({ page: 'materials', filter: 'all' })}
                 onBack={backFromReader}
               />

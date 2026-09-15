@@ -135,7 +135,8 @@ vi.mock('@/pages/InboxPage', () => ({
 }));
 vi.mock('@/pages/FullScreenReaderPage', () => ({
   FullScreenReaderPage: ({ bookId, onOpenPage, onOpenBook, onDeleted, navigationRef, locate, onLocated }: {
-    bookId: string; onOpenPage: (rel: string) => void; onOpenBook: (id: string, opts?: { position?: string }) => void;
+    bookId: string; onOpenPage: (rel: string) => void;
+    onOpenBook: (id: string, opts?: { position?: string; from?: { topic: string } }) => void;
     onDeleted: () => void; navigationRef: Ref<WikiPageNavigation>;
     locate?: string; onLocated?: () => void;
   }) => {
@@ -151,6 +152,8 @@ vi.mock('@/pages/FullScreenReaderPage', () => ({
         <button onClick={() => useAppTopBarStore.getState().setImmersive(true)}>沉浸阅读</button>
         <button onClick={() => onOpenPage('sources/book.md')}>打开知识完整页</button>
         <button onClick={() => onOpenBook('book-2')}>阅读另一份资料</button>
+        {/* 标签里开着的主题页点「整屏阅读」：来处是那个主题，不是当前这一屏的 */}
+        <button onClick={() => onOpenBook('book-2', { from: { topic: 'questions/topic.md' } })}>标签里的主题读原文</button>
         <button onClick={onDeleted}>资料删掉了</button>
       </div>
     );
@@ -460,6 +463,21 @@ describe('整屏阅读', () => {
     fireEvent.click(screen.getByText('阅读另一份资料'));
     await screen.findByText('整屏阅读 book-2');
     expect(within(readerTopBar()).getByRole('button', { name: '固定的主题' })).toBeInTheDocument();
+    fireEvent.click(within(readerTopBar()).getByRole('button', { name: '返回' }));
+    expect(await screen.findByText(`学习主题详情 ${TOPIC}`)).toBeInTheDocument();
+  });
+
+  it('阅读屏标签里的主题点整屏阅读：来处换成那个主题，返回回它而不是原来的资料列表', async () => {
+    render(<App />);
+    fireEvent.click(unclassified());
+    fireEvent.click(await screen.findByText('打开资料'));
+    await screen.findByText('整屏阅读 book-1');
+    expect(within(readerTopBar()).getByRole('button', { name: '未归类' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('标签里的主题读原文'));
+    await screen.findByText('整屏阅读 book-2');
+    expect(within(readerTopBar()).getByRole('button', { name: '固定的主题' })).toBeInTheDocument();
+    // 栈的上一层是资料列表（不是这个主题）：返回原地换成主题页，不掉回资料列表
     fireEvent.click(within(readerTopBar()).getByRole('button', { name: '返回' }));
     expect(await screen.findByText(`学习主题详情 ${TOPIC}`)).toBeInTheDocument();
   });
