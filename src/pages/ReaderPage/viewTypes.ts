@@ -95,6 +95,7 @@ export interface ReaderViewModel {
   handleSelected: (params: SelectionParams) => void;
   handleActionBarTranslate: () => Promise<void>;
   handleActionBarSave: () => Promise<void>;
+  handleActionBarCopy: () => Promise<void>;
   handleSaveTranslation: () => Promise<void>;
   handleRetryTranslation: () => Promise<void>;
   closeBubble: () => void;

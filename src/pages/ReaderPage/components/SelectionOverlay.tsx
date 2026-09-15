@@ -23,6 +23,7 @@ export function SelectionOverlay({ vm, sizeRef }: { vm: ReaderViewModel; sizeRef
           containerHeight={containerHeight}
           onTranslate={vm.handleActionBarTranslate}
           onSave={vm.handleActionBarSave}
+          onCopy={vm.handleActionBarCopy}
         />
       )}
 

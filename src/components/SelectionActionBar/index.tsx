@@ -1,7 +1,8 @@
 /**
  * SelectionActionBar
  *
- * 用户选中文本后弹出的毛玻璃操作条，提供「翻译」和「摘录」两个入口。
+ * 用户选中文本后弹出的毛玻璃操作条，提供「翻译」「摘录」「复制」三个入口
+ * （「复制」只在给了 onCopy 时出现：收件箱条目这类没有真 bookId 的场景不该有它）。
  * 遵循两步触发设计：操作条本身不发起任何 AI 请求，由用户主动点击触发。
  *
  * 定位逻辑复用 calcPosition()，与 TranslationBubble 共享同一套坐标系。
@@ -10,10 +11,12 @@
  * 不能在 keyframe 中硬编码 translateY(-100%)，否则 showBelow=true 时位置错误。
  */
 
-import { Languages, Quote, Loader2 } from 'lucide-react';
+import { Copy, Languages, Quote, Loader2 } from 'lucide-react';
 import { ABOVE_GAP, BELOW_GAP, TOP_MARGIN } from '@/lib/bubblePosition';
 
 const ACTION_BAR_W = 128;
+/** 多一个「复制」就多一格加一条分隔线：3 × 56 + 2 */
+const ACTION_BAR_W_3 = 170;
 const ACTION_BAR_H = 36;
 /** 提示胶囊的估算宽度，只用来决定它挂在操作条左边还是右边（挤到容器外就换边）。 */
 const HINT_W = 168;
@@ -27,6 +30,8 @@ interface SelectionActionBarProps {
   isTranslating?: boolean;
   onTranslate: () => void;
   onSave: () => void;
+  /** 复制原文（剪贴板带上出处，见 lib/readerCopy）；不给就不渲染这一格 */
+  onCopy?: () => void;
   /** 操作条旁边的一句灰字提示（收件箱用它说明「摘录后自动收录到未归类」）；不给就不显示。 */
   hint?: string;
 }
@@ -37,16 +42,18 @@ export function SelectionActionBar({
   isTranslating = false,
   onTranslate,
   onSave,
+  onCopy,
   hint,
 }: SelectionActionBarProps) {
+  const barWidth = onCopy ? ACTION_BAR_W_3 : ACTION_BAR_W;
   // 操作条只有 36px 高，不复用 calcPosition（其 showBelow 阈值按大型气泡设计，会过早切换到下方）。
   // 只要上方有 ACTION_BAR_H + ABOVE_GAP + TOP_MARGIN = 56px 的空间，就优先显示在选区上方。
   const spaceAbove = y - ABOVE_GAP - TOP_MARGIN;
   const showBelow  = spaceAbove < ACTION_BAR_H + ABOVE_GAP;   // ~48px，极少触发
 
   const clampedX = Math.max(
-    ACTION_BAR_W / 2 + 8,
-    Math.min(x, containerWidth - ACTION_BAR_W / 2 - 8),
+    barWidth / 2 + 8,
+    Math.min(x, containerWidth - barWidth / 2 - 8),
   );
   const topPx   = showBelow ? yBottom + BELOW_GAP : y - ABOVE_GAP;
   const transform = showBelow ? 'translateX(-50%)' : 'translateX(-50%) translateY(-100%)';
@@ -59,7 +66,7 @@ export function SelectionActionBar({
     left: clampedX,
     top: topPx,
     transform,
-    width: ACTION_BAR_W,
+    width: barWidth,
     height: ACTION_BAR_H,
     display: 'flex',
     alignItems: 'center',
@@ -80,7 +87,7 @@ export function SelectionActionBar({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
-    width: (ACTION_BAR_W - 1) / 2,
+    width: onCopy ? (ACTION_BAR_W_3 - 2) / 3 : (ACTION_BAR_W - 1) / 2,
     height: '100%',
     border: 'none',
     background: 'transparent',
@@ -100,12 +107,12 @@ export function SelectionActionBar({
   };
 
   // 提示挂在操作条右侧，右边放不下就换到左侧；上下与操作条同高居中对齐。
-  const hintOnRight = clampedX + ACTION_BAR_W / 2 + 8 + HINT_W <= containerWidth;
+  const hintOnRight = clampedX + barWidth / 2 + 8 + HINT_W <= containerWidth;
   const hintStyle: React.CSSProperties = {
     position: 'absolute',
     left: hintOnRight
-      ? clampedX + ACTION_BAR_W / 2 + 8
-      : clampedX - ACTION_BAR_W / 2 - 8 - HINT_W,
+      ? clampedX + barWidth / 2 + 8
+      : clampedX - barWidth / 2 - 8 - HINT_W,
     top: topPx,
     transform: showBelow ? undefined : 'translateY(-100%)',
     width: HINT_W,
@@ -187,6 +194,28 @@ export function SelectionActionBar({
           <Quote size={14} />
           <span style={labelStyle}>摘录</span>
         </button>
+
+        {/* 复制按钮：EPUB 在桌面 app 里 Cmd+C 走不通（沙箱 iframe 不派事件），靠它兜底 */}
+        {onCopy && (
+          <>
+            <div style={dividerStyle} />
+            <button
+              style={btnStyle(isTranslating)}
+              onClick={onCopy}
+              onMouseEnter={e => {
+                if (!isTranslating)
+                  (e.currentTarget as HTMLElement).style.background = 'rgba(0,0,0,0.05)';
+              }}
+              onMouseLeave={e => {
+                (e.currentTarget as HTMLElement).style.background = 'transparent';
+              }}
+              title="复制"
+            >
+              <Copy size={14} />
+              <span style={labelStyle}>复制</span>
+            </button>
+          </>
+        )}
       </div>
 
       {hint && (

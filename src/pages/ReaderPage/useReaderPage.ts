@@ -144,7 +144,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, act
   } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble, bookId);
 
   // ── Selection bubble actions（依赖 useEpub 产出的 addHighlight，须在其后）──
-  const { handleActionBarTranslate, handleActionBarSave, handleSaveTranslation, handleRetryTranslation } =
+  const { handleActionBarTranslate, handleActionBarSave, handleActionBarCopy, handleSaveTranslation, handleRetryTranslation } =
     useBubbleActions({ book, bubble, apiKey, addHighlight });
 
   // ── Unified page-turn state machine ──────────────────────────────────────
@@ -293,7 +293,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, act
     leftBtnVisible, rightBtnVisible, showLeftBtn, hideLeftBtn, showRightBtn, hideRightBtn,
     glass, glassIconStyle, glassBarStyle, resizeOverlay,
     readerAreaRef, contentAreaRef,
-    bubble, handleSelected, handleActionBarTranslate, handleActionBarSave, handleSaveTranslation, handleRetryTranslation, closeBubble,
+    bubble, handleSelected, handleActionBarTranslate, handleActionBarSave, handleActionBarCopy, handleSaveTranslation, handleRetryTranslation, closeBubble,
     nonEpubReaderRef, nonEpubProgress, nonEpubCurPage, handleNonEpubProgress,
   };
 }

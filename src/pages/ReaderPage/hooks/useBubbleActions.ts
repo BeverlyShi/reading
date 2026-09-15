@@ -2,11 +2,12 @@ import { useCallback } from 'react';
 import { translate } from '@/services/translationService';
 import type { Book } from '@/types/book';
 import type { BubbleState } from '@/types/translation';
+import { copySelectionAsBookRef } from '@/lib/readerCopy';
 import { useSaveExcerpt } from '@/hooks/useSaveExcerpt';
 import { useTranslationStore } from '@/stores/translationStore';
 
 /**
- * 选区气泡的「动作层」：翻译 / 摘录 / 重试 / 存译文为摘录。
+ * 选区气泡的「动作层」：翻译 / 摘录 / 复制 / 重试 / 存译文为摘录。
  * 摘录落到这份资料的摘录页（见 useSaveExcerpt），老的 translations 表不再写入；
  * EPUB 当页的高亮直接拿摘录条目的块 id 画上，不落库。
  * 依赖 useEpub 产出的 addHighlight——必须在 useEpub **之后**调用（把 addHighlight 当入参传入）。
@@ -53,6 +54,14 @@ export function useBubbleActions(params: {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bubble, book, saveExcerpt, closeBubble]);
 
+  // Step 2 (copy): 复制原文，剪贴板顺带记住「出自这本书的哪里」。
+  // EPUB 的 Cmd+C 在桌面 app 里不触发任何监听（沙箱 iframe，见 lib/readerCopy），这个按钮是它唯一的路
+  const handleActionBarCopy = useCallback(async () => {
+    if (!book || !bubble.selectedText) return;
+    await copySelectionAsBookRef({ selectedText: bubble.selectedText, cfiRange: bubble.cfiRange }, book.id);
+    closeBubble();
+  }, [book, bubble.selectedText, bubble.cfiRange, closeBubble]);
+
   const handleSaveTranslation = useCallback(async () => {
     if (!bubble.result || !book) return;
     const saved = await saveExcerpt({
@@ -78,5 +87,5 @@ export function useBubbleActions(params: {
     }
   }, [bubble.selectedText, bubble.contextSentence, apiKey, setBubble]);
 
-  return { handleActionBarTranslate, handleActionBarSave, handleSaveTranslation, handleRetryTranslation };
+  return { handleActionBarTranslate, handleActionBarSave, handleActionBarCopy, handleSaveTranslation, handleRetryTranslation };
 }

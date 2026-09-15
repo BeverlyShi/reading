@@ -127,6 +127,8 @@ export function attachSelectionListeners(opts: {
 
   // 复制原文：剪贴板多带一份出处（整个选区一个块，位置 = 选区的 cfiRange）。
   // 事件在 iframe 文档上，它的 clipboardData 同样可写；拿不到 CFI 就退回浏览器默认复制。
+  // 只有浏览器预览里跑得到：桌面 app 的 WKWebView 不给沙箱 iframe（allowScriptedContent:false）
+  // 派任何 DOM 事件（上面那只 250ms 轮询也是为此而生），那边靠选区工具栏的「复制」按钮兜底。
   const copyHandler = (event: ClipboardEvent) => {
     const snap = performSnapshot(doc, renditionRef);
     if (!snap?.cfiRange) return;
