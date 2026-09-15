@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { buildWikiIndex, type WikiIndex } from '@/services/wiki/wikiIndex';
 import {
-  exclusiveTopicBookIds, exclusiveTopicOutputs, formatRelativeEdited, topicMaterialBookIds,
+  exclusiveTopicBookIds, exclusiveTopicOutputs, formatRelativeEdited, outputTopicRels, topicMaterialBookIds,
   topicOutputs, unclassifiedBooks,
 } from '../topicStats';
+import { outputFileContent } from '../createOutput';
 
 async function indexOf(files: Record<string, { text: string; mtimeMs?: number }>): Promise<WikiIndex> {
   return buildWikiIndex({
@@ -40,6 +41,38 @@ describe('topicOutputs / exclusiveTopicOutputs', () => {
     expect(topicOutputs(index, 'questions/甲.md').map(p => p.rel)).toEqual(['输出/新稿.md', '输出/共用.md', '输出/旧稿.md']);
     expect(exclusiveTopicOutputs(index, 'questions/甲.md').map(p => p.rel)).toEqual(['输出/新稿.md', '输出/旧稿.md']);
     expect(topicOutputs(index, 'questions/不存在.md')).toEqual([]);
+  });
+
+  it('页头 relations.parent 与正文链接同算归属：两种写法都进 topicOutputs，挂两个主题的不算独占', async () => {
+    const index = await indexOf({
+      'questions/甲.md': { text: head() },
+      'questions/乙.md': { text: head() },
+      '输出/只有页头.md': { text: outputFileContent('甲'), mtimeMs: 9 },
+      '输出/只有正文.md': { text: '[[甲]]', mtimeMs: 7 },
+      '输出/两样都有.md': { text: `${outputFileContent('甲')}[[甲]]`, mtimeMs: 5 },
+      '输出/挂两个.md': { text: `${outputFileContent('甲')}也写了 [[乙]]`, mtimeMs: 3 },
+    });
+    const rels = (rel: string) => outputTopicRels(index.byRel.get(rel)!, index);
+    expect(rels('输出/只有页头.md')).toEqual(['questions/甲.md']);
+    expect(rels('输出/只有正文.md')).toEqual(['questions/甲.md']);
+    expect(rels('输出/两样都有.md')).toEqual(['questions/甲.md']);
+    expect(rels('输出/挂两个.md')).toEqual(['questions/甲.md', 'questions/乙.md']);
+    expect(topicOutputs(index, 'questions/甲.md').map(p => p.rel))
+      .toEqual(['输出/只有页头.md', '输出/只有正文.md', '输出/两样都有.md', '输出/挂两个.md']);
+    expect(exclusiveTopicOutputs(index, 'questions/甲.md').map(p => p.rel))
+      .toEqual(['输出/只有页头.md', '输出/只有正文.md', '输出/两样都有.md']);
+  });
+
+  it('归属只认主题页：页头 parent 指到概念页不算，指到不存在的名字也不算', async () => {
+    const index = await indexOf({
+      'questions/甲.md': { text: head() },
+      'concepts/概念.md': { text: '---\n---\n\n' },
+      '输出/指概念.md': { text: outputFileContent('概念'), mtimeMs: 1 },
+      '输出/指悬空.md': { text: outputFileContent('没这一页'), mtimeMs: 1 },
+    });
+    expect(outputTopicRels(index.byRel.get('输出/指概念.md')!, index)).toEqual([]);
+    expect(outputTopicRels(index.byRel.get('输出/指悬空.md')!, index)).toEqual([]);
+    expect(topicOutputs(index, 'questions/甲.md')).toEqual([]);
   });
 });
 

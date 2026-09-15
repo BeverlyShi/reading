@@ -1,7 +1,8 @@
 /**
  * createOutput — 主题工作区「新建产出」的落盘口径（主题书架合并 · 批 4）。
  *
- * 产出 = `输出/` 下的一篇 markdown，首行链回主题页：产出挂在哪个主题，就看它链没链到那一页（见 topicOutputs）。
+ * 产出 = `输出/` 下的一篇 markdown，页头 `relations.parent` 写主题：产出挂在哪个主题，看的是这一条
+ * 并上正文里链到主题的 `[[…]]`（见 outputTopicRels），正文本身开局是空的。
  * 文件名从「未命名产出」起，重名依次试「未命名产出 2」「未命名产出 3」……
  * 刷新文件树、索引与开标签留给调用方。
  */
@@ -24,9 +25,20 @@ export function nextOutputRel(taken: Iterable<string>): string {
   }
 }
 
-/** 新产出的初始正文：首行链回主题，后接一个空行 */
+/**
+ * relations 列表项里的一个值：页头解析器（parseYamlSubset）对 `- item` 只做去空白 + 去一层引号，
+ * 所以多数标题原样写就能读回来；首尾有空白、自带外层引号、或带 `#`（改名回写会当行尾注释）的才包一层引号。
+ */
+function yamlListValue(value: string): string {
+  const plain = value !== '' && value.trim() === value && !/^['"]/.test(value) && !/(^|[ \t])#/.test(value);
+  if (plain) return value;
+  const quote = value.includes('"') ? "'" : '"';
+  return `${quote}${value}${quote}`;
+}
+
+/** 新产出的初始内容：页头 relations.parent 写主题，正文留空 */
 export function outputFileContent(topicTitle: string): string {
-  return `[[${topicTitle}]]\n\n`;
+  return `---\nrelations:\n  parent:\n    - ${yamlListValue(topicTitle)}\n---\n\n`;
 }
 
 /** 落一篇新产出，返回它的 rel。taken = 调用方已知占用的路径（索引 + 文件树） */

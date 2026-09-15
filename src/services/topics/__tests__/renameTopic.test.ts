@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { parsePage } from '@/services/wiki/frontmatter';
 import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { buildWikiIndex } from '@/services/wiki/wikiIndex';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { renameTopic, rewriteFrontmatterRelations, rewriteLinkInner, rewriteMarkdownLinks } from '../renameTopic';
+import { outputFileContent } from '../createOutput';
 
 const fs = vi.hoisted(() => ({ files: new Map<string, string>(), markUserEdit: vi.fn(async () => {}) }));
 
@@ -141,6 +143,19 @@ describe('renameTopic', () => {
     const child = parseNativeTopic(fs.files.get('questions/子.md')!)!;
     expect(child.head).toBe('---\nstatus: 未解答\nrelations:\n  parent: "[[新 主题]]"\n---\n\n');
     expect(child.doc.content![0].content![0].marks).toEqual([{ type: 'link', attrs: { href: 'questions/新%20主题.md' } }]);
+  });
+
+  it('新模板建的产出（页头写主题、正文为空）改名后页头跟着换，正文仍是空的', async () => {
+    fs.files.set('questions/旧主题.md', nativeTopic([]));
+    fs.files.set('输出/未命名产出.md', outputFileContent('旧主题'));
+
+    await renameTopic('/wiki', await index(), 'questions/旧主题.md', '新主题');
+
+    const text = fs.files.get('输出/未命名产出.md')!;
+    expect(text).toBe(outputFileContent('新主题'));
+    const parsed = parsePage(text);
+    expect(parsed.meta.relations.parent).toEqual(['新主题']);
+    expect(parsed.body.trim()).toBe('');
   });
 
   it('新建 + 删旧，改写 markdown 页与原生主题里指向旧主题的各种写法，记人工编辑，搬标签布局', async () => {

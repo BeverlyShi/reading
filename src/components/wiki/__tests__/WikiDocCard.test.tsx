@@ -1,6 +1,6 @@
 /**
  * WikiDocCard.test.tsx — 文档卡片：卡片头（标题 / chip）、概念实体页的共享横幅三种人数文案、
- * 编辑态切换与只读控制、页尾「出现在这些资料里」、产出页「来自主题」chip。
+ * 编辑态切换与只读控制、页尾「出现在这些资料里」、产出页「来自主题」chip（正文链接 / 页头 relations.parent 都算）。
  *
  * 索引用真的 buildWikiIndex（共享人数走真实口径），文档读写与编辑器打桩：编辑器只报自己是不是只读。
  */
@@ -58,6 +58,7 @@ const files: Record<string, string> = {
   'concepts/无人概念.md': '正文',
   'entities/某个人.md': '正文',
   '输出/稿子.md': '[[研究甲]]\n\n',
+  '输出/页头稿.md': '---\nrelations:\n  parent:\n    - 研究乙\n---\n\n',
 };
 
 let index: WikiIndex;
@@ -196,7 +197,12 @@ describe('卡片头', () => {
     expect(onOpen).toHaveBeenCalledOnce();
   });
 
-  it('产出没链到当前主题时不出来源 chip', () => {
+  it('产出只在页头 relations.parent 写了主题，一样出来源 chip', () => {
+    renderCard('输出/页头稿.md', { fromTopic: { rel: 'questions/研究乙.md', title: '研究乙', onOpen: vi.fn() } });
+    expect(screen.getByRole('button', { name: '来自主题：研究乙' })).toBeInTheDocument();
+  });
+
+  it('产出没挂在当前主题下时不出来源 chip', () => {
     renderCard('输出/稿子.md', { fromTopic: { rel: 'questions/研究乙.md', title: '研究乙', onOpen: vi.fn() } });
     expect(screen.queryByRole('button', { name: /来自主题/ })).not.toBeInTheDocument();
   });

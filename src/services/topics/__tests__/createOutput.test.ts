@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { parsePage } from '@/services/wiki/frontmatter';
 
 const state = vi.hoisted(() => ({
   files: new Set<string>(),
@@ -27,13 +28,24 @@ describe('新建产出', () => {
     expect(nextOutputRel(['输出/未命名产出.md', '输出/未命名产出 2.md', 'questions/未命名产出 3.md'])).toBe('输出/未命名产出 3.md');
   });
 
-  it('首行链回主题并空一行；落盘后记人工编辑', async () => {
-    expect(outputFileContent('利率如何影响估值')).toBe('[[利率如何影响估值]]\n\n');
+  it('页头 relations.parent 写主题、正文留空；落盘后记人工编辑', async () => {
+    const content = '---\nrelations:\n  parent:\n    - 利率如何影响估值\n---\n\n';
+    expect(outputFileContent('利率如何影响估值')).toBe(content);
     const rel = await createTopicOutput('/wiki', '利率如何影响估值', ['输出/未命名产出.md']);
     expect(rel).toBe('输出/未命名产出 2.md');
-    expect(state.createFile).toHaveBeenCalledWith('/wiki', '输出/未命名产出 2.md', '[[利率如何影响估值]]\n\n');
-    expect(state.markUserEdit).toHaveBeenCalledWith('/wiki', '输出/未命名产出 2.md', '[[利率如何影响估值]]\n\n');
+    expect(state.createFile).toHaveBeenCalledWith('/wiki', '输出/未命名产出 2.md', content);
+    expect(state.markUserEdit).toHaveBeenCalledWith('/wiki', '输出/未命名产出 2.md', content);
   });
+
+  it.each(['利率如何影响估值', 'a: b #c', '  留白  ', '"引用"', "它说'好'", '#井号开头', ''])(
+    '页头读得回原标题、正文为空：%j',
+    title => {
+      const parsed = parsePage(outputFileContent(title));
+      expect(parsed.meta.relations.parent).toEqual(title.trim() === '' ? [] : [title.trim()]);
+      expect(parsed.body.trim()).toBe('');
+      expect(parsed.warnings).toEqual([]);
+    },
+  );
 
   it('盘上有索引不知道的同名文件时换下一个名字', async () => {
     state.files.add('输出/未命名产出.md');

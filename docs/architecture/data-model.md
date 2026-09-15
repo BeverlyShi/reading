@@ -36,8 +36,10 @@
   的 `buildBookTopicIndex`），侧栏计数、资料列表「所在主题」、主题工作区资料栏、订阅「已收录到 X」都用这一份。
   **未归类** = 在这张索引里没有条目的书（包括刚导入、订阅收录、插件 / MCP 导入的全部新资料）；未读 = `books.first_opened_at IS NULL`。
   放进 / 移出只改 `book_ids`（移出顺手清 `materials.placements` 对应项），正文引用不动，所以还被正文引用的书移出后仍算在主题里。
-- **产出归属**：产出是 `输出/` 下的 Markdown，属于哪个主题只看它**有没有链接到那个主题页**（`topicOutputs` = 主题入链里 `type === 'output'` 的页），
-  不另存归属字段。新建产出首行写 `[[主题标题]]`；删除主题时一并删除**只**链到这一个主题的产出（`exclusiveTopicOutputs`）。
+- **产出归属**：产出是 `输出/` 下的 Markdown，属于哪个主题看它的**页头 `relations.parent`** 并上**正文里链到那个主题页的 `[[…]]`**
+  （`topicStats.ts` 的 `outputTopicRels`；`topicOutputs` = 主题入链里 `type === 'output'` 的页，入链本就由正文链接 + `relations` 一起反推），
+  不另存别的归属字段。新建产出只写页头 `relations.parent: - 主题标题`，正文留空；存量产出只有正文链接，照样算数。
+  删除主题时一并删除**只**挂在这一个主题下的产出（`exclusiveTopicOutputs`）。
   在工作台删除单篇产出 = 删掉这个文件（`wiki_delete_file`，自带一次 git 提交），**不级联**：链到它的页面原样留着，链接变悬空。
   产出的标题就是文件名，改名（`renameOutput`）= 以同内容建 `输出/{新名}.md` → 按 `backlinks` 逐页改写指向旧产出的链接
   （口径同主题改名，某页失败跳过不回滚）→ 删旧文件；每步照 Rust 命令各自提交 git。只差大小写的改名不支持：`wiki_create_file`

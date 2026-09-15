@@ -1,7 +1,8 @@
 /**
  * WikiDocCard — 把一页 wiki 放进文档卡片里读写（主题工作区的非主标签、整屏阅读的标签共用，照原型 `P.pageBody`）。
  *
- * 卡片头：h1（20px / 700）+ 元信息 chip 行。内容总结与摘录页写「看原文」（内容总结另写文件路径），产出写「产出」与「来自主题」，
+ * 卡片头：h1（20px / 700）+ 元信息 chip 行。内容总结与摘录页写「看原文」（内容总结另写文件路径），产出写「产出」与「来自主题」
+ * （挂在这个主题下才出，页头 relations.parent 与正文链接同算），
  * 各类都带保存状态。概念 / 实体页多一条共享横幅：默认只读，点「编辑」进暖色警示态，编辑器才可写；
  * 点「完成」先 flush 再退出。编辑态只记在这张卡片里，切到别的标签（active=false）就退回只读。
  * 调用方可以带一次性意图 startEditing（新建的页面）：挂上或换到这一页时共享页直接进编辑态，进了就回调让调用方擦掉；
@@ -23,6 +24,7 @@ import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import { formatMonthDayFromMs, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { booksUsingKnowledge, topicsUsingKnowledge } from '@/services/topics/knowledgeUsage';
+import { outputTopicRels } from '@/services/topics/topicStats';
 import { UNTITLED_OUTPUT } from '@/services/topics/createOutput';
 import { useBookStore } from '@/stores/bookStore';
 import { cn } from '@/lib/utils';
@@ -265,7 +267,7 @@ export function WikiDocCard({
               </button>
             )}
             {page.type === 'output' && <span className={CHIP_BRAND}>产出</span>}
-            {page.type === 'output' && fromTopic && page.outLinks.includes(fromTopic.rel) && (
+            {page.type === 'output' && fromTopic && outputTopicRels(page, index).includes(fromTopic.rel) && (
               <button type="button" title={fromTopic.title} onClick={fromTopic.onOpen} className={CHIP_LINK}>
                 <Pin aria-hidden="true" className="size-[11px]" />
                 <span className="truncate">来自主题：{truncateTitle(fromTopic.title, 16)}</span>
