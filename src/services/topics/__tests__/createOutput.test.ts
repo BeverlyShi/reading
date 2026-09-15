@@ -21,20 +21,20 @@ beforeEach(() => {
   });
 });
 
-describe('新建产出', () => {
-  it('命名从「未命名产出」起，重名依次加 2、3', () => {
-    expect(nextOutputRel([])).toBe('输出/未命名产出.md');
-    expect(nextOutputRel(['输出/未命名产出.md'])).toBe('输出/未命名产出 2.md');
-    expect(nextOutputRel(['输出/未命名产出.md', '输出/未命名产出 2.md', 'questions/未命名产出 3.md'])).toBe('输出/未命名产出 3.md');
+describe('新建文档', () => {
+  it('命名从「未命名文档」起，重名依次加 2、3', () => {
+    expect(nextOutputRel([])).toBe('输出/未命名文档.md');
+    expect(nextOutputRel(['输出/未命名文档.md'])).toBe('输出/未命名文档 2.md');
+    expect(nextOutputRel(['输出/未命名文档.md', '输出/未命名文档 2.md', 'questions/未命名文档 3.md'])).toBe('输出/未命名文档 3.md');
   });
 
   it('页头 relations.parent 写主题、正文留空；落盘后记人工编辑', async () => {
     const content = '---\nrelations:\n  parent:\n    - 利率如何影响估值\n---\n\n';
     expect(outputFileContent('利率如何影响估值')).toBe(content);
-    const rel = await createTopicOutput('/wiki', '利率如何影响估值', ['输出/未命名产出.md']);
-    expect(rel).toBe('输出/未命名产出 2.md');
-    expect(state.createFile).toHaveBeenCalledWith('/wiki', '输出/未命名产出 2.md', content);
-    expect(state.markUserEdit).toHaveBeenCalledWith('/wiki', '输出/未命名产出 2.md', content);
+    const rel = await createTopicOutput('/wiki', '利率如何影响估值', ['输出/未命名文档.md']);
+    expect(rel).toBe('输出/未命名文档 2.md');
+    expect(state.createFile).toHaveBeenCalledWith('/wiki', '输出/未命名文档 2.md', content);
+    expect(state.markUserEdit).toHaveBeenCalledWith('/wiki', '输出/未命名文档 2.md', content);
   });
 
   it.each(['利率如何影响估值', 'a: b #c', '  留白  ', '"引用"', "它说'好'", '#井号开头', ''])(
@@ -48,9 +48,9 @@ describe('新建产出', () => {
   );
 
   it('盘上有索引不知道的同名文件时换下一个名字', async () => {
-    state.files.add('输出/未命名产出.md');
+    state.files.add('输出/未命名文档.md');
     const rel = await createTopicOutput('/wiki', '主题', []);
-    expect(rel).toBe('输出/未命名产出 2.md');
+    expect(rel).toBe('输出/未命名文档 2.md');
     expect(state.createFile).toHaveBeenCalledTimes(2);
   });
 });

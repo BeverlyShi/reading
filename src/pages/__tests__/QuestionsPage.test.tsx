@@ -2,7 +2,7 @@
  * QuestionsPage.test.tsx — 主题首页：状态分组 / 搜索 / 阶段完成折叠、卡片菜单（固定、改状态、删除、重命名）、
  * 新建主题、资料托盘、旧分组横幅与迁移、地图视图切换。
  *
- * 索引用真的 buildWikiIndex 喂内存文件（产出数、归属口径都走真实计算），磁盘命令与归属落库打桩，
+ * 索引用真的 buildWikiIndex 喂内存文件（文档数、归属口径都走真实计算），磁盘命令与归属落库打桩，
  * 固定主题用真 store（它只是 localStorage 偏好）。
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -141,12 +141,12 @@ describe('状态分组', () => {
     expect(within(section('阶段完成')).getByRole('button', { name: '收起' })).toBeInTheDocument();
   });
 
-  it('翻盖写资料数与产出数，没有产出时不写后半截；点标题打开主题', () => {
+  it('翻盖写资料数与文档数，没有文档时不写后半截；点标题打开主题', () => {
     renderPage();
-    expect(card('questions/研究一.md')).toHaveTextContent('2 份资料 · 2 篇产出');
-    expect(card('questions/待办.md')).toHaveTextContent('2 份资料 · 1 篇产出');
+    expect(card('questions/研究一.md')).toHaveTextContent('2 份资料 · 2 篇文档');
+    expect(card('questions/待办.md')).toHaveTextContent('2 份资料 · 1 篇文档');
     expect(card('questions/研究二.md')).toHaveTextContent(/0 份资料研究二/);
-    expect(card('questions/研究二.md')).not.toHaveTextContent('篇产出');
+    expect(card('questions/研究二.md')).not.toHaveTextContent('篇文档');
     fireEvent.click(screen.getByRole('button', { name: '研究一' }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith('questions/研究一.md');
   });
@@ -206,14 +206,14 @@ describe('卡片菜单', () => {
     await waitFor(() => expect(state.files.get('questions/研究一.md')!.text).toContain('status: 部分回答'));
   });
 
-  it('删除弹窗按只链到本主题的产出与只属于本主题的资料计数；确认后连产出一起删、摘掉固定、可撤销', async () => {
+  it('删除弹窗按只链到本主题的文档与只属于本主题的资料计数；确认后连文档一起删、摘掉固定、可撤销', async () => {
     useTopicPinsStore.setState({ pins: { '/test-wiki': ['questions/研究一.md'] } });
     renderPage();
     const menu = await openMenu('研究一');
     fireEvent.click(within(menu).getByRole('menuitem', { name: '删除主题' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByText('删除主题「研究一」？')).toBeInTheDocument();
-    expect(dialog).toHaveTextContent('研究笔记和 1 篇产出会一起删除。里面的 2 份资料不会删，只是不再属于这个主题，其中 1 份会回到未归类。');
+    expect(dialog).toHaveTextContent('1 篇文档会一起删除。里面的 2 份资料不会删，只是不再属于这个主题，其中 1 份会回到未归类。');
 
     fireEvent.click(within(dialog).getByRole('button', { name: '删除主题' }));
     await waitFor(() => expect(state.wiki.deleteFile).toHaveBeenCalledTimes(2));
@@ -230,12 +230,12 @@ describe('卡片菜单', () => {
     await waitFor(() => expect(useTopicPinsStore.getState().pins['/test-wiki']).toEqual(['questions/研究一.md']));
   });
 
-  it('没有产出也没有独占资料时省略对应半句', async () => {
+  it('没有文档也没有独占资料时省略对应半句', async () => {
     renderPage();
     const menu = await openMenu('研究二');
     fireEvent.click(within(menu).getByRole('menuitem', { name: '删除主题' }));
     const dialog = await screen.findByRole('alertdialog');
-    expect(dialog).toHaveTextContent('研究笔记会一起删除。里面的 0 份资料不会删，只是不再属于这个主题。');
+    expect(dialog).toHaveTextContent('里面的 0 份资料不会删，只是不再属于这个主题。');
     fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(state.wiki.deleteFile).not.toHaveBeenCalled();

@@ -8,16 +8,17 @@
  * 读-改-存-审那一整套在 useWikiDocument 里（预览栏共用同一只钩子），这一层只多两件事：
  * 源码模式（预览栏不给这个开关）与全局 dirty（wikiStore 的 dirty 是单值，只由主栏管）。
  *
- * 主题页是主题工作区（主题书架合并 · 批 4）：头部（状态、添加资料、新建产出、图钉、⋯）与左栏资料树的动作
+ * 主题页是主题工作区（主题书架合并 · 批 4）：头部（状态、添加资料、新建文档、图钉、⋯）与左栏资料树的动作
  * 都在这里——改状态、增删资料要走打开中文档的写入链路（setStatus / setBookIds / setMaterials），
  * 否则会和自动保存打架；开关标签、切左栏借外壳给的 TopicWorkspace。
  * 资料树里在某份资料下自建内容总结 / 概念 / 实体（批 7）也在这里：落盘 → 刷新 → 开标签（直接可写、光标进正文）
  * → 左栏切回资料并高亮新行 → toast 撤销。
- * 工作台产出的删除也在这里：确认框 → 作废欠着的保存 → 删文件 → 关标签 → 刷新；这篇产出的新建撤销 toast 还开着就一并关掉。
- * 产出改名的编排也在这里（标题框在 WikiDocCard）：按起名规则判断 → 卡片 flush → 作废欠着的保存 → 建新删旧并改写反链
- * → 标签换 rel → 刷新 → 关掉这篇的新建撤销 toast。新建产出与「⋯ → 重命名」开标签时带「聚焦标题」意图。
- * 研究笔记的删除与新建也在这里（主题保留，只动正文）：删除 = 确认框 → 作废欠着的保存 → 改写主题文件 → 打开中文档换基线
- * → 恢复保存 → 刷新；主标签不关，内容换成空状态。新建 = 先 flush → 改写 → 换基线 → 刷新 → 回主标签、光标进正文。
+ * 工作台文档的删除也在这里：确认框 → 作废欠着的保存 → 删文件 → 关标签 → 刷新；这篇文档的新建撤销 toast 还开着就一并关掉。
+ * 文档改名的编排也在这里（标题框在 WikiDocCard）：按起名规则判断 → 卡片 flush → 作废欠着的保存 → 建新删旧并改写反链
+ * → 标签换 rel → 刷新 → 关掉这篇的新建撤销 toast。新建文档与「⋯ → 重命名」开标签时带「聚焦标题」意图。
+ * 存量主题的正文迁移也在这里（主题不再是文档 · 批 2）：打开一个还没迁过的主题就跑一次——作废欠着的保存
+ * → 正文转成工作台里的一篇文档「研究笔记」、主题只留页头与资料 → 打开中文档换基线 → 恢复保存 → 刷新。
+ * 有待审查改动（只读）时不迁，正文照老样子渲染。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, useImperativeHandle, type ComponentProps, type Ref } from 'react';
@@ -36,10 +37,10 @@ import {
   type KnowledgeKind,
 } from '@/services/topics/createKnowledge';
 import { createTopicOutput } from '@/services/topics/createOutput';
+import { migrateTopicNote } from '@/services/topics/migrateTopicNote';
 import { deleteTopicFiles, restoreTopicFiles } from '@/services/topics/deleteTopic';
 import { CASE_ONLY_MESSAGE, planOutputRename, renameOutput } from '@/services/topics/renameOutput';
 import { renameTopic } from '@/services/topics/renameTopic';
-import { createResearchNote, deleteResearchNote } from '@/services/topics/researchNote';
 import { exclusiveTopicBookIds, exclusiveTopicOutputs, topicMaterialBookIds } from '@/services/topics/topicStats';
 import { useBookStore } from '@/stores/bookStore';
 import { pinTopic, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
@@ -59,7 +60,7 @@ import { useTopicDraftIndex } from '@/components/wiki/useTopicDraftIndex';
 import { AddMaterialsDialog } from '@/components/topics/AddMaterialsDialog';
 import { NewKnowledgeDialog, type NewKnowledgeTarget } from '@/components/topics/NewKnowledgeDialog';
 import { treeRowOf } from '@/components/topics/workspaceTree';
-import { DeleteNoteDialog, DeleteOutputDialog, DeleteTopicDialog, RenameTopicDialog } from '@/components/topics/TopicDialogs';
+import { DeleteOutputDialog, DeleteTopicDialog, RenameTopicDialog } from '@/components/topics/TopicDialogs';
 import { TopicWorkspaceHeader } from '@/components/topics/TopicWorkspaceHeader';
 import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
 import { Button } from '@/components/ui/button';
@@ -76,14 +77,14 @@ function EditorSlot({ onOpenPage, ...rest }: ComponentProps<typeof WikiEditor>) 
 
 const NO_ENTRIES: never[] = [];
 
-/** 研究笔记删掉之后主标签正文位置的空状态：页头照旧由外壳出 */
+/** 主题概览正文位置的空状态：主题是容器，文档都在工作台里 */
 function NoteEmptyState({ disabled, onCreate }: { disabled: boolean; onCreate: () => void }) {
   return (
     <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-6 py-12 text-center">
       <FileText aria-hidden="true" className="size-6 text-muted-foreground/60" />
-      <p className="text-[13px] text-muted-foreground">还没有研究笔记</p>
+      <p className="text-[13px] text-muted-foreground">这个主题还没有文档</p>
       <Button size="sm" disabled={disabled} onClick={onCreate}>
-        <Plus />新建研究笔记
+        <Plus />新建文档
       </Button>
     </div>
   );
@@ -151,15 +152,10 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const [knowledgeBusy, setKnowledgeBusy] = useState(false);
   const [deletingOutput, setDeletingOutput] = useState<{ rel: string; title: string } | null>(null);
   const [deleteOutputBusy, setDeleteOutputBusy] = useState(false);
-  const [deletingNote, setDeletingNote] = useState(false);
-  const [deleteNoteBusy, setDeleteNoteBusy] = useState(false);
-  const [creatingNote, setCreatingNote] = useState(false);
-  /** 新建研究笔记连点只建一次 */
-  const noteInFlight = useRef(false);
-  /** 新建的研究笔记还欠一次聚焦：编辑器挂上后光标进正文 */
-  const [noteFocusPending, setNoteFocusPending] = useState(false);
+  /** 已经试过迁移的主题（root + rel）：迁失败不在本次会话里反复重试，下次打开再迁 */
+  const migratedTopics = useRef(new Set<string>());
   /**
-   * 新建产出的撤销 toast：产出 rel → toast id。toast 关掉或撤销后注销；这篇产出被删或改名时
+   * 新建文档的撤销 toast：文档 rel → toast id。toast 关掉或撤销后注销；这篇文档被删或改名时
    * 要先把它关掉，免得用户还能点撤销去删一个已经不在的文件。
    */
   const createdOutputToasts = useRef(new Map<string, string | number>());
@@ -193,6 +189,37 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     }
     onImportConsumed?.(importEvent.id);
   }, [changeTopicBooks, editable, error, importEvent, loading, materials, onImportConsumed, page?.type, rel, root, setMaterials, topicBookIds]);
+
+  // 存量主题打开就迁：正文（研究笔记）转成工作台里的一篇文档，主题只留页头与资料。
+  // 有待审查改动（editable=false）时不迁——那一刻先审查，不该在只读态改盘。
+  useEffect(() => {
+    if (!root || page?.type !== 'question' || loading || !!error || !editable) return;
+    if (!displayPage || displayPage.noResearchNote) return;
+    const key = `${root}\0${rel}`;
+    if (migratedTopics.current.has(key)) return;
+    migratedTopics.current.add(key);
+    const title = displayPage.title;
+    void (async () => {
+      try {
+        const taken = [...index.byRel.keys(), ...(useWikiStore.getState().tree ?? []).map(entry => entry.relPath)];
+        // 作废欠着的保存（在路上的写完），迁完再恢复这一页的保存：文件还在，之后改状态、加资料照常存
+        await discardWikiWrites(root, rel);
+        let migration;
+        try {
+          migration = await migrateTopicNote(root, rel, title, taken);
+          if (migration && mounted.current) latest.current.doc.adoptSavedContent(migration.topic);
+        } finally {
+          resumeWikiWrites(root, rel);
+        }
+        if (!migration) return;
+        await refreshTree?.();
+        await refreshIndex?.();
+        if (migration.outputRel) toast(`已把研究笔记转成文档「${truncateTitle(fileTitleOf(migration.outputRel), 16)}」，在工作台里`);
+      } catch (e) {
+        toast.error(e instanceof Error && e.message ? e.message : '研究笔记转成文档失败，请重新打开主题重试');
+      }
+    })();
+  }, [displayPage, editable, error, index, loading, page?.type, refreshIndex, refreshTree, rel, root]);
 
   // 只有真的存失败了才算「有未保存的修改」——那时才该拦导航。
   // 正常情况改动最多在盘外待 800ms，外壳不必为此弹确认。
@@ -300,12 +327,12 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     });
   };
 
-  /** 注销新建产出的撤销 toast；同一 rel 可能已被后来新建的同名产出重新登记，id 对得上才删 */
+  /** 注销新建文档的撤销 toast；同一 rel 可能已被后来新建的同名文档重新登记，id 对得上才删 */
   const forgetCreatedOutputToast = (outputRel: string, toastId: string | number) => {
     if (createdOutputToasts.current.get(outputRel) === toastId) createdOutputToasts.current.delete(outputRel);
   };
 
-  /** 这篇产出的新建撤销 toast 还开着就关掉并注销 */
+  /** 这篇文档的新建撤销 toast 还开着就关掉并注销 */
   const dismissCreatedOutputToast = (outputRel: string) => {
     const toastId = createdOutputToasts.current.get(outputRel);
     if (toastId === undefined) return;
@@ -322,7 +349,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       if (!mounted.current) return;
       workspace.openPeek(outputRel, { focusTitle: true });
       workspace.revealMaterials();
-      const toastId: string | number = toast('已新建产出，挂在这个主题的工作台里', {
+      const toastId: string | number = toast('已新建文档，挂在这个主题的工作台里', {
         onDismiss: () => forgetCreatedOutputToast(outputRel, toastId),
         onAutoClose: () => forgetCreatedOutputToast(outputRel, toastId),
         action: {
@@ -345,7 +372,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       });
       createdOutputToasts.current.set(outputRel, toastId);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '新建产出失败，请重试');
+      toast.error(e instanceof Error ? e.message : '新建文档失败，请重试');
     }
   };
 
@@ -354,7 +381,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     backlinks: new Set((displayIndex.backlinks.get(deletingOutput.rel) ?? []).filter(from => from !== deletingOutput.rel)).size,
   } : null;
 
-  /** 删产出：作废欠着的保存（在路上的写完）→ 删文件（自带 git 提交）→ 关标签 → 刷新；不级联、不给撤销 */
+  /** 删文档：作废欠着的保存（在路上的写完）→ 删文件（自带 git 提交）→ 关标签 → 刷新；不级联、不给撤销 */
   const confirmDeleteOutput = async () => {
     const target = deletingOutput;
     if (!root || !target || deleteOutputBusy) return;
@@ -367,7 +394,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       await refreshAll();
       toast.success(`已删除「${truncateTitle(target.title, 16)}」`);
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : '删除产出失败，请重试');
+      toast.error(e instanceof Error && e.message ? e.message : '删除文档失败，请重试');
       if (mounted.current) await refreshAll().catch(() => {});
     } finally {
       if (mounted.current) {
@@ -378,7 +405,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   };
 
   /**
-   * 产出标题框提交：清洗 → 没变 / 清空取「未命名产出」→ 只改大小写不支持 → 查重；
+   * 文档标题框提交：清洗 → 没变 / 清空取「未命名文档」→ 只改大小写不支持 → 查重；
    * 能改就 flush → 作废欠着的保存 → 建新删旧并改写反链 → 标签换 rel → 刷新 → 关掉新建撤销 toast。成功不弹 toast。
    */
   const renameOutputTitle = async (outputRel: string, input: string, flushCard: () => Promise<boolean>): Promise<string | null> => {
@@ -411,64 +438,12 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     }
   };
 
-  // ── 研究笔记（主题保留，只动正文）──
-
-  /**
-   * 删研究笔记：作废欠着的保存（在路上的写完）→ 读盘改写（并入正文引用的资料、清空正文、打标记）→ 打开中文档换成这一版
-   * → 恢复这一页的保存（文件还在，之后改状态、加资料照常存）→ 刷新；不给撤销，失败也刷新
-   */
-  const confirmDeleteNote = async () => {
-    if (!root || deleteNoteBusy) return;
-    setDeleteNoteBusy(true);
-    try {
-      await discardWikiWrites(root, rel);
-      try {
-        const next = await deleteResearchNote(root, rel);
-        if (mounted.current) doc.adoptSavedContent(next);
-      } finally {
-        resumeWikiWrites(root, rel);
-      }
-      await refreshAll();
-      toast.success('已删除研究笔记');
-    } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : '删除研究笔记失败，请重试');
-      if (mounted.current) await refreshAll().catch(() => {});
-    } finally {
-      if (mounted.current) {
-        setDeleteNoteBusy(false);
-        setDeletingNote(false);
-      }
-    }
-  };
-
-  /** 新建研究笔记：先把手上的页头改动存掉 → 读盘改写（去标记、换初始正文）→ 换基线 → 刷新 → 回主标签、光标进正文 */
-  const createNote = async () => {
-    if (!root || noteInFlight.current) return;
-    noteInFlight.current = true;
-    setCreatingNote(true);
-    try {
-      if (!await flush()) throw new Error('主题保存失败，请重试后再新建研究笔记');
-      const next = await createResearchNote(root, rel);
-      if (!mounted.current) return;
-      doc.adoptSavedContent(next);
-      await refreshAll();
-      if (!mounted.current) return;
-      workspaceRef.current?.openNote();
-      setNoteFocusPending(true);
-    } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : '新建研究笔记失败，请重试');
-    } finally {
-      noteInFlight.current = false;
-      if (mounted.current) setCreatingNote(false);
-    }
-  };
-
   // ── 在资料下自建内容总结 / 概念 / 实体 ──
 
   /** 起名查重的补充：文件树里有、索引里没有的文件名 */
   const extraTitles = useMemo(() => treeFileTitles(tree, index.byRel), [tree, index]);
 
-  /** 新建的撤销，同新建产出：关标签 → 作废欠着的保存 → 删文件 → 刷新 */
+  /** 新建的撤销，同新建文档：关标签 → 作废欠着的保存 → 删文件 → 刷新 */
   const undoCreatedPage = (wikiRoot: string, pageRel: string, workspace: TopicWorkspace | null) => {
     workspace?.closeTabs(tabRel => tabRel === pageRel);
     void (async () => {
@@ -670,14 +645,13 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       onOpenBook={openReferencedBook}
       library={{ books, index: displayIndex }}
       onSuggestingChange={doc.setSuggesting}
-      focusEnd={noteFocusPending}
-      onFocusedEnd={() => setNoteFocusPending(false)}
     />
   );
 
   const isTopic = displayPage?.type === 'question';
   const organizable = editable && !loading && !error;
-  const hasNote = !displayPage?.noResearchNote;
+  /** 还没迁过的存量主题：可写时会先迁走正文，所以实际只剩「有待审查改动的只读态」还会看到老正文 */
+  const legacyNote = !displayPage?.noResearchNote;
 
   return (
     <div className="flex flex-col h-full bg-background">
@@ -745,9 +719,10 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             onOpenBook={openReferencedBook}
             onFlush={flush}
             review={review}
-            editor={editable && hasNote ? editor : undefined}
+            editor={editable && legacyNote ? editor : undefined}
             onRenameOutput={isTopic && root ? renameOutputTitle : undefined}
-            noteEmpty={isTopic ? <NoteEmptyState disabled={creatingNote || !organizable} onCreate={() => void createNote()} /> : undefined}
+            noteEmpty={isTopic ? <NoteEmptyState disabled={!organizable} onCreate={() => { const workspace = workspaceRef.current; if (workspace) void createOutput(workspace); }} /> : undefined}
+            onRenameTopic={isTopic && organizable ? () => setRenaming(true) : undefined}
             head={isTopic ? workspace => {
               workspaceRef.current = workspace;
               return (
@@ -757,7 +732,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                   pinned={pinned}
                   outlineOpen={workspace.outlineOpen}
                   editable={organizable}
-                  showOutline={hasNote}
+                  showOutline={legacyNote}
                   onOpenTopicsRoot={() => afterFlush(() => onOpenTopicsRoot?.(), '正文保存失败，请重试后返回主题')}
                   onToggleOutline={workspace.toggleOutline}
                   onSetStatus={changeStatus}
@@ -781,7 +756,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                   onChangeMaterials={setMaterials}
                   disabled={!organizable}
                   onOpenPage={openLink}
-                  onOpenNote={workspace.openNote}
                   onNewOutput={() => void createOutput(workspace)}
                   onAddExisting={() => setAdding(true)}
                   onImport={onImport}
@@ -793,8 +767,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                   onNewKnowledge={root ? openNewKnowledge : undefined}
                   onRenameOutput={root ? output => workspace.openPeek(output.rel, { focusTitle: true }) : undefined}
                   onDeleteOutput={root ? output => setDeletingOutput({ rel: output.rel, title: output.title }) : undefined}
-                  onDeleteNote={root && !loading && !error ? () => setDeletingNote(true) : undefined}
-                  onNewNote={root && organizable && !creatingNote ? () => void createNote() : undefined}
                 />
               );
             } : undefined}
@@ -840,13 +812,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             busy={deleteOutputBusy}
             onOpenChange={open => { if (!open) setDeletingOutput(null); }}
             onConfirm={() => void confirmDeleteOutput()}
-          />
-          <DeleteNoteDialog
-            open={deletingNote}
-            unreviewed={review.state === 'dirty'}
-            busy={deleteNoteBusy}
-            onOpenChange={open => { if (!open) setDeletingNote(false); }}
-            onConfirm={() => void confirmDeleteNote()}
           />
         </>
       )}

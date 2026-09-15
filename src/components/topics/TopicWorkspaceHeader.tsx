@@ -2,7 +2,7 @@
  * TopicWorkspaceHeader — 主题工作区头部（照原型 topic.js 的 `.ws-head`，高 56，横跨左栏与标签区）。
  *
  * 左：面包屑「主题 › 主题标题」。右：目录开关、状态胶囊（.status-btn，下拉改状态）、添加资料、
- * 新建产出、图钉切换、「⋯」（与首页主题卡同一套菜单）。动作都由调用方给。研究笔记删掉之后不出目录开关。
+ * 新建文档、图钉切换、「⋯」（与首页主题卡同一套菜单）。动作都由调用方给。主题没有正文，不出目录开关（只有还没迁过正文的存量主题才出）。
  */
 
 import { ChevronDown, ChevronRight, List, MoreHorizontal, PenLine, Pin, Plus } from 'lucide-react';
@@ -30,7 +30,7 @@ export function TopicWorkspaceHeader({
   outlineOpen: boolean;
   /** 文档还在读 / 审查锁定时，改状态与添加资料暂不可用 */
   editable: boolean;
-  /** 有研究笔记才有目录可开 */
+  /** 还没迁过正文的存量主题才有目录可开 */
   showOutline?: boolean;
   onOpenTopicsRoot: () => void;
   onToggleOutline: () => void;
@@ -75,7 +75,7 @@ export function TopicWorkspaceHeader({
         <Plus className="size-[13px]" />添加资料
       </Button>
       <Button onClick={onNewOutput} className="h-7 gap-1.5 rounded-md px-2.5 text-xs font-medium">
-        <PenLine className="size-[13px]" />新建产出
+        <PenLine className="size-[13px]" />新建文档
       </Button>
 
       <button

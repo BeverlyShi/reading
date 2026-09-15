@@ -1,14 +1,14 @@
 /**
  * WikiDocCard — 把一页 wiki 放进文档卡片里读写（主题工作区的非主标签、整屏阅读的标签共用，照原型 `P.pageBody`）。
  *
- * 卡片头：h1（20px / 700）+ 元信息 chip 行。内容总结与摘录页写「看原文」（内容总结另写文件路径），产出写「产出」与「来自主题」
+ * 卡片头：h1（20px / 700）+ 元信息 chip 行。内容总结与摘录页写「看原文」（内容总结另写文件路径），文档写「文档」与「来自主题」
  * （挂在这个主题下才出，页头 relations.parent 与正文链接同算），
  * 各类都带保存状态。概念 / 实体页多一条共享横幅：默认只读，点「编辑」进暖色警示态，编辑器才可写；
  * 点「完成」先 flush 再退出。编辑态只记在这张卡片里，切到别的标签（active=false）就退回只读。
  * 调用方可以带一次性意图 startEditing（新建的页面）：挂上或换到这一页时共享页直接进编辑态，进了就回调让调用方擦掉；
  * 同时记下「待聚焦」，等编辑器可写并挂好后把光标放到正文末尾，聚焦一次就清掉（平时打开页面不抢焦点）。
- * 另一种一次性意图 focusTitle（新建的产出、「⋯ → 重命名」）：聚焦标题框并全选，同一个回调擦掉。
- * 产出的标题是输入框（给了 onRenameOutput 才是）：回车提交并把光标放进正文末尾，失焦提交不挪焦点，Esc 还原；
+ * 另一种一次性意图 focusTitle（新建的文档、「⋯ → 重命名」）：聚焦标题框并全选，同一个回调擦掉。
+ * 文档的标题是输入框（给了 onRenameOutput 才是）：回车提交并把光标放进正文末尾，失焦提交不挪焦点，Esc 还原；
  * 起名规则与改名编排在调用方，卡片只管输入框交互，并把本卡片的 flush 交出去。改名后 rel 变了，正文编辑器重挂，
  * 「光标进正文」记在新 rel 上，换页的复位不会把它擦掉。改名途中标签已换到新 rel、索引还没刷新时，沿用改名前的页面信息
  * 与框里的草稿，不闪「库中没有这个页面」。标题框可写与正文同一口径：只读标签、加载中、审查锁定时只读，也不提交改名。
@@ -49,7 +49,7 @@ const TITLE_INPUT = cn(
 );
 
 /**
- * 产出标题框提交改名：input 是框里的原文（未清洗），flush 是本卡片的立即保存。
+ * 文档标题框提交改名：input 是框里的原文（未清洗），flush 是本卡片的立即保存。
  * 返回改名后的 rel（没变就是原 rel）；被拒或失败返回 null，提示由调用方出。
  */
 export type RenameOutput = (rel: string, input: string, flush: () => Promise<boolean>) => Promise<string | null>;
@@ -81,18 +81,18 @@ export function WikiDocCard({
   onOpenTopic: (rel: string) => void;
   /** 页尾「出现在这些资料里」的资料 chip */
   onOpenMaterial: (bookId: string) => void;
-  /** 在主题工作区里：产出页头出「来自主题」chip，点了回研究笔记 */
+  /** 在主题工作区里：文档页头出「来自主题」chip，点了回主题概览 */
   fromTopic?: { rel: string; title: string; onOpen: () => void };
   locate?: { blockId: string; seq: number };
   onLocated?: () => void;
   navigationRef?: Ref<{ flush: () => Promise<boolean> }>;
   /** 一次性意图：挂载或换页时直接进共享页编辑态（新建的概念 / 实体页免点「编辑」） */
   startEditing?: boolean;
-  /** 一次性意图：挂载或换页时聚焦产出的标题框并全选 */
+  /** 一次性意图：挂载或换页时聚焦文档的标题框并全选 */
   focusTitle?: boolean;
   /** 已经按 startEditing / focusTitle 处理过这一页（页面进了索引才算）：调用方据此擦掉意图，只生效一次 */
   onStartedEditing?: () => void;
-  /** 给了，产出页的标题就是可改名的输入框 */
+  /** 给了，文档页的标题就是可改名的输入框 */
   onRenameOutput?: RenameOutput;
 }) {
   const doc = useWikiDocument(rel);
@@ -244,7 +244,7 @@ export function WikiDocCard({
             <h1 className={DOC_H1}>
               <Input
                 ref={titleRef}
-                aria-label="产出标题"
+                aria-label="文档标题"
                 value={titleDraft ?? page.title}
                 placeholder={UNTITLED_OUTPUT}
                 disabled={titleBusy}
@@ -266,7 +266,7 @@ export function WikiDocCard({
                 <BookOpen aria-hidden="true" className="size-[11px]" /><span>看原文</span>
               </button>
             )}
-            {page.type === 'output' && <span className={CHIP_BRAND}>产出</span>}
+            {page.type === 'output' && <span className={CHIP_BRAND}>文档</span>}
             {page.type === 'output' && fromTopic && outputTopicRels(page, index).includes(fromTopic.rel) && (
               <button type="button" title={fromTopic.title} onClick={fromTopic.onOpen} className={CHIP_LINK}>
                 <Pin aria-hidden="true" className="size-[11px]" />

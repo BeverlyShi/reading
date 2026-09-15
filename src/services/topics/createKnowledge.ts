@@ -22,7 +22,7 @@ export const KNOWLEDGE_LABEL: Record<KnowledgeKind, string> = { concept: '概念
 const KNOWLEDGE_DIR: Record<KnowledgeKind, string> = { concept: 'concepts', entity: 'entities' };
 
 const OWNER_LABEL: Record<WikiPageType, string> = {
-  question: '主题', source: '内容总结', excerpt: '摘录', concept: '概念', entity: '实体', output: '产出',
+  question: '主题', source: '内容总结', excerpt: '摘录', concept: '概念', entity: '实体', output: '文档',
 };
 
 export const UNTITLED_SUMMARY = '未命名内容总结';
@@ -91,7 +91,7 @@ export interface KnowledgeNameCheck {
   message: string;
   /** 同类同名的那一页（exists / attached） */
   hit?: WikiPage;
-  /** 占着这个名字的别的页面（taken）；label = 主题 / 内容总结 / 概念 / 实体 / 产出，文件树里有、索引里没有的写「页面」 */
+  /** 占着这个名字的别的页面（taken）；label = 主题 / 内容总结 / 概念 / 实体 / 文档，文件树里有、索引里没有的写「页面」 */
   owner?: { label: string; title: string };
 }
 

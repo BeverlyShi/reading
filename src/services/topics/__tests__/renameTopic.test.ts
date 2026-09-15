@@ -145,13 +145,13 @@ describe('renameTopic', () => {
     expect(child.doc.content![0].content![0].marks).toEqual([{ type: 'link', attrs: { href: 'questions/新%20主题.md' } }]);
   });
 
-  it('新模板建的产出（页头写主题、正文为空）改名后页头跟着换，正文仍是空的', async () => {
+  it('新模板建的文档（页头写主题、正文为空）改名后页头跟着换，正文仍是空的', async () => {
     fs.files.set('questions/旧主题.md', nativeTopic([]));
-    fs.files.set('输出/未命名产出.md', outputFileContent('旧主题'));
+    fs.files.set('输出/未命名文档.md', outputFileContent('旧主题'));
 
     await renameTopic('/wiki', await index(), 'questions/旧主题.md', '新主题');
 
-    const text = fs.files.get('输出/未命名产出.md')!;
+    const text = fs.files.get('输出/未命名文档.md')!;
     expect(text).toBe(outputFileContent('新主题'));
     const parsed = parsePage(text);
     expect(parsed.meta.relations.parent).toEqual(['新主题']);

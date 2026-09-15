@@ -203,7 +203,7 @@ export function QuestionsPage({ onOpenPage, onOpenMaterials, onOpenBook, onImpor
     }
   }, [root, writeBack, flashCard]);
 
-  // ── 删除：主题文件 + 只链到它的产出。删之前把原文读下来，读全了才给撤销 ──
+  // ── 删除：主题文件 + 只链到它的文档。删之前把原文读下来，读全了才给撤销 ──
   const deleteTarget = useMemo(() => {
     if (!deleting) return null;
     return {

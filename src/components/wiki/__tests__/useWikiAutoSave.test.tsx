@@ -73,18 +73,18 @@ describe('删文件前作废欠着的保存', () => {
   });
   afterEach(() => { vi.useRealTimers(); });
 
-  const setup = (rel = '输出/未命名产出.md') => renderHook(({ text }) => useWikiAutoSave({
+  const setup = (rel = '输出/未命名文档.md') => renderHook(({ text }) => useWikiAutoSave({
     root: '/wiki', rel, text, baseline: '[[主题]]\n\n', enabled: true, onSaved: vi.fn(),
   }), { initialProps: { text: '[[主题]]\n\n' } });
 
-  it('新产出里刚打完字就撤销：作废后删文件，关标签的卸载保存与后续输入都不会把文件写回来', async () => {
-    files.set('输出/未命名产出.md', '[[主题]]\n\n');
+  it('新文档里刚打完字就撤销：作废后删文件，关标签的卸载保存与后续输入都不会把文件写回来', async () => {
+    files.set('输出/未命名文档.md', '[[主题]]\n\n');
     const { rerender, unmount, result } = setup();
     rerender({ text: '[[主题]]\n\n刚打的字' });
 
     await act(async () => {
-      const discarding = discardWikiWrites('/wiki', '输出/未命名产出.md');
-      files.delete('输出/未命名产出.md');
+      const discarding = discardWikiWrites('/wiki', '输出/未命名文档.md');
+      files.delete('输出/未命名文档.md');
       await discarding;
     });
     rerender({ text: '[[主题]]\n\n又打了几个字' });
@@ -94,7 +94,7 @@ describe('删文件前作废欠着的保存', () => {
     await act(async () => { await Promise.resolve(); });
 
     expect(writeFile).not.toHaveBeenCalled();
-    expect(files.has('输出/未命名产出.md')).toBe(false);
+    expect(files.has('输出/未命名文档.md')).toBe(false);
   });
 
   it('已经发出去的写盘等它落完才 resolve；别的页不受影响', async () => {
@@ -111,7 +111,7 @@ describe('删文件前作废欠着的保存', () => {
     let settled = false;
     let discarding!: Promise<void>;
     await act(async () => {
-      discarding = discardWikiWrites('/wiki', '输出/未命名产出.md').then(() => { settled = true; });
+      discarding = discardWikiWrites('/wiki', '输出/未命名文档.md').then(() => { settled = true; });
       await Promise.resolve();
     });
     expect(settled).toBe(false);
