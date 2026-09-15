@@ -271,7 +271,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, act
 
   // ── 待跳转位置（摘录页的「原文位置」）：就绪后跳一次，跳完回调清待办 ──────────
   useReaderLocate({
-    locate, onLocated, isEpub: book?.format === 'epub', ready, nonEpubReaderRef, displayToCfi,
+    locate, onLocated, isEpub: book?.format === 'epub', ready, nonEpubReaderRef, displayToCfi, active,
   });
 
   // ── Reader 自愈层：滚轮拦截 + resize 遮罩 + 列宽自愈（依赖 useEpub 产出）────

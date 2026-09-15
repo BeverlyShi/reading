@@ -22,13 +22,13 @@ function handleRef(results: boolean[]) {
   return { ref, jumpTo };
 }
 
-function setup(locate: string | undefined, opts: { isEpub?: boolean; ready?: boolean; results?: boolean[] } = {}) {
+function setup(locate: string | undefined, opts: { isEpub?: boolean; ready?: boolean; results?: boolean[]; active?: boolean } = {}) {
   const { ref, jumpTo } = handleRef(opts.results ?? [true]);
   const onLocated = vi.fn();
   const displayToCfi = vi.fn(async () => {});
-  const view = renderHook(({ locate: value, ready }: { locate?: string; ready: boolean }) => useReaderLocate({
-    locate: value, onLocated, isEpub: !!opts.isEpub, ready, nonEpubReaderRef: ref, displayToCfi,
-  }), { initialProps: { locate, ready: opts.ready ?? true } });
+  const view = renderHook(({ locate: value, ready, active }: { locate?: string; ready: boolean; active: boolean }) => useReaderLocate({
+    locate: value, onLocated, isEpub: !!opts.isEpub, ready, nonEpubReaderRef: ref, displayToCfi, active,
+  }), { initialProps: { locate, ready: opts.ready ?? true, active: opts.active ?? true } });
   return { ...view, jumpTo, onLocated, displayToCfi };
 }
 
@@ -52,7 +52,7 @@ describe('useReaderLocate', () => {
     await waitFor(() => expect(displayToCfi).not.toHaveBeenCalled());
     expect(onLocated).not.toHaveBeenCalled();
 
-    rerender({ locate: 'epubcfi(/6/14!/4/2)', ready: true });
+    rerender({ locate: 'epubcfi(/6/14!/4/2)', ready: true, active: true });
     await waitFor(() => expect(onLocated).toHaveBeenCalledOnce());
     expect(displayToCfi).toHaveBeenCalledExactlyOnceWith('epubcfi(/6/14!/4/2)');
   });
@@ -71,6 +71,16 @@ describe('useReaderLocate', () => {
     await waitFor(() => expect(onLocated).toHaveBeenCalledOnce(), { timeout: 8000 });
     expect(toastError).toHaveBeenCalledWith('没找到对应的原文位置');
   }, 10_000);
+
+  it('正文不在屏幕上：先不跳也不消耗待办，切出来了再跳', async () => {
+    const { rerender, jumpTo, onLocated } = setup('para:3', { active: false });
+    await waitFor(() => expect(jumpTo).not.toHaveBeenCalled());
+    expect(onLocated).not.toHaveBeenCalled();
+
+    rerender({ locate: 'para:3', ready: true, active: true });
+    await waitFor(() => expect(onLocated).toHaveBeenCalledOnce());
+    expect(jumpTo).toHaveBeenCalledExactlyOnceWith('para:3');
+  });
 
   it('没有待跳转位置：什么都不做', async () => {
     const { jumpTo, onLocated, displayToCfi } = setup(undefined);

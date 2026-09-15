@@ -214,12 +214,14 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage, onOpenBook, o
     : <ReaderPage key={bookId} bookId={bookId} shell={shell} active={readerActive} locate={locate} onLocated={onLocated} />;
 
   // 外壳递来一个待跳转位置：屏幕上得先看得见正文，否则跳完人还停在知识页标签上。
+  // 上次开着的标签是等索引到位才回填的（usePageTabs 的恢复），回填会把当时的活动标签重新
+  // 激活、把正文挤走——所以恢复完成后还要再切一次，别只在挂载那一下切。
   // 转写稿阅读器接不住位置，当场回调让外壳把它抹掉，别留在那儿反复触发。
   useEffect(() => {
     if (!locate) return;
     focusMainRef.current();
     if (transcript) onLocatedRef.current?.();
-  }, [locate, transcript]);
+  }, [locate, transcript, tabs.restored]);
 
   // 顶栏右侧动作区：所在主题 chip（多出的折成「+N」）+ 放进主题 + 「···」。
   // EPUB 的目录按钮也投在这块 slot 里，order 保证这一组恒排在它后面（portal 的先后不由渲染顺序保证）。

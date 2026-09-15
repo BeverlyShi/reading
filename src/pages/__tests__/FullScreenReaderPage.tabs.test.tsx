@@ -245,6 +245,21 @@ describe('阅读器三栏 · 宽屏', () => {
     expect(state.mountReader).toHaveBeenCalledTimes(1);
   });
 
+  it('上次停在知识页标签：带位置进来，标签恢复完仍把焦点交回正文', async () => {
+    // 先留下一套「活动标签是摘录页」的现场（写盘有 300ms 节流）
+    const first = render(reader());
+    fireEvent.click(screen.getByRole('button', { name: '打开：某段摘录' }));
+    await waitFor(() => expect(localStorage.getItem('readerTabs:a')).toContain('某段摘录'));
+    first.unmount();
+
+    render(reader('a', undefined, 'para:3'));
+    await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(2));
+    // 恢复把摘录页重新激活过，待跳转位置要把正文再切回来
+    expect(screen.getAllByRole('tab')[0]).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /某段摘录/ })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByTestId('reader')).toHaveAttribute('data-locate', 'para:3');
+  });
+
   it('窄屏退回老版面：不出标签条，右侧仍是相关知识栏', () => {
     state.wide = false;
     render(reader());
