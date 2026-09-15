@@ -40,7 +40,8 @@ type AppView =
   | { page: 'materials'; filter: 'unclassified' | 'all' }
   // 整屏阅读沿用导航栈，返回打开原文时所在的主题或资料列表。打开一份资料就是进这一屏。
   // from = 从哪个资料列表进来（面包屑第二段用），缺省按这本书归没归主题兜底。
-  | { page: 'reader'; bookId: string; from?: 'unclassified' | 'all' }
+  // locate = 一次性的待跳转位置（wiki 正文里点书角标带过来的 `?pos=`），阅读器跳完就把它从这一屏抹掉。
+  | { page: 'reader'; bookId: string; from?: 'unclassified' | 'all'; locate?: string }
   // 订阅条目：临时 Book 喂 ArticleReader，条目本身不在库里（见 FeedItemReaderPane）。
   | { page: 'feedItem'; itemId: string }
   // 订阅源管理：左栏「管理订阅源」压栈进来，仍是订阅那一屏（只换右栏内容）。
@@ -122,7 +123,8 @@ function App() {
   // transcript 未转写完成时无正文可读，沿用旧内容库的提示，不进空阅读器。
   // 已经停在阅读屏时换书 = 横跳（replace，不入栈），返回仍回来时那一屏。
   // from = 从哪个资料列表进来（面包屑第二段用），不传就按这本书归没归主题兜底。
-  const openBookFromSidebar = useCallback(async (bookId: string, from?: 'unclassified' | 'all') => {
+  // position = wiki 正文里点书角标带过来的原文位置，写进这一屏的 locate 交给阅读器跳一次。
+  const openBookFromSidebar = useCallback(async (bookId: string, from?: 'unclassified' | 'all', position?: string) => {
     if (view.page === 'reader' && !(await readerNavigation.current?.flush() ?? true)) return;
     const book = useBookStore.getState().books.find(b => b.id === bookId);
     if (!book) return;
@@ -132,8 +134,16 @@ function App() {
       toast('转写完成后即可阅读');
       return;
     }
-    const next = { page: 'reader', bookId, from } as const;
+    const next = { page: 'reader', bookId, from, locate: position } as const;
     if (view.page === 'reader') nav.replace(next); else nav.push(next);
+  }, [nav, view]);
+
+  // 阅读器跳完（或确定跳不了）就把 locate 从这一屏抹掉（replace，不入栈）：
+  // 否则之后在阅读器里翻了页、或返回再进来，同一个位置还会再跳一次。
+  // bookId 不变，整屏阅读那棵子树不会重挂（key 跟随 bookId），只是 locate prop 变回空。
+  const clearReaderLocate = useCallback(() => {
+    if (view.page !== 'reader' || !view.locate) return;
+    nav.replace({ page: 'reader', bookId: view.bookId, from: view.from });
   }, [nav, view]);
 
   // 订阅条目 → 阅读页（push，返回回条目列表）。停在条目上换条目算横跳。
@@ -330,9 +340,11 @@ function App() {
                 key={view.bookId}
                 bookId={view.bookId}
                 navigationRef={readerNavigation}
+                locate={view.locate}
+                onLocated={clearReaderLocate}
                 onOpenPage={rel => void openWikiPage(rel)}
                 // 阅读屏里换书沿用同一段面包屑（从哪个资料列表进来的就还写哪一档）
-                onOpenBook={id => void openBookFromSidebar(id, view.from)}
+                onOpenBook={(id, opts) => void openBookFromSidebar(id, view.from, opts?.position)}
                 onDeleted={() => void jumpFromTopicsHome({ page: 'materials', filter: 'all' })}
                 onBack={nav.back}
               />
@@ -345,7 +357,7 @@ function App() {
                 onBack={nav.back}
                 onOpenTopicsRoot={() => nav.reset({ page: 'tab', tab: 'questions' })}
                 onOpenPage={rel => void openWikiPage(rel)}
-                onOpenBook={openBookFromSidebar}
+                onOpenBook={(id, opts) => void openBookFromSidebar(id, undefined, opts?.position)}
                 onRenamed={next => nav.replace({ page: 'wiki', rel: next })}
                 onImport={folderId => openImportForTopic(view.rel, folderId)}
                 importEvent={topicImports.find(item => item.root === wikiRoot && item.rel === view.rel)}
@@ -360,7 +372,7 @@ function App() {
                 onBack={nav.back}
                 onRenamed={openOutputDoc}
                 onOpenPage={rel => void openWikiPage(rel)}
-                onOpenBook={openBookFromSidebar}
+                onOpenBook={(id, opts) => void openBookFromSidebar(id, undefined, opts?.position)}
                 onBrowse={() => void selectTab('questions')}
               />
             )}

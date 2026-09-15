@@ -15,9 +15,9 @@ import { useMemo, type Ref } from 'react';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { WikiEditor, type WikiEditorHandle } from '@/components/wiki/WikiEditor';
-import type { OpenPeek } from '@/components/wiki/peekContext';
+import type { OpenBook, OpenPeek } from '@/components/wiki/peekContext';
 
-export function OutputEditor({ markdown, onChange, rel, onOpenPage, onSuggestingChange, editorRef }: {
+export function OutputEditor({ markdown, onChange, rel, onOpenPage, onOpenBook, onSuggestingChange, editorRef }: {
   /** 挂载时的初始正文（markdown）；之后的变化由外层换 key 重建来接 */
   markdown: string;
   /** 每次改动后的整份 markdown */
@@ -26,6 +26,8 @@ export function OutputEditor({ markdown, onChange, rel, onOpenPage, onSuggesting
   rel: string;
   /** 点正文里的 `[[链接]]`：宽屏开预览栏，窄屏整页跳转（由外壳决定给哪个） */
   onOpenPage: OpenPeek;
+  /** 点正文里的书角标：打开原文并跳到角标记的位置 */
+  onOpenBook?: OpenBook;
   /** `[[` 补全菜单开/关：外层据此暂缓自动保存 */
   onSuggestingChange?: (active: boolean) => void;
   /** 地图的「引用到正文」按钮要往光标处插 `[[页面]]`，句柄从这儿透出去 */
@@ -43,6 +45,7 @@ export function OutputEditor({ markdown, onChange, rel, onOpenPage, onSuggesting
       rel={rel}
       fromType="output"
       onOpenPage={onOpenPage}
+      onOpenBook={onOpenBook}
       onSuggestingChange={onSuggestingChange}
       kind="output"
       editorRef={editorRef}

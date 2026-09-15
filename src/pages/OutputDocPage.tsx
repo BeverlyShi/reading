@@ -27,6 +27,7 @@ import { citedRels, parseCitedBlocks } from '@/services/wiki/outputReferences';
 import type { WikiEditorHandle } from '@/components/wiki/WikiEditor';
 import { useWikiAutoSave, type WikiSaveState } from '@/components/wiki/useWikiAutoSave';
 import { WikiPageShell } from '@/components/wiki/WikiPageShell';
+import type { OpenBook } from '@/components/wiki/peekContext';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { cn } from '@/lib/utils';
@@ -48,7 +49,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
   /** 正文/关系图里点到别的页面：整页跳过去（宽屏的预览栏由 WikiPageShell 自己接） */
   onOpenPage: (rel: string) => void;
   /** 关系图里来源节点下的原文 chip：开整屏阅读页 */
-  onOpenBook: (bookId: string) => void;
+  onOpenBook: OpenBook;
   /** 地图无引用空态里的「浏览知识库」：切到问题 tab */
   onBrowse: () => void;
 }) {
@@ -233,6 +234,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
                 onChange={setDraft}
                 rel={rel}
                 onOpenPage={openLink}
+                onOpenBook={onOpenBook}
                 onSuggestingChange={setSuggesting}
                 editorRef={editorRef}
               />
@@ -247,6 +249,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
                 onChange={setDraft}
                 rel={rel}
                 onOpenPage={onOpenPage}
+                onOpenBook={onOpenBook}
                 onSuggestingChange={setSuggesting}
               />
             </div>

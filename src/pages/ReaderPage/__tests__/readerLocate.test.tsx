@@ -62,14 +62,14 @@ describe('useReaderLocate', () => {
     const { jumpTo, onLocated } = setup('第三章开头');
     await waitFor(() => expect(onLocated).toHaveBeenCalledOnce());
     expect(jumpTo).not.toHaveBeenCalled();
-    expect(toastError).toHaveBeenCalledWith('没找到摘录对应的原文位置');
+    expect(toastError).toHaveBeenCalledWith('没找到对应的原文位置');
   });
 
   it('目标段一直找不到：重试到底也回调，并提示', async () => {
     toastError.mockClear();
     const { onLocated } = setup('para:99', { results: [false] });
     await waitFor(() => expect(onLocated).toHaveBeenCalledOnce(), { timeout: 8000 });
-    expect(toastError).toHaveBeenCalledWith('没找到摘录对应的原文位置');
+    expect(toastError).toHaveBeenCalledWith('没找到对应的原文位置');
   }, 10_000);
 
   it('没有待跳转位置：什么都不做', async () => {

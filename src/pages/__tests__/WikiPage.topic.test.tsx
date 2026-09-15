@@ -413,7 +413,7 @@ describe('WikiPage · 主题导入与导航竞态', () => {
     render(<StrictMode><WikiPageView {...props()} /></StrictMode>);
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '打开原文' })); });
-    expect(state.onOpenBook).toHaveBeenCalledWith('book-1');
+    expect(state.onOpenBook).toHaveBeenCalledWith('book-1', undefined);
   });
 
   it('卸载或 root 变化时 flush 迟到不打开原文', async () => {

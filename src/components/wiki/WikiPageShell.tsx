@@ -231,12 +231,12 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     else onOpenPage(rel);
   };
   /**
-   * 正文里点书链接：带位置的（摘录页的「原文位置」）在工作区里开 / 切到原文标签并把位置交给阅读器，
-   * 不带位置的照旧整屏阅读。窄屏没有标签页，一律整屏阅读（整屏接不住位置）。
+   * 正文里点书链接：带位置的（摘录页的「原文位置」、正文里的书角标）在工作区里开 / 切到原文标签
+   * 并把位置交给阅读器，不带位置的照旧整屏阅读。窄屏没有标签页，连位置一起交给整屏阅读器去跳。
    */
   const openBook: OpenBook = (bookId, opts) => {
     if (opts?.position && tabs.enabled) tabs.openPeek(bookTabRel(bookId), { position: opts.position });
-    else onOpenBook(bookId);
+    else onOpenBook(bookId, opts);
   };
 
   /** 整页跳转：原文标签的哨兵 rel 不是 wiki 页，改开阅读器 */
