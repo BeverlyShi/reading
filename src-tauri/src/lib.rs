@@ -1481,6 +1481,7 @@ pub fn run() {
             zhihu_fetch_close,
             extension_server::get_extension_import_token,
             extension_server::get_youtube_player_url,
+            youtube_player::check_youtube_embeddable,
             mcp_endpoint::mcp_tool_result,
             article_images::download_article_image,
             transcribe::transcribe_media,

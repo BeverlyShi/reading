@@ -80,7 +80,7 @@ const makeIndex = (pages: ReturnType<typeof topic>[]) =>
   ({ byType: { question: pages }, byRel: new Map(pages.map(p => [p.rel, p])) }) as unknown as WikiIndex;
 
 const handlers = {
-  onOpenItem: vi.fn(), onOpenManager: vi.fn(), onOpenInbox: vi.fn(), onOpenBookSpace: vi.fn(), onOpenSavedBook: vi.fn(),
+  onOpenItem: vi.fn(), onOpenManager: vi.fn(), onOpenInbox: vi.fn(), onOpenBook: vi.fn(), onOpenSavedBook: vi.fn(),
 };
 const renderPage = () => render(<InboxPage view="list" {...handlers} />);
 const row = (id: string) => document.querySelector<HTMLElement>(`[data-feed-item="${id}"]`)!;
@@ -257,7 +257,7 @@ describe('列表行收录按钮的样式与显隐', () => {
 });
 
 describe('已收录标签', () => {
-  it('按归属实时显示：未归类 / 单个主题（前 10 字）/ 多个主题；点了开资料页', () => {
+  it('按归属实时显示：未归类 / 单个主题（前 10 字）/ 多个主题；点了开整屏阅读', () => {
     state.items = [item('s', 'a', at(8, 13, 9, 0), { status: 'saved', savedBookId: 'b1' })];
     const { rerender } = renderPage();
     const tag = () => within(row('s')).getByRole('button', { name: /已收录到/ });
@@ -276,7 +276,7 @@ describe('已收录标签', () => {
     expect(tag()).toHaveTextContent('已收录到 「一二三四五六七八九十…」 等 2 个主题');
 
     fireEvent.click(tag());
-    expect(handlers.onOpenBookSpace).toHaveBeenCalledWith('b1');
+    expect(handlers.onOpenBook).toHaveBeenCalledWith('b1');
     expect(handlers.onOpenItem).not.toHaveBeenCalled();
   });
 });

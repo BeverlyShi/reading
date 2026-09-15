@@ -1,7 +1,7 @@
 /**
  * DeleteMaterialDialog — 删除资料确认（照原型 materials.js 的 `P.modals.delBook`）。
  *
- * 真正删除资料只在资料列表与资料页里有。确认后先把它从所在主题的 book_ids 摘掉（setBooksTopics），
+ * 真正删除资料只在资料列表与整屏阅读里有。确认后先把它从所在主题的 book_ids 摘掉（setBooksTopics），
  * 再删资料本身；删除不可撤销，toast 不带撤销。
  */
 

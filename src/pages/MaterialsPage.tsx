@@ -66,16 +66,14 @@ function topicPagesOf(bookId: string, bookTopics: Map<string, string[]>, index: 
 }
 
 export function MaterialsPage({
-  filter, onChangeFilter, onOpenTopicsHome, onOpenBookSpace, onOpenBook, onOpenPage, onImport,
+  filter, onChangeFilter, onOpenTopicsHome, onOpenBook, onOpenPage, onImport,
 }: {
   filter: MaterialsFilter;
   /** 分段切换：replace，不压栈 */
   onChangeFilter: (filter: MaterialsFilter) => void;
   onOpenTopicsHome: () => void;
-  /** 进资料页；from = 当前分段，面包屑用 */
-  onOpenBookSpace: (bookId: string, from: MaterialsFilter) => void;
-  /** 整屏阅读 */
-  onOpenBook: (bookId: string) => void;
+  /** 整屏阅读；from = 当前分段，面包屑用 */
+  onOpenBook: (bookId: string, from: MaterialsFilter) => void;
   /** 打开主题页 */
   onOpenPage: (rel: string) => void;
   onImport: () => void;
@@ -285,7 +283,7 @@ export function MaterialsPage({
                   <button
                     type="button"
                     title={book.title}
-                    onClick={() => onOpenBookSpace(book.id, filter)}
+                    onClick={() => onOpenBook(book.id, filter)}
                     className="group/title flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 text-left text-[13px] font-medium"
                   >
                     {book.firstOpenedAt == null && (
@@ -319,12 +317,11 @@ export function MaterialsPage({
                     on && 'opacity-100',
                   )}
                 >
-                  <Button variant="ghost" className={BTN_SM_GHOST} onClick={() => onOpenBook(book.id)}>阅读</Button>
+                  <Button variant="ghost" className={BTN_SM_GHOST} onClick={() => onOpenBook(book.id, filter)}>阅读</Button>
                   <Button variant="ghost" className={BTN_SM_QUIET} onClick={() => setAssigning([book.id])}>放进主题</Button>
                   <MaterialMenu
                     bookId={book.id}
                     title={book.title}
-                    onOpenSpace={() => onOpenBookSpace(book.id, filter)}
                     onAssign={() => setAssigning([book.id])}
                     onDelete={() => setDeleting(book)}
                   />

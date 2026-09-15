@@ -1,13 +1,15 @@
 /**
- * 阅读器三栏（宽屏）：左栏「相关知识」+ 阅读区标签页。
+ * 阅读器三栏（宽屏）：左栏「相关知识」+ 阅读区标签页，以及资料页并进来的那几件（批 A）——
+ * 顶栏动作区、左栏自建入口、可写的知识页标签、离开前 flush。
  * 老版面（窄屏退回的正文 + 右侧相关知识栏）的用例仍在 FullScreenReaderPage.test.tsx。
  */
 
-import { useEffect } from 'react';
+import { createRef, useEffect, useImperativeHandle } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildWikiIndex, type WikiIndex } from '@/services/wiki/wikiIndex';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
+import type { WikiPageNavigation } from '../WikiPage';
 import { FullScreenReaderPage } from '../FullScreenReaderPage';
 
 const state = vi.hoisted(() => ({
@@ -18,21 +20,38 @@ const state = vi.hoisted(() => ({
   loading: false,
   wide: true,
   openPage: vi.fn(),
+  openBook: vi.fn(),
   mountReader: vi.fn(),
   unmountReader: vi.fn(),
+  loadRoot: vi.fn(async () => {}),
+  refreshTree: vi.fn(async () => {}),
+  refresh: vi.fn(async () => {}),
+  createSummaryPage: vi.fn(async () => 'sources/另一本.md'),
+  /** 卡片的 flush 结果：测「存不下就拦住」时改成 false */
+  docFlush: vi.fn(async () => true),
 }));
 
-vi.mock('@/stores/bookStore', () => ({
-  useBookStore: (selector: (value: unknown) => unknown) => selector({ books: [
+vi.mock('@/stores/bookStore', () => {
+  const books = [
     { id: 'a', format: 'epub', title: '一本书' },
-  ] }),
-}));
-vi.mock('@/stores/wikiStore', () => ({
-  useWikiStore: (selector: (value: unknown) => unknown) => selector({ root: state.root }),
-}));
+    { id: 'b', format: 'pdf', title: '另一本' },
+  ];
+  const store = (selector: (value: unknown) => unknown) => selector({ books });
+  store.getState = () => ({ books, removeBook: vi.fn() });
+  return { useBookStore: store };
+});
+vi.mock('@/stores/wikiStore', () => {
+  const store = (selector: (value: unknown) => unknown) => selector({ root: state.root, tree: [], loadRoot: state.loadRoot, refreshTree: state.refreshTree });
+  store.getState = () => ({ root: state.root, tree: [], refreshTree: state.refreshTree });
+  return { useWikiStore: store };
+});
 vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndex: () => ({ index: state.index, loading: state.loading }),
-  useWikiIndexStore: (selector: (value: unknown) => unknown) => selector(state),
+  useWikiIndexStore: (selector: (value: unknown) => unknown) => selector({ ...state, refresh: state.refresh }),
+}));
+vi.mock('@/services/topics/createKnowledge', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/services/topics/createKnowledge')>(),
+  createSummaryPage: (...args: unknown[]) => state.createSummaryPage(...(args as [])),
 }));
 vi.mock('@/pages/ReaderPage', () => ({
   ReaderPage: ({ bookId }: { bookId: string }) => {
@@ -46,11 +65,18 @@ vi.mock('@/pages/ReaderPage', () => ({
 vi.mock('@/pages/TranscriptReaderPage', () => ({
   TranscriptReaderPage: () => <div>音视频原文</div>,
 }));
-// 标签里那一页的内容不是这只外壳的事（自带一整套读改存审），只看它被挂上了哪一页
-vi.mock('@/components/wiki/PeekColumn', () => ({
-  PeekColumn: ({ rel, readOnly }: { rel: string; readOnly?: boolean }) => (
-    <div data-testid="peek" data-peek={rel} data-readonly={String(!!readOnly)}>{rel}</div>
-  ),
+// 标签里那一页的内容不是这只外壳的事（自带一整套读改存审），只看它被挂上了哪一页、只读不只读、
+// 要不要直接进编辑态，以及外壳离开前会不会挨个 flush
+vi.mock('@/components/wiki/WikiDocCard', () => ({
+  WikiDocCard: ({ rel, readOnly, startEditing, navigationRef }: {
+    rel: string;
+    readOnly?: boolean;
+    startEditing?: boolean;
+    navigationRef?: React.Ref<WikiPageNavigation>;
+  }) => {
+    useImperativeHandle(navigationRef, () => ({ flush: state.docFlush }), []);
+    return <div data-testid="doc" data-read-only={String(!!readOnly)} data-editing={String(!!startEditing)}>{rel}</div>;
+  },
 }));
 
 const files = {
@@ -58,7 +84,13 @@ const files = {
   'sources/笔记二.md': '---\nbook_id: a\n---\n正文',
   'concepts/共享概念.md': '概念正文',
   'excerpts/某段摘录.md': '---\nbook_id: a\n---\n摘的一段',
+  // 三个主题都收了第一本书：顶栏只显示前两个，第三个折进「+1」
+  'questions/主题甲.md': '---\nbook_ids:\n  - a\nstatus: exploring\n---\n甲',
+  'questions/主题乙.md': '---\nbook_ids:\n  - a\nstatus: exploring\n---\n乙',
+  'questions/主题丙.md': '---\nbook_ids:\n  - a\nstatus: exploring\n---\n丙',
 };
+
+let slot: HTMLDivElement;
 
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -68,7 +100,11 @@ beforeEach(async () => {
   state.error = null;
   state.loading = false;
   state.wide = true;
-  useAppTopBarStore.setState({ immersive: false });
+  slot = document.createElement('div');
+  document.body.appendChild(slot);
+  useAppTopBarStore.setState({ immersive: false, actionsSlot: slot });
+  state.docFlush.mockImplementation(async () => true);
+  state.createSummaryPage.mockImplementation(async () => 'sources/另一本.md');
   state.index = await buildWikiIndex({
     listTree: async () => Object.keys(files).map(relPath => ({ relPath, name: relPath.split('/').pop()!, isDir: false })),
     readFile: async rel => files[rel as keyof typeof files],
@@ -76,43 +112,50 @@ beforeEach(async () => {
   vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: state.wide, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
 });
 
-function reader(bookId = 'a') {
-  return <FullScreenReaderPage bookId={bookId} onBack={() => {}} onOpenPage={state.openPage} />;
+function reader(bookId = 'a', navigationRef?: React.Ref<WikiPageNavigation>) {
+  return (
+    <FullScreenReaderPage
+      bookId={bookId}
+      navigationRef={navigationRef}
+      onBack={() => {}}
+      onOpenPage={state.openPage}
+      onOpenBook={state.openBook}
+      onDeleted={() => {}}
+    />
+  );
 }
 
-/** 左栏默认收起，用例要点列表就先展开 */
-function expandSide() {
-  fireEvent.click(screen.getByRole('button', { name: '展开相关知识' }));
+/** 左栏现在默认展开；个别用例要从收起态开始就先点一下收起 */
+function collapseSide() {
+  fireEvent.click(screen.getByRole('button', { name: '收起相关知识' }));
 }
 
 describe('阅读器三栏 · 宽屏', () => {
-  it('左栏默认收起，收展状态记进 localStorage', () => {
+  it('左栏默认展开（它接了资料页左栏的角色），收展状态记进 localStorage', () => {
     const view = render(reader());
-    expect(screen.getByRole('button', { name: '展开相关知识' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '打开：笔记一' })).toBeInTheDocument();
+
+    collapseSide();
+    expect(localStorage.getItem('readerSideCollapsed')).toBe('true');
     expect(screen.queryByRole('button', { name: '打开：笔记一' })).not.toBeInTheDocument();
 
-    expandSide();
-    expect(screen.getByRole('button', { name: '打开：笔记一' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '展开相关知识' }));
     expect(localStorage.getItem('readerSideCollapsed')).toBe('false');
-
-    fireEvent.click(screen.getByRole('button', { name: '收起相关知识' }));
-    expect(localStorage.getItem('readerSideCollapsed')).toBe('true');
     // 记的是全局一个值：重开一本书照样按它来
     view.unmount();
-    localStorage.setItem('readerSideCollapsed', 'false');
+    localStorage.setItem('readerSideCollapsed', 'true');
     render(reader());
-    expect(screen.getByRole('button', { name: '收起相关知识' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '展开相关知识' })).toBeInTheDocument();
   });
 
   it('点知识页开成新标签并激活，同一条不重复开', () => {
     render(reader());
-    expandSide();
     expect(screen.getAllByRole('tab')).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('button', { name: '打开：笔记一' }));
     expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['一本书', '笔记一']);
     expect(screen.getByRole('tab', { name: /笔记一/ })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByTestId('peek')).toHaveTextContent('sources/笔记一.md');
+    expect(screen.getByTestId('doc')).toHaveTextContent('sources/笔记一.md');
     // 开着的那条在左栏高亮
     expect(screen.getByRole('button', { name: '打开：笔记一' })).toHaveAttribute('aria-current', 'page');
 
@@ -122,19 +165,16 @@ describe('阅读器三栏 · 宽屏', () => {
     expect(screen.getByRole('tab', { name: /笔记一/ })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('摘录页在阅读区直接可写，内容总结仍是只读预览', () => {
+  it('左栏点开摘录页：开出来的标签直接可写', () => {
     render(reader());
-    expandSide();
     fireEvent.click(screen.getByRole('button', { name: '打开：某段摘录' }));
-    expect(document.querySelector('[data-peek="excerpts/某段摘录.md"]')).toHaveAttribute('data-readonly', 'false');
-
-    fireEvent.click(screen.getByRole('button', { name: '打开：笔记一' }));
-    expect(document.querySelector('[data-peek="sources/笔记一.md"]')).toHaveAttribute('data-readonly', 'true');
+    const doc = screen.getByTestId('doc');
+    expect(doc).toHaveTextContent('excerpts/某段摘录.md');
+    expect(doc).toHaveAttribute('data-read-only', 'false');
   });
 
   it('知识页标签能关，正文标签关不掉且始终挂载', () => {
     render(reader());
-    expandSide();
     fireEvent.click(screen.getByRole('button', { name: '打开：笔记一' }));
     const original = screen.getByTestId('reader');
     // 切到知识页只是把正文藏起来
@@ -150,7 +190,6 @@ describe('阅读器三栏 · 宽屏', () => {
 
   it('沉浸阅读收走左栏与标签条并强制显示正文，退出回到原来的标签', () => {
     render(reader());
-    expandSide();
     fireEvent.click(screen.getByRole('button', { name: '打开：笔记一' }));
     const original = screen.getByTestId('reader');
 
@@ -168,7 +207,6 @@ describe('阅读器三栏 · 宽屏', () => {
 
   it('标签布局落在 readerTabs:<书>，重开还在，不碰主题页那套键', async () => {
     const view = render(reader());
-    expandSide();
     fireEvent.click(screen.getByRole('button', { name: '打开：笔记一' }));
     await waitFor(() => expect(localStorage.getItem('readerTabs:a')).toContain('sources/笔记一.md'));
     expect(Object.keys(localStorage).filter(key => key.startsWith('pageTabs:'))).toEqual([]);
@@ -239,7 +277,6 @@ describe('阅读器三栏 · 拖拽与分栏', () => {
 
   function renderWithTabs() {
     const view = render(reader());
-    expandSide();
     fireEvent.click(screen.getByRole('button', { name: '打开：笔记一' }));
     fireEvent.click(screen.getByRole('button', { name: '打开：笔记二' }));
     return view;
@@ -328,5 +365,67 @@ describe('阅读器三栏 · 拖拽与分栏', () => {
     view.unmount();
     render(reader());
     await waitFor(() => expect(tabsByPane()).toEqual([['一本书', '笔记一'], ['笔记二']]));
+  });
+});
+
+
+describe('阅读器三栏 · 资料页并进来的能力（批 A）', () => {
+  it('顶栏动作区：所在主题最多两个 chip + 「+N」、放进主题、「···」里有阅读设置', () => {
+    render(reader());
+    const actions = within(slot);
+    // 三个主题只显示两个，多出来的折成「+1」
+    const group = actions.getByRole('group', { name: '所在主题' });
+    expect(within(group).getAllByTitle(/^主题/)).toHaveLength(2);
+    expect(actions.getByText('+1')).toBeInTheDocument();
+    expect(actions.getByRole('button', { name: '放进主题' })).toBeInTheDocument();
+
+    fireEvent.click(actions.getByRole('button', { name: /更多操作/ }));
+    expect(screen.getByRole('menuitem', { name: '阅读设置' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: '放进主题…' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: '删除资料' })).toBeInTheDocument();
+    // 资料页退役前那一项本批不接，阅读里不出
+    expect(screen.queryByRole('menuitem', { name: '打开资料页' })).toBeNull();
+  });
+
+  it('点主题 chip 跳主题页（先存正文）；没有主题时显示「未归类」，PDF 不出「阅读设置」', async () => {
+    render(reader());
+    const chip = within(within(slot).getByRole('group', { name: '所在主题' })).getAllByTitle(/^主题/)[0];
+    fireEvent.click(chip);
+    await waitFor(() => expect(state.openPage).toHaveBeenCalledWith(`questions/${chip.textContent}.md`));
+
+    render(reader('b'));
+    const actions = within(slot);
+    expect(actions.getAllByText('未归类')).not.toHaveLength(0);
+    fireEvent.click(actions.getAllByRole('button', { name: /更多操作/ })[1]);
+    expect(screen.queryByRole('menuitem', { name: '阅读设置' })).toBeNull();
+  });
+
+  it('左栏「写一篇」建出内容总结，开成可写、直接进编辑态的标签', async () => {
+    render(reader('b'));
+    fireEvent.click(screen.getByRole('button', { name: /内容总结 · 未收录/ }));
+    await waitFor(() => expect(state.createSummaryPage).toHaveBeenCalledOnce());
+
+    const doc = await screen.findByTestId('doc');
+    expect(doc).toHaveTextContent('sources/另一本.md');
+    expect(doc).toHaveAttribute('data-editing', 'true');
+    expect(doc).toHaveAttribute('data-read-only', 'false');
+  });
+
+  it('左栏点知识页开出来的标签可写（不再是只读预览）', () => {
+    render(reader());
+    fireEvent.click(screen.getByRole('button', { name: '打开：笔记一' }));
+    expect(screen.getByTestId('doc')).toHaveAttribute('data-read-only', 'false');
+  });
+
+  it('离开前逐张 flush；任一张存不下就拦住不走', async () => {
+    const navigation = createRef<WikiPageNavigation>();
+    render(reader('a', navigation));
+    fireEvent.click(screen.getByRole('button', { name: '打开：笔记一' }));
+
+    await expect(navigation.current!.flush()).resolves.toBe(true);
+    expect(state.docFlush).toHaveBeenCalledOnce();
+
+    state.docFlush.mockImplementation(async () => false);
+    await expect(navigation.current!.flush()).resolves.toBe(false);
   });
 });

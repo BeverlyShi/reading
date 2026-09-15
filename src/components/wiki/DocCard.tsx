@@ -1,5 +1,5 @@
 /**
- * DocCard — 主题工作区与资料页共用的文档卡片（照原型 pages.js 的 `P.pageBody`，views.css 的 `.doc-wrap .doc .doc-card`）。
+ * DocCard — 主题工作区与整屏阅读共用的文档卡片（照原型 pages.js 的 `P.pageBody`，views.css 的 `.doc-wrap .doc .doc-card`）。
  *
  * 外层白底，留白 24 / 28 / 110；卡片最大宽 760 居中，圆角 14、1px 描边，内边距 28 / 36 / 40。
  * 卡片里只放页头与正文，不嵌标签条、局部关系图、文件路径头。这里是骨架与几块零件：

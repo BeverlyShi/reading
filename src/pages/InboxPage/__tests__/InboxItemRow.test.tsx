@@ -27,7 +27,7 @@ function item(status: FeedItemStatus): FeedItem {
 }
 
 function renderRow(status: FeedItemStatus) {
-  const handlers = { onOpen: vi.fn(), onCollect: vi.fn(), onCollectTo: vi.fn(), onOpenBookSpace: vi.fn() };
+  const handlers = { onOpen: vi.fn(), onCollect: vi.fn(), onCollectTo: vi.fn(), onOpenBook: vi.fn() };
   return render(<InboxItemRow item={item(status)} savedLabel="未归类" {...handlers} />);
 }
 
@@ -43,7 +43,7 @@ describe('InboxItemRow · 未看蓝点', () => {
   });
 
   it('状态从 unseen 变成 seen，蓝点即时消失', () => {
-    const handlers = { onOpen: vi.fn(), onCollect: vi.fn(), onCollectTo: vi.fn(), onOpenBookSpace: vi.fn() };
+    const handlers = { onOpen: vi.fn(), onCollect: vi.fn(), onCollectTo: vi.fn(), onOpenBook: vi.fn() };
     const { rerender } = render(<InboxItemRow item={item('unseen')} savedLabel="未归类" {...handlers} />);
     expect(screen.getByRole('img', { name: '未看' })).toBeInTheDocument();
     rerender(<InboxItemRow item={item('seen')} savedLabel="未归类" {...handlers} />);

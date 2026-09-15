@@ -1,5 +1,6 @@
 /**
  * 阅读器嵌入模式：不沉浸、不碰全局顶栏、工具按钮与资料信息条落在自己的顶部工具行 / 文章 header 插槽。
+ * 整屏这边顺带守住「设置不再投顶栏」（批 A：收进承载页的「···」→ 阅读设置，面板本体受控渲染）。
  * 视图层用假 vm 测，EPUB 阅读区与 PDF / 文章渲染器一律 mock。Esc 链的用例在 hooks/__tests__/ReaderHooks.test.ts。
  */
 
@@ -88,10 +89,11 @@ describe('useReaderChrome 沉浸开关', () => {
 });
 
 describe('EpubReaderView', () => {
-  it('整屏：沉浸同步到全局顶栏、卸载复位；动作投进统一顶栏，不出工具行', () => {
+  it('整屏：沉浸同步到全局顶栏、卸载复位；顶栏只剩目录，设置不再投进去', () => {
     const view = render(<EpubReaderView vm={makeVm('epub', { immersive: true })} />);
     expect(useAppTopBarStore.getState().immersive).toBe(true);
-    expect(slot.querySelectorAll('button')).toHaveLength(2);
+    // 目录一枚；设置没有触发器（由「···」开）
+    expect(slot.querySelectorAll('button')).toHaveLength(1);
     expect(screen.queryByRole('toolbar')).toBeNull();
     view.unmount();
     expect(useAppTopBarStore.getState().immersive).toBe(false);
@@ -147,11 +149,18 @@ describe('NonEpubReaderView', () => {
     expect(onOpenFullScreen).toHaveBeenCalledOnce();
   });
 
-  it('整屏文章：设置照旧投进统一顶栏，没有工具行也没有 header', () => {
+  it('整屏文章：设置不投顶栏（收进承载页的「···」），没有工具行也没有 header', () => {
     render(<NonEpubReaderView vm={makeVm('article')} />);
     expect(screen.queryByRole('toolbar')).toBeNull();
-    expect(slot.querySelectorAll('button')).toHaveLength(1);
+    expect(slot.childElementCount).toBe(0);
     expect(screen.getByTestId('article')).toBeEmptyDOMElement();
+  });
+
+  it('整屏文章：设置面板受控，settingsOpen 为真就直接开着', () => {
+    render(<NonEpubReaderView vm={makeVm('article', { settingsOpen: true })} />);
+    // 面板开着 = 字体 / 字号那一组在屏幕上；没有任何触发器按钮
+    expect(screen.getByText('字体')).toBeInTheDocument();
+    expect(slot.childElementCount).toBe(0);
   });
 });
 

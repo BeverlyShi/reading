@@ -5,7 +5,6 @@ import { WikiPage } from './pages/WikiPage';
 import { QuestionsPage } from './pages/QuestionsPage';
 import { MaterialsPage } from './pages/MaterialsPage';
 import { InboxPage } from './pages/InboxPage';
-import { BookSpacePage } from './pages/BookSpacePage';
 import type { WikiPageNavigation } from './pages/WikiPage';
 import { OutputDocPage } from './pages/OutputDocPage';
 import { useNavigationStack } from './hooks/useNavigationStack';
@@ -39,10 +38,9 @@ type AppView =
   | { page: 'tab'; tab: TabKey }
   // 资料列表：未归类 / 全部资料（见 MaterialsPage）
   | { page: 'materials'; filter: 'unclassified' | 'all' }
-  // 资料文件夹：选中的 wiki 路径绑定根目录，阅读返回时保留选择。from = 从哪个资料列表进来（面包屑用）
-  | { page: 'bookSpace'; bookId: string; selectedRoot?: string | null; selectedRel?: string | null; from?: 'unclassified' | 'all' }
-  // 整屏阅读沿用导航栈，返回打开原文时所在的主题、资料列表或书籍空间。
-  | { page: 'reader'; bookId: string }
+  // 整屏阅读沿用导航栈，返回打开原文时所在的主题或资料列表。打开一份资料就是进这一屏。
+  // from = 从哪个资料列表进来（面包屑第二段用），缺省按这本书归没归主题兜底。
+  | { page: 'reader'; bookId: string; from?: 'unclassified' | 'all' }
   // 订阅条目：临时 Book 喂 ArticleReader，条目本身不在库里（见 FeedItemReaderPane）。
   | { page: 'feedItem'; itemId: string }
   // 订阅源管理：左栏「管理订阅源」压栈进来，仍是订阅那一屏（只换右栏内容）。
@@ -70,7 +68,8 @@ function App() {
   // 返回都回「来时那一屏」（评审决策 B）。
   const nav = useNavigationStack<AppView>({ page: 'tab', tab: 'questions' });
   const view = nav.current;
-  const bookSpaceNavigation = useRef<WikiPageNavigation>(null);
+  // 整屏阅读里的知识页标签也是可写的：离开前逐张 flush（存不下就拦住不走）
+  const readerNavigation = useRef<WikiPageNavigation>(null);
   const wikiRoot = useWikiStore(s => s.root);
   const immersive = useAppTopBarStore(s => s.immersive);
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
@@ -119,11 +118,12 @@ function App() {
     return 'questions';
   }, [nav.stack]);
 
-  // 原文与快速阅读入口 → 整屏阅读；资料列表里的主点击先进入书籍空间。
+  // 所有「打开一份资料」的入口都落到整屏阅读（没有单独的资料页）。
   // transcript 未转写完成时无正文可读，沿用旧内容库的提示，不进空阅读器。
   // 已经停在阅读屏时换书 = 横跳（replace，不入栈），返回仍回来时那一屏。
-  const openBookFromSidebar = useCallback(async (bookId: string) => {
-    if (view.page === 'bookSpace' && !await bookSpaceNavigation.current?.flush()) return;
+  // from = 从哪个资料列表进来（面包屑第二段用），不传就按这本书归没归主题兜底。
+  const openBookFromSidebar = useCallback(async (bookId: string, from?: 'unclassified' | 'all') => {
+    if (view.page === 'reader' && !(await readerNavigation.current?.flush() ?? true)) return;
     const book = useBookStore.getState().books.find(b => b.id === bookId);
     if (!book) return;
     // 点了就算读过（未读红点消失），即便转写没完成、这次进不去阅读器
@@ -132,7 +132,7 @@ function App() {
       toast('转写完成后即可阅读');
       return;
     }
-    const next = { page: 'reader', bookId } as const;
+    const next = { page: 'reader', bookId, from } as const;
     if (view.page === 'reader') nav.replace(next); else nav.push(next);
   }, [nav, view]);
 
@@ -175,7 +175,7 @@ function App() {
   // 正编辑着没保存就换文件：确认一次再丢（页面自己的返回按钮同款确认，见 WikiPage）。
   // 确认框走 confirmDialog（WKWebView 的 window.confirm 永远返回假，会把用户卡在页面里）。
   const openWikiPage = useCallback(async (rel: string) => {
-    if (view.page === 'bookSpace' && !await bookSpaceNavigation.current?.flush()) return;
+    if (view.page === 'reader' && !(await readerNavigation.current?.flush() ?? true)) return;
     if (view.page === 'wiki' || view.page === 'outputDoc') {
       if (view.rel === rel) return;
       if (useWikiStore.getState().dirty && !await confirmDialog('有未保存的修改，确定离开吗？')) return;
@@ -184,10 +184,10 @@ function App() {
     nav.push(isOutputRel(rel) ? { page: 'outputDoc', rel } : { page: 'wiki', rel });
   }, [nav, view]);
 
-  // 离开当前屏前的守门：书籍空间先把正文存掉，wiki / 输出页有未保存修改要确认一次。
+  // 离开当前屏前的守门：整屏阅读先把知识页标签的正文存掉，wiki / 输出页有未保存修改要确认一次。
   // 返回 false = 用户取消或保存失败，调用方什么都别做。
   const confirmLeave = useCallback(async (): Promise<boolean> => {
-    if (view.page === 'bookSpace' && !await bookSpaceNavigation.current?.flush()) return false;
+    if (view.page === 'reader' && !(await readerNavigation.current?.flush() ?? true)) return false;
     if ((view.page === 'wiki' || view.page === 'outputDoc')
       && useWikiStore.getState().dirty
       && !await confirmDialog('有未保存的修改，确定离开吗？')) return false;
@@ -213,10 +213,12 @@ function App() {
     nav.push(target);
   }, [nav, view, confirmLeave]);
 
-  // 阅读屏顶栏面包屑「全部资料」：同样是「跳到那一层」，阅读屏连同它上面的层一起离开。
-  const openAllMaterialsFromReader = useCallback(() => {
-    void jumpFromTopicsHome({ page: 'materials', filter: 'all' });
-  }, [jumpFromTopicsHome]);
+  // 阅读屏顶栏那枚返回钮：与页面里的 Esc 同一口径，先把知识页标签的正文存掉再弹栈。
+  const backFromReader = useCallback(() => {
+    void (async () => {
+      if ((await readerNavigation.current?.flush()) ?? true) nav.back();
+    })();
+  }, [nav]);
   // 稳定引用：书库把它当 prop 收下（每渲染换一个新函数会让下游 effect 反复重跑）
   const openImport = useCallback(() => {
     setImportTopic(null);
@@ -282,8 +284,10 @@ function App() {
             <AppTopBar
               scene="reader"
               bookId={view.bookId}
-              onBack={nav.back}
-              onOpenAllMaterials={openAllMaterialsFromReader}
+              from={view.from}
+              onBack={backFromReader}
+              onOpenTopicsHome={() => void resetToTab('questions')}
+              onOpenMaterials={filter => void jumpFromTopicsHome({ page: 'materials', filter })}
             />
           )}
           <div id="app-page-panel" className="flex-1 min-h-0 overflow-hidden">
@@ -291,10 +295,7 @@ function App() {
               <QuestionsPage
                 onOpenPage={rel => void openWikiPage(rel)}
                 onOpenMaterials={filter => void jumpFromTopicsHome({ page: 'materials', filter })}
-                onOpenBookSpace={(bookId, from) => {
-                  useBookStore.getState().markOpened(bookId);
-                  nav.push({ page: 'bookSpace', bookId, from });
-                }}
+                onOpenBook={(bookId, from) => void openBookFromSidebar(bookId, from)}
                 onImport={openImport}
               />
             )}
@@ -304,11 +305,7 @@ function App() {
                 filter={view.filter}
                 onChangeFilter={filter => nav.replace({ page: 'materials', filter })}
                 onOpenTopicsHome={() => void resetToTab('questions')}
-                onOpenBookSpace={(bookId, from) => {
-                  useBookStore.getState().markOpened(bookId);
-                  nav.push({ page: 'bookSpace', bookId, from });
-                }}
-                onOpenBook={openBookFromSidebar}
+                onOpenBook={(bookId, from) => void openBookFromSidebar(bookId, from)}
                 onOpenPage={rel => void openWikiPage(rel)}
                 onImport={openImport}
               />
@@ -322,40 +319,21 @@ function App() {
                   onOpenItem={openFeedItem}
                   onOpenManager={openFeedManager}
                   onOpenInbox={openInboxRoot}
-                  onOpenBookSpace={bookId => {
-                    useBookStore.getState().markOpened(bookId);
-                    nav.push({ page: 'bookSpace', bookId });
-                  }}
+                  onOpenBook={bookId => void openBookFromSidebar(bookId)}
                   onOpenSavedBook={openSavedFeedBook}
                 />
               </div>
-            )}
-            {view.page === 'bookSpace' && (
-              <BookSpacePage
-                key={`${wikiRoot}:${view.bookId}`}
-                bookId={view.bookId}
-                from={view.from}
-                selectedRel={view.selectedRoot === wikiRoot ? view.selectedRel : undefined}
-                onSelectPage={selectedRel => nav.replace({ ...view, selectedRoot: wikiRoot, selectedRel })}
-                navigationRef={bookSpaceNavigation}
-                onBack={nav.back}
-                onOpenTopicsHome={() => void resetToTab('questions')}
-                onOpenMaterials={filter => void jumpFromTopicsHome({ page: 'materials', filter })}
-                onOpenBook={openBookFromSidebar}
-                onOpenPage={rel => void openWikiPage(rel)}
-                onOpenBookSpace={bookId => {
-                  useBookStore.getState().markOpened(bookId);
-                  nav.push({ page: 'bookSpace', bookId, from: view.from });
-                }}
-                onDeleted={() => void jumpFromTopicsHome({ page: 'materials', filter: 'all' })}
-              />
             )}
             {/* 知识库改造 · 批0a：整屏阅读。key 跟随 bookId，换书整页重挂 */}
             {view.page === 'reader' && (
               <FullScreenReaderPage
                 key={view.bookId}
                 bookId={view.bookId}
+                navigationRef={readerNavigation}
                 onOpenPage={rel => void openWikiPage(rel)}
+                // 阅读屏里换书沿用同一段面包屑（从哪个资料列表进来的就还写哪一档）
+                onOpenBook={id => void openBookFromSidebar(id, view.from)}
+                onDeleted={() => void jumpFromTopicsHome({ page: 'materials', filter: 'all' })}
                 onBack={nav.back}
               />
             )}
@@ -368,10 +346,6 @@ function App() {
                 onOpenTopicsRoot={() => nav.reset({ page: 'tab', tab: 'questions' })}
                 onOpenPage={rel => void openWikiPage(rel)}
                 onOpenBook={openBookFromSidebar}
-                onOpenBookSpace={bookId => {
-                  useBookStore.getState().markOpened(bookId);
-                  nav.push({ page: 'bookSpace', bookId });
-                }}
                 onRenamed={next => nav.replace({ page: 'wiki', rel: next })}
                 onImport={folderId => openImportForTopic(view.rel, folderId)}
                 importEvent={topicImports.find(item => item.root === wikiRoot && item.rel === view.rel)}

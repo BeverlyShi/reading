@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import type { CanvasScope } from '@/services/canvasService';
 import type { ReaderEmbedded, ReaderShell } from '@/types/reader';
@@ -11,6 +12,9 @@ import { NonEpubReaderView } from './components/NonEpubReaderView';
  * 两种装法，尺寸一律撑满父容器（h-full）：
  * - 整屏：FullScreenReaderPage 渲染，顶栏（面包屑 / 返回钮）归 App 那条统一顶栏，本组件只认外壳给的「怎么离开」。
  * - 嵌入（传 embedded）：装在主题工作区的标签里。不沉浸、Esc 不离开，工具按钮与资料信息条在自己的顶部工具行。
+ *
+ * 整屏时设置面板没有自己的入口（顶栏不再投设置图标），开关交给外壳的 settingsRef——
+ * 承载页的「···」菜单点「阅读设置」就是调它。
  */
 export function ReaderPage(props: {
   bookId: string;
@@ -28,6 +32,15 @@ export function ReaderPage(props: {
   onLocated?: () => void;
 }) {
   const vm = useReaderPage(props);
+
+  // 整屏时把「打开设置」挂给外壳：面板本体照旧在各视图里渲染（受控，没有触发器）
+  const settingsRef = props.shell.settingsRef;
+  const { embedded, setSettingsOpen } = vm;
+  useEffect(() => {
+    if (!settingsRef || embedded) return;
+    settingsRef.current = { open: () => setSettingsOpen(true) };
+    return () => { settingsRef.current = null; };
+  }, [settingsRef, embedded, setSettingsOpen]);
 
   // ── Edge cases ────────────────────────────────────────────────────────────
   if (vm.bookMissing) {

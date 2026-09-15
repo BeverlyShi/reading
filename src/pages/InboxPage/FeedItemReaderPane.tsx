@@ -97,7 +97,7 @@ function ItemHeader({ title, sourceTitle, publishedAt, contentHtml }: {
   );
 }
 
-export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenInbox, onOpenBookSpace, onOpenSavedBook }: {
+export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenInbox, onOpenBook, onOpenSavedBook }: {
   itemId: string;
   /** 上一篇 / 下一篇：列表里紧邻的两条，到头为 null（按钮禁用）。 */
   prevId: string | null;
@@ -106,8 +106,8 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
   onOpenItem: (itemId: string) => void;
   /** 回列表；带 feedId 时顺便把左栏切到那个源（面包屑中间那一段）。 */
   onOpenInbox: (feedId?: string) => void;
-  /** 「已收录到 X」标签：打开这份资料的资料页。 */
-  onOpenBookSpace: (bookId: string) => void;
+  /** 「已收录到 X」标签：整屏阅读这份资料。 */
+  onOpenBook: (bookId: string) => void;
   /** 一划即收之后原地换成资料阅读器。 */
   onOpenSavedBook: (bookId: string) => void;
 }) {
@@ -316,7 +316,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
         {saved ? (
           <SavedTag
             label={savedLabel(item.savedBookId)}
-            onOpen={item.savedBookId ? () => onOpenBookSpace(item.savedBookId!) : undefined}
+            onOpen={item.savedBookId ? () => onOpenBook(item.savedBookId!) : undefined}
           />
         ) : (
           <CollectSplitButton

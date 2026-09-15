@@ -2,7 +2,7 @@
  * InboxItemRow — 条目列表里的一行（照原型 feeds.js 的 `.fitem`）。
  *
  * 类型色块 + 标题 + 「来源 · 时间」，未看的在色块左边的留白里亮一个蓝点（绝对定位，看过之后标题不跳）；右边按状态：还没收的给「收录 ⌄」分裂按钮，已收录的给
- * 「✓ 已收录到 X」（点了去资料页），已忽略的整行淡出但不消失，免得用户点错了找不回来。
+ * 「✓ 已收录到 X」（点了整屏阅读），已忽略的整行淡出但不消失，免得用户点错了找不回来。
  * 整行可点，点进正文；右边的控件自己拦住点击，不会顺带开正文。
  */
 import { Badge } from '@/components/ui/badge';
@@ -57,7 +57,7 @@ const REVEAL_ON_HOVER = cn(
   '[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100',
 );
 
-export function InboxItemRow({ item, feed, savedLabel, busy, onOpen, onCollect, onCollectTo, onOpenBookSpace }: {
+export function InboxItemRow({ item, feed, savedLabel, busy, onOpen, onCollect, onCollectTo, onOpenBook }: {
   item: FeedItem;
   feed?: Feed;
   /** 已收录的去向（「未归类」/「「主题」」/「「主题」等 N 个主题」） */
@@ -67,7 +67,7 @@ export function InboxItemRow({ item, feed, savedLabel, busy, onOpen, onCollect, 
   onOpen: (itemId: string) => void;
   onCollect: (itemId: string) => void;
   onCollectTo: (itemId: string) => void;
-  onOpenBookSpace: (bookId: string) => void;
+  onOpenBook: (bookId: string) => void;
 }) {
   const savedBookId = item.status === 'saved' ? item.savedBookId : null;
   return (
@@ -96,7 +96,7 @@ export function InboxItemRow({ item, feed, savedLabel, busy, onOpen, onCollect, 
         </span>
       </button>
       {item.status === 'saved' ? (
-        <SavedTag label={savedLabel} onOpen={savedBookId ? () => onOpenBookSpace(savedBookId) : undefined} />
+        <SavedTag label={savedLabel} onOpen={savedBookId ? () => onOpenBook(savedBookId) : undefined} />
       ) : item.status === 'ignored' ? (
         <Badge variant="outline" className="shrink-0 font-normal text-muted-foreground">已忽略</Badge>
       ) : (

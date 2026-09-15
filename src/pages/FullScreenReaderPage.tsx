@@ -6,6 +6,11 @@
  * 标签能拖着换位置，拖到内容区左右缘就分成两栏，接的是主题工作台那一套（useTabDrag + 投放高亮）；
  * 单栏铺满，一分栏两栏就各自成卡片、中间留出间距，与主题页的栏区一致。
  *
+ * 资料页的能力都并进来了（资料页退役，批 A）：顶栏右侧动作区投「所在主题」chip + 放进主题 + 「···」
+ * （阅读设置 / 放进主题 / 复制 ID / 删除资料）；左栏带自建入口（写一篇内容总结、概念 / 实体的「＋」）；
+ * 知识页标签是可写的 WikiDocCard，不再是只读预览，所以离开这一屏前要把各张卡片的正文 flush 掉
+ * （navigationRef 交给 App，返回 / 横跳前调；存不下就拦住不走）。
+ *
  * **正文那棵子树始终挂载、且在 DOM 里永远待在原地**：EPUB / PDF 重挂会丢阅读位置、重新分页，
  * 而 `<iframe>` 只要在 DOM 树里被挪一下位置就会重新加载。所以分栏时不按 `state.panes` 的数组
  * 顺序铺 DOM——含正文的那一栏恒排第一，左右只用 CSS `order` 表达（状态机里 panes 的顺序仍是
@@ -20,52 +25,108 @@
  * 面包屑由 App 的统一顶栏按导航状态算；本页把返回动作交给 ReaderShell。
  */
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
+import { createPortal } from 'react-dom';
+import { FolderPlus } from 'lucide-react';
+import { toast } from 'sonner';
 import { ReaderPage } from '@/pages/ReaderPage';
 import { TranscriptReaderPage } from '@/pages/TranscriptReaderPage';
 import { ReaderKnowledgePanel } from '@/components/wiki/ReaderKnowledgePanel';
 import { ReaderSidePanel, loadSideCollapsed, saveSideCollapsed } from '@/components/wiki/ReaderSidePanel';
-import { PeekColumn } from '@/components/wiki/PeekColumn';
+import { WikiDocCard } from '@/components/wiki/WikiDocCard';
+import { useBookKnowledgeActions } from '@/components/wiki/useBookKnowledgeActions';
 import { TabStrip } from '@/components/wiki/TabStrip';
 import { usePageTabs } from '@/components/wiki/usePageTabs';
 import { useTabDrag, type TabDropTarget } from '@/components/wiki/useTabDrag';
 import { findTab, focusedTab, type Pane, type PageTab, type PaneId } from '@/components/wiki/pageTabs';
 import type { PeekOpenOptions } from '@/components/wiki/peekContext';
+import { Button } from '@/components/ui/button';
+import { AssignTopicsDialog } from '@/components/topics/AssignTopicsDialog';
+import { NewKnowledgeDialog } from '@/components/topics/NewKnowledgeDialog';
+import { StatusDot, truncateTitle } from '@/components/topics/topicVisuals';
+import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialog';
+import { BTN_SM_QUIET, MaterialMenu } from '@/components/materials/MaterialActions';
 import { buildNameIndex } from '@/services/wiki/pageView';
-import { pageTypeOf } from '@/services/wiki/wikiIndex';
+import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
+import type { QuestionStatus } from '@/services/wiki/frontmatter';
+import type { WikiPage as WikiIndexPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
-import { useWikiIndex } from '@/stores/wikiIndexStore';
+import { useWikiIndex, useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { useWikiStore } from '@/stores/wikiStore';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { useBookStore } from '@/stores/bookStore';
-import type { ReaderShell } from '@/types/reader';
+import type { ReaderSettingsHandle, ReaderShell } from '@/types/reader';
+import { CHIP, CHIP_LINK } from './MaterialsPage';
+import type { WikiPageNavigation } from './WikiPage';
 
-/**
- * 阅读区里开一页是不是只读：按页面类型判，不是一刀切。
- * 摘录页是用户自己的笔记，在哪儿点开都该能直接改（主题工作区的资料栏本来就不带只读）；
- * 内容总结等非共享页维持只读预览，概念 / 实体仍由卡片上的「编辑」按钮切成可写。
- */
-function readOnlyFor(rel: string): boolean {
-  return pageTypeOf(rel) !== 'excerpt';
-}
+/** 顶栏那一排主题 chip 最多显示几个，多出来的折成「+N」 */
+const TOPIC_CHIP_LIMIT = 2;
+
+/** 有设置面板的格式：其余（PDF / 纯文本 / 转写稿）不出「阅读设置」 */
+const HAS_SETTINGS = new Set(['epub', 'article']);
 
 /** DOM 里的排位：含正文的那一栏恒是第一个，另一栏第二——与它们的左右位置无关 */
 function paneRank(pane: Pane): number {
   return pane.tabs.some(tab => tab.main) ? 0 : 1;
 }
 
-export function FullScreenReaderPage({ bookId, onBack, onOpenPage }: {
+export function FullScreenReaderPage({ bookId, onBack, onOpenPage, onOpenBook, onDeleted, navigationRef }: {
   bookId: string;
   onBack: () => void;
   onOpenPage: (rel: string) => void;
+  /** 别的资料：卡片里的资料 chip、「看原文」都跳去读那一本 */
+  onOpenBook: (bookId: string) => void;
+  /** 资料删掉之后（回资料列表） */
+  onDeleted: () => void;
+  navigationRef?: Ref<WikiPageNavigation>;
 }) {
   const book = useBookStore(s => s.books.find(b => b.id === bookId));
-  const { index } = useWikiIndex();
+  const { index, loading } = useWikiIndex();
+  const indexError = useWikiIndexStore(s => s.error);
+  const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
+  const root = useWikiStore(s => s.root);
   const immersive = useAppTopBarStore(s => s.immersive);
+  const topBarSlot = useAppTopBarStore(s => s.actionsSlot);
   const names = useMemo(() => buildNameIndex(index), [index]);
   const [collapsed, setCollapsed] = useState(loadSideCollapsed);
+  const [assigning, setAssigning] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  /** 阅读设置面板的遥控器：「···」→ 阅读设置调它（面板本体在阅读器里受控渲染） */
+  const settingsRef = useRef<ReaderSettingsHandle | null>(null);
 
-  // 整屏阅读的外壳能力：返回钮（顶栏那枚归 App）与 Esc 共用同一个动作
-  const shell = useMemo<ReaderShell>(() => ({ onClose: onBack }), [onBack]);
+  // 挂着的知识页卡片：离开这一屏前逐张 flush。键是标签 id，卡片卸载时自己摘掉
+  const docRefs = useRef(new Map<string, WikiPageNavigation>());
+  const docRefSetters = useRef(new Map<string, (node: WikiPageNavigation | null) => void>());
+  /** 每个标签一个稳定的 ref 回调：每渲染换一个新函数会让卡片反复收到 null → node */
+  const docRefFor = (tabId: string) => {
+    let setter = docRefSetters.current.get(tabId);
+    if (!setter) {
+      setter = node => {
+        if (node) docRefs.current.set(tabId, node);
+        else docRefs.current.delete(tabId);
+      };
+      docRefSetters.current.set(tabId, setter);
+    }
+    return setter;
+  };
+
+  /** 离开前把各张卡片的正文存掉；任一张存不下就拦住 */
+  const flush = useCallback(async () => {
+    for (const doc of docRefs.current.values()) {
+      if (!await doc.flush()) {
+        toast.error('正文保存失败，请重试后离开');
+        return false;
+      }
+    }
+    return true;
+  }, []);
+  useImperativeHandle(navigationRef, () => ({ flush }), [flush]);
+  /** 离开这一屏的动作都先存正文 */
+  const leave = useCallback(async (go: () => void) => { if (await flush()) go(); }, [flush]);
+
+  // 整屏阅读的外壳能力：返回钮（顶栏那枚归 App）与 Esc 共用同一个动作；设置面板的遥控器一并交出去
+  const closeReader = useCallback(() => { void leave(onBack); }, [leave, onBack]);
+  const shell = useMemo<ReaderShell>(() => ({ onClose: closeReader, settingsRef }), [closeReader]);
 
   // 正文不是 wiki 页，拿一个哨兵 rel 占 main 标签那一格
   const bookRel = `book:${bookId}`;
@@ -74,6 +135,36 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage }: {
   const tabs = usePageTabs(bookRel, { storageKey: `readerTabs:${bookId}`, pageExists });
   const { state, dispatch } = tabs;
   const openRels = new Set(state.panes.flatMap(pane => pane.tabs.filter(tab => !tab.main).map(tab => tab.rel)));
+
+  const topics = useMemo(() => (buildBookTopicIndex(index).get(bookId) ?? [])
+    .map(rel => index.byRel.get(rel))
+    .filter((page): page is WikiIndexPage => page !== undefined), [index, bookId]);
+  const ready = !!root && indexedRoot === root && !loading && !indexError;
+
+  /** 切到正文那个标签：同一本书的「看原文」不开新标签，回 main 就行 */
+  const focusMain = useCallback(() => {
+    for (const pane of state.panes) {
+      const main = pane.tabs.find(tab => tab.main);
+      if (!main) continue;
+      dispatch({ type: 'activate', pane: pane.id, tabId: main.id });
+      dispatch({ type: 'focusPane', pane: pane.id });
+      return;
+    }
+  }, [state, dispatch]);
+
+  // 自建内容总结 / 概念 / 实体：建好就开成标签并直接进编辑态，撤销时先把那个标签关掉再删文件
+  const openCreated = useCallback((rel: string, opts?: { editing?: boolean }) => {
+    tabs.openPeek(rel, { editing: opts?.editing });
+  }, [tabs]);
+  const undoCreated = useCallback((rel: string) => { dispatch({ type: 'closeRel', rel }); }, [dispatch]);
+  const create = useBookKnowledgeActions({
+    bookId,
+    bookTitle: book?.title ?? '',
+    ready,
+    flush,
+    onOpen: openCreated,
+    onUndo: undoCreated,
+  });
 
   // 松手才动状态：落在标签条上是排序/移栏，落在内容区左右缘是分屏
   const onTabDrop = useCallback((tabId: string, target: TabDropTarget) => {
@@ -87,10 +178,10 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage }: {
     saveSideCollapsed(value);
   };
 
-  /** 知识页正文里点了 wiki 链接：钉住的开新标签，没钉住的在本标签内换页；只读与否按目标页的类型来 */
+  /** 知识页正文里点了 wiki 链接：钉住的开新标签，没钉住的在本标签内换页；只读性跟着所在标签走 */
   function openFrom(tab: PageTab, paneId: PaneId, rel: string, opts?: PeekOpenOptions) {
     if (opts?.background || tab.pinned) {
-      dispatch({ type: 'open', rel, readOnly: readOnlyFor(rel), blockId: opts?.blockId, background: opts?.background, pane: paneId });
+      dispatch({ type: 'open', rel, readOnly: tab.readOnly, blockId: opts?.blockId, background: opts?.background, pane: paneId });
     } else {
       dispatch({ type: 'navigate', tabId: tab.id, rel, blockId: opts?.blockId });
     }
@@ -112,12 +203,63 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage }: {
     ? <TranscriptReaderPage key={bookId} bookId={bookId} />
     : <ReaderPage key={bookId} bookId={bookId} shell={shell} active={readerActive} />;
 
-  // 窄屏：退回正文 + 右侧相关知识栏的老版面
+  // 顶栏右侧动作区：所在主题 chip（多出的折成「+N」）+ 放进主题 + 「···」。
+  // EPUB 的目录按钮也投在这块 slot 里，order 保证这一组恒排在它后面（portal 的先后不由渲染顺序保证）。
+  const shownTopics = topics.slice(0, TOPIC_CHIP_LIMIT);
+  const restTopics = topics.length - shownTopics.length;
+  const topBarActions = book && topBarSlot && createPortal(
+    <div className="order-2 flex items-center gap-2">
+      <div aria-label="所在主题" role="group" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        所在主题：
+        {topics.length > 0 ? shownTopics.map(page => (
+          <button key={page.rel} type="button" title={page.title} onClick={() => void leave(() => onOpenPage(page.rel))} className={CHIP_LINK}>
+            <StatusDot status={page.status as QuestionStatus} />
+            <span className="truncate">{truncateTitle(page.title, 12)}</span>
+          </button>
+        )) : <span className={CHIP}>未归类</span>}
+        {restTopics > 0 && (
+          <button type="button" title="查看全部所在主题" onClick={() => setAssigning(true)} className={CHIP_LINK}>+{restTopics}</button>
+        )}
+      </div>
+      <Button variant="ghost" className={BTN_SM_QUIET} onClick={() => setAssigning(true)}>
+        <FolderPlus className="size-[13px]" />放进主题
+      </Button>
+      <MaterialMenu
+        bookId={book.id}
+        title={book.title}
+        onOpenSettings={HAS_SETTINGS.has(book.format) ? () => settingsRef.current?.open() : undefined}
+        onAssign={() => setAssigning(true)}
+        onDelete={() => setDeleting(true)}
+      />
+    </div>,
+    topBarSlot,
+  );
+
+  const dialogs = book && (
+    <>
+      <AssignTopicsDialog bookIds={assigning ? [book.id] : null} onOpenChange={setAssigning} />
+      <NewKnowledgeDialog
+        target={create.newKind ? { kind: create.newKind, bookId: book.id, bookTitle: book.title } : null}
+        index={index}
+        extraTitles={create.extraTitles}
+        busy={create.busy}
+        onCancel={() => create.setNewKind(null)}
+        onCreate={name => void create.createKnowledge(name)}
+        onAttach={rel => void create.attachKnowledge(rel)}
+        onOpen={rel => { create.setNewKind(null); tabs.openPeek(rel); }}
+      />
+      <DeleteMaterialDialog book={deleting ? book : null} onOpenChange={setDeleting} onDeleted={onDeleted} />
+    </>
+  );
+
+  // 窄屏：退回正文 + 右侧相关知识栏的老版面（自建入口不给，见批 A 方案）
   if (!tabs.enabled) {
     return (
       <div className="relative flex h-full min-w-0 bg-background">
+        {topBarActions}
         <div className="min-w-0 flex-1">{reader}</div>
         <ReaderKnowledgePanel key={bookId} bookId={bookId} onOpenPage={onOpenPage} />
+        {dialogs}
       </div>
     );
   }
@@ -129,14 +271,17 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage }: {
 
   return (
     <div className="flex h-full min-w-0 bg-background">
+      {topBarActions}
       {!immersive && (
         <ReaderSidePanel
           key={bookId}
           bookId={bookId}
           collapsed={collapsed}
           onCollapsedChange={changeCollapsed}
-          onOpenPage={rel => tabs.openPeek(rel, { readOnly: readOnlyFor(rel) })}
+          onOpenPage={rel => tabs.openPeek(rel)}
           openRels={openRels}
+          onCreateSummary={root ? () => void create.createSummary() : undefined}
+          onNewKnowledge={root ? create.setNewKind : undefined}
         />
       )}
       {/* 单栏时铺满：不分栏是阅读的主场景，没必要为了跟主题页长得一样去挤正文宽度。
@@ -212,16 +357,33 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage }: {
                 {pane.tabs.map(tab => (
                   <div key={tab.id} hidden={tab.id !== activeId} className="h-full">
                     {tab.main ? reader : (
-                      <PeekColumn
+                      <WikiDocCard
+                        navigationRef={docRefFor(tab.id)}
                         rel={tab.rel}
                         page={index.byRel.get(tab.rel)}
+                        index={index}
                         names={names}
-                        readOnly={readOnlyFor(tab.rel)}
+                        active={tab.id === pane.activeId}
+                        readOnly={tab.readOnly}
+                        onFocusIn={() => dispatch({ type: 'focusPane', pane: pane.id })}
+                        onOpenPeek={(target, opts) => openFrom(tab, pane.id, target, opts)}
+                        onOpenBook={id => void leave(() => onOpenBook(id))}
+                        onOpenOriginal={id => { if (id === bookId) focusMain(); else void leave(() => onOpenBook(id)); }}
+                        onOpenTopic={rel => void leave(() => onOpenPage(rel))}
+                        onOpenMaterial={id => {
+                          if (id !== bookId) { void leave(() => onOpenBook(id)); return; }
+                          // 本资料：有内容总结就开内容总结，没有就回正文
+                          const source = index.bookIdToSources.get(id)?.find(rel => index.byRel.has(rel));
+                          if (source) tabs.openPeek(source); else focusMain();
+                        }}
+                        // 摘录页跳回的位置可能只是原文里的 CFI（没有 blockId），那种锚点不归卡片认
                         locate={state.anchor?.rel === tab.rel && state.anchor.blockId
                           ? { blockId: state.anchor.blockId, seq: state.anchor.seq }
                           : undefined}
                         onLocated={() => dispatch({ type: 'clearAnchor' })}
-                        onOpenPeek={(target, opts) => openFrom(tab, pane.id, target, opts)}
+                        startEditing={!!tab.startEditing}
+                        focusTitle={!!tab.focusTitle}
+                        onStartedEditing={() => dispatch({ type: 'clearStartEditing', tabId: tab.id })}
                       />
                     )}
                   </div>
@@ -231,6 +393,7 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage }: {
           );
         })}
       </div>
+      {dialogs}
     </div>
   );
 }

@@ -3,14 +3,15 @@ import { createPortal } from 'react-dom';
 import { TocPanel } from '@/components/TocPanel';
 import { BookInfoBar } from '@/components/materials/BookInfoBar';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
-import { EpubTopBarActions } from './EpubTopBarActions';
+import { EpubSettingsSheet, EpubTopBarActions } from './EpubTopBarActions';
 import { EpubReaderArea } from './EpubReaderArea';
 import { EmbeddedToolbar } from './EmbeddedToolbar';
 import type { ReaderViewProps } from '../viewTypes';
 
 /**
  * EPUB 外壳：装配目录浮层与阅读区。
- * 整屏时顶栏是 App 那条常驻的，本视图只往它右侧投放动作；嵌入时动作与信息条都在自己的顶部工具行里。
+ * 整屏时顶栏是 App 那条常驻的，本视图只往它右侧投放目录按钮，设置面板在本视图里受控渲染
+ * （入口在承载页的「···」→ 阅读设置）；嵌入时动作与信息条都在自己的顶部工具行里。
  */
 export function EpubReaderView({ vm }: ReaderViewProps) {
   const { book, themeBg, themeFg, embedded } = vm;
@@ -52,8 +53,12 @@ export function EpubReaderView({ vm }: ReaderViewProps) {
           onOpenFullScreen={vm.openFullScreen}
         />
       ) : (
-        // 顶栏动作：目录 + 设置，投进 App 统一顶栏的动作区
-        topBarSlot && createPortal(<EpubTopBarActions vm={vm} />, topBarSlot)
+        <>
+          {/* 顶栏动作：只投目录，投进 App 统一顶栏的动作区 */}
+          {topBarSlot && createPortal(<EpubTopBarActions vm={vm} />, topBarSlot)}
+          {/* 设置面板本体：没有触发器，由承载页的「···」经 shell.settingsRef 打开 */}
+          <EpubSettingsSheet vm={vm} />
+        </>
       )}
 
       {/* TOC 悬浮面板：贴顶 popover，跟着 ≡ 按钮落在右上角（嵌入时落在下面正文区的右上角） */}

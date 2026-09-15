@@ -1,3 +1,5 @@
+import type { RefObject } from 'react';
+
 export interface ReaderHandle {
   /** 跳到某个位置；跳成了返回 true，位置不认或目标还没渲染出来返回 false（调用方可以过一会儿再试） */
   jumpTo(position: string): Promise<boolean>;
@@ -35,6 +37,11 @@ export function formatParaPosition(para: number): string {
   return `para:${para}`;
 }
 
+/** 阅读设置面板的遥控器：整屏阅读把它挂进外壳，「···」菜单里的「阅读设置」照它开面板 */
+export interface ReaderSettingsHandle {
+  open: () => void;
+}
+
 /**
  * 阅读器外壳能力——ReaderPage 与 TranscriptReaderPage 同款。
  * 顶栏（面包屑 / 返回钮 / 红绿灯让位）已收归 App 的统一顶栏（见 AppTopBar），
@@ -43,6 +50,11 @@ export function formatParaPosition(para: number): string {
 export interface ReaderShell {
   /** 返回来时那一屏 */
   onClose: () => void;
+  /**
+   * 整屏阅读的设置面板遥控器：阅读器整屏时不再往顶栏投设置图标，改由承载页的「···」菜单开，
+   * 所以得把「打开设置」交出去。嵌入模式不用（设置按钮就在自己的工具行里）。
+   */
+  settingsRef?: RefObject<ReaderSettingsHandle | null>;
 }
 
 /**
