@@ -95,6 +95,8 @@ export function useEpub(
    *  during page renders and annotation writes, so it should only close
    *  the translation bubble — not the source-quote bubble. */
   onSelectionCleared?: () => void,
+  /** 这本书的 id：复制原文时剪贴板要带的出处（见 lib/readerCopy） */
+  bookId?: string,
 ): UseEpubResult {
   const containerRef   = useRef<HTMLDivElement>(null);
   const renditionRef   = useRef<any>(null);
@@ -114,6 +116,8 @@ export function useEpub(
   onMouseMoveRef.current = onIframeMouseMove;
   const onSelectedRef = useRef(onSelected);
   onSelectedRef.current = onSelected;
+  const bookIdRef = useRef(bookId);
+  bookIdRef.current = bookId;
   const onCenterClickRef = useRef(onCenterClick);
   onCenterClickRef.current = onCenterClick;
   const onBlankClickRef = useRef(onBlankClick);
@@ -328,6 +332,7 @@ export function useEpub(
               onSelectedRef,
               onSelectionClearedRef,
               isCancelled: () => cancelled,
+              bookIdRef,
             });
             selectionArbiter = handle.arbiter;
             selectionListenerCleanup = handle.cleanup;

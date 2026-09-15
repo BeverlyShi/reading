@@ -31,7 +31,7 @@ describe('正文里的书链接', () => {
 
   it('不带别名的书角标：画成角标而不是裸文本，点了连位置一起交出去', async () => {
     const onOpenBook = renderBody(`原文一段 [[book:b1?pos=${encodeURIComponent(POSITION)}]]`);
-    const mark = await waitFor(() => screen.getByTitle('原文 · 跳到摘录位置'));
+    const mark = await waitFor(() => screen.getByTitle('原文 · 跳到原文位置'));
     expect(mark.tagName).toBe('SUP');
     expect(screen.queryByText(/\[\[book:/)).not.toBeInTheDocument();
     mark.click();

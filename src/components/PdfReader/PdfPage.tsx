@@ -4,6 +4,7 @@ import { TextLayer } from 'pdfjs-dist';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { SelectionParams } from '@/types/translation';
 import { toContainerCoords } from '@/lib/selectionCoords';
+import { writeSelectionAsBookRef } from '@/lib/readerCopy';
 
 interface PdfPageProps {
   pageNum: number;
@@ -12,6 +13,8 @@ interface PdfPageProps {
   shouldRender: boolean;
   onVisible: (pageNum: number) => void;
   onSelect?: (params: SelectionParams) => void;
+  /** 复制原文时剪贴板要带的出处是哪本书；不给就走浏览器默认复制 */
+  bookId?: string;
   /**
    * PdfReader 的根滚动元素。选区坐标要换算到它（= 阅读区 relative 容器）的坐标系，
    * 不能拿单页 wrapper 当基准——每页各有一个，而且会随滚动上下移动。
@@ -19,7 +22,7 @@ interface PdfPageProps {
   rootRef?: RefObject<HTMLDivElement | null>;
 }
 
-export function PdfPage({ pageNum, pdfDoc, scale, shouldRender, onVisible, onSelect, rootRef }: PdfPageProps) {
+export function PdfPage({ pageNum, pdfDoc, scale, shouldRender, onVisible, onSelect, bookId, rootRef }: PdfPageProps) {
   const wrapperRef   = useRef<HTMLDivElement>(null);
   const canvasRef    = useRef<HTMLCanvasElement>(null);
   const textDivRef   = useRef<HTMLDivElement>(null);
@@ -111,6 +114,13 @@ export function PdfPage({ pageNum, pdfDoc, scale, shouldRender, onVisible, onSel
     });
   };
 
+  // 复制原文：整个选区当一段，位置只到页（跨页选区记起始页——文字层每页一个，事件就在它上）
+  const handleCopy = (event: React.ClipboardEvent) => {
+    if (writeSelectionAsBookRef(event.clipboardData, window.getSelection(), bookId, `page:${pageNum}`)) {
+      event.preventDefault();
+    }
+  };
+
   const minH = dims.h > 0 ? dims.h : 800;
 
   return (
@@ -125,6 +135,7 @@ export function PdfPage({ pageNum, pdfDoc, scale, shouldRender, onVisible, onSel
         ref={textDivRef}
         className="textLayer absolute inset-0"
         onMouseUp={handleMouseUp}
+        onCopy={handleCopy}
       />
     </div>
   );

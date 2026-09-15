@@ -1,12 +1,18 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Editor } from '@tiptap/react';
-import { REF_CLIPBOARD_MIME, decodeRefPayload } from '@/services/wiki/refClipboard';
+import { REF_CLIPBOARD_MIME, decodeRefPayload, isBookRefPayload, type RefPayload } from '@/services/wiki/refClipboard';
 import { markdownToDoc } from '@/services/wiki/markdownRoundtrip';
 import { findBlockIndex, findBlockText } from '@/services/wiki/blockIds';
 import { serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { WikiEditor } from '../WikiEditor';
 import { openEditorsFor } from '../citeSource';
+
+/** 这个文件复制的全是 wiki 页，解出来的一律是页出处那一份（书出处由 refClipboard 的单测钉） */
+function decodePayload(data: Pick<DataTransfer, 'getData'>): RefPayload | null {
+  const payload = decodeRefPayload(data.getData(REF_CLIPBOARD_MIME));
+  return payload && !isBookRefPayload(payload) ? payload : null;
+}
 
 /** wiki 根目录：只读页复制要往磁盘写块 id 时才用得上，逐个用例现设 */
 const root = vi.hoisted(() => ({ current: null as string | null }));
@@ -105,7 +111,7 @@ describe('跨页面复制携带出处', () => {
     // 整段与句内一小句粘出来的形状一样：复制的粒度不该决定粘贴的形态
     for (const text of [SOURCE_TEXT, '复制这段文字']) {
       const data = copyFrom(source.editor, text);
-      const payload = decodeRefPayload(data.getData(REF_CLIPBOARD_MIME))!;
+      const payload = decodePayload(data)!;
       const blockId = source.editor.getJSON().content![0].attrs!.blockId;
       expect(payload).toMatchObject({ rel, blocks: [{ blockId, text: SOURCE_TEXT }] });
       expect(native ? source.onDocumentChange : source.onChange).toHaveBeenCalled();
@@ -183,7 +189,7 @@ describe('跨页面复制携带出处', () => {
     const source = renderReadOnly('sources/只读素材.md', SOURCE_TEXT);
     const data = copyFrom(source.editor, '复制这段文字');
 
-    const payload = decodeRefPayload(data.getData(REF_CLIPBOARD_MIME))!;
+    const payload = decodePayload(data)!;
     const blockId = payload.blocks[0].blockId;
     expect(blockId).toBeTruthy();
     await waitFor(() => expect(writeFile).toHaveBeenCalled());
@@ -201,7 +207,7 @@ describe('跨页面复制携带出处', () => {
     const readOnly = renderReadOnly(rel, SOURCE_TEXT);
     const data = copyFrom(readOnly.editor, '复制这段文字');
 
-    const blockId = decodeRefPayload(data.getData(REF_CLIPBOARD_MIME))!.blocks[0].blockId;
+    const blockId = decodePayload(data)!.blocks[0].blockId;
     await waitFor(() => expect(editable.editor.getJSON().content![0].attrs!.blockId).toBe(blockId));
     expect(writeFile).not.toHaveBeenCalled();
   });
@@ -242,7 +248,7 @@ describe('跨页面复制携带出处', () => {
         source.editor.commands.setTextSelection({ from, to: from + (whole ? fullText.length : 10) });
         fireEvent.copy(source.editor.view.dom, { clipboardData: data });
       });
-      const payload = decodeRefPayload(data.getData(REF_CLIPBOARD_MIME));
+      const payload = decodePayload(data);
       expect(payload?.blocks).toHaveLength(1);
       const blockId = payload!.blocks[0].blockId;
       lastBlockId = blockId;
@@ -291,7 +297,7 @@ describe('跨页面复制携带出处', () => {
       source.editor.commands.selectAll();
       fireEvent.copy(source.editor.view.dom, { clipboardData: data });
     });
-    const payload = decodeRefPayload(data.getData(REF_CLIPBOARD_MIME))!;
+    const payload = decodePayload(data)!;
     expect(payload.blocks.map(block => block.text)).toEqual(['第一项', '第二项']);
     act(() => {
       const event = new Event('paste', { cancelable: true });

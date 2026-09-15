@@ -141,7 +141,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, shell, act
     setFontFamily, setFontSize,
     addHighlight, getBook,
     reflowNow,
-  } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble);
+  } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble, bookId);
 
   // ── Selection bubble actions（依赖 useEpub 产出的 addHighlight，须在其后）──
   const { handleActionBarTranslate, handleActionBarSave, handleSaveTranslation, handleRetryTranslation } =

@@ -28,8 +28,10 @@ import { docToMarkdown, markdownToDoc } from '@/services/wiki/markdownRoundtrip'
 import {
   REF_CLIPBOARD_MIME,
   REF_CLIPBOARD_ATTR,
+  appendBookCitations,
   appendCitations,
   citationNode,
+  isBookRefPayload,
   readRefClipboard,
   encodeRefPayload,
   pageTitleFromRel,
@@ -180,7 +182,11 @@ export function insertExcerpt(view: EditorView, node: JSONContent): void {
   view.dispatch(tr.scrollIntoView());
 }
 
-/** 粘贴：接管从别的页面复制来的带出处内容，否则走默认粘贴 */
+/**
+ * 粘贴：接管带出处的内容，否则走默认粘贴。两种来源——
+ * 别的 wiki 页复制来的（段尾补页出处角标），以及阅读器里复制的原文（段尾补回原文的书角标）。
+ * 待审查页也照常带：citable 只管复制端（那里的块 id 写不进去），粘进来的出处早就定了。
+ */
 function handleRefPaste(
   view: EditorView,
   event: ClipboardEvent,
@@ -188,17 +194,20 @@ function handleRefPaste(
   rel: string,
 ): boolean {
   const payload = readRefClipboard(event.clipboardData);
-  if (!payload || payload.rel === rel || payload.blocks.length === 0) return false;
+  if (!payload || payload.blocks.length === 0) return false;
+  // 书出处没有 rel，不必跟当前页比：在哪一页粘都要带
+  if (!isBookRefPayload(payload) && payload.rel === rel) return false;
   const nodes = (slice.content.toJSON() as JSONContent[] | null) ?? [];
   if (nodes.length === 0) return false;
 
   // 不论复制的是整段还是句内一小句，粘出来都是普通正文 + 句尾角标：
   // 引用框只在用户明确要一个摘录时才出现（斜杠菜单的「引用段落」）
-  const content = Fragment.fromJSON(view.state.schema, appendCitations(nodes, payload));
+  const cited = isBookRefPayload(payload) ? appendBookCitations(nodes, payload) : appendCitations(nodes, payload);
+  const content = Fragment.fromJSON(view.state.schema, cited);
   view.dispatch(
     view.state.tr.replaceSelection(new Slice(content, slice.openStart, slice.openEnd)).scrollIntoView(),
   );
-  toast('已带出处', { duration: 1500 });
+  toast(isBookRefPayload(payload) ? '已带原文出处' : '已带出处', { duration: 1500 });
   return true;
 }
 

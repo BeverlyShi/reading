@@ -16,6 +16,7 @@
 import type { SelectionSnap } from './selectionSnapshot';
 import { snapshotSelection as performSnapshot, convertToContainerCoords } from './selectionSnapshot';
 import { createSelectionArbiter } from './selectionArbiter';
+import { writeSelectionAsBookRef } from '@/lib/readerCopy';
 
 export interface SelectionListenerHandle {
   /** Exposed for the click handler's blank-click guard (replaces the old selectionPending flag). */
@@ -31,8 +32,10 @@ export function attachSelectionListeners(opts: {
   onSelectionClearedRef: React.MutableRefObject<(() => void) | undefined>;
   /** Effect-teardown flag from the caller; poll ticks after cancellation are ignored. */
   isCancelled?: () => boolean;
+  /** 复制原文时剪贴板要带的出处是哪本书；没有就不接管复制（见 lib/readerCopy） */
+  bookIdRef?: React.MutableRefObject<string | undefined>;
 }): SelectionListenerHandle {
-  const { doc, el, renditionRef, onSelectedRef, onSelectionClearedRef, isCancelled } = opts;
+  const { doc, el, renditionRef, onSelectedRef, onSelectionClearedRef, isCancelled, bookIdRef } = opts;
 
   // Create the arbiter with fire callback
   const arbiter = createSelectionArbiter<SelectionSnap>({
@@ -122,11 +125,23 @@ export function attachSelectionListeners(opts: {
     } catch { /* iframe gone or cross-origin */ }
   }, 250);
 
+  // 复制原文：剪贴板多带一份出处（整个选区一个块，位置 = 选区的 cfiRange）。
+  // 事件在 iframe 文档上，它的 clipboardData 同样可写；拿不到 CFI 就退回浏览器默认复制。
+  const copyHandler = (event: ClipboardEvent) => {
+    const snap = performSnapshot(doc, renditionRef);
+    if (!snap?.cfiRange) return;
+    if (writeSelectionAsBookRef(event.clipboardData, doc.getSelection(), bookIdRef?.current, snap.cfiRange)) {
+      event.preventDefault();
+    }
+  };
+  doc.addEventListener('copy', copyHandler);
+
   return {
     arbiter,
     cleanup: () => {
       doc.removeEventListener('mouseup', mouseupHandler);
       doc.removeEventListener('selectionchange', selectionchangeHandler);
+      doc.removeEventListener('copy', copyHandler);
       if (pollInterval) clearInterval(pollInterval);
       arbiter.dispose();
     },

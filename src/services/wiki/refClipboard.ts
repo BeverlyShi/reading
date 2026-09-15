@@ -8,13 +8,16 @@
  * 引用块 `:::excerpt{src=… block=…}` 只留给斜杠菜单的「引用段落」主动插入：那是明确要一个
  * 摘录框。两者指的是同一个东西（源页面 + 块 id），只是一个挂在块上、一个挂在行内。
  *
+ * 剪贴板上还有另一种来源：阅读器里选中原文复制（见 lib/readerCopy），出处是原书的某个
+ * 位置，粘出来的段尾挂的是书角标 `[[book:<id>?pos=…]]`。两种共用同一个私有格式，按 `kind` 分。
+ *
  * 出处同时附在 HTML 的 data 属性中，避免剪贴板只保留标准格式时丢失；外部编辑器可忽略它。
  * 这里全是纯函数（编解码 + 形态判定 + 造节点），编辑器只负责把剪贴板事件接进来。
  */
 
 import type { JSONContent } from '@tiptap/react';
 import { isListBlock } from './blockIds';
-import { bookIdFromTarget } from './bookReference';
+import { bookCitationNode, bookIdFromTarget } from './bookReference';
 import { formatBlockAttrs, parseBlockAttrs } from './remarkWikiBlocks';
 
 /** 私有剪贴板格式：只有本应用认得，外部粘贴不受影响 */
@@ -29,12 +32,26 @@ export interface RefBlock {
 
 export interface RefPayload {
   v: 1;
+  /** 老数据没有这一项（那时只有页→页一种），缺省就是页 */
+  kind?: 'page';
   /** 来源页面的 rel */
   rel: string;
   /** 来源页面标题（= 文件名）：`[[标题#^块id]]` 里用的就是它 */
   title: string;
   /** 复制到的顶层块，按文档顺序；已经带着出处的内容复制时为空数组 */
   blocks: RefBlock[];
+}
+
+/** 从阅读器原文里复制来的那一份：出处是原书的某个位置，不是某一页的某个块 */
+export interface BookRefPayload {
+  v: 1;
+  kind: 'book';
+  bookId: string;
+  /**
+   * 复制到的段落，按顺序；每段一个位置。文章精确到段（`para:N`），PDF 到页（`page:N`），
+   * EPUB 整个选区只有一个 cfiRange（跨段时每段都记它）。没有位置就是 null。
+   */
+  blocks: { position: string | null; text: string }[];
 }
 
 /** 页面标题 = 文件名去掉 .md（与 wikiIndex 的 titleOf 同口径） */
@@ -55,18 +72,17 @@ export function citationNode(title: string, blockId: string): JSONContent {
   };
 }
 
-export function encodeRefPayload(payload: RefPayload): string {
+export function encodeRefPayload(payload: RefPayload | BookRefPayload): string {
   return JSON.stringify(payload);
 }
 
-/** 解码并校验；不是我们写的那份数据一律当没有（返回 null，粘贴走默认路径） */
-export function decodeRefPayload(raw: string | null | undefined): RefPayload | null {
-  if (!raw) return null;
-  let data: unknown;
-  try { data = JSON.parse(raw); } catch { return null; }
-  if (!data || typeof data !== 'object') return null;
-  const o = data as Record<string, unknown>;
-  if (o.v !== 1 || typeof o.rel !== 'string' || typeof o.title !== 'string') return null;
+/** 两种来源分得开：书角标那一份没有 rel，粘贴端也不必拿它跟当前页比 */
+export function isBookRefPayload(payload: RefPayload | BookRefPayload): payload is BookRefPayload {
+  return payload.kind === 'book';
+}
+
+function decodePagePayload(o: Record<string, unknown>): RefPayload | null {
+  if (typeof o.rel !== 'string' || typeof o.title !== 'string') return null;
   if (!Array.isArray(o.blocks)) return null;
   const blocks: RefBlock[] = [];
   for (const item of o.blocks) {
@@ -78,8 +94,38 @@ export function decodeRefPayload(raw: string | null | undefined): RefPayload | n
   return { v: 1, rel: o.rel, title: o.title, blocks };
 }
 
+function decodeBookPayload(o: Record<string, unknown>): BookRefPayload | null {
+  if (typeof o.bookId !== 'string' || !o.bookId) return null;
+  if (!Array.isArray(o.blocks)) return null;
+  const blocks: BookRefPayload['blocks'] = [];
+  for (const item of o.blocks) {
+    if (!item || typeof item !== 'object') return null;
+    const b = item as Record<string, unknown>;
+    if (typeof b.text !== 'string') return null;
+    if (b.position !== null && typeof b.position !== 'string') return null;
+    blocks.push({ position: b.position, text: b.text });
+  }
+  return { v: 1, kind: 'book', bookId: o.bookId, blocks };
+}
+
+/**
+ * 解码并校验；不是我们写的那份数据一律当没有（返回 null，粘贴走默认路径）。
+ * 按 `kind` 分派：缺 kind 的是页→页那份老数据（那时还只有一种）。
+ */
+export function decodeRefPayload(raw: string | null | undefined): RefPayload | BookRefPayload | null {
+  if (!raw) return null;
+  let data: unknown;
+  try { data = JSON.parse(raw); } catch { return null; }
+  if (!data || typeof data !== 'object') return null;
+  const o = data as Record<string, unknown>;
+  if (o.v !== 1) return null;
+  if (o.kind === 'book') return decodeBookPayload(o);
+  if (o.kind !== undefined && o.kind !== 'page') return null;
+  return decodePagePayload(o);
+}
+
 /** 优先私有格式；标准 HTML 仍可携带同一份出处，不靠全局缓存猜测来源。 */
-export function readRefClipboard(data: Pick<DataTransfer, 'getData'> | null | undefined): RefPayload | null {
+export function readRefClipboard(data: Pick<DataTransfer, 'getData'> | null | undefined): RefPayload | BookRefPayload | null {
   if (!data) return null;
   const payload = decodeRefPayload(data.getData(REF_CLIPBOARD_MIME));
   if (payload) return payload;
@@ -139,6 +185,28 @@ export function appendCitations(nodes: JSONContent[], payload: RefPayload): JSON
     const i = index++;
     const block = blocks.length === payload.blocks.length ? payload.blocks[i] : i === last ? payload.blocks[0] : null;
     return block ? withCitation(node, payload.title, block.blockId) : node;
+  };
+  return clean.map(append);
+}
+
+/**
+ * 给从阅读器原文粘进来的段落补书角标：块的对应规则与 appendCitations 同一套
+ * （块数对得上一一对应，对不上只给最后一个能挂的块补第一段的位置），只是挂的角标
+ * 指的是原书里的位置而不是某一页的某个块。
+ */
+export function appendBookCitations(nodes: JSONContent[], payload: BookRefPayload): JSONContent[] {
+  const clean = nodes.map(stripBookCitations);
+  if (clean.length === 0 || payload.blocks.length === 0) return clean;
+  const blocks = clipboardBlocks(clean);
+  let last = -1;
+  blocks.forEach((node, i) => { if (canCite(node)) last = i; });
+  let index = 0;
+  const append = (node: JSONContent): JSONContent => {
+    if (isListBlock(node.type ?? '')) return { ...node, content: node.content?.map(append) };
+    const i = index++;
+    const block = blocks.length === payload.blocks.length ? payload.blocks[i] : i === last ? payload.blocks[0] : null;
+    if (!block || !canCite(node)) return node;
+    return { ...node, content: [...(node.content ?? []), bookCitationNode(payload.bookId, block.position)] };
   };
   return clean.map(append);
 }

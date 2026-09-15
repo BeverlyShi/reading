@@ -12,6 +12,8 @@ import { isTauri } from '@/services/env';
 import { appFetch } from '@/services/httpClient';
 import { sanitizeArticleHtml } from '@/services/htmlSanitize';
 import { toContainerCoords } from '@/lib/selectionCoords';
+import { rangeHtml, writeBookRefClipboard } from '@/lib/readerCopy';
+import type { BookRefPayload } from '@/services/wiki/refClipboard';
 import { hasRemoteImages, localizeArticleImages } from '@/services/articleImageService';
 import { hasMathDelimiters, renderMathIn } from '@/services/mathRender';
 import 'katex/dist/katex.min.css';
@@ -37,6 +39,38 @@ function plainTextToHtml(text: string): string {
   }
   if (current) parts.push(`<p>${current}</p>`);
   return parts.join('');
+}
+
+/** 这个节点落在第几段（`data-para-index` 是 IntersectionObserver 那一趟打上的）；不在正文里就是 null */
+function paraIndexOf(node: Node | null | undefined): number | null {
+  const el = node instanceof Element ? node : node?.parentElement ?? null;
+  const para = el?.closest('[data-para-index]');
+  const raw = para?.getAttribute('data-para-index');
+  return raw == null ? null : Number(raw);
+}
+
+/** 这一段落在选区里的那部分文字：选区两端各自截一刀，整段在选区外就得到空串 */
+function textInSelection(range: Range, el: Element): string {
+  const clamped = (el.ownerDocument ?? document).createRange();
+  clamped.selectNodeContents(el);
+  if (range.compareBoundaryPoints(Range.START_TO_START, clamped) > 0) {
+    clamped.setStart(range.startContainer, range.startOffset);
+  }
+  if (range.compareBoundaryPoints(Range.END_TO_END, clamped) < 0) {
+    clamped.setEnd(range.endContainer, range.endOffset);
+  }
+  return clamped.toString();
+}
+
+/** 选区覆盖到的段落，按文档顺序：每段各记自己的段号与选区内的那部分文字 */
+function selectionBlocks(range: Range, container: HTMLElement): BookRefPayload['blocks'] {
+  const blocks: BookRefPayload['blocks'] = [];
+  for (const el of container.querySelectorAll<HTMLElement>('[data-para-index]')) {
+    const text = textInSelection(range, el);
+    if (!text.trim()) continue;
+    blocks.push({ position: formatParaPosition(Number(el.getAttribute('data-para-index'))), text });
+  }
+  return blocks;
 }
 
 // 消毒白名单与微信图床 referrerpolicy hook 统一收口在 services/htmlSanitize.ts
@@ -225,12 +259,36 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
       // 根元素铺满外层 relative 容器，减去它的视口坐标就得到弹层要的容器坐标
       const coords = toContainerCoords(range.getBoundingClientRect(), root.getBoundingClientRect());
       onSelect({
-        cfiRange: formatParaPosition(currentPara),
+        // 划的是哪一段就报哪一段：阅读进度的 currentPara 是「看到哪儿了」，
+        // 长文里往回选一段时它俩差得很远，摘录会落到看不见的地方
+        cfiRange: formatParaPosition(paraIndexOf(range.startContainer) ?? currentPara),
         selectedText,
         contextSentence: selectedText,
         ...coords,
       });
     }, [onSelect, currentPara]);
+
+    // ── 复制原文 → 剪贴板多带一份出处 ──────────────────────────────────────────
+    // 收件箱条目是临时 Book（`feed:` 前缀，库里没有这一行），跳不回去，不接管复制
+    const refBookId = book.id.startsWith('feed:') ? null : book.id;
+    const handleCopy = useCallback((event: React.ClipboardEvent) => {
+      const container = articleRef.current;
+      const sel = window.getSelection();
+      if (!refBookId || !container || !sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+      const text = sel.toString();
+      if (!text.trim()) return;
+      const range = sel.getRangeAt(0);
+      const blocks = selectionBlocks(range, container);
+      // 一段都没对上（选到 header、或正文还没编号）就整块当一段，位置取选区起点那一段
+      const payload: BookRefPayload = {
+        v: 1, kind: 'book', bookId: refBookId,
+        blocks: blocks.length > 0
+          ? blocks
+          : [{ position: formatParaPosition(paraIndexOf(range.startContainer) ?? currentPara), text }],
+      };
+      writeBookRefClipboard(event.clipboardData, payload, rangeHtml(range), text);
+      event.preventDefault();
+    }, [refBookId, currentPara]);
 
     // ── Imperative handle ─────────────────────────────────────────────────────
     useImperativeHandle(ref, () => ({
@@ -276,6 +334,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
     const bodyHtml = useMemo(() => ({ __html: articleHtml }), [articleHtml]);
     const articleProps = {
       ref: articleRef,
+      onCopy: handleCopy,
       // contain:paint —— WebKit 画多行选区时会把行间的空隙铺到最近的绘制根整宽，
       // 不加这一条，720px 版心里的选区高亮会一路铺到阅读区左右边缘（跳转高亮的
       // outline 只溢出 4px，远在 px-8 的内边距里，裁不到）

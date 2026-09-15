@@ -204,6 +204,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
             shouldRender={renderedPages.has(pageNum) || pageNum <= INITIAL_RENDER_PAGES}
             onVisible={handlePageVisible}
             onSelect={onSelect}
+            bookId={book.id}
             rootRef={scrollRef}
           />
         ))}
