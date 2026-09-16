@@ -101,11 +101,12 @@ describe('工作台组', () => {
     expect(screen.getByRole('button', { name: '稿一' })).toHaveAttribute('aria-current', 'page');
   });
 
-  it('一篇文档都没有时给一行提示', () => {
+  it('一篇文档都没有时不占位，只留「新建文档」', () => {
     const base = fixture();
     base.index.backlinks.set(TOPIC, []);
     renderRail({}, base.index, base.topic);
-    expect(screen.getByText('还没有文档')).toBeInTheDocument();
+    expect(screen.queryByText('还没有文档')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '新建文档' })).toBeInTheDocument();
   });
 
   it('文档行「⋯」：重命名、分隔线、删除，都交给调用方；两个回调都不给就不出', async () => {
