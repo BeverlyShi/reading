@@ -481,7 +481,6 @@ export function TopicMaterialsRail({
     <section aria-label="主题资料">
       <TreeGroup icon={<PenLine aria-hidden="true" className="size-[13px] shrink-0" />} label="工作台" className="mt-0" />
       {/* 工作台 = 用户自己建的文档；主题本身是容器，不占一行 */}
-      {outputs.length === 0 && <div className={ALSO}>还没有文档</div>}
       {outputs.map(renderOutput)}
       <TreeNode add disabled={!onNewOutput} icon={<Plus aria-hidden="true" className="size-[15px] shrink-0" />} label="新建文档" onClick={onNewOutput} />
 
