@@ -17,7 +17,9 @@
  * 版面、页头、关系图、审查条一概照旧。唯一例外是有未审查改动时——那一刻的任务是审查
  * agent 改了什么，正文退回逐块只读渲染 + 批注，审查完再回到可编辑。
  *
- * 主题主标签是主题概览（主题不再是文档 · 批 2）：页头照旧，正文位置整块换成调用方给的空状态（去工作台新建文档）。
+ * 主题主标签是主题概览（主题不再是文档 · 批 2）：页头照旧，正文位置整块换成这个主题的文档列表
+ * （TopicDocList，点一条在标签里打开），一篇文档都没有才换成调用方给的空状态（去工作台新建文档）。
+ * 文档数与页头元信息的「N 篇文档」同一份口径（topicOutputs）。
  * 还没迁过正文的存量主题（没有 `page.noResearchNote`）才照老样子渲染正文。
  */
 
@@ -58,7 +60,7 @@ import type { RenameOutput } from './WikiDocCard';
 import { WikiPageShell } from './WikiPageShell';
 import { STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, onRenameTopic, noteEmpty, index: displayIndex }: {
+export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, onRenameTopic, noteEmpty, noteFooter, index: displayIndex }: {
   rel: string;
   /** 主题编辑时共用当前草稿的关系索引。 */
   index?: WikiIndex;
@@ -81,8 +83,10 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
   onRenameOutput?: RenameOutput;
   /** 主题概览的 h1 点击改名（调用方弹重命名框）；只读时不给，标题就不可点 */
   onRenameTopic?: () => void;
-  /** 主题概览正文位置的空状态；只在问题页使用 */
+  /** 主题概览正文位置的空状态（一篇文档都没有时）；只在问题页使用 */
   noteEmpty?: ReactNode;
+  /** 主题概览文档列表底部的「新建文档」入口；只在问题页使用 */
+  noteFooter?: ReactNode;
 }) {
   const { index: storedIndex, attribution } = useWikiIndex();
   const index = displayIndex ?? storedIndex;
@@ -147,6 +151,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
         onRenameOutput={onRenameOutput}
         onRenameTopic={onRenameTopic}
         noteEmpty={noteEmpty}
+        noteFooter={noteFooter}
       />
     );
   }
@@ -177,7 +182,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
 
 // ── 问题页：左正文 + 右元信息 ──────────────────────────────────────────────
 
-function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook, head, left, onRenameOutput, onRenameTopic, noteEmpty }: {
+function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLine, onOpenPage, onOpenBook, head, left, onRenameOutput, onRenameTopic, noteEmpty, noteFooter }: {
   page: WikiPage;
   /** 正文按外壳给的链接处理器渲染（宽屏开预览栏，窄屏整页跳转） */
   body: (onOpenPage: (rel: string) => void) => ReactNode;
@@ -195,9 +200,12 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
   onRenameOutput?: RenameOutput;
   onRenameTopic?: () => void;
   noteEmpty?: ReactNode;
+  noteFooter?: ReactNode;
 }) {
   const conflicts = useMemo(() => conflictPages(page, index, names), [page, index, names]);
   const concepts = useMemo(() => relatedConceptPages(page, index, names), [page, index, names]);
+  // 概览卡下方列的就是页头元信息数的那几篇：两处同一份口径，不会一边说「2 篇文档」一边说「还没有文档」
+  const outputs = useMemo(() => topicOutputs(index, page.rel), [index, page.rel]);
   const editorsText = editors ? editorsLabel(editors) : null;
 
   return (
@@ -212,7 +220,11 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
       onRenameOutput={onRenameOutput}
       title={page.title}
       header={head ? <TopicNoteHeader page={page} index={index} onRename={onRenameTopic} /> : <PageHeader page={page} names={names} onOpenPage={onOpenPage} />}
-      body={openLink => (page.noResearchNote && noteEmpty ? noteEmpty : (
+      body={openLink => (page.noResearchNote && (outputs.length > 0 || noteEmpty) ? (
+        outputs.length > 0
+          ? <TopicDocList outputs={outputs} onOpen={openLink} footer={noteFooter} />
+          : noteEmpty
+      ) : (
         <>
           {reviewBar}
           {conflicts.length > 0 && <ConflictBanner pages={conflicts} onOpenPage={onOpenPage} />}
@@ -304,6 +316,41 @@ function TopicNoteHeader({ page, index, onRename }: { page: WikiPage; index: Wik
         {outputs > 0 && <span className={CHIP}>{outputs} 篇文档</span>}
         {edited && <span className="text-[11px] text-muted-foreground">{edited}编辑</span>}
       </div>
+    </div>
+  );
+}
+
+/**
+ * 概览卡下方的文档列表：主题已经有文档时代替空状态，点一条在标签里打开它。
+ * 一行 = 类型点 + 标题 + 相对编辑时间，尾巴那一格是调用方给的「新建文档」入口。
+ */
+function TopicDocList({ outputs, onOpen, footer }: {
+  outputs: WikiPage[];
+  onOpen: (rel: string) => void;
+  footer?: ReactNode;
+}) {
+  return (
+    <div className="max-w-[720px] overflow-hidden rounded-lg border border-border">
+      {outputs.map((output, i) => {
+        const edited = formatRelativeEdited(output.mtimeMs);
+        return (
+          <button
+            key={output.rel}
+            type="button"
+            title={output.rel}
+            onClick={() => onOpen(output.rel)}
+            className={cn(
+              'flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-[13px] transition-colors hover:bg-black/[0.045]',
+              i > 0 && 'border-t border-border',
+            )}
+          >
+            <span className={typeDotClass(output.type)} />
+            <span className="min-w-0 flex-1 truncate">{output.title}</span>
+            {edited && <span className="shrink-0 text-[12px] text-muted-foreground">{edited}编辑</span>}
+          </button>
+        );
+      })}
+      {footer && <div className="border-t border-border px-2 py-1.5">{footer}</div>}
     </div>
   );
 }

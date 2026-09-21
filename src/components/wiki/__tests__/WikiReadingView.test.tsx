@@ -88,7 +88,7 @@ const { usePageReview } = await import('@/components/wiki/usePageReview');
  * 与 WikiPage 同构的外壳：审查态在外层持有再传进来（保存要和审查快照在同一次渲染里一起变，
  * 理由见 WikiPage 文件头）。这些用例断言的仍是审查流程本身，只是驱动点跟着生产代码挪了。
  */
-function Harness({ rel, content, onOpenPage, onOpenBook, onContentChange, index, head, noteEmpty, onRenameTopic }: {
+function Harness({ rel, content, onOpenPage, onOpenBook, onContentChange, index, head, noteEmpty, noteFooter, onRenameTopic }: {
   rel: string;
   index?: WikiIndex;
   head?: () => ReactNode;
@@ -97,6 +97,7 @@ function Harness({ rel, content, onOpenPage, onOpenBook, onContentChange, index,
   onOpenBook?: (bookId: string) => void;
   onContentChange?: (next: string) => void;
   noteEmpty?: ReactNode;
+  noteFooter?: ReactNode;
   onRenameTopic?: () => void;
 }) {
   const [text, setText] = useState(content);
@@ -114,6 +115,7 @@ function Harness({ rel, content, onOpenPage, onOpenBook, onContentChange, index,
       review={review}
       head={head}
       noteEmpty={noteEmpty}
+      noteFooter={noteFooter}
       onRenameTopic={onRenameTopic}
     />
   );
@@ -237,6 +239,37 @@ describe('WikiReadingView', () => {
     expect(screen.getByText(/份资料/)).toBeInTheDocument();
     expect(screen.getByText('空状态占位')).toBeInTheDocument();
     expect(document.querySelector('[data-slot=wiki-editor]')).toBeNull();
+  });
+
+  it('主题概览：已有文档就列出来（口径同元信息的「N 篇文档」），点一条打开，底部留新建入口', async () => {
+    const rel = 'questions/有文档的主题.md';
+    const text = serializeNativeTopic({
+      ...migrateTopicMarkdown('---\nstatus: 未解答\n---\n\n'), doc: { type: 'doc', content: [{ type: 'paragraph' }] }, noResearchNote: true,
+    });
+    const outputRel = '输出/稿一.md';
+    state.index = await buildWikiIndex(memoryPorts({
+      ...FILES,
+      [rel]: text,
+      [outputRel]: '---\n---\n\n写给 [[有文档的主题]] 的稿子。\n',
+    }));
+    const onOpenPage = vi.fn();
+    render(
+      <Harness
+        rel={rel}
+        content={text}
+        onOpenPage={onOpenPage}
+        head={() => <span>主题头部</span>}
+        noteEmpty={<p>空状态占位</p>}
+        noteFooter={<button>新建文档</button>}
+      />,
+    );
+    // 元信息说几篇，下面就列几篇——不再一边「1 篇文档」一边「还没有文档」
+    expect(screen.getByText('1 篇文档')).toBeInTheDocument();
+    expect(screen.queryByText('空状态占位')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '新建文档' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /稿一/ }));
+    expect(onOpenPage).toHaveBeenCalledWith(outputRel);
   });
 
   it('主题标题可点着改名：给了 onRenameTopic 才是按钮', async () => {

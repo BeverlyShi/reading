@@ -208,6 +208,15 @@ export function insertIndex(tabs: PageTab[], pinned: boolean, index?: number): n
   return Math.max(min, Math.min(index ?? max, max));
 }
 
+/**
+ * 标签条把宿主页标签藏起来时（主题页）的落点换算：DOM 里数出来的下标 → 这里认的下标。
+ * 拖拽命中判定数的是 `[data-tab-id]`，main 不画出来就比 insertIndex 期望的少一格，
+ * 不补回来落点会整体偏左一位。
+ */
+export function domIndexToTabIndex(pane: Pane, index: number, hideMain?: boolean): number {
+  return hideMain && pane.tabs[0]?.main ? index + 1 : index;
+}
+
 /** open 动作带的一次性意图 → 标签上的标记 */
 function intentOf(action: { editing?: boolean; focusTitle?: boolean }): Pick<PageTab, 'startEditing' | 'focusTitle'> {
   return {

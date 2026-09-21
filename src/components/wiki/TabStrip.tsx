@@ -17,6 +17,10 @@
  *
  * 右键菜单走 ui/context-menu；「在本页打开」「钉住」从原先的卡片栏头挪进来了——栏头已经撤掉，
  * 那两件事只剩这一个入口。宿主页标签（main）只是不能关、不能钉、不能拖，右键照样能复制链接。
+ *
+ * 主题页给 `hideMain`：宿主标签（主题概览）不画出来，标签条只放用户开的文档与原文，没开标签时
+ * 这条仍在（留着前进后退），只是一个标签都没有。状态机不动——main 照旧存在、钉住、关不掉，
+ * 「关掉最后一个标签落回 main」全靠它；藏掉之后 DOM 少一格，拖拽落点按 domIndexToTabIndex 补回来。
  */
 
 import { ChevronLeft, ChevronRight, Pin, X } from 'lucide-react';
@@ -27,7 +31,7 @@ import { cn } from '@/lib/utils';
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
 } from '@/components/ui/context-menu';
-import { insertIndex, type Pane, type PageTab } from './pageTabs';
+import { domIndexToTabIndex, insertIndex, type Pane, type PageTab } from './pageTabs';
 import type { TabDragState } from './useTabDrag';
 import { typeDotClass } from './wikiVisuals';
 
@@ -41,7 +45,7 @@ export interface TabLabel {
 }
 
 export function TabStrip({
-  pane, index, mainTitle, labelOf, drag, split, onActivate, onClose, onCloseOthers, onCloseRight,
+  pane, index, mainTitle, labelOf, hideMain, drag, split, onActivate, onClose, onCloseOthers, onCloseRight,
   onTogglePin, onSplit, onOpenPage, onDragStart, onBack, onForward, onClosePane,
 }: {
   pane: Pane;
@@ -50,6 +54,8 @@ export function TabStrip({
   mainTitle: string;
   /** 给了就按它起标签名；返回 null 的标签退回页面标题 */
   labelOf?: (tab: PageTab) => TabLabel | null;
+  /** 主题页：宿主标签不画出来（状态机里照旧在） */
+  hideMain?: boolean;
   /** 正在拖的标签（任一栏）：本栏据此算让位 */
   drag: TabDragState | null;
   /** 已经分屏：右键菜单那一项从「在右侧分屏打开」变成「移到另一栏」 */
@@ -74,7 +80,7 @@ export function TabStrip({
   // 落点：拖到本栏标签条上才有，且要按钉住区夹一次——让位得停在松手后真正落的那一格
   const rest = drag ? pane.tabs.filter(tab => tab.id !== drag.tabId) : pane.tabs;
   const to = drag?.target?.kind === 'strip' && drag.target.paneId === pane.id
-    ? insertIndex(rest, drag.pinned, drag.target.index)
+    ? insertIndex(rest, drag.pinned, domIndexToTabIndex(pane, drag.target.index, hideMain))
     : -1;
 
   /** 让位：拖动方向上被跨过的标签整体平移一个标签宽 */
@@ -102,7 +108,11 @@ export function TabStrip({
         className="flex-1 min-w-0 flex items-center gap-[3px] overflow-hidden"
       >
         {pane.tabs.map((tab, i) => {
-          const previous = pane.tabs[i - 1];
+          // 藏起来的宿主标签连 data-tab-id 都不留：拖拽命中判定数的就是它
+          if (hideMain && tab.main) return null;
+          // 左边那个被藏掉时不算邻居：分隔线得画在两个看得见的标签之间
+          const before = pane.tabs[i - 1];
+          const previous = before && hideMain && before.main ? undefined : before;
           return (
             <Tab
               key={tab.id}
