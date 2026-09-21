@@ -13,6 +13,7 @@
  * 否则会和自动保存打架；开关标签、切左栏借外壳给的 TopicWorkspace。
  * 资料树里在某份资料下自建内容总结 / 概念 / 实体（批 7）也在这里：落盘 → 刷新 → 开标签（直接可写、光标进正文）
  * → 左栏切回资料并高亮新行 → toast 撤销。
+ * 主题概览下方按文档数分两态（文档列表 / 空状态）由 WikiReadingView 出，这里只给「新建文档」入口。
  * 工作台文档的删除也在这里：确认框 → 作废欠着的保存 → 删文件 → 关标签 → 刷新；这篇文档的新建撤销 toast 还开着就一并关掉。
  * 文档改名的编排也在这里（标题框在 WikiDocCard）：按起名规则判断 → 卡片 flush → 作废欠着的保存 → 建新删旧并改写反链
  * → 标签换 rel → 刷新 → 关掉这篇的新建撤销 toast。新建文档与「⋯ → 重命名」开标签时带「聚焦标题」意图。
@@ -87,6 +88,15 @@ function NoteEmptyState({ disabled, onCreate }: { disabled: boolean; onCreate: (
         <Plus />新建文档
       </Button>
     </div>
+  );
+}
+
+/** 概览卡文档列表底部的「新建文档」：空状态里那个按钮的列表态形态，动作同一件 */
+function NoteCreateButton({ disabled, onCreate }: { disabled: boolean; onCreate: () => void }) {
+  return (
+    <Button variant="ghost" size="sm" disabled={disabled} onClick={onCreate} className="w-full justify-start text-muted-foreground hover:text-primary">
+      <Plus />新建文档
+    </Button>
   );
 }
 
@@ -656,6 +666,11 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
 
   const isTopic = displayPage?.type === 'question';
   const organizable = editable && !loading && !error;
+  /** 概览卡上的「新建文档」（空状态里与文档列表底部是同一件事） */
+  const createOutputFromNote = () => {
+    const workspace = workspaceRef.current;
+    if (workspace) void createOutput(workspace);
+  };
   /** 还没迁过的存量主题：可写时会先迁走正文，所以实际只剩「有待审查改动的只读态」还会看到老正文 */
   const legacyNote = !displayPage?.noResearchNote;
 
@@ -727,7 +742,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             review={review}
             editor={editable && legacyNote ? editor : undefined}
             onRenameOutput={isTopic && root ? renameOutputTitle : undefined}
-            noteEmpty={isTopic ? <NoteEmptyState disabled={!organizable} onCreate={() => { const workspace = workspaceRef.current; if (workspace) void createOutput(workspace); }} /> : undefined}
+            noteEmpty={isTopic ? <NoteEmptyState disabled={!organizable} onCreate={createOutputFromNote} /> : undefined}
+            noteFooter={isTopic ? <NoteCreateButton disabled={!organizable} onCreate={createOutputFromNote} /> : undefined}
             onRenameTopic={isTopic && organizable ? () => setRenaming(true) : undefined}
             head={isTopic ? workspace => {
               workspaceRef.current = workspace;

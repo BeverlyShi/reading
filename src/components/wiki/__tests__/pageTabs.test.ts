@@ -9,7 +9,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  activeTab, createTabsState, findTab, focusedTab, mainPane, tabsReducer,
+  activeTab, createTabsState, domIndexToTabIndex, findTab, focusedTab, mainPane, tabsReducer,
   type TabsAction, type TabsState,
 } from '@/components/wiki/pageTabs';
 import { hydrateTabs, serializeTabs } from '@/components/wiki/pageTabsStorage';
@@ -414,5 +414,27 @@ describe('closeRel 不碰宿主页标签', () => {
     expect(rels(next, 0)).toEqual([MAIN, A]);
     expect(next.panes[0].tabs[0].main).toBe(true);
     expect(next.closed.map(tab => tab.id)).toEqual(['tab-dup']);
+  });
+});
+
+describe('藏起 main 时的拖拽落点换算（domIndexToTabIndex）', () => {
+  it('主题页藏了 main：DOM 里数出来的下标补回一格，reorder 落点才不偏', () => {
+    const state = start({ type: 'open', rel: A }, { type: 'open', rel: B }, { type: 'open', rel: C });
+    const pane = state.panes[0];
+    // 把 A 拖过 B：DOM 里（不含 main）数出来是 1，状态机认的是 2
+    const to = domIndexToTabIndex(pane, 1, true);
+    expect(to).toBe(2);
+    expect(rels(run(state, { type: 'reorder', pane: pane.id, from: 1, to }))).toEqual([MAIN, B, A, C]);
+    // 同一次拖动不补格就少挪一位：A 还停在原位
+    expect(rels(run(state, { type: 'reorder', pane: pane.id, from: 1, to: 1 }))).toEqual([MAIN, A, B, C]);
+  });
+
+  it('没藏 main（阅读器）与 main 不在这一栏（分屏右栏）：下标原样', () => {
+    const state = start({ type: 'open', rel: A }, { type: 'open', rel: B });
+    expect(domIndexToTabIndex(state.panes[0], 1, false)).toBe(1);
+    const split = run(state, { type: 'split', tabId: idOf(state, B), side: 'right' });
+    const right = split.panes[1];
+    expect(right.tabs.some(tab => tab.main)).toBe(false);
+    expect(domIndexToTabIndex(right, 1, true)).toBe(1);
   });
 });

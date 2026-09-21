@@ -12,8 +12,9 @@
  * 整块，分屏时缩成 240 文字栏。非主题页局部关系图钉在最右；主题页合并到左侧资料 / 关系面板。
  *
  * 主题页（给了 left）是主题工作区（照原型 topic.js）：头部（head）横跨左栏与标签区；左栏 296 灰底；
- * 标签区不再套卡片，标签按「主题名 / 原文 · 书名 / 内容总结 · 书名 / 概念 · 名称」起名；
- * 主标签是主题概览，其余标签是 WikiDocCard；`book:<id>` 标签里 article / pdf / epub 直接读（嵌入阅读器，
+ * 标签区不再套卡片，标签按「原文 · 书名 / 内容总结 · 书名 / 概念 · 名称」起名；
+ * 主标签（主题概览）在这里不画出来（TabStrip 的 hideMain），一个标签都没开时内容区就是概览卡；
+ * 其余标签是 WikiDocCard；`book:<id>` 标签里 article / pdf / epub 直接读（嵌入阅读器，
  * 挂载上限与焦点口径见 originalTabs），转写稿与已删资料仍是原文卡片。主题没有正文（`page.noResearchNote`）
  * 主标签照旧在，目录不出（没有正文可提取）。
  * 头部与左栏拿到一份 TopicWorkspace（开关标签、切左栏、目录开关），新建文档这类动作由调用方做完再回调。
@@ -41,7 +42,7 @@ import { PeekColumn } from './PeekColumn';
 import { PeekContext, type OpenBook, type OpenPeek, type PeekOpenOptions } from './peekContext';
 import { PageBrief, RailPanel } from './RailPanel';
 import { RelationGraph } from './RelationGraph';
-import { findTab, focusedTab, mainPane, type PageTab, type PaneId } from './pageTabs';
+import { domIndexToTabIndex, findTab, focusedTab, mainPane, type PageTab, type PaneId } from './pageTabs';
 import { topicTabsStorageKey } from './pageTabsStorage';
 import { TabStrip, type TabLabel } from './TabStrip';
 import type { TopicWorkspace } from './topicWorkspace';
@@ -132,6 +133,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   const { state, dispatch } = tabs;
   const stateRef = useRef(state);
   stateRef.current = state;
+  // 主题工作区（给了 left）不画主标签：标签条只放用户开的文档与原文，概览卡在没开标签时自己占着内容区
+  const hideMain = !!left;
   const books = useBookStore(s => s.books);
   const documentScrollRef = useRef<HTMLDivElement | null>(null);
   // 地图上标「已开着」的节点：主题页本身不算，它永远在
@@ -155,9 +158,15 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
   }, [dispatch, mainPaneId]);
   // 松手才动状态：落在标签条上是排序/移栏，落在内容区左右缘是分屏
   const onTabDrop = useCallback((tabId: string, target: TabDropTarget) => {
-    if (target.kind === 'edge') dispatch({ type: 'split', tabId, side: target.side });
-    else dispatch({ type: 'moveToPane', tabId, pane: target.paneId, index: target.index });
-  }, [dispatch]);
+    if (target.kind === 'edge') {
+      dispatch({ type: 'split', tabId, side: target.side });
+      return;
+    }
+    // 主题页把主标签藏了，DOM 里数出来的落点少一格，补回来再交给状态机
+    const pane = stateRef.current.panes.find(item => item.id === target.paneId);
+    const index = pane ? domIndexToTabIndex(pane, target.index, hideMain) : target.index;
+    dispatch({ type: 'moveToPane', tabId, pane: target.paneId, index });
+  }, [dispatch, hideMain]);
   const { drag, startDrag } = useTabDrag(onTabDrop);
   const map = useRelationMap(index);
   const mapScope = useMemo(() => {
@@ -464,6 +473,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 index={index}
                 mainTitle={title}
                 labelOf={left ? labelOf : undefined}
+                hideMain={hideMain}
                 drag={drag}
                 split={split}
                 onActivate={tabId => dispatch({ type: 'activate', pane: pane.id, tabId })}
