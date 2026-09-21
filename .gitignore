@@ -42,3 +42,6 @@ dist-ssr
 # Rust 共享编译缓存的机器本地配置（含绝对 target-dir 路径，见 .cargo/config.toml）。
 # 路径因机器而异，不入库；他人克隆后各自默认独立编译，不受影响。
 .cargo/
+
+# .mcpb 打包产物（mcpb-bridge 下 `npm run pack` 生成，每次改工具清单都要重打，不入库）
+mcpb-bridge/*.mcpb

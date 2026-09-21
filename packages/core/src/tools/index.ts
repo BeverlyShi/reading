@@ -7,6 +7,10 @@
 export * from './types.js';
 export * from './defs.js';
 export * from './args.js';
+export * from './pending.js';
+export * from './fuzzy.js';
+export * from './format.js';
+export * from './truncate.js';
 export * from './matchBooks.js';
 export * from './indexState.js';
 export { hitToSearchResult, type SearchHitLike, type McpSearchResultWithBook } from './hitToSearchResult.js';

@@ -6,16 +6,19 @@
  * invoke 回 Rust（`mcp_tool_result`），由 Rust 写回 HTTP 应答。
  *
  * 工具的**语义层已迁到 `@reading/core/tools`**（无头 MCP 与 app 共用同一份实现，
- * 见 packages/mcp）；本文件只剩三件事：生产取数依赖（Tauri 链路）、写工具 import_article
- * 的实现、以及回执回传给 Rust。
+ * 见 packages/mcp）；本文件只剩三件事：生产取数依赖（Tauri 链路）、写工具的实现、
+ * 以及回执回传给 Rust。
  *
  * 知识库改造 · 批0b：大纲与画布呈现整体退役，read_outline / revise_outline /
  * present_outline / inspect_canvas_presentation 与四件画布资产工具整条线已删（含 core
  * 那份工具定义与无头侧的接线）。
  *
- * 工具收敛（2026-09-02）：对外只剩 browse_library（唯一读入口，三档钻取到原文）与
- * import_article（唯一写入口）。search_library / read_source_context 建在索引产物上，
- * RAG 写侧断了之后对新书一律为空，故从清单下架——core 里的实现原样留着等 RAG 恢复。
+ * 工具面 V2（2026-09-21）：对外六件，按 app 的 tab 切——check_feeds / manage_feeds（订阅）、
+ * browse_topics / manage_topics / edit_page（主题）、get_relation_map（地图）。批 0 只挂骨架：
+ * 六件都在分发里列出来，实现分批 1–5 逐件替换，没接上的一律如实回「还在开发中」。
+ * browse_library 与 import_article 已从清单下架（前者由 browse_topics 取代，后者并入
+ * manage_topics 的 move），两份实现原样留着给后面批次复用；search_library /
+ * read_source_context 同样只下架不删，等 RAG 恢复。
  *
  * 两条纪律不变：
  *  1. **取数一律复用既有链路**（find_books 的 matchBooks、search_book 的 searchBooks），
@@ -23,8 +26,7 @@
  *  2. **出参是给 Claude 看的纯数据**：字段名语义化、单条正文截断、条数有上限，
  *     不返回 app 内部对象（NormalizedSearchResult 那些字段它读不懂也用不上）。
  *
- * 只读工具不改书库；唯一的写工具 import_article 复用 app 内既有的导入链路，
- * 本文件只做分发与依赖接线。
+ * 只读工具不改书库；写工具复用 app 内既有的链路，本文件只做分发与依赖接线。
  */
 
 import { invoke } from '@tauri-apps/api/core';
@@ -33,7 +35,7 @@ import {
   MCP_TOOLS as CORE_MCP_TOOLS,
   McpToolError,
   asString,
-  browseLibrary,
+  pendingToolError,
   requiredArg,
   type McpToolDeps as CoreMcpToolDeps,
   type McpToolReply,
@@ -66,7 +68,7 @@ export const productionMcpToolDeps: McpToolDeps = {
   listBooks: async () => (await import('./bookService')).getAllBooks(),
   listTopics: async () => (await import('./bookService')).getAllTopics(),
   listIndexStatus: async () => (await import('./bookAnalysisService')).listBookIndexStatus(),
-  // browse_library 第 3 档的原文：文章 / PDF 落在 content_raw，转写类回落逐句转写
+  // 读原文：文章 / PDF 落在 content_raw，转写类回落逐句转写
   getBookRawText: async bookId => {
     const raw = await (await import('./contentRawService')).getContentRawText(bookId);
     if (raw.trim()) return raw;
@@ -91,7 +93,7 @@ export const productionMcpToolDeps: McpToolDeps = {
   },
 };
 
-// ── 导入文章（本侧唯一的写入工具） ──────────────────────────────────────────
+// ── 导入文章（已从对外清单下架，批 3 由 manage_topics(move) 复用） ─────────────
 
 /**
  * 按 URL 导入一篇文章 / 一期播客进书库。编排全在 chatImportService（解析、8 秒超时转后台、
@@ -99,9 +101,12 @@ export const productionMcpToolDeps: McpToolDeps = {
  * Claude 看的字段。
  *
  * 出参刻意窄：只有 url / title / book_id / status + 一句下一步。正文、摘要、主题都不返回——
- * 要读内容就拿 book_id 去 browse_library 第 3 档，一份内容不在两件工具里各摊一遍。
+ * 要读内容就拿 book_id 去读原文，一份内容不在两件工具里各摊一遍。
+ *
+ * import_article 这件工具本身已下架，**批 3 由 manage_topics(move) 复用这段实现**：
+ * 「把一条链接收进主题」就是先跑这里，再改归属。在那之前它不挂在任何分发路径上。
  */
-async function importArticle(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
+export async function importArticle(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
   const url = requiredArg(args, 'url', 'url');
   if (!/^https?:\/\//i.test(url)) {
     throw new McpToolError('url 必须是完整的网页地址（以 http:// 或 https:// 开头），未执行导入。');
@@ -178,14 +183,18 @@ function failureReason(outcome: ChatImportOutcome): string {
 
 export async function executeMcpTool(
   tool: string,
-  args: Record<string, unknown>,
-  deps: McpToolDeps = productionMcpToolDeps,
+  // 批 0 六件都还没接线，入参与依赖先挂着不用；批 1 起每接一件就把下划线去掉
+  _args: Record<string, unknown>,
+  _deps: McpToolDeps = productionMcpToolDeps,
 ): Promise<unknown> {
+  // 六件都先列出来，批 1–5 各自把自己那一行换成真实现；没接上的如实说，别让模型改用别的工具
   switch (tool) {
-    // 唯一的读工具：三档钻取（主题总览 / 主题书单 / 一本书的原文）。
-    case 'browse_library': return browseLibrary(args, deps);
-    // 写入工具只在这一侧执行：无头 MCP 通过 appBridge 转发。
-    case 'import_article': return importArticle(args, deps);
+    case 'check_feeds': throw pendingToolError(tool);
+    case 'manage_feeds': throw pendingToolError(tool);
+    case 'browse_topics': throw pendingToolError(tool);
+    case 'manage_topics': throw pendingToolError(tool);
+    case 'edit_page': throw pendingToolError(tool);
+    case 'get_relation_map': throw pendingToolError(tool);
     default:
       throw new McpToolError(`未知工具「${tool}」，可用工具：${MCP_TOOLS.join(' / ')}。`);
   }
