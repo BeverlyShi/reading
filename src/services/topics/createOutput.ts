@@ -67,5 +67,5 @@ export async function createTopicOutput(
     await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
     return rel;
   }
-  throw lastError instanceof Error ? lastError : new Error('新建文档失败，请重试');
+  throw lastError instanceof Error ? lastError : new Error('新建主题页失败，请重试');
 }
