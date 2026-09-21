@@ -244,7 +244,7 @@ export function WikiDocCard({
             <h1 className={DOC_H1}>
               <Input
                 ref={titleRef}
-                aria-label="文档标题"
+                aria-label="主题页标题"
                 value={titleDraft ?? page.title}
                 placeholder={UNTITLED_OUTPUT}
                 disabled={titleBusy}
@@ -266,7 +266,7 @@ export function WikiDocCard({
                 <BookOpen aria-hidden="true" className="size-[11px]" /><span>看原文</span>
               </button>
             )}
-            {page.type === 'output' && <span className={CHIP_BRAND}>文档</span>}
+            {page.type === 'output' && <span className={CHIP_BRAND}>主题页</span>}
             {page.type === 'output' && fromTopic && outputTopicRels(page, index).includes(fromTopic.rel) && (
               <button type="button" title={fromTopic.title} onClick={fromTopic.onOpen} className={CHIP_LINK}>
                 <Pin aria-hidden="true" className="size-[11px]" />

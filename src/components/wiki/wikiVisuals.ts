@@ -49,7 +49,7 @@ export const TYPE_META: Record<WikiPageType, { label: string; dot: string; squar
   excerpt: { label: '摘录', dot: 'bg-type-epub' },
   concept: { label: '概念', dot: 'bg-type-article' },
   entity: { label: '实体', dot: 'bg-type-video' },
-  output: { label: '文档', dot: 'bg-primary', square: true },
+  output: { label: '主题页', dot: 'bg-primary', square: true },
 };
 
 /** 类型色点的完整类名：四类知识页是圆点，输出页是方块。各屏的色点都从这里取 */

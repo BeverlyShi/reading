@@ -196,7 +196,7 @@ describe('KnowledgeMap', () => {
     expect(callbacks.onOpenPage).toHaveBeenLastCalledWith('entities/重名.md');
     fireEvent.click(screen.getByRole('button', { name: /书：原书已不可用/ }));
     expect(screen.getByRole('button', { name: '阅读原书' })).toBeDisabled();
-    expect(within(screen.getByLabelText('节点详情')).queryByText(/篇输出直接引用/)).toBeNull();
+    expect(within(screen.getByLabelText('节点详情')).queryByText(/篇主题页直接引用/)).toBeNull();
     fireEvent.doubleClick(screen.getByRole('button', { name: /书：原书已不可用/ }));
     expect(callbacks.onOpenBook).not.toHaveBeenCalled();
     expect(callbacks.onClose).not.toHaveBeenCalled();
@@ -312,11 +312,11 @@ describe('KnowledgeMap', () => {
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '来源' } });
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
     expect(document.querySelector(`[data-node="${source}"]`)).toHaveAttribute('data-focused', 'true');
-    for (const label of ['学习主题', '内容总结', '概念', '实体', '文档', '书']) fireEvent.click(screen.getByRole('checkbox', { name: label }));
+    for (const label of ['学习主题', '内容总结', '概念', '实体', '主题页', '书']) fireEvent.click(screen.getByRole('checkbox', { name: label }));
     fireEvent.click(screen.getByRole('checkbox', { name: '只看未接入' }));
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '重名' } });
     fireEvent.click(screen.getByRole('button', { name: '回到本页' }));
-    for (const label of ['学习主题', '内容总结', '概念', '实体', '文档', '书']) expect(screen.getByRole('checkbox', { name: label })).toBeChecked();
+    for (const label of ['学习主题', '内容总结', '概念', '实体', '主题页', '书']) expect(screen.getByRole('checkbox', { name: label })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: '只看未接入' })).not.toBeChecked();
     expect(screen.getByRole('combobox')).toHaveValue('');
     expect(screen.queryByRole('listbox')).toBeNull();
@@ -513,7 +513,7 @@ describe('KnowledgeMap', () => {
     const rendered = render(<KnowledgeMap {...props} output={output} />);
     fireEvent.click(screen.getByRole('button', { name: '概念：重名' }));
     expect(screen.getByText('本篇未引用')).toBeVisible();
-    expect(screen.queryByText(/99 篇输出/)).toBeNull();
+    expect(screen.queryByText(/99 篇主题页/)).toBeNull();
     expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-cited', 'false');
     const cite = screen.getByRole('button', { name: '引用进正文' });
     expect(fireEvent.mouseDown(cite)).toBe(false);
@@ -528,7 +528,7 @@ describe('KnowledgeMap', () => {
     expect(document.querySelector(`[data-node="${concept}"]`)).toHaveAttribute('data-cited', 'true');
     fireEvent.click(screen.getByRole('button', { name: /书：原书已不可用/ }));
     expect(screen.queryByRole('button', { name: '引用进正文' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '文档：文章' }));
+    fireEvent.click(screen.getByRole('button', { name: '主题页：文章' }));
     expect(screen.queryByRole('button', { name: '引用进正文' })).toBeNull();
     expect(props.onClose).not.toHaveBeenCalled();
   });
