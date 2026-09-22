@@ -85,3 +85,22 @@ export function noMatchMessage(kind: string, query: string, candidateNames: stri
 export function ambiguousMessage(kind: string, query: string, names: string[]): string {
   return `「${query}」匹配到多个${kind}：${names.join('、')}，请让用户指明是哪一个`;
 }
+
+/**
+ * 没拿到唯一命中时该说哪句话：候选都「含着」用户给的那个词 = 匹配到多个，要用户挑；
+ * 只是长得像 = 根本没有这个东西，是「相近的有 A、B」。两句话的下一步不一样，不能混着说。
+ */
+export function unmatchedMessage<T>(
+  kind: string,
+  query: string,
+  match: FuzzyMatch<T>,
+  nameOf: (item: T) => string,
+): string {
+  const names = match.candidates.map(nameOf);
+  const needle = norm(query);
+  const ambiguous = match.candidates.length > 1 && match.candidates.every(item => {
+    const name = norm(nameOf(item));
+    return name.includes(needle) || needle.includes(name);
+  });
+  return ambiguous ? ambiguousMessage(kind, query, names) : noMatchMessage(kind, query, names);
+}

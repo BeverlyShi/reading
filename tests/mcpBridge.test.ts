@@ -1,9 +1,11 @@
 /**
- * MCP 工具调用 · app 侧执行端（工具面 V2 · 批 0）
+ * MCP 工具调用 · app 侧执行端（工具面 V2 · 批 1）
  *
  * 覆盖：
- *   - 六件工具都进了分发：批 0 还没接线，一律回「还在开发中 · 批 N」，并明说不要改用别的
- *     工具替代——不给这句话模型会转头拿别的工具凑答案
+ *   - 订阅两件已接上（批 1）：check_feeds 三档与 manage_feeds 四动作都从这条分发路径走得通，
+ *     app 侧独有的那几件能力（拉新、抓全文、关注、取关）由桩顶上
+ *   - 还没接线的四件回「还在开发中 · 批 N」，并明说不要改用别的工具替代——不给这句话模型会
+ *     转头拿别的工具凑答案
  *   - 已下架 / 已退役的工具（browse_library、import_article、大纲与画布那几件）落到「未知
  *     工具」，文案里列出现在的六件
  *   - importArticle 的实现原样留着（批 3 由 manage_topics(move) 复用）：成功路径、入参非法、
@@ -11,7 +13,6 @@
  *   - 错误回传：工具抛错、未知工具都回 ok:false + 说明，不把异常抛给监听器
  *   - payload 不合法（缺 id / tool）时不回执、不炸
  *
- * ok:true 那条回执路径本批没有工具能走到（六件全是 pending），等批 1 的 check_feeds 接上再补。
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -29,6 +30,7 @@ import {
 import type { Book } from '../src/types/book';
 import type { NormalizedSearchResult } from '../src/services/search/types';
 import type { ChatImportOutcome } from '../src/services/chatImportService';
+import type { Feed, FeedItem } from '../src/services/feed/types';
 
 /** 对外六件，顺序同 core 的 defs.ts */
 const SIX_TOOLS = [
@@ -36,6 +38,9 @@ const SIX_TOOLS = [
   'browse_topics', 'manage_topics', 'edit_page',
   'get_relation_map',
 ];
+
+/** 还没接线的四件（批 2–5） */
+const PENDING_TOOLS = ['browse_topics', 'manage_topics', 'edit_page', 'get_relation_map'];
 
 function book(patch: Partial<Book> = {}): Book {
   return {
@@ -70,6 +75,42 @@ function hit(patch: Partial<NormalizedSearchResult> = {}): NormalizedSearchResul
   };
 }
 
+function feed(patch: Partial<Feed> = {}): Feed {
+  return {
+    id: 'f1',
+    title: 'Latent Space',
+    url: 'https://latent.space/feed',
+    siteUrl: 'https://latent.space',
+    iconDataUrl: null,
+    intervalMin: 60,
+    enabled: true,
+    etag: null,
+    lastModified: null,
+    lastFetchedAt: 1700000000000,
+    lastError: null,
+    failCount: 0,
+    createdAt: 1700000000000,
+    ...patch,
+  };
+}
+
+function feedItem(patch: Partial<FeedItem> = {}): FeedItem {
+  return {
+    id: 'i1000000-0000',
+    feedId: 'f1',
+    guid: 'g1',
+    title: '一条更新',
+    link: 'https://latent.space/a',
+    summary: '一句摘要',
+    contentHtml: '<p>条目正文</p>',
+    publishedAt: 1700000100000,
+    fetchedAt: 1700000100000,
+    status: 'unseen',
+    savedBookId: null,
+    ...patch,
+  };
+}
+
 /** 导入编排层的结局（默认成功入库一篇文章） */
 function importOutcome(patch: Partial<ChatImportOutcome> = {}): ChatImportOutcome {
   return {
@@ -98,6 +139,23 @@ function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
     listChapterChunks: vi.fn().mockResolvedValue([]),
     searchBooks: vi.fn().mockResolvedValue([hit()]),
     findBookBySourceUrl: vi.fn().mockResolvedValue(null),
+    listFeeds: vi.fn().mockResolvedValue([feed()]),
+    listFeedItems: vi.fn().mockResolvedValue([feedItem()]),
+    countFeedUpdates: vi.fn().mockResolvedValue([{ feedId: 'f1', unseen: 2, today: 1 }]),
+    findFeedItemsByIdPrefix: vi.fn().mockResolvedValue([feedItem()]),
+    countFeedItems: vi.fn().mockResolvedValue({ total: 12, saved: 2 }),
+    setFeedItemStatus: vi.fn().mockResolvedValue(undefined),
+    updateFeedItemContent: vi.fn().mockResolvedValue(undefined),
+    refreshDueFeeds: vi.fn().mockResolvedValue(undefined),
+    fetchFullContent: vi.fn().mockResolvedValue(null),
+    discoverFeed: vi.fn().mockResolvedValue({ feedUrl: 'https://latent.space/feed' }),
+    followFeed: vi.fn().mockResolvedValue({
+      feedId: 'f9', title: 'SemiAnalysis', siteUrl: 'https://semianalysis.com', itemCount: 30,
+    }),
+    unfollowFeed: vi.fn().mockResolvedValue(undefined),
+    listFeedDirectory: vi.fn().mockResolvedValue([
+      { category: 'AI', title: 'SemiAnalysis', url: 'https://semianalysis.com/feed', desc: '半导体分析' },
+    ]),
     importToBookshelf: vi.fn().mockResolvedValue([importOutcome()]),
     reportResult: vi.fn(async (reply: McpToolReply) => { reported.push(reply); }),
     ...patch,
@@ -106,8 +164,8 @@ function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
 
 beforeEach(() => { reported = []; });
 
-describe('六件工具都进了分发（批 0 只挂骨架）', () => {
-  it.each(SIX_TOOLS)('%s → 如实说还在开发中，不是「未知工具」', async tool => {
+describe('还没接线的四件都进了分发（批 2–5）', () => {
+  it.each(PENDING_TOOLS)('%s → 如实说还在开发中，不是「未知工具」', async tool => {
     await expect(executeMcpTool(tool, {}, deps())).rejects.toThrow(/还在开发中/);
     await expect(executeMcpTool(tool, {}, deps())).rejects.toThrow(new RegExp(tool));
   });
@@ -216,7 +274,58 @@ describe('importArticle · 批 3 由 manage_topics(move) 复用的实现', () =>
   });
 });
 
+describe('订阅两件走 executeMcpTool（批 1）', () => {
+  it('check_feeds 不传参 → 更新概览，先让 app 拉一遍到期的源', async () => {
+    const d = deps();
+    const result = await executeMcpTool('check_feeds', {}, d) as {
+      feeds: Array<Record<string, unknown>>; total_unseen: number;
+    };
+
+    expect(d.refreshDueFeeds).toHaveBeenCalledWith(10000);
+    expect(result.feeds[0]).toMatchObject({ feed: 'Latent Space', unseen: 2, today_new: 1 });
+    expect(result.total_unseen).toBe(2);
+  });
+
+  it('check_feeds 传 item → 读全文并标已看（列清单那两档不改状态）', async () => {
+    const d = deps();
+    const read = await executeMcpTool('check_feeds', { item: 'i1000000' }, d) as { text: string };
+    expect(read.text).toBe('条目正文');
+    expect(d.setFeedItemStatus).toHaveBeenCalledWith('i1000000-0000', 'seen');
+
+    const listing = deps();
+    await executeMcpTool('check_feeds', { feed: 'Latent' }, listing);
+    expect(listing.setFeedItemStatus).not.toHaveBeenCalled();
+  });
+
+  it('manage_feeds(follow) 走 app 的关注流程，返回首次拉到几条', async () => {
+    const d = deps();
+    const result = await executeMcpTool(
+      'manage_feeds', { action: 'follow', target: 'SemiAnalysis' }, d,
+    ) as { status: string; first_fetch_items: number };
+
+    expect(d.followFeed).toHaveBeenCalledWith('https://semianalysis.com/feed');
+    expect(result).toMatchObject({ status: 'followed', first_fetch_items: 30 });
+  });
+
+  it('manage_feeds(unfollow) 删源前先数清条目与已收录资料', async () => {
+    const d = deps();
+    const result = await executeMcpTool(
+      'manage_feeds', { action: 'unfollow', feed: 'Latent Space' }, d,
+    ) as { removed_items: number; kept_books: number };
+
+    expect(d.countFeedItems).toHaveBeenCalledWith('f1');
+    expect(d.unfollowFeed).toHaveBeenCalledWith('f1');
+    expect(result).toMatchObject({ removed_items: 12, kept_books: 2 });
+  });
+});
+
 describe('handleMcpToolCall · 回执', () => {
+  it('工具跑通 → ok:true + 结果', async () => {
+    await handleMcpToolCall({ id: 3, tool: 'check_feeds', args: {} }, deps());
+    expect(reported[0]).toMatchObject({ id: 3, ok: true });
+    expect(reported[0].result).toMatchObject({ total_feeds: 1 });
+  });
+
   it('工具抛错 → ok:false + 错误信息，不往外抛', async () => {
     await handleMcpToolCall({ id: 4, tool: 'browse_topics', args: {} }, deps());
     expect(reported[0]).toMatchObject({ id: 4, ok: false });

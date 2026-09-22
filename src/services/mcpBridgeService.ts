@@ -14,8 +14,8 @@
  * 那份工具定义与无头侧的接线）。
  *
  * 工具面 V2（2026-09-21）：对外六件，按 app 的 tab 切——check_feeds / manage_feeds（订阅）、
- * browse_topics / manage_topics / edit_page（主题）、get_relation_map（地图）。批 0 只挂骨架：
- * 六件都在分发里列出来，实现分批 1–5 逐件替换，没接上的一律如实回「还在开发中」。
+ * browse_topics / manage_topics / edit_page（主题）、get_relation_map（地图）。批 1 接上了订阅
+ * 两件（语义层在 core，本文件只补订阅那几件取数依赖），其余四件仍如实回「还在开发中」。
  * browse_library 与 import_article 已从清单下架（前者由 browse_topics 取代，后者并入
  * manage_topics 的 move），两份实现原样留着给后面批次复用；search_library /
  * read_source_context 同样只下架不删，等 RAG 恢复。
@@ -35,6 +35,8 @@ import {
   MCP_TOOLS as CORE_MCP_TOOLS,
   McpToolError,
   asString,
+  checkFeeds,
+  manageFeeds,
   pendingToolError,
   requiredArg,
   type McpToolDeps as CoreMcpToolDeps,
@@ -81,6 +83,56 @@ export const productionMcpToolDeps: McpToolDeps = {
   searchBooks: async input =>
     (await import('./search/searchBooks')).searchBooks(input),
   findBookBySourceUrl: async url => (await import('./bookService')).findBookBySourceUrl(url),
+
+  // 订阅：取数走 feedRepo，会改动 UI 能看见的东西的那几件走 inboxStore（否则 app 里的
+  // 列表与蓝点还停在改之前的样子，用户看到的和 Claude 说的对不上）
+  listFeeds: async () => (await import('./feed/feedRepo')).listFeeds(),
+  listFeedItems: async query => (await import('./feed/feedRepo')).searchItems(query),
+  countFeedUpdates: async todayStart =>
+    (await import('./feed/feedRepo')).countUpdatesByFeed(todayStart),
+  findFeedItemsByIdPrefix: async prefix =>
+    (await import('./feed/feedRepo')).findItemsByIdPrefix(prefix),
+  countFeedItems: async feedId => (await import('./feed/feedRepo')).countItemsByFeed(feedId),
+  setFeedItemStatus: async (itemId, status) => {
+    await (await import('./feed/feedRepo')).setItemStatus(itemId, status);
+    const { useInboxStore } = await import('../stores/inboxStore');
+    await useInboxStore.getState().loadItems();
+    await useInboxStore.getState().refreshUnseenToday();
+  },
+  updateFeedItemContent: async (itemId, contentHtml) =>
+    (await import('./feed/feedRepo')).updateItemContent(itemId, contentHtml),
+  // 限时拉新：拉不完就按库里现有的答，别把模型晾在那里等一个慢源
+  refreshDueFeeds: async timeoutMs => {
+    const { useInboxStore } = await import('../stores/inboxStore');
+    await Promise.race([
+      useInboxStore.getState().refreshNow(),
+      new Promise<void>(resolve => { setTimeout(resolve, timeoutMs); }),
+    ]);
+  },
+  fetchFullContent: async url => (await import('./feed/fetchFullContent')).fetchFullContent(url),
+  discoverFeed: async target => (await import('./feed/discoverFeed')).discoverFeed(target),
+  followFeed: async feedUrl => {
+    const { useInboxStore } = await import('../stores/inboxStore');
+    const feed = await useInboxStore.getState().addFeed(feedUrl);
+    const { total } = await (await import('./feed/feedRepo')).countItemsByFeed(feed.id);
+    return { feedId: feed.id, title: feed.title, siteUrl: feed.siteUrl, itemCount: total };
+  },
+  // 删源连带删条目、已收录的资料不动，沿用 app 内删源的同一条路（DeleteFeedDialog 也走它）
+  unfollowFeed: async feedId => {
+    const { useInboxStore } = await import('../stores/inboxStore');
+    await useInboxStore.getState().deleteFeed(feedId);
+  },
+  listFeedDirectory: async () => {
+    const { loadFeedDirectory } = await import('./feed/directory');
+    return loadFeedDirectory().categories.flatMap(category =>
+      category.feeds.map(feed => ({
+        category: category.title,
+        title: feed.title,
+        url: feed.url,
+        desc: feed.desc,
+      })));
+  },
+
   importToBookshelf: async sources =>
     (await import('./chatImportService')).importToBookshelf(sources),
   reportResult: async reply => {
@@ -183,14 +235,13 @@ function failureReason(outcome: ChatImportOutcome): string {
 
 export async function executeMcpTool(
   tool: string,
-  // 批 0 六件都还没接线，入参与依赖先挂着不用；批 1 起每接一件就把下划线去掉
-  _args: Record<string, unknown>,
-  _deps: McpToolDeps = productionMcpToolDeps,
+  args: Record<string, unknown>,
+  deps: McpToolDeps = productionMcpToolDeps,
 ): Promise<unknown> {
-  // 六件都先列出来，批 1–5 各自把自己那一行换成真实现；没接上的如实说，别让模型改用别的工具
+  // 六件都先列出来，批 2–5 各自把自己那一行换成真实现；没接上的如实说，别让模型改用别的工具
   switch (tool) {
-    case 'check_feeds': throw pendingToolError(tool);
-    case 'manage_feeds': throw pendingToolError(tool);
+    case 'check_feeds': return checkFeeds(args, deps);
+    case 'manage_feeds': return manageFeeds(args, deps);
     case 'browse_topics': throw pendingToolError(tool);
     case 'manage_topics': throw pendingToolError(tool);
     case 'edit_page': throw pendingToolError(tool);

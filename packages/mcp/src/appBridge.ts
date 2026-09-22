@@ -98,6 +98,14 @@ export async function discoverApp(): Promise<number | null> {
   return null;
 }
 
+/**
+ * app 在不在跑。读工具据此选路：**开着就转发给 app**（能让调度器拉新、能现抓全文），
+ * 关着才在本进程里直读库——同一件工具在两种环境下能力不同，但都有答案。
+ */
+export async function isAppRunning(): Promise<boolean> {
+  return (await discoverApp()) !== null;
+}
+
 async function readToken(): Promise<string> {
   try {
     return (await readFile(extensionTokenPath(), 'utf8')).trim();

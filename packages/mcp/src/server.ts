@@ -6,8 +6,9 @@
  * 写工具（manage_feeds / manage_topics / edit_page）仍需 app 在跑：抓取正文、归类、
  * 写 wiki 文件与建索引都在 app 内（见 appBridge.ts）。
  *
- * 工具面 V2（2026-09-21）：对外六件，按 app 的 tab 切。批 0 只挂分发骨架——读三件在这里
- * 抛「还在开发中」，等批 1/2/5 各自接上实现；写三件照常转发给 app，由那侧回同一句话。
+ * 工具面 V2（2026-09-21）：对外六件，按 app 的 tab 切。读三件里 check_feeds 已接上（批 1），
+ * browse_topics / get_relation_map 还抛「还在开发中」；写三件照常转发给 app。
+ * 读工具**先试 app**：开着就转发过去（那侧能拉新、能现抓全文），没开才在本进程里直读库。
  *
  * 两条纪律照抄薄桥：
  *  1. **stdout 只属于 MCP 协议**，任何日志一律走 stderr，否则会把协议流搅坏；
@@ -25,11 +26,12 @@ import {
   TOOLS,
   MCP_TOOLS,
   READONLY_MCP_TOOLS,
+  checkFeeds,
   pendingToolError,
   type McpToolDeps,
 } from '@reading/core/tools';
 
-import { AppBridgeError, callApp } from './appBridge.js';
+import { AppBridgeError, callApp, isAppRunning } from './appBridge.js';
 
 const log = (message: string) => process.stderr.write(`${message}\n`);
 
@@ -44,19 +46,27 @@ const server = new Server(
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
 
 /**
- * 读三件在本进程里查库（app 关着也能用）。取数依赖已经接好，实现随批 1（check_feeds）、
- * 批 2（browse_topics）、批 5（get_relation_map）各自往这里填。
+ * 读三件在本进程里查库（app 关着也能用）。取数依赖已经接好，browse_topics（批 2）与
+ * get_relation_map（批 5）各自往这里填。
+ *
+ * 本地这一档是**降级版**：依赖里没有 app 独有的那几件能力（拉新、现抓全文），工具自己会
+ * 在返回里注明「数据截至上次拉取」。
  */
 async function readLocally(
   tool: string,
-  _args: Record<string, unknown>,
-  _deps: McpToolDeps,
+  args: Record<string, unknown>,
+  toolDeps: McpToolDeps,
 ): Promise<unknown> {
-  throw pendingToolError(tool);
+  switch (tool) {
+    case 'check_feeds': return checkFeeds(args, toolDeps);
+    default: throw pendingToolError(tool);
+  }
 }
 
 async function execute(tool: string, args: Record<string, unknown>): Promise<unknown> {
   if ((READONLY_MCP_TOOLS as readonly string[]).includes(tool)) {
+    // app 开着就交给它：同一份工具实现，但那侧的依赖带着拉新与抓全文，答案更全
+    if (await isAppRunning()) return callApp(tool, args);
     return readLocally(tool, args, deps);
   }
   // 写三件：转发给在跑的 app，没开就如实说（见 appBridge.ts）

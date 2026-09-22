@@ -90,12 +90,96 @@ export interface McpSearchInput {
   bookTitles: Map<string, string>;
 }
 
+/** 条目的一生（同前端 feed/types.ts 的 FeedItemStatus，core 只是把取值抄过来） */
+export type McpFeedItemStatus = 'unseen' | 'seen' | 'saved' | 'ignored' | 'archived';
+
+/** 一个已关注的订阅源（feeds 表的子集，check_feeds / manage_feeds 用得上的那几列） */
+export interface McpFeed {
+  id: string;
+  title: string;
+  /** feed 地址：已关注判重、「是不是内置目录里的源」都按它比 */
+  url: string;
+  siteUrl?: string | null;
+  intervalMin?: number;
+  enabled?: boolean;
+  lastFetchedAt?: number | null;
+  lastError?: string | null;
+  failCount?: number;
+}
+
+/** 一条订阅条目（feed_items 表的子集） */
+export interface McpFeedItem {
+  id: string;
+  feedId: string;
+  title: string;
+  link?: string | null;
+  summary?: string | null;
+  /** feed 自带或事后抓回来的全文 HTML；空 = 第 3 档要现抓一次 */
+  contentHtml?: string | null;
+  publishedAt?: number | null;
+  fetchedAt: number;
+  status: McpFeedItemStatus;
+  /** 已收录的条目指向 books.id */
+  savedBookId?: string | null;
+}
+
+/**
+ * 条目流的筛选条件。**筛选由取数侧做完**（无头侧一条 SQL，app 侧在 feedRepo 的结果上筛），
+ * 时间窗按「发布时间，没有就用到达时间」比，与库里 COALESCE(published_at, fetched_at) 同一把尺子。
+ */
+export interface McpFeedItemQuery {
+  feedId?: string;
+  /** 不传 = 不限状态（含已归档） */
+  statuses?: McpFeedItemStatus[];
+  /** 时间窗，毫秒时间戳，两端都含 */
+  since?: number;
+  until?: number;
+  /** 关键词：标题与摘要的子串，大小写不敏感 */
+  query?: string;
+  limit?: number;
+}
+
+/** 一个源的更新计数（check_feeds 第 1 档的概览，聚合在库里做，不把条目流拖回来） */
+export interface McpFeedUpdateCount {
+  feedId: string;
+  /** 还没看的条数 */
+  unseen: number;
+  /** 今天到达的条数（按 fetched_at 比，同 app 里红点的口径） */
+  today: number;
+}
+
+/** 内置精选目录里的一个源（manage_feeds 的 directory 档） */
+export interface McpDirectoryFeed {
+  /** 所属分类的标题，用于分组返回 */
+  category: string;
+  title: string;
+  url: string;
+  desc: string;
+}
+
+/** 发现出来的订阅地址（app 的 discoverFeed 的子集） */
+export interface McpDiscoveredFeed {
+  feedUrl: string;
+}
+
+/** 关注成功后 app 回给工具的东西 */
+export interface McpFollowResult {
+  feedId: string;
+  title: string;
+  siteUrl?: string | null;
+  /** 首次拉取入库的条数（按现有逻辑一律标已看，不算更新） */
+  itemCount: number;
+}
+
 /**
  * 只读工具的执行依赖。app 内的生产接线见 mcpBridgeService.productionMcpToolDeps，
  * 无头侧见 core/node/deps.ts 的 createNodeToolDeps，单测一律自己传桩。
  *
  * findChunk / listChapterChunks / listIndexStatus / searchBooks 只服务已下架的
  * search_library / read_source_context，等 RAG 恢复后跟着一起重新上架。
+ *
+ * 订阅那几件里**带 `?` 的是 app 独有的能力**（拉新、抓全文、发现订阅地址、内置目录）：
+ * 无头侧接不上，工具逻辑遇到字段缺席就按「app 未运行」降级，不当故障报。
  */
 export interface McpToolDeps {
   listBooks: () => Promise<McpBook[]>;
@@ -116,6 +200,36 @@ export interface McpToolDeps {
   searchBooks: (input: McpSearchInput) => Promise<McpSearchResult[]>;
   /** 按来源 URL 查已在架的书（import_article 先查重，命中就不再导一遍） */
   findBookBySourceUrl: (url: string) => Promise<McpBook | null>;
+
+  // ── 订阅（check_feeds / manage_feeds）─────────────────────────────────────
+
+  /** 全部已关注的源，按关注顺序（check_feeds 的来源名与 manage_feeds 的 list 都读它） */
+  listFeeds: () => Promise<McpFeed[]>;
+  /** 条目流，按「发布时间，没有就用到达时间」倒序；筛选条件见 McpFeedItemQuery */
+  listFeedItems: (query: McpFeedItemQuery) => Promise<McpFeedItem[]>;
+  /** 每个源的未看数与今天新到数；todayStart 由工具按本机时区算好传进来 */
+  countFeedUpdates: (todayStart: number) => Promise<McpFeedUpdateCount[]>;
+  /** 按 id 前缀找条目（短 ID 解析：唯一才算命中，多条把候选还给模型），不限状态 */
+  findFeedItemsByIdPrefix: (prefix: string) => Promise<McpFeedItem[]>;
+  /** 一个源下的条目数与其中已收录的份数（取关前要说清删几条、保留几份资料） */
+  countFeedItems: (feedId: string) => Promise<{ total: number; saved: number }>;
+  /** 改一条条目的状态（第 3 档读完标已看） */
+  setFeedItemStatus: (itemId: string, status: McpFeedItemStatus) => Promise<void>;
+  /** 补写正文：现抓回来的全文落库，下次读直接命中 */
+  updateFeedItemContent: (itemId: string, contentHtml: string) => Promise<void>;
+
+  /** 让调度器把到期的源拉一遍（限时）。字段缺席 = app 没开，这一次只读库 */
+  refreshDueFeeds?: (timeoutMs: number) => Promise<void>;
+  /** 现抓一篇全文（Readability 那条链路），抓不动返回 null */
+  fetchFullContent?: (url: string) => Promise<string | null>;
+  /** 从一个站点 / RSS 地址发现订阅地址；找不到返回 null */
+  discoverFeed?: (target: string) => Promise<McpDiscoveredFeed | null>;
+  /** 关注一个源：登记 → 抓图标 → 首次拉取（历史条目标已看） */
+  followFeed?: (feedUrl: string) => Promise<McpFollowResult>;
+  /** 取消关注：删源连带删它的条目（已收录进主题的资料不动） */
+  unfollowFeed?: (feedId: string) => Promise<void>;
+  /** 内置精选目录（随 app 走的静态清单，无头侧没有） */
+  listFeedDirectory?: () => Promise<McpDirectoryFeed[]>;
 }
 
 export interface McpToolReply {

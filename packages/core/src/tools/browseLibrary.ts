@@ -13,6 +13,7 @@
  */
 
 import { asString, isoTime } from './args.js';
+import { toPlainText } from './plainText.js';
 import { paginateText } from './truncate.js';
 import { McpToolError, type McpBook, type McpTopic, type McpToolDeps } from './types.js';
 
@@ -58,28 +59,6 @@ function bookView(book: McpBook): BookView {
 }
 
 const byNewest = (a: McpBook, b: McpBook) => (b.createdAt ?? 0) - (a.createdAt ?? 0);
-
-/**
- * content_raw 里文章类存的是 HTML（bookService 原样落库），直接透出去等于拿标签填满
- * 模型的字符预算。这里剥成纯文本：node 与浏览器都跑得到的正则版，DOMParser 只有 app 侧有。
- */
-function toPlainText(raw: string): string {
-  if (!raw.trimStart().startsWith('<')) return raw.trim();
-  return raw
-    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<\/(p|div|h[1-6]|li|tr|blockquote)>/gi, '\n\n')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, '&')
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
 
 /** 第 3 档：读一本书的原文（分页靠 offset / max_chars，读没读完看 has_more） */
 async function readBook(

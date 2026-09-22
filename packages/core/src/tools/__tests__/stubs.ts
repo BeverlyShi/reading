@@ -9,6 +9,8 @@ import type {
   McpBook,
   McpBookIndexStatus,
   McpChunk,
+  McpFeed,
+  McpFeedItem,
   McpSearchResult,
   McpToolDeps,
   McpTopic,
@@ -39,7 +41,19 @@ export function hit(patch: Partial<McpSearchResult> = {}): McpSearchResult {
   };
 }
 
-/** 一套什么都没有的依赖，按需覆盖其中几件 */
+export function feed(patch: Partial<McpFeed> & { id: string }): McpFeed {
+  return { title: patch.id, url: `https://${patch.id}.example.com/feed`, ...patch };
+}
+
+export function feedItem(patch: Partial<McpFeedItem> & { id: string }): McpFeedItem {
+  return { feedId: 'f1', title: patch.id, fetchedAt: 0, status: 'unseen', ...patch };
+}
+
+/**
+ * 一套什么都没有的依赖，按需覆盖其中几件。
+ * app 独有的那几件（拉新、抓全文、发现、目录）默认**不在**——默认就是「app 没开」那条路，
+ * 要测全功能的那条得自己传进来。
+ */
 export function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
   return {
     listBooks: async () => [],
@@ -50,6 +64,13 @@ export function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
     listChapterChunks: async () => [],
     findBookBySourceUrl: async () => null,
     searchBooks: async () => [],
+    listFeeds: async () => [],
+    listFeedItems: async () => [],
+    countFeedUpdates: async () => [],
+    findFeedItemsByIdPrefix: async () => [],
+    countFeedItems: async () => ({ total: 0, saved: 0 }),
+    setFeedItemStatus: async () => {},
+    updateFeedItemContent: async () => {},
     ...patch,
   };
 }
