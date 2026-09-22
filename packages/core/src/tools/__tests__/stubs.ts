@@ -14,6 +14,7 @@ import type {
   McpSearchResult,
   McpToolDeps,
   McpTopic,
+  McpWikiPage,
 } from '../types.js';
 
 export function book(patch: Partial<McpBook> & { id: string }): McpBook {
@@ -49,9 +50,19 @@ export function feedItem(patch: Partial<McpFeedItem> & { id: string }): McpFeedI
   return { feedId: 'f1', title: patch.id, fetchedAt: 0, status: 'unseen', ...patch };
 }
 
+/** 一张 wiki 页面的索引行；标题默认取 rel 的文件名，关系数组默认全空 */
+export function wikiPage(patch: Partial<McpWikiPage> & { rel: string }): McpWikiPage {
+  return {
+    type: 'concept',
+    title: (patch.rel.split('/').pop() ?? '').replace(/\.md$/i, ''),
+    relations: { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] },
+    ...patch,
+  };
+}
+
 /**
  * 一套什么都没有的依赖，按需覆盖其中几件。
- * app 独有的那几件（拉新、抓全文、发现、目录）默认**不在**——默认就是「app 没开」那条路，
+ * app 独有的那几件（拉新、抓全文、发现、目录、wiki 页面）默认**不在**——默认就是「app 没开」那条路，
  * 要测全功能的那条得自己传进来。
  */
 export function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {

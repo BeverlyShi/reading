@@ -15,7 +15,8 @@
  *
  * 工具面 V2（2026-09-21）：对外六件，按 app 的 tab 切——check_feeds / manage_feeds（订阅）、
  * browse_topics / manage_topics / edit_page（主题）、get_relation_map（地图）。批 1 接上了订阅
- * 两件（语义层在 core，本文件只补订阅那几件取数依赖），其余四件仍如实回「还在开发中」。
+ * 两件、批 2 接上了 browse_topics（语义层都在 core，本文件只补取数依赖：订阅那几件、wiki
+ * 页面索引与单页读取），其余三件仍如实回「还在开发中」。
  * browse_library 与 import_article 已从清单下架（前者由 browse_topics 取代，后者并入
  * manage_topics 的 move），两份实现原样留着给后面批次复用；search_library /
  * read_source_context 同样只下架不删，等 RAG 恢复。
@@ -35,6 +36,7 @@ import {
   MCP_TOOLS as CORE_MCP_TOOLS,
   McpToolError,
   asString,
+  browseTopics,
   checkFeeds,
   manageFeeds,
   pendingToolError,
@@ -131,6 +133,30 @@ export const productionMcpToolDeps: McpToolDeps = {
         url: feed.url,
         desc: feed.desc,
       })));
+  },
+
+  // wiki：页面索引已经在内存里（窗口获焦时全量重建），工具只取它的子集；
+  // 索引还空着（app 刚起来、还没建过）就先触发一次重建，别让模型拿到一个「知识库是空的」
+  listWikiPages: async () => {
+    const { useWikiIndexStore } = await import('../stores/wikiIndexStore');
+    if (useWikiIndexStore.getState().index.byRel.size === 0) {
+      await useWikiIndexStore.getState().refresh();
+    }
+    return [...useWikiIndexStore.getState().index.byRel.values()].map(page => ({
+      rel: page.rel,
+      type: page.type,
+      title: page.title,
+      status: page.status,
+      bookId: page.bookId,
+      bookIds: page.bookIds,
+      relations: page.relations,
+      updatedAt: page.mtimeMs,
+    }));
+  },
+  readWikiPage: async rel => {
+    const root = (await import('../stores/wikiStore')).useWikiStore.getState().root;
+    if (!root) throw new McpToolError('还没有设置知识库目录，请用户先在 app 里选一个 wiki 根目录。');
+    return (await import('./wiki/wikiService')).readFile(root, rel);
   },
 
   importToBookshelf: async sources =>
@@ -242,7 +268,7 @@ export async function executeMcpTool(
   switch (tool) {
     case 'check_feeds': return checkFeeds(args, deps);
     case 'manage_feeds': return manageFeeds(args, deps);
-    case 'browse_topics': throw pendingToolError(tool);
+    case 'browse_topics': return browseTopics(args, deps);
     case 'manage_topics': throw pendingToolError(tool);
     case 'edit_page': throw pendingToolError(tool);
     case 'get_relation_map': throw pendingToolError(tool);

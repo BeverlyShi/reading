@@ -71,6 +71,12 @@ describe('MCP 工具定义', () => {
     }
   });
 
+  it('browse_topics 的 status 只筛第 1 档的三种状态，description 里也写明了', () => {
+    expect(tool('browse_topics').inputSchema.properties.status.enum)
+      .toEqual(['待研究', '研究中', '阶段完成']);
+    expect(tool('browse_topics').description).toMatch(/只想看某个状态的主题/);
+  });
+
   it('动作型工具把 action 做成必填枚举，不靠参数组合隐式判断', () => {
     for (const [name, actions] of [
       ['manage_feeds', ['directory', 'list', 'follow', 'unfollow']],

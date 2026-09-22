@@ -16,6 +16,7 @@ export * from './matchBooks.js';
 export * from './indexState.js';
 export { hitToSearchResult, type SearchHitLike, type McpSearchResultWithBook } from './hitToSearchResult.js';
 export { browseLibrary } from './browseLibrary.js';
+export { browseTopics, bookShortId, parseTerms, matchText, wikiBody, stripBlockIds } from './browseTopics.js';
 export { checkFeeds, parsePeriod, feedItemShortId, type PeriodRange } from './checkFeeds.js';
 export { manageFeeds } from './manageFeeds.js';
 export { searchLibrary } from './searchLibrary.js';

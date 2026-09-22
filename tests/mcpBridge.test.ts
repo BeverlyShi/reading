@@ -4,7 +4,8 @@
  * 覆盖：
  *   - 订阅两件已接上（批 1）：check_feeds 三档与 manage_feeds 四动作都从这条分发路径走得通，
  *     app 侧独有的那几件能力（拉新、抓全文、关注、取关）由桩顶上
- *   - 还没接线的四件回「还在开发中 · 批 N」，并明说不要改用别的工具替代——不给这句话模型会
+ *   - browse_topics 已接上（批 2）：四档走得通，wiki 页面那两件 app 独有的依赖接到了索引与读盘
+ *   - 还没接线的三件回「还在开发中 · 批 N」，并明说不要改用别的工具替代——不给这句话模型会
  *     转头拿别的工具凑答案
  *   - 已下架 / 已退役的工具（browse_library、import_article、大纲与画布那几件）落到「未知
  *     工具」，文案里列出现在的六件
@@ -39,8 +40,8 @@ const SIX_TOOLS = [
   'get_relation_map',
 ];
 
-/** 还没接线的四件（批 2–5） */
-const PENDING_TOOLS = ['browse_topics', 'manage_topics', 'edit_page', 'get_relation_map'];
+/** 还没接线的三件（批 3–5） */
+const PENDING_TOOLS = ['manage_topics', 'edit_page', 'get_relation_map'];
 
 function book(patch: Partial<Book> = {}): Book {
   return {
@@ -164,7 +165,7 @@ function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
 
 beforeEach(() => { reported = []; });
 
-describe('还没接线的四件都进了分发（批 2–5）', () => {
+describe('还没接线的三件都进了分发（批 3–5）', () => {
   it.each(PENDING_TOOLS)('%s → 如实说还在开发中，不是「未知工具」', async tool => {
     await expect(executeMcpTool(tool, {}, deps())).rejects.toThrow(/还在开发中/);
     await expect(executeMcpTool(tool, {}, deps())).rejects.toThrow(new RegExp(tool));
@@ -173,6 +174,50 @@ describe('还没接线的四件都进了分发（批 2–5）', () => {
   it('报错里带批次号，并明说不要改用别的工具替代', async () => {
     await expect(executeMcpTool('edit_page', {}, deps()))
       .rejects.toThrow(/批 4[\s\S]*不要改用别的工具替代/);
+  });
+});
+
+/** wiki 页面那两件 app 独有的依赖：app 侧从 wikiIndexStore 取索引、readFile 读单页 */
+const wikiDeps = {
+  listWikiPages: vi.fn().mockResolvedValue([
+    {
+      rel: 'concepts/工具描述即提示词.md',
+      type: 'concept' as const,
+      title: '工具描述即提示词',
+      bookIds: ['b1'],
+      relations: { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] },
+      updatedAt: 1700000000000,
+    },
+  ]),
+  readWikiPage: vi.fn().mockResolvedValue('---\nbook_ids:\n  - b1\n---\n\n工具描述即提示词。 ^ab12cd'),
+};
+
+describe('browse_topics · 批 2 已接上分发', () => {
+  it('不传参 → 主题总览，按状态分组并给未归类与全库资料数', async () => {
+    const result = await executeMcpTool('browse_topics', {}, deps(wikiDeps)) as {
+      groups: Array<{ status: string; topics: Array<Record<string, unknown>> }>;
+      total_books: number;
+    };
+    expect(result.groups.map(group => group.status)).toEqual(['研究中', '待研究', '阶段完成']);
+    expect(result.total_books).toBe(1);
+  });
+
+  it('传 page → 走 app 独有的 wiki 依赖读页面，精简档去掉段尾块 id', async () => {
+    const result = await executeMcpTool(
+      'browse_topics',
+      { page: '工具描述即提示词' },
+      deps(wikiDeps),
+    ) as { type: string; text: string };
+
+    expect(wikiDeps.listWikiPages).toHaveBeenCalled();
+    expect(wikiDeps.readWikiPage).toHaveBeenCalledWith('concepts/工具描述即提示词.md');
+    expect(result.type).toBe('概念');
+    expect(result.text).toBe('工具描述即提示词。');
+  });
+
+  it('app 内也走同一份实现：没有 wiki 依赖时读页面直说要 app 在跑', async () => {
+    await expect(executeMcpTool('browse_topics', { page: '随便哪页' }, deps()))
+      .rejects.toThrow(/未在运行/);
   });
 });
 
@@ -327,7 +372,7 @@ describe('handleMcpToolCall · 回执', () => {
   });
 
   it('工具抛错 → ok:false + 错误信息，不往外抛', async () => {
-    await handleMcpToolCall({ id: 4, tool: 'browse_topics', args: {} }, deps());
+    await handleMcpToolCall({ id: 4, tool: 'manage_topics', args: {} }, deps());
     expect(reported[0]).toMatchObject({ id: 4, ok: false });
     expect(reported[0].error).toContain('还在开发中');
   });

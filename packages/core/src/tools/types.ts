@@ -157,6 +157,42 @@ export interface McpDirectoryFeed {
   desc: string;
 }
 
+/** wiki 页面的六类（同前端 WikiPageType，core 只是把取值抄过来） */
+export type McpWikiPageType = 'question' | 'source' | 'excerpt' | 'concept' | 'entity' | 'output';
+
+/** 页头 relations 下的五种关系（同前端 WikiRelations，键名照驼峰） */
+export interface McpWikiRelations {
+  parent: string[];
+  children: string[];
+  related: string[];
+  dependsOn: string[];
+  conflictsWith: string[];
+}
+
+/**
+ * 一张 wiki 页面的索引行（前端 WikiPage 的子集）。**刻意只声明工具读得到的那几个字段**：
+ * core 不认识前端的 WikiIndex / WikiPage，那两个类型是这个的超集，结构化类型让
+ * productionMcpToolDeps 原样满足本接口（只有 mtimeMs → updatedAt 要改个名）。
+ *
+ * 正文不在这里：整库正文拖进内存没必要，要读哪页再 readWikiPage 单取。
+ */
+export interface McpWikiPage {
+  /** 相对 wiki 根的路径，readWikiPage 认它 */
+  rel: string;
+  type: McpWikiPageType;
+  /** 文件名去扩展名——主题名、页面标题都是它 */
+  title: string;
+  /** 只对 question 有意义：'未解答' | '部分回答' | '已回答'，对外文案另做映射 */
+  status?: string;
+  /** 总结页 / 摘录挂在哪份原文上 */
+  bookId?: string | null;
+  /** 主题 / 概念 / 实体页头直接关联的原书 id（一张概念页可来自多份原文） */
+  bookIds?: string[];
+  relations: McpWikiRelations;
+  /** 文件修改时间（毫秒），前端取自列树 */
+  updatedAt?: number | null;
+}
+
 /** 发现出来的订阅地址（app 的 discoverFeed 的子集） */
 export interface McpDiscoveredFeed {
   feedUrl: string;
@@ -178,7 +214,8 @@ export interface McpFollowResult {
  * findChunk / listChapterChunks / listIndexStatus / searchBooks 只服务已下架的
  * search_library / read_source_context，等 RAG 恢复后跟着一起重新上架。
  *
- * 订阅那几件里**带 `?` 的是 app 独有的能力**（拉新、抓全文、发现订阅地址、内置目录）：
+ * 带 `?` 的是 **app 独有的能力**（订阅侧的拉新、抓全文、发现订阅地址、内置目录，wiki 侧的
+ * 读页面——wiki 业务代码全在前端）：
  * 无头侧接不上，工具逻辑遇到字段缺席就按「app 未运行」降级，不当故障报。
  */
 export interface McpToolDeps {
@@ -230,6 +267,16 @@ export interface McpToolDeps {
   unfollowFeed?: (feedId: string) => Promise<void>;
   /** 内置精选目录（随 app 走的静态清单，无头侧没有） */
   listFeedDirectory?: () => Promise<McpDirectoryFeed[]>;
+
+  // ── wiki（browse_topics）────────────────────────────────────────────────
+
+  /**
+   * 全库 wiki 页面的索引行。wiki 的业务代码全在前端（src/services/wiki/），无头侧读不到，
+   * 字段缺席 = app 没开：browse_topics 降级成只按 books / topics 两张表回答。
+   */
+  listWikiPages?: () => Promise<McpWikiPage[]>;
+  /** 一页的原始 markdown（含页头），rel 抄自 listWikiPages */
+  readWikiPage?: (rel: string) => Promise<string>;
 }
 
 export interface McpToolReply {
