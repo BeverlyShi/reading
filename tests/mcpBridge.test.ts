@@ -258,7 +258,9 @@ function topicWriting(patch: Partial<McpToolDeps> = {}): McpToolDeps {
         type: 'question' as const,
         title: '余华',
         status: '未解答',
-        bookIds: [],
+        bookIds: ['b1'],
+        // 主题的资料归属由 app 侧算好（页头 book_ids 并上正文引用），工具只读它
+        materialBookIds: ['b1'],
         relations: { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] },
       },
     ]),

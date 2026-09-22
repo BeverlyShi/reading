@@ -24,16 +24,35 @@ const books = [
   book({ id: 'bk0004dddd', title: '没人管的那篇', format: 'article', topicId: null }),
 ];
 
+/** 旧分组表：只有 app 没开时才当主题用；「旧分组·读书笔记」没有主题文件，app 在跑时它不是主题 */
 const topics = [
   topic({ id: 't1', name: 'Harness', summary: '关于 harness 的研究' }),
   topic({ id: 't2', name: '投资', summary: '价值投资怎么做' }),
   topic({ id: 't3', name: '模型评测', summary: '评测怎么做' }),
+  topic({ id: 't4', name: '旧分组·读书笔记', summary: '合并前留下的分组' }),
 ];
 
 const pages = [
-  wikiPage({ rel: 'questions/Harness.md', type: 'question', status: '部分回答', updatedAt: NOW - HOUR }),
+  // 主题的资料是 app 侧算好的 materialBookIds（页头 book_ids 并上正文 [[book:]] 引用）：
+  // 「某播客」只在正文里被引用、页头没写，照样算在这个主题下
+  wikiPage({
+    rel: 'questions/Harness.md',
+    type: 'question',
+    status: '部分回答',
+    updatedAt: NOW - HOUR,
+    bookIds: ['bk0001aaaa', 'bk0002bbbb'],
+    materialBookIds: ['bk0001aaaa', 'bk0002bbbb', 'bk0003cccc'],
+  }),
   wikiPage({ rel: 'questions/投资.md', type: 'question', status: '未解答' }),
-  wikiPage({ rel: 'questions/模型评测.md', type: 'question', status: '已回答' }),
+  // 一份资料可以同时属于多个主题：Building effective agents 两边都算
+  wikiPage({
+    rel: 'questions/模型评测.md',
+    type: 'question',
+    status: '已回答',
+    materialBookIds: ['bk0002bbbb'],
+  }),
+  // 用户在 app 里新建的主题只落文件、不写旧分组表，照样是主题
+  wikiPage({ rel: 'questions/自建主题.md', type: 'question', status: '未解答' }),
   wikiPage({ rel: 'sources/工具即提示词.md', type: 'source', bookId: 'bk0001aaaa' }),
   wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'concept', bookIds: ['bk0001aaaa'] }),
   // 一张概念页来自两份原文：两边都要列，并标「也见于」
@@ -46,6 +65,8 @@ const pages = [
     relations: { parent: ['Harness'], children: [], related: ['Anthropic'], dependsOn: [], conflictsWith: [] },
     updatedAt: NOW,
   }),
+  // 页头没写归属、只在正文里链到两个主题：归属同样由 app 侧解析成 topicNames
+  wikiPage({ rel: '输出/跨主题的评测笔记.md', type: 'output', topicNames: ['Harness', '模型评测'] }),
 ];
 
 /** 页面正文：页头 + 正文，正文里带段尾块 id（读页面的两档要分得出来） */
@@ -57,6 +78,7 @@ const bodies: Record<string, string> = {
   'entities/Anthropic.md': '---\n---\n\nAnthropic 是一家 AI 公司。',
   'excerpts/摘录一.md': '---\n---\n\n摘录的原话。',
   '输出/harness 设计原则草稿.md': '---\nrelations:\n  parent:\n    - Harness\n---\n\n# 标题\n\n设计原则草稿的第一段。 ^ffff99',
+  '输出/跨主题的评测笔记.md': '---\n---\n\n同时链到 [[Harness]] 与 [[模型评测]] 的一篇笔记。',
   'questions/Harness.md': '---\nstatus: 部分回答\n---\n',
 };
 
@@ -94,10 +116,25 @@ describe('browse_topics · 第 1 档（不传参）', () => {
     };
 
     expect(result.groups.map(group => group.status)).toEqual(['研究中', '待研究', '阶段完成']);
-    expect(result.groups[0].topics[0]).toMatchObject({ topic: 'Harness', books: 3, pages: 6 });
+    expect(result.groups[0].topics[0]).toMatchObject({ topic: 'Harness', books: 3, pages: 7 });
     expect(result.uncategorized).toBe(1);
     expect(result.total_books).toBe(4);
-    expect(result.total_topics).toBe(3);
+    expect(result.total_topics).toBe(4);
+  });
+
+  it('主题来自主题文件：用户自建的（旧分组表里没有）也在，表里有而文件没有的不在', async () => {
+    const result = await browseTopics({}, appDeps()) as { groups: Group[] };
+    const names = result.groups.flatMap(group => group.topics.map(row => row.topic));
+    expect(names).toContain('自建主题');
+    expect(names).not.toContain('旧分组·读书笔记');
+  });
+
+  it('资料归属按主题文件算：正文里引用的书也算这个主题的，一份资料可以同时属于多个主题', async () => {
+    const result = await browseTopics({}, appDeps()) as { groups: Group[] };
+    const 评测 = result.groups.flatMap(group => group.topics).find(row => row.topic === '模型评测');
+    // bk0002 同时算在 Harness（3 份里的一份）与模型评测里
+    expect(评测).toMatchObject({ books: 1 });
+    expect(result.groups[0].topics[0]).toMatchObject({ topic: 'Harness', books: 3 });
   });
 
   it('最近更新取主题文件与它名下页面里最新的那个', async () => {
@@ -128,6 +165,9 @@ describe('browse_topics · 第 1 档（不传参）', () => {
     expect(result.groups[0].topics[0]).toMatchObject({ topic: 'Harness', books: 3 });
     expect(result.groups[0].topics[0]).not.toHaveProperty('pages');
     expect(result.data_note).toContain('未在运行');
+    expect(result.data_note).toContain('旧的分组表');
+    // 降级那一侧只认表，表里的旧分组也照样列出来
+    expect(result.groups[0].topics.map(row => row.topic)).toContain('旧分组·读书笔记');
   });
 });
 
@@ -144,8 +184,10 @@ describe('browse_topics · 第 2 档（topic）', () => {
     const result = await browseTopics({ topic: 'Harness' }, appDeps()) as Detail;
 
     expect(result).toMatchObject({ topic: 'Harness', status: '研究中', book_count: 3 });
-    expect(result.topic_pages.count).toBe(1);
+    expect(result.topic_pages.count).toBe(2);
     expect(result.topic_pages.pages[0].title).toBe('harness 设计原则草稿');
+    // 页头没写 parent、只在正文里链过来的主题页同样算这个主题的
+    expect(result.topic_pages.pages[1].title).toBe('跨主题的评测笔记');
     expect(result.sources.map(row => row.title)).toEqual([
       'Writing effective tools for agents', 'Building effective agents', '某播客',
     ]);
@@ -180,6 +222,18 @@ describe('browse_topics · 第 2 档（topic）', () => {
     expect(detailed.topic_pages.pages[0].summary).toBe('设计原则草稿的第一段。');
     const summaryPage = (detailed.sources[0].summary_pages as Array<Record<string, string>>)[0];
     expect(summaryPage.summary).toBe('工具的描述就是提示词，写给模型看。');
+  });
+
+  it('一份资料同时属于多个主题时，每个主题下都列它', async () => {
+    const result = await browseTopics({ topic: '模型评测' }, appDeps()) as Detail;
+    expect(result.book_count).toBe(1);
+    expect(result.sources[0]).toMatchObject({ title: 'Building effective agents' });
+    expect(result.topic_pages.pages.map(view => view.title)).toEqual(['跨主题的评测笔记']);
+  });
+
+  it('只在旧分组表里的分组不是主题，app 在跑时按不命中处理', async () => {
+    await expect(browseTopics({ topic: '旧分组·读书笔记' }, appDeps()))
+      .rejects.toThrow(/没有叫「旧分组·读书笔记」的主题/);
   });
 
   it('topic=未归类 → 只有资料清单，没有「以主题为中心」那一层', async () => {
@@ -251,8 +305,17 @@ describe('browse_topics · 第 3 档（query）', () => {
     expect(rawText.bk0001aaaa.slice(offset!, offset! + 4)).toBe('响应格式');
   });
 
-  it('kind=主题 搜的是主题名与摘要（主题没有正文）', async () => {
-    const result = await browseTopics({ query: '价值投资', kind: '主题' }, appDeps()) as Search;
+  it('kind=主题 搜的是主题名（主题没有正文），认的是主题文件那一侧', async () => {
+    const result = await browseTopics({ query: '自建主题', kind: '主题' }, appDeps()) as Search;
+    expect(result.count).toBe(1);
+    expect(hitsOf(result, '主题')[0]).toMatchObject({ title: '自建主题', location: '主题' });
+
+    const legacy = await browseTopics({ query: '旧分组', kind: '主题' }, appDeps()) as Search;
+    expect(legacy.count).toBe(0);
+  });
+
+  it('app 没开时 kind=主题 退回旧分组表，名字与摘要都搜', async () => {
+    const result = await browseTopics({ query: '价值投资', kind: '主题' }, offlineDeps) as Search;
     expect(result.count).toBe(1);
     expect(hitsOf(result, '主题')[0]).toMatchObject({ title: '投资', location: '主题' });
   });
@@ -262,6 +325,13 @@ describe('browse_topics · 第 3 档（query）', () => {
     expect(result.count).toBe(1);
     expect(result.groups[0].hits[0]).toMatchObject({
       title: '没人管的那篇', location: '未归类', id: 'b_bk0004',
+    });
+  });
+
+  it('命中的原文属于多个主题时，所在位置把主题都列出来', async () => {
+    const result = await browseTopics({ query: '增强型 LLM', kind: '原文' }, appDeps()) as Search;
+    expect(result.groups[0].hits[0]).toMatchObject({
+      title: 'Building effective agents', location: 'Harness、模型评测',
     });
   });
 
@@ -317,6 +387,7 @@ describe('browse_topics · 第 3 档（query）', () => {
     const result = await browseTopics({ query: '工具' }, offlineDeps) as Search & { data_note: string };
     expect(result.groups.map(group => group.kind)).toEqual(['原文']);
     expect(result.data_note).toContain('只搜了资料原文与主题');
+    expect(result.data_note).toContain('旧的分组表');
   });
 });
 
@@ -330,6 +401,11 @@ describe('browse_topics · 第 4 档（book / page）', () => {
     });
     expect(result.text).toBe(rawText.bk0001aaaa);
     expect(result.total_chars).toBe(rawText.bk0001aaaa.length);
+  });
+
+  it('属于多个主题的资料，book 的所属主题把它们都列出来', async () => {
+    const result = await browseTopics({ book: 'b_bk0002' }, appDeps()) as { topic: string };
+    expect(result.topic).toBe('Harness、模型评测');
   });
 
   it('book 也认短 ID，超长按 max_chars 截断并给下一段 offset', async () => {

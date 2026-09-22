@@ -5,9 +5,13 @@
  * 传 book / page = 读正文。参数之间不重叠，同时传了就按**更具体的那一档**执行并在返回里说清
  * 忽略了谁——模型偶尔会把上一轮的参数原样带上，静默忽略它只会让它以为答的是另一个问题。
  *
- * 取数分两侧：主题与原文来自 books / topics 两张表（两个宿主都读得到）；wiki 页面来自
- * McpToolDeps 里带 `?` 的 listWikiPages / readWikiPage，那是 **app 独有的能力**（wiki 业务
- * 代码全在前端）。字段缺席 = app 没开，四档各自降级并在返回里注明，不当故障报。
+ * 取数分两侧：**主题的真源是 wiki 里的主题文件**（questions/ 下的 question 页），一个主题名下的
+ * 资料 = 主题页头 book_ids 并上正文 `[[book:…]]` 引用（app 侧算好的 materialBookIds），
+ * 因此一份资料可以同时属于多个主题；原文来自 books 表（两个宿主都读得到）。
+ * wiki 页面来自 McpToolDeps 里带 `?` 的 listWikiPages / readWikiPage，那是 **app 独有的能力**
+ * （wiki 业务代码全在前端）。字段缺席 = app 没开，四档各自降级并在返回里注明，不当故障报：
+ * 降级时主题只能按合并前的旧分组表（topics + books.topic_id）列，用户后来新建的主题不在里面，
+ * 所以返回里必须说清「可能与 app 里的主题不一致」。
  *
  * 纯函数，取数一律走 deps。
  */
@@ -39,7 +43,7 @@ const SUMMARY_MAX = 80;
 /** 少于这个字数的 query 拒绝：一个字的子串会把整库都命中，答案等于没答 */
 const MIN_QUERY_CHARS = 2;
 
-/** 未归类那一档：books.topic_id 为空的那些资料，用字面值传 */
+/** 未归类那一档：不属于任何主题的那些资料，用字面值传 */
 const UNCATEGORIZED = '未归类';
 
 /** 页头的三态 → 对外文案（同 app 的 wikiVisuals.STATUS_LABEL，工具面统一说界面那套话） */
@@ -62,7 +66,7 @@ const PAGE_TYPE_LABEL: Record<McpWikiPageType, string> = {
   output: '主题页',
 };
 
-/** 搜索的 kind 枚举 → 页面类型；「主题」搜表、「原文」搜正文，都不在这张表里 */
+/** 搜索的 kind 枚举 → 页面类型；「主题」搜主题名、「原文」搜资料正文，都不在这张表里 */
 const KIND_TYPES: Record<string, McpWikiPageType> = {
   '总结页': 'source',
   '摘录': 'excerpt',
@@ -208,32 +212,116 @@ export function matchText(text: string, terms: readonly string[], withOffset = f
 
 // ── 取数与作用域 ────────────────────────────────────────────────────────────
 
-/** app 没开时 wiki 那一侧整个取不到，四档各自降级 */
-async function loadWikiPages(deps: McpToolDeps): Promise<McpWikiPage[] | null> {
-  return deps.listWikiPages ? deps.listWikiPages() : null;
+const APP_OFF_NOTE = 'Reading app 未在运行，wiki 页面读不到，下面只有资料库那一侧的信息。';
+/** 降级那一侧的主题是合并前的旧分组，用户后来新建的主题根本不在表里，别让模型当成全部 */
+const LEGACY_NOTE = '主题按旧的分组表列出，可能与用户在 app 里看到的主题不一致。';
+
+/**
+ * 一次调用要用的全套取数。**pages 在场 = app 在跑**：主题一律取 question 页（真源），
+ * 归属读主题文件算出来的 materialBookIds；pages 缺席才回落到 topics 表 + books.topic_id。
+ */
+interface TopicWorld {
+  books: McpBook[];
+  /** 全库 wiki 页面；null = app 没开 */
+  pages: McpWikiPage[] | null;
+  /** 主题 = question 页；app 没开时是空的 */
+  questions: McpWikiPage[];
+  /** 旧分组表，只有 app 没开时才当主题用 */
+  topics: McpTopic[];
 }
 
-const APP_OFF_NOTE = 'Reading app 未在运行，wiki 页面读不到，下面只有资料库那一侧的信息。';
+async function loadWorld(deps: McpToolDeps): Promise<TopicWorld> {
+  const [books, topics, pages] = await Promise.all([
+    deps.listBooks(),
+    deps.listTopics(),
+    deps.listWikiPages ? deps.listWikiPages() : Promise.resolve(null),
+  ]);
+  return { books, topics, pages, questions: (pages ?? []).filter(page => page.type === 'question') };
+}
 
-/** 一个主题的取值域：主题本身 + 它名下的资料；未归类没有主题行 */
+/** 一个主题名下的资料，顺序照书库 */
+function booksOfQuestion(question: McpWikiPage, books: readonly McpBook[]): McpBook[] {
+  const ids = new Set(question.materialBookIds ?? []);
+  return books.filter(book => ids.has(book.id));
+}
+
+/** 一份资料属于哪些主题：**可以多个**；一个都不属于就是未归类 */
+function bookTopics(book: McpBook, world: TopicWorld): string[] {
+  if (world.pages) {
+    const names = world.questions
+      .filter(page => (page.materialBookIds ?? []).includes(book.id))
+      .map(page => page.title);
+    return names.length > 0 ? names : [UNCATEGORIZED];
+  }
+  return [world.topics.find(topic => topic.id === book.topicId)?.name ?? UNCATEGORIZED];
+}
+
+/** 不属于任何主题的资料 */
+function uncategorizedBooks(world: TopicWorld): McpBook[] {
+  if (!world.pages) return world.books.filter(book => !book.topicId);
+  const owned = new Set(world.questions.flatMap(page => page.materialBookIds ?? []));
+  return world.books.filter(book => !owned.has(book.id));
+}
+
+/** 一个主题的取值域：主题本身 + 它名下的资料；未归类没有主题 */
 interface TopicScope {
   name: string;
-  topic: McpTopic | null;
+  /** 主题文件那一行；未归类与降级时为 null */
+  question: McpWikiPage | null;
+  /** 旧分组表那一行，只有降级时才有 */
+  legacy: McpTopic | null;
   books: McpBook[];
+  /** 未归类是个伪主题：只有资料清单，没有「以主题为中心」那一层 */
+  uncategorized: boolean;
+}
+
+/** 主题（或旧分组）那一行 → 作用域 */
+function scopeOfQuestion(question: McpWikiPage, world: TopicWorld): TopicScope {
+  return {
+    name: question.title,
+    question,
+    legacy: null,
+    books: booksOfQuestion(question, world.books),
+    uncategorized: false,
+  };
+}
+
+function scopeOfLegacy(legacy: McpTopic, world: TopicWorld): TopicScope {
+  return {
+    name: legacy.name,
+    question: null,
+    legacy,
+    books: world.books.filter(book => book.topicId === legacy.id),
+    uncategorized: false,
+  };
+}
+
+/** 全部主题的作用域，按总览的顺序 */
+function allScopes(world: TopicWorld): TopicScope[] {
+  return world.pages
+    ? world.questions.map(question => scopeOfQuestion(question, world))
+    : world.topics.map(legacy => scopeOfLegacy(legacy, world));
 }
 
 /** topic 入参 → 作用域。未归类是字面值，其余按主题名模糊匹配，不命中给候选不乱选 */
-function resolveTopic(name: string, topics: readonly McpTopic[], books: readonly McpBook[]): TopicScope {
+function resolveTopic(name: string, world: TopicWorld): TopicScope {
   if (name.trim() === UNCATEGORIZED) {
-    return { name: UNCATEGORIZED, topic: null, books: books.filter(book => !book.topicId) };
+    return {
+      name: UNCATEGORIZED,
+      question: null,
+      legacy: null,
+      books: uncategorizedBooks(world),
+      uncategorized: true,
+    };
   }
-  const match = matchByName(name, topics, item => item.name);
+  if (world.pages) {
+    const match = matchByName(name, world.questions, page => page.title);
+    if (!match.hit) throw new McpToolError(unmatchedMessage('主题', name, match, page => page.title));
+    return scopeOfQuestion(match.hit, world);
+  }
+  const match = matchByName(name, world.topics, item => item.name);
   if (!match.hit) throw new McpToolError(unmatchedMessage('主题', name, match, item => item.name));
-  return {
-    name: match.hit.name,
-    topic: match.hit,
-    books: books.filter(book => book.topicId === match.hit!.id),
-  };
+  return scopeOfLegacy(match.hit, world);
 }
 
 /** 一个主题下的 wiki 页面：挂在它名下资料上的四类原文页面 + 归属于它的主题页 */
@@ -241,7 +329,7 @@ function pagesOfTopic(scope: TopicScope, pages: readonly McpWikiPage[]): McpWiki
   const bookIds = new Set(scope.books.map(book => book.id));
   return pages.filter(page => {
     if (page.type === 'question') return false;
-    if (page.type === 'output') return page.relations.parent.includes(scope.name);
+    if (page.type === 'output') return (page.topicNames ?? []).includes(scope.name);
     return pageBookIds(page).some(id => bookIds.has(id));
   });
 }
@@ -250,28 +338,20 @@ function pagesOfTopic(scope: TopicScope, pages: readonly McpWikiPage[]): McpWiki
 
 async function overview(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
   const wanted = topicStatusValue(asString(args.status));
-  const [books, topics, pages] = await Promise.all([
-    deps.listBooks(),
-    deps.listTopics(),
-    loadWikiPages(deps),
-  ]);
+  const world = await loadWorld(deps);
+  const { books, pages } = world;
 
-  const questionOf = new Map(
-    (pages ?? []).filter(page => page.type === 'question').map(page => [page.title, page]),
-  );
-  const rows = topics.map(topic => {
-    const scope: TopicScope = { name: topic.name, topic, books: books.filter(b => b.topicId === topic.id) };
-    const question = questionOf.get(topic.name);
+  const rows = allScopes(world).map(scope => {
     const owned = pages ? pagesOfTopic(scope, pages) : [];
     const updated = Math.max(
-      question?.updatedAt ?? 0,
+      scope.question?.updatedAt ?? 0,
       ...owned.map(page => page.updatedAt ?? 0),
       0,
     );
     return {
-      status: question?.status ?? '未解答',
+      status: scope.question?.status ?? '未解答',
       view: {
-        topic: topic.name,
+        topic: scope.name,
         books: scope.books.length,
         ...(pages ? { pages: owned.length } : {}),
         ...(isoTime(updated) ? { updated_at: isoTime(updated) } : {}),
@@ -293,12 +373,12 @@ async function overview(args: Record<string, unknown>, deps: McpToolDeps): Promi
   return {
     ...(wanted && pages ? { filter: { status: STATUS_LABEL[wanted] } } : {}),
     groups,
-    uncategorized: books.filter(book => !book.topicId).length,
+    uncategorized: uncategorizedBooks(world).length,
     total_topics: rows.length,
     total_books: books.length,
     ...(pages
       ? {}
-      : { data_note: `${APP_OFF_NOTE}主题状态、页面数与按状态筛选这一次都不可用。` }),
+      : { data_note: `${APP_OFF_NOTE}${LEGACY_NOTE}主题状态、页面数与按状态筛选这一次都不可用。` }),
     note: '要看某个主题里有什么，把主题名传给 topic；不知道东西在哪就传 query 搜。'
       + '只想看某一组主题就传 status（待研究 / 研究中 / 阶段完成）。',
   };
@@ -402,12 +482,9 @@ async function topicDetail(
   args: Record<string, unknown>,
   deps: McpToolDeps,
 ): Promise<unknown> {
-  const [books, topics, pages] = await Promise.all([
-    deps.listBooks(),
-    deps.listTopics(),
-    loadWikiPages(deps),
-  ]);
-  const scope = resolveTopic(name, topics, books);
+  const world = await loadWorld(deps);
+  const { books, pages } = world;
+  const scope = resolveTopic(name, world);
   const detailed = formatArg(args) === 'detailed';
   const titleOf = (bookId: string) => books.find(book => book.id === bookId)?.title;
 
@@ -415,29 +492,28 @@ async function topicDetail(
   for (const book of scope.books) sources.push(await sourceView(book, pages, titleOf, deps, detailed));
 
   // 未归类没有「以主题为中心」那一层，只有资料清单
-  if (!scope.topic) {
+  if (scope.uncategorized) {
     return {
       topic: UNCATEGORIZED,
       book_count: scope.books.length,
       sources,
-      ...(pages ? {} : { data_note: APP_OFF_NOTE }),
+      ...(pages ? {} : { data_note: `${APP_OFF_NOTE}${LEGACY_NOTE}` }),
       note: '这些资料还没归类。要把它们收进主题用 manage_topics 的 move。',
     };
   }
 
-  const question = pages?.find(page => page.type === 'question' && page.title === scope.name) ?? null;
   const outputs = pages?.filter(
-    page => page.type === 'output' && page.relations.parent.includes(scope.name),
+    page => page.type === 'output' && (page.topicNames ?? []).includes(scope.name),
   ) ?? [];
   const updated = Math.max(
-    question?.updatedAt ?? 0,
+    scope.question?.updatedAt ?? 0,
     ...(pages ? pagesOfTopic(scope, pages).map(page => page.updatedAt ?? 0) : []),
     0,
   );
 
   return {
     topic: scope.name,
-    ...(pages ? { status: topicStatusLabel(question?.status) } : {}),
+    ...(pages ? { status: topicStatusLabel(scope.question?.status) } : {}),
     book_count: scope.books.length,
     ...(isoTime(updated) ? { updated_at: isoTime(updated) } : {}),
     ...(pages
@@ -450,7 +526,7 @@ async function topicDetail(
       }
       : {}),
     sources,
-    ...(pages ? {} : { data_note: APP_OFF_NOTE }),
+    ...(pages ? {} : { data_note: `${APP_OFF_NOTE}${LEGACY_NOTE}` }),
     note: '总结页 / 概念页 / 实体页 / 摘录都挂在某一份原文上，主题页挂在主题上。'
       + '要读某份原文把它的 book_id 传给 book，要读某张页面把标题传给 page。',
   };
@@ -477,9 +553,20 @@ function kindArg(raw: string): string {
   return text;
 }
 
-/** 主题名 → 那一行的主题名；查不到（未归类）就说未归类 */
-function topicNameOf(book: McpBook, topics: readonly McpTopic[]): string {
-  return topics.find(topic => topic.id === book.topicId)?.name ?? UNCATEGORIZED;
+/** 出参里「这份资料在哪个主题下」那一格：属于多个主题就都列出来 */
+const bookTopicsText = (book: McpBook, world: TopicWorld) => bookTopics(book, world).join('、');
+
+/**
+ * kind=主题 的取值域：app 在跑时主题就是那些主题文件，只能搜名字（主题没有正文）；
+ * 降级时搜旧分组表的名字与摘要。
+ */
+function topicHaystacks(world: TopicWorld, scope: TopicScope | null): Array<{ name: string; text: string }> {
+  if (world.pages) {
+    const list = scope ? (scope.question ? [scope.question] : []) : world.questions;
+    return list.map(page => ({ name: page.title, text: page.title }));
+  }
+  const list = scope ? (scope.legacy ? [scope.legacy] : []) : world.topics;
+  return list.map(topic => ({ name: topic.name, text: `${topic.name}\n${topic.summary ?? ''}` }));
 }
 
 async function search(
@@ -497,22 +584,19 @@ async function search(
   const kind = kindArg(asString(args.kind));
   const topicName = asString(args.topic).trim();
 
-  const [books, topics, pages] = await Promise.all([
-    deps.listBooks(),
-    deps.listTopics(),
-    loadWikiPages(deps),
-  ]);
-  const scope = topicName ? resolveTopic(topicName, topics, books) : null;
+  const world = await loadWorld(deps);
+  const { books, pages } = world;
+  const scope = topicName ? resolveTopic(topicName, world) : null;
   const hits: Hit[] = [];
 
-  // 主题：搜主题名与摘要（主题没有正文），回答「有没有讲投资的主题」
+  // 主题：搜主题名（主题没有正文），回答「有没有讲投资的主题」
   if (!kind || kind === '主题') {
-    for (const topic of scope ? (scope.topic ? [scope.topic] : []) : topics) {
-      const matched = matchText(`${topic.name}\n${topic.summary ?? ''}`, terms);
+    for (const item of topicHaystacks(world, scope)) {
+      const matched = matchText(item.text, terms);
       if (matched) {
         hits.push({
           kind: '主题',
-          title: topic.name,
+          title: item.name,
           location: '主题',
           hits: matched.count,
           snippets: matched.snippets,
@@ -531,7 +615,7 @@ async function search(
         hits.push({
           kind: '原文',
           title: book.title,
-          location: topicNameOf(book, topics),
+          location: bookTopicsText(book, world),
           id: bookShortId(book.id),
           hits: matched.count,
           snippets: matched.snippets,
@@ -557,7 +641,7 @@ async function search(
         kind: PAGE_TYPE_LABEL[page.type],
         title: page.title,
         location: page.type === 'output'
-          ? (page.relations.parent[0] ?? '未归属主题')
+          ? ((page.topicNames ?? []).join('、') || '未归属主题')
           : (owners.length ? owners.map(title => `《${title}》`).join('、') : '未关联原文'),
         hits: matched.count,
         snippets: matched.snippets,
@@ -578,7 +662,7 @@ async function search(
       ...filter,
       count: 0,
       hits: [],
-      ...(missingWiki ? { data_note: `${APP_OFF_NOTE}这一次只搜了资料原文与主题。` } : {}),
+      ...(missingWiki ? { data_note: `${APP_OFF_NOTE}${LEGACY_NOTE}这一次只搜了资料原文与主题。` } : {}),
       note: `没找到「${query}」。换个说法（同义词、更短的词）再搜一次，`
         + '或者去掉 kind / topic 限定放宽范围，不要直接回用户「没有」。',
     };
@@ -599,7 +683,7 @@ async function search(
     count: page.total,
     groups,
     ...(page.note ? { truncated: page.note } : {}),
-    ...(missingWiki ? { data_note: `${APP_OFF_NOTE}这一次只搜了资料原文与主题。` } : {}),
+    ...(missingWiki ? { data_note: `${APP_OFF_NOTE}${LEGACY_NOTE}这一次只搜了资料原文与主题。` } : {}),
     note: '原文的片段带 offset，接着读那一段就把它填进 offset 传给 book，不用从头读。'
       + '页面用 page 读全文。',
   };
@@ -630,13 +714,13 @@ async function readBook(
   args: Record<string, unknown>,
   deps: McpToolDeps,
 ): Promise<unknown> {
-  const [books, topics] = await Promise.all([deps.listBooks(), deps.listTopics()]);
-  const book = pickBook(ref, books);
+  const world = await loadWorld(deps);
+  const book = pickBook(ref, world.books);
   const head = {
     title: book.title,
     book_id: bookShortId(book.id),
     type: bookTypeLabel(book),
-    topic: topicNameOf(book, topics),
+    topic: bookTopicsText(book, world),
     ...(book.author ? { author: book.author } : {}),
     ...(book.sourceUrl ? { source_url: book.sourceUrl } : {}),
   };
@@ -679,8 +763,8 @@ async function readPage(
       + '请用户打开 Reading 后再试；资料原文（book）不受影响，照常读得到。',
     );
   }
-  const pages = await deps.listWikiPages();
-  const match = matchByName(ref, pages, page => page.title);
+  const world = await loadWorld(deps);
+  const match = matchByName(ref, world.pages ?? [], page => page.title);
   if (!match.hit) throw new McpToolError(unmatchedMessage('页面', ref, match, page => page.title));
   const page = match.hit;
   if (page.type === 'question') {
@@ -693,13 +777,13 @@ async function readPage(
   const detailed = formatArg(args) === 'detailed';
   const raw = await deps.readWikiPage(page.rel);
   const body = wikiBody(raw);
-  const [books, topics] = await Promise.all([deps.listBooks(), deps.listTopics()]);
   const owners = pageBookIds(page)
-    .map(id => books.find(book => book.id === id))
+    .map(id => world.books.find(book => book.id === id))
     .filter((book): book is McpBook => Boolean(book));
+  // 主题页的归属写在它自己身上，挂在原文上的那四类页面跟着原文的归属走（可能不止一个主题）
   const topicNames = page.type === 'output'
-    ? page.relations.parent
-    : [...new Set(owners.map(book => topicNameOf(book, topics)))];
+    ? (page.topicNames ?? [])
+    : [...new Set(owners.flatMap(book => bookTopics(book, world)))];
 
   return {
     title: page.title,

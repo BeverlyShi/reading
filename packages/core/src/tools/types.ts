@@ -28,7 +28,11 @@ export interface McpBook {
   transcriptReady?: boolean;
 }
 
-/** 主题：browse_library 的总览行（books.topic_id 指向它） */
+/**
+ * 旧分组：SQLite `topics` 表那一行（books.topic_id 指向它）。
+ * **不是主题的真源**——主题书架合并之后主题是 questions/ 下的主题文件（McpWikiPage 的 question 页），
+ * 这张表只在 app 没开、读不到 wiki 页面时兜底列个清单，以及给归属同步写一份。
+ */
 export interface McpTopic {
   id: string;
   name: string;
@@ -188,6 +192,18 @@ export interface McpWikiPage {
   bookId?: string | null;
   /** 主题 / 概念 / 实体页头直接关联的原书 id（一张概念页可来自多份原文） */
   bookIds?: string[];
+  /**
+   * 只对 question 有意义：这个主题名下的资料 = 页头 book_ids 并上正文 `[[book:…]]` 引用，
+   * 只留书库里还在的书。**由 app 侧算好传进来**（topicStats.topicMaterialBookIds）：
+   * 正文不在索引行里，core 不自己解析正文。主题的资料归属一律读它，不读 books.topic_id。
+   */
+  materialBookIds?: string[];
+  /**
+   * 只对 output 有意义：这篇主题页挂在哪几个主题下（可以多个），已解析成主题名。
+   * 同样由 app 侧算好（topicStats.outputTopicRels）：页头 relations.parent 并上正文链到的主题，
+   * 两种写法并存——新建的只写页头，存量的只有正文链接。
+   */
+  topicNames?: string[];
   relations: McpWikiRelations;
   /** 文件修改时间（毫秒），前端取自列树 */
   updatedAt?: number | null;
@@ -244,7 +260,7 @@ export interface McpFollowResult {
  */
 export interface McpToolDeps {
   listBooks: () => Promise<McpBook[]>;
-  /** 全部主题（browse_library 的总览，books.topic_id 的取值域） */
+  /** 全部旧分组（books.topic_id 的取值域）。主题真源是 wiki 里的主题文件，见 McpTopic 的说明 */
   listTopics: () => Promise<McpTopic[]>;
   /** 全部书的索引进度（search_library 的未就绪警告读它） */
   listIndexStatus: () => Promise<McpBookIndexStatus[]>;
@@ -295,8 +311,9 @@ export interface McpToolDeps {
   // ── wiki（browse_topics）────────────────────────────────────────────────
 
   /**
-   * 全库 wiki 页面的索引行。wiki 的业务代码全在前端（src/services/wiki/），无头侧读不到，
-   * 字段缺席 = app 没开：browse_topics 降级成只按 books / topics 两张表回答。
+   * 全库 wiki 页面的索引行（**主题也在里面**：question 页就是主题）。wiki 的业务代码全在前端
+   * （src/services/wiki/），无头侧读不到，字段缺席 = app 没开：browse_topics 降级成按旧分组表回答，
+   * 并在返回里注明那可能与 app 里的主题不一致。
    */
   listWikiPages?: () => Promise<McpWikiPage[]>;
   /** 一页的原始 markdown（含页头），rel 抄自 listWikiPages */

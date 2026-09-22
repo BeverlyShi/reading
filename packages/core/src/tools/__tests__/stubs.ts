@@ -50,13 +50,22 @@ export function feedItem(patch: Partial<McpFeedItem> & { id: string }): McpFeedI
   return { feedId: 'f1', title: patch.id, fetchedAt: 0, status: 'unseen', ...patch };
 }
 
-/** 一张 wiki 页面的索引行；标题默认取 rel 的文件名，关系数组默认全空 */
+/**
+ * 一张 wiki 页面的索引行；标题默认取 rel 的文件名，关系数组默认全空。
+ * 两个由 app 侧算好的派生字段不传就按**只有页头那一半**兜底：主题的资料取 book_ids、
+ * 主题页的归属取 relations.parent；要测正文 `[[book:]]` 引用、正文链接那一半就显式传。
+ */
 export function wikiPage(patch: Partial<McpWikiPage> & { rel: string }): McpWikiPage {
-  return {
+  const page: McpWikiPage = {
     type: 'concept',
     title: (patch.rel.split('/').pop() ?? '').replace(/\.md$/i, ''),
     relations: { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] },
     ...patch,
+  };
+  return {
+    ...page,
+    ...(page.type === 'question' ? { materialBookIds: page.materialBookIds ?? page.bookIds ?? [] } : {}),
+    ...(page.type === 'output' ? { topicNames: page.topicNames ?? page.relations.parent } : {}),
   };
 }
 

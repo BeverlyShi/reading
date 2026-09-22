@@ -148,19 +148,32 @@ export const productionMcpToolDeps: McpToolDeps = {
   },
 
   // wiki：页面索引已经在内存里（窗口获焦时全量重建），工具只取它的子集；
-  // 索引还空着（app 刚起来、还没建过）就先触发一次重建，别让模型拿到一个「知识库是空的」
+  // 索引还空着（app 刚起来、还没建过）就先触发一次重建，别让模型拿到一个「知识库是空的」。
+  // 主题的资料归属与主题页的归属是**正文也算数**的派生数（topicStats 那套口径，与侧栏、
+  // 资料列表同一份），core 拿不到正文，所以在这里算好再交出去。
   listWikiPages: async () => {
     const { useWikiIndexStore } = await import('../stores/wikiIndexStore');
     if (useWikiIndexStore.getState().index.byRel.size === 0) {
       await useWikiIndexStore.getState().refresh();
     }
-    return [...useWikiIndexStore.getState().index.byRel.values()].map(page => ({
+    const index = useWikiIndexStore.getState().index;
+    const books = await (await import('./bookService')).getAllBooks();
+    const { outputTopicRels, topicMaterialBookIds } = await import('./topics/topicStats');
+    return [...index.byRel.values()].map(page => ({
       rel: page.rel,
       type: page.type,
       title: page.title,
       status: page.status,
       bookId: page.bookId,
       bookIds: page.bookIds,
+      ...(page.type === 'question' ? { materialBookIds: topicMaterialBookIds(page, books) } : {}),
+      ...(page.type === 'output'
+        ? {
+          topicNames: outputTopicRels(page, index)
+            .map(rel => index.byRel.get(rel)?.title)
+            .filter((title): title is string => !!title),
+        }
+        : {}),
       relations: page.relations,
       updatedAt: page.mtimeMs,
     }));

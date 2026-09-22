@@ -8,8 +8,9 @@
  * 这一件**只在 app 侧跑**（无头侧由 appBridge 整件转发）：主题文件、索引、导入链路全在前端，
  * 所以那几个 `?:` 依赖缺席就是接线出错，如实报出来，不按「app 没开」降级。
  *
- * 主题的身份有两侧：topics 表那一行与 questions/ 下那个文件。两边按**名字**对齐，写入时两边都落
- * （表是旧分组那一侧，browse_topics 的归属读它；文件是用户在 app 里看到的那个主题）。
+ * **主题的真源是 questions/ 下那个文件**（主题书架合并之后就这一份），归属写在它页头的
+ * `book_ids` 上；topics 表那一行只是合并前的旧分组，按**名字**对齐后顺手同步写一份
+ * books.topic_id，没有同名行也照做不误——读的时候一律不看表。
  *
  * 纯函数，取数与写入一律走 deps。
  */
@@ -56,63 +57,66 @@ function requireApp<T>(capability: T | undefined, action: string): T {
 
 // ── 主题的两侧身份 ──────────────────────────────────────────────────────────
 
-/** 一个主题：表里那一行（可能没有）与 questions/ 下那个文件（可能还没落） */
+/**
+ * 一个主题：questions/ 下那个文件（真源）与旧分组表里的同名行（可能没有）。
+ * 未归类是个伪目标，rel / page 都为 null。
+ */
 interface TopicRef {
   name: string;
   topicId: string | null;
   rel: string | null;
+  page: McpWikiPage | null;
 }
+
+/** 落在文件上的主题：resolveTopic 只认这种，改名 / 改状态 / 删除都要它 */
+type FiledTopic = TopicRef & { rel: string; page: McpWikiPage };
 
 interface TopicWorld {
   books: McpBook[];
   topics: McpTopic[];
   pages: McpWikiPage[];
-  refs: TopicRef[];
+  refs: FiledTopic[];
 }
 
-/** 表与文件两边并起来按名字对齐：只在文件里的（用户在 app 里建的）同样是主题 */
-function mergeTopics(topics: readonly McpTopic[], pages: readonly McpWikiPage[]): TopicRef[] {
-  const byName = new Map<string, TopicRef>();
-  for (const topic of topics) byName.set(topic.name, { name: topic.name, topicId: topic.id, rel: null });
-  for (const page of pages.filter(page => page.type === 'question')) {
-    const found = byName.get(page.title);
-    if (found) found.rel = page.rel;
-    else byName.set(page.title, { name: page.title, topicId: null, rel: page.rel });
-  }
-  return [...byName.values()];
+/** 主题清单 = 全部 question 页；表里有行、盘上没文件的旧分组不是主题，不进候选 */
+function topicRefs(topics: readonly McpTopic[], pages: readonly McpWikiPage[]): FiledTopic[] {
+  return pages
+    .filter(page => page.type === 'question')
+    .map(page => ({
+      name: page.title,
+      topicId: topics.find(topic => topic.name === page.title)?.id ?? null,
+      rel: page.rel,
+      page,
+    }));
 }
 
 async function loadWorld(deps: McpToolDeps, action: string): Promise<TopicWorld> {
   const listPages = requireApp(deps.listWikiPages, action);
   const [books, topics, pages] = await Promise.all([deps.listBooks(), deps.listTopics(), listPages()]);
-  return { books, topics, pages, refs: mergeTopics(topics, pages) };
+  return { books, topics, pages, refs: topicRefs(topics, pages) };
 }
 
 /** topic 入参 → 那个主题，模糊匹配，不命中给候选不乱选 */
-function resolveTopic(name: string, world: TopicWorld): TopicRef {
+function resolveTopic(name: string, world: TopicWorld): FiledTopic {
   const match = matchByName(name, world.refs, ref => ref.name);
   if (!match.hit) throw new McpToolError(unmatchedMessage('主题', name, match, ref => ref.name));
   return match.hit;
 }
 
-/** 改名 / 改状态 / 删除都得落在主题文件上：表里有行、盘上没文件的主题在 app 里根本看不见 */
-function requireFile(ref: TopicRef, action: string): McpTopicRef {
-  if (!ref.rel) {
-    throw new McpToolError(
-      `主题「${ref.name}」只在旧的分组表里，知识库里还没有它的主题文件，${action} 无从下手。`
-      + '让用户在 app 的主题页里把它建出来，或者用 create 新建一个同名主题。',
-    );
-  }
-  return { topicId: ref.topicId, rel: ref.rel };
-}
+/** 写入那几件依赖认的主题身份：文件 + 表里同名行（表里没有就只改文件） */
+const fileOf = (ref: FiledTopic): McpTopicRef => ({ topicId: ref.topicId, rel: ref.rel });
 
-/** 一个主题名下的资料：主题文件页头的 book_ids 并上表里 topic_id 指着它的（两侧同一口径） */
+/** 一个主题名下的资料：主题文件的归属口径（页头 book_ids 并上正文引用，app 侧算好的） */
 function topicBookIds(ref: TopicRef, world: TopicWorld): Set<string> {
   const page = ref.rel ? world.pages.find(item => item.rel === ref.rel) : undefined;
-  const alive = new Set(world.books.map(book => book.id));
-  const ids = new Set((page?.bookIds ?? []).filter(id => alive.has(id)));
-  if (ref.topicId) for (const book of world.books) if (book.topicId === ref.topicId) ids.add(book.id);
-  return ids;
+  return new Set(page?.materialBookIds ?? []);
+}
+
+/** 这个主题里只属于它一个主题的资料：删掉主题后回到未归类的就是这些（还挂着别的主题的不动） */
+function exclusiveBookIds(ref: FiledTopic, world: TopicWorld): string[] {
+  const questions = world.pages.filter(page => page.type === 'question');
+  return [...topicBookIds(ref, world)].filter(id =>
+    questions.filter(page => (page.materialBookIds ?? []).includes(id)).length <= 1);
 }
 
 /** 新主题名的硬校验：非法字符、与已有主题重名 */
@@ -136,7 +140,7 @@ async function create(args: Record<string, unknown>, deps: McpToolDeps): Promise
 
   const status = topicStatusValue(asString(args.status)) || DEFAULT_STATUS;
   const created = await add(name, status);
-  const target: TopicRef = { name, topicId: created.topicId, rel: created.rel };
+  const target: TopicRef = { name, topicId: created.topicId, rel: created.rel, page: null };
 
   const items = asStringArray(args.items);
   const moved = items.length > 0 ? await moveItems(items, target, world, deps) : null;
@@ -162,7 +166,7 @@ async function rename(args: Record<string, unknown>, deps: McpToolDeps): Promise
   const ref = resolveTopic(name, world);
   checkNewName(newName, world, ref);
 
-  const result = await run(requireFile(ref, '改名'), newName);
+  const result = await run(fileOf(ref), newName);
   return {
     action: 'rename',
     topic: newName,
@@ -182,8 +186,7 @@ async function setStatus(args: Record<string, unknown>, deps: McpToolDeps): Prom
   const world = await loadWorld(deps, 'set_status');
   const ref = resolveTopic(name, world);
 
-  const file = requireFile(ref, '改状态');
-  await run(file.rel, status);
+  await run(ref.rel, status);
   return {
     action: 'set_status',
     topic: ref.name,
@@ -199,9 +202,10 @@ async function remove(args: Record<string, unknown>, deps: McpToolDeps): Promise
   const run = requireApp(deps.deleteTopic, 'delete');
   const world = await loadWorld(deps, 'delete');
   const ref = resolveTopic(name, world);
-  const books = topicBookIds(ref, world).size;
+  // 回未归类的只有「只属于这一个主题」的那些：还挂在别的主题下的资料一份都不掉队
+  const books = exclusiveBookIds(ref, world).length;
 
-  const result = await run(requireFile(ref, '删除'));
+  const result = await run(fileOf(ref));
   return {
     action: 'delete',
     topic: ref.name,
@@ -260,8 +264,9 @@ function findBookByShortId(ref: string, books: readonly McpBook[]): McpBook | nu
 }
 
 /**
- * 归属落盘：books.topic_id 与主题文件的 book_ids 一起改，并把它从原来的主题里摘掉
- * （一份资料只属于一个主题，留在旧主题的 book_ids 里就会两边都列着它）。
+ * 归属落盘：**主写主题文件的 book_ids**，books.topic_id 只是顺手同步一份（旧分组表，没人读）。
+ * move 的语义是「挪」，所以还要把它从原来那几个主题的页头里摘掉；正文里的 `[[book:…]]` 引用
+ * 摘不掉（那是用户写下的内容），那种归属会留着——资料本来就允许同时属于多个主题。
  */
 async function attachBook(
   bookId: string,
@@ -273,7 +278,7 @@ async function attachBook(
   const removeRels = world.pages
     .filter(page => page.type === 'question'
       && page.rel !== target.rel
-      && (page.bookIds ?? []).includes(bookId))
+      && (page.materialBookIds ?? []).includes(bookId))
     .map(page => page.rel);
   await move({ bookIds: [bookId], topicId: target.topicId, addRel: target.rel, removeRels });
 }
@@ -496,7 +501,7 @@ async function move(args: Record<string, unknown>, deps: McpToolDeps): Promise<u
 
   // 未归类不是主题，是「没有主题」：挪出主题就传它
   if (name.trim() === UNCATEGORIZED) {
-    const target: TopicRef = { name: UNCATEGORIZED, topicId: null, rel: null };
+    const target: TopicRef = { name: UNCATEGORIZED, topicId: null, rel: null, page: null };
     return {
       action: 'move',
       topic: UNCATEGORIZED,
@@ -506,7 +511,7 @@ async function move(args: Record<string, unknown>, deps: McpToolDeps): Promise<u
   }
 
   const match = matchByName(name, world.refs, ref => ref.name);
-  let target = match.hit;
+  let target: TopicRef | null = match.hit;
   let created = false;
   if (!target) {
     // 目标主题不存在时**不自动建**：防手误建出一堆近似主题（PRD 决策 8）
@@ -520,7 +525,7 @@ async function move(args: Record<string, unknown>, deps: McpToolDeps): Promise<u
     const add = requireApp(deps.createTopic, 'move');
     const status = topicStatusValue(asString(args.status)) || DEFAULT_STATUS;
     const fresh = await add(name.trim(), status);
-    target = { name: name.trim(), topicId: fresh.topicId, rel: fresh.rel };
+    target = { name: name.trim(), topicId: fresh.topicId, rel: fresh.rel, page: null };
     created = true;
   }
 

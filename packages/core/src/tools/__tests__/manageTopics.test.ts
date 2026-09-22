@@ -5,6 +5,8 @@
  * 界面文案映射回页头值、delete 的影响面（删几篇主题页、几份原文回未归类）、move 的五种输入
  * 形状（原文短 ID / 链接查重 / 本机文件 / 订阅条目 / 主题页标题）、挪原文带走几张原文页面、
  * 目标主题不存在不自动建（要 new_topic）、显式未归类挪出主题、部分失败不影响其余条目。
+ * 主题的真源是 questions/ 下的主题文件：表里没有行的（用户自建）照样能改，表里有行、
+ * 盘上没文件的旧分组不进候选；归属与影响面都按主题文件的 materialBookIds 算。
  */
 
 import { describe, it, expect, vi } from 'vitest';
@@ -19,13 +21,28 @@ const relations = (parent: string[] = []): McpWikiRelations =>
 const books = [
   book({ id: 'b3f2a1cafe', title: 'Writing effective tools', topicId: 't1', format: 'article' }),
   book({ id: 'b9c11beef0', title: '一篇还没归类的', topicId: null, format: 'article' }),
+  book({ id: 'b7d40feed1', title: '正文里引用的那篇', topicId: null, format: 'article' }),
 ];
 
-const topics = [topic({ id: 't1', name: 'Harness' }), topic({ id: 't2', name: 'Agent 评测' })];
+/** 旧分组表：主题的身份在文件上，表只是按名字对齐后顺手同步写一份；「旧分组」那一行没有文件 */
+const topics = [
+  topic({ id: 't1', name: 'Harness' }),
+  topic({ id: 't2', name: 'Agent 评测' }),
+  topic({ id: 't3', name: '旧分组·读书笔记' }),
+];
 
 const pages = [
   wikiPage({ rel: 'questions/Harness.md', type: 'question', status: '部分回答', bookIds: ['b3f2a1cafe'] }),
-  wikiPage({ rel: 'questions/Agent 评测.md', type: 'question', status: '未解答', bookIds: [] }),
+  // 页头 book_ids 空着，正文里引用了一份资料：归属按 app 算好的 materialBookIds 算
+  wikiPage({
+    rel: 'questions/Agent 评测.md',
+    type: 'question',
+    status: '未解答',
+    bookIds: [],
+    materialBookIds: ['b7d40feed1'],
+  }),
+  // 用户在 app 里新建的主题只落文件、旧分组表里没有它这一行
+  wikiPage({ rel: 'questions/自建主题.md', type: 'question', status: '未解答' }),
   wikiPage({ rel: '输出/agent - verification.md', type: 'output', relations: relations(['Agent 评测']) }),
   wikiPage({ rel: 'sources/Writing effective tools.md', type: 'source', bookId: 'b3f2a1cafe' }),
   wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'concept', bookIds: ['b3f2a1cafe'] }),
@@ -112,6 +129,22 @@ describe('manage_topics · create', () => {
   });
 });
 
+describe('manage_topics · 主题的真源是主题文件', () => {
+  it('旧分组表里没有的主题（用户自建）照样能改：写入只给文件，表那一侧留空', async () => {
+    const renameTopic = vi.fn(async () => ({ rel: 'questions/自建主题 2.md', backlinks: 0 }));
+    await manageTopics(
+      { action: 'rename', topic: '自建主题', new_name: '自建主题 2' },
+      writing({ renameTopic }),
+    );
+    expect(renameTopic).toHaveBeenCalledWith({ topicId: null, rel: 'questions/自建主题.md' }, '自建主题 2');
+  });
+
+  it('表里有行、知识库里没有主题文件的旧分组不是主题，不进候选', async () => {
+    await expect(manageTopics({ action: 'set_status', topic: '旧分组·读书笔记', status: '研究中' }, writing()))
+      .rejects.toThrow(/没有叫「旧分组·读书笔记」的主题/);
+  });
+});
+
 describe('manage_topics · rename', () => {
   it('改名返回改了几处反链', async () => {
     const renameTopic = vi.fn(async () => ({ rel: 'questions/Harness 设计.md', backlinks: 3 }));
@@ -172,6 +205,18 @@ describe('manage_topics · delete', () => {
     expect(result.books_to_uncategorized).toBe(1);
     expect(result.note).toContain('没有删');
   });
+
+  it('同时挂在别的主题下的资料不算回未归类', async () => {
+    const shared = [
+      ...pages,
+      wikiPage({ rel: 'questions/另一个主题.md', type: 'question', status: '未解答', bookIds: ['b3f2a1cafe'] }),
+    ];
+    const result = await manageTopics(
+      { action: 'delete', topic: 'Harness' },
+      writing({ listWikiPages: async () => shared }),
+    ) as { books_to_uncategorized: number };
+    expect(result.books_to_uncategorized).toBe(0);
+  });
 });
 
 describe('manage_topics · move', () => {
@@ -194,7 +239,8 @@ describe('manage_topics · move', () => {
       book_id: 'b_b3f2a1',
       pages: '连同 2 张原文页面',
     });
-    expect(result.topic_books).toBe(1);
+    // 原本正文里引用的那份也算这个主题的资料，挪进来这份是第二份
+    expect(result.topic_books).toBe(2);
   });
 
   it('链接已经导过的不重复导，认旧原文只改归属', async () => {
