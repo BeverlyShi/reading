@@ -96,10 +96,11 @@ const bookTypeLabel = (book: McpBook) => BOOK_TYPE_LABEL[book.format] ?? book.fo
 /** 转写类的书没落转写句 = 还在转写，读不到正文（同书架卡片「待解析」的口径） */
 const isTranscribing = (book: McpBook) => book.format === 'transcript' && !book.transcriptReady;
 
-const statusLabel = (raw?: string) => STATUS_LABEL[raw ?? ''] ?? STATUS_LABEL['未解答'];
+/** 页头值 → 对外文案（manage_topics 的出参也用它，三态只翻译一遍） */
+export const topicStatusLabel = (raw?: string) => STATUS_LABEL[raw ?? ''] ?? STATUS_LABEL['未解答'];
 
 /** status 入参 → 页头值；界面文案与页头值都收（模型会照返回里的文案原样传回来） */
-function statusArg(raw: string): string {
+export function topicStatusValue(raw: string): string {
   const text = raw.trim();
   if (!text) return '';
   const found = Object.entries(STATUS_LABEL)
@@ -111,7 +112,7 @@ function statusArg(raw: string): string {
 }
 
 /** 一张页面挂在哪几份原文上：来源页 / 摘录写 book_id，概念页 / 实体页写 book_ids */
-function pageBookIds(page: McpWikiPage): string[] {
+export function pageBookIds(page: McpWikiPage): string[] {
   return [...new Set([...(page.bookId ? [page.bookId] : []), ...(page.bookIds ?? [])])];
 }
 
@@ -248,7 +249,7 @@ function pagesOfTopic(scope: TopicScope, pages: readonly McpWikiPage[]): McpWiki
 // ── 第 1 档：主题总览 ───────────────────────────────────────────────────────
 
 async function overview(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
-  const wanted = statusArg(asString(args.status));
+  const wanted = topicStatusValue(asString(args.status));
   const [books, topics, pages] = await Promise.all([
     deps.listBooks(),
     deps.listTopics(),
@@ -436,7 +437,7 @@ async function topicDetail(
 
   return {
     topic: scope.name,
-    ...(pages ? { status: statusLabel(question?.status) } : {}),
+    ...(pages ? { status: topicStatusLabel(question?.status) } : {}),
     book_count: scope.books.length,
     ...(isoTime(updated) ? { updated_at: isoTime(updated) } : {}),
     ...(pages

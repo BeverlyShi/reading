@@ -1,16 +1,16 @@
 /**
- * MCP 工具调用 · app 侧执行端（工具面 V2 · 批 1）
+ * MCP 工具调用 · app 侧执行端（工具面 V2 · 批 3）
  *
  * 覆盖：
  *   - 订阅两件已接上（批 1）：check_feeds 三档与 manage_feeds 四动作都从这条分发路径走得通，
  *     app 侧独有的那几件能力（拉新、抓全文、关注、取关）由桩顶上
  *   - browse_topics 已接上（批 2）：四档走得通，wiki 页面那两件 app 独有的依赖接到了索引与读盘
- *   - 还没接线的三件回「还在开发中 · 批 N」，并明说不要改用别的工具替代——不给这句话模型会
+ *   - manage_topics 已接上（批 3）：五动作从这条分发路径走得通，主题写入那几件 app 独有的依赖
+ *     （建主题、改状态、归属、导入）由桩顶上；语义细节在 core 的 manageTopics.test.ts
+ *   - 还没接线的两件回「还在开发中 · 批 N」，并明说不要改用别的工具替代——不给这句话模型会
  *     转头拿别的工具凑答案
  *   - 已下架 / 已退役的工具（browse_library、import_article、大纲与画布那几件）落到「未知
  *     工具」，文案里列出现在的六件
- *   - importArticle 的实现原样留着（批 3 由 manage_topics(move) 复用）：成功路径、入参非法、
- *     已存在的 URL、失败带下一步。它已不在分发表里，这几条直接调函数验
  *   - 错误回传：工具抛错、未知工具都回 ok:false + 说明，不把异常抛给监听器
  *   - payload 不合法（缺 id / tool）时不回执、不炸
  *
@@ -24,7 +24,6 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn().mockResolvedValue(() =
 import {
   executeMcpTool,
   handleMcpToolCall,
-  importArticle,
   type McpToolDeps,
   type McpToolReply,
 } from '../src/services/mcpBridgeService';
@@ -40,8 +39,8 @@ const SIX_TOOLS = [
   'get_relation_map',
 ];
 
-/** 还没接线的三件（批 3–5） */
-const PENDING_TOOLS = ['manage_topics', 'edit_page', 'get_relation_map'];
+/** 还没接线的两件（批 4–5） */
+const PENDING_TOOLS = ['edit_page', 'get_relation_map'];
 
 function book(patch: Partial<Book> = {}): Book {
   return {
@@ -165,7 +164,7 @@ function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
 
 beforeEach(() => { reported = []; });
 
-describe('还没接线的三件都进了分发（批 3–5）', () => {
+describe('还没接线的两件都进了分发（批 4–5）', () => {
   it.each(PENDING_TOOLS)('%s → 如实说还在开发中，不是「未知工具」', async tool => {
     await expect(executeMcpTool(tool, {}, deps())).rejects.toThrow(/还在开发中/);
     await expect(executeMcpTool(tool, {}, deps())).rejects.toThrow(new RegExp(tool));
@@ -250,74 +249,78 @@ describe('已下架 / 已退役的工具都落到「未知工具」', () => {
   });
 });
 
-describe('importArticle · 批 3 由 manage_topics(move) 复用的实现', () => {
-  it('导入成功 → 只报 url / 书名 / book_id / status，不带正文与主题', async () => {
-    const importToBookshelf = vi.fn().mockResolvedValue([importOutcome({ summary: '一段摘要' })]);
-    const result = await importArticle(
-      { url: 'https://x.com/a' },
-      deps({ importToBookshelf }),
-    ) as Record<string, unknown>;
+/** 主题写入那几件 app 独有的依赖：建主题 / 改状态 / 归属 / 主题页归属 / 收录条目 / 导入 */
+function topicWriting(patch: Partial<McpToolDeps> = {}): McpToolDeps {
+  return deps({
+    listWikiPages: vi.fn().mockResolvedValue([
+      {
+        rel: 'questions/余华.md',
+        type: 'question' as const,
+        title: '余华',
+        status: '未解答',
+        bookIds: [],
+        relations: { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] },
+      },
+    ]),
+    createTopic: vi.fn().mockResolvedValue({ topicId: 't9', rel: 'questions/新主题.md' }),
+    renameTopic: vi.fn().mockResolvedValue({ rel: 'questions/新名.md', backlinks: 2 }),
+    setTopicStatus: vi.fn().mockResolvedValue(undefined),
+    deleteTopic: vi.fn().mockResolvedValue({ removedPages: 1 }),
+    moveBooksToTopic: vi.fn().mockResolvedValue(undefined),
+    setOutputParent: vi.fn().mockResolvedValue(undefined),
+    saveFeedItemAsBook: vi.fn().mockResolvedValue({ bookId: 'b5', created: true }),
+    ...patch,
+  });
+}
 
-    expect(importToBookshelf).toHaveBeenCalledWith([{ kind: 'url', value: 'https://x.com/a' }]);
-    expect(result).toMatchObject({
-      url: 'https://x.com/a', status: 'imported', book_id: 'b9', title: '如何阅读一本书',
+describe('manage_topics · 批 3 已接上分发', () => {
+  it('set_status → 界面文案映射回页头值，写在主题文件那一行', async () => {
+    const d = topicWriting();
+    const result = await executeMcpTool(
+      'manage_topics', { action: 'set_status', topic: '余华', status: '阶段完成' }, d,
+    ) as { status: string };
+
+    expect(d.setTopicStatus).toHaveBeenCalledWith('questions/余华.md', '已回答');
+    expect(result.status).toBe('阶段完成');
+  });
+
+  it('move 传原文短 ID → 归属同时落表与主题文件', async () => {
+    const d = topicWriting();
+    const result = await executeMcpTool(
+      'manage_topics', { action: 'move', topic: '余华', items: ['b_b1'] }, d,
+    ) as { results: Array<Record<string, unknown>>; topic_books: number };
+
+    expect(d.moveBooksToTopic).toHaveBeenCalledWith({
+      bookIds: ['b1'],
+      topicId: 't1',
+      addRel: 'questions/余华.md',
+      removeRels: [],
     });
-    expect(result).not.toHaveProperty('topic');
-    expect(result).not.toHaveProperty('summary');
+    expect(result.results[0]).toMatchObject({ status: '已存在', title: '活着' });
+    expect(result.topic_books).toBe(1);
   });
 
-  it('这个 URL 已经在书库里 → 报已有那本的 book_id，不再导一遍', async () => {
-    const importToBookshelf = vi.fn();
-    const existing = book({ id: 'b7', title: '旧文章', topicId: 't1' });
-    const result = await importArticle({ url: 'https://x.com/a' }, deps({
-      findBookBySourceUrl: vi.fn().mockResolvedValue(existing),
-      importToBookshelf,
-    })) as { status: string; book_id: string; title: string };
+  it('move 传链接 → 走 app 的导入链路（原 import_article 那一条）', async () => {
+    const d = topicWriting();
+    const result = await executeMcpTool(
+      'manage_topics', { action: 'move', topic: '余华', items: ['https://x.com/a'] }, d,
+    ) as { results: Array<Record<string, unknown>> };
 
-    expect(importToBookshelf).not.toHaveBeenCalled();
-    expect(result).toMatchObject({ status: 'exists', book_id: 'b7', title: '旧文章' });
+    expect(d.importToBookshelf).toHaveBeenCalledWith([{ kind: 'url', value: 'https://x.com/a' }]);
+    expect(result.results[0]).toMatchObject({ status: '已导入', title: '如何阅读一本书' });
   });
 
-  it('导入链路自己判重（duplicate）→ 同样带上 book_id 与「多久以前导的」', async () => {
-    const result = await importArticle({ url: 'https://x.com/a' }, deps({
-      importToBookshelf: vi.fn().mockResolvedValue([
-        importOutcome({ status: 'duplicate', bookId: 'b8', importedAgo: '3 天前' }),
-      ]),
-    })) as { status: string; book_id: string; imported_ago: string };
+  it('delete 返回影响面：删了几篇主题页、几份原文回未归类', async () => {
+    const d = topicWriting({ listBooks: vi.fn().mockResolvedValue([book({ topicId: 't1' })]) });
+    const result = await executeMcpTool('manage_topics', { action: 'delete', topic: '余华' }, d) as {
+      removed_topic_pages: number; books_to_uncategorized: number;
+    };
 
-    expect(result).toMatchObject({ status: 'exists', book_id: 'b8', imported_ago: '3 天前' });
-  });
-
-  it('转写 / 后台中 → 带 book_id 并让模型过一会儿再查', async () => {
-    const transcribing = await importArticle({ url: 'https://x.com/a' }, deps({
-      importToBookshelf: vi.fn().mockResolvedValue([importOutcome({ status: 'transcribing' })]),
-    })) as { status: string; book_id: string; note: string };
-
-    expect(transcribing).toMatchObject({ status: 'transcribing', book_id: 'b9' });
-    expect(transcribing.note).toContain('转写');
-  });
-
-  it('抓取失败 → error_code + reason，reason 里给下一步动作', async () => {
-    const result = await importArticle({ url: 'https://x.com/a' }, deps({
-      importToBookshelf: vi.fn().mockResolvedValue([
-        importOutcome({ status: 'failed', bookId: undefined, errorCode: 'FETCH_FAILED', reason: '抓取失败' }),
-      ]),
-    })) as { status: string; error_code: string; reason: string };
-
-    expect(result.status).toBe('failed');
-    expect(result.error_code).toBe('FETCH_FAILED');
-    expect(result.reason).toContain('抓取失败');
-    expect(result.reason).toContain('浏览器插件');
-  });
-
-  it('缺 url / 不是网址 → 报错且不执行导入', async () => {
-    const importToBookshelf = vi.fn();
-    const d = deps({ importToBookshelf });
-    await expect(importArticle({}, d)).rejects.toThrow('缺少 url 参数');
-    await expect(importArticle({ url: '/tmp/a.pdf' }, d)).rejects.toThrow(/http/);
-    expect(importToBookshelf).not.toHaveBeenCalled();
+    expect(d.deleteTopic).toHaveBeenCalledWith({ topicId: 't1', rel: 'questions/余华.md' });
+    expect(result).toMatchObject({ removed_topic_pages: 1, books_to_uncategorized: 1 });
   });
 });
+
 
 describe('订阅两件走 executeMcpTool（批 1）', () => {
   it('check_feeds 不传参 → 更新概览，先让 app 拉一遍到期的源', async () => {
@@ -374,7 +377,7 @@ describe('handleMcpToolCall · 回执', () => {
   it('工具抛错 → ok:false + 错误信息，不往外抛', async () => {
     await handleMcpToolCall({ id: 4, tool: 'manage_topics', args: {} }, deps());
     expect(reported[0]).toMatchObject({ id: 4, ok: false });
-    expect(reported[0].error).toContain('还在开发中');
+    expect(reported[0].error).toContain('action');
   });
 
   it('未知工具 → ok:false，并列出可用工具', async () => {

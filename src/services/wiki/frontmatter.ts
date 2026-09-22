@@ -339,6 +339,93 @@ export function setQuestionBookIds(text: string, bookIds: string[]): string {
   return bom + lines.map(line => line.content + line.eol).join('');
 }
 
+/**
+ * relations 列表项里的一个值：本文件的页头解析器对 `- item` 只做去空白 + 去一层引号，
+ * 所以多数标题原样写就能读回来；首尾有空白、自带外层引号、或带 `#`（会当行尾注释）的才包一层引号。
+ */
+export function yamlListValue(value: string): string {
+  const plain = value !== '' && value.trim() === value && !/^['"]/.test(value) && !/(^|[ \t])#/.test(value);
+  if (plain) return value;
+  const quote = value.includes('"') ? "'" : '"';
+  return `${quote}${value}${quote}`;
+}
+
+/** `parent:` 那几行：空集合写成显式的 `parent: []`，与新建文档的模板同一副长相 */
+function parentLines(indent: string, names: string[], eol: string): Array<{ content: string; eol: string }> {
+  if (names.length === 0) return [{ content: `${indent}parent: []`, eol }];
+  return [
+    { content: `${indent}parent:`, eol },
+    ...names.map(name => ({ content: `${indent}  - ${yamlListValue(name)}`, eol })),
+  ];
+}
+
+/**
+ * 改主题页的归属：只替换 `relations.parent` 那几行，页头其余字段、正文与行尾符逐字节保留
+ * （同 setQuestionStatus / setQuestionBookIds 的定点写法，不重新序列化整份页头）。
+ *
+ * 顶层判定口径与 parseYamlSubset 一致：顶格的 `relations:` 下面缩进的 `parent:` 才算。
+ * 页头 / relations / parent 依次缺席就依次补出来，补出来的长相与新建主题页的模板一致。
+ */
+export function setOutputParent(text: string, parents: string[]): string {
+  const native = parseNativeTopic(text);
+  if (native) return serializeNativeTopic({ ...native, head: setOutputParent(native.head, parents) });
+  const names = [...new Set(parents.map(name => name.trim()).filter(Boolean))];
+  const bom = text.startsWith('﻿') ? '﻿' : '';
+  const clean = bom ? text.slice(1) : text;
+  const lines = splitLines(clean);
+  const opened = lines[0]?.content.trim() === '---';
+  const end = opened ? lines.findIndex((l, i) => i > 0 && FENCE.test(l.content.trim())) : -1;
+
+  // 没有页头 / 围栏没闭合：整篇当正文，头上补一个只含 relations.parent 的页头
+  if (end === -1) {
+    const eol = lines[0]?.eol || '\n';
+    const head = ['---', 'relations:', ...parentLines('  ', names, eol).map(l => l.content), '---'];
+    return `${bom}${head.join(eol)}${eol}${eol}${clean}`;
+  }
+
+  const eol = lines[0].eol || '\n';
+  let relationsAt = -1;
+  for (let i = 1; i < end; i++) {
+    if (indentOf(lines[i].content) === 0 && TOP_KEY.exec(lines[i].content)?.[1] === 'relations') {
+      relationsAt = i;
+      break;
+    }
+  }
+  if (relationsAt === -1) {
+    lines.splice(1, 0, { content: 'relations:', eol }, ...parentLines('  ', names, eol));
+    return bom + lines.map(l => l.content + l.eol).join('');
+  }
+
+  // relations 的子键块：缩进行与列表项都算它的，遇到下一个顶层键就结束
+  let blockEnd = relationsAt + 1;
+  while (blockEnd < end) {
+    const content = lines[blockEnd].content;
+    if (content.trim() !== '' && indentOf(content) === 0 && !LIST_ITEM.test(content)) break;
+    blockEnd++;
+  }
+  let parentAt = -1;
+  for (let i = relationsAt + 1; i < blockEnd; i++) {
+    const child = CHILD_KEY.exec(lines[i].content);
+    if (child && !LIST_ITEM.test(lines[i].content) && child[1] === 'parent') { parentAt = i; break; }
+  }
+  if (parentAt === -1) {
+    lines.splice(relationsAt + 1, 0, ...parentLines('  ', names, eol));
+    return bom + lines.map(l => l.content + l.eol).join('');
+  }
+
+  const indent = /^[ \t]*/.exec(lines[parentAt].content)![0];
+  // parent 的取值块：它自己的列表项与更深的缩进行，遇到同级/更浅的键就结束
+  let valueEnd = parentAt + 1;
+  while (valueEnd < blockEnd) {
+    const content = lines[valueEnd].content;
+    if (content.trim() === '') break;
+    if (LIST_ITEM.test(content) || indentOf(content) > indent.length) { valueEnd++; continue; }
+    break;
+  }
+  lines.splice(parentAt, valueEnd - parentAt, ...parentLines(indent, names, lines[parentAt].eol || eol));
+  return bom + lines.map(l => l.content + l.eol).join('');
+}
+
 /** 整文件 → 页头 + 正文。任何输入都有结果，读不出来就是一份默认 meta。 */
 export function parsePage(text: string): ParsedPage {
   const { block, body, warnings } = splitFrontmatter(text);

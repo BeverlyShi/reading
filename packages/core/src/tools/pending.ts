@@ -12,7 +12,6 @@ import { McpToolError } from './types.js';
 
 /** 工具名 → 它排在第几批（见 docs/需求-MCP工具面V2-PRD-20260921.md §九） */
 export const PENDING_TOOLS: Record<string, number> = {
-  manage_topics: 3,
   edit_page: 4,
   get_relation_map: 5,
 };

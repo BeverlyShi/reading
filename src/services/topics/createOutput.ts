@@ -7,6 +7,7 @@
  * 刷新文件树、索引与开标签留给调用方。
  */
 
+import { yamlListValue } from '@/services/wiki/frontmatter';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { OUTPUT_DIR } from '@/services/wiki/wikiIndex';
 import { createFile } from '@/services/wiki/wikiService';
@@ -23,17 +24,6 @@ export function nextOutputRel(taken: Iterable<string>, name: string = UNTITLED_O
     const rel = `${OUTPUT_DIR}/${n === 1 ? name : `${name} ${n}`}.md`;
     if (!used.has(rel)) return rel;
   }
-}
-
-/**
- * relations 列表项里的一个值：页头解析器（parseYamlSubset）对 `- item` 只做去空白 + 去一层引号，
- * 所以多数标题原样写就能读回来；首尾有空白、自带外层引号、或带 `#`（改名回写会当行尾注释）的才包一层引号。
- */
-function yamlListValue(value: string): string {
-  const plain = value !== '' && value.trim() === value && !/^['"]/.test(value) && !/(^|[ \t])#/.test(value);
-  if (plain) return value;
-  const quote = value.includes('"') ? "'" : '"';
-  return `${quote}${value}${quote}`;
 }
 
 /** 新文档的初始内容：页头 relations.parent 写主题，正文留空 */

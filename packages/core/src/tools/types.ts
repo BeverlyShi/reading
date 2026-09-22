@@ -193,6 +193,30 @@ export interface McpWikiPage {
   updatedAt?: number | null;
 }
 
+/** 一条待导入的来源（app 的 ChatImportSource 的子集）：网页地址或本机文件路径 */
+export interface McpImportSource {
+  kind: 'url' | 'file';
+  value: string;
+}
+
+/** 一条来源的导入结局（app 的 ChatImportOutcome 的子集，五种状态原样透出） */
+export interface McpImportOutcome {
+  status: 'imported' | 'duplicate' | 'transcribing' | 'background' | 'failed';
+  title: string;
+  bookId?: string;
+  /** 重复导入时那本书是什么时候进来的（「3 天前导入」那句） */
+  importedAgo?: string;
+  errorCode?: string;
+  reason?: string;
+}
+
+/** 新建主题落盘后的身份：topics 表那一行 + questions/ 下那个文件 */
+export interface McpTopicRef {
+  /** 表里没有这一行时为 null（主题的身份是文件，表是旧分组那一侧） */
+  topicId: string | null;
+  rel: string;
+}
+
 /** 发现出来的订阅地址（app 的 discoverFeed 的子集） */
 export interface McpDiscoveredFeed {
   feedUrl: string;
@@ -277,6 +301,40 @@ export interface McpToolDeps {
   listWikiPages?: () => Promise<McpWikiPage[]>;
   /** 一页的原始 markdown（含页头），rel 抄自 listWikiPages */
   readWikiPage?: (rel: string) => Promise<string>;
+
+  // ── 主题写入（manage_topics）───────────────────────────────────────────────
+  //
+  // 整件工具只在 app 侧跑（无头侧由 appBridge 整件转发），所以这几件缺席 = 接线出错，
+  // 不按「app 没开」降级。字段形状刻意窄：core 只给名字、状态字面值与 rel，
+  // 主题文件怎么落盘、索引怎么刷新全在 app 内的既有服务里，这里不复述一遍。
+
+  /** 新建主题：登记一行 topics 表 + 落 questions/ 下的主题文件。status 是页头值 */
+  createTopic?: (name: string, status: string) => Promise<McpTopicRef>;
+  /** 改名：表与文件都改，并级联改反链与归属；返回新 rel 与改了几处反链 */
+  renameTopic?: (
+    topic: McpTopicRef,
+    newName: string,
+  ) => Promise<{ rel: string; backlinks: number }>;
+  /** 改状态：只动主题文件页头 `status:` 那一行，再刷新单页索引。status 是页头值 */
+  setTopicStatus?: (rel: string, status: string) => Promise<void>;
+  /** 删主题：删主题文件与只属于它的主题页（原文不删，回未归类）；返回删了几篇主题页 */
+  deleteTopic?: (topic: McpTopicRef) => Promise<{ removedPages: number }>;
+  /**
+   * 把一批资料放进 / 移出主题：归属同时落 books.topic_id 与主题文件的 book_ids。
+   * addRel 为 null = 挪去未归类；removeRels 是要从中摘掉这几份资料的主题文件。
+   */
+  moveBooksToTopic?: (input: {
+    bookIds: string[];
+    topicId: string | null;
+    addRel: string | null;
+    removeRels: string[];
+  }) => Promise<void>;
+  /** 改一张主题页的归属：只动页头 relations.parent，再刷新单页索引 */
+  setOutputParent?: (rel: string, parents: string[]) => Promise<void>;
+  /** 把一条订阅条目收录成一份资料（落未归类）；已收录过的还旧账，created=false */
+  saveFeedItemAsBook?: (itemId: string) => Promise<{ bookId: string; created: boolean }>;
+  /** 导入链接 / 本机文件进资料库（原 import_article 那条链路，逐条给结局不抛错） */
+  importToBookshelf?: (sources: McpImportSource[]) => Promise<McpImportOutcome[]>;
 }
 
 export interface McpToolReply {

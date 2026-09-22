@@ -15,10 +15,11 @@
  *
  * 工具面 V2（2026-09-21）：对外六件，按 app 的 tab 切——check_feeds / manage_feeds（订阅）、
  * browse_topics / manage_topics / edit_page（主题）、get_relation_map（地图）。批 1 接上了订阅
- * 两件、批 2 接上了 browse_topics（语义层都在 core，本文件只补取数依赖：订阅那几件、wiki
- * 页面索引与单页读取），其余三件仍如实回「还在开发中」。
- * browse_library 与 import_article 已从清单下架（前者由 browse_topics 取代，后者并入
- * manage_topics 的 move），两份实现原样留着给后面批次复用；search_library /
+ * 两件、批 2 接上了 browse_topics、批 3 接上了 manage_topics（语义层都在 core，本文件只补取数
+ * 与写入依赖：订阅那几件、wiki 页面索引与单页读取、主题的新建 / 改名 / 改状态 / 删除 / 归属），
+ * 其余两件仍如实回「还在开发中」。
+ * browse_library 已从清单下架（由 browse_topics 取代），实现留着给后面批次复用；import_article
+ * 整件退役，它的导入链路由 manage_topics(move) 在 core 里接手；search_library /
  * read_source_context 同样只下架不删，等 RAG 恢复。
  *
  * 两条纪律不变：
@@ -39,13 +40,13 @@ import {
   browseTopics,
   checkFeeds,
   manageFeeds,
+  manageTopics,
   pendingToolError,
-  requiredArg,
   type McpToolDeps as CoreMcpToolDeps,
   type McpToolReply,
 } from '@reading/core/tools';
 import { isTauri } from './env';
-import type { ChatImportOutcome, ChatImportSource } from './chatImportService';
+import type { QuestionStatus } from './wiki/frontmatter';
 
 export { McpToolError };
 export type { McpToolReply } from '@reading/core/tools';
@@ -54,14 +55,25 @@ export type { McpToolReply } from '@reading/core/tools';
 export const MCP_TOOLS = CORE_MCP_TOOLS;
 
 /**
- * 一次工具调用的执行依赖：core 的只读工具 + app 独有的 import_article 与回执。
+ * 一次工具调用的执行依赖：core 那份取数与写入依赖 + 回执。
  * 生产接线见 productionMcpToolDeps，单测一律自己传桩。
  */
 export interface McpToolDeps extends CoreMcpToolDeps {
-  /** 导入书架的编排层（解析 → 归类 → 超时转后台 → 建索引），同 agent 的 import_to_bookshelf */
-  importToBookshelf: (sources: ChatImportSource[]) => Promise<ChatImportOutcome[]>;
   /** 把结局回传给 Rust，由它写回 HTTP 应答 */
   reportResult: (reply: McpToolReply) => Promise<void>;
+}
+
+/** wiki 根：主题与页面都落在它下面，没设根就写不了（也读不了） */
+async function wikiRoot(): Promise<string> {
+  const root = (await import('../stores/wikiStore')).useWikiStore.getState().root;
+  if (!root) throw new McpToolError('还没有设置知识库目录，请用户先在 app 里选一个 wiki 根目录。');
+  return root;
+}
+
+/** 结构性改动（新建 / 改名 / 删除主题）之后刷一遍文件树与全库索引，同 app 内那几个入口 */
+async function refreshWiki(): Promise<void> {
+  await (await import('../stores/wikiStore')).useWikiStore.getState().refreshTree();
+  await (await import('../stores/wikiIndexStore')).useWikiIndexStore.getState().refresh();
 }
 
 /**
@@ -153,10 +165,86 @@ export const productionMcpToolDeps: McpToolDeps = {
       updatedAt: page.mtimeMs,
     }));
   },
-  readWikiPage: async rel => {
-    const root = (await import('../stores/wikiStore')).useWikiStore.getState().root;
-    if (!root) throw new McpToolError('还没有设置知识库目录，请用户先在 app 里选一个 wiki 根目录。');
-    return (await import('./wiki/wikiService')).readFile(root, rel);
+  readWikiPage: async rel => (await import('./wiki/wikiService')).readFile(await wikiRoot(), rel),
+
+  // 主题写入：一律复用 app 内「新建 / 改名 / 改状态 / 删除 / 放进主题」的那几条既有链路，
+  // 不为 MCP 另写一套落盘。**绝不调 markUserEdit**（AI 写的靠 reconcile 对账认），
+  // 定点改一行的那两件写完直接刷单页索引，不进自动保存那条防抖窗口。
+  createTopic: async (name, status) => {
+    const root = await wikiRoot();
+    const books = await import('./bookService');
+    const rel = await (await import('./topics/createTopic'))
+      .createTopicFile(root, name, status as QuestionStatus);
+    // 表那一侧只为 books.topic_id 的归属服务：已经有同名行就复用，没有才登记一行
+    const existing = (await books.getAllTopics()).find(topic => topic.name === name);
+    const row = existing ?? await books.createTopic(name).catch(() => null);
+    await refreshWiki();
+    return { topicId: row?.id ?? null, rel };
+  },
+  renameTopic: async (topic, newName) => {
+    const root = await wikiRoot();
+    const { useWikiIndexStore } = await import('../stores/wikiIndexStore');
+    const index = useWikiIndexStore.getState().index;
+    // 级联改的就是这些反链页，renameTopic 只回新 rel，数目在动手前数
+    const backlinks = (index.backlinks.get(topic.rel) ?? []).filter(rel => rel !== topic.rel).length;
+    const rel = await (await import('./topics/renameTopic')).renameTopic(root, index, topic.rel, newName);
+    if (topic.topicId) {
+      await (await import('./bookService')).renameTopic(topic.topicId, newName).catch(() => {
+        /* 旧分组表改不动不影响主题本身（身份在文件上） */
+      });
+    }
+    (await import('../stores/topicPinsStore')).useTopicPinsStore.getState().renameRel(root, topic.rel, rel);
+    await refreshWiki();
+    return { rel, backlinks };
+  },
+  setTopicStatus: async (rel, status) => {
+    const root = await wikiRoot();
+    const wiki = await import('./wiki/wikiService');
+    const { setQuestionStatus } = await import('./wiki/frontmatter');
+    const text = await wiki.readFile(root, rel);
+    await wiki.writeFile(root, rel, setQuestionStatus(text, status as QuestionStatus));
+    await (await import('../stores/wikiIndexStore')).refreshWikiPageNow(root, rel);
+  },
+  deleteTopic: async topic => {
+    const root = await wikiRoot();
+    const { useWikiIndexStore } = await import('../stores/wikiIndexStore');
+    const index = useWikiIndexStore.getState().index;
+    const removedPages = (await import('./topics/topicStats')).exclusiveTopicOutputs(index, topic.rel).length;
+    await (await import('./topics/deleteTopic')).deleteTopicFiles(root, index, topic.rel);
+    // 表那一侧走 Rust 的单事务命令：删行 + 里面的资料回未归类（资料本体不动）
+    if (topic.topicId) await (await import('./bookService')).deleteTopic(topic.topicId);
+    (await import('../stores/topicPinsStore')).useTopicPinsStore.getState().removeRel(root, topic.rel);
+    await refreshWiki();
+    return { removedPages };
+  },
+  moveBooksToTopic: async ({ bookIds, topicId, addRel, removeRels }) => {
+    for (const bookId of bookIds) {
+      await (await import('./bookService')).moveBookToTopic(bookId, topicId);
+    }
+    if (addRel || removeRels.length > 0) {
+      await (await import('./topics/setBooksTopics'))
+        .setBooksTopics(await wikiRoot(), bookIds, addRel ? [addRel] : [], removeRels);
+    }
+    // 书库那一侧的内存态重读一次，否则资料列表里的归属还停在改之前
+    await (await import('../stores/bookStore')).useBookStore.getState().loadBooks();
+  },
+  setOutputParent: async (rel, parents) => {
+    const root = await wikiRoot();
+    const wiki = await import('./wiki/wikiService');
+    const { setOutputParent } = await import('./wiki/frontmatter');
+    const text = await wiki.readFile(root, rel);
+    await wiki.writeFile(root, rel, setOutputParent(text, parents));
+    await (await import('../stores/wikiIndexStore')).refreshWikiPageNow(root, rel);
+  },
+  saveFeedItemAsBook: async itemId => {
+    const { useInboxStore } = await import('../stores/inboxStore');
+    // 用户这次开机还没进过订阅页时内存里是空的，收录要拿到条目与它的源
+    if (!useInboxStore.getState().items.some(item => item.id === itemId)) {
+      await useInboxStore.getState().loadFeeds();
+      await useInboxStore.getState().loadItems();
+    }
+    const { bookId, created } = await useInboxStore.getState().saveWithOrigin(itemId);
+    return { bookId, created };
   },
 
   importToBookshelf: async sources =>
@@ -171,92 +259,6 @@ export const productionMcpToolDeps: McpToolDeps = {
   },
 };
 
-// ── 导入文章（已从对外清单下架，批 3 由 manage_topics(move) 复用） ─────────────
-
-/**
- * 按 URL 导入一篇文章 / 一期播客进书库。编排全在 chatImportService（解析、8 秒超时转后台、
- * 后台继续导入），这里只做三件事：拦掉不是网址的入参、先查一次重、把结构化结局翻成给
- * Claude 看的字段。
- *
- * 出参刻意窄：只有 url / title / book_id / status + 一句下一步。正文、摘要、主题都不返回——
- * 要读内容就拿 book_id 去读原文，一份内容不在两件工具里各摊一遍。
- *
- * import_article 这件工具本身已下架，**批 3 由 manage_topics(move) 复用这段实现**：
- * 「把一条链接收进主题」就是先跑这里，再改归属。在那之前它不挂在任何分发路径上。
- */
-export async function importArticle(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
-  const url = requiredArg(args, 'url', 'url');
-  if (!/^https?:\/\//i.test(url)) {
-    throw new McpToolError('url 必须是完整的网页地址（以 http:// 或 https:// 开头），未执行导入。');
-  }
-
-  // 查重走 source_url（同插件导入的口径）：命中就报已有那本，不再跑一遍解析
-  const existing = await deps.findBookBySourceUrl(url);
-  if (existing) {
-    return {
-      url,
-      status: 'exists',
-      book_id: existing.id,
-      title: existing.title,
-      note: '这个链接已经在书库里了，本次没有重复导入。要读它就把这个 book_id 传给 browse_library。',
-    };
-  }
-
-  const [outcome] = await deps.importToBookshelf([{ kind: 'url', value: url }]);
-  if (!outcome) throw new McpToolError('导入没有返回结果，这一条是否入库未知。请用 browse_library 查证后再向用户交代。');
-  const base = {
-    url,
-    title: outcome.title,
-    ...(outcome.bookId ? { book_id: outcome.bookId } : {}),
-  };
-  switch (outcome.status) {
-    case 'imported':
-      return {
-        ...base,
-        status: 'imported',
-        note: '导入完成，落在「未整理」。要读正文就把这里的 book_id 传给 browse_library。',
-      };
-    case 'duplicate':
-      return {
-        ...base,
-        status: 'exists',
-        ...(outcome.importedAgo ? { imported_ago: outcome.importedAgo } : {}),
-        note: '这本已经在书架里了，本次跳过，不是错误。要读它就把这里的 book_id 传给 browse_library。',
-      };
-    case 'transcribing':
-      return {
-        ...base,
-        status: 'transcribing',
-        note: '已导入，正在转写中——转写完成前读不到正文。过一会儿把 book_id 传给 browse_library 查看，别编内容。',
-      };
-    case 'background':
-      return {
-        ...base,
-        status: 'background',
-        note: '内容较大，没能在导入工具的等待窗口内导完，已转入后台继续导入。'
-          + '过一会儿用 browse_library 查它是否入库，不要假装它已经导好了。',
-      };
-    default:
-      return {
-        ...base,
-        status: 'failed',
-        ...(outcome.errorCode ? { error_code: outcome.errorCode } : {}),
-        reason: failureReason(outcome),
-        note: '导入失败，如实告诉用户原因与下一步，不要重复尝试同一个地址。',
-      };
-  }
-}
-
-/**
- * 失败原因加一句下一步动作：光说「抓取失败」模型只会原地重试一遍，得告诉它换哪条路
- * （app 内的浏览器插件带着用户的登录态，抓得到反爬站点）。
- */
-function failureReason(outcome: ChatImportOutcome): string {
-  const reason = outcome.reason ?? '未知原因';
-  if (outcome.errorCode === 'DESKTOP_ONLY') return reason;
-  return `${reason}。这个链接本地抓不下来，建议让用户在 app 内用浏览器插件导入这一页。`;
-}
-
 // ── 分发与回传 ─────────────────────────────────────────────────────────────
 
 export async function executeMcpTool(
@@ -264,12 +266,12 @@ export async function executeMcpTool(
   args: Record<string, unknown>,
   deps: McpToolDeps = productionMcpToolDeps,
 ): Promise<unknown> {
-  // 六件都先列出来，批 2–5 各自把自己那一行换成真实现；没接上的如实说，别让模型改用别的工具
+  // 六件都先列出来，批 4–5 各自把自己那一行换成真实现；没接上的如实说，别让模型改用别的工具
   switch (tool) {
     case 'check_feeds': return checkFeeds(args, deps);
     case 'manage_feeds': return manageFeeds(args, deps);
     case 'browse_topics': return browseTopics(args, deps);
-    case 'manage_topics': throw pendingToolError(tool);
+    case 'manage_topics': return manageTopics(args, deps);
     case 'edit_page': throw pendingToolError(tool);
     case 'get_relation_map': throw pendingToolError(tool);
     default:

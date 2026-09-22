@@ -19,5 +19,6 @@ export { browseLibrary } from './browseLibrary.js';
 export { browseTopics, bookShortId, parseTerms, matchText, wikiBody, stripBlockIds } from './browseTopics.js';
 export { checkFeeds, parsePeriod, feedItemShortId, type PeriodRange } from './checkFeeds.js';
 export { manageFeeds } from './manageFeeds.js';
+export { manageTopics } from './manageTopics.js';
 export { searchLibrary } from './searchLibrary.js';
 export { readSourceContext } from './readSourceContext.js';

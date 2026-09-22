@@ -88,6 +88,11 @@ describe('MCP 工具定义', () => {
     }
   });
 
+  it('manage_topics 写明目标主题不存在时不自作主张新建——防手误建出一堆近似主题', () => {
+    expect(tool('manage_topics').description).toMatch(/不会自动新建/);
+    expect(tool('manage_topics').inputSchema.properties.new_topic).toBeDefined();
+  });
+
   it('读工具靠传哪个参数定档，一个必填都没有', () => {
     for (const name of READONLY_MCP_TOOLS) {
       expect(tool(name).inputSchema.required ?? []).toEqual([]);

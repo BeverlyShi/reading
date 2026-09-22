@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parsePage, setQuestionBookIds, setQuestionStatus, splitFrontmatter } from '../frontmatter';
+import { parsePage, setOutputParent, setQuestionBookIds, setQuestionStatus, splitFrontmatter } from '../frontmatter';
 
 const FULL = `---
 status: 部分回答
@@ -200,5 +200,58 @@ describe('setQuestionBookIds — 定点回写', () => {
     const next = setQuestionBookIds(src, ['b1']);
     expect(next).toBe('---\nbook_ids:\n  - b1\n\nstatus: 未解答\n\ncreated_at: 2026-09-08\n---\n正文');
     expect(parsePage(next).meta.bookIds).toEqual(['b1']);
+  });
+});
+
+describe('setOutputParent — 定点改主题页的归属', () => {
+  it('替换已有 parent 块，relations 的其余字段与正文逐字节保留', () => {
+    const next = setOutputParent(FULL, ['新主题']);
+    expect(next).toBe(FULL.replace('    - 大问题.md', '    - 新主题'));
+    const { meta } = parsePage(next);
+    expect(meta.relations.parent).toEqual(['新主题']);
+    expect(meta.relations.related).toEqual(['概念A.md', '概念B.md']);
+    expect(meta.relations.conflictsWith).toEqual(['反例.md']);
+  });
+
+  it('行内空列表换成块列表，去重且保留标题原样', () => {
+    const src = '---\nrelations:\n  parent: []\n  children: []\n---\n\n正文\n';
+    const next = setOutputParent(src, [' Harness ', 'Harness']);
+    expect(next).toBe('---\nrelations:\n  parent:\n    - Harness\n  children: []\n---\n\n正文\n');
+  });
+
+  it('清空归属写成显式空列表（挪出主题）', () => {
+    const src = '---\nrelations:\n  parent:\n    - Harness\n  related: []\n---\n正文';
+    expect(setOutputParent(src, [])).toBe('---\nrelations:\n  parent: []\n  related: []\n---\n正文');
+  });
+
+  it('会被当成行尾注释的主题名包一层引号，读回来仍是原名', () => {
+    const src = '---\nrelations:\n  parent: []\n---\n正文';
+    const next = setOutputParent(src, ['笔记 #1']);
+    expect(next).toBe('---\nrelations:\n  parent:\n    - "笔记 #1"\n---\n正文');
+    expect(parsePage(next).meta.relations.parent).toEqual(['笔记 #1']);
+  });
+
+  it('页头里没有 relations / 没有 parent 时补出来，其余字段不动', () => {
+    const noRelations = '---\nstatus: 未解答\n---\n正文';
+    expect(setOutputParent(noRelations, ['Harness']))
+      .toBe('---\nrelations:\n  parent:\n    - Harness\nstatus: 未解答\n---\n正文');
+    const noParent = '---\nrelations:\n  children: []\n---\n正文';
+    expect(setOutputParent(noParent, ['Harness']))
+      .toBe('---\nrelations:\n  parent:\n    - Harness\n  children: []\n---\n正文');
+  });
+
+  it('保留 CRLF 与 BOM；没有页头时补一个只含归属的页头', () => {
+    const src = '﻿---\r\nrelations:\r\n  parent: [旧]\r\n---\r\n正文';
+    expect(setOutputParent(src, ['新'])).toBe('﻿---\r\nrelations:\r\n  parent:\r\n    - 新\r\n---\r\n正文');
+    expect(setOutputParent('# 标题\n\n正文', ['Harness']))
+      .toBe('---\nrelations:\n  parent:\n    - Harness\n---\n\n# 标题\n\n正文');
+  });
+
+  it('往返一致：写进去的归属再读出来是同一份', () => {
+    for (const names of [['A'], ['A', 'B'], []]) {
+      const next = setOutputParent(FULL, names);
+      expect(parsePage(next).meta.relations.parent).toEqual(names);
+      expect(parsePage(next).body).toBe(parsePage(FULL).body);
+    }
   });
 });
