@@ -5,15 +5,14 @@
  * 中间这段时间模型会看到一件尚未接线的工具并调它——不给话就只能拿到一句技术错误，它会转头
  * 去试别的工具凑答案。这里给一句人话：说清在哪一批、别拿别的工具替代。
  *
- * **每批实现一件就从 PENDING_TOOLS 删一行**，表空了本文件随之删掉。
+ * **批 5 落地后六件全部接线，PENDING_TOOLS 已空**。函数与表留着：两侧分发都拿它兜底
+ * （名字不在表里按批 0 说），下一轮再往清单里先放后做时照样填一行就行。
  */
 
 import { McpToolError } from './types.js';
 
 /** 工具名 → 它排在第几批（见 docs/需求-MCP工具面V2-PRD-20260921.md §九） */
-export const PENDING_TOOLS: Record<string, number> = {
-  get_relation_map: 5,
-};
+export const PENDING_TOOLS: Record<string, number> = {};
 
 /** 还没实现的工具被调到时说的那句话（批次号取自 PENDING_TOOLS，名字不在表里按批 0 说） */
 export function pendingToolError(tool: string): McpToolError {

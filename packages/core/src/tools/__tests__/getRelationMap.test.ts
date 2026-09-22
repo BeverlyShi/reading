@@ -1,0 +1,347 @@
+/**
+ * get_relation_map：地图 tab 的两档（整库概览 / 邻域子图）。
+ *
+ * 覆盖：概览的各字段（按类型数节点、按种类数边、孤立页、枢纽排序、冲突边人话）、
+ * 邻域一跳与两跳、hops 超上限被拒、center 不命中给候选（分「没有这个东西」与「匹配到多个」）、
+ * center 按资料短 ID 认、topic 限范围、50 个节点的截断尾行、六种边的措辞与方向、
+ * 精简 / 详细两档的差别，以及 app 没开时整件工具的拒绝文案。
+ *
+ * 图由前端的 relationMap.ts 建（边已按两端 id 排序合并，方向在 relations 里），
+ * 这里照那个形状手搓夹具，断言的是**出参语义**。
+ */
+
+import { describe, it, expect } from 'vitest';
+
+import { getRelationMap } from '../getRelationMap.js';
+import { McpToolError } from '../types.js';
+import type {
+  McpRelationKind,
+  McpRelationMap,
+  McpRelationMapEdge,
+  McpRelationMapNode,
+  McpToolDeps,
+} from '../types.js';
+import { deps, wikiPage } from './stubs.js';
+
+const HARNESS = 'page:questions/Harness.md';
+const SOURCE = 'page:sources/工具即提示词.md';
+const CONCEPT = 'page:concepts/工具描述即提示词.md';
+const LLM = 'page:concepts/增强型 LLM.md';
+const ANTHROPIC = 'page:entities/Anthropic.md';
+const OUTPUT = 'page:outputs/评测方法笔记.md';
+const LONELY = 'page:concepts/孤岛.md';
+const LONELY_WITH_BOOK = 'page:concepts/挂了原文的孤岛.md';
+const INVEST = 'page:questions/投资.md';
+const VALUE = 'page:concepts/价值投资.md';
+const BOOK_TOOLS = 'book:bk0001aaaa';
+const BOOK_AGENTS = 'book:bk0002bbbb';
+const BOOK_INVEST = 'book:bk0005eeee';
+const BOOK_GONE = 'book:bk0009zzzz';
+
+function node(patch: Partial<McpRelationMapNode> & { id: string }): McpRelationMapNode {
+  const isBook = patch.id.startsWith('book:');
+  return {
+    type: isBook ? 'book' : 'concept',
+    title: (patch.id.split('/').pop() ?? patch.id).replace(/\.md$/i, ''),
+    ...(isBook ? { bookId: patch.id.slice('book:'.length) } : {}),
+    available: true,
+    ...patch,
+  };
+}
+
+/** 一条合并边：两端按 id 排序存（同 buildRelationMap），方向与种类在 relations 里 */
+function edge(
+  relations: Array<[string, string, McpRelationKind]>,
+): McpRelationMapEdge {
+  const [source, target] = [relations[0][0], relations[0][1]].sort();
+  return {
+    source,
+    target,
+    relations: relations.map(([from, to, kind]) => ({ source: from, target: to, kind })),
+    conflict: relations.some(([, , kind]) => kind === 'conflict'),
+  };
+}
+
+const graph: McpRelationMap = {
+  nodes: [
+    node({ id: HARNESS, type: 'question', title: 'Harness' }),
+    node({ id: SOURCE, type: 'source', title: '工具即提示词' }),
+    node({ id: CONCEPT, title: '工具描述即提示词' }),
+    node({ id: LLM, title: '增强型 LLM' }),
+    node({ id: ANTHROPIC, type: 'entity', title: 'Anthropic' }),
+    node({ id: OUTPUT, type: 'output', title: '评测方法笔记' }),
+    node({ id: LONELY, title: '孤岛' }),
+    node({ id: LONELY_WITH_BOOK, title: '挂了原文的孤岛' }),
+    node({ id: INVEST, type: 'question', title: '投资' }),
+    node({ id: VALUE, title: '价值投资' }),
+    node({ id: BOOK_TOOLS, title: 'Writing effective tools for agents' }),
+    node({ id: BOOK_AGENTS, title: 'Building effective agents' }),
+    node({ id: BOOK_INVEST, title: '价值投资实战' }),
+    node({ id: BOOK_GONE, title: '原书已不可用（bk0009zzzz）', available: false }),
+  ],
+  edges: [
+    edge([[HARNESS, OUTPUT, 'parent']]),
+    edge([[CONCEPT, SOURCE, 'related']]),
+    edge([[CONCEPT, LLM, 'depends']]),
+    edge([[CONCEPT, ANTHROPIC, 'conflict']]),
+    edge([[OUTPUT, CONCEPT, 'link']]),
+    edge([[SOURCE, BOOK_TOOLS, 'book']]),
+    edge([[CONCEPT, BOOK_TOOLS, 'book']]),
+    edge([[ANTHROPIC, BOOK_TOOLS, 'book']]),
+    edge([[HARNESS, BOOK_TOOLS, 'book']]),
+    edge([[HARNESS, BOOK_AGENTS, 'book']]),
+    edge([[LLM, BOOK_AGENTS, 'book']]),
+    edge([[LONELY_WITH_BOOK, BOOK_GONE, 'book']]),
+    edge([[VALUE, BOOK_INVEST, 'book']]),
+    edge([[INVEST, BOOK_INVEST, 'book']]),
+  ],
+};
+
+/** 主题限范围要读一遍 wiki 页面：Harness 名下两份资料，投资名下一份 */
+const pages = [
+  wikiPage({
+    rel: 'questions/Harness.md',
+    type: 'question',
+    materialBookIds: ['bk0001aaaa', 'bk0002bbbb'],
+  }),
+  wikiPage({ rel: 'questions/投资.md', type: 'question', materialBookIds: ['bk0005eeee'] }),
+  wikiPage({ rel: 'sources/工具即提示词.md', type: 'source', bookId: 'bk0001aaaa' }),
+  wikiPage({ rel: 'concepts/工具描述即提示词.md', bookIds: ['bk0001aaaa'] }),
+  wikiPage({ rel: 'concepts/增强型 LLM.md', bookIds: ['bk0002bbbb'] }),
+  wikiPage({ rel: 'entities/Anthropic.md', type: 'entity', bookIds: ['bk0001aaaa'] }),
+  wikiPage({ rel: 'outputs/评测方法笔记.md', type: 'output', topicNames: ['Harness'] }),
+  wikiPage({ rel: 'concepts/孤岛.md' }),
+  wikiPage({ rel: 'concepts/挂了原文的孤岛.md', bookIds: ['bk0009zzzz'] }),
+  wikiPage({ rel: 'concepts/价值投资.md', bookIds: ['bk0005eeee'] }),
+];
+
+const mapDeps = (patch: Partial<McpToolDeps> = {}) => deps({
+  getRelationMap: async () => graph,
+  listWikiPages: async () => pages,
+  ...patch,
+});
+
+interface NodeView {
+  title: string;
+  type: string;
+  book_id?: string;
+  path?: string;
+  available?: boolean;
+  hops?: number;
+  edges?: number;
+}
+
+interface Overview {
+  scope?: string;
+  topic?: string;
+  nodes: { total: number; by_type: Array<{ type: string; count: number }> };
+  edges: { total: number; by_kind: Array<{ kind: string; count: number }> };
+  unconnected_pages: { count: number; pages: NodeView[]; truncated?: string };
+  hubs: NodeView[];
+  conflicts: { count: number; edges: string[] };
+  note: string;
+}
+
+interface Neighborhood {
+  center: NodeView;
+  hops: number;
+  topic?: string;
+  node_count: number;
+  nodes: NodeView[];
+  edges: Array<{ kind: string; count: number; relations: string[] }>;
+  truncated?: string;
+  note: string;
+}
+
+const overview = async (args: Record<string, unknown> = {}, toolDeps = mapDeps()) =>
+  await getRelationMap(args, toolDeps) as Overview;
+const around = async (args: Record<string, unknown>, toolDeps = mapDeps()) =>
+  await getRelationMap(args, toolDeps) as Neighborhood;
+
+describe('第 1 档 · 整库概览', () => {
+  it('不传参给节点数按类型、边数按种类，不返回全量边表', async () => {
+    const result = await overview();
+    expect(result.scope).toBe('整库');
+    expect(result.nodes.total).toBe(14);
+    expect(result.nodes.by_type).toContainEqual({ type: '概念', count: 5 });
+    expect(result.nodes.by_type).toContainEqual({ type: '原文', count: 4 });
+    expect(result.nodes.by_type).toContainEqual({ type: '主题', count: 2 });
+    expect(result.edges.total).toBe(14);
+    expect(result.edges.by_kind).toEqual([
+      { kind: '父子', count: 1 },
+      { kind: '相关', count: 1 },
+      { kind: '依赖', count: 1 },
+      { kind: '冲突', count: 1 },
+      { kind: '正文链接', count: 1 },
+      { kind: '页面挂原文', count: 9 },
+    ]);
+    expect(result).not.toHaveProperty('relations');
+  });
+
+  it('孤立页只看页-页边：挂了原文但没跟任何页面连起来的照样算孤立', async () => {
+    const result = await overview();
+    // 主题文件本身也是页面：「投资」只挂着一份资料、没跟任何页面连起来，同样算孤立
+    expect(result.unconnected_pages.count).toBe(4);
+    expect(result.unconnected_pages.pages.map(page => page.title))
+      .toEqual(['孤岛', '挂了原文的孤岛', '投资', '价值投资']);
+    expect(result.unconnected_pages.pages.map(page => page.title)).not.toContain('工具描述即提示词');
+  });
+
+  it('枢纽按边数从多到少排，最多十个，孤立的不进榜', async () => {
+    const result = await overview();
+    expect(result.hubs.length).toBeLessThanOrEqual(10);
+    expect(result.hubs[0]).toMatchObject({ title: '工具描述即提示词', type: '概念', edges: 5 });
+    expect(result.hubs[1]).toMatchObject({ title: 'Writing effective tools for agents', edges: 4 });
+    expect(result.hubs.map(hub => hub.title)).not.toContain('孤岛');
+  });
+
+  it('冲突边用人话列出来，方向照声明方', async () => {
+    const result = await overview();
+    expect(result.conflicts.count).toBe(1);
+    expect(result.conflicts.edges).toEqual(['「工具描述即提示词」将「Anthropic」标记为冲突']);
+  });
+
+  it('尾句把下一步写清楚：看邻域传 center、改关系去 edit_page', async () => {
+    const result = await overview();
+    expect(result.note).toMatch(/center/);
+    expect(result.note).toMatch(/edit_page/);
+  });
+});
+
+describe('第 2 档 · 邻域子图', () => {
+  it('默认一跳：只给直接相邻的节点与边，每个节点带跳数', async () => {
+    const result = await around({ center: '工具描述即提示词' });
+    expect(result.hops).toBe(1);
+    expect(result.center).toMatchObject({ title: '工具描述即提示词', type: '概念' });
+    expect(result.nodes.map(item => item.title).sort()).toEqual([
+      'Anthropic', 'Writing effective tools for agents', '增强型 LLM',
+      '工具即提示词', '工具描述即提示词', '评测方法笔记',
+    ].sort());
+    expect(result.nodes.find(item => item.title === '工具描述即提示词')?.hops).toBe(0);
+    expect(result.nodes.find(item => item.title === 'Anthropic')?.hops).toBe(1);
+    expect(result.nodes.map(item => item.title)).not.toContain('Harness');
+  });
+
+  it('两跳把「相关的相关」也带进来', async () => {
+    const result = await around({ center: '工具描述即提示词', hops: 2 });
+    expect(result.hops).toBe(2);
+    expect(result.nodes.map(item => item.title)).toContain('Harness');
+    expect(result.nodes.find(item => item.title === 'Harness')?.hops).toBe(2);
+    expect(result.nodes.map(item => item.title)).toContain('Building effective agents');
+    expect(result.nodes.map(item => item.title)).not.toContain('孤岛');
+  });
+
+  it('原文节点带短 ID，模型照它接着调 browse_topics', async () => {
+    const result = await around({ center: '工具描述即提示词' });
+    expect(result.nodes.find(item => item.title === 'Writing effective tools for agents')?.book_id)
+      .toBe('b_bk0001');
+  });
+
+  it('center 也认资料短 ID', async () => {
+    const result = await around({ center: 'b_bk0002' });
+    expect(result.center).toMatchObject({ title: 'Building effective agents', type: '原文' });
+  });
+
+  it('边按种类分组，六种措辞与方向都照 app 里的图例', async () => {
+    const result = await around({ center: '工具描述即提示词', hops: 2 });
+    const lines = result.edges.flatMap(group => group.relations);
+    expect(result.edges.map(group => group.kind))
+      .toEqual(['父子', '相关', '依赖', '冲突', '正文链接', '页面挂原文']);
+    expect(lines).toContain('「Harness」是「评测方法笔记」的父级');
+    expect(lines).toContain('「工具描述即提示词」将「工具即提示词」标记为相关');
+    expect(lines).toContain('「工具描述即提示词」依赖「增强型 LLM」');
+    expect(lines).toContain('「工具描述即提示词」将「Anthropic」标记为冲突');
+    expect(lines).toContain('「评测方法笔记」在正文中链接「工具描述即提示词」');
+    expect(lines).toContain('「工具即提示词」的原文书籍是「Writing effective tools for agents」');
+  });
+
+  it('尾句说清工具不做归纳，梳理成文是模型自己的事', async () => {
+    const result = await around({ center: 'Harness' });
+    expect(result.note).toMatch(/不做归纳/);
+  });
+
+  it('hops 超过 2 直接拒绝并说明上限，不悄悄夹回去', async () => {
+    await expect(getRelationMap({ center: 'Harness', hops: 3 }, mapDeps()))
+      .rejects.toThrow(/hops 最多 2/);
+    await expect(getRelationMap({ center: 'Harness', hops: 3 }, mapDeps()))
+      .rejects.toThrow(McpToolError);
+  });
+
+  it('center 不命中：没有这个东西就给相近的候选', async () => {
+    await expect(getRelationMap({ center: '增强型 LLN' }, mapDeps()))
+      .rejects.toThrow(/没有叫「增强型 LLN」的页面或资料，相近的有：增强型 LLM/);
+  });
+
+  it('center 匹配到多个：把选择权交回用户，不替他挑一个', async () => {
+    await expect(getRelationMap({ center: '工具' }, mapDeps()))
+      .rejects.toThrow(/匹配到多个页面或资料/);
+  });
+
+  it('超过 50 个节点只留边最多的那些，尾行说还有多少、怎么缩小范围', async () => {
+    const hub = 'page:concepts/枢纽.md';
+    const leaves = Array.from({ length: 60 }, (_, at) => `page:concepts/叶子${at}.md`);
+    const big: McpRelationMap = {
+      nodes: [node({ id: hub, title: '枢纽' }), ...leaves.map(id => node({ id }))],
+      edges: leaves.map(id => edge([[hub, id, 'related']])),
+    };
+    const result = await around({ center: '枢纽' }, mapDeps({ getRelationMap: async () => big }));
+    expect(result.node_count).toBe(61);
+    expect(result.nodes).toHaveLength(50);
+    expect(result.nodes[0].title).toBe('枢纽');
+    expect(result.truncated).toMatch(/还有 11 条/);
+    expect(result.truncated).toMatch(/减 hops 或加 topic/);
+  });
+});
+
+describe('topic 限范围', () => {
+  it('概览只数这个主题里的东西：别的主题的资料与页面都不算', async () => {
+    const result = await overview({ topic: 'Harness' });
+    expect(result.topic).toBe('Harness');
+    expect(result.nodes.total).toBe(8);
+    expect(result.unconnected_pages.pages.map(page => page.title)).not.toContain('价值投资');
+    expect(result.hubs.map(hub => hub.title)).not.toContain('价值投资实战');
+  });
+
+  it('邻域也吃 topic：范围外的邻居不会被带出来', async () => {
+    const outside = await around({ center: '价值投资' });
+    expect(outside.nodes.map(item => item.title)).toContain('价值投资实战');
+    await expect(getRelationMap({ center: '价值投资', topic: 'Harness' }, mapDeps()))
+      .rejects.toThrow(/没有叫「价值投资」的页面或资料/);
+  });
+
+  it('主题名不命中给候选，不乱选一个', async () => {
+    await expect(getRelationMap({ topic: 'Harnes5' }, mapDeps()))
+      .rejects.toThrow(/没有叫「Harnes5」的主题，相近的有：Harness/);
+  });
+});
+
+describe('两档格式', () => {
+  it('精简档只给标题与类型，不带路径与可用性说明', async () => {
+    const result = await around({ center: '挂了原文的孤岛' });
+    expect(result.center).toEqual({ title: '挂了原文的孤岛', type: '概念' });
+    const gone = result.nodes.find(item => item.type === '原文');
+    expect(gone).not.toHaveProperty('available');
+    expect(gone).not.toHaveProperty('path');
+  });
+
+  it('详细档补页面路径，并注明哪份原文已经不在书库里', async () => {
+    const result = await around({ center: '挂了原文的孤岛', format: 'detailed' });
+    expect(result.center.path).toBe('concepts/挂了原文的孤岛.md');
+    expect(result.nodes.find(item => item.type === '原文')).toMatchObject({
+      available: false,
+      note: '这份原文已不在书库里，关系仍保留',
+    });
+  });
+});
+
+describe('app 没开', () => {
+  it('整件拒绝并让用户打开 app，不给半张图', async () => {
+    await expect(getRelationMap({}, deps())).rejects.toThrow(/需要 Reading app 在运行/);
+    await expect(getRelationMap({}, deps())).rejects.toThrow(McpToolError);
+  });
+
+  it('限范围要读 wiki 页面，读不到同样如实说', async () => {
+    const half = deps({ getRelationMap: async () => graph });
+    await expect(getRelationMap({ topic: 'Harness' }, half)).rejects.toThrow(/需要 Reading app 在运行/);
+  });
+});

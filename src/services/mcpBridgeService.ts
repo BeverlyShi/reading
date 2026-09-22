@@ -17,7 +17,8 @@
  * browse_topics / manage_topics / edit_page（主题）、get_relation_map（地图）。批 1 接上了订阅
  * 两件、批 2 接上了 browse_topics、批 3 接上了 manage_topics、批 4 接上了 edit_page（语义层都在
  * core，本文件只补取数与写入依赖：订阅那几件、wiki 页面索引与单页读取、主题的新建 / 改名 /
- * 改状态 / 删除 / 归属、页面的建 / 写 / 改页头 / 删），get_relation_map 仍如实回「还在开发中」。
+ * 改状态 / 删除 / 归属、页面的建 / 写 / 改页头 / 删）、批 5 接上了 get_relation_map（建图的引擎
+ * 是 app 内那份 relationMap.ts，core 只拿一张窄图算概览与邻域）。
  * 页面写盘之后除了刷单页索引，还要 noteExternalWrite 通知正开着这一页的编辑器（撞写防护，
  * 见 useWikiDocument）：没有未保存改动就自动重载，有就出提示条让用户选一边。
  * browse_library 已从清单下架（由 browse_topics 取代），实现留着给后面批次复用；import_article
@@ -42,9 +43,9 @@ import {
   browseTopics,
   checkFeeds,
   editPage,
+  getRelationMap,
   manageFeeds,
   manageTopics,
-  pendingToolError,
   type McpToolDeps as CoreMcpToolDeps,
   type McpToolReply,
 } from '@reading/core/tools';
@@ -220,6 +221,34 @@ export const productionMcpToolDeps: McpToolDeps = {
   },
   readWikiPage: async rel => (await import('./wiki/wikiService')).readFile(await wikiRoot(), rel),
 
+  // 关系地图：建图的引擎是 app 内那份 relationMap.ts（与地图界面同一份），core 只拿结果算
+  // 概览与邻域。索引空着先重建一次，同 listWikiPages 的理由——别让模型拿到一张空图。
+  getRelationMap: async () => {
+    const { useWikiIndexStore } = await import('../stores/wikiIndexStore');
+    if (useWikiIndexStore.getState().index.byRel.size === 0) {
+      await useWikiIndexStore.getState().refresh();
+    }
+    const books = await (await import('./bookService')).getAllBooks();
+    const { buildRelationMap } = await import('./wiki/relationMap');
+    const graph = buildRelationMap(useWikiIndexStore.getState().index, books);
+    return {
+      // 节点里的 page / summary / 被引用次数是界面画图用的，工具用不上，不往外带
+      nodes: graph.nodes.map(node => ({
+        id: node.id,
+        type: node.type,
+        title: node.title,
+        ...(node.bookId ? { bookId: node.bookId } : {}),
+        available: node.available,
+      })),
+      edges: graph.edges.map(edge => ({
+        source: edge.source,
+        target: edge.target,
+        relations: edge.relations,
+        conflict: edge.conflict,
+      })),
+    };
+  },
+
   // 主题写入：一律复用 app 内「新建 / 改名 / 改状态 / 删除 / 放进主题」的那几条既有链路，
   // 不为 MCP 另写一套落盘。**绝不调 markUserEdit**（AI 写的靠 reconcile 对账认），
   // 定点改一行的那两件写完直接刷单页索引，不进自动保存那条防抖窗口。
@@ -390,14 +419,14 @@ export async function executeMcpTool(
   args: Record<string, unknown>,
   deps: McpToolDeps = productionMcpToolDeps,
 ): Promise<unknown> {
-  // 六件都先列出来，批 4–5 各自把自己那一行换成真实现；没接上的如实说，别让模型改用别的工具
+  // 对外六件，批 5 起全部接上真实现
   switch (tool) {
     case 'check_feeds': return checkFeeds(args, deps);
     case 'manage_feeds': return manageFeeds(args, deps);
     case 'browse_topics': return browseTopics(args, deps);
     case 'manage_topics': return manageTopics(args, deps);
     case 'edit_page': return editPage(args, deps);
-    case 'get_relation_map': throw pendingToolError(tool);
+    case 'get_relation_map': return getRelationMap(args, deps);
     default:
       throw new McpToolError(`未知工具「${tool}」，可用工具：${MCP_TOOLS.join(' / ')}。`);
   }

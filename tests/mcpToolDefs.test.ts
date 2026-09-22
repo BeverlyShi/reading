@@ -12,7 +12,9 @@
 
 import { describe, it, expect } from 'vitest';
 
-import { TOOLS, MCP_TOOLS, READONLY_MCP_TOOLS } from '@reading/core/tools';
+import {
+  TOOLS, MCP_TOOLS, READONLY_MCP_TOOLS, PENDING_TOOLS, pendingToolError,
+} from '@reading/core/tools';
 // @ts-expect-error mcpb-bridge 是纯 JS 包，没有类型声明（批 6 会随薄桥一起删）
 import { TOOLS as BRIDGE_TOOLS } from '../mcpb-bridge/bridge.js';
 
@@ -36,7 +38,7 @@ describe('MCP 工具定义', () => {
     ]);
   });
 
-  it('只读三件：app 关着也能本地查库的那几件', () => {
+  it('只读三件：不写数据、分发时先探 app 的那几件（地图那件没有本地降级版）', () => {
     expect(READONLY_MCP_TOOLS).toEqual(['check_feeds', 'browse_topics', 'get_relation_map']);
     for (const name of WRITE_TOOLS) {
       expect(READONLY_MCP_TOOLS as readonly string[]).not.toContain(name);
@@ -91,6 +93,18 @@ describe('MCP 工具定义', () => {
   it('manage_topics 写明目标主题不存在时不自作主张新建——防手误建出一堆近似主题', () => {
     expect(tool('manage_topics').description).toMatch(/不会自动新建/);
     expect(tool('manage_topics').inputSchema.properties.new_topic).toBeDefined();
+  });
+
+  it('get_relation_map 只看不改：改关系转去 edit_page，并写明要 app 在运行', () => {
+    expect(tool('get_relation_map').description).toMatch(/edit_page/);
+    expect(tool('get_relation_map').description).toMatch(/app 在运行/);
+    expect(tool('get_relation_map').inputSchema.properties.hops).toBeDefined();
+  });
+
+  it('六件全部接线：待实现表已空（函数留着，下一轮再先放后做）', () => {
+    expect(PENDING_TOOLS).toEqual({});
+    for (const name of MCP_TOOLS) expect(PENDING_TOOLS[name]).toBeUndefined();
+    expect(pendingToolError('将来某件').message).toMatch(/还在开发中/);
   });
 
   it('读工具靠传哪个参数定档，一个必填都没有', () => {

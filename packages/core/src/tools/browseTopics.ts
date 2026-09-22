@@ -57,7 +57,7 @@ const STATUS_LABEL: Record<string, string> = {
 const STATUS_ORDER = ['部分回答', '未解答', '已回答'];
 
 /** 页面类型 → 对外说法（术语表那张表，全工具按它说话） */
-const PAGE_TYPE_LABEL: Record<McpWikiPageType, string> = {
+export const PAGE_TYPE_LABEL: Record<McpWikiPageType, string> = {
   question: '主题',
   source: '总结页',
   excerpt: '摘录',

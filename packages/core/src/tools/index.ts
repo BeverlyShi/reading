@@ -23,5 +23,8 @@ export { manageTopics } from './manageTopics.js';
 export {
   editPage, splitPage, wikiLinks, blockIdsOf, hasFrontmatterBlock, countOccurrences,
 } from './editPage.js';
+export {
+  getRelationMap, describeRelation, unconnectedPages, hopsArg, RELATION_MAP_APP_REQUIRED,
+} from './getRelationMap.js';
 export { searchLibrary } from './searchLibrary.js';
 export { readSourceContext } from './readSourceContext.js';

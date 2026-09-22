@@ -238,6 +238,50 @@ export interface McpDiscoveredFeed {
   feedUrl: string;
 }
 
+/** 关系地图里一条关系的六种种类（同前端 RelationKind 加上「页面挂原文」的 book） */
+export type McpRelationKind = 'parent' | 'related' | 'depends' | 'conflict' | 'link' | 'book';
+
+/**
+ * 关系地图的一个节点。**id 带着身份**：页面是 `page:<rel>`、原文是 `book:<id>`——
+ * 主题限范围那一步要靠它把 wiki 页面对回图上，别改这个前缀。
+ */
+export interface McpRelationMapNode {
+  id: string;
+  /** 页面的六类，或 'book'（原文本身也是节点） */
+  type: McpWikiPageType | 'book';
+  title: string;
+  /** 只有原文节点有：books.id */
+  bookId?: string;
+  /** 原文已不在书库里（关系仍保留），页面一律 true */
+  available: boolean;
+}
+
+/** 一条有向关系：合并边里的一项 */
+export interface McpRelationMapRelation {
+  source: string;
+  target: string;
+  kind: McpRelationKind;
+}
+
+/** 两个节点之间的一条边：去向已合并，具体方向与种类在 relations 里 */
+export interface McpRelationMapEdge {
+  source: string;
+  target: string;
+  relations: McpRelationMapRelation[];
+  /** 这两个节点之间有「标记为冲突」的关系 */
+  conflict: boolean;
+}
+
+/**
+ * 整库关系图（前端 RelationMap 的子集）。**刻意只声明工具读得到的那几个字段**：
+ * 图怎么建（页头关系、正文链接、归属）全在前端 src/services/wiki/relationMap.ts，
+ * core 只拿结果算概览与邻域，不认识 WikiIndex。
+ */
+export interface McpRelationMap {
+  nodes: McpRelationMapNode[];
+  edges: McpRelationMapEdge[];
+}
+
 /** 关注成功后 app 回给工具的东西 */
 export interface McpFollowResult {
   feedId: string;
@@ -318,6 +362,15 @@ export interface McpToolDeps {
   listWikiPages?: () => Promise<McpWikiPage[]>;
   /** 一页的原始 markdown（含页头），rel 抄自 listWikiPages */
   readWikiPage?: (rel: string) => Promise<string>;
+
+  // ── 关系地图（get_relation_map）───────────────────────────────────────────
+
+  /**
+   * 整库关系图。建图的引擎在前端（src/services/wiki/relationMap.ts，与 app 内的关系地图同一份），
+   * 无头侧读不到页面关系，字段缺席 = app 没开：get_relation_map 整件直接拒绝并让用户打开 app，
+   * 不做降级——没有页面就没有关系可言，半张图比没有更误导。
+   */
+  getRelationMap?: () => Promise<McpRelationMap>;
 
   // ── 主题写入（manage_topics）───────────────────────────────────────────────
   //

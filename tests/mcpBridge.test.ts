@@ -1,5 +1,5 @@
 /**
- * MCP 工具调用 · app 侧执行端（工具面 V2 · 批 3）
+ * MCP 工具调用 · app 侧执行端（工具面 V2 · 批 5）
  *
  * 覆盖：
  *   - 订阅两件已接上（批 1）：check_feeds 三档与 manage_feeds 四动作都从这条分发路径走得通，
@@ -7,8 +7,8 @@
  *   - browse_topics 已接上（批 2）：四档走得通，wiki 页面那两件 app 独有的依赖接到了索引与读盘
  *   - manage_topics 已接上（批 3）：五动作从这条分发路径走得通，主题写入那几件 app 独有的依赖
  *     （建主题、改状态、归属、导入）由桩顶上；语义细节在 core 的 manageTopics.test.ts
- *   - 还没接线的两件回「还在开发中 · 批 N」，并明说不要改用别的工具替代——不给这句话模型会
- *     转头拿别的工具凑答案
+ *   - get_relation_map 已接上（批 5）：两档从这条分发路径走得通，关系图由 app 侧的
+ *     relationMap.ts 建好交给 core；至此对外六件全部接线，没有「还在开发中」的了
  *   - 已下架 / 已退役的工具（browse_library、import_article、大纲与画布那几件）落到「未知
  *     工具」，文案里列出现在的六件
  *   - 错误回传：工具抛错、未知工具都回 ok:false + 说明，不把异常抛给监听器
@@ -38,9 +38,6 @@ const SIX_TOOLS = [
   'browse_topics', 'manage_topics', 'edit_page',
   'get_relation_map',
 ];
-
-/** 还没接线的那一件（批 5） */
-const PENDING_TOOLS = ['get_relation_map'];
 
 function book(patch: Partial<Book> = {}): Book {
   return {
@@ -164,18 +161,6 @@ function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
 
 beforeEach(() => { reported = []; });
 
-describe('还没接线的那一件也进了分发（批 5）', () => {
-  it.each(PENDING_TOOLS)('%s → 如实说还在开发中，不是「未知工具」', async tool => {
-    await expect(executeMcpTool(tool, {}, deps())).rejects.toThrow(/还在开发中/);
-    await expect(executeMcpTool(tool, {}, deps())).rejects.toThrow(new RegExp(tool));
-  });
-
-  it('报错里带批次号，并明说不要改用别的工具替代', async () => {
-    await expect(executeMcpTool('get_relation_map', {}, deps()))
-      .rejects.toThrow(/批 5[\s\S]*不要改用别的工具替代/);
-  });
-});
-
 /** wiki 页面那两件 app 独有的依赖：app 侧从 wikiIndexStore 取索引、readFile 读单页 */
 const wikiDeps = {
   listWikiPages: vi.fn().mockResolvedValue([
@@ -217,6 +202,65 @@ describe('browse_topics · 批 2 已接上分发', () => {
   it('app 内也走同一份实现：没有 wiki 依赖时读页面直说要 app 在跑', async () => {
     await expect(executeMcpTool('browse_topics', { page: '随便哪页' }, deps()))
       .rejects.toThrow(/未在运行/);
+  });
+});
+
+/** 关系图那一件 app 独有的依赖：app 侧用 relationMap.ts 建图，core 只拿这张窄图 */
+const mapDeps = {
+  getRelationMap: vi.fn().mockResolvedValue({
+    nodes: [
+      {
+        id: 'page:concepts/工具描述即提示词.md',
+        type: 'concept',
+        title: '工具描述即提示词',
+        available: true,
+      },
+      { id: 'book:b1', type: 'book', title: '活着', bookId: 'b1', available: true },
+    ],
+    edges: [
+      {
+        source: 'book:b1',
+        target: 'page:concepts/工具描述即提示词.md',
+        relations: [
+          { source: 'page:concepts/工具描述即提示词.md', target: 'book:b1', kind: 'book' },
+        ],
+        conflict: false,
+      },
+    ],
+  }),
+};
+
+describe('get_relation_map · 批 5 已接上分发', () => {
+  it('不传参 → 概览：节点按类型、边按种类，并列孤立页与枢纽', async () => {
+    const result = await executeMcpTool('get_relation_map', {}, deps(mapDeps)) as {
+      nodes: { total: number };
+      edges: { by_kind: Array<{ kind: string; count: number }> };
+      unconnected_pages: { count: number };
+      hubs: Array<{ title: string }>;
+    };
+
+    expect(mapDeps.getRelationMap).toHaveBeenCalled();
+    expect(result.nodes.total).toBe(2);
+    expect(result.edges.by_kind).toEqual([{ kind: '页面挂原文', count: 1 }]);
+    // 只挂了原文、没跟任何页面连起来，照样算孤立
+    expect(result.unconnected_pages.count).toBe(1);
+    expect(result.hubs.map(hub => hub.title)).toContain('工具描述即提示词');
+  });
+
+  it('传 center → 邻域子图，边写成人话', async () => {
+    const result = await executeMcpTool(
+      'get_relation_map',
+      { center: '工具描述即提示词' },
+      deps(mapDeps),
+    ) as { center: { title: string }; edges: Array<{ kind: string; relations: string[] }> };
+
+    expect(result.center.title).toBe('工具描述即提示词');
+    expect(result.edges[0].relations).toEqual(['「工具描述即提示词」的原文书籍是「活着」']);
+  });
+
+  it('没有关系图依赖时整件拒绝，让用户先打开 app', async () => {
+    await expect(executeMcpTool('get_relation_map', {}, deps()))
+      .rejects.toThrow(/需要 Reading app 在运行/);
   });
 });
 

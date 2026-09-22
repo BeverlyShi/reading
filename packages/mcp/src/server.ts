@@ -6,8 +6,9 @@
  * 写工具（manage_feeds / manage_topics / edit_page）仍需 app 在跑：抓取正文、归类、
  * 写 wiki 文件与建索引都在 app 内（见 appBridge.ts）。
  *
- * 工具面 V2（2026-09-21）：对外六件，按 app 的 tab 切。读三件里 check_feeds（批 1）与
- * browse_topics（批 2）已接上，get_relation_map 还抛「还在开发中」；写三件照常转发给 app。
+ * 工具面 V2（2026-09-21）：对外六件，按 app 的 tab 切，批 5 之后六件全部接线。读三件里
+ * check_feeds（批 1）与 browse_topics（批 2）在本进程里执行，get_relation_map 只在 app 侧跑
+ * （页面关系存在 wiki 文件里）；写三件照常转发给 app。
  * 读工具**先试 app**：开着就转发过去（那侧能拉新、能现抓全文），没开才在本进程里直读库。
  *
  * 两条纪律照抄薄桥：
@@ -26,8 +27,10 @@ import {
   TOOLS,
   MCP_TOOLS,
   READONLY_MCP_TOOLS,
+  RELATION_MAP_APP_REQUIRED,
   browseTopics,
   checkFeeds,
+  McpToolError,
   pendingToolError,
   type McpToolDeps,
 } from '@reading/core/tools';
@@ -47,8 +50,8 @@ const server = new Server(
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
 
 /**
- * 读三件在本进程里查库（app 关着也能用）。取数依赖已经接好，get_relation_map（批 5）
- * 往这里填自己那一行。
+ * 读三件在本进程里查库（app 关着也能用）——**除了 get_relation_map**：页面之间的关系只存在
+ * wiki 文件里，本地这一侧根本读不到，半张图比没有更误导，所以整件直接让用户去开 app。
  *
  * 本地这一档是**降级版**：依赖里没有 app 独有的那几件能力（拉新、现抓全文、读 wiki 页面），
  * 工具自己会在返回里注明——browse_topics 只按 books / topics 两张表回答，读页面那一档直接拒绝。
@@ -61,6 +64,8 @@ async function readLocally(
   switch (tool) {
     case 'check_feeds': return checkFeeds(args, toolDeps);
     case 'browse_topics': return browseTopics(args, toolDeps);
+    case 'get_relation_map': throw new McpToolError(RELATION_MAP_APP_REQUIRED);
+    // 只读清单里新添的工具还没写本地这一档时会落到这里，照旧说一句人话
     default: throw pendingToolError(tool);
   }
 }

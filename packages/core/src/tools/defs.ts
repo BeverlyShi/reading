@@ -46,7 +46,8 @@ export interface McpToolDef {
  *   edit_page 写页面正文
  * - 地图：get_relation_map 看关系（只看不改）
  *
- * 读三件（check_feeds / browse_topics / get_relation_map）在无头侧本地查库，app 关着也能用；
+ * 读三件（check_feeds / browse_topics / get_relation_map）不写数据：前两件在无头侧本地查库，
+ * app 关着也能用；get_relation_map 只在 app 侧跑（页面之间的关系存在 wiki 文件里，无头侧读不到）。
  * 写三件（manage_feeds / manage_topics / edit_page）**会真实写入用户的数据**，一律转发给在跑的 app。
  *
  * browse_library 与 import_article 已下架：前者由 browse_topics 取代，后者并入 manage_topics(move)；
@@ -420,17 +421,19 @@ export const TOOLS: McpToolDef[] = [
 **两档怎么调**
 
 - **第 1 档 · 不传 \`center\`** = 概览：节点数按类型分、边数按种类分、**孤立页清单**（没跟任何东西连起来的页）、**枢纽前十**（边最多的节点）、**冲突边清单**。不返回全量边表。加 \`topic\` 可以把范围限到一个主题（该主题的原文、挂在这些原文上的页面、该主题的主题页，以及它们之间的边）。用户问「我的知识库大概是什么结构」「有哪些页面是孤立的」「有没有互相冲突的说法」都走这一档。
-- **第 2 档 · 传 \`center\`** = 邻域子图：\`center\` 是页面标题或资料标题，模糊匹配，不命中会给候选。\`hops\` 默认 1、**最多 2**——一跳是直接相关，两跳是相关的相关，再往外在小库里就等于整库、在大库里会撑爆上下文；传超过 2 会被拒绝。返回节点列表（带类型和短 ID）与按种类分组的边，每条边用一句人话写出来。
+- **第 2 档 · 传 \`center\`** = 邻域子图：\`center\` 是页面标题、资料标题或资料短 ID（\`b_xxxxxx\`，browse_topics 给的那个），模糊匹配，不命中会给候选。\`hops\` 默认 1、**最多 2**——一跳是直接相关，两跳是相关的相关，再往外在小库里就等于整库、在大库里会撑爆上下文；传超过 2 会被拒绝。返回节点列表（带类型和短 ID）与按种类分组的边，每条边用一句人话写出来。
 
 用户说「围绕 X 梳理一下相关内容」就是 \`center=X\` + \`hops=2\`，**拿到子图之后由你自己整理成文，工具不做归纳**。想找「还没连起来的页」看第 1 档的孤立页清单，不要逐页去查。
 
-邻域超过 50 个节点时只返回边最多的 50 个，尾行会说还有多少、怎么缩小范围。`,
+邻域超过 50 个节点时只返回边最多的 50 个，尾行会说还有多少、怎么缩小范围。
+
+**这件工具要 Reading app 在运行**：页面之间的关系存在 wiki 文件里，app 关着读不到，会如实回一句让用户打开 app，别改用别的工具凑一张关系图。`,
     inputSchema: {
       type: 'object',
       properties: {
         center: {
           type: 'string',
-          description: '第 2 档：以谁为中心，页面标题或资料标题，模糊匹配；不命中会返回候选',
+          description: '第 2 档：以谁为中心，页面标题、资料标题或资料短 ID，模糊匹配；不命中会返回候选',
         },
         hops: {
           type: 'number',
@@ -454,8 +457,9 @@ export const TOOLS: McpToolDef[] = [
 export const MCP_TOOLS = TOOLS.map(tool => tool.name) as readonly string[];
 
 /**
- * 只读工具：无头侧（app 关着）也能本地查库执行的三件。
- * check_feeds 在 app 关着时退化为只读库、不拉新（返回里注明「数据截至上次拉取」）。
+ * 只读工具：分发时**先探 app**，开着就转发过去，没开才在无头侧本地执行的三件。
+ * check_feeds 在 app 关着时退化为只读库、不拉新（返回里注明「数据截至上次拉取」）；
+ * get_relation_map 在本地那一档没有降级版，直接让用户去开 app（见 server.ts 的 readLocally）。
  */
 export const READONLY_MCP_TOOLS = [
   'check_feeds',
