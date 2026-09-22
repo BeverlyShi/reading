@@ -32,7 +32,8 @@ import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
 import { Input } from '@/components/ui/input';
 import '@/components/topics/topicHome.css';
 import {
-  CHIP, CHIP_BRAND, CHIP_LINK, DOC_H1, DOC_META, DocCardFrame, docTitle, KnowledgeBacklinks, SharedKnowledgeBanner,
+  CHIP, CHIP_BRAND, CHIP_LINK, DOC_H1, DOC_META, DocCardFrame, docTitle, ExternalWriteBar, KnowledgeBacklinks,
+  SharedKnowledgeBanner,
 } from './DocCard';
 import { OutputCitations } from './OutputCitations';
 import type { OpenBook, OpenPeek } from './peekContext';
@@ -295,6 +296,12 @@ export function WikiDocCard({
             <div className="text-[13px] text-danger">读取失败</div>
           ) : (
             <>
+              {doc.externalChange && (
+                <ExternalWriteBar
+                  onLoadDisk={doc.loadExternalVersion}
+                  onKeepMine={doc.keepLocalVersion}
+                />
+              )}
               {dirty && (
                 <ReviewDirtyBar
                   count={review.changes.length}

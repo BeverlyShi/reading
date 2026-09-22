@@ -20,5 +20,8 @@ export { browseTopics, bookShortId, parseTerms, matchText, wikiBody, stripBlockI
 export { checkFeeds, parsePeriod, feedItemShortId, type PeriodRange } from './checkFeeds.js';
 export { manageFeeds } from './manageFeeds.js';
 export { manageTopics } from './manageTopics.js';
+export {
+  editPage, splitPage, wikiLinks, blockIdsOf, hasFrontmatterBlock, countOccurrences,
+} from './editPage.js';
 export { searchLibrary } from './searchLibrary.js';
 export { readSourceContext } from './readSourceContext.js';

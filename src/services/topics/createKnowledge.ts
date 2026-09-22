@@ -17,6 +17,12 @@ import { ILLEGAL_TITLE_CHARS } from './createTopic';
 
 export type KnowledgeKind = 'concept' | 'entity';
 
+/**
+ * 新页面记在谁头上：'user' = 用户手建的（默认，落一条 markUserEdit），
+ * 'none' = 不记（MCP 写的页面绝不能标成用户编辑，AI 标记靠 reconcile 对账认）。
+ */
+export type PageAttribution = 'user' | 'none';
+
 export const KNOWLEDGE_LABEL: Record<KnowledgeKind, string> = { concept: '概念', entity: '实体' };
 
 const KNOWLEDGE_DIR: Record<KnowledgeKind, string> = { concept: 'concepts', entity: 'entities' };
@@ -228,11 +234,12 @@ export function knowledgeRelOf(kind: KnowledgeKind, name: string): string {
 // ── 落盘 ─────────────────────────────────────────────────────────────────────
 
 /** 按资料标题起名、撞上就换下一个名字：内容总结与摘录页共用这一段落盘逻辑 */
-async function createBookPage(root: string, dir: string, { bookTitle, takenTitles, content, failMessage }: {
+async function createBookPage(root: string, dir: string, { bookTitle, takenTitles, content, failMessage, attribution }: {
   bookTitle: string;
   takenTitles: Iterable<string>;
   content: string;
   failMessage: string;
+  attribution?: PageAttribution;
 }): Promise<string> {
   const used = [...takenTitles];
   await seedWiki(root);
@@ -247,20 +254,24 @@ async function createBookPage(root: string, dir: string, { bookTitle, takenTitle
       used.push(rel.slice(dir.length + 1, -'.md'.length));
       continue;
     }
-    await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
+    if (attribution !== 'none') {
+      await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
+    }
     return rel;
   }
   throw lastError instanceof Error ? lastError : new Error(failMessage);
 }
 
 /** 落一篇内容总结，返回 rel。takenTitles = 调用方已知占用的页面标题（索引 + 文件树） */
-export function createSummaryPage(root: string, { bookId, bookTitle, takenTitles }: {
+export function createSummaryPage(root: string, { bookId, bookTitle, takenTitles, attribution }: {
   bookId: string;
   bookTitle: string;
   takenTitles: Iterable<string>;
+  /** 不传按 'user'：app 里的新建就是用户手建的 */
+  attribution?: PageAttribution;
 }): Promise<string> {
   return createBookPage(root, 'sources', {
-    bookTitle, takenTitles, content: sourcePageContent(bookId), failMessage: '新建内容总结失败，请重试',
+    bookTitle, takenTitles, attribution, content: sourcePageContent(bookId), failMessage: '新建内容总结失败，请重试',
   });
 }
 
@@ -276,16 +287,20 @@ export function createExcerptPage(root: string, { bookId, bookTitle, takenTitles
 }
 
 /** 落一篇概念 / 实体，返回 rel。名字校验由调用方先做（checkKnowledgeName）；文件已存在由 Rust 侧报错 */
-export async function createKnowledgePage(root: string, { kind, name, bookId }: {
+export async function createKnowledgePage(root: string, { kind, name, bookId, attribution }: {
   kind: KnowledgeKind;
   name: string;
   bookId: string;
+  /** 不传按 'user'：app 里的新建就是用户手建的 */
+  attribution?: PageAttribution;
 }): Promise<string> {
   const rel = knowledgeRelOf(kind, name);
   const content = knowledgePageContent(bookId);
   await seedWiki(root);
   await createFile(root, rel, content);
-  await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
+  if (attribution !== 'none') {
+    await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
+  }
   return rel;
 }
 

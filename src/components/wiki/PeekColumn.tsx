@@ -17,6 +17,7 @@ import { ColumnFrame } from './ColumnFrame';
 import { ReviewBody } from './ReviewBody';
 import { ReviewDirtyBar } from './ReviewAnnotation';
 import type { OpenBook, OpenPeek } from './peekContext';
+import { ExternalWriteBar } from './DocCard';
 import { SAVE_LABEL, useWikiDocument } from './useWikiDocument';
 import { WikiEditor } from './WikiEditor';
 import { TYPE_META, typeDotClass } from './wikiVisuals';
@@ -81,6 +82,12 @@ export function PeekColumn({ rel, page, names, className, readOnly = false, onFo
               <div className="text-[12px] text-danger">读取失败</div>
             ) : (
               <>
+                {doc.externalChange && (
+                  <ExternalWriteBar
+                    onLoadDisk={doc.loadExternalVersion}
+                    onKeepMine={doc.keepLocalVersion}
+                  />
+                )}
                 {dirty && (
                   <ReviewDirtyBar
                     count={review.changes.length}

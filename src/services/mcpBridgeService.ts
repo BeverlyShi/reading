@@ -15,9 +15,11 @@
  *
  * 工具面 V2（2026-09-21）：对外六件，按 app 的 tab 切——check_feeds / manage_feeds（订阅）、
  * browse_topics / manage_topics / edit_page（主题）、get_relation_map（地图）。批 1 接上了订阅
- * 两件、批 2 接上了 browse_topics、批 3 接上了 manage_topics（语义层都在 core，本文件只补取数
- * 与写入依赖：订阅那几件、wiki 页面索引与单页读取、主题的新建 / 改名 / 改状态 / 删除 / 归属），
- * 其余两件仍如实回「还在开发中」。
+ * 两件、批 2 接上了 browse_topics、批 3 接上了 manage_topics、批 4 接上了 edit_page（语义层都在
+ * core，本文件只补取数与写入依赖：订阅那几件、wiki 页面索引与单页读取、主题的新建 / 改名 /
+ * 改状态 / 删除 / 归属、页面的建 / 写 / 改页头 / 删），get_relation_map 仍如实回「还在开发中」。
+ * 页面写盘之后除了刷单页索引，还要 noteExternalWrite 通知正开着这一页的编辑器（撞写防护，
+ * 见 useWikiDocument）：没有未保存改动就自动重载，有就出提示条让用户选一边。
  * browse_library 已从清单下架（由 browse_topics 取代），实现留着给后面批次复用；import_article
  * 整件退役，它的导入链路由 manage_topics(move) 在 core 里接手；search_library /
  * read_source_context 同样只下架不删，等 RAG 恢复。
@@ -39,6 +41,7 @@ import {
   asString,
   browseTopics,
   checkFeeds,
+  editPage,
   manageFeeds,
   manageTopics,
   pendingToolError,
@@ -70,10 +73,47 @@ async function wikiRoot(): Promise<string> {
   return root;
 }
 
-/** 结构性改动（新建 / 改名 / 删除主题）之后刷一遍文件树与全库索引，同 app 内那几个入口 */
+/** 结构性改动（新建 / 改名 / 删除主题与页面）之后刷一遍文件树与全库索引，同 app 内那几个入口 */
 async function refreshWiki(): Promise<void> {
   await (await import('../stores/wikiStore')).useWikiStore.getState().refreshTree();
   await (await import('../stores/wikiIndexStore')).useWikiIndexStore.getState().refresh();
+}
+
+/**
+ * 改完一页：索引立刻跟上（回执就是拿它答话的），再告诉正开着这一页的编辑器磁盘变了。
+ * 后者是撞写防护的触发点——用户手上没有未保存的改动就自动重载，有就出提示让他选一边。
+ */
+async function noteWikiWrite(root: string, rel: string): Promise<void> {
+  await (await import('../stores/wikiIndexStore')).refreshWikiPageNow(root, rel);
+  (await import('../stores/wikiStore')).useWikiStore.getState().noteExternalWrite(rel);
+}
+
+/** 页面 rel → 标题（文件名去扩展名） */
+const pageTitleOf = (rel: string) => (rel.split('/').pop() ?? '').replace(/\.md$/i, '');
+
+/** 建页要避开的名字：索引里的页面 + 文件树上的文件（外部刚建、还没进索引的那些） */
+async function takenPageNames(): Promise<{ titles: string[]; rels: string[] }> {
+  const index = (await import('../stores/wikiIndexStore')).useWikiIndexStore.getState().index;
+  const tree = (await import('../stores/wikiStore')).useWikiStore.getState().tree ?? [];
+  const { treeFileTitles } = await import('./topics/createKnowledge');
+  return {
+    titles: [...[...index.byRel.values()].map(page => page.title), ...treeFileTitles(tree)],
+    rels: [...index.byRel.keys(), ...tree.map(entry => entry.relPath)],
+  };
+}
+
+/**
+ * 建页之后把正文写进去：app 内的几个建页函数只落页头（空正文），
+ * 概念 / 实体页挂多份原文也在这一次写完，免得为 MCP 另起一套落盘。
+ */
+async function fillNewPage(root: string, rel: string, body: string, bookIds?: string[]): Promise<void> {
+  const wiki = await import('./wiki/wikiService');
+  const text = await wiki.readFile(root, rel);
+  const head = bookIds && bookIds.length > 1
+    ? (await import('./wiki/frontmatter')).setQuestionBookIds(text, bookIds)
+    : text;
+  if (!body.trim() && head === text) return;
+  await wiki.writeFile(root, rel, `${head.replace(/\s*$/, '\n')}${body.trim() ? `\n${body.trim()}\n` : '\n'}`);
 }
 
 /**
@@ -216,7 +256,7 @@ export const productionMcpToolDeps: McpToolDeps = {
     const { setQuestionStatus } = await import('./wiki/frontmatter');
     const text = await wiki.readFile(root, rel);
     await wiki.writeFile(root, rel, setQuestionStatus(text, status as QuestionStatus));
-    await (await import('../stores/wikiIndexStore')).refreshWikiPageNow(root, rel);
+    await noteWikiWrite(root, rel);
   },
   deleteTopic: async topic => {
     const root = await wikiRoot();
@@ -247,7 +287,7 @@ export const productionMcpToolDeps: McpToolDeps = {
     const { setOutputParent } = await import('./wiki/frontmatter');
     const text = await wiki.readFile(root, rel);
     await wiki.writeFile(root, rel, setOutputParent(text, parents));
-    await (await import('../stores/wikiIndexStore')).refreshWikiPageNow(root, rel);
+    await noteWikiWrite(root, rel);
   },
   saveFeedItemAsBook: async itemId => {
     const { useInboxStore } = await import('../stores/inboxStore');
@@ -262,6 +302,77 @@ export const productionMcpToolDeps: McpToolDeps = {
 
   importToBookshelf: async sources =>
     (await import('./chatImportService')).importToBookshelf(sources),
+
+  // 页面写入：建页复用 app 内那三条既有链路（内容总结 / 概念实体 / 主题页），正文与页头
+  // 由 wikiService.writeFile 落盘（默认 git 提交）。**绝不调 markUserEdit**——建页函数那一步
+  // 由 attribution: 'none' 跳过，AI 写的靠 reconcile 对账认。写完刷单页索引并通知编辑器。
+  createWikiPage: async ({ kind, title, topic, bookId, bookIds, body }) => {
+    const root = await wikiRoot();
+    const taken = await takenPageNames();
+    const knowledge = await import('./topics/createKnowledge');
+    let rel: string;
+    if (kind === 'output') {
+      rel = await (await import('./topics/createOutput'))
+        .createTopicOutput(root, topic ?? '', taken.rels, { name: title, attribution: 'none' });
+    } else if (kind === 'source') {
+      const book = (await (await import('./bookService')).getAllBooks()).find(item => item.id === bookId);
+      rel = await knowledge.createSummaryPage(root, {
+        bookId: bookId ?? '',
+        bookTitle: book?.title ?? knowledge.UNTITLED_SUMMARY,
+        takenTitles: taken.titles,
+        attribution: 'none',
+      });
+    } else {
+      rel = await knowledge.createKnowledgePage(root, {
+        kind, name: title ?? '', bookId: (bookIds ?? [])[0] ?? '', attribution: 'none',
+      });
+    }
+    await fillNewPage(root, rel, body, kind === 'concept' || kind === 'entity' ? bookIds : undefined);
+    // 新文件进不了单页增量（索引里还没有它），走一次全量重建，同 app 内新建页面那几个入口
+    await refreshWiki();
+    return { rel, title: pageTitleOf(rel) };
+  },
+  writeWikiPage: async (rel, content) => {
+    const root = await wikiRoot();
+    await (await import('./wiki/wikiService')).writeFile(root, rel, content);
+    await noteWikiWrite(root, rel);
+  },
+  // 页头改写：读回来的 meta 打上补丁再整段序列化（serializeWikiMeta），正文逐字保留；
+  // 页头里本来没有的字段不凭空补出来（metaFields 给的就是「本来有哪些」）
+  writeWikiMeta: async (rel, patch) => {
+    const root = await wikiRoot();
+    const wiki = await import('./wiki/wikiService');
+    const { metaFields, parsePage, serializeWikiMeta } = await import('./wiki/frontmatter');
+    const text = await wiki.readFile(root, rel);
+    const { meta, body } = parsePage(text);
+    const present = metaFields(text);
+    const relations = { ...meta.relations, ...patch.relations };
+    const fields = new Set(present.fields);
+    if (patch.bookIds) fields.add('book_ids');
+    if (patch.relations) fields.add('relations');
+    const relationKeys = new Set([
+      ...present.relationKeys,
+      ...Object.keys(patch.relations ?? {}) as Array<keyof typeof relations>,
+    ]);
+    const head = serializeWikiMeta(
+      { ...meta, relations, bookIds: patch.bookIds ?? meta.bookIds },
+      { fields: [...fields], relationKeys: [...relationKeys] },
+    );
+    await wiki.writeFile(root, rel, head + body);
+    await noteWikiWrite(root, rel);
+  },
+  deleteWikiPage: async rel => {
+    const root = await wikiRoot();
+    const { useWikiIndexStore } = await import('../stores/wikiIndexStore');
+    const index = useWikiIndexStore.getState().index;
+    // 反链是「正文里链到这一页」的那些页，删完它们的链接就悬空了（不级联改，见 PRD §七）
+    const affected = (index.backlinks.get(rel) ?? [])
+      .filter(item => item !== rel)
+      .map(item => index.byRel.get(item)?.title ?? pageTitleOf(item));
+    await (await import('./wiki/wikiService')).deleteFile(root, rel);
+    await refreshWiki();
+    return { affected };
+  },
   reportResult: async reply => {
     await invoke('mcp_tool_result', {
       id: reply.id,
@@ -285,7 +396,7 @@ export async function executeMcpTool(
     case 'manage_feeds': return manageFeeds(args, deps);
     case 'browse_topics': return browseTopics(args, deps);
     case 'manage_topics': return manageTopics(args, deps);
-    case 'edit_page': throw pendingToolError(tool);
+    case 'edit_page': return editPage(args, deps);
     case 'get_relation_map': throw pendingToolError(tool);
     default:
       throw new McpToolError(`未知工具「${tool}」，可用工具：${MCP_TOOLS.join(' / ')}。`);

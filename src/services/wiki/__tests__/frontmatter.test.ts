@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { parsePage, setOutputParent, setQuestionBookIds, setQuestionStatus, splitFrontmatter } from '../frontmatter';
+import {
+  emptyMeta, metaFields, parsePage, serializeWikiMeta, setOutputParent, setQuestionBookIds,
+  setQuestionStatus, splitFrontmatter, type WikiMeta,
+} from '../frontmatter';
+import { knowledgePageContent, sourcePageContent } from '@/services/topics/createKnowledge';
+import { outputFileContent } from '@/services/topics/createOutput';
+import { questionTemplate } from '@/services/topics/createTopic';
 
 const FULL = `---
 status: 部分回答
@@ -253,5 +259,61 @@ describe('setOutputParent — 定点改主题页的归属', () => {
       expect(parsePage(next).meta.relations.parent).toEqual(names);
       expect(parsePage(next).body).toBe(parsePage(FULL).body);
     }
+  });
+});
+
+describe('serializeWikiMeta — 页头整份序列化（MCP 写页头走它）', () => {
+  const ALL = ['status', 'created_at', 'book_id', 'book_ids', 'merged_from', 'relations'] as const;
+
+  it('往返一致：任意 meta 序列化出去再解析回来逐字段相等', () => {
+    const metas: WikiMeta[] = [
+      emptyMeta(),
+      parsePage(FULL).meta,
+      {
+        ...emptyMeta(),
+        status: '已回答',
+        createdAt: '2026-09-21',
+        bookId: 'bk-1',
+        bookIds: ['bk-1', 'bk-2'],
+        mergedFrom: ['旧问题.md'],
+        relations: {
+          // 前后空白不进往返：解析器的 unquote 会 trim，而页面标题就是文件名，本来也不带空白
+          parent: ['Harness'], children: ['子页'], related: ['带 # 号的页', "带'引号的页"],
+          dependsOn: [], conflictsWith: ['反例'],
+        },
+      },
+    ];
+    for (const meta of metas) {
+      const text = `${serializeWikiMeta(meta, { fields: ALL })}\n正文。\n`;
+      expect(parsePage(text).meta).toEqual(meta);
+      expect(parsePage(text).warnings).toEqual([]);
+      expect(parsePage(text).body).toBe('\n正文。\n');
+    }
+  });
+
+  it('不传 fields 时只写有内容的字段，空 meta 只剩 relations', () => {
+    expect(serializeWikiMeta(emptyMeta())).toBe(
+      '---\nrelations:\n  parent: []\n  children: []\n  related: []\n  depends_on: []\n  conflicts_with: []\n---\n',
+    );
+  });
+
+  it('四份新建模板：解析再序列化，逐字节等于模板自己的页头', () => {
+    const templates = [
+      questionTemplate('未解答'),
+      sourcePageContent('bk-1', new Date(2026, 8, 21)),
+      knowledgePageContent('bk-1', new Date(2026, 8, 21)),
+      outputFileContent('Harness'),
+    ];
+    for (const template of templates) {
+      const present = metaFields(template);
+      const head = serializeWikiMeta(parsePage(template).meta, present);
+      expect(head).toBe(template.slice(0, template.length - parsePage(template).body.length));
+    }
+  });
+
+  it('metaFields 只报页头里真有的字段', () => {
+    expect(metaFields(outputFileContent('Harness'))).toEqual({ fields: ['relations'], relationKeys: ['parent'] });
+    expect(metaFields('没有页头的正文')).toEqual({ fields: [], relationKeys: [] });
+    expect(metaFields(sourcePageContent('bk-1')).fields).toEqual(['created_at', 'book_id', 'relations']);
   });
 });

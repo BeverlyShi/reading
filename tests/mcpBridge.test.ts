@@ -39,8 +39,8 @@ const SIX_TOOLS = [
   'get_relation_map',
 ];
 
-/** 还没接线的两件（批 4–5） */
-const PENDING_TOOLS = ['edit_page', 'get_relation_map'];
+/** 还没接线的那一件（批 5） */
+const PENDING_TOOLS = ['get_relation_map'];
 
 function book(patch: Partial<Book> = {}): Book {
   return {
@@ -164,15 +164,15 @@ function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
 
 beforeEach(() => { reported = []; });
 
-describe('还没接线的两件都进了分发（批 4–5）', () => {
+describe('还没接线的那一件也进了分发（批 5）', () => {
   it.each(PENDING_TOOLS)('%s → 如实说还在开发中，不是「未知工具」', async tool => {
     await expect(executeMcpTool(tool, {}, deps())).rejects.toThrow(/还在开发中/);
     await expect(executeMcpTool(tool, {}, deps())).rejects.toThrow(new RegExp(tool));
   });
 
   it('报错里带批次号，并明说不要改用别的工具替代', async () => {
-    await expect(executeMcpTool('edit_page', {}, deps()))
-      .rejects.toThrow(/批 4[\s\S]*不要改用别的工具替代/);
+    await expect(executeMcpTool('get_relation_map', {}, deps()))
+      .rejects.toThrow(/批 5[\s\S]*不要改用别的工具替代/);
   });
 });
 
@@ -323,6 +323,67 @@ describe('manage_topics · 批 3 已接上分发', () => {
   });
 });
 
+
+/** 页面写入那几件 app 独有的依赖：建页 / 写正文 / 改页头 / 删页（语义细节在 core 的 editPage.test.ts） */
+function pageWriting(patch: Partial<McpToolDeps> = {}): McpToolDeps {
+  return deps({
+    ...wikiDeps,
+    createWikiPage: vi.fn().mockResolvedValue({ rel: 'concepts/上下文工程.md', title: '上下文工程' }),
+    writeWikiPage: vi.fn().mockResolvedValue(undefined),
+    writeWikiMeta: vi.fn().mockResolvedValue(undefined),
+    deleteWikiPage: vi.fn().mockResolvedValue({ affected: ['活着'] }),
+    setOutputParent: vi.fn().mockResolvedValue(undefined),
+    ...patch,
+  });
+}
+
+describe('edit_page · 批 4 已接上分发', () => {
+  it('edit → 唯一命中就把整份新正文交给 app 落盘，页头原样保留', async () => {
+    const d = pageWriting();
+    const result = await executeMcpTool('edit_page', {
+      action: 'edit',
+      page: '工具描述即提示词',
+      old_text: '工具描述即提示词。 ^ab12cd',
+      new_text: '工具描述就是提示词。 ^ab12cd',
+    }, d) as { kind: string; committed: boolean; path: string };
+
+    expect(d.writeWikiPage).toHaveBeenCalledWith(
+      'concepts/工具描述即提示词.md',
+      '---\nbook_ids:\n  - b1\n---\n\n工具描述就是提示词。 ^ab12cd',
+    );
+    expect(result).toMatchObject({ kind: '概念页', committed: true, path: 'concepts/工具描述即提示词.md' });
+  });
+
+  it('create → 建页参数按 kind 组装好交给 app', async () => {
+    const d = pageWriting();
+    const result = await executeMcpTool('edit_page', {
+      action: 'create', kind: '概念页', title: '上下文工程', books: ['b_b1'], body: '正文一段。',
+    }, d) as { page: string };
+
+    expect(d.createWikiPage).toHaveBeenCalledWith({
+      kind: 'concept', title: '上下文工程', bookIds: ['b1'], body: '正文一段。',
+    });
+    expect(result.page).toBe('上下文工程');
+  });
+
+  it('delete → 回哪几页的链接会悬空', async () => {
+    const d = pageWriting();
+    const result = await executeMcpTool('edit_page', {
+      action: 'delete', page: '工具描述即提示词',
+    }, d) as { affected_pages: string[] };
+
+    expect(d.deleteWikiPage).toHaveBeenCalledWith('concepts/工具描述即提示词.md');
+    expect(result.affected_pages).toEqual(['活着']);
+  });
+
+  it('校验不过就一个字都不写：正文里写了页头直接拒', async () => {
+    const d = pageWriting();
+    await expect(executeMcpTool('edit_page', {
+      action: 'append', page: '工具描述即提示词', body: '---\nbook_id: b1\n---\n\n新的一段',
+    }, d)).rejects.toThrow(/不能写 `---` 页头块/);
+    expect(d.writeWikiPage).not.toHaveBeenCalled();
+  });
+});
 
 describe('订阅两件走 executeMcpTool（批 1）', () => {
   it('check_feeds 不传参 → 更新概览，先让 app 拉一遍到期的源', async () => {

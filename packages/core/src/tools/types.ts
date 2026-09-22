@@ -352,6 +352,39 @@ export interface McpToolDeps {
   saveFeedItemAsBook?: (itemId: string) => Promise<{ bookId: string; created: boolean }>;
   /** 导入链接 / 本机文件进资料库（原 import_article 那条链路，逐条给结局不抛错） */
   importToBookshelf?: (sources: McpImportSource[]) => Promise<McpImportOutcome[]>;
+
+  // ── 页面写入（edit_page）─────────────────────────────────────────────────
+  //
+  // 与主题写入同一条纪律：整件工具只在 app 侧跑，缺席 = 接线出错。形状同样刻意窄——
+  // **校验全在 core**（页头、链接、块 id、唯一命中都是纯函数），app 那侧只负责落盘：
+  // 建页复用既有的 createSummaryPage / createKnowledgePage / createTopicOutput，
+  // 改页头复用 serializeWikiMeta，写盘走 wikiService.writeFile（默认 git 提交）。
+
+  /**
+   * 建一张页面并写进正文：kind 决定落哪个目录，标题由 app 侧按既有起名规则定
+   * （总结页自动用原文标题）。返回落盘的 rel 与最终标题（撞名时可能带后缀）。
+   */
+  createWikiPage?: (input: {
+    kind: 'output' | 'source' | 'concept' | 'entity';
+    /** 主题页 / 概念页 / 实体页的标题；总结页不传 */
+    title?: string;
+    /** 主题页挂在哪个主题下（主题名） */
+    topic?: string;
+    /** 总结页挂的那份原文 */
+    bookId?: string;
+    /** 概念页 / 实体页挂的那几份原文 */
+    bookIds?: string[];
+    body: string;
+  }) => Promise<{ rel: string; title: string }>;
+  /** 整份写回一页（含页头），默认 git 提交，写完刷新这一页的索引 */
+  writeWikiPage?: (rel: string, content: string) => Promise<void>;
+  /** 只改页头不碰正文：传了哪一项改哪一项，页头里本来没有的字段不凭空补出来 */
+  writeWikiMeta?: (rel: string, patch: {
+    relations?: Partial<McpWikiRelations>;
+    bookIds?: string[];
+  }) => Promise<void>;
+  /** 删一页（只删这一张不级联）；返回正文里链到它、因此会变悬空的页面标题 */
+  deleteWikiPage?: (rel: string) => Promise<{ affected: string[] }>;
 }
 
 export interface McpToolReply {

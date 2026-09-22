@@ -8,6 +8,7 @@
  */
 
 import { yamlListValue } from '@/services/wiki/frontmatter';
+import type { PageAttribution } from './createKnowledge';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { OUTPUT_DIR } from '@/services/wiki/wikiIndex';
 import { createFile } from '@/services/wiki/wikiService';
@@ -33,13 +34,14 @@ export function outputFileContent(topicTitle: string): string {
 
 /**
  * 落一篇新文档，返回它的 rel。taken = 调用方已知占用的路径（索引 + 文件树）；
- * opts.name 换起名前缀、opts.body 给初始正文（存量研究笔记迁移过来时用）
+ * opts.name 换起名前缀、opts.body 给初始正文（存量研究笔记迁移过来时用）；
+ * opts.attribution 传 'none' 就不记用户编辑（MCP 写的页面靠 reconcile 对账认）
  */
 export async function createTopicOutput(
   root: string,
   topicTitle: string,
   taken: Iterable<string>,
-  opts?: { name?: string; body?: string },
+  opts?: { name?: string; body?: string; attribution?: PageAttribution },
 ): Promise<string> {
   const used = new Set(taken);
   const content = outputFileContent(topicTitle) + (opts?.body ?? '');
@@ -54,7 +56,9 @@ export async function createTopicOutput(
       used.add(rel);
       continue;
     }
-    await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
+    if (opts?.attribution !== 'none') {
+      await markUserEdit(root, rel, content).catch(() => { /* 归属记不上不影响新建 */ });
+    }
     return rel;
   }
   throw lastError instanceof Error ? lastError : new Error('新建主题页失败，请重试');
