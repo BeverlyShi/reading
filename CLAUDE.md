@@ -5,10 +5,12 @@
 ## 子 agent 分工
 
 - **读代码 / 找代码**：派 `scout`（haiku），主线不要自己大范围翻文件。
-- **写代码**：派 `implementer`，显式传 `model: "opus"`。方案讨论清楚后再派，prompt 里带完整方案。
+- **写代码**：派 `implementer`（定义默认 Opus + medium，不用再传 model）。方案讨论清楚后再派，prompt 里带完整方案。
+  难的批次（数据迁移、核心状态逻辑、并发，或 medium 版返工过一次）改派 `implementer-deep`（Opus + high）——
+  派子 agent 只能临时换模型、不能临时换推理强度，所以高档单独一个定义。
 - **跑测试 / 查测试失败**：派 `test-runner`，让它吸收几千行日志，只回失败摘要和根因。
 
-其中只有 `test-runner` 随仓库走（`.claude/agents/`）；`scout`、`implementer`、`consultant`、
+其中只有 `test-runner` 随仓库走（`.claude/agents/`）；`scout`、`implementer`、`implementer-deep`、`consultant`、
 `code-review` 和 `/ship` skill 都放在开发者全局 `~/.claude/`，换机器 clone 本仓库不会自带，
 需要另行同步。
 
