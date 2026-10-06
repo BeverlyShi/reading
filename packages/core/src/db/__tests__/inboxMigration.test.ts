@@ -1,13 +1,15 @@
 /**
- * 收件箱迁移 v102 / v103（关注源监测 · 批 0）
+ * 收件箱迁移 v102 / v103（关注源监测 · 批 0）+ v104 / v105（订阅文件夹）
  *
- * 钉住三件靠 SQL 本身兜底、代码层不再复查的事：
+ * 钉住几件靠 SQL 本身兜底、代码层不再复查的事：
  *   - UNIQUE(feed_id, guid) + INSERT OR IGNORE 就是去重（应用层不比对）；
  *   - 删源级联删条目，但删资料不牵连条目（saved_book_id 故意不建外键）；
- *   - books.feed_id 建出来了（本期只写不读）。
+ *   - books.feed_id 建出来了（本期只写不读）；
+ *   - feed_folders 建出来、feeds.folder_id 存量为 NULL（= 未归类），版本拨回重放不报错。
  */
 import { describe, expect, it } from 'vitest';
 import { latestSchemaVersion } from '../node.js';
+import { migrate } from '../migrate.js';
 import { count, makeMigratedDb, type TestDb } from '../../testing/db.js';
 
 async function seedFeed(db: TestDb, id: string): Promise<void> {
@@ -25,9 +27,9 @@ async function seedItem(db: TestDb, id: string, feedId: string, guid: string): P
 }
 
 describe('inbox migration v102 / v103', () => {
-  it('迁移头推进到 v103，两张表就位，默认值按设计给', async () => {
+  it('迁移头推进到最新，两张表就位，默认值按设计给', async () => {
     const db = await makeMigratedDb();
-    expect(latestSchemaVersion()).toBe(103);
+    expect(latestSchemaVersion()).toBe(105);
 
     await seedFeed(db, 'f1');
     expect(await db.select('SELECT interval_min, enabled, fail_count FROM feeds'))
@@ -76,6 +78,57 @@ describe('inbox migration v102 / v103', () => {
       "INSERT INTO books (id, file_path, title, created_at) VALUES ('b2', '/tmp/b2', 'b2', 0)",
     );
     expect(await db.select("SELECT feed_id FROM books WHERE id = 'b2'")).toEqual([{ feed_id: null }]);
+    db.close();
+  });
+});
+
+describe('inbox migration v104 / v105（订阅文件夹）', () => {
+  it('feed_folders 就位；feeds 多出 folder_id，没归类的源为 NULL', async () => {
+    const db = await makeMigratedDb();
+    await seedFeed(db, 'f1');
+    expect(await db.select("SELECT folder_id FROM feeds WHERE id = 'f1'")).toEqual([{ folder_id: null }]);
+
+    await db.execute("INSERT INTO feed_folders (id, name, sort_order, created_at) VALUES ('d1', '技术', 0, 0)");
+    await db.execute("UPDATE feeds SET folder_id = 'd1' WHERE id = 'f1'");
+    expect(await db.select("SELECT folder_id FROM feeds WHERE id = 'f1'")).toEqual([{ folder_id: 'd1' }]);
+    db.close();
+  });
+
+  it('文件夹名不唯一：同名可以建两个', async () => {
+    const db = await makeMigratedDb();
+    await db.execute("INSERT INTO feed_folders (id, name, sort_order, created_at) VALUES ('d1', '技术', 0, 0)");
+    await db.execute("INSERT INTO feed_folders (id, name, sort_order, created_at) VALUES ('d2', '技术', 1, 0)");
+    expect(await count(db, 'SELECT COUNT(*) AS n FROM feed_folders')).toBe(2);
+    db.close();
+  });
+
+  it('旧库（停在 v103）升上来：存量源 folder_id 为 NULL', async () => {
+    const db = await makeMigratedDb();
+    await seedFeed(db, 'old');
+    await db.execute('ALTER TABLE feeds DROP COLUMN folder_id');
+    await db.execute('DROP TABLE feed_folders');
+    await db.execute('UPDATE schema_version SET version = 103');
+
+    await migrate(db);
+
+    expect(await db.select("SELECT folder_id FROM feeds WHERE id = 'old'")).toEqual([{ folder_id: null }]);
+    expect(await count(db, "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'feed_folders'"))
+      .toBe(1);
+    db.close();
+  });
+
+  it('版本被拨回后重放：建表幂等、列已存在视为幂等，归属原样', async () => {
+    const db = await makeMigratedDb();
+    await seedFeed(db, 'f1');
+    await db.execute("INSERT INTO feed_folders (id, name, sort_order, created_at) VALUES ('d1', '技术', 0, 0)");
+    await db.execute("UPDATE feeds SET folder_id = 'd1' WHERE id = 'f1'");
+    await db.execute('UPDATE schema_version SET version = 103');
+
+    await migrate(db);
+
+    expect(await db.select('SELECT version FROM schema_version')).toEqual([{ version: latestSchemaVersion() }]);
+    expect(await db.select("SELECT folder_id FROM feeds WHERE id = 'f1'")).toEqual([{ folder_id: 'd1' }]);
+    expect(await count(db, 'SELECT COUNT(*) AS n FROM feed_folders')).toBe(1);
     db.close();
   });
 });

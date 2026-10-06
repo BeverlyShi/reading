@@ -47,12 +47,16 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   const items = useInboxStore(s => s.items);
   const loading = useInboxStore(s => s.loading);
   const selectedFeedId = useInboxStore(s => s.selectedFeedId);
+  const selectedFolderId = useInboxStore(s => s.selectedFolderId);
   const selectFeed = useInboxStore(s => s.selectFeed);
   const markAllSeen = useInboxStore(s => s.markAllSeen);
   const refreshNow = useInboxStore(s => s.refreshNow);
   const [addSourceOpen, setAddSourceOpen] = useState(false);
 
-  const visibleItems = useMemo(() => selectVisibleItems({ items, selectedFeedId }), [items, selectedFeedId]);
+  const visibleItems = useMemo(
+    () => selectVisibleItems({ items, feeds, selectedFeedId, selectedFolderId }),
+    [items, feeds, selectedFeedId, selectedFolderId],
+  );
   const unseenIds = useMemo(() => unseenFeedIds(items), [items]);
   const selectedFeed = feeds.find(feed => feed.id === selectedFeedId);
   const manager = view === 'manager';

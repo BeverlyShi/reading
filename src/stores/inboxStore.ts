@@ -2,7 +2,7 @@
  * inboxStore — 收件箱的内存态（技术方案 §四）。
  *
  * 一次把「还在收件箱里」的条目全读进来（unseen/seen/saved/ignored，不含 archived），
- * 左栏筛选与排序都在内存里算：条目是短流水（14 天自动归档），量小，
+ * 筛选（全部 / 某个文件夹 / 某个源）与排序都在内存里算：条目是短流水（14 天自动归档），量小，
  * 每次切源都打一次库反而更慢，也会让「标记已看」的乐观更新闪回。
  *
  * 拉取由 feed/scheduler 驱动，store 只负责在有新条目或拉取失败时把结果拽上屏。
@@ -22,12 +22,14 @@ import { createFeedScheduler, type FeedScheduler } from '@/services/feed/schedul
 import { startOfDay } from '@/services/feed/itemTime';
 import type { DirectoryFeed } from '@/services/feed/directory';
 import type { OpmlFeed } from '@/services/feed/opml';
-import type { Feed, FeedItem, FeedItemStatus } from '@/services/feed/types';
+import type { Feed, FeedFolder, FeedItem, FeedItemStatus } from '@/services/feed/types';
 
 /** 收件箱里「还没处理完」的四种状态；archived 一律不读（§5.4 归档即消失）。 */
 const INBOX_STATUSES: FeedItemStatus[] = ['unseen', 'seen', 'saved', 'ignored'];
 /** 一次最多读这么多条：14 天的流水正常远小于它，兜住畸形源灌爆列表。 */
 const ITEM_LIMIT = 500;
+/** 新建文件夹没给名字（或只给了空白）时的默认名。 */
+const DEFAULT_FOLDER_NAME = '未命名文件夹';
 
 // 调度器是应用级单例：init 可能被 StrictMode 调两次，多起一个 60s 定时器就等于双倍敲人家的站。
 let scheduler: FeedScheduler | null = null;
@@ -45,9 +47,15 @@ export interface SaveOrigin {
 
 interface InboxStore {
   feeds: Feed[];
+  /** 订阅文件夹，按侧栏顺序。 */
+  folders: FeedFolder[];
   items: FeedItem[];
-  /** null = 左栏选的是「全部」。 */
+  /**
+   * 当前看的范围：选了源 → 只看这个源；选了文件夹 → 看文件夹里所有源；两者都 null = 「全部」。
+   * 两者互斥，selectFeed / selectFolder 各自清掉对方。
+   */
   selectedFeedId: string | null;
+  selectedFolderId: string | null;
   loading: boolean;
   /** 顶栏红点的数据源（§5.3）：今天到达且还没看的条数。 */
   unseenTodayCount: number;
@@ -56,12 +64,19 @@ interface InboxStore {
 
   init: () => Promise<void>;
   loadFeeds: () => Promise<void>;
+  loadFolders: () => Promise<void>;
   loadItems: () => Promise<void>;
+  /** 选一个源；null = 「全部」。会清掉文件夹选择。 */
   selectFeed: (feedId: string | null) => void;
+  /** 选一个文件夹（看它所有源的合并条目）。会清掉源选择。 */
+  selectFolder: (folderId: string) => void;
   markSeen: (itemId: string) => Promise<void>;
+  /** 当前范围（全部 / 文件夹 / 源）里看得见的未看条目一次清完。 */
   markAllSeen: () => Promise<void>;
   /** 左栏某个源的「全部标记已看」：不管左栏当前筛的是谁。 */
   markFeedSeen: (feedId: string) => Promise<void>;
+  /** 某个文件夹的「全部标记已看」：同上，认文件夹不认筛选。 */
+  markFolderSeen: (folderId: string) => Promise<void>;
   ignore: (itemId: string) => Promise<void>;
   /** 收录到未归类：返回落库后的 bookId（幂等，已收过的还旧账）。 */
   save: (itemId: string) => Promise<string>;
@@ -78,7 +93,18 @@ interface InboxStore {
   addFeed: (url: string) => Promise<Feed>;
   updateFeed: (feedId: string, patch: FeedPatch) => Promise<void>;
   deleteFeed: (feedId: string) => Promise<void>;
-  /** OPML 导入：url 重复的跳过，返回真正新增的条数。 */
+  /** 新建文件夹排在最后；名字 trim 后为空用「未命名文件夹」。 */
+  createFolder: (name?: string) => Promise<FeedFolder>;
+  /** 改名；trim 后为空则不改。 */
+  renameFolder: (folderId: string, name: string) => Promise<void>;
+  /** 删文件夹只拆文件夹，源退回未归类；返回退回未归类的源数。 */
+  deleteFolder: (folderId: string) => Promise<number>;
+  /** 把源放进文件夹；null = 移出到未归类。 */
+  moveFeedToFolder: (feedId: string, folderId: string | null) => Promise<void>;
+  /**
+   * OPML 导入：url 重复的跳过（已有的源也不挪文件夹），返回真正新增的条数。
+   * 带分组名的新源落到同名文件夹（没有就新建），不带的进未归类。
+   */
   importFeeds: (feeds: OpmlFeed[]) => Promise<number>;
   /** 从内置目录关注：与 OPML 导入同一条路（重复跳过、新增拉一轮），返回新增条数。 */
   followDirectoryFeeds: (feeds: DirectoryFeed[]) => Promise<number>;
@@ -86,8 +112,10 @@ interface InboxStore {
 
 export const useInboxStore = create<InboxStore>((set, get) => ({
   feeds: [],
+  folders: [],
   items: [],
   selectedFeedId: null,
+  selectedFolderId: null,
   loading: false,
   unseenTodayCount: 0,
   lastFetchedAt: null,
@@ -95,7 +123,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
   async init() {
     set({ loading: true });
     try {
-      await Promise.all([get().loadFeeds(), get().loadItems(), get().refreshUnseenToday()]);
+      await Promise.all([get().loadFeeds(), get().loadFolders(), get().loadItems(), get().refreshUnseenToday()]);
     } finally {
       set({ loading: false });
     }
@@ -122,12 +150,20 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     set({ feeds: await feedRepo.listFeeds() });
   },
 
+  async loadFolders() {
+    set({ folders: await feedRepo.listFolders() });
+  },
+
   async loadItems() {
     set({ items: await feedRepo.listItems({ statuses: INBOX_STATUSES, limit: ITEM_LIMIT }) });
   },
 
   selectFeed(feedId) {
-    set({ selectedFeedId: feedId });
+    set({ selectedFeedId: feedId, selectedFolderId: null });
+  },
+
+  selectFolder(folderId) {
+    set({ selectedFolderId: folderId, selectedFeedId: null });
   },
 
   /** 点开即已看：库里改一行，内存里就地改一条（列表不重排，红点跟着重算）。 */
@@ -139,10 +175,9 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     await get().refreshUnseenToday();
   },
 
-  /** 「全部标记已看」只作用于当前左栏筛选看得见的那些——选着某个源时不该顺手清掉别人。 */
+  /** 「全部标记已看」只作用于当前范围看得见的那些——选着某个源 / 文件夹时不该顺手清掉别人。 */
   async markAllSeen() {
-    const { selectedFeedId, items } = get();
-    const targets = items.filter(i => i.status === 'unseen' && (!selectedFeedId || i.feedId === selectedFeedId));
+    const targets = selectVisibleItems(get()).filter(i => i.status === 'unseen');
     if (!targets.length) return;
     for (const item of targets) await feedRepo.setItemStatus(item.id, 'seen');
     const ids = new Set(targets.map(i => i.id));
@@ -155,6 +190,17 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     const targets = get().items.filter(i => i.feedId === feedId && i.status === 'unseen');
     if (!targets.length) return;
     await feedRepo.markFeedSeen(feedId);
+    const ids = new Set(targets.map(i => i.id));
+    set({ items: get().items.map(i => (ids.has(i.id) ? { ...i, status: 'seen' } : i)) });
+    await get().refreshUnseenToday();
+  },
+
+  /** 文件夹右键「全部标记已看」：逐个成员源走 markFeedSeen 那条 UPDATE，内存里一次改完。 */
+  async markFolderSeen(folderId) {
+    const feedIds = new Set(get().feeds.filter(f => f.folderId === folderId).map(f => f.id));
+    const targets = get().items.filter(i => feedIds.has(i.feedId) && i.status === 'unseen');
+    if (!targets.length) return;
+    for (const feedId of new Set(targets.map(i => i.feedId))) await feedRepo.markFeedSeen(feedId);
     const ids = new Set(targets.map(i => i.id));
     set({ items: get().items.map(i => (ids.has(i.id) ? { ...i, status: 'seen' } : i)) });
     await get().refreshUnseenToday();
@@ -290,15 +336,61 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     await get().refreshUnseenToday();
   },
 
+  async createFolder(name) {
+    const folder = await feedRepo.insertFolder(name?.trim() || DEFAULT_FOLDER_NAME);
+    set({ folders: [...get().folders, folder] });
+    return folder;
+  },
+
+  async renameFolder(folderId, name) {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    await feedRepo.renameFolder(folderId, trimmed);
+    set({ folders: get().folders.map(f => (f.id === folderId ? { ...f, name: trimmed } : f)) });
+  },
+
+  /** 成员退回未归类（不取消订阅）；正看着这个文件夹就退回「全部」，免得主区空着没解释。 */
+  async deleteFolder(folderId) {
+    const released = get().feeds.filter(f => f.folderId === folderId).length;
+    await feedRepo.deleteFolder(folderId);
+    set({
+      folders: get().folders.filter(f => f.id !== folderId),
+      feeds: get().feeds.map(f => (f.folderId === folderId ? { ...f, folderId: null } : f)),
+      ...(get().selectedFolderId === folderId ? { selectedFolderId: null } : {}),
+    });
+    return released;
+  },
+
+  async moveFeedToFolder(feedId, folderId) {
+    await feedRepo.setFeedFolder(feedId, folderId);
+    set({ feeds: get().feeds.map(f => (f.id === feedId ? { ...f, folderId } : f)) });
+  },
+
   async importFeeds(feeds) {
     const existing = new Set(get().feeds.map(f => f.url));
+    // 分组名 → 文件夹 id：同名文件夹有多个时认侧栏里排前面的那个；没有的等真有新源要放进去才建，
+    // 免得一组源全都已订阅时凭空多出一个空文件夹。
+    const folderByName = new Map<string, string>();
+    for (const folder of get().folders) {
+      const key = folder.name.trim();
+      if (!folderByName.has(key)) folderByName.set(key, folder.id);
+    }
     let added = 0;
     for (const feed of feeds) {
       if (existing.has(feed.url)) continue;
       existing.add(feed.url);
       // 单条登记失败（url 上的 UNIQUE 或畸形行）不该让剩下的一起回滚，跳过继续
       try {
-        await feedRepo.insertFeed({ title: feed.title, url: feed.url, siteUrl: feed.siteUrl ?? null });
+        const folderName = feed.folder?.trim();
+        let folderId: string | null = null;
+        if (folderName) {
+          folderId = folderByName.get(folderName) ?? null;
+          if (!folderId) {
+            folderId = (await get().createFolder(folderName)).id;
+            folderByName.set(folderName, folderId);
+          }
+        }
+        await feedRepo.insertFeed({ title: feed.title, url: feed.url, siteUrl: feed.siteUrl ?? null, folderId });
         added++;
       } catch {
         /* 跳过这一条 */
@@ -313,19 +405,28 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
   },
 
   // 目录条目比 OPML 少一个 siteUrl（首页地址等首次拉取后由 feed 自报），其余同形，直接借道 importFeeds。
+  // 不带分组名，一律进未归类。
   async followDirectoryFeeds(feeds) {
     return get().importFeeds(feeds.map(feed => ({ title: feed.title, url: feed.url })));
   },
 }));
 
 /**
- * 左栏筛选后的条目（组件都从这里取，免得每处各写一遍 feedId 判空）。
+ * 当前范围筛选后的条目（组件都从这里取，免得每处各写一遍判空）：选了源只看这个源，
+ * 选了文件夹看它所有成员源的合并条目，都没选就是全部。
  *
  * 返回新数组，不要直接作为 zustand selector 传给 hook，会无限重渲。
  */
-export function selectVisibleItems(state: Pick<InboxStore, 'items' | 'selectedFeedId'>): FeedItem[] {
-  const { items, selectedFeedId } = state;
-  return selectedFeedId ? items.filter(i => i.feedId === selectedFeedId) : items;
+export function selectVisibleItems(
+  state: Pick<InboxStore, 'items' | 'feeds' | 'selectedFeedId' | 'selectedFolderId'>,
+): FeedItem[] {
+  const { items, feeds, selectedFeedId, selectedFolderId } = state;
+  if (selectedFeedId) return items.filter(i => i.feedId === selectedFeedId);
+  if (selectedFolderId) {
+    const feedIds = new Set(feeds.filter(f => f.folderId === selectedFolderId).map(f => f.id));
+    return items.filter(i => feedIds.has(i.feedId));
+  }
+  return items;
 }
 
 /**

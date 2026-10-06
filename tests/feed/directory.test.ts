@@ -96,7 +96,7 @@ describe('searchDirectory', () => {
 function feed(url: string, title = url): Feed {
   return {
     id: url, title, url, siteUrl: null, iconDataUrl: null, intervalMin: 60, enabled: true,
-    etag: null, lastModified: null, lastFetchedAt: null, lastError: null, failCount: 0, createdAt: 0,
+    etag: null, lastModified: null, lastFetchedAt: null, lastError: null, failCount: 0, folderId: null, createdAt: 0,
   };
 }
 

@@ -27,14 +27,14 @@ const state = vi.hoisted(() => ({
 vi.mock('sonner', () => ({ toast: state.toast }));
 vi.mock('@/stores/inboxStore', () => {
   const snapshot = () => ({
-    feeds: state.feeds, items: state.items, loading: false, selectedFeedId: state.selectedFeedId,
+    feeds: state.feeds, items: state.items, loading: false, selectedFeedId: state.selectedFeedId, selectedFolderId: null,
     selectFeed: state.selectFeed, markAllSeen: state.markAllSeen, refreshNow: state.refreshNow,
     saveWithOrigin: state.saveWithOrigin, unsave: state.unsave,
     updateFeed: vi.fn(), markFeedSeen: vi.fn(), deleteFeed: vi.fn(),
   });
   return {
     useInboxStore: Object.assign((select: (s: unknown) => unknown) => select(snapshot()), { getState: snapshot }),
-    selectVisibleItems: ({ items, selectedFeedId }: { items: FeedItem[]; selectedFeedId: string | null }) =>
+    selectVisibleItems: ({ items, selectedFeedId }: { items: FeedItem[]; feeds: Feed[]; selectedFeedId: string | null; selectedFolderId: string | null }) =>
       (selectedFeedId ? items.filter(i => i.feedId === selectedFeedId) : items),
     unseenFeedIds: (items: FeedItem[]) => new Set(items.filter(i => i.status === 'unseen').map(i => i.feedId)),
   };
@@ -69,7 +69,7 @@ const at = (month: number, date: number, h: number, m: number) => new Date(2026,
 
 const feed = (id: string, title: string): Feed => ({
   id, title, url: `https://${id}.example.com/feed`, siteUrl: null, iconDataUrl: null, intervalMin: 60,
-  enabled: true, etag: null, lastModified: null, lastFetchedAt: null, lastError: null, failCount: 0, createdAt: 0,
+  enabled: true, etag: null, lastModified: null, lastFetchedAt: null, lastError: null, failCount: 0, folderId: null, createdAt: 0,
 });
 const item = (id: string, feedId: string, publishedAt: number, patch: Partial<FeedItem> = {}): FeedItem => ({
   id, feedId, guid: id, title: `标题${id}`, link: `https://www.${feedId}.example.com/${id}`, summary: null,

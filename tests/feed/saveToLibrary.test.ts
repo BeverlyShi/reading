@@ -30,6 +30,7 @@ const FEED: Feed = {
   lastFetchedAt: null,
   lastError: null,
   failCount: 0,
+  folderId: null,
   createdAt: 0,
 };
 

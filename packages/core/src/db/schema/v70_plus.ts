@@ -843,4 +843,36 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       ALTER TABLE books ADD COLUMN feed_id TEXT;
     `,
   },
+  {
+    // v104: 订阅文件夹（订阅侧栏改版）。侧栏「订阅」下挂文件夹、文件夹下挂源，只有一层，
+    //  一个源最多属于一个文件夹；没归类的源直接挂在「订阅」下。归属记在 feeds.folder_id（v105），
+    //  这张表只存文件夹本身：名字（不加唯一约束，同名由用户自己分辨）与侧栏顺序 sort_order。
+    //
+    //  删文件夹只拆文件夹、不动订阅：里面的源退回未归类。所以 folder_id **不建外键**——
+    //  ON DELETE SET NULL 依赖 PRAGMA foreign_keys 的连接状态，改由 feedRepo.deleteFolder
+    //  在同一事务里先把成员置 NULL 再删行（同 v102 saved_book_id 不建外键的思路）。
+    //
+    //  纯 CREATE ... IF NOT EXISTS，吃得到 healCreateDrift 的结构漂移自愈；feeds 的新列是
+    //  ADD COLUMN，另起 v105，理由同 v102/v103 的拆分。
+    version: 104,
+    sql: `
+      CREATE TABLE IF NOT EXISTS feed_folders (
+        id         TEXT    PRIMARY KEY,
+        name       TEXT    NOT NULL,
+        sort_order INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+    `,
+  },
+  {
+    // v105: 源归属哪个文件夹（承接 v104）。NULL = 未归类；新订阅的源（目录订阅、添加来源）
+    //  一律落未归类，OPML 导入按分组名落到同名文件夹。
+    //
+    //  不建索引：feeds 是用户手动登记的短表（百来行顶天），侧栏按文件夹分组在内存里做，
+    //  而且这批一旦混进 CREATE INDEX 就失去 migrate() 对纯 ADD COLUMN 的重放保护（见 v100/v101）。
+    version: 105,
+    sql: `
+      ALTER TABLE feeds ADD COLUMN folder_id TEXT;
+    `,
+  },
 ];

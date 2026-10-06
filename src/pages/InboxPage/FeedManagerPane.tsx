@@ -305,7 +305,7 @@ export function FeedManagerPane({ onOpenInbox }: {
       const target = await save({ defaultPath: '闻记订阅源.opml', filters: [{ name: 'OPML', extensions: ['opml'] }] });
       if (!target) return;
       const { writeTextFile } = await import('@tauri-apps/plugin-fs');
-      await writeTextFile(target, exportOpml(feeds));
+      await writeTextFile(target, exportOpml(feeds, useInboxStore.getState().folders));
       toast.success('已导出订阅清单');
     } catch (error) {
       toast.error(error instanceof Error ? `导出失败：${error.message}` : '导出失败');

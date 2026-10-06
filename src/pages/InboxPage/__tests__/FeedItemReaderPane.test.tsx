@@ -61,7 +61,7 @@ vi.mock('@/components/topics/AssignTopicsDialog', () => ({
 
 const FEED: Feed = {
   id: 'f1', title: '少数派', url: 'https://f1.example.com/feed', siteUrl: null, iconDataUrl: null, intervalMin: 60,
-  enabled: true, etag: null, lastModified: null, lastFetchedAt: null, lastError: null, failCount: 0, createdAt: 0,
+  enabled: true, etag: null, lastModified: null, lastFetchedAt: null, lastError: null, failCount: 0, folderId: null, createdAt: 0,
 };
 const item = (patch: Partial<FeedItem> = {}): FeedItem => ({
   id: 'i1', feedId: 'f1', guid: 'g1', title: '一篇文章', link: null, summary: '摘要', contentHtml: null,

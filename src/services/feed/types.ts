@@ -1,5 +1,5 @@
 /**
- * feed/types.ts — 收件箱数据形状（迁移 v102 两张表的 TS 侧对应）。
+ * feed/types.ts — 收件箱数据形状（迁移 v102 两张表 + v104/v105 订阅文件夹的 TS 侧对应）。
  *
  * 两组类型分工明确：`Feed` / `FeedItem` 是**库里的行**（camelCase，字段与列一一对应）；
  * `ParsedFeed` / `ParsedItem` 是**刚解析出来、还没落库的东西**（没有 id、没有 feedId、
@@ -32,6 +32,18 @@ export interface Feed {
   lastError: string | null;
   /** 连续失败次数，成功即归零；≥3 在源列表上红标。 */
   failCount: number;
+  /** 所属订阅文件夹；NULL = 未归类（直接挂在侧栏「订阅」下）。 */
+  folderId: string | null;
+  createdAt: number;
+}
+
+/** 一个订阅文件夹（feed_folders 表一行）。只有一层，一个源最多属于一个文件夹。 */
+export interface FeedFolder {
+  id: string;
+  /** 不唯一，同名由用户自己分辨。 */
+  name: string;
+  /** 侧栏顺序，升序。 */
+  sortOrder: number;
   createdAt: number;
 }
 
