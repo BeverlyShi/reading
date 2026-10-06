@@ -49,7 +49,7 @@ type AppView =
   | { page: 'reader'; bookId: string; from?: ReaderFrom; locate?: string }
   // 订阅条目：临时 Book 喂 ArticleReader，条目本身不在库里（见 FeedItemReaderPane）。
   | { page: 'feedItem'; itemId: string }
-  // 订阅源管理：左栏「管理订阅源」压栈进来，仍是订阅那一屏（只换右栏内容）。
+  // 发现（订阅源管理）：侧栏「发现更多源」先回订阅列表再压栈进来，返回回列表。
   | { page: 'feedManager' }
   // wiki 区域 · 批1：自选磁盘目录里的一页 markdown（rel = 相对 wiki 根的路径）。
   // 同样走导航栈：从哪进来返回哪去。
@@ -182,7 +182,7 @@ function App() {
     nav.reset({ page: 'tab', tab: 'feeds' });
   }, [nav]);
 
-  // 「管理订阅源」压栈（返回回条目列表）；已经在那一屏时不叠第二层。
+  // 「发现」压栈（返回回条目列表）；已经在那一屏时不叠第二层。
   const openFeedManager = useCallback(() => {
     if (view.page === 'feedManager') return;
     nav.push({ page: 'feedManager' });
@@ -246,6 +246,36 @@ function App() {
     nav.reset({ page: 'tab', tab: base });
     nav.push(target);
   }, [nav, view, confirmLeave]);
+
+  // 侧栏「订阅」子树：父项 = 全部、源 / 文件夹 = 按它筛，都是回到订阅列表那一层（reset）；
+  // 「发现更多源」= 先回订阅列表再压发现页，返回回列表（同「资料」的先回首页再压栈）。
+  // 离开详情页前照一级项的规矩守门（未保存的 wiki、阅读器里的知识页标签）。
+  const openFeedsFromSidebar = useCallback(async (scope: { feedId: string | null } | { folderId: string }) => {
+    if (!await confirmLeave()) return;
+    if ('folderId' in scope) {
+      useInboxStore.getState().selectFolder(scope.folderId);
+      openInboxRoot();
+    } else {
+      openInboxRoot(scope.feedId);
+    }
+  }, [confirmLeave, openInboxRoot]);
+
+  const openFeedDiscover = useCallback(async () => {
+    if (view.page === 'feedManager') return;
+    if (!await confirmLeave()) return;
+    nav.reset({ page: 'tab', tab: 'feeds' });
+    nav.push({ page: 'feedManager' });
+  }, [nav, view.page, confirmLeave]);
+
+  // 侧栏订阅子树的高亮：停在哪一档、读正文时那一条属于哪个源
+  const feedItems = useInboxStore(s => s.items);
+  const feedsView = view.page === 'feedManager' ? 'manager'
+    : view.page === 'feedItem' ? 'item'
+    : view.page === 'tab' && view.tab === 'feeds' ? 'list'
+    : null;
+  const readingFeedId = view.page === 'feedItem'
+    ? feedItems.find(item => item.id === view.itemId)?.feedId ?? null
+    : null;
 
   // 阅读屏顶栏那枚返回钮：与页面里的 Esc 同一口径，先把知识页标签的正文存掉再弹栈。
   // 从主题页进来的（from 记着那一页）要落回那个主题：栈的上一层正是它就照常弹栈，
@@ -316,7 +346,12 @@ function App() {
             onOpenTopicsHome={() => void resetToTab('questions')}
             onOpenUnclassified={() => void jumpFromHome('home', { page: 'materials', filter: 'unclassified' })}
             onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
-            onOpenFeeds={() => void resetToTab('feeds')}
+            feedsView={feedsView}
+            readingFeedId={readingFeedId}
+            onOpenFeeds={() => void openFeedsFromSidebar({ feedId: null })}
+            onOpenFeed={feedId => void openFeedsFromSidebar({ feedId })}
+            onOpenFeedFolder={folderId => void openFeedsFromSidebar({ folderId })}
+            onOpenFeedDiscover={() => void openFeedDiscover()}
             onOpenSettings={() => setApiSettingsOpen(true)}
           />
         )}
@@ -360,7 +395,7 @@ function App() {
                 onImport={openImport}
               />
             )}
-            {/* 订阅源管理与条目正文都是订阅那一屏的下一级：左栏常驻，只换右栏。 */}
+            {/* 发现页与条目正文都是订阅那一屏的下一级（筛选器在全局侧栏的订阅子树里）。 */}
             {((view.page === 'tab' && view.tab === 'feeds') || view.page === 'feedManager' || view.page === 'feedItem') && (
               <div className="flex h-full">
                 <InboxPage

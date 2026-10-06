@@ -1,7 +1,7 @@
 /**
  * InboxList — 主区的条目流：平铺，新 → 旧（照原型 feeds.js）。
  *
- * 按来源看是左栏筛选器的事。三种态各有各的样子：拉取中给 Skeleton、没订阅源给空态、
+ * 按来源 / 文件夹看是全局侧栏订阅子树的事。三种态各有各的样子：拉取中给 Skeleton、没订阅源给空态、
  * 有源但没东西也要说一声，别留一片白让人以为坏了。
  *
  * 两条收录路径与放进主题弹窗在这一层起一份（useCollectItem），各行只报「点了哪条」。
@@ -10,7 +10,7 @@ import { useMemo } from 'react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Button } from '@/components/ui/button';
-import { Settings2 } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { sortItemsNewestFirst } from '@/services/feed/itemTime';
 import type { Feed, FeedItem } from '@/services/feed/types';
 import { InboxItemRow } from './InboxItemRow';
@@ -53,7 +53,7 @@ export function InboxList({ items, feeds, loading, onOpenItem, onOpenManager, on
       <div className="flex flex-col items-start gap-3 px-6 py-10">
         <p className="text-sm text-muted-foreground">还没有订阅源。</p>
         <Button variant="outline" size="sm" onClick={onOpenManager}>
-          <Settings2 className="text-muted-foreground" />管理订阅源
+          <Plus className="text-muted-foreground" />发现更多源
         </Button>
       </div>
     );

@@ -218,7 +218,12 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 - **v100 / v101**：资料未读标记（2026-09-09）——`books` 追加可空列 `first_opened_at`（v100 纯 ADD COLUMN），
   v101 单独把存量行回填为 `created_at`（历史资料全算已读）。`NULL` = 未读：所有导入路径都不写这列，新导入
   天然未读；用户点书卡进资料空间或点「阅读」时由 `bookService.markBookOpened` 写入首次打开时间。拆成两条
-  是因为 `migrate()` 的重放幂等保护只认纯 ADD COLUMN 批次（同 v70 的经验）。**下一个迁移用 v102。**
+  是因为 `migrate()` 的重放幂等保护只认纯 ADD COLUMN 批次（同 v70 的经验）。
+
+- **v104 / v105**：订阅文件夹（2026-10-06）——v104 新表 `feed_folders`（`id`、`name`、`sort_order`、`created_at`，
+  名字不唯一），v105 给 `feeds` 追加可空列 `folder_id`（纯 ADD COLUMN，`NULL` = 未归类）。只有一层：订阅 → 文件夹
+  → 源，一个源最多属于一个文件夹。`folder_id` 不建外键也不建索引：删文件夹只拆文件夹、源退回未归类，由
+  `feedRepo.deleteFolder` 在同一批原子写里先置 NULL 再删行。**下一个迁移用 v106。**
 
 ## 现存表（按主题）
 
@@ -230,7 +235,7 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 | 画布（**已退役**，见下） | `canvas_clusters`、`canvas_nodes`、`canvas_edges`、`canvas_islands`、`canvas_node_sources`、`canvas_layout`、`canvas_materials`、`canvas_change_sets`、`canvas_change_ops`、`canvas_merge_suggestions`、`canvas_articles`、`cluster_merged_sources`、`cluster_embeddings`、`canvas_presentations` / `canvas_presentation_bindings` / `canvas_presentation_aspects`（大纲呈现元数据，v91，随大纲线 2026-08 底退役） |
 | 主题大纲（v90，**已退役**） | `outline_nodes`（议题/观点/材料三层，带画布投影映射两列）、`outline_links`（观点间的冲突/对比）、`outline_versions`（快照式版本，回滚 = 恢复快照）——随大纲线 2026-08 底退役，表保留无读写 |
 | 项目 | `projects`、`project_books`、`project_included_books`；`project_node_overrides`、`project_node_inclusions`、`synthesis_sources` 随老画布一并退役（只剩级联清理读写） |
-| 订阅 | `feeds`、`feed_items`（`status` = unseen / seen / saved / ignored / archived，`UNIQUE(feed_id, guid)` 去重；一个源**首次拉取**入库的条目直接写 `seen`，之后拉到的新条目才写 `unseen`——判定沿用 `fetchFeed` 的 `last_fetched_at IS NULL`，首次失败下次成功仍算首次；存量数据不迁移） |
+| 订阅 | `feeds`（`folder_id` 指向 `feed_folders`，NULL = 未归类）、`feed_folders`（订阅文件夹，一层）、`feed_items`（`status` = unseen / seen / saved / ignored / archived，`UNIQUE(feed_id, guid)` 去重；一个源**首次拉取**入库的条目直接写 `seen`，之后拉到的新条目才写 `unseen`——判定沿用 `fetchFeed` 的 `last_fetched_at IS NULL`，首次失败下次成功仍算首次；存量数据不迁移） |
 | 其他 | `topics`（旧书库分组，应用侧只在迁移横幅时只读，MCP 仍读；见上「主题书架合并后的口径」）、`transcript_segments`（转写）、`mm_book_status`（处理状态）、`settings` |
 
 **已退役表的口径（2026-08-23）**：老画布系统整体删除后，上面这一族表**结构与迁移历史原样保留、

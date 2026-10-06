@@ -13,7 +13,7 @@ import { itemTime } from '@/services/feed/itemTime';
 import type { Feed, FeedItem } from '@/services/feed/types';
 import { CollectSplitButton, SavedTag } from './CollectControls';
 
-/** 来源头像：有 favicon 用 favicon，没有就灰底首字母（订阅源管理那一屏在用）。 */
+/** 来源头像：有 favicon 用 favicon，没有就灰底首字母（发现页在用）。 */
 export function FeedAvatar({ feed, className }: { feed?: Feed; className?: string }) {
   const letter = (feed?.title ?? '?').trim().charAt(0) || '?';
   return feed?.iconDataUrl ? (

@@ -22,7 +22,7 @@
         "title": "问集",
         "width": 1280,
         "height": 900,
-        "dragDropEnabled": true,
+        "dragDropEnabled": false,
         "titleBarStyle": "Overlay",
         "trafficLightPosition": { "x": 12, "y": 30 },
         "hiddenTitle": true

@@ -14,7 +14,7 @@ function makeFeed(id: string): Feed {
   return {
     id, title: id, url: `https://${id}.example.com/feed`, siteUrl: null, iconDataUrl: null,
     intervalMin: 60, enabled: true, etag: null, lastModified: null, lastFetchedAt: null,
-    lastError: null, failCount: 0, createdAt: 0,
+    lastError: null, failCount: 0, folderId: null, createdAt: 0,
   };
 }
 

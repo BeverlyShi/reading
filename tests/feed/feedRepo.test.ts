@@ -10,8 +10,10 @@ vi.mock('../../src/services/env', () => ({ isTauri: () => true }));
 
 const dbExecute = vi.fn().mockResolvedValue({ rowsAffected: 1, lastInsertId: 0 });
 const dbSelect = vi.fn().mockResolvedValue([]);
+const executeBatchAtomic = vi.fn().mockResolvedValue(undefined);
 vi.mock('../../src/services/db', () => ({
   getDb: async () => ({ execute: dbExecute, select: dbSelect }),
+  executeBatchAtomic: (...args: unknown[]) => executeBatchAtomic(...args),
 }));
 
 import {
@@ -20,6 +22,7 @@ import {
   listFeeds, listDueFeeds, insertFeed, updateFeed, deleteFeed,
   insertItemsIgnore, listItems, setItemStatus, updateItemContent, markFeedSeen, markSaved, unmarkSaved,
   countUnseenSince, archiveOlderThan,
+  toFeedFolder, listFolders, insertFolder, renameFolder, deleteFolder, setFeedFolder,
 } from '../../src/services/feed/feedRepo';
 import type { ParsedItem } from '../../src/services/feed/types';
 
@@ -27,7 +30,7 @@ const FEED_ROW = {
   id: 'f1', title: '灯下漫笔', url: 'https://a.example.com/feed.xml',
   site_url: 'https://a.example.com', icon_data_url: null,
   interval_min: 15, enabled: 1, etag: 'W/"v1"', last_modified: null,
-  last_fetched_at: 1000, last_error: null, fail_count: 0, created_at: 5,
+  last_fetched_at: 1000, last_error: null, fail_count: 0, folder_id: null, created_at: 5,
 };
 
 const ITEM_ROW = {
@@ -40,6 +43,7 @@ beforeEach(() => {
   dbExecute.mockClear();
   dbSelect.mockClear();
   dbSelect.mockResolvedValue([]);
+  executeBatchAtomic.mockClear();
 });
 
 describe('行 → 对象', () => {
@@ -48,9 +52,15 @@ describe('行 → 对象', () => {
       id: 'f1', title: '灯下漫笔', url: 'https://a.example.com/feed.xml',
       siteUrl: 'https://a.example.com', iconDataUrl: null, intervalMin: 15, enabled: true,
       etag: 'W/"v1"', lastModified: null, lastFetchedAt: 1000, lastError: null,
-      failCount: 0, createdAt: 5,
+      failCount: 0, folderId: null, createdAt: 5,
     });
     expect(toFeed({ ...FEED_ROW, enabled: 0 }).enabled).toBe(false);
+    expect(toFeed({ ...FEED_ROW, folder_id: 'd1' }).folderId).toBe('d1');
+  });
+
+  it('feed_folders：sort_order → sortOrder', () => {
+    expect(toFeedFolder({ id: 'd1', name: '技术', sort_order: 2, created_at: 7 }))
+      .toEqual({ id: 'd1', name: '技术', sortOrder: 2, createdAt: 7 });
   });
 
   it('feed_items：认不出的状态回落 unseen，不让整条流崩掉', () => {
@@ -126,6 +136,13 @@ describe('buildUpdateFeedSql', () => {
     });
   });
 
+  it('folderId 映射到 folder_id，null = 移出到未归类', () => {
+    expect(buildUpdateFeedSql('f1', { folderId: null })).toEqual({
+      sql: 'UPDATE feeds SET folder_id = ? WHERE id = ?',
+      params: [null, 'f1'],
+    });
+  });
+
   it('空 patch 给 null（调用方直接跳过写库）', () => {
     expect(buildUpdateFeedSql('f1', {})).toBeNull();
   });
@@ -164,6 +181,15 @@ describe('feeds 读写', () => {
     expect(sql).toContain('INSERT INTO feeds');
     expect(params[1]).toBe('新源');
     expect(params[6]).toBe(1);
+    expect(sql).toContain('folder_id');
+    expect(feed.folderId).toBeNull();
+    expect(params[7]).toBeNull();
+  });
+
+  it('insertFeed 带 folderId 就落到那个文件夹', async () => {
+    const feed = await insertFeed({ title: '新源', url: 'https://n.example.com/feed', folderId: 'd1' });
+    expect(feed.folderId).toBe('d1');
+    expect(dbExecute.mock.calls[0][1][7]).toBe('d1');
   });
 
   it('updateFeed 空 patch 不发 SQL', async () => {
@@ -177,6 +203,47 @@ describe('feeds 读写', () => {
       'DELETE FROM feed_items WHERE feed_id = ?',
       'DELETE FROM feeds WHERE id = ?',
     ]);
+  });
+});
+
+describe('feed_folders 读写', () => {
+  it('listFolders 按 sort_order、再按建的时间', async () => {
+    dbSelect.mockResolvedValue([{ id: 'd1', name: '技术', sort_order: 0, created_at: 1 }]);
+    const folders = await listFolders();
+    expect(dbSelect.mock.calls[0][0]).toContain('ORDER BY sort_order, created_at');
+    expect(folders).toEqual([{ id: 'd1', name: '技术', sortOrder: 0, createdAt: 1 }]);
+  });
+
+  it('insertFolder 排在最后：sort_order = 现有最大值 + 1', async () => {
+    dbSelect.mockResolvedValue([{ max_order: 4 }]);
+    const folder = await insertFolder('设计');
+    expect(folder.sortOrder).toBe(5);
+    const [sql, params] = dbExecute.mock.calls[0];
+    expect(sql).toContain('INSERT INTO feed_folders');
+    expect(params).toEqual([folder.id, '设计', 5, folder.createdAt]);
+  });
+
+  it('insertFolder 一个文件夹都没有时从 0 开始', async () => {
+    dbSelect.mockResolvedValue([{ max_order: null }]);
+    expect((await insertFolder('第一个')).sortOrder).toBe(0);
+  });
+
+  it('renameFolder / setFeedFolder 各改一列', async () => {
+    await renameFolder('d1', '新名字');
+    await setFeedFolder('f1', null);
+    expect(dbExecute.mock.calls).toEqual([
+      ['UPDATE feed_folders SET name = ? WHERE id = ?', ['新名字', 'd1']],
+      ['UPDATE feeds SET folder_id = ? WHERE id = ?', [null, 'f1']],
+    ]);
+  });
+
+  it('deleteFolder：同一批原子写里先把成员退回未归类，再删文件夹', async () => {
+    await deleteFolder('d1');
+    expect(executeBatchAtomic).toHaveBeenCalledWith([
+      { sql: 'UPDATE feeds SET folder_id = NULL WHERE folder_id = ?', params: ['d1'] },
+      { sql: 'DELETE FROM feed_folders WHERE id = ?', params: ['d1'] },
+    ]);
+    expect(dbExecute).not.toHaveBeenCalled();
   });
 });
 

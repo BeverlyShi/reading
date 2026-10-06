@@ -1,14 +1,14 @@
 /**
- * feed/feedRepo.ts — feeds / feed_items 的读写（迁移 v102）。
+ * feed/feedRepo.ts — feeds / feed_items / feed_folders 的读写（迁移 v102、v104/v105）。
  *
  * 沿用项目惯例：前端经 @tauri-apps/plugin-sql 直接读写 SQLite，isTauri() 守卫，
  * 行→对象由 toFeed / toFeedItem 收口。SQL 拼装（列白名单、筛选条件）抽成纯函数放在
  * 顶部，既能单测又不必在测试里起一个真库。
  */
-import { getDb } from '../db';
+import { executeBatchAtomic, getDb } from '../db';
 import { isTauri } from '../env';
 import { decodeEntities } from './decodeEntities';
-import type { Feed, FeedItem, FeedItemStatus, ParsedItem } from './types';
+import type { Feed, FeedFolder, FeedItem, FeedItemStatus, ParsedItem } from './types';
 
 // ── 行形状与映射 ────────────────────────────────────────────────────────────
 
@@ -25,6 +25,14 @@ interface FeedRow {
   last_fetched_at: number | null;
   last_error: string | null;
   fail_count: number;
+  folder_id: string | null;
+  created_at: number;
+}
+
+interface FeedFolderRow {
+  id: string;
+  name: string;
+  sort_order: number;
   created_at: number;
 }
 
@@ -58,8 +66,13 @@ export function toFeed(row: FeedRow): Feed {
     lastFetchedAt: row.last_fetched_at,
     lastError: row.last_error,
     failCount: row.fail_count,
+    folderId: row.folder_id,
     createdAt: row.created_at,
   };
+}
+
+export function toFeedFolder(row: FeedFolderRow): FeedFolder {
+  return { id: row.id, name: row.name, sortOrder: row.sort_order, createdAt: row.created_at };
 }
 
 // v102 之后、实体解码修复之前入库的条目带着未解码实体，INSERT OR IGNORE
@@ -96,6 +109,7 @@ const FEED_COLUMN: Record<keyof FeedPatch, string> = {
   lastFetchedAt: 'last_fetched_at',
   lastError: 'last_error',
   failCount: 'fail_count',
+  folderId: 'folder_id',
 };
 
 export type FeedPatch = Partial<Omit<Feed, 'id' | 'createdAt'>>;
@@ -231,6 +245,8 @@ export interface NewFeed {
   iconDataUrl?: string | null;
   intervalMin?: number;
   enabled?: boolean;
+  /** 落到哪个文件夹；缺省未归类（目录订阅、添加来源都走缺省，只有 OPML 导入会带）。 */
+  folderId?: string | null;
 }
 
 /**
@@ -251,6 +267,7 @@ export async function insertFeed(input: NewFeed): Promise<Feed> {
     lastFetchedAt: null,
     lastError: null,
     failCount: 0,
+    folderId: input.folderId ?? null,
     createdAt: Date.now(),
   };
   if (!isTauri()) return feed;
@@ -258,10 +275,10 @@ export async function insertFeed(input: NewFeed): Promise<Feed> {
   const db = await getDb();
   await db.execute(
     `INSERT INTO feeds
-       (id, title, url, site_url, icon_data_url, interval_min, enabled, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, title, url, site_url, icon_data_url, interval_min, enabled, folder_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [feed.id, feed.title, feed.url, feed.siteUrl, feed.iconDataUrl,
-     feed.intervalMin, feed.enabled ? 1 : 0, feed.createdAt],
+     feed.intervalMin, feed.enabled ? 1 : 0, feed.folderId, feed.createdAt],
   );
   return feed;
 }
@@ -297,6 +314,62 @@ export async function listDueFeeds(now: number): Promise<Feed[]> {
     [now],
   );
   return rows.map(toFeed);
+}
+
+// ── feed_folders ───────────────────────────────────────────────────────────
+
+/** 全部订阅文件夹，按侧栏顺序（sort_order，同序再按建的时间）。非 Tauri → 空。 */
+export async function listFolders(): Promise<FeedFolder[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<FeedFolderRow[]>('SELECT * FROM feed_folders ORDER BY sort_order, created_at');
+  return rows.map(toFeedFolder);
+}
+
+/**
+ * 新建文件夹，排在最后（sort_order = 现有最大值 + 1）。名字不查重。
+ * 非 Tauri 环境不落库，返回同形状的内存对象（同 insertFeed 口径）。
+ */
+export async function insertFolder(name: string): Promise<FeedFolder> {
+  const folder: FeedFolder = { id: crypto.randomUUID(), name, sortOrder: 0, createdAt: Date.now() };
+  if (!isTauri()) return folder;
+
+  const db = await getDb();
+  const rows = await db.select<Array<{ max_order: number | null }>>(
+    'SELECT MAX(sort_order) AS max_order FROM feed_folders',
+  );
+  const maxOrder = rows[0]?.max_order;
+  folder.sortOrder = maxOrder == null ? 0 : maxOrder + 1;
+  await db.execute(
+    'INSERT INTO feed_folders (id, name, sort_order, created_at) VALUES (?, ?, ?, ?)',
+    [folder.id, folder.name, folder.sortOrder, folder.createdAt],
+  );
+  return folder;
+}
+
+export async function renameFolder(id: string, name: string): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute('UPDATE feed_folders SET name = ? WHERE id = ?', [name, id]);
+}
+
+/**
+ * 删文件夹只拆文件夹：成员退回未归类，绝不连带取消订阅。folder_id 没有外键（见迁移 v104），
+ * 置空与删行走同一批原子写——plugin-sql 逐条 execute 不在同一条连接上，拼不成事务。
+ */
+export async function deleteFolder(id: string): Promise<void> {
+  if (!isTauri()) return;
+  await executeBatchAtomic([
+    { sql: 'UPDATE feeds SET folder_id = NULL WHERE folder_id = ?', params: [id] },
+    { sql: 'DELETE FROM feed_folders WHERE id = ?', params: [id] },
+  ]);
+}
+
+/** 把源放进某个文件夹；null = 移出到未归类。 */
+export async function setFeedFolder(feedId: string, folderId: string | null): Promise<void> {
+  if (!isTauri()) return;
+  const db = await getDb();
+  await db.execute('UPDATE feeds SET folder_id = ? WHERE id = ?', [folderId, feedId]);
 }
 
 // ── feed_items ─────────────────────────────────────────────────────────────

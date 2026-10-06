@@ -28,7 +28,7 @@ import { useInboxStore } from '@/stores/inboxStore';
 const EXISTING: Feed = {
   id: 'f1', title: 'OpenAI News', url: 'https://openai.com/news/rss.xml', siteUrl: null,
   iconDataUrl: null, intervalMin: 60, enabled: true, etag: null, lastModified: null,
-  lastFetchedAt: null, lastError: null, failCount: 0, createdAt: 1,
+  lastFetchedAt: null, lastError: null, failCount: 0, folderId: null, createdAt: 1,
 };
 
 beforeEach(() => {
