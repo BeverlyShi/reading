@@ -633,7 +633,7 @@ describe('订阅子树', () => {
 
     it('读正文亮所属源；所在文件夹收起时亮文件夹；源停用了亮父项', () => {
       const first = renderSidebar({ activeTab: 'feeds', feedsView: 'item', readingFeedId: 'a' });
-      expect(feedRow('a')).toHaveAttribute('aria-current', 'page');
+      expect(within(feedRow('a')).getByRole('button')).toHaveAttribute('aria-current', 'page');
       act(() => useFeedSidebarStore.getState().toggleFolder('f1'));
       expect(screen.getByRole('button', { name: '科技' })).toHaveAttribute('aria-current', 'page');
       first.unmount();

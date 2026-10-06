@@ -580,13 +580,13 @@ function FeedsMenuItem({
     const current = folderOf(feed);
     return (
       <ContextMenu key={feed.id}>
+        {/* 拖动的是外层 div 而不是按钮：WebKit（Tauri 的 macOS 窗口）里 <button draggable> 根本拖不起来，
+            jsdom 和 Chromium 却照拖不误，测试抓不到。点击仍由里面的按钮承担（键盘可达），冒泡到这一层 */}
         <ContextMenuTrigger
-          render={<button type="button" />}
+          render={<div />}
           data-feed={feed.id}
           draggable
           title={feed.title}
-          aria-current={on ? 'page' : undefined}
-          aria-controls="app-page-panel"
           onClick={() => onOpenFeed(feed.id)}
           onDragStart={(event: DragEvent<HTMLElement>) => {
             draggingFeed.current = feed.id;
@@ -599,9 +599,16 @@ function FeedsMenuItem({
             }
           }}
           onDragEnd={endFeedDrag}
-          className={cn(SUB_ITEM, on && SUB_ITEM_ON, draggingFeedId === feed.id && 'opacity-40')}
+          className={cn(SUB_ITEM, 'cursor-pointer select-none', on && SUB_ITEM_ON, draggingFeedId === feed.id && 'opacity-40')}
         >
-          <span className={cn('min-w-0 flex-1 truncate', feed.failCount >= 3 && 'text-destructive')}>{feed.title}</span>
+          <button
+            type="button"
+            aria-current={on ? 'page' : undefined}
+            aria-controls="app-page-panel"
+            className={cn('h-full min-w-0 flex-1 truncate text-left outline-hidden', feed.failCount >= 3 && 'text-destructive')}
+          >
+            {feed.title}
+          </button>
           {unseen.has(feed.id) && <span role="img" aria-label={`${feed.title}有未看内容`} className={RED_DOT} />}
         </ContextMenuTrigger>
         <ContextMenuContent finalFocus={false}>
