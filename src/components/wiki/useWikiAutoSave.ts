@@ -201,6 +201,13 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
     };
   }, [enabled, paused, root, rel, text, baseline, doWrite]);
 
+  // 内容与基线重新一致（刚保存过、或草稿被整份换掉：撞写时选了「载入磁盘版本」）：
+  // 没有欠着的活了，状态回到已保存，否则那行会一直挂着「未保存」。失败态不动，交给重试。
+  useEffect(() => {
+    if (!enabled || !root || text !== baseline || pendingWrite.current) return;
+    setState(current => (current === 'pending' ? 'saved' : current));
+  }, [enabled, root, rel, text, baseline]);
+
   // 换页面/卸载：把欠着的活干完再走。pendingWrite 里带着**当时那一页**的 root+rel，
   // 所以这里 flush 的一定是上一页，不会把上一页的正文写进新页面。
   useEffect(() => () => { void flush(); }, [root, rel, flush]);

@@ -7,9 +7,14 @@
  * 索引产物——索引没建好（现在新书都建不了）也照样读得到。
  *
  * 纯查表，无 AI 环节。
+ *
+ * 工具面 V2（2026-09-21）已把 browse_library 从对外清单下架，取代它的是四档的 browse_topics；
+ * 这份实现原样留着，批 2 拼 browse_topics 时复用。
  */
 
-import { asString, countArg, isoTime, spanArg } from './args.js';
+import { asString, isoTime } from './args.js';
+import { toPlainText } from './plainText.js';
+import { paginateText } from './truncate.js';
 import { McpToolError, type McpBook, type McpTopic, type McpToolDeps } from './types.js';
 
 /** 第 3 档单次返回的正文上限：默认一次给两万字，模型要更多就翻页，不一口气把整本书灌回去 */
@@ -55,28 +60,6 @@ function bookView(book: McpBook): BookView {
 
 const byNewest = (a: McpBook, b: McpBook) => (b.createdAt ?? 0) - (a.createdAt ?? 0);
 
-/**
- * content_raw 里文章类存的是 HTML（bookService 原样落库），直接透出去等于拿标签填满
- * 模型的字符预算。这里剥成纯文本：node 与浏览器都跑得到的正则版，DOMParser 只有 app 侧有。
- */
-function toPlainText(raw: string): string {
-  if (!raw.trimStart().startsWith('<')) return raw.trim();
-  return raw
-    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<\/(p|div|h[1-6]|li|tr|blockquote)>/gi, '\n\n')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, '&')
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
 /** 第 3 档：读一本书的原文（分页靠 offset / max_chars，读没读完看 has_more） */
 async function readBook(
   bookId: string,
@@ -109,23 +92,13 @@ async function readBook(
     };
   }
 
-  const maxChars = countArg(args.max_chars ?? args.maxChars, RAW_DEFAULT_CHARS, RAW_MAX_CHARS);
-  const offset = Math.min(spanArg(args.offset, 0, text.length), text.length);
-  const slice = text.slice(offset, offset + maxChars);
-  const end = offset + slice.length;
-  const hasMore = end < text.length;
-
   return {
     ...head,
-    total_chars: text.length,
-    offset,
-    returned_chars: slice.length,
-    has_more: hasMore,
-    ...(hasMore ? { next_offset: end } : {}),
-    text: slice,
-    ...(hasMore
-      ? { note: `正文还没读完，接着读就把 offset 传成 ${end} 再调一次。` }
-      : {}),
+    ...paginateText(
+      text,
+      { offset: args.offset, max_chars: args.max_chars ?? args.maxChars },
+      { maxChars: RAW_DEFAULT_CHARS, cap: RAW_MAX_CHARS },
+    ),
   };
 }
 

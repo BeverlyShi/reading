@@ -192,7 +192,7 @@ describe('卡片头', () => {
     const onOpen = vi.fn();
     renderCard('输出/稿子.md', { fromTopic: { rel: 'questions/研究甲.md', title: '研究甲', onOpen } });
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('稿子');
-    expect(screen.getByText('文档')).toBeInTheDocument();
+    expect(screen.getByText('主题页')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '来自主题：研究甲' }));
     expect(onOpen).toHaveBeenCalledOnce();
   });
@@ -292,7 +292,7 @@ describe('打开即编辑的光标', () => {
 
 describe('文档标题改名', () => {
   const OUTPUT = '输出/稿子.md';
-  const titleBox = () => screen.getByRole('textbox', { name: '文档标题' }) as HTMLInputElement;
+  const titleBox = () => screen.getByRole('textbox', { name: '主题页标题' }) as HTMLInputElement;
 
   /** 可以手动放行的改名回调 */
   function deferredRename() {
@@ -303,10 +303,10 @@ describe('文档标题改名', () => {
 
   it('没给回调的文档、其他类型的页面仍是只读标题', () => {
     const { view } = renderCard(OUTPUT);
-    expect(screen.queryByRole('textbox', { name: '文档标题' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '主题页标题' })).not.toBeInTheDocument();
     view.unmount();
     renderCard('sources/来源.md', { onRenameOutput: vi.fn() });
-    expect(screen.queryByRole('textbox', { name: '文档标题' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '主题页标题' })).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('内容总结 · 第一本书');
   });
 
@@ -411,7 +411,7 @@ describe('文档标题改名', () => {
 
 describe('文档标题 · 改名途中与只读', () => {
   const OUTPUT = '输出/稿子.md';
-  const titleBox = () => screen.getByRole('textbox', { name: '文档标题' }) as HTMLInputElement;
+  const titleBox = () => screen.getByRole('textbox', { name: '主题页标题' }) as HTMLInputElement;
 
   it('改名途中标签先换到新 rel、索引还没刷新：沿用改名前的页面与框里的名字，不出「库中没有这个页面」', async () => {
     let resolve!: (rel: string | null) => void;

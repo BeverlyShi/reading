@@ -143,10 +143,10 @@ describe('状态分组', () => {
 
   it('翻盖写资料数与文档数，没有文档时不写后半截；点标题打开主题', () => {
     renderPage();
-    expect(card('questions/研究一.md')).toHaveTextContent('2 份资料 · 2 篇文档');
-    expect(card('questions/待办.md')).toHaveTextContent('2 份资料 · 1 篇文档');
+    expect(card('questions/研究一.md')).toHaveTextContent('2 份资料 · 2 篇主题页');
+    expect(card('questions/待办.md')).toHaveTextContent('2 份资料 · 1 篇主题页');
     expect(card('questions/研究二.md')).toHaveTextContent(/0 份资料研究二/);
-    expect(card('questions/研究二.md')).not.toHaveTextContent('篇文档');
+    expect(card('questions/研究二.md')).not.toHaveTextContent('篇主题页');
     fireEvent.click(screen.getByRole('button', { name: '研究一' }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith('questions/研究一.md');
   });
@@ -213,7 +213,7 @@ describe('卡片菜单', () => {
     fireEvent.click(within(menu).getByRole('menuitem', { name: '删除主题' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByText('删除主题「研究一」？')).toBeInTheDocument();
-    expect(dialog).toHaveTextContent('1 篇文档会一起删除。里面的 2 份资料不会删，只是不再属于这个主题，其中 1 份会回到未归类。');
+    expect(dialog).toHaveTextContent('1 篇主题页会一起删除。里面的 2 份资料不会删，只是不再属于这个主题，其中 1 份会回到未归类。');
 
     fireEvent.click(within(dialog).getByRole('button', { name: '删除主题' }));
     await waitFor(() => expect(state.wiki.deleteFile).toHaveBeenCalledTimes(2));

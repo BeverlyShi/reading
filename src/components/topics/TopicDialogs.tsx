@@ -196,7 +196,7 @@ export function DeleteTopicDialog({ target, busy, onOpenChange, onConfirm }: {
   if (target) {
     body = (
       <>
-        {target.outputs > 0 && <><b>{target.outputs} 篇文档</b>{'会一起删除。'}</>}
+        {target.outputs > 0 && <><b>{target.outputs} 篇主题页</b>{'会一起删除。'}</>}
         {'里面的 '}
         <b>{target.materials} 份资料不会删</b>
         {'，只是不再属于这个主题'}
@@ -237,7 +237,7 @@ export function DeleteOutputDialog({ target, busy, onOpenChange, onConfirm }: {
   return (
     <AlertDialog open={target !== null} onOpenChange={open => { if (!busy) onOpenChange(open); }}>
       <AlertDialogContent className={cn(DIALOG, 'w-[440px] max-w-[calc(100%-2rem)] data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-[440px]')}>
-        <AlertDialogTitle className={TITLE}>删除文档「{target ? truncateTitle(target.title, 18) : ''}」？</AlertDialogTitle>
+        <AlertDialogTitle className={TITLE}>删除主题页「{target ? truncateTitle(target.title, 18) : ''}」？</AlertDialogTitle>
         <AlertDialogDescription className={SUB}>
           {'删除后无法在应用里恢复。'}
           {target && target.backlinks > 0 && `有 ${target.backlinks} 个页面链接到它，删除后这些链接会失效。`}

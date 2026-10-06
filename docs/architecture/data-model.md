@@ -28,7 +28,7 @@
 
 `wikiLink` 仍是行内节点：页面 `target` 保存完整 rel、`alias` 显示标题；原书 `target` 使用 `book:<id>`。可选 `bookId` 属性仅保存选取时的书籍上下文，缺省 null，不复制页面、不写入 `book_ids`。`wikiIndex` 直接从原生节点提取 `referenceBooks`（同一目标取首次带上下文的引用），正文原书目标保留在 `linkNames`，不计入悬空 wiki 链接；图谱从这些原书目标派生 link 边。删除／撤销正文引用会同步更新资料栏与图谱。书名分组属于视图投影，不落为 `materials.folders`。
 
-`nativeTopic.ts` 定义原生 envelope，`topicDocument.ts` 提供旧内容迁移与 schema 校验，`frontmatter.ts` 生成只读 Markdown 投影。索引摘要和链接使用投影，编辑保存和逐段审阅直接操作 JSON；磁盘读取、编辑归属和审阅快照均使用原始文件字符串。`frontmatter.ts` 解析为 `WikiMeta.bookIds`，`wikiIndex.ts` 传播为 `WikiPage.bookIds`；来源页既有的单值 `book_id` 及旧主题正文链接继续生效。一书多来源按完整索引派生，不将 `bookIdToSource` 的首项视作全部来源。关系图由主题的 `bookIds` 增加到原书的关联边。
+`nativeTopic.ts` 定义原生 envelope，`topicDocument.ts` 提供旧内容迁移与 schema 校验，`frontmatter.ts` 生成只读 Markdown 投影。索引摘要和链接使用投影，编辑保存和逐段审阅直接操作 JSON；磁盘读取、编辑归属和审阅快照均使用原始文件字符串。`frontmatter.ts` 解析为 `WikiMeta.bookIds`，`wikiIndex.ts` 传播为 `WikiPage.bookIds`；反向写页头只有一个出口 `serializeWikiMeta`（与 `toWikiMeta` 互为往返，serialize 出来的文本解析回去逐字段相等；`metaFields` 给出这份页头本来有哪些字段，定点改写按原样写回，不凭空补字段），MCP 写页头也走它，不让模型手写 YAML。来源页既有的单值 `book_id` 及旧主题正文链接继续生效。一书多来源按完整索引派生，不将 `bookIdToSource` 的首项视作全部来源。关系图由主题的 `bookIds` 增加到原书的关联边。
 
 ### 主题书架合并后的口径（2026-09-13）
 

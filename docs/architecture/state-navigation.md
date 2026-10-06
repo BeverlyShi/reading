@@ -63,7 +63,6 @@
 - `useKnowledgeMapLayout` 调用 `forceWorker` 计算坐标，旧节点固定，新节点补位置；迟到任务不得覆盖新根或用户拖动。
   `knowledgeMapStorage.ts` 使用 SQLite `settings.wiki_graph_layout`，值为根目录到 `page:<rel>` / `book:<id>`
   坐标的映射，串行读改写；读取失败不覆盖存量，保存失败提示并可重试。这里不新增数据库表或迁移。
-- 「未接入」只计算页面间有效边，书籍归属边不算；类型隐藏不会改变判定，也不检测孤立组件。
 
 ## 页面标签页（2026-09-10）
 

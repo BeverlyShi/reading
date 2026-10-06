@@ -104,6 +104,45 @@ export function BookOriginalBody({ book, onRead }: { book: Book; onRead: () => v
 }
 
 /**
+ * 撞写提示条：正开着这一页时 Claude 走 MCP 改了同一个文件，而手上还有没保存的改动。
+ * 不静默覆盖任何一边——自动保存暂停着，由用户选载入磁盘版本还是保留自己的改动。
+ * 没有未保存改动的那种情况不出这条：编辑器已经自动重载了（见 useWikiDocument）。
+ */
+export function ExternalWriteBar({ onLoadDisk, onKeepMine }: {
+  onLoadDisk: () => void;
+  onKeepMine: () => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label="外部改动"
+      className="mb-4 flex items-center gap-2 rounded-xl border border-warning/30 bg-warning/10 px-3.5 py-2"
+    >
+      <span className="size-1.5 shrink-0 rounded-full bg-warning" />
+      <span className="flex-1 text-[13px] text-foreground">
+        这一页刚被 Claude 改过，磁盘上的版本和你未保存的改动不一致。
+      </span>
+      <button
+        type="button"
+        onClick={onLoadDisk}
+        title="放弃屏幕上这一版，换成磁盘上 Claude 改过的那一版"
+        className="h-6 shrink-0 rounded-md px-2 text-[12px] text-foreground/80 transition-colors hover:bg-muted hover:text-foreground"
+      >
+        载入磁盘版本（丢弃我的改动）
+      </button>
+      <button
+        type="button"
+        onClick={onKeepMine}
+        title="继续写你的这一版；下一次自动保存会覆盖磁盘上 Claude 改过的那一版"
+        className="h-6 shrink-0 rounded-md px-2 text-[12px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      >
+        保留我的改动
+      </button>
+    </div>
+  );
+}
+
+/**
  * 概念 / 实体页的共享横幅（.shared）：写明几个主题在用，默认只读；点「编辑」进暖色警示态（文案同样按人数分三种），「完成」退出。
  */
 export function SharedKnowledgeBanner({ users, editing, bannerRef, onToggle, onOpenTopic }: {

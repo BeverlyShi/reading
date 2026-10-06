@@ -533,12 +533,12 @@ describe('WikiPage · 主题工作区资料', () => {
   it('新建文档：落盘后先刷新树与索引再开标签、左栏切回资料；撤销关标签、先作废欠着的保存再删文件', async () => {
     state.workspace.openPeek.mockImplementation(() => { state.calls.push('openPeek'); });
     render(<WikiPageView {...props()} />);
-    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建文档' })[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建主题页' })[0]); });
     expect(state.createTopicOutput).toHaveBeenCalledWith(state.root, '主题', expect.any(Array));
     expect(state.calls).toEqual(['refreshTree', 'refreshIndex', 'openPeek']);
     expect(state.workspace.openPeek).toHaveBeenCalledWith('输出/未命名文档.md', { focusTitle: true });
     expect(state.workspace.revealMaterials).toHaveBeenCalled();
-    expect(state.toast).toHaveBeenLastCalledWith('已新建文档，挂在这个主题的工作台里', expect.anything());
+    expect(state.toast).toHaveBeenLastCalledWith('已新建主题页，挂在这个主题的工作台里', expect.anything());
 
     await act(async () => { undoOf(state.toast.mock.lastCall)(); });
     const match = state.workspace.closeTabs.mock.lastCall?.[0] as (rel: string) => boolean;
@@ -581,7 +581,7 @@ describe('WikiPage · 删除文档', () => {
       const view = render(<WikiPageView {...props()} />);
       fireEvent.click(screen.getByRole('button', { name: '删除文档' }));
       const dialog = await screen.findByRole('alertdialog');
-      expect(within(dialog).getByText('删除文档「稿一」？')).toBeInTheDocument();
+      expect(within(dialog).getByText('删除主题页「稿一」？')).toBeInTheDocument();
       expect(dialog).toHaveTextContent('删除后无法在应用里恢复。有 1 个页面链接到它，删除后这些链接会失效。');
       fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
       await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
@@ -614,7 +614,7 @@ describe('WikiPage · 删除文档', () => {
     state.createTopicOutput.mockResolvedValueOnce(OUTPUT);
     state.toast.mockReturnValueOnce('created-toast');
     const view = render(<WikiPageView {...props()} />);
-    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建文档' })[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建主题页' })[0]); });
     await confirmInDialog();
     await waitFor(() => expect(state.toast.dismiss).toHaveBeenCalledWith('created-toast'));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
@@ -624,7 +624,7 @@ describe('WikiPage · 删除文档', () => {
     state.createTopicOutput.mockResolvedValueOnce(OUTPUT);
     state.toast.mockReturnValueOnce('closed-toast');
     render(<WikiPageView {...props()} />);
-    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建文档' })[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建主题页' })[0]); });
     (state.toast.mock.lastCall?.[1] as { onAutoClose: () => void }).onAutoClose();
     await confirmInDialog();
     await waitFor(() => expect(state.toast.success).toHaveBeenCalledTimes(2));
@@ -685,7 +685,7 @@ describe('WikiPage · 文档改名', () => {
     state.createTopicOutput.mockResolvedValueOnce(OUTPUT);
     state.toast.mockReturnValueOnce('created-toast');
     render(<WikiPageView {...props()} />);
-    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建文档' })[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '新建主题页' })[0]); });
     state.calls = [];
     state.toast.mockClear();
 
@@ -769,7 +769,7 @@ describe('WikiPage · 存量主题的正文迁移', () => {
       ['discardWikiWrites', 'migrateTopicNote', 'adoptSavedContent', 'resumeWikiWrites', 'refreshTree', 'refreshIndex'],
     ));
     expect(state.doc.adoptSavedContent).toHaveBeenCalledWith(noNoteText());
-    expect(state.toast).toHaveBeenCalledWith('已把研究笔记转成文档「研究笔记」，在工作台里');
+    expect(state.toast).toHaveBeenCalledWith('已把研究笔记转成主题页「研究笔记」，在工作台里');
   });
 
   it('正文本来就是空的：只打标记，不报转成了文档', async () => {
@@ -785,7 +785,7 @@ describe('WikiPage · 存量主题的正文迁移', () => {
     expect(state.migrateTopicNote).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: '目录' })).not.toBeInTheDocument();
     expect(state.editorProps).not.toHaveBeenCalled();
-    expect(screen.getByText('这个主题还没有文档')).toBeInTheDocument();
+    expect(screen.getByText('这个主题还没有主题页')).toBeInTheDocument();
   });
 
   it('有待审查改动（只读）时不迁，正文照老样子渲染', async () => {
@@ -811,7 +811,7 @@ describe('WikiPage · 存量主题的正文迁移', () => {
 describe('WikiPage · 主题概览', () => {
   it('空状态的「新建文档」走新建文档那条链路', async () => {
     render(<WikiPageView {...props()} />);
-    const buttons = screen.getAllByRole('button', { name: '新建文档' });
+    const buttons = screen.getAllByRole('button', { name: '新建主题页' });
     await act(async () => { fireEvent.click(buttons[buttons.length - 1]); });
     expect(state.createTopicOutput).toHaveBeenCalledWith(state.root, state.page.title, expect.anything());
     expect(state.workspace.openPeek).toHaveBeenCalledWith('输出/未命名文档.md', { focusTitle: true });

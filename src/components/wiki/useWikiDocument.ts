@@ -16,7 +16,10 @@
  * 主题正文保存为 TipTap JSON，页头保留在 envelope.head；其他页的 frontmatter 与文末空白
  * 仍逐字节拼回 Markdown。文件可能被外部 agent 改写，所以窗口重新聚焦时重读一次，
  * 手上还有没落盘的改动时不重读；原生未知结构报错，避免被编辑器静默删减。
- * 应用自己在别处写盘（阅读器往摘录页追加一条）同样要重读，不然这一页接着编辑会把新条目盖掉。
+ * 应用自己在别处写盘（阅读器往摘录页追加一条、Claude 走 MCP 的 edit_page 改这一页）同样要重读，
+ * 不然这一页接着编辑会把新内容盖掉。**手上有没落盘的改动时不静默覆盖**：挂出 externalChange
+ * 让版面出提示条，并暂停自动保存，等用户选「载入磁盘版本」还是「保留我的改动」——
+ * 谁后保存谁赢的撞写，第一次撞上就丢内容。
  * 研究笔记删掉之后（信封带 `noResearchNote`），挂载时读进来的旧正文不许再写回：写主题前看一眼盘上，
  * 盘上已经没有研究笔记、要写的这一版却没带标记，就不写，改拿盘上那份当基线。
  * 删除 / 新建研究笔记由应用整份改写文件，写完用 adoptSavedContent 把新全文直接顶成基线。
@@ -36,7 +39,7 @@ import type { WikiPageType } from '@/services/wiki/wikiIndex';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { usePageReview, type PageReview } from './usePageReview';
-import { useWikiAutoSave, type WikiSaveState } from './useWikiAutoSave';
+import { discardWikiWrites, resumeWikiWrites, useWikiAutoSave, type WikiSaveState } from './useWikiAutoSave';
 
 /**
  * 把整份文件切成「页头 + 正文 + 文末空白」三段：编辑器只碰中间那段，
@@ -86,6 +89,15 @@ export interface WikiDocument {
   rebuildEditor: () => void;
   /** 有待审查改动时为 false：先审查再写 */
   editable: boolean;
+  /**
+   * 磁盘上这一页刚被外部改过（Claude 的 edit_page），而手上还有没保存的改动：
+   * 两版不一致，自动保存暂停着，等用户选一边。没冲突时为 null（那种情况直接重载）。
+   */
+  externalChange: { at: number } | null;
+  /** 载入磁盘版本：丢弃未保存的改动（欠着的那一笔自动保存一并作废） */
+  loadExternalVersion: () => void;
+  /** 保留我的改动：恢复自动保存，下一次落盘会覆盖磁盘上那一版 */
+  keepLocalVersion: () => void;
   review: PageReview;
   saveState: WikiSaveState;
   flush: () => Promise<boolean>;
@@ -124,6 +136,12 @@ export function useWikiDocument(rel: string): WikiDocument {
   /** 外部写盘重读时拿它比对，免得把 content 放进依赖里来回触发读盘 */
   const contentRef = useRef(content);
   contentRef.current = content;
+  const lastExternalWriteRef = useRef(lastExternalWrite);
+  lastExternalWriteRef.current = lastExternalWrite;
+  /** 磁盘被外部改了、手上又有没保存的改动：等用户选一边，这期间不自动保存 */
+  const [externalChange, setExternalChange] = useState<{ at: number } | null>(null);
+  /** 用户已经选过的那一次外部写盘（按时间戳认）：选完不能再被同一次写盘重新挂出来 */
+  const resolvedExternalAt = useRef(0);
 
   // 正文那段（body）由 draft 持有，这里只要页头与文末空白，保存时原样拼回
   const { head: originalHead, tail } = useMemo(() => splitEditable(content), [content]);
@@ -182,8 +200,8 @@ export function useWikiDocument(rel: string): WikiDocument {
     text: composed,
     baseline: content,
     enabled: loadedIdentity === identity && !loading && !error && editable,
-    // 补全菜单开着时先别落盘：半截的 `[[` 没必要进 git（内容仍记着，flush 不会丢）
-    paused: suggesting,
+    // 补全菜单开着、或撞上外部写盘等用户选边时先别落盘（内容仍记着，flush 不会丢）
+    paused: suggesting || externalChange !== null,
     guard: guardTopicWrite,
     onSaved: useCallback((text: string) => {
       // 基线跟上，dirty 归零；同时把审查快照推到这一版——自己写的不该变成待审查条目
@@ -219,6 +237,7 @@ export function useWikiDocument(rel: string): WikiDocument {
       })
       .finally(() => { if (alive) setLoading(false); });
     setPendingBookIds(null);
+    setExternalChange(null);
     return () => { alive = false; };
   }, [root, rel, identity, applyExternalContent]);
 
@@ -246,16 +265,44 @@ export function useWikiDocument(rel: string): WikiDocument {
     return () => { alive = false; window.removeEventListener('focus', onFocus); };
   }, [root, rel, unsaved, saveState, content, applyExternalContent, isTopic]);
 
-  // 应用自己在别处改写了这一页（阅读器追加摘录）：不等切窗口，就地重读一次。
-  // 同样是手上有没落盘的改动就不读——屏幕上那一版优先，与聚焦重读同一口径。
+  // 应用自己在别处改写了这一页（阅读器追加摘录、Claude 的 edit_page）：不等切窗口，就地重读一次。
+  // 手上有没落盘的改动就不覆盖，改为挂出提示条并暂停自动保存，由用户选一边（撞写防护）。
   useEffect(() => {
-    if (!root || !lastExternalWrite || lastExternalWrite.rel !== rel || unsaved || saveState !== 'saved') return;
+    if (!root || !lastExternalWrite || lastExternalWrite.rel !== rel) return;
+    // 这一次用户已经选过了（保留自己的改动 / 载入磁盘版本）：不再挂第二回
+    if (lastExternalWrite.at === resolvedExternalAt.current) return;
+    if (unsaved || saveState !== 'saved') {
+      setExternalChange({ at: lastExternalWrite.at });
+      return;
+    }
     let alive = true;
     readFile(root, rel)
       .then(text => { if (alive && text !== contentRef.current) applyExternalContent(text); })
       .catch(() => { /* 读不到就等下一次聚焦重读兜底 */ });
     return () => { alive = false; };
   }, [root, rel, lastExternalWrite, unsaved, saveState, applyExternalContent]);
+
+  /** 载入磁盘版本：欠着的那一笔自动保存先作废，否则它转头又把用户那一版写回去 */
+  const loadExternalVersion = useCallback(() => {
+    if (!root) return;
+    resolvedExternalAt.current = lastExternalWriteRef.current?.at ?? 0;
+    void (async () => {
+      try {
+        await discardWikiWrites(root, rel);
+        resumeWikiWrites(root, rel);
+        applyExternalContent(await readFile(root, rel));
+        setExternalChange(null);
+      } catch {
+        // 读不到就把提示条留着：磁盘上那一版还没拿到，不能假装已经换过来了
+      }
+    })();
+  }, [root, rel, applyExternalContent]);
+
+  /** 保留我的改动：恢复自动保存，下一次落盘就把磁盘上那一版覆盖掉 */
+  const keepLocalVersion = useCallback(() => {
+    resolvedExternalAt.current = lastExternalWriteRef.current?.at ?? 0;
+    setExternalChange(null);
+  }, []);
 
   const rebuildEditor = useCallback(() => { setEditorKey(k => k + 1); }, []);
   const setMaterials = useCallback((next: TopicMaterials) => {
@@ -302,6 +349,9 @@ export function useWikiDocument(rel: string): WikiDocument {
     editorKey,
     rebuildEditor,
     editable,
+    externalChange,
+    loadExternalVersion,
+    keepLocalVersion,
     review,
     saveState,
     flush,

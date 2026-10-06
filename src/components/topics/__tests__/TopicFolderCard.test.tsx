@@ -51,7 +51,7 @@ describe('TopicFolderCard', () => {
 
   it('翻盖写资料数与文档数；没有文档时不写后半截', () => {
     const { container } = renderCard([book('b1'), book('b2')], 3);
-    expect(container.querySelector('.topic-folder__meta')).toHaveTextContent('2 份资料 · 3 篇文档');
+    expect(container.querySelector('.topic-folder__meta')).toHaveTextContent('2 份资料 · 3 篇主题页');
   });
 
   it('空主题：三张都是横线纸，封面纸不显示标题，计数只写 0 份资料', () => {
@@ -61,7 +61,7 @@ describe('TopicFolderCard', () => {
     expect(container.querySelector('.topic-folder__paper--typed')).toBeNull();
     const meta = container.querySelector('.topic-folder__meta')!;
     expect(meta).toHaveTextContent('0 份资料');
-    expect(meta).not.toHaveTextContent('篇文档');
+    expect(meta).not.toHaveTextContent('篇主题页');
   });
 
   it('点文件夹打开主题', () => {

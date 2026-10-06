@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { parsePage, setQuestionBookIds, setQuestionStatus, splitFrontmatter } from '../frontmatter';
+import {
+  emptyMeta, metaFields, parsePage, serializeWikiMeta, setOutputParent, setQuestionBookIds,
+  setQuestionStatus, splitFrontmatter, type WikiMeta,
+} from '../frontmatter';
+import { knowledgePageContent, sourcePageContent } from '@/services/topics/createKnowledge';
+import { outputFileContent } from '@/services/topics/createOutput';
+import { questionTemplate } from '@/services/topics/createTopic';
 
 const FULL = `---
 status: 部分回答
@@ -200,5 +206,114 @@ describe('setQuestionBookIds — 定点回写', () => {
     const next = setQuestionBookIds(src, ['b1']);
     expect(next).toBe('---\nbook_ids:\n  - b1\n\nstatus: 未解答\n\ncreated_at: 2026-09-08\n---\n正文');
     expect(parsePage(next).meta.bookIds).toEqual(['b1']);
+  });
+});
+
+describe('setOutputParent — 定点改主题页的归属', () => {
+  it('替换已有 parent 块，relations 的其余字段与正文逐字节保留', () => {
+    const next = setOutputParent(FULL, ['新主题']);
+    expect(next).toBe(FULL.replace('    - 大问题.md', '    - 新主题'));
+    const { meta } = parsePage(next);
+    expect(meta.relations.parent).toEqual(['新主题']);
+    expect(meta.relations.related).toEqual(['概念A.md', '概念B.md']);
+    expect(meta.relations.conflictsWith).toEqual(['反例.md']);
+  });
+
+  it('行内空列表换成块列表，去重且保留标题原样', () => {
+    const src = '---\nrelations:\n  parent: []\n  children: []\n---\n\n正文\n';
+    const next = setOutputParent(src, [' Harness ', 'Harness']);
+    expect(next).toBe('---\nrelations:\n  parent:\n    - Harness\n  children: []\n---\n\n正文\n');
+  });
+
+  it('清空归属写成显式空列表（挪出主题）', () => {
+    const src = '---\nrelations:\n  parent:\n    - Harness\n  related: []\n---\n正文';
+    expect(setOutputParent(src, [])).toBe('---\nrelations:\n  parent: []\n  related: []\n---\n正文');
+  });
+
+  it('会被当成行尾注释的主题名包一层引号，读回来仍是原名', () => {
+    const src = '---\nrelations:\n  parent: []\n---\n正文';
+    const next = setOutputParent(src, ['笔记 #1']);
+    expect(next).toBe('---\nrelations:\n  parent:\n    - "笔记 #1"\n---\n正文');
+    expect(parsePage(next).meta.relations.parent).toEqual(['笔记 #1']);
+  });
+
+  it('页头里没有 relations / 没有 parent 时补出来，其余字段不动', () => {
+    const noRelations = '---\nstatus: 未解答\n---\n正文';
+    expect(setOutputParent(noRelations, ['Harness']))
+      .toBe('---\nrelations:\n  parent:\n    - Harness\nstatus: 未解答\n---\n正文');
+    const noParent = '---\nrelations:\n  children: []\n---\n正文';
+    expect(setOutputParent(noParent, ['Harness']))
+      .toBe('---\nrelations:\n  parent:\n    - Harness\n  children: []\n---\n正文');
+  });
+
+  it('保留 CRLF 与 BOM；没有页头时补一个只含归属的页头', () => {
+    const src = '﻿---\r\nrelations:\r\n  parent: [旧]\r\n---\r\n正文';
+    expect(setOutputParent(src, ['新'])).toBe('﻿---\r\nrelations:\r\n  parent:\r\n    - 新\r\n---\r\n正文');
+    expect(setOutputParent('# 标题\n\n正文', ['Harness']))
+      .toBe('---\nrelations:\n  parent:\n    - Harness\n---\n\n# 标题\n\n正文');
+  });
+
+  it('往返一致：写进去的归属再读出来是同一份', () => {
+    for (const names of [['A'], ['A', 'B'], []]) {
+      const next = setOutputParent(FULL, names);
+      expect(parsePage(next).meta.relations.parent).toEqual(names);
+      expect(parsePage(next).body).toBe(parsePage(FULL).body);
+    }
+  });
+});
+
+describe('serializeWikiMeta — 页头整份序列化（MCP 写页头走它）', () => {
+  const ALL = ['status', 'created_at', 'book_id', 'book_ids', 'merged_from', 'relations'] as const;
+
+  it('往返一致：任意 meta 序列化出去再解析回来逐字段相等', () => {
+    const metas: WikiMeta[] = [
+      emptyMeta(),
+      parsePage(FULL).meta,
+      {
+        ...emptyMeta(),
+        status: '已回答',
+        createdAt: '2026-09-21',
+        bookId: 'bk-1',
+        bookIds: ['bk-1', 'bk-2'],
+        mergedFrom: ['旧问题.md'],
+        relations: {
+          // 前后空白不进往返：解析器的 unquote 会 trim，而页面标题就是文件名，本来也不带空白
+          parent: ['Harness'], children: ['子页'], related: ['带 # 号的页', "带'引号的页"],
+          dependsOn: [], conflictsWith: ['反例'],
+        },
+      },
+    ];
+    for (const meta of metas) {
+      const text = `${serializeWikiMeta(meta, { fields: ALL })}\n正文。\n`;
+      expect(parsePage(text).meta).toEqual(meta);
+      expect(parsePage(text).warnings).toEqual([]);
+      expect(parsePage(text).body).toBe('\n正文。\n');
+    }
+  });
+
+  it('不传 fields 时只写有内容的字段，空 meta 只剩 relations', () => {
+    expect(serializeWikiMeta(emptyMeta())).toBe(
+      '---\nrelations:\n  parent: []\n  children: []\n  related: []\n  depends_on: []\n  conflicts_with: []\n---\n',
+    );
+  });
+
+  it('四份新建模板：解析再序列化，逐字节等于模板自己的页头', () => {
+    const templates = [
+      questionTemplate('未解答'),
+      sourcePageContent('bk-1', new Date(2026, 8, 21)),
+      knowledgePageContent('bk-1', new Date(2026, 8, 21)),
+      outputFileContent('Harness'),
+    ];
+    for (const template of templates) {
+      const present = metaFields(template);
+      const head = serializeWikiMeta(parsePage(template).meta, present);
+      expect(head).toBe(template.slice(0, template.length - parsePage(template).body.length));
+    }
+  });
+
+  it('metaFields 只报页头里真有的字段', () => {
+    expect(metaFields(outputFileContent('Harness'))).toEqual({ fields: ['relations'], relationKeys: ['parent'] });
+    expect(metaFields('没有页头的正文')).toEqual({ fields: [], relationKeys: [] });
+    expect(metaFields(sourcePageContent('bk-1')).fields).toEqual(['created_at', 'book_id', 'relations']);
   });
 });

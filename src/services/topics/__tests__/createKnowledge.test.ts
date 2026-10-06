@@ -118,7 +118,7 @@ describe('checkKnowledgeName', () => {
     expect((await check('来源')).owner).toEqual({ label: '内容总结', title: '来源' });
     expect((await check('anthropic')).owner).toEqual({ label: '实体', title: 'Anthropic' });
     expect((await check('Harness', 'entity')).owner).toEqual({ label: '概念', title: 'Harness' });
-    expect((await check('周报')).owner).toEqual({ label: '文档', title: '周报' });
+    expect((await check('周报')).owner).toEqual({ label: '主题页', title: '周报' });
     expect(await check('草稿', 'concept', ['草稿'])).toMatchObject({ state: 'taken', owner: { label: '页面', title: '草稿' } });
   });
 

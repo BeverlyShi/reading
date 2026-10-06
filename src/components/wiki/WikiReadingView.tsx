@@ -313,7 +313,7 @@ function TopicNoteHeader({ page, index, onRename }: { page: WikiPage; index: Wik
         <StatusDot status={status} />
         <span className="text-xs text-muted-foreground">{STATUS_LABEL[status]}</span>
         <span className={CHIP}>{materials} 份资料</span>
-        {outputs > 0 && <span className={CHIP}>{outputs} 篇文档</span>}
+        {outputs > 0 && <span className={CHIP}>{outputs} 篇主题页</span>}
         {edited && <span className="text-[11px] text-muted-foreground">{edited}编辑</span>}
       </div>
     </div>

@@ -19,6 +19,11 @@ import type {
   McpBook,
   McpBookIndexStatus,
   McpChunk,
+  McpFeed,
+  McpFeedItem,
+  McpFeedItemQuery,
+  McpFeedItemStatus,
+  McpFeedUpdateCount,
   McpToolDeps,
   McpTopic,
 } from '../tools/types.js';
@@ -161,6 +166,168 @@ export async function listChapterChunksFromDb(db: SqlExecutor, chapterChunkId: s
   return rows.map(toMcpChunk);
 }
 
+// ── 订阅（check_feeds）────────────────────────────────────────────────────
+//
+// SQL 与前端逐条对照：listFeeds ↔ feedRepo.listFeeds、listFeedItems ↔ feedRepo 的
+// buildListItemsQuery（多了时间窗上界与关键词两个条件）、setFeedItemStatus ↔
+// feedRepo.setItemStatus、updateFeedItemContent ↔ feedRepo.updateItemContent。
+// 排序同样是 COALESCE(published_at, fetched_at) DESC——两侧列出来的顺序必须一样。
+
+interface FeedRow {
+  id: string;
+  title: string;
+  url: string;
+  site_url: string | null;
+  interval_min: number;
+  enabled: number;
+  last_fetched_at: number | null;
+  last_error: string | null;
+  fail_count: number;
+}
+
+const FEED_COLUMNS =
+  'id, title, url, site_url, interval_min, enabled, last_fetched_at, last_error, fail_count';
+
+function toMcpFeed(row: FeedRow): McpFeed {
+  return {
+    id: row.id,
+    title: row.title,
+    url: row.url,
+    siteUrl: row.site_url,
+    intervalMin: row.interval_min,
+    enabled: row.enabled === 1,
+    lastFetchedAt: row.last_fetched_at,
+    lastError: row.last_error,
+    failCount: row.fail_count,
+  };
+}
+
+interface FeedItemRow {
+  id: string;
+  feed_id: string;
+  title: string;
+  link: string | null;
+  summary: string | null;
+  content_html: string | null;
+  published_at: number | null;
+  fetched_at: number;
+  status: string;
+  saved_book_id: string | null;
+}
+
+const FEED_ITEM_COLUMNS =
+  'id, feed_id, title, link, summary, content_html, published_at, fetched_at, status, saved_book_id';
+
+const FEED_ITEM_STATUSES = ['unseen', 'seen', 'saved', 'ignored', 'archived'];
+
+function toMcpFeedItem(row: FeedItemRow): McpFeedItem {
+  return {
+    id: row.id,
+    feedId: row.feed_id,
+    title: row.title,
+    link: row.link,
+    summary: row.summary,
+    contentHtml: row.content_html,
+    publishedAt: row.published_at,
+    fetchedAt: row.fetched_at,
+    // 读不懂的状态回落 unseen，同前端 toFeedItem 的口径
+    status: (FEED_ITEM_STATUSES.includes(row.status) ? row.status : 'unseen') as McpFeedItemStatus,
+    savedBookId: row.saved_book_id,
+  };
+}
+
+export async function listFeedsFromDb(db: SqlExecutor): Promise<McpFeed[]> {
+  const rows = await db.select<FeedRow[]>(`SELECT ${FEED_COLUMNS} FROM feeds ORDER BY created_at`);
+  return rows.map(toMcpFeed);
+}
+
+/** LIKE 的通配符来自模型给的关键词，先转义再拼，否则一个 % 就把过滤条件整个废掉。 */
+function likeParam(keyword: string): string {
+  return `%${keyword.toLowerCase().replace(/[\\%_]/g, ch => `\\${ch}`)}%`;
+}
+
+export async function listFeedItemsFromDb(
+  db: SqlExecutor,
+  query: McpFeedItemQuery,
+): Promise<McpFeedItem[]> {
+  const where: string[] = [];
+  const params: unknown[] = [];
+
+  if (query.feedId) {
+    where.push('feed_id = ?');
+    params.push(query.feedId);
+  }
+  if (query.statuses?.length) {
+    where.push(`status IN (${query.statuses.map(() => '?').join(', ')})`);
+    params.push(...query.statuses);
+  }
+  if (query.since != null) {
+    where.push('COALESCE(published_at, fetched_at) >= ?');
+    params.push(query.since);
+  }
+  if (query.until != null) {
+    where.push('COALESCE(published_at, fetched_at) <= ?');
+    params.push(query.until);
+  }
+  if (query.query) {
+    where.push("(lower(title) LIKE ? ESCAPE '\\' OR lower(COALESCE(summary, '')) LIKE ? ESCAPE '\\')");
+    params.push(likeParam(query.query), likeParam(query.query));
+  }
+
+  let sql = `SELECT ${FEED_ITEM_COLUMNS} FROM feed_items`;
+  if (where.length) sql += ` WHERE ${where.join(' AND ')}`;
+  sql += ' ORDER BY COALESCE(published_at, fetched_at) DESC';
+  if (query.limit != null) {
+    sql += ' LIMIT ?';
+    params.push(query.limit);
+  }
+  const rows = await db.select<FeedItemRow[]>(sql, params);
+  return rows.map(toMcpFeedItem);
+}
+
+/** 第 1 档的概览计数：一条聚合扫完，不把条目流拖回进程里数。 */
+export async function countFeedUpdatesFromDb(
+  db: SqlExecutor,
+  todayStart: number,
+  todayEnd: number,
+): Promise<McpFeedUpdateCount[]> {
+  // 「今天」的口径与 listFeedItemsFromDb 的 since / until 一致：发布时间，没有就用到达时间
+  const rows = await db.select<Array<{ feed_id: string; unseen: number; today: number }>>(
+    `SELECT feed_id,
+            SUM(CASE WHEN status = 'unseen' THEN 1 ELSE 0 END) AS unseen,
+            SUM(CASE WHEN COALESCE(published_at, fetched_at) BETWEEN ? AND ? THEN 1 ELSE 0 END) AS today
+       FROM feed_items GROUP BY feed_id`,
+    [todayStart, todayEnd],
+  );
+  return rows.map(row => ({ feedId: row.feed_id, unseen: row.unseen, today: row.today }));
+}
+
+/** 短 ID 解析：substr 比 LIKE 省一层转义（前缀里可能有下划线）。 */
+export async function findFeedItemsByIdPrefixFromDb(
+  db: SqlExecutor,
+  prefix: string,
+): Promise<McpFeedItem[]> {
+  if (!prefix) return [];
+  const rows = await db.select<FeedItemRow[]>(
+    `SELECT ${FEED_ITEM_COLUMNS} FROM feed_items WHERE substr(id, 1, ?) = ?`,
+    [prefix.length, prefix],
+  );
+  return rows.map(toMcpFeedItem);
+}
+
+export async function countFeedItemsFromDb(
+  db: SqlExecutor,
+  feedId: string,
+): Promise<{ total: number; saved: number }> {
+  const rows = await db.select<Array<{ total: number; saved: number }>>(
+    `SELECT COUNT(*) AS total,
+            SUM(CASE WHEN saved_book_id IS NOT NULL THEN 1 ELSE 0 END) AS saved
+       FROM feed_items WHERE feed_id = ?`,
+    [feedId],
+  );
+  return { total: rows[0]?.total ?? 0, saved: rows[0]?.saved ?? 0 };
+}
+
 /** 无头侧的一整套工具依赖：只读工具全部本地执行，不需要 app 在跑。 */
 export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
   const http = createNodeHttp(db);
@@ -180,5 +347,16 @@ export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
     listChapterChunks: chapterChunkId => listChapterChunksFromDb(db, chapterChunkId),
     findBookBySourceUrl: url => findBookBySourceUrlFromDb(db, url),
     searchBooks,
+    listFeeds: () => listFeedsFromDb(db),
+    listFeedItems: query => listFeedItemsFromDb(db, query),
+    countFeedUpdates: (todayStart, todayEnd) => countFeedUpdatesFromDb(db, todayStart, todayEnd),
+    findFeedItemsByIdPrefix: prefix => findFeedItemsByIdPrefixFromDb(db, prefix),
+    countFeedItems: feedId => countFeedItemsFromDb(db, feedId),
+    setFeedItemStatus: async (itemId, status) => {
+      await db.execute('UPDATE feed_items SET status = ? WHERE id = ?', [status, itemId]);
+    },
+    updateFeedItemContent: async (itemId, contentHtml) => {
+      await db.execute('UPDATE feed_items SET content_html = ? WHERE id = ?', [contentHtml, itemId]);
+    },
   };
 }

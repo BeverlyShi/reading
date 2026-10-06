@@ -90,21 +90,9 @@ export function buildRelationMap(index: WikiIndex, books: Array<{ id: string; ti
   };
 }
 
-/** 判定始终基于完整图，原书归属不代表页面已接入知识网络。 */
-export function unconnectedPageIds(graph: RelationMap): Set<string> {
-  const pageIds = new Set(graph.nodes.filter(node => node.type !== 'book').map(node => node.id));
-  const unconnected = new Set(pageIds);
-  for (const edge of graph.edges) {
-    if (edge.source !== edge.target && pageIds.has(edge.source) && pageIds.has(edge.target)) {
-      unconnected.delete(edge.source);
-      unconnected.delete(edge.target);
-    }
-  }
-  return unconnected;
-}
-
 export function describeMapEdge(edge: RelationMapEdge, graph: RelationMap): string {
   const titles = new Map(graph.nodes.map(node => [node.id, node.title]));
+  const types = new Map(graph.nodes.map(node => [node.id, node.type]));
   return edge.relations.map(relation => {
     const source = `「${titles.get(relation.source) ?? relation.source}」`;
     const target = `「${titles.get(relation.target) ?? relation.target}」`;
@@ -114,7 +102,7 @@ export function describeMapEdge(edge: RelationMapEdge, graph: RelationMap): stri
       case 'depends': return `${source}依赖${target}`;
       case 'conflict': return `${source}将${target}标记为冲突`;
       case 'link': return `${source}在正文中链接${target}`;
-      case 'book': return `${source}的原文书籍是${target}`;
+      case 'book': return types.get(relation.source) === 'question' ? `${source}主题收录了${target}` : `${source}的原文书籍是${target}`;
     }
   }).join('；');
 }

@@ -9,7 +9,7 @@ describe('DeleteOutputDialog', () => {
   it('有页面链接到它时，说明里追加 N 句', () => {
     render(<DeleteOutputDialog target={{ title: '稿一', backlinks: 2 }} busy={false} onOpenChange={vi.fn()} onConfirm={vi.fn()} />);
     const dialog = screen.getByRole('alertdialog');
-    expect(within(dialog).getByText('删除文档「稿一」？')).toBeInTheDocument();
+    expect(within(dialog).getByText('删除主题页「稿一」？')).toBeInTheDocument();
     expect(dialog).toHaveTextContent('删除后无法在应用里恢复。有 2 个页面链接到它，删除后这些链接会失效。');
   });
 
