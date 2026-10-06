@@ -339,6 +339,7 @@ function App() {
               <WorkbenchHomePage
                 onOpenPage={rel => void openWikiPage(rel)}
                 onOpenBook={bookId => void openBookFromSidebar(bookId)}
+                onOpenTopic={rel => void jumpFromHome('home', { page: 'wiki', rel })}
               />
             )}
             {view.page === 'tab' && view.tab === 'questions' && (

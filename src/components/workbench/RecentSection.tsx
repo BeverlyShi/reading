@@ -6,6 +6,7 @@
  * 索引还没对上当前根、或书库还没加载完一次时先不出内容，免得把还没读到的条目当成已删除、先闪一下空态。
  *
  * 样式：灰色托盘 `rounded-2xl bg-muted` 里一张白卡 `rounded-lg`，一行 = 28px 类型色块 + 13px 标题 + 11px 副标题。
+ * 色块颜色不照原型（原型概念用了青色），统一取 app 的类型色：wiki 页走 TYPE_META.tile，资料走格式色。
  */
 
 import { useMemo, type ReactNode } from 'react';
@@ -26,14 +27,14 @@ import { FormatIcon, formatTileClass } from '@/components/topics/topicVisuals';
 /** 首页显示几条 */
 export const RECENT_SHOWN = 8;
 
-/** wiki 页类型 → 色块配色与图标。主题 / 文档 / 概念照原型，其余取就近的类型色 */
-const PAGE_VISUAL: Record<WikiPageType, { tile: string; Icon: LucideIcon }> = {
-  question: { tile: 'bg-primary/10 text-primary', Icon: Folder },
-  output: { tile: 'bg-muted text-foreground/70', Icon: FileText },
-  concept: { tile: 'bg-type-video/12 text-type-video', Icon: Lightbulb },
-  entity: { tile: 'bg-type-video/12 text-type-video', Icon: Boxes },
-  source: { tile: 'bg-type-epub/12 text-type-epub', Icon: ScrollText },
-  excerpt: { tile: 'bg-type-epub/12 text-type-epub', Icon: Quote },
+/** wiki 页类型 → 色块图标；配色取 TYPE_META 的类型色（与各屏色点同一套），资料取格式色 */
+const PAGE_ICON: Record<WikiPageType, LucideIcon> = {
+  question: Folder,
+  output: FileText,
+  concept: Lightbulb,
+  entity: Boxes,
+  source: ScrollText,
+  excerpt: Quote,
 };
 
 export interface RecentItem {
@@ -75,7 +76,8 @@ export function resolveRecent(
     }
     const page = index.byRel.get(entry.key);
     if (!page) continue;
-    const { tile, Icon } = PAGE_VISUAL[page.type];
+    const Icon = PAGE_ICON[page.type];
+    const { tile } = TYPE_META[page.type];
     let subtitle: string;
     if (page.type === 'question') subtitle = `主题 · ${STATUS_LABEL[page.status]}`;
     else if (page.type === 'output') {

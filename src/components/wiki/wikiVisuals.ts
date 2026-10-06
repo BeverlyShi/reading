@@ -42,14 +42,15 @@ export const REVIEW_LABEL: Record<PageReviewState, string> = {
  * 非学习主题页的类型标识（学习主题页的身份由三态承担，不再另出类型点）。
  * 输出页是自己写出来的东西，不是收进来的素材：色点走品牌色、形状换成方块，
  * 与四类知识页一眼分得开（形状差异比第五种颜色可靠，色板也不必再扩）。
+ * `tile` 是同一颜色的图标色块（12% 淡底 + 主色图标，品牌色按淡底 10%），工作台「最近」等处用；类名写全，Tailwind 才扫得到。
  */
-export const TYPE_META: Record<WikiPageType, { label: string; dot: string; square?: boolean }> = {
-  question: { label: '学习主题', dot: 'bg-warning' },
-  source: { label: '内容总结', dot: 'bg-type-epub' },
-  excerpt: { label: '摘录', dot: 'bg-type-epub' },
-  concept: { label: '概念', dot: 'bg-type-article' },
-  entity: { label: '实体', dot: 'bg-type-video' },
-  output: { label: '文档', dot: 'bg-primary', square: true },
+export const TYPE_META: Record<WikiPageType, { label: string; dot: string; tile: string; square?: boolean }> = {
+  question: { label: '学习主题', dot: 'bg-warning', tile: 'bg-warning/12 text-warning' },
+  source: { label: '内容总结', dot: 'bg-type-epub', tile: 'bg-type-epub/12 text-type-epub' },
+  excerpt: { label: '摘录', dot: 'bg-type-epub', tile: 'bg-type-epub/12 text-type-epub' },
+  concept: { label: '概念', dot: 'bg-type-article', tile: 'bg-type-article/12 text-type-article' },
+  entity: { label: '实体', dot: 'bg-type-video', tile: 'bg-type-video/12 text-type-video' },
+  output: { label: '文档', dot: 'bg-primary', tile: 'bg-primary/10 text-primary', square: true },
 };
 
 /** 类型色点的完整类名：四类知识页是圆点，输出页是方块。各屏的色点都从这里取 */

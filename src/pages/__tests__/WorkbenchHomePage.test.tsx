@@ -1,14 +1,18 @@
 /**
- * WorkbenchHomePage.test.tsx — 工作台首页：标题行报研究中主题数、审查提示条、待办占位、「最近」
+ * WorkbenchHomePage.test.tsx — 工作台首页：标题行报待办数与研究中主题数、审查提示条、「最近」
  * （记录现取标题与副标题、跳过已删除、最多 8 条、空态、点击回原处、索引没就绪时不出内容）。
  *
  * 索引用真的 buildWikiIndex 喂内存文件（文档归属、资料未归类都走真实计算），最近记录用真的 localStorage。
+ * 待办栏本身的交互见 components/workbench/__tests__/TodoSection.test.tsx，这里只喂 todoStore 的状态验副标题。
+ * 启动时读 wiki 根与索引（真 store）见 WorkbenchHomePage.startup.test.tsx。
  */
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildWikiIndex, type WikiIndex } from '@/services/wiki/wikiIndex';
 import type { PageReviewState } from '@/services/wiki/reviewEngine';
 import { recordRecent, type RecentEntry } from '@/services/recent/recentStore';
+import type { TodoItem } from '@/services/todos/todoFile';
+import { useTodoStore, __resetTodoStore } from '@/stores/todoStore';
 import type { Book } from '@/types/book';
 import { WorkbenchHomePage } from '../WorkbenchHomePage';
 
@@ -19,11 +23,13 @@ const state = vi.hoisted(() => ({
   reviewStates: new Map<string, PageReviewState>(),
   books: [] as Book[],
   loaded: true,
+  loadRoot: vi.fn(async () => {}),
 }));
 
-vi.mock('@/stores/wikiStore', () => ({
-  useWikiStore: (select: (s: unknown) => unknown) => select({ root: state.root }),
-}));
+vi.mock('@/stores/wikiStore', () => {
+  const store = () => ({ root: state.root, tree: [], loadRoot: state.loadRoot, refreshTree: vi.fn(async () => {}), chooseRoot: vi.fn() });
+  return { useWikiStore: Object.assign((select: (s: unknown) => unknown) => select(store()), { getState: store }) };
+});
 vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndex: () => ({ index: state.index, reviewStates: state.reviewStates }),
   useWikiIndexStore: (select: (s: unknown) => unknown) => select({ index: state.index, indexedRoot: state.indexedRoot }),
@@ -38,14 +44,17 @@ const book = (id: string, format: Book['format'], title: string): Book => ({
   id, filePath: `/${id}`, title, author: '', language: 'zh', format, createdAt: 1, firstOpenedAt: 1,
 });
 
-const handlers = { onOpenPage: vi.fn(), onOpenBook: vi.fn() };
+const handlers = { onOpenPage: vi.fn(), onOpenBook: vi.fn(), onOpenTopic: vi.fn() };
 const renderPage = () => render(<WorkbenchHomePage {...handlers} />);
 const recent = () => within(screen.getByRole('region', { name: '最近' }));
 const record = (...entries: RecentEntry[]) => [...entries].reverse().forEach(entry => recordRecent('/wiki', entry));
 
+const todo = (text: string, done = false): TodoItem => ({ id: text, text, done, link: null, doneDate: null, viaTopic: false, line: 0 });
+
 beforeEach(async () => {
   vi.clearAllMocks();
   localStorage.clear();
+  __resetTodoStore();
   state.root = state.indexedRoot = '/wiki';
   state.loaded = true;
   state.reviewStates = new Map();
@@ -94,11 +103,23 @@ describe('标题行与审查提示条', () => {
   });
 });
 
-describe('待办占位', () => {
-  it('先放空态说明', () => {
+describe('副标题与待办栏', () => {
+  it('待办就绪后报未完成的待办数', () => {
+    useTodoStore.setState({ root: '/wiki', status: 'ready', items: [todo('甲'), todo('乙'), todo('丙', true)] });
     renderPage();
-    const todo = within(screen.getByRole('region', { name: '待办' }));
-    expect(todo.getByText('写下接下来想做的事，回车添加。')).toBeInTheDocument();
+    expect(screen.getByText('2 件待办 · 2 个主题在研究中')).toBeInTheDocument();
+  });
+
+  it('待办还没就绪时只报主题数，待办栏出对应空态', () => {
+    renderPage();
+    expect(screen.getByText('2 个主题在研究中')).toBeInTheDocument();
+    const section = within(screen.getByRole('region', { name: '待办' }));
+    expect(section.getByText('先选择 wiki 目录')).toBeInTheDocument();
+  });
+
+  it('挂载时读一次 wiki 根（启动直接停在首页也有数据）', () => {
+    renderPage();
+    expect(state.loadRoot).toHaveBeenCalledTimes(1);
   });
 });
 
