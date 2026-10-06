@@ -83,9 +83,9 @@ function NoteEmptyState({ disabled, onCreate }: { disabled: boolean; onCreate: (
   return (
     <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-6 py-12 text-center">
       <FileText aria-hidden="true" className="size-6 text-muted-foreground/60" />
-      <p className="text-[13px] text-muted-foreground">这个主题还没有文档</p>
+      <p className="text-[13px] text-muted-foreground">这个主题还没有主题页</p>
       <Button size="sm" disabled={disabled} onClick={onCreate}>
-        <Plus />新建文档
+        <Plus />新建主题页
       </Button>
     </div>
   );
@@ -95,7 +95,7 @@ function NoteEmptyState({ disabled, onCreate }: { disabled: boolean; onCreate: (
 function NoteCreateButton({ disabled, onCreate }: { disabled: boolean; onCreate: () => void }) {
   return (
     <Button variant="ghost" size="sm" disabled={disabled} onClick={onCreate} className="w-full justify-start text-muted-foreground hover:text-primary">
-      <Plus />新建文档
+      <Plus />新建主题页
     </Button>
   );
 }
@@ -225,9 +225,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         if (!migration) return;
         await refreshTree?.();
         await refreshIndex?.();
-        if (migration.outputRel) toast(`已把研究笔记转成文档「${truncateTitle(fileTitleOf(migration.outputRel), 16)}」，在工作台里`);
+        if (migration.outputRel) toast(`已把研究笔记转成主题页「${truncateTitle(fileTitleOf(migration.outputRel), 16)}」，在工作台里`);
       } catch (e) {
-        toast.error(e instanceof Error && e.message ? e.message : '研究笔记转成文档失败，请重新打开主题重试');
+        toast.error(e instanceof Error && e.message ? e.message : '研究笔记转成主题页失败，请重新打开主题重试');
       }
     })();
   }, [displayPage, editable, error, index, loading, page?.type, refreshIndex, refreshTree, rel, root]);
@@ -365,7 +365,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       if (!mounted.current) return;
       workspace.openPeek(outputRel, { focusTitle: true });
       workspace.revealMaterials();
-      const toastId: string | number = toast('已新建文档，挂在这个主题的工作台里', {
+      const toastId: string | number = toast('已新建主题页，挂在这个主题的工作台里', {
         onDismiss: () => forgetCreatedOutputToast(outputRel, toastId),
         onAutoClose: () => forgetCreatedOutputToast(outputRel, toastId),
         action: {
@@ -388,7 +388,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       });
       createdOutputToasts.current.set(outputRel, toastId);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '新建文档失败，请重试');
+      toast.error(e instanceof Error ? e.message : '新建主题页失败，请重试');
     }
   };
 
@@ -410,7 +410,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       await refreshAll();
       toast.success(`已删除「${truncateTitle(target.title, 16)}」`);
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : '删除文档失败，请重试');
+      toast.error(e instanceof Error && e.message ? e.message : '删除主题页失败，请重试');
       if (mounted.current) await refreshAll().catch(() => {});
     } finally {
       if (mounted.current) {

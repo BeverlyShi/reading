@@ -48,7 +48,7 @@ export function TopicFolderVisual({ materials, outputCount }: {
             <path d={FLAP_PATH} className="topic-folder__edge" />
           </svg>
           <span className="topic-folder__meta">
-            <span className="topic-folder__big">{materials.length}</span> 份资料{outputCount > 0 && ` · ${outputCount} 篇文档`}
+            <span className="topic-folder__big">{materials.length}</span> 份资料{outputCount > 0 && ` · ${outputCount} 篇主题页`}
           </span>
         </span>
       </span>

@@ -72,35 +72,66 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
 | 导入流水线 | `indexingService.ts`（编排）、`sentenceExtractor.ts`、`chunkingService.ts`、`embeddingService.ts`、`bookAnalysisService.ts`、`deepParse/chapterExtractor.ts` |
 | 转写 | `transcriptionService.ts`（编排）、`transcriptIndexService.ts`（并入 RAG）、`transcriptReadService.ts`（读侧分块）；`transcriptExtractService.ts`（提炼上画布）**已随老画布删除** |
 | 内容获取 | `bookService.ts`、`parsers/`、`fileService.ts`、`zhihuFetch.ts`、`podcast/`、`contentRawService.ts`、`articleImageService.ts`（正文外链图片本地化，下载走 Rust） |
-| 对外接入 | `mcpBridgeService.ts`（MCP 薄桥的前端执行端）、`search/`（`searchBooks` / `coverageBooks` / `resultRef`，agent 退役时抢救出来的检索取数口）、`chatImportService.ts`（导入编排，MCP `import_article` 的底层）、`extensionImportService.ts`（浏览器扩展导入） |
+| 对外接入 | `mcpBridgeService.ts`（MCP 工具在 app 侧的执行端，语义层在 `@reading/core/tools`）、`search/`（`searchBooks` / `coverageBooks` / `resultRef`，agent 退役时抢救出来的检索取数口）、`chatImportService.ts`（导入编排，MCP `manage_topics(move)` 的底层）、`extensionImportService.ts`（浏览器扩展导入） |
 | 翻译/定位 | `translationService.ts`（翻译 + Key 兼容封装，**仍存活**）、`citationLocator.ts`（引用→句级 CFI，BEV-155；逐字校验门 BEV-304：验真 + 信任分档） |
 | 工具 | `httpClient.ts`、`aiHttp.ts`（AI 请求重试/超时，BEV-298）、`apiKeyStore.ts`（Key 统一存取，BEV-298）、`jsonParse.ts`（LLM JSON 容错）、`env.ts`（isTauri）、`readingStatsService.ts`、`lightweightAiService.ts` |
 
-## MCP 对外工具（`mcpBridgeService.ts`，共 2 件）
+## MCP 对外工具（工具面 V2，共 6 件）
 
-Rust 侧 `mcp_endpoint` 收到薄桥的 `POST /mcp/call` 后只做「校验 token + 转发 + 等回执」，工具真正的
-执行落在这个前端服务里：按工具名分发 → 走 `services/search/` 等取数链路 → 结果 invoke 回 Rust
-（`mcp_tool_result`）写回 HTTP 应答。两条纪律：**取数一律复用既有链路**（不为 MCP 另写一套查询，
-两套迟早漂移）；**出参是给 Claude 看的纯数据**（字段名语义化、单条正文截断、条数有上限，不返回
-app 内部对象）。
+**按 app 的 tab 切，不按数据表切**：一件工具吃掉一条完整工作流，多档/多动作靠参数区分。
 
-| 工具 | 读/写 | 底层 |
+| 工具 | 读/写 | 一句话定位 |
 |---|---|---|
-| `browse_library` | 只读 | 唯一读入口，**三档钻取**：不传参 = 主题总览（每个主题的 `topic_id` / 名称 / 书数 + `uncategorized` 未归类档 + `total_books`）；传 `topic_id` = 该主题书单（`book_id` / 标题 / 作者 / `source_url` / `imported_at` / `status`，特殊值 `uncategorized` 列未归类）；传 `book_id` = **直接读 `content_raw.raw_text`**（转写类回落 `transcript_segments`），HTML 剥成纯文本后按 `offset` / `max_chars`（默认 20000、上限 50000）分页，出参带 `total_chars` / `has_more` / `next_offset`。两个 id 同传时 `book_id` 优先。不走 `paragraph_chunks` 与索引，所以 RAG 断了照样读得到正文 |
-| `import_article` | **写** | 唯一写入口，`chatImportService.importToBookshelf`（先按 `source_url` 查重）。定位收窄为「Claude 自己 fetch 不到的链接 + 要转写的视频/播客」。出参只有 `url` / `title` / `book_id` / `status`（+ 失败时 `error_code` / `reason`）：不再回正文、摘要与主题，要读内容拿 `book_id` 走 `browse_library` 第 3 档；`exists` 一律带上已有那本的 `book_id`；`failed` 的 `reason` 里写清下一步（抓不下来 → 建议用户在 app 内用浏览器插件导入） |
+| `check_feeds` | 只读 | 订阅里的**内容**，三档：不传参 = 更新概览、传 `feed`/`period`/`query` = 条目清单、传 `item` = 读这一篇 |
+| `manage_feeds` | **写** | 订阅的**源**，四动作：`directory`（内置精选目录）/ `list` / `follow` / `unfollow` |
+| `browse_topics` | 只读 | 主题 tab 的唯一读入口，四档：不传参 = 总览（可传 `status` 筛）、`topic` = 主题详情、`query` = 关键词搜索、`book`/`page` = 读正文 |
+| `manage_topics` | **写** | 主题这个**容器**，五动作：`create` / `rename`（级联改反链）/ `set_status` / `delete`（资料退回未归类）/ `move`（**唯一的收录入口**，接手原 `import_article`） |
+| `edit_page` | **写** | 页面的正文与页头，六动作：`create` / `edit`（精确替换，默认选择）/ `append` / `replace` / `set_meta` / `delete` |
+| `get_relation_map` | 只读 | 地图 tab 的唯一读入口，两档：不传 `center` = 整库概览（计数 / 枢纽前十 / 冲突边）、传了 = 最多两跳的邻域子图 |
 
-**工具收敛到 2 件**（2026-09-02，4 → 2）：`search_library` / `read_source_context` **从对外清单下架，
-但代码不删**——它们建在索引产物上，而 RAG 写侧已断，新书搜出来一片空。`core/tools/searchLibrary.ts`、
-`readSourceContext.ts`、它们的取数口（`searchBooks` / `findChunk` / `listChapterChunks` /
-`listIndexStatus`）与单测全部留在原地，两处实现文件顶部有下架注释；恢复 RAG 后加回 `defs.ts` 的定义
-与两侧分发各一行即可重新上架。同批 `import_article` 删掉 `topic_hint` 入参。
+**分层**：工具的语义层全在 `packages/core/src/tools/`（一件一文件），**纯函数、取数与写入一律走
+`McpToolDeps` 注入**，两个宿主共用同一份实现。app 侧 `mcpBridgeService.ts` 只做三件事：生产 Tauri
+链路的依赖、实现写入动作、把结果 invoke 回 Rust（`mcp_tool_result`）写回 HTTP 应答；无头侧
+`packages/mcp/src/server.ts` 用 `createNodeToolDeps` 直开用户的 SQLite（WAL，与 app 同开也安全）。
+两条纪律不变：**取数复用既有链路**（不为 MCP 另写一套查询）、**出参是给 Claude 看的纯数据**
+（字段名语义化、正文截断、条数有上限，不返回 app 内部对象）。
 
-**`read_excerpts` 已删除**（2026-09-02，工具数 5 → 4）：它读的是画布写作卡片，画布整条线冻结退役后
-这件工具是死重，连同 `core/tools/readExcerpts.ts`、`McpToolDeps` 的 `listProjects` / `loadCardDocs`
-两个取数口与无头侧的实现一并删掉（`projects` / `canvas_cards` 表原样保留，不写迁移）。
+**分发规则**（`server.ts` 的 `execute`）：
 
-**随老画布退役的三件写入工具**（2026-08-23 删除，工具数 7 → 4）：往画布写内容的那三件随岛/簇/节点
-模型一起下线。用户侧的安装说明见 `docs/mcp桥安装指南.md`。
+- **读三件先探 app**（`isAppRunning`）：开着就整件转发过去——那侧的依赖带着「让调度器拉一遍」
+  「现抓全文」「读 wiki 页面」这些 app 独有的能力，答案更全；没开才在本进程里直读 SQLite。
+  本地这一档是**降级路径，不是错误**，工具自己在返回里注明降了什么。
+- **`get_relation_map` 不降级**：页面之间的关系存在 wiki 文件里，无头侧根本读不到，半张图比没有
+  更误导，本地档直接回 `RELATION_MAP_APP_REQUIRED` 那句话让用户开 app。
+- **写三件只在 app**：`manage_feeds` / `manage_topics` / `edit_page` 一律经 `appBridge` 转发
+  （端口 17872–17876 + `X-Import-Token`，同浏览器插件）。app 没开时的话术点明「读三件照常可用」。
+  等待窗口 `manage_topics` 320 秒（它接了导入，要抓取解析转写），其余 130 秒。
+
+**主题的真源是 wiki 主题文件**（`questions/` 下的 question 页），归属 = 页头 `book_ids` 并上正文
+`[[book:…]]` 引用，所以一份资料可以同时属于多个主题。`topics` 表 + `books.topic_id` 只是主题书架
+合并前的旧分组：写入时按**名字**对齐顺手同步一份，读的时候一律不看表——只有 app 没开的降级路径才
+拿它兜底列主题，并在 `data_note` 里说清「可能与 app 里的主题不一致」。
+
+**`edit_page` 的校验全在 core**（纯函数、可单测），拒绝就不落盘：正文里不许有 `---` 页头块、
+`[[链接]]` 必须指向存在的页（悬空给候选）、行尾块 id 一个都不能少、精确替换必须唯一命中、标题全库
+唯一、建已有的页拒绝；能写四种（主题页 / 总结页 / 概念页 / 实体页），**摘录只读**（阅读器生成、带块
+id 与位置角标），**主题文件没有正文**。页头不让模型手写 YAML，一律结构化传参后由
+`serializeWikiMeta` 序列化。app 侧只负责落盘（复用既有建页与写盘链路，`attribution` 参数让 MCP
+写入跳过 `markUserEdit`）。
+
+**撞写防护**：页面落盘后除了刷单页索引，还调 `wikiStore.noteExternalWrite(rel)` 做进程内广播；
+正开着这一页的编辑器（`useWikiDocument`）没有未保存改动就自动重载磁盘版本，脏了就挂提示条并暂停
+自动保存，由用户选「载入磁盘版本」还是「保留我的改动」。
+
+**工具清单的唯一来源是 `packages/core/src/tools/defs.ts`**：name / description / inputSchema 三样写在
+同一处（description 就是发给模型的提示词）。`.mcpb` 薄桥（`mcpb-bridge/`）是独立打包的纯 JS 包、
+只做转发，它那份 `tool-defs.generated.js` 由 `pnpm gen:mcp-defs` 从 defs.ts 派生，
+`tests/mcpToolDefs.test.ts` 钉死两边一致。用户侧安装说明见 `docs/mcp桥安装指南.md`。
+
+**已下架的工具**（代码留着，不删）：`browse_library` 由 `browse_topics` 取代；`import_article` 整件
+退役，导入链路由 `manage_topics(move)` 在 core 里接手；`search_library` / `read_source_context`
+建在索引产物上，RAG 写侧已断，等 RAG 恢复后加回 `defs.ts` 与两侧分发各一行即可重新上架。
+更早的历史：`read_excerpts`（2026-09-02 删）与往画布写内容的三件（2026-08-23 删）随画布线退役。
 
 ## 约束
 

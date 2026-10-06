@@ -15,7 +15,8 @@ vi.mock('../../src/services/db', () => ({
 }));
 
 import {
-  buildListItemsQuery, buildUpdateFeedSql, toFeed, toFeedItem,
+  buildListItemsQuery, buildSearchItemsQuery, buildUpdateFeedSql, toFeed, toFeedItem,
+  countItemsByFeed, countUpdatesByFeed, findItemsByIdPrefix,
   listFeeds, listDueFeeds, insertFeed, updateFeed, deleteFeed,
   insertItemsIgnore, listItems, setItemStatus, updateItemContent, markFeedSeen, markSaved, unmarkSaved,
   countUnseenSince, archiveOlderThan,
@@ -89,6 +90,24 @@ describe('buildListItemsQuery', () => {
       ' ORDER BY COALESCE(published_at, fetched_at) DESC LIMIT ?',
     );
     expect(params).toEqual(['f1', 'unseen', 'seen', 100, 20]);
+  });
+});
+
+describe('buildSearchItemsQuery（MCP 的 check_feeds 第 2 档）', () => {
+  it('时间窗按「发布时间，没有就用到达时间」比，两端都含', () => {
+    const { sql, params } = buildSearchItemsQuery({ feedId: 'f1', since: 100, until: 200, limit: 30 });
+    expect(sql).toBe(
+      'SELECT * FROM feed_items WHERE feed_id = ?' +
+      ' AND COALESCE(published_at, fetched_at) >= ? AND COALESCE(published_at, fetched_at) <= ?' +
+      ' ORDER BY COALESCE(published_at, fetched_at) DESC LIMIT ?',
+    );
+    expect(params).toEqual(['f1', 100, 200, 30]);
+  });
+
+  it('关键词搜标题与摘要，LIKE 的通配符先转义（一个 % 就能把过滤废掉）', () => {
+    const { sql, params } = buildSearchItemsQuery({ query: '100% Harness' });
+    expect(sql).toContain("lower(title) LIKE ? ESCAPE '\\'");
+    expect(params).toEqual(['%100\\% harness%', '%100\\% harness%']);
   });
 });
 
@@ -196,6 +215,24 @@ describe('feed_items 读写', () => {
     const list = await listItems({ feedId: 'f1' });
     expect(dbSelect.mock.calls[0][1]).toEqual(['f1']);
     expect(list[0].feedId).toBe('f1');
+  });
+
+  it('findItemsByIdPrefix：短 ID 用 substr 比，不经 LIKE 的通配符', async () => {
+    dbSelect.mockResolvedValue([ITEM_ROW]);
+    await findItemsByIdPrefix('abc12345');
+    expect(dbSelect.mock.calls[0][0]).toContain('substr(id, 1, ?) = ?');
+    expect(dbSelect.mock.calls[0][1]).toEqual([8, 'abc12345']);
+    expect(await findItemsByIdPrefix('')).toEqual([]);
+  });
+
+  it('countUpdatesByFeed / countItemsByFeed：一条聚合扫完，不把条目流拉回内存', async () => {
+    dbSelect.mockResolvedValue([{ feed_id: 'f1', unseen: 2, today: 1 }]);
+    expect(await countUpdatesByFeed(900, 1900)).toEqual([{ feedId: 'f1', unseen: 2, today: 1 }]);
+    expect(dbSelect.mock.calls[0][0]).toContain('COALESCE(published_at, fetched_at) BETWEEN ? AND ?');
+    expect(dbSelect.mock.calls[0][1]).toEqual([900, 1900]);
+
+    dbSelect.mockResolvedValue([{ total: 12, saved: 3 }]);
+    expect(await countItemsByFeed('f1')).toEqual({ total: 12, saved: 3 });
   });
 
   it('setItemStatus / markSaved：收录时状态与去向一次写完', async () => {

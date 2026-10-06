@@ -139,6 +139,62 @@ export function buildListItemsQuery(opts: ListItemsOptions = {}): { sql: string;
   return { sql, params };
 }
 
+export interface SearchItemsOptions {
+  feedId?: string;
+  statuses?: FeedItemStatus[];
+  /** 时间窗，两端都含，按「发布时间，没有就用到达时间」比（与排序同一把尺子）。 */
+  since?: number;
+  until?: number;
+  /** 关键词：标题与摘要的子串，大小写不敏感。 */
+  query?: string;
+  limit?: number;
+}
+
+/** LIKE 的通配符来自外部输入，先转义再拼，否则一个 % 就把过滤条件整个废掉。 */
+function likeParam(keyword: string): string {
+  return `%${keyword.toLowerCase().replace(/[\\%_]/g, ch => `\\${ch}`)}%`;
+}
+
+/**
+ * 带时间窗与关键词的条目查询（MCP 的 check_feeds 第 2 档）。与 buildListItemsQuery 的差别
+ * 只在筛选条件：那一个是收件箱 UI 的「最近一批」（按到达时间），这一个是按**发布时间**回看，
+ * 口径与 packages/core/src/node/deps.ts 的 listFeedItemsFromDb 逐条对齐（两个宿主必须同序同筛）。
+ */
+export function buildSearchItemsQuery(opts: SearchItemsOptions = {}): { sql: string; params: unknown[] } {
+  const where: string[] = [];
+  const params: unknown[] = [];
+
+  if (opts.feedId) {
+    where.push('feed_id = ?');
+    params.push(opts.feedId);
+  }
+  if (opts.statuses?.length) {
+    where.push(`status IN (${opts.statuses.map(() => '?').join(', ')})`);
+    params.push(...opts.statuses);
+  }
+  if (opts.since != null) {
+    where.push('COALESCE(published_at, fetched_at) >= ?');
+    params.push(opts.since);
+  }
+  if (opts.until != null) {
+    where.push('COALESCE(published_at, fetched_at) <= ?');
+    params.push(opts.until);
+  }
+  if (opts.query) {
+    where.push("(lower(title) LIKE ? ESCAPE '\\' OR lower(COALESCE(summary, '')) LIKE ? ESCAPE '\\')");
+    params.push(likeParam(opts.query), likeParam(opts.query));
+  }
+
+  let sql = 'SELECT * FROM feed_items';
+  if (where.length) sql += ` WHERE ${where.join(' AND ')}`;
+  sql += ' ORDER BY COALESCE(published_at, fetched_at) DESC';
+  if (opts.limit != null) {
+    sql += ' LIMIT ?';
+    params.push(opts.limit);
+  }
+  return { sql, params };
+}
+
 /** 按 patch 里出现的键拼 UPDATE；一个键都没有则返回 null（调用方直接跳过写库）。 */
 export function buildUpdateFeedSql(id: string, patch: FeedPatch): { sql: string; params: unknown[] } | null {
   const sets: string[] = [];
@@ -279,6 +335,59 @@ export async function listItems(opts: ListItemsOptions = {}): Promise<FeedItem[]
   const { sql, params } = buildListItemsQuery(opts);
   const rows = await db.select<FeedItemRow[]>(sql, params);
   return rows.map(toFeedItem);
+}
+
+export async function searchItems(opts: SearchItemsOptions = {}): Promise<FeedItem[]> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const { sql, params } = buildSearchItemsQuery(opts);
+  const rows = await db.select<FeedItemRow[]>(sql, params);
+  return rows.map(toFeedItem);
+}
+
+/** 按 id 前缀找条目（MCP 的条目短 ID 解析）：substr 比 LIKE 省一层通配符转义。 */
+export async function findItemsByIdPrefix(prefix: string): Promise<FeedItem[]> {
+  if (!isTauri() || !prefix) return [];
+  const db = await getDb();
+  const rows = await db.select<FeedItemRow[]>(
+    'SELECT * FROM feed_items WHERE substr(id, 1, ?) = ?',
+    [prefix.length, prefix],
+  );
+  return rows.map(toFeedItem);
+}
+
+/**
+ * 每个源的未看数与今天的条数（MCP 的更新概览）：一条聚合扫完，不把条目流拉回内存数。
+ * 「今天」按发布时间（没有就用到达时间）落在 [todayStart, todayEnd] 里算，与
+ * buildSearchItemsQuery 的 since / until 同一口径——概览的数按 period=today 查出来对得上。
+ */
+export async function countUpdatesByFeed(
+  todayStart: number,
+  todayEnd: number,
+): Promise<Array<{ feedId: string; unseen: number; today: number }>> {
+  if (!isTauri()) return [];
+  const db = await getDb();
+  const rows = await db.select<Array<{ feed_id: string; unseen: number; today: number }>>(
+    `SELECT feed_id,
+            SUM(CASE WHEN status = 'unseen' THEN 1 ELSE 0 END) AS unseen,
+            SUM(CASE WHEN COALESCE(published_at, fetched_at) BETWEEN ? AND ? THEN 1 ELSE 0 END) AS today
+     FROM feed_items GROUP BY feed_id`,
+    [todayStart, todayEnd],
+  );
+  return rows.map(row => ({ feedId: row.feed_id, unseen: row.unseen, today: row.today }));
+}
+
+/** 一个源下有多少条、其中多少条已收录（取关前要说清删几条、保留几份资料）。 */
+export async function countItemsByFeed(feedId: string): Promise<{ total: number; saved: number }> {
+  if (!isTauri()) return { total: 0, saved: 0 };
+  const db = await getDb();
+  const rows = await db.select<Array<{ total: number; saved: number }>>(
+    `SELECT COUNT(*) AS total,
+            SUM(CASE WHEN saved_book_id IS NOT NULL THEN 1 ELSE 0 END) AS saved
+     FROM feed_items WHERE feed_id = ?`,
+    [feedId],
+  );
+  return { total: rows[0]?.total ?? 0, saved: rows[0]?.saved ?? 0 };
 }
 
 export async function setItemStatus(itemId: string, status: FeedItemStatus): Promise<void> {

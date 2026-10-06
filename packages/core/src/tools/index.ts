@@ -7,9 +7,25 @@
 export * from './types.js';
 export * from './defs.js';
 export * from './args.js';
+export * from './pending.js';
+export * from './fuzzy.js';
+export { pickNamed, firstSentence, localMinute, type CandidateFacts, type PickSpec } from './pickNamed.js';
+export * from './format.js';
+export * from './truncate.js';
+export * from './plainText.js';
 export * from './matchBooks.js';
 export * from './indexState.js';
 export { hitToSearchResult, type SearchHitLike, type McpSearchResultWithBook } from './hitToSearchResult.js';
 export { browseLibrary } from './browseLibrary.js';
+export { browseTopics, bookShortId, parseTerms, matchText, wikiBody, stripBlockIds } from './browseTopics.js';
+export { checkFeeds, parsePeriod, feedItemShortId, type PeriodRange } from './checkFeeds.js';
+export { manageFeeds } from './manageFeeds.js';
+export { manageTopics } from './manageTopics.js';
+export {
+  editPage, splitPage, wikiLinks, blockIdsOf, hasFrontmatterBlock, countOccurrences,
+} from './editPage.js';
+export {
+  getRelationMap, describeRelation, hopsArg, RELATION_MAP_APP_REQUIRED,
+} from './getRelationMap.js';
 export { searchLibrary } from './searchLibrary.js';
 export { readSourceContext } from './readSourceContext.js';
