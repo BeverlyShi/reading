@@ -31,6 +31,9 @@ case "$ROOT" in
     ;;
 esac
 
+# 共享 Rust 编译缓存配置缺失时补回，免得 _preview 冷编译
+bash "$ROOT/scripts/ensure-cargo-cache.sh" "$ROOT"
+
 WT_DIR="$ROOT/.claude/worktrees/_preview"
 
 # 固定的预览 worktree：detached HEAD，不占用任何分支

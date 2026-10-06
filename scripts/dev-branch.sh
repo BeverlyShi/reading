@@ -5,7 +5,8 @@
 #   例：pnpm dev:branch canvas-dev
 #
 # 共享 Rust 编译缓存由仓库根 .cargo/config.toml 自动生效（worktree 嵌套在主仓库下，
-# cargo 向上查找命中），所以这里不用再管 target 目录，首次启动即吃现成缓存。
+# cargo 向上查找命中），缺失时由 ensure-cargo-cache.sh 自动补回，所以这里不用再管
+# target 目录，首次启动即吃现成缓存。
 set -euo pipefail
 
 BRANCH="${1:-}"
@@ -17,6 +18,9 @@ fi
 # 主仓库根 = 本脚本所在目录的上一级
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+
+# 共享 Rust 编译缓存配置缺失时补回（从 worktree 内执行时脚本自会落到主仓库根）
+bash "$ROOT/scripts/ensure-cargo-cache.sh" "$ROOT"
 
 # worktree 目录名：分支名里的 / 换成 -，统一放到 .claude/worktrees/ 下
 SAFE="${BRANCH//\//-}"
