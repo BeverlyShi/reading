@@ -32,7 +32,8 @@ import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
 import { Input } from '@/components/ui/input';
 import '@/components/topics/topicHome.css';
 import {
-  CHIP, CHIP_BRAND, CHIP_LINK, DOC_H1, DOC_META, DocCardFrame, docTitle, KnowledgeBacklinks, SharedKnowledgeBanner,
+  CHIP, CHIP_BRAND, CHIP_LINK, DOC_H1, DOC_META, DocCardFrame, docTitle, ExternalWriteBar, KnowledgeBacklinks,
+  SharedKnowledgeBanner,
 } from './DocCard';
 import { OutputCitations } from './OutputCitations';
 import type { OpenBook, OpenPeek } from './peekContext';
@@ -244,7 +245,7 @@ export function WikiDocCard({
             <h1 className={DOC_H1}>
               <Input
                 ref={titleRef}
-                aria-label="文档标题"
+                aria-label="主题页标题"
                 value={titleDraft ?? page.title}
                 placeholder={UNTITLED_OUTPUT}
                 disabled={titleBusy}
@@ -266,7 +267,7 @@ export function WikiDocCard({
                 <BookOpen aria-hidden="true" className="size-[11px]" /><span>看原文</span>
               </button>
             )}
-            {page.type === 'output' && <span className={CHIP_BRAND}>文档</span>}
+            {page.type === 'output' && <span className={CHIP_BRAND}>主题页</span>}
             {page.type === 'output' && fromTopic && outputTopicRels(page, index).includes(fromTopic.rel) && (
               <button type="button" title={fromTopic.title} onClick={fromTopic.onOpen} className={CHIP_LINK}>
                 <Pin aria-hidden="true" className="size-[11px]" />
@@ -295,6 +296,12 @@ export function WikiDocCard({
             <div className="text-[13px] text-danger">读取失败</div>
           ) : (
             <>
+              {doc.externalChange && (
+                <ExternalWriteBar
+                  onLoadDisk={doc.loadExternalVersion}
+                  onKeepMine={doc.keepLocalVersion}
+                />
+              )}
               {dirty && (
                 <ReviewDirtyBar
                   count={review.changes.length}

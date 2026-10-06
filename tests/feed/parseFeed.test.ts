@@ -95,6 +95,44 @@ describe('parseFeed · 容错', () => {
   });
 });
 
+describe('parseFeed · HTML 实体', () => {
+  it('Atom 的 type="html" CDATA 标题里的实体被解码，feed 级标题也一样', () => {
+    const feed = parseFeed(`<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title type="html"><![CDATA[The Verge&#8217;s feed]]></title>
+  <id>urn:verge</id>
+  <updated>2026-09-09T09:15:00Z</updated>
+  <entry>
+    <title type="html"><![CDATA[The Verge&#8217;s guide]]></title>
+    <id>urn:verge:1</id>
+    <link rel="alternate" href="https://verge.example.com/1"/>
+    <updated>2026-09-09T09:15:00Z</updated>
+  </entry>
+</feed>`);
+    expect(feed.title).toBe('The Verge’s feed');
+    expect(feed.items[0].title).toBe('The Verge’s guide');
+  });
+
+  it('RSS 双重转义的标题、摘要与 feed 级标题都解到底', () => {
+    const feed = parseFeed(`<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Bob&amp;#8217;s blog</title>
+    <link>https://bob.example.com</link>
+    <description>x</description>
+    <item>
+      <title>A&amp;#8217;s</title>
+      <link>https://bob.example.com/1</link>
+      <description>D&amp;#8217;s</description>
+    </item>
+  </channel>
+</rss>`);
+    expect(feed.title).toBe('Bob’s blog');
+    expect(feed.items[0].title).toBe('A’s');
+    expect(feed.items[0].summary).toBe('D’s');
+  });
+});
+
 describe('link 归一化', () => {
   it('去 utm_* / 去 hash / 去尾斜杠后，同一篇文章算同一条', () => {
     const canonical = 'https://a.example.com/posts/1';

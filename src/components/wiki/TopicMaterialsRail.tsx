@@ -438,7 +438,7 @@ export function TopicMaterialsRail({
         {hasActions && (
           <DropdownMenu>
             <DropdownMenuTrigger
-              aria-label={`文档操作：${output.title}`}
+              aria-label={`主题页操作：${output.title}`}
               title="更多"
               className={cn(ROW_ACTION, 'absolute top-1/2 right-1 -translate-y-1/2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100')}
             >
@@ -482,7 +482,7 @@ export function TopicMaterialsRail({
       <TreeGroup icon={<PenLine aria-hidden="true" className="size-[13px] shrink-0" />} label="工作台" className="mt-0" />
       {/* 工作台 = 用户自己建的文档；主题本身是容器，不占一行 */}
       {outputs.map(renderOutput)}
-      <TreeNode add disabled={!onNewOutput} icon={<Plus aria-hidden="true" className="size-[15px] shrink-0" />} label="新建文档" onClick={onNewOutput} />
+      <TreeNode add disabled={!onNewOutput} icon={<Plus aria-hidden="true" className="size-[15px] shrink-0" />} label="新建主题页" onClick={onNewOutput} />
 
       <TreeGroup
         data-materials-group=""

@@ -1,0 +1,470 @@
+/**
+ * edit_page：页面正文与页头的六个动作（建页 / 精确替换 / 追加 / 整页重写 / 改页头 / 删页）。
+ *
+ * 覆盖：六动作各走一次；每条硬校验各一例（正文写页头、悬空链接给候选、块 id 丢失指出是哪一个、
+ * old_text 零命中与多命中、总结页与概念页已存在、标题全库唯一、摘录只读、主题文件没有正文）；
+ * 三种 warning（提到已有页却没加链接、总结页没链到概念实体、新建概念页有近似标题）；
+ * set_meta 的三条路（概念页挂原文、主题页改归属走定点改写、关系数组里的名字必须存在）；
+ * 重名定位（同名不同类型靠 kind 限定、同名同类型列所属与关联并认路径、无关联列修改时间与第一句）；
+ * delete 报出哪几页的链接会悬空。写入一律走桩，断言的是**发给 app 的落盘参数与回给模型的话**。
+ */
+
+import { describe, it, expect, vi } from 'vitest';
+
+import { editPage } from '../editPage.js';
+import type { McpToolDeps } from '../types.js';
+import { book, deps, wikiPage } from './stubs.js';
+
+const books = [
+  book({ id: 'b3f2a1cafe', title: 'Writing effective tools', format: 'article' }),
+  book({ id: 'b9c11beef0', title: '另一篇原文', format: 'article' }),
+];
+
+const pages = [
+  wikiPage({ rel: 'questions/Harness.md', type: 'question', status: '未解答' }),
+  wikiPage({ rel: 'sources/Writing effective tools.md', type: 'source', bookId: 'b3f2a1cafe' }),
+  wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'concept', bookIds: ['b3f2a1cafe'] }),
+  wikiPage({ rel: 'entities/Anthropic.md', type: 'entity', bookIds: ['b3f2a1cafe'] }),
+  wikiPage({ rel: '输出/评测记录.md', type: 'output', relations: {
+    parent: ['Harness'], children: [], related: [], dependsOn: [], conflictsWith: [],
+  } }),
+  wikiPage({ rel: 'excerpts/Writing effective tools 摘录.md', type: 'excerpt', bookId: 'b3f2a1cafe' }),
+];
+
+const HEAD = '---\ncreated_at: 2026-09-01\nbook_id: b3f2a1cafe\nrelations:\n  parent: []\n---\n';
+
+/** 总结页：两段都带行尾块 id，正文里提到了概念页的标题但没加 [[ ]] */
+const SOURCE_TEXT = `${HEAD}\n工具描述即提示词是这篇文章的主张。 ^ab12cd\n\n写工具要像写提示词一样打磨。 ^ef34gh\n`;
+
+const TEXTS: Record<string, string> = {
+  'sources/Writing effective tools.md': SOURCE_TEXT,
+  'concepts/工具描述即提示词.md': '---\ncreated_at: 2026-09-01\nbook_ids:\n  - b3f2a1cafe\n---\n\n把工具描述当提示词打磨。\n',
+  'entities/Anthropic.md': '---\ncreated_at: 2026-09-01\nbook_ids:\n  - b3f2a1cafe\n---\n\n做 Claude 的公司。\n',
+  '输出/评测记录.md': '---\nrelations:\n  parent:\n    - Harness\n---\n\n评测跑了三轮。\n',
+  'excerpts/Writing effective tools 摘录.md': `${HEAD}\n摘的一段。 ^zz99yy\n`,
+};
+
+/** 一套会真的记账的写入桩：写完的内容回到 readWikiPage，回执读的就是「磁盘上那一份」 */
+function writing(patch: Partial<McpToolDeps> = {}) {
+  const disk = { ...TEXTS };
+  const createWikiPage = vi.fn(async (input: { kind: string; title?: string; body: string }) => {
+    const dir = { output: '输出', source: 'sources', concept: 'concepts', entity: 'entities' }[input.kind] ?? '';
+    const title = input.title ?? 'Writing effective tools';
+    const rel = `${dir}/${title}.md`;
+    disk[rel] = `---\ncreated_at: 2026-09-02\n---\n\n${input.body}\n`;
+    return { rel, title };
+  });
+  const writeWikiPage = vi.fn(async (rel: string, content: string) => { disk[rel] = content; });
+  const writeWikiMeta = vi.fn(async () => {});
+  const deleteWikiPage = vi.fn(async (rel: string) => {
+    delete disk[rel];
+    return { affected: ['Writing effective tools', '评测记录'] };
+  });
+  const setOutputParent = vi.fn(async () => {});
+  const all = deps({
+    listBooks: async () => books,
+    listWikiPages: async () => pages,
+    readWikiPage: async rel => disk[rel] ?? '',
+    createWikiPage,
+    writeWikiPage,
+    writeWikiMeta,
+    deleteWikiPage,
+    setOutputParent,
+    ...patch,
+  });
+  return { deps: all, disk, createWikiPage, writeWikiPage, writeWikiMeta, deleteWikiPage, setOutputParent };
+}
+
+type Receipt = {
+  action: string;
+  page: string;
+  kind: string;
+  path: string;
+  frontmatter: string;
+  committed: boolean;
+  warnings?: string[];
+  affected_pages?: string[];
+  note: string;
+};
+
+describe('入口', () => {
+  it('action 认不出来就把六个都列出来，并点名默认用 edit', async () => {
+    const { deps: d } = writing();
+    await expect(editPage({}, d)).rejects.toThrow(/create \/ edit \/ append \/ replace \/ set_meta \/ delete/);
+    await expect(editPage({}, d)).rejects.toThrow(/改一句正文就用 edit/);
+    await expect(editPage({ action: '改一下' }, d)).rejects.toThrow(/认不出来/);
+  });
+
+  it('无头侧误接（app 独有的依赖缺席）时说清要 app 在跑，不按「app 没开」降级', async () => {
+    await expect(editPage({ action: 'edit', page: 'X' }, deps())).rejects.toThrow(/要由 Reading app 执行/);
+  });
+});
+
+describe('create', () => {
+  it('总结页：book 传短 ID，标题自动用原文标题，落盘参数只带 bookId 与正文', async () => {
+    const { deps: d, createWikiPage } = writing();
+    const result = await editPage({
+      action: 'create', kind: '总结页', book: 'b_b9c11b', body: '这篇讲怎么给 agent 写工具。',
+    }, d) as Receipt;
+
+    expect(createWikiPage).toHaveBeenCalledWith({
+      kind: 'source', bookId: 'b9c11beef0', body: '这篇讲怎么给 agent 写工具。',
+    });
+    expect(result).toMatchObject({ action: 'create', kind: '总结页', committed: true });
+    expect(result.frontmatter).toContain('created_at');
+    expect(result.note).toContain('已提交');
+  });
+
+  it('总结页已经有了 → 拒绝并指路 edit / append，不做隐式合并', async () => {
+    const { deps: d, createWikiPage } = writing();
+    await expect(editPage({
+      action: 'create', kind: '总结页', book: 'Writing effective tools', body: '再写一份',
+    }, d)).rejects.toThrow(/已经有总结页「Writing effective tools」了[\s\S]*edit[\s\S]*append/);
+    expect(createWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('概念页已经有了 → 拒绝，并说多挂一份原文该用 set_meta', async () => {
+    const { deps: d } = writing();
+    await expect(editPage({
+      action: 'create', kind: '概念页', title: '工具描述即提示词', books: ['b_b3f2a1'], body: '正文',
+    }, d)).rejects.toThrow(/已经有概念页[\s\S]*set_meta/);
+  });
+
+  it('主题页：topic 模糊匹配到那个主题，标题与归属一起交给 app', async () => {
+    const { deps: d, createWikiPage } = writing();
+    const result = await editPage({
+      action: 'create', kind: '主题页', title: '设计原则', topic: 'harness', body: '# 设计原则\n\n先读再写。',
+    }, d) as Receipt;
+
+    expect(createWikiPage).toHaveBeenCalledWith({
+      kind: 'output', title: '设计原则', topic: 'Harness', body: '# 设计原则\n\n先读再写。',
+    });
+    expect(result.kind).toBe('主题页');
+  });
+
+  it('主题不存在 → 给候选，不自动建', async () => {
+    const { deps: d, createWikiPage } = writing();
+    await expect(editPage({
+      action: 'create', kind: '主题页', title: '设计原则', topic: 'Harnes 设计', body: '正文',
+    }, d)).rejects.toThrow(/主题[\s\S]*Harness/);
+    expect(createWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('标题被别的类型占了也拒：页面标题全库唯一', async () => {
+    const { deps: d } = writing();
+    await expect(editPage({
+      action: 'create', kind: '主题页', title: 'Anthropic', topic: 'Harness', body: '正文',
+    }, d)).rejects.toThrow(/已经有一张叫「Anthropic」的实体页了，页面标题全库唯一/);
+  });
+
+  it('非法字符、保留名、过长的标题都拒', async () => {
+    const { deps: d } = writing();
+    const base = { action: 'create', kind: '概念页', books: ['b_b3f2a1'], body: '正文' };
+    await expect(editPage({ ...base, title: 'a/b' }, d)).rejects.toThrow(/不合法/);
+    await expect(editPage({ ...base, title: 'CLAUDE' }, d)).rejects.toThrow(/规范文件/);
+    await expect(editPage({ ...base, title: '长'.repeat(81) }, d)).rejects.toThrow(/最多 80 个字/);
+  });
+
+  it('概念页要挂在原文上：books 一份都没给就拒', async () => {
+    const { deps: d } = writing();
+    await expect(editPage({
+      action: 'create', kind: '概念页', title: '上下文工程', body: '正文',
+    }, d)).rejects.toThrow(/books 至少给一份资料/);
+  });
+
+  it('摘录与主题各有各的拒绝话术', async () => {
+    const { deps: d } = writing();
+    await expect(editPage({ action: 'create', kind: '摘录', body: '正文' }, d))
+      .rejects.toThrow(/摘录页只读/);
+    await expect(editPage({ action: 'create', kind: '主题', body: '正文' }, d))
+      .rejects.toThrow(/主题没有正文[\s\S]*manage_topics/);
+  });
+
+  it('新建概念页时有近似标题 → warnings 提醒先问用户要不要并过去（不阻断）', async () => {
+    const { deps: d } = writing();
+    const result = await editPage({
+      action: 'create', kind: '概念页', title: '工具描述', books: ['b_b3f2a1'], body: '正文',
+    }, d) as Receipt;
+    expect(result.warnings?.join('')).toMatch(/名字相近的概念页：工具描述即提示词/);
+  });
+});
+
+describe('硬校验：正文的三条底线', () => {
+  it('正文里写了 `---` 页头块 → 拒绝，并指路 set_meta', async () => {
+    const { deps: d, writeWikiPage } = writing();
+    await expect(editPage({
+      action: 'append',
+      page: '工具描述即提示词',
+      body: '---\nbook_ids:\n  - b9c11beef0\n---\n\n新的一段',
+    }, d)).rejects.toThrow(/不能写 `---` 页头块[\s\S]*set_meta/);
+    expect(writeWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('分割线不算页头：`---` 夹在段落之间照写不误', async () => {
+    const { deps: d, writeWikiPage } = writing();
+    await editPage({ action: 'append', page: 'Anthropic', body: '一段\n\n---\n\n另一段' }, d);
+    expect(writeWikiPage.mock.calls[0][1]).toContain('---\n\n另一段');
+  });
+
+  it('链到不存在的页 → 拒绝并给最接近的候选', async () => {
+    const { deps: d, writeWikiPage } = writing();
+    await expect(editPage({
+      action: 'append', page: 'Anthropic', body: '见 [[工具描述即提示]]。',
+    }, d)).rejects.toThrow(/不存在的页面「工具描述即提示」[\s\S]*工具描述即提示词/);
+    expect(writeWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('代码块里的 [[…]] 与 [[book:…]] 都不当页面链接', async () => {
+    const { deps: d, writeWikiPage } = writing();
+    await editPage({
+      action: 'append',
+      page: 'Anthropic',
+      body: '```\n[[不存在的页]]\n```\n\n出处见 [[book:b3f2a1cafe]]。',
+    }, d);
+    expect(writeWikiPage).toHaveBeenCalled();
+  });
+
+  it('edit 丢了行尾块 id → 拒绝并指出少了哪一个', async () => {
+    const { deps: d, writeWikiPage } = writing();
+    await expect(editPage({
+      action: 'edit',
+      page: 'Writing effective tools',
+      old_text: '工具描述即提示词是这篇文章的主张。 ^ab12cd',
+      new_text: '工具描述即提示词是这篇文章的主张。',
+    }, d)).rejects.toThrow(/少了 1 个行尾块 id：\^ab12cd/);
+    expect(writeWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('replace 整页重写同样不许丢块 id', async () => {
+    const { deps: d } = writing();
+    await expect(editPage({
+      action: 'replace', page: 'Writing effective tools', body: '重写过的一整页。',
+    }, d)).rejects.toThrow(/\^ab12cd[\s\S]*\^ef34gh|少了 2 个行尾块 id/);
+  });
+});
+
+describe('edit / append / replace', () => {
+  it('唯一命中就替换那一段，页头与别的段落逐字保留', async () => {
+    const { deps: d, writeWikiPage } = writing();
+    const result = await editPage({
+      action: 'edit',
+      page: 'Writing effective tools',
+      old_text: '写工具要像写提示词一样打磨。 ^ef34gh',
+      new_text: '写工具就是写提示词，描述要反复打磨。 ^ef34gh',
+    }, d) as Receipt;
+
+    const [rel, content] = writeWikiPage.mock.calls[0];
+    expect(rel).toBe('sources/Writing effective tools.md');
+    expect(content.startsWith(HEAD)).toBe(true);
+    expect(content).toContain('工具描述即提示词是这篇文章的主张。 ^ab12cd');
+    expect(content).toContain('写工具就是写提示词，描述要反复打磨。 ^ef34gh');
+    expect(result.note).toContain('别整页重写');
+  });
+
+  it('old_text 一次都没命中 → 让它先 browse_topics 读全文', async () => {
+    const { deps: d } = writing();
+    await expect(editPage({
+      action: 'edit', page: 'Writing effective tools', old_text: '凭印象写的一句', new_text: '新的',
+    }, d)).rejects.toThrow(/一次都没命中[\s\S]*browse_topics/);
+  });
+
+  it('old_text 命中多次 → 报命中次数，让它把前后文一起抄进来', async () => {
+    const { deps: d } = writing();
+    await expect(editPage({
+      action: 'edit', page: 'Writing effective tools', old_text: '工具', new_text: '工具们',
+    }, d)).rejects.toThrow(/命中了 2 次/);
+  });
+
+  it('替换里的 $& 不会被当成正则替换符', async () => {
+    const { deps: d, writeWikiPage } = writing();
+    await editPage({
+      action: 'edit', page: 'Anthropic', old_text: '做 Claude 的公司。', new_text: '$& 做 Claude 的公司。',
+    }, d);
+    expect(writeWikiPage.mock.calls[0][1]).toContain('$& 做 Claude 的公司。');
+  });
+
+  it('append 只在末尾加一段，原有正文一个字不动', async () => {
+    const { deps: d, writeWikiPage } = writing();
+    const result = await editPage({ action: 'append', page: 'Anthropic', body: '2026 年发布了 Claude Code。' }, d) as Receipt;
+    const content = writeWikiPage.mock.calls[0][1];
+    expect(content).toContain('做 Claude 的公司。\n\n2026 年发布了 Claude Code。\n');
+    expect(result.note).toContain('原有正文一个字没动');
+  });
+
+  it('replace 整页重写，回执点名这一版覆盖了全部正文', async () => {
+    const { deps: d, writeWikiPage } = writing();
+    const result = await editPage({ action: 'replace', page: 'Anthropic', body: '重写过的一整页。' }, d) as Receipt;
+    const content = writeWikiPage.mock.calls[0][1];
+    expect(content).toContain('重写过的一整页。');
+    expect(content).not.toContain('做 Claude 的公司。');
+    expect(result.note).toContain('整页重写');
+  });
+});
+
+describe('set_meta', () => {
+  it('概念页挂到多份原文上：只改页头，正文不写', async () => {
+    const { deps: d, writeWikiMeta, writeWikiPage } = writing();
+    const result = await editPage({
+      action: 'set_meta', page: '工具描述即提示词', books: ['b_b3f2a1', '另一篇原文'],
+    }, d) as Receipt;
+
+    expect(writeWikiMeta).toHaveBeenCalledWith('concepts/工具描述即提示词.md', {
+      bookIds: ['b3f2a1cafe', 'b9c11beef0'],
+    });
+    expect(writeWikiPage).not.toHaveBeenCalled();
+    expect(result.note).toContain('正文一个字没动');
+  });
+
+  it('主题页改归属走定点改写（只动 relations.parent 那几行）', async () => {
+    const { deps: d, setOutputParent, writeWikiMeta } = writing();
+    await editPage({ action: 'set_meta', page: '评测记录', topic: 'harness' }, d);
+    expect(setOutputParent).toHaveBeenCalledWith('输出/评测记录.md', ['Harness']);
+    expect(writeWikiMeta).not.toHaveBeenCalled();
+  });
+
+  it('关系数组写进页头，名字必须是已有的页面', async () => {
+    const { deps: d, writeWikiMeta } = writing();
+    await editPage({
+      action: 'set_meta', page: 'Anthropic', relations: { related: ['工具描述即提示词'], depends_on: [] },
+    }, d);
+    expect(writeWikiMeta).toHaveBeenCalledWith('entities/Anthropic.md', {
+      relations: { related: ['工具描述即提示词'], dependsOn: [] },
+    });
+
+    await expect(editPage({
+      action: 'set_meta', page: 'Anthropic', relations: { related: ['查无此页'] },
+    }, d)).rejects.toThrow(/relations 里的「查无此页」没能定位到已有的唯一一页/);
+  });
+
+  it('总结页不能改挂哪份原文；一样都没传也拒', async () => {
+    const { deps: d } = writing();
+    await expect(editPage({ action: 'set_meta', page: 'Writing effective tools', books: ['另一篇原文'] }, d))
+      .rejects.toThrow(/一份原文一张总结页/);
+    await expect(editPage({ action: 'set_meta', page: 'Anthropic' }, d))
+      .rejects.toThrow(/至少要改一样/);
+  });
+});
+
+describe('delete', () => {
+  it('只删这一张，返回哪几页的链接会悬空', async () => {
+    const { deps: d, deleteWikiPage } = writing();
+    const result = await editPage({ action: 'delete', page: 'Anthropic' }, d) as Receipt;
+    expect(deleteWikiPage).toHaveBeenCalledWith('entities/Anthropic.md');
+    expect(result.affected_pages).toEqual(['Writing effective tools', '评测记录']);
+    expect(result.note).toContain('没有级联');
+    expect(result.committed).toBe(true);
+  });
+});
+
+describe('只读的两种页面', () => {
+  it('摘录页：拒绝并解释为什么只读', async () => {
+    const { deps: d } = writing();
+    await expect(editPage({
+      action: 'edit', page: 'Writing effective tools 摘录', old_text: '摘的一段。', new_text: '改过的',
+    }, d)).rejects.toThrow(/摘录页，只读[\s\S]*阅读器/);
+  });
+
+  it('主题文件：说清它没有正文，状态与改名走 manage_topics', async () => {
+    const { deps: d } = writing();
+    await expect(editPage({ action: 'append', page: 'Harness', body: '一段' }, d))
+      .rejects.toThrow(/主题文件没有正文[\s\S]*manage_topics/);
+  });
+
+  it('页面不存在 → 如实说没有这一页（名字只差一个字的按模糊命中处理）', async () => {
+    const { deps: d, writeWikiPage } = writing();
+    await expect(editPage({ action: 'append', page: '查无此页', body: '一段' }, d))
+      .rejects.toThrow(/没有叫「查无此页」的页面/);
+    await editPage({ action: 'append', page: 'Anthropi', body: '一段' }, d);
+    expect(writeWikiPage.mock.calls[0][0]).toBe('entities/Anthropic.md');
+  });
+});
+
+describe('warnings（不阻断的自查）', () => {
+  it('正文提到了已有的概念页却没加 [[ ]] → 提醒补一次 edit', async () => {
+    const { deps: d } = writing();
+    const result = await editPage({
+      action: 'append', page: 'Anthropic', body: '他们也在讲工具描述即提示词。',
+    }, d) as Receipt;
+    expect(result.warnings?.join('')).toMatch(/没加链接：工具描述即提示词/);
+  });
+
+  it('总结页没链到任何概念 / 实体页 → 提醒把值得成页的概念拆出去', async () => {
+    const { deps: d } = writing();
+    const result = await editPage({
+      action: 'edit',
+      page: 'Writing effective tools',
+      old_text: '写工具要像写提示词一样打磨。 ^ef34gh',
+      new_text: '写工具要反复打磨描述。 ^ef34gh',
+    }, d) as Receipt;
+    expect(result.warnings?.join('')).toMatch(/没有链到任何概念页/);
+  });
+
+  it('链上了就不再提醒', async () => {
+    const { deps: d } = writing();
+    const result = await editPage({
+      action: 'edit',
+      page: 'Writing effective tools',
+      old_text: '工具描述即提示词是这篇文章的主张。 ^ab12cd',
+      new_text: '[[工具描述即提示词]]是这篇文章的主张。 ^ab12cd',
+    }, d) as Receipt;
+    expect(result.warnings ?? []).not.toContain(expect.stringContaining('没有链到任何概念页'));
+    expect((result.warnings ?? []).join('')).not.toMatch(/没有链到任何概念页/);
+  });
+});
+
+describe('page 重名（三件工具共用的规则）', () => {
+  const EDITED = new Date(2026, 8, 21, 17, 12).getTime();
+  const twinPages = [
+    ...pages,
+    wikiPage({ rel: 'concepts/评测记录.md', type: 'concept', bookIds: ['b3f2a1cafe'] }),
+    wikiPage({ rel: 'concepts/Agent 循环 草稿.md', type: 'concept', bookIds: ['b3f2a1cafe'] }),
+    wikiPage({ rel: 'concepts/Agent 循环 2.md', type: 'concept', updatedAt: EDITED }),
+  ];
+  const twinTexts: Record<string, string> = {
+    'concepts/评测记录.md': '---\n---\n\n概念那一张。\n',
+    'concepts/Agent 循环 草稿.md': '---\n---\n\n见 [[Anthropic]] 的说法。\n',
+    'concepts/Agent 循环 2.md': '---\n---\n\n一句话说明。第二句。\n',
+  };
+  const twinWriting = () => writing({
+    listWikiPages: async () => twinPages,
+    readWikiPage: async rel => twinTexts[rel] ?? TEXTS[rel] ?? '',
+  });
+
+  it('同名不同类型 → 列「标题（类型）」；传 kind 限定后写到那一张', async () => {
+    const { deps: d, writeWikiPage } = twinWriting();
+    await expect(editPage({ action: 'append', page: '评测记录', body: '补一段。' }, d))
+      .rejects.toThrow(/评测记录（主题页）[\s\S]*评测记录（概念页）[\s\S]*kind/);
+    expect(writeWikiPage).not.toHaveBeenCalled();
+
+    const result = await editPage({ action: 'append', page: '评测记录', kind: '概念页', body: '补一段。' }, d) as Receipt;
+    expect(result.path).toBe('concepts/评测记录.md');
+    expect(writeWikiPage).toHaveBeenCalledWith('concepts/评测记录.md', expect.stringContaining('补一段。'));
+  });
+
+  it('同名同类型 → 列所属与关联、无关联的列修改时间与第一句；路径原样传回就能定位', async () => {
+    const { deps: d, writeWikiPage } = twinWriting();
+    const failure = await editPage({ action: 'append', page: 'Agent 循环', body: '补一段。' }, d)
+      .catch(error => error as Error) as Error;
+    expect(failure.message).toContain('「Agent 循环」匹配到 2 张概念页，请让用户选');
+    expect(failure.message).toContain('① Agent 循环 2 · 没挂原文 · 没有关联页面 · 2026-09-21 17:12 修改 · 「一句话说明。」 · 路径 concepts/Agent 循环 2.md');
+    expect(failure.message).toContain('② Agent 循环 草稿 · 挂在《Writing effective tools》上 · 关联了《Anthropic》 · 路径 concepts/Agent 循环 草稿.md');
+    expect(failure.message).toMatch(/原样填回 page；路径只用于回传/);
+
+    await editPage({ action: 'append', page: 'concepts/Agent 循环 2.md', body: '补一段。' }, d);
+    expect(writeWikiPage).toHaveBeenCalledWith('concepts/Agent 循环 2.md', expect.stringContaining('补一段。'));
+  });
+
+  it('relations 里的页面名也认路径', async () => {
+    const { deps: d, writeWikiMeta } = twinWriting();
+    await editPage({
+      action: 'set_meta', page: 'Anthropic', relations: { related: ['concepts/Agent 循环 2.md'] },
+    }, d);
+    expect(writeWikiMeta).toHaveBeenCalledWith('entities/Anthropic.md', { relations: { related: ['Agent 循环 2'] } });
+  });
+
+  it('非 create 动作的 kind 只认能写的四种', async () => {
+    const { deps: d } = twinWriting();
+    await expect(editPage({ action: 'append', page: '评测记录', kind: '摘录', body: 'x' }, d))
+      .rejects.toThrow(/kind「摘录」认不出来/);
+  });
+});

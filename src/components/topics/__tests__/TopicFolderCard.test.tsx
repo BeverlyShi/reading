@@ -48,10 +48,10 @@ describe('TopicFolderCard', () => {
     expect(container.querySelector('.topic-folder__paper--middle')).toHaveClass('topic-folder__paper--transcript');
   });
 
-  it('翻盖上不写资料数与文档数', () => {
+  it('翻盖上不写资料数与主题页数', () => {
     const { container } = renderCard([book('b1'), book('b2')]);
     expect(container.querySelector('.topic-folder__flap')).toHaveTextContent('');
-    expect(container).not.toHaveTextContent(/份资料|篇文档/);
+    expect(container).not.toHaveTextContent(/份资料|篇文档|篇主题页/);
   });
 
   it('空主题：三张都是横线纸，封面纸不显示标题', () => {

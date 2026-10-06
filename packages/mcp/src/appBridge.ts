@@ -1,8 +1,8 @@
 /**
  * appBridge.ts — 转发给「正在跑的 Reading app」。
  *
- * 写工具走这里：import_article 的抓取、归类与建索引编排都在 app 内。无头进程复制一份既不
- * 现实也会立刻漂移。只读工具一律本地执行，不碰这一层。
+ * 写工具走这里：抓取正文、归类、写 wiki 文件、刷索引与 git 提交的编排都在 app 内。无头进程
+ * 复制一份既不现实也会立刻漂移。只读工具一律本地执行，不碰这一层。
  *
  * 端口与鉴权与浏览器插件完全一致：候选表 17872-17876（同 src-tauri/src/extension_server.rs
  * 的 PORT_CANDIDATES），token 读 app data 目录下的 extension_token.txt，请求头 X-Import-Token。
@@ -24,18 +24,43 @@ const IMPORT_TIMEOUT_MS = 320_000;
 /** 其余转发工具的等待窗口：同理比 Rust 侧的 CALL_TIMEOUT（120 秒）多留 20 秒 */
 const CALL_TIMEOUT_MS = 140_000;
 
+/**
+ * 只有 manage_topics 走长档：它接了原 import_article 的导入职责（move 一条链接要抓取、
+ * 解析、可能还要转写），真的要跑几分钟。其余写工具都是本地文件操作，走默认档。
+ */
 function timeoutFor(tool: string): number {
-  return tool === 'import_article' ? IMPORT_TIMEOUT_MS : CALL_TIMEOUT_MS;
+  return tool === 'manage_topics' ? IMPORT_TIMEOUT_MS : CALL_TIMEOUT_MS;
 }
 
-/** app 没开时说的那句话：书库浏览照常可用这件事要点明，否则模型会以为整套工具都废了 */
+/** app 没开时说的那句话：读三件照常可用这件事要点明，否则模型会以为整套工具都废了 */
 const READONLY_STILL_WORKS =
-  '（书库浏览 browse_library 不受影响，app 关着也能用。）';
+  '（读的三件 check_feeds / browse_topics / get_relation_map 不受影响，app 关着也能用；'
+  + 'check_feeds 这时只读库、不拉新。）';
 
 const NOT_RUNNING: Record<string, string> = {
-  import_article:
-    'Reading app 未在运行，import_article 用不了：导入要由 app 抓取正文、解析入库，'
+  manage_feeds:
+    'Reading app 未在运行，manage_feeds 用不了：发现订阅地址、首次拉取与删源都要由 app 去做，'
     + '这些都只能在 app 内完成。请让用户打开 Reading app 后重试。'
+    + READONLY_STILL_WORKS,
+  manage_topics:
+    'Reading app 未在运行，manage_topics 用不了：导入链接要 app 抓取解析，归类与改主题文件'
+    + '也都在 app 内完成。请让用户打开 Reading app 后重试。'
+    + READONLY_STILL_WORKS,
+  edit_page:
+    'Reading app 未在运行，edit_page 用不了：写 wiki 文件、刷新索引与 git 提交都在 app 内完成。'
+    + '请让用户打开 Reading app 后重试。'
+    + READONLY_STILL_WORKS,
+  check_feeds:
+    'Reading app 未在运行，check_feeds 这一次没能让 app 去拉新。'
+    + '请让用户打开 Reading app 后重试。'
+    + READONLY_STILL_WORKS,
+  browse_topics:
+    'Reading app 未在运行，browse_topics 本该直接读本地库、不需要 app；'
+    + '走到这里说明接线有问题，请让用户打开 Reading app 后重试。'
+    + READONLY_STILL_WORKS,
+  get_relation_map:
+    'Reading app 未在运行，get_relation_map 本该直接读本地库、不需要 app；'
+    + '走到这里说明接线有问题，请让用户打开 Reading app 后重试。'
     + READONLY_STILL_WORKS,
 };
 
@@ -71,6 +96,14 @@ export async function discoverApp(): Promise<number | null> {
     if (await ping(port)) return port;
   }
   return null;
+}
+
+/**
+ * app 在不在跑。读工具据此选路：**开着就转发给 app**（能让调度器拉新、能现抓全文），
+ * 关着才在本进程里直读库——同一件工具在两种环境下能力不同，但都有答案。
+ */
+export async function isAppRunning(): Promise<boolean> {
+  return (await discoverApp()) !== null;
 }
 
 async function readToken(): Promise<string> {

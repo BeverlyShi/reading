@@ -156,7 +156,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
       refreshSoon();
       onRenamed(nextRel);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '改名失败，可能已有同名文档');
+      toast.error(e instanceof Error ? e.message : '改名失败，可能已有同名主题页');
       setTitle(current);
     } finally {
       setRenaming(false);
@@ -196,7 +196,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
             if (e.key === 'Enter') titleInput.current?.blur();
             if (e.key === 'Escape') { setTitle(outputTitle(rel)); titleInput.current?.blur(); }
           }}
-          title="文档标题就是文件名，改了会重命名磁盘文件"
+          title="主题页标题就是文件名，改了会重命名磁盘文件"
           className="flex-1 min-w-0 h-7 px-1.5 rounded-md bg-transparent text-sm font-semibold outline-none hover:bg-muted focus:bg-muted transition-colors"
         />
         <span

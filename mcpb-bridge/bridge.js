@@ -25,9 +25,12 @@ const PING_TIMEOUT_MS = 1500;
 const CALL_TIMEOUT_MS = 130_000;
 const IMPORT_TIMEOUT_MS = 320_000;
 
-/** 某件工具该等多久。名字对不上的工具走默认档，交由 app 去报「未知工具」 */
+/**
+ * 某件工具该等多久。名字对不上的工具走默认档，交由 app 去报「未知工具」。
+ * 走长档的只有 manage_topics：它的 move 动作接了原 import_article 的抓取解析职责。
+ */
 export function callTimeoutMs(tool) {
-  if (tool === 'import_article') return IMPORT_TIMEOUT_MS;
+  if (tool === 'manage_topics') return IMPORT_TIMEOUT_MS;
   return CALL_TIMEOUT_MS;
 }
 
@@ -43,7 +46,7 @@ export class BridgeError extends Error {
 }
 
 /**
- * app 侧的工具清单：只读几件 + 唯一会真实写入用户数据的 import_article。
+ * app 侧的工具清单：六件，读三件 + 会真实写入用户数据的三件。
  * 唯一来源是 core 的 tools/defs.ts，本目录这份由 `pnpm gen:mcp-defs` 生成（薄桥是独立打包的
  * 纯 JS 包，`mcpb pack` 只收自己目录下的文件，没法 import TS 源码），由
  * tests/mcpToolDefs.test.ts 钉死两边一致；随批 6 的 .mcpb 改造一并删除。

@@ -142,7 +142,7 @@ describe('状态分组', () => {
   it('卡片不写资料数与文档数，纸张露出资料；点标题打开主题', () => {
     renderPage();
     for (const rel of ['questions/研究一.md', 'questions/待办.md', 'questions/研究二.md']) {
-      expect(card(rel)).not.toHaveTextContent(/份资料|篇文档/);
+      expect(card(rel)).not.toHaveTextContent(/份资料|篇文档|篇主题页/);
     }
     expect(card('questions/研究一.md').querySelectorAll('.topic-folder__paper--typed')).toHaveLength(2);
     expect(card('questions/研究二.md').querySelector('.topic-folder__paper--typed')).toBeNull();
@@ -211,7 +211,7 @@ describe('卡片菜单', () => {
     fireEvent.click(within(menu).getByRole('menuitem', { name: '删除主题' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByText('删除主题「研究一」？')).toBeInTheDocument();
-    expect(dialog).toHaveTextContent('1 篇文档会一起删除。里面的 2 份资料不会删，只是不再属于这个主题，其中 1 份会回到未归类。');
+    expect(dialog).toHaveTextContent('1 篇主题页会一起删除。里面的 2 份资料不会删，只是不再属于这个主题，其中 1 份会回到未归类。');
 
     fireEvent.click(within(dialog).getByRole('button', { name: '删除主题' }));
     await waitFor(() => expect(state.wiki.deleteFile).toHaveBeenCalledTimes(2));

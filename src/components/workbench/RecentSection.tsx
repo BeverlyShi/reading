@@ -47,7 +47,7 @@ export interface RecentItem {
 
 /**
  * 把记录解析成可显示的行：取不到的跳过，最多 limit 条。
- * 副标题：主题 →「主题 · 状态」；文档 →「文档 · 所属主题」；资料 →「资料 · 格式（· 未归类）」；其余 → 类型名。
+ * 副标题：主题 →「主题 · 状态」；主题页（output）→「主题页 · 所属主题」；资料 →「资料 · 格式（· 未归类）」；其余 → 类型名。
  */
 export function resolveRecent(
   entries: RecentEntry[],
@@ -82,7 +82,7 @@ export function resolveRecent(
     if (page.type === 'question') subtitle = `主题 · ${STATUS_LABEL[page.status]}`;
     else if (page.type === 'output') {
       const topic = outputTopicRels(page, index).map(rel => index.byRel.get(rel)?.title).find(Boolean);
-      subtitle = topic ? `文档 · ${topic}` : '文档';
+      subtitle = topic ? `主题页 · ${topic}` : '主题页';
     } else subtitle = TYPE_META[page.type].label;
     items.push({ entry, title: page.title, subtitle, tile, icon: <Icon className="size-[15px]" /> });
   }
@@ -115,7 +115,7 @@ export function RecentSection({ onOpen }: {
       </div>
       {items && (items.length === 0 ? (
         <div className="rounded-2xl bg-muted px-4 py-[18px] text-xs leading-relaxed text-muted-foreground">
-          打开过的主题、文档和资料会按顺序出现在这里，点一下回到原处。
+          打开过的主题、主题页和资料会按顺序出现在这里，点一下回到原处。
         </div>
       ) : (
         <div className="rounded-2xl border border-border/70 bg-muted p-1.5">

@@ -9,9 +9,12 @@ import type {
   McpBook,
   McpBookIndexStatus,
   McpChunk,
+  McpFeed,
+  McpFeedItem,
   McpSearchResult,
   McpToolDeps,
   McpTopic,
+  McpWikiPage,
 } from '../types.js';
 
 export function book(patch: Partial<McpBook> & { id: string }): McpBook {
@@ -39,7 +42,38 @@ export function hit(patch: Partial<McpSearchResult> = {}): McpSearchResult {
   };
 }
 
-/** 一套什么都没有的依赖，按需覆盖其中几件 */
+export function feed(patch: Partial<McpFeed> & { id: string }): McpFeed {
+  return { title: patch.id, url: `https://${patch.id}.example.com/feed`, ...patch };
+}
+
+export function feedItem(patch: Partial<McpFeedItem> & { id: string }): McpFeedItem {
+  return { feedId: 'f1', title: patch.id, fetchedAt: 0, status: 'unseen', ...patch };
+}
+
+/**
+ * 一张 wiki 页面的索引行；标题默认取 rel 的文件名，关系数组默认全空。
+ * 两个由 app 侧算好的派生字段不传就按**只有页头那一半**兜底：主题的资料取 book_ids、
+ * 主题页的归属取 relations.parent；要测正文 `[[book:]]` 引用、正文链接那一半就显式传。
+ */
+export function wikiPage(patch: Partial<McpWikiPage> & { rel: string }): McpWikiPage {
+  const page: McpWikiPage = {
+    type: 'concept',
+    title: (patch.rel.split('/').pop() ?? '').replace(/\.md$/i, ''),
+    relations: { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] },
+    ...patch,
+  };
+  return {
+    ...page,
+    ...(page.type === 'question' ? { materialBookIds: page.materialBookIds ?? page.bookIds ?? [] } : {}),
+    ...(page.type === 'output' ? { topicNames: page.topicNames ?? page.relations.parent } : {}),
+  };
+}
+
+/**
+ * 一套什么都没有的依赖，按需覆盖其中几件。
+ * app 独有的那几件（拉新、抓全文、发现、目录、wiki 页面）默认**不在**——默认就是「app 没开」那条路，
+ * 要测全功能的那条得自己传进来。
+ */
 export function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
   return {
     listBooks: async () => [],
@@ -50,6 +84,13 @@ export function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
     listChapterChunks: async () => [],
     findBookBySourceUrl: async () => null,
     searchBooks: async () => [],
+    listFeeds: async () => [],
+    listFeedItems: async () => [],
+    countFeedUpdates: async () => [],
+    findFeedItemsByIdPrefix: async () => [],
+    countFeedItems: async () => ({ total: 0, saved: 0 }),
+    setFeedItemStatus: async () => {},
+    updateFeedItemContent: async () => {},
     ...patch,
   };
 }

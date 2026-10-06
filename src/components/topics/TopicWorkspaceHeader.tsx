@@ -75,7 +75,7 @@ export function TopicWorkspaceHeader({
         <Plus className="size-[13px]" />添加资料
       </Button>
       <Button onClick={onNewOutput} className="h-7 gap-1.5 rounded-md px-2.5 text-xs font-medium">
-        <PenLine className="size-[13px]" />新建文档
+        <PenLine className="size-[13px]" />新建主题页
       </Button>
 
       <button

@@ -199,11 +199,11 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
   - 「待办」栏标题旁不报未完成数。底部「已完成」折叠按钮（不带数字）12px 灰字带 chevron；已完成行高 40：实心灰勾（`bg-muted-foreground/70`，白勾，点了取消完成）+
     删除线灰字 + 右侧 11px「随主题完成 · 10月2日」/「手动完成 · 9月30日」。
   - 没选 wiki 目录：卡里给「先选择 wiki 目录」说明 + 安静款「选择 wiki 目录」；读失败：错误文案 + ghost「重试」，不给输入行。
-- 关联已有主题弹层：shadcn `Command`（与文档 `/` 菜单同一套），放在宽 440 的 Dialog 里；顶部 40 高搜索行，候选按 研究中 / 待研究 /
+- 关联已有主题弹层：shadcn `Command`（与主题页正文 `/` 菜单同一套），放在宽 440 的 Dialog 里；顶部 40 高搜索行，候选按 研究中 / 待研究 /
   阶段完成 分组（11px 灰字组名），行高 32 = 6px 状态点 + 标题（命中段加粗）+ 选中时 11px「↵ 关联」，底部快捷键提示行。
 - 最近：灰托盘 `rounded-2xl bg-muted border-border/70 p-1.5` 套白卡 `rounded-lg bg-background p-1`；一行 = 28px 类型色块（`rounded-lg`）+
   13px 标题 + 11px 灰字副标题，悬停 `bg-black/[0.035]`。色块颜色**不照原型**，统一取 app 的类型色：wiki 页取
-  `TYPE_META[type].tile`（主题 = warning，与类型色点同源；文档 = 品牌色淡底；概念 = article 紫；实体 = video 青；内容总结 / 摘录 = epub），
+  `TYPE_META[type].tile`（主题 = warning，与类型色点同源；主题页 = 品牌色淡底；概念 = article 紫；实体 = video 青；内容总结 / 摘录 = epub），
   资料取格式色（`topicVisuals.formatTileClass`）。
 - toast：一律走 sonner（深色底），删除、关联、解除关联、开始研究、随主题自动打勾都带「撤销」。
 

@@ -126,6 +126,14 @@ async function updateOnePage(root: string, rel: string) {
   }
 }
 
+/**
+ * 立刻只重读这一页，不进防抖窗口：MCP 写盘后要马上让索引跟上（回执就是拿它答话的），
+ * 界面上那几条自动保存的触发点照旧走 updatePageSoon。
+ */
+export async function refreshWikiPageNow(root: string, rel: string): Promise<void> {
+  await updateOnePage(root, rel);
+}
+
 export const useWikiIndexStore = create<WikiIndexStore>(set => ({
   index: emptyWikiIndex(),
   loading: false,

@@ -1,0 +1,412 @@
+/**
+ * manage_topics：主题容器的五个动作（新建 / 改名 / 改状态 / 删除 / 收进主题）。
+ *
+ * 覆盖：create 一次调用带 items、非法名与重名拒绝、rename 报出改了几处反链、set_status 把
+ * 界面文案映射回页头值、delete 的影响面（删几篇主题页、几份原文回未归类）、move 的五种输入
+ * 形状（原文短 ID / 链接查重 / 本机文件 / 订阅条目 / 主题页标题）、挪原文带走几张原文页面、
+ * 目标主题不存在不自动建（要 new_topic）、显式未归类挪出主题、部分失败不影响其余条目。
+ * 主题的真源是 questions/ 下的主题文件：表里没有行的（用户自建）照样能改，表里有行、
+ * 盘上没文件的旧分组不进候选；归属与影响面都按主题文件的 materialBookIds 算。
+ */
+
+import { describe, it, expect, vi } from 'vitest';
+
+import { manageTopics } from '../manageTopics.js';
+import type { McpToolDeps, McpWikiRelations } from '../types.js';
+import { book, deps, feedItem, topic, wikiPage } from './stubs.js';
+
+const relations = (parent: string[] = []): McpWikiRelations =>
+  ({ parent, children: [], related: [], dependsOn: [], conflictsWith: [] });
+
+const books = [
+  book({ id: 'b3f2a1cafe', title: 'Writing effective tools', topicId: 't1', format: 'article' }),
+  book({ id: 'b9c11beef0', title: '一篇还没归类的', topicId: null, format: 'article' }),
+  book({ id: 'b7d40feed1', title: '正文里引用的那篇', topicId: null, format: 'article' }),
+];
+
+/** 旧分组表：主题的身份在文件上，表只是按名字对齐后顺手同步写一份；「旧分组」那一行没有文件 */
+const topics = [
+  topic({ id: 't1', name: 'Harness' }),
+  topic({ id: 't2', name: 'Agent 评测' }),
+  topic({ id: 't3', name: '旧分组·读书笔记' }),
+];
+
+const pages = [
+  wikiPage({ rel: 'questions/Harness.md', type: 'question', status: '部分回答', bookIds: ['b3f2a1cafe'] }),
+  // 页头 book_ids 空着，正文里引用了一份资料：归属按 app 算好的 materialBookIds 算
+  wikiPage({
+    rel: 'questions/Agent 评测.md',
+    type: 'question',
+    status: '未解答',
+    bookIds: [],
+    materialBookIds: ['b7d40feed1'],
+  }),
+  // 用户在 app 里新建的主题只落文件、旧分组表里没有它这一行
+  wikiPage({ rel: 'questions/自建主题.md', type: 'question', status: '未解答' }),
+  wikiPage({ rel: '输出/agent - verification.md', type: 'output', relations: relations(['Agent 评测']) }),
+  wikiPage({ rel: 'sources/Writing effective tools.md', type: 'source', bookId: 'b3f2a1cafe' }),
+  wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'concept', bookIds: ['b3f2a1cafe'] }),
+];
+
+/** 写工具的依赖：app 独有的那几件全部在场（缺了就是接线出错，另有一条用例盯） */
+function writing(patch: Partial<McpToolDeps> = {}): McpToolDeps {
+  return deps({
+    listBooks: async () => books,
+    listTopics: async () => topics,
+    listWikiPages: async () => pages,
+    createTopic: async name => ({ topicId: 'new-topic-id', rel: `questions/${name}.md` }),
+    renameTopic: async () => ({ rel: 'questions/Harness 设计.md', backlinks: 3 }),
+    setTopicStatus: async () => {},
+    deleteTopic: async () => ({ removedPages: 2 }),
+    moveBooksToTopic: async () => {},
+    setOutputParent: async () => {},
+    saveFeedItemAsBook: async () => ({ bookId: 'bnew000001', created: true }),
+    importToBookshelf: async () => [{ status: 'imported', title: '新导入的一篇', bookId: 'bimp000001' }],
+    ...patch,
+  });
+}
+
+type MoveResult = {
+  topic: string;
+  created_topic?: boolean;
+  topic_books?: number;
+  summary: string;
+  results: Array<Record<string, unknown>>;
+};
+
+describe('manage_topics · 入口', () => {
+  it('action 缺失或认不出时列出五个动作', async () => {
+    await expect(manageTopics({}, writing())).rejects.toThrow(/create \/ rename \/ set_status \/ delete \/ move/);
+    await expect(manageTopics({ action: '乱写' }, writing())).rejects.toThrow(/认不出来/);
+  });
+
+  it('app 没开（wiki 依赖缺席）时如实说要 app 在跑，不当故障报', async () => {
+    await expect(manageTopics({ action: 'create', name: '新主题' }, deps()))
+      .rejects.toThrow(/Reading app/);
+  });
+});
+
+describe('manage_topics · create', () => {
+  it('新建主题默认「待研究」，页头落的是未解答', async () => {
+    const createTopic = vi.fn(async (name: string) => ({ topicId: 't9', rel: `questions/${name}.md` }));
+    const result = await manageTopics(
+      { action: 'create', name: '模型评测' },
+      writing({ createTopic }),
+    ) as { topic: string; status: string };
+
+    expect(createTopic).toHaveBeenCalledWith('模型评测', '未解答');
+    expect(result).toMatchObject({ topic: '模型评测', status: '待研究' });
+  });
+
+  it('带 items 一次调用建完并把东西收进去', async () => {
+    const moveBooksToTopic = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'create', name: '模型评测', status: '研究中', items: ['b_b9c11b'] },
+      writing({ moveBooksToTopic }),
+    ) as MoveResult & { status: string };
+
+    expect(result.status).toBe('研究中');
+    expect(moveBooksToTopic).toHaveBeenCalledWith({
+      bookIds: ['b9c11beef0'],
+      topicId: 'new-topic-id',
+      addRel: 'questions/模型评测.md',
+      removeRels: [],
+    });
+    expect(result.results[0]).toMatchObject({ status: '已存在', title: '一篇还没归类的', topic: '模型评测' });
+    expect(result.topic_books).toBe(1);
+  });
+
+  it('名字带文件名非法字符时拒绝，不落盘', async () => {
+    const createTopic = vi.fn();
+    await expect(manageTopics({ action: 'create', name: 'A/B 测试' }, writing({ createTopic })))
+      .rejects.toThrow(/不合法/);
+    expect(createTopic).not.toHaveBeenCalled();
+  });
+
+  it('已有同名主题时拒绝，引导把东西 move 进已有那个', async () => {
+    await expect(manageTopics({ action: 'create', name: 'Harness' }, writing()))
+      .rejects.toThrow(/已有主题叫「Harness」/);
+  });
+});
+
+describe('manage_topics · 主题的真源是主题文件', () => {
+  it('旧分组表里没有的主题（用户自建）照样能改：写入只给文件，表那一侧留空', async () => {
+    const renameTopic = vi.fn(async () => ({ rel: 'questions/自建主题 2.md', backlinks: 0 }));
+    await manageTopics(
+      { action: 'rename', topic: '自建主题', new_name: '自建主题 2' },
+      writing({ renameTopic }),
+    );
+    expect(renameTopic).toHaveBeenCalledWith({ topicId: null, rel: 'questions/自建主题.md' }, '自建主题 2');
+  });
+
+  it('表里有行、知识库里没有主题文件的旧分组不是主题，不进候选', async () => {
+    await expect(manageTopics({ action: 'set_status', topic: '旧分组·读书笔记', status: '研究中' }, writing()))
+      .rejects.toThrow(/没有叫「旧分组·读书笔记」的主题/);
+  });
+});
+
+describe('manage_topics · rename', () => {
+  it('改名返回改了几处反链', async () => {
+    const renameTopic = vi.fn(async () => ({ rel: 'questions/Harness 设计.md', backlinks: 3 }));
+    const result = await manageTopics(
+      { action: 'rename', topic: 'harness', new_name: 'Harness 设计' },
+      writing({ renameTopic }),
+    ) as { topic: string; renamed_from: string; backlinks_updated: number };
+
+    expect(renameTopic).toHaveBeenCalledWith({ topicId: 't1', rel: 'questions/Harness.md' }, 'Harness 设计');
+    expect(result).toMatchObject({ topic: 'Harness 设计', renamed_from: 'Harness', backlinks_updated: 3 });
+  });
+
+  it('新名字已被别的主题占用时拒绝', async () => {
+    await expect(manageTopics({ action: 'rename', topic: 'Harness', new_name: 'Agent 评测' }, writing()))
+      .rejects.toThrow(/已有主题叫「Agent 评测」/);
+  });
+
+  it('主题名不命中时给候选，不乱改一个', async () => {
+    await expect(manageTopics({ action: 'rename', topic: '哈尼斯', new_name: '新名字' }, writing()))
+      .rejects.toThrow(/没有叫「哈尼斯」的主题/);
+  });
+});
+
+describe('manage_topics · set_status', () => {
+  it('界面文案映射回页头值，只动主题文件那一行', async () => {
+    const setTopicStatus = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'set_status', topic: 'Harness', status: '阶段完成' },
+      writing({ setTopicStatus }),
+    ) as { status: string };
+
+    expect(setTopicStatus).toHaveBeenCalledWith('questions/Harness.md', '已回答');
+    expect(result.status).toBe('阶段完成');
+  });
+
+  it('页头值原样传回来也认', async () => {
+    const setTopicStatus = vi.fn(async () => {});
+    await manageTopics({ action: 'set_status', topic: 'Harness', status: '部分回答' }, writing({ setTopicStatus }));
+    expect(setTopicStatus).toHaveBeenCalledWith('questions/Harness.md', '部分回答');
+  });
+
+  it('三态之外的写法拒绝并列出接受的写法', async () => {
+    await expect(manageTopics({ action: 'set_status', topic: 'Harness', status: '完成了' }, writing()))
+      .rejects.toThrow(/待研究 \/ 研究中 \/ 阶段完成/);
+  });
+});
+
+describe('manage_topics · delete', () => {
+  it('返回影响面：删了几篇主题页、几份原文回未归类', async () => {
+    const deleteTopic = vi.fn(async () => ({ removedPages: 2 }));
+    const result = await manageTopics(
+      { action: 'delete', topic: 'Harness' },
+      writing({ deleteTopic }),
+    ) as { removed_topic_pages: number; books_to_uncategorized: number; note: string };
+
+    expect(deleteTopic).toHaveBeenCalledWith({ topicId: 't1', rel: 'questions/Harness.md' });
+    expect(result.removed_topic_pages).toBe(2);
+    expect(result.books_to_uncategorized).toBe(1);
+    expect(result.note).toContain('没有删');
+  });
+
+  it('同时挂在别的主题下的资料不算回未归类', async () => {
+    const shared = [
+      ...pages,
+      wikiPage({ rel: 'questions/另一个主题.md', type: 'question', status: '未解答', bookIds: ['b3f2a1cafe'] }),
+    ];
+    const result = await manageTopics(
+      { action: 'delete', topic: 'Harness' },
+      writing({ listWikiPages: async () => shared }),
+    ) as { books_to_uncategorized: number };
+    expect(result.books_to_uncategorized).toBe(0);
+  });
+});
+
+describe('manage_topics · move', () => {
+  it('原文短 ID → 只改归属，并说清连同几张原文页面', async () => {
+    const moveBooksToTopic = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'move', topic: 'Agent 评测', items: ['b_b3f2a1'] },
+      writing({ moveBooksToTopic }),
+    ) as MoveResult;
+
+    expect(moveBooksToTopic).toHaveBeenCalledWith({
+      bookIds: ['b3f2a1cafe'],
+      topicId: 't2',
+      addRel: 'questions/Agent 评测.md',
+      removeRels: ['questions/Harness.md'],
+    });
+    expect(result.results[0]).toMatchObject({
+      status: '已存在',
+      title: 'Writing effective tools',
+      book_id: 'b_b3f2a1',
+      pages: '连同 2 张原文页面',
+    });
+    // 原本正文里引用的那份也算这个主题的资料，挪进来这份是第二份
+    expect(result.topic_books).toBe(2);
+  });
+
+  it('链接已经导过的不重复导，认旧原文只改归属', async () => {
+    const importToBookshelf = vi.fn();
+    const result = await manageTopics(
+      { action: 'move', topic: 'Harness', items: ['https://x.com/a'] },
+      writing({
+        importToBookshelf,
+        findBookBySourceUrl: async () => books[1],
+      }),
+    ) as MoveResult;
+
+    expect(importToBookshelf).not.toHaveBeenCalled();
+    expect(result.results[0]).toMatchObject({ status: '已存在', title: '一篇还没归类的' });
+    expect(result.results[0].reason).toContain('已经在库里');
+  });
+
+  it('新链接走导入链路，导完落进目标主题', async () => {
+    const importToBookshelf = vi.fn(async () => [
+      { status: 'imported' as const, title: '新导入的一篇', bookId: 'bimp000001' },
+    ]);
+    const result = await manageTopics(
+      { action: 'move', topic: 'Harness', items: ['https://x.com/new'] },
+      writing({ importToBookshelf }),
+    ) as MoveResult;
+
+    expect(importToBookshelf).toHaveBeenCalledWith([{ kind: 'url', value: 'https://x.com/new' }]);
+    expect(result.results[0]).toMatchObject({ status: '已导入', title: '新导入的一篇', topic: 'Harness' });
+  });
+
+  it('本机文件路径按文件导入', async () => {
+    const importToBookshelf = vi.fn(async () => [
+      { status: 'imported' as const, title: '某讲义', bookId: 'bpdf000001' },
+    ]);
+    await manageTopics(
+      { action: 'move', topic: 'Harness', items: ['~/Desktop/lecture.pdf'] },
+      writing({ importToBookshelf }),
+    );
+    expect(importToBookshelf).toHaveBeenCalledWith([{ kind: 'file', value: '~/Desktop/lecture.pdf' }]);
+  });
+
+  it('转写中的媒体如实标转写中，提示稍后用 browse_topics 看', async () => {
+    const result = await manageTopics(
+      { action: 'move', topic: 'Harness', items: ['https://youtu.be/x'] },
+      writing({
+        importToBookshelf: async () => [
+          { status: 'transcribing' as const, title: '某播客', bookId: 'btrans0001' },
+        ],
+      }),
+    ) as MoveResult;
+
+    expect(result.results[0]).toMatchObject({ status: '转写中' });
+    expect(result.results[0].reason).toContain('browse_topics');
+  });
+
+  it('导入失败的那一条带原因，不冒充成功', async () => {
+    const result = await manageTopics(
+      { action: 'move', topic: 'Harness', items: ['https://x.com/bad'] },
+      writing({
+        importToBookshelf: async () => [
+          { status: 'failed' as const, title: 'x.com', reason: '抓取失败' },
+        ],
+      }),
+    ) as MoveResult;
+    expect(result.results[0]).toMatchObject({ status: '失败', reason: '抓取失败' });
+  });
+
+  it('订阅条目短 ID → 先收录成资料再放进主题', async () => {
+    const saveFeedItemAsBook = vi.fn(async () => ({ bookId: 'bnew000001', created: true }));
+    const moveBooksToTopic = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'move', topic: 'Harness', items: ['i1000000'] },
+      writing({
+        saveFeedItemAsBook,
+        moveBooksToTopic,
+        findFeedItemsByIdPrefix: async () => [feedItem({ id: 'i1000000-0000', title: '一条更新' })],
+      }),
+    ) as MoveResult;
+
+    expect(saveFeedItemAsBook).toHaveBeenCalledWith('i1000000-0000');
+    expect(moveBooksToTopic).toHaveBeenCalledWith({
+      bookIds: ['bnew000001'],
+      topicId: 't1',
+      addRel: 'questions/Harness.md',
+      removeRels: [],
+    });
+    expect(result.results[0]).toMatchObject({ status: '已导入', title: '一条更新' });
+  });
+
+  it('主题页标题 → 只改它页头的归属，不碰正文', async () => {
+    const setOutputParent = vi.fn(async () => {});
+    const moveBooksToTopic = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'move', topic: 'Harness', items: ['agent - verification'] },
+      writing({ setOutputParent, moveBooksToTopic }),
+    ) as MoveResult;
+
+    expect(setOutputParent).toHaveBeenCalledWith('输出/agent - verification.md', ['Harness']);
+    expect(moveBooksToTopic).not.toHaveBeenCalled();
+    expect(result.results[0]).toMatchObject({ status: '已存在', title: 'agent - verification', topic: 'Harness' });
+  });
+
+  it('显式「未归类」把东西挪出主题：资料摘掉归属，主题页摘掉 parent', async () => {
+    const moveBooksToTopic = vi.fn(async () => {});
+    const setOutputParent = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'move', topic: '未归类', items: ['b_b3f2a1', 'agent - verification'] },
+      writing({ moveBooksToTopic, setOutputParent }),
+    ) as MoveResult;
+
+    expect(moveBooksToTopic).toHaveBeenCalledWith({
+      bookIds: ['b3f2a1cafe'],
+      topicId: null,
+      addRel: null,
+      removeRels: ['questions/Harness.md'],
+    });
+    expect(setOutputParent).toHaveBeenCalledWith('输出/agent - verification.md', []);
+    expect(result.topic_books).toBeUndefined();
+    expect(result.summary).toContain('未归类');
+  });
+
+  it('目标主题不存在时不自动建，给候选并说要 new_topic=true', async () => {
+    const createTopic = vi.fn();
+    await expect(manageTopics(
+      { action: 'move', topic: 'LLM 评测', items: ['b_b3f2a1'] },
+      writing({ createTopic }),
+    )).rejects.toThrow(/new_topic=true/);
+    expect(createTopic).not.toHaveBeenCalled();
+  });
+
+  it('确认过之后带 new_topic=true 才新建并收录', async () => {
+    const createTopic = vi.fn(async (name: string) => ({ topicId: 't9', rel: `questions/${name}.md` }));
+    const result = await manageTopics(
+      { action: 'move', topic: 'LLM 评测', items: ['b_b3f2a1'], new_topic: true },
+      writing({ createTopic }),
+    ) as MoveResult;
+
+    expect(createTopic).toHaveBeenCalledWith('LLM 评测', '未解答');
+    expect(result).toMatchObject({ topic: 'LLM 评测', created_topic: true });
+  });
+
+  it('认不出形状的那一条标失败，其余照常执行（不整批回滚）', async () => {
+    const moveBooksToTopic = vi.fn(async () => {});
+    const result = await manageTopics(
+      { action: 'move', topic: 'Agent 评测', items: ['???', 'b_b3f2a1'] },
+      writing({ moveBooksToTopic }),
+    ) as MoveResult;
+
+    expect(result.results[0]).toMatchObject({ status: '失败', input: '???' });
+    expect(result.results[0].reason).toContain('不认识的输入');
+    expect(result.results[1].status).toBe('已存在');
+    expect(moveBooksToTopic).toHaveBeenCalledTimes(1);
+    expect(result.summary).toContain('失败 1 条');
+  });
+
+  it('rsshub:// 不是一篇内容，指回 manage_feeds', async () => {
+    const result = await manageTopics(
+      { action: 'move', topic: 'Harness', items: ['rsshub://twitter/user/x'] },
+      writing(),
+    ) as MoveResult;
+    expect(result.results[0]).toMatchObject({ status: '失败' });
+    expect(result.results[0].reason).toContain('manage_feeds');
+  });
+
+  it('一条 items 都没给时说清能传什么，并让先列候选给用户确认', async () => {
+    await expect(manageTopics({ action: 'move', topic: 'Harness' }, writing()))
+      .rejects.toThrow(/check_feeds 或 browse_topics/);
+  });
+});

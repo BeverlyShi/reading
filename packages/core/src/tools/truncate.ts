@@ -1,0 +1,65 @@
+/**
+ * tools/truncate.ts — 截断与分页的尾行提示（贯穿六件工具的规矩之一）。
+ *
+ * 读工具一律有上限，但**截断必须说出来**：模型看不到「还有 N 条」就会把前 20 条当全部，
+ * 转头告诉用户「库里就这些」。两个形状：条目清单按条数截（truncateList），长正文按字符分页
+ * （paginateText），后者的字段名沿用 browse_library 第 3 档那套，模型已经会用了。
+ */
+
+import { countArg, spanArg } from './args.js';
+
+export interface Truncated<T> {
+  items: T[];
+  total: number;
+  note?: string;
+}
+
+/** 按条数截断。hint 由调用方给，要写成「下一步怎么做」，例如「加 feed 或 period 缩小范围」 */
+export function truncateList<T>(items: readonly T[], limit: number, hint: string): Truncated<T> {
+  const total = items.length;
+  if (total <= limit) return { items: [...items], total };
+  return {
+    items: items.slice(0, limit),
+    total,
+    note: `返回前 ${limit} 条，还有 ${total - limit} 条，${hint}`,
+  };
+}
+
+export interface TextPage {
+  text: string;
+  offset: number;
+  returned_chars: number;
+  total_chars: number;
+  has_more: boolean;
+  next_offset?: number;
+  note?: string;
+}
+
+/**
+ * 长正文分页。offset / max_chars 从模型给的原始入参里归一（数字、数字字符串、越界都收），
+ * 没读完就把下一段的起点摆出来并明说怎么接着读。
+ */
+export function paginateText(
+  full: string,
+  args: { offset?: unknown; max_chars?: unknown },
+  defaults: { maxChars: number; cap: number },
+): TextPage {
+  const maxChars = countArg(args.max_chars, defaults.maxChars, defaults.cap);
+  const offset = Math.min(spanArg(args.offset, 0, full.length), full.length);
+  const slice = full.slice(offset, offset + maxChars);
+  const end = offset + slice.length;
+  const hasMore = end < full.length;
+  return {
+    text: slice,
+    offset,
+    returned_chars: slice.length,
+    total_chars: full.length,
+    has_more: hasMore,
+    ...(hasMore
+      ? {
+        next_offset: end,
+        note: `还没读完，把 next_offset=${end} 填进 offset 接着读`,
+      }
+      : {}),
+  };
+}

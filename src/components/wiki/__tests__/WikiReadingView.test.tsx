@@ -260,13 +260,13 @@ describe('WikiReadingView', () => {
         onOpenPage={onOpenPage}
         head={() => <span>主题头部</span>}
         noteEmpty={<p>空状态占位</p>}
-        noteFooter={<button>新建文档</button>}
+        noteFooter={<button>新建主题页</button>}
       />,
     );
     // 元信息说几篇，下面就列几篇——不再一边「1 篇文档」一边「还没有文档」
-    expect(screen.getByText('1 篇文档')).toBeInTheDocument();
+    expect(screen.getByText('1 篇主题页')).toBeInTheDocument();
     expect(screen.queryByText('空状态占位')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '新建文档' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '新建主题页' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /稿一/ }));
     expect(onOpenPage).toHaveBeenCalledWith(outputRel);
@@ -508,14 +508,14 @@ describe('WikiReadingView', () => {
       const rel = 'concepts/折现率.md';
       const onOpenPage = vi.fn();
       render(<Harness rel={rel} content={FILES[rel]} onOpenPage={onOpenPage} />);
-      fireEvent.click(screen.getByText('被 2 篇输出引用'));
+      fireEvent.click(screen.getByText('被 2 篇主题页引用'));
       fireEvent.click(screen.getByTitle('输出/文章1.md'));
       expect(onOpenPage).toHaveBeenCalledWith('输出/文章1.md');
     });
 
     it('没有输出引用的概念页：整行不出', () => {
       open('concepts/折现率.md');
-      expect(screen.queryByText(/篇输出引用/)).toBeNull();
+      expect(screen.queryByText(/篇主题页引用/)).toBeNull();
     });
 
     it('来源页同样出这一行（四类页面一视同仁）', async () => {
@@ -525,7 +525,7 @@ describe('WikiReadingView', () => {
       }));
       const rel = 'sources/某本书.md';
       render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
-      expect(screen.getByText('被 1 篇输出引用')).toBeTruthy();
+      expect(screen.getByText('被 1 篇主题页引用')).toBeTruthy();
     });
 
     it('问题页右栏也出这一行', async () => {
@@ -535,7 +535,7 @@ describe('WikiReadingView', () => {
       }));
       const rel = 'questions/利率如何影响估值.md';
       render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
-      expect(screen.getByText('被 1 篇输出引用')).toBeTruthy();
+      expect(screen.getByText('被 1 篇主题页引用')).toBeTruthy();
     });
   });
 

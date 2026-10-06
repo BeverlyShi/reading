@@ -69,11 +69,12 @@ fn resolve_pending(id: u64, reply: ToolReply) -> bool {
     }
 }
 
-/// 这件工具最多等多久。按工具名分档而不是全局拉长：写工具真的要跑几分钟，而一次卡住的
+/// 这件工具最多等多久。按工具名分档而不是全局拉长：导入真的要跑几分钟，而一次卡住的
 /// 只读调用不该跟着占住一条线程十分钟——超时的意义正是「这一次别再等了」。
+/// 走长档的只有 manage_topics：它的 move 动作接了原 import_article 的抓取解析职责。
 fn call_timeout(tool: &str) -> Duration {
     match tool {
-        "import_article" => IMPORT_TIMEOUT,
+        "manage_topics" => IMPORT_TIMEOUT,
         _ => CALL_TIMEOUT,
     }
 }
@@ -262,10 +263,11 @@ mod tests {
 
     #[test]
     fn timeout_is_per_tool() {
-        // 唯一的只读工具维持 120 秒；唯一的慢写工具放宽到 300 秒，其余走默认档
-        assert_eq!(call_timeout("browse_library"), CALL_TIMEOUT);
+        // 只读工具维持 120 秒；带导入的 manage_topics 放宽到 300 秒，其余走默认档
+        assert_eq!(call_timeout("browse_topics"), CALL_TIMEOUT);
+        assert_eq!(call_timeout("edit_page"), CALL_TIMEOUT);
         assert_eq!(call_timeout("未知工具"), CALL_TIMEOUT);
-        assert_eq!(call_timeout("import_article"), Duration::from_secs(300));
+        assert_eq!(call_timeout("manage_topics"), Duration::from_secs(300));
     }
 
     #[test]
