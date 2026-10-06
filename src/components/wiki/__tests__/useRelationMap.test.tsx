@@ -137,4 +137,22 @@ describe('useRelationMap · 数据完整性与异步书名', () => {
     expect(result.current.graph.nodes.find(node => node.id === 'book:same')?.title).toBe('新根书名');
     expect(result.current.canPrune).toBe(true);
   });
+  it('只挂在概念 / 实体 / 摘录页头上的书也会取书名，不会误显示为原书不可用', async () => {
+    const files: Record<string, string> = {
+      'concepts/你好.md': '---\nbook_ids: [B1]\n---\n概念正文',
+      'entities/某人.md': '---\nbook_ids: [B2]\n---\n实体正文',
+      'excerpts/摘录.md': '---\nbook_id: B3\n---\n角标已被删掉的摘录',
+    };
+    const index = await buildWikiIndex({
+      listTree: async () => Object.keys(files).map(relPath => ({ relPath, name: relPath.split('/')[1], isDir: false })),
+      readFile: async rel => files[rel],
+    });
+    vi.mocked(getBookDigests).mockResolvedValue([digest('B1', '书一'), digest('B2', '书二'), digest('B3', '书三')]);
+    ready(index);
+    const { result } = renderHook(() => useRelationMap(index));
+    expect(getBookDigests).toHaveBeenCalledWith(['B1', 'B2', 'B3']);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const books = result.current.graph.nodes.filter(node => node.type === 'book');
+    expect(books.map(node => [node.title, node.available])).toEqual([['书一', true], ['书二', true], ['书三', true]]);
+  });
 });

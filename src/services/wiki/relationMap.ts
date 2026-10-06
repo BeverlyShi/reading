@@ -1,8 +1,20 @@
 import { buildNameIndex, resolveName } from './pageView';
 import type { RelationKind } from './localGraph';
 import type { RelationMap, RelationMapEdge, RelationMapNode, RelationMapRelation } from './relationMapTypes';
-import type { WikiIndex } from './wikiIndex';
+import type { WikiIndex, WikiPage } from './wikiIndex';
 import { referencedBookIds } from './bookReference';
+
+/** 页头声明的归属书：来源 / 摘录取 book_id，主题 / 概念 / 实体取 book_ids。 */
+export function ownedBookIds(page: WikiPage): string[] {
+  if (page.type === 'source' || page.type === 'excerpt') return page.bookId ? [page.bookId] : [];
+  if (page.type === 'question' || page.type === 'concept' || page.type === 'entity') return page.bookIds ?? [];
+  return [];
+}
+
+/** 地图会画出的全部书 ID（归属 + 正文 [[book:…]]），取书名必须用同一口径，否则节点会被误判为原书不可用。 */
+export function relationMapBookIds(index: WikiIndex): string[] {
+  return [...new Set([...index.byRel.values()].flatMap(page => [...ownedBookIds(page), ...referencedBookIds(page.linkNames)]))].sort();
+}
 
 /** 全库只读图。父子统一按父 → 子存储，其余页面关系保留声明方向；归属按来源 / 主题 / 概念 / 实体 → 书。 */
 export function buildRelationMap(index: WikiIndex, books: Array<{ id: string; title: string }>): RelationMap {
@@ -17,10 +29,7 @@ export function buildRelationMap(index: WikiIndex, books: Array<{ id: string; ti
       id, type: page.type, title: page.title, summary: page.summary,
       page, available: true, outputCitations: 0,
     });
-    const pageBookIds = (page.type === 'source' || page.type === 'excerpt') && page.bookId
-      ? [page.bookId]
-      : page.type === 'question' || page.type === 'concept' || page.type === 'entity' ? (page.bookIds ?? []) : [];
-    for (const rawBookId of [...pageBookIds, ...referencedBookIds(page.linkNames)]) {
+    for (const rawBookId of [...ownedBookIds(page), ...referencedBookIds(page.linkNames)]) {
       const book = booksById.get(rawBookId);
       const bookId = `book:${rawBookId}`;
       nodes.set(bookId, {
@@ -71,10 +80,7 @@ export function buildRelationMap(index: WikiIndex, books: Array<{ id: string; ti
         nodes.get(target)!.outputCitations += 1;
       }
     }
-    const pageBookIds = (page.type === 'source' || page.type === 'excerpt') && page.bookId
-      ? [page.bookId]
-      : page.type === 'question' || page.type === 'concept' || page.type === 'entity' ? (page.bookIds ?? []) : [];
-    for (const bookId of pageBookIds) addRelation(source, `book:${bookId}`, 'book');
+    for (const bookId of ownedBookIds(page)) addRelation(source, `book:${bookId}`, 'book');
     for (const bookId of referencedBookIds(page.linkNames)) addRelation(source, `book:${bookId}`, 'link');
   }
 
