@@ -10,6 +10,7 @@ import type { WikiPageNavigation } from './pages/WikiPage';
 import { OutputDocPage } from './pages/OutputDocPage';
 import { useNavigationStack } from './hooks/useNavigationStack';
 import { useUpdateCheck } from './hooks/useUpdateCheck';
+import { useTodoAutoComplete } from './hooks/useTodoAutoComplete';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore } from './stores/inboxStore';
 import { useWikiStore } from './stores/wikiStore';
@@ -118,6 +119,9 @@ function App() {
   // 书库：应用级加载一次。侧栏的未归类计数、工作台首页的「最近」都靠这份数据，
   // 不能等用户进资料页才读。失败只落 store 的 error（loadBooks 自己兜住），不打扰用户。
   useEffect(() => { void useBookStore.getState().loadBooks(); }, []);
+
+  // 待办：跟着 wiki 根加载，主题阶段完成时把关联的待办自动打勾（见 useTodoAutoComplete）
+  useTodoAutoComplete();
 
   // 自动更新：挂载 8 秒后静默查一次，有新版先出 toast（见 useUpdateCheck）。
   // 弹窗全 app 只此一份，设置里的手动检查也开它，状态走 useUpdateStore。

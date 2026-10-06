@@ -5,6 +5,7 @@ import { buildWikiIndex } from '@/services/wiki/wikiIndex';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { renameTopic, rewriteFrontmatterRelations, rewriteLinkInner, rewriteMarkdownLinks } from '../renameTopic';
 import { outputFileContent } from '../createOutput';
+import { __resetTodoStore, useTodoStore } from '@/stores/todoStore';
 
 const fs = vi.hoisted(() => ({ files: new Map<string, string>(), markUserEdit: vi.fn(async () => {}) }));
 
@@ -38,6 +39,7 @@ beforeEach(() => {
   fs.files.clear();
   vi.clearAllMocks();
   localStorage.clear();
+  __resetTodoStore();
 });
 
 describe('rewriteLinkInner', () => {
@@ -201,6 +203,24 @@ describe('renameTopic', () => {
 
     await renameTopic('/wiki', idx, 'questions/重名.md', '改后');
     expect(fs.files.get('concepts/引用.md')).toBe('---\n---\n\n[[重名]] 与 [[questions/改后.md]]');
+  });
+
+  it('根目录的待办.md 不在索引里，也跟着改；没有待办文件不报错', async () => {
+    fs.files.set('questions/旧主题.md', nativeTopic([]));
+    fs.files.set('concepts/旧主题.md', '---\n---\n\n');
+    fs.files.set('待办.md', '# 待办\n- [ ] 甲 [[旧主题]]\n- [x] 乙 [[questions/旧主题]] ✅ 2026-10-01 #随主题\n手写一行 [[旧主题|别名]] 与 [[别的]]\n');
+    useTodoStore.getState().setRoot('/wiki');
+    await useTodoStore.getState().reload();
+
+    await renameTopic('/wiki', await index(), 'questions/旧主题.md', '新主题');
+
+    expect(fs.files.get('待办.md')).toBe('# 待办\n- [ ] 甲 [[新主题]]\n- [x] 乙 [[questions/新主题]] ✅ 2026-10-01 #随主题\n手写一行 [[新主题|别名]] 与 [[别的]]\n');
+    expect(useTodoStore.getState().items.map(item => item.link)).toEqual(['新主题', 'questions/新主题']);
+
+    fs.files.delete('待办.md');
+    await renameTopic('/wiki', await index(), 'questions/新主题.md', '再改');
+    expect(fs.files.has('待办.md')).toBe(false);
+    expect(fs.files.has('questions/再改.md')).toBe(true);
   });
 
   it('重名或非法标题抛错，不动盘', async () => {

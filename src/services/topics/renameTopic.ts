@@ -9,7 +9,7 @@
  *   · 页头 relations 各字段里指向旧主题的值：写标题换新标题，写路径换新路径，引号与行尾注释原样；
  *   · 原生主题 JSON：页头同上；改 wikiLink 节点的 target 与 raw（alias、blockId 原样），以及 link 标记的 href。
  * 链接是否指向旧主题，按索引同一套名字解析（同目录优先、跨目录按类型顺序），不是简单比字符串。
- * 每页写盘都记人工编辑，免得对账把这批改动当成 AI 写的。
+ * 每页写盘都记人工编辑，免得对账把这批改动当成 AI 写的。根目录的 `待办.md` 不在索引里，单独改一遍。
  *
  * 固定列表（renameRel）与刷新树 / 索引留给调用方。
  */
@@ -21,6 +21,8 @@ import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { buildNameIndex, resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPageType } from '@/services/wiki/wikiIndex';
 import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
+import { TODO_FILE_REL } from '@/services/todos/todoFile';
+import { useTodoStore } from '@/stores/todoStore';
 import { isValidTopicTitle, TITLE_RULE_MESSAGE } from './createTopic';
 
 const FENCE = /^[ \t]*(`{3,}|~{3,})/;
@@ -291,6 +293,14 @@ export async function renameTopic(root: string, index: WikiIndex, oldRel: string
     } catch (e) {
       console.warn('[renameTopic] 改写链接失败，已跳过：', rel, e);
     }
+  }
+
+  // 根目录的待办不进索引，反链里没有它，单独改一遍；走待办自己的写盘队列，不和待办操作抢着读改写，
+  // 改完待办列表顺手就是新链接（与待办解析同一口径：按主题优先解析）
+  try {
+    await useTodoStore.getState().rewriteText(root, text => rewriteTopicLinksInText(text, names, 'question', oldRel, newRel));
+  } catch (e) {
+    console.warn('[renameTopic] 改写待办链接失败，已跳过：', TODO_FILE_REL, e);
   }
 
   moveTopicTabs(oldRel, newRel);
