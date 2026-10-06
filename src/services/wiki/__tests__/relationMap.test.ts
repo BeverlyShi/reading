@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRelationMap, describeMapEdge, unconnectedPageIds } from '../relationMap';
+import { buildRelationMap, describeMapEdge } from '../relationMap';
 import { buildWikiIndex } from '../wikiIndex';
 
 const page = (front = '', body = '') => `---\n${front}\n---\n\n${body}\n`;
@@ -52,6 +52,16 @@ describe('buildRelationMap', () => {
       { source: id('questions/B.md'), target: 'book:book1', kind: 'book' },
       { source: id('questions/A.md'), target: 'book:book2', kind: 'book' },
     ]);
+  });
+
+  it('原书边的提示：主题说「收录了」，普通页面仍是「原文书籍是」', async () => {
+    const graph = await build({
+      'questions/主题.md': page('book_ids: [book1]'),
+      'sources/来源.md': page('book_id: book1'),
+    }, [{ id: 'book1', title: '书一' }]);
+    const textOf = (rel: string) => describeMapEdge(graph.edges.find(edge => edge.relations.some(r => r.source === id(rel)))!, graph);
+    expect(textOf('questions/主题.md')).toBe('「主题」主题收录了「书一」');
+    expect(textOf('sources/来源.md')).toBe('「来源」的原文书籍是「书一」');
   });
 
   it('主题、概念、实体页的 book_ids 生成书节点与 book 边，产出页的同名字段不冒充归属', async () => {
@@ -123,18 +133,5 @@ describe('buildRelationMap', () => {
     expect(count('concepts/乙.md')).toBe(0);
     expect(count('输出/一.md')).toBe(1);
     expect(count('输出/二.md')).toBe(0);
-  });
-});
-
-describe('unconnectedPageIds', () => {
-  it('原书归属、自链和悬空不代表已接入；一对互联页算已接入，书不参与计数', async () => {
-    const graph = await build({
-      'sources/仅有书.md': page('book_id: book1'),
-      'questions/空.md': page(),
-      'questions/自链.md': page('relations:\n  related: [自链]', '[[自链]] [[不存在]]'),
-      'concepts/A.md': page('', '[[B]]'),
-      'concepts/B.md': page(),
-    });
-    expect([...unconnectedPageIds(graph)].sort()).toEqual([id('questions/空.md'), id('questions/自链.md'), id('sources/仅有书.md')].sort());
   });
 });

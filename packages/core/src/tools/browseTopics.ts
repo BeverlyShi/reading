@@ -19,6 +19,7 @@
 import { asString, isoTime } from './args.js';
 import { formatArg } from './format.js';
 import { matchByName, unmatchedMessage } from './fuzzy.js';
+import { pickNamed, wikiPageFacts } from './pickNamed.js';
 import { toPlainText } from './plainText.js';
 import { paginateText, truncateList } from './truncate.js';
 import {
@@ -712,38 +713,28 @@ function pickBook(ref: string, books: readonly McpBook[]): McpBook {
 }
 
 /**
- * page 入参 → 那张页面：先按页面路径（rel）精确认，再按标题模糊匹配。
- * 标题全库不保证唯一（原文与总结页、两张总结页都可能同名），所以候选标题后面带类型；
- * 候选里还有同名的就再带归属与路径——路径原样传回来就能定位，不必再猜。
+ * page 入参 → 那张页面：走三件工具共用的定位规则（pickNamed）——先认页面路径，再按标题模糊匹配；
+ * 传了 kind 就只在那一类里找。重名时类型不同让模型传 kind，同类型列所属与关联、带路径让它原样填回。
  */
-function pickPage(ref: string, world: TopicWorld): McpWikiPage {
+function pickPage(ref: string, kind: string, world: TopicWorld, deps: McpToolDeps): Promise<McpWikiPage> {
+  if (kind === '原文') {
+    throw new McpToolError('kind=原文 指的是资料本身，读资料正文用 book（标题或短 ID），page 只读 wiki 页面。');
+  }
   const pages = world.pages ?? [];
-  const byRel = pages.find(page => page.rel === ref.trim());
-  if (byRel) return byRel;
-  const match = matchByName(ref, pages, page => page.title);
-  if (match.hit) return match.hit;
-
-  const sameTitle = (a: McpWikiPage, b: McpWikiPage) =>
-    a !== b && a.title.trim().toLowerCase() === b.title.trim().toLowerCase();
-  const ownerOf = (page: McpWikiPage) => {
-    const bookTitles = pageBookIds(page)
-      .map(id => world.books.find(book => book.id === id)?.title)
-      .filter((title): title is string => Boolean(title));
-    if (bookTitles.length) return `原文「${bookTitles.join('」「')}」`;
-    if (page.topicNames?.length) return `主题「${page.topicNames.join('」「')}」`;
-    return '';
-  };
-  const label = (page: McpWikiPage) => {
-    const twins = match.candidates.filter(other => sameTitle(page, other));
-    if (twins.length === 0) return `${page.title}（${PAGE_TYPE_LABEL[page.type]}）`;
-    const owner = twins.some(other => other.type === page.type) ? ownerOf(page) : '';
-    return `${page.title}（${[PAGE_TYPE_LABEL[page.type], owner, `路径 ${page.rel}`].filter(Boolean).join('，')}）`;
-  };
-  const hasTwins = match.candidates.some(page => match.candidates.some(other => sameTitle(page, other)));
-  throw new McpToolError(
-    unmatchedMessage('页面', ref, match, page => page.title, label)
-    + (hasTwins ? '。同名的页面把括号里的路径原样传给 page 就能定位' : ''),
-  );
+  const read = deps.readWikiPage;
+  return pickNamed(ref, pages, {
+    noun: '页面',
+    param: 'page',
+    kind: kind ? { value: kind, matches: page => PAGE_TYPE_LABEL[page.type] === kind } : undefined,
+    title: page => page.title,
+    typeLabel: page => PAGE_TYPE_LABEL[page.type],
+    handle: page => page.rel,
+    handleName: () => '路径',
+    facts: page => wikiPageFacts(
+      page, pages, world.books,
+      read ? async target => wikiBody(await read(target.rel)) : undefined,
+    ),
+  });
 }
 
 async function readBook(
@@ -800,8 +791,9 @@ async function readPage(
       + '请用户打开 Reading 后再试；资料原文（book）不受影响，照常读得到。',
     );
   }
+  const kind = kindArg(asString(args.kind));
   const world = await loadWorld(deps);
-  const page = pickPage(ref, world);
+  const page = await pickPage(ref, kind, world, deps);
   if (page.type === 'question') {
     throw new McpToolError(
       `「${page.title}」是一个主题，主题没有正文（它只是个容器）。`

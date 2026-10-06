@@ -9,6 +9,7 @@ export * from './defs.js';
 export * from './args.js';
 export * from './pending.js';
 export * from './fuzzy.js';
+export { pickNamed, firstSentence, localMinute, type CandidateFacts, type PickSpec } from './pickNamed.js';
 export * from './format.js';
 export * from './truncate.js';
 export * from './plainText.js';
@@ -24,7 +25,7 @@ export {
   editPage, splitPage, wikiLinks, blockIdsOf, hasFrontmatterBlock, countOccurrences,
 } from './editPage.js';
 export {
-  getRelationMap, describeRelation, unconnectedPages, hopsArg, RELATION_MAP_APP_REQUIRED,
+  getRelationMap, describeRelation, hopsArg, RELATION_MAP_APP_REQUIRED,
 } from './getRelationMap.js';
 export { searchLibrary } from './searchLibrary.js';
 export { readSourceContext } from './readSourceContext.js';

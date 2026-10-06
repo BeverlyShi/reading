@@ -5,6 +5,7 @@
  * old_text 零命中与多命中、总结页与概念页已存在、标题全库唯一、摘录只读、主题文件没有正文）；
  * 三种 warning（提到已有页却没加链接、总结页没链到概念实体、新建概念页有近似标题）；
  * set_meta 的三条路（概念页挂原文、主题页改归属走定点改写、关系数组里的名字必须存在）；
+ * 重名定位（同名不同类型靠 kind 限定、同名同类型列所属与关联并认路径、无关联列修改时间与第一句）；
  * delete 报出哪几页的链接会悬空。写入一律走桩，断言的是**发给 app 的落盘参数与回给模型的话**。
  */
 
@@ -332,7 +333,7 @@ describe('set_meta', () => {
 
     await expect(editPage({
       action: 'set_meta', page: 'Anthropic', relations: { related: ['查无此页'] },
-    }, d)).rejects.toThrow(/relations 里的「查无此页」不是已有的页面/);
+    }, d)).rejects.toThrow(/relations 里的「查无此页」没能定位到已有的唯一一页/);
   });
 
   it('总结页不能改挂哪份原文；一样都没传也拒', async () => {
@@ -408,5 +409,62 @@ describe('warnings（不阻断的自查）', () => {
     }, d) as Receipt;
     expect(result.warnings ?? []).not.toContain(expect.stringContaining('没有链到任何概念页'));
     expect((result.warnings ?? []).join('')).not.toMatch(/没有链到任何概念页/);
+  });
+});
+
+describe('page 重名（三件工具共用的规则）', () => {
+  const EDITED = new Date(2026, 8, 21, 17, 12).getTime();
+  const twinPages = [
+    ...pages,
+    wikiPage({ rel: 'concepts/评测记录.md', type: 'concept', bookIds: ['b3f2a1cafe'] }),
+    wikiPage({ rel: 'concepts/Agent 循环 草稿.md', type: 'concept', bookIds: ['b3f2a1cafe'] }),
+    wikiPage({ rel: 'concepts/Agent 循环 2.md', type: 'concept', updatedAt: EDITED }),
+  ];
+  const twinTexts: Record<string, string> = {
+    'concepts/评测记录.md': '---\n---\n\n概念那一张。\n',
+    'concepts/Agent 循环 草稿.md': '---\n---\n\n见 [[Anthropic]] 的说法。\n',
+    'concepts/Agent 循环 2.md': '---\n---\n\n一句话说明。第二句。\n',
+  };
+  const twinWriting = () => writing({
+    listWikiPages: async () => twinPages,
+    readWikiPage: async rel => twinTexts[rel] ?? TEXTS[rel] ?? '',
+  });
+
+  it('同名不同类型 → 列「标题（类型）」；传 kind 限定后写到那一张', async () => {
+    const { deps: d, writeWikiPage } = twinWriting();
+    await expect(editPage({ action: 'append', page: '评测记录', body: '补一段。' }, d))
+      .rejects.toThrow(/评测记录（主题页）[\s\S]*评测记录（概念页）[\s\S]*kind/);
+    expect(writeWikiPage).not.toHaveBeenCalled();
+
+    const result = await editPage({ action: 'append', page: '评测记录', kind: '概念页', body: '补一段。' }, d) as Receipt;
+    expect(result.path).toBe('concepts/评测记录.md');
+    expect(writeWikiPage).toHaveBeenCalledWith('concepts/评测记录.md', expect.stringContaining('补一段。'));
+  });
+
+  it('同名同类型 → 列所属与关联、无关联的列修改时间与第一句；路径原样传回就能定位', async () => {
+    const { deps: d, writeWikiPage } = twinWriting();
+    const failure = await editPage({ action: 'append', page: 'Agent 循环', body: '补一段。' }, d)
+      .catch(error => error as Error) as Error;
+    expect(failure.message).toContain('「Agent 循环」匹配到 2 张概念页，请让用户选');
+    expect(failure.message).toContain('① Agent 循环 2 · 没挂原文 · 没有关联页面 · 2026-09-21 17:12 修改 · 「一句话说明。」 · 路径 concepts/Agent 循环 2.md');
+    expect(failure.message).toContain('② Agent 循环 草稿 · 挂在《Writing effective tools》上 · 关联了《Anthropic》 · 路径 concepts/Agent 循环 草稿.md');
+    expect(failure.message).toMatch(/原样填回 page；路径只用于回传/);
+
+    await editPage({ action: 'append', page: 'concepts/Agent 循环 2.md', body: '补一段。' }, d);
+    expect(writeWikiPage).toHaveBeenCalledWith('concepts/Agent 循环 2.md', expect.stringContaining('补一段。'));
+  });
+
+  it('relations 里的页面名也认路径', async () => {
+    const { deps: d, writeWikiMeta } = twinWriting();
+    await editPage({
+      action: 'set_meta', page: 'Anthropic', relations: { related: ['concepts/Agent 循环 2.md'] },
+    }, d);
+    expect(writeWikiMeta).toHaveBeenCalledWith('entities/Anthropic.md', { relations: { related: ['Agent 循环 2'] } });
+  });
+
+  it('非 create 动作的 kind 只认能写的四种', async () => {
+    const { deps: d } = twinWriting();
+    await expect(editPage({ action: 'append', page: '评测记录', kind: '摘录', body: 'x' }, d))
+      .rejects.toThrow(/kind「摘录」认不出来/);
   });
 });

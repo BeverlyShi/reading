@@ -9,8 +9,9 @@
  *     （建主题、改状态、归属、导入）由桩顶上；语义细节在 core 的 manageTopics.test.ts
  *   - get_relation_map 已接上（批 5）：两档从这条分发路径走得通，关系图由 app 侧的
  *     relationMap.ts 建好交给 core；至此对外六件全部接线，没有「还在开发中」的了
- *   - V2 验收修的四处口径：check_feeds 概览的「今天」与 period=today 同口径；孤立页 = 一条边
- *     都没有；主题 → 原文说成「主题收录资料」；重名候选带类型 / 短 ID / 路径，路径能原样传回
+ *   - V2 验收修的口径：check_feeds 概览的「今天」与 period=today 同口径；主题 → 原文说成
+ *     「主题收录资料」；重名按三件共用的规则（不同类型带类型与短 ID、可用 kind 限定；同类型列所属
+ *     与关联、带路径，路径能原样传回）
  *   - 已下架 / 已退役的工具（browse_library、import_article、大纲与画布那几件）落到「未知
  *     工具」，文案里列出现在的六件
  *   - 错误回传：工具抛错、未知工具都回 ok:false + 说明，不把异常抛给监听器
@@ -233,19 +234,17 @@ const mapDeps = {
 };
 
 describe('get_relation_map · 批 5 已接上分发', () => {
-  it('不传参 → 概览：节点按类型、边按种类，并列孤立页与枢纽', async () => {
+  it('不传参 → 概览：节点按类型、边按种类，并列枢纽', async () => {
     const result = await executeMcpTool('get_relation_map', {}, deps(mapDeps)) as {
       nodes: { total: number };
       edges: { by_kind: Array<{ kind: string; count: number }> };
-      unconnected_pages: { count: number };
       hubs: Array<{ title: string }>;
     };
 
     expect(mapDeps.getRelationMap).toHaveBeenCalled();
     expect(result.nodes.total).toBe(2);
     expect(result.edges.by_kind).toEqual([{ kind: '页面挂原文', count: 1 }]);
-    // 挂了原文就算连上了，不进孤立清单
-    expect(result.unconnected_pages.count).toBe(0);
+    expect(result).not.toHaveProperty('unconnected_pages');
     expect(result.hubs.map(hub => hub.title)).toContain('工具描述即提示词');
   });
 
@@ -266,11 +265,10 @@ describe('get_relation_map · 批 5 已接上分发', () => {
   });
 });
 
-/** 验收时的现场：一个只挂原文的总结页、一个收录了资料的主题、一张谁都不连的页，外加重名的原文与总结页 */
+/** 验收时的现场：一个只挂原文的总结页、一个收录了资料的主题，外加重名的原文与总结页 */
 const NO_RELATIONS = { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] };
 const TOPIC = 'page:questions/AI编程代理与自动化开发实践.md';
 const SUMMARY = 'page:sources/The Busy Brain Cure.md';
-const LONELY = 'page:concepts/孤岛.md';
 const SCALING = 'book:b634eb7aaa';
 const BUSY = 'book:b9c0ffee11';
 const acceptanceMap = {
@@ -278,7 +276,6 @@ const acceptanceMap = {
     nodes: [
       { id: TOPIC, type: 'question', title: 'AI编程代理与自动化开发实践', available: true },
       { id: SUMMARY, type: 'source', title: 'The Busy Brain Cure', available: true },
-      { id: LONELY, type: 'concept', title: '孤岛', available: true },
       { id: SCALING, type: 'book', title: 'Scaling Laws, Honestly', bookId: 'b634eb7aaa', available: true },
       { id: BUSY, type: 'book', title: 'The Busy Brain Cure', bookId: 'b9c0ffee11', available: true },
     ],
@@ -304,16 +301,6 @@ const acceptanceMap = {
 };
 
 describe('get_relation_map · 验收修复', () => {
-  it('孤立页 = 一条边都没有：只挂原文的总结页、只收录资料的主题都不算，且与枢纽榜不重叠', async () => {
-    const result = await executeMcpTool('get_relation_map', {}, deps(acceptanceMap)) as {
-      unconnected_pages: { pages: Array<{ title: string }> };
-      hubs: Array<{ title: string }>;
-    };
-    const lonely = result.unconnected_pages.pages.map(page => page.title);
-    expect(lonely).toEqual(['孤岛']);
-    for (const hub of result.hubs) expect(lonely).not.toContain(hub.title);
-  });
-
   it('主题 → 原文说成「主题收录资料」，总结页挂原文仍是「页面挂原文」', async () => {
     const summary = await executeMcpTool('get_relation_map', {}, deps(acceptanceMap)) as {
       edges: { by_kind: Array<{ kind: string; count: number }> };
@@ -333,7 +320,7 @@ describe('get_relation_map · 验收修复', () => {
     }]);
   });
 
-  it('center 重名时候选带类型，原文带短 ID，短 ID 能原样传回', async () => {
+  it('center 同名不同类型：候选带类型，原文带短 ID；短 ID 能原样传回，kind 能限定', async () => {
     const failure = await executeMcpTool(
       'get_relation_map', { center: 'The Busy Brain Cure' }, deps(acceptanceMap),
     ).catch(error => error as Error) as Error;
@@ -344,6 +331,11 @@ describe('get_relation_map · 验收修复', () => {
       'get_relation_map', { center: 'b_b9c0ff' }, deps(acceptanceMap),
     ) as { center: { title: string; type: string } };
     expect(picked.center).toMatchObject({ title: 'The Busy Brain Cure', type: '原文' });
+
+    const summary = await executeMcpTool(
+      'get_relation_map', { center: 'The Busy Brain Cure', kind: '总结页' }, deps(acceptanceMap),
+    ) as { center: { title: string; type: string } };
+    expect(summary.center).toMatchObject({ title: 'The Busy Brain Cure', type: '总结页' });
   });
 });
 
@@ -362,13 +354,19 @@ describe('browse_topics · 重名候选', () => {
     ]),
   };
 
-  it('page 候选带类型；同类型同名再带所属原文与路径，路径原样传回就能定位', async () => {
+  it('page 同名不同类型先列类型；kind 限定到总结页后逐个列所属，路径原样传回就能定位', async () => {
     const failure = await executeMcpTool(
       'browse_topics', { page: 'The Busy Brain Cure' }, deps(twinPages),
     ).catch(error => error as Error) as Error;
-    expect(failure.message).toContain('The Busy Brain Cure（总结页，原文「活着」，路径 sources/a.md）');
-    expect(failure.message).toContain('The Busy Brain Cure（总结页，原文「许三观卖血记」，路径 sources/b.md）');
+    expect(failure.message).toContain('The Busy Brain Cure（总结页）×2');
     expect(failure.message).toContain('The Busy Brain Cure 2（概念）');
+
+    const twins = await executeMcpTool(
+      'browse_topics', { page: 'The Busy Brain Cure', kind: '总结页' }, deps(twinPages),
+    ).catch(error => error as Error) as Error;
+    expect(twins.message).toContain('匹配到 2 张总结页');
+    expect(twins.message).toContain('① The Busy Brain Cure · 挂在《活着》上 · 没有关联页面 · 「第二张总结页。」 · 路径 sources/a.md');
+    expect(twins.message).toContain('② The Busy Brain Cure · 挂在《许三观卖血记》上 · 没有关联页面 · 「第二张总结页。」 · 路径 sources/b.md');
 
     const read = await executeMcpTool(
       'browse_topics', { page: 'sources/b.md' }, deps(twinPages),

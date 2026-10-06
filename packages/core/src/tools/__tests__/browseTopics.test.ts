@@ -508,3 +508,53 @@ describe('browse_topics · 定档与互斥', () => {
     expect(result.ignored).toBeUndefined();
   });
 });
+
+describe('browse_topics · page 重名（三件工具共用的规则）', () => {
+  const twinPages = [
+    ...pages,
+    wikiPage({ rel: 'concepts/Anthropic.md', type: 'concept', bookIds: ['bk0002bbbb'] }),
+    wikiPage({
+      rel: '输出/未命名文档.md',
+      type: 'output',
+      topicNames: ['Harness'],
+      relations: { parent: ['Harness'], children: [], related: ['Anthropic'], dependsOn: [], conflictsWith: [] },
+    }),
+    wikiPage({ rel: '输出/未命名 2.md', type: 'output', topicNames: ['投资'], updatedAt: NOW }),
+  ];
+  const twinBodies: Record<string, string> = {
+    ...bodies,
+    'concepts/Anthropic.md': '---\n---\n\n概念那一张。',
+    '输出/未命名文档.md': '---\n---\n\n先读 [[增强型 LLM]]。',
+    '输出/未命名 2.md': '---\nrelations:\n  parent: [投资]\n---\n',
+  };
+  const twinDeps = () => appDeps({
+    listWikiPages: async () => twinPages,
+    readWikiPage: async (rel: string) => twinBodies[rel] ?? '',
+  });
+
+  it('同名不同类型 → 列「标题（类型）」；传 kind 限定后直接读到那一张', async () => {
+    const failure = await browseTopics({ page: 'Anthropic' }, twinDeps()).catch(e => e as McpToolError) as McpToolError;
+    expect(failure).toBeInstanceOf(McpToolError);
+    expect(failure.message).toContain('Anthropic（实体）');
+    expect(failure.message).toContain('Anthropic（概念）');
+    expect(failure.message).toMatch(/kind/);
+
+    const read = await browseTopics({ page: 'Anthropic', kind: '概念' }, twinDeps()) as { path: string; type: string };
+    expect(read).toMatchObject({ path: 'concepts/Anthropic.md', type: '概念' });
+  });
+
+  it('同名同类型 → 每个候选列所属与关联、带路径；无关联的列修改时间与空白页；路径原样传回就能读', async () => {
+    const failure = await browseTopics({ page: '未命名' }, twinDeps()).catch(e => e as McpToolError) as McpToolError;
+    expect(failure.message).toContain('「未命名」匹配到 2 张主题页，请让用户选');
+    expect(failure.message).toContain('① 未命名文档 · 属于 Harness 主题 · 关联了《Harness》《Anthropic》《增强型 LLM》 · 路径 输出/未命名文档.md');
+    expect(failure.message).toContain('② 未命名 2 · 属于 投资 主题 · 没有关联页面 · 2026-09-21 10:00 修改 · 空白页 · 路径 输出/未命名 2.md');
+    expect(failure.message).toMatch(/原样填回 page；路径只用于回传，不必念给用户/);
+
+    const read = await browseTopics({ page: '输出/未命名 2.md' }, twinDeps()) as { title: string; path: string };
+    expect(read).toMatchObject({ title: '未命名 2', path: '输出/未命名 2.md' });
+  });
+
+  it('kind=原文 配 page 不成立：读资料改用 book', async () => {
+    await expect(browseTopics({ page: 'Anthropic', kind: '原文' }, twinDeps())).rejects.toThrow(/book/);
+  });
+});

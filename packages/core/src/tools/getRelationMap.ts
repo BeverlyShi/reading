@@ -1,7 +1,7 @@
 /**
  * tools/getRelationMap.ts — get_relation_map 的工具语义层：地图 tab 的唯一读入口。
  *
- * 两档一件，靠传不传 center 区分：不传 = 整库概览（数一数、找孤立页、找枢纽、列冲突），
+ * 两档一件，靠传不传 center 区分：不传 = 整库概览（数一数、找枢纽、列冲突），
  * 传了 = 以它为中心的 N 跳邻域子图。**只看不改**——改关系是 edit_page 的 set_meta。
  *
  * 建图不在这里：节点（页面 + 原文）与边（父子 / 相关 / 依赖 / 冲突 / 正文链接 / 页面挂原文）
@@ -17,9 +17,11 @@
  */
 
 import { asString } from './args.js';
-import { PAGE_TYPE_LABEL, bookShortId, pageBookIds } from './browseTopics.js';
+import { PAGE_TYPE_LABEL, bookShortId, pageBookIds, wikiBody } from './browseTopics.js';
 import { formatArg } from './format.js';
 import { matchByName, unmatchedMessage } from './fuzzy.js';
+import { pickNamed, type CandidateFacts } from './pickNamed.js';
+import { toPlainText } from './plainText.js';
 import { truncateList } from './truncate.js';
 import {
   McpToolError,
@@ -35,9 +37,8 @@ const MAX_HOPS = 2;
 const DEFAULT_HOPS = 1;
 /** 邻域单次最多几个节点（PRD：超了只留边最多的那些，尾行说怎么缩小范围） */
 const NEIGHBOR_LIMIT = 50;
-/** 概览里枢纽列前几个、孤立页与冲突边各列多少条 */
+/** 概览里枢纽列前几个、冲突边列多少条 */
 const HUB_LIMIT = 10;
-const UNCONNECTED_LIMIT = 30;
 const CONFLICT_LIMIT = 20;
 
 /** app 没开时整件工具说的那句话（server.ts 的本地降级档也用它，两处不各写一遍） */
@@ -136,21 +137,6 @@ function subgraph(graph: McpRelationMap, keep: ReadonlySet<string>): McpRelation
 }
 
 /**
- * 孤立页：当前范围里**一条边都没有**的页面（原文节点不算页面）。任何种类的边都算连上，
- * 挂着原文的总结页、收录了资料的主题都不孤立——否则同一个节点会既在孤立清单里、
- * 又在枢纽榜上。自环不算。传进来的是限范围之后的子图，口径跟着范围走。
- */
-export function unconnectedPages(graph: McpRelationMap): McpRelationMapNode[] {
-  const connected = new Set<string>();
-  for (const edge of graph.edges) {
-    if (edge.source === edge.target) continue;
-    connected.add(edge.source);
-    connected.add(edge.target);
-  }
-  return graph.nodes.filter(node => node.type !== 'book' && !connected.has(node.id));
-}
-
-/**
  * 主题 → 原文的边改记成「主题收录资料」。前端的图把主题页头 book_ids 记成「页面挂原文」、
  * 正文 `[[book:]]` 记成正文链接，可那两种都是主题的收录关系（即 materialBookIds），
  * 说成「X 的原文书籍是 Y」会把主题当成页面。两种同时存在时合成一条。
@@ -237,11 +223,6 @@ function overview(graph: McpRelationMap, topic: string, detailed: boolean): unkn
     .map(kind => ({ kind: KIND_LABEL[kind], count: relations.filter(item => item.kind === kind).length }))
     .filter(row => row.count > 0);
 
-  const lonely = truncateList(
-    unconnectedPages(graph),
-    UNCONNECTED_LIMIT,
-    '这些页面还没跟任何东西连起来（没有关系、没挂原文、没收录资料），用 edit_page 的 set_meta 给它们加关系',
-  );
   const hubs = [...graph.nodes]
     .filter(node => (degree.get(node.id) ?? 0) > 0)
     .sort((a, b) => (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0))
@@ -261,11 +242,6 @@ function overview(graph: McpRelationMap, topic: string, detailed: boolean): unkn
     edges: {
       total: graph.edges.length,
       by_kind: byKind,
-    },
-    unconnected_pages: {
-      count: lonely.total,
-      pages: lonely.items.map(node => nodeView(node, detailed)),
-      ...(lonely.note ? { truncated: lonely.note } : {}),
     },
     hubs: hubs.map(node => ({ ...nodeView(node, detailed), edges: degree.get(node.id) ?? 0 })),
     conflicts: {
@@ -297,14 +273,84 @@ export function hopsArg(raw: unknown): number {
   return Math.max(1, hops);
 }
 
-/** 候选的展示名：标题后面带类型，原文再带短 ID——重名时分得清哪个是原文、哪个是总结页 */
-const candidateLabel = (node: McpRelationMapNode) =>
-  node.bookId
-    ? `${node.title}（原文 ${bookShortId(node.bookId)}）`
-    : `${node.title}（${nodeTypeLabel(node)}）`;
+/** kind 入参：同 browse_topics 那套中文类型，限定 center 是哪一类 */
+const CENTER_KINDS = ['主题', '原文', '总结页', '概念', '实体', '摘录', '主题页'];
 
-/** center 入参 → 图上那个节点：先按资料短 ID / 完整 id 的前缀认，认不出再按标题模糊匹配 */
-function pickCenter(ref: string, graph: McpRelationMap): McpRelationMapNode {
+export function centerKindArg(raw: unknown): string {
+  const text = asString(raw).trim();
+  if (text && !CENTER_KINDS.includes(text)) {
+    throw new McpToolError(`kind「${text}」认不出来。可选：${CENTER_KINDS.join(' / ')}。`);
+  }
+  return text;
+}
+
+/** 页面之间的五种关系（不含归属）：重名候选里「关联的其他页面」只数这些 */
+const PAGE_KINDS = new Set<McpRelationKind>(['parent', 'related', 'depends', 'conflict', 'link']);
+
+/**
+ * 同名同类型时一个候选的事实，从图上读：页面的关联 = 五种页面关系的邻居，所属 = 挂的原文
+ * （主题页说归属的主题）；原文的关联 = 挂在它上面的页面，所属 = 收录它的主题。
+ * 修改时间与正文另取（页面走 wiki 索引与 readWikiPage，原文走书库的导入时间与原文正文）。
+ */
+async function centerFacts(
+  node: McpRelationMapNode,
+  graph: McpRelationMap,
+  deps: McpToolDeps,
+): Promise<CandidateFacts> {
+  const nodes = new Map(graph.nodes.map(item => [item.id, item]));
+  const neighbors = (kinds: ReadonlySet<McpRelationKind>, type?: (other: McpRelationMapNode) => boolean) => {
+    const titles: string[] = [];
+    for (const edge of graph.edges) {
+      if (edge.source === edge.target || (edge.source !== node.id && edge.target !== node.id)) continue;
+      if (!edge.relations.some(relation => kinds.has(relation.kind))) continue;
+      const other = nodes.get(edge.source === node.id ? edge.target : edge.source);
+      if (other && (!type || type(other)) && !titles.includes(other.title)) titles.push(other.title);
+    }
+    return titles;
+  };
+  const isBook = (other: McpRelationMapNode) => other.type === 'book';
+
+  if (node.type === 'book') {
+    const topics = neighbors(new Set(['material']));
+    const book = node.bookId ? (await deps.listBooks()).find(item => item.id === node.bookId) : undefined;
+    const text = node.bookId ? toPlainText(await deps.getBookRawText(node.bookId).catch(() => '')) : '';
+    return {
+      ...(topics.length ? { owner: `属于 ${topics.join('、')} 主题` } : {}),
+      related: neighbors(new Set(['book']), other => !isBook(other)),
+      updatedAt: book?.createdAt,
+      timeVerb: '导入',
+      body: text,
+    };
+  }
+
+  const rel = pageRel(node) ?? '';
+  const page = (await deps.listWikiPages?.())?.find(item => item.rel === rel);
+  let owner: string | undefined;
+  if (node.type === 'output') {
+    owner = page?.topicNames?.length ? `属于 ${page.topicNames.join('、')} 主题` : '不属于任何主题';
+  } else if (node.type !== 'question') {
+    const books = neighbors(new Set(['book']), isBook);
+    owner = books.length ? `挂在${books.map(title => `《${title}》`).join('')}上` : '没挂原文';
+  }
+  const raw = deps.readWikiPage ? await deps.readWikiPage(rel).catch(() => undefined) : undefined;
+  return {
+    owner,
+    related: neighbors(PAGE_KINDS, other => !isBook(other)),
+    updatedAt: page?.updatedAt,
+    body: raw === undefined ? undefined : wikiBody(raw),
+  };
+}
+
+/**
+ * center 入参 → 图上那个节点：先按资料短 ID / 完整 id 的前缀认，再走三件工具共用的定位规则
+ * （pickNamed）：认页面路径与短 ID、按 kind 限类型、按标题模糊匹配，重名时说清楚怎么选。
+ */
+async function pickCenter(
+  ref: string,
+  kind: string,
+  graph: McpRelationMap,
+  deps: McpToolDeps,
+): Promise<McpRelationMapNode> {
   const needle = ref.trim().replace(/^b_/i, '').toLowerCase();
   if (/^[a-z0-9-]{4,}$/i.test(needle)) {
     const byId = graph.nodes.filter(node => node.bookId?.toLowerCase().startsWith(needle));
@@ -317,11 +363,17 @@ function pickCenter(ref: string, graph: McpRelationMap): McpRelationMapNode {
       );
     }
   }
-  const match = matchByName(ref, graph.nodes, node => node.title);
-  if (match.hit) return match.hit;
-  throw new McpToolError(
-    unmatchedMessage('页面或资料', ref, match, node => node.title, candidateLabel),
-  );
+  return pickNamed(ref, graph.nodes, {
+    noun: '页面或资料',
+    param: 'center',
+    kind: kind ? { value: kind, matches: node => nodeTypeLabel(node) === kind } : undefined,
+    title: node => node.title,
+    typeLabel: nodeTypeLabel,
+    handle: node => (node.bookId ? bookShortId(node.bookId) : pageRel(node) ?? node.id),
+    handleName: node => (node.bookId ? '短 ID' : '路径'),
+    tag: node => (node.bookId ? bookShortId(node.bookId) : undefined),
+    facts: node => centerFacts(node, graph, deps),
+  });
 }
 
 /** 从中心 BFS 取 hops 跳以内的节点，顺带记下每个节点离中心几跳 */
@@ -344,14 +396,16 @@ function walk(graph: McpRelationMap, center: string, hops: number): Map<string, 
   return seen;
 }
 
-function neighborhood(
+async function neighborhood(
   graph: McpRelationMap,
   ref: string,
+  kind: string,
   hops: number,
   topic: string,
   detailed: boolean,
-): unknown {
-  const center = pickCenter(ref, graph);
+  deps: McpToolDeps,
+): Promise<unknown> {
+  const center = await pickCenter(ref, kind, graph, deps);
   const reached = walk(graph, center.id, hops);
   const degree = degrees(graph);
 
@@ -406,12 +460,13 @@ export async function getRelationMap(
   const center = asString(args.center).trim();
   const topicName = asString(args.topic).trim();
   const hops = hopsArg(args.hops);
+  const kind = centerKindArg(args.kind);
   const detailed = formatArg(args) === 'detailed';
 
   const full = await loadGraph(deps);
   const scoped = topicName ? await scopeToTopic(full, topicName, deps) : { graph: full, topic: '' };
 
   return center
-    ? neighborhood(scoped.graph, center, hops, scoped.topic, detailed)
+    ? neighborhood(scoped.graph, center, kind, hops, scoped.topic, detailed, deps)
     : overview(scoped.graph, scoped.topic, detailed);
 }

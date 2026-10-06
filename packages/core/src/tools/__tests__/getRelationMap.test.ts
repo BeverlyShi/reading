@@ -1,9 +1,10 @@
 /**
  * get_relation_map：地图 tab 的两档（整库概览 / 邻域子图）。
  *
- * 覆盖：概览的各字段（按类型数节点、按种类数边、孤立页、枢纽排序、冲突边人话）、
+ * 覆盖：概览的各字段（按类型数节点、按种类数边、枢纽排序、冲突边人话）、
  * 邻域一跳与两跳、hops 超上限被拒、center 不命中给候选（分「没有这个东西」与「匹配到多个」）、
- * center 按资料短 ID 认、候选带类型与短 ID、topic 限范围、50 个节点的截断尾行、七种边的措辞与方向
+ * center 按资料短 ID 认、重名规则（不同类型带类型与短 ID 并可用 kind 限定、同类型列所属与关联并可用路径回传、
+ * 无关联列修改时间与空白页）、topic 限范围、50 个节点的截断尾行、七种边的措辞与方向
  * （主题 → 原文改记「主题收录资料」）、
  * 精简 / 详细两档的差别，以及 app 没开时整件工具的拒绝文案。
  *
@@ -137,7 +138,6 @@ interface Overview {
   topic?: string;
   nodes: { total: number; by_type: Array<{ type: string; count: number }> };
   edges: { total: number; by_kind: Array<{ kind: string; count: number }> };
-  unconnected_pages: { count: number; pages: NodeView[]; truncated?: string };
   hubs: NodeView[];
   conflicts: { count: number; edges: string[] };
   note: string;
@@ -178,26 +178,10 @@ describe('第 1 档 · 整库概览', () => {
       { kind: '主题收录资料', count: 3 },
     ]);
     expect(result).not.toHaveProperty('relations');
+    expect(result).not.toHaveProperty('unconnected_pages');
   });
 
-  it('孤立页 = 一条边都没有的页面：挂了原文、收录了资料都算连上', async () => {
-    const result = await overview();
-    expect(result.unconnected_pages.count).toBe(1);
-    expect(result.unconnected_pages.pages.map(page => page.title)).toEqual(['孤岛']);
-    // 只挂原文的概念页、只收录了资料的主题都不孤立
-    expect(result.unconnected_pages.pages.map(page => page.title))
-      .not.toContain('挂了原文的孤岛');
-    expect(result.unconnected_pages.pages.map(page => page.title)).not.toContain('投资');
-  });
-
-  it('枢纽榜里的节点不会同时出现在孤立清单里', async () => {
-    const result = await overview();
-    const lonely = new Set(result.unconnected_pages.pages.map(page => page.title));
-    expect(result.hubs.length).toBeGreaterThan(0);
-    for (const hub of result.hubs) expect(lonely.has(hub.title)).toBe(false);
-  });
-
-  it('枢纽按边数从多到少排，最多十个，孤立的不进榜', async () => {
+  it('枢纽按边数从多到少排，最多十个，没有边的不进榜', async () => {
     const result = await overview();
     expect(result.hubs.length).toBeLessThanOrEqual(10);
     expect(result.hubs[0]).toMatchObject({ title: '工具描述即提示词', type: '概念', edges: 5 });
@@ -289,7 +273,7 @@ describe('第 2 档 · 邻域子图', () => {
       .rejects.toThrow(/匹配到多个页面或资料/);
   });
 
-  it('center 重名时候选带类型，原文再带短 ID', async () => {
+  it('center 同名不同类型：候选带类型（原文再带短 ID），传 kind 限定后直接命中', async () => {
     const twins: McpRelationMap = {
       nodes: [
         node({ id: 'book:bk634eb7aa', title: 'The Busy Brain Cure' }),
@@ -297,12 +281,85 @@ describe('第 2 档 · 邻域子图', () => {
       ],
       edges: [edge([['page:sources/The Busy Brain Cure.md', 'book:bk634eb7aa', 'book']])],
     };
-    const failure = await getRelationMap(
-      { center: 'The Busy Brain Cure' },
-      mapDeps({ getRelationMap: async () => twins }),
-    ).catch(error => error as Error) as Error;
+    const twinDeps = mapDeps({ getRelationMap: async () => twins });
+    const failure = await getRelationMap({ center: 'The Busy Brain Cure' }, twinDeps)
+      .catch(error => error as Error) as Error;
     expect(failure.message).toContain('The Busy Brain Cure（原文 b_bk634e）');
     expect(failure.message).toContain('The Busy Brain Cure（总结页）');
+    expect(failure.message).toMatch(/kind/);
+
+    const page = await around({ center: 'The Busy Brain Cure', kind: '总结页' }, twinDeps);
+    expect(page.center).toMatchObject({ title: 'The Busy Brain Cure', type: '总结页' });
+    const book = await around({ center: 'The Busy Brain Cure', kind: '原文' }, twinDeps);
+    expect(book.center).toMatchObject({ title: 'The Busy Brain Cure', type: '原文', book_id: 'b_bk634e' });
+  });
+
+  it('center 同名同类型：每个候选列所属与关联页面、带路径，路径原样传回就能定位', async () => {
+    const twins: McpRelationMap = {
+      nodes: [
+        ...graph.nodes,
+        node({ id: 'page:outputs/未命名文档.md', type: 'output', title: '未命名文档' }),
+        node({ id: 'page:outputs/未命名 2.md', type: 'output', title: '未命名 2' }),
+      ],
+      edges: [
+        ...graph.edges,
+        edge([['page:outputs/未命名文档.md', CONCEPT, 'link']]),
+        edge([['page:outputs/未命名文档.md', LLM, 'related']]),
+        edge([['page:outputs/未命名文档.md', ANTHROPIC, 'related']]),
+        edge([['page:outputs/未命名文档.md', SOURCE, 'related']]),
+      ],
+    };
+    const twinDeps = mapDeps({
+      getRelationMap: async () => twins,
+      listWikiPages: async () => [
+        ...pages,
+        wikiPage({ rel: 'outputs/未命名文档.md', type: 'output', topicNames: ['Harness'] }),
+        wikiPage({ rel: 'outputs/未命名 2.md', type: 'output', topicNames: ['投资'] }),
+      ],
+      readWikiPage: async () => '---\ntype: output\n---\n',
+    });
+    const failure = await getRelationMap({ center: '未命名' }, twinDeps)
+      .catch(error => error as Error) as Error;
+    expect(failure).toBeInstanceOf(McpToolError);
+    expect(failure.message).toContain('「未命名」匹配到 2 张主题页，请让用户选');
+    expect(failure.message).toContain(
+      '① 未命名文档 · 属于 Harness 主题 · 关联了《工具描述即提示词》《增强型 LLM》《Anthropic》 等 4 个 · 路径 outputs/未命名文档.md',
+    );
+    expect(failure.message).toContain('② 未命名 2 · 属于 投资 主题 · 没有关联页面 · 空白页 · 路径 outputs/未命名 2.md');
+    expect(failure.message).toMatch(/原样填回 center；路径只用于回传，不必念给用户/);
+
+    const picked = await around({ center: 'outputs/未命名 2.md' }, twinDeps);
+    expect(picked.center).toMatchObject({ title: '未命名 2', type: '主题页' });
+  });
+
+  it('同名同类型且没有关联：列最后修改时间与正文第一句', async () => {
+    const edited = new Date(2026, 8, 21, 17, 12).getTime();
+    const twins: McpRelationMap = {
+      nodes: [
+        node({ id: 'page:concepts/草稿甲.md', title: '草稿甲' }),
+        node({ id: 'page:concepts/草稿乙.md', title: '草稿乙' }),
+      ],
+      edges: [],
+    };
+    const failure = await getRelationMap({ center: '草稿' }, mapDeps({
+      getRelationMap: async () => twins,
+      listWikiPages: async () => [
+        wikiPage({ rel: 'concepts/草稿甲.md', updatedAt: edited }),
+        wikiPage({ rel: 'concepts/草稿乙.md' }),
+      ],
+      readWikiPage: async rel => (rel === 'concepts/草稿甲.md'
+        ? '---\ntype: concept\n---\n\n# 标题\n\n先看 [[Harness]] 怎么拆任务。后面还有一句。 ^abcd12\n'
+        : ''),
+    })).catch(error => error as Error) as Error;
+    expect(failure.message).toContain(
+      '① 草稿甲 · 没挂原文 · 没有关联页面 · 2026-09-21 17:12 修改 · 「先看 Harness 怎么拆任务。」 · 路径 concepts/草稿甲.md',
+    );
+    expect(failure.message).toContain('② 草稿乙 · 没挂原文 · 没有关联页面 · 空白页 · 路径 concepts/草稿乙.md');
+  });
+
+  it('kind 不在枚举里直接拒绝', async () => {
+    await expect(getRelationMap({ center: 'Harness', kind: '书' }, mapDeps()))
+      .rejects.toThrow(/kind「书」认不出来/);
   });
 
   it('超过 50 个节点只留边最多的那些，尾行说还有多少、怎么缩小范围', async () => {
@@ -326,7 +383,7 @@ describe('topic 限范围', () => {
     const result = await overview({ topic: 'Harness' });
     expect(result.topic).toBe('Harness');
     expect(result.nodes.total).toBe(8);
-    expect(result.unconnected_pages.pages.map(page => page.title)).not.toContain('价值投资');
+    expect(result.hubs.map(hub => hub.title)).not.toContain('价值投资');
     expect(result.hubs.map(hub => hub.title)).not.toContain('价值投资实战');
   });
 

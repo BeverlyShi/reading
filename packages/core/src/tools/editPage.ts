@@ -19,6 +19,7 @@
 import { asString, asStringArray, requiredArg } from './args.js';
 import { bookShortId } from './browseTopics.js';
 import { matchByName, unmatchedMessage } from './fuzzy.js';
+import { pickNamed, stripCode, wikiLinks, wikiPageFacts, type PickSpec } from './pickNamed.js';
 import {
   McpToolError,
   type McpBook,
@@ -27,6 +28,8 @@ import {
   type McpWikiPageType,
   type McpWikiRelations,
 } from './types.js';
+
+export { wikiLinks };
 
 const ACTIONS = ['create', 'edit', 'append', 'replace', 'set_meta', 'delete'];
 
@@ -107,42 +110,6 @@ export function splitPage(raw: string): { head: string; body: string } {
   const matched = FRONTMATTER.exec(raw);
   if (!matched) return { head: '', body: raw };
   return { head: raw.slice(0, matched[0].length), body: raw.slice(matched[0].length) };
-}
-
-/** 剥掉代码围栏与行内反引号（同前端 links.stripCode）：里面的链接是字面量，不算链接 */
-function stripCode(body: string): string {
-  const out: string[] = [];
-  let fence: string | null = null;
-  for (const line of body.split(/\r?\n/)) {
-    const m = /^[ \t]*(`{3,}|~{3,})/.exec(line);
-    if (fence) {
-      if (m && m[1][0] === fence[0] && m[1].length >= fence.length) fence = null;
-      out.push('');
-      continue;
-    }
-    if (m) { fence = m[1]; out.push(''); continue; }
-    out.push(line);
-  }
-  return out.join('\n').replace(/`+[^`\n]*`+/g, '');
-}
-
-/**
- * 正文里的 `[[页面]]` 链接目标，按出现顺序去重（同前端 links.normalizeLinkTarget 的口径：
- * 去显示文字、去锚点、去目录与 .md）。`[[book:…]]` 是资料引用不是页面链接，不在这里。
- */
-export function wikiLinks(body: string): string[] {
-  const found: string[] = [];
-  for (const match of stripCode(body).matchAll(/\[\[([^[\]]+)\]\]/g)) {
-    let target = match[1].trim();
-    const pipe = target.indexOf('|');
-    if (pipe !== -1) target = target.slice(0, pipe);
-    const hash = target.indexOf('#');
-    if (hash !== -1) target = target.slice(0, hash);
-    target = (target.trim().split('/').pop() ?? '').replace(/\.md$/i, '').trim();
-    if (!target || /^book:/i.test(match[1].trim()) || found.includes(target)) continue;
-    found.push(target);
-  }
-  return found;
 }
 
 /** 正文里出现的行尾块 id */
@@ -308,11 +275,59 @@ function writableKind(raw: string): WritableType {
   );
 }
 
+/**
+ * 页面定位的共用规则（pickNamed，同 browse_topics / get_relation_map）：先认路径，再按标题模糊匹配；
+ * 重名时类型不同让模型传 kind，同类型列所属与关联、带路径让它原样填回 param。
+ */
+function pageSpec(
+  world: PageWorld,
+  deps: McpToolDeps,
+  param: string,
+  noun = '页面',
+  kind?: PickSpec<McpWikiPage>['kind'],
+): PickSpec<McpWikiPage> {
+  const read = deps.readWikiPage;
+  return {
+    noun,
+    param,
+    kind,
+    title: page => page.title,
+    typeLabel: page => PAGE_LABEL[page.type],
+    handle: page => page.rel,
+    handleName: () => '路径',
+    facts: page => wikiPageFacts(
+      page, world.pages, world.books,
+      read ? async target => splitPage(await read(target.rel)).body : undefined,
+    ),
+  };
+}
+
+/**
+ * 非 create 动作里的 kind：在同名页面里限定目标类型（create 时它是新页类型，见 writableKind）。
+ * 只认能写的四种——摘录与主题本来就改不了，限定到它们没有意义。
+ */
+function targetKind(raw: string): PickSpec<McpWikiPage>['kind'] {
+  const text = raw.trim();
+  if (!text) return undefined;
+  const type = KIND_TYPES[text] ?? KIND_TYPES[text.toLowerCase()];
+  if (!type) {
+    throw new McpToolError(
+      `kind「${raw}」认不出来。改已有页面时 kind 用来在同名页面里限定类型，可选：${WRITABLE_LABELS.join(' / ')}。`,
+    );
+  }
+  return { value: PAGE_LABEL[type], matches: page => page.type === type };
+}
+
 /** page 入参 → 那一页；不命中给候选不乱选，摘录与主题各自拒绝 */
-function resolvePage(name: string, world: PageWorld): McpWikiPage {
-  const match = matchByName(name, world.pages, page => page.title);
-  if (!match.hit) throw new McpToolError(unmatchedMessage('页面', name, match, page => page.title));
-  const page = match.hit;
+async function resolvePage(
+  args: Record<string, unknown>,
+  world: PageWorld,
+  deps: McpToolDeps,
+): Promise<McpWikiPage> {
+  const name = requiredArg(args, 'page', 'page');
+  const page = await pickNamed(
+    name, world.pages, pageSpec(world, deps, 'page', '页面', targetKind(asString(args.kind))),
+  );
   if (page.type === 'question') {
     throw new McpToolError(
       `「${page.title}」是一个主题，主题文件没有正文（它只是个容器）：状态和改名走 manage_topics。`
@@ -349,16 +364,18 @@ function resolveBook(ref: string, books: readonly McpBook[]): McpBook {
   throw new McpToolError(unmatchedMessage('资料', ref, match, book => book.title));
 }
 
-/** topic 入参 → 那个主题（主题就是 question 页） */
-function resolveTopic(name: string, world: PageWorld): McpWikiPage {
+/** topic 入参 → 那个主题（主题就是 question 页），同样认路径 */
+function resolveTopic(name: string, world: PageWorld, deps: McpToolDeps): Promise<McpWikiPage> {
   const topics = world.pages.filter(page => page.type === 'question');
-  const match = matchByName(name, topics, page => page.title);
-  if (!match.hit) throw new McpToolError(unmatchedMessage('主题', name, match, page => page.title));
-  return match.hit;
+  return pickNamed(name, topics, pageSpec(world, deps, 'topic', '主题'));
 }
 
-/** relations 入参 → 传了哪几组；名字必须都指向存在的页（不存在给候选） */
-function resolveRelations(raw: unknown, world: PageWorld): Partial<McpWikiRelations> {
+/** relations 入参 → 传了哪几组；名字必须都指向存在的页（不存在给候选，重名按 pickNamed 的规则说清楚） */
+async function resolveRelations(
+  raw: unknown,
+  world: PageWorld,
+  deps: McpToolDeps,
+): Promise<Partial<McpWikiRelations>> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const source = raw as Record<string, unknown>;
   const keys: Array<[keyof McpWikiRelations, string[]]> = [
@@ -372,16 +389,19 @@ function resolveRelations(raw: unknown, world: PageWorld): Partial<McpWikiRelati
   for (const [field, aliases] of keys) {
     const key = aliases.find(alias => source[alias] !== undefined);
     if (key === undefined) continue;
-    out[field] = asStringArray(source[key]).map(name => {
-      const match = matchByName(name, world.pages, page => page.title);
-      if (!match.hit) {
+    const titles: string[] = [];
+    for (const name of asStringArray(source[key])) {
+      try {
+        titles.push((await pickNamed(name, world.pages, pageSpec(world, deps, `relations.${key}`))).title);
+      } catch (error) {
+        if (!(error instanceof McpToolError)) throw error;
         throw new McpToolError(
-          `relations 里的「${name}」不是已有的页面：${unmatchedMessage('页面', name, match, page => page.title)}。`
-          + '关系数组里写的是页面标题，先用 browse_topics 查准再传。',
+          `relations 里的「${name}」没能定位到已有的唯一一页：${error.message}。`
+          + '关系数组里写的是页面标题（重名时填候选给的路径），先用 browse_topics 查准再传。',
         );
       }
-      return match.hit.title;
-    });
+    }
+    out[field] = titles;
   }
   return out;
 }
@@ -440,7 +460,7 @@ async function create(args: Record<string, unknown>, deps: McpToolDeps): Promise
     input = { kind: 'source', bookId: book.id, body };
   } else if (type === 'output') {
     const title = requiredArg(args, 'title', 'title');
-    const topic = resolveTopic(requiredArg(args, 'topic', 'topic'), world);
+    const topic = await resolveTopic(requiredArg(args, 'topic', 'topic'), world, deps);
     checkNewTitle(title, world);
     checkLinks(body, world.pages, title);
     input = { kind: 'output', title, topic: topic.title, body };
@@ -492,7 +512,7 @@ async function loadPage(page: McpWikiPage, deps: McpToolDeps, action: string) {
 async function edit(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
   const write = requireApp(deps.writeWikiPage, 'edit');
   const world = await loadWorld(deps, 'edit');
-  const page = resolvePage(requiredArg(args, 'page', 'page'), world);
+  const page = await resolvePage(args, world, deps);
   const { head, body } = await loadPage(page, deps, 'edit');
 
   const oldText = requiredArg(args, 'old_text', 'oldText');
@@ -523,7 +543,7 @@ async function edit(args: Record<string, unknown>, deps: McpToolDeps): Promise<u
 async function append(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
   const write = requireApp(deps.writeWikiPage, 'append');
   const world = await loadWorld(deps, 'append');
-  const page = resolvePage(requiredArg(args, 'page', 'page'), world);
+  const page = await resolvePage(args, world, deps);
   const body = requiredArg(args, 'body', 'body');
   checkNoFrontmatter(body);
   checkLinks(body, world.pages, page.title);
@@ -541,7 +561,7 @@ async function append(args: Record<string, unknown>, deps: McpToolDeps): Promise
 async function replace(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
   const write = requireApp(deps.writeWikiPage, 'replace');
   const world = await loadWorld(deps, 'replace');
-  const page = resolvePage(requiredArg(args, 'page', 'page'), world);
+  const page = await resolvePage(args, world, deps);
   const body = requiredArg(args, 'body', 'body');
   checkNoFrontmatter(body);
   checkLinks(body, world.pages, page.title);
@@ -562,9 +582,9 @@ async function replace(args: Record<string, unknown>, deps: McpToolDeps): Promis
 
 async function setMeta(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
   const world = await loadWorld(deps, 'set_meta');
-  const page = resolvePage(requiredArg(args, 'page', 'page'), world);
+  const page = await resolvePage(args, world, deps);
   const type = page.type as WritableType;
-  const relations = resolveRelations(args.relations, world);
+  const relations = await resolveRelations(args.relations, world, deps);
   const bookRefs = asStringArray(args.books);
   const topic = asString(args.topic).trim();
 
@@ -579,7 +599,7 @@ async function setMeta(args: Record<string, unknown>, deps: McpToolDeps): Promis
 
   // 主题页的归属就是页头的 relations.parent，走定点改写那一条（只动 parent 那几行）
   const parents = topic
-    ? [resolveTopic(topic, world).title]
+    ? [(await resolveTopic(topic, world, deps)).title]
     : (type === 'output' ? relations.parent : undefined);
   if (parents) {
     if (type !== 'output') {
@@ -622,7 +642,7 @@ async function setMeta(args: Record<string, unknown>, deps: McpToolDeps): Promis
 async function remove(args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> {
   const run = requireApp(deps.deleteWikiPage, 'delete');
   const world = await loadWorld(deps, 'delete');
-  const page = resolvePage(requiredArg(args, 'page', 'page'), world);
+  const page = await resolvePage(args, world, deps);
   const type = page.type as WritableType;
 
   const { affected } = await run(page.rel);

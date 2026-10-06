@@ -87,7 +87,7 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
 | `browse_topics` | 只读 | 主题 tab 的唯一读入口，四档：不传参 = 总览（可传 `status` 筛）、`topic` = 主题详情、`query` = 关键词搜索、`book`/`page` = 读正文 |
 | `manage_topics` | **写** | 主题这个**容器**，五动作：`create` / `rename`（级联改反链）/ `set_status` / `delete`（资料退回未归类）/ `move`（**唯一的收录入口**，接手原 `import_article`） |
 | `edit_page` | **写** | 页面的正文与页头，六动作：`create` / `edit`（精确替换，默认选择）/ `append` / `replace` / `set_meta` / `delete` |
-| `get_relation_map` | 只读 | 地图 tab 的唯一读入口，两档：不传 `center` = 整库概览（计数 / 孤立页 / 枢纽前十 / 冲突边）、传了 = 最多两跳的邻域子图 |
+| `get_relation_map` | 只读 | 地图 tab 的唯一读入口，两档：不传 `center` = 整库概览（计数 / 枢纽前十 / 冲突边）、传了 = 最多两跳的邻域子图 |
 
 **分层**：工具的语义层全在 `packages/core/src/tools/`（一件一文件），**纯函数、取数与写入一律走
 `McpToolDeps` 注入**，两个宿主共用同一份实现。app 侧 `mcpBridgeService.ts` 只做三件事：生产 Tauri

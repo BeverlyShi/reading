@@ -26,7 +26,7 @@ function shortLabel(title: string): string {
   return title;
 }
 
-export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVisible = true, unconnected, dimmed, onClick, onDoubleClick, onPointerDown, onPointerEnter, onPointerLeave }: {
+export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVisible = true, dimmed, onClick, onDoubleClick, onPointerDown, onPointerEnter, onPointerLeave }: {
   node: RelationMapNode;
   x: number;
   y: number;
@@ -34,7 +34,6 @@ export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVis
   previewed?: boolean;
   cited?: boolean;
   labelVisible?: boolean;
-  unconnected?: boolean;
   dimmed?: boolean;
   onClick?: () => void;
   onDoubleClick?: () => void;
@@ -75,9 +74,8 @@ export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVis
         }
       }}
     >
-      <title>{`${label}：${node.title}${node.summary ? `\n${node.summary}` : ''}${node.available ? '' : '\n原书已不可用'}${unconnected ? '\n尚未关联其他知识页' : ''}`}</title>
+      <title>{`${label}：${node.title}${node.summary ? `\n${node.summary}` : ''}${node.available ? '' : '\n原书已不可用'}`}</title>
       <rect data-focus x={-48} y={-20} width={96} height={40} rx={5} fill="transparent" stroke="transparent" />
-      {unconnected && <circle data-unconnected cx={0} cy={-8} r={12} fill="none" stroke="var(--muted-foreground)" strokeDasharray="3 3" />}
       {previewed && <circle data-preview-ring cx={0} cy={-8} r={11} fill="none" stroke="var(--muted-foreground)" strokeWidth={1.5} />}
       {focused && <circle data-focus-ring cx={0} cy={-8} r={11} fill="none" stroke="var(--primary)" strokeWidth={2} />}
       {node.type === 'output' ? (
