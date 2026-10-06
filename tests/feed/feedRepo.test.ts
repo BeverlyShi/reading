@@ -58,6 +58,18 @@ describe('行 → 对象', () => {
     expect(toFeedItem({ ...ITEM_ROW, status: '谁写的' }).status).toBe('unseen');
     expect(toFeedItem(ITEM_ROW).contentHtml).toBe('<p>正文</p>');
   });
+
+  it('旧行里未解码的实体在读侧兜底解开，summary 为 null 仍为 null', () => {
+    const old = {
+      ...ITEM_ROW,
+      title: 'OpenAI&#8217;s &#8216;rogue&#8217; bots',
+      summary: 'OpenAI&#8217;s &#8216;rogue&#8217; bots',
+    };
+    expect(toFeedItem(old).title).toBe('OpenAI’s ‘rogue’ bots');
+    expect(toFeedItem(old).summary).toBe('OpenAI’s ‘rogue’ bots');
+    expect(toFeedItem({ ...ITEM_ROW, summary: null }).summary).toBeNull();
+    expect(toFeed({ ...FEED_ROW, title: 'The Verge&#8217;s' }).title).toBe('The Verge’s');
+  });
 });
 
 describe('buildListItemsQuery', () => {

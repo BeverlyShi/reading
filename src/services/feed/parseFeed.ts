@@ -13,6 +13,7 @@
  */
 import { parseFeed as parseAnyFeed } from 'feedsmith';
 import { sanitizeArticleHtml } from '../htmlSanitize';
+import { decodeEntities } from './decodeEntities';
 import type { ParsedFeed, ParsedItem } from './types';
 
 /** 摘要上限，与 feed_items.summary 的口径一致。 */
@@ -50,6 +51,9 @@ export function hashString(input: string): string {
  *
  * 不少源（尤其 JSON Feed 的镜像）把转义序列原样当正文发过来，摘要里于是出现字面的
  * `\n`（反斜杠加 n 两个字符）——DOM 剥不掉它，只能连同真换行一起折成空格。
+ *
+ * 最后再过一遍 decodeEntities：无 DOM 时正则粗剥完全不解实体，双重转义（`&amp;#8217;`）
+ * DOM 也只解一层，都靠它补齐。
  */
 export function stripHtml(html: string): string {
   let text: string;
@@ -58,7 +62,7 @@ export function stripHtml(html: string): string {
   } else {
     text = html.replace(/<[^>]*>/g, ' ');
   }
-  return text.replace(/\\[nrt]/g, ' ').replace(/\s+/g, ' ').trim();
+  return decodeEntities(text).replace(/\\[nrt]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 /** 富文本 → 列表页那一句摘要：去标签、压空白、超长截断加省略号。 */
@@ -98,7 +102,8 @@ function makeItem(input: {
   published?: string | null;
 }): ParsedItem {
   const link = input.link?.trim() || null;
-  const title = input.title?.trim() || '（无标题）';
+  // 标题本该单行：解码后连 nbsp 带换行一起压成单个空格
+  const title = decodeEntities(input.title ?? '').replace(/\s+/g, ' ').trim() || '（无标题）';
   return {
     guid: resolveGuid(input.guid, link, title),
     title,
@@ -116,7 +121,7 @@ export function parseFeed(text: string): ParsedFeed {
   if (parsed.format === 'json') {
     const feed = parsed.feed;
     return {
-      title: feed.title?.trim() || '未命名订阅源',
+      title: decodeEntities(feed.title ?? '').trim() || '未命名订阅源',
       siteUrl: feed.home_page_url ?? null,
       items: (feed.items ?? []).map(item => makeItem({
         guid: item.id,
@@ -132,7 +137,7 @@ export function parseFeed(text: string): ParsedFeed {
   if (parsed.format === 'atom') {
     const feed = parsed.feed;
     return {
-      title: feed.title?.trim() || '未命名订阅源',
+      title: decodeEntities(feed.title ?? '').trim() || '未命名订阅源',
       siteUrl: pickAtomLink(feed.links) ?? null,
       items: (feed.entries ?? []).map(entry => makeItem({
         guid: entry.id,
@@ -149,7 +154,7 @@ export function parseFeed(text: string): ParsedFeed {
   // rss 与 rdf 的条目形状几乎一致（title/link/description + content:encoded + dc:date）
   const feed = parsed.feed;
   return {
-    title: feed.title?.trim() || '未命名订阅源',
+    title: decodeEntities(feed.title ?? '').trim() || '未命名订阅源',
     siteUrl: feed.link ?? null,
     items: (feed.items ?? []).map(item => makeItem({
       guid: 'guid' in item ? item.guid?.value : undefined,
