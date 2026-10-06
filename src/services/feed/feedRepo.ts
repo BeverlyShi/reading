@@ -7,6 +7,7 @@
  */
 import { getDb } from '../db';
 import { isTauri } from '../env';
+import { decodeEntities } from './decodeEntities';
 import type { Feed, FeedItem, FeedItemStatus, ParsedItem } from './types';
 
 // ── 行形状与映射 ────────────────────────────────────────────────────────────
@@ -46,7 +47,7 @@ const STATUSES: FeedItemStatus[] = ['unseen', 'seen', 'saved', 'ignored', 'archi
 export function toFeed(row: FeedRow): Feed {
   return {
     id: row.id,
-    title: row.title,
+    title: decodeEntities(row.title),
     url: row.url,
     siteUrl: row.site_url,
     iconDataUrl: row.icon_data_url,
@@ -61,14 +62,16 @@ export function toFeed(row: FeedRow): Feed {
   };
 }
 
+// v102 之后、实体解码修复之前入库的条目带着未解码实体，INSERT OR IGNORE
+// 不会被重抓覆盖，所以在读侧收口兜底；对干净数据幂等，不需要迁移。
 export function toFeedItem(row: FeedItemRow): FeedItem {
   return {
     id: row.id,
     feedId: row.feed_id,
     guid: row.guid,
-    title: row.title,
+    title: decodeEntities(row.title),
     link: row.link,
-    summary: row.summary,
+    summary: row.summary === null ? null : decodeEntities(row.summary),
     contentHtml: row.content_html,
     publishedAt: row.published_at,
     fetchedAt: row.fetched_at,
