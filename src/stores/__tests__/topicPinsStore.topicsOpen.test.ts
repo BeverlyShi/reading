@@ -8,7 +8,7 @@ vi.mock('sonner', () => ({ toast: vi.fn() }));
 
 beforeEach(() => {
   localStorage.clear();
-  useTopicPinsStore.setState({ pins: { '/wiki': [] }, topicsOpen: true });
+  useTopicPinsStore.setState({ pins: { '/wiki': [] }, topicsOpen: true, pinnedOpen: true });
 });
 
 describe('topicsOpen', () => {
@@ -33,5 +33,13 @@ describe('topicsOpen', () => {
     useTopicPinsStore.getState().setTopicsOpen(false);
     pinTopic('/wiki', 'questions/甲.md', '甲', 0);
     expect(useTopicPinsStore.getState().topicsOpen).toBe(true);
+  });
+
+  it('pinTopic 同时把「主题」一节展开并记下来', () => {
+    useTopicPinsStore.getState().setPinnedOpen(false);
+    expect(localStorage.getItem('wenji.sidebar.pinnedOpen')).toBe('false');
+    pinTopic('/wiki', 'questions/乙.md', '乙');
+    expect(useTopicPinsStore.getState().pinnedOpen).toBe(true);
+    expect(localStorage.getItem('wenji.sidebar.pinnedOpen')).toBe('true');
   });
 });

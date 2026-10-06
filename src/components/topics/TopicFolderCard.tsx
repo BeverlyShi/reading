@@ -2,10 +2,11 @@
  * TopicFolderCard — 主题首页的文件夹卡（照原型 home.js 的 folderCard）。
  *
  * 文件夹造型用 TopicFolderVisual（Rare UI 白色磨砂文件夹）：纸张露出前两份资料，翻盖写「N 份资料 · M 篇文档」，悬停 / 聚焦翻盖、右上角「⋯」淡入。
+ * 标题下不再挂状态 / 时间行；已固定时标题文字左边带一枚小图钉。
  * 卡片可按 TOPIC_DRAG_TYPE 拖进侧栏固定。「⋯」菜单（TopicMenuContent，工作区头部共用）：固定 / 取消固定、状态单选、重命名、删除。
  */
 
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { MoreHorizontal, Pin } from 'lucide-react';
 import { TOPIC_DRAG_TYPE } from '@/lib/dragTypes';
 import { cn } from '@/lib/utils';
@@ -13,14 +14,12 @@ import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import type { Book } from '@/types/book';
 import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
-import { StatusDot } from './topicVisuals';
 import { TopicFolderVisual } from './TopicFolderVisual';
 import { TopicMenuContent } from './TopicActionsMenu';
 import './topicHome.css';
 
 export function TopicFolderCard({
-  page, materials, outputCount, pinned, edited,
+  page, materials, outputCount, pinned,
   onOpen, onTogglePin, onSetStatus, onRename, onDelete,
 }: {
   page: WikiPage;
@@ -28,8 +27,6 @@ export function TopicFolderCard({
   materials: Book[];
   outputCount: number;
   pinned: boolean;
-  /** 编辑时间的相对文案；取不到时间就不传 */
-  edited: string | null;
   onOpen: () => void;
   onTogglePin: () => void;
   onSetStatus: (status: QuestionStatus) => void;
@@ -38,7 +35,6 @@ export function TopicFolderCard({
 }) {
   const [dragging, setDragging] = useState(false);
   const status = page.status ?? '未解答';
-  const sub: ReactNode = edited ? `${STATUS_LABEL[status]} · ${edited}` : STATUS_LABEL[status];
 
   return (
     <div
@@ -84,17 +80,13 @@ export function TopicFolderCard({
         onClick={onOpen}
         className="line-clamp-2 cursor-pointer px-0.5 text-left text-[13px] leading-[1.35] font-semibold outline-hidden focus-visible:underline"
       >
-        {page.title}
-      </button>
-      <div className="-mt-[5px] flex items-center gap-1.5 px-0.5 text-[11px] text-muted-foreground">
-        <StatusDot status={status} />
-        <span>{sub}</span>
         {pinned && (
-          <span role="img" aria-label="已固定到侧栏" title="已固定到侧栏" className="ml-0.5 inline-flex">
+          <span role="img" aria-label="已固定到侧栏" title="已固定到侧栏" className="mr-1 inline-flex align-[-1px] text-muted-foreground">
             <Pin className="size-[11px]" />
           </span>
         )}
-      </div>
+        {page.title}
+      </button>
     </div>
   );
 }

@@ -161,13 +161,13 @@ vi.mock('@/pages/FullScreenReaderPage', () => ({
 }));
 vi.mock('@/pages/OutputDocPage', () => ({ OutputDocPage: () => <div>输出编辑器</div> }));
 
-/** 侧栏里的导航项：阅读屏顶栏的面包屑也有「主题」，按容器分开找 */
+/** 侧栏里的导航项：阅读屏顶栏的面包屑也有「工作台」，按容器分开找 */
 function item(name: string | RegExp) {
   const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar"]');
   return (sidebar ? within(sidebar) : screen).getByRole('button', { name });
 }
-const topics = () => item('主题');
-const unclassified = () => item(/^未归类/);
+const topics = () => item('工作台');
+const unclassified = () => item(/^资料/);
 const feeds = () => item(/^订阅/);
 const pinned = () => item('固定的主题');
 /** 阅读屏那条常驻顶栏（面包屑在里头）：它就是内容面板前面那一块 */
@@ -322,7 +322,7 @@ describe('左侧主导航', () => {
     fireEvent.click(screen.getByText('阅读原文'));
     // 这本书没归任何主题：第二段按兜底规则是「未归类」
     const crumbs = await waitFor(readerTopBar);
-    expect(within(crumbs).getByRole('button', { name: '主题' })).toBeInTheDocument();
+    expect(within(crumbs).getByRole('button', { name: '工作台' })).toBeInTheDocument();
     fireEvent.click(within(crumbs).getByRole('button', { name: '未归类' }));
     expect(await screen.findByText('资料列表 unclassified')).toBeInTheDocument();
     // 离开阅读器侧栏才从窄栏恢复，子项晚一帧才回来

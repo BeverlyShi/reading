@@ -24,7 +24,7 @@ import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wik
 import { createTopicFile, isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
 import { renameTopic } from '@/services/topics/renameTopic';
 import {
-  exclusiveTopicBookIds, exclusiveTopicOutputs, formatRelativeEdited, topicMaterialBookIds, topicOutputs,
+  exclusiveTopicBookIds, exclusiveTopicOutputs, topicMaterialBookIds, topicOutputs,
   unclassifiedBooks,
 } from '@/services/topics/topicStats';
 import {
@@ -335,7 +335,8 @@ export function QuestionsPage({ onOpenPage, onOpenMaterials, onOpenBook, onImpor
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto px-6 pt-4 pb-[110px]">
+      <div data-tauri-drag-region className="h-7 shrink-0" />
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto px-6 pt-2 pb-[110px]">
         {root && <ReviewBanner pages={dirtyPages} onOpenPage={onOpenPage} />}
 
         <section aria-label="资料" className="mb-[30px]">
@@ -459,7 +460,6 @@ export function QuestionsPage({ onOpenPage, onOpenMaterials, onOpenBook, onImpor
                             materials={materials}
                             outputCount={outputCount}
                             pinned={pinned.has(page.rel)}
-                            edited={formatRelativeEdited(page.mtimeMs)}
                             onOpen={() => onOpenPage(page.rel)}
                             onTogglePin={() => {
                               if (pinned.has(page.rel)) unpinTopic(root, page.rel);
