@@ -354,7 +354,7 @@ describe('WikiPage · 主题导入与导航竞态', () => {
 
     const crumbs = within(screen.getByRole('navigation', { name: '主题导航' }));
     expect(crumbs.getByText(state.page.title, { selector: '[aria-current="page"]' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '工作台' }));
+    fireEvent.click(screen.getByRole('button', { name: '主题' }));
     expect(onOpenTopicsRoot).not.toHaveBeenCalled();
     await act(async () => { finishSave(true); });
     expect(onOpenTopicsRoot).toHaveBeenCalledTimes(1);
@@ -366,9 +366,9 @@ describe('WikiPage · 主题导入与导航竞态', () => {
     const onOpenTopicsRoot = vi.fn();
     render(<WikiPageView {...props({ onOpenTopicsRoot })} />);
 
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '工作台' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '主题' })); });
     expect(onOpenTopicsRoot).not.toHaveBeenCalled();
-    expect(state.toast.error).toHaveBeenCalledWith('正文保存失败，请重试后返回工作台');
+    expect(state.toast.error).toHaveBeenCalledWith('正文保存失败，请重试后返回主题首页');
   });
 
   it('读取中或读取失败不消费导入事件，读取成功后只消费一次', () => {

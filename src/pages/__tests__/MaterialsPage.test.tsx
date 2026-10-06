@@ -30,7 +30,7 @@ const state = vi.hoisted(() => ({
   },
   handlers: {
     onChangeFilter: vi.fn(),
-    onOpenTopicsHome: vi.fn(),
+    onOpenWorkbenchHome: vi.fn(),
     onOpenBook: vi.fn(),
     onOpenPage: vi.fn(),
     onImport: vi.fn(),
@@ -124,7 +124,7 @@ describe('分段', () => {
     fireEvent.click(screen.getByRole('tab', { name: /^全部/ }));
     expect(state.handlers.onChangeFilter).toHaveBeenCalledWith('all');
     fireEvent.click(within(screen.getByRole('navigation', { name: '资料导航' })).getByRole('button', { name: '工作台' }));
-    expect(state.handlers.onOpenTopicsHome).toHaveBeenCalledOnce();
+    expect(state.handlers.onOpenWorkbenchHome).toHaveBeenCalledOnce();
   });
 
   it('全部：所在主题最多两个 chip 加 +N，没有主题显示未归类，点 chip 打开主题', () => {

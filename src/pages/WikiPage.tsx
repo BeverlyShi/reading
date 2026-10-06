@@ -755,7 +755,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                   outlineOpen={workspace.outlineOpen}
                   editable={organizable}
                   showOutline={legacyNote}
-                  onOpenTopicsRoot={() => afterFlush(() => onOpenTopicsRoot?.(), '正文保存失败，请重试后返回工作台')}
+                  onOpenTopicsRoot={() => afterFlush(() => onOpenTopicsRoot?.(), '正文保存失败，请重试后返回主题首页')}
                   onToggleOutline={workspace.toggleOutline}
                   onSetStatus={changeStatus}
                   onAddMaterial={() => setAdding(true)}
