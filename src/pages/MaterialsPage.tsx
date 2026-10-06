@@ -97,7 +97,7 @@ export function MaterialsPage({
 
   useEffect(() => { void loadRoot(); }, [loadRoot]);
 
-  // 索引对上当前根、书库加载过一次才报数，免得先闪一屏「全都未归类」
+  // 索引对上当前根、书库加载过一次才出列表与空态，免得先闪一屏「全都未归类」
   const ready = booksLoaded && (!root || indexedRoot === root);
   const bookTopics = useMemo(() => buildBookTopicIndex(index), [index]);
   const unclassified = useMemo(() => books.filter(book => !bookTopics.has(book.id)), [books, bookTopics]);
@@ -160,7 +160,7 @@ export function MaterialsPage({
           <span aria-current="page" className="px-1.5 py-[3px] font-semibold text-foreground">资料</span>
         </nav>
         <div role="tablist" aria-label="资料范围" className="ml-1.5 inline-flex h-8 gap-0.5 rounded-lg border border-black/[0.035] bg-muted p-[3px]">
-          {([['unclassified', '未归类', unclassified.length], ['all', '全部', books.length]] as const).map(([key, label, count]) => (
+          {([['unclassified', '未归类'], ['all', '全部']] as const).map(([key, label]) => (
             <button
               key={key}
               type="button"
@@ -173,7 +173,6 @@ export function MaterialsPage({
               )}
             >
               {label}
-              {ready && <span className="text-[11px] text-muted-foreground tabular-nums">{count}</span>}
             </button>
           ))}
         </div>
