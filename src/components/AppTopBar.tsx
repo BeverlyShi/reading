@@ -8,8 +8,8 @@
  * 由当前页面 portal 进来（EPUB 注入目录，阅读页注入所在主题 / 放进主题 / 「···」，见 appTopBarStore）。
  *
  * 阅读时的形状与退役前的资料页一致：「工作台 › 全部资料 / 未归类 › 标题」。第二段跟着导航状态里的
- * from 走：从某个主题页进来就写那个主题的名字（点它回那一页），从资料列表进来写那一档；
- * 没记（从别处横跳进来的）就按这本书归没归主题兜底。
+ * from 走：从某个主题页进来就写那个主题的名字（点它回那一页），第一段随之换成「主题」（回主题首页，
+ * 与主题页头的面包屑同一层级）；从资料列表进来写那一档；没记（从别处横跳进来的）就按这本书归没归主题兜底。
  */
 
 import { useCallback, useMemo } from 'react';
@@ -28,6 +28,7 @@ export function AppTopBar({
   bookId,
   from,
   onBack,
+  onOpenWorkbenchHome,
   onOpenTopicsHome,
   onOpenMaterials,
   onOpenTopic,
@@ -41,6 +42,8 @@ export function AppTopBar({
   /** 返回钮：阅读弹栈回来时那一屏；资料列表由调用方决定是否提供 */
   onBack?: () => void;
   /** 面包屑「工作台」：回工作台首页 */
+  onOpenWorkbenchHome: () => void;
+  /** 面包屑「主题」（从主题页进来时的第一段）：回主题首页 */
   onOpenTopicsHome: () => void;
   /** 面包屑「全部资料 / 未归类」：跳到那一层 */
   onOpenMaterials: (filter: MaterialsFilter) => void;
@@ -73,13 +76,13 @@ export function AppTopBar({
           };
         })();
       return [
-        { label: '工作台', onClick: onOpenTopicsHome },
+        topic ? { label: '主题', onClick: onOpenTopicsHome } : { label: '工作台', onClick: onOpenWorkbenchHome },
         middle,
         { label: book?.title ?? '阅读' },
       ];
     }
     return [{ label: '全部资料' }];
-  }, [scene, book?.title, from, hasTopics, index, onOpenTopicsHome, onOpenMaterials, onOpenTopic]);
+  }, [scene, book?.title, from, hasTopics, index, onOpenWorkbenchHome, onOpenTopicsHome, onOpenMaterials, onOpenTopic]);
 
   const slotRef = useCallback((el: HTMLDivElement | null) => { setActionsSlot(el); }, [setActionsSlot]);
 

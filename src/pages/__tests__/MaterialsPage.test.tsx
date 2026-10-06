@@ -30,7 +30,7 @@ const state = vi.hoisted(() => ({
   },
   handlers: {
     onChangeFilter: vi.fn(),
-    onOpenTopicsHome: vi.fn(),
+    onOpenWorkbenchHome: vi.fn(),
     onOpenBook: vi.fn(),
     onOpenPage: vi.fn(),
     onImport: vi.fn(),
@@ -109,12 +109,12 @@ const row = (id: string) => document.querySelector<HTMLElement>(`[data-material-
 const bookIdsOf = (rel: string) => parsePage(state.files.get(rel)!).meta.bookIds;
 
 describe('分段', () => {
-  it('未归类：只列不属于任何主题的资料，新→旧，说明与计数，不出筛选与所在主题', () => {
+  it('未归类：只列不属于任何主题的资料，新→旧，有说明、分段不带计数，不出筛选与所在主题', () => {
     renderPage('unclassified');
     expect(rowIds()).toEqual(['d', 'a']);
     expect(screen.getByRole('tab', { name: /^未归类/ })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: /^未归类/ })).toHaveTextContent('未归类2');
-    expect(screen.getByRole('tab', { name: /^全部/ })).toHaveTextContent('全部4');
+    expect(screen.getByRole('tab', { name: /^未归类/ })).toHaveTextContent(/^未归类$/);
+    expect(screen.getByRole('tab', { name: /^全部/ })).toHaveTextContent(/^全部$/);
     expect(screen.getByText('新导入、订阅收录的资料先放在这里。想归类时勾选后放进主题；只想读、不想整理也没关系。')).toBeInTheDocument();
     expect(screen.queryByText('格式')).not.toBeInTheDocument();
     expect(screen.queryByTestId('material-topics')).not.toBeInTheDocument();
@@ -124,7 +124,7 @@ describe('分段', () => {
     fireEvent.click(screen.getByRole('tab', { name: /^全部/ }));
     expect(state.handlers.onChangeFilter).toHaveBeenCalledWith('all');
     fireEvent.click(within(screen.getByRole('navigation', { name: '资料导航' })).getByRole('button', { name: '工作台' }));
-    expect(state.handlers.onOpenTopicsHome).toHaveBeenCalledOnce();
+    expect(state.handlers.onOpenWorkbenchHome).toHaveBeenCalledOnce();
   });
 
   it('全部：所在主题最多两个 chip 加 +N，没有主题显示未归类，点 chip 打开主题', () => {
