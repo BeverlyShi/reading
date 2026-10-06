@@ -3,7 +3,7 @@
  *
  * 照已验收原型（.design/topic-merge-demo 的 home.js + views.css；页头照 .design/workbench-home 的 TopicsHome）：
  * 标题行左边是面包屑「工作台 › 主题」（不另起大标题，只留 sr-only 的 h1），右边搜索 / 文件夹地图切换 / 新建主题；
- * 下面按状态分组（研究中 → 待研究 → 阶段完成，最后一组默认收起）的文件夹卡，
+ * 下面按状态分组（研究中 → 待研究 → 阶段完成，最后一组默认收起；组标题只有状态点 + 状态名，不报数）的文件夹卡，
  * 可切到整库地图。旧分组横幅在文件夹视图的标题行下方。
  *
  * 资料托盘与审查提示条已搬走：资料走侧栏「资料」，审查提示条在工作台首页（WorkbenchHomePage）。
@@ -398,7 +398,6 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
                     <div className="mb-2.5 flex h-7 items-center gap-2">
                       <StatusDot status={status} />
                       <h3 className="text-[13px] font-semibold">{STATUS_LABEL[status]}</h3>
-                      <span className="text-[11px] text-muted-foreground tabular-nums">{list.length}</span>
                       {status === '已回答' ? (
                         <button
                           type="button"

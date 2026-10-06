@@ -81,7 +81,7 @@ const handlers = {
 const renderPage = () => render(<QuestionsPage {...handlers} />);
 const section = (name: string) => screen.getByRole('region', { name });
 const cardsIn = (name: string) => [...section(name).querySelectorAll<HTMLElement>('[data-topic-card]')].map(el => el.dataset.topicCard);
-const groupCount = (name: string) => section(name).querySelector('h3 + span')!.textContent;
+const groupHasCount = (name: string) => section(name).querySelector('h3 + span') !== null;
 const card = (rel: string) => document.querySelector<HTMLElement>(`[data-topic-card="${rel}"]`)!;
 const openMenu = async (title: string) => {
   fireEvent.click(screen.getByRole('button', { name: `主题操作：${title}` }));
@@ -129,11 +129,11 @@ describe('状态分组', () => {
     const groups = [...document.querySelectorAll<HTMLElement>('[data-topic-section]')].map(el => el.getAttribute('aria-label'));
     expect(groups).toEqual(['研究中', '待研究', '阶段完成']);
     expect(cardsIn('研究中')).toEqual(['questions/研究二.md', 'questions/研究一.md']);
-    expect(groupCount('研究中')).toBe('2');
+    expect(groupHasCount('研究中')).toBe(false);
     expect(cardsIn('待研究')).toEqual(['questions/待办.md']);
 
     expect(cardsIn('阶段完成')).toEqual([]);
-    expect(groupCount('阶段完成')).toBe('1');
+    expect(groupHasCount('阶段完成')).toBe(false);
     fireEvent.click(within(section('阶段完成')).getByRole('button', { name: '展开' }));
     expect(cardsIn('阶段完成')).toEqual(['questions/完成.md']);
     expect(within(section('阶段完成')).getByRole('button', { name: '收起' })).toBeInTheDocument();
@@ -155,7 +155,6 @@ describe('状态分组', () => {
     fireEvent.change(screen.getByRole('textbox', { name: '搜索主题' }), { target: { value: '完' } });
     expect(cardsIn('阶段完成')).toEqual(['questions/完成.md']);
     expect(within(section('研究中')).getByText('没有匹配的主题')).toBeInTheDocument();
-    expect(groupCount('研究中')).toBe('0');
   });
 
   it('空组显示「暂无」', () => {

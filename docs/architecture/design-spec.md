@@ -175,6 +175,7 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
   悬停或键盘聚焦时翻盖 `rotateX(-45deg)`、纸张扇形散开，450ms 标准缓动；`prefers-reduced-motion` 下保持静止造型。
   写在 `components/topics/TopicFolderVisual.tsx` + `topic-folder-visual.css`，许可（MIT）见同目录 `RARE-UI-LICENSE.txt`；不改全局 token。
   「⋯」淡入与新卡 / 改状态后的一闪高亮在 `components/topics/topicHome.css`。
+- 状态分组标题行：状态点 + 状态名 + 右侧「+」（阶段完成组是展开/收起按钮），间距 `gap-2`；不显示组内数量（验收时去掉了「研究中 3」这类计数）。
 - 旧分组横幅 `rounded-xl border-primary/14 bg-primary/8`，13px 字。地图视图容器 `rounded-xl border`，高 `calc(100vh - 180px)`、至少 540px。
 
 ### 工作台首页（2026-10-06）
