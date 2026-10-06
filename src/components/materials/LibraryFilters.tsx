@@ -3,7 +3,7 @@
  *
  * 两组筛选共用同一个多选下拉：差别只在图标、标题和选项左边的记号（格式是类型色圆点，
  * 主题是 #），所以做成一个组件由页面喂数据，免得两处样式各飘各的。
- * 选项计数与置灰由页面按「另一组筛完的集合」算好传进来——这里只管画。
+ * 选项计数由页面按「另一组筛完的集合」算好传进来，只用来给 0 的项置灰，界面上不显示数量。
  */
 
 import type { ReactNode } from 'react';
@@ -81,7 +81,6 @@ export function LibraryFilterMenu({
                     </span>
                   )}
                   <span className={cn(option.muted && 'text-muted-foreground')}>{option.label}</span>
-                  <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">{option.count}</span>
                 </CommandItem>
               );
             })}

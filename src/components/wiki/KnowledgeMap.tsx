@@ -156,7 +156,6 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     }
     return result;
   }, [graph, hoverId, focused?.id]);
-  const visiblePages = graph.nodes.filter(n => n.type !== 'book' && visible.has(n.id)).length;
 
   const updateView = (next: View) => { viewRef.current = next; setView(next); };
   const markInteracted = () => { autoFit.current = false; };
@@ -415,11 +414,9 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   return createPortal(
     <div data-knowledge-map={embedded ? 'embedded' : 'true'} className={compact ? 'w-full' : embedded ? 'h-full w-full' : 'fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4'} onClick={embedded ? undefined : onClose}>
       <div ref={dialogRef} role={embedded ? 'region' : 'dialog'} aria-modal={embedded ? undefined : true} aria-label="知识库地图" className={compact ? `flex ${output ? 'h-[520px]' : 'h-[460px]'} w-full flex-col bg-background` : embedded ? 'flex h-full w-full flex-col bg-background' : 'flex h-[min(720px,82vh)] w-[min(1200px,92%)] flex-col rounded-xl bg-background p-5 shadow-2xl'} onClick={e => e.stopPropagation()}>
-        {embedded && !centerId ? (
-          <header><p className="text-xs text-muted-foreground">{graph.nodes.filter(n => n.type !== 'book').length} 个页面 · {graph.nodes.filter(n => n.type === 'book').length} 本书 · {unconnected.size} 个页面未接入</p></header>
-        ) : (
+        {embedded && !centerId ? null : (
           <header className="flex items-start gap-4">
-            <div className="min-w-0 flex-1"><h2 className={embedded ? 'text-xs font-semibold' : 'text-base font-bold'}>{embedded ? '局部关系图' : '知识库地图'}</h2>{!embedded && <p className="mt-1 text-xs text-muted-foreground">{graph.nodes.filter(n => n.type !== 'book').length} 个页面 · {graph.nodes.filter(n => n.type === 'book').length} 本书 · {unconnected.size} 个页面未接入</p>}</div>
+            <div className="min-w-0 flex-1"><h2 className={embedded ? 'text-xs font-semibold' : 'text-base font-bold'}>{embedded ? '局部关系图' : '知识库地图'}</h2></div>
             {embedded ? <button ref={expandRef} type="button" aria-label="放大知识库地图" className="rounded-md p-1 hover:bg-muted" onClick={() => { restoreEmbeddedFocus.current = true; onExpand?.(); }}><Maximize2 className="size-3.5" /></button> : <button type="button" aria-label="关闭知识库地图" className="rounded-md p-1.5 hover:bg-muted" onClick={onClose}><X className="size-4" /></button>}
           </header>
         )}
@@ -437,7 +434,6 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
         <div className="my-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
           {TYPES.map(type => <label key={type} className="flex items-center gap-1.5"><input type="checkbox" checked={types.has(type)} onChange={e => setTypes(current => { const next = new Set(current); if (e.target.checked) next.add(type); else next.delete(type); return next; })} />{typeLabel(type)}</label>)}
           <label className="flex items-center gap-1.5 border-l border-border pl-4"><input type="checkbox" checked={onlyUnconnected} onChange={e => { setOnlyUnconnected(e.target.checked); setFitRequested(e.target.checked); }} />只看未接入</label>
-          {onlyUnconnected && <span className="text-muted-foreground">{visiblePages} 个页面</span>}
         </div></>}
         {(error || layout.error) && <div role="alert" className="mb-2 flex items-center gap-2 text-xs text-destructive"><span>{error || layout.error}</span>{layout.error && <button type="button" className="underline" onClick={layout.retry}>重试</button>}</div>}
         {outputEmpty && <div data-testid="output-map-empty" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-border px-5 text-center text-xs text-muted-foreground"><p>引用第一个知识页后，这里会显示它与本篇的关系图。</p><p className="text-[11px]">可以链接页面，或把带出处的原文片段粘贴进正文。</p><button type="button" className="rounded-md border border-border px-3 py-1.5 text-foreground hover:bg-muted" onMouseDown={event => event.preventDefault()} onClick={() => { restoreEmbeddedFocus.current = false; output.onBrowse(); }}>浏览知识库</button></div>}
