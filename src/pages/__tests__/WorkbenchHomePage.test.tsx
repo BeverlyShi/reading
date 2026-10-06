@@ -75,10 +75,11 @@ beforeEach(async () => {
 });
 
 describe('标题行与审查提示条', () => {
-  it('报研究中主题数；没有未审查改动时不出提示条', () => {
+  it('标题只有「工作台」，不报数；没有未审查改动时不出提示条', () => {
+    useTodoStore.setState({ root: '/wiki', status: 'ready', items: [todo('甲'), todo('乙'), todo('丙', true)] });
     renderPage();
     expect(screen.getByRole('heading', { level: 1, name: '工作台' })).toBeInTheDocument();
-    expect(screen.getByText('2 个主题在研究中')).toBeInTheDocument();
+    expect(screen.queryByText(/个主题在研究中|件待办/)).toBeNull();
     expect(screen.queryByText(/个页面有未审查改动/)).toBeNull();
   });
 
@@ -94,25 +95,17 @@ describe('标题行与审查提示条', () => {
     expect(handlers.onOpenPage).toHaveBeenCalledWith('concepts/上下文工程.md');
   });
 
-  it('没选 wiki 目录时不报主题数、不出提示条', () => {
+  it('没选 wiki 目录时不出提示条', () => {
     state.root = null;
     state.reviewStates = new Map<string, PageReviewState>([['concepts/上下文工程.md', 'dirty']]);
     renderPage();
-    expect(screen.queryByText(/个主题在研究中/)).toBeNull();
     expect(screen.queryByText(/个页面有未审查改动/)).toBeNull();
   });
 });
 
-describe('副标题与待办栏', () => {
-  it('待办就绪后报未完成的待办数', () => {
-    useTodoStore.setState({ root: '/wiki', status: 'ready', items: [todo('甲'), todo('乙'), todo('丙', true)] });
+describe('待办栏', () => {
+  it('待办还没就绪时待办栏出对应空态', () => {
     renderPage();
-    expect(screen.getByText('2 件待办 · 2 个主题在研究中')).toBeInTheDocument();
-  });
-
-  it('待办还没就绪时只报主题数，待办栏出对应空态', () => {
-    renderPage();
-    expect(screen.getByText('2 个主题在研究中')).toBeInTheDocument();
     const section = within(screen.getByRole('region', { name: '待办' }));
     expect(section.getByText('先选择 wiki 目录')).toBeInTheDocument();
   });

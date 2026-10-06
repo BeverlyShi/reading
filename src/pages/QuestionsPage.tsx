@@ -2,7 +2,8 @@
  * QuestionsPage — 主题首页（主题书架合并 · 批 2；工作台首页拆出后只剩主题这一块）
  *
  * 照已验收原型（.design/topic-merge-demo 的 home.js + views.css；页头照 .design/workbench-home 的 TopicsHome）：
- * 面包屑「工作台 › 主题」，下面按状态分组（研究中 → 待研究 → 阶段完成，最后一组默认收起）的文件夹卡，
+ * 标题行左边是面包屑「工作台 › 主题」（不另起大标题，只留 sr-only 的 h1），右边搜索 / 文件夹地图切换 / 新建主题；
+ * 下面按状态分组（研究中 → 待研究 → 阶段完成，最后一组默认收起）的文件夹卡，
  * 可切到整库地图。旧分组横幅在文件夹视图的标题行下方。
  *
  * 资料托盘与审查提示条已搬走：资料走侧栏「资料」，审查提示条在工作台首页（WorkbenchHomePage）。
@@ -23,7 +24,7 @@ import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wik
 import { createTopicFile, isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
 import { renameTopic } from '@/services/topics/renameTopic';
 import {
-  exclusiveTopicBookIds, exclusiveTopicOutputs, topicMaterialBookIds, topicOutputs,
+  exclusiveTopicBookIds, exclusiveTopicOutputs, topicMaterialBookIds,
   unclassifiedBooks,
 } from '@/services/topics/topicStats';
 import {
@@ -47,7 +48,6 @@ type MaterialsFilter = 'unclassified' | 'all';
 interface TopicEntry {
   page: WikiPage;
   materials: Book[];
-  outputCount: number;
 }
 
 function titleOf(rel: string): string {
@@ -97,7 +97,6 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
     .map(page => ({
       page,
       materials: topicMaterialBookIds(page, books).map(id => booksById.get(id)!),
-      outputCount: topicOutputs(index, page.rel).length,
     }))
     .sort((a, b) => (b.page.mtimeMs ?? -Infinity) - (a.page.mtimeMs ?? -Infinity)),
   [index, books, booksById]);
@@ -326,15 +325,14 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
     <div className="relative flex h-full min-h-0 flex-col bg-background">
       <div data-tauri-drag-region className="h-7 shrink-0" />
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto px-6 pt-2 pb-[110px]">
-        <nav aria-label="主题首页导航" className="mb-1.5 flex items-center gap-0.5 text-xs text-muted-foreground">
-          <button type="button" onClick={onOpenWorkbenchHome} className={CRUMB}>工作台</button>
-          <ChevronRight aria-hidden="true" className="size-3 shrink-0" />
-          <span aria-current="page" className="px-1.5 py-[3px] text-foreground">主题</span>
-        </nav>
-
         <section aria-label="主题">
+          <h1 className="sr-only">主题</h1>
           <div className={ZONE_HEAD}>
-            <h1 className="text-xl font-bold">主题</h1>
+            <nav aria-label="主题首页导航" className="flex items-center gap-0.5 text-xs text-muted-foreground">
+              <button type="button" onClick={onOpenWorkbenchHome} className={CRUMB}>工作台</button>
+              <ChevronRight aria-hidden="true" className="size-3 shrink-0" />
+              <span aria-current="page" className="px-1.5 py-[3px] text-foreground">主题</span>
+            </nav>
             <span className="flex-1" />
             {view === 'folders' && (
               <label className="flex h-8 w-[220px] items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
@@ -427,12 +425,11 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
                       <div className="grid grid-cols-[repeat(auto-fill,minmax(172px,1fr))] gap-x-5 gap-y-[22px]">
                         {list.length === 0 ? (
                           <div className="px-0.5 py-1 text-xs text-muted-foreground">{q ? '没有匹配的主题' : '暂无'}</div>
-                        ) : list.map(({ page, materials, outputCount }) => (
+                        ) : list.map(({ page, materials }) => (
                           <TopicFolderCard
                             key={page.rel}
                             page={page}
                             materials={materials}
-                            outputCount={outputCount}
                             pinned={pinned.has(page.rel)}
                             onOpen={() => onOpenPage(page.rel)}
                             onTogglePin={() => {

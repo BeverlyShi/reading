@@ -268,9 +268,9 @@ describe('完成与已完成折叠', () => {
 
     const done = within(screen.getByRole('list', { name: '已完成' }));
     expect(done.getAllByRole('listitem').map(li => li.textContent)).toEqual(['甲手动完成 · 10月6日', '乙随主题完成 · 10月2日']);
-    expect(section().getByRole('button', { name: /已完成 2/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(section().getByRole('button', { name: '已完成' })).toHaveAttribute('aria-expanded', 'true');
 
-    fireEvent.click(section().getByRole('button', { name: /已完成 2/ }));
+    fireEvent.click(section().getByRole('button', { name: '已完成' }));
     expect(screen.queryByRole('list', { name: '已完成' })).toBeNull();
     expect(localStorage.getItem(TODO_DONE_OPEN_KEY)).toBe('false');
   });
@@ -279,7 +279,7 @@ describe('完成与已完成折叠', () => {
     localStorage.setItem(TODO_DONE_OPEN_KEY, 'false');
     await mount({ '待办.md': '- [x] 甲 ✅ 2026-09-30\n' });
     expect(screen.queryByRole('list', { name: '已完成' })).toBeNull();
-    fireEvent.click(section().getByRole('button', { name: /已完成 1/ }));
+    fireEvent.click(section().getByRole('button', { name: '已完成' }));
     fireEvent.click(section().getByRole('button', { name: '取消完成：甲' }));
     await waitFor(() => expect(todoFile()).toBe('- [ ] 甲\n'));
     expect(section().getByRole('button', { name: '标记完成：甲' })).toBeInTheDocument();

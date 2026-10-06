@@ -68,17 +68,15 @@ describe('直接启动在工作台首页', () => {
     expect(disk.getWikiRoot).toHaveBeenCalledTimes(1);
     expect(useWikiIndexStore.getState().index.byType.question).toHaveLength(2);
 
-    expect(await screen.findByText('1 件待办 · 1 个主题在研究中')).toBeInTheDocument();
     const todo = within(screen.getByRole('region', { name: '待办' }));
-    expect(todo.getByText('搞清楚 KV cache')).toBeInTheDocument();
+    expect(await todo.findByText('搞清楚 KV cache')).toBeInTheDocument();
     expect(await todo.findByRole('button', { name: /在研究/ })).toHaveTextContent('研究中·在研究');
   });
 
-  it('没设 wiki 目录：待办是「先选择 wiki 目录」空态，副标题不报数', async () => {
+  it('没设 wiki 目录：待办是「先选择 wiki 目录」空态', async () => {
     disk.getWikiRoot.mockResolvedValueOnce(null);
     render(<Harness />);
     await waitFor(() => expect(disk.getWikiRoot).toHaveBeenCalled());
     expect(within(screen.getByRole('region', { name: '待办' })).getByText('先选择 wiki 目录')).toBeInTheDocument();
-    expect(screen.queryByText(/个主题在研究中/)).toBeNull();
   });
 });

@@ -1,15 +1,14 @@
 /**
  * WorkbenchHomePage — 工作台首页（照原型 .design/workbench-home 的 Main 画板）。
  *
- * 标题行「工作台 + N 件待办 · M 个主题在研究中」，下面是审查提示条（全库有未审查改动的页面才出现），
+ * 标题「工作台」，下面是审查提示条（全库有未审查改动的页面才出现），
  * 再下面左「待办」右「最近」两栏，窄了上下堆叠（flex-wrap，左 3 : 右 2）。内容区最宽 1040 居中。
  * 主题文件夹 / 地图在主题首页（QuestionsPage）。
  *
  * 启动默认停在这一屏，所以 wiki 根要在这里读（useWikiTree：挂载时 loadRoot，聚焦时重列树），
- * 否则审查条、研究中计数、待办、随主题自动完成都要等进一次主题首页才有数据；索引跟着根由 useWikiIndex 重建。
+ * 否则审查条、待办、随主题自动完成都要等进一次主题首页才有数据；索引跟着根由 useWikiIndex 重建。
  */
 
-import { useTodoStore } from '@/stores/todoStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { useDirtyPages } from '@/hooks/useDirtyPages';
 import type { RecentEntry } from '@/services/recent/recentStore';
@@ -29,10 +28,7 @@ export function WorkbenchHomePage({ onOpenPage, onOpenBook, onOpenTopic }: {
 }) {
   const { root } = useWikiTree();
   const { index, reviewStates } = useWikiIndex();
-  const todoReady = useTodoStore(s => s.status === 'ready');
-  const openTodos = useTodoStore(s => s.items.filter(item => !item.done).length);
   const dirtyPages = useDirtyPages(index, reviewStates);
-  const researching = index.byType.question.filter(page => page.status === '部分回答').length;
   const showReview = !!root && dirtyPages.length > 0;
 
   const openRecent = (entry: RecentEntry) => {
@@ -45,14 +41,7 @@ export function WorkbenchHomePage({ onOpenPage, onOpenBook, onOpenTopic }: {
       <div data-tauri-drag-region className="h-7 shrink-0" />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto w-full max-w-[1040px] px-8 pt-2 pb-10">
-          <header className="flex items-baseline gap-3">
-            <h1 className="text-xl leading-[1.3] font-bold">工作台</h1>
-            {root && (
-              <span className="text-xs text-muted-foreground">
-                {todoReady && `${openTodos} 件待办 · `}{researching} 个主题在研究中
-              </span>
-            )}
-          </header>
+          <h1 className="text-xl leading-[1.3] font-bold">工作台</h1>
 
           {showReview && (
             <div className="mt-4">

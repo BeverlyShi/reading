@@ -139,12 +139,13 @@ describe('状态分组', () => {
     expect(within(section('阶段完成')).getByRole('button', { name: '收起' })).toBeInTheDocument();
   });
 
-  it('翻盖写资料数与文档数，没有文档时不写后半截；点标题打开主题', () => {
+  it('卡片不写资料数与文档数，纸张露出资料；点标题打开主题', () => {
     renderPage();
-    expect(card('questions/研究一.md')).toHaveTextContent('2 份资料 · 2 篇文档');
-    expect(card('questions/待办.md')).toHaveTextContent('2 份资料 · 1 篇文档');
-    expect(card('questions/研究二.md')).toHaveTextContent(/0 份资料研究二/);
-    expect(card('questions/研究二.md')).not.toHaveTextContent('篇文档');
+    for (const rel of ['questions/研究一.md', 'questions/待办.md', 'questions/研究二.md']) {
+      expect(card(rel)).not.toHaveTextContent(/份资料|篇文档/);
+    }
+    expect(card('questions/研究一.md').querySelectorAll('.topic-folder__paper--typed')).toHaveLength(2);
+    expect(card('questions/研究二.md').querySelector('.topic-folder__paper--typed')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '研究一' }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith('questions/研究一.md');
   });
@@ -306,7 +307,7 @@ describe('新建主题', () => {
 });
 
 describe('原生主题（回归）', () => {
-  it('页头块列表 book_ids 与正文 wikiLink book: 目标都算资料：卡片 2 份资料', async () => {
+  it('页头块列表 book_ids 与正文 wikiLink book: 目标都算资料：卡片纸张露出 2 份资料', async () => {
     state.files.set('questions/研究一.md', { text: head('部分回答'), mtimeMs: 3 });
     state.files.set('questions/待办.md', { text: head('未解答', ['b3']), mtimeMs: 4 });
     const rebuild = async () => {
@@ -322,7 +323,7 @@ describe('原生主题（回归）', () => {
     });
     await rebuild();
     renderPage();
-    expect(card('questions/原生主题.md')).toHaveTextContent('2 份资料');
+    expect(card('questions/原生主题.md').querySelectorAll('.topic-folder__paper--typed')).toHaveLength(2);
   });
 });
 
@@ -333,7 +334,7 @@ describe('页头', () => {
     expect(crumbs.getByText('主题', { selector: '[aria-current="page"]' })).toBeInTheDocument();
     fireEvent.click(crumbs.getByRole('button', { name: '工作台' }));
     expect(handlers.onOpenWorkbenchHome).toHaveBeenCalledOnce();
-    expect(screen.getByRole('heading', { level: 1, name: '主题' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: '主题' })).toHaveClass('sr-only');
     expect(screen.queryByRole('region', { name: '资料' })).toBeNull();
     expect(screen.queryByRole('button', { name: /^未归类|^全部资料|导入资料/ })).toBeNull();
   });

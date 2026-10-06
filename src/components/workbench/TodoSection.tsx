@@ -6,7 +6,7 @@
  *   · 未完成行：复选框 + 文字（单行省略）+ 右侧。已关联 → 主题标签（状态点 + 状态名 + 主题名，点了进主题页）；
  *     链接解析不到主题 → 灰色「主题已删除」；未关联 → 悬停 / 聚焦才出现的「开始研究」安静款按钮。
  *     「⋯」菜单同样悬停才出：未关联给 开始研究 / 关联到已有主题… / 删除，已关联给 解除关联 / 删除。
- *   · 底部「已完成 N」折叠（开合记 localStorage）：灰勾（点了取消完成）+ 删除线文字 + 完成方式与日期。
+ *   · 底部「已完成」折叠（开合记 localStorage）：灰勾（点了取消完成）+ 删除线文字 + 完成方式与日期。
  *
  * 「开始研究」：主题名 = 待办文字去掉开头的「研究」二字（去完为空用原文）。已有同名主题 → 直接关联它；
  * 名字不能当文件名 → 打开新建主题弹窗预填，让用户改；否则新建一个「待研究」主题并关联。
@@ -419,7 +419,7 @@ export function TodoSection({ onOpenTopic }: {
               className="inline-flex h-8 items-center gap-1.5 rounded-md text-xs text-muted-foreground outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               {doneOpen ? <ChevronDown aria-hidden="true" className="size-3.5" /> : <ChevronRight aria-hidden="true" className="size-3.5" />}
-              已完成 <span className="tabular-nums">{done.length}</span>
+              已完成
             </button>
             {doneOpen && (
               <ul aria-label="已完成" className="flex flex-col">
@@ -436,9 +436,6 @@ export function TodoSection({ onOpenTopic }: {
     <section aria-labelledby="workbench-todo-heading" className="flex min-w-0 flex-[3_1_460px] flex-col gap-2.5">
       <div className="flex h-6 items-center gap-2">
         <h2 id="workbench-todo-heading" className="text-base font-semibold">待办</h2>
-        {status === 'ready' && open.length > 0 && (
-          <span className="text-[11px] text-muted-foreground tabular-nums">{open.length}</span>
-        )}
       </div>
       <div className="overflow-hidden rounded-[14px] border border-border bg-card shadow-[0_1px_2px_rgba(0,0,0,.04)]">
         {body}

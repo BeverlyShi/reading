@@ -77,30 +77,6 @@
 .topic-folder__outline { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .topic-folder__edge { stroke: var(--folder-edge); stroke-width: 1; }
 
-/* 翻盖左下角的计数：落在纸张下沿之下的白色底板区域，深色字 */
-.topic-folder__meta {
-  position: absolute;
-  left: 7%;
-  right: 7%;
-  bottom: 8%;
-  display: flex;
-  align-items: baseline;
-  overflow: hidden;
-  font-size: 11px;
-  line-height: 1;
-  color: color-mix(in srgb, var(--foreground) 80%, #fff);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  transform: translateZ(0);
-}
-
-.topic-folder__big {
-  margin-right: 3px;
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--foreground);
-}
-
 /* 卡片根上挂 .topic-folder-trigger：卡片自己不可聚焦，键盘聚焦到卡片里的标题时同样翻开 */
 .topic-folder-trigger:is(:focus-visible, :has(:focus-visible)) .topic-folder__flap { transform: rotateX(-45deg); }
 .topic-folder-trigger:is(:focus-visible, :has(:focus-visible)) .topic-folder__paper--right { transform: translate(24%, -14%) rotate(14deg); }
