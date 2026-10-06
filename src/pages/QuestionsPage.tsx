@@ -1,18 +1,18 @@
 /**
- * QuestionsPage — 主题首页（主题书架合并 · 批 2）
+ * QuestionsPage — 主题首页（主题书架合并 · 批 2；工作台首页拆出后只剩主题这一块）
  *
- * 照已验收原型（.design/topic-merge-demo 的 home.js + views.css）分两层：
- *   · 上层「资料」：未归类、全部资料两个灰色托盘，标题行放全局导入；
- *   · 下层「主题」：按状态分组（研究中 → 待研究 → 阶段完成，最后一组默认收起）的文件夹卡，
- *     可切到整库地图。旧分组横幅在文件夹视图的标题行下方。
+ * 照已验收原型（.design/topic-merge-demo 的 home.js + views.css；页头照 .design/workbench-home 的 TopicsHome）：
+ * 标题行左边是面包屑「工作台 › 主题」（不另起大标题，只留 sr-only 的 h1），右边搜索 / 文件夹地图切换 / 新建主题；
+ * 下面按状态分组（研究中 → 待研究 → 阶段完成，最后一组默认收起；组标题只有状态点 + 状态名，不报数）的文件夹卡，
+ * 可切到整库地图。旧分组横幅在文件夹视图的标题行下方。
  *
- * 全库有未审查改动的页面仍在页顶报数（审查入口，批 4b），一个都没有时整条不占位。
+ * 资料托盘与审查提示条已搬走：资料走侧栏「资料」，审查提示条在工作台首页（WorkbenchHomePage）。
  * 所有写盘都记人工编辑（markUserEdit），免得索引对账把自己的改动当成 AI 写的。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronDown, ChevronRight, Download, Hash, LayoutGrid, Library, Plus, Search, Share2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, LayoutGrid, Plus, Search, Share2 } from 'lucide-react';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex, useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useBookStore } from '@/stores/bookStore';
@@ -24,7 +24,7 @@ import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wik
 import { createTopicFile, isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
 import { renameTopic } from '@/services/topics/renameTopic';
 import {
-  exclusiveTopicBookIds, exclusiveTopicOutputs, topicMaterialBookIds, topicOutputs,
+  exclusiveTopicBookIds, exclusiveTopicOutputs, topicMaterialBookIds,
   unclassifiedBooks,
 } from '@/services/topics/topicStats';
 import {
@@ -35,11 +35,9 @@ import type { Book } from '@/types/book';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { WikiRootPrompt, useWikiTree } from '@/components/wiki/WikiTabShared';
-import { ReviewBanner } from '@/components/wiki/ReviewAnnotation';
 import { KnowledgeMap } from '@/components/wiki/KnowledgeMap';
 import { useRelationMap } from '@/components/wiki/useRelationMap';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
-import { MaterialTrays } from '@/components/topics/MaterialTrays';
 import { TopicFolderCard } from '@/components/topics/TopicFolderCard';
 import { LegacyGroupsBanner } from '@/components/topics/LegacyGroupsBanner';
 import { DeleteTopicDialog, MigrateGroupsDialog, NewTopicDialog, RenameTopicDialog } from '@/components/topics/TopicDialogs';
@@ -50,7 +48,6 @@ type MaterialsFilter = 'unclassified' | 'all';
 interface TopicEntry {
   page: WikiPage;
   materials: Book[];
-  outputCount: number;
 }
 
 function titleOf(rel: string): string {
@@ -58,19 +55,19 @@ function titleOf(rel: string): string {
 }
 
 const ZONE_HEAD = 'mb-3.5 flex min-h-9 items-center gap-2';
+/** .crumbs button */
+const CRUMB = 'rounded-md px-1.5 py-[3px] whitespace-nowrap hover:bg-muted hover:text-foreground';
 
-export function QuestionsPage({ onOpenPage, onOpenMaterials, onOpenBook, onImport }: {
+export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
   onOpenPage: (rel: string) => void;
-  /** 进资料列表（未归类 / 全部资料） */
-  onOpenMaterials: (filter: MaterialsFilter) => void;
-  /** 进整屏阅读；from 给面包屑用 */
+  /** 进整屏阅读（地图里点书）；from 给面包屑用 */
   onOpenBook: (bookId: string, from: MaterialsFilter) => void;
-  /** 全局导入：结果落在未归类 */
-  onImport: () => void;
+  /** 面包屑「工作台」：回工作台首页 */
+  onOpenWorkbenchHome: () => void;
 }) {
   const { root } = useWikiTree();
   const refreshTree = useWikiStore(s => s.refreshTree);
-  const { index, reviewStates, refresh: refreshIndex } = useWikiIndex();
+  const { index, refresh: refreshIndex } = useWikiIndex();
   const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
   const books = useBookStore(s => s.books);
   const booksLoaded = useBookStore(s => s.loaded);
@@ -88,15 +85,7 @@ export function QuestionsPage({ onOpenPage, onOpenMaterials, onOpenBook, onImpor
   const [groups, setGroups] = useState<LegacyGroup[]>([]);
   const [markTick, setMarkTick] = useState(0);
 
-  const dirtyPages = useMemo(
-    () => [...reviewStates]
-      .filter(([, state]) => state === 'dirty')
-      .map(([rel]) => index.byRel.get(rel))
-      .filter((p): p is NonNullable<typeof p> => p !== undefined),
-    [reviewStates, index],
-  );
-
-  // 未归类要等索引对上当前根、书库加载过一次才报数，免得先闪一个错的数
+  // 未归类（旧分组迁移的 toast 报数用）要等索引对上当前根、书库加载过一次才算，免得先报一个错的数
   const indexReady = !root || indexedRoot === root;
   const unclassified = useMemo(
     () => (indexReady && booksLoaded ? unclassifiedBooks(index, books) : null),
@@ -108,7 +97,6 @@ export function QuestionsPage({ onOpenPage, onOpenMaterials, onOpenBook, onImpor
     .map(page => ({
       page,
       materials: topicMaterialBookIds(page, books).map(id => booksById.get(id)!),
-      outputCount: topicOutputs(index, page.rel).length,
     }))
     .sort((a, b) => (b.page.mtimeMs ?? -Infinity) - (a.page.mtimeMs ?? -Infinity)),
   [index, books, booksById]);
@@ -337,30 +325,14 @@ export function QuestionsPage({ onOpenPage, onOpenMaterials, onOpenBook, onImpor
     <div className="relative flex h-full min-h-0 flex-col bg-background">
       <div data-tauri-drag-region className="h-7 shrink-0" />
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto px-6 pt-2 pb-[110px]">
-        {root && <ReviewBanner pages={dirtyPages} onOpenPage={onOpenPage} />}
-
-        <section aria-label="资料" className="mb-[30px]">
+        <section aria-label="主题">
+          <h1 className="sr-only">主题</h1>
           <div className={ZONE_HEAD}>
-            <Library aria-hidden="true" className="size-4 text-muted-foreground" />
-            <h2 className="text-base font-semibold">资料</h2>
-            <span className="flex-1" />
-            <Button variant="outline" onClick={onImport} className="h-8 gap-1.5 px-3 text-[13px]">
-              <Download className="size-3.5" />导入资料
-            </Button>
-          </div>
-          <MaterialTrays
-            books={books}
-            loaded={booksLoaded}
-            unclassified={unclassified}
-            onOpenMaterials={onOpenMaterials}
-            onOpenBook={bookId => onOpenBook(bookId, 'unclassified')}
-          />
-        </section>
-
-        <section aria-label="主题" className="border-t border-border pt-6">
-          <div className={ZONE_HEAD}>
-            <Hash aria-hidden="true" className="size-4 text-muted-foreground" />
-            <h2 className="text-base font-semibold">主题</h2>
+            <nav aria-label="主题首页导航" className="flex items-center gap-0.5 text-xs text-muted-foreground">
+              <button type="button" onClick={onOpenWorkbenchHome} className={CRUMB}>工作台</button>
+              <ChevronRight aria-hidden="true" className="size-3 shrink-0" />
+              <span aria-current="page" className="px-1.5 py-[3px] text-foreground">主题</span>
+            </nav>
             <span className="flex-1" />
             {view === 'folders' && (
               <label className="flex h-8 w-[220px] items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
@@ -426,7 +398,6 @@ export function QuestionsPage({ onOpenPage, onOpenMaterials, onOpenBook, onImpor
                     <div className="mb-2.5 flex h-7 items-center gap-2">
                       <StatusDot status={status} />
                       <h3 className="text-[13px] font-semibold">{STATUS_LABEL[status]}</h3>
-                      <span className="text-[11px] text-muted-foreground tabular-nums">{list.length}</span>
                       {status === '已回答' ? (
                         <button
                           type="button"
@@ -453,12 +424,11 @@ export function QuestionsPage({ onOpenPage, onOpenMaterials, onOpenBook, onImpor
                       <div className="grid grid-cols-[repeat(auto-fill,minmax(172px,1fr))] gap-x-5 gap-y-[22px]">
                         {list.length === 0 ? (
                           <div className="px-0.5 py-1 text-xs text-muted-foreground">{q ? '没有匹配的主题' : '暂无'}</div>
-                        ) : list.map(({ page, materials, outputCount }) => (
+                        ) : list.map(({ page, materials }) => (
                           <TopicFolderCard
                             key={page.rel}
                             page={page}
                             materials={materials}
-                            outputCount={outputCount}
                             pinned={pinned.has(page.rel)}
                             onOpen={() => onOpenPage(page.rel)}
                             onTogglePin={() => {

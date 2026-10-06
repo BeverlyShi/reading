@@ -1,6 +1,6 @@
 /**
- * AppSidebar.test.tsx — 左侧主导航：「资料」红点、「主题」一节开合、固定主题（点击 / 取消 / 拖入 / 排序）、
- * 高亮规则、订阅红点与折叠态降级。
+ * AppSidebar.test.tsx — 左侧主导航：「资料」红点、「主题」一行（点文字进主题首页、箭头只开合）、
+ * 固定主题（点击 / 取消 / 拖入 / 排序）、高亮规则、订阅红点与折叠态降级。
  *
  * wiki 两个 store、bookStore 与 inboxStore 全部 mock 成纯数据；固定主题用真 store
  * （它就是个 localStorage 偏好），toast 换成桩件看文案。
@@ -63,6 +63,7 @@ function setTopics(pages: WikiPage[]) {
 }
 
 const handlers = {
+  openWorkbenchHome: vi.fn(),
   openTopicsHome: vi.fn(),
   openUnclassified: vi.fn(),
   openTopic: vi.fn(),
@@ -70,15 +71,17 @@ const handlers = {
   openSettings: vi.fn(),
 };
 
-function renderSidebar({ activeTab = 'questions', open = true, unclassifiedActive = false, currentRel = null }: {
-  activeTab?: TabKey; open?: boolean; unclassifiedActive?: boolean; currentRel?: string | null;
+function renderSidebar({ activeTab = 'questions', open = true, topicsHomeActive = false, unclassifiedActive = false, currentRel = null }: {
+  activeTab?: TabKey; open?: boolean; topicsHomeActive?: boolean; unclassifiedActive?: boolean; currentRel?: string | null;
 } = {}) {
   return render(
     <SidebarProvider open={open} onOpenChange={vi.fn()}>
       <AppSidebar
         activeTab={activeTab}
+        topicsHomeActive={topicsHomeActive}
         unclassifiedActive={unclassifiedActive}
         currentRel={currentRel}
+        onOpenWorkbenchHome={handlers.openWorkbenchHome}
         onOpenTopicsHome={handlers.openTopicsHome}
         onOpenUnclassified={handlers.openUnclassified}
         onOpenTopic={handlers.openTopic}
@@ -92,6 +95,8 @@ function renderSidebar({ activeTab = 'questions', open = true, unclassifiedActiv
 const topicsButton = () => screen.getByRole('button', { name: '工作台' });
 const unclassifiedButton = () => screen.getByRole('button', { name: /^资料/ });
 const pinSectionButton = () => screen.getByRole('button', { name: '主题' });
+/** 「主题」一行右侧的开合箭头 */
+const pinToggle = () => screen.getByRole('button', { name: /常用主题$/ });
 const pinButton = (title: string) => screen.getByRole('button', { name: title });
 const pinRow = (title: string) => document.querySelector<HTMLElement>(`[data-pin="${rel(title)}"]`)!;
 const subList = () => screen.getByTestId('topic-sub-list');
@@ -152,23 +157,43 @@ describe('资料', () => {
 });
 
 describe('「主题」一节', () => {
-  it('点整行收起 / 展开，展开时列出已固定主题，状态记下来，不跳页', () => {
+  it('点「主题」文字进主题首页，不动开合', () => {
+    renderSidebar();
+    fireEvent.click(pinSectionButton());
+    expect(handlers.openTopicsHome).toHaveBeenCalledOnce();
+    expect(handlers.openWorkbenchHome).not.toHaveBeenCalled();
+    expect(pinToggle()).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('pinned-topic-list')).toBeInTheDocument();
+  });
+
+  it('右侧箭头收起 / 展开，展开时列出已固定主题，状态记下来，不跳页', () => {
     useTopicPinsStore.setState({ pins: { '/wiki': [rel('甲'), rel('乙')] } });
     renderSidebar();
 
-    expect(pinSectionButton()).toHaveAttribute('aria-expanded', 'true');
+    expect(pinToggle()).toHaveAttribute('aria-expanded', 'true');
+    expect(pinToggle()).toHaveAccessibleName('收起常用主题');
     expect(within(screen.getByTestId('pinned-topic-list')).getByRole('button', { name: '甲' })).toBeInTheDocument();
 
-    fireEvent.click(pinSectionButton());
-    expect(pinSectionButton()).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(pinToggle());
+    expect(pinToggle()).toHaveAttribute('aria-expanded', 'false');
+    expect(pinToggle()).toHaveAccessibleName('展开常用主题');
     expect(screen.queryByTestId('pinned-topic-list')).not.toBeInTheDocument();
     expect(document.querySelector('[data-pin]')).toBeNull();
     expect(localStorage.getItem('wenji.sidebar.pinnedOpen')).toBe('false');
 
-    fireEvent.click(pinSectionButton());
+    fireEvent.click(pinToggle());
     expect([...document.querySelectorAll('[data-pin]')].map(el => el.getAttribute('data-pin'))).toEqual([rel('甲'), rel('乙')]);
     expect(handlers.openTopicsHome).not.toHaveBeenCalled();
+    expect(handlers.openWorkbenchHome).not.toHaveBeenCalled();
     expect(handlers.openTopic).not.toHaveBeenCalled();
+  });
+
+  it('两枚箭头同一个写法：无边框、灰色、悬停变深', () => {
+    renderSidebar();
+    for (const button of [pinToggle(), screen.getByRole('button', { name: '收起工作台子列表' })]) {
+      expect(button).toHaveClass('text-muted-foreground', 'hover:text-foreground');
+      expect(button.className).not.toMatch(/\bborder\b/);
+    }
   });
 
   it('收起时拖主题进来固定，会把这一节展开', () => {
@@ -231,7 +256,7 @@ describe('固定主题', () => {
     expect(pins()).toEqual([rel('丙')]);
     expect(pinButton('丙')).toBeInTheDocument();
     expect(localStorage.getItem('wenji.sidebar.topicsOpen')).toBe('true');
-    expect(handlers.openTopicsHome).not.toHaveBeenCalled();
+    expect(handlers.openWorkbenchHome).not.toHaveBeenCalled();
   });
 
   it('不认识的拖拽类型不接', () => {
@@ -293,6 +318,26 @@ describe('高亮', () => {
     useTopicPinsStore.setState({ pins: { '/wiki': [rel('甲')] } });
   });
 
+  it('在工作台首页亮父项，「主题」不亮', () => {
+    renderSidebar({ activeTab: 'home' });
+    expect(topicsButton()).toHaveAttribute('aria-current', 'page');
+    expect(pinSectionButton()).not.toHaveAttribute('aria-current');
+  });
+
+  it('在主题首页亮「主题」，父项不亮；子列表收起或折成窄栏时改亮父项', () => {
+    const { unmount } = renderSidebar({ topicsHomeActive: true });
+    expect(pinSectionButton()).toHaveAttribute('aria-current', 'page');
+    expect(pinSectionButton()).toHaveClass('bg-sidebar-accent');
+    expect(topicsButton()).not.toHaveAttribute('aria-current');
+    fireEvent.click(screen.getByRole('button', { name: '收起工作台子列表' }));
+    expect(topicsButton()).toHaveAttribute('aria-current', 'page');
+    unmount();
+
+    useTopicPinsStore.setState({ topicsOpen: true });
+    renderSidebar({ open: false, topicsHomeActive: true });
+    expect(topicsButton()).toHaveAttribute('aria-current', 'page');
+  });
+
   it('在未归类列表上亮「资料」，父项不亮', () => {
     renderSidebar({ unclassifiedActive: true });
     expect(unclassifiedButton()).toHaveAttribute('aria-current', 'page');
@@ -325,7 +370,7 @@ describe('高亮', () => {
     fireEvent.click(screen.getByRole('button', { name: '收起工作台子列表' }));
     expect(topicsButton()).toHaveAttribute('aria-current', 'page');
     expect(localStorage.getItem('wenji.sidebar.topicsOpen')).toBe('false');
-    expect(handlers.openTopicsHome).not.toHaveBeenCalled();
+    expect(handlers.openWorkbenchHome).not.toHaveBeenCalled();
   });
 
   it('收起状态从 store 读：别处收起或展开，侧栏跟着变', () => {
@@ -383,11 +428,12 @@ describe('折叠态', () => {
 });
 
 describe('点击', () => {
-  it('工作台回首页、资料进列表、订阅切 tab、设置开弹窗', () => {
+  it('工作台回工作台首页、资料进列表、订阅切 tab、设置开弹窗', () => {
     renderSidebar();
 
     fireEvent.click(topicsButton());
-    expect(handlers.openTopicsHome).toHaveBeenCalledOnce();
+    expect(handlers.openWorkbenchHome).toHaveBeenCalledOnce();
+    expect(handlers.openTopicsHome).not.toHaveBeenCalled();
     fireEvent.click(unclassifiedButton());
     expect(handlers.openUnclassified).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: /^订阅/ }));

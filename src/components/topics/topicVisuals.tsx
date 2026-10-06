@@ -41,6 +41,11 @@ export function FormatTile({ format, size = 'sm' }: { format: Book['format']; si
   );
 }
 
+/** 类型色块的配色类名（底色 + 前景色），给自定尺寸的色块用 */
+export function formatTileClass(format: Book['format']): string {
+  return (FORMAT_VISUAL[format] ?? FORMAT_VISUAL.article).tile;
+}
+
 /** 资料格式的图标（左栏「原文」等处用） */
 export function FormatIcon({ format, className }: { format: Book['format']; className?: string }) {
   const { Icon } = FORMAT_VISUAL[format] ?? FORMAT_VISUAL.article;

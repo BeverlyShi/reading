@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { useTopicPinsStore } from '@/stores/topicPinsStore';
+import { readRecent } from '@/services/recent/recentStore';
 
 const TOPIC = 'questions/topic.md';
 
@@ -81,6 +82,15 @@ vi.mock('@/components/ImportModal', () => ({
 }));
 vi.mock('@/components/ApiKeySettingsDialog', () => ({
   ApiKeySettingsDialog: ({ open }: { open: boolean }) => open ? <div role="dialog">API 密钥</div> : null,
+}));
+vi.mock('@/pages/WorkbenchHomePage', () => ({
+  WorkbenchHomePage: ({ onOpenPage, onOpenBook }: { onOpenPage: (rel: string) => void; onOpenBook: (id: string) => void }) => (
+    <div>
+      <span>工作台首页</span>
+      <button onClick={() => onOpenPage('questions/topic.md')}>最近里的主题</button>
+      <button onClick={() => onOpenBook('book-1')}>最近里的资料</button>
+    </div>
+  ),
 }));
 vi.mock('@/pages/QuestionsPage', () => ({
   QuestionsPage: ({ onOpenPage }: { onOpenPage: (rel: string) => void }) => (
@@ -167,6 +177,7 @@ function item(name: string | RegExp) {
   return (sidebar ? within(sidebar) : screen).getByRole('button', { name });
 }
 const topics = () => item('工作台');
+const topicsHome = () => item('主题');
 const unclassified = () => item(/^资料/);
 const feeds = () => item(/^订阅/);
 const pinned = () => item('固定的主题');
@@ -174,6 +185,13 @@ const pinned = () => item('固定的主题');
 const readerTopBar = () => document.getElementById('app-page-panel')!.previousElementSibling as HTMLElement;
 /** 侧栏当前是展开还是折成窄栏 */
 const sidebarState = () => document.querySelector('[data-slot="sidebar"]')?.getAttribute('data-state');
+
+/** 启动落在工作台首页；主题列表那一屏要从侧栏「主题」进 */
+async function renderAtTopicsHome() {
+  render(<App />);
+  fireEvent.click(topicsHome());
+  await screen.findByText('打开学习主题');
+}
 
 beforeEach(() => {
   localStorage.clear();
@@ -188,37 +206,63 @@ beforeEach(() => {
   state.loadBooks.mockClear();
   state.readerMounts.clear();
   useAppTopBarStore.setState({ immersive: false, actionsSlot: null });
-  useTopicPinsStore.setState({ pins: { '/wiki': [TOPIC] }, topicsOpen: true });
+  useTopicPinsStore.setState({ pins: { '/wiki': [TOPIC] }, topicsOpen: true, pinnedOpen: true });
 });
 
 describe('应用级数据', () => {
-  it('启动即加载一次书库：停在主题首页时侧栏未归类与首页托盘都要用', () => {
+  it('启动即加载一次书库：侧栏未归类与工作台首页的「最近」都要用', () => {
     render(<App />);
     expect(state.loadBooks).toHaveBeenCalledOnce();
   });
 });
 
 describe('左侧主导航', () => {
-  it('一级项只剩主题 / 订阅 / 设置，资料库与书架、收件箱都已退役', () => {
+  it('一级项只剩工作台 / 订阅 / 设置，资料库与书架、收件箱都已退役；启动落在工作台首页', () => {
     render(<App />);
+    expect(screen.getByText('工作台首页')).toBeInTheDocument();
     expect(topics()).toHaveAttribute('aria-controls', 'app-page-panel');
     expect(topics()).toHaveAttribute('aria-current', 'page');
-    expect([topics(), unclassified(), pinned(), feeds(), item('设置')]).toHaveLength(5);
+    expect([topics(), unclassified(), topicsHome(), pinned(), feeds(), item('设置')]).toHaveLength(6);
     expect(screen.queryByRole('button', { name: /资料库|书架|收件箱/ })).not.toBeInTheDocument();
   });
 
-  it('详情页保留所属项，点「主题」切根回首页', async () => {
+  it('侧栏「主题」进主题首页并亮那一行，箭头只开合不跳页', async () => {
     render(<App />);
+    fireEvent.click(item('收起常用主题'));
+    expect(screen.getByText('工作台首页')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '固定的主题' })).not.toBeInTheDocument();
+    fireEvent.click(topicsHome());
+    expect(await screen.findByText('打开学习主题')).toBeInTheDocument();
+    expect(topicsHome()).toHaveAttribute('aria-current', 'page');
+    expect(topics()).not.toHaveAttribute('aria-current');
+  });
+
+  it('详情页保留所属项，点「工作台」切根回工作台首页', async () => {
+    await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开学习主题'));
     expect(topics()).toHaveAttribute('aria-current', 'page');
     fireEvent.click(topics());
-    expect(await screen.findByText('打开学习主题')).toBeInTheDocument();
+    expect(await screen.findByText('工作台首页')).toBeInTheDocument();
     // 切根：返回不会再回到那一页
     expect(screen.queryByText(/学习主题详情/)).not.toBeInTheDocument();
   });
 
-  it.each(['wiki', 'output'])('%s 未保存取消时保留详情和选中项，确认后才切换', async page => {
+  it('最近：进入 wiki 页 / 整屏阅读时记一笔，返回不记；从首页点进去返回回首页', async () => {
     render(<App />);
+    fireEvent.click(screen.getByText('最近里的主题'));
+    expect(await screen.findByText(`学习主题详情 ${TOPIC}`)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('阅读原文'));
+    await screen.findByText('整屏阅读 book-1');
+    expect(readRecent('/wiki')).toEqual([{ kind: 'reader', key: 'book-1' }, { kind: 'wiki', key: TOPIC }]);
+    fireEvent.click(within(readerTopBar()).getByRole('button', { name: '返回' }));
+    await screen.findByText(`学习主题详情 ${TOPIC}`);
+    expect(readRecent('/wiki')[0]).toEqual({ kind: 'reader', key: 'book-1' });
+    fireEvent.click(screen.getByText('返回主题列表'));
+    expect(await screen.findByText('工作台首页')).toBeInTheDocument();
+  });
+
+  it.each(['wiki', 'output'])('%s 未保存取消时保留详情和选中项，确认后才切换', async page => {
+    await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开学习主题'));
     if (page === 'output') fireEvent.click(await screen.findByText('打开旧输出链接'));
     state.dirty = true;
@@ -233,7 +277,7 @@ describe('左侧主导航', () => {
   });
 
   it('子项跳转同样要确认未保存修改', async () => {
-    render(<App />);
+    await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开学习主题'));
     state.dirty = true;
     fireEvent.click(unclassified());
@@ -245,7 +289,7 @@ describe('左侧主导航', () => {
   });
 
   it('未归类：先回首页再压栈，打开资料进整屏阅读带上来源，返回一路回到首页', async () => {
-    render(<App />);
+    await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(unclassified());
     expect(await screen.findByText('资料列表 unclassified')).toBeInTheDocument();
@@ -300,7 +344,7 @@ describe('左侧主导航', () => {
   });
 
   it('停在固定主题上再点它不弹未保存确认', async () => {
-    render(<App />);
+    await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开固定的主题'));
     state.dirty = true;
     fireEvent.click(pinned());
@@ -309,7 +353,7 @@ describe('左侧主导航', () => {
   });
 
   it('阅读原文走共用的进入阅读副作用（与嵌入阅读器同一处），标记打开过', async () => {
-    render(<App />);
+    await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(screen.getByText('阅读原文'));
     await waitFor(() => expect(state.enterReading).toHaveBeenCalledExactlyOnceWith('book-1'));
@@ -317,7 +361,7 @@ describe('左侧主导航', () => {
   });
 
   it('阅读器面包屑「主题 › 未归类 › 标题」，点中间那段跳到对应资料列表', async () => {
-    render(<App />);
+    await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(screen.getByText('阅读原文'));
     // 这本书没归任何主题：第二段按兜底规则是「未归类」
@@ -332,7 +376,7 @@ describe('左侧主导航', () => {
   });
 
   it('阅读返回原主题，沉浸时整条侧栏都不在，恢复后设置和导入仍可用', async () => {
-    render(<App />);
+    await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(screen.getByText('阅读原文'));
     fireEvent.click(screen.getByText('沉浸阅读'));
@@ -351,7 +395,8 @@ describe('左侧主导航', () => {
   it('进阅读器侧栏折成窄栏，返回恢复成进来前那一档', async () => {
     render(<App />);
     expect(sidebarState()).toBe('expanded');
-    fireEvent.click(screen.getByText('打开学习主题'));
+    fireEvent.click(topicsHome());
+    fireEvent.click(await screen.findByText('打开学习主题'));
     fireEvent.click(screen.getByText('阅读原文'));
     await waitFor(() => expect(sidebarState()).toBe('collapsed'));
     fireEvent.click(screen.getByRole('button', { name: '返回' }));
@@ -359,7 +404,7 @@ describe('左侧主导航', () => {
   });
 
   it('阅读知识面板可以打开详情，返回时回到原文阅读器', async () => {
-    render(<App />);
+    await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(screen.getByText('阅读原文'));
     fireEvent.click(screen.getByText('打开知识完整页'));
@@ -369,7 +414,7 @@ describe('左侧主导航', () => {
   });
 
   it('键盘只移动焦点，不会在用户确认前离开编辑页', async () => {
-    render(<App />);
+    await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开学习主题'));
     state.dirty = true;
     // 侧栏项是普通按钮：焦点落上去、按方向键都不落屏，得真点一下才走确认那一步
@@ -409,7 +454,7 @@ describe('订阅 tab', () => {
 
 describe('整屏阅读', () => {
   it('wiki 页点书角标：位置跟着进阅读屏，跳完抹掉，返回再进不会再跳', async () => {
-    render(<App />);
+    await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开学习主题'));
     fireEvent.click(await screen.findByText('点书角标'));
     await screen.findByText('整屏阅读 book-1');
@@ -438,12 +483,15 @@ describe('整屏阅读', () => {
   });
 
   it('从主题页进阅读：面包屑第二段是主题名，点它回那一页，返回也回那一页', async () => {
-    render(<App />);
+    await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开固定的主题'));
     fireEvent.click(await screen.findByText('从主题读原文'));
     await screen.findByText('整屏阅读 book-1');
     const crumbs = readerTopBar();
     expect(within(crumbs).queryByRole('button', { name: '未归类' })).not.toBeInTheDocument();
+    // 第一段与主题页头同一层级：「主题」，回主题首页
+    expect(within(crumbs).getByRole('button', { name: '主题' })).toBeInTheDocument();
+    expect(within(crumbs).queryByRole('button', { name: '工作台' })).not.toBeInTheDocument();
     fireEvent.click(within(crumbs).getByRole('button', { name: '固定的主题' }));
     expect(await screen.findByText(`学习主题详情 ${TOPIC}`)).toBeInTheDocument();
 
@@ -455,7 +503,7 @@ describe('整屏阅读', () => {
   });
 
   it('主题里换了书再返回，仍回那个主题而不是掉回主题首页', async () => {
-    render(<App />);
+    await renderAtTopicsHome();
     fireEvent.click(screen.getByText('打开固定的主题'));
     fireEvent.click(await screen.findByText('从主题读原文'));
     await screen.findByText('整屏阅读 book-1');
@@ -504,7 +552,7 @@ describe('整屏阅读', () => {
     state.flush.mockResolvedValue(true);
     leave();
     expect(await screen.findByText(
-      target === 'tab' ? '打开学习主题' : target === 'reader' ? '整屏阅读 book-2' : /学习主题详情/,
+      target === 'tab' ? '工作台首页' : target === 'reader' ? '整屏阅读 book-2' : /学习主题详情/,
     )).toBeInTheDocument();
   });
 });

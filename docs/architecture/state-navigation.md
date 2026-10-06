@@ -38,6 +38,7 @@
 | `wikiStore.ts` | wiki 区域的根目录与扁平文件树（层级由 relPath 表达）+ 当前页 dirty 标记 | App、QuestionsPage、wiki/输出各页与其 hooks |
 | `wikiIndexStore.ts` | 全库索引的内存态（不落库）：全量重建 + 单页增量、编辑者归属对账与审查三态；`indexedRoot` / `error` 区分当前根的可靠索引与读盘失败 | AppSidebar、QuestionsPage、MaterialsPage、CollectControls、WikiReadingView、usePageReview、useRelationMap |
 | `translationStore.ts` | **单源化改造**：allTranslations 唯一数据源（去双数组同步）；bookTranslations 改为使用侧派生。只留阅读器一口加载：`loadBookTranslations(bookId)`（按书查询后**合并**进单源，不做全表 IO；全表口 `loadAllTranslations` 随词库页删除后已一并摘除） | ReaderPage、TranscriptReaderPage |
+| `todoStore.ts` | 工作台首页待办：wiki 根 `待办.md` 的内存态，按根加载、写操作串行排队、写前重读盘、返回撤销快照；见下「工作台首页」 | TodoSection、useTodoAutoComplete、renameTopic |
 | `topicPinsStore.ts` | 侧栏「主题」下手动固定的主题（按 wiki 根分开）与子列表开合；见下「侧栏固定主题」 | AppSidebar、QuestionsPage、TopicWorkspaceHeader、WikiPage |
 | `settingsStore.ts` | 阅读器设置（字体/字号/主题） | ReaderPage |
 | `panelWidthStore.ts` | 左右面板宽度持久化 | ReaderPage |
@@ -107,8 +108,8 @@
 - `AppSidebar` 一级项只有 **主题 / 订阅**，**设置** 在底部。「主题」父项点击回主题首页，箭头只管收起展开子列表；
   子列表 = 常驻的「未归类」（计数，有未读时红点）+「已固定」小标题 + 固定主题（可拖动排序，悬停出 ×）。
   「订阅」在今天有未看条目时带红点。折叠态只留图标，红点降级成图标右上角的小点（条件渲染，不是 CSS 隐藏）。
-- `TabKey = 'questions' | 'feeds'`。`AppView` 里与本次相关的几种：
-  - `{ page: 'tab', tab }`：主题首页 `QuestionsPage` / 订阅 `InboxPage`；
+- `TabKey = 'home' | 'questions' | 'feeds'`（2026-10-06 加 `home`，见下「工作台首页」）。`AppView` 里与本次相关的几种：
+  - `{ page: 'tab', tab }`：工作台首页 `WorkbenchHomePage` / 主题首页 `QuestionsPage` / 订阅 `InboxPage`；
   - `{ page: 'materials', filter: 'unclassified' | 'all' }`：资料列表 `MaterialsPage`，两档之间切换走 `replace`；
   - `{ page: 'reader', bookId, from? }`：整屏阅读 `FullScreenReaderPage`（打开一份资料就是它，没有单独的资料页），
     `from` 只给面包屑用（「主题 › 未归类 / 全部资料 › 标题」）；
@@ -119,7 +120,8 @@
 ### 跳到那一层
 
 侧栏一级项 = 切根：`nav.reset({ page: 'tab', tab })`，清栈只留那个 tab。侧栏子项、面包屑的中间层、首页托盘与主题卡
-= **跳到那一层**（`App.tsx` 的 `jumpFromTopicsHome`）：先 `reset` 回主题首页，再 `push` 目标页，所以返回总是回到首页。
+= **跳到那一层**（`App.tsx` 的 `jumpFromHome(base, target)`）：先 `reset` 回某个首页，再 `push` 目标页，所以返回总是回到那个首页。
+2026-10-06 起分两个首页：资料列表、从资料列表进的阅读器、工作台首页待办上的主题标签以 `home` 为底；固定主题、主题页面包屑以 `questions` 为底。
 目标就是当前页（点正停着的固定主题）时不算离开，不弹未保存确认。订阅条目面包屑「订阅」同理是 `reset` 到订阅 tab。
 
 ### 侧栏固定主题
@@ -135,8 +137,9 @@
 
 ### 主题首页（QuestionsPage）
 
-- 上层「资料」：未归类、全部资料两个托盘（`components/topics/MaterialTrays.tsx`），标题行放全局导入。
-- 下层「主题」：搜索、「文件夹 / 地图」切换、新建主题。文件夹视图按 研究中 → 待研究 → 阶段完成（默认收起）分组，
+- ~~上层「资料」托盘~~：2026-10-06 随工作台首页拆出删除（`MaterialTrays.tsx` 已删），审查提示条也搬去了工作台首页。
+  页头改为面包屑「工作台 › 主题」。
+- 「主题」：搜索、「文件夹 / 地图」切换、新建主题。文件夹视图按 研究中 → 待研究 → 阶段完成（默认收起）分组，
   卡片是 `TopicFolderCard`（可拖进侧栏固定），「⋯」是 `TopicActionsMenu`（固定 / 状态单选 / 重命名 / 删除）。
   地图视图内嵌整库 `KnowledgeMap`，沿用它的交互（单击聚焦、双击打开）。
 - 旧分组横幅 `LegacyGroupsBanner` 在文件夹视图标题行下方，迁移逻辑见 `services/topics/legacyGroups.ts`。
@@ -267,6 +270,45 @@
 - 主题审阅按原生顶层节点比较、保留和撤销，旧 Markdown 快照先迁移再比较；只读正文由 TipTap 渲染。节点属性不经 Markdown 往返，索引使用只读投影。文件变化仍在窗口聚焦时重读；本次未新增外部 agent 写入接口。
 - `AppTopBar` 不再查询旧 SQLite 分组，只呈现资料库或资料标题，保留常驻动作挂载点与阅读沉浸态。原文和输出的返回按钮仍沿用导航栈；主题详情 Card 上方新增 shadcn Breadcrumb「主题 › 当前主题名称」，点击「主题」先 flush 文档，成功后 reset 到主题列表，失败留在当前页。当前主题不可点击，长名称省略并通过 title 展示全文；宽屏、窄屏与分屏均与主文档 Card 左边缘对齐。
 
+## 工作台首页（2026-10-06）
+
+实施方案与偏离见 [实施-工作台首页待办](../实施-工作台首页待办-20261006.md)，视觉见 [design-spec.md](design-spec.md)「工作台首页」。
+
+### 两个首页与侧栏
+
+- `TabKey` 里 `home` = 工作台首页（`pages/WorkbenchHomePage.tsx`），是 app 启动视图与侧栏「工作台」父项的落点；
+  `questions` = 主题首页（`QuestionsPage`），侧栏「主题」文字进它。两个都是 `reset` 切根。侧栏两枚 chevron 只管开合
+  （「工作台」子列表 / 已固定主题），无边框灰色、悬停变深。回调各一个：`onOpenWorkbenchHome` / `onOpenTopicsHome`。
+- 高亮：停在 `home` 亮「工作台」，停在 `questions` 亮「主题」（`topicsHomeActive`），其余沿用上文。
+  面包屑里指向主题首页的一律叫「主题」，指向工作台首页的叫「工作台」。
+- 首页挂载时走 `useWikiTree`（`loadRoot` + 聚焦重列树）：app 启动停在这一屏，没有别的页替它读 wiki 根；
+  索引由同屏的 `useWikiIndex` 随根重建。审查提示条的数据来自 `hooks/useDirtyPages.ts`（从 QuestionsPage 抽出）。
+
+### 最近
+
+- `services/recent/recentStore.ts`：localStorage `wenji.recent:<wikiRoot>`，记 `{ kind: 'wiki' | 'reader' | 'outputDoc', key }`
+  （wiki / outputDoc 是 rel，reader 是 bookId），去重置顶、最多 20 条；读写都 try/catch，坏数据退回空列表。
+- App 的导航栈 `push` / `replace` 进入 `wiki` / `reader` / `outputDoc` 时记一笔，`back` 不记。
+- `components/workbench/RecentSection.tsx` 显示前 8 条，标题 / 类型 / 副标题渲染时从索引与书库现取，取不到的跳过；
+  索引没对上当前根或书库没加载完时先不出内容。点 wiki / 文档走 `openWikiPage`，点资料走整屏阅读。
+
+### 待办
+
+- 文件：wiki 根 `待办.md`（格式与解析口径见 [data-model.md](data-model.md)「待办文件」），`services/todos/todoFile.ts` 解析 / 写回。
+- 状态：`stores/todoStore.ts`，`status` = `unavailable`（没根）/ `loading` / `ready` / `error`（文件在但读不出：不当空列表、
+  不可编辑，界面给「重试」= `reload`）。写操作 `add / toggle / remove / linkTopic / unlink / completeByTopic` 排进同一条队列，
+  每次先重读盘、在最新全文上改，返回 `TodoSnapshot`（前后全文）；`restore(snapshot)` 只在盘上仍是「之后」那份时写回，否则返回 false
+  （界面 toast「已有新改动，无法撤销」）。条目 id 按「行内容 + 顺序」跨重读接回（`rebaseTodoIds`）。
+- App 级 `hooks/useTodoAutoComplete.ts`（App 里挂一次）：跟着 `wikiStore.root` 调 `setRoot`，窗口聚焦重读（2 秒节流），
+  并订阅索引做随主题自动完成（规则见 data-model）。
+- 界面 `components/workbench/TodoSection.tsx` + `LinkTopicDialog.tsx`：输入行回车添加（组字回车不算）；主题标签用
+  `resolveTodoTopic(link, buildNameIndex(index))` 解析，点击 `jumpFromHome('home', { page: 'wiki', rel })`；
+  「开始研究」= 主题名去开头「研究」→ 同名主题（不分大小写）已存在直接关联 → 名字不合法开 `NewTopicDialog` 预填 →
+  否则 `createTopicFile(…, '未解答')` + 刷新树与索引 + `linkTopic`，撤销 = `restore` + 删掉刚建的主题（`restore` 失败就不删）。
+  「已完成」折叠开合存 localStorage `wenji.todoDoneOpen`。
+- 主题改名：`renameTopic` 改写反链之后再经 `todoStore.rewriteText` 用同一个 `rewriteTopicLinksInText` 改写 `待办.md`
+  （它不在索引里，反链找不到）。删除主题不动待办，标签显示「主题已删除」，可「⋯ → 解除关联」。
+
 ## Hooks（分层）
 
 **全局（src/hooks/）**：`useEpub`（EPUB 生命周期）、`useBookImportPipeline`（语义索引流水线；phase1 防重由模块级 Set 托管，防 hook 重建后双跑）、`useChapterReadTimer`（阅读计时）、`useNonEpubProgress`（非 EPUB 进度）、`useKeyboardShortcuts`（全局快捷键，Escape 分层关闭；「焦点是否在可输入元素上」的 `isEditableTarget` 抽到 `lib/keyboard.ts`，与 wiki 标签页快捷键共用一份口径）、`useNavigationStack`（导航栈，BEV-190）、`useCardDrag`（卡片拖到投放区的通用手势，投放目标靠 DOM 上的 `data-drop-id` 命中；主题工作区资料树拖动归位使用；三列看板与书库拖动归组已移除）。
@@ -277,7 +319,7 @@
 
 | AppView | 页面 | 说明 |
 |---|---|---|
-| `tab` (tab: questions/feeds) | QuestionsPage / InboxPage | 两个一级 tab：主题 / 订阅；`library` 档位已退役 |
+| `tab` (tab: home/questions/feeds) | WorkbenchHomePage / QuestionsPage / InboxPage | 工作台首页（启动视图）/ 主题首页 / 订阅；`library` 档位已退役 |
 | `materials` (filter: unclassified/all) | MaterialsPage | 资料列表；两档切换 `replace`，从首页 / 侧栏进入走「跳到那一层」 |
 | `reader` (bookId, from?) | FullScreenReaderPage | 整屏阅读，也是「打开一份资料」的唯一落点；`from` 决定面包屑中间层，顶栏那一段 = 跳到那一层，右侧提供可收起的相关知识面板；返回按钮按导航栈回到来时一屏 |
 | ~~`bookSpace`~~ | — | **已退役**（2026-09-15）：资料页 `BookSpacePage` 连同这一路由删除，能力并进整屏阅读 |

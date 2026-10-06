@@ -402,11 +402,9 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   return createPortal(
     <div data-knowledge-map={embedded ? 'embedded' : 'true'} className={compact ? 'w-full' : embedded ? 'h-full w-full' : 'fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4'} onClick={embedded ? undefined : onClose}>
       <div ref={dialogRef} role={embedded ? 'region' : 'dialog'} aria-modal={embedded ? undefined : true} aria-label="知识库地图" className={compact ? `flex ${output ? 'h-[520px]' : 'h-[460px]'} w-full flex-col bg-background` : embedded ? 'flex h-full w-full flex-col bg-background' : 'flex h-[min(720px,82vh)] w-[min(1200px,92%)] flex-col rounded-xl bg-background p-5 shadow-2xl'} onClick={e => e.stopPropagation()}>
-        {embedded && !centerId ? (
-          <header><p className="text-xs text-muted-foreground">{graph.nodes.filter(n => n.type !== 'book').length} 个页面 · {graph.nodes.filter(n => n.type === 'book').length} 本书</p></header>
-        ) : (
+        {embedded && !centerId ? null : (
           <header className="flex items-start gap-4">
-            <div className="min-w-0 flex-1"><h2 className={embedded ? 'text-xs font-semibold' : 'text-base font-bold'}>{embedded ? '局部关系图' : '知识库地图'}</h2>{!embedded && <p className="mt-1 text-xs text-muted-foreground">{graph.nodes.filter(n => n.type !== 'book').length} 个页面 · {graph.nodes.filter(n => n.type === 'book').length} 本书</p>}</div>
+            <div className="min-w-0 flex-1"><h2 className={embedded ? 'text-xs font-semibold' : 'text-base font-bold'}>{embedded ? '局部关系图' : '知识库地图'}</h2></div>
             {embedded ? <button ref={expandRef} type="button" aria-label="放大知识库地图" className="rounded-md p-1 hover:bg-muted" onClick={() => { restoreEmbeddedFocus.current = true; onExpand?.(); }}><Maximize2 className="size-3.5" /></button> : <button type="button" aria-label="关闭知识库地图" className="rounded-md p-1.5 hover:bg-muted" onClick={onClose}><X className="size-4" /></button>}
           </header>
         )}

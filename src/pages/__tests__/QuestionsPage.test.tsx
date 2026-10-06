@@ -1,6 +1,6 @@
 /**
  * QuestionsPage.test.tsx — 主题首页：状态分组 / 搜索 / 阶段完成折叠、卡片菜单（固定、改状态、删除、重命名）、
- * 新建主题、资料托盘、旧分组横幅与迁移、地图视图切换。
+ * 新建主题、页头面包屑、旧分组横幅与迁移、地图视图切换。
  *
  * 索引用真的 buildWikiIndex 喂内存文件（文档数、归属口径都走真实计算），磁盘命令与归属落库打桩，
  * 固定主题用真 store（它只是 localStorage 偏好）。
@@ -55,7 +55,6 @@ vi.mock('@/components/wiki/WikiTabShared', () => ({
   useWikiTree: () => ({ root: state.root }),
   WikiRootPrompt: () => <div>选择知识库目录</div>,
 }));
-vi.mock('@/components/wiki/ReviewAnnotation', () => ({ ReviewBanner: () => null }));
 vi.mock('@/components/wiki/useRelationMap', () => ({
   useRelationMap: () => ({ graph: { nodes: [], edges: [] }, root: state.root, loading: false, error: null, canPrune: true }),
 }));
@@ -75,15 +74,14 @@ const book = (id: string, format: Book['format'], createdAt: number, firstOpened
 
 const handlers = {
   onOpenPage: vi.fn(),
-  onOpenMaterials: vi.fn(),
   onOpenBook: vi.fn(),
-  onImport: vi.fn(),
+  onOpenWorkbenchHome: vi.fn(),
 };
 
 const renderPage = () => render(<QuestionsPage {...handlers} />);
 const section = (name: string) => screen.getByRole('region', { name });
 const cardsIn = (name: string) => [...section(name).querySelectorAll<HTMLElement>('[data-topic-card]')].map(el => el.dataset.topicCard);
-const groupCount = (name: string) => section(name).querySelector('h3 + span')!.textContent;
+const groupHasCount = (name: string) => section(name).querySelector('h3 + span') !== null;
 const card = (rel: string) => document.querySelector<HTMLElement>(`[data-topic-card="${rel}"]`)!;
 const openMenu = async (title: string) => {
   fireEvent.click(screen.getByRole('button', { name: `主题操作：${title}` }));
@@ -131,22 +129,23 @@ describe('状态分组', () => {
     const groups = [...document.querySelectorAll<HTMLElement>('[data-topic-section]')].map(el => el.getAttribute('aria-label'));
     expect(groups).toEqual(['研究中', '待研究', '阶段完成']);
     expect(cardsIn('研究中')).toEqual(['questions/研究二.md', 'questions/研究一.md']);
-    expect(groupCount('研究中')).toBe('2');
+    expect(groupHasCount('研究中')).toBe(false);
     expect(cardsIn('待研究')).toEqual(['questions/待办.md']);
 
     expect(cardsIn('阶段完成')).toEqual([]);
-    expect(groupCount('阶段完成')).toBe('1');
+    expect(groupHasCount('阶段完成')).toBe(false);
     fireEvent.click(within(section('阶段完成')).getByRole('button', { name: '展开' }));
     expect(cardsIn('阶段完成')).toEqual(['questions/完成.md']);
     expect(within(section('阶段完成')).getByRole('button', { name: '收起' })).toBeInTheDocument();
   });
 
-  it('翻盖写资料数与文档数，没有文档时不写后半截；点标题打开主题', () => {
+  it('卡片不写资料数与文档数，纸张露出资料；点标题打开主题', () => {
     renderPage();
-    expect(card('questions/研究一.md')).toHaveTextContent('2 份资料 · 2 篇主题页');
-    expect(card('questions/待办.md')).toHaveTextContent('2 份资料 · 1 篇主题页');
-    expect(card('questions/研究二.md')).toHaveTextContent(/0 份资料研究二/);
-    expect(card('questions/研究二.md')).not.toHaveTextContent('篇主题页');
+    for (const rel of ['questions/研究一.md', 'questions/待办.md', 'questions/研究二.md']) {
+      expect(card(rel)).not.toHaveTextContent(/份资料|篇文档|篇主题页/);
+    }
+    expect(card('questions/研究一.md').querySelectorAll('.topic-folder__paper--typed')).toHaveLength(2);
+    expect(card('questions/研究二.md').querySelector('.topic-folder__paper--typed')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '研究一' }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith('questions/研究一.md');
   });
@@ -156,7 +155,6 @@ describe('状态分组', () => {
     fireEvent.change(screen.getByRole('textbox', { name: '搜索主题' }), { target: { value: '完' } });
     expect(cardsIn('阶段完成')).toEqual(['questions/完成.md']);
     expect(within(section('研究中')).getByText('没有匹配的主题')).toBeInTheDocument();
-    expect(groupCount('研究中')).toBe('0');
   });
 
   it('空组显示「暂无」', () => {
@@ -308,8 +306,7 @@ describe('新建主题', () => {
 });
 
 describe('原生主题（回归）', () => {
-  it('页头块列表 book_ids 与正文 wikiLink book: 目标都算资料：卡片 2 份资料，未归类同步减 2', async () => {
-    // b1、b2 先不属于任何主题：未归类 = b1 b2 b4 b5 b6 b7（6 份，其中 b1 b4 未读）
+  it('页头块列表 book_ids 与正文 wikiLink book: 目标都算资料：卡片纸张露出 2 份资料', async () => {
     state.files.set('questions/研究一.md', { text: head('部分回答'), mtimeMs: 3 });
     state.files.set('questions/待办.md', { text: head('未解答', ['b3']), mtimeMs: 4 });
     const rebuild = async () => {
@@ -318,10 +315,6 @@ describe('原生主题（回归）', () => {
         readFile: async rel => state.files.get(rel)!.text,
       });
     };
-    await rebuild();
-    const before = renderPage();
-    expect(screen.getByRole('button', { name: /^未归类/ })).toHaveTextContent(/^未归类62 份新到/);
-    before.unmount();
 
     state.files.set('questions/原生主题.md', {
       text: serializeNativeTopic({ format: 'reading-topic', version: 1, head: '---\nstatus: 未解答\nbook_ids:\n  - b1\n---\n', doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'wikiLink', attrs: { target: 'book:b2', bookId: 'b2', raw: '[[book:b2|x]]', alias: 'x' } }] }] } }),
@@ -329,51 +322,20 @@ describe('原生主题（回归）', () => {
     });
     await rebuild();
     renderPage();
-    expect(card('questions/原生主题.md')).toHaveTextContent('2 份资料');
-    // 6 → 4：b1（页头）与 b2（正文引用）都离开未归类，未读只剩 b4
-    expect(screen.getByRole('button', { name: /^未归类/ })).toHaveTextContent(/^未归类41 份新到/);
+    expect(card('questions/原生主题.md').querySelectorAll('.topic-folder__paper--typed')).toHaveLength(2);
   });
 });
 
-describe('资料托盘', () => {
-  it('未归类：计数、新到数、最近 3 份；点头部进列表、点行进整屏阅读', () => {
+describe('页头', () => {
+  it('面包屑「工作台 › 主题」，点「工作台」回工作台首页；资料托盘与导入已搬走', () => {
     renderPage();
-    const header = screen.getByRole('button', { name: /^未归类/ });
-    expect(header).toHaveTextContent('未归类41 份新到还没放进任何主题的资料，读完再决定放哪去整理');
-    const rows = ['资料b4', '资料b7', '资料b5'].map(title => screen.getByRole('button', { name: new RegExp(title) }));
-    expect(rows[0]).toHaveTextContent(/1月1日$/);
-    expect(within(rows[0]).getByRole('img', { name: '未读' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /资料b6/ })).toBeNull();
-
-    fireEvent.click(header);
-    expect(handlers.onOpenMaterials).toHaveBeenCalledWith('unclassified');
-    fireEvent.click(rows[1]);
-    expect(handlers.onOpenBook).toHaveBeenCalledWith('b7', 'unclassified');
-  });
-
-  it('全部资料：总数与按格式计数（transcript 归音视频）；点击进全部资料；导入走全局导入', () => {
-    state.books = state.books.filter(b => b.format !== 'pdf');
-    renderPage();
-    expect(screen.getByRole('button', { name: /^全部资料/ })).toHaveTextContent('全部资料5');
-    const formatRows = [...screen.getAllByRole('button', { name: /份$/ })].map(el => el.textContent);
-    expect(formatRows).toEqual(['网页文章2 份', 'EPUB 书籍2 份', '音视频1 份']);
-    fireEvent.click(screen.getByRole('button', { name: /^音视频/ }));
-    expect(handlers.onOpenMaterials).toHaveBeenCalledWith('all');
-    fireEvent.click(screen.getByRole('button', { name: '导入资料' }));
-    expect(handlers.onImport).toHaveBeenCalledOnce();
-  });
-
-  it('全放进主题时显示「都放进主题了」；书库还没加载完一次时不报数', () => {
-    state.books = state.books.slice(0, 3);
-    const { unmount } = renderPage();
-    expect(screen.getByText('都放进主题了')).toBeInTheDocument();
-    unmount();
-
-    state.loaded = false;
-    renderPage();
-    expect(screen.getByRole('button', { name: /^未归类/ })).toHaveTextContent(/^未归类还没放进/);
-    expect(screen.getByRole('button', { name: /^全部资料/ })).toHaveTextContent(/^全部资料按加入时间排/);
-    expect(screen.queryByText('都放进主题了')).toBeNull();
+    const crumbs = within(screen.getByRole('navigation', { name: '主题首页导航' }));
+    expect(crumbs.getByText('主题', { selector: '[aria-current="page"]' })).toBeInTheDocument();
+    fireEvent.click(crumbs.getByRole('button', { name: '工作台' }));
+    expect(handlers.onOpenWorkbenchHome).toHaveBeenCalledOnce();
+    expect(screen.getByRole('heading', { level: 1, name: '主题' })).toHaveClass('sr-only');
+    expect(screen.queryByRole('region', { name: '资料' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^未归类|^全部资料|导入资料/ })).toBeNull();
   });
 });
 
@@ -459,10 +421,9 @@ describe('地图视图', () => {
     expect(screen.getByRole('region', { name: '研究中' })).toBeInTheDocument();
   });
 
-  it('没选 wiki 目录时主题区给引导，资料托盘照常', () => {
+  it('没选 wiki 目录时主题区给引导', () => {
     state.root = null;
     renderPage();
     expect(screen.getByText('选择知识库目录')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^未归类/ })).toBeInTheDocument();
   });
 });

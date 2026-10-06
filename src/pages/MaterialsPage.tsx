@@ -66,12 +66,13 @@ function topicPagesOf(bookId: string, bookTopics: Map<string, string[]>, index: 
 }
 
 export function MaterialsPage({
-  filter, onChangeFilter, onOpenTopicsHome, onOpenBook, onOpenPage, onImport,
+  filter, onChangeFilter, onOpenWorkbenchHome, onOpenBook, onOpenPage, onImport,
 }: {
   filter: MaterialsFilter;
   /** 分段切换：replace，不压栈 */
   onChangeFilter: (filter: MaterialsFilter) => void;
-  onOpenTopicsHome: () => void;
+  /** 面包屑「工作台」：回工作台首页 */
+  onOpenWorkbenchHome: () => void;
   /** 整屏阅读；from = 当前分段，面包屑用 */
   onOpenBook: (bookId: string, from: MaterialsFilter) => void;
   /** 打开主题页 */
@@ -96,7 +97,7 @@ export function MaterialsPage({
 
   useEffect(() => { void loadRoot(); }, [loadRoot]);
 
-  // 索引对上当前根、书库加载过一次才报数，免得先闪一屏「全都未归类」
+  // 索引对上当前根、书库加载过一次才出列表与空态，免得先闪一屏「全都未归类」
   const ready = booksLoaded && (!root || indexedRoot === root);
   const bookTopics = useMemo(() => buildBookTopicIndex(index), [index]);
   const unclassified = useMemo(() => books.filter(book => !bookTopics.has(book.id)), [books, bookTopics]);
@@ -154,12 +155,12 @@ export function MaterialsPage({
     <div className="relative flex h-full min-h-0 flex-col bg-background">
       <div data-tauri-drag-region className="flex min-h-[60px] shrink-0 items-center gap-2 px-6 pt-4 pb-3">
         <nav aria-label="资料导航" className="flex min-w-0 items-center gap-0.5 text-[13px] text-muted-foreground">
-          <button type="button" onClick={onOpenTopicsHome} className={CRUMB}>工作台</button>
+          <button type="button" onClick={onOpenWorkbenchHome} className={CRUMB}>工作台</button>
           <ChevronRight aria-hidden="true" className="size-3 shrink-0" />
           <span aria-current="page" className="px-1.5 py-[3px] font-semibold text-foreground">资料</span>
         </nav>
         <div role="tablist" aria-label="资料范围" className="ml-1.5 inline-flex h-8 gap-0.5 rounded-lg border border-black/[0.035] bg-muted p-[3px]">
-          {([['unclassified', '未归类', unclassified.length], ['all', '全部', books.length]] as const).map(([key, label, count]) => (
+          {([['unclassified', '未归类'], ['all', '全部']] as const).map(([key, label]) => (
             <button
               key={key}
               type="button"
@@ -172,7 +173,6 @@ export function MaterialsPage({
               )}
             >
               {label}
-              {ready && <span className="text-[11px] text-muted-foreground tabular-nums">{count}</span>}
             </button>
           ))}
         </div>

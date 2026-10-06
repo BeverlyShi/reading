@@ -13,13 +13,12 @@ const book = (id: string, overrides: Partial<Book> = {}): Book => ({
 
 const page = { rel: 'questions/研究.md', title: '研究', status: '部分回答' } as WikiPage;
 
-function renderCard(materials: Book[], outputCount = 0) {
+function renderCard(materials: Book[]) {
   const onOpen = vi.fn();
   const { container } = render(
     <TopicFolderCard
       page={page}
       materials={materials}
-      outputCount={outputCount}
       pinned={false}
       onOpen={onOpen}
       onTogglePin={vi.fn()}
@@ -49,19 +48,17 @@ describe('TopicFolderCard', () => {
     expect(container.querySelector('.topic-folder__paper--middle')).toHaveClass('topic-folder__paper--transcript');
   });
 
-  it('翻盖写资料数与文档数；没有文档时不写后半截', () => {
-    const { container } = renderCard([book('b1'), book('b2')], 3);
-    expect(container.querySelector('.topic-folder__meta')).toHaveTextContent('2 份资料 · 3 篇主题页');
+  it('翻盖上不写资料数与主题页数', () => {
+    const { container } = renderCard([book('b1'), book('b2')]);
+    expect(container.querySelector('.topic-folder__flap')).toHaveTextContent('');
+    expect(container).not.toHaveTextContent(/份资料|篇文档|篇主题页/);
   });
 
-  it('空主题：三张都是横线纸，封面纸不显示标题，计数只写 0 份资料', () => {
+  it('空主题：三张都是横线纸，封面纸不显示标题', () => {
     const { container, cover } = renderCard([]);
     expect(container.querySelectorAll('.topic-folder__paper > .topic-folder__lines')).toHaveLength(3);
     expect(cover.textContent).toBe('');
     expect(container.querySelector('.topic-folder__paper--typed')).toBeNull();
-    const meta = container.querySelector('.topic-folder__meta')!;
-    expect(meta).toHaveTextContent('0 份资料');
-    expect(meta).not.toHaveTextContent('篇主题页');
   });
 
   it('点文件夹打开主题', () => {

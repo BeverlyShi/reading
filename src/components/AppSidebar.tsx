@@ -5,10 +5,11 @@
  * 和「主题」（再下一级是用户手动固定的主题，见 topicPinsStore）。视觉与交互照已验收的原型
  * （.design/topic-merge-demo 的 sidebar.js + base.css 的 .sb-*）。
  *
- * 子项与父项的分工：点父项回工作台首页，右边的箭头只管收起展开；「资料」和已固定主题是「跳到那一层」
- * （App 里先回首页再压栈，返回回首页）；「主题」这一行本身不跳页，整行只管收起展开。
- * 高亮：停在未归类列表上亮「资料」，停在某个已固定主题上亮那一行（「主题」一节收起时改亮「主题」），
- * 工作台体系内其余页面亮父项；父项收起或整条侧栏折成窄栏时子项看不见，也改亮父项。
+ * 子项与父项的分工：点父项文字回工作台首页，右边的箭头只管收起展开；点「主题」文字进主题首页，
+ * 它右边的箭头同样只管收起展开已固定主题；「资料」和已固定主题是「跳到那一层」（App 里先回对应的首页再压栈，
+ * 返回回那个首页）。两枚箭头一个写法：无边框、灰色，悬停变深。
+ * 高亮：停在工作台首页亮父项，停在主题首页亮「主题」，停在未归类列表上亮「资料」，停在某个已固定主题上亮那一行
+ * （「主题」一节收起时改亮「主题」），工作台体系内其余页面亮父项；父项收起或整条侧栏折成窄栏时子项看不见，也改亮父项。
  *
  * 固定主题可以拖着换顺序；首页的主题卡按 TOPIC_DRAG_TYPE 拖进「工作台」这一块（父项或子列表）即固定。
  *
@@ -35,7 +36,8 @@ import { useBookStore } from '@/stores/bookStore';
 import { useInboxStore } from '@/stores/inboxStore';
 import { pinTopic, selectPinnedRels, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
 
-export type TabKey = 'questions' | 'feeds';
+/** home = 工作台首页，questions = 主题首页（二者同属「工作台」一级项），feeds = 订阅 */
+export type TabKey = 'home' | 'questions' | 'feeds';
 
 /** 折叠态窄栏要放得下红绿灯（x≈12–66），比 shadcn 默认的 3rem 宽 */
 export const SIDEBAR_WIDTH_ICON = '4.5rem';
@@ -50,6 +52,9 @@ const ICON_INSET = 'group-data-[collapsible=icon]:px-5';
 const SUB_ITEM = 'flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-sidebar-foreground/80 outline-hidden ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2';
 const SUB_ITEM_ON = 'bg-sidebar-accent font-medium text-sidebar-foreground';
 
+/** 父项与「主题」一行右侧的开合箭头：无边框、灰色，悬停变深 */
+const CHEVRON_BTN = 'absolute right-2 flex size-[18px] items-center justify-center rounded-sm text-muted-foreground outline-hidden transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring';
+
 /** 红点（.dot.red）；折叠态的 .pip 再加定位与一圈侧栏底色 */
 const RED_DOT = 'size-1.5 shrink-0 rounded-full bg-red-500';
 const PIP = 'pointer-events-none absolute top-[7px] right-[7px] ring-2 ring-sidebar';
@@ -57,15 +62,20 @@ const PIP = 'pointer-events-none absolute top-[7px] right-[7px] ring-2 ring-side
 type DropHint = { rel: string; after: boolean } | 'zone' | null;
 
 export function AppSidebar({
-  activeTab, unclassifiedActive = false, currentRel = null,
-  onOpenTopicsHome, onOpenUnclassified, onOpenTopic, onOpenFeeds, onOpenSettings,
+  activeTab, topicsHomeActive = false, unclassifiedActive = false, currentRel = null,
+  onOpenWorkbenchHome, onOpenTopicsHome, onOpenUnclassified, onOpenTopic, onOpenFeeds, onOpenSettings,
 }: {
   /** 当前属于哪个一级项（阅读器按栈里最近的 tab 算） */
   activeTab: TabKey;
+  /** 正停在主题首页本身（侧栏里亮「主题」） */
+  topicsHomeActive?: boolean;
   /** 停在未归类列表上（侧栏里叫「资料」） */
   unclassifiedActive?: boolean;
   /** 停在某个 wiki 页上时它的 rel；是已固定主题就亮那一行 */
   currentRel?: string | null;
+  /** 父项「工作台」：回工作台首页 */
+  onOpenWorkbenchHome: () => void;
+  /** 子项「主题」：进主题首页 */
   onOpenTopicsHome: () => void;
   onOpenUnclassified: () => void;
   onOpenTopic: (rel: string) => void;
@@ -110,9 +120,10 @@ export function AppSidebar({
 
   const subsShown = !collapsed && topicsOpen;
   const pinOn = currentRel !== null && pinned.includes(currentRel);
-  const topicsOn = activeTab === 'questions' && (!subsShown || !(unclassifiedActive || pinOn));
-  // 「主题」一节收起时，停在已固定主题上就亮这一行
-  const pinSectionOn = activeTab === 'questions' && subsShown && !pinnedOpen && pinOn;
+  const inWorkbench = activeTab === 'home' || activeTab === 'questions';
+  const topicsOn = inWorkbench && (!subsShown || !(unclassifiedActive || pinOn || topicsHomeActive));
+  // 「主题」一行：停在主题首页上亮；一节收起时，停在已固定主题上也亮这一行
+  const pinSectionOn = inWorkbench && subsShown && (topicsHomeActive || (!pinnedOpen && pinOn));
   const feedsOn = activeTab === 'feeds';
 
   // ── 拖拽：侧栏里拖动排序；外面拖进来的主题 = 固定 ──
@@ -203,7 +214,7 @@ export function AppSidebar({
                   isActive={topicsOn}
                   aria-current={topicsOn ? 'page' : undefined}
                   aria-controls="app-page-panel"
-                  onClick={onOpenTopicsHome}
+                  onClick={onOpenWorkbenchHome}
                   className={cn('group-hover/topics:bg-sidebar-accent', !collapsed && 'pr-8')}
                 >
                   <LayoutDashboard />
@@ -215,7 +226,7 @@ export function AppSidebar({
                     aria-expanded={topicsOpen}
                     aria-label={topicsOpen ? '收起工作台子列表' : '展开工作台子列表'}
                     onClick={event => { event.stopPropagation(); setTopicsOpen(!topicsOpen); }}
-                    className="absolute top-[7px] right-2 flex size-[18px] items-center justify-center rounded-sm text-muted-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+                    className={cn(CHEVRON_BTN, 'top-[7px]')}
                   >
                     <ChevronRight className={cn('size-3.5 transition-transform duration-150', topicsOpen && 'rotate-90')} />
                   </button>
@@ -246,20 +257,27 @@ export function AppSidebar({
                     {unclassifiedUnread && <span role="img" aria-label="有未读资料" className={RED_DOT} />}
                   </button>
 
-                  <button
-                    type="button"
-                    aria-expanded={pinnedOpen}
-                    aria-current={pinSectionOn ? 'page' : undefined}
-                    onClick={() => setPinnedOpen(!pinnedOpen)}
-                    className={cn(SUB_ITEM, pinSectionOn && SUB_ITEM_ON)}
-                  >
-                    <Hash aria-hidden="true" className="size-3.5 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">主题</span>
-                    <ChevronRight
-                      aria-hidden="true"
-                      className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-150', pinnedOpen && 'rotate-90')}
-                    />
-                  </button>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      aria-current={pinSectionOn ? 'page' : undefined}
+                      aria-controls="app-page-panel"
+                      onClick={onOpenTopicsHome}
+                      className={cn(SUB_ITEM, 'pr-8', pinSectionOn && SUB_ITEM_ON)}
+                    >
+                      <Hash aria-hidden="true" className="size-3.5 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate">主题</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-expanded={pinnedOpen}
+                      aria-label={pinnedOpen ? '收起常用主题' : '展开常用主题'}
+                      onClick={() => setPinnedOpen(!pinnedOpen)}
+                      className={cn(CHEVRON_BTN, 'top-[5px]')}
+                    >
+                      <ChevronRight className={cn('size-3.5 transition-transform duration-150', pinnedOpen && 'rotate-90')} />
+                    </button>
+                  </div>
 
                   {pinnedOpen && (
                     <div data-testid="pinned-topic-list" className="ml-[15px] flex flex-col gap-px border-l border-sidebar-border pl-[9px]">
