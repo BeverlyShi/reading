@@ -464,17 +464,11 @@ export function FeedManagerPane({ onOpenInbox }: {
                 <p className="rounded-xl border bg-card px-6 py-10 text-sm text-muted-foreground">没有匹配的源，换个词试试。</p>
               )}
 
-              <p className="mt-2 text-xs text-muted-foreground">
-                目录随版本更新（{directory.updatedAt}）。「社区维护镜像」指无官方 RSS 的站点由第三方抓取生成。
-              </p>
             </>
           ) : (
             <>
               <div className="mb-2 flex items-baseline gap-3">
                 <span className="shrink-0 text-sm font-medium">已订阅</span>
-                <span className="min-w-0 flex-1 truncate text-right text-xs text-muted-foreground">
-                  改「文件夹」左侧栏立刻跟着变；停用的源不再拉取，也不出现在侧栏。
-                </span>
               </div>
 
               <div className="overflow-hidden rounded-xl border bg-card">
