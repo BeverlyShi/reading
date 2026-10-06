@@ -165,9 +165,9 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
 
 ### 主题首页
 
-- 上层「资料」：两个托盘并排，栅格 `1.7fr / 1fr`；托盘 `rounded-2xl bg-muted border-border/70 p-1.5`，内层白卡 `rounded-lg bg-background`，
-  行高约 34px、行悬停 `bg-black/[0.035]`。
-- 下层「主题」与资料区之间一道分隔线；搜索框宽 220、高 32。文件夹卡栅格 `repeat(auto-fill, minmax(172px, 1fr))`，
+- 2026-10-06 起（工作台首页拆出）主题首页只放主题：页头「工作台 › 主题」面包屑，资料托盘已删（资料走侧栏「资料」直达列表），
+  审查提示条搬到工作台首页。托盘那套「灰托盘套白卡」的样式由工作台首页的「最近」沿用，见下。
+- 「主题」标题行：搜索框宽 220、高 32。文件夹卡栅格 `repeat(auto-fill, minmax(172px, 1fr))`，
   文件夹区域按 Rare UI 几何宽高比 321 / 322（约与卡宽等高），标题最多两行，副标题 = 状态点 · 相对时间 ·（已固定）图钉。
 - **局部视觉例外（文件夹卡）**：采用 Rare UI 文件夹（Folder）的几何与动效，浅色白版——白色底板、磨砂翻盖
   （`rgb(245 245 245 / 70%)` + `backdrop-filter: blur(6px)`）、描边 `#d4d4d4`、三张错位纸：封面纸露第一份资料（有封面显示封面，
@@ -176,6 +176,36 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
   写在 `components/topics/TopicFolderVisual.tsx` + `topic-folder-visual.css`，许可（MIT）见同目录 `RARE-UI-LICENSE.txt`；不改全局 token。
   「⋯」淡入与新卡 / 改状态后的一闪高亮在 `components/topics/topicHome.css`。
 - 旧分组横幅 `rounded-xl border-primary/14 bg-primary/8`，13px 字。地图视图容器 `rounded-xl border`，高 `calc(100vh - 180px)`、至少 540px。
+
+### 工作台首页（2026-10-06）
+
+视觉标准是原型 `.design/workbench-home/project/`（`Main` / `LinkTopic` / `Empty` 画板，不入库），色值照上面的映射换成语义 token。
+
+- 版式：顶部 28px 拖拽带；内容区最宽 1040 居中、`px-8`；标题行「工作台」20px / 700 + 12px 灰字副标题「N 件待办 · M 个主题在研究中」
+  （待办没就绪时只报主题数）。下面依次是审查提示条与两栏：左「待办」右「最近」，`flex-wrap` 按 3 : 2 分（最小 460 / 300），窄了上下堆叠，栏间距 32。
+- 审查提示条：沿用 `ReviewBanner`（有未审查改动的页面才出现），`border-warning/30 bg-warning/10`，可展开列出页面链接。
+  它自带 12px 下边距，有它时两栏往上收，间距与没有时一致。
+- 待办卡：`rounded-[14px] border bg-card`，阴影 `0 1px 2px rgba(0,0,0,.04)`。
+  - 顶部输入行高 44、左侧「+」，聚焦时整行 `bg-sidebar`；有字时右侧出 11px「回车」提示。空列表时占位改「比如：研究 AI 生物医药」，
+    下面两行说明文案（照 Empty 画板）。
+  - 未完成行最小高 44，`px-3.5`，行间 `border-border/50` 细线，悬停 `bg-black/[0.025]`。复选框 16px、`rounded-[5px]`、
+    1.5px `border-foreground/25` 描边，悬停描边变品牌色。文字 13px 单行省略。
+  - 已关联：行尾主题标签 chip（高 24、`rounded-full bg-muted`、11px 灰字，最宽 260）= `STATUS_DOT` 状态点 + 状态名 + 「·」+
+    主题名（`text-foreground`）+ chevron，悬停 `bg-sidebar-accent`；链接解析不到主题时换成灰色「主题已删除」，不可点。
+  - 未关联：悬停 / 行内键盘聚焦 / 无悬停能力设备上才出现「开始研究」**安静款**（`bg-primary/10 text-primary`，高 28、12px / 500，
+    每行都有一个，按 1.5 颜色预算不用实心）+ 28px「⋯」。已关联的行同样悬停出「⋯」。菜单开着时这组按钮常显。
+  - 「⋯」菜单宽 196（`TopicActionsMenu` 的 `MENU_ITEM`）：未关联 = 开始研究（新建主题）/ 关联到已有主题… / 删除（destructive）；
+    已关联 = 解除关联 / 删除。
+  - 底部「已完成 N」折叠按钮 12px 灰字带 chevron；已完成行高 40：实心灰勾（`bg-muted-foreground/70`，白勾，点了取消完成）+
+    删除线灰字 + 右侧 11px「随主题完成 · 10月2日」/「手动完成 · 9月30日」。
+  - 没选 wiki 目录：卡里给「先选择 wiki 目录」说明 + 安静款「选择 wiki 目录」；读失败：错误文案 + ghost「重试」，不给输入行。
+- 关联已有主题弹层：shadcn `Command`（与文档 `/` 菜单同一套），放在宽 440 的 Dialog 里；顶部 40 高搜索行，候选按 研究中 / 待研究 /
+  阶段完成 分组（11px 灰字组名），行高 32 = 6px 状态点 + 标题（命中段加粗）+ 选中时 11px「↵ 关联」，底部快捷键提示行。
+- 最近：灰托盘 `rounded-2xl bg-muted border-border/70 p-1.5` 套白卡 `rounded-lg bg-background p-1`；一行 = 28px 类型色块（`rounded-lg`）+
+  13px 标题 + 11px 灰字副标题，悬停 `bg-black/[0.035]`。色块颜色**不照原型**，统一取 app 的类型色：wiki 页取
+  `TYPE_META[type].tile`（主题 = warning，与类型色点同源；文档 = 品牌色淡底；概念 = article 紫；实体 = video 青；内容总结 / 摘录 = epub），
+  资料取格式色（`topicVisuals.formatTileClass`）。
+- toast：一律走 sonner（深色底），删除、关联、解除关联、开始研究、随主题自动打勾都带「撤销」。
 
 ### 资料列表
 

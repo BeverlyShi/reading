@@ -65,6 +65,34 @@
 
 主题支持 `interactiveModule` 原子块：`version: 1`、`title`、`format: html/react`（旧节点默认 html）、自包含 `html` 或 JSX/TSX `code`、JSON 对象 `state`、独立文字字典 `texts`（最多 64 KB，旧节点默认空对象）、`layout: block/left/right`、百分比 `width: 25–100`。属性随原生文档保存，未新增数据库表；schema 和属性值在 `topicDocument.ts` 校验。Markdown 投影只包含模块标题，源码与交互状态不进入正文索引。接入规范见 [主题交互容器](../实施-主题交互容器-20260908.md)。
 
+### 待办文件（2026-10-06，工作台首页）
+
+工作台首页的待办存在 wiki 根的 **`待办.md`**（不进索引：`wikiIndex.pageTypeOf` 只认六个目录，根目录 md 一律忽略），
+不新增 SQLite 表。解析 / 写回在 `services/todos/todoFile.ts`，内存态与写盘在 `stores/todoStore.ts`。
+
+```markdown
+- [ ] 研究 AI 生物医药
+- [ ] 搞清楚 KV cache 为什么能省算力 [[什么是KV cache]]
+- [x] 对比 minimax 和 h3 的 skill 设计 [[minimax h3skil分析]] ✅ 2026-10-02 #随主题
+- [x] 把上周的文档导出给同事 ✅ 2026-09-30
+```
+
+- 一行一条 Markdown 任务（`-` / `*` / `+` 均认），文件顺序 = 显示顺序，新加的插在第一条待办之前。
+- 行尾标记从后往前各剥一次、顺序不限：主题链接 `[[标题]]`（与 agent 规范、文档页头 `relations.parent` 同一写法；
+  标题会解析到另一个同名主题时才写不带 `.md` 的 rel）、完成日期 `✅ YYYY-MM-DD`（Obsidian Tasks 约定）、随主题完成标记 `#随主题`
+  （没有就是手动完成），剩下的是待办文字。一条最多关联一个主题，链接只认解析到主题页的；解析不到 = 主题已删除。
+- 宽容：认不出的行（空行、标题、段落、围栏里的、`- [-]` 之类别家状态、缩进子项）原样保留、位置不变；没动过的待办行按原文写回，
+  所以「解析再写回」逐字节不变，只有被改动的那一行按规范格式重排。BOM 与换行符跟随原文件。
+- 文件不存在 = 空列表，第一次添加时 `createFile`；读失败（文件在但读不出）是报错态，绝不当空列表写回。
+  每次写都先重读盘、在最新全文上改，外部编辑器同时改的别的行不丢。
+- 主题改名时 `renameTopic` 用同一个 `rewriteTopicLinksInText` 改写 `待办.md` 里的链接；删除主题不动待办。
+- **随主题自动完成**（`services/todos/autoComplete.ts` + App 级 `hooks/useTodoAutoComplete.ts`）：订阅全库索引，
+  某主题状态**从非「已回答」跳到「已回答」**（界面叫阶段完成）时，把关联它的未完成待办全部勾上、记当天日期与 `#随主题`，
+  toast 可撤销。只看跳变：首次拿到某根的索引只记基线（app 关着时外部改的不补）；手动取消勾选不会被再勾回去；
+  主题改回别的状态不撤销；但主题重开后**再次**阶段完成，会把那时未完成的关联待办再勾一次（又是一次跳变）。
+  主题改名在索引里是旧 rel 消失、新 rel 出现，新 rel 没有基线，不会误判。
+- localStorage：`wenji.recent:<wikiRoot>`（工作台首页「最近」，最多 20 条）、`wenji.todoDoneOpen`（「已完成」折叠开合）。
+
 ## 迁移
 
 `MIGRATIONS` 数组，**当前 v91**（v87 留给并行开发的画布媒体卡片分支，跳号无害——`migrate()` 按
