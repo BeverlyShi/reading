@@ -30,7 +30,8 @@ pnpm tsc --noEmit          # 类型检查
 | 一键脚本 | `scripts/dev-branch.sh` + package.json `dev:branch` | `pnpm dev:branch <分支名>`：建/复用 worktree → 软链主仓库 node_modules → 起 tauri dev |
 
 - **限制**：cargo 对 target 加锁，同一时刻只能编译一个 worktree（另一个排队等待）；别让两个分支的 app 同时在编译。
-- **回退**：删 `.cargo/config.toml` 与 `[profile.dev]` 段即恢复各目录独立编译。
+- **自愈**：`.cargo/config.toml` 缺失时，`pnpm sw` 与 `pnpm dev:branch` 启动前会自动补回（`scripts/ensure-cargo-cache.sh`，已存在则不动）。曾因该文件丢失导致 `_preview` 冷编译 555 个 crate。
+- **回退**：删 `.cargo/config.toml` 与 `[profile.dev]` 段即恢复各目录独立编译；但单删配置文件会在下次启动时被脚本补回，要真回退需同时去掉 `dev-view.sh` / `dev-branch.sh` 里对 `ensure-cargo-cache.sh` 的调用。
 - `.cargo/config.toml` 因含机器绝对路径不入库；他人克隆后无此文件，各自走默认独立编译，不受影响。
 
 ## 关键配置文件
