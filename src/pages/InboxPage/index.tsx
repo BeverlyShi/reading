@@ -57,12 +57,10 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   const manager = view === 'manager';
   const reading = view === 'item' && !!itemId;
 
-  // 标题行右边那段小灰字：全部报启用的源数、文件夹报它的源数、单个源报它所在的文件夹（未归类不报）
+  // 标题行右边那段小灰字：只有单个源报它所在的文件夹（未归类不报）。不报源数——界面不放计数。
   const scopeNote = selectedFeedId
     ? folders.find(folder => folder.id === selectedFeed?.folderId)?.name ?? null
-    : selectedFolderId
-      ? `文件夹 · ${feeds.filter(feed => feed.folderId === selectedFolderId).length} 个源`
-      : `${feeds.filter(feed => feed.enabled).length} 个源`;
+    : null;
 
   // 选中的源 / 文件夹被删了就退回「全部」，免得标题和列表对着一个不存在的范围。
   // 列表还没加载出来（空数组）时不算「没了」，别在开机那一下把记着的选择清掉。

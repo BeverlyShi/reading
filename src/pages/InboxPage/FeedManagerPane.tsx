@@ -11,7 +11,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Check, ChevronDown, MoreHorizontal, Plus, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { Breadcrumb } from '@/components/Breadcrumb';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -310,7 +309,6 @@ export function FeedManagerPane({ onOpenInbox }: {
     return map;
   }, [directory]);
   const followedFeeds = useMemo(() => new Map(feeds.map(f => [f.url, f])), [feeds]);
-  const enabledCount = feeds.filter(f => f.enabled).length;
   const searching = keyword.trim() !== '';
   const matched = useMemo(() => searchDirectory(directory.categories, keyword), [directory.categories, keyword]);
   const matchedFollowed = useMemo(
@@ -336,7 +334,6 @@ export function FeedManagerPane({ onOpenInbox }: {
     ? (searching ? matched.find(c => c.id === activeCategory.id)?.feeds ?? [] : activeCategory.feeds)
     : [];
   const allFollowed = directoryRows.length > 0 && directoryRows.every(f => followedFeeds.has(f.url));
-  const followedEnabled = followedRows.filter(f => f.enabled).length;
 
   const follow = async (list: DirectoryFeed[], quiet: boolean) => {
     const pending = list.filter(feed => !followedFeeds.has(feed.url));
@@ -381,11 +378,6 @@ export function FeedManagerPane({ onOpenInbox }: {
         <Breadcrumb
           className="flex-1"
           items={[{ label: '订阅', onClick: onOpenInbox }, { label: '发现' }]}
-          suffix={(
-            <Badge variant="secondary" className="ml-1 shrink-0 font-normal text-muted-foreground">
-              已订阅 {feeds.length} 个源 · {enabledCount} 个启用
-            </Badge>
-          )}
         />
         <Button size="sm" onClick={() => setAddOpen(true)}>添加来源</Button>
         <DropdownMenu>
@@ -397,12 +389,9 @@ export function FeedManagerPane({ onOpenInbox }: {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <p className="mt-1 mb-3 shrink-0 text-[13px] text-muted-foreground">
-        从精选目录里挑，或点「添加来源」粘贴网站地址，自动识别 RSS / Atom / JSON Feed；需要登录态的平台可走 rsshub:// 路由。
-      </p>
 
       {/* 标签行：第一个是全部已订阅，竖线后是目录的 7 个分类；搜索时没命中的整个灰掉不可点。 */}
-      <div className="mb-3 flex shrink-0 items-start gap-3">
+      <div className="mt-3 mb-3 flex shrink-0 items-start gap-3">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           <button
             type="button"
@@ -411,7 +400,7 @@ export function FeedManagerPane({ onOpenInbox }: {
             className={chipClass(activeId === FOLLOWED_ID && !followedDisabled)}
           >
             <Check className="size-3" />
-            已订阅 · {feeds.length}
+            已订阅
           </button>
           <span aria-hidden="true" className="mx-1 h-4 w-px bg-border" />
           {directory.categories.map(category => {
@@ -424,7 +413,7 @@ export function FeedManagerPane({ onOpenInbox }: {
                 onClick={() => setActiveId(category.id)}
                 className={chipClass(category.id === activeId && !disabled)}
               >
-                {category.title} · {category.feeds.filter(f => followedFeeds.has(f.url)).length}/{category.feeds.length}
+                {category.title}
               </button>
             );
           })}
@@ -446,14 +435,7 @@ export function FeedManagerPane({ onOpenInbox }: {
           {activeCategory ? (
             <>
               <div className="mb-2 flex items-center gap-3">
-                <div className="flex min-w-0 flex-1 items-baseline gap-2">
-                  <span className="shrink-0 text-sm font-medium">{activeCategory.title}</span>
-                  <span className="truncate text-xs text-muted-foreground">
-                    {searching
-                      ? `命中 ${directoryRows.length} 个源`
-                      : `已订阅 ${activeCategory.feeds.filter(f => followedFeeds.has(f.url)).length} / ${activeCategory.feeds.length}`}
-                  </span>
-                </div>
+                <span className="min-w-0 flex-1 truncate text-sm font-medium">{activeCategory.title}</span>
                 <Button
                   variant="outline"
                   size="sm"
@@ -489,12 +471,7 @@ export function FeedManagerPane({ onOpenInbox }: {
           ) : (
             <>
               <div className="mb-2 flex items-baseline gap-3">
-                <div className="flex shrink-0 items-baseline gap-2">
-                  <span className="text-sm font-medium">已订阅</span>
-                  <span className="text-xs text-muted-foreground">
-                    {searching ? `命中 ${followedRows.length} 个源` : `${followedRows.length} 个源 · ${followedEnabled} 个启用`}
-                  </span>
-                </div>
+                <span className="shrink-0 text-sm font-medium">已订阅</span>
                 <span className="min-w-0 flex-1 truncate text-right text-xs text-muted-foreground">
                   改「文件夹」左侧栏立刻跟着变；停用的源不再拉取，也不出现在侧栏。
                 </span>

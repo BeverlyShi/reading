@@ -115,24 +115,24 @@ afterEach(() => { vi.useRealTimers(); });
 describe('标题行', () => {
   const note = () => screen.getByRole('heading', { level: 1 }).nextElementSibling;
 
-  it('没有左栏；全部条目报启用的源数，刷新与全部标记已看都在', () => {
+  it('没有左栏；全部条目不报源数，刷新与全部标记已看都在', () => {
     state.feeds = [...state.feeds, { ...feed('c', '停掉的'), enabled: false }];
     renderPage();
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '添加来源' })).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('全部条目');
-    expect(note()).toHaveTextContent('2 个源');
+    expect(screen.queryByText(/个源/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /刷新/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '全部标记已看' })).toBeInTheDocument();
   });
 
-  it('选中文件夹：标题是文件夹名、小灰字报它的源数，列表是成员源的合并条目', () => {
+  it('选中文件夹：标题是文件夹名、不报源数，列表是成员源的合并条目', () => {
     state.folders = [{ id: 'f1', name: '博客', sortOrder: 0, createdAt: 0 }];
     state.feeds = [{ ...feed('a', '少数派'), folderId: 'f1' }, feed('b', '阮一峰')];
     state.selectedFolderId = 'f1';
     renderPage();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('博客');
-    expect(note()).toHaveTextContent('文件夹 · 1 个源');
+    expect(screen.queryByText(/个源/)).not.toBeInTheDocument();
     const ids = [...document.querySelectorAll<HTMLElement>('[data-feed-item]')].map(el => el.dataset.feedItem);
     expect(ids).toEqual(['today']);
   });

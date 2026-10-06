@@ -81,42 +81,41 @@ beforeEach(() => {
 });
 
 describe('标签行', () => {
-  it('默认选中第一个分类，没有「我的导入」；已订阅标签报全部源数', () => {
+  it('默认选中第一个分类，没有「我的导入」；标签和标题都不报数', () => {
     renderPane();
     expect(screen.queryByText(/我的导入/)).not.toBeInTheDocument();
-    expect(chip(/已订阅 · 2/)).toBeInTheDocument();
-    expect(isActive(chip(/科技 · 1\/2/))).toBe(true);
-    expect(isActive(chip(/已订阅 · 2/))).toBe(false);
-    expect(screen.getByText('已订阅 1 / 2')).toBeInTheDocument();
+    expect(chip(/^已订阅$/)).toBeInTheDocument();
+    expect(isActive(chip(/^科技$/))).toBe(true);
+    expect(isActive(chip(/^已订阅$/))).toBe(false);
+    expect(screen.queryByText(/\d+ ?\/ ?\d+|个源|个启用/)).not.toBeInTheDocument();
   });
 
   it('搜索时高亮跳到第一个有命中的标签，没命中的灰掉', () => {
     renderPane();
     const search = screen.getByRole('textbox', { name: '搜索订阅源' });
     fireEvent.change(search, { target: { value: '每日设计' } });
-    expect(isActive(chip(/设计 · 0\/1/))).toBe(true);
+    expect(isActive(chip(/^设计$/))).toBe(true);
     expect(chip(/科技/)).toBeDisabled();
-    expect(chip(/已订阅 · 2/)).toBeDisabled();
+    expect(chip(/^已订阅$/)).toBeDisabled();
 
     fireEvent.change(search, { target: { value: '阮一峰' } });
-    expect(isActive(chip(/已订阅 · 2/))).toBe(true);
-    expect(screen.getByText('命中 1 个源')).toBeInTheDocument();
+    expect(isActive(chip(/^已订阅$/))).toBe(true);
   });
 });
 
 describe('「已订阅」表格', () => {
   it('列出全部源：目录内的写分类名，自加的写「自行添加」', () => {
     renderPane();
-    fireEvent.click(chip(/已订阅 · 2/));
+    fireEvent.click(chip(/^已订阅$/));
     expect(screen.getByText('文件夹')).toBeInTheDocument();
-    expect(screen.getByText('2 个源 · 2 个启用')).toBeInTheDocument();
-    expect(screen.getByText('科技')).toBeInTheDocument();
+    // 标签行里也有一枚「科技」（分类标签不再带数字），所以按数量认：表格里那一行是第二处
+    expect(screen.getAllByText('科技')).toHaveLength(2);
     expect(screen.getByText('自行添加')).toBeInTheDocument();
   });
 
   it('改文件夹调 moveFeedToFolder，选「未归类」传 null', async () => {
     renderPane();
-    fireEvent.click(chip(/已订阅 · 2/));
+    fireEvent.click(chip(/^已订阅$/));
 
     const trigger = screen.getByRole('combobox', { name: '文件夹：少数派' });
     expect(trigger).toHaveTextContent('未归类');
