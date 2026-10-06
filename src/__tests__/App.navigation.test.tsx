@@ -128,15 +128,15 @@ vi.mock('@/pages/MaterialsPage', () => ({
     </div>
   ),
 }));
-// 订阅是独立 tab：三种视图都挂在这一屏里，左栏不随视图消失
+// 订阅是独立 tab：三种视图都挂在这一屏里，订阅页不随视图消失
 vi.mock('@/pages/InboxPage', () => ({
   InboxPage: ({ view, itemId, onOpenItem, onOpenManager, onOpenInbox }: {
     view?: string; itemId?: string;
     onOpenItem: (id: string) => void; onOpenManager: () => void; onOpenInbox: (feedId?: string | null) => void;
   }) => (
     <div>
-      <span>订阅源左栏</span>
-      {view === 'manager' ? '订阅源管理' : view === 'item' ? `条目正文 ${itemId}` : '订阅列表'}
+      <span>订阅页</span>
+      {view === 'manager' ? '发现页' : view === 'item' ? `条目正文 ${itemId}` : '订阅列表'}
       <button onClick={() => onOpenItem('item-1')}>打开条目</button>
       <button onClick={onOpenManager}>去发现</button>
       <button onClick={() => onOpenInbox(null)}>回订阅列表</button>
@@ -394,14 +394,14 @@ describe('左侧主导航', () => {
 });
 
 describe('订阅 tab', () => {
-  it('条目压栈打开，左栏还在，面包屑回订阅那一层', async () => {
+  it('条目压栈打开，订阅页还在，面包屑回订阅那一层', async () => {
     render(<App />);
     fireEvent.click(feeds());
     expect(await screen.findByText('订阅列表')).toBeInTheDocument();
     expect(feeds()).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByText('打开条目'));
     expect(screen.getByText(/条目正文 item-1/)).toBeInTheDocument();
-    expect(screen.getByText('订阅源左栏')).toBeInTheDocument();
+    expect(screen.getByText('订阅页')).toBeInTheDocument();
     // 读正文时侧栏亮的是这一条所属的源，父项让位
     expect(feeds()).not.toHaveAttribute('aria-current');
     expect(item('某个源')).toHaveAttribute('aria-current', 'page');
@@ -413,7 +413,7 @@ describe('订阅 tab', () => {
     render(<App />);
     fireEvent.click(feeds());
     fireEvent.click(await screen.findByText('去发现'));
-    expect(screen.getByText('订阅源管理')).toBeInTheDocument();
+    expect(screen.getByText('发现页')).toBeInTheDocument();
     expect(item('发现更多源')).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByText('回订阅列表'));
     expect(await screen.findByText('订阅列表')).toBeInTheDocument();
@@ -447,7 +447,7 @@ describe('侧栏订阅子树', () => {
     fireEvent.click(feeds());
     await screen.findByText('订阅列表');
     fireEvent.click(item('发现更多源'));
-    expect(await screen.findByText('订阅源管理')).toBeInTheDocument();
+    expect(await screen.findByText('发现页')).toBeInTheDocument();
     expect(item('发现更多源')).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByText('回订阅档'));
     expect(await screen.findByText('订阅列表')).toBeInTheDocument();
@@ -456,7 +456,7 @@ describe('侧栏订阅子树', () => {
     fireEvent.click(await screen.findByText('打开学习主题'));
     await screen.findByText(/学习主题详情/);
     fireEvent.click(item('发现更多源'));
-    expect(await screen.findByText('订阅源管理')).toBeInTheDocument();
+    expect(await screen.findByText('发现页')).toBeInTheDocument();
   });
 });
 

@@ -1,7 +1,7 @@
 /**
- * DeleteFeedDialog — 删源前的确认，管理页与左栏三点菜单共用同一份说辞。
+ * DeleteFeedDialog — 取消订阅前的确认，发现页「已订阅」表格的 ⋯ 菜单与分类卡片的「已订阅」按钮共用同一份说辞。
  *
- * 删源连它的条目一起走（repo 里级联），所以话得说在前面：已经收录进「全部资料」的那些不受影响。
+ * 取消订阅＝删源，连它的条目一起走（repo 里级联），所以话得说在前面：已经收录进「全部资料」的那些不受影响。
  */
 import { toast } from 'sonner';
 import {
@@ -22,21 +22,21 @@ export function DeleteFeedDialog({ feed, onClose }: {
     if (!feed) return;
     onClose();
     await deleteFeed(feed.id);
-    toast.success(`已删除《${feed.title}》`);
+    toast.success(`已取消订阅《${feed.title}》`);
   };
 
   return (
     <AlertDialog open={!!feed} onOpenChange={open => { if (!open) onClose(); }}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>删除《{feed?.title}》？</AlertDialogTitle>
+          <AlertDialogTitle>取消订阅《{feed?.title}》？</AlertDialogTitle>
           <AlertDialogDescription>
-            同时删除它的所有条目。已经收录进「全部资料」的那些不受影响。
+            会同时删除它的所有条目。已经收录进「全部资料」的那些不受影响。
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>取消</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={() => void confirm()}>删除</AlertDialogAction>
+          <AlertDialogAction variant="destructive" onClick={() => void confirm()}>取消订阅</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

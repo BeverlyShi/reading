@@ -7,10 +7,9 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  isDirectoryUrl, loadFeedDirectory, searchDirectory, splitFeedsByDirectory,
+  loadFeedDirectory, searchDirectory,
   type DirectoryCategory, type FeedDirectory,
 } from '@/services/feed/directory';
-import type { Feed } from '@/services/feed/types';
 
 const directory = loadFeedDirectory();
 const allFeeds = directory.categories.flatMap(c => c.feeds);
@@ -90,29 +89,5 @@ describe('searchDirectory', () => {
     const before = JSON.stringify(CATEGORIES);
     searchDirectory(CATEGORIES, 'openai');
     expect(JSON.stringify(CATEGORIES)).toBe(before);
-  });
-});
-
-function feed(url: string, title = url): Feed {
-  return {
-    id: url, title, url, siteUrl: null, iconDataUrl: null, intervalMin: 60, enabled: true,
-    etag: null, lastModified: null, lastFetchedAt: null, lastError: null, failCount: 0, folderId: null, createdAt: 0,
-  };
-}
-
-const DIRECTORY: FeedDirectory = { version: 1, updatedAt: '2026-09-10', categories: CATEGORIES };
-
-describe('isDirectoryUrl / splitFeedsByDirectory', () => {
-  it('目录里有的地址算目录源，没有的不算', () => {
-    expect(isDirectoryUrl('https://openai.com/news/rss.xml', DIRECTORY)).toBe(true);
-    expect(isDirectoryUrl('https://example.com/feed.xml', DIRECTORY)).toBe(false);
-  });
-
-  it('只把不在目录里的源算成「我的导入」，目录地址收成一份 Set', () => {
-    const feeds = [feed('https://openai.com/news/rss.xml'), feed('https://example.com/feed.xml', '自己加的')];
-    const { imported, directoryUrls } = splitFeedsByDirectory(feeds, DIRECTORY);
-    expect(imported.map(f => f.title)).toEqual(['自己加的']);
-    expect(directoryUrls.size).toBe(3);
-    expect(directoryUrls.has('https://simonwillison.net/atom/everything/')).toBe(true);
   });
 });
