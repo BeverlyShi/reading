@@ -1,18 +1,21 @@
 /**
- * InboxPage.test.tsx — 订阅页（批 5）：左栏、平铺列表与时间、「收录 ⌄」两条路径与撤销、已收录标签随归属变化。
+ * InboxPage.test.tsx — 订阅页：标题行（范围与小灰字、失效范围退回全部）、平铺列表与时间、「收录 ⌄」两条路径与撤销、
+ * 已收录标签随归属变化。筛选器已并进全局侧栏，本页没有左栏。
  *
- * 真渲染 InboxPage / InboxSidebar / InboxList / 收录控件；store、放进主题弹窗、添加来源弹窗、管理与正文两档打桩。
+ * 真渲染 InboxPage / InboxList / 收录控件；store、放进主题弹窗、发现与正文两档打桩。
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Feed, FeedItem } from '@/services/feed/types';
+import type { Feed, FeedFolder, FeedItem } from '@/services/feed/types';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { InboxPage } from '../index';
 
 const state = vi.hoisted(() => ({
   feeds: [] as Feed[],
+  folders: [] as FeedFolder[],
   items: [] as FeedItem[],
   selectedFeedId: null as string | null,
+  selectedFolderId: null as string | null,
   index: null as unknown as WikiIndex,
   saveWithOrigin: vi.fn(),
   unsave: vi.fn(async () => {}),
@@ -27,15 +30,24 @@ const state = vi.hoisted(() => ({
 vi.mock('sonner', () => ({ toast: state.toast }));
 vi.mock('@/stores/inboxStore', () => {
   const snapshot = () => ({
-    feeds: state.feeds, items: state.items, loading: false, selectedFeedId: state.selectedFeedId, selectedFolderId: null,
+    feeds: state.feeds, folders: state.folders, items: state.items, loading: false,
+    selectedFeedId: state.selectedFeedId, selectedFolderId: state.selectedFolderId,
     selectFeed: state.selectFeed, markAllSeen: state.markAllSeen, refreshNow: state.refreshNow,
     saveWithOrigin: state.saveWithOrigin, unsave: state.unsave,
     updateFeed: vi.fn(), markFeedSeen: vi.fn(), deleteFeed: vi.fn(),
   });
   return {
     useInboxStore: Object.assign((select: (s: unknown) => unknown) => select(snapshot()), { getState: snapshot }),
-    selectVisibleItems: ({ items, selectedFeedId }: { items: FeedItem[]; feeds: Feed[]; selectedFeedId: string | null; selectedFolderId: string | null }) =>
-      (selectedFeedId ? items.filter(i => i.feedId === selectedFeedId) : items),
+    selectVisibleItems: ({ items, feeds, selectedFeedId, selectedFolderId }: {
+      items: FeedItem[]; feeds: Feed[]; selectedFeedId: string | null; selectedFolderId: string | null;
+    }) => {
+      if (selectedFeedId) return items.filter(i => i.feedId === selectedFeedId);
+      if (selectedFolderId) {
+        const ids = new Set(feeds.filter(f => f.folderId === selectedFolderId).map(f => f.id));
+        return items.filter(i => ids.has(i.feedId));
+      }
+      return items;
+    },
     unseenFeedIds: (items: FeedItem[]) => new Set(items.filter(i => i.status === 'unseen').map(i => i.feedId)),
   };
 });
@@ -55,12 +67,9 @@ vi.mock('@/components/topics/AssignTopicsDialog', () => ({
   AssignTopicsDialog: ({ bookIds }: { bookIds: string[] | null }) =>
     (bookIds ? <div role="dialog" aria-label="放进主题">{bookIds.join(',')}</div> : null),
 }));
-vi.mock('../AddSourceDialog', () => ({
-  AddSourceDialog: ({ open }: { open: boolean }) => (open ? <div role="dialog" aria-label="添加来源弹窗" /> : null),
-}));
 vi.mock('../FeedManagerPane', () => ({
   INTERVALS: [{ value: '60', label: '1 小时' }],
-  FeedManagerPane: () => <div>订阅源管理</div>,
+  FeedManagerPane: () => <div>发现</div>,
 }));
 vi.mock('../FeedItemReaderPane', () => ({ FeedItemReaderPane: () => <div>条目正文</div> }));
 
@@ -90,6 +99,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   state.feeds = [feed('a', '少数派'), feed('b', '阮一峰')];
+  state.folders = [];
+  state.selectedFolderId = null;
   state.items = [
     item('old', 'b', at(0, 3, 8, 0)),
     item('today', 'a', at(8, 13, 9, 5), { status: 'unseen' }),
@@ -101,33 +112,71 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); });
 
-describe('左栏', () => {
-  it('标题行、「+」打开添加来源、全部条目计数、已关注小标题、未看红点', () => {
+describe('标题行', () => {
+  const note = () => screen.getByRole('heading', { level: 1 }).nextElementSibling;
+
+  it('没有左栏；全部条目报启用的源数，刷新与全部标记已看都在', () => {
+    state.feeds = [...state.feeds, { ...feed('c', '停掉的'), enabled: false }];
     renderPage();
-    const aside = screen.getByRole('complementary', { name: '订阅源' });
-    expect(within(aside).getByRole('heading', { name: '订阅' })).toBeInTheDocument();
-    expect(within(aside).getByRole('button', { name: /全部条目/ })).toHaveTextContent('全部条目3');
-    expect(within(aside).getByText('已关注')).toBeInTheDocument();
-    expect(within(aside).getByRole('img', { name: '少数派有未看内容' })).toBeInTheDocument();
-    expect(within(aside).queryByRole('img', { name: '阮一峰有未看内容' })).not.toBeInTheDocument();
-
-    expect(screen.queryByRole('dialog', { name: '添加来源弹窗' })).not.toBeInTheDocument();
-    fireEvent.click(within(aside).getByRole('button', { name: '添加来源' }));
-    expect(screen.getByRole('dialog', { name: '添加来源弹窗' })).toBeInTheDocument();
-  });
-
-  it('列表工具行不再放添加来源，标题跟着选中的源走', () => {
-    const { unmount } = renderPage();
-    const toolbarTitle = screen.getByRole('heading', { level: 1 });
-    expect(toolbarTitle).toHaveTextContent('全部条目');
-    expect(screen.getAllByRole('button', { name: '添加来源' })).toHaveLength(1);
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '添加来源' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('全部条目');
+    expect(note()).toHaveTextContent('2 个源');
     expect(screen.getByRole('button', { name: /刷新/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '全部标记已看' })).toBeInTheDocument();
+  });
+
+  it('选中文件夹：标题是文件夹名、小灰字报它的源数，列表是成员源的合并条目', () => {
+    state.folders = [{ id: 'f1', name: '博客', sortOrder: 0, createdAt: 0 }];
+    state.feeds = [{ ...feed('a', '少数派'), folderId: 'f1' }, feed('b', '阮一峰')];
+    state.selectedFolderId = 'f1';
+    renderPage();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('博客');
+    expect(note()).toHaveTextContent('文件夹 · 1 个源');
+    const ids = [...document.querySelectorAll<HTMLElement>('[data-feed-item]')].map(el => el.dataset.feedItem);
+    expect(ids).toEqual(['today']);
+  });
+
+  it('选中单个源：标题是源名，小灰字是它所在的文件夹，未归类不报', () => {
+    state.folders = [{ id: 'f1', name: '博客', sortOrder: 0, createdAt: 0 }];
+    state.feeds = [{ ...feed('a', '少数派'), folderId: 'f1' }, feed('b', '阮一峰')];
+    state.selectedFeedId = 'a';
+    const { unmount } = renderPage();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('少数派');
+    expect(note()).toHaveTextContent('博客');
     unmount();
 
     state.selectedFeedId = 'b';
     renderPage();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('阮一峰');
+    expect(screen.queryByText('博客')).not.toBeInTheDocument();
+  });
+
+  it('选中的源或文件夹已不存在就退回全部；列表还没加载时不动', () => {
+    state.selectedFeedId = 'gone';
+    const { unmount } = renderPage();
+    expect(state.selectFeed).toHaveBeenCalledWith(null);
+    unmount();
+
+    state.selectFeed.mockClear();
+    state.selectedFeedId = null;
+    state.selectedFolderId = 'gone';
+    state.folders = [{ id: 'f1', name: '博客', sortOrder: 0, createdAt: 0 }];
+    const second = renderPage();
+    expect(state.selectFeed).toHaveBeenCalledWith(null);
+    second.unmount();
+
+    state.selectFeed.mockClear();
+    state.folders = [];
+    state.feeds = [];
+    state.selectedFeedId = 'x';
+    renderPage();
+    expect(state.selectFeed).not.toHaveBeenCalled();
+  });
+
+  it('发现页容器放宽到 1000px', () => {
+    render(<InboxPage view="manager" {...handlers} />);
+    expect(screen.getByText('发现').parentElement).toHaveClass('max-w-[1000px]');
   });
 });
 
