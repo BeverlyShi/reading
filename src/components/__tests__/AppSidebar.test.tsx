@@ -1,5 +1,5 @@
 /**
- * AppSidebar.test.tsx — 左侧主导航：未归类计数与红点、固定主题（点击 / 取消 / 拖入 / 排序）、
+ * AppSidebar.test.tsx — 左侧主导航：「资料」红点、「主题」一节开合、固定主题（点击 / 取消 / 拖入 / 排序）、
  * 高亮规则、订阅红点与折叠态降级。
  *
  * wiki 两个 store、bookStore 与 inboxStore 全部 mock 成纯数据；固定主题用真 store
@@ -89,8 +89,9 @@ function renderSidebar({ activeTab = 'questions', open = true, unclassifiedActiv
   );
 }
 
-const topicsButton = () => screen.getByRole('button', { name: '主题' });
-const unclassifiedButton = () => screen.getByRole('button', { name: /^未归类/ });
+const topicsButton = () => screen.getByRole('button', { name: '工作台' });
+const unclassifiedButton = () => screen.getByRole('button', { name: /^资料/ });
+const pinSectionButton = () => screen.getByRole('button', { name: '主题' });
 const pinButton = (title: string) => screen.getByRole('button', { name: title });
 const pinRow = (title: string) => document.querySelector<HTMLElement>(`[data-pin="${rel(title)}"]`)!;
 const subList = () => screen.getByTestId('topic-sub-list');
@@ -114,45 +115,68 @@ beforeEach(() => {
   state.loading = false;
   state.error = null;
   setTopics([topic('甲', ['in-topic']), topic('乙'), topic('丙')]);
-  useTopicPinsStore.setState({ pins: { '/wiki': [] }, topicsOpen: true });
+  useTopicPinsStore.setState({ pins: { '/wiki': [] }, topicsOpen: true, pinnedOpen: true });
   vi.clearAllMocks();
 });
 
-describe('未归类', () => {
-  it('报不属于任何主题的资料数，有未读时计数左边亮红点', () => {
+describe('资料', () => {
+  it('子项叫「资料」、带图标、不报数，没有「已固定」小标题', () => {
     state.books = [book('in-topic', null), book('fresh', null), book('read', 500)];
     renderSidebar();
 
     const button = unclassifiedButton();
-    expect(within(button).getByText('2')).toBeInTheDocument();
-    const dot = within(button).getByRole('img', { name: '有未读资料' });
-    expect(dot).toHaveClass('bg-red-500');
-    expect(dot.compareDocumentPosition(within(button).getByText('2')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(button.querySelector('svg')).not.toBeNull();
+    expect(button).not.toHaveTextContent(/\d/);
+    expect(screen.queryByText('未归类')).not.toBeInTheDocument();
+    expect(screen.queryByText('已固定')).not.toBeInTheDocument();
+  });
+
+  it('有不属于任何主题的未读资料时亮红点', () => {
+    state.books = [book('in-topic', null), book('fresh', null), book('read', 500)];
+    renderSidebar();
+    expect(within(unclassifiedButton()).getByRole('img', { name: '有未读资料' })).toHaveClass('bg-red-500');
   });
 
   it('未读的资料都在主题里时不亮红点', () => {
     state.books = [book('in-topic', null), book('read', 500)];
     renderSidebar();
-
-    expect(within(unclassifiedButton()).getByText('1')).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: '有未读资料' })).not.toBeInTheDocument();
   });
 
-  it('书库还没成功加载过一次时不报数也不亮红点', () => {
+  it('书库还没成功加载过一次时不亮红点', () => {
     state.books = [book('fresh', null)];
     state.booksLoaded = false;
     renderSidebar();
-
-    expect(unclassifiedButton()).toHaveTextContent(/^未归类$/);
     expect(screen.queryByRole('img', { name: '有未读资料' })).not.toBeInTheDocument();
   });
+});
 
-  it('索引还没对上当前根时不报数', () => {
-    state.books = [book('fresh', null)];
-    state.indexedRoot = '/old';
+describe('「主题」一节', () => {
+  it('点整行收起 / 展开，展开时列出已固定主题，状态记下来，不跳页', () => {
+    useTopicPinsStore.setState({ pins: { '/wiki': [rel('甲'), rel('乙')] } });
     renderSidebar();
 
-    expect(unclassifiedButton()).toHaveTextContent(/^未归类$/);
+    expect(pinSectionButton()).toHaveAttribute('aria-expanded', 'true');
+    expect(within(screen.getByTestId('pinned-topic-list')).getByRole('button', { name: '甲' })).toBeInTheDocument();
+
+    fireEvent.click(pinSectionButton());
+    expect(pinSectionButton()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('pinned-topic-list')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-pin]')).toBeNull();
+    expect(localStorage.getItem('wenji.sidebar.pinnedOpen')).toBe('false');
+
+    fireEvent.click(pinSectionButton());
+    expect([...document.querySelectorAll('[data-pin]')].map(el => el.getAttribute('data-pin'))).toEqual([rel('甲'), rel('乙')]);
+    expect(handlers.openTopicsHome).not.toHaveBeenCalled();
+    expect(handlers.openTopic).not.toHaveBeenCalled();
+  });
+
+  it('收起时拖主题进来固定，会把这一节展开', () => {
+    useTopicPinsStore.setState({ pinnedOpen: false });
+    renderSidebar();
+    fireEvent.drop(subList(), { dataTransfer: { types: [TOPIC_DRAG_TYPE], getData: () => rel('乙') } });
+    expect(pinButton('乙')).toBeInTheDocument();
+    expect(localStorage.getItem('wenji.sidebar.pinnedOpen')).toBe('true');
   });
 });
 
@@ -171,7 +195,6 @@ describe('固定主题', () => {
   it('没有固定时显示空态提示', () => {
     renderSidebar();
     expect(screen.getByText('在主题的「⋯」里选「固定到侧栏」，或把主题卡拖到这里')).toBeInTheDocument();
-    expect(screen.getByText('已固定')).toBeInTheDocument();
   });
 
   it('× 取消固定：不打开主题，弹 toast', () => {
@@ -199,9 +222,9 @@ describe('固定主题', () => {
     expect(subList()).not.toHaveAttribute('data-drop-zone');
   });
 
-  it('拖到收起的「主题」父项上也固定，并把子列表展开', () => {
+  it('拖到收起的「工作台」父项上也固定，并把子列表展开', () => {
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '收起主题子列表' }));
+    fireEvent.click(screen.getByRole('button', { name: '收起工作台子列表' }));
     expect(screen.queryByTestId('topic-sub-list')).not.toBeInTheDocument();
 
     fireEvent.drop(topicsButton(), { dataTransfer: { types: [TOPIC_DRAG_TYPE], getData: () => rel('丙') } });
@@ -270,7 +293,7 @@ describe('高亮', () => {
     useTopicPinsStore.setState({ pins: { '/wiki': [rel('甲')] } });
   });
 
-  it('在未归类列表上亮「未归类」，父项不亮', () => {
+  it('在未归类列表上亮「资料」，父项不亮', () => {
     renderSidebar({ unclassifiedActive: true });
     expect(unclassifiedButton()).toHaveAttribute('aria-current', 'page');
     expect(topicsButton()).not.toHaveAttribute('aria-current');
@@ -283,6 +306,13 @@ describe('高亮', () => {
     expect(topicsButton()).not.toHaveAttribute('aria-current');
   });
 
+  it('「主题」一节收起时停在已固定主题上，亮「主题」这一行', () => {
+    useTopicPinsStore.setState({ pinnedOpen: false });
+    renderSidebar({ currentRel: rel('甲') });
+    expect(pinSectionButton()).toHaveAttribute('aria-current', 'page');
+    expect(topicsButton()).not.toHaveAttribute('aria-current');
+  });
+
   it('主题体系内的其他页面（含未固定的主题页）亮父项', () => {
     renderSidebar({ currentRel: rel('乙') });
     expect(topicsButton()).toHaveAttribute('aria-current', 'page');
@@ -292,7 +322,7 @@ describe('高亮', () => {
 
   it('子列表收起后改亮父项，收起状态记下来', () => {
     renderSidebar({ unclassifiedActive: true });
-    fireEvent.click(screen.getByRole('button', { name: '收起主题子列表' }));
+    fireEvent.click(screen.getByRole('button', { name: '收起工作台子列表' }));
     expect(topicsButton()).toHaveAttribute('aria-current', 'page');
     expect(localStorage.getItem('wenji.sidebar.topicsOpen')).toBe('false');
     expect(handlers.openTopicsHome).not.toHaveBeenCalled();
@@ -302,7 +332,7 @@ describe('高亮', () => {
     useTopicPinsStore.setState({ topicsOpen: false });
     renderSidebar();
     expect(screen.queryByTestId('topic-sub-list')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '展开主题子列表' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: '展开工作台子列表' })).toHaveAttribute('aria-expanded', 'false');
 
     act(() => useTopicPinsStore.getState().setTopicsOpen(true));
     expect(subList()).toBeInTheDocument();
@@ -337,11 +367,11 @@ describe('折叠态', () => {
     renderSidebar({ open: false, unclassifiedActive: true });
 
     expect(screen.queryByTestId('topic-sub-list')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '收起主题子列表' })).not.toBeInTheDocument();
-    expect(screen.getByRole('img', { name: '未归类里有未读资料' })).toHaveClass('absolute');
+    expect(screen.queryByRole('button', { name: '收起工作台子列表' })).not.toBeInTheDocument();
+    expect(screen.getByRole('img', { name: '资料里有未读' })).toHaveClass('absolute');
     expect(screen.getByRole('img', { name: '订阅有新条目' })).toHaveClass('absolute');
     expect(screen.queryByRole('img', { name: '有新条目' })).not.toBeInTheDocument();
-    // 子项看不见，停在未归类上改亮父项
+    // 子项看不见，停在资料上改亮父项
     expect(topicsButton()).toHaveAttribute('aria-current', 'page');
   });
 
@@ -353,7 +383,7 @@ describe('折叠态', () => {
 });
 
 describe('点击', () => {
-  it('主题回首页、未归类进列表、订阅切 tab、设置开弹窗', () => {
+  it('工作台回首页、资料进列表、订阅切 tab、设置开弹窗', () => {
     renderSidebar();
 
     fireEvent.click(topicsButton());

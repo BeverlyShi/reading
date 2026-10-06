@@ -21,7 +21,6 @@ function renderCard(materials: Book[], outputCount = 0) {
       materials={materials}
       outputCount={outputCount}
       pinned={false}
-      edited={null}
       onOpen={onOpen}
       onTogglePin={vi.fn()}
       onSetStatus={vi.fn()}

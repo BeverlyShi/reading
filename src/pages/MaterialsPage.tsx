@@ -1,7 +1,7 @@
 /**
  * MaterialsPage — 资料列表：未归类 / 全部资料（主题书架合并 · 批 3，照原型 materials.js 的 `P.views.materials`）。
  *
- * 工具行：面包屑「主题 › 资料」、「未归类 | 全部」分段（replace 不压栈）、搜索、格式 / 主题筛选（只在全部）、
+ * 工具行：面包屑「工作台 › 资料」、「未归类 | 全部」分段（replace 不压栈）、搜索、格式 / 主题筛选（只在全部）、
  * 加入时间排序、导入。行 = 勾选框 + 类型色块 + 标题（未读蓝点）与「来源 · 格式」+「所在主题」（只在全部）
  * + 日期 + 悬停动作（阅读 / 放进主题 / ⋯）。勾选后底部浮条批量放进主题或新建主题并放入。
  *
@@ -154,7 +154,7 @@ export function MaterialsPage({
     <div className="relative flex h-full min-h-0 flex-col bg-background">
       <div data-tauri-drag-region className="flex min-h-[60px] shrink-0 items-center gap-2 px-6 pt-4 pb-3">
         <nav aria-label="资料导航" className="flex min-w-0 items-center gap-0.5 text-[13px] text-muted-foreground">
-          <button type="button" onClick={onOpenTopicsHome} className={CRUMB}>主题</button>
+          <button type="button" onClick={onOpenTopicsHome} className={CRUMB}>工作台</button>
           <ChevronRight aria-hidden="true" className="size-3 shrink-0" />
           <span aria-current="page" className="px-1.5 py-[3px] font-semibold text-foreground">资料</span>
         </nav>

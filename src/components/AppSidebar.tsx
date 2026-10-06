@@ -1,15 +1,16 @@
 /**
  * AppSidebar — 左侧常驻主导航。
  *
- * 一级项两个：主题、订阅（设置在底部）。「主题」下挂一层子列表：常驻的「未归类」，
- * 加上用户手动固定的主题（见 topicPinsStore）。视觉与交互照已验收的原型
+ * 一级项两个：工作台、订阅（设置在底部）。「工作台」下挂两节：「资料」（未归类资料列表的入口）
+ * 和「主题」（再下一级是用户手动固定的主题，见 topicPinsStore）。视觉与交互照已验收的原型
  * （.design/topic-merge-demo 的 sidebar.js + base.css 的 .sb-*）。
  *
- * 子项与父项的分工：点父项回主题首页，右边的箭头只管收起展开；子项是「跳到那一层」
- * （App 里先回首页再压栈，返回回首页）。高亮：停在未归类列表或某个已固定主题上时亮对应子项，
- * 主题体系内其余页面亮父项；子列表收起或整条侧栏折成窄栏时子项看不见，也改亮父项。
+ * 子项与父项的分工：点父项回工作台首页，右边的箭头只管收起展开；「资料」和已固定主题是「跳到那一层」
+ * （App 里先回首页再压栈，返回回首页）；「主题」这一行本身不跳页，整行只管收起展开。
+ * 高亮：停在未归类列表上亮「资料」，停在某个已固定主题上亮那一行（「主题」一节收起时改亮「主题」），
+ * 工作台体系内其余页面亮父项；父项收起或整条侧栏折成窄栏时子项看不见，也改亮父项。
  *
- * 固定主题可以拖着换顺序；首页的主题卡按 TOPIC_DRAG_TYPE 拖进「主题」这一块（父项或子列表）即固定。
+ * 固定主题可以拖着换顺序；首页的主题卡按 TOPIC_DRAG_TYPE 拖进「工作台」这一块（父项或子列表）即固定。
  *
  * 顶上先空出一条 38px 的拖拽带给 macOS overlay 标题栏的红绿灯：灯在 x≈12–66，
  * 所以折叠态的窄栏也得比 shadcn 默认的 3rem 宽（见 App.tsx 里覆盖的 --sidebar-width-icon）。
@@ -19,7 +20,7 @@
  * 两种形态同时挂在 DOM 里读屏会念两遍。
  */
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
-import { BookOpen, ChevronLeft, ChevronRight, Hash, Rss, Settings, X } from 'lucide-react';
+import { BookOpen, ChevronLeft, ChevronRight, Hash, LayoutDashboard, Library, Rss, Settings, X } from 'lucide-react';
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar,
@@ -61,7 +62,7 @@ export function AppSidebar({
 }: {
   /** 当前属于哪个一级项（阅读器按栈里最近的 tab 算） */
   activeTab: TabKey;
-  /** 停在未归类列表上 */
+  /** 停在未归类列表上（侧栏里叫「资料」） */
   unclassifiedActive?: boolean;
   /** 停在某个 wiki 页上时它的 rel；是已固定主题就亮那一行 */
   currentRel?: string | null;
@@ -85,6 +86,8 @@ export function AppSidebar({
   // 子列表开合在 store 里（见 topicPinsStore）：从首页卡片菜单等别处固定主题也要能把它展开
   const topicsOpen = useTopicPinsStore(s => s.topicsOpen);
   const setTopicsOpen = useTopicPinsStore(s => s.setTopicsOpen);
+  const pinnedOpen = useTopicPinsStore(s => s.pinnedOpen);
+  const setPinnedOpen = useTopicPinsStore(s => s.setPinnedOpen);
 
   // 固定主题的种子：该根的索引第一次建好时种一次（store 里没有记录才真的种）
   const questionPages = index.byType.question;
@@ -108,6 +111,8 @@ export function AppSidebar({
   const subsShown = !collapsed && topicsOpen;
   const pinOn = currentRel !== null && pinned.includes(currentRel);
   const topicsOn = activeTab === 'questions' && (!subsShown || !(unclassifiedActive || pinOn));
+  // 「主题」一节收起时，停在已固定主题上就亮这一行
+  const pinSectionOn = activeTab === 'questions' && subsShown && !pinnedOpen && pinOn;
   const feedsOn = activeTab === 'feeds';
 
   // ── 拖拽：侧栏里拖动排序；外面拖进来的主题 = 固定 ──
@@ -163,7 +168,7 @@ export function AppSidebar({
     const at = hit && rest.includes(hit.rel)
       ? rest.indexOf(hit.rel) + (hit.after ? 1 : 0)
       : before.includes(rel) ? before.indexOf(rel) : undefined;
-    // pinTopic 顺带把子列表展开（收起的父项上落下来也看得见）
+    // pinTopic 顺带把子列表和「主题」一节都展开（收起的父项上落下来也看得见）
     pinTopic(root, rel, page.title, at);
     endDrag();
   };
@@ -194,21 +199,21 @@ export function AppSidebar({
             <SidebarMenuItem {...zoneProps}>
               <div className="group/topics relative">
                 <SidebarMenuButton
-                  tooltip="主题"
+                  tooltip="工作台"
                   isActive={topicsOn}
                   aria-current={topicsOn ? 'page' : undefined}
                   aria-controls="app-page-panel"
                   onClick={onOpenTopicsHome}
                   className={cn('group-hover/topics:bg-sidebar-accent', !collapsed && 'pr-8')}
                 >
-                  <Hash />
-                  <span className="flex-1 truncate">主题</span>
+                  <LayoutDashboard />
+                  <span className="flex-1 truncate">工作台</span>
                 </SidebarMenuButton>
                 {!collapsed && (
                   <button
                     type="button"
                     aria-expanded={topicsOpen}
-                    aria-label={topicsOpen ? '收起主题子列表' : '展开主题子列表'}
+                    aria-label={topicsOpen ? '收起工作台子列表' : '展开工作台子列表'}
                     onClick={event => { event.stopPropagation(); setTopicsOpen(!topicsOpen); }}
                     className="absolute top-[7px] right-2 flex size-[18px] items-center justify-center rounded-sm text-muted-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
                   >
@@ -216,7 +221,7 @@ export function AppSidebar({
                   </button>
                 )}
                 {collapsed && unclassifiedUnread && (
-                  <span role="img" aria-label="未归类里有未读资料" className={cn(RED_DOT, PIP)} />
+                  <span role="img" aria-label="资料里有未读" className={cn(RED_DOT, PIP)} />
                 )}
               </div>
 
@@ -236,71 +241,86 @@ export function AppSidebar({
                     onClick={onOpenUnclassified}
                     className={cn(SUB_ITEM, unclassifiedActive && SUB_ITEM_ON)}
                   >
-                    <span className="min-w-0 flex-1 truncate">未归类</span>
+                    <Library aria-hidden="true" className="size-3.5 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">资料</span>
                     {unclassifiedUnread && <span role="img" aria-label="有未读资料" className={RED_DOT} />}
-                    {unclassified && (
-                      <span className="text-[11px] font-normal tabular-nums text-muted-foreground">{unclassified.length}</span>
-                    )}
                   </button>
 
-                  <div className="px-2 pt-2 pb-0.5 text-[11px] text-muted-foreground">已固定</div>
+                  <button
+                    type="button"
+                    aria-expanded={pinnedOpen}
+                    aria-current={pinSectionOn ? 'page' : undefined}
+                    onClick={() => setPinnedOpen(!pinnedOpen)}
+                    className={cn(SUB_ITEM, pinSectionOn && SUB_ITEM_ON)}
+                  >
+                    <Hash aria-hidden="true" className="size-3.5 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">主题</span>
+                    <ChevronRight
+                      aria-hidden="true"
+                      className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-150', pinnedOpen && 'rotate-90')}
+                    />
+                  </button>
 
-                  {pinned.map(rel => {
-                    const title = index.byRel.get(rel)?.title ?? rel;
-                    const on = currentRel === rel;
-                    const hint = dropHint && dropHint !== 'zone' && dropHint.rel === rel ? dropHint : null;
-                    return (
-                      <div
-                        key={rel}
-                        data-pin={rel}
-                        draggable
-                        title={`${title}（拖动排序）`}
-                        onDragStart={event => {
-                          draggingRel.current = rel;
-                          setDragging(rel);
-                          try {
-                            event.dataTransfer.effectAllowed = 'move';
-                            event.dataTransfer.setData(TOPIC_DRAG_TYPE, rel);
-                          } catch {
-                            // 部分环境不给写 dataTransfer，内部排序靠 draggingRel 也能走通
-                          }
-                        }}
-                        onDragEnd={endDrag}
-                        onClick={() => onOpenTopic(rel)}
-                        className={cn(
-                          SUB_ITEM, 'group/pin cursor-pointer select-none pr-2 pl-0',
-                          on && SUB_ITEM_ON,
-                          dragging === rel && 'opacity-40',
-                          hint && (hint.after ? 'shadow-[inset_0_-2px_0_var(--primary)]' : 'shadow-[inset_0_2px_0_var(--primary)]'),
-                        )}
-                      >
-                        <button
-                          type="button"
-                          aria-current={on ? 'page' : undefined}
-                          aria-controls="app-page-panel"
-                          className="h-full min-w-0 flex-1 truncate pl-2 text-left outline-hidden"
-                        >
-                          {title}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`取消固定「${title}」`}
-                          title="取消固定"
-                          onClick={event => {
-                            event.stopPropagation();
-                            if (root) unpinTopic(root, rel);
-                          }}
-                          className="hidden size-[18px] shrink-0 items-center justify-center rounded-sm text-muted-foreground group-focus-within/pin:flex group-hover/pin:flex hover:bg-foreground/8 hover:text-foreground"
-                        >
-                          <X className="size-3" />
-                        </button>
-                      </div>
-                    );
-                  })}
+                  {pinnedOpen && (
+                    <div data-testid="pinned-topic-list" className="ml-[15px] flex flex-col gap-px border-l border-sidebar-border pl-[9px]">
+                      {pinned.map(rel => {
+                        const title = index.byRel.get(rel)?.title ?? rel;
+                        const on = currentRel === rel;
+                        const hint = dropHint && dropHint !== 'zone' && dropHint.rel === rel ? dropHint : null;
+                        return (
+                          <div
+                            key={rel}
+                            data-pin={rel}
+                            draggable
+                            title={`${title}（拖动排序）`}
+                            onDragStart={event => {
+                              draggingRel.current = rel;
+                              setDragging(rel);
+                              try {
+                                event.dataTransfer.effectAllowed = 'move';
+                                event.dataTransfer.setData(TOPIC_DRAG_TYPE, rel);
+                              } catch {
+                                // 部分环境不给写 dataTransfer，内部排序靠 draggingRel 也能走通
+                              }
+                            }}
+                            onDragEnd={endDrag}
+                            onClick={() => onOpenTopic(rel)}
+                            className={cn(
+                              SUB_ITEM, 'group/pin cursor-pointer select-none pr-2 pl-0',
+                              on && SUB_ITEM_ON,
+                              dragging === rel && 'opacity-40',
+                              hint && (hint.after ? 'shadow-[inset_0_-2px_0_var(--primary)]' : 'shadow-[inset_0_2px_0_var(--primary)]'),
+                            )}
+                          >
+                            <button
+                              type="button"
+                              aria-current={on ? 'page' : undefined}
+                              aria-controls="app-page-panel"
+                              className="h-full min-w-0 flex-1 truncate pl-2 text-left outline-hidden"
+                            >
+                              {title}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`取消固定「${title}」`}
+                              title="取消固定"
+                              onClick={event => {
+                                event.stopPropagation();
+                                if (root) unpinTopic(root, rel);
+                              }}
+                              className="hidden size-[18px] shrink-0 items-center justify-center rounded-sm text-muted-foreground group-focus-within/pin:flex group-hover/pin:flex hover:bg-foreground/8 hover:text-foreground"
+                            >
+                              <X className="size-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
 
-                  {pinned.length === 0 && indexReady && (
-                    <div className="px-2 pt-0.5 pb-1.5 text-[11px] leading-normal text-muted-foreground">
-                      在主题的「⋯」里选「固定到侧栏」，或把主题卡拖到这里
+                      {pinned.length === 0 && indexReady && (
+                        <div className="px-2 pt-0.5 pb-1.5 text-[11px] leading-normal text-muted-foreground">
+                          在主题的「⋯」里选「固定到侧栏」，或把主题卡拖到这里
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

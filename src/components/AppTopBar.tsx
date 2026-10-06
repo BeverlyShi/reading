@@ -7,7 +7,7 @@
  * 左边面包屑由导航状态（scene + bookId + from）直接算；右边动作区是一块空槽，
  * 由当前页面 portal 进来（EPUB 注入目录，阅读页注入所在主题 / 放进主题 / 「···」，见 appTopBarStore）。
  *
- * 阅读时的形状与退役前的资料页一致：「主题 › 全部资料 / 未归类 › 标题」。第二段跟着导航状态里的
+ * 阅读时的形状与退役前的资料页一致：「工作台 › 全部资料 / 未归类 › 标题」。第二段跟着导航状态里的
  * from 走：从某个主题页进来就写那个主题的名字（点它回那一页），从资料列表进来写那一档；
  * 没记（从别处横跳进来的）就按这本书归没归主题兜底。
  */
@@ -40,7 +40,7 @@ export function AppTopBar({
   from?: ReaderFrom;
   /** 返回钮：阅读弹栈回来时那一屏；资料列表由调用方决定是否提供 */
   onBack?: () => void;
-  /** 面包屑「主题」：回主题首页 */
+  /** 面包屑「工作台」：回工作台首页 */
   onOpenTopicsHome: () => void;
   /** 面包屑「全部资料 / 未归类」：跳到那一层 */
   onOpenMaterials: (filter: MaterialsFilter) => void;
@@ -73,7 +73,7 @@ export function AppTopBar({
           };
         })();
       return [
-        { label: '主题', onClick: onOpenTopicsHome },
+        { label: '工作台', onClick: onOpenTopicsHome },
         middle,
         { label: book?.title ?? '阅读' },
       ];

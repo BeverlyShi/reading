@@ -123,7 +123,7 @@ describe('分段', () => {
     expect(state.handlers.onChangeFilter).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('tab', { name: /^全部/ }));
     expect(state.handlers.onChangeFilter).toHaveBeenCalledWith('all');
-    fireEvent.click(within(screen.getByRole('navigation', { name: '资料导航' })).getByRole('button', { name: '主题' }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: '资料导航' })).getByRole('button', { name: '工作台' }));
     expect(state.handlers.onOpenTopicsHome).toHaveBeenCalledOnce();
   });
 

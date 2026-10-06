@@ -1,5 +1,5 @@
 /**
- * topicPinsStore — 侧栏「主题」下用户手动固定的主题（按 wiki 根分开记）。
+ * topicPinsStore — 侧栏「工作台 › 主题」下用户手动固定的主题（按 wiki 根分开记）。
  *
  * 固定与状态无关：任何状态都能固定，改成阶段完成也不自动取消。顺序就是侧栏里的显示顺序。
  * 单机偏好，落 localStorage `wenji.topicPins` = `{ [wikiRoot]: rel[] }`（settings 表没有通用 kv，
@@ -17,8 +17,11 @@ import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 
 export const TOPIC_PINS_KEY = 'wenji.topicPins';
 
-/** 侧栏「主题」子列表收起/展开，同侧栏开合一样是单机偏好，丢了退回展开 */
+/** 侧栏「工作台」子列表收起/展开，同侧栏开合一样是单机偏好，丢了退回展开 */
 export const TOPICS_OPEN_KEY = 'wenji.sidebar.topicsOpen';
+
+/** 「工作台」下「主题」一节（已固定主题列表）收起/展开，口径同上 */
+export const PINNED_OPEN_KEY = 'wenji.sidebar.pinnedOpen';
 
 /** 首次种子最多固定几个 */
 const SEED_LIMIT = 3;
@@ -41,12 +44,28 @@ export function readTopicPins(): TopicPins {
   }
 }
 
-export function readTopicsOpen(): boolean {
+function readOpen(key: string): boolean {
   try {
-    return localStorage.getItem(TOPICS_OPEN_KEY) !== 'false';
+    return localStorage.getItem(key) !== 'false';
   } catch {
     return true;
   }
+}
+
+function writeOpen(key: string, open: boolean) {
+  try {
+    localStorage.setItem(key, String(open));
+  } catch {
+    // 写不进去就只记这一程
+  }
+}
+
+export function readTopicsOpen(): boolean {
+  return readOpen(TOPICS_OPEN_KEY);
+}
+
+export function readPinnedOpen(): boolean {
+  return readOpen(PINNED_OPEN_KEY);
 }
 
 function writeTopicPins(pins: TopicPins) {
@@ -59,9 +78,12 @@ function writeTopicPins(pins: TopicPins) {
 
 interface TopicPinsStore {
   pins: TopicPins;
-  /** 侧栏「主题」子列表是否展开。放在这儿而不是侧栏组件里：从任何入口固定主题都要把它展开 */
+  /** 侧栏「工作台」子列表是否展开。放在这儿而不是侧栏组件里：从任何入口固定主题都要把它展开 */
   topicsOpen: boolean;
   setTopicsOpen: (open: boolean) => void;
+  /** 「工作台」下「主题」一节是否展开，理由同上 */
+  pinnedOpen: boolean;
+  setPinnedOpen: (open: boolean) => void;
   /** 固定到末尾；已固定的原地不动 */
   pin: (root: string, rel: string) => void;
   unpin: (root: string, rel: string) => void;
@@ -94,12 +116,15 @@ export const useTopicPinsStore = create<TopicPinsStore>((set, get) => {
     topicsOpen: readTopicsOpen(),
 
     setTopicsOpen: open => {
-      try {
-        localStorage.setItem(TOPICS_OPEN_KEY, String(open));
-      } catch {
-        // 写不进去就只记这一程
-      }
+      writeOpen(TOPICS_OPEN_KEY, open);
       set({ topicsOpen: open });
+    },
+
+    pinnedOpen: readPinnedOpen(),
+
+    setPinnedOpen: open => {
+      writeOpen(PINNED_OPEN_KEY, open);
+      set({ pinnedOpen: open });
     },
 
     pin: (root, rel) => update(root, rels => (rels.includes(rel) ? rels : [...rels, rel])),
@@ -148,11 +173,12 @@ function shortTitle(title: string): string {
 
 /**
  * 固定（可指定落点），带「撤销」toast。已固定的只调整位置，不弹 toast。
- * 所有固定入口（主题卡菜单、主题页图钉、拖进侧栏）都走这里，顺带把侧栏子列表展开，让人看见它落在哪。
+ * 所有固定入口（主题卡菜单、主题页图钉、拖进侧栏）都走这里，顺带把「工作台」和其下「主题」一节都展开，让人看见它落在哪。
  */
 export function pinTopic(root: string, rel: string, title: string, toIndex?: number) {
   const store = useTopicPinsStore.getState();
   if (!store.topicsOpen) store.setTopicsOpen(true);
+  if (!store.pinnedOpen) store.setPinnedOpen(true);
   const before = store.pins[root] ?? [];
   const already = before.includes(rel);
   if (!already) store.pin(root, rel);
