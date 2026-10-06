@@ -148,7 +148,10 @@ export interface McpFeedUpdateCount {
   feedId: string;
   /** 还没看的条数 */
   unseen: number;
-  /** 今天到达的条数（按 fetched_at 比，同 app 里红点的口径） */
+  /**
+   * 今天的条数：按「发布时间，没有就用到达时间」落在今天自然日里算，全部状态都数——
+   * 与 check_feeds(period=today) 的清单同一口径，概览说「今天 N 条」按 today 查出来就是 N 条
+   */
   today: number;
 }
 
@@ -238,8 +241,13 @@ export interface McpDiscoveredFeed {
   feedUrl: string;
 }
 
-/** 关系地图里一条关系的六种种类（同前端 RelationKind 加上「页面挂原文」的 book） */
-export type McpRelationKind = 'parent' | 'related' | 'depends' | 'conflict' | 'link' | 'book';
+/**
+ * 关系地图里一条关系的七种种类：前端 RelationKind 加上「页面挂原文」的 book，再加「主题收录资料」
+ * 的 material（主题 → 原文）。material 前端的图里没有——那边把它记成 book / link，
+ * 工具取图时改记（getRelationMap 的 withMaterialEdges）。
+ */
+export type McpRelationKind =
+  | 'parent' | 'related' | 'depends' | 'conflict' | 'link' | 'book' | 'material';
 
 /**
  * 关系地图的一个节点。**id 带着身份**：页面是 `page:<rel>`、原文是 `book:<id>`——
@@ -328,8 +336,8 @@ export interface McpToolDeps {
   listFeeds: () => Promise<McpFeed[]>;
   /** 条目流，按「发布时间，没有就用到达时间」倒序；筛选条件见 McpFeedItemQuery */
   listFeedItems: (query: McpFeedItemQuery) => Promise<McpFeedItem[]>;
-  /** 每个源的未看数与今天新到数；todayStart 由工具按本机时区算好传进来 */
-  countFeedUpdates: (todayStart: number) => Promise<McpFeedUpdateCount[]>;
+  /** 每个源的未看数与今天的条数；今天的上下界（含）由工具按本机时区算好传进来 */
+  countFeedUpdates: (todayStart: number, todayEnd: number) => Promise<McpFeedUpdateCount[]>;
   /** 按 id 前缀找条目（短 ID 解析：唯一才算命中，多条把候选还给模型），不限状态 */
   findFeedItemsByIdPrefix: (prefix: string) => Promise<McpFeedItem[]>;
   /** 一个源下的条目数与其中已收录的份数（取关前要说清删几条、保留几份资料） */

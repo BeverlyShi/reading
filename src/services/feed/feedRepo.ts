@@ -353,18 +353,23 @@ export async function findItemsByIdPrefix(prefix: string): Promise<FeedItem[]> {
   return rows.map(toFeedItem);
 }
 
-/** 每个源的未看数与今天新到数（MCP 的更新概览）：一条聚合扫完，不把条目流拉回内存数。 */
+/**
+ * 每个源的未看数与今天的条数（MCP 的更新概览）：一条聚合扫完，不把条目流拉回内存数。
+ * 「今天」按发布时间（没有就用到达时间）落在 [todayStart, todayEnd] 里算，与
+ * buildSearchItemsQuery 的 since / until 同一口径——概览的数按 period=today 查出来对得上。
+ */
 export async function countUpdatesByFeed(
   todayStart: number,
+  todayEnd: number,
 ): Promise<Array<{ feedId: string; unseen: number; today: number }>> {
   if (!isTauri()) return [];
   const db = await getDb();
   const rows = await db.select<Array<{ feed_id: string; unseen: number; today: number }>>(
     `SELECT feed_id,
             SUM(CASE WHEN status = 'unseen' THEN 1 ELSE 0 END) AS unseen,
-            SUM(CASE WHEN fetched_at >= ? THEN 1 ELSE 0 END) AS today
+            SUM(CASE WHEN COALESCE(published_at, fetched_at) BETWEEN ? AND ? THEN 1 ELSE 0 END) AS today
      FROM feed_items GROUP BY feed_id`,
-    [todayStart],
+    [todayStart, todayEnd],
   );
   return rows.map(row => ({ feedId: row.feed_id, unseen: row.unseen, today: row.today }));
 }

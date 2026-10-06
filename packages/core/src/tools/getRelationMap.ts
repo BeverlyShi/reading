@@ -4,12 +4,13 @@
  * 两档一件，靠传不传 center 区分：不传 = 整库概览（数一数、找孤立页、找枢纽、列冲突），
  * 传了 = 以它为中心的 N 跳邻域子图。**只看不改**——改关系是 edit_page 的 set_meta。
  *
- * 建图不在这里：节点（页面 + 原文）与六种边（父子 / 相关 / 依赖 / 冲突 / 正文链接 / 页面挂原文）
- * 由前端的 relationMap.ts 算好，经 deps.getRelationMap 交过来一张窄图。那是 **app 独有的能力**
+ * 建图不在这里：节点（页面 + 原文）与边（父子 / 相关 / 依赖 / 冲突 / 正文链接 / 页面挂原文）
+ * 由前端的 relationMap.ts 算好，经 deps.getRelationMap 交过来一张窄图。前端那张图把主题收录
+ * 资料也记成「页面挂原文」或正文链接，取进来时改记成第七种「主题收录资料」（见 withMaterialEdges）。那是 **app 独有的能力**
  * （页面关系存在 wiki 文件里），缺席 = app 没开：整件直接拒绝并让用户打开 app，不做降级——
  * 没有页面就没有关系可言，半张图比没有更误导。
  *
- * 边的方向在 relations 里（合并边同时可能带好几条），出参一律翻成人话：措辞与 app 里
+ * 边的方向在 relations 里（合并边同时可能带好几条），出参一律翻成人话：前六种的措辞与 app 里
  * describeMapEdge 的六句一致，同一条关系在两处读到的说法是同一句。
  *
  * 纯函数，取数一律走 deps。
@@ -44,7 +45,7 @@ export const RELATION_MAP_APP_REQUIRED =
   '关系地图需要 Reading app 在运行（页面之间的关系存在 wiki 文件里，读它要走 app 内的 wiki 服务）。'
   + '请用户打开 Reading 后重试；资料库那一侧的信息用 browse_topics 照常查得到。';
 
-/** 六种边 → 对外说法（同 app 里图例那套词） */
+/** 七种边 → 对外说法（前六种同 app 里图例那套词） */
 const KIND_LABEL: Record<McpRelationKind, string> = {
   parent: '父子',
   related: '相关',
@@ -52,10 +53,13 @@ const KIND_LABEL: Record<McpRelationKind, string> = {
   conflict: '冲突',
   link: '正文链接',
   book: '页面挂原文',
+  material: '主题收录资料',
 };
 
 /** 出参里边分组的固定顺序：结构性的排前面，正文链接与归属沉底 */
-const KIND_ORDER: McpRelationKind[] = ['parent', 'related', 'depends', 'conflict', 'link', 'book'];
+const KIND_ORDER: McpRelationKind[] = [
+  'parent', 'related', 'depends', 'conflict', 'link', 'book', 'material',
+];
 
 // ── 小零件 ──────────────────────────────────────────────────────────────────
 
@@ -86,9 +90,9 @@ function nodeView(node: McpRelationMapNode, detailed: boolean): Record<string, u
 }
 
 /**
- * 一条关系的人话。**六句措辞照抄 app 的 describeMapEdge**：同一条关系在地图界面与工具里
+ * 一条关系的人话。**前六句措辞照抄 app 的 describeMapEdge**：同一条关系在地图界面与工具里
  * 读到的是同一句，方向也是同一个（父子从父指向子，页面挂原文从页面指向原文，
- * 正文链接从引用方指向被引用方）。
+ * 正文链接从引用方指向被引用方）。主题收录资料是工具这边单拆出来的，从主题指向原文。
  */
 export function describeRelation(
   relation: McpRelationMapRelation,
@@ -103,6 +107,7 @@ export function describeRelation(
     case 'conflict': return `${source}将${target}标记为冲突`;
     case 'link': return `${source}在正文中链接${target}`;
     case 'book': return `${source}的原文书籍是${target}`;
+    case 'material': return `${source}主题收录了${target}`;
   }
 }
 
@@ -131,32 +136,58 @@ function subgraph(graph: McpRelationMap, keep: ReadonlySet<string>): McpRelation
 }
 
 /**
- * 没跟任何页面连起来的页面（同 app 的 unconnectedPageIds 的口径：**只看页-页边**）。
- * 挂了原文不算接入知识网络——那只说明它是从哪份资料来的。
+ * 孤立页：当前范围里**一条边都没有**的页面（原文节点不算页面）。任何种类的边都算连上，
+ * 挂着原文的总结页、收录了资料的主题都不孤立——否则同一个节点会既在孤立清单里、
+ * 又在枢纽榜上。自环不算。传进来的是限范围之后的子图，口径跟着范围走。
  */
 export function unconnectedPages(graph: McpRelationMap): McpRelationMapNode[] {
-  const pageIds = new Set(graph.nodes.filter(node => node.type !== 'book').map(node => node.id));
   const connected = new Set<string>();
   for (const edge of graph.edges) {
     if (edge.source === edge.target) continue;
-    if (pageIds.has(edge.source) && pageIds.has(edge.target)) {
-      connected.add(edge.source);
-      connected.add(edge.target);
-    }
+    connected.add(edge.source);
+    connected.add(edge.target);
   }
-  return graph.nodes.filter(node => pageIds.has(node.id) && !connected.has(node.id));
+  return graph.nodes.filter(node => node.type !== 'book' && !connected.has(node.id));
+}
+
+/**
+ * 主题 → 原文的边改记成「主题收录资料」。前端的图把主题页头 book_ids 记成「页面挂原文」、
+ * 正文 `[[book:]]` 记成正文链接，可那两种都是主题的收录关系（即 materialBookIds），
+ * 说成「X 的原文书籍是 Y」会把主题当成页面。两种同时存在时合成一条。
+ */
+export function withMaterialEdges(graph: McpRelationMap): McpRelationMap {
+  const typeOf = new Map(graph.nodes.map(node => [node.id, node.type]));
+  const isMaterial = (relation: McpRelationMapRelation) =>
+    (relation.kind === 'book' || relation.kind === 'link')
+    && typeOf.get(relation.source) === 'question'
+    && typeOf.get(relation.target) === 'book';
+  return {
+    nodes: graph.nodes,
+    edges: graph.edges.map(edge => {
+      if (!edge.relations.some(isMaterial)) return edge;
+      const relations: McpRelationMapRelation[] = [];
+      for (const relation of edge.relations) {
+        const next = isMaterial(relation) ? { ...relation, kind: 'material' as const } : relation;
+        const seen = relations.some(item =>
+          item.source === next.source && item.target === next.target && item.kind === next.kind);
+        if (!seen) relations.push(next);
+      }
+      return { ...edge, relations };
+    }),
+  };
 }
 
 // ── 取数与限范围 ────────────────────────────────────────────────────────────
 
 async function loadGraph(deps: McpToolDeps): Promise<McpRelationMap> {
   if (!deps.getRelationMap) throw new McpToolError(RELATION_MAP_APP_REQUIRED);
-  return deps.getRelationMap();
+  return withMaterialEdges(await deps.getRelationMap());
 }
 
 /**
  * topic 限范围：只留该主题的原文（materialBookIds）、挂在这些原文上的页面、
- * 归属于它的主题页，以及主题文件本身，边只留两端都在范围内的。
+ * 归属于它的主题页，以及主题文件本身，边只留两端都在范围内的——这个主题自己的「主题收录资料」
+ * 边因此全留，别的主题收录同一份原文的那几条随别的主题文件一起出范围。
  * 主题按主题文件（question 页）模糊匹配，不命中给候选不乱选。
  */
 async function scopeToTopic(
@@ -209,7 +240,7 @@ function overview(graph: McpRelationMap, topic: string, detailed: boolean): unkn
   const lonely = truncateList(
     unconnectedPages(graph),
     UNCONNECTED_LIMIT,
-    '这些页面还没跟任何别的页面连起来，用 edit_page 的 set_meta 给它们加关系',
+    '这些页面还没跟任何东西连起来（没有关系、没挂原文、没收录资料），用 edit_page 的 set_meta 给它们加关系',
   );
   const hubs = [...graph.nodes]
     .filter(node => (degree.get(node.id) ?? 0) > 0)
@@ -266,6 +297,12 @@ export function hopsArg(raw: unknown): number {
   return Math.max(1, hops);
 }
 
+/** 候选的展示名：标题后面带类型，原文再带短 ID——重名时分得清哪个是原文、哪个是总结页 */
+const candidateLabel = (node: McpRelationMapNode) =>
+  node.bookId
+    ? `${node.title}（原文 ${bookShortId(node.bookId)}）`
+    : `${node.title}（${nodeTypeLabel(node)}）`;
+
 /** center 入参 → 图上那个节点：先按资料短 ID / 完整 id 的前缀认，认不出再按标题模糊匹配 */
 function pickCenter(ref: string, graph: McpRelationMap): McpRelationMapNode {
   const needle = ref.trim().replace(/^b_/i, '').toLowerCase();
@@ -282,7 +319,9 @@ function pickCenter(ref: string, graph: McpRelationMap): McpRelationMapNode {
   }
   const match = matchByName(ref, graph.nodes, node => node.title);
   if (match.hit) return match.hit;
-  throw new McpToolError(unmatchedMessage('页面或资料', ref, match, node => node.title));
+  throw new McpToolError(
+    unmatchedMessage('页面或资料', ref, match, node => node.title, candidateLabel),
+  );
 }
 
 /** 从中心 BFS 取 hops 跳以内的节点，顺带记下每个节点离中心几跳 */

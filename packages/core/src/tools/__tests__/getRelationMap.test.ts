@@ -3,7 +3,8 @@
  *
  * 覆盖：概览的各字段（按类型数节点、按种类数边、孤立页、枢纽排序、冲突边人话）、
  * 邻域一跳与两跳、hops 超上限被拒、center 不命中给候选（分「没有这个东西」与「匹配到多个」）、
- * center 按资料短 ID 认、topic 限范围、50 个节点的截断尾行、六种边的措辞与方向、
+ * center 按资料短 ID 认、候选带类型与短 ID、topic 限范围、50 个节点的截断尾行、七种边的措辞与方向
+ * （主题 → 原文改记「主题收录资料」）、
  * 精简 / 详细两档的差别，以及 app 没开时整件工具的拒绝文案。
  *
  * 图由前端的 relationMap.ts 建（边已按两端 id 排序合并，方向在 relations 里），
@@ -173,18 +174,27 @@ describe('第 1 档 · 整库概览', () => {
       { kind: '依赖', count: 1 },
       { kind: '冲突', count: 1 },
       { kind: '正文链接', count: 1 },
-      { kind: '页面挂原文', count: 9 },
+      { kind: '页面挂原文', count: 6 },
+      { kind: '主题收录资料', count: 3 },
     ]);
     expect(result).not.toHaveProperty('relations');
   });
 
-  it('孤立页只看页-页边：挂了原文但没跟任何页面连起来的照样算孤立', async () => {
+  it('孤立页 = 一条边都没有的页面：挂了原文、收录了资料都算连上', async () => {
     const result = await overview();
-    // 主题文件本身也是页面：「投资」只挂着一份资料、没跟任何页面连起来，同样算孤立
-    expect(result.unconnected_pages.count).toBe(4);
+    expect(result.unconnected_pages.count).toBe(1);
+    expect(result.unconnected_pages.pages.map(page => page.title)).toEqual(['孤岛']);
+    // 只挂原文的概念页、只收录了资料的主题都不孤立
     expect(result.unconnected_pages.pages.map(page => page.title))
-      .toEqual(['孤岛', '挂了原文的孤岛', '投资', '价值投资']);
-    expect(result.unconnected_pages.pages.map(page => page.title)).not.toContain('工具描述即提示词');
+      .not.toContain('挂了原文的孤岛');
+    expect(result.unconnected_pages.pages.map(page => page.title)).not.toContain('投资');
+  });
+
+  it('枢纽榜里的节点不会同时出现在孤立清单里', async () => {
+    const result = await overview();
+    const lonely = new Set(result.unconnected_pages.pages.map(page => page.title));
+    expect(result.hubs.length).toBeGreaterThan(0);
+    for (const hub of result.hubs) expect(lonely.has(hub.title)).toBe(false);
   });
 
   it('枢纽按边数从多到少排，最多十个，孤立的不进榜', async () => {
@@ -242,11 +252,13 @@ describe('第 2 档 · 邻域子图', () => {
     expect(result.center).toMatchObject({ title: 'Building effective agents', type: '原文' });
   });
 
-  it('边按种类分组，六种措辞与方向都照 app 里的图例', async () => {
+  it('边按种类分组，七种措辞与方向：前六种照 app 里的图例，主题 → 原文说成收录', async () => {
     const result = await around({ center: '工具描述即提示词', hops: 2 });
     const lines = result.edges.flatMap(group => group.relations);
     expect(result.edges.map(group => group.kind))
-      .toEqual(['父子', '相关', '依赖', '冲突', '正文链接', '页面挂原文']);
+      .toEqual(['父子', '相关', '依赖', '冲突', '正文链接', '页面挂原文', '主题收录资料']);
+    expect(lines).toContain('「Harness」主题收录了「Writing effective tools for agents」');
+    expect(lines).not.toContain('「Harness」的原文书籍是「Writing effective tools for agents」');
     expect(lines).toContain('「Harness」是「评测方法笔记」的父级');
     expect(lines).toContain('「工具描述即提示词」将「工具即提示词」标记为相关');
     expect(lines).toContain('「工具描述即提示词」依赖「增强型 LLM」');
@@ -275,6 +287,22 @@ describe('第 2 档 · 邻域子图', () => {
   it('center 匹配到多个：把选择权交回用户，不替他挑一个', async () => {
     await expect(getRelationMap({ center: '工具' }, mapDeps()))
       .rejects.toThrow(/匹配到多个页面或资料/);
+  });
+
+  it('center 重名时候选带类型，原文再带短 ID', async () => {
+    const twins: McpRelationMap = {
+      nodes: [
+        node({ id: 'book:bk634eb7aa', title: 'The Busy Brain Cure' }),
+        node({ id: 'page:sources/The Busy Brain Cure.md', type: 'source', title: 'The Busy Brain Cure' }),
+      ],
+      edges: [edge([['page:sources/The Busy Brain Cure.md', 'book:bk634eb7aa', 'book']])],
+    };
+    const failure = await getRelationMap(
+      { center: 'The Busy Brain Cure' },
+      mapDeps({ getRelationMap: async () => twins }),
+    ).catch(error => error as Error) as Error;
+    expect(failure.message).toContain('The Busy Brain Cure（原文 b_bk634e）');
+    expect(failure.message).toContain('The Busy Brain Cure（总结页）');
   });
 
   it('超过 50 个节点只留边最多的那些，尾行说还有多少、怎么缩小范围', async () => {

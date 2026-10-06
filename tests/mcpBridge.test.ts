@@ -9,6 +9,8 @@
  *     （建主题、改状态、归属、导入）由桩顶上；语义细节在 core 的 manageTopics.test.ts
  *   - get_relation_map 已接上（批 5）：两档从这条分发路径走得通，关系图由 app 侧的
  *     relationMap.ts 建好交给 core；至此对外六件全部接线，没有「还在开发中」的了
+ *   - V2 验收修的四处口径：check_feeds 概览的「今天」与 period=today 同口径；孤立页 = 一条边
+ *     都没有；主题 → 原文说成「主题收录资料」；重名候选带类型 / 短 ID / 路径，路径能原样传回
  *   - 已下架 / 已退役的工具（browse_library、import_article、大纲与画布那几件）落到「未知
  *     工具」，文案里列出现在的六件
  *   - 错误回传：工具抛错、未知工具都回 ok:false + 说明，不把异常抛给监听器
@@ -242,8 +244,8 @@ describe('get_relation_map · 批 5 已接上分发', () => {
     expect(mapDeps.getRelationMap).toHaveBeenCalled();
     expect(result.nodes.total).toBe(2);
     expect(result.edges.by_kind).toEqual([{ kind: '页面挂原文', count: 1 }]);
-    // 只挂了原文、没跟任何页面连起来，照样算孤立
-    expect(result.unconnected_pages.count).toBe(1);
+    // 挂了原文就算连上了，不进孤立清单
+    expect(result.unconnected_pages.count).toBe(0);
     expect(result.hubs.map(hub => hub.title)).toContain('工具描述即提示词');
   });
 
@@ -261,6 +263,165 @@ describe('get_relation_map · 批 5 已接上分发', () => {
   it('没有关系图依赖时整件拒绝，让用户先打开 app', async () => {
     await expect(executeMcpTool('get_relation_map', {}, deps()))
       .rejects.toThrow(/需要 Reading app 在运行/);
+  });
+});
+
+/** 验收时的现场：一个只挂原文的总结页、一个收录了资料的主题、一张谁都不连的页，外加重名的原文与总结页 */
+const NO_RELATIONS = { parent: [], children: [], related: [], dependsOn: [], conflictsWith: [] };
+const TOPIC = 'page:questions/AI编程代理与自动化开发实践.md';
+const SUMMARY = 'page:sources/The Busy Brain Cure.md';
+const LONELY = 'page:concepts/孤岛.md';
+const SCALING = 'book:b634eb7aaa';
+const BUSY = 'book:b9c0ffee11';
+const acceptanceMap = {
+  getRelationMap: vi.fn().mockResolvedValue({
+    nodes: [
+      { id: TOPIC, type: 'question', title: 'AI编程代理与自动化开发实践', available: true },
+      { id: SUMMARY, type: 'source', title: 'The Busy Brain Cure', available: true },
+      { id: LONELY, type: 'concept', title: '孤岛', available: true },
+      { id: SCALING, type: 'book', title: 'Scaling Laws, Honestly', bookId: 'b634eb7aaa', available: true },
+      { id: BUSY, type: 'book', title: 'The Busy Brain Cure', bookId: 'b9c0ffee11', available: true },
+    ],
+    edges: [
+      {
+        // app 的图把主题页头 book_ids 记成 book、正文 [[book:]] 记成 link，两条都是收录
+        source: SCALING,
+        target: TOPIC,
+        relations: [
+          { source: TOPIC, target: SCALING, kind: 'book' },
+          { source: TOPIC, target: SCALING, kind: 'link' },
+        ],
+        conflict: false,
+      },
+      {
+        source: BUSY,
+        target: SUMMARY,
+        relations: [{ source: SUMMARY, target: BUSY, kind: 'book' }],
+        conflict: false,
+      },
+    ],
+  }),
+};
+
+describe('get_relation_map · 验收修复', () => {
+  it('孤立页 = 一条边都没有：只挂原文的总结页、只收录资料的主题都不算，且与枢纽榜不重叠', async () => {
+    const result = await executeMcpTool('get_relation_map', {}, deps(acceptanceMap)) as {
+      unconnected_pages: { pages: Array<{ title: string }> };
+      hubs: Array<{ title: string }>;
+    };
+    const lonely = result.unconnected_pages.pages.map(page => page.title);
+    expect(lonely).toEqual(['孤岛']);
+    for (const hub of result.hubs) expect(lonely).not.toContain(hub.title);
+  });
+
+  it('主题 → 原文说成「主题收录资料」，总结页挂原文仍是「页面挂原文」', async () => {
+    const summary = await executeMcpTool('get_relation_map', {}, deps(acceptanceMap)) as {
+      edges: { by_kind: Array<{ kind: string; count: number }> };
+    };
+    expect(summary.edges.by_kind).toEqual([
+      { kind: '页面挂原文', count: 1 },
+      { kind: '主题收录资料', count: 1 },
+    ]);
+
+    const around = await executeMcpTool(
+      'get_relation_map', { center: 'AI编程代理与自动化开发实践' }, deps(acceptanceMap),
+    ) as { edges: Array<{ kind: string; relations: string[] }> };
+    expect(around.edges).toEqual([{
+      kind: '主题收录资料',
+      count: 1,
+      relations: ['「AI编程代理与自动化开发实践」主题收录了「Scaling Laws, Honestly」'],
+    }]);
+  });
+
+  it('center 重名时候选带类型，原文带短 ID，短 ID 能原样传回', async () => {
+    const failure = await executeMcpTool(
+      'get_relation_map', { center: 'The Busy Brain Cure' }, deps(acceptanceMap),
+    ).catch(error => error as Error) as Error;
+    expect(failure.message).toContain('The Busy Brain Cure（原文 b_b9c0ff）');
+    expect(failure.message).toContain('The Busy Brain Cure（总结页）');
+
+    const picked = await executeMcpTool(
+      'get_relation_map', { center: 'b_b9c0ff' }, deps(acceptanceMap),
+    ) as { center: { title: string; type: string } };
+    expect(picked.center).toMatchObject({ title: 'The Busy Brain Cure', type: '原文' });
+  });
+});
+
+describe('browse_topics · 重名候选', () => {
+  /** 两张同名总结页挂在不同原文上，外加一张名字含着它的概念页 */
+  const twinPages = {
+    listWikiPages: vi.fn().mockResolvedValue([
+      { rel: 'sources/a.md', type: 'source' as const, title: 'The Busy Brain Cure', bookId: 'b1', relations: NO_RELATIONS },
+      { rel: 'sources/b.md', type: 'source' as const, title: 'The Busy Brain Cure', bookId: 'b2', relations: NO_RELATIONS },
+      { rel: 'concepts/c.md', type: 'concept' as const, title: 'The Busy Brain Cure 2', relations: NO_RELATIONS },
+    ]),
+    readWikiPage: vi.fn().mockResolvedValue('---\nbook_id: b2\n---\n\n第二张总结页。'),
+    listBooks: vi.fn().mockResolvedValue([
+      book({ id: 'b1', title: '活着' }),
+      book({ id: 'b2', title: '许三观卖血记' }),
+    ]),
+  };
+
+  it('page 候选带类型；同类型同名再带所属原文与路径，路径原样传回就能定位', async () => {
+    const failure = await executeMcpTool(
+      'browse_topics', { page: 'The Busy Brain Cure' }, deps(twinPages),
+    ).catch(error => error as Error) as Error;
+    expect(failure.message).toContain('The Busy Brain Cure（总结页，原文「活着」，路径 sources/a.md）');
+    expect(failure.message).toContain('The Busy Brain Cure（总结页，原文「许三观卖血记」，路径 sources/b.md）');
+    expect(failure.message).toContain('The Busy Brain Cure 2（概念）');
+
+    const read = await executeMcpTool(
+      'browse_topics', { page: 'sources/b.md' }, deps(twinPages),
+    ) as { title: string; path: string; text: string };
+    expect(twinPages.readWikiPage).toHaveBeenCalledWith('sources/b.md');
+    expect(read).toMatchObject({ path: 'sources/b.md', text: '第二张总结页。' });
+  });
+
+  it('book 候选带短 ID', async () => {
+    const failure = await executeMcpTool('browse_topics', { book: '同名书' }, deps({
+      listBooks: vi.fn().mockResolvedValue([
+        book({ id: 'b634eb7aaa', title: '同名书' }),
+        book({ id: 'b9c0ffee11', title: '同名书' }),
+      ]),
+    })).catch(error => error as Error) as Error;
+    expect(failure.message).toContain('同名书（b_b634eb）');
+    expect(failure.message).toContain('同名书（b_b9c0ff）');
+  });
+});
+
+describe('check_feeds · 概览「今天」与 period=today 同口径', () => {
+  it('首次拉进来的老文章不算今天：概览的 today_new 等于按 today 查出来的条数', async () => {
+    const todayStart = new Date().setHours(0, 0, 0, 0);
+    const todayEnd = todayStart + 24 * 60 * 60 * 1000 - 1;
+    const items = [
+      feedItem({ id: 'old00000', publishedAt: todayStart - 30 * 86400000, fetchedAt: todayStart + 1000 }),
+      feedItem({ id: 'fresh000', publishedAt: todayStart + 2000, fetchedAt: todayStart + 3000, status: 'seen' }),
+      feedItem({ id: 'undated0', publishedAt: null, fetchedAt: todayStart + 4000 }),
+      feedItem({ id: 'future00', publishedAt: todayEnd + 1, fetchedAt: todayStart + 5000 }),
+    ];
+    const timeOf = (item: FeedItem) => item.publishedAt ?? item.fetchedAt;
+    // 两个桩照 SQL 的口径在内存里数：按工具传进来的时间窗，发布时间优先
+    const d = deps({
+      countFeedUpdates: vi.fn(async (start: number, end: number) => [{
+        feedId: 'f1',
+        unseen: items.filter(item => item.status === 'unseen').length,
+        today: items.filter(item => timeOf(item) >= start && timeOf(item) <= end).length,
+      }]),
+      listFeedItems: vi.fn(async (query: { since?: number; until?: number }) => items.filter(item =>
+        (query.since == null || timeOf(item) >= query.since)
+        && (query.until == null || timeOf(item) <= query.until))),
+    });
+
+    const overview = await executeMcpTool('check_feeds', {}, d) as {
+      feeds: Array<{ feed: string; today_new: number }>;
+    };
+    const listed = await executeMcpTool(
+      'check_feeds', { feed: 'Latent Space', period: 'today' }, d,
+    ) as { count: number };
+
+    expect(d.countFeedUpdates).toHaveBeenCalledWith(todayStart, todayEnd);
+    expect(overview.feeds[0].today_new).toBe(2);
+    expect(listed.count).toBe(overview.feeds[0].today_new);
   });
 });
 

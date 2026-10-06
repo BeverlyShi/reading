@@ -215,8 +215,9 @@ describe('feed_items 读写', () => {
 
   it('countUpdatesByFeed / countItemsByFeed：一条聚合扫完，不把条目流拉回内存', async () => {
     dbSelect.mockResolvedValue([{ feed_id: 'f1', unseen: 2, today: 1 }]);
-    expect(await countUpdatesByFeed(900)).toEqual([{ feedId: 'f1', unseen: 2, today: 1 }]);
-    expect(dbSelect.mock.calls[0][1]).toEqual([900]);
+    expect(await countUpdatesByFeed(900, 1900)).toEqual([{ feedId: 'f1', unseen: 2, today: 1 }]);
+    expect(dbSelect.mock.calls[0][0]).toContain('COALESCE(published_at, fetched_at) BETWEEN ? AND ?');
+    expect(dbSelect.mock.calls[0][1]).toEqual([900, 1900]);
 
     dbSelect.mockResolvedValue([{ total: 12, saved: 3 }]);
     expect(await countItemsByFeed('f1')).toEqual({ total: 12, saved: 3 });

@@ -289,13 +289,15 @@ export async function listFeedItemsFromDb(
 export async function countFeedUpdatesFromDb(
   db: SqlExecutor,
   todayStart: number,
+  todayEnd: number,
 ): Promise<McpFeedUpdateCount[]> {
+  // 「今天」的口径与 listFeedItemsFromDb 的 since / until 一致：发布时间，没有就用到达时间
   const rows = await db.select<Array<{ feed_id: string; unseen: number; today: number }>>(
     `SELECT feed_id,
             SUM(CASE WHEN status = 'unseen' THEN 1 ELSE 0 END) AS unseen,
-            SUM(CASE WHEN fetched_at >= ? THEN 1 ELSE 0 END) AS today
+            SUM(CASE WHEN COALESCE(published_at, fetched_at) BETWEEN ? AND ? THEN 1 ELSE 0 END) AS today
        FROM feed_items GROUP BY feed_id`,
-    [todayStart],
+    [todayStart, todayEnd],
   );
   return rows.map(row => ({ feedId: row.feed_id, unseen: row.unseen, today: row.today }));
 }
@@ -347,7 +349,7 @@ export function createNodeToolDeps(db: SqlExecutor): McpToolDeps {
     searchBooks,
     listFeeds: () => listFeedsFromDb(db),
     listFeedItems: query => listFeedItemsFromDb(db, query),
-    countFeedUpdates: todayStart => countFeedUpdatesFromDb(db, todayStart),
+    countFeedUpdates: (todayStart, todayEnd) => countFeedUpdatesFromDb(db, todayStart, todayEnd),
     findFeedItemsByIdPrefix: prefix => findFeedItemsByIdPrefixFromDb(db, prefix),
     countFeedItems: feedId => countFeedItemsFromDb(db, feedId),
     setFeedItemStatus: async (itemId, status) => {

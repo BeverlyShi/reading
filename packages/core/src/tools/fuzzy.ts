@@ -89,14 +89,17 @@ export function ambiguousMessage(kind: string, query: string, names: string[]): 
 /**
  * 没拿到唯一命中时该说哪句话：候选都「含着」用户给的那个词 = 匹配到多个，要用户挑；
  * 只是长得像 = 根本没有这个东西，是「相近的有 A、B」。两句话的下一步不一样，不能混着说。
+ * labelOf 是候选的展示名（缺省就是名字）：重名的东西由调用方补上类型、短 ID、路径，
+ * 用户分得清、模型也能原样传回来；判断是不是「匹配到多个」仍按 nameOf。
  */
 export function unmatchedMessage<T>(
   kind: string,
   query: string,
   match: FuzzyMatch<T>,
   nameOf: (item: T) => string,
+  labelOf: (item: T) => string = nameOf,
 ): string {
-  const names = match.candidates.map(nameOf);
+  const names = match.candidates.map(labelOf);
   const needle = norm(query);
   const ambiguous = match.candidates.length > 1 && match.candidates.every(item => {
     const name = norm(nameOf(item));

@@ -143,8 +143,8 @@ export const productionMcpToolDeps: McpToolDeps = {
   // 列表与蓝点还停在改之前的样子，用户看到的和 Claude 说的对不上）
   listFeeds: async () => (await import('./feed/feedRepo')).listFeeds(),
   listFeedItems: async query => (await import('./feed/feedRepo')).searchItems(query),
-  countFeedUpdates: async todayStart =>
-    (await import('./feed/feedRepo')).countUpdatesByFeed(todayStart),
+  countFeedUpdates: async (todayStart, todayEnd) =>
+    (await import('./feed/feedRepo')).countUpdatesByFeed(todayStart, todayEnd),
   findFeedItemsByIdPrefix: async prefix =>
     (await import('./feed/feedRepo')).findItemsByIdPrefix(prefix),
   countFeedItems: async feedId => (await import('./feed/feedRepo')).countItemsByFeed(feedId),

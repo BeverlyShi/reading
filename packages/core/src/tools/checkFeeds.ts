@@ -217,9 +217,11 @@ async function pullDueFeeds(deps: McpToolDeps): Promise<string | undefined> {
 
 async function overview(deps: McpToolDeps): Promise<unknown> {
   const staleNote = await pullDueFeeds(deps);
+  // 「今天」与 period=today 同一个时间窗，概览里的数按 today 查出来对得上
+  const today = parsePeriod('today');
   const [feeds, counts] = await Promise.all([
     deps.listFeeds(),
-    deps.countFeedUpdates(startOfDay(Date.now())),
+    deps.countFeedUpdates(today.since, today.until),
   ]);
   const countOf = new Map(counts.map(row => [row.feedId, row]));
 

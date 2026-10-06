@@ -706,7 +706,44 @@ function pickBook(ref: string, books: readonly McpBook[]): McpBook {
   }
   const match = matchByName(ref, books, book => book.title);
   if (match.hit) return match.hit;
-  throw new McpToolError(unmatchedMessage('资料', ref, match, book => book.title));
+  throw new McpToolError(unmatchedMessage(
+    '资料', ref, match, book => book.title, book => `${book.title}（${bookShortId(book.id)}）`,
+  ));
+}
+
+/**
+ * page 入参 → 那张页面：先按页面路径（rel）精确认，再按标题模糊匹配。
+ * 标题全库不保证唯一（原文与总结页、两张总结页都可能同名），所以候选标题后面带类型；
+ * 候选里还有同名的就再带归属与路径——路径原样传回来就能定位，不必再猜。
+ */
+function pickPage(ref: string, world: TopicWorld): McpWikiPage {
+  const pages = world.pages ?? [];
+  const byRel = pages.find(page => page.rel === ref.trim());
+  if (byRel) return byRel;
+  const match = matchByName(ref, pages, page => page.title);
+  if (match.hit) return match.hit;
+
+  const sameTitle = (a: McpWikiPage, b: McpWikiPage) =>
+    a !== b && a.title.trim().toLowerCase() === b.title.trim().toLowerCase();
+  const ownerOf = (page: McpWikiPage) => {
+    const bookTitles = pageBookIds(page)
+      .map(id => world.books.find(book => book.id === id)?.title)
+      .filter((title): title is string => Boolean(title));
+    if (bookTitles.length) return `原文「${bookTitles.join('」「')}」`;
+    if (page.topicNames?.length) return `主题「${page.topicNames.join('」「')}」`;
+    return '';
+  };
+  const label = (page: McpWikiPage) => {
+    const twins = match.candidates.filter(other => sameTitle(page, other));
+    if (twins.length === 0) return `${page.title}（${PAGE_TYPE_LABEL[page.type]}）`;
+    const owner = twins.some(other => other.type === page.type) ? ownerOf(page) : '';
+    return `${page.title}（${[PAGE_TYPE_LABEL[page.type], owner, `路径 ${page.rel}`].filter(Boolean).join('，')}）`;
+  };
+  const hasTwins = match.candidates.some(page => match.candidates.some(other => sameTitle(page, other)));
+  throw new McpToolError(
+    unmatchedMessage('页面', ref, match, page => page.title, label)
+    + (hasTwins ? '。同名的页面把括号里的路径原样传给 page 就能定位' : ''),
+  );
 }
 
 async function readBook(
@@ -764,9 +801,7 @@ async function readPage(
     );
   }
   const world = await loadWorld(deps);
-  const match = matchByName(ref, world.pages ?? [], page => page.title);
-  if (!match.hit) throw new McpToolError(unmatchedMessage('页面', ref, match, page => page.title));
-  const page = match.hit;
+  const page = pickPage(ref, world);
   if (page.type === 'question') {
     throw new McpToolError(
       `「${page.title}」是一个主题，主题没有正文（它只是个容器）。`
