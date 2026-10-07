@@ -81,7 +81,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
                   title={to ?? '来源页面不存在'}
                   onClick={to ? () => onOpenPage(to) : undefined}
                   className={cn(
-                    'mx-px text-[10px] align-super',
+                    'mx-px text-xs align-super',
                     to ? 'text-primary cursor-pointer hover:underline' : 'text-muted-foreground/60',
                   )}
                 >
@@ -138,10 +138,10 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
             <WikiInlineImage src={typeof src === 'string' ? src : undefined} alt={alt} pageRel={rel} {...rest} />
           ),
           code: ({ children }) => (
-            <code className="bg-muted rounded px-1 py-0.5 text-[12px] font-mono">{children}</code>
+            <code className="bg-muted rounded px-1 py-0.5 text-xs font-mono">{children}</code>
           ),
           pre: ({ children }) => (
-            <pre className="not-prose my-3 overflow-x-auto rounded-lg border border-border/70 bg-foreground/[0.04] px-3 py-2.5 text-[12px] leading-relaxed text-foreground/85 font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
+            <pre className="not-prose my-3 overflow-x-auto rounded-lg border border-border/70 bg-foreground/[0.04] px-3 py-2.5 text-xs leading-relaxed text-foreground/85 font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
               {children}
             </pre>
           ),

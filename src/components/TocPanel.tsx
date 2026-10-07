@@ -81,9 +81,9 @@ export function TocPanel({ toc, activeHref, onSelect, onClose, contained = false
       )}
     >
       <div className="h-11 flex items-center justify-between pl-4 pr-2 shrink-0 border-b border-white/10">
-        <span className="text-sm font-medium">目录</span>
-        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onClose}>
-          <X className="h-4 w-4" />
+        <span className="text-base font-semibold">目录</span>
+        <Button variant="ghost" size="icon" className="size-7" onClick={onClose}>
+          <X className="size-3.5" />
         </Button>
       </div>
       {/* 原生滚动容器：max-height 作用于容器自身，溢出即滚动。
@@ -123,7 +123,8 @@ function TocItems({ items, depth, activeHref, onSelect, onClose }: TocItemsProps
               className={cn(
                 'w-full text-left py-2 pr-4 text-sm rounded-sm transition-colors',
                 'hover:bg-muted/50 active:bg-muted',
-                isActive ? 'text-primary font-medium bg-primary/8' : 'text-foreground/80'
+                isActive ? 'text-primary bg-primary/8'
+ : 'text-foreground/80'
               )}
               onClick={() => { onSelect(item.href); onClose(); }}
             >

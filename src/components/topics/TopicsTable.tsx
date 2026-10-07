@@ -174,7 +174,7 @@ function TopicRow({ page, pinned, handlers, order }: {
           className="size-full"
         />
       </div>
-      <div role="cell" className="flex h-12 min-w-0 items-center gap-2 pr-4 pl-1 text-sm font-semibold">
+      <div role="cell" className="flex h-12 min-w-0 items-center gap-2 pr-4 pl-1 text-[13px]">
         {pinned && (
           <span role="img" aria-label="已固定到侧栏" title="已固定到侧栏" className="inline-flex shrink-0 text-muted-foreground">
             <Pin className="size-3" />

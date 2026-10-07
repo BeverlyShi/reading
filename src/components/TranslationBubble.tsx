@@ -77,25 +77,25 @@ function ResultBody({
           <p className={cn('flex-1 leading-snug text-destructive', isLarge ? 'text-sm' : 'text-xs')}>
             {error}
           </p>
-          <Button variant="ghost" size="icon" className={cn('shrink-0', isLarge ? 'h-7 w-7' : 'h-6 w-6')} onClick={onRetry}>
-            <RotateCcw className={isLarge ? 'h-3.5 w-3.5' : 'h-3 w-3'} />
+          <Button variant="ghost" size="icon" className={cn('shrink-0', isLarge ? 'size-7' : 'size-6')} onClick={onRetry}>
+            <RotateCcw className="size-3.5" />
           </Button>
         </div>
       )}
 
       {result && !loading && (
         <div className={cn('space-y-1', isLarge ? 'py-0' : 'py-0.5')}>
-          <p className={cn('font-medium leading-relaxed whitespace-pre-wrap', isLarge ? 'text-sm text-foreground' : 'text-sm')}>
+          <p className={cn('leading-relaxed whitespace-pre-wrap', isLarge ? 'text-sm text-foreground' : 'text-sm')}>
             {result.translation}
           </p>
           {result.partOfSpeech && (
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               <span className="text-primary/70">{result.partOfSpeech}</span>
               {result.explanation && ` · ${result.explanation}`}
             </p>
           )}
           {result.truncated && (
-            <p className="text-[11px] leading-snug text-warning">
+            <p className="text-xs leading-snug text-warning">
               内容较长，仅翻译了前面部分；如需完整译文，请缩短选择后重试
             </p>
           )}
@@ -108,10 +108,10 @@ function ResultBody({
 // ── SaveAction ────────────────────────────────────────────────────────────────
 function SaveAction({ savedId, onSave }: { savedId: string | null; onSave: () => void }) {
   return savedId ? (
-    <span className="text-[11px] text-muted-foreground">已加入摘录</span>
+    <span className="text-xs text-muted-foreground">已加入摘录</span>
   ) : (
-    <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px] gap-1" onClick={onSave}>
-      <Quote className="h-3 w-3" />存为摘录
+    <Button variant="ghost" size="sm" className="h-6 px-2 text-[13px] gap-1" onClick={onSave}>
+      <Quote className="size-3.5" />存为摘录
     </Button>
   );
 }
@@ -155,8 +155,8 @@ export function TranslationBubble({
           <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed flex-1">
             {selectedText}
           </p>
-          <Button variant="ghost" size="icon" className="h-6 w-6 shrink-0 mt-0.5" onClick={onClose}>
-            <X className="h-3.5 w-3.5" />
+          <Button variant="ghost" size="icon" className="size-6 shrink-0 mt-0.5" onClick={onClose}>
+            <X className="size-3.5" />
           </Button>
         </div>
 
@@ -212,8 +212,9 @@ export function TranslationBubble({
         <p className="text-xs text-muted-foreground truncate leading-relaxed flex-1">
           {selectedText.length > 60 ? selectedText.slice(0, 60) + '…' : selectedText}
         </p>
-        <Button variant="ghost" size="icon" className="h-5 w-5 shrink-0 -mt-0.5" onClick={onClose}>
-          <X className="h-3 w-3" />
+        <Button variant="ghost" size="icon" className="size-6 shrink-0 -mt-1" onClick={onClose}>
+          <X className="size-3.5" />
+
         </Button>
       </div>
 

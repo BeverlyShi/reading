@@ -56,7 +56,7 @@ export const TYPE_META: Record<WikiPageType, { label: string; dot: string; tile:
 /** 类型色点的完整类名：四类知识页是圆点，输出页是方块。各屏的色点都从这里取 */
 export function typeDotClass(type: WikiPageType): string {
   const meta = TYPE_META[type];
-  return `w-1.5 h-1.5 shrink-0 ${meta.dot} ${meta.square ? 'rounded-[1px]' : 'rounded-full'}`;
+  return `size-1.5 shrink-0 ${meta.dot} ${meta.square ? 'rounded-[1px]' : 'rounded-full'}`;
 }
 
 /** 关系仅合并视觉编码：冲突红线，其余关联同一种线。 */

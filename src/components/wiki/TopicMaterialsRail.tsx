@@ -54,16 +54,16 @@ type FolderDialog =
 /** .kids */
 const KIDS = 'ml-[13px] border-l border-black/[0.08] pl-[7px]';
 /** .also */
-const ALSO = 'flex flex-wrap items-center gap-1 px-1.5 pt-[3px] pb-[5px] text-[11px] text-muted-foreground';
+const ALSO = 'flex flex-wrap items-center gap-1 px-1.5 pt-[3px] pb-[5px] text-xs text-muted-foreground';
 /** .also .chip */
-const ALSO_CHIP = 'inline-flex h-[18px] max-w-[160px] cursor-pointer items-center rounded-full bg-background px-1.5 text-[10px] whitespace-nowrap text-foreground/70 hover:text-foreground';
-const NODE_ICON = 'size-[15px] shrink-0 text-muted-foreground';
+const ALSO_CHIP = 'inline-flex h-[18px] max-w-[160px] cursor-pointer items-center rounded-full bg-background px-1.5 text-xs whitespace-nowrap text-foreground/70 hover:text-foreground';
+const NODE_ICON = 'size-3.5 shrink-0 text-muted-foreground';
 const KID_ICON = 'size-3.5 shrink-0 text-muted-foreground';
 /** 行尾悬停才出的小按钮 */
 const ROW_ACTION = TREE_ACTION;
 const DROP_TARGET = 'data-[drop-target=true]:bg-primary/8 data-[drop-target=true]:ring-1 data-[drop-target=true]:ring-primary/40';
 /** .menu-cap */
-const MENU_CAP = 'px-2 pt-1.5 pb-1 text-[11px] text-muted-foreground';
+const MENU_CAP = 'px-2 pt-1.5 pb-1 text-xs text-muted-foreground';
 
 const bookKey = (bookId: string) => `book:${bookId}`;
 
@@ -331,7 +331,7 @@ export function TopicMaterialsRail({
               <DropdownMenuItem className={MENU_ITEM} disabled={disabled || !onRemoveBook} onClick={() => onRemoveBook?.(bookId)}>
                 <LogOut className="size-3.5" /><span className="flex-1">从本主题移出</span>
               </DropdownMenuItem>
-              <div className="px-2 pt-1.5 pb-1.5 text-[11px] text-muted-foreground">删除资料只能在「全部资料」里做</div>
+              <div className="px-2 pt-1.5 pb-1.5 text-xs text-muted-foreground">删除资料只能在「全部资料」里做</div>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -400,7 +400,7 @@ export function TopicMaterialsRail({
                       onClick={() => onNewSummary(bookId)}
                     >
                       <FileText className="size-3.5" /><span className="flex-1">内容总结</span>
-                      {hasSummary && <span className="text-[11px] text-muted-foreground">已有</span>}
+                      {hasSummary && <span className="text-xs text-muted-foreground">已有</span>}
                     </DropdownMenuItem>
                   )}
                   {onNewKnowledge && (
@@ -479,14 +479,14 @@ export function TopicMaterialsRail({
 
   return (
     <section aria-label="主题资料">
-      <TreeGroup icon={<PenLine aria-hidden="true" className="size-[13px] shrink-0" />} label="工作台" className="mt-0" />
+      <TreeGroup icon={<PenLine aria-hidden="true" className="size-3 shrink-0" />} label="工作台" className="mt-0" />
       {/* 工作台 = 用户自己建的文档；主题本身是容器，不占一行 */}
       {outputs.map(renderOutput)}
-      <TreeNode add disabled={!onNewOutput} icon={<Plus aria-hidden="true" className="size-[15px] shrink-0" />} label="新建主题页" onClick={onNewOutput} />
+      <TreeNode add disabled={!onNewOutput} icon={<Plus aria-hidden="true" className="size-3.5 shrink-0" />} label="新建主题页" onClick={onNewOutput} />
 
       <TreeGroup
         data-materials-group=""
-        icon={<Library aria-hidden="true" className="size-[13px] shrink-0" />}
+        icon={<Library aria-hidden="true" className="size-3 shrink-0" />}
         label="资料"
         badge={materialIds.length}
         className={DROP_TARGET}

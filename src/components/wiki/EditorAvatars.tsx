@@ -24,17 +24,17 @@ export function EditorAvatars({ editors }: { editors: PageEditors | undefined })
       {editors.user && (
         <span
           title="你编辑过"
-          className="w-5 h-5 rounded-full bg-type-article text-white flex items-center justify-center ring-2 ring-card"
+          className="size-5 rounded-full bg-type-article text-white flex items-center justify-center ring-2 ring-card"
         >
-          <User className="h-2.5 w-2.5" />
+          <User className="size-3" />
         </span>
       )}
       {editors.ai && (
         <span
           title="AI 编辑"
-          className={`w-5 h-5 rounded-full bg-primary text-primary-foreground flex items-center justify-center ring-2 ring-card ${editors.user ? '-ml-1.5' : ''}`}
+          className={`size-5 rounded-full bg-primary text-primary-foreground flex items-center justify-center ring-2 ring-card ${editors.user ? '-ml-1.5' : ''}`}
         >
-          <Sparkles className="h-2.5 w-2.5" />
+          <Sparkles className="size-3" />
         </span>
       )}
     </div>

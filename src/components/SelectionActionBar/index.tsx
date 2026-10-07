@@ -100,8 +100,8 @@ export function SelectionActionBar({
   });
 
   const labelStyle: React.CSSProperties = {
-    fontSize: 11,
-    fontWeight: 500,
+    fontSize: 12,
+    fontWeight: 400,
     lineHeight: 1,
     letterSpacing: 0.2,
   };
@@ -220,7 +220,8 @@ export function SelectionActionBar({
 
       {hint && (
         <div style={hintStyle}>
-          <span className="rounded-[32px] bg-muted px-2.5 py-1 text-[12px] leading-none text-muted-foreground">
+          <span className="rounded-[32px] bg-muted px-2.5 py-1 text-xs leading-none
+ text-muted-foreground">
             {hint}
           </span>
         </div>

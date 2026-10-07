@@ -23,8 +23,8 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
     <Sheet open={vm.settingsOpen} onOpenChange={vm.setSettingsOpen}>
       {embedded && (
         <SheetTrigger render={
-          <Button variant="ghost" size="icon" className="h-7 w-7">
-            <Settings2 className="h-[15px] w-[15px]" />
+          <Button variant="ghost" size="icon" className="size-7">
+            <Settings2 className="size-3.5" />
           </Button>
         } />
       )}
@@ -87,7 +87,8 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
           <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 pointer-events-none">
             <div className="rounded-full px-4 py-1.5 text-center bg-background/80 backdrop-blur-sm border border-border/40 shadow-sm">
               {book.format === 'pdf' && vm.nonEpubCurPage > 0 && (
-                <p className="text-[11px] truncate max-w-[16rem] leading-none text-foreground/70">
+                <p className="text-xs truncate max-w-[16rem] leading-none text-foreground/70">
+
                   第 {vm.nonEpubCurPage} 页
                 </p>
               )}

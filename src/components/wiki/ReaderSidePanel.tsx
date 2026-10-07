@@ -78,7 +78,7 @@ export function ReaderSidePanel({ bookId, collapsed, onCollapsedChange, onOpenPa
       </div>
       <div hidden={collapsed} className="flex h-full min-h-0 flex-col">
         <div className="flex shrink-0 items-center gap-2 px-3 pt-4 pb-3">
-          <h2 className="min-w-0 flex-1 text-[13px] font-medium">相关知识</h2>
+          <h2 className="min-w-0 flex-1 text-base font-semibold">相关知识</h2>
           <Button ref={collapseButton} variant="ghost" size="icon-sm" title="收起相关知识" aria-label="收起相关知识" aria-expanded={true} onClick={toggleCollapsed}>
             <PanelLeftClose />
           </Button>
@@ -92,7 +92,7 @@ export function ReaderSidePanel({ bookId, collapsed, onCollapsedChange, onOpenPa
                     {index.readFailures.length > 0 && <p role="status" className="text-xs text-muted-foreground">部分知识页读取失败，列表可能不完整。</p>}
                     {groups.map(group => (
                       <section key={group.label} aria-label={group.label}>
-                        <h3 className="mb-1 flex items-center gap-1.5 px-1 text-xs font-medium text-muted-foreground">
+                        <h3 className="mb-1 flex items-center gap-1.5 px-1 text-xs text-muted-foreground">
                           <span className="min-w-0 flex-1 truncate">{group.label} <span className="tabular-nums">{group.pages.length}</span></span>
                           {(group.type === 'concept' || group.type === 'entity') && onNewKnowledge && (
                             <button
@@ -109,7 +109,7 @@ export function ReaderSidePanel({ bookId, collapsed, onCollapsedChange, onOpenPa
                         {group.pages.length === 0 ? (
                           group.type === 'source' && onCreateSummary
                             // 没有内容总结：这一行直接可点，写一篇去
-                            ? <PendingSummaryNode iconClassName="size-[15px]" onClick={onCreateSummary} />
+                            ? <PendingSummaryNode iconClassName="size-3.5" onClick={onCreateSummary} />
                             : <p className="px-1 py-2 text-xs leading-relaxed text-muted-foreground">{group.type === 'source' ? '这份资料还没有整理成内容总结。' : group.type === 'excerpt' ? '还没有摘录，选中原文点「摘录」即可加入。' : `暂无直接关联的${group.label}。`}</p>
                         ) : group.pages.map(page => (
                           <Button

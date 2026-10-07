@@ -240,19 +240,19 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, reviewLi
           {editorsText && (
             <div className="flex items-center gap-2">
               <EditorAvatars editors={editors} />
-              <span className="text-[12px] text-muted-foreground">{editorsText}</span>
+              <span className="text-xs text-muted-foreground">{editorsText}</span>
             </div>
           )}
           {concepts.length > 0 && (
             <div>
-              <div className="text-[12px] font-semibold text-muted-foreground mb-2">相关概念</div>
+              <div className="text-xs text-muted-foreground mb-2">相关概念</div>
               <div className="flex flex-wrap gap-1.5">
                 {concepts.map(c => (
                   <button
                     key={c.rel}
                     onClick={() => onOpenPage(c.rel)}
                     title={c.rel}
-                    className="h-6 px-2 rounded-full bg-muted text-[12px] text-foreground/80 hover:bg-muted/70 transition-colors"
+                    className="h-6 px-2 rounded-full bg-muted text-xs text-foreground/80 hover:bg-muted/70 transition-colors"
                   >
                     {c.title}
                   </button>
@@ -276,14 +276,14 @@ function PageHeader({ page, names, onOpenPage }: {
 }) {
   return (
     <div>
-      <h1 className={page.type === 'question' ? 'text-2xl font-semibold leading-snug break-words' : 'text-xl font-bold leading-snug break-words'}>{page.title}</h1>
+      <h1 className="text-xl font-semibold leading-snug break-words">{page.title}</h1>
       <PageMeta page={page} names={names} onOpenPage={onOpenPage} />
     </div>
   );
 }
 
 /**
- * 主题概览的页头（照原型 pages.js 的 metaChips）：h1 20px / 700，
+ * 主题概览的页头（照原型 pages.js 的 metaChips）：h1 20px / 600，
  * 元信息行 = 状态点 + 状态 + 「N 份资料」+「M 篇文档」（没有不出）+「X 编辑」（口径同首页卡片）。
  * 给了 onRename 时标题可点着改名（h1 语义留着，里面套一个按钮）。
  */
@@ -314,7 +314,7 @@ function TopicNoteHeader({ page, index, onRename }: { page: WikiPage; index: Wik
         <span className="text-xs text-muted-foreground">{STATUS_LABEL[status]}</span>
         <span className={CHIP}>{materials} 份资料</span>
         {outputs > 0 && <span className={CHIP}>{outputs} 篇主题页</span>}
-        {edited && <span className="text-[11px] text-muted-foreground">{edited}编辑</span>}
+        {edited && <span className="text-xs text-muted-foreground">{edited}编辑</span>}
       </div>
     </div>
   );
@@ -346,7 +346,7 @@ function TopicDocList({ outputs, onOpen, footer }: {
           >
             <span className={typeDotClass(output.type)} />
             <span className="min-w-0 flex-1 truncate">{output.title}</span>
-            {edited && <span className="shrink-0 text-[12px] text-muted-foreground">{edited}编辑</span>}
+            {edited && <span className="shrink-0 text-xs text-muted-foreground">{edited}编辑</span>}
           </button>
         );
       })}
@@ -371,10 +371,10 @@ function PageMeta({ page, names, onOpenPage }: {
   return (
     <>
       {updated
-        ? <div className="mt-1.5 text-[12px] text-muted-foreground tabular-nums">{updated}更新</div>
-        : created && <div className="mt-1.5 text-[12px] text-muted-foreground tabular-nums">{created}创建</div>}
+        ? <div className="mt-1.5 text-xs text-muted-foreground tabular-nums">{updated}更新</div>
+        : created && <div className="mt-1.5 text-xs text-muted-foreground tabular-nums">{created}创建</div>}
       {merged.length > 0 && (
-        <div className="mt-1 text-[12px] text-muted-foreground">
+        <div className="mt-1 text-xs text-muted-foreground">
           合并自：
           {merged.map((m, i) => (
             <span key={`${m.name}-${i}`}>
@@ -408,9 +408,9 @@ function ConflictBanner({ pages, onOpenPage }: {
         onClick={() => setOpen(v => !v)}
         className="w-full flex items-center gap-2 text-[13px] text-foreground"
       >
-        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-danger" />
+        <AlertTriangle className="size-3.5 shrink-0 text-danger" />
         <span className="flex-1 text-left">与 {pages.length} 个页面存在未裁决冲突</span>
-        {open ? <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" /> : <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />}
+        {open ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />}
       </button>
       {open && (
         <div className="mt-2 flex flex-col items-start gap-1 pl-[22px]">
@@ -419,7 +419,7 @@ function ConflictBanner({ pages, onOpenPage }: {
               key={p.rel}
               onClick={() => onOpenPage(p.rel)}
               title={p.rel}
-              className="text-[12px] text-primary hover:underline"
+              className="text-xs text-primary hover:underline"
             >
               {p.title}
             </button>
@@ -474,7 +474,7 @@ function MaterialLayout({ page, body, index, names, reviewBar, reviewLine, onOpe
   const typeLine = (
     <div className="flex items-center gap-2 mb-2">
       <span className={typeDotClass(page.type)} />
-      <span className="text-[12px] text-muted-foreground">{type.label}</span>
+      <span className="text-xs text-muted-foreground">{type.label}</span>
     </div>
   );
   const headerFoot = (
@@ -538,14 +538,14 @@ function BookBacklink({ bookId, onOpenBook }: {
   const title = books.titles.get(bookId);
 
   if (books.loaded && !title) {
-    return <div className="mt-1 text-[12px] text-muted-foreground/70">原文已不在全部资料中</div>;
+    return <div className="mt-1 text-xs text-muted-foreground/70">原文已不在全部资料中</div>;
   }
   return (
     <button
       onClick={() => onOpenBook(bookId)}
-      className="mt-1 inline-flex items-center gap-1 text-[12px] text-primary hover:underline"
+      className="mt-1 inline-flex items-center gap-1 text-xs text-primary hover:underline"
     >
-      <Book className="h-3 w-3" />
+      <Book className="size-3" />
       回原文{title ? `：${title}` : ''}
     </button>
   );

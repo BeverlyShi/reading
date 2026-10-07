@@ -109,7 +109,7 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
           onMouseLeave={vm.hideLeftBtn}
           aria-label="上一页"
         >
-          <ChevronLeft className="h-4 w-4" />
+          <ChevronLeft className="size-4" />
         </button>
       )}
 
@@ -135,7 +135,8 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
           onMouseLeave={vm.hideRightBtn}
           aria-label="下一页"
         >
-          <ChevronRight className="h-4 w-4" />
+          <ChevronRight className="size-4" />
+
         </button>
       )}
 
@@ -168,7 +169,7 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
       >
         <div className="rounded-full px-4 py-1.5 text-center" style={{ ...glassBarStyle, color: glass.text }}>
           {vm.chapterLabel && (
-            <p className="text-[11px] truncate max-w-[16rem] leading-none">
+            <p className="text-xs truncate max-w-[16rem] leading-none">
               {vm.chapterLabel}
             </p>
           )}

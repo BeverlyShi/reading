@@ -72,7 +72,7 @@ export function WikiRootPrompt({ hint }: { hint: string }) {
         onClick={() => void pick()}
         className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-primary text-primary-foreground text-[13px] font-semibold hover:bg-primary/90 transition-colors"
       >
-        <FolderPlus className="h-3.5 w-3.5" />
+        <FolderPlus className="size-3.5" />
         选择 wiki 目录
       </button>
     </div>

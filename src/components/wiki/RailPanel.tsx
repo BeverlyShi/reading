@@ -86,9 +86,9 @@ export function RailPanel({ tier, page, isMain, index, names, aside, onOpenPage,
       <div className="h-full overflow-y-auto px-3 py-4 space-y-3">
         <button
           onClick={toggleOpen}
-          className="w-full h-7 inline-flex items-center gap-1.5 px-2 rounded-md text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+          className="w-full h-7 inline-flex items-center gap-1.5 px-2 rounded-md text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
         >
-          <Waypoints className="h-3.5 w-3.5 shrink-0" />
+          <Waypoints className="size-3.5 shrink-0" />
           {label}
         </button>
         {isMain ? aside : <PageBrief page={page} index={index} names={names} onOpenPage={onOpenPage} />}
@@ -123,20 +123,20 @@ export function PageBrief({ page, index, names, onOpenPage }: {
     <>
       {page.type === 'question' && (
         <div className="flex items-center gap-2">
-          <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
-          <span className="text-[12px] text-muted-foreground">{STATUS_LABEL[page.status]}</span>
+          <span className={`size-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
+          <span className="text-xs text-muted-foreground">{STATUS_LABEL[page.status]}</span>
         </div>
       )}
       {concepts.length > 0 && (
         <div>
-          <div className="text-[12px] font-semibold text-muted-foreground mb-2">相关概念</div>
+          <div className="text-xs text-muted-foreground mb-2">相关概念</div>
           <div className="flex flex-wrap gap-1.5">
             {concepts.map(c => (
               <button
                 key={c.rel}
                 onClick={() => onOpenPage(c.rel)}
                 title={c.rel}
-                className="h-6 px-2 rounded-full bg-muted text-[12px] text-foreground/80 hover:bg-muted/70 transition-colors"
+                className="h-6 px-2 rounded-full bg-muted text-xs text-foreground/80 hover:bg-muted/70 transition-colors"
               >
                 {c.title}
               </button>

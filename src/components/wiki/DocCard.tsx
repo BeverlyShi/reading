@@ -23,11 +23,11 @@ export const DOC = 'mx-auto w-full max-w-[760px]';
 /** .doc-card */
 export const DOC_CARD = 'min-w-0 rounded-xl px-9 pt-7 pb-10 shadow-[0_0_0_1px_rgba(0,0,0,.07)]';
 /** .doc h1 */
-export const DOC_H1 = 'mb-2.5 text-xl leading-[1.35] font-bold break-words';
+export const DOC_H1 = 'mb-2.5 text-xl leading-[1.35] font-semibold break-words';
 /** .doc .meta */
 export const DOC_META = 'mb-5 flex flex-wrap items-center gap-1.5';
 /** .chip */
-export const CHIP = 'inline-flex h-[22px] max-w-[240px] shrink-0 items-center gap-[5px] rounded-full bg-muted px-2 text-[11px] whitespace-nowrap text-foreground/70';
+export const CHIP = 'inline-flex h-[22px] max-w-[240px] shrink-0 items-center gap-[5px] rounded-full bg-muted px-2 text-xs whitespace-nowrap text-foreground/70';
 /** .chip.link */
 export const CHIP_LINK = cn(CHIP, 'cursor-pointer hover:bg-foreground/8 hover:text-foreground');
 /** .chip.brand */
@@ -91,8 +91,8 @@ export function BookOriginalBody({ book, onRead }: { book: Book; onRead: () => v
         book={book}
         className="mb-[22px]"
         action={(
-          <Button className="h-7 gap-1.5 rounded-md px-2.5 text-xs" onClick={onRead}>
-            整屏阅读<ExternalLink className="size-[13px]" />
+          <Button className="h-7 gap-1.5 rounded-md px-2.5 text-[13px]" onClick={onRead}>
+            整屏阅读<ExternalLink className="size-3.5" />
           </Button>
         )}
       />
@@ -126,7 +126,7 @@ export function ExternalWriteBar({ onLoadDisk, onKeepMine }: {
         type="button"
         onClick={onLoadDisk}
         title="放弃屏幕上这一版，换成磁盘上 Claude 改过的那一版"
-        className="h-6 shrink-0 rounded-md px-2 text-[12px] text-foreground/80 transition-colors hover:bg-muted hover:text-foreground"
+        className="h-6 shrink-0 rounded-md px-2 text-[13px] text-foreground/80 transition-colors hover:bg-muted hover:text-foreground"
       >
         载入磁盘版本（丢弃我的改动）
       </button>
@@ -134,7 +134,7 @@ export function ExternalWriteBar({ onLoadDisk, onKeepMine }: {
         type="button"
         onClick={onKeepMine}
         title="继续写你的这一版；下一次自动保存会覆盖磁盘上 Claude 改过的那一版"
-        className="h-6 shrink-0 rounded-md px-2 text-[12px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        className="h-6 shrink-0 rounded-md px-2 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
         保留我的改动
       </button>
@@ -200,10 +200,10 @@ export function SharedKnowledgeBanner({ users, editing, bannerRef, onToggle, onO
         {chips}
       </div>
       {editing ? (
-        <Button className="h-7 shrink-0 rounded-md px-2.5 text-xs" onClick={onToggle}>完成</Button>
+        <Button className="h-7 shrink-0 rounded-md px-2.5 text-[13px]" onClick={onToggle}>完成</Button>
       ) : (
-        <Button variant="outline" className="h-7 shrink-0 gap-1.5 rounded-md px-2.5 text-xs" onClick={onToggle}>
-          <Pencil className="size-[13px]" />编辑
+        <Button variant="outline" className="h-7 shrink-0 gap-1.5 rounded-md px-2.5 text-[13px]" onClick={onToggle}>
+          <Pencil className="size-3.5" />编辑
         </Button>
       )}
     </div>
@@ -219,11 +219,12 @@ export function KnowledgeBacklinks({ bookIds, onOpen }: { bookIds: string[]; onO
   if (items.length === 0) return null;
   return (
     <div role="group" aria-label="出现在这些资料里" className="mt-[26px] border-t border-border pt-3.5">
-      <div className="mb-2 text-xs font-semibold text-muted-foreground">出现在这些资料里</div>
+      <div className="mb-2 text-xs text-muted-foreground">出现在这些资料里</div>
       <div className="flex flex-wrap gap-1.5">
         {items.map(book => (
           <button key={book.id} type="button" title={book.title} onClick={() => onOpen(book.id)} className={CHIP_LINK}>
-            <FormatIcon format={book.format} className="size-[11px] shrink-0" />
+            <FormatIcon format={book.format} className="size-3 shrink-0" />
+
             <span className="truncate">{truncateTitle(book.title, 26)}</span>
           </button>
         ))}

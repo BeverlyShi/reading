@@ -40,14 +40,14 @@ export function WikiInlineImage({ src, alt, pageRel, ...rest }: {
   }
   if (target.kind === 'invalid' || failed) {
     return (
-      <span className="inline-flex items-center rounded-lg border border-dashed border-border px-2.5 py-1 text-[12px] text-muted-foreground">
+      <span className="inline-flex items-center rounded-lg border border-dashed border-border px-2.5 py-1 text-xs text-muted-foreground">
         图片无法显示{alt ? `：${alt}` : ''}
       </span>
     );
   }
   if (!dataUrl) {
     return (
-      <span className="inline-flex items-center rounded-lg border border-dashed border-border/70 px-2.5 py-1 text-[12px] text-muted-foreground/70">
+      <span className="inline-flex items-center rounded-lg border border-dashed border-border/70 px-2.5 py-1 text-xs text-muted-foreground/70">
         图片加载中…
       </span>
     );

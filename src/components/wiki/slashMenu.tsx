@@ -299,12 +299,11 @@ function SlashMenuList({ items, active, query, onActiveChange, onPick }: {
                 >
                   <Icon
                     aria-hidden="true"
-                    strokeWidth={2}
                     className="size-4 shrink-0 text-muted-foreground group-data-[selected=true]/command-item:text-foreground"
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13px] font-medium">{item.title}</span>
-                    <span className="block truncate text-[11px] text-muted-foreground">{item.description}</span>
+                    <span className="block truncate text-[13px]">{item.title}</span>
+                    <span className="block truncate text-xs text-muted-foreground">{item.description}</span>
                   </span>
                 </CommandItem>
               );
@@ -313,7 +312,7 @@ function SlashMenuList({ items, active, query, onActiveChange, onPick }: {
         ))}
       </CommandList>
       <Separator />
-      <div className="flex gap-3 px-3 py-2 text-[10px] text-muted-foreground">
+      <div className="flex gap-3 px-3 py-2 text-xs text-muted-foreground">
         <span><kbd>↑↓</kbd> 选择</span>
         <span><kbd>↵</kbd> 插入</span>
         <span className="ml-auto"><kbd>Esc</kbd> 关闭</span>

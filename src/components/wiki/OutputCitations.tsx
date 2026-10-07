@@ -36,10 +36,10 @@ export function OutputCitations({ page, index, onOpenPage }: {
     <div className="mt-1">
       <button
         onClick={() => setOpen(v => !v)}
-        className="flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground transition-colors"
+        className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
       >
         <span>被 {outputs.length} 篇主题页引用</span>
-        {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+        {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
       </button>
       {open && (
         <div className="mt-1 flex flex-col items-start gap-1">
@@ -48,7 +48,7 @@ export function OutputCitations({ page, index, onOpenPage }: {
               key={p.rel}
               onClick={() => onOpenPage(p.rel)}
               title={p.rel}
-              className="max-w-full truncate text-[12px] text-primary hover:underline"
+              className="max-w-full truncate text-xs text-primary hover:underline"
             >
               {p.title}
             </button>

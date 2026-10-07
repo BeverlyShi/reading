@@ -151,13 +151,13 @@ export function CiteParagraphPicker({ pages, currentRel, mode, onCancel, onPick 
                 title="返回选页面"
                 aria-label="返回选页面"
                 onClick={back}
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
-                <ChevronLeft className="h-3.5 w-3.5" />
+                <ChevronLeft className="size-3.5" />
               </button>
               <span className={typeDotClass(page.type)} />
               <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{page.title}</span>
-              <span className="shrink-0 text-[11px] text-muted-foreground">
+              <span className="shrink-0 text-xs text-muted-foreground">
                 {blocks ? `${blocks.length} 段` : '读取中…'}
               </span>
             </div>
@@ -167,12 +167,12 @@ export function CiteParagraphPicker({ pages, currentRel, mode, onCancel, onPick 
                 type="button"
                 disabled={busy || !blocks || blocks.length === 0}
                 onClick={() => void confirm()}
-                className="flex h-7 items-center gap-1.5 rounded-md bg-primary px-3 text-[12px] text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="flex h-7 items-center gap-1.5 rounded-md bg-primary px-3 text-[13px] text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
               >
-                {busy && <Loader2 className="h-3 w-3 animate-spin" />}
+                {busy && <Loader2 className="size-3.5 animate-spin" />}
                 {CONFIRM_LABEL[mode]}
               </button>
-              <span className="text-[11px] text-muted-foreground">出处自动写好，无需再填</span>
+              <span className="text-xs text-muted-foreground">出处自动写好，无需再填</span>
             </div>
           </>
         ) : (
@@ -184,13 +184,13 @@ export function CiteParagraphPicker({ pages, currentRel, mode, onCancel, onPick 
                 title="关闭"
                 aria-label="关闭"
                 onClick={onCancel}
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
-                <X className="h-3 w-3" />
+                <X className="size-3.5" />
               </button>
             </div>
             <label className="flex h-[30px] items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2.5">
-              <Search className="h-3 w-3 shrink-0 text-muted-foreground" />
+              <Search className="size-3.5 shrink-0 text-muted-foreground" />
               <input
                 autoFocus
                 value={query}
@@ -203,7 +203,8 @@ export function CiteParagraphPicker({ pages, currentRel, mode, onCancel, onPick 
             </label>
             <div className="mt-2.5 flex max-h-[260px] flex-col gap-0.5 overflow-y-auto">
               {candidates.length === 0 ? (
-                <div className="px-1 py-2 text-[12px] text-muted-foreground">没有匹配的页面</div>
+                <div className="px-1 py-2 text-xs
+ text-muted-foreground">没有匹配的页面</div>
               ) : candidates.map((p, i) => {
                 const n = counts.get(p.rel);
                 return (
@@ -218,7 +219,7 @@ export function CiteParagraphPicker({ pages, currentRel, mode, onCancel, onPick 
                   >
                     <span className={typeDotClass(p.type)} />
                     <span className="min-w-0 flex-1 truncate">{p.title}</span>
-                    <span className="shrink-0 text-[11px] text-muted-foreground">
+                    <span className="shrink-0 text-xs text-muted-foreground">
                       {TYPE_META[p.type].label}
                       {n !== undefined && n >= 0 ? ` · ${n} 段` : ''}
                     </span>
@@ -238,9 +239,11 @@ function ParagraphList({ blocks, picked, onPick }: {
   picked: number;
   onPick: (i: number) => void;
 }) {
-  if (!blocks) return <div className="px-1 py-2 text-[12px] text-muted-foreground">读取中…</div>;
+  if (!blocks) return <div className="px-1 py-2 text-xs
+ text-muted-foreground">读取中…</div>;
   if (blocks.length === 0) {
-    return <div className="px-1 py-2 text-[12px] text-muted-foreground">这一页没有能引用的段落</div>;
+    return <div className="px-1 py-2 text-xs
+ text-muted-foreground">这一页没有能引用的段落</div>;
   }
 
   return (
@@ -250,7 +253,8 @@ function ParagraphList({ blocks, picked, onPick }: {
           key={block.index}
           type="button"
           onMouseDown={e => { e.preventDefault(); onPick(i); }}
-          className={`rounded-lg border px-2.5 py-2 text-left text-[12px] leading-[1.55] transition-colors ${
+          className={`rounded-lg border px-2.5 py-2 text-left text-xs
+ leading-[1.55] transition-colors ${
             i === picked
               ? 'border-primary bg-primary/8 text-foreground'
               : 'border-transparent text-muted-foreground hover:bg-muted/60'

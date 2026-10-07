@@ -264,19 +264,19 @@ export function WikiDocCard({
             {page.type === 'source' && <span className={CHIP} title={rel}><span className="truncate">{rel}</span></span>}
             {(page.type === 'source' || page.type === 'excerpt') && page.bookId && onOpenOriginal && (
               <button type="button" onClick={() => onOpenOriginal(page.bookId!)} className={CHIP_LINK}>
-                <BookOpen aria-hidden="true" className="size-[11px]" /><span>看原文</span>
+                <BookOpen aria-hidden="true" className="size-3" /><span>看原文</span>
               </button>
             )}
             {page.type === 'output' && <span className={CHIP_BRAND}>主题页</span>}
             {page.type === 'output' && fromTopic && outputTopicRels(page, index).includes(fromTopic.rel) && (
               <button type="button" title={fromTopic.title} onClick={fromTopic.onOpen} className={CHIP_LINK}>
-                <Pin aria-hidden="true" className="size-[11px]" />
+                <Pin aria-hidden="true" className="size-3" />
                 <span className="truncate">来自主题：{truncateTitle(fromTopic.title, 16)}</span>
               </button>
             )}
             <span
               title="自动保存：停笔即落盘，稍后记入 git"
-              className={cn('text-[11px] text-muted-foreground tabular-nums', saveState === 'error' && 'text-danger')}
+              className={cn('text-xs text-muted-foreground tabular-nums', saveState === 'error' && 'text-danger')}
             >
               {SAVE_LABEL[saveState]}{updated ? ` · ${updated}更新` : ''}
             </span>

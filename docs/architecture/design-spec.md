@@ -88,7 +88,7 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
 | 20px | `text-xl` | 文章 / 资料 / 文档 / wiki 页的大标题（每页至多一个）。**全 app 最大字号** |
 | 16px | `text-base` | 页头面包屑（上一级灰常规、当前页 600）、区块 / 弹窗 / 面板标题 |
 | 14px | `text-sm` | 列表条目标题、正文、侧栏一级项 |
-| 13px | `text-[13px]` | 界面文字：按钮、筛选、菜单项、表格单元、输入框、侧栏子项、摘要 |
+| 13px | `text-[13px]` | 界面文字：按钮、筛选、菜单项、表格单元（含名称列，所有表格一律 13px / 400）、输入框、侧栏子项、摘要 |
 | 12px | `text-xs` | 辅助信息（来源 / 时间 / 已收录 / 最近更新）、表头、分组标签、表单小标签、角标 |
 
 - `text-[12px]` 一律写 `text-xs`，`text-[14px]` 写 `text-sm`（同值，统一写法）。
@@ -136,7 +136,8 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
 
 `tests/designTokens.test.ts` 扫 `src/**/*.{ts,tsx,css}`（排除 `__tests__`），出现档外字号（`text-[Npx]` 的 N 不在
 12 / 13 / 14 / 16 / 20、`text-lg`、`text-2xl` 及以上）、档外字重（`font-medium` / `font-bold` / `font-extrabold` /
-`font-black` / `font-light` / `font-[数字]`）、`size-2.5` 或 `strokeWidth` 即失败，报 文件:行:命中的类。例外写行级注释
+`font-black` / `font-light` / `font-[数字]`）、`size-2.5` 或 `strokeWidth`，以及 CSS 里档外的 `font-size: Npx` 与 400 / 600 以外的
+`font-weight` 即失败，报 文件:行:命中的类。例外写行级注释
 `design-token-exception: 原因`（命中行或其上一行），或进测试里的文件级允许名单（每项写原因，尽量少）。
 
 ## 3. 圆角（6 档封顶）
@@ -174,7 +175,7 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
 - ✅ 功能色/类型色 v1.1 定稿（PR #420）
 - ✅ 品牌色统一收官：`--primary` 与 `--ring` 切换为品牌钴蓝（浅 #3457D5 / 深 #6F8BFF，深色 primary 前景配深字）；全库 `text-primary`/`bg-primary` 等 90+ 处随变量自动生效
 - ✅ 3 处 violet 标签（「已钉住」「手动管理」「新」）归入品牌钴蓝淡色用法（`text-brand` + `bg-brand/10~12`）
-- ✅ 字号/圆角/字重存量漂移全量收敛（映射见 §2.1 / §3；2026-10-07 字号再收为 5 档、字重 2 档、图标 4 档，见 §2，wiki 与阅读器在批 2；例外保留：`rounded-[min(...)]` 动态表达式、`rounded-[inherit]`。原「画布岛屿领地 `rounded-[24px]`」的例外已随老画布退役消失，2026-08-23；画布现在的圆角是写作卡片 14px / 组件方块 10px / 模板区域 20px / 槽位框 14px，写在 `ConversationCanvas/canvas.css` 里）
+- ✅ 字号/圆角/字重存量漂移全量收敛（映射见 §2.1 / §3；2026-10-07 字号再收为 5 档、字重 2 档、图标 4 档，见 §2，wiki 与阅读器已在批 2 收敛，文件级允许名单只剩交互模块示例代码；例外保留：`rounded-[min(...)]` 动态表达式、`rounded-[inherit]`。原「画布岛屿领地 `rounded-[24px]`」的例外已随老画布退役消失，2026-08-23；画布现在的圆角是写作卡片 14px / 组件方块 10px / 模板区域 20px / 槽位框 14px，写在 `ConversationCanvas/canvas.css` 里）
 - ⏸ 深色模式逐屏走查（暂缓；但新变量的深色值必须同步写入 `.dark`，防止现状退化）
 
 ## 主题详情页（2026-09-08）
@@ -227,6 +228,7 @@ CSS 变量定义在 `src/App.css`（`:root` 浅色 / `.dark` 深色），经 `@t
 - 状态分组条（2026-10-07 起，`TopicStatusBand`）：横跨内容区、高 40、圆角 10、底色状态色 10%（`STATUS_TINT`），外层 `bg-background` 吸顶；
   左整块按钮 = 箭头（展开朝下、收起朝右）+ `StatusRing`（14px）+ 14px / 600 状态名，右侧「+」平时隐藏、悬停 / 聚焦显示；不显示组内数量。
 - 列表布局表格：`rounded-xl border`，三列 `minmax(0,1fr) 180px 150px`，表头 42 高 `bg-muted` 12px 灰字吸顶，行高 48、悬停 `bg-muted/50`；
+  单元格（含名称列）一律 13px / 400，与订阅源、发现页表格同一规矩；
   分组行同状态色浅底。最近编辑沿用 `formatRelativeEdited`。
 - 看板布局（2026-10-07，`TopicsBoard`，照 PlanC `isBoard`）：列间距 14；展开的列 `flex: 1 1 0`、`bg-muted`、圆角 14、内边距 6 / 8，
   列头高 44 = 整块收起按钮（向下箭头 + `StatusRing` + 14px / 600 状态名）+ 悬停出现的「+」；收起的列是宽 52 的同色竖条，

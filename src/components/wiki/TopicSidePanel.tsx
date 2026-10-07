@@ -53,7 +53,7 @@ export function TopicSidePanel({ tab, onTabChange, collapsed, onCollapsedChange,
             </Tabs.Tab>
           </Tabs.List>
           <button ref={collapseButton} type="button" title="收起左栏" aria-label="收起左栏" aria-expanded={true} onClick={toggleCollapsed} className={ICON_BTN}>
-            <PanelLeft className="size-[15px]" />
+            <PanelLeft className="size-3.5" />
           </button>
         </div>
         <ScrollArea className={cn('min-h-0 flex-1', compact && 'max-h-72 [&_[data-slot=scroll-area-viewport]]:max-h-72')}>

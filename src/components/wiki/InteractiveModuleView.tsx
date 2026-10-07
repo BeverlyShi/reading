@@ -42,7 +42,7 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
         {editable && <span data-drag-handle className="cursor-grab text-muted-foreground" title="拖动模块"><GripVertical className="size-4" /></span>}
         {editing && editable
           ? <Input aria-label="模块标题" className="h-7 min-w-0 flex-1 text-xs" value={attrs.title} maxLength={120} onChange={event => updateAttributes({ title: event.target.value })} />
-          : <span className="min-w-0 flex-1 truncate px-1 text-xs font-medium">{attrs.title}</span>}
+          : <span className="min-w-0 flex-1 truncate px-1 text-xs font-semibold">{attrs.title}</span>}
         {editable && <>
           {!editing && attrs.format === 'react' && <Button variant="ghost" size="sm" aria-pressed={textEditing} onClick={() => setTextEditing(value => !value)}>{textEditing ? '完成文字编辑' : '编辑文字'}</Button>}
           <Button variant="ghost" size="icon-xs" aria-label="编辑代码" onClick={() => { setTextEditing(false); setEditing(true); setError(''); }}><Code2 /></Button>

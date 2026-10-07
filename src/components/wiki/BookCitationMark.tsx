@@ -41,7 +41,7 @@ export function BookCitationMark({ position, bookTitle, onOpen, onMouseDown, cla
         className,
       )}
     >
-      <BookOpen className="inline size-[10px] align-baseline" />
+      <BookOpen className="inline size-3 align-baseline" />
     </sup>
   );
 }

@@ -67,7 +67,7 @@ export function ReferenceSuggestionList({ items, query, active, opened, childAct
               className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] ${i === active ? 'bg-accent' : 'hover:bg-accent'}`}>
               <span className={typeDotClass(item.page.type)} />
               <span className="min-w-0 flex-1 truncate"><HighlightedText text={item.page.title} query={query} /></span>
-              <span className="max-w-[45%] shrink-0 truncate text-right text-[11px] text-muted-foreground">
+              <span className="max-w-[45%] shrink-0 truncate text-right text-xs text-muted-foreground">
                 {TYPE_META[item.page.type].label}
               </span>
             </button> : <DropdownMenuSub open={opened === i} highlightItemOnHover={false}

@@ -5,10 +5,11 @@
  * - 字号只 5 档 12 / 13 / 14 / 16 / 20：任意值 text-[Npx] 的 N 必须在档内；text-lg、text-2xl 及以上禁用。
  * - 字重只 400 / 600：font-medium / bold / extrabold / black / light 与 font-[数字]、font-数字 禁用。
  * - 图标：size-2.5 与 strokeWidth 禁用。
+ * - CSS（含 tsx 里的样式字符串）：`font-size: Npx` 的 N 必须在档内；`font-weight` 只允许 400 / 600 / normal / inherit。
  *
  * 例外两种写法：
  * - 行级：命中行本身或上一行带 `design-token-exception: 原因`（阅读器正文、prose 正文、代码块等）；
- * - 文件级：下面的 ALLOWED_FILES，每项写明原因。批 2 待改的文件先挂在这里，批 2 完成后只留真例外。
+ * - 文件级：下面的 ALLOWED_FILES，每项写明原因；尽量不用，优先写行级注释。
  */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
@@ -30,43 +31,18 @@ const RULES: { name: string; re: RegExp; ok?: (m: RegExpExecArray) => boolean }[
   { name: '字重任意值', re: /\bfont-(?:\[\d+\]|\d+\b)/g },
   { name: '图标最小 size-3（12px）', re: /\bsize-2\.5\b/g },
   { name: '图标线宽用 lucide 默认，不传 strokeWidth', re: /\bstrokeWidth\b/g },
+  {
+    name: 'CSS 字号不在 12/13/14/16/20 档内',
+    re: /\bfont-size:\s*(\d+(?:\.\d+)?)px/g,
+    ok: m => ALLOWED_PX.has(Number(m[1])),
+  },
+  { name: 'CSS 字重只允许 400 / 600', re: /\bfont-weight:\s*(?!(?:400|600|normal|inherit)\b)[\w-]+/g },
 ];
 
 /** 文件级允许名单（相对仓库根的路径 → 原因）。 */
 const ALLOWED_FILES: Record<string, string> = {
-  // ── 批 2：wiki 与阅读器，待改 ──
-  'src/components/wiki/CiteParagraphPicker.tsx': '批 2',
-  'src/components/wiki/DocCard.tsx': '批 2',
-  'src/components/wiki/EditorBubbleMenu.tsx': '批 2',
-  'src/components/wiki/GraphNodeGlyph.tsx': '批 2',
-  'src/components/wiki/InteractiveModuleView.tsx': '批 2',
-  'src/components/wiki/KnowledgeMap.tsx': '批 2',
-  'src/components/wiki/OutputCitations.tsx': '批 2',
-  'src/components/wiki/PeekColumn.tsx': '批 2',
-  'src/components/wiki/RailPanel.tsx': '批 2',
-  'src/components/wiki/ReaderKnowledgePanel.tsx': '批 2',
-  'src/components/wiki/ReaderSidePanel.tsx': '批 2',
-  'src/components/wiki/ReviewAnnotation.tsx': '批 2',
-  'src/components/wiki/TabStrip.tsx': '批 2',
-  'src/components/wiki/TopicDocumentOutline.tsx': '批 2',
-  'src/components/wiki/TopicMaterialsRail.tsx': '批 2',
-  'src/components/wiki/TopicSidePanel.tsx': '批 2',
-  'src/components/wiki/WikiDocCard.tsx': '批 2',
-  'src/components/wiki/WikiInlineImage.tsx': '批 2',
-  'src/components/wiki/WikiMarkdown.tsx': '批 2',
-  'src/components/wiki/WikiPageShell.tsx': '批 2',
-  'src/components/wiki/WikiReadingView.tsx': '批 2',
-  'src/components/wiki/WikiTabShared.tsx': '批 2',
-  'src/components/wiki/slashMenu.tsx': '批 2',
-  'src/components/wiki/wikiEditorExtensions.tsx': '批 2',
-  'src/components/wiki/wikiLinkSuggestion.tsx': '批 2',
-  'src/pages/ReaderPage/components/EpubReaderArea.tsx': '批 2',
-  'src/pages/ReaderPage/components/NonEpubReaderView.tsx': '批 2',
-  'src/components/PlainTextReader.tsx': '批 2',
-  'src/components/TocPanel.tsx': '批 2',
-  'src/components/TranslationBubble.tsx': '批 2',
-  'src/components/SelectionActionBar/index.tsx': '批 2',
-  // ── 真例外 ──
+  // 「填入示例」写进用户交互模块的示例 HTML，在沙箱 iframe 里渲染，属用户内容；模板字符串里写不了行级注释
+  'src/services/wiki/interactiveModule.ts': '交互模块示例代码（用户内容）',
 };
 
 function walk(dir: string, out: string[] = []): string[] {
