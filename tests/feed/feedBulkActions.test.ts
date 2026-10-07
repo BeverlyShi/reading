@@ -312,6 +312,35 @@ describe('取消订阅：延迟真删 + 撤销', () => {
     expect(repo.listFeeds).toHaveBeenCalledTimes(1);
   });
 
+  it('撤销窗口内重新订阅同一个源：不重插，复活进这次的主题、算作新增；同批其它源照常到点删除', async () => {
+    s().unsubscribeFeeds(['a', 'b']);
+    repo.listFeeds.mockResolvedValue(ALL_FEEDS());
+    const added = await s().followDirectoryFeeds(
+      [{ title: 'a', url: 'https://a.example.com/feed', lang: 'zh', desc: '' }], 'd2',
+    );
+    expect(added).toEqual(['a']);
+    expect(repo.insertFeed).not.toHaveBeenCalled();
+    expect(repo.setFeedsFolder).toHaveBeenCalledWith(['a'], 'd2');
+    expect(feedIds()).toEqual(['a', 'c']);
+
+    await vi.advanceTimersByTimeAsync(UNSUBSCRIBE_UNDO_MS);
+    expect(repo.deleteFeed.mock.calls).toEqual([['b']]);
+    repo.listFeeds.mockResolvedValue([]);
+  });
+
+  it('复活后撤销那次取消订阅：只读回同批其它源，复活的那个不受影响；之后再取消订阅它照常进新一批', async () => {
+    const undo = s().unsubscribeFeeds(['a', 'b']);
+    repo.listFeeds.mockResolvedValue(ALL_FEEDS());
+    await s().followDirectoryFeeds([{ title: 'a', url: 'https://a.example.com/feed', lang: 'zh', desc: '' }], null);
+    undo();
+    await settle();
+    expect(feedIds()).toEqual(['a', 'b', 'c']);
+    s().unsubscribeFeeds(['a']);
+    await vi.advanceTimersByTimeAsync(UNSUBSCRIBE_UNDO_MS);
+    expect(repo.deleteFeed.mock.calls).toEqual([['a']]);
+    repo.listFeeds.mockResolvedValue([]);
+  });
+
   it('feedActions.unsubscribeFeeds：toast 报名字 / 个数，带撤销，duration 与撤销窗口同长', async () => {
     unsubscribeFeeds([feed('a', 'd1')]);
     const [, options] = toast.mock.calls.at(-1) as [string, { duration: number }];

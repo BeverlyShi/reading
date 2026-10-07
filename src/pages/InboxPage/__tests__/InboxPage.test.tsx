@@ -371,9 +371,10 @@ describe('订阅源表格 · 交互', () => {
     expect(store().scope).toEqual({ kind: 'folder', folderId: 'x' });
   });
 
-  it('发现页容器放宽到 1000px', () => {
+  it('发现页容器与订阅表格页同宽（1120px），外层给浮条定位', () => {
     render(<InboxPage view="manager" {...handlers} />);
-    expect(screen.getByText('发现').parentElement).toHaveClass('max-w-[1000px]');
+    expect(screen.getByText('发现').parentElement).toHaveClass('max-w-[1120px]');
+    expect(screen.getByText('发现').parentElement!.parentElement).toHaveClass('relative');
   });
 });
 

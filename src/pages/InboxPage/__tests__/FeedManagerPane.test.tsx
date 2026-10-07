@@ -1,10 +1,11 @@
 /**
- * FeedManagerPane.test.tsx — 发现页：只有目录分类（「已订阅」标签与表格已退役）、默认打开第一个分类、
- * 页头「添加来源」「OPML」、分类卡片的订阅 / 取消订阅（直接生效 + 撤销）、搜索时高亮跳到第一个有命中的分类。
+ * FeedManagerPane.test.tsx — 发现页表格（发现页表格化方案 §3）：目录一行一个源（信源 / 分类 / 介绍 / 订阅）、
+ * 没有分类标签行与「全部订阅」、页头「添加来源」「OPML」、工具条的搜索 / 分类 / 状态筛选与「重置 ×」、
+ * 行内「+ 订阅」弹主题选择器选完即订、已订阅行「✓ 已订阅 · 主题名」+「取消订阅」、多选浮条（混选时各管各的、置灰规则）。
  *
- * 真渲染 FeedManagerPane；store、目录与添加来源弹窗打桩。
+ * 真渲染 FeedManagerPane；store、目录、feedActions 与添加来源弹窗打桩。
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Feed, FeedFolder } from '@/services/feed/types';
 import type { DirectoryCategory } from '@/services/feed/directory';
@@ -13,24 +14,28 @@ import { FeedManagerPane } from '../FeedManagerPane';
 const state = vi.hoisted(() => ({
   feeds: [] as Feed[],
   folders: [] as FeedFolder[],
-  undo: vi.fn(),
-  unsubscribeFeeds: vi.fn((_ids: string[]) => state.undo),
-  followDirectoryFeeds: vi.fn(async (list: unknown[]) => list.map((_, i) => `n${i}`)),
-  toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
+}));
+const actions = vi.hoisted(() => ({
+  followToTopic: vi.fn(async () => undefined),
+  createTopicAndFollow: vi.fn(async () => undefined),
+  unsubscribeFeeds: vi.fn(),
 }));
 
-vi.mock('sonner', () => ({ toast: state.toast }));
+vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }));
 vi.mock('@/stores/inboxStore', () => {
-  const snapshot = () => ({
-    feeds: state.feeds, folders: state.folders,
-    unsubscribeFeeds: state.unsubscribeFeeds, followDirectoryFeeds: state.followDirectoryFeeds,
-  });
+  const snapshot = () => ({ feeds: state.feeds, folders: state.folders });
   return {
     UNSUBSCRIBE_UNDO_MS: 6000,
     useInboxStore: Object.assign((select: (s: unknown) => unknown) => select(snapshot()), { getState: snapshot }),
   };
 });
+vi.mock('../feedActions', async importOriginal => ({
+  ...(await importOriginal<typeof import('../feedActions')>()),
+  ...actions,
+}));
 vi.mock('../AddSourceDialog', () => ({ AddSourceDialog: () => null }));
+// 表格样式借自 FeedSourceTable，它连带的收录控件会一路引到 PDF 解析（jsdom 没有 DOMMatrix）；发现页用不到收录
+vi.mock('../CollectControls', () => ({}));
 
 const CATEGORIES: DirectoryCategory[] = [
   {
@@ -42,6 +47,7 @@ const CATEGORIES: DirectoryCategory[] = [
   {
     id: 'design', title: '设计', feeds: [
       { title: 'Sidebar', url: 'https://sidebar.io/feed', lang: 'en', desc: '每日设计链接' },
+      { title: '阮一峰', url: 'https://ruanyifeng.com/atom.xml', lang: 'zh', desc: '科技爱好者周刊' },
     ],
   },
 ];
@@ -56,9 +62,17 @@ const feed = (id: string, title: string, url: string, patch: Partial<Feed> = {})
   folderId: null, createdAt: 0, ...patch,
 });
 
-const chip = (name: RegExp) => screen.getByRole('button', { name });
-const isActive = (el: HTMLElement) => el.className.includes('bg-accent ');
 const renderPane = () => render(<FeedManagerPane onOpenInbox={vi.fn()} />);
+const table = () => screen.getByRole('table', { name: '精选订阅源' });
+/** 表体各行的信源名（按可见顺序） */
+const rowTitles = () => within(table()).queryAllByRole('row').slice(1)
+  .map(row => row.querySelectorAll('[role="cell"]')[1]?.querySelector('[title]')?.textContent ?? '')
+  .filter(Boolean);
+const rowOf = (title: string) => within(table()).getAllByRole('row').find(row => row.textContent?.includes(title))!;
+const bar = () => screen.queryByRole('toolbar', { name: '批量操作' });
+const tick = (title: string, shift = false) =>
+  fireEvent.click(screen.getByRole('checkbox', { name: `选择${title}` }), { shiftKey: shift });
+const openFilter = (label: RegExp) => fireEvent.click(screen.getByRole('button', { name: label }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -69,15 +83,15 @@ beforeEach(() => {
   ];
 });
 
-describe('标签行', () => {
-  it('只有目录分类，默认选中第一个；没有「已订阅」标签与表格，也没有「我的导入」；标签和标题都不报数', () => {
+describe('表格', () => {
+  it('目录一行一个源、按目录顺序；列：信源 / 分类 / 介绍 / 订阅；没有分类标签行与「全部订阅」，不报数', () => {
     renderPane();
-    expect(screen.queryByText(/我的导入/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^已订阅$/ })).not.toBeInTheDocument();
-    expect(screen.queryByText('拉取频率')).not.toBeInTheDocument();
-    expect(screen.queryByText('自行添加')).not.toBeInTheDocument();
-    expect(isActive(chip(/^科技$/))).toBe(true);
-    expect(isActive(chip(/^设计$/))).toBe(false);
+    expect(within(table()).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['', '信源', '分类', '介绍', '订阅']);
+    expect(rowTitles()).toEqual(['少数派', 'The Verge', 'Sidebar', '阮一峰']);
+    expect(within(rowOf('Sidebar')).getByText('设计')).toBeInTheDocument();
+    expect(within(rowOf('Sidebar')).getByText('每日设计链接')).toHaveAttribute('title', '每日设计链接');
+    expect(screen.queryByRole('button', { name: /全部订阅/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^科技$/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/\d+ ?\/ ?\d+|个源|个启用/)).not.toBeInTheDocument();
   });
 
@@ -87,30 +101,133 @@ describe('标签行', () => {
     expect(screen.getByRole('button', { name: /OPML/ })).toBeInTheDocument();
   });
 
-  it('搜索时高亮跳到第一个有命中的分类，没命中的灰掉', () => {
+  it('已订阅行：「✓ 已订阅 · 主题名」，没归主题的报「未分类」；未订阅行只有「+ 订阅」', () => {
     renderPane();
-    const search = screen.getByRole('textbox', { name: '搜索订阅源' });
-    fireEvent.change(search, { target: { value: '每日设计' } });
-    expect(isActive(chip(/^设计$/))).toBe(true);
-    expect(chip(/科技/)).toBeDisabled();
+    expect(rowOf('阮一峰')).toHaveTextContent('已订阅 ·博客');
+    expect(rowOf('少数派')).toHaveTextContent('已订阅 ·未分类');
+    expect(within(rowOf('The Verge')).getByRole('button', { name: '订阅：The Verge' })).toBeInTheDocument();
+    expect(within(rowOf('The Verge')).queryByRole('button', { name: /取消订阅/ })).not.toBeInTheDocument();
   });
 });
 
-describe('分类卡片', () => {
-  it('未订阅的点「订阅」调 followDirectoryFeeds', async () => {
+describe('工具条筛选', () => {
+  it('搜索命中名称 / 介绍 / 分类名；出「重置 ×」，点了回到全部', () => {
     renderPane();
-    fireEvent.click(screen.getByRole('button', { name: '订阅：The Verge' }));
-    await waitFor(() => expect(state.followDirectoryFeeds).toHaveBeenCalledWith([CATEGORIES[0].feeds[1]]));
-    expect(state.toast.success).toHaveBeenCalledWith('已订阅《The Verge》');
+    const search = screen.getByRole('textbox', { name: '搜索' });
+    expect(search).toHaveAttribute('placeholder', '搜索名称或介绍');
+    expect(screen.queryByRole('button', { name: '重置' })).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: '周刊' } });
+    expect(rowTitles()).toEqual(['阮一峰']);
+    fireEvent.change(search, { target: { value: '科技' } });
+    expect(rowTitles()).toEqual(['少数派', 'The Verge', '阮一峰']);
+    fireEvent.click(screen.getByRole('button', { name: '重置' }));
+    expect(rowTitles()).toHaveLength(4);
   });
 
-  it('已订阅的点「已订阅」不弹确认，直接取消订阅，toast 带撤销', () => {
+  it('分类多选：勾哪类留哪类，徽标报名字', () => {
     renderPane();
-    fireEvent.click(screen.getByRole('button', { name: '已订阅：少数派' }));
+    openFilter(/^分类/);
+    fireEvent.click(screen.getByRole('checkbox', { name: '设计' }));
+    expect(rowTitles()).toEqual(['Sidebar', '阮一峰']);
+    expect(screen.getByRole('button', { name: /^分类/ })).toHaveTextContent('分类设计');
+  });
+
+  it('状态：已订阅 / 未订阅，再点同一个取消', () => {
+    renderPane();
+    openFilter(/^状态/);
+    fireEvent.click(screen.getByRole('checkbox', { name: '未订阅' }));
+    expect(rowTitles()).toEqual(['The Verge', 'Sidebar']);
+    openFilter(/^状态/);
+    fireEvent.click(screen.getByRole('checkbox', { name: '未订阅' }));
+    expect(rowTitles()).toHaveLength(4);
+  });
+
+  it('没有匹配：空态「没有匹配的源，换个词试试。」+「重置筛选」', () => {
+    renderPane();
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索' }), { target: { value: '不存在' } });
+    expect(screen.getByText('没有匹配的源，换个词试试。')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '重置筛选' }));
+    expect(rowTitles()).toHaveLength(4);
+  });
+});
+
+describe('行内订阅 / 取消订阅', () => {
+  it('「+ 订阅」弹主题选择器（带提示），选了主题就订进去', async () => {
+    renderPane();
+    fireEvent.click(screen.getByRole('button', { name: '订阅：The Verge' }));
+    expect(screen.getByText('订阅到哪个主题')).toBeInTheDocument();
+    for (const option of screen.getAllByRole('option')) expect(option).toHaveAttribute('data-checked', 'false');
+    fireEvent.click(screen.getByRole('option', { name: '博客' }));
+    expect(actions.followToTopic).toHaveBeenCalledWith([CATEGORIES[0].feeds[1]], 'f1');
+    await waitFor(() => expect(screen.queryByText('订阅到哪个主题')).not.toBeInTheDocument());
+  });
+
+  it('选择器里新建主题：createTopicAndFollow', () => {
+    renderPane();
+    fireEvent.click(screen.getByRole('button', { name: '订阅：Sidebar' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索或新建主题' }), { target: { value: '设计灵感' } });
+    fireEvent.click(screen.getByRole('option', { name: '新建主题「设计灵感」' }));
+    expect(actions.createTopicAndFollow).toHaveBeenCalledWith([CATEGORIES[1].feeds[0]], '设计灵感');
+  });
+
+  it('已订阅行「取消订阅」：不弹确认，直接交给 unsubscribeFeeds', () => {
+    renderPane();
+    fireEvent.click(screen.getByRole('button', { name: '取消订阅：少数派' }));
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-    expect(state.unsubscribeFeeds).toHaveBeenCalledWith(['a']);
-    expect(state.toast).toHaveBeenCalledWith('已取消订阅《少数派》', {
-      duration: 6000, action: { label: '撤销', onClick: state.undo },
-    });
+    expect(actions.unsubscribeFeeds).toHaveBeenCalledWith([state.feeds[0]]);
+  });
+});
+
+describe('多选浮条', () => {
+  it('表头全选当前可见行（部分选中显示横杠）；Shift 连选；浮条「已选 N 个」，× 清掉', () => {
+    renderPane();
+    const all = screen.getByRole('checkbox', { name: '全选' });
+    tick('少数派');
+    expect(all).toHaveAttribute('data-indeterminate');
+    tick('Sidebar', true);
+    expect(bar()).toHaveTextContent('已选 3 个');
+    fireEvent.click(all);
+    expect(bar()).toHaveTextContent('已选 4 个');
+    fireEvent.click(within(bar()!).getByRole('button', { name: '取消选择' }));
+    expect(bar()).not.toBeInTheDocument();
+  });
+
+  it('混选：「订阅到…」只订未订阅的（提示已订阅的会跳过），「取消订阅」只取消已订阅的；做完清空选择', async () => {
+    renderPane();
+    tick('少数派');
+    tick('The Verge');
+    tick('Sidebar');
+    fireEvent.click(within(bar()!).getByRole('button', { name: '订阅到…' }));
+    expect(screen.getByText('订阅到哪个主题（已订阅的会跳过）')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('option', { name: '未分类' }));
+    expect(actions.followToTopic).toHaveBeenCalledWith([CATEGORIES[0].feeds[1], CATEGORIES[1].feeds[0]], null);
+    await waitFor(() => expect(bar()).not.toBeInTheDocument());
+
+    tick('少数派');
+    tick('阮一峰');
+    tick('The Verge');
+    fireEvent.click(within(bar()!).getByRole('button', { name: '取消订阅' }));
+    expect(actions.unsubscribeFeeds).toHaveBeenCalledWith([state.feeds[0], state.feeds[1]]);
+    expect(bar()).not.toBeInTheDocument();
+  });
+
+  it('全是已订阅 →「订阅到…」置灰；全是未订阅 →「取消订阅」置灰', () => {
+    renderPane();
+    tick('少数派');
+    tick('阮一峰');
+    expect(within(bar()!).getByRole('button', { name: '订阅到…' })).toBeDisabled();
+    expect(within(bar()!).getByRole('button', { name: '取消订阅' })).toBeEnabled();
+    fireEvent.click(within(bar()!).getByRole('button', { name: '取消选择' }));
+
+    tick('The Verge');
+    expect(within(bar()!).getByRole('button', { name: '订阅到…' })).toBeEnabled();
+    expect(within(bar()!).getByRole('button', { name: '取消订阅' })).toBeDisabled();
+  });
+
+  it('改筛选清掉勾选', () => {
+    renderPane();
+    tick('少数派');
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索' }), { target: { value: '少' } });
+    expect(bar()).not.toBeInTheDocument();
   });
 });

@@ -1,83 +1,104 @@
 /**
  * FeedManagerPane — 「发现」页，订阅档右栏的另一种内容；入口是全局侧栏订阅子树末尾的「发现更多源」。
  *
- * 只管「找源、加源」：一行标签是内置精选目录的 7 个分类，默认打开第一个；分类下是卡片网格，只管「订阅 / 取消订阅」。
- * 已订阅的源怎么管（频率、暂停、所在主题、改名、取消订阅）都在订阅表格里（订阅页表格化方案 §11），这里不再有「已订阅」表。
+ * 只管「找源、加源」（发现页表格化方案 §3）：内置精选目录摊成一张表（DiscoverTable），一行一个源、按目录顺序，
+ * 上面一条工具条：搜索（名称 / 介绍 / 分类名）· 分类（多选）· 状态（已订阅 / 未订阅，单选可取消）·「重置 ×」。
+ * 筛选只在本页内存里（不进 inboxStore、不落盘），行怎么筛见 feed/discoverTable。
+ * 表里每行订阅 / 取消订阅；勾选后底部浮条（DiscoverBulkBar）批量「订阅到…」/「取消订阅」。改筛选就清掉勾选。
+ * 订阅、取消订阅都立即生效、带撤销（feedActions）。
  *
+ * 已订阅的源怎么管（频率、暂停、所在主题、改名）都在订阅表格里（订阅页表格化方案 §11），这里只显示它在哪个主题。
  * 加源的三条入口收进「添加来源」弹窗（见 AddSourceDialog），这里只留导出 OPML。
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Check, ChevronDown, Plus, Search } from 'lucide-react';
+import { ChevronDown, CircleDot, LayoutGrid } from 'lucide-react';
 import { toast } from 'sonner';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { Checkbox } from '@/components/ui/checkbox';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useInboxStore } from '@/stores/inboxStore';
 import { exportOpml } from '@/services/feed/opml';
-import { loadFeedDirectory, searchDirectory, type DirectoryFeed } from '@/services/feed/directory';
+import { loadFeedDirectory, type DirectoryCategory } from '@/services/feed/directory';
+import {
+  buildDiscoverRows, defaultDiscoverFilters, isDefaultDiscoverFilters, type DiscoverFilters, type DiscoverStatus,
+} from '@/services/feed/discoverTable';
 import { isTauri } from '@/services/env';
 import { cn } from '@/lib/utils';
-import type { Feed } from '@/services/feed/types';
 import { AddSourceDialog } from './AddSourceDialog';
-import { FeedAvatar } from './FeedAvatar';
-import { unsubscribeFeeds } from './feedActions';
+import { DiscoverBulkBar } from './DiscoverBulkBar';
+import { DiscoverTable } from './DiscoverTable';
+import { FILTER_BTN, FilterButtonBody, FilterSearchBox, OPTION, ResetFiltersButton } from './FeedFilterBar';
+import { useRowSelection } from './useRowSelection';
 
-/** 目录里还没订阅的源没进库，也就没有图标，只能拿标题首字撑住——与 FeedAvatar 的占位同款。 */
-function SourceAvatar({ feed, title, className }: { feed?: Feed; title: string; className?: string }) {
-  const shape = cn('size-7 rounded-lg', className);
-  if (feed) return <FeedAvatar feed={feed} className={shape} />;
+const STATUS_OPTIONS: Array<{ value: Exclude<DiscoverStatus, 'all'>; label: string }> = [
+  { value: 'subscribed', label: '已订阅' },
+  { value: 'unsubscribed', label: '未订阅' },
+];
+
+/** 分类多选：徽标 1–2 个报名字，多于 2 个报「多个分类」（同订阅源筛选） */
+function CategoryFilterMenu({ categories, selected, onChange }: {
+  categories: DirectoryCategory[];
+  selected: string[];
+  onChange: (categoryIds: string[]) => void;
+}) {
+  const badges = selected.length > 2
+    ? ['多个分类']
+    : categories.filter(category => selected.includes(category.id)).map(category => category.title);
   return (
-    <span
-      aria-hidden="true"
-      className={cn(shape, 'flex shrink-0 items-center justify-center bg-muted text-[11px] font-medium text-muted-foreground')}
-    >
-      {title.trim().charAt(0) || '?'}
-    </span>
+    <Popover>
+      <PopoverTrigger className={FILTER_BTN}>
+        <FilterButtonBody icon={<LayoutGrid className="size-3.5" />} label="分类" badges={badges} />
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-auto min-w-[200px] bg-background p-1">
+        {categories.map(category => {
+          const on = selected.includes(category.id);
+          return (
+            <label key={category.id} className={OPTION}>
+              <Checkbox
+                checked={on}
+                onCheckedChange={() => onChange(on ? selected.filter(id => id !== category.id) : [...selected, category.id])}
+              />
+              <span className="min-w-0 flex-1 truncate">{category.title}</span>
+            </label>
+          );
+        })}
+        {selected.length > 0 && (
+          <>
+            <div className="-mx-1 my-1 h-px bg-border" />
+            <button type="button" onClick={() => onChange([])} className={cn(OPTION, 'justify-center')}>清除筛选</button>
+          </>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 
-/** 目录分类下的一张卡：未订阅给「+ 订阅」，已订阅给「✓ 已订阅」，点它取消订阅（立即生效、带撤销）。 */
-function DirectoryCard({ entry, feed, busy, onFollow, onUnfollow }: {
-  entry: DirectoryFeed;
-  feed?: Feed;
-  busy?: boolean;
-  onFollow: () => void;
-  onUnfollow: (feed: Feed) => void;
-}) {
+/** 状态：已订阅 / 未订阅二选一，再点选中的那个就取消（回到全部） */
+function StatusFilterMenu({ status, onChange }: { status: DiscoverStatus; onChange: (status: DiscoverStatus) => void }) {
+  const [open, setOpen] = useState(false);
+  const label = STATUS_OPTIONS.find(option => option.value === status)?.label;
   return (
-    <div className="flex items-center gap-3 rounded-xl border bg-card p-3.5">
-      <SourceAvatar feed={feed} title={entry.title} className="size-9" />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium" title={entry.title}>{entry.title}</p>
-        <p className="line-clamp-2 text-xs text-muted-foreground" title={entry.desc}>{entry.desc}</p>
-      </div>
-      {feed ? (
-        <Button
-          variant="secondary"
-          size="sm"
-          className="shrink-0"
-          aria-label={`已订阅：${entry.title}`}
-          onClick={() => onUnfollow(feed)}
-        >
-          <Check />已订阅
-        </Button>
-      ) : (
-        <Button
-          variant="outline"
-          size="sm"
-          className="shrink-0"
-          disabled={busy}
-          aria-label={`订阅：${entry.title}`}
-          onClick={onFollow}
-        >
-          <Plus />订阅
-        </Button>
-      )}
-    </div>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger className={FILTER_BTN}>
+        <FilterButtonBody icon={<CircleDot className="size-3.5" />} label="状态" badges={label ? [label] : []} />
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-auto min-w-[160px] bg-background p-1">
+        {STATUS_OPTIONS.map(option => (
+          <label key={option.value} className={OPTION}>
+            <Checkbox
+              checked={status === option.value}
+              onCheckedChange={() => { onChange(status === option.value ? 'all' : option.value); setOpen(false); }}
+            />
+            {option.label}
+          </label>
+        ))}
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -86,46 +107,25 @@ export function FeedManagerPane({ onOpenInbox }: {
   onOpenInbox: () => void;
 }) {
   const feeds = useInboxStore(s => s.feeds);
-  const followDirectoryFeeds = useInboxStore(s => s.followDirectoryFeeds);
+  const folders = useInboxStore(s => s.folders);
 
   const directory = useMemo(() => loadFeedDirectory(), []);
-  const [keyword, setKeyword] = useState('');
-  const [activeId, setActiveId] = useState<string | undefined>(() => directory.categories[0]?.id);
-  const [busy, setBusy] = useState(false);
+  const [filters, setFilters] = useState<DiscoverFilters>(defaultDiscoverFilters);
   const [addOpen, setAddOpen] = useState(false);
+  const { selected, clear: clearSelection, toggleIn, toggleAllIn } = useRowSelection();
 
-  const followedFeeds = useMemo(() => new Map(feeds.map(f => [f.url, f])), [feeds]);
-  const searching = keyword.trim() !== '';
-  const matched = useMemo(() => searchDirectory(directory.categories, keyword), [directory.categories, keyword]);
+  const feedsByUrl = useMemo(() => new Map(feeds.map(f => [f.url, f])), [feeds]);
+  const rows = useMemo(
+    () => buildDiscoverRows(directory.categories, feedsByUrl, filters),
+    [directory.categories, feedsByUrl, filters],
+  );
+  const order = rows.map(row => row.entry.url);
+  const selectedRows = rows.filter(row => selected.has(row.entry.url));
 
-  // 关键字一变，高亮跟着落到第一个有命中的分类上（原来那个可能已经一条都不剩）。
-  useEffect(() => {
-    if (!searching) return;
-    const hit = matched[0]?.id;
-    if (hit && !matched.some(c => c.id === activeId)) setActiveId(hit);
-  }, [searching, matched, activeId]);
+  useEffect(() => { clearSelection(); }, [filters, clearSelection]);
 
-  const activeCategory = directory.categories.find(c => c.id === activeId) ?? directory.categories[0];
-  // 列表永远只显示当前分类：不搜索时是它的全部源，搜索时是它命中的那几条。
-  const directoryRows = activeCategory
-    ? (searching ? matched.find(c => c.id === activeCategory.id)?.feeds ?? [] : activeCategory.feeds)
-    : [];
-  const allFollowed = directoryRows.length > 0 && directoryRows.every(f => followedFeeds.has(f.url));
-
-  const follow = async (list: DirectoryFeed[], quiet: boolean) => {
-    const pending = list.filter(feed => !followedFeeds.has(feed.url));
-    if (!pending.length || busy) return;
-    setBusy(true);
-    try {
-      const added = (await followDirectoryFeeds(pending)).length;
-      if (!quiet || added !== 1) toast.success(`已订阅 ${added} 个源`);
-      else toast.success(`已订阅《${pending[0].title}》`);
-    } catch (error) {
-      toast.error(error instanceof Error ? `订阅失败：${error.message}` : '订阅失败');
-    } finally {
-      setBusy(false);
-    }
-  };
+  const patchFilters = (patch: Partial<DiscoverFilters>) => setFilters(prev => ({ ...prev, ...patch }));
+  const resetFilters = () => setFilters(defaultDiscoverFilters());
 
   const exportToFile = async () => {
     if (!isTauri()) return;
@@ -141,11 +141,13 @@ export function FeedManagerPane({ onOpenInbox }: {
     }
   };
 
-  const chipClass = (active: boolean) => cn(
-    'flex items-center gap-1 rounded-full border px-3 py-1 text-xs transition-colors disabled:opacity-40',
-    active
-      ? 'border-transparent bg-accent text-accent-foreground'
-      : 'border-border text-muted-foreground hover:bg-accent/50',
+  const empty = (
+    <div className="flex flex-col items-center gap-2.5 border-t border-border/60 px-4 py-14 text-[13px] text-muted-foreground">
+      <span>没有匹配的源，换个词试试。</span>
+      <Button variant="outline" className="h-8 px-3 text-[13px] font-medium text-foreground" onClick={resetFilters}>
+        重置筛选
+      </Button>
+    </div>
   );
 
   return (
@@ -166,74 +168,32 @@ export function FeedManagerPane({ onOpenInbox }: {
         </DropdownMenu>
       </div>
 
-      {/* 分类标签行：搜索时没命中的整个灰掉不可点。 */}
-      <div className="mt-3 mb-3 flex shrink-0 items-start gap-3">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-          {directory.categories.map(category => {
-            const disabled = searching && !(matched.find(c => c.id === category.id)?.feeds.length ?? 0);
-            return (
-              <button
-                key={category.id}
-                type="button"
-                disabled={disabled}
-                onClick={() => setActiveId(category.id)}
-                className={chipClass(category.id === activeCategory?.id && !disabled)}
-              >
-                {category.title}
-              </button>
-            );
-          })}
-        </div>
-        <div className="relative w-[200px] shrink-0">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={keyword}
-            onChange={e => setKeyword(e.target.value)}
-            placeholder="搜索名称或说明"
-            aria-label="搜索订阅源"
-            className="h-8 bg-background pl-8"
-          />
-        </div>
+      <div className="mt-3 mb-3 flex shrink-0 flex-wrap items-center gap-2">
+        <FilterSearchBox value={filters.q} placeholder="搜索名称或介绍" onChange={q => patchFilters({ q })} />
+        <CategoryFilterMenu
+          categories={directory.categories}
+          selected={filters.categoryIds}
+          onChange={categoryIds => patchFilters({ categoryIds })}
+        />
+        <StatusFilterMenu status={filters.status} onChange={status => patchFilters({ status })} />
+        {!isDefaultDiscoverFilters(filters) && <ResetFiltersButton onClick={resetFilters} />}
       </div>
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="pr-1 pb-1">
-          {activeCategory && (
-            <>
-              <div className="mb-2 flex items-center gap-3">
-                <span className="min-w-0 flex-1 truncate text-sm font-medium">{activeCategory.title}</span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="shrink-0"
-                  disabled={busy || allFollowed || !directoryRows.length}
-                  onClick={() => void follow(directoryRows, false)}
-                >
-                  {allFollowed ? '已全部订阅' : '全部订阅'}
-                </Button>
-              </div>
-
-              {directoryRows.length ? (
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
-                  {directoryRows.map(entry => (
-                    <DirectoryCard
-                      key={entry.url}
-                      entry={entry}
-                      feed={followedFeeds.get(entry.url)}
-                      busy={busy}
-                      onFollow={() => void follow([entry], true)}
-                      onUnfollow={feed => unsubscribeFeeds([feed])}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <p className="rounded-xl border bg-card px-6 py-10 text-sm text-muted-foreground">没有匹配的源，换个词试试。</p>
-              )}
-            </>
-          )}
+        {/* 底部留出浮条的高度，最后几行不被它盖住 */}
+        <div className="pr-1 pb-20">
+          <DiscoverTable
+            rows={rows}
+            folders={folders}
+            selected={selected}
+            onToggleRow={toggleIn(order)}
+            onToggleAll={toggleAllIn(order)}
+            empty={empty}
+          />
         </div>
       </ScrollArea>
 
+      <DiscoverBulkBar rows={selectedRows} folders={folders} onClear={clearSelection} />
       <AddSourceDialog open={addOpen} onOpenChange={setAddOpen} />
     </>
   );

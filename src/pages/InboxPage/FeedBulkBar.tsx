@@ -15,11 +15,11 @@ import { collectItems } from './CollectControls';
 import { TopicPicker } from './TopicPicker';
 import { createTopicAndMove, deleteItems, markFeedsSeen, markItemsSeen, moveFeeds, toggleFeedsPaused } from './feedActions';
 
-const BAR_BTN = 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13px] outline-hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted [&_svg]:size-3.5';
+export const BAR_BTN = 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13px] outline-hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted [&_svg]:size-3.5';
 const DIVIDER = 'mx-1 h-4 w-px bg-border';
 
-/** 浮条外壳：「已选 …」| 动作 | × */
-function BarShell({ label, onClear, children }: { label: string; onClear: () => void; children: ReactNode }) {
+/** 浮条外壳：「已选 …」| 动作 | ×（发现页的 DiscoverBulkBar 也套它） */
+export function BarShell({ label, onClear, children }: { label: string; onClear: () => void; children: ReactNode }) {
   return (
     <div
       role="toolbar"

@@ -53,7 +53,20 @@ let scheduler: FeedScheduler | null = null;
 // 撤销 = 从库里原样读回（已看状态、历史消息都在）；窗口过了才真删（连条目一起）。
 // loadFeeds / loadItems 都要滤掉它们：调度器拉完一个源会整表重读，不滤就会闪回来。
 // 已知取舍：撤销窗口内直接退出 app，这次取消不落库、源还在——停在安全的一侧，接受。
-const pendingUnsubscribe = new Map<string, ReturnType<typeof setTimeout>>();
+// 记着 url 是为了窗口内重新订阅同一个源：库里那行还在，插入会撞 url 唯一约束，得把它从这一批里「复活」（见 importFeeds）。
+// batch 是这次取消订阅的那一批：真删 / 撤销只认还属于本批的源（期间被复活、又被另一批取消的不归它管）。
+interface UnsubscribeBatch { settled: boolean }
+const pendingUnsubscribe = new Map<string, { url: string; batch: UnsubscribeBatch }>();
+
+/** 撤销窗口里（还没开始真删）的这个 url 的源：从待删里摘掉，返回它的 id；没有返回 null。 */
+function revivePendingUnsubscribe(url: string): string | null {
+  for (const [id, pending] of pendingUnsubscribe) {
+    if (pending.url !== url || pending.batch.settled) continue;
+    pendingUnsubscribe.delete(id);
+    return id;
+  }
+  return null;
+}
 
 // 正在抓全文的条目 → 那次抓取。StrictMode 双调 effect、或用户快速来回翻篇时，同一条只抓一次。
 const contentFetches = new Map<string, Promise<void>>();
@@ -140,6 +153,7 @@ interface InboxStore {
   /**
    * OPML 导入：url 重复的跳过（已有的源也不挪文件夹），返回真正新增的源 id（撤销订阅要按它删）。
    * 带分组名的新源落到同名文件夹（没有就新建），不带的进 folderId（缺省未归类——在某个主题页里导入就落进那个主题）。
+   * 撤销窗口里刚取消订阅的同一个源不重插，原地复活进这次的主题，也算新增。
    */
   importFeeds: (feeds: OpmlFeed[], folderId?: string | null) => Promise<string[]>;
   /** 从内置目录关注：与 OPML 导入同一条路（重复跳过、新增拉一轮），放进 folderId（缺省未归类），返回新增源的 id。 */
@@ -417,31 +431,35 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
       await get().refreshUnseenToday();
     };
     // 真删开始（或撤销过）之后再撤销就是 noop：删到一半不能再「恢复」
-    let settled = false;
+    const batch: UnsubscribeBatch = { settled: false };
+    const inBatch = (id: string) => pendingUnsubscribe.get(id)?.batch === batch;
+    const release = () => { for (const id of ids) if (inBatch(id)) pendingUnsubscribe.delete(id); };
     const commit = async () => {
-      settled = true;
+      batch.settled = true;
       try {
-        for (const id of ids) await feedRepo.deleteFeed(id);
+        // 窗口内被重新订阅（复活）的已不在本批，不删
+        for (const id of ids) if (inBatch(id)) await feedRepo.deleteFeed(id);
       } catch (e) {
         // 删到一半失败：没删掉的出了 pending 会随重读回到界面，用户看得到哪些还在
         reportWriteError(e);
       } finally {
-        for (const id of ids) pendingUnsubscribe.delete(id);
+        release();
         await reload();
       }
     };
     const timer = setTimeout(() => void commit(), UNSUBSCRIBE_UNDO_MS);
-    for (const id of ids) pendingUnsubscribe.set(id, timer);
+    const urls = new Map(get().feeds.map(f => [f.id, f.url]));
+    for (const id of ids) pendingUnsubscribe.set(id, { url: urls.get(id)!, batch });
     dropFromFeedFilter(ids);
     set({
       feeds: get().feeds.filter(f => !gone.has(f.id)),
       items: get().items.filter(i => !gone.has(i.feedId)),
     });
     return () => {
-      if (settled) return;
-      settled = true;
+      if (batch.settled) return;
+      batch.settled = true;
       clearTimeout(timer);
-      for (const id of ids) pendingUnsubscribe.delete(id);
+      release();
       void reload();
     };
   },
@@ -525,6 +543,14 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
             folderId = (await get().createFolder(folderName)).id;
             folderByName.set(folderName, folderId);
           }
+        }
+        // 撤销窗口里刚取消订阅的同一个源：库里那行还在（插入会撞 url 唯一约束），把它从待删里摘出来、换到这次选的主题，
+        // 算作这次新增——这次订阅的「撤销」照样删它。同批其它源照常到点删除。
+        const revived = revivePendingUnsubscribe(feed.url);
+        if (revived) {
+          await feedRepo.setFeedsFolder([revived], folderId);
+          added.push(revived);
+          continue;
         }
         const inserted = await feedRepo.insertFeed({ title: feed.title, url: feed.url, siteUrl: feed.siteUrl ?? null, folderId });
         added.push(inserted.id);

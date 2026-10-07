@@ -6,10 +6,7 @@
  * `pnpm feeds:verify` 联网跑，不进单测。
  */
 import { describe, it, expect } from 'vitest';
-import {
-  loadFeedDirectory, searchDirectory,
-  type DirectoryCategory, type FeedDirectory,
-} from '@/services/feed/directory';
+import { loadFeedDirectory } from '@/services/feed/directory';
 
 const directory = loadFeedDirectory();
 const allFeeds = directory.categories.flatMap(c => c.feeds);
@@ -41,53 +38,5 @@ describe('内置目录的结构', () => {
       expect(['en', 'zh']).toContain(feed.lang);
       expect(feed.url).toMatch(/^(https?:\/\/|rsshub:\/\/)/);
     }
-  });
-});
-
-const CATEGORIES: DirectoryCategory[] = [
-  {
-    id: 'a', title: '甲类',
-    feeds: [
-      { title: 'OpenAI News', url: 'https://openai.com/news/rss.xml', lang: 'en', desc: '官方动态' },
-      { title: '阮一峰的网络日志', url: 'https://www.ruanyifeng.com/blog/atom.xml', lang: 'zh', desc: '每周科技爱好者周刊' },
-    ],
-  },
-  {
-    id: 'b', title: '乙类',
-    feeds: [{ title: 'Simon Willison', url: 'https://simonwillison.net/atom/everything/', lang: 'en', desc: 'LLM 实践笔记' }],
-  },
-];
-
-describe('searchDirectory', () => {
-  it('空关键字（含纯空白）原样返回', () => {
-    expect(searchDirectory(CATEGORIES, '')).toBe(CATEGORIES);
-    expect(searchDirectory(CATEGORIES, '   ')).toBe(CATEGORIES);
-  });
-
-  it('按标题过滤且不分大小写，一条不剩的分类整个去掉', () => {
-    const result = searchDirectory(CATEGORIES, 'openai');
-    expect(result).toHaveLength(1);
-    expect(result[0].id).toBe('a');
-    expect(result[0].feeds.map(f => f.title)).toEqual(['OpenAI News']);
-  });
-
-  it('说明里命中也算', () => {
-    const result = searchDirectory(CATEGORIES, '周刊');
-    expect(result.flatMap(c => c.feeds).map(f => f.title)).toEqual(['阮一峰的网络日志']);
-  });
-
-  it('地址里命中也算', () => {
-    const result = searchDirectory(CATEGORIES, 'simonwillison.net');
-    expect(result.flatMap(c => c.feeds).map(f => f.title)).toEqual(['Simon Willison']);
-  });
-
-  it('一条都没命中就返回空数组，不返回空分类', () => {
-    expect(searchDirectory(CATEGORIES, '不存在的词')).toEqual([]);
-  });
-
-  it('不改原数组', () => {
-    const before = JSON.stringify(CATEGORIES);
-    searchDirectory(CATEGORIES, 'openai');
-    expect(JSON.stringify(CATEGORIES)).toBe(before);
   });
 });
