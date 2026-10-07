@@ -82,8 +82,8 @@ const NO_ENTRIES: never[] = [];
 function NoteEmptyState({ disabled, onCreate }: { disabled: boolean; onCreate: () => void }) {
   return (
     <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-6 py-12 text-center">
-      <FileText aria-hidden="true" className="size-4 text-muted-foreground/60" />
-      <p className="text-xs text-muted-foreground">这个主题还没有主题页</p>
+      <FileText aria-hidden="true" className="size-6 text-muted-foreground/60" />
+      <p className="text-[13px] text-muted-foreground">这个主题还没有主题页</p>
       <Button size="sm" disabled={disabled} onClick={onCreate}>
         <Plus />新建主题页
       </Button>
@@ -688,28 +688,28 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
         <button
           onClick={onBack}
           title="返回"
-          className="size-6 shrink-0 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+          className="w-7 h-7 shrink-0 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
         >
-          <ChevronLeft className="size-3" />
+          <ChevronLeft className="size-4" />
         </button>
-        <div className="flex-1 min-w-0 text-[13px] font-semibold truncate" title={rel}>{rel}</div>
+        <div className="flex-1 min-w-0 text-sm font-semibold truncate" title={rel}>{rel}</div>
         {/* 源码是逃生口：所见即所得渲染不了或改不动的地方，切过去直接改正文原文 */}
         <button
           onClick={toggleSource}
           title={source ? '回到所见即所得' : '改源码'}
           className={cn(
-            'size-6 shrink-0 flex items-center justify-center rounded-md transition-colors',
+            'w-7 h-7 shrink-0 flex items-center justify-center rounded-md transition-colors',
             source
               ? 'bg-muted text-foreground'
               : 'text-muted-foreground/60 hover:bg-muted hover:text-foreground',
           )}
         >
-          {source ? <Eye className="size-3" /> : <Code2 className="size-3" />}
+          {source ? <Eye className="size-3.5" /> : <Code2 className="size-3.5" />}
         </button>
         <span
           title="自动保存：停笔即落盘，稍后记入 git"
           className={cn(
-            'shrink-0 text-[11px] tabular-nums transition-colors',
+            'shrink-0 text-xs tabular-nums transition-colors',
             saveState === 'error' ? 'text-danger' : 'text-muted-foreground/70',
           )}
         >
@@ -719,9 +719,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
 
       <div className="flex-1 min-h-0 overflow-hidden">
         {loading ? (
-          <div className="h-full flex items-center justify-center text-[13px] text-muted-foreground">读取中…</div>
+          <div className="h-full flex items-center justify-center text-sm text-muted-foreground">读取中…</div>
         ) : error ? (
-          <div className="h-full flex items-center justify-center text-[13px] text-muted-foreground">{error}</div>
+          <div className="h-full flex items-center justify-center text-sm text-muted-foreground">{error}</div>
         ) : source ? (
           <textarea
             value={draft}
@@ -729,7 +729,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             // 源码模式是逃生口，但一样守「先审查再写」
             readOnly={!editable}
             spellCheck={false}
-            className="w-full h-full resize-none bg-background px-6 py-5 font-mono text-xs leading-relaxed text-foreground outline-none"
+            className="w-full h-full resize-none bg-background px-6 py-5 font-mono text-[13px] leading-relaxed text-foreground outline-none"
           />
         ) : (
           <WikiReadingView

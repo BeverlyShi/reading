@@ -54,7 +54,7 @@ export function InputDialog({
     <Dialog open={open} onOpenChange={v => { if (!v) onCancel(); }}>
       <DialogContent showCloseButton={false} className="gap-0 rounded-2xl p-6 sm:max-w-[400px]">
         <DialogHeader>
-          <DialogTitle className="text-sm font-semibold">{title}</DialogTitle>
+          <DialogTitle className="text-base font-semibold">{title}</DialogTitle>
         </DialogHeader>
 
         <Input
@@ -67,7 +67,7 @@ export function InputDialog({
             e.preventDefault();
             submit();
           }}
-          className="mt-4 h-8"
+          className="mt-4 h-9"
         />
 
         <div className="mt-5 flex justify-end gap-3">

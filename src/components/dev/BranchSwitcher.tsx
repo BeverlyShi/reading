@@ -23,8 +23,7 @@ interface SwitchResult {
 }
 
 const BADGE_CLASS =
-  // design-token-exception: 开发工具角标，main 原 10px
-  'fixed bottom-1.5 right-2 z-[9999] select-none rounded bg-black/70 px-1.5 py-0.5 font-mono text-[10px] leading-none text-white/90';
+  'fixed bottom-1.5 right-2 z-[9999] select-none rounded bg-black/70 px-1.5 py-0.5 font-mono text-xs leading-none text-white/90';
 
 /**
  * Dev-only 分支切换器（BEV：预览 app 内切换分支）。
@@ -107,8 +106,7 @@ export function BranchSwitcher() {
   return (
     <div ref={rootRef}>
       {open && clickable && (
-        {/* design-token-exception: 开发工具角标，main 原 10px */}
-        <div className="fixed bottom-6 right-2 z-[9999] max-h-64 w-56 overflow-y-auto rounded bg-black/85 p-1 font-mono text-[10px] text-white/90 shadow-lg">
+        <div className="fixed bottom-6 right-2 z-[9999] max-h-64 w-56 overflow-y-auto rounded bg-black/85 p-1 font-mono text-xs text-white/90 shadow-lg">
           {sortedBranches.map(b => {
             const isCurrent = b.name === state?.currentBranch;
             return (

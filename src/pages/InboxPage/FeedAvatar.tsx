@@ -15,7 +15,7 @@ export function FeedAvatar({ feed, className }: { feed?: Feed; className?: strin
   ) : (
     <span
       aria-hidden="true"
-      className={cn('flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-[11px] text-muted-foreground', className)}
+      className={cn('flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-xs text-muted-foreground', className)}
     >
       {letter}
     </span>

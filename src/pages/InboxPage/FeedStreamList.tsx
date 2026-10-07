@@ -32,7 +32,7 @@ const REVEAL = cn(
 /** 悬停 / 行内有焦点 / 设备没有悬停能力时隐去（勾选框出来时让位的蓝点用） */
 const HIDE_ON_REVEAL = 'transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:opacity-0';
 /** 操作组里的小图标按钮（.ib） */
-const ICON_BTN = 'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3';
+const ICON_BTN = 'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5';
 
 export function FeedStreamList({
   items, feeds, folders, showTopic, selected, onToggleRow, onFocusFeed, onOpenItem, onOpenBook, empty,
@@ -111,30 +111,29 @@ export function FeedStreamList({
               </div>
 
               <div className="min-w-0 flex-1">
-                {/* 右侧始终让出操作组的宽度（收录 ⌄ 约 70px + 两个 24px 图标钮，合计约 122px），操作组出现 / 消失不重新换行 */}
-                <div data-title-row="" className="pr-[128px]">
+                {/* 右侧始终让出操作组的宽度（收录 ⌄ + 两个图标钮约 128px），操作组出现 / 消失不重新换行 */}
+                <div data-title-row="" className="pr-[140px]">
                   <button
                     type="button"
                     onClick={() => onOpenItem(item.id)}
-                    className="block max-w-full rounded-sm text-left text-[13px] leading-5 font-semibold text-foreground underline-offset-[3px] outline-hidden decoration-border hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                    className="block max-w-full rounded-sm text-left text-sm leading-5 font-semibold text-foreground underline-offset-[3px] outline-hidden decoration-border hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <span className="line-clamp-2">{item.title}</span>
                   </button>
                 </div>
                 {item.summary && (
-                  <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                  <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">
                     {item.summary}
                   </p>
                 )}
-                <div className="mt-2 flex items-center gap-1.5 overflow-hidden text-[11px] whitespace-nowrap text-muted-foreground">
+                <div className="mt-2 flex items-center gap-1.5 overflow-hidden text-xs whitespace-nowrap text-muted-foreground">
                   <button
                     type="button"
                     title="只看这个源"
                     onClick={() => onFocusFeed(item.feedId)}
                     className="inline-flex min-w-0 items-center gap-1.5 rounded-sm text-foreground/70 underline-offset-2 outline-hidden hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    {/* design-token-exception: 头像首字母，基准原 9px，只缩不放 */}
-                    <FeedAvatar feed={feed} className="size-4 rounded-sm text-[9px]" />
+                    <FeedAvatar feed={feed} className="size-4 rounded-sm text-xs" />
                     <span className="min-w-0 truncate">{feed?.title ?? '未知来源'}</span>
                   </button>
                   {showTopic && <><Sep /><span>{topicName(feed)}</span></>}
@@ -158,11 +157,11 @@ export function FeedStreamList({
                 </div>
               </div>
 
-              {/* 右上角绝对定位：24px 高的按钮与标题第一行（上内边 16、行高 20）居中 → top 14px */}
+              {/* 右上角绝对定位：28px 高的按钮与标题第一行（上内边 16、行高 20）居中 → top 12px */}
               <div
                 data-row-actions=""
                 className={cn(
-                  'absolute top-3.5 right-2 flex items-center gap-0.5',
+                  'absolute top-3 right-2 flex items-center gap-0.5',
                   keep ? 'opacity-100' : cn(REVEAL, 'pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto [@media(hover:none)]:pointer-events-auto'),
                 )}
               >

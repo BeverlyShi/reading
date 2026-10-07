@@ -67,11 +67,11 @@ export const SIDEBAR_WIDTH_ICON = '4.5rem';
 /** 展开态宽度，照原型 .sb */
 export const SIDEBAR_WIDTH = '236px';
 
-/** 折叠态把一级项收成 28px 方块，靠左右内边距把它摆到窄栏正中（(72-28)/2 = 22px） */
-const ICON_INSET = 'group-data-[collapsible=icon]:px-[22px]';
+/** 折叠态把一级项收成 32px 方块，靠左右内边距把它摆到窄栏正中（(72-32)/2 = 20px） */
+const ICON_INSET = 'group-data-[collapsible=icon]:px-5';
 
 /** .sb-subitem：选中只加底色、字变深，不加粗——加粗的中文看着像大一号，和没选中的同级项对不齐 */
-const SUB_ITEM = 'flex h-6 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-xs text-sidebar-foreground/80 outline-hidden ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2';
+const SUB_ITEM = 'flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-sidebar-foreground/80 outline-hidden ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2';
 const SUB_ITEM_ON = 'bg-sidebar-accent text-sidebar-foreground';
 
 /** 开合箭头（两个父项、「主题」一行共用）：无边框、灰色，悬停变深 */
@@ -79,7 +79,7 @@ const CHEVRON_BTN = 'absolute right-2 flex size-[18px] items-center justify-cent
 
 /** 红点（.dot.red）；折叠态的 .pip 再加定位与一圈侧栏底色 */
 const RED_DOT = 'size-1.5 shrink-0 rounded-full bg-red-500';
-const PIP = 'pointer-events-none absolute top-[6px] right-[6px] ring-2 ring-sidebar';
+const PIP = 'pointer-events-none absolute top-[7px] right-[7px] ring-2 ring-sidebar';
 
 type DropHint = { rel: string; after: boolean } | 'zone' | null;
 
@@ -229,12 +229,12 @@ export function AppSidebar({
         ? <div data-tauri-drag-region className="h-[38px] shrink-0" />
         : <div className="h-2 shrink-0" />}
       <SidebarHeader className={ICON_INSET}>
-        <div data-tauri-drag-region className="flex h-7 items-center gap-2 overflow-hidden p-0.5">
-          <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-foreground text-background">
-            <BookOpen aria-hidden="true" className="size-3.5" />
+        <div data-tauri-drag-region className="flex h-8 items-center gap-2 overflow-hidden p-0.5">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-foreground text-background">
+            <BookOpen aria-hidden="true" className="size-4" />
           </span>
           <span className={cn(
-            'min-w-0 flex-1 truncate text-[13px] font-semibold transition-opacity duration-100',
+            'min-w-0 flex-1 truncate text-sm font-semibold transition-opacity duration-100',
             collapsed && 'opacity-0',
           )}>深读</span>
         </div>
@@ -263,9 +263,9 @@ export function AppSidebar({
                     aria-expanded={topicsOpen}
                     aria-label={topicsOpen ? '收起工作台子列表' : '展开工作台子列表'}
                     onClick={event => { event.stopPropagation(); setTopicsOpen(!topicsOpen); }}
-                    className={cn(CHEVRON_BTN, 'top-[5px]')}
+                    className={cn(CHEVRON_BTN, 'top-[7px]')}
                   >
-                    <ChevronRight className={cn('size-3 transition-transform duration-150', topicsOpen && 'rotate-90')} />
+                    <ChevronRight className={cn('size-3.5 transition-transform duration-150', topicsOpen && 'rotate-90')} />
                   </button>
                 )}
                 {collapsed && unclassifiedUnread && (
@@ -289,7 +289,7 @@ export function AppSidebar({
                     onClick={onOpenWorkbenchHome}
                     className={cn(SUB_ITEM, overviewOn && SUB_ITEM_ON)}
                   >
-                    <LayoutGrid aria-hidden="true" className="size-3 shrink-0" />
+                    <LayoutGrid aria-hidden="true" className="size-3.5 shrink-0" />
                     <span className="min-w-0 flex-1 truncate">概览</span>
                   </button>
 
@@ -300,7 +300,7 @@ export function AppSidebar({
                     onClick={onOpenUnclassified}
                     className={cn(SUB_ITEM, unclassifiedActive && SUB_ITEM_ON)}
                   >
-                    <Library aria-hidden="true" className="size-3 shrink-0" />
+                    <Library aria-hidden="true" className="size-3.5 shrink-0" />
                     <span className="min-w-0 flex-1 truncate">资料</span>
                     {unclassifiedUnread && <span role="img" aria-label="有未读资料" className={RED_DOT} />}
                   </button>
@@ -313,7 +313,7 @@ export function AppSidebar({
                       onClick={onOpenTopicsHome}
                       className={cn(SUB_ITEM, 'pr-8', pinSectionOn && SUB_ITEM_ON)}
                     >
-                      <Hash aria-hidden="true" className="size-3 shrink-0" />
+                      <Hash aria-hidden="true" className="size-3.5 shrink-0" />
                       <span className="min-w-0 flex-1 truncate">主题</span>
                     </button>
                     <button
@@ -323,7 +323,7 @@ export function AppSidebar({
                       onClick={() => setPinnedOpen(!pinnedOpen)}
                       className={cn(CHEVRON_BTN, 'top-[5px]')}
                     >
-                      <ChevronRight className={cn('size-3 transition-transform duration-150', pinnedOpen && 'rotate-90')} />
+                      <ChevronRight className={cn('size-3.5 transition-transform duration-150', pinnedOpen && 'rotate-90')} />
                     </button>
                   </div>
 
@@ -374,7 +374,7 @@ export function AppSidebar({
                                 event.stopPropagation();
                                 if (root) unpinTopic(root, rel);
                               }}
-                              className="hidden size-[18px] shrink-0 items-center justify-center rounded-sm text-muted-foreground group-focus-within/pin:flex group-hover/pin:flex hover:bg-foreground/8 hover:text-foreground"
+                              className="hidden size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground group-focus-within/pin:flex group-hover/pin:flex hover:bg-foreground/8 hover:text-foreground"
                             >
                               <X className="size-3" />
                             </button>
@@ -383,7 +383,7 @@ export function AppSidebar({
                       })}
 
                       {pinned.length === 0 && indexReady && (
-                        <div className="px-2 pt-0.5 pb-1.5 text-[11px] leading-normal text-muted-foreground">
+                        <div className="px-2 pt-0.5 pb-1.5 text-xs leading-normal text-muted-foreground">
                           在主题的「⋯」里选「固定到侧栏」，或把主题卡拖到这里
                         </div>
                       )}
@@ -423,9 +423,9 @@ export function AppSidebar({
         onClick={toggleSidebar}
         aria-label={collapsed ? '展开侧栏' : '折叠侧栏'}
         title={collapsed ? '展开侧栏（⌘B）' : '折叠侧栏（⌘B）'}
-        className="absolute top-[46px] right-0 z-20 flex size-5 translate-x-1/2 items-center justify-center rounded-full border border-sidebar-border bg-background text-muted-foreground shadow-xs transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        className="absolute top-[46px] right-0 z-20 flex size-[22px] translate-x-1/2 items-center justify-center rounded-full border border-sidebar-border bg-background text-muted-foreground shadow-xs transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
       >
-        <ChevronLeft className={cn('size-3 transition-transform', collapsed && 'rotate-180')} />
+        <ChevronLeft className={cn('size-3.5 transition-transform', collapsed && 'rotate-180')} />
       </button>
     </Sidebar>
   );
@@ -462,7 +462,7 @@ function FolderNameInput({ name, onDone }: { name: string; onDone: (next: string
         else if (event.key === 'Escape') { event.preventDefault(); finish(null); }
       }}
       onBlur={event => finish(event.currentTarget.value)}
-      className="h-6 w-full min-w-0 rounded-md border border-sidebar-ring bg-background px-2 text-xs text-sidebar-foreground outline-hidden"
+      className="h-7 w-full min-w-0 rounded-md border border-sidebar-ring bg-background px-2 text-[13px] text-sidebar-foreground outline-hidden"
     />
   );
 }
@@ -573,7 +573,7 @@ function FeedsMenuItem({
         onClick={() => onOpenFolder(folderId)}
         className={cn(SUB_ITEM, on && SUB_ITEM_ON)}
       >
-        <Folder aria-hidden="true" className="size-3 shrink-0" />
+        <Folder aria-hidden="true" className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1 truncate">{name}</span>
         {dot && <span role="img" aria-label={`${name}有未看内容`} className={RED_DOT} />}
       </button>
@@ -610,18 +610,18 @@ function FeedsMenuItem({
                 aria-label="新建主题"
                 title="新建主题"
                 onClick={event => { event.stopPropagation(); void startNewFolder(); }}
-                className="absolute top-[5px] right-[30px] hidden size-[18px] items-center justify-center rounded-sm text-muted-foreground outline-hidden group-focus-within/feeds:flex group-hover/feeds:flex hover:bg-foreground/8 hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+                className="absolute top-[7px] right-[30px] hidden size-[18px] items-center justify-center rounded-sm text-muted-foreground outline-hidden group-focus-within/feeds:flex group-hover/feeds:flex hover:bg-foreground/8 hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
               >
-                <FolderPlus className="size-3" />
+                <FolderPlus className="size-3.5" />
               </button>
               <button
                 type="button"
                 aria-expanded={feedsOpen}
                 aria-label={feedsOpen ? '收起订阅主题' : '展开订阅主题'}
                 onClick={event => { event.stopPropagation(); setFeedsOpen(!feedsOpen); }}
-                className={cn(CHEVRON_BTN, 'top-[5px]')}
+                className={cn(CHEVRON_BTN, 'top-[7px]')}
               >
-                <ChevronRight className={cn('size-3 transition-transform duration-150', feedsOpen && 'rotate-90')} />
+                <ChevronRight className={cn('size-3.5 transition-transform duration-150', feedsOpen && 'rotate-90')} />
               </button>
             </>
           )}
@@ -648,7 +648,7 @@ function FeedsMenuItem({
             onClick={onOpenFeeds}
             className={cn(SUB_ITEM, overviewOn && SUB_ITEM_ON)}
           >
-            <LayoutGrid aria-hidden="true" className="size-3 shrink-0" />
+            <LayoutGrid aria-hidden="true" className="size-3.5 shrink-0" />
             <span className="min-w-0 flex-1 truncate">概览</span>
           </button>
 
@@ -673,7 +673,7 @@ function FeedsMenuItem({
                     <ContextMenuItem variant="destructive" onClick={() => void removeFolder(folder.id, folder.name)}>
                       删除主题
                     </ContextMenuItem>
-                    <div className="px-1.5 pb-1 text-[11px] text-muted-foreground">
+                    <div className="px-1.5 pb-1 text-xs text-muted-foreground">
                       其中的订阅源会回到「未分类」
                     </div>
                   </ContextMenuContent>
@@ -691,7 +691,7 @@ function FeedsMenuItem({
             onClick={onOpenDiscover}
             className={cn(SUB_ITEM, 'text-muted-foreground', discoverOn && SUB_ITEM_ON)}
           >
-            <Plus aria-hidden="true" className="size-3 shrink-0" />
+            <Plus aria-hidden="true" className="size-3.5 shrink-0" />
             <span className="min-w-0 flex-1 truncate">发现更多源</span>
           </button>
         </div>

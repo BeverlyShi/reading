@@ -78,7 +78,7 @@ export function FormatTile({ format, size = 'sm' }: { format: Book['format']; si
         tile,
       )}
     >
-      <Icon className={size === 'md' ? 'size-3.5' : 'size-3'} />
+      <Icon className={size === 'md' ? 'size-4' : 'size-3'} />
     </span>
   );
 }

@@ -36,8 +36,7 @@ const TAG_INFO: Record<DirectoryFeedTag, { label: string; hint: string }> = {
 
 /** 目录里还没订阅的源没进库，也就没有图标，只能拿标题首字撑住——与 FeedAvatar 的占位同款。 */
 function SourceAvatar({ feed, title }: { feed?: Feed; title: string }) {
-  // design-token-exception: 头像首字母，main 原 10px
-  const shape = 'size-5 rounded-sm text-[10px]';
+  const shape = 'size-5 rounded-sm text-xs';
   if (feed) return <FeedAvatar feed={feed} className={shape} />;
   return (
     <span
@@ -77,7 +76,7 @@ function SubscribedCell({ feed, title, folders }: { feed: Feed; title: string; f
   const topic = folderId === null ? UNFILED_FOLDER_NAME : folders.find(f => f.id === folderId)?.name ?? UNFILED_FOLDER_NAME;
   return (
     <>
-      <span className="flex min-w-0 flex-1 items-center gap-1 text-[11px] whitespace-nowrap text-muted-foreground">
+      <span className="flex min-w-0 flex-1 items-center gap-1 text-xs whitespace-nowrap text-muted-foreground">
         <Check aria-hidden="true" className="size-3 shrink-0 text-primary" />
         已订阅 ·
         <span className="min-w-0 truncate text-foreground" title={topic}>{topic}</span>
@@ -113,7 +112,7 @@ export function DiscoverTable({ rows, folders, selected, onToggleRow, onToggleAl
   return (
     <div className="overflow-x-auto rounded-xl border border-border">
       <div role="table" aria-label="精选订阅源" className="min-w-[880px]">
-        <div role="row" className={cn('grid min-h-10 items-center rounded-t-xl bg-muted/50 text-[11px] text-muted-foreground', COLS)}>
+        <div role="row" className={cn('grid min-h-10 items-center rounded-t-xl bg-muted/50 text-xs text-muted-foreground', COLS)}>
           <div role="columnheader" className="flex items-center justify-center">
             <Checkbox
               aria-label="全选"
@@ -154,8 +153,7 @@ export function DiscoverTable({ rows, folders, selected, onToggleRow, onToggleAl
                   <span
                     key={tag}
                     title={TAG_INFO[tag].hint}
-                    // design-token-exception: 标记小标签，main 原 10.5px，只缩不放取 10
-                    className="-ml-1 shrink-0 rounded border border-border px-1 text-[10px] leading-4 whitespace-nowrap text-muted-foreground"
+                    className="-ml-1 shrink-0 rounded border border-border px-1 text-xs leading-4 whitespace-nowrap text-muted-foreground"
                   >
                     {TAG_INFO[tag].label}
                   </span>

@@ -92,8 +92,8 @@ function ItemHeader({ title, sourceTitle, publishedAt, contentHtml }: {
 
   return (
     <header className="mb-6">
-      <h1 className="text-base font-semibold leading-[1.35]">{title}</h1>
-      <p className="mt-2 text-xs text-muted-foreground">{meta}</p>
+      <h1 className="text-xl font-semibold leading-[1.35]">{title}</h1>
+      <p className="mt-2 text-[13px] text-muted-foreground">{meta}</p>
     </header>
   );
 }
@@ -276,7 +276,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
 
   if (!item || !book) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 text-[13px] text-muted-foreground">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 text-sm text-muted-foreground">
         <p role="status">这条内容已不在收件箱里。</p>
         <Button variant="outline" onClick={() => onOpenInbox()}>返回收件箱</Button>
       </div>
@@ -293,7 +293,7 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
     // 翻篇快捷键才有地方接得住。放进主题弹窗摆在这块外面：弹窗里的方向键不该翻篇。
     <>
     <div ref={paneRef} tabIndex={-1} onKeyDown={handleKeyDown} className="flex min-h-0 flex-1 flex-col outline-none">
-      <div data-tauri-drag-region className="mb-3 flex min-h-8 shrink-0 items-center gap-3">
+      <div data-tauri-drag-region className="mb-3 flex min-h-9 shrink-0 items-center gap-3">
         <Breadcrumb
           className="flex-1"
           items={[
@@ -397,10 +397,10 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
                   contentHtml={item.contentHtml}
                 />
                 {fetchingContent ? (
-                  <p className="text-[13px] text-muted-foreground" role="status">正在获取全文…</p>
+                  <p className="text-sm text-muted-foreground" role="status">正在获取全文…</p>
                 ) : (
                   <>
-                    <p className="text-[13px] leading-relaxed text-muted-foreground">
+                    <p className="text-sm leading-relaxed text-muted-foreground">
                       {item.summary ?? '这个源只给了标题，正文要到原文去看。'}
                     </p>
                     {item.link && (

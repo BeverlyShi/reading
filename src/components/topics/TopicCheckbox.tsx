@@ -47,14 +47,14 @@ export function TopicCheckbox({ checked, label, onToggle, shown, revealClassName
         className={cn(
           'flex items-center justify-center border text-white transition-colors group-focus-visible/check:ring-2 group-focus-visible/check:ring-ring',
           shape === 'round'
-            ? 'size-5 rounded-full border-[1.5px] shadow-[0_1px_3px_rgba(0,0,0,.12)]'
-            : 'size-3.5 rounded-[4px]',
+            ? 'size-[22px] rounded-full border-[1.5px] shadow-[0_1px_3px_rgba(0,0,0,.12)]'
+            : 'size-4 rounded-[4px]',
           on ? 'border-primary bg-primary' : 'border-foreground/25 bg-background hover:border-foreground/40',
         )}
       >
         {checked === 'mixed'
-          ? <Minus className={shape === 'round' ? 'size-3' : 'size-2.5'} />
-          : checked && <Check className={shape === 'round' ? 'size-3' : 'size-2.5'} />}
+          ? <Minus className="size-3" />
+          : checked && <Check className={shape === 'round' ? 'size-3.5' : 'size-3'} />}
       </span>
     </button>
   );

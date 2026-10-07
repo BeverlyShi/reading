@@ -16,7 +16,7 @@ import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { HOME_STATUS_ORDER, StatusRing } from './topicVisuals';
 
 /** .menu .opt */
-export const MENU_ITEM = 'min-h-7 gap-2.5 px-2 py-1.5 text-xs';
+export const MENU_ITEM = 'min-h-8 gap-2.5 px-2 py-1.5 text-[13px]';
 
 export function TopicStatusRadioGroup({ status, label, onSetStatus }: {
   status: QuestionStatus;
@@ -25,7 +25,7 @@ export function TopicStatusRadioGroup({ status, label, onSetStatus }: {
 }) {
   return (
     <DropdownMenuGroup>
-      <DropdownMenuLabel className="px-2 pt-1.5 pb-0.5 text-[11px] font-normal">{label}</DropdownMenuLabel>
+      <DropdownMenuLabel className="px-2 pt-1.5 pb-0.5 text-xs font-normal">{label}</DropdownMenuLabel>
       <DropdownMenuRadioGroup
         value={status}
         onValueChange={value => { if (value !== status) onSetStatus(value as QuestionStatus); }}
@@ -63,7 +63,7 @@ export function TopicMenuContent({ pinned, status, onTogglePin, onSetStatus, onR
       }}
     >
       <DropdownMenuItem className={MENU_ITEM} onClick={onTogglePin}>
-        {pinned ? <PinOff className="size-3" /> : <Pin className="size-3" />}
+        {pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
         <span className="flex-1">{pinned ? '从侧栏取消固定' : '固定到侧栏'}</span>
       </DropdownMenuItem>
       <DropdownMenuSeparator />
@@ -76,11 +76,11 @@ export function TopicMenuContent({ pinned, status, onTogglePin, onSetStatus, onR
           onRename();
         }}
       >
-        <Pencil className="size-3" />
+        <Pencil className="size-3.5" />
         <span className="flex-1">重命名</span>
       </DropdownMenuItem>
       <DropdownMenuItem variant="destructive" className={MENU_ITEM} onClick={onDelete}>
-        <Trash2 className="size-3" />
+        <Trash2 className="size-3.5" />
         <span className="flex-1">删除主题</span>
       </DropdownMenuItem>
     </DropdownMenuContent>

@@ -67,23 +67,21 @@ export function OnboardingKeyDialog({ onOpenSettings }: { onOpenSettings: () => 
 
         <div className="space-y-4">
           <div className="space-y-2">
-            {/* design-token-exception: main 原 10px，只缩不放 */}
-            <p className="text-[10px] uppercase tracking-widest text-muted-foreground">必填</p>
+            <p className="text-xs uppercase tracking-widest text-muted-foreground">必填</p>
             {REQUIRED_KEYS.map(k => (
               <div key={k.label} className="flex items-baseline gap-2">
-                <span className="text-[11px] text-foreground">{k.label}</span>
-                <span className="text-[11px] text-muted-foreground">{k.desc}</span>
+                <span className="text-xs text-foreground">{k.label}</span>
+                <span className="text-xs text-muted-foreground">{k.desc}</span>
               </div>
             ))}
           </div>
 
           <div className="space-y-2">
-            {/* design-token-exception: main 原 10px，只缩不放 */}
-            <p className="text-[10px] uppercase tracking-widest text-muted-foreground">可选</p>
+            <p className="text-xs uppercase tracking-widest text-muted-foreground">可选</p>
             {OPTIONAL_KEYS.map(k => (
               <div key={k.label} className="flex items-baseline gap-2">
-                <span className="text-[11px] text-foreground">{k.label}</span>
-                <span className="text-[11px] text-muted-foreground">{k.desc}</span>
+                <span className="text-xs text-foreground">{k.label}</span>
+                <span className="text-xs text-muted-foreground">{k.desc}</span>
               </div>
             ))}
           </div>

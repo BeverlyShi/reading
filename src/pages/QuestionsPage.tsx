@@ -70,7 +70,7 @@ function titleOf(rel: string): string {
   return (rel.split('/').pop() ?? '').replace(/\.md$/i, '');
 }
 
-const ZONE_HEAD = 'mb-3.5 flex min-h-8 items-center gap-2';
+const ZONE_HEAD = 'mb-3.5 flex min-h-9 items-center gap-2';
 
 export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
   onOpenPage: (rel: string) => void;
@@ -513,14 +513,14 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
             </nav>
             <span className="flex-1" />
             {!mapOn && (
-              <label className="flex h-7 w-[220px] items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
-                <Search aria-hidden="true" className="size-3" />
+              <label className="flex h-8 w-[220px] items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
+                <Search aria-hidden="true" className="size-3.5" />
                 <input
                   value={query}
                   onChange={event => { setQuery(event.target.value); setEditingRel(null); clearSelection(); }}
                   placeholder="搜索主题"
                   aria-label="搜索主题"
-                  className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+                  className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
                 />
               </label>
             )}
@@ -533,8 +533,8 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
               onReset={display.reset}
             />
             <TopicsMapToggle on={mapOn} onToggle={() => { setMapOn(on => !on); setEditingRel(null); clearSelection(); }} />
-            <Button disabled={!root} onClick={() => setCreating('未解答')} className="h-7 gap-1.5 px-3 text-xs">
-              <Plus className="size-3" />新建主题
+            <Button disabled={!root} onClick={() => setCreating('未解答')} className="h-8 gap-1.5 px-3 text-[13px]">
+              <Plus className="size-3.5" />新建主题
             </Button>
           </div>
 

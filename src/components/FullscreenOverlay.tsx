@@ -68,13 +68,13 @@ export function FullscreenOverlay({ open, title, onClose, children, cover = 'con
     >
       <div className="relative flex items-center px-4 h-10 border-b border-border/40 shrink-0">
         <button
-          className="flex items-center gap-1.5 text-xs text-muted-foreground/70 hover:text-foreground transition-colors"
+          className="flex items-center gap-1.5 text-[13px] text-muted-foreground/70 hover:text-foreground transition-colors"
           onClick={onClose}
         >
-          <ChevronLeft size={12} />
+          <ChevronLeft size={14} />
           <span>返回阅读</span>
         </button>
-        <span className="absolute inset-x-0 text-center text-xs font-semibold text-foreground/70 pointer-events-none">
+        <span className="absolute inset-x-0 text-center text-[13px] font-semibold text-foreground/70 pointer-events-none">
           {title}
         </span>
       </div>

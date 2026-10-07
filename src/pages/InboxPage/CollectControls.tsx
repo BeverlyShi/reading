@@ -44,7 +44,7 @@ export function useSavedTopicLabel(): (bookId: string | null) => string {
 /** .done-tag：整块可点，整屏阅读这份资料；没有去向（老数据）就只是一行字 */
 export function SavedTag({ label, onOpen }: { label: string; onOpen?: () => void }) {
   const body = <><Check aria-hidden="true" className="size-3" />已收录到 <b className="font-normal text-foreground">{label}</b></>;
-  const cls = 'inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground';
+  const cls = 'inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground';
   if (!onOpen) return <span className={cls} onClick={event => event.stopPropagation()}>{body}</span>;
   return (
     <button
@@ -75,12 +75,12 @@ export const REVEAL_ON_HOVER = cn(
  * quiet = 安静款（淡主色底，中间一道淡主色线），列表每行都有一个，按颜色预算不用实心（design-spec 1.5）。
  */
 export type CollectSplitVariant = 'quiet' | 'solid';
-const SPLIT_BTN = 'h-6 rounded-none px-2.5 text-xs';
+const SPLIT_BTN = 'h-7 rounded-none px-2.5 text-xs';
 const SPLIT_TONE: Record<CollectSplitVariant, { button: string; divider: string }> = {
   solid: { button: 'hover:bg-primary/90', divider: 'border-l-white/30' },
   quiet: { button: 'bg-primary/10 text-primary hover:bg-primary/15', divider: 'border-l-primary/20' },
 };
-const OPT = 'min-h-7 gap-2.5 px-2 py-1.5 text-xs';
+const OPT = 'min-h-8 gap-2.5 px-2 py-1.5 text-[13px]';
 
 export function CollectSplitButton({ variant = 'solid', className, busy, onCollect, onCollectTo, onMenuOpenChange }: {
   variant?: CollectSplitVariant;
@@ -112,12 +112,12 @@ export function CollectSplitButton({ variant = 'solid', className, busy, onColle
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-auto min-w-[196px]">
           <DropdownMenuItem className={OPT} onClick={onCollect}>
-            <Inbox className="size-3" />
+            <Inbox className="size-3.5" />
             <span className="min-w-0 flex-1 truncate">收录到未归类</span>
-            <span className="text-[11px] text-muted-foreground">默认</span>
+            <span className="text-xs text-muted-foreground">默认</span>
           </DropdownMenuItem>
           <DropdownMenuItem className={OPT} onClick={onCollectTo}>
-            <FolderPlus className="size-3" />
+            <FolderPlus className="size-3.5" />
             <span className="min-w-0 flex-1 truncate">收录到主题…</span>
           </DropdownMenuItem>
         </DropdownMenuContent>

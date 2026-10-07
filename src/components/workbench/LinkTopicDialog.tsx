@@ -54,41 +54,41 @@ function LinkTopicBody({ index, onPick }: {
       onValueChange={setActive}
       className="h-auto rounded-none! bg-transparent p-0"
     >
-      <label className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3 text-muted-foreground">
-        <Search aria-hidden="true" className="size-3" />
+      <label className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3 text-muted-foreground">
+        <Search aria-hidden="true" className="size-3.5" />
         <input
           autoFocus
           value={query}
           onChange={event => setQuery(event.target.value)}
           placeholder="搜索主题"
           aria-label="搜索主题"
-          className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+          className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
         />
       </label>
       <CommandList aria-label="主题" className="max-h-[min(320px,50vh)] p-1">
-        <CommandEmpty className="py-5 text-[11px] text-muted-foreground">
+        <CommandEmpty className="py-5 text-xs text-muted-foreground">
           {index.byType.question.length === 0 ? '还没有主题，可以用「开始研究」新建一个' : '没有匹配的主题'}
         </CommandEmpty>
         {groups.map(({ status, pages }) => (
-          <CommandGroup key={status} heading={STATUS_LABEL[status]} className="p-0 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pt-1.5 **:[[cmdk-group-heading]]:pb-0.5 **:[[cmdk-group-heading]]:text-[11px] **:[[cmdk-group-heading]]:font-normal">
+          <CommandGroup key={status} heading={STATUS_LABEL[status]} className="p-0 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pt-1.5 **:[[cmdk-group-heading]]:pb-0.5 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:font-normal">
             {pages.map(page => (
               <CommandItem
                 key={page.rel}
                 value={page.rel}
                 onSelect={() => onPick(page)}
-                className="h-7 gap-2 rounded-md px-2 py-0 text-xs"
+                className="h-8 gap-2 rounded-md px-2 py-0 text-[13px]"
               >
                 <StatusDot status={page.status as QuestionStatus} className="size-1.5" />
                 <span className="min-w-0 flex-1 truncate" title={page.title}>
                   <Highlight text={page.title} query={q} />
                 </span>
-                <span className="hidden shrink-0 text-[11px] text-muted-foreground group-data-[selected=true]/command-item:inline">↵ 关联</span>
+                <span className="hidden shrink-0 text-xs text-muted-foreground group-data-[selected=true]/command-item:inline">↵ 关联</span>
               </CommandItem>
             ))}
           </CommandGroup>
         ))}
       </CommandList>
-      <div className="flex gap-3 border-t border-border px-3 py-2 text-[11px] text-muted-foreground">
+      <div className="flex gap-3 border-t border-border px-3 py-2 text-xs text-muted-foreground">
         <span>↑↓ 选择</span>
         <span>↵ 关联</span>
         <span>esc 关闭</span>

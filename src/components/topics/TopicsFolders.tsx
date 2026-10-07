@@ -52,7 +52,7 @@ export function TopicsFolders({ entries, grouped, searching, pinned, handlers, g
       onCancelRename={handlers.onCancelRename}
     />
   );
-  const empty = <div className="px-0.5 py-1 text-[11px] text-muted-foreground">{emptyText}</div>;
+  const empty = <div className="px-0.5 py-1 text-xs text-muted-foreground">{emptyText}</div>;
 
   if (!grouped) {
     return (

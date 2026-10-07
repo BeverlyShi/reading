@@ -12,12 +12,12 @@ import {
 } from '@/components/ui/dropdown-menu';
 
 /** .btn.sm.ghost */
-export const BTN_SM_GHOST = 'h-6 rounded-md px-2.5 text-xs text-foreground/70 hover:bg-muted hover:text-foreground';
+export const BTN_SM_GHOST = 'h-7 rounded-md px-2.5 text-[13px] text-foreground/70 hover:bg-muted hover:text-foreground';
 /** .btn.sm.quiet */
-export const BTN_SM_QUIET = 'h-6 gap-1.5 rounded-md bg-primary/10 px-2.5 text-xs text-primary hover:bg-primary/16 hover:text-primary';
+export const BTN_SM_QUIET = 'h-7 gap-1.5 rounded-md bg-primary/10 px-2.5 text-[13px] text-primary hover:bg-primary/16 hover:text-primary';
 
 /** .menu .opt */
-const MENU_ITEM = 'min-h-7 gap-2.5 px-2 py-1.5 text-xs';
+const MENU_ITEM = 'min-h-8 gap-2.5 px-2 py-1.5 text-[13px]';
 
 /** 复制书籍 id——写来源页 frontmatter 的 book_id 时要用（WKWebView 支持 clipboard；兜底走临时 textarea） */
 async function copyBookId(id: string) {
@@ -56,30 +56,30 @@ export function MaterialMenu({ bookId, title, onOpenSettings, onAssign, onDelete
         aria-label={`更多操作：${title}`}
         title="更多"
         className={cn(
-          'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+          'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
           className,
         )}
       >
-        <MoreHorizontal className="size-3" />
+        <MoreHorizontal className="size-3.5" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto min-w-[196px]">
         {onOpenSettings && (
           <DropdownMenuItem className={MENU_ITEM} onClick={onOpenSettings}>
-            <Settings2 className="size-3" />
+            <Settings2 className="size-3.5" />
             <span className="flex-1">阅读设置</span>
           </DropdownMenuItem>
         )}
         <DropdownMenuItem className={MENU_ITEM} onClick={onAssign}>
-          <FolderPlus className="size-3" />
+          <FolderPlus className="size-3.5" />
           <span className="flex-1">放进主题…</span>
         </DropdownMenuItem>
         <DropdownMenuItem className={MENU_ITEM} onClick={() => void copyBookId(bookId)}>
-          <Copy className="size-3" />
+          <Copy className="size-3.5" />
           <span className="flex-1">复制 ID</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" className={MENU_ITEM} onClick={onDelete}>
-          <Trash2 className="size-3" />
+          <Trash2 className="size-3.5" />
           <span className="flex-1">删除资料</span>
         </DropdownMenuItem>
       </DropdownMenuContent>

@@ -39,7 +39,7 @@ function RssHubInstanceSetting() {
 
   return (
     <div className="space-y-2">
-      <label className="text-[11px] text-muted-foreground">RSSHub 实例</label>
+      <label className="text-xs text-muted-foreground">RSSHub 实例</label>
       <div className="flex gap-2">
         <Input
           value={draft}
@@ -47,11 +47,11 @@ function RssHubInstanceSetting() {
           onKeyDown={e => { if (e.key === 'Enter') save(); }}
           placeholder={DEFAULT_RSSHUB_INSTANCE}
           aria-label="RSSHub 实例"
-          className="h-8 bg-background"
+          className="h-9 bg-background"
         />
         <Button variant="outline" className="shrink-0" onClick={save}>保存</Button>
       </div>
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         rsshub:// 开头的订阅会通过这个实例拉取。公共实例限流较严，部分路由需要自建实例。
       </p>
     </div>
@@ -120,17 +120,17 @@ export function AddSourceDialog({ open, onOpenChange, folderId = null }: {
 
         <div className="space-y-5">
           <div className="space-y-2">
-            <label className="text-[11px] text-muted-foreground">粘贴地址</label>
+            <label className="text-xs text-muted-foreground">粘贴地址</label>
             <div className="flex gap-2">
               <div className="relative flex-1">
-                <Rss className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Rss className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   value={draftUrl}
                   onChange={e => { setDraftUrl(e.target.value); if (error) setError(''); }}
                   onKeyDown={e => { if (e.key === 'Enter') void add(); }}
                   placeholder="粘贴网址、feed 地址或 rsshub:// 路由"
                   aria-label="添加订阅源"
-                  className="h-8 bg-background pl-9"
+                  className="h-9 bg-background pl-9"
                 />
               </div>
               <Button className="shrink-0" disabled={adding || !draftUrl.trim()} onClick={() => void add()}>
@@ -138,20 +138,20 @@ export function AddSourceDialog({ open, onOpenChange, folderId = null }: {
                 {adding ? '添加中…' : '添加'}
               </Button>
             </div>
-            {error && <p className="text-[11px] text-destructive">{error}</p>}
+            {error && <p className="text-xs text-destructive">{error}</p>}
           </div>
 
           <Separator />
 
           <div className="space-y-2">
-            <label className="text-[11px] text-muted-foreground">导入 OPML</label>
+            <label className="text-xs text-muted-foreground">导入 OPML</label>
             <div>
               <Button variant="outline" onClick={() => void importFromFile()}>
                 <FileUp />
                 选择 OPML 文件
               </Button>
             </div>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               从别的阅读器搬家用它，已经订过的会自动跳过。
             </p>
           </div>
@@ -159,9 +159,9 @@ export function AddSourceDialog({ open, onOpenChange, folderId = null }: {
           <Separator />
 
           <Collapsible open={advanced} onOpenChange={setAdvanced}>
-            <CollapsibleTrigger className="group flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground">
+            <CollapsibleTrigger className="group flex items-center gap-1 text-[13px] text-muted-foreground transition-colors hover:text-foreground">
               高级选项
-              <ChevronDown className="size-3 transition-transform group-aria-expanded:rotate-180" />
+              <ChevronDown className="size-3.5 transition-transform group-aria-expanded:rotate-180" />
             </CollapsibleTrigger>
             <CollapsibleContent className="pt-3">
               <RssHubInstanceSetting />

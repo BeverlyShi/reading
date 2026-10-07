@@ -12,7 +12,7 @@ export function ImportCard({ onClick, isEmpty = false }: ImportCardProps) {
         {isEmpty ? (
           <>
             <BookPlus className="h-8 w-8 opacity-50" />
-            <span className="text-[11px] text-center px-2 leading-snug opacity-70">
+            <span className="text-xs text-center px-2 leading-snug opacity-70">
               点击导入你的第一本书
             </span>
           </>
