@@ -142,11 +142,14 @@ describe('工作台组', () => {
 });
 
 describe('资料组', () => {
-  it('计数 = 显式关联并上正文引用；在多个主题里的资料带总人数', () => {
+  it('资料 = 显式关联并上正文引用，组标题不报数；在多个主题里的资料只画共享图标、不写人数', () => {
     renderRail();
-    expect(materialsGroup()).toHaveTextContent('资料2');
-    expect(within(material('第一本')).getByTitle('同时在 2 个主题里')).toHaveTextContent('2');
-    expect(within(material('第二本')).queryByTitle(/个主题里/)).not.toBeInTheDocument();
+    expect(materialsGroup()).toHaveTextContent(/^资料$/);
+    expect(screen.getAllByRole('button', { name: /^资料：/ }).map(button => button.getAttribute('aria-label'))).toEqual(['资料：第一本', '资料：第二本']);
+    const shared = within(material('第一本')).getByTitle('也在其他主题里');
+    expect(shared.querySelector('svg')).not.toBeNull();
+    expect(shared).not.toHaveTextContent(/\d/);
+    expect(within(material('第二本')).queryByTitle('也在其他主题里')).not.toBeInTheDocument();
   });
 
   it('「+」菜单三项：添加已有资料… / 导入新资料 / 新建文件夹', async () => {
@@ -176,8 +179,10 @@ describe('资料组', () => {
     expect(props.onOpenTopic).toHaveBeenCalledWith(OTHER);
 
     const labels = group.getAllByRole('button').map(button => button.textContent);
-    expect(labels.slice(2)).toEqual(['另一个主题的标题比较…', '原文', '内容总结', '摘录', '概念 · 共享概念2', '实体 · 某个人2']);
-    expect(group.getByRole('button', { name: /^概念 · 共享概念/ })).toContainElement(group.getAllByTitle('2 个主题在用这页')[0]);
+    expect(labels.slice(2)).toEqual(['另一个主题的标题比较…', '原文', '内容总结', '摘录', '概念 · 共享概念', '实体 · 某个人']);
+    const sharedConcept = group.getByRole('button', { name: /^概念 · 共享概念/ });
+    expect(sharedConcept).toContainElement(within(sharedConcept).getByTitle('也在其他主题里'));
+    expect(sharedConcept).not.toHaveTextContent(/\d/);
 
     fireEvent.click(group.getByRole('button', { name: '原文' }));
     expect(props.onOpenPage).toHaveBeenCalledWith('book:book-1');
@@ -242,7 +247,7 @@ describe('资料组', () => {
   it('没有资料时给提示', () => {
     const base = fixture({ bookIds: [], linkNames: [] });
     renderRail({}, base.index, base.topic);
-    expect(materialsGroup()).toHaveTextContent('资料0');
+    expect(materialsGroup()).toHaveTextContent(/^资料$/);
     expect(screen.getByText('还没有资料。可以从未归类里挑，或者直接导入。')).toBeInTheDocument();
   });
 });
@@ -269,7 +274,7 @@ async function createFolder(trigger: string, name: string) {
 }
 
 describe('资料文件夹', () => {
-  it('新建文件夹与子文件夹；移到文件夹后计数跟着变，文件夹可折叠', async () => {
+  it('新建文件夹与子文件夹；移到文件夹后进了那一层（文件夹不报数），文件夹可折叠', async () => {
     render(<FolderHarness />);
     await createFolder('添加资料', '背景');
     await createFolder('添加到背景', '报告');
@@ -282,11 +287,11 @@ describe('资料文件夹', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     const inFolder = within(screen.getByRole('group', { name: '背景' }));
     expect(inFolder.getByRole('button', { name: '资料：第一本' })).toBeInTheDocument();
-    expect(folder).toHaveTextContent('背景1');
+    expect(folder).toHaveTextContent(/^背景$/);
 
     fireEvent.click(folder);
     expect(screen.queryByRole('button', { name: '资料：第一本' })).not.toBeInTheDocument();
-    expect(materialsGroup()).toHaveTextContent('资料2');
+    expect(materialsGroup()).toHaveTextContent(/^资料$/);
   });
 
   it('重命名与删除文件夹：删除后资料回到上一层', async () => {

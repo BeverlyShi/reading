@@ -87,8 +87,8 @@ function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate
   const usage = useMemo(() => buildKnowledgeUsage(index), [index]);
   const topicCount = useMemo(() => buildBookTopicIndex(index).get(bookId)?.length ?? 0, [index, bookId]);
   const check = useMemo(
-    () => checkKnowledgeName({ index, kind, name, bookId, extraTitles, usage }),
-    [index, kind, name, bookId, extraTitles, usage],
+    () => checkKnowledgeName({ index, kind, name, bookId, extraTitles }),
+    [index, kind, name, bookId, extraTitles],
   );
   const similar = useMemo(() => similarKnowledge({ index, kind, name, bookId }), [index, kind, name, bookId]);
 
@@ -101,12 +101,12 @@ function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate
   })();
   const submit = () => { if (primary && !busy) primary.run(); };
 
-  const inUse = (page: WikiPage) => `${usage.get(page.rel)?.length ?? 0} 个主题在用`;
+  const inUse = (page: WikiPage) => ((usage.get(page.rel)?.length ?? 0) > 0 ? '已在用' : null);
   const row = (page: WikiPage, tail: ReactNode) => (
     <div key={page.rel} role="group" aria-label={page.title} className="flex min-h-9 items-center gap-2.5 rounded-md px-2 py-1.5 text-[13px]">
       <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1 truncate" title={page.title}>{page.title}</span>
-      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{inUse(page)}</span>
+      {inUse(page) && <span className="shrink-0 text-xs text-muted-foreground">{inUse(page)}</span>}
       {tail}
     </div>
   );

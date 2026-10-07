@@ -81,7 +81,7 @@ describe('标题行与审查提示条', () => {
     expect(screen.getByRole('heading', { level: 1, name: '概览' })).toBeInTheDocument();
     expect(screen.getByText('工作台')).not.toHaveAttribute('role', 'button');
     expect(screen.queryByText(/个主题在研究中|件待办/)).toBeNull();
-    expect(screen.queryByText(/个页面有未审查改动/)).toBeNull();
+    expect(screen.queryByText(/未审查改动/)).toBeNull();
   });
 
   it('有未审查改动的页面时出提示条，展开后点页面打开', () => {
@@ -91,7 +91,9 @@ describe('标题行与审查提示条', () => {
       ['concepts/已删掉.md', 'dirty'],
     ]);
     renderPage();
-    fireEvent.click(screen.getByRole('button', { name: /1 个页面有未审查改动/ }));
+    const toggle = screen.getByRole('button', { name: '有页面存在未审查改动' });
+    expect(toggle).not.toHaveTextContent(/\d/);
+    fireEvent.click(toggle);
     fireEvent.click(screen.getByRole('button', { name: '上下文工程' }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith('concepts/上下文工程.md');
   });
@@ -100,7 +102,7 @@ describe('标题行与审查提示条', () => {
     state.root = null;
     state.reviewStates = new Map<string, PageReviewState>([['concepts/上下文工程.md', 'dirty']]);
     renderPage();
-    expect(screen.queryByText(/个页面有未审查改动/)).toBeNull();
+    expect(screen.queryByText(/未审查改动/)).toBeNull();
   });
 });
 

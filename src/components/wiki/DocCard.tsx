@@ -143,7 +143,7 @@ export function ExternalWriteBar({ onLoadDisk, onKeepMine }: {
 }
 
 /**
- * 概念 / 实体页的共享横幅（.shared）：写明几个主题在用，默认只读；点「编辑」进暖色警示态（文案同样按人数分三种），「完成」退出。
+ * 概念 / 实体页的共享横幅（.shared）：写明哪些主题在用（不报人数），默认只读；点「编辑」进暖色警示态（文案同样按多个 / 一个 / 没有分三种），「完成」退出。
  */
 export function SharedKnowledgeBanner({ users, editing, bannerRef, onToggle, onOpenTopic }: {
   /** 在用这一页的主题页 */
@@ -184,16 +184,16 @@ export function SharedKnowledgeBanner({ users, editing, bannerRef, onToggle, onO
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
         {editing ? (
           count > 1 ? (
-            <span>正在编辑共享页，改动会同步到这 <b className="font-semibold">{count} 个主题</b>：</span>
+            <span>正在编辑共享页，改动会同步到这些主题：</span>
           ) : count === 1 ? (
-            <span>正在编辑 · 目前只有 1 个主题在用：</span>
+            <span>正在编辑 · 目前只有这个主题在用：</span>
           ) : (
             <span>正在编辑 · 还没有主题在用这页</span>
           )
         ) : count > 1 ? (
-          <span>共享页 · <b className="font-semibold">{count} 个主题</b>在用：</span>
+          <span>共享页 · 在用的主题：</span>
         ) : count === 1 ? (
-          <span>目前只有 1 个主题在用：</span>
+          <span>目前只有这个主题在用：</span>
         ) : (
           <span>还没有主题在用</span>
         )}

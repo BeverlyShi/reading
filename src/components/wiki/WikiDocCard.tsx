@@ -304,7 +304,6 @@ export function WikiDocCard({
               )}
               {dirty && (
                 <ReviewDirtyBar
-                  count={review.changes.length}
                   open={annotationsOpen}
                   onToggle={() => setAnnotationsOpen(v => !v)}
                   busy={review.busy}

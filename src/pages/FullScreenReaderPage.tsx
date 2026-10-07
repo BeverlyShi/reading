@@ -223,7 +223,7 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage, onOpenBook, o
     if (transcript) onLocatedRef.current?.();
   }, [locate, transcript, tabs.restored]);
 
-  // 顶栏右侧动作区：所在主题 chip（多出的折成「+N」）+ 放进主题 + 「···」。
+  // 顶栏右侧动作区：所在主题 chip（多出的折成「…」）+ 放进主题 + 「···」。
   // EPUB 的目录按钮也投在这块 slot 里，order 保证这一组恒排在它后面（portal 的先后不由渲染顺序保证）。
   const shownTopics = topics.slice(0, TOPIC_CHIP_LIMIT);
   const restTopics = topics.length - shownTopics.length;
@@ -238,7 +238,7 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage, onOpenBook, o
           </button>
         )) : <span className={CHIP}>未归类</span>}
         {restTopics > 0 && (
-          <button type="button" title="查看全部所在主题" onClick={() => setAssigning(true)} className={CHIP_LINK}>+{restTopics}</button>
+          <button type="button" title="查看全部所在主题" onClick={() => setAssigning(true)} className={CHIP_LINK}>…</button>
         )}
       </div>
       <Button variant="ghost" className={BTN_SM_QUIET} onClick={() => setAssigning(true)}>

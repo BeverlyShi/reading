@@ -90,7 +90,6 @@ export function PeekColumn({ rel, page, names, className, readOnly = false, onFo
                 )}
                 {dirty && (
                   <ReviewDirtyBar
-                    count={review.changes.length}
                     open={annotationsOpen}
                     onToggle={() => setAnnotationsOpen(v => !v)}
                     busy={review.busy}

@@ -383,7 +383,7 @@ describe('WikiPageShell · 主题资料与关系面板', () => {
   });
   afterEach(() => { window.matchMedia = original; });
 
-  it.each(['questions/agent 学习.md', '输出/agent 学习.md'])('原生正文链接 %s 后图谱立即显示、资料栏跟着草稿计数，撤销后移除', async target => {
+  it.each(['questions/agent 学习.md', '输出/agent 学习.md'])('原生正文链接 %s 后图谱立即显示、资料栏跟着草稿出现，撤销后移除', async target => {
     const rel = 'questions/harness层是智能的一部分还是临时脚手架.md';
     const source = 'sources/lilian-weng-harness-engineering-2026.md';
     const baseline = serializeNativeTopic(migrateTopicMarkdown(`[[${source}]]`));
@@ -397,12 +397,12 @@ describe('WikiPageShell · 主题资料与关系面板', () => {
         left={onOpenPage => <TopicMaterialsRail page={page} index={live} onOpenPage={onOpenPage} />}
       />;
     }
-    const materialsGroup = () => document.querySelector('[data-materials-group]')!;
+    const materialRows = () => screen.queryAllByRole('button', { name: /^资料：/ }).length;
     const view = render(<DraftTopic text={baseline} />);
-    expect(materialsGroup()).toHaveTextContent('资料0');
+    expect(materialRows()).toBe(0);
     const linked = serializeNativeTopic(migrateTopicMarkdown(`[[${source}]]\n\n[[agent 学习]]\n\n[[book:b1]]`));
     view.rerender(<DraftTopic text={linked} />);
-    expect(materialsGroup()).toHaveTextContent('资料1');
+    expect(materialRows()).toBe(1);
     fireEvent.click(screen.getByRole('tab', { name: '关系' }));
     expect(JSON.parse(screen.getByTestId('inline-map').dataset.scope!)).toContain(`page:${target}`);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '放大地图' })); });
@@ -411,7 +411,7 @@ describe('WikiPageShell · 主题资料与关系面板', () => {
     view.rerender(<DraftTopic text={baseline} />);
     expect(JSON.parse(screen.getByTestId('inline-map').dataset.scope!)).not.toContain(`page:${target}`);
     fireEvent.click(screen.getByRole('tab', { name: '资料' }));
-    expect(materialsGroup()).toHaveTextContent('资料0');
+    expect(materialRows()).toBe(0);
     expect(index.byRel.get(rel)?.outLinks).toEqual([source]);
   });
 

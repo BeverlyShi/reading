@@ -18,7 +18,6 @@ import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { deleteFile } from '@/services/wiki/wikiService';
 import { createTopicFile, isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
 import { revertBooksTopics, setBooksTopics } from '@/services/topics/setBooksTopics';
-import { topicMaterialBookIds } from '@/services/topics/topicStats';
 import { useBookStore } from '@/stores/bookStore';
 import { useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
@@ -130,7 +129,7 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
     <DialogContent showCloseButton={false} className={cn(DIALOG, 'flex max-h-[80vh] w-[460px] max-w-[calc(100%-2rem)] flex-col')}>
       <DialogTitle className={TITLE}>放进主题</DialogTitle>
       <DialogDescription className={SUB}>
-        {one ? `「${truncateTitle(one.title, 32)}」` : <>选中的 <b>{bookIds.length} 份资料</b></>}
+        {one ? `「${truncateTitle(one.title, 32)}」` : '选中的资料'}
         可以同时放进多个主题，资料本身始终只有一份。
       </DialogDescription>
       <div className="px-5 pb-2">
@@ -167,7 +166,6 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
                   <CheckBox on={on} />
                   <StatusDot status={page.status as QuestionStatus} />
                   <span className="min-w-0 flex-1 truncate" title={page.title}>{page.title}</span>
-                  <span className="text-xs text-muted-foreground tabular-nums">{topicMaterialBookIds(page, books).length} 份</span>
                 </button>
               );
             })}

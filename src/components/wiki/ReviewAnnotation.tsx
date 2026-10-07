@@ -117,13 +117,12 @@ export function ReviewNeverBar({ busy, onMarkSeen }: { busy: boolean; onMarkSeen
 }
 
 /**
- * 有未审查改动的页面顶部那条：报数 + 全部保留 + 收起/展开批注（打开页面默认展开）。
+ * 有未审查改动的页面顶部那条：提示 + 全部保留 + 收起/展开批注（打开页面默认展开）。
  *
  * 有待审查改动时正文是只读的（先审查再写），所以这里给一个「全部保留」一键清空——
  * 只想改个错别字的时候不必逐条点。
  */
-export function ReviewDirtyBar({ count, open, onToggle, busy, onAcceptAll }: {
-  count: number;
+export function ReviewDirtyBar({ open, onToggle, busy, onAcceptAll }: {
   open: boolean;
   onToggle: () => void;
   busy: boolean;
@@ -132,7 +131,7 @@ export function ReviewDirtyBar({ count, open, onToggle, busy, onAcceptAll }: {
   return (
     <div className="mb-4 flex items-center gap-2 rounded-xl border border-warning/30 bg-warning/10 px-3.5 py-2">
       <span className={`size-1.5 shrink-0 rounded-full ${REVIEW_DOT.dirty}`} />
-      <span className="flex-1 text-[13px] text-foreground">有 {count} 条未审查改动 · 审查完才能编辑</span>
+      <span className="flex-1 text-[13px] text-foreground">有未审查改动 · 审查完才能编辑</span>
       <button
         onClick={onAcceptAll}
         disabled={busy}
@@ -152,16 +151,12 @@ export function ReviewDirtyBar({ count, open, onToggle, busy, onAcceptAll }: {
   );
 }
 
-/** 页面元信息区里的三态行：色点 + 文案，dirty 顺带报还剩几条 */
-export function ReviewStateLine({ state, remaining }: { state: PageReviewState; remaining: number }) {
-  const label = state === 'dirty' && remaining > 0
-    ? `${REVIEW_LABEL.dirty} · 还剩 ${remaining} 条`
-    : REVIEW_LABEL[state];
-
+/** 页面元信息区里的三态行：色点 + 文案（不报条数） */
+export function ReviewStateLine({ state }: { state: PageReviewState }) {
   return (
     <div className="flex items-center gap-2">
       <span title={REVIEW_LABEL[state]} className={`size-1.5 rounded-full ${REVIEW_DOT[state]}`} />
-      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="text-xs text-muted-foreground">{REVIEW_LABEL[state]}</span>
     </div>
   );
 }
@@ -181,7 +176,7 @@ export function ReviewBanner({ pages, onOpenPage }: {
         className="w-full flex items-center gap-2 text-[13px] text-foreground"
       >
         <AlertTriangle className="size-3.5 shrink-0 text-warning" />
-        <span className="flex-1 text-left">{pages.length} 个页面有未审查改动</span>
+        <span className="flex-1 text-left">有页面存在未审查改动</span>
         {open ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />}
       </button>
       {open && (

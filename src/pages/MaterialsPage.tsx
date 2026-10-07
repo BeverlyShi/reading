@@ -233,8 +233,6 @@ export function MaterialsPage({
       {isAll && (
         <LibraryFilterChips
           chips={chips}
-          total={books.length}
-          matched={filterBooks(books, { formats, topics }, bookTopics).length}
           onClearAll={() => { setFormats([]); setTopics([]); }}
         />
       )}
@@ -300,7 +298,7 @@ export function MaterialsPage({
                             <span className="truncate">{page.title}</span>
                           </button>
                         ))}
-                        {where.length > 2 && <span className={CHIP}>+{where.length - 2}</span>}
+                        {where.length > 2 && <span className={CHIP} title={where.slice(2).map(page => page.title).join('、')}>…</span>}
                       </>
                     ) : <span className={CHIP}>未归类</span>}
                   </div>
@@ -333,9 +331,8 @@ export function MaterialsPage({
         <div
           role="toolbar"
           aria-label="批量操作"
-          className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-border bg-background py-2 pr-2 pl-4 text-[13px] whitespace-nowrap shadow-[0_12px_32px_rgba(0,0,0,.14)] animate-in fade-in-0 slide-in-from-bottom-2 duration-300 motion-reduce:animate-none"
+          className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-border bg-background py-2 pr-2 pl-2 text-[13px] whitespace-nowrap shadow-[0_12px_32px_rgba(0,0,0,.14)] animate-in fade-in-0 slide-in-from-bottom-2 duration-300 motion-reduce:animate-none"
         >
-          <span>已选 {selected.length} 项</span>
           <Button className="h-7 rounded-md px-2.5 text-xs" onClick={() => setAssigning(selected)}>放进主题…</Button>
           <Button variant="outline" className="h-7 rounded-md px-2.5 text-xs" onClick={() => setCreatingWith(selected)}>新建主题并放入</Button>
           <button

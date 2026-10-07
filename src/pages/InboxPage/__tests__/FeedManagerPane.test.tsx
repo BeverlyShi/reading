@@ -71,6 +71,7 @@ const rowTitles = () => within(table()).queryAllByRole('row').slice(1)
   .filter(Boolean);
 const rowOf = (title: string) => within(table()).getAllByRole('row').find(row => row.textContent?.includes(title))!;
 const bar = () => screen.queryByRole('toolbar', { name: '批量操作' });
+const checkedRows = () => screen.getAllByRole('checkbox', { name: /^选择/ }).filter(box => box.getAttribute('aria-checked') === 'true').length;
 const tick = (title: string, shift = false) =>
   fireEvent.click(screen.getByRole('checkbox', { name: `选择${title}` }), { shiftKey: shift });
 const openFilter = (label: RegExp) => fireEvent.click(screen.getByRole('button', { name: label }));
@@ -226,15 +227,16 @@ describe('行内订阅 / 取消订阅', () => {
 });
 
 describe('多选浮条', () => {
-  it('表头全选当前可见行（部分选中显示横杠）；Shift 连选；浮条「已选 N 个」，× 清掉', () => {
+  it('表头全选当前可见行（部分选中显示横杠）；Shift 连选；浮条不报数，× 清掉', () => {
     renderPane();
     const all = screen.getByRole('checkbox', { name: '全选' });
     tick('少数派');
     expect(all).toHaveAttribute('data-indeterminate');
     tick('Sidebar', true);
-    expect(bar()).toHaveTextContent('已选 3 个');
+    expect(checkedRows()).toBe(3);
+    expect(bar()).not.toHaveTextContent(/已选|\d/);
     fireEvent.click(all);
-    expect(bar()).toHaveTextContent('已选 4 个');
+    expect(checkedRows()).toBe(4);
     fireEvent.click(within(bar()!).getByRole('button', { name: '取消选择' }));
     expect(bar()).not.toBeInTheDocument();
   });

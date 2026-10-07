@@ -88,7 +88,7 @@ describe('NewKnowledgeDialog', () => {
     expect(primary()).toBeDisabled();
 
     type('harness');
-    expect(hint()).toHaveTextContent('库里已有概念「Harness」，1 个主题在用。挂过来就行，不会多出一份。');
+    expect(hint()).toHaveTextContent('库里已有概念「Harness」。挂过来就行，不会多出一份。');
     expect(primary()).toHaveTextContent('挂到这份资料下');
     fireEvent.click(primary());
     expect(props.onAttach).toHaveBeenCalledWith('concepts/Harness.md');
@@ -112,10 +112,13 @@ describe('NewKnowledgeDialog', () => {
     type('harness');
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent('库里已有');
-    expect(within(screen.getAllByRole('group', { name: 'Harness' })[0]).getByText('1 个主题在用')).toBeInTheDocument();
+    const hit = screen.getAllByRole('group', { name: 'Harness' })[0];
+    expect(within(hit).getByText('已在用')).toBeInTheDocument();
+    expect(hit).not.toHaveTextContent(/\d/);
     expect(dialog).toHaveTextContent('相近的概念');
     const near = screen.getByRole('group', { name: 'Harness 层' });
-    expect(near).toHaveTextContent('2 个主题在用');
+    expect(near).toHaveTextContent('已在用');
+    expect(near).not.toHaveTextContent(/\d/);
     expect(near).toHaveTextContent('已挂在这里');
 
     type('工程');

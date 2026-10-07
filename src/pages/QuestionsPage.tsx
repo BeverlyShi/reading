@@ -559,7 +559,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
           ) : (
             <>
               {showBanner && (
-                <LegacyGroupsBanner groups={groups} onPick={() => setMigrateOpen(true)} onDismiss={dismissBanner} />
+                <LegacyGroupsBanner onPick={() => setMigrateOpen(true)} onDismiss={dismissBanner} />
               )}
               {prefs.layout === 'board' ? (
                 <div className="flex min-h-[420px] flex-1 flex-col">

@@ -4,7 +4,7 @@
  * 两组：
  *   · 工作台：用户自己建的文档（链到本主题的输出文档，行尾「⋯」可重命名、删除）、新建文档；主题本身不是文档，没有固定首行；
  *   · 资料：本主题的资料（页头 book_ids 并上正文 `[[book:]]` 引用，口径同 buildBookTopicIndex），可装进两层文件夹。
- *     资料节点展开依次是「也在：」其他主题 chip、原文、内容总结、概念 · x、实体 · x；被多个主题使用时带共享人数。
+ *     资料节点展开依次是「也在：」其他主题 chip、原文、内容总结、概念 · x、实体 · x；被多个主题使用时带共享图标（不写人数）。
  * 资料「⋯」：打开原文 / 整屏阅读 / 引用到文章 / 移到文件夹… /（写内容总结 / 新建概念… / 新建实体…）/ 从本主题移出；删除资料只在「全部资料」里做。
  * 用户自建（批 7）：给了 onNewSummary / onNewKnowledge 才出入口——没有内容总结的灰行可点「＋ 写一篇」，展开区末行「＋ 新建…」下拉，
  * 以及「⋯」里的三项。内容总结、概念、实体行带 `data-tree-rel`，新建后调用方靠它找到新行高亮。
@@ -41,7 +41,7 @@ import {
 import { FormatIcon, FormatTile, truncateTitle } from '@/components/topics/topicVisuals';
 import { MENU_ITEM } from '@/components/topics/TopicActionsMenu';
 import {
-  PendingSummaryNode, ShareCount, TREE_ACTION, TREE_NODE, TREE_NODE_HOVER, TreeBadge, TreeGroup, TreeNode,
+  PendingSummaryNode, ShareCount, TREE_ACTION, TREE_NODE, TREE_NODE_HOVER, TreeGroup, TreeNode,
 } from '@/components/topics/workspaceTree';
 import { bookTabRel } from './DocCard';
 import type { OpenPeek } from './peekContext';
@@ -196,7 +196,6 @@ export function TopicMaterialsRail({
 
   const renderFolder = (folder: TopicMaterialFolder): ReactNode => {
     const open = !closedFolders.has(folder.id);
-    const count = materialIds.filter(id => folderOf(id) === folder.id).length;
     return (
       <div key={folder.id} role="group" aria-label={folder.name}>
         <div className="group/row relative">
@@ -213,7 +212,6 @@ export function TopicMaterialsRail({
             <ChevronRight aria-hidden="true" className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
             <Folder aria-hidden="true" className={NODE_ICON} />
             <span className="min-w-0 flex-1 truncate">{folder.name}</span>
-            <TreeBadge count={count} className="h-[18px] group-hover/row:invisible group-has-[[aria-expanded=true]]/row:invisible" />
           </button>
           <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100">
             <DropdownMenu>
@@ -288,7 +286,7 @@ export function TopicMaterialsRail({
             <ChevronRight aria-hidden="true" className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
             {book ? <FormatTile format={book.format} /> : <span aria-hidden="true" className="size-[22px] shrink-0 rounded-md bg-muted-foreground/10" />}
             <span className="min-w-0 flex-1 truncate">{title}</span>
-            {others.length > 0 && <ShareCount count={others.length + 1} title={`同时在 ${others.length + 1} 个主题里`} />}
+            {others.length > 0 && <ShareCount count={others.length + 1} title="也在其他主题里" />}
           </button>
           <DropdownMenu>
             <DropdownMenuTrigger
@@ -488,7 +486,6 @@ export function TopicMaterialsRail({
         data-materials-group=""
         icon={<Library aria-hidden="true" className="size-3 shrink-0" />}
         label="资料"
-        badge={materialIds.length}
         className={DROP_TARGET}
         {...dropProps(null)}
         action={(
