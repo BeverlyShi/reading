@@ -1,8 +1,8 @@
 /**
- * FeedRowMenu — 订阅源表格行尾的「⋯」（订阅页表格化方案 §6）。
+ * FeedRowMenu — 订阅源表格行尾的「⋯」，订阅源页源名旁的 ⋯ 也是它（订阅页表格化方案 §4、§6）。
  *
  * 标记已看（这个源有未看才出现）/ 移动到…（TopicPicker）/ 暂停更新·恢复更新 / 拉取频率（子菜单四档，当前档打勾）/
- * 重命名（行内改名，交给表格）/ 取消订阅（交给页面的确认框）。菜单与选择器都 portal 出去，不会被表格的横向滚动裁掉。
+ * 重命名（就地改名，交给表格 / 页头换成 RenameInput）/ 取消订阅（交给页面的确认框）。菜单与选择器都 portal 出去，不会被表格的横向滚动裁掉。
  *
  * 「移动到…」与「重命名」要把焦点交给别处（选择器的输入框 / 行内改名框）：等菜单彻底关完（onOpenChangeComplete）
  * 再打开，且菜单不把焦点还给 ⋯——菜单开着时焦点被它圈住，早一步打开的输入框会被抢走焦点、当场失焦提交。
@@ -10,17 +10,56 @@
 import { useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem,
   DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useInboxStore } from '@/stores/inboxStore';
 import type { Feed, FeedFolder } from '@/services/feed/types';
-import { INTERVALS } from './FeedManagerPane';
 import { TopicPicker } from './TopicPicker';
 import { createTopicAndMove, markFeedsSeen, moveFeeds, toggleFeedsPaused } from './feedActions';
 
-export function FeedRowMenu({ feed, folderId, folders, hasUnseen, onRename, onUnsubscribe }: {
+/** 拉取频率的四档（技术方案 §六）：值是 interval_min，直接落库。 */
+export const INTERVALS: Array<{ value: string; label: string }> = [
+  { value: '15', label: '15 分钟' },
+  { value: '60', label: '1 小时' },
+  { value: '360', label: '6 小时' },
+  { value: '1440', label: '1 天' },
+];
+
+/** 名字就地改：菜单点「重命名」才把源名换成输入框，回车或失焦落库，Esc 原样退回。 */
+export function RenameInput({ feed, onDone, className }: { feed: Feed; onDone: () => void; className?: string }) {
+  const updateFeed = useInboxStore(s => s.updateFeed);
+  const [draft, setDraft] = useState(feed.title);
+  const cancelled = useRef(false);
+
+  const commit = () => {
+    if (cancelled.current) return;
+    const next = draft.trim();
+    if (next && next !== feed.title) void updateFeed(feed.id, { title: next });
+    onDone();
+  };
+
+  return (
+    <Input
+      autoFocus
+      value={draft}
+      onChange={e => setDraft(e.target.value)}
+      onFocus={e => e.currentTarget.select()}
+      onBlur={commit}
+      onKeyDown={e => {
+        if (e.key === 'Enter') commit();
+        if (e.key === 'Escape') { cancelled.current = true; onDone(); }
+      }}
+      aria-label={`订阅源名称：${feed.title}`}
+      className={cn('h-7 bg-background px-1.5 text-sm font-medium', className)}
+    />
+  );
+}
+
+export function FeedRowMenu({ feed, folderId, folders, hasUnseen, onRename, onUnsubscribe, className }: {
   feed: Feed;
   /** 所在主题（null = 未分类） */
   folderId: string | null;
@@ -28,6 +67,8 @@ export function FeedRowMenu({ feed, folderId, folders, hasUnseen, onRename, onUn
   hasUnseen: boolean;
   onRename: () => void;
   onUnsubscribe: () => void;
+  /** 外层容器（选择器的锚点）；缺省撑满表格那一格、居中 */
+  className?: string;
 }) {
   const updateFeed = useInboxStore(s => s.updateFeed);
   const anchor = useRef<HTMLDivElement>(null);
@@ -46,7 +87,7 @@ export function FeedRowMenu({ feed, folderId, folders, hasUnseen, onRename, onUn
   };
 
   return (
-    <div ref={anchor} className="flex w-full justify-center">
+    <div ref={anchor} className={cn('flex w-full justify-center', className)}>
       <DropdownMenu onOpenChange={open => { if (open) { after.current = null; keepFocus.current = false; } }} onOpenChangeComplete={onMenuClosed}>
         <DropdownMenuTrigger
           render={(

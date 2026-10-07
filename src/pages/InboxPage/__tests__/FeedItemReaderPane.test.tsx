@@ -1,5 +1,5 @@
 /**
- * FeedItemReaderPane.test.tsx — 正文面板顶部的「收录 ⌄」与「已收录到 X」（批 5）。
+ * FeedItemReaderPane.test.tsx — 正文面板顶部的「收录 ⌄」与「已收录到 X」（批 5）、「删除」（置 ignored、带撤销、删完回列表）。
  *
  * 阅读器、翻译、打开外链全部打桩；条目不给正文也不给链接，免得触发现抓全文。
  */
@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   feeds: [] as Feed[],
   index: null as unknown as WikiIndex,
   saveWithOrigin: vi.fn(),
+  setItemsStatus: vi.fn(async (_ids: string[], _status: string) => true),
   loadBooks: vi.fn(async () => {}),
   toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
   dialogClose: () => {},
@@ -35,7 +36,7 @@ vi.mock('@/stores/translationStore', () => ({
 }));
 vi.mock('@/stores/inboxStore', () => {
   const snapshot = () => ({
-    items: state.items, feeds: state.feeds, markSeen: vi.fn(async () => {}), ignore: vi.fn(async () => {}),
+    items: state.items, feeds: state.feeds, markSeen: vi.fn(async () => {}), setItemsStatus: state.setItemsStatus,
     save: vi.fn(), ensureContent: vi.fn(async () => {}), saveWithOrigin: state.saveWithOrigin, unsave: vi.fn(),
   });
   return { useInboxStore: Object.assign((select: (s: unknown) => unknown) => select(snapshot()), { getState: snapshot }) };
@@ -112,7 +113,7 @@ describe('正文面板的收录', () => {
     expect(await screen.findByRole('dialog', { name: '放进主题' })).toHaveTextContent('book-1');
   });
 
-  it('已收录：「✓ 已收录到 X」按归属显示，点了开整屏阅读；面包屑、翻篇、忽略还在', () => {
+  it('已收录：「✓ 已收录到 X」按归属显示，点了开整屏阅读；面包屑、翻篇、删除还在', () => {
     state.items = [item({ status: 'saved', savedBookId: 'book-9' })];
     state.index = {
       byType: { question: [{ rel: 'questions/甲.md', title: '甲主题', bookIds: ['book-9'], linkNames: [] }] },
@@ -125,7 +126,8 @@ describe('正文面板的收录', () => {
     fireEvent.click(tag);
     expect(handlers.onOpenBook).toHaveBeenCalledWith('book-9');
     expect(screen.getByRole('button', { name: '上一篇' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '忽略' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '删除' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '忽略' })).not.toBeInTheDocument();
     expect(screen.getAllByText('少数派').length).toBeGreaterThan(0);
   });
 
@@ -174,5 +176,30 @@ describe('点空白收起选区工具栏', () => {
     renderPane();
     fireEvent.mouseDown(screen.getByRole('button', { name: '摘录' }));
     expect(state.closeBubble).not.toHaveBeenCalled();
+  });
+});
+
+describe('正文面板的删除', () => {
+  it('删除 = 置 ignored，toast 说清楚不会再出现并带撤销（恢复删除前的状态），删完回列表', async () => {
+    state.items = [item({ status: 'unseen' })];
+    renderPane();
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    await waitFor(() => expect(handlers.onOpenInbox).toHaveBeenCalledWith());
+    expect(state.setItemsStatus).toHaveBeenCalledWith(['i1'], 'ignored');
+    const [message, options] = state.toast.mock.calls[state.toast.mock.calls.length - 1] as [string, { action: { label: string; onClick: () => void } }];
+    expect(message).toBe('已删除 1 条，不会再出现在订阅里');
+    expect(options.action.label).toBe('撤销');
+    options.action.onClick();
+    await waitFor(() => expect(state.setItemsStatus).toHaveBeenLastCalledWith(['i1'], 'unseen'));
+  });
+
+  it('没删成（落库失败，store 已回滚并报错）就留在这一屏', async () => {
+    state.setItemsStatus.mockResolvedValueOnce(false);
+    renderPane();
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    await waitFor(() => expect(state.setItemsStatus).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(handlers.onOpenInbox).not.toHaveBeenCalled();
+    expect(state.toast).not.toHaveBeenCalled();
   });
 });

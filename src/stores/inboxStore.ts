@@ -85,18 +85,15 @@ interface InboxStore {
   resetFilters: () => void;
   setSort: (sort: FeedSort) => void;
   markSeen: (itemId: string) => Promise<void>;
-  /** 左栏某个源的「全部标记已看」：不管左栏当前筛的是谁。 */
-  markFeedSeen: (feedId: string) => Promise<void>;
-  /** 某个主题的「全部标记已看」：同上，认主题不认筛选。 */
+  /** 某个主题的「全部标记已看」（侧栏右键）：认主题不认筛选。 */
   markFolderSeen: (folderId: string) => Promise<void>;
   /**
    * 一批源的未看一次标成已看（不看时间筛选）。返回这次真被改的条目 id（撤销要把它们恢复成 unseen）；
    * 落库失败回滚并报错，返回 null。
    */
   markFeedsSeen: (feedIds: string[]) => Promise<string[] | null>;
-  /** 一批条目改状态；乐观更新，失败回滚并报错，返回是否成功。 */
+  /** 一批条目改状态（删除消息 = 置 ignored）；乐观更新，失败回滚并报错，返回是否成功。 */
   setItemsStatus: (itemIds: string[], status: FeedItemStatus) => Promise<boolean>;
-  ignore: (itemId: string) => Promise<void>;
   /** 收录到未归类：返回落库后的 bookId（幂等，已收过的还旧账）。 */
   save: (itemId: string) => Promise<string>;
   /** 同 save，另报这次是否新建了资料、收录前是什么状态（撤销收录用）。 */
@@ -124,8 +121,6 @@ interface InboxStore {
   renameFolder: (folderId: string, name: string) => Promise<void>;
   /** 删主题只拆主题，源退回未分类；返回退回未分类的源数。 */
   deleteFolder: (folderId: string) => Promise<number>;
-  /** 把源放进主题；null = 移出到未分类。 */
-  moveFeedToFolder: (feedId: string, folderId: string | null) => Promise<void>;
   /**
    * OPML 导入：url 重复的跳过（已有的源也不挪文件夹），返回真正新增的条数。
    * 带分组名的新源落到同名文件夹（没有就新建），不带的进 folderId（缺省未归类——在某个主题页里导入就落进那个主题）。
@@ -209,16 +204,6 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     await get().refreshUnseenToday();
   },
 
-  /** 同上，但认源不认筛选：左栏那行的三点菜单点谁清谁，一条 UPDATE 扫完它的 unseen。 */
-  async markFeedSeen(feedId) {
-    const targets = get().items.filter(i => i.feedId === feedId && i.status === 'unseen');
-    if (!targets.length) return;
-    await feedRepo.markFeedSeen(feedId);
-    const ids = new Set(targets.map(i => i.id));
-    set({ items: get().items.map(i => (ids.has(i.id) ? { ...i, status: 'seen' } : i)) });
-    await get().refreshUnseenToday();
-  },
-
   /** 主题右键「全部标记已看」：逐个成员源走 markFeedSeen 那条 UPDATE，内存里一次改完。 */
   async markFolderSeen(folderId) {
     const feedIds = new Set(get().feeds.filter(f => f.folderId === folderId).map(f => f.id));
@@ -251,12 +236,6 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     }
     await get().refreshUnseenToday();
     return true;
-  },
-
-  async ignore(itemId) {
-    await feedRepo.setItemStatus(itemId, 'ignored');
-    set({ items: get().items.map(i => (i.id === itemId ? { ...i, status: 'ignored' } : i)) });
-    await get().refreshUnseenToday();
   },
 
   async save(itemId) {
@@ -457,11 +436,6 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     const { scope } = get();
     if (scope.kind === 'folder' && scope.folderId === folderId) get().setScope({ kind: 'all' });
     return released;
-  },
-
-  async moveFeedToFolder(feedId, folderId) {
-    await feedRepo.setFeedFolder(feedId, folderId);
-    set({ feeds: get().feeds.map(f => (f.id === feedId ? { ...f, folderId } : f)) });
   },
 
   async importFeeds(feeds, defaultFolderId = null) {

@@ -2,7 +2,7 @@
  * 收件箱 · 范围、筛选与订阅主题（内存态；代码里主题仍叫 folder）
  *
  * 覆盖：读条目的数据窗口（除 ignored 外全读、上限 3000）、换范围只清搜索与主题筛选、筛选 / 排序 / 重置、
- * 主题右键「全部标记已看」、建 / 改名 / 删主题（源退回未分类、正看着就退回全部）、删源退回它的主题、移动源、
+ * 主题右键「全部标记已看」、建 / 改名 / 删主题（源退回未分类、正看着就退回全部）、删源退回它的主题、
  * OPML 导入按分组名复用或新建主题且已有源不挪。repo 全部桩掉，不碰库。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -165,15 +165,6 @@ describe('主题增删改', () => {
     await useInboxStore.getState().deleteFeed('a');
     expect(repo.deleteFeed).toHaveBeenCalledWith('a');
     expect(useInboxStore.getState().scope).toEqual({ kind: 'folder', folderId: 'd1' });
-  });
-
-  it('moveFeedToFolder 落库并就地改内存', async () => {
-    await useInboxStore.getState().moveFeedToFolder('c', 'd1');
-    expect(repo.setFeedFolder).toHaveBeenCalledWith('c', 'd1');
-    expect(useInboxStore.getState().feeds.find(f => f.id === 'c')?.folderId).toBe('d1');
-
-    await useInboxStore.getState().moveFeedToFolder('a', null);
-    expect(useInboxStore.getState().feeds.find(f => f.id === 'a')?.folderId).toBeNull();
   });
 });
 

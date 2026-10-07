@@ -4,12 +4,13 @@
  * 覆盖：时间预设与徽标、更新时间说法、默认筛选判定、条目筛选（时间含两头 / 未看已看 / 标题搜索 / ignored 隐藏）、
  * 范围内的源（主题 / 未分类 / 指向已删主题 / 主题多选）、成行规则（源名命中、全部时间 + 全部状态时空源也成行）、
  * 两种排序（空行垫底）、翻篇范围（不按状态筛）、有消息的日子；预设存符号、用时按当前时间解析（跨午夜不过期）；
- * 勾选（Shift 连选一段）。
+ * 勾选（Shift 连选一段、分组行整天勾选）；订阅源页的消息筛选、按天分组与分组行说法、HH:MM。
  */
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import {
-  addDays, buildSourceRows, defaultFilters, feedFolderOf, feedsInScope, filterItems, formatUpdatedAt,
-  isDefaultFilters, itemDays, matchPreset, presetRange, readingRange, resolveTime, timeRangeLabel, toggleRowSelection,
+  addDays, buildSourceRows, dayGroupLabel, defaultFilters, feedFolderOf, feedPageItems, feedsInScope, filterItems,
+  formatClock, formatUpdatedAt, groupItemsByDay, isDefaultFilters, itemDays, matchPreset, presetRange, readingRange,
+  resolveTime, timeRangeLabel, toggleGroupSelection, toggleRowSelection,
   type FeedFilters,
 } from '../../src/services/feed/feedTable';
 import { startOfDay } from '../../src/services/feed/itemTime';
@@ -217,8 +218,11 @@ describe('readingRange', () => {
     expect(ids(readingRange(feeds, items, { kind: 'all' }, filters({ status: 'unseen' })))).toEqual(['b1', 'a1']);
   });
 
-  it('订阅源页：这个源的全部消息（ignored 除外）', () => {
-    expect(ids(readingRange(feeds, items, { kind: 'feed', feedId: 'a' }, filters()))).toEqual(['a1', 'a0']);
+  it('订阅源页：就是这一页的可见顺序——这个源按时间 / 搜索筛（不按状态筛、ignored 除外），新 → 旧', () => {
+    const feed = { kind: 'feed', feedId: 'a' } as const;
+    expect(ids(readingRange(feeds, items, feed, filters()))).toEqual(['a1']);
+    expect(ids(readingRange(feeds, items, feed, filters({ time: 'all', status: 'unseen' })))).toEqual(['a1', 'a0']);
+    expect(ids(readingRange(feeds, items, feed, filters({ time: 'all', q: 'A0' })))).toEqual(['a0']);
   });
 });
 
@@ -252,5 +256,56 @@ describe('toggleRowSelection', () => {
     const before = new Set(['a']);
     toggleRowSelection(order, before, 'c', true, 'a');
     expect([...before]).toEqual(['a']);
+  });
+});
+
+describe('toggleGroupSelection', () => {
+  const sorted = (set: Set<string>) => [...set].sort();
+
+  it('没选全就把这一组补齐（不动组外的）；已选全就整组取消', () => {
+    expect(sorted(toggleGroupSelection(new Set(['x', 'a']), ['a', 'b']))).toEqual(['a', 'b', 'x']);
+    expect(sorted(toggleGroupSelection(new Set(['x', 'a', 'b']), ['a', 'b']))).toEqual(['x']);
+  });
+
+  it('不改入参', () => {
+    const before = new Set(['a']);
+    toggleGroupSelection(before, ['a', 'b']);
+    expect([...before]).toEqual(['a']);
+  });
+});
+
+describe('订阅源页', () => {
+  const items = [
+    item('a3', 'a', at(3, 8), 'seen', '旧闻'),
+    item('a7', 'a', at(7, 10), 'unseen', '今天的'),
+    item('a7b', 'a', at(7, 12, 30), 'saved', '今天中午'),
+    item('a6', 'a', at(6, 23, 59), 'archived', '昨晚'),
+    item('ig', 'a', at(7, 11), 'ignored'),
+    item('b7', 'b', at(7, 9)),
+  ];
+
+  it('feedPageItems：只要这个源，按时间 + 状态 + 标题筛，ignored 拿掉，新 → 旧', () => {
+    expect(ids(feedPageItems(items, 'a', filters()))).toEqual(['a7b', 'a7']);
+    expect(ids(feedPageItems(items, 'a', filters({ time: 'all' })))).toEqual(['a7b', 'a7', 'a6', 'a3']);
+    expect(ids(feedPageItems(items, 'a', filters({ time: 'all', status: 'seen' })))).toEqual(['a7b', 'a6', 'a3']);
+    expect(ids(feedPageItems(items, 'a', filters({ time: 'all', q: '今天' })))).toEqual(['a7b', 'a7']);
+  });
+
+  it('groupItemsByDay：按本地日分组，组与组内都新 → 旧', () => {
+    const groups = groupItemsByDay(items.filter(i => i.feedId === 'a' && i.status !== 'ignored'), NOW);
+    expect(groups.map(g => g.day)).toEqual([day(7), day(6), day(3)]);
+    expect(groups.map(g => ids(g.items))).toEqual([['a7b', 'a7'], ['a6'], ['a3']]);
+    expect(groupItemsByDay([], NOW)).toEqual([]);
+  });
+
+  it('分组行：今天 10月7日 周三 / 昨天 10月6日 周二 / 10月3日 周六', () => {
+    expect(dayGroupLabel(day(7), NOW)).toEqual({ label: '今天', sub: '10月7日 周三' });
+    expect(dayGroupLabel(day(6), NOW)).toEqual({ label: '昨天', sub: '10月6日 周二' });
+    expect(dayGroupLabel(day(3), NOW)).toEqual({ label: '10月3日', sub: '周六' });
+  });
+
+  it('更新时间只报 HH:MM', () => {
+    expect(formatClock(at(7, 9, 5))).toBe('09:05');
+    expect(formatClock(at(6, 23, 59))).toBe('23:59');
   });
 });

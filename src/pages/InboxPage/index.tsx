@@ -4,9 +4,12 @@
  * 范围（全部 / 主题 / 单个订阅源）由全局侧栏的「订阅」子树和本页面包屑切换，都存在 inboxStore 里，本页只按它出内容：
  * - 全部 / 主题：页头面包屑「订阅」或「订阅 › 主题名」+ 刷新，工具条（搜索 / 时间 / 状态 /〔全部页〕主题 / 重置 +
  *   添加订阅源），下面是订阅源表格（FeedSourceTable）。
- * - 单个订阅源：面包屑「订阅 › 主题名 › 源名」+ 刷新，下面是这个源的条目流（InboxList）。
+ * - 单个订阅源：面包屑「订阅 › 主题名 › 源名」+ 源名旁 ⋯（同表格行 ⋯）、「已暂停更新」/「拉取失败」+ 刷新，
+ *   工具条（搜索消息 / 时间 / 状态 / 重置），下面是这个源按天分组的消息表格（FeedItemTable）与消息浮条。
  *
- * 「发现」（`view='manager'`，加源与管理已订阅的源）与条目正文（`view='item'`）也在这一屏里，
+ * 筛选与表格页共用 store 里那一份（从表格点进来带着同样的时间 / 状态）；勾选只在本页内存里，换范围、改筛选就清掉。
+ *
+ * 「发现」（`view='manager'`，从精选目录加源）与条目正文（`view='item'`）也在这一屏里，
  * 容器（宽度、面包屑行高）由这里统一给。
  *
  * 拉取由 inboxStore 的调度器在应用级驱动，本页只订阅结果，不自己发起轮询。
@@ -18,28 +21,31 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { getAdjacentItemIds } from '@/services/feed/adjacentItems';
 import {
-  buildSourceRows, feedFolderOf, feedsInScope, itemDays, matchPreset, readingRange, toggleRowSelection,
-  UNFILED_FOLDER_NAME,
+  buildSourceRows, feedFolderOf, feedPageItems, feedsInScope, groupItemsByDay, itemDays, matchPreset, readingRange,
+  toggleGroupSelection, toggleRowSelection, UNFILED_FOLDER_NAME,
 } from '@/services/feed/feedTable';
 import type { Feed } from '@/services/feed/types';
 import { useInboxStore } from '@/stores/inboxStore';
-import { InboxList } from './InboxList';
 import { FeedManagerPane } from './FeedManagerPane';
 import { FeedItemReaderPane } from './FeedItemReaderPane';
 import { AddSourceButton, FeedFilterBar } from './FeedFilterBar';
-import { FeedSourceTable } from './FeedSourceTable';
+import { CHIP, FeedSourceTable, FetchFailedChip } from './FeedSourceTable';
+import { FeedItemTable } from './FeedItemTable';
+import { FeedRowMenu, RenameInput } from './FeedRowMenu';
 import { AddSourceDialog } from './AddSourceDialog';
 import { DeleteFeedDialog } from './DeleteFeedDialog';
-import { FeedBulkBar } from './FeedBulkBar';
+import { FeedBulkBar, FeedItemBulkBar } from './FeedBulkBar';
 
 /** 页头的「刷新」：ghost，无边框，悬停出浅底 */
 const TOOL_BTN = 'h-8 gap-1.5 rounded-md px-2.5 text-[13px] font-normal';
 
 /** 面包屑：前面各段可点（灰字、悬停变深），最后一段是 20px / 700 的页面标题 */
-function ScopeCrumbs({ items, title, children }: {
+function ScopeCrumbs({ items, title, editor, children }: {
   items: Array<{ label: string; onClick: () => void }>;
   title: string;
-  /** 标题后面的附件（「已暂停」chip） */
+  /** 就地改名时顶替标题的输入框 */
+  editor?: ReactNode;
+  /** 标题后面的附件（「已暂停更新」「拉取失败」chip、⋯） */
   children?: ReactNode;
 }) {
   return (
@@ -56,7 +62,7 @@ function ScopeCrumbs({ items, title, children }: {
           <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/60" />
         </Fragment>
       ))}
-      <h1 className="min-w-0 truncate text-xl leading-snug font-bold">{title}</h1>
+      {editor ?? <h1 className="min-w-0 truncate text-xl leading-snug font-bold">{title}</h1>}
       {children}
     </div>
   );
@@ -104,16 +110,19 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
   const setSort = useInboxStore(s => s.setSort);
   const refreshNow = useInboxStore(s => s.refreshNow);
   const [addOpen, setAddOpen] = useState(false);
-  /** 表格里勾选的订阅源；换范围、改筛选就清掉 */
+  /** 勾选的订阅源（表格页）或消息（订阅源页）；换范围、改筛选就清掉 */
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   /** Shift 连选的起点：上一次点的那一行 */
   const selectAnchor = useRef<string | null>(null);
   const [unsubscribing, setUnsubscribing] = useState<Feed[]>([]);
+  /** 订阅源页页头正在就地改名 */
+  const [renamingFeed, setRenamingFeed] = useState(false);
   const clearSelection = () => { setSelected(new Set()); selectAnchor.current = null; };
 
   useEffect(() => {
     setSelected(new Set());
     selectAnchor.current = null;
+    setRenamingFeed(false);
   }, [scope, filters]);
 
   const manager = view === 'manager';
@@ -133,7 +142,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
     }
   }, [scope, feeds.length, folders, scopeFeed, setScope]);
 
-  // 翻篇的范围就是刚才那一页（订阅源页 = 这个源的全部消息；表格 = 范围内按时间 / 搜索 / 主题筛过的消息）。
+  // 翻篇的范围就是刚才那一页的可见顺序（订阅源页 = 这个源按时间 / 搜索筛过的消息；表格 = 范围内按时间 / 搜索 / 主题筛过的消息）。
   const readingItem = reading ? items.find(item => item.id === itemId) : undefined;
   const { prevId, nextId } = reading
     ? getAdjacentItemIds(readingRange(feeds, items, scope, filters, folders), itemId!)
@@ -160,9 +169,9 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
     return itemDays(items.filter(item => ids.has(item.feedId)));
   }, [view, feeds, folders, scope, items]);
   const hasUnfiled = useMemo(() => feeds.some(feed => feedFolderOf(feed, folders) === null), [feeds, folders]);
-  const feedItems = useMemo(
-    () => (scope.kind === 'feed' ? items.filter(item => item.feedId === scope.feedId && item.status !== 'ignored') : []),
-    [items, scope],
+  const dayGroups = useMemo(
+    () => (view === 'list' && scope.kind === 'feed' ? groupItemsByDay(feedPageItems(items, scope.feedId, filters)) : []),
+    [view, items, scope, filters],
   );
 
   if (view === 'list') {
@@ -174,56 +183,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
       </Button>
     );
 
-    if (scope.kind === 'feed') {
-      return (
-        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-3.5 px-9 pt-6 pb-10">
-              <div data-tauri-drag-region className="flex min-h-9 flex-wrap items-center gap-2">
-                <ScopeCrumbs
-                  items={[
-                    { label: '订阅', onClick: goAll },
-                    ...(scopeFeed ? [{ label: folderName(scopeFolderId ?? null), onClick: () => goFolder(scopeFolderId ?? null) }] : []),
-                  ]}
-                  title={scopeFeed?.title ?? ''}
-                >
-                  {scopeFeed && !scopeFeed.enabled && (
-                    <span className="ml-1.5 inline-flex h-[22px] shrink-0 items-center rounded-full bg-muted px-2 text-[11px] text-foreground/70">
-                      已暂停更新
-                    </span>
-                  )}
-                </ScopeCrumbs>
-                {refreshButton}
-              </div>
-              <div className="overflow-hidden rounded-xl border border-border">
-                <InboxList
-                  items={feedItems}
-                  feeds={feeds}
-                  loading={loading}
-                  onOpenItem={onOpenItem}
-                  onOpenManager={onOpenManager}
-                  onOpenBook={onOpenBook}
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    const isAll = scope.kind === 'all';
     const now = Date.now();
-    const order = rows.map(row => row.feed.id);
-    const selectedFeeds = rows.filter(row => selected.has(row.feed.id)).map(row => row.feed);
-    const toggleRow = (feedId: string, shift: boolean) => {
-      setSelected(prev => toggleRowSelection(order, prev, feedId, shift, selectAnchor.current));
-      selectAnchor.current = feedId;
-    };
-    const toggleAll = () => {
-      const all = order.length > 0 && order.every(id => selected.has(id));
-      setSelected(all ? new Set() : new Set(order));
-      selectAnchor.current = null;
-    };
     const todayEmpty = matchPreset(filters.time, now) === 'today' && filters.status === 'all' && !filters.q.trim();
     const empty = (
       <div className="flex flex-col items-center gap-2.5 border-t border-border/60 px-4 py-14 text-[13px] text-muted-foreground">
@@ -237,6 +197,96 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
         </Button>
       </div>
     );
+    const toggleIn = (order: string[]) => (id: string, shift: boolean) => {
+      // 起点先取出来：更新函数可能晚到渲染时才跑，那时 selectAnchor 已经换成这一行了
+      const anchor = selectAnchor.current;
+      setSelected(prev => toggleRowSelection(order, prev, id, shift, anchor));
+      selectAnchor.current = id;
+    };
+    const toggleAllIn = (order: string[]) => () => {
+      const all = order.length > 0 && order.every(id => selected.has(id));
+      setSelected(all ? new Set() : new Set(order));
+      selectAnchor.current = null;
+    };
+    const dialogs = (
+      <DeleteFeedDialog
+        feeds={unsubscribing}
+        onClose={() => setUnsubscribing([])}
+        onDeleted={clearSelection}
+      />
+    );
+
+    if (scope.kind === 'feed') {
+      const order = dayGroups.flatMap(group => group.items.map(item => item.id));
+      const selectedItems = order.filter(id => selected.has(id));
+      const feedHasUnseen = items.some(item => item.feedId === scope.feedId && item.status === 'unseen');
+      return (
+        <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-3.5 px-9 pt-6 pb-10">
+              <div data-tauri-drag-region className="flex min-h-9 flex-wrap items-center gap-2">
+                <ScopeCrumbs
+                  items={[
+                    { label: '订阅', onClick: goAll },
+                    ...(scopeFeed ? [{ label: folderName(scopeFolderId ?? null), onClick: () => goFolder(scopeFolderId ?? null) }] : []),
+                  ]}
+                  title={scopeFeed?.title ?? ''}
+                  editor={scopeFeed && renamingFeed
+                    ? <RenameInput feed={scopeFeed} onDone={() => setRenamingFeed(false)} className="h-8 max-w-80 text-lg font-bold" />
+                    : undefined}
+                >
+                  {scopeFeed && !scopeFeed.enabled && <span className={cn(CHIP, 'ml-1.5')}>已暂停更新</span>}
+                  {scopeFeed && <FetchFailedChip feed={scopeFeed} />}
+                  {scopeFeed && (
+                    <FeedRowMenu
+                      feed={scopeFeed}
+                      folderId={scopeFolderId ?? null}
+                      folders={folders}
+                      hasUnseen={feedHasUnseen}
+                      onRename={() => setRenamingFeed(true)}
+                      onUnsubscribe={() => setUnsubscribing([scopeFeed])}
+                      className="w-auto shrink-0"
+                    />
+                  )}
+                </ScopeCrumbs>
+                {refreshButton}
+              </div>
+
+              {!scopeFeed ? <LoadingTable /> : (
+                <>
+                  <FeedFilterBar
+                    filters={filters}
+                    showTopics={false}
+                    folders={folders}
+                    hasUnfiled={false}
+                    itemDays={days}
+                    searchPlaceholder="搜索消息…"
+                    onChange={setFilters}
+                    onReset={resetFilters}
+                  />
+                  <FeedItemTable
+                    groups={dayGroups}
+                    selected={selected}
+                    onToggleRow={toggleIn(order)}
+                    onToggleGroup={ids => { setSelected(prev => toggleGroupSelection(prev, ids)); selectAnchor.current = null; }}
+                    onToggleAll={toggleAllIn(order)}
+                    onOpenItem={onOpenItem}
+                    onOpenBook={onOpenBook}
+                    empty={empty}
+                  />
+                </>
+              )}
+            </div>
+          </div>
+          <FeedItemBulkBar itemIds={selectedItems} onClear={clearSelection} />
+          {dialogs}
+        </div>
+      );
+    }
+
+    const isAll = scope.kind === 'all';
+    const order = rows.map(row => row.feed.id);
+    const selectedFeeds = rows.filter(row => selected.has(row.feed.id)).map(row => row.feed);
 
     return (
       <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
@@ -278,8 +328,8 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
                   sort={sort}
                   onSort={setSort}
                   selected={selected}
-                  onToggleRow={toggleRow}
-                  onToggleAll={toggleAll}
+                  onToggleRow={toggleIn(order)}
+                  onToggleAll={toggleAllIn(order)}
                   onUnsubscribe={feed => setUnsubscribing([feed])}
                   onOpenFeed={feedId => setScope({ kind: 'feed', feedId })}
                   onOpenItem={onOpenItem}
@@ -297,11 +347,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
           onUnsubscribe={setUnsubscribing}
         />
         <AddSourceDialog open={addOpen} onOpenChange={setAddOpen} folderId={isAll ? null : scope.folderId} />
-        <DeleteFeedDialog
-          feeds={unsubscribing}
-          onClose={() => setUnsubscribing([])}
-          onDeleted={clearSelection}
-        />
+        {dialogs}
       </div>
     );
   }

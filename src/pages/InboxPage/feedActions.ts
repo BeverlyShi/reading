@@ -1,13 +1,15 @@
 /**
- * feedActions — 订阅源的批量动作（订阅页表格化方案 §6–8）：表格行 ⋯、所在主题 chip、底部浮条共用。
+ * feedActions — 订阅源与消息的批量动作（订阅页表格化方案 §6–9）：表格行 ⋯、所在主题 chip、底部浮条、正文页共用。
  *
  * 每个动作都走 inboxStore 的乐观更新（失败时 store 已回滚并报错，这里就不再报成功），成功后弹 sonner toast，
  * 带「撤销」：移动主题（移回各自原来的主题）、新建主题并移入（移回 + 删掉这个新主题）、暂停 / 恢复（恢复各自原来的
- * enabled）、标记已看（把这次被改的条目恢复成 unseen）。取消订阅会删条目，不在这里——走确认框（DeleteFeedDialog）。
+ * enabled）、标记已看（把这次被改的条目恢复成 unseen）、删除消息（恢复各条删除前的状态）。
+ * 取消订阅会删条目，不在这里——走确认框（DeleteFeedDialog）；批量收录走收录那条路（CollectControls 的 collectItems）。
  */
 import { toast } from 'sonner';
 import { useInboxStore } from '@/stores/inboxStore';
 import { UNFILED_FOLDER_NAME } from '@/services/feed/feedTable';
+import type { FeedItemStatus } from '@/services/feed/types';
 
 const UNDO = '撤销';
 
@@ -19,6 +21,12 @@ function groupByValue<T>(before: Map<string, T>): Map<T, string[]> {
     if (ids) ids.push(id); else groups.set(value, [id]);
   }
   return groups;
+}
+
+/** 一批条目各自现在的状态（撤销要各回各的）。 */
+function itemSnapshot(itemIds: string[]): Map<string, FeedItemStatus> {
+  const wanted = new Set(itemIds);
+  return new Map(useInboxStore.getState().items.filter(i => wanted.has(i.id)).map(i => [i.id, i.status]));
 }
 
 function snapshot<T>(feedIds: string[], pick: (feed: { folderId: string | null; enabled: boolean }) => T): Map<string, T> {
@@ -98,4 +106,33 @@ export async function markFeedsSeen(feedIds: string[]) {
   toast('已标记为已看', changed.length
     ? { action: { label: UNDO, onClick: () => void useInboxStore.getState().setItemsStatus(changed, 'unseen') } }
     : undefined);
+}
+
+/** 这些消息里没看过的标成已看；撤销把这次改的恢复成 unseen。 */
+export async function markItemsSeen(itemIds: string[]) {
+  const changed = [...itemSnapshot(itemIds)].filter(([, status]) => status === 'unseen').map(([id]) => id);
+  if (changed.length && !(await useInboxStore.getState().setItemsStatus(changed, 'seen'))) return;
+  toast('已标记为已看', changed.length
+    ? { action: { label: UNDO, onClick: () => void useInboxStore.getState().setItemsStatus(changed, 'unseen') } }
+    : undefined);
+}
+
+/**
+ * 删除消息 = 置 ignored：所有列表都不再出现，重拉也回不来（按 guid 去重）。撤销恢复各条删除前的状态。
+ * 返回是否删成了（正文页删完要回列表）。
+ */
+export async function deleteItems(itemIds: string[]): Promise<boolean> {
+  const before = itemSnapshot(itemIds);
+  const ids = [...before.keys()];
+  if (!ids.length) return false;
+  if (!(await useInboxStore.getState().setItemsStatus(ids, 'ignored'))) return false;
+  toast(`已删除 ${ids.length} 条，不会再出现在订阅里`, {
+    action: {
+      label: UNDO,
+      onClick: () => void (async () => {
+        for (const [status, group] of groupByValue(before)) await useInboxStore.getState().setItemsStatus(group, status);
+      })(),
+    },
+  });
+  return true;
 }

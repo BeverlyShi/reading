@@ -1,7 +1,7 @@
 /**
  * FeedSourceTable — 订阅源表格（订阅页表格化方案 §3，照原型 Main.dc.html 的 `.tbl`）。
  *
- * 一个订阅源一行：订阅源（展开箭头 + 图标 + 名称 + 红点 + 「已暂停」）｜所在主题（只在全部页）｜消息（筛选范围内最新一条）｜
+ * 一个订阅源一行：订阅源（展开箭头 + 图标 + 名称 + 红点 + 「已暂停」+ 连续失败 ≥3 次的「拉取失败」）｜所在主题（只在全部页）｜消息（筛选范围内最新一条）｜
  * 更新时间｜收录状态。展开箭头只在命中 >1 条时出现，展开后在行下列出其余命中的消息。
  * 点源名进订阅源页；点消息标题开正文；收录列与条目列表同一套（已收录标签常驻，未收录的安静款「收录 ⌄」悬停才出）。
  *
@@ -21,10 +21,10 @@ import { cn } from '@/lib/utils';
 import { formatUpdatedAt, UNFILED_FOLDER_NAME, type FeedSort, type SourceRow } from '@/services/feed/feedTable';
 import { itemTime } from '@/services/feed/itemTime';
 import type { Feed, FeedFolder, FeedItem } from '@/services/feed/types';
-import { CollectSplitButton, SavedTag, useCollectItem, useSavedTopicLabel } from './CollectControls';
-import { FeedAvatar, REVEAL_ON_HOVER } from './InboxItemRow';
-import { RenameInput } from './FeedManagerPane';
-import { FeedRowMenu } from './FeedRowMenu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { CollectSplitButton, REVEAL_ON_HOVER, SavedTag, useCollectItem, useSavedTopicLabel } from './CollectControls';
+import { FeedAvatar } from './FeedAvatar';
+import { FeedRowMenu, RenameInput } from './FeedRowMenu';
 import { TopicPicker } from './TopicPicker';
 import { createTopicAndMove, moveFeeds } from './feedActions';
 
@@ -32,9 +32,9 @@ import { createTopicAndMove, moveFeeds } from './feedActions';
 const COLS_ALL = 'grid-cols-[44px_minmax(190px,1fr)_104px_minmax(0,1.8fr)_112px_190px_44px]';
 const COLS_TOPIC = 'grid-cols-[44px_minmax(200px,1.1fr)_minmax(0,2fr)_112px_190px_44px]';
 
-const ROW = 'grid min-h-[46px] items-center border-t border-border/60 text-[13px]';
-const CELL = 'flex min-w-0 items-center gap-2 px-2.5';
-const CHIP = 'inline-flex h-[22px] max-w-full shrink-0 items-center rounded-full bg-muted px-2 text-[11px] whitespace-nowrap text-foreground/70';
+export const ROW = 'grid min-h-[46px] items-center border-t border-border/60 text-[13px]';
+export const CELL = 'flex min-w-0 items-center gap-2 px-2.5';
+export const CHIP = 'inline-flex h-[22px] max-w-full shrink-0 items-center rounded-full bg-muted px-2 text-[11px] whitespace-nowrap text-foreground/70';
 /** 所在主题：可点的 chip（带 ⌄），点开主题选择器 */
 const CHIP_BTN = 'inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-full bg-muted pr-1.5 pl-2.5 text-[11px] whitespace-nowrap text-foreground/70 outline-hidden transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:text-foreground';
 const SORT_BTN = 'inline-flex items-center gap-1 rounded-sm text-muted-foreground outline-hidden transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
@@ -44,8 +44,32 @@ function SortIcon({ active, dir }: { active: boolean; dir: FeedSort['dir'] }) {
   return dir === 'desc' ? <ArrowDown aria-hidden="true" className="size-3" /> : <ArrowUp aria-hidden="true" className="size-3" />;
 }
 
+/** 连续拉取失败到这个次数才在源名旁报「拉取失败」（偶发一两次不打扰） */
+export const FETCH_FAIL_THRESHOLD = 3;
+
+/** 「拉取失败」：彩点 + 灰字（design-spec 功能色规则），悬停 / 聚焦看最近一次的错误 */
+export function FetchFailedChip({ feed }: { feed: Feed }) {
+  if (feed.failCount < FETCH_FAIL_THRESHOLD) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={(
+          <span
+            tabIndex={0}
+            className="inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-full px-1 text-[11px] whitespace-nowrap text-muted-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        )}
+      >
+        <span aria-hidden="true" className="size-1.5 rounded-full bg-destructive" />
+        拉取失败
+      </TooltipTrigger>
+      <TooltipContent>{feed.lastError || '连续几次没拉下来'}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 /** 未看蓝点：看过之后留同宽空位，标题不跳 */
-function UnseenDot({ on }: { on: boolean }) {
+export function UnseenDot({ on }: { on: boolean }) {
   return on
     ? <span role="img" aria-label="未看" title="未看" className="size-1.5 shrink-0 rounded-full bg-primary" />
     : <span aria-hidden="true" className="size-1.5 shrink-0" />;
@@ -229,6 +253,7 @@ export function FeedSourceTable({
                     <span role="img" aria-label={`${feed.title}有未看内容`} className="size-1.5 shrink-0 rounded-full bg-red-500" />
                   )}
                   {!feed.enabled && <span className={CHIP}>已暂停</span>}
+                  <FetchFailedChip feed={feed} />
                 </div>
                 {showTopicColumn && (
                   <div role="cell" className={CELL}>

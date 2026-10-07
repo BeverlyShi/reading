@@ -36,6 +36,7 @@ import { getReaderHeight, getReaderWidth } from '@/pages/ReaderPage/helpers';
 import { READER_SETTINGS_DEFAULTS, type Book } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
 import { CollectSplitButton, SavedTag, useCollectItem, useSavedTopicLabel } from './CollectControls';
+import { deleteItems } from './feedActions';
 
 /** 临时 Book：只为喂 ArticleReader，绝不落库（`feed:` 前缀是它的身份证）。 */
 function toTempBook(itemId: string, title: string, link: string | null): Book {
@@ -114,7 +115,6 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
   const item = useInboxStore(s => s.items.find(i => i.id === itemId));
   const feed = useInboxStore(s => s.feeds.find(f => f.id === item?.feedId));
   const markSeen = useInboxStore(s => s.markSeen);
-  const ignore = useInboxStore(s => s.ignore);
   const saveItem = useInboxStore(s => s.save);
   const ensureContent = useInboxStore(s => s.ensureContent);
 
@@ -327,12 +327,13 @@ export function FeedItemReaderPane({ itemId, prevId, nextId, onOpenItem, onOpenI
             onMenuOpenChange={setCollectMenuOpen}
           />
         )}
+        {/* 删除 = 置 ignored（所有列表隐藏），toast 带撤销；删完回列表 */}
         <Button
           variant="outline"
           size="sm"
-          onClick={() => { void ignore(item.id).then(() => onOpenInbox()); }}
+          onClick={() => { void deleteItems([item.id]).then(done => { if (done) onOpenInbox(); }); }}
         >
-          忽略
+          删除
         </Button>
       </div>
       <Card className="min-h-0 flex-1 gap-0 overflow-hidden rounded-lg py-0 shadow-none ring-border/40">

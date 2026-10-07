@@ -2,7 +2,8 @@
  * 收件箱 · 订阅源的批量动作与撤销（订阅页表格化方案 §6–8）
  *
  * 覆盖 store 的批量动作（乐观更新、落库失败回滚并报错）与 feedActions 的 toast + 撤销：
- * 移动主题（各回各家）、新建主题并移入（移回 + 删主题）、暂停 / 恢复（各回原开关）、批量标记已看（只恢复这次改的）；
+ * 移动主题（各回各家）、新建主题并移入（移回 + 删主题）、暂停 / 恢复（各回原开关）、批量标记已看（只恢复这次改的）、
+ * 删除消息（置 ignored、列表里消失、撤销各回删除前的状态）；
  * 多源取消订阅一次重读；在主题页添加订阅源 / 导入 OPML 落进那个主题。repo 与 sonner 全部桩掉。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -39,8 +40,10 @@ vi.mock('@/services/feed/fetchFavicon', () => ({ fetchFavicon: async () => null 
 vi.mock('@/services/httpClient', () => ({ appFetch: async () => ({ text: async () => '' }) }));
 
 import { useInboxStore } from '@/stores/inboxStore';
-import { defaultFilters } from '@/services/feed/feedTable';
-import { createTopicAndMove, markFeedsSeen, moveFeeds, toggleFeedsPaused } from '@/pages/InboxPage/feedActions';
+import { defaultFilters, filterItems } from '@/services/feed/feedTable';
+import {
+  createTopicAndMove, deleteItems, markFeedsSeen, markItemsSeen, moveFeeds, toggleFeedsPaused,
+} from '@/pages/InboxPage/feedActions';
 
 const feed = (id: string, folderId: string | null, enabled = true): Feed => ({
   id, title: id, url: `https://${id}.example.com/feed`, siteUrl: null, iconDataUrl: null, intervalMin: 60, enabled,
@@ -186,6 +189,39 @@ describe('批量标记已看', () => {
     expect(await s().markFeedsSeen(['a'])).toBeNull();
     expect(statusOf('a1')).toBe('unseen');
     expect(toast.error).toHaveBeenCalled();
+  });
+});
+
+describe('消息：标记已看与删除', () => {
+  it('markItemsSeen 只改其中没看过的；撤销恢复成未看', async () => {
+    await markItemsSeen(['a1', 'a2']);
+    expect(repo.setItemsStatus).toHaveBeenCalledWith(['a1'], 'seen');
+    expect(statusOf('a1')).toBe('seen');
+    lastToast().undo!();
+    await flush();
+    expect(statusOf('a1')).toBe('unseen');
+    expect(statusOf('a2')).toBe('seen');
+  });
+
+  it('deleteItems 置 ignored，列表里不再出现；toast 说清楚并带撤销，撤销各回删除前的状态', async () => {
+    expect(await deleteItems(['a1', 'a2'])).toBe(true);
+    expect(repo.setItemsStatus).toHaveBeenCalledWith(['a1', 'a2'], 'ignored');
+    expect(statusOf('a1')).toBe('ignored');
+    expect(filterItems(s().items, { ...defaultFilters(), time: 'all' }).map(i => i.id)).toEqual(['b1', 'c1']);
+    expect(lastToast().message).toBe('已删除 2 条，不会再出现在订阅里');
+
+    lastToast().undo!();
+    await flush();
+    expect(statusOf('a1')).toBe('unseen');
+    expect(statusOf('a2')).toBe('seen');
+  });
+
+  it('deleteItems 落库失败：回滚、报错、不弹成功 toast，返回 false', async () => {
+    repo.setItemsStatus.mockRejectedValueOnce(new Error('坏了'));
+    expect(await deleteItems(['a1'])).toBe(false);
+    expect(statusOf('a1')).toBe('unseen');
+    expect(toast.error).toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
   });
 });
 

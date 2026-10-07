@@ -1,7 +1,8 @@
 /**
  * feed/feedTable.ts — 订阅表格的范围、筛选与成行（订阅页表格化方案 §二）。
  *
- * 订阅页按「范围」出内容：全部订阅源 / 某个主题（feed_folders 一行，null = 虚拟的「未分类」）/ 单个订阅源。
+ * 订阅页按「范围」出内容：全部订阅源 / 某个主题（feed_folders 一行，null = 虚拟的「未分类」）/ 单个订阅源
+ * （订阅源页：这个源的消息按天分组，见 feedPageItems / groupItemsByDay）。
  * 范围之上再叠一层筛选：时间（预设符号，或日历上点出来的本地日零点起止，含两头）、状态（全部 / 未看 / 已看）、
  * 搜索词（命中源名或消息标题）、主题多选（只在全部页出现）。
  *
@@ -243,17 +244,62 @@ export function buildSourceRows(
     .map(({ row }) => row);
 }
 
+/** 订阅源页的消息：这个源在时间 + 状态 + 搜索（只认标题）下命中的，新 → 旧；ignored 一律拿掉。 */
+export function feedPageItems(
+  items: FeedItem[], feedId: string, filters: FeedFilters, now: number = Date.now(),
+): FeedItem[] {
+  return sortItemsNewestFirst(filterItems(items.filter(item => item.feedId === feedId), filters, now));
+}
+
+/** 订阅源页按天分组的一组：day 是本地日零点。 */
+export interface DayGroup {
+  day: number;
+  /** 分组行的粗体部分：今天 / 昨天 / 10月3日 */
+  label: string;
+  /** 跟在后面的灰字：今天、昨天带日期和星期（10月7日 周三），更早的只报星期（周六） */
+  sub: string;
+  items: FeedItem[];
+}
+
+const WEEKDAY = '日一二三四五六';
+
+/** 分组行的说法：「今天 10月7日 周三 / 昨天 10月6日 周二 / 10月3日 周六」。 */
+export function dayGroupLabel(day: number, now: number = Date.now()): { label: string; sub: string } {
+  const today = startOfDay(now);
+  const week = `周${WEEKDAY[new Date(day).getDay()]}`;
+  if (day === today) return { label: '今天', sub: `${monthDay(day)} ${week}` };
+  if (day === addDays(today, -1)) return { label: '昨天', sub: `${monthDay(day)} ${week}` };
+  return { label: monthDay(day), sub: week };
+}
+
+/** 按 itemTime 落在本地哪一天分组，组与组内都新 → 旧。 */
+export function groupItemsByDay(items: FeedItem[], now: number = Date.now()): DayGroup[] {
+  const groups: DayGroup[] = [];
+  for (const item of sortItemsNewestFirst(items)) {
+    const day = startOfDay(itemTime(item));
+    const last = groups[groups.length - 1];
+    if (last && last.day === day) last.items.push(item);
+    else groups.push({ day, ...dayGroupLabel(day, now), items: [item] });
+  }
+  return groups;
+}
+
+/** 订阅源页「更新时间」列：同一天的已经分在一组里，只报钟点 HH:MM。 */
+export function formatClock(ts: number): string {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 /**
- * 正文页「上一篇 / 下一篇」的范围：订阅源页是这个源的全部消息；全部 / 主题页是范围内按时间 + 搜索 + 主题筛过的消息，
- * 新 → 旧。故意不按状态筛——打开即已看，按「未看」筛着时刚读的那条会立刻掉出范围，翻篇就断了。
+ * 正文页「上一篇 / 下一篇」的范围：就是刚才那一页的可见顺序。订阅源页是这个源按时间 + 搜索筛过的消息；
+ * 全部 / 主题页是范围内按时间 + 搜索 + 主题筛过的消息；都是新 → 旧。
+ * 故意不按状态筛——打开即已看，按「未看」筛着时刚读的那条会立刻掉出范围，翻篇就断了。
  */
 export function readingRange(
   feeds: Feed[], items: FeedItem[], scope: FeedScope, filters: FeedFilters, folders: FeedFolder[] = [],
   now: number = Date.now(),
 ): FeedItem[] {
-  if (scope.kind === 'feed') {
-    return sortItemsNewestFirst(items.filter(item => item.feedId === scope.feedId && item.status !== 'ignored'));
-  }
+  if (scope.kind === 'feed') return feedPageItems(items, scope.feedId, { ...filters, status: 'all' }, now);
   const rows = buildSourceRows(feeds, items, scope, { ...filters, status: 'all' }, DEFAULT_SORT, folders, now);
   return sortItemsNewestFirst(rows.flatMap(row => row.items));
 }
@@ -283,6 +329,16 @@ export function toggleRowSelection(
     next.delete(id);
   } else {
     next.add(id);
+  }
+  return next;
+}
+
+/** 分组行的勾选框：这一组全选着就整组取消，否则整组补选上。返回新的选择集合，不改入参。 */
+export function toggleGroupSelection(selected: ReadonlySet<string>, ids: string[]): Set<string> {
+  const next = new Set(selected);
+  const all = ids.length > 0 && ids.every(id => next.has(id));
+  for (const id of ids) {
+    if (all) next.delete(id); else next.add(id);
   }
   return next;
 }
