@@ -113,7 +113,7 @@ export function FeedSourceTable({
   onToggleRow: (feedId: string, shift: boolean) => void;
   /** 表头勾选框：全选 / 全不选当前可见行 */
   onToggleAll: () => void;
-  /** 行 ⋯「取消订阅」：交给页面的确认框 */
+  /** 行 ⋯「取消订阅」：交给页面（立即生效、带撤销） */
   onUnsubscribe: (feed: Feed) => void;
   /** 点源名：订阅源筛选只留这个源 */
   onFocusFeed: (feedId: string) => void;

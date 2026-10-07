@@ -1,15 +1,19 @@
 /**
- * feedActions — 订阅源与消息的批量动作（订阅页表格化方案 §6–9）：表格行 ⋯、所在主题 chip、底部浮条、正文页共用。
+ * feedActions — 订阅源与消息的批量动作（订阅页表格化方案 §6–9；发现页表格化方案 §1–2）：表格行 ⋯、所在主题 chip、
+ * 底部浮条、正文页、发现页共用。
  *
  * 每个动作都走 inboxStore 的乐观更新（失败时 store 已回滚并报错，这里就不再报成功），成功后弹 sonner toast，
  * 带「撤销」：移动主题（移回各自原来的主题）、新建主题并移入（移回 + 删掉这个新主题）、暂停 / 恢复（恢复各自原来的
- * enabled）、标记已看（把这次被改的条目恢复成 unseen）、删除消息（恢复各条删除前的状态）。
- * 取消订阅会删条目，不在这里——走确认框（DeleteFeedDialog）；批量收录走收录那条路（CollectControls 的 collectItems）。
+ * enabled）、标记已看（把这次被改的条目恢复成 unseen）、删除消息（恢复各条删除前的状态）、
+ * 取消订阅（撤销窗口内原样恢复，过了窗口才真删，见 inboxStore.unsubscribeFeeds）、
+ * 从目录订阅（删掉刚订上的源；这次新建了主题的连主题一起删）。
+ * 批量收录走收录那条路（CollectControls 的 collectItems）。
  */
 import { toast } from 'sonner';
-import { useInboxStore } from '@/stores/inboxStore';
+import { UNSUBSCRIBE_UNDO_MS, useInboxStore } from '@/stores/inboxStore';
 import { UNFILED_FOLDER_NAME } from '@/services/feed/feedTable';
-import type { FeedItemStatus } from '@/services/feed/types';
+import type { DirectoryFeed } from '@/services/feed/directory';
+import type { Feed, FeedItemStatus } from '@/services/feed/types';
 
 const UNDO = '撤销';
 
@@ -135,4 +139,76 @@ export async function deleteItems(itemIds: string[]): Promise<boolean> {
     },
   });
   return true;
+}
+
+/** 取消订阅：立刻从界面上拿掉，撤销窗口（与 toast 同长）过了才真删，窗口内撤销原样恢复。 */
+export function unsubscribeFeeds(feeds: Feed[]) {
+  if (!feeds.length) return;
+  const undo = useInboxStore.getState().unsubscribeFeeds(feeds.map(feed => feed.id));
+  toast(feeds.length === 1 ? `已取消订阅《${feeds[0].title}》` : `已取消订阅 ${feeds.length} 个订阅源`, {
+    duration: UNSUBSCRIBE_UNDO_MS,
+    action: { label: UNDO, onClick: undo },
+  });
+}
+
+/** 「已订阅《X》，放在「主题」」：只新增了一个就报它的名字（目录里可能混着已订阅的，按新增的 id 找）。 */
+function followedMessage(feedIds: string[], entries: DirectoryFeed[], folderName: string) {
+  if (feedIds.length !== 1) return `已订阅 ${feedIds.length} 个源，放在「${folderName}」`;
+  const title = useInboxStore.getState().feeds.find(f => f.id === feedIds[0])?.title ?? entries[0].title;
+  return `已订阅《${title}》，放在「${folderName}」`;
+}
+
+/** 订阅失败（登记之外的错，比如重读失败）：报错，返回 null。 */
+async function follow(entries: DirectoryFeed[], folderId: string | null): Promise<string[] | null> {
+  try {
+    return await useInboxStore.getState().followDirectoryFeeds(entries, folderId);
+  } catch (e) {
+    toast.error(e instanceof Error ? `订阅失败：${e.message}` : '订阅失败');
+    return null;
+  }
+}
+
+/** 从目录订阅进某个主题（null = 未分类）；撤销 = 删掉这次新订上的源（刚订上，没有用户状态，直接删）。 */
+export async function followToTopic(entries: DirectoryFeed[], folderId: string | null) {
+  if (!entries.length) return;
+  const added = await follow(entries, folderId);
+  if (!added) return;
+  if (!added.length) { toast('这些订阅源都已经订过了'); return; }
+  const name = folderId === null
+    ? UNFILED_FOLDER_NAME
+    : useInboxStore.getState().folders.find(f => f.id === folderId)?.name ?? UNFILED_FOLDER_NAME;
+  toast(followedMessage(added, entries, name), {
+    action: { label: UNDO, onClick: () => void useInboxStore.getState().deleteFeeds(added) },
+  });
+}
+
+/** 新建主题（排在最后）并把目录里的这些源订进去；撤销 = 删掉新订上的源，再删掉这个新主题。 */
+export async function createTopicAndFollow(entries: DirectoryFeed[], name: string) {
+  if (!entries.length) return;
+  let folderId: string;
+  let folderName: string;
+  try {
+    const folder = await useInboxStore.getState().createFolder(name);
+    folderId = folder.id;
+    folderName = folder.name;
+  } catch (e) {
+    toast.error(e instanceof Error ? `新建主题失败：${e.message}` : '新建主题失败，请重试');
+    return;
+  }
+  const added = await follow(entries, folderId);
+  // 一个都没订上就别留下一个空主题
+  if (!added?.length) {
+    await useInboxStore.getState().deleteFolder(folderId).catch(() => {});
+    if (added) toast('这些订阅源都已经订过了');
+    return;
+  }
+  toast(followedMessage(added, entries, folderName), {
+    action: {
+      label: UNDO,
+      onClick: () => void (async () => {
+        await useInboxStore.getState().deleteFeeds(added);
+        await useInboxStore.getState().deleteFolder(folderId);
+      })(),
+    },
+  });
 }

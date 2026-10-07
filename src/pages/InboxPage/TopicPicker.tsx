@@ -1,7 +1,8 @@
 /**
  * TopicPicker — 订阅源「放进哪个主题」的选择器（订阅页表格化方案 §7，照原型 Main.dc.html 的主题弹层）。
  *
- * 一个组件四处用：表格「所在主题」列的 chip、行 ⋯「移动到…」、工具条「管理这个订阅源」⋯「移动到…」、底部浮条「移动到…」。
+ * 一个组件四处用：表格「所在主题」列的 chip、行 ⋯「移动到…」、工具条「管理这个订阅源」⋯「移动到…」、底部浮条「移动到…」；
+ * 发现页的「+ 订阅」与浮条「订阅到…」也用它（那里没有当前主题，输入框下面多一行 hint 说明这是订到哪）。
  * 顶部输入框「搜索或新建主题…」（自动聚焦）→ 主题列表（全部主题 +「未分类」，当前主题打勾）→ 输入与任何主题都不同名
  * （trim、大小写不敏感）时末尾出「+ 新建主题「xxx」」。「未分类」是虚拟主题，输入它等于选它，不能新建同名。
  *
@@ -43,9 +44,10 @@ export function topicPickerModel(folders: FeedFolder[], query: string) {
   return { q, list, canCreate, defaultValue };
 }
 
-function TopicPickerBody({ folders, current, onPick, onCreate, onClose }: {
+function TopicPickerBody({ folders, current, hint, onPick, onCreate, onClose }: {
   folders: FeedFolder[];
   current: string | null | undefined;
+  hint?: string;
   onPick: (folderId: string | null) => void;
   onCreate: (name: string) => void;
   onClose: () => void;
@@ -90,6 +92,7 @@ function TopicPickerBody({ folders, current, onPick, onCreate, onClose }: {
         aria-label="搜索或新建主题"
         className="h-8 w-full bg-transparent px-2 text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
       />
+      {hint && <p className="px-2 pb-1 text-[11.5px] text-muted-foreground">{hint}</p>}
       <div className="-mx-1 my-1 h-px bg-border" />
       <CommandList aria-label="主题" className="max-h-[min(280px,50vh)]">
         {list.map(option => (
@@ -119,11 +122,13 @@ function TopicPickerBody({ folders, current, onPick, onCreate, onClose }: {
 }
 
 export function TopicPicker({
-  folders, current, open, onOpenChange, onPick, onCreate, trigger, anchor, side = 'bottom', align = 'start',
+  folders, current, hint, open, onOpenChange, onPick, onCreate, trigger, anchor, side = 'bottom', align = 'start',
 }: {
   folders: FeedFolder[];
   /** 当前所在主题（null = 未分类）；undefined = 选中的几个源不在同一个主题，谁都不打勾 */
   current: string | null | undefined;
+  /** 输入框下面一行小灰字（发现页「订阅到哪个主题」）；不给就没有 */
+  hint?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** 选了另一个主题（选当前主题只关不调） */
@@ -154,6 +159,7 @@ export function TopicPicker({
             <TopicPickerBody
               folders={folders}
               current={current}
+              hint={hint}
               onPick={onPick}
               onCreate={onCreate}
               onClose={() => onOpenChange(false)}

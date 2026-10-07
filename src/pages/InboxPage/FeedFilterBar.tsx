@@ -12,6 +12,8 @@
  * 点一天 = 只看那一天（弹层不关），再点另一天 = 两天之间的范围（关弹层）；预设一点即关。
  *
  * 筛选值都在 inboxStore 里（不落盘），本组件只读写它，不自己记筛选。
+ *
+ * 虚线筛选按钮的样式与小件（FILTER_BTN / OPTION / FilterButtonBody）、搜索框、「重置 ×」也给发现页的工具条用。
  */
 import { useMemo, useState, type ComponentProps, type ReactNode } from 'react';
 import { CalendarDays, CircleDot, Folder, Plus, Rss, Search, X } from 'lucide-react';
@@ -30,11 +32,11 @@ import { FeedAvatar } from './FeedAvatar';
 import type { FeedFolder } from '@/services/feed/types';
 
 /** 虚线筛选按钮（.fbtn） */
-const FILTER_BTN = 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-dashed border-border bg-background px-2.5 text-[13px] font-medium outline-hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted';
+export const FILTER_BTN = 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-dashed border-border bg-background px-2.5 text-[13px] font-medium outline-hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted';
 /** 按钮里竖线后面的灰底徽标（.bdg） */
-const BADGE = 'rounded-sm bg-muted px-1.5 py-0.5 text-xs font-normal text-foreground';
+export const BADGE = 'rounded-sm bg-muted px-1.5 py-0.5 text-xs font-normal text-foreground';
 /** 弹层里的一行选项（.opt） */
-const OPTION = 'flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-[13px] whitespace-nowrap hover:bg-muted';
+export const OPTION = 'flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-[13px] whitespace-nowrap hover:bg-muted';
 
 const PRESETS: Array<{ preset: TimePreset; label: string }> = [
   { preset: 'today', label: '今天' },
@@ -51,7 +53,7 @@ const STATUS_OPTIONS: Array<{ value: StatusFilter; label: string }> = [
 
 const WEEKDAYS = '日一二三四五六';
 
-function FilterButtonBody({ icon, label, badges }: { icon: ReactNode; label: string; badges: string[] }) {
+export function FilterButtonBody({ icon, label, badges }: { icon: ReactNode; label: string; badges: string[] }) {
   return (
     <>
       {icon}
@@ -262,6 +264,35 @@ function FeedSourceFilterMenu({ groups, grouped, selected, onChange }: {
   );
 }
 
+/** 工具条最左的搜索框（带放大镜） */
+export function FilterSearchBox({ value, placeholder, onChange }: {
+  value: string;
+  placeholder: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="flex h-8 w-60 max-w-full items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-muted-foreground shadow-xs focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/15">
+      <Search aria-hidden="true" className="size-3.5 shrink-0" />
+      <input
+        value={value}
+        onChange={event => onChange(event.target.value)}
+        placeholder={placeholder}
+        aria-label="搜索"
+        className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
+      />
+    </label>
+  );
+}
+
+/** 「重置 ×」：与默认筛选不同时才由调用方放出来 */
+export function ResetFiltersButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button variant="ghost" onClick={onClick} className="h-8 gap-1.5 px-2.5 text-[13px]">
+      重置<X className="size-3.5" />
+    </Button>
+  );
+}
+
 export function FeedFilterBar({
   filters, showTopics, folders, hasUnfiled, feedGroups, itemDays, searchPlaceholder, onChange, onReset, feedExtras, actions,
 }: {
@@ -289,16 +320,7 @@ export function FeedFilterBar({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <label className="flex h-8 w-60 max-w-full items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-muted-foreground shadow-xs focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/15">
-        <Search aria-hidden="true" className="size-3.5 shrink-0" />
-        <input
-          value={filters.q}
-          onChange={event => onChange({ q: event.target.value })}
-          placeholder={searchPlaceholder}
-          aria-label="搜索"
-          className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
-        />
-      </label>
+      <FilterSearchBox value={filters.q} placeholder={searchPlaceholder} onChange={q => onChange({ q })} />
       <TimeFilter time={filters.time} itemDays={itemDays} onChange={time => onChange({ time })} />
       <StatusFilterMenu status={filters.status} onChange={status => onChange({ status })} />
       {showTopics && (
@@ -311,11 +333,7 @@ export function FeedFilterBar({
         onChange={feedIds => onChange({ feedIds })}
       />
       {feedExtras}
-      {!isDefaultFilters(filters) && (
-        <Button variant="ghost" onClick={onReset} className="h-8 gap-1.5 px-2.5 text-[13px]">
-          重置<X className="size-3.5" />
-        </Button>
-      )}
+      {!isDefaultFilters(filters) && <ResetFiltersButton onClick={onReset} />}
       <span className="flex-1" />
       {actions}
     </div>
