@@ -11,6 +11,7 @@
  * 拉取由 feed/scheduler 驱动，store 只负责在有新条目或拉取失败时把结果拽上屏。
  */
 import { create } from 'zustand';
+import { toast } from 'sonner';
 import { appFetch } from '@/services/httpClient';
 import * as feedRepo from '@/services/feed/feedRepo';
 import type { FeedPatch } from '@/services/feed/feedRepo';
@@ -37,6 +38,11 @@ const LISTED_STATUSES: FeedItemStatus[] = ['unseen', 'seen', 'saved', 'archived'
 const ITEM_LIMIT = 3000;
 /** 新建主题没给名字（或只给了空白）时的默认名。 */
 const DEFAULT_FOLDER_NAME = '未命名主题';
+
+/** 乐观更新落库失败：内存已回滚，告诉用户这一下没改成。 */
+function reportWriteError(e: unknown) {
+  toast.error(e instanceof Error ? `没改成：${e.message}` : '没改成，请重试');
+}
 
 // 调度器是应用级单例：init 可能被 StrictMode 调两次，多起一个 60s 定时器就等于双倍敲人家的站。
 let scheduler: FeedScheduler | null = null;
@@ -83,6 +89,13 @@ interface InboxStore {
   markFeedSeen: (feedId: string) => Promise<void>;
   /** 某个主题的「全部标记已看」：同上，认主题不认筛选。 */
   markFolderSeen: (folderId: string) => Promise<void>;
+  /**
+   * 一批源的未看一次标成已看（不看时间筛选）。返回这次真被改的条目 id（撤销要把它们恢复成 unseen）；
+   * 落库失败回滚并报错，返回 null。
+   */
+  markFeedsSeen: (feedIds: string[]) => Promise<string[] | null>;
+  /** 一批条目改状态；乐观更新，失败回滚并报错，返回是否成功。 */
+  setItemsStatus: (itemIds: string[], status: FeedItemStatus) => Promise<boolean>;
   ignore: (itemId: string) => Promise<void>;
   /** 收录到未归类：返回落库后的 bookId（幂等，已收过的还旧账）。 */
   save: (itemId: string) => Promise<string>;
@@ -95,10 +108,16 @@ interface InboxStore {
   refreshUnseenToday: () => Promise<void>;
   /** 手动刷新：立刻跑一轮调度（到期的源），结果照常由调度回调拽上屏。 */
   refreshNow: () => Promise<void>;
-  /** 贴一个地址就订上：自动发现 feed 地址 → 登记 → 抓图标 → 立刻拉一轮。 */
-  addFeed: (url: string) => Promise<Feed>;
+  /** 贴一个地址就订上：自动发现 feed 地址 → 登记 → 抓图标 → 立刻拉一轮。folderId = 直接放进哪个主题（缺省未分类）。 */
+  addFeed: (url: string, folderId?: string | null) => Promise<Feed>;
   updateFeed: (feedId: string, patch: FeedPatch) => Promise<void>;
   deleteFeed: (feedId: string) => Promise<void>;
+  /** 一次取消订阅多个源（各自连条目一起删），最后统一重读一遍。 */
+  deleteFeeds: (feedIds: string[]) => Promise<void>;
+  /** 一批源一起放进主题（null = 未分类）；乐观更新，失败回滚并报错，返回是否成功。 */
+  setFeedsFolder: (feedIds: string[], folderId: string | null) => Promise<boolean>;
+  /** 一批源一起暂停 / 恢复更新；乐观更新，失败回滚并报错，返回是否成功。 */
+  setFeedsEnabled: (feedIds: string[], enabled: boolean) => Promise<boolean>;
   /** 新建主题排在最后；名字 trim 后为空用「未命名主题」。 */
   createFolder: (name?: string) => Promise<FeedFolder>;
   /** 改名；trim 后为空则不改。 */
@@ -109,9 +128,9 @@ interface InboxStore {
   moveFeedToFolder: (feedId: string, folderId: string | null) => Promise<void>;
   /**
    * OPML 导入：url 重复的跳过（已有的源也不挪文件夹），返回真正新增的条数。
-   * 带分组名的新源落到同名文件夹（没有就新建），不带的进未归类。
+   * 带分组名的新源落到同名文件夹（没有就新建），不带的进 folderId（缺省未归类——在某个主题页里导入就落进那个主题）。
    */
-  importFeeds: (feeds: OpmlFeed[]) => Promise<number>;
+  importFeeds: (feeds: OpmlFeed[], folderId?: string | null) => Promise<number>;
   /** 从内置目录关注：与 OPML 导入同一条路（重复跳过、新增拉一轮），返回新增条数。 */
   followDirectoryFeeds: (feeds: DirectoryFeed[]) => Promise<number>;
 }
@@ -211,6 +230,29 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     await get().refreshUnseenToday();
   },
 
+  async markFeedsSeen(feedIds) {
+    const wanted = new Set(feedIds);
+    const ids = get().items.filter(i => wanted.has(i.feedId) && i.status === 'unseen').map(i => i.id);
+    if (!ids.length) return [];
+    return (await get().setItemsStatus(ids, 'seen')) ? ids : null;
+  },
+
+  async setItemsStatus(itemIds, status) {
+    if (!itemIds.length) return true;
+    const ids = new Set(itemIds);
+    const before = new Map(get().items.filter(i => ids.has(i.id)).map(i => [i.id, i.status]));
+    set({ items: get().items.map(i => (ids.has(i.id) ? { ...i, status } : i)) });
+    try {
+      await feedRepo.setItemsStatus(itemIds, status);
+    } catch (e) {
+      set({ items: get().items.map(i => (before.has(i.id) ? { ...i, status: before.get(i.id)! } : i)) });
+      reportWriteError(e);
+      return false;
+    }
+    await get().refreshUnseenToday();
+    return true;
+  },
+
   async ignore(itemId) {
     await feedRepo.setItemStatus(itemId, 'ignored');
     set({ items: get().items.map(i => (i.id === itemId ? { ...i, status: 'ignored' } : i)) });
@@ -291,7 +333,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     }
   },
 
-  async addFeed(url) {
+  async addFeed(url, folderId = null) {
     // rsshub:// 是路由不是网址，发现那一套（当页面找 link[rel=alternate]、探 /feed）对它没意义：
     // 直接拿当前实例拉一把校验，但**入库存原始地址**，换实例时这些源不用动。
     const rssHub = isRssHubUrl(url);
@@ -313,7 +355,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
       if (rssHub) throw new Error(`这个 RSSHub 路由拉不动：${e instanceof Error ? e.message : String(e)}`);
       /* 名字取不到不算失败，先订上，拉取那步自己会记错误 */
     }
-    const feed = await feedRepo.insertFeed({ title, url: discovered.feedUrl, siteUrl });
+    const feed = await feedRepo.insertFeed({ title, url: discovered.feedUrl, siteUrl, folderId });
     await get().loadFeeds();
     // 图标是装饰，抓它不该拖住「添加完了没有」——脱开这条链子自己慢慢抓，回来再补一行
     void fetchFavicon(discovered.iconUrl, siteUrl ?? requestUrl).then(async iconDataUrl => {
@@ -343,6 +385,52 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     await get().loadFeeds();
     await get().loadItems();
     await get().refreshUnseenToday();
+  },
+
+  async deleteFeeds(feedIds) {
+    if (!feedIds.length) return;
+    const { scope, feeds, folders } = get();
+    if (scope.kind === 'feed' && feedIds.includes(scope.feedId)) {
+      const gone = feeds.find(f => f.id === scope.feedId);
+      get().setScope(gone ? { kind: 'folder', folderId: feedFolderOf(gone, folders) } : { kind: 'all' });
+    }
+    try {
+      for (const feedId of feedIds) await feedRepo.deleteFeed(feedId);
+    } finally {
+      await get().loadFeeds();
+      await get().loadItems();
+      await get().refreshUnseenToday();
+    }
+  },
+
+  async setFeedsFolder(feedIds, folderId) {
+    if (!feedIds.length) return true;
+    const ids = new Set(feedIds);
+    const before = new Map(get().feeds.filter(f => ids.has(f.id)).map(f => [f.id, f.folderId]));
+    set({ feeds: get().feeds.map(f => (ids.has(f.id) ? { ...f, folderId } : f)) });
+    try {
+      await feedRepo.setFeedsFolder(feedIds, folderId);
+      return true;
+    } catch (e) {
+      set({ feeds: get().feeds.map(f => (before.has(f.id) ? { ...f, folderId: before.get(f.id)! } : f)) });
+      reportWriteError(e);
+      return false;
+    }
+  },
+
+  async setFeedsEnabled(feedIds, enabled) {
+    if (!feedIds.length) return true;
+    const ids = new Set(feedIds);
+    const before = new Map(get().feeds.filter(f => ids.has(f.id)).map(f => [f.id, f.enabled]));
+    set({ feeds: get().feeds.map(f => (ids.has(f.id) ? { ...f, enabled } : f)) });
+    try {
+      await feedRepo.setFeedsEnabled(feedIds, enabled);
+      return true;
+    } catch (e) {
+      set({ feeds: get().feeds.map(f => (before.has(f.id) ? { ...f, enabled: before.get(f.id)! } : f)) });
+      reportWriteError(e);
+      return false;
+    }
   },
 
   async createFolder(name) {
@@ -376,7 +464,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     set({ feeds: get().feeds.map(f => (f.id === feedId ? { ...f, folderId } : f)) });
   },
 
-  async importFeeds(feeds) {
+  async importFeeds(feeds, defaultFolderId = null) {
     const existing = new Set(get().feeds.map(f => f.url));
     // 分组名 → 文件夹 id：同名文件夹有多个时认侧栏里排前面的那个；没有的等真有新源要放进去才建，
     // 免得一组源全都已订阅时凭空多出一个空文件夹。
@@ -392,7 +480,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
       // 单条登记失败（url 上的 UNIQUE 或畸形行）不该让剩下的一起回滚，跳过继续
       try {
         const folderName = feed.folder?.trim();
-        let folderId: string | null = null;
+        let folderId: string | null = defaultFolderId;
         if (folderName) {
           folderId = folderByName.get(folderName) ?? null;
           if (!folderId) {

@@ -5,7 +5,7 @@
  * 行→对象由 toFeed / toFeedItem 收口。SQL 拼装（列白名单、筛选条件）抽成纯函数放在
  * 顶部，既能单测又不必在测试里起一个真库。
  */
-import { executeBatchAtomic, getDb } from '../db';
+import { executeBatchAtomic, getDb, type BatchStatement } from '../db';
 import { isTauri } from '../env';
 import { decodeEntities } from './decodeEntities';
 import type { Feed, FeedFolder, FeedItem, FeedItemStatus, ParsedItem } from './types';
@@ -372,6 +372,38 @@ export async function setFeedFolder(feedId: string, folderId: string | null): Pr
   await db.execute('UPDATE feeds SET folder_id = ? WHERE id = ?', [folderId, feedId]);
 }
 
+/**
+ * 批量 UPDATE：ids 按块拆成若干条 `… WHERE id IN (?, …)`（SQLite 单条语句的参数有上限），
+ * 走同一批原子写——要么都改，要么都不改，乐观更新失败回滚时内存与库才对得上。
+ */
+const IN_CHUNK = 500;
+
+export function buildUpdateByIdsBatch(
+  table: 'feeds' | 'feed_items', set: string, value: unknown, ids: string[],
+): BatchStatement[] {
+  const statements: BatchStatement[] = [];
+  for (let i = 0; i < ids.length; i += IN_CHUNK) {
+    const chunk = ids.slice(i, i + IN_CHUNK);
+    statements.push({
+      sql: `UPDATE ${table} SET ${set} = ? WHERE id IN (${chunk.map(() => '?').join(', ')})`,
+      params: [value, ...chunk],
+    });
+  }
+  return statements;
+}
+
+/** 一批源一起放进某个主题；null = 移出到未分类。 */
+export async function setFeedsFolder(ids: string[], folderId: string | null): Promise<void> {
+  if (!isTauri() || !ids.length) return;
+  await executeBatchAtomic(buildUpdateByIdsBatch('feeds', 'folder_id', folderId, ids));
+}
+
+/** 一批源一起暂停 / 恢复更新（enabled = 0 的源调度器不拉）。 */
+export async function setFeedsEnabled(ids: string[], enabled: boolean): Promise<void> {
+  if (!isTauri() || !ids.length) return;
+  await executeBatchAtomic(buildUpdateByIdsBatch('feeds', 'enabled', enabled ? 1 : 0, ids));
+}
+
 // ── feed_items ─────────────────────────────────────────────────────────────
 
 /**
@@ -467,6 +499,12 @@ export async function setItemStatus(itemId: string, status: FeedItemStatus): Pro
   if (!isTauri()) return;
   const db = await getDb();
   await db.execute('UPDATE feed_items SET status = ? WHERE id = ?', [status, itemId]);
+}
+
+/** 一批条目一起改状态（批量标记已看、撤销时恢复成 unseen）。 */
+export async function setItemsStatus(ids: string[], status: FeedItemStatus): Promise<void> {
+  if (!isTauri() || !ids.length) return;
+  await executeBatchAtomic(buildUpdateByIdsBatch('feed_items', 'status', status, ids));
 }
 
 /**

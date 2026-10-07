@@ -7,6 +7,8 @@
  *
  * 成功即关窗（源已经躺在列表里，不必再确认一次）；失败留在窗里，地址还在框中好改，
  * 原因就写在输入框底下——toast 一闪而过，改地址时人已经看不见它了。
+ *
+ * 在某个订阅主题页里打开时带上 folderId：新源（及 OPML 里没带分组的源）直接放进这个主题。
  */
 import { useState } from 'react';
 import { ChevronDown, FileUp, Loader2, Rss } from 'lucide-react';
@@ -56,9 +58,11 @@ function RssHubInstanceSetting() {
   );
 }
 
-export function AddSourceDialog({ open, onOpenChange }: {
+export function AddSourceDialog({ open, onOpenChange, folderId = null }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** 新源放进哪个主题；null（缺省）= 未分类 */
+  folderId?: string | null;
 }) {
   const addFeed = useInboxStore(s => s.addFeed);
   const importFeeds = useInboxStore(s => s.importFeeds);
@@ -74,7 +78,7 @@ export function AddSourceDialog({ open, onOpenChange }: {
     setAdding(true);
     setError('');
     try {
-      const feed = await addFeed(url);
+      const feed = await addFeed(url, folderId);
       setDraftUrl('');
       toast.success(`已订阅《${feed.title}》`);
       onOpenChange(false);
@@ -96,7 +100,7 @@ export function AddSourceDialog({ open, onOpenChange }: {
       const text = new TextDecoder().decode(await readFile(picked));
       const parsed = importOpml(text);
       if (!parsed.length) { toast.error('这份 OPML 里没有订阅源'); return; }
-      const added = await importFeeds(parsed);
+      const added = await importFeeds(parsed, folderId);
       toast.success(added ? `已导入 ${added} 个订阅源` : '这些订阅源都已经订过了');
       onOpenChange(false);
     } catch (e) {

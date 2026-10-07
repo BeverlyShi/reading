@@ -6,18 +6,27 @@
  * 点源名进订阅源页；点消息标题开正文；收录列与条目列表同一套（已收录标签常驻，未收录的安静款「收录 ⌄」悬停才出）。
  *
  * 表格是 CSS grid（表头与行共用一份列模板），样式照 shadcn Table：外框 `rounded-xl border`、表头 40 高 `bg-muted/50`
- * 12px 灰字、行高 46。最左的勾选列与最右的「⋯」列先留空位（多选、行菜单在批 2 接上），列模板不必再动。
+ * 12px 灰字、行高 46。
+ *
+ * 最左是勾选列（常显）：Shift+点击连选一段，表头勾选框全选当前可见行（部分选中显示横杠）；展开出来的消息行不可勾。
+ * 选择本身由页面持有（浮条在页面上）。所在主题 chip 点开是 TopicPicker；最右的「⋯」见 FeedRowMenu，
+ * 重命名就地把源名换成输入框。
  *
  * 行怎么筛、怎么排都在 feed/feedTable 的 buildSourceRows 里，这里只管画。
  */
 import { useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, ChevronRight, ChevronsUpDown } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, ChevronsUpDown } from 'lucide-react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
 import { formatUpdatedAt, UNFILED_FOLDER_NAME, type FeedSort, type SourceRow } from '@/services/feed/feedTable';
 import { itemTime } from '@/services/feed/itemTime';
-import type { FeedFolder, FeedItem } from '@/services/feed/types';
+import type { Feed, FeedFolder, FeedItem } from '@/services/feed/types';
 import { CollectSplitButton, SavedTag, useCollectItem, useSavedTopicLabel } from './CollectControls';
 import { FeedAvatar, REVEAL_ON_HOVER } from './InboxItemRow';
+import { RenameInput } from './FeedManagerPane';
+import { FeedRowMenu } from './FeedRowMenu';
+import { TopicPicker } from './TopicPicker';
+import { createTopicAndMove, moveFeeds } from './feedActions';
 
 /** 列模板：勾选 | 订阅源 | 所在主题（全部页）| 消息 | 更新时间 | 收录状态 | ⋯ */
 const COLS_ALL = 'grid-cols-[44px_minmax(190px,1fr)_104px_minmax(0,1.8fr)_112px_190px_44px]';
@@ -26,6 +35,8 @@ const COLS_TOPIC = 'grid-cols-[44px_minmax(200px,1.1fr)_minmax(0,2fr)_112px_190p
 const ROW = 'grid min-h-[46px] items-center border-t border-border/60 text-[13px]';
 const CELL = 'flex min-w-0 items-center gap-2 px-2.5';
 const CHIP = 'inline-flex h-[22px] max-w-full shrink-0 items-center rounded-full bg-muted px-2 text-[11px] whitespace-nowrap text-foreground/70';
+/** 所在主题：可点的 chip（带 ⌄），点开主题选择器 */
+const CHIP_BTN = 'inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-full bg-muted pr-1.5 pl-2.5 text-[11px] whitespace-nowrap text-foreground/70 outline-hidden transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:text-foreground';
 const SORT_BTN = 'inline-flex items-center gap-1 rounded-sm text-muted-foreground outline-hidden transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
 
 function SortIcon({ active, dir }: { active: boolean; dir: FeedSort['dir'] }) {
@@ -40,13 +51,46 @@ function UnseenDot({ on }: { on: boolean }) {
     : <span aria-hidden="true" className="size-1.5 shrink-0" />;
 }
 
-export function FeedSourceTable({ rows, folders, showTopicColumn, sort, onSort, onOpenFeed, onOpenItem, onOpenBook, empty }: {
+/** 所在主题一格：chip 点开 TopicPicker，选了就移动（带撤销） */
+function TopicCell({ feed, folderId, folders }: { feed: Feed; folderId: string | null; folders: FeedFolder[] }) {
+  const [open, setOpen] = useState(false);
+  const name = folderId === null ? UNFILED_FOLDER_NAME : folders.find(f => f.id === folderId)?.name ?? UNFILED_FOLDER_NAME;
+  return (
+    <TopicPicker
+      folders={folders}
+      current={folderId}
+      open={open}
+      onOpenChange={setOpen}
+      onPick={target => void moveFeeds([feed.id], target)}
+      onCreate={topic => void createTopicAndMove([feed.id], topic)}
+      trigger={(
+        <button type="button" title={name} aria-label={`所在主题：${name}，点击切换`} className={CHIP_BTN}>
+          <span className="min-w-0 truncate">{name}</span>
+          <ChevronDown aria-hidden="true" className="size-2.5 shrink-0" />
+        </button>
+      )}
+    />
+  );
+}
+
+export function FeedSourceTable({
+  rows, folders, showTopicColumn, sort, onSort, selected, onToggleRow, onToggleAll, onUnsubscribe,
+  onOpenFeed, onOpenItem, onOpenBook, empty,
+}: {
   rows: SourceRow[];
   folders: FeedFolder[];
   /** 全部页才有「所在主题」列 */
   showTopicColumn: boolean;
   sort: FeedSort;
   onSort: (sort: FeedSort) => void;
+  /** 勾选的订阅源 id */
+  selected: ReadonlySet<string>;
+  /** 勾 / 取消勾一行；shift = 按住 Shift 点的（连选一段） */
+  onToggleRow: (feedId: string, shift: boolean) => void;
+  /** 表头勾选框：全选 / 全不选当前可见行 */
+  onToggleAll: () => void;
+  /** 行 ⋯「取消订阅」：交给页面的确认框 */
+  onUnsubscribe: (feed: Feed) => void;
   /** 点源名：进订阅源页 */
   onOpenFeed: (feedId: string) => void;
   onOpenItem: (itemId: string) => void;
@@ -56,10 +100,12 @@ export function FeedSourceTable({ rows, folders, showTopicColumn, sort, onSort, 
   empty: ReactNode;
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const allSelected = rows.length > 0 && rows.every(row => selected.has(row.feed.id));
+  const someSelected = !allSelected && rows.some(row => selected.has(row.feed.id));
   const { busyId, collect, collectTo, dialog } = useCollectItem();
   const savedLabel = useSavedTopicLabel();
   const cols = showTopicColumn ? COLS_ALL : COLS_TOPIC;
-  const folderName = (id: string | null) => (id === null ? UNFILED_FOLDER_NAME : folders.find(f => f.id === id)?.name ?? UNFILED_FOLDER_NAME);
 
   const toggleExpanded = (feedId: string) => setExpanded(prev => {
     const next = new Set(prev);
@@ -108,7 +154,15 @@ export function FeedSourceTable({ rows, folders, showTopicColumn, sort, onSort, 
     <div className="overflow-x-auto rounded-xl border border-border">
       <div role="table" aria-label="订阅源" className="min-w-[880px]">
         <div role="row" className={cn('grid min-h-10 items-center rounded-t-xl bg-muted/50 text-xs font-medium text-muted-foreground', cols)}>
-          <div role="columnheader" aria-label="选择" />
+          <div role="columnheader" className="flex items-center justify-center">
+            <Checkbox
+              aria-label="全选"
+              checked={allSelected}
+              indeterminate={someSelected}
+              disabled={!rows.length}
+              onClick={onToggleAll}
+            />
+          </div>
           <div role="columnheader" aria-sort={ariaSort('name')} className={cn(CELL, 'pl-9.5')}>
             <button type="button" onClick={() => sortBy('name')} className={SORT_BTN}>
               订阅源<SortIcon active={sort.key === 'name'} dir={sort.dir} />
@@ -129,10 +183,21 @@ export function FeedSourceTable({ rows, folders, showTopicColumn, sort, onSort, 
           const { feed, latest } = row;
           const canExpand = row.items.length > 1;
           const open = canExpand && expanded.has(feed.id);
+          const isSelected = selected.has(feed.id);
           return (
             <div key={feed.id} role="rowgroup" data-feed-row={feed.id}>
-              <div role="row" className={cn(ROW, 'group hover:bg-muted/40', cols)}>
-                <div role="cell" />
+              <div
+                role="row"
+                aria-selected={isSelected}
+                className={cn(ROW, 'group hover:bg-muted/40', isSelected && 'bg-primary/4 hover:bg-primary/6', cols)}
+              >
+                <div role="cell" className="flex items-center justify-center">
+                  <Checkbox
+                    aria-label={`选择${feed.title}`}
+                    checked={isSelected}
+                    onClick={event => onToggleRow(feed.id, event.shiftKey)}
+                  />
+                </div>
                 <div role="cell" className={CELL}>
                   <button
                     type="button"
@@ -148,14 +213,18 @@ export function FeedSourceTable({ rows, folders, showTopicColumn, sort, onSort, 
                     <ChevronRight className={cn('size-3 transition-transform duration-150', open && 'rotate-90')} />
                   </button>
                   <FeedAvatar feed={feed} className="size-5 rounded-sm text-[10px]" />
-                  <button
-                    type="button"
-                    title={feed.title}
-                    onClick={() => onOpenFeed(feed.id)}
-                    className="min-w-0 truncate rounded-sm text-left font-medium underline-offset-2 outline-hidden hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    {feed.title}
-                  </button>
+                  {renaming === feed.id ? (
+                    <RenameInput feed={feed} onDone={() => setRenaming(null)} className="min-w-0 flex-1 text-[13px]" />
+                  ) : (
+                    <button
+                      type="button"
+                      title={feed.title}
+                      onClick={() => onOpenFeed(feed.id)}
+                      className="min-w-0 truncate rounded-sm text-left font-medium underline-offset-2 outline-hidden hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {feed.title}
+                    </button>
+                  )}
                   {row.hasUnseen && (
                     <span role="img" aria-label={`${feed.title}有未看内容`} className="size-1.5 shrink-0 rounded-full bg-red-500" />
                   )}
@@ -163,7 +232,7 @@ export function FeedSourceTable({ rows, folders, showTopicColumn, sort, onSort, 
                 </div>
                 {showTopicColumn && (
                   <div role="cell" className={CELL}>
-                    <span className={cn(CHIP, 'truncate')} title={folderName(row.folderId)}>{folderName(row.folderId)}</span>
+                    <TopicCell feed={feed} folderId={row.folderId} folders={folders} />
                   </div>
                 )}
                 <div role="cell" className={CELL}>
@@ -183,7 +252,16 @@ export function FeedSourceTable({ rows, folders, showTopicColumn, sort, onSort, 
                   {latest ? formatUpdatedAt(itemTime(latest)) : '—'}
                 </div>
                 <div role="cell" className={CELL}>{latest && collectCell(latest)}</div>
-                <div role="cell" />
+                <div role="cell" className="flex items-center justify-center">
+                  <FeedRowMenu
+                    feed={feed}
+                    folderId={row.folderId}
+                    folders={folders}
+                    hasUnseen={row.hasUnseen}
+                    onRename={() => setRenaming(feed.id)}
+                    onUnsubscribe={() => onUnsubscribe(feed)}
+                  />
+                </div>
               </div>
 
               {open && row.items.slice(1).map(item => (

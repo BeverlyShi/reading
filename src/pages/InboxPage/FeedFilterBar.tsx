@@ -19,7 +19,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 import { startOfDay } from '@/services/feed/itemTime';
 import {
-  isDefaultFilters, matchPreset, presetRange, timeRangeLabel, UNFILED_FOLDER_NAME,
+  isDefaultFilters, matchPreset, resolveTime, timeRangeLabel, UNFILED_FOLDER_NAME,
   type FeedFilters, type StatusFilter, type TimePreset,
 } from '@/services/feed/feedTable';
 import type { FeedFolder } from '@/services/feed/types';
@@ -34,7 +34,7 @@ const OPTION = 'flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-
 const PRESETS: Array<{ preset: TimePreset; label: string }> = [
   { preset: 'today', label: '今天' },
   { preset: 'yesterday', label: '昨天' },
-  { preset: 'week', label: '最近 7 天' },
+  { preset: 'last7', label: '最近 7 天' },
   { preset: 'all', label: '全部时间' },
 ];
 
@@ -92,7 +92,7 @@ function TimeFilter({ time, itemDays, onChange }: {
   const now = Date.now();
   const today = startOfDay(now);
   const preset = matchPreset(time, now);
-  const shown = pending !== null ? { from: pending, to: pending } : time;
+  const shown = pending !== null ? { from: pending, to: pending } : resolveTime(time, now);
 
   const pickDay = (date: Date) => {
     const day = startOfDay(date.getTime());
@@ -138,7 +138,7 @@ function TimeFilter({ time, itemDays, onChange }: {
               key={option.preset}
               type="button"
               aria-pressed={preset === option.preset}
-              onClick={() => { setPending(null); onChange(presetRange(option.preset, Date.now())); setOpen(false); }}
+              onClick={() => { setPending(null); onChange(option.preset); setOpen(false); }}
               className={cn(
                 'h-7 rounded-md border px-2.5 text-xs transition-colors',
                 preset === option.preset

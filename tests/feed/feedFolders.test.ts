@@ -104,7 +104,7 @@ describe('范围与筛选', () => {
   });
 
   it('resetFilters 回到默认（今天 / 全部 / 不搜 / 不按主题筛）', () => {
-    s().setFilters({ time: null, status: 'seen', q: 'x', folderIds: [null] });
+    s().setFilters({ time: 'all', status: 'seen', q: 'x', folderIds: [null] });
     s().resetFilters();
     expect(s().filters).toEqual(defaultFilters());
   });

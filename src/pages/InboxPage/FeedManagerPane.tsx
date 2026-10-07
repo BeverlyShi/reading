@@ -91,7 +91,7 @@ function TableHeader() {
 }
 
 /** 名字就地改：菜单点「重命名」才把标题换成输入框，回车或失焦落库，Esc 原样退回。 */
-function RenameInput({ feed, onDone }: { feed: Feed; onDone: () => void }) {
+export function RenameInput({ feed, onDone, className }: { feed: Feed; onDone: () => void; className?: string }) {
   const updateFeed = useInboxStore(s => s.updateFeed);
   const [draft, setDraft] = useState(feed.title);
   const cancelled = useRef(false);
@@ -115,7 +115,7 @@ function RenameInput({ feed, onDone }: { feed: Feed; onDone: () => void }) {
         if (e.key === 'Escape') { cancelled.current = true; onDone(); }
       }}
       aria-label={`订阅源名称：${feed.title}`}
-      className="h-7 bg-background px-1.5 text-sm font-medium"
+      className={cn('h-7 bg-background px-1.5 text-sm font-medium', className)}
     />
   );
 }
@@ -499,7 +499,7 @@ export function FeedManagerPane({ onOpenInbox }: {
 
       <AddSourceDialog open={addOpen} onOpenChange={setAddOpen} />
 
-      <DeleteFeedDialog feed={pendingDelete} onClose={() => setPendingDelete(null)} />
+      <DeleteFeedDialog feeds={pendingDelete ? [pendingDelete] : []} onClose={() => setPendingDelete(null)} />
     </>
   );
 }

@@ -2,7 +2,7 @@
  * feed/feedTable.ts — 订阅表格的范围、筛选与成行（订阅页表格化方案 §二）。
  *
  * 订阅页按「范围」出内容：全部订阅源 / 某个主题（feed_folders 一行，null = 虚拟的「未分类」）/ 单个订阅源。
- * 范围之上再叠一层筛选：时间（本地日零点起止，含两头，null = 全部时间）、状态（全部 / 未看 / 已看）、
+ * 范围之上再叠一层筛选：时间（预设符号，或日历上点出来的本地日零点起止，含两头）、状态（全部 / 未看 / 已看）、
  * 搜索词（命中源名或消息标题）、主题多选（只在全部页出现）。
  *
  * 「已看」= 除 unseen 以外的可见状态（seen / saved / archived）；ignored 在所有列表里都隐藏。
@@ -26,11 +26,19 @@ export interface TimeRange {
   to: number;
 }
 
+/** 时间筛选的四个预设按钮。 */
+export type TimePreset = 'today' | 'yesterday' | 'last7' | 'all';
+
+/**
+ * 时间筛选的存法：预设存符号，用的时候再按当前时间解析（store 建好后跨了午夜，「今天」仍是新的今天）；
+ * 只有在日历上点了具体日子才存具体的起止。
+ */
+export type TimeFilter = TimePreset | TimeRange;
+
 export type StatusFilter = 'all' | 'unseen' | 'seen';
 
 export interface FeedFilters {
-  /** null = 全部时间 */
-  time: TimeRange | null;
+  time: TimeFilter;
   status: StatusFilter;
   q: string;
   /** 主题多选（只在全部页生效）；null = 「未分类」。空数组 = 不筛。 */
@@ -47,9 +55,6 @@ export const UNFILED_FOLDER_NAME = '未分类';
 
 export const DEFAULT_SORT: FeedSort = { key: 'time', dir: 'desc' };
 
-/** 时间筛选的四个预设按钮。 */
-export type TimePreset = 'today' | 'yesterday' | 'week' | 'all';
-
 /** 往前 / 往后挪 n 个日历日的零点（跨夏令时也由 Date 自己算，不直接加 86400000）。 */
 export function addDays(dayStart: number, n: number): number {
   const d = new Date(dayStart);
@@ -62,14 +67,19 @@ export function presetRange(preset: TimePreset, now: number = Date.now()): TimeR
   switch (preset) {
     case 'today': return { from: today, to: today };
     case 'yesterday': { const y = addDays(today, -1); return { from: y, to: y }; }
-    case 'week': return { from: addDays(today, -6), to: today };
+    case 'last7': return { from: addDays(today, -6), to: today };
     case 'all': return null;
   }
 }
 
+/** 按当前时间把时间筛选解析成起止；null = 全部时间。 */
+export function resolveTime(time: TimeFilter, now: number = Date.now()): TimeRange | null {
+  return typeof time === 'string' ? presetRange(time, now) : time;
+}
+
 /** 默认筛选：今天、全部状态、不搜、不按主题筛。 */
-export function defaultFilters(now: number = Date.now()): FeedFilters {
-  return { time: presetRange('today', now), status: 'all', q: '', folderIds: [] };
+export function defaultFilters(): FeedFilters {
+  return { time: 'today', status: 'all', q: '', folderIds: [] };
 }
 
 export function sameRange(a: TimeRange | null, b: TimeRange | null): boolean {
@@ -77,24 +87,25 @@ export function sameRange(a: TimeRange | null, b: TimeRange | null): boolean {
   return a.from === b.from && a.to === b.to;
 }
 
-/** 当前范围对应哪个预设；自选的日子 / 区间返回 null。 */
-export function matchPreset(range: TimeRange | null, now: number = Date.now()): TimePreset | null {
-  for (const preset of ['today', 'yesterday', 'week', 'all'] as const) {
-    if (sameRange(range, presetRange(preset, now))) return preset;
+/** 当前时间筛选对应哪个预设：预设符号就是它自己；日历点出来的起止恰好等于某个预设也算；其余返回 null。 */
+export function matchPreset(time: TimeFilter, now: number = Date.now()): TimePreset | null {
+  if (typeof time === 'string') return time;
+  for (const preset of ['today', 'yesterday', 'last7'] as const) {
+    if (sameRange(time, presetRange(preset, now))) return preset;
   }
   return null;
 }
 
 /** 工具条上「重置 ×」出不出现：与默认筛选（今天 / 全部 / 无搜索 / 无主题）有任何不同就出现。 */
 export function isDefaultFilters(filters: FeedFilters, now: number = Date.now()): boolean {
-  return sameRange(filters.time, presetRange('today', now))
+  return matchPreset(filters.time, now) === 'today'
     && filters.status === 'all'
     && !filters.q.trim()
     && filters.folderIds.length === 0;
 }
 
 const PRESET_LABEL: Record<TimePreset, string> = {
-  today: '今天', yesterday: '昨天', week: '最近 7 天', all: '全部时间',
+  today: '今天', yesterday: '昨天', last7: '最近 7 天', all: '全部时间',
 };
 
 const monthDay = (ts: number) => {
@@ -103,9 +114,10 @@ const monthDay = (ts: number) => {
 };
 
 /** 时间筛选按钮上的徽标：预设报预设名，单日报「10月3日」，区间报「10月3日 – 10月5日」。 */
-export function timeRangeLabel(range: TimeRange | null, now: number = Date.now()): string {
-  const preset = matchPreset(range, now);
+export function timeRangeLabel(time: TimeFilter, now: number = Date.now()): string {
+  const preset = matchPreset(time, now);
   if (preset) return PRESET_LABEL[preset];
+  const range = resolveTime(time, now);
   if (!range) return PRESET_LABEL.all;
   return range.from === range.to ? monthDay(range.from) : `${monthDay(range.from)} – ${monthDay(range.to)}`;
 }
@@ -134,11 +146,12 @@ const hit = (text: string, needle: string) => !needle || text.toLowerCase().incl
  * 条目按时间 + 状态 + 搜索词（只认标题）筛，ignored 一律拿掉。保持入参顺序。
  * 源名命中的那一层由 buildSourceRows 自己处理（源名命中时它的消息不再按标题筛）。
  */
-export function filterItems(items: FeedItem[], filters: FeedFilters): FeedItem[] {
+export function filterItems(items: FeedItem[], filters: FeedFilters, now: number = Date.now()): FeedItem[] {
   const needle = needleOf(filters.q);
+  const range = resolveTime(filters.time, now);
   return items.filter(item =>
     item.status !== 'ignored'
-    && inTimeRange(itemTime(item), filters.time)
+    && inTimeRange(itemTime(item), range)
     && matchesStatus(item, filters.status)
     && hit(item.title, needle));
 }
@@ -186,6 +199,7 @@ export function buildSourceRows(
   filters: FeedFilters,
   sort: FeedSort = DEFAULT_SORT,
   folders: FeedFolder[] = [],
+  now: number = Date.now(),
 ): SourceRow[] {
   const scoped = feedsInScope(feeds, folders, scope, scope.kind === 'all' ? filters.folderIds : []);
   const byFeed = new Map<string, FeedItem[]>();
@@ -194,13 +208,13 @@ export function buildSourceRows(
     if (list) list.push(item); else byFeed.set(item.feedId, [item]);
   }
   const needle = needleOf(filters.q);
-  const noFilter = filters.time === null && filters.status === 'all';
+  const noFilter = resolveTime(filters.time, now) === null && filters.status === 'all';
 
   const rows: SourceRow[] = [];
   for (const feed of scoped) {
     const own = byFeed.get(feed.id) ?? [];
     const nameHit = hit(feed.title, needle);
-    const matched = sortItemsNewestFirst(filterItems(own, nameHit ? { ...filters, q: '' } : filters));
+    const matched = sortItemsNewestFirst(filterItems(own, nameHit ? { ...filters, q: '' } : filters, now));
     if (!matched.length && !(noFilter && nameHit)) continue;
     rows.push({
       feed,
@@ -235,11 +249,12 @@ export function buildSourceRows(
  */
 export function readingRange(
   feeds: Feed[], items: FeedItem[], scope: FeedScope, filters: FeedFilters, folders: FeedFolder[] = [],
+  now: number = Date.now(),
 ): FeedItem[] {
   if (scope.kind === 'feed') {
     return sortItemsNewestFirst(items.filter(item => item.feedId === scope.feedId && item.status !== 'ignored'));
   }
-  const rows = buildSourceRows(feeds, items, scope, { ...filters, status: 'all' }, DEFAULT_SORT, folders);
+  const rows = buildSourceRows(feeds, items, scope, { ...filters, status: 'all' }, DEFAULT_SORT, folders, now);
   return sortItemsNewestFirst(rows.flatMap(row => row.items));
 }
 
@@ -250,4 +265,24 @@ export function itemDays(items: FeedItem[]): Set<number> {
     if (item.status !== 'ignored') days.add(startOfDay(itemTime(item)));
   }
   return days;
+}
+
+/**
+ * 表格勾选：普通点击切换这一行；按住 Shift 点击时，从上一次点的那行（anchor）到这一行之间按可见顺序整段选上。
+ * anchor 不在当前可见行里（换了筛选、那行没了）就退回普通切换。返回新的选择集合，不改入参。
+ */
+export function toggleRowSelection(
+  order: string[], selected: ReadonlySet<string>, id: string, shift: boolean, anchor: string | null,
+): Set<string> {
+  const next = new Set(selected);
+  const from = anchor === null ? -1 : order.indexOf(anchor);
+  const to = order.indexOf(id);
+  if (shift && from >= 0 && to >= 0) {
+    for (let i = Math.min(from, to); i <= Math.max(from, to); i++) next.add(order[i]);
+  } else if (next.has(id)) {
+    next.delete(id);
+  } else {
+    next.add(id);
+  }
+  return next;
 }
