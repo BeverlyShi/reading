@@ -66,7 +66,7 @@ function CategoryFilterMenu({ categories, selected, onChange }: {
   return (
     <Popover>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<LayoutGrid className="size-3.5" />} label="分类" badges={badges} />
+        <FilterButtonBody icon={<LayoutGrid className="size-3" />} label="分类" badges={badges} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto min-w-[200px] bg-background p-1">
         {categories.map(category => {
@@ -99,7 +99,7 @@ function StatusFilterMenu({ status, onChange }: { status: DiscoverStatus; onChan
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<CircleDot className="size-3.5" />} label="状态" badges={label ? [label] : []} />
+        <FilterButtonBody icon={<CircleDot className="size-3" />} label="状态" badges={label ? [label] : []} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto min-w-[160px] bg-background p-1">
         {STATUS_OPTIONS.map(option => (
@@ -123,7 +123,7 @@ function LangFilterMenu({ lang, onChange }: { lang: DiscoverLang; onChange: (lan
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<Languages className="size-3.5" />} label="语言" badges={label ? [label] : []} />
+        <FilterButtonBody icon={<Languages className="size-3" />} label="语言" badges={label ? [label] : []} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto min-w-[160px] bg-background p-1">
         {LANG_OPTIONS.map(option => (
@@ -146,7 +146,7 @@ function HideFilterMenu({ hide, onChange }: { hide: HideableFeedTag[]; onChange:
   return (
     <Popover>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<EyeOff className="size-3.5" />} label="隐藏" badges={badges} />
+        <FilterButtonBody icon={<EyeOff className="size-3" />} label="隐藏" badges={badges} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto min-w-[160px] bg-background p-1">
         {HIDE_OPTIONS.map(option => {
@@ -212,9 +212,9 @@ export function FeedManagerPane({ onOpenInbox }: {
   };
 
   const empty = (
-    <div className="flex flex-col items-center gap-2.5 border-t border-border/60 px-4 py-14 text-[13px] text-muted-foreground">
+    <div className="flex flex-col items-center gap-2.5 border-t border-border/60 px-4 py-14 text-xs text-muted-foreground">
       <span>没有匹配的源，换个词试试。</span>
-      <Button variant="outline" className="h-8 px-3 text-[13px] text-foreground" onClick={resetFilters}>
+      <Button variant="outline" className="h-7 px-3 text-xs text-foreground" onClick={resetFilters}>
         重置筛选
       </Button>
     </div>
@@ -222,7 +222,7 @@ export function FeedManagerPane({ onOpenInbox }: {
 
   return (
     <>
-      <div data-tauri-drag-region className="flex min-h-9 shrink-0 items-center gap-3">
+      <div data-tauri-drag-region className="flex min-h-8 shrink-0 items-center gap-3">
         <Breadcrumb
           className="flex-1"
           items={[{ label: '订阅', onClick: onOpenInbox }, { label: '发现' }]}

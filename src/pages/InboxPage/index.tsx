@@ -40,7 +40,7 @@ import { markItemsSeen, unsubscribeFeeds } from './feedActions';
 import { useRowSelection } from './useRowSelection';
 
 /** 工具条右侧的 ghost 按钮（「当前全部已看」）：无边框，悬停出浅底 */
-const TOOL_BTN = 'h-8 gap-1.5 rounded-md px-2.5 text-[13px] font-normal';
+const TOOL_BTN = 'h-7 gap-1.5 rounded-md px-2.5 text-xs font-normal';
 
 /** 页头「动态 | 管理订阅」分段切换（灰底胶囊，选中白底） */
 const VIEW_TABS: Array<{ view: FeedView; label: string; icon: typeof Rss }> = [
@@ -61,13 +61,13 @@ function ViewTabs({ value, onChange }: { value: FeedView; onChange: (view: FeedV
             aria-selected={on}
             onClick={() => onChange(view)}
             className={cn(
-              'inline-flex h-7 items-center gap-1.5 rounded-[7px] px-3.5 text-[13px] outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+              'inline-flex h-6 items-center gap-1.5 rounded-[7px] px-3.5 text-xs outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring',
               on
                 ? 'bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,.08),0_0_0_1px_rgba(0,0,0,.03)]'
                 : 'text-muted-foreground hover:text-foreground',
             )}
           >
-            <Icon className="size-3.5" />{label}
+            <Icon className="size-3" />{label}
           </button>
         );
       })}
@@ -188,9 +188,9 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
 
     const now = Date.now();
     const emptyState = (text: string, action: string, onAction: () => void) => (
-      <div className="flex flex-col items-center gap-2.5 border-t border-border/60 px-4 py-14 text-[13px] text-muted-foreground">
+      <div className="flex flex-col items-center gap-2.5 border-t border-border/60 px-4 py-14 text-xs text-muted-foreground">
         <span>{text}</span>
-        <Button variant="outline" className="h-8 px-3 text-[13px] text-foreground" onClick={onAction}>
+        <Button variant="outline" className="h-7 px-3 text-xs text-foreground" onClick={onAction}>
           {action}
         </Button>
       </div>
@@ -203,7 +203,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
       : emptyState('没有符合条件的消息', '重置筛选', resetFilters);
     // 管理订阅：被筛光了给「重置筛选」；没筛也没有（空主题）就只说一句
     const manageEmpty = isDefaultManageFilters(manageFilters) ? (
-      <div className="border-t border-border/60 px-4 py-14 text-center text-[13px] text-muted-foreground">这里还没有订阅源</div>
+      <div className="border-t border-border/60 px-4 py-14 text-center text-xs text-muted-foreground">这里还没有订阅源</div>
     ) : emptyState('没有符合条件的订阅源', '重置筛选', resetManageFilters);
 
     const sourceOrder = rows.map(row => row.feed.id);
@@ -217,7 +217,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
       <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className={cn('mx-auto flex w-full flex-col gap-3.5 px-9 pt-6 pb-10', stream ? 'max-w-[800px]' : 'max-w-[1120px]')}>
-            <div data-tauri-drag-region className="flex min-h-9 flex-wrap items-center gap-2">
+            <div data-tauri-drag-region className="flex min-h-8 flex-wrap items-center gap-2">
               <Breadcrumb
                 className="flex-1"
                 items={[
@@ -228,7 +228,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
               <Button
                 variant="ghost"
                 size="icon"
-                className="size-8 text-muted-foreground"
+                className="size-7 text-muted-foreground"
                 title="刷新"
                 aria-label="刷新"
                 disabled={loading}
@@ -241,7 +241,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
 
             {loading && !feeds.length ? <LoadingTable /> : !feeds.length ? (
               <div className="flex flex-col items-start gap-3 py-6">
-                <p className="text-sm text-muted-foreground">还没有订阅源。</p>
+                <p className="text-[13px] text-muted-foreground">还没有订阅源。</p>
                 <Button variant="outline" size="sm" onClick={onOpenManager}>
                   <Plus className="text-muted-foreground" />发现更多源
                 </Button>
@@ -263,7 +263,7 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onOpenManager, on
                       disabled={!visibleUnseen.length}
                       onClick={() => void markItemsSeen(visibleUnseen)}
                     >
-                      <CheckCheck className="size-3.5" />当前全部已看
+                      <CheckCheck className="size-3" />当前全部已看
                     </Button>
                   )}
                 />

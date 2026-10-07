@@ -24,16 +24,16 @@ export function TopicStatusBand({ status, open, onToggle, onCreate, selection }:
   const label = STATUS_LABEL[status];
   return (
     <div className="sticky top-0 z-10 bg-background pt-2.5 pb-1">
-      <div className={cn('group/band flex h-10 items-center gap-1 rounded-[10px] pr-1.5 pl-1', STATUS_TINT[status])}>
+      <div className={cn('group/band flex h-9 items-center gap-1 rounded-[10px] pr-1.5 pl-1', STATUS_TINT[status])}>
         <button
           type="button"
           aria-expanded={open}
           onClick={onToggle}
-          className="flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <ChevronRight aria-hidden="true" className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-200', open && 'rotate-90')} />
+          <ChevronRight aria-hidden="true" className={cn('size-3 shrink-0 text-muted-foreground transition-transform duration-200', open && 'rotate-90')} />
           <StatusRing status={status} />
-          <span className="text-sm font-semibold">{label}</span>
+          <span className="text-[13px] font-semibold">{label}</span>
         </button>
         {selection && (
           <TopicCheckbox
@@ -42,7 +42,7 @@ export function TopicStatusBand({ status, open, onToggle, onCreate, selection }:
             shown={selection.shown}
             revealClassName="group-hover/band:opacity-100"
             onToggle={selection.onToggle}
-            className="size-7 rounded-md"
+            className="size-6 rounded-md"
           />
         )}
         <button
@@ -50,9 +50,9 @@ export function TopicStatusBand({ status, open, onToggle, onCreate, selection }:
           aria-label={`在「${label}」新建`}
           title={`在「${label}」新建`}
           onClick={onCreate}
-          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity outline-hidden group-hover/band:opacity-100 hover:bg-black/5 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity outline-hidden group-hover/band:opacity-100 hover:bg-black/5 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Plus className="size-3.5" />
+          <Plus className="size-3" />
         </button>
       </div>
     </div>

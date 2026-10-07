@@ -121,9 +121,9 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
                 over && DROP_OVER,
               )}
             >
-              <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+              <ChevronRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
               <StatusRing status={status} />
-              <span className="text-sm font-semibold tracking-[3px] [writing-mode:vertical-rl]">{label}</span>
+              <span className="text-[13px] font-semibold tracking-[3px] [writing-mode:vertical-rl]">{label}</span>
             </button>
           );
         }
@@ -143,16 +143,16 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
               over && DROP_OVER,
             )}
           >
-            <div className="group/band flex h-11 shrink-0 items-center gap-1">
+            <div className="group/band flex h-10 shrink-0 items-center gap-1">
               <button
                 type="button"
                 aria-expanded
                 onClick={() => groups.onToggleGroup(status)}
-                className="flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 text-left outline-hidden hover:bg-black/4 focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 text-left outline-hidden hover:bg-black/4 focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
                 <StatusRing status={status} />
-                <span className="truncate text-sm font-semibold">{label}</span>
+                <span className="truncate text-[13px] font-semibold">{label}</span>
               </button>
               {rels.length > 0 && (
                 <TopicCheckbox
@@ -161,7 +161,7 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
                   shown={handlers.selecting}
                   revealClassName="group-hover/band:opacity-100"
                   onToggle={() => handlers.onSelectMany(rels, checked !== true)}
-                  className="size-7 rounded-md"
+                  className="size-6 rounded-md"
                 />
               )}
               <button
@@ -169,15 +169,15 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
                 aria-label={`在「${label}」新建`}
                 title={`在「${label}」新建`}
                 onClick={() => groups.onCreate(status)}
-                className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity outline-hidden group-hover/band:opacity-100 hover:bg-black/5 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity outline-hidden group-hover/band:opacity-100 hover:bg-black/5 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <Plus className="size-3.5" />
+                <Plus className="size-3" />
               </button>
             </div>
             {/* 左右与上边多留出 8px 给卡片外溢的勾选框（负外边距抵消，卡片位置不变）；有选中时底部让出操作条 */}
             <div className={cn('-mx-2 -mt-1.5 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pt-2.5', handlers.selecting ? 'pb-14' : 'pb-0.5')}>
               {list.length === 0 ? (
-                <div className="flex h-[72px] shrink-0 items-center justify-center rounded-[10px] border-[1.5px] border-dashed border-border text-[13px] text-muted-foreground">
+                <div className="flex h-[72px] shrink-0 items-center justify-center rounded-[10px] border-[1.5px] border-dashed border-border text-xs text-muted-foreground">
                   拖到这里
                 </div>
               ) : list.map(({ page, materials }) => (
@@ -306,7 +306,7 @@ function BoardCard({
         onToggle={event => onSelect(event.shiftKey)}
         className="absolute -top-2 -left-2 z-[3]"
       />
-      <div className="flex items-start gap-1.5 pr-6 text-sm leading-normal font-semibold">
+      <div className="flex items-start gap-1.5 pr-6 text-[13px] leading-normal font-semibold">
         {pinned && (
           <span role="img" aria-label="已固定到侧栏" title="已固定到侧栏" className="mt-[5px] inline-flex shrink-0 text-muted-foreground">
             <Pin className="size-3" />
@@ -321,11 +321,11 @@ function BoardCard({
           onCancel={onCancelRename}
           className="line-clamp-2"
           editClassName="flex-1"
-          inputClassName="h-[26px]"
+          inputClassName="h-6"
         />
       </div>
       {(formats.length > 0 || edited) && (
-        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
           {formats.map(format => <FormatTile key={format} format={format} size="sm" />)}
           <span className="flex-1" />
           {edited && <span>{edited}</span>}
@@ -337,9 +337,9 @@ function BoardCard({
           title="更多"
           data-select-ignore=""
           onClick={event => event.stopPropagation()}
-          className="absolute top-2 right-2 flex size-7 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden group-hover/card:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:opacity-100"
+          className="absolute top-2 right-2 flex size-6 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden group-hover/card:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:opacity-100"
         >
-          <MoreHorizontal className="size-3.5" />
+          <MoreHorizontal className="size-3" />
         </DropdownMenuTrigger>
         <TopicMenuContent
           pinned={pinned}

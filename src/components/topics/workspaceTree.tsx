@@ -9,11 +9,11 @@ import { File, Plus, Users } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 /** .node */
-export const TREE_NODE = 'flex min-h-8 w-full items-center gap-1.5 rounded-md py-1 pr-1 pl-1.5 text-left text-[13px]';
+export const TREE_NODE = 'flex min-h-7 w-full items-center gap-1.5 rounded-md py-1 pr-1 pl-1.5 text-left text-xs';
 export const TREE_NODE_HOVER = 'cursor-pointer hover:bg-black/[0.045]';
 export const TREE_NODE_ACTIVE = 'bg-background shadow-[0_1px_2px_rgba(0,0,0,.07)] hover:bg-background';
-/** 行尾 / 组标题上的小图标按钮（22px；组标题上加 size-6） */
-export const TREE_ACTION = 'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-black/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
+/** 行尾 / 组标题上的小图标按钮（20px；组标题上加 size-6） */
+export const TREE_ACTION = 'flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-black/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
 
 /** .ws-tree .node：前面留一格与带箭头的节点对齐 */
 export function TreeNode({ active, disabled, add, icon, label, title, ariaLabel, tail, onClick, className, treeRel }: {
@@ -64,7 +64,7 @@ export function TreeGroup({ icon, label, badge, action, className, ...rest }: {
   action?: ReactNode;
 } & Omit<HTMLAttributes<HTMLDivElement>, 'children'>) {
   return (
-    <div {...rest} className={cn('mt-1.5 flex h-[34px] items-center gap-1.5 rounded-md px-1.5 text-xs text-foreground/70', className)}>
+    <div {...rest} className={cn('mt-1.5 flex h-[30px] items-center gap-1.5 rounded-md px-1.5 text-[11px] text-foreground/70', className)}>
       {icon}
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {badge !== undefined && <TreeBadge count={badge} />}
@@ -76,7 +76,7 @@ export function TreeGroup({ icon, label, badge, action, className, ...rest }: {
 /** .badge */
 export function TreeBadge({ count, className }: { count: number; className?: string }) {
   return (
-    <span className={cn('inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md bg-muted px-1.5 text-xs font-normal text-muted-foreground tabular-nums', className)}>
+    <span className={cn('inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md bg-muted px-1.5 text-[11px] font-normal text-muted-foreground tabular-nums', className)}>
       {count}
     </span>
   );
@@ -86,8 +86,9 @@ export function TreeBadge({ count, className }: { count: number; className?: str
 export function ShareCount({ count, title }: { count: number; title?: string }) {
   if (count <= 1) return null;
   return (
-    <span title={title ?? `${count} 个主题在用这页`} className="inline-flex shrink-0 items-center gap-[3px] pr-0.5 text-xs text-muted-foreground tabular-nums">
-      <Users aria-hidden="true" className="size-3" />{count}
+    // design-token-exception: 角标，main 原 10px
+    <span title={title ?? `${count} 个主题在用这页`} className="inline-flex shrink-0 items-center gap-[3px] pr-0.5 text-[10px] text-muted-foreground tabular-nums">
+      <Users aria-hidden="true" className="size-2.5" />{count}
     </span>
   );
 }
@@ -104,7 +105,7 @@ export function PendingSummaryNode({ iconClassName, onClick }: { iconClassName: 
       title="写一篇内容总结，名字默认用资料标题"
       className="group/pend text-muted-foreground hover:text-foreground/75"
       tail={(
-        <span className="inline-flex shrink-0 items-center gap-[3px] pr-1 text-xs text-muted-foreground group-hover/pend:text-primary">
+        <span className="inline-flex shrink-0 items-center gap-[3px] pr-1 text-[11px] text-muted-foreground group-hover/pend:text-primary">
           <Plus aria-hidden="true" className="size-3" />写一篇
         </span>
       )}

@@ -34,11 +34,11 @@ import { FeedAvatar } from './FeedAvatar';
 import type { FeedFolder } from '@/services/feed/types';
 
 /** 虚线筛选按钮（.fbtn） */
-export const FILTER_BTN = 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-dashed border-border bg-background px-2.5 text-[13px] outline-hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted';
+export const FILTER_BTN = 'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-dashed border-border bg-background px-2.5 text-xs outline-hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted';
 /** 按钮里竖线后面的灰底徽标（.bdg） */
-export const BADGE = 'rounded-sm bg-muted px-1.5 py-0.5 text-xs font-normal text-foreground';
+export const BADGE = 'rounded-sm bg-muted px-1.5 py-0.5 text-[11px] font-normal text-foreground';
 /** 弹层里的一行选项（.opt） */
-export const OPTION = 'flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-[13px] whitespace-nowrap hover:bg-muted';
+export const OPTION = 'flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-xs whitespace-nowrap hover:bg-muted';
 
 const PRESETS: Array<{ preset: TimePreset; label: string }> = [
   { preset: 'today', label: '今天' },
@@ -125,7 +125,7 @@ function TimeFilter({ time, itemDays, onChange }: {
   return (
     <Popover open={open} onOpenChange={next => { setOpen(next); setPending(null); }}>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<CalendarDays className="size-3.5" />} label="时间" badges={[timeRangeLabel(time, now)]} />
+        <FilterButtonBody icon={<CalendarDays className="size-3" />} label="时间" badges={[timeRangeLabel(time, now)]} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto bg-background p-1">
         <Calendar
@@ -145,7 +145,7 @@ function TimeFilter({ time, itemDays, onChange }: {
           }}
           components={{ DayButton: DotDayButton }}
           className="[--cell-size:--spacing(8)]"
-          classNames={{ weekday: 'flex-1 text-xs font-normal text-muted-foreground select-none' }}
+          classNames={{ weekday: 'flex-1 text-[11px] font-normal text-muted-foreground select-none' }}
         />
         <div className="-mx-1 -mb-1 flex flex-wrap gap-1.5 border-t border-border p-2">
           {PRESETS.map(option => (
@@ -155,7 +155,7 @@ function TimeFilter({ time, itemDays, onChange }: {
               aria-pressed={preset === option.preset}
               onClick={() => { setPending(null); onChange(option.preset); setOpen(false); }}
               className={cn(
-                'h-7 rounded-md border px-2.5 text-xs transition-colors',
+                'h-6 rounded-md border px-2.5 text-xs transition-colors',
                 preset === option.preset
                   ? 'border-primary bg-primary/6 text-primary'
                   : 'border-border bg-background hover:bg-muted',
@@ -176,7 +176,7 @@ function StatusFilterMenu({ status, onChange }: { status: StatusFilter; onChange
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<CircleDot className="size-3.5" />} label="状态" badges={status === 'all' ? [] : [label]} />
+        <FilterButtonBody icon={<CircleDot className="size-3" />} label="状态" badges={status === 'all' ? [] : [label]} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto min-w-[160px] bg-background p-1">
         {STATUS_OPTIONS.map(option => (
@@ -203,7 +203,7 @@ function TopicFilterMenu({ options, selected, onChange }: {
   return (
     <Popover>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<Folder className="size-3.5" />} label="主题" badges={badges} />
+        <FilterButtonBody icon={<Folder className="size-3" />} label="主题" badges={badges} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto min-w-[200px] bg-background p-1">
         {options.map(option => {
@@ -240,12 +240,12 @@ function FeedSourceFilterMenu({ groups, grouped, selected, onChange }: {
   return (
     <Popover>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<Rss className="size-3.5" />} label="订阅源" badges={feedFilterBadges(selected, feeds)} />
+        <FilterButtonBody icon={<Rss className="size-3" />} label="订阅源" badges={feedFilterBadges(selected, feeds)} />
       </PopoverTrigger>
       <PopoverContent align="start" className="max-h-[360px] w-60 overflow-y-auto bg-background p-1">
         {groups.map(group => (
           <div key={group.folderId ?? 'unfiled'} role="group" aria-label={grouped ? group.name : undefined}>
-            {grouped && <div className="px-2 pt-1.5 pb-1 text-xs text-muted-foreground">{group.name}</div>}
+            {grouped && <div className="px-2 pt-1.5 pb-1 text-[11px] text-muted-foreground">{group.name}</div>}
             {group.feeds.map(feed => {
               const on = selected.includes(feed.id);
               return (
@@ -254,7 +254,8 @@ function FeedSourceFilterMenu({ groups, grouped, selected, onChange }: {
                     checked={on}
                     onCheckedChange={() => onChange(on ? selected.filter(id => id !== feed.id) : [...selected, feed.id])}
                   />
-                  <FeedAvatar feed={feed} className="size-[18px] rounded-sm text-xs" />
+                  {/* design-token-exception: 头像首字母，main 原 9px，只缩不放 */}
+                  <FeedAvatar feed={feed} className="size-[18px] rounded-sm text-[9px]" />
                   <span className="min-w-0 flex-1 truncate">{feed.title}</span>
                 </label>
               );
@@ -279,14 +280,14 @@ export function FilterSearchBox({ value, placeholder, onChange }: {
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="flex h-8 w-60 max-w-full items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-muted-foreground shadow-xs focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/15">
-      <Search aria-hidden="true" className="size-3.5 shrink-0" />
+    <label className="flex h-7 w-60 max-w-full items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-muted-foreground shadow-xs focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/15">
+      <Search aria-hidden="true" className="size-3 shrink-0" />
       <input
         value={value}
         onChange={event => onChange(event.target.value)}
         placeholder={placeholder}
         aria-label="搜索"
-        className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
+        className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
       />
     </label>
   );
@@ -295,8 +296,8 @@ export function FilterSearchBox({ value, placeholder, onChange }: {
 /** 「重置 ×」：与默认筛选不同时才由调用方放出来 */
 export function ResetFiltersButton({ onClick }: { onClick: () => void }) {
   return (
-    <Button variant="ghost" onClick={onClick} className="h-8 gap-1.5 px-2.5 text-[13px]">
-      重置<X className="size-3.5" />
+    <Button variant="ghost" onClick={onClick} className="h-7 gap-1.5 px-2.5 text-xs">
+      重置<X className="size-3" />
     </Button>
   );
 }
@@ -341,7 +342,7 @@ function HealthFilterMenu({ health, onChange }: { health: FeedHealth | null; onC
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger className={FILTER_BTN}>
-        <FilterButtonBody icon={<CircleDot className="size-3.5" />} label="状态" badges={label ? [label] : []} />
+        <FilterButtonBody icon={<CircleDot className="size-3" />} label="状态" badges={label ? [label] : []} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto min-w-[160px] bg-background p-1">
         {HEALTH_OPTIONS.map(option => (
@@ -392,8 +393,8 @@ export function ManageFilterBar({ filters, showTopics, folders, hasUnfiled, onCh
 /** 工具条右侧的「添加订阅源」 */
 export function AddSourceButton({ onClick }: { onClick: () => void }) {
   return (
-    <Button variant="outline" onClick={onClick} className="h-8 gap-1.5 px-3 text-[13px]">
-      <Plus className="size-3.5" />添加订阅源
+    <Button variant="outline" onClick={onClick} className="h-7 gap-1.5 px-3 text-xs">
+      <Plus className="size-3" />添加订阅源
     </Button>
   );
 }

@@ -48,21 +48,22 @@ function KeyField({
   return (
     <div className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-2">
-        <label className="text-xs text-foreground" htmlFor={id}>
+        <label className="text-[11px] text-foreground" htmlFor={id}>
           {label}
-          <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+          {/* design-token-exception: main 原 10px，只缩不放 */}
+          <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
             {required ? '必填' : '可选'}
           </span>
         </label>
         <button
           type="button"
           onClick={() => { void openUrl(applyUrl); }}
-          className="text-xs text-brand hover:underline shrink-0"
+          className="text-[11px] text-brand hover:underline shrink-0"
         >
           去获取
         </button>
       </div>
-      <p className="text-xs text-muted-foreground">{desc}</p>
+      <p className="text-[11px] text-muted-foreground">{desc}</p>
       <Input
         id={id}
         type="password"
@@ -100,7 +101,7 @@ function AboutSection() {
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-foreground">当前版本 {version ?? '—'}</span>
+        <span className="text-[11px] text-foreground">当前版本 {version ?? '—'}</span>
         <Button
           variant="outline"
           size="sm"
@@ -111,7 +112,7 @@ function AboutSection() {
         </Button>
       </div>
       {checkState !== 'idle' && (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-[11px] text-muted-foreground">
           {checkState === 'checking' && '检查中'}
           {checkState === 'latest' && '已是最新版本'}
           {checkState === 'error' && '检查失败，稍后再试'}

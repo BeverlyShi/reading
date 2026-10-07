@@ -29,10 +29,10 @@ export function ConfirmDeleteDialog({
       <DialogContent showCloseButton={false} className="gap-0 rounded-2xl p-6 sm:max-w-[400px]">
         <DialogHeader className="items-center gap-3 text-center">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
-              <Trash2 className="h-[18px] w-[18px]" />
+            <span className="flex size-8 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
+              <Trash2 className="size-4" />
             </span>
-            <DialogTitle className="text-base font-semibold">{title}</DialogTitle>
+            <DialogTitle className="text-sm font-semibold">{title}</DialogTitle>
           </div>
           <DialogDescription className="text-center leading-relaxed">{description}</DialogDescription>
         </DialogHeader>

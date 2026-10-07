@@ -182,9 +182,9 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
         <button
           onClick={onBack}
           title="返回"
-          className="w-7 h-7 shrink-0 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+          className="size-6 shrink-0 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
         >
-          <ChevronLeft className="size-4" />
+          <ChevronLeft className="size-3" />
         </button>
         <input
           ref={titleInput}
@@ -197,12 +197,12 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
             if (e.key === 'Escape') { setTitle(outputTitle(rel)); titleInput.current?.blur(); }
           }}
           title="主题页标题就是文件名，改了会重命名磁盘文件"
-          className="flex-1 min-w-0 h-7 px-1.5 rounded-md bg-transparent text-sm font-semibold outline-none hover:bg-muted focus:bg-muted transition-colors"
+          className="flex-1 min-w-0 h-6 px-1.5 rounded-md bg-transparent text-[13px] font-semibold outline-none hover:bg-muted focus:bg-muted transition-colors"
         />
         <span
           title="自动保存：停笔即落盘，稍后记入 git"
           className={cn(
-            'shrink-0 text-xs tabular-nums transition-colors',
+            'shrink-0 text-[11px] tabular-nums transition-colors',
             saveState === 'error' ? 'text-danger' : 'text-muted-foreground/70',
           )}
         >
@@ -212,9 +212,9 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
 
       <div className="flex-1 min-h-0 overflow-hidden">
         {loading ? (
-          <div className="h-full flex items-center justify-center text-sm text-muted-foreground">读取中…</div>
+          <div className="h-full flex items-center justify-center text-[13px] text-muted-foreground">读取中…</div>
         ) : error ? (
-          <div className="h-full flex items-center justify-center text-sm text-muted-foreground">{error}</div>
+          <div className="h-full flex items-center justify-center text-[13px] text-muted-foreground">{error}</div>
         ) : page ? (
           // 标题与保存状态都在上面那条顶栏里，外壳的页头整块不要（header 给 null）
           <WikiPageShell

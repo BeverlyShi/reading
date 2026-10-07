@@ -53,7 +53,7 @@ export function TopicsTable({ entries, searching, sort, onSort, pinned, handlers
     <TopicRow key={page.rel} page={page} pinned={pinned.has(page.rel)} handlers={handlers} order={order} />
   );
   const muted = (text: string) => (
-    <div role="row" className="flex h-12 items-center border-b border-border/60 px-4 text-[13px] text-muted-foreground">
+    <div role="row" className="flex h-12 items-center border-b border-border/60 px-4 text-xs text-muted-foreground">
       <span role="cell">{text}</span>
     </div>
   );
@@ -61,7 +61,7 @@ export function TopicsTable({ entries, searching, sort, onSort, pinned, handlers
   let body: ReactNode;
   if (filtered && visible.length === 0) {
     body = (
-      <div role="row" className="flex h-24 items-center justify-center gap-2.5 text-[13px] text-muted-foreground">
+      <div role="row" className="flex h-24 items-center justify-center gap-2.5 text-xs text-muted-foreground">
         <span role="cell">没有符合筛选的主题</span>
         <button type="button" onClick={clearFilter} className="text-primary hover:underline">全部显示</button>
       </div>
@@ -74,7 +74,7 @@ export function TopicsTable({ entries, searching, sort, onSort, pinned, handlers
 
   return (
     <div role="table" aria-label="主题列表" className="mt-1 rounded-xl border border-border bg-background">
-      <div role="row" className={cn(COLS, 'group/head sticky top-0 z-10 rounded-t-xl border-b border-border bg-muted text-xs text-muted-foreground')}>
+      <div role="row" className={cn(COLS, 'group/head sticky top-0 z-10 rounded-t-xl border-b border-border bg-muted text-[11px] text-muted-foreground')}>
         <div role="columnheader" className="flex items-center justify-center">
           {order.length > 0 && (
             <TopicCheckbox
@@ -142,7 +142,7 @@ function TopicRow({ page, pinned, handlers, order }: {
   const editingAtPress = useRef(false);
   const select = (range: boolean) => handlers.onSelect(page, { range }, order);
   const capture = selectionCapture({ selecting: handlers.selecting, editing, onSelect: select });
-  const statusLook = 'inline-flex h-[30px] items-center gap-2 rounded-lg px-2.5 text-[13px] outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted';
+  const statusLook = 'inline-flex h-[26px] items-center gap-2 rounded-lg px-2.5 text-xs outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted';
   return (
     <div
       role="row"
@@ -174,7 +174,7 @@ function TopicRow({ page, pinned, handlers, order }: {
           className="size-full"
         />
       </div>
-      <div role="cell" className="flex h-12 min-w-0 items-center gap-2 pr-4 pl-1 text-[13px]">
+      <div role="cell" className="flex h-12 min-w-0 items-center gap-2 pr-4 pl-1 text-xs">
         {pinned && (
           <span role="img" aria-label="已固定到侧栏" title="已固定到侧栏" className="inline-flex shrink-0 text-muted-foreground">
             <Pin className="size-3" />
@@ -189,7 +189,7 @@ function TopicRow({ page, pinned, handlers, order }: {
           onCancel={handlers.onCancelRename}
           className="truncate py-0.5 leading-6"
           editClassName="flex-1"
-          inputClassName="h-8"
+          inputClassName="h-7"
         />
         {!editing && (
           <span data-select-ignore="" className="contents">
@@ -220,7 +220,7 @@ function TopicRow({ page, pinned, handlers, order }: {
           </DropdownMenu>
         )}
       </div>
-      <div role="cell" className="truncate pr-11 pl-4 text-[13px] text-muted-foreground">
+      <div role="cell" className="truncate pr-11 pl-4 text-xs text-muted-foreground">
         {formatRelativeEdited(page.mtimeMs) ?? '—'}
       </div>
       <DropdownMenu>
@@ -229,9 +229,9 @@ function TopicRow({ page, pinned, handlers, order }: {
           title="更多"
           data-select-ignore=""
           onClick={event => event.stopPropagation()}
-          className="absolute top-1/2 right-2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden group-hover/row:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:opacity-100"
+          className="absolute top-1/2 right-2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden group-hover/row:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:opacity-100"
         >
-          <MoreHorizontal className="size-3.5" />
+          <MoreHorizontal className="size-3" />
         </DropdownMenuTrigger>
         <TopicMenuContent
           pinned={pinned}
