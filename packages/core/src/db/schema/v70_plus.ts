@@ -875,4 +875,39 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       ALTER TABLE feeds ADD COLUMN folder_id TEXT;
     `,
   },
+  {
+    // v106: 精选目录 v1 里两个订阅地址已失效，v2 目录换了新地址，但老用户 feeds 表里存的还是
+    //  旧地址，只能靠迁移改过去：Paul Graham 的 aaronsw.com 域名已停放；阮一峰的 atom.xml 被
+    //  Cloudflare 人机验证拦。新地址与 src/data/feedDirectory.json 逐字一致——目录「已订阅」
+    //  按 url 精确匹配，差一个字符就显示成没订阅。
+    //
+    //  换地址时一并重置抓取状态：
+    //  - etag / last_modified 属于旧地址，带着去对新地址发条件请求会出错，必须清掉；
+    //  - last_fetched_at 置 NULL 是故意的：services/feed/fetchFeed.ts 以 lastFetchedAt == null
+    //    判定首次拉取，首次拉取走 limitFirstFetch 并以 seen 入库，新源带回的历史文章不会冲进
+    //    收件箱当「新到」；
+    //  - last_error / fail_count 是旧地址攒下的失败记录，一并归零。
+    //
+    //  NOT EXISTS：用户若已同时订阅了新地址，feeds.url 是 UNIQUE，直接改会撞约束；这种情况
+    //  保留旧行不动，不替用户删数据。旧地址下已有的条目原样保留——guid 不同，新地址拉回的条目
+    //  可能与旧条目重复显示在该源下，接受。
+    //
+    //  纯 DML，重放（多分支共用开发库把 schema_version 拨回）无害：旧地址已不存在就什么都不改。
+    version: 106,
+    sql: `
+      UPDATE feeds
+         SET url = 'https://raw.githubusercontent.com/Olshansk/pgessays-rss/main/feed.xml',
+             etag = NULL, last_modified = NULL, last_fetched_at = NULL,
+             last_error = NULL, fail_count = 0
+       WHERE url = 'http://www.aaronsw.com/2002/feeds/pgessays.rss'
+         AND NOT EXISTS (SELECT 1 FROM feeds WHERE url = 'https://raw.githubusercontent.com/Olshansk/pgessays-rss/main/feed.xml');
+
+      UPDATE feeds
+         SET url = 'https://feeds.feedburner.com/ruanyifeng',
+             etag = NULL, last_modified = NULL, last_fetched_at = NULL,
+             last_error = NULL, fail_count = 0
+       WHERE url = 'https://www.ruanyifeng.com/blog/atom.xml'
+         AND NOT EXISTS (SELECT 1 FROM feeds WHERE url = 'https://feeds.feedburner.com/ruanyifeng');
+    `,
+  },
 ];
