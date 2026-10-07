@@ -5,10 +5,20 @@
  * 标题行左边是面包屑「工作台 › 主题」（不另起大标题，只留 sr-only 的 h1），右边搜索 /「显示」/「地图」/ 新建主题。
  * 状态分组（.design/topic-status-groups）：「显示」面板选布局（文件夹 / 列表 / 看板）、分组（按状态 / 不分组）、排序（最近编辑 / 名称），
  * 偏好连同各组收起落 localStorage（services/topics/topicsDisplayPrefs）。按状态分组时 研究中 → 待研究 → 阶段完成（默认收起），
- * 文件夹布局每组一条吸顶分组条（TopicStatusBand），列表布局是表格（TopicsTable：表头排序、状态筛选只在列表、行内改状态），
+ * 文件夹布局每组一条吸顶分组条（TopicStatusBand），列表布局是平铺不分组的表格（TopicsTable：表头排序、状态筛选只在列表、行内改状态），
  * 看板（TopicsBoard）固定按状态分列 待研究 → 研究中 → 阶段完成、占满剩余高度列内各自滚动，拖卡片跨列改状态；
  * 三种布局改状态都走 handleSetStatus（带撤销）。全程不报数。「地图」是独立开关，进整库地图，再点回到原布局。
+ * 改名是原地的（InlineTopicTitle）：三种布局点标题文字、或「⋯」菜单里的「重命名」，标题就地变输入框，回车保存；
+ * 同时只改一个（editingRel），搜索、切布局、进地图都会收掉。改名成功不弹 toast，卡片一闪就够。
  * 旧分组横幅在各布局的内容最上方。
+ *
+ * 多选（主题首页批 2）：三种布局都能勾选（勾选框悬停出现、有选中时常驻；Cmd/Ctrl+点击切换、Shift+点击按当前布局渲染顺序选区间，
+ * 已有选中时普通点击就是切换）。选中状态在这里：selected（rel，按插入顺序）+ anchor（上次点的那项，区间起点）。
+ * 搜索、进地图、换知识库、按 Esc 都清空；批量操作做完也清空，操作条随之消失（改状态、看板多选拖拽放下、删除成功；
+ * 删除弹窗点取消保留）；切布局保留；索引刷新后剔掉已不存在的。
+ * 有选中时底部浮出操作条（TopicsSelectionBar）：取消选择 / 改状态（handleSetStatusMany，撤销写回全部原文）/
+ * 删除（同一个删除确认弹窗，多个主题时汇总计数：资料按整批删完后算，文档只计各自独占的；confirmDelete 逐个删、
+ * 撤销恢复全部文件与固定位置）。看板拖一张已选中的卡片 = 拖全部选中项。除删除弹窗与删除 toast 外不报选了几个。
  *
  * 资料托盘与审查提示条已搬走：资料走侧栏「资料」，审查提示条在工作台首页（WorkbenchHomePage）。
  * 所有写盘都记人工编辑（markUserEdit），免得索引对账把自己的改动当成 AI 写的。
@@ -28,7 +38,7 @@ import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wik
 import { createTopicFile, isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
 import { renameTopic } from '@/services/topics/renameTopic';
 import {
-  exclusiveTopicBookIds, exclusiveTopicOutputs, topicMaterialBookIds,
+  exclusiveBookIdsForTopics, exclusiveTopicOutputs, topicMaterialBookIds,
   unclassifiedBooks,
 } from '@/services/topics/topicStats';
 import {
@@ -45,11 +55,12 @@ import { TopicsFolders } from '@/components/topics/TopicsFolders';
 import { TopicsTable } from '@/components/topics/TopicsTable';
 import { TopicsBoard } from '@/components/topics/TopicsBoard';
 import { TopicsDisplayMenu, TopicsMapToggle } from '@/components/topics/TopicsDisplayMenu';
+import { TopicsSelectionBar } from '@/components/topics/TopicsSelectionBar';
 import { useTopicsDisplay } from '@/components/topics/useTopicsDisplay';
 import type { TopicEntry, TopicGroupControls, TopicItemHandlers } from '@/components/topics/topicsLayout';
 import { compareTopics } from '@/services/topics/topicsDisplayPrefs';
 import { LegacyGroupsBanner } from '@/components/topics/LegacyGroupsBanner';
-import { DeleteTopicDialog, MigrateGroupsDialog, NewTopicDialog, RenameTopicDialog } from '@/components/topics/TopicDialogs';
+import { DeleteTopicDialog, MigrateGroupsDialog, NewTopicDialog } from '@/components/topics/TopicDialogs';
 import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
 
 type MaterialsFilter = 'unclassified' | 'all';
@@ -83,12 +94,14 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
   const display = useTopicsDisplay();
   const { prefs, update: updateDisplay, expand: expandGroup } = display;
   const [creating, setCreating] = useState<QuestionStatus | null>(null);
-  const [renaming, setRenaming] = useState<WikiPage | null>(null);
-  const [deleting, setDeleting] = useState<WikiPage | null>(null);
+  const [editingRel, setEditingRel] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<WikiPage[]>([]);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [migrateOpen, setMigrateOpen] = useState(false);
   const [groups, setGroups] = useState<LegacyGroup[]>([]);
   const [markTick, setMarkTick] = useState(0);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [anchor, setAnchor] = useState<string | null>(null);
 
   // 未归类（旧分组迁移的 toast 报数用）要等索引对上当前根、书库加载过一次才算，免得先报一个错的数
   const indexReady = !root || indexedRoot === root;
@@ -106,6 +119,45 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
   [index, books, booksById]);
 
   const pinned = useMemo(() => new Set(selectPinnedRels(pins, root, index)), [pins, root, index]);
+
+  // ── 多选 ──
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+  const selecting = selected.length > 0;
+  const clearSelection = useCallback(() => {
+    setSelected(prev => (prev.length ? [] : prev));
+    setAnchor(null);
+  }, []);
+
+  const selectTopic = useCallback((page: WikiPage, { range }: { range: boolean }, order: string[]) => {
+    const rel = page.rel;
+    const from = anchor ? order.indexOf(anchor) : -1;
+    const to = order.indexOf(rel);
+    if (range && from !== -1 && to !== -1) {
+      const span = order.slice(Math.min(from, to), Math.max(from, to) + 1);
+      setSelected(prev => [...prev, ...span.filter(r => !prev.includes(r))]);
+    } else if (range) {
+      setSelected(prev => (prev.includes(rel) ? prev : [...prev, rel]));
+    } else {
+      setSelected(prev => (prev.includes(rel) ? prev.filter(r => r !== rel) : [...prev, rel]));
+    }
+    setAnchor(rel);
+  }, [anchor]);
+
+  const selectMany = useCallback((rels: string[], on: boolean) => {
+    setSelected(prev => (on ? [...prev, ...rels.filter(r => !prev.includes(r))] : prev.filter(r => !rels.includes(r))));
+  }, []);
+
+  // 换知识库清空；索引刷新后剔掉已不存在的主题
+  useEffect(() => { clearSelection(); }, [root, clearSelection]);
+  useEffect(() => {
+    const alive = new Set(index.byType.question.map(page => page.rel));
+    setSelected(prev => (prev.every(rel => alive.has(rel)) ? prev : prev.filter(rel => alive.has(rel))));
+  }, [index]);
+
+  const selectedPages = useMemo(() => {
+    const byRel = new Map(index.byType.question.map(page => [page.rel, page]));
+    return selected.map(rel => byRel.get(rel)).filter((page): page is WikiPage => !!page);
+  }, [selected, index]);
 
   // ── 旧分组横幅 ──
   useEffect(() => {
@@ -170,62 +222,121 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
   }, [root, refreshAll, flashCard, expandGroup]);
 
   // ── 改状态：只动页头 status 那一行，撤销 = 把改之前的原文写回去 ──
-  const writeBack = useCallback(async (rel: string, text: string) => {
+  // 批量：跳过已是该状态的，逐个读原文 → 写回，最后刷一次索引；部分失败时成功的保留、另报错。撤销 = 把所有原文写回
+  const handleSetStatusMany = useCallback(async (pages: WikiPage[], status: QuestionStatus) => {
     if (!root) return;
-    await writeFile(root, rel, text);
-    await markUserEdit(root, rel, text).catch(() => { /* 归属记不上不影响写入 */ });
-    await refreshIndex();
-  }, [root, refreshIndex]);
-
-  const handleSetStatus = useCallback(async (page: WikiPage, status: QuestionStatus) => {
-    if (!root) return;
-    try {
-      const text = await readFile(root, page.rel);
-      await writeBack(page.rel, setQuestionStatus(text, status));
+    const todo = pages.filter(page => (page.status ?? '未解答') !== status);
+    if (!todo.length) return;
+    const done: Array<{ rel: string; text: string }> = [];
+    let failure: unknown = null;
+    for (const page of todo) {
+      try {
+        const text = await readFile(root, page.rel);
+        const next = setQuestionStatus(text, status);
+        await writeFile(root, page.rel, next);
+        await markUserEdit(root, page.rel, next).catch(() => { /* 归属记不上不影响写入 */ });
+        done.push({ rel: page.rel, text });
+      } catch (e) {
+        failure ??= e;
+      }
+    }
+    if (done.length) {
+      await refreshIndex().catch(() => {});
       expandGroup(status);
-      toast(`「${truncateTitle(page.title, 14)}」改为${STATUS_LABEL[status]}`, {
+      const restore = done;
+      const message = todo.length === 1
+        ? `「${truncateTitle(todo[0].title, 14)}」改为${STATUS_LABEL[status]}`
+        : `已把所选主题改为${STATUS_LABEL[status]}`;
+      toast(message, {
         action: {
           label: '撤销',
-          onClick: () => { void writeBack(page.rel, text).catch(e => toast.error(e instanceof Error ? e.message : '撤销失败')); },
+          onClick: () => {
+            void (async () => {
+              try {
+                for (const { rel, text } of restore) {
+                  await writeFile(root, rel, text);
+                  await markUserEdit(root, rel, text).catch(() => { /* 归属记不上不影响写入 */ });
+                }
+                await refreshIndex();
+              } catch (e) {
+                toast.error(e instanceof Error ? e.message : '撤销失败');
+              }
+            })();
+          },
         },
       });
-      flashCard(page.rel);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : '改状态失败，请重试');
+      if (todo.length === 1) flashCard(todo[0].rel);
     }
-  }, [root, writeBack, flashCard, expandGroup]);
+    if (failure) {
+      const fallback = done.length ? '部分主题没改成，请重试' : '改状态失败，请重试';
+      toast.error(failure instanceof Error && !done.length ? failure.message : fallback);
+    }
+  }, [root, refreshIndex, flashCard, expandGroup]);
 
-  // ── 删除：主题文件 + 只链到它的文档。删之前把原文读下来，读全了才给撤销 ──
+  const handleSetStatus = useCallback(
+    (page: WikiPage, status: QuestionStatus) => handleSetStatusMany([page], status),
+    [handleSetStatusMany],
+  );
+
+  // ── 删除：主题文件 + 只链到它的文档（可一次删多个）。删之前把原文读下来，读全了才给撤销 ──
   const deleteTarget = useMemo(() => {
-    if (!deleting) return null;
+    if (!deleting.length) return null;
+    // 资料按整批删完后算（只被这批主题共同引用的也会回到未归类）；文档却只计、只删各主题各自独占的——
+    // 被这批主题共同引用的文档不删也不计，是有意的产品决定：删多了比留着更难挽回
+    const outputs = new Set<string>();
+    const materials = new Set<string>();
+    for (const page of deleting) {
+      for (const output of exclusiveTopicOutputs(index, page.rel)) outputs.add(output.rel);
+      for (const id of topicMaterialBookIds(page, books)) materials.add(id);
+    }
     return {
-      title: deleting.title,
-      outputs: exclusiveTopicOutputs(index, deleting.rel).length,
-      materials: topicMaterialBookIds(deleting, books).length,
-      exclusive: exclusiveTopicBookIds(deleting, index, books).length,
+      titles: deleting.map(page => page.title),
+      outputs: outputs.size,
+      materials: materials.size,
+      exclusive: exclusiveBookIdsForTopics(deleting, index, books).length,
     };
   }, [deleting, index, books]);
 
   const confirmDelete = useCallback(async () => {
-    if (!root || !deleting || deleteBusy) return;
-    const page = deleting;
-    const rels = [page.rel, ...exclusiveTopicOutputs(index, page.rel).map(output => output.rel)];
+    if (!root || !deleting.length || deleteBusy) return;
+    const pages = deleting;
+    // 每个主题连同它独占的文档一组，整体按 rel 去重
+    const seen = new Set<string>();
+    const plan = pages.map(page => ({
+      page,
+      rels: [page.rel, ...exclusiveTopicOutputs(index, page.rel).map(output => output.rel)].filter(rel => {
+        if (seen.has(rel)) return false;
+        seen.add(rel);
+        return true;
+      }),
+    }));
     setDeleteBusy(true);
     let backups: Array<{ rel: string; text: string }> | null = [];
     try {
-      for (const rel of rels) backups.push({ rel, text: await readFile(root, rel) });
+      for (const { rels } of plan) for (const rel of rels) backups.push({ rel, text: await readFile(root, rel) });
     } catch {
       backups = null;
     }
     const pinsBefore = useTopicPinsStore.getState().pins[root] ?? [];
-    const pinAt = pinsBefore.indexOf(page.rel);
+    const pinSpots = pages
+      .map(page => ({ rel: page.rel, at: pinsBefore.indexOf(page.rel) }))
+      .filter(spot => spot.at !== -1)
+      .sort((a, b) => a.at - b.at);
+    const removed = new Set<string>();
     try {
-      for (const rel of rels) await deleteFile(root, rel);
-      useTopicPinsStore.getState().removeRel(root, page.rel);
+      for (const { page, rels } of plan) {
+        for (const rel of rels) await deleteFile(root, rel);
+        useTopicPinsStore.getState().removeRel(root, page.rel);
+        removed.add(page.rel);
+      }
       await refreshAll();
-      setDeleting(null);
+      setDeleting([]);
+      clearSelection();
       const restore = backups;
-      toast(`已删除主题「${truncateTitle(page.title, 14)}」，资料都还在`, restore ? {
+      const message = pages.length === 1
+        ? `已删除主题「${truncateTitle(pages[0].title, 14)}」，资料都还在`
+        : `已删除 ${pages.length} 个主题，资料都还在`;
+      toast(message, restore ? {
         action: {
           label: '撤销',
           onClick: () => {
@@ -235,10 +346,10 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
                   await createFile(root, rel, text);
                   await markUserEdit(root, rel, text).catch(() => { /* 归属记不上不影响恢复 */ });
                 }
-                if (pinAt !== -1) {
-                  const store = useTopicPinsStore.getState();
-                  store.pin(root, page.rel);
-                  store.move(root, page.rel, pinAt);
+                const store = useTopicPinsStore.getState();
+                for (const { rel, at } of pinSpots) {
+                  store.pin(root, rel);
+                  store.move(root, rel, at);
                 }
                 await refreshAll();
               } catch (e) {
@@ -251,29 +362,41 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '删除主题失败，请重试');
       await refreshAll().catch(() => {});
+      // 已删掉的不再留在弹窗与选择里，重试只针对剩下的
+      if (removed.size) {
+        setDeleting(prev => prev.filter(page => !removed.has(page.rel)));
+        setSelected(prev => prev.filter(rel => !removed.has(rel)));
+      }
     } finally {
       setDeleteBusy(false);
     }
-  }, [root, deleting, deleteBusy, index, refreshAll]);
+  }, [root, deleting, deleteBusy, index, refreshAll, clearSelection]);
 
-  // ── 重命名 ──
-  const handleRename = useCallback(async (title: string): Promise<string | null> => {
-    if (!root || !renaming) return null;
-    if (title === renaming.title) { setRenaming(null); return null; }
+  // ── 重命名（原地）──
+  const validateRename = useCallback((page: WikiPage, title: string): string | null => {
+    if (!title) return '标题不能为空';
     if (!isValidTopicTitle(title)) return TITLE_RULE_MESSAGE;
-    if (index.byType.question.some(page => page.rel !== renaming.rel && page.title === title)) return `已有同名主题「${title}」`;
+    if (index.byType.question.some(other => other.rel !== page.rel && other.title === title)) return `已有同名主题「${title}」`;
+    return null;
+  }, [index]);
+
+  const renamePage = useCallback(async (page: WikiPage, title: string): Promise<string | null> => {
+    if (!root) return null;
+    if (title === page.title) { setEditingRel(null); return null; }
+    const invalid = validateRename(page, title);
+    if (invalid) return invalid;
     try {
-      const next = await renameTopic(root, index, renaming.rel, title);
-      useTopicPinsStore.getState().renameRel(root, renaming.rel, next);
+      const next = await renameTopic(root, index, page.rel, title);
+      useTopicPinsStore.getState().renameRel(root, page.rel, next);
+      setSelected(prev => (prev.includes(page.rel) ? prev.map(rel => (rel === page.rel ? next : rel)) : prev));
       await refreshAll();
-      setRenaming(null);
-      toast.success(`已重命名为「${truncateTitle(title, 14)}」`);
+      setEditingRel(null);
       flashCard(next);
       return null;
     } catch (e) {
       return e instanceof Error ? e.message : '重命名失败，请重试';
     }
-  }, [root, renaming, index, refreshAll, flashCard]);
+  }, [root, index, validateRename, refreshAll, flashCard]);
 
   // ── 旧分组迁移 ──
   const dismissBanner = useCallback(() => {
@@ -338,9 +461,22 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
       else pinTopic(root, page.rel, page.title);
     },
     onSetStatus: (page, next) => void handleSetStatus(page, next),
-    onRename: setRenaming,
-    onDelete: setDeleting,
-  }), [root, pinned, onOpenPage, handleSetStatus]);
+    // 只有看板拖已选中的卡片走这里：放下即清空选择
+    onSetStatusMany: (pages, next) => { clearSelection(); void handleSetStatusMany(pages, next); },
+    onDelete: page => setDeleting([page]),
+    editingRel,
+    onStartRename: page => setEditingRel(page.rel),
+    validateRename,
+    onCommitRename: renamePage,
+    onCancelRename: () => setEditingRel(null),
+    selected: selectedSet,
+    selecting,
+    onSelect: selectTopic,
+    onSelectMany: selectMany,
+  }), [
+    root, pinned, onOpenPage, handleSetStatus, handleSetStatusMany, editingRel, validateRename, renamePage,
+    selectedSet, selecting, selectTopic, selectMany, clearSelection,
+  ]);
 
   const groupControls = useMemo<TopicGroupControls>(() => ({
     collapsed: prefs.collapsed,
@@ -350,6 +486,21 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
 
   // 看板占满剩余高度、列内各自滚动：滚动容器与主题区改成纵向 flex，看板吃掉剩下的高度（太矮时至少 420，整页才滚）
   const boardOn = !!root && !mapOn && prefs.layout === 'board';
+
+  // Esc 清空选择：有选中、没有弹窗 / 菜单开着、焦点不在输入框里才算
+  const dialogOpen = creating !== null || deleting.length > 0 || migrateOpen;
+  useEffect(() => {
+    if (!selecting) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || dialogOpen) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && (active.matches('input, textarea, select') || active.isContentEditable)) return;
+      clearSelection();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selecting, dialogOpen, clearSelection]);
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
@@ -370,7 +521,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
                 <Search aria-hidden="true" className="size-3.5" />
                 <input
                   value={query}
-                  onChange={event => setQuery(event.target.value)}
+                  onChange={event => { setQuery(event.target.value); setEditingRel(null); clearSelection(); }}
                   placeholder="搜索主题"
                   aria-label="搜索主题"
                   className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
@@ -380,12 +531,12 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
             <TopicsDisplayMenu
               prefs={prefs}
               mapOn={mapOn}
-              onPickLayout={layout => { updateDisplay(() => ({ layout })); setMapOn(false); }}
+              onPickLayout={layout => { updateDisplay(() => ({ layout })); setMapOn(false); setEditingRel(null); }}
               onSetGroup={group => updateDisplay(() => ({ group }))}
               onSetSort={sort => updateDisplay(() => ({ sort }))}
               onReset={display.reset}
             />
-            <TopicsMapToggle on={mapOn} onToggle={() => setMapOn(on => !on)} />
+            <TopicsMapToggle on={mapOn} onToggle={() => { setMapOn(on => !on); setEditingRel(null); clearSelection(); }} />
             <Button disabled={!root} onClick={() => setCreating('未解答')} className="h-8 gap-1.5 px-3 text-[13px]">
               <Plus className="size-3.5" />新建主题
             </Button>
@@ -427,13 +578,11 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
               ) : prefs.layout === 'list' ? (
                 <TopicsTable
                   entries={visible}
-                  grouped={prefs.group === 'status'}
                   searching={!!q}
                   sort={prefs.sort}
                   onSort={sort => updateDisplay(() => ({ sort }))}
                   pinned={pinned}
                   handlers={handlers}
-                  groups={groupControls}
                 />
               ) : (
                 <TopicsFolders
@@ -450,21 +599,24 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
         </section>
       </div>
 
+      {root && !mapOn && selecting && (
+        <TopicsSelectionBar
+          onClear={clearSelection}
+          onSetStatus={status => { clearSelection(); void handleSetStatusMany(selectedPages, status); }}
+          onDelete={() => setDeleting(selectedPages)}
+        />
+      )}
+
       <NewTopicDialog
         open={creating !== null}
         initialStatus={creating ?? '未解答'}
         onOpenChange={open => { if (!open) setCreating(null); }}
         onCreate={createTopic}
       />
-      <RenameTopicDialog
-        title={renaming?.title ?? null}
-        onOpenChange={open => { if (!open) setRenaming(null); }}
-        onRename={handleRename}
-      />
       <DeleteTopicDialog
         target={deleteTarget}
         busy={deleteBusy}
-        onOpenChange={open => { if (!open) setDeleting(null); }}
+        onOpenChange={open => { if (!open) setDeleting([]); }}
         onConfirm={() => void confirmDelete()}
       />
       <MigrateGroupsDialog
