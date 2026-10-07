@@ -112,7 +112,7 @@ export function DiscoverTable({ rows, folders, selected, onToggleRow, onToggleAl
   return (
     <div className="overflow-x-auto rounded-xl border border-border">
       <div role="table" aria-label="精选订阅源" className="min-w-[880px]">
-        <div role="row" className={cn('grid min-h-10 items-center rounded-t-xl bg-muted/50 text-[11px] text-muted-foreground', COLS)}>
+        <div role="row" className={cn('grid min-h-9 items-center rounded-t-xl bg-muted/50 text-[11px] text-muted-foreground', COLS)}>
           <div role="columnheader" className="flex items-center justify-center">
             <Checkbox
               aria-label="全选"
@@ -137,7 +137,7 @@ export function DiscoverTable({ rows, folders, selected, onToggleRow, onToggleAl
               role="row"
               aria-selected={isSelected}
               data-discover-row={entry.url}
-              className={cn(ROW, 'min-h-12 hover:bg-muted/40', isSelected && 'bg-primary/4 hover:bg-primary/6', COLS)}
+              className={cn(ROW, 'min-h-10 hover:bg-muted/40', isSelected && 'bg-primary/4 hover:bg-primary/6', COLS)}
             >
               <div role="cell" className="flex items-center justify-center">
                 <Checkbox

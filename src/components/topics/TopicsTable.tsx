@@ -160,7 +160,7 @@ function TopicRow({ page, pinned, handlers, order }: {
         handlers.onOpen(page);
       }}
       className={cn(
-        COLS, 'group/row relative min-h-12 cursor-pointer items-center border-b border-border/60',
+        COLS, 'group/row relative min-h-10 cursor-pointer items-center border-b border-border/60',
         selected ? 'bg-primary/6 hover:bg-primary/6' : 'hover:bg-muted/50',
       )}
     >

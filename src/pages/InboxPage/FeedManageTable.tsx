@@ -34,7 +34,7 @@ import { createTopicAndMove, moveFeeds, renameTopic } from './feedActions';
 /** 列模板：勾选 | 订阅源 | 所在主题 | 最近更新 | 状态 | ⋯ */
 const COLS = 'grid-cols-[44px_minmax(220px,1.6fr)_160px_150px_130px_48px]';
 
-export const ROW = 'grid min-h-[46px] items-center border-t border-border/60 text-xs';
+export const ROW = 'grid min-h-10 items-center border-t border-border/60 text-xs';
 export const CELL = 'flex min-w-0 items-center gap-2 px-2.5';
 export const CHIP = 'inline-flex h-[22px] max-w-full shrink-0 items-center rounded-full bg-muted px-2 text-[11px] whitespace-nowrap text-foreground/70';
 /** 所在主题：可点的 chip（带 ⌄），点开主题选择器 */
@@ -174,7 +174,7 @@ export function FeedManageTable({
   return (
     <div className="overflow-x-auto rounded-xl border border-border">
       <div role="table" aria-label="订阅源" className="min-w-[860px]">
-        <div role="row" className={cn('grid min-h-10 items-center rounded-t-xl bg-muted/50 text-[11px] text-muted-foreground', COLS)}>
+        <div role="row" className={cn('grid min-h-9 items-center rounded-t-xl bg-muted/50 text-[11px] text-muted-foreground', COLS)}>
           <div role="columnheader" className="flex items-center justify-center">
             <Checkbox
               aria-label="全选"
@@ -209,7 +209,7 @@ export function FeedManageTable({
               role="row"
               aria-selected={isSelected}
               data-feed-row={feed.id}
-              className={cn(ROW, 'min-h-12 hover:bg-muted/40', isSelected && 'bg-primary/4 hover:bg-primary/6', COLS)}
+              className={cn(ROW, 'min-h-10 hover:bg-muted/40', isSelected && 'bg-primary/4 hover:bg-primary/6', COLS)}
             >
               <div role="cell" className="flex items-center justify-center">
                 <Checkbox
