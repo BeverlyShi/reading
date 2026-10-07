@@ -2,9 +2,9 @@
  * FeedBulkBar — 勾选之后底部居中的浮条（订阅页表格化方案 §6，样式沿用资料页的选中浮条）。
  *
  * 订阅源表格（FeedBulkBar）：「已选 N 个订阅源」| 标记已看（这些源的全部未看，不受时间筛选限制）/ 移动到…（TopicPicker）/
- * 暂停更新（全都已暂停时换成「恢复更新」）/ 取消订阅（交给页面的确认框）| ×。
+ * 暂停更新（全都已暂停时换成「恢复更新」）/ 取消订阅（交给页面，立即生效、带撤销）| ×。
  * 消息表格（FeedItemBulkBar，筛了订阅源时）：「已选 N 条」| 标记已看 / 收录（逐条收到资料库）/ 删除（置 ignored，带撤销）| ×。
- * 除取消订阅（确认后由页面清）外，做完一个动作就清掉选择。
+ * 做完一个动作就清掉选择（取消订阅由页面清）。
  */
 import { useState, type ReactNode } from 'react';
 import { Bookmark, CheckCheck, FolderInput, Pause, Play, Trash2, X } from 'lucide-react';
@@ -15,11 +15,11 @@ import { collectItems } from './CollectControls';
 import { TopicPicker } from './TopicPicker';
 import { createTopicAndMove, deleteItems, markFeedsSeen, markItemsSeen, moveFeeds, toggleFeedsPaused } from './feedActions';
 
-const BAR_BTN = 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13px] outline-hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted [&_svg]:size-3.5';
+export const BAR_BTN = 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13px] outline-hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted [&_svg]:size-3.5';
 const DIVIDER = 'mx-1 h-4 w-px bg-border';
 
-/** 浮条外壳：「已选 …」| 动作 | × */
-function BarShell({ label, onClear, children }: { label: string; onClear: () => void; children: ReactNode }) {
+/** 浮条外壳：「已选 …」| 动作 | ×（发现页的 DiscoverBulkBar 也套它） */
+export function BarShell({ label, onClear, children }: { label: string; onClear: () => void; children: ReactNode }) {
   return (
     <div
       role="toolbar"

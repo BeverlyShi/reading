@@ -189,7 +189,7 @@ describe('importFeeds 带文件夹', () => {
       { title: '丁', url: 'https://w.example.com/feed' },                      // 未归类
     ]);
 
-    expect(added).toBe(4);
+    expect(added).toHaveLength(4);
     expect(repo.insertFolder).toHaveBeenCalledTimes(1);
     expect(repo.insertFolder).toHaveBeenCalledWith('设计');
     expect(repo.insertFeed.mock.calls.map(([arg]) => [arg.url, arg.folderId])).toEqual([

@@ -172,7 +172,7 @@ export const productionMcpToolDeps: McpToolDeps = {
     const { total } = await (await import('./feed/feedRepo')).countItemsByFeed(feed.id);
     return { feedId: feed.id, title: feed.title, siteUrl: feed.siteUrl, itemCount: total };
   },
-  // 删源连带删条目、已收录的资料不动，沿用 app 内删源的同一条路（DeleteFeedDialog 也走它）
+  // 删源连带删条目、已收录的资料不动；走立即删除的 deleteFeed（app 内取消订阅走带撤销窗口的 unsubscribeFeeds）
   unfollowFeed: async feedId => {
     const { useInboxStore } = await import('../stores/inboxStore');
     await useInboxStore.getState().deleteFeed(feedId);

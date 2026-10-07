@@ -4,9 +4,10 @@
  * 覆盖 store 的批量动作（乐观更新、落库失败回滚并报错）与 feedActions 的 toast + 撤销：
  * 移动主题（各回各家）、新建主题并移入（移回 + 删主题）、暂停 / 恢复（各回原开关）、批量标记已看（只恢复这次改的）、
  * 删除消息（置 ignored、列表里消失、撤销各回删除前的状态）；
- * 多源取消订阅一次重读；在主题页添加订阅源 / 导入 OPML 落进那个主题。repo 与 sonner 全部桩掉。
+ * 多源立即删一次重读；取消订阅的延迟真删（撤销窗口内从界面拿掉、重读不闪回、到点才删、撤销原样读回、删后撤销 noop）；
+ * 从目录订阅进主题 / 新建主题并订阅及其撤销；在主题页添加订阅源 / 导入 OPML 落进那个主题。repo 与 sonner 全部桩掉。
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Feed, FeedFolder, FeedItem } from '@/services/feed/types';
 
 const repo = vi.hoisted(() => ({
@@ -39,10 +40,11 @@ vi.mock('@/services/feed/fetchFeed', () => ({ fetchFeed: async () => ({ added: 0
 vi.mock('@/services/feed/fetchFavicon', () => ({ fetchFavicon: async () => null }));
 vi.mock('@/services/httpClient', () => ({ appFetch: async () => ({ text: async () => '' }) }));
 
-import { useInboxStore } from '@/stores/inboxStore';
+import { UNSUBSCRIBE_UNDO_MS, useInboxStore } from '@/stores/inboxStore';
 import { defaultFilters, filterItems } from '@/services/feed/feedTable';
 import {
-  createTopicAndMove, deleteItems, markFeedsSeen, markItemsSeen, moveFeeds, toggleFeedsPaused,
+  createTopicAndFollow, createTopicAndMove, deleteItems, followToTopic, markFeedsSeen, markItemsSeen, moveFeeds,
+  toggleFeedsPaused, unsubscribeFeeds,
 } from '@/pages/InboxPage/feedActions';
 
 const feed = (id: string, folderId: string | null, enabled = true): Feed => ({
@@ -234,6 +236,171 @@ describe('取消订阅多个', () => {
     expect(repo.listItems).toHaveBeenCalledTimes(1);
     expect(s().scope).toEqual({ kind: 'folder', folderId: 'd1' });
     expect(s().filters.feedIds).toEqual(['c']);
+  });
+});
+
+describe('取消订阅：延迟真删 + 撤销', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const ALL_FEEDS = () => [feed('a', 'd1'), feed('b', null), feed('c', 'd2', false)];
+  const ALL_ITEMS = () => [item('a1', 'a', 'unseen'), item('b1', 'b', 'unseen'), item('c1', 'c', 'unseen')];
+  /** 撤销 / 真删后的重读是一串 await，没有定时器，排空微任务就够 */
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  const feedIds = () => s().feeds.map(f => f.id);
+  const itemIds = () => s().items.map(i => i.id);
+
+  it('立即从源与条目里拿掉、从订阅源筛选里剔掉；库里先不动，到点才逐个真删并重读', async () => {
+    useInboxStore.setState({ filters: { ...s().filters, feedIds: ['a', 'c'] } });
+    s().unsubscribeFeeds(['a', 'b']);
+    expect(feedIds()).toEqual(['c']);
+    expect(itemIds()).toEqual(['c1']);
+    expect(s().filters.feedIds).toEqual(['c']);
+    expect(repo.deleteFeed).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(UNSUBSCRIBE_UNDO_MS - 1);
+    expect(repo.deleteFeed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(repo.deleteFeed.mock.calls).toEqual([['a'], ['b']]);
+    expect(repo.listFeeds).toHaveBeenCalledTimes(1);
+    expect(repo.listItems).toHaveBeenCalledTimes(1);
+  });
+
+  it('撤销窗口内重读（调度器拉完会整表重读）不把它们读回来', async () => {
+    const undo = s().unsubscribeFeeds(['a']);
+    repo.listFeeds.mockResolvedValueOnce(ALL_FEEDS());
+    repo.listItems.mockResolvedValueOnce(ALL_ITEMS());
+    await s().loadFeeds();
+    await s().loadItems();
+    expect(feedIds()).toEqual(['b', 'c']);
+    expect(itemIds()).toEqual(['b1', 'c1']);
+    undo();
+    await settle();
+  });
+
+  it('撤销：从库里原样读回，到点也不删', async () => {
+    const undo = s().unsubscribeFeeds(['a']);
+    repo.listFeeds.mockResolvedValueOnce(ALL_FEEDS());
+    repo.listItems.mockResolvedValueOnce(ALL_ITEMS());
+    undo();
+    await settle();
+    expect(feedIds()).toEqual(['a', 'b', 'c']);
+    expect(itemIds()).toEqual(['a1', 'b1', 'c1']);
+
+    await vi.advanceTimersByTimeAsync(UNSUBSCRIBE_UNDO_MS);
+    expect(repo.deleteFeed).not.toHaveBeenCalled();
+  });
+
+  it('真删之后再撤销什么也不做；不存在的、已在撤销窗口里的 id 跳过', async () => {
+    const undo = s().unsubscribeFeeds(['a', 'zzz']);
+    const again = s().unsubscribeFeeds(['a']);
+    await vi.advanceTimersByTimeAsync(UNSUBSCRIBE_UNDO_MS);
+    expect(repo.deleteFeed.mock.calls).toEqual([['a']]);
+
+    repo.listFeeds.mockClear();
+    undo();
+    again();
+    await settle();
+    expect(repo.listFeeds).not.toHaveBeenCalled();
+  });
+
+  it('真删失败：报错并重读', async () => {
+    repo.deleteFeed.mockRejectedValueOnce(new Error('坏了'));
+    s().unsubscribeFeeds(['a']);
+    await vi.advanceTimersByTimeAsync(UNSUBSCRIBE_UNDO_MS);
+    expect(toast.error).toHaveBeenCalledWith('没改成：坏了');
+    expect(repo.listFeeds).toHaveBeenCalledTimes(1);
+  });
+
+  it('撤销窗口内重新订阅同一个源：不重插，复活进这次的主题、算作新增；同批其它源照常到点删除', async () => {
+    s().unsubscribeFeeds(['a', 'b']);
+    repo.listFeeds.mockResolvedValue(ALL_FEEDS());
+    const added = await s().followDirectoryFeeds(
+      [{ title: 'a', url: 'https://a.example.com/feed', lang: 'zh', desc: '' }], 'd2',
+    );
+    expect(added).toEqual(['a']);
+    expect(repo.insertFeed).not.toHaveBeenCalled();
+    expect(repo.setFeedsFolder).toHaveBeenCalledWith(['a'], 'd2');
+    expect(feedIds()).toEqual(['a', 'c']);
+
+    await vi.advanceTimersByTimeAsync(UNSUBSCRIBE_UNDO_MS);
+    expect(repo.deleteFeed.mock.calls).toEqual([['b']]);
+    repo.listFeeds.mockResolvedValue([]);
+  });
+
+  it('复活后撤销那次取消订阅：只读回同批其它源，复活的那个不受影响；之后再取消订阅它照常进新一批', async () => {
+    const undo = s().unsubscribeFeeds(['a', 'b']);
+    repo.listFeeds.mockResolvedValue(ALL_FEEDS());
+    await s().followDirectoryFeeds([{ title: 'a', url: 'https://a.example.com/feed', lang: 'zh', desc: '' }], null);
+    undo();
+    await settle();
+    expect(feedIds()).toEqual(['a', 'b', 'c']);
+    s().unsubscribeFeeds(['a']);
+    await vi.advanceTimersByTimeAsync(UNSUBSCRIBE_UNDO_MS);
+    expect(repo.deleteFeed.mock.calls).toEqual([['a']]);
+    repo.listFeeds.mockResolvedValue([]);
+  });
+
+  it('feedActions.unsubscribeFeeds：toast 报名字 / 个数，带撤销，duration 与撤销窗口同长', async () => {
+    unsubscribeFeeds([feed('a', 'd1')]);
+    const [, options] = toast.mock.calls.at(-1) as [string, { duration: number }];
+    expect(lastToast()).toMatchObject({ message: '已取消订阅《a》', label: '撤销' });
+    expect(options.duration).toBe(UNSUBSCRIBE_UNDO_MS);
+    expect(feedIds()).toEqual(['b', 'c']);
+    lastToast().undo!();
+    await settle();
+
+    unsubscribeFeeds([feed('b', null), feed('c', 'd2')]);
+    expect(lastToast().message).toBe('已取消订阅 2 个订阅源');
+    lastToast().undo!();
+    await settle();
+    await vi.advanceTimersByTimeAsync(UNSUBSCRIBE_UNDO_MS);
+    expect(repo.deleteFeed).not.toHaveBeenCalled();
+  });
+});
+
+describe('从目录订阅进主题', () => {
+  const entry = (title: string, url = `https://${title}.example.com/feed`) => ({ title, url, lang: 'zh' as const, desc: '' });
+
+  it('followToTopic：新源落进主题，toast 报名字与主题；撤销删掉新订上的源', async () => {
+    await followToTopic([entry('甲')], 'd2');
+    expect(repo.insertFeed).toHaveBeenCalledWith(expect.objectContaining({ url: 'https://甲.example.com/feed', folderId: 'd2' }));
+    expect(lastToast()).toMatchObject({ message: '已订阅《甲》，放在「设计」', label: '撤销' });
+    lastToast().undo!();
+    await flush();
+    expect(repo.deleteFeed.mock.calls).toEqual([['n1']]);
+  });
+
+  it('多个报个数，未分类报「未分类」；都已订阅过就不给撤销', async () => {
+    await followToTopic([entry('甲'), entry('乙')], null);
+    expect(lastToast().message).toBe('已订阅 2 个源，放在「未分类」');
+
+    useInboxStore.setState({ feeds: [feed('a', 'd1')] });
+    await followToTopic([entry('a', 'https://a.example.com/feed')], 'd1');
+    expect(lastToast()).toMatchObject({ message: '这些订阅源都已经订过了', undo: undefined });
+  });
+
+  it('createTopicAndFollow：建主题并订进去；撤销先删源再删这个新主题', async () => {
+    await createTopicAndFollow([entry('甲')], '新主题');
+    expect(repo.insertFolder).toHaveBeenCalledWith('新主题');
+    expect(repo.insertFeed).toHaveBeenCalledWith(expect.objectContaining({ folderId: 'new-新主题' }));
+    expect(lastToast()).toMatchObject({ message: '已订阅《甲》，放在「新主题」', label: '撤销' });
+    lastToast().undo!();
+    await flush();
+    expect(repo.deleteFeed).toHaveBeenCalledWith('n1');
+    expect(repo.deleteFolder).toHaveBeenCalledWith('new-新主题');
+    expect(repo.deleteFeed.mock.invocationCallOrder[0]).toBeLessThan(repo.deleteFolder.mock.invocationCallOrder[0]);
+  });
+
+  it('createTopicAndFollow：一个都没订上就删掉刚建的空主题；建主题失败只报错', async () => {
+    await createTopicAndFollow([entry('a', 'https://a.example.com/feed')], '空的');
+    expect(repo.deleteFolder).toHaveBeenCalledWith('new-空的');
+    expect(repo.insertFeed).not.toHaveBeenCalled();
+
+    repo.insertFolder.mockRejectedValueOnce(new Error('坏了'));
+    await createTopicAndFollow([entry('甲')], '新');
+    expect(toast.error).toHaveBeenCalledWith('新建主题失败：坏了');
+    expect(repo.insertFeed).not.toHaveBeenCalled();
   });
 });
 
