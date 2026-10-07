@@ -156,7 +156,7 @@ export function MaterialsPage({
         <nav aria-label="资料导航" className="flex min-w-0">
           <Breadcrumb items={[{ label: '工作台', onClick: onOpenWorkbenchHome }, { label: '资料' }]} />
         </nav>
-        <div role="tablist" aria-label="资料范围" className="ml-1.5 inline-flex h-8 gap-0.5 rounded-lg border border-black/[0.035] bg-muted p-[3px]">
+        <div role="tablist" aria-label="资料范围" className="ml-1.5 inline-flex h-7 gap-0.5 rounded-lg border border-black/[0.035] bg-muted p-[3px]">
           {([['unclassified', '未归类'], ['all', '全部']] as const).map(([key, label]) => (
             <button
               key={key}
@@ -165,7 +165,7 @@ export function MaterialsPage({
               aria-selected={filter === key}
               onClick={() => { if (filter !== key) onChangeFilter(key); }}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-2.5 text-[13px] text-muted-foreground',
+                'inline-flex items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground',
                 filter === key && 'bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,.08)]',
               )}
             >
@@ -175,20 +175,20 @@ export function MaterialsPage({
         </div>
         <span className="flex-1" />
         <label className="flex h-8 w-[220px] items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
-          <Search aria-hidden="true" className="size-3.5" />
+          <Search aria-hidden="true" className="size-3" />
           <input
             value={query}
             onChange={event => setQuery(event.target.value)}
             placeholder="搜索标题或来源"
             aria-label="搜索标题或来源"
-            className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
+            className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
           />
         </label>
         {isAll && (
           <>
             <LibraryFilterMenu
               label="格式"
-              icon={<ListFilter className="size-3.5" />}
+              icon={<ListFilter className="size-3" />}
               heading="按内容格式"
               width="w-[212px]"
               options={formatOptions}
@@ -198,7 +198,7 @@ export function MaterialsPage({
             />
             <LibraryFilterMenu
               label="主题"
-              icon={<Hash className="size-3.5" />}
+              icon={<Hash className="size-3" />}
               heading="被收进哪个主题"
               width="w-[232px]"
               options={topicOptions}
@@ -211,22 +211,22 @@ export function MaterialsPage({
         <DropdownMenu>
           <DropdownMenuTrigger
             aria-label="排序"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium text-foreground/70 outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs text-foreground/70 outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
-            加入时间<ChevronDown aria-hidden="true" className="size-3" />
+            加入时间<ChevronDown aria-hidden="true" className="size-2.5" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-auto min-w-[140px]">
             <DropdownMenuRadioGroup value={sortBy} onValueChange={value => setSortBy(value as MaterialsSort)}>
               {SORT_OPTIONS.map(option => (
-                <DropdownMenuRadioItem key={option.value} value={option.value} closeOnClick className="min-h-8 px-2 py-1.5 pr-8 text-[13px]">
+                <DropdownMenuRadioItem key={option.value} value={option.value} closeOnClick className="min-h-8 px-2 py-1.5 pr-8 text-xs">
                   {option.label}
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-        <Button variant="outline" onClick={onImport} className="h-8 gap-1.5 px-3 text-[13px]">
-          <Download className="size-3.5" />导入资料
+        <Button variant="outline" onClick={onImport} className="h-7 gap-1.5 px-3 text-xs">
+          <Download className="size-3" />导入资料
         </Button>
       </div>
 
@@ -239,7 +239,7 @@ export function MaterialsPage({
         />
       )}
 
-      <p className="px-6 pb-3 text-xs text-muted-foreground">
+      <p className="px-6 pb-3 text-[11px] text-muted-foreground">
         {isAll
           ? '所有资料都在这里。在主题里「移出」不会删资料；真正删除只能在这里做。'
           : '新导入、订阅收录的资料先放在这里。想归类时勾选后放进主题；只想读、不想整理也没关系。'}
@@ -248,7 +248,7 @@ export function MaterialsPage({
       <div className="min-h-0 flex-1 overflow-auto pb-[110px]">
         <div role="list" aria-label={isAll ? '全部资料' : '未归类资料'} className="mx-6 border-t border-border">
           {ready && (rows.length === 0 ? (
-            <div className="py-14 text-center text-[13px] text-muted-foreground">
+            <div className="py-14 text-center text-xs text-muted-foreground">
               {!isAll && !query.trim() ? '未归类已清空，资料都有主题了' : '没有匹配的资料'}
             </div>
           ) : rows.map(book => {
@@ -281,7 +281,7 @@ export function MaterialsPage({
                     type="button"
                     title={book.title}
                     onClick={() => onOpenBook(book.id, filter)}
-                    className="group/title flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 text-left text-[13px] font-medium"
+                    className="group/title flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 text-left text-[13px] font-semibold"
                   >
                     {book.firstOpenedAt == null && (
                       <span role="img" aria-label="未读" title="未读" className="size-1.5 shrink-0 rounded-full bg-primary" />
@@ -333,11 +333,11 @@ export function MaterialsPage({
         <div
           role="toolbar"
           aria-label="批量操作"
-          className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-border bg-background py-2 pr-2 pl-4 text-[13px] whitespace-nowrap shadow-[0_12px_32px_rgba(0,0,0,.14)] animate-in fade-in-0 slide-in-from-bottom-2 duration-300 motion-reduce:animate-none"
+          className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-border bg-background py-2 pr-2 pl-4 text-xs whitespace-nowrap shadow-[0_12px_32px_rgba(0,0,0,.14)] animate-in fade-in-0 slide-in-from-bottom-2 duration-300 motion-reduce:animate-none"
         >
           <span>已选 {selected.length} 项</span>
-          <Button className="h-7 rounded-md px-2.5 text-xs" onClick={() => setAssigning(selected)}>放进主题…</Button>
-          <Button variant="outline" className="h-7 rounded-md px-2.5 text-xs" onClick={() => setCreatingWith(selected)}>新建主题并放入</Button>
+          <Button className="h-6 rounded-md px-2.5 text-[11px]" onClick={() => setAssigning(selected)}>放进主题…</Button>
+          <Button variant="outline" className="h-6 rounded-md px-2.5 text-[11px]" onClick={() => setCreatingWith(selected)}>新建主题并放入</Button>
           <button
             type="button"
             aria-label="取消选择"
@@ -345,7 +345,7 @@ export function MaterialsPage({
             onClick={() => setPicked([])}
             className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
           >
-            <X className="size-3.5" />
+            <X className="size-3" />
           </button>
         </div>
       )}

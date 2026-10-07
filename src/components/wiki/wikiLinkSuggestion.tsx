@@ -51,7 +51,7 @@ export function ReferenceSuggestionList({ items, query, active, opened, childAct
       {/* 根列表由 TipTap 管理方向键与焦点，避免菜单打开时抢走正文的输入焦点。 */}
       <div role="menu" aria-label="插入引用" data-reference-suggestion="" onMouseDown={event => event.preventDefault()}
         className="max-h-[min(360px,60vh)] w-72 max-w-[calc(100vw-16px)] overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
-        {!items.length && <p className="px-2 py-2 text-xs text-muted-foreground">没有匹配的主题或资料</p>}
+        {!items.length && <p className="px-2 py-2 text-[11px] text-muted-foreground">没有匹配的主题或资料</p>}
         {items.map((item, i) => {
           const group = item.kind !== 'page' || item.page.type !== 'question' ? '全部资料' : '主题';
           const previous = items[i - 1];
@@ -59,12 +59,12 @@ export function ReferenceSuggestionList({ items, query, active, opened, childAct
           const key = item.kind === 'book' ? `book:${item.book.id}` : item.page.rel;
           return <div key={key}>
             {i > 0 && group !== previousGroup && <DropdownMenuSeparator />}
-            {(i === 0 || group !== previousGroup) && <div className="px-2 py-1 text-xs text-muted-foreground">{group}</div>}
+            {(i === 0 || group !== previousGroup) && <div className="px-2 py-1 text-[11px] text-muted-foreground">{group}</div>}
             {item.kind === 'page' ? <button type="button" role="menuitem" data-reference-active={active === i || undefined}
               title={item.page.rel}
               onMouseEnter={() => { onActive(i); onOpen(null); }}
               onMouseDown={event => { event.preventDefault(); onPick(item.reference); }}
-              className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] ${i === active ? 'bg-accent' : 'hover:bg-accent'}`}>
+              className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs ${i === active ? 'bg-accent' : 'hover:bg-accent'}`}>
               <span className={typeDotClass(item.page.type)} />
               <span className="min-w-0 flex-1 truncate"><HighlightedText text={item.page.title} query={query} /></span>
               <span className="max-w-[45%] shrink-0 truncate text-right text-[11px] text-muted-foreground">
@@ -72,7 +72,7 @@ export function ReferenceSuggestionList({ items, query, active, opened, childAct
               </span>
             </button> : <DropdownMenuSub open={opened === i} highlightItemOnHover={false}
               onOpenChange={value => { if (value) { onActive(i); onOpen(i); } else if (opened === i) onOpen(null); }}>
-              <DropdownMenuSubTrigger data-reference-active={active === i || undefined} title={item.book.title} className={`w-full px-2 py-1.5 text-[13px] ${i === active ? 'bg-accent' : ''}`}
+              <DropdownMenuSubTrigger data-reference-active={active === i || undefined} title={item.book.title} className={`w-full px-2 py-1.5 text-xs ${i === active ? 'bg-accent' : ''}`}
                 onMouseEnter={event => { event.preventBaseUIHandler(); onActive(i); onOpen(i); }}
                 onClick={event => { event.preventDefault(); event.preventBaseUIHandler(); }}
                 onMouseDown={event => { event.preventDefault(); event.preventBaseUIHandler(); onActive(i); onOpen(i); }}>

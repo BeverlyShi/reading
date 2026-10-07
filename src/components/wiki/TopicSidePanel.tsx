@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 export type TopicPanelTab = 'materials' | 'relations';
 
 /** .seg button */
-const SEG_TAB = 'flex h-full flex-1 items-center justify-center gap-1.5 rounded-md text-[13px] text-muted-foreground transition-colors hover:text-foreground data-active:bg-background data-active:text-foreground data-active:shadow-[0_1px_2px_rgba(0,0,0,.08)] focus-visible:outline-2 focus-visible:outline-ring';
+const SEG_TAB = 'flex h-full flex-1 items-center justify-center gap-1.5 rounded-md text-xs text-muted-foreground transition-colors hover:text-foreground data-active:bg-background data-active:text-foreground data-active:shadow-[0_1px_2px_rgba(0,0,0,.08)] focus-visible:outline-2 focus-visible:outline-ring';
 /** .icon-btn */
 const ICON_BTN = 'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-black/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
 
@@ -39,21 +39,21 @@ export function TopicSidePanel({ tab, onTabChange, collapsed, onCollapsedChange,
     )}>
       <div hidden={!collapsed} className="pt-3">
         <button ref={expandButton} type="button" title="展开左栏" aria-label="展开左栏" aria-expanded={false} onClick={toggleCollapsed} className={ICON_BTN}>
-          <PanelLeft className="size-4" />
+          <PanelLeft className="size-3.5" />
         </button>
       </div>
       <Tabs.Root hidden={collapsed} value={tab} onValueChange={value => onTabChange(value as TopicPanelTab)} className="flex h-full min-h-0 w-full flex-col">
         <div className="flex shrink-0 items-center gap-1.5 px-2.5 pt-3 pb-2">
-          <Tabs.List aria-label="主题辅助视图" className="flex h-8 min-w-0 flex-1 items-center gap-0.5 rounded-lg border border-black/[0.035] bg-muted p-[3px]">
+          <Tabs.List aria-label="主题辅助视图" className="flex h-7 min-w-0 flex-1 items-center gap-0.5 rounded-lg border border-black/[0.035] bg-muted p-[3px]">
             <Tabs.Tab value="materials" className={SEG_TAB}>
-              <Folder className="size-3.5" />资料
+              <Folder className="size-3" />资料
             </Tabs.Tab>
             <Tabs.Tab value="relations" className={SEG_TAB}>
-              <Share2 className="size-3.5" />关系
+              <Share2 className="size-3" />关系
             </Tabs.Tab>
           </Tabs.List>
           <button ref={collapseButton} type="button" title="收起左栏" aria-label="收起左栏" aria-expanded={true} onClick={toggleCollapsed} className={ICON_BTN}>
-            <PanelLeft className="size-[15px]" />
+            <PanelLeft className="size-3" />
           </button>
         </div>
         <ScrollArea className={cn('min-h-0 flex-1', compact && 'max-h-72 [&_[data-slot=scroll-area-viewport]]:max-h-72')}>

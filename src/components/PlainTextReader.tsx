@@ -39,28 +39,32 @@ export function PlainTextReader({ book }: PlainTextReaderProps) {
     <div className="h-full overflow-y-auto bg-background">
       <article className="mx-auto max-w-3xl px-10 py-10">
         <div className="mb-8 flex items-start gap-3 border-b border-border/40 pb-5">
-          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-            <FileText className="h-4 w-4" />
+          <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+            <FileText className="size-3.5" />
           </div>
           <div className="min-w-0">
-            <p className="text-xs font-medium uppercase tracking-widest text-muted-foreground">
+            <p className="text-[11px] uppercase tracking-widest text-muted-foreground">
               {book.format === 'pdf' ? 'PDF' : 'Article'}
             </p>
-            <h1 className="mt-1 truncate text-xl font-semibold text-foreground">
+            <h1 className="mt-1 truncate text-base font-semibold text-foreground">
               {book.title}
             </h1>
             {book.author && (
-              <p className="mt-1 text-sm text-muted-foreground">{book.author}</p>
+              <p className="mt-1 text-[13px] text-muted-foreground">{book.author}</p>
             )}
           </div>
         </div>
 
         {loading ? (
-          <div className="flex min-h-[260px] items-center justify-center text-sm text-muted-foreground">
+          <div className="flex min-h-[260px] items-center justify-center text-[13px] text-muted-foreground">
             正在加载正文…
           </div>
         ) : paragraphs.length > 0 ? (
-          <div className="space-y-4 text-[17px] leading-8 text-foreground/90">
+          <div
+            // design-token-exception: 阅读器正文排版，不属界面字号
+            className="space-y-4 text-[17px] leading-8 text-foreground/90"
+          >
+
             {paragraphs.map((paragraph, index) => (
               <p key={index} className="whitespace-pre-wrap">
                 {paragraph}
@@ -69,8 +73,9 @@ export function PlainTextReader({ book }: PlainTextReaderProps) {
           </div>
         ) : (
           <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 text-center">
-            <p className="text-sm font-medium text-foreground">暂无可显示正文</p>
-            <p className="max-w-sm text-xs leading-5 text-muted-foreground">
+            <p className="text-[13px] text-foreground">暂无可显示正文</p>
+
+            <p className="max-w-sm text-[11px] leading-5 text-muted-foreground">
               如果这是刚导入的 PDF，后台解析可能还在写入正文；扫描版 PDF 会在脑图面板显示解析错误。
             </p>
           </div>

@@ -45,7 +45,7 @@ import { WikiEditor } from './WikiEditor';
 /** 标题框：平时看着就是 h1，聚焦时底色轻轻一提 */
 const TITLE_INPUT = cn(
   DOC_H1,
-  'mb-0 h-auto -mx-1 w-[calc(100%+0.5rem)] rounded-md border-0 bg-transparent px-1 py-0 text-xl md:text-xl text-foreground shadow-none',
+  'mb-0 h-auto -mx-1 w-[calc(100%+0.5rem)] rounded-md border-0 bg-transparent px-1 py-0 text-base md:text-base text-foreground shadow-none',
   'focus-visible:border-0 focus-visible:bg-muted/60 focus-visible:ring-0 disabled:bg-transparent disabled:opacity-100',
 );
 
@@ -238,7 +238,7 @@ export function WikiDocCard({
   return (
     <DocCardFrame dataPeek={rel} onFocusIn={onFocusIn}>
       {!page ? (
-        <div className="text-[13px] text-muted-foreground">库中没有这个页面</div>
+        <div className="text-xs text-muted-foreground">库中没有这个页面</div>
       ) : (
         <>
           {page.type === 'output' && onRenameOutput ? (
@@ -264,13 +264,13 @@ export function WikiDocCard({
             {page.type === 'source' && <span className={CHIP} title={rel}><span className="truncate">{rel}</span></span>}
             {(page.type === 'source' || page.type === 'excerpt') && page.bookId && onOpenOriginal && (
               <button type="button" onClick={() => onOpenOriginal(page.bookId!)} className={CHIP_LINK}>
-                <BookOpen aria-hidden="true" className="size-[11px]" /><span>看原文</span>
+                <BookOpen aria-hidden="true" className="size-2.5" /><span>看原文</span>
               </button>
             )}
             {page.type === 'output' && <span className={CHIP_BRAND}>主题页</span>}
             {page.type === 'output' && fromTopic && outputTopicRels(page, index).includes(fromTopic.rel) && (
               <button type="button" title={fromTopic.title} onClick={fromTopic.onOpen} className={CHIP_LINK}>
-                <Pin aria-hidden="true" className="size-[11px]" />
+                <Pin aria-hidden="true" className="size-2.5" />
                 <span className="truncate">来自主题：{truncateTitle(fromTopic.title, 16)}</span>
               </button>
             )}
@@ -291,9 +291,9 @@ export function WikiDocCard({
             />
           )}
           {loading ? (
-            <div className="text-[13px] text-muted-foreground">加载中…</div>
+            <div className="text-xs text-muted-foreground">加载中…</div>
           ) : error ? (
-            <div className="text-[13px] text-danger">读取失败</div>
+            <div className="text-xs text-danger">读取失败</div>
           ) : (
             <>
               {doc.externalChange && (

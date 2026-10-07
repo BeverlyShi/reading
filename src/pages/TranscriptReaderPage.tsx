@@ -257,8 +257,8 @@ export function TranscriptReaderPage({
       {/* 播放器 */}
       <div className="border-b border-border/50 bg-black/[0.02] p-3">
         {mediaError || !mediaUrl ? (
-          <div className="flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2.5 text-[13px] text-warning">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
+          <div className="flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2.5 text-xs text-warning">
+            <AlertTriangle className="size-3.5 shrink-0" />
             源文件不可用（可能已被移动或删除）——文本仍可阅读，但无法播放。
           </div>
         ) : isVideo ? (
@@ -287,9 +287,9 @@ export function TranscriptReaderPage({
       {/* 正文：时间块 */}
       <div ref={scrollRef} onMouseUp={handleMouseUp} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         {blocks === null ? (
-          <div className="py-12 text-center text-[13px] text-muted-foreground">加载中…</div>
+          <div className="py-12 text-center text-xs text-muted-foreground">加载中…</div>
         ) : blocks.length === 0 ? (
-          <div className="py-12 text-center text-[13px] text-muted-foreground">转写尚未完成，完成后即可在此阅读。</div>
+          <div className="py-12 text-center text-xs text-muted-foreground">转写尚未完成，完成后即可在此阅读。</div>
         ) : (
           <div className="mx-auto max-w-[680px]">
             {blocks.map((b, i) => (
@@ -313,7 +313,7 @@ export function TranscriptReaderPage({
                 <button
                   onClick={e => { e.stopPropagation(); seekTo(b.startMs); }}
                   className={
-                    'mb-1.5 inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums transition-colors ' +
+                    'mb-1.5 inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-colors ' +
                     (i === curIdx
                       ? 'bg-white text-warning'
                       : 'bg-muted text-muted-foreground group-hover:bg-progress/15 group-hover:text-progress')
@@ -322,6 +322,7 @@ export function TranscriptReaderPage({
                 >
                   {formatTimecode(b.startMs)}
                 </button>
+                {/* design-token-exception: 阅读器正文字号，不收敛 */}
                 <p className="font-serif text-[16.5px] leading-[1.95] text-foreground">{b.text}</p>
               </div>
             ))}

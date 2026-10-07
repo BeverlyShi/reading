@@ -37,23 +37,23 @@ export function Breadcrumb({ items, onBack, suffix, className }: {
           title="返回"
           className="flex items-center justify-center shrink-0 h-7 w-7 -ml-1.5 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
         >
-          <ChevronLeft className="h-4 w-4" />
+          <ChevronLeft className="size-3.5" />
         </button>
       )}
       {items.map((item, i) => (
         <Fragment key={i}>
-          {i > 0 && <span className="shrink-0 text-base text-muted-foreground/50">/</span>}
+          {i > 0 && <span className="shrink-0 text-sm text-muted-foreground/50">/</span>}
           {i === last ? (
-            <h1 className="text-base font-bold min-w-0 truncate">{item.label}</h1>
+            <h1 className="text-sm font-semibold min-w-0 truncate">{item.label}</h1>
           ) : item.onClick ? (
             <button
               onClick={item.onClick}
-              className="shrink-0 h-7 px-1.5 -mx-1.5 rounded-md text-base text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+              className="shrink-0 h-7 px-1.5 -mx-1.5 rounded-md text-sm text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
             >
               {item.label}
             </button>
           ) : (
-            <span className="shrink-0 text-base text-muted-foreground">{item.label}</span>
+            <span className="shrink-0 text-sm text-muted-foreground">{item.label}</span>
           )}
         </Fragment>
       ))}

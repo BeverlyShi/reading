@@ -66,13 +66,13 @@ export function WikiRootPrompt({ hint }: { hint: string }) {
 
   return (
     <div className="max-w-[420px] rounded-2xl border border-dashed border-border p-6 flex flex-col items-start gap-3">
-      <div className="text-sm font-semibold">还没有选择 wiki 目录</div>
-      <p className="text-[13px] leading-relaxed text-muted-foreground">{hint}</p>
+      <div className="text-[13px] font-semibold">还没有选择 wiki 目录</div>
+      <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p>
       <button
         onClick={() => void pick()}
-        className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-primary text-primary-foreground text-[13px] font-semibold hover:bg-primary/90 transition-colors"
+        className="inline-flex items-center gap-1.5 h-7 px-3 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors"
       >
-        <FolderPlus className="h-3.5 w-3.5" />
+        <FolderPlus className="size-3" />
         选择 wiki 目录
       </button>
     </div>

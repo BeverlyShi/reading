@@ -115,7 +115,7 @@ function MathView({ node, updateAttributes, selected, display, editor }: NodeVie
             if (e.key === 'Escape') { e.preventDefault(); setDraft(latex); setEditing(false); }
           }}
           spellCheck={false}
-          className={`${display ? 'w-full' : 'min-w-[8ch]'} rounded border border-primary/50 bg-muted/40 px-1.5 py-0.5 font-mono text-[12px] outline-none`}
+          className={`${display ? 'w-full' : 'min-w-[8ch]'} rounded border border-primary/50 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] outline-none`}
         />
       </NodeViewWrapper>
     );
@@ -133,7 +133,7 @@ function MathView({ node, updateAttributes, selected, display, editor }: NodeVie
         className="cursor-pointer"
         {...(html
           ? { dangerouslySetInnerHTML: html }
-          : { children: <span className="font-mono text-[12px] text-danger">{raw}</span> })}
+          : { children: <span className="font-mono text-[11px] text-danger">{raw}</span> })}
       />
     </NodeViewWrapper>
   );
@@ -411,11 +411,11 @@ function CitationView(props: NodeViewProps) {
           {seq}
         </PopoverTrigger>
         <PopoverContent align="start" side="bottom" className="w-[280px] p-2.5">
-          <div className="flex items-center gap-1.5 text-[12px] text-foreground">
+          <div className="flex items-center gap-1.5 text-[11px] text-foreground">
             {page && <span className={typeDotClass(page.type)} />}
             <span className="min-w-0 truncate">{page ? page.title : target}</span>
           </div>
-          <div className="mt-1.5 border-l-2 border-border pl-3.5 text-[12px] leading-relaxed text-muted-foreground line-clamp-3 whitespace-pre-wrap">
+          <div className="mt-1.5 border-l-2 border-border pl-3.5 text-[11px] leading-relaxed text-muted-foreground line-clamp-3 whitespace-pre-wrap">
             {!page ? '来源页面不存在'
               : source.kind === 'loading' ? '读取中…'
               : source.kind === 'gone' ? '来源段落已删除'
@@ -426,7 +426,7 @@ function CitationView(props: NodeViewProps) {
               <button
                 onMouseDown={e => e.preventDefault()}
                 onClick={() => { setOpen(false); onOpenPage(page.rel, { blockId }); }}
-                className="h-6 px-2 rounded-md text-[12px] text-primary hover:bg-muted transition-colors"
+                className="h-6 px-2 rounded-md text-xs text-primary hover:bg-muted transition-colors"
               >
                 打开来源
               </button>
@@ -434,7 +434,7 @@ function CitationView(props: NodeViewProps) {
             {props.editor.isEditable && <button
               onMouseDown={e => e.preventDefault()}
               onClick={() => { setOpen(false); deleteNode(); }}
-              className="h-6 px-2 rounded-md text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+              className="h-6 px-2 rounded-md text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
             >
               去掉出处
             </button>}

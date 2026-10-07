@@ -5,6 +5,9 @@ import { GRAPH_NODE_WIDTH } from '@/services/wiki/graphNodeMetrics';
 
 export { GRAPH_NODE_WIDTH, GRAPH_NODE_HEIGHT } from '@/services/wiki/graphNodeMetrics';
 
+/** 图谱节点的 SVG 描边粗细（图形描边，不是 lucide 图标）。design-token-exception: SVG 图形描边 */
+const STROKE = { shape: { strokeWidth: 1.5 }, focus: { strokeWidth: 2 } };
+
 const TYPE_COLOR = {
   question: 'var(--warning)',
   source: 'var(--type-epub)',
@@ -76,14 +79,17 @@ export function GraphNodeGlyph({ node, x, y, focused, previewed, cited, labelVis
     >
       <title>{`${label}：${node.title}${node.summary ? `\n${node.summary}` : ''}${node.available ? '' : '\n原书已不可用'}`}</title>
       <rect data-focus x={-48} y={-20} width={96} height={40} rx={5} fill="transparent" stroke="transparent" />
-      {previewed && <circle data-preview-ring cx={0} cy={-8} r={11} fill="none" stroke="var(--muted-foreground)" strokeWidth={1.5} />}
-      {focused && <circle data-focus-ring cx={0} cy={-8} r={11} fill="none" stroke="var(--primary)" strokeWidth={2} />}
+      {previewed && <circle data-preview-ring cx={0} cy={-8} r={11} fill="none" stroke="var(--muted-foreground)" {...STROKE.shape} />}
+      {focused && <circle data-focus-ring cx={0} cy={-8} r={11} fill="none" stroke="var(--primary)" {...STROKE.focus} />}
       {node.type === 'output' ? (
-        <rect data-glyph x={-radius} y={-8 - radius} width={radius * 2} height={radius * 2} rx={1.5} fill={fill} stroke={color} strokeWidth={1.5} />
+        <rect data-glyph x={-radius} y={-8 - radius} width={radius * 2} height={radius * 2} rx={1.5} fill={fill} stroke={color} {...STROKE.shape} />
+
       ) : node.type === 'book' ? (
-        <path data-glyph d={`M 0 ${-8 - radius - 1} L ${radius + 1} -8 L 0 ${-8 + radius + 1} L ${-radius - 1} -8 Z`} fill={fill} stroke={color} strokeWidth={1.5} />
+        <path data-glyph d={`M 0 ${-8 - radius - 1} L ${radius + 1} -8 L 0 ${-8 + radius + 1} L ${-radius - 1} -8 Z`} fill={fill} stroke={color} {...STROKE.shape} />
+
       ) : (
-        <circle data-glyph cx={0} cy={-8} r={radius} fill={fill} stroke={color} strokeWidth={1.5} />
+        <circle data-glyph cx={0} cy={-8} r={radius} fill={fill} stroke={color} {...STROKE.shape} />
+
       )}
       {labelVisible && (
         <>

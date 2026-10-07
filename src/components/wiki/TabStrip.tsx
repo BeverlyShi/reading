@@ -95,10 +95,10 @@ export function TabStrip({
   return (
     <div className="h-[38px] shrink-0 flex items-center gap-1 px-1.5 border-b border-border bg-muted/50">
       <NavButton label="后退" disabled={!active || active.cursor === 0} onClick={onBack}>
-        <ChevronLeft className="h-4 w-4" />
+        <ChevronLeft className="size-3" />
       </NavButton>
       <NavButton label="前进" disabled={!active || active.cursor >= active.history.length - 1} onClick={onForward}>
-        <ChevronRight className="h-4 w-4" />
+        <ChevronRight className="size-3" />
       </NavButton>
       <span aria-hidden className="shrink-0 w-px h-[18px] mx-1 bg-border" />
       <div
@@ -143,7 +143,7 @@ export function TabStrip({
       </div>
       {onClosePane && (
         <NavButton label="关闭此栏" onClick={onClosePane}>
-          <X className="h-4 w-4" />
+          <X className="size-3" />
         </NavButton>
       )}
     </div>
@@ -210,10 +210,10 @@ function Tab({
         }}
         className={cn(
           'group relative shrink basis-auto grow-0 min-w-0 max-w-[210px] h-7',
-          'flex items-center gap-1.5 pl-[9px] pr-[5px] rounded-md text-[12px] cursor-default select-none border',
+          'flex items-center gap-1.5 pl-[9px] pr-[5px] rounded-md text-xs cursor-default select-none border',
           !dragging && 'transition-colors',
           active
-            ? 'border-border bg-card text-foreground font-medium shadow-[0_1px_2px_rgba(30,41,80,0.08)]'
+            ? 'border-border bg-card text-foreground shadow-[0_1px_2px_rgba(30,41,80,0.08)]'
             : 'border-transparent text-foreground/60 hover:bg-muted hover:text-foreground',
           // 分隔线画在 3px 间距的正中间，不占位：画不画都不改标签的宽和距
           divider && 'before:absolute before:-left-[2px] before:top-1/2 before:h-3.5 before:w-px before:-translate-y-1/2 before:bg-border',
@@ -226,7 +226,7 @@ function Tab({
         {dot && <span className={dot} />}
         {(tab.main || tab.pinned) && (
           <Pin
-            className="h-[11px] w-[11px] shrink-0 text-muted-foreground"
+            className="size-2.5 shrink-0 text-muted-foreground"
             aria-label={tab.main ? `${title} 固定在这里` : `${title} 已钉住`}
           />
         )}
@@ -239,13 +239,13 @@ function Tab({
             onPointerDown={e => e.stopPropagation()}
             onClick={e => { e.stopPropagation(); onClose(); }}
             className={cn(
-              'w-4 h-4 shrink-0 flex items-center justify-center rounded-[4px] text-muted-foreground',
+              'size-4 shrink-0 flex items-center justify-center rounded-[4px] text-muted-foreground',
               'opacity-0 transition-opacity duration-[120ms] group-hover:opacity-100 focus-visible:opacity-100',
               'hover:bg-border hover:text-foreground',
               active && 'opacity-100',
             )}
           >
-            <X className="h-[11px] w-[11px]" />
+            <X className="size-2.5" />
           </button>
         )}
       </ContextMenuTrigger>
@@ -276,7 +276,7 @@ function NavButton({ label, disabled, onClick, children }: {
       disabled={disabled}
       title={label}
       aria-label={label}
-      className="w-6 h-6 shrink-0 flex items-center justify-center rounded-sm text-foreground/70 transition-colors hover:bg-background hover:text-foreground disabled:text-foreground/20 disabled:hover:bg-transparent"
+      className="size-6 shrink-0 flex items-center justify-center rounded-sm text-foreground/70 transition-colors hover:bg-background hover:text-foreground disabled:text-foreground/20 disabled:hover:bg-transparent"
     >
       {children}
     </button>

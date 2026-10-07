@@ -44,10 +44,12 @@ export function StatusRing({ status, className }: { status: QuestionStatus; clas
       {status === '已回答' ? (
         <>
           <circle cx="7" cy="7" r="7" fill="currentColor" />
+          {/* design-token-exception: 自绘状态圈的描边，不是 lucide 图标 */}
           <path d="M4.3 7.2 6.1 9l3.6-3.8" fill="none" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
         </>
       ) : (
         <>
+          {/* design-token-exception: 自绘状态圈的描边，不是 lucide 图标 */}
           <circle cx="7" cy="7" r="6.2" fill="none" stroke="currentColor" strokeWidth="1.6" />
           {status === '部分回答' && <path d="M7 4a3 3 0 0 1 0 6z" fill="currentColor" />}
         </>
@@ -76,7 +78,7 @@ export function FormatTile({ format, size = 'sm' }: { format: Book['format']; si
         tile,
       )}
     >
-      <Icon className={size === 'md' ? 'size-[15px]' : 'size-3'} />
+      <Icon className={size === 'md' ? 'size-3.5' : 'size-2.5'} />
     </span>
   );
 }

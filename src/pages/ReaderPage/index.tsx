@@ -46,7 +46,7 @@ export function ReaderPage(props: {
   if (vm.bookMissing) {
     return (
       <div className="flex h-full items-center justify-center bg-background">
-        <span className="text-muted-foreground text-sm">书籍不存在</span>
+        <span className="text-muted-foreground text-[13px]">书籍不存在</span>
       </div>
     );
   }
@@ -59,8 +59,8 @@ export function ReaderPage(props: {
     return (
       <div className="flex h-full items-center justify-center bg-background">
         <div className="text-center space-y-2">
-          <p className="text-sm text-muted-foreground">无法打开此书</p>
-          <p className="text-xs text-muted-foreground/60">浏览器预览模式下，请在导入后立即打开</p>
+          <p className="text-[13px] text-muted-foreground">无法打开此书</p>
+          <p className="text-[11px] text-muted-foreground/60">浏览器预览模式下，请在导入后立即打开</p>
           {/* 嵌入时没有「这一屏」可离开，返回钮不给 */}
           {!vm.embedded && (
             <Button variant="ghost" size="sm" className="mt-2" onClick={vm.shell.onClose}>返回</Button>

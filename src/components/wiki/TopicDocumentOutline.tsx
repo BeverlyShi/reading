@@ -34,12 +34,12 @@ export function TopicDocumentOutline({ body, scrollRef }: { body: HTMLElement | 
   const minLevel = Math.min(...headings.map(heading => heading.level));
   return (
     <nav ref={navRef} aria-label="文档目录">
-      <h2 className="mb-4 px-3 text-sm font-medium text-foreground">文档目录</h2>
-      {headings.length === 0 ? <p className="px-2 text-xs leading-relaxed text-muted-foreground">添加正文标题后会显示在这里。</p> : (
+      <h2 className="mb-4 px-3 text-[13px] font-semibold text-foreground">文档目录</h2>
+      {headings.length === 0 ? <p className="px-2 text-[11px] leading-relaxed text-muted-foreground">添加正文标题后会显示在这里。</p> : (
         <ScrollArea className="max-h-[calc(100dvh-220px)] [&_[data-slot=scroll-area-viewport]]:max-h-[calc(100dvh-220px)]">
           <Scrollspy targetRef={scrollRef} getSectionElement={getSectionElement} onUpdate={revealActive} history={false} offset={64} className="space-y-1 border-l border-border/60">
             {headings.map((heading, index) => (
-              <button key={index} type="button" title={heading.text} data-scrollspy-anchor={`${id}-${index}`} className="block w-full border-l-2 border-transparent py-1.5 pr-3 text-left text-xs leading-relaxed break-words text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[active=true]:border-primary data-[active=true]:font-medium data-[active=true]:text-primary" style={{ paddingLeft: 12 + Math.min(heading.level - minLevel, 3) * 12 }}>
+              <button key={index} type="button" title={heading.text} data-scrollspy-anchor={`${id}-${index}`} className="block w-full border-l-2 border-transparent py-1.5 pr-3 text-left text-[11px] leading-relaxed break-words text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[active=true]:border-primary data-[active=true]:text-primary" style={{ paddingLeft: 12 + Math.min(heading.level - minLevel, 3) * 12 }}>
                 {heading.text}
               </button>
             ))}

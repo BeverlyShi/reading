@@ -32,11 +32,11 @@ export function ExtensionImportSection() {
 
   return (
     <div>
-      <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground mb-2">浏览器插件 · 连接信息</p>
+      <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2">浏览器插件 · 连接信息</p>
       {endpoint ? (
         <>
           <div className="flex gap-1.5 items-center">
-            <div className="flex-1 h-7 px-2 rounded-md bg-muted/30 text-xs font-mono flex items-center gap-2 min-w-0">
+            <div className="flex-1 h-7 px-2 rounded-md bg-muted/30 text-[11px] font-mono flex items-center gap-2 min-w-0">
               <span className="text-muted-foreground shrink-0">:{endpoint.port}</span>
               <span className="truncate">{endpoint.token.slice(0, 8)}……</span>
             </div>
@@ -49,7 +49,7 @@ export function ExtensionImportSection() {
                   toast.error('复制失败，请手动选取');
                 }
               }}
-              className="h-7 px-2 rounded-md text-xs shrink-0 bg-primary text-primary-foreground"
+              className="h-7 px-2 rounded-md text-[11px] shrink-0 bg-primary text-primary-foreground"
             >
               复制
             </button>

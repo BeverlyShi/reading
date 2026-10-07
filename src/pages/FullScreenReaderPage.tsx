@@ -229,7 +229,7 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage, onOpenBook, o
   const restTopics = topics.length - shownTopics.length;
   const topBarActions = book && topBarSlot && createPortal(
     <div className="order-2 flex items-center gap-2">
-      <div aria-label="所在主题" role="group" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+      <div aria-label="所在主题" role="group" className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
         所在主题：
         {topics.length > 0 ? shownTopics.map(page => (
           <button key={page.rel} type="button" title={page.title} onClick={() => void leave(() => onOpenPage(page.rel))} className={CHIP_LINK}>
@@ -242,7 +242,7 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage, onOpenBook, o
         )}
       </div>
       <Button variant="ghost" className={BTN_SM_QUIET} onClick={() => setAssigning(true)}>
-        <FolderPlus className="size-[13px]" />放进主题
+        <FolderPlus className="size-3" />放进主题
       </Button>
       <MaterialMenu
         bookId={book.id}
@@ -321,7 +321,7 @@ export function FullScreenReaderPage({ bookId, onBack, onOpenPage, onOpenBook, o
               drag.target.side === 'left' ? (split ? 'left-6' : 'left-3') : (split ? 'right-6' : 'right-3'),
             )}
           >
-            <span className="text-[12px] text-primary [writing-mode:vertical-rl]">分屏打开</span>
+            <span className="text-[11px] text-primary [writing-mode:vertical-rl]">分屏打开</span>
             <span
               className={cn(
                 'absolute inset-y-0 w-[3px] rounded-full bg-primary',

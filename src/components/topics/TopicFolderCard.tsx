@@ -104,7 +104,7 @@ export function TopicFolderCard({
           data-select-ignore=""
           className="topic-card__menu absolute top-[18px] right-1.5 z-[2] flex size-7 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <MoreHorizontal className="size-[15px]" />
+          <MoreHorizontal className="size-3" />
         </DropdownMenuTrigger>
         <TopicMenuContent
           pinned={pinned}
@@ -131,7 +131,7 @@ export function TopicFolderCard({
         {showStatus && <StatusRing status={status} className="mr-1.5 inline-block shrink-0 align-[-2px]" />}
         {pinned && (
           <span role="img" aria-label="已固定到侧栏" title="已固定到侧栏" className="mr-1 inline-flex shrink-0 align-[-1px] text-muted-foreground">
-            <Pin className="size-[11px]" />
+            <Pin className="size-2.5" />
           </span>
         )}
       </InlineTopicTitle>

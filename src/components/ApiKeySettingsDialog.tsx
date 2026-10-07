@@ -48,7 +48,7 @@ function KeyField({
   return (
     <div className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-2">
-        <label className="text-xs font-medium text-foreground" htmlFor={id}>
+        <label className="text-[11px] text-foreground" htmlFor={id}>
           {label}
           <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
             {required ? '必填' : '可选'}
@@ -100,7 +100,7 @@ function AboutSection() {
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-foreground">当前版本 {version ?? '—'}</span>
+        <span className="text-[11px] text-foreground">当前版本 {version ?? '—'}</span>
         <Button
           variant="outline"
           size="sm"

@@ -138,17 +138,17 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
             <WikiInlineImage src={typeof src === 'string' ? src : undefined} alt={alt} pageRel={rel} {...rest} />
           ),
           code: ({ children }) => (
-            <code className="bg-muted rounded px-1 py-0.5 text-[12px] font-mono">{children}</code>
+            <code className="bg-muted rounded px-1 py-0.5 text-[11px] font-mono">{children}</code>
           ),
           pre: ({ children }) => (
-            <pre className="not-prose my-3 overflow-x-auto rounded-lg border border-border/70 bg-foreground/[0.04] px-3 py-2.5 text-[12px] leading-relaxed text-foreground/85 font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
+            <pre className="not-prose my-3 overflow-x-auto rounded-lg border border-border/70 bg-foreground/[0.04] px-3 py-2.5 text-xs leading-relaxed text-foreground/85 font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
               {children}
             </pre>
           ),
           table: ({ children }) => (
             <div className="not-prose my-3 overflow-hidden rounded-lg border border-border/70">
               <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-[13px]">{children}</table>
+                <table className="w-full border-collapse text-xs">{children}</table>
               </div>
             </div>
           ),
