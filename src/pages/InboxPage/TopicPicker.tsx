@@ -94,9 +94,9 @@ function RenameTopicInput({ folders, option, onRename, onDone }: {
         }}
         aria-label="主题新名称"
         aria-invalid={taken || undefined}
-        className="h-[30px] w-full rounded-md border border-primary bg-background px-2 text-[13px] text-foreground ring-3 ring-primary/15 outline-none"
+        className="h-[30px] w-full rounded-md border border-primary bg-background px-2 text-xs text-foreground ring-3 ring-primary/15 outline-none"
       />
-      {taken && <p role="alert" className="px-1 pt-1 pb-0.5 text-xs text-destructive">已有同名主题</p>}
+      {taken && <p role="alert" className="px-1 pt-1 pb-0.5 text-[11px] text-destructive">已有同名主题</p>}
     </div>
   );
 }
@@ -150,9 +150,9 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
         }}
         placeholder="搜索或新建主题…"
         aria-label="搜索或新建主题"
-        className="h-8 w-full bg-transparent px-2 text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
+        className="h-7 w-full bg-transparent px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground"
       />
-      {hint && <p className="px-2 pb-1 text-xs text-muted-foreground">{hint}</p>}
+      {hint && <p className="px-2 pb-1 text-[11px] text-muted-foreground">{hint}</p>}
       <div className="-mx-1 my-1 h-px bg-border" />
       <CommandList aria-label="主题" className="max-h-[min(280px,50vh)]">
         {list.map(option => {
@@ -174,7 +174,7 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
                 value={option.value}
                 data-checked={option.folderId === current}
                 onSelect={() => choose(option.value)}
-                className={cn('h-8 gap-2 rounded-md px-2 py-0 text-[13px] [&>svg:last-child]:text-primary', renamable && 'pr-9')}
+                className={cn('h-7 gap-2 rounded-md px-2 py-0 text-xs [&>svg:last-child]:text-primary', renamable && 'pr-9')}
               >
                 <span className="min-w-0 flex-1 truncate" title={option.name}>{option.name}</span>
               </CommandItem>
@@ -186,7 +186,7 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
                   onClick={() => setEditing(option.folderId)}
                   className="absolute top-[3px] right-1 flex size-[26px] items-center justify-center rounded-md text-muted-foreground opacity-0 outline-hidden transition-opacity group-hover/topic:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:opacity-100"
                 >
-                  <Pencil className="size-3.5" />
+                  <Pencil className="size-3" />
                 </button>
               )}
             </div>
@@ -196,9 +196,9 @@ function TopicPickerBody({ folders, current, hint, onPick, onCreate, onRename, o
           <CommandItem
             value={CREATE_VALUE}
             onSelect={() => choose(CREATE_VALUE)}
-            className="h-8 gap-2 rounded-md px-2 py-0 text-[13px] text-primary data-[selected=true]:text-primary [&>svg:last-child]:hidden"
+            className="h-7 gap-2 rounded-md px-2 py-0 text-xs text-primary data-[selected=true]:text-primary [&>svg:last-child]:hidden"
           >
-            <Plus className="size-3.5 text-primary" />
+            <Plus className="size-3 text-primary" />
             <span className="min-w-0 flex-1 truncate">新建主题「{q}」</span>
           </CommandItem>
         )}

@@ -16,7 +16,7 @@ import { collectItems } from './CollectControls';
 import { TopicPicker } from './TopicPicker';
 import { createTopicAndMove, deleteItems, markItemsSeen, moveFeeds, renameTopic, toggleFeedsPaused } from './feedActions';
 
-export const BAR_BTN = 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13px] outline-hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted [&_svg]:size-3.5';
+export const BAR_BTN = 'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs outline-hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted [&_svg]:size-3';
 const DIVIDER = 'mx-1 h-4 w-px bg-border';
 
 /** 浮条外壳：动作 | ×（不报选了几个；发现页的 DiscoverBulkBar 也套它） */
@@ -25,7 +25,7 @@ export function BarShell({ onClear, children }: { onClear: () => void; children:
     <div
       role="toolbar"
       aria-label="批量操作"
-      className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-xl border border-border bg-background py-1.5 pr-1.5 pl-1.5 text-[13px] whitespace-nowrap shadow-[0_12px_32px_rgba(0,0,0,.14)] animate-in fade-in-0 slide-in-from-bottom-2 duration-300 motion-reduce:animate-none"
+      className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-xl border border-border bg-background py-1.5 pr-1.5 pl-1.5 text-xs whitespace-nowrap shadow-[0_12px_32px_rgba(0,0,0,.14)] animate-in fade-in-0 slide-in-from-bottom-2 duration-300 motion-reduce:animate-none"
     >
       {children}
       <span aria-hidden="true" className={DIVIDER} />
@@ -34,9 +34,9 @@ export function BarShell({ onClear, children }: { onClear: () => void; children:
         aria-label="取消选择"
         title="取消选择"
         onClick={onClear}
-        className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+        className="flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
       >
-        <X className="size-3.5" />
+        <X className="size-3" />
       </button>
     </div>
   );

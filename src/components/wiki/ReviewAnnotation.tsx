@@ -29,9 +29,9 @@ const KIND_META: Record<ReviewChangeKind, { label: string; border: string }> = {
 function ChangeText({ label, text, struck }: { label: string; text: string; struck?: boolean }) {
   return (
     <div>
-      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="text-[11px] text-muted-foreground">{label}</div>
       <div
-        className={`whitespace-pre-wrap break-words font-mono text-xs leading-relaxed ${
+        className={`whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed ${
           struck ? 'text-muted-foreground line-through' : 'text-foreground/85'
         }`}
       >
@@ -59,15 +59,15 @@ export function ReviewAnnotation({ change, busy, onAccept, onRevert }: {
   return (
     <div className={`not-prose my-3 rounded-r-lg border-l-2 ${meta.border} bg-muted/40 px-3.5 py-2.5`}>
       <div className="flex items-center gap-2">
-        <span className="text-xs font-semibold text-foreground">
+        <span className="text-[11px] font-semibold text-foreground">
           {change.isFrontmatter ? '页面元信息已更新' : meta.label}
         </span>
         {change.isFrontmatter && (
           <button
             onClick={() => setOpen(v => !v)}
-            className="inline-flex items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
+            className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
           >
-            {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+            {open ? <ChevronDown className="size-2.5" /> : <ChevronRight className="size-2.5" />}
             {open ? '收起' : '展开'}
           </button>
         )}
@@ -76,21 +76,21 @@ export function ReviewAnnotation({ change, busy, onAccept, onRevert }: {
         <div className="mt-2 space-y-2">
           {oldText !== undefined && <ChangeText label="原来" text={oldText} struck />}
           {newText !== undefined && <ChangeText label="现在" text={newText} />}
-          {change.isTiptap && oldText === newText && <div className="text-xs text-muted-foreground">格式或属性已更新</div>}
+          {change.isTiptap && oldText === newText && <div className="text-[11px] text-muted-foreground">格式或属性已更新</div>}
         </div>
       )}
       <div className="mt-2.5 flex items-center gap-2">
         <button
           onClick={onAccept}
           disabled={busy}
-          className="h-6 px-2.5 rounded-md bg-success text-white text-[13px] hover:bg-success/90 disabled:opacity-50 transition-colors"
+          className="h-6 px-2.5 rounded-md bg-success text-white text-xs hover:bg-success/90 disabled:opacity-50 transition-colors"
         >
           ✓ 保留
         </button>
         <button
           onClick={onRevert}
           disabled={busy}
-          className="h-6 px-2.5 rounded-md border border-border text-[13px] text-foreground/80 hover:bg-muted disabled:opacity-50 transition-colors"
+          className="h-6 px-2.5 rounded-md border border-border text-xs text-foreground/80 hover:bg-muted disabled:opacity-50 transition-colors"
         >
           ✗ 撤销
         </button>
@@ -104,11 +104,11 @@ export function ReviewNeverBar({ busy, onMarkSeen }: { busy: boolean; onMarkSeen
   return (
     <div className="mb-4 flex items-center gap-2 rounded-xl border border-border bg-muted/40 px-3.5 py-2">
       <span className={`size-1.5 shrink-0 rounded-full ${REVIEW_DOT.never}`} />
-      <span className="flex-1 text-[13px] text-foreground">此页从未审查</span>
+      <span className="flex-1 text-xs text-foreground">此页从未审查</span>
       <button
         onClick={onMarkSeen}
         disabled={busy}
-        className="h-6 px-2.5 shrink-0 rounded-md bg-primary text-primary-foreground text-[13px] hover:bg-primary/90 disabled:opacity-50 transition-colors"
+        className="h-6 px-2.5 shrink-0 rounded-md bg-primary text-primary-foreground text-xs hover:bg-primary/90 disabled:opacity-50 transition-colors"
       >
         我看过了
       </button>
@@ -131,20 +131,20 @@ export function ReviewDirtyBar({ open, onToggle, busy, onAcceptAll }: {
   return (
     <div className="mb-4 flex items-center gap-2 rounded-xl border border-warning/30 bg-warning/10 px-3.5 py-2">
       <span className={`size-1.5 shrink-0 rounded-full ${REVIEW_DOT.dirty}`} />
-      <span className="flex-1 text-[13px] text-foreground">有未审查改动 · 审查完才能编辑</span>
+      <span className="flex-1 text-xs text-foreground">有未审查改动 · 审查完才能编辑</span>
       <button
         onClick={onAcceptAll}
         disabled={busy}
         title="全部当作已审查，磁盘内容一个字不动"
-        className="h-6 px-2 shrink-0 inline-flex items-center rounded-md text-[13px] text-foreground/80 hover:bg-muted hover:text-foreground disabled:opacity-50 transition-colors"
+        className="h-6 px-2 shrink-0 inline-flex items-center rounded-md text-xs text-foreground/80 hover:bg-muted hover:text-foreground disabled:opacity-50 transition-colors"
       >
         全部保留
       </button>
       <button
         onClick={onToggle}
-        className="h-6 px-2 shrink-0 inline-flex items-center gap-0.5 rounded-md text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+        className="h-6 px-2 shrink-0 inline-flex items-center gap-0.5 rounded-md text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
       >
-        {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+        {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
         {open ? '收起批注' : '展开批注'}
       </button>
     </div>
@@ -156,7 +156,7 @@ export function ReviewStateLine({ state }: { state: PageReviewState }) {
   return (
     <div className="flex items-center gap-2">
       <span title={REVIEW_LABEL[state]} className={`size-1.5 rounded-full ${REVIEW_DOT[state]}`} />
-      <span className="text-xs text-muted-foreground">{REVIEW_LABEL[state]}</span>
+      <span className="text-[11px] text-muted-foreground">{REVIEW_LABEL[state]}</span>
     </div>
   );
 }
@@ -173,11 +173,11 @@ export function ReviewBanner({ pages, onOpenPage }: {
     <div className="mb-3 rounded-xl border border-warning/30 bg-warning/10 px-3.5 py-2.5">
       <button
         onClick={() => setOpen(v => !v)}
-        className="w-full flex items-center gap-2 text-[13px] text-foreground"
+        className="w-full flex items-center gap-2 text-xs text-foreground"
       >
-        <AlertTriangle className="size-3.5 shrink-0 text-warning" />
+        <AlertTriangle className="size-3 shrink-0 text-warning" />
         <span className="flex-1 text-left">有页面存在未审查改动</span>
-        {open ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />}
+        {open ? <ChevronDown className="size-3 text-muted-foreground" /> : <ChevronRight className="size-3 text-muted-foreground" />}
       </button>
       {open && (
         <div className="mt-2 flex flex-col items-start gap-1 pl-[22px]">
@@ -186,7 +186,7 @@ export function ReviewBanner({ pages, onOpenPage }: {
               key={p.rel}
               onClick={() => onOpenPage(p.rel)}
               title={p.rel}
-              className="flex items-center gap-2 text-xs text-primary hover:underline"
+              className="flex items-center gap-2 text-[11px] text-primary hover:underline"
             >
               <span className={typeDotClass(p.type)} />
               {p.title}

@@ -134,23 +134,23 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
       </DialogDescription>
       <div className="px-5 pb-2">
         <label className="flex h-8 w-full items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
-          <Search aria-hidden="true" className="size-3.5" />
+          <Search aria-hidden="true" className="size-3" />
           <input
             autoFocus
             value={query}
             onChange={event => setQuery(event.target.value)}
             placeholder="搜索主题"
             aria-label="搜索主题"
-            className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
+            className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
           />
         </label>
       </div>
       <div className="max-h-[320px] min-h-0 overflow-auto px-3 pt-1 pb-2">
         {groups.length === 0 ? (
-          <div className="py-5 text-center text-[13px] text-muted-foreground">没有匹配的主题</div>
+          <div className="py-5 text-center text-xs text-muted-foreground">没有匹配的主题</div>
         ) : groups.map(({ status, pages }) => (
           <div key={status} role="group" aria-label={STATUS_LABEL[status]}>
-            <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted-foreground">{STATUS_LABEL[status]}</div>
+            <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">{STATUS_LABEL[status]}</div>
             {pages.map(page => {
               const on = picked.includes(page.rel);
               return (
@@ -161,7 +161,7 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
                   aria-checked={on}
                   aria-label={page.title}
                   onClick={() => toggle(page.rel)}
-                  className="flex min-h-9 w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-muted"
+                  className="flex min-h-9 w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted"
                 >
                   <CheckBox on={on} />
                   <StatusDot status={page.status as QuestionStatus} />
@@ -174,7 +174,7 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
       </div>
       <div className={FOOT}>
         <Button variant="ghost" className={cn(GHOST, 'gap-1.5')} onClick={() => onNewTopic(query.trim())}>
-          <Plus className="size-3.5" />新建主题
+          <Plus className="size-3" />新建主题
         </Button>
         <span className="flex-1" />
         <Button variant="ghost" className={GHOST} onClick={onCancel}>取消</Button>
@@ -194,7 +194,7 @@ export function CheckBox({ on }: { on: boolean }) {
         on ? 'border-primary bg-primary' : 'border-foreground/20 bg-background',
       )}
     >
-      {on && <Check className="size-3" />}
+      {on && <Check className="size-2.5" />}
     </span>
   );
 }

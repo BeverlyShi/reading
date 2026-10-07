@@ -54,16 +54,16 @@ type FolderDialog =
 /** .kids */
 const KIDS = 'ml-[13px] border-l border-black/[0.08] pl-[7px]';
 /** .also */
-const ALSO = 'flex flex-wrap items-center gap-1 px-1.5 pt-[3px] pb-[5px] text-xs text-muted-foreground';
+const ALSO = 'flex flex-wrap items-center gap-1 px-1.5 pt-[3px] pb-[5px] text-[11px] text-muted-foreground';
 /** .also .chip */
-const ALSO_CHIP = 'inline-flex h-[18px] max-w-[160px] cursor-pointer items-center rounded-full bg-background px-1.5 text-xs whitespace-nowrap text-foreground/70 hover:text-foreground';
+const ALSO_CHIP = 'inline-flex h-[18px] max-w-[160px] cursor-pointer items-center rounded-full bg-background px-1.5 text-[10px] whitespace-nowrap text-foreground/70 hover:text-foreground';
 const NODE_ICON = 'size-3.5 shrink-0 text-muted-foreground';
 const KID_ICON = 'size-3.5 shrink-0 text-muted-foreground';
 /** 行尾悬停才出的小按钮 */
 const ROW_ACTION = TREE_ACTION;
 const DROP_TARGET = 'data-[drop-target=true]:bg-primary/8 data-[drop-target=true]:ring-1 data-[drop-target=true]:ring-primary/40';
 /** .menu-cap */
-const MENU_CAP = 'px-2 pt-1.5 pb-1 text-xs text-muted-foreground';
+const MENU_CAP = 'px-2 pt-1.5 pb-1 text-[11px] text-muted-foreground';
 
 const bookKey = (bookId: string) => `book:${bookId}`;
 
@@ -209,33 +209,33 @@ export function TopicMaterialsRail({
             onClick={() => toggleSet(setClosedFolders, folder.id)}
             className={cn(TREE_NODE, TREE_NODE_HOVER, DROP_TARGET)}
           >
-            <ChevronRight aria-hidden="true" className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+            <ChevronRight aria-hidden="true" className={cn('size-3 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
             <Folder aria-hidden="true" className={NODE_ICON} />
             <span className="min-w-0 flex-1 truncate">{folder.name}</span>
           </button>
           <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100">
             <DropdownMenu>
               <DropdownMenuTrigger aria-label={`添加到${folder.name}`} title="添加" disabled={disabled} className={ROW_ACTION}>
-                <Plus className="size-3.5" />
+                <Plus className="size-3" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="min-w-40">
                 <DropdownMenuItem className={MENU_ITEM} disabled={!onImport} onClick={() => { expandFolder(folder.id); onImport?.(folder.id); }}>
-                  <Upload className="size-3.5" />导入资料
+                  <Upload className="size-3" />导入资料
                 </DropdownMenuItem>
                 {!exceedsFolderDepth(materials, null, folder.id) && (
                   <DropdownMenuItem className={MENU_ITEM} disabled={!canOrganize} onClick={() => showDialog({ kind: 'create', parentId: folder.id })}>
-                    <FolderPlus className="size-3.5" />新建文件夹
+                    <FolderPlus className="size-3" />新建文件夹
                   </DropdownMenuItem>
                 )}
               </DropdownMenuContent>
             </DropdownMenu>
             <DropdownMenu>
               <DropdownMenuTrigger aria-label={`文件夹操作：${folder.name}`} title="更多操作" disabled={!canOrganize} className={ROW_ACTION}>
-                <MoreHorizontal className="size-3.5" />
+                <MoreHorizontal className="size-3" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
-                <DropdownMenuItem className={MENU_ITEM} onClick={() => showDialog({ kind: 'rename', folder })}><Pencil className="size-3.5" />重命名</DropdownMenuItem>
-                <DropdownMenuItem className={MENU_ITEM} variant="destructive" onClick={() => showDialog({ kind: 'delete', folder })}><Trash2 className="size-3.5" />删除文件夹</DropdownMenuItem>
+                <DropdownMenuItem className={MENU_ITEM} onClick={() => showDialog({ kind: 'rename', folder })}><Pencil className="size-3" />重命名</DropdownMenuItem>
+                <DropdownMenuItem className={MENU_ITEM} variant="destructive" onClick={() => showDialog({ kind: 'delete', folder })}><Trash2 className="size-3" />删除文件夹</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -283,7 +283,7 @@ export function TopicMaterialsRail({
             onClick={() => toggleSet(setOpenBooks, bookId)}
             className={cn(TREE_NODE, TREE_NODE_HOVER, 'pr-7')}
           >
-            <ChevronRight aria-hidden="true" className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+            <ChevronRight aria-hidden="true" className={cn('size-3 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
             {book ? <FormatTile format={book.format} /> : <span aria-hidden="true" className="size-[22px] shrink-0 rounded-md bg-muted-foreground/10" />}
             <span className="min-w-0 flex-1 truncate">{title}</span>
             {others.length > 0 && <ShareCount count={others.length + 1} title="也在其他主题里" />}
@@ -294,42 +294,42 @@ export function TopicMaterialsRail({
               title="更多"
               className={cn(ROW_ACTION, 'absolute top-1/2 right-1 -translate-y-1/2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100')}
             >
-              <MoreHorizontal className="size-3.5" />
+              <MoreHorizontal className="size-3" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-auto min-w-[220px]">
               <DropdownMenuItem className={MENU_ITEM} disabled={!book} onClick={() => onOpenPage(tabRel)}>
-                <BookOpen className="size-3.5" /><span className="flex-1">打开原文</span>
+                <BookOpen className="size-3" /><span className="flex-1">打开原文</span>
               </DropdownMenuItem>
               <DropdownMenuItem className={MENU_ITEM} disabled={!book || !onOpenMaterialFullScreen} onClick={() => onOpenMaterialFullScreen?.(bookId)}>
-                <Maximize2 className="size-3.5" /><span className="flex-1">整屏阅读（看它在哪些主题）</span>
+                <Maximize2 className="size-3" /><span className="flex-1">整屏阅读（看它在哪些主题）</span>
               </DropdownMenuItem>
               <DropdownMenuItem className={MENU_ITEM} disabled={!onInsertLink || disabled || !book} onClick={() => onInsertLink?.(tabRel)}>
-                <Link2 className="size-3.5" /><span className="flex-1">引用到文章</span>
+                <Link2 className="size-3" /><span className="flex-1">引用到文章</span>
               </DropdownMenuItem>
               <DropdownMenuItem className={MENU_ITEM} disabled={!canOrganize} onClick={() => showDialog({ kind: 'move', bookId, title })}>
-                <FolderInput className="size-3.5" /><span className="flex-1">移到文件夹…</span>
+                <FolderInput className="size-3" /><span className="flex-1">移到文件夹…</span>
               </DropdownMenuItem>
               {(canNewSummary || canNewKnowledge) && <DropdownMenuSeparator />}
               {canNewSummary && (
                 <DropdownMenuItem className={MENU_ITEM} onClick={() => fromMenu(() => onNewSummary?.(bookId))}>
-                  <FileText className="size-3.5" /><span className="flex-1">写内容总结</span>
+                  <FileText className="size-3" /><span className="flex-1">写内容总结</span>
                 </DropdownMenuItem>
               )}
               {canNewKnowledge && (
                 <>
                   <DropdownMenuItem className={MENU_ITEM} onClick={() => fromMenu(() => onNewKnowledge?.('concept', bookId))}>
-                    <Lightbulb className="size-3.5" /><span className="flex-1">新建概念…</span>
+                    <Lightbulb className="size-3" /><span className="flex-1">新建概念…</span>
                   </DropdownMenuItem>
                   <DropdownMenuItem className={MENU_ITEM} onClick={() => fromMenu(() => onNewKnowledge?.('entity', bookId))}>
-                    <User className="size-3.5" /><span className="flex-1">新建实体…</span>
+                    <User className="size-3" /><span className="flex-1">新建实体…</span>
                   </DropdownMenuItem>
                 </>
               )}
               <DropdownMenuSeparator />
               <DropdownMenuItem className={MENU_ITEM} disabled={disabled || !onRemoveBook} onClick={() => onRemoveBook?.(bookId)}>
-                <LogOut className="size-3.5" /><span className="flex-1">从本主题移出</span>
+                <LogOut className="size-3" /><span className="flex-1">从本主题移出</span>
               </DropdownMenuItem>
-              <div className="px-2 pt-1.5 pb-1.5 text-xs text-muted-foreground">删除资料只能在「全部资料」里做</div>
+              <div className="px-2 pt-1.5 pb-1.5 text-[11px] text-muted-foreground">删除资料只能在「全部资料」里做</div>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -364,7 +364,7 @@ export function TopicMaterialsRail({
             )) : canNewSummary ? (
               <PendingSummaryNode iconClassName="size-3.5" onClick={() => onNewSummary?.(bookId)} />
             ) : (
-              <TreeNode disabled icon={<File aria-hidden="true" className="size-3.5 shrink-0" />} label="内容总结 · 未收录" />
+              <TreeNode disabled icon={<File aria-hidden="true" className="size-3 shrink-0" />} label="内容总结 · 未收录" />
             )}
             {excerpts.pages.map(excerpt => (
               <TreeNode
@@ -386,7 +386,7 @@ export function TopicMaterialsRail({
                   className={cn(TREE_NODE, 'cursor-pointer text-muted-foreground outline-hidden hover:bg-black/[0.045] hover:text-primary focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-muted-foreground')}
                 >
                   <span aria-hidden="true" className="w-3.5 shrink-0" />
-                  <Plus aria-hidden="true" className="size-3.5 shrink-0" />
+                  <Plus aria-hidden="true" className="size-3 shrink-0" />
                   <span className="min-w-0 flex-1 truncate">新建…</span>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="w-auto min-w-44">
@@ -397,17 +397,17 @@ export function TopicMaterialsRail({
                       disabled={hasSummary}
                       onClick={() => onNewSummary(bookId)}
                     >
-                      <FileText className="size-3.5" /><span className="flex-1">内容总结</span>
-                      {hasSummary && <span className="text-xs text-muted-foreground">已有</span>}
+                      <FileText className="size-3" /><span className="flex-1">内容总结</span>
+                      {hasSummary && <span className="text-[11px] text-muted-foreground">已有</span>}
                     </DropdownMenuItem>
                   )}
                   {onNewKnowledge && (
                     <>
                       <DropdownMenuItem className={MENU_ITEM} onClick={() => onNewKnowledge('concept', bookId)}>
-                        <Lightbulb className="size-3.5" /><span className="flex-1">概念…</span>
+                        <Lightbulb className="size-3" /><span className="flex-1">概念…</span>
                       </DropdownMenuItem>
                       <DropdownMenuItem className={MENU_ITEM} onClick={() => onNewKnowledge('entity', bookId)}>
-                        <User className="size-3.5" /><span className="flex-1">实体…</span>
+                        <User className="size-3" /><span className="flex-1">实体…</span>
                       </DropdownMenuItem>
                     </>
                   )}
@@ -440,18 +440,18 @@ export function TopicMaterialsRail({
               title="更多"
               className={cn(ROW_ACTION, 'absolute top-1/2 right-1 -translate-y-1/2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100')}
             >
-              <MoreHorizontal className="size-3.5" />
+              <MoreHorizontal className="size-3" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-auto min-w-40">
               {onRenameOutput && (
                 <DropdownMenuItem className={MENU_ITEM} onClick={() => onRenameOutput(output)}>
-                  <Pencil className="size-3.5" /><span className="flex-1">重命名</span>
+                  <Pencil className="size-3" /><span className="flex-1">重命名</span>
                 </DropdownMenuItem>
               )}
               {onRenameOutput && onDeleteOutput && <DropdownMenuSeparator />}
               {onDeleteOutput && (
                 <DropdownMenuItem className={MENU_ITEM} variant="destructive" onClick={() => onDeleteOutput(output)}>
-                  <Trash2 className="size-3.5" /><span className="flex-1">删除</span>
+                  <Trash2 className="size-3" /><span className="flex-1">删除</span>
                 </DropdownMenuItem>
               )}
             </DropdownMenuContent>
@@ -477,31 +477,31 @@ export function TopicMaterialsRail({
 
   return (
     <section aria-label="主题资料">
-      <TreeGroup icon={<PenLine aria-hidden="true" className="size-3 shrink-0" />} label="工作台" className="mt-0" />
+      <TreeGroup icon={<PenLine aria-hidden="true" className="size-2.5 shrink-0" />} label="工作台" className="mt-0" />
       {/* 工作台 = 用户自己建的文档；主题本身是容器，不占一行 */}
       {outputs.map(renderOutput)}
-      <TreeNode add disabled={!onNewOutput} icon={<Plus aria-hidden="true" className="size-3.5 shrink-0" />} label="新建主题页" onClick={onNewOutput} />
+      <TreeNode add disabled={!onNewOutput} icon={<Plus aria-hidden="true" className="size-3 shrink-0" />} label="新建主题页" onClick={onNewOutput} />
 
       <TreeGroup
         data-materials-group=""
-        icon={<Library aria-hidden="true" className="size-3 shrink-0" />}
+        icon={<Library aria-hidden="true" className="size-2.5 shrink-0" />}
         label="资料"
         className={DROP_TARGET}
         {...dropProps(null)}
         action={(
           <DropdownMenu>
             <DropdownMenuTrigger aria-label="添加资料" title="添加资料" disabled={disabled} className={cn(ROW_ACTION, 'size-6')}>
-              <Plus className="size-3.5" />
+              <Plus className="size-3" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="min-w-44">
               <DropdownMenuItem className={MENU_ITEM} disabled={!onAddExisting} onClick={onAddExisting}>
-                <Plus className="size-3.5" />添加已有资料…
+                <Plus className="size-3" />添加已有资料…
               </DropdownMenuItem>
               <DropdownMenuItem className={MENU_ITEM} disabled={!onImport} onClick={() => onImport?.(null)}>
-                <Download className="size-3.5" />导入新资料
+                <Download className="size-3" />导入新资料
               </DropdownMenuItem>
               <DropdownMenuItem className={MENU_ITEM} disabled={!canOrganize} onClick={() => showDialog({ kind: 'create', parentId: null })}>
-                <FolderPlus className="size-3.5" />新建文件夹
+                <FolderPlus className="size-3" />新建文件夹
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -512,9 +512,9 @@ export function TopicMaterialsRail({
         <div className={cn(ALSO, 'py-1.5')}>还没有资料。可以从未归类里挑，或者直接导入。</div>
       )}
 
-      {drag.dragging && createPortal(<div className="pointer-events-none fixed z-50 max-w-64 rounded-md border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md"
+      {drag.dragging && createPortal(<div className="pointer-events-none fixed z-50 max-w-64 rounded-md border bg-popover px-3 py-2 text-[11px] text-popover-foreground shadow-md"
         style={{ left: drag.dragging.x + 12, top: drag.dragging.y + 12 }} role="status">{dragHint}</div>, document.body)}
-      {dragMessage && <p role="status" className="px-2 py-1 text-xs text-muted-foreground">{dragMessage}</p>}
+      {dragMessage && <p role="status" className="px-2 py-1 text-[11px] text-muted-foreground">{dragMessage}</p>}
       <Dialog open={dialog !== null} onOpenChange={value => { if (!value) setDialog(null); }}>
         <DialogContent>
           <DialogHeader>
@@ -536,7 +536,7 @@ export function TopicMaterialsRail({
             } catch (e) { setError(e instanceof Error ? e.message : '无法保存文件夹'); }
           }} className="space-y-4">
             <Input aria-label="文件夹名称" placeholder="文件夹名称" value={name} onChange={event => { setName(event.target.value); setError(''); }} autoFocus />
-            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            {error && <p role="alert" className="text-[13px] text-destructive">{error}</p>}
             <DialogFooter><Button type="button" variant="outline" onClick={() => setDialog(null)}>取消</Button><Button type="submit" disabled={!name.trim() || !canOrganize}>保存</Button></DialogFooter>
           </form>}
           {dialog?.kind === 'delete' && <DialogFooter><Button variant="outline" onClick={() => setDialog(null)}>取消</Button><Button variant="destructive" disabled={!canOrganize} onClick={() => apply(deleteMaterialFolder(materials, dialog.folder.id))}>删除文件夹</Button></DialogFooter>}

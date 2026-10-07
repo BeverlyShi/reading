@@ -81,12 +81,12 @@ function PickBody({ topicTitle, topicRel, existingBookIds, index, onCancel, onIm
         aria-checked={on}
         aria-label={book.title}
         onClick={() => toggle(book.id)}
-        className="flex min-h-9 w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-muted"
+        className="flex min-h-9 w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted"
       >
         <CheckBox on={on} />
         <FormatTile format={book.format} />
         <span className="min-w-0 flex-1 truncate" title={book.title}>{book.title}</span>
-        {count > 0 && <span className="shrink-0 text-xs text-muted-foreground">已在其他主题</span>}
+        {count > 0 && <span className="shrink-0 text-[11px] text-muted-foreground">已在其他主题</span>}
       </button>
     );
   };
@@ -97,35 +97,35 @@ function PickBody({ topicTitle, topicRel, existingBookIds, index, onCancel, onIm
       <DialogDescription className={SUB}>从已有资料里挑；已经在别的主题里的也能加，资料始终只有一份。</DialogDescription>
       <div className="px-5 pb-2">
         <label className="flex h-8 w-full items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
-          <Search aria-hidden="true" className="size-3.5" />
+          <Search aria-hidden="true" className="size-3" />
           <input
             autoFocus
             value={query}
             onChange={event => setQuery(event.target.value)}
             placeholder="搜索资料"
             aria-label="搜索资料"
-            className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
+            className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
           />
         </label>
       </div>
       <div className="max-h-[340px] min-h-0 overflow-auto px-3 pt-1 pb-2">
         {unclassified.length > 0 && (
           <div role="group" aria-label="未归类">
-            <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted-foreground">未归类</div>
+            <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">未归类</div>
             {unclassified.map(row)}
           </div>
         )}
         {elsewhere.length > 0 && (
           <div role="group" aria-label="已在其他主题">
-            <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted-foreground">已在其他主题</div>
+            <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">已在其他主题</div>
             {elsewhere.map(row)}
           </div>
         )}
-        {candidates.length === 0 && <div className="py-5 text-center text-[13px] text-muted-foreground">没有可添加的资料</div>}
+        {candidates.length === 0 && <div className="py-5 text-center text-xs text-muted-foreground">没有可添加的资料</div>}
       </div>
       <div className={FOOT}>
         <Button variant="ghost" className={cn(GHOST, 'gap-1.5')} onClick={onImport}>
-          <Download className="size-3.5" />导入新资料
+          <Download className="size-3" />导入新资料
         </Button>
         <span className="flex-1" />
         <Button variant="ghost" className={GHOST} onClick={onCancel}>取消</Button>

@@ -81,9 +81,9 @@ export function TocPanel({ toc, activeHref, onSelect, onClose, contained = false
       )}
     >
       <div className="h-11 flex items-center justify-between pl-4 pr-2 shrink-0 border-b border-white/10">
-        <span className="text-base font-semibold">目录</span>
+        <span className="text-sm font-semibold">目录</span>
         <Button variant="ghost" size="icon" className="size-7" onClick={onClose}>
-          <X className="size-3.5" />
+          <X className="size-3" />
         </Button>
       </div>
       {/* 原生滚动容器：max-height 作用于容器自身，溢出即滚动。
@@ -92,7 +92,7 @@ export function TocPanel({ toc, activeHref, onSelect, onClose, contained = false
       <div className={cn('overflow-y-auto overscroll-contain py-2', contained ? 'min-h-0' : 'max-h-[calc(100vh-102px)]')}>
         {toc.length > 0
           ? <TocItems items={toc} depth={0} activeHref={activeHref} onSelect={onSelect} onClose={onClose} />
-          : <p className="px-4 py-3 text-xs text-muted-foreground">暂无目录</p>
+          : <p className="px-4 py-3 text-[11px] text-muted-foreground">暂无目录</p>
         }
       </div>
     </div>
@@ -121,7 +121,7 @@ function TocItems({ items, depth, activeHref, onSelect, onClose }: TocItemsProps
               data-toc-href={item.href}
               style={{ paddingLeft: `${16 + depth * 16}px` }}
               className={cn(
-                'w-full text-left py-2 pr-4 text-sm rounded-sm transition-colors',
+                'w-full text-left py-2 pr-4 text-[13px] rounded-sm transition-colors',
                 'hover:bg-muted/50 active:bg-muted',
                 isActive ? 'text-primary bg-primary/8'
  : 'text-foreground/80'

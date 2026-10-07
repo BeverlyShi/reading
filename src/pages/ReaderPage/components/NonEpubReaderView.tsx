@@ -24,7 +24,7 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
       {embedded && (
         <SheetTrigger render={
           <Button variant="ghost" size="icon" className="size-7">
-            <Settings2 className="size-3.5" />
+            <Settings2 className="size-3" />
           </Button>
         } />
       )}
@@ -87,12 +87,12 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
           <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 pointer-events-none">
             <div className="rounded-full px-4 py-1.5 text-center bg-background/80 backdrop-blur-sm border border-border/40 shadow-sm">
               {book.format === 'pdf' && vm.nonEpubCurPage > 0 && (
-                <p className="text-xs truncate max-w-[16rem] leading-none text-foreground/70">
+                <p className="text-[11px] truncate max-w-[16rem] leading-none text-foreground/70">
 
                   第 {vm.nonEpubCurPage} 页
                 </p>
               )}
-              <p className="text-xs tabular-nums leading-none mt-0.5 text-foreground/60">
+              <p className="text-[11px] tabular-nums leading-none mt-0.5 text-foreground/60">
                 {vm.nonEpubProgress > 0 ? `${vm.nonEpubProgress}%` : '--'}
               </p>
             </div>

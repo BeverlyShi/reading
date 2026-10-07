@@ -103,14 +103,14 @@ function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate
 
   const inUse = (page: WikiPage) => ((usage.get(page.rel)?.length ?? 0) > 0 ? '已在用' : null);
   const row = (page: WikiPage, tail: ReactNode) => (
-    <div key={page.rel} role="group" aria-label={page.title} className="flex min-h-9 items-center gap-2.5 rounded-md px-2 py-1.5 text-[13px]">
-      <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+    <div key={page.rel} role="group" aria-label={page.title} className="flex min-h-9 items-center gap-2.5 rounded-md px-2 py-1.5 text-xs">
+      <Icon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1 truncate" title={page.title}>{page.title}</span>
-      {inUse(page) && <span className="shrink-0 text-xs text-muted-foreground">{inUse(page)}</span>}
+      {inUse(page) && <span className="shrink-0 text-[11px] text-muted-foreground">{inUse(page)}</span>}
       {tail}
     </div>
   );
-  const caption = (text: string) => <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted-foreground">{text}</div>;
+  const caption = (text: string) => <div className="px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">{text}</div>;
   const hasList = !!check.hit || similar.length > 0;
 
   return (
@@ -123,7 +123,7 @@ function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate
       </DialogDescription>
       <div className="px-5 pb-3">
         <label className="flex h-9 w-full items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-muted-foreground">
-          <Icon aria-hidden="true" className="size-3.5" />
+          <Icon aria-hidden="true" className="size-3" />
           <input
             ref={inputRef}
             value={name}
@@ -133,13 +133,13 @@ function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate
             onKeyDown={event => {
               if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); }
             }}
-            className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
+            className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
           />
         </label>
         <p
           role="status"
           className={cn(
-            'mt-2 min-h-5 text-xs leading-[1.6]',
+            'mt-2 min-h-5 text-[11px] leading-[1.6]',
             check.state === 'empty' ? 'text-muted-foreground'
               : check.state === 'invalid' || check.state === 'taken' ? 'text-destructive'
                 : 'text-foreground/75',
@@ -155,7 +155,7 @@ function NewKnowledgeBody({ target, index, extraTitles, busy, onCancel, onCreate
             <>
               {caption(`相近的${label}`)}
               {similar.map(({ page, attached }) => row(page, attached ? (
-                <span className="shrink-0 text-xs text-muted-foreground">已挂在这里</span>
+                <span className="shrink-0 text-[11px] text-muted-foreground">已挂在这里</span>
               ) : (
                 <Button variant="ghost" className={BTN_SM_QUIET} disabled={busy} onClick={() => onAttach(page.rel)}>挂过来</Button>
               )))}

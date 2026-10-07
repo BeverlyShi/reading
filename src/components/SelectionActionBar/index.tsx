@@ -220,7 +220,7 @@ export function SelectionActionBar({
 
       {hint && (
         <div style={hintStyle}>
-          <span className="rounded-[32px] bg-muted px-2.5 py-1 text-xs leading-none
+          <span className="rounded-[32px] bg-muted px-2.5 py-1 text-[11px] leading-none
  text-muted-foreground">
             {hint}
           </span>

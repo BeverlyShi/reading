@@ -106,13 +106,13 @@ function TopicChip({ page, onOpen }: { page: WikiPage; onOpen: () => void }) {
       type="button"
       title={`进入主题「${page.title}」`}
       onClick={onOpen}
-      className="inline-flex h-6 max-w-[260px] min-w-0 flex-[0_1_auto] items-center gap-1.5 rounded-full bg-muted px-2.5 text-xs text-muted-foreground outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
+      className="inline-flex h-6 max-w-[260px] min-w-0 flex-[0_1_auto] items-center gap-1.5 rounded-full bg-muted px-2.5 text-[11px] text-muted-foreground outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
     >
       <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[status])} />
       <span className="shrink-0">{STATUS_LABEL[status]}</span>
       <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
       <span className="min-w-0 truncate text-foreground">{page.title}</span>
-      <ChevronRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground/70" />
+      <ChevronRight aria-hidden="true" className="size-2.5 shrink-0 text-muted-foreground/70" />
     </button>
   );
 }
@@ -139,11 +139,11 @@ function OpenRow({ item, topic, onToggle, onStart, onLink, onUnlink, onRemove, o
         onClick={onToggle}
         className="size-4 shrink-0 rounded-[5px] border-[1.5px] border-foreground/25 bg-background outline-hidden hover:border-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       />
-      <span title={item.text} className="min-w-0 flex-[1_1_auto] truncate text-[13px] leading-normal">{item.text}</span>
+      <span title={item.text} className="min-w-0 flex-[1_1_auto] truncate text-xs leading-normal">{item.text}</span>
 
       {topic && <TopicChip page={topic} onOpen={() => onOpenTopic(topic.rel)} />}
       {linked && !topic && (
-        <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-muted px-2.5 text-xs text-muted-foreground">主题已删除</span>
+        <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-muted px-2.5 text-[11px] text-muted-foreground">主题已删除</span>
       )}
 
       <div className={cn(ROW_ACTIONS, !menuOpen && HOVER_ONLY)}>
@@ -151,9 +151,9 @@ function OpenRow({ item, topic, onToggle, onStart, onLink, onUnlink, onRemove, o
           <button
             type="button"
             onClick={onStart}
-            className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary/10 px-2.5 text-[13px] text-primary outline-hidden hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary/10 px-2.5 text-xs text-primary outline-hidden hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <FolderPlus aria-hidden="true" className="size-3.5" />
+            <FolderPlus aria-hidden="true" className="size-3" />
             开始研究
           </button>
         )}
@@ -163,29 +163,29 @@ function OpenRow({ item, topic, onToggle, onStart, onLink, onUnlink, onRemove, o
             title="更多"
             className={ICON_BTN}
           >
-            <MoreHorizontal className="size-4" />
+            <MoreHorizontal className="size-3.5" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-auto min-w-[196px]">
             {linked ? (
               <DropdownMenuItem className={MENU_ITEM} onClick={onUnlink}>
-                <Unlink className="size-3.5" />
+                <Unlink className="size-3" />
                 <span className="flex-1">解除关联</span>
               </DropdownMenuItem>
             ) : (
               <>
                 <DropdownMenuItem className={MENU_ITEM} onClick={onStart}>
-                  <FolderPlus className="size-3.5" />
+                  <FolderPlus className="size-3" />
                   <span className="flex-1">开始研究（新建主题）</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem className={MENU_ITEM} onClick={onLink}>
-                  <Link2 className="size-3.5" />
+                  <Link2 className="size-3" />
                   <span className="flex-1">关联到已有主题…</span>
                 </DropdownMenuItem>
               </>
             )}
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" className={MENU_ITEM} onClick={onRemove}>
-              <Trash2 className="size-3.5" />
+              <Trash2 className="size-3" />
               <span className="flex-1">删除</span>
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -205,10 +205,10 @@ function DoneRow({ item, onToggle }: { item: TodoItem; onToggle: () => void }) {
         onClick={onToggle}
         className="flex size-4 shrink-0 items-center justify-center rounded-[5px] bg-muted-foreground/70 text-background outline-hidden hover:bg-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       >
-        <Check aria-hidden="true" className="size-3" />
+        <Check aria-hidden="true" className="size-2.5" />
       </button>
-      <span title={item.text} className="min-w-0 flex-[1_1_auto] truncate text-[13px] text-muted-foreground line-through">{item.text}</span>
-      <span className="shrink-0 text-xs text-muted-foreground">
+      <span title={item.text} className="min-w-0 flex-[1_1_auto] truncate text-xs text-muted-foreground line-through">{item.text}</span>
+      <span className="shrink-0 text-[11px] text-muted-foreground">
         {item.doneDate ? `${how} · ${formatDoneDate(item.doneDate)}` : how}
       </span>
     </li>
@@ -227,16 +227,16 @@ function AddRow({ empty, onAdd }: { empty: boolean; onAdd: (text: string) => voi
   };
   return (
     <label className="flex h-11 cursor-text items-center gap-2.5 border-b border-border/70 px-3.5 text-muted-foreground focus-within:bg-sidebar">
-      <Plus aria-hidden="true" className="size-4 shrink-0" />
+      <Plus aria-hidden="true" className="size-3.5 shrink-0" />
       <input
         aria-label="新待办"
         value={draft}
         onChange={event => setDraft(event.target.value)}
         onKeyDown={onKeyDown}
         placeholder={empty ? '比如：研究 AI 生物医药' : '写下要做的事，回车添加'}
-        className="h-10 min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground/70"
+        className="h-10 min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/70"
       />
-      {draft.trim() && <span aria-hidden="true" className="shrink-0 text-xs text-muted-foreground/70">回车</span>}
+      {draft.trim() && <span aria-hidden="true" className="shrink-0 text-[11px] text-muted-foreground/70">回车</span>}
     </label>
   );
 }
@@ -354,14 +354,14 @@ export function TodoSection({ onOpenTopic }: {
   if (status === 'unavailable') {
     body = (
       <div className="flex flex-col items-start gap-2.5 px-4 pt-5 pb-[22px]">
-        <p className="text-[13px] leading-relaxed">先选择 wiki 目录</p>
-        <p className="text-xs leading-relaxed text-muted-foreground">待办存在 wiki 目录里的「待办.md」，选好目录就能添加。</p>
+        <p className="text-xs leading-relaxed">先选择 wiki 目录</p>
+        <p className="text-[11px] leading-relaxed text-muted-foreground">待办存在 wiki 目录里的「待办.md」，选好目录就能添加。</p>
         <button
           type="button"
           onClick={() => { void chooseRoot().catch(e => toast.error(messageOf(e, '选择目录失败，请重试'))); }}
-          className="mt-0.5 inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary/10 px-2.5 text-[13px] text-primary hover:bg-primary/15"
+          className="mt-0.5 inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary/10 px-2.5 text-xs text-primary hover:bg-primary/15"
         >
-          <FolderPlus aria-hidden="true" className="size-3.5" />
+          <FolderPlus aria-hidden="true" className="size-3" />
           选择 wiki 目录
         </button>
       </div>
@@ -369,12 +369,12 @@ export function TodoSection({ onOpenTopic }: {
   } else if (status === 'error') {
     body = (
       <div role="alert" className="flex flex-col items-start gap-2.5 px-4 pt-5 pb-[22px]">
-        <p className="text-[13px] leading-relaxed">{error ?? '待办读取失败'}</p>
-        <p className="text-xs leading-relaxed text-muted-foreground">为免盖掉文件里的内容，读不出来时不能编辑。</p>
+        <p className="text-xs leading-relaxed">{error ?? '待办读取失败'}</p>
+        <p className="text-[11px] leading-relaxed text-muted-foreground">为免盖掉文件里的内容，读不出来时不能编辑。</p>
         <button
           type="button"
           onClick={() => void useTodoStore.getState().reload()}
-          className="mt-0.5 inline-flex h-7 items-center rounded-md px-2.5 text-xs text-foreground/70 hover:bg-muted hover:text-foreground"
+          className="mt-0.5 inline-flex h-7 items-center rounded-md px-2.5 text-[11px] text-foreground/70 hover:bg-muted hover:text-foreground"
         >
           重试
         </button>
@@ -387,8 +387,8 @@ export function TodoSection({ onOpenTopic }: {
         <AddRow empty={empty} onAdd={add} />
         {empty && (
           <div className="flex flex-col gap-1.5 px-4 pt-5 pb-[22px]">
-            <p className="text-[13px] leading-relaxed">写下接下来想做的事，回车添加。</p>
-            <p className="text-xs leading-relaxed text-muted-foreground">
+            <p className="text-xs leading-relaxed">写下接下来想做的事，回车添加。</p>
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
               想研究的事点「开始研究」，会建成一个主题；主题阶段完成时，这条待办自动打勾。
             </p>
           </div>
@@ -416,9 +416,9 @@ export function TodoSection({ onOpenTopic }: {
               type="button"
               aria-expanded={doneOpen}
               onClick={toggleDoneOpen}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md text-xs text-muted-foreground outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md text-[11px] text-muted-foreground outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
-              {doneOpen ? <ChevronDown aria-hidden="true" className="size-3.5" /> : <ChevronRight aria-hidden="true" className="size-3.5" />}
+              {doneOpen ? <ChevronDown aria-hidden="true" className="size-3" /> : <ChevronRight aria-hidden="true" className="size-3" />}
               已完成
             </button>
             {doneOpen && (
@@ -435,7 +435,7 @@ export function TodoSection({ onOpenTopic }: {
   return (
     <section aria-labelledby="workbench-todo-heading" className="flex min-w-0 flex-[3_1_460px] flex-col gap-2.5">
       <div className="flex h-6 items-center gap-2">
-        <h2 id="workbench-todo-heading" className="text-base font-semibold">待办</h2>
+        <h2 id="workbench-todo-heading" className="text-sm font-semibold">待办</h2>
       </div>
       <div className="overflow-hidden rounded-[14px] border border-border bg-card shadow-[0_1px_2px_rgba(0,0,0,.04)]">
         {body}

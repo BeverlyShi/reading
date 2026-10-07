@@ -32,7 +32,7 @@ export function ConfirmDeleteDialog({
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
               <Trash2 className="h-[18px] w-[18px]" />
             </span>
-            <DialogTitle className="text-base font-semibold">{title}</DialogTitle>
+            <DialogTitle className="text-sm font-semibold">{title}</DialogTitle>
           </div>
           <DialogDescription className="text-center leading-relaxed">{description}</DialogDescription>
         </DialogHeader>

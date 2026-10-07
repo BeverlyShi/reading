@@ -54,7 +54,7 @@ export function RenameInput({ feed, onDone, className }: { feed: Feed; onDone: (
         if (e.key === 'Escape') { cancelled.current = true; onDone(); }
       }}
       aria-label={`订阅源名称：${feed.title}`}
-      className={cn('h-7 bg-background px-1.5 text-[13px]', className)}
+      className={cn('h-6 bg-background px-1.5 text-xs', className)}
     />
   );
 }
@@ -92,13 +92,13 @@ export function FeedRowMenu({ feed, folderId, folders, hasUnseen, onRename, onUn
             <Button
               variant="ghost"
               size="icon"
-              className="size-7 text-muted-foreground"
+              className="size-6 text-muted-foreground"
               title="更多操作"
               aria-label={`更多操作：${feed.title}`}
             />
           )}
         >
-          <MoreHorizontal className="size-4" />
+          <MoreHorizontal className="size-3.5" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-auto min-w-40" finalFocus={() => !keepFocus.current}>
           {hasUnseen && (

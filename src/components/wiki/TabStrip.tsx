@@ -95,10 +95,10 @@ export function TabStrip({
   return (
     <div className="h-[38px] shrink-0 flex items-center gap-1 px-1.5 border-b border-border bg-muted/50">
       <NavButton label="后退" disabled={!active || active.cursor === 0} onClick={onBack}>
-        <ChevronLeft className="size-3.5" />
+        <ChevronLeft className="size-3" />
       </NavButton>
       <NavButton label="前进" disabled={!active || active.cursor >= active.history.length - 1} onClick={onForward}>
-        <ChevronRight className="size-3.5" />
+        <ChevronRight className="size-3" />
       </NavButton>
       <span aria-hidden className="shrink-0 w-px h-[18px] mx-1 bg-border" />
       <div
@@ -143,7 +143,7 @@ export function TabStrip({
       </div>
       {onClosePane && (
         <NavButton label="关闭此栏" onClick={onClosePane}>
-          <X className="size-3.5" />
+          <X className="size-3" />
         </NavButton>
       )}
     </div>
@@ -210,7 +210,7 @@ function Tab({
         }}
         className={cn(
           'group relative shrink basis-auto grow-0 min-w-0 max-w-[210px] h-7',
-          'flex items-center gap-1.5 pl-[9px] pr-[5px] rounded-md text-[13px] cursor-default select-none border',
+          'flex items-center gap-1.5 pl-[9px] pr-[5px] rounded-md text-xs cursor-default select-none border',
           !dragging && 'transition-colors',
           active
             ? 'border-border bg-card text-foreground shadow-[0_1px_2px_rgba(30,41,80,0.08)]'
@@ -226,7 +226,7 @@ function Tab({
         {dot && <span className={dot} />}
         {(tab.main || tab.pinned) && (
           <Pin
-            className="size-3 shrink-0 text-muted-foreground"
+            className="size-2.5 shrink-0 text-muted-foreground"
             aria-label={tab.main ? `${title} 固定在这里` : `${title} 已钉住`}
           />
         )}
@@ -245,7 +245,7 @@ function Tab({
               active && 'opacity-100',
             )}
           >
-            <X className="size-3" />
+            <X className="size-2.5" />
           </button>
         )}
       </ContextMenuTrigger>

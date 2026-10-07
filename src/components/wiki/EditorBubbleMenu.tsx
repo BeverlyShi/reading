@@ -118,11 +118,11 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCiteParag
             // mousedown 会把编辑器的选区抢走，拦住才不会点一下就丢了要格式化的那段
             onMouseDown={e => e.preventDefault()}
             onClick={() => item.run(editor, { requestCite: onCiteParagraph })}
-            className={`flex h-6 items-center gap-1 rounded-md px-2 text-[13px] transition-colors ${
+            className={`flex h-6 items-center gap-1 rounded-md px-2 text-xs transition-colors ${
               on ? 'bg-muted text-foreground' : 'text-foreground hover:bg-muted'
             }`}
           >
-            <Icon className="size-3.5" />
+            <Icon className="size-3" />
 
             {item.label}
           </button>
