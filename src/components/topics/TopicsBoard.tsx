@@ -14,8 +14,8 @@
  *
  * 多选：卡片左上角外溢圆形勾选框（悬停出现，页面有选中时常驻），Cmd/Ctrl+点击切换、Shift+点击按渲染顺序（不含收起的列）选区间，
  * 已有选中时普通点击卡片 / 标题也是切换。选中卡片品牌色描边 + 浅底。展开的列头悬停出组勾选框，收起的竖条没有。
- * 拖一张已选中的卡片 = 拖全部选中项（其他选中卡片一起变淡），放到某列把其中状态不同的批量改过去（handlers.onSetStatusMany）；
- * 列只要拖动集合里有一项状态与它不同就可放。拖未选中的卡片只拖它自己，选择不变。dataTransfer 仍只写被拖那张的 rel。
+ * 拖一张已选中的卡片 = 拖全部选中项（其他选中卡片一起变淡），放到某列把其中状态不同的批量改过去（handlers.onSetStatusMany，
+ * 选中集合只有这一张也走它），放下后清空选择；列只要拖动集合里有一项状态与它不同就可放。拖未选中的卡片只拖它自己，选择不变。dataTransfer 仍只写被拖那张的 rel。
  * 有选中时列底部留出底部操作条的高度，最后一张卡片能滚到操作条上方。
  */
 import { useRef, useState, type DragEvent } from 'react';
@@ -89,10 +89,10 @@ export function TopicsBoard({ entries, searching, pinned, handlers, groups }: {
     onDrop: (event: DragEvent<HTMLElement>) => {
       event.preventDefault();
       const pages = dragSet.filter(page => (page.status ?? '未解答') !== status);
-      const multi = dragSet.length > 1;
+      const fromSelection = !!dragging && handlers.selected.has(dragging.rel);
       endDrag();
       if (pages.length === 0) return;
-      if (multi) handlers.onSetStatusMany(pages, status);
+      if (fromSelection) handlers.onSetStatusMany(pages, status);
       else handlers.onSetStatus(pages[0], status);
     },
   });

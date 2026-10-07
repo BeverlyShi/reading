@@ -14,10 +14,11 @@
  *
  * 多选（主题首页批 2）：三种布局都能勾选（勾选框悬停出现、有选中时常驻；Cmd/Ctrl+点击切换、Shift+点击按当前布局渲染顺序选区间，
  * 已有选中时普通点击就是切换）。选中状态在这里：selected（rel，按插入顺序）+ anchor（上次点的那项，区间起点）。
- * 搜索、进地图、换知识库、删除成功、按 Esc 都清空；切布局保留；索引刷新后剔掉已不存在的。
+ * 搜索、进地图、换知识库、按 Esc 都清空；批量操作做完也清空，操作条随之消失（改状态、看板多选拖拽放下、删除成功；
+ * 删除弹窗点取消保留）；切布局保留；索引刷新后剔掉已不存在的。
  * 有选中时底部浮出操作条（TopicsSelectionBar）：取消选择 / 改状态（handleSetStatusMany，撤销写回全部原文）/
- * 删除（同一个删除确认弹窗，多个主题时汇总计数，confirmDelete 逐个删、撤销恢复全部文件与固定位置）。
- * 看板拖一张已选中的卡片 = 拖全部选中项。除删除弹窗与删除 toast 外不报选了几个。
+ * 删除（同一个删除确认弹窗，多个主题时汇总计数：资料按整批删完后算，文档只计各自独占的；confirmDelete 逐个删、
+ * 撤销恢复全部文件与固定位置）。看板拖一张已选中的卡片 = 拖全部选中项。除删除弹窗与删除 toast 外不报选了几个。
  *
  * 资料托盘与审查提示条已搬走：资料走侧栏「资料」，审查提示条在工作台首页（WorkbenchHomePage）。
  * 所有写盘都记人工编辑（markUserEdit），免得索引对账把自己的改动当成 AI 写的。
@@ -37,7 +38,7 @@ import { createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wik
 import { createTopicFile, isValidTopicTitle, TITLE_RULE_MESSAGE } from '@/services/topics/createTopic';
 import { renameTopic } from '@/services/topics/renameTopic';
 import {
-  exclusiveTopicBookIds, exclusiveTopicOutputs, topicMaterialBookIds,
+  exclusiveBookIdsForTopics, exclusiveTopicOutputs, topicMaterialBookIds,
   unclassifiedBooks,
 } from '@/services/topics/topicStats';
 import {
@@ -280,19 +281,19 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
   // ── 删除：主题文件 + 只链到它的文档（可一次删多个）。删之前把原文读下来，读全了才给撤销 ──
   const deleteTarget = useMemo(() => {
     if (!deleting.length) return null;
+    // 资料按整批删完后算（只被这批主题共同引用的也会回到未归类）；文档却只计、只删各主题各自独占的——
+    // 被这批主题共同引用的文档不删也不计，是有意的产品决定：删多了比留着更难挽回
     const outputs = new Set<string>();
     const materials = new Set<string>();
-    const exclusive = new Set<string>();
     for (const page of deleting) {
       for (const output of exclusiveTopicOutputs(index, page.rel)) outputs.add(output.rel);
       for (const id of topicMaterialBookIds(page, books)) materials.add(id);
-      for (const id of exclusiveTopicBookIds(page, index, books)) exclusive.add(id);
     }
     return {
       titles: deleting.map(page => page.title),
       outputs: outputs.size,
       materials: materials.size,
-      exclusive: exclusive.size,
+      exclusive: exclusiveBookIdsForTopics(deleting, index, books).length,
     };
   }, [deleting, index, books]);
 
@@ -460,7 +461,8 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
       else pinTopic(root, page.rel, page.title);
     },
     onSetStatus: (page, next) => void handleSetStatus(page, next),
-    onSetStatusMany: (pages, next) => void handleSetStatusMany(pages, next),
+    // 只有看板拖已选中的卡片走这里：放下即清空选择
+    onSetStatusMany: (pages, next) => { clearSelection(); void handleSetStatusMany(pages, next); },
     onDelete: page => setDeleting([page]),
     editingRel,
     onStartRename: page => setEditingRel(page.rel),
@@ -473,7 +475,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
     onSelectMany: selectMany,
   }), [
     root, pinned, onOpenPage, handleSetStatus, handleSetStatusMany, editingRel, validateRename, renamePage,
-    selectedSet, selecting, selectTopic, selectMany,
+    selectedSet, selecting, selectTopic, selectMany, clearSelection,
   ]);
 
   const groupControls = useMemo<TopicGroupControls>(() => ({
@@ -600,7 +602,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook, onOpenWorkbenchHome }: {
       {root && !mapOn && selecting && (
         <TopicsSelectionBar
           onClear={clearSelection}
-          onSetStatus={status => void handleSetStatusMany(selectedPages, status)}
+          onSetStatus={status => { clearSelection(); void handleSetStatusMany(selectedPages, status); }}
           onDelete={() => setDeleting(selectedPages)}
         />
       )}

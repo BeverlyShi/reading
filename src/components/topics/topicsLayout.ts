@@ -20,7 +20,7 @@ export interface TopicItemHandlers {
   onOpen: (page: WikiPage) => void;
   onTogglePin: (page: WikiPage) => void;
   onSetStatus: (page: WikiPage, status: QuestionStatus) => void;
-  /** 批量改状态（看板拖动一组选中卡片用），已是该状态的会跳过 */
+  /** 批量改状态（看板拖动已选中的卡片用，放下后页面清空选择），已是该状态的会跳过 */
   onSetStatusMany: (pages: WikiPage[], status: QuestionStatus) => void;
   onDelete: (page: WikiPage) => void;
   /** 正在原地改名的主题（同时只编辑一个）；null = 没有 */

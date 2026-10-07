@@ -922,7 +922,7 @@ describe('多选', () => {
       expect(bar()).toBeNull();
     });
 
-    it('批量改状态：写每个文件、带撤销 toast，撤销写回原文；选择保留', async () => {
+    it('批量改状态：写每个文件、带撤销 toast，撤销写回原文；选择清空、操作条消失', async () => {
       renderPage();
       fireEvent.click(checkbox('选择：研究二'));
       fireEvent.click(checkbox('选择：待办'));
@@ -934,7 +934,9 @@ describe('多选', () => {
       expect(state.files.get('questions/待办.md')!.text).toContain('status: 已回答');
       expect(state.markUserEdit).toHaveBeenCalledTimes(2);
       expect(state.refreshIndex).toHaveBeenCalledTimes(1);
-      expect(bar()).not.toBeNull();
+      expect(bar()).toBeNull();
+      expect(isChecked('选择：研究二')).toBe('false');
+      expect(isChecked('选择：待办')).toBe('false');
 
       const [, options] = state.toast.mock.calls[0] as unknown as [string, { action: { onClick: () => void } }];
       options.action.onClick();
@@ -952,7 +954,7 @@ describe('多选', () => {
       expect(state.wiki.writeFile).toHaveBeenCalledTimes(1);
     });
 
-    it('批量删除：弹窗「删除 N 个主题？」列出标题、汇总计数；确认后删文件、清空选择，撤销恢复文件与固定位置', async () => {
+    it('批量删除：弹窗「删除 N 个主题？」列出标题、汇总计数（资料按整批删完后算，共同引用的文档不删不计）；确认后删文件、清空选择，撤销恢复文件与固定位置', async () => {
       useTopicPinsStore.setState({ pins: { '/test-wiki': ['questions/研究二.md', 'questions/研究一.md', 'questions/待办.md'] } });
       renderPage();
       fireEvent.click(checkbox('选择：研究一'));
@@ -961,7 +963,8 @@ describe('多选', () => {
       const dialog = await screen.findByRole('alertdialog');
       expect(within(dialog).getByText('删除 2 个主题？')).toBeInTheDocument();
       expect(within(within(dialog).getByRole('list', { name: '要删除的主题' })).getAllByRole('listitem').map(li => li.textContent)).toEqual(['研究一', '待办']);
-      expect(dialog).toHaveTextContent('1 篇主题页会一起删除。里面的 3 份资料不会删，只是不再属于这些主题，其中 2 份会回到未归类。');
+      // b2 同属研究一与待办，两个都删后也回到未归类；稿二同链两者，不删不计
+      expect(dialog).toHaveTextContent('1 篇主题页会一起删除。里面的 3 份资料不会删，只是不再属于这些主题，其中 3 份会回到未归类。');
 
       fireEvent.click(within(dialog).getByRole('button', { name: '删除主题' }));
       await waitFor(() => expect(state.wiki.deleteFile).toHaveBeenCalledTimes(3));
@@ -978,6 +981,22 @@ describe('多选', () => {
       expect(state.files.get('questions/研究一.md')!.text).toBe(head('部分回答', ['b1', 'b2']));
       expect(state.files.get('questions/待办.md')!.text).toBe(head('未解答', ['b2', 'b3']));
       expect(state.files.get('输出/稿一.md')!.text).toBe('[[研究一]]');
+    });
+
+    it('批量删除计数：仍属于其他未删主题的资料不算回到未归类；弹窗取消后选择与操作条保留', async () => {
+      renderPage();
+      fireEvent.click(checkbox('选择：研究一'));
+      fireEvent.click(checkbox('选择：研究二'));
+      fireEvent.click(within(bar()!).getByRole('button', { name: '删除' }));
+      const dialog = await screen.findByRole('alertdialog');
+      // b2 还在待办里，只有 b1 回到未归类
+      expect(dialog).toHaveTextContent('里面的 2 份资料不会删，只是不再属于这些主题，其中 1 份会回到未归类。');
+      fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(state.wiki.deleteFile).not.toHaveBeenCalled();
+      expect(bar()).not.toBeNull();
+      expect(isChecked('选择：研究一')).toBe('true');
+      expect(isChecked('选择：研究二')).toBe('true');
     });
 
     it('有选中时「⋯ → 删除主题」仍是单个文案', async () => {
@@ -997,7 +1016,7 @@ describe('多选', () => {
     });
     const dataTransfer = () => ({ setData: vi.fn(), getData: vi.fn(), effectAllowed: '', dropEffect: '', types: [] as string[] });
 
-    it('拖一张已选中的卡片 = 拖全部选中项：一起变淡，放到另一列把状态不同的都改过去', async () => {
+    it('拖一张已选中的卡片 = 拖全部选中项：一起变淡，放到另一列把状态不同的都改过去；放下后选择清空', async () => {
       renderPage();
       fireEvent.click(checkbox('选择：研究二'));
       fireEvent.click(card('questions/待办.md'));
@@ -1019,8 +1038,13 @@ describe('多选', () => {
       await waitFor(() => expect(state.toast).toHaveBeenCalledWith('「研究二」改为待研究', expect.anything()));
       expect(state.wiki.writeFile).toHaveBeenCalledTimes(1);
       expect(state.files.get('questions/研究二.md')!.text).toContain('status: 未解答');
+      expect(bar()).toBeNull();
+      expect(card('questions/研究二.md')).not.toHaveAttribute('data-selected', 'true');
+      expect(card('questions/待办.md')).not.toHaveAttribute('data-selected', 'true');
 
       state.toast.mockClear();
+      fireEvent.click(checkbox('选择：研究二'));
+      fireEvent.click(card('questions/待办.md'));
       const dt2 = dataTransfer();
       fireEvent.dragStart(card('questions/待办.md'), { dataTransfer: dt2 });
       fireEvent.dragOver(screen.getByRole('button', { name: '展开「阶段完成」' }), { dataTransfer: dt2 });
@@ -1028,6 +1052,20 @@ describe('多选', () => {
       await waitFor(() => expect(state.toast).toHaveBeenCalledWith('已把所选主题改为阶段完成', expect.anything()));
       expect(state.files.get('questions/待办.md')!.text).toContain('status: 已回答');
       expect(state.files.get('questions/研究二.md')!.text).toContain('status: 已回答');
+      expect(bar()).toBeNull();
+    });
+
+    it('只选中一张并拖它到另一列：状态改了、选择清空、操作条消失', async () => {
+      renderPage();
+      fireEvent.click(checkbox('选择：研究一'));
+      const dt = dataTransfer();
+      fireEvent.dragStart(card('questions/研究一.md'), { dataTransfer: dt });
+      fireEvent.dragOver(section('待研究'), { dataTransfer: dt });
+      fireEvent.drop(section('待研究'), { dataTransfer: dt });
+      await waitFor(() => expect(state.toast).toHaveBeenCalledWith('「研究一」改为待研究', expect.anything()));
+      expect(state.files.get('questions/研究一.md')!.text).toContain('status: 未解答');
+      expect(bar()).toBeNull();
+      expect(card('questions/研究一.md')).not.toHaveAttribute('data-selected', 'true');
     });
 
     it('拖未选中的卡片只拖它自己，选择不变', async () => {
