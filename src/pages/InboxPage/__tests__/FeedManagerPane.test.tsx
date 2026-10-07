@@ -1,8 +1,8 @@
 /**
- * FeedManagerPane.test.tsx — 发现页：默认打开第一个分类、「已订阅」表格（出身小字与文件夹下拉）、
- * 分类卡片的订阅 / 取消订阅确认、搜索时高亮跳到第一个有命中的标签。
+ * FeedManagerPane.test.tsx — 发现页：只有目录分类（「已订阅」标签与表格已退役）、默认打开第一个分类、
+ * 页头「添加来源」「OPML」、分类卡片的订阅 / 取消订阅确认、搜索时高亮跳到第一个有命中的分类。
  *
- * 真渲染 FeedManagerPane 与 DeleteFeedDialog；store、目录、添加来源弹窗与收录控件打桩。
+ * 真渲染 FeedManagerPane 与 DeleteFeedDialog；store、目录与添加来源弹窗打桩。
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,10 +13,7 @@ import { FeedManagerPane } from '../FeedManagerPane';
 const state = vi.hoisted(() => ({
   feeds: [] as Feed[],
   folders: [] as FeedFolder[],
-  updateFeed: vi.fn(async () => {}),
-  markFeedSeen: vi.fn(async () => {}),
   deleteFeed: vi.fn(async () => {}),
-  moveFeedToFolder: vi.fn(async () => {}),
   followDirectoryFeeds: vi.fn(async (list: unknown[]) => list.length),
   toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
 }));
@@ -25,16 +22,13 @@ vi.mock('sonner', () => ({ toast: state.toast }));
 vi.mock('@/stores/inboxStore', () => {
   const snapshot = () => ({
     feeds: state.feeds, folders: state.folders,
-    updateFeed: state.updateFeed, markFeedSeen: state.markFeedSeen, deleteFeed: state.deleteFeed,
-    moveFeedToFolder: state.moveFeedToFolder, followDirectoryFeeds: state.followDirectoryFeeds,
+    deleteFeed: state.deleteFeed, deleteFeeds: vi.fn(), followDirectoryFeeds: state.followDirectoryFeeds,
   });
   return {
     useInboxStore: Object.assign((select: (s: unknown) => unknown) => select(snapshot()), { getState: snapshot }),
   };
 });
 vi.mock('../AddSourceDialog', () => ({ AddSourceDialog: () => null }));
-// 头像从 InboxItemRow 取，它连带的收录控件会一路拖进书库 store，这里用不上
-vi.mock('../CollectControls', () => ({ CollectSplitButton: () => null, SavedTag: () => null }));
 
 const CATEGORIES: DirectoryCategory[] = [
   {
@@ -62,13 +56,6 @@ const feed = (id: string, title: string, url: string, patch: Partial<Feed> = {})
 
 const chip = (name: RegExp) => screen.getByRole('button', { name });
 const isActive = (el: HTMLElement) => el.className.includes('bg-accent ');
-/** base-ui 的 Select 只认高亮着的选项：先把指针移上去高亮，再点。 */
-const pick = async (option: HTMLElement) => {
-  fireEvent.pointerMove(option, { pointerType: 'mouse' });
-  fireEvent.mouseMove(option);
-  await waitFor(() => expect(option).toHaveAttribute('data-highlighted'));
-  fireEvent.click(option);
-};
 const renderPane = () => render(<FeedManagerPane onOpenInbox={vi.fn()} />);
 
 beforeEach(() => {
@@ -81,53 +68,29 @@ beforeEach(() => {
 });
 
 describe('标签行', () => {
-  it('默认选中第一个分类，没有「我的导入」；标签和标题都不报数', () => {
+  it('只有目录分类，默认选中第一个；没有「已订阅」标签与表格，也没有「我的导入」；标签和标题都不报数', () => {
     renderPane();
     expect(screen.queryByText(/我的导入/)).not.toBeInTheDocument();
-    expect(chip(/^已订阅$/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^已订阅$/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('拉取频率')).not.toBeInTheDocument();
+    expect(screen.queryByText('自行添加')).not.toBeInTheDocument();
     expect(isActive(chip(/^科技$/))).toBe(true);
-    expect(isActive(chip(/^已订阅$/))).toBe(false);
+    expect(isActive(chip(/^设计$/))).toBe(false);
     expect(screen.queryByText(/\d+ ?\/ ?\d+|个源|个启用/)).not.toBeInTheDocument();
   });
 
-  it('搜索时高亮跳到第一个有命中的标签，没命中的灰掉', () => {
+  it('页头保留「添加来源」「OPML」', () => {
+    renderPane();
+    expect(screen.getByRole('button', { name: '添加来源' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /OPML/ })).toBeInTheDocument();
+  });
+
+  it('搜索时高亮跳到第一个有命中的分类，没命中的灰掉', () => {
     renderPane();
     const search = screen.getByRole('textbox', { name: '搜索订阅源' });
     fireEvent.change(search, { target: { value: '每日设计' } });
     expect(isActive(chip(/^设计$/))).toBe(true);
     expect(chip(/科技/)).toBeDisabled();
-    expect(chip(/^已订阅$/)).toBeDisabled();
-
-    fireEvent.change(search, { target: { value: '阮一峰' } });
-    expect(isActive(chip(/^已订阅$/))).toBe(true);
-  });
-});
-
-describe('「已订阅」表格', () => {
-  it('列出全部源：目录内的写分类名，自加的写「自行添加」', () => {
-    renderPane();
-    fireEvent.click(chip(/^已订阅$/));
-    expect(screen.getByText('文件夹')).toBeInTheDocument();
-    // 标签行里也有一枚「科技」（分类标签不再带数字），所以按数量认：表格里那一行是第二处
-    expect(screen.getAllByText('科技')).toHaveLength(2);
-    expect(screen.getByText('自行添加')).toBeInTheDocument();
-  });
-
-  it('改文件夹调 moveFeedToFolder，选「未归类」传 null', async () => {
-    renderPane();
-    fireEvent.click(chip(/^已订阅$/));
-
-    const trigger = screen.getByRole('combobox', { name: '文件夹：少数派' });
-    expect(trigger).toHaveTextContent('未归类');
-    fireEvent.click(trigger);
-    await pick(await screen.findByRole('option', { name: '博客' }));
-    await waitFor(() => expect(state.moveFeedToFolder).toHaveBeenCalledWith('a', 'f1'));
-
-    const second = screen.getByRole('combobox', { name: '文件夹：阮一峰' });
-    expect(second).toHaveTextContent('博客');
-    fireEvent.click(second);
-    await pick(await screen.findByRole('option', { name: '未归类' }));
-    await waitFor(() => expect(state.moveFeedToFolder).toHaveBeenCalledWith('b', null));
   });
 });
 

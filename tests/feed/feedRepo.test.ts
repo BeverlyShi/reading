@@ -23,6 +23,7 @@ import {
   insertItemsIgnore, listItems, setItemStatus, updateItemContent, markFeedSeen, markSaved, unmarkSaved,
   countUnseenSince, archiveOlderThan,
   toFeedFolder, listFolders, insertFolder, renameFolder, deleteFolder, setFeedFolder,
+  buildUpdateByIdsBatch, setFeedsFolder, setFeedsEnabled, setItemsStatus,
 } from '../../src/services/feed/feedRepo';
 import type { ParsedItem } from '../../src/services/feed/types';
 
@@ -244,6 +245,43 @@ describe('feed_folders 读写', () => {
       { sql: 'DELETE FROM feed_folders WHERE id = ?', params: ['d1'] },
     ]);
     expect(dbExecute).not.toHaveBeenCalled();
+  });
+});
+
+describe('批量写（订阅表格的多选）', () => {
+  it('setFeedsFolder：一条 IN 语句走原子批；null = 移回未分类', async () => {
+    await setFeedsFolder(['f1', 'f2'], 'd1');
+    expect(executeBatchAtomic).toHaveBeenLastCalledWith([
+      { sql: 'UPDATE feeds SET folder_id = ? WHERE id IN (?, ?)', params: ['d1', 'f1', 'f2'] },
+    ]);
+    await setFeedsFolder(['f1'], null);
+    expect(executeBatchAtomic).toHaveBeenLastCalledWith([
+      { sql: 'UPDATE feeds SET folder_id = ? WHERE id IN (?)', params: [null, 'f1'] },
+    ]);
+  });
+
+  it('setFeedsEnabled：enabled 落成 0/1', async () => {
+    await setFeedsEnabled(['f1', 'f2'], false);
+    expect(executeBatchAtomic).toHaveBeenLastCalledWith([
+      { sql: 'UPDATE feeds SET enabled = ? WHERE id IN (?, ?)', params: [0, 'f1', 'f2'] },
+    ]);
+  });
+
+  it('setItemsStatus：条目状态批量改', async () => {
+    await setItemsStatus(['i1', 'i2'], 'unseen');
+    expect(executeBatchAtomic).toHaveBeenLastCalledWith([
+      { sql: 'UPDATE feed_items SET status = ? WHERE id IN (?, ?)', params: ['unseen', 'i1', 'i2'] },
+    ]);
+  });
+
+  it('空列表不打库；超过 500 个按块拆成多条，仍在同一批里', async () => {
+    await setItemsStatus([], 'seen');
+    expect(executeBatchAtomic).not.toHaveBeenCalled();
+    const ids = Array.from({ length: 1201 }, (_, i) => `i${i}`);
+    const batch = buildUpdateByIdsBatch('feed_items', 'status', 'seen', ids);
+    expect(batch).toHaveLength(3);
+    expect(batch.map(st => st.params.length - 1)).toEqual([500, 500, 201]);
+    expect(batch.flatMap(st => st.params.slice(1))).toEqual(ids);
   });
 });
 

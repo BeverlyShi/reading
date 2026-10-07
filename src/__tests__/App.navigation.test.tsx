@@ -64,12 +64,12 @@ vi.mock('@/stores/bookStore', () => {
 // 订阅的调度器与红点都在应用级起，导航测试只关心「切过去能落到那一屏」。
 vi.mock('@/stores/inboxStore', () => {
   const store = {
-    unseenTodayCount: 0, init: vi.fn(async () => {}), selectFeed: vi.fn(), selectFolder: vi.fn(),
+    unseenTodayCount: 0, init: vi.fn(async () => {}), setScope: vi.fn(), focusFeed: vi.fn(),
     feeds: [{ id: 'feed-1', title: '某个源', enabled: true, folderId: 'folder-1', failCount: 0 }],
     folders: [{ id: 'folder-1', name: '某个文件夹', sortOrder: 0, createdAt: 0 }],
     items: [{ id: 'item-1', feedId: 'feed-1', status: 'seen' }],
-    selectedFeedId: null, selectedFolderId: null,
-    createFolder: vi.fn(), renameFolder: vi.fn(), deleteFolder: vi.fn(), moveFeedToFolder: vi.fn(), markFolderSeen: vi.fn(),
+    scope: { kind: 'all' },
+    createFolder: vi.fn(), renameFolder: vi.fn(), deleteFolder: vi.fn(), markFolderSeen: vi.fn(),
   };
   return {
     useInboxStore: Object.assign(
@@ -151,6 +151,7 @@ vi.mock('@/pages/InboxPage', () => ({
       <button onClick={onOpenManager}>去发现</button>
       <button onClick={() => onOpenInbox(null)}>回订阅列表</button>
       <button onClick={() => onOpenInbox()}>回订阅档</button>
+      <button onClick={() => onOpenInbox('feed-1')}>回某个源</button>
     </div>
   ),
 }));
@@ -447,9 +448,9 @@ describe('订阅 tab', () => {
     fireEvent.click(screen.getByText('打开条目'));
     expect(screen.getByText(/条目正文 item-1/)).toBeInTheDocument();
     expect(screen.getByText('订阅页')).toBeInTheDocument();
-    // 读正文时侧栏亮的是这一条所属的源，父项让位
+    // 读正文时侧栏亮的是这一条所属的主题，父项让位
     expect(feeds()).not.toHaveAttribute('aria-current');
-    expect(item('某个源')).toHaveAttribute('aria-current', 'page');
+    expect(item('某个文件夹')).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByText('回订阅档'));
     expect(await screen.findByText('订阅列表')).toBeInTheDocument();
   });
@@ -466,25 +467,44 @@ describe('订阅 tab', () => {
 });
 
 describe('侧栏订阅子树', () => {
-  const inbox = () => useInboxStore.getState() as unknown as { selectFeed: ReturnType<typeof vi.fn>; selectFolder: ReturnType<typeof vi.fn> };
+  const inbox = () => useInboxStore.getState() as unknown as { setScope: ReturnType<typeof vi.fn>; focusFeed: ReturnType<typeof vi.fn> };
 
-  it('父项看全部、源与文件夹按它筛，都回订阅列表；读正文时亮所属的源', async () => {
+  it('父项看全部、主题按它筛，都回订阅表格；读正文时亮所属的主题', async () => {
     render(<App />);
-    inbox().selectFeed.mockClear();
+    inbox().setScope.mockClear();
     fireEvent.click(feeds());
     expect(await screen.findByText('订阅列表')).toBeInTheDocument();
-    expect(inbox().selectFeed).toHaveBeenCalledWith(null);
+    expect(inbox().setScope).toHaveBeenCalledWith({ kind: 'all' });
 
     fireEvent.click(screen.getByText('打开条目'));
     expect(screen.getByText(/条目正文 item-1/)).toBeInTheDocument();
-    expect(item('某个源')).toHaveAttribute('aria-current', 'page');
-
-    fireEvent.click(item('某个源'));
-    expect(await screen.findByText('订阅列表')).toBeInTheDocument();
-    expect(inbox().selectFeed).toHaveBeenLastCalledWith('feed-1');
+    expect(item('某个文件夹')).toHaveAttribute('aria-current', 'page');
 
     fireEvent.click(item('某个文件夹'));
-    await waitFor(() => expect(inbox().selectFolder).toHaveBeenCalledWith('folder-1'));
+    expect(await screen.findByText('订阅列表')).toBeInTheDocument();
+    await waitFor(() => expect(inbox().setScope).toHaveBeenLastCalledWith({ kind: 'folder', folderId: 'folder-1' }));
+  });
+
+  it('正文面包屑：点来源名把订阅源筛选换成只看它，点「订阅」回全部，单纯返回不动范围', async () => {
+    render(<App />);
+    fireEvent.click(feeds());
+    await screen.findByText('订阅列表');
+    inbox().setScope.mockClear();
+
+    fireEvent.click(screen.getByText('打开条目'));
+    fireEvent.click(screen.getByText('回某个源'));
+    expect(await screen.findByText('订阅列表')).toBeInTheDocument();
+    expect(inbox().focusFeed).toHaveBeenLastCalledWith('feed-1');
+    expect(inbox().setScope).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('回订阅列表'));
+    expect(inbox().setScope).toHaveBeenLastCalledWith({ kind: 'all' });
+
+    inbox().setScope.mockClear();
+    inbox().focusFeed.mockClear();
+    fireEvent.click(screen.getByText('回订阅档'));
+    expect(inbox().setScope).not.toHaveBeenCalled();
+    expect(inbox().focusFeed).not.toHaveBeenCalled();
   });
 
   it('「发现更多源」先回订阅列表再压发现页，返回回列表；从别处点也一样', async () => {

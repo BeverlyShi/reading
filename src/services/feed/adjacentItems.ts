@@ -12,7 +12,7 @@ export interface AdjacentItemIds {
   nextId: string | null;
 }
 
-/** 当前条目不在这一列里（比如刚被忽略掉）就两头都没有，UI 直接把两个按钮禁掉。 */
+/** 当前条目不在这一列里（比如刚被删除）就两头都没有，UI 直接把两个按钮禁掉。 */
 export function getAdjacentItemIds(items: FeedItem[], currentId: string): AdjacentItemIds {
   const index = items.findIndex(item => item.id === currentId);
   if (index < 0) return { prevId: null, nextId: null };

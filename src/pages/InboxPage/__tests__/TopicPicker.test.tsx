@@ -1,0 +1,146 @@
+/**
+ * TopicPicker.test.tsx — 「搜索或新建主题」选择器（订阅页表格化方案 §7）。
+ *
+ * 覆盖：列表（全部主题 + 未分类，当前打勾）、输入过滤、不同名才出「新建主题「xxx」」（trim、大小写不敏感、
+ * 「未分类」不能新建）、点别的移动 / 点当前只关、回车三条规则（同名 → 它；否则第一个；都没有 → 新建）、Esc 关。
+ */
+import { useState } from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import type { FeedFolder } from '@/services/feed/types';
+import { TopicPicker, topicPickerModel } from '../TopicPicker';
+
+const folder = (id: string, name: string): FeedFolder => ({ id, name, sortOrder: 0, createdAt: 0 });
+const FOLDERS = [folder('d1', '科技'), folder('d2', 'AI 前沿'), folder('d3', '设计')];
+
+function Harness({ current, onPick, onCreate }: {
+  current: string | null | undefined;
+  onPick: (id: string | null) => void;
+  onCreate: (name: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <TopicPicker
+      folders={FOLDERS}
+      current={current}
+      open={open}
+      onOpenChange={setOpen}
+      onPick={onPick}
+      onCreate={onCreate}
+      trigger={<button type="button">所在主题</button>}
+    />
+  );
+}
+
+/** 不传 = 当前在「科技」；显式传 undefined = 几个源不在同一主题 */
+const setup = (...args: [current?: string | null]) => {
+  const current = args.length ? args[0] : 'd1';
+  const onPick = vi.fn();
+  const onCreate = vi.fn();
+  render(<Harness current={current} onPick={onPick} onCreate={onCreate} />);
+  fireEvent.click(screen.getByRole('button', { name: '所在主题' }));
+  const input = screen.getByRole('textbox', { name: '搜索或新建主题' });
+  const type = (value: string) => fireEvent.change(input, { target: { value } });
+  const enter = () => fireEvent.keyDown(input, { key: 'Enter' });
+  const options = () => screen.queryAllByRole('option').map(o => o.textContent);
+  return { onPick, onCreate, input, type, enter, options };
+};
+const closed = () => waitFor(() => expect(screen.queryByRole('textbox', { name: '搜索或新建主题' })).not.toBeInTheDocument());
+
+describe('topicPickerModel', () => {
+  it('不同名才能新建（trim、大小写不敏感）；「未分类」等于选它', () => {
+    expect(topicPickerModel(FOLDERS, '  ai 前沿 ').canCreate).toBe(false);
+    expect(topicPickerModel(FOLDERS, 'ai').canCreate).toBe(true);
+    expect(topicPickerModel(FOLDERS, '未分类')).toMatchObject({ canCreate: false, defaultValue: '__unfiled__' });
+    expect(topicPickerModel(FOLDERS, '').canCreate).toBe(false);
+  });
+});
+
+describe('TopicPicker', () => {
+  it('打开即聚焦输入框；列出全部主题 + 未分类，当前主题打勾', () => {
+    const { input, options } = setup('d1');
+    expect(input).toHaveFocus();
+    expect(input).toHaveAttribute('placeholder', '搜索或新建主题…');
+    expect(options()).toEqual(['科技', 'AI 前沿', '设计', '未分类']);
+    expect(screen.getByRole('option', { name: '科技' })).toHaveAttribute('data-checked', 'true');
+    expect(screen.getByRole('option', { name: '设计' })).toHaveAttribute('data-checked', 'false');
+  });
+
+  it('未分类的源：「未分类」打勾', () => {
+    setup(null);
+    expect(screen.getByRole('option', { name: '未分类' })).toHaveAttribute('data-checked', 'true');
+  });
+
+  it('选中的几个不在同一主题（current = undefined）：谁都不勾', () => {
+    setup(undefined);
+    for (const option of screen.getAllByRole('option')) expect(option).toHaveAttribute('data-checked', 'false');
+  });
+
+  it('输入过滤（大小写不敏感）；与任何主题都不同名时末尾出「新建主题「xxx」」', () => {
+    const { type, options } = setup();
+    type('ai');
+    expect(options()).toEqual(['AI 前沿', '新建主题「ai」']);
+    type(' AI 前沿 ');
+    expect(options()).toEqual(['AI 前沿']);
+    type('未分类');
+    expect(options()).toEqual(['未分类']);
+  });
+
+  it('点别的主题立即移动并关；点当前主题只关', async () => {
+    const first = setup('d1');
+    fireEvent.click(screen.getByRole('option', { name: '设计' }));
+    expect(first.onPick).toHaveBeenCalledWith('d3');
+    await closed();
+
+    fireEvent.click(screen.getByRole('button', { name: '所在主题' }));
+    fireEvent.click(screen.getByRole('option', { name: '科技' }));
+    expect(first.onPick).toHaveBeenCalledTimes(1);
+    await closed();
+  });
+
+  it('回车：同名主题 → 选它（哪怕它不是第一个筛选结果）', () => {
+    const { type, enter, onPick, onCreate } = setup('d1');
+    type('设计');
+    enter();
+    expect(onPick).toHaveBeenCalledWith('d3');
+    expect(onCreate).not.toHaveBeenCalled();
+  });
+
+  it('回车：没有同名但有筛选结果 → 第一个', () => {
+    const first = setup('d1');
+    first.type('a');
+    first.enter();
+    expect(first.onPick).toHaveBeenCalledWith('d2');
+    expect(first.onCreate).not.toHaveBeenCalled();
+  });
+
+  it('回车：输入「未分类」等于选未分类，不新建', () => {
+    const { type, enter, onPick, onCreate } = setup('d1');
+    type('未分类');
+    enter();
+    expect(onPick).toHaveBeenCalledWith(null);
+    expect(onCreate).not.toHaveBeenCalled();
+  });
+
+  it('回车：没有任何结果 → 新建（名字 trim 过）；点「新建主题」同样', () => {
+    const { type, enter, onCreate, onPick } = setup('d1');
+    type('  读书笔记 ');
+    enter();
+    expect(onCreate).toHaveBeenCalledWith('读书笔记');
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it('点「+ 新建主题「xxx」」新建', () => {
+    const { type, onCreate } = setup('d1');
+    type('ai 产品');
+    fireEvent.click(screen.getByRole('option', { name: /新建主题「ai 产品」/ }));
+    expect(onCreate).toHaveBeenCalledWith('ai 产品');
+  });
+
+  it('Esc 关闭，不移动', async () => {
+    const { input, onPick } = setup('d1');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await closed();
+    expect(onPick).not.toHaveBeenCalled();
+  });
+});

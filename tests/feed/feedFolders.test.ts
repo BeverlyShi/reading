@@ -1,9 +1,9 @@
 /**
- * 收件箱 · 订阅文件夹（内存态）
+ * 收件箱 · 范围、筛选与订阅主题（内存态；代码里主题仍叫 folder）
  *
- * 覆盖：选择范围（全部 / 文件夹 / 源互斥）与可见条目、按范围「全部标记已看」、文件夹右键
- * 「全部标记已看」、建 / 改名 / 删文件夹（源退回未归类、选中退回全部）、移动源、OPML 导入按分组名
- * 复用或新建文件夹且已有源不挪。repo 全部桩掉，不碰库。
+ * 覆盖：读条目的数据窗口（除 ignored 外全读、上限 3000）、换范围只清搜索与主题筛选、筛选 / 排序 / 重置、
+ * 主题右键「全部标记已看」、建 / 改名 / 删主题（源退回未分类、正看着就退回全部）、删源退回它的主题、
+ * OPML 导入按分组名复用或新建主题且已有源不挪。repo 全部桩掉，不碰库。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Feed, FeedFolder, FeedItem } from '@/services/feed/types';
@@ -17,6 +17,8 @@ const repo = vi.hoisted(() => ({
   renameFolder: vi.fn(async () => undefined),
   deleteFolder: vi.fn(async () => undefined),
   setFeedFolder: vi.fn(async () => undefined),
+  listItems: vi.fn(async (): Promise<unknown[]> => []),
+  deleteFeed: vi.fn(async () => undefined),
 }));
 
 vi.mock('@/services/feed/feedRepo', () => ({
@@ -29,17 +31,18 @@ vi.mock('@/services/feed/feedRepo', () => ({
   deleteFolder: repo.deleteFolder,
   setFeedFolder: repo.setFeedFolder,
   listFolders: async () => [],
-  listItems: async () => [],
+  listItems: repo.listItems,
   countUnseenSince: async () => 0,
   listDueFeeds: async () => [],
   updateFeed: async () => undefined,
-  deleteFeed: async () => undefined,
+  deleteFeed: repo.deleteFeed,
   insertItemsIgnore: async () => 0,
   markSaved: async () => undefined,
   archiveOlderThan: async () => 0,
 }));
 
-import { selectVisibleItems, useInboxStore } from '@/stores/inboxStore';
+import { useInboxStore } from '@/stores/inboxStore';
+import { defaultFilters } from '@/services/feed/feedTable';
 
 const feed = (id: string, folderId: string | null, url = `https://${id}.example.com/feed`): Feed => ({
   id, title: id, url, siteUrl: null, iconDataUrl: null, intervalMin: 60, enabled: true, etag: null,
@@ -60,52 +63,65 @@ beforeEach(() => {
     feeds: FEEDS,
     folders: [folder('d1', '技术', 0)],
     items: ITEMS,
-    selectedFeedId: null,
-    selectedFolderId: null,
+    scope: { kind: 'all' },
+    filters: defaultFilters(),
+    sort: { key: 'time', dir: 'desc' },
     unseenTodayCount: 0,
   });
 });
 
-const visibleIds = () => selectVisibleItems(useInboxStore.getState()).map(i => i.id);
 const statusOf = (id: string) => useInboxStore.getState().items.find(i => i.id === id)?.status;
 
-describe('选择范围', () => {
-  it('都没选 = 全部；选文件夹 = 它所有源的合并条目；选源 = 只看这个源', () => {
-    expect(visibleIds()).toEqual(['a1', 'b1', 'b2', 'c1']);
+describe('数据窗口', () => {
+  it('除 ignored 外的状态全读（含 archived），上限 3000', async () => {
+    await useInboxStore.getState().loadItems();
+    expect(repo.listItems).toHaveBeenCalledWith({ statuses: ['unseen', 'seen', 'saved', 'archived'], limit: 3000 });
+  });
+});
 
-    useInboxStore.getState().selectFolder('d1');
-    expect(visibleIds()).toEqual(['a1', 'b1', 'b2']);
+describe('范围与筛选', () => {
+  const s = useInboxStore.getState;
 
-    useInboxStore.getState().selectFeed('c');
-    expect(visibleIds()).toEqual(['c1']);
+  it('默认：全部订阅源、时间今天、状态全部、更新时间降序', () => {
+    useInboxStore.setState({ scope: { kind: 'all' }, filters: defaultFilters() });
+    expect(s().scope).toEqual({ kind: 'all' });
+    expect(s().filters).toEqual(defaultFilters());
+    expect(s().sort).toEqual({ key: 'time', dir: 'desc' });
   });
 
-  it('源与文件夹互斥：选一个清掉另一个，selectFeed(null) 回到全部', () => {
-    const s = useInboxStore.getState;
-    s().selectFeed('a');
-    s().selectFolder('d1');
-    expect(s()).toMatchObject({ selectedFeedId: null, selectedFolderId: 'd1' });
-    s().selectFeed('a');
-    expect(s()).toMatchObject({ selectedFeedId: 'a', selectedFolderId: null });
-    s().selectFolder('d1');
-    s().selectFeed(null);
-    expect(s()).toMatchObject({ selectedFeedId: null, selectedFolderId: null });
+  it('换范围只清搜索词、主题筛选与订阅源筛选，时间 / 状态 / 排序保留', () => {
+    const time = { from: 1, to: 2 };
+    s().setFilters({ time, status: 'unseen', q: 'ai', folderIds: ['d1', null], feedIds: ['a'] });
+    s().setSort({ key: 'name', dir: 'asc' });
+    s().setScope({ kind: 'folder', folderId: 'd1' });
+    expect(s().scope).toEqual({ kind: 'folder', folderId: 'd1' });
+    expect(s().filters).toEqual({ time, status: 'unseen', q: '', folderIds: [], feedIds: [] });
+    expect(s().sort).toEqual({ key: 'name', dir: 'asc' });
+  });
+
+  it('focusFeed：订阅源筛选换成只有它；范围装不下就换到它所在的主题', () => {
+    s().setFilters({ status: 'unseen', feedIds: ['b'] });
+    s().focusFeed('a');
+    expect(s().scope).toEqual({ kind: 'all' });
+    expect(s().filters.feedIds).toEqual(['a']);
+
+    s().setScope({ kind: 'folder', folderId: 'd1' });
+    s().setFilters({ q: 'x' });
+    s().focusFeed('c');
+    expect(s().scope).toEqual({ kind: 'folder', folderId: null });
+    expect(s().filters).toEqual({ ...defaultFilters(), status: 'unseen', feedIds: ['c'] });
+  });
+
+  it('resetFilters 回到默认（今天 / 全部 / 不搜 / 不按主题、订阅源筛）', () => {
+    s().setFilters({ time: 'all', status: 'seen', q: 'x', folderIds: [null], feedIds: ['a'] });
+    s().resetFilters();
+    expect(s().filters).toEqual(defaultFilters());
   });
 });
 
 describe('标记已看', () => {
-  it('markAllSeen 在文件夹范围只清这个文件夹的', async () => {
-    useInboxStore.getState().selectFolder('d1');
-    await useInboxStore.getState().markAllSeen();
-
-    expect(repo.setItemStatus.mock.calls).toEqual([['a1', 'seen'], ['b1', 'seen']]);
-    expect(statusOf('a1')).toBe('seen');
-    expect(statusOf('b1')).toBe('seen');
-    expect(statusOf('c1')).toBe('unseen');
-  });
-
-  it('markFolderSeen 认文件夹不认筛选，逐个有未看的成员源清一遍', async () => {
-    useInboxStore.getState().selectFeed('c');
+  it('markFolderSeen 认主题不认范围，逐个有未看的成员源清一遍', async () => {
+    useInboxStore.getState().setScope({ kind: 'folder', folderId: null });
     await useInboxStore.getState().markFolderSeen('d1');
 
     expect(repo.markFeedSeen.mock.calls).toEqual([['a'], ['b']]);
@@ -115,10 +131,10 @@ describe('标记已看', () => {
   });
 });
 
-describe('文件夹增删改', () => {
+describe('主题增删改', () => {
   it('createFolder 没给名字或只有空白用默认名，追加到末尾', async () => {
     const created = await useInboxStore.getState().createFolder('   ');
-    expect(repo.insertFolder).toHaveBeenCalledWith('未命名文件夹');
+    expect(repo.insertFolder).toHaveBeenCalledWith('未命名主题');
     expect(useInboxStore.getState().folders.map(f => f.id)).toEqual(['d1', created.id]);
 
     await useInboxStore.getState().createFolder(' 设计 ');
@@ -134,8 +150,8 @@ describe('文件夹增删改', () => {
     expect(useInboxStore.getState().folders[0].name).toBe('前端');
   });
 
-  it('deleteFolder：成员退回未归类，返回个数；正选着它就退回全部', async () => {
-    useInboxStore.getState().selectFolder('d1');
+  it('deleteFolder：成员退回未分类，返回个数；正看着它就退回全部', async () => {
+    useInboxStore.getState().setScope({ kind: 'folder', folderId: 'd1' });
     const released = await useInboxStore.getState().deleteFolder('d1');
 
     expect(released).toBe(2);
@@ -144,22 +160,22 @@ describe('文件夹增删改', () => {
     expect(state.folders).toEqual([]);
     expect(state.feeds.map(f => f.folderId)).toEqual([null, null, null]);
     expect(state.feeds.length).toBe(3);
-    expect(state.selectedFolderId).toBeNull();
+    expect(state.scope).toEqual({ kind: 'all' });
   });
 
-  it('deleteFolder 删的不是正选着的，选择不动', async () => {
-    useInboxStore.getState().selectFeed('c');
+  it('deleteFolder 删的不是正看着的，范围不动', async () => {
+    useInboxStore.getState().setScope({ kind: 'folder', folderId: null });
     await useInboxStore.getState().deleteFolder('d1');
-    expect(useInboxStore.getState().selectedFeedId).toBe('c');
+    expect(useInboxStore.getState().scope).toEqual({ kind: 'folder', folderId: null });
   });
 
-  it('moveFeedToFolder 落库并就地改内存', async () => {
-    await useInboxStore.getState().moveFeedToFolder('c', 'd1');
-    expect(repo.setFeedFolder).toHaveBeenCalledWith('c', 'd1');
-    expect(useInboxStore.getState().feeds.find(f => f.id === 'c')?.folderId).toBe('d1');
-
-    await useInboxStore.getState().moveFeedToFolder('a', null);
-    expect(useInboxStore.getState().feeds.find(f => f.id === 'a')?.folderId).toBeNull();
+  it('deleteFeed：把它从订阅源筛选里拿掉，范围不动', async () => {
+    useInboxStore.getState().setScope({ kind: 'folder', folderId: 'd1' });
+    useInboxStore.getState().setFilters({ feedIds: ['a', 'b'] });
+    await useInboxStore.getState().deleteFeed('a');
+    expect(repo.deleteFeed).toHaveBeenCalledWith('a');
+    expect(useInboxStore.getState().scope).toEqual({ kind: 'folder', folderId: 'd1' });
+    expect(useInboxStore.getState().filters.feedIds).toEqual(['b']);
   });
 });
 

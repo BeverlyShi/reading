@@ -5,6 +5,7 @@
  * 取消弹窗资料就留在未归类。列表行与正文面板共用，控件上的点击一律不冒泡（列表行本身点了要开正文）。
  *
  * 已收录标签按 savedBookId 实时查归属（buildBookTopicIndex），放进主题、移出之后自己跟着变。
+ * 消息表格的浮条另有批量收录（collectItems），撤销规则与单条相同。
  */
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, FolderPlus, Inbox } from 'lucide-react';
@@ -56,6 +57,18 @@ export function SavedTag({ label, onOpen }: { label: string; onOpen?: () => void
     </button>
   );
 }
+
+/**
+ * 列表行里的收录按钮平时隐藏（留占位、点不中），这些时候才出现：悬停这一行（行要带 `group`）、行内有键盘焦点
+ * （隐藏时照样能 Tab 到）、⌄ 菜单开着（鼠标移出行也不收）、正在收录、设备没有悬停能力。
+ */
+export const REVEAL_ON_HOVER = cn(
+  'pointer-events-none opacity-0 transition-opacity',
+  'group-hover:pointer-events-auto group-hover:opacity-100',
+  'group-focus-within:pointer-events-auto group-focus-within:opacity-100',
+  'has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100',
+  '[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100',
+);
 
 /**
  * 分裂按钮的两种样式：solid = .split .btn.sm.primary（实心主色，中间一道 30% 白），正文面板用；
@@ -129,6 +142,39 @@ async function undoCollect(itemId: string, { bookId, prevStatus }: SaveOrigin) {
   } catch (error) {
     toast.error(error instanceof Error ? error.message : '撤销失败，请重试');
   }
+}
+
+/**
+ * 消息浮条的「收录」：逐条走收录到未归类那条路（已收录的跳过），收完弹一次「已收录到资料库」；
+ * 这次新建了资料的那些能一起撤销（逐条照单条撤销的规则）。
+ */
+export async function collectItems(itemIds: string[]) {
+  const saved = new Set(useInboxStore.getState().items.filter(i => i.status === 'saved').map(i => i.id));
+  const pending = itemIds.filter(id => !saved.has(id));
+  const done: Array<[string, SaveOrigin]> = [];
+  let failed = 0;
+  for (const itemId of pending) {
+    try {
+      done.push([itemId, await useInboxStore.getState().saveWithOrigin(itemId)]);
+    } catch {
+      failed++;
+    }
+  }
+  // 整屏阅读、放进主题都按 id 从 bookStore 里找书，新收的得先进内存
+  if (done.length) await useBookStore.getState().loadBooks();
+  if (failed) toast.error(done.length ? `有 ${failed} 条没收录成功，请重试` : '收录失败，请重试');
+  if (failed && !done.length) return;
+  const undoable = done.filter(([, origin]) => origin.created);
+  toast('已收录到资料库', undoable.length
+    ? {
+      action: {
+        label: '撤销',
+        onClick: () => void (async () => {
+          for (const [itemId, origin] of undoable) await undoCollect(itemId, origin);
+        })(),
+      },
+    }
+    : undefined);
 }
 
 /** 两条收录路径 + 放进主题弹窗（弹窗节点由调用方摆进树里，一屏一个） */
