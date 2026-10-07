@@ -2,7 +2,8 @@
  * TopicsDisplayMenu — 主题首页页头的「显示」按钮与面板、「地图」开关（照原型 .design/topic-status-groups/PlanC 的 `.hbtn .pop`）。
  *
  * 面板从上到下：布局大块按钮（文件夹 / 列表 / 看板，数组驱动）、分组（按状态 / 不分组）、排序（最近编辑 / 名称）、恢复默认。
- * 看板固定按状态分列：分组一行变淡禁用，下面一行小字说明；排序照常决定列内顺序。
+ * 看板固定按状态分列、列表永远平铺：这两种布局下分组一行变淡禁用，下面一行小字说明（分组偏好本身不动，只管文件夹布局）；
+ * 排序照常决定顺序。
  * 切布局不关面板；在地图里点任一布局即退出地图。
  */
 import { ChevronDown, Columns3, LayoutGrid, Share2, Table2, type LucideIcon } from 'lucide-react';
@@ -61,7 +62,8 @@ export function TopicsDisplayMenu({ prefs, mapOn, onPickLayout, onSetGroup, onSe
 }) {
   const current = TOPICS_LAYOUT_OPTIONS.find(option => option.key === prefs.layout) ?? TOPICS_LAYOUT_OPTIONS[0];
   const CurrentIcon = current.Icon;
-  const board = prefs.layout === 'board';
+  // 只有文件夹布局按偏好分组：看板固定按状态分列，列表不分组
+  const groupNote = prefs.layout === 'board' ? '看板按状态分列' : prefs.layout === 'list' ? '列表不分组' : null;
   return (
     <Popover>
       <PopoverTrigger aria-label={`显示：${current.label}`} className={cn(HEADER_BTN, 'aria-expanded:bg-muted')}>
@@ -97,9 +99,9 @@ export function TopicsDisplayMenu({ prefs, mapOn, onPickLayout, onSetGroup, onSe
             value={prefs.group}
             options={[['status', '按状态'], ['none', '不分组']]}
             onChange={onSetGroup}
-            disabled={board}
+            disabled={groupNote !== null}
           />
-          {board && <p className="text-[11.5px] text-muted-foreground">看板按状态分列</p>}
+          {groupNote && <p className="text-[11.5px] text-muted-foreground">{groupNote}</p>}
         </div>
         <Segmented<TopicsSort> label="排序" value={prefs.sort} options={[['recent', '最近编辑'], ['name', '名称']]} onChange={onSetSort} />
         <div className="-mx-3.5 h-px bg-border/70" />

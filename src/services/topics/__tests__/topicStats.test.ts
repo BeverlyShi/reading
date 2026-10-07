@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildWikiIndex, type WikiIndex } from '@/services/wiki/wikiIndex';
 import {
-  exclusiveTopicBookIds, exclusiveTopicOutputs, formatRelativeEdited, outputTopicRels, topicMaterialBookIds,
+  exclusiveBookIdsForTopics, exclusiveTopicBookIds, exclusiveTopicOutputs, formatRelativeEdited, outputTopicRels, topicMaterialBookIds,
   topicOutputs, unclassifiedBooks,
 } from '../topicStats';
 import { outputFileContent } from '../createOutput';
@@ -85,6 +85,32 @@ describe('exclusiveTopicBookIds / unclassifiedBooks', () => {
     const books = [{ id: 'b1' }, { id: 'b2' }, { id: 'b3' }];
     expect(exclusiveTopicBookIds(index.byRel.get('questions/甲.md')!, index, books)).toEqual(['b1']);
     expect(unclassifiedBooks(index, books)).toEqual([{ id: 'b3' }]);
+  });
+});
+
+describe('exclusiveBookIdsForTopics', () => {
+  it('按整批删完后算：只被这批主题共同引用的资料计入，仍属于其他未删主题的不计入', async () => {
+    const index = await indexOf({
+      'questions/甲.md': { text: `${head(['b1', 'b2', 'gone'])}见 [[book:b4]]` },
+      'questions/乙.md': { text: head(['b2', 'b3']) },
+      'questions/丙.md': { text: head(['b3']) },
+    });
+    const books = [{ id: 'b1' }, { id: 'b2' }, { id: 'b3' }, { id: 'b4' }];
+    const pages = ['questions/甲.md', 'questions/乙.md'].map(rel => index.byRel.get(rel)!);
+    expect(exclusiveBookIdsForTopics(pages, index, books).sort()).toEqual(['b1', 'b2', 'b4']);
+    expect(exclusiveBookIdsForTopics([], index, books)).toEqual([]);
+  });
+
+  it('单个主题时与 exclusiveTopicBookIds 一致', async () => {
+    const index = await indexOf({
+      'questions/甲.md': { text: `${head(['b1', 'b2', 'gone'])}见 [[book:b4]] 和 [[book:b1]]` },
+      'questions/乙.md': { text: head(['b2', 'b3']) },
+      'questions/丙.md': { text: head(['b3']) },
+    });
+    const books = [{ id: 'b1' }, { id: 'b2' }, { id: 'b3' }, { id: 'b4' }];
+    for (const page of index.byType.question) {
+      expect(exclusiveBookIdsForTopics([page], index, books)).toEqual(exclusiveTopicBookIds(page, index, books));
+    }
   });
 });
 

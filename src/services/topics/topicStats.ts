@@ -63,6 +63,17 @@ export function exclusiveTopicBookIds(page: WikiPage, index: WikiIndex, books: A
   return topicMaterialBookIds(page, books).filter(id => (bookTopics.get(id)?.length ?? 0) <= 1);
 }
 
+/**
+ * 一批主题一起删掉后会回到未归类的书：这批主题的资料并集里，不再属于任何未被删除主题的那些。
+ * 口径同 exclusiveTopicBookIds，只是「其他主题」排除整批——只被这批主题共同引用的书也算；单个主题时结果与它一致。
+ */
+export function exclusiveBookIdsForTopics(pages: WikiPage[], index: WikiIndex, books: Array<{ id: string }>): string[] {
+  const bookTopics = buildBookTopicIndex(index);
+  const removing = new Set(pages.map(page => page.rel));
+  const materials = new Set(pages.flatMap(page => topicMaterialBookIds(page, books)));
+  return [...materials].filter(id => (bookTopics.get(id) ?? []).every(rel => removing.has(rel)));
+}
+
 /** 不属于任何主题的资料 */
 export function unclassifiedBooks<T extends { id: string }>(index: WikiIndex, books: T[]): T[] {
   const bookTopics = buildBookTopicIndex(index);

@@ -1,7 +1,7 @@
 /**
- * TopicFolderCard.test.tsx — 文件夹卡的纸张内容（封面图 / 标题兜底 / 空主题）与翻盖计数，点文件夹打开主题。
+ * TopicFolderCard.test.tsx — 文件夹卡的纸张内容（封面图 / 标题兜底 / 空主题）与翻盖计数，点文件夹打开主题、点标题原地改名。
  */
-import { fireEvent, render } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import type { Book } from '@/types/book';
@@ -13,21 +13,26 @@ const book = (id: string, overrides: Partial<Book> = {}): Book => ({
 
 const page = { rel: 'questions/研究.md', title: '研究', status: '部分回答' } as WikiPage;
 
-function renderCard(materials: Book[]) {
+function renderCard(materials: Book[], editing = false) {
   const onOpen = vi.fn();
-  const { container } = render(
+  const onStartRename = vi.fn();
+  const { container, unmount } = render(
     <TopicFolderCard
       page={page}
       materials={materials}
       pinned={false}
+      editing={editing}
       onOpen={onOpen}
       onTogglePin={vi.fn()}
       onSetStatus={vi.fn()}
-      onRename={vi.fn()}
       onDelete={vi.fn()}
+      onStartRename={onStartRename}
+      validateRename={() => null}
+      onCommitRename={vi.fn(async () => null)}
+      onCancelRename={vi.fn()}
     />,
   );
-  return { container, onOpen, cover: container.querySelector<HTMLElement>('.topic-folder__paper--cover')! };
+  return { container, unmount, onOpen, onStartRename, cover: container.querySelector<HTMLElement>('.topic-folder__paper--cover')! };
 }
 
 describe('TopicFolderCard', () => {
@@ -65,5 +70,18 @@ describe('TopicFolderCard', () => {
     const { container, onOpen } = renderCard([book('b1')]);
     fireEvent.click(container.querySelector('.topic-folder')!);
     expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('点标题进入改名、不打开主题；改名中卡片不可拖，标题变成输入框', () => {
+    const first = renderCard([book('b1')]);
+    fireEvent.click(screen.getByRole('button', { name: '重命名：研究' }));
+    expect(first.onStartRename).toHaveBeenCalledTimes(1);
+    expect(first.onOpen).not.toHaveBeenCalled();
+    expect(first.container.querySelector('[data-topic-card]')).toHaveAttribute('draggable', 'true');
+    first.unmount();
+
+    const { container } = renderCard([book('b1')], true);
+    expect(container.querySelector('[data-topic-card]')).toHaveAttribute('draggable', 'false');
+    expect(screen.getByRole('textbox', { name: '主题名称' })).toHaveValue('研究');
   });
 });
